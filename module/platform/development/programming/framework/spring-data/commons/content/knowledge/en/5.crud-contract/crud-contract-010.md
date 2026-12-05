@@ -1,39 +1,39 @@
-# Thao tác hàng loạt, giao dịch và hiệu năng cần kiểm chứng theo store
+# Batch Operations, Transactions, and Performance Must Be Verified per Store
 
-Một lời gọi `saveAll(items)` nhận nhiều entity, nhưng tên method chưa chứng minh rằng hệ thống gửi một câu lệnh, dùng JDBC batching, tạo một transaction cho toàn bộ nghiệp vụ hoặc đạt hiệu năng tốt hơn mọi cách khác.
+A call to `saveAll(items)` accepts multiple entities, yet the method name alone does not prove the system sends a single statement, uses JDBC batching, creates one transaction for the entire business operation, or achieves better performance than every alternative.
 
-Trong Spring Data Commons, hợp đồng repository mô tả thao tác với domain và kết quả. Module lưu trữ, provider, driver, cấu hình giao dịch và mô hình dữ liệu quyết định cách thao tác được thực thi.
+In Spring Data Commons, repository contracts describe operations over the domain and their results. The storage module, provider, driver, transaction configuration, and data model determine how those operations execute.
 
-Bài thuộc chương **Hợp đồng CRUD** của module `SPRING_DATA_COMMONS`. Mục tiêu là phân biệt các tầng xử lý hàng loạt, chọn ranh giới giao dịch theo yêu cầu nghiệp vụ và biết cần kiểm chứng điều gì trước khi kết luận về tính nguyên tử hoặc hiệu năng.
+This lesson belongs to the **CRUD Contract** chapter of the `SPRING_DATA_COMMONS` module. The goal is to distinguish the layers of batch processing, choose transaction boundaries according to business requirements, and know what to verify before drawing conclusions about atomicity or performance.
 
-## 1. Các khái niệm cần phân biệt
+## 1. Concepts to Distinguish
 
-| Khái niệm | Ví dụ | Điều nó diễn tả |
+| Concept | Example | What it describes |
 | --- | --- | --- |
-| API nhận nhiều phần tử | `saveAll(entities)` | Một lời gọi repository tiếp nhận nhiều entity |
-| Chia chunk ở ứng dụng | Mỗi lượt xử lý 200 dòng | Cách ứng dụng chia dữ liệu và tổ chức công việc |
-| Batching ở provider/driver | Gửi nhiều statement qua một cơ chế batch | Cách giảm hoặc tổ chức giao tiếp với store |
-| Bulk command theo store | Một lệnh update/delete theo điều kiện hoặc bulk write API | Cách công nghệ lưu trữ xử lý nhiều thay đổi |
-| Transaction | Một đơn vị commit/rollback | Ranh giới nguyên tử theo tài nguyên và cấu hình được hỗ trợ |
+| Multi-element API | `saveAll(entities)` | A repository call accepting multiple entities |
+| Application chunking | Processing 200 rows per batch | How the application splits data and organizes work |
+| Provider/driver batching | Sending multiple statements via a batch mechanism | How communication with the store is reduced or grouped |
+| Store bulk command | Conditional update/delete command or bulk write API | How the storage technology processes multiple changes |
+| Transaction | One commit/rollback unit | Atomic boundary across supported resources and configuration |
 
-Các khái niệm này có thể kết hợp nhưng không đồng nghĩa.
+These concepts can combine, but they are not synonymous.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
-Một job:                   5.000 dòng
-Chunk ở ứng dụng:          200 dòng/lượt
-JDBC batch size:           32 statement, nếu được hỗ trợ và kích hoạt
-Ranh giới transaction:     cả job hoặc từng chunk, tùy thiết kế
+One job:                   5,000 rows
+Application chunk:         200 rows/pass
+JDBC batch size:           32 statements, if supported and enabled
+Transaction boundary:      entire job or per chunk, depending on design
 ```
 
-Các con số trên chỉ giúp phân biệt khái niệm. Chúng không phải cấu hình tối ưu đã được đo.
+These numbers only illustrate the distinctions. They are not measured optimal settings.
 
-Một chunk có thể chứa nhiều driver batch. Một transaction có thể bao trùm nhiều chunk. Một bulk command cũng không tự tạo transaction cho mọi dữ liệu liên quan.
+One chunk can contain multiple driver batches. One transaction can span multiple chunks. Nor does a bulk command automatically create a transaction across all related data.
 
-## 2. Commons bảo đảm gì qua hợp đồng CRUD?
+## 2. What Does Commons Guarantee Through the CRUD Contract?
 
-Một số chữ ký liên quan:
+Relevant signatures:
 
 ```java
 <S extends T> Iterable<S> saveAll(Iterable<S> entities);
@@ -45,60 +45,60 @@ void deleteAllById(Iterable<? extends ID> ids);
 void deleteAll();
 ```
 
-`saveAll` yêu cầu đầu vào không `null` và không chứa entity `null`. Kết quả thành công chứa các entity đã lưu, có số phần tử bằng đầu vào theo hợp đồng. Cần sử dụng các instance trả về khi thao tác lưu có thể thay đổi instance hoặc trạng thái.
+`saveAll` requires a non-`null` input containing no `null` entities. A successful result holds the saved entities, matching the input element count per the contract. Always use the returned instances because saving can change instances or state.
 
-Hợp đồng còn có các điều kiện về lỗi như optimistic locking khi tính năng đó áp dụng. Nó không xác định chung một kế hoạch SQL hoặc số lần trao đổi network cho mọi module. [CrudRepository API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/CrudRepository.html)
+The contract also includes error conditions such as optimistic locking when applicable. It does not specify a universal SQL plan or network round-trip count across all modules. [CrudRepository API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/CrudRepository.html)
 
-Với `ListCrudRepository`, các method nhiều phần tử tương ứng trả `List`. Thay đổi kiểu container này không tự bật batching, không đặt transaction boundary và không biến lời gọi thành streaming.
+With `ListCrudRepository`, the corresponding multi-element methods return `List`. Changing this container type does not enable batching, set a transaction boundary, or turn the call into streaming.
 
-### Những bảo đảm không nên tự suy ra
+### Guarantees You Should Not Infer
 
-Từ một lời gọi `saveAll`, chưa được kết luận:
+From a `saveAll` call alone, you cannot conclude:
 
-- Mọi entity được xử lý bằng một câu lệnh lưu trữ duy nhất.
-- Mọi entity đều là insert hoặc đều là update.
-- Số round trip bằng một.
-- Các thao tác của toàn bộ job nằm trong một transaction.
-- Kết quả trả về đồng nghĩa mọi giao dịch ngoài method đã commit.
-- Callback, auditing và versioning có cùng hành vi với mọi API bulk khác.
+- Every entity is processed by a single storage statement.
+- Every entity is an insert or every entity is an update.
+- Round-trip count equals one.
+- Operations across the entire job sit inside one transaction.
+- Returning a result means outer transactions already committed.
+- Callbacks, auditing, and versioning behave identically to every other bulk API.
 
-Tương tự, `deleteAll(entities)` không có nghĩa chung là một câu `DELETE ... WHERE id IN (...)`. Module có thể cần đi qua các entity hoặc thực hiện công việc bổ sung để phục vụ ngữ nghĩa của nó.
+Similarly, `deleteAll(entities)` does not universally mean a single `DELETE ... WHERE id IN (...)` statement. A module may need to iterate over entities or perform extra work to satisfy its semantics.
 
-## 3. Một lời gọi đi qua nhiều tầng
+## 3. One Call Crosses Multiple Layers
 
 ```mermaid
 flowchart TD
-    A["Job hoặc service"] --> B["Chia dữ liệu và chọn transaction boundary"]
-    B --> C["Repository API nhận nhiều phần tử"]
-    C --> D["Triển khai theo module lưu trữ"]
-    D --> E["Mapping, entity state và callback phù hợp"]
-    E --> F["Provider hoặc driver"]
-    F --> G["Batch, command và giao tiếp theo cấu hình"]
-    G --> H["Store thực thi thay đổi"]
-    H --> I["Flush, kết quả và commit hoặc rollback"]
+    A["Job or service"] --> B["Split data and choose transaction boundary"]
+    B --> C["Multi-element Repository API"]
+    C --> D["Storage module implementation"]
+    D --> E["Mapping, entity state, and appropriate callbacks"]
+    E --> F["Provider or driver"]
+    F --> G["Batch, command, and communication per config"]
+    G --> H["Store executes changes"]
+    H --> I["Flush, results, and commit or rollback"]
 ```
 
-Đây là sơ đồ trách nhiệm, không phải thứ tự cố định của mọi callback. Một số đường bulk đi khác với đường xử lý từng entity.
+This is a diagram of responsibilities, not a fixed order for all callbacks. Some bulk paths differ from per-entity processing paths.
 
-Các tầng có thể đưa ra những quyết định khác nhau:
+Different layers make different decisions:
 
-| Tầng | Ví dụ câu hỏi |
+| Layer | Example question |
 | --- | --- |
-| Ứng dụng | Nếu dòng thứ 701 lỗi, các dòng trước có được giữ không? |
-| Repository/module | Lặp qua entity, dùng insert theo tập hay dùng bulk query? |
-| Mapping | Entity mới hay đã tồn tại? Có version hay callback không? |
-| Provider/driver | Có batch được không? Có giới hạn số tham số hoặc kích thước message không? |
-| Store | Atomicity áp dụng cho document, statement hay transaction nào? |
+| Application | If row 701 fails, are earlier rows kept? |
+| Repository/module | Loop over entities, use batch insert, or use a bulk query? |
+| Mapping | Is the entity new or existing? Are there versions or callbacks? |
+| Provider/driver | Can statements batch? Are there parameter-count or message-size limits? |
+| Store | Does atomicity apply at document, statement, or transaction level? |
 
-Muốn đánh giá hiệu năng, phải biết đường thực thi thực tế thay vì chỉ đếm số lời gọi Java.
+To evaluate performance, you must know the actual execution path rather than counting Java method calls.
 
-## 4. Ví dụ JPA: một transaction cho toàn bộ lượt import
+## 4. JPA Example: One Transaction for the Entire Import
 
-Phần thực hành dùng Java 17 trở lên và JPA với namespace `jakarta.persistence`. Giả định đã có module JPA tương thích, datasource, transaction manager và repository scanning.
+The practical section uses Java 17 or later and JPA with the `jakarta.persistence` namespace. It assumes a compatible JPA module, datasource, transaction manager, and repository scanning are configured.
 
-Mỗi kiểu public trong ví dụ đặt ở file riêng.
+Each public type in the example goes in its own file.
 
-### 4.1. Dữ liệu đầu vào và domain
+### 4.1. Input Data and Domain
 
 ```java
 public record ImportRow(String sourceKey, String label) {
@@ -106,11 +106,11 @@ public record ImportRow(String sourceKey, String label) {
     public ImportRow {
         if (sourceKey == null || sourceKey.isBlank()) {
             throw new IllegalArgumentException(
-                    "sourceKey không được rỗng");
+                    "sourceKey must not be blank");
         }
         if (label == null || label.isBlank()) {
             throw new IllegalArgumentException(
-                    "label không được rỗng");
+                    "label must not be blank");
         }
     }
 }
@@ -176,9 +176,9 @@ public interface CatalogItemRepository
 }
 ```
 
-Ví dụ tạo entity mới cho từng dòng. Nó không tự tìm entity cũ theo `sourceKey` để cập nhật. Ràng buộc unique ngăn hai bản ghi cùng key trong cấu hình schema tương ứng; nó không biến import thành upsert hoặc một cơ chế retry tự động.
+The example creates a new entity for each row. It does not look up existing entities by `sourceKey` to update them. The unique constraint prevents two records with the same key in the corresponding schema setup; it does not turn the import into an upsert or an automatic retry mechanism.
 
-### 4.2. Service đặt đơn vị công việc
+### 4.2. Service Setting the Unit of Work
 
 ```java
 import java.util.List;
@@ -199,7 +199,7 @@ public class AtomicCatalogImporter {
     public List<CatalogItem> importAll(List<ImportRow> rows) {
         if (rows == null || rows.stream().anyMatch(row -> row == null)) {
             throw new IllegalArgumentException(
-                    "Danh sách dòng phải hợp lệ");
+                    "Row list must be valid");
         }
 
         List<CatalogItem> entities = rows.stream()
@@ -212,56 +212,56 @@ public class AtomicCatalogImporter {
 }
 ```
 
-Với một transaction manager JPA phù hợp, lời gọi đi từ bean khác qua service proxy có thể tạo hoặc tham gia transaction bao trùm method này. Trong Spring Data JPA, các thao tác CRUD kế thừa có cấu hình giao dịch từ triển khai cơ sở; một transaction bên ngoài có thể xác định ranh giới thực tế. [Spring Data JPA — Transactionality](https://docs.spring.io/spring-data/jpa/reference/jpa/transactions.html)
+With an appropriate JPA transaction manager, a call from another bean through the service proxy can start or join a transaction spanning this method. In Spring Data JPA, inherited CRUD operations carry transaction settings from the base implementation; an outer transaction can determine the effective boundary. [Spring Data JPA — Transactionality](https://docs.spring.io/spring-data/jpa/reference/jpa/transactions.html)
 
-Nếu lỗi dẫn đến rollback theo quy tắc đã cấu hình, các thay đổi trong cùng transaction không được commit riêng theo từng entity.
+If an error triggers rollback under the configured rules, changes inside the same transaction are not committed per individual entity.
 
-Tuy nhiên, `@Transactional` chưa giải quyết mọi trường hợp:
+However, `@Transactional` does not solve every case:
 
-- Method có thể tham gia một transaction đã tồn tại ở tầng ngoài.
-- Rollback rules phải phù hợp với loại exception của ứng dụng.
-- Công việc gửi ra một hệ thống ngoài transaction không tự được rollback cùng database.
-- Một đối tượng tự tạo bằng `new` không tự nhận transaction advice của service bean.
+- The method might join an already-existing outer transaction.
+- Rollback rules must match the application's exception types.
+- Work sent to a system outside the transaction does not automatically roll back with the database.
+- An object instantiated directly with `new` does not receive the service bean's transaction advice.
 
-Tên lớp `AtomicCatalogImporter` diễn tả chủ đích trong cấu hình JPA này. Tính nguyên tử thực tế phải được xác nhận theo transaction manager, tài nguyên tham gia và cách method được gọi.
+The class name `AtomicCatalogImporter` expresses intent in this JPA configuration. Real atomicity must be verified against the transaction manager, participating resources, and how the method is invoked.
 
-### 4.3. Lỗi có thể xuất hiện khi flush hoặc commit
+### 4.3. Errors Can Appear at Flush or Commit
 
-Trong JPA, nhiều thay đổi có thể được giữ trong persistence context trước khi được gửi xuống database. Vì thế, lỗi unique constraint có thể xuất hiện ở lần flush hoặc khi transaction commit, thay vì ngay tại dòng `saveAll`.
+In JPA, many changes can be held in the persistence context before being sent to the database. Consequently, a unique constraint error may appear during flush or transaction commit rather than right on the `saveAll` line.
 
-Một log ở cuối thân method chưa chứng minh transaction ngoài method đã commit. Khi kiểm tra, caller phải chờ kết thúc ranh giới giao dịch tương ứng và đọc lại từ một ngữ cảnh độc lập.
+A log statement at the end of the method body does not prove an outer transaction already committed. When verifying, the caller must wait for the corresponding transaction boundary to finish and re-read from an independent context.
 
-Nếu method tham gia transaction ngoài, việc nó trả về bình thường còn sớm hơn thời điểm commit của transaction đó.
+If the method joins an outer transaction, its normal return happens even earlier than that outer transaction's commit.
 
-## 5. Chia chunk không tự chia transaction
+## 5. Splitting Chunks Does Not Split Transactions Automatically
 
-Xét một service có transaction bao trùm cả vòng lặp:
+Consider a service with a transaction spanning the entire loop:
 
 ```java
 @Transactional
 public void importManyChunks(...) {
-    // Với mỗi chunk:
+    // For each chunk:
     // items.saveAll(chunk);
 }
 ```
 
-Nếu các lời gọi repository tham gia transaction hiện có, tất cả chunk vẫn thuộc cùng transaction vật lý. Việc chia danh sách chỉ thay đổi cách ứng dụng xử lý dữ liệu.
+If repository calls join the existing transaction, all chunks still belong to the same physical transaction. Splitting the list only changes how the application processes data.
 
-Ba thiết kế cần phân biệt:
+Distinguish three designs:
 
-| Thiết kế | Phạm vi commit | Khi một chunk sau lỗi |
+| Design | Commit scope | When a later chunk fails |
 | --- | --- | --- |
-| Một transaction cho cả job | Toàn bộ job | Các thay đổi trong transaction cùng chịu rollback nếu quy tắc yêu cầu |
-| Một transaction riêng mỗi chunk | Từng chunk | Chunk đã commit trước đó vẫn còn |
-| Không có transaction nhiều thao tác phù hợp | Theo các đơn vị mà store hỗ trợ | Có thể có trạng thái thành công một phần |
+| One transaction for the whole job | Entire job | Changes in the transaction roll back together if rules require |
+| One separate transaction per chunk | Each chunk | Previously committed chunks remain |
+| No suitable multi-operation transaction | Per unit the store supports | Partial success state may occur |
 
-Kích thước chunk là quyết định về tổ chức dữ liệu. Propagation và vị trí áp dụng transaction mới quyết định cách các lời gọi tham gia hay tạo giao dịch.
+Chunk size is a data-organization decision. Transaction propagation and placement decide how calls join or start transactions.
 
-## 6. Ví dụ JPA: commit độc lập từng chunk
+## 6. JPA Example: Committing Each Chunk Independently
 
-Nếu nghiệp vụ chấp nhận tiến độ được commit dần, có thể tách một bean ghi chunk riêng.
+If business rules accept incremental progress commits, you can separate a dedicated chunk-writing bean.
 
-### 6.1. Bean chịu trách nhiệm một chunk
+### 6.1. Bean Responsible for One Chunk
 
 ```java
 import java.util.List;
@@ -291,7 +291,7 @@ public class CatalogChunkWriter {
 }
 ```
 
-### 6.2. Bean điều phối gọi qua proxy
+### 6.2. Orchestrating Bean Calling Through Proxy
 
 ```java
 import java.util.List;
@@ -312,11 +312,11 @@ public class CatalogImportJob {
 
         if (rows == null) {
             throw new IllegalArgumentException(
-                    "Danh sách dòng không được null");
+                    "Row list must not be null");
         }
         if (chunkSize < 1) {
             throw new IllegalArgumentException(
-                    "chunkSize phải lớn hơn 0");
+                    "chunkSize must be greater than 0");
         }
 
         long committed = 0;
@@ -337,59 +337,59 @@ public class CatalogImportJob {
 }
 ```
 
-Trong ví dụ, `CatalogChunkWriter` là bean khác được inject, nên lời gọi có thể đi qua transaction proxy. `REQUIRES_NEW` yêu cầu transaction độc lập khi hạ tầng hỗ trợ, và có thể tạm dừng transaction ngoài nếu có. Tài nguyên, connection pool và transaction manager cần đáp ứng cách thực thi đó. [Spring Framework — Transaction Propagation](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/tx-propagation.html)
+In the example, `CatalogChunkWriter` is a separate injected bean, so calls go through the transaction proxy. `REQUIRES_NEW` requests an independent transaction when supported by infrastructure, and may suspend an outer transaction if one exists. Resources, connection pools, and the transaction manager must accommodate that execution style. [Spring Framework — Transaction Propagation](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/tx-propagation.html)
 
-Khi `writer.writeChunk(...)` trả về qua proxy thành công, transaction mới của chunk đã kết thúc thành công. Nếu chunk sau lỗi, các chunk trước không được tự động hoàn tác bởi lỗi đó.
+When `writer.writeChunk(...)` returns successfully through the proxy, the chunk's new transaction has completed successfully. If a later chunk fails, earlier chunks are not automatically rolled back by that failure.
 
-### Những điều ví dụ chưa tự cung cấp
+### What the Example Does Not Provide Out of the Box
 
-- Bộ đếm `committed` chỉ nằm trong bộ nhớ, không phải checkpoint bền vững.
-- Khi exception thoát ra, method không trả một báo cáo job thành công.
-- Dữ liệu đã commit trước lỗi có thể vẫn còn khi job được chạy lại.
-- Việc nhận toàn bộ `List<ImportRow>` chưa phải cách đọc nguồn đầu vào với bộ nhớ cố định.
-- Nếu dữ liệu đầu vào có lỗi ở chunk sau, các chunk trước vẫn có thể đã commit.
+- The `committed` counter lives only in memory, not as a durable checkpoint.
+- When an exception escapes, the method does not return a job success report.
+- Data committed before the failure may still remain when the job is rerun.
+- Accepting a full `List<ImportRow>` is not constant-memory input streaming.
+- If input data has an error in a later chunk, earlier chunks may already have committed.
 
-Một hệ thống import cần khôi phục sau lỗi thường phải bổ sung job ID, trạng thái chunk, khóa idempotency hoặc chính sách upsert đúng nghiệp vụ.
+An import system requiring recovery after failure typically needs a job ID, chunk status, idempotency keys, or a business-appropriate upsert policy.
 
-Không chuyển method ghi chunk vào cùng lớp rồi gọi `this.writeChunk(...)` và mặc định propagation mới vẫn được áp dụng. Với mô hình proxy thông thường, self-invocation không tạo một lần đi qua proxy như ví dụ hai bean.
+Do not move the chunk-writing method into the same class, call `this.writeChunk(...)`, and assume the new propagation still applies. Under the standard proxy model, self-invocation does not pass through a proxy the way the two-bean example does.
 
-## 7. JPA: phân biệt `saveAll`, flush và JDBC batching
+## 7. JPA: Distinguishing `saveAll`, Flush, and JDBC Batching
 
-### 7.1. `flush` không phải `commit`
+### 7.1. `flush` Is Not `commit`
 
-Trong transaction JPA, có thể gặp mẫu:
+Inside a configured JPA transaction, you may see the pattern:
 
 ```java
-// Bên trong transaction JPA đã được cấu hình:
+// Inside a configured JPA transaction:
 items.saveAll(chunk);
 entityManager.flush();
 entityManager.clear();
 ```
 
-Ý nghĩa:
+Meaning:
 
-| Thao tác | Vai trò |
+| Operation | Role |
 | --- | --- |
-| `saveAll` | Lưu theo ngữ nghĩa repository và entity state |
-| `flush` | Đồng bộ thay đổi đang chờ của persistence context xuống database |
-| `clear` | Tách các entity đang được quản lý khỏi persistence context |
-| `commit` | Hoàn tất transaction và xác nhận thay đổi theo cơ chế giao dịch |
+| `saveAll` | Saves according to repository semantics and entity state |
+| `flush` | Synchronizes pending persistence-context changes to the database |
+| `clear` | Detaches managed entities from the persistence context |
+| `commit` | Completes the transaction and confirms changes per transaction mechanism |
 
-Flush có thể làm lỗi database xuất hiện sớm hơn, nhưng transaction vẫn có thể rollback sau đó. Clear cũng không commit dữ liệu.
+Flushing can surface database errors earlier, yet the transaction can still roll back afterward. Clearing also does not commit data.
 
-Flush trước clear khi còn thay đổi cần ghi. Đồng thời phải hiểu clear tác động đến toàn bộ persistence context đó, không chỉ một danh sách cục bộ.
+Flush before clearing when pending changes still need writing. Also understand that `clear` affects that entire persistence context, not just one local list.
 
-Nếu caller vẫn giữ mọi entity trong các collection lớn, clear chưa giải phóng toàn bộ bộ nhớ của ứng dụng. Nó chỉ xử lý một phần liên quan đến trạng thái do persistence context quản lý.
+If the caller keeps holding all entities in large collections, `clear` does not free all application memory. It only handles the portion tied to state managed by the persistence context.
 
-### 7.2. `saveAllAndFlush` chưa tạo một bulk insert
+### 7.2. `saveAllAndFlush` Does Not Create a Bulk Insert
 
-`JpaRepository` có các API riêng như `flush` và `saveAllAndFlush`. Chúng cung cấp khả năng đồng bộ thay đổi, không phải cam kết biến mọi entity thành một câu insert nhiều dòng.
+`JpaRepository` has dedicated APIs like `flush` and `saveAllAndFlush`. They provide change-synchronization capability, not a promise to turn every entity into a multi-row insert statement.
 
-Có thể dùng flush để kiểm soát thời điểm đồng bộ hoặc phát hiện lỗi, nhưng flush sau từng entity cũng có thể làm mất cơ hội gom công việc. Cần đo theo cấu hình thực tế.
+You can use flush to control synchronization timing or surface errors, yet flushing after every single entity can forfeit work-grouping opportunities. Measure under actual configuration.
 
-### 7.3. Batching của Hibernate cần điều kiện riêng
+### 7.3. Hibernate Batching Has Specific Conditions
 
-Nếu ứng dụng dùng Hibernate, có thể thử cấu hình minh họa:
+If the application uses Hibernate, you can test an illustrative configuration:
 
 ```properties
 spring.jpa.properties.hibernate.jdbc.batch_size=32
@@ -397,216 +397,216 @@ spring.jpa.properties.hibernate.order_inserts=true
 spring.jpa.properties.hibernate.order_updates=true
 ```
 
-Đây là cấu hình theo provider trong một ứng dụng Boot, không phải thuộc tính chung của Commons. Giá trị 32 là điểm thử nghiệm, không phải mức tối ưu cho mọi workload.
+These are provider settings in a Boot application, not shared Commons properties. The value 32 is an experimental starting point, not an optimal value for every workload.
 
-Khả năng batching còn phụ thuộc loại statement, mapping, chiến lược ID, phiên bản provider và driver. Tài liệu Hibernate 6.6 nêu rằng cơ chế sinh ID `IDENTITY` làm các entity đó không dùng được batching insert theo cách thông thường của Hibernate. Chỉ thêm `batch_size` chưa giải quyết điều kiện này. [Hibernate ORM 6.6 User Guide](https://docs.hibernate.org/orm/6.6/userguide/html_single/)
+Batching capability also depends on statement type, mapping, ID strategy, provider version, and driver. The Hibernate 6.6 documentation notes that the `IDENTITY` ID-generation strategy disables Hibernate's normal insert batching for those entities. Merely adding `batch_size` does not satisfy that prerequisite. [Hibernate ORM 6.6 User Guide](https://docs.hibernate.org/orm/6.6/userguide/html_single/)
 
-Không đổi chiến lược ID chỉ để bật một property mà bỏ qua schema, tính tương thích và hành vi nghiệp vụ.
+Do not change an ID strategy just to enable a property while ignoring schema, compatibility, and business behavior.
 
-### 7.4. SQL log chưa bằng số network round trip
+### 7.4. SQL Logs Do Not Equal Network Round-Trips
 
-Một driver batch có thể chứa nhiều statement, trong khi công cụ log vẫn hiển thị từng statement. Ngược lại, một lời gọi repository có thể phát sinh thêm truy vấn để xác định trạng thái hoặc tải dữ liệu.
+A driver batch can contain multiple statements while a logging tool prints each statement individually. Conversely, a single repository call can issue extra queries to determine state or load data.
 
-Cần quan sát các thông tin phù hợp như số lần thực thi batch, hoạt động driver, thời gian database và số lần trao đổi thực tế. Đếm dòng SQL log một mình chưa đủ để kết luận batching hiệu quả.
+Inspect appropriate metrics such as batch execution counts, driver activity, database time, and actual round-trips. Counting SQL log lines alone is not enough to conclude batching is effective.
 
-## 8. Bulk delete/update có thể thay đổi ngữ nghĩa entity
+## 8. Bulk Delete/Update Can Change Entity Semantics
 
-### 8.1. API Commons và API JPA riêng
+### 8.1. Commons APIs vs. JPA-Specific APIs
 
-Các tên method gần nhau chưa có cùng hợp đồng thực thi:
+Similar method names do not carry the same execution contract:
 
-| Method ví dụ | Nguồn hợp đồng |
+| Example method | Contract source |
 | --- | --- |
-| `deleteAll(entities)` | CRUD dùng chung |
-| `deleteAllById(ids)` | CRUD dùng chung |
-| `deleteAllInBatch(entities)` | API riêng của JPA |
-| `deleteAllByIdInBatch(ids)` | API riêng của JPA |
-| Một query update/delete tự khai báo | Query và cấu hình riêng theo module |
+| `deleteAll(entities)` | Shared CRUD |
+| `deleteAllById(ids)` | Shared CRUD |
+| `deleteAllInBatch(entities)` | JPA-specific API |
+| `deleteAllByIdInBatch(ids)` | JPA-specific API |
+| Custom declared update/delete query | Module-specific query and configuration |
 
-Javadoc của `deleteAllInBatch(Iterable)` nêu rằng thao tác dùng một query, có thể làm persistence context và database lệch nhau, không áp dụng cascade JPA và không phát lifecycle event JPA như đường entity tương ứng. [JpaRepository API](https://docs.spring.io/spring-data/jpa/docs/current/api/org/springframework/data/jpa/repository/JpaRepository.html)
+The Javadoc for `deleteAllInBatch(Iterable)` notes that the operation uses a single query, can leave the persistence context out of sync with the database, does not apply JPA cascades, and does not trigger JPA lifecycle events like the corresponding entity path. [JpaRepository API](https://docs.spring.io/spring-data/jpa/docs/current/api/org/springframework/data/jpa/repository/JpaRepository.html)
 
-Vì vậy, đổi method xóa theo entity sang bulk delete cần đánh giá lại:
+Therefore, switching from entity-based deletion to bulk delete requires re-evaluating:
 
-- Quan hệ phụ thuộc vào cascade hoặc orphan handling.
-- Callback và listener của entity.
-- Các trường hoặc hành vi auditing gắn với đường thực thi.
-- Kiểm tra version và xung đột đồng thời.
-- Entity còn đang được giữ trong persistence context.
+- Associations relying on cascades or orphan handling.
+- Entity callbacks and listeners.
+- Auditing fields or behaviors tied to the execution path.
+- Version checks and concurrency conflicts.
+- Entities currently held in the persistence context.
 
-### 8.2. Đừng dùng nhãn “nhanh hơn” để bỏ qua khác biệt kết quả
+### 8.2. Do Not Use "Faster" as an Excuse to Ignore Result Differences
 
-Một phương án bulk có ít query hơn nhưng bỏ qua hành vi ứng dụng đang cần chưa phải phương án tương đương về nghiệp vụ.
+A bulk approach with fewer queries that skips behavior the application needs is not business-equivalent.
 
-Ví dụ, ứng dụng dựa vào callback khi xóa một entity. Một query xóa theo điều kiện không tự có nghĩa callback đó chạy cho từng hàng bị xóa.
+For example, suppose the application relies on a callback when an entity is deleted. A conditional delete query does not automatically run that callback for every deleted row.
 
-Nếu cần xử lý nhiều hàng bằng bulk query và vẫn phát sinh sự kiện nghiệp vụ, phải thiết kế đường tạo sự kiện tương ứng thay vì mặc định nó được suy ra từ tên method.
+If you need to process many rows with a bulk query and still emit business events, design the corresponding event-generation path instead of assuming the method name implies it.
 
-### 8.3. Auditing và optimistic locking cần kiểm tra theo đường ghi
+### 8.3. Auditing and Optimistic Locking Must Be Verified per Write Path
 
-Có annotation auditing hoặc version trên domain chưa chứng minh mọi API bulk đều cập nhật trường và kiểm tra version như `save`.
+Having auditing or version annotations on the domain does not prove every bulk API updates fields and checks versions like `save`.
 
-Khi thay đường thực thi, hãy xác nhận trực tiếp điều kiện version trong thao tác, kết quả khi version cũ và hành vi của callback/listener. Đây là một phần của kiểm chứng đúng đắn, không chỉ của benchmark.
+When changing the execution path, directly verify version conditions in the operation, behavior on stale versions, and callback/listener behavior. This is part of correctness verification, not merely benchmarking.
 
-## 9. MongoDB: bulk write chưa đồng nghĩa transaction nhiều document
+## 9. MongoDB: Bulk Write Does Not Equal a Multi-Document Transaction
 
-MongoDB có atomicity ở mức một document cho thao tác ghi tương ứng. Một công việc sửa nhiều document cần được xem xét riêng nếu yêu cầu tất cả cùng thành công hoặc cùng thất bại. [MongoDB — Atomicity and Transactions](https://www.mongodb.com/docs/manual/core/write-operations-atomicity/)
+MongoDB provides single-document atomicity for corresponding write operations. A task modifying multiple documents must be evaluated separately if it requires all-or-nothing success. [MongoDB — Atomicity and Transactions](https://www.mongodb.com/docs/manual/core/write-operations-atomicity/)
 
-### 9.1. Điều kiện giao dịch phải được thiết lập
+### 9.1. Transaction Prerequisites Must Be Configured
 
-Trong Spring Data MongoDB, transaction nhiều thao tác cần hạ tầng như `MongoTransactionManager`, session và môi trường MongoDB có khả năng hỗ trợ transaction theo yêu cầu.
+In Spring Data MongoDB, multi-operation transactions require infrastructure such as `MongoTransactionManager`, sessions, and a MongoDB deployment capable of supporting the required transactions.
 
-Tài liệu Spring Data MongoDB nêu transaction support không được bật chỉ vì đã có repository; cần transaction manager phù hợp trong application context. [Spring Data MongoDB — Sessions & Transactions](https://docs.spring.io/spring-data/mongodb/reference/mongodb/client-session-transactions.html)
+The Spring Data MongoDB documentation states that transaction support is not enabled merely by having repositories; an appropriate transaction manager is needed in the application context. [Spring Data MongoDB — Sessions & Transactions](https://docs.spring.io/spring-data/mongodb/reference/mongodb/client-session-transactions.html)
 
-Một annotation `@Transactional` dùng sai manager hoặc một môi trường không đáp ứng điều kiện không tạo ra bảo đảm mong muốn.
+A `@Transactional` annotation using the wrong manager or an unsupported deployment does not create the desired guarantee.
 
-### 9.2. Bulk API có ngữ nghĩa riêng
+### 9.2. Bulk APIs Have Distinct Semantics
 
-`MongoOperations.bulkOps(...)` cung cấp `BulkOperations` để gom các thao tác insert/update/remove và thực thi bằng `execute()`.
+`MongoOperations.bulkOps(...)` provides `BulkOperations` to group insert/update/remove operations and execute them via `execute()`.
 
-API này có giới hạn riêng. Javadoc nêu các thao tác cần kết quả từng operation như optimistic locking bằng `@Version` không được hỗ trợ theo đường bulk đó. Không mặc định dùng bulkOps là cách thay thế tương đương cho mọi repository save có version. [BulkOperations API](https://docs.spring.io/spring-data/mongodb/docs/current/api/org/springframework/data/mongodb/core/BulkOperations.html)
+This API has its own limits. Its Javadoc states that operations requiring per-operation results, such as optimistic locking via `@Version`, are not supported on that bulk path. Do not assume `bulkOps` is an equivalent drop-in replacement for every versioned repository `save`. [BulkOperations API](https://docs.spring.io/spring-data/mongodb/docs/current/api/org/springframework/data/mongodb/core/BulkOperations.html)
 
-### 9.3. Ordered và unordered không phải hai isolation level
+### 9.3. Ordered and Unordered Are Not Two Isolation Levels
 
-Trong bulk write, ordered và unordered liên quan đến cách thực thi và xử lý lỗi của các operation. Ordered thường dừng khi gặp lỗi; unordered cho phép tiếp tục các operation khác theo ngữ nghĩa được hỗ trợ.
+In bulk writes, ordered and unordered relate to execution order and error handling across operations. Ordered typically stops on the first error; unordered lets remaining operations continue under supported semantics.
 
-Khi thực thi trong transaction, phải xét thêm quy tắc của transaction và lỗi tương ứng. Dù chọn ordered, nó cũng không tự tạo bảo đảm rollback mọi operation đã ghi ngoài một transaction nhiều document. [MongoDB — Bulk Write Operations](https://www.mongodb.com/docs/manual/core/bulk-write-operations/)
+When executing inside a transaction, you must also consider transaction rules and errors. Even choosing ordered does not automatically roll back prior writes outside a multi-document transaction. [MongoDB — Bulk Write Operations](https://www.mongodb.com/docs/manual/core/bulk-write-operations/)
 
-Không đồng nhất “thực hiện theo thứ tự” với “nguyên tử cho toàn bộ danh sách”.
+Do not equate "executed in order" with "atomic for the entire list."
 
-## 10. Luồng reactive cần ranh giới giao dịch của pipeline
+## 10. Reactive Flows Need Pipeline Transaction Boundaries
 
-Với repository reactive, `saveAll` trả publisher. Công việc thực thi gắn với subscription và vòng đời pipeline, không chỉ với thời điểm method Java tạo publisher rồi trả về.
+With reactive repositories, `saveAll` returns a publisher. Execution work is tied to subscription and pipeline lifecycle, not merely when the Java method constructs and returns the publisher.
 
-Trong một store reactive và transaction manager đã cấu hình phù hợp, có thể dùng `TransactionalOperator` để bọc một publisher:
+In a configured reactive store and transaction manager, you can use `TransactionalOperator` to wrap a publisher:
 
 ```java
-// Mảnh pipeline minh họa trong một luồng reactive phù hợp:
+// Illustrative pipeline fragment in a suitable reactive flow:
 Flux<T> persisted = reactiveRepository.saveAll(entities);
 return persisted.as(transactionalOperator::transactional);
 ```
 
-`TransactionalOperator` là abstraction quản lý transaction cho reactive code. Hạ tầng và tài nguyên phải hỗ trợ giao dịch tương ứng. [Spring Framework — Programmatic Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction/programmatic.html)
+`TransactionalOperator` is the transaction-management abstraction for reactive code. Infrastructure and resources must support the corresponding transactions. [Spring Framework — Programmatic Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction/programmatic.html)
 
-Không tự gọi `subscribe()` bên trong service rồi trả kết quả “đã xong” ở một luồng khác. Cần để caller quan sát completion/error của pipeline và ranh giới transaction.
+Do not call `subscribe()` inside a service and return "done" on another thread. Let the caller observe pipeline completion/error and transaction boundaries.
 
-Các operator về song song, số subscription, cancel và retry có thể ảnh hưởng cách công việc được thực thi. Không áp nguyên mẫu transaction theo thread của JPA đồng bộ cho reactive chỉ bằng cách đổi kiểu trả về.
+Operators for concurrency, subscription counts, cancellation, and retries can affect how work executes. Do not carry synchronous thread-bound JPA transaction assumptions directly into reactive code merely by changing return types.
 
-## 11. Thành công một phần, retry và idempotency
+## 11. Partial Success, Retries, and Idempotency
 
-Một phương án commit theo chunk hoặc một bulk write ngoài transaction có thể để lại dữ liệu thành công một phần.
+A chunk-commit design or a non-transactional bulk write can leave partial success behind.
 
-Trước khi thêm retry, cần trả lời:
+Before adding retries, answer:
 
-| Câu hỏi | Lý do |
+| Question | Reason |
 | --- | --- |
-| Operation trước lỗi đã commit chưa? | Tránh thực hiện lặp một thay đổi đã có hiệu lực |
-| Có thể xác định chunk hoặc dòng đã hoàn thành không? | Cần tiếp tục công việc từ trạng thái có căn cứ |
-| Retry dùng khóa nào? | Cần phân biệt yêu cầu lặp với dữ liệu mới |
-| Việc ghi là insert, update, upsert hay tăng một giá trị? | Các thao tác có tính lặp an toàn khác nhau |
-| Kết quả database và checkpoint có thể lệch nhau không? | Có thể commit rồi mất kết nối trước khi ghi tiến độ |
-| Callback hoặc sự kiện có thể được phát nhiều lần không? | Cần chính sách xử lý trùng ở các tầng liên quan |
+| Did operations before the error already commit? | Avoid repeating a change that already took effect |
+| Can completed chunks or rows be identified? | Need to resume work from grounded state |
+| Which key does retry use? | Need to distinguish duplicate requests from fresh data |
+| Is the write an insert, update, upsert, or increment? | Operations differ in safe repeatability |
+| Can database results and checkpoints diverge? | Commit can succeed before connection drops prior to saving progress |
+| Can callbacks or events fire multiple times? | Need deduplication policies across involved layers |
 
-Ví dụ trong bài, tạo một `CatalogItem` mới với cùng `sourceKey` khi chạy lại có thể gặp unique constraint. Ràng buộc giúp phát hiện trùng, nhưng chưa làm toàn bộ job trở thành idempotent.
+In the lesson's example, creating a new `CatalogItem` with the same `sourceKey` on retry can hit the unique constraint. The constraint detects duplicates, yet does not make the whole job idempotent by itself.
 
-Một thao tác tăng bộ đếm cũng không tự an toàn khi chạy lại sau lỗi không biết rõ trạng thái. “Retry khi exception” cần được thiết kế cùng ngữ nghĩa của operation.
+Incrementing a counter is also not automatically safe to rerun after an error with unknown outcome. "Retry on exception" must be designed alongside operation semantics.
 
-Không bắt mọi lỗi rồi trả số dòng đầu vào như số dòng thành công. Báo cáo phải phân biệt requested, attempted, committed và failed theo mô hình thực thi được chọn.
+Do not catch all errors and report the input row count as the succeeded row count. Reports should distinguish requested, attempted, committed, and failed counts according to the chosen execution model.
 
-## 12. Cần kiểm chứng điều gì theo từng store?
+## 12. What Must Be Verified per Store?
 
-| Khía cạnh | JPA | MongoDB | Luồng reactive hoặc module khác |
+| Aspect | JPA | MongoDB | Reactive or other modules |
 | --- | --- | --- | --- |
-| Atomicity | Transaction manager, tài nguyên tham gia và propagation | Session, transaction manager và khả năng deployment | Manager và giao thức của store, vòng đời pipeline |
-| Đường ghi | Persist/merge, mapping, flush | Save/insert/update hoặc bulk API | Cách module và driver thực thi publisher |
-| Gom thao tác | Provider, driver, ID strategy | Bulk mode, kích thước command và driver | Khả năng batch, concurrency và backpressure tương ứng |
-| Trạng thái trong bộ nhớ | Persistence context và các tham chiếu ứng dụng giữ | Kích thước danh sách, mapping và dữ liệu trả về | Buffer, mức concurrency và số subscription |
-| Callback/auditing/version | Theo đường entity hoặc bulk query | Theo API repository/template/bulk đang dùng | Theo khả năng module và đường operation |
-| Lỗi giữa chừng | Flush/commit, rollback và các transaction riêng | Operation error, bulk error và transaction error | Error/cancel/retry cùng transaction boundary |
+| Atomicity | Transaction manager, participating resources, and propagation | Session, transaction manager, and deployment capability | Store's manager and protocol, pipeline lifecycle |
+| Write path | Persist/merge, mapping, flush | Save/insert/update or bulk API | How the module and driver execute the publisher |
+| Grouping operations | Provider, driver, ID strategy | Bulk mode, command size, and driver | Corresponding batching, concurrency, and backpressure |
+| In-memory state | Persistence context and references held by application | List size, mapping, and returned data | Buffers, concurrency level, and subscription count |
+| Callbacks/auditing/version | Entity path vs. bulk query | Repository/template/bulk API in use | Module capabilities and operation path |
+| Mid-way failures | Flush/commit, rollback, and separate transactions | Operation error, bulk error, and transaction error | Error/cancel/retry with transaction boundaries |
 
-Bảng là danh sách câu hỏi, không phải ma trận tuyên bố mọi store có cùng một mức hỗ trợ. Khi thay store, cần xác nhận lại hành vi thay vì giữ nguyên các giả định đã đo ở store cũ.
+The table is a checklist of questions, not a matrix claiming every store provides the same level of support. When switching stores, re-verify behavior instead of keeping assumptions measured on an older store.
 
-Đặc biệt, một kết quả tốt trên database nhúng chưa chứng minh cùng hiệu năng hoặc cơ chế transaction ở môi trường triển khai khác.
+In particular, strong results on an embedded database do not prove identical performance or transaction mechanics in another deployment environment.
 
-## 13. Thiết kế kiểm chứng đúng đắn trước khi đo tốc độ
+## 13. Design Correctness Verification Before Measuring Speed
 
-### 13.1. Chèn lỗi có kiểm soát
+### 13.1. Inject Failures Under Control
 
-Trong một dự án thực hành và dữ liệu có thể tạo lại, chọn các tình huống:
+In a practice project with reproducible data, test scenarios such as:
 
-- Lỗi đầu vào trước operation đầu tiên.
-- Unique constraint ở giữa danh sách.
-- Version cũ khi cập nhật entity có optimistic locking.
-- Lỗi xuất hiện khi flush hoặc commit.
-- Một chunk sau thất bại khi chunk trước đã commit.
-- Bulk operation lỗi trong ordered và unordered theo store.
-- Retry sau một lần thành công một phần.
+- Input error before the first operation.
+- Unique constraint failure in the middle of the list.
+- Stale version when updating an entity with optimistic locking.
+- Failure occurring at flush or commit.
+- A later chunk failing after an earlier chunk already committed.
+- Bulk operation failure in ordered and unordered modes per store.
+- Retrying after a partial success.
 
-Sau mỗi trường hợp, đọc lại trạng thái từ một context hoặc kết nối độc lập phù hợp. Không chỉ kiểm tra danh sách entity đang được giữ trong bộ nhớ.
+After each case, re-read state from a suitable independent context or connection. Do not inspect only the entity list kept in memory.
 
-### 13.2. Xác nhận ranh giới bằng kết quả thực tế
+### 13.2. Confirm Boundaries Through Actual Outcomes
 
-Nếu thiết kế yêu cầu atomic cho cả job, kiểm tra trạng thái sau rollback theo transaction boundary đã chọn.
+If the design requires job-wide atomicity, verify state after rollback under the chosen transaction boundary.
 
-Nếu thiết kế yêu cầu commit từng chunk, xác nhận chunk đã thành công còn dữ liệu và chunk lỗi có trạng thái đúng chính sách. Không assertion rằng cả job phải rỗng trong mô hình này.
+If the design requires per-chunk commits, verify earlier chunks kept their data and the failed chunk follows policy. Do not assert that the entire job must remain empty under that model.
 
-Một test tự đặt transaction bao ngoài có thể làm hành vi khác với job thật. Cần hiểu test đang tham gia transaction nào và thời điểm nào commit thực sự xảy ra.
+A test that adds its own enclosing transaction can alter behavior compared to the real job. Know which transaction the test participates in and when commit actually occurs.
 
-### 13.3. Giữ các điều kiện so sánh tương đương
+### 13.3. Keep Comparison Conditions Equivalent
 
-Khi so sánh `saveAll` với một vòng lặp `save`, phải giữ tương đương transaction boundary. Một phương án tạo giao dịch cho từng lời gọi còn phương án kia dùng một giao dịch chung sẽ đo nhiều khác biệt cùng lúc.
+When comparing `saveAll` against a `save` loop, keep transaction boundaries equivalent. Comparing an option that starts a transaction per call against one using a single shared transaction measures multiple differences at once.
 
-Tương tự, không so sánh đường entity có callback/version với bulk path đã bỏ các hành vi đó rồi kết luận hai phương án tương đương chỉ từ thời gian.
+Similarly, do not compare an entity path with callbacks/versioning against a bulk path that dropped those behaviors and conclude the two are equivalent from timing alone.
 
-## 14. Đo hiệu năng với tiêu chí có thể giải thích
+## 14. Measure Performance with Explainable Criteria
 
-| Nhóm thông tin | Điều nên ghi nhận |
+| Metric group | What to record |
 | --- | --- |
-| Môi trường | Phiên bản module, provider, driver, store và cấu hình liên quan |
-| Dữ liệu | Số entity, kích thước entity, tỷ lệ insert/update và quan hệ |
-| Giao dịch | Phạm vi commit, isolation, propagation và thời gian giữ tài nguyên |
-| Chi phí truy cập | Số statement/command, batch execution và round trip phù hợp |
-| Độ trễ | Toàn bộ thời gian caller chờ đến kết thúc ranh giới mong muốn |
-| Tài nguyên | Heap, GC, connection pool, lock và CPU theo workload |
-| Đúng đắn | Dữ liệu sau commit, số thất bại, callback/version và khả năng retry |
+| Environment | Module, provider, driver, store versions, and relevant settings |
+| Data | Entity count, entity size, insert/update ratio, and associations |
+| Transactions | Commit scope, isolation, propagation, and resource hold duration |
+| Access cost | Statement/command count, batch execution, and relevant round-trips |
+| Latency | Total time caller waits until the desired boundary completes |
+| Resources | Heap, GC, connection pool, locks, and CPU for the workload |
+| Correctness | Post-commit data, failure counts, callbacks/version, and retryability |
 
-Đo riêng các tham số thay đổi như chunk size, driver batch size và concurrency. Một chunk lớn hơn có thể giảm overhead nhưng tăng bộ nhớ, thời gian giữ lock hoặc chi phí rollback.
+Measure variable parameters individually, such as chunk size, driver batch size, and concurrency. A larger chunk can lower overhead while increasing memory, lock hold time, or rollback cost.
 
-Với JPA đồng bộ, đo quanh lời gọi qua proxy và ranh giới transaction phù hợp, thay vì chỉ đặt đồng hồ trong thân method trước commit. Với reactive, chờ pipeline hoàn thành và xét vị trí transaction operator.
+For synchronous JPA, measure around the proxy call and proper transaction boundaries rather than placing a timer inside the method body before commit. For reactive flows, wait for pipeline completion and account for the transaction operator's placement.
 
-Chạy warm-up và lặp đo khi cần để tránh kết luận từ một lần thực thi. Dùng workload đủ giống mục tiêu, giữ điều kiện môi trường có thể mô tả và kiểm tra dữ liệu sau mỗi phương án.
+Run warm-ups and repeated measurements as needed to avoid concluding from a single run. Use workloads representative of the target, keep environment conditions describable, and verify data integrity after each variant.
 
-Không công bố một tỷ lệ “nhanh hơn bao nhiêu lần” nếu chưa có dữ liệu đo và điều kiện đi kèm. Bài này không cung cấp số đo benchmark từ một dự án cụ thể.
+Do not publish a "times faster" ratio without measured data and accompanying conditions. This lesson does not report benchmark figures from a specific project.
 
-## 15. Bài tập củng cố
+## 15. Reinforcement Exercises
 
-### Tình huống A: có `saveAll` nên chắc chắn có JDBC batch
+### Scenario A: `saveAll` Means JDBC Batching Is Definitely Active
 
-Một ứng dụng gọi `saveAll` cho 1.000 entity nhưng chưa kiểm tra provider, driver và chiến lược ID.
+An application calls `saveAll` for 1,000 entities without checking the provider, driver, and ID strategy.
 
-**Giải thích:** đó là một lời gọi nhận nhiều entity. Muốn kết luận JDBC batching, cần kiểm tra cấu hình, điều kiện và hoạt động thực tế của hạ tầng JPA đang dùng.
+**Explanation:** That is a call accepting multiple entities. To conclude JDBC batching is active, inspect the configuration, prerequisites, and actual activity of the JPA infrastructure in use.
 
-### Tình huống B: mỗi chunk 100 dòng nên mỗi 100 dòng commit
+### Scenario B: 100 Rows per Chunk Means Every 100 Rows Commit
 
-Một service có `@Transactional` bao quanh vòng lặp gọi repository theo chunk.
+A service has `@Transactional` wrapping a loop that calls the repository chunk by chunk.
 
-**Giải thích:** các chunk có thể cùng tham gia transaction ngoài. Chia dữ liệu không tự tạo transaction mới.
+**Explanation:** All chunks can participate in the outer transaction. Splitting data does not automatically create new transactions.
 
-### Tình huống C: thay xóa từng entity bằng bulk delete
+### Scenario C: Replacing Per-Entity Delete with Bulk Delete
 
-Nhóm phát triển thấy query ít hơn nên coi phương án mới tương đương.
+The development team sees fewer queries and treats the new approach as equivalent.
 
-**Điều cần xác nhận:** cascade, callback, auditing, version và trạng thái persistence context có còn đáp ứng nghiệp vụ không.
+**What to verify:** Do cascades, callbacks, auditing, versioning, and persistence-context state still meet business requirements?
 
-### Tình huống D: bulk MongoDB ordered là nguyên tử toàn bộ
+### Scenario D: Ordered MongoDB Bulk Is Atomic Across the Whole List
 
-Một bulk write dừng sau operation lỗi, nhưng các operation trước đó đã ghi thành công ngoài transaction nhiều document.
+A bulk write stops after a failing operation, yet earlier operations already wrote successfully outside a multi-document transaction.
 
-**Giải thích:** ordered điều khiển cách thực thi và dừng khi lỗi. Nó không tự tạo rollback cho toàn bộ danh sách.
+**Explanation:** Ordered controls execution order and stopping on error. It does not create rollback across the entire list by itself.
 
-### Tình huống E: chunk đã commit nhưng job bị chạy lại
+### Scenario E: Chunks Already Committed Before the Job Reruns
 
-Ứng dụng chỉ lưu bộ đếm tiến độ trong một biến cục bộ và retry toàn bộ import sau lỗi.
+The application stores progress only in a local variable and retries the whole import after an error.
 
-**Điều cần thiết kế:** trạng thái bền vững, khóa nhận diện yêu cầu, idempotency và cách đối chiếu dữ liệu đã commit. Bộ đếm trong bộ nhớ chưa đủ để khôi phục chính xác.
+**What must be designed:** Durable state, request-identification keys, idempotency, and reconciliation with committed data. An in-memory counter is not enough to recover accurately.
 
-Khi dùng thao tác hàng loạt, hãy xác định trước ranh giới nghiệp vụ, ngữ nghĩa lỗi và những hành vi entity cần giữ. Sau đó mới chọn API, transaction và kỹ thuật batching/bulk, rồi kiểm chứng đúng đắn cùng hiệu năng trên store thực tế.
+When using batch operations, define business boundaries, error semantics, and required entity behaviors first. Only then choose the API, transactions, and batching/bulk techniques, and verify both correctness and performance on the real store.

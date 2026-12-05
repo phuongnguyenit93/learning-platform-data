@@ -1,59 +1,59 @@
-# Xây công cụ tìm kiếm ngữ nghĩa tài liệu tiếng Việt từ đầu đến cuối
+# Building an End-to-End Vietnamese Document Semantic Search Engine
 
-Bài thực hành này xây dựng một dịch vụ tìm kiếm ngữ nghĩa cho tài liệu tiếng Việt bằng Spring AI, PostgreSQL và PGvector. Người dùng gửi tài liệu đã được trích xuất thành văn bản; ứng dụng chia nội dung thành các đoạn nhỏ, tạo embeddings, lưu cùng metadata vào vector store, rồi nhận câu hỏi tiếng Việt và trả về những đoạn có ý nghĩa gần nhất. Toàn bộ luồng được tổ chức quanh hai abstraction chính của Spring AI: <code>EmbeddingModel</code> tạo vector và <code>VectorStore</code> quản lý việc lưu, lọc và tìm kiếm vector.
+This hands-on practice builds a semantic search service for Vietnamese documents using Spring AI, PostgreSQL, and PGvector. Users submit documents already extracted as plain text; the application splits the content into small chunks, generates embeddings, stores them with metadata in a vector store, and then accepts Vietnamese questions and returns the most semantically similar passages. The entire flow is organized around two core Spring AI abstractions: <code>EmbeddingModel</code> generates vectors and <code>VectorStore</code> manages storing, filtering, and searching vectors.
 
-Kết quả mong đợi là một ứng dụng có thể chạy được trong môi trường phát triển, có API ingest và search, giới hạn kết quả theo tenant, và có bộ câu hỏi để đánh giá chất lượng truy xuất. Bài thực hành tập trung vào việc ghép các thành phần thành một pipeline hoàn chỉnh. Phần đọc file, OCR hoặc connector có thể được bổ sung sau mà không phải viết lại logic embedding và tìm kiếm.
+The expected outcome is an application that runs in a development environment, exposes ingest and search APIs, scopes results by tenant, and includes a question set to evaluate retrieval quality. The practice focuses on wiring the components into a complete pipeline. File reading, OCR, or connectors can be added later without rewriting the embedding and search logic.
 
-## 1. Kiến trúc và luồng dữ liệu
+## 1. Architecture and Data Flow
 
-Dịch vụ có hai luồng độc lập.
+The service has two independent flows.
 
-**Luồng ingest** nhận văn bản nguồn, xác thực quyền, tạo mã nguồn, chia chunk, gắn metadata do máy chủ quản lý và gọi <code>VectorStore.add</code>. Với adapter PGvector, thao tác thêm tài liệu thường sử dụng <code>EmbeddingModel</code> được cấu hình để tạo vector trước khi ghi vào PostgreSQL.
+**The ingest flow** receives source text, authenticates permissions, generates a source ID, splits chunks, attaches server-managed metadata, and calls <code>VectorStore.add</code>. With the PGvector adapter, adding documents typically uses the configured <code>EmbeddingModel</code> to generate vectors before writing to PostgreSQL.
 
-**Luồng query** nhận câu hỏi, lấy tenant từ danh tính đã xác thực, tạo filter metadata ở phía máy chủ và gọi <code>VectorStore.similaritySearch</code>. Adapter có thể tạo embedding cho câu hỏi rồi truy vấn vector gần nhất. Ứng dụng trả về nội dung, tiêu đề và vị trí chunk để giao diện có thể hiển thị ngữ cảnh.
+**The query flow** receives a question, extracts the tenant from the authenticated identity, builds a server-side metadata filter, and calls <code>VectorStore.similaritySearch</code>. The adapter can generate an embedding for the question and then query the nearest vectors. The application returns the content, title, and chunk position so the UI can display context.
 
 ~~~mermaid
 flowchart TD
-    A[Van ban tai len] --> B[Xac thuc va kiem tra]
+    A[Uploaded text] --> B[Authentication and validation]
     B --> C[TokenTextSplitter]
-    C --> D[Gan metadata tin cay]
+    C --> D[Attach trusted metadata]
     D --> E[EmbeddingModel]
     E --> F[PGvector]
-    Q[Cau hoi tieng Viet] --> R[Lay tenant tu principal]
+    Q[Vietnamese question] --> R[Extract tenant from principal]
     R --> S[EmbeddingModel]
     S --> T[Similarity search + tenant filter]
     F --> T
-    T --> U[Tra ve cac chunk lien quan]
+    T --> U[Return relevant chunks]
 ~~~
 
-Mỗi chunk được lưu với các trường metadata như:
+Each chunk is stored with metadata fields such as:
 
-| Trường | Mục đích | Nguồn giá trị |
+| Field | Purpose | Value Source |
 |---|---|---|
-| <code>tenant_id</code> | Cách ly dữ liệu giữa tenant | Principal đã xác thực |
-| <code>source_id</code> | Nhóm các chunk thuộc cùng tài liệu | Máy chủ sinh |
-| <code>title</code> | Hiển thị nguồn trong kết quả | Dữ liệu đã được kiểm tra |
-| <code>chunk_index</code> | Xác định vị trí đoạn trong tài liệu | Pipeline ingest |
-| <code>language</code> | Phân loại ngôn ngữ | Chính sách ingest, ví dụ <code>vi</code> |
-| <code>ingested_at</code> | Truy vết thời điểm nhập | Đồng hồ máy chủ |
+| <code>tenant_id</code> | Isolate data across tenants | Authenticated principal |
+| <code>source_id</code> | Group chunks belonging to the same document | Server-generated |
+| <code>title</code> | Display source in results | Validated input data |
+| <code>chunk_index</code> | Identify chunk position in document | Ingest pipeline |
+| <code>language</code> | Classify language | Ingest policy, e.g. <code>vi</code> |
+| <code>ingested_at</code> | Track ingestion timestamp | Server clock |
 
-Metadata quyền truy cập phải được tạo từ danh tính và chính sách của ứng dụng. Không lấy <code>tenant_id</code> từ request body hoặc để tài liệu tự khai quyền đọc.
+Access control metadata must be derived from the application's identity and policy. Never take <code>tenant_id</code> from the request body or let the document declare its own read permissions.
 
-## 2. Chuẩn bị môi trường
+## 2. Environment Setup
 
-Cần có:
+Prerequisites:
 
-- JDK tương thích với phiên bản Spring Boot được chọn.
-- Maven hoặc Gradle.
-- Docker để chạy PostgreSQL có extension PGvector.
-- API key của embedding provider được cấu hình qua biến môi trường.
-- Một phiên bản Spring AI thống nhất giữa BOM và các starter.
+- A JDK compatible with the chosen Spring Boot version.
+- Maven or Gradle.
+- Docker to run PostgreSQL with the PGvector extension.
+- An embedding provider API key configured via an environment variable.
+- A consistent Spring AI version across the BOM and starters.
 
-Ví dụ dưới đây dùng Maven. Tên artifact và cấu hình có thể thay đổi giữa các release train của Spring AI; hãy chọn cùng một phiên bản BOM và starter theo tài liệu của phiên bản dự án.
+The examples below use Maven. Artifact names and configuration properties may vary between Spring AI release trains; choose the same BOM and starter version according to your project version's documentation.
 
-### 2.1. Khai báo dependency
+### 2.1. Declaring Dependencies
 
-Import Spring AI BOM trong phần <code>dependencyManagement</code>:
+Import the Spring AI BOM in the <code>dependencyManagement</code> section:
 
 ~~~xml
 <properties>
@@ -73,7 +73,7 @@ Import Spring AI BOM trong phần <code>dependencyManagement</code>:
 </dependencyManagement>
 ~~~
 
-Thêm các dependency cần thiết vào <code>dependencies</code>:
+Add the required dependencies to <code>dependencies</code>:
 
 ~~~xml
 <dependencies>
@@ -104,11 +104,11 @@ Thêm các dependency cần thiết vào <code>dependencies</code>:
 </dependencies>
 ~~~
 
-Starter OpenAI cung cấp <code>EmbeddingModel</code>; starter PGvector cấu hình <code>VectorStore</code> sử dụng PostgreSQL. Nếu dự án dùng một provider embeddings khác, thay starter tương ứng và giữ cấu hình vector store phù hợp với model đó.
+The OpenAI starter provides <code>EmbeddingModel</code>; the PGvector starter configures <code>VectorStore</code> backed by PostgreSQL. If your project uses another embeddings provider, swap the corresponding starter and keep a vector store configuration compatible with that model.
 
-### 2.2. Chạy PostgreSQL và PGvector
+### 2.2. Running PostgreSQL and PGvector
 
-Tạo file Compose trong dự án thực hành:
+Create a Compose file in the practice project:
 
 ~~~yaml
 services:
@@ -128,17 +128,17 @@ volumes:
   semantic_search_data:
 ~~~
 
-Khởi động database:
+Start the database:
 
 ~~~bash
 docker compose up -d
 ~~~
 
-Image đã tích hợp PGvector. Tài khoản và mật khẩu ở trên chỉ dành cho môi trường local; môi trường chia sẻ hoặc production cần secret riêng, quyền database tối thiểu và quản lý schema bằng migration.
+The image comes with PGvector pre-installed. The username and password above are for local development only; shared or production environments require separate secrets, least-privilege database permissions, and controlled schema migrations.
 
-### 2.3. Cấu hình ứng dụng
+### 2.3. Application Configuration
 
-Ví dụ <code>application.yml</code>:
+Example <code>application.yml</code>:
 
 ~~~yaml
 spring:
@@ -162,17 +162,17 @@ spring:
         distance-type: COSINE_DISTANCE
 ~~~
 
-Thiết lập biến môi trường <code>OPENAI_API_KEY</code> trước khi chạy ứng dụng. Model <code>text-embedding-3-small</code> thường trả vector 1536 chiều theo cấu hình mặc định; kích thước cột vector trong PGvector phải khớp với số chiều thực tế của model và cấu hình embedding. Nếu đổi model hoặc yêu cầu số chiều khác, cần kiểm tra lại schema và tạo lại embeddings tương ứng.
+Set the <code>OPENAI_API_KEY</code> environment variable before running the application. The <code>text-embedding-3-small</code> model typically returns 1536-dimensional vectors by default; the vector column size in PGvector must match the actual dimensions of the model and embedding configuration. If you switch models or request a different dimension count, verify the schema and regenerate the corresponding embeddings.
 
-<code>initialize-schema: true</code> thuận tiện cho môi trường học tập. Với production, nên quản lý extension, bảng, index và quyền bằng migration có kiểm soát, sau khi xác minh adapter đang dùng yêu cầu schema nào.
+<code>initialize-schema: true</code> is convenient for learning environments. In production, manage extensions, tables, indexes, and permissions with controlled migrations after verifying the schema required by the adapter in use.
 
-## 3. Xây dựng API ingest
+## 3. Building the Ingest API
 
-Trong bài thực hành, API nhận tiêu đề và nội dung văn bản UTF-8. Đây là điểm vào đơn giản để tập trung vào pipeline ngữ nghĩa. Khi triển khai thật, có thể thay phần nhận nội dung bằng upload file, object storage hoặc connector; các bước chia chunk, gắn metadata và ghi vector vẫn giữ nguyên.
+In this practice, the API accepts a title and UTF-8 text content. This is a simple entry point to keep the focus on the semantic pipeline. In real deployments, you can replace the content input with file uploads, object storage, or connectors; the chunking, metadata attachment, and vector write steps remain the same.
 
-### 3.1. Định nghĩa request và response
+### 3.1. Defining Request and Response DTOs
 
-Đặt mỗi public record trong một file Java riêng cùng tên lớp, ví dụ <code>IngestDocumentRequest.java</code> và <code>IngestDocumentResponse.java</code>.
+Place each public record in a separate Java file with the same class name, e.g. <code>IngestDocumentRequest.java</code> and <code>IngestDocumentResponse.java</code>.
 
 ~~~java
 import jakarta.validation.constraints.NotBlank;
@@ -196,11 +196,11 @@ public record IngestDocumentResponse(
 }
 ~~~
 
-Giới hạn kích thước ở DTO là lớp kiểm tra ban đầu. Ứng dụng cũng cần giới hạn request body ở web server hoặc reverse proxy để không phải đọc một payload quá lớn vào bộ nhớ trước khi validation chạy.
+Size limits on the DTO are the first validation layer. The application also needs request body size limits at the web server or reverse proxy so that an oversized payload is not read into memory before validation runs.
 
-### 3.2. Chia chunk và ghi VectorStore
+### 3.2. Chunking and Writing to VectorStore
 
-Dùng <code>TokenTextSplitter</code> để chia văn bản thành các đoạn phù hợp cho embedding. Token splitter xử lý theo giới hạn token thay vì chỉ cắt chuỗi ở một số ký tự cố định. Cấu hình mặc định thích hợp để bắt đầu thử nghiệm; sau đó cần điều chỉnh theo model, độ dài tài liệu và chất lượng truy xuất tiếng Việt.
+Use <code>TokenTextSplitter</code> to split text into passages suitable for embedding. A token splitter operates on token limits rather than cutting strings at a fixed character count. The default configuration is suitable for initial experimentation; afterward, tune it based on the model, document length, and Vietnamese retrieval quality.
 
 ~~~java
 import org.springframework.ai.document.Document;
@@ -250,7 +250,7 @@ public class DocumentIngestionService {
         for (int index = 0; index < splitDocuments.size(); index++) {
             Document splitDocument = splitDocuments.get(index);
 
-            // Sao chép metadata và ghi đè các trường bảo mật từ máy chủ.
+            // Copy metadata and overwrite security fields from the server.
             Map<String, Object> metadata =
                     new HashMap<>(splitDocument.getMetadata());
             metadata.put("tenant_id", tenantId);
@@ -270,11 +270,11 @@ public class DocumentIngestionService {
 
         if (chunks.isEmpty()) {
             throw new IllegalArgumentException(
-                    "Nội dung không tạo được chunk hợp lệ"
+                    "Content did not produce any valid chunks"
             );
         }
 
-        // VectorStore dùng EmbeddingModel đã được cấu hình để tạo vector.
+        // VectorStore uses the configured EmbeddingModel to generate vectors.
         vectorStore.add(chunks);
 
         return new IngestDocumentResponse(sourceId, chunks.size());
@@ -282,13 +282,13 @@ public class DocumentIngestionService {
 }
 ~~~
 
-Đoạn mã thể hiện một lần ingest mới. <code>sourceId</code> do máy chủ sinh, còn <code>tenantId</code> được truyền từ principal đã xác thực. Metadata được sao chép từ chunk rồi ghi đè các trường quyền bằng dữ liệu tin cậy. Điều này ngăn nội dung đầu vào tự đặt tenant hoặc nguồn sở hữu.
+This code demonstrates a fresh ingest. <code>sourceId</code> is generated by the server, while <code>tenantId</code> is passed from the authenticated principal. Metadata is copied from the chunk and then permission fields are overwritten with trusted data. This prevents input content from setting its own tenant or source ownership.
 
-Các ID chunk trong ví dụ ổn định trong phạm vi một <code>sourceId</code>. Nếu client gửi lại cùng request, ví dụ sẽ tạo một nguồn mới. Một ứng dụng thực tế cần idempotency key gắn với tenant và thao tác ingest để tránh tạo bản sao khi client retry. Khi cập nhật tài liệu đã có, cần có chiến lược thay thế toàn bộ chunk của nguồn, xử lý các chunk cũ bị dư khi nội dung ngắn lại và phục hồi nếu ghi dở dang. Hành vi upsert hoặc delete theo filter còn phụ thuộc adapter và backend.
+Chunk IDs in this example are stable within a single <code>sourceId</code>. If the client resends the same request, the example creates a new source. A production application needs an idempotency key tied to the tenant and ingest operation to avoid creating duplicates when clients retry. When updating an existing document, you need a strategy to replace all chunks of the source, clean up leftover old chunks when content shrinks, and recover from partial writes. Upsert or delete-by-filter behavior depends on the adapter and backend.
 
-### 3.3. Lấy tenant từ danh tính đã xác thực
+### 3.3. Extracting Tenant from Authenticated Identity
 
-Ví dụ này giả định ứng dụng đã cấu hình Spring Security và principal có trường tenant:
+This example assumes the application has Spring Security configured and the principal has a tenant field:
 
 ~~~java
 public record AppPrincipal(
@@ -298,11 +298,11 @@ public record AppPrincipal(
 }
 ~~~
 
-Trong hệ thống thật, principal phải được tạo từ token/session đã xác minh. Không để client tự gửi tenant ID trong body rồi dùng trực tiếp cho ingest hoặc search.
+In a real system, the principal must be built from a verified token/session. Never let clients send a tenant ID in the request body and use it directly for ingest or search.
 
-## 4. Xây dựng API tìm kiếm ngữ nghĩa
+## 4. Building the Semantic Search API
 
-Tìm kiếm cần thực hiện hai việc: tạo vector cho câu hỏi và tìm những vector gần nhất. Ứng dụng dùng filter metadata để giới hạn tài liệu theo tenant của người đang đăng nhập.
+Search needs to do two things: generate a vector for the question and find the nearest vectors. The application uses a metadata filter to restrict documents to the logged-in user's tenant.
 
 ~~~java
 import org.springframework.ai.document.Document;
@@ -330,7 +330,7 @@ public class SemanticSearchService {
             int requestedTopK) {
 
         if (question == null || question.isBlank()) {
-            throw new IllegalArgumentException("Câu hỏi không được để trống");
+            throw new IllegalArgumentException("Question must not be blank");
         }
 
         int topK = Math.max(1, Math.min(requestedTopK, 20));
@@ -372,15 +372,15 @@ public record SearchHit(
 }
 ~~~
 
-Đặt <code>SearchHit</code> trong file riêng <code>SearchHit.java</code>. Các lớp ví dụ cần nằm trong package mà controller và service cùng truy cập được.
+Place <code>SearchHit</code> in a separate file <code>SearchHit.java</code>. The example classes must be in a package accessible to both the controller and the service.
 
-<code>SearchRequest</code> nhận câu hỏi, số lượng kết quả và biểu thức filter. Filter được xây dựng từ <code>tenantId</code> của principal; không nhận filter expression tùy ý từ client. Adapter sẽ dùng <code>EmbeddingModel</code> đã cấu hình để biến câu hỏi thành vector trước khi tìm kiếm nếu API tìm kiếm của adapter hoạt động theo query text.
+<code>SearchRequest</code> accepts the question, the number of results, and the filter expression. The filter is built from the principal's <code>tenantId</code>; never accept an arbitrary filter expression from the client. The adapter uses the configured <code>EmbeddingModel</code> to convert the question into a vector before searching if the adapter's search API operates on query text.
 
-Một filter metadata chỉ có hiệu lực khi adapter hỗ trợ và thực thi filter đúng cách. Hãy xác minh với PGvector bằng integration test rằng dữ liệu của tenant khác không xuất hiện trong kết quả. Với dữ liệu nhạy cảm, nên bổ sung kiểm soát quyền ở tầng API và database theo mô hình bảo mật của hệ thống.
+A metadata filter is only effective if the adapter supports and executes the filter properly. Verify with PGvector via integration tests that data from another tenant does not appear in results. For sensitive data, add access checks at the API and database layers according to your system's security model.
 
-## 5. Kết nối hai API
+## 5. Connecting Both APIs
 
-Controller kết hợp service ingest và search. <code>AppPrincipal</code> là principal do cấu hình bảo mật của ứng dụng cung cấp.
+The controller wires the ingest and search services together. <code>AppPrincipal</code> is the principal provided by the application's security configuration.
 
 ~~~java
 import jakarta.validation.Valid;
@@ -432,11 +432,11 @@ public class SemanticSearchController {
 }
 ~~~
 
-Trong cấu hình bảo mật thực tế, hai endpoint phải yêu cầu xác thực. Nếu principal không có tenant hoặc người dùng không được phép ingest, controller/service cần từ chối request bằng lỗi phù hợp. Có thể bổ sung phân quyền riêng cho thao tác quản lý nguồn và thao tác tìm kiếm.
+In an actual security configuration, both endpoints must require authentication. If the principal has no tenant or the user is not permitted to ingest, the controller/service should reject the request with an appropriate error. You can add separate authorization rules for source management and search operations.
 
-## 6. Chạy thử với tài liệu tiếng Việt
+## 6. Testing with Vietnamese Documents
 
-Sau khi khởi động PostgreSQL và chạy Spring Boot, gửi một tài liệu mẫu. Thay token minh họa bằng access token hợp lệ của ứng dụng:
+After starting PostgreSQL and running Spring Boot, send a sample document. Replace the placeholder token with a valid access token for your application:
 
 ~~~bash
 curl -X POST http://localhost:8080/api/documents \
@@ -448,7 +448,7 @@ curl -X POST http://localhost:8080/api/documents \
   }'
 ~~~
 
-Response ví dụ:
+Example response:
 
 ~~~json
 {
@@ -457,9 +457,9 @@ Response ví dụ:
 }
 ~~~
 
-Mã nguồn và số chunk thực tế sẽ khác tùy nội dung, tokenizer và cấu hình splitter.
+The actual source ID and chunk count will differ depending on the content, tokenizer, and splitter configuration.
 
-Thêm tài liệu thứ hai để tạo tập dữ liệu có nhiều chủ đề:
+Add a second document to create a dataset with multiple topics:
 
 ~~~bash
 curl -X POST http://localhost:8080/api/documents \
@@ -471,7 +471,7 @@ curl -X POST http://localhost:8080/api/documents \
   }'
 ~~~
 
-Sau đó đặt câu hỏi theo ý nghĩa thay vì lặp nguyên văn tài liệu:
+Then ask a question by meaning rather than repeating exact text from the document:
 
 ~~~bash
 curl --get http://localhost:8080/api/search \
@@ -480,9 +480,9 @@ curl --get http://localhost:8080/api/search \
   --data-urlencode "topK=5"
 ~~~
 
-Kết quả kỳ vọng là đoạn nói về PGvector và chỉ mục vector được xếp gần đầu. Đây là kỳ vọng kiểm thử, không phải thứ tự cố định: kết quả phụ thuộc model embeddings, chunk, dữ liệu và cấu hình index.
+The expected result is that the passage about PGvector and vector indexes ranks near the top. This is a test expectation, not a guaranteed fixed order: results depend on the embeddings model, chunking, data, and index configuration.
 
-Thử một câu hỏi khác:
+Try another question:
 
 ~~~bash
 curl --get http://localhost:8080/api/search \
@@ -491,123 +491,123 @@ curl --get http://localhost:8080/api/search \
   --data-urlencode "topK=5"
 ~~~
 
-Đoạn giải thích embeddings nên xuất hiện trong kết quả. Nếu hai tenant có dữ liệu riêng, hãy đăng nhập bằng hai principal khác nhau và xác nhận mỗi tenant chỉ nhìn thấy tài liệu của mình.
+The passage explaining embeddings should appear in the results. If two tenants have separate data, sign in with two different principals and confirm each tenant only sees its own documents.
 
-## 7. Đánh giá chất lượng truy xuất
+## 7. Evaluating Retrieval Quality
 
-Một API trả về kết quả không có nghĩa công cụ tìm kiếm đã hữu ích. Hãy tạo một bộ câu hỏi tiếng Việt và gắn với tài liệu hoặc chunk kỳ vọng. Bộ dữ liệu nhỏ có thể bắt đầu như sau:
+An API returning results does not mean the search engine is already useful. Create a Vietnamese question set and map each question to expected documents or chunks. A small dataset can start like this:
 
-| Câu hỏi | Tài liệu liên quan kỳ vọng | Mục tiêu kiểm tra |
+| Question | Expected Relevant Document | Test Goal |
 |---|---|---|
-| Embedding biểu diễn nội dung như thế nào? | Embedding và tìm kiếm ngữ nghĩa | Truy xuất theo khái niệm |
-| PGvector hỗ trợ loại chỉ mục nào? | PGvector và chỉ mục vector | Truy xuất thuật ngữ kỹ thuật |
-| Chunk quá nhỏ gây ảnh hưởng gì? | Tài liệu về chunking | Truy xuất quan hệ nguyên nhân |
-| Vì sao phải lọc theo tenant? | Tài liệu về metadata và phân quyền | Truy xuất chính sách truy cập |
-| Khi nào cần đánh giá recall@k? | Tài liệu đánh giá retrieval | Truy xuất nội dung đánh giá |
+| How do embeddings represent content? | Embedding and semantic search | Concept retrieval |
+| Which index types does PGvector support? | PGvector and vector indexes | Technical term retrieval |
+| What happens if chunks are too small? | Document on chunking | Causal relationship retrieval |
+| Why filter by tenant? | Document on metadata and authorization | Access policy retrieval |
+| When should recall@k be evaluated? | Retrieval evaluation document | Evaluation content retrieval |
 
-Với mỗi câu hỏi, ghi lại tập tài liệu liên quan đã được chuyên gia xác nhận. Sau đó tính các chỉ số:
+For each question, record the set of relevant documents verified by a subject-matter expert. Then compute the metrics:
 
 \[
 Precision@k =
-\frac{\text{số kết quả liên quan trong top-k}}{k}
+\frac{\text{number of relevant results in top-k}}{k}
 \]
 
 \[
 Recall@k =
-\frac{\text{số tài liệu liên quan trong top-k}}
-{\text{tổng số tài liệu liên quan đã gán nhãn}}
+\frac{\text{number of relevant documents in top-k}}
+{\text{total number of labeled relevant documents}}
 \]
 
-MRR (Mean Reciprocal Rank) đo vị trí xuất hiện của kết quả liên quan đầu tiên. Nếu kết quả đúng thường nằm ở vị trí đầu, reciprocal rank cao hơn. Nên đánh giá cả trường hợp không có tài liệu phù hợp để kiểm tra hệ thống có trả về tập rỗng hợp lý hay không.
+MRR (Mean Reciprocal Rank) measures the rank position of the first relevant result. If the correct result usually appears near the top, the reciprocal rank is higher. You should also evaluate cases where no matching document exists to verify whether the system returns an appropriate empty set.
 
-Khi thay chunk size, overlap, model embeddings, distance metric hoặc topK, hãy chạy lại cùng bộ câu hỏi. So sánh recall@k, precision@k, MRR và latency. Không chọn cấu hình chỉ vì truy vấn nhanh hơn nếu kết quả liên quan bị tụt đáng kể.
+When changing chunk size, overlap, embeddings model, distance metric, or topK, re-run the same question set. Compare recall@k, precision@k, MRR, and latency. Never pick a configuration solely because queries are faster if relevant results drop significantly.
 
-## 8. Tinh chỉnh chunking cho tiếng Việt
+## 8. Tuning Chunking for Vietnamese
 
-Tài liệu tiếng Việt có thể chứa dấu câu, tiêu đề, bảng, danh sách và các đoạn văn có độ dài rất khác nhau. Chunk quá lớn đưa nhiều chủ đề vào một vector; chunk quá nhỏ làm mất ngữ cảnh và tăng số lần gọi embedding.
+Vietnamese documents can contain diacritics, headings, tables, lists, and paragraphs of widely varying lengths. Chunks that are too large pack multiple topics into one vector; chunks that are too small lose context and increase embedding API calls.
 
-Bắt đầu với cấu hình splitter mặc định, sau đó thử các chiến lược:
+Start with the default splitter configuration, then try these strategies:
 
-- Chia theo tiêu đề và đoạn văn trước khi áp dụng giới hạn token.
-- Giữ câu hoặc đoạn văn cùng nhau khi có thể.
-- Giữ metadata nguồn và vị trí chunk để hiển thị trích dẫn.
-- Thử các kích thước chunk khác nhau trên cùng bộ câu hỏi.
-- Chỉ thêm overlap khi kết quả đánh giá cho thấy ranh giới chunk làm mất ngữ cảnh.
-- Kiểm tra tài liệu có bảng, mã nguồn và danh sách vì cách chia theo câu có thể không phù hợp.
+- Split by headings and paragraphs before applying token limits.
+- Keep sentences or paragraphs together whenever possible.
+- Retain source metadata and chunk position to display citations.
+- Test different chunk sizes on the same question set.
+- Only add overlap when evaluation results show chunk boundaries cause context loss.
+- Inspect documents containing tables, source code, and lists because sentence-based splitting may not work well for them.
 
-Không mặc định số từ cách nhau bằng khoảng trắng tương ứng với số token của embedding model. Tiếng Việt có cách biểu diễn từ và token phụ thuộc tokenizer. Nên dùng token splitter tương thích hoặc đo token thực tế từ provider khi có thể.
+Do not assume space-separated word counts equal the embedding model's token count. Vietnamese word and token representations depend on the tokenizer. Use a compatible token splitter or measure actual token counts from the provider when possible.
 
-## 9. Metadata, phân quyền và vòng đời tài liệu
+## 9. Metadata, Authorization, and Document Lifecycle
 
-Metadata làm cho kết quả vector có thể lọc và quản lý. Ngoài tenant, source và title, ứng dụng có thể lưu loại nguồn, ngày hiệu lực, phiên bản tài liệu, nhãn truy cập hoặc trạng thái xử lý. Chỉ lưu những trường cần cho tìm kiếm, phân quyền, truy vết và giao diện.
+Metadata makes vector results filterable and manageable. Besides tenant, source, and title, an application can store source type, effective date, document version, access labels, or processing status. Only store fields needed for search, authorization, traceability, and the UI.
 
-Một số quy tắc quan trọng:
+Important rules:
 
-1. Gắn tenant từ principal đã xác thực.
-2. Tạo source ID và chunk ID ở phía máy chủ.
-3. Không cho metadata của tài liệu ghi đè trường bảo mật.
-4. Tạo filter ở phía server cho mọi query.
-5. Kiểm tra filter bằng integration test với nhiều tenant.
-6. Khi tài liệu được thay thế hoặc thu hồi, xóa hoặc vô hiệu hóa toàn bộ chunk liên quan.
-7. Theo dõi phiên bản embedding model và pipeline để biết khi nào phải tái tạo vector.
+1. Attach tenant from the authenticated principal.
+2. Generate source ID and chunk ID on the server side.
+3. Do not allow document metadata to overwrite security fields.
+4. Build filters on the server side for every query.
+5. Verify filters with multi-tenant integration tests.
+6. When a document is replaced or revoked, delete or deactivate all associated chunks.
+7. Track the embedding model and pipeline version to know when vectors must be regenerated.
 
-Nếu re-ingest tài liệu, tránh để lại chunk cũ khi nội dung mới ngắn hơn. Một chiến lược an toàn hơn là ghi các chunk vào generation mới, kiểm tra đủ số lượng và metadata, rồi chuyển generation đang hoạt động. Có thể dùng trạng thái nguồn và manifest trong database nghiệp vụ để quản lý quá trình này. Chi tiết transaction và phục hồi ghi dở dang cần được thiết kế theo khả năng của adapter.
+When re-ingesting a document, avoid leaving stale chunks behind if the new content is shorter. A safer strategy is to write chunks into a new generation, verify chunk counts and metadata, and then switch the active generation. You can use source status and a manifest in the operational database to manage this process. Transaction details and partial-write recovery should be designed around the adapter's capabilities.
 
-## 10. Kiểm thử và xử lý lỗi
+## 10. Testing and Error Handling
 
-Nên có ít nhất ba lớp kiểm thử.
+You should have at least three layers of testing.
 
-**Unit test** cho phần validation, tạo metadata, sinh source/chunk ID, giới hạn topK và chuyển đổi kết quả. Các test này không cần gọi embedding provider thật.
+**Unit tests** cover validation, metadata creation, source/chunk ID generation, topK clamping, and result mapping. These tests do not need to call a real embedding provider.
 
-**Integration test** cho PostgreSQL/PGvector và adapter Spring AI. Kiểm tra tạo schema, ghi vector, tìm kiếm, filter metadata, chiều vector và xóa dữ liệu. Có thể dùng Testcontainers với image PGvector để có môi trường gần production. Dùng embedding model giả hoặc fixture vector có chiều cố định để test không phụ thuộc mạng; dành một bộ kiểm thử riêng cho provider thật.
+**Integration tests** cover PostgreSQL/PGvector and the Spring AI adapter. Verify schema creation, vector writes, search, metadata filtering, vector dimensions, and deletion. You can use Testcontainers with a PGvector image for a production-like environment. Use a fake embedding model or fixed-dimension vector fixtures so tests do not depend on the network; keep a separate test suite for the real provider.
 
-**Evaluation test** chạy bộ câu hỏi đã gán nhãn, tính recall@k, precision@k và MRR. Lưu lại model, chunk config, topK, filter và phiên bản dữ liệu để so sánh giữa các lần thay đổi.
+**Evaluation tests** run the labeled question set and compute recall@k, precision@k, and MRR. Record the model, chunk config, topK, filter, and data version to compare across changes.
 
-Ma trận lỗi cần kiểm tra:
+Error matrix to verify:
 
-| Tình huống | Dấu hiệu | Cách xử lý |
+| Scenario | Symptom | Resolution |
 |---|---|---|
-| Thiếu API key | Provider từ chối request | Kiểm tra secret và cấu hình khởi động |
-| Vector dimension không khớp | Backend báo lỗi chiều vector | Đồng bộ model, dimensions và schema; tái tạo vector khi đổi model |
-| PostgreSQL chưa có extension | Không tạo được vector column/index | Cài PGvector và chạy migration phù hợp |
-| Ingest không tạo chunk | Response báo nội dung rỗng hoặc chunk count bằng 0 | Kiểm tra nội dung sau chuẩn hóa và giới hạn splitter |
-| Search không có kết quả | Danh sách rỗng | Kiểm tra ingest, tenant filter, topK và dữ liệu đã commit |
-| Kết quả sai chủ đề | Recall hoặc MRR thấp | Xem chunk, nội dung nguồn, model, filter và bộ câu hỏi |
-| Query chậm | p95 tăng | Đo query embedding, pool wait, index search và post-process |
-| Ghi dở dang | Một phần chunk đã lưu | Dùng manifest, idempotency và quy trình reconcile |
+| Missing API key | Provider rejects request | Check secret and startup configuration |
+| Vector dimension mismatch | Backend reports dimension error | Align model, dimensions, and schema; regenerate vectors when changing models |
+| PostgreSQL missing extension | Cannot create vector column/index | Install PGvector and run appropriate migration |
+| Ingest produces no chunks | Response reports empty content or chunk count of 0 | Check content after normalization and splitter limits |
+| Search returns no results | Empty list | Check ingest, tenant filter, topK, and committed data |
+| Off-topic results | Low recall or MRR | Inspect chunks, source content, model, filter, and question set |
+| Slow queries | Increased p95 | Measure query embedding, pool wait, index search, and post-processing |
+| Partial write | Only some chunks stored | Use manifest, idempotency, and a reconciliation process |
 
-Không retry vô hạn với lỗi cấu hình như dimension mismatch hoặc thiếu extension. Retry có giới hạn chỉ phù hợp với lỗi tạm thời; các lỗi dữ liệu hoặc cấu hình cần được phân loại và xử lý rõ ràng.
+Do not retry indefinitely on configuration errors such as dimension mismatch or missing extensions. Bounded retries are only appropriate for transient errors; data or configuration errors must be classified and handled explicitly.
 
-## 11. Quan sát hiệu năng và chi phí
+## 11. Observing Performance and Cost
 
-Tạo timer cho các giai đoạn source read, parse/chunk, embedding, vector write, query embedding và vector search. Với adapter gộp embedding vào <code>VectorStore.add</code> hoặc <code>similaritySearch</code>, cần xác minh ranh giới span trước khi diễn giải metric để không đếm trùng thời gian.
+Create timers for the stages of source read, parse/chunk, embedding, vector write, query embedding, and vector search. For adapters that bundle embedding inside <code>VectorStore.add</code> or <code>similaritySearch</code>, verify span boundaries before interpreting metrics so you do not double-count durations.
 
-Các chỉ số nên theo dõi:
+Metrics to track:
 
-- Số tài liệu, số chunk và byte được ingest.
-- Token hoặc số văn bản gửi đến embedding provider.
-- Batch size, retry, lỗi và thời gian embedding.
-- Thời gian ghi, số vector và thời gian index sẵn sàng truy vấn.
-- Query p50/p95/p99, topK, số kết quả và filter.
-- Recall@k, precision@k và MRR trên bộ đánh giá.
-- Chi phí embedding theo tài liệu hoặc theo lượng token nếu provider cung cấp dữ liệu sử dụng.
+- Number of documents, chunks, and bytes ingested.
+- Tokens or number of texts sent to the embedding provider.
+- Batch size, retries, errors, and embedding latency.
+- Write duration, vector count, and time until indexes are query-ready.
+- Query p50/p95/p99, topK, result count, and filters.
+- Recall@k, precision@k, and MRR on the evaluation set.
+- Embedding cost per document or per token if the provider supplies usage data.
 
-Không đưa toàn bộ nội dung tài liệu, câu hỏi, API key hoặc URL chứa token vào log. Dùng source ID, trace ID và các nhãn có cardinality giới hạn để điều tra. Khi tăng batch size hoặc concurrency, phải quan sát cả throughput, latency và tỷ lệ throttling.
+Do not log full document contents, questions, API keys, or URLs containing tokens. Use source ID, trace ID, and bounded-cardinality tags for troubleshooting. When increasing batch size or concurrency, monitor throughput, latency, and throttling rates together.
 
-## 12. Checklist hoàn thành bài thực hành
+## 12. Practice Completion Checklist
 
-- [ ] PostgreSQL với PGvector chạy được.
-- [ ] Spring AI BOM và các starter tương thích cùng release train.
-- [ ] Embedding API key được lấy từ biến môi trường hoặc secret store.
-- [ ] Kích thước vector trong PGvector khớp model embeddings.
-- [ ] API ingest kiểm tra title, content và giới hạn kích thước.
-- [ ] Nội dung được chia chunk và giữ metadata nguồn.
-- [ ] Tenant metadata được gắn từ principal phía server.
-- [ ] API search tạo filter metadata ở phía server.
-- [ ] Hai tài liệu tiếng Việt khác chủ đề được ingest và truy vấn thử.
-- [ ] Kiểm thử xác nhận cách ly dữ liệu giữa hai tenant.
-- [ ] Bộ câu hỏi đánh giá có nhãn liên quan và đo recall@k/precision@k/MRR.
-- [ ] Có kế hoạch idempotency, cập nhật và xóa chunk khi tài liệu thay đổi.
-- [ ] Có metric cho latency, throughput, retry, lỗi và chi phí embedding.
+- [ ] PostgreSQL with PGvector is up and running.
+- [ ] Spring AI BOM and starters match the same release train.
+- [ ] Embedding API key is loaded from an environment variable or secret store.
+- [ ] Vector dimensions in PGvector match the embeddings model.
+- [ ] Ingest API validates title, content, and size limits.
+- [ ] Content is chunked and preserves source metadata.
+- [ ] Tenant metadata is attached from the server-side principal.
+- [ ] Search API builds metadata filters on the server side.
+- [ ] Two Vietnamese documents on different topics are ingested and queried.
+- [ ] Tests confirm data isolation between two tenants.
+- [ ] Evaluation question set has relevance labels and measures recall@k/precision@k/MRR.
+- [ ] A plan is in place for idempotency, updates, and chunk deletion when documents change.
+- [ ] Metrics exist for latency, throughput, retries, errors, and embedding cost.
 
-Sau bài thực hành, ứng dụng đã có một đường đi hoàn chỉnh từ văn bản tiếng Việt đến vector và từ câu hỏi đến các đoạn tài liệu liên quan. Giá trị của công cụ không chỉ nằm ở việc truy vấn trả về kết quả, mà còn ở khả năng giải thích nguồn của từng chunk, giới hạn dữ liệu theo tenant, đo được hiệu năng và đánh giá chất lượng bằng bộ câu hỏi có nhãn. Khi thay nguồn văn bản demo bằng file reader hoặc connector thật, hãy giữ nguyên các ranh giới kiểm tra, metadata và đánh giá để pipeline có thể mở rộng an toàn.
+After completing this practice, your application has a full end-to-end path from Vietnamese text to vectors and from questions to relevant document passages. The value of the tool lies not only in returning search results, but also in explaining the source of each chunk, scoping data by tenant, measuring performance, and evaluating quality with a labeled question set. When replacing the demo text input with a real file reader or connector, keep the same validation, metadata, and evaluation boundaries so the pipeline can scale safely.

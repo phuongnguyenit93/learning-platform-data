@@ -1,12 +1,12 @@
-# Ví dụ điều hướng
+# Navigation Example
 
-Một client quản lý đơn hàng cần bắt đầu từ API, tìm collection đơn hàng, chọn một đơn cụ thể, đọc chi tiết rồi thực hiện thao tác hủy nếu đơn vẫn đang chờ xử lý. Nếu client tự ghép các đường dẫn như `/api/orders`, `/api/orders/{id}` và `/api/orders/{id}/cancellation`, nó phụ thuộc vào cấu trúc route của server. Khi API thay đổi đường dẫn, client phải được sửa theo.
+An order management client needs to start from the API, find the order collection, select a specific order, read its details, and then perform a cancellation if the order is still pending. If the client hard-codes paths such as `/api/orders`, `/api/orders/{id}`, and `/api/orders/{id}/cancellation`, it becomes coupled to the server's route structure. When the API changes its paths, the client must be updated accordingly.
 
-Spring HATEOAS cho phép server trả representation kèm các link mô tả tài nguyên và thao tác có thể khám phá. Client bắt đầu tại một URI đã biết, sau đó đi theo relation và `href` mà response cung cấp. Bài này xây dựng một luồng điều hướng hoàn chỉnh cho Orders API: **API root → collection → item → action**.
+Spring HATEOAS allows the server to return representations accompanied by links describing discoverable resources and operations. The client starts at a known URI, then follows the relations and `href` values provided by the response. This lesson builds a complete navigation flow for the Orders API: **API root → collection → item → action**.
 
-## Luồng điều hướng tổng thể
+## Overall navigation flow
 
-Giả sử client chỉ được cấu hình URI gốc `https://api.example.com/api`. Từ URI đó, client khám phá các tài nguyên:
+Suppose the client is only configured with the root URI `https://api.example.com/api`. From that URI, the client discovers the resources:
 
 ```text
 Client
@@ -23,29 +23,29 @@ Orders collection
   v
 Order item
   |
-  | rel="acme:cancel" (nếu đơn còn PENDING)
+  | rel="acme:cancel" (if order is still PENDING)
   v
 Cancellation action
   |
-  | POST theo hợp đồng của relation
+  | POST per relation contract
   v
 Updated order representation
 ```
 
-Mỗi bước đều lấy target URI từ response hiện tại. Client không cần suy ra path từ ID hoặc tự tạo query string. `relation` cho biết ý nghĩa của link; `href` cho biết nơi cần điều hướng.
+Each step obtains the target URI from the current response. The client does not need to derive paths from IDs or manually build query strings. `relation` states the link's meaning; `href` states where to navigate.
 
-## Xây dựng các relation của Orders API
+## Defining the Orders API relations
 
-API dùng hai extension relations:
+The API uses two extension relations:
 
-| Relation URI | CURIE trong HAL | Ý nghĩa |
+| Relation URI | CURIE in HAL | Meaning |
 | --- | --- | --- |
-| `https://api.example.com/rels/orders` | `acme:orders` | Collection các đơn hàng mà client hiện tại có thể truy cập. |
-| `https://api.example.com/rels/cancel` | `acme:cancel` | Target thực hiện yêu cầu hủy đơn hàng nếu trạng thái và quyền cho phép. |
+| `https://api.example.com/rels/orders` | `acme:orders` | Collection of orders accessible to the current client. |
+| `https://api.example.com/rels/cancel` | `acme:cancel` | Target to execute an order cancellation request if state and permissions allow. |
 
-`self` là relation chuẩn dùng để trỏ đến chính resource hiện tại. Các relation riêng của API dùng URI do tổ chức kiểm soát. Không dùng chuỗi ngắn tùy ý làm extension relation nếu API cần công bố relation theo HAL; CURIE giúp rút gọn URI trong JSON.
+`self` is the standard relation used to point to the current resource itself. API-specific relations use URIs controlled by the organization. Do not use arbitrary short strings as extension relations if the API needs to advertise relations in HAL; CURIEs help shorten URIs in JSON.
 
-Khai báo relation tập trung:
+Centralized relation declaration:
 
 ```java
 import org.springframework.hateoas.LinkRelation;
@@ -63,7 +63,7 @@ final class OrderRelations {
 }
 ```
 
-Định nghĩa CURIE provider cho HAL:
+Defining a CURIE provider for HAL:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -84,11 +84,11 @@ class HypermediaConfiguration {
 }
 ```
 
-Khi serialize HAL, relation URI `https://api.example.com/rels/orders` có thể xuất hiện dưới tên `acme:orders`. CURIE là cách viết tắt trong representation; định danh đầy đủ vẫn là URI relation đã khai báo.
+When serialized to HAL, the relation URI `https://api.example.com/rels/orders` can appear under the name `acme:orders`. A CURIE is a shorthand in the representation; the full identifier remains the declared relation URI.
 
-## Bước 1: Tạo API root
+## Step 1: Creating the API root
 
-API root là điểm bắt đầu mà client biết trước. Root không cần chứa toàn bộ dữ liệu đơn hàng; nó chỉ công bố các resource chính và link tự tham chiếu.
+The API root is the starting point known to the client in advance. The root does not need to contain all order data; it only advertises primary resources and a self-referential link.
 
 ```java
 import org.springframework.hateoas.EntityModel;
@@ -105,7 +105,7 @@ class ApiRootController {
     @GetMapping(path = "/api", produces = MediaTypes.HAL_JSON_VALUE)
     EntityModel<ApiInfo> root() {
         return EntityModel.of(
-            new ApiInfo("Orders API", "Quản lý đơn hàng"),
+            new ApiInfo("Orders API", "Order management"),
             linkTo(methodOn(ApiRootController.class).root()).withSelfRel(),
             linkTo(methodOn(OrderController.class).all())
                 .withRel(OrderRelations.ORDERS)
@@ -117,14 +117,14 @@ record ApiInfo(String name, String description) {
 }
 ```
 
-`linkTo(methodOn(...))` lấy URI từ mapping của controller. Khi mapping collection đổi, link được tạo từ mapping mới mà không cần client biết route mới. `methodOn(...)` tạo proxy để ghi nhận method và tham số, không gọi thân controller hoặc service.
+`linkTo(methodOn(...))` obtains the URI from the controller mapping. When the collection mapping changes, the link is generated from the new mapping without requiring the client to know the new route. `methodOn(...)` creates a proxy to record the method and arguments without invoking the controller or service body.
 
-Một root response HAL minh họa:
+An illustrative HAL root response:
 
 ```json
 {
   "name": "Orders API",
-  "description": "Quản lý đơn hàng",
+  "description": "Order management",
   "_links": {
     "self": {
       "href": "https://api.example.com/api"
@@ -143,13 +143,13 @@ Một root response HAL minh họa:
 }
 ```
 
-Client chỉ cần biết URI `/api` và media type `application/hal+json`. Nó tìm relation `acme:orders` để đến collection.
+The client only needs to know the `/api` URI and the `application/hal+json` media type. It looks up the `acme:orders` relation to reach the collection.
 
-## Bước 2: Tạo collection representation
+## Step 2: Creating the collection representation
 
-Mỗi item trong collection cần có self link nếu client có thể điều hướng đến representation riêng của item. Dùng `EntityModel<T>` để bọc dữ liệu và link của item; dùng `CollectionModel<T>` để biểu diễn tập hợp.
+Each item in a collection needs a self link if clients can navigate to the item's standalone representation. Use `EntityModel<T>` to wrap an item's data and links; use `CollectionModel<T>` to represent the collection.
 
-DTO đơn hàng:
+Order DTO:
 
 ```java
 import java.math.BigDecimal;
@@ -167,9 +167,9 @@ public record OrderView(String id, String status, BigDecimal total) {
 }
 ```
 
-`collectionRelation = "orders"` xác định tên relation của mảng embedded trong HAL. DTO chỉ công bố các trường client cần; không serialize trực tiếp toàn bộ entity domain.
+`collectionRelation = "orders"` defines the relation name of the embedded array in HAL. The DTO only exposes the fields clients need; do not serialize the entire domain entity directly.
 
-Assembler tạo self link và action link theo trạng thái:
+Assembler creating self links and conditional action links based on state:
 
 ```java
 import org.springframework.hateoas.EntityModel;
@@ -201,9 +201,9 @@ class OrderModelAssembler
 }
 ```
 
-Trong ví dụ, `canBeCancelled()` trả về true khi đơn ở trạng thái cho phép hủy, chẳng hạn `PENDING`. Ứng dụng thực tế cần kết hợp cả authorization của principal hiện tại khi quyết định có công bố action link hay không. Endpoint hủy vẫn phải kiểm tra quyền và trạng thái khi nhận request; ẩn link không thay thế authorization.
+In the example, `canBeCancelled()` returns true when the order is in a cancellable state, such as `PENDING`. Real applications must also combine the current principal's authorization when deciding whether to advertise the action link. The cancel endpoint must still check permissions and state when receiving a request; hiding a link does not replace authorization.
 
-Controller công bố collection và item endpoint:
+Controller exposing collection and item endpoints:
 
 ```java
 import org.springframework.hateoas.CollectionModel;
@@ -248,9 +248,9 @@ class OrderController {
 }
 ```
 
-`OrderService` là thành phần nghiệp vụ của ứng dụng. `findAll()` trả về các đơn có thể xem trong phạm vi người dùng hiện tại; `getRequired(...)` tìm một đơn hoặc trả lỗi phù hợp; `cancel(...)` thực hiện quy tắc hủy và trả trạng thái mới.
+`OrderService` is the application's business component. `findAll()` returns orders visible within the current user's scope; `getRequired(...)` finds an order or returns an appropriate error; `cancel(...)` executes cancellation rules and returns the updated state.
 
-Collection response HAL có thể có dạng:
+The HAL collection response can look like:
 
 ```json
 {
@@ -289,11 +289,11 @@ Collection response HAL có thể có dạng:
 }
 ```
 
-Đơn `ord-1042` có link `acme:cancel` vì đang chờ xử lý. Đơn `ord-1043` đã thanh toán nên không công bố link này. Self link ở cấp collection trỏ đến collection; self link bên trong từng item trỏ đến item tương ứng.
+Order `ord-1042` has the `acme:cancel` link because it is pending. Order `ord-1043` is already paid so it does not advertise this link. The collection-level self link points to the collection; the self link inside each item points to the corresponding item.
 
-## Bước 3: Client theo relation đến collection
+## Step 3: Client follows the relation to the collection
 
-Spring HATEOAS cung cấp `Traverson` cho client muốn khám phá và theo các link trong representation. `Traverson` nhận URI bắt đầu và media type của hypermedia response.
+Spring HATEOAS provides `Traverson` for clients wanting to discover and follow links in representations. `Traverson` takes a starting URI and the media type of the hypermedia response.
 
 ```java
 import java.net.URI;
@@ -306,7 +306,7 @@ URI apiRoot = URI.create("https://api.example.com/api");
 Traverson traverson = new Traverson(apiRoot, MediaTypes.HAL_JSON);
 ```
 
-Để lấy collection, client follow relation `acme:orders`:
+To fetch the collection, the client follows the `acme:orders` relation:
 
 ```java
 import org.springframework.core.ParameterizedTypeReference;
@@ -321,9 +321,9 @@ CollectionModel<EntityModel<OrderView>> orders = traverson
     .toObject(collectionType);
 ```
 
-`Traverson` đọc root response, tìm relation `acme:orders`, gửi GET đến `href` rồi chuyển collection response thành `CollectionModel`. Client không cần biết collection nằm ở `/api/orders`.
+`Traverson` reads the root response, finds the `acme:orders` relation, sends a GET to `href`, and converts the collection response into a `CollectionModel`. The client does not need to know that the collection lives at `/api/orders`.
 
-Nếu muốn lấy item đầu tiên trong embedded collection bằng một traversal expression, có thể dùng JSONPath:
+If you want to retrieve the first item in the embedded collection in a single traversal expression, you can use JSONPath:
 
 ```java
 import org.springframework.core.ParameterizedTypeReference;
@@ -338,11 +338,11 @@ EntityModel<OrderView> firstOrder = traverson
     .toObject(orderType);
 ```
 
-`follow(...)` đầu tiên tìm collection relation; `follow(...)` thứ hai lấy self link của embedded item đầu tiên rồi GET target. Index `[0]` chỉ phù hợp minh họa hoặc test có dữ liệu cố định. Ứng dụng thật nên chọn item theo tiêu chí nghiệp vụ hoặc để người dùng chọn từ danh sách.
+The first `follow(...)` locates the collection relation; the second `follow(...)` grabs the self link of the first embedded item and GETs the target. Index `[0]` is only suitable for illustrations or tests with fixed data. Real applications should select items by business criteria or let users pick from a list.
 
-## Bước 4: Chọn item rồi theo self link
+## Step 4: Selecting an item and following the self link
 
-Nếu cần chọn item theo ID hoặc thuộc tính, deserialize collection rồi lấy self link từ item đã chọn:
+If you need to select an item by ID or attribute, deserialize the collection and retrieve the self link from the selected item:
 
 ```java
 import org.springframework.hateoas.IanaLinkRelations;
@@ -353,19 +353,19 @@ String selectedOrderId = "ord-1042";
 EntityModel<OrderView> selected = orders.getContent().stream()
     .filter(item -> item.getContent().id().equals(selectedOrderId))
     .findFirst()
-    .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy đơn hàng"));
+    .orElseThrow(() -> new IllegalArgumentException("Order not found"));
 
 Link itemSelf = selected.getRequiredLink(IanaLinkRelations.SELF);
 String itemHref = itemSelf.getHref();
 ```
 
-ID chỉ được dùng để chọn item trong collection. URI điều hướng lấy từ `self` link của item. Không tạo URL bằng phép nối chuỗi như `"/api/orders/" + selectedOrderId`.
+The ID is only used to select the item within the collection. The navigation URI comes from the item's `self` link. Do not construct URLs by string concatenation such as `"/api/orders/" + selectedOrderId`.
 
-Nếu embedded representation đã chứa đủ dữ liệu cần dùng, client có thể hiển thị ngay mà không GET item thêm lần nữa. Nếu cần representation canonical hoặc dữ liệu chi tiết, client gửi GET đến `itemHref` bằng HTTP client có cấu hình message converter HAL phù hợp.
+If the embedded representation already contains all needed data, the client can display it immediately without GETting the item again. If the canonical representation or detailed data is needed, the client sends a GET to `itemHref` using an HTTP client configured with an appropriate HAL message converter.
 
-## Bước 5: Khám phá action link
+## Step 5: Discovering the action link
 
-Sau khi lấy item representation, client kiểm tra relation `acme:cancel`:
+After fetching the item representation, the client checks for the `acme:cancel` relation:
 
 ```java
 import org.springframework.hateoas.Link;
@@ -377,30 +377,30 @@ Link cancelLink = selected.getLink(LinkRelation.of(
 
 if (cancelLink != null) {
     String cancelHref = cancelLink.getHref();
-    // Chỉ thực hiện khi client hỗ trợ semantics của relation này.
+    // Only execute if the client supports the semantics of this relation.
 }
 ```
 
-Nếu relation không xuất hiện, client không nên giả định thao tác hủy đang khả dụng. Link có thể vắng mặt vì trạng thái đơn hàng, quyền của người dùng hoặc chính sách API.
+If the relation does not appear, the client should not assume the cancellation operation is available. A link may be absent due to order status, user permissions, or API policy.
 
-### Link HAL không tự mô tả HTTP method và request body
+### HAL links do not themselves describe the HTTP method and request body
 
-Một link HAL thông thường cung cấp relation và `href`; nó không tự mô tả đầy đủ rằng target phải được gọi bằng `POST`, body có schema gì hoặc cần header nào. API cần tài liệu hóa contract của `acme:cancel`. Trong ví dụ này, contract quy định:
+A standard HAL link provides a relation and `href`; it does not itself fully describe that the target must be called with `POST`, what schema the body has, or which headers are required. The API must document the contract of `acme:cancel`. In this example, the contract specifies:
 
-| Thành phần | Giá trị |
+| Component | Value |
 | --- | --- |
 | Relation | `acme:cancel` |
 | Method | `POST` |
-| Target | `href` của link trong item representation |
-| Request body | Không cần body trong ví dụ |
-| Authentication | Bearer token theo chính sách API |
-| Kết quả | Representation đơn hàng sau khi hủy hoặc lỗi nghiệp vụ |
+| Target | `href` of the link in the item representation |
+| Request body | No body required in this example |
+| Authentication | Bearer token per API policy |
+| Result | Order representation after cancellation or business error |
 
-Nếu client cần khám phá method và input một cách máy đọc được, hãy công bố affordance phù hợp và dùng media type như HAL-FORMS. `Traverson` chủ yếu hỗ trợ GET traversal; nó không tự suy ra rồi thực thi POST chỉ từ một HAL link.
+If clients need to discover methods and inputs in a machine-readable way, advertise appropriate affordances and use a media type such as HAL-FORMS. `Traverson` primarily supports GET traversal; it does not automatically infer and execute POST solely from a HAL link.
 
-### Gọi action bằng HTTP client
+### Calling the action with an HTTP client
 
-Sau khi tìm được link, client dùng `href` cùng method đã được relation contract hoặc affordance mô tả:
+After finding the link, the client uses `href` with the method described by the relation contract or affordance:
 
 ```java
 import java.net.URI;
@@ -421,13 +421,13 @@ restClient.post()
     .toBodilessEntity();
 ```
 
-Ví dụ giả định server trả `cancelLink.href` là URI tuyệt đối và `RestClient` đã được cấu hình cho môi trường ứng dụng. Nếu link là relative URI, resolve nó dựa trên URI thực tế của representation đã chứa link. Trong luồng đang chọn item từ `_embedded`, base URI là URI của collection response; nếu client GET item riêng rồi đọc action link từ response item, base URI là URI item đó. Với cross-origin target, client phải kiểm tra origin trước khi gửi credential; không chuyển bearer token đến host bất kỳ chỉ vì response chứa một link.
+The example assumes the server returns `cancelLink.href` as an absolute URI and `RestClient` is already configured for the application environment. If the link is a relative URI, resolve it against the actual URI of the representation that contained the link. In a flow selecting an item from `_embedded`, the base URI is the collection response URI; if the client GETs the item separately and reads the action link from the item response, the base URI is that item's URI. For cross-origin targets, the client must verify the origin before sending credentials; do not forward bearer tokens to arbitrary hosts simply because a response contained a link.
 
-Trong ứng dụng cần đọc response HAL sau thao tác, hãy cấu hình HTTP client với converter hypermedia phù hợp và deserialize response thành `EntityModel<OrderView>`. Nếu API trả `204 No Content`, client cần GET lại item qua self link để nhận trạng thái mới.
+In applications that need to read the HAL response after the operation, configure the HTTP client with an appropriate hypermedia converter and deserialize the response into `EntityModel<OrderView>`. If the API returns `204 No Content`, the client needs to GET the item again via its self link to obtain the updated state.
 
-## Bước 6: Theo pagination link
+## Step 6: Following pagination links
 
-Nếu collection có phân trang, response có thể công bố `first`, `prev`, `next` và `last`. Client dùng relation để chuyển page:
+If the collection is paginated, the response may advertise `first`, `prev`, `next`, and `last`. The client uses relations to change pages:
 
 ```java
 CollectionModel<EntityModel<OrderView>> nextPage = traverson
@@ -436,13 +436,13 @@ CollectionModel<EntityModel<OrderView>> nextPage = traverson
     .toObject(collectionType);
 ```
 
-Hoặc sau khi đã có representation collection, lấy `next` link rồi follow target đó. Client không tự tăng `page=1` hoặc ghép query string. Server chịu trách nhiệm giữ lại filter, sort và page size trong `href`.
+Or once you already have the collection representation, extract the `next` link and follow that target. The client does not increment `page=1` manually or assemble query strings. The server is responsible for preserving filters, sorting, and page size in `href`.
 
-Ở trang cuối, relation `next` có thể không tồn tại. Client cần xem việc vắng mặt của link là dấu hiệu không có page tiếp theo; không tự tạo URI kế tiếp.
+On the last page, the `next` relation may be absent. The client should treat the absence of the link as a signal that there is no next page; do not construct the next URI yourself.
 
-## Bước 7: Xử lý kết quả và điều hướng tiếp
+## Step 7: Handling the result and navigating further
 
-Sau khi gửi POST đến cancellation target, server có thể trả representation đơn hàng đã cập nhật. Ví dụ:
+After sending POST to the cancellation target, the server may return the updated order representation. Example:
 
 ```json
 {
@@ -457,23 +457,23 @@ Sau khi gửi POST đến cancellation target, server có thể trả representa
 }
 ```
 
-Link `acme:cancel` không còn xuất hiện vì đơn đã hủy. Client nên dùng representation mới nhận được để cập nhật UI và tập thao tác khả dụng. Không giữ lại action link cũ như thể nó vẫn còn hiệu lực.
+The `acme:cancel` link no longer appears because the order is cancelled. The client should use the newly received representation to update the UI and the set of available actions. Do not retain the old action link as if it were still valid.
 
-Nếu server trả `202 Accepted`, client cần follow `monitor` hoặc `status` link để theo dõi công việc bất đồng bộ. Không gửi lại POST chỉ vì thao tác chưa hoàn tất. Nếu target trả `403`, `404`, `409` hoặc lỗi khác, client xử lý theo status và Problem Details; link cũ không đảm bảo trạng thái resource vẫn như lúc link được tạo.
+If the server returns `202 Accepted`, the client should follow a `monitor` or `status` link to track asynchronous work. Do not resend POST simply because the operation has not finished. If the target returns `403`, `404`, `409`, or another error, the client handles it according to the status and Problem Details; an old link does not guarantee the resource state remained unchanged since the link was generated.
 
-## Xử lý relative URI và host công khai
+## Handling relative URIs and public hosts
 
-Một `href` có thể là absolute URI hoặc relative reference. Client cần resolve relative link dựa trên URI của representation đã chứa link, theo quy tắc URI. Không nối chuỗi thủ công với API root vì target có thể nằm ở route khác hoặc service khác.
+An `href` can be an absolute URI or a relative reference. The client must resolve relative links against the URI of the representation that contained the link, following URI rules. Do not manually concatenate with the API root because the target might live on a different route or service.
 
-Với Spring MVC chạy sau reverse proxy, link builder cần nhìn thấy scheme, host và prefix công khai. Cấu hình forwarded headers phải chỉ tin proxy đáng tin cậy. Nếu link được tạo ngoài request context, dùng public base URI từ cấu hình thay vì hostname nội bộ.
+With Spring MVC running behind a reverse proxy, link builders need to see the public scheme, host, and prefix. Forwarded headers configuration must trust only trusted proxies. If links are created outside a request context, use a public base URI from configuration rather than an internal hostname.
 
-Client cũng cần kiểm tra scheme và origin trước khi gửi credential hoặc tự động follow target. Điều này ngăn rò rỉ token và hạn chế SSRF đối với client chạy phía server.
+Clients must also check the scheme and origin before sending credentials or automatically following targets. This prevents token leakage and mitigates SSRF for server-side clients.
 
-## Kiểm thử luồng điều hướng
+## Testing the navigation flow
 
-Kiểm thử riêng từng endpoint giúp phát hiện sai mapping; integration test traversal chứng minh client thực sự theo link mà server trả về.
+Testing individual endpoints separately catches wrong mappings; traversal integration tests prove clients can actually follow the links the server returns.
 
-### Kiểm tra API root
+### Checking the API root
 
 ```java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -488,7 +488,7 @@ mockMvc.perform(get("/api").accept(MediaTypes.HAL_JSON))
     .andExpect(jsonPath("$._links['acme:orders'].href").exists());
 ```
 
-### Kiểm tra collection và item links
+### Checking collection and item links
 
 ```java
 mockMvc.perform(get("/api/orders").accept(MediaTypes.HAL_JSON))
@@ -499,11 +499,11 @@ mockMvc.perform(get("/api/orders").accept(MediaTypes.HAL_JSON))
         .exists());
 ```
 
-Test trên giả định item đầu tiên đang ở trạng thái cho phép hủy. Với item `PAID`, viết test riêng để xác nhận link `acme:cancel` không xuất hiện.
+The test above assumes the first item is in a cancellable state. For a `PAID` item, write a separate test to verify that the `acme:cancel` link does not appear.
 
-### Kiểm tra traversal qua server đang chạy
+### Testing traversal against a running server
 
-`Traverson` gọi HTTP thật nên integration test cần khởi động ứng dụng, ví dụ bằng `@SpringBootTest(webEnvironment = RANDOM_PORT)`, rồi follow relation từ root:
+`Traverson` makes real HTTP calls, so an integration test must start the application—for example, with `@SpringBootTest(webEnvironment = RANDOM_PORT)`—and follow relations from the root:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -542,38 +542,38 @@ class OrderNavigationIntegrationTest {
 }
 ```
 
-Test giả định fixture có ít nhất một đơn hàng và CURIE `acme` đã được cấu hình. Bổ sung static import `org.junit.jupiter.api.Test` khi dùng đoạn code trong test class. Nếu thứ tự collection không cố định, hãy seed một item xác định hoặc dùng filter/sort rõ ràng thay vì dựa vào phần tử đầu tiên.
+The test assumes the fixture has at least one order and the `acme` CURIE is configured. Add the static import `org.junit.jupiter.api.Test` when using this snippet in a test class. If collection ordering is not fixed, seed a deterministic item or use explicit filter/sort instead of relying on the first element.
 
-## Những lỗi thường gặp
+## Common mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Solution |
 | --- | --- | --- |
-| Client hard-code `/api/orders` và `/api/orders/{id}` | Client phụ thuộc vào route server. | Bắt đầu từ root rồi follow relation và `href`. |
-| Chỉ trả ID trong embedded item | Client phải tự dựng URI item. | Thêm self link cho từng item representation. |
-| Nhầm self link collection với self link item | Client GET collection thay vì item. | Đọc self link nằm trong embedded item đã chọn. |
-| Dùng index cố định trong production | Thứ tự collection đổi có thể làm chọn nhầm item. | Chọn theo dữ liệu hoặc search/filter relation. |
-| Nghĩ HAL link tự mô tả POST và body | Client không biết method/input của action. | Tài liệu hóa relation contract hoặc công bố affordance/HAL-FORMS. |
-| Dùng Traverson để tự thực hiện write action | Traverson tập trung vào GET traversal. | Dùng HTTP client với method đã được contract/affordance mô tả. |
-| Gọi action dù link không còn xuất hiện | Thao tác có thể không hợp lệ hoặc user không có quyền. | Dùng representation mới và xử lý lỗi; endpoint vẫn authorize. |
-| Tự ghép page number | Bỏ qua filter, sort hoặc pagination policy của server. | Follow `next.href` khi relation có mặt. |
-| Resolve relative URI từ sai base | Client đi đến target sai. | Resolve dựa trên URI của representation chứa link. |
-| Gửi token đến mọi host trong link | Có thể làm lộ credential. | Kiểm tra origin và trust policy trước khi gửi header. |
+| Client hard-codes `/api/orders` and `/api/orders/{id}` | Client is coupled to server routes. | Start from root and follow relations and `href`. |
+| Returning only IDs in embedded items | Clients must manually construct item URIs. | Add a self link to each item representation. |
+| Confusing collection self link with item self link | Client GETs the collection instead of the item. | Read the self link inside the selected embedded item. |
+| Using fixed index in production | Changing collection order selects the wrong item. | Select by data or a search/filter relation. |
+| Assuming HAL links self-describe POST and body | Client does not know the action's method/input. | Document the relation contract or advertise affordances/HAL-FORMS. |
+| Using Traverson to execute write actions directly | Traverson focuses on GET traversal. | Use an HTTP client with the method described by the contract/affordance. |
+| Calling an action even when the link no longer appears | Operation may be invalid or user lacks permission. | Use the new representation and handle errors; endpoint still authorizes. |
+| Manually constructing page numbers | Ignores server filter, sort, or pagination policies. | Follow `next.href` when the relation is present. |
+| Resolving relative URIs against the wrong base | Client navigates to the wrong target. | Resolve against the URI of the representation containing the link. |
+| Sending tokens to every host in links | Can leak credentials. | Verify origin and trust policy before sending headers. |
 
-## Ghi nhớ
+## Key takeaways
 
-- Client chỉ cần biết URI entry point và media type ban đầu; các bước sau khám phá bằng hypermedia.
-- API root công bố collection links; collection công bố item self links; item công bố action links theo trạng thái.
-- `EntityModel` biểu diễn một item có link; `CollectionModel` biểu diễn tập hợp; assembler tạo link nhất quán.
-- `WebMvcLinkBuilder` và `methodOn()` tạo target URI từ controller mapping.
-- Dùng CURIE để rút gọn extension relation URI trong HAL.
-- `Traverson.follow()` theo relation hoặc JSONPath; `.toObject()` chuyển representation cuối thành model.
-- Chọn item theo dữ liệu và lấy `self` link; không ghép URI từ ID.
-- HAL link thông thường không tự mô tả method/body; write action cần relation contract hoặc affordance như HAL-FORMS.
-- Theo `next` link để phân trang; không tự tạo query parameter.
-- Cập nhật UI từ response mới sau action; luôn xử lý lỗi và kiểm tra quyền tại endpoint.
-- Resolve relative URI đúng base và chỉ gửi credential đến origin tin cậy.
+- Clients only need to know the initial entry-point URI and media type; subsequent steps are discovered via hypermedia.
+- API root advertises collection links; collections advertise item self links; items advertise conditional action links based on state.
+- `EntityModel` represents an item with links; `CollectionModel` represents a collection; assemblers build links consistently.
+- `WebMvcLinkBuilder` and `methodOn()` generate target URIs from controller mappings.
+- Use CURIEs to shorten extension relation URIs in HAL.
+- `Traverson.follow()` follows relations or JSONPaths; `.toObject()` converts the final representation into a model.
+- Select items by data and extract the `self` link; do not build URIs from IDs.
+- Standard HAL links do not describe method/body; write actions require a relation contract or affordances such as HAL-FORMS.
+- Follow the `next` link for pagination; do not fabricate query parameters.
+- Update the UI from the new response after an action; always handle errors and enforce permissions at endpoints.
+- Resolve relative URIs against the proper base and only send credentials to trusted origins.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring HATEOAS Reference Documentation](https://docs.spring.io/spring-hateoas/docs/current/reference/html/)
 - [Spring HATEOAS Reference – Client-side Support / Traverson](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#client.traverson)

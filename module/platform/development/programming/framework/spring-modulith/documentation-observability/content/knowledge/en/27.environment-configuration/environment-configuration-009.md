@@ -1,92 +1,92 @@
-# Giữ tên metric và span ổn định giữa môi trường
+# Keeping Metric and Span Names Consistent Across Environments
 
-> **Chương:** Cấu hình môi trường  
-> **Phạm vi:** `SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY` — sử dụng Spring Modulith để mô tả và kiểm chứng ranh giới application module trong ứng dụng Spring Boot; kết hợp module graph, Actuator, event metrics, distributed tracing và context propagation để quan sát các tương tác giữa module khi hệ thống vận hành.  
-> **Mục tiêu bài:** Một hành vi của module `orders` phải có **cùng tên metric, observation và span** ở `local`, `dev`, `staging` và `prod`. Khác biệt môi trường được biểu diễn bằng **tag/resource attribute**, không được chèn vào tên telemetry.
+> **Chapter:** Environment Configuration  
+> **Scope:** `SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY` — using Spring Modulith to describe and verify application module boundaries in a Spring Boot application; combining the module graph, Actuator, event metrics, distributed tracing, and context propagation to observe inter-module interactions at runtime.  
+> **Lesson goal:** A single behavior in the `orders` module must emit the **same metric, observation, and span names** across `local`, `dev`, `staging`, and `prod`. Environment differences are represented via **tags/resource attributes**, never embedded into telemetry names.
 
-Hãy tưởng tượng dashboard production đang theo dõi số sự kiện `OrderPlaced` do module `orders` phát ra. Nếu dev ghi `dev.module.events.published` còn production ghi `prod.module.events.published`, mỗi môi trường tạo ra một chuỗi metric riêng, dashboard và alert phải viết lại. Nếu tên span là `orders.confirm-staging` ở staging nhưng `orders.confirm-prod` ở production, việc so sánh trace giữa các đợt triển khai cũng khó khăn hơn. Trường hợp tốt hơn là giữ nguyên tên có ý nghĩa nghiệp vụ, rồi dùng nhãn `environment` để lọc.
+Imagine a production dashboard tracking `OrderPlaced` events emitted by the `orders` module. If dev emits `dev.module.events.published` while production emits `prod.module.events.published`, each environment creates a separate metric series, forcing dashboards and alerts to be rewritten. If a span is named `orders.confirm-staging` in staging yet `orders.confirm-prod` in production, comparing traces across releases becomes harder as well. The better pattern is keeping meaningful business names constant and filtering with an `environment` label.
 
-## 1. Phân biệt ba loại tên trước khi cấu hình
+## 1. Distinguishing Three Types of Names Before Configuring
 
-Micrometer Observation là lớp trừu tượng để tạo cả **metric** và **trace/span**. Một observation có tên ổn định dùng cho công cụ đo, có thể có tên ngữ cảnh giúp người vận hành đọc trace, cùng các cặp khóa–giá trị (key-value). Spring Modulith bổ sung quan sát ở ranh giới module và metric sự kiện.
+Micrometer Observation is the abstraction used to produce both **metrics** and **traces/spans**. An observation has a stable name for measurement tooling, an optional contextual name helping operators read traces, and key-value pairs. Spring Modulith adds module-boundary observations and event metrics.
 
-| Thành phần | Ví dụ | Tính ổn định mong muốn |
+| Component | Example | Desired Stability |
 |---|---|---|
-| **Observation name** | `business.order.confirm` | Giữ nguyên giữa môi trường và qua release nếu ý nghĩa thao tác không đổi |
-| **Span name/contextual name** | `order.confirm` | Cùng thao tác nên cùng tên; tránh nối tên pod, host, profile, ID giao dịch |
-| **Tên meter gốc của Micrometer** | `module.events.published` | Giữ nguyên tên logic để truy vấn/alert có thể tái sử dụng |
-| **Tên series sau khi export** | Ví dụ `module_events_published_total` qua Prometheus | Phụ thuộc quy tắc registry/exporter; phải kiểm chứng đầu ra thực |
-| **Tag giá trị hữu hạn** | `module.identifier=orders`, `environment=prod` | Khóa ổn định; giá trị tuân thủ từ điển chung, số lượng giá trị có giới hạn |
-| **Resource/service identity** | `service.name=shop-app`, `deployment.environment.name=prod` | Cùng ứng dụng giữ `service.name`; chỉ môi trường triển khai thay đổi |
-| **Trace ID/span ID** | ID phát sinh khi thực thi | **Phải thay đổi** theo trace/span; không dùng làm tên metric hoặc span |
+| **Observation name** | `business.order.confirm` | Keep identical across environments and releases when operation semantics stay unchanged |
+| **Span name/contextual name** | `order.confirm` | Same operation should keep the same name; avoid appending pod, host, profile, or transaction IDs |
+| **Raw Micrometer meter name** | `module.events.published` | Keep logical names consistent so queries/alerts remain reusable |
+| **Exported series name** | E.g., `module_events_published_total` via Prometheus | Depends on registry/exporter rules; verify actual output |
+| **Bounded-value tag** | `module.identifier=orders`, `environment=prod` | Stable keys; values follow a shared vocabulary with bounded cardinality |
+| **Resource/service identity** | `service.name=shop-app`, `deployment.environment.name=prod` | Same application keeps `service.name`; only deployment environment varies |
+| **Trace ID/span ID** | Generated at execution time | **Must change** per trace/span; never use in metric or span names |
 
-Hai điều dễ nhầm:
+Two easy points of confusion:
 
-1. **Tên observation và tên span không bắt buộc giống nhau.** Micrometer có thể dùng observation name cho meter và contextual name cho span. Khi đọc kết quả từ Tempo, Zipkin hoặc Jaeger, hãy kiểm tra tên exporter thực xuất thay vì suy đoán từ tên lớp Java.
-2. **Tên meter trong Java khác cách biểu diễn ở Prometheus.** Micrometer chuyển định dạng để phù hợp backend: dấu chấm trong tên hoặc tag có thể được chuẩn hóa thành dấu gạch dưới; counter thường có hậu tố `_total`. Hãy lưu một bản đối chiếu tên **trước và sau export** trong quy ước giám sát của nhóm.
+1. **Observation names and span names do not have to be identical.** Micrometer may use the observation name for meters and the contextual name for spans. When reading Tempo, Zipkin, or Jaeger, check what the exporter actually emits instead of guessing from Java class names.
+2. **Meter names in Java differ from Prometheus representations.** Micrometer formats names to fit backends: dots in names or tags may normalize to underscores; counters typically gain a `_total` suffix. Keep a **pre- and post-export** name mapping table in your team's monitoring conventions.
 
-Ví dụ chính sách đặt tên:
+Example naming policy:
 
 ```text
-Cùng thao tác:
+Same operation:
   observation.name     = business.order.confirm
   span/contextual name = order.confirm
   module.identifier    = orders
 
-Môi trường dev:
+Dev environment:
   environment          = dev
   service.name         = shop-app
 
-Môi trường prod:
+Prod environment:
   environment          = prod
   service.name         = shop-app
 ```
 
-**Bất biến cần bảo vệ:** `business.order.confirm`, `order.confirm`, `orders` và `shop-app` là danh tính logic. `environment` được phép khác nhau.
+**Invariants to protect:** `business.order.confirm`, `order.confirm`, `orders`, and `shop-app` are logical identities. `environment` is allowed to vary.
 
-## 2. Những metric và span Spring Modulith có sẵn
+## 2. Built-In Spring Modulith Metrics and Spans
 
-Ở **Spring Modulith 2.2**, chức năng quan sát module tích hợp Micrometer được bật qua `spring-modulith-starter-insight` hoặc dependency observability tương ứng. Thành phần instrumentation quan sát việc đi vào API của application module, và hệ thống ghi nhận hoạt động phát hành domain event.
+In **Spring Modulith 2.2**, Micrometer-integrated module observability is enabled via `spring-modulith-starter-insight` or the corresponding observability dependency. Instrumentation observes entry into application module APIs, and the system records domain event publications.
 
-### 2.1. Metric sự kiện
+### 2.1. Event Metrics
 
-Theo tài liệu Spring Modulith 2.2, hai dạng counter mặc định gồm:
+According to Spring Modulith 2.2 documentation, two default counter forms exist:
 
-| Meter gốc | Ý nghĩa | Hệ quả với tính ổn định |
+| Raw Meter | Meaning | Stability Implication |
 |---|---|---|
-| `module.events.published` | Tổng hợp các lần phát hành domain event | Phù hợp cho dashboard tổng quan; phân nhóm theo tag module và loại event |
-| `module.events.published.${moduleIdentifier}.${simpleEventTypeName}` | Counter riêng theo module và tên lớp event | Nếu đổi **module identifier** hoặc **tên lớp event**, tên metric này cũng đổi |
+| `module.events.published` | Aggregate count of domain event publications | Well suited for overview dashboards; group by module and event type tags |
+| `module.events.published.${moduleIdentifier}.${simpleEventTypeName}` | Dedicated counter per module and event class name | Changing the **module identifier** or **event class name** changes this metric name |
 
-Counter tổng hợp công bố những low-cardinality key quan trọng:
+The aggregate counter publishes important low-cardinality keys:
 
-- `module.identifier`: ID kỹ thuật của application module.
-- `module.name`: tên hiển thị của module.
-- `module.event.type`: kiểu event được phát hành.
+- `module.identifier`: technical ID of the application module.
+- `module.name`: display name of the module.
+- `module.event.type`: published event type.
 
-Counter riêng từng event có các key `module.identifier` và `module.name`, và có thể được bổ sung tag qua `ModulithEventMetricsCustomizer`. Đây là **các tên do framework công bố**, không nên tự thêm hậu tố `.dev`, `.prod` khi cấu hình dashboard.
+Per-event counters carry `module.identifier` and `module.name`, and extra tags can be added via `ModulithEventMetricsCustomizer`. These are **framework-published names**; never append `.dev` or `.prod` suffixes when configuring dashboards.
 
-Vì metric riêng có tên chứa `simpleEventTypeName`, thao tác đổi `OrderPlaced` thành `OrderCreated` sẽ tạo **một tên metric mới** dù event payload có thể tương đương. Đó là thay đổi về telemetry contract cần được xem xét như một thay đổi API quan sát. Nếu cần biểu đồ dài hạn không bị chia đôi khi refactor, ưu tiên counter tổng hợp với tag đã định nghĩa hoặc một **custom business meter** có tên cố định.
+Because per-event metrics embed `simpleEventTypeName` in their name, renaming `OrderPlaced` to `OrderCreated` creates **a brand-new metric name** even if payloads are equivalent. That constitutes a telemetry contract change to treat like an observability API change. For long-lived charts that survive refactors cleanly, prefer the aggregate counter with defined tags or a **custom business meter** with a fixed name.
 
-### 2.2. Span đi vào module
+### 2.2. Module Entry Spans
 
-Spring Modulith 2.2 ghi nhận các trường như:
+Spring Modulith 2.2 records attributes such as:
 
-| Key trên span | Giải thích | Quy ước |
+| Span Key | Explanation | Convention |
 |---|---|---|
-| `module.identifier` | ID module được gọi | `orders`, `payments`, `inventory`; không kèm môi trường |
-| `module.name` | Tên hiển thị của module | Nhất quán về ý nghĩa; tránh tên marketing thay đổi liên tục |
-| `module.invocation-type` | Kiểu invocation (ví dụ bean hoặc event listener) | Giữ giá trị framework công bố, không dùng làm tên span |
-| `module.method` | Phương thức của module được gọi | Có thể thay khi refactor Java; không dùng làm danh tính lâu dài cho alert |
+| `module.identifier` | ID of the invoked module | `orders`, `payments`, `inventory`; no environment suffix |
+| `module.name` | Display name of the module | Semantically consistent; avoid marketing names that churn |
+| `module.invocation-type` | Invocation kind (e.g., bean or event listener) | Keep framework-emitted values; do not embed in span names |
+| `module.method` | Invoked module method | May change on Java refactoring; do not use as a long-term alert identity |
 
-**Không giả định có một danh sách tên span cứng cho mọi phiên bản Spring Modulith.** Tên ngữ cảnh mặc định do `ModulithContext` và `ModulithObservationConvention` quyết định; các phiên bản thư viện hoặc quy ước tùy biến có thể khác nhau. Để có hợp đồng span ổn định, hãy ghi lại **tên thực tế** từ bản build chuẩn đang dùng, xác định thay đổi nào được phép và chạy kiểm tra khi nâng phiên bản.
+**Do not assume a rigid span name list across every Spring Modulith version.** Default contextual names are governed by `ModulithContext` and `ModulithObservationConvention`; library versions or custom conventions can differ. For a stable span contract, record the **actual names** emitted by your pinned build, define permitted changes, and test during upgrades.
 
-### 2.3. Modulith Actuator và module graph
+### 2.3. Modulith Actuator and the Module Graph
 
-Endpoint `/actuator/modulith` giúp kiểm tra cấu trúc module, identifier, display name và dependency. Khi theo dõi telemetry, nên đối chiếu:
+The `/actuator/modulith` endpoint helps inspect module structure, identifiers, display names, and dependencies. When reading telemetry, correlate them:
 
 ```mermaid
 flowchart LR
-    A[Module graph / Actuator] --> B[Module ID chuẩn]
+    A[Module graph / Actuator] --> B[Canonical Module ID]
     B --> C[Module entry spans]
     B --> D[Event counters]
     C --> E[Trace backend]
@@ -97,13 +97,13 @@ flowchart LR
     H --> F
 ```
 
-Graph trả lời **module nào tồn tại và phụ thuộc module nào**; metric/span trả lời **tương tác đó xảy ra bao nhiêu lần, tốn bao lâu và có lỗi hay không**. Việc các tag tham chiếu cùng một module ID là cầu nối giữa tài liệu kiến trúc và dữ liệu vận hành.
+The graph answers **which modules exist and depend on which**; metrics/spans answer **how often an interaction happened, how long it took, and whether it failed**. Having tags reference the exact same module ID bridges architectural docs and operational telemetry.
 
-## 3. Khóa định danh module ổn định, kể cả khi đổi package
+## 3. Locking Stable Module Identifiers Even When Packages Change
 
-Spring Modulith có thể suy ra application module từ cấu trúc package. Nếu identifier được suy ra rồi package bị đổi tên khi refactor, nhãn `module.identifier` và phần tên của metric event riêng có thể thay theo. Khi identifier đã được dùng trong dashboard/alert, nên khai báo ID rõ ràng và xem đó là **tên hợp đồng**.
+Spring Modulith can infer application modules from package structure. If an identifier is inferred and the package is later renamed during refactoring, the `module.identifier` tag and per-event metric names can shift accordingly. Once an identifier is referenced by dashboards/alerts, declare the ID explicitly and treat it as a **contract name**.
 
-Ví dụ trong `src/main/java/com/example/shop/orders/package-info.java`:
+Example in `src/main/java/com/example/shop/orders/package-info.java`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -113,22 +113,22 @@ Ví dụ trong `src/main/java/com/example/shop/orders/package-info.java`:
 package com.example.shop.orders;
 ```
 
-Tương tự có thể đặt `id="payments"` và `id="inventory"` cho các application module khác.
+Similarly, set `id="payments"` and `id="inventory"` for the remaining application modules.
 
-Một ID tốt cần có đặc điểm:
+A good ID has these qualities:
 
-- Thể hiện miền chức năng ổn định: `orders`, `payments`, `inventory`.
-- Dùng từ vựng nhất quán và không chứa `dev`, `staging`, `prod`.
-- Không mang phiên bản phát hành, tên đội, máy chủ hoặc vùng triển khai nếu những yếu tố đó không thuộc định nghĩa module.
-- Chỉ đổi khi ý nghĩa module thay đổi thực sự; có kế hoạch di chuyển dashboard, alert, module graph và tên event counter tương ứng.
+- Represents a stable functional domain: `orders`, `payments`, `inventory`.
+- Uses consistent vocabulary without `dev`, `staging`, or `prod`.
+- Omits release versions, team names, hosts, or deployment regions unless inherent to the module definition.
+- Changes only when module semantics truly change, paired with a migration plan for dashboards, alerts, the module graph, and event counters.
 
-`displayName` dành cho hiển thị/tài liệu; `id` là khóa liên kết đáng tin cậy hơn khi cần automation. Nếu module thực sự tách hoặc gộp, không cố giữ một identifier sai ngữ nghĩa chỉ để các biểu đồ cũ đẹp hơn: hãy tạo mapping và khoảng thời gian chuyển tiếp rõ ràng.
+`displayName` is for presentation/documentation; `id` is the more reliable key for automation. If a module genuinely splits or merges, do not keep a misleading identifier solely to keep legacy charts pretty—define clear mappings and a transition window.
 
-## 4. Định nghĩa quy ước tên custom telemetry độc lập với profile
+## 4. Defining Profile-Independent Custom Telemetry Naming
 
-Không phải thao tác nghiệp vụ nào cũng được Spring Modulith instrument sẵn. Bạn có thể bổ sung observation cho một nghiệp vụ quan trọng như xác nhận đơn hàng. **Một thao tác có một tên cố định** là đủ; môi trường, tenant, ID đơn hàng hoặc mã request được tách thành metadata theo tính chất cardinality.
+Not every business operation is automatically instrumented by Spring Modulith. You can add observations for key business actions such as order confirmation. **One fixed name per operation** is enough; environment, tenant, order ID, or request code are separated into metadata according to cardinality.
 
-### 4.1. Mã Java minh họa
+### 4.1. Illustrative Java Code
 
 ```java
 package com.example.shop.orders;
@@ -162,26 +162,26 @@ public class OrderConfirmationFacade {
     }
 }
 
-// API nghiệp vụ minh họa. Triển khai thực tế do ứng dụng cung cấp.
+// Illustrative business API. Actual implementation is provided by the application.
 interface OrderApplicationService {
     void confirm(String orderId);
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `business.order.confirm` là observation name do ứng dụng chủ động sở hữu. Nó không đọc `spring.profiles.active`, biến môi trường hoặc hostname.
-- `order.confirm` là tên ngữ cảnh dễ đọc trên trace.
-- `module.identifier=orders` và `business.operation=confirm` là metadata có số lượng giá trị hữu hạn.
-- `orderId` được truyền vào nghiệp vụ, **không** ghép vào observation/span name hoặc low-cardinality tags.
+- `business.order.confirm` is an application-owned observation name. It never reads `spring.profiles.active`, environment variables, or hostnames.
+- `order.confirm` is a readable contextual name for traces.
+- `module.identifier=orders` and `business.operation=confirm` are bounded-value metadata.
+- `orderId` flows into business logic, **never** concatenated into observation/span names or low-cardinality tags.
 
-Spring Modulith cũng có thể tự tạo span ở ranh giới module. Observation nghiệp vụ bên trên chỉ nên thêm khi cần đo một **bước nghiệp vụ có ý nghĩa riêng**; tránh gắn observation trùng lặp lên mọi method và nhân đôi số span/timer.
+Spring Modulith may also emit spans at module boundaries automatically. Add the business observation above only when measuring a **distinct meaningful business step**; avoid slapping redundant observations on every method and doubling span/timer counts.
 
-Nếu cần chi tiết để debug, một ID đã được kiểm soát về dữ liệu nhạy cảm có thể được đưa vào **high-cardinality trace attribute** theo chính sách của hệ thống; không đưa trực tiếp email, số tài khoản, token hoặc order ID vào metric labels. High-cardinality attributes phục vụ trace và không thích hợp làm nhãn của time series.
+When details are needed for debugging, a sensitivity-vetted ID may be placed in a **high-cardinality trace attribute** per system policy; never pass emails, account numbers, tokens, or order IDs directly into metric labels. High-cardinality attributes serve traces and are unsuitable as time-series labels.
 
-### 4.2. Tránh cấu hình tên tùy môi trường
+### 4.2. Avoid Environment-Specific Name Construction
 
-**Không nên:**
+**Avoid:**
 
 ```java
 String observationName =
@@ -190,19 +190,19 @@ String spanName =
         "order.confirm@" + System.getenv("HOSTNAME");
 ```
 
-**Nên:**
+**Prefer:**
 
 ```java
 String observationName = "business.order.confirm";
 String spanName = "order.confirm";
-// Môi trường được gắn ở common metric tag hoặc tracing resource.
+// Environment is attached via common metric tag or tracing resource.
 ```
 
-Tương tự, không đặt `Counter.builder("orders.completed." + environment)` nếu chỉ muốn lọc dashboard theo môi trường. Dùng cùng một metric name và tag `environment` có tập giá trị giới hạn.
+Likewise, never call `Counter.builder("orders.completed." + environment)` just to filter dashboards by environment. Keep one metric name with a bounded-value `environment` tag.
 
-## 5. Cấu hình giống nhau về tên, khác nhau về giá trị môi trường
+## 5. Identical Names in Config, Different Environment Values
 
-Giả sử `shop-app` có các module `orders`, `payments`, `inventory`. Một file cấu hình cơ sở dùng chung cho mọi deployment có thể viết như sau:
+Suppose `shop-app` has modules `orders`, `payments`, and `inventory`. A shared base configuration across deployments can look like this:
 
 ```yaml
 # application.yml
@@ -224,31 +224,31 @@ management:
       probability: ${TRACING_SAMPLE_PROBABILITY:0.10}
 ```
 
-Đây là ví dụ cho **các dòng Spring Boot hỗ trợ những property này**; khi nâng major cần kiểm tra reference tương ứng với BOM. Endpoint `modulith` có khi bật hạ tầng actuator Spring Modulith; endpoint `prometheus` yêu cầu registry Prometheus trên classpath. Chỉ khai báo `include` không tự cài các dependency hoặc exporter cần thiết.
+This example applies to **Spring Boot releases supporting these properties**; verify against the reference docs matching your BOM on major upgrades. The `modulith` endpoint appears when Spring Modulith actuator support is active; `prometheus` requires the Prometheus registry on the classpath. Listing them under `include` alone does not install required dependencies or exporters.
 
-Dùng biến môi trường để đưa vào cùng file cấu hình:
+Supply environment variables to the same configuration file:
 
-| Deployment | `DEPLOYMENT_ENV` | `TRACING_SAMPLE_PROBABILITY` | `spring.application.name` | Tên observation/span |
+| Deployment | `DEPLOYMENT_ENV` | `TRACING_SAMPLE_PROBABILITY` | `spring.application.name` | Observation/Span Names |
 |---|---|---|---|---|
-| Máy cá nhân | `local` | `1.0` | `shop-app` | Không đổi |
-| Dev | `dev` | `0.5` | `shop-app` | Không đổi |
-| Staging | `staging` | `0.25` | `shop-app` | Không đổi |
-| Production | `prod` | `0.10` | `shop-app` | Không đổi |
+| Local machine | `local` | `1.0` | `shop-app` | Unchanged |
+| Dev | `dev` | `0.5` | `shop-app` | Unchanged |
+| Staging | `staging` | `0.25` | `shop-app` | Unchanged |
+| Production | `prod` | `0.10` | `shop-app` | Unchanged |
 
-Giá trị sampling trong bảng **chỉ minh họa**. Tỷ lệ lấy mẫu trace cần dựa vào tải và chi phí thực tế; không dùng số lượng span thu thập được làm chỉ số tổng số giao dịch khi các môi trường có sampling khác nhau. Metric counter mới thích hợp để so tốc độ phát hành event hoặc tỷ lệ lỗi, nếu hạ tầng thu thập metric không bị sampling theo trace.
+Sampling values in this table are **illustrative only**. Choose trace sampling rates based on actual load and cost; never treat collected span counts as total transaction counts when environments use different sampling rates. Metric counters are the right tool for comparing event publish rates or error rates, provided metrics collection is not sampled alongside traces.
 
-Với tracing qua OpenTelemetry, đồng thời phải bảo đảm backend nhận **resource attribute** thích hợp, ví dụ:
+With OpenTelemetry tracing, also ensure the backend receives matching **resource attributes**, such as:
 
 ```text
 service.name                 = shop-app
 deployment.environment.name  = prod
 ```
 
-Hai trường trên là tên theo ngữ nghĩa của OpenTelemetry. Cách truyền chúng có thể phụ thuộc exporter/agent/collector đang chọn, chẳng hạn cấu hình resource của OpenTelemetry Collector hoặc biến môi trường `OTEL_RESOURCE_ATTRIBUTES` nếu bộ runtime đang sử dụng hỗ trợ. **Common tags tại `management.metrics.tags.*` không tự bảo đảm resource attributes tương ứng được gắn vào tất cả trace.** Phải kiểm tra trực tiếp bản ghi tại trace backend.
+These two keys follow OpenTelemetry semantic conventions. How they are populated depends on your chosen exporter/agent/collector, such as OpenTelemetry Collector resource config or `OTEL_RESOURCE_ATTRIBUTES` if supported by your runtime. **Common tags under `management.metrics.tags.*` do not automatically guarantee corresponding resource attributes are attached to all traces.** Always verify records directly in the trace backend.
 
-### 5.1. Dependency hạ tầng
+### 5.1. Infrastructure Dependencies
 
-Với dòng Spring Modulith hiện hành có `spring-modulith-starter-insight`, dependency này gom Actuator và observability của Modulith. Ví dụ Maven (giả định project đã quản lý version bằng BOM phù hợp):
+Recent Spring Modulith lines provide `spring-modulith-starter-insight`, bundling Modulith Actuator and observability. Maven example (assuming versions are managed by a compatible BOM):
 
 ```xml
 <!-- Spring Modulith Insight: module actuator + module observability -->
@@ -258,7 +258,7 @@ Với dòng Spring Modulith hiện hành có `spring-modulith-starter-insight`, 
     <scope>runtime</scope>
 </dependency>
 
-<!-- Xuất metrics qua Prometheus, nếu dùng Prometheus -->
+<!-- Export metrics via Prometheus, if using Prometheus -->
 <dependency>
     <groupId>io.micrometer</groupId>
     <artifactId>micrometer-registry-prometheus</artifactId>
@@ -266,16 +266,16 @@ Với dòng Spring Modulith hiện hành có `spring-modulith-starter-insight`, 
 </dependency>
 ```
 
-Starter Insight không tự thiết lập một đích gửi trace hoàn chỉnh. Cần cấu hình thêm bridge/exporter tương ứng theo **dòng Spring Boot, Micrometer Tracing và backend** đang vận hành. Trên các dòng Spring Modulith cũ, tên artifact hỗ trợ observability có thể khác; tham chiếu đúng tài liệu phiên bản thay vì trộn starter 2.x với dependency 1.x.
+Starter Insight does not provision a complete trace destination by itself. Add the appropriate bridge/exporter matching your **Spring Boot, Micrometer Tracing, and backend** stack. On older Spring Modulith lines, observability artifact names may differ; consult your exact version's docs instead of mixing 2.x starters with 1.x dependencies.
 
-**Bảo mật:** đưa `/actuator/metrics`, `/actuator/prometheus`, `/actuator/modulith` lên mạng quản trị nội bộ hoặc bảo vệ bằng chính sách truy cập. Không mở các endpoint này ra Internet chỉ vì muốn dashboard hoạt động.
+**Security:** place `/actuator/metrics`, `/actuator/prometheus`, and `/actuator/modulith` on an internal management network or guard them with access policies. Never open these endpoints to the Internet just to make a dashboard work.
 
-## 6. Từ tên meter trong ứng dụng đến dashboard của từng môi trường
+## 6. From Application Meter Names to Per-Environment Dashboards
 
-Giả sử cả dev và production đều phát hành `OrderPlaced`. Dữ liệu mong muốn về mặt ngữ nghĩa:
+Suppose both dev and production publish `OrderPlaced`. Semantically desired telemetry:
 
 ```text
-Tên metric logic: module.events.published
+Logical metric name: module.events.published
 
 dev:
   module.identifier = orders
@@ -288,10 +288,10 @@ prod:
   environment       = prod
 ```
 
-Khi export sang Prometheus, tên counter và label có thể được chuẩn hóa. Trước khi cố định câu truy vấn, hãy xem **dòng series thực tế** trong `/actuator/prometheus` hoặc Prometheus UI. Chẳng hạn nếu hệ thống xuất thành `module_events_published_total` và label `module_identifier`, bạn có thể viết:
+When exported to Prometheus, counter names and labels can be normalized. Before locking down queries, inspect the **actual time series** in `/actuator/prometheus` or the Prometheus UI. For instance, if exported as `module_events_published_total` with label `module_identifier`, you can write:
 
 ```promql
-# Tổng tốc độ phát sự kiện theo module trong production.
+# Total event publish rate per module in production.
 sum by (module_identifier) (
   rate(module_events_published_total{
     application="shop-app",
@@ -300,9 +300,9 @@ sum by (module_identifier) (
 )
 ```
 
-Đây là **mẫu PromQL sau bước xác nhận tên được exporter tạo**, không phải cam kết rằng mọi version/registry luôn dùng chính xác chuỗi tên này. `rate` phù hợp counter; biểu đồ raw counter tăng dần không thể hiện trực tiếp thông lượng mỗi giây.
+This is a **PromQL sample after verifying exporter-generated names**, not a guarantee that every version/registry emits this exact identifier. `rate` suits counters; a raw monotonically increasing counter chart does not show per-second throughput directly.
 
-Để so dev/staging/prod cùng lúc mà không viết ba query khác tên metric, giữ tên chung và nhóm theo môi trường:
+To compare dev/staging/prod side-by-side without maintaining three queries with different metric names, keep the shared metric name and group by environment:
 
 ```promql
 sum by (environment, module_identifier) (
@@ -312,13 +312,13 @@ sum by (environment, module_identifier) (
 )
 ```
 
-Nếu muốn so công suất và độ trễ, hãy chú ý tải các môi trường khác nhau. Việc tên metric giống nhau cho phép query dùng chung, nhưng **không** bảo đảm số liệu có thể so sánh trực tiếp về hiệu năng.
+When comparing throughput and latency, keep different environment traffic loads in mind. Identical metric names allow shared queries, yet **do not** imply performance numbers across environments are directly comparable.
 
-Một metric `module.events.published.orders.OrderPlaced` của Spring Modulith mang loại event trong **tên metric**. Đây là lý do những biểu đồ vận hành dài hạn nên ưu tiên dạng metric tổng hợp có nhãn; khi refactor tên event, metric riêng sẽ có series mới.
+Spring Modulith's `module.events.published.orders.OrderPlaced` metric embeds the event type inside the **metric name**. That is why long-lived operational charts should prefer the labeled aggregate metric; renaming an event class starts a new series on the per-event metric.
 
-## 7. Giữ span ổn định khi có async event và context propagation
+## 7. Keeping Spans Consistent Across Async Events and Context Propagation
 
-Tên span chỉ giải quyết **khả năng tìm và nhóm** các thao tác. Để ghép các span thành đúng một trace xuyên module, hệ thống còn cần truyền trace/observation context khi đổi thread hoặc chuyển sang message broker.
+Span names solve **finding and grouping** operations. Stitching spans into a single cross-module trace also requires propagating trace/observation context across thread hops or message brokers.
 
 ```mermaid
 sequenceDiagram
@@ -330,13 +330,13 @@ sequenceDiagram
     Note over O: observation: business.order.confirm
     O->>E: publish OrderPlaced
     E-->>P: on OrderPlaced
-    Note over O,P: Giữ trace context khi chuyển thread
-    Note over P: span module entry: payments
+    Note over O,P: Preserve trace context across thread hop
+    Note over P: module entry span: payments
 ```
 
-**Bài toán thường gặp:** ở dev, event listener chạy đồng bộ, trace hiển thị từ `orders` sang `payments`. Ở staging, listener chạy qua `@Async` hoặc executor tùy chỉnh nhưng chưa cấu hình context propagation. Kết quả là span của `payments` xuất hiện như một trace độc lập, mặc dù tên span vẫn đúng. Vấn đề lúc này nằm ở **context propagation**, không phải tên span.
+**Common pitfall:** in dev, an event listener runs synchronously and traces connect `orders` to `payments`. In staging, the listener runs via `@Async` or a custom executor lacking context propagation. As a result, `payments` spans show up as an isolated trace even though the span name is unchanged. Here the fault lies in **context propagation**, not span naming.
 
-Nếu tự cấu hình executor trong Spring Boot/Spring Framework hỗ trợ `ContextPropagatingTaskDecorator`, có thể gắn decorator trực tiếp vào executor được ứng dụng thực sự sử dụng:
+When configuring an executor on Spring Boot/Spring Framework versions supporting `ContextPropagatingTaskDecorator`, attach the decorator directly to the executor the application actually uses:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -358,29 +358,29 @@ class ModuleExecutorConfiguration {
 }
 ```
 
-Đây là **một executor mẫu**; chỉ có hiệu lực với công việc thực sự chạy qua executor đó. Với `@Async`, cấu hình để annotation dùng đúng executor; với Reactor hoặc executor do Boot tự cấu hình, đối chiếu property/context propagation của phiên bản Boot đang chạy. Spring Boot 4 có cơ chế opt-in `spring.task.execution.propagate-context` cho `AsyncTaskExecutor` được auto-configure, còn ở các dòng khác có thể cần decorator; không sao chép một property giữa mọi version mà chưa kiểm tra.
+This is a **sample executor**; it only affects tasks actually submitted to that executor. For `@Async`, ensure the annotation selects this executor; for Reactor or Boot auto-configured executors, check the propagation properties supported by your Boot version. Spring Boot 4 offers opt-in `spring.task.execution.propagate-context` for auto-configured `AsyncTaskExecutor` beans, whereas other versions may require the decorator; never copy properties blindly across versions without checking.
 
-Context propagation trong cùng JVM **không** tự khôi phục trace ban đầu sau khi restart hoặc retry event từ cơ sở dữ liệu; khi qua message broker, process hoặc dịch vụ khác, cần cơ chế inject/extract trace context trên thông điệp và chính sách liên kết trace phù hợp. Cũng không được dùng `trace.id` làm metric label.
+In-JVM context propagation **does not** restore the original trace after restarts or database event retries; across message brokers, processes, or services, use header injection/extraction and appropriate trace-linking policies. Never use `trace.id` as a metric label either.
 
-Một lưu ý riêng về độ ổn định: tỷ lệ sampling có thể khác nhau giữa môi trường. Việc không nhìn thấy span ở production có thể do sampling/exporter, chứ chưa chắc endpoint không chạy. Kiểm tra metric, log và tracing pipeline đồng thời.
+One extra note on consistency: sampling rates may differ across environments. Not seeing spans in production may stem from sampling or the exporter rather than the endpoint failing to run. Inspect metrics, logs, and the tracing pipeline together.
 
-## 8. Khi nào cần thay `ModulithObservationConvention`?
+## 8. When Should You Customize `ModulithObservationConvention`?
 
-Spring Modulith cho phép cung cấp bean `ModulithObservationConvention` để điều chỉnh cách đặt tên và metadata quan sát module. Đây là điểm mở rộng phù hợp nếu một hệ thống có yêu cầu rất rõ về tên telemetry, ví dụ cần chuẩn hóa cách đặt tên xuyên một tập ứng dụng. Tuy vậy, chỉnh sửa convention là thay đổi **hợp đồng quan sát toàn hệ thống**, không phải cấu hình riêng cho production.
+Spring Modulith allows providing a `ModulithObservationConvention` bean to customize module observation naming and metadata. This extension point fits when an organization enforces strict telemetry naming rules across a suite of applications. However, modifying a convention changes a **system-wide observability contract**, not a production-only setting.
 
-Quy tắc khi tùy biến:
+Rules when customizing:
 
-1. Chốt observation name/contextual name và schema tag bằng một tài liệu versioned.
-2. Dùng **cùng một implementation** ở local, dev, staging và production.
-3. Bảo toàn các trường có ích như `module.identifier`, `module.name`, `module.invocation-type` và `module.method` khi chúng phục vụ truy vết.
-4. Không thêm `spring.profiles.active` vào tên observation hoặc contextual name; đưa môi trường vào resource attribute/tag.
-5. Kiểm tra các dashboard, SLO và alert khi thay đổi convention, vì đổi tên telemetry tương đương thay đổi schema dữ liệu giám sát.
+1. Lock down observation names, contextual names, and tag schemas in a versioned document.
+2. Run the **exact same implementation** in local, dev, staging, and production.
+3. Preserve useful attributes like `module.identifier`, `module.name`, `module.invocation-type`, and `module.method` when used for tracing.
+4. Never inject `spring.profiles.active` into observation or contextual names; put environment into resource attributes/tags.
+5. Audit dashboards, SLOs, and alerts whenever changing a convention, because renaming telemetry is a monitoring schema change.
 
-Nếu tên mặc định của framework đã đáp ứng nhu cầu, **ưu tiên giữ mặc định** và cố định dependency version. Tạo custom convention chỉ để chèn tên môi trường vào span là một sai lầm thiết kế.
+If framework defaults already meet your needs, **prefer keeping defaults** and pinning dependency versions. Writing a custom convention just to stuff environment names into spans is a design mistake.
 
-## 9. Kiểm thử tính ổn định trước khi triển khai
+## 9. Testing Naming Stability Before Deployment
 
-Một bài test nhỏ có thể kiểm tra rằng cùng logic tạo **cùng tên meter** khi thay giá trị `environment`. Ví dụ dùng Micrometer Observation và SimpleMeterRegistry, không cần khởi động server:
+A small unit test can verify that the same logic emits the **same meter name** when `environment` changes. Example using Micrometer Observation and `SimpleMeterRegistry` without starting a server:
 
 ```java
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -413,7 +413,7 @@ class StableObservationNamingTest {
                     "business.order.confirm", observations)
                     .contextualName("order.confirm")
                     .lowCardinalityKeyValue("module.identifier", "orders")
-                    .observe(() -> { /* thao tác mô phỏng */ });
+                    .observe(() -> { /* simulated operation */ });
 
             assertNotNull(meters.find("business.order.confirm")
                     .tag("environment", environment)
@@ -427,19 +427,19 @@ class StableObservationNamingTest {
 }
 ```
 
-Test này xác nhận **cách đặt tên của custom observation** trong ứng dụng. Nó **không** chứng minh Spring Modulith đã tạo module entry spans, `module.events.published` đã được xuất, exporter tracing hoạt động hay hai môi trường có cùng version; những điểm đó cần kiểm tra tích hợp.
+This test verifies the **naming of the application's custom observation**. It **does not** prove Spring Modulith emitted module entry spans, `module.events.published` was exported, the tracing exporter works, or two environments run the same versions; those require integration checks.
 
-### 9.1. Kiểm tra tích hợp theo từng bước
+### 9.1. Step-by-Step Integration Verification
 
-1. Chốt version Spring Boot, Spring Modulith, Micrometer và cách export. Dùng cùng bộ version trên những môi trường muốn so sánh.
-2. Chạy cùng một kịch bản: gọi API của `orders`, phát `OrderPlaced`, để listener của `payments` xử lý.
-3. Truy cập `/actuator/modulith` nếu endpoint được bật; đối chiếu module ID với module graph/documentation.
-4. Truy cập `/actuator/metrics/module.events.published` sau khi đã phát sự kiện. Xác nhận meter xuất hiện và các tag `module.identifier`, `module.event.type` mang giá trị mong đợi.
-5. Nếu dùng Prometheus, kiểm tra `/actuator/prometheus` để ghi chính xác tên series/label đã chuyển đổi.
-6. Nếu dùng tracing, xem span qua collector/backend; xác nhận span name, `module.identifier`, trace parent/child và resource attributes.
-7. Lặp lại cùng kịch bản ở dev, staging, prod. So sánh **tập hợp tên** (và tag keys), không so sánh trace ID hoặc số lượng request.
+1. Pin Spring Boot, Spring Modulith, Micrometer, and exporter versions. Run the same version set across environments you plan to compare.
+2. Execute the same scenario: call `orders`'s API, publish `OrderPlaced`, and let `payments`'s listener process it.
+3. Query `/actuator/modulith` if enabled; match module IDs against the module graph/documentation.
+4. Query `/actuator/metrics/module.events.published` after publishing the event. Confirm the meter appears with expected `module.identifier` and `module.event.type` tags.
+5. If using Prometheus, check `/actuator/prometheus` to record exact translated series/label names.
+6. If using tracing, inspect spans in the collector/backend; verify span names, `module.identifier`, parent/child hierarchy, and resource attributes.
+7. Repeat the scenario in dev, staging, and prod. Compare the **set of names** (and tag keys), not trace IDs or request counts.
 
-Ví dụ lệnh kiểm tra trên endpoint **đã được cấp quyền truy cập**:
+Example verification commands against **authorized endpoints**:
 
 ```bash
 curl -s http://localhost:8080/actuator/modulith
@@ -447,70 +447,70 @@ curl -s http://localhost:8080/actuator/metrics/module.events.published
 curl -s http://localhost:8080/actuator/prometheus | grep 'module_events_published'
 ```
 
-Địa chỉ `localhost:8080` chỉ là minh họa. Nếu ứng dụng chạy trên management port khác, context path khác hoặc endpoint được bảo vệ, sử dụng địa chỉ và xác thực tương ứng. `/actuator/metrics/module.events.published` có thể chưa trả kết quả khi ứng dụng **chưa phát sự kiện**.
+`localhost:8080` is illustrative. Adjust host, management port, context path, and auth if your app differs. `/actuator/metrics/module.events.published` may return nothing until the application **actually publishes an event**.
 
-### 9.2. Hợp đồng kiểm thử nên được ghi nhận
+### 9.2. Test Contract to Record
 
-| Hạng mục | Giá trị kỳ vọng | Được khác giữa môi trường? |
+| Item | Expected Value | Allowed to Differ Across Environments? |
 |---|---|---|
-| `spring.application.name` | `shop-app` | Không, nếu cùng dịch vụ |
-| Module ID của order | `orders` | Không |
-| Meter gốc sự kiện | `module.events.published` | Không nếu dùng cùng convention/version |
-| Custom observation name | `business.order.confirm` | Không |
-| Custom contextual span name | `order.confirm` | Không |
-| Tag key | `module.identifier`, `environment` | Không |
-| Tag `environment` | `dev`, `staging`, `prod` | Có |
-| OpenTelemetry environment resource | `deployment.environment.name` | Giá trị có thể khác |
-| Host/pod, instance, trace ID | Phát sinh lúc chạy | Có |
-| Sampling, endpoint URL, exporter credentials | Theo cấu hình hạ tầng | Có; không nên đổi telemetry names |
+| `spring.application.name` | `shop-app` | No, for the same service |
+| Order module ID | `orders` | No |
+| Base event meter | `module.events.published` | No, given same convention/version |
+| Custom observation name | `business.order.confirm` | No |
+| Custom contextual span name | `order.confirm` | No |
+| Tag keys | `module.identifier`, `environment` | No |
+| `environment` tag | `dev`, `staging`, `prod` | Yes |
+| OpenTelemetry environment resource | `deployment.environment.name` | Values may differ |
+| Host/pod, instance, trace ID | Generated at runtime | Yes |
+| Sampling, endpoint URLs, exporter credentials | Per infrastructure config | Yes; should not rename telemetry |
 
-Tập hợp tên/tag của ba môi trường có thể được lưu như một **schema telemetry** trong repository quan sát riêng. Khi nâng dependency, so sánh schema trước/sau, duyệt các khác biệt có chủ ý rồi mới điều chỉnh Grafana dashboard và alert.
+The set of names/tags across all three environments can be stored as a **telemetry schema** in a dedicated observability repo. When upgrading dependencies, diff schemas before/after, review intentional changes, and only then update Grafana dashboards and alerts.
 
-## 10. Những lỗi thường làm telemetry mất tính nhất quán
+## 10. Common Mistakes That Break Telemetry Consistency
 
-| Biểu hiện | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Remediation |
 |---|---|---|
-| Grafana dev có biểu đồ nhưng production trắng | Tên metric có hậu tố environment hoặc exporter khác | Dùng cùng tên meter, kiểm tra tên/label thực xuất và phiên bản exporter |
-| Cùng sự kiện nhưng các dòng `module.events.published.*` bị chia hai | Module ID hoặc `simpleEventTypeName` đã đổi | Đối chiếu module ID và tên class event; ưu tiên metric tổng hợp cho dashboard dài hạn |
-| Span từ `payments` không nằm trong trace của `orders` | Executor/async listener không truyền context | Kiểm tra `ContextPropagatingTaskDecorator`, executor được sử dụng và message headers |
-| Label cardinality tăng đột biến | Đưa order ID, request ID hoặc tenant tùy ý vào metric tags | Giữ low-cardinality tags có tập giá trị hữu hạn; chuyển dữ liệu chi tiết sang trace/log theo chính sách |
-| Production không thấy span, trong khi metric tăng | Sampling thấp, exporter lỗi hoặc không hỗ trợ trace | Kiểm tra `management.tracing.sampling.probability` và pipeline collector |
-| `/actuator/prometheus` không có `module_events_published_total` | Chưa thêm Prometheus registry, meter chưa được khởi tạo, khác cách normalize | Kiểm tra classpath, tạo một event thử và xem toàn bộ output; không tự suy đoán tên |
-| `/actuator/modulith` không xuất hiện | Chưa bật dependency actuator/Modulith phù hợp hoặc chưa expose endpoint | Kiểm tra starter Insight/Actuator, cấu hình exposure và bảo mật |
-| Dashboard ghép sai module sau refactor | `module.identifier` suy ra từ package đã đổi | Khai báo `@ApplicationModule(id = "...")` và kiểm tra graph |
-| Tên span khác nhau dù cùng module ID | Custom `ModulithObservationConvention` khác nhau hoặc nâng version | Dùng cùng convention/version, so trace name trước/sau triển khai |
-| Event type có nhiều biến thể `OrderPlaced`/`orderplaced` | Không thống nhất Java event type/chuẩn hóa | Thiết lập schema và mapping migration, tránh ghi đè âm thầm lịch sử |
+| Dev Grafana has charts while production is blank | Metric names include environment suffix or different exporter | Standardize meter names; inspect actual exported names/labels and exporter version |
+| Same event splits `module.events.published.*` into two lines | Module ID or `simpleEventTypeName` changed | Reconcile module ID and event class name; prefer aggregate metric for long-term dashboards |
+| `payments` span is missing from `orders` trace | Executor/async listener drops context | Check `ContextPropagatingTaskDecorator`, active executor, and message headers |
+| Label cardinality spikes abruptly | Order ID, request ID, or arbitrary tenant put in metric tags | Keep low-cardinality tags with bounded values; move detail to traces/logs per policy |
+| Production shows metrics rising yet zero spans | Low sampling, broken exporter, or tracing unsupported | Check `management.tracing.sampling.probability` and collector pipeline |
+| `/actuator/prometheus` lacks `module_events_published_total` | Missing Prometheus registry, uninitialized meter, or different normalization | Check classpath, emit a test event, inspect full output instead of guessing names |
+| `/actuator/modulith` does not appear | Missing Actuator/Modulith dependency or unexposed endpoint | Check Insight/Actuator starter, exposure config, and security |
+| Dashboard groups wrong module after refactor | Inferred `module.identifier` changed with package | Declare `@ApplicationModule(id = "...")` and verify graph |
+| Span names differ despite identical module ID | Different custom `ModulithObservationConvention` or version mismatch | Align convention/version and compare trace names before/after deployment |
+| Event type has variants `OrderPlaced`/`orderplaced` | Inconsistent Java event types or normalization | Enforce schema and migration mapping rather than silently rewriting history |
 
-## 11. Kịch bản thực hành
+## 11. Practice Scenario
 
-**Bối cảnh:** ứng dụng Modulith bán hàng gồm `orders`, `payments` và `inventory`. Dev và staging có đủ span của ba module; production chỉ có một phần trace, đồng thời dashboard đã xuất hiện hai metric `module.events.published.orders.OrderPlaced` và `module.events.published.ordering.OrderPlaced` sau khi đổi package.
+**Context:** An e-commerce Modulith app has `orders`, `payments`, and `inventory`. Dev and staging show spans across all three modules; production shows partial traces, and dashboards now show both `module.events.published.orders.OrderPlaced` and `module.events.published.ordering.OrderPlaced` after a package rename.
 
-**Bài tập:**
+**Exercises:**
 
-1. Tìm nguyên nhân vì sao `orders` bị đổi thành `ordering` và đặt `@ApplicationModule(id = "orders")` nếu đó vẫn là cùng một module nghiệp vụ.
-2. Thiết lập cùng `spring.application.name`, tên observation `business.order.confirm`, contextual name `order.confirm` ở cả ba môi trường.
-3. Dùng `environment` làm tag metric và `deployment.environment.name` làm resource attribute tracing theo exporter đang dùng.
-4. Dùng counter tổng hợp `module.events.published` để vẽ tốc độ phát event theo `module.identifier`, có thể lọc theo `environment`.
-5. Xác minh listener async có truyền trace context khi đổi thread; chạy lại với sampling phù hợp để kiểm tra chuỗi trace.
-6. Lưu bảng đối chiếu tên meter gốc, tên Prometheus thực tế, span names và tag keys trước/sau.
-7. Thử refactor đổi tên class `OrderPlaced`; mô tả tác động lên metric riêng và cách bảo vệ dashboard dài hạn.
+1. Find why `orders` turned into `ordering` and set `@ApplicationModule(id = "orders")` if it remains the same business module.
+2. Configure identical `spring.application.name`, observation name `business.order.confirm`, and contextual name `order.confirm` across all three environments.
+3. Use `environment` as a metric tag and `deployment.environment.name` as a tracing resource attribute per your exporter.
+4. Use the aggregate `module.events.published` counter to chart event publish rates by `module.identifier`, filterable by `environment`.
+5. Verify the async listener propagates trace context across thread hops; re-run with appropriate sampling to inspect the trace chain.
+6. Record a mapping table of raw meter names, actual Prometheus names, span names, and tag keys before and after.
+7. Try refactoring the `OrderPlaced` class name; document the impact on per-event metrics and how to protect long-term dashboards.
 
-**Đạt yêu cầu khi:** cùng một hành vi phát ra **cùng tên observation/span/meter**, cùng các tag key liên quan, module graph vẫn dùng cùng identifier; giá trị môi trường được thể hiện ở đúng lớp metadata; test xác nhận được trace parent/child sau async; dashboard có thể dùng cùng query và chỉ đổi bộ lọc `environment`.
+**Pass criteria:** identical behavior emits **identical observation/span/meter names** and tag keys, while the module graph keeps the same identifier; environment values sit in the proper metadata layer; tests confirm parent/child traces across async boundaries; dashboards use a single query varying only the `environment` filter.
 
-## 12. Quy tắc ghi nhớ và tài liệu tham khảo
+## 12. Rules to Remember and References
 
-- **Tên mô tả thao tác, tag/resource mô tả nơi thao tác diễn ra.** Không đặt tên `order.confirm.prod` nếu `order.confirm` là cùng hành vi ở mọi môi trường.
-- **Module identifier là hợp đồng kiến trúc lẫn observability.** Sự ổn định của `@ApplicationModule(id)` giúp nối module graph, Actuator, span tags và event metrics.
-- **Phân biệt metric gốc và tên sau exporter.** Bắt buộc đọc dữ liệu thực, vì backend có thể chuyển đổi dấu chấm, nhãn và hậu tố counter.
-- **Truyền context là vấn đề khác đặt tên span.** Đúng tên không bảo đảm đúng trace, đặc biệt với listener bất đồng bộ, message broker và retry.
-- **Giữ cùng framework version/convention khi so sánh môi trường.** Khi upgrade, xem telemetry schema là một phần của bài kiểm tra tương thích.
+- **Names describe what happens; tags/resources describe where it happens.** Never name a span `order.confirm.prod` when `order.confirm` is the same operation everywhere.
+- **Module identifier is both an architectural and observability contract.** Stability of `@ApplicationModule(id)` links the module graph, Actuator, span tags, and event metrics.
+- **Distinguish raw meter names from post-export names.** Always inspect real exported output, since backends normalize dots, labels, and counter suffixes.
+- **Context propagation is separate from span naming.** Right names do not guarantee connected traces, especially across async listeners, brokers, and retries.
+- **Keep framework versions/conventions aligned when comparing environments.** On upgrades, treat the telemetry schema as part of compatibility testing.
 
-Nguồn đối chiếu (luôn chọn **đúng phiên bản đang triển khai**):
+Reference materials (always select the **exact running version**):
 
-1. [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): Insight starter, Actuator, module entry spans, `module.events.published`, customizer và `ModulithObservationConvention`.
-2. [Spring Modulith — Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html): ranh giới application module và identifier.
+1. [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): Insight starter, Actuator, module entry spans, `module.events.published`, customizers, and `ModulithObservationConvention`.
+2. [Spring Modulith — Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html): application module boundaries and identifiers.
 3. [Spring Modulith — `@ApplicationModule` API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/ApplicationModule.html): `id`, `displayName`, `allowedDependencies`.
-4. [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): Micrometer Observation, sampling và context propagation.
-5. [Spring Framework — Observability Support](https://docs.spring.io/spring-framework/reference/integration/observability.html): observation name, low/high-cardinality key values và convention.
-6. [Micrometer — Observation Introduction](https://docs.micrometer.io/micrometer/reference/observation/introduction.html): observation lifecycle, contextual name và key-value.
-7. [OpenTelemetry Semantic Conventions](https://opentelemetry.io/docs/specs/semconv/resource/deployment-environment/): phân biệt environment metadata với service/operation identity.
+4. [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): Micrometer Observation, sampling, and context propagation.
+5. [Spring Framework — Observability Support](https://docs.spring.io/spring-framework/reference/integration/observability.html): observation names, low/high-cardinality key values, and conventions.
+6. [Micrometer — Observation Introduction](https://docs.micrometer.io/micrometer/reference/observation/introduction.html): observation lifecycle, contextual names, and key-values.
+7. [OpenTelemetry Semantic Conventions](https://opentelemetry.io/docs/specs/semconv/resource/deployment-environment/): distinguishing environment metadata from service/operation identity.

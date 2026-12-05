@@ -1,8 +1,8 @@
-# Mock clock và dữ liệu thời gian
+# Mocking Clocks and Time-Dependent Data
 
-## 1. Một test phụ thuộc đồng hồ thật sẽ có lúc thất bại không vì lỗi nghiệp vụ
+## 1. A Test Dependent on the Real Clock Will Eventually Fail Without a Business Bug
 
-Hãy hình dung một đơn hàng chỉ được chấp nhận khi báo giá còn hiệu lực. Code viết rất tự nhiên:
+Imagine an order that is accepted only while a price quote remains valid. The code is written naturally:
 
 ~~~java
 if (Instant.now().isBefore(quote.expiresAt())) {
@@ -10,53 +10,53 @@ if (Instant.now().isBefore(quote.expiresAt())) {
 }
 ~~~
 
-Người viết test tạo một báo giá hết hạn sau một giây, gọi service, rồi khẳng định đơn được chấp nhận. Trên máy cá nhân test xanh; trên CI tải cao, garbage collection hoặc machine scheduling làm lệnh gọi đến muộn hơn một giây, nên test đỏ. Không có refactor nào sửa nghiệp vụ, chỉ có **đồng hồ thật đã chạy**.
+The test author creates a quote expiring in one second, calls the service, and asserts the order is accepted. On a developer's laptop it passes; on a heavily loaded CI runner, garbage collection or OS scheduling delays the call past one second, and the test turns red. No refactoring broke the business logic — only **the real clock ticked forward**.
 
-Các lỗi liên quan thời gian còn khó phát hiện hơn:
+Time-related bugs can be even harder to spot:
 
-- Một request ở đúng thời điểm hết hạn được chấp nhận do dùng `isAfter` thay vì `isBefore`.
-- Dữ liệu `LocalDateTime` thiếu timezone bị diễn giải khác khi server chuyển sang UTC.
-- Một báo cáo chạy sát nửa đêm đếm dữ liệu vào sai ngày kinh doanh.
-- Java test dùng `Clock.fixed`, nhưng SQL lại dùng `CURRENT_TIMESTAMP` của database.
-- Event có `occurredAt` từ application clock, còn listener lấy `Instant.now()` từ clock hệ thống.
-- Test đợi scheduler tự động chạy sau khi đổi clock, nhưng scheduler vẫn đợi **thời gian thật**.
-- Test bị nhiễu vì một clock mutable được chia sẻ giữa các tests song song.
+- A request arriving at the exact expiration instant is accepted because `isAfter` was used instead of `isBefore`.
+- Timezone-less `LocalDateTime` values are interpreted differently when a server switches to UTC.
+- A report running near midnight counts data into the wrong business day.
+- Java tests use `Clock.fixed`, while SQL uses the database's `CURRENT_TIMESTAMP`.
+- Events carry `occurredAt` from the application clock, while a listener reads `Instant.now()` from the system clock.
+- A test expects a scheduler to fire immediately after advancing a clock, yet the scheduler waits on **real wall time**.
+- Tests interfere with each other because a mutable clock is shared across parallel tests.
 
-**Nguyên tắc:** Thời gian là một **input của nghiệp vụ**. Muốn test tái lập được, hãy đưa nguồn thời gian vào một abstraction rõ ràng (thường là `java.time.Clock`), kiểm soát instant và zone trong test, rồi kiểm tra kết quả observable: database, event, exception và transaction.
+**Principle:** Time is a **business input**. To make tests reproducible, pass the time source through an explicit abstraction (typically `java.time.Clock`), control the instant and zone in tests, and verify observable outputs: database state, events, exceptions, and transactions.
 
-Bài thuộc chương **Mock và spy** của học phần **SPRING_MODULITH_VERIFICATION_TESTING**. Học phần rèn kỹ năng kiểm chứng ranh giới kiến trúc Spring Modulith bằng `ApplicationModules`, quy tắc phụ thuộc giữa module, `@ApplicationModuleTest`, kiểm thử sự kiện, database và tích hợp, kết hợp quality gate trong CI để ngăn phụ thuộc sai và hồi quy. Trong phạm vi này, mock/fake clock chỉ là một **test double của thời gian**, không phải vật thay thế cho persistence hoặc event infrastructure.
+This lesson belongs to the **Mocks and Spies** chapter of the **SPRING_MODULITH_VERIFICATION_TESTING** course. The course develops skills for verifying Spring Modulith architectural boundaries with `ApplicationModules`, inter-module dependency rules, `@ApplicationModuleTest`, event/database/integration testing, and CI quality gates to prevent invalid dependencies and regressions. Within this scope, a mocked/faked clock is solely a **test double for time**, not a substitute for persistence or event infrastructure.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích tại sao `Instant.now()`, `LocalDate.now()` hoặc `System.currentTimeMillis()` gọi trực tiếp làm test khó kiểm soát.
-2. Inject `Clock` vào Spring service và dùng `Clock.systemUTC()` trong runtime, `Clock.fixed(...)` trong test.
-3. So sánh `Clock.fixed`, `Clock.offset`, `Clock.tick`, `@Mock Clock`, `@MockitoBean Clock` và clock mutable.
-4. Viết test **trước hạn, đúng hạn, sau hạn** không có `Thread.sleep`, có quy tắc inclusive/exclusive rõ ràng.
-5. Phân biệt `Instant` với `LocalDate`, `LocalDateTime`, `ZonedDateTime`, business timezone và DST.
-6. Viết `@ApplicationModuleTest(STANDALONE)` giữ `OrderService`, JPA repository và event publisher thật, chỉ mock API module ngoài.
-7. Kiểm tra timestamp trong `OrderEntity` và `OrderPlaced`, biết giới hạn của `PublishedEvents`, database precision và time source khác.
-8. Thiết kế integration tests cho scheduler, async listener, TTL/retry, clock skew và CI quality gates.
+1. Explain why calling `Instant.now()`, `LocalDate.now()`, or `System.currentTimeMillis()` directly makes tests hard to control.
+2. Inject `Clock` into Spring services, using `Clock.systemUTC()` at runtime and `Clock.fixed(...)` in tests.
+3. Compare `Clock.fixed`, `Clock.offset`, `Clock.tick`, `@Mock Clock`, `@MockitoBean Clock`, and mutable clocks.
+4. Write tests for **before deadline, at exact deadline, and after deadline** without `Thread.sleep` and with clear inclusive/exclusive rules.
+5. Distinguish `Instant` from `LocalDate`, `LocalDateTime`, `ZonedDateTime`, business timezones, and DST.
+6. Write `@ApplicationModuleTest(STANDALONE)` keeping `OrderService`, JPA repositories, and event publishers real while mocking only external module APIs.
+7. Verify timestamps in `OrderEntity` and `OrderPlaced`, understanding the limits of `PublishedEvents`, database precision, and alternative time sources.
+8. Design integration tests for schedulers, async listeners, TTL/retries, clock skew, and CI quality gates.
 
-## 2. Những “nguồn thời gian” cần phân biệt
+## 2. "Time Sources" to Distinguish
 
-| Nguồn thời gian | Ví dụ | Rủi ro nếu không kiểm soát |
+| Time source | Example | Risk if uncontrolled |
 | --- | --- | --- |
-| **Application wall clock** | `Instant.now()`, `Clock.systemUTC().instant()` | Test thay đổi theo thời điểm thực. |
-| **Business calendar** | `LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh"))` | Mốc ngày/nửa đêm, timezone và DST. |
-| **Database clock** | SQL `CURRENT_TIMESTAMP`, `now()`, trigger | Có thể khác clock do Spring inject. |
-| **JPA/provider-generated time** | `@CreationTimestamp`, auditing provider | Nguồn time và cách truncate tùy provider/config. |
-| **Broker timestamp** | Kafka record timestamp, AMQP header | Không tự bằng event `occurredAt`. |
-| **Scheduler/timer** | `@Scheduled`, executor delay, Quartz | Đổi `Clock` không mặc nhiên làm timer chạy ngay. |
-| **Monotonic elapsed time** | `System.nanoTime()`, stopwatch | Đo duration, không phải ngày giờ UTC. |
-| **External service time** | `expiresAt` của payment/quote/token provider | Clock skew và latency giữa hai hệ thống. |
+| **Application wall clock** | `Instant.now()`, `Clock.systemUTC().instant()` | Test outcomes vary with real execution time. |
+| **Business calendar** | `LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh"))` | Day/midnight cutoffs, timezones, and DST. |
+| **Database clock** | SQL `CURRENT_TIMESTAMP`, `now()`, triggers | May differ from the Spring-injected `Clock`. |
+| **JPA/provider-generated time** | `@CreationTimestamp`, auditing providers | Time source and truncation depend on provider/config. |
+| **Broker timestamp** | Kafka record timestamp, AMQP header | Does not automatically equal event `occurredAt`. |
+| **Scheduler/timer** | `@Scheduled`, executor delays, Quartz | Changing `Clock` does not automatically trigger timers immediately. |
+| **Monotonic elapsed time** | `System.nanoTime()`, stopwatches | Measures durations, not UTC calendar dates/times. |
+| **External service time** | `expiresAt` from payment/quote/token providers | Clock skew and latency between two systems. |
 
-Một bài test chỉ thay `Clock` trong `OrderService` sẽ kiểm soát **những lần đọc thời gian thực sự đi qua bean đó**, không kiểm soát tất cả các nguồn thời gian khác của cả ứng dụng.
+A test that replaces only the `Clock` in `OrderService` controls **time reads that actually pass through that bean**, not every other time source in the application.
 
-### 2.1. Instant và zone là hai khái niệm khác nhau
+### 2.1. Instant and Zone Are Two Different Concepts
 
-`Instant` biểu diễn **một điểm trên trục thời gian UTC**. Nó phù hợp để so sánh hạn dùng, event occurrence, deadline và trạng thái expires:
+`Instant` represents **a point on the UTC timeline**. It fits expiration comparisons, event occurrences, deadlines, and expiry status checks:
 
 ~~~java
 Instant expiresAt = Instant.parse("2026-11-26T02:00:00Z");
@@ -65,7 +65,7 @@ Instant now = clock.instant();
 boolean valid = now.isBefore(expiresAt);
 ~~~
 
-`ZoneId` dùng khi biến một instant thành ngày/giờ theo **quy tắc vùng**:
+`ZoneId` is used when turning an instant into a date/time under **regional rules**:
 
 ~~~java
 ZoneId businessZone = ZoneId.of("Asia/Ho_Chi_Minh");
@@ -73,11 +73,11 @@ LocalDate businessDate = LocalDate.ofInstant(
         now, businessZone);
 ~~~
 
-Không so sánh hạn sử dụng bằng cách chuyển hai instant thành `LocalDateTime` rồi bỏ zone: cùng một instant có thể rơi vào ngày khác nhau tại các vùng khác nhau.
+Never compare expirations by converting two instants to `LocalDateTime` and dropping the zone: the same instant can fall on different calendar dates in different regions.
 
-## 3. Clock là abstraction của thời gian, không nhất thiết cần Mockito
+## 3. Clock Is a Time Abstraction — Mockito Is Not Always Needed
 
-Java Time cung cấp `java.time.Clock`:
+Java Time provides `java.time.Clock`:
 
 ~~~java
 Clock productionClock = Clock.systemUTC();
@@ -90,18 +90,18 @@ Instant productionNow = productionClock.instant();
 Instant stableNow = testClock.instant();
 ~~~
 
-`Clock.fixed` là một **implementation thật, bất biến và deterministic**: mọi lần đọc đều trả cùng instant. Khi chỉ muốn kiểm tra luật về thời gian, nó thường tốt hơn một Mockito mock vì:
+`Clock.fixed` is a **real, immutable, deterministic implementation**: every read returns the exact same instant. When testing time rules, it is usually better than a Mockito mock because:
 
-- Không cần stub `instant()` và `getZone()` riêng.
-- `Instant.now(clock)`, `LocalDate.now(clock)` và `ZonedDateTime.now(clock)` có behavior thời gian/zone hợp lệ.
-- Không phụ thuộc số lần application code đọc `clock.instant()`.
-- Có thể dùng trong unit test thuần, test module và các class domain mà không cần Mockito.
+- You do not need to stub `instant()` and `getZone()` separately.
+- `Instant.now(clock)`, `LocalDate.now(clock)`, and `ZonedDateTime.now(clock)` exhibit valid time/zone behavior.
+- It does not depend on how many times application code reads `clock.instant()`.
+- It works in pure unit tests, module tests, and domain classes without needing Mockito.
 
-**Clock cố định không làm thời gian thực ngừng trôi.** Nó chỉ làm những đoạn code **đọc qua Clock đó** nhận cùng timestamp.
+**A fixed clock does not stop real wall time from passing.** It only makes code that **reads through that `Clock`** observe the same timestamp.
 
-### 3.1. Không gọi Instant.now() trong business code nếu đã inject Clock
+### 3.1. Do Not Call Instant.now() in Business Code Once Clock Is Injected
 
-**Chưa phù hợp:**
+**Unsuitable:**
 
 ~~~java
 @Service
@@ -112,7 +112,7 @@ class QuotePolicy {
 }
 ~~~
 
-**Tốt hơn:**
+**Better:**
 
 ~~~java
 @Service
@@ -129,28 +129,28 @@ class QuotePolicy {
 }
 ~~~
 
-Nếu một module có nhiều service cần thời gian, có thể inject cùng bean `Clock`, hoặc tạo `TimeSource` domain abstraction khi có yêu cầu semantic rõ hơn (ví dụ business day được chuẩn hóa theo thị trường).
+If a module has multiple services needing time, inject the same `Clock` bean, or create a `TimeSource` domain abstraction when stronger semantics are required (such as market-normalized business days).
 
-## 4. Clock.fixed, offset, tick và mutable test clock
+## 4. Clock.fixed, offset, tick, and Mutable Test Clocks
 
-| Phương pháp | Behavior | Phù hợp | Cảnh báo |
+| Approach | Behavior | Best for | Warning |
 | --- | --- | --- | --- |
-| `Clock.systemUTC()` | Thời gian hệ thống, zone UTC. | Production default. | Không deterministic cho boundary tests. |
-| `Clock.system(zone)` | System instant, zone chỉ định. | Business calendar cần zone. | System clock vẫn chạy. |
-| `Clock.fixed(instant, zone)` | Instant **không đổi**. | Test một thời điểm chính xác. | Delay/scheduler không tự tiến. |
-| `Clock.offset(base, duration)` | Instant của base + offset. | Mô phỏng lệch clock hoặc dịch thời điểm. | Nếu base chạy thật, kết quả vẫn thay đổi. |
-| `Clock.tick(base, duration)` | Instant được làm tròn theo tick. | Test độ phân giải hoặc production tick khi hợp lý. | Không phải fixed clock; có thể cache timestamp. |
-| Mockito `@Mock Clock` | Trả stub/default cho methods. | Test rất hẹp cần điều khiển từng read. | `getZone()` có thể trả null, sequence stubs giòn. |
-| `MutableClock` riêng | Có thể `set`/`advance`. | Test stateful workflow qua nhiều mốc. | Shared mutable bean và parallel tests dễ nhiễu. |
+| `Clock.systemUTC()` | System time, UTC zone. | Production default. | Nondeterministic for boundary tests. |
+| `Clock.system(zone)` | System instant, specified zone. | Business calendars needing a zone. | System clock still advances. |
+| `Clock.fixed(instant, zone)` | **Constant** instant. | Testing an exact moment in time. | Delays/schedulers do not advance automatically. |
+| `Clock.offset(base, duration)` | Base instant + offset. | Simulating clock skew or shifted time. | If base runs for real, results still change. |
+| `Clock.tick(base, duration)` | Instant truncated to tick steps. | Testing resolution or production tick where suitable. | Not a fixed clock; can cache timestamps. |
+| Mockito `@Mock Clock` | Returns stub/default values for methods. | Very narrow tests controlling individual reads. | `getZone()` may return null; sequence stubs are brittle. |
+| Custom `MutableClock` | Supports `set`/`advance`. | Stateful workflows across multiple timestamps. | Shared mutable beans and parallel tests easily interfere. |
 
-### 4.1. Clock.offset không thể “đóng băng” system clock
+### 4.1. Clock.offset Cannot "Freeze" the System Clock
 
 ~~~java
 Clock stillRunning = Clock.offset(
         Clock.systemUTC(), Duration.ofDays(3));
 ~~~
 
-Nó nhanh hơn hệ thống ba ngày, nhưng vẫn chạy. Nếu muốn mốc deterministic:
+It runs three days ahead of system time, yet still keeps ticking. For a deterministic point in time:
 
 ~~~java
 Clock fixedBase = Clock.fixed(
@@ -161,44 +161,44 @@ Clock tomorrow = Clock.offset(
         fixedBase, Duration.ofDays(1));
 ~~~
 
-Hai clock sau cố định tại những instant khác nhau. Nếu test cần đi từ “trước hạn” sang “sau hạn”, hai `Clock.fixed` độc lập hoặc một mutable test clock được reset rõ ràng là lựa chọn dễ hiểu.
+The latter two clocks are pinned at distinct instants. When a test must move from "before deadline" to "after deadline," two independent `Clock.fixed` instances or an explicitly reset mutable test clock are straightforward choices.
 
-### 4.2. Clock.tick không dùng để giả lập thời gian trôi theo test
+### 4.2. Clock.tick Is Not for Simulating Elapsed Test Time
 
 ~~~java
 Clock secondsClock = Clock.tick(
         Clock.systemUTC(), Duration.ofSeconds(1));
 ~~~
 
-`secondsClock` vẫn phụ thuộc thời gian thật và trả thời điểm bị làm tròn đến giây. Nó có thể hữu ích khi contract yêu cầu timestamp cấp giây, nhưng **không thay `Clock.fixed`** cho bài test cần một mốc bất biến.
+`secondsClock` still tracks real time, returning instants truncated to whole seconds. It can help when a contract specifies second-level timestamps, yet **does not replace `Clock.fixed`** for tests requiring an immutable instant.
 
-## 5. Test đúng thời điểm biên: isBefore, equals và isAfter
+## 5. Testing Exact Boundary Moments: isBefore, equals, and isAfter
 
-Quy tắc của bài:
+Rule for this lesson:
 
-> Báo giá còn hiệu lực khi `now < expiresAt`. Tại đúng `expiresAt`, báo giá đã hết hạn.
+> A quote is valid when `now < expiresAt`. At `expiresAt` itself, the quote has already expired.
 
-Vì vậy:
+Therefore:
 
 ~~~java
 boolean valid = clock.instant().isBefore(expiresAt);
 ~~~
 
-và:
+and:
 
 ~~~java
 boolean expired = !clock.instant().isBefore(expiresAt);
 ~~~
 
-Đừng viết `now.isAfter(expiresAt)` để xác định hết hạn nếu **thời điểm bằng nhau** cũng phải hết hạn.
+Never write `now.isAfter(expiresAt)` to detect expiration if **exact equality** must also count as expired.
 
-| Mốc đọc clock | So sánh | Kết quả |
+| Clock read timestamp | Comparison | Outcome |
 | --- | --- | --- |
-| `2026-11-26T01:59:59.999Z` | now trước expiresAt | Chấp nhận |
-| `2026-11-26T02:00:00.000Z` | now bằng expiresAt | Từ chối |
-| `2026-11-26T02:00:00.001Z` | now sau expiresAt | Từ chối |
+| `2026-11-26T01:59:59.999Z` | now before expiresAt | Accepted |
+| `2026-11-26T02:00:00.000Z` | now equals expiresAt | Rejected |
+| `2026-11-26T02:00:00.001Z` | now after expiresAt | Rejected |
 
-### 5.1. Unit test không sleep
+### 5.1. Sleep-Free Unit Test
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -235,13 +235,13 @@ class QuoteDeadlineTests {
 }
 ~~~
 
-Ở đây mỗi test tự chọn instant. Không dùng `Thread.sleep(1000)` hoặc `Instant.now().plusSeconds(1)`, nên không phụ thuộc tốc độ CI.
+Here each test picks its exact instant. Neither `Thread.sleep(1000)` nor `Instant.now().plusSeconds(1)` is used, so tests do not depend on CI speed.
 
-**Chú ý precision:** unit test `Instant` có thể kiểm tra nanosecond. Khi timestamp đã đi qua database, JSON serializer hoặc broker, độ chính xác có thể bị giảm; khi ấy assertion phải phù hợp contract về precision.
+**Precision note:** unit tests on `Instant` can check nanosecond boundaries. Once timestamps pass through a database, JSON serializer, or broker, precision may be truncated; assertions there must match the precision contract.
 
-## 6. Kiến trúc mẫu: orders phụ thuộc public API của quotes
+## 6. Sample Architecture: orders Depends on quotes's Public API
 
-Giả sử `ShopApplication` nằm tại `com.example.shop`, các package con trực tiếp tạo thành application modules:
+Suppose `ShopApplication` lives at `com.example.shop`, with direct subpackages forming application modules:
 
 ~~~text
 com.example.shop
@@ -267,22 +267,22 @@ com.example.shop
         └── OrderRepository.java
 ~~~
 
-Module `orders` dùng public API `quotes :: api` để lấy snapshot báo giá, nhưng **không truy cập** repository nội bộ của `quotes`. Hệ thống dùng `Clock` inject vào `OrderService` để xác định một `now` nhất quán cho cả điều kiện hết hạn, `acceptedAt` trong database và `occurredAt` của event.
+The `orders` module uses public API `quotes :: api` to retrieve a quote snapshot, **without accessing** `quotes`'s internal repository. The system uses a `Clock` injected into `OrderService` to establish a consistent `now` for the expiry check, `acceptedAt` in the database, and `occurredAt` on the event.
 
 ~~~mermaid
 flowchart LR
-    T["@ApplicationModuleTest orders"] --> O["OrderService thật"]
+    T["@ApplicationModuleTest orders"] --> O["Real OrderService"]
     O --> Q["quotes.api.QuoteProvider (MOCK)"]
-    O --> C["Clock đã kiểm soát"]
-    O --> R["OrderRepository thật"]
-    O --> P["ApplicationEventPublisher thật"]
-    R --> DB[("Database test")]
+    O --> C["Controlled Clock"]
+    O --> R["Real OrderRepository"]
+    O --> P["Real ApplicationEventPublisher"]
+    R --> DB[("Test database")]
     P --> E["PublishedEvents"]
 ~~~
 
-Trong `STANDALONE`, implementation `quotes.internal.QuoteService` không được bootstrap; test chỉ tạo mock tại public boundary. `OrderService` và repository của `orders` vẫn thật để kiểm chứng transaction/persistence/event.
+In `STANDALONE`, `quotes.internal.QuoteService` is not bootstrapped; tests mock only at the public boundary. `OrderService` and `orders`'s repository remain real to verify transactions, persistence, and events.
 
-### 6.1. QuoteSnapshot là hợp đồng bất biến
+### 6.1. QuoteSnapshot as an Immutable Contract
 
 File `quotes/api/QuoteSnapshot.java`:
 
@@ -336,11 +336,11 @@ File `orders/package-info.java`:
 package com.example.shop.orders;
 ~~~
 
-Khi test `orders`, `QuoteProvider` có thể là mock; **nội dung** `expiresAt` từ collaborator là một input nghiệp vụ, nhưng **thời điểm hiện tại** phải đến từ Clock được kiểm soát. Việc stub quote không đồng nghĩa provider thật đã tuân thủ contract — cần thêm provider tests.
+When testing `orders`, `QuoteProvider` can be mocked; the `expiresAt` **value** from the collaborator is a business input, while the **current time** must come from a controlled `Clock`. Stubbing a quote does not mean the real provider honors the contract — separate provider tests are needed.
 
-## 7. Spring Clock bean: runtime dùng systemUTC
+## 7. Spring Clock Bean: Runtime Uses systemUTC
 
-Spring Boot không tự động cung cấp bean `Clock` trong mọi ứng dụng. Vì vậy module cần đăng ký rõ:
+Spring Boot does not automatically provide a `Clock` bean in every application. Therefore, the module should register it explicitly:
 
 File `orders/internal/OrderClockConfiguration.java`:
 
@@ -361,24 +361,24 @@ public class OrderClockConfiguration {
 }
 ~~~
 
-`Clock.systemUTC()` là clock runtime. Chọn UTC cho instant computations giúp tránh lệ thuộc timezone máy chủ. Nếu business calendar cần một zone riêng, giữ `ZoneId` như dữ liệu cấu hình của policy đó thay vì thay timezone mặc định của JVM.
+`Clock.systemUTC()` is the runtime clock. Choosing UTC for instant computations avoids server timezone dependencies. When a business calendar needs a specific region, keep `ZoneId` as configuration data for that policy rather than mutating the JVM's default timezone.
 
-**Không tự định nghĩa `static final Clock CLOCK = Clock.systemUTC()` bên trong service** rồi nghĩ test có thể override Spring bean: field static không được Spring inject. Hãy dùng constructor injection.
+**Never declare `static final Clock CLOCK = Clock.systemUTC()` inside a service** expecting tests to override a Spring bean: static fields are not injected by Spring. Use constructor injection.
 
-### 7.1. Khi có nhiều Clock beans
+### 7.1. When Multiple Clock Beans Exist
 
-Một ứng dụng có thể có clock cho business, clock cho metrics hoặc clock test. Nếu có nhiều bean cùng type, Spring cần `@Primary`, `@Qualifier` hoặc bean name rõ ràng. Với một nguồn thời gian thống nhất cho domain `orders`, ưu tiên **một bean `Clock` duy nhất trong production** và một override có chủ đích trong test.
+An application may have a business clock, a metrics clock, or test clocks. When multiple beans share the same type, Spring needs `@Primary`, `@Qualifier`, or explicit bean names. For one unified time source across the `orders` domain, prefer **a single `Clock` bean in production** and a deliberate override in tests.
 
-### 7.2. @TestConfiguration hoặc @MockitoBean?
+### 7.2. @TestConfiguration or @MockitoBean?
 
-Hai lựa chọn hợp lệ cho module test:
+Two valid options for module tests:
 
-- **`@TestConfiguration` + `Clock.fixed`:** dùng một clock thật với instant/zone hợp lệ, phù hợp test deterministic chung.
-- **`@MockitoBean Clock`:** Spring Test thay/tạo bean mock và cho phép `when(clock.instant()).thenReturn(...)`, phù hợp khi cần từng mốc khác nhau cho từng test, nhưng dễ bỏ sót `getZone` hoặc oververify số lần đọc.
+- **`@TestConfiguration` + `Clock.fixed`:** uses a real clock with a valid instant/zone, ideal for general deterministic tests.
+- **`@MockitoBean Clock`:** Spring Test replaces/creates a mock bean allowing `when(clock.instant()).thenReturn(...)`, useful when individual tests need distinct instants, though it is easy to forget `getZone` or over-verify read counts.
 
-Hai cách nên nằm ở **các test class khác nhau** hoặc có thiết kế bean override rõ ràng. Không vô tình vừa thêm clock `@Primary` vừa dùng mock `Clock` mơ hồ trong cùng context.
+Keep the two styles in **different test classes** or maintain an explicit bean-override design. Never accidentally mix an `@Primary` clock and an ambiguous mock `Clock` in the same context.
 
-## 8. Entity thật lưu thời điểm được chấp nhận
+## 8. Real Entity Persisting the Acceptance Timestamp
 
 File `orders/internal/OrderEntity.java`:
 
@@ -445,9 +445,9 @@ public interface OrderRepository
         extends JpaRepository<OrderEntity, UUID> {}
 ~~~
 
-Timestamp `acceptedAt` là dữ liệu nghiệp vụ được **chủ động tính từ Clock đã inject**. Nó khác với một column có default SQL `CURRENT_TIMESTAMP`: SQL default sẽ dùng thời gian do database chọn, không mặc nhiên dùng Clock của service.
+The `acceptedAt` timestamp is business data **explicitly computed from the injected `Clock`**. It differs from a column with a SQL `CURRENT_TIMESTAMP` default: SQL defaults use the database's chosen time, not automatically the service's `Clock`.
 
-### 8.1. Event dùng cùng một thời điểm nghiệp vụ
+### 8.1. Events Sharing the Same Business Timestamp
 
 File `orders/events/OrderPlaced.java`:
 
@@ -474,9 +474,9 @@ File `orders/events/package-info.java`:
 package com.example.shop.orders.events;
 ~~~
 
-Nếu receiver module phụ thuộc event, nó được phép import `orders :: events`, không được phụ thuộc `orders.internal.OrderEntity`. `occurredAt` biểu thị thời điểm **nghiệp vụ phát sinh**, không phải thời điểm listener xử lý hoặc broker chuyển tiếp.
+If a receiving module depends on the event, it is permitted to import `orders :: events`, not `orders.internal.OrderEntity`. `occurredAt` denotes when the **business event occurred**, not when a listener processed it or a broker forwarded it.
 
-## 9. OrderService chỉ đọc clock một lần cho một lệnh
+## 9. OrderService Reads the Clock Only Once per Command
 
 File `orders/QuoteExpiredException.java`:
 
@@ -542,10 +542,10 @@ public class OrderService {
                     "Invalid quote or customer mismatch");
         }
 
-        // Một snapshot thời gian cho toàn bộ quyết định này.
+        // Single time snapshot for this entire decision.
         Instant now = clock.instant();
 
-        // Contract: hết hạn đúng tại expiresAt (exclusive).
+        // Contract: expires at exact expiresAt (exclusive).
         if (!now.isBefore(quote.expiresAt())) {
             throw new QuoteExpiredException();
         }
@@ -561,15 +561,15 @@ public class OrderService {
 }
 ~~~
 
-**Tại sao chỉ đọc một lần?** Nếu service gọi `clock.instant()` cho điều kiện hết hạn, lại gọi thêm lần nữa cho entity và event, ba giá trị có thể khác nhau trên clock thật; tệ hơn, quyết định được đưa ra trước deadline nhưng `acceptedAt` lại sau deadline vì scheduling. Đọc một instant và tái sử dụng nhất quán giúp audit và kiểm thử dễ hiểu.
+**Why read only once?** If the service calls `clock.instant()` for the expiry check, then calls it again for the entity and again for the event, all three values can differ under a real clock; worse, the decision might pass before the deadline while `acceptedAt` lands after the deadline due to scheduling. Reading one instant and reusing it consistently simplifies auditing and testing.
 
-`place` được gọi qua Spring-managed bean nên `@Transactional` có hiệu lực trong module test; trong unit test khởi tạo bằng `new OrderService(...)`, annotation này **không tự mở transaction**.
+Because `place` is called through a Spring-managed bean, `@Transactional` is active in module tests; in unit tests instantiated via `new OrderService(...)`, that annotation **does not open a transaction**.
 
-**Phạm vi ví dụ:** Không triển khai đầy đủ chống race, đồng bộ clock với provider, chống replay cùng `orderId` hoặc idempotency. Trong production, nếu quote có thể bị hủy/thay đổi hoặc giá được tái định giá đồng thời, cần hợp đồng reservation/optimistic locking hoặc một bước xác nhận atomic thích hợp; so sánh `Instant` một mình không giải quyết được.
+**Example scope:** This does not implement full race prevention, clock synchronization with providers, replay protection for identical `orderId`s, or idempotency. In production, if quotes can be canceled/modified or repriced concurrently, you need reservation/optimistic-locking contracts or an atomic confirmation step; comparing `Instant` alone does not solve that.
 
-## 10. Unit test: dùng Clock.fixed thay vì Thread.sleep
+## 10. Unit Tests: Use Clock.fixed Instead of Thread.sleep
 
-Ở unit test thuần, repository và publisher có thể là Mockito mocks; `Clock` là **một object fixed thật**.
+In pure unit tests, repository and publisher can be Mockito mocks; `Clock` is a **real fixed object**.
 
 ~~~java
 package com.example.shop.orders;
@@ -640,9 +640,9 @@ class OrderClockUnitTests {
 }
 ~~~
 
-Những gì test **chứng minh**: application code dùng instant của Clock đã inject và gửi entity/event đúng timestamp cho mocks. Những gì test **không chứng minh**: row đã commit, listener sau commit đã xử lý, event registry đã hoàn tất. Vì repository/publisher là mock và service được tạo bằng `new`, đây là unit test đúng nghĩa.
+What this test **proves**: application code uses the injected `Clock`'s instant and passes entities/events with the exact timestamp to mocks. What it **does not prove**: committed rows, post-commit listener execution, or completed event registry entries. Because repository/publisher are mocks and the service is built with `new`, this is strictly a unit test.
 
-### 10.1. Test từng mốc trước/đúng/sau expiry
+### 10.1. Testing Before / At / After Expiry
 
 ~~~java
 @Test
@@ -668,24 +668,24 @@ void exactlyAtQuoteExpiryDoesNotSaveOrPublish() {
 }
 ~~~
 
-Bổ sung static imports `assertThatThrownBy` và `verifyNoInteractions`. Trường hợp **đúng hạn** phải bị từ chối theo contract, không sleep. Dùng thêm `Clock.fixed(NOW.minusNanos(1), UTC)` và `Clock.fixed(NOW.plusNanos(1), UTC)` cho hai mốc còn lại.
+Add static imports `assertThatThrownBy` and `verifyNoInteractions`. The **exact-deadline** case must be rejected per contract, with no sleeps. Use `Clock.fixed(NOW.minusNanos(1), UTC)` and `Clock.fixed(NOW.plusNanos(1), UTC)` for the other two boundary cases.
 
-### 10.2. Tránh dùng mốc “một giây sau hiện tại”
+### 10.2. Avoid "One Second After Now" Fixtures
 
-**Dễ flaky:**
+**Prone to flakiness:**
 
 ~~~java
 Instant expiresAt = Instant.now().plusMillis(50);
 service.place(orderId, customerId, quoteId);
 ~~~
 
-Kết quả thay đổi nếu máy chạy chậm hơn 50ms. Cả fixture `expiresAt` và business decision phải dựa vào **một instant do test kiểm soát**, không dựa vào thời gian thật của hai lời gọi khác nhau.
+Outcomes change if the machine pauses for more than 50ms. Both the `expiresAt` fixture and the business decision must derive from **a single test-controlled instant**, never from real wall time across two separate calls.
 
-## 11. @ApplicationModuleTest: Clock.fixed, repository thật và PublishedEvents
+## 11. @ApplicationModuleTest: Clock.fixed, Real Repository, and PublishedEvents
 
-Giả sử module `orders` dùng `OrderClockConfiguration` của mục 7 và có datasource/JPA phù hợp. Test khởi động riêng module `orders`, thay public `QuoteProvider` của module `quotes` bằng `@MockitoBean`, nhưng để `OrderService`, `OrderRepository` và `ApplicationEventPublisher` chạy thật.
+Suppose the `orders` module uses `OrderClockConfiguration` from Section 7 and has appropriate datasource/JPA setup. The test starts only the `orders` module, replaces `quotes`'s public `QuoteProvider` with `@MockitoBean`, yet lets `OrderService`, `OrderRepository`, and `ApplicationEventPublisher` run for real.
 
-Để tránh nhầm hai bean `Clock`, test import một clock **@Primary** có instant xác định:
+To avoid colliding `Clock` beans, the test imports a **@Primary** clock with a fixed instant:
 
 ~~~java
 package com.example.shop.orders;
@@ -725,7 +725,7 @@ class OrderTimeModuleTests {
     @Autowired OrderService service;
     @Autowired OrderRepository orders;
 
-    // Mock đúng API public ngoài module đang test.
+    // Mock only the public API outside the module under test.
     @MockitoBean QuoteProvider quotes;
 
     @TestConfiguration(proxyBeanMethods = false)
@@ -756,7 +756,7 @@ class OrderTimeModuleTests {
 
         verify(quotes).quoteFor(quoteId);
 
-        // JPA thật: dữ liệu đã được service ghi.
+        // Real JPA: data was persisted by the service.
         assertThat(orders.findById(orderId))
                 .get()
                 .satisfies(entity -> {
@@ -770,7 +770,7 @@ class OrderTimeModuleTests {
                             .isEqualTo(NOW);
                 });
 
-        // Publisher thật: event mang cùng một mốc thời gian.
+        // Real publisher: event carries the same timestamp.
         assertThat(events.ofType(OrderPlaced.class)
                 .matching(OrderPlaced::orderId, orderId))
                 .singleElement()
@@ -787,21 +787,21 @@ class OrderTimeModuleTests {
 }
 ~~~
 
-**Đây là bước vượt khỏi unit test:** repository thực sự chạy qua Spring Data JPA và event được quan sát qua Spring event infrastructure. Vì `Clock.fixed` trả instant chính xác ở cấp giây, timestamp trong ví dụ ít gặp khác biệt precision giữa Java và database. Trong dự án khác, hãy đối chiếu precision/type `accepted_at` của database trước khi assert equality tuyệt đối.
+**This moves beyond unit testing:** the repository actually executes via Spring Data JPA and events are observed through Spring's event infrastructure. Because `Clock.fixed` supplies a whole-second instant, timestamps in this example rarely hit precision mismatches between Java and the database. In other projects, verify the database column precision/type for `accepted_at` before asserting exact equality.
 
-### 11.1. Những điều module test này chưa chứng minh
+### 11.1. What This Module Test Does Not Yet Prove
 
-- Quote provider **thật** chấp nhận quote và định nghĩa `expiresAt` đúng contract.
-- Module listener khác đã được bootstrap và xử lý `OrderPlaced`.
-- Publication Registry đã hoàn tất theo target.
-- External broker hoặc email provider đã nhận integration event.
-- Tất cả các service/broker/database cùng có cùng clock vật lý.
+- That the **real** quote provider accepts the quote and sets `expiresAt` per contract.
+- That another module's listener was bootstrapped and processed `OrderPlaced`.
+- That the Publication Registry completed per target.
+- That an external broker or email provider received an integration event.
+- That all services/brokers/databases share the same physical clock.
 
-Nó kiểm chứng rất tốt logic thời gian của module `orders`, nhưng mỗi tầng khác cần test riêng.
+It thoroughly verifies the time logic of `orders`, while each other layer requires its own test.
 
-### 11.2. Không mock repository và publisher cùng lúc
+### 11.2. Do Not Mock Both Repository and Publisher Together
 
-Một phản ví dụ:
+A counterexample:
 
 ~~~java
 @ApplicationModuleTest
@@ -811,15 +811,15 @@ class TooIsolatedOrderTests {
     @MockitoBean ApplicationEventPublisher publisher;
     @MockitoBean QuoteProvider quotes;
 
-    // Chỉ verify save(...) và publishEvent(...).
+    // Only verifies save(...) and publishEvent(...).
 }
 ~~~
 
-Test này có thể kiểm tra orchestration thuần, nhưng **không có bằng chứng persistence/event publication thực**. Nếu mục tiêu là kiểm tra cùng timestamp đi qua JPA và Spring publisher, phải giữ hai thành phần đó thật. `@ApplicationModuleTest` không tự tạo ra integration evidence nếu chính bạn đã mock các biên quan trọng.
+This test can check pure orchestration, yet provides **no real persistence/event publication evidence**. If the goal is verifying the same timestamp flows through JPA and the Spring publisher, keep both components real. `@ApplicationModuleTest` cannot generate integration evidence if you mock away the key boundaries yourself.
 
-## 12. Test tại đúng thời điểm hết hạn bằng JPA thực
+## 12. Testing at the Exact Expiration Instant with Real JPA
 
-Module test cũng cần negative assertions. Trong lớp `OrderTimeModuleTests`:
+Module tests also need negative assertions. In `OrderTimeModuleTests`:
 
 ~~~java
 @Test
@@ -830,7 +830,7 @@ void quoteAtExactDeadlineIsRejectedWithoutDbOrEvent(
     UUID customerId = UUID.randomUUID();
     UUID quoteId = UUID.randomUUID();
 
-    // NOW == expiresAt: điều kiện isBefore trả false.
+    // NOW == expiresAt: isBefore returns false.
     when(quotes.quoteFor(quoteId))
             .thenReturn(new QuoteSnapshot(
                     quoteId, customerId,
@@ -847,9 +847,9 @@ void quoteAtExactDeadlineIsRejectedWithoutDbOrEvent(
 }
 ~~~
 
-Đây là một **boundary test** quan trọng: implementation sai `now.isAfter(expiresAt)` sẽ **cho qua** trường hợp bằng nhau, khiến assertion thất bại.
+This is a critical **boundary test**: a buggy implementation using `now.isAfter(expiresAt)` would **allow** the equality case, causing this assertion to fail.
 
-### 12.1. Quote đã hết hạn một giây
+### 12.1. Quote Already Expired by One Second
 
 ~~~java
 @Test
@@ -877,9 +877,9 @@ void oldQuoteIsRejectedWithoutPersistence(
 }
 ~~~
 
-### 12.2. Quote thuộc khách khác
+### 12.2. Quote Belonging to Another Customer
 
-Test này không chỉ về clock nhưng minh họa cách đặt **validation về quyền sở hữu quote** cạnh điều kiện hết hạn:
+This test is not purely about clocks, yet shows how **quote ownership validation** sits alongside expiration checks:
 
 ~~~java
 @Test
@@ -908,11 +908,11 @@ void quoteOwnedByAnotherCustomerDoesNotPersist(
 }
 ~~~
 
-Các test dùng UUID riêng để tránh dữ liệu fixture đụng nhau. Với mục tiêu test commit và listener `AFTER_COMMIT`, **không bọc toàn bộ test trong `@Transactional` có rollback mặc định**. Nếu service mở transaction qua Spring proxy và trả về bình thường, commit của transaction đó thường đã hoàn tất trước khi test query database.
+These tests use distinct UUIDs to avoid fixture collisions. When testing commits and `AFTER_COMMIT` listeners, **do not wrap the entire test in a rollback-by-default `@Transactional`**. When the service opens a transaction via Spring proxy and returns normally, its commit usually completes before the test queries the database.
 
-## 13. @MockitoBean Clock: lựa chọn thay thế và những bẫy
+## 13. @MockitoBean Clock: An Alternative and Its Traps
 
-Nếu muốn từng test tự stub thời gian mà không tạo `@TestConfiguration`, có thể dùng Spring Test `@MockitoBean Clock` **trong một test class riêng**:
+If each test wants to stub time independently without a `@TestConfiguration`, you can use Spring Test's `@MockitoBean Clock` **in a separate test class**:
 
 ~~~java
 @ApplicationModuleTest
@@ -952,28 +952,28 @@ class OrderTimeWithMockitoBeanTests {
 }
 ~~~
 
-Đây là snippet tập trung vào khác biệt setup; cần imports tương ứng. Với một bean `Clock` của module `orders`, Spring Test có thể thay bằng mock thông qua type; khi có nhiều bean clock cần chọn bằng `@Qualifier` hoặc name chính xác. Test trên chỉ dùng `clock.instant()`, nên stub method ấy là đủ cho **service ví dụ**.
+This snippet highlights the setup difference; add corresponding imports. With a single `Clock` bean in `orders`, Spring Test can replace it by type; when multiple clock beans exist, select via `@Qualifier` or exact name. This test only uses `clock.instant()`, so stubbing that method suffices for the **sample service**.
 
-### 13.1. Mock Clock không mặc nhiên là một Clock hợp lệ
+### 13.1. A Mock Clock Is Not Automatically a Valid Clock
 
-Một Mockito mock chưa stub:
+An unstubbed Mockito mock:
 
 ~~~java
 Clock clock = mock(Clock.class);
 
-clock.instant(); // Có thể trả null.
-clock.getZone(); // Có thể trả null.
+clock.instant(); // May return null.
+clock.getZone(); // May return null.
 ~~~
 
-Nếu code sau này đổi từ `clock.instant()` sang:
+If code later switches from `clock.instant()` to:
 
 ~~~java
 LocalDate.now(clock);
 ~~~
 
-thì `Clock.getZone()` và `Clock.instant()` đều có thể cần giá trị hợp lệ. Mock thiếu stub dễ gây `NullPointerException` không liên quan tới luật nghiệp vụ.
+both `Clock.getZone()` and `Clock.instant()` may need valid values. Under-stubbed mocks easily trigger `NullPointerException`s unrelated to business rules.
 
-Muốn mock đầy đủ:
+To mock completely:
 
 ~~~java
 when(clock.instant()).thenReturn(
@@ -981,36 +981,36 @@ when(clock.instant()).thenReturn(
 when(clock.getZone()).thenReturn(ZoneOffset.UTC);
 ~~~
 
-Nhưng **`Clock.fixed` thường đơn giản và chính xác hơn**. Mockito phù hợp khi cần mô phỏng các lần đọc khác nhau có chủ đích, không phải công cụ mặc định cho mọi dependency.
+Still, **`Clock.fixed` is usually simpler and more accurate**. Mockito fits when intentionally simulating distinct sequential reads, not as the default for every dependency.
 
-### 13.2. Đừng verify số lần đọc clock nếu không phải contract
+### 13.2. Do Not Verify Clock Read Counts Unless Contractual
 
 ~~~java
 verify(clock, times(1)).instant();
 ~~~
 
-Chỉ nên dùng nếu service thực sự cam kết **lấy một snapshot duy nhất**, ví dụ timestamp cho DB/event phải nhất quán dưới clock di chuyển. Thông thường, assert `acceptedAt == occurredAt` và quyết định hết hạn đúng có giá trị mạnh hơn.
+Use this only if the service truly commits to **taking a single snapshot**, such as keeping DB/event timestamps consistent under a moving clock. Usually, asserting `acceptedAt == occurredAt` and accurate expiry decisions carries stronger value.
 
-Nếu test bắt buộc “đọc instant đúng hai lần”, việc refactor hợp lệ có thể làm test vỡ dù behavior không thay đổi. Đừng biến `Clock` thành collaborator bị over-verify như mọi helper nội bộ.
+If a test forces "read instant exactly twice," valid refactorings can break the test without changing behavior. Do not turn `Clock` into an over-verified collaborator like an internal helper.
 
-### 13.3. Chuỗi thenReturn có thể bị lệch bởi một lời gọi phụ
+### 13.3. Chained thenReturn Can Drift from One Extra Read
 
 ~~~java
 when(clock.instant()).thenReturn(
         firstInstant, secondInstant);
 ~~~
 
-Stubbing này khiến kết quả phụ thuộc vào **thứ tự và số lần đọc** `clock.instant()`. Chỉ một dòng logging/metrics đọc clock sớm có thể làm test nhận mốc sai. Nếu test cần mô phỏng workflow nhiều bước, dùng một clock mutable được điều khiển rõ, hoặc inject một clock riêng cho từng test phase.
+This stubbing makes outcomes depend on **the order and count** of `clock.instant()` reads. A single logging/metrics line reading the clock early shifts the test onto the wrong timestamp. When simulating multi-step workflows, use an explicitly controlled mutable clock or inject a distinct clock per test phase.
 
-## 14. MutableClock: mô phỏng nhiều mốc thời gian trong một scenario
+## 14. MutableClock: Simulating Multiple Timestamps in One Scenario
 
-`Clock.fixed` phù hợp test một mốc. Nếu cần cùng một service sống qua nhiều bước, ví dụ:
+`Clock.fixed` fits testing a single moment. When the same service lives through multiple steps, e.g.:
 
-1. Tạo reservation lúc T0.
-2. Truy vấn trạng thái lúc T0 + 3 phút.
-3. Cho hết hạn lúc T0 + 6 phút.
+1. Create reservation at T0.
+2. Query status at T0 + 3 minutes.
+3. Expire at T0 + 6 minutes.
 
-có thể dùng một `MutableClock` trong **test source**:
+you can use a `MutableClock` in **test sources**:
 
 ~~~java
 import java.time.Clock;
@@ -1044,7 +1044,7 @@ public final class MutableClock extends Clock {
 
     @Override
     public Clock withZone(ZoneId newZone) {
-        // Hai clock chia sẻ instant hiện tại nhưng dùng zone khác.
+        // Both clocks share the current instant while using different zones.
         return new Clock() {
             public Instant instant() {
                 return current.get();
@@ -1068,7 +1068,7 @@ public final class MutableClock extends Clock {
 }
 ~~~
 
-Ví dụ này đủ để mô phỏng instant/zone, nhưng không cần mang vào production nếu chưa có yêu cầu. Một test đơn giản:
+This example is enough to simulate instant/zone without carrying it into production unless required. A simple test:
 
 ~~~java
 Instant t0 = Instant.parse("2026-11-26T02:00:00Z");
@@ -1079,24 +1079,24 @@ clock.advance(Duration.ofMinutes(6));
 assertThat(clock.instant()).isEqualTo(t0.plusSeconds(360));
 ~~~
 
-`AtomicReference` làm thao tác đọc/cập nhật **atomic**, nhưng không biến toàn bộ workflow đa thread thành deterministic. Nếu nhiều threads cùng có logic dựa trên clock và shared state, vẫn phải kiểm soát đồng bộ/concurrency.
+`AtomicReference` makes reads/updates **atomic**, yet does not make an entire multithreaded workflow deterministic. When multiple threads run clock-based logic over shared state, synchronization and concurrency still need control.
 
-### 14.1. Rủi ro khi mutable Clock là singleton Spring bean
+### 14.1. Risk When a Mutable Clock Is a Singleton Spring Bean
 
-Spring Test có thể cache `ApplicationContext`; một `MutableClock` @Bean dùng chung giữa test methods có thể giữ mốc sau test trước. Khi chạy song song, test A gọi `advance` có thể khiến test B hết hạn dữ liệu ngoài ý muốn.
+Spring Test caches `ApplicationContext`; a `MutableClock` `@Bean` shared across test methods can retain state from the previous test. Under parallel execution, test A calling `advance` can unexpectedly expire test B's data.
 
-Các lựa chọn:
+Options:
 
-- Reset clock rõ trong `@BeforeEach` khi test chạy tuần tự.
-- Tách Spring context/fixture khi test có stateful clock.
-- Tránh parallel execution với clock singleton chia sẻ nếu không có isolation.
-- Ưu tiên các lớp test dùng `Clock.fixed` khác nhau cho boundary conditions, đơn giản hơn một mutable clock chung.
+- Explicitly reset the clock in `@BeforeEach` when tests run sequentially.
+- Isolate Spring contexts/fixtures for tests with stateful clocks.
+- Avoid parallel execution with shared singleton clocks unless isolated.
+- Prefer separate test classes using distinct `Clock.fixed` instances for boundary conditions — simpler than a shared mutable clock.
 
-**Không nên** biến clock global static thành một biến có thể `set` từ test; điều đó gây nhiễu trên toàn JVM, kể cả module không thuộc bài test.
+**Never** turn a global static clock into a mutable variable set from tests; that leaks across the entire JVM, including modules outside the test.
 
-## 15. Instant, LocalDate và business timezone
+## 15. Instant, LocalDate, and Business Timezones
 
-Một lỗi phổ biến là dùng ngày UTC để thực hiện quy tắc “hết hạn cuối ngày theo thị trường Việt Nam”. Ví dụ cùng một instant:
+A common bug is using the UTC date to enforce an "end-of-day expiration in the Vietnam market" rule. Look at the exact same instant:
 
 ~~~java
 Instant moment = Instant.parse("2026-11-26T17:00:00Z");
@@ -1113,17 +1113,17 @@ assertThat(hcmDate).isEqualTo(
         LocalDate.of(2026, 11, 27));
 ~~~
 
-Tại `17:00 UTC`, ngày ở TP. Hồ Chí Minh đã bước sang **00:00 ngày tiếp theo**. Một test chỉ chạy ban ngày UTC có thể không phát hiện bug chuyển ngày.
+At `17:00 UTC`, Ho Chi Minh City has already crossed **00:00 into the next day**. A test run only during UTC daytime can miss date-rollover bugs.
 
-### 15.1. Business day có thể cần ZoneId riêng
+### 15.1. Business Days May Need Their Own ZoneId
 
-Thay vì:
+Instead of:
 
 ~~~java
-LocalDate today = LocalDate.now(); // Dùng system default zone.
+LocalDate today = LocalDate.now(); // Uses system default zone.
 ~~~
 
-nên:
+prefer:
 
 ~~~java
 LocalDate businessDay = LocalDate.ofInstant(
@@ -1131,7 +1131,7 @@ LocalDate businessDay = LocalDate.ofInstant(
         ZoneId.of("Asia/Ho_Chi_Minh"));
 ~~~
 
-Hoặc nếu `Clock` đã được đặt đúng business zone:
+Or if `Clock` already carries the business zone:
 
 ~~~java
 Clock businessClock =
@@ -1139,27 +1139,27 @@ Clock businessClock =
 LocalDate businessDay = LocalDate.now(businessClock);
 ~~~
 
-Hai cách có thể cùng đúng khi source instant giống nhau. **Dữ liệu zone là một phần contract kinh doanh** nếu ngày thanh toán, hạn nộp hoặc reporting day phụ thuộc khu vực.
+Both are accurate given the same source instant. **Zone information is part of the business contract** whenever settlement dates, filing deadlines, or reporting days depend on region.
 
-### 15.2. LocalDateTime không biểu thị một instant duy nhất
+### 15.2. LocalDateTime Does Not Represent a Unique Instant
 
-`LocalDateTime.of(2026, 11, 27, 0, 0)` không biết timezone, offset hay instant cụ thể. Không nên lưu deadline toàn cầu bằng `LocalDateTime` mà không có quy tắc chuyển đổi rõ.
+`LocalDateTime.of(2026, 11, 27, 0, 0)` knows no timezone, offset, or specific instant. Never store global deadlines as `LocalDateTime` without an explicit conversion rule.
 
-Ưu tiên:
+Prefer:
 
-- `Instant` cho timestamp, deadline và event occurrence.
-- `LocalDate` cho “ngày sinh”, “ngày giao hàng dự kiến” hoặc business calendar date không gắn một giờ UTC cố định.
-- `ZonedDateTime` khi cần giải thích một ngày/giờ theo rule của khu vực.
-- `OffsetDateTime` khi cần mang một offset cụ thể, nhưng không thay thế hoàn toàn quy tắc DST của `ZoneId`.
+- `Instant` for timestamps, deadlines, and event occurrences.
+- `LocalDate` for "birth date," "estimated delivery date," or business calendar dates not tied to a fixed UTC hour.
+- `ZonedDateTime` when expressing a date/time under regional rules.
+- `OffsetDateTime` when carrying a specific offset, while noting it does not replace `ZoneId` DST rules.
 
-## 16. Daylight Saving Time (DST): kiểm thử cả gap và overlap
+## 16. Daylight Saving Time (DST): Test Both Gaps and Overlaps
 
-Việt Nam hiện không áp dụng DST, nhưng hệ thống phục vụ nhiều thị trường có thể dùng `Europe/Berlin`, `America/New_York` hoặc zone khác có chuyển giờ.
+Vietnam does not currently observe DST, yet systems serving multiple markets may use `Europe/Berlin`, `America/New_York`, or other zones with clock shifts.
 
-Với `Europe/Berlin` trong năm 2026:
+For `Europe/Berlin` in 2026:
 
-- **29/03/2026:** một khoảng giờ địa phương bị bỏ qua khi chuyển sang giờ mùa hè; ví dụ **02:30** không tồn tại như wall-clock time thông thường.
-- **25/10/2026:** một khoảng giờ lặp lại khi lùi đồng hồ; **02:30** có thể ứng với hai instant khác nhau.
+- **2026-03-29:** one local hour is skipped when springing forward to summer time; for instance, **02:30** does not exist as a standard wall-clock time.
+- **2026-10-25:** one local hour repeats when falling back; **02:30** can correspond to two distinct instants.
 
 ~~~java
 ZoneId berlin = ZoneId.of("Europe/Berlin");
@@ -1168,7 +1168,7 @@ LocalDateTime gap =
         LocalDateTime.of(2026, 3, 29, 2, 30);
 ZonedDateTime resolvedGap = gap.atZone(berlin);
 
-// Java time zone rules xử lý giờ không tồn tại.
+// Java time-zone rules resolve the nonexistent hour.
 assertThat(resolvedGap.toLocalTime())
         .isEqualTo(LocalTime.of(3, 30));
 
@@ -1178,11 +1178,11 @@ var offsets = berlin.getRules().getValidOffsets(overlap);
 assertThat(offsets).hasSize(2);
 ~~~
 
-Đoạn code cần imports `LocalDateTime`, `ZonedDateTime`, `LocalTime` và AssertJ. Hãy tránh tự cộng 24 giờ bằng `Duration.ofDays(1)` để biểu diễn “ngày mai cùng giờ địa phương” trong những thị trường có DST. `Period.ofDays(1)`, `ZonedDateTime.plusDays(1)` và cộng `Duration.ofHours(24)` có semantics khác nhau quanh chuyển giờ.
+This snippet requires imports for `LocalDateTime`, `ZonedDateTime`, `LocalTime`, and AssertJ. Avoid naively adding 24 hours via `Duration.ofDays(1)` to mean "tomorrow at the same local time" in DST markets. `Period.ofDays(1)`, `ZonedDateTime.plusDays(1)`, and adding `Duration.ofHours(24)` differ across clock transitions.
 
-### 16.1. Test một instant, nhiều zone
+### 16.1. Testing One Instant, Multiple Zones
 
-Một bài test nghiệp vụ có thể cố định **cùng một Instant** rồi thử hai zone:
+A business test can fix a **single `Instant`** and evaluate two zones:
 
 ~~~java
 Instant fixed = Instant.parse("2026-03-29T01:30:00Z");
@@ -1197,23 +1197,23 @@ assertThat(ZonedDateTime.now(berlinClock).getHour())
         .isEqualTo(3);
 ~~~
 
-Điều đó bảo vệ sự khác biệt giữa **một điểm trên trục thời gian** và **cách hiển thị lịch địa phương**.
+This guards the distinction between **a point on the timeline** and **local calendar display**.
 
-## 17. Database time không tự đi theo Spring Clock
+## 17. Database Time Does Not Automatically Follow Spring Clock
 
-Trong production, `acceptedAt` có thể được thiết lập bởi application code, JPA provider hoặc SQL schema. Ba nguồn này **không tự đồng bộ** chỉ vì bạn override một bean `Clock`.
+In production, `acceptedAt` can be populated by application code, the JPA provider, or SQL schema defaults. Those three sources **do not stay in sync automatically** just because you override a `Clock` bean.
 
-| Cách tạo timestamp | Ai quyết định giá trị? | Clock.fixed có kiểm soát không? |
+| Timestamp origin | Who decides the value? | Does `Clock.fixed` control it? |
 | --- | --- | --- |
-| `new OrderEntity(..., clock.instant())` | `OrderService` và Clock được inject. | **Có.** |
-| `@PrePersist void init() { this.createdAt = Instant.now(); }` | JVM system clock trong callback entity. | **Không**, nếu callback không dùng Clock. |
-| `@CreationTimestamp` | Hibernate timestamp generation theo phiên bản và source được chọn. | **Không mặc nhiên.** |
-| Spring Data `@CreatedDate` | Spring Data auditing với `DateTimeProvider` của nó. | Chỉ khi auditing được cấu hình dùng Clock tương ứng. |
-| `DEFAULT CURRENT_TIMESTAMP` | Database. | **Không.** |
-| Trigger `BEFORE INSERT` đặt timestamp | Database trigger. | **Không.** |
-| Kafka record timestamp | Producer/broker, tùy cấu hình. | Không chỉ bằng cách inject Clock vào OrderService. |
+| `new OrderEntity(..., clock.instant())` | `OrderService` and the injected `Clock`. | **Yes.** |
+| `@PrePersist void init() { this.createdAt = Instant.now(); }` | JVM system clock inside the entity callback. | **No**, unless the callback uses `Clock`. |
+| `@CreationTimestamp` | Hibernate timestamp generation per version and selected source. | **Not by default.** |
+| Spring Data `@CreatedDate` | Spring Data auditing via its `DateTimeProvider`. | Only when auditing is configured to use the matching `Clock`. |
+| `DEFAULT CURRENT_TIMESTAMP` | Database. | **No.** |
+| `BEFORE INSERT` trigger setting timestamp | Database trigger. | **No.** |
+| Kafka record timestamp | Producer/broker, depending on config. | Not merely by injecting `Clock` into `OrderService`. |
 
-### 17.1. Ví dụ database CURRENT_TIMESTAMP
+### 17.1. Database CURRENT_TIMESTAMP Example
 
 ~~~sql
 CREATE TABLE checkout_sessions (
@@ -1223,7 +1223,7 @@ CREATE TABLE checkout_sessions (
 );
 ~~~
 
-Nếu test cố định:
+If a test pins:
 
 ~~~java
 Clock clock = Clock.fixed(
@@ -1231,13 +1231,13 @@ Clock clock = Clock.fixed(
         ZoneOffset.UTC);
 ~~~
 
-nhưng insert không truyền `created_at` mà để database tự sinh, giá trị thực tế vẫn theo **database clock**. Đừng assert nó bằng fixed instant rồi kết luận `Clock.fixed` hỏng.
+yet inserts omit `created_at` and let the database generate it, the actual value still follows the **database clock**. Do not assert it against the fixed instant and conclude `Clock.fixed` is broken.
 
-**Cách chọn test:** Nếu contract yêu cầu mọi module dùng cùng một `business occurredAt`, tính thời gian ở application layer và truyền rõ tới entity/event. Nếu contract dựa vào database clock (ví dụ audit do DB chứng thực), test theo nguồn database thật và dùng các assertion theo khoảng thời gian phù hợp, không ép nó bằng Java Clock.
+**How to choose tests:** If the contract requires all modules to share one `business occurredAt`, compute the time at the application layer and pass it explicitly to entities/events. If the contract relies on the database clock (such as DB-certified audits), test against the real database source using appropriate time-window assertions instead of forcing it to match a Java `Clock`.
 
-### 17.2. Spring Data auditing có nguồn thời gian riêng
+### 17.2. Spring Data Auditing Has Its Own Time Source
 
-Với `@CreatedDate`, `@EnableJpaAuditing` và Spring Data auditing infrastructure, có thể cấu hình `DateTimeProvider` dùng injected Clock:
+With `@CreatedDate`, `@EnableJpaAuditing`, and Spring Data auditing infrastructure, you can configure a `DateTimeProvider` backed by the injected `Clock`:
 
 ~~~java
 import java.time.Clock;
@@ -1253,57 +1253,57 @@ DateTimeProvider orderAuditingTimeProvider(Clock clock) {
 }
 ~~~
 
-Sau đó tham chiếu provider đúng tên tại cấu hình `@EnableJpaAuditing(dateTimeProviderRef = "orderAuditingTimeProvider")`, với entity listener và các annotations JPA auditing đã được bật phù hợp. Đây là **mẫu cấu hình minh họa**, không khẳng định mọi module test tự động có auditing. Đối chiếu phiên bản Spring Data và cấu hình hiện tại.
+Then reference that provider name via `@EnableJpaAuditing(dateTimeProviderRef = "orderAuditingTimeProvider")`, with entity listeners and JPA auditing annotations properly enabled. This is an **illustrative configuration pattern**, not a claim that every module test automatically enables auditing. Check your Spring Data version and active config.
 
-Nếu đã chọn domain service là nguồn timestamp, không cần ép mọi `@CreatedDate` đều cùng instant; hãy phân biệt **occurredAt** (business event time) với **createdAt** (database/audit record time).
+Once the domain service is chosen as the timestamp source, do not force every `@CreatedDate` to equal that exact instant; distinguish **`occurredAt`** (business event time) from **`createdAt`** (database/audit record time).
 
-### 17.3. @CreationTimestamp không đồng nghĩa @CreatedDate
+### 17.3. @CreationTimestamp Is Not @CreatedDate
 
-`@CreationTimestamp` là cơ chế của Hibernate; `@CreatedDate` thuộc Spring Data auditing. Chúng có cách cấu hình và time generation khác nhau, có thể sử dụng JVM hoặc database tùy source/version. Một test inject Clock **không chứng minh** cả hai chịu điều khiển.
+`@CreationTimestamp` is a Hibernate mechanism; `@CreatedDate` belongs to Spring Data auditing. They differ in configuration and time generation, potentially reading JVM or database time depending on source/version. A test injecting `Clock` **proves neither** is under control.
 
-Nếu hệ thống sử dụng các annotations đó, viết integration test thực với entity mapping và kiểm chứng timestamp sau flush/read-back. Đừng đoán nguồn thời gian từ tên annotation.
+If your system uses those annotations, write real integration tests with entity mappings and verify timestamps after flush/read-back. Never guess the time source from an annotation name.
 
-## 18. Timestamp precision: Instant nanosecond và SQL không luôn bằng nhau
+## 18. Timestamp Precision: Java Instant Nanoseconds vs. SQL Do Not Always Match
 
-`Instant` hỗ trợ nanosecond, nhưng database column, JDBC driver và provider có thể lưu microsecond hoặc millisecond, hoặc chuyển đổi timezone theo dialect.
+`Instant` supports nanoseconds, whereas database columns, JDBC drivers, and providers may store microseconds or milliseconds, or apply dialect timezone conversions.
 
-Ví dụ một instant từ Java:
+For example, an instant from Java:
 
 ~~~java
 Instant detailed =
         Instant.parse("2026-11-26T02:00:00.123456789Z");
 ~~~
 
-Cơ sở dữ liệu có thể đọc lại thành:
+may be read back from the database as:
 
 ~~~text
 2026-11-26T02:00:00.123457Z
 ~~~
 
-nếu schema/provider làm tròn microsecond. Một test `assertThat(reloaded.getAcceptedAt()).isEqualTo(detailed)` có thể đỏ dù behavior nghiệp vụ không sai nếu contract chỉ yêu cầu precision đến microsecond.
+if the schema/provider rounds to microseconds. A test asserting `assertThat(reloaded.getAcceptedAt()).isEqualTo(detailed)` can fail even when business behavior is right if the contract requires only microsecond precision.
 
-### 18.1. Xác định precision contract trước khi assert
+### 18.1. Define the Precision Contract Before Asserting
 
-- Nếu contract lưu timestamp **đến giây**, dùng các fixed instants tròn giây rồi assert equality.
-- Nếu contract yêu cầu millisecond, chuẩn hóa/round theo **quy tắc được công bố** và test trên database tương ứng.
-- Nếu cần nanosecond thật, xác minh cột/driver/provider hỗ trợ và kết quả read-back, không chỉ dựa vào `Instant` Java.
-- Nếu kiểm tra deadline, cần quyết định **thời điểm bằng nhau sau khi làm tròn** được xử lý thế nào.
-- Đừng giải quyết sai số bằng `isCloseTo(..., within(5, MINUTES))` quá rộng; một lệch timezone hoặc bug cấp phút có thể bị che.
+- If the contract stores timestamps **to whole seconds**, use whole-second fixed instants and assert equality.
+- If the contract requires milliseconds, normalize/truncate per the **published rule** and test on the matching database.
+- If true nanoseconds are required, verify column/driver/provider support and read-back values rather than trusting Java `Instant` alone.
+- When checking deadlines, decide how **equality after rounding/truncation** is handled.
+- Never mask discrepancies with an overly wide `isCloseTo(..., within(5, MINUTES))`; that can hide timezone offsets or minute-scale bugs.
 
-Một predicate với `Instant` trong code có thể rất chính xác, nhưng lưu xuống DB và đọc lại vẫn cần migration/schema test. Module test chỉ dùng H2 có thể không phản ánh PostgreSQL timezone/precision behavior.
+An `Instant` predicate in code can be exact, yet writing to DB and reading back still requires migration/schema tests. Module tests using only H2 may miss PostgreSQL timezone/precision behavior.
 
-### 18.2. Zone SQL và database session
+### 18.2. SQL Zones and Database Sessions
 
-Tên column type `TIMESTAMP WITH TIME ZONE` không bảo đảm các vendor lưu/đọc cùng semantics. Ví dụ PostgreSQL `timestamptz` chuẩn hóa instant và trình bày theo session timezone, còn một số vendor có behavior khác. Hãy:
+Column type `TIMESTAMP WITH TIME ZONE` does not guarantee identical storage/read semantics across vendors. For example, PostgreSQL `timestamptz` normalizes instants and formats per session timezone, while other vendors behave differently. Be sure to:
 
-1. Dùng một quy tắc nhất quán khi lưu `Instant`.
-2. Xác định database dialect và JDBC timezone settings.
-3. Test bằng database gần production nếu timestamps là hợp đồng quan trọng.
-4. So sánh **instant** thay vì chuỗi hiển thị có offset khi mục tiêu là cùng một điểm trên trục thời gian.
+1. Follow one consistent rule when storing `Instant`.
+2. Specify the database dialect and JDBC timezone settings.
+3. Test on a production-representative database when timestamps are a critical contract.
+4. Compare **instants** rather than formatted offset strings when checking the same point on the timeline.
 
-## 19. @Scheduled không được tua nhanh bằng Clock.fixed
+## 19. @Scheduled Cannot Be Fast-Forwarded with Clock.fixed
 
-Giả sử một job cần tìm reservation quá hạn:
+Suppose a job cleans up expired reservations:
 
 ~~~java
 @Scheduled(fixedDelayString = "${app.reservations.cleanup-delay}")
@@ -1312,11 +1312,11 @@ public void cleanup() {
 }
 ~~~
 
-Nếu test đổi `Clock` từ T0 sang T0 + một ngày, **không có nghĩa Spring scheduler sẽ lập tức gọi `cleanup()`**. `@Scheduled`/scheduler/executor có cơ chế kích hoạt theo timer hoặc trigger riêng.
+If a test advances `Clock` from T0 to T0 + one day, **that does not mean Spring's scheduler will immediately invoke `cleanup()`**. `@Scheduled`/schedulers/executors fire on their own timers or triggers.
 
-### 19.1. Tách “khi nào job được gọi” khỏi “job làm gì”
+### 19.1. Separate "When the Job Runs" from "What the Job Does"
 
-Một cách thiết kế dễ test hơn:
+A more testable design:
 
 ~~~java
 @Service
@@ -1339,7 +1339,7 @@ public class ReservationExpiryService {
 }
 ~~~
 
-Ở một class khác chỉ làm trigger:
+In another class dedicated strictly to triggering:
 
 ~~~java
 @Component
@@ -1358,35 +1358,35 @@ class ReservationExpiryScheduler {
 }
 ~~~
 
-Đây là **mô hình minh họa**, cần định nghĩa `ReservationRepository.markExpiredBeforeOrAt`, query/update transaction và enable scheduling. Test business logic gọi `expiry.expireDue()` qua Spring bean với fixed clock, rồi assert DB rows; test schedule registration/timing là một lớp khác.
+This is an **illustrative pattern**, requiring definitions for `ReservationRepository.markExpiredBeforeOrAt`, query/update transactions, and scheduling enabled. Business logic tests call `expiry.expireDue()` through the Spring bean with a fixed clock and assert DB rows; schedule registration/timing belongs to a separate test.
 
-**Lưu ý:** Ở ví dụ này scheduler gọi một `@Transactional` service riêng qua Spring proxy. Nếu tự gọi method `@Transactional` qua `this` trong cùng bean, proxy có thể bị bypass.
+**Note:** Here the scheduler calls a separate `@Transactional` service through its Spring proxy. Calling an `@Transactional` method via `this` inside the same bean can bypass the proxy.
 
-### 19.2. Clock.fixed không phù hợp làm deadline của test polling
+### 19.2. Clock.fixed Is Unfit as a Test Polling Deadline
 
-Nếu một test viết vòng lặp:
+If a test writes a loop:
 
 ~~~java
 Instant deadline = clock.instant().plusSeconds(10);
 while (clock.instant().isBefore(deadline)) {
-    // Chờ async callback.
+    // Wait for async callback.
 }
 ~~~
 
-với `Clock.fixed`, điều kiện **không bao giờ thay đổi**, vòng lặp có thể không kết thúc. Để chờ trong **thời gian thực**, dùng Awaitility/JUnit timeout hoặc một monotonic timer phù hợp. Chỉ dùng fixed Clock để điều khiển **business time** của SUT.
+under `Clock.fixed`, the condition **never changes**, and the loop may never terminate. To wait in **real wall time**, use Awaitility, JUnit timeouts, or a proper monotonic timer. Use fixed `Clock` solely to control the SUT's **business time**.
 
-## 20. Async event listener: occurredAt khác processedAt
+## 20. Async Event Listeners: occurredAt Differs from processedAt
 
-Trong ứng dụng Spring Modulith:
+In a Spring Modulith application:
 
 ~~~text
-T0: OrderService chấp nhận order và phát OrderPlaced
-T1: Transaction nguồn commit
-T2: Listener @ApplicationModuleListener bắt đầu xử lý
-T3: Listener lưu side effect, publication hoàn tất
+T0: OrderService accepts order and publishes OrderPlaced
+T1: Source transaction commits
+T2: @ApplicationModuleListener begins processing
+T3: Listener saves side effect, publication completes
 ~~~
 
-Event `OrderPlaced.occurredAt` nên mang thời điểm nghiệp vụ T0. Listener có thể cần một `processedAt` do clock của **module nhận** cấp tại T2/T3. Không ép hai thời điểm bằng nhau chỉ để test dễ pass.
+`OrderPlaced.occurredAt` should carry the business time T0. The listener may record a `processedAt` from the **receiving module's** clock at T2/T3. Do not force both timestamps to be identical just to make tests pass easily.
 
 ~~~mermaid
 sequenceDiagram
@@ -1405,11 +1405,11 @@ sequenceDiagram
     Listener-->>Registry: completion
 ~~~
 
-Sơ đồ mang tính khái niệm: Registry, store, listener async và transaction behavior tùy cấu hình/phiên bản. `PublishedEvents` của producer nhìn thấy **event được phát**, không tự chứng minh listener T3 đã completed.
+This diagram is conceptual: Registry, store, async listener, and transaction behavior vary by configuration/version. Producer `PublishedEvents` sees the **emitted event**, not proof that listener T3 completed.
 
-### 20.1. Test listener sau commit
+### 20.1. Testing Post-Commit Listeners
 
-Nếu receiver cần kiểm tra đúng `occurredAt`, hãy trigger event qua Spring event infrastructure trong transaction commit và dùng `Scenario` hoặc Awaitility để chờ side effect:
+If the receiver must preserve the exact `occurredAt`, trigger the event through Spring event infrastructure in a committing transaction and use `Scenario` or Awaitility to await the side effect:
 
 ~~~java
 await().atMost(Duration.ofSeconds(10))
@@ -1422,15 +1422,15 @@ await().atMost(Duration.ofSeconds(10))
         });
 ~~~
 
-Snippet yêu cầu fixture, repository và import Awaitility; không phải một test class độc lập. Nó bảo vệ **payload time được truyền qua listener**. Nếu muốn khẳng định listener chỉ chạy **sau commit**, cần test commit-vs-rollback có đối chứng và transaction thật.
+This snippet requires fixtures, the repository, and Awaitility imports; it is not a standalone test class. It protects the **event timestamp passed to the listener**. To confirm the listener runs only **after commit**, pair commit-vs-rollback controls with a real transaction.
 
-### 20.2. Không dùng Thread.sleep để “đợi cho qua ngày”
+### 20.2. Never Use Thread.sleep to "Wait for Another Day"
 
-Với fixed Clock, `Thread.sleep(1000)` chỉ chờ thời gian thực **một giây**; SUT vẫn thấy cùng `clock.instant()`. Với async event, dùng condition-based await để chờ trạng thái; với business deadline, thay mốc trên clock hoặc tạo fixed clock mới.
+With a fixed `Clock`, `Thread.sleep(1000)` only sleeps **one real second**; the SUT still observes the exact same `clock.instant()`. For async events, use condition-based awaits for state; for business deadlines, advance the test clock or supply a new fixed clock.
 
-## 21. Transaction và thời gian: snapshot không chứng minh commit
+## 21. Transactions and Time: A Snapshot Does Not Prove Commit
 
-Một module test có thể kiểm tra:
+A module test may assert:
 
 ~~~java
 assertThat(events.ofType(OrderPlaced.class)
@@ -1440,17 +1440,17 @@ assertThat(events.ofType(OrderPlaced.class)
                 assertThat(e.occurredAt()).isEqualTo(NOW));
 ~~~
 
-Đây là bằng chứng **event đã được phát với timestamp đúng**. Nó không chứng minh transaction nguồn đã commit; `publisher.publishEvent(...)` có thể xảy ra **trước khi một exception làm transaction rollback**.
+This proves **the event was emitted with the right timestamp**. It does not prove the source transaction committed; `publisher.publishEvent(...)` can execute **before an exception rolls back the transaction**.
 
-Khi cần kiểm tra:
+When verifying each aspect:
 
-- **Commit:** Query `OrderRepository` sau `OrderService.place` trả về bình thường qua Spring proxy.
-- **Rollback:** Tiêm lỗi thật tại một điểm trước commit; assert row không còn, không suy event chưa từng được publish.
-- **AFTER_COMMIT listener:** Listener thật có positive control commit và negative control rollback.
-- **Publication Registry:** Kiểm tra trạng thái publication per target nếu bật persistence.
-- **External effect:** Test transport/idempotency độc lập, không coi `Clock.fixed` là bảo đảm exactly-once.
+- **Commit:** Query `OrderRepository` after `OrderService.place` returns normally through the Spring proxy.
+- **Rollback:** Inject a real failure before commit; assert no row remains, without inferring no event was ever published.
+- **`AFTER_COMMIT` listener:** Real listener with a committing positive control and a rolling-back negative control.
+- **Publication Registry:** Check per-target publication status when persistence is enabled.
+- **External effects:** Test transport/idempotency independently; never treat `Clock.fixed` as an exactly-once guarantee.
 
-### 21.1. @Transactional trên test gây hiểu lầm về commit
+### 21.1. Class-Level @Transactional on Tests Misleads Commit Claims
 
 ~~~java
 @ApplicationModuleTest
@@ -1460,21 +1460,21 @@ class OrdersRollbackByDefaultTests {
 }
 ~~~
 
-Spring Test thường rollback outer transaction cuối method. `OrderService` với propagation `REQUIRED` có thể join transaction ấy, nên một query trong test có thể thấy row **chưa commit**, và listener `AFTER_COMMIT` chưa chạy. Đừng dùng nó làm bằng chứng commit hoặc listener completion.
+Spring Test typically rolls back the outer transaction after each method. `OrderService` with `REQUIRED` propagation may join that transaction, so a query inside the test sees an **uncommitted** row and `AFTER_COMMIT` listeners have not run. Never treat that as proof of commit or listener completion.
 
-### 21.2. Timestamp được tạo trước commit có thể sớm hơn nhiều
+### 21.2. Timestamps Captured Before Commit Can Be Much Earlier
 
-`acceptedAt = clock.instant()` trong service biểu thị **thời điểm quyết định chấp nhận**, không nhất thiết là thời điểm commit SQL. Nếu transaction bị chậm do locking, chênh lệch có thể đáng kể. Hãy đặt tên timestamp phản ánh semantic thực (acceptedAt, requestedAt, committedAt, processedAt), không dùng một trường `createdAt` mơ hồ cho tất cả.
+`acceptedAt = clock.instant()` inside a service reflects the **acceptance decision time**, not necessarily SQL commit time. Under lock contention, the gap can be significant. Name timestamp fields to reflect their true semantics (`acceptedAt`, `requestedAt`, `committedAt`, `processedAt`), rather than using an ambiguous `createdAt` for everything.
 
-## 22. Clock skew và thời gian từ hệ thống ngoài
+## 22. Clock Skew and External System Time
 
-Một báo giá do service `quotes` phát `expiresAt` có thể dựa vào clock của một host khác. Nếu ứng dụng `orders` chạy nhanh hơn **hai phút** do đồng hồ lệch, nó có thể từ chối báo giá sớm; nếu chậm hơn, nó có thể chấp nhận một báo giá mà provider đã coi là hết hạn.
+A quote's `expiresAt` emitted by the `quotes` service may rely on another host's clock. If `orders` runs **two minutes fast** due to clock drift, it may reject quotes prematurely; if slow, it may accept a quote the provider already treats as expired.
 
-Một test `Clock.fixed` chứng minh **luật so sánh** của module, không chứng minh hai clock vật lý đã đồng bộ.
+A `Clock.fixed` test proves the module's **comparison rule**, not that two physical clocks are synchronized.
 
-### 22.1. Chính sách an toàn cần được đặc tả
+### 22.1. Safety Policies Must Be Specified
 
-Với một provider có rủi ro cao, business contract có thể yêu cầu **biên an toàn** trước thời điểm hết hạn:
+For high-risk providers, a business contract might require a **safety margin** before expiration:
 
 ~~~java
 Duration safetyMargin = Duration.ofSeconds(5);
@@ -1483,47 +1483,47 @@ boolean safeToAccept =
                 .isBefore(quote.expiresAt());
 ~~~
 
-Trong policy này, quote bị từ chối **sớm hơn 5 giây** để giảm rủi ro timeout/skew; đó là lựa chọn nghiệp vụ, không phải default của Java Time. Cần test đúng thời điểm `expiresAt.minus(safetyMargin)` (bằng nhau thì từ chối), ngay trước và ngay sau.
+Under this policy, quotes are rejected **5 seconds early** to reduce timeout/skew risk; that is a business choice, not a Java Time default. Test the exact boundary `expiresAt.minus(safetyMargin)` (rejected on equality), just before, and just after.
 
-Nếu business contract dùng một **grace period sau hạn**, logic sẽ khác. Không tự thêm margin/grace chỉ để sửa test flaky mà không có điều khoản nghiệp vụ.
+If a contract specifies a **post-expiry grace period**, the logic differs. Never invent margins or grace periods just to silence flaky tests without a business rule.
 
-### 22.2. Clock synchronization và time authority
+### 22.2. Clock Synchronization and Time Authority
 
-Đối với security token, payment và distributed leases, phải xác định ai là **time authority**: identity provider, payment service, DB hoặc một hệ thống phân tán khác. NTP/time sync và monitoring drift là biện pháp vận hành, không thay thế tests.
+For security tokens, payments, and distributed leases, establish who is the **time authority**: identity provider, payment service, DB, or another distributed system. NTP/time sync and drift monitoring are operational measures, not replacements for tests.
 
-Đặc biệt với JWT `exp`/`nbf`, thư viện security có thể dùng nguồn clock riêng hoặc hỗ trợ clock skew cấu hình. Inject Clock vào `OrderService` không tự kiểm soát validation của thư viện security; cần test ở đúng security integration layer.
+Specifically for JWT `exp`/`nbf`, security libraries may use their own clock source or configurable clock skew. Injecting `Clock` into `OrderService` does not control security library validation; test that at the proper security integration layer.
 
-## 23. Event time, processing time và thứ tự giao sự kiện
+## 23. Event Time, Processing Time, and Delivery Order
 
-Trong event-driven architecture cần phân biệt:
+In event-driven architectures, distinguish:
 
-| Khái niệm | Ví dụ | Bài test phù hợp |
+| Concept | Example | Appropriate test |
 | --- | --- | --- |
-| **Occurred time** | Order được chấp nhận lúc T0. | Producer test với injected Clock và `PublishedEvents`. |
-| **Published time** | `publishEvent` được gọi trong transaction. | `PublishedEvents`; chưa khẳng định commit. |
-| **Committed time** | Database transaction hoàn tất thành công. | Integration test qua transaction manager/DB thật. |
-| **Delivered time** | Listener bắt đầu nhận event tại T1. | Receiver/listener integration test. |
-| **Processed time** | Side effect được lưu xong tại T2. | Receiver DB state, metrics hoặc acknowledgement. |
-| **Retry time** | Publication chưa hoàn tất được phát lại tại T3. | Event Publication Registry và recovery integration test. |
+| **Occurred time** | Order accepted at T0. | Producer test with injected `Clock` and `PublishedEvents`. |
+| **Published time** | `publishEvent` called inside transaction. | `PublishedEvents`; does not assert commit. |
+| **Committed time** | Database transaction finished successfully. | Integration test through real transaction manager/DB. |
+| **Delivered time** | Listener begins receiving event at T1. | Receiver/listener integration test. |
+| **Processed time** | Side effect persisted at T2. | Receiver DB state, metrics, or acknowledgements. |
+| **Retry time** | Incomplete publication resent at T3. | Event Publication Registry and recovery integration tests. |
 
-Một event `OrderPlaced` có thể được giao lại **sau vài phút**. Khi replay, `event.occurredAt()` phải giữ nguyên timestamp của nghiệp vụ gốc. Nếu listener tạo `new OrderPlaced(..., Instant.now())` trên mỗi retry, các consumer có thể tưởng đây là sự kiện mới và làm sai logic.
+An `OrderPlaced` event can be redelivered **minutes later**. On replay, `event.occurredAt()` must preserve the original business event timestamp. If a listener builds `new OrderPlaced(..., Instant.now())` on each retry, downstream consumers may treat it as a brand-new event and corrupt logic.
 
-### 23.1. Đến muộn không có nghĩa xảy ra muộn
+### 23.1. Late Arrival Does Not Mean Late Occurrence
 
-Giả sử hai event:
+Suppose two events:
 
 ~~~text
 OrderPlaced A: occurredAt = 09:00, deliveredAt = 09:10
 OrderPlaced B: occurredAt = 09:05, deliveredAt = 09:06
 ~~~
 
-Receiver nhận B trước A. Sắp xếp đơn giản theo **thứ tự callback** sẽ khác sắp xếp theo **thời điểm nghiệp vụ**. Nhưng timestamp `occurredAt` đơn thuần cũng không luôn tạo **ordering có thẩm quyền** nếu nhiều host clocks bị lệch; khi cần ordering nghiêm ngặt, hãy dùng sequence/version, aggregate version, partition ordering hoặc concurrency protocol được thiết kế.
+The receiver sees B before A. Ordering by **callback arrival** differs from ordering by **business event time**. Even raw `occurredAt` timestamps do not guarantee **authoritative ordering** if host clocks drift; when strict ordering is required, use sequences/versions, aggregate versions, partition ordering, or an explicit concurrency protocol.
 
-Mockito `InOrder` giữa hai listener mocks không chứng minh thứ tự broker hoặc thứ tự commit trên nhiều node.
+Mockito `InOrder` between two listener mocks proves neither broker ordering nor cross-node commit order.
 
-### 23.2. Một snapshot instant giúp giữ nhất quán nhưng không atomic ngoài DB
+### 23.2. One Snapshot Instant Gives Consistency, Not Cross-DB Atomicity
 
-Trong ví dụ `OrderService`, `acceptedAt` và `occurredAt` cùng nhận `now`:
+In `OrderService`, `acceptedAt` and `occurredAt` share `now`:
 
 ~~~java
 Instant now = clock.instant();
@@ -1533,11 +1533,11 @@ publisher.publishEvent(new OrderPlaced(
         UUID.randomUUID(), orderId, customerId, total, now));
 ~~~
 
-Điều này tạo **nhất quán timestamp** giữa hai dữ liệu. Nhưng atomicity của persistence và event publication còn phụ thuộc transaction, listener phase, publication store và cơ chế externalization. **Một Clock chung không làm database và broker trở thành một transaction phân tán.**
+This gives **timestamp consistency** between the two records. Yet atomicity between persistence and event publication still depends on transactions, listener phases, publication stores, and externalization mechanisms. **A shared `Clock` does not turn a database and a broker into a distributed transaction.**
 
-## 24. Parametric boundary tests và mutation analysis
+## 24. Parameterized Boundary Tests and Mutation Analysis
 
-Nếu luật hết hạn là một predicate nhỏ, nên test **ba vùng** thay vì một happy path. Với JUnit 5:
+When expiration is a small predicate, test **all three regions** rather than one happy path. With JUnit 5:
 
 ~~~java
 import org.junit.jupiter.params.ParameterizedTest;
@@ -1574,54 +1574,54 @@ class ExpiryBoundaryParameterizedTests {
 }
 ~~~
 
-Các giá trị `-1`, `0`, `1` là **nanoseconds quanh ranh giới**, không phải ba giây. Đây là unit test luật thuần. Module test ở mục 11–12 cho bằng chứng thêm rằng đúng nhánh thì repository thật lưu hoặc không lưu và event phù hợp được phát.
+The values `-1`, `0`, `1` are **nanoseconds around the boundary**, not three seconds. This is a pure rule unit test. The module tests in Sections 11–12 add evidence that on each branch the real repository saves or refrains from saving and the right event is published.
 
-### 24.1. Những mutation nên bị bắt
+### 24.1. Mutations That Should Be Caught
 
-| Mutation trong code | Test cần bắt |
+| Code mutation | Test that must catch it |
 | --- | --- |
-| Thay `isBefore` bằng `!isAfter` | Test tại **đúng hạn**, vì equality bị đảo kết quả. |
-| Đổi `Clock` injected thành `Instant.now()` | Test fixed instant cách xa hiện tại, timestamp DB/event khác kỳ vọng. |
-| Dùng `LocalDate.now()` thay vì business zone | Test ở mốc ngày UTC khác ngày của thị trường. |
-| Đọc clock hai lần và dùng khác timestamp DB/event | Assert `acceptedAt` và `occurredAt` cùng snapshot. |
-| Bỏ kiểm tra quote thuộc customer | Negative test mismatch không lưu/phát. |
-| Dùng database default `CURRENT_TIMESTAMP` thay acceptedAt do service quyết định | JPA read-back test với fixed instant phát hiện lệch. |
-| Bỏ `@Transactional` hoặc làm rollback sai | Integration commit/rollback test, không chỉ clock assertion. |
-| Listener cập nhật `occurredAt` khi retry | Receiver/replay contract test. |
-| Thay `<=` thành `<` trong cleanup query | Test đúng ranh giới `expiresAt == cutoff`. |
-| Dùng `Clock.systemDefaultZone()` trong calendar policy | Time-zone CI tests ở những zone khác nhau. |
+| Replacing `isBefore` with `!isAfter` | Test at **exact deadline**, where equality flips. |
+| Switching injected `Clock` to `Instant.now()` | Test with a fixed instant far from today; DB/event timestamps mismatch expectation. |
+| Using `LocalDate.now()` instead of business zone | Test at a UTC date boundary differing from market local date. |
+| Reading clock twice and writing different DB/event timestamps | Assert `acceptedAt` and `occurredAt` share the same snapshot. |
+| Removing quote-customer ownership check | Negative mismatch test saves/publishes nothing. |
+| Using DB default `CURRENT_TIMESTAMP` instead of service-computed `acceptedAt` | JPA read-back test with fixed instant catches the drift. |
+| Dropping `@Transactional` or breaking rollback | Integration commit/rollback test, not just clock assertions. |
+| Listener regenerating `occurredAt` on retry | Receiver/replay contract test. |
+| Changing `<=` to `<` in cleanup query | Test at exact boundary `expiresAt == cutoff`. |
+| Using `Clock.systemDefaultZone()` in calendar policies | Timezone CI tests across differing zones. |
 
-Không cần một bộ mocks cực lớn để bắt những thay đổi này; cần **assertion ở đúng semantic boundary** và các mốc thời gian test có ý nghĩa.
+You do not need a huge wall of mocks to catch these mutations; you need **assertions at the exact semantic boundaries** and meaningful test timestamps.
 
-## 25. Chọn Clock double theo loại test
+## 25. Choosing Clock Doubles by Test Type
 
-| Phạm vi | Thời gian | Dependencies khác | Bằng chứng thu được |
+| Scope | Time source | Other dependencies | Evidence gained |
 | --- | --- | --- | --- |
-| Unit test predicate | `Clock.fixed` thật. | Không cần Mockito. | Luật hết hạn trước/đúng/sau. |
-| Unit test service | `Clock.fixed`; repository/publisher có thể `@Mock`. | Stub `QuoteProvider`. | Service gửi đúng entity/event timestamp cho mocks. |
-| Modulith `STANDALONE` | `@TestConfiguration` + `@Primary Clock.fixed` hoặc `@MockitoBean Clock`. | Mock public `quotes.api`; JPA/publisher thật. | DB/event state và timestamp đúng trong module. |
-| Modulith `DIRECT_DEPENDENCIES` | Clock được điều khiển theo contract tích hợp. | Quote provider thật. | Wiring và hợp đồng expiry liên module. |
-| JPA slice | Timestamp do fixture/Clock nếu entity support. | Repository/EntityManager thật. | Mapping, precision và SQL/read-back. |
-| Scheduler business logic | Clock cố định hoặc mutable test clock. | Job method/repository thật. | Cleanup predicate và state. |
-| Scheduler trigger | Scheduler/virtual time mechanism thích hợp. | Có Spring scheduling setup. | Thời điểm job được kích hoạt theo config. |
-| Listener async | Clock của receiver theo mục tiêu. | Listener, transaction/event infra thật. | Event time được bảo toàn và side effect cuối. |
-| External integration | Clock/time authority phù hợp. | DB/broker/HTTP fake/test environment. | Schema, transport, skew/retry behavior. |
+| Predicate unit test | Real `Clock.fixed`. | No Mockito needed. | Before/at/after expiry rules. |
+| Service unit test | `Clock.fixed`; repository/publisher may use `@Mock`. | Stub `QuoteProvider`. | Service passes exact entity/event timestamps to mocks. |
+| Modulith `STANDALONE` | `@TestConfiguration` + `@Primary Clock.fixed` or `@MockitoBean Clock`. | Mock public `quotes.api`; real JPA/publisher. | Accurate DB/event state and timestamps inside module. |
+| Modulith `DIRECT_DEPENDENCIES` | Clock controlled per integration contract. | Real quote provider. | Cross-module wiring and expiry contract. |
+| JPA slice | Fixture/Clock timestamps if supported by entity. | Real repository/`EntityManager`. | Mappings, precision, and SQL/read-back. |
+| Scheduler business logic | Fixed or mutable test clock. | Real job method/repository. | Cleanup predicate and state. |
+| Scheduler trigger | Appropriate scheduler/virtual-time mechanism. | Spring scheduling setup. | When the job is triggered per config. |
+| Async listener | Receiver clock per goal. | Real listener and transaction/event infra. | Preserved event time and final side effects. |
+| External integration | Appropriate clock/time authority. | Real/fake DB/broker/HTTP test environment. | Schema, transport, skew/retry behavior. |
 
-### 25.1. Khi nào nên dùng Mockito.spy(Clock)?
+### 25.1. When Should You Use Mockito.spy(Clock)?
 
-Thông thường **không cần**. Spy trên `Clock.systemUTC()` vẫn đọc **thời gian hệ thống thật** cho các method không stub; một `when(spy.instant())` có thể gọi real method ngay khi stubbing (khác biệt Mockito spy). Nó không nguy hiểm như spy gateway gửi tiền, nhưng gây rối khi cần tính deterministic.
+Normally **never**. Spying on `Clock.systemUTC()` still reads **real system time** for unstubbed methods; `when(spy.instant())` can invoke the real method during stubbing (a Mockito spy quirk). It is not as dangerous as spying on a payment gateway, yet introduces confusion when determinism is needed.
 
-Nếu muốn thay đổi thời gian, dùng `Clock.fixed` hoặc `MutableClock` có kiểm soát. Nếu muốn biết code đọc timestamp mấy lần, dùng Mockito `@Mock Clock` ở unit test rất hẹp; đừng spy chỉ để có một `verify(clock).instant()`.
+To advance time, use `Clock.fixed` or a controlled `MutableClock`. To count how many times code reads the timestamp, use Mockito `@Mock Clock` in a very narrow unit test; never spy just to call `verify(clock).instant()`.
 
-### 25.2. Một clock cho nhiều module có luôn đúng không?
+### 25.2. Is One Clock for Multiple Modules Always Right?
 
-Một số hệ thống cần chung một `TimeSource` để thống nhất instant; một số cần business zone khác theo tenant hoặc domain. Không tạo shared module dependency tuỳ tiện chỉ vì nhiều module cần `Clock`: `java.time.Clock` là JDK abstraction có thể được cấu hình ở application bootstrap và inject theo nhu cầu.
+Some systems need one shared `TimeSource` to unify instants; others need distinct business zones per tenant or domain. Do not create an arbitrary shared module dependency just because several modules need `Clock`: `java.time.Clock` is a JDK abstraction that can be configured at application bootstrap and injected wherever needed.
 
-Nếu thiết kế một **module thời gian dùng chung**, hãy công bố API rõ, kiểm tra dependency bằng `ApplicationModules.verify()` và tránh dependency cycle. Đừng để module `orders` import repository/config internals của `quotes` chỉ để đồng bộ clock.
+If you design a **shared time module**, expose a clear API, verify dependencies with `ApplicationModules.verify()`, and avoid dependency cycles. Never let `orders` import `quotes`'s internal repositories or configs just to share a clock.
 
-## 26. Kiểm chứng ranh giới kiến trúc với ApplicationModules
+## 26. Verifying Architectural Boundaries with ApplicationModules
 
-Giả sử `orders` đã khai báo:
+Suppose `orders` declares:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -1629,7 +1629,7 @@ Giả sử `orders` đã khai báo:
 package com.example.shop.orders;
 ~~~
 
-Thì class `OrderService` chỉ được phụ thuộc public `QuoteProvider` và `QuoteSnapshot`, không import `quotes.internal.QuoteRepository` để “tự kiểm tra hạn trong database”.
+Then `OrderService` may depend only on public `QuoteProvider` and `QuoteSnapshot`, never importing `quotes.internal.QuoteRepository` to "check expiration directly in the database."
 
 Architecture test:
 
@@ -1648,54 +1648,54 @@ class ModuleArchitectureTests {
 }
 ~~~
 
-`ApplicationModules.verify()` kiểm tra các quy tắc module dependency graph, access đến API không công bố và `allowedDependencies` theo mô hình Spring Modulith. Nó **không thay thế** bài test time boundary/DB event. Một service có thể phụ thuộc đúng module API nhưng vẫn dùng sai `Instant.now()` hoặc timezone.
+`ApplicationModules.verify()` enforces module dependency graph rules, unexposed API access, and `allowedDependencies` under Spring Modulith's model. It **does not replace** time-boundary or DB/event tests. A service can obey module APIs yet still call `Instant.now()` or pick the wrong timezone.
 
-### 26.1. Test dễ khởi động không đồng nghĩa module hợp lệ
+### 26.1. Easy Test Startup Does Not Mean Valid Modules
 
-Khi `@ApplicationModuleTest(STANDALONE)` thiếu bean `QuoteProvider`, thay bằng `@MockitoBean QuoteProvider` là hợp lý vì đó là public collaborator ngoài module. Nếu thay bằng mock `quotes.internal.QuoteRepository`, test có thể khởi động nhưng tạo một dependency vi phạm kiến trúc. Mockito không hợp thức hóa import sai ranh giới.
+When `@ApplicationModuleTest(STANDALONE)` misses `QuoteProvider`, replacing it with `@MockitoBean QuoteProvider` makes sense because it is a cross-module public collaborator. Replacing `quotes.internal.QuoteRepository` with a mock lets the test boot yet leaves an architecture-violating dependency. Mockito never legalizes cross-boundary imports.
 
-Nếu module `orders` sử dụng `Clock` như JDK abstraction, việc mock/fake Clock **không cần** thêm dependency sang module `quotes`; đó là hai biên độc lập: **nguồn thời gian** và **giá trị expiry**.
+Because `orders` uses `Clock` as a JDK abstraction, mocking/faking `Clock` **does not require** adding a dependency on `quotes`; they are two separate boundaries: **time source** and **expiry value**.
 
-## 27. Quality gate CI: không chỉ chạy test với một timezone
+## 27. CI Quality Gates: Do Not Run Tests in Only One Timezone
 
-| Gate | Điều cần bảo vệ | Công cụ | Lỗi có thể phát hiện |
+| Gate | What to protect | Tools | Bugs caught |
 | --- | --- | --- | --- |
-| **Unit time boundary** | `now < expiresAt`, equality hết hạn. | `Clock.fixed`, parameterized tests. | Off-by-one nanosecond/equality. |
-| **Unit orchestration** | Timestamp cùng snapshot, đúng payload. | Mockito repository/publisher, captors. | Code bỏ qua injected Clock. |
-| **Module persistence** | Order lưu `acceptedAt` đúng. | `@ApplicationModuleTest`, real JPA. | Timestamp không được persist hoặc mapping sai. |
-| **Module event publication** | Event có `occurredAt` đúng. | `PublishedEvents`. | Event timestamp dùng system time khác. |
-| **Negative expiry** | Quote hết hạn không tạo row/event. | Clock fixed đúng hạn và sau hạn. | Chấp nhận quá hạn. |
-| **Business timezone** | Ngày đúng theo vùng quy định. | Clock fixed với `ZoneId` tương ứng. | Lệch ngày lúc UTC midnight. |
-| **DST** | Gap/overlap được giải theo policy. | `ZoneId`/real calendar rules. | Lịch chạy nhầm giờ mùa hè. |
-| **Database precision** | Timestamps đọc lại theo schema. | `@DataJpaTest`, dialect phù hợp. | Truncate/mapping/zone sai. |
-| **Migration/schema** | Column types, defaults và DB time source. | Real migration + DB integration test. | H2/DDL auto che sai lệch production. |
-| **Provider contract** | Quote expiry và customer ownership đúng. | Module test của `quotes`. | Mock giả định sai provider behavior. |
-| **Wiring** | `orders` nhận quote thật đúng contract. | `DIRECT_DEPENDENCIES` test. | Thiếu bean hoặc mismatch giữa module. |
-| **Scheduler** | Cleanup đúng cutoff và trigger đúng. | Unit job method + scheduler integration. | Tưởng đổi Clock sẽ tua timer. |
-| **Async/registry** | Listener hoàn tất sau commit, replay giữ event time. | `Scenario`/Awaitility, registry tests. | Event time bị đổi khi retry. |
-| **Clock skew** | Hệ thống ngoài có safety margin/authority đúng. | Contract/integration tests. | Chấp nhận quote expired khi drift. |
-| **Architecture** | Đúng named interface và dependency rules. | `ApplicationModules.verify()`. | Import `quotes.internal`, cycle. |
+| **Unit time boundary** | `now < expiresAt`, equality expires. | `Clock.fixed`, parameterized tests. | Off-by-one nanosecond/equality bugs. |
+| **Unit orchestration** | Consistent snapshot timestamp, right payload. | Mockito repository/publisher, captors. | Code bypassing injected `Clock`. |
+| **Module persistence** | Order persists accurate `acceptedAt`. | `@ApplicationModuleTest`, real JPA. | Unpersisted timestamps or broken mappings. |
+| **Module event publication** | Event carries accurate `occurredAt`. | `PublishedEvents`. | Event timestamp reading a different system clock. |
+| **Negative expiry** | Expired quote creates no row/event. | Clock fixed at and past deadline. | Accepting expired quotes. |
+| **Business timezone** | Calendar date matches specified region. | Clock fixed with matching `ZoneId`. | Date drift at UTC midnight. |
+| **DST** | Gaps/overlaps resolved per policy. | `ZoneId`/real calendar rules. | Schedules firing on wrong summer/winter hour. |
+| **Database precision** | Timestamps read back per schema. | `@DataJpaTest`, matching dialect. | Truncation/mapping/zone bugs. |
+| **Migration/schema** | Column types, defaults, and DB time sources. | Real migrations + DB integration tests. | H2/DDL-auto hiding production drift. |
+| **Provider contract** | Quote expiry and customer ownership are right. | `quotes` module tests. | Mocks assuming wrong provider behavior. |
+| **Wiring** | `orders` gets real quotes per contract. | `DIRECT_DEPENDENCIES` tests. | Missing beans or cross-module mismatches. |
+| **Scheduler** | Cleanup uses right cutoff and triggers properly. | Unit job method + scheduler integration. | Assuming advancing `Clock` runs timers. |
+| **Async/registry** | Listener finishes post-commit; replay keeps event time. | `Scenario`/Awaitility, registry tests. | Event time overwritten during retries. |
+| **Clock skew** | External systems honor safety margin/authority. | Contract/integration tests. | Accepting expired quotes under drift. |
+| **Architecture** | Valid named interfaces and dependency rules. | `ApplicationModules.verify()`. | `quotes.internal` imports, cycles. |
 
-### 27.1. Chiến lược CI theo chi phí
+### 27.1. Cost-Balanced CI Strategy
 
-PR nên chạy **unit time boundary**, architecture test và những module tests nhanh có JPA. Với sản phẩm hỗ trợ nhiều vùng, hãy dùng dữ liệu cụ thể quanh midnight/DST thay vì chỉ dựa vào timezone môi trường CI.
+PRs should run **unit time boundary**, architecture tests, and fast JPA module tests. For products serving multiple regions, test explicit inputs around midnight/DST rather than relying on the CI runner's timezone.
 
-Các tests có DB thực, broker, scheduler hoặc external provider có thể ở integration stage chuyên biệt, nhưng phải được kích hoạt khi thay đổi ảnh hưởng schema, time handling, event contract hoặc reliability. **Không chuyển tất cả thành mocked-clock unit tests** rồi bỏ qua phần hạ tầng thực cần chứng minh.
+Tests involving real DBs, brokers, schedulers, or external providers can live in a dedicated integration stage, yet must run when changes touch schemas, time handling, event contracts, or reliability. **Never turn everything into mocked-clock unit tests** and skip the real infrastructure you need to prove.
 
-### 27.2. Đừng phụ thuộc vào giờ hệ điều hành của CI
+### 27.2. Never Depend on the CI OS Clock
 
-Một suite deterministic nên pass dù:
+A deterministic suite should pass whether:
 
-- CI chạy lúc nửa đêm.
-- Server timezone là UTC hay vùng khác.
-- Thời gian build bị chậm hoặc lịch cron khác.
-- Máy chủ lệch múi giờ mặc định của developer.
+- CI runs at midnight.
+- The server timezone is UTC or another region.
+- Builds slow down or cron schedules shift.
+- Servers differ from a developer's local timezone.
 
-Nếu business contract cần zone cụ thể, test phải **khai báo zone đó**. Với boundary tests, dùng `Clock.fixed`, không dùng `System.setProperty("user.timezone", ...)` toàn JVM như cách mặc định vì nó có thể nhiễu các tests chạy song song và cache timezone.
+When a business contract needs a specific zone, tests must **declare that zone explicitly**. For boundary tests, use `Clock.fixed` rather than mutating JVM-wide `System.setProperty("user.timezone", ...)`, which interferes with parallel tests and cached timezones.
 
-## 28. Những anti-pattern thường gặp
+## 28. Common Anti-Patterns
 
-### 28.1. Dùng Instant.now() trực tiếp trong service
+### 28.1. Calling Instant.now() Directly in Services
 
 ~~~java
 if (Instant.now().isBefore(expiresAt)) {
@@ -1703,219 +1703,215 @@ if (Instant.now().isBefore(expiresAt)) {
 }
 ~~~
 
-Test không kiểm soát được mốc hiện tại. Inject Clock và dùng `clock.instant()`.
+Tests cannot control the current instant. Inject `Clock` and call `clock.instant()`.
 
-### 28.2. Thread.sleep để qua thời điểm hết hạn
+### 28.2. Thread.sleep to Pass Expiration
 
 ~~~java
 Thread.sleep(1_000);
 assertThat(service.isExpired()).isTrue();
 ~~~
 
-Chậm, flaky và không giải quyết nanosecond boundary. Dùng fixed/mutable clock và kiểm tra mốc chính xác.
+Slow, flaky, and misses nanosecond boundaries. Use fixed/mutable clocks and test exact moments.
 
-### 28.3. Mock Clock.instant nhưng quên getZone
+### 28.3. Mocking Clock.instant and Forgetting getZone
 
 ~~~java
 when(clock.instant()).thenReturn(T0);
-// LocalDate.now(clock) có thể cần clock.getZone() hợp lệ.
+// LocalDate.now(clock) may need a valid clock.getZone().
 ~~~
 
-Dùng `Clock.fixed(T0, zone)` hoặc stub đầy đủ những methods được SUT dùng.
+Use `Clock.fixed(T0, zone)` or stub every method the SUT uses.
 
-### 28.4. Clock.offset trên systemUTC nhưng gọi là fixed
+### 28.4. Calling Clock.offset on systemUTC "Fixed"
 
 ~~~java
 Clock clock = Clock.offset(
         Clock.systemUTC(), Duration.ofDays(1));
 ~~~
 
-Clock vẫn chạy theo thời gian thật; không thích hợp để kiểm tra một ranh giới chính xác.
+The clock still ticks with real time; unsuitable for testing an exact boundary.
 
-### 28.5. Clock.fixed được dùng để đợi async timeout
+### 28.5. Using Clock.fixed to Wait on Async Timeouts
 
-Đồng hồ nghiệp vụ không tiến, vòng lặp thời gian có thể không kết thúc; Awaitility hoặc monotonic timeout riêng mới phù hợp.
+Business time never advances, so wait loops may never finish; use Awaitility or monotonic wall-clock timeouts.
 
-### 28.6. Mock OrderRepository trong test cần DB
+### 28.6. Mocking OrderRepository in DB Tests
 
-`verify(save)` chỉ là invocation. Giữ repository/JPA thật trong `@ApplicationModuleTest`.
+`verify(save)` proves only an invocation. Keep repositories/JPA real in `@ApplicationModuleTest`.
 
-### 28.7. Mock ApplicationEventPublisher trong test cần PublishedEvents
+### 28.7. Mocking ApplicationEventPublisher in Tests Needing PublishedEvents
 
-Thay publisher có thể bypass event dispatch. Giữ publisher thật, chỉ mock API ngoài module hoặc I/O boundary.
+Replacing the publisher can bypass event dispatch. Keep the publisher real; mock only cross-module APIs or I/O boundaries.
 
-### 28.8. Nghĩ @CreatedDate tự dùng Clock đã inject
+### 28.8. Assuming @CreatedDate Automatically Uses the Injected Clock
 
-Spring Data auditing có DateTimeProvider riêng; JPA/Hibernate và database có nguồn time khác. Cấu hình rõ và test integration.
+Spring Data auditing uses its own `DateTimeProvider`; JPA/Hibernate and databases have distinct time sources. Configure explicitly and write integration tests.
 
-### 28.9. So sánh Instant sau DB với nanosecond tuyệt đối
+### 28.9. Comparing Post-DB Instants with Exact Nanoseconds
 
-Database có thể giảm precision; test sai contract làm suite đỏ vô nghĩa. Chọn precision và assert theo schema đã công bố.
+Databases may truncate precision; testing the wrong contract produces pointless red builds. Pick precision and assert against the published schema.
 
-### 28.10. Dùng LocalDateTime không zone cho expiry xuyên vùng
+### 28.10. Using Zoneless LocalDateTime for Cross-Region Expiry
 
-Giờ địa phương không xác định duy nhất instant, đặc biệt qua DST. Dùng `Instant` cho hạn tuyệt đối và `ZoneId` cho lịch kinh doanh.
+Local wall times do not identify a unique instant, especially across DST. Use `Instant` for absolute deadlines and `ZoneId` for business calendars.
 
-### 28.11. Đổi Clock và chờ @Scheduled tự kích hoạt
+### 28.11. Advancing Clock and Expecting @Scheduled to Fire Automatically
 
-Clock chỉ điều khiển business time ở code đọc nó; scheduler trigger có thời gian riêng. Tách job logic khỏi trigger.
+`Clock` controls only business time in code that reads it; scheduler triggers use their own timers. Separate job logic from trigger wiring.
 
-### 28.12. Clock mutable singleton dùng chung các tests song song
+### 28.12. Sharing Mutable Singleton Clocks Across Parallel Tests
 
-Test A advance Clock của test B, gây flaky. Dùng fixed clock per context hoặc có isolation/reset rõ.
+Test A advances test B's clock, causing flakiness. Use fixed clocks per context or explicit isolation/reset.
 
-### 28.13. Verify chính xác số lần Clock.instant trong mọi test
+### 28.13. Verifying Exact Clock.instant Call Counts in Every Test
 
-Đóng băng implementation detail; ưu tiên assert kết quả timestamp và expiry decision.
+Freezes implementation details; prefer asserting resulting timestamps and expiry decisions.
 
-### 28.14. Đồng nhất occurredAt và processedAt
+### 28.14. Equating occurredAt and processedAt
 
-Event có thể bị giao lại sau nhiều phút, listener có thời điểm xử lý riêng. Giữ event-time gốc khi retry.
+Events can be redelivered minutes later, and listeners have their own processing time. Preserve original event time on retries.
 
-### 28.15. Chỉ test một instant giữa ngày
+### 28.15. Testing Only One Midday Instant
 
-Không phát hiện equality boundary, timezone midnight, DST, database precision hoặc clock skew. Bổ sung các case có chủ đích.
+Misses equality boundaries, timezone midnights, DST transitions, database precision, and clock skew. Add targeted boundary cases.
 
-## 29. Hướng dẫn debug khi test thời gian lúc xanh lúc đỏ
+## 29. Debugging Guide When Time Tests Flake
 
-Khi một test liên quan thời gian không ổn định hoặc cho kết quả khác nhau trên developer machine và CI, hãy điều tra có hệ thống:
+When a time-related test flakes or differs between laptops and CI, investigate systematically:
 
-1. **Source code đọc thời gian từ đâu?** Tìm `Instant.now()`, `LocalDate.now()`, `System.currentTimeMillis()`, `Clock`, SQL `now()`, JPA audit hoặc framework library clock.
-2. **Test đã inject đúng bean Clock chưa?** Xem Spring context có nhiều bean clock, `@Primary`, `@Qualifier` hoặc bean override nào đang được sử dụng.
-3. **Clock có thật sự fixed không?** `Clock.offset(Clock.systemUTC(), ...)` vẫn chạy; `Clock.tick(...)` cũng vẫn phụ thuộc thời gian hệ thống.
-4. **Mockito mock có thiếu getZone không?** `LocalDate.now(clock)` khác `Instant.now(clock)` về nhu cầu zone.
-5. **Có nhiều lần đọc now?** Một lần kiểm tra expiry và một lần gán timestamp có thể băng qua deadline.
-6. **Equality boundary được định nghĩa ra sao?** `isBefore`, `isAfter`, `!isBefore` và `!isAfter` không tương đương tại đúng hạn.
-7. **Timezone trong business contract là gì?** UTC timestamp và business date địa phương khác nhau ở mốc nửa đêm.
-8. **Có DST không?** Local time không tồn tại hoặc lặp lại cần được resolve theo policy.
-9. **DB có dùng nguồn thời gian khác không?** `CURRENT_TIMESTAMP`, trigger hoặc Hibernate auditing có thể bypass injected Clock.
-10. **Precision giữa Java và database giống nhau không?** `Instant` nanosecond có thể bị truncate/round.
-11. **Test có đang ở trong outer transaction rollback không?** Một record có thể đọc được trước commit nhưng sau test không tồn tại.
-12. **Test có phụ thuộc scheduler/async callback không?** Đổi business clock không tua executor timer; phải chờ side effect theo điều kiện.
-13. **Clock có bị chia sẻ giữa tests không?** Mutable singleton, Spring context cache hoặc test song song tạo nhiễu.
-14. **Provider ngoài có dùng clock khác không?** Quote expiration, JWT và payment validity có thể phụ thuộc time authority của provider.
-15. **Kiến trúc có bị sửa để test dễ chạy không?** Nếu module `orders` import `quotes.internal`, chạy `ApplicationModules.verify()`.
+1. **Where does source code read time?** Search for `Instant.now()`, `LocalDate.now()`, `System.currentTimeMillis()`, `Clock`, SQL `now()`, JPA auditing, or library clocks.
+2. **Did the test inject the right `Clock` bean?** Check the Spring context for multiple clock beans, `@Primary`, `@Qualifier`, or bean overrides.
+3. **Is the `Clock` truly fixed?** `Clock.offset(Clock.systemUTC(), ...)` still advances; `Clock.tick(...)` also tracks system time.
+4. **Is a Mockito mock missing `getZone`?** `LocalDate.now(clock)` differs from `Instant.now(clock)` in needing a zone.
+5. **Are there multiple `now` reads?** One read for expiry and another for timestamping can straddle the deadline.
+6. **How is the equality boundary defined?** `isBefore`, `isAfter`, `!isBefore`, and `!isAfter` differ at exact equality.
+7. **What is the contract's timezone?** UTC timestamps and local business dates diverge at midnight.
+8. **Is DST involved?** Nonexistent or repeated local times must resolve per policy.
+9. **Does the DB use another time source?** `CURRENT_TIMESTAMP`, triggers, or Hibernate auditing can bypass the injected `Clock`.
+10. **Do Java and DB precisions match?** `Instant` nanoseconds may be truncated/rounded.
+11. **Is the test inside a rolling-back outer transaction?** A row may be readable before commit yet vanish after the test.
+12. **Does the test depend on schedulers/async callbacks?** Changing a business clock does not fast-forward executor timers; await side effects conditionally.
+13. **Is a clock shared across tests?** Mutable singletons, Spring context caching, or parallel tests cause interference.
+14. **Do external providers use another clock?** Quote expirations, JWTs, and payment validity may rely on the provider's time authority.
+15. **Was architecture compromised to make tests pass?** If `orders` imports `quotes.internal`, run `ApplicationModules.verify()`.
 
-### 29.1. Một workflow debug tối thiểu
+### 29.1. Minimal Debugging Workflow
 
-Nếu test “quote hết hạn nhưng vẫn được chấp nhận”:
+If a test fails with "expired quote was still accepted":
 
 ~~~text
-1. Ghi rõ quote.expiresAt theo ISO-8601 UTC.
-2. Ghi rõ Clock.instant() trong OrderService.
-3. Viết test đúng tại expiresAt, không dùng sleep.
-4. Assert exception + không có row + không có OrderPlaced.
-5. Kiểm tra @MockitoBean QuoteProvider trả đúng customer/quote ID.
-6. Xác minh OrderService dùng Clock bean test, không gọi Instant.now().
-7. Nếu DB có row dù test báo lỗi, kiểm tra transaction boundary.
-8. Nếu listener khác tạo side effect, kiểm tra AFTER_COMMIT riêng.
+1. Log quote.expiresAt in ISO-8601 UTC.
+2. Log Clock.instant() inside OrderService.
+3. Write a test right at expiresAt with no sleep.
+4. Assert exception + no DB row + no OrderPlaced.
+5. Verify @MockitoBean QuoteProvider returns the expected customer/quote ID.
+6. Confirm OrderService uses the test Clock bean, not Instant.now().
+7. If DB still has a row despite the test throwing, inspect transaction boundaries.
+8. If another listener caused side effects, check AFTER_COMMIT separately.
 ~~~
 
-Không sửa bằng cách tăng timeout từ một giây lên mười giây mà không hiểu nguồn thời gian; tăng timeout chỉ che lỗi nondeterminism.
+Never "fix" it by raising timeouts from one second to ten seconds without identifying the time source; longer timeouts only hide nondeterminism.
 
-## 30. Bài tập tình huống: flash sale, đơn hàng và thời gian xử lý
+## 30. Case Study: Flash Sales, Orders, and Processing Time
 
-Một nền tảng Spring Modulith có:
+A Spring Modulith platform has:
 
-- Module `promotions` công bố public API `PromotionQuote` với `expiresAt` là instant UTC.
-- Module `checkout` dùng `Clock` để chấp nhận/loại bỏ quote.
-- Module `orders` lưu đơn hàng cùng `acceptedAt` trong PostgreSQL.
-- Module `notifications` có `@ApplicationModuleListener` gửi email sau commit.
-- Một `@Scheduled` job hủy các reservation đã hết hạn.
-- Hệ thống phục vụ khách ở Việt Nam và Đức; một báo cáo tổng kết theo **ngày địa phương của thị trường**.
+- `promotions` module exposing public API `PromotionQuote` with `expiresAt` as a UTC instant.
+- `checkout` module using `Clock` to accept/reject quotes.
+- `orders` module persisting orders with `acceptedAt` in PostgreSQL.
+- `notifications` module with an `@ApplicationModuleListener` sending emails after commit.
+- An `@Scheduled` job canceling expired reservations.
+- Customers in Vietnam and Germany; summary reports grouped by **the market's local calendar date**.
 
-Contract nghiệp vụ:
+Business contract:
 
-1. Quote hết hạn **tại** `expiresAt`, không còn hợp lệ kể từ thời điểm bằng hạn trở đi.
-2. Chỉ giao một `Clock` snapshot cho quyết định và timestamp `acceptedAt` của lệnh checkout.
-3. Nếu hết hạn, không lưu order và không phát `OrderPlaced`.
-4. Nếu order đã commit, event `OrderPlaced.occurredAt` phải giữ nguyên khi listener retry.
-5. Report Việt Nam tính ngày theo `Asia/Ho_Chi_Minh`; report Đức tính ngày theo `Europe/Berlin`.
-6. Job reservation chỉ chọn record với `expiresAt <= cutoff`, nhưng schedule trigger không phải business clock.
+1. Quotes expire **at** `expiresAt`, becoming invalid from equality onward.
+2. Take only one `Clock` snapshot for both the decision and `acceptedAt` of a checkout command.
+3. If expired, persist no order and publish no `OrderPlaced`.
+4. Once an order commits, `OrderPlaced.occurredAt` must remain unchanged when listeners retry.
+5. Vietnam reports calculate dates in `Asia/Ho_Chi_Minh`; Germany reports use `Europe/Berlin`.
+6. The reservation job selects records with `expiresAt <= cutoff`, though the schedule trigger is not the business clock.
 
-### Câu hỏi
+### Questions
 
-1. Vì sao test `Instant.now().plusMillis(100)` rồi `Thread.sleep(50)` dễ flaky?
-2. Với contract hết hạn tại đúng hạn, dùng `isBefore` hay `!isAfter`?
-3. Nếu muốn test mốc `expiresAt.minusNanos(1)`, `expiresAt` và `expiresAt.plusNanos(1)`, nên cấp Clock thế nào?
-4. `Clock.offset(Clock.systemUTC(), Duration.ofDays(1))` có deterministic không?
-5. Vì sao `@Mock Clock` có thể gây `NullPointerException` khi code dùng `LocalDate.now(clock)`?
-6. Trong `@ApplicationModuleTest(STANDALONE)` của `checkout`, nên mock public `promotions` API hay repository của `checkout`?
-7. Nếu `AcceptedAt` được JPA `@CreationTimestamp` sinh, inject `Clock.fixed` có tự điều khiển giá trị đó không?
-8. `PublishedEvents` thấy `OrderPlaced` có chứng minh transaction đã commit không?
-9. Nếu ngày UTC còn là 26/11 nhưng tại TP. Hồ Chí Minh đã 27/11, nên dùng kiểu/zone nào để tính business date?
-10. Nếu `LocalDateTime` của Đức là 02:30 trong ngày DST overlap, nó có tương ứng một instant duy nhất không?
-11. Tăng clock mutable thêm sáu phút có làm `@Scheduled(fixedDelay = 60000)` chạy ngay không?
-12. Nếu order đã commit nhưng listener nhận event trễ mười phút, có được thay `occurredAt` bằng `clock.instant()` lúc retry không?
-13. PostgreSQL lưu timestamp đến microsecond còn Java có nanosecond, assertion nên chọn thế nào?
-14. Khi hai node lệch clock vài giây, chỉ có unit test `Clock.fixed` đã đủ kiểm soát rủi ro quote expiry chưa?
-15. Nếu module `checkout` import `promotions.internal.PromotionRepository`, quality gate nào phát hiện?
+1. Why is a test using `Instant.now().plusMillis(100)` then `Thread.sleep(50)` prone to flakiness?
+2. For expiration at exact deadline, use `isBefore` or `!isAfter`?
+3. To test `expiresAt.minusNanos(1)`, `expiresAt`, and `expiresAt.plusNanos(1)`, how should `Clock` be supplied?
+4. Is `Clock.offset(Clock.systemUTC(), Duration.ofDays(1))` deterministic?
+5. Why can `@Mock Clock` throw `NullPointerException` when code uses `LocalDate.now(clock)`?
+6. In `@ApplicationModuleTest(STANDALONE)` for `checkout`, should you mock the public `promotions` API or `checkout`'s repository?
+7. If `acceptedAt` is generated by JPA `@CreationTimestamp`, does injecting `Clock.fixed` control that value automatically?
+8. Does `PublishedEvents` seeing `OrderPlaced` prove the transaction committed?
+9. If the UTC date is still Nov 26 while Ho Chi Minh City is already Nov 27, which type/zone computes the business date?
+10. If a German `LocalDateTime` is 02:30 on a DST overlap day, does it map to a unique instant?
+11. Does advancing a mutable clock by six minutes make `@Scheduled(fixedDelay = 60000)` run immediately?
+12. If an order commits and a listener receives the event ten minutes late, may `occurredAt` be replaced with `clock.instant()` on retry?
+13. PostgreSQL stores timestamps to microseconds while Java has nanoseconds; how should assertions be written?
+14. When two nodes drift by a few seconds, is a `Clock.fixed` unit test enough to manage quote expiry risk?
+15. If `checkout` imports `promotions.internal.PromotionRepository`, which quality gate catches it?
 
-### Đáp án gợi ý
+### Suggested Answers
 
-1. OS scheduling, GC và CI tải cao làm khoảng chờ/độ trễ không ổn định; test có thể băng qua deadline ngoài dự kiến.
-2. Hợp lệ khi `now.isBefore(expiresAt)`; tại equality phải từ chối. `!isAfter` sẽ coi equality là hợp lệ, sai contract.
-3. Dùng ba `Clock.fixed(instant, ZoneOffset.UTC)` hoặc parameterized test với fixed instant, không sleep.
-4. **Không.** Base là system clock vẫn tiến theo thời gian thật; chỉ cộng một offset.
-5. Mockito mock chưa stub `getZone()` có thể trả null; `Clock.fixed` có cả instant và zone hợp lệ.
-6. Mock **public API `promotions`** khi chỉ test `checkout`; giữ service/repository và event infrastructure của module đang test thật nếu mục tiêu có persistence/event.
-7. Không mặc nhiên. Hibernate timestamp generation có nguồn riêng; phải kiểm tra provider/config và JPA read-back.
-8. Không. Event có thể được phát trong transaction trước khi rollback; test DB commit/rollback và listener `AFTER_COMMIT` riêng.
-9. Tính `LocalDate` từ `Instant` với `ZoneId.of("Asia/Ho_Chi_Minh")`.
-10. Không. DST overlap có thể có hai offsets/instants; cần `ZoneId` và chính sách chọn offset rõ.
-11. Không. Scheduler trigger/real timer độc lập với business Clock inject vào job; gọi job logic trực tiếp trong unit/integration test khi cần.
-12. Không. `occurredAt` là event-time gốc, phải giữ nguyên qua retry; có thể có `processedAt` riêng của receiver.
-13. Xác định precision contract, test cùng database/dialect production, chuẩn hóa nếu cần; không so sánh nanoseconds với schema chỉ lưu microseconds một cách mù quáng.
-14. Chưa đủ. Cần contract về time authority, clock sync, drift/safety margin nếu có, cùng integration tests.
-15. `ApplicationModules.of(...).verify()` phát hiện dependency đến package không được public/named interface hoặc vi phạm `allowedDependencies`.
+1. OS scheduling, GC, and high CI load make wait durations/latency unpredictable; tests can unexpectedly cross the deadline.
+2. Valid when `now.isBefore(expiresAt)`; equality must reject. `!isAfter` would treat equality as valid, violating the contract.
+3. Supply three `Clock.fixed(instant, ZoneOffset.UTC)` instances or a parameterized test with fixed instants, without sleeping.
+4. **No.** Its base is the system clock, which keeps advancing in real time; it only adds an offset.
+5. An unstubbed Mockito mock's `getZone()` can return null; `Clock.fixed` provides both valid instant and zone.
+6. Mock the **public `promotions` API** when testing `checkout` in isolation; keep the tested module's service/repository and event infrastructure real if persistence/events are in scope.
+7. Not automatically. Hibernate timestamp generation uses its own source; check provider/config and JPA read-back.
+8. No. Events can be published inside a transaction before rollback; test DB commit/rollback and `AFTER_COMMIT` listeners separately.
+9. Compute `LocalDate` from `Instant` using `ZoneId.of("Asia/Ho_Chi_Minh")`.
+10. No. DST overlap has two valid offsets/instants; `ZoneId` and an explicit offset-selection policy are required.
+11. No. Scheduler triggers/real timers are independent of the business `Clock` injected into the job; invoke the job logic directly in unit/integration tests when needed.
+12. No. `occurredAt` is the original event time and must stay intact across retries; receivers may track a separate `processedAt`.
+13. Define the precision contract, test against the production database/dialect, and normalize if needed; never blindly assert nanoseconds against a microsecond-only schema.
+14. Not enough. You need a contract defining time authority, clock sync, and drift/safety margins if applicable, plus integration tests.
+15. `ApplicationModules.of(...).verify()` catches dependencies on unexposed/non-named-interface packages or `allowedDependencies` violations.
 
-## 31. Checklist trước khi viết test dữ liệu thời gian
+## 31. Checklist Before Writing Time-Based Data Tests
 
-- [ ] Nghiệp vụ đã định nghĩa rõ thời điểm nào là **hợp lệ**, đặc biệt trường hợp bằng hạn.
-- [ ] Biết `expiresAt` dùng instant UTC hay ngày địa phương; không trộn `Instant` và `LocalDateTime` vô thức.
-- [ ] Domain/service dùng injected `Clock`, không gọi `Instant.now()` trực tiếp tại các điểm cần kiểm soát.
-- [ ] Production có bean `Clock` rõ ràng; test override đúng bean, không tạo ambiguity.
-- [ ] Unit tests ưu tiên `Clock.fixed` với instant/zone cụ thể.
-- [ ] Nếu dùng `@Mock Clock`/`@MockitoBean Clock`, stub đủ `instant()`, `getZone()` theo code thật.
-- [ ] Nếu dùng `MutableClock`, có reset/isolation và không chạy song song vô thức.
-- [ ] Không dùng `Thread.sleep` để chờ đến business expiry.
-- [ ] Test có ba case: trước hạn, **đúng hạn**, sau hạn.
-- [ ] Timestamp cho entity/event được lấy từ một snapshot `now` nếu contract yêu cầu nhất quán.
-- [ ] Unit mock repository/publisher chỉ được diễn giải là bằng chứng invocation.
-- [ ] `@ApplicationModuleTest` giữ service, JPA repository và publisher thật khi cần DB/event assertions.
-- [ ] Chỉ mock public collaborator của module khác qua `@MockitoBean` trong `STANDALONE`.
-- [ ] Với DB, có read-back và hiểu `@Transactional` ở test có thể ngăn commit thực.
-- [ ] Với `@CreatedDate`, `@CreationTimestamp`, SQL default/trigger, đã xác nhận nguồn thời gian riêng.
-- [ ] Schema/JDBC precision đã được xác định; không assert nanosecond khi DB không hỗ trợ.
-- [ ] Business date dùng ZoneId cụ thể, không phụ thuộc default timezone của CI.
-- [ ] Nếu phục vụ thị trường có DST, có test gap/overlap và quy tắc xử lý ngày địa phương.
-- [ ] Nếu có `@Scheduled`, business job test tách khỏi scheduler trigger test.
-- [ ] Nếu có listener async, chờ observable state bằng `Scenario`/Awaitility, không suy completion từ `PublishedEvents`.
-- [ ] Khi event replay/retry, `occurredAt` không bị tái sinh; idempotency key/event ID giữ nguyên.
-- [ ] Nếu quote/token đến từ hệ thống ngoài, đã xác định time authority, clock skew và margin theo contract.
-- [ ] Provider module có contract tests riêng, không chỉ response do consumer mock tự dựng.
-- [ ] Có integration test không override quote provider khi mục tiêu là wiring giữa module thật.
-- [ ] `ApplicationModules.verify()` chạy trong CI để giữ named interfaces/`allowedDependencies`.
-- [ ] CI bao phủ time boundary, timezone/DST, persistence precision, event semantics và các tầng integration phù hợp.
+- [ ] Business rules clearly define when values are **valid**, especially at exact equality.
+- [ ] Know whether `expiresAt` is a UTC instant or local date; never mix `Instant` and `LocalDateTime` carelessly.
+- [ ] Domain/services use an injected `Clock`, avoiding direct `Instant.now()` calls at controlled points.
+- [ ] Production defines an explicit `Clock` bean; tests override the exact bean without ambiguity.
+- [ ] Unit tests prefer `Clock.fixed` with explicit instants/zones.
+- [ ] When using `@Mock Clock`/`@MockitoBean Clock`, stub both `instant()` and `getZone()` as used by real code.
+- [ ] When using `MutableClock`, enforce reset/isolation and avoid unisolated parallel execution.
+- [ ] Never use `Thread.sleep` to wait for business expiration.
+- [ ] Tests cover three cases: before deadline, **at exact deadline**, and after deadline.
+- [ ] Entity/event timestamps share one `now` snapshot when consistency is contractual.
+- [ ] Unit tests mocking repositories/publishers claim only invocation evidence.
+- [ ] `@ApplicationModuleTest` keeps services, JPA repositories, and publishers real when DB/event assertions are needed.
+- [ ] Mock only cross-module public collaborators via `@MockitoBean` in `STANDALONE`.
+- [ ] For DB tests, include read-back and recognize test `@Transactional` can prevent real commits.
+- [ ] For `@CreatedDate`, `@CreationTimestamp`, and SQL defaults/triggers, confirm their distinct time sources.
+- [ ] Schema/JDBC precision is defined; never assert nanoseconds when the DB lacks support.
+- [ ] Business dates use explicit `ZoneId` values instead of CI's default timezone.
+- [ ] For markets with DST, test gaps/overlaps and local-date rules.
+- [ ] For `@Scheduled`, separate business job tests from scheduler trigger tests.
+- [ ] For async listeners, await observable state with `Scenario`/Awaitility rather than inferring completion from `PublishedEvents`.
+- [ ] On event replay/retry, `occurredAt` is preserved rather than regenerated; idempotency keys/event IDs remain stable.
+- [ ] When quotes/tokens originate externally, define time authority, clock skew, and contract margins.
+- [ ] Provider modules have their own contract tests rather than relying solely on consumer mock assumptions.
+- [ ] Have integration tests without overriding the quote provider when testing real cross-module wiring.
+- [ ] `ApplicationModules.verify()` runs in CI to protect named interfaces/`allowedDependencies`.
+- [ ] CI covers time boundaries, timezones/DST, persistence precision, event semantics, and appropriate integration layers.
 
-**Kết luận:** Kiểm thử thời gian tốt không phải là làm hệ thống “chạy nhanh hơn” bằng `Thread.sleep` hay điều chỉnh system clock, mà là **đưa thời gian thành input có thể kiểm soát**. `Clock.fixed` thường là test double đơn giản, đáng tin cậy nhất; Mockito `@Mock Clock` hoặc `@MockitoBean Clock` hữu ích khi cần stub từng read nhưng phải biết giới hạn của chúng. Trong Spring Modulith, hãy mock public API ngoài module, giữ logic/JPA/event publisher thật ở `@ApplicationModuleTest`, kiểm tra ranh giới đúng hạn và timestamp bằng dữ liệu observable; đồng thời phân biệt application clock với DB, scheduler, listener, broker và time authority bên ngoài. Cuối cùng, `ApplicationModules.verify()` và quality gates CI bảo vệ cả kiến trúc lẫn những hồi quy về thời gian khó tái hiện.
+**Conclusion:** Good time testing is not about making the system "run faster" with `Thread.sleep` or mutating the OS clock; it is about **turning time into a controllable input**. `Clock.fixed` is usually the simplest, most reliable test double; Mockito `@Mock Clock` or `@MockitoBean Clock` helps when stubbing individual reads while respecting its limits. In Spring Modulith, mock cross-module public APIs, keep logic/JPA/event publishers real in `@ApplicationModuleTest`, and verify exact-deadline boundaries and timestamps with observable data — while distinguishing the application clock from DBs, schedulers, listeners, brokers, and external time authorities. Finally, `ApplicationModules.verify()` and CI quality gates protect both architecture and hard-to-reproduce time regressions.
 
-### Tài liệu tham khảo
+### References
 
 - [Java SE — Clock](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/time/Clock.html): `fixed`, `offset`, `tick`, `instant`, `withZone`.
-- [Java SE — Instant](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/time/Instant.html): điểm trên UTC timeline, precision và so sánh.
-- [Java SE — ZoneId](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/time/ZoneId.html): time-zone rules và DST.
+- [Java SE — Instant](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/time/Instant.html): points on the UTC timeline, precision, and comparisons.
+- [Java SE — ZoneId](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/time/ZoneId.html): time-zone rules and DST.
 - [Spring Modulith — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `@ApplicationModuleTest`, bootstrap modes, `PublishedEvents`.
-- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): transactional listeners, publication registry và reliability.
-- [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): module boundaries, named interfaces và verification.
-- [Spring Framework — @MockitoBean and @MockitoSpyBean](https://docs.spring.io/spring-framework/reference/testing/annotations/integration-spring/annotation-mockitobean.html): Spring Test bean override.
-- [Spring Framework — Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html): `AFTER_COMMIT` và các transaction phases.
-- [Spring Framework — Task Execution and Scheduling](https://docs.spring.io/spring-framework/reference/integration/scheduling.html): scheduler triggers và `@Scheduled`.
-- [Spring Data — Auditing](https://docs.spring.io/spring-data/jpa/reference/auditing.html): `@CreatedDate` và auditing infrastructure.
-- [Mockito — Mockito API](https://javadoc.io/doc/org.mockito/mockito-core/latest/org.mockito/Mockito.html): stubbing, mocks/spies và verification.
+- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): transactional listeners, publication registry, and reliability.
+- [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): module boundaries, named interfaces, and verification.
+- [Spring Framework — @MockitoBean and @MockitoSpyBean](https://docs.spring.io/spring-framework/reference/testing/annotations/integration-spring/annotation-mockitobean.html): Spring Test bean overrides.
+- [Spring Framework — Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html): `AFTER_COMMIT` and transaction phases.
+- [Spring Framework — Task Execution and Scheduling](https://docs.spring.io/spring-framework/reference/integration/scheduling.html): scheduler triggers and `@Scheduled`.
+- [Spring Data — Auditing](https://docs.spring.io/spring-data/jpa/reference/auditing.html): `@CreatedDate` and auditing infrastructure.
+- [Mockito — Mockito API](https://javadoc.io/doc/org.mockito/mockito-core/latest/org.mockito/Mockito.html): stubbing, mocks/spies, and verification.
 
-> Ghi chú áp dụng: các ví dụ giả định Java 17+ (Java Time APIs), Spring Framework 6.2+ cho `@MockitoBean`, Spring Modulith, Spring Data JPA, JUnit 5 và cấu hình datasource/event infrastructure thích hợp. Một số đoạn là test skeleton hoặc minh họa riêng lẻ cần bổ sung imports, bean, fixtures và schema theo dự án. Chính xác của JPA auditing, SQL timestamp precision, `@Scheduled` và Event Publication Registry phụ thuộc phiên bản/config. Theo quy trình STEP_4, đây là bản biên soạn; chưa chạy Gradle hay Content QA chuyên môn.
-
-
-
-
+> Application note: examples assume Java 17+ (Java Time APIs), Spring Framework 6.2+ for `@MockitoBean`, Spring Modulith, Spring Data JPA, JUnit 5, and appropriate datasource/event infrastructure configuration. Several snippets are test skeletons or standalone illustrations requiring project-specific imports, beans, fixtures, and schemas. Exact behavior of JPA auditing, SQL timestamp precision, `@Scheduled`, and the Event Publication Registry depends on versions and configuration. Per the STEP_4 workflow, this is an authored draft; Gradle execution and specialist Content QA have not yet been run.

@@ -1,21 +1,21 @@
-# Spring Session JDBC và nhu cầu dùng cơ sở dữ liệu quan hệ
+# Spring Session JDBC and the Need for a Relational Database
 
-Spring Session cho phép ứng dụng Servlet tiếp tục sử dụng HttpSession quen thuộc, trong khi dữ liệu phiên được lưu trong một kho dùng chung. Khi chọn JDBC, session được lưu trong các bảng của cơ sở dữ liệu quan hệ thông qua JdbcIndexedSessionRepository. Nhiều instance ứng dụng có thể cùng đọc và cập nhật session nếu chúng kết nối tới cùng database, dùng cùng schema, cấu hình và định dạng dữ liệu tương thích.
+Spring Session allows Servlet applications to continue using the familiar `HttpSession`, while session data is stored in a shared repository. When choosing JDBC, sessions are stored in relational database tables through `JdbcIndexedSessionRepository`. Multiple application instances can read and update sessions together if they connect to the same database and use the same schema, configuration, and compatible data format.
 
-JDBC là lựa chọn phù hợp khi tổ chức đã có nền tảng cơ sở dữ liệu quan hệ được vận hành tốt, muốn giảm số hệ thống cần quản lý hoặc cần đặt dữ liệu session trong hạ tầng database hiện có. Tuy nhiên, session có đặc tính truy cập thường xuyên và thời hạn ngắn; đưa chúng vào database nghiệp vụ có thể làm tăng tải ghi, transaction, index và công việc cleanup. Vì vậy, quyết định dùng JDBC cần dựa trên yêu cầu vận hành và tải thực tế.
+JDBC is a suitable choice when an organization already has a well-operated relational database platform, wants to reduce the number of systems to manage, or needs to place session data within existing database infrastructure. However, sessions have frequent-access and short-lived characteristics; putting them into the business database can increase write load, transactions, indexes, and cleanup work. Therefore, the decision to use JDBC should be based on operational requirements and actual load.
 
-Bài này giải thích Spring Session JDBC hoạt động như thế nào, khi nào nên chọn cơ sở dữ liệu quan hệ, cách cấu hình repository và schema, cách dữ liệu session được lưu, xử lý hết hạn, transaction, bảo mật, kiểm thử và vận hành nhiều instance.
+This guide explains how Spring Session JDBC works, when to choose a relational database, how to configure the repository and schema, how session data is stored, expiration handling, transactions, security, testing, and multi-instance operations.
 
-## 1. Spring Session JDBC giải quyết vấn đề gì?
+## 1. What Problem Does Spring Session JDBC Solve?
 
-Trong ứng dụng Servlet mặc định, HttpSession thường do Servlet container quản lý. Khi triển khai nhiều instance, session trong bộ nhớ của một node không tự động có mặt ở node khác. Sticky session ở load balancer có thể giữ request của người dùng trên cùng node, nhưng không giải quyết hoàn toàn việc node restart, scale hoặc failover.
+In a default Servlet application, `HttpSession` is typically managed by the Servlet container. When deploying multiple instances, sessions in one node's memory are not automatically available on other nodes. Sticky sessions at the load balancer can keep a user's requests on the same node, but do not completely solve node restarts, scaling, or failover.
 
-Spring Session thay thế phần lưu trữ session mặc định bằng một repository. Với JDBC, repository lưu dữ liệu trong cơ sở dữ liệu quan hệ:
+Spring Session replaces the default session storage with a repository. With JDBC, the repository stores data in a relational database:
 
 ~~~text
 Browser
    |
-   | Cookie chứa session ID
+   | Cookie containing session ID
    v
 Load balancer
    |
@@ -35,59 +35,59 @@ App instance A     App instance B
        SPRING_SESSION_ATTRIBUTES
 ~~~
 
-Khi request đến instance A, Spring Session dùng session ID trong cookie để tìm session trong database. Request tiếp theo có thể đến instance B; node B tìm cùng session ID trong cùng repository và tiếp tục xử lý.
+When a request arrives at instance A, Spring Session uses the session ID in the cookie to look up the session in the database. The next request may arrive at instance B; node B looks up the same session ID in the same repository and continues processing.
 
-Spring Session JDBC giúp:
+Spring Session JDBC helps:
 
-- Chia sẻ session giữa nhiều instance mà không phụ thuộc bộ nhớ cục bộ của từng node.
-- Giữ session qua lần restart hoặc thay thế instance, miễn là database và dữ liệu session còn hợp lệ.
-- Dùng cơ chế backup, replication, giám sát, kiểm soát truy cập và quy trình khôi phục database đã có.
-- Tra cứu session theo session ID và theo principal name thông qua repository indexed.
-- Quản lý timeout không hoạt động và dọn các dòng session hết hạn bằng tác vụ cleanup.
+- Share sessions across multiple instances without relying on each node's local memory.
+- Preserve sessions across instance restarts or replacements, as long as the database and session data remain valid.
+- Leverage existing database backup, replication, monitoring, access control, and recovery procedures.
+- Look up sessions by session ID and by principal name through the indexed repository.
+- Manage inactivity timeouts and clean up expired session rows with a cleanup task.
 
-Spring Session không biến database thành nơi lưu mọi trạng thái nghiệp vụ. Session vẫn nên chứa dữ liệu nhỏ gắn với tương tác hiện tại, chẳng hạn locale, một số lựa chọn giao diện, mã tham chiếu giỏ hàng hoặc SecurityContext. Đơn hàng, tồn kho, thanh toán và dữ liệu cần tính nhất quán nghiệp vụ vẫn thuộc các bảng và service nghiệp vụ.
+Spring Session does not turn the database into a place to store all business state. Sessions should still hold small data tied to the current interaction, such as locale, certain UI choices, a cart reference ID, or `SecurityContext`. Orders, inventory, payments, and data requiring business consistency still belong in business tables and services.
 
-## 2. Khi nào nên chọn JDBC?
+## 2. When Should You Choose JDBC?
 
-Cơ sở dữ liệu quan hệ thường phù hợp nếu tổ chức đã có hạ tầng SQL ổn định, đội vận hành hiểu rõ database và tải session có thể đáp ứng bằng dung lượng hiện tại hoặc một database chuyên dụng.
+A relational database is often suitable if an organization already has stable SQL infrastructure, an operations team familiar with the database, and session load that can be served by existing capacity or a dedicated database.
 
-| Nhu cầu hoặc điều kiện | JDBC có thể phù hợp khi |
+| Need or condition | JDBC may be suitable when |
 |---|---|
-| Hạ tầng hiện có | Tổ chức đã vận hành PostgreSQL, MySQL, SQL Server, Oracle hoặc database quan hệ được Spring Session hỗ trợ |
-| Quản trị dữ liệu | Cần tận dụng backup, replication, giám sát, phân quyền và quy trình khôi phục của database |
-| Nhiều instance | Các node có thể kết nối tới cùng database với độ trễ và độ sẵn sàng phù hợp |
-| Truy vấn quản trị | Cần tìm session theo principal name hoặc thời điểm hết hạn bằng các index có sẵn |
-| Mức tải | Số lượng session và tần suất cập nhật không làm quá tải database |
-| Kiến trúc triển khai | Có thể tách pool hoặc database session khỏi tải truy vấn nghiệp vụ khi cần |
+| Existing infrastructure | The organization already operates PostgreSQL, MySQL, SQL Server, Oracle, or a relational database supported by Spring Session |
+| Data governance | You need to leverage database backup, replication, monitoring, authorization, and recovery workflows |
+| Multiple instances | Nodes can connect to the same database with suitable latency and availability |
+| Administrative queries | You need to look up sessions by principal name or expiration time using existing indexes |
+| Load level | The number of sessions and update frequency do not overload the database |
+| Deployment architecture | You can separate the session pool or database from business query load when needed |
 
-JDBC có thể kém phù hợp nếu ứng dụng có lượng request rất lớn, session được cập nhật liên tục hoặc database quan hệ đang là điểm nghẽn của giao dịch nghiệp vụ. Mỗi lần truy cập session có thể cập nhật metadata và thời hạn, do đó một endpoint chỉ đọc dữ liệu nghiệp vụ vẫn có thể phát sinh thao tác ghi session nếu nó truy cập HttpSession.
+JDBC may be less suitable if the application has very high request volume, sessions are updated continuously, or the relational database is already a bottleneck for business transactions. Every session access can update metadata and expiration time, so an endpoint that only reads business data may still trigger a session write if it accesses `HttpSession`.
 
-### So sánh JDBC với Redis
+### Comparing JDBC with Redis
 
-| Tiêu chí | Spring Session JDBC | Spring Session Redis |
+| Criterion | Spring Session JDBC | Spring Session Redis |
 |---|---|---|
-| Kho dữ liệu | Bảng trong cơ sở dữ liệu quan hệ | Key và cấu trúc dữ liệu Redis |
-| Hết hạn | Cột thời gian hết hạn và job cleanup | TTL của key và cơ chế expiration |
-| Chia sẻ giữa instance | Qua cùng database | Qua cùng Redis deployment |
-| Tra cứu principal | JdbcIndexedSessionRepository hỗ trợ index principal | RedisIndexedSessionRepository hỗ trợ index principal |
-| Sự kiện vòng đời | JdbcIndexedSessionRepository không phát session event tích hợp như Redis indexed | Redis indexed có cơ chế event dựa trên notification/Pub/Sub |
-| Vận hành | Dùng công cụ SQL, transaction, backup và database monitoring | Cần vận hành Redis, memory, persistence, replication và notification |
-| Tải ghi | Có thể tạo UPDATE/INSERT và transaction trên database | Có thể tạo lệnh Redis và lưu lượng replication |
-| Phù hợp | Tổ chức muốn dùng hạ tầng SQL và có tải phù hợp | Tổ chức cần kho session chuyên dụng có đặc tính Redis |
+| Data store | Tables in a relational database | Redis keys and data structures |
+| Expiration | Expiration timestamp column and cleanup job | Key TTL and expiration mechanism |
+| Cross-instance sharing | Through the same database | Through the same Redis deployment |
+| Principal lookup | `JdbcIndexedSessionRepository` supports principal indexing | `RedisIndexedSessionRepository` supports principal indexing |
+| Lifecycle events | `JdbcIndexedSessionRepository` does not publish built-in session events like Redis indexed | Redis indexed has an event mechanism based on notifications/Pub/Sub |
+| Operations | Uses SQL tools, transactions, backups, and database monitoring | Requires operating Redis, memory, persistence, replication, and notifications |
+| Write load | Can generate UPDATE/INSERT operations and database transactions | Can generate Redis commands and replication traffic |
+| Best fit | Organizations wanting to use SQL infrastructure with appropriate load | Organizations needing a dedicated session store with Redis characteristics |
 
-Không có lựa chọn tốt nhất cho mọi hệ thống. Hãy so sánh độ trễ, thông lượng, mức sẵn sàng, khả năng phục hồi, chi phí vận hành và yêu cầu tra cứu. Không chọn JDBC chỉ vì database đã có sẵn nếu session traffic có thể cạnh tranh trực tiếp với giao dịch quan trọng.
+There is no single best option for every system. Compare latency, throughput, availability, resilience, operational cost, and lookup requirements. Do not choose JDBC simply because a database is already available if session traffic can compete directly with critical transactions.
 
-## 3. JdbcIndexedSessionRepository và API session chung
+## 3. JdbcIndexedSessionRepository and the Common Session API
 
-Spring Session JDBC sử dụng JdbcIndexedSessionRepository. Repository này triển khai SessionRepository và FindByIndexNameSessionRepository, vì vậy ứng dụng có thể:
+Spring Session JDBC uses `JdbcIndexedSessionRepository`. This repository implements `SessionRepository` and `FindByIndexNameSessionRepository`, so the application can:
 
-- Tạo session.
-- Tìm session theo session ID.
-- Lưu thay đổi session.
-- Xóa session.
-- Tìm các session theo principal name.
+- Create sessions.
+- Find sessions by session ID.
+- Save session changes.
+- Delete sessions.
+- Find sessions by principal name.
 
-Trong ứng dụng Servlet, SessionRepositoryFilter kết nối repository với HttpSession. Controller và service vẫn có thể dùng HttpSession như trước:
+In a Servlet application, `SessionRepositoryFilter` bridges the repository with `HttpSession`. Controllers and services can continue using `HttpSession` as before:
 
 ~~~java
 @GetMapping("/preferences")
@@ -97,22 +97,22 @@ public PreferencesView preferences(HttpSession session) {
 }
 ~~~
 
-Controller không cần tự viết SQL để tìm session. Spring Session filter tải session qua repository và lưu các thay đổi theo cấu hình FlushMode/SaveMode.
+Controllers do not need to write SQL themselves to find a session. The Spring Session filter loads the session via the repository and saves changes according to the configured `FlushMode`/`SaveMode`.
 
-Một lợi ích của repository indexed là tra cứu session theo principal:
+One benefit of the indexed repository is looking up sessions by principal:
 
 ~~~java
 Map<String, ? extends Session> userSessions =
         sessionRepository.findByPrincipalName(principalName);
 ~~~
 
-Kết quả là ánh xạ từ session ID tới đối tượng Session. Không trả trực tiếp đối tượng Session ra API; hãy tạo DTO chỉ chứa dữ liệu an toàn. Session có thể chứa SecurityContext và các thuộc tính nội bộ.
+The result is a map from session ID to `Session` object. Do not return `Session` objects directly from an API; create a DTO containing only safe data. A `Session` may contain `SecurityContext` and internal attributes.
 
-## 4. Cấu hình Spring Session JDBC
+## 4. Configuring Spring Session JDBC
 
-### Dependency
+### Dependencies
 
-Ứng dụng cần Spring Session JDBC và JDBC support của Spring Boot hoặc Spring Framework. Với Spring Boot, thường dùng starter JDBC để cung cấp DataSource và starter Spring Session JDBC để cung cấp repository:
+The application requires Spring Session JDBC and the JDBC support of Spring Boot or Spring Framework. With Spring Boot, you typically use the JDBC starter to provide `DataSource` and the Spring Session JDBC starter to provide the repository:
 
 ~~~xml
 <dependencies>
@@ -128,11 +128,11 @@ Kết quả là ánh xạ từ session ID tới đối tượng Session. Không 
 </dependencies>
 ~~~
 
-Phiên bản dependency nên được quản lý bằng Spring Boot dependency management hoặc BOM tương thích. Không tự chọn một phiên bản Spring Session không tương thích với Spring Framework/Spring Boot của ứng dụng.
+Dependency versions should be managed by Spring Boot dependency management or a compatible BOM. Do not manually choose a Spring Session version that is incompatible with the application's Spring Framework/Spring Boot version.
 
-### Cấu hình Java
+### Java Configuration
 
-Với ứng dụng Servlet dùng cấu hình Java, bật JDBC session:
+For a Servlet application using Java configuration, enable JDBC sessions:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -147,15 +147,15 @@ public class SessionConfiguration {
 }
 ~~~
 
-Cấu hình này yêu cầu một DataSource có thể được inject vào Spring Session. Trong ứng dụng Spring Boot, DataSource thường được tạo từ cấu hình datasource hiện có. Trong ứng dụng Spring Framework độc lập, cần khai báo DataSource và transaction infrastructure phù hợp.
+This configuration requires a `DataSource` that can be injected into Spring Session. In a Spring Boot application, the `DataSource` is usually created from the existing datasource configuration. In a standalone Spring Framework application, you must declare an appropriate `DataSource` and transaction infrastructure.
 
-EnableJdbcHttpSession kích hoạt cấu hình JDBC và tạo bean Spring Session filter có tên springSessionRepositoryFilter. Filter bọc request để lời gọi HttpSession đi qua JdbcIndexedSessionRepository.
+`@EnableJdbcHttpSession` activates JDBC configuration and creates the Spring Session filter bean named `springSessionRepositoryFilter`. The filter wraps requests so `HttpSession` calls go through `JdbcIndexedSessionRepository`.
 
-Không bật đồng thời EnableJdbcHttpSession và một cấu hình repository session khác cho cùng Servlet application. Nếu ứng dụng dùng Spring Boot auto-configuration, hãy kiểm tra cơ chế auto-config đang hoạt động trước khi tự khai báo annotation để tránh tạo cấu hình hoặc filter trùng.
+Do not enable `@EnableJdbcHttpSession` simultaneously with another session repository configuration for the same Servlet application. If the application uses Spring Boot auto-configuration, check the active auto-configuration mechanism before declaring the annotation manually to avoid creating duplicate configurations or filters.
 
-### Cấu hình Spring Boot
+### Spring Boot Configuration
 
-Với Spring Boot, có thể dùng starter và cấu hình DataSource trong application.yml. Ví dụ minh họa:
+With Spring Boot, you can use the starter and configure the `DataSource` in `application.yml`. Illustrative example:
 
 ~~~yaml
 spring:
@@ -173,18 +173,18 @@ spring:
     timeout: 30m
 ~~~
 
-Tên property và các khả năng cấu hình có thể thay đổi theo phiên bản Spring Boot. Hãy đối chiếu configuration metadata của phiên bản đang dùng. Không lưu mật khẩu trực tiếp trong file cấu hình được commit; dùng secret manager hoặc biến môi trường được bảo vệ.
+Property names and configuration capabilities may vary by Spring Boot version. Check the configuration metadata for the version you are using. Do not store passwords directly in committed configuration files; use a secret manager or protected environment variables.
 
-Trong production, thường nên quản lý schema bằng công cụ migration như Flyway hoặc Liquibase và đặt initialize-schema thành never. Cấu hình tự khởi tạo schema có thể hữu ích trong môi trường phát triển hoặc test, nhưng quyền tạo bảng không nên được cấp tùy tiện cho tài khoản runtime production.
+In production, it is generally best to manage the schema with a migration tool such as Flyway or Liquibase and set `initialize-schema` to `never`. Automatic schema initialization can be useful in development or test environments, but table-creation privileges should not be granted arbitrarily to the production runtime account.
 
-## 5. Schema JDBC gồm những bảng nào?
+## 5. Which Tables Are in the JDBC Schema?
 
-Schema mặc định của Spring Session JDBC thường gồm hai bảng:
+The default Spring Session JDBC schema typically consists of two tables:
 
-- SPRING_SESSION lưu metadata của session.
-- SPRING_SESSION_ATTRIBUTES lưu từng thuộc tính của session.
+- `SPRING_SESSION` stores session metadata.
+- `SPRING_SESSION_ATTRIBUTES` stores individual session attributes.
 
-Cấu trúc khái niệm:
+Conceptual structure:
 
 ~~~text
 SPRING_SESSION
@@ -202,24 +202,24 @@ SPRING_SESSION_ATTRIBUTES
   ATTRIBUTE_BYTES
 ~~~
 
-Các cột chính:
+Main columns:
 
-| Cột | Vai trò |
+| Column | Role |
 |---|---|
-| PRIMARY_ID | Khóa nội bộ của dòng session |
-| SESSION_ID | Session ID mà client gửi qua cookie |
-| CREATION_TIME | Thời điểm tạo session |
-| LAST_ACCESS_TIME | Thời điểm truy cập gần nhất |
-| MAX_INACTIVE_INTERVAL | Thời gian không hoạt động tối đa, tính bằng giây |
-| EXPIRY_TIME | Thời điểm session hết hạn, dùng cho tra cứu và cleanup |
-| PRINCIPAL_NAME | Tên principal, nếu repository xác định được |
-| SESSION_PRIMARY_ID | Khóa ngoại từ bảng thuộc tính tới dòng session |
-| ATTRIBUTE_NAME | Tên thuộc tính trong HttpSession |
-| ATTRIBUTE_BYTES | Nội dung thuộc tính đã được tuần tự hóa |
+| PRIMARY_ID | Internal key of the session row |
+| SESSION_ID | Session ID sent by the client via cookie |
+| CREATION_TIME | Session creation timestamp |
+| LAST_ACCESS_TIME | Most recent access timestamp |
+| MAX_INACTIVE_INTERVAL | Maximum inactivity duration, in seconds |
+| EXPIRY_TIME | Session expiration timestamp, used for lookup and cleanup |
+| PRINCIPAL_NAME | Principal name, if determined by the repository |
+| SESSION_PRIMARY_ID | Foreign key from the attributes table to the session row |
+| ATTRIBUTE_NAME | Attribute name in `HttpSession` |
+| ATTRIBUTE_BYTES | Serialized attribute payload |
 
-SPRING_SESSION có khóa chính nội bộ PRIMARY_ID và chỉ mục duy nhất trên SESSION_ID. Các index thường có thêm EXPIRY_TIME để hỗ trợ cleanup và PRINCIPAL_NAME để tra cứu session theo người dùng. Bảng thuộc tính dùng khóa chính kết hợp SESSION_PRIMARY_ID và ATTRIBUTE_NAME; khóa ngoại liên kết tới bảng session và thường xóa cascade khi session bị xóa.
+`SPRING_SESSION` has the internal primary key `PRIMARY_ID` and a unique index on `SESSION_ID`. Indexes usually also include `EXPIRY_TIME` to support cleanup and `PRINCIPAL_NAME` to look up sessions by user. The attributes table uses a composite primary key of `SESSION_PRIMARY_ID` and `ATTRIBUTE_NAME`; a foreign key links to the session table and typically cascades deletes when the session is deleted.
 
-### Ví dụ schema PostgreSQL ở mức minh họa
+### Illustrative PostgreSQL Schema Example
 
 ~~~sql
 CREATE TABLE SPRING_SESSION (
@@ -255,15 +255,15 @@ CREATE TABLE SPRING_SESSION_ATTRIBUTES (
 );
 ~~~
 
-Đây là ví dụ cho PostgreSQL để giải thích cấu trúc. Không dùng nguyên xi cho mọi database: kiểu dữ liệu nhị phân có thể là BLOB, BYTEA hoặc kiểu tương ứng; cú pháp index, khóa ngoại và giới hạn tên cũng khác nhau. Spring Session cung cấp schema script theo database được hỗ trợ. Hãy dùng đúng script cho dialect thực tế hoặc chuyển nội dung tương ứng vào migration của dự án.
+This is an example for PostgreSQL to explain the structure. Do not use it verbatim for every database: the binary data type may be `BLOB`, `BYTEA`, or a corresponding type; index syntax, foreign keys, and identifier limits also differ. Spring Session provides schema scripts for each supported database. Use the exact script for your actual dialect or port its contents into your project's migrations.
 
-Không tự sửa tên cột hoặc kiểu dữ liệu mà không kiểm tra SQL repository đang sử dụng. Nếu đổi tên bảng, hãy cấu hình tableName tương ứng và bảo đảm migration tạo đúng cả bảng session lẫn bảng attributes cùng các index.
+Do not modify column names or data types without checking the SQL statements used by the repository. If you change the table name, configure `tableName` accordingly and ensure the migration creates both the session table and the attributes table along with their indexes.
 
-## 6. Tại sao thuộc tính được lưu ở bảng riêng?
+## 6. Why Are Attributes Stored in a Separate Table?
 
-Metadata session có cấu trúc tương đối cố định, trong khi thuộc tính do ứng dụng thêm có số lượng và kiểu dữ liệu thay đổi. Tách thuộc tính sang bảng riêng giúp repository thêm, cập nhật hoặc xóa một thuộc tính theo tên mà không cần tạo một cột SQL cho từng thuộc tính ứng dụng.
+Session metadata has a relatively fixed structure, while attributes added by the application vary in count and data type. Separating attributes into a separate table allows the repository to add, update, or delete an attribute by name without creating a SQL column for each application attribute.
 
-Ví dụ một session có thể có:
+For example, a session might look like:
 
 ~~~text
 SPRING_SESSION
@@ -279,51 +279,51 @@ SPRING_SESSION_ATTRIBUTES
   p-100 | app.activeCartId       | <serialized bytes>
 ~~~
 
-ATTRIBUTE_BYTES là dữ liệu đã được chuyển đổi/tuần tự hóa. Không giả định rằng có thể đọc trực tiếp giá trị bằng SQL text. Tùy serializer, dữ liệu có thể là byte array không thể diễn giải bằng mắt.
+`ATTRIBUTE_BYTES` holds converted/serialized data. Do not assume that values can be read directly as SQL text. Depending on the serializer, the data may be a byte array that is not human-readable.
 
-Không nên lưu entity JPA, proxy Hibernate, kết nối, stream hoặc object có vòng đời request vào session. Ưu tiên ID tham chiếu và DTO nhỏ. Cách này giảm kích thước dữ liệu, thời gian serialize và rủi ro không tương thích khi nâng cấp ứng dụng.
+Do not store JPA entities, Hibernate proxies, connections, streams, or request-scoped objects in the session. Prefer reference IDs and small DTOs. This reduces data size, serialization time, and incompatibility risks during application upgrades.
 
-## 7. Tuần tự hóa và tương thích phiên bản
+## 7. Serialization and Version Compatibility
 
-JDBC repository cần chuyển thuộc tính Java thành dữ liệu nhị phân để lưu trong ATTRIBUTE_BYTES, sau đó chuyển lại thành object khi đọc. Cơ chế chuyển đổi phụ thuộc ConversionService và cấu hình serializer của ứng dụng. Cấu hình mặc định thường dựa trên Java serialization cho các thuộc tính Serializable.
+The JDBC repository must convert Java attributes into binary data to store in `ATTRIBUTE_BYTES`, and convert them back into objects when reading. The conversion mechanism depends on `ConversionService` and the application's serializer configuration. The default configuration usually relies on Java serialization for `Serializable` attributes.
 
-Nếu session tồn tại qua nhiều lần triển khai, serializer và class của thuộc tính phải tương thích. Những thay đổi có thể làm session cũ không đọc được gồm:
+If sessions survive across deployments, the serializer and attribute classes must remain compatible. Changes that can render old sessions unreadable include:
 
-- Đổi package hoặc tên class.
-- Thay kiểu field hoặc class hierarchy.
-- Đổi serialVersionUID không tương thích.
-- Xóa hoặc đổi tên enum value.
-- Thay serializer từ Java serialization sang JSON mà không có bước chuyển đổi.
-- Nâng cấp Spring Security khiến class principal hoặc Authentication thay đổi.
+- Changing a package or class name.
+- Changing field types or class hierarchy.
+- Changing `serialVersionUID` incompatibly.
+- Removing or renaming an enum value.
+- Switching the serializer from Java serialization to JSON without a migration/conversion step.
+- Upgrading Spring Security such that the principal or `Authentication` class changes.
 
-Đối với dữ liệu cần giữ qua deploy, hãy kiểm thử bằng fixture được tạo bởi artifact cũ. Không chỉ tạo object bằng class mới rồi serialize trong cùng test, vì cách đó không xác nhận tương thích ngược.
+For data that must persist across deployments, test with fixtures generated by the old artifact. Do not merely create objects with the new classes and serialize them in the same test, because that does not verify backward compatibility.
 
-Các nguyên tắc thực tế:
+Practical guidelines:
 
-- Lưu ID tham chiếu thay vì toàn bộ entity.
-- Dùng kiểu dữ liệu nhỏ và ổn định.
-- Không dùng enum ordinal làm dữ liệu lưu trữ lâu dài.
-- Nếu payload có vòng đời dài, thêm schema version và mapper chuyển đổi.
-- Kiểm thử SecurityContext, principal và authorities qua nâng cấp.
-- Nếu session cũ không thể đọc an toàn, yêu cầu xác thực lại theo chính sách; không bỏ qua lỗi deserialize rồi tiếp tục cấp quyền.
+- Store reference IDs instead of entire entities.
+- Use small, stable data types.
+- Do not use enum ordinals as long-lived stored data.
+- If a payload has a long lifecycle, add a schema version and conversion mapper.
+- Test `SecurityContext`, principal, and authorities across upgrades.
+- If an old session cannot be read safely, require re-authentication according to policy; do not ignore deserialization errors and continue granting access.
 
-Đổi schema SQL và đổi định dạng thuộc tính là hai thay đổi khác nhau. Migration bảng có thể thành công nhưng dữ liệu byte cũ vẫn không deserialize được. Cần kiểm thử cả database schema lẫn payload session.
+Changing the SQL schema and changing the attribute format are two distinct changes. Table migrations may succeed while old bytes still fail to deserialize. Both the database schema and session payloads must be tested.
 
-## 8. Hết hạn session và cleanup trong JDBC
+## 8. Session Expiration and Cleanup in JDBC
 
-JDBC không có TTL tự động cho từng dòng giống Redis. Spring Session lưu thời điểm hết hạn trong cột EXPIRY_TIME và dùng MAX_INACTIVE_INTERVAL cùng LAST_ACCESS_TIME để quản lý thời gian không hoạt động.
+JDBC does not have automatic per-row TTL like Redis. Spring Session stores the expiration timestamp in the `EXPIRY_TIME` column and uses `MAX_INACTIVE_INTERVAL` along with `LAST_ACCESS_TIME` to manage inactivity periods.
 
-Về khái niệm:
+Conceptually:
 
 ~~~text
 EXPIRY_TIME = LAST_ACCESS_TIME + MAX_INACTIVE_INTERVAL
 ~~~
 
-Khi session được truy cập và lưu lại, repository cập nhật thời điểm hoạt động và thời điểm hết hạn. Nếu người dùng không hoạt động quá thời gian cấu hình, session không còn hợp lệ dù dòng dữ liệu có thể chưa được xóa vật lý.
+When a session is accessed and saved, the repository updates the access timestamp and expiration timestamp. If the user is inactive beyond the configured duration, the session is no longer valid even though the row may not have been physically deleted yet.
 
-JdbcIndexedSessionRepository có tác vụ cleanup để xóa các session hết hạn cùng các thuộc tính liên quan. Lịch cleanup mặc định thường chạy mỗi phút và có thể cấu hình bằng cleanupCron của EnableJdbcHttpSession hoặc property Spring Boot tương ứng.
+`JdbcIndexedSessionRepository` has a cleanup task to delete expired sessions along with their related attributes. The default cleanup schedule usually runs every minute and can be configured via `cleanupCron` on `@EnableJdbcHttpSession` or the corresponding Spring Boot property.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Configuration
@@ -335,27 +335,27 @@ public class SessionConfiguration {
 }
 ~~~
 
-Job cleanup giúp giới hạn dữ liệu tồn đọng. Nó không phải cơ chế xác định duy nhất session còn hợp lệ hay không. Repository phải từ chối session đã hết hạn khi tra cứu, ngay cả khi cleanup chưa chạy tới dòng đó.
+The cleanup job helps bound stale data accumulation. It is not the sole mechanism that determines whether a session is still valid. The repository must reject expired sessions upon lookup, even if cleanup has not yet processed that row.
 
-### Cookie và timeout phía máy chủ
+### Cookies and Server-Side Timeouts
 
-Cookie ở trình duyệt và session trong database có vòng đời riêng. Cookie còn hạn không chứng minh session trong database còn hợp lệ. Cookie có thể bị xóa trong khi dòng session còn tồn tại đến khi timeout hoặc cleanup xử lý.
+Browser cookies and database sessions have separate lifecycles. A non-expired cookie does not prove the session in the database is still valid. A cookie may be deleted while the session row remains until timeout or cleanup handles it.
 
-Cần phối hợp:
+You need to coordinate:
 
-- Timeout không hoạt động phía server.
-- Thời hạn cookie ở trình duyệt.
-- Chính sách absolute timeout nếu nghiệp vụ yêu cầu.
-- Luồng logout và invalidate session.
-- Job cleanup và thời gian lưu dữ liệu tồn dư.
+- Server-side inactivity timeout.
+- Browser cookie lifetime.
+- Absolute timeout policy if required by business rules.
+- Logout and session invalidation flows.
+- Cleanup job and retention of residual data.
 
-Không dùng việc browser đóng tab làm bảo đảm session đã bị xóa khỏi database.
+Do not rely on closing a browser tab as a guarantee that the session has been deleted from the database.
 
-## 9. Principal index và quản lý session theo người dùng
+## 9. Principal Index and Per-User Session Management
 
-JdbcIndexedSessionRepository hỗ trợ FindByIndexNameSessionRepository. Repository lưu principal name trong cột PRINCIPAL_NAME và có index để tìm các session của một người dùng.
+`JdbcIndexedSessionRepository` supports `FindByIndexNameSessionRepository`. The repository stores the principal name in the `PRINCIPAL_NAME` column and has an index to look up a user's sessions.
 
-Trong ứng dụng Spring Security, Spring Session có thể xác định principal từ SecurityContext được lưu trong session. Với cơ chế xác thực tùy chỉnh, ứng dụng có thể đặt thuộc tính principal index theo API Spring Session:
+In a Spring Security application, Spring Session can determine the principal from the `SecurityContext` stored in the session. With a custom authentication mechanism, the application can set the principal index attribute using the Spring Session API:
 
 ~~~java
 session.setAttribute(
@@ -364,26 +364,26 @@ session.setAttribute(
 );
 ~~~
 
-Giá trị principal phải đến từ kết quả xác thực đáng tin cậy, không lấy trực tiếp từ request client. Principal name cần ổn định và nhất quán giữa lúc ghi và lúc truy vấn.
+The principal value must come from a trusted authentication result, not directly from the client request. The principal name must be stable and consistent between writes and queries.
 
-Ví dụ tìm các session:
+Example of finding sessions:
 
 ~~~java
 Map<String, ? extends Session> sessions =
         repository.findByPrincipalName(authentication.getName());
 ~~~
 
-Có thể dùng chức năng này để liệt kê phiên đăng nhập hoặc thu hồi session cụ thể. Trước khi xóa, hãy kiểm tra session ID thuộc principal hiện tại hoặc principal mà người gọi có quyền quản trị. Không trả Session object trực tiếp ra API và không ghi session ID vào log.
+You can use this capability to list active login sessions or revoke specific sessions. Before deleting, verify that the session ID belongs to the current principal or a principal the caller has administrative permission to manage. Do not return `Session` objects directly from an API and do not log session IDs.
 
-JDBC repository có principal index nhưng không phát session lifecycle events tích hợp như RedisIndexedSessionRepository. Nếu nghiệp vụ cần thông báo chắc chắn khi session bị xóa hoặc hết hạn, hãy thiết kế audit/outbox hoặc cơ chế sự kiện riêng. Không giả định job cleanup JDBC sẽ phát SessionExpiredEvent cho listener.
+The JDBC repository has a principal index, but it does not publish built-in session lifecycle events like `RedisIndexedSessionRepository`. If business logic requires reliable notification when a session is deleted or expires, design an audit/outbox or separate event mechanism. Do not assume the JDBC cleanup job will emit `SessionExpiredEvent` to listeners.
 
-## 10. Transaction và ranh giới lưu session
+## 10. Transactions and Session Save Boundaries
 
-JdbcIndexedSessionRepository sử dụng transaction để thực hiện các thao tác lưu session và thuộc tính. Cấu hình mặc định của repository dùng transaction operations với propagation REQUIRES_NEW để thao tác session có transaction riêng trong các trường hợp phù hợp.
+`JdbcIndexedSessionRepository` uses transactions to execute session and attribute save operations. The repository's default configuration uses transaction operations with `REQUIRES_NEW` propagation so that session operations have their own transaction when appropriate.
 
-Điều này có một hệ quả quan trọng: không nên giả định thay đổi session và thay đổi nghiệp vụ trong cùng request luôn commit hoặc rollback cùng nhau.
+This has an important consequence: do not assume session changes and business changes within the same request always commit or roll back together.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Transactional
@@ -393,109 +393,109 @@ public void submitOrder(HttpSession session, OrderCommand command) {
 }
 ~~~
 
-Nếu repository session dùng transaction riêng, thao tác lưu session có thể commit độc lập với transaction tạo đơn hàng. Vì vậy, không dùng session làm nơi ghi nhận trạng thái giao dịch cần tính nguyên tử với database nghiệp vụ.
+If the session repository uses a separate transaction, saving the session may commit independently of the order creation transaction. Therefore, do not use the session to record transaction state that requires atomicity with the business database.
 
-Đối với dữ liệu đơn hàng, thanh toán, tồn kho hoặc chuyển tiền, hãy lưu trong transaction nghiệp vụ và dùng khóa/optimistic locking phù hợp. Session chỉ nên giữ tham chiếu hoặc trạng thái giao diện.
+For orders, payments, inventory, or money transfers, store data inside business transactions and use appropriate locking or optimistic locking. Sessions should only hold references or UI state.
 
-### FlushMode và SaveMode
+### FlushMode and SaveMode
 
-Hai chính sách có ý nghĩa riêng:
+The two policies serve distinct purposes:
 
-- FlushMode quyết định khi nào thay đổi session được ghi xuống repository.
-- SaveMode quyết định thuộc tính nào được đưa vào thao tác lưu.
+- `FlushMode` determines when session changes are written to the repository.
+- `SaveMode` determines which attributes are included in the save operation.
 
-Các lựa chọn thường dùng gồm FlushMode.ON_SAVE hoặc IMMEDIATE, và SaveMode.ON_SET_ATTRIBUTE, ON_GET_ATTRIBUTE hoặc ALWAYS. Với ứng dụng web thông thường, ON_SAVE cùng ON_SET_ATTRIBUTE thường là điểm bắt đầu hợp lý. Nếu code sửa object mutable tại chỗ mà không gọi setAttribute lại, hãy sửa cách cập nhật hoặc cân nhắc ON_GET_ATTRIBUTE sau khi đo tác động.
+Common options include `FlushMode.ON_SAVE` or `IMMEDIATE`, and `SaveMode.ON_SET_ATTRIBUTE`, `ON_GET_ATTRIBUTE`, or `ALWAYS`. For typical web applications, `ON_SAVE` with `ON_SET_ATTRIBUTE` is usually a reasonable starting point. If code mutates an object in place without calling `setAttribute` again, fix the update pattern or consider `ON_GET_ATTRIBUTE` after measuring its impact.
 
-Không nên coi SaveMode là cách tắt ghi metadata. Request truy cập session vẫn có thể cập nhật lastAccessedTime và thời hạn session. Một endpoint chỉ đọc nghiệp vụ vẫn có thể phát sinh ghi ở bảng session.
+Do not treat `SaveMode` as a way to disable metadata writes. Requests that access the session can still update `lastAccessedTime` and the session expiration. Even an endpoint that only reads business data may still trigger writes to the session table.
 
-## 11. Tải database và chiến lược vận hành
+## 11. Database Load and Operational Strategies
 
-JDBC session tạo tải lên database theo số lượng session và tần suất truy cập. Các hoạt động có thể gồm:
+JDBC sessions place load on the database based on session count and access frequency. Operations may include:
 
-- SELECT session theo SESSION_ID.
-- SELECT/ghi thuộc tính trong SPRING_SESSION_ATTRIBUTES.
-- INSERT session mới.
-- UPDATE thời điểm truy cập và hết hạn.
-- INSERT, UPDATE hoặc DELETE thuộc tính.
-- DELETE các session hết hạn và thuộc tính liên quan.
+- `SELECT` session by `SESSION_ID`.
+- `SELECT`/read attributes in `SPRING_SESSION_ATTRIBUTES`.
+- `INSERT` new session.
+- `UPDATE` last access and expiration timestamps.
+- `INSERT`, `UPDATE`, or `DELETE` attributes.
+- `DELETE` expired sessions and related attributes.
 
-Tải phụ thuộc FlushMode, SaveMode, kích thước session, số request có truy cập session và số thuộc tính được đọc/ghi.
+Load depends on `FlushMode`, `SaveMode`, session size, the number of requests accessing the session, and the number of attributes read/written.
 
-### Tách pool hoặc database session
+### Separating the Session Pool or Database
 
-Nếu session traffic cạnh tranh với transaction nghiệp vụ, có thể cân nhắc:
+If session traffic competes with business transactions, consider:
 
-- Dùng database riêng cho session.
-- Dùng schema riêng hoặc table prefix riêng.
-- Dùng DataSource/pool riêng để giới hạn connection session.
-- Đặt giới hạn kích thước thuộc tính session.
-- Giảm việc truy cập HttpSession không cần thiết.
-- Đo và tối ưu query/index trước khi tăng pool.
+- Using a dedicated database for sessions.
+- Using a separate schema or separate table prefix.
+- Using a separate `DataSource`/pool to bound session connections.
+- Setting size limits on session attributes.
+- Reducing unnecessary `HttpSession` accesses.
+- Measuring and optimizing queries/indexes before increasing pool size.
 
-Tách pool giúp cô lập số connection nhưng không tạo thêm năng lực CPU/IO nếu vẫn dùng cùng database server. Database riêng hoặc instance riêng mới tạo ranh giới tài nguyên rõ hơn.
+Separating pools isolates connection counts, but does not add CPU/I/O capacity if the same database server is still used. A separate database or separate instance provides a clearer resource boundary.
 
-### Connection pool
+### Connection Pools
 
-Mỗi instance ứng dụng có thể có connection pool riêng. Khi scale số instance, tổng số connection tiềm năng là tổng pool của tất cả node. Ví dụ 10 instance với maximum-pool-size 20 có thể tạo tới 200 connection nếu tất cả pool đều mở tối đa.
+Each application instance may have its own connection pool. When scaling the number of instances, the total potential connections is the sum of pools across all nodes. For example, 10 instances with `maximum-pool-size` 20 can open up to 200 connections if every pool is fully utilized.
 
-Hãy tính tổng pool theo tải và giới hạn database. Không tăng pool chỉ để che giấu query chậm; điều đó có thể làm database quá tải hơn.
+Size total pools according to load and database limits. Do not increase pool size merely to mask slow queries; that can overload the database further.
 
-## 12. Schema migration và nhiều instance
+## 12. Schema Migrations and Multiple Instances
 
-Schema session là một phần của hợp đồng giữa các phiên bản ứng dụng. Mọi instance phải sử dụng cùng tên bảng, cột, index và kiểu dữ liệu tương thích.
+The session schema is part of the contract between application versions. All instances must use the same table names, columns, indexes, and compatible data types.
 
-Trong production:
+In production:
 
-- Dùng script schema phù hợp với database vendor.
-- Quản lý thay đổi schema bằng Flyway/Liquibase hoặc quy trình migration được kiểm soát.
-- Không để mỗi instance tự chạy DDL khi khởi động.
-- Dùng tài khoản migration có quyền DDL riêng.
-- Tài khoản runtime chỉ cần quyền SELECT/INSERT/UPDATE/DELETE cần thiết trên các bảng session.
-- Kiểm thử migration trên bản sao schema và dữ liệu giả trước khi triển khai.
-- Khi đổi tableName, phải cập nhật migration và cấu hình đồng bộ trên tất cả node.
+- Use schema scripts matching the database vendor.
+- Manage schema changes with Flyway/Liquibase or a controlled migration process.
+- Do not let every instance run DDL automatically on startup.
+- Use a separate migration account with DDL privileges.
+- The runtime account should only have the necessary `SELECT`/`INSERT`/`UPDATE`/`DELETE` permissions on session tables.
+- Test migrations on a schema copy with representative data before deployment.
+- When changing `tableName`, update migrations and configuration consistently across all nodes.
 
-Rolling deployment cần tương thích schema. Nếu phiên bản mới yêu cầu cột mới nhưng node cũ chưa biết cột đó, hãy dùng chiến lược expand-contract: thêm schema theo hướng tương thích trước, triển khai code đọc/ghi tương thích, rồi mới loại bỏ cấu trúc cũ trong lần phát hành sau.
+Rolling deployments require schema compatibility. If a new version requires a new column that old nodes do not yet know about, use an expand-contract strategy: add the schema in a backward-compatible way first, deploy code that reads/writes compatibly, and only remove the old structure in a later release.
 
-Cùng với schema, serializer và class thuộc tính session cũng cần tương thích. Schema SQL tương thích không đảm bảo byte trong ATTRIBUTE_BYTES có thể deserialize bởi phiên bản mới hoặc cũ.
+Along with the schema, serializers and session attribute classes must also remain compatible. A compatible SQL schema does not guarantee that bytes in `ATTRIBUTE_BYTES` can be deserialized by older or newer versions.
 
-## 13. Bảo mật dữ liệu session trong database
+## 13. Securing Session Data in the Database
 
-Session thường chứa dữ liệu xác thực và ngữ cảnh người dùng. Khi lưu bằng JDBC, cần bảo vệ cả kết nối, quyền database và dữ liệu lưu trữ.
+Sessions often contain authentication data and user context. When storing via JDBC, protect the connection, database permissions, and stored data.
 
-- Dùng TLS khi kết nối database qua mạng.
-- Giới hạn quyền tài khoản runtime vào đúng schema và bảng session.
-- Tách tài khoản migration có quyền DDL khỏi tài khoản runtime.
-- Mã hóa dữ liệu lưu trữ theo chính sách database/storage.
-- Bảo vệ backup và bản sao database vì chúng có thể chứa SecurityContext và dữ liệu người dùng.
-- Không ghi session ID, cookie, token hoặc nội dung thuộc tính session vào log.
-- Không đưa session ID vào URL hoặc metric label.
-- Giới hạn thời gian lưu dữ liệu và xác nhận cleanup hoạt động.
-- Dùng secret manager cho mật khẩu database.
+- Use TLS when connecting to the database over the network.
+- Restrict runtime account permissions to the exact session schema and tables.
+- Separate the migration account with DDL privileges from the runtime account.
+- Encrypt data at rest according to database/storage policy.
+- Protect database backups and replicas because they may contain `SecurityContext` and user data.
+- Do not log session IDs, cookies, tokens, or session attribute contents.
+- Do not place session IDs in URLs or metric labels.
+- Limit data retention and verify that cleanup is functioning.
+- Use a secret manager for database passwords.
 
-Java serialization không phải mã hóa. Dữ liệu byte trong ATTRIBUTE_BYTES không nên được coi là bí mật chỉ vì không đọc được bằng SQL text. Người có quyền truy cập database và class phù hợp có thể giải mã nội dung. Nếu cần bảo vệ ở mức payload, phải thiết kế encryption và quản lý khóa riêng, đồng thời kiểm thử rotation và khả năng đọc dữ liệu cũ.
+Java serialization is not encryption. Byte data in `ATTRIBUTE_BYTES` must not be treated as secret just because it cannot be read as SQL text. Anyone with database access and the corresponding classes can decode the contents. If payload-level protection is required, design encryption and key management separately, and test key rotation and reading older data.
 
-## 14. Kiểm thử Spring Session JDBC
+## 14. Testing Spring Session JDBC
 
-Kiểm thử với MockHttpSession có thể xác minh controller nhưng không chứng minh repository JDBC, schema, transaction hoặc cleanup hoạt động. Cần integration test với database tương thích production, có thể dùng Testcontainers.
+Testing with `MockHttpSession` can verify controllers, but it does not prove that the JDBC repository, schema, transactions, or cleanup work. Integration tests against a production-compatible database are needed, potentially using Testcontainers.
 
-Các trường hợp nên kiểm tra:
+Cases to verify:
 
-| Ca kiểm thử | Kết quả cần xác nhận |
+| Test case | Expected result to confirm |
 |---|---|
-| Tạo session | Có dòng trong SPRING_SESSION và các thuộc tính tương ứng |
-| Request tiếp theo | Cùng cookie tải lại đúng session |
-| Cập nhật thuộc tính | Dữ liệu trong SPRING_SESSION_ATTRIBUTES được cập nhật |
-| Xóa thuộc tính | Dòng thuộc tính được loại bỏ |
-| Invalidate session | Session bị xóa và thuộc tính liên quan được cascade/delete |
-| Hết hạn | findById không trả session hợp lệ sau timeout |
-| Cleanup | Job xóa dòng hết hạn và dữ liệu thuộc tính |
-| Principal lookup | findByPrincipalName trả đúng session của người dùng |
-| Nhiều instance | Node A tạo, node B đọc được cùng session |
-| Transaction | Xác nhận ranh giới commit/rollback theo cấu hình repository |
-| Deserialize cũ | Session được ghi bởi artifact trước đọc được hoặc bị từ chối có kiểm soát |
-| Database outage | Lỗi kết nối được phân biệt với session không tồn tại |
+| Create session | Row exists in `SPRING_SESSION` along with corresponding attributes |
+| Subsequent request | Same cookie reloads the right session |
+| Update attribute | Data in `SPRING_SESSION_ATTRIBUTES` is updated |
+| Remove attribute | Attribute row is removed |
+| Invalidate session | Session is deleted and related attributes are cascaded/deleted |
+| Expiration | `findById` does not return a valid session after timeout |
+| Cleanup | Job deletes expired rows and attribute data |
+| Principal lookup | `findByPrincipalName` returns the user's sessions |
+| Multiple instances | Node A creates, node B can read the same session |
+| Transactions | Confirm commit/rollback boundaries per repository configuration |
+| Legacy deserialization | Sessions written by a previous artifact can be read or are cleanly rejected |
+| Database outage | Connection errors are distinguished from a non-existent session |
 
-Ví dụ test repository ở mức khái niệm:
+Conceptual repository test example:
 
 ~~~java
 @Test
@@ -511,85 +511,84 @@ void sessionCanBeReadByAnotherRequest() {
 }
 ~~~
 
-Với test hết hạn, đặt maxInactiveInterval ngắn và polling có giới hạn để xác nhận repository không còn trả session hợp lệ. Không chỉ kiểm tra dòng vật lý đã bị xóa; job cleanup có thể chạy sau thời điểm hết hạn logic.
+For expiration tests, configure a short `maxInactiveInterval` and use bounded polling to verify the repository no longer returns a valid session. Do not check only whether the physical row has been deleted; the cleanup job may run after logical expiration.
 
-Với test nhiều instance, hai application context hoặc hai ứng dụng test phải dùng cùng database, schema, tableName và serializer. Test một repository object duy nhất không chứng minh được cấu hình giữa các node giống nhau.
+For multi-instance tests, two application contexts or two test applications must share the same database, schema, `tableName`, and serializer. Testing a single repository object does not prove configuration consistency across nodes.
 
-## 15. Chẩn đoán sự cố thường gặp
+## 15. Troubleshooting Common Issues
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 |---|---|---|
-| Ứng dụng không khởi động được repository | Thiếu DataSource hoặc transaction infrastructure | Kiểm tra bean, URL, credential và driver |
-| Lỗi thiếu bảng hoặc cột | Schema chưa được cài đặt hoặc migration sai vendor | Kiểm tra script/schema version và quyền runtime |
-| Request tạo session nhưng request sau không thấy | Cookie, tableName, database hoặc cấu hình node không đồng nhất | So sánh response cookie và cấu hình mọi instance |
-| Người dùng bị đăng xuất sau deploy | Serializer/class không tương thích hoặc schema/namespace thay đổi | Kiểm thử fixture session cũ và migration |
-| Database tăng tải ghi | Nhiều request truy cập session, SaveMode/FlushMode hoặc session lớn | Đo query, connection pool và kích thước thuộc tính |
-| Session hết hạn nhưng dòng vẫn còn | Cleanup chưa chạy hoặc job bị lỗi | Kiểm tra EXPIRY_TIME và lịch cleanup |
-| Tra cứu principal trả rỗng | PRINCIPAL_NAME không được xác định hoặc principal name không đồng nhất | Kiểm tra SecurityContext và index |
-| Database deadlock hoặc lock contention | Request đồng thời cập nhật session hoặc cleanup cạnh tranh | Xem execution plan, transaction và lock wait |
-| Deserialize exception | Payload cũ hoặc serializer không tương thích | Kiểm tra classpath, conversion và fixture |
-| Chỉ một số node lỗi | Cấu hình DataSource, tableName, serializer hoặc dependency khác nhau | So sánh cấu hình runtime và version |
+| Application fails to start repository | Missing `DataSource` or transaction infrastructure | Check beans, URL, credentials, and driver |
+| Missing table or column errors | Schema not installed or wrong vendor migration | Check script/schema version and runtime permissions |
+| Request creates session but next request cannot find it | Mismatched cookie, `tableName`, database, or node configuration | Compare response cookies and configuration across all instances |
+| Users logged out after deployment | Incompatible serializer/class or changed schema/namespace | Test legacy session fixtures and migrations |
+| Increased database write load | Many requests accessing sessions, `SaveMode`/`FlushMode`, or large sessions | Measure queries, connection pool, and attribute sizes |
+| Session expired but rows remain | Cleanup has not run or the job failed | Check `EXPIRY_TIME` and cleanup schedule |
+| Principal lookup returns empty | `PRINCIPAL_NAME` not resolved or inconsistent principal name | Check `SecurityContext` and index |
+| Database deadlock or lock contention | Concurrent requests updating the session or cleanup contention | Inspect execution plans, transactions, and lock waits |
+| Deserialization exception | Legacy payload or incompatible serializer | Check classpath, conversion, and fixtures |
+| Only some nodes fail | Different `DataSource`, `tableName`, serializer, or dependency config | Compare runtime configuration and versions |
 
-Khi session không tìm thấy, repository có thể trả null. Khi database không kết nối được, đó là lỗi hạ tầng. Không chuyển lỗi database thành trạng thái anonymous vì điều đó che giấu sự cố và có thể làm sai quyết định xác thực. Tương tự, lỗi deserialize không đồng nghĩa session đã hết hạn.
+When a session is not found, the repository can return `null`. When the database is unreachable, that is an infrastructure error. Do not convert database errors into an anonymous state because that hides outages and can lead to incorrect authentication decisions. Similarly, a deserialization error does not mean the session has expired.
 
-## 16. Quy trình đưa JDBC session vào production
+## 16. Workflow for Taking JDBC Sessions to Production
 
-Một trình tự triển khai thực tế:
+A practical rollout sequence:
 
-1. Xác định tải session dự kiến: session đồng thời, request/giây, số thuộc tính và kích thước trung bình.
-2. Chọn database và xác nhận latency, availability, backup, replication và giới hạn connection.
-3. Thêm dependency Spring Session JDBC tương thích với phiên bản Spring Boot/Framework.
-4. Cấu hình DataSource, credential, TLS và pool.
-5. Cài schema đúng database vendor bằng migration có kiểm soát.
-6. Bật EnableJdbcHttpSession hoặc cấu hình auto-configuration của Boot, chỉ dùng một cơ chế.
-7. Chọn timeout, tableName, FlushMode và SaveMode.
-8. Kiểm thử cookie, login, logout, principal lookup và nhiều instance.
-9. Kiểm thử hết hạn logic, cleanup và tải đồng thời.
-10. Xác minh serializer có thể đọc session tồn tại từ phiên bản trước.
-11. Thiết lập metric cho query latency, pool saturation, lỗi SQL, session lookup miss và cleanup.
-12. Chuẩn bị backup/restore và quy trình xử lý database outage.
+1. Estimate expected session load: concurrent sessions, requests/second, attribute count, and average size.
+2. Select the database and verify latency, availability, backups, replication, and connection limits.
+3. Add the Spring Session JDBC dependency compatible with your Spring Boot/Framework version.
+4. Configure `DataSource`, credentials, TLS, and pool settings.
+5. Install the vendor-specific schema via controlled migrations.
+6. Enable `@EnableJdbcHttpSession` or configure Spring Boot auto-configuration, using only one mechanism.
+7. Choose timeout, `tableName`, `FlushMode`, and `SaveMode`.
+8. Test cookies, login, logout, principal lookup, and multiple instances.
+9. Test logical expiration, cleanup, and concurrent load.
+10. Verify the serializer can read sessions persisting from the previous version.
+11. Set up metrics for query latency, pool saturation, SQL errors, session lookup misses, and cleanup.
+12. Prepare backup/restore and database outage procedures.
 
-Nên thử tải với phân bố request thực tế. Một endpoint chỉ đọc có thể vẫn cập nhật lastAccessTime, do đó tải JDBC session có thể gần với số request truy cập session chứ không chỉ số request thay đổi thuộc tính.
+Load test with realistic request distributions. A read-only endpoint may still update `lastAccessTime`, so JDBC session load can approach the number of requests accessing the session rather than just requests modifying attributes.
 
-## 17. Khi nào nên dùng database session riêng?
+## 17. When Should You Use a Dedicated Session Database?
 
-Dùng chung database nghiệp vụ giúp giảm hạ tầng, nhưng cũng làm session traffic và giao dịch nghiệp vụ chia sẻ tài nguyên. Nếu session được cập nhật rất thường xuyên, có thể ảnh hưởng truy vấn đơn hàng, thanh toán hoặc các giao dịch quan trọng.
+Sharing the business database reduces infrastructure, but also makes session traffic and business transactions share resources. If sessions are updated very frequently, they can impact order, payment, or other critical transaction queries.
 
-Cân nhắc database/schema riêng khi:
+Consider a separate database/schema when:
 
-- Session traffic tăng nhanh và có thể cạnh tranh connection.
-- Có yêu cầu backup/retention khác với dữ liệu nghiệp vụ.
-- Muốn giới hạn quyền truy cập session cho một tài khoản riêng.
-- Có thể scale session database độc lập.
-- Sự cố session không nên làm database nghiệp vụ cạn connection.
-- Muốn dọn hoặc xóa session mà không ảnh hưởng bảng nghiệp vụ.
+- Session traffic grows rapidly and may compete for connections.
+- Backup/retention requirements differ from business data.
+- You want to restrict session access permissions to a separate account.
+- You need to scale the session database independently.
+- Session incidents must not exhaust connections for the business database.
+- You want to purge or delete sessions without affecting business tables.
 
-Nếu dùng schema riêng trên cùng server, cần nhớ tài nguyên CPU, I/O, WAL/transaction log và connection vẫn có thể dùng chung. Mức cô lập cần thiết sẽ quyết định chỉ tách schema, tách database hay tách hẳn database instance.
+If using a separate schema on the same server, remember that CPU, I/O, WAL/transaction logs, and connections may still be shared. The required level of isolation determines whether separating schemas, separating databases, or separating database instances is needed.
 
-## 18. Checklist lựa chọn và vận hành
+## 18. Selection and Operations Checklist
 
-Trước khi chọn Spring Session JDBC, hãy xác nhận:
+Before choosing Spring Session JDBC, confirm:
 
-- Database quan hệ có đủ thông lượng và độ sẵn sàng cho session workload.
-- Tất cả instance dùng cùng database, schema, tableName và serializer.
-- Schema được tạo bằng script phù hợp vendor và quản lý bằng migration.
-- Runtime account có quyền tối thiểu; migration account được tách riêng.
-- Session chỉ lưu dữ liệu nhỏ, cần thiết và có thể tuần tự hóa.
-- Timeout và cleanup được cấu hình, giám sát.
-- Đã hiểu JDBC repository không cung cấp session lifecycle event tích hợp như Redis indexed.
-- Đã hiểu transaction session có thể độc lập với transaction nghiệp vụ.
-- Đã kiểm thử principal lookup, logout, expiry, concurrency và database outage.
-- Đã kiểm tra rolling deployment và khả năng đọc session cũ.
-- Đã bảo vệ backup, log, cookie và session ID.
-- Đã đo tác động lên connection pool và truy vấn nghiệp vụ.
+- The relational database has sufficient throughput and availability for the session workload.
+- All instances use the same database, schema, `tableName`, and serializer.
+- The schema is created using vendor-appropriate scripts and managed via migrations.
+- The runtime account has least-privilege permissions; the migration account is separate.
+- Sessions store only small, necessary, serializable data.
+- Timeouts and cleanup are configured and monitored.
+- It is understood that the JDBC repository does not provide built-in session lifecycle events like Redis indexed.
+- It is understood that session transactions may be independent of business transactions.
+- Principal lookup, logout, expiration, concurrency, and database outages have been tested.
+- Rolling deployments and reading legacy sessions have been verified.
+- Backups, logs, cookies, and session IDs are protected.
+- Impact on connection pools and business queries has been measured.
 
-Spring Session JDBC phù hợp khi cơ sở dữ liệu quan hệ đáp ứng được tải session và tổ chức muốn tận dụng nền tảng SQL đã có. JdbcIndexedSessionRepository cung cấp lưu trữ session dùng chung, tra cứu theo principal và cleanup dựa trên thời điểm hết hạn. Đổi lại, ứng dụng cần quản lý schema, transaction, serialization, tải ghi và cleanup một cách chủ động. Hãy giữ session nhỏ, dùng migration có kiểm soát và kiểm thử nhiều instance để việc lưu session bằng JDBC hoạt động ổn định qua các lần triển khai.
+Spring Session JDBC fits well when a relational database can handle the session load and the organization wants to leverage existing SQL infrastructure. `JdbcIndexedSessionRepository` provides shared session storage, principal-based lookup, and expiration-based cleanup. In return, the application must proactively manage schema, transactions, serialization, write load, and cleanup. Keep sessions small, use controlled migrations, and test multiple instances so JDBC session storage operates reliably across deployments.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Session — JDBC Configuration](https://docs.spring.io/spring-session/reference/configuration/jdbc.html)
 - [JdbcIndexedSessionRepository Javadoc](https://docs.spring.io/spring-session/reference/api/java/org/springframework/session/jdbc/JdbcIndexedSessionRepository.html)
 - [EnableJdbcHttpSession Javadoc](https://docs.spring.io/spring-session/reference/api/java/org/springframework/session/jdbc/config/annotation/web/http/EnableJdbcHttpSession.html)
 - [Spring Boot — Spring Session properties](https://docs.spring.io/spring-boot/appendix/application-properties/index.html)
 - [Spring Framework — JDBC](https://docs.spring.io/spring-framework/reference/data-access/jdbc.html)
-

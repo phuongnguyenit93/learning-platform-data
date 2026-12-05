@@ -1,51 +1,51 @@
-# deleteById, delete và điều kiện khóa cần thiết
+# deleteById, delete, and Required Key Conditions
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong Spring Data Cassandra, `CassandraRepository` cung cấp các thao tác xóa quen thuộc như `deleteById(id)` và `delete(entity)`. Tên phương thức nhìn giống repository của cơ sở dữ liệu quan hệ, nhưng hành vi lưu trữ bên dưới vẫn tuân theo **Cassandra Query Language (CQL)**: dữ liệu được định tuyến bằng **partition key**, hàng được phân biệt bằng **clustering columns**, và thao tác xóa tạo **tombstone** thay vì nhất thiết loại bỏ byte dữ liệu ngay lập tức.
+In Spring Data Cassandra, `CassandraRepository` provides familiar delete operations such as `deleteById(id)` and `delete(entity)`. The method names look like relational database repositories, yet underlying storage behavior still obeys **Cassandra Query Language (CQL)**: data is routed by **partition key**, rows are distinguished by **clustering columns**, and deletes create **tombstones** rather than necessarily removing bytes immediately.
 
-Sau bài thuộc chương **Repository** của module `SPRING_DATA_CASSANDRA`, bạn có thể:
+After this lesson in the **Repository** chapter of the `SPRING_DATA_CASSANDRA` module, you will be able to:
 
-- Phân biệt `deleteById(ID)` và `delete(T entity)`, biết khi nào nên dùng mỗi phương thức.
-- Đọc khóa chính CQL để xác định các giá trị bắt buộc khi xóa đúng **một hàng**.
-- Phân biệt **row delete**, **partition delete** và **column delete** ở tầng CQL.
-- Biết vì sao không thể xóa tùy tiện bằng regular column và không nên dùng `ALLOW FILTERING` để “sửa” thiết kế xóa.
-- Xử lý yêu cầu “chỉ xóa nếu tồn tại”, ghi đồng thời, retry và kiểm soát các hậu quả của tombstone.
-- Đánh giá chi phí khi dữ liệu được nhân bản ở nhiều bảng phục vụ truy vấn và khi áp dụng paging/consistency.
+- Distinguish `deleteById(ID)` and `delete(T entity)` and know when to use each.
+- Read CQL primary keys to determine the values required to delete exactly **one row**.
+- Distinguish **row delete**, **partition delete**, and **column delete** at the CQL layer.
+- Understand why you cannot delete arbitrarily by a regular column and should not use `ALLOW FILTERING` to "patch" a delete design.
+- Handle "delete only if exists" requirements, concurrent writes, retries, and tombstone consequences.
+- Evaluate costs when data is replicated across multiple query tables and when applying paging/consistency.
 
-## 1. Xóa trong Cassandra khác với xóa trong cơ sở dữ liệu quan hệ thế nào?
+## 1. How Do Deletes in Cassandra Differ from Relational Databases?
 
-Trong nhiều hệ quản trị quan hệ, lập trình viên có thể viết câu lệnh `DELETE FROM table WHERE status = 'EXPIRED'` rồi để query planner quyết định cách tìm hàng. Cassandra ưu tiên các truy vấn có thể **xác định partition**; `DELETE` cũng phải tuân thủ quy tắc khóa của bảng.
+In many relational databases, a developer can write `DELETE FROM table WHERE status = 'EXPIRED'` and let the query planner decide how to find rows. Cassandra favors queries that can **identify a partition**; `DELETE` must also obey the table's key rules.
 
-Hai điều đặc biệt cần nhớ:
+Two key points to remember:
 
-1. **Xác định đúng đối tượng bị xóa:** Cassandra dùng toàn bộ partition key để định tuyến đến các replica chịu trách nhiệm. Để xóa **một hàng CQL** trong một partition có nhiều hàng, còn cần xác định clustering key tương ứng.
-2. **Xóa logic trước khi dọn dữ liệu vật lý:** thao tác xóa tạo dấu xóa (*tombstone*) để các replica có thể nhận biết giá trị/hàng đã bị xóa trong hệ phân tán. Dữ liệu không nhất thiết biến mất ngay khỏi SSTable sau khi câu lệnh trả về thành công.
+1. **Identify the exact deletion target:** Cassandra uses the full partition key to route to responsible replicas. To delete **a single CQL row** inside a multi-row partition, you also need the corresponding clustering key.
+2. **Logical deletion before physical cleanup:** a delete writes a deletion marker (*tombstone*) so replicas recognize that the value/row was deleted in a distributed system. Data does not necessarily vanish from SSTables the moment the statement returns success.
 
 ```text
-Ứng dụng
+Application
    |
    v
 CassandraRepository.deleteById(id)
    |
    v
-Spring Data mapping: id -> các cột primary key
+Spring Data mapping: id -> primary key columns
    |
    v
-CQL DELETE với điều kiện khóa cần thiết
+CQL DELETE with required key conditions
    |
    v
-CqlSession / Java Driver -> replica của partition
+CqlSession / Java Driver -> partition replicas
    |
    v
-Ghi tombstone -> dọn vật lý về sau theo cơ chế Cassandra
+Write tombstone -> physical cleanup later per Cassandra mechanics
 ```
 
-Repository giúp giảm mã boilerplate, nhưng **không làm Cassandra có khóa ngoại, ON DELETE CASCADE hay giao dịch nhiều bảng kiểu RDBMS**.
+Repositories reduce boilerplate, yet they **do not give Cassandra foreign keys, ON DELETE CASCADE, or RDBMS-style multi-table transactions**.
 
-## 2. Ví dụ đơn giản: deleteById với khóa chính một cột
+## 2. Simple Example: deleteById with a Single-Column Primary Key
 
-Giả sử ứng dụng lưu cấu hình thiết bị, thường truy vấn và xóa theo mã thiết bị:
+Suppose an application stores device settings, typically queried and deleted by device ID:
 
 ```sql
 CREATE TABLE device_settings_by_id (
@@ -55,9 +55,9 @@ CREATE TABLE device_settings_by_id (
 );
 ```
 
-Ở bảng này, `device_id` vừa là **partition key**, vừa là **toàn bộ primary key**; mỗi partition có tối đa một hàng CQL theo khóa đó.
+In this table, `device_id` is both the **partition key** and the **full primary key**; each partition has at most one CQL row for that key.
 
-Entity Java:
+Java entity:
 
 ```java
 import java.util.UUID;
@@ -82,7 +82,7 @@ public class DeviceSetting {
         return deviceId;
     }
 
-    // Bổ sung constructor, getter/setter khác theo quy ước dự án.
+    // Add constructors and other getters/setters per project conventions.
 }
 ```
 
@@ -97,7 +97,7 @@ public interface DeviceSettingRepository
 }
 ```
 
-Xóa theo ID:
+Deleting by ID:
 
 ```java
 UUID deviceId = UUID.fromString(
@@ -106,18 +106,18 @@ UUID deviceId = UUID.fromString(
 deviceSettingRepository.deleteById(deviceId);
 ```
 
-Ở ví dụ này, tầng truy cập dữ liệu có đủ khóa `device_id` để định vị chính xác partition/hàng cần xóa. CQL tương ứng về mặt ý nghĩa:
+In this example, the data access layer has the complete `device_id` key to pinpoint the exact partition/row to delete. Conceptually equivalent CQL:
 
 ```sql
 DELETE FROM device_settings_by_id
 WHERE device_id = 11111111-1111-4111-8111-111111111111;
 ```
 
-**Điểm cần phân biệt:** `deleteById` trả về `void` theo hợp đồng repository thông dụng; lời gọi này **không trả về** số hàng đã bị xóa theo kiểu JDBC. Cassandra có thể ghi dấu xóa ngay cả khi hàng không tồn tại tại thời điểm yêu cầu. Nếu nghiệp vụ cần biết chắc “hàng đã tồn tại và được xóa bởi lần gọi này”, phải thiết kế thêm cách kiểm tra hoặc cơ chế điều kiện phù hợp.
+**Important distinction:** `deleteById` returns `void` under the standard repository contract; this call **does not return** an affected row count like JDBC. Cassandra can write a deletion marker even when the row does not exist at request time. If business logic must know for certain "the row existed and was deleted by this call", you must design an additional check or suitable conditional mechanism.
 
-## 3. delete(entity): nguồn khóa đến từ đối tượng
+## 3. delete(entity): The Key Comes from the Object
 
-Với cùng entity `DeviceSetting`, có thể dùng:
+With the same `DeviceSetting` entity, you can use:
 
 ```java
 DeviceSetting setting = deviceSettingRepository
@@ -127,26 +127,26 @@ DeviceSetting setting = deviceSettingRepository
 deviceSettingRepository.delete(setting);
 ```
 
-Sự khác nhau giữa hai phương thức:
+Differences between the two methods:
 
-| Phương thức | Đầu vào | Điều cần có | Khi nào thích hợp |
+| Method | Input | What Is Required | When Appropriate |
 | --- | --- | --- | --- |
-| `deleteById(ID id)` | Định danh của entity. | Giá trị ID đầy đủ, hợp lệ, ánh xạ được về khóa chính CQL. | API đã nhận ID, không cần tải entity chỉ để lấy ID. |
-| `delete(T entity)` | Đối tượng entity. | Entity có giá trị khóa chính đầy đủ và mapping hợp lệ. | Đã có entity trong luồng nghiệp vụ, muốn xóa theo định danh của nó. |
+| `deleteById(ID id)` | Entity identifier. | Complete, valid ID value mappable to the CQL primary key. | The API already received the ID and does not need to load the entity just to extract its ID. |
+| `delete(T entity)` | Entity object. | Entity with a complete primary key value and valid mapping. | You already hold the entity in the business flow and want to delete by its identity. |
 
-Đối với hai phương thức, bản chất là **xóa theo identity**, không phải:
+For both methods, the essence is **deletion by identity**, not:
 
-- Xóa mọi hàng có regular column trùng với một property của entity.
-- So sánh tất cả các field của entity với dữ liệu đang lưu.
-- Xóa theo mọi điều kiện lọc bất kỳ trong request.
+- Deleting every row whose regular column matches an entity property.
+- Comparing all entity fields against stored data.
+- Deleting by arbitrary filter criteria in a request.
 
-Ví dụ, thay đổi `setting.enabled` từ `true` sang `false` trong một object **không** khiến `delete(setting)` chuyển thành câu lệnh “xóa tất cả thiết bị đang tắt”. Trường dùng để định vị hàng vẫn là khóa chính.
+For instance, changing `setting.enabled` from `true` to `false` on an object does **not** turn `delete(setting)` into "delete all disabled devices". The field used to address the row remains the primary key.
 
-**Lưu ý về entity chưa đủ khóa:** đừng gọi `delete(entity)` với đối tượng DTO được tạo từ request nhưng thiếu ID hoặc thiếu các thành phần của khóa tổng hợp. Tùy phiên bản và cách mapping, thao tác có thể thất bại ở tầng Spring Data hoặc tạo điều kiện xóa không đáp ứng yêu cầu CQL. Hãy validate ID ở biên service.
+**Note on entities missing full keys:** never call `delete(entity)` with a request DTO missing its ID or missing components of a composite key. Depending on version and mapping, the operation may fail in Spring Data or produce a delete clause that violates CQL rules. Validate IDs at the service boundary.
 
-## 4. Khóa tổng hợp: chỉ partition key chưa đủ để xóa một hàng
+## 4. Composite Keys: Partition Key Alone Is Not Enough to Delete One Row
 
-Xét hệ thống audit log lưu nhiều sự kiện theo tenant và ngày. API cần xóa **một sự kiện xác định**, không được xóa toàn bộ nhật ký của ngày.
+Consider an audit log system storing many events per tenant and day. An API needs to delete **one specific event**, not the entire day's log.
 
 ```sql
 CREATE TABLE audit_events_by_tenant_day (
@@ -160,11 +160,11 @@ CREATE TABLE audit_events_by_tenant_day (
 ) WITH CLUSTERING ORDER BY (occurred_at DESC, event_id ASC);
 ```
 
-Đọc khóa:
+Reading the key:
 
-- `(tenant_id, event_day)` là **partition key tổng hợp**. Cả hai giá trị định tuyến đến cùng partition logic.
-- `occurred_at` và `event_id` là **clustering columns**. Hai cột này xác định hàng cụ thể trong partition.
-- `event_type` và `payload` là **regular columns**, không thuộc primary key.
+- `(tenant_id, event_day)` is the **composite partition key**. Both values route to the same logical partition.
+- `occurred_at` and `event_id` are **clustering columns**. These two columns identify a specific row within the partition.
+- `event_type` and `payload` are **regular columns**, not part of the primary key.
 
 ```text
 Partition: (tenant=T1, day=2026-11-25)
@@ -173,7 +173,7 @@ Partition: (tenant=T1, day=2026-11-25)
   Row: (09:20:00, E3) -> LOGOUT, ...
 ```
 
-Muốn xóa riêng hàng E2, câu CQL cần đầy đủ primary key:
+To delete only row E2, the CQL statement needs the full primary key:
 
 ```sql
 DELETE FROM audit_events_by_tenant_day
@@ -183,7 +183,7 @@ WHERE tenant_id = 11111111-1111-4111-8111-111111111111
   AND event_id = 22222222-2222-4222-8222-222222222222;
 ```
 
-Nếu chỉ dùng:
+If you only specify:
 
 ```sql
 DELETE FROM audit_events_by_tenant_day
@@ -191,11 +191,11 @@ WHERE tenant_id = 11111111-1111-4111-8111-111111111111
   AND event_day = '2026-11-25';
 ```
 
-thì đây là **partition delete**: xóa các hàng thuộc **toàn bộ partition tenant/ngày**, không phải riêng E2. Nó có thể là thao tác hợp lệ ở CQL nhưng hoàn toàn sai yêu cầu “xóa một sự kiện”.
+then this is a **partition delete**: it deletes rows across the **entire tenant/day partition**, not just E2. It may be valid CQL, yet completely wrong for "delete one event".
 
-### 4.1. Vì sao Spring Data cần một ID tổng hợp?
+### 4.1. Why Does Spring Data Need a Composite ID?
 
-Vì bảng có khóa nhiều cột, loại ID của repository cũng cần diễn đạt được toàn bộ khóa. Một lựa chọn thường dùng là `@PrimaryKeyClass` với `@PrimaryKeyColumn`:
+Because the table has a multi-column key, the repository's ID type must also express the entire key. A common choice is `@PrimaryKeyClass` with `@PrimaryKeyColumn`:
 
 ```java
 import java.io.Serializable;
@@ -239,7 +239,7 @@ public class AuditEventKey implements Serializable {
         this.eventId = eventId;
     }
 
-    // Bổ sung getter/setter và equals/hashCode cho mọi thành phần khóa.
+    // Add getters/setters and equals/hashCode for all key components.
 }
 ```
 
@@ -266,11 +266,11 @@ public class AuditEvent {
         return key;
     }
 
-    // Bổ sung constructor/getter/setter theo quy ước dự án.
+    // Add constructors/getters/setters per project conventions.
 }
 ```
 
-Repository khai báo ID theo đúng lớp khóa:
+Repository declaring the ID using the key class:
 
 ```java
 import org.springframework.data.cassandra.repository.CassandraRepository;
@@ -280,7 +280,7 @@ public interface AuditEventRepository
 }
 ```
 
-Xóa một hàng:
+Deleting one row:
 
 ```java
 AuditEventKey key = new AuditEventKey(
@@ -293,31 +293,31 @@ AuditEventKey key = new AuditEventKey(
 auditEventRepository.deleteById(key);
 ```
 
-Ở đây giả định đã có `auditEventRepository` được inject và các import kiểu Java. Ví dụ khóa là **khung mapping cần bổ sung các accessor, equality methods** để dùng như class thực tế; trọng tâm của bài là bốn thành phần khóa được cung cấp đầy đủ.
+This assumes `auditEventRepository` is injected and Java types are imported. The key snippet is a **mapping skeleton requiring accessors and equality methods** to be used as a real class; the focus here is supplying all four key components.
 
-### 4.2. Nếu API chỉ có event_id thì sao?
+### 4.2. What If the API Only Has event_id?
 
-Với bảng này, `event_id` là clustering column cuối cùng, **không phải** partition key. Biết `event_id` đơn lẻ không đủ để định tuyến đến partition/hàng, ngay cả khi UUID có vẻ duy nhất toàn hệ thống.
+In this table, `event_id` is the final clustering column, **not** the partition key. Knowing `event_id` alone is not enough to route to the partition/row, even if UUIDs appear globally unique.
 
-Các lựa chọn thiết kế:
+Design options:
 
-1. Yêu cầu client/API cung cấp `tenant_id`, `event_day`, `occurred_at` cùng `event_id`.
-2. Lưu metadata tra cứu từ `event_id` đến khóa đầy đủ trong một bảng phụ thiết kế riêng nếu đây là nhu cầu thường xuyên.
-3. Thiết kế lại bảng phục vụ truy cập/xóa theo `event_id` khi đây là đường truy cập chính, đồng thời cân nhắc các truy vấn khác.
+1. Require the client/API to supply `tenant_id`, `event_day`, and `occurred_at` alongside `event_id`.
+2. Store lookup metadata from `event_id` to the full key in a dedicated secondary table if this is a frequent requirement.
+3. Redesign the table around accessing/deleting by `event_id` when that is the primary access path, while balancing other queries.
 
-Không được chỉ thay signature repository thành `deleteById(UUID eventId)` khi ID thực của entity là `AuditEventKey`. Không có phép màu Spring Data nào tự tra mọi partition để tìm một clustering column.
+Never just change the repository signature to `deleteById(UUID eventId)` when the entity's actual ID is `AuditEventKey`. No Spring Data magic can scan every partition to locate a clustering column automatically.
 
-## 5. Row delete, partition delete và column delete
+## 5. Row Delete, Partition Delete, and Column Delete
 
-Ba trường hợp có ý nghĩa vận hành khác nhau:
+Three cases have distinct operational meanings:
 
-| Loại xóa | Câu CQL minh họa | Phạm vi bị ảnh hưởng |
+| Delete Type | Illustrative CQL Statement | Affected Scope |
 | --- | --- | --- |
-| **Row delete** | `DELETE FROM ... WHERE tenant_id=? AND event_day=? AND occurred_at=? AND event_id=?` | Một hàng có khóa chính đầy đủ. |
-| **Partition delete** | `DELETE FROM ... WHERE tenant_id=? AND event_day=?` | Mọi hàng trong một partition logic. |
-| **Column delete** | `DELETE payload FROM ... WHERE tenant_id=? AND event_day=? AND occurred_at=? AND event_id=?` | Xóa giá trị của cột dữ liệu được chỉ định trong hàng đó. |
+| **Row delete** | `DELETE FROM ... WHERE tenant_id=? AND event_day=? AND occurred_at=? AND event_id=?` | One row with the full primary key. |
+| **Partition delete** | `DELETE FROM ... WHERE tenant_id=? AND event_day=?` | All rows in one logical partition. |
+| **Column delete** | `DELETE payload FROM ... WHERE tenant_id=? AND event_day=? AND occurred_at=? AND event_id=?` | Deletes the value of the specified data column in that row. |
 
-Ví dụ xóa riêng `payload` của sự kiện E2 nhưng giữ khóa và `event_type`:
+Example deleting only `payload` of event E2 while keeping the key and `event_type`:
 
 ```sql
 DELETE payload
@@ -328,11 +328,11 @@ WHERE tenant_id = 11111111-1111-4111-8111-111111111111
   AND event_id = 22222222-2222-4222-8222-222222222222;
 ```
 
-Không dùng column delete để xóa riêng một thành phần của primary key. Khi một giá trị thuộc khóa phải thay đổi, thường cần **ghi ở khóa mới và xóa ở khóa cũ** bằng các thao tác được điều phối phù hợp với nghiệp vụ.
+Never use column deletes to delete an individual primary key component. When a key value must change, you generally need to **write under the new key and delete under the old key** via business-coordinated operations.
 
-### Vì sao partition delete nguy hiểm trong service?
+### Why Is Partition Delete Dangerous in Services?
 
-Ví dụ, một service nhận `tenantId` và `eventDay` để “xóa một event” nhưng quên xác định `occurredAt` và `eventId`. Nếu nhà phát triển tự viết CQL:
+For example, a service accepts `tenantId` and `eventDay` to "delete an event" but forgets to require `occurredAt` and `eventId`. If a developer writes manual CQL:
 
 ```sql
 DELETE FROM audit_events_by_tenant_day
@@ -340,63 +340,63 @@ WHERE tenant_id = 11111111-1111-4111-8111-111111111111
   AND event_day = '2026-11-25';
 ```
 
-thì request hợp lệ theo khóa partition có thể xóa nhiều bản ghi hơn ý định. Bởi vậy, hãy phân biệt tên API nghiệp vụ:
+then a valid partition-key request can wipe far more records than intended. Therefore, distinguish business API names clearly:
 
-- `deleteOneEvent(fullKey)`: cần khóa của hàng.
-- `purgeEventsOfDay(tenantId, day)`: là thao tác **quy mô partition**, cần quyền và giới hạn rõ ràng.
+- `deleteOneEvent(fullKey)`: requires the row's key.
+- `purgeEventsOfDay(tenantId, day)`: is a **partition-scale** operation requiring explicit permissions and safeguards.
 
-Không nên che một lệnh xóa cả partition sau tên phương thức hoặc endpoint gợi ý xóa đúng một bản ghi.
+Never hide a partition-wide delete behind a method name or endpoint that implies deleting a single record.
 
-## 6. deleteById và delete không phải “xóa theo WHERE bất kỳ”
+## 6. deleteById and delete Are Not "Delete by Arbitrary WHERE"
 
-Một yêu cầu khác: “Xóa tất cả audit event có `event_type = 'DEBUG'`”. Trong bảng mẫu, `event_type` là regular column; Cassandra không thể mặc định định tuyến theo nó.
+Another requirement: "Delete all audit events where `event_type = 'DEBUG'`." In the sample table, `event_type` is a regular column; Cassandra cannot route by it by default.
 
-Không nên giả định có thể viết:
+Do not assume you can write:
 
 ```sql
--- Không có điều kiện định vị partition / hàng thích hợp:
+-- Missing appropriate partition/row locating conditions:
 -- DELETE FROM audit_events_by_tenant_day WHERE event_type = 'DEBUG';
 ```
 
-Hoặc định nghĩa một repository method rồi kỳ vọng Spring Data chuyển nó thành việc tìm/xóa hàng trên toàn cụm mà không xét khóa:
+Or declare a repository method and expect Spring Data to translate it into a cluster-wide find-and-delete ignoring keys:
 
 ```java
-// Không nên suy luận rằng chỉ tên phương thức đã bảo đảm
-// thao tác này được hỗ trợ và hiệu quả trên bảng hiện tại.
+// Do not assume the method name alone guarantees
+// this operation is supported and efficient on the current table.
 // void deleteByEventType(String eventType);
 ```
 
-Thay vào đó, cần trả lời:
+Instead, answer:
 
-1. API có thể xác định được **những partition cụ thể** chứa dữ liệu cần xóa không?
-2. Một bảng theo truy vấn khác có giúp tìm **đủ primary key** của các hàng cần xóa không?
-3. Đây là nhu cầu xóa từng record, dọn một bucket thời gian, hay chính sách giữ dữ liệu nhiều tháng?
-4. Có thể dùng **TTL** phù hợp ngay lúc ghi để dữ liệu tự hết hạn theo nghiệp vụ không?
+1. Can the API identify the **specific partitions** containing the data to delete?
+2. Does another query-driven table help find the **full primary keys** of the rows to delete?
+3. Is this a single-record deletion, time-bucket cleanup, or multi-month retention policy?
+4. Can an appropriate **TTL** be applied at write time so data expires naturally per business rules?
 
-Nếu phải duyệt một tập hàng để xóa, nên thực hiện job có checkpoint, paging, giới hạn tốc độ và kiểm soát mức đồng thời; không biến một request HTTP thành quét toàn bộ bảng khi chưa có đánh giá chi phí.
+If you must scan a set of rows to delete, run a job with checkpoints, paging, rate limits, and bounded concurrency; never turn an HTTP request into a full-table scan without cost evaluation.
 
-**`ALLOW FILTERING` không phải giải pháp tổng quát cho DELETE**. Nó không xóa được hạn chế thiết kế khóa và có thể tạo truy vấn đọc đắt ngay cả khi sử dụng ở những tình huống CQL cho phép lọc.
+**`ALLOW FILTERING` is not a general-purpose solution for DELETE.** It does not remove key design constraints and can cause expensive read scans even in CQL situations where filtering is allowed.
 
-## 7. Nếu bản ghi không tồn tại thì sao?
+## 7. What If the Record Does Not Exist?
 
-Khi gọi:
+When calling:
 
 ```java
 auditEventRepository.deleteById(key);
 ```
 
-không nên suy ra rằng:
+do not infer that:
 
-- Repository luôn truy vấn tồn tại trước khi xóa.
-- Phương thức trả số hàng đã xóa.
-- Sau khi phương thức trả thành công, mọi replica đã dọn sạch dữ liệu vật lý.
-- Một yêu cầu đọc với mọi consistency level đều quan sát trạng thái giống nhau ngay tức thì.
+- The repository always queries existence before deleting.
+- The method returns the number of deleted rows.
+- Once the method returns success, every replica has physically purged the data.
+- A read at any consistency level will immediately observe the exact same state.
 
-Với thao tác xóa CQL thông thường, Cassandra có thể ghi dấu xóa ngay cả khi hàng được nhắm đến chưa tồn tại. Vì vậy, `void` không nói “hàng vừa bị xóa vốn chắc chắn đã tồn tại”.
+With ordinary CQL deletes, Cassandra can write a deletion marker even if the target row did not exist. Thus, `void` does not say "the deleted row definitely existed beforehand".
 
-### 7.1. Có thể kiểm tra existsById trước không?
+### 7.1. Can You Check existsById First?
 
-Có thể kiểm tra cho **trải nghiệm nghiệp vụ**, ví dụ trả thông báo 404 nếu ngay trước đó không tìm thấy:
+You can check for **business UX**, such as returning 404 if not found moments earlier:
 
 ```java
 if (!auditEventRepository.existsById(key)) {
@@ -406,11 +406,11 @@ if (!auditEventRepository.existsById(key)) {
 auditEventRepository.deleteById(key);
 ```
 
-Nhưng đây là **hai thao tác tách biệt**. Giữa `existsById` và `deleteById`, client khác có thể thay đổi dữ liệu; vì vậy phép kiểm tra này không tạo điều kiện xóa nguyên tử và làm tăng ít nhất một lần đọc. Chỉ sử dụng khi phù hợp với yêu cầu, tránh dùng như cơ chế bảo đảm tồn tại tuyệt đối.
+However, these are **two separate operations**. Between `existsById` and `deleteById`, another client can alter the data; hence this check does not create an atomic delete condition and adds at least one extra read. Use it only when appropriate for requirements, never as an absolute existence guarantee.
 
-### 7.2. Khi thực sự cần delete có điều kiện: IF EXISTS
+### 7.2. When Conditional Delete Is Truly Needed: IF EXISTS
 
-Cassandra hỗ trợ một số thao tác điều kiện dùng **lightweight transaction (LWT)**. Ví dụ:
+Cassandra supports certain conditional operations via **lightweight transactions (LWT)**. Example:
 
 ```sql
 DELETE FROM audit_events_by_tenant_day
@@ -421,97 +421,97 @@ WHERE tenant_id = 11111111-1111-4111-8111-111111111111
 IF EXISTS;
 ```
 
-Kết quả CQL điều kiện có thể cho biết thao tác **đã được áp dụng hay không** (thường qua trường `[applied]` khi làm việc với kết quả của driver).
+The conditional CQL result can report whether the operation **was applied** (typically via the `[applied]` field when working with driver results).
 
-Điều kiện `IF EXISTS` không đồng nghĩa với giao dịch phân tán nhiều bảng, và LWT tốn chi phí phối hợp hơn thao tác ghi/xóa thường. Hãy dùng nó khi **tính điều kiện là yêu cầu nghiệp vụ thực sự**, không tự thêm vào mọi lệnh xóa để “an toàn hơn”.
+`IF EXISTS` is not synonymous with multi-table distributed transactions, and LWT incurs higher coordination costs than ordinary writes/deletes. Use it when **conditionality is a real business requirement**, rather than tacking it onto every delete "to be safer".
 
-API repository `deleteById` thông dụng không tự trả trạng thái `[applied]`. Khi cần semantics điều kiện và kiểm tra kết quả rõ ràng, dùng CQL qua API thích hợp (ví dụ driver hoặc `CassandraTemplate` theo khả năng phiên bản) và xử lý kết quả.
+The standard repository `deleteById` API does not return `[applied]` status. When conditional semantics and explicit result checking are required, execute CQL through an appropriate API (e.g., the driver or `CassandraTemplate` depending on version capabilities) and inspect the outcome.
 
-## 8. Tombstone: xóa logic và chi phí lưu trữ
+## 8. Tombstones: Logical Deletion and Storage Cost
 
-Khi nhận lệnh xóa, Cassandra không thể đơn giản bỏ dữ liệu cũ khỏi mọi bản sao ngay lập tức: một replica có thể tạm thời không sẵn sàng, và các SSTable là cấu trúc lưu trữ bất biến. Vì vậy, Cassandra dùng tombstone biểu thị rằng dữ liệu đã bị xóa.
+When receiving a delete command, Cassandra cannot simply drop old data from every copy instantly: a replica may be temporarily unavailable, and SSTables are immutable storage structures. Therefore, Cassandra uses tombstones to mark data as deleted.
 
 ```text
-T0: INSERT  (tenant=T1, day=D, event=E2) -> dữ liệu được ghi
+T0: INSERT  (tenant=T1, day=D, event=E2) -> data written
 T1: DELETE  (tenant=T1, day=D, event=E2) -> tombstone
-T2: READ    -> cần xét dấu xóa và dữ liệu cũ theo quy tắc Cassandra
-T3: Compaction / quá trình dọn dẹp phù hợp -> có thể loại bỏ dữ liệu cũ
+T2: READ    -> must evaluate deletion marker and old data per Cassandra rules
+T3: Compaction / appropriate cleanup -> may purge old data
 ```
 
-### 8.1. Các dạng tombstone thường gặp
+### 8.1. Common Tombstone Types
 
-- **Row tombstone:** xóa một hàng cụ thể.
-- **Partition tombstone:** đánh dấu xóa toàn bộ partition.
-- **Column/cell tombstone:** xóa một giá trị cột.
-- **Range tombstone:** đánh dấu xóa phạm vi clustering khi CQL hỗ trợ điều kiện tương ứng.
-- **TTL expiration:** dữ liệu hết hạn cũng có thể tạo dấu xóa cần được xử lý.
+- **Row tombstone:** deletes a specific row.
+- **Partition tombstone:** marks an entire partition as deleted.
+- **Column/cell tombstone:** deletes a single column value.
+- **Range tombstone:** marks a clustering range deleted when CQL supports the corresponding condition.
+- **TTL expiration:** expired data can also produce deletion markers requiring processing.
 
-Không nên nhầm số câu lệnh `DELETE` với số tombstone vật lý chính xác được tạo: phụ thuộc loại thao tác, schema, phiên bản và cách Cassandra biểu diễn thay đổi.
+Do not equate the number of `DELETE` statements with the exact number of physical tombstones created: it depends on operation type, schema, version, and how Cassandra represents changes.
 
-### 8.2. Vì sao xóa nhiều có thể làm đọc chậm?
+### 8.2. Why Can Heavy Deletes Slow Down Reads?
 
-Một truy vấn `SELECT ... LIMIT 20` có thể vẫn phải xét nhiều dấu xóa khi tìm đủ 20 hàng còn hiệu lực. Các khu vực dữ liệu có nhiều tombstone, đặc biệt khi đọc theo phạm vi clustering hoặc trên partition lớn, có thể làm tăng CPU, I/O và độ trễ.
+A `SELECT ... LIMIT 20` query may still have to scan through many deletion markers while gathering 20 live rows. Data regions dense with tombstones—especially during clustering range scans or inside large partitions—can spike CPU, I/O, and latency.
 
-Đối với bảng nhật ký lưu theo ngày:
+For a daily log table:
 
-- Nếu thường xóa từng event ngay sau khi xử lý, số tombstone có thể tăng.
-- Nếu một partition tồn tại rất lâu và có nhiều lần thêm/xóa, kích thước và chi phí đọc có thể cao dù số hàng “còn sống” không lớn.
-- Nếu có thể định nghĩa **thời hạn lưu giữ** khi ghi, hãy cân nhắc TTL và bucket theo thời gian; nhưng TTL cũng tạo tombstone, không phải cách xóa miễn phí.
+- Frequently deleting individual events right after processing can build up tombstones.
+- If a partition lives for a long time with heavy insert/delete churn, partition size and read cost can stay high even if "live" rows are few.
+- When a **retention period** is known at write time, consider TTLs and time bucketing; note that TTLs also create tombstones and are not free deletes.
 
-### 8.3. gc_grace_seconds không phải thời gian dữ liệu chắc chắn được xóa khỏi đĩa
+### 8.3. gc_grace_seconds Is Not the Time Data Is Guaranteed Purged from Disk
 
-Cassandra sử dụng các quy tắc về thời gian giữ tombstone, repair và compaction để tránh các bản sao chứa dữ liệu cũ làm dữ liệu đã xóa xuất hiện trở lại (*zombie data*) trong những điều kiện nhất định. Tham số `gc_grace_seconds` liên quan đến ranh giới an toàn ấy.
+Cassandra uses rules around tombstone retention periods, repair, and compaction to prevent replicas holding stale data from resurrecting deleted data (*zombie data*) under certain conditions. The `gc_grace_seconds` parameter governs this safety window.
 
-**Đừng tự ý giảm `gc_grace_seconds` xuống 0 chỉ vì muốn giải phóng dung lượng nhanh.** Cần hiểu lịch repair, trạng thái replica, chế độ compaction và phiên bản Cassandra; thời gian đủ điều kiện dọn tombstone không có nghĩa dữ liệu sẽ được dọn đúng thời điểm đó.
+**Never arbitrarily drop `gc_grace_seconds` to 0 just to reclaim disk space quickly.** You must understand repair schedules, replica health, compaction strategies, and Cassandra version; becoming eligible for tombstone eviction does not guarantee data is purged at that exact moment.
 
-Một chiến lược lưu giữ dữ liệu nên được thiết kế **cùng với mô hình partition và quy trình vận hành**, không chỉ bằng cách gọi `deleteById` thường xuyên.
+A data retention strategy should be designed **alongside the partition model and operational procedures**, not merely by calling `deleteById` frequently.
 
-## 9. Tính nhất quán, ghi đồng thời và retry
+## 9. Consistency, Concurrent Writes, and Retries
 
-### 9.1. Consistency level ảnh hưởng điều gì?
+### 9.1. What Does Consistency Level Affect?
 
-Cassandra nhân bản dữ liệu theo keyspace replication. Một thao tác xóa có **consistency level**, quy định bao nhiêu replica cần phản hồi cho thao tác thành công theo cấu hình/topology.
+Cassandra replicates data per keyspace replication settings. A delete operation has a **consistency level**, specifying how many replicas must respond for the operation to succeed under the cluster topology.
 
-Ví dụ `LOCAL_QUORUM` trong hệ thống có replication và local datacenter phù hợp có thể tăng yêu cầu xác nhận từ replica so với consistency level thấp hơn. Nhưng nó **không**:
+For instance, `LOCAL_QUORUM` in a properly configured replicated local datacenter increases replica acknowledgment requirements compared to lower consistency levels. Yet it does **not**:
 
-- Biến delete thành thao tác tức thời dọn dữ liệu vật lý trên mọi node.
-- Cung cấp `JOIN` hay cascade sang mọi bảng chứa cùng một bản ghi nghiệp vụ.
-- Bảo đảm xóa theo một điều kiện không thuộc partition key trở nên hợp lệ.
-- Tự tạo giao dịch ACID nhiều partition như trong cơ sở dữ liệu quan hệ.
+- Turn a delete into an instant physical purge across every node.
+- Provide `JOIN`s or cascades to other tables containing the same business record.
+- Make deleting by a non-partition-key condition valid.
+- Automatically create multi-partition ACID transactions like in relational databases.
 
-Ứng dụng cần lựa chọn consistency cho thao tác ghi/xóa và các lần đọc theo yêu cầu về độ trễ, khả dụng và nhất quán dữ liệu.
+Applications must select consistency for writes/deletes and reads according to latency, availability, and data-consistency requirements.
 
-### 9.2. Lệnh xóa thông thường và thao tác ghi cạnh tranh
+### 9.2. Ordinary Deletes and Competing Writes
 
-Cassandra sử dụng timestamp để giải quyết các thay đổi cạnh tranh ở mức dữ liệu. Nếu có một `DELETE` và một `INSERT/UPDATE` cùng nhắm đến khóa giống nhau, kết quả quan sát cuối cùng phụ thuộc timestamp, thứ tự và ngữ nghĩa của các ghi, không chỉ phụ thuộc request nào đến HTTP service trước.
+Cassandra uses timestamps to resolve competing changes at the data level. If a `DELETE` and an `INSERT/UPDATE` target the same key, the final observed outcome depends on timestamps, ordering, and write semantics—not simply which request reached the HTTP service first.
 
-Một tình huống:
+Scenario:
 
 ```text
-Service A: xóa event E2
-Service B: ghi lại event E2 bằng khóa cũ
+Service A: deletes event E2
+Service B: rewrites event E2 using the old key
                       |
                       v
-        Cần quy tắc nghiệp vụ về ai được phép ghi và khi nào
+        Business rules needed on who may write and when
 ```
 
-Nếu mục tiêu là “sau khi người dùng xóa, không ai được tự tái tạo bản ghi”, chỉ lệnh delete không đủ. Cần kiểm soát các luồng ghi, trạng thái nghiệp vụ hoặc cơ chế điều kiện thích hợp.
+If the goal is "once a user deletes it, no one may re-create that record", a delete command alone is insufficient. You need write-flow controls, business state checks, or suitable conditional mechanisms.
 
-### 9.3. Retry phải xét tác dụng phụ
+### 9.3. Retries Must Account for Side Effects
 
-Lặp lại một lệnh xóa cùng khóa thường có ý nghĩa nghiệp vụ “bản ghi này cần vắng mặt”. Tuy vậy, không nên coi mọi retry trong hệ thống phân tán là an toàn tuyệt đối:
+Repeating a delete with the same key generally carries the business intent "this record must be absent". Nevertheless, do not assume every retry in a distributed system is completely risk-free:
 
-- Client timeout không chứng minh lệnh xóa chưa được Cassandra nhận.
-- Nếu một client khác vừa ghi giá trị mới vào cùng khóa, retry delete muộn có thể xóa mất dữ liệu mới.
-- Nếu xóa kéo theo thao tác ở bảng phụ, cache, object storage hoặc phát sự kiện, những phần đó cần cơ chế idempotency và kiểm soát thứ tự riêng.
+- A client timeout does not prove Cassandra never received the delete.
+- If another client just wrote a new value to the same key, a delayed delete retry can wipe the new data.
+- If deletion triggers actions on secondary tables, caches, object storage, or event streams, those steps need their own idempotency and ordering controls.
 
-Thiết kế một **ID thao tác**, phiên bản/trạng thái nghiệp vụ hoặc cơ chế đồng bộ phù hợp nếu hệ thống yêu cầu chính xác khi request được thử lại.
+Design an **operation ID**, business version/state, or proper synchronization mechanism if the system requires strictness when requests are retried.
 
-## 10. Dữ liệu nhân bản theo truy vấn: xóa không tự lan sang bảng khác
+## 10. Query-Driven Replicated Data: Deletes Do Not Propagate Across Tables
 
-Cassandra thường dùng **denormalization**: cùng một thực thể nghiệp vụ được biểu diễn trong nhiều bảng để phục vụ các kiểu đọc khác nhau.
+Cassandra commonly uses **denormalization**: the same business entity is represented across multiple tables to serve different read patterns.
 
-Ví dụ:
+Example:
 
 ```sql
 CREATE TABLE orders_by_id (
@@ -531,13 +531,13 @@ CREATE TABLE orders_by_customer_month (
 ) WITH CLUSTERING ORDER BY (created_at DESC, order_id ASC);
 ```
 
-Một đơn có thể có hàng trong cả hai bảng. Nếu gọi repository của `orders_by_id`:
+An order may have rows in both tables. Calling the `orders_by_id` repository:
 
 ```java
 ordersByIdRepository.deleteById(orderId);
 ```
 
-thì **không có cascade tự động** sang `orders_by_customer_month`. Muốn bỏ đơn khỏi danh sách khách hàng, phải xác định đầy đủ khóa của hàng ở bảng phụ: `customer_id`, `order_month`, `created_at` và `order_id`.
+provides **no automatic cascade** to `orders_by_customer_month`. To remove the order from the customer list, you must supply the full key of the row in the secondary table: `customer_id`, `order_month`, `created_at`, and `order_id`.
 
 ```sql
 DELETE FROM orders_by_customer_month
@@ -547,38 +547,38 @@ WHERE customer_id = 33333333-3333-4333-8333-333333333333
   AND order_id = 44444444-4444-4444-8444-444444444444;
 ```
 
-Hai thao tác xóa thuộc các partition/bảng khác nhau. Nếu một thao tác thành công còn thao tác kia lỗi, hai cách nhìn có thể tạm thời lệch nhau. Tầng nghiệp vụ cần xác định:
+The two deletes hit different partitions/tables. If one succeeds and the other fails, the two views can temporarily diverge. The business layer must define:
 
-1. Bảng nào là **nguồn dữ liệu chuẩn**.
-2. Có cần lưu metadata khóa của bảng phụ để xóa đúng không.
-3. Làm thế nào để retry/đối soát khi cập nhật thiếu.
-4. Có nên dùng **soft delete** hoặc trạng thái nghiệp vụ `DELETED` trước khi thu dọn dữ liệu vật lý không.
+1. Which table is the **authoritative source of truth**.
+2. Whether secondary-table key metadata must be stored to delete accurately.
+3. How to retry/reconcile partial updates.
+4. Whether to use a **soft delete** or business status `DELETED` before cleaning up physical data.
 
-`BATCH` không mặc nhiên cung cấp isolation và tính chất giao dịch quan hệ cho các bảng/partition khác nhau. Việc dùng logged batch nhiều partition cần đánh giá ngữ nghĩa và chi phí phối hợp, không xem là cách tăng tốc xóa hàng loạt.
+`BATCH` does not inherently provide relational isolation and transactional semantics across distinct tables/partitions. Using multi-partition logged batches requires evaluating semantics and coordination overhead, never treating them as a bulk-delete accelerator.
 
-## 11. deleteAll và các thao tác xóa quy mô lớn
+## 11. deleteAll and Large-Scale Deletions
 
-Tên `deleteAll()` dễ khiến người dùng nghĩ đến thao tác dọn bảng nhanh. Nhưng đối với Cassandra, **xóa toàn bộ các hàng** hoặc xóa phần lớn dữ liệu bằng hàng loạt thao tác thông thường có thể tốn tài nguyên và tạo nhiều tombstone.
+The name `deleteAll()` tempts users into thinking of a quick table cleanup. Yet in Cassandra, **deleting all rows** or deleting large portions of data via batches of ordinary deletes can consume heavy resources and generate masses of tombstones.
 
-Không sử dụng `repository.deleteAll()` như thao tác bảo trì tùy tiện trên bảng sản xuất có dữ liệu lớn. Hành vi thực thi cụ thể phụ thuộc repository/phiên bản; cần đánh giá số lượng hàng, yêu cầu đọc danh sách khóa và tải phát sinh.
+Never use `repository.deleteAll()` as an ad-hoc maintenance call on large production tables. Exact execution behavior depends on repository/version; you must assess row count, key-reading requirements, and generated load.
 
-Một số tình huống nên dùng chiến lược khác:
+Scenarios where alternative strategies fit better:
 
-| Nhu cầu | Hướng cân nhắc | Lưu ý |
+| Need | Option to Consider | Note |
 | --- | --- | --- |
-| Dữ liệu chỉ cần giữ trong N ngày | TTL theo chính sách nghiệp vụ và time bucket. | TTL cũng tạo tombstone; phải đo tác động. |
-| Xóa toàn bộ một tenant trong một ngày | Partition delete nếu schema và yêu cầu cho phép. | Cần xác nhận thao tác thực sự muốn xóa **cả partition**. |
-| Xóa toàn bộ bảng thử nghiệm | Công cụ quản trị/CQL thích hợp, có kiểm soát môi trường. | Không dùng thao tác phá hủy dữ liệu trong production nếu chưa có quy trình vận hành. |
-| Xóa một tập record được xác định bằng điều kiện ngoài khóa | Job đọc khóa phù hợp, phân trang và xóa có kiểm soát; hoặc bảng phụ phục vụ truy vấn. | Quét toàn bảng/cross-partition có thể rất đắt. |
-| Xóa vì yêu cầu quyền riêng tư | Thiết kế bao quát cả bảng phụ, cache, bản sao và hệ thống lưu trữ liên quan. | Tombstone không đồng nghĩa byte trên mọi hệ thống đã bị loại bỏ tức thời. |
+| Data only needs N-day retention | Business-aligned TTL and time bucketing. | TTL also creates tombstones; measure impact. |
+| Delete an entire tenant for one day | Partition delete if schema and rules permit. | Confirm the operation truly intends to wipe the **whole partition**. |
+| Wipe an entire test table | Appropriate admin/CQL tools with environment controls. | Never run destructive operations in production without operational procedures. |
+| Delete records matching non-key criteria | Job reading eligible keys, paging, and deleting under throttling; or a query table. | Full-table/cross-partition scans can be very expensive. |
+| Delete for privacy compliance | Design spanning secondary tables, caches, backups, and related stores. | Tombstones do not mean bytes on every system are purged instantaneously. |
 
-Trường hợp xóa dữ liệu vì yêu cầu tuân thủ/chính sách lưu giữ cần được đánh giá theo quy định và kiến trúc hệ thống, không chỉ dựa vào kết quả thành công của một API repository.
+Data deletion driven by compliance or retention policies must be evaluated against regulations and system architecture, not solely on a repository API returning success.
 
-## 12. CQL trực tiếp và CassandraTemplate khi cần kiểm soát thao tác
+## 12. Direct CQL and CassandraTemplate When Operation Control Is Needed
 
-Repository phù hợp với xóa một entity khi đã có khóa chính. Khi muốn một điều kiện đặc thù hoặc thao tác trên cột, có thể dùng `CassandraTemplate` hoặc prepared CQL theo API Spring Data/Java Driver tương thích.
+Repositories fit deleting an entity when you already hold its primary key. When you need a specialized condition or column-level operation, use `CassandraTemplate` or prepared CQL via the compatible Spring Data / Java Driver API.
 
-Ví dụ chuẩn bị lệnh xóa bằng driver:
+Example preparing a delete via the driver:
 
 ```java
 import java.time.Instant;
@@ -613,113 +613,113 @@ public final class AuditEventCqlDelete {
 }
 ```
 
-Điểm đáng chú ý:
+Key highlights:
 
-- Query bind **đúng cả bốn cột của khóa chính**.
-- Prepared statement được tạo một lần khi khởi tạo đối tượng minh họa, không phải mỗi lần xóa.
-- Không ghép dữ liệu đầu vào thành chuỗi CQL.
-- Phương thức hiện tại không dùng `IF EXISTS`, không nhận được kết quả “đã từng tồn tại” từ một điều kiện LWT.
+- The query binds **all four primary key columns**.
+- The prepared statement is created once when constructing the illustrative object, not on every delete.
+- Input values are never concatenated into the CQL string.
+- As written, this method does not use `IF EXISTS`, so it receives no "previously existed" outcome from an LWT condition.
 
-Trong ứng dụng Spring, `CqlSession` thường có vòng đời được container quản lý. Đừng tự đóng session sau mỗi lần gọi `delete()`; driver quản lý kết nối và các yêu cầu thực thi bên dưới.
+In Spring applications, `CqlSession` typically has a container-managed lifecycle. Never close the session after each `delete()` call; the driver manages underlying connections and request execution.
 
-### Repository, template hay driver?
+### Repository, Template, or Driver?
 
-| Cách gọi | Ưu thế | Cần chú ý |
+| Approach | Strength | Watch Out For |
 | --- | --- | --- |
-| `repository.deleteById(id)` | Ngắn gọn, phù hợp xóa entity theo ID. | ID phải đầy đủ; không phản hồi row count. |
-| `repository.delete(entity)` | Tiện khi đã có entity với khóa hợp lệ. | Không tự so khớp regular columns hoặc tự cascade. |
-| `CassandraTemplate` | Điều khiển rõ hơn thao tác qua API Spring Data, tận dụng mapping. | API khác nhau theo phiên bản; CQL vẫn có quy tắc khóa. |
-| `CqlSession` + prepared CQL | Chủ động với câu lệnh và kết quả điều kiện. | Tự quản lý bind, ngữ nghĩa truy vấn và kiểm thử. |
+| `repository.deleteById(id)` | Concise, fits entity deletion by ID. | ID must be complete; returns no row count. |
+| `repository.delete(entity)` | Convenient when you already have an entity with a valid key. | Does not match regular columns or cascade automatically. |
+| `CassandraTemplate` | Finer operation control via Spring Data API while leveraging mapping. | API varies by version; CQL key rules still apply. |
+| `CqlSession` + prepared CQL | Full control over statements and conditional results. | You manage binding, query semantics, and testing. |
 
-## 13. Thiết kế API xóa an toàn
+## 13. Designing Safe Delete APIs
 
-Xét endpoint:
+Consider the endpoint:
 
 ```text
 DELETE /tenants/{tenantId}/audit-events/{eventId}
 ```
 
-Nếu bảng lưu theo `(tenant_id, event_day)` và clustering key `(occurred_at, event_id)`, endpoint trên **thiếu thông tin để truy vấn/xóa trực tiếp một hàng**.
+If the table is keyed by `(tenant_id, event_day)` with clustering key `(occurred_at, event_id)`, this endpoint **lacks the information required to query/delete one row directly**.
 
-Có thể cải tiến thành một API có đầy đủ thông tin khóa:
+You can improve it into an API carrying full key details:
 
 ```text
 DELETE /tenants/{tenantId}/audit-days/{eventDay}/events/{occurredAt}/{eventId}
 ```
 
-Hoặc nếu muốn giữ URL ngắn, service cần một bảng tra cứu từ `eventId` đến **khóa CQL đầy đủ**. Bảng tra cứu này cũng cần chiến lược tạo, cập nhật, xóa và đối soát phù hợp.
+Or if you want to keep URLs short, the service needs a lookup table from `eventId` to the **full CQL key**. That lookup table also requires appropriate creation, update, deletion, and reconciliation strategies.
 
-### Quy trình kiểm tra trước khi xóa
+### Pre-Delete Checklist Workflow
 
-1. **Xác thực/ủy quyền:** request có quyền thao tác với tenant hoặc dữ liệu này không?
-2. **Xác định loại thao tác:** xóa một hàng, một partition hay một cột?
-3. **Kiểm tra khóa:** có đủ partition key và clustering key cho phạm vi đã chọn không?
-4. **Kiểm tra trạng thái nghiệp vụ:** có được phép xóa ở giai đoạn hiện tại không; cần `IF EXISTS`/LWT hay điều phối cấp ứng dụng?
-5. **Kiểm tra dữ liệu dẫn xuất:** có bảng danh sách, cache hoặc hệ thống bên ngoài cần xử lý tiếp không?
-6. **Kiểm tra chính sách giữ dữ liệu:** xóa ngay, soft delete hay TTL là mô hình phù hợp?
-7. **Đo lường:** theo dõi số lần delete, latency, tombstone, timeout và tác động lên các truy vấn đọc.
+1. **Authentication/authorization:** is the request allowed to act on this tenant or data?
+2. **Identify operation scope:** deleting one row, one partition, or one column?
+3. **Validate keys:** are both partition key and clustering key complete for the chosen scope?
+4. **Check business state:** is deletion allowed in the current state; is `IF EXISTS`/LWT or application-level coordination needed?
+5. **Check derived data:** are there list tables, caches, or external systems needing follow-up?
+6. **Check retention policy:** is immediate deletion, soft delete, or TTL the right model?
+7. **Measure:** monitor delete rates, latency, tombstones, timeouts, and impact on read queries.
 
-Không nên dùng “xóa theo ID” như từ đồng nghĩa với “xóa tất cả dấu vết nghiệp vụ” nếu dữ liệu còn hiện diện ở nhiều nơi.
+Never treat "delete by ID" as synonymous with "erase all business traces" when data lives across multiple stores.
 
-## 14. Kiểm thử những trường hợp dễ sai
+## 14. Testing Edge Cases That Commonly Fail
 
-Kiểm thử tích hợp với một Cassandra test environment có schema tương ứng nên bao gồm:
+Integration tests against a Cassandra test environment with matching schema should cover:
 
-| Ca kiểm thử | Kết quả kỳ vọng |
+| Test Case | Expected Outcome |
 | --- | --- |
-| Xóa bằng `deleteById` với khóa đơn hợp lệ | Không đọc được hàng ở khóa đó theo query phù hợp sau khi thao tác đã được quan sát với consistency tương ứng. |
-| Xóa bằng `delete(entity)` | Chỉ hàng có khóa chính từ entity bị nhắm đến. |
-| Xóa E2 trong partition có E1/E2/E3 | E1 và E3 không bị xóa theo. |
-| Xóa với ID có thiếu thành phần khóa tổng hợp | Input bị từ chối hoặc thao tác không thành công; không tự chuyển thành xóa cả partition. |
-| Xóa bản ghi không tồn tại | Không suy ra số hàng bị xóa từ `void`; xử lý theo hợp đồng API nghiệp vụ. |
-| Xóa có `IF EXISTS` | Đọc kết quả `[applied]` theo contract của driver/API phù hợp. |
-| Hai request ghi và xóa cùng khóa đồng thời | Kết quả tuân theo chính sách xử lý cạnh tranh đã thiết kế. |
-| Xóa bản ghi được nhân bản ở bảng khác | Kiểm tra tất cả cách nhìn được cập nhật/đối soát theo chính sách nghiệp vụ. |
-| Xóa khối lượng lớn | Theo dõi latency, tombstone, kích thước partition và tốc độ compaction/repair. |
+| Delete via `deleteById` with valid single key | Row cannot be read at that key via an appropriate query after the operation is observed at matching consistency. |
+| Delete via `delete(entity)` | Only the row matching the entity's primary key is targeted. |
+| Delete E2 in a partition holding E1/E2/E3 | E1 and E3 are not deleted along with it. |
+| Delete with ID missing composite key components | Input is rejected or operation fails; never silently turns into a partition delete. |
+| Delete a non-existent record | Do not infer deleted count from `void`; follow the business API contract. |
+| Delete with `IF EXISTS` | Read `[applied]` result per the appropriate driver/API contract. |
+| Concurrent write and delete on the same key | Outcome follows the designed concurrency-handling policy. |
+| Delete a record replicated to another table | Verify all views are updated/reconciled per business policy. |
+| High-volume deletions | Track latency, tombstones, partition sizes, and compaction/repair rates. |
 
-Ví dụ suy luận trên ba hàng:
+Three-row reasoning example:
 
 ```text
-Trước:
+Before:
   (T1, 2026-11-25) -> E1, E2, E3
 
-Gọi deleteById(key của E2):
+Call deleteById(key of E2):
   (T1, 2026-11-25) -> E1, E3
 
-Gọi CQL DELETE chỉ với (T1, 2026-11-25):
-  partition tương ứng bị đánh dấu xóa
+Issue CQL DELETE with only (T1, 2026-11-25):
+  corresponding partition is marked deleted
 ```
 
-Mô hình minh họa này nói về **kết quả logic** của các hàng, không nói dữ liệu vật lý đã được loại bỏ ngay khỏi SSTable hoặc mọi replica đồng thời.
+This conceptual illustration describes the **logical row state**, not that physical bytes were purged immediately from SSTables or all replicas simultaneously.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-**Câu 1.** Bảng có `PRIMARY KEY ((tenant_id, event_day), occurred_at, event_id)`. Chỉ biết `tenant_id` và `event_day` có đủ để xóa một event không?
+**Question 1.** A table has `PRIMARY KEY ((tenant_id, event_day), occurred_at, event_id)`. Are `tenant_id` and `event_day` alone enough to delete one event?
 
-**Trả lời:** Không. Hai giá trị đó chỉ định partition; muốn xóa đúng một hàng cần cả `occurred_at` và `event_id`. Một lệnh CQL xóa chỉ theo partition key có thể xóa toàn bộ partition.
+**Answer:** No. Those two values identify the partition; deleting exactly one row also requires `occurred_at` and `event_id`. A CQL delete specifying only the partition key deletes the entire partition.
 
-**Câu 2.** `delete(entity)` có so sánh `event_type` và `payload` của entity để xác định hàng cần xóa không?
+**Question 2.** Does `delete(entity)` compare the entity's `event_type` and `payload` to identify which row to delete?
 
-**Trả lời:** Không nên giả định như vậy. Thao tác xóa theo entity được định vị dựa trên primary key, không phải mọi regular column.
+**Answer:** You must not assume that. Entity deletion locates rows by primary key, not by regular columns.
 
-**Câu 3.** Gọi `existsById` rồi `deleteById` có bảo đảm hàng vẫn tồn tại tại thời điểm xóa không?
+**Question 3.** Does calling `existsById` followed by `deleteById` guarantee the row still exists at deletion time?
 
-**Trả lời:** Không. Đây là hai thao tác có khoảng thời gian giữa chúng; nếu cần tính điều kiện nguyên tử trên hàng, cân nhắc `IF EXISTS`/LWT và kiểm soát kết quả áp dụng.
+**Answer:** No. Those are two separate operations with a window between them; if atomic row-level conditionality is required, consider `IF EXISTS`/LWT and inspect the applied result.
 
-**Câu 4.** Vì sao xóa nhiều hàng có thể làm truy vấn `LIMIT 20` chậm?
+**Question 4.** Why can deleting many rows slow down `LIMIT 20` queries?
 
-**Trả lời:** Cassandra có thể phải xử lý nhiều tombstone để tìm đủ hàng còn hiệu lực. `LIMIT` không loại bỏ chi phí xử lý dấu xóa.
+**Answer:** Cassandra may have to scan past many tombstones to find 20 live rows. `LIMIT` does not eliminate the cost of processing deletion markers.
 
-**Câu 5.** Xóa đơn hàng ở `orders_by_id` có làm mất đơn ở `orders_by_customer_month` không?
+**Question 5.** Does deleting an order from `orders_by_id` remove it from `orders_by_customer_month`?
 
-**Trả lời:** Không tự động. Đây là hai bảng với khóa khác nhau; cần cơ chế xóa/đối soát từng cách nhìn.
+**Answer:** Not automatically. These are two separate tables with different keys; each view requires its own deletion/reconciliation mechanism.
 
-**Câu 6.** Vì sao không nên rút `gc_grace_seconds` xuống 0 chỉ để xóa dữ liệu nhanh?
+**Question 6.** Why shouldn't `gc_grace_seconds` be lowered to 0 just to delete data faster?
 
-**Trả lời:** Tombstone hỗ trợ ngăn dữ liệu cũ trên replica tái xuất hiện; cấu hình dọn quá sớm mà không xét repair và trạng thái cụm có thể tạo rủi ro. Việc dọn vật lý còn phụ thuộc compaction và điều kiện khác.
+**Answer:** Tombstones help prevent stale data on replicas from resurrecting; evicting them too early without considering repair and cluster state creates risks. Physical cleanup also depends on compaction and other conditions.
 
-## Tổng kết
+## Summary
 
-`deleteById(ID)` và `delete(T entity)` trong Spring Data Cassandra giúp xóa theo **định danh của entity**, nhưng phải được hiểu trong mô hình CQL: **partition key định vị partition**, còn **clustering key xác định hàng** bên trong partition. Với khóa tổng hợp, hãy cung cấp **đủ toàn bộ primary key** nếu mục tiêu là xóa đúng một hàng. Tránh nhầm thao tác đó với xóa cả partition hoặc xóa theo regular column.
+`deleteById(ID)` and `delete(T entity)` in Spring Data Cassandra delete by **entity identity**, yet must be understood within the CQL model: the **partition key locates the partition**, and the **clustering key identifies the row** inside it. For composite keys, provide the **entire primary key** when intending to delete a single row. Avoid confusing that with a partition delete or deleting by a regular column.
 
-Mọi lệnh xóa đều cần xét **tombstone, replication, consistency, retry, tính đồng thời và dữ liệu nhân bản ở nhiều bảng**. Repository giúp mã Java ngắn gọn; thiết kế khóa, nghiệp vụ xóa và kiểm soát hiệu năng vẫn phải phù hợp với Apache Cassandra — giống như khi sử dụng `CassandraTemplate` hoặc CQL trực tiếp.
+Every delete must account for **tombstones, replication, consistency, retries, concurrency, and data replicated across multiple tables**. Repositories keep Java code concise; key design, deletion semantics, and performance control still must align with Apache Cassandra—just as when using `CassandraTemplate` or direct CQL.

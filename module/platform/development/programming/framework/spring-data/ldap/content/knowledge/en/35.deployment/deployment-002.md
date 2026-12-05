@@ -1,67 +1,67 @@
-# Đóng gói chứng chỉ và cập nhật truststore có kiểm soát
+# Certificate Packaging and Controlled Truststore Updates
 
-## 1. Bối cảnh triển khai Spring Data LDAP qua TLS
+## 1. TLS Deployment Context for Spring Data LDAP
 
-Trong ứng dụng **Spring Data LDAP**, `LdapRepository` và `LdapTemplate` truy cập thư mục thông qua `ContextSource` của Spring LDAP/JNDI. Các thao tác như tìm `uid`, đọc `objectClass`, tra DN, kiểm tra nhóm và sửa entry đều có thể đi qua kết nối chứa thông tin nhạy cảm hoặc mật khẩu bind. Vì vậy, khi triển khai thực tế, ứng dụng cần **xác thực máy chủ LDAP bằng TLS**, đồng thời bảo vệ nội dung trao đổi.
+In a **Spring Data LDAP** application, `LdapRepository` and `LdapTemplate` access the directory through Spring LDAP/JNDI's `ContextSource`. Operations such as looking up `uid`, reading `objectClass`, resolving DNs, checking groups, and modifying entries may traverse connections carrying sensitive information or bind passwords. Therefore, in real deployments, the application must **authenticate the LDAP server using TLS** while protecting the exchanged traffic.
 
-Hai cách thiết lập kết nối mã hóa phổ biến:
+Two common ways to establish an encrypted connection:
 
-- **LDAPS:** TLS được thiết lập ngay từ khi kết nối, thường qua `ldaps://ldap.example.org:636`.
-- **StartTLS:** bắt đầu với kết nối LDAP thông thường (`ldap://...:389`), sau đó nâng cấp kết nối sang TLS **trước khi gửi thông tin xác thực hoặc dữ liệu nhạy cảm**. Đây là một cơ chế khác với LDAPS; chỉ đổi URL không tự bật StartTLS.
+- **LDAPS:** TLS is established immediately upon connection, typically via `ldaps://ldap.example.org:636`.
+- **StartTLS:** starts with a plain LDAP connection (`ldap://...:389`), then upgrades the connection to TLS **before sending credentials or sensitive data**. This is a different mechanism from LDAPS; merely changing the URL does not enable StartTLS.
 
-Để xác thực LDAP server, ứng dụng Java phải tin cậy một hoặc nhiều **CA/trust anchor** có thẩm quyền ký chuỗi chứng chỉ server. Một lỗi phổ biến khi di chuyển ứng dụng giữa laptop, container và production là: môi trường phát triển đã tin cậy CA nội bộ, nhưng Java runtime mới không có CA đó. Hậu quả là TLS handshake thất bại dù hostname, tài khoản bind và LDAP filter đều đúng.
+To authenticate the LDAP server, the Java application must trust one or more **CAs/trust anchors** authorized to sign the server certificate chain. A common error when moving an application across laptops, containers, and production is that the development environment already trusts an internal CA, while the new Java runtime does not have that CA. As a result, the TLS handshake fails even though the hostname, bind account, and LDAP filter are all correct.
 
-**Mục tiêu của bài học:** biết phân biệt chứng chỉ và truststore, tạo truststore riêng cho ứng dụng Spring Data LDAP, phân phối nó an toàn khi deploy, lên kế hoạch luân chuyển CA/chứng chỉ mà không làm gián đoạn truy vấn LDAP, và xác minh/khôi phục khi rollout thất bại.
+**Lesson objectives:** distinguish certificates from truststores, create a dedicated truststore for a Spring Data LDAP application, distribute it safely during deployment, plan CA/certificate rotation without disrupting LDAP queries, and verify/recover when a rollout fails.
 
-> **Nguyên tắc:** Chỉ thêm CA/chứng chỉ vào truststore sau khi xác minh nguồn gốc và fingerprint qua kênh độc lập đã được phê duyệt. Không tắt xác minh certificate chain hoặc hostname để làm ứng dụng “kết nối được”.
+> **Principle:** Only add a CA/certificate to a truststore after verifying its origin and fingerprint through an approved independent channel. Never disable certificate chain or hostname verification just to make the application “connect.”
 
-## 2. Truststore, keystore và chuỗi chứng chỉ khác nhau thế nào?
+## 2. How Do a Truststore, Keystore, and Certificate Chain Differ?
 
-| Thành phần | Chứa dữ liệu gì? | Vai trò trong ứng dụng LDAP |
+| Component | What Data Does It Contain? | Role in an LDAP Application |
 | --- | --- | --- |
-| **Chứng chỉ server** | X.509 certificate với public key, tên DNS trong SAN, thời hạn, issuer và chữ ký | LDAP server trình bày cho client trong TLS handshake |
-| **CA root / issuing CA** | Chứng chỉ của cơ quan cấp chứng chỉ, có public key và quyền ký phù hợp | Làm cơ sở xác thực chuỗi chứng chỉ server |
-| **Truststore của client** | Danh sách chứng chỉ/CA được ứng dụng **chấp nhận làm tin cậy** | Java JSSE dùng để xây dựng/kiểm tra trust path cho server |
-| **Keystore chứa private key** | Private key cùng certificate chain thuộc sở hữu bên kết nối | Cần khi ứng dụng thực hiện mutual TLS/client certificate; không cần cho bind LDAP bằng username/password qua LDAPS |
-| **Bind credential** | DN/tài khoản cùng mật khẩu hoặc cơ chế xác thực khác | Được kiểm tra **sau khi** kết nối mã hóa và xác minh server thành công |
+| **Server certificate** | X.509 certificate with public key, DNS names in SAN, validity period, issuer, and signature | Presented by the LDAP server to the client during the TLS handshake |
+| **Root CA / issuing CA** | Certificate of the certificate authority, with public key and appropriate signing constraints | Serves as the basis for validating the server certificate chain |
+| **Client truststore** | List of certificates/CAs **accepted as trusted** by the application | Used by Java JSSE to build/verify the trust path for the server |
+| **Keystore with private key** | Private key along with the certificate chain owned by the connecting party | Needed when the application performs mutual TLS/client certificates; not needed for username/password LDAP bind over LDAPS |
+| **Bind credential** | DN/account with password or another authentication mechanism | Checked **after** the encrypted connection and server verification succeed |
 
-Một **truststore chỉ dùng để tin cậy** không cần chứa private key của LDAP server. Cấm sao chép private key của máy chủ vào ứng dụng client chỉ để “sửa lỗi TLS”.
+A **trust-only truststore** must not contain the LDAP server's private key. Never copy the server's private key into a client application just to “fix a TLS error.”
 
-Java JSSE thường dùng truststore theo định dạng **PKCS12** hoặc **JKS**. PKCS12 là lựa chọn phổ biến cho một truststore do dự án quản lý; loại thực tế phải khớp với cấu hình `trustStoreType` hoặc SSL bundle.
+Java JSSE typically uses truststores in **PKCS12** or **JKS** format. PKCS12 is a common choice for a project-managed truststore; the actual type must match `trustStoreType` or the SSL bundle configuration.
 
-Đường đi xác minh có thể hình dung như sau:
+The verification path can be visualized as follows:
 
 ```mermaid
 flowchart LR
-    A["Ứng dụng Spring Data LDAP"] --> B["JSSE / TLS handshake"]
-    B --> C["LDAP server trình certificate chain"]
-    C --> D["Kiểm tra chữ ký, thời hạn, mục đích sử dụng"]
-    D --> E["Kiểm tra hostname / SAN"]
-    E --> F{"Chuỗi dẫn tới CA được tin cậy?"}
-    F -->|Có| G["Kết nối TLS + LDAP bind/search"]
-    F -->|Không| H["Handshake thất bại"]
+    A["Spring Data LDAP application"] --> B["JSSE / TLS handshake"]
+    B --> C["LDAP server presents certificate chain"]
+    C --> D["Check signature, validity, and usage constraints"]
+    D --> E["Check hostname / SAN"]
+    E --> F{"Chain leads to a trusted CA?"}
+    F -->|Yes| G["TLS connection + LDAP bind/search"]
+    F -->|No| H["Handshake fails"]
 ```
 
-Java không chỉ kiểm tra “có certificate trong file” mà còn cần kiểm tra **đường dẫn chứng thực (PKIX)** và **tên endpoint** theo cách TLS provider/JNDI áp dụng. Chứng chỉ có thể hợp lệ về chữ ký nhưng vẫn bị từ chối vì tên DNS trong `Subject Alternative Name` không khớp địa chỉ LDAP ứng dụng sử dụng.
+Java does not merely check “whether a certificate exists in the file”; it also checks the **certification path (PKIX)** and the **endpoint name** according to how the TLS provider/JNDI applies them. A certificate can have a valid signature and still be rejected because the DNS name in `Subject Alternative Name` does not match the LDAP address the application connects to.
 
-### Chọn trust anchor với phạm vi phù hợp
+### Choosing a Trust Anchor with the Right Scope
 
-Nếu directory dùng CA nội bộ, nên nhập **CA được đơn vị PKI phê duyệt** hoặc đúng trust anchor được quy định. Tránh thêm hàng loạt certificate tải từ mạng hoặc CA không liên quan vì điều đó mở rộng các chủ thể có thể được ứng dụng tin cậy. Nếu truststore riêng được cấu hình thay cho truststore JVM, đừng mặc định các CA trong `cacerts` cũng được cộng thêm: cấu hình truststore tùy chỉnh có thể **thay thế** tập CA mặc định, ảnh hưởng các kết nối TLS khác khi dùng cơ chế JSSE toàn JVM.
+If the directory uses an internal CA, import the **CA approved by the PKI team** or the exact designated trust anchor. Avoid bulk-importing certificates downloaded from the network or unrelated CAs, as that widens the entities the application can trust. If a custom truststore is configured instead of the JVM truststore, do not assume the CAs in `cacerts` are also included: custom truststore configuration can **replace** the default CA set, affecting other TLS connections when using JVM-wide JSSE settings.
 
-Đối với nhiều endpoint LDAP hoặc load balancer, xác minh **từng hostname thực tế** và chuỗi CA dự kiến. URL kết nối phải trùng tên có trong SAN của chứng chỉ. Nếu ứng dụng kết nối bằng IP thì certificate cần chứa SAN loại IP tương ứng.
+For multiple LDAP endpoints or load balancers, verify **each actual hostname** and the expected CA chain. The connection URL must match a name present in the certificate's SAN. If the application connects by IP, the certificate must include the corresponding IP SAN entry.
 
-## 3. Chuẩn bị chứng chỉ CA đáng tin cậy
+## 3. Preparing a Trusted CA Certificate
 
-### 3.1. Nhận chứng chỉ từ kênh chính thức
+### 3.1. Obtaining the Certificate from an Official Channel
 
-Quy trình chuẩn trước khi ghi vào truststore:
+Standard procedure before writing to a truststore:
 
-1. Nhận file PEM/DER CA từ nhóm quản trị PKI/LDAP hoặc kho chứng chỉ nội bộ có kiểm soát.
-2. Đối chiếu **SHA-256 fingerprint**, subject, issuer, SAN/`Basic Constraints`, thời hạn và mục đích sử dụng với thông tin xác nhận qua kênh độc lập.
-3. Xác minh đó là CA/trust anchor được chấp thuận dùng cho **LDAPS/StartTLS**, không phải một certificate ngẫu nhiên lấy từ kết nối chưa xác thực.
-4. Lưu thông tin phê duyệt, fingerprint, môi trường được phép tin cậy, thời điểm hết hạn, người chịu trách nhiệm và phương án quay lui.
+1. Obtain the CA PEM/DER file from the PKI/LDAP administration team or a controlled internal certificate repository.
+2. Cross-check the **SHA-256 fingerprint**, subject, issuer, SAN/`Basic Constraints`, validity period, and usage constraints against confirmation from an independent channel.
+3. Verify that it is an approved CA/trust anchor for **LDAPS/StartTLS**, not an arbitrary certificate captured from an unverified connection.
+4. Record the approval details, fingerprint, permitted trust environments, expiration time, owner, and rollback plan.
 
-Ví dụ kiểm tra certificate đã được cung cấp bằng OpenSSL:
+Example of inspecting a provided certificate using OpenSSL:
 
 ```bash
 openssl x509 -in corporate-ldap-ca.pem -noout \
@@ -70,9 +70,9 @@ openssl x509 -in corporate-ldap-ca.pem -noout \
   -text
 ```
 
-Phần `-text` giúp kiểm tra `Basic Constraints`, `Key Usage`, `Subject Key Identifier`, `Authority Key Identifier` khi cần. Không phải certificate nào tải được từ server cũng là CA phù hợp để đưa vào truststore.
+The `-text` option lets you inspect `Basic Constraints`, `Key Usage`, `Subject Key Identifier`, and `Authority Key Identifier` when needed. Not every certificate downloaded from a server is a suitable CA to place in a truststore.
 
-Để **tham khảo** certificate mà endpoint đang trình bày:
+To **inspect** the certificate currently presented by an endpoint:
 
 ```bash
 openssl s_client \
@@ -81,7 +81,7 @@ openssl s_client \
   -showcerts
 ```
 
-Đây là bước **quan sát**, không phải bằng chứng certificate đáng tin. `-showcerts` chỉ in chuỗi được trình bày; cần so với CA/fingerprint đã được phê duyệt. Sau khi có CA đã xác minh, có thể kiểm tra đường kết nối và tên host:
+This is an **observation** step, not proof that the certificate is trustworthy. `-showcerts` only prints the presented chain; compare it against the approved CA/fingerprint. Once you have the verified CA, you can test the connection path and hostname:
 
 ```bash
 openssl s_client \
@@ -92,17 +92,17 @@ openssl s_client \
   -verify_return_error
 ```
 
-Các lệnh trên minh họa **LDAPS**. Đối với StartTLS, công cụ phải thực hiện **nâng cấp giao thức LDAP sang TLS**; không dùng nguyên lệnh LDAPS lên cổng 389 để suy ra StartTLS hoạt động.
+The commands above demonstrate **LDAPS**. For StartTLS, the tool must perform an **LDAP protocol upgrade to TLS**; do not run the plain LDAPS command against port 389 to infer that StartTLS works.
 
-### 3.2. Vì sao không nên import leaf certificate tùy tiện?
+### 3.2. Why You Should Not Arbitrarily Import a Leaf Certificate
 
-Nếu chỉ import certificate của **một LDAP server** làm trust anchor, lần đổi certificate ở server có thể khiến client mất khả năng xác thực, dù certificate mới vẫn do CA hợp lệ cấp. Cơ chế tin cậy dựa trên **CA phù hợp** thường hỗ trợ gia hạn leaf certificate mà không sửa truststore mỗi lần.
+If you only import **a single LDAP server's** certificate as a trust anchor, the next server certificate rotation can break client authentication, even if the new certificate is still issued by a valid CA. Trust based on the **proper CA** typically supports leaf certificate renewal without modifying the truststore every time.
 
-Có môi trường yêu cầu pinning hoặc chỉ cho phép một certificate/key cụ thể; đó là chính sách riêng, cần theo dõi lịch thay đổi và bảo đảm cơ chế quay vòng pin. Không được trộn khái niệm **tin cậy CA** với **pinning leaf certificate**.
+Some environments require pinning or only allow a specific certificate/key; that is a separate policy requiring change-schedule tracking and a pin rotation mechanism. Do not confuse **CA trust** with **leaf certificate pinning**.
 
-## 4. Tạo truststore PKCS12 riêng cho ứng dụng
+## 4. Creating an Application-Specific PKCS12 Truststore
 
-Ví dụ dưới đây dùng CA đã được xác minh, không chứa private key. Thực hiện ở môi trường phát hành có kiểm soát. Lệnh `keytool` **không có `-storepass`** để công cụ hỏi mật khẩu tương tác, tránh ghi bí mật trực tiếp vào lịch sử shell.
+The example below uses an already verified CA and contains no private key. Run it in a controlled release environment. The `keytool` command **omits `-storepass`** so the tool prompts interactively for the password, avoiding writing secrets directly into shell history.
 
 ```bash
 keytool -importcert \
@@ -112,9 +112,9 @@ keytool -importcert \
   -storetype PKCS12
 ```
 
-Khi nhập certificate từ bên ngoài, đọc thông tin mà `keytool` hiển thị, **đối chiếu fingerprint đã phê duyệt trước khi xác nhận**. Nếu `keytool` báo alias đã tồn tại, kiểm tra nội dung cũ và kế hoạch cập nhật; không ghi đè một trust anchor mà chưa xác minh.
+When importing an external certificate, read the details displayed by `keytool` and **match the approved fingerprint before confirming**. If `keytool` reports that the alias already exists, inspect the existing entry and the update plan; do not overwrite a trust anchor without verification.
 
-Kiểm kê truststore vừa tạo:
+Inventory the newly created truststore:
 
 ```bash
 keytool -list -v \
@@ -122,18 +122,18 @@ keytool -list -v \
   -storetype PKCS12
 ```
 
-Xác nhận những điều sau:
+Confirm the following:
 
-- Alias `corp-ldap-ca-2026` trỏ đúng certificate đã được phê duyệt.
-- Fingerprint SHA-256 trùng thông tin quản lý PKI.
-- Kiểu entry thường là `trustedCertEntry`, không có private key ngoài ý muốn.
-- Truststore không chứa certificate không cần thiết.
+- Alias `corp-ldap-ca-2026` points to the exact approved certificate.
+- The SHA-256 fingerprint matches the PKI management record.
+- The entry type is `trustedCertEntry`, with no unintended private keys.
+- The truststore contains no unnecessary certificates.
 
-Đừng chỉnh sửa trực tiếp truststore mặc định của JRE (`$JAVA_HOME/lib/security/cacerts`) trong image hoặc ở máy chủ production. Việc nâng cấp JDK hay thay image có thể làm mất thay đổi, khó kiểm toán và ảnh hưởng mọi ứng dụng dùng cùng JRE.
+Do not directly modify the JRE's default truststore (`$JAVA_HOME/lib/security/cacerts`) in images or on production hosts. JDK upgrades or image replacements can wipe out the change, make auditing difficult, and affect every application sharing that JRE.
 
-### Đặt tên và phiên bản bất biến
+### Immutable Naming and Versioning
 
-Một cách tổ chức gói chứng chỉ:
+One way to organize a certificate package:
 
 ```text
 ldap-trust/
@@ -148,17 +148,17 @@ ldap-trust/
     └── manifest.txt
 ```
 
-`manifest.txt` có thể chứa fingerprint, alias, thời hạn, người duyệt, ID thay đổi và checksum của file `.p12`; nó **không** chứa mật khẩu. Các thư mục này là minh họa cho **artifact phát hành đã quản lý**; không tự động đưa truststore có mật khẩu hoặc cấu hình production vào Git công khai.
+`manifest.txt` can contain the fingerprint, alias, expiration, approver, change ID, and checksum of the `.p12` file; it must **not** contain passwords. These directories illustrate a **managed release artifact**; never commit password-protected truststores or production configs automatically to a public Git repo.
 
-Bảo vệ tính toàn vẹn của truststore khi lưu trữ và phân phối: phiên bản bất biến, checksum, quyền sửa hạn chế, nhật ký phê duyệt và nguồn artifact đã xác thực. Dù certificate CA bản thân là dữ liệu công khai, **khả năng thêm CA tin cậy vào truststore là quyền nhạy cảm**.
+Protect the integrity of the truststore during storage and distribution: immutable versions, checksums, restricted write permissions, approval logs, and verified artifact sources. Even though a CA certificate itself is public data, **the ability to add a trusted CA to a truststore is a sensitive privilege**.
 
-## 5. Nạp truststore vào ứng dụng Java/Spring Data LDAP
+## 5. Loading the Truststore into a Java/Spring Data LDAP Application
 
-Việc Spring Data LDAP truy cập directory qua repository hay `LdapTemplate` **không quyết định truststore**. TLS được thực hiện ở tầng JSSE, JNDI và cấu hình `ContextSource`.
+Whether Spring Data LDAP accesses the directory via a repository or `LdapTemplate` **does not determine the truststore**. TLS is handled at the JSSE, JNDI, and `ContextSource` configuration layers.
 
-### 5.1. Cách ưu tiên nếu Spring Boot hỗ trợ LDAP SSL bundle
+### 5.1. Preferred Approach When Spring Boot Supports LDAP SSL Bundles
 
-Một số phiên bản Spring Boot hiện đại cung cấp **SSL bundle** cho LDAP client tự cấu hình, cho phép chỉ rõ truststore theo **một kết nối LDAP** thay vì thay tập trust anchor mặc định của toàn JVM. Cấu hình minh họa:
+Modern versions of Spring Boot provide **SSL bundles** for the auto-configured LDAP client, allowing you to specify a truststore for **a single LDAP connection** instead of replacing the JVM-wide default trust anchors. Illustrative configuration:
 
 ```yaml
 spring:
@@ -179,28 +179,28 @@ spring:
       bundle: "ldap"
 ```
 
-Đặc điểm:
+Characteristics:
 
-- `spring.ssl.bundle.jks.ldap.truststore.*` định nghĩa một bundle tên `ldap`, dù file lưu ở **định dạng PKCS12**.
-- `spring.ldap.ssl.bundle=ldap` áp dụng bundle cho **LDAP ContextSource do Spring Boot tự cấu hình**, khi phiên bản hỗ trợ tính năng này.
-- File được mount vào container tại đường dẫn chỉ đọc; mật khẩu truststore và bind password đến từ nguồn secret được kiểm soát, không hardcode.
-- SSL bundle kiểu này dùng cho **`ldaps://`**. Nếu dùng `ldap://` với **StartTLS**, cần cấu hình `DirContextAuthenticationStrategy` như `DefaultTlsDirContextAuthenticationStrategy` và SSL socket factory tương thích.
-- Nếu ứng dụng đã tự tạo bean `ContextSource`/`LdapContextSource` hoặc dùng phiên bản Spring Boot không có `spring.ldap.ssl.bundle`, cấu hình trên **không tự động áp dụng**. Cần kiểm tra dependency thực tế và cơ chế cấu hình thủ công.
+- `spring.ssl.bundle.jks.ldap.truststore.*` defines a bundle named `ldap`, even though the file is stored in **PKCS12 format**.
+- `spring.ldap.ssl.bundle=ldap` applies the bundle to the **Spring Boot auto-configured LDAP ContextSource**, when the version supports this feature.
+- The file is mounted into the container at a read-only path; the truststore password and bind password come from a controlled secret source, never hardcoded.
+- This type of SSL bundle applies to **`ldaps://`**. If using `ldap://` with **StartTLS**, configure a `DirContextAuthenticationStrategy` such as `DefaultTlsDirContextAuthenticationStrategy` and a compatible SSL socket factory.
+- If the application defines its own `ContextSource`/`LdapContextSource` bean or uses a Spring Boot version without `spring.ldap.ssl.bundle`, the configuration above **does not apply automatically**. Check your actual dependencies and manual configuration mechanism.
 
-Đây là ví dụ cho các bản Spring Boot có hỗ trợ mục cấu hình LDAP SSL bundle; hãy đối chiếu reference của **phiên bản đang triển khai** trước khi copy.
+This is an example for Spring Boot versions that support the LDAP SSL bundle configuration section; check the reference documentation for the **exact version being deployed** before copying.
 
-### 5.2. Cách dựa trên JSSE của JVM
+### 5.2. JVM-Level JSSE Approach
 
-Trong môi trường không dùng SSL bundle, JDK hỗ trợ các system property:
+In environments not using SSL bundles, the JDK supports system properties:
 
-| System property | Mục đích |
+| System property | Purpose |
 | --- | --- |
-| `javax.net.ssl.trustStore` | Đường dẫn truststore (ví dụ `/etc/ldap-tls/ldap-truststore.p12`) |
-| `javax.net.ssl.trustStoreType` | Loại file, ví dụ `PKCS12` |
-| `javax.net.ssl.trustStorePassword` | Mật khẩu mở/kiểm tra tính toàn vẹn truststore |
-| `javax.net.debug` | Ghi log chẩn đoán TLS khi điều tra lỗi trong môi trường kiểm soát |
+| `javax.net.ssl.trustStore` | Path to the truststore (for example `/etc/ldap-tls/ldap-truststore.p12`) |
+| `javax.net.ssl.trustStoreType` | File type, for example `PKCS12` |
+| `javax.net.ssl.trustStorePassword` | Password to open/verify truststore integrity |
+| `javax.net.debug` | Writes TLS diagnostic logs when investigating errors in a controlled environment |
 
-Ví dụ minh họa **hai thuộc tính không chứa bí mật**:
+Example illustrating **the two non-secret properties**:
 
 ```bash
 java \
@@ -209,35 +209,35 @@ java \
   -jar ldap-client-app.jar
 ```
 
-Cần cung cấp `javax.net.ssl.trustStorePassword` bằng cơ chế được bảo vệ tương ứng với runtime/truststore; đoạn lệnh trên không tự giải quyết việc cấp mật khẩu. **Không đặt mật khẩu thật vào câu lệnh, Git, image, Helm values công khai hay log**, vì command line và JVM argument có thể bị người khác đọc. Trong một số hệ thống, launcher dùng tệp option chỉ người chạy có quyền đọc hoặc ứng dụng đọc secret qua API bí mật; đánh giá khả năng lộ secret theo nền tảng đang dùng.
+Supply `javax.net.ssl.trustStorePassword` via a protected mechanism appropriate to the runtime/truststore; the snippet above does not handle supplying the password. **Never put real passwords in commands, Git, images, public Helm values, or logs**, because command lines and JVM arguments can be readable by others. On some systems, the launcher uses an options file readable only by the service user or the application reads secrets via a secrets API; evaluate secret exposure risks for your platform.
 
-Thiết lập JSSE ở mức JVM có thể ảnh hưởng **mọi TLS client** trong cùng tiến trình. Nếu ứng dụng còn gọi API HTTPS, cơ sở dữ liệu TLS hoặc dịch vụ khác, hãy kiểm tra tất cả sau khi thay truststore; có thể cân nhắc SSL bundle/`SSLContext` riêng cho LDAP khi được hỗ trợ.
+JVM-level JSSE settings can affect **every TLS client** in the same process. If the application also calls HTTPS APIs, TLS databases, or other services, test all of them after changing the truststore; consider a dedicated SSL bundle/`SSLContext` for LDAP when supported.
 
-### 5.3. Đảm bảo cấu hình TLS áp dụng trước khi tạo kết nối
+### 5.3. Ensuring TLS Configuration Takes Effect Before Connections Are Created
 
-Các `SSLContext`/`TrustManager` hoặc connection pool có thể được khởi tạo từ cấu hình tại thời điểm khởi động. **Không mặc định** rằng ghi đè file `.p12` hoặc đổi system property trong lúc chạy sẽ tự cập nhật các kết nối đã mở.
+`SSLContext`/`TrustManager` instances or connection pools may be initialized from configuration at startup. **Do not assume** that overwriting the `.p12` file or changing system properties at runtime will automatically update already-open connections.
 
-Một quy trình an toàn là **khởi động instance mới** với truststore phiên bản mới, kiểm tra kết nối và chỉ sau đó đưa nó vào phục vụ. Với StartTLS, ngoài truststore còn phải xác thực rằng thao tác StartTLS hoàn tất **trước bind SIMPLE**, và tránh bật JNDI native pooling không tương thích với cơ chế TLS authentication strategy của Spring LDAP.
+A safe workflow is to **start new instances** with the new truststore version, verify connectivity, and only then route traffic to them. With StartTLS, in addition to the truststore, verify that the StartTLS operation completes **before a SIMPLE bind**, and avoid enabling native JNDI pooling that is incompatible with Spring LDAP's TLS authentication strategy mechanism.
 
-## 6. Đóng gói chứng chỉ trong container và Kubernetes
+## 6. Packaging Certificates in Containers and Kubernetes
 
-Có hai cách triển khai chính:
+There are two main deployment approaches:
 
-| Cách đóng gói | Ưu điểm | Hạn chế cần kiểm soát |
+| Packaging Approach | Advantages | Limitations to Control |
 | --- | --- | --- |
-| Đóng gói truststore trong image/container immutable | Đúng nội dung theo digest image, dễ kiểm soát phiên bản | Mỗi lần đổi CA phải build và phát hành image mới; tránh đưa secret/private key vào layer |
-| Mount truststore qua Secret/volume hoặc hệ thống quản lý secret | Tách artifact chứng chỉ khỏi image ứng dụng, có thể cấp riêng theo môi trường | Cần quản lý version, RBAC, integrity, quyền đọc và **rollout để nạp lại** |
+| Bundle truststore in an immutable image/container | Exact content tied to image digest, easy version control | Every CA change requires building and releasing a new image; avoid placing secrets/private keys in layers |
+| Mount truststore via Secret/volume or secret manager | Separates certificate artifact from application image, can provision per environment | Requires version management, RBAC, integrity checks, read permissions, and **rollout to reload** |
 
-Trong Kubernetes, có thể tạo Secret có **tên gắn phiên bản** từ file truststore đã kiểm tra:
+In Kubernetes, you can create a **versioned Secret** from the verified truststore file:
 
 ```bash
 kubectl -n production create secret generic ldap-trust-v2 \
   --from-file=ldap-truststore.p12=./ldap-truststore-v2.p12
 ```
 
-Đây chỉ là ví dụ thao tác tạo resource; bí mật `LDAP_TRUSTSTORE_PASSWORD` và `LDAP_BIND_PASSWORD` được cấp qua Secret manager/Secret khác theo quy trình tổ chức. Kubernetes Secret không mặc định thay thế quản lý quyền truy cập, encryption-at-rest và audit của cluster.
+This is only an example of creating the resource; `LDAP_TRUSTSTORE_PASSWORD` and `LDAP_BIND_PASSWORD` are supplied via a secret manager/another Secret according to organizational procedure. Kubernetes Secrets do not automatically replace access control, encryption-at-rest, and cluster auditing.
 
-Phần Deployment minh họa cách mount:
+Deployment excerpt illustrating mounting:
 
 ```yaml
 spec:
@@ -272,31 +272,31 @@ spec:
                   key: bind-password
 ```
 
-Đây là **đoạn trích** từ Deployment, cần ghép với manifest đầy đủ (`apiVersion`, `kind`, `metadata`, `selector`, `template.metadata.labels`, probes và resources).
+This is a **Deployment excerpt** and must be combined with a full manifest (`apiVersion`, `kind`, `metadata`, `selector`, `template.metadata.labels`, probes, and resources).
 
-Tên Secret `ldap-trust-v2` giúp thay đổi rõ ràng, có thể kiểm toán. Khi chỉ cập nhật file trong Secret cũ, Kubernetes có thể cập nhật dữ liệu trên volume, nhưng **ứng dụng Java không mặc định reload** SSL context/truststore. Rollout các pod mới là lựa chọn dễ xác minh và khôi phục hơn.
+Naming the Secret `ldap-trust-v2` makes changes explicit and auditable. If you merely update the file inside an existing Secret, Kubernetes may update the volume data, but **a Java application does not reload** its SSL context/truststore by default. Rolling out new pods is easier to verify and roll back.
 
-Trong image/container, giảm quyền truy cập file truststore và secret bằng user không có đặc quyền, read-only mount và phân quyền cần thiết. Không copy password vào Dockerfile (`ARG`, `ENV`) hay log quy trình build.
+Inside the image/container, restrict access to truststore and secret files using an unprivileged user, read-only mounts, and appropriate file permissions. Never copy passwords into a Dockerfile (`ARG`, `ENV`) or build logs.
 
-## 7. Quy trình thay CA/truststore có kiểm soát
+## 7. Controlled CA/Truststore Rotation Procedure
 
-Giả sử directory đang dùng **CA A**, sắp chuyển sang **CA B**. Nếu LDAP server đổi certificate/chain trước khi các client được bổ sung CA B, nhiều kết nối có thể cùng lúc lỗi TLS. Ngược lại, xóa CA A khỏi truststore quá sớm có thể làm các LDAP node chưa đổi certificate bị từ chối.
+Suppose the directory currently uses **CA A** and is about to migrate to **CA B**. If the LDAP server switches its certificate/chain before clients receive CA B, many connections can fail TLS simultaneously. Conversely, removing CA A from the truststore too early can reject LDAP nodes that have not yet switched certificates.
 
-Phương án thường dùng là **giai đoạn chồng lấn tin cậy** (*overlap*):
+The standard approach is a **trust overlap phase** (*overlap*):
 
-| Giai đoạn | Certificate chain trên LDAP server | Truststore phía ứng dụng | Mục tiêu |
+| Phase | Certificate Chain on LDAP Server | Application-Side Truststore | Goal |
 | --- | --- | --- | --- |
-| 0. Hiện tại | Được CA A ký | Tin CA A | Trạng thái ổn định |
-| 1. Chuẩn bị | Vẫn CA A | Tin **CA A + CA B** | Client đã sẵn sàng chấp nhận CA mới |
-| 2. Chuyển server | Dần dùng CA B; có thể còn node CA A | Tin **CA A + CA B** | Đảm bảo cả hai nhóm server đều truy cập được |
-| 3. Ổn định | Tất cả endpoint dùng CA B | Tin **CA A + CA B** | Theo dõi, xác nhận không còn phụ thuộc CA A |
-| 4. Thu hẹp | Dùng CA B | Chỉ tin CA B | Loại bỏ trust anchor cũ sau khi được phê duyệt |
+| 0. Current | Signed by CA A | Trusts CA A | Steady state |
+| 1. Preparation | Still CA A | Trusts **CA A + CA B** | Clients are ready to accept the new CA |
+| 2. Server cutover | Gradually using CA B; CA A nodes may remain | Trusts **CA A + CA B** | Ensure both server groups remain reachable |
+| 3. Stabilization | All endpoints use CA B | Trusts **CA A + CA B** | Monitor and confirm zero remaining dependency on CA A |
+| 4. Narrowing | Uses CA B | Trusts only CA B | Remove the old trust anchor once approved |
 
-Nếu CA A bị xâm phạm, không được kéo dài giai đoạn chồng lấn theo lịch thông thường; cần áp dụng quy trình xử lý sự cố PKI và loại bỏ CA không còn đáng tin.
+If CA A is compromised, do not prolong the overlap window on a normal schedule; execute the PKI incident response process and remove the untrusted CA immediately.
 
-### 7.1. Chuẩn bị gói truststore mới
+### 7.1. Preparing the New Truststore Package
 
-Không sửa trực tiếp `ldap-truststore-v1.p12`. Sao chép bản v1 thành phiên bản mới rồi thêm CA đã duyệt:
+Do not modify `ldap-truststore-v1.p12` in place. Copy v1 to a new version and import the approved CA:
 
 ```bash
 cp ldap-truststore-v1.p12 ldap-truststore-v2.p12
@@ -312,70 +312,70 @@ keytool -list -v \
   -storetype PKCS12
 ```
 
-Trong ví dụ, mật khẩu được `keytool` hỏi tương tác. Bản v2 phải có cả **CA A và CA B** nếu mục tiêu là giai đoạn chồng lấn. Ghi nhận fingerprint của cả hai, tổng số entry và checksum của artifact v2. Kiểm tra certificate mới phù hợp thời hạn, extension `Basic Constraints/Key Usage` và chính sách CA.
+In this example, `keytool` prompts interactively for the password. The v2 file must contain both **CA A and CA B** if the goal is an overlap phase. Record both fingerprints, total entry count, and the v2 artifact checksum. Verify that the new certificate has valid dates, `Basic Constraints/Key Usage` extensions, and aligns with CA policy.
 
-Không xóa trust anchor cũ theo suy đoán “mọi node đã chuyển”; cần kiểm tra thực tế toàn bộ LDAP endpoint, referral, load balancer, môi trường DR và các đường kết nối dự phòng.
+Never remove an old trust anchor based on an assumption that “every node has switched”; verify all LDAP endpoints, referrals, load balancers, DR environments, and fallback connections.
 
-### 7.2. Chuỗi rollout/rollback
+### 7.2. Rollout/Rollback Sequence
 
 ```mermaid
 flowchart TD
-    A["Nhận CA mới đã được duyệt"] --> B["Tạo truststore v2: CA A + CA B"]
-    B --> C["Kiểm thử trên môi trường tương đương"]
+    A["Receive approved new CA"] --> B["Build truststore v2: CA A + CA B"]
+    B --> C["Test in an equivalent environment"]
     C --> D{"TLS + LDAP bind/search pass?"}
-    D -->|Không| E["Sửa gói hoặc cấu hình, không rollout"]
-    D -->|Có| F["Deploy canary với truststore v2"]
-    F --> G{"Canary đạt tiêu chí?"}
-    G -->|Không| H["Rollback về v1, kiểm tra nguyên nhân"]
-    G -->|Có| I["Rolling update toàn bộ client"]
-    I --> J["Phối hợp đổi certificate server sang CA B"]
-    J --> K["Quan sát, kiểm kê tất cả endpoint"]
-    K --> L["Phê duyệt truststore v3 chỉ CA B"]
+    D -->|No| E["Fix package or config, do not roll out"]
+    D -->|Yes| F["Deploy canary with truststore v2"]
+    F --> G{"Canary meets criteria?"}
+    G -->|No| H["Roll back to v1, investigate root cause"]
+    G -->|Yes| I["Rolling update all clients"]
+    I --> J["Coordinate server certificate switch to CA B"]
+    J --> K["Monitor, inventory all endpoints"]
+    K --> L["Approve truststore v3 with CA B only"]
 ```
 
-Các bước vận hành cần kiểm soát:
+Operational steps to control:
 
-1. **Thông báo thay đổi:** phạm vi ứng dụng/LDAP endpoint ảnh hưởng, người phê duyệt, thời gian thực hiện, thời gian quan sát, điều kiện quay lui.
-2. **Preflight:** so fingerprint, validity, SAN, CA chain; thử trên tất cả loại image/JDK và môi trường tương đương.
-3. **Canary:** khởi động một instance dùng v2; thực hiện LDAP bind và truy vấn nhỏ đã biết DN/filter.
-4. **Rollout:** cập nhật Deployment/image/Secret reference theo phiên bản, giới hạn tỷ lệ pod thay và theo dõi readiness.
-5. **Hậu kiểm:** xác minh TLS handshake trên **kết nối mới**, bind, tìm kiếm `LdapTemplate`/repository và các luồng chức năng quan trọng.
-6. **Rollback:** nếu phát hiện lỗi, chuyển về artifact/manifest v1 còn tin cậy **khi server vẫn sử dụng CA A**; nếu server đã chỉ dùng CA B, phải phối hợp quay lại certificate của server hoặc dùng một truststore đã kiểm thử hỗ trợ chain thực tế.
+1. **Change notice:** affected applications/LDAP endpoints, approver, execution window, observation window, and rollback conditions.
+2. **Preflight:** verify fingerprint, validity, SAN, and CA chain; test on all image/JDK variants and equivalent environments.
+3. **Canary:** start one instance using v2; perform an LDAP bind and a small query against a known DN/filter.
+4. **Rollout:** update the Deployment/image/Secret reference by version, limit pod replacement rate, and watch readiness.
+5. **Post-check:** verify TLS handshake on **new connections**, bind, `LdapTemplate`/repository searches, and critical functional flows.
+6. **Rollback:** if errors are detected, revert to the v1 artifact/manifest that still works **while the server still uses CA A**; if the server has already switched solely to CA B, coordinate reverting the server certificate or deploy a tested truststore supporting the active chain.
 
-Trong Kubernetes, sau khi cập nhật Deployment theo quy trình phát hành, có thể theo dõi:
+In Kubernetes, after updating the Deployment through your release workflow, monitor status:
 
 ```bash
 kubectl -n production rollout status deployment/ldap-client
 ```
 
-Nếu rollback được cho phép và phiên bản cũ vẫn tương thích với certificate LDAP hiện tại:
+If rollback is permitted and the older version remains compatible with the active LDAP certificate:
 
 ```bash
 kubectl -n production rollout undo deployment/ldap-client
 ```
 
-**Rollback deployment không đảm bảo kết nối thành công** nếu phía LDAP server đã chuyển sang CA B mà truststore v1 chỉ chứa CA A. Điều kiện rollback cần được kiểm tra trong từng giai đoạn.
+**Deployment rollback does not guarantee connectivity** if the LDAP server has already switched to CA B while truststore v1 only contains CA A. Rollback eligibility must be verified at each phase.
 
-## 8. Kiểm thử truststore trước và sau deploy
+## 8. Testing the Truststore Before and After Deployment
 
-Một phép kiểm thử đúng cần quan sát **đường kết nối từ chính runtime ứng dụng**, không chỉ chạy `openssl` từ laptop.
+A proper test must observe the **connection path from the actual application runtime**, not just run `openssl` from a laptop.
 
-### 8.1. Bộ kiểm thử tối thiểu
+### 8.1. Minimum Test Suite
 
-| Kiểm tra | Kỳ vọng |
+| Check | Expectation |
 | --- | --- |
-| Truststore mở thành công | Đúng định dạng PKCS12/mật khẩu, alias/fingerprint chính xác |
-| Certificate server hợp lệ | Chain về CA đã tin, trong thời hạn, SAN khớp hostname LDAP |
-| LDAPS/StartTLS handshake | Không có lỗi TLS với JDK và mạng production |
-| Bind bằng service account | Thành công với quyền tối thiểu; không lộ mật khẩu |
-| Đọc entry đã biết | `LdapTemplate`/repository đọc một entry hoặc thuộc tính dự kiến |
-| Search theo DN/filter | Đúng base/scope, trả thuộc tính được ACL cho phép |
-| Thử server CA A và CA B trong giai đoạn overlap | Truststore v2 chấp nhận cả hai |
-| Thử sai CA / sai hostname | TLS từ chối như mong đợi |
-| Scale/rolling restart | Pod mới tạo kết nối TLS thành công; pod cũ rút khỏi traffic có kiểm soát |
-| Khôi phục | Rollback có thể thực hiện theo trạng thái CA server và tài nguyên hiện có |
+| Truststore opens cleanly | Valid PKCS12 format/password, accurate alias/fingerprint |
+| Server certificate valid | Chains to a trusted CA, within validity window, SAN matches LDAP hostname |
+| LDAPS/StartTLS handshake | No TLS errors with production JDK and network |
+| Bind with service account | Succeeds with least privilege; no password exposure |
+| Read known entry | `LdapTemplate`/repository reads an expected entry or attribute |
+| Search by DN/filter | Correct base/scope, returns attributes permitted by ACLs |
+| Test CA A and CA B servers during overlap | Truststore v2 accepts both |
+| Test wrong CA / wrong hostname | TLS rejects as expected |
+| Scale/rolling restart | New pods establish TLS connections cleanly; old pods drain gracefully |
+| Recovery | Rollback can be executed given current server CA state and existing resources |
 
-Ví dụ một health check Java đơn giản tại tầng ứng dụng có thể đọc đúng entry cấu hình, tránh truy vấn cả directory:
+Example of a simple application-layer Java health check that reads a specific configured entry, avoiding scanning the whole directory:
 
 ```java
 import javax.naming.directory.SearchControls;
@@ -395,8 +395,8 @@ public class LdapConnectivityCheck {
         controls.setCountLimit(1);
         controls.setTimeLimit(2000);
 
-        // ContextSource được cấu hình base=dc=example,dc=org.
-        // ou=people phải tồn tại và service account được quyền tìm kiếm.
+        // ContextSource is configured with base=dc=example,dc=org.
+        // ou=people must exist and the service account must have search permission.
         return !ldapTemplate.search(
             "ou=people",
             "(objectClass=organizationalUnit)",
@@ -407,59 +407,59 @@ public class LdapConnectivityCheck {
 }
 ```
 
-Đây là ví dụ **kiểm tra chức năng**, không phải lời khuyên chạy một truy vấn LDAP cho từng HTTP request hoặc trong readiness probe quá dày đặc. Thời gian kết nối/bind có thể vượt thời gian `SearchControls`; phải cấu hình thêm **connect timeout/read timeout** ở JNDI/ContextSource phù hợp. Một lần check có kết quả `false` không phân biệt được lỗi TLS với entry không tồn tại; trong hệ thống production cần phân loại exception và giám sát.
+This is a **functional check** example, not a recommendation to run an LDAP query on every HTTP request or in an overly aggressive readiness probe. Connection/bind latency can exceed `SearchControls` limits; also configure appropriate **connect timeout/read timeout** on JNDI/ContextSource. A check returning `false` does not distinguish a TLS failure from a missing entry; production systems must classify exceptions and monitor them.
 
-### 8.2. Khi nào một gói truststore đã sẵn sàng?
+### 8.2. When Is a Truststore Package Ready?
 
-Một gói đáng phát hành phải có:
+A release-ready package must have:
 
-- Danh sách certificate dự kiến với fingerprint và ngày hết hạn.
-- Chứng cứ nguồn gốc/duyệt và checksum của artifact.
-- Thử thành công trên image/JDK tương đương production.
-- Thử **không thành công** với CA không được tin cậy và hostname sai.
-- Kế hoạch rollout, rollback, người chịu trách nhiệm và tiêu chí dừng.
-- Kiểm kê các LDAP endpoint, bao gồm node sau load balancer, referral và phương án dự phòng.
+- A list of expected certificates with fingerprints and expiration dates.
+- Proof of provenance/approval and the artifact checksum.
+- Passing tests on an image/JDK equivalent to production.
+- **Expected-failure** tests with an untrusted CA and an incorrect hostname.
+- A rollout plan, rollback plan, designated owner, and stop criteria.
+- An inventory of LDAP endpoints, including nodes behind load balancers, referrals, and failover paths.
 
-Tập kiểm thử này đặc biệt cần khi ứng dụng Spring Data LDAP kết nối nhiều directory với schema, ACL hoặc CA khác nhau.
+This test suite is especially important when a Spring Data LDAP application connects to multiple directories with differing schemas, ACLs, or CAs.
 
-## 9. Chẩn đoán lỗi TLS và LDAP sau cập nhật
+## 9. Diagnosing TLS and LDAP Errors After Updates
 
-| Triệu chứng | Nguyên nhân phổ biến | Cách xử lý đúng |
+| Symptom | Common Cause | Correct Remediation |
 | --- | --- | --- |
-| `PKIX path building failed` / `unable to find valid certification path` | Thiếu trust anchor phù hợp, chain từ server thiếu hoặc truststore nạp sai | Kiểm tra chain, alias/fingerprint, file thực được JVM tải và nguồn CA đã duyệt |
-| `No subject alternative DNS name matching ...` | Hostname dùng kết nối không nằm trong SAN server certificate | Dùng hostname đúng hoặc cấp lại certificate có SAN phù hợp |
-| `Keystore was tampered with, or password was incorrect` / lỗi load keystore | Sai password/định dạng/corrupt file | Kiểm tra file PKCS12, mật khẩu secret và tính toàn vẹn artifact |
-| `Connection refused`, timeout, reset | DNS, mạng, firewall, cổng hoặc server không phục vụ | Kiểm tra đường mạng/port và tình trạng listener |
-| `Invalid credentials` / LDAP result code `49` | Bind DN hoặc password bị từ chối **sau khi TLS đã hoạt động** | Kiểm tra secret và chính sách tài khoản, không tự chỉnh truststore |
-| `Insufficient access rights` / LDAP result code `50` | ACL không cho phép thao tác | Cấp đúng quyền cần thiết, kiểm tra DN/schema |
-| Chỉ instance cũ thành công, instance mới lỗi | Image/JDK, secret mount, SSL bundle hoặc config khác nhau | So cấu hình, version artifact, checksum và đường dẫn giữa pod |
-| Đổi Secret rồi app vẫn dùng CA cũ | `SSLContext`/pool đã khởi tạo, ứng dụng không tự reload | Rolling restart hoặc cơ chế reload có xác nhận hỗ trợ |
-| Chỉ fail sau đổi node/load balancer | Các node có SAN/CA chain khác nhau | Kiểm tra từng endpoint và cập nhật nhất quán |
+| `PKIX path building failed` / `unable to find valid certification path` | Missing appropriate trust anchor, incomplete chain from server, or wrong truststore loaded | Verify chain, alias/fingerprint, actual file loaded by JVM, and approved CA source |
+| `No subject alternative DNS name matching ...` | Connection hostname is not in the server certificate's SAN | Use the correct hostname or reissue the certificate with matching SAN |
+| `Keystore was tampered with, or password was incorrect` / keystore load error | Wrong password/format/corrupt file | Verify PKCS12 file, secret password, and artifact integrity |
+| `Connection refused`, timeout, reset | DNS, network, firewall, port, or server unavailable | Check network path/port and listener status |
+| `Invalid credentials` / LDAP result code `49` | Bind DN or password rejected **after TLS succeeded** | Check secret and account policy; do not alter the truststore |
+| `Insufficient access rights` / LDAP result code `50` | ACL does not allow the operation | Grant only required permissions; verify DN/schema |
+| Only old instances succeed, new instances fail | Different image/JDK, secret mount, SSL bundle, or config | Compare config, artifact version, checksum, and paths across pods |
+| Secret changed but app still uses old CA | `SSLContext`/pool already initialized, app does not auto-reload | Rolling restart or a verified supported reload mechanism |
+| Fails only after switching node/load balancer | Nodes have differing SAN/CA chains | Inspect each endpoint and update consistently |
 
-Để chẩn đoán JSSE trong môi trường giới hạn quyền, có thể bật tạm thời thông tin TLS handshake/trust manager (ví dụ `javax.net.debug=ssl,handshake,trustmanager`) và **tắt sau khi xử lý**. Debug có thể tạo log rất lớn, phơi bày chi tiết kết nối và certificate; quản lý log như thông tin vận hành nhạy cảm.
+To diagnose JSSE in a restricted environment, you can temporarily enable TLS handshake/trust manager details (for example `javax.net.debug=ssl,handshake,trustmanager`) and **turn it off once resolved**. Debug mode can produce very large logs and expose connection and certificate details; handle those logs as sensitive operational data.
 
-Tuyệt đối không dùng `TrustManager` chấp nhận mọi certificate, không tắt endpoint identification, không bật lại TLS cũ/yếu chỉ để vượt qua lỗi triển khai. Những cách này làm mất mục tiêu xác thực LDAP server.
+Never use a `TrustManager` that accepts all certificates, never disable endpoint identification, and never re-enable old/weak TLS versions just to bypass a deployment error. Those workarounds defeat LDAP server authentication.
 
-## 10. Các câu hỏi tự kiểm tra
+## 10. Self-Check Questions
 
-1. Truststore của client có cần chứa private key LDAP server không? Trường hợp nào Java client mới cần keystore có private key riêng?
-2. Vì sao tải certificate từ `openssl s_client -showcerts` rồi import ngay là một quy trình không đáng tin?
-3. `javax.net.ssl.trustStore` ở mức JVM khác SSL bundle riêng cho LDAP như thế nào đối với các dịch vụ HTTPS khác của cùng ứng dụng?
-4. Nếu LDAP certificate được thay mỗi 90 ngày nhưng cùng được CA nội bộ ký, có nhất thiết sửa truststore mỗi lần không?
-5. Khi luân chuyển CA A sang B, vì sao cần giai đoạn truststore **A + B**? Khi nào cần rút ngắn giai đoạn này?
-6. Vì sao thay file `.p12` được mount trong Kubernetes chưa chắc cập nhật được TLS connection đang mở?
-7. Nếu canary fail vì SAN không khớp hostname, giải pháp là gì? Tại sao tắt hostname verification không phù hợp?
-8. Khi server đã đổi sang CA B, rollout undo về phiên bản client chỉ tin CA A có thể xảy ra điều gì?
-9. Hãy thiết kế kiểm thử chứng minh cả ca kết nối đúng CA và ca certificate bị ký bởi CA không được phép.
-10. Nếu `LdapTemplate.search(...)` trả lỗi `Invalid credentials` sau rotation, bạn sẽ xác minh những gì trước khi kết luận lỗi do truststore?
+1. Does a client truststore need the LDAP server's private key? When does a Java client need its own keystore containing a private key?
+2. Why is downloading a certificate from `openssl s_client -showcerts` and importing it immediately an untrustworthy workflow?
+3. How does JVM-wide `javax.net.ssl.trustStore` differ from an LDAP-specific SSL bundle for other HTTPS services in the same application?
+4. If an LDAP server certificate is rotated every 90 days while still signed by the same internal CA, must the truststore be updated every time?
+5. When rotating from CA A to B, why is a **CA A + B** truststore phase needed? When must this phase be shortened?
+6. Why might replacing a mounted `.p12` file in Kubernetes fail to update currently open TLS connections?
+7. If a canary fails because the SAN does not match the hostname, what is the fix? Why is disabling hostname verification inappropriate?
+8. Once the server has switched to CA B, what can happen if you run `rollout undo` back to a client version that only trusts CA A?
+9. Design tests proving both the valid-CA connection case and the case of a certificate signed by an unauthorized CA.
+10. If `LdapTemplate.search(...)` throws `Invalid credentials` after rotation, what will you verify before concluding the truststore is at fault?
 
-## 11. Tổng kết
+## 11. Summary
 
-Trong Spring Data LDAP, **truststore quyết định CA/chứng chỉ nào Java tin khi thiết lập TLS với LDAP server**, còn repository và `LdapTemplate` sử dụng kết nối do `ContextSource` tạo ra. Quy trình triển khai tốt bắt đầu từ CA đã được xác minh, tạo **truststore PKCS12 có phiên bản**, nạp bằng SSL bundle hoặc JSSE theo runtime thực tế, phân phối qua artifact/secret có kiểm soát, kiểm thử trên kết nối mới và rollout từng bước.
+In Spring Data LDAP, **the truststore determines which CAs/certificates Java trusts when establishing TLS with an LDAP server**, while repositories and `LdapTemplate` use connections created by `ContextSource`. A sound deployment workflow starts with a verified CA, creates a **versioned PKCS12 truststore**, loads it via an SSL bundle or JSSE matching the target runtime, distributes it through controlled artifacts/secrets, tests on fresh connections, and rolls out incrementally.
 
-Khi chuyển CA, ưu tiên giai đoạn chồng lấn tin cậy và chỉ loại bỏ CA cũ sau khi đã kiểm kê tất cả endpoint. **File đổi không đồng nghĩa trust manager tự reload**, và rollback chỉ an toàn khi client cũ vẫn tin certificate server hiện hành. Những chi tiết này quyết định tính ổn định của các thao tác truy vấn, CRUD và xác thực LDAP trong môi trường production.
+When rotating CAs, favor a trust overlap phase and remove the old CA only after inventorying every endpoint. **A file change does not mean the trust manager reloads automatically**, and rollback is only safe while the older client still trusts the active server certificate. These details determine the stability of LDAP queries, CRUD operations, and authentication in production.
 
-### Tài liệu tham khảo
+### References
 
 - [Java Secure Socket Extension (JSSE) Reference Guide — Java 21](https://docs.oracle.com/en/java/javase/21/security/java-secure-socket-extension-jsse-reference-guide.html).
 - [Oracle `keytool` Command](https://docs.oracle.com/en/java/javase/21/docs/specs/man/keytool.html).

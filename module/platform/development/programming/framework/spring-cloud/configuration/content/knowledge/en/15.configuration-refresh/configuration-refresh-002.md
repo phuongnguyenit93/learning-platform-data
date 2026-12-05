@@ -1,19 +1,19 @@
-# Gọi POST `/actuator/refresh` và đọc các khóa được báo thay đổi
+# Calling POST `/actuator/refresh` and Reading Changed Keys
 
-Khi cấu hình trong Config Server đã được cập nhật, một Config Client đang chạy không tự động nạp lại giá trị chỉ vì Git có commit mới. Có thể yêu cầu một instance đọc lại cấu hình bằng endpoint Actuator `POST /actuator/refresh`. Endpoint này làm mới Spring `Environment` của instance và trả về danh sách các property key được phát hiện là đã thay đổi.
+When configuration in the Config Server is updated, a running Config Client does not automatically reload the values just because Git has a new commit. You can instruct an instance to re-read configuration using the Actuator `POST /actuator/refresh` endpoint. This endpoint refreshes the instance's Spring `Environment` and returns the list of property keys detected as changed.
 
-Danh sách trả về giúp xác nhận những key mà quá trình refresh nhận thấy có khác biệt. Nó không phải danh sách bean đã được tạo lại và cũng không chứng minh mọi thành phần đang dùng key đó đã áp dụng giá trị mới. Sau khi gọi endpoint, cần kiểm tra thêm Environment, bean và hành vi thực tế của ứng dụng.
+The returned list confirms which keys the refresh process detected as different. It is not a list of beans that were recreated, nor does it prove that every component using those keys has applied the new values. After calling the endpoint, you must also inspect the Environment, the beans, and the actual application behavior.
 
-## 1. Luồng refresh của một Config Client
+## 1. Refresh Flow of a Config Client
 
-Một lần refresh thường đi qua các bước:
+A refresh typically goes through the following steps:
 
-1. Nhóm vận hành cập nhật cấu hình trong backend mà Config Server đang đọc, ví dụ commit thay đổi vào Git.
-2. Config Server có thể truy xuất được phiên bản cấu hình mới tại đúng application, profile và label.
-3. Gửi HTTP `POST` đến endpoint `/actuator/refresh` của một Config Client.
-4. Client làm mới `Environment`, đọc lại nguồn cấu hình theo cơ chế Config Client đang dùng và so sánh các property trước/sau.
-5. Spring Cloud phát sự kiện thay đổi cấu hình và làm mới các bean thuộc refresh scope.
-6. Client trả về danh sách key được phát hiện thay đổi.
+1. The operations team updates configuration in the backend that the Config Server reads, such as committing a change to Git.
+2. The Config Server can retrieve the new configuration version for the matching application, profile, and label.
+3. An HTTP `POST` request is sent to the `/actuator/refresh` endpoint of a Config Client.
+4. The client refreshes its `Environment`, re-reads configuration sources according to the Config Client mechanism in use, and compares properties before and after.
+5. Spring Cloud publishes configuration change events and refreshes refresh-scoped beans.
+6. The client returns the list of keys detected as changed.
 
 ```mermaid
 sequenceDiagram
@@ -21,20 +21,20 @@ sequenceDiagram
     participant Server as Config Server
     participant Client as Config Client
     participant Bean as Refreshable Bean
-    Git->>Server: Commit cấu hình mới
+    Git->>Server: Commit new configuration
     Client->>Client: POST /actuator/refresh
-    Client->>Server: Đọc lại application/profile/label
-    Server-->>Client: Environment và property sources
-    Client->>Client: So sánh Environment trước/sau
+    Client->>Server: Re-read application/profile/label
+    Server-->>Client: Environment and property sources
+    Client->>Client: Compare Environment before/after
     Client->>Bean: EnvironmentChangeEvent / refresh scope
-    Client-->>Client: Danh sách key thay đổi
+    Client-->>Client: List of changed keys
 ```
 
-Endpoint chỉ làm mới instance nhận request. Nếu có năm instance của cùng dịch vụ, gọi endpoint trên một instance không đồng nghĩa bốn instance còn lại cũng được refresh. Có thể gọi từng instance hoặc dùng Spring Cloud Bus để phát sự kiện đến nhiều client.
+The endpoint only refreshes the instance receiving the request. If there are five instances of the same service, calling the endpoint on one instance does not mean the other four instances are refreshed as well. You can call each instance individually or use Spring Cloud Bus to broadcast the event to multiple clients.
 
-## 2. Điều kiện cần có ở ứng dụng
+## 2. Application Prerequisites
 
-Config Client cần có Spring Cloud Config Client và Spring Boot Actuator. Với Maven, các dependency chính thường là:
+The Config Client needs Spring Cloud Config Client and Spring Boot Actuator. With Maven, the main dependencies are typically:
 
 ```xml
 <dependencies>
@@ -50,9 +50,9 @@ Config Client cần có Spring Cloud Config Client và Spring Boot Actuator. V�
 </dependencies>
 ```
 
-Quản lý phiên bản Spring Boot và Spring Cloud bằng các BOM tương thích. Spring Cloud Config Client đưa Spring Cloud Context vào dependency graph ở các cấu hình thông dụng; nếu dự án tự tổ chức dependency, cần bảo đảm module cung cấp refresh endpoint được đưa vào classpath.
+Manage Spring Boot and Spring Cloud versions with compatible BOMs. Spring Cloud Config Client brings Spring Cloud Context into the dependency graph in standard setups; if the project organizes dependencies manually, ensure the module providing the refresh endpoint is on the classpath.
 
-Với Spring Boot 2.4 trở lên, client thường khai báo Config Data import trong `application.yml`:
+With Spring Boot 2.4 and later, clients typically declare Config Data import in `application.yml`:
 
 ```yaml
 spring:
@@ -67,11 +67,11 @@ spring:
       label: main
 ```
 
-Tên ứng dụng, profile và label phải trỏ đến đúng bộ cấu hình đã được thay đổi. Nếu client dùng `optional:configserver:`, cần bảo đảm fallback đủ an toàn khi Config Server không truy cập được. Cơ chế bootstrap cũ có thể có cách khai báo khác; hãy theo đúng cấu hình của phiên bản Spring Boot/Spring Cloud đang sử dụng.
+The application name, profile, and label must point to the exact configuration set that was changed. If the client uses `optional:configserver:`, ensure fallbacks are sufficiently safe when the Config Server is unreachable. The legacy bootstrap mechanism may have different declarations; follow the exact configuration for the Spring Boot/Spring Cloud version in use.
 
-## 3. Expose endpoint `refresh` qua Actuator
+## 3. Exposing the `refresh` Endpoint via Actuator
 
-Mặc định, Actuator không expose mọi endpoint qua HTTP. Hãy khai báo endpoint cần dùng trong `application.yml`:
+By default, Actuator does not expose all endpoints over HTTP. Declare the required endpoints in `application.yml`:
 
 ```yaml
 management:
@@ -81,7 +81,7 @@ management:
         include: health,info,refresh
 ```
 
-Nếu ứng dụng dùng management port hoặc base path riêng, URL cần gọi sẽ thay đổi. Ví dụ:
+If the application uses a dedicated management port or base path, the target URL changes. For example:
 
 ```yaml
 management:
@@ -94,21 +94,21 @@ management:
         include: health,refresh
 ```
 
-Với cấu hình này, endpoint sẽ nằm tại `http://localhost:9001/manage/refresh` thay vì `/actuator/refresh` trên cổng ứng dụng. Hãy kiểm tra `management.server.port`, `management.endpoints.web.base-path` và các thiết lập mạng trước khi gọi.
+With this configuration, the endpoint is located at `http://localhost:9001/manage/refresh` instead of `/actuator/refresh` on the application port. Check `management.server.port`, `management.endpoints.web.base-path`, and network settings before calling it.
 
-Chỉ expose endpoint cần thiết. Không dùng `include: "*"` trong production nếu chưa có chính sách bảo vệ và lý do vận hành cụ thể.
+Expose only the required endpoints. Do not use `include: "*"` in production without a security policy and a specific operational reason.
 
-## 4. Gửi yêu cầu POST
+## 4. Sending the POST Request
 
-Khi Config Server đã phục vụ phiên bản cấu hình mới, gửi request đến đúng instance Config Client.
+Once the Config Server serves the new configuration version, send a request to the target Config Client instance.
 
-Với curl:
+With curl:
 
 ```bash
 curl -i -X POST "http://localhost:8080/actuator/refresh"
 ```
 
-Với PowerShell:
+With PowerShell:
 
 ```powershell
 Invoke-RestMethod `
@@ -116,7 +116,7 @@ Invoke-RestMethod `
     -Uri "http://localhost:8080/actuator/refresh"
 ```
 
-Nếu endpoint được bảo vệ bằng HTTP Basic trong môi trường thử nghiệm, có thể truyền credential qua biến môi trường thay vì ghi mật khẩu trực tiếp vào script:
+If the endpoint is protected by HTTP Basic in a test environment, pass credentials via environment variables rather than hardcoding passwords directly in scripts:
 
 ```bash
 curl -i -X POST \
@@ -124,11 +124,11 @@ curl -i -X POST \
   "http://localhost:8080/actuator/refresh"
 ```
 
-Trong môi trường có Spring Security, người gọi cần quyền được cấp cho endpoint này. Tùy cấu hình bảo mật, POST cũng có thể cần CSRF token. Nếu nhận `401`, kiểm tra xác thực; nếu nhận `403`, kiểm tra quyền truy cập và CSRF policy. Không tắt CSRF toàn cục chỉ để làm cho endpoint refresh hoạt động; hãy cấu hình ngoại lệ có giới hạn cho endpoint quản trị theo kiến trúc bảo mật của ứng dụng.
+In an environment with Spring Security, the caller needs permissions granted for this endpoint. Depending on the security configuration, a POST may also require a CSRF token. If you receive `401`, check authentication; if you receive `403`, check authorization rules and the CSRF policy. Do not disable CSRF globally just to make the refresh endpoint work; configure a scoped exception for management endpoints according to the application's security architecture.
 
-## 5. Đọc response: các key nào đã thay đổi?
+## 5. Reading the Response: Which Keys Changed?
 
-Khi refresh thành công, endpoint thường trả về JSON array gồm các key được phát hiện có thay đổi trong `Environment`. Ví dụ:
+When refresh succeeds, the endpoint typically returns a JSON array of keys detected as changed in the `Environment`. For example:
 
 ```json
 [
@@ -138,41 +138,41 @@ Khi refresh thành công, endpoint thường trả về JSON array gồm các ke
 ]
 ```
 
-Có thể đọc kết quả như sau:
+You can interpret the output as follows:
 
-| Key | Ý nghĩa trong ví dụ |
+| Key | Meaning in this example |
 |---|---|
-| `orders.timeout` | Giá trị timeout của đơn hàng đã thay đổi |
-| `feature.checkout-enabled` | Trạng thái bật/tắt checkout đã thay đổi |
-| `message.welcome` | Nội dung thông báo chào mừng đã thay đổi |
+| `orders.timeout` | The order timeout value changed |
+| `feature.checkout-enabled` | The checkout enable/disable state changed |
+| `message.welcome` | The welcome message content changed |
 
-Các phần tử là tên property key, thường ở dạng phân cấp với dấu chấm. Endpoint trả về tập key thay đổi, không trả về toàn bộ giá trị mới. Muốn xem giá trị hiện tại, kiểm tra Environment phía client hoặc một cơ chế chẩn đoán đã được bảo vệ.
+The items are property key names, usually in dot-separated hierarchical form. The endpoint returns the set of changed keys, not their full new values. To inspect current values, check the Environment on the client side or use a secured diagnostic mechanism.
 
-### 5.1. Response rỗng
+### 5.1. Empty Response
 
-Nếu response là:
+If the response is:
 
 ```json
 []
 ```
 
-thì lần refresh không phát hiện key nào khác so với trạng thái Environment trước đó. Một số nguyên nhân thường gặp:
+then the refresh did not detect any keys differing from the previous Environment state. Common reasons include:
 
-- Config Server vẫn trả về cùng giá trị vì thay đổi chưa được commit hoặc server chưa thấy phiên bản mới.
-- Client đang dùng label khác với label đã cập nhật.
-- Thay đổi được ghi vào file hoặc repository không thuộc application/profile mà client yêu cầu.
-- Một nguồn có ưu tiên cao hơn vẫn cung cấp cùng giá trị hiệu lực.
-- Một lần refresh trước đó đã nạp thay đổi, nên lần gọi tiếp theo không còn khác biệt.
+- The Config Server still returns the same values because the change was not committed or the server has not seen the new version yet.
+- The client is using a different label from the one that was updated.
+- The change was written to a file or repository not belonging to the application/profile requested by the client.
+- A higher-precedence source still provides the same effective value.
+- A previous refresh already loaded the change, so the subsequent call finds no further differences.
 
-Response rỗng không tự nó chứng minh request bị lỗi. Nếu HTTP status là thành công, hãy kiểm tra metadata và property sources để xác định client đang đọc bộ cấu hình nào.
+An empty response alone does not prove that the request failed. If the HTTP status is successful, check metadata and property sources to determine which configuration set the client is reading.
 
-### 5.2. Response không phải số bean được refresh
+### 5.2. The Response Is Not the Number of Refreshed Beans
 
-Ví dụ response có ba key không có nghĩa ba bean đã được tạo lại. Một bean có thể dùng nhiều key; một key có thể được nhiều bean sử dụng; một bean thường có thể không được cập nhật dù Environment đã đổi. Danh sách này mô tả khác biệt của property, không phải kết quả kiểm kê vòng đời bean.
+For example, a response with three keys does not mean three beans were recreated. One bean may use multiple keys; one key may be used by multiple beans; a regular bean may not be updated even though the Environment changed. This list describes property differences, not an inventory of bean lifecycle events.
 
-## 6. Ví dụ thay đổi cấu hình từ Git đến client
+## 6. Example Configuration Change from Git to Client
 
-Giả sử Git có tệp `order-service-prod.yml`:
+Suppose Git contains the file `order-service-prod.yml`:
 
 ```yaml
 orders:
@@ -182,7 +182,7 @@ feature:
   checkout-enabled: false
 ```
 
-Client đang chạy với application `order-service`, profile `prod`, label `main`. Nhóm vận hành cập nhật tệp:
+The client is running with application `order-service`, profile `prod`, and label `main`. The operations team updates the file:
 
 ```yaml
 orders:
@@ -192,19 +192,19 @@ feature:
   checkout-enabled: true
 ```
 
-Sau khi commit, trước tiên kiểm tra Config Server đã trả giá trị mới:
+After committing, first check that the Config Server returns the new values:
 
 ```bash
 curl "http://localhost:8888/order-service/prod/main"
 ```
 
-Nếu server vẫn trả `3s` và `false`, chưa nên kết luận client refresh có lỗi. Cần kiểm tra Git ref, trạng thái fetch/clone, cache và property source phía server. Chỉ khi response server có `5s` và `true`, mới gọi refresh ở client:
+If the server still returns `3s` and `false`, do not conclude that client refresh is broken yet. Check the Git ref, fetch/clone status, cache, and server-side property sources. Only when the server response shows `5s` and `true`, call refresh on the client:
 
 ```bash
 curl -i -X POST "http://localhost:8080/actuator/refresh"
 ```
 
-Response có thể là:
+The response may be:
 
 ```json
 [
@@ -213,17 +213,17 @@ Response có thể là:
 ]
 ```
 
-Tiếp theo, kiểm tra giá trị phía client bằng Actuator `env` trong môi trường đã bảo vệ hoặc qua một endpoint nội bộ chỉ trả dữ liệu không nhạy cảm. Cuối cùng, gọi chức năng nghiệp vụ để xác nhận timeout và feature flag đã có hiệu lực.
+Next, inspect the client-side values via Actuator `env` in a secured environment or through an internal endpoint that returns only non-sensitive data. Finally, exercise the business functionality to confirm the timeout and feature flag have taken effect.
 
-## 7. Điều gì được cập nhật sau refresh?
+## 7. What Gets Updated After Refresh?
 
-Refresh cập nhật `Environment`, nhưng cách các bean nhận giá trị mới phụ thuộc cách chúng được tạo và bind.
+Refresh updates the `Environment`, but how beans receive the new values depends on how they are created and bound.
 
-### 7.1. Bean có `@RefreshScope`
+### 7.1. Beans with `@RefreshScope`
 
-Bean được đánh dấu `@RefreshScope` được truy cập thông qua proxy. Khi refresh scope được làm mới, target hiện tại bị loại khỏi cache; lần truy cập tiếp theo tạo target mới với cấu hình hiện tại.
+Beans annotated with `@RefreshScope` are accessed through a proxy. When the refresh scope is refreshed, the current target is evicted from the cache; the next access creates a new target with the current configuration.
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.beans.factory.annotation.Value;
@@ -245,11 +245,11 @@ public class CheckoutController {
 }
 ```
 
-Sau khi refresh, lần gọi tiếp theo đến `/checkout/status` sẽ đi qua proxy và có thể tạo target mới để đọc giá trị hiện tại. Không gắn `@RefreshScope` đại trà: tạo lại bean có thể đóng/mở tài nguyên, làm mất trạng thái nội bộ hoặc gây gián đoạn nếu vòng đời của bean không phù hợp.
+After refresh, the next call to `/checkout/status` goes through the proxy and can create a new target to read the current value. Do not apply `@RefreshScope` indiscriminately: recreating beans can open/close resources, lose internal state, or cause disruptions if the bean's lifecycle is unsuitable.
 
-### 7.2. Bean `@ConfigurationProperties`
+### 7.2. `@ConfigurationProperties` Beans
 
-Spring Cloud Context hỗ trợ rebind các bean cấu hình được quản lý phù hợp khi có sự kiện thay đổi Environment. Ví dụ:
+Spring Cloud Context supports rebinding appropriately managed configuration beans when an Environment change event occurs. Example:
 
 ```java
 import java.time.Duration;
@@ -271,81 +271,81 @@ public class OrderProperties {
 }
 ```
 
-Đăng ký bean qua `@ConfigurationPropertiesScan` hoặc `@EnableConfigurationProperties`. Cần xác minh kiểu bind, khả năng rebind và các ràng buộc validation theo phiên bản Spring Boot/Spring Cloud. Với cấu hình immutable, constructor-bound hoặc bean đã chuyển giá trị sang một thư viện khác, không giả định nó sẽ tự cập nhật.
+Register the bean via `@ConfigurationPropertiesScan` or `@EnableConfigurationProperties`. Verify the binding style, rebindability, and validation constraints according to the Spring Boot/Spring Cloud version. For immutable, constructor-bound configurations, or beans that have already passed values into another library, do not assume they will update automatically.
 
-### 7.3. Bean singleton thông thường
+### 7.3. Regular Singleton Beans
 
-Một singleton dùng `@Value` trong constructor hoặc field thường giữ giá trị đã inject khi bean được tạo. Việc Environment thay đổi không tự chạy lại constructor và không gán lại field đó. Nếu thành phần cần cập nhật nóng, thiết kế nó với refresh scope, cơ chế rebind phù hợp hoặc API cấu hình lại riêng. Nếu không có cách cập nhật an toàn, cần restart instance.
+A singleton using `@Value` in a constructor or field usually retains the value injected when the bean was created. An Environment change does not re-run the constructor and does not reassign that field. If a component needs hot updates, design it with refresh scope, a suitable rebinding mechanism, or a dedicated reconfiguration API. If there is no safe way to update it at runtime, restart the instance.
 
-## 8. Giới hạn của refresh
+## 8. Limitations of Refresh
 
-Không phải mọi cấu hình đều có thể thay đổi trong tiến trình đang chạy. Các thay đổi sau thường cần restart hoặc redeploy:
+Not all configurations can be changed within a running process. The following changes typically require a restart or redeploy:
 
-- Cổng server hoặc địa chỉ bind socket đã được mở.
-- SSL context, chứng chỉ hoặc listener chỉ được khởi tạo lúc startup.
-- Điều kiện tạo bean và auto-configuration đã được đánh giá khi ApplicationContext khởi tạo.
-- Thread pool, connection pool hoặc HTTP client không có API reconfigure an toàn.
-- Biến môi trường của process/container, JVM arguments hoặc deployment manifest được cấp lúc tạo instance.
-- Mã nguồn, dependency hoặc image ứng dụng thay đổi.
+- Server port or socket bind address already opened.
+- SSL context, certificates, or listeners initialized only at startup.
+- Bean creation conditions and auto-configuration evaluated when the ApplicationContext was initialized.
+- Thread pools, connection pools, or HTTP clients without a safe reconfigure API.
+- Process/container environment variables, JVM arguments, or deployment manifests provided at instance creation.
+- Changes to source code, dependencies, or application images.
 
-Trước khi dùng refresh cho một key, xác định bean và tài nguyên nào tiêu thụ key đó. Nếu chỉ có Environment thay đổi nhưng tài nguyên vẫn giữ giá trị cũ, hãy chọn restart/redeploy thay vì liên tục gọi refresh.
+Before using refresh for a key, identify which beans and resources consume that key. If only the Environment changes while the underlying resource retains the old value, choose a restart/redeploy instead of repeatedly calling refresh.
 
-## 9. Xác minh sau khi gọi refresh
+## 9. Post-Refresh Verification
 
-Một quy trình xác minh có thể thực hiện theo thứ tự:
+A verification workflow can be performed in order:
 
-1. **Kiểm tra nguồn:** gọi Config Server và xác nhận đúng application, profile, label cùng giá trị mới.
-2. **Gọi refresh:** gửi POST đến đúng instance và lưu HTTP status cùng response key.
-3. **Đọc Environment:** kiểm tra các key quan trọng ở client qua Actuator `env` hoặc công cụ nội bộ được bảo vệ.
-4. **Kiểm tra bean:** xác nhận `@RefreshScope` target được tạo lại hoặc `@ConfigurationProperties` đã rebind.
-5. **Kiểm tra nghiệp vụ:** gọi chức năng có sử dụng cấu hình và quan sát hành vi thực tế.
-6. **Kiểm tra instance khác:** xác minh tất cả replica đã nhận thay đổi nếu mục tiêu là cập nhật toàn bộ dịch vụ.
+1. **Check the source:** call the Config Server and confirm the exact application, profile, label, and new values.
+2. **Call refresh:** send POST to the target instance and record the HTTP status and changed keys response.
+3. **Read the Environment:** check key properties on the client via Actuator `env` or a secured internal tool.
+4. **Verify beans:** confirm that `@RefreshScope` targets are recreated or `@ConfigurationProperties` beans have rebound.
+5. **Verify business behavior:** invoke the functionality that uses the configuration and observe actual behavior.
+6. **Verify other instances:** confirm all replicas have received the change if the goal is to update the entire service.
 
-Không ghi secret vào log hoặc response chẩn đoán. Khi cần xác minh một credential, chỉ kiểm tra trạng thái có/không hoặc metadata an toàn; không in giá trị thật.
+Do not log secrets or include them in diagnostic responses. When verifying a credential, check only presence/absence or safe metadata; do not print actual values.
 
-## 10. Bảo vệ endpoint refresh
+## 10. Securing the Refresh Endpoint
 
-`POST /actuator/refresh` có thể thay đổi hành vi ứng dụng. Người không được phép gọi endpoint có thể thay đổi feature flag, timeout hoặc cấu hình tích hợp của dịch vụ. Do đó:
+`POST /actuator/refresh` can change application behavior. Unauthorized callers could alter feature flags, timeouts, or service integration settings. Therefore:
 
-- Chỉ expose endpoint `refresh` nếu thật sự cần.
-- Giới hạn truy cập bằng mạng quản trị, xác thực và phân quyền.
-- Chỉ cấp quyền refresh cho vai trò vận hành được ủy quyền.
-- Dùng HTTPS/TLS khi gọi qua mạng.
-- Không mở management port ra Internet công cộng.
-- Theo dõi ai gọi refresh, thời điểm, instance và kết quả; tránh ghi giá trị bí mật.
-- Xử lý CSRF có phạm vi hẹp và phù hợp với cơ chế xác thực của endpoint.
+- Expose the `refresh` endpoint only if genuinely needed.
+- Restrict access using a management network, authentication, and authorization.
+- Grant refresh permissions only to authorized operational roles.
+- Use HTTPS/TLS when calling over the network.
+- Do not expose the management port to the public Internet.
+- Audit who called refresh, when, on which instance, and the outcome; avoid logging secret values.
+- Handle CSRF with a narrow scope appropriate to the endpoint's authentication mechanism.
 
-Nếu dùng Spring Security, cấu hình quyền cụ thể cho endpoint quản trị trong `SecurityFilterChain`. Tránh loại bỏ toàn bộ security chỉ để curl POST thành công. Tùy phiên bản và cấu hình, Actuator endpoint có thể cần quyền truy cập riêng và CSRF token.
+If using Spring Security, configure specific permissions for management endpoints in `SecurityFilterChain`. Avoid stripping all security just so a curl POST succeeds. Depending on the version and configuration, Actuator endpoints may require dedicated access permissions and a CSRF token.
 
-## 11. Lỗi thường gặp và cách xử lý
+## 11. Common Errors and Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể có | Cách kiểm tra |
+| Symptom | Possible cause | What to check |
 |---|---|---|
-| `404 Not Found` | Endpoint chưa được expose, sai base path hoặc management port | Kiểm tra `management.endpoints.web.exposure.include`, `base-path`, `management.server.port` |
-| `401 Unauthorized` | Thiếu hoặc sai thông tin xác thực | Kiểm tra cơ chế authentication và credential của vai trò vận hành |
-| `403 Forbidden` | Không đủ quyền hoặc POST bị CSRF chặn | Kiểm tra authorization rules và CSRF policy cho endpoint |
-| `405 Method Not Allowed` | Gọi bằng GET thay vì POST hoặc proxy chặn method | Dùng `POST` và kiểm tra reverse proxy/gateway |
-| Response `[]` | Environment không phát hiện key khác | Kiểm tra Config Server response, application/profile/label và commit mới |
-| Có key trong response nhưng bean không đổi | Bean không hỗ trợ refresh/rebind hoặc đã copy giá trị vào tài nguyên | Kiểm tra scope, binding và vòng đời bean |
-| Một instance đổi, instance khác không đổi | Chỉ gọi refresh một replica | Gọi từng instance hoặc triển khai Spring Cloud Bus |
-| Refresh lỗi khi lấy cấu hình | Config Server không truy cập được hoặc backend lỗi | Kiểm tra log client, URL, kết nối và response server |
+| `404 Not Found` | Endpoint not exposed, wrong base path, or wrong management port | Check `management.endpoints.web.exposure.include`, `base-path`, `management.server.port` |
+| `401 Unauthorized` | Missing or invalid authentication credentials | Check authentication mechanism and operational role credentials |
+| `403 Forbidden` | Insufficient permissions or POST blocked by CSRF | Check authorization rules and CSRF policy for the endpoint |
+| `405 Method Not Allowed` | Called with GET instead of POST, or proxy blocks the method | Use `POST` and check reverse proxy/gateway |
+| Response `[]` | Environment detected no different keys | Check Config Server response, application/profile/label, and new commit |
+| Keys in response, but bean unchanged | Bean does not support refresh/rebind or copied value into a resource | Check scope, binding, and bean lifecycle |
+| One instance updates, others do not | Refresh called on only one replica | Call each instance or deploy Spring Cloud Bus |
+| Refresh fails while fetching config | Config Server unreachable or backend error | Check client logs, URL, connectivity, and server response |
 
-## 12. Khi nào cần Spring Cloud Bus?
+## 12. When Is Spring Cloud Bus Needed?
 
-Endpoint `/actuator/refresh` chỉ tác động instance nhận POST. Với hệ thống nhiều replica, gọi thủ công từng instance khó bảo đảm tất cả đều nhận thay đổi. Spring Cloud Bus có thể phát sự kiện refresh qua message broker để các client tham gia bus cùng làm mới Environment.
+The `/actuator/refresh` endpoint affects only the instance receiving the POST. In multi-replica systems, manually calling each instance makes it hard to ensure all receive the change. Spring Cloud Bus can broadcast refresh events through a message broker so clients participating in the bus refresh their Environments together.
 
-Bus không thay thế việc kiểm tra kết quả ở từng instance. Mỗi client vẫn phải truy cập được Config Server và bean vẫn cần hỗ trợ rebind hoặc refresh scope. Nếu thay đổi yêu cầu tạo lại socket, connection pool hoặc bean không thể refresh an toàn, cần rolling restart/redeploy.
+Bus does not replace verifying the outcome on each instance. Each client must still be able to reach the Config Server, and beans still need to support rebinding or refresh scope. If a change requires recreating sockets, connection pools, or beans that cannot safely refresh, perform a rolling restart/redeploy.
 
-## 13. Checklist vận hành một lần refresh
+## 13. Refresh Operations Checklist
 
-- Cấu hình mới đã được commit hoặc publish vào đúng backend.
-- Config Server đã trả về giá trị mới cho đúng application/profile/label.
-- Client đang dùng đúng Config Server URL và label.
-- Endpoint `refresh` được expose có chủ đích và bảo vệ bằng xác thực/phân quyền.
-- Request dùng HTTP POST đến đúng management port/base path.
-- HTTP status và danh sách key thay đổi đã được ghi nhận.
-- Environment, bean và hành vi nghiệp vụ đã được xác minh.
-- Các replica còn lại đã được refresh hoặc có kế hoạch restart/redeploy.
-- Có phương án rollback cấu hình nếu thay đổi gây lỗi.
+- The new configuration has been committed or published to the right backend.
+- The Config Server returns the new values for the right application/profile/label.
+- The client uses the correct Config Server URL and label.
+- The `refresh` endpoint is intentionally exposed and protected by authentication/authorization.
+- The request uses HTTP POST to the right management port/base path.
+- HTTP status and the list of changed keys have been recorded.
+- Environment, beans, and business behavior have been verified.
+- Remaining replicas have been refreshed or scheduled for restart/redeploy.
+- A configuration rollback plan is in place if the change causes errors.
 
-`POST /actuator/refresh` là thao tác yêu cầu một Config Client đọc lại cấu hình và công bố các key được phát hiện thay đổi. Hãy dùng danh sách key như một tín hiệu chẩn đoán, sau đó xác minh Environment, bean và chức năng thực tế. Khi kết hợp với bảo vệ endpoint, giám sát từng instance và phương án restart cho các cấu hình không thể cập nhật nóng, quy trình refresh sẽ dễ kiểm soát và an toàn hơn.
+`POST /actuator/refresh` is the operation that instructs a Config Client to re-read configuration and report the keys detected as changed. Use the key list as a diagnostic signal, then verify the Environment, beans, and actual functionality. Combined with endpoint protection, per-instance monitoring, and a restart plan for non-hot-reloadable properties, the refresh workflow becomes far more controllable and safe.

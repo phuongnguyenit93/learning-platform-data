@@ -1,68 +1,68 @@
-# Metadata của repository, entity và kiểu kết quả
+# Metadata of Repositories, Entities, and Result Types
 
-## 1. Proxy cần biết nhiều hơn tên phương thức
+## 1. The Proxy Needs to Know More Than the Method Name
 
-Một repository có thể khai báo:
+A repository can declare:
 
 ```java
 Page<ProductSummary> findByActiveTrue(Pageable pageable);
 ```
 
-Để xử lý lời gọi này, hạ tầng cần biết:
+To handle this call, the infrastructure needs to know:
 
-- Repository quản lý domain nào và kiểu ID nào.
-- Phương thức thuộc nhóm CRUD, truy vấn hay phần triển khai mở rộng.
-- Domain có những thuộc tính nào và chúng được lưu bằng tên gì.
-- Pageable là tham số điều khiển phân trang hay một giá trị cần đưa vào điều kiện.
-- Kết quả là một Page chứa projection, thay vì một entity đơn lẻ.
+- Which domain type and ID type the repository manages.
+- Whether the method belongs to CRUD, queries, or an extension implementation.
+- Which properties the domain has and under what names they are stored.
+- Whether Pageable is a pagination control parameter or a value to bind into criteria.
+- That the result is a Page containing projections rather than a single entity.
 
-Các thông tin mô tả cấu trúc, kiểu và hợp đồng đó được gọi là **metadata**.
+The information describing structure, types, and contracts is called **metadata**.
 
-Trong module **SPRING_DATA_COMMONS**, metadata giúp hạ tầng repository tái sử dụng những quy tắc chung cho CRUD, derived query, phân trang, projection, Query by Example và auditing. Store module bổ sung thông tin và cách thực thi theo kho dữ liệu.
+In the **SPRING_DATA_COMMONS** module, metadata lets the repository infrastructure reuse shared rules for CRUD, derived queries, pagination, projections, Query by Example, and auditing. Store modules add data-store-specific information and execution behavior.
 
-Bài này phân biệt ba nhóm trọng tâm:
+This lesson distinguishes three central groups:
 
-1. Metadata của repository.
-2. Metadata của entity và thuộc tính.
-3. Metadata của phương thức, tham số và kiểu kết quả.
+1. Repository metadata.
+2. Entity and property metadata.
+3. Method, parameter, and result-type metadata.
 
-## 2. Metadata khác với dữ liệu đang được lưu
+## 2. Metadata Differs from Stored Data
 
-| Thông tin | Thuộc nhóm nào? |
+| Information | Which group? |
 | --- | --- |
-| Repository quản lý Product | Metadata repository |
-| ID của Product có kiểu String | Metadata kiểu/định danh |
-| Thuộc tính name ánh xạ sang product_name | Metadata mapping |
-| Phương thức trả Page<ProductSummary> | Metadata kết quả |
-| SKU của một sản phẩm bằng KEY-001 | Giá trị dữ liệu của một instance |
-| Sản phẩm đang có giá 1.200.000 VND | Giá trị dữ liệu |
-| createdAt của một bản ghi là một thời điểm cụ thể | Dữ liệu auditing |
-| Một thuộc tính được đánh dấu là thời điểm tạo | Metadata auditing |
+| Repository manages Product | Repository metadata |
+| Product's ID has type String | Type/identifier metadata |
+| Property name maps to product_name | Mapping metadata |
+| Method returns Page<ProductSummary> | Result metadata |
+| A product's SKU equals KEY-001 | Data value of an instance |
+| The product currently costs 1,200,000 VND | Data value |
+| createdAt of a record is a specific timestamp | Auditing data |
+| A property is marked as the creation timestamp | Auditing metadata |
 
-Metadata mô tả cách hiểu dữ liệu và hợp đồng truy cập. Nó không phải toàn bộ nội dung bản ghi trong cơ sở dữ liệu.
+Metadata describes how data is interpreted and the access contract. It is not the full contents of records in the database.
 
-Một số abstraction kết hợp metadata với instance để đưa ra quyết định, chẳng hạn xác định đối tượng mới dựa vào ID hoặc version. Điều đó vẫn không làm metadata trở thành bản sao dữ liệu lưu trữ.
+Some abstractions combine metadata with an instance to make a decision, such as determining whether an object is new based on its ID or version. Even then, metadata does not become a copy of stored data.
 
-## 3. Bản đồ các abstraction thường gặp
+## 3. Map of Common Abstractions
 
-| Abstraction | Câu hỏi chính |
+| Abstraction | Primary question |
 | --- | --- |
-| RepositoryMetadata | Interface repository quản lý domain và ID nào? |
-| RepositoryInformation | Repository được ghép với base implementation và các phương thức thế nào? |
-| PersistentEntity | Kiểu domain có cấu trúc mapping và các thuộc tính gì? |
-| PersistentProperty | Một thuộc tính có tên, kiểu và vai trò mapping nào? |
-| EntityInformation | Lấy ID và đánh giá trạng thái mới của một instance theo chiến lược nào? |
-| QueryMethod | Phương thức truy vấn có hợp đồng tham số và kết quả gì? |
-| Parameters | Đâu là tham số bind, đâu là tham số điều khiển đặc biệt? |
-| ReturnedType và ResultProcessor | Kết quả cần được nhìn như domain, DTO hay projection nào? |
+| RepositoryMetadata | Which domain and ID types does the repository interface manage? |
+| RepositoryInformation | How is the repository composed with the base implementation and methods? |
+| PersistentEntity | What mapping structure and properties does a domain type have? |
+| PersistentProperty | What name, type, and mapping role does a property have? |
+| EntityInformation | By what strategy do we extract an ID and evaluate an instance's newness? |
+| QueryMethod | What parameter and result contract does a query method have? |
+| Parameters | Which parameters are bindable, and which are special control parameters? |
+| ReturnedType and ResultProcessor | As which domain, DTO, or projection should results be viewed? |
 
-Không cần ứng dụng trực tiếp sử dụng tất cả các abstraction này. Chúng chủ yếu phục vụ hạ tầng, tooling hoặc những phần mở rộng repository.
+An application does not need to use all of these abstractions directly. They primarily serve infrastructure, tooling, or repository extensions.
 
-Cũng không nên gộp chúng thành một đối tượng “metadata chung” rồi giả định nó biết mọi thứ từ schema đến giá trị đang nằm trong database.
+Nor should they be collapsed into a single "general metadata" object and assumed to know everything from schema to live database values.
 
-## 4. Ví dụ domain dùng để theo dõi các tầng metadata
+## 4. Domain Example Used to Trace Metadata Layers
 
-Ví dụ chính chọn một Product được mapping cho MongoDB để nhìn rõ abstraction PersistentEntity và PersistentProperty. Những hợp đồng repository và kết quả vẫn thuộc phần dùng chung của Commons.
+The primary example picks a Product mapped for MongoDB so the PersistentEntity and PersistentProperty abstractions stand out clearly. Repository and result contracts still belong to the shared Commons layer.
 
 ### 4.1. Product
 
@@ -133,9 +133,9 @@ public class Product {
 }
 ```
 
-Giá trong ví dụ là số nguyên VND, biểu diễn bằng Long để tập trung vào kiểu thuộc tính. Đây không phải yêu cầu rằng mọi domain tiền tệ phải dùng Long.
+Prices in the example are integer VND values represented as Long to keep focus on property types. This is not a requirement that every monetary domain must use Long.
 
-Tên Java name khác tên trường lưu trữ product_name. Sự khác biệt này sẽ xuất hiện trong mapping metadata.
+The Java name differs from the stored field name product_name. This difference will show up in mapping metadata.
 
 ### 4.2. Projection
 
@@ -152,7 +152,7 @@ public interface ProductSummary {
 }
 ```
 
-ProductSummary là hình dạng kết quả đọc. Nó không thay Product trở thành domain gốc của repository.
+ProductSummary is a read result shape. It does not replace Product as the repository's root domain type.
 
 ### 4.3. Repository
 
@@ -192,21 +192,21 @@ public interface ProductRepository
 }
 ```
 
-Mỗi public type đặt trong một tệp Java riêng. Các đoạn kiểm tra metadata ở những phần sau dùng chính các kiểu này.
+Each public type goes into its own Java file. Metadata inspection snippets in later sections use these exact types.
 
-Việc mô tả và đọc metadata không tự tạo repository bean hoặc kết nối MongoDB. Muốn thực thi repository thật, vẫn cần store module và cấu hình phù hợp.
+Describing and reading metadata does not by itself create repository beans or connect to MongoDB. To execute a real repository, you still need a store module and appropriate configuration.
 
-## 5. RepositoryMetadata: domain type và ID type
+## 5. RepositoryMetadata: Domain Type and ID Type
 
-### 5.1. Đọc generic trên hợp đồng repository
+### 5.1. Reading Generics on the Repository Contract
 
-Với:
+With:
 
 ```java
 CrudRepository<Product, String>
 ```
 
-hạ tầng xác định:
+the infrastructure determines:
 
 ```text
 Repository interface = ProductRepository
@@ -214,9 +214,9 @@ Domain type          = Product
 ID type              = String
 ```
 
-Đây là thông tin từ hợp đồng repository. Nó không phải kết quả của một truy vấn database.
+This comes from the repository contract. It is not the result of a database query.
 
-Có thể quan sát bằng API Commons:
+You can observe it using the Commons API:
 
 ```java
 import org.springframework.data.repository.core.RepositoryMetadata;
@@ -238,7 +238,7 @@ System.out.println(
 );
 ```
 
-Kết quả có ý nghĩa:
+Meaningful output:
 
 ```text
 ProductRepository
@@ -246,9 +246,9 @@ Product
 String
 ```
 
-Ví dụ dùng repository kế thừa Repository qua CrudRepository, phù hợp với DefaultRepositoryMetadata. Những hình thức khai báo khác có thể cần con đường tạo metadata tương ứng của hạ tầng.
+The example uses a repository extending Repository via CrudRepository, fitting DefaultRepositoryMetadata. Other declaration forms may require the infrastructure's corresponding metadata creation path.
 
-### 5.2. Generic có thể nằm qua nhiều tầng
+### 5.2. Generics Can Span Multiple Layers
 
 ```java
 import org.springframework.data.repository.NoRepositoryBean;
@@ -262,7 +262,7 @@ public interface LookupRepository<T, ID>
 }
 ```
 
-Một repository cụ thể:
+A concrete repository:
 
 ```java
 public interface ProductLookupRepository
@@ -270,73 +270,73 @@ public interface ProductLookupRepository
 }
 ```
 
-Hạ tầng cần giải quyết generic qua cây kế thừa để đi từ T, ID đến Product, String. Chỉ nhìn getReturnType của một method khai báo trên interface generic có thể cho thông tin thô hoặc kiểu chưa được giải quyết theo repository cụ thể.
+The infrastructure must resolve generics across the inheritance tree to go from T, ID to Product, String. Looking only at getReturnType of a method declared on the generic interface can yield raw or unresolved types for a concrete repository.
 
-Vì thế, công cụ tự viết không nên suy domain bằng cách lấy interface cha đầu tiên rồi ép kiểu theo một cấu trúc cố định.
+Therefore, custom tooling should not infer the domain by grabbing the first parent interface and casting according to a fixed structure.
 
-### 5.3. Domain của repository không đổi theo từng method
+### 5.3. Repository Domain Does Not Change per Method
 
-Dù ProductRepository có phương thức trả ProductSummary hoặc long, domain type của nó vẫn là Product.
+Even though ProductRepository has methods returning ProductSummary or long, its domain type remains Product.
 
-Không được suy rằng:
+Do not conclude that:
 
 ```text
-Có method trả ProductSummary
-    → repository quản lý ProductSummary
+Has a method returning ProductSummary
+    → repository manages ProductSummary
 
-Có method trả long
-    → repository quản lý Long
+Has a method returning long
+    → repository manages Long
 ```
 
-Kiểu aggregate mà repository quản lý và kiểu kết quả của một truy vấn là hai tầng khác nhau.
+The aggregate type managed by the repository and the result type of a query are two distinct layers.
 
-## 6. RepositoryInformation: metadata sau khi có thêm thông tin triển khai
+## 6. RepositoryInformation: Metadata After Adding Implementation Details
 
-RepositoryMetadata tập trung vào hợp đồng. RepositoryInformation bổ sung góc nhìn phục vụ việc ghép repository với implementation và phân loại phương thức.
+RepositoryMetadata focuses on the contract. RepositoryInformation adds a view supporting repository-to-implementation composition and method classification.
 
-Hạ tầng có thể cần biết:
+Infrastructure may need to know:
 
-- Base implementation nào thực hiện phương thức CRUD.
-- Phương thức nào thuộc phần tùy chỉnh.
-- Phương thức nào được xử lý như query method.
-- Phương thức hợp đồng tương ứng với phương thức thực thi nào.
+- Which base implementation executes CRUD methods.
+- Which methods belong to custom implementations.
+- Which methods are handled as query methods.
+- Which contract method corresponds to which executing method.
 
-Không nên tự phân loại tất cả bằng tiền tố tên:
+Do not classify everything by name prefix alone:
 
-- Một default method có thân Java không chỉ là chuỗi ký tự để tạo query.
-- Một fragment có thể cung cấp implementation cho phương thức nghiệp vụ.
-- Một phương thức kế thừa có thể được base implementation xử lý.
-- Một phương thức truy vấn có thể dùng cơ chế khai báo theo store.
+- A default method with a Java body is not just a string for building a query.
+- A fragment can supply the implementation for a business method.
+- An inherited method can be handled by the base implementation.
+- A query method can use a store-specific declaration mechanism.
 
-RepositoryInformation không phải một kho chứa dữ liệu Product. Nó mô tả cấu trúc thực hiện của repository để proxy và các thành phần liên quan phối hợp.
+RepositoryInformation is not a store holding Product data. It describes the repository's execution structure so the proxy and related components can coordinate.
 
-## 7. Metadata entity: cấu trúc mapping của domain
+## 7. Entity Metadata: Domain Mapping Structure
 
-### 7.1. PersistentEntity và PersistentProperty
+### 7.1. PersistentEntity and PersistentProperty
 
-Trong những module sử dụng mapping abstraction của Commons:
+In modules using Commons mapping abstractions:
 
-- PersistentEntity mô tả một kiểu domain.
-- PersistentProperty mô tả một thuộc tính của kiểu đó.
-- MappingContext quản lý và cung cấp metadata của các kiểu đã được nhận diện.
+- PersistentEntity describes a domain type.
+- PersistentProperty describes a property of that type.
+- MappingContext manages and supplies metadata for discovered types.
 
-Metadata có thể cho biết:
+Metadata can reveal:
 
-| Mục | Ví dụ |
+| Item | Example |
 | --- | --- |
-| Kiểu domain | Product |
-| Thuộc tính ID | id |
-| Kiểu Java của ID | String |
-| Thuộc tính name | Có kiểu String |
-| Vai trò version | Có hay không có thuộc tính version theo mapping |
-| Cách tạo instance | Constructor hoặc cơ chế tạo đối tượng phù hợp |
-| Thông tin theo store | Tên collection, tên trường lưu trữ, đặc điểm mapping |
+| Domain type | Product |
+| ID property | id |
+| Java type of ID | String |
+| Property name | Has type String |
+| Version role | Whether a version property exists per mapping |
+| Instantiation method | Constructor or appropriate object creation mechanism |
+| Store-specific info | Collection name, stored field names, mapping characteristics |
 
-Các module bổ sung metadata chuyên biệt. Với MongoDB, MongoPersistentEntity và MongoPersistentProperty mở rộng góc nhìn dùng chung bằng thông tin document.
+Modules add specialized metadata. With MongoDB, MongoPersistentEntity and MongoPersistentProperty extend the shared view with document information.
 
-### 7.2. Quan sát mapping mà không cần truy vấn dữ liệu
+### 7.2. Observing Mapping Without Querying Data
 
-Với Product ở phần trước:
+With Product from earlier:
 
 ```java
 import org.springframework.data.mongodb.core.mapping.MongoMappingContext;
@@ -373,24 +373,24 @@ if (nameProperty != null) {
 }
 ```
 
-Các thông tin có thể đối chiếu:
+Details that can be cross-checked:
 
 ```text
-Kiểu domain:             Product
-Collection được mapping: products
-Tên thuộc tính ID:       id
-Kiểu Java của ID:        String
-Tên trường ID MongoDB:   _id
-Tên trường của name:     product_name
+Domain type:            Product
+Mapped collection:      products
+ID property name:       id
+ID Java type:           String
+MongoDB ID field name:  _id
+Field name of name:     product_name
 ```
 
-Đoạn code xây mapping metadata từ kiểu Java và annotation. Nó không tạo MongoClient và không đọc các document đang tồn tại.
+The code builds mapping metadata from Java types and annotations. It does not create a MongoClient and does not read existing documents.
 
-Trong ứng dụng thực tế, nên sử dụng mapping context đã được cấu hình với các conversion và tùy chọn của ứng dụng. Một context tối giản để minh họa không thay thế toàn bộ cấu hình production.
+In a real application, use the mapping context configured with the application's conversions and options. A minimal context for illustration does not replace full production configuration.
 
-### 7.3. Nhìn qua abstraction chung
+### 7.3. Viewing Through the Shared Abstraction
 
-Có thể nhận một PersistentEntity mà không biết chi tiết MongoDB:
+You can accept a PersistentEntity without knowing MongoDB details:
 
 ```java
 import org.springframework.data.mapping.PersistentEntity;
@@ -411,27 +411,27 @@ static void printProperties(
 }
 ```
 
-Helper dùng tên và kiểu thuộc tính Java. Nếu cần collection hoặc tên trường MongoDB, phải sử dụng metadata chuyên biệt hoặc abstraction có hợp đồng tương ứng.
+The helper uses Java property names and types. If you need a collection or MongoDB field name, you must use specialized metadata or an abstraction with the corresponding contract.
 
-Đừng thêm một phép cast sang MongoPersistentProperty vào một utility được tuyên bố hỗ trợ mọi store nếu utility đó thực sự cần tính độc lập công nghệ.
+Do not add a cast to MongoPersistentProperty inside a utility claimed to support all stores if that utility genuinely needs technology independence.
 
-### 7.4. Không phải mọi store dùng một mô hình mapping giống hệt nhau
+### 7.4. Not Every Store Uses the Exact Same Mapping Model
 
-JPA có metamodel và cơ chế mapping của JPA provider. Spring Data JPA tích hợp thêm các abstraction như JpaEntityInformation.
+JPA has a metamodel and JPA provider mapping mechanisms. Spring Data JPA additionally integrates abstractions such as JpaEntityInformation.
 
-Không nên khẳng định mọi thông tin mapping JPA đều được đọc bằng MongoMappingContext, hoặc mọi store phải cung cấp cùng một loại PersistentEntity với đủ các chi tiết giống nhau.
+Do not claim all JPA mapping metadata is read via MongoMappingContext, or that every store must supply the exact same PersistentEntity kind with identical details.
 
-Commons cung cấp những điểm dùng chung; store module quyết định cách kết hợp chúng với hệ thống mapping của công nghệ đang tích hợp.
+Commons provides shared integration points; store modules decide how to connect them to the mapping system of the underlying technology.
 
-## 8. EntityInformation: dùng metadata để làm việc với một instance
+## 8. EntityInformation: Using Metadata to Work with an Instance
 
-EntityInformation thuộc góc nhìn repository về entity, thường cung cấp những khả năng như:
+EntityInformation belongs to the repository's view of an entity, typically providing capabilities such as:
 
-- Biết kiểu domain và kiểu ID.
-- Lấy ID từ một instance.
-- Đánh giá instance có được xem là mới theo chiến lược áp dụng hay không.
+- Knowing the domain type and ID type.
+- Extracting the ID from an instance.
+- Evaluating whether an instance is considered new under the applied strategy.
 
-Có thể viết một helper theo hợp đồng này:
+You can write a helper against this contract:
 
 ```java
 import org.springframework.data.repository.core.EntityInformation;
@@ -453,50 +453,50 @@ static <T, ID> void inspectState(
 }
 ```
 
-Đối tượng EntityInformation phải do hạ tầng hoặc implementation phù hợp cung cấp. Helper không tự xây được chiến lược nhận diện mới chỉ từ tên lớp.
+The EntityInformation object must be supplied by infrastructure or a matching implementation. The helper cannot build a new-entity detection strategy from the class name alone.
 
-### 8.1. isNew không có nghĩa đã kiểm tra database
+### 8.1. isNew Does Not Mean the Database Was Checked
 
-Một chiến lược có thể dựa vào:
+A strategy may rely on:
 
-- ID có giá trị hay chưa.
+- Whether the ID has a value.
 - Version.
-- Quyết định từ Persistable.
-- Metadata và quy tắc riêng của store.
+- A decision from Persistable.
+- Store-specific metadata and rules.
 
-Kết quả isNew phản ánh cách hạ tầng phân loại instance theo chiến lược đó. Không mặc định nó đã thực hiện truy vấn exists.
+The isNew result reflects how the infrastructure classifies an instance under that strategy. Do not assume it executed an exists query.
 
-Một đối tượng có ID được ứng dụng cấp trước vẫn có thể là đối tượng mới. Một đối tượng còn ID sau rollback chưa chứng minh bản ghi đã commit.
+An object with a pre-assigned ID from the application can still be a new object. An object retaining an ID after a rollback does not prove the record was committed.
 
-### 8.2. Phân biệt hai abstraction về entity
+### 8.2. Distinguishing the Two Entity Abstractions
 
-| Abstraction | Trọng tâm |
+| Abstraction | Focus |
 | --- | --- |
-| PersistentEntity | Cấu trúc thuộc tính và mapping |
-| EntityInformation | Thông tin entity phục vụ repository, gồm ID và quyết định trạng thái |
+| PersistentEntity | Property structure and mapping |
+| EntityInformation | Entity metadata for the repository, including ID and state decisions |
 
-Chúng có thể sử dụng thông tin liên quan nhưng không phải hai tên gọi thay thế hoàn toàn cho nhau.
+They may use related information, yet they are not completely interchangeable names for the same thing.
 
-Việc đọc được thuộc tính id trong mapping chưa tự chứng minh cách một implementation cụ thể sẽ quyết định insert hay update.
+Being able to read the id property in mapping does not by itself prove how a specific implementation decides between insert and update.
 
-## 9. Metadata kết quả: kiểu bao và phần tử bên trong
+## 9. Result Metadata: Wrapper Type and Inner Element
 
-### 9.1. Domain type không đủ để mô tả kết quả
+### 9.1. Domain Type Is Not Enough to Describe Results
 
-Với ProductRepository, các phương thức có thể được đọc như sau:
+With ProductRepository, the methods can be read as follows:
 
-| Chữ ký kết quả | Kiểu bao hoặc hình thức | Kiểu nội dung |
+| Result signature | Wrapper or shape | Content type |
 | --- | --- | --- |
-| Product | Một đối tượng | Product |
-| Optional<Product> | Không có hoặc có một kết quả | Product |
+| Product | Single object | Product |
+| Optional<Product> | Zero or one result | Product |
 | List<Product> | Collection | Product |
-| Page<ProductSummary> | Trang có metadata tổng | ProductSummary |
-| Slice<Product> | Phần dữ liệu có thông tin tiếp tục | Product |
-| long | Giá trị vô hướng | Số đếm theo hợp đồng method |
+| Page<ProductSummary> | Page with total metadata | ProductSummary |
+| Slice<Product> | Data slice with continuation info | Product |
+| long | Scalar value | Count per method contract |
 
-Không thể chỉ gọi getReturnType rồi kết luận toàn bộ hình dạng kết quả.
+You cannot just call getReturnType and conclude the full result shape.
 
-Với Page<ProductSummary>:
+With Page<ProductSummary>:
 
 ```text
 Repository domain = Product
@@ -504,33 +504,33 @@ Raw return type   = Page
 Element/result    = ProductSummary
 ```
 
-Ba thông tin đều đúng và phục vụ các phần khác nhau của quá trình xử lý.
+All three pieces of information are valid and serve different parts of processing.
 
-### 9.2. Kiểu bao ảnh hưởng chiến lược thực thi
+### 9.2. Wrapper Type Affects Execution Strategy
 
-Một method trả Page cho biết người gọi cần nội dung trang và metadata tổng theo hợp đồng.
+A method returning Page indicates the caller expects page content and total metadata per contract.
 
-Một method trả Slice không đưa ra cùng hợp đồng về tổng số phần tử.
+A method returning Slice does not make the same contract regarding total element count.
 
-Một method trả Optional không yêu cầu tạo một collection rỗng để biểu đạt không có dữ liệu.
+A method returning Optional does not require creating an empty collection to express missing data.
 
-Store module sử dụng thông tin này cùng query metadata để chọn cách thực thi. Nó không chỉ chạy một truy vấn bất kỳ rồi ép kiểu kết quả theo tên class Java.
+The store module uses this information together with query metadata to choose how to execute. It does not merely run an arbitrary query and cast results by Java class name.
 
-### 9.3. Kiểu kết quả không tự chứng minh ngữ nghĩa nghiệp vụ
+### 9.3. Result Type Does Not Automatically Prove Business Semantics
 
-Optional<Product> không tạo index duy nhất trên SKU.
+Optional<Product> does not create a unique index on SKU.
 
-List<Product> không tự có thứ tự theo giá nếu method hoặc Sort không yêu cầu.
+List<Product> is not automatically ordered by price unless the method or Sort requests it.
 
-Page<ProductSummary> không tự chứng minh SQL hoặc command chỉ đọc đúng ba trường.
+Page<ProductSummary> does not automatically prove the SQL or command physically reads only three fields.
 
-Metadata cho biết hợp đồng và hình dạng mà hạ tầng cần đáp ứng. Những bảo đảm về uniqueness, thứ tự và tối ưu truy vấn còn cần thiết kế và thực thi phù hợp.
+Metadata states the contract and shape the infrastructure must satisfy. Guarantees of uniqueness, ordering, and query optimization still require proper design and execution.
 
-## 10. QueryMethod: ghép thông tin method với repository
+## 10. QueryMethod: Pairing Method Metadata with the Repository
 
-### 10.1. Đọc một method có Page và projection
+### 10.1. Inspecting a Method with Page and Projection
 
-Có thể quan sát các phần của một query method bằng API Commons:
+You can inspect parts of a query method using the Commons API:
 
 ```java
 import java.lang.reflect.Method;
@@ -581,45 +581,45 @@ System.out.println(
 );
 ```
 
-Đặt đoạn code trong một phương thức khai báo hoặc xử lý ReflectiveOperationException do bước getMethod.
+Place the snippet in a method that declares or handles ReflectiveOperationException from the getMethod step.
 
-Với chữ ký đang xét, các giá trị có ý nghĩa:
+For the signature under inspection, meaningful values are:
 
 ```text
 Raw return type:       Page
-Là page query:         true
-Có Pageable:          true
-Số tham số bind:      0
-Kiểu kết quả nội dung: ProductSummary
+Is page query:         true
+Has Pageable:          true
+Bindable parameter count: 0
+Content result type:   ProductSummary
 ```
 
-Điều kiện active true nằm trong tên derived query, không đến từ một đối số giá trị của method. Pageable phục vụ điều khiển phân trang, không phải một giá trị category hay SKU để bind.
+The active true criterion resides in the derived query name, not from a value argument of the method. Pageable serves pagination control, not a category or SKU value to bind.
 
-### 10.2. Đoạn code này chưa thực thi truy vấn
+### 10.2. This Snippet Does Not Execute a Query Yet
 
-Tạo QueryMethod không tự:
+Creating a QueryMethod does not by itself:
 
-- Tạo repository proxy.
-- Tạo kết nối.
-- Chạy find.
-- Đọc dữ liệu thực tế.
-- Xác nhận store hỗ trợ mọi tổ hợp kiểu trả về.
+- Create a repository proxy.
+- Open a connection.
+- Run find.
+- Read actual data.
+- Confirm the store supports every return-type combination.
 
-Nó giúp nhìn cấu trúc hợp đồng. Factory và query implementation của store còn sử dụng các thành phần chuyên biệt để tạo, thực thi và chuyển đổi kết quả.
+It helps inspect contract structure. The store's factory and query implementation still use specialized components to create, execute, and convert results.
 
-Khi dùng các API hạ tầng trong công cụ riêng, đối chiếu chữ ký và hành vi với phiên bản Commons thực tế. Không dựa vào một constructor quan sát trên một dòng phiên bản để mặc định toàn bộ API nội bộ luôn bất biến.
+When using infrastructure APIs in custom tooling, verify signatures and behavior against the actual Commons version. Do not rely on a constructor observed on one version line to assume all internal APIs remain forever unchanged.
 
-## 11. Metadata tham số: không phải mọi đối số đều là điều kiện truy vấn
+## 11. Parameter Metadata: Not Every Argument Is a Query Condition
 
-| Tham số | Vai trò thông thường |
+| Parameter | Typical role |
 | --- | --- |
-| String sku | Giá trị bind cho điều kiện SKU |
-| String category | Giá trị bind cho điều kiện nhóm |
-| Pageable | Điều khiển phân trang và có thể mang Sort |
-| Sort | Điều khiển thứ tự khi chữ ký được hỗ trợ |
-| Class<R> khớp mẫu dynamic projection | Chọn hình dạng kết quả theo lời gọi |
+| String sku | Bound value for SKU condition |
+| String category | Bound value for category condition |
+| Pageable | Pagination control and may carry Sort |
+| Sort | Ordering control when supported by signature |
+| Class<R> matching dynamic projection pattern | Selects result shape per invocation |
 
-Ví dụ:
+Example:
 
 ```java
 Slice<Product> findByCategory(
@@ -628,15 +628,15 @@ Slice<Product> findByCategory(
 );
 ```
 
-Method có hai tham số Java nhưng chỉ category là tham số giá trị điều kiện. Pageable không biến thành điều kiện so sánh với một thuộc tính tên pageable.
+The method has two Java parameters, yet only category is a criteria value parameter. Pageable does not turn into an equality condition against a property named pageable.
 
-Vì vậy, công cụ tạo query không thể lấy tất cả args rồi lần lượt đưa vào các placeholder mà không phân loại tham số.
+Therefore, query-building tooling cannot take all args and bind them sequentially into placeholders without classifying parameters.
 
-Với dynamic projection, việc nhận diện còn phụ thuộc quan hệ generic giữa tham số Class và kiểu kết quả. Không phải mọi tham số có kiểu Class đều tự động là một projection selector.
+With dynamic projections, recognition also depends on the generic relationship between the Class parameter and the return type. Not every Class parameter automatically acts as a projection selector.
 
-## 12. Dynamic projection: kiểu kết quả còn phụ thuộc lời gọi
+## 12. Dynamic Projection: Result Type Also Depends on the Call
 
-Repository có method:
+The repository has the method:
 
 ```java
 <R> List<R> findByCategory(
@@ -645,197 +645,197 @@ Repository có method:
 );
 ```
 
-Hai lời gọi:
+Two calls:
 
 ```java
 List<Product> products = repository.findByCategory(
-        "PHU_KIEN",
+        "ACCESSORIES",
         Product.class
 );
 
 List<ProductSummary> summaries =
         repository.findByCategory(
-                "PHU_KIEN",
+                "ACCESSORIES",
                 ProductSummary.class
         );
 ```
 
-Domain của repository vẫn là Product. Giá trị Class truyền vào giúp hạ tầng xác định hình dạng nội dung cần trả ở lần gọi cụ thể.
+The repository's domain remains Product. The passed Class value lets infrastructure determine the content shape to return for that specific call.
 
-Không thể chỉ thấy raw return type là List rồi biết chắc phần tử là Product hay ProductSummary.
+You cannot look solely at the raw return type List and know whether elements are Product or ProductSummary.
 
-### 12.1. Kiểu generic và type token phục vụ hai việc liên quan
+### 12.1. Generic Types and Type Tokens Serve Two Related Purposes
 
-Ở cấp Java, R giúp compiler giữ quan hệ giữa Class<R> và List<R>.
+At the Java level, R lets the compiler preserve the relationship between Class<R> and List<R>.
 
-Ở runtime, đối tượng Class được truyền vào mang thông tin lựa chọn cụ thể. Hạ tầng không tự đọc được toàn bộ ý định của caller chỉ nhờ tên biến nhận kết quả.
+At runtime, the passed Class object carries the concrete selection info. Infrastructure cannot read the caller's full intent merely from the name of the variable receiving the result.
 
-ResultProcessor và metadata về kiểu trả về có thể được điều chỉnh theo dynamic projection trong ngữ cảnh lời gọi.
+ResultProcessor and returned-type metadata can be adjusted for dynamic projection within the call context.
 
-### 12.2. Không phải thay đổi domain metadata
+### 12.2. Not a Change to Domain Metadata
 
-Dynamic projection thay cách nhìn kết quả đọc, không làm repository chuyển sang quản lý một aggregate khác.
+Dynamic projection changes how read results are viewed, without switching the repository to manage a different aggregate.
 
-Không vì method trả ProductSummary mà:
+A method returning ProductSummary does not cause the repository to:
 
-- Tạo collection riêng cho ProductSummary.
-- Thay kiểu ID của ProductRepository.
-- Biến ProductSummary thành đối tượng để lưu qua save của repository.
-- Bỏ qua mapping của Product khi tạo query.
+- Create a separate collection for ProductSummary.
+- Change the ID type of ProductRepository.
+- Turn ProductSummary into an object saved through the repository's save method.
+- Ignore Product's mapping when constructing queries.
 
-Các giới hạn projection vẫn theo store và dạng truy vấn thực tế.
+Projection limitations still follow the store and actual query form.
 
-## 13. Metadata tham gia luồng proxy như thế nào?
+## 13. How Metadata Participates in the Proxy Flow
 
-Có thể hình dung luồng khái niệm:
+You can picture the conceptual flow:
 
 ```text
 Repository interface
         |
         v
-Giải quyết domain type, ID type, interface hierarchy
+Resolve domain type, ID type, interface hierarchy
         |
         v
-Ghép base implementation và fragment
+Compose base implementation and fragments
         |
         v
-Diễn giải query method, parameters, returned type
+Interpret query method, parameters, returned type
         |
         v
-Kết hợp mapping metadata của store
+Combine store mapping metadata
         |
         v
-Repository proxy nhận một lời gọi
+Repository proxy receives a call
         |
         v
-Phân loại đối số: bind / phân trang / sort / projection
+Classify arguments: bind / pagination / sort / projection
         |
         v
-Store thực hiện truy cập dữ liệu
+Store executes data access
         |
         v
-Mapping, projection và bao kết quả theo hợp đồng
+Mapping, projection, and result wrapping per contract
 ```
 
-Thời điểm xây từng phần có thể phụ thuộc cách khởi tạo và cấu hình. Không nên hiểu sơ đồ là toàn bộ metadata đều được dựng lại từ đầu trong mỗi lần gọi.
+When each part is constructed can depend on initialization mode and configuration. Do not interpret the diagram as rebuilding all metadata from scratch on every single call.
 
-### 13.1. Metadata định hướng, store thực thi
+### 13.1. Metadata Guides, Store Executes
 
-Với Page<ProductSummary>, hạ tầng cần phối hợp:
+With Page<ProductSummary>, the infrastructure needs to coordinate:
 
-- Domain Product để biết nguồn truy vấn.
-- Mapping thuộc tính để tạo truy vấn đúng.
-- Pageable để giới hạn và sắp xếp.
-- Projection để biểu đạt dữ liệu người gọi cần.
-- Chiến lược page để cung cấp metadata tổng theo hợp đồng.
+- Domain Product to know the query source.
+- Property mapping to construct valid queries.
+- Pageable for limiting and sorting.
+- Projection to express the data the caller needs.
+- Page strategy to supply total metadata per contract.
 
-Commons không tự chuyển mọi yêu cầu thành SQL hoặc MongoDB command. Store module và hạ tầng bên dưới thực hiện phần chuyển đổi cụ thể.
+Commons does not automatically convert every request into SQL or a MongoDB command. The store module and underlying infrastructure perform the concrete translation.
 
-### 13.2. Không gán mọi trách nhiệm cho ResultProcessor
+### 13.2. Do Not Assign Every Responsibility to ResultProcessor
 
-ResultProcessor hỗ trợ việc nhìn và xử lý kết quả theo ReturnedType, bao gồm projection trong các trường hợp được hỗ trợ.
+ResultProcessor supports viewing and processing results according to ReturnedType, including projections in supported cases.
 
-Nó không tự mở kết nối, chạy count, tạo index hoặc bảo đảm transaction. Việc trả một Page hoàn chỉnh còn cần cơ chế thực thi truy vấn và thông tin phân trang tương ứng.
+It does not open connections, run counts, create indexes, or guarantee transactions. Returning a complete Page still requires the query execution mechanism and corresponding pagination info.
 
-Tương tự, ProjectionFactory hỗ trợ tạo hình dạng projection. Nó không thay mapping domain và không tự xác nhận hiệu năng truy vấn.
+Likewise, ProjectionFactory supports building projection shapes. It does not replace domain mapping and does not automatically validate query performance.
 
-## 14. Những điều metadata không tự chứng minh
+## 14. Things Metadata Does Not Prove on Its Own
 
-| Đọc được thông tin | Không tự chứng minh |
+| Readable information | What it does NOT prove by itself |
 | --- | --- |
-| Domain type là Product | Có collection hoặc bảng chứa dữ liệu Product |
-| ID type là String | Mọi ID String đều tồn tại hoặc có định dạng nghiệp vụ hợp lệ |
-| Collection được mapping là products | Collection đã được tạo, có index hoặc có đủ quyền truy cập |
-| name được mapping thành product_name | Tất cả document cũ đều có đúng trường đó |
-| Method trả Optional<Product> | SKU có ràng buộc duy nhất |
-| Method trả Page | Mỗi lần gọi luôn có đúng hai truy vấn |
-| Method trả projection ba getter | Store chỉ đọc đúng ba trường vật lý trong mọi trường hợp |
-| Thuộc tính được đánh dấu auditing | Cơ chế auditing đã được bật và chạy trên mọi đường ghi |
-| isNew trả false | Đã truy vấn và xác nhận bản ghi tồn tại |
-| Generic giải quyết thành công | Toàn bộ mapping và kiểu trả về được store hỗ trợ |
+| Domain type is Product | A collection or table holding Product data exists |
+| ID type is String | Every String ID exists or has a valid business format |
+| Mapped collection is products | The collection is created, indexed, or accessible |
+| name is mapped to product_name | All legacy documents contain that exact field |
+| Method returns Optional<Product> | SKU has a unique constraint |
+| Method returns Page | Every invocation always runs exactly two queries |
+| Method returns a three-getter projection | The store physically reads only three fields in all cases |
+| Property is marked for auditing | Auditing is enabled and runs on every write path |
+| isNew returns false | The database was queried and confirmed the record exists |
+| Generics resolve successfully | All mappings and return types are supported by the store |
 
-Metadata Java và cấu hình mapping là một nguồn thông tin. Trạng thái vật lý của kho, dữ liệu cũ, ràng buộc, quyền truy cập và hiệu năng là các nguồn thông tin khác.
+Java metadata and mapping configuration are one source of truth. Physical store state, legacy data, constraints, permissions, and performance are separate sources of truth.
 
-Nếu cần đối chiếu schema hoặc document thực tế, phải dùng công cụ hoặc API phù hợp. Đọc PersistentEntity không phải một phép kiểm tra toàn bộ database.
+If you need to inspect actual schemas or documents, use appropriate tools or APIs. Reading PersistentEntity is not a full database verification.
 
-## 15. Những lỗi thường gặp khi tự khai thác metadata
+## 15. Common Mistakes When Exploiting Metadata Directly
 
-### 15.1. Lấy class runtime của proxy làm domain
+### 15.1. Treating the Proxy Runtime Class as the Domain
 
 ```java
 Class<?> runtimeType = repository.getClass();
 ```
 
-Class này có thể là class proxy được tạo lúc chạy. Nó không phải Product và cũng không nhất thiết có tên cố định giữa các lần chạy.
+This class may be a proxy class generated at runtime. It is not Product and does not necessarily have a stable name across runs.
 
-Không suy domain bằng tên class proxy hoặc bằng vị trí đầu tiên trong danh sách interface mà proxy thực hiện.
+Do not infer the domain from the proxy class name or from the first position in the list of interfaces the proxy implements.
 
-Ưu tiên interface repository cụ thể và các abstraction metadata mà hạ tầng cung cấp.
+Prefer the concrete repository interface and metadata abstractions provided by the infrastructure.
 
-### 15.2. Chỉ đọc raw return type
+### 15.2. Reading Only the Raw Return Type
 
-Với Page<ProductSummary>, getReturnType cho Page. Nếu công cụ dừng ở đây, nó bỏ mất kiểu nội dung và thông tin projection.
+With Page<ProductSummary>, getReturnType yields Page. If tooling stops there, it loses the content type and projection information.
 
-Nếu tự dùng reflection generic, còn phải xử lý type variable, interface kế thừa và wrapper. Các abstraction Commons giúp tổng hợp một phần công việc đó theo hợp đồng repository.
+If using generic reflection directly, you must also handle type variables, inherited interfaces, and wrappers. Commons abstractions aggregate part of that work under the repository contract.
 
-### 15.3. Dùng tên trường lưu trữ để viết derived query
+### 15.3. Writing Derived Queries Using Stored Field Names
 
-Trong domain mẫu:
+In the sample domain:
 
 ```text
-Tên thuộc tính Java: name
-Tên trường MongoDB: product_name
+Java property name: name
+MongoDB field name: product_name
 ```
 
-Derived query và Sort thường diễn đạt theo đường dẫn thuộc tính Java. Store dùng mapping để chuyển sang tên trường lưu trữ.
+Derived queries and Sort are normally expressed using Java property paths. The store uses mapping to translate to stored field names.
 
-Không tự đặt method theo tên product_name rồi mong parser coi đó là tên thuộc tính name. Dấu gạch dưới trong phương thức truy vấn còn có ý nghĩa xử lý đường dẫn, không chỉ là một ký tự sao chép từ storage field.
+Do not name a method after product_name expecting the parser to treat it as the property name. Underscores in query methods also carry path-traversal semantics, not just character copying from storage fields.
 
-### 15.4. Tự cho rằng metadata repository sẽ sửa sai kiểu ID
+### 15.4. Assuming Repository Metadata Fixes a Wrong ID Type
 
-Nếu một repository khai báo ID Long trong khi domain được mapping với ID String, metadata repository có thể phản ánh đúng điều bạn đã khai báo là Long.
+If a repository declares ID Long while the domain is mapped with ID String, repository metadata may accurately reflect what you declared as Long.
 
-Điều đó không làm mapping domain đổi theo. Phải đối chiếu hai nguồn thông tin và sửa hợp đồng cho nhất quán.
+That does not alter the domain mapping to match. You must reconcile both sources of information and fix the contract consistently.
 
-Không trông chờ generic metadata tự biến một khai báo sai thành kiểu ID mà bạn có ý định sử dụng.
+Do not expect generic metadata to magically turn an incorrect declaration into the ID type you intended to use.
 
-### 15.5. Đánh đồng property type với biểu diễn vật lý
+### 15.5. Equating Property Type with Physical Representation
 
-PersistentProperty có thể cho biết một thuộc tính Java có kiểu Long. Cách chuyển đổi và biểu diễn trong kho còn có thể chịu ảnh hưởng bởi converter hoặc cấu hình của store.
+PersistentProperty can tell you a Java property has type Long. Conversion and representation in the store may still be influenced by converters or store configuration.
 
-Một công cụ chỉ đọc getType không nên tự nhận là đã biết đầy đủ định dạng storage và mọi quy tắc chuyển đổi.
+A tool reading only getType should not claim to know the full storage format and all conversion rules.
 
-### 15.6. Cache metadata không xét phạm vi cấu hình
+### 15.6. Caching Metadata Without Respecting Configuration Scope
 
-Hạ tầng thường có thể tái sử dụng metadata thay vì phân tích lại mỗi bản ghi.
+Infrastructure can typically reuse metadata rather than re-analyzing it per record.
 
-Nhưng metadata chỉ dựa vào kiểu repository có phạm vi khác metadata mapping phụ thuộc context, naming strategy hoặc custom conversion.
+However, metadata depending solely on repository type has a different scope from mapping metadata depending on context, naming strategy, or custom conversions.
 
-Nếu xây cache trong một thư viện mở rộng, xác định khóa và vòng đời theo đúng loại metadata. Không đưa giá trị dữ liệu của entity vào một đối tượng metadata dùng chung rồi chia sẻ giữa các request.
+If building caches in an extension library, key and scope lifecycles according to the exact metadata type. Do not place entity data values into a shared metadata object reused across requests.
 
-## 16. Chẩn đoán lỗi bằng cách chọn đúng tầng
+## 16. Diagnosing Errors by Choosing the Right Layer
 
-| Triệu chứng | Metadata hoặc cấu hình nên kiểm tra |
+| Symptom | Metadata or configuration to inspect |
 | --- | --- |
-| Không giải quyết được domain type | Interface generic, repository cụ thể và RepositoryMetadata |
-| Domain hoặc ID không nhất quán | Hợp đồng repository so với entity mapping |
-| Không tìm thấy thuộc tính trong derived query | Tên Java và đường dẫn thuộc tính |
-| Query nhận sai số tham số | Phân loại bindable/special parameter |
-| Projection thiếu hoặc sai thuộc tính | Getter, ReturnedType, mapping và mức hỗ trợ store |
-| Method không đi vào fragment mong muốn | Cấu trúc ghép implementation và phân loại method |
-| Page có kết quả nhưng tổng không đúng | Query/count, điều kiện và cơ chế phân trang theo store |
-| Auditing không có giá trị | Metadata role và cấu hình callback/listener thực tế |
-| Đọc metadata được nhưng truy vấn thất bại | Kết nối, mapping đầy đủ, hỗ trợ store và trạng thái kho |
+| Unable to resolve domain type | Generic interfaces, concrete repository, and RepositoryMetadata |
+| Domain or ID mismatch | Repository contract versus entity mapping |
+| Property not found in derived query | Java names and property paths |
+| Query receives wrong number of parameters | Bindable/special parameter classification |
+| Projection missing or wrong properties | Getters, ReturnedType, mapping, and store support level |
+| Method does not route to expected fragment | Implementation composition structure and method classification |
+| Page has results yet total is wrong | Query/count, criteria, and store pagination mechanism |
+| Auditing has no value | Metadata roles and actual callback/listener configuration |
+| Metadata reads cleanly yet query fails | Connectivity, full mapping, store support, and store state |
 
-Một lỗi có thể cần đối chiếu nhiều tầng. Ví dụ, projection có getter name hợp lệ nhưng query tùy chỉnh không cung cấp giá trị tương ứng có thể làm kết quả khác mong đợi.
+A single error may require checking multiple layers. For example, a projection with a valid getter name where a custom query fails to populate the corresponding value can produce unexpected results.
 
-Không chỉ thay một annotation ở entity nếu nguyên nhân nằm ở chữ ký kết quả hoặc implementation query.
+Do not merely tweak an entity annotation if the root cause lies in the result signature or query implementation.
 
-## 17. Bài thực hành đối chiếu ba nhóm metadata
+## 17. Hands-On Exercise Comparing the Three Metadata Groups
 
-### Bước 1: kiểm tra hợp đồng repository
+### Step 1: Inspect the Repository Contract
 
-Tạo RepositoryMetadata cho ProductRepository và ghi nhận:
+Create RepositoryMetadata for ProductRepository and note:
 
 ```text
 Repository interface = ProductRepository
@@ -843,94 +843,93 @@ Domain type          = Product
 ID type              = String
 ```
 
-Lặp lại với ProductLookupRepository để thấy generic vẫn được giải quyết qua interface trung gian.
+Repeat with ProductLookupRepository to see generics still resolve across an intermediate interface.
 
-Các bước này đọc cấu trúc Java, không yêu cầu Product đã có bản ghi trong MongoDB.
+These steps inspect Java structure and do not require Product records to exist in MongoDB.
 
-### Bước 2: kiểm tra mapping entity
+### Step 2: Inspect Entity Mapping
 
-Dùng MongoMappingContext của ví dụ và đối chiếu:
+Use MongoMappingContext from the example and verify:
 
-- Product được mapping tới products.
-- id là thuộc tính ID có kiểu String.
-- Trường lưu trữ của ID là _id.
-- name được mapping thành product_name.
+- Product is mapped to products.
+- id is the ID property with type String.
+- The stored field for ID is _id.
+- name is mapped to product_name.
 
-Giải thích vì sao những thông tin này không chứng minh collection đang có index hoặc document.
+Explain why these details do not prove the collection currently contains indexes or documents.
 
-### Bước 3: kiểm tra metadata kết quả
+### Step 3: Inspect Result Metadata
 
-Đọc method findByActiveTrue có tham số Pageable:
+Inspect findByActiveTrue with parameter Pageable:
 
-- Raw return type là Page.
-- Kiểu nội dung là ProductSummary.
-- Domain của repository vẫn là Product.
-- Có một tham số Pageable.
-- Không có tham số giá trị điều kiện để bind từ caller ở chữ ký này.
+- Raw return type is Page.
+- Content type is ProductSummary.
+- Repository domain remains Product.
+- There is one Pageable parameter.
+- There are zero criteria value parameters to bind from the caller in this signature.
 
-Phân biệt điều kiện active true được biểu đạt trong tên method với cách provider có thể thể hiện hằng boolean trong truy vấn vật lý.
+Distinguish the active true condition expressed in the method name from how a provider might represent boolean literals in a physical query.
 
-### Bước 4: phân loại tham số
+### Step 4: Classify Parameters
 
-Với findByCategory(String, Pageable):
-
-```text
-category → giá trị điều kiện
-pageable → thông tin điều khiển phân trang
-```
-
-Với findByCategory(String, Class<R>):
+With findByCategory(String, Pageable):
 
 ```text
-category   → giá trị điều kiện
-resultType → lựa chọn dynamic projection khi khớp hợp đồng
+category → criteria value
+pageable → pagination control info
 ```
 
-Giải thích vì sao không thể bind toàn bộ đối số Java theo cùng một quy tắc.
+With findByCategory(String, Class<R>):
 
-### Bước 5: chỉ sau đó mới thử thực thi qua store
+```text
+category   → criteria value
+resultType → dynamic projection selection when matching contract
+```
 
-Khi đã có MongoDB và repository được cấu hình:
+Explain why all Java arguments cannot be bound using the same rule.
 
-1. Nạp vài Product với SKU, nhóm và trạng thái đã biết.
-2. Gọi truy vấn trả entity và truy vấn trả ProductSummary.
-3. Đối chiếu các trường giá trị.
-4. Quan sát command khi cần để xác nhận cách lấy dữ liệu.
-5. Giữ riêng kết luận từ metadata và kết luận từ lần truy vấn thực tế.
+### Step 5: Only Then Try Executing Against the Store
 
-Một phép đọc metadata thành công không phải kết quả kiểm tra kết nối. Một truy vấn trả dữ liệu đúng cũng chưa tự chứng minh mọi tổ hợp projection hoặc phân trang được hỗ trợ.
+Once MongoDB and repositories are configured:
 
-## 18. Các câu hỏi cần tự trả lời được
+1. Insert several Products with known SKU, category, and state.
+2. Call a query returning the entity and a query returning ProductSummary.
+3. Compare the field values.
+4. Observe commands when needed to verify how data is fetched.
+5. Keep conclusions from metadata separate from conclusions from an actual query run.
 
-**Vì sao repository quản lý Product nhưng method có thể trả ProductSummary?**
+A successful metadata read is not a connection test. A query returning valid data also does not by itself prove every projection or pagination combination is supported.
 
-Vì domain type mô tả đối tượng gốc mà repository quản lý, còn returned type mô tả hình dạng kết quả của một method cụ thể.
+## 18. Questions You Should Be Able to Answer Yourself
 
-**Vì sao getReturnType trả Page vẫn chưa đủ?**
+**Why does the repository manage Product yet a method can return ProductSummary?**
 
-Vì nó chỉ là kiểu thô của wrapper, chưa cho toàn bộ thông tin về phần tử, projection và generic trong ngữ cảnh repository.
+Because the domain type describes the root aggregate managed by the repository, while the returned type describes the result shape of a specific method.
 
-**PersistentEntity có chứa toàn bộ bản ghi Product không?**
+**Why is getReturnType returning Page still insufficient?**
 
-Không. Nó mô tả cấu trúc mapping; giá trị của từng instance là dữ liệu khác.
+Because it is only the wrapper's raw type and does not give full information about elements, projections, and generics in the repository context.
 
-**EntityInformation.isNew có phải một truy vấn tồn tại không?**
+**Does PersistentEntity hold an entire Product record?**
 
-Không mặc định. Nó đánh giá trạng thái theo chiến lược, có thể dựa vào ID, version hoặc Persistable.
+No. It describes mapping structure; each instance's values are separate data.
 
-**Pageable có được tính như một giá trị lọc thông thường không?**
+**Is EntityInformation.isNew an existence query?**
 
-Không. Nó là tham số điều khiển đặc biệt trong các chữ ký được hỗ trợ.
+Not by default. It evaluates state per strategy, which may rely on ID, version, or Persistable.
 
-**Có thể dùng MongoMappingContext để mô tả toàn bộ mapping JPA không?**
+**Is Pageable treated like a regular filter value?**
 
-Không. JPA có hệ thống metamodel và tích hợp riêng; cần dùng abstraction phù hợp với store.
+No. It is a special control parameter in supported signatures.
 
-## 19. Điều cần giữ khi đọc hạ tầng repository
+**Can MongoMappingContext be used to describe all JPA mappings?**
 
-Luôn tách ba câu hỏi: repository quản lý kiểu nào, entity được mapping ra sao và từng method cần trả hình dạng kết quả gì.
+No. JPA has its own metamodel and integration; use the abstraction appropriate for the store.
 
-RepositoryMetadata, metadata entity và QueryMethod bổ sung cho nhau. Chúng giúp proxy hiểu hợp đồng và chọn đường xử lý, còn store module cùng hạ tầng bên dưới thực hiện truy vấn, chuyển đổi và truy cập dữ liệu.
+## 19. What to Keep in Mind When Reading Repository Infrastructure
 
-Sự phân biệt này giúp bạn mở rộng repository, xử lý projection, phân trang, QBE và auditing mà không nhầm cấu trúc Java với trạng thái thực tế của kho dữ liệu.
+Always separate three questions: which type the repository manages, how the entity is mapped, and what result shape each method needs to return.
 
+RepositoryMetadata, entity metadata, and QueryMethod complement one another. They help the proxy understand the contract and choose a handling path, while the store module and underlying infrastructure execute queries, conversions, and data access.
+
+This distinction lets you extend repositories and work with projections, pagination, QBE, and auditing without confusing Java structure with the actual state of the data store.

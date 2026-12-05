@@ -1,60 +1,60 @@
-# Vòng đời bản ghi
+# Record Lifecycle
 
-Trong module **SPRING_MODULITH_APPLICATION_EVENTS**, application events giúp các module Spring Modulith giao tiếp qua sự kiện nghiệp vụ, giảm phụ thuộc trực tiếp và bảo vệ ranh giới module. Publisher công bố sự kiện; listener phản ứng với sự kiện, thường sau khi transaction nghiệp vụ đã commit. **Event Publication Registry** bổ sung khả năng theo dõi việc giao từng sự kiện đến từng transactional listener để ứng dụng biết listener nào đã xử lý xong và listener nào còn cần được khôi phục.
+In the **SPRING_MODULITH_APPLICATION_EVENTS** module, application events help Spring Modulith modules communicate via business events, reducing direct coupling and protecting module boundaries. Publishers emit events; listeners react to events, typically after the business transaction has committed. The **Event Publication Registry** adds tracking for delivering each event to each transactional listener so the application knows which listeners finished processing and which still require recovery.
 
-Hiểu đúng vòng đời của một publication record là nền tảng để cấu hình retry, kiểm thử và quan sát giao sự kiện đáng tin cậy. Cần phân biệt sự kiện nghiệp vụ với bản ghi publication: sự kiện mô tả điều đã xảy ra trong nghiệp vụ, còn publication record mô tả việc chuyển sự kiện đó đến một listener cụ thể.
+Understanding a publication record's lifecycle accurately is the foundation for configuring retries, testing, and observing reliable event delivery. Distinguish the business event from the publication record: the event describes what happened in the business domain, whereas the publication record describes delivering that event to one specific listener.
 
-## 1. Sự kiện, listener và publication record
+## 1. Event, Listener, and Publication Record
 
-Ví dụ, khi đơn hàng được xác nhận, module Order công bố sự kiện nghiệp vụ **OrderConfirmed**. Module Inventory có thể lắng nghe để giữ hàng; module Notification có thể lắng nghe để gửi thông báo. Publisher chỉ phát ra sự kiện, không cần gọi trực tiếp các service của những module nhận.
+For example, when an order is confirmed, the Order module publishes the business event **OrderConfirmed**. The Inventory module can listen to reserve stock; the Notification module can listen to send a notification. The publisher simply emits the event without directly calling services in the receiving modules.
 
-Nếu có hai transactional listener phù hợp, registry theo dõi hai lần giao riêng biệt. Một listener có thể hoàn tất trong khi listener còn lại vẫn thất bại. Vì vậy, một sự kiện có thể tương ứng với nhiều publication record và trạng thái của từng record được quản lý độc lập.
+If there are two matching transactional listeners, the registry tracks two separate deliveries. One listener may complete while the other fails. Thus, one event can correspond to multiple publication records, and each record's status is managed independently.
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 | --- | --- |
-| Application event | Sự kiện nghiệp vụ được publisher công bố, chẳng hạn **OrderConfirmed**. |
-| Listener | Thành phần nhận và xử lý sự kiện, chẳng hạn listener của Inventory. |
-| Publication record | Bản ghi theo dõi việc giao một event đến một listener xác định. |
-| Incomplete publication | Bản ghi chưa được đánh dấu hoàn tất; có thể cần retry hoặc điều tra. |
-| Completed publication | Bản ghi đã được đánh dấu hoàn tất sau khi listener xử lý thành công. |
+| Application event | Business event published by a publisher, such as **OrderConfirmed**. |
+| Listener | Component receiving and handling the event, such as Inventory's listener. |
+| Publication record | Record tracking the delivery of one event to one identified listener. |
+| Incomplete publication | Record not yet marked completed; may need retry or investigation. |
+| Completed publication | Record marked completed after the listener succeeded. |
 
-Registry tập trung vào các transactional event listener mà Spring Modulith theo dõi, chẳng hạn listener dùng **@TransactionalEventListener** hoặc **@ApplicationModuleListener**. Một phương thức chỉ dùng **@EventListener** thông thường không tự động có cùng ngữ nghĩa theo dõi publication. Khi cần khả năng khôi phục, hãy chọn loại listener phù hợp ngay từ đầu.
+The registry focuses on transactional event listeners tracked by Spring Modulith, such as listeners using **@TransactionalEventListener** or **@ApplicationModuleListener**. A method using only a plain **@EventListener** does not automatically carry the same publication-tracking semantics. When recoverability is needed, choose the right listener type from the start.
 
-Một publication record thường mang đủ thông tin để xác định event, listener đích, thời điểm công bố và thời điểm hoàn tất. Cách lưu trữ cụ thể phụ thuộc implementation và phiên bản Spring Modulith; không nên suy luận cấu trúc bảng hay tên cột từ khái niệm ở mức API.
+A publication record typically carries enough information to identify the event, target listener, publication timestamp, and completion timestamp. Exact storage details depend on the implementation and Spring Modulith version; do not infer table structures or column names from API-level concepts.
 
-## 2. Các bước trong vòng đời
+## 2. Steps in the Lifecycle
 
-### Bước 1: Publisher công bố sự kiện
+### Step 1: Publisher Publishes the Event
 
-Publisher thường phát sự kiện trong transaction đang cập nhật trạng thái nghiệp vụ. Ví dụ, khi xác nhận đơn hàng, module Order cập nhật đơn hàng rồi công bố **OrderConfirmed**. Việc công bố sự kiện không đồng nghĩa listener đã chạy xong.
+The publisher typically emits the event inside the transaction updating business state. For instance, when confirming an order, the Order module updates the order and then publishes **OrderConfirmed**. Publishing the event does not mean listeners have finished running.
 
-### Bước 2: Registry ghi nhận từng đích nhận
+### Step 2: Registry Records Each Target Recipient
 
-Khi event phù hợp với nhiều transactional listener, registry tạo một publication cho mỗi listener. Việc tách theo listener giúp hệ thống xác định chính xác đích nào đã xử lý thành công và đích nào còn dang dở.
+When an event matches multiple transactional listeners, the registry creates one publication per listener. Separating by listener helps the system identify exactly which target succeeded and which remains unfinished.
 
-Trong luồng có transaction, publication cần được lưu bền vững cùng ranh giới transaction thích hợp. Nếu transaction nghiệp vụ rollback, ứng dụng không được để lại một publication đã commit khiến listener xử lý một thay đổi nghiệp vụ chưa từng được commit. Hãy dùng persistent store được tích hợp với transaction manager của ứng dụng và kiểm thử hành vi rollback trên cấu hình thực tế.
+In a transactional flow, publications must be durably persisted alongside the proper transaction boundary. If the business transaction rolls back, the application must not leave behind a committed publication causing a listener to process a business change that never committed. Use a persistent store integrated with the application's transaction manager and test rollback behavior on your real setup.
 
-### Bước 3: Listener được gọi sau commit
+### Step 3: Listener Invoked After Commit
 
-Với listener ở phase **AFTER_COMMIT**, Spring chỉ gọi handler sau khi transaction phát sự kiện đã commit. Điều này tránh việc module nhận xử lý một sự kiện về thay đổi nghiệp vụ sau đó bị rollback.
+With listeners in the **AFTER_COMMIT** phase, Spring only invokes the handler after the event-emitting transaction commits. This avoids receiving modules processing an event for a business change that subsequently rolled back.
 
-**@ApplicationModuleListener** là lựa chọn tiện dụng của Spring Modulith cho giao tiếp giữa các module: annotation này kết hợp listener theo transaction với xử lý bất đồng bộ và transaction riêng cho phần xử lý listener. Nếu dùng **@TransactionalEventListener** trực tiếp, hãy khai báo phase phù hợp, ví dụ **TransactionPhase.AFTER_COMMIT**, và cấu hình transaction cho phần xử lý nếu nghiệp vụ yêu cầu.
+**@ApplicationModuleListener** is Spring Modulith's convenient choice for inter-module communication: this annotation combines a transactional listener with asynchronous processing and a separate transaction for listener execution. If using **@TransactionalEventListener** directly, declare the appropriate phase, such as **TransactionPhase.AFTER_COMMIT**, and configure a transaction for processing if business logic requires one.
 
-### Bước 4: Listener hoàn tất và publication được đánh dấu
+### Step 4: Listener Completes and Publication Is Marked
 
-Khi handler xử lý thành công, registry đánh dấu publication tương ứng là completed. Từ thời điểm đó, record không còn thuộc nhóm publication đang chờ khôi phục. Nếu một event có nhiều listener, việc hoàn tất của listener A không làm publication của listener B tự động hoàn tất.
+When the handler succeeds, the registry marks the corresponding publication completed. From that point on, the record no longer belongs to the set of publications awaiting recovery. If an event has multiple listeners, listener A completing does not automatically complete listener B's publication.
 
-Với listener có transaction riêng, cần xem một lần xử lý là thành công khi phần nghiệp vụ của listener đã commit thành công. Nếu handler ném exception hoặc transaction của handler rollback, publication phải tiếp tục được xem là chưa hoàn tất để có thể xử lý lại.
+For listeners with their own transaction, an execution counts as successful once the listener's business work commits cleanly. If the handler throws an exception or the handler's transaction rolls back, the publication must remain incomplete so it can be reprocessed.
 
-### Bước 5: Lỗi hoặc tiến trình dừng để lại publication chưa hoàn tất
+### Step 5: Errors or Process Stops Leave Incomplete Publications
 
-Nếu listener ném exception, máy chủ dừng, hoặc tiến trình bị ngắt trước khi registry ghi nhận completion, publication có thể vẫn ở trạng thái incomplete. Đây là tín hiệu cho cơ chế recovery rằng lần giao đó chưa được xác nhận hoàn tất.
+If a listener throws an exception, the server stops, or the process terminates before the registry persists completion, the publication can remain in incomplete state. That signals the recovery mechanism that this delivery has not yet been confirmed complete.
 
-Một publication incomplete không tự chứng minh rằng handler chưa tạo ra bất kỳ tác động nào. Ví dụ, handler có thể gọi dịch vụ thanh toán thành công rồi tiến trình dừng trước khi ghi completion. Khi event được giao lại, tác động bên ngoài có thể bị thực hiện lần thứ hai. Vì vậy, retry phải đi cùng thiết kế idempotent.
+An incomplete publication does not by itself prove the handler never produced any effect. For instance, the handler might successfully call a payment service and then stop before recording completion. When the event is redelivered, the external effect could run a second time. Therefore, retries must pair with idempotent design.
 
-## 3. Minh họa luồng publish và xử lý
+## 3. Illustrating the Publish and Processing Flow
 
-Ví dụ dưới đây cho thấy publisher phát sự kiện trong transaction và listener của module khác xử lý sau commit. Các import và phần truy cập repository được lược bỏ để tập trung vào vòng đời event.
+The example below shows a publisher emitting an event in a transaction and another module's listener handling it after commit. Imports and repository access are omitted to focus on the event lifecycle.
 
 ~~~java
 public record OrderConfirmed(UUID orderId, Instant occurredAt) {}
@@ -69,7 +69,7 @@ class OrderService {
 
     @Transactional
     public void confirm(UUID orderId) {
-        // Tải đơn hàng và cập nhật trạng thái trong transaction hiện tại.
+        // Load order and update status inside current transaction.
         // orderRepository.markConfirmed(orderId);
 
         events.publishEvent(new OrderConfirmed(orderId, Instant.now()));
@@ -91,9 +91,9 @@ class ReserveInventoryOnOrderConfirmed {
 }
 ~~~
 
-Trong ví dụ, Order không cần biết Inventory triển khai việc giữ hàng ra sao. Khi transaction xác nhận đơn hàng commit, listener mới được thực thi theo cơ chế của **@ApplicationModuleListener**. Registry theo dõi publication đến listener đó và đánh dấu hoàn tất khi lần xử lý thành công.
+In the example, Order does not need to know how Inventory implements stock reservation. Only once the order-confirmation transaction commits does the listener run under **@ApplicationModuleListener** mechanics. The registry tracks the publication to that listener and marks completion when processing succeeds.
 
-Luồng khái quát:
+High-level flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -104,109 +104,109 @@ sequenceDiagram
     participant I as Inventory listener
 
     O->>E: publish OrderConfirmed
-    E->>R: Ghi nhận publication cho listener
-    R->>DB: Lưu publication chưa hoàn tất
-    O->>DB: Commit transaction nghiệp vụ
-    E-->>I: Gọi listener sau commit
-    I->>I: Xử lý nghiệp vụ Inventory
-    alt Xử lý thành công
-        I->>R: Xác nhận publication hoàn tất
-        R->>DB: Lưu completion
-    else Có exception hoặc tiến trình dừng
-        Note over R,DB: Publication vẫn incomplete
+    E->>R: Record publication for listener
+    R->>DB: Persist incomplete publication
+    O->>DB: Commit business transaction
+    E-->>I: Invoke listener after commit
+    I->>I: Execute Inventory business logic
+    alt Processing succeeds
+        I->>R: Confirm publication completed
+        R->>DB: Persist completion
+    else Exception or process stops
+        Note over R,DB: Publication remains incomplete
     end
 ~~~
 
-Sơ đồ thể hiện ý nghĩa của vòng đời; chi tiết thứ tự gọi nội bộ và cách phối hợp transaction phụ thuộc adapter lưu trữ cùng cấu hình ứng dụng.
+The diagram illustrates the lifecycle semantics; internal call ordering details and transaction coordination depend on the storage adapter and application configuration.
 
-## 4. Đọc trạng thái của publication
+## 4. Reading Publication Status
 
-Ở góc độ vận hành, có thể phân loại record theo các trạng thái sau. **Processing** trong bảng là trạng thái quan sát của handler, không nhất thiết là một giá trị trạng thái được lưu thành cột riêng trong mọi implementation.
+From an operational perspective, records can be classified into the following states. **Processing** in the table is an observational state of the handler, not necessarily a status value persisted in its own column across every implementation.
 
-| Trạng thái quan sát | Dấu hiệu | Hành động phù hợp |
+| Observed Status | Indicator | Appropriate Action |
 | --- | --- | --- |
-| Incomplete / pending | Chưa có thông tin completion. | Theo dõi tuổi record, xác định listener và nguyên nhân chưa xử lý. |
-| Đang xử lý | Listener đang thực thi; record có thể vẫn được xem là incomplete cho đến khi hoàn tất. | Theo dõi thời gian xử lý và lỗi của listener. |
-| Completed | Registry đã ghi nhận xử lý thành công. | Đưa record vào chính sách lưu giữ hoặc dọn dẹp đã cấu hình. |
-| Incomplete kéo dài | Record vẫn chưa hoàn tất sau ngưỡng vận hành. | Điều tra, sửa nguyên nhân rồi retry có kiểm soát. |
+| Incomplete / pending | No completion info present. | Track record age, identify listener and why it hasn't processed. |
+| Processing | Listener is currently executing; record may still appear incomplete until done. | Monitor processing duration and listener errors. |
+| Completed | Registry recorded successful processing. | Move record into configured retention or cleanup policy. |
+| Prolonged incomplete | Record remains unfinished past operational threshold. | Investigate, fix cause, then retry under control. |
 
-Không nên chỉ đếm tổng số record. Một lượng nhỏ incomplete có tuổi rất cao có thể đáng chú ý hơn nhiều record mới phát sinh trong vài giây. Hãy xem đồng thời số lượng, tuổi của record lâu nhất, listener đích và thời điểm công bố.
+Do not count only total records. A small number of very old incomplete records can deserve more attention than many fresh records created in the last few seconds. Inspect count, oldest record age, target listener, and publication time together.
 
-## 5. Recovery và retry
+## 5. Recovery and Retries
 
-Event Publication Registry cho phép ứng dụng tìm các publication chưa hoàn tất và gửi lại theo chính sách recovery. Tùy phiên bản và cấu hình, ứng dụng có thể chọn tự gửi lại publication còn tồn đọng khi khởi động hoặc chủ động điều khiển việc resubmit qua registry. Hãy kiểm tra API và cấu hình của phiên bản Spring Modulith đang dùng trước khi đưa lựa chọn đó vào cấu hình triển khai.
+The Event Publication Registry lets the application locate incomplete publications and resend them per recovery policy. Depending on version and configuration, the app can automatically resend outstanding publications on startup or actively drive resubmission through the registry. Check the APIs and properties of your running Spring Modulith version before putting that choice into deployment config.
 
-Một quy trình recovery an toàn thường gồm:
+A safe recovery procedure typically includes:
 
-1. Truy vấn publication incomplete và xác định listener đích, event cùng thời điểm công bố.
-2. Phân biệt lỗi tạm thời với lỗi dữ liệu hoặc lỗi nghiệp vụ không thể tự khắc phục.
-3. Khôi phục phụ thuộc bị lỗi, sau đó resubmit publication theo phạm vi đã chọn.
-4. Xác nhận record chuyển sang completed và kiểm tra tác động nghiệp vụ chỉ xuất hiện một lần.
-5. Cảnh báo hoặc chuyển sang xử lý thủ công nếu publication tiếp tục thất bại sau ngưỡng retry.
+1. Query incomplete publications and identify target listener, event, and publication time.
+2. Distinguish transient errors from data errors or unrecoverable business failures.
+3. Restore the failing dependency, then resubmit publications within the selected scope.
+4. Confirm records transition to completed and verify business effects occurred only once.
+5. Alert or escalate to manual handling if a publication keeps failing past the retry threshold.
 
-Không nên retry liên tục với tốc độ cao khi dependency đang ngừng hoạt động. Ứng dụng nên có giới hạn retry, khoảng chờ tăng dần hoặc cơ chế trì hoãn phù hợp, đồng thời tránh để một listener lỗi làm che khuất tình trạng của các listener khác. Những chính sách như backoff, giới hạn số lần và quy trình xử lý sự kiện lỗi vĩnh viễn cần được thiết kế theo nghiệp vụ; không nên mặc định rằng registry tự cung cấp toàn bộ chính sách đó.
+Do not retry continuously at high rates while a dependency is down. The application should enforce retry limits, increasing wait intervals, or suitable backoff, while ensuring one failing listener does not obscure the health of other listeners. Policies such as backoff, attempt caps, and handling permanently failed events must be designed per business needs; never assume the registry provides all of those policies automatically.
 
-Chỉ xóa hoặc dọn publication completed theo retention policy đã xác định. Không xóa record incomplete chỉ để làm sạch bảng: hành động đó làm mất dấu vết của lần giao chưa được xác nhận và có thể khiến ứng dụng không còn khả năng recovery.
+Delete or purge completed publications only under a defined retention policy. Never delete incomplete records just to tidy a table: that erases the trail of an unconfirmed delivery and can strip the application of recovery capability.
 
-## 6. Vì sao listener phải idempotent
+## 6. Why Listeners Must Be Idempotent
 
-Registry giúp phát hiện và khôi phục publication chưa hoàn tất, nhưng không tạo ra bảo đảm exactly-once cho mọi tác động của listener. Có một khoảng thời gian quan trọng giữa lúc handler tạo tác động và lúc completion được lưu. Nếu tiến trình dừng trong khoảng đó, hệ thống có thể giao lại cùng event.
+The registry helps detect and recover incomplete publications, yet creates no exactly-once guarantee for every listener effect. There is a critical time window between when the handler produces an effect and when completion is persisted. If the process stops in that window, the system can redeliver the same event.
 
-Thiết kế listener idempotent để xử lý lặp không làm sai trạng thái nghiệp vụ:
+Design idempotent listeners so repeated processing never corrupts business state:
 
-- Gắn định danh ổn định cho event và dùng định danh đó làm khóa chống xử lý trùng.
-- Với thay đổi trong database, dùng unique constraint hoặc bảng inbox/deduplication được cập nhật trong cùng transaction với thay đổi nghiệp vụ.
-- Với API bên ngoài, truyền idempotency key nếu nhà cung cấp hỗ trợ.
-- Trước khi tạo tác động, kiểm tra trạng thái nghiệp vụ hiện tại để xác định thao tác đã được áp dụng hay chưa.
-- Không dùng thời điểm nhận event làm khóa duy nhất vì cùng một event được retry có thể có thời điểm xử lý khác nhau.
+- Attach a stable identifier to events and use it as a deduplication key.
+- For database changes, use a unique constraint or an inbox/deduplication table updated inside the same transaction as the business change.
+- For external APIs, pass an idempotency key if supported by the provider.
+- Before applying an effect, inspect current business state to check whether the operation was already applied.
+- Never use event receipt timestamp as a unique key since retries of the same event have different processing timestamps.
 
-Ví dụ, nếu listener giữ hàng bằng cách tạo một reservation, thao tác nên được ràng buộc với **orderId** hoặc event ID. Khi event được giao lại, listener nhận ra reservation đã tồn tại và kết thúc thành công mà không tạo reservation thứ hai.
+For example, if a listener reserves stock by creating a reservation, tie the operation to **orderId** or event ID. When the event is redelivered, the listener sees the reservation already exists and finishes cleanly without creating a second reservation.
 
-Idempotency không thay thế việc xử lý transaction. Các thay đổi database thuộc cùng một nghiệp vụ nên được commit nguyên tử trong transaction của listener. Với tác động bên ngoài database, cần có khóa idempotency hoặc một quy trình đối soát riêng.
+Idempotency does not replace transaction handling. Database changes belonging to one business action should commit atomically in the listener's transaction. For effects outside the database, you need an idempotency key or a separate reconciliation process.
 
-## 7. Lưu trữ bền vững và tương thích dữ liệu
+## 7. Durable Storage and Data Compatibility
 
-Khả năng recovery sau restart phụ thuộc vào nơi lưu publication. Một registry chỉ lưu trong bộ nhớ không thể giữ lại trạng thái chưa hoàn tất sau khi tiến trình mất. Trong môi trường cần giao sự kiện đáng tin cậy, hãy dùng persistent store phù hợp với nền tảng dữ liệu của ứng dụng, chẳng hạn adapter JDBC, JPA hoặc MongoDB do hệ sinh thái Spring Modulith hỗ trợ.
+Recoverability after restart depends on where publications live. An in-memory-only registry cannot retain incomplete state across process loss. In environments requiring reliable event delivery, use a persistent store suited to your app's data platform, such as JDBC, JPA, or MongoDB adapters supported by the Spring Modulith ecosystem.
 
-Store cần được cấu hình cùng transaction manager và được kiểm thử trong điều kiện commit, rollback, listener failure và restart. Cũng cần xác định retention cho record completed để cân bằng giữa khả năng điều tra và dung lượng lưu trữ. Record incomplete cần được giữ lại cho đến khi có quyết định recovery hoặc xử lý thủ công rõ ràng.
+The store must be configured alongside the transaction manager and tested under commit, rollback, listener failure, and restart conditions. Also define retention for completed records to balance investigability and storage growth. Incomplete records must be kept until an explicit recovery or manual resolution decision is made.
 
-Publication có thể chứa dữ liệu event đã được serialize. Vì vậy, thay đổi class event, package, tên kiểu hoặc cấu trúc payload có thể ảnh hưởng các record cũ còn tồn đọng. Khi triển khai phiên bản mới, hãy tính đến publication được tạo bởi phiên bản trước: giữ khả năng đọc payload cũ trong khoảng chuyển tiếp, xử lý backlog trước khi xóa kiểu dữ liệu cũ, hoặc cung cấp chiến lược chuyển đổi tương thích. Không nên giả định rằng mọi publication cũ đã biến mất chỉ vì ứng dụng vừa được deploy.
+Publications can contain serialized event data. Thus changing event classes, packages, type names, or payload structures can affect leftover old records. When deploying a new version, account for publications created by the previous version: preserve old payload readability during the transition window, drain backlogs before removing old types, or provide a compatible conversion strategy. Never assume all old publications vanish simply because the app was newly deployed.
 
-## 8. Kiểm thử vòng đời publication
+## 8. Testing the Publication Lifecycle
 
-Unit test cho handler hữu ích để kiểm tra logic nghiệp vụ, nhưng chưa đủ để xác minh registry và transaction phối hợp đúng. Nên có integration test dùng cấu hình persistence tương tự môi trường chạy thật.
+Unit tests for handlers are helpful for testing business logic, yet insufficient to prove the registry and transactions coordinate properly. Write integration tests using persistence configuration similar to production.
 
-Các trường hợp nên kiểm tra:
+Cases to verify:
 
-| Trường hợp | Điều cần xác minh |
+| Case | What to Verify |
 | --- | --- |
-| Transaction commit | Listener sau commit được gọi và publication tương ứng được đánh dấu completed. |
-| Transaction rollback | Listener **AFTER_COMMIT** không xử lý một thay đổi đã rollback; trạng thái publication không bị để lại sai lệch. |
-| Nhiều listener | Mỗi listener có trạng thái publication độc lập; một listener thành công không che lỗi của listener khác. |
-| Listener ném exception | Publication chưa được xác nhận completed và có thể được tìm thấy trong nhóm incomplete. |
-| Resubmit | Sau khi khắc phục lỗi và gửi lại, listener hoàn tất; tác động nghiệp vụ không bị nhân đôi. |
-| Restart | Publication incomplete vẫn còn sau khi ứng dụng khởi động lại với persistent store. |
+| Transaction commit | Post-commit listener runs and corresponding publication is marked completed. |
+| Transaction rollback | **AFTER_COMMIT** listener does not process a rolled-back change; publication state is not left inconsistent. |
+| Multiple listeners | Each listener has independent publication state; one succeeding listener does not mask another's failure. |
+| Listener throws exception | Publication is not confirmed completed and can be found in the incomplete set. |
+| Resubmit | After fixing the issue and resending, listener finishes; business effect is not duplicated. |
+| Restart | Incomplete publications persist across application restart with a persistent store. |
 
-Trong test retry, nên cố ý mô phỏng trường hợp handler đã tạo một phần tác động rồi thất bại. Trường hợp này giúp phát hiện listener chưa idempotent, vốn dễ bị bỏ sót nếu test chỉ ném exception ngay dòng đầu tiên.
+In retry tests, intentionally simulate a case where the handler produces a partial effect and then fails. This uncovers non-idempotent listeners, which are easily missed if tests only throw an exception on the first line.
 
-## 9. Quan sát trong môi trường chạy thật
+## 9. Production Observability
 
-Registry cung cấp dữ liệu để xây dựng quan sát theo listener và theo event. Các chỉ số hữu ích gồm số publication incomplete, tuổi của publication lâu nhất, thời gian từ publication đến completion, số lần retry, tỷ lệ listener lỗi và số publication được resubmit. Có thể đặt cảnh báo khi backlog tăng liên tục hoặc khi một publication vượt ngưỡng tuổi theo yêu cầu nghiệp vụ.
+The registry supplies data to build per-listener and per-event observability. Useful metrics include incomplete publication count, oldest publication age, publication-to-completion duration, retry count, listener failure rate, and resubmitted publication count. Set alerts when backlogs grow continuously or when a publication exceeds business age thresholds.
 
-Log của publisher và listener nên có event ID, listener ID, correlation ID và business key phù hợp. Nhờ đó, người vận hành có thể lần theo một event từ transaction phát sinh đến từng đích nhận. Tránh ghi toàn bộ payload hoặc dữ liệu nhạy cảm vào log; chỉ ghi các định danh cần thiết để tra cứu.
+Publisher and listener logs should carry event ID, listener ID, correlation ID, and appropriate business keys. That lets operators trace an event from its originating transaction to every target recipient. Avoid logging full payloads or sensitive data; log only the identifiers needed for lookup.
 
-Khi điều tra một publication incomplete, hãy kiểm tra theo thứ tự: event và listener nào liên quan; record được tạo lúc nào; transaction gốc đã commit chưa; listener có được gọi không; lỗi xảy ra ở bước nào; tác động nghiệp vụ có thể đã được thực hiện một phần chưa; và lần retry tiếp theo có an toàn không. Cách điều tra này giúp tránh resubmit mù quáng đối với listener có side effect bên ngoài.
+When investigating an incomplete publication, check in order: which event and listener are involved; when the record was created; whether the originating transaction committed; whether the listener was invoked; which step failed; whether business effects may have partially executed; and whether the next retry is safe. This structured investigation avoids blindly resubmitting listeners with external side effects.
 
-## 10. Checklist thiết kế
+## 10. Design Checklist
 
-- Publisher công bố event sau khi đã xác định thay đổi nghiệp vụ thuộc transaction nào.
-- Listener cần theo dõi dùng transactional listener phù hợp, thường là **@ApplicationModuleListener** hoặc **@TransactionalEventListener**.
-- Publication registry dùng persistent store và transaction manager tương thích với yêu cầu durability.
-- Thành công chỉ được xác nhận sau khi phần xử lý listener hoàn tất theo transaction của nó.
-- Listener idempotent để chịu được việc giao lại sau lỗi hoặc crash.
-- Recovery có giới hạn, có quan sát backlog và có cách xử lý lỗi không thể tự khắc phục.
-- Record completed có retention policy; record incomplete không bị xóa tùy tiện.
-- Integration test bao phủ commit, rollback, nhiều listener, lỗi, retry và restart.
-- Event payload có chiến lược tương thích khi ứng dụng nâng cấp trong lúc còn publication tồn đọng.
+- Publisher emits events after establishing which business changes belong to the transaction.
+- Tracked listeners use appropriate transactional listeners, typically **@ApplicationModuleListener** or **@TransactionalEventListener**.
+- Publication registry uses a persistent store and transaction manager compatible with durability requirements.
+- Success is confirmed only after listener processing finishes within its transaction.
+- Listeners are idempotent to tolerate redelivery after errors or crashes.
+- Recovery is bounded, with backlog observability and handling for unrecoverable errors.
+- Completed records have a retention policy; incomplete records are never deleted arbitrarily.
+- Integration tests cover commit, rollback, multiple listeners, failures, retries, and restarts.
+- Event payloads have a compatibility strategy when upgrading the application while publications remain pending.
 
-Vòng đời publication record tạo ra một dấu vết rõ ràng cho việc giao application event giữa các module: record được tạo cho từng listener, được xác nhận khi xử lý thành công và được giữ lại khi cần recovery. Kết hợp registry bền vững, listener idempotent, retry có kiểm soát, kiểm thử transaction và quan sát backlog sẽ giúp giao tiếp qua application events đáng tin cậy hơn mà vẫn giữ các module ít phụ thuộc vào nhau.
+The publication record lifecycle creates an explicit trail for delivering application events between modules: records are created per listener, confirmed on successful processing, and retained when recovery is needed. Combining a durable registry, idempotent listeners, controlled retries, transaction testing, and backlog observability makes application-event communication more reliable while keeping modules loosely coupled.

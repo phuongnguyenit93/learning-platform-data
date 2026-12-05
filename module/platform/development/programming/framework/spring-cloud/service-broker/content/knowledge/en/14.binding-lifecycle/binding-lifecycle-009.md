@@ -1,37 +1,37 @@
-# Thời hạn binding, expiresAt và renewBefore theo khả năng thực tế
+# Binding expiration, expiresAt, and renewBefore according to actual capabilities
 
-Một service binding có thể được cấp quyền truy cập trong một khoảng thời gian nhất định. Ví dụ, broker tạo một database user cho ứng dụng và muốn credential chỉ có hiệu lực trong 24 giờ, hoặc cấp một token cho workload với thời hạn 30 phút. Khi quản lý binding theo dạng lease, broker cần biết thời điểm hết hạn, thời điểm bắt đầu gia hạn và cách thu hồi credential nếu không thể gia hạn.
+A service binding may grant access permissions for a fixed period of time. For example, a broker creates a database user for an application and wants the credentials to remain valid for only 24 hours, or issues a token to a workload with a 30-minute lifetime. When managing a binding as a lease, the broker needs to know when it expires, when renewal begins, and how to revoke credentials if renewal fails.
 
-Trong module `SPRING_CLOUD_SERVICE_BROKER`, các khái niệm `expiresAt` và `renewBefore` giúp mô hình hóa thời hạn binding và thời điểm cần xử lý trước khi lease kết thúc. Tuy nhiên, cần phân biệt rõ mô hình nội bộ của broker với hợp đồng Open Service Broker API (OSB API): OSB API chuẩn không định nghĩa field chung tên `expiresAt`, `renewBefore` hoặc endpoint renew service binding. Broker chỉ có thể triển khai gia hạn tự động bằng cơ chế riêng, khả năng của provider hoặc extension đã được platform và broker thống nhất. Không được quảng bá một khả năng gia hạn mà provider hoặc platform không thực sự hỗ trợ.
+In the `SPRING_CLOUD_SERVICE_BROKER` module, the concepts `expiresAt` and `renewBefore` help model the binding lifetime and the lead time for action before the lease ends. However, you must clearly distinguish the broker's internal model from the Open Service Broker API (OSB API) contract: the standard OSB API does not define generic fields named `expiresAt`, `renewBefore`, or a renew service binding endpoint. A broker can only implement automatic renewal via its own mechanism, provider capabilities, or an extension agreed upon between the platform and broker. Do not advertise a renewal capability that the provider or platform does not actually support.
 
-## 1. Binding lease là gì?
+## 1. What is a binding lease?
 
-Binding lease là khoảng thời gian mà một binding được phép sử dụng credential hoặc quyền truy cập đã cấp. Lease có thể được áp dụng cho token, database user, access key, certificate hoặc một quyền truy cập do provider quản lý.
+A binding lease is the duration for which a binding is permitted to use its issued credentials or access permissions. A lease can apply to tokens, database users, access keys, certificates, or provider-managed access permissions.
 
-Một binding có thời hạn thường có các mốc:
+A time-bounded binding typically has these milestones:
 
-- `createdAt`: thời điểm broker tạo binding.
-- `expiresAt`: thời điểm lease hết hiệu lực theo chính sách.
-- `renewBefore`: khoảng thời gian trước `expiresAt` mà broker bắt đầu xử lý gia hạn.
-- `renewAt`: thời điểm dự kiến bắt đầu gia hạn, thường được tính bằng `expiresAt - renewBefore`.
-- `lastRenewedAt`: lần gia hạn thành công gần nhất.
-- `renewalStatus`: trạng thái của lần gia hạn hiện tại hoặc gần nhất.
+- `createdAt`: timestamp when the broker created the binding.
+- `expiresAt`: timestamp when the lease expires per policy.
+- `renewBefore`: duration before `expiresAt` when the broker begins renewal processing.
+- `renewAt`: scheduled timestamp to begin renewal, typically computed as `expiresAt - renewBefore`.
+- `lastRenewedAt`: timestamp of the most recent successful renewal.
+- `renewalStatus`: status of the current or most recent renewal attempt.
 
-Ví dụ, credential được cấp lúc 10:00 và có TTL 24 giờ. Nếu `renewBefore` là 30 phút, broker lên lịch gia hạn khoảng 09:30 ngày hôm sau. Thời điểm này là ngưỡng bắt đầu xử lý, không phải cam kết rằng gia hạn sẽ luôn hoàn tất đúng tại thời điểm đó.
+For example, credentials are issued at 10:00 with a 24-hour TTL. If `renewBefore` is 30 minutes, the broker schedules renewal around 09:30 the next day. This timestamp is the threshold to begin processing, not a guarantee that renewal will always complete right at that moment.
 
-Lease thuộc về binding, không phải service instance. Một instance PostgreSQL có thể tồn tại nhiều tháng trong khi binding của ứng dụng A hết hạn sau một ngày và binding của ứng dụng B vẫn còn hiệu lực. Hết hạn binding không đồng nghĩa phải xóa database hoặc deprovision instance.
+The lease belongs to the binding, not the service instance. A PostgreSQL instance may exist for months while application A's binding expires after one day and application B's binding remains valid. Binding expiration does not imply deleting the database or deprovisioning the instance.
 
-## 2. expiresAt và renewBefore
+## 2. expiresAt and renewBefore
 
-`expiresAt` nên được lưu dưới dạng thời điểm tuyệt đối có timezone, tốt nhất là UTC/`Instant`. Không lưu thời điểm hết hạn dưới dạng chuỗi ngày giờ không có timezone hoặc chỉ dựa trên đồng hồ của một JVM.
+`expiresAt` should be stored as an absolute timestamp with timezone, preferably UTC/`Instant`. Do not store expiration timestamps as timezone-less date-time strings or rely solely on a single JVM's clock.
 
-`renewBefore` nên được định nghĩa rõ là một khoảng thời gian (`Duration`) trước khi hết hạn. Từ đó broker tính:
+`renewBefore` should be clearly defined as a duration (`Duration`) prior to expiration. From that, the broker computes:
 
 \[
 renewAt = expiresAt - renewBefore
 \]
 
-Ví dụ:
+Example:
 
 ```yaml
 broker:
@@ -43,9 +43,9 @@ broker:
     expiry-grace-period: 5m
 ```
 
-Đây là cấu hình do ứng dụng tự định nghĩa, không phải các property chuẩn của Spring Boot hay OSB API. Ý nghĩa các giá trị phải được kiểm tra theo từng provider và plan. Một số credential không thể gia hạn; một số provider cho phép gia hạn TTL; một số chỉ hỗ trợ tạo credential mới rồi thu hồi credential cũ.
+These are application-defined settings, not standard Spring Boot or OSB API properties. The meaning of these values must be verified against each provider and plan. Some credentials cannot be renewed; some providers allow extending TTL; others only support creating new credentials and then revoking the old ones.
 
-Ví dụ mô hình Java:
+Example Java model:
 
 ```java
 import java.time.Duration;
@@ -71,56 +71,56 @@ public record BindingLease(
 }
 ```
 
-Ở môi trường production, cần validate `renewBefore` dương, nhỏ hơn TTL và đủ lớn để provider hoàn tất gia hạn. Nếu `renewBefore` bằng hoặc lớn hơn TTL, lease có thể bị đánh dấu cần gia hạn ngay khi tạo. Cũng cần kiểm tra overflow và giới hạn TTL tối đa theo chính sách dịch vụ.
+In production, validate that `renewBefore` is positive, smaller than the TTL, and large enough for the provider to finish renewal. If `renewBefore` equals or exceeds the TTL, the lease may be marked due for renewal immediately upon creation. Also check for overflow and maximum TTL limits per service policy.
 
-## 3. OSB API chuẩn hỗ trợ đến đâu?
+## 3. How far does the standard OSB API go?
 
-OSB API định nghĩa các thao tác tạo và xóa binding, điển hình là:
+The OSB API defines binding creation and deletion operations, typically:
 
-- `PUT /v2/service_instances/{instance_id}/service_bindings/{binding_id}` để tạo binding.
-- `DELETE /v2/service_instances/{instance_id}/service_bindings/{binding_id}` để unbind.
+- `PUT /v2/service_instances/{instance_id}/service_bindings/{binding_id}` to create a binding.
+- `DELETE /v2/service_instances/{instance_id}/service_bindings/{binding_id}` to unbind.
 
-Response tạo binding có thể chứa `credentials` và các trường chuyên biệt như `syslog_drain_url`, `route_service_url` hoặc `volume_mounts` tùy loại dịch vụ. Object `credentials` có thể chứa các trường do broker định nghĩa, nhưng platform không tự động hiểu mọi thuộc tính tùy chỉnh.
+The create binding response may contain `credentials` and specialized fields such as `syslog_drain_url`, `route_service_url`, or `volume_mounts` depending on the service type. The `credentials` object can contain broker-defined fields, but platforms do not automatically understand arbitrary custom attributes.
 
-OSB API chuẩn không cung cấp endpoint chung kiểu `POST /service_bindings/{id}/renew`, cũng không định nghĩa `expiresAt` hay `renewBefore` như field chuẩn trong service binding response. Vì vậy:
+The standard OSB API does not provide a generic endpoint like `POST /service_bindings/{id}/renew`, nor does it define `expiresAt` or `renewBefore` as standard fields in the service binding response. Therefore:
 
-1. `expiresAt`, `renewBefore`, `renewAt` và trạng thái lease có thể là dữ liệu nội bộ trong broker.
-2. Nếu platform cần biết thời điểm hết hạn, broker và platform phải thống nhất một extension hoặc quy ước custom, ví dụ một thuộc tính trong `credentials` mà consumer có thể đọc.
-3. Nếu không có tích hợp custom, platform không thể được giả định sẽ tự động gia hạn hoặc cập nhật credential chỉ vì broker lưu `expiresAt`.
-4. Gia hạn do broker tự thực hiện với provider không đồng nghĩa ứng dụng đã nhận được credential mới.
+1. `expiresAt`, `renewBefore`, `renewAt`, and lease states can remain internal data inside the broker.
+2. If the platform needs to know the expiration time, the broker and platform must agree on an extension or custom convention, such as an attribute inside `credentials` that consumers can read.
+3. Without custom integration, the platform cannot be assumed to automatically renew or update credentials merely because the broker stores `expiresAt`.
+4. A renewal performed by the broker with the provider does not mean the application has received the new credentials.
 
-Không đặt một custom field vào response rồi coi đó là tính năng portable trên mọi platform. Hãy xác nhận cách Cloud Foundry, Kubernetes controller hoặc adapter cụ thể xử lý trường mở rộng trước khi phụ thuộc vào nó.
+Do not place a custom field in the response and treat it as a portable feature across all platforms. Verify how Cloud Foundry, Kubernetes controllers, or specific adapters handle extension fields before depending on them.
 
-## 4. Kiểm tra khả năng thực tế của provider
+## 4. Checking the provider's actual capabilities
 
-Trước khi bật lease, broker phải biết provider hỗ trợ những thao tác nào. Có thể phân loại:
+Before enabling leases, the broker must know which operations the provider supports. They can be categorized as:
 
-| Khả năng provider | Cách broker quản lý lease |
+| Provider capability | How the broker manages the lease |
 |---|---|
-| Credential có TTL và provider tự hết hạn | Lưu `expiresAt`, theo dõi thời điểm hết hạn và xử lý credential mới nếu cần. |
-| Có API gia hạn cùng credential | Gọi API extend trước `renewAt`, xác nhận TTL mới rồi cập nhật trạng thái. |
-| Chỉ tạo được credential mới | Tạo credential thay thế, cập nhật đường phân phối tới consumer, sau đó mới revoke credential cũ. |
-| Chỉ revoke, không có TTL/renew | Broker có thể chủ động revoke theo lịch nếu có scheduler đáng tin cậy; không được tuyên bố provider tự hết hạn. |
-| Không thể xác định hoặc thu hồi credential | Không nên bật lease tự động cho loại binding đó nếu không có lớp kiểm soát thay thế. |
+| Credentials have TTL and provider auto-expires them | Store `expiresAt`, track expiration time, and provision new credentials if needed. |
+| API exists to extend the same credentials | Call the extend API before `renewAt`, confirm the new TTL, then update state. |
+| Only supports creating new credentials | Create replacement credentials, update the delivery path to the consumer, then revoke old credentials. |
+| Only supports revoke, no TTL/renew | The broker can proactively revoke on schedule if a reliable scheduler exists; do not claim provider auto-expiration. |
+| Cannot identify or revoke credentials | Do not enable automatic leases for that binding type without an alternative control layer. |
 
-Một số hệ thống chỉ cho phép đổi password của database user, nhưng không hỗ trợ hai password đồng thời. Nếu đổi password ngay, ứng dụng đang dùng password cũ có thể mất kết nối trước khi nhận được thông tin mới. Với trường hợp này, cần thiết kế credential rotation có giai đoạn chồng lấp, tạo user mới, proxy credential hoặc một quy trình phối hợp với platform/application.
+Some systems only allow changing a database user's password without supporting two concurrent passwords. Changing the password immediately can cause the running application using the old password to lose connectivity before receiving the new details. In this case, design credential rotation with an overlap phase, create a new user, use a credential proxy, or coordinate a workflow with the platform/application.
 
-Nếu provider không có khả năng gia hạn, broker vẫn có thể quản lý `expiresAt` nội bộ và chủ động revoke khi đến hạn. Nhưng điều đó là chính sách hết hạn của broker, không phải provider lease native. Cần có worker bền vững, cơ chế phục hồi và cảnh báo nếu scheduler không chạy.
+If the provider lacks renewal capability, the broker can still manage `expiresAt` internally and proactively revoke when due. However, that is a broker-enforced expiration policy, not a native provider lease. A durable worker, recovery mechanism, and alerts if the scheduler stops running are required.
 
-## 5. Vòng đời lease của một binding
+## 5. Lifecycle of a binding lease
 
-Một luồng cơ bản bắt đầu khi platform gọi PUT binding:
+A basic flow starts when the platform calls PUT binding:
 
-1. Broker xác thực request, kiểm tra service instance, plan, consumer và quyền bind.
-2. Broker xác định policy TTL theo service/plan và chính sách tenant.
-3. Provider tạo credential có TTL hoặc broker tạo credential theo cơ chế quản lý riêng.
-4. Broker lưu binding record, secret reference và lease (`createdAt`, `expiresAt`, `renewBefore`, `renewAt`).
-5. Broker trả response binding theo OSB API; chỉ đưa thông tin thời hạn vào extension/credentials nếu platform đã thống nhất cách sử dụng.
-6. Scheduler/worker tìm các lease đến hạn gia hạn.
-7. Broker gia hạn hoặc xoay credential, xác minh kết quả và cập nhật lease.
-8. Nếu không thể gia hạn, broker áp dụng retry, grace period hoặc thu hồi theo chính sách.
+1. Broker authenticates the request and checks the service instance, plan, consumer, and bind permissions.
+2. Broker determines the TTL policy by service/plan and tenant policy.
+3. Provider creates credentials with a TTL, or the broker creates credentials under its own management mechanism.
+4. Broker saves the binding record, secret reference, and lease (`createdAt`, `expiresAt`, `renewBefore`, `renewAt`).
+5. Broker returns the binding response per OSB API; include expiration details in extensions/credentials only if the platform has agreed on how to consume them.
+6. Scheduler/worker finds leases due for renewal.
+7. Broker renews or rotates credentials, verifies the outcome, and updates the lease.
+8. If renewal fails, broker applies retries, a grace period, or revocation per policy.
 
-Sơ đồ tổng quát:
+General diagram:
 
 ```mermaid
 sequenceDiagram
@@ -145,9 +145,9 @@ sequenceDiagram
     Broker->>DB: Mark binding revoked
 ```
 
-## 6. State machine cho binding lease
+## 6. State machine for a binding lease
 
-Nên tách trạng thái binding khỏi trạng thái lần gia hạn. Ví dụ state machine nội bộ:
+Separate binding state from renewal attempt state. Example internal state machine:
 
 ```mermaid
 stateDiagram-v2
@@ -169,56 +169,56 @@ stateDiagram-v2
     REVOKED --> [*]
 ```
 
-Đây là state machine minh họa; một hệ thống có thể dùng ít trạng thái hơn. Cần xác định rõ:
+This is an illustrative state machine; a system may use fewer states. Clearly define:
 
-- `ACTIVE`: credential đang có hiệu lực.
-- `RENEWAL_DUE`: đã tới ngưỡng cần gia hạn.
-- `RENEWING`: một worker đang thực hiện gia hạn.
-- `RENEWAL_RETRY`: lần gia hạn thất bại tạm thời và có lịch retry.
-- `RENEWAL_FAILED`: không thể gia hạn tự động theo giới hạn đã đặt.
-- `EXPIRING`/`EXPIRED`: đã tới hạn hết hiệu lực theo policy.
-- `REVOKING`/`REVOKED`: broker đang thu hồi hoặc đã thu hồi credential.
-- `UNBINDING`: platform yêu cầu unbind, cần hủy lịch renewal và revoke credential.
+- `ACTIVE`: credentials are currently valid.
+- `RENEWAL_DUE`: reached the threshold requiring renewal.
+- `RENEWING`: a worker is actively performing renewal.
+- `RENEWAL_RETRY`: the renewal attempt failed transiently and is scheduled for retry.
+- `RENEWAL_FAILED`: cannot renew automatically within configured limits.
+- `EXPIRING`/`EXPIRED`: reached expiration per policy.
+- `REVOKING`/`REVOKED`: broker is revoking or has revoked credentials.
+- `UNBINDING`: platform requested unbind; cancel renewal schedule and revoke credentials.
 
-Một binding `EXPIRED` vẫn có thể còn bản ghi để audit/idempotency. Không xóa toàn bộ record ngay khi lease hết hạn vì broker cần biết credential nào phải revoke và request retry nào đang tham chiếu binding đó.
+An `EXPIRED` binding may retain its record for auditing/idempotency. Do not delete the entire record right when the lease expires, because the broker needs to know which credentials to revoke and which retry requests reference that binding.
 
-## 7. Gia hạn cùng credential và xoay credential
+## 7. Extending the same credentials vs. rotating credentials
 
-Hai thao tác thường được gọi chung là renewal nhưng có hệ quả khác nhau.
+Both operations are often loosely called renewal, yet they have different consequences.
 
-### Gia hạn TTL của credential hiện tại
+### Extending TTL of existing credentials
 
-Nếu provider hỗ trợ API kéo dài thời hạn của cùng credential, broker gọi API đó trước `renewAt`, kiểm tra provider xác nhận TTL mới rồi cập nhật `expiresAt`. Consumer tiếp tục dùng cùng giá trị credential nên không cần phân phối lại secret, nếu provider thật sự giữ nguyên credential.
+If the provider supports an API to extend the lifetime of the same credentials, the broker calls that API before `renewAt`, checks that the provider confirms the new TTL, and updates `expiresAt`. Consumers continue using the same credential values without secret redistribution, provided the provider truly preserves the credentials.
 
-### Xoay sang credential mới
+### Rotating to new credentials
 
-Nếu provider chỉ hỗ trợ tạo credential mới, broker phải quản lý chuyển đổi:
+If the provider only supports creating new credentials, the broker must manage the transition:
 
-1. Tạo credential mới với quyền tương đương hoặc quyền đã được cập nhật.
-2. Lưu secret mới an toàn và xác minh credential mới có thể sử dụng.
-3. Phân phối credential mới qua kênh mà platform/consumer thực sự hỗ trợ.
-4. Chờ xác nhận hoặc khoảng thời gian chuyển tiếp phù hợp.
-5. Revoke credential cũ sau khi consumer đã chuyển đổi.
-6. Cập nhật `expiresAt`, `lastRenewedAt` và trạng thái binding.
+1. Create new credentials with equivalent or updated permissions.
+2. Store the new secret safely and verify the new credentials work.
+3. Distribute the new credentials through a channel the platform/consumer actually supports.
+4. Wait for confirmation or an appropriate transition period.
+5. Revoke old credentials after the consumer has switched over.
+6. Update `expiresAt`, `lastRenewedAt`, and binding state.
 
-Nếu platform chỉ cung cấp credential một lần qua response PUT và không có cơ chế refresh secret, broker không thể âm thầm thay credential trong ứng dụng đang chạy. Các lựa chọn là dùng proxy/credential gateway với secret phía sau có thể xoay, dùng cơ chế secret synchronization riêng đã thống nhất với platform, hoặc yêu cầu consumer thực hiện bind lại theo quy trình được hỗ trợ. Không revoke credential cũ trước khi có phương thức bảo đảm consumer nhận và dùng được credential mới.
+If the platform only delivers credentials once via the PUT response and has no secret refresh mechanism, the broker cannot silently swap credentials inside a running application. Options include using a credential proxy/gateway whose backend secrets can rotate, using a custom secret synchronization mechanism agreed upon with the platform, or requiring consumers to re-bind through a supported workflow. Never revoke old credentials before having a way to guarantee the consumer receives and can use the new credentials.
 
-## 8. Scheduler và worker bền vững trong Spring
+## 8. Durable scheduler and worker in Spring
 
-Có thể dùng Spring Scheduling để kích hoạt việc tìm lease đến hạn, nhưng không nên dùng một `@Scheduled` job chỉ dựa vào memory của một replica. Broker thường chạy nhiều instance; nhiều worker có thể cùng nhìn thấy một lease và gia hạn trùng.
+Spring Scheduling can trigger scanning for due leases, but you should not rely on an `@Scheduled` job backed only by one replica's memory. Brokers typically run multiple instances; multiple workers could see the same lease and renew it concurrently.
 
-Một thiết kế đáng tin cậy:
+A reliable design:
 
-- Lưu `expires_at`, `renew_at`, `lease_state`, `next_attempt_at` và `attempt_count` trong database.
-- Scheduler định kỳ tìm các record đến hạn.
-- Worker claim từng record bằng row lock, lease lock hoặc compare-and-set có version.
-- Lưu operation/renewal attempt trước khi gọi provider.
-- Gọi provider với idempotency key ổn định nếu API hỗ trợ.
-- Lưu kết quả provider và thời hạn mới trong transaction sau khi xác nhận.
-- Nếu worker dừng giữa chừng, lease lock hết hạn để worker khác tiếp tục.
-- Dùng transactional outbox nếu cần phát job tới queue mà không mất công việc sau khi database commit.
+- Store `expires_at`, `renew_at`, `lease_state`, `next_attempt_at`, and `attempt_count` in the database.
+- Scheduler periodically queries for due records.
+- Workers claim each record using a row lock, lease lock, or versioned compare-and-set.
+- Persist the operation/renewal attempt before calling the provider.
+- Call the provider with a stable idempotency key if supported by the API.
+- Persist the provider result and new expiration inside a transaction after confirmation.
+- If a worker stops midway, the lease lock expires so another worker can take over.
+- Use a transactional outbox if dispatching jobs to a queue without losing work after database commit.
 
-Ví dụ cấu hình:
+Configuration example:
 
 ```yaml
 broker:
@@ -231,7 +231,7 @@ broker:
     expiry-grace-period: 5m
 ```
 
-Ví dụ component kích hoạt scan:
+Component example triggering scans:
 
 ```java
 @Component
@@ -249,21 +249,21 @@ public class BindingLeaseScheduler {
 }
 ```
 
-`claimAndProcessDueLeases()` cần dùng cơ chế claim nguyên tử trong kho dữ liệu. Không để tất cả replica chỉ chạy `findDueLeases()` rồi gọi provider trực tiếp, vì cùng một binding có thể bị gia hạn đồng thời. Với ứng dụng reactive, cần chọn scheduler và client phù hợp; không chặn event loop bằng JDBC hoặc SDK blocking.
+`claimAndProcessDueLeases()` must use an atomic claim mechanism in the datastore. Do not let all replicas run `findDueLeases()` and call the provider directly, as the same binding could be renewed concurrently. For reactive applications, select an appropriate scheduler and client; never block the event loop with JDBC or blocking SDKs.
 
-## 9. Xử lý thời gian và clock skew
+## 9. Time handling and clock skew
 
-Thời hạn credential phụ thuộc đồng hồ. Nếu các replica lệch giờ, một worker có thể gia hạn quá sớm hoặc quá muộn. Nên:
+Credential lifetimes depend on clocks. If replicas have clock skew, a worker might renew too early or too late. You should:
 
-- Lưu `Instant` UTC trong database.
-- Đồng bộ thời gian máy chủ bằng NTP hoặc dịch vụ thời gian của nền tảng.
-- Dùng `Clock` được inject vào domain service để kiểm thử thời gian.
-- Dùng thời gian do provider trả về làm nguồn tham chiếu khi provider cung cấp expiry timestamp đáng tin cậy.
-- Tính buffer an toàn cho network latency, queue delay và clock skew.
-- Không dùng `LocalDateTime` không timezone để quyết định revoke credential.
-- Kiểm tra thời hạn provider sau khi renew; không tự cộng TTL vào thời điểm hiện tại nếu provider trả về một expiry khác.
+- Store UTC `Instant` in the database.
+- Synchronize server clocks via NTP or the platform's time service.
+- Inject a `Clock` into domain services for time-based testing.
+- Use the timestamp returned by the provider as the source of truth when the provider returns a reliable expiry timestamp.
+- Include a safety buffer for network latency, queue delay, and clock skew.
+- Never use timezone-less `LocalDateTime` to decide credential revocation.
+- Check the provider's expiry after renewal; do not blindly add TTL to current time if the provider returned a different expiry.
 
-Ví dụ:
+Example:
 
 ```java
 Instant now = clock.instant();
@@ -274,56 +274,56 @@ if (!now.isBefore(renewAt)) {
 }
 ```
 
-Đoạn mã này chỉ kiểm tra điều kiện thời gian. Việc claim lease, ngăn xử lý trùng và cập nhật trạng thái phải được thực hiện trong repository/worker có tính nguyên tử.
+This snippet only checks the time condition. Claiming the lease, preventing duplicate processing, and updating state must happen inside an atomic repository/worker.
 
-## 10. Retry, grace period và gia hạn thất bại
+## 10. Retries, grace periods, and failed renewals
 
-Gia hạn có thể thất bại do provider rate limit, timeout, lỗi mạng, credential quản trị hết hạn hoặc service instance đang bị thu hồi. Broker cần phân loại lỗi:
+Renewal can fail due to provider rate limits, timeouts, network errors, expired admin credentials, or an instance being deprovisioned. The broker must classify errors:
 
-| Loại lỗi | Hướng xử lý |
+| Error type | Handling approach |
 |---|---|
-| Timeout/lỗi mạng tạm thời | Retry với exponential backoff và jitter. |
-| Rate limit | Tôn trọng `Retry-After` nếu provider trả về, giảm tốc độ gọi. |
-| Provider từ chối do credential quản trị | Dừng retry mù quáng, phát cảnh báo vận hành. |
-| Binding đã unbind | Hủy renewal; không tạo lại credential. |
-| Instance đang deprovision | Dừng renewal và phối hợp với luồng cleanup. |
-| Credential không thể gia hạn | Chuyển sang rotation hoặc báo không hỗ trợ renewal. |
-| Hết số lần retry | Đánh dấu `RENEWAL_FAILED`, áp dụng grace policy và cảnh báo. |
+| Transient timeout/network error | Retry with exponential backoff and jitter. |
+| Rate limit | Respect `Retry-After` if returned by the provider, and throttle call rates. |
+| Provider rejects due to admin credentials | Stop blind retries, emit operational alert. |
+| Binding already unbound | Cancel renewal; do not recreate credentials. |
+| Instance is deprovisioning | Stop renewal and coordinate with the cleanup flow. |
+| Credentials cannot be renewed | Switch to rotation or report renewal unsupported. |
+| Retries exhausted | Mark `RENEWAL_FAILED`, apply grace policy, and alert. |
 
-Grace period là khoảng thời gian sau `expiresAt` mà broker cho phép xử lý phục hồi trước khi revoke hoặc đánh dấu binding không còn hợp lệ. Grace period chỉ có ý nghĩa nếu provider vẫn giữ credential hoạt động hoặc có cơ chế kiểm soát tương đương. Nếu provider tự động vô hiệu hóa token chính xác tại expiry, broker không thể kéo dài hiệu lực bằng grace period nội bộ.
+A grace period is the window after `expiresAt` during which the broker allows recovery processing before revoking or marking the binding invalid. A grace period is meaningful only if the provider keeps credentials active or has an equivalent control mechanism. If the provider automatically invalidates tokens strictly at expiry, the broker cannot extend validity via an internal grace period.
 
-Chính sách khi gia hạn thất bại phải được công bố rõ: giữ credential cũ đến expiry, thử rotation, thông báo platform qua extension đã thống nhất, hoặc revoke khi hết hạn. Không kéo dài `expiresAt` trong database chỉ để che lỗi provider; thời hạn lưu trong broker phải phản ánh thời hạn thật mà provider bảo đảm.
+Policy on renewal failure must be clearly published: retain old credentials until expiry, attempt rotation, notify the platform through an agreed extension, or revoke on expiration. Never extend `expiresAt` in the database solely to hide a provider failure; the expiry stored in the broker must reflect the real lifetime guaranteed by the provider.
 
-## 11. Phối hợp với unbind và deprovision
+## 11. Coordinating with unbind and deprovision
 
-Renewal có thể chạy đúng lúc platform gửi DELETE binding hoặc deprovision instance. Broker cần đồng bộ các luồng:
+Renewal may run right as the platform sends DELETE binding or deprovision instance. The broker must synchronize these flows:
 
-- Khi bắt đầu unbind, chuyển binding sang `UNBINDING` và ngăn worker claim renewal mới.
-- Nếu worker đã claim lease, dùng version/state check trước khi ghi kết quả; không cho renewal chuyển một binding đã unbind trở lại `ACTIVE`.
-- Revoke credential của binding và xác nhận kết quả theo hợp đồng unbind.
-- Hủy job renewal đang chờ hoặc đánh dấu chúng không còn hợp lệ.
-- Khi instance chuyển `DEPROVISIONING`, dừng gia hạn tất cả binding thuộc instance và thực hiện thứ tự cleanup phù hợp.
-- Không để renewal tạo credential mới sau khi instance đã bắt đầu deprovision.
+- When unbind starts, transition the binding to `UNBINDING` and prevent workers from claiming new renewals.
+- If a worker already claimed the lease, use version/state checks before writing results; never let renewal transition an unbound binding back to `ACTIVE`.
+- Revoke the binding's credentials and verify the result per the unbind contract.
+- Cancel pending renewal jobs or mark them invalid.
+- When the instance transitions to `DEPROVISIONING`, halt renewals for all bindings belonging to the instance and execute proper cleanup ordering.
+- Never let renewal create new credentials after instance deprovision has begun.
 
-Có thể dùng optimistic locking trên binding record. Ví dụ worker đọc `version=5`, nhưng unbind đã cập nhật record lên `version=6`; worker chỉ được commit nếu version vẫn là 5 và trạng thái vẫn cho phép renewal. Nếu không, worker bỏ kết quả hoặc thực hiện compensation/revoke credential vừa tạo.
+Optimistic locking can be used on the binding record. For example, a worker reads `version=5`, while unbind updated the record to `version=6`; the worker can commit only if the version is still 5 and the state still permits renewal. Otherwise, the worker discards the result or performs a compensating revoke of any newly created credentials.
 
-## 12. Idempotency và phục hồi sau restart
+## 12. Idempotency and recovery after restart
 
-Một lần gia hạn có thể bị gửi lại do worker restart hoặc timeout. Để tránh cấp nhiều credential:
+A renewal attempt may be resent due to a worker restart or timeout. To avoid issuing multiple credentials:
 
-1. Dùng binding ID kết hợp renewal generation/sequence làm khóa operation.
-2. Lưu một renewal attempt duy nhất cho mỗi generation.
-3. Gửi idempotency key ổn định tới provider nếu API hỗ trợ.
-4. Nếu provider đã tạo credential nhưng broker mất response, tra cứu theo external operation ID hoặc idempotency key trước khi tạo lại.
-5. Lưu secret mới vào secret manager trước khi đánh dấu renewal thành công.
-6. Chỉ chuyển `expiresAt` sau khi provider xác nhận TTL mới hoặc credential mới đã sẵn sàng.
-7. Khi unbind, vô hiệu hóa generation hiện tại để các worker cũ không thể ghi trạng thái trở lại.
+1. Use binding ID combined with renewal generation/sequence as the operation key.
+2. Persist a single renewal attempt per generation.
+3. Send a stable idempotency key to the provider if supported by the API.
+4. If the provider created credentials but the broker lost the response, look up by external operation ID or idempotency key before recreating.
+5. Save the new secret into the secret manager before marking renewal successful.
+6. Advance `expiresAt` only after the provider confirms the new TTL or the new credentials are ready.
+7. On unbind, invalidate the current generation so stale workers cannot write state back.
 
-Không lưu secret thô trong renewal attempt. Record chỉ nên giữ operation ID, provider resource ID, secret reference, trạng thái và mã lỗi đã làm sạch.
+Do not store raw secrets inside the renewal attempt record. The record should keep only the operation ID, provider resource ID, secret reference, status, and sanitized error code.
 
-## 13. Ví dụ model và service xử lý lease
+## 13. Example models and lease handling service
 
-Một domain model có thể tách dữ liệu binding khỏi lease:
+A domain model can separate binding data from the lease:
 
 ```java
 public record BindingLeasePolicy(
@@ -348,7 +348,7 @@ public record BindingLeasePolicy(
 }
 ```
 
-Service tạo lease khi provider trả kết quả:
+Service creating a lease when the provider returns a result:
 
 ```java
 public BindingLease createLease(Instant providerExpiresAt,
@@ -367,52 +367,52 @@ public BindingLease createLease(Instant providerExpiresAt,
 }
 ```
 
-Nếu provider trả expiry, dùng giá trị đã xác nhận đó thay vì giả định TTL luôn đúng tuyệt đối. Nếu provider không trả expiry nhưng tài liệu API bảo đảm TTL bắt đầu tại thời điểm tạo, broker có thể tính từ thời điểm provider xác nhận tạo credential. Cần ghi rõ nguồn của expiry để vận hành hiểu độ tin cậy.
+If the provider returns an expiry, use that confirmed value rather than assuming the TTL is always strictly exact. If the provider does not return an expiry but API docs guarantee the TTL starts at creation time, the broker can compute it from when the provider confirms credential creation. Clearly document the source of the expiry so operations understands its reliability.
 
-## 14. Quan sát và cảnh báo
+## 14. Observability and alerting
 
-Lease cần có metric và log đủ để phát hiện credential sắp hết hạn hoặc worker không theo kịp lịch:
+Leases need sufficient metrics and logs to detect soon-to-expire credentials or workers falling behind schedule:
 
-- Số binding đang hoạt động theo service/plan và trạng thái lease.
-- Số lease đến hạn trong khoảng thời gian tiếp theo.
-- Số renewal thành công/thất bại và tỷ lệ retry.
-- Độ trễ từ `renewAt` tới lúc worker bắt đầu xử lý.
-- Số binding đã hết hạn nhưng chưa revoke.
-- Tuổi của operation đang `RENEWING` hoặc bị kẹt.
-- Số credential rotation đang chờ consumer/platform xác nhận.
+- Number of active bindings by service/plan and lease state.
+- Number of leases due within the upcoming window.
+- Count of successful/failed renewals and retry rates.
+- Lag from `renewAt` until a worker begins processing.
+- Number of expired bindings not yet revoked.
+- Age of operations stuck in `RENEWING`.
+- Number of credential rotations awaiting consumer/platform confirmation.
 
-Log nên dùng binding ID, instance ID, renewal generation và error code đã chuẩn hóa. Không log password, token, secret reference có quyền truy cập trực tiếp hoặc provider response chứa credential. Metric label không nên dùng binding ID vì cardinality cao và có thể làm lộ định danh tenant.
+Logs should include binding ID, instance ID, renewal generation, and standardized error codes. Do not log passwords, tokens, directly accessible secret references, or provider responses containing credentials. Metric labels should not use binding ID due to high cardinality and potential tenant identifier leakage.
 
-Nên cảnh báo khi:
+Alert when:
 
-- Có lease sắp hết hạn nhưng chưa được claim.
-- Renewal thất bại vượt ngưỡng.
-- Worker backlog khiến `renewAt` bị trễ đáng kể.
-- Credential đã hết hạn nhưng provider chưa xác nhận revoke.
-- Một replica liên tục mất lease lock hoặc có renewal conflict.
+- A lease is close to expiration without being claimed.
+- Renewal failures exceed thresholds.
+- Worker backlog causes `renewAt` to lag significantly.
+- Credentials expired without provider confirmation of revocation.
+- A replica repeatedly loses lease locks or encounters renewal conflicts.
 
-## 15. Kiểm thử thời hạn và renewal
+## 15. Testing expiration and renewal
 
-Không nên kiểm thử thời gian bằng cách chờ thật nhiều giờ. Inject `Clock` và dùng clock giả để kiểm soát các mốc.
+Do not test time-based logic by waiting hours in real time. Inject a `Clock` and use a fixed/mock clock to control timestamps.
 
-Các ca kiểm thử cần có:
+Required test cases:
 
-1. Binding được tạo với TTL và `expiresAt` đúng theo provider/policy.
-2. `renewAt` bằng `expiresAt - renewBefore` và không bị tính sai timezone.
-3. Trước `renewAt`, worker không gia hạn sớm ngoài chính sách.
-4. Đến `renewAt`, chỉ một worker claim được lease.
-5. Provider extend thành công thì `expiresAt` được cập nhật theo kết quả xác nhận.
-6. Provider tạo credential mới thì secret mới được lưu trước khi đánh dấu thành công.
-7. Rotation không revoke credential cũ trước khi consumer có đường chuyển đổi.
-8. Retry dùng cùng idempotency key và không tạo nhiều credential.
-9. Hết retry chuyển sang `RENEWAL_FAILED` và phát cảnh báo.
-10. Grace period không kéo dài thời hạn mà provider không hỗ trợ.
-11. Unbind đồng thời ngăn worker gia hạn và thu hồi credential đúng một lần.
-12. Deprovision instance dừng renewal của tất cả binding liên quan.
-13. Worker restart có thể phục hồi renewal attempt đang dang dở.
-14. Log, trace và response không chứa secret.
+1. Binding is created with TTL and `expiresAt` matching provider/policy.
+2. `renewAt` equals `expiresAt - renewBefore` without timezone miscalculations.
+3. Before `renewAt`, the worker does not renew prematurely outside policy.
+4. At `renewAt`, only one worker claims the lease.
+5. When provider extend succeeds, `expiresAt` is updated per the confirmed result.
+6. When provider creates new credentials, the new secret is saved before marking success.
+7. Rotation does not revoke old credentials before the consumer has a transition path.
+8. Retries use the same idempotency key and do not create multiple credentials.
+9. Exhausting retries transitions to `RENEWAL_FAILED` and emits an alert.
+10. Grace period does not extend lifetime beyond what the provider supports.
+11. Concurrent unbind prevents worker renewal and revokes credentials exactly once.
+12. Instance deprovision stops renewal for all associated bindings.
+13. Worker restarts can recover an in-flight renewal attempt.
+14. Logs, traces, and responses contain no secrets.
 
-Ví dụ kiểm thử tính thời gian:
+Example timing calculation test:
 
 ```java
 Instant createdAt = Instant.parse("2026-01-10T10:00:00Z");
@@ -434,21 +434,21 @@ assertEquals(
 assertTrue(lease.renewalDue(clock.instant().plus(Duration.ofHours(23).plusMinutes(30))));
 ```
 
-Đoạn test minh họa cần import assertion và `ZoneOffset` trong test class. Với worker integration, dùng provider giả lập để kiểm tra retry, timeout, response bị mất sau side effect và worker restart.
+The illustrative test requires importing assertions and `ZoneOffset` in the test class. For worker integration tests, use a simulated provider to verify retries, timeouts, responses lost after side effects, and worker restarts.
 
-## 16. Checklist trước khi bật binding lease
+## 16. Checklist before enabling binding leases
 
-- Provider có TTL, extend, rotate hoặc revoke phù hợp với chính sách đã chọn.
-- `expiresAt` lấy từ nguồn đáng tin cậy và lưu theo UTC/Instant.
-- `renewBefore` là khoảng thời gian hợp lệ, nhỏ hơn TTL và đủ cho thời gian xử lý.
-- OSB API và platform không bị hiểu nhầm là có field/endpoint renewal chuẩn.
-- Nếu platform cần biết expiry hoặc nhận credential mới, extension/tích hợp custom đã được thống nhất và kiểm thử.
-- Scheduler/worker chạy bền vững trên nhiều replica, có claim/lock và phục hồi sau restart.
-- Renewal có idempotency key, retry có giới hạn và xử lý timeout không rõ kết quả.
-- Rotation giữ credential cũ cho tới khi consumer có thể dùng credential mới.
-- Unbind/deprovision hủy renewal và ngăn worker cũ hồi sinh binding.
-- Grace period phản ánh khả năng thật của provider.
-- Có metric, cảnh báo, audit và kiểm thử clock/expiry/renewal.
-- Không ghi secret vào database trạng thái thông thường, log, trace hoặc metric.
+- Provider supports TTL, extend, rotate, or revoke compatible with the chosen policy.
+- `expiresAt` comes from a trusted source and is stored in UTC/`Instant`.
+- `renewBefore` is a valid duration smaller than TTL and long enough for processing time.
+- OSB API and platforms are not mistakenly assumed to have standard renewal fields/endpoints.
+- If the platform needs to know expiry or receive new credentials, custom extensions/integrations are agreed upon and tested.
+- Scheduler/worker runs reliably across multiple replicas with claiming/locking and restart recovery.
+- Renewal has an idempotency key, bounded retries, and handles unknown-outcome timeouts.
+- Rotation retains old credentials until the consumer can use new credentials.
+- Unbind/deprovision cancels renewal and prevents stale workers from resurrecting bindings.
+- Grace period reflects the provider's true capabilities.
+- Metrics, alerts, auditing, and clock/expiry/renewal tests are in place.
+- Secrets are never written into standard state databases, logs, traces, or metrics.
 
-Thời hạn binding chỉ đáng tin khi broker biết provider thực sự hỗ trợ TTL, gia hạn và thu hồi ở mức nào. Hãy lưu `expiresAt` như thời điểm hết hạn đã được xác nhận, dùng `renewBefore` để bắt đầu công việc đủ sớm, điều phối worker bền vững và bảo đảm consumer có thể nhận credential mới trước khi thu hồi credential cũ. Khi platform không có cơ chế renewal chuẩn của OSB API, hãy dùng extension đã thống nhất hoặc giữ lease như chính sách nội bộ của broker; không giả định mọi platform sẽ tự hiểu các trường tùy chỉnh.
+Binding expiration is trustworthy only when the broker knows to what extent the provider truly supports TTL, renewal, and revocation. Store `expiresAt` as a confirmed expiration timestamp, use `renewBefore` to start work early enough, coordinate durable workers, and ensure consumers can receive new credentials before revoking old ones. When the platform lacks a standard OSB API renewal mechanism, use an agreed extension or keep the lease as an internal broker policy; never assume every platform automatically understands custom fields.

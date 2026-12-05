@@ -1,29 +1,29 @@
-# Ảnh hưởng của trường mã hóa đến truy vấn và chỉ mục
+# Impact of Encrypted Fields on Queries and Indexes
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Khi xây dựng tầng truy cập dữ liệu bằng **Spring Data Couchbase**, ta thường kết hợp **document mapping**, `CouchbaseRepository`, `CouchbaseTemplate`, truy vấn SQL++ và các **Global Secondary Index (GSI)** để lọc, sắp xếp, phân trang hoặc tổng hợp dữ liệu. Tuy nhiên, quyết định gắn `@Encrypted` lên một trường của entity không chỉ thay đổi cách JSON được lưu: nó còn thay đổi **những phép truy vấn nào có ý nghĩa**, **chỉ mục có thể giúp được gì**, **chi phí đọc/giải mã ở client** và cả **mức rò rỉ thông tin qua metadata**.
+When building a data access layer with **Spring Data Couchbase**, we typically combine **document mapping**, `CouchbaseRepository`, `CouchbaseTemplate`, SQL++ queries, and **Global Secondary Indexes (GSIs)** to filter, sort, paginate, or aggregate data. However, adding `@Encrypted` to an entity field changes more than how JSON is persisted: it also changes **which queries make sense**, **what indexes can help**, **client-side read/decryption cost**, and **what information leaks through metadata**.
 
-Trong bài thuộc chương **Bảo mật** của module `SPRING_DATA_COUCHBASE`, ta khảo sát hệ quả cụ thể đối với SQL++, Index Service, Search Service, Analytics, các repository method và đường đọc bằng Java SDK. Trọng tâm là **thiết kế mô hình truy vấn cho dữ liệu đã mã hóa**, không phải triển khai lại toàn bộ vòng đời khóa ở các bài trước.
+In this lesson of the **Security** chapter in `SPRING_DATA_COUCHBASE`, we examine the concrete consequences for SQL++, the Index Service, Search Service, Analytics, repository methods, and Java SDK read paths. The focus is on **query modeling for encrypted data**, rather than re-teaching the entire key lifecycle from previous lessons.
 
-Hoàn thành bài, bạn có thể:
+After completing this lesson, you will be able to:
 
-- Giải thích vì sao một field được mã hóa phía Java SDK thường trở thành envelope `encrypted$<field>` và **Query Service chỉ nhìn thấy ciphertext**.
-- Phân biệt `WHERE`, `ORDER BY`, `GROUP BY`, `DISTINCT`, `SUM`, `JOIN`, `LIKE`, Search/FTS và SQL++ projection khi thao tác trên trường đã mã hóa.
-- Thiết kế **chỉ mục GSI** cho những field còn plaintext được phê duyệt, tránh lập index “tìm plaintext” trên ciphertext.
-- Nhận diện khi nào repository derived query/`@Query`/projection trả kết quả trống, metadata thô hoặc deserialize sai kỳ vọng.
-- So sánh ba phương án tìm kiếm: **thay đổi yêu cầu truy vấn**, **lọc trên trường không mã hóa rồi decrypt có giới hạn**, và **lookup token/blind index** được security review.
-- Hiểu blind index chỉ hỗ trợ equality ở hợp đồng cụ thể, tạo **rò rỉ sự bằng nhau/tần suất** và có lifecycle khóa riêng.
-- Xử lý index rebuild, migration từ plaintext, key rotation, CAS/TTL, tenant authorization, reactive và giao dịch mà không làm lộ trường nhạy cảm.
-- Viết kiểm thử phân biệt **lỗi mã hóa**, **query semantics**, **missing index**, **index lag** và **RBAC denial**.
+- Explain why a client-encrypted SDK field typically becomes an `encrypted$<field>` envelope and **the Query Service sees only ciphertext**.
+- Distinguish `WHERE`, `ORDER BY`, `GROUP BY`, `DISTINCT`, `SUM`, `JOIN`, `LIKE`, Search/FTS, and SQL++ projections when operating on encrypted fields.
+- Design **GSI indexes** on approved plaintext fields rather than building indexes hoping to "search plaintext" inside ciphertext.
+- Identify when derived repository queries/`@Query`/projections return empty results, raw envelopes, or unexpected deserialization.
+- Compare three search strategies: **changing the query contract**, **filtering unencrypted fields followed by bounded client decryption**, and **security-reviewed lookup tokens/blind indexes**.
+- Understand that blind indexes support equality only under a specific contract, introduce **equality/frequency leakage**, and carry an independent key lifecycle.
+- Handle index rebuilds, plaintext migrations, key rotations, CAS/TTL, tenant authorization, reactive pipelines, and transactions without exposing sensitive fields.
+- Write tests distinguishing **encryption errors**, **query semantics**, **missing indexes**, **index lag**, and **RBAC denials**.
 
-> **Giả định ví dụ:** Couchbase Server có scope/collection, bucket `training`, scope `commerce`, collection `orders`; ứng dụng Spring Boot dùng Spring Data Couchbase và Java SDK tương thích, với `CryptoManager`/keyring đã cấu hình. Trường `paymentReference` là ví dụ dữ liệu giả, không phải thông tin thanh toán thật. Bài dùng SQL++ của các phiên bản Server hiện đại. **Không thực hiện truy vấn dữ liệu nhạy cảm trên production để thử nghiệm.**
+> **Example Assumptions:** Couchbase Server supports scopes/collections, with bucket `training`, scope `commerce`, and collection `orders`; the Spring Boot app uses compatible Spring Data Couchbase and Java SDK versions with configured `CryptoManager`/keyrings. `paymentReference` is synthetic sample data, not real payment info. Examples use modern Couchbase Server SQL++. **Never run sensitive-data experiments against production.**
 
-## 1. Từ một Java property đến hai hình dạng JSON
+## 1. From One Java Property to Two JSON Shapes
 
-### 1.1. Entity trước và sau khi bật FLE
+### 1.1. Entity Before and After Enabling FLE
 
-Entity Spring Data:
+Spring Data entity:
 
 ```java
 package com.example.orders;
@@ -69,7 +69,7 @@ public class Order {
 }
 ```
 
-Ứng dụng giữ `paymentReference` là `String` trong bộ nhớ. Nhưng khi **write path thực sự có FLE-aware serialization**, raw document lưu trên Couchbase có dạng:
+The app holds `paymentReference` as a `String` in memory. Yet when the **write path actually uses FLE-aware serialization**, the raw document persisted in Couchbase looks like:
 
 ```json
 {
@@ -85,69 +85,69 @@ public class Order {
 }
 ```
 
-`encrypted$` là prefix mặc định của FLE Java SDK 3. `alg` là định danh thuật toán; `kid` chỉ key được dùng; `ciphertext` chứa nội dung đã mã hóa. Server biết cấu trúc JSON này nhưng **không nhận FLE keyring của client**. Nếu raw document vẫn có `"paymentReference": "..."` thì một đường ghi có thể đã bỏ qua encryption; **đừng coi chỉ việc có `@Encrypted` trên class là bằng chứng lưu ciphertext**.
+`encrypted$` is the default prefix in Java SDK 3 FLE. `alg` identifies the algorithm, `kid` identifies the key used, and `ciphertext` holds the encrypted payload. The Server recognizes this JSON structure yet **never receives the client's FLE keyring**. If the raw document still has `"paymentReference": "..."`, a write path bypassed encryption; **never treat `@Encrypted` on a class alone as proof of ciphertext storage**.
 
-**Đổi schema vật lý:** Trước mã hóa, SQL++ nhìn `o.paymentReference` như chuỗi. Sau mã hóa, property ấy thường là **MISSING**, còn dữ liệu được lưu dưới field vật lý `encrypted$paymentReference`. Vì tên field có ký tự `$`, khi viết SQL++ hãy dùng **backtick identifier**, ví dụ truy cập từ alias `o` theo cú pháp được minh họa trong các câu SQL++ bên dưới.
+**Physical schema shift:** Before encryption, SQL++ saw `o.paymentReference` as a string. Afterward, that property is typically **`MISSING`**, while data lives under the physical field `encrypted$paymentReference`. Because the field name contains `$`, quote it with **backtick identifiers** in SQL++, as illustrated on alias `o` in the SQL++ queries below.
 
-### 1.2. Ai có thể giải mã?
+### 1.2. Who Can Decrypt?
 
 ```mermaid
 flowchart LR
-    HTTP["User/tenant được xác minh"]
-    API["Spring service + field permission"]
-    MODEL["Order entity có @Encrypted"]
+    HTTP["Verified user/tenant"]
+    API["Spring service + field permissions"]
+    MODEL["Order entity with @Encrypted"]
     FLE["FLE-aware converter / CryptoManager"]
     RAW["Couchbase JSON ciphertext"]
     QUERY["Query / Index / Search Service"]
     HTTP --> API --> MODEL --> FLE --> RAW
     RAW --> QUERY
-    QUERY -.->|"Không có khóa FLE của client"| RAW
-    RAW -->|"Đọc ciphertext"| FLE
-    FLE -->|"Typed read giải mã"| MODEL
+    QUERY -.->|"No client FLE keys"| RAW
+    RAW -->|"Read ciphertext"| FLE
+    FLE -->|"Typed read decrypts"| MODEL
 ```
 
-Ba tình huống độc lập:
+Three independent paths:
 
-1. **KV typed read:** `repository.findById(id)` hoặc `collection.get(id).contentAs(Order.class)`, khi mapping/serializer đã bật FLE, có thể trả `Order.paymentReference` dưới dạng plaintext trong process.
-2. **Raw KV:** `collection.get(id).contentAsObject()` trả JSON envelope thô; `JsonObject` không tự có phép giải mã field nếu không dùng `JsonObjectCrypto` tương ứng.
-3. **SQL++ query:** Query Service chạy `WHERE`, `ORDER BY`, GSI scan, projection và aggregate **trên giá trị lưu vật lý**. Nó không gọi Java `CryptoManager` để biến ciphertext thành plaintext.
+1. **Typed KV read:** `repository.findById(id)` or `collection.get(id).contentAs(Order.class)`, when mapping/serialization enables FLE, yields plaintext `Order.paymentReference` in-process.
+2. **Raw KV:** `collection.get(id).contentAsObject()` returns the raw JSON envelope; `JsonObject` does not auto-decrypt fields without calling `JsonObjectCrypto`.
+3. **SQL++ query:** Query Service runs `WHERE`, `ORDER BY`, GSI scans, projections, and aggregates **over physically stored values**. It never invokes Java `CryptoManager` to turn ciphertext into plaintext.
 
-**Giới hạn an ninh:** Backend có key giải mã nhưng quên kiểm tra tenant hoặc field permission vẫn có thể làm lộ plaintext trong REST response, logs hoặc export. FLE, TLS, RBAC, SQL++ parameter binding và API authorization bảo vệ **những lớp khác nhau**.
+**Security boundary:** A backend holding decryption keys that forgets tenant or field-permission checks can still leak plaintext via REST responses, logs, or exports. FLE, TLS, RBAC, SQL++ parameter binding, and API authorization guard **separate layers**.
 
-### 1.3. Quyết định bảo vệ phải đi từ nhu cầu truy vấn
+### 1.3. Protection Decisions Must Start from Query Needs
 
-| Field | Nhu cầu sử dụng | Hướng thiết kế ban đầu |
+| Field | Usage Need | Initial Design Direction |
 | --- | --- | --- |
-| `tenantId` | Mọi query tenant-scoped, join ownership | Thường giữ plaintext có kiểm soát; bảo vệ bằng app authorization/RBAC |
-| `status` | `WHERE status`, thống kê trạng thái | Giữ plaintext khi phân loại dữ liệu cho phép |
-| `createdAt` | `ORDER BY`, range, retention reporting | Giữ plaintext nếu rủi ro metadata chấp nhận |
-| `total` | `SUM`, `AVG`, lọc khoảng giá trị | Quyết định bảo mật/analytics; mã hóa sẽ làm mất tính toán SQL++ thường |
-| `paymentReference` | Hiển thị sau xác thực, ít search | Ứng viên FLE, không dựa vào query plaintext |
-| `documentId` | KV lookup, log correlation | Không đưa PII vào document key; FLE field không che metadata ID |
+| `tenantId` | All tenant-scoped queries, ownership joins | Usually kept in controlled plaintext; protected by app authorization/RBAC |
+| `status` | `WHERE status`, status stats | Kept plaintext when data classification permits |
+| `createdAt` | `ORDER BY`, ranges, retention reporting | Kept plaintext if metadata exposure is acceptable |
+| `total` | `SUM`, `AVG`, range filters | Security vs. analytics trade-off; encrypting disables standard SQL++ math |
+| `paymentReference` | Displayed after auth, rarely searched | Strong FLE candidate; do not rely on plaintext queries |
+| `documentId` | KV lookup, log correlation | Never embed PII in document keys; field FLE does not hide key metadata |
 
-Chọn mã hóa toàn bộ `tenantId`/`status`/`createdAt` mà không thiết kế lại API có thể khiến chức năng tìm kiếm/tenant isolation bị phá vỡ, chứ không chỉ “chạy chậm hơn”.
+Encrypting `tenantId`, `status`, and `createdAt` without redesigning the API will break search and tenant isolation, not merely "run slower".
 
-## 2. Ma trận tác động của FLE lên SQL++ và chỉ mục
+## 2. Impact Matrix of FLE on SQL++ and Indexes
 
-| Tính năng | Khi field là plaintext | Khi field dùng FLE client-side | Kết luận |
+| Feature | When Field Is Plaintext | When Field Uses Client-Side FLE | Conclusion |
 | --- | --- | --- | --- |
-| `WHERE x = $value` | So sánh giá trị x | x có thể `MISSING`, ciphertext ở field khác | **Không tự so sánh plaintext** |
-| `WHERE x BETWEEN ...` | Range theo number/date | Ciphertext không giữ thứ tự/range gốc | **Không khả dụng theo plaintext** |
-| `LIKE`/`LOWER(x)` | Pattern/string processing | Query Service không có chuỗi gốc | **Không tự tìm chuỗi gốc** |
-| `ORDER BY x` | Sắp theo x | x missing hoặc envelope là object | **Không sắp theo plaintext** |
-| `GROUP BY x`/`DISTINCT x` | Gom nhóm giá trị rõ | Có thể nhóm ciphertext/object, không đồng nghĩa nhóm plaintext | **Kết quả khác ý nghĩa** |
-| `COUNT(*)` | Đếm rows | Vẫn đếm rows nếu filter trên field khác | **Dùng được theo phạm vi đúng** |
-| `SUM(x)`/`AVG(x)` | Tính aggregate number | x missing/ciphertext không phải number | **Không tính số gốc** |
-| `JOIN ON a.x = b.x` | Join theo x | Hai ciphertext không tạo equality đáng tin | **Phải đổi join key** |
-| `USE KEYS $id` | Lấy document bằng key | Vẫn định vị document được | **Có**, decrypt ở client sau authorization |
-| GSI trên x | Lập index giá trị rõ | Index trên tên x có thể bỏ qua nếu MISSING | **Không tạo plaintext index** |
-| GSI trên `encrypted$x` | Index encrypted JSON envelope/metadata | Không biến thành plaintext-searchable | **Chỉ phục vụ use case ciphertext/metadata được duyệt** |
-| Search/FTS | Text analyzer có plaintext | Chỉ thấy field plaintext được lưu hoặc ciphertext envelope | **Không có full-text theo plaintext** |
-| Analytics/Eventing | Có thể xử lý raw values | Nhìn ciphertext nếu không có client decrypter riêng | **Không mặc nhiên giải mã** |
+| `WHERE x = $value` | Compares value `x` | `x` may be `MISSING`; ciphertext sits in another field | **Cannot natively compare plaintext** |
+| `WHERE x BETWEEN ...` | Numeric/date range | Ciphertext does not preserve original order/ranges | **Unavailable on plaintext** |
+| `LIKE`/`LOWER(x)` | Pattern/string matching | Query Service lacks original strings | **Cannot search original strings** |
+| `ORDER BY x` | Sorts by `x` | `x` is missing or envelope is an object | **Does not sort by plaintext** |
+| `GROUP BY x`/`DISTINCT x` | Groups clear values | Groups ciphertext/objects, not plaintext values | **Meaning changes** |
+| `COUNT(*)` | Counts rows | Still counts rows when filtering other fields | **Works within valid scope** |
+| `SUM(x)`/`AVG(x)` | Numeric aggregation | Missing/ciphertext is not a number | **No original numeric math** |
+| `JOIN ON a.x = b.x` | Joins on `x` | Two ciphertexts do not produce reliable equality | **Must switch join keys** |
+| `USE KEYS $id` | Fetches doc by key | Still locates the document | **Yes**, client decrypts after authorization |
+| GSI on `x` | Indexes clear values | Index on `x` skips if `MISSING` | **Does not create a plaintext index** |
+| GSI on `encrypted$x` | Indexes encrypted JSON envelope/metadata | Does not become plaintext-searchable | **Only for approved ciphertext/metadata use cases** |
+| Search/FTS | Text analyzers see plaintext | Sees only unencrypted fields or ciphertext envelopes | **No full-text over plaintext** |
+| Analytics/Eventing | Processes raw stored values | Sees ciphertext unless a separate client decrypter exists | **Does not auto-decrypt** |
 
-**Cần phân biệt hai thứ**: “có thể lập index” là một khả năng vật lý, còn “index giúp tìm đúng giá trị nghiệp vụ gốc” là một yêu cầu khác. Tạo GSI trên `encrypted$paymentReference` không làm `WHERE o.paymentReference = $reference` hoạt động.
+**Distinguish two concepts:** "can be indexed" is a physical capability, whereas "an index finds matching business values" is a semantic requirement. Creating a GSI on `encrypted$paymentReference` will not make `WHERE o.paymentReference = $reference` work.
 
-### 2.1. Ví dụ: câu WHERE vẫn hợp lệ về cú pháp nhưng sai ngữ nghĩa
+### 2.1. Example: Syntactically Valid `WHERE`, Semantically Wrong
 
 ```sql
 SELECT META(o).id AS id
@@ -155,87 +155,87 @@ FROM `training`.`commerce`.`orders` AS o
 WHERE o.paymentReference = $reference;
 ```
 
-Trong collection chỉ có `encrypted$paymentReference`, biểu thức `o.paymentReference` thường là **MISSING**. Kết quả rỗng không phải dấu hiệu parameter binding bị sai. Nó phản ánh **schema đã thay đổi**. Đừng tạo một field plaintext `paymentReference` song song để “fix query” mà không có threat review: đó có thể là rò dữ liệu.
+In a collection holding only `encrypted$paymentReference`, `o.paymentReference` evaluates to **`MISSING`**. Empty results do not mean parameter binding failed—they reflect a **changed physical schema**. Never add a parallel plaintext `paymentReference` field to "fix the query" without a threat review: that is a data leak.
 
-### 2.2. Ví dụ: ORDER BY ciphertext không phải ORDER BY nghiệp vụ
+### 2.2. Example: `ORDER BY` Ciphertext Is Not Business Sorting
 
 ```sql
--- KHÔNG có ý nghĩa sắp theo paymentReference đã giải mã.
+-- Does NOT meaningfully sort by decrypted paymentReference.
 SELECT META(o).id AS id,
        o.status
 FROM `training`.`commerce`.`orders` AS o
 ORDER BY o.paymentReference ASC;
 ```
 
-Khi `paymentReference` không còn tồn tại vật lý, các rows cùng `MISSING` nên thứ tự không đáp ứng hợp đồng. Nếu thay bằng sort trên envelope ciphertext, kết quả được quyết định bởi cấu trúc/bytes mã hóa, **không** phải thứ tự alphabet của plaintext. Nếu encryption có ngẫu nhiên, hai lần encrypt cùng plaintext còn có thể tạo ciphertext khác nhau.
+When `paymentReference` no longer exists physically, every row evaluates to `MISSING` and order is indeterminate. Sorting on the ciphertext envelope orders by JSON structure/encrypted bytes, **not** alphabetical plaintext. With randomized encryption, encrypting the same plaintext twice produces different ciphertexts.
 
-### 2.3. Cảnh báo GROUP BY/COUNT DISTINCT
+### 2.3. Warning on `GROUP BY` / `COUNT(DISTINCT ...)`
 
-`COUNT(DISTINCT o.paymentReference)` không phản ánh số giá trị reference duy nhất nếu field đã FLE và tên plaintext missing. Đếm ciphertext/envelope cũng không ổn: **ciphertext không phải một định danh business ổn định**. Không dùng `DISTINCT encrypted...` để suy equality hoặc phát hiện duplicate của plaintext.
+`COUNT(DISTINCT o.paymentReference)` does not reflect distinct reference counts once FLE removes the plaintext field. Counting ciphertext/envelopes is equally misleading: **ciphertext is not a stable business identifier**. Never use `DISTINCT encrypted...` to infer plaintext equality or detect duplicates.
 
-Nguồn: [Java SDK — Field Level Encryption Concepts](https://docs.couchbase.com/java-sdk/current/concept-docs/encryption.html), [SQL++ ORDER BY](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/orderby.html).
+Source: [Java SDK — Field Level Encryption Concepts](https://docs.couchbase.com/java-sdk/current/concept-docs/encryption.html), [SQL++ ORDER BY](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/orderby.html).
 
-## 3. Vì sao GSI không tự “giải mã để lập index”?
+## 3. Why Doesn't GSI Automatically "Decrypt to Index"?
 
-Global Secondary Index của Couchbase Server lưu **index keys được tính từ biểu thức SQL++ trên JSON đang có tại Server**. Index Service không được cấp Java FLE keyring, nên:
+Couchbase Server's Global Secondary Indexes store **index keys computed from SQL++ expressions over JSON stored at the Server**. Because the Index Service holds no Java FLE keyring:
 
-- Index on `paymentReference` không thấy một string rõ nếu field đó đã biến thành `encrypted$paymentReference`.
-- Index on `encrypted$paymentReference` có thể xử lý một JSON object, nhưng không tạo B-tree/ordered index theo plaintext tương ứng.
-- Một index trên `encrypted$paymentReference.kid` (nếu truy vấn hợp lệ và được cho phép) chỉ phản ánh **key ID metadata**, không phải giá trị nghiệp vụ.
-- Chỉ mục có thể làm **lộ metadata hoặc bản sao của field plaintext** nếu thiết kế sai, đặc biệt với covering index và Query Service projections.
+- An index on `paymentReference` sees no clear string once replaced by `encrypted$paymentReference`.
+- An index on `encrypted$paymentReference` handles a JSON object, not a B-tree ordered by plaintext.
+- An index on `encrypted$paymentReference.kid` (when valid and approved) reflects **key ID metadata**, not business values.
+- Misdesigned indexes can **leak metadata or copies of plaintext fields**, especially in covering indexes and Query Service projections.
 
-### 3.1. Index trước khi bật FLE
+### 3.1. Indexes Before Enabling FLE
 
-Giả sử hệ thống trước đây dùng:
+Suppose the system previously used:
 
 ```sql
--- Trạng thái TRƯỚC FLE: không nên tiếp tục dựa vào index này.
+-- PRE-FLE state: do not keep relying on this index.
 CREATE INDEX idx_orders_legacy_payment_reference
 ON `training`.`commerce`.`orders`(paymentReference);
 ```
 
-Sau khi migrate thành ciphertext, một query so sánh `paymentReference` sẽ không tự được cứu bởi index. Việc **index definition vẫn còn tồn tại** không có nghĩa dữ liệu index hiện có tương thích schema mới; cần đánh giá khả năng các document chưa migrate vẫn giữ plaintext và dữ liệu tồn dư/index replicas/backups theo chính sách.
+After migrating to ciphertext, queries comparing `paymentReference` will not be rescued by that index. An **existing index definition** does not mean indexed entries match the new schema; audit unmigrated plaintext documents, leftover index data, replicas, and backups per policy.
 
-### 3.2. Index vào envelope có giúp truy vấn plaintext?
+### 3.2. Does Indexing the Envelope Help Plaintext Queries?
 
 ```sql
--- Chỉ để minh họa cấu trúc; KHÔNG khuyến nghị lập index này mặc định.
+-- Structural illustration only; NOT recommended as a default index.
 CREATE INDEX idx_orders_encryption_keyid
 ON `training`.`commerce`.`orders`
     (`encrypted$paymentReference`.`kid`);
 ```
 
-Index này có thể hữu ích cho **báo cáo quản trị key version** trong workflow được duyệt, nhưng không giúp tìm `paymentReference = "LAB-..."`. Truy cập `kid` cũng có thể tiết lộ sự phân bố version/key theo tenant; việc index nó cần privacy/security review và role reporting riêng.
+This index can help **key-version governance reports** in approved admin workflows, yet cannot answer `paymentReference = "LAB-..."`. Exposing `kid` can also leak key-version distribution across tenants; indexing it requires a privacy/security review and dedicated reporting roles.
 
-**Không tạo index trên `ciphertext` để tra một raw secret do client gửi**. Trước hết client cần có ciphertext tương ứng; một hệ mã hóa có nonce/randomness và authenticated encryption không tạo lookup equality đáng tin bằng cách encrypt plaintext lần nữa rồi so bytes. Thậm chí khi thuật toán có tính chất xác định, việc lộ equality/frequency cần được đánh giá riêng.
+**Never index `ciphertext` to look up a client-supplied raw secret.** First, clients don't hold the ciphertext; second, randomized authenticated encryption will not match bytes if you re-encrypt the plaintext. Even with deterministic primitives, equality/frequency leakage must be evaluated separately.
 
-### 3.3. Query planner và lỗi sai lớp
+### 3.3. Query Planner vs. Misdiagnosed Layer Errors
 
-| Triệu chứng | Dấu hiệu | Chẩn đoán |
+| Symptom | Signal | Diagnosis |
 | --- | --- | --- |
-| Truy vấn trả 0 rows nhanh | Field plaintext đã MISSING | **Schema/query contract**, không phải thiếu index |
-| Truy vấn `WHERE status = ...` báo no index | Chưa có GSI phù hợp/không có scan được phép | **Provisioning/index**, không phải FLE trên paymentReference |
-| Truy vấn trả 403 | User không có Query Select trên collection | **RBAC**, không phải CryptoManager |
-| Typed `findById` lỗi decrypt | Key/algorithm/ciphertext không hợp lệ | **FLE keyring/serializer** |
-| SQL++ `rowsAsObject()` hiện envelope | Query Service trả raw JSON | **Hành vi dự kiến**, cần typed decrypt sau nếu hợp đồng cho phép |
-| Query mới trả thiếu rows ngay sau KV save | Index chưa bắt kịp mutation | **Scan consistency**, không tự suy FLE lỗi |
+| Query returns 0 rows fast | Plaintext field is now `MISSING` | **Schema/query contract**, not a missing index |
+| `WHERE status = ...` reports no index | Missing matching GSI or sequential scan disallowed | **Provisioning/index**, not FLE on `paymentReference` |
+| Query returns 403 | User lacks Query Select on collection | **RBAC**, not `CryptoManager` |
+| Typed `findById` fails decryption | Wrong key/algorithm or corrupt ciphertext | **FLE keyring/serializer** |
+| SQL++ `rowsAsObject()` shows envelope | Query Service returns raw JSON | **Expected behavior**; decrypt typed downstream if permitted |
+| Fresh query misses rows right after KV save | Index has not caught up with mutation | **Scan consistency**, not an FLE failure |
 
-Đừng “khắc phục” một field mã hóa bằng cách cấp Query Manage Index/Administrator cho runtime, hoặc tắt `@Encrypted` để query hiện kết quả. Cần thiết kế lại cách tìm.
+Never "fix" an encrypted field by granting Query Manage Index/Administrator to runtime, or disabling `@Encrypted` just to make a query return rows. Redesign the lookup pattern.
 
-Nguồn: [Couchbase Server — CREATE INDEX](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/createindex.html), [Java SDK — Querying with SQL++](https://docs.couchbase.com/java-sdk/current/howtos/sqlpp-queries-with-sdk.html).
+Source: [Couchbase Server — CREATE INDEX](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/createindex.html), [Java SDK — Querying with SQL++](https://docs.couchbase.com/java-sdk/current/howtos/sqlpp-queries-with-sdk.html).
 
-## 4. Thiết kế chỉ mục cho những trường vẫn được phép truy vấn
+## 4. Designing Indexes for Fields Still Allowed to Be Queried
 
-Với nhu cầu chính của endpoint:
+For the core endpoint need:
 
 ```text
 GET /orders?status=PAID&sort=createdAt&direction=DESC&size=20
 ```
 
-ta có thể để **tenantId**, **status** và **createdAt** ở dạng plaintext đã được đánh giá rủi ro, và mã hóa `paymentReference`. Ví dụ GSI:
+we can keep **`tenantId`**, **`status`**, and **`createdAt`** in risk-assessed plaintext while encrypting `paymentReference`. Example GSI:
 
 ```sql
--- Chỉ provisioning/migration identity có quyền Index DDL được chạy.
+-- Only a provisioning/migration identity with Index DDL rights may run this.
 CREATE INDEX idx_orders_tenant_status_created_desc
 ON `training`.`commerce`.`orders`
     (tenantId, status, createdAt DESC);
@@ -253,9 +253,9 @@ ORDER BY o.createdAt DESC, META(o).id ASC
 LIMIT $limit;
 ```
 
-`$tenantId` phải đến từ **server-verified authentication/membership context**, không chỉ raw header/client request. `$status` được validate và bind. `$limit` là JSON number có giới hạn nghiệp vụ. `META(o).id ASC` giúp thứ tự tổng quát hơn khi có nhiều rows cùng `createdAt`; nó có thể ảnh hưởng khả năng tận dụng index ordering, nên phải đo `EXPLAIN` và latency thực.
+`$tenantId` must come from **server-verified authentication/membership context**, never raw headers or client requests. `$status` is validated and bound. `$limit` is a bounded JSON number. `META(o).id ASC` provides a deterministic tie-breaker when rows share `createdAt`; it can affect index-order elimination, so inspect `EXPLAIN` and real latency.
 
-### 4.1. Kiểm tra index bằng EXPLAIN
+### 4.1. Verifying Indexes with `EXPLAIN`
 
 ```sql
 EXPLAIN
@@ -268,17 +268,17 @@ ORDER BY o.createdAt DESC, META(o).id ASC
 LIMIT 20;
 ```
 
-**Phép kiểm này không thay parameter binding của runtime.** `EXPLAIN` minh họa giá trị test cố định để hiểu plan. Xem index được chọn, các toán tử scan/fetch/sort, estimate/actual metrics tùy Server version. Không khẳng định index có `createdAt DESC` sẽ chắc chắn loại toàn bộ sort khi ORDER BY có thêm `META(o).id` hoặc projection cần `Fetch`.
+**This check does not replace runtime parameter binding.** `EXPLAIN` uses fixed test literals to inspect the plan. Check the chosen index, scan/fetch/sort operators, and estimated/actual metrics per Server version. Never assume an index with `createdAt DESC` eliminates all sorting once `ORDER BY` adds `META(o).id` or projections require `Fetch`.
 
-### 4.2. Covering index và rò rỉ dữ liệu
+### 4.2. Covering Indexes and Data Leakage
 
-Một covering index có thể phục vụ query hoàn toàn từ index entries mà không Fetch document, **nếu** projection/filters phù hợp; việc thêm field vào index để cover nhiều cột **không phải miễn phí**. Nếu team cố thêm `paymentReference` plaintext vào covering index trước FLE rồi không xử lý migration, đó có thể tạo bản sao dữ liệu nhạy cảm ở vùng index/backup và tăng blast radius.
+A covering index serves queries solely from index entries without fetching documents **when** projections and filters align; adding columns to cover queries **is not free**. If a team adds plaintext `paymentReference` into a covering index pre-FLE and neglects cleanup, sensitive data lingers in index storage and backups, widening blast radius.
 
-Quy tắc: **chỉ index những thuộc tính đã được cho phép rời khỏi encryption boundary**. Không tạo các “shadow fields” plaintext như `paymentReferenceSearchable` chỉ để query nhanh mà bỏ qua security review.
+Rule: **index only attributes approved to live outside the encryption boundary.** Never create plaintext "shadow fields" like `paymentReferenceSearchable` just to speed up queries while bypassing security review.
 
-### 4.3. Index một phần và giới hạn chiến lược
+### 4.3. Partial Indexes and Strategic Limits
 
-SQL++ hỗ trợ **partial index** khi có `WHERE` trong `CREATE INDEX`. Nó hữu ích cho business predicates tĩnh, nhưng không tự phân quyền tenant hoặc decrypt FLE. Ví dụ khi chỉ query đơn hàng active:
+SQL++ supports **partial indexes** via `WHERE` inside `CREATE INDEX`. They help static business predicates yet never enforce tenant authorization or decrypt FLE. Example for active orders only:
 
 ```sql
 CREATE INDEX idx_orders_active_tenant_created
@@ -287,11 +287,11 @@ ON `training`.`commerce`.`orders`
 WHERE status = "PAID";
 ```
 
-Optimizer chỉ có thể sử dụng một partial index nếu điều kiện query chứng minh nó phù hợp theo phiên bản/plan; do đó phải `EXPLAIN` các query production thật (bao gồm dynamic status/parameterized filters). Đừng giả định một index partial tự được chọn cho mọi status. Mọi lệnh DDL thuộc **migration/provisioning**, runtime `orders-api` chỉ có role Query Select thích hợp.
+The optimizer uses a partial index only when query predicates prove eligibility for your version/plan; run `EXPLAIN` against real production query shapes (including parameterized statuses). Never assume a partial index applies across all statuses. All DDL belongs to **migration/provisioning**; runtime `orders-api` holds only Query Select.
 
-### 4.4. Secondary index consistency độc lập với FLE
+### 4.4. Secondary Index Consistency Is Independent of FLE
 
-Sau KV insert/replace, GSI có thể chưa phản ánh mutation nếu query dùng scan consistency mặc định. Với một bài test cần thấy rows vừa ghi:
+Right after KV insert/replace, a GSI may lag under default scan consistency. In a test needing newly written rows:
 
 ```java
 import com.couchbase.client.java.query.QueryScanConsistency;
@@ -310,11 +310,11 @@ var result = cluster.query(
         .readonly(true));
 ```
 
-`REQUEST_PLUS` có thể tăng latency vì chờ index cập nhật. Dùng theo semantics nghiệp vụ, không bật toàn bộ query mà chưa benchmark. Nó **không làm Server giải mã encrypted field**.
+`REQUEST_PLUS` adds latency waiting for indexes to catch up. Use it selectively per business semantics rather than globally without benchmarks. It **does not make the Server decrypt encrypted fields**.
 
-## 5. Spring Data repository, derived query và `@Query`
+## 5. Spring Data Repositories, Derived Queries, and `@Query`
 
-### 5.1. Repository method nào tiếp tục có ý nghĩa?
+### 5.1. Which Repository Methods Still Make Sense?
 
 ```java
 package com.example.orders;
@@ -328,12 +328,12 @@ import org.springframework.data.repository.query.Param;
 public interface OrderRepository
         extends CouchbaseRepository<Order, String> {
 
-    // Query trên field plaintext được phép, vẫn cần tenant authorization.
+    // Query on approved plaintext fields; still requires tenant authorization.
     List<Order> findByTenantIdAndStatus(
         String tenantId, String status);
 
-    // Về mặt method name có thể được Spring Data xử lý,
-    // nhưng KHÔNG được giả định tự rewrite sang ciphertext search.
+    // Spring Data may parse the method name,
+    // yet NEVER assume it rewrites into ciphertext search.
     List<Order> findByPaymentReference(String paymentReference);
 
     @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} " +
@@ -344,17 +344,17 @@ public interface OrderRepository
 }
 ```
 
-**Nhận xét:**
+**Notes:**
 
-- `findByTenantIdAndStatus` hợp lý **khi** fields vẫn lưu plaintext. Tuy nhiên caller phải truyền `verifiedTenantId` do server xác minh; Spring Data không tự thực hiện business authorization theo tenant.
-- Method `findByPaymentReference` được đưa vào **để cảnh báo anti-pattern**: người viết method kỳ vọng SQL++ có thể tìm theo plaintext, nhưng field vật lý đã mã hóa. Không tự suy rằng Spring Data sẽ biến input thành cùng ciphertext hoặc tạo blind index. **Không đưa method này vào endpoint production** nếu chưa có cơ chế tìm kiếm được thiết kế riêng, đã được kiểm thử và được tài liệu hóa theo version.
-- `@Query` với `$tenantId`, `$status` giữ values được bind; `#{#n1ql.selectEntity}`/`#{#n1ql.filter}` là các fragment do Spring Data mapping cung cấp. SpEL/type metadata (`_class`) có thể ảnh hưởng tập rows nếu dữ liệu được nhập thủ công; đừng nhầm query trống do type filter với lỗi mã hóa.
+- `findByTenantIdAndStatus` works **when** those fields stay plaintext. Still pass a server-verified `verifiedTenantId`; Spring Data does not enforce business tenant authorization.
+- `findByPaymentReference` is shown **to warn against an anti-pattern**: expecting SQL++ to search plaintext when the physical field is encrypted. Never assume Spring Data turns the input into matching ciphertext or a blind index. **Do not expose such a method in production endpoints** without a dedicated, tested, documented search mechanism.
+- `@Query` with `$tenantId` and `$status` binds values cleanly; `#{#n1ql.selectEntity}`/`#{#n1ql.filter}` come from Spring Data mapping. Type metadata (`_class`) filters can affect results on manually seeded data; never confuse an empty type-filtered query with an encryption bug.
 
-Một `findById(id)` inherited thường dùng KV và có thể deserialize `@Encrypted` đúng nếu mapper đã cấu hình. Nhưng nó **không tự kiểm tra tenant owner**: phải đi qua service `getOwnedOrder(verifiedTenant, id)` trước khi xuất trường nhạy cảm.
+Inherited `findById(id)` uses KV and deserializes `@Encrypted` cleanly when configured. However, it **does not verify the tenant owner**: route through `getOwnedOrder(verifiedTenant, id)` before returning sensitive fields.
 
-### 5.2. Có thể biến `@Query` thành decrypt-at-query-time không?
+### 5.2. Can `@Query` Decrypt at Query Time?
 
-Không phải bằng cách thông thường. Query Service chạy trong Couchbase, còn `CryptoManager`/Keyring của FLE client-side ở process Spring Boot. Các biểu thức SQL++ `LOWER`, `SUBSTR`, `META`, `TOSTRING` và tương tự **không có quyền truy xuất key FLE**. Nếu ứng dụng định viết:
+Not through standard mechanisms. Query Service executes inside Couchbase, whereas FLE `CryptoManager`/keyrings live in the Spring Boot process. SQL++ functions like `LOWER`, `SUBSTR`, `META`, or `TOSTRING` **cannot access FLE keys**. Writing:
 
 ```java
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} " +
@@ -363,29 +363,29 @@ List<Order> searchByReference(
     @Param("reference") String reference);
 ```
 
-thì annotation có thể dẫn đến query hợp lệ về cú pháp nhưng **không tương đương tìm kiếm theo plaintext đã mã hóa**. Không thêm một custom SQL++ function mang encryption key lên Server chỉ để chạy tìm kiếm mà chưa có threat model và security approval — nó thay đổi hoàn toàn ranh giới bảo mật FLE.
+produces a syntactically valid query that **does not search encrypted plaintext**. Never push encryption keys into custom server-side SQL++ functions just to enable search without an approved threat model—doing so completely alters the FLE security boundary.
 
-### 5.3. Spring Data `Sort`/`Pageable`
+### 5.3. Spring Data `Sort` / `Pageable`
 
 ```java
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 
-// sortKey đã được allowlist ở service, không lấy raw từ HTTP.
+// sortKey is allowlisted in the service, never raw from HTTP.
 var pageable = PageRequest.of(
     0, 20, Sort.by(Sort.Direction.DESC, "createdAt"));
 
-// repository.findByTenantIdAndStatus(...) có thể được khai báo
-// phiên bản nhận Pageable theo Spring Data Repository API.
+// repository.findByTenantIdAndStatus(...) can declare a Pageable
+// overload per the Spring Data Repository API.
 ```
 
-**Không** cung cấp `Sort.by("paymentReference")` rồi kỳ vọng sắp theo plaintext sau FLE. Spring Data `Sort` là lựa chọn cấu trúc truy vấn; với field bị mã hóa, nó còn có thể sinh biểu thức trên tên property không tồn tại. Allowlist các fields được sort phải phản ánh **schema vật lý** và mức nhạy cảm đã phê duyệt, không chỉ tên Java entity.
+**Never** pass `Sort.by("paymentReference")` expecting plaintext order post-FLE. Spring Data `Sort` alters query structure and will sort on a missing property. Sort allowlists must match the **physical schema** and approved sensitivity tiers, not merely Java field names.
 
-Tương tự, `Page<Order>` có thể sinh **COUNT query** bổ sung; cả query list và count đều phải lọc tenant/status giống nhau. Nếu không cần tổng số rows, `Slice` hoặc keyset pagination có thể giảm tải. Không decrypt hàng triệu document ở application chỉ để sắp xếp rồi mới phân trang 20 rows.
+Similarly, `Page<Order>` runs an extra **COUNT query**; both list and count queries must apply identical tenant/status filters. When total counts are unnecessary, `Slice` or keyset pagination reduces load. Never decrypt millions of documents in Java just to sort and slice 20 rows.
 
-### 5.4. Projection có thể trả envelope không giải mã
+### 5.4. Projections May Return Undecrypted Envelopes
 
-Với `@Query`/custom query:
+With `@Query`/custom queries:
 
 ```sql
 SELECT META(o).id AS id,
@@ -396,84 +396,84 @@ WHERE o.tenantId = $tenantId
 LIMIT 20;
 ```
 
-**Lưu ý:** Identifier chứa ký tự `$` phải được quote đúng theo SQL++. Câu query trên trả **JSON object envelope**, không phải plaintext. `rowsAsObject()` của Java SDK không biết entity `Order` nếu không được yêu cầu mapping phù hợp. Một projection DTO không chứa đúng encrypted field, `_class` hoặc metadata mà mapper kỳ vọng có thể trả field null hoặc lỗi khi typed conversion.
+**Note:** Identifiers containing `$` must be backtick-quoted in SQL++. This returns a **JSON envelope object**, not plaintext. Java SDK `rowsAsObject()` knows nothing about the `Order` entity unless mapped explicitly. A projection DTO lacking the expected encrypted field, `_class`, or converter metadata can yield null fields or conversion errors.
 
-**Phương án nên dùng:** Query **ID và field plaintext đã được phép** trước, sau đó KV GET các IDs với **FLE-aware mapper** để giải mã đúng những document người dùng được xem. Hoặc để Spring Data trả entity hoàn chỉnh qua một query mapping đã được kiểm thử; không suy từ một trường hợp cụ thể mà mọi projection sẽ tự decrypt.
+**Recommended pattern:** Query **IDs and approved plaintext fields** first, then KV GET those IDs through an **FLE-aware mapper** to decrypt only authorized documents—or let Spring Data materialize full entities via a tested query mapping rather than assuming arbitrary projections auto-decrypt.
 
-### 5.5. `CouchbaseTemplate` và custom conversions
+### 5.5. `CouchbaseTemplate` and Custom Conversions
 
-Spring Data `CouchbaseTemplate` có thể dùng fluent query API và typed mapping. Hãy kiểm tra đường `findByQuery(Order.class)`, `findById`, projection và custom `ReadingConverter`/`WritingConverter` riêng. Một đường custom converter có thể bỏ qua `@Encrypted` hoặc tạo ciphertext hai lần nếu bị dùng lẫn với FLE. Với SQL++ read, điều kiện WHERE/ORDER BY vẫn chạy **ở Server trước khi mapper giải mã**, nên converter chỉ tác động đến **giai đoạn sau query**, không biến chỉ mục thành plaintext index.
+Spring Data `CouchbaseTemplate` supports fluent queries and typed mapping. Test `findByQuery(Order.class)`, `findById`, projections, and custom `ReadingConverter`/`WritingConverter` paths individually. Custom converters can bypass `@Encrypted` or double-encrypt if mixed carelessly with FLE. On SQL++ reads, `WHERE`/`ORDER BY` still run **on the Server before mappers decrypt**, so converters act **post-query** and never turn indexes into plaintext indexes.
 
-**Đừng dùng global `Converter<String,String>` để giải mã mọi string**; nó dễ ảnh hưởng `tenantId`, `status` và làm sai query/index. Ưu tiên tích hợp FLE chính thức, hoặc một domain type converter được security review và test trên mọi đường truy cập.
+**Avoid global `Converter<String, String>` to decrypt all strings**: it breaks `tenantId`, `status`, queries, and indexes. Prefer official FLE integration, or security-reviewed domain-type converters tested across all paths.
 
-Nguồn: [Spring Data Couchbase — Field Level Encryption](https://docs.spring.io/spring-data/couchbase/reference/couchbase/fieldlevelencryption.html), [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html), [Spring Data Couchbase — Template](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html).
+Source: [Spring Data Couchbase — Field Level Encryption](https://docs.spring.io/spring-data/couchbase/reference/couchbase/fieldlevelencryption.html), [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html), [Spring Data Couchbase — Template](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html).
 
-## 6. Ba chiến lược tìm kiếm sau khi mã hóa field
+## 6. Three Search Strategies After Encrypting a Field
 
-Không có “một lệnh CREATE INDEX đúng” giải quyết mọi trường mã hóa. Hãy định nghĩa lại **yêu cầu truy vấn và mức chấp nhận rò rỉ thông tin**.
+There is no "one magic `CREATE INDEX`" for encrypted fields. Revisit **query requirements and acceptable information leakage**.
 
-**Lựa chọn theo nhu cầu nghiệp vụ:**
+**Choosing by business need:**
 
-| Chiến lược | Dùng khi | Ưu điểm | Đánh đổi |
+| Strategy | When to Use | Pros | Trade-offs |
 | --- | --- | --- | --- |
-| **A. Không search theo field mã hóa** | Field chỉ hiển thị khi đã biết ID | Giữ bí mật tốt hơn; giản đơn | API không còn lookup/range/LIKE theo field ấy |
-| **B. Query trường được phép → decrypt có giới hạn → lọc chính xác ở client** | Có filter khác đủ chọn lọc, kết quả nhỏ | Không tạo thêm token index có linkability | Tải KV/KMS/CPU client; paging và COUNT khó |
-| **C. Blind index/lookup token riêng** | Bắt buộc tra cứu **equality** và đã security review | Dùng GSI tìm candidates theo token | Rò equality/frequency, thêm key/rotation/schema phức tạp |
+| **A. Do not search by the encrypted field** | Field is only displayed when ID is known | Strongest confidentiality; simple | API drops lookup/range/LIKE on that field |
+| **B. Query allowed fields → bounded decrypt → exact client filter** | Other filters are selective enough; small candidate sets | No extra linkable index tokens | Client KV/KMS/CPU cost; hard paging and COUNT |
+| **C. Dedicated blind index / lookup token** | **Equality** lookup mandatory and security-reviewed | GSI finds token candidates fast | Leaks equality/frequency; adds key/rotation/schema complexity |
 
-### 6.1. Chiến lược A: thay đổi hợp đồng API
+### 6.1. Strategy A: Adjust the API Contract
 
-Ví dụ endpoint:
+Example endpoints:
 
 ```text
 GET /orders/{orderId}
 GET /orders?status=PAID&sort=createdAt
 ```
 
-Backend lọc theo tenant/status, trả list DTO không có `paymentReference`. Khi cần chi tiết, backend nhận `orderId`, xác minh tenant/ownership và field permission rồi **typed KV read/decrypt**. Đây thường là hướng ít rủi ro nhất cho dữ liệu nhạy cảm không cần search.
+The backend filters by tenant/status and returns list DTOs omitting `paymentReference`. For details, it takes `orderId`, verifies tenant/ownership and field permissions, and runs a **typed KV read/decrypt**. This is usually the lowest-risk design for sensitive fields that do not need search.
 
-### 6.2. Chiến lược B: lọc trên trường cho phép rồi decrypt
+### 6.2. Strategy B: Filter on Allowed Fields, Then Decrypt
 
-Giả sử API muốn tìm một reference bên trong **một tập nhỏ đơn hàng cùng ngày**:
+Suppose an API searches for a reference within **a small batch of same-day orders**:
 
 ```mermaid
 flowchart TD
     AUTH["Resolve verifiedTenantId + authorize field"]
     QUERY["SQL++ WHERE tenantId/status/date; LIMIT <= 100"]
-    IDS["Nhận IDs/candidates từ GSI"]
-    GET["KV typed GET + @Encrypted decrypt"]
-    CMP["So sánh reference trong server process"]
-    RESP["Trả DTO đã được phép"]
-    FAIL["Từ chối vì candidate set vượt trần"]
+    IDS["Get candidate IDs from GSI"]
+    GET["Typed KV GET + @Encrypted decrypt"]
+    CMP["Compare reference in server process"]
+    RESP["Return authorized DTO"]
+    FAIL["Reject because candidate set exceeds cap"]
     AUTH --> QUERY --> IDS
-    IDS -->|"Dưới trần"| GET --> CMP --> RESP
-    IDS -->|"Quá lớn / query không chọn lọc"| FAIL
+    IDS -->|"Within cap"| GET --> CMP --> RESP
+    IDS -->|"Too large / unselective query"| FAIL
 ```
 
-**Cần chấp nhận tradeoff về tính đúng đắn:**
+**Correctness trade-offs to accept:**
 
-- Nếu chỉ lấy `LIMIT 100` rồi tìm trong 100 rows, **không được** tuyên bố “không tìm thấy trên toàn collection” khi thực tế có nhiều hơn 100 candidates. API phải định nghĩa rõ phạm vi tìm kiếm và trả trạng thái không hỗ trợ/đòi thêm filter nếu tập quá lớn.
-- Không decrypt trong Java rồi `Collections.sort` toàn bộ hàng triệu rows; kết quả pagination/COUNT sẽ khó đúng khi chỉ xử lý một subset.
-- Dữ liệu plaintext tồn tại tạm thời trong app process; không log stream/body/DTO chưa kiểm tra quyền.
-- Cần chọn index phù hợp cho filter trước bước decrypt, và rate limits/timeout cho KMS/Keyring.
+- If fetching `LIMIT 100` and filtering those 100 rows, **never** claim "not found across the entire collection" when more than 100 candidates exist. Define search scope clearly and ask callers to narrow filters when capped.
+- Never decrypt millions of rows in Java just to run `Collections.sort`; pagination and `COUNT` will mislead if only a subset is scanned.
+- Plaintext temporarily lives in app memory; never log streams, bodies, or unchecked DTOs.
+- Provision indexes for the pre-decrypt filters, plus rate limits and timeouts on KMS/keyrings.
 
-### 6.3. Chiến lược C: blind index nếu equality thật sự cần thiết
+### 6.3. Strategy C: Blind Index When Equality Is Truly Required
 
-Một **blind index** là field phụ chứa **token được tính phía ứng dụng** theo chính sách crypto riêng, ví dụ `paymentReferenceLookupV2`. Query Service so sánh **token**, không so plaintext `paymentReference`. Nhưng token cố định có thể tiết lộ **hai document có cùng giá trị** và phân bố tần suất; với dữ liệu miền nhỏ, attacker có thông tin phụ có thể đoán.
+A **blind index** is an auxiliary field storing an **application-computed token** under a dedicated crypto policy, e.g., `paymentReferenceLookupV2`. Query Service compares **tokens**, never plaintext `paymentReference`. However, deterministic tokens reveal **when two documents share the same value** and expose frequency distributions; on small domains, attackers with side knowledge can infer values.
 
-**Không coi đây là tính năng mặc định của Couchbase `@Encrypted`**. Thiết kế blind index đòi hỏi:
+**Never treat this as a built-in Couchbase `@Encrypted` feature.** Designing a blind index requires:
 
-1. Security approval, xác định dữ liệu/rủi ro và giới hạn loại query (equality, không phải range/LIKE).
-2. Key **riêng** cho lookup token, không reuse FLE encryption key.
-3. Canonicalization chính xác theo business semantics, domain separation và tenant scoping.
-4. Schema/index với version, multi-key rotation và phương án backfill.
-5. Decrypt + verify kết quả cuối trước khi trả response, để tránh lỗi mapping hoặc token drift.
-6. Authorization cho mỗi tenant/field; không expose endpoint tính HMAC token tùy ý cho người ngoài.
+1. Security approval documenting data risks and restricting queries to equality (no ranges/LIKE).
+2. A **separate** lookup token key—never reuse the FLE encryption key.
+3. Exact canonicalization aligned with business semantics, domain separation, and tenant scoping.
+4. Versioned schemas/indexes, multi-key rotation, and backfill plans.
+5. Decrypting and verifying final results before returning responses, guarding against mapping bugs or token drift.
+6. Per-tenant/field authorization; never expose an arbitrary HMAC token oracle to callers.
 
-Những phương án khác như **searchable encryption**, **order-preserving encryption**, **homomorphic encryption** không tự có trong `@Encrypted`; không tự triển khai bằng một vài dòng SQL++ nếu không có chuyên gia mã hóa và threat review.
+Techniques like **searchable encryption**, **order-preserving encryption**, or **homomorphic encryption** are not included in `@Encrypted`; never implement them from snippets without cryptography expertise and formal threat review.
 
-## 7. Thiết kế blind index/HMAC token có kiểm soát
+## 7. Designing a Controlled Blind Index / HMAC Token
 
-### 7.1. Schema minh họa
+### 7.1. Illustrative Schema
 
 ```json
 {
@@ -488,14 +488,14 @@ Những phương án khác như **searchable encryption**, **order-preserving en
 }
 ```
 
-Hai keys độc lập:
+Two independent keys:
 
-- **FLE key** với `kid=order-pii-key-v2` để encrypt/decrypt field.
-- **Lookup HMAC key** (ví dụ ID ngoài schema `order-ref-lookup-key-v2`) chỉ để tạo token; không đưa key bytes vào document.
+- **FLE key** (`kid=order-pii-key-v2`) to encrypt/decrypt the field.
+- **Lookup HMAC key** (e.g. out-of-schema ID `order-ref-lookup-key-v2`) strictly to compute tokens; never store key bytes in documents.
 
-Nếu token cần được lưu theo tenant, canonicalization phải xác định chính xác cách xử lý case, khoảng trắng, Unicode và dấu phân cách. **Không tự động lowercase** những mã mà chữ hoa/chữ thường mang ý nghĩa khác. Nếu normalization logic thay đổi ở release sau, dữ liệu token cũ cần migration.
+When tokens are scoped per tenant, canonicalization must specify case, whitespace, Unicode, and punctuation rules. **Never blindly lowercase** codes where case is significant. If normalization changes later, legacy tokens require migration.
 
-### 7.2. Java HMAC-SHA256 ví dụ với key do Secret Provider cấp
+### 7.2. Java HMAC-SHA256 Example with Secret-Provider Key
 
 ```java
 package com.example.orders.security;
@@ -507,8 +507,8 @@ import java.security.GeneralSecurityException;
 import java.util.HexFormat;
 
 /**
- * Minh họa tính equality-lookup token, KHÔNG phải Couchbase FLE API.
- * Caller đã xác minh tenantId, lookupKey đến từ approved secret store.
+ * Illustrates computing an equality-lookup token, NOT a Couchbase FLE API.
+ * Caller already verified tenantId; lookupKey comes from an approved secret store.
  */
 public final class ReferenceLookupToken {
     private static final String DOMAIN = "orders.paymentReference.lookup.v2";
@@ -525,9 +525,9 @@ public final class ReferenceLookupToken {
             Mac mac = Mac.getInstance("HmacSHA256");
             mac.init(new SecretKeySpec(lookupKey, "HmacSHA256"));
 
-            // Canonicalization được định nghĩa bởi business policy:
-            // ví dụ này giữ nguyên case và whitespace của reference.
-            // Tách tenant và reference bằng độ dài để không nhập nhằng.
+            // Canonicalization is defined by business policy:
+            // this example preserves case and whitespace of reference.
+            // Length-prefix tenant and reference to avoid ambiguity.
             String message = DOMAIN + ":"
                 + verifiedTenantId.length() + ":" + verifiedTenantId
                 + ":" + reference.length() + ":" + reference;
@@ -541,14 +541,14 @@ public final class ReferenceLookupToken {
 }
 ```
 
-**Điểm cần review:** `lookupKey` phải là secret đủ entropy do KMS/Secret Manager cấp, **không** được lấy từ `paymentReference` hoặc DB password. Giá trị token có thể xuất hiện trong GSI/query logs/backup; không công khai nó cho client hoặc coi nó là authentication token. Nếu ứng dụng cho phép client tự yêu cầu tính token với arbitrary plaintext và tự chọn tenant, nó có thể thành **oracle** giúp dò các giá trị nhạy cảm.
+**Review points:** `lookupKey` must be a high-entropy secret from KMS/Secret Manager, **never** derived from `paymentReference` or DB passwords. Tokens appear in GSIs, query logs, and backups; never expose them to clients or treat them as auth tokens. Allowing callers to compute tokens for arbitrary plaintext and chosen tenants turns the endpoint into an **oracle** for probing sensitive values.
 
-**Mục đích minh họa:** Tính token ở cùng process được phép ghi dữ liệu, sau khi đã xác minh tenant. Đây là implementation **tự thiết kế**, không được Couchbase SDK mặc nhiên triển khai. Cần security review về canonicalization, mã hóa, key storage, versioning và data exposure. Không dùng trực tiếp cho định danh ít giá trị khả dĩ (ví dụ boolean/status) nếu chưa đánh giá nguy cơ leakage.
+**Illustrative scope:** Compute tokens inside the authorized writing process after verifying the tenant. This is a **custom design**, not built into the Couchbase SDK. Require security review on canonicalization, cryptography, key storage, versioning, and leakage. Never use it directly on low-cardinality fields (booleans/statuses) without evaluating frequency leakage.
 
-### 7.3. Index và query trên token, không trên plaintext
+### 7.3. Indexing and Querying the Token, Not Plaintext
 
 ```sql
--- Chỉ migration identity được tạo index.
+-- Only the migration identity creates indexes.
 CREATE INDEX idx_orders_tenant_paymentref_lookup_v2
 ON `training`.`commerce`.`orders`
     (tenantId, paymentReferenceLookupV2);
@@ -564,102 +564,102 @@ WHERE o.tenantId = $tenantId
 LIMIT $limit;
 ```
 
-`$tenantId` phải do backend xác minh; `$lookupToken` do **backend** tự tính bằng HMAC key đã phê duyệt; `$limit` bị giới hạn và bind như số. **Không** cho client trực tiếp cung cấp token để tìm tùy ý hoặc chọn query keyspace không được phép.
+`$tenantId` is verified by the backend; `$lookupToken` is computed **by the backend** using the approved HMAC key; `$limit` is capped and bound as a number. **Never** accept raw tokens straight from clients or let callers pick query keyspaces.
 
-Sau khi nhận IDs, service cần:
+After retrieving candidate IDs, the service must:
 
-1. KV typed GET các candidates theo đúng collection.
-2. Xác minh tenant/ownership của từng document.
-3. Decrypt `paymentReference` bằng FLE-aware mapper.
-4. So sánh chính xác plaintext với reference theo canonicalization contract.
-5. Chỉ trả DTO đã được phép; xử lý missing/tampered ciphertext bằng lỗi không tiết lộ dữ liệu.
+1. Typed KV GET candidates from the exact collection.
+2. Verify tenant/ownership on every document.
+3. Decrypt `paymentReference` via the FLE-aware mapper.
+4. Compare plaintext against the reference per canonicalization rules.
+5. Return only authorized DTOs; handle missing/tampered ciphertext without leaking details.
 
-Token có thể trùng theo giá trị và tần suất, còn kết quả index có thể bị trễ do GSI. `REQUEST_PLUS` chỉ xử lý index consistency khi cần, **không** thay business ownership hay cryptographic check.
+Tokens can collide in frequency/distribution, and index results can lag under GSI. `REQUEST_PLUS` addresses index consistency when required, **never** replacing ownership or cryptographic checks.
 
-### 7.4. Dual-token khi xoay lookup key
+### 7.4. Dual-Token Strategy When Rotating Lookup Keys
 
-Xoay **FLE encryption key** (`kid=v1→v2`) và xoay **HMAC lookup key** là **hai lifecycle riêng**. Nếu đổi HMAC key, token cũ không thể tra bằng HMAC key mới. Một chiến lược:
+Rotating **FLE encryption keys** (`kid=v1→v2`) and rotating **HMAC lookup keys** are **two separate lifecycles**. Changing the HMAC key breaks lookups against old tokens. One transition strategy:
 
-| Giai đoạn | Field lookup trong DB | Query app | Điều kiện |
+| Phase | DB Lookup Fields | App Query | Conditions |
 | --- | --- | --- | --- |
-| L0 | `paymentReferenceLookupV1` | Chỉ v1 | Inventory, chuẩn bị v2 |
-| L1 | v1 + v2 khi dual-write | v1 OR v2 có giới hạn/plan review | Readers/writers đồng bộ |
-| L2 | Backfill v2 cho legacy | Ưu tiên v2, hỗ trợ v1 có hạn | CAS/TTL, rate limit |
-| L3 | Chỉ v2 | Chỉ v2 | Không còn record cần v1 |
-| L4 | Xóa field/index v1 theo policy | Chỉ v2 | DDL/backup cleanup, audit |
+| L0 | `paymentReferenceLookupV1` | `v1` only | Inventory, prepare `v2` |
+| L1 | `v1 + v2` via dual-write | Bounded `v1 OR v2` with plan review | Readers/writers synchronized |
+| L2 | Backfill `v2` for legacy | Prefer `v2`, bounded fallback to `v1` | CAS/TTL, rate limits |
+| L3 | `v2` only | `v2` only | Zero records still needing `v1` |
+| L4 | Drop `v1` field/index per policy | `v2` only | DDL/backup cleanup, audit |
 
-Tránh một câu `OR` dài không dùng được index hoặc tạo nhiều queries fan-out không giới hạn. Đo `EXPLAIN`/latency cho transitional query, và luôn giữ tenant predicate. **Không xóa old lookup key** trước khi hoàn tất migration; đây là khóa **khác** với FLE decryption key.
+Avoid sprawling `OR` predicates that defeat indexes or trigger unbounded fan-out queries. Measure `EXPLAIN`/latency for transitional queries while keeping the tenant predicate intact. **Never delete the old lookup key** until migration completes; it is a **different** key from the FLE decryption key.
 
-### 7.5. Giới hạn nghiêm trọng của blind index
+### 7.5. Severe Limitations of Blind Indexes
 
-HMAC token ổn định **cố ý** để lộ sự bằng nhau; dù không trực tiếp để lộ plaintext, nó có thể cho phép quan sát cụm cùng giá trị, số lần xuất hiện, lịch sử thay đổi và quan hệ giữa records. Với giá trị ít entropy, attacker có thể suy luận từ phân bố hoặc từ khả năng dùng token computation oracle. **Token không cung cấp range, prefix, substring, fuzzy search hay thứ tự số**. Nếu yêu cầu là `ORDER BY paymentReference` hoặc `BETWEEN` trên reference, blind index equality **không giải quyết**.
+Stable HMAC tokens **intentionally** reveal equality; while hiding raw plaintext, they expose matching clusters, occurrence counts, change histories, and cross-record links. On low-entropy values, attackers can infer values from distributions or token computation oracles. **Tokens do not support ranges, prefixes, substrings, fuzzy search, or numeric ordering.** If requirements call for `ORDER BY paymentReference` or `BETWEEN` on references, equality blind indexes **will not solve them**.
 
-Trước khi dùng phương án này, cần có báo cáo threat model/approval độc lập và kiểm thử xâm nhập có phạm vi được cho phép, không triển khai “cách mã hóa tìm kiếm” tự chế trên production.
+Obtain independent threat-model sign-off and authorized penetration testing before adopting this pattern; never roll homegrown "searchable encryption" straight into production.
 
-## 8. Search Service, Full-Text Search và Vector Search
+## 8. Search Service, Full-Text Search, and Vector Search
 
-### 8.1. Analyzer không có FLE decryption key
+### 8.1. Analyzers Hold No FLE Decryption Keys
 
-Couchbase **Search Service** xây search index dựa trên dữ liệu JSON được cung cấp cho nó từ bucket/scope/collection. Nếu một field chỉ tồn tại dưới dạng `encrypted$paymentReference`, text analyzer **không** nhận `paymentReference` plaintext để tokenize, stem, n-gram hoặc fuzzy match. Một Search query tìm chuỗi thật **không** tự hoạt động vì encryption đã diễn ra trước khi Server nhận document.
+Couchbase **Search Service** builds search indexes from JSON ingested from buckets/scopes/collections. When a field exists only as `encrypted$paymentReference`, text analyzers **never** receive plaintext `paymentReference` to tokenize, stem, n-gram, or fuzzy-match. Full-text searches for real strings **cannot** work because encryption occurred before Server saw the document.
 
-Nếu team bật dynamic Search mapping trên cả collection, một số thành phần của envelope như `alg`/`kid`/`ciphertext` có thể được index/store tùy mapping. Điều này có thể tăng kích thước index, làm lộ metadata hoặc mang ciphertext vào một search surface không cần thiết; **không** tạo tìm kiếm có ý nghĩa trên plaintext.
+Enabling dynamic Search mapping across the whole collection can cause envelope internals like `alg`/`kid`/`ciphertext` to be indexed or stored depending on mapping settings. That bloats indexes, leaks metadata, and pushes ciphertext onto an unnecessary search surface—**without** enabling meaningful plaintext search.
 
-### 8.2. Cấu hình mapping nên bắt đầu từ allowlist field
+### 8.2. Index Mappings Should Start from a Field Allowlist
 
-Ví dụ một Search index cho đơn hàng chỉ cần:
+For example, an order Search index needs only:
 
-- `status`: keyword/filter theo trạng thái.
-- `createdAt`: datetime/sort theo thời gian, nếu use case cần.
-- `tenantId`: tenant-scoped filter bắt buộc, với authorization từ API.
-- Một field mô tả **không nhạy cảm** đã được content/security review, ví dụ `publicDescription` nếu thực sự có.
+- `status`: keyword/status filter.
+- `createdAt`: datetime/sort if needed by use case.
+- `tenantId`: mandatory tenant filter paired with API authorization.
+- A **non-sensitive** descriptive field reviewed by content/security, e.g., `publicDescription` if one genuinely exists.
 
-**Không** để Search index mặc định tự thu thập mọi trường trong document khi schema chứa FLE envelopes. Ưu tiên **static field mapping** và tắt dynamic indexing đối với các vùng dữ liệu nhạy cảm; xem cấu hình `dynamic`, `index`, `store`, `include_in_all`, `docvalues` theo phiên bản Couchbase đang chạy. `store=false` với một field **không thay thế** authorization; field có thể vẫn tồn tại trong nguồn Couchbase hoặc backup.
+**Never** let a Search index dynamically ingest every document field when schemas hold FLE envelopes. Prefer **static field mappings** and disable dynamic indexing on sensitive regions; review `dynamic`, `index`, `store`, `include_in_all`, and `docvalues` for your Couchbase version. Setting `store=false` **does not replace** authorization; the field still resides in Couchbase source docs and backups.
 
-### 8.3. Search/Vector là hai bề mặt dữ liệu riêng
+### 8.3. Search and Vector Are Distinct Data Surfaces
 
-Nếu app tạo **embedding** từ nội dung bí mật rồi lưu vector **plaintext** để Vector Search, vector có thể tiết lộ thông tin hoặc mối liên hệ suy ra từ văn bản gốc. Mã hóa `paymentReference` **không tự bảo vệ embedding** tạo từ field này. Đây là một luồng xử lý dữ liệu mới cần review rủi ro, quyền API, retention và đánh giá riêng; không suy “input đã mã hóa ở DB thì mọi derived data đều an toàn”.
+If an app computes **embeddings** from confidential text and stores **plaintext vectors** for Vector Search, vectors can leak information or semantic relationships from the original text. Encrypting `paymentReference` **does not protect embeddings** derived from it. That creates a separate data flow requiring risk review, API authorization, retention rules, and evaluation—never assume "encrypted at DB input means all derived data is safe."
 
-Các pipelines Search/Vector/Analytics có thể tạo **bản sao dữ liệu** ngoài collection nguồn. Khi bật FLE hoặc migration, kiểm kê cả search index cũ, stored fields, embeddings và backups, không chỉ kiểm tra raw KV JSON hiện tại.
+Search, Vector, and Analytics pipelines create **copies of data** outside the source collection. When enabling FLE or migrating, inventory legacy search indexes, stored fields, embeddings, and backups—not just current raw KV JSON.
 
-Nguồn: [Couchbase Search Index JSON Properties](https://docs.couchbase.com/server/current/search/search-index-params.html), [Couchbase Java SDK — Field Level Encryption](https://docs.couchbase.com/java-sdk/current/concept-docs/encryption.html).
+Source: [Couchbase Search Index JSON Properties](https://docs.couchbase.com/server/current/search/search-index-params.html), [Couchbase Java SDK — Field Level Encryption](https://docs.couchbase.com/java-sdk/current/concept-docs/encryption.html).
 
-## 9. Analytics, Eventing, cache và dữ liệu dẫn xuất
+## 9. Analytics, Eventing, Caches, and Derived Data
 
-### 9.1. Analytics không tự khôi phục số gốc đã mã hóa
+### 9.1. Analytics Does Not Recover Encrypted Numbers
 
-Khi Analytics Service hoặc một công cụ BI đọc document đã FLE, các trường vật lý là ciphertext envelope. Một phép `SUM(o.total)` vẫn hoạt động **nếu total là số plaintext được phê duyệt**; nếu `total` cũng được mã hóa, Analytics không có number gốc để cộng theo cách thông thường.
+When Analytics Service or BI tools read FLE documents, physical fields are ciphertext envelopes. `SUM(o.total)` works **if `total` stays approved plaintext**; if `total` is also encrypted, Analytics has no clear number to sum normally.
 
-**Ba lựa chọn nghiệp vụ:**
+**Three business options:**
 
-1. Giữ `total` plaintext có kiểm soát nếu chính sách phân loại cho phép và analytics yêu cầu.
-2. Tạo **materialized aggregate** từ một pipeline có quyền giải mã, chỉ lưu số tổng hợp được phê duyệt và bảo vệ khỏi suy ngược/nhóm quá nhỏ.
-3. Không cung cấp aggregate đó nếu privacy requirement không cho phép.
+1. Keep `total` in controlled plaintext if classification permits and analytics require it.
+2. Build **materialized aggregates** from an authorized decrypting pipeline, persisting only approved aggregates protected against small-group re-identification.
+3. Omit the aggregate if privacy rules forbid it.
 
-Không kỳ vọng chỉ tạo một Analytics index/dataset là SQL++ Analytics có thể gọi Java `CryptoManager`. Keyring của FLE thuộc client trust boundary; trao khóa lên một pipeline mới phải qua thiết kế bảo mật riêng.
+Never expect creating an Analytics index/dataset to let SQL++ Analytics call Java `CryptoManager`. FLE keyrings live inside the client trust boundary; sharing keys with another pipeline requires its own security design.
 
-### 9.2. Eventing và SQL++ mutations
+### 9.2. Eventing and SQL++ Mutations
 
-Eventing Functions có thể phản ứng với các thay đổi dữ liệu, nhưng event payload của document FLE thường mang **encrypted JSON**. Không coi một trigger là công cụ giải mã sẵn có. Nếu Eventing dùng SQL++ `UPDATE` để tạo/cập nhật field plaintext có cùng tên protected field, có thể hình thành **đường bypass FLE**.
+Eventing Functions react to data mutations, yet FLE document payloads arrive as **encrypted JSON**. Never treat triggers as built-in decrypters. If Eventing runs SQL++ `UPDATE` writing a plaintext field matching the protected field's name, it creates an **FLE bypass**.
 
-**Cẩn thận cả cache và message broker:** Một service đọc entity đã giải mã rồi publish `Order` dưới dạng JSON plaintext sang Kafka/Redis/HTTP có thể vô tình tái tạo bản sao bí mật. Dùng **domain events tối thiểu**, DTO đã redact/authorization, namespace tenant, encryption riêng của downstream khi cần; không đổ mọi entity sau decrypt vào outbox theo mặc định.
+**Watch caches and message brokers too:** a service reading a decrypted entity and publishing `Order` as plaintext JSON to Kafka/Redis/HTTP accidentally creates plaintext copies. Use **minimal domain events**, redacted/authorized DTOs, tenant namespaces, and downstream encryption where required—never dump decrypted entities wholesale into outboxes.
 
-### 9.3. Backup/restore và legacy indexes
+### 9.3. Backups/Restores and Legacy Indexes
 
-Khi chuyển một field từ plaintext sang FLE, kiểm tra:
+When converting a field from plaintext to FLE, audit:
 
-- Existing indexes trên plaintext field trước migration và cách index scan/cleanup phản ánh thay đổi.
-- Stored search fields, Analytics datasets và exports đã chứa plaintext trước khi mã hóa.
-- Cache TTL hoặc logs/CDC đã ghi giá trị cũ, không tự biến mất khi document nguồn đổi schema.
-- Backups/snapshots tạo trước migration có thể còn plaintext theo retention policy.
-- Restore dữ liệu FLE cần keyring/`kid` còn khả dụng; mất key có thể khiến dữ liệu không thể phục hồi.
+- Existing indexes on the legacy plaintext field and how index scans/cleanup reflect changes.
+- Stored search fields, Analytics datasets, and exports written pre-encryption.
+- Cache TTLs or logs/CDC streams holding old values that do not vanish when source docs change schema.
+- Pre-migration backups/snapshots still containing plaintext under retention rules.
+- Restoring FLE data requires matching keyrings/`kid`; losing keys makes restored records unrecoverable.
 
-Chỉ sau khi đã inventoried và xử lý các bản sao cần thiết mới có thể kết luận phạm vi dữ liệu nhạy cảm đã được bảo vệ theo mục tiêu đề ra.
+Only after inventorying and addressing these secondary copies is the sensitive scope truly protected.
 
-## 10. JOIN, GROUP BY, ORDER BY và thống kê nhạy cảm
+## 10. `JOIN`, `GROUP BY`, `ORDER BY`, and Sensitive Statistics
 
-### 10.1. JOIN không nên phụ thuộc ciphertext
+### 10.1. `JOIN`s Should Not Depend on Ciphertext
 
-Thiết kế quan hệ giữa orders/payments có thể dùng `orderId` và `tenantId` được kiểm soát:
+Relationships between orders and payments can use controlled `orderId` and `tenantId`:
 
 ```sql
 SELECT META(o).id AS orderId, o.status, p.paymentState
@@ -671,13 +671,13 @@ WHERE o.tenantId = $tenantId
 LIMIT $limit;
 ```
 
-Trong query này, `paymentReference` có thể vẫn mã hóa, nhưng quan hệ JOIN không cần biết plaintext của nó. **Cả hai phía JOIN đều phải được ràng buộc tenant** nếu dữ liệu có thể liên kết chéo hoặc ID không globally unique. Query Select phải được cấp trên **các collections thực sự dùng**, không cấp Administrator chỉ để JOIN hoạt động.
+Here `paymentReference` stays encrypted while the `JOIN` never needs its plaintext. **Enforce tenant predicates on both sides of the JOIN** in case data cross-links or IDs aren't globally unique. Grant Query Select on the **actual collections used**, never Administrator just to make a JOIN run.
 
-Nếu nghiệp vụ bắt buộc liên kết bằng một field nhạy cảm, cân nhắc **surrogate ID** ngẫu nhiên, không chứa PII hoặc một token/link key được threat review. Không JOIN theo raw ciphertext; tính ngẫu nhiên của encryption và key rotations khiến equality không ổn định.
+If business rules must link by a sensitive value, consider a random PII-free **surrogate ID** or a threat-reviewed link token. Never `JOIN` on raw ciphertext; encryption randomness and key rotations break equality.
 
-### 10.2. GROUP BY và aggregate “ẩn danh” chưa chắc an toàn
+### 10.2. `GROUP BY` and "Anonymous" Aggregates Are Not Automatically Safe
 
-Ngay cả khi chỉ dùng field plaintext `status`, một query:
+Even using only plaintext `status`, this query:
 
 ```sql
 SELECT o.tenantId, o.status, COUNT(*) AS totalOrders
@@ -685,7 +685,7 @@ FROM `training`.`commerce`.`orders` AS o
 GROUP BY o.tenantId, o.status;
 ```
 
-có thể tiết lộ **số đơn của tenant khác** nếu endpoint không được phân quyền. FLE trên `paymentReference` **không bảo vệ các aggregate metadata này**. Trong tenant-scoped API:
+leaks **other tenants' order counts** if exposed without authorization. FLE on `paymentReference` **does not protect aggregate metadata**. In a tenant-scoped API:
 
 ```sql
 SELECT o.status, COUNT(*) AS totalOrders
@@ -694,34 +694,34 @@ WHERE o.tenantId = $tenantId
 GROUP BY o.status;
 ```
 
-`$tenantId` phải đến từ server-side authorization. Khi nhóm quá nhỏ, có thể vẫn có re-identification risk; thiết kế minimum group size/redaction theo chính sách dữ liệu. **Không coi COUNT/AVG theo field khác là vô hại chỉ vì một PII field đã mã hóa**.
+`$tenantId` must come from server-side authorization. Small groups can still pose re-identification risks; enforce minimum group sizes or redaction per data policy. **Never assume `COUNT`/`AVG` over other fields is harmless just because one PII field is encrypted.**
 
-### 10.3. Sắp xếp dữ liệu đã decrypt ở client: giới hạn đúng đắn
+### 10.3. Client-Side Sorting of Decrypted Data: Honest Bounds
 
-Nếu ứng dụng cần sắp xếp theo plaintext reference, lấy `LIMIT 20` từ SQL++ rồi decrypt/sort 20 rows **không tạo đúng top 20 toàn collection**. Phép toán đúng về mặt toán học phải xét toàn bộ candidate set trước khi chọn top K, có thể rất tốn kém và làm lộ nhiều dữ liệu trong app memory.
+If an app needs sorting by plaintext reference, fetching `LIMIT 20` from SQL++ and decrypting/sorting those 20 rows **does not produce the global top 20**. Mathematically, global top-K requires evaluating the entire candidate set, which is costly and loads lots of plaintext into memory.
 
-Các lựa chọn hợp lý hơn:
+Better options:
 
-- Bỏ sort này khỏi public API và chỉ sort theo field plaintext được phê duyệt.
-- Giới hạn một candidate set nhỏ, có hợp đồng rõ ràng rằng sort áp trong tập đó, không phải toàn corpus.
-- Dùng một **derived sort key** được phân loại và security review riêng; chấp nhận nó có thể tiết lộ thông tin.
+- Drop this sort from the public API and sort only on approved plaintext fields.
+- Bound a small candidate set with an explicit contract that sorting applies within that subset, not the entire corpus.
+- Use a classified, security-reviewed **derived sort key**, accepting its leakage trade-offs.
 
-**Không** xây order-preserving encryption tự chế để giải quyết yêu cầu sort: nó có thể rò rỉ thứ tự/phân bố giá trị và không nằm trong tích hợp FLE mặc định.
+**Never** build homegrown order-preserving encryption to satisfy sort requests: it leaks value order/distributions and is not part of standard FLE.
 
-### 10.4. LIMIT/OFFSET và COUNT khi có bước post-decrypt
+### 10.4. `LIMIT`/`OFFSET` and `COUNT` with Post-Decrypt Filtering
 
-Nếu query vật lý trả 50 rows rồi client decrypt, lọc theo `paymentReference` và chỉ còn 3, không thể mặc nhiên nói có **3 kết quả trên toàn database**. `COUNT(*)` ở Server không biết bộ lọc plaintext diễn ra ở client. Các phân trang `page=1/2` có thể chồng lấn/bỏ sót dữ liệu sau lọc.
+If SQL++ returns 50 rows and the client decrypts, filters by `paymentReference`, and keeps 3, you cannot claim **3 total matches exist across the database**. Server `COUNT(*)` knows nothing about client-side plaintext filters. Subsequent pages `page=1/2` will also overlap or skip items after filtering.
 
-API phải chọn rõ một trong hai contract: **bounded candidate search** có thể trả trạng thái “bộ lọc quá rộng”, hoặc **equality index token** được duyệt để filter trước paging. Tránh đưa một API làm “search toàn bộ” nhưng chỉ quét phần đầu của index rồi silently bỏ rows còn lại.
+Choose one explicit contract: **bounded candidate search** that returns "filter too broad" when capped, or an **approved equality index token** filtering before pagination. Avoid APIs claiming "full search" while silently scanning only the first slice of an index.
 
-## 11. CAS, TTL, transactions và reactive operations
+## 11. CAS, TTL, Transactions, and Reactive Operations
 
-### 11.1. CAS: bảo đảm không overwrite dữ liệu mới trong migration
+### 11.1. CAS: Preventing Lost Updates During Migration
 
-`@Encrypted` không ngăn mất cập nhật. Khi một migration job đọc document có ciphertext v1, decrypt rồi re-encrypt v2, một request khác có thể sửa status/field cùng lúc. Backfill nên dùng `CAS` hoặc Spring Data `@Version` với optimistic locking:
+`@Encrypted` does not stop lost updates. While a migration reads a `v1` doc, decrypts, and re-encrypts as `v2`, another request can update `status` or fields concurrently. Backfills should use `CAS` or Spring Data `@Version` optimistic locking:
 
 ```java
-// PSEUDOCODE: "encryptWithApprovedWriter" phải dùng đúng FLE serializer.
+// PSEUDOCODE: "encryptWithApprovedWriter" must use the exact FLE serializer.
 var fetched = collection.get(documentId);
 var updated = encryptWithApprovedWriter(fetched.contentAsObject());
 collection.replace(
@@ -731,126 +731,126 @@ collection.replace(
         .preserveExpiry(true));
 ```
 
-**Không copy đoạn này như class chạy được:** helper chỉ là ký hiệu kiến trúc; nếu bạn đọc `JsonObject` rồi dùng `replace` raw mà chưa encrypt lại trường đúng cách, có thể tạo schema lỗi. Khi CAS mismatch, đọc/kiểm tra lại tenant, field/key version và retry có giới hạn. Không dùng `upsert` đè một snapshot cũ lên document mới.
+**Do not copy as runnable code:** the helper is architectural shorthand; reading raw `JsonObject` and calling `replace` without re-encrypting properly corrupts schema expectations. On CAS mismatch, re-read, re-check tenant and field/key versions, and retry boundedly. Never `upsert` a stale snapshot over newer writes.
 
-### 11.2. TTL có thể bị thay trong lần ghi lại
+### 11.2. TTL Can Change on Re-Writes
 
-TTL/expiry là metadata document, không nằm trong encrypted field. Một `save`/`replace`/`upsert` trong migration có thể thay expiry tùy API/options; việc backfill vô tình reset TTL về vô hạn có thể vi phạm retention policy. Test cách **preserve expiry** với Server/SDK version cụ thể, đặc biệt khi document gần hết hạn. CAS/TTL bảo vệ những thứ **khác** encryption.
+TTL/expiry is document metadata outside encrypted fields. A `save`/`replace`/`upsert` during migration can reset expiry depending on APIs/options; accidentally resetting TTL to infinite violates retention policies. Test **preserve expiry** behavior on your exact Server/SDK versions, especially on nearly expired documents. CAS and TTL protect properties **orthogonal** to encryption.
 
-### 11.3. Transactions và query mode
+### 11.3. Transactions and Query Mode
 
-Một transaction đảm bảo atomicity/rollback theo semantics Couchbase, **không tự biến SQL++ DML thành FLE-aware writer**. Nếu transaction chứa:
+A transaction provides atomicity/rollback per Couchbase semantics, **yet never turns SQL++ DML into an FLE-aware writer**. If a transaction runs:
 
 ```sql
--- KHÔNG DÙNG trên protected field: Query Service không có client keyring.
+-- DO NOT USE on protected fields: Query Service lacks the client keyring.
 UPDATE `training`.`commerce`.`orders` AS o
 SET o.paymentReference = $plaintext
 WHERE META(o).id = $id;
 ```
 
-thì có nguy cơ tạo plaintext field bên cạnh ciphertext. Các transaction dùng SQL++ có thể chuyển sang **query mode**, cần review Query Update/Select roles và transaction metadata/ATR collection ngoài KV Data roles. Với mọi document liên quan, tenant/ownership, read/write path và encryption đều phải được kiểm tra, không chỉ document đầu tiên.
+it risks writing a plaintext field alongside ciphertext. Transactions running SQL++ can switch to **query mode**, requiring Query Update/Select roles and permissions on the transaction metadata/ATR collection beyond KV Data roles. Verify tenant/ownership, read/write paths, and encryption across every document in the transaction—not just the first one.
 
-### 11.4. Reactive query không giải mã trong Server
+### 11.4. Reactive Queries Do Not Decrypt on the Server
 
-`ReactiveCouchbaseRepository`/`ReactiveCouchbaseTemplate`/Java SDK reactive API thay đổi mô hình lập trình, **không** thay semantics SQL++: database vẫn chỉ có ciphertext. FLE-aware typed deserialization vẫn phải được cấu hình và test, secret/key access có thể làm tăng latency; tránh KMS blocking I/O trên event loop, giới hạn concurrency và timeout.
+`ReactiveCouchbaseRepository`, `ReactiveCouchbaseTemplate`, and the Java SDK reactive API change the programming model, **not** SQL++ semantics: the database still holds only ciphertext. Verify FLE-aware typed deserialization in tests, watch latency from key/secret access, avoid blocking KMS I/O on event loops, and enforce concurrency limits and timeouts.
 
-Trong Reactor, **không dùng ThreadLocal tùy tiện** cho tenant/key alias vì scheduler có thể thay đổi thread. Truyền `VerifiedTenantContext` tường minh hoặc `Reactor Context` có cơ chế security phù hợp. Một publisher được subscribe sau khi HTTP request đã thay context vẫn phải dùng tenant/credential đúng.
+In Reactor, **never use `ThreadLocal` casually** for tenant/key aliases because schedulers switch threads. Pass `VerifiedTenantContext` explicitly or use `Reactor Context` with proper security wiring. Publishers subscribed after HTTP contexts change must retain the right tenant and credentials.
 
-### 11.5. RBAC và access control
+### 11.5. RBAC and Access Control
 
-Account chỉ cần KV read/write hoặc Query Select/Update theo thực tế; **không cần Query Manage Index** để dùng một index đã provision. FLE không ngăn một backend có keyring giải mã dữ liệu tenant khác nếu app quên kiểm tra ownership. **Document ID không phải bằng chứng quyền**: mọi `findById`/`deleteById` và query/export phải xác minh tenant/field-level permission.
+Runtime accounts need only KV read/write or Query Select/Update as required; **never Query Manage Index** just to use pre-provisioned indexes. FLE never stops a backend holding keys from decrypting another tenant's data if ownership checks are missing. **Document IDs are not proof of ownership:** every `findById`, `deleteById`, query, and export must verify tenant and field-level permissions.
 
-Nguồn: [Java SDK — Concurrent Mutations](https://docs.couchbase.com/java-sdk/current/howtos/concurrent-document-mutations.html), [Java SDK — SQL++ Queries](https://docs.couchbase.com/java-sdk/current/howtos/sqlpp-queries-with-sdk.html), [Spring Data — FLE Integration](https://docs.spring.io/spring-data/couchbase/reference/couchbase/fieldlevelencryption.html).
+Source: [Java SDK — Concurrent Mutations](https://docs.couchbase.com/java-sdk/current/howtos/concurrent-document-mutations.html), [Java SDK — SQL++ Queries](https://docs.couchbase.com/java-sdk/current/howtos/sqlpp-queries-with-sdk.html), [Spring Data — FLE Integration](https://docs.spring.io/spring-data/couchbase/reference/couchbase/fieldlevelencryption.html).
 
-## 12. Migration khi một field bắt đầu được mã hóa
+## 12. Migrating When a Field Starts Being Encrypted
 
-**Thay annotation không tự migrate schema và indexes.** Nếu collection đã có một triệu documents với plaintext `paymentReference`, deployment mới có thể tạo dữ liệu hỗn hợp:
+**Adding an annotation does not migrate schemas or indexes.** If a collection already holds a million documents with plaintext `paymentReference`, new deployments create mixed states:
 
-- Document cũ: `paymentReference` plaintext.
-- Document mới: `encrypted$paymentReference` envelope.
-- Document lỗi: **cả hai fields** cùng tồn tại do sub-document/raw writer.
-- Document được mã hóa bằng key v1 nhưng reader chỉ còn key v2.
-- GSI cũ vẫn tồn tại trên field plaintext, Search index cũ có stored fields và backup có raw values.
+- Old docs: plaintext `paymentReference`.
+- New docs: `encrypted$paymentReference` envelope.
+- Broken docs: **both fields** coexisting due to sub-document or raw writers.
+- Docs encrypted under `v1` while a reader only holds `v2`.
+- Legacy GSIs on the plaintext field, Search indexes with stored fields, and raw backups.
 
-### 12.1. Kế hoạch theo giai đoạn
+### 12.1. Phased Rollout Plan
 
 ```mermaid
 flowchart TD
     INVENTORY["1. Inventory plaintext fields/indexes/exports"]
-    DECIDE["2. Thống nhất API query mới và schema"]
-    PREPARE["3. Provision key, FLE writers, indexes thay thế"]
-    DUAL["4. Staged readers/migration mode nếu cần"]
-    BACKFILL["5. Backfill: decrypt/transform/write với CAS + expiry"]
+    DECIDE["2. Agree on new query API and schema"]
+    PREPARE["3. Provision keys, FLE writers, replacement indexes"]
+    DUAL["4. Staged readers / migration mode if needed"]
+    BACKFILL["5. Backfill: decrypt/transform/write with CAS + expiry"]
     TEST["6. Raw scan + query plan + cross-tenant tests"]
-    CUT["7. Chuyển read/search endpoints sang contract mới"]
-    CLEAN["8. Retire plaintext index/search/export copy theo policy"]
+    CUT["7. Cut read/search endpoints to new contract"]
+    CLEAN["8. Retire plaintext indexes/search/export copies per policy"]
     INVENTORY --> DECIDE --> PREPARE --> DUAL --> BACKFILL --> TEST --> CUT --> CLEAN
 ```
 
-| Gate | Phải chứng minh | Dấu hiệu NO-GO |
+| Gate | Must Prove | NO-GO Signal |
 | --- | --- | --- |
-| Inventory | Biết field/collections/backup/index nào còn plaintext | Chỉ kiểm tra entity annotation |
-| Schema/query | API không còn dựa vào `WHERE paymentReference` | Query cùng tên vẫn trả dữ liệu cũ một cách tình cờ |
-| Writer rollout | Mọi đường KV/Template/SDK/Subdoc/SQL++ được bảo vệ | Một batch job tiếp tục ghi plaintext |
-| Backfill | Mỗi doc tồn tại đúng encrypted envelope, không có plaintext | Chỉ đổi tên field bằng SQL++ |
-| Index | GSI mới cho tenant/status/createdAt hoặc token riêng đã online | DDL chưa xong, app được cấp Admin để vượt lỗi |
-| Integrity | Typed decrypt đúng, CAS/TTL không đổi trái policy | Silent-null khi decrypt lỗi |
-| Cutover | Counts/paging/exports đúng theo contract mới | Chỉ query một subset rồi báo “không tìm thấy” trên toàn DB |
-| Cleanup | Old index/Search/Analytics/backup có kế hoạch retention | Plaintext còn trong snapshot/index mà team coi đã xóa |
+| Inventory | Know every field/collection/backup/index holding plaintext | Only checked entity annotations |
+| Schema/query | API no longer depends on `WHERE paymentReference` | Legacy query still returns old rows by accident |
+| Writer rollout | Every KV/Template/SDK/Subdoc/SQL++ path protected | A batch job still writes plaintext |
+| Backfill | Every doc has valid encrypted envelope and zero plaintext | Renamed fields via SQL++ instead of encrypting |
+| Indexes | New GSIs on `tenant/status/createdAt` or tokens are online | DDL unfinished; app granted Admin to bypass errors |
+| Integrity | Typed decrypt works; CAS/TTL preserved per policy | Silent nulls on decryption failures |
+| Cutover | Counts, paging, and exports follow the new contract | Searches a subset yet claims "not found" across full DB |
+| Cleanup | Old indexes/Search/Analytics/backups have retention plans | Plaintext lingers in snapshots/indexes assumed deleted |
 
-### 12.2. `FROM_UNENCRYPTED`: chỉ giai đoạn chuyển plaintext
+### 12.2. `FROM_UNENCRYPTED`: Strictly for the Plaintext Transition Phase
 
-Spring Data/Java SDK có annotation:
+Spring Data / Java SDK support:
 
 ```java
 import com.couchbase.client.java.encryption.annotation.Encrypted;
 
-// Chỉ sử dụng ở giai đoạn migration được giới hạn thời gian.
+// Use only during a time-bounded migration phase.
 @Encrypted(migration = Encrypted.Migration.FROM_UNENCRYPTED)
 private String paymentReference;
 ```
 
-Chế độ này có thể đọc cả plaintext cũ và ciphertext mới rồi mã hóa khi ghi qua **FLE-aware mapper**. Do nó cho phép đọc dữ liệu không được authenticated encryption, **không để bật vĩnh viễn**. Sau khi không còn plaintext document và mọi writer đã nâng cấp, quay lại `@Encrypted` strict; thêm negative test cho plaintext cũ bị từ chối.
+This reads both old plaintext and new ciphertext, encrypting on writes through an **FLE-aware mapper**. Because it accepts unauthenticated plaintext, **never leave it on permanently**. Once zero plaintext docs remain and all writers are upgraded, revert to strict `@Encrypted` and add negative tests rejecting legacy plaintext.
 
-**Đừng nhầm với key rotation:** Nếu ciphertext chứa `kid=v1`, reader phải có đúng key v1 để giải mã; `FROM_UNENCRYPTED` không thay được key bị thiếu. Với SDK 2 legacy prefix/algorithms, cần compatibility migration riêng theo tài liệu, không đổi JSON field name thủ công.
+**Do not confuse with key rotation:** when ciphertext holds `kid=v1`, readers need `v1`; `FROM_UNENCRYPTED` cannot substitute for missing keys. For legacy SDK 2 prefixes/algorithms, follow SDK 2 compatibility migration docs rather than renaming JSON keys manually.
 
-### 12.3. Vấn đề mixed data trong query
+### 12.3. Mixed-Data Pitfalls in Queries
 
-Trong giai đoạn chuyển đổi, `WHERE o.paymentReference = $reference` có thể trả một số **document cũ plaintext** nhưng bỏ qua document mới FLE. Đây là tình trạng nguy hiểm: API vẫn có vài kết quả khiến team tưởng query hoạt động bình thường.
+During transition, `WHERE o.paymentReference = $reference` may return **old plaintext documents** while skipping new FLE documents. That is deceptive: returning a few hits fools teams into thinking the query works.
 
-Một chiến lược an toàn là **khóa contract tìm theo plaintext trước khi bật writer FLE**, hoặc chuyển toàn bộ endpoint sang ID-based/bounded search/approved token design theo một rollout có canary. Không duy trì đường tìm không đầy đủ mà không công bố trạng thái rõ ràng.
+A safer approach is **locking down the plaintext search contract before enabling FLE writers**, or switching endpoints atomically to ID-based lookups, bounded search, or approved tokens via canary rollout. Never keep an incomplete search path active silently.
 
-### 12.4. Tại sao reindex không phải re-encrypt?
+### 12.4. Why Reindexing Is Not Re-Encrypting
 
-Rebuild GSI (ví dụ tạo index mới, chờ online) chỉ tính lại index keys từ JSON **đang lưu**, không chạy Java `CryptoManager` trên mỗi document. Vì vậy reindex **không** chuyển plaintext thành ciphertext hay ngược lại.
+Rebuilding a GSI (creating a new index and waiting for online status) recomputes index keys from **currently stored JSON**—it never runs Java `CryptoManager` over documents. Thus reindexing **never** turns plaintext into ciphertext or vice versa.
 
-Re-encryption phải chạy trong client có FLE key và đường write hợp lệ; reindex phải được provision bằng quyền Index DDL theo schema mới. Hai việc có dependencies và acceptance criteria riêng. Sau khi chuyển `paymentReference` sang `encrypted$paymentReference`, có thể cần bỏ index legacy sau khi xác minh không còn query dùng nó và đáp ứng retention/security policy.
+Re-encryption must run inside a client holding FLE keys and a valid write path; reindexing must be provisioned with Index DDL privileges matching the new schema. Both have separate dependencies and acceptance gates. Once `paymentReference` moves to `encrypted$paymentReference`, drop legacy indexes after verifying zero queries still use them and retention/security rules allow.
 
-### 12.5. Key rotation và các chỉ mục có token
+### 12.5. Key Rotation and Token Indexes
 
-- **FLE key v1 → v2:** Raw envelope `kid` thay đổi; index trên tenant/status thường **không cần thay**, nếu những plaintext fields không đổi. Index vào envelope `kid` (nếu có) sẽ phản ánh version mới sau các mutations.
-- **Lookup HMAC key v1 → v2:** Token được tính lại; cần tạo field/index mới hoặc dual-write theo kế hoạch, rollout query cùng lúc và backfill tokens.
-- **Business canonicalization đổi:** Có thể cần reindex token cả khi key không đổi, vì `"ABC"` và `"abc"`/Unicode normalization là một contract nghiệp vụ khác.
-- **Tenant chuyển collection:** Cần cập nhật keyspace resolver, roles, indexes và key policy; không suy key v1/v2 tự tương ứng với collection migration.
+- **FLE key `v1 → v2`:** Raw envelope `kid` changes; indexes on `tenant`/`status` normally **need no change** if plaintext fields stay identical. Envelope `kid` indexes (if any) reflect new versions after writes.
+- **Lookup HMAC key `v1 → v2`:** Tokens change; build new fields/indexes or dual-write per plan, roll out dual queries, and backfill tokens.
+- **Business canonicalization changes:** Changing case/Unicode rules requires token reindexing even with the same key.
+- **Tenant collection moves:** Update keyspace resolvers, roles, indexes, and key policies; never assume `v1`/`v2` keys map automatically across collection moves.
 
-## 13. Bộ kiểm thử query/index khi có encrypted field
+## 13. Query/Index Test Suite for Encrypted Fields
 
-### 13.1. Fixture tiêu chuẩn
+### 13.1. Standard Fixture
 
-Để đo đúng, dùng bucket **chuyên dụng cho integration tests** `it_fle_query`, scope `commerce`, collection `orders`. Fixture tối thiểu:
+Use a **dedicated integration-test bucket** `it_fle_query`, scope `commerce`, collection `orders`. Minimal fixture:
 
-| Key | Tenant | Status | CreatedAt | PaymentReference (trước encrypt) |
+| Key | Tenant | Status | CreatedAt | PaymentReference (pre-encrypt) |
 | --- | --- | --- | --- | --- |
-| `order::a-fle-001` | tenant-a | PAID | 2026-11-01T10:00:00Z | LAB-REF-A1 |
-| `order::a-fle-002` | tenant-a | NEW | 2026-11-02T10:00:00Z | LAB-REF-A2 |
-| `order::b-fle-001` | tenant-b | PAID | 2026-11-01T10:00:00Z | LAB-REF-B1 |
-| `order::a-fle-003` | tenant-a | PAID | 2026-11-03T10:00:00Z | LAB-REF-A1 |
+| `order::a-fle-001` | `tenant-a` | `PAID` | `2026-11-01T10:00:00Z` | `LAB-REF-A1` |
+| `order::a-fle-002` | `tenant-a` | `NEW` | `2026-11-02T10:00:00Z` | `LAB-REF-A2` |
+| `order::b-fle-001` | `tenant-b` | `PAID` | `2026-11-01T10:00:00Z` | `LAB-REF-B1` |
+| `order::a-fle-003` | `tenant-a` | `PAID` | `2026-11-03T10:00:00Z` | `LAB-REF-A1` |
 
-Các document phải được ghi qua **repository/SDK FLE-aware writer**, không seed ciphertext giả hay dùng production data. Từ raw KV, xác nhận `paymentReference` plaintext **không xuất hiện**; `encrypted$paymentReference` có `alg`, `kid`, `ciphertext`. Nếu test cần `_class` của Spring Data, seed qua repository thay vì raw JSON không có metadata.
+Seed documents using the **repository/SDK FLE-aware writer**, never faking ciphertext or copying production data. From raw KV, confirm plaintext `paymentReference` **is absent** and `encrypted$paymentReference` holds `alg`, `kid`, and `ciphertext`. If tests rely on Spring Data `_class`, seed via the repository rather than metadata-free raw JSON.
 
-Phân quyền: test runtime account có KV Reader/Writer và Query Select trên **chính collection test**; index provisioning chạy riêng bằng migration identity. **Không** chạy CREATE/DROP INDEX trong test với tài khoản ứng dụng production.
+Permissions: the test runtime account holds KV Reader/Writer and Query Select on **the test collection only**; index provisioning runs separately under a migration identity. **Never** run `CREATE`/`DROP INDEX` inside tests using production app accounts.
 
-### 13.2. Profile môi trường test
+### 13.2. Test Environment Profile
 
 ```yaml
 # src/test/resources/application-fle-query-it.yml
@@ -867,11 +867,11 @@ spring:
       bucket-name: ${CB_IT_BUCKET}
 ```
 
-Config FLE phải được cung cấp theo **cùng Spring Data client factory** đang dùng trong integration tests, với **keyring test**, không lấy KMS/keystore production. Nếu project dùng `AbstractCouchbaseConfiguration` tự lấy env thay Boot properties, cần bảo đảm profile/test client sử dụng đúng cấu hình, không tạo thêm bean `Cluster` gây lệch.
+Supply FLE config through the **exact same Spring Data client factory** used by integration tests, backed by a **test keyring**—never production KMS/keystores. If `AbstractCouchbaseConfiguration` reads env vars instead of Boot properties, keep test profiles aligned without spawning a second `Cluster` bean.
 
-### 13.3. JUnit integration: raw ciphertext nhưng query field công khai vẫn hoạt động
+### 13.3. JUnit Integration: Raw Ciphertext Persisted While Public Query Fields Work
 
-Ví dụ dùng entity `Order` ở mục 1, và `OrderRepository` với `CouchbaseRepository` đã cấu hình CryptoManager:
+Example using `Order` from Section 1 and `OrderRepository` with `CryptoManager` configured:
 
 ```java
 package com.example.orders;
@@ -920,7 +920,7 @@ class EncryptedQueryIndexIT {
             assertNotNull(envelope.getString("ciphertext"));
             assertNotNull(envelope.getString("kid"));
 
-            // USE KEYS tránh lệ thuộc GSI khi kiểm tra semantics field.
+            // USE KEYS avoids GSI dependencies when checking field semantics.
             var rows = cluster.query(
                 "SELECT META(o).id AS documentId, o.status " +
                 "FROM `it_fle_query`.`commerce`.`orders` AS o " +
@@ -938,7 +938,7 @@ class EncryptedQueryIndexIT {
             assertEquals(id, rows.get(0).getString("documentId"));
             assertEquals("PAID", rows.get(0).getString("status"));
 
-            // Typed mapper vẫn có thể giải mã với keyring test.
+            // Typed mapper can still decrypt with the test keyring.
             assertEquals(sensitive, repository.findById(id)
                 .orElseThrow().getPaymentReference());
         } finally {
@@ -950,11 +950,11 @@ class EncryptedQueryIndexIT {
 }
 ```
 
-**Giải thích kiểm thử:** `USE KEYS` chứng minh SQL++ có thể thấy field `status` trong chính document đã FLE mà không cần GSI để chọn row. Test này **không** chứng minh Index Service hoạt động, nên **phải có test GSI riêng**. Cleanup `deleteById` là phù hợp chỉ trong test bucket cô lập; một test harness production-grade nên giữ lỗi gốc nếu cleanup cũng lỗi.
+**Test explanation:** `USE KEYS` proves SQL++ reads `status` on the FLE-protected document without needing a GSI to locate the row. Because it **does not** test the Index Service, add a **dedicated GSI test**. `deleteById` cleanup is appropriate only inside this guarded test bucket; production test harnesses should preserve original errors if cleanup also fails.
 
-### 13.4. Test riêng GSI/EXPLAIN
+### 13.4. Dedicated GSI / `EXPLAIN` Test
 
-Với fixture/index đã provision:
+With pre-provisioned fixtures and index:
 
 ```java
 var rows = cluster.query(
@@ -972,64 +972,64 @@ var rows = cluster.query(
 ).rowsAsObject();
 ```
 
-Mục đích: xác nhận chỉ mục query theo `tenantId/status/createdAt` hoạt động ngay cả khi `paymentReference` được mã hóa. Kỳ vọng số rows phụ thuộc fixture được seed, type metadata và index readiness; nếu có nhiều test đồng thời, cần isolation/seed cleanup trước. Tương tự, một `EXPLAIN` read-only nên được dùng để kiểm tra optimizer chọn GSI nào; don't assert cứng toàn bộ JSON plan vì Server versions có thể đổi operator names/metadata.
+Goal: confirm the `tenantId/status/createdAt` index query works while `paymentReference` is encrypted. Expected row counts depend on seeded fixtures, type metadata, and index readiness; isolate concurrent test suites. Likewise, run a read-only `EXPLAIN` to confirm the optimizer selects the intended GSI without hardcoding assertions against full JSON plan operator names that vary across Server releases.
 
-### 13.5. Negative tests bắt buộc
+### 13.5. Mandatory Negative Tests
 
-| Test | Điều kiện | Kỳ vọng |
+| Test | Condition | Expected |
 | --- | --- | --- |
-| Q1 | SQL++ `WHERE paymentReference = $reference` với chỉ ciphertext field | Không tìm plaintext theo field đã mất; không xem 0 rows là lỗi keyring |
-| Q2 | Query `USE KEYS` lấy metadata ciphertext | Có envelope, **không** trả plaintext tự động |
-| Q3 | `ORDER BY paymentReference` | Không thể chứng minh sắp xếp đúng plaintext |
-| Q4 | Derived `findByPaymentReference` | Không assume Spring Data rewrite sang searchable encryption |
-| Q5 | Query `status` sau KV insert với consistency phù hợp | Đúng rows khi index ready, phân biệt lag với FLE |
-| I1 | Chỉ có GSI trên plaintext field cũ | Không “cứu” query theo schema ciphertext mới |
-| I2 | GSI trên tenant/status/createdAt | Query kế hoạch dùng đúng index theo thực tế |
-| S1 | Search index dynamic có encrypted envelope | Không có full-text theo plaintext; review index field mappings |
-| B1 | Lookup token v2 đúng key/tenant | Trả candidates đúng tenant, decrypt và verify cuối |
-| B2 | Sai token key hoặc khác tenant | Không match; không lộ key/oracle |
-| B3 | Token HMAC version thay mà chưa backfill | Test phát hiện missing matches theo scope |
-| A1 | GET ID của tenant khác với app có key FLE | Service trả deny/404, không leak plaintext |
-| M1 | Migration có cả plaintext và encrypted document | Test phát hiện incomplete contract, có staged handling |
-| C1 | CAS mismatch khi backfill | Retry đúng logic, không lost update/TTL reset |
-| R1 | Thiếu FLE key/`kid` | Typed decrypt lỗi, không silently trả plaintext |
-| P1 | API yêu cầu sort/range theo ciphertext plaintext-equivalent | Reject/đổi API contract, không trả kết quả giả |
+| Q1 | SQL++ `WHERE paymentReference = $reference` on ciphertext-only docs | Fails to find plaintext; never mistake 0 rows for a keyring bug |
+| Q2 | `USE KEYS` query selecting ciphertext metadata | Returns envelope, **never** auto-decrypts to plaintext |
+| Q3 | `ORDER BY paymentReference` | Cannot prove valid plaintext ordering |
+| Q4 | Derived `findByPaymentReference` | Never assume Spring Data rewrites to searchable encryption |
+| Q5 | Query `status` right after KV insert with matching consistency | Returns rows once index catches up; separate lag from FLE |
+| I1 | Only legacy plaintext GSI exists | Does not rescue queries against new ciphertext schema |
+| I2 | GSI on `tenant/status/createdAt` | Query plan uses the expected index |
+| S1 | Dynamic Search index hits encrypted envelope | No full-text over plaintext; audit index field mappings |
+| B1 | `v2` lookup token with right key/tenant | Returns tenant candidates; decrypts and verifies final match |
+| B2 | Wrong token key or wrong tenant | No match; leaks no key or oracle |
+| B3 | HMAC token version changed without backfill | Test catches missing matches in scope |
+| A1 | GET another tenant's ID while app holds FLE key | Service denies/404s without leaking plaintext |
+| M1 | Mixed plaintext and encrypted docs during migration | Test catches incomplete contract and verifies staged handling |
+| C1 | CAS mismatch during backfill | Retries cleanly with zero lost updates or TTL resets |
+| R1 | Missing FLE key/`kid` | Typed decrypt fails; never silently returns plaintext |
+| P1 | API requests plaintext-equivalent sort/range on ciphertext | Reject or change API contract; never return bogus results |
 
-**Đánh giá kết quả theo lớp:** `authorization denied` khác `missing document`; `no index` khác `MISSING field`; `decrypt failure` khác `query empty`. Không coi mọi exception là “test chặn được” hoặc cấp Admin để làm test xanh.
+**Classify results by layer:** `authorization denied` ≠ `missing document`; `no index` ≠ `MISSING field`; `decrypt failure` ≠ `empty query`. Never treat arbitrary exceptions as "test blocked access" or grant Admin to turn tests green.
 
-## 14. Hiệu năng, observability và ngân sách giải mã
+## 14. Performance, Observability, and Decryption Budgets
 
-### 14.1. FLE tác động đến workload theo cách nào?
+### 14.1. How Does FLE Affect Workloads?
 
-| Thành phần | Thay đổi có thể thấy | Cần đo/giới hạn |
+| Component | Observable Change | What to Measure / Bound |
 | --- | --- | --- |
-| Payload document | Envelope `alg`/`kid`/`ciphertext` có overhead so với plaintext | Kích thước JSON, KV network, storage |
-| CPU client | Encrypt/decrypt + authenticated verification | CPU/throughput khi save/findById/batch |
-| Key store/KMS | Key lookup/authentication, caching và phiên bản | Latency, retry/backoff, rate limit, outage |
-| Query/GSI | Query theo field mã hóa không còn dùng plaintext index | Lọc theo field khác, `EXPLAIN`, index IO |
-| Post-decrypt filtering | Phải đọc nhiều candidates để tìm match | Max candidates, bytes, time, pages, KMS calls |
-| Lookup token | Thêm HMAC tính toán, GSI token, token rotation | GSI size/write amplification/leakage |
-| Reactive | Nhiều publisher cùng decrypt hoặc gọi KMS | Concurrency, blocking I/O, backpressure |
-| Migration | Re-encrypt + CAS/TTL + index updates | Throttle, checkpoint, rollback và compaction |
+| Document payload | `alg`/`kid`/`ciphertext` envelope overhead vs. plaintext | JSON size, KV network, storage |
+| Client CPU | Encrypt/decrypt + authenticated MAC verification | CPU/throughput across `save`/`findById`/batches |
+| Key store/KMS | Key lookup/auth, caching, and versioning | Latency, retry/backoff, rate limits, outages |
+| Query/GSI | Encrypted fields cannot use plaintext indexes | Filter on other fields, `EXPLAIN`, index I/O |
+| Post-decrypt filtering | Must fetch/decrypt multiple candidates to match | Max candidates, bytes, time, pages, KMS calls |
+| Lookup tokens | Extra HMAC math, token GSIs, token rotation | GSI size, write amplification, leakage |
+| Reactive | Concurrent publishers decrypting or calling KMS | Concurrency, blocking I/O, backpressure |
+| Migration | Re-encryption + CAS/TTL + index updates | Throttling, checkpoints, rollbacks, compaction |
 
-**Không đánh giá hiệu năng chỉ theo query latency**. Một endpoint từng thực hiện `WHERE reference = ...` với GSI, nay chuyển sang decrypt 100 candidates ở Java, có thể làm thời gian CPU/KMS tăng dù Query Service rất nhanh.
+**Never judge performance by query latency alone.** An endpoint switching from a GSI `WHERE reference = ...` lookup to decrypting 100 candidates in Java may spike client CPU/KMS latency even when the Query Service stays fast.
 
-### 14.2. Giới hạn tài nguyên theo loại endpoint
+### 14.2. Resource Caps by Endpoint Type
 
-Ví dụ **policy minh họa**, cần benchmark theo workload:
+Illustrative **policy examples** to benchmark against real workloads:
 
-- List query chỉ dùng tenant/status/date với `LIMIT <= 100`.
-- Bounded post-decrypt search: tối đa 100 candidates, từ chối/tư vấn thêm filter nếu vượt trần thay vì báo “không tồn tại”.
-- Giới hạn số request decrypt/s, số bytes/response và concurrent KMS operations.
-- HMAC lookup dùng `LIMIT` nhỏ theo nghiệp vụ, nhưng vẫn verify plaintext của mọi candidate trước khi trả.
-- Sort/paging trên dữ liệu rõ phải có unique tie-breaker như `META(o).id` khi hợp đồng yêu cầu.
-- Nếu cần totalCount sau bước lọc client, không giả định COUNT(*) Server là kết quả cuối; mô tả rõ giới hạn tính toán.
+- List queries filter only by tenant/status/date with `LIMIT <= 100`.
+- Bounded post-decrypt search: max 100 candidates; reject or ask for narrower filters when capped rather than claiming "not found".
+- Cap decrypt requests/sec, bytes/response, and concurrent KMS calls.
+- HMAC lookups use small business `LIMIT`s and still verify every candidate's decrypted plaintext before returning.
+- Sorting/paging on clear fields includes a unique tie-breaker like `META(o).id` when required.
+- If total counts are needed after client filtering, never report Server `COUNT(*)` as final; state counting bounds clearly.
 
-**Quan sát long tail:** Document có ciphertext lớn hoặc nhiều protected fields có thể tăng latency; KMS outage/unknown kid có thể khiến nhiều rows cùng lỗi. Thiết kế partial failure responses phải **không** trả plaintext fallback hoặc dữ liệu người dùng ngoài quyền.
+**Watch the long tail:** Large ciphertexts or many protected fields raise latency; KMS outages or `unknown kid` can fail entire batches. Partial-failure handling must **never** fall back to plaintext or leak unauthorized records.
 
-### 14.3. Metrics và logs
+### 14.3. Metrics and Logs
 
-Các chỉ số nên có (names là ví dụ của ứng dụng, không phải Couchbase metrics mặc định):
+Recommended metrics (application-defined names, not built-in Couchbase metrics):
 
 ```text
 orders_query_duration_ms{query_template="list-by-tenant-status"}
@@ -1042,11 +1042,11 @@ orders_fle_plaintext_detected{collection="orders"}
 orders_migration_progress{phase="backfill"}
 ```
 
-**Không** đưa plaintext reference, HMAC secret, raw HMAC token, full ciphertext, user email, password hoặc `tenantId` nhạy cảm vào metric labels. Dùng mã correlation/pseudonymous tenant phù hợp policy để điều tra. Một log query ở chế độ debug có thể in parameters chứa dữ liệu nhạy cảm; hạn chế logging toàn câu SQL++/JSON document khi vận hành.
+**Never** place plaintext references, HMAC secrets, raw HMAC tokens, full ciphertexts, user emails, passwords, or sensitive `tenantId` values in metric labels. Use correlation IDs or pseudonymous tenant refs per policy. Debug query logging can print bound parameters containing sensitive inputs; restrict full SQL++/JSON document logging in operations.
 
-### 14.4. Query plan và security đều là acceptance criteria
+### 14.4. Both Query Plans and Security Are Acceptance Criteria
 
-Một plan tốt nhưng có `WHERE paymentReference` trả 0 không phải một API search đúng. Một API đúng nghiệp vụ nhưng phải decrypt toàn collection có thể không đáp ứng SLO và tạo rủi ro privacy. Chấp nhận production khi **cả tính đúng, security, chi phí và vận hành** đều đạt:
+A fast plan running `WHERE paymentReference` that returns 0 is a broken search API. A functionally accurate API that decrypts the whole collection fails SLOs and widens privacy risk. Approve production only when **correctness, security, query plan/latency, and operations** all pass:
 
 ```mermaid
 flowchart LR
@@ -1061,229 +1061,229 @@ flowchart LR
     O --> GO
 ```
 
-## 15. Khắc phục sự cố theo đúng lớp lỗi
+## 15. Troubleshooting by Exact Error Layer
 
-| Hiện tượng | Nguồn lỗi thường gặp | Cách xác minh/khắc phục |
+| Symptom | Common Root Cause | Verification / Fix |
 | --- | --- | --- |
-| `findByPaymentReference` luôn rỗng | Trường đã mã hóa, property plaintext không tồn tại trong JSON | Kiểm tra raw schema, đổi search contract |
-| `WHERE paymentReference = $x` chỉ trả một phần document cũ | Migration hỗn hợp plaintext/ciphertext | Inventory/backfill, staged cutover; không giữ query sai âm thầm |
-| `EXPLAIN` cho thấy index trên paymentReference | Index legacy còn đó, không có plaintext mới | Đừng nhầm index tồn tại với query đúng, review DDL cleanup |
-| `ORDER BY paymentReference` có thứ tự khó hiểu | MISSING/ciphertext không giữ plaintext order | Chọn sort field được phê duyệt hoặc đổi API |
-| `GROUP BY encrypted$...` trả quá nhiều groups | Non-deterministic ciphertext/metadata | Không dùng ciphertext để đại diện plaintext equality |
-| `SUM(total)` trả thiếu hoặc không có số | `total` đã được encrypt hoặc type mismatch | Quyết định aggregate contract, không decrypt trong SQL++ |
-| Search/FTS không match paymentReference | Analyzer chỉ thấy ciphertext | Chỉnh index mapping/API, không cấp KMS key tùy tiện lên Server |
-| Search index kích thước lớn sau FLE | Dynamic mapping index encrypted envelopes | Static mapping/allowlist fields, rebuild theo policy |
-| Repository `findById` trả plaintext đúng, `rowsAsObject` trả envelope | Typed FLE mapper vs raw JSON | Hành vi đúng; dùng DTO/typed read phù hợp |
-| Typed projection field null | Không đủ envelope/type metadata hoặc mapping sai | Kiểm tra projection, `_class`, serializer, raw JSON |
-| KV save thành công nhưng SQL++ query chưa thấy row | GSI lag/index not ready | `REQUEST_PLUS` khi cần, kiểm tra index/consistency |
-| Runtime query báo no index | Chỉ mục GSI chưa được provision/không đủ quyền scan | Provision index bằng admin identity riêng; không tắt FLE |
-| Runtime query báo 403 | Thiếu Query Select trên collection | Sửa RBAC đúng phạm vi, không cấp Administrator |
-| FLE typed read báo unknown `kid` | Keyring thiếu key version, rotation sai | Khôi phục decrypter/key v1+v2 theo policy |
-| Cùng plaintext cho hai ciphertext khác nhau | Encryption có tính ngẫu nhiên | Không dùng ciphertext equality; yêu cầu token thiết kế riêng nếu cần |
-| Blind index match sai/không có match | Canonicalization, key version, tenant mismatch | Kiểm tra HMAC input/version, migration token và verified tenant |
-| Blind index lookup lộ kết quả tenant khác | Token hoặc query thiếu tenant predicate; ownership check thiếu | Bind tenant server-side, verify ID/field authorization sau decrypt |
-| API trả 20 rows nhưng post-decrypt chỉ còn 2 | Filter diễn ra sau LIMIT | Sửa search contract, không báo totalCount sai |
-| Backfill làm mất status update | Upsert stale doc không CAS | CAS/`@Version`, retry đọc lại và preserve expiry |
-| FLE bật nhưng logs vẫn lộ reference | Entity đã decrypt bị log/serialize | Redact/DTO, audit leak và incident response |
-| Key rotation làm index lookup v1 mất tác dụng | Lookup HMAC key đổi chưa dual-write/backfill | Tách lookup token rotation khỏi FLE key rotation |
+| `findByPaymentReference` always empty | Field encrypted; plaintext property absent from JSON | Inspect raw schema; redesign search contract |
+| `WHERE paymentReference = $x` returns only old rows | Mixed plaintext/ciphertext migration state | Inventory/backfill, staged cutover; never leave broken query silently |
+| `EXPLAIN` shows index on `paymentReference` | Legacy index still present; no new plaintext entries | Do not mistake existing index for working query; plan DDL cleanup |
+| `ORDER BY paymentReference` gives odd order | `MISSING`/ciphertext breaks plaintext ordering | Sort on an approved field or change API |
+| `GROUP BY encrypted$...` creates too many groups | Non-deterministic ciphertext/metadata | Never treat ciphertext as plaintext equality |
+| `SUM(total)` returns partial or non-numeric | `total` encrypted or mixed types | Revisit aggregate contract; never decrypt inside SQL++ |
+| Search/FTS fails to match `paymentReference` | Analyzers see only ciphertext | Fix index mapping/API; never push KMS keys to Server |
+| Search index balloons after FLE | Dynamic mapping indexes encrypted envelopes | Switch to static allowlist field mappings and rebuild |
+| `repository.findById` decrypts cleanly, `rowsAsObject` shows envelope | Typed FLE mapper vs. raw JSON | Expected behavior; use typed reads + DTOs/auth |
+| Typed projection field is null | Missing envelope/type metadata or bad mapping | Check projection, `_class`, serializer, and raw JSON |
+| KV save succeeds yet SQL++ misses row | GSI lag / index not ready | Use `REQUEST_PLUS` where needed; check index/consistency |
+| Runtime query reports no index | GSI not provisioned or scan disallowed | Provision index via separate admin identity; keep FLE enabled |
+| Runtime query returns 403 | Missing Query Select on collection | Fix scoped RBAC; never grant Administrator |
+| FLE typed read reports unknown `kid` | Keyring missing key version or bad rotation | Restore `v1+v2` decrypter/keys per policy |
+| Identical plaintext yields different ciphertexts | Randomized encryption | Never compare ciphertext equality; use approved tokens if needed |
+| Blind index misses or mismatches | Canonicalization, key version, or tenant mismatch | Check HMAC inputs/version, token backfill, and verified tenant |
+| Blind index lookup leaks another tenant | Token or query missing tenant predicate or ownership check | Bind server-verified tenant; verify ID/field auth post-decrypt |
+| API requests 20 rows yet post-decrypt leaves 2 | Filtering happened after `LIMIT` | Fix search contract; never report bogus `totalCount` |
+| Backfill loses status updates | Stale `upsert` without CAS | Use CAS/`@Version`, re-read retries, and preserve expiry |
+| FLE active yet logs leak references | Decrypted entity logged/serialized | Redact/use DTOs, audit leak, trigger incident response |
+| Key rotation breaks `v1` lookup index | HMAC lookup key changed without dual-write/backfill | Separate lookup token rotation from FLE key rotation |
 
-### 15.1. Runbook sáu câu hỏi
+### 15.1. Six-Question Runbook
 
-1. **Document vật lý đang có gì?** `paymentReference` plaintext, `encrypted$paymentReference` envelope hay cả hai?
-2. **Operation là gì?** KV by key, SQL++ SELECT, Search, Analytics, Eventing hay client-side decrypt?
-3. **Query đang dùng field nào?** Một tên Java property chưa chắc là JSON field thực sau FLE.
-4. **Index có đúng use case?** GSI theo tenant/status/createdAt, hoặc token nếu đã thiết kế; `EXPLAIN` có chứng minh plan đúng?
-5. **Authorization đã đúng?** Tenant/field permission, Couchbase RBAC và keyring/KMS rights là các phép kiểm riêng.
-6. **Dữ liệu mới ghi/keys/migration đang ở phiên bản nào?** Kiểm tra consistency, key ID, lookup token version, legacy plaintext, backup và TTL.
+1. **What is physically in the document?** Plaintext `paymentReference`, `encrypted$paymentReference` envelope, or both?
+2. **What operation ran?** Key-based KV, SQL++ SELECT, Search, Analytics, Eventing, or client-side decrypt?
+3. **Which fields does the query touch?** Java property names may no longer match JSON fields post-FLE.
+4. **Does the index fit the use case?** GSI on `tenant/status/createdAt` or approved tokens; does `EXPLAIN` confirm the plan?
+5. **Is authorization intact?** Tenant/field permissions, Couchbase RBAC, and keyring/KMS access are separate checks.
+6. **What versions are active?** Check scan consistency, key IDs, lookup token versions, legacy plaintext, backups, and TTL.
 
-**Không** sửa theo cách tắt FLE, xóa tenant predicate, mở `SELECT *` toàn cluster, cấp admin cho app, ghi plaintext shadow field hoặc hardcode encryption key. Những “cách chữa nhanh” ấy làm suy giảm ranh giới bảo mật và có thể tạo lỗi khó phục hồi.
+**Never** "fix" issues by disabling FLE, dropping tenant predicates, opening cluster-wide `SELECT *`, granting admin to apps, writing plaintext shadow fields, or hardcoding encryption keys. Those shortcuts erode security boundaries and create hard-to-recover leaks.
 
-## 16. Bài tập tình huống có đáp án
+## 16. Scenario Exercises with Answers
 
-### Bài 1 — Có index nhưng query vẫn trả rỗng
+### Exercise 1 — Index Exists Yet Query Returns Empty
 
-Developer đã có GSI `idx_orders_reference ON orders(paymentReference)` và endpoint `findByPaymentReference`. Sau khi gắn `@Encrypted`, câu query không còn trả đơn hàng mới. Bạn kiểm tra điều gì trước?
+A developer already had GSI `idx_orders_reference ON orders(paymentReference)` and `findByPaymentReference`. After adding `@Encrypted`, queries stop returning new orders. What do you inspect first?
 
-**Đáp án:** Kiểm tra raw document: trường vật lý đã thành `encrypted$paymentReference`, còn `paymentReference` có thể MISSING. GSI cũ không phải plaintext index trên ciphertext. Quyết định lại search contract (ID/field lọc khác/approved lookup token), không sửa bằng cách bỏ FLE.
+**Answer:** Inspect the raw document: physically it is now `encrypted$paymentReference`, and `paymentReference` is `MISSING`. The legacy GSI does not index ciphertext as plaintext. Redesign the search contract (IDs, other filter fields, or approved lookup tokens)—never disable FLE to fix it.
 
-### Bài 2 — Một GSI trên ciphertext có “giải mã” được không?
+### Exercise 2 — Can a GSI on Ciphertext "Decrypt" Queries?
 
-Đội phát triển tạo GSI trên field vật lý `encrypted$paymentReference` rồi chạy `WHERE paymentReference = $ref`. Có tự hoạt động không?
+A team creates a GSI on physical field `encrypted$paymentReference` and runs `WHERE paymentReference = $ref`. Will it work automatically?
 
-**Đáp án:** Không. Index Service lưu/tính biểu thức trên JSON vật lý; không có Java FLE keyring. Index envelope chỉ hỗ trợ các phép trên encrypted JSON/metadata, không tự tìm plaintext.
+**Answer:** No. The Index Service evaluates expressions on physical JSON without Java FLE keyrings. Indexing the envelope helps only queries over encrypted JSON/metadata, never plaintext lookups.
 
-### Bài 3 — SUM trên số đã mã hóa
+### Exercise 3 — `SUM` Over Encrypted Numbers
 
-Team quyết định FLE cả `total` nhưng vẫn yêu cầu `SELECT SUM(total)` theo tháng trong Analytics. Có thể giữ nguyên query không?
+A team encrypts `total` with FLE yet still demands monthly `SELECT SUM(total)` in Analytics. Can the query remain unchanged?
 
-**Đáp án:** Không kỳ vọng được. `total` không còn number plaintext tại Server. Cần xem có thể giữ một aggregate/field số ít nhạy cảm đã được phân loại cho Analytics, hoặc tính aggregate trong một pipeline được ủy quyền và bảo vệ riêng. Không tự cung cấp keyring FLE cho Query/Analytics Server.
+**Answer:** No. `total` is no longer a plaintext number on the Server. Either keep a risk-classified numeric field/aggregate for Analytics, or compute aggregates in a separately authorized, protected pipeline. Never ship FLE keyrings onto Query/Analytics servers carelessly.
 
-### Bài 4 — Sort sau LIMIT
+### Exercise 4 — Sorting After `LIMIT`
 
-Service thực hiện `LIMIT 20` từ SQL++ rồi giải mã `paymentReference` và sort trên 20 kết quả. UI tuyên bố đây là 20 reference nhỏ nhất toàn bộ 100.000 rows. Đúng không?
+A service selects `LIMIT 20` from SQL++, decrypts `paymentReference`, and sorts those 20 rows. The UI claims these are the smallest 20 references across 100,000 rows. Is that accurate?
 
-**Đáp án:** Sai. Sort sau giới hạn chỉ sắp một subset, không tạo global top-K. Thay đổi hợp đồng sort hoặc chấp nhận bounded search với phạm vi được mô tả rõ, không trả kết quả sai ngầm.
+**Answer:** False. Post-limit sorting orders only a 20-row subset, not global top-K. Change the sort contract or explicitly document bounded subset search rather than silently returning misleading rankings.
 
-### Bài 5 — Repository typed read khác SQL++ raw projection
+### Exercise 5 — Typed Repository Read vs. Raw SQL++ Projection
 
-`repository.findById` trả `Order.paymentReference` plaintext, nhưng `cluster.query(...).rowsAsObject()` có `encrypted$paymentReference`. Có cần tắt CryptoManager không?
+`repository.findById` returns plaintext `Order.paymentReference`, while `cluster.query(...).rowsAsObject()` returns `encrypted$paymentReference`. Should `CryptoManager` be disabled?
 
-**Đáp án:** Không. Java entity mapping có FLE-aware deserialization; Query Service trả JSON vật lý. Dùng typed mapper đúng và DTO/authorization khi cần plaintext, không kỳ vọng raw query result tự decrypt.
+**Answer:** No. Java entity mapping uses FLE-aware deserialization; the Query Service returns stored JSON. Use typed mapping plus DTOs/authorization where plaintext is permitted—never expect raw query results to auto-decrypt.
 
-### Bài 6 — Search index dynamic
+### Exercise 6 — Dynamic Search Index
 
-Một Search index dùng dynamic mapping trên toàn collection, sau migration ciphertext, index size tăng và người quản trị thấy nhiều `kid`. Có vấn đề?
+A Search index uses dynamic mapping on the whole collection; after ciphertext migration, index size grows and admins see many `kid` values. Is there an issue?
 
-**Đáp án:** Có thể index metadata/envelope không cần thiết, tăng storage và exposure. Thiết kế static allowlist field mappings, đánh giá `index/store/include_in_all/docvalues` và xử lý index cũ, không nghĩ analyzer có khả năng tìm plaintext FLE.
+**Answer:** Unnecessary envelope metadata is likely being indexed, inflating storage and metadata exposure. Switch to static field allowlists, audit `index/store/include_in_all/docvalues`, and rebuild/clean legacy indexes; analyzers cannot search FLE plaintext anyway.
 
-### Bài 7 — Blind index là encryption hoàn chỉnh?
+### Exercise 7 — Is a Blind Index Complete Encryption?
 
-Một developer tính HMAC-SHA256(reference) rồi lưu token trong `paymentReferenceLookupV2`. Họ nói đã thay thế được `@Encrypted` và bảo vệ mọi thông tin của reference. Đúng không?
+A developer computes `HMAC-SHA256(reference)` and stores it in `paymentReferenceLookupV2`, claiming it replaces `@Encrypted` and hides everything about references. True?
 
-**Đáp án:** Không. HMAC token là **derived equality lookup marker**, không là ciphertext reversible để hiển thị; nó có thể rò equality/frequency. Nếu nghiệp vụ cần hiển thị reference bí mật, FLE/field protection vẫn cần. Token phải dùng key riêng, domain separation, tenant binding và security review.
+**Answer:** No. An HMAC token is a **derived equality lookup marker**, not reversible ciphertext for display, and it leaks equality/frequency. If the app must display the secret reference, FLE/field encryption is still required. Tokens also need separate keys, domain separation, tenant binding, and security review.
 
-### Bài 8 — HMAC trên boolean/status
+### Exercise 8 — HMAC on a Boolean/Status
 
-Đội muốn tạo blind index cho `isVip` chỉ nhận true/false để “ẩn” thông tin. Liệu dữ liệu có hoàn toàn bí mật?
+A team wants a blind index on `isVip` (true/false) to "hide" the flag. Will the value stay confidential?
 
-**Đáp án:** Không. Miền giá trị rất nhỏ, token ổn định để lộ grouping/frequency; có thể suy ra qua dữ liệu phụ. Nên xem lại nhu cầu query và mô hình rủi ro thay vì mặc định HMAC mọi field.
+**Answer:** No. With only two possible values, deterministic tokens immediately expose groupings and frequencies, easily inferred from side knowledge. Revisit query needs and risk rather than HMAC-ing low-cardinality fields.
 
-### Bài 9 — Hai tenant dùng cùng reference
+### Exercise 9 — Two Tenants Sharing the Same Reference
 
-Nếu token chỉ là HMAC(reference) và cùng HMAC key dùng toàn hệ thống, hai tenants có cùng reference sẽ có cùng token. Rủi ro?
+If a token is just `HMAC(reference)` using one system-wide HMAC key, two tenants with the same reference produce identical tokens. What is the risk?
 
-**Đáp án:** Có thể link các documents cross-tenant qua token. Có thể đưa verified tenant ID vào HMAC input/domain theo thiết kế đã review và luôn filter tenant; key per tenant chỉ giúp khi key isolation thật sự được thực thi. Không lấy tenant ID từ raw header.
+**Answer:** Cross-tenant correlation across documents via matching tokens. Include the verified tenant ID in the HMAC input/domain per reviewed design and always filter by tenant; per-tenant keys help only when key isolation is strictly enforced. Never take tenant IDs from raw headers.
 
-### Bài 10 — Canonicalization sai
+### Exercise 10 — Wrong Canonicalization
 
-Reference có case-sensitive semantics, nhưng hàm tính token tự `toLowerCase()`. Tại sao một search có thể trả sai?
+References are case-sensitive in business rules, yet the token function calls `toLowerCase()`. Why can searches return wrong matches?
 
-**Đáp án:** Hai reference khác nhau theo nghiệp vụ bị gộp thành một token. Chọn canonicalization đúng semantics, version contract và test Unicode/whitespace/case; khi thay canonicalization phải reindex tokens, sau đó decrypt+verify plaintext.
+**Answer:** Two distinct business references collapse to the same token. Align canonicalization with business semantics, version the contract, and test Unicode/whitespace/case; when canonicalization changes, reindex tokens and always decrypt + verify exact plaintext afterward.
 
-### Bài 11 — Lookup key rotation không phải FLE key rotation
+### Exercise 11 — Lookup Key Rotation Differs from FLE Key Rotation
 
-Nhóm đổi `order-pii-key-v1` sang v2 trong CryptoManager nhưng quên chuyển `paymentReferenceLookupV1` token. API lookup có tự tiếp tục dùng HMAC token cũ được không?
+A team rotates `order-pii-key-v1` to `v2` in `CryptoManager` yet leaves `paymentReferenceLookupV1` unchanged. Will lookups keep working with old HMAC tokens?
 
-**Đáp án:** FLE key rotation và HMAC lookup key rotation **độc lập**. Nếu chỉ đổi FLE key, token có thể giữ nguyên theo chính sách (không cần đồng bộ version bằng tên). Nếu HMAC key đổi, phải dual-read/write, backfill và chuyển index/query contract; không suy alias hay `kid` encryption quyết định HMAC token.
+**Answer:** FLE key rotation and HMAC lookup key rotation are **independent**. Rotating only the FLE key leaves HMAC tokens valid per policy (versions do not have to match by name). When rotating the HMAC key, plan dual-reads/writes, backfills, and query cutover—never assume FLE aliases or `kid` control HMAC tokens.
 
-### Bài 12 — Query đọc document mới nhưng không hiện
+### Exercise 12 — Query Misses Newly Written Document
 
-Sau KV insert đã mã hóa, `findById` đọc được row, `findByTenantIdAndStatus` ngay lập tức trả rỗng. Lỗi FLE?
+Right after an encrypted KV insert, `findById` reads the row while `findByTenantIdAndStatus` returns empty. Is FLE broken?
 
-**Đáp án:** Chưa chắc. Xem GSI scan consistency (index cập nhật bất đồng bộ), index readiness, metadata `_class`, mapping và tenant predicate. Dùng `REQUEST_PLUS` khi nghiệp vụ yêu cầu để kiểm tra, không xóa tenant filter hay mã hóa.
+**Answer:** Not necessarily. Check GSI scan consistency (async index updates), index readiness, `_class` metadata, mapping, and tenant predicates. Test with `REQUEST_PLUS` where required rather than removing tenant filters or encryption.
 
-### Bài 13 — JOIN trên ciphertext
+### Exercise 13 — `JOIN` on Ciphertext
 
-Hai collections có cùng plaintext `paymentReference`, cùng FLE key, nhưng `JOIN ON a.encrypted... = b.encrypted...` không match. Vì sao?
+Two collections hold identical plaintext `paymentReference` encrypted with the same FLE key, yet `JOIN ON a.encrypted... = b.encrypted...` fails to match. Why?
 
-**Đáp án:** Authenticated encryption có thể dùng randomness; ciphertext equality không phải business equality ổn định. Thiết kế surrogate ID/relationship key không chứa PII, hoặc token liên kết có threat review nếu thật cần. JOIN còn phải kiểm tra tenant ở cả hai phía.
+**Answer:** Authenticated encryption uses randomness; identical plaintext produces different ciphertexts. Use PII-free surrogate IDs/relationship keys or threat-reviewed link tokens if genuinely required, and enforce tenant predicates on both sides of the JOIN.
 
-### Bài 14 — Migration không đồng nhất
+### Exercise 14 — Inconsistent Migration State
 
-Trong rollout, document cũ còn `paymentReference` plaintext và document mới có `encrypted$paymentReference`. `WHERE paymentReference` vẫn trả một số kết quả khiến QA nghĩ tính năng ổn. Bạn yêu cầu điều gì?
+During rollout, old docs still hold plaintext `paymentReference` while new docs hold `encrypted$paymentReference`. `WHERE paymentReference` still returns some hits, making QA think search works. What do you require?
 
-**Đáp án:** Một cutover rõ ràng và kiểm kê mixed schema; test cả old/new documents; backfill qua FLE-aware client với CAS/expiry; thay API search contract và kiểm tra index cũ trước retire. Không dựa vào vài hits cũ để kết luận query hỗ trợ encrypted field.
+**Answer:** Explicit cutover and mixed-schema inventory; test both old and new docs; backfill via an FLE-aware client preserving CAS/expiry; switch the API search contract and clean legacy indexes before retirement. Never rely on partial legacy hits to assume encrypted queries work.
 
-### Bài 15 — Count và row-level permission
+### Exercise 15 — Counts and Row-Level Permissions
 
-Endpoint tenant A chỉ trả list đúng đơn của A, nhưng `COUNT(*)` tổng hợp không có tenant predicate và trả toàn bộ số đơn của hệ thống. FLE đã bảo vệ PII. Có coi là an toàn?
+Tenant A's endpoint lists only A's orders, yet an aggregate `COUNT(*)` omits the tenant predicate and returns the entire system's count. FLE protected PII. Is this safe?
 
-**Đáp án:** Không. Aggregate metadata cũng có thể rò thông tin tenant khác. Count/group/search/export phải có tenant predicate từ verified context và authorization hợp lệ; FLE bảo vệ field chứ không tự kiểm soát số lượng records.
+**Answer:** No. Aggregate metadata leaks other tenants' volumes. Counts, groups, searches, and exports must apply tenant predicates from verified context and proper authorization; FLE protects fields, not record counts.
 
-### Bài 16 — Reindex có tương đương re-encrypt không?
+### Exercise 16 — Does Reindexing Equal Re-Encrypting?
 
-Operations rebuild GSI và Search index sau khi bật FLE, nhưng raw document vẫn có field plaintext. Họ nói migration đã xong vì index build thành công.
+Operations rebuilds GSI and Search indexes after enabling FLE while raw docs still hold plaintext fields. They claim migration is done because the index built cleanly.
 
-**Đáp án:** Sai. Reindex chỉ đọc schema đang lưu; không chạy Java CryptoManager. Phải backfill/re-encrypt bằng FLE-aware writer, xác minh raw JSON, và kiểm kê exports/indexes/backup theo retention.
+**Answer:** False. Reindexing only reads stored schemas and never invokes Java `CryptoManager`. Backfill/re-encrypt using an FLE-aware writer, verify raw JSON, and inventory exports, indexes, and backups per retention.
 
-### Bài 17 — Test âm tính không có fixture
+### Exercise 17 — Negative Test Lacking Fixtures
 
-Một test SQL++ `WHERE paymentReference = $ref` trả 0 rows, QA coi là PASS vì field đã mã hóa. Tuy nhiên test không seed document chứa reference đó. Có đủ bằng chứng?
+A SQL++ test `WHERE paymentReference = $ref` returns 0 rows, so QA marks it PASS assuming encryption blocked the lookup—yet no document with that reference was ever seeded. Is that sufficient?
 
-**Đáp án:** Không. Phải có positive control xác nhận document tồn tại và typed decrypt đúng, sau đó raw query không thấy plaintext; phân biệt empty fixture với schema change. GSI tests cần index readiness riêng.
+**Answer:** No. First seed a positive control confirming the doc exists and decrypts via typed reads, then prove raw plaintext queries find nothing; distinguish empty fixtures from schema changes. GSI tests also require verified index readiness.
 
-### Bài 18 — Writer raw làm lộ field
+### Exercise 18 — Raw Writer Exposes Field
 
-Repository entity có `@Encrypted`, nhưng một SQL++ `UPDATE` trong transaction đặt `paymentReference=$value`, tạo thêm plaintext field. Transaction có rollback semantics, vậy dữ liệu an toàn chưa?
+A repository entity has `@Encrypted`, yet a SQL++ `UPDATE` inside a transaction sets `paymentReference=$value`, adding a plaintext field. Because transactions provide rollback semantics, is the data safe?
 
-**Đáp án:** Chưa. Transaction atomicity không tự mã hóa client-side; DML Server không có FLE Keyring. Phải dùng encryption-aware write path, kiểm tra raw schema, CAS/TTL/tenant và xử lý các document bị lộ.
+**Answer:** Not yet. Transaction atomicity does not encrypt client-side; Server DML has no FLE keyring. Use an encryption-aware write path, inspect raw schemas, enforce CAS/TTL/tenant checks, and remediate exposed documents.
 
-## 17. Checklist nghiệm thu GO/NO-GO
+## 17. GO/NO-GO Acceptance Checklist
 
-### Phân loại và hợp đồng truy vấn
+### Classification and Query Contracts
 
-- [ ] Đã liệt kê rõ protected fields, field cần truy vấn, index, Search/Analytics và mức nhạy cảm metadata.
-- [ ] Không kỳ vọng SQL++ `WHERE/ORDER BY/GROUP BY/SUM/LIKE/JOIN` hoạt động trên plaintext của field đã FLE mã hóa.
-- [ ] Public API có search/sort contract rõ: ID-based, bounded client post-decrypt hoặc approved token; không silently lọc một subset rồi gọi là global result.
-- [ ] Không tạo shadow plaintext field/index để khôi phục tính năng mà thiếu security review.
-- [ ] Hợp đồng COUNT, pagination và tenant-scoped exports vẫn đúng sau migration.
+- [ ] Clearly listed protected fields, queryable fields, indexes, Search/Analytics usage, and metadata sensitivity.
+- [ ] No reliance on SQL++ `WHERE/ORDER BY/GROUP BY/SUM/LIKE/JOIN` over plaintext of FLE-encrypted fields.
+- [ ] Public APIs have explicit search/sort contracts: ID-based, bounded client post-decrypt, or approved tokens—never silently filtering a subset and claiming global results.
+- [ ] No unreviewed shadow plaintext fields or indexes created to restore old query features.
+- [ ] `COUNT`, pagination, and tenant-scoped exports remain accurate post-migration.
 
-### SQL++, Spring Data và Index Service
+### SQL++, Spring Data, and Index Service
 
-- [ ] Spring Data `@Encrypted`/CryptoManager chạy trong đúng writer/reader, raw document có envelope và không có plaintext field.
-- [ ] `CouchbaseRepository` derived methods và `@Query` không dựa vào field vật lý đã biến mất; `findById` còn kiểm tra tenant/ownership.
-- [ ] `CouchbaseTemplate`, custom projections, raw `rowsAsObject` và reactive operations được kiểm thử đường deserialize thật.
-- [ ] GSI trên tenant/status/createdAt hoặc field được phép đã provision, optimizer plan/`EXPLAIN` được kiểm tra.
-- [ ] Không dùng GSI trên encrypted envelope như một plaintext-search index.
-- [ ] Không cấp Index DDL/Admin cho runtime chỉ để sửa lỗi query; migration identity tách riêng.
-- [ ] `REQUEST_PLUS`/mutation consistency được chọn theo nghiệp vụ; index lag không bị chẩn đoán nhầm thành FLE failure.
+- [ ] Spring Data `@Encrypted`/`CryptoManager` active in real writers/readers; raw docs hold envelopes and zero plaintext fields.
+- [ ] `CouchbaseRepository` derived methods and `@Query` never query vanished plaintext fields; `findById` checks tenant/ownership.
+- [ ] `CouchbaseTemplate`, custom projections, raw `rowsAsObject`, and reactive flows tested along real deserialization paths.
+- [ ] GSIs on `tenant/status/createdAt` or approved fields are provisioned; optimizer plans/`EXPLAIN` reviewed.
+- [ ] Encrypted-envelope GSIs are never misused as plaintext search indexes.
+- [ ] Runtime never receives Index DDL/Admin to fix query errors; migration identity stays separate.
+- [ ] `REQUEST_PLUS`/mutation consistency chosen per business semantics; index lag never misdiagnosed as FLE failure.
 
-### Search/Analytics/derived data
+### Search, Analytics, and Derived Data
 
-- [ ] Search index mappings chỉ index/store fields cần thiết; không dynamic-index/enumerate mọi encryption envelope vô cớ.
-- [ ] Analytics/BI/Eventing/search không giả định có plaintext key từ SDK; dữ liệu dẫn xuất và embeddings đã được phân loại riêng.
-- [ ] Logs/cache/export/backup và Search index cũ có kế hoạch xử lý bản sao plaintext theo retention.
-- [ ] Tenant-based counts/aggregation và nhỏ-group privacy được đánh giá; FLE không thay app-level authorization.
+- [ ] Search index mappings index/store only required fields; dynamic indexing of encryption envelopes disabled.
+- [ ] Analytics/BI/Eventing/search never assume access to SDK plaintext keys; derived data and embeddings classified separately.
+- [ ] Retention plans cover plaintext copies in logs, caches, exports, backups, and legacy Search indexes.
+- [ ] Tenant-scoped counts/aggregates and small-group privacy reviewed; FLE never replaces app authorization.
 
-### Blind index nếu sử dụng
+### Blind Indexes (If Used)
 
-- [ ] Blind index chỉ được chọn sau threat model/security approval; không coi là tính năng mặc định của `@Encrypted`.
-- [ ] HMAC lookup key **tách khỏi FLE key**, được cấp bởi secret store/KMS và có versioning.
-- [ ] Canonicalization, domain separation, tenant binding và low-entropy/equality leakage được review.
-- [ ] Token chỉ được backend tính sau xác minh tenant; không expose HMAC oracle/token cho client.
-- [ ] GSI token và query parameter binding được kiểm tra, candidates được decrypt/verify trước khi trả.
-- [ ] Key/token version rotation, dual queries, backfill CAS/TTL và retirement được test đầy đủ.
-- [ ] Không tuyên bố token equality hỗ trợ range, prefix/LIKE, sorting hoặc full-text search.
+- [ ] Blind indexes adopted only after threat modeling/security sign-off; never treated as default `@Encrypted` behavior.
+- [ ] HMAC lookup key is **separate from FLE keys**, stored in KMS/secret store, and versioned.
+- [ ] Canonicalization, domain separation, tenant binding, and low-entropy/equality leakage reviewed.
+- [ ] Tokens computed solely by the backend after tenant verification; no client-facing HMAC oracle/token leakage.
+- [ ] Token GSIs and bound query parameters verified; candidates decrypted and re-verified before returning.
+- [ ] Key/token rotation, dual queries, CAS/TTL backfills, and retirement fully tested.
+- [ ] Never claim equality tokens support ranges, prefix/`LIKE`, sorting, or full-text search.
 
-### Migration, testing và vận hành
+### Migration, Testing, and Operations
 
-- [ ] Có inventory document plaintext/ciphertext, GSI cũ, Search/Analytics indexes, cache/export và backups.
-- [ ] Staged migration dùng `FROM_UNENCRYPTED` chỉ khi cần, đã có ngày tắt, raw schema validation trước cutover.
-- [ ] Backfill qua FLE-aware writer, bảo toàn CAS/expiry/tenant và không tạo plaintext hoặc lost update.
-- [ ] Test có ít nhất hai tenant, seed fixture đúng, typed decrypt positive control và negative tests raw query/authorization.
-- [ ] Index test dùng query GSI riêng, không lấy `USE KEYS` success làm bằng chứng index readiness.
-- [ ] Có benchmark Query Service latency, KV/KMS costs, batch/decrypt rate và các trường hợp candidate cap.
-- [ ] Logs/metrics redact plaintext, keys, tokens và ciphertext; alerts cho raw plaintext regression/unknown kid.
-- [ ] Restore từ backup được thử với đúng keyring và index/schema migration tương ứng.
+- [ ] Inventory covers plaintext/ciphertext docs, legacy GSIs, Search/Analytics indexes, caches, exports, and backups.
+- [ ] Staged `FROM_UNENCRYPTED` migration used only when needed, with a sunset date and raw-schema validation pre-cutover.
+- [ ] Backfills run through FLE-aware writers preserving CAS/expiry/tenant with zero plaintext writes or lost updates.
+- [ ] Tests include at least two tenants, seeded fixtures, typed-decrypt positive controls, and raw-query/authorization negative tests.
+- [ ] Index tests exercise real GSI queries rather than treating `USE KEYS` success as index readiness.
+- [ ] Benchmarked Query Service latency, KV/KMS costs, batch/decrypt rates, and candidate-cap paths.
+- [ ] Logs/metrics redact plaintext, keys, tokens, and ciphertext; alerts fire on raw plaintext regressions and unknown `kid`.
+- [ ] Backup restores tested with matching keyrings and compatible index/schema migrations.
 
-**GO:** Mã hóa field đúng trên raw storage; query/index chỉ sử dụng những giá trị được phép; search contract rõ, đúng tenant/authorization, index plan và độ trễ đáp ứng SLA; các migration/tokens/keys/backup có bằng chứng và tests. **NO-GO:** Một API vẫn truy vấn field plaintext đã mã hóa và trả kết quả thiếu, index Search còn lưu plaintext không được đánh giá, hoặc runtime phải tắt FLE/tenant checks để có kết quả.
+**GO:** Fields are genuinely encrypted in raw storage; queries/indexes touch only approved fields; search contracts are explicit with valid tenant/authorization, query plans, and SLAs; migrations, tokens, keys, and backups are test-proven. **NO-GO:** Any API still queries vanished plaintext fields returning incomplete results, Search indexes silently store plaintext, or runtime disables FLE/tenant checks to work.
 
-## 18. Tài liệu chính thức để tiếp tục học
+## 18. Official Documentation for Further Study
 
-1. [Couchbase Java SDK — Field Level Encryption](https://docs.couchbase.com/java-sdk/current/concept-docs/encryption.html) — client-side FLE, envelope, thuật toán và safeguards.
-2. [Couchbase Java SDK — Encrypting Your Data](https://docs.couchbase.com/java-sdk/current/howtos/encrypting-using-sdk.html) — dependencies, `@Encrypted`, `CryptoManager`, JsonObjectCrypto và migration.
-3. [Spring Data Couchbase — Field Level Encryption](https://docs.spring.io/spring-data/couchbase/reference/couchbase/fieldlevelencryption.html) — mapping và reader/writer.
-4. [Spring Data Couchbase — Repository Support](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html) — derived/`@Query` và entity mapping.
+1. [Couchbase Java SDK — Field Level Encryption](https://docs.couchbase.com/java-sdk/current/concept-docs/encryption.html) — client-side FLE, envelopes, algorithms, and safeguards.
+2. [Couchbase Java SDK — Encrypting Your Data](https://docs.couchbase.com/java-sdk/current/howtos/encrypting-using-sdk.html) — dependencies, `@Encrypted`, `CryptoManager`, `JsonObjectCrypto`, and migration.
+3. [Spring Data Couchbase — Field Level Encryption](https://docs.spring.io/spring-data/couchbase/reference/couchbase/fieldlevelencryption.html) — mapping and reader/writer integration.
+4. [Spring Data Couchbase — Repository Support](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html) — derived/`@Query` and entity mapping.
 5. [Spring Data Couchbase — Query Methods](https://docs.spring.io/spring-data/couchbase/reference/repositories/query-methods-details.html) — `Pageable`/`Sort`/`Slice`.
 6. [Spring Data Couchbase — Template](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html) — fluent/typed operations.
-7. [Couchbase Server — CREATE INDEX](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/createindex.html) — index keys, partial indexes và DDL.
+7. [Couchbase Server — CREATE INDEX](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/createindex.html) — index keys, partial indexes, and DDL.
 8. [Couchbase Server — ORDER BY](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/orderby.html) — expressions, ASC/DESC, index ordering.
-9. [Couchbase Server — SELECT](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/select-syntax.html) — query clauses và projection.
+9. [Couchbase Server — SELECT](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/select-syntax.html) — query clauses and projections.
 10. [Couchbase Server — JOIN](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/join.html) — multi-collection queries.
-11. [Couchbase Java SDK — Query SQL++](https://docs.couchbase.com/java-sdk/current/howtos/sqlpp-queries-with-sdk.html) — QueryOptions parameters, consistency.
+11. [Couchbase Java SDK — Query SQL++](https://docs.couchbase.com/java-sdk/current/howtos/sqlpp-queries-with-sdk.html) — `QueryOptions` parameters and consistency.
 12. [Couchbase Search — Index JSON Properties](https://docs.couchbase.com/server/current/search/search-index-params.html) — static/dynamic mapping, store/index/field flags.
-13. [Couchbase Java SDK — KV Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html) — raw vs typed JSON.
-14. [Couchbase Java SDK — Concurrent Mutations](https://docs.couchbase.com/java-sdk/current/howtos/concurrent-document-mutations.html) — CAS và lost-update prevention.
-15. [Couchbase Java SDK — Transactions](https://docs.couchbase.com/java-sdk/current/concept-docs/transactions.html) — query mode, transaction metadata.
-16. [Couchbase Server — Roles and Privileges](https://docs.couchbase.com/server/current/learn/security/roles.html) — Query Select và Index DDL.
-17. [OWASP — Cryptographic Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html) — key separation, encryption design.
+13. [Couchbase Java SDK — KV Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html) — raw vs. typed JSON.
+14. [Couchbase Java SDK — Concurrent Mutations](https://docs.couchbase.com/java-sdk/current/howtos/concurrent-document-mutations.html) — CAS and lost-update prevention.
+15. [Couchbase Java SDK — Transactions](https://docs.couchbase.com/java-sdk/current/concept-docs/transactions.html) — query mode and transaction metadata.
+16. [Couchbase Server — Roles and Privileges](https://docs.couchbase.com/server/current/learn/security/roles.html) — Query Select and Index DDL.
+17. [OWASP — Cryptographic Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html) — key separation and encryption design.
 18. [OWASP — Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html) — secret lifecycle/KMS.
-19. [OWASP — Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html) — authorization theo resource/tenant.
+19. [OWASP — Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html) — authorization by resource and tenant.
 
-## Tổng kết
+## Summary
 
-**Field Level Encryption biến một Java property nhạy cảm thành ciphertext ở schema vật lý**. Vì Query Service, Index Service, Search và Analytics xử lý dữ liệu đang lưu mà không có Java `CryptoManager`, các phép `WHERE`, `ORDER BY`, `GROUP BY`, `SUM`, `JOIN` hay full-text trên **plaintext của field mã hóa** không còn hoạt động theo cách thông thường. Có thể tạo index trên ciphertext/metadata, nhưng **index ấy không giải mã và không biến thành plaintext lookup**.
+**Field Level Encryption turns a sensitive Java property into ciphertext in the physical schema.** Because Query Service, Index Service, Search, and Analytics process stored data without Java `CryptoManager`, `WHERE`, `ORDER BY`, `GROUP BY`, `SUM`, `JOIN`, and full-text search on **plaintext of encrypted fields** stop working normally. You can index ciphertext/metadata, yet **those indexes never decrypt or become plaintext lookups**.
 
-Thiết kế an toàn thường **để lại một tập field không nhạy cảm được phê duyệt** cho tenant filter/status/date index; đọc/giải mã protected field qua đường typed mapper sau authorization. Khi equality lookup là yêu cầu không thể bỏ, một lookup HMAC token riêng có thể được xem xét **sau security review**, với rủi ro equality/frequency leakage, key lifecycle và index migration riêng; nó không thay FLE và không giải quyết range/sort.
+A sound design **keeps an approved set of non-sensitive fields** for tenant/status/date indexing, reading and decrypting protected fields along typed mapper paths after authorization. When equality lookup is unavoidable, a separate HMAC lookup token may be considered **after security review**, carrying its own equality/frequency leakage risks, key lifecycle, and index migrations; it never replaces FLE and does not solve ranges or sorting.
 
-Cuối cùng, kết quả đúng phải được chứng minh **trên cả raw JSON, typed read, SQL++ GSI query plan, tenant isolation và restore/migration**. Chỉ khi query contract, quyền truy cập, chỉ mục và hiệu năng cùng đạt, `CouchbaseRepository`, `CouchbaseTemplate` và các API reactive mới có thể cung cấp truy vấn hữu ích trên document có field nhạy cảm mà không phá vỡ mục tiêu mã hóa.
+Ultimately, correctness must be proven **across raw JSON, typed reads, SQL++ GSI query plans, tenant isolation, and restore/migration drills**. Only when query contracts, permissions, indexes, and performance align can `CouchbaseRepository`, `CouchbaseTemplate`, and reactive APIs deliver useful queries over documents holding sensitive fields without undermining encryption.

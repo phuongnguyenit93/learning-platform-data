@@ -1,102 +1,102 @@
-# Quarantine dữ liệu lỗi
+# Quarantining Faulty Data
 
-## 1. Vì sao cần quarantine trong batch dữ liệu lớn?
+## 1. Why Is Quarantine Needed in Large-Scale Batch Processing?
 
-Trong chương **Skip và recovery** thuộc module **SPRING_BATCH_SCALING_OPERATIONS**, chúng ta cần mở rộng Spring Batch cho workload dữ liệu lớn bằng multi-threaded step, parallel steps, partitioning và những mô hình xử lý phân tán phù hợp, đồng thời giữ được thread safety, retry/restart và khả năng vận hành. Một khó khăn thực tế là **một phần nhỏ dữ liệu đầu vào không hợp lệ**: sai định dạng ngày tháng, amount âm, thiếu mã khách hàng, schema cũ hoặc vi phạm quy tắc nghiệp vụ.
+In the **Skip and Recovery** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module, we need to scale Spring Batch for large data workloads using multi-threaded steps, parallel steps, partitioning, and appropriate distributed processing models while preserving thread safety, retry/restartability, and operability. A practical challenge is that **a small fraction of input data is invalid**: malformed dates, negative amounts, missing customer IDs, outdated schemas, or business rule violations.
 
-Nếu job nhận 5 triệu bản ghi CSV mà chỉ một dòng malformed khiến toàn bộ job thất bại, thời gian khôi phục có thể rất đắt. Ngược lại, nếu bật `skip(Exception.class)` để bỏ qua mọi lỗi, hệ thống có thể **âm thầm làm mất dữ liệu** và che giấu các sự cố nghiêm trọng như database mất kết nối hay lỗi lập trình.
+If a job ingests 5 million CSV records and a single malformed line fails the entire job, recovery time can be very expensive. Conversely, enabling `skip(Exception.class)` to ignore all errors can **silently lose data** and mask severe incidents such as database disconnects or programming bugs.
 
-**Quarantine dữ liệu lỗi** là cơ chế **cách ly những bản ghi không thể xử lý theo hợp đồng hiện tại**, lưu đủ bằng chứng để kiểm toán và sửa/replay về sau, trong khi cho phép phần dữ liệu hợp lệ tiếp tục được xử lý theo chính sách. Quarantine có quan hệ với cơ chế `skip` của Spring Batch nhưng **không đồng nhất với skip**:
+**Quarantining faulty data** is the mechanism of **isolating records that cannot be processed under the current contract**, storing sufficient evidence for auditing and later repair/replay while allowing valid data to continue processing per policy. Quarantine relates to Spring Batch's `skip` mechanism but is **not identical to skip**:
 
-- `skip` quyết định có cho phép step tiếp tục khi gặp một exception hay không.
-- **Quarantine** quyết định lưu **bản ghi nào, lỗi gì, nguồn/version nào, khi nào, ai được phép sửa và cách replay**.
-- **Recovery** quyết định điều kiện thử lại, dừng, xử lý phần chưa hoàn tất và đối soát đầu ra.
+- `skip` decides whether a step is allowed to continue upon encountering an exception.
+- **Quarantine** decides what to store: **which record, which error, which source/version, when, who is authorized to fix it, and how to replay it**.
+- **Recovery** decides the conditions for retrying, stopping, processing remaining work, and reconciling outputs.
 
-Ví dụ khi nhập file hóa đơn:
+Example when importing an invoice file:
 
 ```text
-File invoices-2026-11-26.csv (1.000.000 records)
+File invoices-2026-11-26.csv (1,000,000 records)
 
-  997.800 records hợp lệ   -> xử lý -> bảng invoice_validated
-    1.900 records nghiệp vụ sai -> quarantine BUSINESS_RULE
-      300 records CSV lỗi  -> quarantine PARSE
+  997,800 valid records         -> processed -> invoice_validated table
+    1,900 business-rule errors  -> quarantine BUSINESS_RULE
+      300 malformed CSV records -> quarantine PARSE
 
-Job có thể hoàn tất theo chính sách skip của từng step,
-nhưng chỉ được publish nếu tỷ lệ/lý do lỗi nằm trong ngưỡng chấp nhận.
+The job may complete per each step's skip policy,
+but may only be published if error rates/reasons fall within accepted thresholds.
 ```
 
-Những con số trên là giả định minh họa. Trong hệ thống thanh toán hoặc dữ liệu bắt buộc đầy đủ, **có thể không được phép skip bất cứ bản ghi nào**. Quarantine chỉ hữu ích khi **chính sách nghiệp vụ đã cho phép cách ly và đối soát**.
+These numbers are illustrative assumptions. In payment systems or datasets requiring full completeness, **skipping any record might be prohibited**. Quarantine is only useful when **business policy explicitly permits isolation and reconciliation**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt lỗi dữ liệu **có thể quarantine**, lỗi tạm thời **nên retry**, lỗi hệ thống **phải fail** và lỗi transport **nên vào DLQ**.
-2. Hiểu `SkipListener` và ba callback `onSkipInRead`, `onSkipInProcess`, `onSkipInWrite`.
-3. Thiết kế **source identity** bền vững để quarantine không bị trùng hoặc mất sau restart.
-4. Lưu quarantine **trong cùng transaction phù hợp** với business writer, hoặc dùng outbox khi có hệ thống ngoài transaction.
-5. Cấu hình chunk step Spring Batch 5.x với `faultTolerant()`, `skip(...)`, `skipLimit(...)`, processor và listener.
-6. Phân tích giới hạn skip theo mỗi `StepExecution` trong partitioning, và xây dựng **ngưỡng chất lượng toàn job**.
-7. Thiết kế quy trình review/correct/replay an toàn, không ghi đè dữ liệu đầu vào và không tạo vòng lặp poison record.
-8. Dùng metadata, SQL, metrics và fault-injection để kiểm tra khả năng retry/restart/idempotency.
+1. Distinguish **quarantinable** data errors, **retryable** transient errors, **must-fail** system errors, and **DLQ-bound** transport errors.
+2. Understand `SkipListener` and the three callbacks `onSkipInRead`, `onSkipInProcess`, and `onSkipInWrite`.
+3. Design a durable **source identity** so quarantine entries are never duplicated or lost across restarts.
+4. Persist quarantine records **in the matching transaction** with the business writer, or use an outbox when external non-transactional systems are involved.
+5. Configure a Spring Batch 5.x chunk step with `faultTolerant()`, `skip(...)`, `skipLimit(...)`, processor, and listener.
+6. Analyze per-`StepExecution` skip limits in partitioning, and build a **job-wide quality threshold**.
+7. Design a safe review/correct/replay workflow that never overwrites input data and avoids poison-record loops.
+8. Use metadata, SQL, metrics, and fault injection to verify retry/restart/idempotency.
 
-> **Nguyên tắc:** Một bản ghi được skip **không đồng nghĩa đã được quarantine thành công**. Nếu nghiệp vụ yêu cầu có dấu vết mọi bản ghi bị bỏ qua, hệ thống phải thiết kế để **không commit trạng thái xử lý tiếp tục mà thiếu record quarantine tương ứng**; không đặt toàn bộ trách nhiệm vào log.
+> **Principle:** A skipped record **does not mean it was successfully quarantined**. If the business requires tracing every dropped record, the system must ensure it **never commits continuation state without the corresponding quarantine record**; do not rely solely on logs.
 
-## 2. Phân loại lỗi trước khi bật skip
+## 2. Classify Errors Before Enabling Skip
 
-Không phải exception nào cũng là lỗi dữ liệu. Một chính sách quarantine đúng bắt đầu từ **taxonomy lỗi**.
+Not every exception is a data error. A sound quarantine policy starts with an **error taxonomy**.
 
-| Nhóm lỗi | Ví dụ | Chính sách thường phù hợp | Vì sao |
+| Error Group | Examples | Usually Suitable Policy | Why |
 | --- | --- | --- | --- |
-| **Dữ liệu không parse được** | CSV sai amount, ngày không hợp lệ, thiếu field | Skip + quarantine nếu reader có thể tiếp tục an toàn | Lỗi gắn với một source record cụ thể |
-| **Quy tắc nghiệp vụ** | Số tiền âm, thiếu định danh bắt buộc | Skip + quarantine với mã rule và source key | Record không đạt hợp đồng hiện tại |
-| **Xung đột dữ liệu có thể xác minh** | Business key đã tồn tại nhưng value mâu thuẫn | Có thể quarantine hoặc fail theo chính sách | Không được coi tất cả duplicate là vô hại |
-| **Lỗi I/O tạm thời** | HTTP timeout, database deadlock, broker mất kết nối | Retry có giới hạn/backoff; nếu vượt ngưỡng thường fail | Dữ liệu có thể hoàn toàn hợp lệ |
-| **Lỗi hạ tầng nghiêm trọng** | Database down, permission denied, disk full | Fail/escalate; không skip hàng loạt | Tiếp tục có thể làm mất dữ liệu hoặc phá giao dịch |
-| **Lỗi chương trình** | `NullPointerException` do bug, cấu hình sai | Fail, sửa code và restart | Không được ngụy trang thành lỗi người dùng |
-| **Poison message transport** | JMS payload sai schema, deserialize không được | Retry transport có giới hạn → DLQ/quarantine message | Có thể chưa thành một item Spring Batch |
-| **Lỗi tích hợp side effect** | HTTP POST đã được server xử lý nhưng response timeout | Điều tra/idempotency, không skip mù | Trạng thái nghiệp vụ chưa chắc đã rõ |
+| **Unparseable data** | Bad CSV amount, invalid date, missing field | Skip + quarantine if reader can advance safely | Error is tied to a specific source record |
+| **Business rules** | Negative amount, missing required identifier | Skip + quarantine with rule code and source key | Record fails the current contract |
+| **Verifiable data conflict** | Business key already exists with conflicting value | Quarantine or fail per policy | Not all duplicates may be treated as harmless |
+| **Transient I/O errors** | HTTP timeout, database deadlock, broker disconnect | Bounded retry + backoff; usually fail if threshold exceeded | The data itself may be completely valid |
+| **Critical infrastructure errors** | Database down, permission denied, disk full | Fail/escalate; never mass-skip | Continuing can lose data or corrupt transactions |
+| **Programming errors** | `NullPointerException` from bug, misconfiguration | Fail, fix code, and restart | Must not be disguised as user data errors |
+| **Transport poison message** | JMS payload fails schema, cannot deserialize | Bounded transport retry → message DLQ/quarantine | May not even have become a Spring Batch item yet |
+| **Side-effect integration errors** | HTTP POST processed by server but response timed out | Investigate/idempotency; never blind-skip | Business outcome is uncertain |
 
-### 2.1. Quy tắc phân loại có thể mô tả bằng decision tree
+### 2.1. Classification Rules as a Decision Tree
 
 ```mermaid
 flowchart TD
-    E["Một item/request gây lỗi"] --> R{"Có phải lỗi tạm thời?"}
-    R -->|"Có"| RET["Retry giới hạn + backoff"]
-    RET --> RET_OK{"Thành công?"}
-    RET_OK -->|"Có"| CONT["Tiếp tục commit hợp lệ"]
-    RET_OK -->|"Không"| FAIL["Fail hoặc escalation"]
-    R -->|"Không"| D{"Có xác định được record lỗi<br/>và mã chính sách không?"}
-    D -->|"Có"| Q{"Nghiệp vụ cho phép skip?"}
-    Q -->|"Có"| QR["Ghi quarantine bền vững"]
-    QR --> QS{"Quarantine thành công<br/>trong transaction phù hợp?"}
-    QS -->|"Có"| SK["Ghi nhận skip + tiếp tục"]
-    QS -->|"Không"| FAIL
-    Q -->|"Không"| FAIL
-    D -->|"Không"| FAIL
+    E["Item/request causes error"] --> R{"Is it a transient error?"}
+    R -->|"Yes"| RET["Bounded retry + backoff"]
+    RET --> RET_OK{"Succeeded?"}
+    RET_OK -->|"Yes"| CONT["Continue valid commit"]
+    RET_OK -->|"No"| FAIL["Fail or escalate"]
+    R -->|"No"| D{"Can faulty record and policy code<br/>be identified?"}
+    D -->|"Yes"| Q{"Does business allow skip?"}
+    Q -->|"Yes"| QR["Persist quarantine durably"]
+    QR --> QS{"Quarantine succeeded<br/>in matching transaction?"}
+    QS -->|"Yes"| SK["Record skip + continue"]
+    QS -->|"No"| FAIL
+    Q -->|"No"| FAIL
+    D -->|"No"| FAIL
 ```
 
-Sơ đồ thể hiện **ý định thiết kế**, không phải thứ tự thực thi nội bộ chính xác của tất cả callback Spring Batch. Trong thực tế, `SkipListener` có thể được gọi ở những điểm framework xác định sau khi quyết định skip; tính nguyên tử còn phụ thuộc transaction manager và nơi lưu quarantine.
+This diagram shows **design intent**, not the exact internal execution order of all Spring Batch callbacks. In practice, `SkipListener` may fire at framework-determined points after a skip decision; atomicity also depends on the transaction manager and quarantine store.
 
-**Tránh `.skip(Exception.class)` hoặc `.skip(RuntimeException.class)`** trên production khi chưa chứng minh được mọi exception thuộc nhóm dữ liệu không hợp lệ. Cấu hình quá rộng sẽ bỏ qua deadlock, lỗi network, lỗi serialization hay bug code thay vì dừng có kiểm soát.
+**Avoid `.skip(Exception.class)` or `.skip(RuntimeException.class)`** in production unless every exception is proven to belong to invalid data. Overly broad configuration skips deadlocks, network failures, serialization errors, or code bugs instead of stopping cleanly.
 
-## 3. Skip, retry, filter, quarantine và DLQ khác nhau thế nào?
+## 3. How Do Skip, Retry, Filter, Quarantine, and DLQ Differ?
 
-| Cơ chế | Khi nào xảy ra? | Kết quả | Vấn đề cần nhớ |
+| Mechanism | When Does It Happen? | Outcome | Key Caveat |
 | --- | --- | --- | --- |
-| **Retry** | Lỗi tạm thời và có thể thử lại an toàn | Item có cơ hội thành công | Side effect có thể bị lặp nếu không idempotent |
-| **Skip** | Exception được `SkipPolicy` chấp nhận | Step tiếp tục, tăng skip counter | Không mặc định lưu record lỗi ở kho riêng |
-| **Filter** | `ItemProcessor` trả `null` | Không đưa item xuống writer | **Không phải skip**; không gọi `SkipListener` |
-| **Quarantine** | Record lỗi được ghi vào kho cách ly | Có chứng cứ để sửa/replay/audit | Phải có source identity và transaction |
-| **DLQ** | Messaging transport không xử lý được message sau policy retry | Giữ message để điều tra | Không mặc nhiên là quarantine một business record |
-| **Fail step** | Lỗi vượt policy hoặc lỗi nghiêm trọng | Step/job thất bại theo luồng | Các chunk đã commit không tự rollback |
+| **Retry** | Transient error safe to re-attempt | Item gets a chance to succeed | Side effects may repeat if not idempotent |
+| **Skip** | Exception accepted by `SkipPolicy` | Step continues, increments skip counter | Does not store faulty record in a separate store by default |
+| **Filter** | `ItemProcessor` returns `null` | Item excluded from writer | **Not a skip**; does not invoke `SkipListener` |
+| **Quarantine** | Faulty record persisted to isolation store | Evidence preserved for repair/replay/audit | Requires source identity and transactions |
+| **DLQ** | Messaging transport cannot process message after retry policy | Holds message for investigation | Not automatically equivalent to a business-record quarantine |
+| **Fail step** | Error exceeds policy or is critical | Step/job fails per flow | Already-committed chunks do not auto-rollback |
 
-Ví dụ một processor:
+Processor example:
 
 ```java
 return invoice -> {
     if (invoice.customerId().startsWith("TEST-")) {
-        return null; // filter, không phát sinh skip/quarantine
+        return null; // filter, does not trigger skip/quarantine
     }
     if (invoice.amount().signum() < 0) {
         throw new InvalidInvoiceException("NEGATIVE_AMOUNT");
@@ -105,11 +105,11 @@ return invoice -> {
 };
 ```
 
-Nếu hợp đồng yêu cầu lưu mọi bản ghi không được ghi vào bảng đích, **`return null` là không đủ**: cần cơ chế ghi trạng thái “filtered/rejected” khác hoặc biến nó thành loại lỗi được quarantine theo chính sách. Ngược lại, các record test được loại bỏ có chủ đích có thể chỉ cần `filterCount` và không nên đẩy vào kho dữ liệu lỗi.
+If the contract requires recording every record not written to the target table, **`return null` is not enough**: you need another mechanism to record a "filtered/rejected" status or turn it into a policy-quarantined error. Conversely, intentionally excluded test records may only need `filterCount` and should not pollute the error store.
 
-### 3.1. Skip limit hoạt động ở cấp nào?
+### 3.1. At What Level Does Skip Limit Operate?
 
-Với:
+With:
 
 ```java
 .faultTolerant()
@@ -118,104 +118,104 @@ Với:
 .skipLimit(100)
 ```
 
-`100` là ngưỡng skip của **một worker step execution theo chính sách này**, xét tổng các skip ở read/process/write; bản ghi thứ 101 phải skip sẽ làm step thất bại vì vượt ngưỡng. Nếu có 20 partition độc lập, **không được suy ra toàn job chỉ cho phép 100 skip**: mỗi worker có phạm vi counters/policy riêng. Với multi-threaded chunks trong cùng step, các chunk dùng chung ngữ cảnh step và phải kiểm tra implementation/thread safety.
+`100` is the skip threshold of **one worker step execution under this policy**, counting combined read/process/write skips; the 101st skippable record fails the step for exceeding the threshold. If there are 20 independent partitions, **do not infer the whole job allows only 100 skips**: each worker has its own counters/policy scope. With multi-threaded chunks in the same step, chunks share the step context and require verifying implementation/thread safety.
 
-Các ngưỡng chất lượng toàn bộ kỳ dữ liệu như “quarantine không quá 0,5% input” cần **một bước tổng hợp/reconciliation cấp job**. Có thể manager nhìn thấy các partition đã `COMPLETED` nhưng business gate vẫn không cho publish vì số lượng record lỗi quá lớn.
+Dataset-wide quality thresholds such as "quarantine ≤ 0.5% of input" require **a job-level aggregation/reconciliation step**. The manager may see all partitions `COMPLETED` while the business gate still blocks publication because too many records failed.
 
-### 3.2. Skip limit không phải quota cho mọi lần thử trong lịch sử
+### 3.2. Skip Limit Is Not a Quota Across All Historical Attempts
 
-Sau rollback, retry hoặc restart, cùng business record có thể được đọc/đánh giá lại. Counters của `StepExecution` là metadata kỹ thuật theo execution, **không phải số bản ghi lỗi duy nhất xuyên mọi lần chạy**. Khi báo cáo chất lượng, nên đếm **quarantine unique source records** theo manifest/kỳ xử lý, tránh cộng các attempt lịch sử và đếm trùng.
+After rollbacks, retries, or restarts, the same business record may be read/evaluated again. `StepExecution` counters are execution-level technical metadata, **not unique faulty records across all runs**. When reporting quality, count **unique quarantined source records** per manifest/processing period rather than summing historical attempts and double-counting.
 
-## 4. Thiết kế kho quarantine và vòng đời bản ghi
+## 4. Designing the Quarantine Store and Record Lifecycle
 
-Một quarantine record tốt phải trả lời được:
+A solid quarantine record must answer:
 
-1. **Nguồn:** file/URI/version, bảng nguồn hoặc message stream/topic/offset nào?
-2. **Định danh:** một ID ổn định để nhận ra **cùng source record** khi restart/replay.
-3. **Lý do:** lỗi thuộc read/parse, business validation hay write, có `reasonCode` nào?
-4. **Bằng chứng:** mã rule, error class, thông điệp đã sanitize, checksum hoặc pointer tới dữ liệu gốc.
-5. **Ngữ cảnh:** job/manifest, partition, first/last attempt, thời điểm được phát hiện.
-6. **Xử lý tiếp:** status review/replay, ai sửa, phiên bản rule và kết quả đối soát.
+1. **Source:** which file/URI/version, source table, or message stream/topic/offset?
+2. **Identifier:** a stable ID recognizing the **same source record** across restarts/replays.
+3. **Reason:** read/parse, business validation, or write failure, and which `reasonCode`?
+4. **Evidence:** rule code, error class, sanitized message, checksum, or pointer to raw data.
+5. **Context:** job/manifest, partition, first/last attempt, timestamp detected.
+6. **Next steps:** review/replay status, who fixed it, rule version, and reconciliation outcome.
 
-### 4.1. Data contract được khuyến nghị
+### 4.1. Recommended Data Contract
 
-| Trường | Ví dụ | Vai trò |
+| Field | Example | Role |
 | --- | --- | --- |
-| `manifest_id` | `invoice-close-20261126-v1` | Giữ input snapshot ổn định qua restart |
-| `file_id` | `vendorA-001@sha256:...` | Phân biệt file/version có thể trùng tên |
-| `source_ref` | `line:145` hoặc `record:INV-003` | Định danh record tại nguồn |
-| `stage` | `READ`, `PROCESS`, `WRITE` | Biết bước nào không xử lý được |
-| `reason_code` | `BAD_AMOUNT`, `NEGATIVE_AMOUNT` | Phân tích nguyên nhân bằng mã ổn định |
-| `error_class` | `FlatFileParseException` | Hỗ trợ debug, không thay thế reason code |
-| `safe_summary` | `amount không hợp lệ` | Không lộ raw PII hay stack trace |
-| `payload_digest` / `payload_ref` | SHA-256 hoặc URI mã hóa | Dò nguồn, kiểm chứng file không đổi |
-| `status` | `OPEN`, `REVIEWED`, `CORRECTED`, `REPLAYED`, `CLOSED` | Quy trình xử lý hậu kiểm |
-| `first_seen_at` / `last_seen_at` | Timestamps | Audit và quan sát |
+| `manifest_id` | `invoice-close-20261126-v1` | Keeps input snapshot stable across restarts |
+| `file_id` | `vendorA-001@sha256:...` | Distinguishes files/versions that may share a name |
+| `source_ref` | `line:145` or `record:INV-003` | Identifies the record at the source |
+| `stage` | `READ`, `PROCESS`, `WRITE` | Identifies which phase could not process it |
+| `reason_code` | `BAD_AMOUNT`, `NEGATIVE_AMOUNT` | Root-cause analysis with stable codes |
+| `error_class` | `FlatFileParseException` | Aids debugging, does not replace reason code |
+| `safe_summary` | `invalid amount` | Never exposes raw PII or stack traces |
+| `payload_digest` / `payload_ref` | SHA-256 or encrypted URI | Traces source and verifies file immutability |
+| `status` | `OPEN`, `REVIEWED`, `CORRECTED`, `REPLAYED`, `CLOSED` | Post-run remediation workflow |
+| `first_seen_at` / `last_seen_at` | Timestamps | Auditing and observability |
 
-### 4.2. Chọn source identity đủ ổn định
+### 4.2. Choosing a Sufficiently Stable Source Identity
 
-**Đối với file:** `(manifestId, fileId/version, lineNumber)` có thể là khóa ổn định nếu file bất biến, một dòng tương đương một record và parser dùng cùng quy tắc line. Đối với CSV **quoted multiline**, line number vật lý chưa chắc là một record; có thể cần record offset, ID trích được hoặc một parser cấp manifest.
+**For files:** `(manifestId, fileId/version, lineNumber)` can be a stable key if the file is immutable, one line equals one record, and the parser uses consistent line rules. For **quoted multiline** CSVs, a physical line number is not necessarily one record; you may need a record offset, extracted ID, or manifest-level parser.
 
-**Đối với JDBC:** ưu tiên business key hoặc khóa nguồn bất biến, kết hợp source snapshot/version nếu hàng có thể thay đổi. **Không** dùng “item thứ 1000 trong query” nếu thứ tự và tập row có thể biến động sau restart.
+**For JDBC:** prefer a business key or immutable source key combined with a source snapshot/version if rows can mutate. **Do not** use "1000th item in the query" if ordering and row sets can shift after restart.
 
-**Đối với message:** dùng event ID/business event ID ổn định hoặc `topic/partition/offset` kèm stream identity và retention contract; đừng coi broker delivery ID mới trên redelivery là record mới.
+**For messages:** use a stable event ID / business event ID or `topic/partition/offset` with stream identity and retention contract; never treat a new broker delivery ID on redelivery as a new record.
 
-**Đối với lỗi read:** `onSkipInRead(Throwable)` **không nhận đối tượng item**, vì reader chưa trả về item thành công. Phải dùng nguồn thông tin từ exception/reader, ví dụ `FlatFileParseException.getLineNumber()`, `getInput()`, manifest file ID; nếu không xác định được record cụ thể, **nên fail hoặc dùng intake-level quarantine**, không bịa một khóa `unknown` làm nhiều lỗi ghi đè nhau.
+**For read errors:** `onSkipInRead(Throwable)` **receives no item object**, because the reader did not return an item. You must extract info from the exception/reader, such as `FlatFileParseException.getLineNumber()`, `getInput()`, or manifest file ID; if a specific record cannot be identified, **fail or route to file-level intake quarantine**, never invent an `unknown` key that causes multiple failures to overwrite one another.
 
-### 4.3. State machine quarantine
+### 4.3. Quarantine State Machine
 
 ```mermaid
 stateDiagram-v2
-    [*] --> OPEN: Record lỗi được lưu
-    OPEN --> REVIEWED: Triage + xác nhận lỗi
-    REVIEWED --> CORRECTED: Sửa dữ liệu/rule có audit
-    REVIEWED --> CLOSED: Reject vĩnh viễn có lý do
-    CORRECTED --> REPLAYING: Replay riêng với input/version đã chốt
-    REPLAYING --> REPLAYED: Commit business + đối soát thành công
-    REPLAYING --> REVIEWED: Lỗi tái phát / cần điều tra
-    REPLAYED --> CLOSED: Kết thúc và giữ retention
+    [*] --> OPEN: Faulty record saved
+    OPEN --> REVIEWED: Triage + confirm error
+    REVIEWED --> CORRECTED: Fix data/rule with audit
+    REVIEWED --> CLOSED: Permanently reject with reason
+    CORRECTED --> REPLAYING: Separate replay with pinned input/version
+    REPLAYING --> REPLAYED: Business commit + reconciliation succeeded
+    REPLAYING --> REVIEWED: Recurring error / needs investigation
+    REPLAYED --> CLOSED: Finalized and retained per policy
 ```
 
-Đây là state machine **nghiệp vụ đề xuất**, không phải các `BatchStatus` mặc định của Spring Batch. Một record quarantine `OPEN` có thể tồn tại trong khi job chính `COMPLETED` vì chính sách cho phép skip; hai trạng thái đó cần được báo cáo riêng.
+This is a **recommended business state machine**, not Spring Batch's built-in `BatchStatus` values. An `OPEN` quarantine record can exist while the main job is `COMPLETED` because policy permitted skipping; those two statuses should be reported separately.
 
-## 5. Transaction: làm sao tránh “skip thành công nhưng mất dấu lỗi”?
+## 5. Transactions: How to Avoid "Skip Succeeded Yet Lost the Error Trail"?
 
-Đây là vấn đề quan trọng nhất của quarantine.
+This is the single most critical concern in quarantining.
 
-### 5.1. Mẫu an toàn: business write và quarantine cùng DB transaction
+### 5.1. Safe Pattern: Business Write and Quarantine in the Same DB Transaction
 
-Với một chunk step có `DataSourceTransactionManager` và cùng `DataSource` cho bảng nghiệp vụ + bảng quarantine:
+With a chunk step using `DataSourceTransactionManager` and the same `DataSource` for business tables + quarantine tables:
 
 ```mermaid
 flowchart LR
     C["Chunk transaction"] --> R["Reader + processor"]
     R --> W["Business writer:<br/>valid items"]
     R --> S["SkipListener:<br/>quarantine invalid items"]
-    W --> DB[("Một database / transaction")]
+    W --> DB[("Single database / transaction")]
     S --> DB
     DB --> COMMIT{"Commit?"}
-    COMMIT -->|"Có"| DONE["Valid data + quarantine<br/>được lưu phù hợp"]
-    COMMIT -->|"Rollback"| AGAIN["Không tin vào dấu vết chưa commit;<br/>retry/restart theo checkpoint"]
+    COMMIT -->|"Yes"| DONE["Valid data + quarantine<br/>persisted consistently"]
+    COMMIT -->|"Rollback"| AGAIN["Do not trust uncommitted trails;<br/>retry/restart per checkpoint"]
 ```
 
-Theo contract Spring Batch, `SkipListener` được gọi khi framework xác định item bị skip; tài liệu mô tả các callback được bố trí **trước commit transaction** và một lần cho item thực sự bị skip theo cách xử lý của framework. Điều này giúp có thể ghi quarantine trong transaction hiện hành **khi repository/DAO tham gia đúng transaction**.
+Per the Spring Batch contract, `SkipListener` is invoked when the framework determines an item is skipped; documentation notes callbacks are scheduled **before transaction commit** and once per item actually skipped by framework handling. This makes it possible to write quarantine rows within the active transaction **when the repository/DAO participates in that transaction**.
 
-**Điều kiện phải kiểm tra thực tế:**
+**Conditions to verify in practice:**
 
-- `JdbcTemplate` ghi quarantine dùng **cùng datasource và transaction manager** với business writer.
-- Không gắn `@Transactional(REQUIRES_NEW)` một cách vô tình cho quarantine: nó có thể commit “record lỗi” trong khi chunk nghiệp vụ rollback, tạo **quarantine mồ côi**.
-- Callback không được nuốt exception ghi quarantine; nếu không lưu được dấu vết, **fail chunk/step** thay vì âm thầm skip.
-- Tính nhất quán với **JobRepository** còn phụ thuộc repository sử dụng cùng hay khác transaction manager/database.
-- Không gọi HTTP, email, S3 upload hoặc publish Kafka trực tiếp từ listener rồi tin rằng JDBC rollback sẽ rollback những side effect đó.
+- The `JdbcTemplate` writing quarantine uses the **same datasource and transaction manager** as the business writer.
+- Do not carelessly put `@Transactional(REQUIRES_NEW)` on quarantine writes: it can commit "faulty records" while the business chunk rolls back, creating **orphan quarantine rows**.
+- Callbacks must never swallow quarantine write exceptions; if evidence cannot be persisted, **fail the chunk/step** instead of silently skipping.
+- Consistency with **`JobRepository`** also depends on whether the repository shares or separates its transaction manager/database.
+- Never make HTTP calls, send emails, upload to S3, or publish to Kafka directly from a listener expecting a JDBC rollback to undo those side effects.
 
-### 5.2. Mẫu khác DB/remote store: transactional outbox
+### 5.2. Cross-DB / Remote Store Pattern: Transactional Outbox
 
-Khi quarantine phải vào search index, object storage hoặc topic:
+When quarantine must flow into a search index, object storage, or topic:
 
-1. Trong transaction nguồn/đích thích hợp, lưu **quarantine record và outbox event** vào cùng database.
-2. Sau commit, một relay phát outbox event tới storage/broker.
-3. Consumer dùng **event ID ổn định + dedup** để bảo đảm phát lại không tạo nhiều quarantine entries.
-4. Chỉ đánh dấu event delivered theo giao thức đáng tin; retry/backoff/DLQ cho lỗi transport.
+1. In the appropriate source/target transaction, persist both the **quarantine record and an outbox event** in the same database.
+2. After commit, a relay publishes outbox events to the external store/broker.
+3. Consumers use a **stable event ID + deduplication** so redeliveries never create duplicate quarantine entries.
+4. Mark events delivered only under a reliable protocol; use retry/backoff/DLQ for transport errors.
 
 ```text
 Chunk transaction (DB A):
@@ -227,24 +227,24 @@ COMMIT
 Outbox relay -> broker/object store/index (at-least-once, idempotent)
 ```
 
-**Không có transaction ACID tự động xuyên JDBC + HTTP + broker + object store** chỉ vì dùng Spring Batch. Outbox giảm cửa sổ “DB commit rồi publish thất lạc” nhưng vẫn phải xử lý duplicate delivery ở phía consumer.
+**There is no automatic ACID transaction spanning JDBC + HTTP + broker + object store** simply by using Spring Batch. An outbox narrows the "DB committed then publish lost" window, but duplicate deliveries must still be handled by consumers.
 
-### 5.3. So sánh các cách ghi quarantine
+### 5.3. Comparing Quarantine Write Approaches
 
-| Phương án | Ưu điểm | Rủi ro | Khi phù hợp |
+| Approach | Pros | Risks | When Suitable |
 | --- | --- | --- | --- |
-| Insert JDBC cùng transaction chunk | Dễ đạt atomicity với business DB | Tăng tải transaction/DB | Cùng datasource, lượng lỗi vừa phải |
-| Processor trả đối tượng `Accepted/Rejected`, writer phân luồng trong transaction | Không phụ thuộc callback skip, phản ánh trạng thái business rõ | Phải tự triển khai logic writer/counters | Từ chối record là nghiệp vụ bình thường |
-| Outbox + relay | Vận chuyển tới hệ thống khác có replay | Có thêm worker/outbox lag | Quarantine tập trung, indexing/notification |
-| Ghi file/S3 trực tiếp ở listener | Triển khai nhanh trong demo | Rollback không xóa được side effect, dễ trùng/thiếu | Chỉ khi có contract idempotency và reconciliation |
-| Chỉ log exception | Ít code | Không có nguồn record để replay/audit | Không phù hợp nếu cần lưu mọi lỗi |
+| JDBC insert in chunk transaction | Easy atomicity with business DB | Adds DB/transaction load | Same datasource, moderate error volume |
+| Processor returns `Accepted/Rejected`, writer routes in transaction | Independent of skip callbacks, explicit business states | Custom writer/counter logic needed | Rejecting records is normal business flow |
+| Outbox + relay | Transports to external systems with replay | Adds worker/outbox lag | Centralized quarantine, indexing/notifications |
+| Write file/S3 directly in listener | Quick in demos | Rollback cannot undo side effects, prone to duplicates/gaps | Only with strict idempotency and reconciliation contracts |
+| Log exceptions only | Minimal code | No record store for replay/audit | Unsuitable if all errors must be preserved |
 
-## 6. SQL PostgreSQL: bảng quarantine có khóa chống trùng
+## 6. PostgreSQL SQL: Quarantine Table with Deduplication Key
 
-Một schema minh họa cho lỗi ở cấp record:
+An illustrative schema for record-level failures:
 
 ```sql
--- Đây là bảng nghiệp vụ, KHÔNG thuộc schema BATCH_*.
+-- This is a business table, NOT part of the BATCH_* schema.
 CREATE TABLE batch_quarantine_record (
     manifest_id   VARCHAR(160) NOT NULL,
     file_id       VARCHAR(256) NOT NULL,
@@ -267,9 +267,9 @@ CREATE INDEX idx_batch_quarantine_status
     ON batch_quarantine_record (status, reason_code, first_seen_at);
 ```
 
-**Khóa chính** bảo đảm callback/restart không tạo thêm row cho cùng `manifest_id/file_id/source_ref/stage`. Với record thực sự có thể phát sinh **nhiều lỗi ở cùng stage**, hãy thiết kế bảng event/history riêng có `event_id` và một bảng “current quarantine state” có unique key; không ép các lỗi khác nhau thành một record không thể audit.
+**The primary key** guarantees callbacks/restarts do not insert extra rows for the same `manifest_id/file_id/source_ref/stage`. If a record can genuinely produce **multiple errors in the same stage**, design a separate event/history table with `event_id` alongside a "current quarantine state" table with a unique key; do not collapse distinct errors into an unauditable row.
 
-### 6.1. Insert idempotent
+### 6.1. Idempotent Insert
 
 ```sql
 INSERT INTO batch_quarantine_record (
@@ -284,33 +284,33 @@ ON CONFLICT (manifest_id, file_id, source_ref, stage)
 DO NOTHING;
 ```
 
-`DO NOTHING` có nghĩa “record lỗi này đã được ghi trước đó” **chỉ khi khóa và manifest thật sự bất biến**. Nó không có nghĩa mọi thông tin mới được bỏ qua là an toàn. Muốn ghi nhận attempt mới hoặc rule version thay đổi, tạo audit event riêng hoặc cập nhật bằng quy tắc có kiểm soát; **không tự overwrite bản gốc đã được review**.
+`DO NOTHING` means "this error record was already recorded" **only when the key and manifest are genuinely immutable**. It does not mean discarding new information is always safe. To track new attempts or rule version changes, insert a separate audit event or update under controlled rules; **never silently overwrite a reviewed record**.
 
-### 6.2. Không lưu bừa dữ liệu nhạy cảm
+### 6.2. Do Not Blindly Store Sensitive Data
 
-Quarantine có thể chứa dòng CSV chưa hợp lệ, PII, số tài khoản hoặc dữ liệu tài chính. Vì thế:
+Quarantine stores may contain unvalidated CSV lines, PII, account numbers, or financial data. Therefore:
 
-- Ưu tiên `sourceRef + contentVersion + digest` và pointer tới nguồn immutable thay vì copy toàn bộ raw payload.
-- Nếu bắt buộc giữ payload gốc, mã hóa ở nơi lưu, phân quyền theo mục đích, giới hạn retention và audit truy cập.
-- Không lưu `Throwable.getMessage()` nguyên văn vào `safe_summary` nếu parser/driver có thể chèn raw dữ liệu nhạy cảm.
-- Giới hạn độ dài/error class, không lưu stack trace vào bảng hot path.
-- Bảo vệ quyền **replay** tách khỏi quyền chỉ xem, tránh dùng quarantine để tạo side effect tùy ý.
+- Prefer `sourceRef + contentVersion + digest` and a pointer to an immutable source rather than copying full raw payloads.
+- If raw payloads must be retained, encrypt at rest, enforce purpose-based access controls, cap retention, and audit access.
+- Do not copy `Throwable.getMessage()` verbatim into `safe_summary` if parsers/drivers may embed raw sensitive data.
+- Limit lengths/error classes, and avoid storing stack traces in hot-path tables.
+- Separate **replay** permissions from read-only review permissions to prevent unauthorized side effects.
 
-## 7. Ví dụ Spring Batch 5.x: CSV reader, validation và quarantine listener
+## 7. Spring Batch 5.x Example: CSV Reader, Validation, and Quarantine Listener
 
-Ví dụ dưới đây nhập CSV hóa đơn vào PostgreSQL. File đã được snapshot trong manifest, mỗi file là một partition; worker đọc và validate record, những dòng parse sai hoặc vi phạm nghiệp vụ được quarantine, bản ghi hợp lệ được ghi idempotent vào bảng đích.
+The example below imports invoice CSVs into PostgreSQL. Files are snapshotted in a manifest, one file per partition; workers read and validate records, malformed or rule-violating lines are quarantined, and valid records are written idempotently to the target table.
 
-**Giả định môi trường:**
+**Environment assumptions:**
 
-- Java 17+, Spring Batch 5.x và Spring Framework tương thích.
-- Đã cấu hình `JobRepository`, `PlatformTransactionManager` kiểu JDBC thích hợp, `DataSource` và Spring Batch schema.
-- `invoice_source` ở đây là file CSV có header `recordId,customerId,amount`; `recordId` duy nhất trong một `fileId`.
-- Tập input cố định; `manifestId` là identifying JobParameter, `fileId`/`inputUri` nằm trong partition `ExecutionContext`.
-- Bảng `invoice_validated(file_id,record_id,customer_id,amount)` có unique key `(file_id,record_id)`.
-- Bảng `batch_quarantine_record` được tạo theo mục 6 và nằm **cùng datasource/transaction** với bảng đích.
-- Format demo là CSV đơn giản: không có quoted multiline field. Với CSV phức tạp, cần tokenizer/parser và source identity phù hợp.
+- Java 17+, Spring Batch 5.x, and compatible Spring Framework.
+- `JobRepository`, appropriate JDBC `PlatformTransactionManager`, `DataSource`, and Spring Batch schema are configured.
+- `invoice_source` here is a CSV file with header `recordId,customerId,amount`; `recordId` is unique within a `fileId`.
+- Input set is fixed; `manifestId` is an identifying `JobParameter`, and `fileId`/`inputUri` live in the partition `ExecutionContext`.
+- `invoice_validated(file_id,record_id,customer_id,amount)` has unique key `(file_id,record_id)`.
+- `batch_quarantine_record` is created per Section 6 and resides in the **same datasource/transaction** as the target table.
+- Demo format is simple CSV: no quoted multiline fields. Complex CSVs require an appropriate tokenizer/parser and source identity.
 
-### 7.1. Mô hình dữ liệu và exception nghiệp vụ
+### 7.1. Data Models and Business Exception
 
 ```java
 import java.math.BigDecimal;
@@ -343,9 +343,9 @@ final class InvalidInvoiceException extends RuntimeException {
 }
 ```
 
-Các record/class này đặt trong package ứng dụng và được import vào `@Configuration` bên dưới nếu tách thành file Java riêng.
+These records/classes live in your application package and are imported into the `@Configuration` below if placed in separate Java files.
 
-### 7.2. Reader một file cho mỗi partition
+### 7.2. One-File-Per-Partition Reader
 
 ```java
 import org.springframework.batch.core.configuration.annotation.StepScope;
@@ -380,9 +380,9 @@ FlatFileItemReader<RawInvoice> invoiceFileReader(
 }
 ```
 
-`@StepScope` tạo reader theo `StepExecution`, nên mỗi partition có cursor/checkpoint riêng. `saveState(true)` giúp framework lưu trạng thái reader qua `ExecutionContext` tại ranh giới checkpoint, **không** chứng minh input file sẽ bất biến. Nếu manifest file/version hoặc parser thay đổi sau crash, offset theo dòng có thể không còn hợp lệ.
+`@StepScope` creates a reader per `StepExecution`, giving each partition its own cursor/checkpoint. `saveState(true)` lets the framework persist reader state via `ExecutionContext` at checkpoint boundaries, though it **does not** guarantee input file immutability. If a manifest file/version or parser changes after a crash, line offsets may become invalid.
 
-### 7.3. ItemProcessor phân loại lỗi nghiệp vụ
+### 7.3. `ItemProcessor` Classifying Business Errors
 
 ```java
 import org.springframework.batch.item.ItemProcessor;
@@ -412,9 +412,9 @@ ItemProcessor<RawInvoice, ValidInvoice> invoiceValidator() {
 }
 ```
 
-Ở đây, processor **ném exception xác định** thay vì trả `null`. Điều này đưa lỗi vào chính sách `skip` và `SkipListener`. `InvalidInvoiceException` đại diện lỗi business không sửa được chỉ bằng retry ngay lúc chạy; không dùng nó cho database outage hay các lỗi lập trình.
+Here, the processor **throws an explicit exception** instead of returning `null`. This routes the error into the `skip` policy and `SkipListener`. `InvalidInvoiceException` represents a business error unfixable by immediate runtime retry; never use it for database outages or programming bugs.
 
-### 7.4. Writer JDBC cho dữ liệu hợp lệ
+### 7.4. JDBC Writer for Valid Data
 
 ```java
 import javax.sql.DataSource;
@@ -448,11 +448,11 @@ JdbcBatchItemWriter<ValidInvoice> invoiceWriter(
 }
 ```
 
-PostgreSQL `ON CONFLICT` giúp tránh thêm nhiều row cùng khóa sau replay. Nó chỉ an toàn nghiệp vụ nếu **cùng fileId đại diện cùng nội dung bất biến**, validator deterministic và chính sách cập nhật “last writer wins” được chấp nhận. Trong hệ thống chốt sổ, đôi khi nên dùng conditional update/version check thay vì tự động ghi đè kết quả lịch sử.
+PostgreSQL `ON CONFLICT` prevents inserting duplicate rows with the same key on replay. It is business-safe only if **the same `fileId` represents immutable content**, validation is deterministic, and a "last writer wins" update policy is acceptable. In financial closing systems, conditional updates/version checks may be needed instead of blindly overwriting historical results.
 
-## 8. Quarantine DAO và SkipListener
+## 8. Quarantine DAO and `SkipListener`
 
-### 8.1. DAO ghi quarantine trong transaction hiện tại
+### 8.1. DAO Writing Quarantine in the Active Transaction
 
 ```java
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -470,12 +470,12 @@ class QuarantineDao {
             String manifestId, String fileId, String sourceRef,
             String stage, String reasonCode, Throwable error) {
 
-        // Không lưu error.getMessage(): có thể lộ raw input/PII.
+        // Do not store error.getMessage(): it may expose raw input/PII.
         String safeSummary = switch (stage) {
-            case "READ" -> "Không thể parse bản ghi đầu vào";
-            case "PROCESS" -> "Không thỏa quy tắc nghiệp vụ";
-            case "WRITE" -> "Writer từ chối bản ghi theo chính sách";
-            default -> "Record bị cách ly";
+            case "READ" -> "Unable to parse input record";
+            case "PROCESS" -> "Failed business validation rules";
+            case "WRITE" -> "Writer rejected record per policy";
+            default -> "Record quarantined";
         };
 
         jdbc.update("""
@@ -492,11 +492,11 @@ class QuarantineDao {
 }
 ```
 
-DAO này **không** tự mở transaction `REQUIRES_NEW`. Nó sử dụng connection gắn với transaction hiện tại **nếu `JdbcTemplate` và transaction manager được cấu hình trên cùng `DataSource`**. Đây là ràng buộc thiết kế cần kiểm thử, không phải tính chất tự có của mọi datasource.
+This DAO **does not** open a `REQUIRES_NEW` transaction. It uses the connection bound to the active transaction **if `JdbcTemplate` and the transaction manager are configured on the same `DataSource`**. This is a design constraint to test, not an automatic property of arbitrary datasources.
 
-Nếu `jdbc.update(...)` thất bại, không bắt rồi bỏ qua. **Hãy cho exception lan lên** để chunk/step fail; nếu không, số skip sẽ tăng nhưng kho quarantine không lưu được bằng chứng.
+If `jdbc.update(...)` fails, never catch and ignore it. **Let the exception propagate** so the chunk/step fails; otherwise skip counts rise while the quarantine store captures zero evidence.
 
-### 8.2. Listener cho ba loại skip
+### 8.2. Listener for the Three Skip Types
 
 ```java
 import org.springframework.batch.core.SkipListener;
@@ -517,7 +517,7 @@ SkipListener<RawInvoice, ValidInvoice> invoiceQuarantineListener(
         @Override
         public void onSkipInRead(Throwable error) {
             if (!(error instanceof FlatFileParseException parseError)) {
-                // Không định danh được record: không tự bịa sourceRef.
+                // Record unidentifiable: do not fabricate a sourceRef.
                 throw new IllegalStateException(
                     "Unexpected read skip without source identity", error);
             }
@@ -541,8 +541,8 @@ SkipListener<RawInvoice, ValidInvoice> invoiceQuarantineListener(
 
         @Override
         public void onSkipInWrite(ValidInvoice item, Throwable error) {
-            // Chỉ được gọi khi một write exception thực sự được
-            // cho phép skip theo chính sách của worker step.
+            // Only called when a write exception is actually
+            // allowed to skip under the worker step policy.
             quarantineDao.record(
                 manifestId, item.fileId(),
                 "record:" + item.recordId(),
@@ -552,17 +552,17 @@ SkipListener<RawInvoice, ValidInvoice> invoiceQuarantineListener(
 }
 ```
 
-**Những điểm quan trọng:**
+**Key points:**
 
-1. `onSkipInRead(Throwable)` không nhận `RawInvoice`. Với `FlatFileParseException`, có thể dùng số dòng và thông tin input từ exception; ví dụ **chỉ lưu line reference**, không copy raw CSV/PII vào DB.
-2. `onSkipInProcess(item, error)` nhận item ban đầu; dùng `fileId + recordId` ổn định để chống trùng sau restart.
-3. `onSkipInWrite(item, error)` nhận item đầu ra được xác định là bị skip. **Không tự động được gọi cho mọi lỗi writer**. Ví dụ cấu hình step ở dưới **không cho phép skip lỗi JDBC**, nên callback này chỉ minh họa đường mở rộng khi có chính sách write skip hẹp, được kiểm chứng.
-4. Listener có `@StepScope` để nhận đúng `fileId` và `manifestId` cho từng partition; không dùng một trường mutable singleton như `currentFileId` giữa nhiều worker.
-5. Không phụ thuộc `StepExecutionId` làm khóa quarantine duy nhất: ID execution có thể đổi giữa các lần restart cùng `JobInstance`.
+1. `onSkipInRead(Throwable)` receives no `RawInvoice`. With `FlatFileParseException`, line number and input details from the exception are available; the example **stores only a line reference**, never copying raw CSV/PII into the DB.
+2. `onSkipInProcess(item, error)` receives the initial item; it uses stable `fileId + recordId` to prevent duplicates after restart.
+3. `onSkipInWrite(item, error)` receives the output item determined to be skipped. **It is not automatically invoked for all writer errors.** The step config below **does not permit skipping JDBC errors**, so this callback illustrates the extension point for a narrow, verified write-skip policy.
+4. The listener is `@StepScope` so each partition receives its own `fileId` and `manifestId`; never use a mutable singleton field like `currentFileId` shared across workers.
+5. Do not rely on `StepExecutionId` as the unique quarantine key: execution IDs change across restarts of the same `JobInstance`.
 
-**Giới hạn read quarantine:** Một số lỗi read xảy ra trước khi parser xác định dòng hoặc giữa I/O đọc file; không phải lỗi nào cũng có `FlatFileParseException`. Nếu không có source identity đủ tin cậy, **fail hoặc chuyển sang intake-level quarantine của cả file**, thay vì ghi một record `unknown` và tiếp tục.
+**Read quarantine limitation:** Some read errors occur before the parser identifies a line or mid-I/O; not every read failure produces a `FlatFileParseException`. Without reliable source identity, **fail or quarantine the entire file at intake**, rather than writing an `unknown` record and continuing.
 
-## 9. Cấu hình fault-tolerant chunk step
+## 9. Configuring the Fault-Tolerant Chunk Step
 
 ```java
 import org.springframework.batch.core.Step;
@@ -599,18 +599,18 @@ Step invoiceImportWorker(
 }
 ```
 
-Mã trên là **cấu hình cốt lõi** của Spring Batch 5.x. Để chạy được cần đặt các `@Bean` vào `@Configuration`, cung cấp schema/datasource/transaction manager, đóng băng manifest file và cấu hình `Job` hoặc `PartitionStep`. Ví dụ intentionally chỉ skip **parse** và **business validation**, không skip database errors.
+The code above is the **core configuration** for Spring Batch 5.x. To run it, place the `@Bean` methods in a `@Configuration`, provide the schema/datasource/transaction manager, freeze the file manifest, and configure a `Job` or `PartitionStep`. The example intentionally skips only **parse** and **business validation** errors, not database errors.
 
-### 9.1. Tại sao không skip mọi writer exception?
+### 9.1. Why Not Skip All Writer Exceptions?
 
-`JdbcBatchItemWriter` có thể ném exception vì:
+`JdbcBatchItemWriter` can throw exceptions due to:
 
-- DB connection mất, transaction bị timeout.
-- Deadlock hoặc lock contention.
-- Unique constraint do logic nghiệp vụ có vấn đề.
-- Schema sai hoặc câu SQL không tương thích.
+- Lost DB connection, transaction timeout.
+- Deadlock or lock contention.
+- Unique constraint caused by a business logic flaw.
+- Wrong schema or incompatible SQL.
 
-Nếu cấu hình `.skip(DataAccessException.class)` quá rộng, job có thể “thành công” nhưng bỏ qua hàng loạt bản ghi khi DB đang hỏng. Với transient DB exceptions, nên **retry có giới hạn**, ví dụ:
+If you configure `.skip(DataAccessException.class)` broadly, the job may "succeed" while dropping huge numbers of records during a DB outage. For transient DB exceptions, use **bounded retry**, for example:
 
 ```java
 .faultTolerant()
@@ -621,21 +621,21 @@ Nếu cấu hình `.skip(DataAccessException.class)` quá rộng, job có thể 
 .skipLimit(100)
 ```
 
-Đây là snippet chính sách; phải chọn exception thực tế theo driver/datasource và cân nhắc backoff, idempotency. Không cho phép một lỗi writer được quarantine đơn giản chỉ vì muốn “job xanh”.
+This is a policy snippet; choose actual exception types matching your driver/datasource and consider backoff and idempotency. Never allow a writer error to be quarantined merely to keep the "job green."
 
-### 9.2. Một write error có thể làm rollback cả chunk
+### 9.2. A Write Error Can Roll Back the Entire Chunk
 
-Writer JDBC thường nhận **nhiều item** trong một chunk. Nếu một item gây lỗi, transaction của chunk có thể rollback, rồi fault-tolerant step xác định item lỗi theo logic retry/skip. Quá trình này có thể gọi writer/processor lại và **không chắc chỉ xảy ra một lần ở mức method call**.
+A JDBC writer usually receives **multiple items** in one chunk. If one item fails, the chunk transaction can roll back, and the fault-tolerant step identifies the failing item via retry/skip logic. This process may re-invoke the writer/processor and is **not guaranteed to execute only once at the method-call level**.
 
-`SkipListener` có contract dành cho item đã xác định là skipped, nhưng bạn vẫn phải giữ **quarantine write idempotent**; tuyệt đối không dựa vào “writer được gọi đúng một lần” để đảm bảo không trùng side effect bên ngoài.
+`SkipListener` has a contract for items confirmed as skipped, yet you must still keep **quarantine writes idempotent**; never rely on "the writer is called exactly once" to prevent duplicate external side effects.
 
-### 9.3. Nếu record bị filter?
+### 9.3. What If a Record Is Filtered?
 
-`ItemProcessor.return null` làm tăng `filterCount`, **không gọi `onSkipInProcess`**. Nếu nghiệp vụ muốn audit các record “đã được kiểm tra và loại có chủ đích”, dùng một loại record trạng thái khác hoặc một writer nhận các kết quả `Accepted/Rejected`. Đừng gán tất cả các trường hợp bị lọc vào `skipCount`.
+`ItemProcessor` returning `null` increments `filterCount` and **does not invoke `onSkipInProcess`**. If the business wants to audit records "checked and intentionally dropped," use another status record type or a writer receiving `Accepted/Rejected` results. Do not lump all filtered cases into `skipCount`.
 
-## 10. Quarantine khi dùng partitioning hoặc multi-threaded step
+## 10. Quarantine with Partitioning or Multi-Threaded Steps
 
-### 10.1. Partitioning: một ExecutionContext cho mỗi partition
+### 10.1. Partitioning: One `ExecutionContext` per Partition
 
 ```mermaid
 flowchart TD
@@ -653,105 +653,105 @@ flowchart TD
     P2 --> JR
 ```
 
-Với local/remote partitioning, mỗi worker `StepExecution` thường có `ExecutionContext` riêng. `@StepScope` giúp reader và listener nhận đúng `fileId`; bảng quarantine dùng unique key xuyên workers để tránh duplicate delivery tạo nhiều record lỗi.
+With local/remote partitioning, each worker `StepExecution` typically has its own `ExecutionContext`. `@StepScope` gives readers and listeners the proper `fileId`; the quarantine table enforces a unique key across workers so duplicate deliveries never create multiple error rows.
 
-**Các ngưỡng cần tách biệt:**
+**Thresholds to separate:**
 
-- `skipLimit(100)` áp dụng cho mỗi worker step execution theo chính sách cấu hình.
-- Tổng quarantine của **toàn `JobInstance`** phải được tính từ **source records duy nhất** trong kho quarantine hoặc aggregate đúng phạm vi.
-- Manager có thể tổng hợp counters từ worker vào `StepExecution` manager. Khi làm dashboard, **không cộng manager counts với mọi worker counts**.
-- Nếu worker file A bị lỗi sau 20 chunk, những chunk của file B đã commit không tự rollback. Khi restart, phải dùng cùng manifest/file versions và checkpoint.
+- `skipLimit(100)` applies per worker step execution under the configured policy.
+- Total quarantine for the **entire `JobInstance`** must be computed from **unique source records** in the quarantine store or properly scoped aggregation.
+- The manager may aggregate worker counters into the manager `StepExecution`. When building dashboards, **never add manager counts to all worker counts**.
+- If file A's worker fails after 20 chunks, committed chunks from file B do not auto-rollback. On restart, keep the same manifest/file versions and checkpoints.
 
-### 10.2. Multi-threaded step: shared state và source identity
+### 10.2. Multi-Threaded Step: Shared State and Source Identity
 
-Một multi-threaded chunk step có thể chạy nhiều chunk threads trong **cùng `StepExecution`**. `@StepScope` là **scope theo StepExecution**, không theo thread; nếu một listener giữ mutable field `currentRecord` hoặc reader có cursor không thread-safe, các thread có thể ghi nhầm quarantine hoặc mất checkpoint.
+A multi-threaded chunk step runs multiple chunk threads inside **the same `StepExecution`**. `@StepScope` is **scoped to `StepExecution`**, not per thread; if a listener holds a mutable `currentRecord` field or a reader has an un-synchronized cursor, threads can write to the wrong quarantine entry or lose checkpoints.
 
-Hãy:
+Always:
 
-1. Truyền source identity **bên trong item** hoặc từ một context bất biến của partition, không dùng mutable singleton/thread-local thiếu lifecycle.
-2. Dùng listener stateless hoặc state đồng bộ hóa đúng cách.
-3. Ghi quarantine bằng DB transaction và unique constraint.
-4. Kiểm thử skip/retry/restart khi chunk commit ngoài thứ tự.
-5. Nếu nguồn file lớn có thể chia thành nhiều file/range an toàn, ưu tiên **partitioning với reader riêng** thay vì một `FlatFileItemReader` bị nhiều chunk thread tranh chấp.
+1. Carry source identity **inside the item** or from an immutable partition context, avoiding mutable singletons or unmanaged thread-locals.
+2. Use stateless listeners or properly synchronized state.
+3. Persist quarantine using DB transactions and unique constraints.
+4. Test skip/retry/restart when chunks commit out of order.
+5. If large files can be split safely into multiple files/ranges, prefer **partitioning with dedicated readers** over multiple chunk threads contending on one `FlatFileItemReader`.
 
-### 10.3. Remote chunking: manager đọc và worker ghi
+### 10.3. Remote Chunking: Manager Reads and Workers Write
 
-Trong remote chunking, manager đọc và gửi `ChunkRequest` sang worker. Worker xử lý/ghi và trả `ChunkResponse`. Không có một `StepExecution` riêng cho từng chunk mặc định.
+In remote chunking, the manager reads and sends `ChunkRequest` messages to workers. Workers process/write and return `ChunkResponse`. There is no separate `StepExecution` per chunk by default.
 
-Rủi ro đặc biệt:
+Specific risks:
 
-- **Read/parse error** xảy ra ở manager, trước khi chunk được gửi.
-- **Process/write error** xảy ra ở worker và phải được báo về theo giao thức remote chunking.
-- Chunk đã ghi vào DB nhưng reply mất có thể được phát lại; quarantine writer và business writer phải idempotent.
-- Đường callback `SkipListener`/fault-tolerance và vị trí đặt listener **phụ thuộc worker flow/builder và phiên bản Spring Batch Integration**. Không tự áp Java snippet local chunk step cho remote worker rồi mặc định skip metadata được tổng hợp y như local.
+- **Read/parse errors** occur on the manager before chunks are sent.
+- **Process/write errors** occur on workers and must be reported back per the remote chunking protocol.
+- A chunk written to the DB whose reply is lost may be redelivered; both quarantine writers and business writers must be idempotent.
+- The `SkipListener`/fault-tolerance callback path and where listeners are attached **depend on the worker flow/builder and Spring Batch Integration version**. Do not blindly apply a local chunk-step Java snippet to a remote worker and assume skip metadata aggregates identically to local runs.
 
-Khi dùng remote chunking, thiết kế **contract trả lỗi cấp item/chunk** rõ ràng, cấu hình handler/retry và kiểm thử integration end-to-end với broker thật; không chỉ unit test `onSkipInProcess`.
+When using remote chunking, define a clear **item/chunk-level error-reporting contract**, configure handlers/retries, and run end-to-end integration tests with a real broker—not just unit tests of `onSkipInProcess`.
 
-## 11. Khôi phục sau crash: quarantine phải ổn định cùng JobInstance
+## 11. Recovering After Crash: Quarantine Must Stay Stable Across a `JobInstance`
 
-Một ví dụ:
+Example:
 
 ```text
-T0: worker xử lý file A (manifest M)
-T1: read 500 item, 7 item sai -> quarantine candidate
-T2: business writer ghi 493 item
-T3: callback quarantine ghi 7 entries
-T4: chunk commit
-T5: worker crash trước khi gửi reply
-T6: job restart, file A được đọc lại từ checkpoint hợp lệ
+T0: worker processes file A (manifest M)
+T1: reads 500 items, 7 invalid -> quarantine candidates
+T2: business writer writes 493 items
+T3: quarantine callback writes 7 entries
+T4: chunk commits
+T5: worker crashes before sending reply
+T6: job restarts, file A is re-read from valid checkpoint
 ```
 
-Ở T5, nếu transaction tại T4 đã commit thành công và checkpoint tương ứng được lưu, restart thường không xử lý lại chunk đó. Nhưng nếu metadata repository và business database có **transaction độc lập** hoặc worker gửi side effect bên ngoài DB, có cửa sổ lệch trạng thái: chunk có thể được thực hiện lại. Bởi vậy:
+At T5, if the transaction at T4 committed and the corresponding checkpoint was saved, restart normally skips re-processing that chunk. However, if the metadata repository and business database use **independent transactions** or the worker triggers external non-DB side effects, a state-skew window exists where the chunk may re-execute. Therefore:
 
-- Business writer dùng unique business key và kiểm tra version phù hợp.
-- Quarantine table dùng unique source key và **không thêm bản ghi trùng** vì retry.
-- Input manifest/file version không đổi khi restart.
-- Không dùng random `jobParameters.runId` identifying để “restart”: có thể tạo `JobInstance` mới, làm cả file được xử lý lại.
-- Không sửa `BATCH_STEP_EXECUTION.STATUS`/`VERSION` bằng SQL để giải quyết worker còn `STARTED` sau crash khi chưa xác minh owner cũ.
-- Sau recovery, đối chiếu **count nguồn hợp lệ + unique quarantine + intentional filters** với input snapshot; không chỉ dùng `READ_COUNT`.
+- Business writer uses a unique business key and appropriate version checks.
+- Quarantine table uses a unique source key and **does not add duplicate rows** on retry.
+- Input manifest/file versions stay unchanged on restart.
+- Do not use a random identifying `jobParameters.runId` to "restart": that creates a new `JobInstance`, reprocessing the entire file.
+- Never manually update `BATCH_STEP_EXECUTION.STATUS`/`VERSION` via SQL to clear a `STARTED` worker after a crash without verifying the old owner is gone.
+- After recovery, reconcile **valid source counts + unique quarantine + intentional filters** against the input snapshot; do not rely solely on `READ_COUNT`.
 
-### 11.1. Nếu callback quarantine thành công nhưng chunk rollback?
+### 11.1. What If Quarantine Callback Succeeds Yet Chunk Rolls Back?
 
-Khi quarantine cùng database transaction, insert của callback cũng rollback; lần xử lý lại có thể tạo record quarantine khi skip được xác định và chunk commit thành công.
+When quarantine shares the database transaction, the callback's insert rolls back too; on retry, the quarantine row is created once the skip is confirmed and the chunk commits.
 
-Nếu callback dùng `REQUIRES_NEW` hoặc gọi remote API, record quarantine có thể đã được commit **trước** rollback của business chunk. Đây là nguồn **phantom quarantine**. Không dùng “quarantine còn tồn tại” để suy rằng business step đã skip bền vững, trừ khi hệ thống có reconciliation/transaction contract rõ ràng.
+If the callback uses `REQUIRES_NEW` or calls a remote API, the quarantine record may commit **before** the business chunk rolls back—a source of **phantom quarantine**. Never infer "quarantine exists" means "business step durably skipped" unless your system enforces an explicit reconciliation/transaction contract.
 
-### 11.2. Nếu callback không ghi được quarantine?
+### 11.2. What If the Callback Fails to Write Quarantine?
 
-Ví dụ bảng quarantine hết disk hoặc bị permission denied. Nếu hệ thống chỉ `log.warn` rồi bỏ qua exception, worker tiếp tục, nhưng mất dấu record. Với hệ thống yêu cầu “mọi skip phải truy vết được”, **phải fail step**, mở cảnh báo và restart sau khi lưu trữ đã hoạt động trở lại. Điều này có thể khiến job gián đoạn, nhưng tốt hơn một kết quả hoàn tất không thể kiểm toán.
+For example, the quarantine table runs out of disk space or hits permission denied. If the system only does `log.warn` and swallows the exception, the worker continues while losing record evidence. Where requirements state "every skip must be traceable," **fail the step**, raise an alert, and restart once storage recovers. This interrupts the job, which is far better than an unauditable completion.
 
-### 11.3. Ngưỡng lỗi và trạng thái publish
+### 11.3. Error Thresholds and Publish Status
 
-Đừng đánh đồng `JobExecution.COMPLETED` với “dữ liệu đủ chuẩn để công bố”. Một pattern:
+Do not equate `JobExecution.COMPLETED` with "data ready to publish." One pattern:
 
 ```mermaid
 flowchart LR
     LOAD["Load + skip/quarantine"] --> RECON["Reconcile input vs valid vs quarantine"]
-    RECON --> GATE{"Quarantine trong policy?"}
-    GATE -->|"Có"| PUB["Publish staging/result"]
-    GATE -->|"Không"| HOLD["Hold + triage, không publish"]
+    RECON --> GATE{"Quarantine within policy?"}
+    GATE -->|"Yes"| PUB["Publish staging/result"]
+    GATE -->|"No"| HOLD["Hold + triage, do not publish"]
     HOLD --> FIX["Review/correct/replay"]
     FIX --> RECON
 ```
 
-Nếu gate thất bại sau khi một số partition đã commit, dữ liệu có thể vẫn ở staging. Bước publish phải có **quy tắc idempotent**; không giả định fail cuối job rollback mọi chunk đã commit ở trước.
+If the gate fails after some partitions committed, data may already sit in staging. The publish step needs **idempotent rules**; never assume a late job failure rolls back earlier committed chunks.
 
-## 12. Replay dữ liệu quarantine: một pipeline riêng có kiểm soát
+## 12. Replaying Quarantined Data: A Separate Controlled Pipeline
 
-Quarantine không có nhiều giá trị nếu thiếu đường sửa và tái xử lý dữ liệu.
+Quarantine delivers little value without a path to fix and reprocess the data.
 
-### 12.1. Đề xuất quy trình review/replay
+### 12.1. Proposed Review/Replay Workflow
 
-1. **Triage:** người hoặc hệ thống có quyền kiểm tra `reasonCode`, nguồn/version và bằng chứng đã sanitize.
-2. **Phân loại:** sai source data, sai mapping, thiếu reference data hay bug code.
-3. **Correction:** tạo bản sửa riêng hoặc input correction event có `correctionId` và audit; không âm thầm sửa file gốc đã snapshot.
-4. **Phê duyệt:** định nghĩa policy cho tự sửa, sửa thủ công và trường hợp không được replay.
-5. **Replay job:** dùng một job/pipeline riêng đọc **chỉ các quarantine record đã được chấp nhận**, không tự động quét tất cả `OPEN` mãi mãi.
-6. **Ghi đích:** áp dụng business idempotency key và version/expected state; nếu bản ghi đã được nhập từ nguồn khác, tránh ghi đè không kiểm soát.
-7. **Đối soát:** xác nhận kết quả business và cập nhật trạng thái quarantine `REPLAYED`/`CLOSED` có audit.
-8. **Giới hạn retry:** một record không thể sửa không được quay lại vòng lặp retry–quarantine vô hạn.
+1. **Triage:** authorized people or systems inspect `reasonCode`, source/version, and sanitized evidence.
+2. **Categorize:** bad source data, wrong mapping, missing reference data, or code bug.
+3. **Correction:** create a dedicated fix or correction input event with `correctionId` and audit; never silently edit the snapshotted original file.
+4. **Approval:** define policies for auto-fix, manual fix, and non-replayable rejections.
+5. **Replay job:** run a dedicated job/pipeline reading **only approved quarantine records**, rather than endlessly re-scanning all `OPEN` rows.
+6. **Target write:** enforce business idempotency keys and version/expected state; if already ingested from another source, prevent uncontrolled overwrites.
+7. **Reconcile:** verify business outcomes and transition quarantine status `REPLAYED`/`CLOSED` with audits.
+8. **Retry cap:** unfixable records must never enter an infinite retry–quarantine loop.
 
-### 12.2. Bảng replay events để giữ lịch sử
+### 12.2. Replay Events Table to Preserve History
 
 ```sql
 CREATE TABLE batch_quarantine_replay_event (
@@ -772,17 +772,17 @@ CREATE TABLE batch_quarantine_replay_event (
 );
 ```
 
-Ví dụ chỉ có các trường cơ bản; trong production cần enum/check constraint, người phê duyệt, kết quả lỗi, audit detail, optimistic locking/lease nếu nhiều replay workers đồng thời.
+This example includes only basic columns; production needs enums/check constraints, approvers, error details, audit details, and optimistic locking/leases if multiple replay workers run concurrently.
 
-`replay_id` phải ổn định cho **một replay request logic**; khi broker gửi lại message, không tạo một replay mới chỉ vì delivery ID khác. Nếu cùng quarantine item có nhiều lần correction/replay được phê duyệt, dùng replay ID khác nhau có chủ đích và có audit.
+`replay_id` must be stable for **one logical replay request**; when a broker redelivers a message, do not create a new replay solely because the delivery ID changed. If the same quarantined item undergoes multiple approved corrections/replays, intentionally assign distinct replay IDs with audits.
 
-### 12.3. Replay không phải restart job chính
+### 12.3. Replay Is Not Restarting the Main Job
 
-**Restart** một `JobInstance` thất bại để hoàn tất dữ liệu theo snapshot ban đầu khác với **replay** những record đã bị cách ly và được sửa. Replay có thể dùng nguồn/version/rule mới, cần một execution và contract riêng, nhưng phải bảo vệ business key của kỳ dữ liệu trước. Đừng trộn hai loại thao tác rồi làm mất lịch sử nguyên nhân gốc.
+**Restarting** a failed `JobInstance` to finish its original snapshot differs from **replaying** quarantined and fixed records. Replay may use new sources/versions/rules and requires its own execution and contract, while protecting prior period business keys. Never mix the two operations and lose root-cause history.
 
-## 13. Đo quarantine và đối soát dữ liệu
+## 13. Measuring Quarantine and Reconciling Data
 
-### 13.1. Truy vấn StepExecution
+### 13.1. Querying `StepExecution`
 
 ```sql
 SELECT
@@ -805,17 +805,17 @@ WHERE JOB_EXECUTION_ID = ?
 ORDER BY STEP_EXECUTION_ID;
 ```
 
-**Cách đọc:**
+**How to read it:**
 
-- `READ_SKIP_COUNT`: số skip được framework ghi nhận ở reader.
-- `PROCESS_SKIP_COUNT`: số skip khi processor gặp lỗi được phép bỏ qua.
-- `WRITE_SKIP_COUNT`: số item bị skip ở writer theo chính sách.
-- `FILTER_COUNT`: item bị processor trả `null`, **không phải skip**.
-- `COMMIT_COUNT` và `ROLLBACK_COUNT` giúp đánh giá retry/chunk transaction, không phải số quarantine record duy nhất.
+- `READ_SKIP_COUNT`: skips recorded by the framework in the reader.
+- `PROCESS_SKIP_COUNT`: skips when the processor encounters an allowed error.
+- `WRITE_SKIP_COUNT`: items skipped in the writer per policy.
+- `FILTER_COUNT`: items for which the processor returned `null`; **not skips**.
+- `COMMIT_COUNT` and `ROLLBACK_COUNT` help evaluate retries/chunk transactions, not unique quarantine records.
 
-Trong partitioning, manager có thể tổng hợp counters của worker; tránh cộng `READ_COUNT` của manager với tất cả worker rồi suy số dòng đã đọc. Khi có restart, các `StepExecution` qua nhiều `JobExecution` có thể xử lý lại item; **không cộng mọi skip count lịch sử thành số record lỗi duy nhất**.
+In partitioning, the manager may aggregate worker counters; avoid summing manager `READ_COUNT` with all workers to infer lines read. On restarts, `StepExecution` rows across multiple `JobExecution` runs may reprocess items; **do not sum historical skip counts as unique faulty records**.
 
-### 13.2. Truy vấn phân bố lý do lỗi
+### 13.2. Querying Error Reason Distribution
 
 ```sql
 SELECT
@@ -829,7 +829,7 @@ GROUP BY stage, reason_code, status
 ORDER BY unique_records DESC, stage, reason_code;
 ```
 
-Đây là số **quarantine rows** theo khóa `(manifest_id,file_id,source_ref,stage)`. Một source record có thể xuất hiện ở nhiều stage trong những tình huống đặc biệt; muốn đếm **source records duy nhất**, dùng khóa nguồn không bao gồm stage:
+This counts **quarantine rows** keyed by `(manifest_id,file_id,source_ref,stage)`. A source record can appear in multiple stages in special situations; to count **unique source records**, query the source key without stage:
 
 ```sql
 SELECT COUNT(DISTINCT (file_id, source_ref))
@@ -838,130 +838,130 @@ FROM batch_quarantine_record
 WHERE manifest_id = :manifestId;
 ```
 
-**Đừng trộn `line:145` và `record:INV-145` như thể chúng chắc chắn là cùng record** nếu chưa có mapping; lỗi parse có thể không trích được business ID. Để đối soát chặt chẽ, thiết kế source record ID thống nhất ở intake/parser hoặc lưu mapping audit giữa physical line/record ordinal và business key.
+**Do not treat `line:145` and `record:INV-145` as definitely the same record** without a mapping; a parse failure might not extract the business ID. For strict reconciliation, establish a unified source record ID at intake/parser or maintain an audit mapping between physical lines/record ordinals and business keys.
 
-### 13.3. Công thức chất lượng dữ liệu
+### 13.3. Data Quality Formula
 
-Giả sử manifest chứa tổng cộng `N` source records, và `Q` là số source records duy nhất bị quarantine:
+Suppose a manifest contains `N` total source records, and `Q` is the count of unique quarantined source records:
 
 \[
 \text{quarantineRate} = \frac{Q}{N}\times 100\%.
 \]
 
-Nếu `N=1.000.000` và `Q=2.200` thì tỷ lệ là `0,22%`. Tuy nhiên không phải tất cả tỷ lệ nhỏ đều chấp nhận được: một bản ghi sai ở dữ liệu thanh toán trọng yếu có thể buộc job phải hold. Nên kết hợp:
+If `N=1,000,000` and `Q=2,200`, the rate is `0.22%`. However, not every small percentage is acceptable: one bad record in critical settlement data can force the job to hold. Combine:
 
-- **Tỷ lệ lỗi chung** và tỷ lệ theo từng đối tác/file/partition.
-- **Mức độ nghiêm trọng của reasonCode**; ví dụ thiếu customerId khác với mismatch số tiền thanh toán.
-- **Số bản ghi đã ghi ở đích**, intentional filter và checksum/amount reconciliation.
-- **Trạng thái replay/correction** còn mở, không chỉ tổng skip.
-- **Tính đầy đủ của input manifest**: file nào chưa READY, chưa xử lý hoặc đã bị quarantine toàn file.
+- **Overall error rate** and rate per partner/file/partition.
+- **Severity of `reasonCode`**; e.g., missing `customerId` differs from payment amount mismatch.
+- **Written target count**, intentional filters, and checksum/amount reconciliation.
+- **Open replay/correction status**, not just total skips.
+- **Input manifest completeness**: any files not `READY`, unprocessed, or wholly quarantined.
 
-### 13.4. Metric và cảnh báo
+### 13.4. Metrics and Alerts
 
-| Chỉ số | Nguồn | Mục đích |
+| Metric | Source | Purpose |
 | --- | --- | --- |
-| Quarantine unique records theo reason/stage | Quarantine DB | Đánh giá chất lượng input |
-| Skip count và skip limit exceeded | `StepExecution` | Phát hiện step bị lỗi do ngưỡng |
-| Parse error rate theo source/file/version | Reader + manifest | Phát hiện upstream schema drift |
-| Retry/rollback rate | Batch metadata/observability | Tách lỗi hệ thống khỏi lỗi dữ liệu |
-| Quarantine insert latency/errors | JDBC/DB | Đảm bảo cơ chế giữ bằng chứng hoạt động |
-| Outbox backlog và delivery age | Outbox/broker | Phát hiện việc sao chép quarantine bị trễ |
-| Replay success/failure/age | Replay job | Đánh giá xử lý hậu kiểm |
-| Business key duplicates/missing | Đích/reconciliation | Kiểm chứng restart đúng dữ liệu |
-| Quarantine OPEN age P95/P99 | Quarantine DB | Phát hiện tồn đọng không được xử lý |
-| Worker/partition duration | `JobRepository` | Phát hiện skew và nút thắt |
+| Unique quarantined records by reason/stage | Quarantine DB | Assess input quality |
+| Skip count and skip limit exceeded | `StepExecution` | Detect steps failing on threshold |
+| Parse error rate by source/file/version | Reader + manifest | Catch upstream schema drift |
+| Retry/rollback rate | Batch metadata/observability | Separate system errors from data errors |
+| Quarantine insert latency/errors | JDBC/DB | Ensure evidence-capture mechanism is healthy |
+| Outbox backlog and delivery age | Outbox/broker | Catch delayed quarantine replication |
+| Replay success/failure/age | Replay job | Evaluate post-run remediation |
+| Business key duplicates/missing | Target/reconciliation | Verify restart data accuracy |
+| Quarantine `OPEN` age P95/P99 | Quarantine DB | Spot unhandled backlogs |
+| Worker/partition duration | `JobRepository` | Spot skew and bottlenecks |
 
-Metric có `reason_code` đã chuẩn hóa; **không dùng raw exception message, business key hay file URI có độ đa dạng cực lớn làm label** vì vừa tăng cardinality vừa có thể lộ dữ liệu nhạy cảm.
+Metrics include standardized `reason_code`; **never use raw exception messages, business keys, or high-cardinality file URIs as labels**, as that explodes cardinality and risks leaking sensitive data.
 
-## 14. Hiệu năng: quarantine cũng có thể trở thành bottleneck
+## 14. Performance: Quarantine Can Become a Bottleneck Too
 
-Với job 20 triệu items, tỷ lệ lỗi 2%, có thể có 400.000 quarantine records. Nếu mỗi callback ghi một SQL insert riêng trong transaction, chi phí ghi/index/lock và `JobRepository` metadata có thể làm giảm throughput.
+In a 20-million-item job with a 2% error rate, there could be 400,000 quarantine records. If each callback issues a separate SQL insert inside a transaction, write/index/lock overhead and `JobRepository` metadata updates can degrade throughput.
 
-### Các lựa chọn tối ưu có điều kiện
+### Conditional Optimization Options
 
-1. Tối ưu index, bảng dữ liệu, connection pool và transaction trước khi tăng workers.
-2. Quarantine chỉ lưu **source key + reason code + pointer**, tránh chép payload lớn vào bảng hot path.
-3. Dùng **batch insert có transaction** nếu thiết kế callback/worker cho phép gom an toàn; không phá hợp đồng phải giữ lại bằng chứng khi chunk commit.
-4. Với nhiều sự kiện cần đưa ra hệ thống khác, dùng transactional outbox và relay theo batch.
-5. Dùng partitioning có `ExecutionContext` riêng để giảm shared mutable state, nhưng kiểm tra unique constraint contention trong quarantine DB.
-6. Có thể phân vùng bảng quarantine theo ngày/manifest nếu DB và retention cần; không tùy tiện thay đổi unique key toàn kỳ.
-7. Khi lỗi đột ngột tăng từ 0,1% lên 40%, **fail fast hoặc hold** theo chính sách thay vì ghi hàng triệu hàng lỗi và bão hòa database.
+1. Tune indexes, table layout, connection pools, and transactions before adding workers.
+2. Store only **source key + reason code + pointer** in quarantine, avoiding copying huge payloads into hot-path tables.
+3. Use **transactional batch inserts** if callback/worker design permits safe batching without breaking the contract to preserve evidence on chunk commit.
+4. For high event volume to external systems, use a transactional outbox with batched relaying.
+5. Use partitioning with isolated `ExecutionContext` to cut shared mutable state, while monitoring unique-constraint contention in the quarantine DB.
+6. Partition the quarantine table by date/manifest if DB and retention require; never casually alter period-wide unique keys.
+7. When errors suddenly jump from 0.1% to 40%, **fail fast or hold** per policy rather than inserting millions of error rows and saturating the database.
 
-**Không cache quarantine records vô hạn trong memory rồi flush ở `afterStep()`.** Worker có thể crash và `afterStep()` không chạy, làm mất mọi bằng chứng. Nếu phải buffer, buffer phải được gắn với transaction/checkpoint bền vững và có giới hạn rõ ràng.
+**Never buffer quarantine records unboundedly in memory to flush in `afterStep()`.** A worker can crash and `afterStep()` will not run, losing all evidence. Any buffering must be bound to durable transactions/checkpoints with explicit bounds.
 
-## 15. Bảo mật, retention và quyền truy cập
+## 15. Security, Retention, and Access Control
 
-Kho quarantine thường nguy hiểm về bảo mật hơn bảng dữ liệu hợp lệ vì chứa input chưa qua validation. Cần:
+Quarantine stores are often riskier than validated data tables because they hold unvalidated inputs and untrusted payloads. Enforce:
 
-- **Quyền tối thiểu:** chỉ ingest worker được insert; chỉ nhóm review có quyền đọc dữ liệu nhạy cảm, chỉ replay service được phát lại.
-- **Không thực thi nội dung quarantine:** JSON/CSV/log fragment chỉ là dữ liệu; không coi nó là SQL, shell, URL hay template đáng tin.
-- **Payload validation và giới hạn kích thước** để chống line cực dài, zip bomb, unexpected encoding.
-- **Encryption at rest/in transit**, audit người xem và người sửa.
-- **Retention** theo quy định nghiệp vụ/pháp lý; khi hết hạn cần dọn cả raw payload/pointer/outbox/replay artifacts tương ứng.
-- **Mã hóa/ẩn danh** các trường không cần thiết cho chẩn đoán, không copy toàn bộ stack trace chứa PII.
-- **Versioning** của rule/mapping/schema và công cụ correction, để replay có thể giải thích được vì sao kết quả thay đổi.
+- **Least privilege:** only ingest workers insert; only review groups read sensitive data; only replay services re-emit.
+- **Never execute quarantine content:** JSON/CSV/log fragments are pure data; never treat them as trusted SQL, shell commands, URLs, or templates.
+- **Payload validation and size caps** to guard against giant lines, zip bombs, or unexpected encodings.
+- **Encryption at rest/in transit**, auditing viewers and editors.
+- **Retention** per business/legal policy; upon expiration, purge associated raw payloads, pointers, outbox rows, and replay artifacts as well.
+- **Mask/redact** fields unnecessary for diagnosis; never copy entire stack traces containing PII.
+- **Versioning** of rules/mappings/schemas and correction tools so replays can explain why outcomes changed.
 
-Không được bỏ qua nghĩa vụ xóa dữ liệu cá nhân chỉ vì record đang ở trạng thái `OPEN` trong quarantine.
+Personal-data deletion obligations cannot be skipped merely because a record sits in quarantine in `OPEN` status.
 
-## 16. Những sai lầm thường gặp
+## 16. Common Mistakes
 
-| Ngộ nhận | Vấn đề thực tế | Hướng xử lý |
+| Misconception | Real Problem | How to Fix |
 | --- | --- | --- |
-| “Bật `skip(Exception.class)` là đủ.” | Che giấu DB outage và lỗi chương trình | Chỉ skip exception dữ liệu xác định |
-| “Một item skip chắc chắn có record quarantine.” | `skip` không tự lưu dữ liệu lỗi | Listener/dual-write/outbox có transaction |
-| “Processor trả null là skip.” | Đó là filter, không gọi `SkipListener` | Phân biệt filter/reject policy |
-| “Lỗi read sẽ có item trong callback.” | `onSkipInRead` chỉ nhận `Throwable` | Dùng source location/parse exception |
-| “`skipLimit(100)` là quota 100 cho toàn job phân vùng.” | Mỗi worker `StepExecution` áp dụng policy riêng | Reconciliation/gate cấp job |
-| “Có `StepExecutionId` thì khóa quarantine ổn định.” | Execution ID có thể đổi khi restart | Manifest + file version + source ref |
-| “Ghi quarantine bằng HTTP trong listener vẫn rollback theo JDBC.” | Side effect HTTP không cùng transaction | JDBC cùng DB hoặc outbox/idempotency |
-| “`REQUIRES_NEW` luôn an toàn hơn.” | Quarantine có thể commit dù chunk rollback | Đánh giá atomicity thật |
-| “Writer exception nào cũng đáng skip.” | Có thể là hạ tầng lỗi hoặc schema sai | Retry/fail theo taxonomy |
-| “Một file bị thay thế vẫn resume bằng saved line.” | Checkpoint không còn cùng input | Manifest/version/hash bất biến |
-| “Broker redelivery tương đương record mới.” | Có thể là cùng công việc đã commit | Business key/idempotency |
-| “Quarantine OPEN có thể replay liên tục đến khi được.” | Poison loop và tác dụng phụ trùng | Review/correct + retry budget |
-| “Job COMPLETED nghĩa dữ liệu đủ chuẩn publish.” | Có thể có nhiều skipped records | Quality gate + reconciliation |
-| “Chỉ cần log raw input cho dễ debug.” | Có thể làm lộ PII/credential | Sanitize, payload pointer, audit |
-| “Tăng worker thì quarantine không cần đo tải.” | Quarantine DB/index có thể nghẽn | Insert latency, pool, backlog, partition |
+| "Just enable `skip(Exception.class)`." | Masks DB outages and code bugs | Skip only explicit data exceptions |
+| "A skipped item guarantees a quarantine row." | `skip` does not automatically persist faulty records | Transactional listener/dual-write/outbox |
+| "Processor returning null is a skip." | That is a filter; `SkipListener` is not called | Separate filter vs. reject policies |
+| "Read errors provide the item in the callback." | `onSkipInRead` receives only `Throwable` | Use source location / parse exception |
+| "`skipLimit(100)` is a job-wide quota across partitions." | Each worker `StepExecution` applies its own policy | Job-level reconciliation/gate |
+| "Using `StepExecutionId` makes a stable quarantine key." | Execution IDs change on restart | Manifest + file version + source ref |
+| "HTTP quarantine writes in listener roll back with JDBC." | HTTP side effects are outside the transaction | Same-DB JDBC or outbox/idempotency |
+| "`REQUIRES_NEW` is always safer." | Quarantine may commit even if chunk rolls back | Evaluate true atomicity |
+| "Every writer exception deserves to be skipped." | May be infrastructure outage or bad schema | Retry/fail per taxonomy |
+| "A replaced file can resume using saved line numbers." | Checkpoint no longer matches the input | Immutable manifest/version/hash |
+| "Broker redelivery means a new record." | May be already-committed work | Business key / idempotency |
+| "`OPEN` quarantine can be replayed endlessly until it passes." | Poison loops and duplicate side effects | Review/correct + retry budget |
+| "Job `COMPLETED` means data is ready to publish." | Many records may have been skipped | Quality gate + reconciliation |
+| "Just log raw input to make debugging easy." | Risks leaking PII/credentials | Sanitize, payload pointers, audits |
+| "Scaling workers doesn't require measuring quarantine load." | Quarantine DB/indexes can saturate | Insert latency, pools, backlog, partitions |
 
-## 17. Bài thực hành: pipeline quarantine cho dữ liệu hóa đơn
+## 17. Practice Lab: Quarantine Pipeline for Invoice Data
 
-**Tình huống:** Một job nhập 4 triệu hóa đơn từ 40 file CSV qua tám partition. Khoảng 0,4% dòng lỗi parser hoặc quy tắc nghiệp vụ, một số lỗi database là tạm thời. Yêu cầu: không mất dấu bản ghi bị bỏ qua, restart an toàn, không ghi trùng, có quy trình review/replay và chỉ công bố nếu tổng lỗi không vượt giới hạn đã phê duyệt.
+**Scenario:** A job imports 4 million invoices from 40 CSV files across eight partitions. Roughly 0.4% of lines fail parsing or business rules, and some database errors are transient. Requirements: zero lost trace of skipped records, safe restart, zero duplicate writes, a review/replay workflow, and publish only if total errors stay within approved limits.
 
-Thực hiện:
+Implementation steps:
 
-1. **Manifest:** đóng băng 40 file theo `manifestId`, mỗi file có `fileId`/checksum/version/format và một partition name ổn định.
-2. **Schema:** tạo `batch_quarantine_record` cùng unique key ở mục 6. Tạo bảng `invoice_validated` với unique business key phù hợp.
-3. **Parse errors:** thêm dòng CSV có amount không parse được. Bật `skip(FlatFileParseException.class)` và kiểm tra `onSkipInRead` lưu `fileId + lineNumber`.
-4. **Business validation:** thêm invoice có amount âm hoặc thiếu customerId. Dùng `InvalidInvoiceException` và `onSkipInProcess` để lưu recordId/reasonCode.
-5. **Lỗi hạ tầng:** ngắt database tạm thời. Kiểm tra job **không skip toàn bộ DB errors** và không báo xanh giả.
-6. **Skip limit:** đặt `skipLimit(10)` và tạo 11 lỗi trong một partition; xác minh worker `FAILED` và các chunk đã commit vẫn tồn tại.
-7. **Transaction:** làm callback insert quarantine ném lỗi sau khi writer đã chạy nhưng trước commit; xác nhận chunk rollback hoặc step fail phù hợp, không silently skip.
-8. **Crash:** kill worker ngay sau commit và trước reply trong mô hình remote; restart với cùng manifest. Xác nhận unique quarantine keys và business keys không tăng trùng.
-9. **Scope:** chạy tám partition cùng lúc, kiểm tra listener/reader `@StepScope` dùng đúng fileId, không ghi chéo source reference.
-10. **Filter:** cho processor trả `null` với bản ghi test; xác nhận `filterCount` tăng mà quarantine không tăng nếu đó là chính sách.
-11. **Quality gate:** tổng hợp số distinct source records bị quarantine so với input manifest. Hold publish khi có reason nghiêm trọng, dù tổng skip thấp.
-12. **Replay:** sửa một record thiếu customerId thành correction event có `correctionId`, chạy replay riêng, đối chiếu kết quả và chuyển `OPEN → REPLAYED → CLOSED` có audit.
-13. **Mất reply:** giả lập worker đã ghi quarantine rồi broker mất reply. Kiểm tra redelivery không tạo duplicate và không tự mở một JobInstance mới.
-14. **Benchmark:** so sánh 4/8/16 workers, chunk 100/500/1000; đo item/s, quarantine insert latency, DB lock wait, retry, heap và thời gian reconciliation.
+1. **Manifest:** freeze the 40 files under `manifestId`, each with `fileId`/checksum/version/format and a stable partition name.
+2. **Schema:** create `batch_quarantine_record` with the unique key from Section 6. Create `invoice_validated` with an appropriate unique business key.
+3. **Parse errors:** add CSV lines with unparseable amounts. Enable `skip(FlatFileParseException.class)` and verify `onSkipInRead` saves `fileId + lineNumber`.
+4. **Business validation:** add invoices with negative amounts or missing `customerId`. Use `InvalidInvoiceException` and `onSkipInProcess` to store `recordId`/`reasonCode`.
+5. **Infrastructure failure:** temporarily disconnect the database. Verify the job **does not skip all DB errors** and does not report false green.
+6. **Skip limit:** set `skipLimit(10)` and seed 11 errors in one partition; confirm the worker becomes `FAILED` and previously committed chunks remain intact.
+7. **Transactions:** force the quarantine insert callback to throw after the writer runs but before commit; confirm the chunk rolls back or the step fails cleanly without silent skipping.
+8. **Crash:** kill a worker right after commit and before reply in a remote model; restart with the same manifest. Verify unique quarantine keys and business keys do not duplicate.
+9. **Scope:** run eight partitions concurrently; verify `@StepScope` listeners/readers use their exact `fileId` with no cross-partition source reference leaks.
+10. **Filter:** have the processor return `null` on test records; confirm `filterCount` increments while quarantine does not, if that is the policy.
+11. **Quality gate:** aggregate distinct quarantined source records against the input manifest. Hold publication when severe reasons appear, even if total skips are low.
+12. **Replay:** fix a missing-`customerId` record via a correction event with `correctionId`, run a separate replay, reconcile results, and transition `OPEN → REPLAYED → CLOSED` with audits.
+13. **Lost reply:** simulate a worker writing quarantine and the broker dropping the reply. Verify redelivery produces no duplicates and does not open a new `JobInstance`.
+14. **Benchmark:** compare 4/8/16 workers and chunks of 100/500/1000; measure items/s, quarantine insert latency, DB lock waits, retries, heap, and reconciliation time.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. `skip` và quarantine khác nhau ở đâu? Vì sao skip có thể được phép nhưng publish không được phép?
-2. Khi nào nên `retry` thay vì `skip` và quarantine?
-3. `onSkipInRead` có nhận input item không? Với malformed CSV, làm sao xác định source record?
-4. Vì sao `ItemProcessor.return null` không kích hoạt `onSkipInProcess`?
-5. `skipLimit(100)` trong 16 partition có phải một budget toàn job là 100 không?
-6. Vì sao khóa quarantine không nên chỉ dựa trên `StepExecutionId` hay JMS delivery ID?
-7. Nếu quarantine DAO dùng `REQUIRES_NEW` và chunk rollback, dấu vết nào có thể sai?
-8. Nếu phải gửi quarantine sang object storage, outbox giúp giảm những cửa sổ lỗi nào?
-9. Tại sao `onSkipInWrite` không nên được dùng để bỏ qua mọi `DataAccessException`?
-10. Một lần restart có thể gọi lại writer/processor thế nào, và vì sao vẫn cần idempotency?
-11. Vì sao không được replay một record đã được sửa bằng cách âm thầm đổi file snapshot cũ?
-12. Cách tính `quarantineRate` nào tránh đếm trùng qua retry/restart?
-13. Những metric nào cho thấy quarantine DB trở thành điểm nghẽn của hệ phân tán?
-14. Quyền truy cập, redaction và retention nào đặc biệt quan trọng với dữ liệu bị cách ly?
+1. How do `skip` and quarantine differ? Why might skipping be allowed while publishing is blocked?
+2. When should you `retry` rather than `skip` and quarantine?
+3. Does `onSkipInRead` receive the input item? With malformed CSVs, how do you identify the source record?
+4. Why does `ItemProcessor` returning `null` not trigger `onSkipInProcess`?
+5. Is `skipLimit(100)` across 16 partitions a job-wide budget of 100?
+6. Why should quarantine keys never rely solely on `StepExecutionId` or JMS delivery IDs?
+7. If a quarantine DAO uses `REQUIRES_NEW` and the chunk rolls back, what audit trail becomes inaccurate?
+8. If quarantine must go to object storage, which failure windows does an outbox narrow?
+9. Why should `onSkipInWrite` not be used to skip arbitrary `DataAccessException` errors?
+10. How can a restart re-invoke writers/processors, and why is idempotency still necessary?
+11. Why must you never replay a fixed record by silently editing the old snapshot file?
+12. How do you calculate `quarantineRate` without double-counting across retries/restarts?
+13. Which metrics indicate the quarantine DB is becoming a distributed bottleneck?
+14. Which access controls, redactions, and retention rules are especially important for quarantined data?
 
-## 18. Tài liệu tham khảo
+## 18. References
 
 - [Spring Batch 5.2 — Configuring Skip Logic](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing/configuring-skip.html).
 - [Spring Batch 5.2 — Configuring Retry Logic](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing/retry-logic.html).
@@ -972,4 +972,4 @@ Thực hiện:
 - [Spring Batch 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html).
 - [Spring Batch 5.2 — FlatFileItemReader](https://docs.spring.io/spring-batch/reference/5.2/readers-and-writers/flat-files/file-item-reader.html).
 
-**Ghi nhớ:** Quarantine dữ liệu lỗi là **quy trình có transaction, danh tính nguồn và vòng đời xử lý**, không phải chỉ một dòng `skip(...)`. Spring Batch `SkipListener` giúp ghi nhận record được phép bỏ qua; muốn restart và scale đáng tin cậy cần source key ổn định, quarantine insert idempotent, phân loại exception hẹp, quality gate toàn job và replay có audit. Khi worker hoặc broker lỗi, hãy đối chiếu `JobRepository`, dữ liệu nghiệp vụ và quarantine thực tế trước khi phát lại; ưu tiên giữ dấu vết đầy đủ hơn một trạng thái “job xanh” nhưng không giải thích được bản ghi đã mất.
+**Key Takeaway:** Quarantining faulty data is a **workflow with transactions, source identity, and lifecycle management**, not a single `skip(...)` line. Spring Batch `SkipListener` captures records permitted to be skipped; reliable restarts and scaling require stable source keys, idempotent quarantine inserts, narrow exception classification, a job-wide quality gate, and audited replays. When a worker or broker fails, reconcile `JobRepository`, business data, and actual quarantine rows before replaying; prioritize preserving complete trails over a "green job" status that cannot account for missing records.

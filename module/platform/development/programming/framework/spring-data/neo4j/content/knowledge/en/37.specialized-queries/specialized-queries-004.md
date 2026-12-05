@@ -1,28 +1,28 @@
-# Full-text search qua Cypher và ánh xạ kết quả cùng điểm số
+# Full-Text Search via Cypher and Mapping Results with Scores
 
-Ứng dụng thường cần tìm nội dung theo từ khóa trong tiêu đề, mô tả hoặc văn bản dài. Truy vấn `CONTAINS` hay so khớp chuỗi thông thường phù hợp với một số điều kiện đơn giản, nhưng không phân tích văn bản thành token và không xếp hạng kết quả theo mức độ liên quan. Neo4j cung cấp **full-text index** dựa trên Apache Lucene để tìm kiếm từ đã được phân tích và trả về `score` cho từng kết quả.
+Applications frequently need to search content by keywords in titles, descriptions, or long-form text. `CONTAINS` queries or standard string matching work for simple conditions, but they do not tokenize text and do not rank results by relevance. Neo4j provides **full-text indexes** backed by Apache Lucene to search analyzed terms and return a `score` for each hit.
 
-Trong Spring Data Neo4j, có thể gọi full-text search bằng Cypher rồi ánh xạ cả node và điểm số thành DTO. Bài học này sử dụng `SEARCH` clause của Cypher 25 làm cú pháp hiện hành, đồng thời trình bày procedure cũ để tương thích với Neo4j trước 2026.09 hoặc ứng dụng vẫn dùng Cypher 5.
+In Spring Data Neo4j, you can invoke full-text search via Cypher and map both the node and the score into a DTO. This lesson uses the Cypher 25 `SEARCH` clause as the current syntax, while also showing the legacy procedure for compatibility with Neo4j versions prior to 2026.09 or applications still using Cypher 5.
 
-## 1. Full-text index giải quyết vấn đề gì?
+## 1. What Problem Does a Full-Text Index Solve?
 
-Full-text index lập chỉ mục các property kiểu `STRING` hoặc danh sách `STRING` trên node và relationship. Nếu property là danh sách chuỗi, từng phần tử được phân tích riêng và token vẫn gắn với property đó. Lucene phân tích nội dung thành token, nhờ đó truy vấn có thể tìm từ xuất hiện bên trong văn bản thay vì yêu cầu toàn bộ property bằng chuỗi đầu vào.
+A full-text index indexes `STRING` properties or `STRING` lists on nodes and relationships. If a property is a list of strings, each element is analyzed separately while tokens remain associated with that property. Lucene analyzes the content into tokens, allowing queries to find words appearing inside text rather than requiring the entire property to match the input string.
 
-Ví dụ một bài viết có tiêu đề `Graph databases for recommendation systems` có thể được tìm bằng từ khóa `recommendation`, dù từ khóa không phải toàn bộ giá trị của `title`.
+For example, an article titled `Graph databases for recommendation systems` can be found with the keyword `recommendation`, even though that keyword is not the entire `title` value.
 
-Phân biệt một số kiểu index:
+Distinguishing between index types:
 
-| Kiểu index | Mục đích | Ví dụ phù hợp |
+| Index Type | Purpose | Suitable Example |
 |---|---|---|
-| Range index | Tìm theo giá trị, so sánh, prefix hoặc sắp xếp theo property | `status = 'PUBLISHED'`, `createdAt > ...` |
-| Text index | Một số phép so khớp chuỗi như exact, prefix, contains hoặc suffix | Tìm chuỗi con theo property |
-| Full-text index | Tìm kiếm từ đã tokenize, hỗ trợ cú pháp truy vấn Lucene và relevance score | Tìm bài viết theo từ khóa trong title, summary và content |
+| Range index | Exact value lookup, comparison, prefix, or sorting by property | `status = 'PUBLISHED'`, `createdAt > ...` |
+| Text index | String matching operations such as exact, prefix, contains, or suffix | Substring search on a property |
+| Full-text index | Tokenized word search, supporting Lucene query syntax and relevance scores | Searching articles by keywords across title, summary, and content |
 
-Full-text index không được Cypher planner tự động chọn như range index. Truy vấn phải chỉ rõ index thông qua `SEARCH` hoặc procedure full-text tương ứng. Kết quả có thêm điểm số liên quan để xếp hạng.
+Full-text indexes are not automatically selected by the Cypher planner like range indexes. A query must explicitly specify the index via `SEARCH` or the corresponding full-text procedure. Results include a relevance score for ranking.
 
-## 2. Tạo full-text index cho node
+## 2. Creating a Full-Text Index for Nodes
 
-Giả sử ứng dụng có node `Article` với các property `title`, `summary` và `content`. Tạo một index có tên ổn định:
+Suppose an application has `Article` nodes with `title`, `summary`, and `content` properties. Create an index with a stable name:
 
 ```cypher
 CREATE FULLTEXT INDEX articleSearch IF NOT EXISTS
@@ -30,11 +30,11 @@ FOR (article:Article)
 ON EACH [article.title, article.summary, article.content];
 ```
 
-`ON EACH` cho phép một full-text index lập chỉ mục nhiều property. Node `Article` có ít nhất một property được lập chỉ mục sẽ tham gia index theo quy tắc của full-text index.
+`ON EACH` lets a single full-text index cover multiple properties. Any `Article` node that has at least one indexed property participates in the index according to full-text index rules.
 
-Tên index `articleSearch` sẽ được dùng khi truy vấn. Hãy đặt tên theo chức năng và quản lý câu lệnh tạo index trong migration/schema deployment của dự án. SDN không tự tạo full-text index chỉ vì entity có `@Node` hoặc một property dạng `String`.
+The index name `articleSearch` is used when querying. Name it according to its purpose and manage index creation statements in your project's schema migrations or deployment scripts. SDN does not automatically create full-text indexes merely because an entity has `@Node` or a `String` property.
 
-Có thể cấu hình analyzer trong `OPTIONS`:
+You can configure an analyzer in `OPTIONS`:
 
 ```cypher
 CREATE FULLTEXT INDEX articleSearch IF NOT EXISTS
@@ -47,19 +47,19 @@ OPTIONS {
 };
 ```
 
-Ví dụ dùng analyzer `english` phù hợp khi văn bản chủ yếu là tiếng Anh và muốn analyzer xử lý stop words/ngôn ngữ đó. Nếu dữ liệu đa ngôn ngữ, cần chọn analyzer phù hợp với ngôn ngữ thực tế; không mặc định analyzer tiếng Anh cho nội dung tiếng Việt. Khi không chỉ định, Neo4j dùng analyzer mặc định `standard-no-stop-words`.
+Using the `english` analyzer is appropriate when the text is primarily English and you want the analyzer to handle English stop words and language rules. If the data is multilingual, choose an analyzer appropriate for the actual language; do not default to the English analyzer for Vietnamese content. When unspecified, Neo4j uses the default `standard-no-stop-words` analyzer.
 
-Danh sách analyzer có thể xem bằng:
+Available analyzers can be listed with:
 
 ```cypher
 CALL db.index.fulltext.listAvailableAnalyzers();
 ```
 
-Analyzer được áp dụng cho cả nội dung lúc lập chỉ mục và query string. Vì vậy, cùng một từ có thể được chuẩn hóa hoặc tách token theo quy tắc của analyzer.
+The analyzer is applied both to content during indexing and to the query string. Therefore, the same word may be normalized or tokenized according to the analyzer's rules.
 
-## 3. Tạo full-text index cho relationship
+## 3. Creating a Full-Text Index for Relationships
 
-Full-text search cũng áp dụng cho property trên relationship. Ví dụ ứng dụng lưu nội dung bình luận trong relationship `COMMENTED`:
+Full-text search also applies to relationship properties. For example, an application storing comment text on a `COMMENTED` relationship:
 
 ```cypher
 CREATE FULLTEXT INDEX commentMessageSearch IF NOT EXISTS
@@ -67,7 +67,7 @@ FOR ()-[comment:COMMENTED]-()
 ON EACH [comment.message];
 ```
 
-Index này tìm trong property `message` của relationship `COMMENTED`. Khi truy vấn, kết quả có thể gồm relationship và score:
+This index searches the `message` property of `COMMENTED` relationships. When querying, results can include the relationship and score:
 
 ```cypher
 MATCH ()-[comment:COMMENTED]-()
@@ -83,23 +83,23 @@ RETURN type(comment) AS relationshipType,
 ORDER BY score DESC;
 ```
 
-Full-text node index và relationship index có cùng ý tưởng về tokenization và scoring, nhưng index name phải trỏ đúng loại entity đã được lập chỉ mục.
+Full-text node indexes and relationship indexes share the same tokenization and scoring concepts, but the index name must point to the entity type that was indexed.
 
-## 4. Kiểm tra trạng thái index trước khi truy vấn
+## 4. Checking Index State Before Querying
 
-Sau khi tạo, full-text index cần thời gian để populate. Trong lúc trạng thái là `POPULATING`, index chưa sẵn sàng để sử dụng. Kiểm tra bằng:
+After creation, a full-text index needs time to populate. While its state is `POPULATING`, the index is not ready for use. Check with:
 
 ```cypher
 SHOW FULLTEXT INDEXES;
 ```
 
-Các cột hữu ích gồm `name`, `state`, `populationPercent`, `entityType`, `labelsOrTypes` và `properties`. Chỉ đưa truy vấn vào luồng sử dụng khi index có trạng thái `ONLINE`.
+Useful columns include `name`, `state`, `populationPercent`, `entityType`, `labelsOrTypes`, and `properties`. Only route queries to use the index once its state is `ONLINE`.
 
-Nếu index chưa `ONLINE`, kiểm tra lỗi populate và quyền tạo index. Đừng nhầm việc câu lệnh `CREATE FULLTEXT INDEX` trả về thành công với việc index đã hoàn tất populate.
+If the index is not `ONLINE`, check for population errors and index creation permissions. Do not confuse a `CREATE FULLTEXT INDEX` statement returning successfully with the index having finished populating.
 
-## 5. Truy vấn bằng SEARCH clause trong Cypher 25
+## 5. Querying with the SEARCH Clause in Cypher 25
 
-Từ Neo4j 2026.09, cách được ưu tiên để truy vấn full-text index là `SEARCH` clause của Cypher 25:
+Starting in Neo4j 2026.09, the preferred way to query a full-text index is the Cypher 25 `SEARCH` clause:
 
 ```cypher
 MATCH (article:Article)
@@ -113,35 +113,35 @@ RETURN article, score
 ORDER BY score DESC, article.slug ASC;
 ```
 
-Các thành phần chính:
+Key parts:
 
-1. `MATCH (article:Article)` khai báo node variable sẽ được tìm kiếm.
-2. `SEARCH article IN (...)` yêu cầu Neo4j tìm node qua full-text index.
-3. `FULLTEXT INDEX articleSearch` chọn index đã tạo.
-4. `FOR $term` truyền query string vào index.
-5. `LIMIT $limit` giới hạn số kết quả được lấy từ full-text search.
-6. `SCORE AS score` đặt tên cho điểm số liên quan được trả về.
-7. `RETURN article, score` trả node cùng score để tầng ứng dụng ánh xạ.
+1. `MATCH (article:Article)` declares the node variable to be searched.
+2. `SEARCH article IN (...)` instructs Neo4j to look up nodes via the full-text index.
+3. `FULLTEXT INDEX articleSearch` selects the created index.
+4. `FOR $term` passes the query string to the index.
+5. `LIMIT $limit` limits the number of results retrieved from the full-text search.
+6. `SCORE AS score` names the returned relevance score.
+7. `RETURN article, score` returns the node along with its score for the application layer to map.
 
-Full-text index trả kết quả theo thứ tự score giảm dần. `ORDER BY score DESC` làm thứ tự rõ ràng trong query; thêm `article.slug` làm tiêu chí phụ để thứ tự ổn định khi hai kết quả có score bằng nhau.
+A full-text index returns results in descending score order. `ORDER BY score DESC` makes the ordering explicit in the query; adding `article.slug` as a tiebreaker keeps ordering deterministic when two results have equal scores.
 
-Tham số `$term` và `$limit` cần được bind như tham số Cypher. Tên full-text index là thành phần schema trong câu lệnh và nên được giữ cố định trong query, không nối trực tiếp một chuỗi tùy ý từ request vào cú pháp Cypher.
+The `$term` and `$limit` parameters must be bound as Cypher parameters. The full-text index name is a schema element in the statement and should be kept fixed in the query rather than concatenating arbitrary strings from requests into Cypher syntax.
 
-## 6. Cú pháp tìm kiếm Lucene
+## 6. Lucene Search Syntax
 
-Full-text query string được phân tích theo cú pháp Lucene. Một vài dạng phổ biến:
+Full-text query strings are parsed using Lucene syntax. Several common forms:
 
-| Query string | Ý nghĩa |
+| Query String | Meaning |
 |---|---|
-| `graph database` | Tìm các token tương ứng với những từ trong query |
-| `"graph database"` | Tìm cụm từ theo thứ tự token đã chỉ định |
-| `graph AND database` | Yêu cầu cả hai term |
-| `graph OR database` | Chấp nhận một trong hai term |
-| `graph NOT legacy` | Loại kết quả chứa term bị phủ định theo cú pháp Lucene |
-| `title:recommendation` | Giới hạn tìm kiếm vào property `title` nếu property đó thuộc index |
-| `title:"graph database"` | Tìm cụm từ trong property `title` |
+| `graph database` | Searches for tokens matching the words in the query |
+| `"graph database"` | Phrase search matching tokens in the specified order |
+| `graph AND database` | Requires both terms |
+| `graph OR database` | Matches either term |
+| `graph NOT legacy` | Excludes results containing the negated term per Lucene syntax |
+| `title:recommendation` | Restricts search to the `title` property if that property is in the index |
+| `title:"graph database"` | Searches for a phrase within the `title` property |
 
-Ví dụ truy vấn cụm từ:
+Example of a phrase query:
 
 ```cypher
 MATCH (article:Article)
@@ -154,13 +154,13 @@ SCORE AS score
 RETURN article.title AS title, score;
 ```
 
-Các analyzer phổ biến, bao gồm analyzer mặc định, thường chuẩn hóa token về chữ thường. Vì vậy, tìm kiếm full-text thường không phân biệt hoa/thường. Đây là tìm kiếm theo token đã phân tích, không phải so sánh chính xác toàn bộ property.
+Common analyzers, including the default analyzer, typically normalize tokens to lowercase. Therefore, full-text search is generally case-insensitive. It searches analyzed tokens rather than performing an exact comparison against the entire property.
 
-Nếu ứng dụng chỉ muốn ô tìm kiếm văn bản thông thường, hãy quyết định rõ có cho phép người dùng nhập cú pháp Lucene như `AND`, `OR`, dấu ngoặc kép và tiền tố property hay không. Parameter binding ngăn dữ liệu đầu vào trở thành cú pháp Cypher, nhưng query string vẫn được diễn giải theo ngôn ngữ Lucene.
+If the application only wants a plain text search box, decide explicitly whether users are allowed to enter Lucene syntax such as `AND`, `OR`, quotation marks, and property prefixes. Parameter binding prevents input from becoming Cypher syntax, but the query string is still interpreted according to the Lucene query language.
 
-## 7. Procedure cũ cho Neo4j trước 2026.09 hoặc Cypher 5
+## 7. Legacy Procedures for Neo4j Before 2026.09 or Cypher 5
 
-Với Neo4j trước 2026.09 hoặc ứng dụng dùng Cypher 5, có thể truy vấn bằng procedure:
+For Neo4j versions prior to 2026.09 or applications using Cypher 5, you can query using a procedure:
 
 ```cypher
 CALL db.index.fulltext.queryNodes(
@@ -173,12 +173,12 @@ RETURN node AS article, score
 ORDER BY score DESC;
 ```
 
-Procedure trả hai cột chính:
+The procedure returns two main columns:
 
-- `node`: node khớp truy vấn full-text.
-- `score`: điểm số Lucene thể hiện mức độ liên quan của node với query string.
+- `node`: the node matching the full-text query.
+- `score`: the Lucene score indicating how relevant the node is to the query string.
 
-Có thể dùng procedure tương ứng cho relationship index:
+The corresponding procedure can be used for a relationship index:
 
 ```cypher
 CALL db.index.fulltext.queryRelationships(
@@ -191,11 +191,11 @@ RETURN relationship.message AS message, score
 ORDER BY score DESC;
 ```
 
-Lưu ý phiên bản: trong Cypher 25, `db.index.fulltext.queryNodes()` và `db.index.fulltext.queryRelationships()` đã bị deprecated từ Neo4j 2026.10 để chuyển sang `SEARCH`. Chúng vẫn là lựa chọn tương thích cho các phiên bản cũ và Cypher 5; với triển khai mới trên Cypher 25, ưu tiên `SEARCH`.
+Version note: in Cypher 25, `db.index.fulltext.queryNodes()` and `db.index.fulltext.queryRelationships()` were deprecated starting in Neo4j 2026.10 in favor of `SEARCH`. They remain a compatible option for older versions and Cypher 5; for new deployments on Cypher 25, prefer `SEARCH`.
 
-## 8. Entity Article trong Spring Data Neo4j
+## 8. The Article Entity in Spring Data Neo4j
 
-Tạo entity có các property được lập chỉ mục:
+Create an entity with the indexed properties:
 
 ```java
 import org.springframework.data.annotation.Version;
@@ -243,11 +243,11 @@ public class Article {
 }
 ```
 
-Ví dụ dùng `slug` làm ID do ứng dụng cấp. `@Version` kiểu `Long` giúp SDN nhận diện entity mới và kiểm soát cập nhật cạnh tranh. Field version để `null` trên object mới và do SDN quản lý; không tự gán version trong service.
+This example uses an application-assigned `slug` as the ID. `@Version` of type `Long` helps SDN detect new entities and control concurrent updates. Leave the version field `null` on new objects so SDN manages it; do not assign the version manually in services.
 
-## 9. Ánh xạ node và score bằng DTO projection
+## 9. Mapping the Node and Score with a DTO Projection
 
-Kết quả full-text search có hai phần khác bản chất: entity `Article` và score được tính trong lúc truy vấn. Không nên thêm `score` thành property lưu trữ của entity chỉ để nhận kết quả tìm kiếm. Hãy dùng DTO riêng:
+Full-text search results consist of two distinct things: the `Article` entity and the query-time `score`. Do not add `score` as a persisted property on the entity just to hold search results. Use a dedicated DTO:
 
 ```java
 public record ArticleSearchHit(
@@ -258,9 +258,9 @@ public record ArticleSearchHit(
 ) {}
 ```
 
-DTO giữ các trường cần hiển thị và score của lần tìm kiếm. Với DTO projection của Spring Data Neo4j, các property domain được lấy từ node; các property bổ sung như `score` được lấy từ record truy vấn. Tên property/alias phải khớp chính xác.
+The DTO holds the display fields and the score for that search. With Spring Data Neo4j DTO projections, domain properties are extracted from the node, while additional properties like `score` are extracted from the query record. Property names and aliases must match exactly.
 
-Khai báo repository:
+Repository declaration:
 
 ```java
 import java.util.List;
@@ -291,13 +291,13 @@ public interface ArticleRepository extends Neo4jRepository<Article, String> {
 }
 ```
 
-`ArticleRepository` có domain type là `Article`, còn phương thức tìm kiếm trả về `ArticleSearchHit`. SDN dùng node `article` để ánh xạ các property domain và lấy `score` từ cột bổ sung trong record. Đặt tên `score` trong `SCORE AS score` trùng với component `score` của record.
+`ArticleRepository` has domain type `Article`, while the search method returns `ArticleSearchHit`. SDN uses the `article` node to map domain properties and reads `score` from the extra column in the record. Name `score` in `SCORE AS score` to match the `score` component of the record.
 
-Nếu repository cần tương thích Neo4j cũ/Cypher 5, thay phần query bằng procedure `db.index.fulltext.queryNodes(...) YIELD node, score` và trả `node AS article, score`. DTO projection vẫn theo nguyên tắc tên property và alias tương ứng.
+If the repository needs compatibility with older Neo4j versions/Cypher 5, replace the query body with `db.index.fulltext.queryNodes(...) YIELD node, score` and return `node AS article, score`. The DTO projection follows the exact same property-name and alias matching rule.
 
-## 10. Tự ánh xạ record bằng Neo4jClient
+## 10. Custom Record Mapping with Neo4jClient
 
-Khi muốn kiểm soát rõ từng cột kết quả hoặc không cần hydrate entity đầy đủ, có thể dùng `Neo4jClient`. Ví dụ này trả các trường phẳng thay vì trả node:
+When you want explicit control over every result column or do not need full entity hydration, use `Neo4jClient`. This example returns flat fields instead of returning the node:
 
 ```java
 import java.util.Collection;
@@ -345,30 +345,30 @@ public class ArticleSearchDao {
 }
 ```
 
-Ở cách này:
+In this approach:
 
-1. Cypher trả các cột `slug`, `title`, `summary` và `score`.
-2. `.bind(...).to(...)` truyền tham số riêng khỏi chuỗi query.
-3. `fetchAs(ArticleSearchHit.class)` khai báo kiểu kết quả.
-4. `mappedBy(...)` đọc từng `Record` và tạo DTO.
-5. `all()` thực thi query và trả collection kết quả.
+1. Cypher returns the columns `slug`, `title`, `summary`, and `score`.
+2. `.bind(...).to(...)` passes parameters separately from the query string.
+3. `fetchAs(ArticleSearchHit.class)` declares the result type.
+4. `mappedBy(...)` reads each `Record` and constructs the DTO.
+5. `all()` executes the query and returns the result collection.
 
-`Neo4jClient` không tự biến các cột phẳng này thành entity graph. Ứng dụng chịu trách nhiệm ánh xạ alias, kiểu dữ liệu và null. Đây là lựa chọn phù hợp cho read model hoặc kết quả tổng hợp cần cấu trúc riêng.
+`Neo4jClient` does not automatically turn these flat columns into an entity graph. The application is responsible for mapping aliases, data types, and nulls. This is a strong fit for read models or aggregated results needing a custom shape.
 
-## 11. Chọn DTO projection hay Neo4jClient?
+## 11. Choosing DTO Projection or Neo4jClient?
 
-| Nhu cầu | Lựa chọn phù hợp | Lý do |
+| Need | Suitable Choice | Reason |
 |---|---|---|
-| Trả entity cùng một vài giá trị tính toán như score | Repository `@Query` + DTO projection | SDN dùng domain mapping và lấy property bổ sung từ record |
-| Chỉ trả một số cột cho màn hình tìm kiếm | `Neo4jClient` + DTO mapper | Kiểm soát chính xác cột, alias và null |
-| Cần xử lý record phức tạp hoặc kết hợp nhiều loại dữ liệu | `Neo4jClient` | Tự kiểm soát toàn bộ mapping |
-| Query trả entity đầy đủ theo domain model | Repository hoặc `Neo4jTemplate` | Tận dụng mapping metadata của SDN |
+| Return an entity along with computed values like score | Repository `@Query` + DTO projection | SDN uses domain mapping and takes extra properties from the record |
+| Return only a few columns for a search screen | `Neo4jClient` + DTO mapper | Exact control over columns, aliases, and nulls |
+| Handle complex records or combine multiple data types | `Neo4jClient` | Full manual control over mapping |
+| Query returning full entities per the domain model | Repository or `Neo4jTemplate` | Leverages SDN's mapping metadata |
 
-Không nên dùng `score` như một property của `Article` vì score phụ thuộc query string và index tại thời điểm tìm kiếm. Một article có thể có score khác nhau ở hai truy vấn khác nhau.
+Do not make `score` a property of `Article` because the score depends on the query string and index at search time. One article can receive different scores in two different queries.
 
-## 12. Phân trang và giới hạn kết quả
+## 12. Pagination and Limiting Results
 
-Full-text search thường cần trả về top kết quả thay vì toàn bộ node phù hợp. `SEARCH` clause hỗ trợ `SKIP`/`OFFSET` và `LIMIT` ngay trong phần chọn kết quả:
+Full-text search typically needs to return top results rather than every matching node. The `SEARCH` clause supports `SKIP`/`OFFSET` and `LIMIT` directly inside the search specification:
 
 ```cypher
 MATCH (article:Article)
@@ -383,7 +383,7 @@ RETURN article, score
 ORDER BY score DESC, article.slug ASC;
 ```
 
-Với procedure cũ, truyền `skip` và `limit` trong options map:
+With the legacy procedure, pass `skip` and `limit` in the options map:
 
 ```cypher
 CALL db.index.fulltext.queryNodes(
@@ -396,27 +396,27 @@ RETURN node AS article, score
 ORDER BY score DESC;
 ```
 
-Giới hạn kết quả ở phía full-text search giúp tránh tải một tập node quá lớn về ứng dụng. Khi phân trang sâu, cân nhắc chi phí của `SKIP` và yêu cầu ổn định thứ tự. Nếu nhiều kết quả có cùng score, thêm một property ổn định như `slug` vào `ORDER BY`.
+Limiting results inside the full-text search avoids loading an overly large set of nodes into the application. When paginating deeply, weigh the cost of `SKIP` and ensure stable ordering. If multiple results have the same score, add a stable property like `slug` to `ORDER BY`.
 
-## 13. Hiểu đúng relevance score
+## 13. Understanding Relevance Scores Properly
 
-`score` là điểm liên quan do Lucene tính dựa trên query và nội dung đã được analyzer xử lý. Giá trị càng cao thường biểu thị kết quả phù hợp hơn trong tập kết quả của lần tìm kiếm đó.
+`score` is a relevance score computed by Lucene based on the query and the analyzer-processed content. A higher value generally indicates a more relevant match within that specific search's result set.
 
-Không diễn giải score như xác suất đúng hoặc phần trăm tương đồng. Score không bị giới hạn trong khoảng 0 đến 1 và không phải điểm chất lượng nghiệp vụ đã được chuẩn hóa.
+Do not interpret the score as a probability of correctness or a similarity percentage. Scores are not bounded between 0 and 1 and are not normalized business quality ratings.
 
-Một số nguyên tắc khi sử dụng:
+Guidelines for using scores:
 
-- Dùng score để sắp xếp kết quả trong cùng truy vấn full-text.
-- Không so sánh trực tiếp score giữa hai query string khác nhau.
-- Không mặc định score của hai index/analyzer khác nhau có cùng thang đo.
-- Không so sánh raw full-text score với vector similarity score nếu chưa có bước chuẩn hóa/ranking riêng.
-- Nếu kết hợp nhiều nguồn kết quả, hãy xếp hạng từng nguồn độc lập hoặc dùng thuật toán hợp nhất thứ hạng phù hợp.
+- Use scores to rank results within the same full-text query.
+- Do not directly compare scores between two different query strings.
+- Do not assume scores from two different indexes/analyzers share the same scale.
+- Do not compare raw full-text scores with vector similarity scores without a dedicated normalization/reranking step.
+- If combining multiple result sources, rank each source independently or use an appropriate rank-fusion algorithm.
 
-Score hữu ích để xếp thứ tự và hiển thị mức độ phù hợp tương đối. Nếu giao diện cần nhãn như “rất phù hợp” hoặc “có thể liên quan”, hãy hiệu chỉnh ngưỡng dựa trên dữ liệu thực tế thay vì chọn ngưỡng tùy ý.
+Scores are useful for ordering and displaying relative relevance. If the UI needs labels like "highly relevant" or "possibly related," calibrate thresholds using real data rather than picking arbitrary cutoffs.
 
-## 14. Cập nhật dữ liệu và eventual consistency
+## 14. Data Updates and Eventual Consistency
 
-Mặc định, cập nhật full-text index được thực hiện đồng bộ trong quá trình commit transaction. Có thể cấu hình:
+By default, full-text index updates are performed synchronously during transaction commit. You can configure:
 
 ```cypher
 CREATE FULLTEXT INDEX articleSearch IF NOT EXISTS
@@ -429,69 +429,69 @@ OPTIONS {
 };
 ```
 
-Khi `fulltext.eventually_consistent` bật, thay đổi index được áp dụng ở background thread sớm nhất có thể thay vì trong đường commit. Điều này có thể giảm chi phí cập nhật index trong transaction ghi, nhưng một tìm kiếm ngay sau khi ghi có thể chưa thấy nội dung vừa thay đổi.
+When `fulltext.eventually_consistent` is enabled, index changes are applied on a background thread as soon as possible rather than on the commit path. This can reduce index-update overhead during write transactions, but a search immediately after a write might not yet reflect the newly modified content.
 
-Nếu cần chờ index cập nhật trong tác vụ kiểm thử hoặc quy trình đặc biệt, Neo4j cung cấp procedure `db.index.fulltext.awaitEventuallyConsistentIndexRefresh()`. Không gọi procedure này cho mọi request tìm kiếm thông thường; nó có thể chờ các cập nhật index đang pending.
+If you need to wait for the index to update in tests or special workflows, Neo4j provides the `db.index.fulltext.awaitEventuallyConsistentIndexRefresh()` procedure. Do not call this procedure on normal search requests; it can block waiting for pending index updates.
 
-Chỉ bật eventual consistency khi nghiệp vụ chấp nhận độ trễ tìm kiếm sau ghi. Nếu yêu cầu read-after-write nghiêm ngặt đối với kết quả full-text, giữ chế độ cập nhật đồng bộ mặc định hoặc thiết kế luồng chờ phù hợp.
+Only enable eventual consistency when the business tolerates post-write search latency. If strict read-after-write consistency is required for full-text results, keep the default synchronous update mode or design an appropriate wait workflow.
 
-## 15. Kiểm thử full-text search và mapping score
+## 15. Testing Full-Text Search and Score Mapping
 
-Integration test nên chạy trên Neo4j tương thích với cú pháp Cypher đang sử dụng và xác nhận index đã `ONLINE` trước khi kiểm tra kết quả.
+Integration tests should run against a Neo4j version compatible with the Cypher syntax being used and confirm the index is `ONLINE` before checking results.
 
-Các trường hợp nên kiểm tra:
+Cases to test:
 
-1. Tạo một số `Article` có title, summary và content khác nhau.
-2. Tạo full-text index và chờ trạng thái `ONLINE`.
-3. Tìm bằng một term có trong title và xác nhận article phù hợp xuất hiện.
-4. Tìm bằng term chỉ có trong content để xác nhận tất cả property đã khai báo được lập chỉ mục.
-5. Tìm bằng cụm từ có dấu ngoặc kép và kiểm tra hành vi phrase search.
-6. Xác nhận kết quả được sắp xếp theo score giảm dần.
-7. Xác nhận DTO nhận đúng `slug`, `title`, `summary` và `score`.
-8. Kiểm tra property nullable được ánh xạ an toàn trong `Neo4jClient` mapper.
-9. Kiểm tra `limit` và `skip` không trả quá số phần tử yêu cầu.
-10. Nếu bật eventual consistency, kiểm tra độ trễ cập nhật index và chỉ chờ refresh trong test khi cần.
-11. Nếu hỗ trợ procedure cũ, chạy riêng integration test trên phiên bản Neo4j/Cypher 5 tương ứng.
+1. Create several `Article` nodes with different titles, summaries, and contents.
+2. Create the full-text index and wait for the `ONLINE` state.
+3. Search with a term present in a title and confirm the matching article appears.
+4. Search with a term appearing only in `content` to verify all declared properties are indexed.
+5. Search with a quoted phrase and verify phrase-search behavior.
+6. Verify results are sorted in descending score order.
+7. Verify the DTO receives `slug`, `title`, `summary`, and `score` accurately.
+8. Verify nullable properties are mapped safely in the `Neo4jClient` mapper.
+9. Verify `limit` and `skip` do not return more elements than requested.
+10. If eventual consistency is enabled, test index update lag and only await refresh in tests when necessary.
+11. If supporting the legacy procedure, run separate integration tests against the corresponding Neo4j/Cypher 5 version.
 
-Không chỉ kiểm tra danh sách có phần tử. Hãy xác nhận node đúng, score là số hữu hạn, thứ tự xếp hạng đúng và DTO nhận đủ các trường mà API cần.
+Do not just check that the returned list is non-empty. Verify that the right nodes are returned, scores are finite numbers, ranking order is correct, and the DTO receives every field the API requires.
 
-## 16. Lỗi thường gặp
+## 16. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Query không tìm thấy kết quả | Index chưa `ONLINE`, sai tên index hoặc property chưa được lập chỉ mục | Kiểm tra `SHOW FULLTEXT INDEXES`, label/type và danh sách property. |
-| Nghĩ Cypher tự dùng full-text index | Full-text index không được planner tự động chọn | Gọi rõ `SEARCH` hoặc procedure full-text phù hợp phiên bản. |
-| `SEARCH` không được nhận diện | Server/Cypher version chưa hỗ trợ Cypher 25 SEARCH | Dùng procedure tương thích với phiên bản cũ hoặc nâng cấp server/cấu hình Cypher. |
-| Procedure full-text báo deprecated | Đang dùng Cypher 25 trên Neo4j 2026.10 trở lên | Chuyển sang `SEARCH ... FULLTEXT INDEX ... SCORE`. |
-| DTO có score bằng null | Query không trả `score`, alias khác tên component hoặc DTO không khớp record | Dùng `SCORE AS score` và giữ alias `score` nhất quán. |
-| DTO không nhận property node | Tên property trong DTO không khớp domain property hoặc query không trả node phù hợp | Trả node trong `RETURN` và đối chiếu tên property/alias. |
-| Score bị hiểu như phần trăm | Diễn giải sai Lucene relevance score | Xem score là thứ hạng tương đối trong cùng kết quả tìm kiếm. |
-| Search vừa ghi xong chưa thấy kết quả | Index cấu hình eventual consistency hoặc chưa populate xong | Kiểm tra cấu hình index và chờ refresh khi nghiệp vụ/test yêu cầu. |
-| Kết quả phân trang thay đổi thứ tự khi score bằng nhau | Chỉ sort theo score | Thêm property ổn định làm tiêu chí phụ trong `ORDER BY`. |
-| Query string làm tìm kiếm khác dự kiến | Người dùng nhập cú pháp Lucene như `AND`, dấu ngoặc kép hoặc property prefix | Quy định rõ chế độ tìm kiếm đơn giản hay cú pháp nâng cao; xử lý query string theo chính sách đó. |
+| Query returns no results | Index is not `ONLINE`, wrong index name, or property not indexed | Check `SHOW FULLTEXT INDEXES`, labels/types, and property list. |
+| Expecting Cypher to auto-select full-text index | Full-text indexes are not automatically chosen by the planner | Explicitly invoke `SEARCH` or the version-appropriate full-text procedure. |
+| `SEARCH` is not recognized | Server/Cypher version does not support Cypher 25 SEARCH | Use the legacy procedure for older versions or upgrade server/Cypher configuration. |
+| Full-text procedure reports deprecation | Using Cypher 25 on Neo4j 2026.10 or later | Migrate to `SEARCH ... FULLTEXT INDEX ... SCORE`. |
+| DTO has null score | Query does not return `score`, alias differs from component name, or DTO mismatches record | Use `SCORE AS score` and keep the `score` alias consistent. |
+| DTO does not receive node properties | DTO property names do not match domain properties or query does not return the node | Return the node in `RETURN` and align property/alias names. |
+| Score interpreted as percentage | Misinterpreting Lucene relevance score | Treat score as a relative rank within the same search result set. |
+| Newly written data missing from search | Index configured as eventually consistent or still populating | Check index configuration and await refresh when business/tests require it. |
+| Paginated result order shifts on tied scores | Sorting only by score | Add a stable property as a secondary criterion in `ORDER BY`. |
+| Query string behaves unexpectedly | User entered Lucene syntax such as `AND`, quotes, or property prefixes | Decide explicitly between plain search mode and advanced syntax; sanitize/handle query strings accordingly. |
 
-## 17. Quy trình triển khai full-text search
+## 17. Full-Text Search Implementation Workflow
 
-1. Xác định label/type và các property văn bản cần tìm.
-2. Tạo full-text index có tên ổn định bằng migration/schema deployment.
-3. Chọn analyzer theo ngôn ngữ và đặc điểm nội dung; không mặc định dùng analyzer tiếng Anh cho mọi dữ liệu.
-4. Kiểm tra index đã `ONLINE` bằng `SHOW FULLTEXT INDEXES`.
-5. Với Neo4j 2026.09+ và Cypher 25, dùng `SEARCH ... FULLTEXT INDEX ... SCORE`; với phiên bản cũ/Cypher 5, dùng procedure tương thích.
-6. Trả node cùng score trong Cypher để SDN có thể ánh xạ entity và DTO projection.
-7. Dùng repository `@Query` + DTO projection khi cần entity properties cùng score; dùng `Neo4jClient` khi muốn map từng record thủ công.
-8. Bind query string và limit bằng parameter; không nối đầu vào vào câu Cypher.
-9. Giới hạn kết quả, sắp xếp score giảm dần và thêm tiêu chí phụ ổn định nếu cần.
-10. Đánh giá score theo thứ hạng tương đối; không xem là xác suất và không so sánh trực tiếp với điểm của nguồn tìm kiếm khác.
-11. Chỉ bật eventual consistency khi chấp nhận độ trễ cập nhật index.
-12. Kiểm thử index state, kết quả, score, mapping, null và tương thích phiên bản Neo4j.
+1. Identify labels/types and text properties to search.
+2. Create a full-text index with a stable name via migrations/schema deployment.
+3. Choose an analyzer suited to the language and content characteristics; do not default to the English analyzer for all data.
+4. Verify the index is `ONLINE` using `SHOW FULLTEXT INDEXES`.
+5. For Neo4j 2026.09+ and Cypher 25, use `SEARCH ... FULLTEXT INDEX ... SCORE`; for older versions/Cypher 5, use the compatible procedure.
+6. Return both the node and score in Cypher so SDN can map entity and DTO projections.
+7. Use repository `@Query` + DTO projection when you need entity properties alongside score; use `Neo4jClient` when you want manual control over each record.
+8. Bind query strings and limits with parameters; never concatenate user input into Cypher.
+9. Limit results, sort by descending score, and add a stable secondary tiebreaker if needed.
+10. Evaluate scores as relative ranks; never treat them as probabilities or compare them directly against scores from other search sources.
+11. Enable eventual consistency only when index update latency is acceptable.
+12. Test index state, results, scores, mapping, nulls, and Neo4j version compatibility.
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-Full-text index của Neo4j dùng Lucene để tìm kiếm token trong property `STRING` của node hoặc relationship và trả về relevance `score`. Index phải được tạo rõ ràng và được gọi tường minh trong Cypher. Với Neo4j 2026.09 trở lên sử dụng Cypher 25, ưu tiên `SEARCH ... FULLTEXT INDEX ... SCORE`; procedure `db.index.fulltext.queryNodes()` và `queryRelationships()` dành cho phiên bản trước hoặc Cypher 5 và đã deprecated trong Cypher 25 từ 2026.10.
+Neo4j full-text indexes use Lucene to search tokens inside `STRING` properties on nodes or relationships and return a relevance `score`. Indexes must be created explicitly and invoked explicitly in Cypher. For Neo4j 2026.09 and later using Cypher 25, prefer `SEARCH ... FULLTEXT INDEX ... SCORE`; the `db.index.fulltext.queryNodes()` and `queryRelationships()` procedures target earlier versions or Cypher 5 and are deprecated in Cypher 25 as of 2026.10.
 
-Trong Spring Data Neo4j, có thể trả node cùng score rồi dùng DTO projection của repository để SDN ánh xạ property domain và cột bổ sung. Nếu cần kiểm soát từng cột, dùng `Neo4jClient.fetchAs(...).mappedBy(...)`. Giữ alias trùng tên component DTO, bind tham số riêng, giới hạn số kết quả và hiểu score là mức liên quan tương đối của cùng truy vấn. Hãy kiểm tra index đã `ONLINE`, lựa chọn analyzer phù hợp và cân nhắc eventual consistency trước khi đưa tìm kiếm vào production.
+In Spring Data Neo4j, you can return nodes along with scores and use repository DTO projections so SDN maps domain properties and extra columns. When per-column control is needed, use `Neo4jClient.fetchAs(...).mappedBy(...)`. Keep aliases aligned with DTO component names, bind parameters separately, limit result counts, and treat scores as relative relevance within the same query. Check that the index is `ONLINE`, choose an appropriate analyzer, and weigh eventual consistency before shipping search to production.
 
-## Tài liệu tham khảo
+## References
 
 - [Neo4j Cypher Manual – Full-text indexes](https://neo4j.com/docs/cypher-manual/current/indexes/search-indexes/full-text-indexes/)
 - [Neo4j Cypher Manual – Search index syntax](https://neo4j.com/docs/cypher-manual/current/indexes/syntax/)

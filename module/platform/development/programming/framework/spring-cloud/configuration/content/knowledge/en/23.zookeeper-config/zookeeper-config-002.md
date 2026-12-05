@@ -1,14 +1,14 @@
-# Cấu trúc znode cho cấu hình chung, ứng dụng và profile
+# Znode Structure for Shared, Application, and Profile Configuration
 
-Spring Cloud Zookeeper Config dùng Apache ZooKeeper như một nguồn property cho Spring Environment. Dữ liệu cấu hình được tổ chức thành các znode dưới một root path. Mỗi context là một znode cha; mỗi property là một znode con chứa giá trị. Spring Cloud Zookeeper tìm các context chung và context theo ứng dụng, đồng thời có thể xét context theo profile đang hoạt động.
+Spring Cloud Zookeeper Config uses Apache ZooKeeper as a property source for the Spring Environment. Configuration data is organized as znodes under a root path. Each context is a parent znode; each property is a child znode holding a value. Spring Cloud Zookeeper looks up shared contexts and application-specific contexts, and can also evaluate contexts for active profiles.
 
-Một cấu trúc rõ ràng giúp nhiều dịch vụ dùng chung các giá trị nền, vẫn có thể ghi đè bằng cấu hình riêng, và tách giá trị theo môi trường như dev, test hoặc prod. Khi thiết kế, cần quy ước root, default context, tên ứng dụng và profile separator nhất quán; đồng thời quản lý ACL cho từng path vì tên profile không tự tạo ra ranh giới bảo mật.
+A clear structure helps multiple services share baseline values while still allowing service-specific overrides and separating values by environment such as dev, test, or prod. When designing it, enforce consistent conventions for the root, default context, application name, and profile separator; also manage ACLs per path because profile names do not create security boundaries on their own.
 
-## 1. Znode lưu cấu hình như thế nào?
+## 1. How Znodes Store Configuration
 
-ZooKeeper lưu dữ liệu theo cây znode. Một znode có tên/path, có thể chứa một payload dữ liệu và có thể có các znode con. Với Spring Cloud Zookeeper Config, context cấu hình là một znode cha; tên property là znode con và nội dung znode con là giá trị property.
+ZooKeeper stores data in a tree of znodes. A znode has a name/path, can hold a data payload, and can have child znodes. With Spring Cloud Zookeeper Config, a configuration context is a parent znode; the property name is a child znode, and the child znode's content is the property value.
 
-Ví dụ:
+Example:
 
 ~~~text
 /config
@@ -18,38 +18,38 @@ Ví dụ:
     └── server.port         -> 8080
 ~~~
 
-Ở đây, `/config/application` là context chung mặc định. Các znode lá `service.name`, `feature.audit` và `server.port` tương ứng với các property cùng tên. Dấu chấm trong tên znode là một phần tên key; nó không có nghĩa là tạo thêm nhiều cấp path.
+Here, `/config/application` is the default shared context. The leaf znodes `service.name`, `feature.audit`, and `server.port` correspond to the properties of the same names. Dots in a znode name are part of the key name; they do not imply creating multiple path levels.
 
-Một property có thể được biểu diễn như sau:
+A property can be represented as follows:
 
-| Thành phần | Giá trị |
+| Component | Value |
 |---|---|
 | Context path | `/config/application` |
 | Property key | `server.port` |
 | Znode path | `/config/application/server.port` |
 | Znode data | `8080` |
 
-Khi Spring Cloud Zookeeper đọc context, nó lấy dữ liệu của các znode con và tạo property source cho Spring Environment. Không nên tạo một znode riêng cho từng ký tự của key phân cấp; dùng tên property đầy đủ làm tên node lá theo quy ước của ứng dụng.
+When Spring Cloud Zookeeper reads a context, it retrieves the data from child znodes and creates a property source for the Spring Environment. Do not create a separate znode for each segment of a hierarchical key; use the full property name as the leaf node name per the application's convention.
 
-## 2. Bốn context cơ bản
+## 2. Four Basic Contexts
 
-Một cách tổ chức dễ hiểu dùng hai trục:
+An easy-to-understand layout uses two axes:
 
-- Phạm vi: cấu hình chung cho nhiều ứng dụng hoặc cấu hình riêng một ứng dụng.
-- Profile: cấu hình mặc định hoặc cấu hình chỉ áp dụng cho một profile.
+- Scope: shared configuration across multiple applications or configuration specific to one application.
+- Profile: default configuration or configuration that applies only to a specific profile.
 
-Với root mặc định `/config`, default context `application` và profile separator mặc định là dấu phẩy, các context minh họa cho dịch vụ `orders-service` chạy profile `prod` là:
+With the default root `/config`, default context `application`, and default profile separator comma, the illustrative contexts for the `orders-service` service running the `prod` profile are:
 
-| Mục đích | Context path |
+| Purpose | Context path |
 |---|---|
-| Cấu hình chung | `/config/application` |
-| Cấu hình chung cho prod | `/config/application,prod` |
-| Cấu hình riêng orders-service | `/config/orders-service` |
-| Cấu hình riêng orders-service cho prod | `/config/orders-service,prod` |
+| Shared configuration | `/config/application` |
+| Shared configuration for prod | `/config/application,prod` |
+| Configuration specific to orders-service | `/config/orders-service` |
+| Configuration specific to orders-service for prod | `/config/orders-service,prod` |
 
-Các tên context này được hình thành từ root, default context hoặc application name, và profile separator. Tên ứng dụng thường lấy từ `spring.application.name`; có thể cấu hình riêng nếu phiên bản và cách tích hợp của dự án hỗ trợ.
+These context names are formed from the root, default context or application name, and profile separator. The application name is usually taken from `spring.application.name`; it can be configured separately if supported by your project's version and integration setup.
 
-Sơ đồ cây:
+Tree diagram:
 
 ~~~text
 /config
@@ -69,11 +69,11 @@ Sơ đồ cây:
     └── payment.mode
 ~~~
 
-Nhờ cách chia này, các ứng dụng có thể kế thừa cấu hình chung, còn property đặc thù của orders-service được lưu trong context riêng.
+With this split, applications can inherit shared configuration while properties specific to `orders-service` are stored in its dedicated context.
 
-## 3. Cấu hình root, default context và profile separator
+## 3. Configuring Root, Default Context, and Profile Separator
 
-Ví dụ khai báo các thuộc tính kết nối và định tuyến:
+Example declaring connection and routing properties:
 
 ~~~yaml
 spring:
@@ -89,26 +89,26 @@ spring:
         profile-separator: ","
 ~~~
 
-Các thuộc tính có ý nghĩa:
+Meanings of the properties:
 
-| Thuộc tính | Vai trò |
+| Property | Role |
 |---|---|
-| `spring.cloud.zookeeper.connect-string` | Danh sách ZooKeeper ensemble endpoints |
-| `spring.cloud.zookeeper.config.enabled` | Bật hoặc tắt Zookeeper Config |
-| `spring.cloud.zookeeper.config.root` | Root path chứa các context cấu hình |
-| `spring.cloud.zookeeper.config.default-context` | Context mặc định dùng chung |
-| `spring.cloud.zookeeper.config.profile-separator` | Ký tự phân cách context và profile |
-| `spring.application.name` | Tên context riêng của ứng dụng |
+| `spring.cloud.zookeeper.connect-string` | List of ZooKeeper ensemble endpoints |
+| `spring.cloud.zookeeper.config.enabled` | Enables or disables Zookeeper Config |
+| `spring.cloud.zookeeper.config.root` | Root path containing configuration contexts |
+| `spring.cloud.zookeeper.config.default-context` | Default shared context |
+| `spring.cloud.zookeeper.config.profile-separator` | Character separating context and profile |
+| `spring.application.name` | Application-specific context name |
 
-Root path giúp gom các dữ liệu cấu hình của một hệ thống vào namespace riêng. Ví dụ có thể chọn `/platform-config` thay cho `/config` để tránh trùng với ứng dụng khác trong cùng ensemble. Nếu đổi root, mọi context phải được tạo dưới root mới và ACL cần áp dụng đúng path.
+The root path groups a system's configuration data into its own namespace. For example, you can choose `/platform-config` instead of `/config` to avoid collisions with other applications sharing the same ensemble. If you change the root, every context must be created under the new root and ACLs must be applied to the right paths.
 
-Default context là tên của vùng cấu hình chung. Không nên dùng tên của một dịch vụ cụ thể làm default context nếu nhiều ứng dụng cùng cần kế thừa nó.
+The default context is the name of the shared configuration area. Do not use a specific service's name as the default context if multiple applications need to inherit from it.
 
-Profile separator mặc định thường là dấu phẩy. Nếu đổi separator, ví dụ thành dấu gạch ngang, phải tạo các context tương ứng theo quy ước mới và xác nhận Spring Cloud Zookeeper phiên bản đang dùng tạo đúng path. Tránh dùng separator xuất hiện thường xuyên trong tên ứng dụng hoặc profile.
+The default profile separator is usually a comma. If you change the separator, for instance to a hyphen, you must create matching contexts following the new convention and verify that your Spring Cloud Zookeeper version constructs the expected paths. Avoid separators that frequently appear in application or profile names.
 
-## 4. Cấu hình chung cho mọi ứng dụng
+## 4. Shared Configuration for All Applications
 
-Đặt các giá trị thực sự dùng chung trong context `application`. Ví dụ:
+Place truly shared values in the `application` context. Example:
 
 ~~~text
 /config/application
@@ -118,9 +118,9 @@ Profile separator mặc định thường là dấu phẩy. Nếu đổi separat
 └── logging.format         -> json
 ~~~
 
-Các property này có thể được đọc bởi nhiều ứng dụng tham gia cùng cấu hình ZooKeeper. Chỉ đưa vào context chung các giá trị có ý nghĩa và tương thích với mọi client. Không đặt cấu hình riêng của database, queue hoặc đối tác của một dịch vụ vào đây nếu các ứng dụng khác không được phép hoặc không thể sử dụng.
+These properties can be read by multiple applications using the same ZooKeeper configuration setup. Only put values in the shared context that are meaningful and compatible across all clients. Do not place service-specific database, queue, or partner configurations here if other applications are not permitted or unable to use them.
 
-Ví dụ tạo context và property bằng ZooKeeper CLI. Tùy công cụ và phiên bản CLI, cần tạo parent znode trước khi tạo node con:
+Example creating the context and properties using the ZooKeeper CLI. Depending on the tool and CLI version, the parent znode must be created before child nodes:
 
 ~~~bash
 zkCli.sh -server zk-1.internal:2181
@@ -132,11 +132,11 @@ create /config/application/observability.enabled "true"
 create /config/application/http.connect-timeout "2s"
 ~~~
 
-Lệnh tạo node minh họa việc lưu key/value; trong thực tế nên dùng script quản trị hoặc công cụ provisioning có kiểm soát, có kiểm tra node đã tồn tại và xử lý cập nhật idempotent. Không nên chạy các lệnh tạo node thủ công lặp lại mà không xác định hành vi khi path đã có.
+The node creation commands illustrate storing key/value pairs; in practice, use a controlled management script or provisioning tool that checks whether nodes already exist and handles updates idempotently. Do not repeatedly run manual node creation commands without defining behavior when paths already exist.
 
-## 5. Cấu hình chung theo profile
+## 5. Shared Configuration by Profile
 
-Context `application,prod` chứa các giá trị chung chỉ áp dụng khi ứng dụng chạy profile prod:
+The `application,prod` context contains shared values that only apply when an application runs with the `prod` profile:
 
 ~~~text
 /config/application,prod
@@ -145,7 +145,7 @@ Context `application,prod` chứa các giá trị chung chỉ áp dụng khi ứ
 └── logging.level          -> WARN
 ~~~
 
-Tương tự, có thể tạo context `application,dev` cho cấu hình dùng chung của môi trường phát triển:
+Similarly, you can create an `application,dev` context for shared configuration in the development environment:
 
 ~~~text
 /config/application,dev
@@ -154,13 +154,13 @@ Tương tự, có thể tạo context `application,dev` cho cấu hình dùng ch
 └── logging.level          -> DEBUG
 ~~~
 
-Spring Boot xác định active profiles, còn Spring Cloud Zookeeper dùng profile separator để tìm context tương ứng. Vì vậy, các instance chạy profile khác nhau có thể nhận property source khác nhau dù cùng dùng một application name.
+Spring Boot determines active profiles, while Spring Cloud Zookeeper uses the profile separator to look up the corresponding contexts. Consequently, instances running different profiles can receive different property sources even when sharing the same application name.
 
-Profile biểu diễn môi trường hoặc nhóm hành vi. Không nên tạo profile riêng cho từng pod hoặc từng máy; thông tin định danh instance nên được quản lý bằng cơ chế khác.
+Profiles represent environments or behavior groups. Do not create a separate profile for each pod or host; instance identity information should be managed by another mechanism.
 
-## 6. Cấu hình riêng theo application
+## 6. Application-Specific Configuration
 
-Đặt các property chỉ thuộc một dịch vụ trong context có tên ứng dụng. Ví dụ:
+Place properties belonging to a single service in the context named after the application. Example:
 
 ~~~text
 /config/orders-service
@@ -169,7 +169,7 @@ Profile biểu diễn môi trường hoặc nhóm hành vi. Không nên tạo pr
 └── payment.mode      -> sandbox
 ~~~
 
-Một dịch vụ khác có context riêng:
+Another service has its own context:
 
 ~~~text
 /config/payment-service
@@ -178,13 +178,13 @@ Một dịch vụ khác có context riêng:
 └── payment.timeout       -> 4s
 ~~~
 
-Tách application context giúp tránh đưa property đặc thù của một dịch vụ vào cấu hình chung. Nó cũng giúp policy ACL có thể cấp quyền đọc theo từng ứng dụng nếu các dịch vụ có danh tính riêng khi kết nối ZooKeeper.
+Separating application contexts prevents leaking service-specific properties into shared configuration. It also allows ACL policies to grant read access per application when services have distinct identities when connecting to ZooKeeper.
 
-Tên context cần khớp với tên ứng dụng mà Config Client sử dụng. Nếu một ứng dụng đặt `spring.application.name=orders-api` nhưng dữ liệu lại nằm dưới `/config/orders-service`, cần thống nhất tên hoặc cấu hình cơ chế ánh xạ phù hợp; không giả định client tự tìm alias.
+Context names must match the application name used by the Config Client. If an application sets `spring.application.name=orders-api` while its data lives under `/config/orders-service`, align the names or configure an appropriate mapping mechanism; do not assume the client resolves aliases automatically.
 
-## 7. Cấu hình riêng theo application và profile
+## 7. Application- and Profile-Specific Configuration
 
-Context kết hợp application với profile có mức cụ thể cao nhất trong mô hình bốn context:
+The context combining application and profile has the highest specificity in the four-context model:
 
 ~~~text
 /config/orders-service,prod
@@ -193,20 +193,20 @@ Context kết hợp application với profile có mức cụ thể cao nhất tr
 └── payment.mode      -> live
 ~~~
 
-Với cùng một key, có thể đặt giá trị nền ở application context và ghi đè cho production trong context profile-specific:
+For the same key, you can set a baseline value in the application context and override it for production in the profile-specific context:
 
-| Context | Key | Giá trị minh họa |
+| Context | Key | Illustrative value |
 |---|---|---|
 | application | `http.connect-timeout` | `2s` |
 | application,prod | `http.connect-timeout` | `1s` |
 | orders-service | `orders.max-items` | `50` |
 | orders-service,prod | `orders.max-items` | `100` |
 
-Đây là cách tổ chức để người vận hành thấy rõ giá trị chung và ngoại lệ theo môi trường. Tuy nhiên, không suy ra thứ tự thắng chỉ từ cây znode. Spring Cloud Zookeeper tạo các property source theo context đã tìm thấy; thứ tự chính xác phải được xác minh trong Environment của ứng dụng, đặc biệt khi nhiều context cùng khai báo một key hoặc phiên bản thư viện thay đổi.
+This layout lets operators clearly see shared defaults and environment exceptions. However, do not infer winning order solely from the znode tree. Spring Cloud Zookeeper creates property sources according to the contexts it finds; the exact order must be verified in the application's Environment, especially when multiple contexts declare the same key or library versions change.
 
-## 8. Nhiều active profile
+## 8. Multiple Active Profiles
 
-Một ứng dụng có thể chạy nhiều profile, ví dụ:
+An application can run with multiple profiles, for example:
 
 ~~~yaml
 spring:
@@ -214,20 +214,20 @@ spring:
     active: prod,observability
 ~~~
 
-Khi dùng nhiều profile, Spring Cloud Zookeeper có thể xét các context profile theo cấu hình và thứ tự profile được cung cấp. Nếu cùng key xuất hiện ở nhiều context profile, cần kiểm tra thứ tự property source thực tế để biết giá trị nào thắng.
+When using multiple profiles, Spring Cloud Zookeeper evaluates profile contexts according to configuration and the order of profiles provided. If the same key appears in multiple profile contexts, inspect the actual property source order to know which value wins.
 
-Nên giới hạn số profile phối hợp và đặt tên có ý nghĩa. Nếu mỗi profile chứa nhiều key trùng nhau, việc dự đoán giá trị hiệu lực sẽ khó hơn và dễ phát sinh khác biệt giữa môi trường. Với các tổ hợp phức tạp, tạo một profile tổng hợp như prod-observability có thể làm cấu trúc dễ quản lý hơn, miễn là quy ước separator và tên context nhất quán.
+Limit the number of combined profiles and give them meaningful names. If multiple profiles share many overlapping keys, predicting the effective value becomes harder and differences between environments are more likely. For complex combinations, creating a composite profile like `prod-observability` can make the structure easier to manage, provided separator and context naming conventions stay consistent.
 
-## 9. Quy tắc ưu tiên và cách xác minh
+## 9. Precedence Rules and How to Verify
 
-Mục tiêu thiết kế thông thường là:
+The typical design goal is:
 
-1. Cấu hình chung cung cấp giá trị nền.
-2. Cấu hình chung theo profile điều chỉnh giá trị theo môi trường.
-3. Cấu hình riêng ứng dụng bổ sung hoặc thay giá trị theo dịch vụ.
-4. Cấu hình riêng ứng dụng theo profile cung cấp ngoại lệ cụ thể nhất.
+1. Shared configuration provides baseline values.
+2. Profile-specific shared configuration adjusts values per environment.
+3. Application-specific configuration adds or replaces values for a service.
+4. Application- and profile-specific configuration provides the most specific overrides.
 
-Không nên phụ thuộc vào thứ tự tạo znode hoặc thời điểm cập nhật để quyết định ưu tiên. Hãy xác minh property source thực tế. Nếu ứng dụng có Actuator, có thể expose endpoint env trong môi trường được bảo vệ:
+Do not rely on znode creation order or update timestamps to determine precedence. Verify the actual property sources. If the application has Actuator, you can expose the `env` endpoint in a protected environment:
 
 ~~~yaml
 management:
@@ -240,21 +240,21 @@ management:
       show-values: when-authorized
 ~~~
 
-Sau đó truy vấn key cụ thể:
+Then query a specific key:
 
 ~~~bash
 curl "http://localhost:8080/actuator/env/orders.timeout"
 ~~~
 
-Endpoint có thể cho biết property source chứa key và nguồn đang thắng, tùy phiên bản Spring Boot và cấu hình hiển thị. Bảo vệ endpoint bằng authentication, authorization và giới hạn mạng; không bật hiển thị plaintext cho secret trong production.
+The endpoint can show which property sources contain the key and which source is winning, depending on Spring Boot version and display settings. Protect the endpoint with authentication, authorization, and network restrictions; do not enable plaintext secret display in production.
 
-Khi không dùng Actuator, có thể kiểm tra Environment bằng một diagnostic component nội bộ chỉ trả tên property source và trạng thái có/không. Không log giá trị nhạy cảm.
+When Actuator is not used, you can inspect the Environment using an internal diagnostic component that returns only property source names and presence flags. Never log sensitive values.
 
-## 10. Cấu trúc znode theo môi trường
+## 10. Znode Structure by Environment
 
-Có hai cách tổ chức phổ biến:
+There are two common ways to organize environments:
 
-**Một ensemble với root riêng theo môi trường:**
+**A single ensemble with a separate root per environment:**
 
 ~~~text
 /platform-dev/config/...
@@ -262,9 +262,9 @@ Có hai cách tổ chức phổ biến:
 /platform-prod/config/...
 ~~~
 
-Ứng dụng dev và prod kết nối cùng ensemble nhưng dùng root hoặc namespace khác nhau nếu cấu hình client hỗ trợ root tương ứng. Cần ACL riêng để workload dev không đọc được dữ liệu prod.
+Dev and prod applications connect to the same ensemble but use different roots or namespaces if the client configuration supports the respective root. Separate ACLs are required so dev workloads cannot read prod data.
 
-**Các ensemble hoặc cluster tách biệt:**
+**Separate ensembles or clusters:**
 
 ~~~text
 ZooKeeper Dev ensemble
@@ -274,86 +274,86 @@ ZooKeeper Production ensemble
 └── /config/...
 ~~~
 
-Tách ensemble tạo ranh giới vận hành rõ hơn, giảm nguy cơ lỗi cấu hình hoặc quyền truy cập chéo giữa môi trường. Lựa chọn phụ thuộc yêu cầu cô lập, chi phí và quy mô hạ tầng.
+Separating ensembles establishes clearer operational boundaries and reduces the risk of misconfiguration or cross-environment access. The choice depends on isolation requirements, cost, and infrastructure scale.
 
-Không coi việc đổi profile từ dev sang prod là biện pháp cách ly dữ liệu. Nếu một danh tính có quyền đọc cả hai context, profile chỉ là lựa chọn cấu hình của ứng dụng chứ không phải kiểm soát truy cập.
+Do not treat switching a profile from `dev` to `prod` as a data isolation mechanism. If an identity has read permission for both contexts, the profile is merely an application configuration choice, not access control.
 
-## 11. Znode persistent, version và cập nhật
+## 11. Persistent Znodes, Versions, and Updates
 
-Cấu hình ứng dụng thường nên lưu trong persistent znode. Ephemeral znode gắn với session của client và sẽ bị xóa khi session kết thúc; nếu dùng ephemeral cho cấu hình, một lần mất kết nối có thể làm dữ liệu biến mất ngoài ý muốn.
+Application configuration should generally be stored in persistent znodes. Ephemeral znodes are tied to a client session and are deleted when the session ends; if ephemeral nodes are used for configuration, a disconnect can cause data to disappear unexpectedly.
 
-ZooKeeper duy trì metadata như version, ctime, mtime và zxid cho znode. Những thông tin này hỗ trợ kiểm tra cập nhật và đồng bộ, nhưng không thay thế hệ thống quản lý thay đổi như Git:
+ZooKeeper maintains metadata such as `version`, `ctime`, `mtime`, and `zxid` for each znode. These help track updates and synchronization, but they do not replace a change management system like Git:
 
-- Không có pull request/diff review tích hợp như Git.
-- Không nên xem version counter của znode là lịch sử phát hành cấu hình đầy đủ.
-- Muốn audit, cần ghi lại ai thay đổi path nào, giá trị nào và lý do.
-- Muốn rollback, phải lưu snapshot hoặc phiên bản cấu hình đã được quản lý riêng.
+- There is no built-in pull request/diff review like Git.
+- Do not treat a znode's version counter as a complete configuration release history.
+- For auditing, record who changed which path, to what value, and why.
+- For rollbacks, store snapshots or separately managed configuration versions.
 
-Khi cập nhật node đã tồn tại, dùng thao tác setData hoặc công cụ quản trị tương ứng. Với hệ thống tự động, kiểm tra version hiện tại trước khi ghi để tránh ghi đè thay đổi đồng thời. Các cập nhật liên quan nhiều key có thể cần transaction/multi operation nếu cần tính nguyên tử ở mức ZooKeeper.
+When updating an existing node, use `setData` or the corresponding admin tool. In automated systems, check the current version before writing to avoid overwriting concurrent updates. Updates spanning multiple keys may require transaction/multi operations if ZooKeeper-level atomicity is needed.
 
-## 12. Giới hạn dữ liệu và cách đặt tên
+## 12. Data Limits and Naming Conventions
 
-Znode không phải kho lưu trữ file lớn. Mỗi node có giới hạn kích thước payload và ZooKeeper được tối ưu cho metadata cùng dữ liệu nhỏ. Nên lưu một property hoặc một nhóm nhỏ có quan hệ trong mỗi znode, tránh đưa cả file cấu hình lớn hoặc binary vào một node.
+Znodes are not large file stores. Each node has a payload size limit, and ZooKeeper is optimized for metadata and small data items. Store one property or a small related group per znode, and avoid putting entire large configuration files or binaries into a single node.
 
-Quy ước đặt tên nên:
+Naming conventions should:
 
-- Dùng key rõ nghĩa, ổn định và thống nhất với tên property Spring.
-- Tránh dấu slash trong tên key vì slash phân tách path.
-- Tránh tạo quá nhiều znode con không cần thiết.
-- Không đưa secret vào tên path; path có thể xuất hiện trong log/audit.
-- Giữ tên application và profile nhất quán giữa deployment và repository cấu hình.
-- Có tài liệu về root, default context và profile separator cho nhóm vận hành.
+- Use clear, stable keys consistent with Spring property names.
+- Avoid slashes in key names because slashes separate path segments.
+- Avoid creating excessive unnecessary child znodes.
+- Never put secrets into path names; paths can appear in logs and audits.
+- Keep application and profile names consistent between deployments and the configuration repository.
+- Document the root, default context, and profile separator for operations teams.
 
-Nếu property cần chứa JSON hoặc cấu trúc lớn, cân nhắc lưu một giá trị có kích thước hợp lý hoặc dùng hệ thống lưu trữ phù hợp hơn; không biến ZooKeeper thành object store.
+If a property must hold JSON or a large structure, consider storing a reasonably sized value or using a more suitable storage system; do not turn ZooKeeper into an object store.
 
-## 13. ACL và bảo mật theo path
+## 13. ACLs and Path-Based Security
 
-ZooKeeper hỗ trợ ACL ở từng znode. Quyền cần được thiết kế cho cả context cha và các node con. Một ứng dụng có thể cần quyền đọc context của chính nó và context chung, nhưng không cần quyền ghi. Quyền ghi nên thuộc về pipeline hoặc danh tính quản trị cấu hình.
+ZooKeeper supports per-znode ACLs. Permissions must be designed for both parent contexts and child nodes. An application may need read access to its own context and the shared context, without needing write access. Write access should belong to pipelines or configuration administration identities.
 
-Nguyên tắc:
+Principles:
 
-- Dùng authentication phù hợp, chẳng hạn SASL hoặc cơ chế được hạ tầng ZooKeeper hỗ trợ.
-- Cấp quyền read cho client trên đúng root/context cần dùng.
-- Chỉ cấp create, write, delete cho quy trình quản trị được ủy quyền.
-- Bảo vệ quyền trên parent node vì quyền create/delete có thể ảnh hưởng cấu trúc con.
-- Tách quyền giữa dev, staging và production.
-- Dùng TLS cho kết nối client/server khi hạ tầng hỗ trợ và yêu cầu bảo mật.
-- Không dựa vào tên profile để thay thế ACL.
-- Audit các thay đổi cấu hình và rà soát danh tính có quyền ghi.
+- Use appropriate authentication, such as SASL or mechanisms supported by the ZooKeeper infrastructure.
+- Grant read permission to clients only on the required root/contexts.
+- Grant create, write, and delete only to authorized administration workflows.
+- Protect permissions on parent nodes because create/delete permissions can affect child structures.
+- Separate permissions across dev, staging, and production.
+- Use TLS for client/server connections when supported by infrastructure and required by security policy.
+- Do not rely on profile names as a substitute for ACLs.
+- Audit configuration changes and regularly review identities with write access.
 
-Ví dụ, orders-service có thể được cấp read trên `/config/application`, `/config/application,prod`, `/config/orders-service` và `/config/orders-service,prod`. Nó không nhất thiết cần quyền đọc `/config/payment-service` hoặc quyền tạo/xóa znode.
+For example, `orders-service` can be granted read access on `/config/application`, `/config/application,prod`, `/config/orders-service`, and `/config/orders-service,prod`. It does not necessarily need read access to `/config/payment-service` or permission to create/delete znodes.
 
-## 14. Watcher và thay đổi cấu hình khi ứng dụng chạy
+## 14. Watchers and Runtime Configuration Changes
 
-ZooKeeper hỗ trợ watch để client nhận thông báo khi znode thay đổi. Spring Cloud Zookeeper có cơ chế theo dõi thay đổi cấu hình tùy phiên bản và thiết lập. Tuy nhiên, cần phân biệt:
+ZooKeeper supports watches so clients receive notifications when a znode changes. Spring Cloud Zookeeper has mechanisms for watching configuration changes depending on version and setup. However, distinguish between:
 
-- Watch thông báo rằng một znode đã thay đổi.
-- Config integration cập nhật property source hoặc phát sự kiện thay đổi.
-- Bean chỉ áp dụng giá trị mới nếu có cơ chế rebind, refresh scope hoặc được tạo lại.
+- A watch notifying that a znode has changed.
+- The Config integration updating the property source or emitting a change event.
+- Beans applying the new value only if they have rebinding, refresh scope, or recreation logic.
 
-Không giả định một znode đổi là mọi field trong mọi bean tự cập nhật ngay. Kiểm tra cấu hình watcher, hành vi của phiên bản Spring Cloud Zookeeper và bean lifecycle trong ứng dụng. Nếu yêu cầu cập nhật nhất quán nhiều instance, cần thêm cơ chế phân phối/đồng bộ và theo dõi kết quả từng instance.
+Do not assume that changing a znode immediately updates every field in every bean. Check watcher configuration, the behavior of your Spring Cloud Zookeeper version, and bean lifecycles in the application. If consistent updates across multiple instances are required, add a distribution/synchronization mechanism and track outcomes per instance.
 
-## 15. Kiểm tra cấu trúc bằng ZooKeeper CLI
+## 15. Inspecting Structure with ZooKeeper CLI
 
-Một số lệnh CLI hữu ích:
+Some useful CLI commands:
 
 ~~~bash
-# Liệt kê context dưới root
+# List contexts under root
 ls /config
 
-# Liệt kê property nodes trong context chung
+# List property nodes in the shared context
 ls /config/application
 
-# Đọc một property
+# Read a property
 get /config/application/server.port
 
-# Xem metadata và version của znode
+# View znode metadata and version
 stat /config/application/server.port
 ~~~
 
-Nếu path không tồn tại, kiểm tra root, context name, profile separator và application name. Khi dùng chroot trong connection string, cần nhớ path hiển thị từ góc nhìn của client có thể tương đối với chroot đó.
+If a path does not exist, check the root, context name, profile separator, and application name. When using `chroot` in the connection string, remember that paths visible from the client's perspective may be relative to that `chroot`.
 
-Ví dụ kiểm tra cho orders-service profile prod:
+Example check for `orders-service` with the `prod` profile:
 
 ~~~bash
 ls /config/orders-service
@@ -361,48 +361,48 @@ ls /config/orders-service,prod
 get /config/orders-service,prod/orders.timeout
 ~~~
 
-CLI chỉ xác minh dữ liệu đang có trong ensemble. Để xác nhận ứng dụng thật sự nạp đúng context, cần kiểm tra log Config integration hoặc Spring Environment sau khi khởi động.
+The CLI only verifies what data exists in the ensemble. To confirm that the application actually loads the expected contexts, inspect the Config integration logs or the Spring Environment after startup.
 
-## 16. Sự cố thường gặp
+## 16. Common Issues
 
-| Hiện tượng | Nguyên nhân có thể có | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-| Client không thấy property | Sai root, default context hoặc application name | So sánh cấu hình client với path thực tế bằng ls/get |
-| Chỉ thiếu property theo profile | Profile không active hoặc separator khác | Kiểm tra spring.profiles.active và profile-separator |
-| Giá trị chung không được kế thừa | Default context không đúng hoặc ACL thiếu quyền đọc | Kiểm tra context application và quyền trên path |
-| Giá trị application/profile không thắng | Property source order hoặc key trùng chưa như mong muốn | Kiểm tra Actuator env và thứ tự nguồn |
-| Client nhận lỗi NoNode | Context hoặc znode lá chưa tồn tại | Tạo đúng parent/node và xác minh path |
-| Client nhận lỗi NoAuth | ACL hoặc authentication sai | Kiểm tra identity và ACL trên cả parent lẫn child |
-| Cấu hình biến mất sau restart | Dữ liệu được tạo dưới ephemeral node hoặc bị quy trình cleanup xóa | Kiểm tra znode type và audit thay đổi |
-| Thay đổi không đến client | Watcher không bật/không hoạt động hoặc client chưa xử lý refresh | Kiểm tra watcher, session và bean lifecycle |
-| Ứng dụng chậm hoặc ensemble chịu tải | Quá nhiều node, payload lớn hoặc truy vấn/watch không hợp lý | Rà soát số znode, kích thước dữ liệu và client connections |
+| Client does not see property | Wrong root, default context, or application name | Compare client config with actual paths using `ls`/`get` |
+| Only profile-specific properties are missing | Profile not active or different separator | Check `spring.profiles.active` and `profile-separator` |
+| Shared values are not inherited | Wrong default context or ACL missing read permission | Check the `application` context and path permissions |
+| Application/profile value does not win | Unexpected property source order or key mismatch | Check Actuator `env` and source precedence |
+| Client gets `NoNode` error | Context or leaf znode does not exist yet | Create the proper parent/node and verify the path |
+| Client gets `NoAuth` error | Incorrect ACL or authentication | Check identity and ACLs on both parent and child |
+| Configuration disappears after restart | Data created as ephemeral node or deleted by cleanup job | Check znode type and change audit logs |
+| Changes do not reach client | Watcher disabled/inactive or client does not handle refresh | Check watcher, session, and bean lifecycle |
+| Slow application or overloaded ensemble | Too many nodes, large payloads, or excessive queries/watches | Review znode count, data sizes, and client connections |
 
-## 17. Quy trình thiết kế cấu trúc znode
+## 17. Znode Structure Design Process
 
-1. Chọn root namespace riêng cho hệ thống hoặc môi trường.
-2. Chọn default context dùng chung, thường là application.
-3. Chuẩn hóa spring.application.name cho từng dịch vụ.
-4. Chọn profile separator và quy ước tên profile.
-5. Phân loại property thành common, common-by-profile, application và application-by-profile.
-6. Tạo persistent context nodes và property leaf nodes.
-7. Thiết lập ACL read cho workload và quyền write cho pipeline quản trị.
-8. Kiểm tra bằng ZooKeeper CLI các path và data.
-9. Khởi động ứng dụng với từng profile đại diện và kiểm tra property source/giá trị hiệu lực.
-10. Ghi lại cấu trúc, audit, backup và quy trình rollback.
+1. Choose a dedicated root namespace for the system or environment.
+2. Choose a shared default context, typically `application`.
+3. Standardize `spring.application.name` for each service.
+4. Choose a profile separator and profile naming convention.
+5. Classify properties into common, common-by-profile, application, and application-by-profile.
+6. Create persistent context nodes and property leaf nodes.
+7. Set up read ACLs for workloads and write permissions for admin pipelines.
+8. Verify paths and data using the ZooKeeper CLI.
+9. Start the application with each representative profile and check property sources/effective values.
+10. Document the structure, auditing, backup, and rollback procedures.
 
-## 18. Checklist vận hành
+## 18. Operational Checklist
 
-- [ ] Root path không trùng namespace của ứng dụng khác.
-- [ ] Default context được dùng cho giá trị thực sự chung.
-- [ ] Application name khớp với tên context riêng.
-- [ ] Profile separator thống nhất giữa cấu hình client và cây znode.
-- [ ] Có đủ context mặc định và context profile cần thiết.
-- [ ] Property key được lưu dưới dạng znode lá với data rõ ràng.
-- [ ] Cấu hình dùng persistent node, không dùng ephemeral node.
-- [ ] Payload nhỏ và số lượng znode được kiểm soát.
-- [ ] ACL read/write được phân tách theo workload và pipeline.
-- [ ] Dev/staging/prod có namespace hoặc ensemble được cô lập phù hợp.
-- [ ] Thứ tự ưu tiên được xác minh bằng Environment thực tế.
-- [ ] Có audit, backup và phương án rollback.
+- [ ] Root path does not collide with another application's namespace.
+- [ ] Default context is used only for genuinely shared values.
+- [ ] Application name matches the application-specific context name.
+- [ ] Profile separator is consistent between client configuration and the znode tree.
+- [ ] All required default and profile contexts exist.
+- [ ] Property keys are stored as leaf znodes with clear data.
+- [ ] Configuration uses persistent nodes, not ephemeral nodes.
+- [ ] Payloads are small and znode counts are controlled.
+- [ ] Read/write ACLs are separated between workloads and pipelines.
+- [ ] Dev/staging/prod have appropriate namespace or ensemble isolation.
+- [ ] Precedence order is verified against the actual Environment.
+- [ ] Auditing, backup, and rollback plans are in place.
 
-Một cây znode tốt tách được cấu hình dùng chung khỏi cấu hình riêng dịch vụ và môi trường. Root, default context, application name và profile separator tạo thành quy ước path mà mọi client phải tuân thủ. Khi mỗi property được lưu thành znode lá, ACL được giới hạn theo path và thứ tự property source được xác minh trong Spring Environment, ZooKeeper có thể cung cấp cấu hình nhất quán mà vẫn giữ quyền truy cập và vận hành có kiểm soát.
+A well-designed znode tree separates shared configuration from service-specific and environment-specific configuration. Root, default context, application name, and profile separator form a path convention that every client must follow. When each property is stored as a leaf znode, ACLs are scoped by path, and property source ordering is verified in the Spring Environment, ZooKeeper can deliver consistent configuration while maintaining controlled access and operations.

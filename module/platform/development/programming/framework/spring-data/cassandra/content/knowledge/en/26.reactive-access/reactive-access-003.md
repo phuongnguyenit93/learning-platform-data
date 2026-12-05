@@ -1,51 +1,51 @@
-# Mono, Flux và thời điểm thao tác được thực hiện trong Spring Data Cassandra
+# Mono, Flux, and When Operations Execute in Spring Data Cassandra
 
-Trong **Spring Data Cassandra**, một phương thức trả `Mono<T>` hoặc `Flux<T>` thường cung cấp **mô tả một thao tác bất đồng bộ**, không phải dữ liệu đã được đọc xong. Với reactive repository và `ReactiveCassandraTemplate`, các publisher thông thường là **cold**: việc truy cập Cassandra được kích hoạt khi có **subscription**, và một subscription mới có thể thực hiện lại câu CQL.
+In **Spring Data Cassandra**, a method returning `Mono<T>` or `Flux<T>` typically provides a **description of an asynchronous operation**, not data that has already been fetched. With reactive repositories and `ReactiveCassandraTemplate`, standard publishers are **cold**: Cassandra access is triggered upon **subscription**, and a new subscription can re-execute the CQL statement.
 
-Sự khác biệt này liên quan trực tiếp tới tính đúng của ứng dụng. Nếu không có subscriber, thao tác ghi có thể **chưa bao giờ được gửi**; nếu subscribe hai lần, ứng dụng có thể **gửi lại cùng mutation**, thay đổi write timestamp, TTL hoặc gặp optimistic-locking conflict. Nếu gọi `block()` trong WebFlux, ứng dụng có thể làm tắc thread dù đã dùng API reactive.
+This distinction directly affects application correctness. Without a subscriber, a write operation may **never be sent**; if subscribed twice, the application may **send the same mutation twice**, altering write timestamps, TTLs, or hitting optimistic-locking conflicts. Calling `block()` in WebFlux can stall threads despite using reactive APIs.
 
-Bài thuộc chương **Truy cập phản ứng**, module **SPRING_DATA_CASSANDRA**. Chúng ta học vòng đời assembly → subscription → signals, cách dùng `Mono`/`Flux` cho entity và truy vấn CQL, cold/hot publishers, `Mono.defer` và future eager, retry, paging/backpressure, giới hạn concurrency, consistency và kiểm thử `StepVerifier`.
+This lesson belongs to the **Reactive Access** chapter of the **SPRING_DATA_CASSANDRA** module. We cover the assembly -> subscription -> signals lifecycle, using `Mono`/`Flux` for entities and CQL queries, cold vs. hot publishers, `Mono.defer` and eager futures, retries, paging/backpressure, concurrency limits, consistency, and `StepVerifier` testing.
 
-> **Phạm vi:** Ví dụ hướng tới Spring Boot 3.x, Spring Data Cassandra Reactive và Project Reactor 3.x. Overload/kiểu trả về có thể thay đổi theo version; hãy đối chiếu API trong dependency thực tế. Các bảng `commerce.*` được giả định đã tạo sẵn bằng migration trong môi trường thử nghiệm.
+> **Scope:** Examples target Spring Boot 3.x, Spring Data Cassandra Reactive, and Project Reactor 3.x. Overloads and return types may vary by version; verify against the APIs in your actual dependencies. The `commerce.*` tables are assumed to be pre-created by migrations in the test environment.
 
-## 1. Mono và Flux là gì?
+## 1. What are Mono and Flux?
 
-Reactive Streams có các vai trò: **Publisher** phát dữ liệu, **Subscriber** tiêu thụ dữ liệu, và **Subscription** điều phối nhu cầu hoặc hủy.
+Reactive Streams defines these roles: **Publisher** emits data, **Subscriber** consumes data, and **Subscription** coordinates demand and cancellation.
 
-| Kiểu Reactor | Số `onNext` trên một subscription | Tình huống Cassandra |
+| Reactor type | `onNext` count per subscription | Cassandra scenario |
 | --- | --- | --- |
-| `Mono<T>` | 0 hoặc 1 phần tử. | `findById`, `selectOneById`, lưu một entity. |
-| `Flux<T>` | 0 đến nhiều phần tử. | Danh sách sự kiện trong một partition, query streaming. |
-| `Mono<Void>` | Không phát phần tử người dùng; chỉ báo hoàn thành/lỗi. | Chờ một thao tác kết thúc mà không cần dữ liệu trả về. |
+| `Mono<T>` | 0 or 1 element. | `findById`, `selectOneById`, saving a single entity. |
+| `Flux<T>` | 0 to many elements. | Event list within a partition, streaming queries. |
+| `Mono<Void>` | Emits no user elements; signals completion or error only. | Waiting for an operation to finish without needing returned data. |
 
-Các tín hiệu chuẩn:
+Standard signals:
 
-- `onSubscribe(subscription)`: subscriber nhận đối tượng yêu cầu dữ liệu/hủy.
-- `request(n)`: subscriber thể hiện nhu cầu tối đa tại thời điểm đó.
-- `onNext(value)`: phát một giá trị khác `null`.
-- `onComplete()`: kết thúc bình thường, kể cả chưa từng có `onNext`.
-- `onError(error)`: kết thúc bằng lỗi, loại trừ `onComplete` của subscription đó.
+- `onSubscribe(subscription)`: the subscriber receives the subscription handle to request data or cancel.
+- `request(n)`: the subscriber signals its current maximum demand.
+- `onNext(value)`: emits a non-`null` value.
+- `onComplete()`: normal completion, even if no `onNext` was ever emitted.
+- `onError(error)`: terminates with an error, mutually exclusive with `onComplete` on that subscription.
 
-`Mono.empty()` nghĩa là không có giá trị, **không phải `Mono.just(null)`**: Reactor không cho phép phát `null` qua `onNext`.
+`Mono.empty()` means no value, **not `Mono.just(null)`**: Reactor forbids emitting `null` via `onNext`.
 
 ```mermaid
 flowchart LR
     A["Subscriber"] -->|"subscribe"| B["Publisher Mono / Flux"]
     B -->|"onSubscribe"| A
     A -->|"request(n)"| B
-    B -->|"onNext: 0..1 hoặc 0..N"| A
-    B -->|"onComplete hoặc onError"| A
+    B -->|"onNext: 0..1 or 0..N"| A
+    B -->|"onComplete or onError"| A
 ```
 
-**Quan trọng:** `Mono` và `Flux` diễn tả số tín hiệu dữ liệu, **không diễn tả số request mạng**. Một `Flux` có thể nhận hàng trong nhiều page Cassandra; một `Mono` có thể cần nhiều bước nội bộ để hoàn tất LWT.
+**Important:** `Mono` and `Flux` describe the number of data signals, **not the number of network requests**. A `Flux` may receive rows across multiple Cassandra pages; a `Mono` may take multiple internal steps to complete an LWT.
 
-## 2. Assembly, subscription và execution: ba thời điểm khác nhau
+## 2. Assembly, subscription, and execution: three distinct moments
 
-Một pipeline reactive thường trải qua:
+A reactive pipeline typically passes through:
 
-1. **Assembly:** gọi repository để tạo publisher rồi ghép `map`, `filter`, `switchIfEmpty`.
-2. **Subscription:** WebFlux, StepVerifier, worker hoặc code gọi `subscribe`/`block`.
-3. **Execution/signals:** nguồn publisher bắt đầu công việc, driver gửi CQL, khi kết quả có mặt thì phát dữ liệu/lỗi/completion.
+1. **Assembly:** calling a repository to build a publisher and chaining `map`, `filter`, `switchIfEmpty`.
+2. **Subscription:** WebFlux, `StepVerifier`, a worker, or code calling `subscribe`/`block`.
+3. **Execution/signals:** the source publisher starts work, the driver sends CQL, and as results arrive it emits data, errors, or completion.
 
 ```java
 Mono<OrderById> source = repository.findById(orderId);
@@ -53,30 +53,30 @@ Mono<String> status = source
     .map(OrderById::getStatus)
     .defaultIfEmpty("NOT_FOUND");
 
-// Hai dòng trên thường chỉ xây pipeline cold.
-// Chưa có cơ sở nói rằng câu SELECT đã hoàn tất.
+// These two lines usually only assemble a cold pipeline.
+// There is no basis yet to say the SELECT has completed.
 ```
 
-Một subscription trong test có thể được tạo bằng:
+A subscription in tests can be created via:
 
 ```java
-// CHỈ minh họa tại ranh giới blocking của test/CLI.
+// ONLY for illustration at the blocking boundary of a test/CLI.
 String value = status.block();
 ```
 
-`block()` **tạo subscription và chặn thread**. Nó không phải công cụ sử dụng trong controller WebFlux hoặc trên Reactor event loop.
+`block()` **creates a subscription and blocks the thread**. It is not a tool to use inside WebFlux controllers or on the Reactor event loop.
 
-### 2.1. Không tuyệt đối hóa chữ “lazy”
+### 2.1. Do not absolutize the word "lazy"
 
-Một method tạo publisher vẫn có thể chạy code **đồng bộ** lúc assembly: kiểm tra argument, log, đọc metadata, tạo statement, sinh UUID hoặc thậm chí gọi một API eager nếu tác giả viết như vậy. Vì thế:
+A method that creates a publisher can still execute **synchronous** code at assembly time: validating arguments, logging, reading metadata, building statements, generating UUIDs, or even calling an eager API if written that way. Thus:
 
-- `repository.findById(id)` thường trả publisher lạnh; CQL thực thi khi subscribe.
-- `log.info("calling DB")` đặt **ngoài** `Mono.defer` có thể in ra từ lúc tạo publisher.
-- `session.executeAsync(statement)` của Java driver **đã bắt đầu** một thao tác async khi được gọi, ngay cả nếu future chưa được ai await.
+- `repository.findById(id)` usually returns a cold publisher; CQL executes on subscribe.
+- `log.info("calling DB")` placed **outside** `Mono.defer` prints when the publisher is assembled.
+- The Java driver's `session.executeAsync(statement)` **starts** an async operation when called, even if nobody has awaited the future yet.
 
-Hãy hỏi **nguồn publisher được tạo như thế nào**, thay vì chỉ nhìn kiểu trả về là Mono.
+Always ask **how the source publisher is constructed**, rather than looking solely at the `Mono` return type.
 
-### 2.2. Sơ đồ theo thời điểm
+### 2.2. Timeline diagram
 
 ```mermaid
 sequenceDiagram
@@ -85,49 +85,49 @@ sequenceDiagram
     participant D as Cassandra Driver
     participant C as Cassandra Cluster
     H->>P: Assembly: repository.findById(...).map(...)
-    P-->>H: Trả về Publisher
-    Note over P: Chưa cần gửi SELECT
-    H->>P: Framework subscribe
-    P->>D: Khởi tạo thực thi CQL
-    D->>C: SELECT theo partition key
-    C-->>D: Row hoặc empty/error
+    P-->>H: Return Publisher
+    Note over P: SELECT not necessarily sent yet
+    H->>P: Framework subscribes
+    P->>D: Trigger CQL execution
+    D->>C: SELECT by partition key
+    C-->>D: Row or empty/error
     D-->>P: Completion
-    P-->>H: onNext + onComplete, hoặc onError
+    P-->>H: onNext + onComplete, or onError
 ```
 
-## 3. Cold publisher: tại sao subscribe hai lần có thể chạy hai câu CQL?
+## 3. Cold publishers: why subscribing twice can run two CQL statements
 
-Publisher lạnh thường khởi tạo một luồng thực thi mới **cho mỗi subscriber**.
+Cold publishers typically start a fresh execution flow **for each subscriber**.
 
 ```java
 Mono<OrderById> read = repository.findById(orderId);
 
-// Mỗi block() là một subscription mới: có thể gửi hai SELECT.
+// Each block() is a new subscription: may send two SELECTs.
 OrderById a = read.block();
 OrderById b = read.block();
 ```
 
-Nếu có ghi/xóa xảy ra giữa hai lần đọc, `a` và `b` có thể khác nhau. Đừng xem một biến `Mono` như một biến đã chứa dữ liệu được cache.
+If a write or delete happens between the two reads, `a` and `b` can differ. Do not treat a `Mono` variable as a variable holding cached data.
 
-Nguy hiểm hơn là thao tác ghi:
+More dangerous are write operations:
 
 ```java
 Mono<OrderById> write = repository.save(order);
 
-write.subscribe(); // Có thể gửi mutation lần 1.
-write.subscribe(); // Có thể gửi mutation lần 2.
+write.subscribe(); // May send mutation 1st time.
+write.subscribe(); // May send mutation 2nd time.
 ```
 
-- Nếu primary key giống nhau, Cassandra có thể upsert cùng hàng, nhưng write timestamp/TTL vẫn có thể bị thay đổi.
-- Nếu dùng `@Version` hoặc LWT, subscription thứ hai có thể bị từ chối do điều kiện version mới không khớp.
-- Nếu source tự tạo ID khác nhau theo subscription, có thể tạo hai hàng.
-- Nếu có business side effect, thao tác có thể xảy ra hai lần nếu thiếu idempotency.
+- With the same primary key, Cassandra may upsert the same row, yet write timestamps or TTLs can still change.
+- With `@Version` or LWT, the second subscription can fail because the new version condition no longer matches.
+- If the source generates a different ID per subscription, it can create two rows.
+- If there are business side effects, operations may execute twice without idempotency.
 
-**Không dùng subscribe nhiều lần làm cách “kiểm tra lại thao tác đã chạy”.** Để kiểm tra kết quả, hãy lưu/combine tín hiệu của một pipeline hoặc truy vấn đối soát có chủ đích.
+**Do not subscribe multiple times as a way to "double-check that an operation ran."** To inspect results, retain/combine signals within a single pipeline or issue an explicit reconciliation query.
 
-## 4. Ví dụ thuần Reactor chứng minh khi nào supplier chạy
+## 4. Pure Reactor example proving when a supplier runs
 
-`Mono.defer` tạo nguồn mới **mỗi lần có subscription**.
+`Mono.defer` creates a new source **on every subscription**.
 
 ```java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -140,31 +140,31 @@ Mono<Integer> source = Mono.defer(() -> {
     return Mono.just(42);
 });
 
-// Assembly: attempts vẫn bằng 0.
+// Assembly: attempts is still 0.
 System.out.println(attempts.get()); // 0
 
-source.subscribe(System.out::println); // In 42.
+source.subscribe(System.out::println); // Prints 42.
 System.out.println(attempts.get());     // 1
 
-source.subscribe(System.out::println); // In 42 lần nữa.
+source.subscribe(System.out::println); // Prints 42 again.
 System.out.println(attempts.get());     // 2
 ```
 
-Đoạn này không kết nối Cassandra, nhưng minh họa chính xác **resubscription tạo execution mới**.
+This snippet does not connect to Cassandra, yet it accurately demonstrates **resubscription triggering a new execution**.
 
-Phân biệt:
+Distinguish:
 
-| Factory | Thời điểm gọi hàm tạo giá trị/nguồn |
+| Factory | When value/source creation runs |
 | --- | --- |
-| `Mono.just(value)` | `value` đã được tính trước lúc tạo Mono. |
-| `Mono.fromSupplier(supplier)` | Supplier được gọi khi có subscription. |
-| `Mono.defer(() -> publisher)` | Factory tạo publisher được gọi khi có subscription. |
-| `repository.findById(id)` | Thường dựng cold publisher khi gọi method; CQL thực thi khi subscribe. |
-| `Mono.fromCompletionStage(stage)` với `stage` đã được tạo | Stage có thể đã chạy; việc bọc không đảo ngược thời điểm bắt đầu. |
+| `Mono.just(value)` | `value` is already evaluated before the `Mono` is created. |
+| `Mono.fromSupplier(supplier)` | The supplier runs upon subscription. |
+| `Mono.defer(() -> publisher)` | The publisher factory runs upon subscription. |
+| `repository.findById(id)` | Typically builds a cold publisher on method call; CQL executes on subscribe. |
+| `Mono.fromCompletionStage(stage)` with an existing `stage` | The stage may already be running; wrapping does not rewind when it started. |
 
-## 5. Cấu hình reactive Spring Data Cassandra
+## 5. Configuring reactive Spring Data Cassandra
 
-Trong dự án Maven dùng Spring Boot starter:
+In a Maven project using the Spring Boot starter:
 
 ```xml
 <dependency>
@@ -173,7 +173,7 @@ Trong dự án Maven dùng Spring Boot starter:
 </dependency>
 ```
 
-Nếu HTTP dùng WebFlux, cần thêm:
+If HTTP uses WebFlux, add:
 
 ```xml
 <dependency>
@@ -182,9 +182,9 @@ Nếu HTTP dùng WebFlux, cần thêm:
 </dependency>
 ```
 
-WebFlux **không bắt buộc chỉ để dùng Cassandra reactive API**. Một ứng dụng background có thể sử dụng Reactor và reactive repository mà không phơi HTTP endpoint.
+WebFlux **is not required solely to use the Cassandra reactive API**. A background application can use Reactor and reactive repositories without exposing HTTP endpoints.
 
-Cấu hình kết nối minh họa:
+Illustrative connection configuration:
 
 ```yaml
 spring:
@@ -194,9 +194,9 @@ spring:
     keyspace-name: commerce
 ```
 
-Trong hệ thống thực, thêm TLS, authentication/secret và timeout theo chính sách. Spring Boot quản lý `CqlSession` và các bean mapping/session reactive phù hợp theo phiên bản. Không tạo/đóng session trên **mỗi subscription**: session giữ pool kết nối, metadata cluster và tài nguyên nền.
+In real systems, add TLS, authentication/secrets, and timeouts per policy. Spring Boot manages `CqlSession` and the appropriate reactive mapping/session beans for your version. Never create/close a session **per subscription**: the session holds connection pools, cluster metadata, and background resources.
 
-### 5.1. Lớp thường dùng
+### 5.1. Common classes
 
 ```java
 import org.springframework.data.cassandra.repository.ReactiveCassandraRepository;
@@ -206,18 +206,18 @@ import reactor.core.publisher.Mono;
 import reactor.core.publisher.Flux;
 ```
 
-- **Reactive repository**: abstract CRUD và query theo entity.
-- **`ReactiveCassandraTemplate`/`ReactiveCassandraOperations`**: entity mapping và các thao tác Cassandra reactive tường minh.
-- **Java driver async**: `CompletionStage`/`AsyncResultSet` để thao tác CQL mức thấp khi cần.
+- **Reactive repository**: entity CRUD and query abstractions.
+- **`ReactiveCassandraTemplate`/`ReactiveCassandraOperations`**: entity mapping and explicit reactive Cassandra operations.
+- **Async Java driver**: `CompletionStage`/`AsyncResultSet` for low-level CQL operations when needed.
 
-## 6. Query-first schema: Mono một hàng, Flux nhiều hàng
+## 6. Query-first schema: single-row Mono, multi-row Flux
 
-Reactive không loại bỏ luật **partition key** của Cassandra.
+Reactive access does not eliminate Cassandra's **partition key** rules.
 
-Bảng đọc đơn theo ID:
+Single-order lookup table by ID:
 
 ```sql
--- Giả sử keyspace commerce đã tồn tại.
+-- Assume the commerce keyspace already exists.
 CREATE TABLE commerce.orders_by_id (
     order_id uuid PRIMARY KEY,
     tenant_id text,
@@ -227,16 +227,16 @@ CREATE TABLE commerce.orders_by_id (
 );
 ```
 
-Câu CQL:
+CQL statement:
 
 ```sql
 SELECT * FROM commerce.orders_by_id
 WHERE order_id = 11111111-1111-1111-1111-111111111111;
 ```
 
-Một `order_id` là full primary key, nên tối đa một row. Phù hợp `Mono<OrderById>`.
+A single `order_id` is the full primary key, so at most one row matches. Fits `Mono<OrderById>`.
 
-Bảng nhật ký sự kiện theo tenant/ngày:
+Event log table by tenant/day:
 
 ```sql
 CREATE TABLE commerce.events_by_tenant_day (
@@ -249,7 +249,7 @@ CREATE TABLE commerce.events_by_tenant_day (
 ) WITH CLUSTERING ORDER BY (occurred_at DESC, event_id ASC);
 ```
 
-Truy vấn hợp lệ:
+Valid query:
 
 ```sql
 SELECT * FROM commerce.events_by_tenant_day
@@ -258,21 +258,21 @@ WHERE tenant_id = 'shop-42'
 LIMIT 50;
 ```
 
-Hai thành phần `(tenant_id, event_day)` là **partition key ghép**; câu query có thể trả tối đa 50 hàng, phù hợp `Flux<TenantEvent>`.
+The pair `(tenant_id, event_day)` is a **composite partition key**; the query can return up to 50 rows, fitting `Flux<TenantEvent>`.
 
-Không đúng khi nghĩ `Flux` giúp biến câu sau thành hợp lệ/hiệu quả:
+It is wrong to think `Flux` makes the following valid or efficient:
 
 ```sql
--- Thiếu event_day; không có full partition key của bảng.
+-- Missing event_day; lacks the table's full partition key.
 SELECT * FROM commerce.events_by_tenant_day
 WHERE tenant_id = 'shop-42';
 ```
 
-Không dùng `ALLOW FILTERING` để chữa một thiết kế partition key sai trên workload lớn.
+Do not use `ALLOW FILTERING` to patch a flawed partition key design on large workloads.
 
-## 7. Mapping và repository reactive với Mono
+## 7. Entity mapping and reactive repositories with Mono
 
-Entity đơn giản:
+Simple entity:
 
 ```java
 import java.math.BigDecimal;
@@ -331,7 +331,7 @@ public interface OrderRepository
 }
 ```
 
-Đọc bằng method trả Mono:
+Reading via a method returning `Mono`:
 
 ```java
 import java.util.UUID;
@@ -350,9 +350,9 @@ public class OrderQueryService {
 }
 ```
 
-Khi chưa có subscriber, method chỉ trả một publisher. Khi được WebFlux/StepVerifier subscribe, truy vấn CQL bắt đầu. Nếu không có row, `Mono` **complete empty**; không phát Java `null`.
+Before subscription, the method only returns a publisher. When subscribed by WebFlux or `StepVerifier`, the CQL query begins. If no row exists, the `Mono` **completes empty**; it never emits Java `null`.
 
-### 7.1. Dùng ReactiveCassandraTemplate
+### 7.1. Using ReactiveCassandraTemplate
 
 ```java
 import java.util.UUID;
@@ -376,11 +376,11 @@ public class OrderTemplateService {
 }
 ```
 
-Tầng template ánh xạ entity/khóa theo metadata; nó vẫn không tự biến `insert` không điều kiện thành create-only. Nếu yêu cầu chống tạo trùng, thiết kế LWT hoặc optimistic protocol phù hợp.
+The template layer maps entities and keys via metadata; it still does not turn an unconditional `insert` into insert-only. If you need duplicate prevention, design an LWT or appropriate optimistic protocol.
 
-## 8. Flux và truy vấn qua khóa ghép
+## 8. Flux and querying via composite keys
 
-Mapping khóa:
+Key mapping:
 
 ```java
 import java.io.Serializable;
@@ -439,7 +439,7 @@ public class TenantEventKey implements Serializable {
 }
 ```
 
-Entity và repository:
+Entity and repository:
 
 ```java
 import org.springframework.data.cassandra.core.mapping.Column;
@@ -478,9 +478,9 @@ public interface TenantEventRepository
 }
 ```
 
-`?0`/`?1` là cú pháp tham số của `@Query` repository. Với raw driver CQL, bind marker `?` là khái niệm khác.
+`?0`/`?1` is repository `@Query` parameter syntax. In raw driver CQL, the `?` bind marker is a separate concept.
 
-Tạo pipeline:
+Creating the pipeline:
 
 ```java
 Flux<TenantEvent> eventStream = repository.findForDay(
@@ -488,11 +488,11 @@ Flux<TenantEvent> eventStream = repository.findForDay(
 );
 ```
 
-Khi subscribe, driver có thể lấy **nhiều page**, còn `Flux` phát từng entity. Không có quy tắc “một `onNext` bằng một round trip”.
+Upon subscription, the driver may fetch **multiple pages**, while `Flux` emits one entity at a time. There is no rule that "one `onNext` equals one network round-trip."
 
-## 9. Mono.defer và future eager: khác biệt dễ mắc lỗi
+## 9. Mono.defer and eager futures: a common pitfall
 
-Với driver 4.x:
+With driver 4.x:
 
 ```java
 import com.datastax.oss.driver.api.core.cql.AsyncResultSet;
@@ -501,11 +501,11 @@ import reactor.core.publisher.Mono;
 
 CompletionStage<AsyncResultSet> stage = session.executeAsync(statement);
 
-// I/O có thể đã bắt đầu từ executeAsync, trước khi tạo Mono.
+// I/O may already have started in executeAsync, before Mono was created.
 Mono<AsyncResultSet> eager = Mono.fromCompletionStage(stage);
 ```
 
-`Mono.fromCompletionStage` chỉ bọc **stage đã có**. Nếu muốn thao tác async **chỉ khởi động khi có subscription**:
+`Mono.fromCompletionStage` only wraps an **existing stage**. If you want the async operation to **start only upon subscription**:
 
 ```java
 Mono<AsyncResultSet> lazy = Mono.defer(() ->
@@ -513,16 +513,16 @@ Mono<AsyncResultSet> lazy = Mono.defer(() ->
 );
 ```
 
-Với `lazy`, mỗi subscription có thể gọi `executeAsync` mới. Với `eager` bọc một stage đã tạo, nhiều subscriber thường theo dõi **cùng** stage đó, không tự gửi thêm CQL chỉ vì có subscriber thứ hai.
+With `lazy`, each subscription can invoke a fresh `executeAsync`. With `eager` wrapping an already created stage, multiple subscribers typically observe the **same** stage and do not automatically send extra CQL just because a second subscriber arrived.
 
-| Biểu thức | Khi tác vụ nguồn bắt đầu | Hai subscriber |
+| Expression | When the source work starts | Two subscribers |
 | --- | --- | --- |
-| `repository.findById(id)` | Thường khi subscribe cold publisher. | Có thể hai SELECT. |
-| `session.executeAsync(stmt)` | Khi gọi method driver. | Chưa liên quan Mono. |
-| `Mono.fromCompletionStage(stage)` | Stage có thể đã bắt đầu. | Theo dõi cùng stage đã tạo. |
-| `Mono.defer(() -> Mono.fromCompletionStage(session.executeAsync(stmt)))` | Tạo stage mới khi subscribe. | Có thể hai request. |
+| `repository.findById(id)` | Usually when subscribing to the cold publisher. | May execute two SELECTs. |
+| `session.executeAsync(stmt)` | When the driver method is called. | Not tied to a Mono yet. |
+| `Mono.fromCompletionStage(stage)` | The stage may already have started. | Observe the same created stage. |
+| `Mono.defer(() -> Mono.fromCompletionStage(session.executeAsync(stmt)))` | Creates a new stage on subscribe. | May send two requests. |
 
-Cũng cần hiểu `Mono.defer` hoãn việc **tạo publisher**. Nếu factory tự sinh UUID mới:
+Also note that `Mono.defer` defers **publisher creation**. If the factory generates a new UUID:
 
 ```java
 Mono<OrderById> create = Mono.defer(() -> {
@@ -533,11 +533,11 @@ Mono<OrderById> create = Mono.defer(() -> {
 });
 ```
 
-thì hai subscription có thể tạo **hai UUID và hai đơn hàng khác nhau**. Để bảo đảm nghiệp vụ, phải giữ `operationId` và primary key **cố định qua retry**; dùng LWT/đối soát khi yêu cầu chống trùng.
+then two subscriptions can create **two different UUIDs and two separate orders**. To protect business invariants, keep the `operationId` and primary key **fixed across retries**; use LWT/reconciliation when duplicate prevention is required.
 
-## 10. Ai thực sự subscribe?
+## 10. Who actually subscribes?
 
-### 10.1. WebFlux sở hữu subscription
+### 10.1. WebFlux owns the subscription
 
 ```java
 import java.util.UUID;
@@ -563,21 +563,21 @@ public class OrderController {
 }
 ```
 
-Controller **trả** publisher, và Spring WebFlux subscribe để tạo HTTP response. Nếu đơn không tồn tại thì publisher empty được chuyển thành 404; nếu Cassandra timeout/Unavailable, lỗi phải được xử lý qua HTTP exception mapping, **không** biến thành 404.
+The controller **returns** the publisher, and Spring WebFlux subscribes to produce the HTTP response. If the order does not exist, the empty publisher becomes a 404; if Cassandra times out or is unavailable, the error must be mapped via HTTP exception handling, **not** turned into a 404.
 
-Sai:
+Wrong:
 
 ```java
-// Không nên: fire-and-forget làm mất liên kết giữa DB và HTTP result.
+// Avoid: fire-and-forget breaks the link between DB and HTTP result.
 public Mono<String> createWrong(OrderById row) {
     repository.save(row).subscribe();
     return Mono.just("SAVED");
 }
 ```
 
-HTTP có thể trả “SAVED” **trước khi Cassandra xác nhận thao tác**. Lỗi của save cũng bị tách khỏi pipeline do controller trả về.
+HTTP may return "SAVED" **before Cassandra acknowledges the operation**. Save errors are also detached from the pipeline returned by the controller.
 
-Đúng về mặt luồng tín hiệu:
+Structurally right signal flow:
 
 ```java
 public Mono<OrderById> create(OrderById row) {
@@ -585,19 +585,19 @@ public Mono<OrderById> create(OrderById row) {
 }
 ```
 
-Đoạn này vẫn cần validation, authorization, create-only protocol/idempotency nếu dùng trong API thực tế.
+This snippet still needs validation, authorization, and a create-only protocol/idempotency in a real API.
 
-### 10.2. StepVerifier là subscriber của test
+### 10.2. StepVerifier is the test subscriber
 
-`StepVerifier.create(publisher).expectNext(...).verifyComplete()` đăng ký nhận tín hiệu trong `verifyComplete`. Nếu mới gọi `StepVerifier.create` mà chưa gọi verify, test **chưa tiêu thụ** pipeline.
+`StepVerifier.create(publisher).expectNext(...).verifyComplete()` subscribes to observe signals inside `verifyComplete`. Calling `StepVerifier.create` without calling `verify` means the test **has not consumed** the pipeline yet.
 
-### 10.3. Worker nền cần quản lý vòng đời subscription
+### 10.3. Background workers must manage subscription lifecycles
 
-Nếu background worker chủ động subscribe, phải xử lý completion/error/timeout, retry, demand, cancellation và shutdown. Với message broker, chỉ ACK thông điệp sau khi kết quả persistence đạt hợp đồng; không fire-and-forget một Mono rồi xem event đã xử lý thành công.
+If a background worker subscribes manually, it must manage completion/errors/timeouts, retries, demand, cancellation, and shutdown. With a message broker, ACK the message only after the persistence result satisfies the contract; never fire-and-forget a `Mono` and assume the event was processed successfully.
 
-## 11. map, flatMap, then và zip: thời điểm bước sau chạy
+## 11. map, flatMap, then, and zip: when the next step runs
 
-### 11.1. map chỉ biến đổi dữ liệu đã phát
+### 11.1. map only transforms emitted data
 
 ```java
 public record OrderSummary(UUID orderId, String status) {}
@@ -606,9 +606,9 @@ Mono<OrderSummary> result = repository.findById(id)
     .map(row -> new OrderSummary(row.getOrderId(), row.getStatus()));
 ```
 
-Hàm `map` không được gọi nếu upstream `Mono` empty hoặc error.
+The `map` function is not invoked if the upstream `Mono` completes empty or errors.
 
-### 11.2. flatMap nối một thao tác reactive phụ thuộc
+### 11.2. flatMap chains a dependent reactive operation
 
 ```java
 Mono<OrderById> markPaid(UUID id) {
@@ -622,9 +622,9 @@ Mono<OrderById> markPaid(UUID id) {
 }
 ```
 
-`flatMap` đăng ký vào publisher save sau khi có row. **Không** đồng nghĩa read–modify–write đã có khóa lạc quan: nhiều writer đồng thời có thể ghi đè nếu không có `@Version`/LWT phù hợp.
+`flatMap` subscribes to the save publisher after receiving the row. It **does not** imply read-modify-write optimistic locking: concurrent writers can overwrite each other without `@Version` or LWT.
 
-### 11.3. then chỉ quan tâm hoàn thành
+### 11.3. then only cares about completion
 
 ```java
 Mono<Void> saveAndFinish(OrderById row) {
@@ -632,7 +632,7 @@ Mono<Void> saveAndFinish(OrderById row) {
 }
 ```
 
-`then()` bỏ phần tử dữ liệu nhưng giữ completion/error. Đừng hiểu `Mono<Void>` hoàn thành đồng nghĩa mọi replica đã đồng bộ hoặc dữ liệu ở bảng đọc khác đã cập nhật.
+`then()` drops emitted elements while preserving completion/errors. Do not assume `Mono<Void>` completing means all replicas have converged or other read-model tables are updated.
 
 ```java
 Mono<OrderById> saveThenRead(OrderById row) {
@@ -641,9 +641,9 @@ Mono<OrderById> saveThenRead(OrderById row) {
 }
 ```
 
-Hai thao tác được ghép **theo thứ tự trong pipeline**, nhưng không tạo ACID transaction hay snapshot.
+The two operations are sequenced **in order within the pipeline**, but they do not form an ACID transaction or snapshot.
 
-### 11.4. zip cần mỗi nguồn phát một giá trị
+### 11.4. zip requires each source to emit a value
 
 ```java
 Mono<String> statuses = Mono.zip(
@@ -654,11 +654,11 @@ Mono<String> statuses = Mono.zip(
 );
 ```
 
-Nếu một `findById` trả `Mono.empty`, `zip` có thể complete empty và cancel nguồn còn lại. Nếu nghiệp vụ cần biết cái nào thiếu, hãy xử lý empty thành một kết quả rõ ràng trước khi zip.
+If either `findById` returns `Mono.empty()`, `zip` can complete empty and cancel the other source. If business logic needs to know which one is missing, map empty to an explicit result before zipping.
 
-## 12. Hook doOn... cho logging, không phải cơ chế commit
+## 12. doOn... hooks are for logging, not commit guarantees
 
-Quan sát pipeline:
+Observing a pipeline:
 
 ```java
 public Mono<OrderById> observed(UUID id) {
@@ -674,73 +674,73 @@ public Mono<OrderById> observed(UUID id) {
 }
 ```
 
-- Dòng `Assembly` có thể chạy **trước subscription**.
-- `doOnSubscribe` phản ánh subscription, **không chứng minh CQL đã được ACK**.
-- `doOnNext` chạy khi có entity; empty không kích hoạt hook này.
-- `doOnSuccess` của Mono được gọi cả khi empty (đối số có thể `null`).
-- `doFinally` cũng xảy ra khi cancel; không phải “đã commit”.
-- `doOnError` nhận lỗi của pipeline; timeout write không chứng minh rollback.
+- The `Assembly` line can run **before subscription**.
+- `doOnSubscribe` reflects subscription, **not that CQL was acknowledged**.
+- `doOnNext` runs when an entity is emitted; empty completions do not trigger it.
+- `Mono.doOnSuccess` runs even when empty (its argument can be `null`).
+- `doFinally` also fires on cancellation; it does not mean "committed."
+- `doOnError` receives pipeline errors; a write timeout does not prove rollback.
 
-Hạn chế biến `doOnNext`/`doOnSuccess` thành nơi gửi email/thanh toán vì retry và resubscription có thể làm chạy lại side effect. Nếu cần business event, dùng workflow bền vững và idempotency.
+Avoid turning `doOnNext`/`doOnSuccess` into places that send emails or trigger payments, because retries and resubscriptions can re-run side effects. For business events, use durable workflows and idempotency.
 
-## 13. retry, repeat và nhiều subscription làm tăng số request
+## 13. retry, repeat, and multiple subscriptions increase request volume
 
 ```java
 Mono<OrderById> read = repository.findById(id)
-    .retry(2); // Khi lỗi, tối đa 2 lần retry.
+    .retry(2); // On error, up to 2 retries.
 ```
 
-Với nguồn lạnh, `retry` có thể làm lại SELECT; một logical call có thể phát sinh tới **ba lần thực thi** khi liên tục lỗi.
+With cold sources, `retry` can re-run the SELECT; one logical call can generate up to **three executions** if failures persist.
 
 ```java
 Flux<OrderById> again = repository.findById(id)
-    .repeat(2); // Phát lại sau completion thành công.
+    .repeat(2); // Re-subscribes after successful completion.
 ```
 
-`repeat` resubscribe sau complete; nó không chỉ phát lại một object đã cache.
+`repeat` re-subscribes after completion; it does not merely replay a cached object.
 
-| Trường hợp | Nguy cơ |
+| Case | Risk |
 | --- | --- |
-| Retry SELECT | Tăng tải cluster; đọc có thể thấy dữ liệu mới hơn sau retry. |
-| Retry INSERT cùng ID | Có thể upsert lại, refresh TTL hoặc thay timestamp. |
-| Retry UPDATE counter | Có thể tăng hai lần, không idempotent. |
-| Retry LWT sau timeout | Lần đầu có thể thành công; lần sau trả condition false. |
-| Retry khi tạo UUID trong `defer` | Có thể tạo business entity thứ hai. |
+| Retrying SELECT | Increases cluster load; retry may observe newer data. |
+| Retrying INSERT with same ID | May re-upsert, refresh TTL, or alter write timestamps. |
+| Retrying counter UPDATE | May increment twice; not idempotent. |
+| Retrying LWT after timeout | First attempt may have succeeded; retry gets condition false. |
+| Retrying when UUID is generated in `defer` | May create a second business entity. |
 
-**Không** retry mọi exception. Phân loại lỗi tạm thời/vĩnh viễn, giới hạn số lần và deadline, backoff/jitter, giữ khóa nghiệp vụ ổn định. Khi một write timeout, kết quả có thể **chưa xác định**; cần đối soát trước khi quyết định thử lại.
+**Do not** retry every exception. Classify transient vs. permanent failures, bound attempt counts and deadlines, apply backoff with jitter, and keep business keys stable. When a write times out, the outcome can be **indeterminate**; reconcile before deciding to retry.
 
-## 14. Cache và share: làm nóng publisher có đánh đổi
+## 14. cache and share: warming publishers involves trade-offs
 
 ```java
 Mono<OrderById> cached = repository.findById(id)
     .cache(java.time.Duration.ofSeconds(10));
 ```
 
-`Mono.cache(Duration)` có thể chia sẻ kết quả hoặc lỗi cho subscriber trong thời hạn cache, tránh truy vấn lại. Nhưng:
+`Mono.cache(Duration)` can share results or errors across subscribers for the cache duration, avoiding repeated queries. However:
 
-- Dữ liệu có thể **stale** trong suốt TTL cache.
-- Cache có thể lưu trạng thái empty/error theo quy tắc operator.
-- Nếu publisher cached dùng chung giữa nhiều tenant/user, có nguy cơ **lộ dữ liệu** nếu không giới hạn phạm vi và authorization.
-- Không dùng cache để giả lập exactly-once cho create/payment workflow.
+- Data may become **stale** during the cache TTL.
+- The cache may retain empty/error states depending on operator rules.
+- Sharing a cached publisher across tenants/users risks **data leaks** without proper scoping and authorization.
+- Never use caching to fake exactly-once semantics for create/payment workflows.
 
-Với Flux:
+For `Flux`:
 
 ```java
 Flux<TenantEvent> shared =
     eventRepository.findForDay("shop-42", day).share();
 ```
 
-`share()` là multicast khi có subscriber đồng thời; **subscriber đến muộn có thể bỏ lỡ phần tử**. Nó không giống replay toàn bộ kết quả đã đọc. Chỉ dùng khi đã thiết kế rõ subscriber lifecycle, cancellation và tính nhất quán dữ liệu.
+`share()` multicasts while active subscribers exist; **late subscribers may miss elements**. It does not replay the full query result. Use it only when subscriber lifecycles, cancellation, and data consistency are explicitly designed.
 
-## 15. Backpressure và paging không đồng nghĩa chỉ đọc đúng n hàng
+## 15. Backpressure and paging do not mean reading strictly n rows
 
-`Flux` hỗ trợ backpressure thông qua `request(n)`. Tuy nhiên:
+`Flux` supports backpressure via `request(n)`. However:
 
-- Cassandra/driver thực hiện **paging**; một page thường nhiều row.
-- `request(1)` ở Reactor không đồng nghĩa Cassandra chỉ đọc đúng một row hoặc gửi đúng một RPC.
-- Driver có thể đã fetch/buffer một số row theo page size.
-- PagingState là cursor opaque đọc **tiến**, không phải `OFFSET` tùy ý.
-- Nhiều page không tạo snapshot; insert, delete, TTL có thể làm dữ liệu quan sát thay đổi trong lúc paging.
+- Cassandra and the driver use **paging**; one page usually contains multiple rows.
+- `request(1)` in Reactor does not mean Cassandra reads only one row or sends only one RPC.
+- The driver may already have fetched/buffered rows according to page size.
+- `PagingState` is a **forward-only** opaque cursor, not an arbitrary `OFFSET`.
+- Multi-page reads do not create a snapshot; inserts, deletes, and TTLs can change observed data while paging.
 
 ```mermaid
 flowchart LR
@@ -749,10 +749,10 @@ flowchart LR
     P --> R["Cassandra replicas"]
     R --> P
     P --> F
-    F -->|"onNext theo demand"| C
+    F -->|"onNext per demand"| C
 ```
 
-### 15.1. take(20) khác CQL LIMIT 20
+### 15.1. take(20) differs from CQL LIMIT 20
 
 ```java
 Flux<TenantEvent> limited = eventRepository
@@ -760,55 +760,55 @@ Flux<TenantEvent> limited = eventRepository
     .take(20);
 ```
 
-`take(20)` dừng pipeline sau khi nhận tối đa 20 phần tử và cancel upstream; CQL có thể đã fetch nhiều hơn theo page size. Muốn giới hạn **tổng số hàng truy vấn**, nên đặt `LIMIT` phù hợp ngay trong CQL (ví dụ repository `@Query` phần 8 có `LIMIT 50`).
+`take(20)` stops the pipeline after receiving up to 20 items and cancels upstream; CQL may already have fetched more based on page size. To cap the **total rows queried**, set an appropriate `LIMIT` directly in CQL (such as the `@Query` in Section 8 with `LIMIT 50`).
 
-### 15.2. collectList() có thể làm mất lợi ích streaming
+### 15.2. collectList() can negate streaming benefits
 
 ```java
 Mono<java.util.List<TenantEvent>> all =
     eventRepository.findForDay(tenantId, day).collectList();
 ```
 
-`collectList` giữ **toàn bộ phần tử đã nhận** trong RAM để trả một danh sách. Nếu query không giới hạn và một partition có hàng triệu row, vẫn có rủi ro OOM dù API là reactive.
+`collectList` retains **all received elements** in RAM to build a list. If the query is unbounded and a partition holds millions of rows, OOM risk remains even though the API is reactive.
 
-Hãy ưu tiên partition key, CQL LIMIT, page size, response budget và streaming phù hợp. Không dùng `onBackpressureBuffer()` vô hạn để chữa nguồn dữ liệu quá lớn.
+Prioritize good partition keys, CQL `LIMIT`, page size, response budgets, and proper streaming. Never use an unbounded `onBackpressureBuffer()` to paper over an oversized data source.
 
-### 15.3. Cancel không phải rollback
+### 15.3. Cancellation is not rollback
 
-Khi client disconnect, `take` kết thúc hoặc `timeout` cancel upstream:
+When a client disconnects, `take` finishes, or `timeout` cancels upstream:
 
-- Subscription ngừng đòi thêm dữ liệu, tùy implementation có thể tránh fetch tiếp.
-- Những request Cassandra đã gửi **có thể vẫn hoàn tất**.
-- Một mutation đã chấp nhận **không được hoàn tác chỉ vì consumer cancel**.
+- The subscription stops requesting more data, potentially avoiding further page fetches depending on the implementation.
+- Requests already sent to Cassandra **may still complete**.
+- An accepted mutation **is not undone simply because the consumer cancelled**.
 
-Vì vậy cancellation không thể thay transaction/compensating workflow.
+Therefore, cancellation cannot replace transactions or compensating workflows.
 
-## 16. flatMap concurrency, concatMap và thứ tự nghiệp vụ
+## 16. flatMap concurrency, concatMap, and business ordering
 
-Khi ghi nhiều entity:
+When writing multiple entities:
 
 ```java
 Flux<OrderById> writes = Flux.fromIterable(orders)
     .flatMap(repository::save, 8);
 ```
 
-`flatMap(..., 8)` giới hạn số publisher con đang xử lý tại tầng toán tử, nhưng kết quả có thể phát **khác thứ tự input** do request hoàn tất không cùng lúc.
+`flatMap(..., 8)` limits concurrent inner publishers at the operator level, though results may emit **out of input order** as requests finish at different times.
 
 ```java
 Flux<OrderById> sequential = Flux.fromIterable(orders)
     .concatMap(repository::save);
 ```
 
-`concatMap` subscribe từng thao tác theo thứ tự trong **một pipeline**, nhưng:
+`concatMap` subscribes to each operation sequentially within **one pipeline**, but:
 
-- Không tạo transaction ACID trên nhiều partition.
-- Không ngăn writer khác trên JVM/node khác.
-- Không bảo đảm cùng lúc các reader nhìn thấy toàn bộ mutation.
-- Nếu upstream đã gửi một write rồi gặp lỗi, các thao tác khác không tự rollback.
+- It does not create multi-partition ACID transactions.
+- It does not prevent other writers on other JVMs/nodes.
+- It does not guarantee readers see all mutations simultaneously.
+- If upstream sends one write and then fails, earlier operations do not automatically roll back.
 
-Nếu cần CAS/state machine, dùng optimistic locking hoặc LWT trên primary key thích hợp. Nếu cần throughput, đo mức concurrency cho phép thay vì phóng vô hạn hàng nghìn query.
+If you need CAS or state-machine guarantees, use optimistic locking or LWT on the appropriate primary key. If you need throughput, benchmark an allowable concurrency limit instead of firing thousands of unbounded queries.
 
-## 17. Không block trên WebFlux event loop
+## 17. Do not block on the WebFlux event loop
 
 Anti-pattern:
 
@@ -819,9 +819,9 @@ public Mono<OrderById> broken(UUID id) {
 }
 ```
 
-`block()` chặn thread; có thể bị từ chối trên thread non-blocking. Nếu không tìm thấy row, `found` là `null` và `Mono.just(null)` còn gây lỗi.
+`block()` blocks the thread and may be rejected on non-blocking threads. If no row is found, `found` is `null` and `Mono.just(null)` throws an error as well.
 
-Đúng:
+Correct:
 
 ```java
 public Mono<OrderById> load(UUID id) {
@@ -829,7 +829,7 @@ public Mono<OrderById> load(UUID id) {
 }
 ```
 
-Nếu buộc phải gọi thư viện blocking không liên quan đến Cassandra, tách nó sang scheduler phù hợp:
+If calling an unrelated blocking library is unavoidable, offload it to an appropriate scheduler:
 
 ```java
 import reactor.core.scheduler.Schedulers;
@@ -843,9 +843,9 @@ Mono<ExternalResult> work = repository.findById(id)
     .flatMap(this::callLegacy);
 ```
 
-`blockingExternalCall` là hàm ứng dụng minh họa. `boundedElastic` là adapter cho code blocking, **không phải lý do tự đưa mọi Cassandra reactive query sang thread pool**. Các hàm map/flatMap không nên thực hiện blocking I/O hoặc CPU nặng trực tiếp trên thread completion của driver.
+`blockingExternalCall` is an illustrative application function. `boundedElastic` is an adapter for blocking code, **not a reason to offload every reactive Cassandra query onto a worker pool**. Functions inside `map`/`flatMap` must not execute blocking I/O or heavy CPU work directly on driver completion threads.
 
-### 17.1. Reactor Context thay vì giả định ThreadLocal
+### 17.1. Reactor Context instead of ThreadLocal assumptions
 
 ```java
 Mono<OrderById> guarded = Mono.deferContextual(ctx -> {
@@ -855,21 +855,21 @@ Mono<OrderById> guarded = Mono.deferContextual(ctx -> {
 }).contextWrite(ctx -> ctx.put("tenantId", trustedTenant));
 ```
 
-`trustedTenant` phải được xác định từ ngữ cảnh xác thực đáng tin cậy. Mã chỉ minh họa `Context` theo subscription: **filter sau khi đọc không thay thế authorization/schema an toàn** trong hệ multi-tenant. Không giả định MDC hoặc SecurityContext dựa trên ThreadLocal tự được truyền qua mọi callback.
+`trustedTenant` must come from a trusted authentication context. This snippet only illustrates subscription-scoped `Context`: **filtering after reading does not replace proper authorization or schema design** in multi-tenant systems. Never assume ThreadLocal-based MDC or `SecurityContext` propagates across all callbacks automatically.
 
-## 18. Empty, Error, timeout và unknown outcome
+## 18. Empty, error, timeout, and unknown outcomes
 
-Phân biệt kết quả:
+Distinguishing outcomes:
 
-| Kết quả từ publisher | Diễn giải | Hành động |
+| Publisher outcome | Interpretation | Action |
 | --- | --- | --- |
-| `Mono.empty()` sau findById | Không thấy hàng theo truy vấn hợp lệ. | Có thể trả HTTP 404. |
-| `onNext(row)` rồi complete | Có kết quả được phát. | Trả dữ liệu theo contract. |
-| `onError(UnavailableException)` | Không đủ replica/CL tại thời điểm tương ứng. | Báo lỗi hệ thống, kiểm tra RF/CL. |
-| `onError(ReadTimeoutException)` | Đọc timeout. | Không coi là “row không tồn tại”. |
-| `onError(WriteTimeoutException)` | Ghi chưa nhận đủ ACK trước timeout. | **Không kết luận đã rollback**; đối soát. |
-| `onError` do invalid CQL/quyền | Cấu hình/query sai. | Sửa nguyên nhân, không retry mù. |
-| Cancel | Downstream ngừng subscription. | Không coi là mutation đã được hủy trên server. |
+| `Mono.empty()` after `findById` | No row found for a valid query. | Can return HTTP 404. |
+| `onNext(row)` then complete | Result emitted. | Return data per contract. |
+| `onError(UnavailableException)` | Insufficient replicas/CL available at that moment. | Report system error; inspect RF/CL. |
+| `onError(ReadTimeoutException)` | Read timed out. | Do not treat as "row does not exist." |
+| `onError(WriteTimeoutException)` | Write did not receive enough ACKs before timeout. | **Do not assume rollback**; reconcile. |
+| `onError` from invalid CQL/permissions | Misconfiguration or bad query. | Fix root cause; do not blindly retry. |
+| Cancel | Downstream stopped the subscription. | Do not assume the mutation was cancelled on the server. |
 
 ```java
 Mono<OrderById> required = repository.findById(id)
@@ -877,15 +877,15 @@ Mono<OrderById> required = repository.findById(id)
         new IllegalArgumentException("Order not found")));
 ```
 
-Không làm:
+Do not do this:
 
 ```java
-// Sai: biến mọi lỗi Cassandra thành "not found".
+// Wrong: turns all Cassandra errors into "not found."
 Mono<OrderById> hidden = repository.findById(id)
     .onErrorResume(error -> Mono.empty());
 ```
 
-Timeout ở tầng Reactor:
+Reactor-level timeout:
 
 ```java
 import java.time.Duration;
@@ -894,11 +894,11 @@ Mono<OrderById> bounded = repository.findById(id)
     .timeout(Duration.ofSeconds(3));
 ```
 
-Hết deadline có thể cancel subscription và phát lỗi, nhưng Cassandra vẫn có thể hoàn tất request đã gửi. Với write, **trạng thái nghiệp vụ lúc này chưa chắc chắn**. Nếu retry qua `retryWhen`, cần phân loại lỗi và idempotency.
+Deadline expiration cancels the subscription and emits an error, yet Cassandra may still complete the submitted request. For writes, **business state is indeterminate at that moment**. If using `retryWhen`, enforce error classification and idempotency.
 
-## 19. Kiểm thử subscription bằng StepVerifier
+## 19. Testing subscriptions with StepVerifier
 
-Thêm dependency test:
+Add the test dependency:
 
 ```xml
 <dependency>
@@ -908,7 +908,7 @@ Thêm dependency test:
 </dependency>
 ```
 
-### 19.1. Unit test chứng minh defer lazy
+### 19.1. Unit test proving defer is lazy
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -928,7 +928,7 @@ class ReactorSubscriptionTest {
             return Mono.just(7);
         });
 
-        assertEquals(0, count.get()); // Chưa subscribe.
+        assertEquals(0, count.get()); // Not subscribed yet.
 
         StepVerifier.create(source)
             .expectNext(7)
@@ -945,9 +945,9 @@ class ReactorSubscriptionTest {
 }
 ```
 
-Đây là test **cơ chế Reactor**, không khẳng định code mapping Cassandra đã đúng.
+This tests **Reactor mechanics**; it does not assert Cassandra mapping correctness.
 
-### 19.2. Integration test repository + Cassandra thật
+### 19.2. Integration test: repository + real Cassandra
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -983,14 +983,14 @@ class ReactiveOrderIntegrationTest {
 
         Mono<OrderById> write = repository.save(order);
 
-        // verify tạo subscription; deadline chỉ dùng ở test.
+        // verify subscribes; deadline is for test safety only.
         StepVerifier.create(write)
             .assertNext(saved ->
                 assertEquals(id, saved.getOrderId()))
             .expectComplete()
             .verify(Duration.ofSeconds(10));
 
-        // Subscription độc lập để kiểm chứng bằng SELECT.
+        // Independent subscription to verify via SELECT.
         StepVerifier.create(repository.findById(id))
             .assertNext(loaded -> {
                 assertEquals("NEW", loaded.getStatus());
@@ -1002,11 +1002,11 @@ class ReactiveOrderIntegrationTest {
 }
 ```
 
-Điều kiện chạy test: có keyspace/bảng thật, session reactive, quyền đọc/ghi, dữ liệu test riêng, mapping đúng và không có writer cạnh tranh cùng key.
+Test prerequisites: an actual keyspace/table, reactive session, read/write permissions, isolated test data, valid mapping, and no competing writers on the same key.
 
-**Không dùng `Thread.sleep` rồi tuyên bố đã gửi query.** Hãy đợi tín hiệu reactive bằng StepVerifier có deadline hoặc tiêu thụ publisher theo protocol. Test mock chỉ chứng minh logic signal, chưa chứng minh Cassandra CQL/CL/thao tác thật.
+**Do not call `Thread.sleep` and claim the query was sent.** Await reactive signals using `StepVerifier` with a deadline or consume the publisher per protocol. Mocked tests only validate signal logic, not real Cassandra CQL, CL, or operations.
 
-### 19.3. Test Flux theo partition key
+### 19.3. Testing Flux by partition key
 
 ```java
 @Test
@@ -1024,100 +1024,100 @@ void eventFluxOnlyReadsChosenPartition() {
 }
 ```
 
-Ví dụ nằm trong test class đã inject `TenantEventRepository events`. Để khẳng định có dữ liệu, phải **seed dữ liệu và assert ID cụ thể**: `thenConsumeWhile` cũng có thể pass khi Flux rỗng.
+This example sits in a test class with `TenantEventRepository events` injected. To prove rows exist, **seed data and assert specific IDs**: `thenConsumeWhile` also passes on an empty `Flux`.
 
-### 19.4. Những test nên thêm
+### 19.4. Additional tests to write
 
-1. Không gọi `verify` → test không tự subscribe.
-2. Hai subscription → ghi nhận hai lần execution bằng log/metrics hoặc nguồn thử được kiểm soát.
-3. `Mono.empty()` khi không có ID → controller chuyển 404.
-4. Lỗi Cassandra → future/publisher phát `onError`, không bị biến thành empty.
-5. `Flux.take(n)` và paging → response tối đa n phần tử, không lẫn tenant.
-6. `flatMap` concurrency → đo outstanding và giới hạn tài nguyên.
-7. `retry` với write → xác minh business ID/idempotency và TTL.
-8. Cancel client → không kết luận rollback write.
-9. Cache/share → bảo đảm isolation giữa tenant/user.
-10. Fault-injection node/CL → cần cluster nhiều replica, một Cassandra container không chứng minh được quorum failure.
+1. Omitting `verify` -> the test does not subscribe automatically.
+2. Two subscriptions -> verify two executions via logs/metrics or a controlled test source.
+3. `Mono.empty()` when ID is absent -> controller returns 404.
+4. Cassandra error -> publisher emits `onError`, not masked as empty.
+5. `Flux.take(n)` and paging -> response contains at most `n` items, with no cross-tenant leakage.
+6. `flatMap` concurrency -> measure outstanding requests and resource bounds.
+7. `retry` with writes -> verify stable business ID/idempotency and TTLs.
+8. Client cancellation -> verify code does not assume write rollback.
+9. `cache`/`share` -> ensure isolation across tenants/users.
+10. Node/CL fault injection -> requires a multi-replica cluster; a single Cassandra container cannot prove quorum failures.
 
-## 20. Lỗi thường gặp và checklist triển khai
+## 20. Common mistakes and deployment checklist
 
-| Vấn đề | Nguyên nhân | Cách xử lý |
+| Issue | Cause | Resolution |
 | --- | --- | --- |
-| Gọi `save` mà không thấy dữ liệu | Chỉ tạo cold Mono, không subscribe. | Trả pipeline cho WebFlux/worker có owner. |
-| Hai SELECT dù chỉ tạo một biến Mono | Hai lần `block`/`subscribe` hoặc `retry`. | Theo dõi subscription; chỉ cache khi cần. |
-| Hai đơn do một yêu cầu retry | UUID tạo lại trong `defer` hoặc client retry. | Stable orderId/operationId, protocol idempotency. |
-| Trả HTTP 200 trước khi DB xong | Controller tự subscribe rồi trả Mono khác. | Trả Mono thực của thao tác lưu. |
-| `Mono.just(null)` lỗi | Reactor không cho phép null. | Dùng `Mono.empty` hoặc `justOrEmpty` phù hợp. |
-| `zip` rỗng | Một nguồn Mono không có row. | Xử lý missing trước khi zip. |
-| `block()` gây nghẽn WebFlux | Blocking trên event loop. | Trả publisher; dùng scheduler chỉ cho thư viện blocking. |
-| Flux đọc hết partition gây OOM | `collectList` hoặc buffer vô hạn. | Partition đúng, CQL LIMIT, paging/stream budget. |
-| `request(1)` nhưng query đọc nhiều hơn | Driver fetch theo page. | Phân biệt demand với page size. |
-| `flatMap` cho kết quả ngoài thứ tự | Các publisher con đồng thời. | `concatMap` nếu cần tuần tự trong stream. |
-| `onErrorResume(Mono.empty)` giấu downtime | Nhầm lỗi DB với không tìm thấy. | Phân loại exception, trả 503/timeout khi phù hợp. |
-| Retry counter/TTL khiến dữ liệu sai | Write không chắc idempotent. | Đối soát và protocol retry được chứng minh. |
-| `cache()` gây stale/lộ dữ liệu | Cache sai phạm vi tenant, không TTL/invalidation. | Tách phạm vi và quyền, hoặc không cache. |
-| `Mono.fromCompletionStage` đã gọi DB sớm | Future nguồn đã được khởi động. | `Mono.defer` quanh `executeAsync`. |
-| Test chỉ có `StepVerifier.create` | Chưa verify nên chưa subscribe. | Gọi `verify` có deadline. |
+| Called `save` but no data persisted | Created a cold `Mono` without subscribing. | Return the pipeline to WebFlux or an owned worker. |
+| Two SELECTs despite one `Mono` variable | Two `block`/`subscribe` calls or a `retry`. | Track subscriptions; cache only when justified. |
+| Duplicate orders on one retried request | New UUID generated inside `defer` or client retry. | Stable `orderId`/`operationId` and idempotent protocol. |
+| Returned HTTP 200 before DB finished | Controller subscribed manually and returned a different `Mono`. | Return the actual save `Mono`. |
+| `Mono.just(null)` fails | Reactor forbids null emissions. | Use `Mono.empty` or `justOrEmpty` as appropriate. |
+| `zip` completes empty | One source `Mono` returned no row. | Handle missing values before zipping. |
+| `block()` stalls WebFlux | Blocking on the event loop. | Return the publisher; use a scheduler only for blocking libraries. |
+| `Flux` reads whole partition and OOMs | `collectList` or unbounded buffer. | Proper partition key, CQL `LIMIT`, paging/stream budgets. |
+| `request(1)` still reads more rows | Driver fetches by page. | Distinguish Reactor demand from page size. |
+| `flatMap` emits out of order | Concurrent inner publishers. | Use `concatMap` if sequential stream order is needed. |
+| `onErrorResume(Mono.empty)` hides downtime | Confuses DB outages with not-found. | Classify exceptions; return 503/timeout when appropriate. |
+| Retrying counter/TTL corrupts data | Write is not idempotent. | Reconcile and establish proven retry protocols. |
+| `cache()` causes stale or leaked data | Wrong tenant scope, missing TTL/invalidation. | Scope keys and authorization, or avoid caching. |
+| `Mono.fromCompletionStage` called DB early | Source future already started. | Wrap `executeAsync` inside `Mono.defer`. |
+| Test only has `StepVerifier.create` | Missing `verify`, so never subscribed. | Call `verify` with a deadline. |
 
-**Checklist trước khi merge một API reactive:**
+**Checklist before merging a reactive API:**
 
-1. Source là publisher **cold hay hot**? I/O bắt đầu ở đâu?
-2. Ai sở hữu **subscription**, completion/error, cancellation và shutdown?
-3. Pipeline có `block`, `get`/`join` hoặc blocking I/O trong callback không?
-4. Query có đúng **partition key**, CQL LIMIT và schema theo access pattern không?
-5. Flux có bị gom vào `collectList` hoặc buffer vô hạn không?
-6. Có thể có **nhiều subscriber, retry, repeat, cache/share** không?
-7. Ghi dữ liệu có **business ID ổn định** và cơ chế tránh duplicate không?
-8. Timeout/cancel có được xử lý như outcome **chưa chắc chắn** khi ghi không?
-9. Concurrency `flatMap` có giới hạn và thứ tự nghiệp vụ có được bảo vệ không?
-10. Response HTTP có đợi tín hiệu persistence thực sự hoàn tất không?
-11. Đã test empty, error, subscription, paging và data consistency chưa?
-12. Đã đo p95/p99 latency, outstanding requests, timeout, GC và hot partition chưa?
+1. Is the source publisher **cold or hot**? Where does I/O start?
+2. Who owns the **subscription**, completion/error handling, cancellation, and shutdown?
+3. Does the pipeline contain `block`, `get`/`join`, or blocking I/O in callbacks?
+4. Does the query use the proper **partition key**, CQL `LIMIT`, and query-driven schema?
+5. Is `Flux` collected with `collectList` or buffered unboundedly?
+6. Could there be **multiple subscribers, `retry`, `repeat`, `cache`, or `share`**?
+7. Do writes carry a **stable business ID** and duplicate-prevention mechanism?
+8. Are timeouts and cancellations on writes treated as **indeterminate outcomes**?
+9. Is `flatMap` concurrency bounded and business ordering protected?
+10. Does the HTTP response wait for actual persistence completion signals?
+11. Have empty, error, subscription, paging, and data consistency cases been tested?
+12. Have p95/p99 latency, outstanding requests, timeouts, GC, and hot partitions been measured?
 
-## 21. Bài tập và tình huống
+## 21. Exercises and scenarios
 
-**A — Chưa subscribe.** Service gọi `repository.save(order)` rồi bỏ kết quả. Có chắc Cassandra đã ghi không? Cần trả gì lên controller?
+**A — Unsubscribed.** A service calls `repository.save(order)` and ignores the return value. Is Cassandra guaranteed to have written the row? What should be returned to the controller?
 
-**B — Hai subscriber.** Một `Mono` của `findById` bị `block()` trong middleware, rồi WebFlux subscribe lần nữa. Có thể có mấy SELECT? Làm cách nào quan sát mà không block?
+**B — Two subscribers.** A `findById` `Mono` has `block()` called in middleware, and then WebFlux subscribes again. How many SELECTs may run? How can you observe signals without blocking?
 
-**C — Future eager.** `session.executeAsync(stmt)` được gọi trước, sau đó bọc bằng `Mono.fromCompletionStage`. Query bắt đầu khi nào? Viết lại để bắt đầu khi subscribe.
+**C — Eager future.** `session.executeAsync(stmt)` is called first, then wrapped in `Mono.fromCompletionStage`. When does the query start? Rewrite it to start on subscribe.
 
-**D — Retry create.** `Mono.defer` sinh UUID trong factory, được subscribe hai lần. Vì sao có nguy cơ tạo hai đơn thay vì upsert cùng một đơn?
+**D — Retried create.** `Mono.defer` generates a UUID inside its factory and is subscribed twice. Why does this risk creating two orders instead of upserting one?
 
-**E — Empty/error.** Khi `findById` empty, HTTP 404 có hợp lý không? Khi Cassandra trả `UnavailableException`, có nên dùng cùng nhánh 404?
+**E — Empty vs. error.** When `findById` completes empty, is HTTP 404 reasonable? When Cassandra throws `UnavailableException`, should the same 404 branch be used?
 
-**F — Zip.** `Mono.zip(findById(a), findById(b))` làm gì nếu b không tồn tại? Cần xử lý thế nào nếu vẫn muốn báo kết quả của a?
+**F — Zip.** What does `Mono.zip(findById(a), findById(b))` do if `b` does not exist? How should you handle it if you still need to report `a`'s result?
 
-**G — Paging.** Subscriber `request(1)` nhưng driver page size 50. Có thể khẳng định server chỉ đọc đúng một hàng không?
+**G — Paging.** A subscriber calls `request(1)`, while the driver page size is 50. Can you claim the server read only one row?
 
-**H — Cancel write.** Client disconnect khi đang tạo đơn. Liệu subscription cancel có rollback mutation Cassandra không? Hướng đối soát là gì?
+**H — Cancelled write.** A client disconnects while an order is being created. Does subscription cancellation roll back the Cassandra mutation? What is the reconciliation approach?
 
-**I — CollectList.** API dùng `Flux.collectList()` trên partition triệu hàng. Vì sao reactive không tự tránh OOM?
+**I — CollectList.** An API calls `Flux.collectList()` on a partition with millions of rows. Why doesn't reactive prevent OOM on its own?
 
-**J — Concurrency.** `flatMap(repository::save, 8)` có bảo đảm thứ tự nghiệp vụ không? `concatMap` có tạo transaction không?
+**J — Concurrency.** Does `flatMap(repository::save, 8)` guarantee business ordering? Does `concatMap` create a transaction?
 
-**K — Cache.** `Mono.cache(Duration.ofMinutes(5))` trên trạng thái thanh toán có những rủi ro gì về freshness và authorization?
+**K — Cache.** What freshness and authorization risks arise from putting `Mono.cache(Duration.ofMinutes(5))` on payment status?
 
-**L — Test.** `StepVerifier.create(repository.save(row))` nhưng không gọi `verify`. Đây có phải integration test xác nhận ghi thành công không?
+**L — Test.** `StepVerifier.create(repository.save(row))` is called without `verify`. Is this an integration test confirming the write succeeded?
 
-### Gợi ý đáp án
+### Suggested answers
 
-1. Không, với cold publisher thường chưa có subscription. Trả chính `Mono` của save lên WebFlux hoặc worker có quản lý.
-2. Có thể là hai SELECT. Dùng `doOnSubscribe`/`doOnNext`/metrics trong cùng pipeline, không `block` để log.
-3. `executeAsync` có thể đã gửi query; dùng `Mono.defer(() -> Mono.fromCompletionStage(session.executeAsync(stmt)))`.
-4. Mỗi subscription tạo ID mới. Giữ ID/ngữ cảnh nghiệp vụ ổn định qua retry, dùng idempotency/LWT nếu cần create-only.
-5. Empty có thể là 404; Unavailable là lỗi cluster, không đồng nghĩa không có row.
-6. `zip` có thể complete empty. Chuyển empty sang kết quả explicit bằng `switchIfEmpty` trước khi zip.
-7. Không, driver có thể fetch/buffer nhiều row theo page; `request(n)` là tín hiệu demand ở Reactive Streams.
-8. Không. Mutation đã gửi có thể hoàn tất; dùng operation ID, đối soát và retry an toàn.
-9. `collectList` giữ mọi phần tử trong RAM; cần LIMIT, paging, partition tốt và response budget.
-10. `flatMap` cho phép hoàn tất khác thứ tự; `concatMap` tuần tự trong một pipeline, không tạo ACID transaction.
-11. Có thể trả stale data, chia sẻ sai tenant và giữ lỗi/empty; cần TTL, cache key/authorization và invalidation.
-12. Không. StepVerifier chỉ tạo test scenario; cần `verify` để subscribe và đợi tín hiệu, rồi xác minh DB theo yêu cầu.
+1. No, with cold publishers there is usually no subscription yet. Return the save `Mono` itself to WebFlux or a managed worker.
+2. Potentially two SELECTs. Use `doOnSubscribe`/`doOnNext`/metrics in the same pipeline instead of calling `block` to log.
+3. `executeAsync` may already have sent the query; use `Mono.defer(() -> Mono.fromCompletionStage(session.executeAsync(stmt)))`.
+4. Each subscription generates a new ID. Keep business IDs/context stable across retries, and use idempotency/LWT when insert-only is required.
+5. Empty can map to 404; Unavailable is a cluster error, not a missing row.
+6. `zip` can complete empty. Convert empty to an explicit marker via `switchIfEmpty` before zipping.
+7. No, the driver may fetch/buffer multiple rows per page; `request(n)` is a Reactive Streams demand signal.
+8. No. An already sent mutation can complete; use operation IDs, reconciliation, and safe retries.
+9. `collectList` retains every element in RAM; you need `LIMIT`, paging, good partitioning, and response budgets.
+10. `flatMap` can complete out of order; `concatMap` is sequential within one pipeline and does not create an ACID transaction.
+11. Can serve stale data, leak across tenants, and cache errors/empties; enforce TTLs, cache-key/authorization scoping, and invalidation.
+12. No. `StepVerifier.create` only defines the test scenario; call `verify` to subscribe and await signals, then verify DB state as required.
 
-**Ghi nhớ:** `Mono` phát **0–1** phần tử, `Flux` phát **0–N** phần tử. Với Spring Data Cassandra Reactive, publisher lạnh thường **chưa gửi CQL lúc assembly** mà thực thi khi có **subscription**. Nhiều subscriber, `retry` hoặc `repeat` có thể thực thi lại; một future đã khởi động không trở lại lazy chỉ vì bọc `Mono`. WebFlux nên sở hữu subscription; ứng dụng phải tránh blocking, giới hạn concurrency và dữ liệu, dùng partition key đúng, phân biệt empty với error và xử lý timeout/cancel của write như **kết quả có thể chưa xác định**.
+**Remember:** `Mono` emits **0–1** elements, and `Flux` emits **0–N** elements. In Spring Data Cassandra Reactive, cold publishers typically **do not send CQL at assembly time** but execute upon **subscription**. Multiple subscribers, `retry`, or `repeat` can re-execute; an already started future does not become lazy just by wrapping it in `Mono`. WebFlux should own the subscription; applications must avoid blocking, bound concurrency and result sizes, use proper partition keys, distinguish empty from errors, and treat write timeouts or cancellations as **potentially indeterminate outcomes**.
 
-### Tài liệu tham khảo theo phiên bản
+### Version-matched references
 
 - [Spring Data Cassandra — Repositories](https://docs.spring.io/spring-data/cassandra/reference/cassandra/repositories.html)
 - [Spring Data Cassandra — Cassandra template](https://docs.spring.io/spring-data/cassandra/reference/cassandra/template.html)

@@ -1,173 +1,173 @@
-# Giải phóng tài nguyên và vai trò leader khi dừng
+# Releasing Resources and Leadership During Shutdown
 
-## Mục tiêu của bài học
+## Lesson Objectives
 
-Một Pod đang giữ vai trò leader có thể vừa nhận request HTTP, vừa chạy vòng xử lý nền, vừa giữ kết nối tới database và Kubernetes API. Khi Pod bị thay thế, việc tiến trình biến mất chưa chứng minh rằng công việc đã được bàn giao đúng.
+A Pod holding leadership may simultaneously serve HTTP requests, run a background processing loop, and hold open connections to a database and the Kubernetes API. When the Pod is replaced, the process disappearing does not prove that work was handed off cleanly.
 
-Hai lỗi thường gặp là nhường quyền quá sớm trong khi tác vụ cũ còn ghi dữ liệu, hoặc đóng client quá sớm khiến bước checkpoint và thu hồi quyền không thể hoàn tất.
+Two common bugs are yielding leadership too early while old tasks are still writing data, or closing clients too early so checkpointing and leadership revocation cannot finish.
 
-Trong phạm vi Spring Cloud Kubernetes, bài học này giúp bạn:
+Within the scope of Spring Cloud Kubernetes, this lesson helps you:
 
-- Thiết kế thứ tự ngừng nhận việc, xử lý công việc đang chạy, nhường quyền và đóng tài nguyên.
-- Phân biệt graceful shutdown của HTTP với việc dừng tác vụ leader.
-- Chọn vị trí phù hợp giữa sự kiện đóng context, `SmartLifecycle` và callback hủy bean.
-- Hiểu giới hạn của việc thu hồi quyền khi hết thời gian, mất API hoặc tiến trình bị kill.
-- Xác minh bằng dấu vết công việc và trạng thái điều phối, thay vì chỉ nhìn Pod đã bị xóa.
+- Design the sequence for stopping work intake, finishing in-flight work, yielding leadership, and closing resources.
+- Distinguish HTTP graceful shutdown from stopping leader tasks.
+- Choose the right place among context-close events, `SmartLifecycle`, and bean destruction callbacks.
+- Understand the limits of leadership revocation on timeout, API loss, or process kill.
+- Verify behavior through work trails and coordination state, rather than merely checking that the Pod was deleted.
 
-Các chi tiết về phase và ConfigMap dưới đây được đối chiếu với **Spring Cloud Kubernetes Fabric8 Leader 3.3.0**, cùng cách đóng context và graceful shutdown của Spring Boot 3.5. Khi dùng implementation khác, phải kiểm tra lifecycle, sự kiện và chính sách release của implementation đó.
+The phase and ConfigMap details below are verified against **Spring Cloud Kubernetes Fabric8 Leader 3.3.0**, together with Spring Boot 3.5 context closing and graceful shutdown. When using a different implementation, inspect that implementation's lifecycle, events, and release policy.
 
-## 1. Bốn mục tiêu khác nhau khi một leader dừng
+## 1. Four Distinct Goals When a Leader Stops
 
-| Mục tiêu | Ví dụ bằng chứng | Điều chưa được chứng minh |
+| Goal | Example Evidence | What Is Still Unproven |
 | --- | --- | --- |
-| Ngừng nhận việc mới | Cổng nhận việc đã đóng, consumer ngừng lấy batch mới | Việc cũ đã hoàn tất |
-| Kết thúc hoặc bàn giao việc cũ | Transaction kết thúc, checkpoint hợp lệ, không còn tác vụ được chấp nhận đang chạy | Bản ghi leader đã được cập nhật |
-| Ngừng giữ quyền điều phối | Bản ghi đúng role được thu hồi hoặc một leader mới được quan sát | Lệnh ghi cũ đang ở hệ thống đích đã bị vô hiệu |
-| Giải phóng tài nguyên | Executor kết thúc, client và file được đóng đúng chủ sở hữu | Mọi tác động bên ngoài đều hoàn tất đúng một lần |
+| Stop accepting new work | Admission gate closed, consumer stopped polling new batches | That prior work has completed |
+| Finish or hand off prior work | Transactions completed, valid checkpoint saved, no accepted tasks still running | That the leader record has been updated |
+| Stop holding coordination authority | Role record revoked or a new leader observed | That stale writes already en route to target systems are rejected |
+| Release resources | Executors stopped, clients and files closed by their rightful owner | That every external side effect occurred exactly once |
 
-Một quy trình dừng tốt phải có hợp đồng cho cả bốn mục tiêu. Không dùng log `shutdown complete` thay cho bằng chứng về dữ liệu và bàn giao công việc.
+A sound shutdown procedure needs a contract for all four goals. Do not treat a `shutdown complete` log line as a substitute for evidence about data and work handoff.
 
-Tình huống xuyên suốt bài là một nhóm ba Pod `batch-report`. Chỉ leader nhận đơn vị công việc từ nguồn chung. Mỗi đơn vị phải ghi kết quả, lưu checkpoint và xác nhận hoàn tất theo hợp đồng xử lý.
+The running scenario throughout this lesson is a group of three `batch-report` Pods. Only the leader pulls work units from a shared source. Each unit must write results, save a checkpoint, and confirm completion per the processing contract.
 
-## 2. Kubernetes cho ứng dụng một cửa sổ để dừng
+## 2. Kubernetes Gives the Application a Window to Stop
 
-Trong luồng xóa Pod thông thường, Kubernetes ghi nhận yêu cầu kết thúc, kubelet thực hiện bước dừng container và gửi tín hiệu kết thúc theo cấu hình. Với cấu hình thông thường, tiến trình nhận `SIGTERM`; nếu vẫn chưa dừng khi hết thời gian cho phép, nó có thể nhận `SIGKILL`.
+In a normal Pod deletion flow, Kubernetes records the termination request, and the kubelet executes the container stop sequence and sends the configured termination signal. Under standard settings, the process receives `SIGTERM`; if still alive when the allowed time expires, it may receive `SIGKILL`.
 
-Đây là cơ hội để dọn dẹp, không phải bảo đảm mọi callback đều chạy. Xem [Termination of Pods](https://kubernetes.io/docs/concepts/workloads/pods/pod-termination/).
+This is an opportunity to clean up, not a guarantee that every callback will run. See [Termination of Pods](https://kubernetes.io/docs/concepts/workloads/pods/pod-termination/).
 
-Hai nhánh cần được phân biệt:
+Two branches must be distinguished:
 
 ```mermaid
 flowchart TD
-    A[Pod được yêu cầu kết thúc] --> B[Hạ tầng cập nhật endpoint đang kết thúc]
-    A --> C[Kubelet chạy preStop nếu có]
-    C --> D[Gửi tín hiệu kết thúc tới tiến trình]
-    D --> E[Spring đóng ApplicationContext]
-    E --> F[Chặn việc mới, drain và dừng lifecycle]
-    F --> G[Hủy bean và đóng tài nguyên]
-    G --> H[Tiến trình thoát]
-    A --> I[Đồng hồ termination grace bắt đầu]
-    I --> J[Nếu quá hạn: tiến trình còn lại có thể bị kill]
+    A[Pod requested to terminate] --> B[Infrastructure updates terminating endpoints]
+    A --> C[Kubelet runs preStop if configured]
+    C --> D[Send termination signal to process]
+    D --> E[Spring closes ApplicationContext]
+    E --> F[Block new work, drain, and stop lifecycle]
+    F --> G[Destroy beans and close resources]
+    G --> H[Process exits]
+    A --> I[Termination grace clock starts]
+    I --> J[If expired: remaining process may be killed]
 ```
 
-Cập nhật đường định tuyến và việc dừng ứng dụng diễn ra qua các thành phần khác nhau. Không giả định mọi proxy và mọi client đều ngừng gửi request trước khi JVM bắt đầu đóng.
+Routing updates and application shutdown proceed through different components. Do not assume every proxy and every client stops sending requests before the JVM begins closing.
 
-### preStop dùng chung ngân sách với việc dừng ứng dụng
+### preStop Shares the Budget with Application Shutdown
 
-Thời gian chạy `preStop` nằm trong cửa sổ `terminationGracePeriodSeconds`; hook phải kết thúc trước khi tín hiệu dừng thông thường được gửi. Nếu hook chiếm gần hết thời gian, Spring còn rất ít thời gian để drain.
+`preStop` execution time counts inside the `terminationGracePeriodSeconds` window; the hook must finish before the normal termination signal is sent. If the hook consumes nearly the entire window, Spring is left with very little time to drain.
 
-Hook cũng cần xử lý được việc gọi lặp lại. Cơ chế và giới hạn này được mô tả trong [Container Lifecycle Hooks](https://kubernetes.io/docs/concepts/containers/container-lifecycle-hooks/).
+Hooks must also tolerate repeated invocations. This mechanism and its limits are described in [Container Lifecycle Hooks](https://kubernetes.io/docs/concepts/containers/container-lifecycle-hooks/).
 
-Một hook chỉ ngủ vài giây có thể tạo khoảng đệm cho hạ tầng định tuyến. Nó không tự chặn consumer, không checkpoint và không bảo đảm mọi client đã cập nhật endpoint.
+A hook that merely sleeps for a few seconds can give routing infrastructure a buffer. It does not stop consumers, checkpoint work, or guarantee every client has refreshed endpoints.
 
-Tiến trình Java cần nhận đúng tín hiệu. Nếu entrypoint dùng shell bao ngoài, phải bảo đảm shell chuyển tiếp tín hiệu hoặc dùng `exec` để tiến trình Java trở thành tiến trình được dừng trực tiếp.
+The Java process must receive the proper signal. If the entrypoint wraps Java in a shell, ensure the shell forwards signals or use `exec` so the Java process becomes the process stopped directly.
 
-## 3. Thứ tự dừng mong muốn ở cấp nghiệp vụ
+## 3. Desired Business-Level Shutdown Order
 
-Đối với nhánh dừng có điều phối, thiết kế mục tiêu như sau:
+For the coordinated shutdown branch, the target design is:
 
 ```text
-1. Đánh dấu trạng thái đang dừng, vĩnh viễn không mở lại cổng nhận việc.
-2. Ngừng nhận request hoặc đơn vị công việc mới theo từng đường vào.
-3. Dừng các trigger có thể sinh thêm việc.
-4. Hoàn tất, checkpoint hoặc hủy hợp tác những việc đã được nhận.
-5. Kết thúc việc sử dụng quyền leader ở phía ứng dụng.
-6. Cho cơ chế điều phối thử thu hồi hoặc giải phóng quyền.
-7. Đóng các tài nguyên không còn người sử dụng.
-8. Thoát tiến trình trong ngân sách còn lại.
+1. Mark stopping state, permanently preventing work admission from reopening.
+2. Stop accepting new requests or work units across every intake path.
+3. Stop triggers that could generate additional work.
+4. Complete, checkpoint, or cooperatively cancel already-accepted work.
+5. End usage of leadership authority on the application side.
+6. Allow the coordination mechanism to attempt revoking or releasing leadership.
+7. Close resources that no longer have active users.
+8. Exit the process within the remaining budget.
 ```
 
-Đây là mục tiêu cho thứ tự trong ứng dụng. Nó không điều khiển tuyệt đối thời điểm một Pod khác được phép tiếp quản.
+This is a target for ordering inside the application. It does not strictly control when another Pod is allowed to take over.
 
-Ví dụ, trong cơ chế ConfigMap 3.3.0, ứng viên kiểm tra readiness của Pod leader. Nếu Pod cũ không còn Ready trong lúc đang drain, một ứng viên khác có thể thử giành quyền trước khi Pod cũ tới bước thu hồi quyền cục bộ.
+For instance, in the 3.3.0 ConfigMap mechanism, candidates inspect the leader Pod's readiness. If the old Pod becomes NotReady while still draining, another candidate may try to acquire leadership before the old Pod reaches its local revocation step.
 
-Vì vậy, hai yêu cầu phải được xử lý riêng:
+Therefore, two requirements must be solved separately:
 
-- **Thứ tự đóng trong một JVM:** không đóng client trước khi công việc cần client đó kết thúc.
-- **Quyền tác động giữa nhiều Pod:** hệ thống đích phải chặn ghi cũ không còn hợp lệ khi có nguy cơ chồng lấn.
+- **Closing order within one JVM:** never close a client before work needing that client finishes.
+- **Write authority across multiple Pods:** target systems must reject stale writes that are no longer valid whenever overlap is possible.
 
-Chỉ đổi thứ tự callback không giải quyết được toàn bộ bài toán độc quyền ghi.
+Changing callback order alone cannot solve the full exclusive-write problem.
 
-## 4. Spring dừng lifecycle trước khi hủy bean
+## 4. Spring Stops Lifecycle Components Before Destroying Beans
 
-Trong luồng đóng context thông thường, Spring thực hiện các mốc chính:
+In a normal context-closing sequence, Spring executes these major milestones:
 
 ```text
 ContextClosedEvent
-    → LifecycleProcessor dừng các thành phần lifecycle
-    → Hủy singleton bean và gọi callback hủy tương ứng
-    → Đóng các phần còn lại của context
+    → LifecycleProcessor stops lifecycle components
+    → Destroy singleton beans and invoke destruction callbacks
+    → Close remaining context parts
 ```
 
-Có thể đối chiếu trực tiếp trình tự này trong [AbstractApplicationContext](https://raw.githubusercontent.com/spring-projects/spring-framework/v6.2.0/spring-context/src/main/java/org/springframework/context/support/AbstractApplicationContext.java).
+You can verify this sequence directly in [AbstractApplicationContext](https://raw.githubusercontent.com/spring-projects/spring-framework/v6.2.0/spring-context/src/main/java/org/springframework/context/support/AbstractApplicationContext.java).
 
-Hệ quả thực tế: nếu cơ chế leader đã thu hồi quyền trong bước lifecycle, việc chỉ bắt đầu drain ở `@PreDestroy` có thể quá muộn.
+Practical consequence: if the leader component already revokes leadership during the lifecycle phase, starting to drain only inside `@PreDestroy` can be too late.
 
-| Cơ chế | Vai trò phù hợp trong quy trình dừng |
+| Mechanism | Appropriate Role in the Shutdown Flow |
 | --- | --- |
-| `ContextClosedEvent` | Đóng cổng nhận việc sớm, đặt cờ đang dừng, phát tín hiệu ngừng trigger |
-| `SmartLifecycle.stop(Runnable)` | Điều phối việc dừng có thứ tự, chờ tác vụ hoàn tất theo hợp đồng |
-| `@PreDestroy`, `destroyMethod`, `AutoCloseable` do container quản lý | Dọn tài nguyên còn lại sau khi người sử dụng đã dừng |
+| `ContextClosedEvent` | Close work admission early, set stopping flag, signal triggers to stop |
+| `SmartLifecycle.stop(Runnable)` | Orchestrate ordered shutdown, wait for tasks to finish per contract |
+| Container-managed `@PreDestroy`, `destroyMethod`, `AutoCloseable` | Clean up remaining resources after all consumers have stopped |
 
-Listener đóng context nên ngắn và idempotent. Nếu nó bị chặn bởi một lời gọi mạng rất lâu, các bước lifecycle phía sau có thể chưa được bắt đầu.
+Context-closed listeners should be short and idempotent. If blocked by a long network call, subsequent lifecycle steps may not have started yet.
 
-Không đăng ký thêm nhiều shutdown hook JVM để đoán thứ tự với hook của Spring. Hãy đặt điều phối vào cơ chế lifecycle có thứ tự rõ ràng.
+Do not register extra JVM shutdown hooks to guess ordering against Spring's hook. Put orchestration into a lifecycle mechanism with explicit ordering.
 
-## 5. SmartLifecycle và điểm thu hồi leader của ConfigMap 3.3.0
+## 5. SmartLifecycle and the ConfigMap 3.3.0 Leader Revocation Point
 
-`SmartLifecycle` khởi động theo phase từ thấp lên cao và dừng theo chiều ngược lại. Quan hệ phụ thuộc tường minh có thể ảnh hưởng thứ tự; các bean cùng phase không tạo ra một thứ tự nghiệp vụ mà bạn nên dựa vào.
+`SmartLifecycle` starts from lower phases to higher phases and stops in reverse order. Explicit dependency relationships can influence order; beans sharing the same phase do not establish a business order you should rely on.
 
-Với dừng bất đồng bộ, callback của `stop(Runnable)` phải được gọi khi bước dừng tương ứng thực sự hoàn tất. Xem [hợp đồng SmartLifecycle](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/context/SmartLifecycle.html).
+For asynchronous stopping, `stop(Runnable)` must invoke its callback once the corresponding stop step actually finishes. See the [SmartLifecycle contract](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/context/SmartLifecycle.html).
 
-### 5.1. Một cách bố trí phase cho nhánh dừng bình thường
+### 5.1. A Phase Layout for the Normal Shutdown Branch
 
-Ở tag 3.3.0, `LeaderInitiator`:
+At tag 3.3.0, `LeaderInitiator`:
 
-- Có phase bằng `0`.
-- Khi dừng, ngừng lịch kiểm tra, đóng watcher và gọi `leadershipController.revoke()`.
+- Has phase `0`.
+- When stopped, cancels its scheduled check, closes its watcher, and calls `leadershipController.revoke()`.
 
-Nguồn là [LeaderInitiator 3.3.0](https://raw.githubusercontent.com/spring-cloud/spring-cloud-kubernetes/v3.3.0/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/leader/LeaderInitiator.java).
+Source: [LeaderInitiator 3.3.0](https://raw.githubusercontent.com/spring-cloud/spring-cloud-kubernetes/v3.3.0/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/leader/LeaderInitiator.java).
 
-Do đó, một thành phần drain công việc có phase `1000` có thể được bố trí dừng trước leader initiator ở phase `0`, nếu quan hệ phụ thuộc và các lifecycle khác không làm thay đổi giả định.
+Accordingly, a work-draining component with phase `1000` can be arranged to stop before the leader initiator at phase `0`, provided dependencies and other lifecycles do not alter that assumption.
 
-| Thành phần | Mốc bố trí minh họa khi dừng |
+| Component | Illustrative Stop Ordering Position |
 | --- | --- |
-| Cổng nhận việc | Đóng ngay khi context bắt đầu đóng |
-| Web server graceful shutdown | Pha dừng sớm do Spring Boot quản lý |
-| Thành phần drain tác vụ nền | Phase `1000` trong ví dụ |
-| LeaderInitiator ConfigMap 3.3.0 | Phase `0` |
-| Client và tài nguyên do bean sở hữu | Dọn sau khi các bên sử dụng đã ngừng |
+| Work admission gate | Closes immediately when context begins closing |
+| Web server graceful shutdown | Early stop phase managed by Spring Boot |
+| Background task draining component | Phase `1000` in the example |
+| ConfigMap 3.3.0 LeaderInitiator | Phase `0` |
+| Bean-owned clients and resources | Cleaned up after all users have stopped |
 
-Phase `1000` chỉ là lựa chọn minh họa, không phải hằng số mặc định của sản phẩm. Nếu client cũng có lifecycle riêng, cần kiểm tra phase và dependency của client; không được mặc định mọi client chỉ đóng ở bước hủy bean.
+Phase `1000` is only an illustrative choice, not a production default constant. If a client also implements its own lifecycle, check the client's phase and dependencies; never assume every client closes only during bean destruction.
 
-### 5.2. Thứ tự cục bộ không giữ follower đứng chờ
+### 5.2. Local Ordering Does Not Hold Followers Back
 
-Trong implementation này, logic thu hồi đọc leader hiện tại, kiểm tra có phải chính candidate hay không, rồi cập nhật ConfigMap bằng resource version. Đồng thời, logic giành quyền xem readiness của Pod đang giữ role.
+In this implementation, revocation logic reads the current leader, checks whether it matches this candidate, and updates the ConfigMap with a resource version. Meanwhile, acquisition logic inspects the readiness of the Pod currently holding the role.
 
-Chi tiết ở [Fabric8LeadershipController 3.3.0](https://raw.githubusercontent.com/spring-cloud/spring-cloud-kubernetes/v3.3.0/spring-cloud-kubernetes-fabric8-leader/src/main/java/org/springframework/cloud/kubernetes/fabric8/leader/Fabric8LeadershipController.java).
+Details in [Fabric8LeadershipController 3.3.0](https://raw.githubusercontent.com/spring-cloud/spring-cloud-kubernetes/v3.3.0/spring-cloud-kubernetes-fabric8-leader/src/main/java/org/springframework/cloud/kubernetes/fabric8/leader/Fabric8LeadershipController.java).
 
-Vì thế:
+Therefore:
 
-- Không xem phase như một distributed lock bổ sung.
-- Không coi việc hạ readiness là thông báo “hãy đợi tôi drain xong” cho thuật toán bầu leader.
-- Không coi `stop()` của một bean đã trở về là bằng chứng mọi tác động ở database đã được chặn.
+- Do not treat a Spring phase as an extra distributed lock.
+- Do not treat lowering readiness as a "wait for me to finish draining" message to the leader election algorithm.
+- Do not treat a bean's `stop()` returning as proof that all database writes are blocked.
 
-Thiết kế phải chịu được khả năng Pod cũ còn một đoạn xử lý trong khi Pod mới đã có quyền.
+The design must tolerate the old Pod still finishing a stretch of work while the new Pod has already acquired leadership.
 
-## 6. Đóng cổng nhận việc mà không bỏ sót việc vừa được nhận
+## 6. Closing Work Admission Without Missing Just-Admitted Work
 
-Một lỗi đua phổ biến:
+A common race condition:
 
 ```text
-Thread A kiểm tra: vẫn được nhận việc.
-Thread B bắt đầu shutdown và thấy chưa có việc đang chạy.
-Thread B tiếp tục đóng tài nguyên.
-Thread A mới tăng bộ đếm rồi bắt đầu xử lý.
+Thread A checks: still allowed to accept work.
+Thread B starts shutdown and sees zero running tasks.
+Thread B proceeds to close resources.
+Thread A increments the counter and starts processing.
 ```
 
-Một cờ `AtomicBoolean` đứng riêng không giải quyết quan hệ giữa kiểm tra điều kiện và ghi nhận công việc. Hai thao tác đó cần cùng một ranh giới đồng bộ hoặc một cơ chế tương đương.
+A standalone `AtomicBoolean` flag does not synchronize checking eligibility with recording in-flight work. Both operations need the same synchronization boundary or an equivalent mechanism.
 
-Ví dụ sau chỉ quản lý **quyền nhận việc trong JVM và bộ đếm in-flight**. Nó chưa phải distributed fencing hoặc một worker hoàn chỉnh.
+The example below manages only **in-JVM admission authority and the in-flight counter**. It is not distributed fencing or a complete worker framework.
 
 ```java
 package com.example.report;
@@ -246,30 +246,30 @@ public class WorkGate {
 }
 ```
 
-Một đơn vị công việc dùng ticket:
+A unit of work uses the ticket:
 
 ```java
 WorkGate.Ticket ticket = gate.tryEnter();
 if (ticket == null) {
-    return; // Không nhận đơn vị công việc mới.
+    return; // Do not accept a new work unit.
 }
 
 try (ticket) {
-    // Kiểm tra quyền ghi ở hệ thống đích nếu cần fencing.
-    // Thực hiện tác động nghiệp vụ.
-    // Ghi checkpoint và xác nhận hoàn tất theo hợp đồng xử lý.
+    // Check write authority on the target system if fencing is needed.
+    // Perform the business side effect.
+    // Write checkpoint and confirm completion per the processing contract.
 }
 ```
 
-Ticket chỉ được đóng khi phần việc mà nó đại diện đã thực sự kết thúc. Nếu phương thức chỉ khởi chạy một thao tác bất đồng bộ rồi trả về, cần giữ ticket tới khi thao tác đó hoàn tất.
+The ticket must only be closed once the work unit it represents has actually ended. If a method only launches an asynchronous operation and returns, keep the ticket open until that operation completes.
 
-Nếu cấp ticket trước khi đưa việc vào executor, phải trả ticket khi submit bị từ chối. Nếu hủy một việc còn nằm trong queue và nó sẽ không bao giờ chạy khối `finally`, đường hủy phải trả ticket đó đúng một lần.
+If you issue a ticket before submitting work to an executor, release the ticket if submission is rejected. If a queued task is canceled such that its `finally` block will never execute, the cancellation path must release that ticket exactly once.
 
-Bộ đếm bằng không chỉ có ý nghĩa nếu mọi đường bắt đầu, hoàn tất, lỗi và hủy đều được hạch toán đúng.
+A zero counter is meaningful only if every start, completion, error, and cancellation path is accounted for accurately.
 
-## 7. Nối sự kiện leader và trạng thái đóng context
+## 7. Wiring Leader Events and Context-Close State
 
-Với cơ chế ConfigMap/Spring Integration của ví dụ, có thể nối các tín hiệu vào `WorkGate` như sau:
+With the example's ConfigMap/Spring Integration mechanism, signals can be wired into `WorkGate` as follows:
 
 ```java
 package com.example.report;
@@ -306,7 +306,7 @@ public class LeadershipSignals {
     public void revoked(OnRevokedEvent event) {
         if (ROLE.equals(event.getRole())) {
             gate.leadershipChanged(false);
-            // Phát yêu cầu hủy hợp tác nếu hợp đồng tác vụ yêu cầu.
+            // Issue cooperative cancellation if the task contract requires it.
         }
     }
 
@@ -319,163 +319,163 @@ public class LeadershipSignals {
 }
 ```
 
-Đặc điểm quan trọng là `beginShutdown()` không thể bị một `OnGrantedEvent` tới muộn mở lại cổng. Trạng thái đang dừng của tiến trình có ưu tiên cao hơn việc nhận một sự kiện cấp quyền.
+A key property is that `beginShutdown()` cannot be reopened by a late-arriving `OnGrantedEvent`. The process's stopping state takes precedence over receiving a grant event.
 
-Lọc theo role để không vô tình điều khiển tác vụ khác. So sánh context giúp tránh phản ứng sai với sự kiện từ một context con khi ứng dụng có nhiều context.
+Filter by role so you do not accidentally control another task. Comparing the application context avoids reacting incorrectly to events from a child context when the application has multiple contexts.
 
-Mất quyền leader cũng có thể xảy ra khi Pod vẫn đang chạy bình thường. Handler revoke cần ngừng nhận việc và phát tín hiệu dừng thích hợp; không được chờ tới shutdown toàn bộ ứng dụng mới xử lý.
+Leadership loss can also happen while the Pod is still running normally. The revoke handler must stop accepting work and emit appropriate stop signals without waiting for full application shutdown.
 
-Listener chỉ cập nhật trạng thái và gửi tín hiệu. Không chạy toàn bộ quá trình drain dài ngay trong listener vì luồng phát sự kiện có thể bị giữ lại.
+Listeners should only update state and emit signals. Never run the entire long drain directly inside an event listener because the event-publishing thread could be blocked.
 
-### Hợp đồng cho thành phần drain có phase
+### Contract for a Phased Drain Component
 
-Thuật toán minh họa của một `SmartLifecycle` quản lý worker:
+Illustrative algorithm for a `SmartLifecycle` managing workers:
 
 ```text
 getPhase() = 1000
 
 stop(callback):
-    Đóng WorkGate một cách idempotent.
-    Dừng poller, consumer admission và periodic trigger.
-    Chờ các việc đã nhận kết thúc trong ngân sách riêng.
+    Close WorkGate idempotently.
+    Stop pollers, consumer admission, and periodic triggers.
+    Wait for already-accepted tasks to finish within a dedicated budget.
 
-    Nếu mọi việc hoàn tất:
-        Xác nhận checkpoint/ack đã xong theo hợp đồng.
-        Dừng executor riêng và xác nhận không còn worker.
-        Ghi DRAIN_COMPLETE.
-        Gọi callback hoàn tất phase.
+    If all tasks complete:
+        Confirm checkpoints/acks are done per contract.
+        Stop dedicated executors and confirm no workers remain.
+        Log DRAIN_COMPLETE.
+        Invoke the phase completion callback.
 
-    Nếu hết ngân sách:
-        Ghi DRAIN_INCOMPLETE kèm task ID còn lại.
-        Yêu cầu hủy hợp tác, xử lý checkpoint/khôi phục theo chính sách.
-        Không ghi nhãn thành công cho công việc chưa kết thúc.
-        Chuyển sang nhánh thất bại đã được thiết kế.
+    If budget expires:
+        Log DRAIN_INCOMPLETE with remaining task IDs.
+        Request cooperative cancellation and run checkpoint/recovery policy.
+        Never mark unfinished work as successful.
+        Proceed to the designed failure branch.
 ```
 
-Đây là giả mã điều phối; worker, checkpoint và chính sách quá hạn phải được triển khai theo ứng dụng cụ thể. Một nhánh “gọi callback rồi để việc còn chạy” không có cùng ý nghĩa với drain thành công.
+This is orchestration pseudocode; workers, checkpoints, and timeout policies must be implemented for the specific application. A branch that "invokes the callback and leaves tasks still running" is not equivalent to a successful drain.
 
-Không xếp chính tác vụ chờ drain vào executor vừa bị shutdown hoặc đang bị các worker chiếm hết. Nếu không, coordinator có thể không bao giờ được chạy.
+Never schedule the drain-waiting task itself onto the executor that was just shut down or is saturated by workers. Otherwise, the coordinator may never run.
 
-Nếu quá hạn, framework hoặc Kubernetes vẫn có thể tiếp tục các bước dừng tiếp theo. Việc không gọi callback không tạo ra quyền giữ leader vô thời hạn, và ném exception cũng không phải cách buộc toàn bộ quy trình đóng context dừng lại ở đó.
+If the budget expires, the framework or Kubernetes may still proceed with subsequent shutdown steps. Withholding the callback does not grant indefinite leadership, and throwing an exception is not a way to freeze the entire context-closing sequence there.
 
-## 8. Giữ đúng tài nguyên tới đúng thời điểm
+## 8. Keeping the Right Resources Alive Until the Right Moment
 
-Nguyên tắc chung là **dừng bên sử dụng trước, đóng tài nguyên sau**.
+The general rule is **stop users first, close resources afterward**.
 
-| Tài nguyên | Thứ tự xử lý phù hợp | Sai lầm thường gặp |
+| Resource | Proper Handling Order | Common Mistake |
 | --- | --- | --- |
-| Executor do ứng dụng tạo | Ngừng sinh việc, chọn drain/hủy queue, chờ worker, kết thúc executor | Gọi shutdown rồi coi mọi thread đã dừng |
-| Database pool | Kết thúc transaction/checkpoint cần thiết rồi mới đóng pool | Đóng pool trước khi worker ghi checkpoint |
-| HTTP client nghiệp vụ | Chờ hoặc hủy lời gọi đang chạy theo hợp đồng rồi đóng client | Chỉ interrupt thread và cho rằng request từ xa đã bị hủy |
-| Consumer/producer message | Ngừng lấy mới, xử lý in-flight, ack/commit/flush đúng thứ tự rồi đóng | Ack trước khi hiệu ứng được lưu bền vững |
-| Kubernetes client | Giữ sống cho những thành phần còn cần đọc/cập nhật quyền, rồi để chủ sở hữu đóng | Tự đóng client dùng chung trước bước revoke |
-| Watcher riêng | Dừng đăng ký và callback thuộc quyền sở hữu của mình | Đóng nhầm watcher được thư viện khác quản lý |
-| File và buffer riêng | Hoàn tất ghi/flush, đóng handle; xét nơi lưu nếu cần phục hồi | Tin rằng flush vào bộ đệm đã tương đương dữ liệu bền vững |
+| Application-created executor | Stop generating work, drain/cancel queue, await workers, shut down executor | Calling shutdown and assuming every thread already stopped |
+| Database pool | Finish required transactions/checkpoints, then close pool | Closing the pool before workers write checkpoints |
+| Business HTTP client | Wait for or cancel in-flight calls per contract, then close client | Interrupting threads and assuming remote requests were canceled |
+| Message consumer/producer | Stop fetching new items, process in-flight, ack/commit/flush in order, then close | Acking before side effects are durably persisted |
+| Kubernetes client | Keep alive for components still needing to read/update leadership, then let owner close it | Manually closing a shared client before the revoke step |
+| Custom watcher | Stop only registrations and callbacks you own | Accidentally closing a watcher managed by another library |
+| Files and custom buffers | Finish writes/flushes, close handles; evaluate durable storage for recovery | Believing a buffer flush equals durable persistence |
 
-### shutdown không đồng nghĩa đã kết thúc
+### shutdown Does Not Mean Terminated
 
-Với `ExecutorService`:
+For `ExecutorService`:
 
-- `shutdown()` không nhận việc mới và cho phép việc đã submit tiếp tục.
-- `awaitTermination(...)` chờ trạng thái kết thúc trong một khoảng thời gian.
-- `shutdownNow()` cố ngừng việc đang chạy và trả về việc còn chờ, nhưng không bảo đảm mọi thao tác dừng ngay.
+- `shutdown()` stops accepting new tasks while allowing submitted tasks to proceed.
+- `awaitTermination(...)` waits up to a timeout for termination to finish.
+- `shutdownNow()` attempts to stop actively executing tasks and returns waiting tasks, without guaranteeing every operation halts immediately.
 
-Hợp đồng ở [Java ExecutorService](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ExecutorService.html) là cơ sở để phân biệt những bước này.
+The contract in [Java ExecutorService](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ExecutorService.html) is the basis for distinguishing these steps.
 
-Các tác vụ cần tôn trọng interruption hoặc token hủy hợp tác ở những điểm an toàn. Request hoặc transaction đã được hệ thống khác nhận không nhất thiết biến mất khi thread phía gọi bị interrupt.
+Tasks must respect interruption or cooperative cancellation tokens at safe points. Requests or transactions already received by another system do not necessarily vanish when the caller thread is interrupted.
 
-### Mỗi tài nguyên cần một chủ sở hữu đóng rõ ràng
+### Every Resource Needs an Explicit Closing Owner
 
-Một bean sở hữu client riêng có thể cung cấp `close()` và được Spring quản lý bằng destroy method. Nếu client được inject từ auto-configuration và dùng chung, không tự đóng nó trong một listener nghiệp vụ.
+A bean owning a dedicated client can expose `close()` and be managed by Spring via a destroy method. If a client is injected from auto-configuration and shared, do not close it manually inside a business listener.
 
-Các callback hủy bean và cơ chế destroy method được mô tả trong [Spring Bean Lifecycle Callbacks](https://docs.spring.io/spring-framework/reference/core/beans/factory-nature.html).
+Bean destruction callbacks and destroy-method mechanics are described in [Spring Bean Lifecycle Callbacks](https://docs.spring.io/spring-framework/reference/core/beans/factory-nature.html).
 
-Dọn dẹp cần idempotent: gọi lặp lại không xóa dữ liệu của chủ sở hữu mới và không làm hỏng một client chung. Khi có lỗi đóng một tài nguyên, ghi lại lỗi và xử lý tiếp các tài nguyên độc lập theo thứ tự đã định; đừng che mất nguyên nhân làm shutdown thất bại.
+Cleanup should be idempotent: repeated calls must not delete a new owner's data or break a shared client. If closing one resource throws an error, log it and continue closing independent resources in the defined order; do not mask the root cause of a shutdown failure.
 
-## 9. Nhường quyền là cập nhật có điều kiện, không phải xóa tài nguyên chung
+## 9. Yielding Leadership Is a Conditional Update, Not Deleting Shared Resources
 
-### Với ConfigMap của ví dụ
+### For the Example's ConfigMap
 
-Bản ghi leader nằm trong dữ liệu ConfigMap theo role, chẳng hạn:
+The leadership record resides in ConfigMap data keyed by role, such as:
 
 ```yaml
 data:
   leader.id.batch-report: batch-report-7c9db8c8cf-a1b2c
 ```
 
-Bước thu hồi đúng cần tôn trọng định danh hiện đang giữ role và cơ chế cạnh tranh của thư viện. Không chạy `kubectl delete configmap` trong `@PreDestroy` để “giải phóng leader”.
+Proper revocation must respect the current holder identity and the library's contention rules. Never run `kubectl delete configmap` in `@PreDestroy` to "release the leader."
 
-Một ConfigMap có thể chứa nhiều role. Việc xóa cả object có thể ảnh hưởng các nhóm khác; một lệnh xóa hoặc sửa không kiểm tra owner cũng có thể phá bản ghi mà Pod mới vừa ghi.
+One ConfigMap can hold multiple roles. Deleting the whole object can disrupt other groups; an unchecked delete or edit without verifying the owner can also wipe out a record just written by the new Pod.
 
-Tương tự, không xóa ConfigMap cấu hình hoặc Secret dùng chung khi một replica dừng. Chúng là đầu vào của triển khai, không phải tài nguyên riêng cần mỗi Pod thu gom.
+Similarly, never delete shared configuration ConfigMaps or Secrets when a replica stops. They are deployment inputs, not per-Pod resources to garbage-collect.
 
-### Khi cập nhật thu hồi thất bại
+### When the Revocation Update Fails
 
-Nếu Kubernetes API mất kết nối, trả lỗi quyền hoặc có tranh chấp phiên bản, Pod không thể tự tuyên bố rằng quyền đã được giải phóng thành công.
+If the Kubernetes API loses connectivity, returns an authorization error, or encounters a version conflict, the Pod cannot declare that leadership was successfully released.
 
-Cần phân biệt:
-
-```text
-Ứng dụng đã đóng cổng nhận việc
-    ≠ mọi việc cũ đã kết thúc
-    ≠ API đã xác nhận cập nhật thu hồi
-    ≠ follower đã nhận được trạng thái mới
-```
-
-Trong luồng kiểm tra ConfigMap của ví dụ không có một lease TTL mà bạn có thể mặc định chờ hết. Ứng viên dựa vào trạng thái Pod và logic của implementation để tiếp quản.
-
-### Với implementation dùng Lease
-
-Một implementation dùng Lease có thể giải phóng bản ghi khi đóng có điều phối, hoặc để ứng viên chờ điều kiện hết hiệu lực nếu release không xảy ra hoặc không thành công.
-
-Hết hiệu lực lease không có nghĩa API server tự xóa object. Cũng không nên tự xóa Lease chung để ép follower tiếp quản.
-
-Spring Cloud Kubernetes còn có cơ chế native với nhóm sự kiện khác như `StartLeadingEvent` và `StopLeadingEvent`; không áp dụng nguyên listener của ví dụ ConfigMap vào mọi phiên bản. Xem [các cơ chế Leader Election](https://docs.spring.io/spring-cloud-kubernetes/reference/leader-election.html).
-
-## 10. Bảo vệ tác động nghiệp vụ khi hai thế hệ leader chồng lấn
-
-Một tình huống có thể xảy ra:
+Distinguish clearly:
 
 ```text
-Pod A đã gửi lệnh ghi nhưng phản hồi bị chậm.
-Pod A mất quyền hoặc bắt đầu dừng.
-Pod B nhận quyền và xử lý đơn vị công việc tiếp theo.
-Lệnh ghi cũ từ Pod A tới hệ thống đích muộn hơn.
+Application closed work admission
+    ≠ all old tasks have finished
+    ≠ API confirmed the revocation update
+    ≠ followers have observed the new state
 ```
 
-Một cờ leader trong bộ nhớ Pod A không đủ để hệ thống đích biết nên chấp nhận hay từ chối lệnh đó.
+In the example's ConfigMap polling flow, there is no lease TTL you can simply wait to expire. Candidates rely on Pod status and implementation logic to take over.
 
-### Idempotency và fencing giải quyết các phần khác nhau
+### With Lease-Based Implementations
 
-- **Idempotency key** giúp cùng một đơn vị công việc được thử lại mà không tạo tác động trùng theo hợp đồng đã định.
-- **Checkpoint** giúp Pod mới biết công việc nào đã hoàn tất và phần nào cần khôi phục.
-- **Fencing token** hoặc cơ chế tương đương giúp hệ thống đích từ chối tác động của một thế hệ chủ sở hữu cũ.
+A Lease-based implementation can release the record during coordinated shutdown, or let candidates wait for lease expiration if release does not happen or fails.
 
-Ví dụ khái niệm: hệ thống điều phối nghiệp vụ cấp epoch tăng đơn điệu cho role. Mỗi lệnh ghi mang epoch. Database chỉ chấp nhận lệnh nếu epoch phù hợp với chủ sở hữu được công nhận tại thời điểm ghi.
+Lease expiration does not mean the API server deletes the object itself. Nor should you manually delete a shared Lease to force a follower to take over.
 
-Việc kiểm tra epoch và thực hiện tác động phải nằm trong cùng ranh giới nhất quán thích hợp. “Đọc epoch thấy đúng rồi ghi sau đó” vẫn để lại khoảng đua.
+Spring Cloud Kubernetes also has a native mechanism with different events such as `StartLeadingEvent` and `StopLeadingEvent`; do not apply the ConfigMap example's listener verbatim across all versions. See [Leader Election mechanisms](https://docs.spring.io/spring-cloud-kubernetes/reference/leader-election.html).
 
-Không lấy tên Pod, timestamp tự sinh hoặc `resourceVersion` rồi mặc định đó là một fencing token có thể so sánh và thực thi đúng ở database.
+## 10. Protecting Business Side Effects When Two Leader Generations Overlap
 
-Mã leader election của [Kubernetes client-go](https://raw.githubusercontent.com/kubernetes/client-go/v0.32.0/tools/leaderelection/leaderelection.go) cũng nêu rõ cơ chế bầu leader không tự cung cấp fencing. Nguồn này minh họa giới hạn thuật toán; ứng dụng Fabric8 trong ví dụ không gọi thư viện Go.
+A plausible scenario:
 
-### Khi drain quá hạn
+```text
+Pod A sent a write command, but the response is delayed.
+Pod A loses leadership or starts shutting down.
+Pod B acquires leadership and processes the next work unit.
+Pod A's stale write arrives at the target system later.
+```
 
-Nếu không thể chứng minh mọi tác động cũ đã kết thúc, kết quả phải là “chưa hoàn tất” cùng danh sách việc cần khôi phục, thay vì “đã bàn giao sạch”.
+An in-memory leader flag in Pod A is not enough for the target system to know whether to accept or reject that command.
 
-Một chính sách có thể yêu cầu:
+### Idempotency and Fencing Solve Different Parts
 
-1. Chặn mọi đơn vị công việc mới.
-2. Hủy hợp tác phần việc có thể hủy.
-3. Hoàn tất hoặc rollback các ranh giới transaction còn kiểm soát được.
-4. Lưu trạng thái khôi phục bền vững ở nơi vẫn còn truy cập được.
-5. Để idempotency và quyền ghi ở hệ thống đích bảo vệ khi Pod mới tiếp quản.
+- **Idempotency keys** let the same work unit be retried without creating duplicate side effects under the defined contract.
+- **Checkpoints** tell the new Pod which work already finished and which part needs recovery.
+- **Fencing tokens** or equivalent mechanisms let the target system reject writes from an older owner generation.
 
-Không thể giữ an toàn chỉ bằng cách kéo dài vô hạn thời gian chờ JVM. Node vẫn có thể mất điện, tiến trình vẫn có thể bị kill và đối tượng Pod vẫn có thể bị xóa cưỡng bức.
+Conceptual example: a business coordination system issues a monotonically increasing epoch for the role. Every write carries its epoch. The database accepts the write only if the epoch matches the recognized owner at write time.
 
-## 11. Cấu hình ngân sách dừng
+Checking the epoch and applying the side effect must live inside the same appropriate consistency boundary. "Read the epoch, see it matches, then write afterward" still leaves a race window.
 
-Cấu hình Spring Boot minh họa:
+Do not take a Pod name, self-generated timestamp, or `resourceVersion` and assume it acts as a fencing token your database can compare and enforce accurately.
+
+The [Kubernetes client-go](https://raw.githubusercontent.com/kubernetes/client-go/v0.32.0/tools/leaderelection/leaderelection.go) leader election code also notes explicitly that leader election does not provide fencing by itself. This source illustrates the algorithmic limitation; the Fabric8 application in the example does not call the Go library.
+
+### When Draining Exceeds the Budget
+
+If you cannot prove all old side effects have finished, the outcome must be reported as "incomplete" along with the list of tasks needing recovery, rather than "cleanly handed off."
+
+A policy might require:
+
+1. Blocking every new work unit.
+2. Cooperatively canceling cancelable work.
+3. Completing or rolling back controllable transaction boundaries.
+4. Persisting recovery state durably in a still-reachable store.
+5. Relying on target-system idempotency and write authority checks when the new Pod takes over.
+
+Safety cannot be guaranteed merely by stretching the JVM wait time indefinitely. Nodes can still lose power, processes can still be killed, and Pod objects can still be force-deleted.
+
+## 11. Configuring the Shutdown Budget
+
+Illustrative Spring Boot configuration:
 
 ```yaml
 server:
@@ -496,26 +496,26 @@ management:
         include: health
 ```
 
-Graceful shutdown của embedded web server hỗ trợ dừng nhận request mới và chờ request hiện có theo hành vi server. Nó không tự quản lý mọi consumer hoặc executor nghiệp vụ. Xem [Spring Boot Graceful Shutdown](https://docs.spring.io/spring-boot/3.5/reference/web/graceful-shutdown.html).
+Embedded web server graceful shutdown helps stop accepting new requests and wait for existing ones per server behavior. It does not automatically manage all business consumers or executors. See [Spring Boot Graceful Shutdown](https://docs.spring.io/spring-boot/3.5/reference/web/graceful-shutdown.html).
 
-Đặc biệt, `timeout-per-shutdown-phase` là thời gian theo phase, không phải tổng thời gian dừng JVM. Nó cũng không phải cơ chế cưỡng bức ngắt mọi lời gọi đồng bộ đang bị treo trong callback; client và tác vụ vẫn cần timeout riêng.
+Specifically, `timeout-per-shutdown-phase` is a per-phase duration, not total JVM stop time. Nor does it forcibly interrupt synchronous calls hanging inside callbacks; clients and tasks still need their own timeouts.
 
-Ví dụ ngân sách theo giả thiết đã đo:
+Illustrative budget based on measured assumptions:
 
-| Phần việc | Ngân sách minh họa |
+| Work Item | Illustrative Budget |
 | --- | --- |
-| preStop nếu sử dụng | 5 giây |
-| HTTP đang xử lý | 20 giây |
-| Pha drain tác vụ nền | 20 giây |
-| Gọi API thu hồi quyền | 5 giây |
-| Dọn tài nguyên còn lại | 5 giây |
-| Dự phòng | 10 giây |
-| Tổng theo cách cộng bảo thủ | 65 giây |
+| preStop if used | 5 seconds |
+| In-flight HTTP | 20 seconds |
+| Background task drain phase | 20 seconds |
+| API call to revoke leadership | 5 seconds |
+| Cleanup of remaining resources | 5 seconds |
+| Buffer | 10 seconds |
+| Conservative sum | 65 seconds |
 
-Một số công việc có thể chạy đồng thời, nhưng không nên dựa vào điều đó nếu chưa chứng minh thứ tự thật. Với ngân sách này, đặt `terminationGracePeriodSeconds: 80` tạo khoảng dự phòng lớn hơn tổng đã tính; đây không phải giá trị khuyến nghị chung cho mọi hệ thống.
+Some work can run concurrently, but do not rely on concurrency without proving the actual order. With this budget, setting `terminationGracePeriodSeconds: 80` provides headroom above the calculated sum; this is not a universal recommendation for all systems.
 
 ```yaml
-# Trích phần Pod template; không phải Deployment đầy đủ.
+# Pod template excerpt; not a complete Deployment.
 spec:
   terminationGracePeriodSeconds: 80
   containers:
@@ -533,15 +533,15 @@ spec:
         failureThreshold: 3
 ```
 
-Image là chỗ cần thay bằng ứng dụng lab của bạn. Ví dụ không bắt buộc một `preStop`. Nếu bổ sung hook ngủ bằng exec, image phải có công cụ được gọi và thời gian ngủ vẫn phải tính vào tổng ngân sách.
+Replace the image with your lab application. The example does not mandate a `preStop`. If you add an exec sleep hook, the image must contain the invoked tool and the sleep time must still be counted in the total budget.
 
-Nếu dùng hook gọi một endpoint nội bộ để bắt đầu drain sớm, endpoint cần idempotent, được kiểm soát truy cập và chỉ đóng cổng/phát tín hiệu nhanh. Không để nó chờ vô hạn rồi mới cho JVM nhận tín hiệu dừng.
+If a hook calls an internal endpoint to begin draining early, that endpoint must be idempotent, access-controlled, and fast at closing admission/emitting signals. Never let it block indefinitely before the JVM receives the stop signal.
 
-## 12. Bố trí lab để quan sát thứ tự thật
+## 12. Setting Up a Lab to Observe the Real Order
 
-### Điều kiện chuẩn bị
+### Preparation Requirements
 
-Dùng một cluster thử nghiệm với namespace `lifecycle-lab` và ba replica có nhãn `app: batch-report`. Ứng dụng có Spring Boot Web, Actuator và module:
+Use a test cluster with namespace `lifecycle-lab` and three replicas labeled `app: batch-report`. Include Spring Boot Web, Actuator, and the module:
 
 ```xml
 <dependency>
@@ -550,9 +550,9 @@ Dùng một cluster thử nghiệm với namespace `lifecycle-lab` và ba replic
 </dependency>
 ```
 
-Dependency sử dụng BOM tương thích để nhận đúng mốc Spring Cloud Kubernetes đã chọn.
+The dependency uses a compatible BOM to resolve the chosen Spring Cloud Kubernetes baseline.
 
-Cấu hình leader cho ví dụ ConfigMap:
+Leader configuration for the ConfigMap example:
 
 ```yaml
 spring:
@@ -569,13 +569,13 @@ spring:
         update-period: 5s
 ```
 
-`POD_NAMESPACE` lấy từ Downward API. Tạo trước ConfigMap `report-leaders` trong namespace này, cùng ServiceAccount/RoleBinding phù hợp.
+`POD_NAMESPACE` comes from the Downward API. Pre-create the `report-leaders` ConfigMap in this namespace along with the appropriate ServiceAccount/RoleBinding.
 
-Ứng dụng cần quyền đọc và cập nhật ConfigMap điều phối, watch dữ liệu điều phối theo cách client sử dụng, và đọc/watch Pod phục vụ kiểm tra readiness. Quyền có thể cần `list` tùy request thực tế. Không cần cấp quyền xóa toàn bộ ConfigMap hoặc đọc Secret chỉ để thu hồi leader.
+The application needs permission to read and update the coordination ConfigMap, watch coordination data according to how the client operates, and read/watch Pods for readiness checks. `list` may be required depending on actual client requests. Do not grant permission to delete the whole ConfigMap or read Secrets merely to revoke leadership.
 
-Lab phải có worker sử dụng `WorkGate`, thành phần drain có lifecycle đã mô tả, và nơi ghi checkpoint hoặc ledger có thể quan sát được. Các đoạn mã trong bài minh họa từng phần; chúng chưa tạo thành một dự án worker hoàn chỉnh.
+The lab needs workers using `WorkGate`, the phased drain component described above, and an observable checkpoint store or ledger. The code snippets in this lesson illustrate individual pieces; they do not form a complete worker project on their own.
 
-### Các mốc log cần thêm vào đường điều phối
+### Log Milestones to Add to the Orchestration Path
 
 ```text
 WORK_ACCEPTED       pod, role, taskId, generation
@@ -588,11 +588,11 @@ LEADERSHIP_REVOKED  pod, role
 CLIENTS_CLOSED      pod, resource
 ```
 
-Generation ở log chỉ hỗ trợ liên kết dấu vết; nó chưa trở thành fencing token nếu hệ thống đích chưa thực thi quy tắc tương ứng.
+`generation` in logs only aids trace correlation; it does not become a fencing token unless the target system enforces the corresponding rule.
 
-Ghi nhận việc được chấp nhận ngay tại ranh giới admission. Log được in muộn hoặc gom từ nhiều thread có thể đảo thứ tự hiển thị; dùng task ID, bộ đếm và thứ tự sự kiện của ứng dụng để đối chiếu.
+Log acceptance right at the admission boundary. Logs printed late or collected across threads can appear out of order; use task IDs, counters, and application event ordering to correlate.
 
-### Theo dõi trước khi gây dừng
+### Watch Before Triggering Shutdown
 
 ```powershell
 kubectl get pods -n lifecycle-lab -l app=batch-report -w
@@ -606,90 +606,90 @@ kubectl logs -n lifecycle-lab -l app=batch-report --prefix=true --timestamps=tru
 kubectl get configmap report-leaders -n lifecycle-lab -w -o yaml
 ```
 
-Mở luồng log trước khi xóa Pod để giữ được bằng chứng của tiến trình sắp kết thúc. Sau khi Pod đã bị xóa, không giả định có thể lấy lại log cũ bằng một lệnh `kubectl logs` mới.
+Start log streaming before deleting the Pod to capture evidence from the terminating process. Once a Pod is deleted, do not assume you can retrieve old logs with a fresh `kubectl logs` command.
 
-Lấy đúng Pod đang là leader:
+Target the exact Pod that is currently leader:
 
 ```powershell
 $record = kubectl get configmap report-leaders -n lifecycle-lab -o json | ConvertFrom-Json
 $leaderPod = $record.data.'leader.id.batch-report'
 
 if ([string]::IsNullOrWhiteSpace($leaderPod)) {
-    throw "Chua co leader cho role batch-report"
+    throw "No leader yet for role batch-report"
 }
 
 [DateTimeOffset]::UtcNow.ToString("O")
 kubectl delete pod $leaderPod -n lifecycle-lab --wait=false
 ```
 
-Đây là thử nghiệm kết thúc có điều phối. Lệnh không đại diện đầy đủ cho OOM kill, mất node hoặc tiến trình biến mất đột ngột.
+This is a coordinated termination test. The command does not fully represent an OOM kill, node loss, or abrupt process disappearance.
 
-### Kết quả cần đối chiếu
+### Outcomes to Cross-Check
 
-Ở nhánh drain thành công, tìm bằng chứng rằng:
+On the successful drain branch, look for evidence that:
 
-- Pod cũ không nhận đơn vị công việc mới sau khi cổng đã đóng.
-- Công việc đã nhận có kết quả hoàn tất hoặc trạng thái khôi phục đúng.
-- Client cần cho checkpoint chưa bị đóng sớm.
-- Bản ghi role không bị xóa trái quyền hoặc làm mất role khác.
-- Pod mới có thể tiếp tục và dữ liệu không có tác động trùng ngoài hợp đồng.
-- Trường hợp Pod mới có quyền sớm hơn dự kiến vẫn được bảo vệ bởi cơ chế quyền ghi ở hệ thống đích.
+- The old Pod accepted no new work units after the gate closed.
+- Accepted work has a valid completion outcome or recovery state.
+- Clients needed for checkpointing were not closed prematurely.
+- The role record was not deleted without authorization or in a way that broke another role.
+- The new Pod can continue and data contains no duplicate side effects outside the contract.
+- Even if the new Pod acquires leadership earlier than expected, target-system write guards still protect data.
 
-Đừng chỉ yêu cầu log cấp quyền của Pod mới phải nằm sau log drain của Pod cũ. Khi có nhiều nguồn trạng thái và độ trễ quan sát, bất biến về dữ liệu và quyền tác động mới là tiêu chí quyết định.
+Do not insist that the new Pod's leadership-granted log always appear strictly after the old Pod's drain log. With multiple state sources and observation delays, data and write-authority invariants are the decisive criteria.
 
-## 13. Thử các nhánh thất bại
+## 13. Testing Failure Branches
 
-| Kịch bản lab | Điều cần xác minh |
+| Lab Scenario | What to Verify |
 | --- | --- |
-| Dừng leader khi có việc ngắn đang chạy | Việc được drain, checkpoint hoàn tất, không nhận việc mới |
-| Dừng leader khi queue còn nhiều việc | Chính sách xử lý queue rõ ràng, ticket được trả đúng và không mất việc |
-| Tác vụ chậm hơn ngân sách | Có `DRAIN_INCOMPLETE`, không báo hoàn tất giả và có đường khôi phục |
-| Ngắt đường tới Kubernetes API khi dừng | Không coi thử revoke là đã cập nhật thành công; client không bị đóng nhầm trước đó |
-| Leader mất quyền khi JVM vẫn chạy | Admission dừng ngay, tác vụ cũ tuân theo hủy/fencing cần thiết |
-| Dừng đột ngột bằng công cụ thử lỗi phù hợp | Checkpoint và idempotency vẫn bảo vệ dù không có callback shutdown |
-| Một thao tác từ Pod cũ bị trì hoãn tới sau khi Pod mới nhận quyền | Hệ thống đích từ chối hoặc xử lý an toàn tác động cũ theo hợp đồng |
+| Stop leader while short work is running | Work drains, checkpoint finishes, no new work accepted |
+| Stop leader while queue still has items | Clear queue-handling policy, tickets released properly, no lost work |
+| Task exceeds drain budget | `DRAIN_INCOMPLETE` logged, no false completion reported, recovery path runs |
+| Cut connectivity to Kubernetes API during stop | Revoke attempt is not treated as succeeded; clients were not closed early beforehand |
+| Leader loses authority while JVM stays running | Admission stops immediately; old tasks obey cancellation/fencing |
+| Abrupt stop via appropriate fault injection | Checkpoints and idempotency still protect despite no shutdown callbacks |
+| Operation from old Pod delayed until after new Pod takes over | Target system rejects or safely handles the stale write per contract |
 
-Không dùng force delete object Pod làm bằng chứng container trên node đã thực sự chết. Khi node bị cô lập, hai trạng thái đó có thể không trùng nhau.
+Never treat force-deleting the Pod object as proof that the container on the node actually died. When a node is isolated, those two states can diverge.
 
-Không trông đợi `OnRevokedEvent`, `@PreDestroy` hay flush log chạy sau `SIGKILL`. Quy trình phục hồi phải dựa vào trạng thái được lưu bền vững và cơ chế điều phối mà các Pod còn sống có thể quan sát.
+Do not expect `OnRevokedEvent`, `@PreDestroy`, or log flushes to run after `SIGKILL`. Recovery procedures must rely on durably persisted state and coordination signals observable by surviving Pods.
 
-Nếu có retry ở client gọi API nghiệp vụ, giữ idempotency key xuyên qua lần thử lại; một request bị ngắt kết nối trong lúc shutdown có thể đã tạo hiệu ứng ở server.
+If business API clients retry calls, keep the same idempotency key across retries; a request disconnected during shutdown may already have applied its side effect on the server.
 
-## 14. Chẩn đoán những lỗi thường gặp
+## 14. Diagnosing Common Failures
 
-| Hiện tượng | Hướng kiểm tra |
+| Symptom | Investigation Path |
 | --- | --- |
-| Có log nhường quyền nhưng worker còn ghi | Admission, in-flight, thế hệ tác vụ, cancellation và fencing |
-| Checkpoint lỗi vì client đã đóng | Thứ tự lifecycle, quan hệ phụ thuộc và chủ sở hữu client |
-| Shutdown vượt dự kiến dù mỗi phase đặt 20 giây | Tổng nhiều phase, preStop, callback đồng bộ và timeout client |
-| Worker vẫn nhận việc sau STOP_BEGIN | Có đường vào không đi qua gate hoặc listener đóng quá muộn |
-| Gate không bao giờ về in-flight bằng không | Ticket bị bỏ quên, queued task bị hủy không trả ticket hoặc tác vụ mạng không timeout |
-| Sự kiện granted muộn làm tác vụ chạy lại | Trạng thái closing chưa có ưu tiên vĩnh viễn trong lần dừng |
-| Không release được nhưng Pod vẫn thoát | Lỗi API/RBAC, thời gian còn lại không đủ hoặc client bị đóng trước |
-| Follower không tiếp quản như dự kiến | Cơ chế lock thực tế, namespace/role, readiness ứng viên và khả năng truy cập API |
-| Dữ liệu bị lặp sau rollout | Thời điểm ack/checkpoint, idempotency và quyền ghi giữa hai thế hệ |
-| Chỉ thấy tiến trình bị kill, thiếu log cuối | Grace period, preStop, tín hiệu entrypoint và khả năng giữ log trước khi Pod bị xóa |
+| Revocation logged yet workers still writing | Admission, in-flight tracking, task generation, cancellation, and fencing |
+| Checkpoint fails because client already closed | Lifecycle ordering, bean dependencies, and client ownership |
+| Shutdown exceeds expectations despite 20s per phase | Sum of multiple phases, preStop, synchronous callbacks, and client timeouts |
+| Workers still accept work after STOP_BEGIN | Intake path bypassing the gate or listener closing too late |
+| Gate never reaches zero in-flight | Forgotten ticket, canceled queued task missing ticket release, or non-timing-out network call |
+| Late granted event restarts task execution | Closing state lacks permanent precedence during shutdown |
+| Unable to release leadership yet Pod exits anyway | API/RBAC error, insufficient remaining time, or client closed prematurely |
+| Followers do not take over as expected | Actual lock mechanism, namespace/role, candidate readiness, and API reachability |
+| Duplicate data after rollout | Ack/checkpoint timing, idempotency, and write authority across generations |
+| Process only seen killed, missing final logs | Grace period, preStop, entrypoint signals, and log retention before Pod deletion |
 
-Không sửa các lỗi này bằng cách xóa thủ công tài nguyên điều phối dùng chung hoặc tăng replica một cách máy móc. Trước tiên xác định ranh giới nào chưa được bảo vệ và bước nào đã thật sự hoàn tất.
+Do not fix these bugs by manually deleting shared coordination resources or blindly adding replicas. First identify which boundary is unprotected and which step actually completed.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. **Graceful shutdown của HTTP có tự drain mọi tác vụ leader không?**  
-   Không. Tác vụ nền, queue và client riêng cần lifecycle và chính sách dừng của chúng.
+1. **Does HTTP graceful shutdown automatically drain all leader tasks?**  
+   No. Background tasks, queues, and dedicated clients need their own lifecycle and stop policies.
 
-2. **Tại sao chỉ dùng `@PreDestroy` để drain có thể quá muộn?**  
-   Vì thành phần leader có thể đã dừng và thử thu hồi quyền trong bước lifecycle trước khi bean bị hủy.
+2. **Why can draining only in `@PreDestroy` be too late?**  
+   Because the leader component may have already stopped and attempted to revoke leadership during the lifecycle phase before beans are destroyed.
 
-3. **Phase drain cao hơn phase leader có bảo đảm không bao giờ có hai Pod cùng tác động không?**  
-   Không. Phase điều khiển thứ tự trong context; follower và hệ thống đích nằm ngoài JVM đó.
+3. **Does setting the drain phase higher than the leader phase guarantee two Pods never act simultaneously?**  
+   No. Phases control ordering within one context; followers and target systems live outside that JVM.
 
-4. **Gọi `shutdownNow()` có chứng minh worker và request từ xa đã dừng không?**  
-   Không. Đây là nỗ lực hủy; cần xác minh kết thúc thực tế và bảo vệ các tác động bên ngoài.
+4. **Does calling `shutdownNow()` prove workers and remote requests have stopped?**  
+   No. It is a cancellation attempt; verify actual completion and guard external side effects.
 
-5. **Có nên xóa ConfigMap hoặc Lease dùng chung để “nhả khóa” không?**  
-   Không. Dùng cơ chế release có điều kiện của implementation và giữ nguyên dữ liệu thuộc chủ sở hữu hoặc role khác.
+5. **Should you delete a shared ConfigMap or Lease to "release the lock"?**  
+   No. Use the implementation's conditional release mechanism and preserve data belonging to other owners or roles.
 
-6. **Một quy trình dừng thành công cần chứng minh điều gì?**  
-   Không nhận việc mới, xử lý đúng việc cũ, không đóng tài nguyên sớm, bàn giao quyền theo cơ chế thực tế và giữ dữ liệu đúng khi có sự cố.
+6. **What must a successful shutdown procedure prove?**  
+   No new work accepted, existing work handled properly, resources not closed prematurely, leadership handed off per actual mechanics, and data kept consistent under failures.
 
-Thiết kế giải phóng tài nguyên và bàn giao leader cần kết hợp thứ tự lifecycle với hợp đồng xử lý dữ liệu. Khi cả hai được quan sát rõ ràng, việc thay Pod mới trở thành một lần chuyển giao có thể kiểm chứng.
+Designing resource release and leadership handoff requires combining lifecycle ordering with data-processing contracts. When both are clearly observable, replacing a Pod becomes a verifiable handoff.

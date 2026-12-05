@@ -1,24 +1,24 @@
-# Propagation transaction trên worker thread trong Spring Batch
+# Transaction Propagation on Worker Threads in Spring Batch
 
-Khi mở rộng Spring Batch bằng multi-threaded step, parallel steps, partitioning hoặc worker phân tán, câu hỏi quan trọng là: **transaction đang chạy ở thread nào, ai tạo transaction đó và thao tác nào thực sự nằm trong phạm vi commit/rollback của nó?**
+When scaling Spring Batch using multi-threaded steps, parallel steps, partitioning, or distributed workers, the critical question is: **which thread is running the transaction, who creates that transaction, and which operations actually belong to its commit/rollback boundary?**
 
-Một nhầm lẫn dễ gây mất dữ liệu là cho rằng transaction của thread tạo tác vụ sẽ tự đi theo tác vụ sang thread của `TaskExecutor`, `@Async` hay `CompletableFuture`. Với cơ chế transaction imperative phổ biến của Spring (dựa trên `PlatformTransactionManager` và `ThreadLocal`), điều đó **không tự xảy ra**. Mỗi worker cần transaction được thiết lập đúng tại **thread đang thực thi công việc**. Các giá trị `Propagation.REQUIRED`, `REQUIRES_NEW`, `MANDATORY`... được xét **trên transaction hiện có ở thread gọi phương thức**, không phải transaction đang tồn tại ở một thread khác.
+A data-loss-prone misconception is assuming that the task-submitting thread's transaction automatically travels along with the task to a `TaskExecutor`, `@Async`, or `CompletableFuture` thread. With Spring's standard imperative transaction mechanism (built on `PlatformTransactionManager` and `ThreadLocal`), this **does not happen automatically**. Each worker needs a transaction established properly on **the thread executing the work**. Values like `Propagation.REQUIRED`, `REQUIRES_NEW`, `MANDATORY`, etc., are evaluated **against the transaction active on the thread calling the method**, not a transaction existing on some other thread.
 
-Bài học thuộc chương **An toàn luồng** của module **SPRING_BATCH_SCALING_OPERATIONS**, phục vụ mục tiêu mở rộng workload dữ liệu lớn nhưng vẫn bảo đảm thread safety, retry/restart, tính đúng đắn nghiệp vụ và khả năng vận hành. Sau khi học, bạn cần phân biệt được ranh giới transaction giữa các thread, cấu hình worker phù hợp, phát hiện giao dịch không tham gia cùng commit và kiểm chứng bằng thử nghiệm lỗi thực tế.
+This lesson belongs to the **Thread Safety** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module, serving the goal of scaling large data workloads while maintaining thread safety, retry/restart reliability, business correctness, and operability. After this lesson, you should be able to distinguish transaction boundaries across threads, configure workers appropriately, detect operations excluded from a commit, and verify behavior with realistic failure tests.
 
-## 1. Transaction context được gắn với thread như thế nào?
+## 1. How Is Transaction Context Bound to a Thread?
 
-Trong cách lập trình transaction imperative của Spring, `TransactionSynchronizationManager` dùng trạng thái gắn với thread để quản lý các thông tin như tài nguyên đã bind, synchronization và một số thuộc tính của transaction. Khi một lời gọi đi qua Spring transaction interceptor:
+In Spring's imperative transaction model, `TransactionSynchronizationManager` uses thread-bound state to track bound resources, synchronizations, and transaction attributes. When a call passes through Spring's transaction interceptor:
 
-1. Interceptor chọn transaction manager và đọc chính sách `@Transactional`/`TransactionAttribute`.
-2. Spring xem **thread hiện tại** đang có transaction phù hợp hay không.
-3. Nếu cần, transaction manager mở transaction, bind tài nguyên vào context của thread.
-4. Code nghiệp vụ thực thi trên thread đó, các thao tác tương thích có thể tham gia transaction.
-5. Khi lời gọi kết thúc, interceptor/transaction manager xử lý commit hoặc rollback theo kết quả và quy tắc, rồi dọn context đã bind.
+1. The interceptor selects the transaction manager and reads `@Transactional`/`TransactionAttribute` settings.
+2. Spring checks whether **the current thread** already has an eligible transaction.
+3. If needed, the transaction manager opens a transaction and binds resources to that thread's context.
+4. Business code executes on that thread, and compatible operations participate in the transaction.
+5. When the call finishes, the interceptor/transaction manager commits or rolls back according to outcome and rules, then clears the bound context.
 
-Điều này áp dụng cho giao dịch imperative tiêu chuẩn. **Reactive transaction** dùng `ReactiveTransactionManager` và ngữ cảnh reactive (Reactor Context) theo cơ chế khác; không được lấy giả định về `ThreadLocal` của imperative để suy thẳng sang luồng Reactor.
+This applies to standard imperative transactions. **Reactive transactions** use `ReactiveTransactionManager` and reactive context (Reactor Context) under a different mechanism; imperative `ThreadLocal` assumptions must not be projected onto Reactor streams.
 
-### Sơ đồ: caller transaction không tự truyền sang worker
+### Diagram: Caller Transaction Does Not Automatically Propagate to Worker
 
 ```mermaid
 sequenceDiagram
@@ -28,92 +28,92 @@ sequenceDiagram
     participant W as Worker thread
     participant DB as Database
     C->>TX: Begin transaction A
-    C->>DB: Ghi dữ liệu trong A
+    C->>DB: Write data inside A
     C->>E: submit(task)
-    E-->>C: Đã nhận task
-    E->>W: Chạy task ở thread khác
-    Note over W: Không kế thừa transaction A
-    W->>TX: Gọi service @Transactional(REQUIRED)
+    E-->>C: Task accepted
+    E->>W: Run task on another thread
+    Note over W: Does not inherit transaction A
+    W->>TX: Call @Transactional(REQUIRED) service
     TX-->>W: Begin transaction B
-    W->>DB: Ghi dữ liệu trong B
-    W->>TX: Commit hoặc rollback B
-    C->>TX: Commit hoặc rollback A
-    Note over C,DB: A và B có vòng đời độc lập
+    W->>DB: Write data inside B
+    W->>TX: Commit or roll back B
+    C->>TX: Commit or roll back A
+    Note over C,DB: A and B have independent lifecycles
 ```
 
-Transaction **A** và **B** trong ví dụ không tạo thành một transaction nguyên tử chung. Transaction A có thể rollback trong khi B đã commit, hoặc B có thể rollback trong khi A commit. Sự trùng nhau về thời gian, tên method, trace ID hay `JobExecutionId` không thay đổi quy tắc đó.
+Transactions **A** and **B** in the example do not form a single atomic transaction. Transaction A can roll back while B already committed, or B can roll back while A commits. Overlapping timestamps, method names, trace IDs, or `JobExecutionId` do not alter this rule.
 
-**Phân biệt hai câu sau:**
+**Distinguish these two statements:**
 
-- “Worker không kế thừa transaction của caller” là đúng đối với transaction imperative Spring thông thường.
-- “Worker luôn chạy không có transaction” là **sai**: Spring Batch có thể tạo transaction chunk ngay trên worker thread, hoặc một service được gọi qua Spring AOP có thể mở transaction riêng tại worker.
+- "A worker does not inherit the caller's transaction" is true for standard Spring imperative transactions.
+- "A worker always runs without a transaction" is **false**: Spring Batch can start a chunk transaction directly on the worker thread, or a service called through Spring AOP can open a separate transaction on the worker.
 
-## 2. Điều gì thật sự được truyền qua TaskExecutor?
+## 2. What Actually Crosses a `TaskExecutor`?
 
-`TaskExecutor`, `ExecutorService`, `CompletableFuture.runAsync(...)` và `@Async` chủ yếu quyết định **nơi và lúc tác vụ được chạy**. Chúng không mặc định chuyển toàn bộ trạng thái thread-bound từ thread nguồn sang worker.
+`TaskExecutor`, `ExecutorService`, `CompletableFuture.runAsync(...)`, and `@Async` primarily decide **where and when a task runs**. By default, they do not transfer all thread-bound state from the caller thread to the worker.
 
-| Thành phần/ngữ cảnh | Có tự truyền transaction imperative không? | Ghi chú |
+| Component/context | Automatically propagates imperative transaction? | Notes |
 | --- | --- | --- |
-| `TaskExecutor.execute(runnable)` | **Không** | Runnable chạy trong thread được executor chọn; transaction của caller không được chuyển theo |
-| `ExecutorService.submit(callable)` | **Không** | `Future` hỗ trợ nhận kết quả/lỗi, không mang theo JDBC transaction |
-| `CompletableFuture.supplyAsync(...)` | **Không** | Có thể dùng common pool hoặc executor chỉ định; propagation giống về ranh giới thread |
-| `@Async` | **Không** | Method chạy ở executor; `@Transactional` đúng cách có thể tạo transaction ở thread đó |
-| `@StepScope` | **Không phải cơ chế truyền transaction** | Scope theo `StepExecution`, không cung cấp một transaction chung cho các thread |
-| `TaskDecorator` sao chép MDC/tracing context | **Không** | Context quan sát có thể truyền theo, nhưng transaction/resource không tự tham gia |
-| Worker Step trong partitioning | Có transaction riêng khi Step chunk được cấu hình đúng | Spring Batch thiết lập transaction tại nơi worker thực thi chunk |
-| Remote worker ở JVM khác | **Không** | Không thể mang trực tiếp một JDBC transaction local qua message broker như biến Java |
+| `TaskExecutor.execute(runnable)` | **No** | Runnable executes on a thread chosen by the executor; caller's transaction does not transfer |
+| `ExecutorService.submit(callable)` | **No** | `Future` delivers return values/errors, does not carry a JDBC transaction |
+| `CompletableFuture.supplyAsync(...)` | **No** | May use the common pool or a specified executor; thread-boundary propagation is the same |
+| `@Async` | **No** | Method runs on an executor; proper `@Transactional` can start a transaction on that thread |
+| `@StepScope` | **Not a transaction propagation mechanism** | Scoped to `StepExecution`, does not provide a shared transaction across threads |
+| `TaskDecorator` copying MDC/tracing context | **No** | Observability context can propagate, yet transactions/resources do not join automatically |
+| Worker Step in partitioning | Has its own transaction when chunk Step is properly configured | Spring Batch sets up the transaction where the worker executes chunks |
+| Remote worker in another JVM | **No** | Cannot ship a local JDBC transaction directly across a message broker like a Java variable |
 
-Dù một thư viện dùng `InheritableThreadLocal` cho thông tin phụ, không vì vậy mà JDBC connection hoặc transaction Spring trở thành đối tượng có thể chuyển quyền sở hữu sang thread pool. **Không tự sao chép** `TransactionSynchronizationManager`, `ConnectionHolder` hay `EntityManager` bằng `TaskDecorator` hoặc phản chiếu trạng thái nội bộ để “giữ transaction”. Các resource này có ràng buộc về thread, lifecycle và tính nhất quán không được giải quyết bằng cách copy context.
+Even if a library uses `InheritableThreadLocal` for auxiliary metadata, that does not make a JDBC connection or Spring transaction an object whose ownership can simply move to a thread pool. **Never manually copy** `TransactionSynchronizationManager`, `ConnectionHolder`, or `EntityManager` via `TaskDecorator` or internal reflection to "preserve a transaction." These resources carry thread, lifecycle, and consistency constraints that context copying does not solve.
 
-Khi cần lưu correlation ID, tenant ID hay trace ID, có thể truyền dưới dạng dữ liệu bất biến hoặc context propagation được thư viện hỗ trợ. Nhưng **correlation context và transaction context là hai khái niệm khác nhau**.
+When correlation IDs, tenant IDs, or trace IDs must be carried across, pass them as immutable data or use library-supported context propagation. Remember that **correlation context and transaction context are two distinct concepts**.
 
-## 3. Ý nghĩa của Transaction Propagation trên worker thread
+## 3. Meaning of Transaction Propagation on a Worker Thread
 
-`Propagation` trả lời câu hỏi “lời gọi method này sẽ dùng transaction nào?” **tại thời điểm interceptor chạy trong thread hiện tại**. Nếu caller có transaction nhưng worker không có, transaction của caller **không** được xem là “existing transaction” của worker.
+`Propagation` answers "which transaction will this method call use?" **at the moment the interceptor runs on the current thread**. If the caller has a transaction but the worker does not, the caller's transaction is **not** considered an "existing transaction" on the worker.
 
-### 3.1. Khi worker bắt đầu không có transaction
+### 3.1. When the Worker Starts Without a Transaction
 
-| Propagation | Hành vi trên worker | Điều cần chú ý |
+| Propagation | Behavior on worker | Things to note |
 | --- | --- | --- |
-| `REQUIRED` | Tạo transaction mới | Trường hợp phổ biến khi method worker được gọi qua Spring proxy |
-| `REQUIRES_NEW` | Tạo transaction mới | Không có transaction hiện hữu để suspend; kết quả ban đầu gần giống REQUIRED |
-| `SUPPORTS` | Chạy không có transaction thực tế | Có thể vẫn có synchronization tùy cấu hình manager; không coi là commit/rollback bảo vệ DB |
-| `MANDATORY` | Ném lỗi vì không có transaction hiện hữu | Hay giúp phát hiện worker được gọi sai ranh giới |
-| `NOT_SUPPORTED` | Chạy không có transaction thực tế | Không có transaction nào để suspend |
-| `NEVER` | Chạy không có transaction thực tế | Không lỗi nếu thực sự không có transaction |
-| `NESTED` | Có thể khởi tạo transaction mới khi chưa có transaction hiện hữu | Hỗ trợ tùy transaction manager/resource; không mặc định có nested savepoint |
+| `REQUIRED` | Creates a new transaction | Most common case when worker method is invoked through a Spring proxy |
+| `REQUIRES_NEW` | Creates a new transaction | No existing transaction to suspend; initial behavior resembles `REQUIRED` |
+| `SUPPORTS` | Runs without an actual transaction | Synchronizations may still exist depending on manager config; do not treat as DB commit/rollback protection |
+| `MANDATORY` | Throws an exception because no transaction exists | Useful for catching workers invoked outside expected boundaries |
+| `NOT_SUPPORTED` | Runs without an actual transaction | No existing transaction to suspend |
+| `NEVER` | Runs without an actual transaction | Succeeds when truly outside a transaction |
+| `NESTED` | May start a new transaction when none exists | Support depends on transaction manager/resource; does not imply nested savepoints by default |
 
-### 3.2. Khi worker đã có transaction (ví dụ chunk transaction)
+### 3.2. When the Worker Already Has a Transaction (e.g., Chunk Transaction)
 
-| Propagation | Hành vi tương đối với transaction đang có trên **worker** | Lưu ý |
+| Propagation | Behavior relative to existing transaction on **worker** | Notes |
 | --- | --- | --- |
-| `REQUIRED` | Tham gia transaction hiện có | Exception hoặc rollback-only có thể khiến transaction chunk rollback |
-| `REQUIRES_NEW` | Suspend transaction đang có và mở transaction độc lập | Transaction riêng có thể commit dù chunk ngoài rollback; có thể cần thêm connection |
-| `SUPPORTS` | Tham gia transaction hiện có | Không mở transaction độc lập |
-| `MANDATORY` | Tham gia transaction hiện có | Nếu giao dịch không tồn tại sẽ fail sớm |
-| `NOT_SUPPORTED` | Tạm ngưng transaction hiện có rồi chạy không có transaction thực tế | Side effect trong đoạn này không rollback theo chunk |
-| `NEVER` | Ném lỗi vì transaction hiện hữu | Cố ý cấm code chạy trong transaction |
-| `NESTED` | Dùng nested scope/savepoint nếu transaction manager hỗ trợ | Không phải transaction riêng trên resource khác; hỗ trợ phụ thuộc cấu hình |
+| `REQUIRED` | Joins existing transaction | Exceptions or rollback-only can force the chunk transaction to roll back |
+| `REQUIRES_NEW` | Suspends existing transaction and opens an independent one | Inner transaction can commit even if outer chunk rolls back; may require an extra connection |
+| `SUPPORTS` | Joins existing transaction | Does not open an independent transaction |
+| `MANDATORY` | Joins existing transaction | Fails fast if no transaction exists |
+| `NOT_SUPPORTED` | Suspends existing transaction and runs non-transactionally | Side effects here do not roll back with the chunk |
+| `NEVER` | Throws an exception because a transaction exists | Intentionally forbids running code inside a transaction |
+| `NESTED` | Uses nested scope/savepoint if supported by transaction manager | Not a separate transaction on another resource; support depends on configuration |
 
-**Không đồng nhất `REQUIRES_NEW` với “lan truyền transaction sang thread khác”.** `REQUIRES_NEW` luôn tạo một transaction **mới tại nơi method được gọi**. Nếu worker đã có chunk transaction thì đó là transaction mới ở worker, còn transaction chunk bị suspend theo cơ chế manager. Nếu worker chưa có transaction thì nó vẫn chỉ tạo transaction tại worker, không biết transaction của caller.
+**Do not equate `REQUIRES_NEW` with "propagating a transaction to another thread."** `REQUIRES_NEW` always starts a **new transaction wherever the method is called**. If the worker already has a chunk transaction, it starts a new transaction on that worker while suspending the chunk transaction per manager rules. If the worker has no transaction yet, it still creates a transaction on the worker, unaware of any caller transaction.
 
-Với `DataSourceTransactionManager` và JDBC, `NESTED` thường dựa trên savepoint khi có transaction hiện tại và driver hỗ trợ. Với JPA và các transaction manager khác, hợp đồng hỗ trợ có thể khác. Hãy xác minh manager thực dùng thay vì giả định mọi propagation đều được hỗ trợ tương đương.
+With `DataSourceTransactionManager` and JDBC, `NESTED` typically relies on savepoints when an existing transaction is active and the driver supports them. With JPA and other transaction managers, support contracts differ. Verify the actual manager in use instead of assuming all propagation modes behave identically.
 
-### 3.3. Những điều kiện để annotation hoạt động
+### 3.3. Conditions Required for the Annotation to Work
 
-`@Transactional` thường được áp dụng qua **Spring AOP proxy**. Các lỗi thường gặp:
+`@Transactional` is typically applied through a **Spring AOP proxy**. Common pitfalls:
 
-- Method được gọi trực tiếp trên đối tượng tự tạo bằng `new`, không qua Spring container.
-- Tự gọi method cùng bean (`this.doWork()`), khiến interception qua proxy không xảy ra trong chế độ proxy thông thường.
-- Chú thích trên method nhưng thực thi qua đường gọi không được proxy hỗ trợ.
-- Dùng transaction manager không quản lý datasource/resource cần commit.
-- Dùng `@Async` nhưng không bật hoặc không đi qua cơ chế proxy async thực tế.
+- Calling a method directly on a manually constructed `new` instance outside the Spring container.
+- Self-invocation (`this.doWork()`), where interception through the proxy is bypassed in standard proxy mode.
+- Annotating a method that is invoked via a call path unsupported by the proxy.
+- Using a transaction manager that does not manage the target data source/resource.
+- Using `@Async` without enabling async support or without going through the actual async proxy.
 
-Do đó, chỉ nhìn thấy annotation trong source code **chưa đủ** để kết luận transaction đã được mở.
+Therefore, merely seeing the annotation in source code **is not proof** that a transaction is active.
 
-## 4. Ví dụ Java: transaction mới bên trong worker
+## 4. Java Example: New Transaction Inside a Worker
 
-Ví dụ Spring Framework/Spring Batch 5+ theo mô hình imperative. Một service là bean Spring thực hiện thao tác DB, còn dispatcher gửi việc qua executor. Lưu ý việc submit không bao hàm giao dịch của caller.
+Spring Framework / Spring Batch 5+ example using the imperative model. One Spring bean service handles database work, while the dispatcher submits tasks via an executor. Notice that submitting does not carry the caller's transaction.
 
 ```java
 import java.util.concurrent.CompletableFuture;
@@ -134,7 +134,7 @@ public class OrderWorkerService {
 
     @Transactional(propagation = Propagation.REQUIRED)
     public void processOne(long orderId) {
-        // Method được gọi qua Spring proxy trên worker thread.
+        // Method invoked via Spring proxy on worker thread.
         if (!TransactionSynchronizationManager
                 .isActualTransactionActive()) {
             throw new IllegalStateException("Missing worker transaction");
@@ -163,15 +163,15 @@ public class OrderDispatcher {
 }
 ```
 
-`OrderRepository` và bean `batchWorkerExecutor` là các dependency do ứng dụng cấu hình. `processOne` được gọi **qua bean Spring** trong worker, vì vậy transaction interceptor có cơ hội mở transaction mới tại worker. `CompletableFuture` chỉ giúp nhận trạng thái hoàn tất/lỗi; nó không khiến transaction của thread gọi `dispatch` chuyển sang worker.
+`OrderRepository` and the `batchWorkerExecutor` bean are dependencies configured by the application. `processOne` is invoked **through a Spring bean** on the worker, giving the transaction interceptor an opportunity to open a new transaction there. `CompletableFuture` only tracks completion/failure; it does not transfer the `dispatch` caller thread's transaction to the worker.
 
-**Giới hạn quan trọng:** Không gọi `dispatch` từ bên trong một transaction vừa thêm dữ liệu mà worker cần đọc ngay. Worker có thể chạy **trước khi transaction caller commit** và không thấy dữ liệu mới, hoặc thấy trạng thái không đúng kỳ vọng tùy isolation. Nếu việc phải bắt đầu sau commit, dùng quy trình điều phối sau commit hoặc bảng outbox/task bền vững, tùy độ tin cậy cần thiết.
+**Important caveat:** Do not call `dispatch` from inside a transaction that has just inserted data the worker must immediately read. The worker may run **before the caller transaction commits** and fail to see the new rows, or observe unexpected state depending on isolation levels. If work must start after commit, use a post-commit coordination flow or a durable outbox/task table depending on required reliability.
 
-Cũng không nên chặn thread caller bằng `join()` khi đang giữ connection/lock mà worker cần, vì có thể tạo deadlock ở tầng ứng dụng hoặc pool. Quản lý completion, timeout và lỗi phải được thiết kế riêng.
+You should also avoid blocking the caller thread with `join()` while holding connections or locks that the worker needs, as doing so can deadlock the application or connection pool. Completion tracking, timeouts, and error handling must be designed intentionally.
 
-## 5. Ví dụ đối chiếu: @Async không tự giữ transaction caller
+## 5. Contrast Example: `@Async` Does Not Keep the Caller Transaction
 
-`@Async` có thể được dùng để chạy method trên executor do Spring quản lý. Cách diễn giải an toàn nhất là tách **điều phối bất đồng bộ** và **service có transaction** thành hai bean:
+`@Async` can run methods on a Spring-managed executor. The clearest design separates **async orchestration** and **transactional service** into two beans:
 
 ```java
 import java.util.concurrent.CompletableFuture;
@@ -195,52 +195,52 @@ public class AsyncOrderGateway {
 }
 ```
 
-Ứng dụng phải bật hỗ trợ async (`@EnableAsync` hoặc cấu hình tương đương) và có executor mang tên `batchWorkerExecutor`. Lời gọi `AsyncOrderGateway.processAsync(...)` phải đi qua Spring proxy.
+The application must enable async support (`@EnableAsync` or equivalent) and define an executor named `batchWorkerExecutor`. Calls to `AsyncOrderGateway.processAsync(...)` must go through the Spring proxy.
 
-Diễn biến:
+Execution sequence:
 
-1. Caller gọi proxy của `processAsync` và nhận `CompletableFuture`.
-2. Method `processAsync` chạy trong worker thread.
-3. Worker gọi proxy `OrderWorkerService.processOne`.
-4. `@Transactional(REQUIRED)` tạo transaction mới tại worker nếu chưa có transaction ở đó.
-5. Transaction worker commit/rollback độc lập, sau đó future hoàn tất hoặc chứa lỗi.
+1. Caller invokes the `processAsync` proxy and receives a `CompletableFuture`.
+2. `processAsync` runs on a worker thread.
+3. The worker calls the `OrderWorkerService.processOne` proxy.
+4. `@Transactional(REQUIRED)` opens a new transaction on the worker if none is active there.
+5. The worker transaction commits or rolls back independently, and the future completes with success or failure.
 
-Đặt `@Async` và `@Transactional` trên cùng method có thể hợp lệ trong một số cách cấu hình, nhưng việc tách thành hai bean làm ranh giới rõ hơn và tránh dựa vào giả định về thứ tự interceptor. Nếu caller bỏ qua `CompletableFuture` hoặc không quan sát lỗi, job có thể báo thành công ở luồng điều phối trong khi task bất đồng bộ đã thất bại. **Đã submit không có nghĩa đã xử lý xong.**
+Placing `@Async` and `@Transactional` on the same method can be valid under certain setups, yet splitting into two beans makes boundaries clearer and avoids relying on interceptor ordering assumptions. If the caller ignores the `CompletableFuture` or fails to observe errors, the orchestrating step may report success even though the async task failed. **Submitted does not mean processed.**
 
-### Ví dụ rủi ro từ transaction của caller
+### Risky Example Involving Caller Transactions
 
 ```java
 @Transactional
 public CompletableFuture<Void> createThenDispatch(Order order) {
-    repository.save(order);           // Chưa chắc đã commit.
+    repository.save(order);           // Not guaranteed to be committed yet.
     return asyncGateway.processAsync(order.getId());
 }
 ```
 
-Worker có thể đọc dữ liệu trước khi caller commit. Nếu caller rollback sau khi worker đã ghi DB hoặc gọi API, ta có side effect không nhất quán. Đây là **ví dụ cần tránh** khi công việc worker phụ thuộc kết quả giao dịch của caller.
+The worker can read data before the caller commits. If the caller rolls back after the worker has written to the DB or called an API, inconsistent side effects remain. This is an **example to avoid** when worker logic depends on the caller's transactional outcome.
 
-Với tác vụ bắt buộc được thực hiện một lần về mặt nghiệp vụ, cách phổ biến là ghi `order` và một record **outbox/task** trong cùng transaction DB. Dispatcher nền lấy record đã commit, thực thi qua worker, đánh dấu trạng thái và cho phép retry với khóa idempotency.
+For tasks that must execute reliably once in business terms, a standard pattern is writing `order` and an **outbox/task** record in the same DB transaction. A background dispatcher polls committed records, runs them through workers, updates status, and allows retries using an idempotency key.
 
-## 6. Transaction của chunk được tạo tại thread thực thi Step
+## 6. Chunk Transactions Are Created on the Step-Executing Thread
 
-Trong Spring Batch chunk-oriented Step, framework sử dụng `PlatformTransactionManager` cấu hình cho Step để điều khiển transaction của **mỗi chunk**. Khi một chunk chạy trên worker thread, transaction của chunk được mở và đóng **trên thread đó**. Các callback reader/processor/writer thuộc chu trình chunk bình thường được gọi trong ngữ cảnh transaction phù hợp của chunk.
+In a Spring Batch chunk-oriented Step, the framework uses the Step's configured `PlatformTransactionManager` to drive **per-chunk** transactions. When a chunk runs on a worker thread, the chunk transaction is opened and closed **on that thread**. Reader/processor/writer callbacks in the normal chunk cycle run within that chunk's transaction context.
 
 ```mermaid
 flowchart TB
-    S["Multi-threaded Step\nmột StepExecution"] --> A["Thread A: chunk 1\nTransaction TA"]
+    S["Multi-threaded Step\nsingle StepExecution"] --> A["Thread A: chunk 1\nTransaction TA"]
     S --> B["Thread B: chunk 2\nTransaction TB"]
     S --> C["Thread C: chunk 3\nTransaction TC"]
     A --> DB["Database"]
     B --> DB
     C --> DB
-    DB --> R["Commit / rollback theo từng chunk"]
+    DB --> R["Per-chunk commit / rollback"]
 ```
 
-Các transaction `TA`, `TB` và `TC` **không phải cùng một transaction được chia sẻ qua ba thread**. Mỗi chunk có thể commit hoặc rollback ở thời điểm khác nhau. Một chunk thất bại không tự rollback các chunk khác đã commit.
+Transactions `TA`, `TB`, and `TC` are **not one shared transaction spanning three threads**. Each chunk can commit or roll back at a different time. One failed chunk does not automatically roll back other chunks that already committed.
 
-Đối với processor gọi một service được `@Transactional(REQUIRED)`, method thường tham gia **transaction chunk đang hoạt động trên worker thread**, với điều kiện lời gọi đi qua proxy và dùng đúng manager/resource. Nếu method dùng `REQUIRES_NEW`, nó tạo giao dịch độc lập có thể commit trước khi chunk ngoài commit. Vì thế, lạm dụng `REQUIRES_NEW` cho mỗi item vừa tăng overhead vừa có thể phá yêu cầu rollback nguyên chunk.
+When a processor calls a service annotated `@Transactional(REQUIRED)`, the method normally joins **the active chunk transaction on that worker thread**, provided the call goes through a proxy and uses the matching manager/resource. If the method uses `REQUIRES_NEW`, it opens an independent transaction that can commit before the outer chunk commits. Therefore, overusing `REQUIRES_NEW` per item both increases overhead and can violate whole-chunk rollback semantics.
 
-### Ví dụ cấu hình Step có TaskExecutor
+### Step Configuration Example with `TaskExecutor`
 
 ```java
 import org.springframework.batch.core.Step;
@@ -272,26 +272,26 @@ public Step concurrentOrderStep(
 }
 ```
 
-Đây là **đoạn cấu hình minh họa Spring Batch 5.x**; `InputOrder`, `OutputOrder`, reader, writer và executor cần được định nghĩa phù hợp trong dự án. Đừng bật đa luồng với một `ItemReader` có cursor, offset hoặc state mutable khi chưa xác minh contract thread safety và khả năng restart. `@StepScope` cung cấp một instance theo **StepExecution**, không phải mỗi thread; nhiều thread trong multi-threaded Step có thể vẫn dùng cùng reader/processor.
+This is an **illustrative Spring Batch 5.x configuration snippet**; `InputOrder`, `OutputOrder`, reader, writer, and executor must be properly defined in your project. Do not enable multi-threading with an `ItemReader` holding a cursor, offset, or mutable state without verifying its thread-safety contract and restartability. `@StepScope` provides one instance per **`StepExecution`**, not per thread; multiple threads in a multi-threaded Step can still share the same reader/processor.
 
-Trong các phiên bản khác nhau, API throttle/giới hạn đồng thời của Step có thể thay đổi. Đừng coi `taskExecutor(...)` là đủ để kiểm soát backlog; cần biết mức đồng thời, queue capacity, datasource pool và các giới hạn vận hành của Step thật.
+Across Spring Batch versions, Step concurrency/throttling APIs may change. Do not treat `taskExecutor(...)` alone as sufficient backlog control; you must understand effective concurrency, queue capacity, data source pools, and real Step operational limits.
 
-### Callback processor có tự mở transaction riêng không?
+### Does the Processor Callback Automatically Open Its Own Transaction?
 
-**Không mặc định.** Trong chunk-oriented Step thông thường, processor chạy dưới transaction chunk, và một chunk chứa nhiều lời gọi `process(item)`. Tức là `process()` **không tạo một commit riêng cho mỗi item**. Việc một service bên dưới có `@Transactional` và propagation đặc biệt là một quyết định khác cần kiểm tra tường minh.
+**Not by default.** In a standard chunk-oriented Step, the processor runs inside the chunk transaction, and one chunk involves multiple `process(item)` calls. That means `process()` **does not commit separately per item**. Whether an underlying service carries `@Transactional` with special propagation is a separate decision that must be explicitly verified.
 
-Một transaction quản lý DB cũng **không** làm HTTP, file write hoặc broker send trong processor trở nên atomic. Khi chunk rollback, các side effect ngoài DB có thể đã xảy ra.
+A database-managed transaction also **does not** make HTTP calls, file writes, or broker sends inside a processor atomic. When a chunk rolls back, non-DB side effects may already have taken place.
 
-## 7. Nên ưu tiên partitioning khi state của reader không an toàn
+## 7. Prefer Partitioning When Reader State Is Unsafe
 
-Multi-threaded step có thể khiến nhiều chunk của **cùng StepExecution** chia sẻ reader và checkpoint. Nếu một reader mutable không hỗ trợ gọi `read()` đồng thời, có nguy cơ đọc trùng, thiếu hoặc ghi sai vị trí khi rollback/restart. Bọc `read()` bằng khóa chỉ giải quyết một phần tranh chấp; thứ tự commit chunk có thể khác thứ tự đọc.
+A multi-threaded step can make multiple chunks of **the same `StepExecution`** share a reader and checkpoint. If a mutable reader does not support concurrent `read()` calls, you risk duplicate reads, skipped items, or mismatched positions on rollback/restart. Locking `read()` solves only part of the contention; chunk commit order can still diverge from read order.
 
-**Local partitioning** có cấu trúc khác:
+**Local partitioning** has a different structure:
 
-- Manager Step tạo partition và một `ExecutionContext` riêng cho từng partition.
-- Mỗi worker partition có **StepExecution riêng** và có thể nhận reader `@StepScope` riêng.
-- Mỗi worker chunk có transaction của riêng mình trên thread đang chạy.
-- Transaction giữa hai partition không được gộp thành một transaction toàn cục.
+- The Manager Step creates partitions and a dedicated `ExecutionContext` for each partition.
+- Each partition worker gets its **own `StepExecution`** and can receive its own `@StepScope` reader.
+- Each worker chunk gets its own transaction on the executing thread.
+- Transactions across two partitions are not combined into a single global transaction.
 
 ```mermaid
 flowchart LR
@@ -304,83 +304,83 @@ flowchart LR
     E3 --> W3["Worker StepExecution P3\nchunk transactions"]
 ```
 
-Trong ví dụ chia dữ liệu theo `bucketId`, mỗi worker có thể dùng `@StepScope` để đọc `stepExecutionContext['bucketId']`, lấy đúng các bản ghi của bucket. **Tính đúng đắn** còn yêu cầu partition không chồng lấn, snapshot dữ liệu ổn định và tên partition giữ nguyên khi restart.
+In an example partitioning data by `bucketId`, each worker can use `@StepScope` to read `stepExecutionContext['bucketId']` and fetch only that bucket's records. **Correctness** still requires non-overlapping partitions, a stable data snapshot, and consistent partition names across restarts.
 
-Với **parallel steps**, các StepExecution cũng có transaction riêng theo từng chunk/Step. Các Step có thể chia sẻ service singleton, DB pool hoặc bảng đích: cần audit những tài nguyên này dù mỗi Step có transaction độc lập.
+With **parallel steps**, separate `StepExecution`s also have independent chunk/Step transactions. Those Steps might still share singleton services, DB pools, or target tables: those shared resources must be audited even though each Step has independent transactions.
 
-## 8. Remote worker: transaction local dừng tại biên process
+## 8. Remote Workers: Local Transactions Stop at Process Boundaries
 
-Khi chuyển sang **remote partitioning** hoặc **remote chunking**, transaction local của manager không tự đi qua broker và network đến worker ở JVM khác. Thay vào đó, worker dùng transaction manager của môi trường chạy mình.
+When moving to **remote partitioning** or **remote chunking**, the manager's local transaction does not cross the broker and network to a worker in another JVM. Instead, each worker uses the transaction manager in its own runtime environment.
 
-| Giai đoạn | Phạm vi transaction thường gặp | Nguy cơ |
+| Stage | Typical transaction scope | Risk |
 | --- | --- | --- |
-| Manager tạo/lưu metadata partition | Transaction của JobRepository/manager | Metadata lưu xong chưa chứng minh worker đã xử lý |
-| Manager gửi message | Transaction của broker hoặc thao tác gửi riêng | Gửi message có thể thành công khi transaction DB khác rollback |
-| Worker nhận message | Transaction/acknowledgement theo cấu hình consumer/broker | Message có thể redeliver |
-| Worker xử lý chunk và ghi DB | Transaction local của worker | Worker commit DB nhưng chưa ack có thể khiến chunk được giao lại |
-| Manager tổng hợp trạng thái | Transaction cập nhật JobRepository | Kết quả phản ánh thông tin worker gửi về, không phải distributed commit nguyên tử |
+| Manager creates/persists partition metadata | JobRepository/manager transaction | Persisted metadata does not prove workers processed it |
+| Manager sends message | Broker transaction or separate send operation | Message send may succeed while another DB transaction rolls back |
+| Worker receives message | Consumer/broker transaction/acknowledgement config | Messages may be redelivered |
+| Worker processes chunk and writes DB | Worker's local transaction | Worker commits DB but fails before ack, causing chunk redelivery |
+| Manager aggregates status | Transaction updating `JobRepository` | Status reflects worker reports, not an atomic distributed commit |
 
-**At-least-once delivery** là tình huống cần chuẩn bị khi dùng nhiều hệ thống: cùng message/partition có thể được xử lý lại sau timeout, worker crash hoặc mất ack. Không giả định exactly-once chỉ vì Spring Batch có JobRepository hoặc vì các method đều gắn `@Transactional`.
+**At-least-once delivery** is the scenario to plan for across distributed systems: the same message/partition may be reprocessed after timeouts, worker crashes, or lost acks. Never assume exactly-once simply because Spring Batch has a `JobRepository` or methods carry `@Transactional`.
 
-Mẫu phòng vệ:
+Defensive patterns:
 
-1. Mỗi công việc có khóa nghiệp vụ hoặc idempotency key ổn định.
-2. Writer dùng unique constraint, upsert có quy tắc hoặc kiểm tra phiên bản phù hợp.
-3. Nếu cần phát event, ghi outbox cùng transaction DB với kết quả.
-4. Worker xác nhận message theo giao thức phù hợp sau khi công việc đã được lưu bền vững.
-5. Giữ bản ghi trạng thái và có khả năng reconcile khi không chắc task đã commit hay chưa.
+1. Every unit of work has a stable business key or idempotency key.
+2. Writers enforce unique constraints, deterministic upserts, or version checks.
+3. If events must be emitted, write to an outbox in the same DB transaction as the result.
+4. Workers acknowledge messages per protocol only after work is durably stored.
+5. Keep status records and reconciliation capabilities when uncertain whether a task committed.
 
-### Ví dụ lỗi do commit khác thời điểm
+### Example Failure from Divergent Commit Timing
 
-Worker đã ghi đơn hàng vào DB và commit transaction `T1`. Trước khi gửi ack về broker, worker mất kết nối. Broker giao lại message; worker chạy lần hai với transaction `T2`. `T1` và `T2` có thể đều commit ở DB. Chỉ một transaction của worker không ngăn ghi trùng trong tình huống này: cần khóa duy nhất/idempotency và xử lý lại an toàn.
+A worker writes an order to the DB and commits transaction `T1`. Before sending the ack back to the broker, the worker loses connectivity. The broker redelivers the message; the worker runs a second time with transaction `T2`. Both `T1` and `T2` can commit in the DB. A worker's local transaction alone cannot prevent duplicate writes here: unique keys/idempotency and safe reprocessing are mandatory.
 
-## 9. Những anti-pattern nguy hiểm khi dùng worker thread
+## 9. Dangerous Anti-Patterns on Worker Threads
 
-### 9.1. Dùng connection hoặc EntityManager của caller trong worker
+### 9.1. Using the Caller's `Connection` or `EntityManager` on a Worker
 
 ```java
-// Anti-pattern: connection được mở/bind ở caller rồi truyền sang thread khác.
+// Anti-pattern: connection opened/bound on caller and passed to another thread.
 Connection connection = dataSource.getConnection();
 executor.execute(() -> useConnection(connection));
 ```
 
-Một JDBC `Connection`/`ResultSet`/JPA `EntityManager` cụ thể có lifecycle và giới hạn concurrency riêng, không nên truyền tùy tiện giữa threads để “tham gia cùng transaction”. Hãy để worker lấy connection qua đúng datasource và transaction manager trong transaction của chính worker. `DataSource`/connection pool được thiết kế để chia sẻ ở mức bean; **một connection đang có transaction** không phải một resource tự động chia sẻ an toàn.
+A specific JDBC `Connection`/`ResultSet` or JPA `EntityManager` has its own lifecycle and concurrency limits and must never be passed across threads to "share a transaction." Let each worker obtain connections through the proper data source and transaction manager inside its own transaction. A `DataSource`/connection pool is designed to be shared at the bean level; **an active transactional connection** is not automatically thread-safe to share.
 
-### 9.2. Sao chép ThreadLocal transaction bằng TaskDecorator
+### 9.2. Copying `ThreadLocal` Transaction State via `TaskDecorator`
 
 ```java
-// Ý tưởng sai: lấy tài nguyên transaction của caller,
-// rồi bind thủ công sang worker bằng TransactionSynchronizationManager.
-// Không triển khai kiểu "copy transaction context" như vậy.
+// Wrong idea: grab caller's transaction resources,
+// and manually bind them to the worker via TransactionSynchronizationManager.
+// Do not implement this kind of "copy transaction context" pattern.
 ```
 
-`TaskDecorator` hữu ích để truyền trace/span/MDC hoặc một số context nghiệp vụ được hỗ trợ, nhưng không có nghĩa là chuyển cả quyền sở hữu transaction JDBC. Sao chép tài nguyên đang bind dễ gây dùng connection đồng thời, commit/rollback không rõ chủ sở hữu và rò rỉ context khi thread pool tái sử dụng thread.
+`TaskDecorator` is useful for propagating trace/span/MDC or supported business metadata, not transferring ownership of a JDBC transaction. Copying bound resources easily leads to concurrent connection usage, ambiguous commit/rollback ownership, and context leaks when thread pools reuse threads.
 
-### 9.3. Gọi REQUIRES_NEW cho mỗi item để “an toàn hơn”
+### 9.3. Calling `REQUIRES_NEW` per Item to "Be Safer"
 
-Nếu mỗi item `process()` gọi một service `REQUIRES_NEW`, những transaction đó commit độc lập với chunk transaction. Writer có thể rollback cả chunk trong khi side effect của vài item trước vẫn còn. Ngoài sai lệch dữ liệu, mô hình này gây nhiều commit và có thể yêu cầu thêm connection khi outer transaction còn giữ connection.
+If every `process()` call invokes a `REQUIRES_NEW` service, those transactions commit independently of the chunk transaction. The writer may roll back the entire chunk while side effects from earlier items remain committed. Beyond data inconsistency, this pattern multiplies commits and can demand an extra connection while the outer transaction still holds one.
 
-### 9.4. Dùng MANDATORY rồi giả định transaction caller đã chuyển sang worker
+### 9.4. Using `MANDATORY` Assuming the Caller's Transaction Propagated to the Worker
 
-`@Transactional(propagation = MANDATORY)` chỉ được phép khi **worker thread đã có transaction phù hợp**. Nếu worker chạy một Runnable thuần, transaction của caller không được kế thừa nên method có thể ném `IllegalTransactionStateException`. Đây là tín hiệu thiết kế/cấu hình, không phải lý do để chuyển sang dùng chung connection.
+`@Transactional(propagation = MANDATORY)` is valid only when **the worker thread already has an appropriate transaction**. If the worker runs a plain `Runnable`, the caller's transaction is not inherited, so the method can throw `IllegalTransactionStateException`. That is a design/configuration signal, not a reason to share a raw connection across threads.
 
-### 9.5. Bắt mọi exception trong future rồi bỏ qua
+### 9.5. Catching or Ignoring Exceptions in a `Future`
 
 ```java
 CompletableFuture<Void> future = dispatcher.dispatch(orderId);
-// Nếu không đợi/quan sát completion, lỗi xảy ra ở worker
-// có thể không được chuyển thành trạng thái fail của bước điều phối.
+// Without awaiting/observing completion, worker failures
+// may not propagate to the orchestrating step's failure status.
 ```
 
-Một `Future` hoặc `CompletableFuture` cho phép nhận lỗi nhưng không biến async task thành một phần transaction chung. Nếu Batch Step kết thúc trước khi các task bắt buộc hoàn tất, báo cáo thành công có thể sai. Đưa công việc vào các cơ chế Step/partition do Spring Batch quản lý hoặc thiết kế lifecycle completion rõ ràng; không tạo fire-and-forget nghiệp vụ trong processor.
+A `Future` or `CompletableFuture` lets you observe errors but does not merge an async task into a shared transaction. If the Batch Step finishes before mandatory tasks complete, success reporting can be wrong. Keep work inside Spring Batch-managed Steps/partitions or design explicit completion lifecycles; avoid fire-and-forget business logic inside a processor.
 
-### 9.6. Dùng @Transactional trên private method/tự gọi trong cùng bean
+### 9.6. Placing `@Transactional` on Private Methods or Self-Invocations
 
-Trong cấu hình Spring AOP proxy thường gặp, `this.transactionalMethod()` và nhiều dạng gọi nội bộ không đi qua proxy. Code có annotation nhưng transaction không được áp dụng như kỳ vọng. Cần service bean riêng, proxy-invoked method đúng contract, hoặc `TransactionTemplate` tại worker nếu muốn điều khiển ranh giới một cách tường minh.
+In typical Spring AOP proxy configurations, `this.transactionalMethod()` and many internal calls bypass the proxy. The code shows the annotation, yet no transaction is applied as expected. Use a separate service bean, call through a proxy-compliant boundary, or use `TransactionTemplate` on the worker when explicit boundary control is desired.
 
-## 10. Dùng TransactionTemplate khi cần một ranh giới rõ ràng
+## 10. Using `TransactionTemplate` When an Explicit Boundary Is Needed
 
-Nếu worker không được điều phối bằng chunk Step mà là một task Java độc lập, `TransactionTemplate` có thể làm rõ transaction mở trên thread thực thi task:
+If a worker is not orchestrated by a chunk Step but runs as an independent Java task, `TransactionTemplate` makes the transaction opened on the executing thread explicit:
 
 ```java
 import org.springframework.transaction.PlatformTransactionManager;
@@ -406,13 +406,13 @@ public final class WorkerUnitOfWork {
 }
 ```
 
-Khi `process(...)` được chạy **trên worker thread**, callback của `TransactionTemplate` tham gia transaction hiện hữu hoặc tạo transaction mới theo propagation mặc định `REQUIRED`. Nếu code chạy trong một chunk đã có transaction đúng manager, nó sẽ tham gia chunk transaction; nếu không, nó sẽ tạo transaction mới tại worker.
+When `process(...)` executes **on the worker thread**, the `TransactionTemplate` callback joins an existing transaction or opens a new one under the default `REQUIRED` propagation. If executed inside a chunk already backed by the matching transaction manager, it joins the chunk transaction; otherwise, it opens a new transaction on the worker.
 
-**Chỉ dùng** `TransactionTemplate` khi cần kiểm soát tường minh. Trong một chunk Step tiêu chuẩn, thường không cần tự bọc toàn bộ processor bằng template vì Spring Batch đã sở hữu transaction boundary. Việc dùng transaction manager không đúng datasource vẫn có thể tạo transaction mà writer không tham gia.
+**Only use** `TransactionTemplate` when explicit control is needed. In a standard chunk Step, wrapping the whole processor in a template is usually redundant because Spring Batch already owns the transaction boundary. Using a transaction manager tied to the wrong data source can still create a transaction that the writer does not participate in.
 
-## 11. Kiểm chứng transaction đang ở thread nào
+## 11. Verifying Which Thread Holds the Transaction
 
-Spring cung cấp API quan sát trạng thái transaction của thread hiện tại:
+Spring exposes APIs to inspect the current thread's transaction state:
 
 ```java
 import org.slf4j.Logger;
@@ -435,99 +435,99 @@ public final class TransactionProbe {
 }
 ```
 
-Có thể gọi `TransactionProbe.logHere("caller")` trước khi submit, gọi `logHere("worker-before-service")` ở đầu Runnable, rồi gọi `logHere("worker-in-transaction")` bên trong service `@Transactional`.
+You can call `TransactionProbe.logHere("caller")` before submitting, `logHere("worker-before-service")` at the start of the `Runnable`, and `logHere("worker-in-transaction")` inside the `@Transactional` service.
 
-Kỳ vọng trong một ví dụ có caller transaction và Runnable bình thường:
+Expected results in an example with a caller transaction and a plain `Runnable`:
 
-| Điểm quan sát | Thread | Transaction imperative |
+| Observation point | Thread | Imperative transaction |
 | --- | --- | --- |
-| Trong caller `@Transactional` | Caller | `txActive=true` nếu proxy/manager đã mở transaction |
-| Runnable vừa bắt đầu trên worker, chưa mở transaction | Worker | Thường `txActive=false` |
-| Trong method worker `@Transactional(REQUIRED)` | Worker | `txActive=true` khi transaction được tạo thành công |
-| Sau khi method worker trả về | Worker | Transaction method đã kết thúc; thường `txActive=false` nếu không có outer worker transaction |
+| Inside `@Transactional` caller | Caller | `txActive=true` if proxy/manager opened a transaction |
+| `Runnable` just started on worker, no transaction opened yet | Worker | Typically `txActive=false` |
+| Inside worker `@Transactional(REQUIRED)` method | Worker | `txActive=true` once transaction is created |
+| After worker method returns | Worker | Method transaction ended; typically `txActive=false` if no outer worker transaction |
 
-Trong chunk-oriented Step, `logHere` ở processor có thể hiển thị `txActive=true` vì framework đã mở transaction chunk **tại worker**. Điều này **không chứng minh** transaction của caller đã được truyền sang.
+In a chunk-oriented Step, `logHere` in the processor may show `txActive=true` because the framework opened the chunk transaction **on the worker**. This **does not prove** the caller's transaction propagated across threads.
 
-Bộ quan sát này là **dấu hiệu ban đầu**, không phải bằng chứng mọi resource cùng transaction: nếu một repository dùng datasource khác, transaction manager khác hoặc thao tác HTTP, `txActive=true` không tự bảo vệ chúng. Dùng integration test với DB thật hoặc môi trường gần production để xác minh rollback và commit.
+This probe provides **initial signals**, not proof that all resources share the transaction: if a repository uses another data source, another transaction manager, or performs HTTP calls, `txActive=true` does not protect them. Use integration tests with a real database or production-like environment to verify rollbacks and commits.
 
-### Tránh dùng metric label có cardinality cao
+### Avoiding High-Cardinality Metric Labels
 
-Có thể log `threadName`, `stepExecutionId`, `partitionId` và `jobExecutionId` để truy vết từng lần chạy. Với time-series metric, ưu tiên nhãn ổn định như `step`, `worker_pool`, `phase`; không gắn mỗi execution ID hoặc từng item ID vào timer/counter vì số time series có thể tăng rất lớn.
+You can log `threadName`, `stepExecutionId`, `partitionId`, and `jobExecutionId` to trace individual runs. For time-series metrics, prefer stable labels such as `step`, `worker_pool`, and `phase`; never attach per-execution IDs or per-item IDs to timers/counters because time-series cardinality can explode.
 
-## 12. Kiểm thử propagation và rollback có ý nghĩa
+## 12. Testing Propagation and Rollback Meaningfully
 
-Một bộ thử nghiệm cần **phân biệt kết quả transaction** với việc một callback đã chạy:
+A test suite must **distinguish transactional outcomes** from merely checking that a callback executed:
 
-| Kịch bản | Thao tác | Điều cần chứng minh |
+| Scenario | Action | What to prove |
 | --- | --- | --- |
-| Caller có transaction, submit worker không có `@Transactional` | Quan sát `txActive` ở hai thread | Worker không tự mang transaction của caller |
-| Worker gọi service `REQUIRED` qua proxy | Ghi DB rồi kết thúc bình thường | Worker có transaction mới khi ban đầu không có; ghi được commit |
-| Worker `REQUIRED` ném `RuntimeException` | Ghi DB rồi ném lỗi | Giao dịch worker rollback theo rule và resource thực |
-| Caller rollback sau khi worker đã commit | Cố ý throw ở caller | Commit của worker **không** tự rollback |
-| Worker `MANDATORY` không có transaction | Gọi service từ Runnable thuần | Thất bại như thiết kế thay vì âm thầm tạo transaction |
-| Trong chunk, service `REQUIRED` | Processor gọi service trong callback chunk | Dùng đúng transaction chunk khi manager/resource tương thích |
-| Trong chunk, service `REQUIRES_NEW` | Commit inner, sau đó làm outer chunk fail | Inner có thể còn dữ liệu sau outer rollback; phát hiện rủi ro |
-| Multi-threaded Step với 4–8 worker | Tiêm lỗi một chunk | Rollback một chunk không làm mất dữ liệu đã commit ở chunk khác |
-| Restart giữa nhiều partition | Kill worker có kiểm soát rồi restart | Không thiếu/trùng output; checkpoint từng partition đúng |
-| Remote message được giao lại | Gửi trùng cùng request ID | Writer idempotent, trạng thái kết quả đúng |
+| Caller has transaction, submits non-`@Transactional` worker | Observe `txActive` on both threads | Worker does not automatically carry caller's transaction |
+| Worker calls `REQUIRED` service via proxy | Write DB and finish normally | Worker gets a new transaction when none existed; writes commit |
+| Worker `REQUIRED` throws `RuntimeException` | Write DB then throw error | Worker transaction rolls back per rules and real resource |
+| Caller rolls back after worker committed | Intentionally throw in caller | Worker's commit does **not** automatically roll back |
+| Worker `MANDATORY` without transaction | Invoke service from plain Runnable | Fails by design instead of silently starting a transaction |
+| Inside chunk, `REQUIRED` service | Processor calls service during chunk callback | Uses the chunk transaction when manager/resource align |
+| Inside chunk, `REQUIRES_NEW` service | Commit inner, then fail outer chunk | Inner data may persist after outer rollback; exposes risk |
+| Multi-threaded Step with 4–8 workers | Inject failure into one chunk | Rolling back one chunk does not lose committed data from other chunks |
+| Restart across multiple partitions | Controlled worker kill then restart | Zero missing/duplicate output; per-partition checkpoints accurate |
+| Remote message redelivered | Send duplicate with same request ID | Idempotent writer, final state stays accurate |
 
-**Để phát hiện lỗi nhất quán thực sự**, dùng test database và truy vấn đối soát độc lập. Ví dụ trong thử nghiệm một record `order_id=42`, nếu worker cập nhật thành công và caller rollback, kiểm tra database cho thấy trạng thái order sau khi worker commit; đồng thời xác nhận bản ghi caller định ghi đã rollback. Tránh test chỉ `assertTrue(isActualTransactionActive())` rồi kết luận mọi thứ đã đúng.
+**To catch real consistency bugs**, use a test database and independent verification queries. For instance, in a test with record `order_id=42` where the worker updates successfully and the caller rolls back, query the database to confirm the order reflects the worker's commit while the caller's intended write rolled back. Avoid tests that merely `assertTrue(isActualTransactionActive())` and declare everything working.
 
-Khi tạo test concurrency, dùng barrier/latch để điều khiển thời điểm các thread bắt đầu, nhưng không tạo deadlock giả bằng cách giữ transaction mở và chờ worker phải lấy lock của transaction đó. Test stress lặp có thể phát hiện race, còn contract/framework behavior và code review vẫn cần thiết.
+When writing concurrency tests, use barriers/latches to coordinate thread start times, without inducing artificial deadlocks by holding a transaction open while waiting on a worker that needs a lock held by that transaction. Repeated stress tests can expose races, while contract/framework behavior checks and code reviews remain indispensable.
 
-### Kiểm tra kết quả nghiệp vụ sau restart
+### Verifying Business Results After Restart
 
-Đối với workload đầu vào N khóa duy nhất, không filter/skip và mỗi input tạo một output, kỳ vọng N khóa đầu ra. Tuy nhiên **đúng số lượng chưa đủ**: đối soát khóa thiếu/thừa, duplicate, tổng nghiệp vụ và giá trị từng bản ghi; khi upsert có thể không có duplicate nhưng vẫn ghi đè sai giá trị.
+For an input workload of N unique keys with no filtering/skipping and 1-to-1 output mapping, N output keys are expected. However, **matching counts alone is insufficient**: reconcile missing/extra keys, duplicates, business totals, and per-record field values; an upsert may show zero duplicates while silently overwriting incorrect values.
 
-Ghi thêm số `commitCount`, `rollbackCount`, `readCount`, `writeCount` theo StepExecution, số retry và độ trễ DB. Các count của Step không nhất thiết bằng số lần callback thật đã xảy ra khi có rollback/retry.
+Also record `commitCount`, `rollbackCount`, `readCount`, `writeCount` per `StepExecution`, retry counts, and DB latency. Step counts do not always equal the true number of callback invocations when rollbacks/retries occur.
 
-## 13. Đo nút thắt transaction khi tăng worker
+## 13. Measuring Transaction Bottlenecks When Adding Workers
 
-Tách transaction đúng theo thread thường làm **số transaction đồng thời** tăng. Nhưng throughput không tăng vô hạn, vì DB connection pool, lock và I/O vẫn hữu hạn.
+Properly isolating transactions per thread typically increases **concurrent transactions**. Yet throughput does not scale indefinitely because DB connection pools, locks, and I/O remain finite.
 
-| Metric | Tín hiệu |
+| Metric | Signal |
 | --- | --- |
-| Số worker đang chạy, queue wait | Khả năng tạo và thực thi chunk |
-| DB connection active/pending, thời gian chờ pool | Pool có đủ connection cho cả worker và JobRepository không |
-| Lock wait, deadlock, transaction duration | Giao dịch dài hoặc nhiều worker tranh chấp cùng khóa |
-| Commit/rollback count và commit latency | Chi phí/độ ổn định của transaction theo chunk |
-| Processor và writer latency p95/p99 | Dịch vụ bên ngoài, CPU và database có nghẽn không |
-| Throughput output item/s và wall-clock | Mục tiêu xử lý tổng thể |
-| Dữ liệu thiếu/trùng, số lần retry/restart | Bảo đảm tính đúng đắn khi tối ưu concurrency |
+| Active worker count, queue wait | Ability to create and execute chunks |
+| Active/pending DB connections, pool wait time | Whether the pool has enough connections for both workers and `JobRepository` |
+| Lock wait, deadlocks, transaction duration | Long transactions or multiple workers contending on the same keys |
+| Commit/rollback counts and commit latency | Cost and stability of chunk transactions |
+| Processor and writer p95/p99 latency | Whether external services, CPU, or DB are congested |
+| Output items/sec throughput and wall-clock time | Overall processing goal |
+| Missing/duplicate records, retry/restart counts | Ensuring correctness while tuning concurrency |
 
-Ví dụ 12 worker chạy transaction chunk, đồng thời service bên trong dùng `REQUIRES_NEW` trên cùng datasource. Một worker có thể giữ connection của outer transaction trong khi cần thêm connection cho inner transaction. Nếu pool chỉ 12 connection và mỗi worker đều chờ inner connection, có nguy cơ **cạn pool hoặc deadlock kiểu chờ tài nguyên**. Tài liệu Spring khuyến nghị tính connection pool dư cho các transaction độc lập; cách an toàn hơn trong chunk thông thường là bỏ `REQUIRES_NEW` khi không có yêu cầu commit riêng.
+For example, suppose 12 workers run chunk transactions while an inner service uses `REQUIRES_NEW` on the same data source. A worker can hold its outer transaction's connection while requesting an additional connection for the inner transaction. If the pool has only 12 connections and every worker waits for an inner connection, there is a risk of **pool exhaustion or resource-wait deadlock**. Spring documentation recommends sizing connection pools with headroom for independent transactions; the safer default inside normal chunks is removing `REQUIRES_NEW` when independent commits are not required.
 
-Khi benchmark, thay từng biến như số worker, chunk size, pool size và retry policy; chạy lại trên dữ liệu tương đương. Không đo throughput bằng tổng callback time của nhiều thread; dùng wall-clock của job/step và số item đã thực sự hoàn tất.
+When benchmarking, vary one variable at a time—worker count, chunk size, pool size, or retry policy—and re-run on equivalent datasets. Never measure throughput by summing callback durations across threads; use job/step wall-clock time and actually completed items.
 
-## 14. Checklist production: transaction trên worker thread
+## 14. Production Checklist: Transactions on Worker Threads
 
-- [ ] Đã vẽ rõ ranh giới các thread tạo task, chạy chunk, mở transaction và commit/rollback.
-- [ ] Đã xác nhận worker **không phụ thuộc** vào việc kế thừa transaction của caller.
-- [ ] `@Transactional` được gọi qua Spring proxy hoặc đã có `TransactionTemplate`/chunk boundary rõ ràng.
-- [ ] Đã biết transaction manager nào quản lý datasource/resource được worker sử dụng.
-- [ ] Có chính sách propagation cho service gọi trong chunk; tránh `REQUIRES_NEW` tùy tiện.
-- [ ] Với `@Async`/`CompletableFuture`, có xử lý completion, exception, timeout và shutdown.
-- [ ] Producer không gửi công việc dựa trên dữ liệu caller **chưa commit**, hoặc có giao thức sau commit/outbox phù hợp.
-- [ ] Không copy `TransactionSynchronizationManager`, `Connection`, `EntityManager` qua threads.
-- [ ] Reader/writer/processor/listener được kiểm tra thread safety theo đúng kiểu multi-thread/partition.
-- [ ] `@StepScope` được hiểu là theo StepExecution, không phải mỗi thread.
-- [ ] Mỗi chunk/partition có checkpoint và quy tắc restart rõ ràng, không nhầm submit với commit.
-- [ ] Worker và message handler có cơ chế idempotency khi retry, crash hoặc redelivery.
-- [ ] Đã thử caller rollback/worker commit, worker rollback/caller commit và lỗi sau commit trước ack.
-- [ ] Đã đo CPU, DB pool, lock, queue wait, throughput và kết quả nghiệp vụ ở concurrency mục tiêu.
-- [ ] Có runbook để điều tra worker lỗi, xác định trạng thái commit và phục hồi an toàn.
+- [ ] Clearly mapped boundaries for threads submitting tasks, running chunks, opening transactions, and committing/rolling back.
+- [ ] Verified workers **do not rely** on inheriting the caller's transaction.
+- [ ] `@Transactional` is invoked via a Spring proxy, or explicit `TransactionTemplate`/chunk boundaries are used.
+- [ ] Identified which transaction manager governs each data source/resource used by workers.
+- [ ] Established a propagation policy for services called inside chunks; avoided arbitrary `REQUIRES_NEW`.
+- [ ] For `@Async`/`CompletableFuture`, handled completion, exceptions, timeouts, and shutdown.
+- [ ] Producers do not dispatch tasks relying on **uncommitted** caller data, or use proper post-commit/outbox protocols.
+- [ ] Never copy `TransactionSynchronizationManager`, `Connection`, or `EntityManager` across threads.
+- [ ] Audited reader/writer/processor/listeners for thread safety matching the multi-thread/partition model.
+- [ ] Understood `@StepScope` as per-`StepExecution`, not per-thread.
+- [ ] Each chunk/partition has clear checkpoints and restart rules, never confusing submit with commit.
+- [ ] Workers and message handlers enforce idempotency under retries, crashes, or redelivery.
+- [ ] Tested caller rollback/worker commit, worker rollback/caller commit, and post-commit-pre-ack crashes.
+- [ ] Measured CPU, DB pool, locks, queue waits, throughput, and business accuracy at target concurrency.
+- [ ] Maintain a runbook for investigating failed workers, verifying commit state, and recovering safely.
 
-## 15. Câu hỏi và bài tập áp dụng
+## 15. Questions and Practice Exercises
 
-1. Caller đang ở trong method `@Transactional`, gọi `executor.execute(...)`. Worker có tự thấy transaction của caller không? Vì sao?
-2. `Propagation.REQUIRED` và `REQUIRES_NEW` khác nhau thế nào khi worker chưa có transaction? Khi worker đã có chunk transaction?
-3. Vì sao `MANDATORY` trong worker có thể ném lỗi dù caller đang trong transaction?
-4. Multi-threaded Step chạy 8 chunk đồng thời: có một transaction chung hay 8 transaction đang hoạt động riêng? Rollback một chunk ảnh hưởng thế nào đến chunk khác?
-5. Tại sao `@StepScope` không thể thay thế kiểm tra thread safety trong multi-threaded Step?
-6. Một method `@Async` gọi service ghi DB, trong khi caller vừa insert dữ liệu và chưa commit. Hãy mô tả race có thể xảy ra và cách điều phối an toàn hơn.
-7. Giải thích vì sao bọc toàn bộ processor bằng `TransactionTemplate` có thể là thừa khi processor đã chạy trong transaction chunk.
-8. Worker ghi DB thành công nhưng broker giao lại message vì mất ack. Transaction local có ngăn ghi lặp không?
-9. Khi dùng `REQUIRES_NEW` trong processor của 16 worker, hãy xác định nguy cơ với pool 16 connection và phương án giảm rủi ro.
-10. Hãy thiết kế integration test có hai thread để chứng minh worker không kế thừa transaction caller và kết quả commit/rollback độc lập.
+1. A caller is inside a `@Transactional` method and calls `executor.execute(...)`. Does the worker automatically see the caller's transaction? Why or why not?
+2. How do `Propagation.REQUIRED` and `REQUIRES_NEW` differ when the worker has no transaction yet? When the worker already has a chunk transaction?
+3. Why can `MANDATORY` inside a worker throw an exception even when the caller is inside a transaction?
+4. A multi-threaded Step runs 8 chunks concurrently: is there one shared transaction or 8 separate active transactions? How does rolling back one chunk affect others?
+5. Why can `@StepScope` not replace thread-safety checks in a multi-threaded Step?
+6. An `@Async` method calls a service writing to the DB while the caller just inserted data without committing yet. Describe the possible race and a safer orchestration pattern.
+7. Explain why wrapping the entire processor in `TransactionTemplate` can be redundant when the processor already runs inside a chunk transaction.
+8. A worker writes to the DB successfully, but the broker redelivers the message due to a lost ack. Does the local transaction prevent duplicate writes?
+9. When using `REQUIRES_NEW` inside the processor across 16 workers, identify the risk with a 16-connection pool and ways to mitigate it.
+10. Design a two-thread integration test proving a worker does not inherit the caller's transaction and that commit/rollback outcomes are independent.
 
-**Ghi nhớ:** **Transaction propagation trong Spring là chính sách áp dụng trên transaction hiện diện ở thread thực thi**, không phải cơ chế tự chuyển transaction của caller sang worker. Spring Batch tạo transaction chunk trên thread chạy chunk, còn `@Transactional`/`TransactionTemplate` có thể tạo hoặc tham gia transaction tại worker theo đúng proxy và manager. Khi mở rộng workload, cần xác định ranh giới commit của từng chunk/partition, bảo vệ side effect bằng idempotency và kiểm chứng retry/restart bằng dữ liệu thực.
+**Takeaway:** **Transaction propagation in Spring applies to the transaction present on the executing thread**, not as an automatic transport of the caller's transaction to a worker. Spring Batch opens chunk transactions on the chunk-executing thread, while `@Transactional`/`TransactionTemplate` creates or joins transactions on the worker given proper proxies and managers. When scaling workloads, define commit boundaries per chunk/partition, guard side effects with idempotency, and verify retry/restart behavior against real data.

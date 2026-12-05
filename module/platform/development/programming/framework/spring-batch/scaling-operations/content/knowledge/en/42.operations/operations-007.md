@@ -1,42 +1,42 @@
-# Rerun partition có kiểm soát trong Spring Batch
+# Controlled Partition Rerun in Spring Batch
 
-## 1. Bối cảnh: chạy lại một partition mà không làm hỏng dữ liệu
+## 1. Context: Rerunning a Partition Without Corrupting Data
 
-Trong hệ thống xử lý dữ liệu lớn, **partitioning** chia một step thành nhiều phần việc độc lập để thực thi song song trên thread hoặc worker khác nhau. Nếu 1 trong 16 partition lỗi sau khi 15 partition đã hoàn thành, việc chạy lại toàn bộ dữ liệu vừa tốn tài nguyên vừa có nguy cơ tạo bản ghi trùng. Ngược lại, tự chọn một worker và bảo nó chạy lại partition lỗi mà không kiểm tra `JobRepository` cũng có thể tạo hai chủ thể cùng xử lý một vùng dữ liệu.
+In large-scale data processing systems, **partitioning** splits a step into independent units of work that execute concurrently across different threads or workers. If 1 of 16 partitions fails after the other 15 have finished, rerunning the entire dataset wastes resources and risks creating duplicate records. Conversely, manually picking a worker and telling it to rerun the failed partition without checking `JobRepository` can put two active owners onto the same data slice simultaneously.
 
-Bài **“Rerun partition có kiểm soát”** thuộc chương **Vận hành** của module **SPRING_BATCH_SCALING_OPERATIONS**: mở rộng Spring Batch cho workload dữ liệu lớn bằng multi-threaded step, parallel steps, partitioning và các mô hình phân tán; đo nút thắt, giữ thread safety, retry/restart và chọn kiến trúc theo tài nguyên thực tế.
+This lesson, **"Controlled Partition Rerun,"** belongs to the **Operations** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module: scaling Spring Batch for high-volume workloads via multi-threaded steps, parallel steps, partitioning, and distributed models; measuring bottlenecks, preserving thread safety, ensuring retry/restartability, and selecting architectures aligned with real resources.
 
-Giả sử job đối soát có 1.000.000 giao dịch, chia thành tám partition, mỗi partition xử lý một khoảng `transaction_id` không giao nhau:
+Suppose a reconciliation job covers 1,000,000 transactions split into eight partitions, each handling a disjoint `transaction_id` range:
 
-| Partition | Khoảng ID `[from, to)` | Trạng thái | Kết quả |
+| Partition | ID Range `[from, to)` | Status | Outcome |
 | --- | --- | --- | --- |
-| `p-00` | `[1, 125001)` | `COMPLETED` | Đã đối soát |
-| `p-01` | `[125001, 250001)` | `COMPLETED` | Đã đối soát |
-| `p-02` | `[250001, 375001)` | `COMPLETED` | Đã đối soát |
-| `p-03` | `[375001, 500001)` | `FAILED` | Đã commit một phần, worker mất kết nối |
-| `p-04` đến `p-07` | Các khoảng tiếp theo tới `1000001` | `COMPLETED` | Đã đối soát |
+| `p-00` | `[1, 125001)` | `COMPLETED` | Reconciled |
+| `p-01` | `[125001, 250001)` | `COMPLETED` | Reconciled |
+| `p-02` | `[250001, 375001)` | `COMPLETED` | Reconciled |
+| `p-03` | `[375001, 500001)` | `FAILED` | Partially committed; worker lost connection |
+| `p-04` through `p-07` | Subsequent ranges up to `1000001` | `COMPLETED` | Reconciled |
 
-**Mục tiêu** là hoàn tất logical job, ưu tiên tiếp tục phần chưa commit của `p-03`, không chạy lại bừa bãi bảy partition đã `COMPLETED` và không ghi trùng phần đã commit. Có thể phải phục hồi execution hoặc triển khai một job sửa dữ liệu riêng, tùy trạng thái thực tế.
+The **goal** is to complete the logical job—ideally resuming the uncommitted remainder of `p-03`—without needlessly re-executing the seven `COMPLETED` partitions and without duplicating already-committed data. Depending on actual state, this may require execution recovery or a dedicated data-repair job.
 
-Một lần rerun an toàn phải chứng minh được năm điều:
+A safe rerun must prove five things:
 
-1. **Danh tính đúng**: chọn đúng `JobInstance`, execution và partition theo cùng một bộ tham số định danh.
-2. **Phạm vi đúng**: giữ nguyên bộ lọc nguồn, snapshot, partition name và biên dữ liệu; không vô ý chuyển sang phân vùng mới.
-3. **Chủ sở hữu duy nhất**: worker cũ không thể tiếp tục ghi khi worker mới được phép xử lý.
-4. **Kết quả restart-safe**: checkpoint, transaction và idempotency bảo vệ dữ liệu đã commit.
-5. **Có bằng chứng hoàn thành**: metadata Spring Batch khớp với đối soát nghiệp vụ, và mọi lần can thiệp đều có audit.
+1. **Right identity**: select the exact `JobInstance`, execution, and partition using the same identifying parameters.
+2. **Right scope**: preserve source filters, snapshot, partition name, and data boundaries; never drift onto a newly computed partition layout.
+3. **Single owner**: old workers cannot continue writing once a new worker is authorized.
+4. **Restart-safe outcome**: checkpoints, transactions, and idempotency protect already-committed data.
+5. **Verifiable completion**: Spring Batch metadata matches business reconciliation, and every intervention is audited.
 
-> “Rerun partition” có thể mang ba nghĩa khác nhau: restart các partition lỗi của **cùng JobInstance**, chạy lại có chọn lọc để **sửa dữ liệu đã hoàn tất**, hoặc replay toàn bộ logical job vì yêu cầu nghiệp vụ mới. Phải phân loại trước khi thao tác.
+> "Partition rerun" can mean three different things: restarting failed partitions of the **same JobInstance**, selectively re-running to **fix already-completed data**, or replaying the full logical job for a new business requirement. Classify before acting.
 
-## 2. Spring Batch ghi nhận partition như thế nào?
+## 2. How Does Spring Batch Track Partitions?
 
-Trong mô hình partitioning thông thường, **manager step** dùng `Partitioner` để tạo các partition có tên và `ExecutionContext`; `PartitionHandler` chuyển phần việc sang các worker step, có thể ngay trong cùng JVM hoặc qua cơ chế phân tán. Mỗi partition có `StepExecution` riêng để lưu trạng thái và số liệu xử lý trong `JobRepository`.
+In a standard partitioning model, the **manager step** uses a `Partitioner` to create named partitions with an `ExecutionContext`; `PartitionHandler` dispatches those slices to worker steps either in the same JVM or remotely. Each partition has its own `StepExecution` recording status and processing counts inside `JobRepository`.
 
 ```mermaid
 flowchart TD
     A["JobInstance<br/>jobName + identifying JobParameters"] --> B["JobExecution #101"]
     B --> C["Manager step"]
-    C --> D["Partitioner<br/>manifest bất biến"]
+    C --> D["Partitioner<br/>immutable manifest"]
     D --> P0["p-00<br/>COMPLETED"]
     D --> P1["p-01<br/>COMPLETED"]
     D --> P3["p-03<br/>FAILED"]
@@ -45,54 +45,54 @@ flowchart TD
     P1 --> R
     P3 --> R
     P7 --> R
-    R --> S["Phục hồi JobInstance<br/>chỉ phần cần chạy tiếp"]
+    R --> S["Recover JobInstance<br/>only remaining work"]
 ```
 
-Các đối tượng quan trọng:
+Key objects:
 
-| Đối tượng | Vai trò khi rerun |
+| Object | Role during rerun |
 | --- | --- |
-| `JobInstance` | Đại diện một logical run; được định danh bởi tên job và **identifying `JobParameters`**. |
-| `JobExecution` | Một lần thực thi của `JobInstance`; restart thường sinh một execution mới của cùng instance. |
-| `StepExecution` | Ghi trạng thái của manager/worker step, số lần commit/rollback, read/write count, exit status và tiến độ. |
-| `ExecutionContext` | Lưu trạng thái cần thiết cho restart, chẳng hạn offset/khóa đã đọc hoặc khoảng dữ liệu partition. |
-| `Partitioner` | Tạo tập partition và context đầu vào; tên partition phải ổn định xuyên restart. |
-| `PartitionHandler` | Điều phối worker step; khác nhau giữa thực thi cục bộ và từ xa. |
-| `JobRepository` | Kho metadata bền vững để framework quyết định execution nào được phép tiếp tục. |
+| `JobInstance` | Represents one logical run; identified by job name and **identifying `JobParameters`**. |
+| `JobExecution` | One execution attempt of a `JobInstance`; a restart typically creates a new execution under the same instance. |
+| `StepExecution` | Tracks manager/worker step status, commit/rollback counts, read/write counts, exit status, and progress. |
+| `ExecutionContext` | Persists state required for restarts, such as read offsets/keys or partition data ranges. |
+| `Partitioner` | Produces the partition map and input contexts; partition names must remain stable across restarts. |
+| `PartitionHandler` | Dispatches worker steps; differs between local and remote execution. |
+| `JobRepository` | Durable metadata store letting the framework decide which executions may resume. |
 
-Với cấu hình partitioning tiêu chuẩn và job có thể restart, Spring Batch sử dụng metadata các `StepExecution` trước đó để xác định bước/partition đã hoàn tất và phần cần tiếp tục. **Không giả định** rằng gọi lại `partitioner.partition()` trực tiếp sẽ tạo ra đúng cơ chế restart của Spring Batch: đây là logic điều phối được framework và `JobRepository` phối hợp.
+With standard partitioning configuration and a restartable job, Spring Batch uses prior `StepExecution` metadata to determine which steps/partitions completed and which must resume. **Do not assume** calling `partitioner.partition()` directly reproduces Spring Batch's restart behavior: that orchestration is coordinated jointly by the framework and `JobRepository`.
 
-Các trạng thái cần phân biệt:
+Statuses to distinguish:
 
-- `COMPLETED`: thường được bỏ qua khi restart cùng `JobInstance`; không mặc định rerun chỉ vì operator gọi lại job.
-- `FAILED` hoặc `STOPPED`: có thể được chạy lại nếu job/step restartable, checkpoint và tham số còn tương thích.
-- `STARTED` hoặc `STARTING` quá lâu: **chưa đủ bằng chứng worker chết**; cần đối chiếu process, heartbeat, lease, owner và metadata.
-- `STOPPING`: đã nhận yêu cầu dừng nhưng chưa hoàn tất; không khởi chạy một worker khác chồng lên.
-- `UNKNOWN` hoặc `ABANDONED`: cần điều tra theo chính sách vận hành; không ép restart bằng thao tác sửa status đơn giản.
+- `COMPLETED`: normally skipped when restarting the same `JobInstance`; do not expect it to rerun automatically simply because an operator relaunches the job.
+- `FAILED` or `STOPPED`: eligible for restart if the job/step is restartable and checkpoints/parameters remain compatible.
+- `STARTED` or `STARTING` for too long: **insufficient proof the worker is dead**; cross-check process state, heartbeats, leases, ownership, and metadata.
+- `STOPPING`: stop requested but not finalized; do not launch another overlapping worker.
+- `UNKNOWN` or `ABANDONED`: investigate per operational policy; never force a restart via naive status edits.
 
-`BatchStatus` và `ExitStatus` không hoàn toàn đồng nghĩa: trạng thái thực thi và exit code tùy biến có thể khác nhau. Khi chẩn đoán, xem cả `STATUS`, `EXIT_CODE`, `EXIT_MESSAGE`, timestamp và số liệu chunk, đồng thời đối chiếu dữ liệu đích.
+`BatchStatus` and `ExitStatus` are not synonymous: execution lifecycle status and custom exit codes can differ. When diagnosing, inspect `STATUS`, `EXIT_CODE`, `EXIT_MESSAGE`, timestamps, and chunk counts while verifying target data.
 
-## 3. Chọn đúng hình thức chạy lại
+## 3. Choosing the Right Rerun Strategy
 
-| Tình huống | Phương án ưu tiên | Điều cần tránh |
+| Scenario | Preferred option | What to avoid |
 | --- | --- | --- |
-| Manager/worker step thất bại, các partition khác đã hoàn tất | **Restart cùng `JobInstance`** sau khi đã xác minh execution cũ terminal và reader/writer restart-safe | Tạo `run.id` mới để bỏ qua lỗi rồi ghi lại toàn bộ |
-| Partition đang `STARTED`, nhưng pod không còn | **Reconcile stale execution** trước, xác minh không còn owner và tác dụng phụ chưa ghi nhận | Ép `STARTED → FAILED` bằng SQL tùy tiện rồi chạy đồng thời |
-| Partition đã `COMPLETED` nhưng phát hiện dữ liệu sai | Chạy **repair job có phạm vi rõ ràng**, request/audit riêng, dữ liệu và phiên bản đầu vào cố định | Bật `allowStartIfComplete` rồi mong chỉ một partition tự chạy lại |
-| Nguồn dữ liệu đã đổi và nghiệp vụ muốn xử lý lại tập mới | Tạo **logical run mới** với identifying parameters và snapshot/source version mới | Dùng checkpoint cũ cho dữ liệu có thứ tự/vùng giá trị khác |
-| Worker tạm lỗi trong cùng execution, có thể retry ngay | Retry có giới hạn, backoff và phân loại lỗi tại chunk/item phù hợp | Retry vô hạn lỗi dữ liệu không thể tự hồi phục |
-| Manager và worker từ xa mất kết nối, không biết commit đã thành công | Đối soát owner, message, transaction và output trước khi phát lại | Kết luận “không có reply” nghĩa là worker chưa ghi dữ liệu |
+| Manager/worker step failed; sibling partitions completed | **Restart the same `JobInstance`** after verifying old execution is terminal and reader/writer are restart-safe | Minting a new `run.id` to bypass the failure and rewrite everything |
+| Partition reads `STARTED`, but Pod is gone | **Reconcile stale execution** first, confirming zero active owners and checking unrecorded side effects | Blindly forcing `STARTED → FAILED` via SQL and running concurrently |
+| Partition is `COMPLETED`, yet output data is wrong | Run a **scoped repair job** with its own request/audit and fixed input data/version | Enabling `allowStartIfComplete` hoping only one partition reruns |
+| Source data changed and business wants the new set processed | Create a **new logical run** with new identifying parameters and snapshot/source version | Reusing old checkpoints against data with shifted ordering/ranges |
+| Worker hit a transient error mid-execution and can retry immediately | Bounded retry with backoff and proper exception classification at chunk/item level | Retrying unrecoverable data errors infinitely |
+| Remote manager and worker lost connectivity; commit state unknown | Reconcile owner, messages, transactions, and output before replaying | Assuming "no reply" means the worker never wrote data |
 
-**Restart** và **reprocess** là hai hợp đồng nghiệp vụ khác nhau. Restart nhằm hoàn thành *công việc cũ*, giữ nguyên identity và snapshot; reprocess tạo yêu cầu xử lý/sửa dữ liệu có phạm vi, phiên bản và dấu vết mới. Một thiết kế tốt hỗ trợ cả hai mà không trộn metadata.
+**Restart** and **reprocess** are two different business contracts. Restart completes *prior work* while keeping identity and snapshot intact; reprocess creates a new scoped, versioned, and audited data-fix/recompute request. Good design supports both without mixing their metadata.
 
-## 4. Điều kiện tiên quyết: partition manifest bất biến
+## 4. Prerequisite: An Immutable Partition Manifest
 
-Trong job có thể restart, không nên tính lại khoảng partition từ số row đang có tại thời điểm rerun. Nếu dữ liệu nguồn đã tăng từ 1 triệu lên 1,2 triệu row, thuật toán chia `gridSize=8` theo giá trị `MAX(id)` mới sẽ thay đổi biên và làm xuất hiện overlap/gap so với lần chạy đầu.
+In restartable jobs, never recompute partition ranges from live row counts at rerun time. If source data grew from 1 million to 1.2 million rows, splitting `gridSize=8` against the new `MAX(id)` shifts boundaries and introduces overlaps or gaps relative to the initial run.
 
-Với mỗi logical run, duy trì một **partition manifest bất biến**, chẳng hạn:
+For each logical run, maintain an **immutable partition manifest**, such as:
 
 ```sql
--- Lược đồ minh họa; điều chỉnh kiểu cột theo DB đang dùng.
+-- Illustrative schema; adapt column types to your database.
 CREATE TABLE batch_partition_manifest (
     request_id       VARCHAR(100) NOT NULL,
     partition_key    VARCHAR(100) NOT NULL,
@@ -105,17 +105,17 @@ CREATE TABLE batch_partition_manifest (
 );
 ```
 
-Từng hàng xác định `partition_key`, khoảng `[from_id, to_id_exclusive)`, phiên bản dữ liệu nguồn và checksum của định nghĩa. Schema là minh họa cho một hệ thống **quản trị partition riêng**, không phải bảng metadata mặc định của Spring Batch.
+Each row defines `partition_key`, the `[from_id, to_id_exclusive)` interval, the source data snapshot version, and a definition checksum. This schema illustrates a **custom partition governance table**, not a built-in Spring Batch metadata table.
 
-Nguyên tắc thiết kế:
+Design rules:
 
-1. Sinh manifest một lần khi tiếp nhận job; kiểm tra không trùng và phủ đúng phạm vi nghiệp vụ.
-2. Gắn manifest với một `requestId` là identifying parameter; pin hoặc kiểm tra `source_snapshot`.
-3. Khi restart, tra **cùng manifest** và trả cùng partition name, cùng biên, cùng kiểu dữ liệu trong `ExecutionContext`.
-4. Không để `gridSize` hoặc số lượng worker mới làm thay đổi partition đang tồn tại; `gridSize` là gợi ý về song song và số partition do `Partitioner` thực tế tạo.
-5. Đặt `partition_key` ngắn, ổn định, không chứa dữ liệu nhạy cảm; không sinh partition name bằng UUID hoặc timestamp mới mỗi lần restart.
+1. Generate the manifest once at job intake; verify zero overlaps and full coverage of business scope.
+2. Bind the manifest to an identifying `requestId` parameter; pin or validate `source_snapshot`.
+3. On restart, read the **exact same manifest** and emit identical partition names, boundaries, and data types into `ExecutionContext`.
+4. Never let `gridSize` or a new worker count mutate existing partitions; `gridSize` is a parallelism hint, while the `Partitioner` defines actual partitions.
+5. Keep `partition_key` short, stable, and free of sensitive data; never generate UUIDs or timestamps as partition names on each restart.
 
-Một `Partitioner` có thể tải manifest đã được chốt:
+A `Partitioner` can load the frozen manifest:
 
 ```java
 public final class ManifestPartitioner implements Partitioner {
@@ -142,13 +142,13 @@ public final class ManifestPartitioner implements Partitioner {
 }
 ```
 
-`PartitionManifestStore` và `PartitionRange` là abstraction của ứng dụng; đoạn mã minh họa ý tưởng, chưa bao gồm bean scope, dependency injection, cache, validation và điều phối đầy đủ. `getApprovedRanges()` phải trả đúng manifest đã chốt; không query live DB để chia lại theo số bản ghi mới.
+`PartitionManifestStore` and `PartitionRange` are application abstractions; this snippet illustrates the pattern and omits bean scoping, dependency injection, caching, validation, and full orchestration. `getApprovedRanges()` must return the exact frozen manifest—never query live DB counts to re-slice.
 
-Nếu triển khai `PartitionNameProvider` để tối ưu restart, tập tên mà phương thức đó trả về cũng phải **giống hệt** tập key đã được `partition()` tạo trong lần chạy đầu; không dựa vào trạng thái worker hiện tại để tự sinh danh sách khác.
+If implementing `PartitionNameProvider` to optimize restarts, the name set it returns must **match identically** the keys originally emitted by `partition()` on the first run; never derive a different list from current worker state.
 
-### Bao phủ khoảng và bất biến snapshot
+### Range coverage and snapshot invariants
 
-Với `N` khoảng sắp xếp tăng dần:
+For `N` sorted ascending intervals:
 
 \[
 \text{from}_0 = \text{sourceMin},\quad
@@ -156,13 +156,13 @@ Với `N` khoảng sắp xếp tăng dần:
 \text{to}_{N-1} = \text{sourceMaxExclusive}
 \]
 
-Và mọi khoảng đều thỏa `from < to`. Điều này cho phép chứng minh không có gap/overlap trên trục ID. Nhưng **không bảo đảm** mọi row nghiệp vụ đều được xử lý nếu nguồn thay đổi trong thời gian job chạy. Cần dữ liệu snapshot, watermark ổn định hoặc quy tắc xử lý bản ghi mới đến sau.
+And every interval satisfies `from < to`. This proves there are zero gaps or overlaps along the ID axis. However, it **does not guarantee** every business row is covered if the source mutates while the job runs. You still need snapshot isolation, a stable watermark, or explicit handling for late-arriving records.
 
-## 5. Checkpoint là điều kiện để rerun an toàn
+## 5. Checkpoints Are Required for Safe Reruns
 
-Spring Batch có thể resume từ checkpoint nếu `ItemReader`/`ItemWriter` lưu và khôi phục trạng thái đúng cách qua `ExecutionContext`. Đối với chunk-oriented step, checkpoint thường được cập nhật theo ranh giới chunk/transaction. Với reader/writer custom, phải hiện thực đúng hợp đồng `ItemStream` khi cần giữ trạng thái.
+Spring Batch can resume from checkpoints when `ItemReader`/`ItemWriter` persist and restore state properly via `ExecutionContext`. In chunk-oriented steps, checkpoints typically flush at chunk/transaction boundaries. Custom readers/writers must honor the `ItemStream` contract whenever state must be preserved.
 
-Ví dụ worker dùng khoảng ID từ `ExecutionContext`:
+Example worker consuming ID bounds from `ExecutionContext`:
 
 ```java
 @Bean
@@ -171,35 +171,35 @@ public ItemReader<TransactionRow> transactionReader(
         @Value("#{stepExecutionContext['fromId']}") Long fromId,
         @Value("#{stepExecutionContext['toIdExclusive']}") Long toIdExclusive,
         @Value("#{stepExecutionContext['snapshotId']}") String snapshotId) {
-    // Tạo reader chỉ đọc [fromId, toIdExclusive) của source snapshot.
-    // Nếu reader có trạng thái: cấu hình saveState/name và bảo đảm restart ổn định.
+    // Build a reader that only scans [fromId, toIdExclusive) for the source snapshot.
+    // If stateful: configure saveState/name and ensure deterministic restart behavior.
     return createPartitionReader(fromId, toIdExclusive, snapshotId);
 }
 ```
 
-Hàm `createPartitionReader(...)` là hàm ứng dụng giả định. `@StepScope` làm mỗi worker step nhận context của chính nó; cấu hình bean và đọc tham số bằng SpEL phải được kiểm chứng trong phiên bản Spring Batch đang dùng.
+`createPartitionReader(...)` is an illustrative application helper. `@StepScope` gives each worker step its own isolated context; verify bean scoping and SpEL injection against your Spring Batch version.
 
-Ví dụ partition `p-03` commit được 60.000 giao dịch rồi crash. Nếu transaction và checkpoint hoạt động như thiết kế, những chunk đã commit được ghi nhận, còn chunk dang dở được rollback và có thể thử lại. Tuy nhiên không thể kết luận **đúng 60.000 bản ghi không bao giờ được đọc lại** trong mọi mô hình: việc đọc lại tùy reader, bộ nhớ đệm, commit boundary và nguồn bên ngoài. Điều bắt buộc là **đầu ra sau recovery đúng**.
+Suppose partition `p-03` commits 60,000 transactions and then crashes. If transactions and checkpoints behave as designed, committed chunks are recorded while the in-flight chunk rolls back and can be retried. Yet you cannot claim **those exact 60,000 records will never be re-read** in every model: re-reading depends on the reader, buffering, commit boundaries, and external sources. What is mandatory is that **output after recovery is correct**.
 
-Đặc biệt khi `JobRepository` và dữ liệu đích sử dụng transaction manager khác nhau, hoặc writer gửi dữ liệu ra HTTP/broker/object storage:
+Especially when `JobRepository` and target data use separate transaction managers, or when writers call HTTP APIs, brokers, or object storage:
 
 ```text
-Worker write thành công bên ngoài
+Worker external write succeeds
     ↓
-Worker crash trước khi checkpoint/ACK được ghi bền vững
+Worker crashes before checkpoint/ACK is durably persisted
     ↓
-Rerun nhận lại item/chunk đã xử lý
+Rerun receives already-processed item/chunk again
     ↓
-Writer phải xử lý lặp bằng khóa idempotency hoặc đối soát/compensation
+Writer must handle replays via idempotency keys or reconciliation/compensation
 ```
 
-Đối với database, có thể dùng unique key và UPSERT theo khóa nghiệp vụ, chẳng hạn `(request_id, transaction_id, output_version)`; nếu yêu cầu sửa kết quả cũ, cần chính sách version/tombstone/correction rõ ràng. Đối với API, gửi idempotency key ổn định; đối với broker, dùng deduplication, outbox/inbox hoặc quy tắc xác nhận bền vững thích hợp.
+For databases, use unique constraints and UPSERTs keyed on business identity such as `(request_id, transaction_id, output_version)`; if prior results must be amended, establish explicit versioning/tombstone/correction policies. For APIs, send deterministic idempotency keys; for brokers, use deduplication, outbox/inbox patterns, or durable confirmation protocols.
 
-**Không lưu password/token** vào `ExecutionContext` hay `JobParameters`. Chỉ lưu ID tham chiếu nguồn và thông tin checkpoint cần thiết; khi rerun, lấy credential hiện hành qua lớp quản lý bí mật.
+**Never store passwords or tokens** inside `ExecutionContext` or `JobParameters`. Persist only source reference IDs and required checkpoint state; fetch live credentials via a secrets manager on rerun.
 
-## 6. Cấu hình partitioning và restart của Spring Batch
+## 6. Spring Batch Partitioning and Restart Configuration
 
-Ví dụ Java cấu hình một manager step chạy các worker trong cùng ứng dụng:
+Java example configuring a manager step executing workers within the same application:
 
 ```java
 @Bean
@@ -217,97 +217,97 @@ Step reconciliationManagerStep(
 }
 ```
 
-Đây là mẫu cho các phiên bản Spring Batch dùng API builder có `JobRepository` trong constructor; dependency bean, worker step, transaction manager và `TaskExecutor` phải được cấu hình đầy đủ ở dự án. `gridSize(8)` không phải tuyên bố rằng framework sẽ tự tạo đúng tám partition nếu `Partitioner` trả số khác. Điều quan trọng cho restart là partition names/context **không thay đổi**.
+This snippet matches Spring Batch builder APIs accepting `JobRepository` in the constructor; supporting beans, worker step, transaction manager, and `TaskExecutor` must be fully wired in your project. `gridSize(8)` does not force the framework to create eight partitions if `Partitioner` returns a different count. What matters for restarts is that partition names and contexts **remain unchanged**.
 
-Với Spring Batch restart thông thường, khi `JobInstance` trước đã thất bại, dùng `JobOperator` hoặc launcher theo cơ chế được hỗ trợ để tạo execution tiếp theo **cùng identifying parameters**:
+For standard Spring Batch restarts after a prior `JobInstance` failed, use `JobOperator` or a supported launcher to create the next execution with the **same identifying parameters**:
 
 ```java
-// failedExecutionId được lấy từ JobExplorer và đã qua kiểm tra trạng thái,
-// nguồn dữ liệu, owner còn sống, idempotency và policy restart.
+// failedExecutionId comes from JobExplorer after checking status,
+// source data, live owners, idempotency, and restart policy.
 Long restartedExecutionId = jobOperator.restart(failedExecutionId);
 ```
 
-`JobOperator.restart(...)` không phải API “chạy chính xác partition p-03”. Nó yêu cầu restart execution của job; framework và metadata xác định những step/partition nào phải chạy tiếp. Chỉ gọi khi execution cũ đã ở trạng thái restartable và job không bị chạy trùng. Giá trị trả về và các ngoại lệ cần xử lý theo phiên bản Spring Batch dùng trong dự án.
+`JobOperator.restart(...)` is not a "run strictly partition p-03" API. It requests a job execution restart; the framework and metadata determine which steps/partitions must run next. Invoke it only when the old execution is in a restartable state and no duplicate run is active. Handle return values and exceptions according to your Spring Batch version.
 
-Các điều kiện dễ bị bỏ qua:
+Conditions often overlooked:
 
-- **Giữ identifying `JobParameters`**: thay `run.id` sẽ tạo `JobInstance` khác; thường không còn lợi ích skip partition `COMPLETED` từ execution cũ.
-- **Giữ tên step và partition**: đổi `workerStepName`, key partition hoặc cách render tên có thể làm metadata không khớp.
-- **Giữ định nghĩa checkpoint**: đổi reader, thứ tự sort, paging query, serializer hoặc `ExecutionContext` key có thể khiến resume sai vị trí.
-- **`allowStartIfComplete(true)` không phải nút “rerun một partition”**: tùy cấu trúc step, nó có thể cho phép step hoàn tất chạy lại; phải dùng thật thận trọng và có kiểm thử.
-- **Không chỉnh trực tiếp `BATCH_STEP_EXECUTION.STATUS` để ép framework chạy**: dễ tạo lỗi đồng thời và mất nhất quán metadata.
+- **Preserve identifying `JobParameters`**: changing `run.id` creates a different `JobInstance`, forfeiting the skip of already-`COMPLETED` partitions from the old execution.
+- **Preserve step and partition names**: changing `workerStepName`, partition keys, or naming formatting breaks metadata matching.
+- **Preserve checkpoint semantics**: changing the reader, sort order, paging query, serializer, or `ExecutionContext` keys can resume at the wrong offset.
+- **`allowStartIfComplete(true)` is not a "rerun one partition" switch**: depending on step wiring, it can allow completed steps to rerun; use cautiously and test thoroughly.
+- **Never edit `BATCH_STEP_EXECUTION.STATUS` directly to force execution**: this invites concurrency bugs and metadata corruption.
 
-Nếu ứng dụng thay đổi phiên bản giữa lúc job lỗi và lúc restart, cần kiểm tra compatibility hoặc chạy lại bằng binary/image đã pin. Đặc biệt cẩn trọng khi thay đổi chiến lược phân vùng hoặc schema của `ExecutionContext`.
+If the application version changes between failure and restart, verify compatibility or rerun with a pinned binary/image. Exercise extreme care when changing partitioning strategies or `ExecutionContext` schemas.
 
-## 7. Quy trình runbook: rerun partition lỗi
+## 7. Runbook: Rerunning a Failed Partition
 
-Runbook dưới đây dành cho trường hợp partition lỗi giữa một job xử lý dữ liệu lớn. Mỗi bước có hành động và điều kiện để tiến tiếp:
+The runbook below covers a partition failing mid-way through a large data-processing job. Each stage specifies actions and exit gates:
 
-| Giai đoạn | Hành động | Điều kiện chuyển bước |
+| Stage | Actions | Exit criteria to proceed |
 | --- | --- | --- |
-| **1. Tiếp nhận** | Ghi ticket với `requestId`, `jobName`, `JobInstance`, `JobExecution`, partition, lý do lỗi | Định danh được một logical run duy nhất |
-| **2. Khoanh vùng** | Đọc metadata, log và partition manifest; xem `BatchStatus`, `ExitStatus`, checkpoint, commit/rollback | Có tập partition hoàn tất/lỗi/chưa xác định rõ ràng |
-| **3. Chặn chạy chồng** | Tạm dừng auto-retry/dispatch trùng, lấy recovery lock; xác minh worker/lease/heartbeat cũ | Không còn owner hợp lệ đang ghi cùng partition |
-| **4. Đối soát** | So sánh dữ liệu đích, khóa idempotency, số lượng và checksum với checkpoint/snapshot | Biết rõ phần nào đã có side effect và phần nào cần xử lý |
-| **5. Chọn phương án** | Restart cùng `JobInstance` nếu lỗi restartable, hoặc tạo repair job/version mới nếu cần reprocess | Phạm vi, binary và kế hoạch rollback được phê duyệt theo policy |
-| **6. Thực thi** | Gửi một yêu cầu restart/repair duy nhất với concurrency limit, retry budget và audit | Có execution/attempt ID được ghi bền vững |
-| **7. Theo dõi** | Quan sát read/write count, rollback, queue lag, owner, heartbeat, tốc độ, lỗi dữ liệu | Không phát hiện overlap, stalled execution hay lỗi tăng bất thường |
-| **8. Kết thúc** | Đối chiếu tất cả partition, xác nhận đầu ra và ghi lại nguyên nhân gốc | Job/repair đạt trạng thái cuối, ticket có bằng chứng |
+| **1. Intake** | Open ticket with `requestId`, `jobName`, `JobInstance`, `JobExecution`, partition, failure reason | Single logical run uniquely identified |
+| **2. Scope** | Inspect metadata, logs, and partition manifest; check `BatchStatus`, `ExitStatus`, checkpoints, commits/rollbacks | Clear set of completed, failed, and unknown partitions |
+| **3. Block overlap** | Pause duplicate auto-retries/dispatches, acquire recovery lock; verify old worker/lease/heartbeat | Zero active owners able to write to the same partition |
+| **4. Reconcile** | Compare target data, idempotency keys, counts, and checksums against checkpoints/snapshot | Clear view of applied side effects vs. remaining work |
+| **5. Select plan** | Restart same `JobInstance` if restartable, or create a scoped repair job/version if reprocessing | Scope, binary, and rollback plan approved per policy |
+| **6. Execute** | Issue a single restart/repair request with concurrency caps, retry budget, and audit record | Execution/attempt ID durably persisted |
+| **7. Monitor** | Watch read/write counts, rollbacks, queue lag, owners, heartbeats, throughput, data errors | No overlap, stalled execution, or abnormal error spikes |
+| **8. Close** | Reconcile all partitions, verify final outputs, document root cause | Job/repair reaches terminal state; ticket holds proof |
 
-Quy trình điều phối có thể thể hiện như sau:
+The orchestration workflow can be visualized as:
 
 ```mermaid
 flowchart TD
-    A["Yêu cầu rerun partition"] --> B["Tìm JobInstance + manifest + metadata"]
-    B --> C{"Worker cũ còn sống / lease hợp lệ?"}
-    C -->|Có hoặc chưa rõ| D["Giữ nguyên; chờ, drain hoặc fence"]
+    A["Partition rerun requested"] --> B["Locate JobInstance + manifest + metadata"]
+    B --> C{"Old worker alive / valid lease?"}
+    C -->|Yes or unclear| D["Hold; wait, drain, or fence"]
     D --> B
-    C -->|Không| E["Đối soát dữ liệu đã commit"]
-    E --> F{"Lỗi restartable và job chưa COMPLETED?"}
-    F -->|Có| G["Khóa recovery và restart cùng JobInstance"]
-    F -->|Không; cần sửa dữ liệu| H["Tạo repair JobInstance có scope/phiên bản riêng"]
-    G --> I["Theo dõi + kiểm tra invariant"]
+    C -->|No| E["Reconcile committed data"]
+    E --> F{"Restartable error and job not COMPLETED?"}
+    F -->|Yes| G["Acquire recovery lock and restart same JobInstance"]
+    F -->|No; data fix needed| H["Create scoped/versioned repair JobInstance"]
+    G --> I["Monitor + verify invariants"]
     H --> I
-    I --> J{"Đầu ra và metadata đạt?"}
-    J -->|Chưa| K["Dừng/escalate; không retry vô hạn"]
-    J -->|Đạt| L["Đóng ticket, audit và cập nhật runbook"]
+    I --> J{"Output and metadata pass?"}
+    J -->|Not yet| K["Stop/escalate; do not retry infinitely"]
+    J -->|Pass| L["Close ticket, audit, and update runbook"]
 ```
 
-**Cửa chặn ở bước 3 là bắt buộc**. Một worker từ xa có thể mất kết nối manager nhưng vẫn ghi vào database. Nếu operator chỉ xem pod manager đã chết rồi kích hoạt worker mới, cùng partition có thể chạy hai nơi và phá vỡ bất biến.
+**The gate at Step 3 is mandatory.** A remote worker can lose connection to the manager while continuing to write to the database. If an operator sees the manager pod died and spins up a new worker, the same partition can execute in two places simultaneously and break invariants.
 
-### Ví dụ áp dụng với `p-03`
+### Applying the runbook to `p-03`
 
-1. Job có identifying parameter `requestId=reconcile-2026-11-26`; manifest vẫn ghi `p-03 = [375001, 500001)`, `snapshot=v17`.
-2. `JobExplorer` cho thấy execution #101 `FAILED`, manager và `p-03` lỗi; các partition còn lại `COMPLETED`. Kiểm tra Kubernetes/broker xác nhận worker sở hữu `p-03` cũ đã dừng, không còn lease có thể ghi.
-3. Đối soát bảng kết quả: các giao dịch đã commit ở `p-03` có unique key; chunk chưa commit không xuất hiện. Reader/writer đã kiểm thử restart.
-4. Giữ cùng binary/schema cần thiết rồi gọi restart trên execution #101 một lần. Một JobExecution mới được tạo, framework dùng metadata để xác định phần còn lại.
-5. Theo dõi `p-03` và xác nhận 1.000.000 giao dịch hợp lệ đã được xử lý theo quy tắc, không có duplicate business key; các partition `COMPLETED` không bị thực thi lại ngoài ý muốn.
+1. Job uses identifying parameter `requestId=reconcile-2026-11-26`; manifest still records `p-03 = [375001, 500001)`, `snapshot=v17`.
+2. `JobExplorer` shows execution #101 `FAILED`, with manager and `p-03` failed; sibling partitions are `COMPLETED`. Kubernetes/broker checks confirm the old `p-03` worker stopped and holds no writable lease.
+3. Result table reconciliation confirms committed transactions in `p-03` carry unique keys; uncommitted chunks are absent. Reader/writer are verified restart-safe.
+4. Keep compatible binary/schema and invoke restart on execution #101 once. A new `JobExecution` is created, and the framework uses metadata to run only remaining work.
+5. Monitor `p-03` and confirm 1,000,000 valid transactions are processed per rules, with zero duplicate business keys and no unintended re-execution of `COMPLETED` partitions.
 
-Không tự suy ra `p-03` chỉ còn “65.000 giao dịch cần chạy” bằng phép trừ từ `readCount`: số đếm Spring Batch không phải nguồn sự thật duy nhất về những side effect đã commit. Sử dụng checkpoint và kiểm chứng dữ liệu đích.
+Do not deduce that `p-03` has "65,000 transactions left" merely by subtracting `readCount`: Spring Batch counters are not the sole source of truth for committed side effects. Rely on checkpoints and target data verification.
 
-## 8. Fencing và chống chạy trùng trong hệ phân tán
+## 8. Fencing and Preventing Duplicate Execution in Distributed Systems
 
-Trong local partitioning, nhiều worker step có thể chạy ở nhiều thread. Trong remote partitioning, manager gửi execution tới nhiều tiến trình và có thể mất kết nối giữa lúc worker vẫn đang ghi. **Lease timeout chưa đủ** để bảo đảm owner cũ dừng ngay, đặc biệt khi xảy ra network partition.
+In local partitioning, worker steps run across threads. In remote partitioning, the manager dispatches executions to remote processes and may lose connectivity while workers continue writing. **Lease timeouts alone are insufficient** to guarantee an old owner stops immediately, especially during network partitions.
 
-Một cơ chế an toàn hơn dùng **fencing token tăng đơn điệu** trên mỗi partition:
+A safer mechanism uses a **monotonically increasing fencing token** per partition:
 
 ```text
-Attempt A được cấp fence=41, đang ghi dữ liệu
+Attempt A holds fence=41 and is writing data
     ↓
-Manager không nhận heartbeat từ A, lease hết hạn
+Manager misses heartbeats from A; lease expires
     ↓
-Reconciler xác minh/chặn owner A và cấp fence=42 cho Attempt B
+Reconciler verifies/blocks owner A and issues fence=42 to Attempt B
     ↓
-Writer/đích chỉ chấp nhận tác vụ có token 42
+Writer/target accepts writes only with token 42
     ↓
-Attempt A trở lại với token 41: bị từ chối, không thể ghi mới
+Attempt A returns with token 41: rejected, cannot write new data
 ```
 
-Ví dụ kiểm tra token trong transaction với database **có hỗ trợ ràng buộc đồng bộ**:
+Example transactional token check against a database **supporting synchronous constraints**:
 
 ```sql
--- Minh họa một phần của giao thức claim/fencing, không phải SQL
--- có sẵn trong schema BATCH_* của Spring Batch.
+-- Illustrates part of a claim/fencing protocol, not built-in SQL
+-- from Spring Batch's BATCH_* schema.
 UPDATE partition_claim
 SET heartbeat_at = CURRENT_TIMESTAMP
 WHERE request_id = :request_id
@@ -315,30 +315,30 @@ WHERE request_id = :request_id
   AND owner_id = :worker_id
   AND fence_token = :fence_token;
 
--- Chỉ được ghi khi kết quả update đúng 1 hàng và điều kiện bảo vệ
--- trạng thái/transaction đích được duy trì tới commit.
+-- Writes are permitted only when exactly 1 row is updated and
+-- target state/transaction guards hold through commit.
 ```
 
-Kiểm tra heartbeat độc lập trước một lần ghi **chưa tạo fencing thực sự**: token có thể đổi ngay sau khi kiểm tra. Với dữ liệu đích cùng DB, cần điều kiện bảo vệ gắn với lock/transaction ghi; với hệ thống bên ngoài, hệ thống nhận phải hỗ trợ version/fence/idempotency hoặc có cơ chế ngăn owner cũ tương đương.
+Checking a heartbeat independently before writing **does not provide true fencing**: the token can change right after the check. When targeting the same DB, bind the guard to the write lock/transaction; for external targets, the target must support version/fence/idempotency tokens or an equivalent blocker against stale owners.
 
-Các quy tắc bắt buộc:
+Mandatory rules:
 
-- Mỗi partition chỉ có một owner hợp lệ tại thời điểm ghi; claim phải bền vững, có CAS/unique constraint và cơ chế gia hạn.
-- Mỗi attempt mang `attemptId` và token, được log theo request/partition nhưng không chứa secret.
-- Reconciler **không** cấp quyền xử lý mới khi metadata `STARTED` cũ chưa được làm rõ hoặc owner chưa bị fence.
-- Khi manager restart, phản hồi trễ từ attempt A không được ghi đè trạng thái mới của attempt B.
-- Với broker, message có thể giao lại ít nhất một lần; worker xử lý idempotent và ACK sau điểm commit/chuyển giao bền vững.
+- Each partition has at most one valid writable owner at any moment; claims must be durable with CAS/unique constraints and renewal rules.
+- Each attempt carries `attemptId` and token, logged per request/partition without secrets.
+- The reconciler **never** grants new execution rights while old `STARTED` metadata remains unresolved or an owner remains unfenced.
+- On manager restart, late replies from attempt A must not overwrite newer state from attempt B.
+- With brokers, expect at-least-once delivery; workers must process idempotently and ACK only after durable commit/handoff.
 
-Trong hệ thống chưa xây được fencing chắc chắn, chọn chiến lược thận trọng: **dừng nhận task mới, xác nhận worker cũ đã ngừng thật, rồi mới rerun**. Khả năng chờ phục hồi an toàn tốt hơn phát sinh hỏng dữ liệu khó đối soát.
+Where strict fencing cannot be built yet, take the conservative path: **stop dispatching new tasks, verify old workers have truly terminated, and only then rerun**. Waiting safely for recovery beats corrupting data that is painful to reconcile.
 
-## 9. Khi nào cần repair job cho một partition đã hoàn tất?
+## 9. When Is a Repair Job Needed for a Completed Partition?
 
-Một partition `COMPLETED` không có nghĩa dữ liệu nghiệp vụ chắc chắn đúng: có thể writer dùng quy tắc tính toán cũ, mapping sai hoặc nguồn cập nhật lại. Nhưng sửa kết quả đã hoàn tất khác với restart lỗi.
+A `COMPLETED` partition does not guarantee business data is correct: the writer may have used an outdated fee formula, faulty mapping, or stale source. However, fixing completed output is fundamentally different from restarting a failed execution.
 
-Ví dụ `p-03` đã `COMPLETED`, sau đó phát hiện công thức phí sai cho 2.000 giao dịch trong partition. Nên thiết kế **repair request** tách khỏi job gốc:
+Suppose `p-03` is `COMPLETED`, and later an incorrect fee formula is discovered for 2,000 transactions inside that partition. Design a **repair request** separate from the original job:
 
 ```yaml
-# Nội dung request nghiệp vụ minh họa; không phải cấu hình Spring Batch mặc định.
+# Illustrative business request payload; not default Spring Batch config.
 repairId: repair-fee-20261126-01
 originalRequestId: reconcile-2026-11-26
 targetPartitions:
@@ -349,46 +349,46 @@ outputVersion: 2
 mode: upsert-with-audit
 ```
 
-Repair job là một `JobInstance` mới có `repairId` là identifying parameter, nhưng đọc **cùng khoảng dữ liệu/snapshot** và giới hạn bản ghi cần sửa theo phạm vi đã duyệt. Writer dùng chính sách cập nhật có version hoặc bù trừ theo nghiệp vụ. Có thể có bước kiểm tra diff trước khi apply và duyệt sau khi kiểm chứng. Cách này giữ lịch sử `COMPLETED` của job gốc nguyên vẹn, không biến metadata cũ thành giả.
+The repair job is a new `JobInstance` identified by `repairId`, reading the **same data range/snapshot** and restricting edits to approved records. The writer applies a versioned update or business compensation policy. A diff preview step and verification sign-off can be added. This preserves the `COMPLETED` history of the original job intact instead of falsifying historical metadata.
 
-Với hệ thống phát sinh side effect không thể hoàn tác (gửi email, chuyển tiền, gọi API ngoài), một repair job không nên mù quáng gọi lại side effect; cần chiến lược **compensation** hoặc loại trừ lặp bằng khóa nghiệp vụ và giao thức xác nhận.
+For irreversible external side effects (emails, bank transfers, third-party APIs), a repair job must never blindly re-fire side effects; apply a **compensation** strategy or deduplicate using business keys and confirmation protocols.
 
-Không dùng `allowStartIfComplete(true)` như cách phổ quát để ép chạy lại `p-03`. Tùy cấu hình step, nó có thể khởi chạy lại nhiều thành phần đã hoàn tất; chưa giải quyết phạm vi target, idempotency hay audit.
+Do not use `allowStartIfComplete(true)` as a blanket shortcut to force `p-03` to rerun. Depending on step structure, it can re-execute completed components out of scope without solving target filtering, idempotency, or auditing.
 
-## 10. Retry, restart, skip và chính sách lỗi
+## 10. Retry, Restart, Skip, and Error Policies
 
-Đừng gộp mọi lỗi thành “rerun partition”:
+Do not lump every error under "rerun partition":
 
-| Loại lỗi | Ví dụ | Phản ứng phù hợp |
+| Error type | Examples | Appropriate response |
 | --- | --- | --- |
-| Transient | DB connection timeout, broker failover ngắn | Retry có giới hạn với backoff/jitter, phân loại exception chính xác |
-| Resource exhaustion | Connection pool hết, worker quá tải | Giảm concurrency, chunk size hoặc backpressure; sau đó restart có kiểm soát |
-| Dữ liệu đầu vào không hợp lệ | Thiếu mã giao dịch, định dạng sai | Skip/quarantine theo policy, sửa dữ liệu nguồn hoặc repair riêng |
-| Mismatch snapshot/context | Partition range thay đổi, reader sort khác | Chặn restart, phục hồi manifest/version đúng |
-| Process crash | OOM, node evicted, `SIGKILL` | Fencing và stale-execution recovery; không tự coi `STARTED` là terminal |
-| Lỗi logic nghiệp vụ | Tính toán sai nhưng step `COMPLETED` | Repair job có version và đối soát |
-| Lỗi không xác định về side effect | Timeout sau khi gửi API thanh toán | Kiểm tra idempotency/outcome; không tự gọi lại không điều kiện |
+| Transient | DB connection timeout, brief broker failover | Bounded retry with backoff/jitter and accurate exception classification |
+| Resource exhaustion | Connection pool drained, worker overload | Lower concurrency, chunk size, or apply backpressure; then controlled restart |
+| Invalid input data | Missing transaction code, malformed fields | Skip/quarantine per policy, fix source data, or run dedicated repair |
+| Snapshot/context mismatch | Partition range shifted, reader sort changed | Block restart; restore correct manifest/version |
+| Process crash | OOM, node evicted, `SIGKILL` | Fencing and stale-execution recovery; never assume `STARTED` is terminal |
+| Business logic bug | Wrong calculation yet step `COMPLETED` | Versioned repair job with reconciliation |
+| Uncertain side-effect state | Timeout after sending payment API call | Verify idempotency/outcome; never blindly re-invoke |
 
-Retry ở chunk/item có thể làm tăng `rollbackCount` hoặc tái gọi writer; thiết kế idempotency phải có hiệu lực **ngay cả trước khi restart**. Giới hạn attempt theo partition và từng loại lỗi để tránh một partition lỗi liên tục làm mất toàn bộ tài nguyên. Khi vượt ngân sách retry, chuyển `FAILED` và tạo cảnh báo/ticket thay vì retry vô hạn.
+Chunk/item retries can raise `rollbackCount` or re-invoke writers; idempotency must hold **even before a restart happens**. Cap attempts per partition and error class so one perpetually failing partition cannot starve the entire cluster. Once retry budgets exhaust, transition to `FAILED` and raise an alert/ticket instead of retrying forever.
 
-## 11. Quản trị tài nguyên khi rerun
+## 11. Resource Governance During Reruns
 
-Rerun có vẻ nhỏ nhưng dễ gây bùng tải khi job mới vẫn đang chạy. Ví dụ tám partition bình thường dùng mỗi worker tối đa 10 connection; operator chạy thêm bốn partition repair cùng lúc có thể đẩy số connection tăng đáng kể. Nếu nhiều job dùng chung database, phải giới hạn concurrency toàn hệ thống.
+A rerun may look small yet trigger load spikes while new jobs are running. For example, eight normal partitions using up to 10 connections per worker suddenly face an operator launching four additional repair partitions concurrently, sharply inflating connection demand. If multiple jobs share a database, enforce system-wide concurrency limits.
 
-Các yếu tố cần đo:
+Factors to measure:
 
-- **DB connection budget**: tổng số pool của manager, worker cũ/mới, repair worker, admin và traffic khác; có headroom cho failover.
-- **Thread safety**: `ItemReader`/`ItemWriter` dùng chung giữa thread có bảo đảm hay không, `@StepScope` có thực sự tạo context riêng cho partition không.
-- **Chunk size**: chunk quá lớn kéo dài transaction và thời gian rollback; chunk quá nhỏ tăng chi phí metadata và commit.
-- **Data skew**: partition có nhiều bản ghi khó xử lý có thể kéo dài hơn phần còn lại; cần đo `records/s`, p95/p99 transaction, lỗi và backlog theo partition.
-- **External rate limit**: API/object storage/broker có thể bị quá tải khi cả job bình thường và rerun cùng hoạt động.
-- **Lịch chạy**: nếu rerun trùng thời điểm close-of-day hoặc khóa dữ liệu đích, cần priority/quota hoặc cửa sổ riêng.
+- **DB connection budget**: sum of pools across manager, old/new workers, repair workers, admin tools, and other traffic, with headroom for failover.
+- **Thread safety**: verify shared `ItemReader`/`ItemWriter` thread safety and that `@StepScope` truly isolates partition contexts.
+- **Chunk size**: oversized chunks lengthen transactions and rollback windows; tiny chunks inflate metadata and commit overhead.
+- **Data skew**: partitions packed with expensive records lag behind siblings; track `records/s`, p95/p99 transaction latency, errors, and per-partition backlog.
+- **External rate limits**: APIs, object storage, and brokers can saturate when normal jobs and reruns overlap.
+- **Schedule conflicts**: if a rerun overlaps end-of-day close or target table locks, enforce priorities/quotas or dedicated windows.
 
-Chọn mức song song từ số liệu CPU, I/O, DB pool, throughput và SLA thực tế. Không tăng `gridSize` của **cùng logical run** theo cảm tính nếu việc đó làm đổi partition mapping. Khi muốn tăng mức song song cho các run mới, tạo manifest mới với chính sách mới và kiểm thử cách restart của nó.
+Choose concurrency from real CPU, I/O, DB pool, throughput, and SLA metrics. Never impulsively increase `gridSize` on the **same logical run** if it alters partition mapping. To raise parallelism for future runs, generate a new manifest under updated policies and test its restart behavior.
 
-## 12. Quan sát và audit đủ để chứng minh đúng
+## 12. Observability and Auditing Sufficient to Prove Correctness
 
-Một bản ghi audit tối thiểu cho rerun nên có:
+A minimum audit record for a rerun should include:
 
 ```json
 {
@@ -407,22 +407,22 @@ Một bản ghi audit tối thiểu cho rerun nên có:
 }
 ```
 
-Các ID chỉ là ví dụ, không ngụ ý giá trị của hệ thống đang chạy. Trong thực tế, dùng `JobExplorer`/dashboard để đọc trạng thái chính thức từ Spring Batch, kết hợp dữ liệu manifest, scheduler, broker và bảng kết quả nghiệp vụ. Audit không nên chứa password, access token hoặc dữ liệu cá nhân không cần thiết.
+IDs above are illustrative and do not imply values from a live system. In practice, read official Spring Batch state via `JobExplorer`/dashboards alongside manifests, schedulers, brokers, and business result tables. Audit logs must not contain passwords, access tokens, or unnecessary personal data.
 
-Theo dõi các metric:
+Metrics to track:
 
-| Nhóm | Tín hiệu | Mục đích |
+| Group | Signals | Purpose |
 | --- | --- | --- |
-| Execution | Số job/step theo `BatchStatus`, thời gian `STARTED`/`STOPPING` | Phát hiện execution stale hoặc stop chưa xong |
-| Partition | Số `COMPLETED`, `FAILED`, đang in-flight; số attempt | Nhìn tiến độ và tránh tự động rerun lặp |
-| Throughput | `readCount`, `writeCount`, commit/rollback, tốc độ bản ghi | Phân biệt rerun đang tiến triển hay bị kẹt |
-| Ownership | Heartbeat, tuổi lease, fencing conflict | Phát hiện worker trùng và owner cũ trở lại |
-| Data correctness | Unique-key conflicts, checksum, output count, source coverage | Xác minh kết quả cuối, không chỉ job status |
-| Hạ tầng | DB connection, thread pool, CPU, memory, queue lag | Điều tiết concurrency khi phục hồi |
+| Execution | Job/step counts by `BatchStatus`, time spent in `STARTED`/`STOPPING` | Spot stale executions or stalled stops |
+| Partition | `COMPLETED`, `FAILED`, and in-flight counts; attempt count | Track progress and prevent automated rerun loops |
+| Throughput | `readCount`, `writeCount`, commits/rollbacks, record rate | Tell advancing reruns apart from stuck ones |
+| Ownership | Heartbeats, lease age, fencing conflicts | Detect duplicate workers and returning stale owners |
+| Data correctness | Unique-key conflicts, checksums, output counts, source coverage | Verify final outcomes, not just job status |
+| Infrastructure | DB connections, thread pools, CPU, memory, queue lag | Throttle recovery concurrency safely |
 
-Tránh tạo metric label chứa `partitionKey`/`requestId` cho mọi giá trị nếu số lượng không giới hạn; có thể dùng structured logs và trace để tra theo ID, còn dashboard metrics dùng tổng hợp có cardinality kiểm soát.
+Avoid unbounded metric labels containing `partitionKey`/`requestId` across every value; use structured logs and traces for ID-level lookups while keeping dashboard metrics bounded in cardinality.
 
-Mẫu truy vấn **chỉ đọc** để hỗ trợ kiểm tra một execution (schema có thể thay đổi theo phiên bản và cấu hình database):
+**Read-only** query template to inspect an execution (schema may vary by Spring Batch version and DB setup):
 
 ```sql
 SELECT STEP_EXECUTION_ID,
@@ -438,65 +438,65 @@ WHERE JOB_EXECUTION_ID = :job_execution_id
 ORDER BY STEP_EXECUTION_ID;
 ```
 
-Metadata này trả lời “Spring Batch ghi nhận điều gì”; kết quả nghiệp vụ và hệ thống ngoài vẫn phải được đối chiếu riêng. Không dùng câu `UPDATE` vào các bảng `BATCH_*` làm thao tác rerun thông thường.
+This metadata answers "what did Spring Batch record?"; business results and external systems still require separate reconciliation. Never use `UPDATE` statements on `BATCH_*` tables as a routine rerun procedure.
 
-## 13. Kiểm thử fault injection trước khi vận hành thật
+## 13. Fault-Injection Testing Before Production Operations
 
-Rerun nên được kiểm chứng trên staging với nguồn dữ liệu giả lập có thể xác định tổng hợp chính xác. Các trường hợp:
+Reruns should be validated in staging using synthetic datasets with deterministic expected aggregates. Test cases:
 
-| Kịch bản | Thao tác thử | Điều kiện đạt |
+| Scenario | Test action | Pass criterion |
 | --- | --- | --- |
-| Worker chết trước commit | Kill pod giữa một chunk của `p-03` | Chunk rollback, restart hoàn tất, không thiếu/trùng nghiệp vụ |
-| Worker chết sau commit nhưng trước reply | Chặn ACK/reply rồi tắt worker | Replay được dedup, kết quả cuối vẫn đúng |
-| 7 partition đã `COMPLETED`, 1 partition `FAILED` | Restart cùng `JobInstance` | Các partition `COMPLETED` không bị ghi lại ngoài chủ đích |
-| Worker mất heartbeat nhưng vẫn có thể ghi DB | Partition mạng manager-worker | Fencing/ownership chặn worker cũ và worker mới ghi đồng thời |
-| Manager crash khi dispatch | Tắt manager sau khi worker đã nhận task | Không phân việc trùng không kiểm soát; metadata/reply được reconcile |
-| Dữ liệu nguồn tăng sau lần chạy đầu | Thêm row rồi thử restart | Partition manifest/snapshot vẫn bất biến; row mới không lẫn vào rerun |
-| Sai checkpoint reader | Thay sort hoặc reset state trong staging | Kiểm thử phát hiện gap/duplicate, chặn release |
-| Rerun quá tải tài nguyên | Chạy repair đồng thời job mới | Không vượt connection/CPU/rate-limit budget |
-| Rerun trùng yêu cầu | Hai operator/controller cùng gửi restart | Chỉ một recovery claim hợp lệ; không có overlapping execution |
-| Repair partition `COMPLETED` | Tạo repair job chỉ nhắm `p-03` | Chỉ bản ghi thuộc phạm vi được cập nhật, audit/version đúng |
+| Worker dies before commit | Kill pod mid-chunk in `p-03` | Chunk rolls back, restart finishes, zero missing/duplicate business records |
+| Worker dies after commit, before reply | Drop ACK/reply then kill worker | Replay deduplicates cleanly; final result stays accurate |
+| 7 partitions `COMPLETED`, 1 `FAILED` | Restart same `JobInstance` | `COMPLETED` partitions are not unintentionally re-executed |
+| Worker loses heartbeat yet can still write DB | Network-partition manager from worker | Fencing/ownership blocks old and new workers from concurrent writes |
+| Manager crashes during dispatch | Kill manager after worker took task | Zero uncontrolled duplicate dispatch; metadata/replies reconcile |
+| Source data grows after first run | Insert rows then restart | Partition manifest/snapshot stays immutable; new rows do not leak into rerun |
+| Corrupt reader checkpoint | Change sort order or reset state in staging | Test catches gaps/duplicates and blocks release |
+| Rerun resource overload | Run repair alongside new job | Stays within connection/CPU/rate-limit budgets |
+| Duplicate rerun requests | Two operators/controllers trigger restart together | At most one valid recovery claim; zero overlapping executions |
+| Repair `COMPLETED` partition | Launch repair job targeting `p-03` only | Only in-scope records update, with proper audit/versioning |
 
-**Invariant nên tự động kiểm tra**:
+**Invariants to verify automatically**:
 
-1. Mọi ID hợp lệ trong snapshot thuộc đúng một partition; không có khoảng thiếu hoặc giao nhau.
-2. Không có hai attempt còn quyền ghi cùng `requestId + partitionKey` tại một thời điểm.
-3. Mỗi bản ghi kết quả có khóa nghiệp vụ duy nhất; tổng số output sau rerun bằng kỳ vọng theo quy tắc nghiệp vụ.
-4. Không có yêu cầu rerun “mồ côi” thiếu `JobExecution`/repair run hoặc trạng thái terminal/cảnh báo.
-5. Job/repair chỉ được đóng `COMPLETED` sau khi kiểm chứng metadata **và** dữ liệu đích.
+1. Every valid ID in the snapshot belongs to exactly one partition; zero gaps or overlaps.
+2. Never two attempts holding write authority for the same `requestId + partitionKey` concurrently.
+3. Every output record has a unique business key; post-rerun output totals match business expectations.
+4. Zero "orphaned" rerun requests lacking a `JobExecution`/repair run or terminal/alert state.
+5. Jobs/repairs close as `COMPLETED` only after both metadata **and** target data pass verification.
 
-## 14. Các lỗi vận hành thường gặp
+## 14. Common Operational Mistakes
 
-| Cách làm sai | Hậu quả có thể xảy ra | Cách thay thế |
+| Anti-pattern | Potential consequence | Better alternative |
 | --- | --- | --- |
-| Sinh partition name mới khi restart | Framework không tìm đúng metadata partition trước | Tên và manifest bất biến theo logical run |
-| Chạy job với `run.id` mới mỗi lần worker lỗi | Đổi `JobInstance`, có thể xử lý lại tất cả | Restart cùng identifying parameters khi lỗi restartable |
-| Giả định job `STARTED` nghĩa là pod còn sống hoặc ngược lại | Bỏ sót execution stale hoặc chạy chồng | Đối chiếu metadata, pod, heartbeat, lease và fencing |
-| Dựa vào `writeCount` để khẳng định dữ liệu đã commit ngoài DB | Ghi thiếu/trùng khi reply/checkpoint lỗi | Idempotency + đối soát dữ liệu đích |
-| Chỉ nhấn retry trên broker | Message delivery không phản ánh trạng thái commit | ACK đúng thời điểm, dedup, theo dõi StepExecution |
-| Bật `allowStartIfComplete` để sửa một partition | Có thể chạy lại phần đã hoàn tất ngoài phạm vi | Repair job có chọn lọc và audit riêng |
-| Thay partition range theo tổng row hiện tại | Gap/overlap hoặc thay đổi snapshot đầu vào | Manifest/snapshot được chốt từ đầu |
-| Đổi binary/reader giữa hai execution không kiểm thử | Checkpoint/serializer không tương thích | Pin version hoặc migration có kiểm thử |
-| Tự cập nhật `BATCH_STEP_EXECUTION.STATUS` | Metadata không nhất quán, nguy cơ hai owner | Recovery có xác minh, API/quy trình được hỗ trợ và audit |
-| Retry vô hạn partition lỗi dữ liệu | Tốn tài nguyên và che dấu lỗi gốc | Retry budget, quarantine, repair rõ ràng |
+| Generating new partition names on restart | Framework fails to match prior partition metadata | Immutable names and manifest per logical run |
+| Launching with a new `run.id` on every worker failure | Changes `JobInstance`, potentially reprocessing everything | Restart with the same identifying parameters for restartable failures |
+| Assuming `STARTED` proves the pod is alive or vice versa | Misses stale executions or causes concurrent overlap | Cross-check metadata, pods, heartbeats, leases, and fencing |
+| Relying on `writeCount` to claim external writes committed | Missing or duplicate writes on reply/checkpoint failure | Idempotency + target data reconciliation |
+| Clicking retry solely at the broker level | Message delivery does not reflect DB commit state | Timely ACKs, deduplication, and `StepExecution` tracking |
+| Enabling `allowStartIfComplete` to fix one partition | May rerun out-of-scope completed partitions | Scoped, separately audited repair job |
+| Recomputing partition ranges from current live row count | Gaps/overlaps or drifting input snapshot | Manifest/snapshot locked from the start |
+| Changing binary/reader between executions untested | Incompatible checkpoints or serializers | Pin versions or test state migrations |
+| Manually updating `BATCH_STEP_EXECUTION.STATUS` | Inconsistent metadata and risk of split-brain owners | Verified recovery via supported APIs/procedures with auditing |
+| Infinite retries on data-corrupt partitions | Burns resources and masks root cause | Retry budgets, quarantine, and explicit repair |
 
-## 15. Checklist trước khi phê duyệt rerun
+## 15. Checklist Before Approving a Rerun
 
-- [ ] Định danh chính xác `JobInstance`, identifying `JobParameters`, `JobExecution` và partition cần can thiệp.
-- [ ] Phân loại được **restart failed partition** hay **reprocess/repair completed partition**.
-- [ ] Đã kiểm tra `BatchStatus`, `ExitStatus`, checkpoint và nguyên nhân lỗi; không nhầm metadata `STARTED` với worker còn sống.
-- [ ] Partition manifest, tên partition, biên dữ liệu và source snapshot còn nguyên vẹn.
-- [ ] Đã xác minh không có owner cũ còn quyền ghi; có recovery claim/lease/fencing hoặc đã dừng worker chắc chắn.
-- [ ] Reader/writer restart-safe, transaction boundary rõ và side effect ngoài DB có idempotency/compensation.
-- [ ] Có chính sách retry budget, backoff, concurrency limit và kiểm soát tài nguyên khi job khác vẫn chạy.
-- [ ] Không chỉnh trực tiếp Spring Batch metadata để ép trạng thái; đường phục hồi được hỗ trợ và có audit.
-- [ ] Nếu cần sửa partition `COMPLETED`, có repair request/version riêng, scope rõ, không làm thay đổi lịch sử job gốc.
-- [ ] Đã kiểm thử crash trước/sau commit, mất ACK, manager crash, source drift và restart lặp.
-- [ ] Dashboard và runbook đủ để xác minh metadata, output count, unique key, checksum và mọi partition cuối cùng.
-- [ ] Có điều kiện dừng/escalation khi xuất hiện overlap, dữ liệu không khớp hoặc trạng thái không xác định.
+- [ ] Exactly identified `JobInstance`, identifying `JobParameters`, `JobExecution`, and target partition.
+- [ ] Classified as **restart failed partition** vs. **reprocess/repair completed partition**.
+- [ ] Inspected `BatchStatus`, `ExitStatus`, checkpoints, and failure cause; did not confuse `STARTED` metadata with a live worker.
+- [ ] Partition manifest, partition names, data bounds, and source snapshot remain intact.
+- [ ] Verified zero old owners retain write access; recovery claim/lease/fencing or confirmed worker termination is in place.
+- [ ] Reader/writer are restart-safe, transaction boundaries are clear, and external side effects have idempotency/compensation.
+- [ ] Retry budget, backoff, concurrency caps, and resource controls are active alongside other running jobs.
+- [ ] No direct edits to Spring Batch metadata to force state; recovery uses supported paths and is audited.
+- [ ] If fixing a `COMPLETED` partition, a separate versioned/scoped repair request is used without altering original job history.
+- [ ] Tested pre/post-commit crashes, lost ACKs, manager crashes, source drift, and repeated restarts.
+- [ ] Dashboards and runbooks can verify metadata, output counts, unique keys, checksums, and every final partition.
+- [ ] Escalation/halt triggers exist for overlaps, data mismatches, or indeterminate states.
 
-## 16. Kết luận
+## 16. Conclusion
 
-**Rerun partition có kiểm soát** không chỉ là khởi động lại một worker. Phải giữ cùng danh tính logical run, dùng partition manifest bất biến, tận dụng `JobRepository` và `ExecutionContext` để restart đúng phần lỗi, ngăn hai owner cùng ghi và kiểm chứng kết quả bằng dữ liệu nghiệp vụ. Những partition đã `COMPLETED` nhưng cần sửa phải được xử lý như một **repair run có chủ đích**, với phạm vi, version và audit riêng.
+A **controlled partition rerun** is far more than restarting a worker. You must preserve logical run identity, rely on an immutable partition manifest, leverage `JobRepository` and `ExecutionContext` to restart only failed work, prevent split-brain concurrent writers, and prove correctness against business data. Partitions that are already `COMPLETED` yet need correction must be handled as an **intentional repair run** with separate scope, versioning, and auditing.
 
-Khi hệ thống được thiết kế đúng, việc một partition lỗi không buộc toàn bộ workload dữ liệu lớn chạy lại. Đồng thời, khả năng khôi phục đó phải được chứng minh qua các tình huống crash, retry, side effect trùng và mất kết nối trong môi trường multi-threaded hoặc phân tán, chứ không chỉ qua trạng thái `COMPLETED` trên dashboard.
+When designed properly, a single failing partition never forces an entire high-volume workload to rerun from scratch. At the same time, that recoverability must be proven under crashes, retries, duplicate side effects, and disconnects in multi-threaded or distributed environments—not merely assumed from a `COMPLETED` badge on a dashboard.

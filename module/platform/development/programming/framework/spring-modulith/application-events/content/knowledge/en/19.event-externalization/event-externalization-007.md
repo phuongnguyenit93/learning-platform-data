@@ -1,42 +1,42 @@
-# Event nội bộ không phát tán
+# Internal Non-Externalized Events
 
-Một ứng dụng Spring Modulith có thể dùng application event để các module trao đổi thông tin mà không cần gọi trực tiếp implementation của nhau. Phần lớn sự kiện chỉ phục vụ phối hợp bên trong một ứng dụng: cập nhật projection, ghi audit nội bộ, tính toán tiếp hoặc kích hoạt một bước nghiệp vụ khác. Những sự kiện này không nhất thiết phải trở thành thông điệp gửi đến Kafka, RabbitMQ hay một hệ thống bên ngoài.
+A Spring Modulith application can use application events so modules exchange information without directly calling each other's implementations. Most events serve purely internal coordination within an application: updating projections, writing internal audit logs, performing follow-up calculations, or triggering another business step. These events do not need to become messages sent to Kafka, RabbitMQ, or an external system.
 
-Giữ event nội bộ trong phạm vi ứng dụng giúp bảo vệ ranh giới module, giảm số hợp đồng phải duy trì và tránh để chi tiết triển khai nội bộ trở thành API tích hợp ngoài ý muốn. Spring Modulith hỗ trợ externalization cho những event được lựa chọn. Vì vậy, thiết kế cần xác định rõ event nào được phép đi qua ranh giới tiến trình và event nào chỉ được tiêu thụ trong application context hiện tại.
+Keeping internal events within the application scope protects module boundaries, reduces the number of contracts to maintain, and prevents internal implementation details from accidentally becoming integration APIs. Spring Modulith supports externalization for selected events. Therefore, the design must clearly define which events are allowed to cross the process boundary and which events are consumed strictly inside the current application context.
 
-## Mục tiêu
+## Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt application event nội bộ với integration event được phát ra ngoài ứng dụng.
-- Thiết kế event nội bộ không được externalize và chọn rõ các event được phép phát tán.
-- Hiểu vai trò của `@Externalized`, publisher, listener và cấu hình externalization.
-- Tránh để một cấu hình chọn event quá rộng làm lộ dữ liệu hoặc chi tiết nội bộ.
-- Kiểm thử cả hành vi xử lý nội bộ lẫn việc không tạo thông điệp gửi ra ngoài.
-- Theo dõi publication và kiểm soát thay đổi hợp đồng khi có event thực sự cần tích hợp.
+- Distinguish internal application events from integration events published outside the application.
+- Design non-externalized internal events and explicitly select events permitted for publication.
+- Understand the roles of `@Externalized`, publishers, listeners, and externalization configuration.
+- Prevent overly broad event selection rules from leaking data or internal details.
+- Test both internal handling behavior and the absence of outbound messages.
+- Monitor publications and govern contract changes when an event genuinely requires integration.
 
-## 1. Phân biệt event nội bộ và event tích hợp
+## 1. Distinguishing internal events and integration events
 
-Application event là một đối tượng được publish trong Spring application context. Các listener trong cùng ứng dụng có thể nhận event đó theo cơ chế listener đã cấu hình. Bản thân lời gọi `ApplicationEventPublisher.publishEvent(...)` không đồng nghĩa với việc gửi thông điệp qua mạng hoặc đưa dữ liệu lên message broker.
+An application event is an object published within the Spring application context. Listeners in the same application can receive that event according to the configured listener mechanism. Calling `ApplicationEventPublisher.publishEvent(...)` by itself does not equate to sending a message over the network or publishing data to a message broker.
 
-Externalization là bước chuyển một event được chọn thành thông điệp có thể chuyển tới hệ thống khác. Bước này cần cơ chế externalization và hạ tầng vận chuyển tương ứng. Một event nội bộ không cần tham gia bước đó.
+Externalization is the step that converts a selected event into a message deliverable to another system. That step requires an externalization mechanism and corresponding transport infrastructure. An internal event does not need to participate in that step.
 
-| Đặc điểm | Event nội bộ | Event tích hợp bên ngoài |
+| Characteristic | Internal event | External integration event |
 |---|---|---|
-| Phạm vi sử dụng | Các module trong cùng ứng dụng | Ứng dụng, dịch vụ hoặc đối tác khác |
-| Mục đích | Phối hợp xử lý bên trong và duy trì ranh giới module | Thông báo một sự kiện có ý nghĩa đối với consumer bên ngoài |
-| Hợp đồng | Có thể phản ánh mô hình nội bộ và thay đổi cùng ứng dụng | Cần ổn định, có quy tắc tương thích và quản lý phiên bản |
-| Dữ liệu | Có thể chứa dữ liệu phục vụ use case nội bộ | Chỉ chứa dữ liệu được phép chia sẻ và cần thiết cho consumer |
-| Vận chuyển | Spring application event mechanism | Externalization mechanism cùng broker hoặc transport adapter |
-| Consumer | Listener trong application context | Consumer ở tiến trình hoặc hệ thống khác |
+| Scope of use | Modules within the same application | Other applications, services, or partners |
+| Purpose | Coordinate internal processing and preserve module boundaries | Notify external consumers of a meaningful event |
+| Contract | May reflect internal models and evolve with the application | Must be stable, with compatibility rules and version management |
+| Data | May hold data for internal use cases | Contains only data permitted for sharing and needed by consumers |
+| Transport | Spring application event mechanism | Externalization mechanism plus broker or transport adapter |
+| Consumers | Listeners in the application context | Consumers in other processes or systems |
 
-Ví dụ trong module đơn hàng, `OrderPricingCalculated` có thể chỉ dùng để module đơn hàng cập nhật bước xử lý tiếp theo. Một event khác như `OrderConfirmed` có thể mang ý nghĩa nghiệp vụ đủ ổn định để thông báo cho hệ thống vận chuyển hoặc phân tích. Hai event có thể phát sinh trong cùng quy trình nhưng có phạm vi và yêu cầu hợp đồng khác nhau.
+For example, in the orders module, `OrderPricingCalculated` may solely be used by the orders module to update the next processing step. Another event such as `OrderConfirmed` may carry sufficiently stable business meaning to notify shipping or analytics systems. Both events may arise in the same workflow yet have different scopes and contract requirements.
 
-Không nên xem mọi event được publish là một thông điệp tích hợp. Nếu mỗi thay đổi trạng thái nội bộ đều được phát ra broker, các module vô tình biến cấu trúc triển khai của mình thành hợp đồng bên ngoài. Consumer sẽ phụ thuộc vào chi tiết không được thiết kế để tồn tại lâu dài.
+Do not treat every published event as an integration message. If every internal state change is emitted to a broker, modules inadvertently turn their implementation structure into an external contract. Consumers will end up depending on details never designed to endure long-term.
 
-## 2. Mặc định giữ event trong application context
+## 2. Keep events in the application context by default
 
-Một event chỉ cần được xử lý trong ứng dụng có thể là một Java record đơn giản. Không gắn metadata externalization cho event đó:
+An event that only needs to be handled inside the application can be a plain Java record. Do not attach externalization metadata to that event:
 
 ```java
 import java.math.BigDecimal;
@@ -49,7 +49,7 @@ public record OrderPricingCalculated(
 ) {}
 ```
 
-Module sở hữu nghiệp vụ phát event qua `ApplicationEventPublisher`:
+The business-owning module emits the event via `ApplicationEventPublisher`:
 
 ```java
 import org.springframework.context.ApplicationEventPublisher;
@@ -73,7 +73,7 @@ class OrderPricingService {
 }
 ```
 
-Một module khác trong cùng ứng dụng có thể lắng nghe event:
+Another module within the same application can listen to the event:
 
 ```java
 import org.springframework.modulith.events.ApplicationModuleListener;
@@ -84,18 +84,18 @@ class OrderSummaryListener {
 
     @ApplicationModuleListener
     void on(OrderPricingCalculated event) {
-        // Cập nhật dữ liệu tóm tắt trong phạm vi ứng dụng.
+        // Update summary data within the application scope.
     }
 }
 ```
 
-`@ApplicationModuleListener` là lựa chọn phù hợp khi muốn dùng cơ chế listener theo module của Spring Modulith, bao gồm ngữ nghĩa xử lý sau commit và bất đồng bộ mà annotation này cung cấp theo cấu hình của ứng dụng. Dù chọn listener đồng bộ hay listener theo module, event vẫn là application event nội bộ nếu không có cơ chế externalization nào chọn nó.
+`@ApplicationModuleListener` is a suitable choice when using Spring Modulith's module listener mechanism, including the post-commit and asynchronous processing semantics it provides per application configuration. Whether you choose a synchronous listener or a module listener, the event remains an internal application event unless an externalization mechanism selects it.
 
-Điểm quan trọng là event nội bộ không cần triển khai một interface tích hợp chung, không cần tên topic và không cần mang schema dành cho consumer bên ngoài. Hãy giữ kiểu dữ liệu và tên gọi gần với ý nghĩa nghiệp vụ trong ứng dụng.
+The key point is that an internal event does not need to implement a shared integration interface, does not need a topic name, and does not need a schema tailored for external consumers. Keep data types and names close to their business meaning within the application.
 
-## 3. Chọn event được phép externalize
+## 3. Selecting events allowed for externalization
 
-Spring Modulith cung cấp annotation `@Externalized` để đánh dấu event cần được externalize trong cấu hình externalization dựa trên annotation. Ví dụ, một event tích hợp có thể được định nghĩa riêng:
+Spring Modulith provides the `@Externalized` annotation to mark events for externalization in annotation-based externalization setups. For example, an integration event can be defined separately:
 
 ```java
 import java.time.Instant;
@@ -111,15 +111,15 @@ public record OrderConfirmed(
 ) {}
 ```
 
-Giá trị `orders` là target được dùng bởi cấu hình externalization để định tuyến hoặc xác định đích phát tán. Cách target được ánh xạ sang destination cụ thể phụ thuộc integration và cấu hình vận chuyển của ứng dụng.
+The value `orders` is the target used by externalization configuration to route or identify the publishing destination. How the target maps to a concrete destination depends on the application's integration and transport configuration.
 
-Đặt `@Externalized` trên event tích hợp có chủ đích. Event nội bộ như `OrderPricingCalculated` ở phần trước không có annotation này. Khi dùng cơ chế chọn event bằng annotation, nó không được đánh dấu là event cần externalize.
+Place `@Externalized` intentionally on integration events. Internal events like `OrderPricingCalculated` above do not carry this annotation. When using annotation-based event selection, it is not marked as an event to externalize.
 
-Tuy nhiên, annotation không thay thế việc kiểm tra cấu hình. Ứng dụng có thể tùy biến điều kiện chọn event, mapping hoặc externalization pipeline. Nếu cấu hình chọn tất cả event theo package, superclass hoặc predicate quá rộng, một event nội bộ vẫn có thể bị đưa vào pipeline dù không mang annotation như mong muốn. Vì vậy, hãy kiểm tra cả metadata của event và điều kiện lựa chọn thực tế.
+However, the annotation is no substitute for verifying configuration. An application can customize event selection criteria, mappings, or the externalization pipeline. If configuration selects all events by package, superclass, or an overly broad predicate, an internal event can still enter the pipeline despite lacking the annotation. Therefore, inspect both event metadata and the actual selection conditions.
 
-### Dùng allowlist cho ranh giới bên ngoài
+### Using an allowlist for the external boundary
 
-Một cách quản trị dễ kiểm soát là duy trì danh sách event tích hợp được phê duyệt. Ví dụ minh họa dưới đây là chính sách ở mức thiết kế, không phải API Spring Modulith:
+A controllable governance practice is maintaining a list of approved integration events. The illustration below is a design-level policy, not a Spring Modulith API:
 
 ```java
 Set<Class<?>> externalEventTypes = Set.of(
@@ -129,15 +129,15 @@ Set<Class<?>> externalEventTypes = Set.of(
 );
 ```
 
-Khi rà soát cấu hình externalization, đối chiếu các kiểu event được chọn với allowlist này. Nếu ứng dụng dùng `@Externalized`, allowlist nên tương ứng với những event đã được đánh dấu và đã được phê duyệt. Nếu dùng predicate hoặc mapping tùy chỉnh, điều kiện chọn cũng phải thể hiện cùng chính sách.
+When reviewing externalization configuration, cross-check selected event types against this allowlist. If the application uses `@Externalized`, the allowlist should match the events that are annotated and approved. If custom predicates or mappings are used, the selection criteria must express that same policy.
 
-Không dùng package chung của toàn bộ domain làm điều kiện externalize nếu package đó chứa cả event nội bộ. Không chọn tất cả object được publish chỉ vì muốn giảm cấu hình. Việc chọn rõ loại event giúp thay đổi nội bộ không tự động trở thành thay đổi hợp đồng tích hợp.
+Do not use an entire domain package as an externalization filter if that package also contains internal events. Do not select every published object simply to reduce configuration. Explicit event type selection ensures internal changes do not automatically become integration contract changes.
 
-## 4. Tách event nội bộ khỏi hợp đồng tích hợp
+## 4. Separating internal events from integration contracts
 
-Một event nội bộ thường phản ánh nhu cầu của module hiện tại. Một integration event phản ánh điều mà consumer bên ngoài cần biết. Hai nhu cầu này thay đổi theo nhịp khác nhau, vì vậy nên cân nhắc dùng hai kiểu dữ liệu riêng.
+An internal event typically reflects the needs of the current module. An integration event reflects what external consumers need to know. These two needs change at different cadences, so consider using two separate data types.
 
-Ví dụ, `OrderPricingCalculated` có thể chứa `BigDecimal total`, currency và một số trường tính toán trung gian. Consumer bên ngoài chỉ cần biết đơn hàng đã được xác nhận:
+For example, `OrderPricingCalculated` may carry `BigDecimal total`, currency, and intermediate calculation fields. External consumers only need to know the order was confirmed:
 
 ```java
 @Externalized("orders")
@@ -148,58 +148,58 @@ public record OrderConfirmed(
 ) {}
 ```
 
-Khi nghiệp vụ xác nhận đơn hàng, module có thể publish cả event nội bộ cần cho các bước phối hợp và integration event dành cho hệ thống ngoài. Chỉ event tích hợp được chọn để externalize. Nếu nhiều consumer bên ngoài cần dữ liệu khác nhau, hãy cân nhắc các hợp đồng riêng hoặc một schema có trường tùy chọn được quản lý rõ ràng.
+When confirming an order, the module can publish both the internal event needed for coordination steps and the integration event meant for external systems. Only the integration event is selected for externalization. If different external consumers need different data, consider separate contracts or a schema with explicitly managed optional fields.
 
-Không nên externalize trực tiếp entity JPA, aggregate hoặc object chứa quan hệ lazy. Những object này thường mang cấu trúc lưu trữ, proxy, dữ liệu nội bộ và quan hệ không phù hợp với wire contract. Hãy tạo payload nhỏ, bất biến, chứa định danh và thông tin nghiệp vụ cần thiết.
+Avoid directly externalizing JPA entities, aggregates, or objects holding lazy relationships. Those objects typically carry persistence structure, proxies, internal fields, and relationships unsuitable for wire contracts. Create small, immutable payloads containing identifiers and necessary business information.
 
-Một integration event nên trả lời được:
+An integration event should answer:
 
-- Điều gì đã xảy ra trong nghiệp vụ?
-- Đối tượng nghiệp vụ nào liên quan?
-- Sự kiện xảy ra vào thời điểm nào?
-- Consumer cần trường dữ liệu nào để phản ứng?
-- Consumer có cách nhận biết phiên bản schema hoặc loại sự kiện hay không?
+- What happened in the business domain?
+- Which business object is involved?
+- When did the event occur?
+- Which data fields does the consumer need to react?
+- Does the consumer have a way to identify the schema version or event type?
 
-Đừng đưa thông tin nhạy cảm, token, thông tin xác thực hoặc dữ liệu cá nhân không cần thiết vào event. Khi consumer cần thêm dữ liệu, hãy cân nhắc cung cấp API hoặc cơ chế truy vấn có kiểm soát thay vì phát tán toàn bộ aggregate.
+Do not place sensitive information, tokens, credentials, or unnecessary personal data into events. When consumers need more data, consider offering an API or controlled query mechanism rather than broadcasting the entire aggregate.
 
-## 5. Kiểm tra pipeline externalization
+## 5. Auditing the externalization pipeline
 
-Một ứng dụng có thể có nhiều bước giữa event được publish và thông điệp tới broker: lựa chọn event, chuyển đổi payload, xác định target, serialize và gửi qua transport. Khi một event nội bộ bị phát tán ngoài ý muốn, cần xác định bước nào đã đưa nó vào pipeline.
+An application may have multiple steps between event publication and broker delivery: event selection, payload transformation, target resolution, serialization, and transport dispatch. When an internal event is unintentionally externalized, pinpoint which step brought it into the pipeline.
 
-Rà soát theo thứ tự sau:
+Review in the following order:
 
-1. **Kiểu event:** Event có được gắn `@Externalized` hay metadata tương đương không?
-2. **Điều kiện chọn:** Cấu hình externalization có chọn event theo annotation, package, superclass hoặc predicate nào khác?
-3. **Mapping:** Có mapping nào biến event nội bộ thành payload hoặc target bên ngoài không?
-4. **Listener phát tán:** Có listener hoặc adapter tùy chỉnh nào nhận event rộng hơn danh sách dự kiến không?
-5. **Transport:** Có producer nào gửi payload đến broker hoặc endpoint không?
-6. **Kiểm thử:** Có kiểm thử khẳng định event nội bộ không xuất hiện ở đầu ra externalization không?
+1. **Event type:** Does the event carry `@Externalized` or equivalent metadata?
+2. **Selection criteria:** Does externalization configuration select events by annotation, package, superclass, or another predicate?
+3. **Mapping:** Does any mapper transform internal events into external payloads or targets?
+4. **Publishing listener:** Does any custom listener or adapter accept a broader set of events than intended?
+5. **Transport:** Does any producer send payloads to a broker or endpoint?
+6. **Tests:** Do tests assert that internal events do not appear at the externalization output?
 
-Đừng suy luận rằng event không có `@Externalized` chắc chắn không thể ra ngoài nếu ứng dụng có cấu hình externalization tùy chỉnh. Cấu hình runtime mới là nơi quyết định event nào thực sự được chọn.
+Do not assume an event without `@Externalized` can never leave the application if custom externalization configuration exists. Runtime configuration is what ultimately decides which events are selected.
 
-### Phân biệt registry với externalization
+### Distinguishing the registry from externalization
 
-Event Publication Registry và externalization có liên quan nhưng đảm nhiệm hai vai trò khác nhau. Registry theo dõi publication của event tới listener trong ứng dụng, giúp biết listener nào đã hoàn tất và publication nào còn chưa hoàn tất. Externalization quyết định event nào được chuyển thành thông điệp bên ngoài và chuyển nó qua transport đã cấu hình.
+The Event Publication Registry and externalization are related yet perform two distinct roles. The registry tracks event publications to listeners inside the application, indicating which listeners have completed and which publications remain incomplete. Externalization decides which events are converted into external messages and dispatches them via configured transport.
 
-Việc một event được registry ghi nhận không có nghĩa event đó đã được gửi ra broker. Tương tự, việc event nội bộ không được externalize không đồng nghĩa event đó không có listener hoặc không được theo dõi publication. Hãy quan sát trạng thái listener và đầu ra transport như hai tín hiệu riêng.
+An event being recorded by the registry does not mean it was sent to a broker. Likewise, an internal event not being externalized does not mean it lacks listeners or publication tracking. Observe listener status and transport output as two separate signals.
 
-## 6. Kiểm thử để bảo vệ ranh giới
+## 6. Testing to guard the boundary
 
-Một kiểm thử chỉ xác nhận listener nội bộ đã chạy chưa đủ để chứng minh event không bị externalize. Cần kiểm tra cả đầu ra bên ngoài bằng test double, embedded broker hoặc integration test phù hợp với hạ tầng của ứng dụng.
+A test that only verifies an internal listener ran is not enough to prove an event was not externalized. Verify the outbound side as well using a test double, embedded broker, or integration test suited to your application's infrastructure.
 
-Các trường hợp nên có trong bộ kiểm thử:
+Scenarios to include in the test suite:
 
-| Tình huống | Kết quả cần xác nhận |
+| Scenario | Outcome to verify |
 |---|---|
-| Publish event nội bộ | Listener nội bộ mong đợi nhận được event |
-| Publish event nội bộ | Không có message tương ứng được gửi đến external destination |
-| Publish event có `@Externalized` | Pipeline externalization chọn đúng event khi cấu hình được bật |
-| Event không nằm trong allowlist | Không được chuyển thành message bên ngoài |
-| Thêm một event mới trong package domain | Không tự động được externalize nếu chưa được phê duyệt |
-| Thay đổi predicate hoặc mapping | Kiểm thử phát hiện việc mở rộng ngoài ý muốn của tập event được chọn |
-| Payload có dữ liệu nhạy cảm | Contract test hoặc kiểm tra payload xác nhận dữ liệu bị loại bỏ |
+| Publish internal event | Expected internal listeners receive the event |
+| Publish internal event | No corresponding message is sent to an external destination |
+| Publish `@Externalized` event | Externalization pipeline picks up the event when configured |
+| Event not in allowlist | Not converted into an external message |
+| New event added to domain package | Not automatically externalized without approval |
+| Predicate or mapping changes | Tests catch unintended expansion of selected events |
+| Payload with sensitive fields | Contract tests or payload checks confirm sensitive data is stripped |
 
-Ví dụ dưới đây minh họa ý tưởng kiểm thử với một spy cho cổng gửi message. Tên `OutboundMessageGateway` và `outboundGateway` là thành phần giả định của ứng dụng:
+The example below illustrates the test concept using a spy on a message sending gateway. The names `OutboundMessageGateway` and `outboundGateway` represent hypothetical application components:
 
 ```java
 @SpringBootTest
@@ -224,56 +224,56 @@ class InternalEventExternalizationTests {
 }
 ```
 
-Đây là mẫu minh họa cho ứng dụng có gateway riêng; annotation spy và cách đồng bộ test cần điều chỉnh theo phiên bản Spring Boot, cơ chế gửi message và listener thực tế. Nếu listener chạy bất đồng bộ, bài kiểm thử phải chờ điều kiện hoàn tất phù hợp trước khi xác nhận không có message. Tránh dùng một khoảng `sleep` cố định vì nó làm test chậm và dễ không ổn định.
+This is an illustrative pattern for applications with a custom gateway; spy annotations and test synchronization must be adapted to your Spring Boot version, messaging mechanism, and actual listeners. If listeners run asynchronously, the test must wait for an appropriate completion condition before asserting no message was sent. Avoid fixed `sleep` intervals, which slow down tests and cause flakiness.
 
-Ngoài test nội bộ, hãy có contract test cho integration event được externalize. Contract test cần xác nhận tên event, target, schema, định dạng thời gian, quy tắc nullability và khả năng tương thích với consumer. Nhờ vậy, chính sách giữ event nội bộ không phát tán và chính sách duy trì hợp đồng bên ngoài đều có kiểm chứng.
+In addition to internal tests, maintain contract tests for externalized integration events. Contract tests should verify event names, targets, schemas, timestamp formats, nullability rules, and consumer compatibility. That way, both keeping internal events contained and preserving external contracts are verified.
 
-## 7. Những lỗi thiết kế thường gặp
+## 7. Common design mistakes
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Externalize mọi application event | Lộ chi tiết module và tạo nhiều hợp đồng khó duy trì | Chỉ chọn integration event đã được phê duyệt |
-| Chọn event theo package quá rộng | Event nội bộ mới có thể tự động bị phát tán | Dùng allowlist hoặc predicate hẹp, có test |
-| Dùng cùng một class cho nội bộ và bên ngoài | Thay đổi nội bộ có thể phá consumer | Tạo payload tích hợp riêng |
-| Đưa entity hoặc object lớn vào payload | Schema gắn với persistence và có thể lộ dữ liệu | Dùng DTO/event contract bất biến, tối thiểu |
-| Nghĩ rằng registry đồng nghĩa với broker | Quan sát sai vòng đời và khó tìm lỗi | Theo dõi publication registry và transport riêng |
-| Chỉ test listener nội bộ | Không phát hiện event bị gửi ra ngoài | Kiểm tra cả outbound gateway hoặc broker |
-| Thêm `@Externalized` theo thói quen | Event có thể trở thành hợp đồng ngoài ý muốn | Review mục đích, consumer, dữ liệu và target trước khi đánh dấu |
+| Externalizing every application event | Leaks module details and creates hard-to-maintain contracts | Only select approved integration events |
+| Selecting events by an overly broad package | New internal events may be broadcast automatically | Use an allowlist or narrow predicate, backed by tests |
+| Using the same class for internal and external use | Internal changes can break consumers | Create dedicated integration payloads |
+| Putting entities or large objects in payloads | Schema couples to persistence and risks data leaks | Use immutable, minimal DTO/event contracts |
+| Treating the registry as synonymous with the broker | Misreads lifecycle and complicates debugging | Monitor publication registry and transport separately |
+| Testing only internal listeners | Fails to detect events leaking externally | Assert against outbound gateway or broker |
+| Adding `@Externalized` out of habit | Events may become unintended contracts | Review purpose, consumers, data, and target before marking |
 
-Một dấu hiệu đáng chú ý là consumer bên ngoài bắt đầu phụ thuộc vào event có tên hoặc payload phản ánh chi tiết thuật toán nội bộ. Khi đó, hãy xem lại ranh giới: có thể event đang được externalize sai, hoặc hệ thống cần một integration event ổn định hơn.
+One telltale warning sign is external consumers beginning to depend on events whose names or payloads reflect internal algorithmic details. When that happens, revisit the boundary: either the event was externalized by mistake, or the system needs a more stable integration event.
 
-## 8. Quan sát và quản trị thay đổi
+## 8. Observability and change governance
 
-Đối với event nội bộ, theo dõi lỗi listener, thời gian xử lý và publication chưa hoàn tất theo module. Đối với externalization, theo dõi số message gửi thành công, số lần gửi lỗi, độ trễ từ lúc event được tạo đến lúc message được chấp nhận, target và nhóm event. Hai nhóm metric giúp phân biệt lỗi xử lý nội bộ với lỗi ở ranh giới tích hợp.
+For internal events, monitor listener failures, processing duration, and incomplete publications by module. For externalization, monitor successful message sends, send failures, latency from event creation to message acceptance, targets, and event groups. Keeping these two metric groups separate helps distinguish internal processing errors from integration boundary failures.
 
-Log và trace nên có event ID hoặc correlation ID, tên loại event, listener hoặc target liên quan và kết quả xử lý. Không dùng định danh từng event làm metric label có cardinality cao. Với event nội bộ, tránh ghi payload đầy đủ nếu có thể chứa dữ liệu nhạy cảm.
+Logs and traces should carry event ID or correlation ID, event type name, relevant listener or target, and processing outcome. Avoid using individual event identifiers as high-cardinality metric labels. For internal events, avoid logging full payloads if they may contain sensitive data.
 
-Mỗi khi thêm một event vào tập externalized, hãy review các điểm sau:
+Whenever adding an event to the externalized set, review these points:
 
-- Có consumer bên ngoài thực sự cần nhận event này không?
-- Ai sở hữu schema và chịu trách nhiệm thông báo thay đổi?
-- Payload có chứa đúng dữ liệu tối thiểu cần thiết không?
-- Có quy tắc tương thích ngược và kế hoạch nâng phiên bản không?
-- Có kiểm thử xác nhận target và payload không?
-- Có dashboard, cảnh báo và quy trình xử lý message lỗi không?
+- Is there an external consumer that genuinely needs this event?
+- Who owns the schema and is responsible for communicating changes?
+- Does the payload contain strictly the minimum necessary data?
+- Are backward compatibility rules and a version upgrade plan in place?
+- Do tests verify the target and payload?
+- Are dashboards, alerts, and failed-message handling procedures ready?
 
-Việc bỏ externalization khỏi một event đã được consumer sử dụng cũng là thay đổi hợp đồng. Cần thông báo và chuyển đổi consumer theo kế hoạch, sau đó mới ngừng phát tán. Chính sách allowlist cần được quản lý như một phần của API tích hợp, có người sở hữu và lịch sử thay đổi.
+Removing externalization from an event already used by consumers is also a contract change. Notify and migrate consumers according to plan before stopping publication. The allowlist policy should be managed as part of the integration API, with clear ownership and change history.
 
-## 9. Quy trình quyết định
+## 9. Decision workflow
 
 ```mermaid
 flowchart TD
-    A[Module tạo application event] --> B{Có consumer ngoài ứng dụng?}
-    B -->|Không| C[Giữ event nội bộ]
-    C --> D[Publish trong application context]
-    D --> E[Listener nội bộ xử lý]
-    B -->|Có| F[Thiết kế integration event riêng]
-    F --> G[Review payload, schema và quyền chia sẻ]
-    G --> H{Được phê duyệt externalization?}
-    H -->|Không| C
-    H -->|Có| I[Đánh dấu và chọn trong externalization config]
-    I --> J[Mapping và gửi qua transport]
-    J --> K[Theo dõi kết quả và contract]
+    A[Module creates application event] --> B{External consumers exist?}
+    B -->|No| C[Keep event internal]
+    C --> D[Publish in application context]
+    D --> E[Internal listener handles it]
+    B -->|Yes| F[Design dedicated integration event]
+    F --> G[Review payload, schema, and sharing permissions]
+    G --> H{Approved for externalization?}
+    H -->|No| C
+    H -->|Yes| I[Annotate and select in externalization config]
+    I --> J[Map and send via transport]
+    J --> K[Monitor outcome and contract]
 ```
 
-Khi một module publish event, hãy bắt đầu bằng câu hỏi ai cần tiêu thụ nó. Nếu chỉ các module trong cùng ứng dụng cần thông tin, giữ event trong application context và không đưa nó vào tập externalization. Chỉ khi có nhu cầu tích hợp rõ ràng mới tạo hoặc chọn một integration event, xác định payload ổn định và kiểm thử đường đi ra ngoài. Ranh giới đó giúp Spring Modulith hỗ trợ giao tiếp nội bộ linh hoạt mà không biến mọi thay đổi trong ứng dụng thành cam kết với hệ thống khác.
+When a module publishes an event, start by asking who needs to consume it. If only modules inside the same application need the information, keep the event within the application context and exclude it from externalization. Only when a clear integration need exists should you create or select an integration event, define a stable payload, and test the outbound path. That boundary lets Spring Modulith support flexible internal communication without turning every change in the application into a commitment to external systems.

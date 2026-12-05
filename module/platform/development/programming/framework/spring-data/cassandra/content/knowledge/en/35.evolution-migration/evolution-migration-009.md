@@ -1,39 +1,39 @@
-# Nâng Spring Boot, Spring Data, Java Driver và Cassandra theo ma trận tương thích
+# Upgrading Spring Boot, Spring Data, Java Driver, and Cassandra Using a Compatibility Matrix
 
-**Chương: Tiến hóa và di trú — Spring Data Cassandra**
+**Chapter: Evolution and Migration — Spring Data Cassandra**
 
-Một ứng dụng dùng **Spring Data Cassandra** không chỉ có một phiên bản cần nâng cấp. Đường truy cập dữ liệu bao gồm **Spring Boot**, **Spring Data Cassandra**, **Cassandra Java Driver**, **Apache Cassandra server**, Java runtime và cả schema CQL. Khi nâng một thành phần, phần mềm có thể **biên dịch thành công nhưng sai kết quả**, **khởi động được nhưng không kết nối được** hoặc **đọc dữ liệu cũ được nhưng thất bại khi gặp schema/kiểu dữ liệu mới**.
+An application using **Spring Data Cassandra** never upgrades just a single version. The data-access stack spans **Spring Boot**, **Spring Data Cassandra**, **Cassandra Java Driver**, **Apache Cassandra server**, the Java runtime, and the CQL schema itself. Upgrading one component can cause the software to **compile cleanly yet return wrong results**, **start up yet fail to connect**, or **read legacy data fine yet fail on new schemas/data types**.
 
-Ví dụ, nâng Spring Boot có thể kéo theo Spring Data Cassandra và Java Driver mới qua BOM; trong khi nâng Cassandra server thay đổi môi trường thực thi CQL, native protocol, cấu hình node và quá trình lưu trữ. Trường hợp thay đổi partition key còn phải chuyển dữ liệu sang bảng mới, vì không thể tùy tiện sửa khóa chính bằng `ALTER TABLE` như thêm cột thường.
+For instance, upgrading Spring Boot can pull in newer Spring Data Cassandra and Java Driver versions via the BOM; meanwhile, upgrading Cassandra server alters the CQL execution environment, native protocol, node configuration, and storage internals. Changing a partition key additionally requires migrating data to a new table, because you cannot casually alter primary keys via `ALTER TABLE` like adding a regular column.
 
-Bài này trình bày phương pháp **lập ma trận tương thích có nguồn kiểm chứng, nâng từng chặng, chạy kiểm thử hợp đồng và triển khai có đường quay lại**. Kết quả mong muốn là giữ cho `CassandraRepository`, `CassandraTemplate`, `CqlTemplate` và các truy vấn CQL hoạt động đúng với partition key, consistency, paging và giới hạn hiệu năng của hệ thống phân tán.
+This lesson presents a method for **building a compatibility matrix backed by verified sources, upgrading in stages, running contract tests, and deploying with a rollback path**. The goal is keeping `CassandraRepository`, `CassandraTemplate`, `CqlTemplate`, and CQL queries working accurately with partition keys, consistency, paging, and distributed performance limits.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **tương thích dependency**, **tương thích native protocol** và **tương thích hành vi dữ liệu**.
-- Đọc Spring Boot BOM, Spring Data release train và dependency graph để xác nhận chính xác bản Java Driver đang chạy.
-- Lập bảng mục tiêu cho Spring Boot, Spring Data Cassandra, Java Driver, Cassandra server và JDK mà không coi phiên bản “mới nhất” của từng sản phẩm là tự động tương thích.
-- Kiểm tra thay đổi API, property, mapping entity, repository, `CassandraTemplate`, CQL, consistency và paging khi nâng cấp.
-- Lập kế hoạch **rolling upgrade Cassandra** tách biệt với rolling deploy ứng dụng và migration schema.
-- Tổ chức kiểm thử nhiều phiên bản, canary, quan sát p95/p99, lỗi Driver, retry và đối soát dữ liệu.
-- Đề xuất rollback phù hợp với mức độ thay đổi, nhất là khi DDL, SSTable hoặc dữ liệu đã chuyển đổi khiến quay về phiên bản cũ trở nên phức tạp.
+- Distinguish **dependency compatibility**, **native protocol compatibility**, and **data-behavior compatibility**.
+- Read the Spring Boot BOM, Spring Data release train, and dependency graph to confirm the exact Java Driver version running at runtime.
+- Build a target matrix for Spring Boot, Spring Data Cassandra, Java Driver, Cassandra server, and JDK without assuming the "latest" version of each product is automatically compatible.
+- Inspect changes to APIs, properties, entity mappings, repositories, `CassandraTemplate`, CQL, consistency, and paging during upgrades.
+- Plan a **Cassandra rolling upgrade** separately from application rolling deploys and schema migrations.
+- Organize multi-version testing, canaries, p95/p99 observability, driver errors, retries, and data reconciliation.
+- Propose rollback paths matched to the scope of change, especially when DDL, SSTables, or transformed data make reverting to an old version complex.
 
-## 2. Bốn lớp tương thích cần kiểm tra
+## 2. Four Compatibility Layers to Verify
 
-Một dòng “Spring Boot X hỗ trợ Cassandra Y” thường thiếu thông tin. Thực tế có ít nhất bốn lớp:
+A one-liner like "Spring Boot X supports Cassandra Y" omits critical details. In reality, there are at least four layers:
 
-| Lớp | Cặp thành phần | Điều cần chứng minh | Ví dụ dấu hiệu không tương thích |
+| Layer | Component Pair | What Must Be Proven | Example Incompatibility Symptoms |
 |---|---|---|---|
-| **Build/runtime** | Java ↔ Spring Boot ↔ Spring Framework ↔ Spring Data | Build khớp API và runtime yêu cầu; phiên bản thư viện được quản lý đúng | `NoSuchMethodError`, `ClassNotFoundException`, bean auto-config không tạo được |
-| **Driver integration** | Spring Data Cassandra ↔ Java Driver | Adapter, exception translation, codec, mapper, cấu hình và session hoạt động | Import Driver 3.x lẫn 4.x, codec lỗi, cấu hình Driver bị bỏ qua |
-| **Wire protocol** | Java Driver ↔ Cassandra server | Driver bắt tay, thương lượng protocol và hỗ trợ CQL được dùng | Không kết nối được node, protocol negotiation error, tính năng CQL không có |
-| **Data contract** | Schema CQL ↔ entity/repository ↔ dữ liệu cũ và mới | Query theo khóa đúng; deserialize/serialize ổn; consistency/paging đúng | `InvalidQueryException`, sai tên cột, thiếu dữ liệu sau dual-write |
+| **Build/runtime** | Java <-> Spring Boot <-> Spring Framework <-> Spring Data | Build matches required APIs and runtime; library versions are managed cleanly | `NoSuchMethodError`, `ClassNotFoundException`, auto-config beans fail to instantiate |
+| **Driver integration** | Spring Data Cassandra <-> Java Driver | Adapters, exception translation, codecs, mappers, config, and sessions work | Mixing Driver 3.x and 4.x, broken codecs, Driver config ignored |
+| **Wire protocol** | Java Driver <-> Cassandra server | Driver handshakes, negotiates protocol, and supports used CQL | Cannot connect to nodes, protocol negotiation error, missing CQL feature |
+| **Data contract** | CQL schema <-> entity/repository <-> old and new data | Keyed queries succeed; serialization/deserialization stays intact; consistency/paging work | `InvalidQueryException`, mismatched column names, missing data after dual-write |
 
 ~~~mermaid
 flowchart LR
-    A["JDK và build tool"] --> B["Spring Boot BOM"]
+    A["JDK and build tool"] --> B["Spring Boot BOM"]
     B --> C["Spring Data Cassandra"]
     B --> D["Cassandra Java Driver 4.x"]
     C --> D
@@ -45,85 +45,85 @@ flowchart LR
     H -.-> E
 ~~~
 
-**Tương thích biên dịch không chứng minh tương thích vận hành.** Một ứng dụng có thể gọi `findById` thành công trên một node lab nhưng lỗi ở `LOCAL_QUORUM` khi cluster nhiều replica đang nâng cấp; một truy vấn phân trang có thể trả trang đầu đúng nhưng hỏng khi dùng paging state giữa những cấu hình/schema khác nhau.
+**Compile-time compatibility does not prove operational compatibility.** An application may call `findById` fine against a single lab node yet fail under `LOCAL_QUORUM` while a multi-replica cluster upgrades; a paginated query may return page 1 cleanly yet break when passing paging states across different configurations or schemas.
 
-## 3. Lập ma trận tương thích dựa vào nguồn chính thức
+## 3. Building a Compatibility Matrix from Official Sources
 
-### 3.1. Phần Spring Boot ↔ Spring Data ↔ Driver do BOM quản lý
+### 3.1. Spring Boot <-> Spring Data <-> Driver Managed by the BOM
 
-**Bảng tham chiếu tại ngày 25/11/2026**, trích từ *Managed Dependency Coordinates* của các nhánh Spring Boot tương ứng. Đây là **bảng phiên bản dependency** khi giữ cấu hình quản lý dependency mặc định, không phải lời cam kết một-tất-cả với bất kỳ Cassandra server hoặc extension nào:
+**Reference table as of 2026-11-25**, extracted from the *Managed Dependency Coordinates* of the respective Spring Boot release lines. This is a **dependency-version table** when keeping default dependency management, not a blanket guarantee for every Cassandra server or extension:
 
-| Spring Boot | Spring Data Cassandra do Boot quản lý | Java Driver core do Boot quản lý | JDK tối thiểu của Boot | Cách hiểu |
+| Spring Boot | Boot-Managed Spring Data Cassandra | Boot-Managed Java Driver Core | Boot Minimum JDK | Interpretation |
 |---|---|---|---|---|
-| `3.5.16` | `4.5.13` | `org.apache.cassandra:java-driver-core:4.19.3` | Java 17 | Nhánh ứng dụng Boot 3.5 |
-| `4.0.10` | `5.0.9` | `org.apache.cassandra:java-driver-core:4.19.4` | Java 17 | Nhánh Boot 4.0 / Spring Data 5.0 |
-| `4.2.0` | `5.2.0` | `org.apache.cassandra:java-driver-core:4.19.4` | Java 17 | Nhánh Boot 4.2 / Spring Data 5.2 |
+| `3.5.16` | `4.5.13` | `org.apache.cassandra:java-driver-core:4.19.3` | Java 17 | Boot 3.5 application line |
+| `4.0.10` | `5.0.9` | `org.apache.cassandra:java-driver-core:4.19.4` | Java 17 | Boot 4.0 / Spring Data 5.0 line |
+| `4.2.0` | `5.2.0` | `org.apache.cassandra:java-driver-core:4.19.4` | Java 17 | Boot 4.2 / Spring Data 5.2 line |
 
-Nguồn đối chiếu:
+Reference sources:
 
 - [Spring Boot 3.5 — Managed Dependency Coordinates](https://docs.spring.io/spring-boot/3.5/appendix/dependency-versions/coordinates.html)
 - [Spring Boot 4.0 — Managed Dependency Coordinates](https://docs.spring.io/spring-boot/4.0/appendix/dependency-versions/coordinates.html)
-- [Spring Boot — Managed Dependency Coordinates của nhánh hiện hành](https://docs.spring.io/spring-boot/appendix/dependency-versions/coordinates.html)
+- [Spring Boot — Current Line Managed Dependency Coordinates](https://docs.spring.io/spring-boot/appendix/dependency-versions/coordinates.html)
 - [Spring Boot 4.0 — System Requirements](https://docs.spring.io/spring-boot/4.0/system-requirements.html)
 
-**Lưu ý quan trọng về bảng:**
+**Important notes on the table:**
 
-1. Phiên bản patch trong bảng **sẽ thay đổi** khi có bản vá mới. Trong mỗi đợt nâng, tra đúng tài liệu hoặc BOM tại phiên bản **đích thực tế**, không chép bảng này thành chính sách bất biến.
-2. Các hàng là **ví dụ bộ dependency được quản lý cùng nhau**. Không tự suy ra rằng mọi cặp Spring Data 4.5.x + Driver 4.19.x hoặc 5.2.x + một bản Driver bất kỳ đều đã được kiểm tra cho ứng dụng của bạn.
-3. Java Driver 4.x có **tọa độ Maven** khác giữa những giai đoạn phân phối. Trong các phiên bản Apache mới, có artifact `org.apache.cassandra:java-driver-core`; mã Java vẫn dùng package `com.datastax.oss.driver.api.core.*`. Đổi **groupId** không đồng nghĩa đổi package import theo tên nhóm artifact.
-4. Khi dùng `spring-boot-starter-data-cassandra`, thông thường **không cần** khai báo tường minh phiên bản Spring Data và Driver; Boot BOM sẽ chọn tập dependency đồng bộ.
-5. JDK của **Cassandra server** là câu chuyện riêng với JDK chạy Spring Boot. Ví dụ, Cassandra 5.0 có yêu cầu/runtime Java riêng; kiểm tra hướng dẫn của Cassandra khi nâng node.
+1. Patch versions in the table **will change** as new patch releases arrive. During each upgrade, consult the exact documentation or BOM of your **actual target version** rather than copying this table as permanent policy.
+2. Each row shows an **example set of dependencies managed together**. Never infer that any arbitrary Spring Data 4.5.x + Driver 4.19.x or 5.2.x + random Driver combination has been verified for your application.
+3. Java Driver 4.x has different **Maven coordinates** across distribution eras. Newer Apache releases use `org.apache.cassandra:java-driver-core`; Java source still imports packages under `com.datastax.oss.driver.api.core.*`. Changing the **groupId** does not imply changing Java package imports to match the artifact group.
+4. When using `spring-boot-starter-data-cassandra`, you normally **do not** declare explicit Spring Data and Driver versions; the Boot BOM aligns the dependency set.
+5. The **Cassandra server's JDK** is separate from the JDK running Spring Boot. For instance, Cassandra 5.0 has its own Java runtime requirements; verify Cassandra documentation before upgrading nodes.
 
-Nếu dự án còn ở Boot 2.x, Spring Data đời cũ hoặc Driver 3.x, cần đi qua các hướng dẫn migration của từng thế hệ. Đừng áp thẳng một patch dependency của Boot 4.x lên ứng dụng chưa chuyển phần javax/Jakarta, API Spring và cấu hình cần thiết.
+If a project is still on Boot 2.x, older Spring Data, or Driver 3.x, step through each generation's migration guide. Never jump straight to Boot 4.x dependencies on an application that has not migrated javax/Jakarta namespaces, Spring APIs, and required configuration.
 
-### 3.2. Ma trận Spring ↔ Cassandra server không phải phép nhân các hàng
+### 3.2. The Spring <-> Cassandra Server Matrix Is Not a Cartesian Product of Rows
 
-Lập tiếp **ma trận kiểm chứng kết nối**, trong đó mỗi ô thể hiện bài test sẽ chạy và kết quả:
+Next, construct a **connectivity verification matrix**, where each cell records the tests to run and their results:
 
-| Bộ client ứng dụng | Cassandra 4.1 | Cassandra 5.0 | Tiêu chí bắt buộc |
+| Client Application Stack | Cassandra 4.1 | Cassandra 5.0 | Mandatory Criteria |
 |---|---|---|---|
-| Boot 3.5.x + Data 4.5.x + Driver do BOM quản lý | Cần chạy integration test | Cần chạy integration test | Connect/TLS/auth, CQL, mapping, paging, consistency |
-| Boot 4.0.x + Data 5.0.x + Driver do BOM quản lý | Cần chạy integration test | Cần chạy integration test | Cùng contract tests; thêm test API/config thay đổi |
-| Boot 4.2.x + Data 5.2.x + Driver do BOM quản lý | Cần chạy integration test | Cần chạy integration test | Cùng contract tests; thử cả rolling/mixed state nếu cần |
+| Boot 3.5.x + Data 4.5.x + BOM-managed Driver | Must run integration tests | Must run integration tests | Connect/TLS/auth, CQL, mapping, paging, consistency |
+| Boot 4.0.x + Data 5.0.x + BOM-managed Driver | Must run integration tests | Must run integration tests | Same contract tests; plus tests for API/config changes |
+| Boot 4.2.x + Data 5.2.x + BOM-managed Driver | Must run integration tests | Must run integration tests | Same contract tests; test rolling/mixed states as needed |
 
-“Cần chạy integration test” **không có nghĩa tổ hợp không được hỗ trợ**. Nó thể hiện bằng chứng cần được thu cho **ứng dụng, schema, tính năng CQL và bản patch cụ thể**. Trước khi gán nhãn “PASS”, đối chiếu tài liệu chính thức và kết quả chạy thật của tổ hợp đó.
+"Must run integration tests" **does not mean the combination is unsupported**. It indicates evidence must be gathered for **your specific application, schema, CQL features, and patch versions**. Before marking a cell "PASS," cross-check official documentation and real test runs for that exact combination.
 
-Java Driver 4.x hỗ trợ thương lượng native protocol. Tài liệu Driver 4.19 mô tả hỗ trợ protocol v3–v5 và Cassandra 4.x thương lượng v5. **Đừng ép** `advanced.protocol.version` hoặc mặc định các tính năng mới của Cassandra 5.0 đều dùng được chỉ vì session đã kết nối. Một tính năng CQL mới còn phụ thuộc **phiên bản server, driver/codec và API ứng dụng**.
+Java Driver 4.x supports native protocol negotiation. Driver 4.19 docs describe support for protocol v3–v5, with Cassandra 4.x negotiating v5. **Do not force** `advanced.protocol.version` or assume every new Cassandra 5.0 feature works just because a session connects. A new CQL feature also depends on **server version, driver/codecs, and application APIs**.
 
-Nguồn: [Apache Cassandra Java Driver — Native Protocol](https://apache.github.io/cassandra-java-driver/4.19.0/core/native_protocol/).
+Source: [Apache Cassandra Java Driver — Native Protocol](https://apache.github.io/cassandra-java-driver/4.19.0/core/native_protocol/).
 
-### 3.3. Thêm các chiều thường bị quên vào bảng thực tế
+### 3.3. Adding Frequently Overlooked Dimensions to the Real Matrix
 
-Ma trận cho doanh nghiệp nên có thêm:
+An enterprise matrix should also track:
 
-| Chiều | Ví dụ dữ liệu cần ghi | Nguy cơ khi bỏ quên |
+| Dimension | Example Data to Record | Risk If Omitted |
 |---|---|---|
-| JDK ứng dụng | 17, 21; vendor và patch | Lỗi JVM, TLS provider, bytecode/build tool |
-| JDK node Cassandra | Bản được Cassandra server cho phép | Node không chạy được hoặc GC behavior khác |
-| Build plugins | Maven/Gradle, annotation processor | Không sinh mapper, test plugin không tương thích |
-| Spring Cloud / Observability | Release train, Micrometer, Actuator | Auto-configuration/metric thay đổi |
-| Native protocol | Tự thương lượng hay cấu hình cưỡng bức | Fail kết nối khi mixed version |
-| Driver custom codecs | UUID/Instant/UDT/vector tự viết | Mapping sai hoặc codec không còn phù hợp |
-| Security | Authentication, TLS, CA, hostname verification | Session khởi động thất bại, mất bảo đảm bảo mật |
-| Cluster topology | RF, DC, rack/AZ, CL, node count | Kết quả test đơn node che lỗi quorum |
-| Query contract | PK, clustering, bảng read model, paging | Query chạy được nhưng sai dữ liệu/hiệu năng |
+| Application JDK | 17, 21; vendor and patch | JVM bugs, TLS provider differences, bytecode/build tool issues |
+| Cassandra node JDK | Version approved by Cassandra server | Node fails to start or GC behavior shifts |
+| Build plugins | Maven/Gradle, annotation processors | Missing generated mappers, incompatible test plugins |
+| Spring Cloud / Observability | Release train, Micrometer, Actuator | Auto-configuration or metric changes |
+| Native protocol | Negotiated vs. pinned config | Connection failures in mixed-version clusters |
+| Driver custom codecs | Custom UUID/Instant/UDT/vector codecs | Broken mappings or outdated codec assumptions |
+| Security | Authentication, TLS, CA, hostname verification | Session startup fails or security guarantees weaken |
+| Cluster topology | RF, DC, rack/AZ, CL, node count | Single-node tests mask quorum failures |
+| Query contract | PK, clustering, read-model tables, paging | Queries run yet return wrong data or poor performance |
 
-## 4. Chụp hiện trạng trước khi thay version
+## 4. Capturing the Current Baseline Before Changing Versions
 
-Không thể lập ma trận chính xác chỉ từ `build.gradle` hoặc `pom.xml` nếu dự án có overrides, dependency constraints, shaded artifacts hoặc BOM khác. Cần ghi lại **dependency tree đã resolve**.
+You cannot build an accurate matrix solely from `build.gradle` or `pom.xml` if the project uses overrides, dependency constraints, shaded artifacts, or extra BOMs. Record the **resolved dependency tree**.
 
-### 4.1. Kiểm tra với Maven
+### 4.1. Checking with Maven
 
 ~~~bash
-# Chạy tại thư mục dự án ứng dụng, không phải tại Cassandra node.
+# Run in the application project directory, not on a Cassandra node.
 mvn -version
 mvn help:effective-pom
 mvn dependency:tree -Dincludes=org.springframework.data:*,org.apache.cassandra:*,com.datastax.oss:*
 ~~~
 
-`effective-pom` giúp kiểm tra parent/BOM, dependency management và overrides. `dependency:tree` cho biết bản thật sự được kéo vào classpath; các plugin và cú pháp filter có thể khác theo phiên bản Maven Dependency Plugin, nên điều chỉnh khi cần.
+`effective-pom` inspects parent/BOM, dependency management, and overrides. `dependency:tree` reveals what actually lands on the classpath; plugin goals and filter syntax can vary by Maven Dependency Plugin version, so adjust as needed.
 
-### 4.2. Kiểm tra với Gradle
+### 4.2. Checking with Gradle
 
 ~~~bash
 ./gradlew --version
@@ -132,11 +132,11 @@ mvn dependency:tree -Dincludes=org.springframework.data:*,org.apache.cassandra:*
 ./gradlew dependencyInsight --dependency java-driver-core --configuration runtimeClasspath
 ~~~
 
-Các lệnh trên dùng cho dự án Java/Gradle có `runtimeClasspath`. Nếu module plugin có configuration khác, thay đúng configuration mà ứng dụng runtime sử dụng.
+These commands target Java/Gradle projects with `runtimeClasspath`. If a module uses a different configuration, inspect the exact configuration used by the runtime application.
 
-**Điều cần xác minh:** Chỉ có **một phiên bản mong muốn** của các module Spring Data Cassandra và Driver chính; không vô tình kéo Driver 3.x song song với 4.x hoặc khai báo nhiều artifact core trùng chức năng. Để kiểm soát reproducibility, lưu lockfile/SBOM và commit phiên bản plugin/BOM được phê duyệt.
+**What to verify:** Only **one expected version** of the core Spring Data Cassandra and Driver modules is present; ensure Driver 3.x is not pulled alongside 4.x and no duplicate core artifacts coexist. For reproducibility, store lockfiles/SBOMs and commit approved plugin/BOM versions.
 
-### 4.3. Bảng inventory ban đầu
+### 4.3. Initial Inventory Sheet
 
 ~~~text
 Application: orders-api
@@ -152,11 +152,11 @@ Spring Cloud/test libs: [versions]
 Rollback artifacts:     [app image + schema/backfill/backup plan]
 ~~~
 
-Trong ví dụ này, các dấu `[...]` là ô bắt buộc **thu thập từ hệ thống**, không được điền bằng suy đoán. Tên “orders-api” chỉ để minh họa.
+In this template, `[...]` fields must be **collected from real systems**, never guessed. "orders-api" is illustrative only.
 
-## 5. Quản lý dependency bằng BOM thay vì pin từng thư viện
+## 5. Managing Dependencies via BOM Instead of Pinning Individual Libraries
 
-### 5.1. Maven với Spring Boot parent
+### 5.1. Maven with Spring Boot Parent
 
 ~~~xml
 <parent>
@@ -183,13 +183,13 @@ Trong ví dụ này, các dấu `[...]` là ô bắt buộc **thu thập từ h�
 </dependencies>
 ~~~
 
-Đây là **mẫu nâng lên Boot 4.0.10 theo bảng tham chiếu**, không phải lời khuyên mọi dự án phải dùng đúng bản patch này. Phiên bản Spring Data Cassandra và Java Driver được lấy từ Boot dependency management; không thêm một `<version>` độc lập vào dependency Cassandra nếu chưa có lý do và ma trận kiểm thử tương ứng.
+This illustrates **upgrading to Boot 4.0.10 per the reference table**, not a recommendation that every project must adopt this exact patch. Spring Data Cassandra and Java Driver versions come from Boot dependency management; do not add a standalone `<version>` to Cassandra dependencies without a clear reason and matching test matrix.
 
-Với dự án không dùng Boot parent, có thể import `spring-boot-dependencies` vào `dependencyManagement`. Khi đó phải kiểm tra phiên bản các Maven plugin/build setup riêng vì import BOM chỉ quản lý dependency, không tự cấu hình toàn bộ hành vi build như parent.
+For projects not using the Boot parent, import `spring-boot-dependencies` under `dependencyManagement`. Verify Maven plugin versions and build setup separately because importing a BOM only manages dependencies, not full build configuration like the parent POM.
 
-### 5.2. Gradle với Spring Boot plugin
+### 5.2. Gradle with Spring Boot Plugin
 
-Ví dụ Groovy DSL khi dùng thêm `io.spring.dependency-management`:
+Groovy DSL example when also using `io.spring.dependency-management`:
 
 ~~~groovy
 plugins {
@@ -210,32 +210,32 @@ dependencies {
 }
 ~~~
 
-Plugin quản lý dependency trong ví dụ là một lựa chọn minh họa; **kiểm tra bản plugin tương thích với Gradle/Boot mục tiêu** trong ứng dụng thực tế. Với Gradle native platform/BOM, cú pháp quản lý sẽ khác. Sau thay đổi, chạy `dependencyInsight` để xác nhận bản Driver được chọn, thay vì chỉ nhìn mã build.
+The dependency-management plugin here is one illustrative option; **verify a plugin version compatible with your target Gradle/Boot versions** in real projects. With Gradle native platforms/BOMs, syntax differs. After making changes, run `dependencyInsight` to confirm the resolved Driver version rather than trusting build scripts by eye.
 
-### 5.3. Khi nào override driver được chấp nhận?
+### 5.3. When Is Overriding the Driver Acceptable?
 
-Ví dụ có CVE hoặc lỗi Driver ảnh hưởng production mà Boot BOM chưa cập nhật, có thể cân nhắc override trong phạm vi đã kiểm chứng:
+For example, when a CVE or Driver bug impacts production before the Boot BOM updates, an override can be considered within verified bounds:
 
-1. Nêu rõ vấn đề cần vá và phiên bản driver tối thiểu theo advisories/changelog.
-2. Xác nhận Spring Data Cassandra mục tiêu có thể dùng bản Driver đó; không trộn tùy tiện module mapper/query-builder khác version.
-3. Chạy integration/contract/soak test với cluster hiện tại và target.
-4. Ghi override cùng lý do, người duyệt và điều kiện gỡ bỏ khi Boot BOM cập nhật.
+1. Document the issue requiring a fix and the minimum driver version per advisories/changelogs.
+2. Confirm target Spring Data Cassandra works with that Driver version; never mix mismatched mapper/query-builder module versions arbitrarily.
+3. Run integration, contract, and soak tests against both current and target clusters.
+4. Record the override alongside rationale, approver, and removal condition once the Boot BOM catches up.
 
-Đổi riêng Driver để “mới nhất” có thể làm hỏng lựa chọn dependency đã kiểm thử của Boot; nhưng bỏ qua bản vá bảo mật có căn cứ cũng không phải lựa chọn đúng. Quyết định phải dựa trên ma trận và bằng chứng thử nghiệm.
+Swapping just the Driver for "latest" can break Boot's tested dependency set; ignoring verified security patches is wrong too. Decisions must rest on the matrix and test evidence.
 
-## 6. Breaking changes cần rà soát khi đi qua major version
+## 6. Breaking Changes to Review Across Major Versions
 
 ### 6.1. Spring Boot / Spring Framework
 
-Khi nâng Boot 2.x lên 3.x hoặc 3.x lên 4.x, cần đọc migration guide và release notes cho từng chặng. Các nhóm thay đổi thường chạm tới:
+When upgrading Boot 2.x -> 3.x or 3.x -> 4.x, read the migration guide and release notes for each hop. Common change areas include:
 
-- JDK tối thiểu và phiên bản Gradle/Maven hỗ trợ.
-- Namespace Java/Jakarta, dependency Jakarta EE và các thư viện liên quan.
-- Điều kiện kích hoạt auto-configuration, module/starter, cách tạo bean và test slice.
-- Tên, vị trí, kiểu dữ liệu và mặc định của configuration properties.
-- Actuator, metrics, tracing, logging, security và behavior của các starter khác.
+- Minimum JDK and supported Gradle/Maven versions.
+- Java/Jakarta namespaces, Jakarta EE dependencies, and related libraries.
+- Auto-configuration activation conditions, modules/starters, bean creation, and test slices.
+- Names, paths, types, and defaults of configuration properties.
+- Actuator, metrics, tracing, logging, security, and behavior of other starters.
 
-Ví dụ đường cấu hình kết nối Cassandra trong Boot 3.x/4.x:
+Example Cassandra connection configuration path in Boot 3.x/4.x:
 
 ~~~yaml
 spring:
@@ -248,34 +248,34 @@ spring:
     password: ${CASSANDRA_PASSWORD}
 ~~~
 
-Trong các nhánh Boot 2.x, nhiều property nằm dưới `spring.data.cassandra.*`. Việc app start không chứng minh mọi cấu hình cũ vẫn được sử dụng: **cấu hình bị bỏ qua** có thể khiến Driver dùng sai DC, timeout, consistency hoặc endpoint. Nên kiểm tra mapping property và giá trị runtime bằng công cụ an toàn, tránh in secret.
+In Boot 2.x lines, many properties lived under `spring.data.cassandra.*`. App startup does not prove every old property still applies: **ignored properties** can make the Driver use wrong DCs, timeouts, consistency, or endpoints. Inspect property mappings and runtime values safely without printing secrets.
 
-`spring-boot-properties-migrator` có thể hữu ích **tạm thời** khi chuyển những property đã đổi tên; nó không thay thế kiểm thử hành vi và nên được gỡ sau migration.
+`spring-boot-properties-migrator` can help **temporarily** when migrating renamed properties; it does not replace behavioral testing and should be removed after migration.
 
 ### 6.2. Spring Data Cassandra
 
-Kiểm tra thay đổi ở:
+Inspect changes in:
 
-- Repository method, query derivation, `@Query` binding và mapping giữa tên property Java với tên cột CQL.
-- `@Table`, `@PrimaryKey`, `@PrimaryKeyClass`, `@PrimaryKeyColumn`, clustering order và composite partition key.
-- `CassandraTemplate`/`CqlTemplate`, `SessionFactory`, converters và các hook tùy biến.
-- Exception translation sang hệ thống Spring `DataAccessException`.
-- Hành vi reactive (`Mono`/`Flux`), thread scheduling và nơi nhận exception.
-- Các constructor/method đã deprecated hoặc bị gỡ bỏ; thay đổi metadata/schema action.
+- Repository methods, query derivation, `@Query` binding, and mapping between Java property names and CQL column names.
+- `@Table`, `@PrimaryKey`, `@PrimaryKeyClass`, `@PrimaryKeyColumn`, clustering order, and composite partition keys.
+- `CassandraTemplate`/`CqlTemplate`, `SessionFactory`, converters, and customization hooks.
+- Exception translation into Spring's `DataAccessException` hierarchy.
+- Reactive behavior (`Mono`/`Flux`), thread scheduling, and exception delivery.
+- Deprecated or removed constructors/methods; metadata or schema-action changes.
 
-**Không suy** rằng mapping “compile được” nghĩa là kết quả đọc vẫn giống trước. Khi đổi converter của `Instant`/`LocalDate`/`UUID` hay UDT, hãy kiểm thử bằng **dữ liệu đã ghi bởi phiên bản cũ** và bằng dữ liệu mới.
+**Never assume** a mapping that compiles still reads identical values. When `Instant`/`LocalDate`/`UUID` or UDT converters change, test against **data written by the old version** as well as newly written data.
 
-### 6.3. Java Driver 3.x và 4.x
+### 6.3. Java Driver 3.x and 4.x
 
-Một ứng dụng quá cũ có thể còn import:
+Very old applications may still import:
 
 ~~~java
-// Driver 3.x — API cũ, dùng để nhận diện mã cần migration.
+// Driver 3.x — legacy API, used to identify code needing migration.
 import com.datastax.driver.core.Session;
 import com.datastax.driver.core.Cluster;
 ~~~
 
-Trong Java Driver 4.x, làm việc với `CqlSession`:
+In Java Driver 4.x, work with `CqlSession`:
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -290,128 +290,128 @@ void inspect(CqlSession session) {
 }
 ~~~
 
-**Không** trộn import `com.datastax.driver.core.*` và `com.datastax.oss.driver.api.core.*` trong luồng tương tác Cassandra hiện đại. Nâng Driver 3 → 4 là bước API lớn: cấu hình, session, async/paging, retry, codecs và mapper có thay đổi. Dùng [Java Driver Upgrade Guide](https://apache.github.io/cassandra-java-driver/4.19.0/upgrade-README/) thay vì thay số version rồi hy vọng tương thích nhị phân.
+**Never** mix `com.datastax.driver.core.*` and `com.datastax.oss.driver.api.core.*` imports in modern Cassandra access code. Moving Driver 3 -> 4 is a major API shift: configuration, sessions, async/paging, retries, codecs, and mappers all changed. Follow the [Java Driver Upgrade Guide](https://apache.github.io/cassandra-java-driver/4.19.0/upgrade-README/) rather than bumping version numbers and hoping for binary compatibility.
 
-Ở các bản Driver 4.x, một số biểu hiện lỗi cũng thay đổi (ví dụ `AllNodesFailedException` so với các lỗi node đơn lẻ ở tình huống cụ thể). Khi nâng, theo dõi cả **cause và lỗi theo từng node**, không chỉ chuỗi tên exception phía ngoài.
+Across Driver 4.x releases, certain error shapes also evolved (e.g., `AllNodesFailedException` vs. individual node failures in specific cases). When upgrading, inspect both **causes and per-node errors**, not only the outer exception class name.
 
-### 6.4. CQL và schema không “tự di trú” theo Maven BOM
+### 6.4. CQL and Schemas Do Not "Auto-Migrate" with the Maven BOM
 
-Spring Data đổi version **không đồng nghĩa đã nâng schema Cassandra**. Repository dùng partition key cũ vẫn phát CQL cũ nếu bạn chưa sửa. Schema migration là quá trình riêng, có version, DDL, backfill, kiểm chứng và điều kiện rollout riêng.
+Bumping the Spring Data version **does not upgrade the Cassandra schema**. Repositories using old partition keys still emit old CQL unless you update them. Schema migration is a separate workflow with its own versioning, DDL, backfills, verification, and rollout gates.
 
-Đặc biệt, không tự bật `CREATE_DROP` hay chế độ schema action phá hủy bảng khi deploy production. Bảng tồn tại, UDT, index và dữ liệu phải được quản lý bằng kế hoạch DDL được review, thường qua migration tooling/quy trình DBA.
+In particular, never enable `CREATE_DROP` or destructive schema-action modes in production deploys. Existing tables, UDTs, indexes, and data must be governed by reviewed DDL plans, typically via migration tooling or DBA workflows.
 
-## 7. Quy trình nâng ứng dụng theo từng chặng
+## 7. Staged Application Upgrade Process
 
-### Bước 1 — Chốt nguồn và trạng thái
+### Step 1 — Lock Down Source and Current State
 
-Ghi nguyên bộ hiện trạng: image, commit, lockfile/SBOM, Boot BOM, Driver, JDK, server versions, CQL schema hash, cấu hình consistency, timeout, TLS và feature flags. Đọc release notes tất cả phiên bản trung gian nếu nhảy qua nhiều nhánh.
+Record the complete baseline: images, commits, lockfiles/SBOMs, Boot BOM, Driver, JDK, server versions, CQL schema hashes, consistency settings, timeouts, TLS, and feature flags. Read release notes for all intermediate versions when spanning multiple release lines.
 
-### Bước 2 — Chọn một bộ dependency mục tiêu
+### Step 2 — Choose One Target Dependency Set
 
-Ví dụ từ Boot 3.5.x → Boot 4.0.x:
+Example upgrading Boot 3.5.x -> Boot 4.0.x:
 
 ~~~text
 Baseline: Boot 3.5.x -> Data Cassandra 4.5.x -> Driver managed by Boot
 Target:   Boot 4.0.x -> Data Cassandra 5.0.x -> Driver managed by Boot
-Server:   Giữ nguyên phiên bản Cassandra hiện có trong pha nâng ứng dụng
-JDK:      Chọn bản được cả Boot và môi trường build hỗ trợ
+Server:   Keep existing Cassandra version unchanged during app upgrade phase
+JDK:      Pick a version supported by both Boot and the build environment
 ~~~
 
-Giữ Cassandra server ổn định ở pha này làm giảm số nguyên nhân nếu test fail. Đổi Boot + server + schema trong một lần có thể làm root cause khó xác định.
+Holding the Cassandra server steady during this phase reduces root-cause variables if tests fail. Changing Boot + server + schema all at once makes root-cause analysis far harder.
 
-### Bước 3 — Sửa lỗi build và API
+### Step 3 — Fix Build and API Breakages
 
-Nâng Boot plugin/parent/BOM; đồng bộ thư viện ngoài Boot, sửa import/deprecation, test annotations, property, converter, custom Driver options và Spring bean configuration. Kiểm tra dependency tree sau resolve.
+Upgrade the Boot plugin/parent/BOM; align libraries outside Boot, fix imports/deprecations, test annotations, properties, converters, custom Driver options, and Spring bean configurations. Inspect the resolved dependency tree afterward.
 
-### Bước 4 — Chạy contract test trên Cassandra version hiện tại
+### Step 4 — Run Contract Tests Against the Current Cassandra Version
 
-Test entity mapping, CQL, repository/template, paging, consistency, TLS và lỗi timeout. Dùng **bản dữ liệu cũ** lẫn bản dữ liệu ghi bởi code mới để phát hiện thay đổi serialization.
+Test entity mapping, CQL, repositories/templates, paging, consistency, TLS, and timeout errors. Exercise **legacy data records** alongside records written by the new code to catch serialization shifts.
 
-### Bước 5 — Deploy canary/rolling
+### Step 5 — Canary and Rolling Deploy
 
-Đưa một phần traffic nhỏ vào ứng dụng mới trên Cassandra server **chưa nâng**. Quan sát p95/p99, tỷ lệ lỗi, retry, Driver session, read/write consistency, kết quả nghiệp vụ và số liệu so sánh với phiên bản cũ.
+Route a small slice of traffic to the new application against the **un-upgraded** Cassandra server. Monitor p95/p99, error rates, retries, Driver sessions, read/write consistency, business outcomes, and comparison metrics against the old version.
 
-### Bước 6 — Hoàn tất chuyển đổi và ổn định
+### Step 6 — Complete Cutover and Stabilize
 
-Tăng canary từng bước, có điều kiện dừng/rollback dựa trên SLO và đối soát dữ liệu. Sau khi ổn định mới xem xét nâng server Cassandra hoặc thay schema bằng dự án con tương ứng.
+Ramp the canary gradually with stop/rollback triggers tied to SLOs and data reconciliation. Only after stabilizing should you proceed with upgrading Cassandra servers or executing schema migrations as separate sub-projects.
 
 ~~~mermaid
 flowchart TD
-    A["Baseline và ma trận version"] --> B["Nâng BOM + sửa API/config"]
-    B --> C["Build + contract tests trên Cassandra cũ"]
+    A["Baseline and version matrix"] --> B["Upgrade BOM + fix APIs/config"]
+    B --> C["Build + contract tests on old Cassandra"]
     C --> D{"Tests PASS?"}
-    D -->|"Không"| E["Sửa incompatibility, không deploy"]
+    D -->|"No"| E["Fix incompatibilities; do not deploy"]
     E --> C
-    D -->|"Có"| F["Canary ứng dụng mới"]
-    F --> G{"SLO và data contract PASS?"}
-    G -->|"Không"| H["Rollback ứng dụng, điều tra"]
-    G -->|"Có"| I["Rolling deploy ứng dụng"]
-    I --> J["Ổn định + ghi baseline mới"]
+    D -->|"Yes"| F["Canary new application"]
+    F --> G{"SLOs and data contract PASS?"}
+    G -->|"No"| H["Roll back application, investigate"]
+    G -->|"Yes"| I["Rolling deploy application"]
+    I --> J["Stabilize + record new baseline"]
 ~~~
 
-## 8. Nâng Cassandra server: một kế hoạch khác với nâng ứng dụng
+## 8. Upgrading Cassandra Server: A Separate Plan from Application Upgrades
 
-Cassandra server là hệ thống phân tán: **rolling upgrade** nghĩa là thay phiên bản các node theo thứ tự được hướng dẫn, trong khi cluster vẫn phục vụ tùy theo topology/replication/consistency. Thao tác này phải tuân thủ **đường nâng cấp server được Apache Cassandra hỗ trợ**, không suy từ việc Java Driver kết nối thành công.
+Cassandra server is a distributed system: a **rolling upgrade** upgrades nodes sequentially in the documented order while the cluster continues serving according to topology/replication/consistency. This operation must follow **Apache Cassandra's supported server upgrade path**, never inferred merely from Java Driver connection success.
 
-### 8.1. Tiền kiểm trước khi nâng node
+### 8.1. Pre-Flight Checks Before Upgrading Nodes
 
-Kiểm tra tối thiểu:
+Minimum checks:
 
-| Hạng mục | Cần xác minh | Vì sao |
+| Item | What to Verify | Why |
 |---|---|---|
-| Đường nâng chính thức | Bản nguồn → bản đích có hỗ trợ upgrade trực tiếp/rolling không? | Có thể cần đi qua bản trung gian |
-| Health/quorum | Node sống, RF, CL, replication và topology | Không nên nâng node khi cluster đang mất quá nhiều replica |
-| Repair và dữ liệu | Tình trạng repair, streaming, pending compactions, disk | Hạn chế rủi ro dữ liệu không nhất quán |
-| Backup | Snapshot/backup **đã kiểm thử restore**, version metadata | Rollback node/server có thể không đơn giản |
-| Disk và memory | Headroom cho SSTable/compaction/upgrade | Chuyển định dạng có thể tăng nhu cầu tài nguyên |
-| Security | TLS, auth, RBAC, keyspace/system tables | Các node không gặp lỗi handshake/permission |
-| Monitoring | p99, read/write latency, dropped messages, timeout, pending tasks | Có baseline để phát hiện regression |
-| Client matrix | Driver, CQL features, protocol negotiation | App phải làm việc với trạng thái mixed-version được hỗ trợ |
+| Official upgrade path | Does source -> target support direct/rolling upgrade? | May require stepping through an intermediate release |
+| Health/quorum | Live nodes, RF, CL, replication, and topology | Never upgrade nodes when the cluster has already lost replicas near quorum limits |
+| Repair and data | Repair status, streaming, pending compactions, disk | Minimizes data-inconsistency risk |
+| Backups | **Restore-tested** snapshots/backups, version metadata | Server/node rollback may not be trivial |
+| Disk and memory | Headroom for SSTables/compaction/upgrades | Format transitions can increase resource demand |
+| Security | TLS, auth, RBAC, keyspace/system tables | Nodes must not hit handshake/permission errors |
+| Monitoring | p99, read/write latency, dropped messages, timeouts, pending tasks | Baseline to detect regressions |
+| Client matrix | Driver, CQL features, protocol negotiation | Apps must tolerate supported mixed-version states |
 
-Lưu từng phiên bản node và **trạng thái Cassandra thực tế** qua hệ thống quản trị phù hợp; backup không được coi là đã an toàn nếu chưa có lần phục hồi kiểm thử.
+Record each node's version and **actual Cassandra state** via cluster admin tooling; backups are not considered safe until a test restore has been verified.
 
-### 8.2. Mixed-version cluster và giao thức
+### 8.2. Mixed-Version Clusters and Protocols
 
-Trong giai đoạn rolling upgrade, cluster có thể tồn tại các node **phiên bản cũ và mới**. Nếu tài liệu Cassandra cho phép trạng thái này, ứng dụng cần chịu được sự khác biệt tạm thời trong cách node xử lý request. Java Driver 4.x có khả năng **thương lượng native protocol** và xử lý nhiều node; tuy nhiên, bạn vẫn phải kiểm tra:
+During a rolling upgrade, the cluster can contain both **old and new node versions**. When Cassandra documentation supports that state, applications must tolerate temporary differences in how nodes handle requests. Java Driver 4.x supports **native protocol negotiation** across multiple nodes; still, you must verify:
 
-- Bản cũ/mới có được phép cùng tồn tại trong upgrade window không?
-- Các schema/type/index mới có được hỗ trợ trong khi còn node cũ không?
-- CQL được ứng dụng gửi có dùng tính năng chỉ có ở bản Cassandra mới không?
-- Driver có chọn đúng local DC, auth/TLS và mức consistency không?
-- Latency/read/write timeout và retry thay đổi thế nào khi node tuần tự rời/vào cluster?
+- Is coexistence of old and new versions supported across the upgrade window?
+- Are new schemas/types/indexes supported while old nodes remain?
+- Does CQL emitted by the app use features available only on the new Cassandra version?
+- Does the Driver select the right local DC, auth/TLS, and consistency level?
+- How do latency, read/write timeouts, and retries behave as nodes cycle in and out of the cluster?
 
-**Nguyên tắc thực tế:** Không bật tính năng CQL/schema mới đòi hỏi toàn bộ cluster đã nâng xong khi còn node cũ chưa hiểu tính năng ấy.
+**Practical rule:** Never enable new CQL/schema features requiring cluster-wide upgrade completion while older nodes remain unable to understand them.
 
-### 8.3. Khung runbook rolling upgrade
+### 8.3. Rolling Upgrade Runbook Framework
 
-Các bước dưới đây là **khung kiểm soát**, không phải hướng dẫn lệnh vận hành áp dụng y nguyên cho mọi nhánh Cassandra:
+The steps below form a **control framework**, not literal operator commands for every Cassandra release line:
 
-1. Xác nhận tài liệu chính thức của đường nâng, cửa sổ bảo trì và khả năng chịu lỗi.
-2. Sao lưu/kiểm tra phục hồi; chụp baseline; xác nhận cluster khỏe và đủ dung lượng.
-3. Nâng một node hoặc một nhóm nhỏ **theo chiến lược đã được hỗ trợ**, tránh ảnh hưởng đồng thời đủ replica làm mất quorum.
-4. Chờ node phục vụ bình thường và tiến trình bắt buộc hoàn thành; xác nhận consistency/latency sau thay đổi.
-5. Quan sát metric từ ứng dụng Spring Data, Java Driver và node; dừng khi vượt ngưỡng lỗi/p99.
-6. Lặp cho node tiếp theo, chỉ khi điều kiện kiểm tra của node trước PASS.
-7. Sau toàn bộ cluster đã chuyển đổi, hoàn thành các bước schema/SSTable/operational housekeeping **được release notes yêu cầu**, rồi chạy lại soak test.
+1. Confirm official docs for the upgrade path, maintenance window, and fault tolerance.
+2. Back up/verify restores; capture baseline; confirm cluster health and capacity headroom.
+3. Upgrade one node or a small batch **using a supported strategy**, avoiding taking down enough replicas simultaneously to break quorum.
+4. Wait for the node to serve normally and required post-start tasks to finish; verify consistency/latency after the change.
+5. Watch metrics from Spring Data apps, Java Driver, and nodes; halt if error/p99 thresholds breach.
+6. Advance to the next node only after the prior node passes all checks.
+7. Once the full cluster has transitioned, complete any schema/SSTable/operational housekeeping **required by the release notes**, then re-run soak tests.
 
-Một số quá trình upgrade có liên quan **định dạng SSTable**. Công cụ `nodetool upgradesstables`/`sstableupgrade` có mục đích riêng và yêu cầu vận hành riêng; không tự chạy chúng theo thói quen hoặc khi chưa kiểm tra điều kiện, tài nguyên, trạng thái cluster và tài liệu bản đích. Tham khảo [Cassandra 5.0 — nodetool upgradesstables](https://cassandra.apache.org/doc/latest/cassandra/managing/tools/nodetool/upgradesstables.html).
+Some upgrades involve **SSTable formats**. Tools like `nodetool upgradesstables`/`sstableupgrade` serve specific purposes with specific operational prerequisites; never run them out of habit without checking preconditions, resources, cluster state, and target-version docs. See [Cassandra 5.0 — nodetool upgradesstables](https://cassandra.apache.org/doc/latest/cassandra/managing/tools/nodetool/upgradesstables.html).
 
-### 8.4. Rollback server có thể khó hơn rollback ứng dụng
+### 8.4. Server Rollback Can Be Harder Than Application Rollback
 
-Một image ứng dụng cũ thường có thể deploy trở lại **nếu schema và dữ liệu vẫn tương thích**. Cassandra node đã nâng, ghi dữ liệu mới hoặc chuyển SSTable/schema có thể **không thể đơn giản hạ version bằng cách đổi binary**. Có trường hợp phải khôi phục từ backup hoặc triển khai cluster mới rồi chuyển dữ liệu. Vì vậy:
+An older application image can usually be redeployed **if the schema and data remain compatible**. A Cassandra node that has upgraded, written new data, or converted SSTables/schemas may **not allow a simple binary downgrade**. In some cases you must restore from backups or deploy a new cluster and migrate data. Therefore:
 
-- Dùng quy trình **stop/go** trước khi nâng node kế tiếp.
-- Không mặc định rollback node là “undo package update”.
-- Đặt **điểm không thể đảo ngược** (nếu có) trong kế hoạch; sau điểm đó ưu tiên roll-forward có kiểm soát hoặc restore theo runbook.
-- Thử restore và recovery time trước khi nâng production.
+- Enforce **stop/go** gates before upgrading the next node.
+- Never assume node rollback is "undo package update."
+- Mark **points of no return** (if any) in the plan; past that point favor controlled roll-forward or runbook-driven restore.
+- Rehearse restores and measure recovery time before touching production.
 
-## 9. Schema evolution theo nguyên tắc expand → migrate → contract
+## 9. Schema Evolution via Expand -> Migrate -> Contract
 
-Một ứng dụng có thể nâng Spring Boot thành công mà vẫn phải thay thiết kế bảng để đáp ứng truy vấn mới. Cassandra không khuyến khích dùng cùng một bảng chung cho mọi query: partition key quyết định phân bố dữ liệu; thay khóa phân vùng thường là **tạo bảng mới và chuyển dữ liệu**.
+An application may upgrade Spring Boot cleanly yet still need table redesigns for new queries. Cassandra discourages forcing every query onto one shared table: partition keys dictate data distribution; changing a partition key usually means **creating a new table and migrating data**.
 
-### 9.1. Thay đổi cộng thêm: thêm cột
+### 9.1. Additive Change: Adding a Column
 
-Giả sử bảng cũ:
+Suppose the old table is:
 
 ~~~sql
 CREATE TABLE orders_by_id (
@@ -421,24 +421,24 @@ CREATE TABLE orders_by_id (
 );
 ~~~
 
-Ứng dụng mới cần lưu `note`:
+The new app needs to store `note`:
 
 ~~~sql
 ALTER TABLE orders_by_id ADD note text;
 ~~~
 
-Lộ trình an toàn:
+Safe path:
 
-1. **Expand:** thêm cột mới theo DDL được kiểm soát; code cũ tiếp tục hoạt động.
-2. **Deploy code mới:** entity thêm trường `@Column("note")`; logic đọc chấp nhận `null` ở dữ liệu cũ.
-3. **Backfill nếu cần:** tạo giá trị cho record cũ một cách có giới hạn và idempotent.
-4. **Contract:** chỉ loại bỏ nhánh cũ khi mọi client đã dùng hợp đồng mới.
+1. **Expand:** add the new column via controlled DDL; legacy code continues operating.
+2. **Deploy new code:** entity adds `@Column("note")`; read logic handles `null` on legacy rows.
+3. **Backfill if required:** populate values for old records in a throttled, idempotent manner.
+4. **Contract:** remove legacy branches only once every client uses the new contract.
 
-Trong Java, cần chú ý kiểu nullable của các cột mới: ánh xạ cột chưa có giá trị vào primitive như `int` có thể tạo khác biệt so với `Integer` nullable. Kiểm thử entity đọc row cũ là bắt buộc.
+In Java, watch nullability for new columns: mapping an unset column to a primitive like `int` behaves differently from nullable `Integer`. Testing the entity reading legacy rows is mandatory.
 
-### 9.2. Thay partition key: tạo bảng mới
+### 9.2. Changing the Partition Key: Creating a New Table
 
-Bảng theo `order_id` không phục vụ hiệu quả việc “tìm đơn theo khách và tháng”. Một read model khác:
+A table keyed by `order_id` cannot efficiently serve "find orders by customer and month." Another read model:
 
 ~~~sql
 CREATE TABLE orders_by_customer_month_v2 (
@@ -451,44 +451,44 @@ CREATE TABLE orders_by_customer_month_v2 (
 ) WITH CLUSTERING ORDER BY (created_at DESC, order_id DESC);
 ~~~
 
-Đừng cố:
+Do not attempt:
 
 ~~~sql
--- Không phải cách thay partition key hợp lệ:
+-- Not a valid way to change a partition key:
 -- ALTER TABLE orders_by_id ALTER PRIMARY KEY (...);
 ~~~
 
-Cassandra không hỗ trợ đổi partition key của một bảng theo cách đó. Cần có **bảng mới**, code ghi/đọc thích hợp, backfill và kiểm chứng kết quả. Một hệ thống dùng Spring Data có thể khai báo hai entity/table và hai repository hoặc dùng `CassandraTemplate` rõ bảng đích trong giai đoạn chuyển tiếp.
+Cassandra does not support changing a table's partition key that way. You need a **new table**, matching read/write code, backfill, and result verification. A Spring Data codebase can declare two entities/tables and two repositories, or target tables explicitly via `CassandraTemplate` during transition.
 
-### 9.3. Dual-write/backfill không tự mang lại transaction toàn cục
+### 9.3. Dual-Write / Backfill Does Not Automatically Provide Global Transactions
 
 ~~~mermaid
 flowchart TD
-    A["Command thay đổi đơn"] --> B["Service phiên bản chuyển đổi"]
-    B --> C["Bảng cũ: orders_by_id"]
-    B --> D["Bảng mới: orders_by_customer_month_v2"]
-    E["Backfill / CDC có checkpoint"] --> D
-    D --> F["Đối soát counts + keys + payload"]
+    A["Order change command"] --> B["Transitional service version"]
+    B --> C["Old table: orders_by_id"]
+    B --> D["New table: orders_by_customer_month_v2"]
+    E["Checkpointed backfill / CDC"] --> D
+    D --> F["Reconcile counts + keys + payloads"]
     C --> F
-    F --> G{"Đủ và đúng?"}
-    G -->|"Chưa"| H["Sửa/replay có kiểm soát"]
+    F --> G{"Complete and accurate?"}
+    G -->|"No"| H["Controlled repair/replay"]
     H --> F
-    G -->|"Rồi"| I["Chuyển read path sang v2"]
+    G -->|"Yes"| I["Switch read path to v2"]
 ~~~
 
-**Hai lời ghi vào hai partition/bảng không mặc nhiên tạo một transaction ACID toàn cục hoặc khả năng đọc nhất quán tức thời.** Khi một ghi thành công và ghi còn lại thất bại, cần cơ chế retry idempotent, outbox/event log, CDC hoặc reconciliation thích hợp với kiến trúc. Cẩn thận với:
+**Two writes to two partitions/tables do not form a global ACID transaction or guarantee instant read consistency.** When one write succeeds and the other fails, you need idempotent retries, an outbox/event log, CDC, or reconciliation suited to your architecture. Watch out for:
 
-- Mutation có TTL khác nhau ở bảng cũ/mới.
-- Delete/tombstone không được replay vào bảng mới.
-- Ghi đến từ nhiều phiên bản service trong cùng thời gian deploy.
-- Write timestamp và thứ tự cập nhật: dữ liệu backfill cũ không được ghi đè bản cập nhật mới một cách ngoài ý muốn.
-- Retry sau timeout: timeout không chứng minh mutation chưa áp dụng; cần xử lý idempotency.
+- Mutations carrying different TTLs across old and new tables.
+- Deletes/tombstones failing to replay into the new table.
+- Concurrent writes from multiple service versions during deployment.
+- Write timestamps and update ordering: stale backfill data must not unintentionally overwrite newer updates.
+- Retries after timeouts: a timeout does not prove the mutation was unapplied; handle idempotency explicitly.
 
-Khi đọc từ bảng mới, kiểm thử **thứ tự clustering, partition bucket, paging**, độ đầy đủ của dữ liệu và consistency của các request thực tế. Chỉ xóa bảng cũ khi đủ bằng chứng và đã qua cửa sổ rollback.
+When reading from the new table, test **clustering order, partition buckets, paging**, data completeness, and consistency on realistic traffic. Drop the old table only with sufficient evidence and after the rollback window expires.
 
-### 9.4. Giữ hợp đồng API trong quá trình nâng schema
+### 9.4. Preserving API Contracts During Schema Upgrades
 
-Ví dụ kết quả API đơn hàng có thể cần duy trì:
+For instance, an order API payload may need to preserve:
 
 ~~~json
 {
@@ -498,28 +498,28 @@ Ví dụ kết quả API đơn hàng có thể cần duy trì:
 }
 ~~~
 
-Khi dữ liệu cũ chưa có `note`, contract có thể quy định trường là `null` hoặc bỏ qua trường, nhưng **phải nhất quán** giữa code cũ và mới trong giai đoạn triển khai. Đừng để migration schema vô tình biến “bản ghi không tồn tại” thành “trường tùy chọn chưa được nạp” hoặc ngược lại.
+When legacy records lack `note`, the contract can specify `null` or omit the field, but behavior **must stay consistent** across old and new code during rollout. Never let a schema migration accidentally turn "record does not exist" into "optional field not populated" or vice versa.
 
-## 10. Kiểm thử ma trận qua Testcontainers và cluster đại diện
+## 10. Matrix Testing via Testcontainers and Representative Clusters
 
-### 10.1. Tạo các job ma trận độc lập
+### 10.1. Creating Independent Matrix Jobs
 
-Một bảng CI hữu ích (minh họa):
+A useful CI matrix (illustrative):
 
-| Job | Client app | Cassandra | Mục tiêu |
+| Job | Client App | Cassandra | Goal |
 |---|---|---|---|
-| Baseline | Build cũ | Server cũ | Ghi bằng chứng hành vi trước khi đổi |
-| Target/current server | Build mới | Server cũ | Bảo đảm ứng dụng có thể rollout trước server |
-| Target/target server | Build mới | Server mục tiêu | Bảo đảm hoạt động sau nâng server |
-| Old app/new schema | Build cũ | Server với schema expand | Kiểm tra mixed app versions |
-| New app/old data | Build mới | Dữ liệu cũ + schema mới | Kiểm tra backward data compatibility |
-| Rolling state | Build mới và cũ | Cluster mixed version **nếu hỗ trợ** | Kiểm tra trạng thái chuyển tiếp |
+| Baseline | Old build | Old server | Record baseline behavior before changes |
+| Target/current server | New build | Old server | Confirm app can roll out ahead of server |
+| Target/target server | New build | Target server | Confirm operation after server upgrade |
+| Old app/new schema | Old build | Server with expanded schema | Verify mixed app versions |
+| New app/old data | New build | Legacy data + new schema | Verify backward data compatibility |
+| Rolling state | New and old builds | Mixed-version cluster **if supported** | Test transitional cluster states |
 
-Với job CRUD đơn giản, một Cassandra Testcontainers có thể đủ để xác minh entity/repository/`CassandraTemplate`. Nhưng để kiểm tra **RF=3, `LOCAL_QUORUM`, mixed-version cluster, topology và p99**, cần môi trường nhiều node đáp ứng cấu hình production; Testcontainers đơn node **không chứng minh** điều đó.
+For basic CRUD validation, a single-node Cassandra Testcontainers instance can verify entities/repositories/`CassandraTemplate`. However, testing **RF=3, `LOCAL_QUORUM`, mixed-version clusters, topology, and p99** requires a multi-node environment matching production; single-node Testcontainers **does not prove** those behaviors.
 
-### 10.2. Ví dụ smoke test connection + CQL bằng Spring
+### 10.2. Spring Connection + CQL Smoke Test Example
 
-Mẫu Java dưới dùng Spring Boot test, Java Driver 4.x và JUnit 5. Chạy với cấu hình Cassandra test được cấp động bên ngoài test (Testcontainers, test environment hoặc CI). Test không hard-code user/password hoặc endpoint production:
+The Java snippet below uses Spring Boot test, Java Driver 4.x, and JUnit 5. Run it with Cassandra test settings injected externally (Testcontainers, test environment, or CI). Tests never hard-code credentials or production endpoints:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -548,27 +548,27 @@ class CassandraUpgradeSmokeTest {
 }
 ~~~
 
-Kiểm tra bean được tạo và `system.local` đọc được chỉ là **smoke test**. Nó chưa chứng minh business CQL, schema mapping, paging/consistency hoặc hiệu năng hoạt động đúng. Hãy bổ sung CRUD round-trip và kiểm tra kết quả trên **cùng fixture** ở tất cả ô của ma trận.
+Checking bean creation and reading `system.local` is only a **smoke test**. It does not verify business CQL, schema mappings, paging/consistency, or performance. Add CRUD round-trips and verify outputs against the **same fixture** across every matrix cell.
 
-### 10.3. Contract tests tối thiểu cho Spring Data Cassandra
+### 10.3. Minimum Contract Tests for Spring Data Cassandra
 
-| Nhóm | Tình huống cần có | Assertion |
+| Group | Scenarios Required | Assertions |
 |---|---|---|
-| Mapping | Đọc row cũ; insert/update row mới; nullable/UDT/date | Giá trị đúng, không mất cột, không lỗi codec |
-| Repository | `findById`, derived/`@Query`, custom repository | Trả đúng record, số record, thứ tự |
-| Template/CQL | `CassandraTemplate`, `CqlTemplate`, prepared CQL | Bind đúng param và cột/table |
-| Partition key | Partition đơn/tổng hợp, clustering order | Query hợp lệ, không full scan ngoài ý muốn |
-| Consistency | `LOCAL_ONE`/`LOCAL_QUORUM` theo yêu cầu | Response và lỗi hợp đồng ở topology thích hợp |
-| Paging | Page đầu và page sau, page size, thứ tự | Không mất/trùng row; xử lý state đúng |
-| Error handling | Read/write timeout, unavailable, auth/TLS lỗi | Cause không bị nuốt, retry đúng điều kiện |
-| Migration | Code cũ/new + data cũ/new + schema expand | Tương thích trong giai đoạn mixed |
-| Performance | p95/p99, throughput, retry count, GC | Không vượt regression budget |
+| Mapping | Reading legacy rows; inserting/updating new rows; nullable/UDT/date | Exact values, no missing columns, zero codec errors |
+| Repository | `findById`, derived/`@Query`, custom repositories | Right records, counts, sort order |
+| Template/CQL | `CassandraTemplate`, `CqlTemplate`, prepared CQL | Correct parameter binding and columns/tables |
+| Partition key | Single/composite partitions, clustering order | Valid queries, zero unintended full scans |
+| Consistency | `LOCAL_ONE`/`LOCAL_QUORUM` as configured | Responses and error contracts on appropriate topology |
+| Paging | First and subsequent pages, page size, ordering | Zero dropped/duplicate rows; proper state handling |
+| Error handling | Read/write timeouts, unavailable, auth/TLS failures | Root causes preserved, retries gated properly |
+| Migration | Old/new code + old/new data + expanded schema | Compatibility during mixed states |
+| Performance | p95/p99, throughput, retry counts, GC | Within regression budget |
 
-**Paging state không nên được xem là token dùng được vô thời hạn qua mọi lần thay đổi query, schema và Driver.** Hợp đồng API phải xác định phiên bản/cách hết hạn hoặc tạo lại cursor khi thay đổi không tương thích. Test phải trả lời điều gì xảy ra với một cursor cũ sau khi deploy.
+**Paging state must not be treated as an indefinitely valid token across query, schema, and Driver upgrades.** API contracts must define cursor versioning/expiration or regeneration on incompatible changes. Tests must answer what happens to an in-flight legacy cursor right after deployment.
 
-### 10.4. So sánh performance trước và sau
+### 10.4. Comparing Performance Before and After
 
-Ở cùng workload và dữ liệu đại diện, ghi:
+Under identical workloads and representative data, record:
 
 ~~~text
 Build/version matrix ID: ...
@@ -583,138 +583,138 @@ Cassandra pending tasks / compaction / GC: ...
 Schema hash and test dataset: ...
 ~~~
 
-Không kết luận bản mới “tốt hơn” chỉ vì latency của request thành công giảm trong khi nhiều request đã timeout. Đo **cả tỷ lệ lỗi, retry và p99**; giữ cùng RF/CL, page size, partition distribution, network và dữ liệu khi so sánh.
+Never conclude the new version is "faster" just because successful-request latency dropped while timed-out requests climbed. Measure **error rates, retries, and p99 together**; hold RF/CL, page sizes, partition distribution, network, and dataset constant when comparing.
 
-## 11. Triển khai có canary và điểm dừng
+## 11. Canary Rollouts and Stop Gates
 
-Một đợt nâng ứng dụng và Cassandra nên có **tiêu chí go/no-go đo được**. Ví dụ giả định:
+An application and Cassandra upgrade should define **measurable go/no-go criteria**. Illustrative example:
 
-| Giai đoạn | Điều kiện tiếp tục | Khi không đạt |
+| Stage | Criteria to Proceed | If Criteria Fail |
 |---|---|---|
-| Build + tests | Compile, unit, integration, contract PASS | Sửa dependency/API |
-| Canary 5% | Không tăng lỗi auth/TLS/CQL; p99 trong ngân sách | Dừng rollout và quay image |
-| Canary 25% | So khớp dữ liệu, retry và latency ổn định | Giảm traffic, điều tra |
-| Deploy toàn ứng dụng | Hệ thống cũ/mới cùng đọc dữ liệu được | Rollback app nếu schema còn tương thích |
-| Bắt đầu server upgrade | Cluster khỏe, backup được kiểm tra, client PASS | Hoãn upgrade node |
-| Sau mỗi node | Replica/CL phục vụ, SLO ổn | Dừng, xử lý theo runbook |
-| Kết thúc schema migration | Backfill/reconciliation đạt ngưỡng | Tiếp tục dual-read/dual-write; chưa xóa bảng cũ |
+| Build + tests | Compile, unit, integration, and contract tests PASS | Fix dependencies/APIs |
+| Canary 5% | No rise in auth/TLS/CQL errors; p99 within budget | Halt rollout and revert image |
+| Canary 25% | Data parity, retries, and latency stay stable | Reduce traffic, investigate |
+| Full app deploy | Old and new systems read data cleanly | Roll back app if schema remains compatible |
+| Start server upgrade | Cluster healthy, backups verified, client matrix PASS | Postpone node upgrade |
+| After each node | Replicas/CL healthy, SLOs stable | Pause, follow runbook |
+| End schema migration | Backfill/reconciliation hits threshold | Keep dual-read/dual-write; do not drop old table |
 
-Các tỷ lệ và ngưỡng ở đây chỉ là **mẫu quy trình**, không phải SLO chung. Mỗi hệ thống cần định nghĩa p99, error budget, thời gian ổn định và người có quyền dừng rollout.
+Percentages and thresholds here are **workflow templates**, not universal SLOs. Each system must define its own p99 targets, error budgets, soak durations, and rollback authority.
 
-### 11.1. Phân biệt rollback và roll-forward
+### 11.1. Distinguishing Rollback vs. Roll-Forward
 
-| Phạm vi thay đổi | Khả năng trở lại trạng thái cũ | Điều kiện |
+| Scope of Change | Ability to Revert to Old State | Conditions |
 |---|---|---|
-| Boot/Spring Data/Driver, không đổi schema | Thường dễ hơn: redeploy image cũ | Driver cũ vẫn tương thích server và dữ liệu |
-| Thêm cột nullable | Thường vẫn hỗ trợ code cũ | Code cũ không giả định cột không tồn tại theo cách gây lỗi |
-| Bảng mới + dual write | Có thể chuyển read path về bảng cũ khi còn đồng bộ | Dữ liệu cũ vẫn đầy đủ; có đối soát |
-| Xóa/đổi cột không tương thích | Khó hoặc không khả thi bằng image rollback | Cần kế hoạch phục hồi dữ liệu/schema |
-| Cassandra server + SSTable/schema thay đổi | Phụ thuộc đường nâng và định dạng dữ liệu | Runbook chính thức/restore; không tự downgrade binary |
+| Boot/Spring Data/Driver only, no schema change | Usually simpler: redeploy old image | Old Driver stays compatible with server and data |
+| Added nullable column | Usually still supports old code | Old code does not break on extra column |
+| New table + dual-write | Can route reads back to old table while synced | Old data stays complete and reconciled |
+| Dropped/incompatible column change | Hard or impossible via image rollback alone | Requires data/schema recovery plan |
+| Cassandra server + SSTable/schema format changes | Depends on upgrade path and data format | Official runbook/restore; never casually downgrade binaries |
 
-Không gọi việc “đổi lại dependency version” là một kế hoạch rollback hoàn chỉnh nếu dữ liệu hoặc schema đã biến đổi.
+Never call "reverting a dependency version" a complete rollback plan if data or schemas have already mutated.
 
-## 12. Các lỗi nâng cấp thường gặp
+## 12. Common Upgrade Failures
 
-| Triệu chứng | Nguồn cần kiểm tra trước | Hướng xử lý |
+| Symptom | Where to Check First | Remediation |
 |---|---|---|
-| `NoSuchMethodError` khi start | Spring/Driver jar conflict trong runtimeClasspath | Kiểm tra BOM và dependencyInsight/tree |
-| `ClassNotFoundException` cho `com.datastax.driver.core.*` | Mã còn dùng API Driver 3.x | Chuyển sang Driver 4 `CqlSession` và API tương ứng |
-| Session không kết nối node | Endpoint, local DC, TLS/auth, protocol | Xem Driver cause theo node; so server/Driver config |
-| `InvalidQueryException` sau nâng | CQL, schema/keyspace, tính năng mới | Kiểm tra DDL và query shape; không retry lỗi schema |
-| Entity thiếu cột hoặc sai kiểu | Mapping/codec/UDT/nullable | So row cũ mới, converter, annotation |
-| Bảng có thêm cột nhưng code cũ lỗi | Contract không thật sự backward-compatible | Điều chỉnh expand step và code đọc |
-| Paging trả thiếu/trùng row | Query order, cursor/page state, dữ liệu thay đổi | Kiểm tra paging contract, clustering và consistency |
-| p99 tăng mạnh sau nâng Driver | Retry/default timeout, pool, protocol, workload, hot keys | So metric Driver và server dưới cùng tải |
-| `UnavailableException` khi nâng node | RF/CL, replica down, thiếu capacity | Dừng upgrade node; kiểm tra quorum/topology |
-| Chạy lại app cũ vẫn lỗi | Server/schema đã đổi không tương thích | Dùng runbook dữ liệu/server, không chỉ image rollback |
+| `NoSuchMethodError` on startup | Spring/Driver JAR conflicts in `runtimeClasspath` | Inspect BOM and `dependencyInsight`/tree |
+| `ClassNotFoundException` for `com.datastax.driver.core.*` | Code still uses Driver 3.x API | Migrate to Driver 4 `CqlSession` and corresponding APIs |
+| Session fails to connect to nodes | Endpoints, local DC, TLS/auth, protocol | Inspect per-node Driver causes; compare server/Driver configs |
+| `InvalidQueryException` post-upgrade | CQL, schema/keyspace, newer features | Check DDL and query shapes; never retry schema errors |
+| Entity missing column or type mismatch | Mappings/codecs/UDTs/nullability | Compare old/new rows, converters, annotations |
+| Column added to table yet old code fails | Contract not truly backward-compatible | Adjust expand step and reader behavior |
+| Paging drops or duplicates rows | Query order, cursor/page state, concurrent mutations | Verify paging contract, clustering, and consistency |
+| Sharp p99 spike after Driver upgrade | Retries/default timeouts, pools, protocol, workload, hot keys | Compare Driver and server metrics under identical load |
+| `UnavailableException` during node upgrade | RF/CL, downed replicas, capacity shortfall | Halt node upgrade; inspect quorum/topology |
+| Reverting to old app still fails | Server/schema changed incompatibly | Follow data/server runbook, not just image rollback |
 
-## 13. Ví dụ end-to-end: nâng ứng dụng rồi Cassandra
+## 13. End-to-End Example: Upgrading the Application, Then Cassandra
 
-Giả sử dịch vụ đơn hàng đang chạy một nhánh Spring Boot 3.5 và Cassandra 4.1, sau đó hướng đến Boot 4.0 và Cassandra 5.0. Đây là **kịch bản minh họa**, không phải đường nâng mặc định hoặc khẳng định mọi phiên bản patch có thể nâng trực tiếp:
+Suppose an order service runs on a Spring Boot 3.5 line and Cassandra 4.1, targeting Boot 4.0 and Cassandra 5.0. This is an **illustrative scenario**, not a universal default path or claim that every patch version upgrades directly:
 
-**Pha A — Đổi ứng dụng, giữ server Cassandra 4.1:**
+**Phase A — Upgrade Application, Hold Cassandra Server at 4.1:**
 
-1. Chốt BOM 3.5.x hiện tại và 4.0.x đích, đối chiếu Spring Data/Driver trên dependency tree.
-2. Nâng Boot, sửa code/config và kiểm thử entity/repository/template/CQL.
-3. Chạy contract test trên Cassandra 4.1, gồm paging và TLS/auth.
-4. Canary, đo p99/timeout và kiểm tra dữ liệu, sau đó rolling deploy ứng dụng.
+1. Pin current 3.5.x and target 4.0.x BOMs; verify Spring Data/Driver on the dependency tree.
+2. Upgrade Boot, fix code/configs, and test entities/repositories/templates/CQL.
+3. Run contract tests against Cassandra 4.1, including paging and TLS/auth.
+4. Canary, watch p99/timeouts and verify data, then rolling-deploy the application.
 
-**Pha B — Nâng Cassandra server theo đường hỗ trợ:**
+**Phase B — Upgrade Cassandra Server Along Supported Path:**
 
-1. Xác nhận release notes của cặp server 4.1 → 5.0, JDK node và mixed-version requirements.
-2. Backup/restore drill, kiểm tra repair/replica/CL, chọn lịch nâng từng node.
-3. Khi mỗi node thay phiên bản, quan sát Driver, consistency, timeout, CQL và node health.
-4. Kết thúc quá trình, chạy contract, dữ liệu và soak benchmark trên Cassandra 5.0.
+1. Review release notes for 4.1 -> 5.0, node JDK, and mixed-version rules.
+2. Run backup/restore drills, check repairs/replicas/CL, and schedule node-by-node upgrades.
+3. As each node transitions, monitor Driver, consistency, timeouts, CQL, and node health.
+4. Afterward, run contract tests, data checks, and soak benchmarks on Cassandra 5.0.
 
-**Pha C — Triển khai tính năng schema mới (nếu cần):**
+**Phase C — Roll Out New Schema Features (If Needed):**
 
-1. Thêm cột hoặc tạo bảng read model mới, giữ code cũ còn chạy được.
-2. Backfill và dual-write được kiểm soát, đối soát dữ liệu.
-3. Chuyển read path và theo dõi kết quả/hiệu năng.
-4. Chỉ xóa nhánh dữ liệu cũ khi đã hết thời gian rollback và đủ điều kiện.
+1. Add columns or create new read-model tables while keeping old code operational.
+2. Run controlled backfill and dual-write, reconciling data.
+3. Switch the read path and monitor results/performance.
+4. Drop old data paths only after the rollback window ends and criteria pass.
 
-Việc **tách ba pha** giúp hạn chế nguyên nhân chồng chéo. Nếu tổ chức buộc triển khai gộp do ràng buộc kinh doanh, phải mở rộng ma trận để kiểm thử mọi trạng thái trung gian cần tồn tại và xác định điểm không thể quay lại.
+**Separating these three phases** isolates overlapping root causes. If business constraints force combining phases, expand the matrix to test every transitional state that must coexist and identify points of no return.
 
-## 14. Câu hỏi tình huống tự kiểm tra
+## 14. Self-Check Scenarios
 
-**Tình huống A — Mismatch dependency.** `pom.xml` dùng Boot 4.0.x nhưng vẫn pin Spring Data Cassandra 4.5.x và kéo Driver cũ để “giữ ổn định”. Dự án compile được. Có thể triển khai ngay?
+**Scenario A — Dependency mismatch.** `pom.xml` uses Boot 4.0.x yet pins Spring Data Cassandra 4.5.x and pulls an older Driver "for stability." The project compiles. Can you deploy right away?
 
-**Gợi ý:** Không. Đọc dependency tree và release notes; kiểm tra binary/API Spring Framework, Spring Data, Driver, sau đó chạy ma trận contract. Ưu tiên bộ dependency do Boot BOM quản lý trừ khi có override được kiểm chứng.
+**Hint:** No. Inspect the dependency tree and release notes; verify binary/API compatibility across Spring Framework, Spring Data, and Driver, then run the contract matrix. Prefer Boot BOM-managed versions unless a verified override is documented.
 
-**Tình huống B — Thương lượng protocol.** Driver mới khởi tạo `CqlSession` thành công với Cassandra 5.0. Vậy mọi feature Cassandra 5.0 đã tương thích Spring Data?
+**Scenario B — Protocol negotiation.** The new Driver initializes `CqlSession` cleanly against Cassandra 5.0. Are all Cassandra 5.0 features now compatible with Spring Data?
 
-**Gợi ý:** Không. Handshake chỉ chứng minh khả năng giao tiếp cơ bản. Cần kiểm tra CQL type/feature, codec, schema, mapping và workload thực.
+**Hint:** No. A handshake proves only basic transport communication. Verify CQL types/features, codecs, schemas, mappings, and realistic workloads.
 
-**Tình huống C — Rollback sau DDL.** Ứng dụng mới đã ngừng ghi bảng cũ, xóa bảng cũ và chuyển sang khóa phân vùng mới. Canary lỗi. Có thể chỉ redeploy image cũ?
+**Scenario C — Rollback after DDL.** The new app stopped writing the old table, dropped it, and moved to a new partition key. The canary fails. Can you simply redeploy the old image?
 
-**Gợi ý:** Không có bảo đảm. Image cũ cần bảng cũ và dữ liệu nhất quán. Cần kế hoạch restore/replay hoặc giữ bảng cũ trong giai đoạn expand-migrate trước khi contract.
+**Hint:** Not safely. The old image needs the old table and consistent data. Maintain a restore/replay plan or preserve the old table through expand-migrate before contracting.
 
-**Tình huống D — Server rolling upgrade.** Cluster RF=3, ứng dụng ghi `LOCAL_QUORUM`; hai replica của một tập partition đồng thời không sẵn sàng. Có nên tiếp tục nâng node khác vì Driver vẫn kết nối được vài node?
+**Scenario D — Server rolling upgrade.** An RF=3 cluster uses `LOCAL_QUORUM` writes; two replicas for a partition set become unavailable simultaneously. Should you keep upgrading other nodes because the Driver still reaches some nodes?
 
-**Gợi ý:** Không. Quorum và availability phải được đánh giá theo replica thực của partition. Dừng và khôi phục health trước khi tiếp tục.
+**Hint:** No. Quorum and availability must be evaluated per partition's actual replicas. Halt and restore cluster health before continuing.
 
-**Tình huống E — Paging.** Client giữ paging state tạo bởi truy vấn cũ rồi gửi sau khi code/schema/query thay đổi. Có thể chắc chắn dùng tiếp?
+**Scenario E — Paging.** A client holds a paging state created by an old query and submits it after code/schema/queries change. Can you safely reuse it?
 
-**Gợi ý:** Không. Paging state phụ thuộc query context và Driver/Cassandra; API cần hợp đồng cursor, version/expiry và test tương thích.
+**Hint:** No. Paging states depend on query context and Driver/Cassandra internals; APIs need cursor contracts, versioning/expiration, and compatibility tests.
 
-**Tình huống F — “Nhanh hơn” nhưng lỗi nhiều hơn.** Sau nâng, p99 request thành công giảm 20% nhưng timeout tăng từ 0,1% lên 3%. Nên chấp nhận?
+**Scenario F — "Faster" yet more errors.** After upgrading, successful-request p99 drops 20%, while timeouts climb from 0.1% to 3%. Should you accept it?
 
-**Gợi ý:** Không chỉ nhìn p99 của request thành công. So SLO/error budget, achieved throughput, retry, Driver và node metrics; kiểm tra request bị timeout đã bị loại khỏi mẫu đo latency hay chưa.
+**Hint:** Never evaluate only successful-request p99. Check SLOs/error budgets, achieved throughput, retries, and Driver/node metrics; confirm whether timed-out requests were excluded from latency histograms.
 
-## 15. Checklist nâng cấp theo ma trận
+## 15. Matrix-Based Upgrade Checklist
 
-- [ ] Có inventory version: Boot, Spring Framework/Data, Driver, JDK, Cassandra node, schema.
-- [ ] Đã lấy dependency mapping từ **BOM phiên bản cụ thể**, không tự đoán qua tên major.
-- [ ] Đã kiểm tra artifact groupId/namespace đúng Driver 4.x và không còn dependency 3.x.
-- [ ] Có ma trận client × Cassandra server × JDK × tính năng CQL thực sự sử dụng.
-- [ ] Release notes/migration guides của từng chặng đã được đọc, gồm phiên bản trung gian.
-- [ ] Cấu hình contact points, local DC, keyspace, auth/TLS, timeout, retry được kiểm tra sau nâng.
-- [ ] Entity mapping, partition/clustering keys, converters, repository và template có contract tests.
-- [ ] Dữ liệu cũ và mới, paging state, consistency và reactive behavior (nếu dùng) được kiểm tra.
-- [ ] Đã thử canary/mixed application, đối soát dữ liệu và đặt điều kiện go/no-go.
-- [ ] Cassandra upgrade có backup/restore drill, RF/CL health và runbook chính thức.
-- [ ] Schema dùng expand → migrate → contract; không xóa bảng/cột trước khi hết cửa sổ rollback.
-- [ ] Performance regression đo p95/p99, lỗi, retry, throughput và node metrics trên tải đại diện.
-- [ ] Rollback/roll-forward có điểm không thể đảo ngược và người chịu trách nhiệm rõ ràng.
-- [ ] Kết quả từng ô ma trận được lưu lại cùng version, dataset, commit và thời điểm chạy.
+- [ ] Inventoried versions: Boot, Spring Framework/Data, Driver, JDK, Cassandra nodes, and schema.
+- [ ] Pulled dependency mappings from the **exact BOM version**, never guessed from major names.
+- [ ] Verified Driver 4.x artifact groupId/namespaces with zero lingering 3.x dependencies.
+- [ ] Built matrix of client x Cassandra server x JDK x actual CQL features used.
+- [ ] Read release notes/migration guides for every hop, including intermediate versions.
+- [ ] Verified contact points, local DC, keyspace, auth/TLS, timeouts, and retries post-upgrade.
+- [ ] Covered entity mappings, partition/clustering keys, converters, repositories, and templates with contract tests.
+- [ ] Tested old and new data, paging states, consistency, and reactive behavior (if used).
+- [ ] Ran canary/mixed-application tests, reconciled data, and set go/no-go gates.
+- [ ] Prepared Cassandra upgrade with backup/restore drills, RF/CL health checks, and an official runbook.
+- [ ] Applied expand -> migrate -> contract for schemas; never dropped tables/columns before the rollback window closed.
+- [ ] Measured performance regressions across p95/p99, errors, retries, throughput, and node metrics under representative load.
+- [ ] Defined rollback/roll-forward points of no return and clear owners.
+- [ ] Recorded results per matrix cell alongside versions, datasets, commits, and timestamps.
 
-## 16. Tổng kết
+## 16. Summary
 
-Nâng **Spring Boot, Spring Data Cassandra, Java Driver và Apache Cassandra** là bài toán tương thích **nhiều lớp**. Boot BOM giúp chọn tập dependency Spring/Driver nhất quán; Driver native protocol quyết định khả năng giao tiếp với Cassandra; còn mapping entity, partition key, CQL, consistency và paging quyết định ứng dụng có tiếp tục trả dữ liệu đúng hay không.
+Upgrading **Spring Boot, Spring Data Cassandra, Java Driver, and Apache Cassandra** is a **multi-layer compatibility problem**. The Boot BOM aligns Spring and Driver dependencies; the Driver native protocol governs transport with Cassandra; and entity mappings, partition keys, CQL, consistency, and paging determine whether your app keeps returning accurate data.
 
-Hãy **khóa một bộ version cụ thể, xác minh dependency tree, chạy ma trận client × server, nâng ứng dụng trước khi thay đổi cluster khi phù hợp, và tách migration schema thành các bước có đối soát**. Một kế hoạch hoàn chỉnh còn cần canary, khả năng quan sát p99/timeout/retry, backup được thử phục hồi và rollback đúng mức độ biến đổi dữ liệu.
+**Lock down a concrete version set, verify the dependency tree, test the client x server matrix, upgrade applications ahead of the cluster when appropriate, and split schema migrations into reconciled steps.** A complete plan also requires canaries, p99/timeout/retry observability, restore-tested backups, and rollback matched to data mutation scope.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Boot 3.5 — Managed Dependency Coordinates](https://docs.spring.io/spring-boot/3.5/appendix/dependency-versions/coordinates.html)
 - [Spring Boot 4.0 — Managed Dependency Coordinates](https://docs.spring.io/spring-boot/4.0/appendix/dependency-versions/coordinates.html)
 - [Spring Boot — Managed Dependency Coordinates](https://docs.spring.io/spring-boot/appendix/dependency-versions/coordinates.html)
 - [Spring Boot — Upgrading](https://docs.spring.io/spring-boot/4.0/upgrading.html)
-- [Spring Data Cassandra — Dependencies và BOM](https://docs.spring.io/spring-data/cassandra/reference/data-commons/3.5/dependencies.html)
+- [Spring Data Cassandra — Dependencies and BOM](https://docs.spring.io/spring-data/cassandra/reference/data-commons/3.5/dependencies.html)
 - [Spring Data Cassandra — Migration Guides](https://docs.spring.io/spring-data/cassandra/reference/migration-guides.html)
 - [Apache Cassandra Java Driver — Native Protocol](https://apache.github.io/cassandra-java-driver/4.19.0/core/native_protocol/)
 - [Apache Cassandra Java Driver — Upgrade Guide](https://apache.github.io/cassandra-java-driver/4.19.0/upgrade-README/)
-- [Apache Cassandra — Download và các nhánh release](https://cassandra.apache.org/_/download.html)
+- [Apache Cassandra — Downloads and Release Branches](https://cassandra.apache.org/_/download.html)
 - [Apache Cassandra — New Features in 5.0](https://cassandra.apache.org/doc/stable/cassandra/new/)
 - [Apache Cassandra — Operating Cassandra](https://cassandra.apache.org/doc/stable/cassandra/managing/operating/index.html)
 - [Apache Cassandra — upgradesstables](https://cassandra.apache.org/doc/latest/cassandra/managing/tools/nodetool/upgradesstables.html)

@@ -1,36 +1,36 @@
-# Ràng buộc tham số SQL++ và kiểm soát trường sắp xếp động
+# SQL++ Parameter Binding and Controlling Dynamic Sort Fields
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Khi xây dựng tầng truy cập dữ liệu với **Spring Data Couchbase**, nhiều API cần cho người dùng **lọc đơn hàng, tìm kiếm trạng thái, chọn khoảng thời gian, sắp xếp và phân trang**. Đường truy cập này thường sử dụng **SQL++** (trước đây gọi là N1QL), được thực thi qua `CouchbaseRepository`, `CouchbaseTemplate` hoặc `com.couchbase.client.java.Cluster.query(...)`. Một chuỗi truy vấn được ghép trực tiếp từ tham số HTTP có thể khiến người dùng thay đổi ý nghĩa của câu lệnh, bỏ qua điều kiện lọc hoặc tiêu tốn quá nhiều tài nguyên.
+When building a data access layer with **Spring Data Couchbase**, many APIs let users **filter orders, search by status, pick date ranges, sort, and paginate**. This access path typically uses **SQL++** (formerly N1QL), executed through `CouchbaseRepository`, `CouchbaseTemplate`, or `com.couchbase.client.java.Cluster.query(...)`. A query string concatenated directly from HTTP parameters can allow callers to alter the meaning of the statement, bypass filter predicates, or consume excessive resources.
 
-Bài thuộc chương **Bảo mật** của module `SPRING_DATA_COUCHBASE` tập trung vào hai quyết định liên quan nhưng **không thể thay thế nhau**:
+This lesson in the **Security** chapter of the `SPRING_DATA_COUCHBASE` module focuses on two related decisions that **cannot replace each other**:
 
-1. **Ràng buộc tham số (parameter binding)** cho **giá trị** như `status`, `tenantId`, ngày bắt đầu/kết thúc, danh sách ID, `LIMIT`/`OFFSET`.
-2. **Allowlist cấu trúc câu truy vấn** cho **trường sắp xếp, hướng sắp xếp, tên collection và biểu thức SQL++**: không thể coi một string người dùng nhập là identifier an toàn chỉ bằng cách đưa nó vào `QueryOptions.parameters(...)`.
+1. **Parameter binding** for **values** such as `status`, `tenantId`, start/end dates, ID lists, and `LIMIT`/`OFFSET`.
+2. **Query structure allowlisting** for **sort fields, sort direction, collection names, and SQL++ expressions**: a user-supplied string cannot be treated as a safe identifier merely by placing it in `QueryOptions.parameters(...)`.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **SQL++ injection**, sai logic lọc và lạm dụng truy vấn nặng.
-- Sử dụng **named** và **positional parameters** của Couchbase Java SDK 3.x; giữ query statement cố định và dữ liệu tách riêng.
-- Viết `@Query` với `$1` hoặc `@Param` trong Spring Data Couchbase, không nhầm với string interpolation hay SpEL.
-- Xây dựng API sắp xếp động an toàn qua `enum`/mapping field → **SQL++ expression cố định**, kiểm tra `ASC`/`DESC` và nhiều tiêu chí.
-- Dùng `Sort`/`Pageable` ở repository **sau khi** đã chuyển tham số client thành một tập field được cho phép.
-- Giới hạn `LIMIT`, `OFFSET`, số field sort, chi phí truy vấn và điều kiện bảo vệ tenant; lựa chọn pagination có thứ tự ổn định.
-- Viết bài kiểm thử positive/negative để phát hiện injection ở cả giá trị và cấu trúc, không chỉ thử query “chạy được”.
-- Bổ sung **RBAC theo collection**, `readonly(true)`, chỉ mục và logging đã redact thành các lớp phòng vệ độc lập.
+- Distinguish **SQL++ injection**, filter logic bugs, and heavy-query resource abuse.
+- Use Couchbase Java SDK 3.x **named** and **positional parameters**; keep the query statement constant and data separate.
+- Write `@Query` with `$1` or `@Param` in Spring Data Couchbase without confusing them with string interpolation or SpEL.
+- Build a safe dynamic sorting API via an `enum`/field mapping → **fixed SQL++ expression**, validating `ASC`/`DESC` and multi-column sorting.
+- Pass `Sort`/`Pageable` to repositories **after** translating client parameters into an allowed set of fields.
+- Bound `LIMIT`, `OFFSET`, number of sort fields, query cost, and tenant guards; choose pagination with deterministic ordering.
+- Write positive/negative tests that catch injection in both values and structure, not merely tests showing a query "runs".
+- Layer **collection-scoped RBAC**, `readonly(true)`, indexes, and redacted logging as independent defenses.
 
-> **Bối cảnh:** Ví dụ dùng bucket `training`, scope `commerce`, collection `orders` trên Couchbase Server hỗ trợ scope/collection, và Spring Boot/Java SDK tương thích. Mọi document là dữ liệu giả. Chỉ dẫn về role Query Select, chỉ mục và khả năng thực thi phụ thuộc edition/plan; Community Edition có tập RBAC hạn chế. Nội dung này hướng dẫn **viết truy vấn phòng thủ** trong ứng dụng, không hướng dẫn khai thác hệ thống.
+> **Context:** Examples use bucket `training`, scope `commerce`, collection `orders` on Couchbase Server supporting scopes/collections, with compatible Spring Boot and Java SDK versions. All documents are synthetic data. Guidance on Query Select roles, indexes, and execution behavior depends on edition/plan; Community Edition has a restricted RBAC set. This content teaches **defensive query authoring** in applications, not system exploitation.
 
-## 1. Vì sao chỉ ràng buộc giá trị vẫn chưa đủ?
+## 1. Why Binding Values Alone Is Not Enough
 
-Hãy tưởng tượng endpoint:
+Imagine this endpoint:
 
 ```text
 GET /orders?status=NEW&sort=createdAt&direction=DESC&page=0&size=20
 ```
 
-Ứng dụng muốn thực thi ý nghĩa sau:
+The application intends to execute:
 
 ```sql
 SELECT META(o).id AS documentId, o.status, o.createdAt, o.total
@@ -40,45 +40,45 @@ ORDER BY o.createdAt DESC, META(o).id ASC
 LIMIT 20 OFFSET 0;
 ```
 
-Chỉ có một số thành phần thuộc **dữ liệu đầu vào**; phần còn lại thuộc **cấu trúc câu lệnh**:
+Only part of that query is **input data**; the rest is **statement structure**:
 
-| Thành phần | Ví dụ | Được bind làm parameter? | Phương pháp đúng |
+| Component | Example | Bindable as Parameter? | Right Approach |
 | --- | --- | --- | --- |
-| Giá trị lọc | `NEW` | **Có** | `WHERE o.status = $status` |
-| Khoảng giá trị | `startAt`, `endAt` | **Có** | `>= $from`, `< $to` và kiểm tra type |
-| Danh sách trạng thái | `["NEW","PAID"]` | **Có**, là JSON array | `o.status IN $statuses` |
-| Document key | `order::demo-1001` | **Có** | `USE KEYS $id` |
-| Giới hạn và độ dịch | `20`, `0` | **Có**, nếu vị trí hỗ trợ; dùng số nguyên | `LIMIT $limit OFFSET $offset` |
-| Field/biểu thức sắp xếp | `createdAt`, `total` | **Không dùng placeholder để thay trực tiếp identifier** | Allowlist client key → biểu thức SQL++ cố định |
-| Chiều sắp xếp | `ASC`, `DESC` | **Không** như keyword | Chọn token cố định sau khi validate/enum |
-| Tên bucket/scope/collection | `training.commerce.orders` | **Không** như tên keyspace trong `FROM` | Identifier do cấu hình tin cậy và allowlist quyết định |
-| Tùy chọn index/query hint | `USE INDEX` | Không chấp nhận raw text từ request | Cấu hình/SQL template tĩnh được review |
+| Filter value | `NEW` | **Yes** | `WHERE o.status = $status` |
+| Value range | `startAt`, `endAt` | **Yes** | `>= $from`, `< $to` plus type validation |
+| Status list | `["NEW","PAID"]` | **Yes**, as JSON array | `o.status IN $statuses` |
+| Document key | `order::demo-1001` | **Yes** | `USE KEYS $id` |
+| Limit and offset | `20`, `0` | **Yes**, where syntax permits; use integers | `LIMIT $limit OFFSET $offset` |
+| Sort field/expression | `createdAt`, `total` | **Do not use placeholders to swap identifiers directly** | Allowlist client key → fixed SQL++ expression |
+| Sort direction | `ASC`, `DESC` | **No** as keyword | Pick fixed token after validation/enum |
+| Bucket/scope/collection name | `training.commerce.orders` | **No** as keyspace name in `FROM` | Identifier determined by trusted config and allowlist |
+| Index/query hint | `USE INDEX` | Never accept raw text from requests | Static reviewed config/SQL template |
 
 ```mermaid
 flowchart LR
     REQ["HTTP request: status, sort, size"]
-    VALID["Validate kiểu, giới hạn, allowlist"]
-    VALUE["Giá trị -> QueryOptions.parameters"]
-    STRUCT["Sort key -> biểu thức SQL++ cố định"]
-    SQL["SQL++ template + tham số rời"]
+    VALID["Validate types, bounds, allowlist"]
+    VALUE["Values -> QueryOptions.parameters"]
+    STRUCT["Sort key -> fixed SQL++ expression"]
+    SQL["SQL++ template + separate parameters"]
     SDK["Java SDK -> Query Service"]
-    RBAC["Query Select chỉ trên orders"]
+    RBAC["Query Select on orders only"]
     REQ --> VALID
     VALID --> VALUE --> SQL
     VALID --> STRUCT --> SQL
     SQL --> SDK --> RBAC
 ```
 
-**Nguyên tắc ranh giới dữ liệu/cấu trúc:** Tất cả giá trị có nguồn từ request phải đi vào vị trí **giá trị** của parameterized query; mọi fragment ghép vào cú pháp SQL++ phải được chọn từ danh sách **chuỗi hằng do developer sở hữu**. Ngay cả khi người dùng gửi chuỗi trông giống tên field hoặc từ khóa hợp lệ, **không nối nguyên văn nó vào câu SQL++**.
+**Data/structure boundary principle:** All request-derived values go into **value positions** of a parameterized query; every fragment assembled into SQL++ syntax must come from **developer-owned constant strings**. Even if a caller sends a string resembling a valid field name or keyword, **never concatenate it verbatim into SQL++**.
 
-Nguồn: [Couchbase Java SDK — Parameterized Queries](https://docs.couchbase.com/java-sdk/current/howtos/sqlpp-queries-with-sdk.html), [SQL++ Query Concepts](https://docs.couchbase.com/server/current/n1ql/n1ql-intro/queriesandresults.html), [ORDER BY](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/orderby.html).
+Source: [Couchbase Java SDK — Parameterized Queries](https://docs.couchbase.com/java-sdk/current/howtos/sqlpp-queries-with-sdk.html), [SQL++ Query Concepts](https://docs.couchbase.com/server/current/n1ql/n1ql-intro/queriesandresults.html), [ORDER BY](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/orderby.html).
 
-## 2. SQL++ injection trông như thế nào?
+## 2. What Does SQL++ Injection Look Like?
 
-**Ví dụ code cần tránh**: một lập trình viên ghép status từ request thành SQL++:
+**Code pattern to avoid:** a developer concatenates status from a request into SQL++:
 
 ```java
-// KHÔNG LÀM: minh họa anti-pattern, không dùng trong ứng dụng.
+// DO NOT DO THIS: anti-pattern illustration, never use in applications.
 String statusFromHttp = request.getParameter("status");
 
 String sql = "SELECT META(o).id AS documentId, o.status " +
@@ -88,23 +88,23 @@ String sql = "SELECT META(o).id AS documentId, o.status " +
 cluster.query(sql);
 ```
 
-Nếu chuỗi đầu vào chứa ký tự quote và cú pháp SQL++, nó không còn là **giá trị của status**; một phần input có thể được parser xem là **toán tử/biểu thức SQL++**. Tùy cấu trúc query và quyền account, điều kiện lọc có thể bị thay đổi hoặc query có thể thất bại ngoài ý muốn. Đây là một lớp lỗi **SQL++ injection**.
+If the input string contains quotes and SQL++ syntax, it stops being the **value of status**; part of the input can be parsed as **SQL++ operators or expressions**. Depending on query structure and account permissions, filter predicates can be altered or the query can fail unexpectedly. This is a **SQL++ injection** vulnerability class.
 
-Các cách "sửa" sau **không đủ**:
+The following "fixes" are **insufficient**:
 
-- Thay ký tự `'` bằng `''` hay dùng backslash escape tự viết. Escape rules có thể phức tạp theo ngữ cảnh, JSON string, tên identifier và version.
-- Dùng `String.format`, template literals, string concatenation hoặc text block để ghép input vào query. Chúng **chỉ đổi cú pháp Java**, không bind parameter.
-- Dùng regex "chỉ chữ và số" cho mọi giá trị. Mã trạng thái là `NEW` nhưng tên khách hàng/ngày/ID có thể cần ký tự khác; chặn quá mức vẫn không tạo ra parameter binding.
-- Tắt lỗi parser hoặc retry với quyền Admin. Không bảo vệ khỏi injection và có thể mở rộng phạm vi thiệt hại.
-- Chỉ thêm `QueryOptions.readonly(true)`. Readonly hạn chế side effects của query nhưng không ngăn một điều kiện lọc bị thay đổi thành đọc dữ liệu ngoài dự kiến.
+- Replacing `'` with `''` or writing custom backslash escaping. Escaping rules vary across contexts, JSON strings, identifiers, and versions.
+- Using `String.format`, template strings, concatenation, or text blocks to assemble input into queries. They **only change Java syntax**, not parameter binding.
+- Applying an "alphanumeric only" regex to every value. Status codes are `NEW`, yet customer names, dates, or IDs may need other characters; over-blocking still does not create parameter binding.
+- Suppressing parser errors or retrying as Admin. Does not prevent injection and widens blast radius.
+- Adding only `QueryOptions.readonly(true)`. Readonly restricts query side effects yet does not prevent a filter predicate from being altered to read unintended data.
 
-**Phân biệt hai nguy cơ:** SQL++ injection có thể thay đổi ý nghĩa câu lệnh. Ngay cả query được parameterize đúng vẫn có thể bị **lạm dụng tài nguyên**, ví dụ người dùng yêu cầu hàng triệu rows, một `LIKE` quá rộng, sorting thiếu index hoặc offset cực lớn. Vì vậy bài này dùng **binding + allowlist + giới hạn chi phí + RBAC**.
+**Distinguish two risks:** SQL++ injection can alter statement semantics. Even properly parameterized queries can suffer **resource abuse**—for instance, a caller requesting millions of rows, an overly broad `LIKE`, unindexed sorting, or huge offsets. Thus this lesson combines **binding + allowlisting + cost limits + RBAC**.
 
-## 3. Couchbase Java SDK: named parameters
+## 3. Couchbase Java SDK: Named Parameters
 
-Java SDK 3.x hỗ trợ `QueryOptions.parameters(JsonObject)` với **named placeholders** bắt đầu bằng `$` trong SQL++.
+Java SDK 3.x supports `QueryOptions.parameters(JsonObject)` with **named placeholders** prefixed by `$` in SQL++.
 
-### 3.1. Ví dụ hoàn chỉnh cho tìm kiếm đơn hàng
+### 3.1. Complete Example for Searching Orders
 
 ```java
 package com.example.orders;
@@ -155,15 +155,15 @@ public final class OrderQueries {
 }
 ```
 
-**Dấu hiệu quan trọng:** SQL++ có `$status` và `$limit`, còn Java object có keys `"status"` và `"limit"` **không thêm `$`**. Query statement là hằng số; SDK gửi các giá trị JSON **tách** với câu lệnh, Query Service không parser nội dung `status` như cấu trúc truy vấn.
+**Key observation:** SQL++ contains `$status` and `$limit`, while the Java `JsonObject` uses keys `"status"` and `"limit"` **without the `$`**. The query statement is a constant; the SDK sends JSON values **separately** from the statement, so the Query Service never parses `status` contents as query syntax.
 
-Trong dự án Spring Boot, inject `Cluster` do framework quản lý qua constructor, không tạo `Cluster.connect(...)` trong từng request. Ví dụ cố định bucket lab `training`. Khi dùng staging/prod, tên bucket phải do **cấu hình triển khai đáng tin** lựa chọn, tuyệt đối không lấy từ query parameter của HTTP request.
+In a Spring Boot project, constructor-inject the framework-managed `Cluster` rather than calling `Cluster.connect(...)` per request. This example hardcodes lab bucket `training`. For staging/prod, the bucket name must come from **trusted deployment configuration**, never from an HTTP query parameter.
 
-**Phụ thuộc dữ liệu:** ví dụ muốn sắp xếp theo `createdAt`; document phải có field này với kiểu đồng nhất (ví dụ ISO-8601 UTC chuẩn hóa). Nếu dữ liệu seed hiện không có `createdAt`, query vẫn có thể chạy nhưng kết quả sắp xếp không có ý nghĩa như kỳ vọng. Bài tập có thể thêm field vào **fixture test**, không sửa dữ liệu production.
+**Data dependency:** the example sorts by `createdAt`; documents must carry this field with a consistent type (such as normalized ISO-8601 UTC). If existing seed data lacks `createdAt`, the query may still execute yet produce unexpected sort ordering. Exercises can add the field to **test fixtures** without altering production data.
 
-### 3.2. Bind nhiều giá trị, JSON array và range
+### 3.2. Binding Multiple Values, JSON Arrays, and Ranges
 
-Ví dụ đoạn method có sẵn `cluster`:
+Snippet inside a method with `cluster` available:
 
 ```java
 var params = JsonObject.create()
@@ -185,25 +185,25 @@ var result = cluster.query("""
         .readonly(true));
 ```
 
-**Kiểm tra ngữ nghĩa trước khi bind:** `minTotal`/`maxTotal` phải là số và `minTotal <= maxTotal`, `statuses` phải có số lượng phần tử giới hạn và chỉ chứa status cho phép. Parameterized query bảo vệ cú pháp, **không tự đảm bảo các giá trị hợp lệ theo nghiệp vụ**.
+**Semantic validation before binding:** `minTotal`/`maxTotal` must be numbers with `minTotal <= maxTotal`, and `statuses` must be bounded in size and contain only allowed statuses. Parameterized queries protect syntax, **not business-level value validity**.
 
-### 3.3. Không nối tên keyspace dù values đã bind
+### 3.3. Never Concatenate Keyspace Names Even When Values Are Bound
 
-**Sai**:
+**Wrong:**
 
 ```java
-// Không bao giờ lấy keyspace raw từ người dùng HTTP.
+// Never take a raw keyspace from HTTP user input.
 String fromHttp = request.getParameter("collection");
 String sql = "SELECT o.* FROM " + fromHttp + " AS o WHERE o.status = $s";
 ```
 
-**Đúng về kiến trúc:** Danh tính ứng dụng có quyền trên một keyspace cụ thể. Nếu hệ thống thực sự cho chọn dữ liệu từ nhiều keyspace, dùng **enum/mapping được review** giữa tên công khai và **identifier canonical** trong cấu hình; người dùng chỉ chọn một enum hợp lệ. **Không** tạo string backtick bằng cách escape tùy tiện từ input người dùng rồi coi đó là an toàn.
+**Architecturally right:** The application identity holds permissions on a specific keyspace. If a system genuinely selects among multiple keyspaces, use a **reviewed enum/mapping** from public names to **canonical identifiers** in configuration; callers only choose a valid enum. **Never** wrap arbitrary user input in backticks and call it safe.
 
-Nguồn: [Couchbase Java SDK — SQL++ Query and Parameters](https://docs.couchbase.com/java-sdk/current/howtos/sqlpp-queries-with-sdk.html).
+Source: [Couchbase Java SDK — SQL++ Query and Parameters](https://docs.couchbase.com/java-sdk/current/howtos/sqlpp-queries-with-sdk.html).
 
-## 4. Positional parameters, binding và giới hạn cú pháp
+## 4. Positional Parameters, Binding, and Syntax Limits
 
-Ngoài named parameters, Java SDK có `QueryOptions.parameters(JsonArray)` với vị trí `?` (hoặc `$1`, `$2` tùy cú pháp). Ví dụ:
+Alongside named parameters, the Java SDK supports `QueryOptions.parameters(JsonArray)` with `?` (or `$1`, `$2` depending on syntax). Example:
 
 ```java
 import com.couchbase.client.java.json.JsonArray;
@@ -219,40 +219,40 @@ var result = cluster.query(
 );
 ```
 
-**Không trộn thứ tự:** `JsonArray` cung cấp lần lượt `status`, `minTotal`, `limit`. Thêm điều kiện ở đầu query mà quên cập nhật mảng có thể đổi nghĩa lọc nhưng **không phải injection**. Với query phức tạp, named parameters dễ review hơn.
+**Do not mix up ordering:** `JsonArray` supplies `status`, `minTotal`, and `limit` in order. Adding a predicate earlier in the query without updating the array alters filter semantics (though it is **not injection**). For complex queries, named parameters are easier to review.
 
-| SQL++ fragment | Cách bind hợp lệ | Nhận xét |
+| SQL++ Fragment | Valid Binding | Notes |
 | --- | --- | --- |
-| `WHERE o.status = $status` | `JsonObject.put("status", "NEW")` | Value tách riêng. |
-| `WHERE META(o).id = $id` | `put("id", "order::demo-1001")` | Dữ liệu document ID. |
-| `USE KEYS $id` | `put("id", docId)` | Kiểm tra quyền trên collection thực tế. |
-| `LIMIT $limit OFFSET $offset` | `put("limit", 20).put("offset", 0)` | Bind số nguyên và giới hạn ở application. |
-| `ORDER BY $field` | **Không dùng để thay identifier động** | `$field` là một giá trị/biểu thức; không an toàn/không đúng nghĩa "sắp theo field chỉ định". |
-| `ORDER BY o.total $direction` | **Không** cho keyword `ASC`/`DESC` | Chọn một trong hai token cố định từ enum. |
-| `FROM $keyspace` | **Không** thay thế keyspace identifier | Sử dụng tên keyspace tĩnh/allowlist. |
-| `USE INDEX $index` | **Không** như tên index identifier | DDL/hints thuộc cấu trúc được duyệt. |
+| `WHERE o.status = $status` | `JsonObject.put("status", "NEW")` | Value kept separate. |
+| `WHERE META(o).id = $id` | `put("id", "order::demo-1001")` | Document ID data. |
+| `USE KEYS $id` | `put("id", docId)` | Still enforces permissions on actual collection. |
+| `LIMIT $limit OFFSET $offset` | `put("limit", 20).put("offset", 0)` | Bind integers and enforce bounds in app. |
+| `ORDER BY $field` | **Do not use to swap identifiers dynamically** | `$field` evaluates as a value/expression; neither safe nor "sort by named field". |
+| `ORDER BY o.total $direction` | **No** for `ASC`/`DESC` keywords | Pick one of the two fixed tokens from an enum. |
+| `FROM $keyspace` | **No** for replacing keyspace identifiers | Use static/allowlisted keyspace names. |
+| `USE INDEX $index` | **No** as an index identifier | DDL/hints belong in reviewed structure. |
 
-Không phải tất cả vị trí của cú pháp SQL++ chấp nhận parameter; một số vị trí sai trả `PlanningFailureException`. **Đừng thử né bằng cách nối raw input vào SQL++** khi placeholder không hoạt động; đó là dấu hiệu phải chuyển sang thiết kế allowlist/templates.
+Not every SQL++ syntactic position accepts a parameter; invalid positions throw `PlanningFailureException`. **Never work around a failing placeholder by concatenating raw input into SQL++**; that signals you must switch to allowlisting/templates.
 
-### 4.1. Query parameter không giống string escape
+### 4.1. Query Parameters Are Not String Escaping
 
-Ở dạng:
+In:
 
 ```sql
 WHERE o.status = $status
 ```
 
-Nếu `status` mang ký tự `'`, `--`, `;` hoặc token SQL++, SDK vẫn truyền một **JSON string value**. Query Service so sánh chính giá trị đó với field `status`. Có thể trả 0 row, nhưng input **không được nối lại vào statement để parse cú pháp**.
+If `status` contains `'`, `--`, `;`, or SQL++ tokens, the SDK still transmits a **JSON string value**. The Query Service compares that literal value against the `status` field. It may return 0 rows, yet the input is **never spliced into the statement for syntax parsing**.
 
-Không cố "sanitize" bằng cách loại bỏ mọi ký tự đặc biệt khỏi status; cách đúng là **validate domain** (ví dụ enum `NEW/PAID/CANCELLED`) **và bind parameter**. Đối với họ tên/địa chỉ cho phép nhiều Unicode, validate ngữ nghĩa/độ dài rồi bind, không tạo escape parser thủ công.
+Do not try to "sanitize" by stripping every special character from status; the proper approach is **domain validation** (e.g. enum `NEW/PAID/CANCELLED`) **plus parameter binding**. For names or addresses allowing broad Unicode, validate semantics/length and bind rather than writing a manual escape parser.
 
-### 4.2. LIKE và wildcard là một lớp khác
+### 4.2. `LIKE` and Wildcards Are Another Layer
 
-Một giá trị lọc `LIKE $pattern` được bind an toàn khỏi injection nhưng các ký tự pattern như `%`, `_` vẫn có **ý nghĩa wildcard** trong SQL++ tương ứng. Nếu user chỉ muốn tìm một chuỗi ký tự **literal**, ứng dụng phải định nghĩa chính sách escaping wildcard theo cú pháp `LIKE ... ESCAPE` của đúng Server version hoặc dùng kiểu tìm kiếm khác. Nếu người dùng được phép tìm wildcard, giới hạn độ dài/tần suất/chỉ mục để tránh những query tốn kém. **Binding không đồng nghĩa với vô hiệu hóa wildcard semantics.**
+A bound `LIKE $pattern` filter is safe from injection, yet pattern characters like `%` and `_` retain **wildcard semantics** in SQL++. If a caller only intends a **literal** substring search, the app must define wildcard escaping using `LIKE ... ESCAPE` for your Server version or choose another lookup style. If wildcard searches are permitted, cap length/rate/indexes to avoid expensive scans. **Binding does not disable wildcard semantics.**
 
-## 5. Tại sao `ORDER BY $field` không phải sắp xếp theo field động?
+## 5. Why `ORDER BY $field` Is Not Dynamic Field Sorting
 
-SQL++ cho phép `ORDER BY` theo một **biểu thức**; biểu thức đó có thể là tên field, phép tính hoặc alias đã xác định. Câu:
+SQL++ allows `ORDER BY` on an **expression**, which may be a field name, calculation, or defined alias. The query:
 
 ```sql
 SELECT META(o).id AS id, o.total
@@ -260,33 +260,33 @@ FROM `training`.`commerce`.`orders` AS o
 ORDER BY $sortField;
 ```
 
-với `sortField = "total"` **không biến chuỗi `"total"` thành tên thuộc tính `o.total`**. Nó được sử dụng như một **giá trị expression**. Nếu mọi document được sort theo cùng một giá trị hằng, thứ tự giữa các document vẫn có thể không được xác định; nó **không** tương đương `ORDER BY o.total`. Tương tự, `$direction` không phải vị trí cú pháp để truyền keyword `ASC` hoặc `DESC`.
+with `sortField = "total"` **does not turn `"total"` into attribute `o.total`**. It is evaluated as a **constant expression value**. When every document sorts by the exact same constant, relative ordering remains indeterminate; it is **not** equivalent to `ORDER BY o.total`. Likewise, `$direction` is not a valid syntactic slot for `ASC` or `DESC`.
 
-Đôi khi SQL++ hỗ trợ **dynamic field access** qua biểu thức phù hợp; tuy nhiên cho người dùng tùy ý chọn đường dẫn/biểu thức vẫn tạo nguy cơ dữ liệu bị lộ, query không dùng index hoặc chi phí bất thường. Trong các API công khai, **allowlist field** là hợp đồng bảo mật và hiệu năng rõ ràng hơn.
+While SQL++ can express **dynamic field access** via certain expressions, letting callers pick arbitrary paths or expressions still risks data leakage, index bypass, and runaway cost. In public APIs, a **field allowlist** provides a far clearer security and performance contract.
 
-### 5.1. Các anti-pattern của dynamic sort
+### 5.1. Dynamic Sort Anti-Patterns
 
 ```java
-// KHÔNG LÀM: sortColumn và direction đến từ HTTP request.
+// DO NOT DO THIS: sortColumn and direction come from the HTTP request.
 String sql = "SELECT o.* FROM `training`.`commerce`.`orders` AS o "
     + "ORDER BY o." + sortColumn + " " + direction;
 ```
 
-Các biểu hiện rủi ro:
+Failure modes:
 
-- Một sort key chứa dấu cách, dấu ngoặc, dấu phẩy hay SQL++ expression có thể thay đổi cấu trúc mà developer dự định.
-- Một field có thật nhưng **không được phê duyệt để sắp xếp** (ví dụ `customer.ssn`, dữ liệu bí mật hoặc array lớn) vẫn có thể bị sử dụng.
-- Một sort expression tính toán động có thể bỏ index và làm tăng CPU/memory, dẫn tới DoS logic.
-- Một `direction` tùy ý có thể thêm các clause hoặc expression ngoài `ASC`/`DESC`.
-- Nhiều sort key không giới hạn có thể tạo truy vấn khó kiểm soát.
+- A sort key containing spaces, parentheses, commas, or SQL++ expressions can alter the intended structure.
+- An existing yet **unapproved field** (such as `customer.ssn`, confidential data, or large arrays) can be sorted on.
+- A dynamically computed sort expression can bypass indexes and spike CPU/memory, causing logical DoS.
+- An arbitrary `direction` can inject clauses or expressions beyond `ASC`/`DESC`.
+- Unbounded multiple sort keys can produce unpredictable, costly queries.
 
-**Không giải quyết bằng cách thêm backtick quanh `sortColumn` do người dùng gửi.** Quoting identifier có thể xử lý một số tên hợp lệ, nhưng không quyết định field có **được phép công khai** hay có index/hiệu năng đáp ứng hay không. Đúng cách là **mapping public key → expression tĩnh**.
+**Do not "fix" this by wrapping user-supplied `sortColumn` in backticks.** Identifier quoting handles syntax for some valid names, yet does not decide whether a field is **approved for public exposure** or backed by indexes/performance budgets. The right fix is **mapping public keys → static expressions**.
 
-## 6. Java SDK: dynamic ORDER BY an toàn bằng enum và allowlist
+## 6. Java SDK: Safe Dynamic `ORDER BY` via Enum and Allowlist
 
-Ví dụ này cho phép client chọn đúng ba sort keys: `createdAt`, `total` và `status`. Mỗi lựa chọn được ánh xạ sang **fragment SQL++ cố định**; hướng sắp xếp chỉ có `ASC` hoặc `DESC`. Một điều kiện `tenantId` bắt buộc luôn được bind, không lấy từ query parameter do user tự khai.
+This example lets clients select among exactly three sort keys: `createdAt`, `total`, and `status`. Each maps to a **fixed SQL++ fragment**; sort direction is strictly `ASC` or `DESC`. A mandatory `tenantId` predicate is always bound from verified context, never taken from user query parameters.
 
-### 6.1. Mã Java hoàn chỉnh
+### 6.1. Complete Java Code
 
 ```java
 package com.example.orders;
@@ -301,7 +301,7 @@ import java.util.Set;
 
 public final class SafeOrderSearch {
 
-    // Chỉ developer có quyền thay đổi enum này trong code review.
+    // Only developers may change this enum under code review.
     enum SortField {
         CREATED_AT("o.createdAt"),
         TOTAL("o.total"),
@@ -360,7 +360,7 @@ public final class SafeOrderSearch {
             int page,
             int size) {
 
-        // verifiedTenantId do authentication/authorization layer xác định.
+        // verifiedTenantId is determined by the authentication/authorization layer.
         if (verifiedTenantId == null || verifiedTenantId.isBlank()) {
             throw new IllegalArgumentException("Missing tenant identity");
         }
@@ -379,7 +379,7 @@ public final class SafeOrderSearch {
         SortField field = SortField.fromPublicName(publicSortKey);
         Direction direction = Direction.fromPublicName(publicDirection);
 
-        // Chỉ nối những fragments được tạo từ enum nội bộ.
+        // Concatenate only fragments produced from internal enums.
         String sql = "SELECT META(o).id AS documentId, " +
             "o.tenantId, o.status, o.createdAt, o.total " +
             "FROM `training`.`commerce`.`orders` AS o " +
@@ -403,60 +403,60 @@ public final class SafeOrderSearch {
 }
 ```
 
-**Giải thích quyết định bảo mật:**
+**Security decisions explained:**
 
-1. `SortField.fromPublicName` chỉ cho **ba lựa chọn chính xác**; input có dấu chấm, dấu cách, expression, keyword hay field chưa được review đều bị từ chối trước khi query.
-2. `Direction` chỉ có `ASC` và `DESC`. `direction.name()` không thể chứa fragment do client tùy ý gửi.
-3. `WHERE o.tenantId = $tenantId` dùng **tenant identity từ server-side auth context**, không tin client khai `tenantId`.
-4. `status`, `tenantId`, `LIMIT` và `OFFSET` đều là **values**, được bind bằng `JsonObject`.
-5. `size <= 100` và `offset <= 10000` chặn các yêu cầu quá lớn. Những con số là **policy minh họa**, cần điều chỉnh theo SLA/chỉ mục và giám sát thực tế.
-6. `META(o).id ASC` tạo **tie-breaker ổn định** khi nhiều document có cùng total/createdAt/status.
-7. `readonly(true)` giúp SDK/Query Service xác định đây là query đọc; user vẫn cần Query Select trên collection, không nên có quyền quản trị hoặc SQL++ mutation nếu không dùng.
+1. `SortField.fromPublicName` permits **exactly three choices**; any input with dots, spaces, expressions, keywords, or unreviewed fields is rejected before querying.
+2. `Direction` allows only `ASC` and `DESC`. `direction.name()` cannot carry arbitrary client fragments.
+3. `WHERE o.tenantId = $tenantId` uses the **tenant identity from the server-side auth context**, never trusting client-supplied `tenantId`.
+4. `status`, `tenantId`, `LIMIT`, and `OFFSET` are all **values**, bound via `JsonObject`.
+5. `size <= 100` and `offset <= 10000` block oversized requests. These thresholds are **illustrative policies** to tune against real SLAs, indexes, and monitoring.
+6. `META(o).id ASC` provides a **deterministic tie-breaker** when multiple documents share the same total/createdAt/status.
+7. `readonly(true)` signals to the SDK and Query Service that this is a read-only query; the user still needs Query Select on the collection and should hold no admin or SQL++ mutation roles if unused.
 
-**Khả năng tương thích:** Ví dụ dùng Java 17+ (switch expression) và Couchbase Java SDK 3.x. Lớp này giả định **document test có `tenantId`, `createdAt`, `total`, `status`** với kiểu đúng. Nếu bộ dữ liệu học ban đầu chỉ có bốn document mẫu thiếu `tenantId`/`createdAt`, hãy **seed fixture riêng cho bài này** hoặc điều chỉnh model test có kiểm soát; không bỏ bộ lọc tenant ở production để “đủ rows”.
+**Compatibility:** This example uses Java 17+ (switch expressions) and Couchbase Java SDK 3.x. It assumes **test documents contain `tenantId`, `createdAt`, `total`, and `status`** with matching types. If an initial training dataset has only four sample documents missing `tenantId`/`createdAt`, **seed dedicated fixtures for this lesson** or adjust the test model carefully—never drop the tenant filter in production just to "get rows".
 
-### 6.2. Điều gì xảy ra khi user gửi sort không hợp lệ?
+### 6.2. What Happens When a Caller Sends an Invalid Sort?
 
-| Input publicSortKey | Input direction | Kết quả |
+| Input `publicSortKey` | Input `direction` | Outcome |
 | --- | --- | --- |
 | `createdAt` | `DESC` | `ORDER BY o.createdAt DESC, META(o).id ASC` |
 | `total` | `asc` | `ORDER BY o.total ASC, META(o).id ASC` |
 | `status` | `ASC` | `ORDER BY o.status ASC, META(o).id ASC` |
-| `customer.ssn` | `ASC` | **Rejected**: field không được cho phép. |
-| `total, o.status` | `DESC` | **Rejected**: không phải một public sort key hợp lệ. |
-| `total DESC` | `ASC` | **Rejected**: không phải sort key hợp lệ. |
-| `total` | `DESC NULLS LAST` | **Rejected**: direction không thuộc enum. |
-| `createdAt` | giá trị rỗng/null | **Rejected**, hoặc dùng default server-side đã được tài liệu hóa trước khi gọi hàm. |
+| `customer.ssn` | `ASC` | **Rejected**: field not allowlisted. |
+| `total, o.status` | `DESC` | **Rejected**: not a valid public sort key. |
+| `total DESC` | `ASC` | **Rejected**: not a valid sort key. |
+| `total` | `DESC NULLS LAST` | **Rejected**: direction not in enum. |
+| `createdAt` | empty/null value | **Rejected**, or apply documented server-side default prior to calling. |
 
-Trong REST API, trả **HTTP 400** kèm thông báo tổng quát kiểu “Unsupported sort field/direction”. Đừng echo nguyên chuỗi gây lỗi vào log không kiểm soát hoặc trả toàn bộ SQL++ statement/stack trace cho người dùng.
+In a REST API, return **HTTP 400** with a generic message such as "Unsupported sort field/direction". Never echo raw offending strings into uncontrolled logs or return full SQL++ statements or stack traces to callers.
 
-### 6.3. Nếu cần nhiều sort keys
+### 6.3. When Multiple Sort Keys Are Needed
 
-Thiết kế contract có dạng:
+Design a contract such as:
 
 ```text
 sort=createdAt:desc,total:asc
 ```
 
-Ở tầng controller/service, cần:
+At the controller/service layer:
 
-- Parse thành danh sách tối đa **2** (hoặc số nhỏ do sản phẩm quyết định).
-- Từ chối key không nằm trong allowlist và direction ngoài `ASC/DESC`.
-- Từ chối key lặp lại/không có direction nếu API yêu cầu; tránh sort list rất dài.
-- Với mỗi phần tử, ánh xạ sang **SQL++ expression cố định**, sau đó nối fragments từ enum và thêm `META(o).id ASC` làm tie-breaker cuối cùng nếu chưa có.
-- Giới hạn kết quả, request rate và timeout; index chỉ phục vụ một số thứ tự sắp xếp thường gặp.
+- Parse into a list of at most **2** (or a small product-defined limit).
+- Reject any key outside the allowlist and any direction other than `ASC/DESC`.
+- Reject duplicate keys or missing directions if required by API rules; prevent huge sort lists.
+- Map each item to a **fixed SQL++ expression**, join fragments from the enum, and append `META(o).id ASC` as the final tie-breaker if absent.
+- Bound result size, request rate, and timeouts; indexes only support a subset of common sort orders.
 
-**Không** viết `String.join(",", request.getParameter("sort"))`; việc ràng buộc giá trị `WHERE` đúng không bảo vệ một `ORDER BY` được ghép bằng raw string.
+**Never** write `String.join(",", request.getParameter("sort"))`; binding `WHERE` values properly does not protect an `ORDER BY` built from raw strings.
 
-### 6.4. Sort by JSON path và expression phức tạp
+### 6.4. Sorting by JSON Paths and Complex Expressions
 
-Nếu nghiệp vụ cần `customer.name` hoặc `LOWER(customer.name)`, thêm **một public alias** như `customerName` và ánh xạ nó sang expression SQL++ đã code review. Chỉ nên cho phép nếu dữ liệu đó **được phép công khai** và đã kiểm chứng chi phí query/index; không expose tùy ý đường JSON `a.b.c`, array path hay function name từ client. Sắp xếp trên dữ liệu thiếu thống nhất type có thể tạo thứ tự khó dự đoán; xem thêm `NULLS FIRST/LAST` theo SQL++ docs.
+If business logic needs `customer.name` or `LOWER(customer.name)`, introduce a **public alias** like `customerName` and map it to a code-reviewed SQL++ expression. Allow this only if the data is **safe to expose** and query/index costs are verified; never expose arbitrary JSON paths `a.b.c`, array paths, or function names from clients. Sorting across inconsistent field types can yield surprising orders; check `NULLS FIRST/LAST` in SQL++ docs.
 
-## 7. Spring Data Couchbase: repository, `@Query`, `Sort` và `Pageable`
+## 7. Spring Data Couchbase: Repositories, `@Query`, `Sort`, and `Pageable`
 
-Spring Data giúp viết query từ tên method hoặc annotation `@Query`. **Framework không miễn trách nhiệm kiểm tra tham số công khai.** Những giá trị lọc có thể được bind an toàn, nhưng một `Sort` do client tự dựng vẫn biểu diễn **lựa chọn cấu trúc** của query — phải giới hạn field và direction trước khi đưa vào repository.
+Spring Data generates queries from method names or `@Query` annotations. **The framework does not relieve you from validating public parameters.** Filter values can be bound safely, yet a client-constructed `Sort` still represents a **structural choice**—restrict fields and directions before passing it to repositories.
 
-### 7.1. Entity ánh xạ đúng collection
+### 7.1. Entity Mapped to the Right Collection
 
 ```java
 package com.example.orders;
@@ -487,9 +487,9 @@ public class Order {
 }
 ```
 
-Ở ví dụ này `@Scope` và `@Collection` xác định đường truy cập mặc định tới `commerce.orders`. Thuộc tính `spring.data.couchbase.bucket-name` phải trỏ đến bucket đã provision. **Annotation mapping không phải RBAC**; danh tính Couchbase của ứng dụng vẫn cần quyền thực tế.
+Here `@Scope` and `@Collection` direct default access to `commerce.orders`. `spring.data.couchbase.bucket-name` must point to the provisioned bucket. **Mapping annotations are not RBAC**; the application's Couchbase identity still needs actual permissions.
 
-### 7.2. Repository method và bind giá trị
+### 7.2. Repository Methods and Value Binding
 
 ```java
 package com.example.orders;
@@ -504,13 +504,13 @@ import org.springframework.data.repository.query.Param;
 
 public interface OrderRepository extends CouchbaseRepository<Order, String> {
 
-    // Derived query: Spring Data xây SQL++ theo tên method và bind status.
+    // Derived query: Spring Data builds SQL++ from the method name and binds status.
     List<Order> findByStatus(String status, Sort sort);
 
     Page<Order> findByStatus(String status, Pageable pageable);
 
-    // Inline query: $status là value placeholder.
-    // SpEL dưới đây lấy SELECT/FROM và type metadata do Spring Data quản lý.
+    // Inline query: $status is a value placeholder.
+    // The SpEL below pulls SELECT/FROM and type metadata managed by Spring Data.
     @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} " +
            "AND status = $status")
     List<Order> findByStatusInline(
@@ -518,30 +518,30 @@ public interface OrderRepository extends CouchbaseRepository<Order, String> {
 }
 ```
 
-**Tại sao `#{#n1ql.selectEntity}` và `#{#n1ql.filter}`?** Spring Data Couchbase có thể lưu metadata loại entity (`_class`) và dùng filter để chỉ trả document thuộc kiểu entity tương ứng. Nếu document được nhập thủ công không có metadata đó, inline query vẫn có thể trả rỗng dù status đúng. Đừng bỏ filter chỉ để test có rows mà chưa hiểu cơ chế ánh xạ; dùng fixture tạo từ repository hoặc mô hình phù hợp.
+**Why `#{#n1ql.selectEntity}` and `#{#n1ql.filter}`?** Spring Data Couchbase stores entity type metadata (`_class`) and filters on it so only documents of that entity class are returned. If manually inserted documents omit that metadata, inline queries can return empty results despite matching `status`. Do not strip the filter just to get rows without understanding the mapping model; use repository-saved fixtures or an explicit model.
 
-**Quan trọng về hai cú pháp:**
+**Important note on the two syntaxes:**
 
-| Cú pháp | Vai trò |
+| Syntax | Role |
 | --- | --- |
-| `$status` hoặc `$1` trong `@Query` | SQL++ parameter, value được bind từ method parameter. |
-| `@Param("status")` | Ghép tên tham số Java với named placeholder. |
-| `#{#n1ql.selectEntity}` | Spring Data SpEL tạo SELECT/FROM phù hợp entity mapping. |
-| `#{#n1ql.filter}` | Spring Data SpEL filter metadata entity. |
-| `#{[0]}` hoặc SpEL chèn text tùy biến | Có thể tạo **cấu trúc SQL++**; nếu lấy field/expression từ HTTP mà không allowlist, có nguy cơ injection. |
+| `$status` or `$1` in `@Query` | SQL++ parameter; value bound from method parameter. |
+| `@Param("status")` | Maps Java parameter name to named placeholder. |
+| `#{#n1ql.selectEntity}` | Spring Data SpEL generating SELECT/FROM for the mapped entity. |
+| `#{#n1ql.filter}` | Spring Data SpEL filtering entity type metadata. |
+| `#{[0]}` or arbitrary SpEL text insertion | Can build **SQL++ structure**; if fed un-allowlisted HTTP fields/expressions, creates injection risk. |
 
-Với `@Query`, chọn **named placeholders** hoặc **positional placeholders** theo một quy tắc rõ ràng; **đừng trộn** cả hai trong một query. Ví dụ tương đương một tham số:
+In `@Query`, consistently pick **named placeholders** or **positional placeholders**; **never mix** both in one query. Positional equivalent:
 
 ```java
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} AND status = $1")
 List<Order> findWithPositionalStatus(String status);
 ```
 
-`$1` trong Spring Data inline query là tham số method đầu tiên theo cách mapping mà framework hỗ trợ. **Không** thay nó bằng string concatenation hoặc SpEL text injection để xử lý special characters.
+`$1` in a Spring Data inline query refers to the first method parameter per framework mapping rules. **Never** replace it with string concatenation or SpEL text injection to handle special characters.
 
-### 7.3. Xây dựng `Sort` an toàn từ client
+### 7.3. Building a Safe `Sort` from Client Input
 
-Đặt việc chuyển đổi input thành entity property ở **service/controller boundary**:
+Place input-to-entity-property translation at the **service/controller boundary**:
 
 ```java
 package com.example.orders;
@@ -558,7 +558,7 @@ public final class SafeRepositorySort {
             throw new IllegalArgumentException("Sort is required");
         }
 
-        // Các giá trị dưới đây là entity property names, không phải raw SQL++.
+        // Values below are entity property names, not raw SQL++.
         String property = switch (publicField) {
             case "createdAt" -> "createdAt";
             case "total" -> "total";
@@ -579,7 +579,7 @@ public final class SafeRepositorySort {
 }
 ```
 
-Sử dụng:
+Usage:
 
 ```java
 Sort safeSort = SafeRepositorySort.fromClient(
@@ -588,11 +588,11 @@ Sort safeSort = SafeRepositorySort.fromClient(
 List<Order> orders = repository.findByStatus("NEW", safeSort);
 ```
 
-**Không viết `Sort.by(request.getParameter("sort"))` rồi tin rằng một instance `Sort` đã tự trở thành allowlist.** `Sort` biểu diễn property cần sắp xếp, nó không biết API nào được phép cho người dùng chọn. Framework có thể áp dụng những quy tắc xử lý riêng, nhưng bảo mật nghiệp vụ và ràng buộc chi phí vẫn phải nằm ở boundary code.
+**Do not write `Sort.by(request.getParameter("sort"))` and assume a `Sort` instance acts as an allowlist.** `Sort` represents a property to sort by; it does not know which fields your API permits callers to choose. The framework may apply its own formatting rules, yet business security and cost limits still belong in boundary code.
 
-Với entity có `@Field` đổi tên document property, **public API name**, **entity property** và **SQL++ field** có thể khác nhau. Duy trì mapping có kiểm thử: đừng đơn giản nối `o.` + tên entity property vào một custom query nếu không chắc field lưu trữ thực tế.
+When an entity uses `@Field` to rename a document property, the **public API name**, **entity property**, and **SQL++ field** can all differ. Maintain tested mappings: never blindly concatenate `o.` + entity property name into custom queries without verifying the stored field name.
 
-### 7.4. `Pageable` phải được tạo sau khi giới hạn kích thước
+### 7.4. Create `Pageable` Only After Bounding Sizes
 
 ```java
 import org.springframework.data.domain.Page;
@@ -612,33 +612,33 @@ var pageable = PageRequest.of(
 Page<Order> result = repository.findByStatus("NEW", pageable);
 ```
 
-**Tính đúng đắn về phân trang:** `Page` có thể cần **COUNT query** bổ sung, tăng tải khi collection lớn. `Slice` hoặc phân trang keyset có thể phù hợp hơn khi UI chỉ cần nút “Tiếp theo”. `OFFSET` rất lớn thường tốn kém, ngay cả khi đầu vào đã bind và không có SQL++ injection.
+**Pagination correctness:** `Page` may run an extra **COUNT query**, adding load on large collections. `Slice` or keyset pagination can fit better when the UI only needs a "Next" button. Huge `OFFSET` values are expensive even when inputs are bound and free of SQL++ injection.
 
-Đặc biệt khi **`@Query` dùng `Pageable` hoặc `Sort`**, tránh viết sẵn `ORDER BY`/`LIMIT`/`OFFSET` trong inline SQL++ rồi để Spring Data thêm lần nữa; tài liệu Spring Data Couchbase cảnh báo câu truy vấn có thể thành malformed. Hãy để framework thêm phần paging/sorting từ `Pageable` đã được kiểm soát, hoặc chuyển sang một **custom SDK query template** như mục 6 khi cần điều khiển SQL++ chính xác.
+Specifically, when **`@Query` uses `Pageable` or `Sort`**, avoid hardcoding `ORDER BY`/`LIMIT`/`OFFSET` inside inline SQL++ and letting Spring Data append them again; Spring Data Couchbase docs warn that doing so can produce malformed queries. Either let the framework append paging/sorting from a validated `Pageable`, or use a **custom SDK query template** like Section 6 when exact SQL++ control is needed.
 
-**Order ổn định:** Với pagination, nếu chỉ ORDER BY `createdAt` mà nhiều document có cùng giá trị, các trang có thể trùng/bỏ sót khi truy vấn riêng lẻ. Nếu cần paging ổn định, bổ sung một **thuộc tính unique, được mapping và cho phép** làm secondary sort; hoặc dùng custom SQL++ với `META(o).id` làm tie-breaker. Không giả định Spring Data `Sort.by("id")` luôn map thành `META().id` mà chưa kiểm chứng query sinh theo phiên bản.
+**Deterministic ordering:** For pagination, ordering solely by `createdAt` when many documents share timestamps can duplicate or skip rows across separate page requests. For stable paging, add a **unique, mapped, allowed attribute** as a secondary sort, or use custom SQL++ with `META(o).id` as tie-breaker. Do not assume Spring Data `Sort.by("id")` always maps to `META().id` without checking the generated query for your version.
 
-Nguồn: [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html), [Query Methods / Sort / Pageable](https://docs.spring.io/spring-data/couchbase/reference/repositories/query-methods-details.html), [@Query API](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/repository/Query.html).
+Source: [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html), [Query Methods / Sort / Pageable](https://docs.spring.io/spring-data/couchbase/reference/repositories/query-methods-details.html), [@Query API](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/repository/Query.html).
 
-## 8. Bảo vệ ranh giới tenant và quyền truy cập dữ liệu
+## 8. Protecting Tenant Boundaries and Data Access Permissions
 
-**Parameter binding bảo vệ cú pháp, không tự xác minh người dùng cuối được xem document nào.** Nếu collection `orders` chứa dữ liệu của nhiều tổ chức, `tenantId` là **điều kiện bắt buộc do server xác định**.
+**Parameter binding protects syntax; it does not verify which documents an end user may view.** If collection `orders` holds multiple organizations' data, `tenantId` is a **mandatory server-determined predicate**.
 
-### 8.1. Không lấy tenant tin cậy từ query parameter
+### 8.1. Never Trust `tenantId` from a Query Parameter
 
-**Sai:**
+**Wrong:**
 
 ```text
 GET /orders?tenantId=tenant-other&status=NEW
 ```
 
-Nếu backend dùng `request.getParameter("tenantId")` trực tiếp làm điều kiện lọc, câu SQL++ vẫn được bind an toàn nhưng có thể đọc dữ liệu **tenant khác** do lỗi authorization nghiệp vụ. Binding **không ngăn** một giá trị hợp lệ về cú pháp nhưng sai về quyền.
+If the backend feeds `request.getParameter("tenantId")` straight into the filter, the SQL++ query is safely bound yet can still read **another tenant's** data due to broken business authorization. Binding **cannot stop** a syntactically valid but unauthorized value.
 
-**Đúng:** Backend xác thực người gọi, lấy tenant/organization scope từ identity/claims đã xác minh hoặc chính sách access control của server, kiểm tra membership theo nghiệp vụ, rồi bind tenant đó:
+**Right:** The backend authenticates the caller, derives tenant/organization scope from verified identity/claims or server access policy, checks business membership, and binds that tenant:
 
 ```java
-// verifiedTenantId đã được tầng authentication/authorization xác minh;
-// không lấy trực tiếp từ @RequestParam.
+// verifiedTenantId has been verified by the authentication/authorization layer;
+// never take it directly from @RequestParam.
 var params = JsonObject.create()
     .put("tenantId", verifiedTenantId)
     .put("status", requestedStatus);
@@ -654,17 +654,17 @@ var rows = cluster.query(
 ).rowsAsObject();
 ```
 
-Không đưa `tenantId` chỉ vào frontend rồi tin client sẽ luôn gửi đúng. Mọi đường truy cập khác như `getById` theo KV, `CouchbaseTemplate`, `@Query`, reactive operations và admin/report API cũng phải có **policy tenant ownership** phù hợp. Một truy vấn query được bảo vệ nhưng endpoint KV `findById` không kiểm tra tenant vẫn có thể lộ dữ liệu.
+Never put `tenantId` only on the frontend and trust clients to send their own ID. Every other path—KV `getById`, `CouchbaseTemplate`, `@Query`, reactive operations, and admin/reporting APIs—must also enforce **tenant ownership policies**. Protecting search queries while leaving KV `findById` unchecked still leaks data.
 
-### 8.2. Couchbase RBAC không phải row-level access control
+### 8.2. Couchbase RBAC Is Not Row-Level Access Control
 
-`Query Select` trên collection `orders` cho phép query trong phạm vi collection được cấp, **không tự giới hạn mỗi document có một tenantId nhất định**. Nếu cần ranh giới dữ liệu mạnh ở cấp tổ chức, cân nhắc kiến trúc bucket/scope/collection tách biệt và tài khoản riêng, tùy nhu cầu/chi phí. Dù chọn mô hình nào, code API vẫn phải kiểm soát owner/tenant, bởi mỗi endpoint có thể chứa các đường truy cập KV và SQL++ khác nhau.
+`Query Select` on collection `orders` authorizes queries across that entire collection—it **does not restrict documents to a given `tenantId`**. If strong organizational isolation is required, consider separate buckets/scopes/collections and dedicated accounts depending on requirements and cost. Either way, API code must enforce owner/tenant checks because endpoints mix KV and SQL++ paths.
 
-### 8.3. Truy vấn nhiều collection và dynamic keyspace
+### 8.3. Multi-Collection Queries and Dynamic Keyspaces
 
-`JOIN`, `UNNEST`, subquery hoặc CTE có thể mở rộng bề mặt truy cập. App user cần role phù hợp trên **tất cả keyspace được tham chiếu**; không cấp Query Select toàn cluster chỉ để sửa lỗi trong một query. Nếu endpoint cho chọn loại tài nguyên, dùng **routes/methods tách biệt** hoặc **enum mapping tới keyspace được duyệt**, không nhận `FROM` text tùy ý.
+`JOIN`, `UNNEST`, subqueries, or CTEs can widen the access surface. The app user needs matching roles on **every referenced keyspace**; never grant cluster-wide Query Select just to fix one query. If an endpoint selects among resource types, use **separate routes/methods** or an **enum mapped to approved keyspaces**, never arbitrary `FROM` text.
 
-Với câu query scope-level, Java SDK hỗ trợ `scope.query(...)` để tránh việc nối đầy đủ bucket/scope/collection name từ input:
+For scope-level queries, the Java SDK offers `scope.query(...)` to avoid concatenating full bucket/scope/collection names from input:
 
 ```java
 var scope = cluster.bucket("training").scope("commerce");
@@ -677,11 +677,11 @@ var rows = scope.query(
 ).rowsAsObject();
 ```
 
-Trong ví dụ, `training`, `commerce`, `orders` là identifiers được developer triển khai/tin cậy, **không phải request parameters**.
+Here, `training`, `commerce`, and `orders` are developer-deployed/trusted identifiers, **not request parameters**.
 
-## 9. Phân trang và tiêu chí sắp xếp ổn định
+## 9. Pagination and Stable Sort Criteria
 
-### 9.1. `LIMIT`/`OFFSET` là values nhưng vẫn cần policy
+### 9.1. `LIMIT`/`OFFSET` Are Values Yet Still Need Policies
 
 ```sql
 SELECT META(o).id AS id, o.status, o.createdAt
@@ -691,13 +691,13 @@ ORDER BY o.createdAt DESC, META(o).id ASC
 LIMIT $limit OFFSET $offset;
 ```
 
-Hai placeholders `limit`, `offset` được bind bằng **JSON numbers**, không phải chuỗi `"20"` hay `"-1"`. Tầng ứng dụng phải kiểm tra `limit >= 1`, `offset >= 0` và trần cho cả hai. Nếu client gửi `page * size` lớn hoặc số vượt giới hạn, **từ chối trước khi query**. Chính sách ví dụ `size <= 100` và `offset <= 10000` không phải giới hạn mặc định của Couchbase.
+The `limit` and `offset` placeholders are bound as **JSON numbers**, not strings `"20"` or `"-1"`. The app must enforce `limit >= 1`, `offset >= 0`, and upper bounds on both. If a caller sends huge `page * size` or out-of-range values, **reject before querying**. Example caps like `size <= 100` and `offset <= 10000` are application policies, not Couchbase defaults.
 
-**Thứ tự không xác định khi thiếu `ORDER BY`**: Query Service có thể trả rows theo thứ tự khác nhau qua các lần chạy. Với nhiều document cùng sort value, thêm **tiebreaker unique** như `META(o).id ASC` để mỗi lượt có thứ tự toàn phần. Tuy nhiên, nếu dữ liệu bị thêm/xóa/cập nhật giữa các request trang, `OFFSET` vẫn có thể thấy bản ghi trùng/bỏ sót do dịch chuyển tập kết quả.
+**Non-deterministic order without `ORDER BY`:** The Query Service may return rows in varying order across runs. When multiple documents share sort values, add a **unique tie-breaker** like `META(o).id ASC` for total ordering per query. Even so, if documents are inserted, deleted, or updated between page requests, `OFFSET` can still observe duplicates or skipped items as the result set shifts.
 
-### 9.2. Keyset/seek pagination cho tập lớn
+### 9.2. Keyset/Seek Pagination for Large Datasets
 
-Với thứ tự cố định `createdAt DESC, META(o).id ASC`, một **cursor đã được server xác minh** có thể giữ last createdAt và last document ID. Query trang tiếp theo:
+For the fixed order `createdAt DESC, META(o).id ASC`, a **server-verified cursor** can store the last `createdAt` and last document ID. Next-page query:
 
 ```sql
 SELECT META(o).id AS documentId, o.createdAt, o.status
@@ -713,28 +713,28 @@ ORDER BY o.createdAt DESC, META(o).id ASC
 LIMIT $limit;
 ```
 
-**Chú ý điều kiện:** `createdAt` phải có kiểu/định dạng so sánh nhất quán và giá trị tồn tại trên mọi document trong tập được paging. Cursor **không phải raw SQL++ fragment**; chỉ chứa **values** đã xác minh và bind. Không để user tự thay tenant/status/sort trong cursor để nhảy sang dữ liệu khác. Có thể ký hoặc mã hóa cursor token phù hợp với threat model, kèm tenant, filters, sort, expiry/version và validation.
+**Predicate caution:** `createdAt` must use a consistent comparable type/format and exist on every paginated document. A cursor is **never a raw SQL++ fragment**; it carries only validated, bound **values**. Do not let users tamper with tenant/status/sort inside the cursor to jump into other data. Sign or encrypt cursor tokens as fits your threat model, including tenant, filters, sort, expiry/version, and validation.
 
-Đối với order khác nhau (`ASC`, `total`, `status`), điều kiện seek **phải đổi đúng theo thứ tự tương ứng**. Không dùng lại công thức trên cho mọi sort lựa chọn. Vì thế nhiều API chọn **ít sort contracts** được hỗ trợ đầy đủ, thay vì nhận arbitrary ORDER BY từ client.
+For different orders (`ASC`, `total`, `status`), the seek predicate **must match that exact sort order**. Never reuse the formula above for arbitrary sort choices. That is why many APIs support a **small set of well-defined sort contracts** rather than arbitrary client-supplied `ORDER BY`.
 
-**Giới hạn:** Seek pagination thường hiệu quả hơn offset sâu khi có index phù hợp, nhưng không tạo snapshot bất biến nếu dữ liệu thay đổi giữa các lượt. Với hệ thống yêu cầu nhất quán mạnh qua nhiều trang, cần thiết kế snapshot/versioning hoặc chiến lược phù hợp chứ không chỉ thay `OFFSET`.
+**Limitation:** Seek pagination is generally more efficient than deep offsets given a matching index, yet does not provide an immutable snapshot when data mutates mid-scroll. Systems requiring strict multi-page consistency need snapshot/versioning strategies rather than merely replacing `OFFSET`.
 
-## 10. Ràng buộc truy vấn an toàn phải đi cùng index và hiệu năng
+## 10. Safe Query Binding Must Pair with Indexes and Performance Budgets
 
-SQL++ injection là một nguy cơ **cú pháp và quyền**; query đã chống injection vẫn có thể gây **tốn CPU/RAM/I/O** nếu cho client tự quyết định filter quá rộng, nhiều sort expressions hoặc offset khổng lồ. Một allowlist được thiết kế tốt nên phản ánh những trường **có chỉ mục và có hợp đồng hiệu năng**.
+SQL++ injection is a **syntax and privilege** risk; an injection-free query can still cause **CPU/RAM/I/O exhaustion** if clients can choose overly broad filters, many sort expressions, or huge offsets. A well-designed allowlist should mirror fields **backed by indexes and performance SLAs**.
 
-### 10.1. Ví dụ index cho một sort contract phổ biến
+### 10.1. Example Index for a Common Sort Contract
 
-Với nghiệp vụ “lọc đơn theo tenant và status, mới nhất trước”:
+For "filter orders by tenant and status, newest first":
 
 ```sql
--- Chỉ chạy bằng account migration/provisioning được phép.
+-- Run only using an authorized migration/provisioning account.
 CREATE INDEX idx_orders_tenant_status_created_desc
 ON `training`.`commerce`.`orders`
     (tenantId, status, createdAt DESC);
 ```
 
-Đây là lệnh **provisioning**, không phải lệnh cần `orders-api` chạy lúc khởi động. Sau khi index online, kiểm tra plan:
+This is a **provisioning** command, not something `orders-api` runs at startup. Once the index is online, inspect the plan:
 
 ```sql
 EXPLAIN
@@ -747,28 +747,28 @@ ORDER BY o.createdAt DESC, META(o).id ASC
 LIMIT 20;
 ```
 
-**Đánh giá `EXPLAIN` và latency thật**: Việc có index theo `createdAt DESC` chưa bảo đảm mọi plan loại bỏ hoàn toàn sort, đặc biệt khi thêm `META(o).id ASC`, projection khác hoặc index không cover query. Sort theo `total` có thể cần index khác, hoặc ứng dụng chỉ cho phép khi số rows dự kiến được giới hạn đủ nhỏ.
+**Evaluating `EXPLAIN` and real latency:** Having an index on `createdAt DESC` does not guarantee every plan eliminates sorting, especially with `META(o).id ASC`, different projections, or non-covering indexes. Sorting by `total` may require a separate index, or the API may allow it only when expected row counts are bounded small enough.
 
-Không tự động tạo hàng chục index cho mọi tổ hợp sort, vì index tốn RAM/disk, tăng chi phí ghi và có thể ảnh hưởng vận hành. Product/API và DBA nên chọn **những sort choices thật sự cần**, có performance tests và budget.
+Do not blindly create dozens of indexes for every sort permutation—indexes consume RAM/disk, slow writes, and complicate operations. Product/API and DBAs should pick **only truly needed sort choices**, backed by performance tests and budgets.
 
-### 10.2. Giới hạn workload ở nhiều tầng
+### 10.2. Multi-Layer Workload Limits
 
-| Tầng | Kiểm soát | Mục đích |
+| Layer | Control | Purpose |
 | --- | --- | --- |
-| HTTP/API | Max URL/query length, rate limit, tenant quota, authentication | Tránh spam request và dữ liệu quá dài. |
-| Validation | Enum field/direction, max sort terms, giới hạn page/size/list/LIKE | Tránh điều kiện/ORDER BY tùy ý và quá rộng. |
-| Query design | Tenant filter bắt buộc, projection đủ dùng, index phù hợp | Không đọc/đổ dữ liệu nhạy cảm không cần thiết. |
-| Java SDK | `readonly(true)`, timeout hợp lý, parameter binding | Giảm accidental writes và quản lý latency. |
-| Couchbase RBAC | Query Select trên collection cần thiết; không có Query DML/index DDL | Giới hạn tác động nếu endpoint bị khai thác. |
-| Operations | Slow-query monitoring, query plan review, cluster quotas, alert | Phát hiện lạm dụng và regression. |
+| HTTP/API | Max URL/query length, rate limits, tenant quotas, authentication | Prevent request spam and oversized inputs. |
+| Validation | Field/direction enums, max sort terms, page/size/list/`LIKE` caps | Block arbitrary or overly broad predicates/`ORDER BY`. |
+| Query design | Mandatory tenant filter, minimal projections, matching indexes | Avoid reading or dumping unnecessary sensitive data. |
+| Java SDK | `readonly(true)`, sensible timeouts, parameter binding | Prevent accidental writes and bound latency. |
+| Couchbase RBAC | Query Select on target collection only; no Query DML/index DDL | Contain impact if an endpoint is abused. |
+| Operations | Slow-query monitoring, plan reviews, cluster quotas, alerts | Detect abuse and regressions. |
 
-**`readonly(true)` là phòng vệ bổ sung, không thay RBAC.** Nó yêu cầu Query Service không thực hiện thao tác gây mutation trong câu query đó, nhưng không thay đổi điều kiện WHERE, không quyết định trường nào được sort và không giới hạn việc đọc của một user có Query Select.
+**`readonly(true)` is defense-in-depth, not a replacement for RBAC.** It instructs the Query Service to forbid mutations within that query, yet does not alter `WHERE` conditions, restrict sort fields, or limit reads for a user holding Query Select.
 
-**Prepared query không tự bảo vệ SQL++ injection:** `adhoc(false)` cho phép reuse prepared plan theo cơ chế SDK/Server, nhưng một query được build sai từ raw input vẫn sai. Sau khi dùng binding/allowlist đúng, prepared plan caching là **tối ưu hóa hiệu năng** cần benchmark theo pattern query và phiên bản Server; không phải lớp authorization.
+**Prepared queries do not prevent SQL++ injection:** `adhoc(false)` lets the SDK/Server reuse prepared plans, yet a query built unsafely from raw input remains unsafe. Once binding and allowlisting are sound, prepared plan caching is a **performance optimization** to benchmark per query pattern and Server version, not an authorization layer.
 
-### 10.3. Scan consistency và dữ liệu mới ghi
+### 10.3. Scan Consistency and Newly Written Data
 
-Secondary index được cập nhật bất đồng bộ. Sau một mutation KV, câu SQL++ với scan consistency mặc định `NOT_BOUNDED` có thể chưa thấy document mới. Khi nghiệp vụ yêu cầu read-your-own-write, Java SDK có thể dùng:
+Secondary indexes update asynchronously. Immediately after a KV mutation, a SQL++ query using default `NOT_BOUNDED` scan consistency may not yet see the new document. When business logic requires read-your-own-write, the Java SDK provides:
 
 ```java
 import com.couchbase.client.java.query.QueryScanConsistency;
@@ -782,45 +782,45 @@ var result = cluster.query(
         .readonly(true));
 ```
 
-`REQUEST_PLUS` có thể chờ index catch up và tăng latency. Không bật cho mọi query mà không đo lường; cũng không dùng `Thread.sleep` cố định thay consistency. **Sự cố query chưa thấy dữ liệu mới không tự chứng minh parameter binding bị lỗi**. Trường hợp dữ liệu thiếu `_class` metadata do seed thủ công cũng có thể khiến Spring Data repository query rỗng mà SQL++ raw query trả kết quả.
+`REQUEST_PLUS` waits for indexes to catch up, increasing latency. Do not enable it globally without benchmarking, and never replace consistency with hardcoded `Thread.sleep`. **A query not yet seeing new data does not mean parameter binding failed.** Missing `_class` metadata on manually seeded documents can also make Spring Data repository queries return empty while raw SQL++ returns rows.
 
-### 10.4. Giới hạn Server version và quyền sequential scan
+### 10.4. Server Version Limits and Sequential Scan Permissions
 
-Couchbase Server 7.6+ có những khả năng query không dùng secondary index qua sequential scan khi điều kiện/role cho phép. Đây không phải đường tắt phù hợp để bỏ GSI trong production. Phân biệt:
+Couchbase Server 7.6+ supports certain queries without secondary indexes via sequential scans when conditions and roles permit. That is not a shortcut to omit GSIs in production. Distinguish:
 
-- **Bảo mật:** User cần Query Select thích hợp; có thể cần quyền dùng sequential scan tùy Server/role.
-- **Tính đúng:** Có thể chạy được query dù index chưa online, nhưng thứ tự/giới hạn vẫn phải xác minh.
-- **Hiệu năng:** Scan toàn collection có thể tốn kém khi endpoint bị gọi liên tục hoặc ORDER BY trường không index.
+- **Security:** User needs appropriate Query Select and may need sequential-scan privileges depending on Server/roles.
+- **Correctness:** Queries may run without an online index, yet ordering/limits still need verification.
+- **Performance:** Full-collection scans are costly when endpoints are called frequently or sort unindexed fields.
 
-Không cấp thêm quyền scan/index/admin cho runtime chỉ để một truy vấn dynamic ORDER BY tùy ý hoạt động.
+Do not grant scan/index/admin roles to runtime merely to make arbitrary dynamic `ORDER BY` queries run.
 
-Nguồn: [Couchbase Server — CREATE INDEX](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/createindex.html), [ORDER BY](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/orderby.html), [Java SDK — Query Options](https://docs.couchbase.com/java-sdk/current/howtos/sqlpp-queries-with-sdk.html).
+Source: [Couchbase Server — CREATE INDEX](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/createindex.html), [ORDER BY](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/orderby.html), [Java SDK — Query Options](https://docs.couchbase.com/java-sdk/current/howtos/sqlpp-queries-with-sdk.html).
 
-## 11. Kiểm thử bảo mật: kiểm tra cả cấu trúc và dữ liệu
+## 11. Security Testing: Check Both Structure and Data
 
-### 11.1. Ma trận test đầu vào
+### 11.1. Input Test Matrix
 
-| Test | Đầu vào | Kỳ vọng |
+| Test | Input | Expected |
 | --- | --- | --- |
-| V1 | `status = "NEW"` | Bind đúng; trả dữ liệu của status NEW. |
-| V2 | Status có dấu nháy hoặc ký tự SQL++ | Nếu domain không cho phép thì **400**; nếu cho phép string thì vẫn là **một giá trị**, không đổi cấu trúc câu query. |
-| V3 | `statuses` là JSON array nhỏ, hợp lệ | Bind là array; filter đúng tập trạng thái. |
-| S1 | `sort = "total"`, `direction = "DESC"` | Query dùng `o.total DESC` từ enum, không ghép raw. |
-| S2 | `sort = "customer.ssn"` | **Reject**: không thuộc allowlist. |
-| S3 | `sort = "total, o.status"` | **Reject**: nhiều fragments không qua parser. |
-| S4 | `direction = "DESC NULLS FIRST"` | **Reject**: không phải direction enum. |
-| P1 | `size = 0` hoặc `size = 100000` | **Reject** theo policy. |
-| P2 | `page < 0` hoặc offset vượt trần | **Reject** trước khi gửi query. |
-| A1 | Client tự đổi `tenantId` | **Không được dùng** client tenant như danh tính; backend dùng verified tenant context. |
-| A2 | Runtime user thử đọc collection ngoài phạm vi | **Authorization denied**, không phải chỉ 0 rows. |
-| R1 | Query `readonly(true)` với câu DML do bug | Query Service phải từ chối mutation; test trong môi trường cô lập. |
-| I1 | Index chưa online sau provisioning | Gate query theo thuộc tính FAIL/NOT READY, không tự cấp Admin cho app. |
+| V1 | `status = "NEW"` | Bound cleanly; returns rows with status NEW. |
+| V2 | Status with quotes or SQL++ tokens | If disallowed by domain, **400**; if free-form string allowed, treated strictly as a **value** without changing query structure. |
+| V3 | `statuses` as small valid JSON array | Bound as array; filters exact status set. |
+| S1 | `sort = "total"`, `direction = "DESC"` | Query uses `o.total DESC` from enum, no raw concatenation. |
+| S2 | `sort = "customer.ssn"` | **Reject**: not in allowlist. |
+| S3 | `sort = "total, o.status"` | **Reject**: multiple fragments rejected by parser/allowlist. |
+| S4 | `direction = "DESC NULLS FIRST"` | **Reject**: not in direction enum. |
+| P1 | `size = 0` or `size = 100000` | **Reject** per policy. |
+| P2 | `page < 0` or offset over cap | **Reject** before issuing query. |
+| A1 | Client tampers with `tenantId` | Client tenant **ignored** as identity; backend uses verified tenant context. |
+| A2 | Runtime user tries reading out-of-scope collection | **Authorization denied**, not merely 0 rows. |
+| R1 | `readonly(true)` query with buggy DML | Query Service rejects mutation; test in isolated env. |
+| I1 | Index not yet online after provisioning | Attribute-query gate FAILS/NOT READY; never auto-grant Admin to app. |
 
-**Test cả hai hướng:** Một phép thử injection chỉ kiểm tra input xấu bị từ chối **chưa chứng minh** input hợp lệ được bind và cho đúng rows; ngược lại, một query status NEW trả data **chưa chứng minh** sort expression không thể bị thay đổi.
+**Test both directions:** An injection test verifying bad input is rejected **does not prove** valid input binds and returns expected rows; conversely, a `NEW` status query returning data **does not prove** sort expressions cannot be tampered with.
 
-### 11.2. Unit test allowlist không cần Couchbase Server
+### 11.2. Allowlist Unit Tests Without Couchbase Server
 
-Với lớp `SafeOrderSearch` ở mục 6 (cùng package `com.example.orders`), JUnit Jupiter:
+Using `SafeOrderSearch` from Section 6 (same package `com.example.orders`), JUnit Jupiter:
 
 ```java
 package com.example.orders;
@@ -868,11 +868,11 @@ class SafeOrderSortTest {
 }
 ```
 
-**Điểm mạnh:** Các test này không cần cluster, không gửi bất kỳ SQL++ nào và kiểm tra trực tiếp rằng không tồn tại đường nối raw sort text. Phần validation của `size/page/tenant/status` có thể tách thành một hàm thuần để test tương tự; không cần mock Query Service để kiểm tra một phép chuyển enum.
+**Strength:** These tests need no cluster, send zero SQL++, and directly prove no raw sort-text path exists. Validation for `size/page/tenant/status` can be extracted into pure functions and tested identically without mocking the Query Service.
 
-### 11.3. Integration test kiểm tra binding thực
+### 11.3. Integration Test Verifying Real Binding
 
-Trong **dự án thực hành riêng**, cấu hình `src/test/resources/application-security-test.yml`:
+In your **dedicated practice project**, configure `src/test/resources/application-security-test.yml`:
 
 ```yaml
 spring:
@@ -888,7 +888,7 @@ spring:
       bucket-name: ${CB_IT_BUCKET_NAME}
 ```
 
-Yêu cầu provisioning: tạo riêng bucket `it_orders_security`, scope `commerce`, collection `orders` và các document giả:
+Provisioning prerequisite: create an isolated bucket `it_orders_security`, scope `commerce`, collection `orders`, and sample document:
 
 ```json
 {
@@ -900,7 +900,7 @@ Yêu cầu provisioning: tạo riêng bucket `it_orders_security`, scope `commer
 }
 ```
 
-`id` ở đây là **document key** khi seed, không nhất thiết là field cần lưu trong JSON body. Dữ liệu test phải ở cluster/bucket riêng, không dùng production credentials. Bài test:
+Here `id` is the **document key** when seeding, not necessarily a JSON body field. Test data must live in a dedicated cluster/bucket using non-production credentials. Test class:
 
 ```java
 package com.example.orders;
@@ -934,7 +934,7 @@ class SqlppBindingIT {
     @Test
     void queryLookingValueIsDataNotSqlSyntax() {
         assertEquals("it_orders_security", bucketName);
-        // Cố tình chứa quote và SQL-like tokens: vẫn chỉ là JSON value.
+        // Intentionally contains quotes and SQL-like tokens: still treated strictly as a JSON value.
         assertEquals(0, run("NEW' OR TRUE --").size());
     }
 
@@ -953,26 +953,26 @@ class SqlppBindingIT {
 }
 ```
 
-**Giới hạn test:** Kỳ vọng "1 row" chỉ đúng nếu fixture và cluster test **chỉ có một document tenant-a/NEW**. Nếu nhiều test cùng chạy trên bucket hoặc index chưa kịp đồng bộ, kết quả có thể khác; cần test isolation và scan consistency phù hợp. Không xem test FAIL vì thiếu seed là bằng chứng bị injection. **Không** đổi endpoint sang production để làm test xanh.
+**Test limitation:** Expecting "1 row" holds only if the test bucket/fixture contains **exactly one `tenant-a`/`NEW` document**. Concurrent tests on the same bucket or index lag can alter counts; ensure test isolation and proper scan consistency. Never treat a test failing due to missing seed data as evidence of injection. **Never** point tests at production just to turn them green.
 
-### 11.4. Tách âm tính "không cho chọn field" khỏi "không cho đọc"
+### 11.4. Distinguishing "Field Rejected" from "Read Denied"
 
-- **Sort field bị reject (400)**: diễn ra ở **API validation**, không nhất thiết tạo Couchbase query.
-- **Value đặc biệt trả 0 rows**: có thể là hành vi đúng của **parameterized WHERE**.
-- **Đọc collection bị chặn trả authorization error**: Couchbase **RBAC**, không phải allowlist sort.
-- **Query plan thiếu index hoặc timeout**: vấn đề **schema/chi phí**, không suy là injection.
-- **Một request đã xác thực nhưng truy vấn tenant khác**: lỗi **business authorization**, dù placeholder hoàn toàn đúng.
+- **Sort field rejected (400):** occurs at **API validation**, without issuing a Couchbase query.
+- **Special value returns 0 rows:** expected behavior of a **parameterized `WHERE`**.
+- **Collection read blocked with authorization error:** Couchbase **RBAC**, not sort allowlisting.
+- **Query plan lacks index or times out:** **schema/cost** issue, not injection.
+- **Authenticated request reads another tenant:** **business authorization** flaw, even with flawless placeholders.
 
-Đo lường bảo mật phải phân biệt các cơ chế thay vì coi mọi lỗi đều là PASS.
+Security verification must separate these layers rather than counting every error as a PASS.
 
-## 12. Phòng vệ nhiều lớp trong ứng dụng Spring Boot
+## 12. Layered Defenses in Spring Boot Applications
 
-### 12.1. Chia trách nhiệm giữa Controller, Service và data access
+### 12.1. Splitting Responsibilities Across Controller, Service, and Data Access
 
 ```mermaid
 flowchart TD
     HTTP["HTTP request"]
-    AUTH["Authentication + authorize business/tenant"]
+    AUTH["Authentication + business/tenant authorization"]
     DTO["DTO validation: status, sort, direction, page"]
     SERVICE["Service: map enum -> known fields"]
     REPO["Repository / CouchbaseTemplate / Java SDK"]
@@ -981,213 +981,213 @@ flowchart TD
     HTTP --> AUTH --> DTO --> SERVICE --> REPO --> RBAC --> DATA
 ```
 
-**Controller** phải parse dữ liệu theo type chặt chẽ, trả 400 khi sort không được hỗ trợ. **Service** giữ mapping public key → field nội bộ, chính sách tenant và giới hạn kết quả. **Data access** thực hiện query có placeholder hoặc method repository được kiểm soát. **Database** thực thi Query Select giới hạn trên collection đích.
+**Controllers** parse strongly typed parameters and return 400 for unsupported sorts. **Services** own public-key → internal-field mappings, tenant policies, and result bounds. **Data access** runs parameterized queries or controlled repository methods. **Database** enforces collection-scoped Query Select.
 
-Phân tầng như vậy giảm nguy cơ một endpoint mới bypass allowlist vì developer nghĩ `@Query` hoặc `Sort` tự bảo vệ cấu trúc. Mỗi đường khác nhau (`CouchbaseTemplate`, `ReactiveCouchbaseTemplate`, `Cluster.query`, `scope.query`) vẫn phải tuân thủ cùng hợp đồng input.
+This layering reduces the chance that a new endpoint bypasses the allowlist because a developer assumed `@Query` or `Sort` protects structure automatically. Every access path (`CouchbaseTemplate`, `ReactiveCouchbaseTemplate`, `Cluster.query`, `scope.query`) must obey the same input contract.
 
-### 12.2. Áp dụng với `CouchbaseTemplate` và reactive APIs
+### 12.2. Applying to `CouchbaseTemplate` and Reactive APIs
 
-`CouchbaseTemplate` có fluent API như `findByQuery(Order.class)`; nó làm việc cùng entity mapping và Couchbase SQL++ nhưng **không cho phép ta truyền raw field/SQL fragment từ HTTP mà bỏ validation**. Khi dùng Criteria/fluent operations, giữ các field được chọn trong code đã review và các giá trị từ request được đưa vào **value position** theo API phiên bản tương ứng.
+`CouchbaseTemplate` offers fluent APIs such as `findByQuery(Order.class)` backed by entity mapping and Couchbase SQL++, yet **never allows passing raw HTTP fields/SQL fragments without validation**. With Criteria/fluent operations, keep selected fields inside reviewed code and pass request inputs into **value positions** per your API version.
 
-Ví dụ chỉ đọc một tập entity theo mapping của template:
+Read-only template example using entity mapping:
 
 ```java
-// couchbaseTemplate do Spring Boot quản lý.
-// Đây là lời gọi SQL++ mặc định, KHÔNG phải ví dụ dynamic user sorting.
+// couchbaseTemplate is managed by Spring Boot.
+// This is a default SQL++ call, NOT an example of dynamic user sorting.
 java.util.List<Order> all = couchbaseTemplate
     .findByQuery(Order.class)
     .all();
 ```
 
-Phép này có thể quét tập dữ liệu rộng và **không phù hợp làm endpoint công khai vô giới hạn**; cần bổ sung filter, paging/limit và quyền theo nghiệp vụ bằng API của version đang dùng. Khi cần custom query có SQL++ template chính xác, dùng Java SDK `Cluster.query` với `QueryOptions.parameters` như các mục trước thay vì ghép chuỗi tùy ý.
+This can scan large datasets and is **unsuitable for an unbounded public endpoint**; add filters, paging/limits, and authorization per your version's API. When you need exact control over a custom SQL++ template, use Java SDK `Cluster.query` with `QueryOptions.parameters` as shown earlier instead of arbitrary string building.
 
-Với reactive API, ví dụ `cluster.reactive().query(sql, options)`, **cùng nguyên tắc** áp dụng: bind values, allowlist ORDER BY, giới hạn số rows và tôn trọng backpressure/cancellation. Async/reactive **không làm query string trở nên an toàn hơn**; một SQL++ injection trong statement vẫn là vấn đề ở Query Service.
+For reactive APIs such as `cluster.reactive().query(sql, options)`, the **same rules** apply: bind values, allowlist `ORDER BY`, bound row counts, and honor backpressure/cancellation. Async/reactive execution **does not make a query string safer**; SQL++ injection in the statement remains a Query Service vulnerability.
 
-### 12.3. Tránh dynamic SpEL và query template không được kiểm soát
+### 12.3. Avoiding Dynamic SpEL and Uncontrolled Query Templates
 
-Spring Data `@Query` hỗ trợ SpEL trong template. Ví dụ `#{#n1ql.selectEntity}` là **macro framework biết rõ mapping**. Nhưng cách tạo một biểu thức field từ tham số client qua SpEL hoặc string replacement có thể đưa dữ liệu vào **cấu trúc query**. Nếu buộc phải dùng field động:
+Spring Data `@Query` supports SpEL inside templates. For instance, `#{#n1ql.selectEntity}` is a **framework macro with known mapping**. Building a field expression from client parameters via SpEL or string replacement, however, injects data into **query structure**. When dynamic fields are unavoidable:
 
-1. Map client key sang **enum field được duyệt** ở service.
-2. Chọn một trong các **query templates cố định** hoặc SQL expression constants.
-3. Giữ mọi giá trị lọc là `$status`, `$tenantId`...; không chuyển chúng thành đoạn SpEL/string.
-4. Review câu query thực được sinh với các sort cases được hỗ trợ; không đánh giá chỉ từ annotated method signature.
+1. Map client keys to an **approved field enum** in the service.
+2. Select from **fixed query templates** or constant SQL expressions.
+3. Keep all filter values as `$status`, `$tenantId`, etc.; never turn them into SpEL/string snippets.
+4. Review the actual generated queries across all supported sort cases, not merely the annotated method signature.
 
-Đặc biệt, **không lưu một template SQL++ từ request body** rồi thực thi bằng user của backend. Đó không còn là một API lọc/sắp xếp có kiểm soát, mà là quyền thực thi truy vấn tùy ý trên những collection được backend account truy cập.
+Above all, **never accept a SQL++ template from a request body** and run it under the backend's credentials. That ceases to be a controlled filter/sort API and becomes arbitrary query execution across everything the backend account can reach.
 
-### 12.4. RBAC và `readonly(true)` là lớp giảm thiểu thiệt hại
+### 12.4. RBAC and `readonly(true)` as Damage Containment
 
-User ứng dụng đọc đơn hàng thường chỉ cần `Query Select` trên `training.commerce.orders`; KV read/write tùy chức năng. Không cấp `Query Insert/Update/Delete`, `Query Manage Index` hoặc `Administrator` khi endpoint chỉ thực hiện `SELECT`.
+An application user reading orders typically needs only `Query Select` on `training.commerce.orders`; KV read/write depends on features. Never grant `Query Insert/Update/Delete`, `Query Manage Index`, or `Administrator` when an endpoint only runs `SELECT`.
 
-Nếu lỗi lập trình để user sửa cấu trúc của SELECT, **Query Select hẹp** giúp hạn chế keyspace có thể đọc; **không** bảo đảm an toàn tuyệt đối khi dữ liệu nhạy cảm của nhiều tenant nằm trong cùng collection. Vì vậy RBAC và tenant predicate đều cần.
+If a bug lets a caller alter `SELECT` structure, **narrow Query Select** limits which keyspaces can be read, yet **does not protect** multi-tenant data sharing the same collection. Both RBAC and tenant predicates are essential.
 
-`readonly(true)` hữu ích để đảm bảo câu query không gây mutation, nhưng **không phải một SQL++ injection sanitizer**. Với SQL++ transaction/mutation endpoints, phải thiết kế API và role riêng, không cho phép thay `readonly` từ query parameter HTTP.
+`readonly(true)` helps guarantee a query cannot mutate data, yet it **is not a SQL++ injection sanitizer**. For SQL++ transaction/mutation endpoints, build separate APIs and roles—never allow toggling `readonly` from an HTTP parameter.
 
-### 12.5. Logging, tracing và xử lý lỗi
+### 12.5. Logging, Tracing, and Error Handling
 
-| Nên ghi nhận | Không nên ghi |
+| Should Log | Should Never Log |
 | --- | --- |
-| Route name, query template ID, sort enum, page size, elapsed time, Couchbase error code | Password, connection string chứa secret, full environment. |
-| Client context ID không chứa PII, correlation/request ID ngắn | Raw query parameter nhạy cảm, toàn bộ payload JSON khách hàng. |
-| Mã lỗi validation `INVALID_SORT_FIELD`, `INVALID_DIRECTION` | Câu SQL++ do user nhập nguyên văn hoặc stack trace với dữ liệu riêng tư trong HTTP 500. |
-| Slow query count, index plan sau review và redaction | Mặc định `System.out.println(params)` trong production, log giá trị token/email. |
+| Route name, query template ID, sort enum, page size, elapsed time, Couchbase error code | Passwords, connection strings with secrets, full environment |
+| Non-PII client context ID, short correlation/request ID | Sensitive raw query parameters, full customer JSON payloads |
+| Validation error codes `INVALID_SORT_FIELD`, `INVALID_DIRECTION` | Verbatim user-supplied SQL++ or stack traces with private data in HTTP 500s |
+| Slow query counts, reviewed and redacted index plans | Production `System.out.println(params)`, token/email values |
 
-**SDK query options `clientContextId`** có thể giúp correlation mà không cần nhét user input vào SQL++ string. Không đặt nguyên email/tenant secret hoặc chuỗi tấn công vào client context ID; log metadata tối thiểu theo policy. Nên phân biệt 400 (validation), 403 (authorization), 429 (rate limit) và 5xx (service/internal) thay vì trả chung một lỗi kèm statement chi tiết.
+**SDK query option `clientContextId`** supports correlation without embedding user input into SQL++ strings. Never put raw emails, tenant secrets, or attack payloads into `clientContextId`; log minimal metadata per policy. Distinguish 400 (validation), 403 (authorization), 429 (rate limit), and 5xx (internal/service) instead of returning one generic error leaking detailed statements.
 
-## 13. Những triệu chứng và cách chẩn đoán
+## 13. Symptoms and Diagnostics
 
-| Triệu chứng | Nguyên nhân có thể | Điều tra/khắc phục |
+| Symptom | Possible Cause | Investigation/Fix |
 | --- | --- | --- |
-| Status có dấu nháy làm query báo syntax error | Đang nối status raw vào SQL++ thay vì bind | Chuyển sang `QueryOptions.parameters` hoặc `@Query` placeholder. |
-| `ORDER BY $field` cho thứ tự lạ | Parameter là **value**, không thay tên field | Map enum → expression tĩnh; thêm unique tie-breaker. |
-| Client dùng `sort=customer.ssn` nhưng API vẫn trả rows | Thiếu allowlist, cho chọn field ngoài hợp đồng | Từ chối ở service/DTO; không dựa vào quoting/regex. |
-| `direction=DESC NULLS FIRST` làm SQL biến đổi | Ghép raw direction | Parse direction thành enum `ASC/DESC`, không nhận suffix tự do. |
-| Page size 100000 làm query chậm | Chưa giới hạn `LIMIT` và projections | Trần size/offset, rate limit, index, timeout/metrics. |
-| `@Query` bị malformed khi dùng `Pageable` | Query inline đã có `ORDER BY`/`LIMIT`/`OFFSET` rồi Spring Data thêm tiếp | Xóa clauses có xung đột hoặc dùng custom SDK query. |
-| `Page<Order>` gây tải COUNT lớn | Pagination cần đếm tổng rows | Xem `Slice`, seek paging hoặc API không yêu cầu total count. |
-| `findByStatus` trả rỗng, SDK raw SELECT có rows | Spring Data metadata `_class`/mapping, sai scope, consistency | Kiểm tra query generated, index, seed/mapping. |
-| KV write xong SQL++ chưa thấy row | GSI cập nhật bất đồng bộ | `REQUEST_PLUS`/mutation consistency khi nghiệp vụ cần. |
-| Query có value bind nhưng đọc tenant khác | Server lấy tenantId từ client, authorization nghiệp vụ thiếu | Xác thực tenant từ identity và bind server-side. |
-| Query lọc status chậm với sort total | Index không phù hợp, sort tốn memory | `EXPLAIN`, performance test, giới hạn choices. |
-| SDK báo PlanningFailure | Placeholder dùng sai vị trí, kiểu dữ liệu sai hoặc query syntax lỗi | Kiểm tra statement/template và types; không nối raw input để “chữa”. |
-| Server trả authorization denied | User thiếu Query Select trên một collection được query | Kiểm tra RBAC theo keyspace; không nâng lên Admin. |
-| Query chạy với Admin nhưng app user fail | Test sai danh tính, quyền runtime khác | Chạy smoke với chính app credentials. |
-| Test injection trả 0 rows | Có thể là kết quả đúng của parameter binding hoặc fixture rỗng | Xác nhận control fixture và query template được giữ nguyên. |
-| Nhiều sort options sinh rất nhiều prepared plans | Cấu trúc query thay đổi quá rộng | Giới hạn tổ hợp sort, review cache/`adhoc` và plan. |
+| Quotes in status cause query syntax errors | Raw status concatenated into SQL++ instead of bound | Switch to `QueryOptions.parameters` or `@Query` placeholders. |
+| `ORDER BY $field` yields strange order | Parameter is a **value**, not a field name | Map enum → static expression; add unique tie-breaker. |
+| Client sends `sort=customer.ssn` and still gets rows | Missing allowlist, unapproved fields exposed | Reject in service/DTO; never rely on quoting/regex. |
+| `direction=DESC NULLS FIRST` alters SQL | Raw direction concatenated | Parse direction into `ASC/DESC` enum; reject arbitrary suffixes. |
+| Page size 100000 makes query slow | Unbounded `LIMIT` and projections | Cap size/offset, rate limit, index, timeouts/metrics. |
+| `@Query` malformed with `Pageable` | Inline query already includes `ORDER BY`/`LIMIT`/`OFFSET` and Spring Data appends more | Remove conflicting clauses or use custom SDK query. |
+| `Page<Order>` triggers heavy COUNT load | Pagination counting total rows | Consider `Slice`, seek paging, or APIs without total counts. |
+| `findByStatus` returns empty while raw SDK SELECT returns rows | Spring Data `_class` metadata/mapping, wrong scope, consistency | Inspect generated query, indexes, seeds/mappings. |
+| SQL++ misses row right after KV write | GSI updates asynchronously | `REQUEST_PLUS`/mutation consistency when required. |
+| Bound query reads another tenant | Server took `tenantId` from client; missing business authorization | Derive tenant from verified identity and bind server-side. |
+| Status query slow when sorting by total | Missing/mismatched index, in-memory sort | Check `EXPLAIN`, performance tests, restrict choices. |
+| SDK throws `PlanningFailure` | Placeholder in invalid position, wrong type, or syntax error | Check statement/template and types; never concatenate raw input to "fix". |
+| Server returns authorization denied | User lacks Query Select on a queried collection | Check keyspace RBAC; never elevate to Admin. |
+| Query works as Admin yet fails as app user | Testing wrong identity; runtime roles differ | Run smoke tests with the exact app credentials. |
+| Injection test returns 0 rows | May be valid parameter binding or empty fixture | Verify control fixture and unchanged query template. |
+| Many sort options flood prepared plans | Query structure varies too widely | Limit sort combinations; review plan cache/`adhoc`. |
 
-**Thứ tự chẩn đoán:** input validation → SQL statement có giữ cấu trúc cố định không → value binding và types → tenant policy → keyspace/RBAC → index/scan consistency → latency/limit. Không thay đổi password, TLS hoặc role quản trị để xử lý một input sort không hợp lệ.
+**Diagnostic order:** input validation → does SQL keep fixed structure → value binding and types → tenant policy → keyspace/RBAC → indexes/scan consistency → latency/limits. Never alter passwords, TLS, or admin roles to "solve" an invalid sort input.
 
-## 14. Bài tập tự đánh giá
+## 14. Self-Assessment Exercises
 
-### Bài 1 — Thay string concatenation
+### Exercise 1 — Replacing String Concatenation
 
-Một service đang tạo câu query:
+A service builds:
 
 ```java
 String sql = "SELECT o.* FROM `training`.`commerce`.`orders` AS o "
     + "WHERE o.status = '" + statusFromHttp + "'";
 ```
 
-Hãy sửa bằng named parameters.
+Fix it using named parameters.
 
-**Đáp án gợi ý:** Dùng statement cố định `WHERE o.status = $status` và `QueryOptions.queryOptions().parameters(JsonObject.create().put("status", statusFromHttp))`, đồng thời kiểm tra status có thuộc tập nghiệp vụ cho phép. Không tự escape quotes hay đưa giá trị trực tiếp vào text của query.
+**Suggested answer:** Use a constant statement `WHERE o.status = $status` with `QueryOptions.queryOptions().parameters(JsonObject.create().put("status", statusFromHttp))`, and validate that `status` is in the allowed business domain. Never escape quotes manually or splice values into query text.
 
-### Bài 2 — Tại sao `ORDER BY $field` không đủ?
+### Exercise 2 — Why Isn't `ORDER BY $field` Enough?
 
-Developer bind `"total"` vào `$field` và kỳ vọng query sort theo `o.total`, nhưng các rows không theo thứ tự tiền. Vì sao?
+A developer binds `"total"` to `$field` expecting rows sorted by `o.total`, yet rows are not ordered by amount. Why?
 
-**Đáp án gợi ý:** Placeholder giữ **giá trị string**, không thay thế identifier SQL++ bằng `o.total`. Map public key `total` sang expression cố định `o.total` và direction enum `ASC/DESC` rồi dựng `ORDER BY` từ constants.
+**Suggested answer:** The placeholder holds a **string value**, not the SQL++ identifier `o.total`. Map public key `total` to fixed expression `o.total` and an `ASC/DESC` enum, then construct `ORDER BY` from constants.
 
-### Bài 3 — Khách hàng chọn field nhạy cảm
+### Exercise 3 — Client Picks a Sensitive Field
 
-API chỉ cần sort theo ngày tạo, trạng thái, tổng tiền. Client gửi `customer.ssn`, đây là field thực tồn tại trong JSON nhưng không nên public. Chỉ cần quote backtick để nó an toàn không?
+The API should sort only by creation date, status, or total. A client sends `customer.ssn`, a real JSON field that must stay private. Is backtick-quoting it enough to make it safe?
 
-**Đáp án gợi ý:** Không. Quote không quyết định quyền công khai. API phải reject field không nằm trong allowlist; cân nhắc không trả các fields nhạy cảm trong projection và tách collection/RBAC phù hợp.
+**Suggested answer:** No. Quoting does not control public visibility. Reject any field outside the allowlist; also omit sensitive fields from projections and isolate collections/RBAC as needed.
 
-### Bài 4 — Direction không phải parameter value
+### Exercise 4 — Direction Is Not a Parameter Value
 
-Một người muốn dùng `ORDER BY o.createdAt $direction` với `direction="DESC"`. Sửa thế nào?
+Someone tries `ORDER BY o.createdAt $direction` with `direction="DESC"`. How should you fix it?
 
-**Đáp án gợi ý:** Phân tích direction thành enum hai giá trị `ASC` hoặc `DESC`, chuyển thành **token cố định** và nối vào query template; không bind như data value tại vị trí keyword và không nối raw string từ HTTP.
+**Suggested answer:** Parse `direction` into a two-value enum `ASC` or `DESC`, convert to a **fixed token**, and concatenate into the query template; never bind it as a data value in keyword position or splice raw HTTP strings.
 
-### Bài 5 — Spring Data `Sort` có tự phòng injection?
+### Exercise 5 — Does Spring Data `Sort` Prevent Injection by Itself?
 
-Một controller làm `Sort.by(request.getParameter("sort"))` rồi truyền thẳng cho `repository.findByStatus(status, sort)`. Có nên giữ?
+A controller runs `Sort.by(request.getParameter("sort"))` and passes it straight to `repository.findByStatus(status, sort)`. Should this stay?
 
-**Đáp án gợi ý:** Không cho input trực tiếp chọn mọi property. Dùng mapping public alias → entity property được review, kiểm tra direction, số sort terms và chi phí. Cơ chế Spring Data giúp biểu diễn sort, không biết chính sách sản phẩm/field nhạy cảm của API.
+**Suggested answer:** Never let raw input pick arbitrary properties. Map public aliases → reviewed entity properties, and validate directions, term count, and cost. Spring Data represents sorts; it does not know your API's sensitive fields or product rules.
 
-### Bài 6 — Named vs positional parameters
+### Exercise 6 — Named vs. Positional Parameters
 
-Query có ba placeholders `?` cho status, minTotal, limit. Developer thay thứ tự clauses nhưng không thay `JsonArray`. Đây có phải injection?
+A query has three `?` placeholders for status, minTotal, and limit. A developer reorders clauses without updating `JsonArray`. Is this injection?
 
-**Đáp án gợi ý:** Không nhất thiết là injection, nhưng là **logic bug** do positional values bind nhầm vị trí. Dùng named parameters hoặc đồng bộ thứ tự query/values, bổ sung test loại dữ liệu và expected rows.
+**Suggested answer:** Not necessarily injection, yet it is a **logic bug** binding positional values into the wrong slots. Use named parameters or keep query/array order synchronized, adding tests for types and expected rows.
 
-### Bài 7 — Tenant ID do ai quyết định?
+### Exercise 7 — Who Decides the Tenant ID?
 
-Client gửi `tenantId=partner-b`, SQL++ dùng `WHERE o.tenantId = $tenantId` và bind đúng. Có thể kết luận tenant data an toàn?
+A client sends `tenantId=partner-b`; SQL++ uses `WHERE o.tenantId = $tenantId` and binds cleanly. Is tenant data now secure?
 
-**Đáp án gợi ý:** Chưa. Parameter binding bảo vệ cú pháp chứ không chứng thực tenant. Backend phải xác minh user thuộc tenant nào và lấy tenant từ server-side auth context, áp trên mọi đường KV/query.
+**Suggested answer:** Not yet. Parameter binding protects syntax, not tenant authorization. The backend must verify the caller's tenant from the server-side auth context and enforce it across all KV and query paths.
 
-### Bài 8 — Tại sao query vẫn chậm khi không bị injection?
+### Exercise 8 — Why Is a Query Still Slow Without Injection?
 
-API cho `size=500000` và `sort=createdAt` không có index. Mọi giá trị đều được bind. Vẫn có rủi ro?
+An API allows `size=500000` and `sort=createdAt` with no index. Every value is bound. Is there still risk?
 
-**Đáp án gợi ý:** Có, nguy cơ resource exhaustion. Giới hạn page size/offset, field sort được hỗ trợ và index; kiểm tra `EXPLAIN`, timeout, rate limit/metrics. Injection safety khác resource safety.
+**Suggested answer:** Yes—resource exhaustion. Cap page size/offset, restrict sort fields to indexed choices, and verify `EXPLAIN`, timeouts, rate limits, and metrics. Injection safety is distinct from resource safety.
 
-### Bài 9 — Dữ liệu mới ghi chưa xuất hiện
+### Exercise 9 — Newly Written Data Missing from Results
 
-`repository.save` vừa ghi document bằng KV, `findByStatus` ngay sau đó trả thiếu row. Có nên sửa status placeholder hoặc tắt bộ lọc tenant?
+`repository.save` writes a document via KV, and `findByStatus` immediately afterward misses the row. Should we tweak the status placeholder or drop the tenant filter?
 
-**Đáp án gợi ý:** Không. Kiểm tra scan consistency, index lag, metadata `_class` và mapping. Khi cần read-your-own-write, cân nhắc `REQUEST_PLUS`/mutation tokens và đánh giá latency, không nới authorization.
+**Suggested answer:** No. Check scan consistency, index lag, `_class` metadata, and mapping. When read-your-own-write is needed, evaluate `REQUEST_PLUS`/mutation tokens and their latency rather than weakening authorization.
 
-### Bài 10 — Truy vấn nhiều collection
+### Exercise 10 — Multi-Collection Queries
 
-`orders-api` được cấp Query Select trên `orders`. Người phát triển nối raw `JOIN <collectionFromHttp>` để người dùng chọn collection liên kết, rồi cấp Admin vì bị denied. Sai ở đâu?
+`orders-api` holds Query Select on `orders`. A developer concatenates raw `JOIN <collectionFromHttp>` so users can pick a joined collection, then grants Admin when denied. What went wrong?
 
-**Đáp án gợi ý:** Dynamic keyspace phải được chọn từ allowlist có mục đích, không nhận raw text; Query Select phải cấp **trên những collection thật sự cần** theo nghiệp vụ. Không cấp Admin để sửa sai thiết kế query hoặc permission.
+**Suggested answer:** Dynamic keyspaces must come from a purposeful allowlist, never raw input; Query Select should be granted **on the specific collections genuinely required** by business logic. Never grant Admin to mask bad query design or missing permissions.
 
-### Bài 11 — Tiêu chí `readonly(true)`
+### Exercise 11 — Role of `readonly(true)`
 
-Một team bật `readonly(true)` cho mọi SELECT nhưng vẫn nối raw user string vào WHERE và ORDER BY. Hệ thống đã chống injection chưa?
+A team enables `readonly(true)` on every `SELECT` while still concatenating raw user strings into `WHERE` and `ORDER BY`. Is the system protected from injection?
 
-**Đáp án gợi ý:** Chưa. Readonly giảm rủi ro mutation nhưng input có thể thay đổi điều kiện đọc hoặc sắp xếp và lộ dữ liệu. Cần binding values, allowlist fragments, RBAC và tenant enforcement.
+**Suggested answer:** No. Readonly reduces mutation risk, yet input can still alter read/sort logic and leak data. You still need bound values, allowlisted structural fragments, RBAC, and tenant enforcement.
 
-### Bài 12 — Phân trang ổn định
+### Exercise 12 — Stable Pagination
 
-Trong tập 100.000 đơn hàng, nhiều document có `createdAt` trùng nhau; `ORDER BY createdAt DESC LIMIT 20 OFFSET 20` đôi lúc bị trùng bản ghi giữa hai trang. Thiết kế cải thiện?
+Across 100,000 orders, many share identical `createdAt` timestamps; `ORDER BY createdAt DESC LIMIT 20 OFFSET 20` occasionally duplicates rows across pages. How do you improve it?
 
-**Đáp án gợi ý:** Thêm unique tie-breaker `META(o).id ASC`, giới hạn offset và cân nhắc seek pagination với cursor chứa last createdAt + last ID, bind cursor values và xác minh cursor thuộc đúng tenant/filter/sort. Nếu cần snapshot mạnh, phải có thiết kế nhất quán bổ sung.
+**Suggested answer:** Add a unique tie-breaker `META(o).id ASC`, cap offsets, and consider seek pagination with a cursor holding last `createdAt` + last ID—binding cursor values and verifying the cursor matches the active tenant/filter/sort. If strict snapshots are required, add an explicit consistency design.
 
-## 15. Checklist nghiệm thu bảo mật
+## 15. Security Acceptance Checklist
 
-### Parameter binding
+### Parameter Binding
 
-- [ ] Mọi giá trị từ HTTP (`status`, tên, ngày, danh sách ID, limit/offset) đều được bind như **JSON values**, không nối trực tiếp vào SQL++.
-- [ ] Sử dụng `QueryOptions.parameters(JsonObject/JsonArray)` đúng kiểu và thứ tự, hoặc `@Query` placeholders đúng của Spring Data.
-- [ ] Không dùng string concatenation/SpEL để đưa **giá trị** trực tiếp vào câu query.
-- [ ] Pattern `LIKE` được xem xét wildcard semantics, giới hạn độ dài và chi phí.
-- [ ] Không dùng `$field` để giả thay identifier hoặc `$direction` như keyword sắp xếp.
+- [ ] All HTTP values (`status`, names, dates, ID lists, limit/offset) are bound as **JSON values**, never concatenated into SQL++.
+- [ ] `QueryOptions.parameters(JsonObject/JsonArray)` uses matching types and order, or Spring Data `@Query` uses valid placeholders.
+- [ ] No string concatenation or SpEL splices **values** directly into query text.
+- [ ] `LIKE` patterns account for wildcard semantics, length caps, and query cost.
+- [ ] Never use `$field` to fake an identifier or `$direction` as a sort keyword.
 
-### Dynamic ORDER BY và pagination
+### Dynamic `ORDER BY` and Pagination
 
-- [ ] Chỉ các public sort keys nằm trong allowlist mới được chấp nhận.
-- [ ] Mỗi public key được ánh xạ sang **entity property hoặc SQL++ expression cố định**, không thành raw query string.
-- [ ] Direction chỉ nhận `ASC`/`DESC`; các suffix/biểu thức tự do bị reject.
-- [ ] Có giới hạn số sort terms, page size và offset; xử lý overflow/tràn số trước truy vấn.
-- [ ] Phân trang có tie-breaker unique; deep pagination được đánh giá để dùng seek/cursor khi phù hợp.
-- [ ] Không tạo `Sort.by(clientInput)` trực tiếp hoặc kết hợp `@Query` inline `ORDER BY` với `Pageable` để phát sinh câu lệnh malformed.
-- [ ] Đã kiểm tra indexes và `EXPLAIN` cho những sort contracts công khai, không tạo index tùy ý ở runtime.
+- [ ] Only allowlisted public sort keys are accepted.
+- [ ] Every public key maps to a **fixed entity property or SQL++ expression**, never raw query strings.
+- [ ] Directions accept only `ASC`/`DESC`; arbitrary suffixes/expressions are rejected.
+- [ ] Caps exist for sort term count, page size, and offset; integer overflow is checked before querying.
+- [ ] Pagination uses a unique tie-breaker; deep pagination is evaluated for seek/cursor paging where suitable.
+- [ ] Never call `Sort.by(clientInput)` directly or combine inline `@Query` `ORDER BY` with `Pageable` to produce malformed SQL++.
+- [ ] Indexes and `EXPLAIN` plans are verified for public sort contracts; no ad-hoc index creation at runtime.
 
-### Quyền dữ liệu, kiểm thử và vận hành
+### Data Permissions, Testing, and Operations
 
-- [ ] Tenant/ownership được xác minh từ **server-side auth context**, không chỉ request body/query string.
-- [ ] Query Select và quyền KV được giới hạn theo collection; runtime không dùng Administrator/Index DDL nếu không cần.
-- [ ] Unit tests xác nhận field/direction không hợp lệ bị từ chối mà không tạo SQL++.
-- [ ] Integration tests chứng minh input giống cú pháp SQL++ vẫn chỉ là một value, không đổi WHERE hoặc ORDER BY.
-- [ ] Test sắp xếp, paging và tenant đều có fixture độc lập, không dùng production data để “thử injection”.
-- [ ] Logging/tracing và HTTP errors không trả toàn bộ SQL++/raw query parameters/PII cho client không được phép.
-- [ ] Có rate limit, timeout, slow-query monitoring và cảnh báo hiệu năng khi triển khai API search/sort.
+- [ ] Tenant/ownership is verified from **server-side auth context**, never solely from request body/query strings.
+- [ ] Query Select and KV permissions are scoped by collection; runtime omits Administrator/Index DDL unless explicitly justified.
+- [ ] Unit tests confirm invalid fields/directions are rejected without generating SQL++.
+- [ ] Integration tests confirm SQL-like inputs stay pure values and never alter `WHERE` or `ORDER BY`.
+- [ ] Sort, paging, and tenant tests use isolated fixtures, never production data for "injection testing".
+- [ ] Logs, traces, and HTTP errors never expose full SQL++, raw sensitive parameters, or PII to unauthorized callers.
+- [ ] Rate limits, timeouts, slow-query monitoring, and performance alerts cover search/sort APIs.
 
-**GO:** Giá trị đầu vào được bind, sort fragments chỉ đến từ allowlist đã kiểm chứng, tenant được xác thực, query có giới hạn chi phí, RBAC hẹp và tests đo đúng hành vi ALLOW/DENY. **NO-GO:** Chỉ một trong các field, direction, keyspace hoặc query hint còn được nối trực tiếp từ input HTTP vào SQL++ mà không có mapping cố định và review.
+**GO:** Input values are bound, sort fragments come solely from verified allowlists, tenants are authenticated server-side, queries have cost bounds, RBAC is narrow, and tests verify both ALLOW and DENY behavior. **NO-GO:** Even a single field, direction, keyspace, or query hint is concatenated directly from HTTP input into SQL++ without a fixed reviewed mapping.
 
-## 16. Tài liệu tham khảo chính thức
+## 16. Official References
 
 1. [Couchbase Java SDK — Querying with SQL++](https://docs.couchbase.com/java-sdk/current/howtos/sqlpp-queries-with-sdk.html) — named/positional parameters, `readonly`, consistency.
 2. [Couchbase Java SDK — Query Concepts](https://docs.couchbase.com/java-sdk/current/concept-docs/n1ql-query.html) — query plans, indexes, prepared statements.
 3. [Couchbase Server — SQL++ Query Concepts](https://docs.couchbase.com/server/current/n1ql/n1ql-intro/queriesandresults.html) — placeholders.
 4. [Couchbase Server — ORDER BY](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/orderby.html) — ordering expressions, ASC/DESC, NULL/MISSING.
-5. [Couchbase Server — SELECT Syntax](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/select-syntax.html) — LIMIT, OFFSET và SELECT clauses.
+5. [Couchbase Server — SELECT Syntax](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/select-syntax.html) — LIMIT, OFFSET, and SELECT clauses.
 6. [Couchbase Server — Comparison Operators (LIKE)](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/comparisonops.html) — wildcard semantics/ESCAPE.
-7. [Couchbase Server — Identifiers](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/identifiers.html) — tên keyspace và field.
-8. [Couchbase Server — CREATE INDEX](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/createindex.html) — index phục vụ query.
-9. [Spring Data Couchbase — Repository Queries](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html) — derived query, inline `@Query`, SpEL metadata.
-10. [Spring Data Couchbase — Query Methods](https://docs.spring.io/spring-data/couchbase/reference/repositories/query-methods-details.html) — `Sort`, `Pageable` và `Slice`.
-11. [Spring Data Couchbase — @Query API](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/repository/Query.html) — placeholder/readonly.
+7. [Couchbase Server — Identifiers](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/identifiers.html) — keyspace and field names.
+8. [Couchbase Server — CREATE INDEX](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/createindex.html) — indexes supporting queries.
+9. [Spring Data Couchbase — Repository Queries](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html) — derived queries, inline `@Query`, SpEL metadata.
+10. [Spring Data Couchbase — Query Methods](https://docs.spring.io/spring-data/couchbase/reference/repositories/query-methods-details.html) — `Sort`, `Pageable`, and `Slice`.
+11. [Spring Data Couchbase — @Query API](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/repository/Query.html) — placeholders/readonly.
 12. [Spring Data Couchbase — Template & Direct Operations](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html) — `CouchbaseTemplate`, fluent operations.
 13. [Spring Boot — Couchbase Support](https://docs.spring.io/spring-boot/reference/data/nosql.html) — auto-configuration.
-14. [Couchbase Server — Roles and Privileges](https://docs.couchbase.com/server/current/learn/security/roles.html) — Query Select và quản trị.
+14. [Couchbase Server — Roles and Privileges](https://docs.couchbase.com/server/current/learn/security/roles.html) — Query Select and administration.
 
-## Tổng kết
+## Summary
 
-**Ràng buộc tham số SQL++** giữ **giá trị lọc** tách khỏi cú pháp truy vấn; **kiểm soát trường sắp xếp động** giữ **cấu trúc ORDER BY** trong một tập expression được developer cho phép. Hai lớp này cần phối hợp: bind `status`, `tenantId`, `LIMIT`/`OFFSET` dưới dạng values; chỉ tạo identifier/ASC/DESC từ enum/allowlist, không từ raw request string.
+**SQL++ parameter binding** keeps **filter values** separate from query syntax; **controlling dynamic sort fields** keeps **`ORDER BY` structure** within a developer-approved set of expressions. Both layers must work together: bind `status`, `tenantId`, and `LIMIT`/`OFFSET` as values; emit identifiers and `ASC`/`DESC` solely from enums/allowlists, never raw request strings.
 
-Khi kết hợp cùng **tenant authorization**, **RBAC**, các giới hạn tài nguyên, query plan/index và bài kiểm thử không làm thay đổi dữ liệu, tầng `CouchbaseRepository`, `CouchbaseTemplate`, Java SDK và reactive API có thể cung cấp tìm kiếm/sắp xếp linh hoạt mà không trao cho người dùng quyền định hình tùy ý câu SQL++ hoặc vượt ra ngoài dữ liệu họ được phép đọc.
+Combined with **tenant authorization**, **RBAC**, resource caps, query plans/indexes, and non-destructive tests, `CouchbaseRepository`, `CouchbaseTemplate`, the Java SDK, and reactive APIs can deliver flexible search and sorting without letting callers reshape SQL++ statements arbitrarily or read beyond their authorized data.

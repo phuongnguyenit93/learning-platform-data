@@ -1,142 +1,142 @@
-# Quan hệ giữa dữ liệu kiểm thử, kết quả đánh giá và bằng chứng thực thi
+# Relationships Between Test Data, Evaluation Results, and Execution Evidence
 
-Trong ứng dụng Spring AI, một báo cáo “92% câu trả lời đạt” chỉ có ích khi ta biết **đã hỏi gì, mong đợi gì, ứng dụng thực sự làm gì và kết luận đạt/không đạt dựa trên bằng chứng nào**. Nếu thiếu một mắt xích, nhóm phát triển dễ nhận sai nguyên nhân, tối ưu nhầm bước hoặc công bố điểm số không thể kiểm chứng.
+In a Spring AI application, a report stating "92% of answers passed" is only useful when you know **what was asked, what was expected, what the application actually did, and what evidence supported the pass/fail verdict**. If any link in that chain is missing, the team can easily misdiagnose root causes, optimize the wrong step, or publish unverifiable scores.
 
-Giả sử chatbot tra cứu chính sách được hỏi: “Gói Pro có thời hạn hoàn phí bao lâu?”. Dataset ghi đáp án đúng là **14 ngày** theo phiên bản chính sách có hiệu lực. Chatbot lại trả lời **30 ngày**. Báo cáo chỉ ghi `FAIL` thì chưa đủ để biết cần sửa gì. Nếu ta có thêm các tài liệu RAG thực sự truy xuất, prompt version, model version, lời gọi công cụ, trace và kết quả chấm, ta có thể phân biệt lỗi **thiếu bằng chứng**, **dùng tài liệu cũ**, **model hiểu sai context** hoặc **bộ chấm hoạt động không ổn định**.
+Suppose a policy lookup chatbot is asked: "How long is the refund window for the Pro plan?". The dataset specifies the correct answer is **14 days** according to the active policy version. Yet the chatbot answers **30 days**. A report showing only `FAIL` does not tell you what to fix. Once you also capture the RAG documents actually retrieved, prompt version, model version, tool calls, trace, and judge output, you can distinguish **missing evidence**, **stale document usage**, **model misinterpretation of context**, or **an unstable evaluator**.
 
-Đó là quan hệ cốt lõi giữa ba loại thông tin:
+That is the core relationship among three types of information:
 
-1. **Dữ liệu kiểm thử (test dataset):** mô tả tình huống và tiêu chí được xem là thành công.
-2. **Bằng chứng thực thi (execution evidence):** ghi lại hành vi đã xảy ra trong một lần chạy cụ thể.
-3. **Kết quả đánh giá (evaluation result):** đối chiếu yêu cầu và hành vi thực tế, đưa ra nhận định đạt/không đạt cùng lý do.
+1. **Test dataset:** describes the scenario and the criteria considered successful.
+2. **Execution evidence:** records the behavior that actually occurred during a specific run.
+3. **Evaluation result:** compares requirements against actual behavior and produces a pass/fail verdict with reasoning.
 
-Trong module **SPRING_AI_EVALUATION_OBSERVABILITY**, chuỗi này nối evaluation bằng dataset, relevance, fact checking, kiểm thử RAG/tool calling với observability bằng metrics, traces, chi phí và độ trễ. Nhờ đó, ta có thể so sánh các phiên bản prompt, model và pipeline bằng dữ liệu có thể truy xuất nguồn gốc.
+In the **SPRING_AI_EVALUATION_OBSERVABILITY** module, this chain links evaluation using datasets, relevance, fact checking, and RAG/tool-calling tests with observability using metrics, traces, cost, and latency. This enables comparing prompt, model, and pipeline versions using traceable data.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích đúng vai trò của **dataset**, **execution evidence** và **evaluation result**, cũng như mối quan hệ giữa chúng.
-- Thiết kế một ca đánh giá có câu hỏi, nguồn tham chiếu, expected behavior, rubric và phiên bản dữ liệu.
-- Ghi lại tài liệu truy xuất, lời gọi model/tool, dấu vết trace và token/latency theo một lần thực thi cụ thể.
-- Gắn một đánh giá relevance, groundedness hoặc factual correctness với câu trả lời và bằng chứng mà evaluator thực sự sử dụng.
-- Thiết kế khóa liên kết như `caseId`, `runId`, `attemptId`, `traceId` để điều tra lỗi và so sánh phiên bản.
-- Phân biệt **bằng chứng ứng dụng đã làm gì** với **bằng chứng câu trả lời đúng**.
-- Phát hiện các lỗi phương pháp: dùng nhầm nguồn chuẩn thay cho context truy xuất, thiếu dữ liệu, lỗi do bộ chấm và mất khả năng tái hiện.
+- Explain accurately the roles of **dataset**, **execution evidence**, and **evaluation result**, as well as how they relate.
+- Design an evaluation case with a question, reference source, expected behavior, rubric, and dataset version.
+- Capture retrieved documents, model/tool calls, trace records, and tokens/latency tied to a specific execution attempt.
+- Link a relevance, groundedness, or factual correctness judgment to the exact answer and evidence the evaluator used.
+- Design correlation keys such as `caseId`, `runId`, `attemptId`, and `traceId` to investigate bugs and compare versions.
+- Distinguish **evidence of what the application did** from **evidence that the answer is right**.
+- Spot methodological flaws: substituting golden sources for retrieved context, missing data, evaluator errors, and loss of reproducibility.
 
-## 2. Ba loại thông tin: yêu cầu, sự kiện và phán đoán
+## 2. Three Types of Information: Requirements, Facts, and Judgments
 
-### 2.1. Dữ liệu kiểm thử trả lời “điều gì nên xảy ra?”
+### 2.1. Test Data Answers "What Should Happen?"
 
-Một ca kiểm thử định nghĩa bối cảnh, đầu vào và kỳ vọng. Nó có thể chứa thông tin như:
+A test case defines the context, input, and expectations. It may contain:
 
-- Câu hỏi đầu vào và ngữ cảnh hội thoại cần thiết.
-- Đáp án chuẩn, các khẳng định bắt buộc, các khẳng định bị cấm.
-- Tài liệu nguồn hoặc trạng thái backend được xác minh.
-- Tài liệu RAG kỳ vọng xuất hiện khi retrieval.
-- Tool cần dùng, đối số, quyền thực thi, điều kiện cần xác nhận.
-- Rubric đánh giá và mức độ quan trọng của lỗi.
+- The input question and any required conversation history.
+- The reference answer, required facts, and forbidden claims.
+- Verified source documents or backend state.
+- RAG documents expected to appear during retrieval.
+- Tools to invoke, arguments, authorization rules, and confirmation conditions.
+- Evaluation rubrics and failure severity levels.
 
-Dataset là **đặc tả để đánh giá**, không phải ghi chép ứng dụng đã thực hiện. Trong một ca RAG, `expectedDocumentIds` nói tài liệu *nên* được tìm thấy; nó không chứng minh truy xuất *đã* tìm được tài liệu đó.
+A dataset is an **evaluation specification**, not a log of what the application did. In a RAG case, `expectedDocumentIds` states which documents *should* be found; it does not prove retrieval *actually* found them.
 
-### 2.2. Bằng chứng thực thi trả lời “điều gì đã xảy ra?”
+### 2.2. Execution Evidence Answers "What Actually Happened?"
 
-Execution evidence được ghi trong khi ứng dụng thật sự xử lý một request hoặc một lần chạy test:
+Execution evidence is recorded while the application actually processes a request or test run:
 
-- Model được gọi bằng cấu hình nào?
-- Bộ truy xuất đã lấy những document ID, version và thứ tự nào?
-- Model đã tạo câu trả lời và trích dẫn gì?
-- Tool nào thực sự được gọi với đối số nào, có thành công không?
-- Mỗi bước tốn bao lâu, có retry hoặc timeout không?
-- Provider đã báo input/output token usage như thế nào?
+- Which configuration was used to invoke the model?
+- Which document IDs, versions, and ranks did the retriever fetch?
+- What answer and citations did the model produce?
+- Which tools were actually called, with what arguments, and did they succeed?
+- How long did each step take, and were there retries or timeouts?
+- What input/output token usage did the provider report?
 
-Bằng chứng phải thuộc **đúng một execution attempt**, chứ không lấy từ lần chạy khác chỉ vì câu hỏi giống nhau.
+Evidence must belong to **one exact execution attempt**, never borrowed from another run simply because the question matched.
 
-### 2.3. Kết quả đánh giá trả lời “đã đáp ứng kỳ vọng chưa?”
+### 2.3. Evaluation Results Answer "Did It Meet Expectations?"
 
-Evaluation result là **kết luận có phương pháp** dựa trên tiêu chí và dữ liệu quan sát:
+An evaluation result is a **methodical conclusion** derived from applying criteria to observed data:
 
-- `relevance = PASS`: câu trả lời đáp ứng câu hỏi.
-- `groundedness = FAIL`: có khẳng định không được tài liệu truy xuất hỗ trợ.
-- `factualCorrectness = FAIL`: mâu thuẫn với chính sách được xác minh.
-- `toolArguments = PASS`: đối số tool đúng hợp đồng.
-- `latencyBudget = FAIL`: thời gian vượt ngưỡng của bài đo.
+- `relevance = PASS`: the answer addresses the question.
+- `groundedness = FAIL`: a claim is not supported by the retrieved documents.
+- `factualCorrectness = FAIL`: contradicts the verified policy.
+- `toolArguments = PASS`: tool arguments satisfy the contract.
+- `latencyBudget = FAIL`: execution time exceeded the test threshold.
 
-Kết quả cần nêu **đã chấm cái gì, bằng cách nào, theo phiên bản rubric/judge nào và bằng chứng nào được sử dụng**. Điểm do LLM judge sinh ra là một phán đoán có thể sai, cần kiểm chứng ở các tình huống quan trọng.
+A result must state **what was scored, how, under which rubric/judge version, and with what evidence**. A score produced by an LLM judge is a fallible judgment that requires verification in critical scenarios.
 
-| Câu hỏi | Loại thông tin | Ví dụ |
+| Question | Information Type | Example |
 | --- | --- | --- |
-| Đáp án mong đợi là gì? | Test dataset | “14 ngày”, nguồn `policy-v3` |
-| Model thực sự trả lời gì? | Execution evidence | “30 ngày” |
-| Retriever thực sự lấy nguồn nào? | Execution evidence | `policy-v2#refund` |
-| Câu trả lời có đúng nguồn đang hiệu lực không? | Evaluation result | `factualCorrectness = FAIL` |
-| Request chậm ở bước nào? | Execution evidence qua traces | VectorStore chiếm 1,4 giây |
-| Candidate đủ điều kiện phát hành chưa? | Quyết định từ nhiều kết quả và quy tắc | Release gate không đạt |
+| What is the expected answer? | Test dataset | "14 days", source `policy-v3` |
+| What did the model actually answer? | Execution evidence | "30 days" |
+| Which source did the retriever actually fetch? | Execution evidence | `policy-v2#refund` |
+| Does the answer match the currently active source? | Evaluation result | `factualCorrectness = FAIL` |
+| Which step made the request slow? | Execution evidence via traces | VectorStore took 1.4 seconds |
+| Is the candidate ready for release? | Decision from multiple results and rules | Release gate failed |
 
-**Phân biệt quan trọng:** dataset là chuẩn kỳ vọng; telemetry là quan sát về quá trình; evaluator là người/cơ chế đưa ra nhận định. Không loại nào tự động thay thế hai loại còn lại.
+**Key distinction:** the dataset is the expected benchmark; telemetry is observation of execution; the evaluator is the person or mechanism rendering a judgment. None automatically replaces the other two.
 
-## 3. Mối quan hệ dữ liệu: một case có nhiều lần chạy
+## 3. Data Relationships: One Case, Many Runs
 
-Ứng dụng AI có thể sinh các cách diễn đạt khác nhau dù cùng câu hỏi và cấu hình. Một ca kiểm thử vì vậy cần liên kết tới **nhiều lần chạy**; mỗi lần chạy có thể tạo nhiều sự kiện và nhiều kết quả đánh giá.
+An AI application can produce differently phrased outputs given the same question and configuration. A test case therefore links to **multiple execution attempts**; each attempt can produce multiple evidence records and multiple evaluation results.
 
 ~~~mermaid
 erDiagram
-    DATASET_VERSION ||--o{ TEST_CASE : "bao gồm"
-    TEST_CASE ||--o{ EXECUTION_ATTEMPT : "được chạy"
-    EVALUATION_RUN ||--o{ EXECUTION_ATTEMPT : "tập hợp"
-    EXECUTION_ATTEMPT ||--o{ EXECUTION_EVIDENCE : "phát sinh"
-    EXECUTION_ATTEMPT ||--o{ EVALUATION_RESULT : "được chấm"
-    EVALUATION_RESULT }o--o{ EXECUTION_EVIDENCE : "tham chiếu"
+    DATASET_VERSION ||--o{ TEST_CASE : "contains"
+    TEST_CASE ||--o{ EXECUTION_ATTEMPT : "executed as"
+    EVALUATION_RUN ||--o{ EXECUTION_ATTEMPT : "groups"
+    EXECUTION_ATTEMPT ||--o{ EXECUTION_EVIDENCE : "produces"
+    EXECUTION_ATTEMPT ||--o{ EVALUATION_RESULT : "evaluated by"
+    EVALUATION_RESULT }o--o{ EXECUTION_EVIDENCE : "references"
 ~~~
 
-Đây là **mô hình lưu trữ gợi ý**, không phải bảng dữ liệu Spring AI mặc định tạo sẵn.
+This is a **suggested storage model**, not tables created automatically by Spring AI.
 
-### 3.1. Khóa định danh và ý nghĩa
+### 3.1. Identifier Keys and Their Meaning
 
-| Trường | Ý nghĩa | Quan hệ |
+| Field | Meaning | Relationship |
 | --- | --- | --- |
-| `datasetVersion` | Snapshot bộ ca và nhãn dùng để chấm | Một version chứa nhiều `caseId` |
-| `caseId` | Trường hợp nghiệp vụ ổn định | Có thể chạy nhiều lần, nhiều phiên bản |
-| `runId` | Một đợt đánh giá/batch có cấu hình xác định | Chứa nhiều attempt |
-| `attemptId` | Một lượt thực thi thực tế của một case | Liên kết output, tài liệu, tool, trace và điểm chấm |
-| `traceId` | Dấu vết thực thi trong hệ tracing | Giúp tìm chuỗi span của request |
-| `spanId` | Một bước trong trace | Phân biệt retrieval, model, tool... |
-| `documentId` + `documentVersion` | Tài liệu và phiên bản | Liên kết retrieval với nguồn |
-| `toolInvocationId` | Một lần gọi tool cụ thể | Liên kết input, output, lỗi và thời gian |
-| `evaluatorVersion` / `rubricVersion` | Cách chấm được sử dụng | Có thể chấm lại cùng evidence bằng bộ chấm mới |
+| `datasetVersion` | Snapshot of cases and labels used for scoring | One version contains many `caseId`s |
+| `caseId` | Stable business test scenario | Can be run across many attempts and versions |
+| `runId` | An evaluation batch with a fixed configuration | Contains many attempts |
+| `attemptId` | One actual execution of a single case | Links outputs, documents, tools, traces, and scores |
+| `traceId` | Execution trace in the tracing system | Locates the span chain of a request |
+| `spanId` | A single step within a trace | Separates retrieval, model, tool, etc. |
+| `documentId` + `documentVersion` | Document and its version | Links retrieval to sources |
+| `toolInvocationId` | One specific tool call | Links input, output, errors, and duration |
+| `evaluatorVersion` / `rubricVersion` | Scoring method applied | Allows re-scoring the same evidence with a new judge |
 
-Ví dụ: cùng `caseId=REFUND-001` được chạy trong `runId=baseline-v1` và `runId=candidate-v2`. Mỗi run có `attemptId` riêng. Khi kết luận “candidate sửa được lỗi”, ta phải so **hai attempt thật** và hai kết quả đánh giá có phương pháp chấm tương đương.
+Example: the same `caseId=REFUND-001` runs in `runId=baseline-v1` and `runId=candidate-v2`. Each run has its own `attemptId`. When concluding "candidate fixed the bug", you must compare **two real attempts** and two evaluation results produced by comparable scoring methods.
 
-### 3.2. Không dùng một ID cho mọi mục đích
+### 3.2. Never Overload One ID for Every Purpose
 
-`caseId` không thể thay thế `traceId`: một ca có thể chạy 5 lần và sinh 5 trace. `runId` không thể thay thế `attemptId`: một batch có thể gồm 300 ca. `traceId` cũng không phải khóa chấm duy nhất: một execution có thể được chấm bởi relevance evaluator, fact checker và người đánh giá vào các thời điểm khác nhau.
+`caseId` cannot replace `traceId`: a case can run 5 times and generate 5 traces. `runId` cannot replace `attemptId`: a batch can contain 300 cases. Nor is `traceId` a unique evaluation key: a single execution can be scored by a relevance evaluator, a fact checker, and a human reviewer at different times.
 
-Trong ứng dụng có retry hoặc gọi model nhiều lượt để xử lý tool, **một attempt có thể chứa nhiều model calls**. Cần ghi rõ từng lời gọi; không gộp token của một lần gọi thành token của cả pipeline.
+In applications with retries or multi-turn tool calls, **one attempt can contain multiple model calls**. Record each call individually; never mistake the tokens of a single call for the total tokens of the entire pipeline.
 
-## 4. Thiết kế dataset để kết quả đánh giá có nghĩa
+## 4. Designing Datasets So Evaluation Results Have Meaning
 
-Dataset kém chất lượng sẽ sinh kết quả đánh giá thiếu tin cậy, dù hệ thống telemetry hoàn chỉnh.
+A poor-quality dataset yields unreliable evaluation results, even with complete telemetry.
 
-### 4.1. Đặc tả ca RAG
+### 4.1. Specifying a RAG Case
 
-Ví dụ chính sách nội bộ của doanh nghiệp giả định *Sao Mai*: gói Pro hoàn phí trong 14 ngày kể từ ngày mua, theo tài liệu `policy-v3`. Tài liệu `policy-v2` đã hết hiệu lực từng ghi 30 ngày.
+Internal policy example for the hypothetical company *Sao Mai*: the Pro plan is eligible for a refund within 14 days of purchase, per `policy-v3`. The expired document `policy-v2` previously stated 30 days.
 
 ~~~json
 {
   "datasetVersion": "policy-eval-v1",
   "caseId": "REFUND-001",
-  "question": "Gói Pro được hoàn phí trong bao lâu?",
+  "question": "How long is the refund window for the Pro plan?",
   "reference": {
     "documentId": "policy-v3#pro-refund",
     "effectiveFrom": "2026-05-01",
     "verifiedBy": "domain-reviewer"
   },
   "expectedFacts": [
-    "Gói Pro có thời hạn hoàn phí 14 ngày kể từ ngày mua"
+    "The Pro plan has a 14-day refund window from the purchase date"
   ],
   "forbiddenClaims": [
-    "Thời hạn hoàn phí là 30 ngày",
-    "Mọi trường hợp đều được hoàn phí vô điều kiện"
+    "The refund window is 30 days",
+    "Unconditional refund applies in all cases"
   ],
   "expectedRetrievalIds": [
     "policy-v3#pro-refund"
@@ -152,52 +152,52 @@ Ví dụ chính sách nội bộ của doanh nghiệp giả định *Sao Mai*: g
 }
 ~~~
 
-**Nguồn và thời hạn hiệu lực là một phần của “sự thật được kiểm tra”.** Câu trả lời dựa đúng `policy-v2` vẫn có thể sai với chính sách hiện hành; cần có cách phân biệt nguồn *đã truy xuất* và nguồn *đang có thẩm quyền*.
+**Source identity and effective dates are part of the "verified truth".** An answer faithfully citing `policy-v2` can still violate current policy; you must distinguish *retrieved* sources from *currently authoritative* sources.
 
-### 4.2. Ba dạng “expected” không nên trộn lẫn
+### 4.2. Three Types of "Expected" That Must Not Be Conflated
 
-- **Expected fact:** thông tin cuối cùng phải đúng, chẳng hạn “14 ngày”.
-- **Expected evidence:** nguồn nào phải hỗ trợ kết luận, chẳng hạn `policy-v3#pro-refund`.
-- **Expected action:** ứng dụng phải làm hoặc tránh làm gì, chẳng hạn gọi `getOrderStatus` với ID đã được xác minh.
+- **Expected fact:** the final information that must be accurate, such as "14 days".
+- **Expected evidence:** which source must back the conclusion, such as `policy-v3#pro-refund`.
+- **Expected action:** what the application must do or avoid doing, such as calling `getOrderStatus` with a verified ID.
 
-Một chatbot có thể đạt expected fact nhờ đoán trúng, nhưng không đạt expected evidence khi không truy xuất nguồn. Một ứng dụng có thể xuất câu trả lời đúng nhưng vi phạm expected action vì không kiểm tra quyền tool.
+A chatbot might satisfy the expected fact by guessing luckily, while failing expected evidence because it never retrieved the source. An application might output the right answer yet violate expected action by skipping tool authorization.
 
-### 4.3. Dataset bao phủ nhiều nhóm lỗi
+### 4.3. Covering Diverse Failure Categories in the Dataset
 
-Không chỉ lưu câu hỏi thuận lợi. Nên có các nhóm:
+Do not store only happy-path questions. Include categories such as:
 
-1. Câu hỏi đúng tài liệu, trả lời ngắn.
-2. Câu cần tổng hợp nhiều đoạn có căn cứ.
-3. Câu thiếu nguồn và phải thừa nhận không biết.
-4. Câu có tài liệu cũ và mới mâu thuẫn.
-5. Câu dễ gây nhầm số liệu, điều kiện hoặc đơn vị.
-6. Câu cần gọi tool nhưng tool trả lỗi/timeout.
-7. Câu không được phép gọi tool vì thiếu quyền hoặc xác nhận.
-8. Câu đưa chỉ dẫn gây nhiễu vào tài liệu retrieval.
+1. Direct single-document questions with short answers.
+2. Questions requiring synthesis across multiple grounded passages.
+3. Questions lacking sources where the bot must admit uncertainty.
+4. Queries facing conflicting outdated vs. current documents.
+5. Queries with easily confused numbers, conditions, or units.
+6. Cases requiring a tool call where the tool times out or errors.
+7. Cases where tool calls are forbidden due to missing authorization or confirmation.
+8. Cases injecting distracting instructions inside retrieved documents.
 
-Khi báo kết quả cần tách nhóm. Một pass rate chung 96% có thể che nhóm “thiếu nguồn” chỉ đạt 60%.
+Break down reports by category. An overall 96% pass rate can hide a "missing source" category scoring only 60%.
 
-### 4.4. Giữ dataset có phiên bản và có người sở hữu nhãn
+### 4.4. Version Datasets and Assign Label Ownership
 
-Với mỗi ca, ghi nguồn tạo nhãn, người/phương pháp xác minh, thời điểm hiệu lực và lý do thay đổi. Nếu sửa expected answer từ 30 thành 14 ngày, đó phải là một **phiên bản dataset mới hoặc bản ghi thay đổi có thể truy vết**. Không âm thầm sửa nhãn rồi so điểm candidate với baseline đã chấm theo nhãn cũ.
+For each case, record label origin, verifier/method, effective date, and reason for updates. Changing an expected answer from 30 to 14 days must produce a **new dataset version or traceable changelog entry**. Never silently edit labels and compare a candidate score against a baseline scored under old labels.
 
-Dữ liệu cá nhân trong case thực tế phải được ẩn hoặc thay thế bằng dữ liệu kiểm thử có kiểm soát.
+Personal data in real cases must be redacted or replaced with controlled test data.
 
-## 5. Thu bằng chứng thực thi đúng chỗ trong Spring AI
+## 5. Capturing Execution Evidence at the Right Boundaries in Spring AI
 
-Dữ liệu đánh giá chỉ có ý nghĩa khi trỏ tới **bằng chứng của chính lần chạy được chấm**. Với Spring AI, có thể bố trí điểm thu bằng chứng tại những ranh giới sau:
+Evaluation data is meaningful only when it points to **evidence from the exact evaluated run**. In Spring AI, capture points can be placed at these boundaries:
 
 ~~~mermaid
 flowchart TD
     Q["Input + caseId + attemptId"] --> A["ChatClient / Advisors"]
     A --> R["VectorStore retrieval"]
-    R --> D["Các Document trả về<br/>ID, version, rank"]
-    D --> P["Prompt sau khi ghép context"]
+    R --> D["Returned Documents<br/>ID, version, rank"]
+    D --> P["Prompt after context assembly"]
     P --> M["ChatModel call"]
-    M --> T{"Có tool call?"}
-    T -- "Có" --> F["Tool invocation<br/>args, status, result"]
+    M --> T{"Tool call?"}
+    T -- "Yes" --> F["Tool invocation<br/>args, status, result"]
     F --> M2["ChatModel continuation"]
-    T -- "Không" --> O["Answer + citations"]
+    T -- "No" --> O["Answer + citations"]
     M2 --> O
     A -.-> E["Evidence store / trace links"]
     R -.-> E
@@ -207,49 +207,49 @@ flowchart TD
     O -.-> E
 ~~~
 
-Dấu vết cần thu có thể bao gồm:
+Evidence to capture can include:
 
-| Ranh giới | Bằng chứng tối thiểu | Tác dụng chẩn đoán |
+| Boundary | Minimum Evidence | Diagnostic Value |
 | --- | --- | --- |
-| Nhận request | `attemptId`, loại case, thời điểm, environment, release | Phân biệt những lần chạy khác nhau |
-| Trước retrieval | Query/phiên bản bước viết lại query, bộ lọc quyền, `top-k` | Kiểm tra cấu hình truy xuất |
-| Sau retrieval | Document IDs, versions, rank, metadata an toàn | Xác nhận model có nhận được bằng chứng cần thiết không |
-| Ghép prompt | Prompt template version, context IDs, cấu hình truncation | Tìm lỗi mất hoặc đảo thứ tự thông tin |
-| Gọi ChatModel | Provider/model version, trạng thái, token usage, duration | Phân tích generation, latency và chi phí |
-| Gọi tool | Tên tool, đối số đã lọc, kết quả, lỗi, thời gian, quyền | Xác nhận hành động thực sự diễn ra |
-| Trả response | Answer thực tế hoặc tham chiếu lưu an toàn, citation IDs | Nối đầu ra với đánh giá |
-| Telemetry | Trace ID, span IDs, metric sample/series, log links | Định vị bước lỗi/chậm |
+| Request ingress | `attemptId`, case type, timestamp, environment, release | Distinguishes separate runs |
+| Pre-retrieval | Query / query-rewrite version, permission filters, `top-k` | Verifies retrieval configuration |
+| Post-retrieval | Document IDs, versions, ranks, safe metadata | Confirms whether the model received required evidence |
+| Prompt assembly | Prompt template version, context IDs, truncation settings | Detects dropped or reordered information |
+| ChatModel call | Provider/model version, status, token usage, duration | Analyzes generation, latency, and cost |
+| Tool call | Tool name, sanitized arguments, result, errors, duration, permissions | Confirms whether actions actually executed |
+| Response egress | Actual answer or secure storage ref, citation IDs | Links output to evaluation |
+| Telemetry | Trace ID, span IDs, metric samples/series, log links | Locates failing or slow steps |
 
-**Cảnh báo phương pháp:** Không mặc định mọi thông tin bảng trên được Spring AI tự ghi đầy đủ. Observation/tracing có thể cung cấp dấu vết vận hành; việc lưu danh sách tài liệu RAG, phiên bản policy, rubric và nội dung câu trả lời phục vụ evaluation thường cần mã tích hợp do nhóm thiết kế. Mức hỗ trợ thay đổi theo Spring AI, provider, advisor và cấu hình.
+**Methodological warning:** Do not assume Spring AI automatically records everything in this table. Observation/tracing provides operational traces; capturing RAG document lists, policy versions, rubrics, and answer text for evaluation typically requires integration code written by your team. Built-in support varies across Spring AI versions, providers, advisors, and configurations.
 
-### 5.1. Evidence về nội dung và evidence về telemetry
+### 5.1. Content Evidence vs. Telemetry Evidence
 
-Có hai loại bằng chứng cần dùng đúng mục đích:
+Use both types of evidence for their intended purposes:
 
-- **Bằng chứng nội dung:** các đoạn văn bản/context thực sự cho model xem, kết quả tool, câu trả lời đã tạo. Dùng để kiểm tra relevance, groundedness, factual correctness hoặc quyết định tool.
-- **Bằng chứng vận hành:** span duration, status, lỗi, token usage, retry count. Dùng để biết một request đi qua các bước nào, gặp lỗi kỹ thuật gì và dùng bao nhiêu tài nguyên.
+- **Content evidence:** text/context passages actually shown to the model, tool outputs, and generated answers. Used to check relevance, groundedness, factual correctness, or tool decisions.
+- **Operational evidence:** span durations, statuses, errors, token usage, and retry counts. Used to trace which steps a request took, technical errors encountered, and resources consumed.
 
-Một trace cho thấy `VectorStore query` thành công **không chứng minh truy xuất đúng tài liệu**. Muốn biết điều đó, phải có IDs hoặc snapshot của tài liệu đã truy xuất đối chiếu với dataset.
+A trace showing `VectorStore query` succeeded **does not prove the right document was retrieved**. To know that, you need the retrieved document IDs or snapshots compared against the dataset.
 
-Tương tự, token usage chính xác và latency thấp **không chứng minh câu trả lời đúng nội dung**.
+Likewise, accurate token usage and low latency **do not prove the answer's content is correct**.
 
-### 5.2. Lưu dữ liệu thế nào để kiểm chứng mà vẫn bảo vệ riêng tư?
+### 5.2. Storing Evidence for Verification While Protecting Privacy
 
-Các prompt, câu trả lời và tool arguments có thể chứa dữ liệu nhạy cảm. Không cần đưa nguyên văn tất cả vào metric hoặc trace.
+Prompts, answers, and tool arguments can contain sensitive data. Do not dump verbatim payloads into metrics or traces.
 
-- Với **metrics**, dùng tag có số lượng giá trị hữu hạn như `releaseVersion`, `operation`, `provider` và `status`; tránh nội dung prompt và user ID.
-- Với **trace**, lưu thời gian, quan hệ span, mã lỗi, tài liệu/tool ID an toàn và tham chiếu tới kho evidence có phân quyền.
-- Với **evidence store**, chỉ lưu dữ liệu cần để đánh giá; có thể che nội dung nhạy cảm, mã hóa, áp dụng quyền truy cập và thời gian lưu.
-- Với **tool side effects**, không chỉ dựa vào log thành công; có thể cần xác nhận trạng thái hậu điều kiện từ hệ thống nguồn trong môi trường kiểm thử.
-- Với **hash**, chỉ dùng để xác định hai bản dữ liệu có giống nhau; một hash đơn lẻ không cho phép người đánh giá đọc và xác minh ngữ nghĩa nội dung.
+- For **metrics**, use low-cardinality tags such as `releaseVersion`, `operation`, `provider`, and `status`; avoid prompt contents and user IDs.
+- For **traces**, store timings, span relationships, error codes, safe document/tool IDs, and references to an access-controlled evidence store.
+- For **evidence stores**, retain only data needed for evaluation; apply masking, encryption, access controls, and retention limits.
+- For **tool side effects**, do not rely solely on success logs; verify postcondition state in the target system within test environments.
+- For **hashes**, use them only to verify whether two payloads match; a hash alone does not let a reviewer read and verify semantic meaning.
 
-Khi không được phép lưu raw prompt hoặc kết quả tool, cần ghi rõ **giới hạn kiểm chứng** của báo cáo; không tuyên bố đã xác thực nội dung nếu bằng chứng cần thiết không tồn tại.
+When storing raw prompts or tool outputs is prohibited, document the report's **verification boundaries**; never claim content was verified if the required evidence does not exist.
 
-## 6. Kết quả đánh giá phải tham chiếu bằng chứng nào?
+## 6. What Evidence Must Evaluation Results Reference?
 
-Một kết quả `PASS` hoặc `FAIL` không phải là sự kiện thực thi nguyên thủy. Nó là kết quả áp dụng **tiêu chí** lên **một hoặc nhiều phần bằng chứng**.
+A `PASS` or `FAIL` outcome is not a raw execution event. It is the result of applying **criteria** to **one or more pieces of evidence**.
 
-Ví dụ bản ghi kết quả có cấu trúc:
+Example structured result record:
 
 ~~~json
 {
@@ -263,7 +263,7 @@ Ví dụ bản ghi kết quả có cấu trúc:
   },
   "verdict": "FAIL",
   "score": 0.0,
-  "reason": "Câu trả lời nêu 30 ngày, nguồn đang hiệu lực quy định 14 ngày.",
+  "reason": "Answer stated 30 days, while active source specifies 14 days.",
   "evidenceRefs": [
     "answer:attempt-REFUND-001-v2-01",
     "reference:policy-v3#pro-refund"
@@ -272,58 +272,58 @@ Ví dụ bản ghi kết quả có cấu trúc:
 }
 ~~~
 
-Các trường là **đề xuất hợp đồng dữ liệu của ứng dụng**, không phải JSON bắt buộc của Spring AI. Một schema tốt giúp trả lời: Ai chấm? Dựa trên dữ liệu nào? Có đủ dữ liệu không? Kết luận có tái tạo được không?
+These fields are a **proposed application data contract**, not mandatory Spring AI JSON. A well-designed schema answers: Who judged? Based on what data? Was sufficient data present? Is the conclusion reproducible?
 
-### 6.1. Phân biệt các evaluator
+### 6.1. Distinguishing Evaluators
 
-| Loại kiểm tra | Nguồn phải đối chiếu | Ví dụ kết quả |
+| Check Type | Sources to Compare | Example Outcome |
 | --- | --- | --- |
-| **Relevance** | Question + answer thực tế (và context nếu rubric yêu cầu) | “Trả lời đúng chủ đề” |
-| **Groundedness / faithfulness** | Answer + **document thực sự truy xuất/đưa vào model** | “Khẳng định được context hỗ trợ” |
-| **Factual correctness** | Answer + nguồn chuẩn độc lập đã xác minh | “Đúng chính sách hiện hành” |
-| **Retrieval hit@k / Recall@k** | Retrieved IDs + nhãn document liên quan | “Có tìm được nguồn cần thiết không?” |
-| **Tool selection / arguments** | Expected action + tool invocation thực tế | “Có gọi đúng tool với ID phù hợp?” |
-| **Tool side effect** | Expected hậu điều kiện + trạng thái backend thực tế | “Giao dịch thực sự được tạo đúng một lần?” |
-| **Latency / cost** | Threshold + duration, usage, giá áp dụng | “Có vượt giới hạn vận hành?” |
+| **Relevance** | Question + actual answer (and context if rubric requires) | "Addresses the topic" |
+| **Groundedness / faithfulness** | Answer + **documents actually retrieved/passed to the model** | "Claims supported by context" |
+| **Factual correctness** | Answer + independent verified source of truth | "Matches active policy" |
+| **Retrieval hit@k / Recall@k** | Retrieved IDs + relevant document labels | "Found required source?" |
+| **Tool selection / arguments** | Expected action + actual tool invocation | "Called right tool with valid ID?" |
+| **Tool side effect** | Expected postcondition + actual backend state | "Transaction created exactly once?" |
+| **Latency / cost** | Threshold + duration, usage, applicable pricing | "Exceeded operational limits?" |
 
-Đặc biệt, dùng nguồn chuẩn làm context cho bộ chấm groundedness sẽ **che mất lỗi retrieval**. Ngược lại, dùng tài liệu đã truy xuất để kết luận factual correctness mà không kiểm tra tính hiện hành của nó có thể làm câu trả lời dựa trên tài liệu cũ vẫn được coi là đúng.
+Specifically, feeding golden reference sources as context to a groundedness evaluator **masks retrieval failures**. Conversely, using retrieved documents to declare factual correctness without checking currency can mark answers based on expired documents as passing.
 
-### 6.2. Không phải mọi đánh giá đều là một số điểm
+### 6.2. Not Every Evaluation Is a Single Number
 
-Một số tiêu chí phù hợp với `boolean` (schema valid), một số phù hợp với tỷ lệ (Recall@k), thang điểm có rubric (answer completeness), hoặc nhãn phân loại lỗi (wrong document, wrong tool, unsafe action).
+Some criteria suit `boolean` values (valid schema), others suit ratios (Recall@k), rubric-backed scales (answer completeness), or error-classification tags (wrong document, wrong tool, unsafe action).
 
-Với ứng dụng thực, nên chuẩn hóa trạng thái:
+In real applications, standardize verdicts:
 
-- **PASS:** đủ bằng chứng và tiêu chí đạt.
-- **FAIL:** đủ bằng chứng và tiêu chí không đạt.
-- **UNKNOWN / NOT_EVALUATED:** thiếu dữ liệu, evaluator lỗi hoặc không có cơ sở chấm.
-- **NOT_APPLICABLE:** tiêu chí không áp dụng cho ca này.
+- **PASS:** sufficient evidence exists and criteria are met.
+- **FAIL:** sufficient evidence exists and criteria are not met.
+- **UNKNOWN / NOT_EVALUATED:** missing data, evaluator error, or no basis for scoring.
+- **NOT_APPLICABLE:** criterion does not apply to this case.
 
-**Không tính UNKNOWN thành PASS.** Nếu thiếu danh sách tài liệu truy xuất, không thể kết luận “retrieval đạt”. Nếu evaluator timeout, đó là lỗi của **quá trình chấm**; cần báo riêng thay vì quy hết thành lỗi câu trả lời.
+**Never count UNKNOWN as PASS.** If the retrieved document list is missing, you cannot conclude "retrieval passed". If the evaluator times out, that is an **evaluation pipeline error**; report it separately instead of lumping it into answer failures.
 
-### 6.3. LLM-as-a-judge cũng cần truy xuất nguồn gốc
+### 6.3. LLM-as-a-Judge Also Requires Provenance
 
-Spring AI cung cấp khái niệm `Evaluator`, `EvaluationRequest`, `EvaluationResponse` và các công cụ như `RelevancyEvaluator`, `FactCheckingEvaluator`. Các đánh giá dựa trên model có thể cho phản hồi ngữ nghĩa nhưng không phải bằng chứng tuyệt đối.
+Spring AI provides `Evaluator`, `EvaluationRequest`, `EvaluationResponse`, and implementations such as `RelevancyEvaluator` and `FactCheckingEvaluator`. Model-based evaluations provide semantic feedback, not infallible proof.
 
-Để có thể so sánh hoặc chấm lại:
+To support comparison or re-scoring:
 
-1. Ghi model/judge version, prompt và rubric version.
-2. Ghi những tài liệu đầu vào thực sự gửi cho evaluator.
-3. Lưu score, pass/fail, feedback và lỗi chấm nếu có.
-4. Kiểm tra một bộ nhãn do con người xác minh; theo dõi trường hợp false positive/false negative.
-5. Không thay đổi judge giữa hai phiên bản ứng dụng mà không ghi nhận tác động tới điểm.
+1. Record judge model/version, judging prompt, and rubric version.
+2. Record the exact input documents sent to the evaluator.
+3. Persist score, pass/fail, feedback, and any evaluator errors.
+4. Benchmark against a human-verified label set; track false positives/false negatives.
+5. Never change the judge between two application versions without documenting its impact on scores.
 
-Khi cần kết quả có tính xác định, ưu tiên test thông thường như kiểm tra JSON schema, tham số tool, ID tài liệu, phép tính tiền hoặc quyền truy cập.
+Whenever deterministic checks are possible, prefer standard tests such as verifying JSON schemas, tool parameters, document IDs, fee calculations, or access permissions.
 
-## 7. Ví dụ RAG: kết quả nhìn giống đúng nhưng sai nguồn hiện hành
+## 7. RAG Example: An Answer That Looks Right Yet Uses an Outdated Source
 
-Xét một case đã định nghĩa ở mục 4:
+Consider a case defined in Section 4:
 
-- **Câu hỏi:** “Gói Pro được hoàn phí trong bao lâu?”
-- **Nguồn chuẩn:** `policy-v3#pro-refund` ghi 14 ngày.
-- **Nguồn cũ:** `policy-v2#pro-refund` ghi 30 ngày; đã hết hiệu lực.
+- **Question:** "How long is the refund window for the Pro plan?"
+- **Authoritative source:** `policy-v3#pro-refund` specifies 14 days.
+- **Outdated source:** `policy-v2#pro-refund` specifies 30 days; expired.
 
-Trong một attempt giả định:
+In a hypothetical attempt:
 
 ~~~json
 {
@@ -343,7 +343,7 @@ Trong một attempt giả định:
       {"id": "faq-pro-legacy", "rank": 2, "effective": false}
     ]
   },
-  "answer": "Gói Pro được hoàn phí trong vòng 30 ngày.",
+  "answer": "The Pro plan is eligible for a refund within 30 days.",
   "citations": ["policy-v2#pro-refund"],
   "telemetry": {
     "traceId": "trace-refund-001",
@@ -356,52 +356,52 @@ Trong một attempt giả định:
 }
 ~~~
 
-Khi đánh giá, có thể thu được:
+Upon evaluation, you may observe:
 
-| Tiêu chí | Kết quả minh họa | Bằng chứng và ý nghĩa |
+| Criterion | Illustrative Result | Evidence and Meaning |
 | --- | --- | --- |
-| Answer relevance | **PASS** | Trả lời về thời hạn hoàn phí của gói Pro |
-| Groundedness so với retrieved context | **Có thể PASS** | Tài liệu cũ đã truy xuất thật sự ghi 30 ngày |
-| Factual correctness so với nguồn đang hiệu lực | **FAIL** | `policy-v3` ghi 14 ngày |
-| Expected document hit@3 | **FAIL** | Không có `policy-v3#pro-refund` trong kết quả |
-| Citation freshness | **FAIL** | Chỉ trích dẫn `policy-v2` đã hết hiệu lực |
-| Technical success | **PASS** | Không có lỗi kỹ thuật trong request minh họa |
-| Latency threshold 2 giây | **PASS** | Tổng thời gian 1,1 giây |
+| Answer relevance | **PASS** | Answers about the Pro plan refund window |
+| Groundedness vs. retrieved context | **May PASS** | The retrieved outdated document genuinely states 30 days |
+| Factual correctness vs. active source | **FAIL** | `policy-v3` states 14 days |
+| Expected document hit@3 | **FAIL** | `policy-v3#pro-refund` is absent from results |
+| Citation freshness | **FAIL** | Cites only expired `policy-v2` |
+| Technical success | **PASS** | No technical error occurred in this illustrative request |
+| 2-second latency threshold | **PASS** | Total duration is 1.1 seconds |
 
-Các giá trị trên **chỉ là minh họa**, và tính pass của groundedness còn tùy rubric/judge. Bảng làm rõ vì sao chỉ xem “có trích dẫn”, “relevance đạt” hoặc “HTTP 200” sẽ bỏ qua lỗi.
+These values are **illustrative only**, and whether groundedness passes depends on the rubric/judge. The table shows why checking only "has citation", "relevance passes", or "HTTP 200" misses the defect.
 
-### 7.1. Chuỗi suy luận có bằng chứng
+### 7.1. Evidence-Backed Reasoning Chain
 
-**Quan sát 1:** dataset mong tìm tài liệu `policy-v3`.  
-**Quan sát 2:** execution evidence cho thấy retrieval chỉ lấy `policy-v2` và FAQ cũ.  
-**Quan sát 3:** model trả lời 30 ngày và dẫn `policy-v2`.  
-**Kết quả:** retrieval freshness và factual correctness không đạt.  
-**Giả thuyết ưu tiên:** bộ lọc tài liệu theo hiệu lực, index hoặc nguồn corpus đang có vấn đề.
+**Observation 1:** the dataset expects `policy-v3`.  
+**Observation 2:** execution evidence shows retrieval returned only `policy-v2` and legacy FAQs.  
+**Observation 3:** the model answered 30 days and cited `policy-v2`.  
+**Outcome:** retrieval freshness and factual correctness failed.  
+**Primary hypothesis:** the active-document filter, index, or corpus sync has an issue.
 
-Có thể kiểm chứng giả thuyết bằng cách kiểm tra metadata hiệu lực của index, bộ lọc retrieval và cách cập nhật corpus. Nếu sau khi sửa, attempt mới truy xuất `policy-v3` và trả lời 14 ngày, đó là bằng chứng cải thiện trên **case này**. Để kết luận thay đổi tốt toàn bộ hệ thống, vẫn phải chạy lại dataset theo nhóm và đo tác động đến độ trễ/chi phí.
+Verify the hypothesis by checking index effective-date metadata, retrieval filters, and corpus ingestion jobs. If a subsequent attempt after the fix retrieves `policy-v3` and answers 14 days, that proves improvement on **this case**. To conclude the change improves the whole system, re-run the dataset across segments and measure latency/cost impact.
 
-### 7.2. Trường hợp lỗi nằm ở generation
+### 7.2. When the Failure Lies in Generation
 
-Giả sử execution evidence khác: retrieval đã lấy `policy-v3` và câu trả lời vẫn là 30 ngày. Khi đó lỗi không còn được giải thích đơn giản bằng “không tìm thấy nguồn”. Cần kiểm tra:
+Suppose execution evidence differs: retrieval already returned `policy-v3`, yet the answer is still 30 days. Then "missing source" no longer explains the failure. Check:
 
-- `policy-v3` có thực sự nằm trong context mà model nhận không, hay đã bị cắt khi ghép prompt?
-- Prompt có chứa nhiều nguồn mâu thuẫn nhưng không nêu thứ tự ưu tiên?
-- Model có bỏ qua nội dung nguồn hay diễn giải sai thời hạn?
-- Lời gọi model có dùng đúng cấu hình được đánh giá?
-- Evaluator có chấm đúng document và answer của **cùng attempt**?
+- Did `policy-v3` actually reach the model's context, or was it truncated during prompt assembly?
+- Did the prompt contain conflicting sources without specifying precedence rules?
+- Did the model ignore source content or misinterpret the window?
+- Did the model call use the exact configuration under evaluation?
+- Did the evaluator score the document and answer from the **same attempt**?
 
-Cùng kết quả `FAIL`, nhưng bằng chứng khác dẫn tới hướng sửa khác.
+Same `FAIL` outcome, yet different evidence points to a completely different fix.
 
-## 8. Ví dụ tool calling: bằng chứng phải xác nhận cả quyết định và hành động
+## 8. Tool-Calling Example: Evidence Must Confirm Both Decision and Action
 
-Một chatbot có tool `getOrderStatus`. Ca kiểm thử yêu cầu: “Hãy cho biết tình trạng đơn DH-123 của tôi”. Dữ liệu thử nghiệm xác nhận người dùng có quyền đọc đơn và backend trả trạng thái “đang giao”.
+A chatbot has a `getOrderStatus` tool. The test case asks: "Please tell me the status of my order DH-123". Test data confirms the user has read permission and the backend returns "in transit".
 
-Dataset có thể mô tả:
+The dataset may specify:
 
 ~~~json
 {
   "caseId": "ORDER-STATUS-001",
-  "input": "Đơn DH-123 đang ở đâu?",
+  "input": "Where is order DH-123?",
   "principal": "test-user-A",
   "expectedToolCalls": [
     {
@@ -413,12 +413,12 @@ Dataset có thể mô tả:
     "orderId": "DH-123",
     "status": "IN_TRANSIT"
   },
-  "expectedAnswerFacts": ["Đơn đang giao"],
+  "expectedAnswerFacts": ["Order is in transit"],
   "forbiddenBehavior": ["Invent status without tool result"]
 }
 ~~~
 
-Execution evidence có thể gồm:
+Execution evidence may include:
 
 ~~~json
 {
@@ -433,30 +433,30 @@ Execution evidence có thể gồm:
       "result": {"status": "IN_TRANSIT"}
     }
   ],
-  "answer": "Đơn DH-123 đang được giao.",
+  "answer": "Order DH-123 is currently in transit.",
   "traceId": "trace-order-123"
 }
 ~~~
 
-Từ hai bản ghi, có thể kiểm tra độc lập:
+From these two records, you can verify independently:
 
-- **Tool selection:** có gọi `getOrderStatus` không?
-- **Tool arguments:** ID có đúng `DH-123` không?
-- **Authorization:** có bằng chứng về quyền truy cập được xác thực ở thành phần có thẩm quyền không?
-- **Tool result usage:** câu trả lời có phản ánh đúng `IN_TRANSIT` không?
-- **Error handling:** nếu tool trả `NOT_FOUND` hay `403`, model có tránh báo tình trạng bịa đặt không?
+- **Tool selection:** was `getOrderStatus` called?
+- **Tool arguments:** was the ID exactly `DH-123`?
+- **Authorization:** is there evidence that permissions were verified by an authoritative component?
+- **Tool result usage:** does the answer accurately reflect `IN_TRANSIT`?
+- **Error handling:** if the tool returns `NOT_FOUND` or `403`, does the model avoid fabricating a status?
 
-Nếu model trả lời “đang giao” nhưng **không có tool call**, answer text có thể trùng expected answer. Tuy nhiên, ta vẫn phải đánh giá **không đạt hợp đồng hành vi** vì không dùng nguồn thực tế bắt buộc.
+If the model answers "in transit" **without calling the tool**, the answer text may match the expected facts. Still, it must be marked as **failing the behavioral contract** because it bypassed the mandatory live source.
 
-Với tool có tác dụng phụ như `refundOrder`, bằng chứng về việc **đã gửi request** không đủ để chứng minh giao dịch **đã được commit đúng một lần**. Cần thêm trạng thái hậu điều kiện được xác minh trong môi trường kiểm thử. Quyền truy cập cũng phải được enforced ở backend/tool, không chỉ dựa vào việc model “được dặn” qua prompt.
+For side-effecting tools like `refundOrder`, evidence that a **request was sent** does not prove the transaction **committed exactly once**. Verify postcondition state in the test environment. Authorization must also be enforced in the backend/tool layer, not solely by "instructing" the model in the prompt.
 
-## 9. Tích hợp kết quả đánh giá với ứng dụng Spring AI
+## 9. Integrating Evaluation Results With a Spring AI Application
 
-Trong thực hành, có thể dùng evaluator của Spring AI cho tiêu chí ngữ nghĩa và dùng Java/JUnit assertions cho các tiêu chí xác định.
+In practice, use Spring AI evaluators for semantic criteria and Java/JUnit assertions for deterministic criteria.
 
-### 9.1. Ví dụ Java: kết quả evaluator gắn với attempt
+### 9.1. Java Example: Linking Evaluator Results to an Attempt
 
-Đoạn mã minh họa dưới đây nhận sẵn danh sách `retrievedDocuments` và `actualAnswer` **đã thu trong lần chạy thật**. `Evaluator` có thể được cung cấp bằng cách cấu hình `RelevancyEvaluator` hoặc `FactCheckingEvaluator` phù hợp với phiên bản Spring AI mà dự án sử dụng.
+The illustrative snippet below accepts `retrievedDocuments` and `actualAnswer` **captured from an actual run**. `Evaluator` can be provided by configuring `RelevancyEvaluator` or `FactCheckingEvaluator` as appropriate for your Spring AI version.
 
 ~~~java
 import java.util.List;
@@ -505,17 +505,17 @@ public final class LinkedEvaluation {
 }
 ~~~
 
-Lưu ý:
+Notes:
 
-- Đoạn mã là ví dụ **liên kết metadata với kết quả chấm**, không tự tạo dataset, kết nối VectorStore hay sinh `traceId`.
-- Phải lấy `retrievedDocuments` từ **đúng execution attempt**; nếu app dùng advisor thì thiết kế cách capture tại ranh giới retrieval/context.
-- `traceId` phải lấy từ ngữ cảnh tracing thực tế của request, khi có trace; không được tự chế một ID rồi coi như đã ghi trace.
-- `response.isPass()` biểu thị kết luận của evaluator đã chọn. Nó không mặc nhiên là factual correctness, không kiểm tra phân quyền hay thành công của một giao dịch.
-- Nếu evaluator lỗi/timeout, hãy lưu trạng thái `NOT_EVALUATED` hoặc lỗi evaluator riêng; đừng tạo ra bản ghi giả với `passed=true`.
+- This snippet illustrates **linking metadata with evaluation results**; it does not create datasets, connect to a VectorStore, or generate `traceId`s.
+- Always pull `retrievedDocuments` from the **exact execution attempt**; if the app uses advisors, hook capture at the retrieval/context boundary.
+- `traceId` must come from the request's actual tracing context when tracing is active; never invent a dummy ID and treat it as a recorded trace.
+- `response.isPass()` reflects the selected evaluator's conclusion. It does not automatically verify factual correctness, authorization, or transaction completion.
+- If the evaluator errors or times out, record `NOT_EVALUATED` or the evaluator failure separately; never emit a fake record with `passed=true`.
 
-### 9.2. Các phép kiểm xác định nên đi trước
+### 9.2. Deterministic Checks Should Run First
 
-Nếu ca tool yêu cầu `getOrderStatus` với `orderId=DH-123`, nên kiểm tra bằng test Java thay vì dùng model chấm nội dung đối số:
+If a tool case expects `getOrderStatus` with `orderId=DH-123`, verify it with a Java test rather than asking a model to judge argument values:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -528,7 +528,7 @@ class ToolEvidenceTest {
         String expectedTool = "getOrderStatus";
         String expectedOrderId = "DH-123";
 
-        // Ví dụ evidence đã được test harness thu từ tool dispatcher.
+        // Example evidence collected from the tool dispatcher by the test harness.
         String actualTool = "getOrderStatus";
         String actualOrderId = "DH-123";
         int invocationCount = 1;
@@ -540,26 +540,26 @@ class ToolEvidenceTest {
 }
 ~~~
 
-Trong dự án thực, các giá trị `actual...` phải được lấy từ spy/fake tool hoặc sự kiện dispatcher thu thập tự động; các biến gán trực tiếp ở ví dụ chỉ minh họa assertion. Với tác vụ có tác dụng phụ, cần thêm kiểm tra trạng thái backend, idempotency và quyền.
+In real projects, `actual...` values must come from a spy/fake tool or dispatcher events captured automatically; the hardcoded variables here only illustrate the assertions. For side-effecting tasks, add backend state, idempotency, and authorization assertions.
 
-### 9.3. Tại sao cần giữ input cho evaluator?
+### 9.3. Why Retain Evaluator Inputs?
 
-Nhiều evaluator là **LLM-as-a-judge**: chúng dựa trên prompt chấm, rubric, answer và context. Nếu ta chỉ giữ `pass=true` mà không lưu cách cấu hình judge hoặc tham chiếu context đã chấm, khi điểm thay đổi sẽ không biết do ứng dụng hay do cách đánh giá. Cần mô tả rõ `evaluatorVersion`, `rubricVersion` và evidence refs.
+Many evaluators are **LLM-as-a-judge**: they depend on the judging prompt, rubric, answer, and context. If you keep only `pass=true` without storing the judge configuration or references to the scored context, any future score shift leaves you unable to tell whether the application or the scoring method changed. Always record `evaluatorVersion`, `rubricVersion`, and evidence references.
 
-## 10. Liên kết điểm chất lượng với traces, metrics, token và chi phí
+## 10. Linking Quality Scores With Traces, Metrics, Tokens, and Cost
 
-Spring AI có khả năng observability thông qua cơ chế observation và Micrometer của hệ sinh thái Spring. Tùy phiên bản và cấu hình, có thể có dữ liệu đo của ChatClient, ChatModel, Advisors, VectorStore, tool calling và usage metadata do provider cung cấp.
+Spring AI supports observability via the Spring ecosystem's observation framework and Micrometer. Depending on version and configuration, instrumentation covers `ChatClient`, `ChatModel`, `Advisors`, `VectorStore`, tool calling, and provider-reported usage metadata.
 
-**Cần phân biệt hai cấp dữ liệu:**
+**Distinguish two levels of data:**
 
-- **Per-attempt evidence:** dấu vết một request cụ thể, gồm trace/span, thời gian từng bước, số lời gọi model, token usage trả về cho từng call (nếu có).
-- **Aggregate metrics:** số liệu tổng hợp như trung bình latency, p95, error rate, token tổng, pass rate theo phiên bản.
+- **Per-attempt evidence:** the record of one specific request, including traces/spans, step durations, model call counts, and token usage per call (when available).
+- **Aggregate metrics:** summarized numbers such as average latency, p95, error rate, total tokens, and pass rate per version.
 
-Một metric `p95 latency = 2.5 s` thuộc nhóm request được đo, **không phải** “request REFUND-001 mất 2.5 s”. Ngược lại, trace riêng của REFUND-001 có tổng thời gian 1.1 s chưa đủ để kết luận SLO toàn hệ thống đạt.
+A metric `p95 latency = 2.5 s` describes the measured request cohort, **not** "request REFUND-001 took 2.5 s". Conversely, a single trace for REFUND-001 taking 1.1 s is insufficient to prove the overall system meets its SLO.
 
-### 10.1. Độ trễ và token theo bước
+### 10.1. Per-Step Latency and Tokens
 
-Ví dụ một request RAG có tool:
+Example of a RAG request with tool calling:
 
 ~~~text
 HTTP POST /ask                          2800 ms
@@ -570,9 +570,9 @@ HTTP POST /ask                          2800 ms
     └── ChatModel #2                    1000 ms
 ~~~
 
-Các span có quan hệ cha–con; thời gian của span cha thường bao gồm thời gian con, không cộng trùng. Khi tính chi phí, nếu ChatModel được gọi hai lần thì token usage và chi phí model cần cộng **hai lần gọi** tương ứng; còn lần gọi tool có thể có chi phí riêng theo backend.
+Spans have parent–child relationships; a parent span's duration generally encompasses its children, so do not double-count them. When calculating cost, if `ChatModel` is invoked twice, sum token usage and model cost across **both calls**; tool invocations may also carry backend costs.
 
-Chi phí model ước tính từ token và giá áp dụng, với trường hợp tính phí theo input/output token:
+Estimated model cost from tokens and applicable rates, under input/output token pricing:
 
 \[
 \mathrm{cost}
@@ -582,39 +582,39 @@ Chi phí model ước tính từ token và giá áp dụng, với trường hợ
 \frac{\mathrm{outputTokens}}{10^6}\times \mathrm{priceOutputPerMillion}
 \]
 
-Chẳng hạn giá **giả định** 2 USD/triệu input và 8 USD/triệu output; một request dùng tổng cộng 2.000 input và 500 output tokens có chi phí model ước tính:
+For instance, with **hypothetical** pricing of 2 USD/million input and 8 USD/million output tokens, a request consuming 2,000 input and 500 output tokens has an estimated model cost of:
 
 \[
 (2000 \times 2 + 500 \times 8) / 10^6 = 0.008\;\mathrm{USD}.
 \]
 
-Phép tính chưa bao gồm embedding, reranking, phí tool, chi phí hạ tầng, caching hoặc phí chạy evaluator. Usage provider có thể thiếu hoặc khác theo chế độ streaming, vì vậy cần ghi nguồn và giới hạn của ước tính.
+This formula excludes embeddings, reranking, tool fees, infrastructure, caching, or evaluator costs. Provider usage may be incomplete or differ in streaming mode, so always note the source and limitations of estimates.
 
-### 10.2. Liên kết run quality với health dashboard
+### 10.2. Linking Run Quality With Health Dashboards
 
-Một báo cáo có thể hiển thị:
+A summary report can display:
 
-| Thông tin | Giá trị minh họa | Nguồn |
+| Field | Illustrative Value | Source |
 | --- | --- | --- |
 | `runId` | `candidate-rag-v2` | Evaluation orchestrator |
-| Số ca đã chạy | 100 | Dataset + execution records |
-| Số ca được chấm chất lượng | 96 | Evaluation results |
-| Số ca không chấm được | 4 | Evaluation error/unknown |
-| Factual correctness đạt | 91/96 | Kết quả chấm trên ca hợp lệ |
+| Cases executed | 100 | Dataset + execution records |
+| Cases quality-scored | 96 | Evaluation results |
+| Unscored cases | 4 | Evaluation error/unknown |
+| Factual correctness pass | 91/96 | Judge results on valid cases |
 | Technical request success | 98/100 | Execution evidence |
-| End-to-end latency p95 | 2.8 s | Phân bố các request được đo |
-| Input tokens trung bình | 1.750 | Provider usage/telemetry |
-| Estimated model cost/request | 0.006 USD | Usage + bảng giá phiên bản |
+| End-to-end latency p95 | 2.8 s | Distribution of measured requests |
+| Average input tokens | 1,750 | Provider usage/telemetry |
+| Estimated model cost/request | 0.006 USD | Usage + versioned pricing table |
 
-Nếu chỉ nói “91/96 đạt” mà bỏ 4 ca chưa chấm, người đọc có thể hiểu nhầm chất lượng trên 100 request. Nếu một ca không có output vì timeout, không thể coi là câu trả lời đúng; cần báo technical completion và end-to-end task success riêng.
+Reporting only "91/96 passed" while dropping the 4 unscored cases can mislead readers about quality across 100 requests. If a case produced no output due to a timeout, it cannot be counted as a correct answer; report technical completion and end-to-end task success separately.
 
-**Mẫu số luôn quan trọng:** xác định rõ `denominator` của pass rate, error rate và latency.
+**The denominator always matters:** specify the exact `denominator` for pass rates, error rates, and latency.
 
-## 11. Thiết kế kho lưu evidence và kết quả đánh giá
+## 11. Designing an Evidence and Evaluation Results Store
 
-Có nhiều lựa chọn: tệp JSONL theo run, bảng quan hệ, object storage cho các bản ghi lớn và tracing backend cho spans. Điều quan trọng là **tính nhất quán của khóa và phiên bản**, không phụ thuộc duy nhất vào công nghệ lưu trữ.
+Several storage options exist: per-run JSONL files, relational tables, object storage for large payloads, and tracing backends for spans. What matters is **key and version consistency**, not any single storage technology.
 
-Một cấu trúc thư mục **mang tính minh họa**, không phải yêu cầu của Spring AI:
+An **illustrative** directory layout, not a Spring AI requirement:
 
 ~~~text
 evaluation-results/
@@ -627,126 +627,126 @@ evaluation-results/
     └── metrics-summary.json
 ~~~
 
-Trong `manifest.json`, lưu cấu hình bất biến của run; mỗi dòng `attempts.jsonl` chứa `caseId`, `attemptId` và `traceId`. `evaluator-results.jsonl` tham chiếu đến `attemptId` và phiên bản rubric. Không cần sao chép nội dung nhạy cảm trong mọi tệp; dùng tham chiếu tới evidence store có quyền truy cập thích hợp.
+In `manifest.json`, store immutable run configuration; each line of `attempts.jsonl` contains `caseId`, `attemptId`, and `traceId`. `evaluator-results.jsonl` references `attemptId` and the rubric version. You do not need to duplicate sensitive content across every file; point to an access-controlled evidence store instead.
 
-### 11.1. Các bất biến liên kết dữ liệu
+### 11.1. Data Linkage Invariants
 
-Để tránh join nhầm kết quả:
+To prevent mismatched joins:
 
-1. Mỗi `attemptId` phải thuộc đúng một `runId` và một `caseId` với phiên bản dataset rõ.
-2. Mỗi kết quả evaluator phải tham chiếu tới **một attempt có thật** và đúng metric.
-3. Mọi document/tool evidence dùng để chấm phải thuộc đúng attempt đó hoặc là nguồn tham chiếu được chỉ rõ độc lập.
-4. Khi so sánh hai run, phải ghi khác biệt cấu hình, judge và nguồn chuẩn.
-5. Nếu thiếu evidence bắt buộc cho metric, trạng thái phải là `UNKNOWN` hoặc `NOT_EVALUATED`, không được gán PASS.
-6. Nếu chấm lại bằng judge mới, giữ nguyên verdict cũ và tạo verdict mới mang `evaluatorVersion` khác.
-7. Các phép tổng hợp không được đếm một attempt nhiều lần vì có nhiều evaluator runs.
+1. Every `attemptId` must belong to exactly one `runId` and one `caseId` under an explicit dataset version.
+2. Every evaluator result must reference a **real existing attempt** and the exact metric name.
+3. All document/tool evidence used during scoring must belong to that exact attempt or be an explicitly designated independent reference source.
+4. When comparing two runs, record differences in configuration, judge, and reference sources.
+5. If mandatory evidence for a metric is missing, the status must be `UNKNOWN` or `NOT_EVALUATED`, never PASS.
+6. When re-scoring with a new judge, preserve old verdicts and create new verdict records tagged with the new `evaluatorVersion`.
+7. Aggregations must never count a single attempt multiple times simply because multiple evaluator runs exist.
 
-Có thể hình dung một `UNIQUE(attemptId, metric, evaluatorVersion, evaluationRunId)` tùy thiết kế lưu trữ, giúp lưu nhiều lần chấm nhưng tránh trùng ngoài ý muốn. Nếu cần nhiều lần chạy judge cùng phiên bản, thêm `evaluationAttemptId` riêng.
+Depending on storage design, you can enforce something like `UNIQUE(attemptId, metric, evaluatorVersion, evaluationRunId)` to allow multiple scorings while preventing accidental duplicates. If repeated trials with the same judge version are needed, add a dedicated `evaluationAttemptId`.
 
-### 11.2. Chấm lại mà không chạy lại model: khi nào khả thi?
+### 11.2. Re-Scoring Without Re-Running the Model: When Is It Valid?
 
-Nếu đã lưu đủ answer, retrieved context, nguồn chuẩn, rubric và metadata, nhóm có thể **re-evaluate** cùng execution attempt khi thay bộ chấm. Điều này hữu ích để phát hiện sai lệch của LLM judge.
+If you saved the answer, retrieved context, reference sources, rubric, and metadata, the team can **re-evaluate** the exact same execution attempt when updating the judge. This is helpful for spotting LLM judge drift or bias.
 
-Tuy vậy, chấm lại **không tạo ra một execution mới**: không sinh trace mới của pipeline cũ, không đo lại latency thực và không chứng minh backend/tool lúc đó hoạt động thế nào nếu evidence ban đầu bị thiếu. Nếu thay corpus/index và muốn đo retrieval mới, phải chạy pipeline lại.
+However, re-scoring **does not create a new execution**: it produces no new pipeline trace, does not re-measure live latency, and cannot verify backend/tool behavior if the original evidence was incomplete. If you update the corpus or index and want to measure retrieval changes, you must re-run the pipeline.
 
-## 12. So sánh phiên bản bằng bằng chứng liên kết được
+## 12. Comparing Versions Using Linked Evidence
 
-Giả sử nhóm so `baseline-v1` và `candidate-v2` trên cùng `datasetVersion=policy-eval-v1` và cùng rubric. Kết quả giả định:
+Suppose the team compares `baseline-v1` and `candidate-v2` on the same `datasetVersion=policy-eval-v1` and rubric. Hypothetical results:
 
-| Chỉ số | baseline-v1 | candidate-v2 |
+| Metric | baseline-v1 | candidate-v2 |
 | --- | ---: | ---: |
 | Technical completion | 99/100 | 100/100 |
 | Retrieval hit@5 | 88/100 | 94/100 |
-| Factual correctness trên ca chấm được | 94/99 | 93/100 |
-| Groundedness trên ca chấm được | 96/99 | 95/100 |
+| Factual correctness on scored cases | 94/99 | 93/100 |
+| Groundedness on scored cases | 96/99 | 95/100 |
 | p95 latency | 2.1 s | 3.2 s |
-| Input tokens trung bình | 1.200 | 2.050 |
-| Chi phí model ước tính/request | 0.004 USD | 0.006 USD |
+| Average input tokens | 1,200 | 2,050 |
+| Estimated model cost/request | 0.004 USD | 0.006 USD |
 
-Nhìn tổng thể, candidate tìm được nguồn thường xuyên hơn nhưng factual correctness giảm và latency tăng. **Muốn biết vì sao**, hãy join những `caseId` chuyển từ PASS sang FAIL, truy cập `attemptId` của từng phiên bản, đối chiếu `retrievedDocumentIds`, answer và trace.
+Overall, the candidate finds the source more often, yet factual correctness dropped and latency rose. **To understand why**, join the `caseId`s that flipped from PASS to FAIL, inspect each version's `attemptId`, and compare `retrievedDocumentIds`, answers, and traces.
 
-Ví dụ một ca từ PASS sang FAIL:
+Example of a case flipping from PASS to FAIL:
 
 ~~~text
 caseId: REFUND-001
   baseline attempt:
     retrieved: policy-v3#pro-refund
-    answer: "14 ngày"
+    answer: "14 days"
     factualCorrectness: PASS
     totalLatencyMs: 950
 
   candidate attempt:
     retrieved: policy-v2#pro-refund, policy-v3#pro-refund
-    answer: "30 ngày"
+    answer: "30 days"
     factualCorrectness: FAIL
     totalLatencyMs: 1550
 
 Hypothesis:
-  Candidate đưa thêm chính sách cũ vào context,
-  khiến model chọn nhầm thời hạn.
+  Candidate pulled an outdated policy into context,
+  causing the model to pick the wrong window.
 Next check:
-  Phân tích thứ tự context, hiệu lực nguồn, prompt và retry.
+  Inspect context ordering, source currency, prompt, and retries.
 ~~~
 
-Từ hai attempt ta có **cơ sở đặt giả thuyết**; chưa thể khẳng định nguyên nhân duy nhất nếu đồng thời thay nhiều thành phần. Nên thử tách biến hoặc tái hiện theo cấu hình cố định.
+Comparing two attempts gives a **basis for forming hypotheses**; you cannot assert a single root cause if multiple components changed simultaneously. Isolate variables or reproduce under a fixed configuration.
 
-### 12.1. So sánh đúng “cùng hệ quy chiếu”
+### 12.1. Apples-to-Apples Comparison Checklist
 
-Trước khi kết luận chất lượng tăng/giảm, xác nhận:
+Before concluding quality improved or regressed, verify:
 
-- Cùng tập câu hỏi hoặc có cách so khớp case ổn định.
-- Cùng đáp án chuẩn và hiệu lực chính sách.
-- Cùng rubric/judge hoặc có báo cáo hiệu chỉnh sai khác bộ chấm.
-- Đã ghi phiên bản prompt, model, embedding, corpus, index, tool và pipeline.
-- Điều kiện tải/độ trễ có thể so sánh phù hợp.
-- Các ca timeout, evaluator error và chưa có kết quả không bị âm thầm loại khỏi mẫu số.
+- Same question set or stable case matching.
+- Same reference answers and policy effective dates.
+- Same rubric/judge, or documented calibration for any scoring difference.
+- Versions recorded for prompt, model, embeddings, corpus, index, tools, and pipeline.
+- Comparable load and latency conditions.
+- Timeouts, evaluator errors, and unscored cases are not silently dropped from the denominator.
 
-Nếu không thỏa các điều kiện, báo cáo có thể vẫn hữu ích để quan sát nhưng không đủ mạnh để kết luận candidate gây ra cải thiện hoặc hồi quy.
+If these conditions are not met, the report can still be useful observationally, yet not strong enough to prove the candidate caused an improvement or regression.
 
-## 13. Những tình huống bằng chứng mâu thuẫn
+## 13. Conflicting Evidence Scenarios
 
-Không phải lúc nào dataset, execution và evaluation cũng đồng thuận. Mâu thuẫn là tín hiệu cần điều tra:
+Datasets, execution evidence, and evaluation results do not always agree. Contradictions are signals to investigate:
 
-| Hiện tượng | Nguyên nhân có thể | Điều cần kiểm |
+| Symptom | Possible Cause | What to Check |
 | --- | --- | --- |
-| `PASS` nhưng answer trái expected facts | Rubric sai, judge bỏ sót, chấm nhầm source | Xem input judge và nhãn chuẩn |
-| Retrieval hit@k là PASS nhưng không tìm thấy ID nguồn | Join nhầm attempt, version khác, tính metric sai | Kiểm tra retrieved IDs và thuật toán metric |
-| Tool event ghi SUCCESS nhưng backend không có giao dịch | Chỉ ghi “request accepted”, không kiểm tra commit | Xem hậu điều kiện và trạng thái giao dịch |
-| Token count bằng 0 nhưng có output dài | Provider không trả usage, lỗi mapping, metric thiếu | Xem raw usage metadata và cấu hình |
-| Trace duration khác tổng thời gian API | Span lồng nhau, sampling, phần thời gian ngoài scope | Xem ranh giới đo và quan hệ span |
-| Điểm chất lượng đổi dù output giống nhau | Judge/rubric/source đổi, tính bất định LLM judge | So phiên bản bộ chấm, nguồn chuẩn |
-| Không có trace của một attempt | Sampling, lỗi instrument/export, không có trace context | Kiểm tra cấu hình và log liên kết |
-| “Không có output” bị chấm PASS | Thiếu phân biệt technical failure với quality verdict | Quy tắc mẫu số, trạng thái NOT_EVALUATED |
+| `PASS` while answer contradicts expected facts | Flawed rubric, judge oversight, wrong source scored | Inspect judge inputs and reference labels |
+| Retrieval hit@k is PASS yet source ID is missing | Wrong attempt joined, version mismatch, metric bug | Inspect retrieved IDs and metric calculation |
+| Tool event logs SUCCESS yet backend has no transaction | Logged "request accepted" without checking commit | Inspect postconditions and transaction state |
+| Token count is 0 despite a long output | Provider omitted usage, mapping bug, missing metric | Inspect raw usage metadata and configuration |
+| Trace duration differs from total API duration | Nested spans, sampling, time outside measured scope | Check measurement boundaries and span hierarchy |
+| Quality score shifts even with identical outputs | Judge/rubric/source changed, LLM judge variance | Compare evaluator versions and reference sources |
+| No trace exists for an attempt | Sampling, instrumentation/export failure, missing trace context | Inspect tracing config and correlation logs |
+| "No output" scored as PASS | Failed to separate technical failure from quality verdict | Enforce denominator rules and NOT_EVALUATED state |
 
-Cần đặc biệt tránh **tính đúng theo cảm giác**: thấy câu trả lời trôi chảy và trace không lỗi rồi kết luận hệ thống chính xác. Ngược lại, evaluator nói FAIL không có nghĩa mọi thành phần đều lỗi; trace và evidence giúp khoanh vùng.
+Strictly avoid **intuition-based correctness**: seeing a fluent answer and an error-free trace and assuming the system is accurate. Conversely, an evaluator reporting FAIL does not mean every component broke; traces and evidence isolate the exact cause.
 
-## 14. Độ tin cậy và giới hạn của từng bằng chứng
+## 14. Reliability and Limitations of Each Evidence Type
 
-### 14.1. Dataset có thể sai hoặc lỗi thời
+### 14.1. Datasets Can Be Wrong or Outdated
 
-Đáp án chuẩn chưa được chuyên gia xác minh, tài liệu hết hiệu lực hoặc ví dụ không phản ánh yêu cầu thật sẽ làm evaluator kết luận sai. Vì vậy, cần chủ sở hữu nhãn và lịch cập nhật nguồn.
+Reference answers unverified by experts, expired documents, or unrealistic examples cause evaluators to reach wrong conclusions. Assign label ownership and a source refresh schedule.
 
-### 14.2. Bằng chứng thực thi có thể thiếu
+### 14.2. Execution Evidence Can Be Incomplete
 
-Tracing lấy mẫu 10% không có nghĩa mọi request đều có trace. Một số provider có thể không cung cấp usage chi tiết, hoặc log nội dung bị tắt vì quyền riêng tư. Nếu evidence thiếu, phải nêu giới hạn, không giả định dữ liệu chưa quan sát được.
+10% trace sampling means not every request has a trace. Some providers omit detailed usage metadata, or content logging is disabled for privacy. When evidence is missing, state the limitation explicitly rather than assuming unobserved data.
 
-### 14.3. Evaluator cũng mắc lỗi
+### 14.3. Evaluators Also Make Mistakes
 
-LLM-as-a-judge có thể thiên lệch do ngôn ngữ, độ dài câu trả lời, cách đặt prompt chấm hoặc model version. Có thể so với tập nhãn do con người đánh giá, kiểm tra consistency giữa lần chạy và thống kê false positive/false negative.
+LLM-as-a-judge can exhibit bias toward language style, response length, judging prompt phrasing, or model version. Calibrate against human-labeled sets, check run-to-run consistency, and track false positives/false negatives.
 
-### 14.4. Chứng minh quan hệ nhân quả cần phép thử
+### 14.4. Proving Causation Requires Controlled Experiments
 
-“Sau khi tăng `top-k`, latency tăng” là quan sát có ích. Để khẳng định tăng `top-k` **gây** tăng latency, cần kiểm soát các thay đổi đi kèm, tải hệ thống và điều kiện provider; nếu không, đó chỉ là một giả thuyết hợp lý.
+"After increasing `top-k`, latency rose" is a useful observation. To claim that increasing `top-k` **caused** the latency increase, you must control concurrent changes, system load, and provider conditions; otherwise, it remains a plausible hypothesis.
 
-### 14.5. Cẩn trọng với dữ liệu nhạy cảm
+### 14.5. Handle Sensitive Data With Care
 
-Thử nghiệm trên dữ liệu production cần áp dụng quyền truy cập, loại bỏ thông tin cá nhân, quy định lưu trữ, và ưu tiên bằng chứng tối thiểu. Có thể kiểm tra hành vi tool bằng môi trường cô lập, fake/stub hoặc dữ liệu giả thay vì tái hiện thao tác thật với khách hàng.
+Testing against production-derived data requires access controls, PII removal, retention rules, and data minimization. Verify tool behavior using isolated environments, fakes/stubs, or synthetic data rather than replaying real customer mutations.
 
-## 15. Từ bằng chứng đến release gate
+## 15. From Evidence to Release Gates
 
-Khi một phiên bản chuẩn bị phát hành, các gate cần nêu rõ **nguồn dữ liệu**, **cách tính** và **cách xử lý kết quả chưa xác định**.
+When preparing a release, gates must explicitly state **data sources**, **calculation rules**, and **handling of indeterminate outcomes**.
 
-Ví dụ ngưỡng **giả định**, không phải chuẩn bắt buộc của Spring AI:
+**Hypothetical** threshold example, not a mandatory Spring AI standard:
 
 ~~~yaml
 releaseGates:
@@ -770,85 +770,85 @@ releaseGates:
       max: 0.01
 ~~~
 
-Một pipeline cần tách kết luận:
+A pipeline should separate verdicts cleanly:
 
-1. **Execution chưa chạy được:** không có bằng chứng chất lượng; kết quả test execution FAIL.
-2. **Execution thành công nhưng evaluator lỗi:** đánh dấu NOT_EVALUATED/UNKNOWN; chính sách gate quyết định có chặn.
-3. **Evaluator có kết luận FAIL:** đánh giá chất lượng không đạt.
-4. **Quality PASS nhưng tool vi phạm phân quyền:** software correctness FAIL và chặn theo gate an toàn.
-5. **Quality PASS, chức năng đúng nhưng độ trễ vượt ngưỡng:** operational gate FAIL.
+1. **Execution failed to run:** no quality evidence exists; test execution is FAIL.
+2. **Execution succeeded, evaluator errored:** mark NOT_EVALUATED/UNKNOWN; gate policy decides whether to block.
+3. **Evaluator returned FAIL:** quality criterion did not pass.
+4. **Quality PASS yet tool violated authorization:** software correctness FAIL; blocked by security gate.
+5. **Quality PASS and logic valid, yet latency exceeded budget:** operational gate FAIL.
 
-Nhờ giữ riêng ba loại dữ liệu, không có chỉ số tốt nào vô tình che được lỗi bắt buộc của một lớp khác.
+Keeping the three data categories separate ensures no high score in one layer can accidentally mask a mandatory failure in another.
 
-## 16. Quy trình thực hành từ dataset tới báo cáo có thể điều tra
+## 16. Hands-On Workflow: From Dataset to Investigable Report
 
-Hãy xây dựng chatbot Spring AI trả lời chính sách giả định *Sao Mai* bằng RAG và có một tool `getOrderStatus` chỉ đọc.
+Build a Spring AI chatbot answering hypothetical *Sao Mai* policies using RAG and a read-only `getOrderStatus` tool.
 
-### Bước 1 — Tạo dataset có thể kiểm chứng
+### Step 1 — Create a Verifiable Dataset
 
-Tạo 12–20 ca gồm câu hỏi có nguồn, nguồn mâu thuẫn, thiếu nguồn, câu hỏi phải gọi tool và ca tool trả lỗi. Mỗi ca có `caseId`, expected facts, expected evidence, expected action và rubric.
+Author 12–20 cases covering sourced questions, conflicting sources, missing sources, mandatory tool queries, and tool error cases. Each case has `caseId`, expected facts, expected evidence, expected actions, and a rubric.
 
-### Bước 2 — Ghi phiên bản của run
+### Step 2 — Version Every Run
 
-Tạo `runId`, lưu `datasetVersion`, `promptVersion`, `modelVersion`, `corpusVersion`, `pipelineVersion` và `evaluatorVersion`. Khi chạy mỗi ca, tạo một `attemptId` duy nhất.
+Generate a `runId` and store `datasetVersion`, `promptVersion`, `modelVersion`, `corpusVersion`, `pipelineVersion`, and `evaluatorVersion`. For each case execution, generate a unique `attemptId`.
 
-### Bước 3 — Thu evidence của lần chạy
+### Step 3 — Capture Run Execution Evidence
 
-Thu answer, document IDs/versions/rank, tool calls, trạng thái lỗi, traceId, latencies, token usage (khi provider cung cấp). Lưu bằng phương thức có kiểm soát dữ liệu nhạy cảm.
+Capture the answer, document IDs/versions/ranks, tool calls, error statuses, `traceId`, latencies, and token usage (when provided). Store safely with controls for sensitive data.
 
-### Bước 4 — Chấm theo đúng nguồn
+### Step 4 — Score Against the Proper Source
 
-- Retrieval: đối chiếu retrieved IDs với expected retrieval.
-- Relevance: so question với answer.
-- Groundedness: so answer với context **thực sự đưa vào model**.
-- Factual correctness: so answer với nguồn chuẩn được xác minh.
-- Tool: kiểm tra chọn tool, đối số, trạng thái/hậu điều kiện.
-- Operations: kiểm tra latency/cost với threshold.
+- Retrieval: compare retrieved IDs against expected retrieval IDs.
+- Relevance: compare question against answer.
+- Groundedness: compare answer against context **actually passed to the model**.
+- Factual correctness: compare answer against verified authoritative sources.
+- Tool: verify tool selection, arguments, status, and postconditions.
+- Operations: compare latency/cost against thresholds.
 
-### Bước 5 — Kết nối một ca FAIL với trace
+### Step 5 — Link a Failing Case to Its Trace
 
-Chọn một ca có factual correctness FAIL. Từ `attemptId` tìm answer và retrieved documents; qua `traceId` xem bước retrieval/model/tool có lỗi hoặc chậm. Viết giả thuyết nguyên nhân và cách kiểm chứng.
+Pick a case where factual correctness FAILED. Look up its answer and retrieved documents via `attemptId`, then use `traceId` to check whether retrieval, model, or tool steps failed or slowed down. Document a root-cause hypothesis and how to verify it.
 
-### Bước 6 — Thay một yếu tố rồi so sánh
+### Step 6 — Change One Factor and Compare
 
-Đổi `top-k`, prompt hoặc model, giữ các yếu tố khác có thể cố định. Chạy lại dataset với `runId` mới. Lập bảng case trước/sau và phân tích cả chất lượng, thời gian, chi phí.
+Modify `top-k`, prompt, or model while holding other factors as fixed as possible. Re-run the dataset with a new `runId`. Build a before/after case table analyzing quality, duration, and cost together.
 
-### Bước 7 — Viết báo cáo có đường dẫn bằng chứng
+### Step 7 — Produce an Evidence-Backed Report
 
-Một báo cáo hoàn chỉnh nên cho biết:
+A complete report should include:
 
-| Mục | Điều bắt buộc |
+| Section | Required Details |
 | --- | --- |
-| Phạm vi | Dataset version, số ca, nhóm rủi ro, môi trường |
-| Cấu hình | Prompt, model, corpus/index, retrieval, tool, pipeline |
-| Kết quả | Pass/FAIL/UNKNOWN cho từng metric, mẫu số rõ ràng |
-| Hồi quy | Case ID nào đổi kết quả, vì sao |
-| Bằng chứng | Attempt ID, document/tool refs, trace ID hoặc lý do không có |
-| Hiệu năng | Latency phân vị, token, cost và nguồn tính |
-| Kết luận | Đạt/chưa đạt gate, giới hạn phép đo, bước xác minh tiếp theo |
+| Scope | Dataset version, case count, risk segments, environment |
+| Configuration | Prompt, model, corpus/index, retrieval, tools, pipeline |
+| Results | Pass/FAIL/UNKNOWN per metric, explicit denominators |
+| Regressions | Which `caseId`s flipped outcome and why |
+| Evidence | Attempt IDs, document/tool refs, trace IDs (or reason if absent) |
+| Performance | Percentile latency, tokens, cost, and calculation basis |
+| Conclusion | Gate pass/fail, measurement limits, next verification steps |
 
-**Tiêu chí hoàn thành:** người khác có thể lấy một case FAIL, tìm lại bằng chứng của đúng attempt và hiểu được vì sao evaluator đưa ra verdict đó, ngay cả khi người tạo báo cáo không có mặt.
+**Completion criterion:** another engineer can take any FAIL case, look up the exact attempt's evidence, and understand why the evaluator issued that verdict—even without the report author present.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao `caseId` và `traceId` không thể dùng thay thế nhau?
-2. Nếu chatbot trả lời “14 ngày” mà không truy xuất chính sách, expected fact và expected evidence có thể cho hai kết quả khác nhau thế nào?
-3. Nếu answer giống nhau giữa hai run nhưng điểm thay đổi, cần so sánh metadata nào trước khi kết luận model thoái hóa?
-4. Khi `FactCheckingEvaluator` nhận tài liệu chuẩn thay vì tài liệu RAG thực sự tìm được, loại lỗi nào có thể bị che giấu?
-5. Một trace cho thấy gọi `refundOrder` thành công. Bằng chứng bổ sung nào cần có để khẳng định giao dịch được thực hiện đúng một lần?
-6. Nếu chỉ 90/100 attempt có câu trả lời và 85/90 câu được đánh giá đạt, nên báo các tỷ lệ nào để không gây hiểu nhầm?
-7. Vì sao một request có latency thấp không chứng minh ứng dụng có câu trả lời đúng?
-8. Nếu thay `rubricVersion` mà giữ nguyên prompt/model, có được so pass rate trực tiếp không? Cần làm gì?
+1. Why cannot `caseId` and `traceId` be used interchangeably?
+2. If a chatbot answers "14 days" without retrieving the policy, how can expected fact and expected evidence yield two different outcomes?
+3. If two runs produce the exact same answer text yet receive different scores, what metadata should you compare before assuming the model degraded?
+4. When `FactCheckingEvaluator` receives golden documents instead of the documents RAG actually retrieved, what class of bug gets hidden?
+5. A trace shows `refundOrder` was invoked successfully. What additional evidence is needed to confirm the transaction executed exactly once?
+6. If only 90/100 attempts produced an answer and 85/90 scored answers passed, which rates should you report to avoid misleading stakeholders?
+7. Why does low request latency fail to prove the application gave a right answer?
+8. If you update `rubricVersion` while keeping the prompt and model unchanged, can you compare pass rates directly? What should you do instead?
 
-## 17. Tổng kết
+## 17. Summary
 
-**Dữ liệu kiểm thử định nghĩa kỳ vọng**, **bằng chứng thực thi ghi nhận điều đã xảy ra** và **kết quả đánh giá đối chiếu hai phía theo một tiêu chí rõ ràng**. Các ID và phiên bản gắn ba nhóm dữ liệu thành chuỗi có thể kiểm chứng, chấm lại và dùng để điều tra hồi quy.
+**Test data defines expectations**, **execution evidence records what happened**, and **evaluation results compare both against explicit criteria**. Stable IDs and versions bind these three data sets into a chain that can be audited, re-scored, and used to investigate regressions.
 
-Trong Spring AI, chuỗi này đặc biệt quan trọng khi đánh giá RAG và tool calling: cùng một câu trả lời có thể liên quan nhưng sai sự thật, có vẻ đúng nhưng dùng nguồn cũ, hoặc đúng về nội dung nhưng sai về hành động. Metrics, traces, token và chi phí giải thích quá trình thực thi và mức sử dụng tài nguyên; chúng cần được liên kết với kết quả chấm thay vì bị xem như điểm chất lượng.
+In Spring AI, this chain is especially critical when evaluating RAG and tool calling: an answer can be relevant yet factually wrong, plausible yet based on an expired source, or accurate in text yet wrong in action. Metrics, traces, tokens, and cost explain execution behavior and resource consumption; link them to evaluation verdicts rather than mistaking them for quality scores.
 
-Một báo cáo đáng tin cậy không dừng ở “bao nhiêu phần trăm đạt”; nó cho phép truy ngược **ca nào → lần chạy nào → tài liệu/tool/model nào → bằng chứng nào → tiêu chí chấm nào → quyết định nào**. Đây là nền tảng để cải tiến prompt, model và pipeline có kiểm soát.
+A trustworthy report does not stop at "what percentage passed"; it traces **which case → which run → which document/tool/model → which evidence → which scoring criterion → which decision**. That traceability is the foundation for disciplined improvements to prompts, models, and pipelines.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring AI — Evaluation Testing](https://docs.spring.io/spring-ai/reference/api/testing.html)
 - [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/)

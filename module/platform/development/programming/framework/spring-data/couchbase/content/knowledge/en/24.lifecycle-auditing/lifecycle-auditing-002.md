@@ -1,35 +1,35 @@
-# Sự kiện ánh xạ và callback theo API của phiên bản sử dụng trong Spring Data Couchbase
+# Mapping Events and Callbacks by API Version in Spring Data Couchbase
 
-Khi ứng dụng dùng Spring Data Couchbase để đọc hoặc ghi document, framework có thể phát **mapping event** (*sự kiện ánh xạ*) và gọi **entity callback** (*callback của thực thể*) tại những thời điểm nhất định. Hai cơ chế có mục đích, chữ ký phương thức và bảo đảm thực thi **khác nhau**. Rắc rối còn nằm ở chỗ tên interface, kiểu tham số và các hook hỗ trợ đã thay đổi giữa những dòng phiên bản Spring Data Couchbase.
+When an application uses Spring Data Couchbase to read or write documents, the framework can publish **mapping events** and invoke **entity callbacks** at specific checkpoints. These two mechanisms have **different** purposes, method signatures, and execution guarantees. A further complication is that interface names, parameter types, and supported hooks have changed across Spring Data Couchbase release lines.
 
-Một đoạn mã chép từ tài liệu Spring Data MongoDB có thể chứa `BeforeSaveCallback` và không biên dịch trong Couchbase. Một ví dụ Couchbase 4.1 có thể sử dụng tham số `Document`, trong khi Javadoc của Couchbase 4.4, 5.x hoặc 6.x lại định nghĩa `CouchbaseDocument`. Nếu không xác định **phiên bản dependency thực sự được resolve**, việc sửa lỗi bằng cách đổi import ngẫu nhiên có thể làm callback không bao giờ được đăng ký.
+A snippet copied from Spring Data MongoDB documentation might contain `BeforeSaveCallback` and fail to compile in Couchbase. A Couchbase 4.1 example might use a `Document` parameter, whereas Javadoc for Couchbase 4.4, 5.x, or 6.x defines `CouchbaseDocument`. Without identifying the **actual resolved dependency version**, fixing errors by randomly changing imports can result in a callback never being registered.
 
-Bài thuộc chương **Vòng đời và auditing** của module `SPRING_DATA_COUCHBASE`. Trọng tâm là cách nhận diện, chọn và kiểm chứng đúng API mapping event/callback theo phiên bản đang sử dụng, cho repository, `CouchbaseTemplate`, SQL++ và các luồng reactive. Kiến thức này cũng giúp sử dụng auditing, TTL, CAS, giao dịch và truy vấn đa collection mà không đặt business side effect vào sai chỗ.
+This lesson belongs to the **Lifecycle and Auditing** chapter of the `SPRING_DATA_COUCHBASE` module. The focus is on how to identify, choose, and verify the exact mapping event/callback API for your version across repositories, `CouchbaseTemplate`, SQL++, and reactive flows. This knowledge also helps you use auditing, TTL, CAS, transactions, and multi-collection queries without placing business side effects in the wrong place.
 
-## 1. Kết quả học tập
+## 1. Learning outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `CouchbaseMappingEvent`/`AbstractCouchbaseEventListener` với `EntityCallback`.
-2. Nêu đúng các callback đồng bộ và reactive mà **package mapping event của phiên bản** thực sự cung cấp.
-3. Tìm Javadoc gắn với artifact phiên bản của dự án thay vì chỉ mở trang “current”.
-4. Cài đặt `BeforeConvertCallback<T>` và `AfterConvertCallback<T>` với import, generic và chữ ký đúng.
-5. Cài đặt listener cho `BeforeConvertEvent`, `BeforeSaveEvent`, `AfterSaveEvent`, `BeforeDeleteEvent` và `AfterDeleteEvent`.
-6. Giải thích vì sao event listener bất đồng bộ không an toàn để thay đổi entity hoặc bảo đảm thao tác bên ngoài DB đúng một lần.
-7. Viết kiểm thử xác nhận callback đã được đăng ký, gọi tại đúng pha và thực sự thay đổi dữ liệu lưu/đọc.
-8. Nhận diện nơi pipeline Spring Data bị bỏ qua: Java SDK trực tiếp, SQL++ DML, ETL, expiry server-side.
+1. Distinguish `CouchbaseMappingEvent`/`AbstractCouchbaseEventListener` from `EntityCallback`.
+2. Name the synchronous and reactive callbacks that **your version's mapping event package** actually provides.
+3. Locate the Javadoc matching your project's artifact version instead of only opening the “current” page.
+4. Implement `BeforeConvertCallback<T>` and `AfterConvertCallback<T>` with the right imports, generics, and signatures.
+5. Implement listeners for `BeforeConvertEvent`, `BeforeSaveEvent`, `AfterSaveEvent`, `BeforeDeleteEvent`, and `AfterDeleteEvent`.
+6. Explain why asynchronous event listeners are unsafe for mutating entities or guaranteeing exactly-once external non-DB operations.
+7. Write tests confirming a callback is registered, invoked in the right phase, and genuinely alters persisted/read data.
+8. Identify where the Spring Data pipeline is bypassed: direct Java SDK, SQL++ DML, ETL, server-side expiry.
 
-## 2. Hai cơ chế song song, không phải hai tên cho cùng API
+## 2. Two parallel mechanisms, not two names for the same API
 
-### 2.1. Mapping event: thông báo qua Spring ApplicationEvent
+### 2.1. Mapping events: notifications via Spring ApplicationEvent
 
-Mapping event của Couchbase thuộc package:
+Couchbase mapping events live in the package:
 
 ```java
 org.springframework.data.couchbase.core.mapping.event
 ```
 
-Những lớp thường thấy:
+Commonly seen classes:
 
 - `BeforeConvertEvent<E>`;
 - `BeforeSaveEvent<E>`;
@@ -37,15 +37,15 @@ Những lớp thường thấy:
 - `BeforeDeleteEvent<E>`;
 - `AfterDeleteEvent<E>`.
 
-Các event kế thừa `CouchbaseMappingEvent<E>`, là sự kiện trong hạ tầng Spring. Có thể nhận chúng bằng `AbstractCouchbaseEventListener<E>` hoặc cơ chế listener phù hợp.
+These events extend `CouchbaseMappingEvent<E>`, which are events in the Spring infrastructure. You can receive them using `AbstractCouchbaseEventListener<E>` or an appropriate listener mechanism.
 
-**Đặc điểm:** event là thông báo; listener thường trả `void`. Nó không có giao ước “trả entity mới để framework tiếp tục lưu” như callback. Cách dispatch chịu ảnh hưởng bởi `ApplicationEventMulticaster`, có thể bất đồng bộ nếu được cấu hình như vậy.
+**Characteristics:** events are notifications; listeners typically return `void`. They have no contract to “return a new entity for the framework to continue saving” like callbacks do. Dispatch behavior is governed by `ApplicationEventMulticaster`, which can be asynchronous if configured that way.
 
-### 2.2. EntityCallback: hook thay đổi entity ở checkpoint xác định
+### 2.2. EntityCallback: hooks that transform entities at defined checkpoints
 
-Callback là interface mở rộng từ Spring Data Commons `EntityCallback<T>`, được tích hợp vào pipeline đọc/ghi của module.
+Callbacks are interfaces extending Spring Data Commons `EntityCallback<T>`, integrated into the module's read/write pipeline.
 
-Các callback Spring Data Couchbase hiện đại công bố gồm:
+Modern Spring Data Couchbase exposes these callbacks:
 
 ```text
 BeforeConvertCallback<T>
@@ -54,67 +54,67 @@ ReactiveBeforeConvertCallback<T>
 ReactiveAfterConvertCallback<T>
 ```
 
-**Đặc điểm:** callback nhận một entity và **trả lại entity** (hoặc `Publisher<T>` trong reactive). Framework có thể sử dụng entity trả về cho giai đoạn tiếp theo. Các callback cùng pha có thể được sắp theo `@Order` hoặc `Ordered`.
+**Characteristics:** a callback accepts an entity and **returns an entity** (or `Publisher<T>` in reactive). The framework can use the returned entity for subsequent stages. Callbacks in the same phase can be ordered via `@Order` or `Ordered`.
 
-### 2.3. Bảng so sánh
+### 2.3. Comparison table
 
-| Tiêu chí | Mapping event | EntityCallback |
+| Criterion | Mapping event | EntityCallback |
 | --- | --- | --- |
-| Cơ sở kỹ thuật | Spring `ApplicationEvent` | Spring Data `EntityCallback` |
-| Kiểu triển khai thường gặp | `AbstractCouchbaseEventListener<T>` | `BeforeConvertCallback<T>`, `AfterConvertCallback<T>` |
-| Kết quả callback | `void` | Entity mới/cũ hoặc `Publisher<T>` |
-| Thay đổi entity có thứ tự xác định | Không nên dựa vào event để bảo đảm | Đây là mục đích chính của callback |
-| Khả năng xử lý bất đồng bộ | Phụ thuộc `ApplicationEventMulticaster` | Reactive callback tích hợp vào publisher chain |
-| Phân biệt API imperative/reactive | Event phải xét đường thực thi phát sự kiện | Có interface synchronous và reactive riêng |
-| Dùng cho | Logging, metrics, quan sát lifecycle | Chuẩn hóa entity, bổ sung field kỹ thuật trước ghi, hoàn thiện entity sau đọc |
-| Side effect ngoài database | Không có bảo đảm transaction/outbox | Cũng **không** có bảo đảm transaction/outbox |
+| Technical foundation | Spring `ApplicationEvent` | Spring Data `EntityCallback` |
+| Typical implementation types | `AbstractCouchbaseEventListener<T>` | `BeforeConvertCallback<T>`, `AfterConvertCallback<T>` |
+| Callback return value | `void` | New/existing entity or `Publisher<T>` |
+| Deterministic ordered entity mutation | Should not rely on events to guarantee | This is the primary purpose of callbacks |
+| Asynchronous processing capability | Depends on `ApplicationEventMulticaster` | Reactive callbacks integrate into the publisher chain |
+| Imperative vs. reactive API split | Events depend on which execution path publishes them | Dedicated synchronous and reactive interfaces |
+| Typical uses | Logging, metrics, lifecycle observation | Entity normalization, setting technical fields before write, enriching entity after read |
+| External non-DB side effects | No transaction/outbox guarantees | Also **no** transaction/outbox guarantees |
 
-Spring Data Commons nêu rõ một nguyên tắc: event đặc thù của store có thể được phát **trước khi gọi entity callback tương ứng**, nhưng không nên suy từ đó một timeline tuyệt đối cho mọi đường truy cập, phiên bản, listener bất đồng bộ và hình thức query. Nếu cần đúng thứ tự trên một thao tác, phải kiểm thử ở phiên bản thực tế.
+Spring Data Commons states a rule: store-specific events may be published **before invoking the corresponding entity callback**, but you should not infer an absolute timeline across all access paths, versions, async listeners, and query forms. If exact ordering on an operation is required, test it against your actual version.
 
-## 3. Bản đồ lifecycle mà bạn cần kiểm tra
+## 3. The lifecycle map you need to verify
 
-Cách nhìn tổng quát:
+High-level view:
 
 ```mermaid
 flowchart TD
-    A["Service gọi save / template"] --> B["Chọn bucket.scope.collection"]
-    B --> C["Pha trước chuyển đổi"]
-    C --> D["BeforeConvertEvent, BeforeConvertCallback và auditing hook phù hợp"]
-    D --> E["Converter tạo biểu diễn document"]
-    E --> F["BeforeSaveEvent nếu đường API hỗ trợ"]
-    F --> G["Thao tác KV insert/replace/upsert"]
-    G --> H{"Thành công?"}
-    H -->|Không| I["Lỗi CAS / quyền / timeout / resource"]
-    H -->|Có| J["AfterSaveEvent nếu đường API hỗ trợ"]
-    J --> K["Trả kết quả về service"]
-    L["Repository/Template read"] --> M["KV hoặc SQL++"]
-    M --> N["Converter materialize entity"]
-    N --> O["AfterConvertCallback; có thể có auditing hook"]
-    O --> P["Trả entity hoặc publisher"]
+    A["Service calls save / template"] --> B["Select bucket.scope.collection"]
+    B --> C["Pre-conversion phase"]
+    C --> D["BeforeConvertEvent, BeforeConvertCallback, and applicable auditing hook"]
+    D --> E["Converter builds document representation"]
+    E --> F["BeforeSaveEvent if API path supports it"]
+    F --> G["KV operation: insert/replace/upsert"]
+    G --> H{"Succeeded?"}
+    H -->|No| I["Error: CAS / permissions / timeout / resource"]
+    H -->|Yes| J["AfterSaveEvent if API path supports it"]
+    J --> K["Return result to service"]
+    L["Repository/Template read"] --> M["KV or SQL++"]
+    M --> N["Converter materializes entity"]
+    N --> O["AfterConvertCallback; possible auditing hook"]
+    O --> P["Return entity or publisher"]
 ```
 
-Sơ đồ có chữ **“nếu đường API hỗ trợ”** vì không phải mọi lệnh CRUD, bulk, SQL++ hoặc SDK đều đi qua cùng bộ hook. Hãy xem sơ đồ như một công cụ lập test, **không** như lời cam kết mọi callback và event luôn xảy ra trong mọi thao tác.
+The diagram says **“if API path supports it”** because not every CRUD, bulk, SQL++, or SDK command passes through the same set of hooks. Treat the diagram as a test-planning tool, **not** as a promise that every callback and event always fires for every operation.
 
-### Bảng điểm quan sát
+### Observation points table
 
-| Pha | Dữ liệu đang có | API nên dùng nếu muốn can thiệp |
+| Phase | Available data | API to use when intervening |
 | --- | --- | --- |
-| Trước chuyển entity để ghi | Domain entity | `BeforeConvertCallback<T>` |
-| Sau converter tạo representation, trước ghi | Entity + `CouchbaseDocument` (ở API event hiện đại) | `BeforeSaveEvent`/listener để quan sát, không thay entity theo kiểu callback |
-| Sau thao tác ghi | Entity + metadata theo API | `AfterSaveEvent`/listener để logging/metrics |
-| Trước xóa | Tùy API: key hoặc entity/document | `BeforeDeleteEvent`/listener nếu đường xóa phát event |
-| Sau xóa | Dữ liệu event theo API | `AfterDeleteEvent`/listener |
-| Sau khi materialize kết quả đọc | Entity + document nội bộ | `AfterConvertCallback<T>` |
+| Before converting entity for write | Domain entity | `BeforeConvertCallback<T>` |
+| After converter creates representation, before write | Entity + `CouchbaseDocument` (in modern event API) | `BeforeSaveEvent`/listener for observation, not callback-style entity replacement |
+| After write operation | Entity + metadata per API | `AfterSaveEvent`/listener for logging/metrics |
+| Before delete | Depends on API: key or entity/document | `BeforeDeleteEvent`/listener if the delete path publishes events |
+| After delete | Event data per API | `AfterDeleteEvent`/listener |
+| After materializing read result | Entity + internal document | `AfterConvertCallback<T>` |
 
-Đặc biệt, **không thấy `AfterConvertEvent` trong danh sách mapping events của Javadoc 6.1.0**; thay vì tự tạo giả định tương tự MongoDB, hãy dùng `AfterConvertCallback` cho nhu cầu sau đọc.
+Notably, **`AfterConvertEvent` is not listed in the 6.1.0 Javadoc mapping events**; instead of assuming a MongoDB-like event exists, use `AfterConvertCallback` for post-read needs.
 
-## 4. Quy tắc quan trọng nhất: đối chiếu API với phiên bản dependency
+## 4. Most important rule: match the API to your dependency version
 
-Tài liệu “current” có thể mô tả phiên bản mới hơn hoặc khác với ứng dụng. Quy trình đúng bắt đầu từ artifact đang được build resolve.
+The “current” documentation may describe a newer or different version from your application. The right workflow starts from the artifact actually resolved by your build.
 
-### 4.1. Xác định phiên bản từ Maven hoặc Gradle
+### 4.1. Identify the version from Maven or Gradle
 
-Với Maven có Spring Boot parent hoặc BOM:
+With Maven using Spring Boot parent or BOM:
 
 ```xml
 <dependency>
@@ -123,15 +123,15 @@ Với Maven có Spring Boot parent hoặc BOM:
 </dependency>
 ```
 
-Phiên bản Spring Data Couchbase có thể do BOM quyết định, không phải version viết trực tiếp trên starter.
+The Spring Data Couchbase version may be governed by the BOM rather than written directly on the starter.
 
-Trong môi trường có quyền chạy build, có thể kiểm tra:
+In an environment with build access, you can inspect:
 
 ```bash
 mvn dependency:tree -Dincludes=org.springframework.data:spring-data-couchbase
 ```
 
-Với Gradle:
+With Gradle:
 
 ```bash
 ./gradlew dependencyInsight \
@@ -139,63 +139,63 @@ Với Gradle:
   --configuration runtimeClasspath
 ```
 
-Các lệnh trên **dành cho người học tự thực hiện trên dự án**; bài viết này không chạy Maven/Gradle và không khẳng định một phiên bản nào là dependency hiện tại của repo. Khi nhiều dependency kéo các Spring Data module khác nhau, phải xem **resolved version**, không chỉ version khai báo ở một nơi.
+These commands are **for the learner to run on their own project**; this article does not run Maven/Gradle and does not claim any specific version is your repo's current dependency. When multiple dependencies pull in different Spring Data modules, check the **resolved version**, not just a version declared in one place.
 
-### 4.2. Ma trận ví dụ dựa trên Javadoc đã công bố
+### 4.2. Example matrix based on published Javadoc
 
-| Dòng Javadoc được đối chiếu | API đáng chú ý | Hệ quả khi copy code |
+| Referenced Javadoc line | Notable APIs | Consequence when copying code |
 | --- | --- | --- |
-| **4.1.15** | Package liệt kê `BeforeConvertCallback<T>`, `AfterConvertCallback<T>`, `AbstractCouchbaseEventListener` và các event lưu/xóa; `AfterConvertCallback` trong Javadoc cũ dùng tham số tên `Document`. | Không copy nguyên chữ ký từ 4.4/5.x/6.x nếu dự án thực tế chạy 4.1. |
-| **4.4.16** | Package liệt kê thêm `ReactiveBeforeConvertCallback`, `ReactiveAfterConvertCallback` và auditing callbacks. `AfterConvertCallback` dùng `CouchbaseDocument`. | Mã `onAfterConvert(..., CouchbaseDocument, ...)` phù hợp dòng này, không giống chữ ký trong Javadoc 4.1. |
-| **5.2/5.4** | Package hiện có bốn callback sync/reactive và các mapping events được nêu ở bài. | Kiểm tra method signature **trong bản 5.x chính xác**, không mặc định mọi tài liệu “current” biên dịch nguyên trạng. |
-| **6.1.0** | Package hiện vẫn liệt kê bốn callback, `CouchbaseDocument`, `AbstractCouchbaseEventListener`, `AuditingEntityCallback` và `ReactiveAuditingEntityCallback`. | Các ví dụ chính của bài nhắm kiểu API hiện đại này. |
+| **4.1.15** | Package lists `BeforeConvertCallback<T>`, `AfterConvertCallback<T>`, `AbstractCouchbaseEventListener`, and save/delete events; `AfterConvertCallback` in older Javadoc uses parameter type `Document`. | Do not copy signatures verbatim from 4.4/5.x/6.x if your project actually runs 4.1. |
+| **4.4.16** | Package additionally lists `ReactiveBeforeConvertCallback`, `ReactiveAfterConvertCallback`, and auditing callbacks. `AfterConvertCallback` uses `CouchbaseDocument`. | Code with `onAfterConvert(..., CouchbaseDocument, ...)` matches this line, unlike the 4.1 Javadoc signature. |
+| **5.2/5.4** | Package includes the four sync/reactive callbacks and the mapping events described in this lesson. | Check method signatures **in the exact 5.x version**, do not assume all “current” docs compile verbatim. |
+| **6.1.0** | Package still lists the four callbacks, `CouchbaseDocument`, `AbstractCouchbaseEventListener`, `AuditingEntityCallback`, and `ReactiveAuditingEntityCallback`. | The main examples in this lesson target this modern API style. |
 
-Bảng trên **không** tuyên bố mỗi feature lần đầu xuất hiện đúng ở hàng đầu tiên mà nó được quan sát. Đây chỉ là các mốc Javadoc cụ thể để chỉ ra khác biệt dễ gây lỗi. API cũng có thể thay đổi trong minor release; hãy mở Javadoc **trùng version đã resolve**.
+The table above does **not** claim each feature first appeared in the earliest row where it is noted. These are simply concrete Javadoc reference points to highlight error-prone differences. APIs can also change in minor releases; open the Javadoc **matching your resolved version**.
 
-Một chi tiết quan trọng: trang Javadoc `AfterConvertCallback` ở 4.1.15 hiển thị tham số `Document`, còn 4.4.16 và 6.1.0 hiển thị `CouchbaseDocument`. Đừng tự đoán `Document` của bản cũ có import giống annotation `@Document` mới. Hãy **đi theo link của kiểu ngay trong Javadoc version đó và để compiler kiểm chứng**, vì tên đơn giản có thể gây nhầm lẫn.
+An important detail: the `AfterConvertCallback` Javadoc page in 4.1.15 shows parameter `Document`, whereas 4.4.16 and 6.1.0 show `CouchbaseDocument`. Do not guess that `Document` from the older version shares the same import as the modern `@Document` annotation. **Follow the type link directly in that version's Javadoc and let the compiler verify**, because simple class names can be misleading.
 
-### 4.3. Cách mở đúng Javadoc
+### 4.3. How to open the right Javadoc
 
-Ví dụ đường dẫn cho 6.1.0:
+Example path for 6.1.0:
 
 ```text
 https://docs.spring.io/spring-data/couchbase/docs/current/api/
     org/springframework/data/couchbase/core/mapping/event/package-summary.html
 ```
 
-Đường dẫn ví dụ cho 4.4.16:
+Example path for 4.4.16:
 
 ```text
 https://docs.spring.io/spring-data/couchbase/docs/4.4.16/api/
     org/springframework/data/couchbase/core/mapping/event/package-summary.html
 ```
 
-Khi sử dụng, **nối đường dẫn về một dòng URL liên tục**. Xem phần *Package Summary*, sau đó vào *Interface/Class*, phần *Method Summary*, *Method Details* và *Since*. Kiểm tra import ở IDE/bytecode của dependency đã resolve, không chỉ thông qua tên class nhìn thấy trong bài blog.
+When using these, **join the path into a single continuous URL**. Review *Package Summary*, then drill into *Interface/Class*, *Method Summary*, *Method Details*, and *Since*. Verify imports in your IDE/bytecode of the resolved dependency rather than relying solely on class names seen in blog posts.
 
-### 4.4. Không lấy ví dụ generic từ Spring Data Commons làm API Couchbase
+### 4.4. Do not treat generic Spring Data Commons examples as Couchbase API
 
-Tài liệu Spring Data Commons minh họa một interface **`BeforeSaveCallback<T>`** theo nghĩa chung để giải thích cơ chế. Nhưng package `org.springframework.data.couchbase.core.mapping.event` ở Javadoc 6.1.0 **không liệt kê** `BeforeSaveCallback<T>` hay `AfterSaveCallback<T>`.
+Spring Data Commons documentation illustrates a **`BeforeSaveCallback<T>`** interface in a generic sense to explain the mechanism. However, the `org.springframework.data.couchbase.core.mapping.event` package in Javadoc 6.1.0 **does not list** `BeforeSaveCallback<T>` or `AfterSaveCallback<T>`.
 
-Cần phân biệt:
+Distinguish clearly:
 
 ```text
 Spring Data Commons example:
-  BeforeSaveCallback<T>   // minh họa một interface đặc thù store
+  BeforeSaveCallback<T>   // illustrates a store-specific interface
 
 Spring Data Couchbase current:
   BeforeConvertCallback<T>
   AfterConvertCallback<T>
   ReactiveBeforeConvertCallback<T>
   ReactiveAfterConvertCallback<T>
-  BeforeSaveEvent<T>      // Event, KHÔNG PHẢI Callback
-  AfterSaveEvent<T>       // Event, KHÔNG PHẢI Callback
+  BeforeSaveEvent<T>      // Event, NOT a Callback
+  AfterSaveEvent<T>       // Event, NOT a Callback
 ```
 
-Nếu IDE báo `Cannot resolve symbol 'BeforeSaveCallback'` sau khi sao chép ví dụ MongoDB, việc đúng là **tra package summary của Couchbase**, không đổi tên package theo cảm tính.
+If the IDE reports `Cannot resolve symbol 'BeforeSaveCallback'` after copying a MongoDB example, the right step is to **check Couchbase's package summary**, not guess package renames.
 
-## 5. Một entity mẫu để thử các hook
+## 5. A sample entity to test hooks
 
-Giả sử bucket `shop`, scope `commerce`, collection `orders` đã được tạo.
+Suppose bucket `shop`, scope `commerce`, and collection `orders` already exist.
 
 ```java
 package example.lifecycle;
@@ -245,12 +245,12 @@ public class OrderDocument {
 }
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `@Document` của entity thuộc `org.springframework.data.couchbase.core.mapping`.
-- `@Scope` và `@Collection` của Couchbase thuộc `org.springframework.data.couchbase.repository`.
-- `@Transient` chỉ định field không persist theo mapping thông thường.
-- `@Version` gắn với optimistic locking/CAS; không phải số đếm nghiệp vụ tự tăng `1, 2, 3`.
+- The entity's `@Document` comes from `org.springframework.data.couchbase.core.mapping`.
+- Couchbase's `@Scope` and `@Collection` come from `org.springframework.data.couchbase.repository`.
+- `@Transient` marks a field that is not persisted via normal mapping.
+- `@Version` ties into optimistic locking/CAS; it is not a business counter incrementing `1, 2, 3`.
 
 Repository:
 
@@ -264,11 +264,11 @@ public interface OrderRepository
 }
 ```
 
-Tất cả ví dụ tiếp theo giả định đã cấu hình repository và converter chuẩn của Spring Data Couchbase cho bucket `shop`.
+All subsequent examples assume a standard Spring Data Couchbase repository and converter are configured for bucket `shop`.
 
-## 6. BeforeConvertCallback: thay entity trước khi chuyển đổi
+## 6. BeforeConvertCallback: modifying the entity before conversion
 
-Ở API Couchbase 4.4/5.x/6.x, chữ ký:
+In Couchbase 4.4/5.x/6.x APIs, the signature is:
 
 ```java
 public interface BeforeConvertCallback<T> extends EntityCallback<T> {
@@ -276,7 +276,7 @@ public interface BeforeConvertCallback<T> extends EntityCallback<T> {
 }
 ```
 
-Ví dụ chuẩn hóa trạng thái:
+Status normalization example:
 
 ```java
 package example.lifecycle;
@@ -308,7 +308,7 @@ public class NormalizeOrderCallback
 }
 ```
 
-Khi service lưu:
+When the service saves:
 
 ```java
 OrderDocument order =
@@ -317,30 +317,30 @@ OrderDocument order =
 orderRepository.save(order);
 ```
 
-callback có cơ hội đổi `status` thành `CONFIRMED` **trước khi converter tạo document**.
+the callback can change `status` to `CONFIRMED` **before the converter creates the document**.
 
-### Vì sao cần return entity?
+### Why return the entity?
 
-Hợp đồng callback nói rõ entity trả về có thể là **đối tượng cũ hoặc một instance mới**. Với entity immutable hoặc record/wither, dùng bản sao mới thay vì cố mutate field bất biến.
+The callback contract explicitly states the returned entity can be **the original object or a new instance**. With immutable entities or records/withers, return a new copy instead of trying to mutate an immutable field.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ```java
-// Pseudocode cho entity immutable có method withStatus:
+// Pseudocode for an immutable entity with a withStatus method:
 return entity.withStatus(normalize(entity.status()));
 ```
 
-Không copy đoạn này vào `OrderDocument` mutable ở trên vì class mẫu chưa định nghĩa `withStatus`. Mục đích là nhấn mạnh **return value mới là dữ liệu framework tiếp tục xử lý**.
+Do not copy this snippet into the mutable `OrderDocument` above because the sample class does not define `withStatus`. The goal is to emphasize that **the returned value is the data the framework continues processing**.
 
-### Tham số collection có nghĩa gì?
+### What does the collection parameter mean?
 
-`collection` là tên collection mà callback nhận được từ framework. Không nên xem nó là full path `bucket.scope.collection` hoặc bằng chứng user đã được phân quyền vào tenant. Nếu quy tắc đòi hỏi tenant/actor, lấy context đã được xác thực từ tầng service/security thay vì tự suy ra mọi thứ từ tên collection.
+`collection` is the collection name the callback receives from the framework. Do not treat it as a full `bucket.scope.collection` path or as proof the user is authorized for a tenant. If a rule requires tenant/actor information, obtain the authenticated context from the service/security layer rather than inferring everything from the collection name.
 
-**Không dùng callback cho:** xác thực người dùng, gửi email, thanh toán, transaction nhiều document hoặc đảm bảo một side effect chỉ xảy ra đúng một lần.
+**Do not use callbacks for:** authenticating users, sending emails, processing payments, multi-document transactions, or guaranteeing a side effect happens exactly once.
 
-## 7. AfterConvertCallback: hoàn thiện entity sau khi đọc
+## 7. AfterConvertCallback: enriching the entity after reading
 
-Ở 4.4/5.x/6.x, chữ ký:
+In 4.4/5.x/6.x, the signature is:
 
 ```java
 public interface AfterConvertCallback<T> extends EntityCallback<T> {
@@ -352,14 +352,14 @@ public interface AfterConvertCallback<T> extends EntityCallback<T> {
 }
 ```
 
-Import nội bộ:
+Required imports:
 
 ```java
 import org.springframework.data.couchbase.core.mapping.CouchbaseDocument;
 import org.springframework.data.couchbase.core.mapping.event.AfterConvertCallback;
 ```
 
-Ví dụ tạo field hiển thị tạm thời:
+Example creating a transient display field:
 
 ```java
 package example.lifecycle;
@@ -389,26 +389,26 @@ public class OrderDisplayCallback
 }
 ```
 
-Khi gọi `orderRepository.findById(id)` và kết quả được materialize thành `OrderDocument` qua Spring Data, callback có thể bổ sung `displayLabel`. Vì field mang `@Transient`, nó không cần nằm trong JSON đã lưu.
+When calling `orderRepository.findById(id)` and the result is materialized into `OrderDocument` via Spring Data, the callback can populate `displayLabel`. Because the field is annotated with `@Transient`, it does not need to exist in the stored JSON.
 
-**Điểm giới hạn:** callback sau convert **không tự ghi** giá trị `displayLabel` về server; nó chỉ đổi entity trong JVM. Một SQL++ projection hoặc DTO chỉ chọn vài field có thể đi qua đường materialization khác; cần kiểm thử trên chính phương thức repository/Template được dùng.
+**Limitation:** the after-convert callback **does not automatically write** the `displayLabel` value back to the server; it only modifies the entity in the JVM. A SQL++ projection or DTO selecting only a few fields may follow a different materialization path; test on the exact repository/Template method you use.
 
-### Lỗi khi dùng sai kiểu document
+### Errors from using the wrong document type
 
-Mã lấy từ Javadoc cũ:
+Code copied from older Javadoc:
 
 ```java
-// Ví dụ chữ ký cũ được trình bày về mặt khái niệm:
+// Conceptual example of the legacy signature:
 onAfterConvert(entity, Document document, collection)
 ```
 
-không nên dán nguyên vào dự án dùng `CouchbaseDocument`. Ngược lại, mã dùng `CouchbaseDocument` có thể không biên dịch trong bản cũ. Cần kiểm tra đúng **kiểu tham số mà interface trong jar yêu cầu**, sau đó sửa import và `@Override`, không chỉ đổi tên file.
+should not be pasted directly into a project using `CouchbaseDocument`. Conversely, code using `CouchbaseDocument` will not compile in older versions. Check the exact **parameter type required by the interface in the JAR**, then fix the import and `@Override`, rather than just renaming identifiers.
 
-## 8. Đăng ký callback trong Spring ApplicationContext
+## 8. Registering callbacks in Spring ApplicationContext
 
-Các callback được Spring Data phát hiện thông qua bean phù hợp trong `ApplicationContext`, thường dùng `@Component` hoặc `@Bean`.
+Callbacks are discovered by Spring Data via matching beans in `ApplicationContext`, typically using `@Component` or `@Bean`.
 
-Ví dụ đăng ký bằng `@Bean`:
+Example registration with `@Bean`:
 
 ```java
 package example.lifecycle;
@@ -432,22 +432,22 @@ public class OrderCallbackConfiguration {
 }
 ```
 
-Có hai điểm quan trọng:
+There are two important points:
 
-1. **Bean phải thuộc context đang tạo repository/Template.** Nếu một module test hoặc cấu hình nhiều bucket dựng Template thủ công mà không liên kết đúng entity callbacks, việc có class `@Component` trong source chưa đủ chứng minh hook được thực thi.
-2. Với lambda callback, Java type information có thể khó suy luận khi Spring Data thực hiện filtering generic; Spring Data Commons khuyến nghị dùng **class concrete** để bảo đảm lọc theo domain type và hiệu năng dự đoán được trong trường hợp phức tạp.
+1. **The bean must belong to the context that creates the repository/Template.** If a test module or multi-bucket setup constructs a Template manually without wiring the entity callbacks, having a `@Component` class in source is not enough to prove the hook runs.
+2. With lambda callbacks, Java type information can be difficult to infer when Spring Data performs generic filtering; Spring Data Commons recommends using **concrete classes** to ensure domain-type filtering and predictable performance in complex cases.
 
-Đối với mã production, nên chọn một kiểu khai báo nhất quán, tránh đồng thời có hai callback vô tình làm cùng nhiệm vụ, đặc biệt khi một cái sửa field mà cái khác cũng sửa field đó.
+For production code, pick a consistent declaration style and avoid accidentally having two callbacks doing the same job, especially when one modifies a field that another also updates.
 
-### @Order và Ordered
+### @Order and Ordered
 
-`@Order(100)` có thể giúp một callback chạy trước `@Order(200)` trong cùng pha. Giá trị order thấp hơn có ưu tiên cao hơn trong cơ chế sắp xếp thông thường của Spring.
+`@Order(100)` can make one callback run before `@Order(200)` within the same phase. Lower order values have higher priority in Spring's standard ordering mechanism.
 
-**Đừng mặc định một callback luôn chạy sau auditing** chỉ vì đặt `@Order(200)`. `AuditingEntityCallback` của phiên bản đang dùng có thứ tự riêng, và các callback có thể được triển khai khác giữa phiên bản. Nếu logic cần đọc giá trị `createdAt` hoặc `modifiedBy` mà auditing vừa đặt, hãy tra Javadoc `getOrder()` và dùng integration test thực tế.
+**Do not assume a callback always runs after auditing** just because you gave it `@Order(200)`. `AuditingEntityCallback` in your version has its own order, and callbacks may be implemented differently across versions. If your logic needs to read `createdAt` or `modifiedBy` set by auditing, check `getOrder()` in Javadoc and run an actual integration test.
 
-## 9. Mapping event: viết listener đúng chữ ký
+## 9. Mapping events: writing listeners with the right signature
 
-Spring Data Couchbase cung cấp `AbstractCouchbaseEventListener<E>`. Trong dòng API hiện đại, các method phổ biến gồm:
+Spring Data Couchbase provides `AbstractCouchbaseEventListener<E>`. In the modern API line, common methods include:
 
 ```text
 void onBeforeConvert(E source)
@@ -457,9 +457,9 @@ void onBeforeDelete(Object source, CouchbaseDocument doc)
 void onAfterDelete(Object source, CouchbaseDocument doc)
 ```
 
-Các method này **không trả lại entity**.
+These methods **do not return an entity**.
 
-Ví dụ listener logging:
+Logging listener example:
 
 ```java
 package example.lifecycle;
@@ -510,11 +510,11 @@ public class OrderMappingEventLogger
 }
 ```
 
-Chữ ký delete dùng `Object` thay vì `OrderDocument` theo Javadoc của `AbstractCouchbaseEventListener` hiện đại. **Không ép kiểu source thành OrderDocument một cách mù quáng**: một lệnh xóa theo ID có thể không materialize entity như một lệnh save.
+The delete signatures use `Object` instead of `OrderDocument` per modern `AbstractCouchbaseEventListener` Javadoc. **Do not blindly cast source to OrderDocument**: a delete-by-ID command may not materialize an entity the way a save does.
 
-### Quan sát event bằng ApplicationListener
+### Observing events with ApplicationListener
 
-Một cách khác là khai báo listener nhận event cụ thể, chẳng hạn `BeforeSaveEvent<?>`, nếu phù hợp với ứng dụng. Khi dùng `@EventListener`, kiểm tra kiểu event thực tế và phạm vi dữ liệu; với generic erased ở runtime, không nên giả định type filtering giống `EntityCallback<OrderDocument>`.
+Another approach is declaring a listener for a specific event, such as `BeforeSaveEvent<?>`, if appropriate for the application. When using `@EventListener`, check the actual event type and data scope; with runtime generic erasure, do not assume type filtering works like `EntityCallback<OrderDocument>`.
 
 ```java
 import org.springframework.context.event.EventListener;
@@ -527,54 +527,54 @@ public class AuditSaveEventObserver {
     @EventListener
     public void observe(AfterSaveEvent<?> event) {
         Object source = event.getSource();
-        // Quan sát metadata / log phù hợp, không kích hoạt thanh toán.
+        // Observe metadata / log appropriately, do not trigger payments.
     }
 }
 ```
 
-Không đưa event listener vào đường nghiệp vụ cần đảm bảo atomicity mà không có cơ chế outbox, transaction hoặc idempotency.
+Do not put event listeners on business paths requiring atomicity without an outbox, transaction, or idempotency mechanism.
 
-## 10. Khi nào BeforeSaveEvent và AfterSaveEvent hữu ích?
+## 10. When are BeforeSaveEvent and AfterSaveEvent useful?
 
-| Nhiệm vụ | Đánh giá |
+| Task | Assessment |
 | --- | --- |
-| Ghi log loại entity và ID với mức dữ liệu tối thiểu | Phù hợp nếu quan sát được event và bảo mật log tốt. |
-| Tăng metric đếm số lần một hook được gọi | Có thể, nhưng số event không nhất thiết bằng số transaction nghiệp vụ thành công. |
-| Kiểm tra biểu diễn `CouchbaseDocument` để debug | Hữu ích trong môi trường kiểm soát; tránh log cả payload thật. |
-| Thay entity trước convert bằng cách sửa `getSource()` | Không nên dựa vào hành vi này, nhất là listener async/immutable entity. |
-| Gửi thông điệp bảo đảm “đã thanh toán” | Không đủ; event không bảo đảm outbox hay exactly-once. |
-| Tạo một update ở collection khác ngay trong listener | Rủi ro recursion, partial failure và quyền/transaction khó kiểm soát. |
-| Bắt sự kiện expiry tự động trên server | Không phải mục đích của Spring Data mapping event. |
+| Logging entity type and ID with minimal data | Appropriate if events are observed and logs are properly secured. |
+| Incrementing a metric counting hook invocations | Possible, though event count does not necessarily equal successful business transactions. |
+| Inspecting `CouchbaseDocument` representation for debugging | Useful in controlled environments; avoid logging full real payloads. |
+| Mutating entity before convert by editing `getSource()` | Do not rely on this behavior, especially with async listeners/immutable entities. |
+| Sending a guaranteed “paid” message | Insufficient; events do not guarantee outbox or exactly-once semantics. |
+| Triggering an update in another collection right inside the listener | Risks recursion, partial failure, and hard-to-control permissions/transactions. |
+| Catching server-side automatic expiry events | Not the purpose of Spring Data mapping events. |
 
-Với yêu cầu thay đổi entity, **callback** rõ ràng hơn vì nó trả entity được dùng tiếp trong quá trình mapping. Với yêu cầu đo lường, **event** có thể hữu ích khi đường truy cập có phát event.
+For entity modification needs, **callbacks** are clearer because they return the entity used further in mapping. For instrumentation, **events** can be useful when the access path publishes them.
 
-## 11. Event multicast bất đồng bộ: vì sao có thể làm code sai?
+## 11. Asynchronous event multicasting: why it can break code
 
-Giả sử ứng dụng cấu hình `ApplicationEventMulticaster` với `TaskExecutor` bất đồng bộ. Khi Spring Data phát `BeforeConvertEvent`:
+Suppose the application configures `ApplicationEventMulticaster` with an async `TaskExecutor`. When Spring Data publishes `BeforeConvertEvent`:
 
-1. Event được publish.
-2. Listener có thể chạy ở thread khác sau đó.
-3. Pipeline lưu có thể tiếp tục gọi callback/converter.
-4. Listener cố sửa entity nhưng mutation đã bắt đầu hoặc hoàn tất.
+1. The event is published.
+2. The listener may run on another thread later.
+3. The save pipeline may proceed to invoke callbacks/converter.
+4. The listener tries to mutate the entity after the mutation has already started or completed.
 
-Do đó, đoạn logic như sau không an toàn:
+Therefore, logic like the following is unsafe:
 
 ```java
 @Override
 public void onBeforeConvert(OrderDocument source) {
-    // Không nên dựa vào event listener để thay dữ liệu bắt buộc
-    // nếu ApplicationEventMulticaster có thể xử lý bất đồng bộ.
+    // Do not rely on event listeners to modify required data
+    // if ApplicationEventMulticaster can process asynchronously.
     source.setStatus("NORMALIZED");
 }
 ```
 
-Cách thay thế là `BeforeConvertCallback` có hợp đồng trả entity. Spring Data Commons phân biệt rất rõ: **entity callback chạy tại checkpoint có thứ tự**, còn application event có thể có thời điểm xử lý không dự đoán được khi cấu hình dispatch async.
+The alternative is `BeforeConvertCallback`, which has an entity-returning contract. Spring Data Commons draws a sharp distinction: **entity callbacks run at ordered checkpoints**, whereas application events can have unpredictable execution timing when async dispatch is configured.
 
-Cũng không nên hứa hẹn rằng hai event `BeforeSaveEvent`/`AfterSaveEvent` luôn xuất hiện trong mọi trường hợp SQL++ bulk update/delete. Một câu lệnh Query Service cập nhật hàng loạt document không tự materialize từng entity của Spring Data để phát mọi hook.
+You should also not promise that `BeforeSaveEvent`/`AfterSaveEvent` always fire in every SQL++ bulk update/delete case. A Query Service statement updating documents in bulk does not materialize each Spring Data entity to trigger all hooks.
 
-## 12. ReactiveBeforeConvertCallback: interface riêng
+## 12. ReactiveBeforeConvertCallback: a dedicated interface
 
-Với Spring Data Couchbase reactive hiện đại, signature:
+In modern reactive Spring Data Couchbase, the signature is:
 
 ```java
 public interface ReactiveBeforeConvertCallback<T>
@@ -587,7 +587,7 @@ public interface ReactiveBeforeConvertCallback<T>
 }
 ```
 
-Ví dụ:
+Example:
 
 ```java
 package example.lifecycle;
@@ -619,13 +619,13 @@ public class ReactiveOrderNormalize
 }
 ```
 
-`Mono<OrderDocument>` là subtype hợp lệ của `Publisher<OrderDocument>`. Không gọi `block()` trong callback của pipeline reactive để lấy một giá trị rồi tiếp tục.
+`Mono<OrderDocument>` is a valid subtype of `Publisher<OrderDocument>`. Never call `block()` inside a reactive pipeline callback to fetch a value and continue.
 
-**Phân tách quan trọng:** Spring Data Commons nói synchronous API xét callback synchronous, reactive API xét callback reactive. Đừng cài mỗi `BeforeConvertCallback<T>` rồi mặc định nó chạy cho `ReactiveCouchbaseRepository.save(...)`.
+**Critical separation:** Spring Data Commons states that synchronous APIs consult synchronous callbacks and reactive APIs consult reactive callbacks. Do not register only `BeforeConvertCallback<T>` and assume it runs for `ReactiveCouchbaseRepository.save(...)`.
 
-## 13. ReactiveAfterConvertCallback: sau materialize trong pipeline reactive
+## 13. ReactiveAfterConvertCallback: post-materialization in reactive pipelines
 
-Chữ ký hiện đại:
+Modern signature:
 
 ```java
 public interface ReactiveAfterConvertCallback<T>
@@ -639,7 +639,7 @@ public interface ReactiveAfterConvertCallback<T>
 }
 ```
 
-Ví dụ:
+Example:
 
 ```java
 package example.lifecycle;
@@ -667,9 +667,9 @@ public class ReactiveOrderLabel
 }
 ```
 
-Ví dụ trên không ghi document về server. Nó chỉ sửa entity trước khi publisher trả kết quả cho subscriber.
+The example above does not write the document back to the server. It only mutates the entity before the publisher emits the result to the subscriber.
 
-### Dùng StepVerifier để kích hoạt thực thi
+### Using StepVerifier to trigger execution
 
 ```java
 import reactor.test.StepVerifier;
@@ -685,25 +685,25 @@ StepVerifier.create(
     .verifyComplete();
 ```
 
-Đoạn này giả định fixture có document `order::1001`, bean callback đã đăng ký và `reactiveOrderRepository` đã được inject. Chỉ tạo `Mono` mà không subscribe **chưa chứng minh** callback đã được thực thi.
+This snippet assumes the fixture has document `order::1001`, the callback bean is registered, and `reactiveOrderRepository` is injected. Creating a `Mono` without subscribing **does not prove** the callback executed.
 
-### Cảnh báo về callback reactive trả Mono.empty()
+### Warning about reactive callbacks returning Mono.empty()
 
-Callback reactive cần phát ra entity để pipeline tiếp tục xử lý. Trả `Mono.empty()` tùy tiện có thể làm luồng không còn entity để trả về; phát `Mono.error(...)` có ý nghĩa rõ hơn nếu validation không đạt.
+A reactive callback needs to emit the entity so the pipeline can continue processing. Arbitrarily returning `Mono.empty()` can leave the stream with no entity to emit; emit `Mono.error(...)` with clear meaning when validation fails.
 
-## 14. Auditing cũng là một phần của ma trận phiên bản
+## 14. Auditing is also part of the version matrix
 
-Auditing không phải một “event độc lập luôn được gọi sau tất cả callback”. Nó được tích hợp vào cơ chế callback/listener tùy dòng phiên bản.
+Auditing is not an “independent event guaranteed to run after all callbacks.” It is integrated into callback/listener mechanisms depending on the version line.
 
-### 14.1. Phân biệt implementation theo Javadoc
+### 14.1. Implementation differences per Javadoc
 
-- Package Javadoc **4.1.x** liệt kê `AuditingEventListener` và chưa liệt kê các auditing entity callback mới giống bản hiện đại.
-- Package Javadoc **4.4/5.x/6.x** liệt kê `AuditingEntityCallback` và `ReactiveAuditingEntityCallback`.
-- Ở Javadoc **6.1.0**, `AuditingEntityCallback` implements **cả** `BeforeConvertCallback<Object>` và `AfterConvertCallback<Object>`, cùng `Ordered`.
+- **4.1.x** package Javadoc lists `AuditingEventListener` and does not list the newer auditing entity callbacks seen in modern versions.
+- **4.4/5.x/6.x** package Javadoc lists `AuditingEntityCallback` and `ReactiveAuditingEntityCallback`.
+- In **6.1.0** Javadoc, `AuditingEntityCallback` implements **both** `BeforeConvertCallback<Object>` and `AfterConvertCallback<Object>`, along with `Ordered`.
 
-Chi tiết cuối rất quan trọng: **đừng tự kết luận auditing “chỉ là BeforeConvertCallback” trong tất cả phiên bản**. Khi bạn định viết một callback phụ thuộc timestamp, actor hoặc version, phải đối chiếu implementation và kiểm thử thứ tự trên đúng dependency.
+This last detail is crucial: **do not assume auditing is “just a BeforeConvertCallback” across all versions**. When writing a callback that depends on timestamps, actor, or version, check the implementation and test the ordering on your exact dependency.
 
-### 14.2. Bật auditing theo phiên bản hiện đại
+### 14.2. Enabling auditing in modern versions
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -715,7 +715,7 @@ public class CouchbaseAuditingConfig {
 }
 ```
 
-Entity có thể sử dụng:
+The entity can use:
 
 ```java
 import java.time.Instant;
@@ -733,45 +733,45 @@ private Instant updatedAt;
 private long version;
 ```
 
-Các field trên là phần bổ sung vào entity thực tế, không phải một class Java độc lập. Khi muốn `@CreatedBy` và `@LastModifiedBy`, cần cấu hình `AuditorAware<T>` hoặc nguồn auditor reactive tương ứng với cấu hình được sử dụng.
+These fields are additions to your actual entity, not a standalone Java class. When `@CreatedBy` and `@LastModifiedBy` are desired, configure an `AuditorAware<T>` or reactive auditor source matching your setup.
 
-Với Couchbase, `@Version` giúp nhận diện entity mới/cũ đáng tin cậy cho auditing trong những trường hợp ID được cấp trước khi lưu. `@Version` mang ý nghĩa CAS; **không** tăng nó thủ công như bộ đếm.
+In Couchbase, `@Version` enables reliable new/existing entity detection for auditing in cases where the ID is assigned before saving. `@Version` carries CAS semantics; **do not** increment it manually like a counter.
 
-### 14.3. Auditor không được lấy từ request tùy ý
+### 14.3. Auditor must not come from an arbitrary request field
 
-Nếu auditor xác định từ security context, chỉ dùng principal đã xác thực. Không gán `createdBy` từ `request.getUserId()` mà không kiểm tra. Trong reactive, principal thường được truyền qua security/reactor context, không thể giả định một `ThreadLocal` bất kỳ vẫn đúng sau khi đổi thread.
+If the auditor is resolved from the security context, use only the authenticated principal. Do not assign `createdBy` from `request.getUserId()` without verification. In reactive applications, the principal is typically propagated via security/Reactor context; you cannot assume an arbitrary `ThreadLocal` remains valid across thread hops.
 
-Auditing timestamps không thay thế audit trail, outbox hay CDC khi cần ghi lại mọi thay đổi nghiệp vụ.
+Auditing timestamps do not replace an audit trail, outbox, or CDC when every business change must be recorded.
 
-## 15. Tại sao @Query và Java SDK trực tiếp không có cùng lifecycle?
+## 15. Why @Query and direct Java SDK do not share the same lifecycle
 
-Bảng ranh giới:
+Boundary table:
 
-| Đường truy cập | Mapping/callback nào nên kỳ vọng? |
+| Access path | Which mapping/callbacks should you expect? |
 | --- | --- |
-| `repository.save(entity)` | Qua Spring Data entity mapping và các callback hỗ trợ cho API imperative. |
-| `CouchbaseTemplate.upsertById(Entity.class)...one(entity)` | Qua đường entity mapping của Spring Data; xác minh hook cụ thể trong version hiện dùng. |
-| `repository.findById(id)` | Materialize entity; `AfterConvertCallback` có thể tham gia. |
-| Finder SQL++ trả toàn entity | Có thể materialize entity qua converter; kiểm chứng với query thật. |
-| SQL++ trả DTO/projection | Không tự coi mọi callback entity đều chạy y hệt full entity. |
-| `ReactiveCouchbaseRepository.save(entity)` | Qua reactive callback chain tương ứng khi publisher được tiêu thụ. |
-| `Couchbase Java SDK collection.upsert(id, json)` | **Không tự chạy** Spring Data entity callbacks/auditing. |
-| `Cluster.query("UPDATE ...")` | **Không tự gọi** từng callback Spring Data cho mỗi document được SQL++ sửa. |
-| Import, ETL, XDCR hoặc expiry do server | Không phải lifecycle của một Spring application đang chạy. |
+| `repository.save(entity)` | Passes through Spring Data entity mapping and supported imperative callbacks. |
+| `CouchbaseTemplate.upsertById(Entity.class)...one(entity)` | Passes through Spring Data entity mapping; verify exact hooks in your current version. |
+| `repository.findById(id)` | Materializes entity; `AfterConvertCallback` can participate. |
+| SQL++ finder returning full entity | Can materialize entity via converter; verify with actual query. |
+| SQL++ returning DTO/projection | Do not assume all entity callbacks run identically to full entities. |
+| `ReactiveCouchbaseRepository.save(entity)` | Passes through the corresponding reactive callback chain when the publisher is consumed. |
+| `Couchbase Java SDK collection.upsert(id, json)` | **Does not automatically run** Spring Data entity callbacks/auditing. |
+| `Cluster.query("UPDATE ...")` | **Does not automatically invoke** individual Spring Data callbacks for each SQL++-modified document. |
+| Import, ETL, XDCR, or server-side expiry | Not part of a running Spring application's lifecycle. |
 
-Khi một import job bypass callback, thiết kế không nên dựa vào callback để bảo đảm bất biến bảo mật. Những bất biến quan trọng (quyền tenant, hợp lệ dữ liệu bắt buộc) phải được kiểm tra tại tất cả đường nhập dữ liệu hoặc bằng một kiến trúc chung ở tầng nghiệp vụ.
+When an import job bypasses callbacks, the design should not rely on callbacks to enforce security invariants. Critical invariants (tenant permissions, required data validity) must be validated across all ingestion paths or via a shared architecture in the business layer.
 
-### Query finder và type metadata
+### Query finders and type metadata
 
-Spring Data có thể sử dụng metadata phân biệt kiểu entity trong SQL++ được sinh ra. Nếu fixture được tạo bằng SDK và không mang thông tin converter mong đợi, finder có thể không thấy document dù `findById` theo KV đọc được key. Cần kiểm tra **keyspace, query cuối cùng, index, type discriminator và consistency** trước khi kết luận callback mất hiệu lực.
+Spring Data may use entity type-discriminator metadata in generated SQL++. If a fixture was created via the SDK without the metadata the converter expects, a finder might miss the document even though KV `findById` reads the key. Check **keyspace, final query, index, type discriminator, and consistency** before concluding a callback stopped working.
 
-## 16. Quy trình nâng cấp từ callback/listener cũ sang API mới
+## 16. Workflow for upgrading legacy callbacks/listeners to modern APIs
 
-Giả sử ứng dụng đang dùng Spring Data Couchbase 4.1 và chuyển sang một dòng mới hơn.
+Suppose an application is on Spring Data Couchbase 4.1 and migrating to a newer line.
 
-### Bước 1: khóa phiên bản và lập danh sách hook đang dùng
+### Step 1: lock the version and inventory active hooks
 
-Tìm các class implements hoặc extends:
+Search for classes implementing or extending:
 
 ```text
 BeforeConvertCallback
@@ -783,31 +783,31 @@ AuditingEventListener
 AuditingEntityCallback
 ```
 
-Đối với từng hook, ghi rõ: pha, domain type, side effect, kiểu trả về, dependency version, và API gọi hook đó.
+For each hook, record: phase, domain type, side effects, return type, dependency version, and the API invoking that hook.
 
-### Bước 2: đối chiếu chữ ký từng interface
+### Step 2: check each interface signature
 
-Đặc biệt `AfterConvertCallback` có thay đổi về tên kiểu document trên Javadoc 4.1 vs 4.4+. Nếu IDE báo `Method does not override method from its superclass`, đừng bỏ `@Override` để “lách” lỗi; hãy sửa chữ ký cho đúng interface version trong classpath.
+In particular, `AfterConvertCallback` changed its document parameter type name between 4.1 and 4.4+ Javadoc. If the IDE reports `Method does not override method from its superclass`, do not remove `@Override` to “work around” the error; fix the signature to match the interface version on your classpath.
 
-### Bước 3: rà soát auditing và thứ tự
+### Step 3: review auditing and ordering
 
-Nếu trước đây dùng event listener để thay entity, nên cân nhắc chuyển sang `EntityCallback` tương ứng khi phiên bản đã hỗ trợ. Nếu thêm auditing callback mới, không tự giả định thứ tự callback đã giữ nguyên. Viết integration test kiểm tra giá trị thực ghi xuống Couchbase.
+If you previously used an event listener to mutate entities, consider migrating to the corresponding `EntityCallback` when supported by your version. If adding a new auditing callback, do not assume callback ordering remained unchanged. Write integration tests verifying actual values written to Couchbase.
 
-### Bước 4: phân tách imperative và reactive
+### Step 4: separate imperative and reactive
 
-Nếu đổi sang reactive, viết các callback reactive tương ứng. Không gọi `block()` trong hook hoặc dùng một mutable singleton để giữ “entity hiện tại”, “tenant hiện tại” hay “principal hiện tại”.
+If moving to reactive, write the corresponding reactive callbacks. Never call `block()` inside a hook or use a mutable singleton to hold “current entity”, “current tenant”, or “current principal”.
 
-### Bước 5: đối chiếu với Oracle độc lập
+### Step 5: verify against an independent oracle
 
-Đọc JSON trực tiếp bằng Couchbase SDK để xác nhận callback trước convert thực sự sửa document được lưu. Đọc ngược qua Spring Data để xác nhận callback sau convert chỉ sửa entity đã materialize. Test cả đường update lỗi CAS và direct SDK bypass nếu điều đó có ý nghĩa.
+Read JSON directly with the Couchbase SDK to confirm pre-convert callbacks truly alter the stored document. Read back via Spring Data to confirm post-convert callbacks only modify the materialized entity. Test both CAS error paths and direct SDK bypasses if relevant.
 
-### Bước 6: chỉ phát hành khi negative tests đạt
+### Step 6: release only when negative tests pass
 
-Kiểm tra trường hợp callback bean không được scan, API dùng sai hook, repository quét khác configuration và query finder thiếu type metadata. Những test này thường phát hiện lỗi mà unit test gọi callback thủ công không nhận ra.
+Test cases where callback beans are not scanned, APIs use the wrong hook, repositories scan a different configuration, and query finders lack type metadata. These tests often catch issues missed by unit tests calling callbacks manually.
 
-## 17. Kiểm thử đơn vị callback
+## 17. Unit testing callbacks
 
-Test một callback thuần túy không cần cluster:
+Testing a pure callback without needing a cluster:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -831,16 +831,16 @@ class NormalizeOrderCallbackTest {
 }
 ```
 
-Test này chứng minh logic normalize **đúng**, nhưng không chứng minh bean đã được Spring Data Couchbase gọi. Muốn kiểm chứng wiring, cần integration test qua repository/Template.
+This test proves the normalization logic is **correct**, but does not prove the bean is invoked by Spring Data Couchbase. To verify wiring, write an integration test through the repository/Template.
 
-## 18. Integration test xác minh callback đã chạy
+## 18. Integration tests verifying a callback ran
 
-Một test chất lượng cần **hai oracle khác nhau**:
+A solid test needs **two distinct oracles**:
 
-1. Lệnh ghi qua Spring Data.
-2. Kiểm tra document bằng Java SDK tại đúng bucket.scope.collection.
+1. Write command via Spring Data.
+2. Document inspection via the Java SDK in the exact `bucket.scope.collection`.
 
-Ví dụ khung test:
+Example test skeleton:
 
 ```java
 import com.couchbase.client.java.Cluster;
@@ -878,9 +878,9 @@ class OrderLifecycleIT {
 }
 ```
 
-Đây là **khung phương thức**, cần test context, bucket/scope/collection thực tế và bean `Cluster` đã được chuẩn bị. Đoạn mã không tự chạy chỉ vì có annotation `@Test`. Cũng cần biết kiểu `@Version` và semantics insert/update trên entity trong phiên bản đang dùng.
+This is a **method skeleton** requiring a test context, real bucket/scope/collection, and a prepared `Cluster` bean. The snippet does not run on its own merely because of `@Test`. You also need to account for `@Version` type and insert/update semantics on the entity in your version.
 
-### Kiểm thử after-convert
+### Testing after-convert
 
 ```java
 var loaded = orderRepository.findById(id).orElseThrow();
@@ -891,17 +891,17 @@ org.junit.jupiter.api.Assertions.assertEquals(
 );
 ```
 
-Với `@Transient`, kiểm tra SDK cũng không có field `displayLabel` trong JSON. Nếu đọc qua SDK rồi tự tạo `OrderDocument`, callback không được tự động kích hoạt.
+With `@Transient`, also check via SDK that `displayLabel` is absent in JSON. If you read via SDK and construct `OrderDocument` manually, the callback is not triggered automatically.
 
-### Kiểm thử listener event
+### Testing event listeners
 
-Có thể tạo recorder test ghi các event nhận được. Nhưng khi event multicaster là async, cần cơ chế đồng bộ/await phù hợp và tránh assert một thứ tự tuyệt đối giữa event và callback khi framework không bảo đảm.
+You can create a test recorder capturing received events. However, when the event multicaster is async, use proper synchronization/await mechanisms and avoid asserting an absolute order between events and callbacks where the framework does not guarantee one.
 
-Nếu listener dùng cho metrics, test số event chỉ thể hiện số **event đã quan sát**, không nhất thiết bằng số giao dịch nghiệp vụ hoàn thành.
+If a listener is used for metrics, testing event counts only reflects **observed events**, not necessarily completed business transactions.
 
-### Kiểm thử reactive
+### Reactive testing
 
-Dùng `StepVerifier` để subscribe và xác nhận callback:
+Use `StepVerifier` to subscribe and assert callbacks:
 
 ```java
 StepVerifier.create(
@@ -916,103 +916,102 @@ StepVerifier.create(
 .verifyComplete();
 ```
 
-Trong test thực, chuẩn bị fixture và bean reactive callback tương ứng. Một `Mono` chưa được subscribe thường không chứng minh được read hay callback đã chạy.
+In real tests, prepare fixtures and corresponding reactive callback beans. An unsubscribed `Mono` does not prove either the read or the callback executed.
 
-## 19. Đọc đúng log khi một hook “không chạy”
+## 19. Reading logs accurately when a hook “doesn't run”
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 | --- | --- | --- |
-| `Cannot resolve BeforeSaveCallback` | Đang copy interface ví dụ Commons/store khác, Couchbase không công bố API đó. | Xem package summary của đúng version Couchbase. |
-| `onAfterConvert(...) does not override` | Mismatch `Document` và `CouchbaseDocument` hoặc sai số tham số. | Mở Javadoc của jar đang resolve và sửa signature/import. |
-| Callback không chạy trong runtime nhưng unit test pass | Bean không được scan, Template wiring không dùng callbacks hoặc API bypass. | Kiểm tra Spring context và test save/find thực. |
-| Callback chạy sync, không chạy reactive | Chỉ đăng ký callback synchronous. | Cài đặt `ReactiveBeforeConvertCallback`/`ReactiveAfterConvertCallback`. |
-| Listener event sửa entity nhưng JSON không đổi | Event multicaster bất đồng bộ hoặc mutation diễn ra ngoài thứ tự mong đợi. | Đổi logic sang callback trả entity. |
-| Một callback ghi đè field do callback khác đặt | Thứ tự `@Order`, auditing hoặc loại callback khác. | Kiểm tra `Ordered` và test thứ tự trên đúng dependency. |
-| `@CreatedDate` vẫn rỗng | Auditing không bật/không đúng context, entity state nhận diện sai hoặc bypass mapping. | Kiểm tra `@EnableCouchbaseAuditing`, `@Version`, callback auditing. |
-| Direct SDK upsert không có log listener | Không đi qua Spring Data. | Đặt validation/audit ở tầng import hoặc chọn API Spring Data. |
-| SQL++ UPDATE đổi JSON nhưng callback không chạy | Câu DML thao tác trên server. | Đừng kỳ vọng callback được gọi trên từng document. |
-| Dữ liệu trả về từ SQL++ thiếu displayLabel | Projection không qua full entity materialization. | Kiểm tra return type, query SELECT và converter. |
-| `findById` thấy doc mới, finder SQL++ chưa thấy | Index/scan consistency hoặc filter khác, không nhất thiết callback lỗi. | Kiểm tra bằng KV, SQL++ và index readiness. |
-| Event “after save” chạy hai lần | Retry, nhiều publisher subscription hoặc listener registration trùng. | Xem luồng thực thi, idempotency và bean graph. |
-| Field tenant bị callback tự thay | Sai ranh giới bảo mật: callback không thay authorization. | Authorize trước DB; không dùng tên collection để tin người dùng. |
+| `Cannot resolve BeforeSaveCallback` | Copied an interface from Commons/another store example; Couchbase does not expose that API. | Check the package summary for your exact Couchbase version. |
+| `onAfterConvert(...) does not override` | Mismatch between `Document` and `CouchbaseDocument` or wrong parameter count. | Open the Javadoc of the resolved JAR and fix signature/imports. |
+| Callback does not run at runtime even though unit test passes | Bean not scanned, Template wiring lacks callbacks, or API bypasses pipeline. | Inspect Spring context and test real save/find calls. |
+| Callback runs sync, does not run reactive | Only synchronous callback was registered. | Implement `ReactiveBeforeConvertCallback`/`ReactiveAfterConvertCallback`. |
+| Event listener mutates entity but JSON does not change | Async event multicaster or mutation occurs out of expected order. | Move logic to an entity-returning callback. |
+| One callback overwrites a field set by another callback | `@Order`, auditing, or another callback type. | Check `Ordered` and test ordering on your exact dependency. |
+| `@CreatedDate` stays empty | Auditing disabled/wrong context, entity state misdetected, or mapping bypassed. | Check `@EnableCouchbaseAuditing`, `@Version`, auditing callback. |
+| Direct SDK upsert produces no listener logs | Bypasses Spring Data. | Place validation/audit at ingestion layer or use Spring Data APIs. |
+| SQL++ UPDATE alters JSON but callback does not run | DML statement executes on the server. | Do not expect callbacks to run per document. |
+| Data returned from SQL++ lacks displayLabel | Projection skips full entity materialization. | Inspect return type, SELECT query, and converter. |
+| `findById` sees new doc, SQL++ finder does not | Index/scan consistency lag or different filter, not necessarily a callback error. | Check KV, SQL++, and index readiness. |
+| “After save” event runs twice | Retries, multiple publisher subscriptions, or duplicate listener registration. | Inspect execution flow, idempotency, and bean graph. |
+| Tenant field modified by callback itself | Wrong security boundary: callbacks do not replace authorization. | Authorize before DB; do not rely on collection name to trust users. |
 
-## 20. Mười câu hỏi tự kiểm tra
+## 20. Ten self-check questions
 
-**Câu 1.** Tại sao dùng `BeforeConvertCallback` thay vì `BeforeConvertEvent` để chuẩn hóa status trước khi ghi?
+**Question 1.** Why use `BeforeConvertCallback` instead of `BeforeConvertEvent` to normalize `status` before writing?
 
-**Đáp án:** callback trả entity được framework tiếp tục dùng tại checkpoint xác định, trong khi event listener có thể bị dispatch bất đồng bộ và không có hợp đồng trả entity.
+**Answer:** A callback returns the entity for the framework to continue using at a defined checkpoint, whereas event listeners can be dispatched asynchronously and have no entity-returning contract.
 
-**Câu 2.** Trong Couchbase 6.1.0, `AfterConvertCallback` nhận document kiểu nào?
+**Question 2.** In Couchbase 6.1.0, what document type does `AfterConvertCallback` accept?
 
-**Đáp án:** `org.springframework.data.couchbase.core.mapping.CouchbaseDocument`; phải kiểm tra đúng chữ ký theo Javadoc phiên bản dự án.
+**Answer:** `org.springframework.data.couchbase.core.mapping.CouchbaseDocument`; always verify the exact signature against your project version's Javadoc.
 
-**Câu 3.** Một ví dụ Spring Data Commons dùng `BeforeSaveCallback`. Có thể tự import interface đó từ package Couchbase 6.1.0 không?
+**Question 3.** A Spring Data Commons example uses `BeforeSaveCallback`. Can you import that interface from the Couchbase 6.1.0 package?
 
-**Đáp án:** Không, package Couchbase hiện tại được đối chiếu không liệt kê interface đó. Có `BeforeSaveEvent` là loại **event** khác.
+**Answer:** No, the referenced current Couchbase package does not list that interface. There is `BeforeSaveEvent`, which is a different type (**event**).
 
-**Câu 4.** Có thể dùng `@Order` để kiểm soát callback cùng pha không?
+**Question 4.** Can `@Order` be used to control callbacks in the same phase?
 
-**Đáp án:** Có, theo cơ chế ordering của Spring. Nhưng cần xét auditing callback và kiểm thử thứ tự thực, không dựa vào tên class.
+**Answer:** Yes, per Spring's ordering mechanism. However, account for auditing callbacks and test actual ordering rather than relying on class names.
 
-**Câu 5.** Một Job dùng `collection.upsert(id, JsonObject)`, liệu `AfterSaveEvent` của Spring Data có tự chạy không?
+**Question 5.** A job calls `collection.upsert(id, JsonObject)`. Will Spring Data's `AfterSaveEvent` run automatically?
 
-**Đáp án:** Không. Direct Couchbase SDK bypass pipeline Spring Data.
+**Answer:** No. Direct Couchbase SDK calls bypass the Spring Data pipeline.
 
-**Câu 6.** Vì sao callback reactive trả `Mono<OrderDocument>`?
+**Question 6.** Why do reactive callbacks return `Mono<OrderDocument>`?
 
-**Đáp án:** Interface reactive yêu cầu `Publisher<T>`, và `Mono<T>` là một publisher tương thích.
+**Answer:** The reactive interface requires `Publisher<T>`, and `Mono<T>` is a compatible publisher.
 
-**Câu 7.** Tạo `Mono<OrderDocument> m = reactiveRepository.findById(id)` rồi không subscribe có chứng minh `ReactiveAfterConvertCallback` đã chạy không?
+**Question 7.** Does creating `Mono<OrderDocument> m = reactiveRepository.findById(id)` without subscribing prove `ReactiveAfterConvertCallback` ran?
 
-**Đáp án:** Không. Cần subscriber, ví dụ `StepVerifier`.
+**Answer:** No. A subscriber is required, such as `StepVerifier`.
 
-**Câu 8.** `AuditingEntityCallback` trong Javadoc 6.1.0 chỉ implement `BeforeConvertCallback` hay cả `AfterConvertCallback`?
+**Question 8.** Does `AuditingEntityCallback` in Javadoc 6.1.0 implement only `BeforeConvertCallback` or also `AfterConvertCallback`?
 
-**Đáp án:** Cả hai, cùng `Ordered`. Đây là lý do phải tra API của phiên bản cụ thể.
+**Answer:** Both, along with `Ordered`. This is why checking the specific version's API is essential.
 
-**Câu 9.** `AfterSaveEvent` có đảm bảo email được gửi đúng một lần ngay sau mutation không?
+**Question 9.** Does `AfterSaveEvent` guarantee an email is sent exactly once right after a mutation?
 
-**Đáp án:** Không. Email là side effect ngoài Couchbase; cần mô hình idempotency/outbox hoặc cơ chế tin cậy khác.
+**Answer:** No. Email is an external side effect outside Couchbase; an idempotency/outbox pattern or another reliable mechanism is needed.
 
-**Câu 10.** Cách nào kiểm chứng normalize callback thực sự thay đổi JSON trong collection đúng?
+**Question 10.** How do you verify a normalization callback actually changed the JSON in the right collection?
 
-**Đáp án:** Ghi entity qua Spring Data rồi đọc JSON trực tiếp bằng SDK tại **đúng bucket.scope.collection**; không chỉ save rồi find lại qua cùng repository.
+**Answer:** Write the entity through Spring Data, then read the JSON directly with the SDK in the **exact `bucket.scope.collection`**; do not just save and find back through the same repository.
 
-## 21. Checklist khi copy hoặc nâng cấp callback
+## 21. Checklist when copying or upgrading callbacks
 
-- [ ] Đã xác định phiên bản `spring-data-couchbase` được resolve từ Maven/Gradle.
-- [ ] Đã mở package summary/Javadoc của **cùng phiên bản**, không chỉ `current`.
-- [ ] Đã phân biệt annotation `@Document`, kiểu `CouchbaseDocument`, và kiểu `Document` ở Javadoc cũ.
-- [ ] Đã xác minh interface callback thật sự tồn tại trong Couchbase module.
-- [ ] Đã xác minh chữ ký `onBeforeConvert/onAfterConvert` và số tham số đúng.
-- [ ] Đã dùng `@Override` để compiler phát hiện sai API.
-- [ ] Đã đăng ký bean callback trong context repository/Template thực sự dùng.
-- [ ] Đã xác định imperative hay reactive và dùng callback tương ứng.
-- [ ] Đã xem xét `@Order`/`Ordered` cùng auditing callback.
-- [ ] Đã tách logic sửa entity khỏi event dùng cho quan sát.
-- [ ] Đã bảo đảm callback không chứa side effect cần exactly-once.
-- [ ] Đã xác nhận direct SDK, SQL++ bulk, ETL và expiry có thể bypass lifecycle.
-- [ ] Đã test với SDK oracle cho JSON lưu thật và test materialize entity khi đọc.
-- [ ] Đã test ít nhất một đường lỗi (CAS conflict, permission hoặc validation).
-- [ ] Đã kiểm tra callback không được dùng thay authorization/tenant scoping.
+- [ ] Identified the resolved `spring-data-couchbase` version from Maven/Gradle.
+- [ ] Opened the package summary/Javadoc of the **same version**, not just `current`.
+- [ ] Distinguished the `@Document` annotation, `CouchbaseDocument` type, and legacy `Document` type in old Javadoc.
+- [ ] Verified the callback interface actually exists in the Couchbase module.
+- [ ] Verified the `onBeforeConvert/onAfterConvert` signature and parameter count.
+- [ ] Used `@Override` so the compiler catches API mismatches.
+- [ ] Registered the callback bean in the context actually used by the repository/Template.
+- [ ] Identified imperative vs. reactive and used the matching callback.
+- [ ] Accounted for `@Order`/`Ordered` alongside auditing callbacks.
+- [ ] Separated entity-mutating logic from events used for observation.
+- [ ] Ensured callbacks do not contain side effects requiring exactly-once execution.
+- [ ] Confirmed direct SDK, SQL++ bulk, ETL, and expiry can bypass the lifecycle.
+- [ ] Tested with an SDK oracle for actual persisted JSON and tested entity materialization on read.
+- [ ] Tested at least one error path (CAS conflict, permissions, or validation).
+- [ ] Verified callbacks are not used in place of authorization/tenant scoping.
 
-## Ghi nhớ
+## Takeaways
 
-**Không có một “lifecycle API” duy nhất bất biến cho mọi phiên bản Spring Data Couchbase.** Mapping event là thông báo qua Spring; EntityCallback là hook trả entity được tích hợp ở checkpoint. API Couchbase hiện đại cung cấp `BeforeConvertCallback`, `AfterConvertCallback` và hai biến thể reactive; package mapping event của Couchbase **không mặc nhiên có** tất cả callback được minh họa trong Spring Data Commons hoặc module khác.
+**There is no single immutable “lifecycle API” across all Spring Data Couchbase versions.** Mapping events are Spring notifications; EntityCallbacks are entity-returning hooks integrated at checkpoints. Modern Couchbase APIs provide `BeforeConvertCallback`, `AfterConvertCallback`, and two reactive variants; Couchbase's mapping event package **does not automatically include** every callback illustrated in Spring Data Commons or other modules.
 
-Khi nâng cấp, hãy bắt đầu từ **resolved dependency → Javadoc đúng version → import/chữ ký → bean registration → integration test**, đặc biệt lưu ý thay đổi kiểu `Document`/`CouchbaseDocument` và auditing callback. Tránh dùng event bất đồng bộ để sửa entity bắt buộc, tránh dùng callback làm transaction/outbox, và nhớ rằng Java SDK hoặc SQL++ DML ngoài Spring Data không tự kích hoạt những hook này.
+When upgrading, start from **resolved dependency → exact-version Javadoc → imports/signatures → bean registration → integration tests**, paying close attention to `Document`/`CouchbaseDocument` changes and auditing callbacks. Avoid using async events to mutate required entity state, avoid using callbacks as transactions/outboxes, and remember that Java SDK calls or SQL++ DML outside Spring Data do not trigger these hooks.
 
-## Tài liệu tham khảo
+## References
 
-1. [Spring Data Couchbase 6.1.0 — Mapping Event Package](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/core/mapping/event/package-summary.html): danh sách lớp/interface mapping event, callback và auditing hiện đại.
-2. [Spring Data Couchbase 4.1.15 — Mapping Event Package](https://docs.spring.io/spring-data/couchbase/docs/4.1.x/api/org/springframework/data/couchbase/core/mapping/event/package-summary.html): đối chiếu giao diện các phiên bản cũ.
-3. [Spring Data Couchbase 4.4.16 — Mapping Event Package](https://docs.spring.io/spring-data/couchbase/docs/4.4.16/api/org/springframework/data/couchbase/core/mapping/event/package-summary.html): bốn callback sync/reactive và auditing callback.
-4. [Spring Data Couchbase 4.1.15 — AfterConvertCallback Javadoc](https://docs.spring.io/spring-data/couchbase/docs/4.1.x/api/org/springframework/data/couchbase/core/mapping/event/AfterConvertCallback.html): chữ ký cũ dùng tham số `Document`.
-5. [Spring Data Couchbase 4.4.16 — AfterConvertCallback Javadoc](https://docs.spring.io/spring-data/couchbase/docs/4.4.16/api/org/springframework/data/couchbase/core/mapping/event/AfterConvertCallback.html): chữ ký dùng `CouchbaseDocument`.
+1. [Spring Data Couchbase 6.1.0 — Mapping Event Package](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/core/mapping/event/package-summary.html): list of modern mapping event, callback, and auditing classes/interfaces.
+2. [Spring Data Couchbase 4.1.15 — Mapping Event Package](https://docs.spring.io/spring-data/couchbase/docs/4.1.x/api/org/springframework/data/couchbase/core/mapping/event/package-summary.html): comparison with older version interfaces.
+3. [Spring Data Couchbase 4.4.16 — Mapping Event Package](https://docs.spring.io/spring-data/couchbase/docs/4.4.16/api/org/springframework/data/couchbase/core/mapping/event/package-summary.html): four sync/reactive callbacks and auditing callbacks.
+4. [Spring Data Couchbase 4.1.15 — AfterConvertCallback Javadoc](https://docs.spring.io/spring-data/couchbase/docs/4.1.x/api/org/springframework/data/couchbase/core/mapping/event/AfterConvertCallback.html): legacy signature using `Document` parameter.
+5. [Spring Data Couchbase 4.4.16 — AfterConvertCallback Javadoc](https://docs.spring.io/spring-data/couchbase/docs/4.4.16/api/org/springframework/data/couchbase/core/mapping/event/AfterConvertCallback.html): signature using `CouchbaseDocument`.
 6. [Spring Data Couchbase 6.1.0 — BeforeConvertCallback Javadoc](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/core/mapping/event/BeforeConvertCallback.html): `T onBeforeConvert(T, String)`.
 7. [Spring Data Couchbase 6.1.0 — AfterConvertCallback Javadoc](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/core/mapping/event/AfterConvertCallback.html): `T onAfterConvert(T, CouchbaseDocument, String)`.
-8. [Spring Data Couchbase 6.1.0 — AbstractCouchbaseEventListener Javadoc](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/core/mapping/event/AbstractCouchbaseEventListener.html): chữ ký event listener và tham số xóa kiểu `Object`.
-9. [Spring Data Couchbase 6.1.0 — AuditingEntityCallback Javadoc](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/core/mapping/event/AuditingEntityCallback.html): implements cả callback trước và sau convert, `Ordered`.
-10. [Spring Data Commons — Entity Callbacks](https://docs.spring.io/spring-data/commons/reference/entity-callbacks.html): phân biệt callback và application event, thứ tự, đăng ký bean, synchronous/reactive API.
-11. [Spring Data Couchbase — MappingCouchbaseConverter Javadoc](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/core/convert/MappingCouchbaseConverter.html): converter materialize entity và hệ thống callback.
-
+8. [Spring Data Couchbase 6.1.0 — AbstractCouchbaseEventListener Javadoc](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/core/mapping/event/AbstractCouchbaseEventListener.html): event listener signatures and `Object` delete parameters.
+9. [Spring Data Couchbase 6.1.0 — AuditingEntityCallback Javadoc](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/core/mapping/event/AuditingEntityCallback.html): implements both pre- and post-convert callbacks, `Ordered`.
+10. [Spring Data Commons — Entity Callbacks](https://docs.spring.io/spring-data/commons/reference/entity-callbacks.html): distinguishing callbacks and application events, ordering, bean registration, synchronous/reactive APIs.
+11. [Spring Data Couchbase — MappingCouchbaseConverter Javadoc](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/core/convert/MappingCouchbaseConverter.html): converter entity materialization and callback integration.

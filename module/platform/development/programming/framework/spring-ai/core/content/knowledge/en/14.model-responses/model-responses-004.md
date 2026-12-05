@@ -1,26 +1,26 @@
-# Lý do kết thúc và phát hiện đầu ra bị cắt ngắn
+# Finish Reasons and Detecting Truncated Output
 
-Một lời gọi model hoàn tất về mặt kỹ thuật chưa chắc đã tạo ra câu trả lời đầy đủ. Mô hình có thể dừng vì đã trả lời xong, chạm giới hạn token đầu ra, gặp stop sequence, chuyển sang yêu cầu gọi công cụ hoặc bị provider kết thúc vì một chính sách khác. Nếu ứng dụng chỉ lấy chuỗi văn bản rồi hiển thị, người dùng có thể không biết câu trả lời đã bị cắt giữa chừng.
+A model call that completes technically does not guarantee a complete answer. The model might stop because it finished answering, hit the output token limit, encountered a stop sequence, switched to requesting a tool call, or was terminated by the provider due to another policy. If the application only extracts the text string and displays it, users may not realize the answer was cut off mid-way.
 
-Spring AI cung cấp metadata trong kết quả chat để ứng dụng kiểm tra lý do kết thúc (finish reason). Kết hợp metadata này với giới hạn token đã cấu hình, usage và kiểm tra cấu trúc nội dung, ứng dụng có thể phát hiện nhiều trường hợp đầu ra không hoàn chỉnh và chọn cách xử lý phù hợp.
+Spring AI provides metadata in the chat result so the application can inspect the finish reason. Combining this metadata with configured token limits, usage, and content structure checks allows the application to detect many incomplete-output cases and handle them appropriately.
 
-Bài học này hướng dẫn đọc finish reason từ `Generation`, phân biệt các kiểu kết thúc, nhận biết truncation trong cả chế độ `call()` và streaming, khắc phục đầu ra bị cắt ngắn và kiểm thử hành vi đó trong ứng dụng Spring Boot.
+This lesson explains how to read the finish reason from `Generation`, distinguish termination types, recognize truncation in both `call()` and streaming modes, recover from truncated output, and test that behavior in a Spring Boot application.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích finish reason và vị trí metadata trong `ChatResponse`.
-- Đọc finish reason từ `ChatGenerationMetadata`.
-- Phân biệt kết thúc bình thường, chạm giới hạn token, tool call và kết thúc do chính sách.
-- Phát hiện đầu ra có khả năng bị cắt ngắn bằng metadata và kiểm tra nội dung.
-- Phân biệt model truncation với lỗi mạng hoặc hủy streaming.
-- Điều chỉnh giới hạn output, chia nhỏ tác vụ và tiếp tục sinh có kiểm soát.
-- Ghi log và kiểm thử trường hợp kết quả không hoàn chỉnh.
+- Explain what finish reason is and where its metadata resides in `ChatResponse`.
+- Read the finish reason from `ChatGenerationMetadata`.
+- Distinguish normal completion, hitting a token limit, tool calls, and policy-based termination.
+- Detect potentially truncated output using metadata and content validation.
+- Distinguish model truncation from network errors or stream cancellation.
+- Adjust output limits, split tasks, and perform controlled continuation.
+- Log and test incomplete-output scenarios.
 
-## 1. Finish reason là gì?
+## 1. What Is a Finish Reason?
 
-Finish reason là thông tin cho biết vì sao model hoặc provider kết thúc một lần sinh. Spring AI có thể đưa thông tin này vào metadata của từng `Generation`, thường thông qua `ChatGenerationMetadata`.
+A finish reason indicates why the model or provider stopped a generation. Spring AI can place this information in each `Generation`'s metadata, typically through `ChatGenerationMetadata`.
 
-Một cấu trúc phản hồi khái quát:
+An overview of the response structure:
 
 ~~~text
 ChatResponse
@@ -30,47 +30,47 @@ ChatResponse
 │       └── metadata: ChatGenerationMetadata
 │           └── finishReason
 └── metadata: ChatResponseMetadata
-    └── usage, model và thông tin cấp response
+    └── usage, model, and response-level info
 ~~~
 
-Finish reason gắn với một generation/candidate vì mỗi phương án có thể kết thúc theo cách riêng. Usage thường thuộc metadata cấp response. Khi có nhiều generation, không nên lấy finish reason của candidate đầu tiên rồi áp dụng cho tất cả candidate còn lại.
+Finish reason is attached to a generation/candidate because each candidate may terminate in its own way. Usage usually belongs to response-level metadata. When multiple generations exist, do not take the first candidate's finish reason and apply it to all remaining candidates.
 
-Không có một danh sách finish reason thống nhất cho mọi provider. Tên và cách diễn giải phụ thuộc API của dịch vụ, model và phiên bản integration. Spring AI cung cấp điểm truy cập chung, nhưng ứng dụng vẫn cần biết các giá trị mà provider đang dùng trả về.
+There is no single uniform list of finish reasons across all providers. Names and interpretations depend on the service API, model, and integration version. Spring AI provides a common access point, but the application still needs to know the values returned by the provider in use.
 
-## 2. Các lý do kết thúc thường gặp
+## 2. Common Finish Reasons
 
-Các tên dưới đây là những giá trị hoặc cách diễn đạt thường gặp ở API model; chúng chỉ mang tính minh họa, không phải enum dùng chung cho tất cả provider:
+The names below are common values or representations in model APIs; they are illustrative examples, not a shared enum across all providers:
 
-| Nhóm lý do | Ví dụ giá trị thô từ provider | Ý nghĩa có thể có |
+| Reason Group | Example Raw Provider Values | Possible Meaning |
 |---|---|---|
-| Kết thúc bình thường | `stop`, `end_turn`, `completed` | Model đã kết thúc lượt sinh theo điều kiện thông thường. |
-| Chạm giới hạn đầu ra | `length`, `max_tokens`, `MAX_TOKENS` | Model dừng vì đạt giới hạn token đầu ra hoặc giới hạn tương ứng. |
-| Yêu cầu gọi công cụ | `tool_calls`, `function_call` | Model kết thúc phần sinh hiện tại để yêu cầu ứng dụng thực thi công cụ. |
-| Bộ lọc/chính sách | `content_filter`, `safety`, `refusal` | Provider kết thúc hoặc giới hạn nội dung theo chính sách an toàn. |
-| Khác/không xác định | `other`, giá trị riêng của provider hoặc `null` | Không đủ thông tin để kết luận từ finish reason. |
+| Normal completion | `stop`, `end_turn`, `completed` | The model completed its generation turn under normal conditions. |
+| Output limit reached | `length`, `max_tokens`, `MAX_TOKENS` | The model stopped because it reached the output token limit or equivalent cap. |
+| Tool call requested | `tool_calls`, `function_call` | The model ended the current generation to ask the application to execute tools. |
+| Filter/policy | `content_filter`, `safety`, `refusal` | The provider stopped or restricted content due to safety policies. |
+| Other/unknown | `other`, provider-specific value, or `null` | Not enough information to draw a conclusion from the finish reason. |
 
-Một số provider dùng chuỗi khác, thay đổi tên theo phiên bản hoặc không trả trường này trong một số trường hợp. Hãy ghi nhận giá trị thô và đối chiếu tài liệu provider đang cấu hình.
+Some providers use different strings, change names across versions, or omit this field in certain cases. Record the raw value and cross-check the documentation for your configured provider.
 
-**Kết thúc bình thường không đồng nghĩa với câu trả lời đúng.** Tương tự, finish reason báo giới hạn token là dấu hiệu mạnh của truncation nhưng vẫn cần xem output và yêu cầu của tác vụ để quyết định cách khôi phục.
+**Normal completion does not mean a correct answer.** Similarly, a finish reason indicating a token limit is a strong signal of truncation, yet you still need to examine the output and task requirements to decide on recovery.
 
-### 2.1. Danh mục chuẩn hóa trong các phiên bản Spring AI có hỗ trợ
+### 2.1. Normalized Categories in Supporting Spring AI Versions
 
-Ở các phiên bản Spring AI cung cấp `FinishReasonCategory`, ứng dụng có thể đọc cả raw finish reason của provider và category đã được chuẩn hóa:
+In Spring AI versions that provide `FinishReasonCategory`, the application can read both the provider's raw finish reason and the normalized category:
 
-| `FinishReasonCategory` | Ý nghĩa |
+| `FinishReasonCategory` | Meaning |
 |---|---|
-| `COMPLETED` | Model hoàn tất lượt trả lời theo cách thông thường. |
-| `TRUNCATED` | Đầu ra bị dừng do giới hạn độ dài hoặc token. |
-| `TOOL_CALL` | Model yêu cầu ứng dụng gọi công cụ. |
-| `FILTERED` | Bộ lọc an toàn dừng nội dung hoặc model từ chối yêu cầu. |
-| `OTHER` | Lý do riêng hoặc chưa được Spring AI ánh xạ sang nhóm phổ biến. |
-| `UNSPECIFIED` | Provider không cung cấp lý do hoặc không thể xác định. |
+| `COMPLETED` | The model finished its answer turn normally. |
+| `TRUNCATED` | Output was stopped due to a length or token limit. |
+| `TOOL_CALL` | The model requested the application to invoke a tool. |
+| `FILTERED` | A safety filter stopped the content or the model refused the request. |
+| `OTHER` | A custom reason or one not mapped by Spring AI to common groups. |
+| `UNSPECIFIED` | The provider did not supply a reason or it cannot be determined. |
 
-Ví dụ:
+Example:
 
 ~~~java
 ChatResponse response = chatClient.prompt()
-    .user("Tóm tắt tài liệu theo các mục bắt buộc.")
+    .user("Summarize the document according to the required sections.")
     .call()
     .chatResponse();
 
@@ -81,25 +81,25 @@ String rawReason = metadata.getFinishReason();
 FinishReasonCategory category = metadata.getFinishReasonCategory();
 
 if (category == FinishReasonCategory.TRUNCATED) {
-    // Kiểm tra nội dung và chọn chiến lược khôi phục.
+    // Inspect the content and choose a recovery strategy.
 }
 ~~~
 
-Có thể kiểm tra toàn bộ response bằng `response.hasFinishReasonCategory(...)` nếu phiên bản đang dùng cung cấp API này. Category chuẩn hóa giúp giảm việc tự ánh xạ chuỗi ở từng ứng dụng. Vẫn nên giữ raw reason để truy vết và phục vụ trường hợp provider bổ sung giá trị mới.
+You can check the entire response with `response.hasFinishReasonCategory(...)` if your version provides this API. Normalized categories reduce per-application string mapping. Still, retain the raw reason for traceability and for cases where a provider introduces new values.
 
-Không suy ra category chỉ từ raw string nếu Spring AI đã cung cấp category. Một số provider có thêm thông tin ngoài finish reason: ví dụ refusal có thể được báo qua metadata riêng dù raw reason trông giống kết thúc bình thường; một số provider cũng có thể trả raw stop khi thực tế đang yêu cầu tool. Adapter của Spring AI có thể dùng toàn bộ response để phân loại chính xác hơn.
+Do not infer the category solely from the raw string if Spring AI already supplies the category. Some providers include extra signals outside the finish reason: for instance, a refusal might be reported via separate metadata even when the raw reason looks like normal completion; some providers may also return a raw stop when actually requesting a tool. Spring AI adapters can use the entire response to classify more accurately.
 
-Nếu phiên bản Spring AI của dự án chưa có `FinishReasonCategory`, hãy dùng raw finish reason và một lớp ánh xạ riêng như phần 7. Luôn xác minh API có trong dependency thực tế trước khi áp dụng ví dụ.
+If your project's Spring AI version does not yet include `FinishReasonCategory`, use the raw finish reason and a dedicated mapping layer as shown in Section 7. Always verify the API available in your actual dependencies before applying examples.
 
-## 3. Đọc finish reason từ ChatResponse
+## 3. Reading Finish Reason from ChatResponse
 
-Khi gọi `ChatModel`, ứng dụng nhận `ChatResponse`, lấy một `Generation` rồi đọc metadata:
+When calling `ChatModel`, the application receives `ChatResponse`, retrieves a `Generation`, and reads its metadata:
 
 ~~~java
 ChatResponse response = chatModel.call(prompt);
 
 if (response == null || response.getResult() == null) {
-    throw new IllegalStateException("Model không trả về generation");
+    throw new IllegalStateException("Model returned no generation");
 }
 
 Generation generation = response.getResult();
@@ -115,13 +115,13 @@ String text = output == null ? null : output.getText();
 log.info("Model finish reason: {}", finishReason);
 ~~~
 
-`getResult()` là cách tiện lợi để lấy generation đầu tiên. Nếu ứng dụng cần xử lý tất cả candidate, hãy duyệt `response.getResults()` và đọc metadata riêng của từng generation.
+`getResult()` is a convenient way to get the first generation. If the application needs to process all candidates, iterate over `response.getResults()` and read each generation's metadata individually.
 
-Với `ChatClient`, có thể lấy response đầy đủ thay vì chỉ lấy text:
+With `ChatClient`, you can retrieve the full response instead of just text:
 
 ~~~java
 ChatResponse response = chatClient.prompt()
-    .user("Giải thích cách phát hiện output bị cắt ngắn.")
+    .user("Explain how to detect truncated output.")
     .call()
     .chatResponse();
 
@@ -132,20 +132,20 @@ String finishReason = generation == null
         : generation.getMetadata().getFinishReason();
 ~~~
 
-Khi chỉ gọi `call().content()`, ứng dụng nhận phần text thuận tiện nhưng không giữ cấu trúc ChatResponse để kiểm tra finish reason. Nếu logic nghiệp vụ cần xác định kết quả hoàn chỉnh hay chưa, hãy dùng `chatResponse()` hoặc API tương đương của phiên bản Spring AI đang sử dụng.
+Calling only `call().content()` gives you convenient text but discards the `ChatResponse` structure needed to inspect the finish reason. If business logic must determine whether the result is complete, use `chatResponse()` or the equivalent API for your Spring AI version.
 
-## 4. Phân biệt finish reason với usage và giới hạn output
+## 4. Distinguishing Finish Reason from Usage and Output Limits
 
-Finish reason cho biết nguyên nhân kết thúc theo báo cáo của provider. Usage cho biết lượng token đã sử dụng. Giới hạn output là cấu hình ứng dụng hoặc provider đặt cho request. Ba thông tin này bổ trợ cho nhau:
+Finish reason states the termination cause reported by the provider. Usage states how many tokens were consumed. Output limits are configurations set by the application or provider for the request. These three pieces of information complement one another:
 
-| Thông tin | Nguồn | Cách sử dụng |
+| Information | Source | How to Use |
 |---|---|---|
-| Finish reason | Metadata của generation | Nhận biết model báo dừng do giới hạn, stop sequence, tool call hoặc chính sách. |
-| Completion/output tokens | Usage metadata của response | So sánh mức sử dụng với giới hạn output đã cấu hình. |
-| Max output tokens | Cấu hình request/model/provider | Biết ngưỡng mà model có thể chạm tới. |
-| Context window | Đặc tả model/provider | Xác định tổng ngân sách cho prompt và output. |
+| Finish reason | Generation metadata | Identify whether the model stopped due to limits, stop sequence, tool call, or policy. |
+| Completion/output tokens | Response usage metadata | Compare actual consumption against the configured output limit. |
+| Max output tokens | Request/model/provider configuration | Know the threshold the model can hit. |
+| Context window | Model/provider specification | Determine the total budget for prompt and output combined. |
 
-Ví dụ đọc usage khi provider có trả:
+Example of reading usage when returned by the provider:
 
 ~~~java
 ChatResponseMetadata responseMetadata = response.getMetadata();
@@ -161,62 +161,62 @@ if (responseMetadata != null && responseMetadata.getUsage() != null) {
 }
 ~~~
 
-Không phải provider nào cũng trả usage đầy đủ. Một số trường có thể là `null`, được cập nhật ở event cuối của streaming hoặc có cách tính riêng. Ứng dụng cần xử lý metadata thiếu mà không giả định rằng số token bằng không.
+Not every provider returns complete usage. Some fields may be `null`, populated only on the final streaming event, or calculated differently. The application must handle missing metadata without assuming the token count is zero.
 
-Khi completion token bằng đúng giới hạn đã cấu hình, đây là dấu hiệu đáng kiểm tra. Tuy nhiên, không phải mọi lần dùng hết đúng số token đều chứng minh nội dung bị cắt; cần kết hợp finish reason và kiểm tra nội dung.
+When completion tokens equal the exact configured limit, it is a signal worth checking. However, hitting that exact token count does not always prove the content was truncated; combine it with the finish reason and content inspection.
 
-## 5. Đầu ra bị cắt ngắn là gì?
+## 5. What Is Truncated Output?
 
-Truncation xảy ra khi nội dung được sinh dừng trước khi hoàn tất yêu cầu. Có thể chia thành hai nhóm:
+Truncation occurs when generated content stops before fulfilling the request. It can be divided into two categories:
 
-- **Model-side truncation:** model dừng do giới hạn output token, stop sequence hoặc quy tắc của provider.
-- **Transport/application interruption:** luồng bị mất do timeout, lỗi mạng, client disconnect, ứng dụng hủy subscription hoặc giới hạn ở tầng HTTP.
+- **Model-side truncation:** the model stops due to an output token limit, stop sequence, or provider rule.
+- **Transport/application interruption:** the stream is lost due to timeout, network error, client disconnect, subscription cancellation by the application, or HTTP-layer limits.
 
-Hai trường hợp này có cách khắc phục khác nhau. Nếu provider báo `length`, cần xem lại ngân sách token hoặc phạm vi tác vụ. Nếu stream phát lỗi mạng giữa chừng, cần điều tra kết nối, timeout và cancellation. Không nên gộp mọi trường hợp nội dung ngắn thành “model bị cắt”.
+These two cases require different fixes. If the provider reports `length`, review the token budget or task scope. If the stream throws a network error mid-way, investigate connectivity, timeouts, and cancellation. Do not lump every short response into "model truncated".
 
-Ví dụ đầu ra có thể bị cắt:
+Example of potentially truncated output:
 
 ~~~text
-Yêu cầu: Liệt kê và giải thích 10 bước triển khai.
+Request: List and explain 10 deployment steps.
 
-Đầu ra:
-1. Phân tích yêu cầu...
-2. Chuẩn bị môi trường...
-3. Cấu hình dependency...
-4. Xây dựng service...
-5. Viết kiểm thử...
+Output:
+1. Analyze requirements...
+2. Prepare environment...
+3. Configure dependencies...
+4. Build service...
+5. Write tests...
 ~~~
 
-Nếu model dừng sau bước 5 dù yêu cầu có 10 bước, ứng dụng cần kiểm tra finish reason, usage và trạng thái luồng trước khi coi đây là câu trả lời hoàn chỉnh.
+If the model stops after step 5 even though 10 steps were requested, the application must check the finish reason, usage, and stream status before treating this as a complete answer.
 
-## 6. Các dấu hiệu nhận biết output có thể chưa hoàn chỉnh
+## 6. Indicators That Output May Be Incomplete
 
-Không nên chỉ dựa vào việc câu cuối thiếu dấu chấm. Cần kết hợp các dấu hiệu:
+Do not rely solely on whether the last sentence lacks a period. Combine multiple indicators:
 
-| Dấu hiệu | Mức ý nghĩa | Cách xác minh |
+| Indicator | Signal Strength | How to Verify |
 |---|---|---|
-| Finish reason cho biết đạt giới hạn | Mạnh | Đối chiếu giá trị thô với tài liệu provider. |
-| Completion token chạm max output đã cấu hình | Mạnh nhưng chưa đủ | Kiểm tra thêm finish reason và nội dung. |
-| JSON/XML/code block chưa đóng hoặc parse thất bại | Mạnh với đầu ra có cấu trúc | Parse, validate schema hoặc biên dịch trong môi trường kiểm thử an toàn. |
-| Danh sách/bảng dừng giữa chừng dù có số lượng yêu cầu | Có ích | Kiểm tra số mục và yêu cầu ban đầu. |
-| Câu cuối dừng giữa câu hoặc giữa đoạn code | Có ích nhưng mang tính heuristic | Đối chiếu finish reason, usage và cấu trúc. |
-| Luồng phát error/cancel thay vì complete | Rõ ràng về transport | Kiểm tra lỗi Reactor, mạng và client disconnect. |
+| Finish reason indicates limit reached | Strong | Cross-check raw value with provider documentation. |
+| Completion tokens hit configured max output | Strong but insufficient alone | Also inspect finish reason and content. |
+| Unclosed JSON/XML/code block or parse failure | Strong for structured output | Parse, validate schema, or compile in a safe test environment. |
+| List/table stops mid-way despite requested count | Helpful | Check item count against original request. |
+| Last sentence ends mid-sentence or mid-code | Helpful but heuristic | Cross-check finish reason, usage, and structure. |
+| Stream emits error/cancel instead of complete | Clear transport signal | Check Reactor errors, network, and client disconnect. |
 
-Một câu trả lời có thể kết thúc bằng dấu chấm nhưng vẫn thiếu phần quan trọng. Ngược lại, một đoạn văn kết thúc không có dấu chấm chưa chắc bị cắt. Cách đáng tin cậy hơn là kiểm tra điều kiện hoàn thành cụ thể của tác vụ.
+An answer can end with a period and still omit crucial parts. Conversely, a paragraph ending without a period is not guaranteed to be truncated. A more reliable approach is verifying task-specific completion conditions.
 
-Ví dụ:
+Examples:
 
-- Tác vụ yêu cầu 5 trường JSON: xác minh đủ 5 trường, đúng kiểu và parse được.
-- Tác vụ yêu cầu 10 mục: đếm mục và xác nhận không thiếu phần kết.
-- Tác vụ yêu cầu giải thích kèm ví dụ: kiểm tra cả phần giải thích lẫn ví dụ.
-- Tác vụ tạo code: kiểm tra cấu trúc, compile và test trong môi trường phù hợp.
-- Tác vụ hỏi đáp theo tài liệu: xác minh các kết luận và trích dẫn đều có căn cứ.
+- Task requesting 5 JSON fields: verify all 5 fields are present, properly typed, and parseable.
+- Task requesting 10 items: count items and confirm no closing section is missing.
+- Task requesting an explanation with examples: check both the explanation and examples.
+- Code generation task: verify syntax, compilation, and tests in an appropriate environment.
+- Document Q&A task: verify conclusions and citations are grounded.
 
-## 7. Ánh xạ raw finish reason khi chưa có category chuẩn hóa
+## 7. Mapping Raw Finish Reasons When No Normalized Category Exists
 
-Với phiên bản chưa cung cấp `FinishReasonCategory`, tên finish reason phụ thuộc provider nên việc diễn giải cần được tập trung vào một lớp riêng thay vì rải các chuỗi so sánh trong toàn ứng dụng. Nếu phiên bản đã có category chuẩn hóa, ưu tiên dùng category do Spring AI/provider integration cung cấp.
+In versions without `FinishReasonCategory`, finish reason names depend on the provider, so interpretation should be centralized in a dedicated class rather than scattered string comparisons throughout the application. If your version already includes normalized categories, prefer the category provided by Spring AI/provider integration.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~java
 public enum GenerationEndStatus {
@@ -251,84 +251,84 @@ public class FinishReasonClassifier {
 }
 ~~~
 
-Đây là bảng ánh xạ tương thích minh họa, không phải danh sách đầy đủ hay chuẩn chung. Hãy bổ sung giá trị thực tế từ provider đang dùng và giữ lại raw finish reason để điều tra khi provider thêm giá trị mới. Không biến `UNKNOWN` thành `NORMAL`; thiếu metadata không chứng minh rằng câu trả lời hoàn chỉnh. Việc tự ánh xạ chuỗi cũng có thể bỏ sót thông tin provider-specific như refusal metadata hoặc tool call được nhận diện từ cấu trúc response.
+This is an illustrative compatibility mapping table, not an exhaustive list or universal standard. Add actual values from the provider you use and retain the raw finish reason to investigate when providers introduce new values. Do not turn `UNKNOWN` into `NORMAL`; missing metadata does not prove the answer is complete. Manual string mapping can also miss provider-specific signals such as refusal metadata or tool calls detected from response structure.
 
-## 8. Quy trình phát hiện kết quả bị cắt ngắn
+## 8. Workflow for Detecting Truncated Results
 
-Một quy trình kiểm tra có thể gồm:
+An inspection workflow may include:
 
-1. Xác nhận response và generation tồn tại.
-2. Đọc raw finish reason của từng generation.
-3. Đọc usage và so sánh với giới hạn output của request nếu có.
-4. Kiểm tra nội dung theo yêu cầu của tác vụ.
-5. Với JSON/DTO, parse và validate schema.
-6. Với danh sách hoặc cấu trúc có số lượng, xác nhận đủ mục.
-7. Với streaming, phân biệt `onComplete`, `onError` và `cancel`.
-8. Gán trạng thái kết quả như `COMPLETE`, `TRUNCATED`, `TOOL_PENDING`, `POLICY_STOP` hoặc `INTERRUPTED`.
+1. Confirm the response and generation exist.
+2. Read the raw finish reason of each generation.
+3. Read usage and compare it with the request's output limit if available.
+4. Check content against the task requirements.
+5. For JSON/DTO, parse and validate the schema.
+6. For lists or counted structures, confirm all expected items are present.
+7. For streaming, distinguish `onComplete`, `onError`, and `cancel`.
+8. Assign a result status such as `COMPLETE`, `TRUNCATED`, `TOOL_PENDING`, `POLICY_STOP`, or `INTERRUPTED`.
 
-Sơ đồ:
+Diagram:
 
 ~~~mermaid
 flowchart TD
-    A["Nhận ChatResponse hoặc stream"] --> B["Kiểm tra Generation/output"]
-    B --> C["Đọc finish reason và usage"]
-    C --> D{"Có dấu hiệu chạm giới hạn?"}
-    D -->|Có| E["Kiểm tra nội dung và yêu cầu"]
-    D -->|Không / không rõ| F["Kiểm tra cấu trúc và điều kiện hoàn thành"]
-    E --> G{"Nội dung thiếu hoặc lỗi cấu trúc?"}
+    A["Receive ChatResponse or stream"] --> B["Check Generation/output"]
+    B --> C["Read finish reason and usage"]
+    C --> D{"Signs of hitting a limit?"}
+    D -->|Yes| E["Check content and requirements"]
+    D -->|No / unclear| F["Check structure and completion criteria"]
+    E --> G{"Missing content or structural errors?"}
     F --> G
-    G -->|Có| H["Đánh dấu TRUNCATED hoặc INCOMPLETE"]
-    G -->|Không| I["Đánh giá trạng thái kết thúc khác"]
+    G -->|Yes| H["Mark as TRUNCATED or INCOMPLETE"]
+    G -->|No| I["Evaluate other completion statuses"]
     I --> J["COMPLETE / TOOL_PENDING / POLICY_STOP / UNKNOWN"]
-    H --> K["Chọn cách khôi phục phù hợp"]
+    H --> K["Choose appropriate recovery strategy"]
 ~~~
 
-Việc phân loại phải phù hợp với nghiệp vụ. Ví dụ, `TOOL_HANDOFF` không phải truncation: model đang yêu cầu ứng dụng thực thi công cụ. `POLICY_STOP` cũng cần được xử lý theo chính sách, không phải tăng token để cố vượt qua bộ lọc.
+Classification must align with business logic. For example, `TOOL_HANDOFF` is not truncation: the model is asking the application to execute a tool. `POLICY_STOP` must also be handled according to policy, not by increasing token limits to bypass filters.
 
-## 9. Khắc phục khi model chạm giới hạn output
+## 9. Recovering When the Model Hits Output Limits
 
-Khi finish reason cho biết output chạm giới hạn, có một số hướng xử lý:
+When the finish reason indicates output hit a limit, several approaches are available:
 
-### 9.1. Tăng giới hạn output phù hợp
+### 9.1. Increase the Output Limit Appropriately
 
-Nếu tác vụ thực sự cần câu trả lời dài hơn, tăng giới hạn output trong chat options hoặc cấu hình provider. Tên tham số và mức tối đa phụ thuộc integration và model.
+If the task genuinely requires a longer answer, increase the output limit in chat options or provider configuration. The parameter name and maximum value depend on the integration and model.
 
-Không tăng vô hạn. Cần kiểm tra:
+Do not increase indefinitely. Check:
 
-- Model có hỗ trợ mức output mới không?
-- Tổng input token và output token có nằm trong context window không?
-- Chi phí và thời gian phản hồi có chấp nhận được không?
-- Provider có giới hạn riêng theo tài khoản hoặc deployment không?
+- Does the model support the new output limit?
+- Do total input tokens and output tokens fit within the context window?
+- Are cost and response latency acceptable?
+- Does the provider enforce account- or deployment-specific limits?
 
-### 9.2. Giảm context không cần thiết
+### 9.2. Reduce Unnecessary Context
 
-Nếu tổng context gần chạm giới hạn, hãy loại bỏ tài liệu trùng, lịch sử ít liên quan và phần mô tả không cần thiết. Giữ lại các dữ kiện, điều kiện và ngoại lệ có ảnh hưởng đến kết luận.
+If total context is near the limit, remove duplicate documents, low-relevance history, and unnecessary descriptions. Keep facts, conditions, and exceptions that affect the conclusion.
 
-Giảm input có thể tạo thêm ngân sách cho output trong giới hạn context tổng. Tuy nhiên, không cắt mất bằng chứng cần thiết chỉ để câu trả lời dài hơn.
+Reducing input can free up budget for output within the overall context limit. However, do not strip out essential evidence just to make the answer longer.
 
-### 9.3. Chia tác vụ thành các phần nhỏ
+### 9.3. Split the Task into Smaller Parts
 
-Thay vì yêu cầu “viết toàn bộ tài liệu triển khai”, có thể chia thành các phần có tiêu chí hoàn thành rõ ràng: kiến trúc, cấu hình, service, kiểm thử và vận hành. Với danh sách dài, dùng phân trang hoặc yêu cầu một nhóm mục mỗi lần.
+Instead of asking to "write the entire deployment document", split it into sections with clear completion criteria: architecture, configuration, services, testing, and operations. For long lists, use pagination or request a batch of items at a time.
 
-Chia nhỏ giúp giới hạn độ dài mỗi lần sinh và dễ xác minh hơn. Ứng dụng cần giữ trạng thái các phần đã hoàn thành để tránh bỏ sót hoặc lặp nội dung.
+Splitting bounds the length of each generation and makes verification easier. The application must track completed parts to avoid omissions or duplicated content.
 
-### 9.4. Tiếp tục sinh có kiểm soát
+### 9.4. Controlled Continuation
 
-Có thể gửi phần output trước đó cùng chỉ dẫn yêu cầu tiếp tục từ vị trí dừng. Cần:
+You can send the previous output along with instructions asking to continue from where it stopped. You must:
 
-- Lưu nội dung đã nhận và điểm kết thúc gần nhất.
-- Nêu rõ không lặp lại phần đã hoàn thành.
-- Cung cấp lại các ràng buộc và nguồn cần thiết.
-- Kiểm tra phần nối tiếp có khớp logic và không mâu thuẫn.
-- Xác minh toàn bộ kết quả sau khi ghép.
+- Store the received content and the latest stopping point.
+- Explicitly instruct not to repeat already completed parts.
+- Re-supply required constraints and sources.
+- Verify that the continuation aligns logically and does not contradict earlier parts.
+- Validate the entire combined result after stitching.
 
-Không nên chỉ gửi câu “continue” mà không có ngữ cảnh. Model có thể lặp lại, đổi cách diễn đạt hoặc tạo nội dung không khớp phần trước. Với dữ liệu có cấu trúc, ưu tiên sinh theo từng phần độc lập có schema và khóa định danh.
+Do not simply send "continue" without context. The model may repeat itself, change phrasing, or generate content inconsistent with the prior section. For structured data, prefer generating independent chunks with a schema and identifying keys.
 
-## 10. Xử lý riêng JSON, DTO và code
+## 10. Special Handling for JSON, DTOs, and Code
 
-Đầu ra có cấu trúc cần được xác minh bằng parser hoặc validator, không chỉ bằng finish reason.
+Structured output must be verified with a parser or validator, not just by finish reason.
 
-Ví dụ JSON:
+JSON example:
 
 ~~~java
 try {
@@ -338,30 +338,30 @@ try {
     );
     validateOrderSummary(summary);
 } catch (JsonProcessingException ex) {
-    // Đánh dấu output không hợp lệ hoặc chưa hoàn chỉnh.
+    // Mark output as invalid or incomplete.
     throw new IncompleteModelOutputException(
-        "Không thể phân tích JSON do model tạo", ex
+        "Unable to parse JSON generated by the model", ex
     );
 }
 ~~~
 
-Nếu JSON parse thất bại, có thể do truncation, định dạng sai hoặc nội dung ngoài JSON. Không tự động xóa phần đầu/cuối cho đến khi parse được nếu thao tác đó có thể che giấu lỗi hoặc thay đổi ý nghĩa.
+If JSON parsing fails, it may be due to truncation, malformed syntax, or extra text outside the JSON. Do not blindly strip leading/trailing characters until it parses if doing so could hide errors or alter meaning.
 
-Với code, compile/test là bước xác minh mạnh hơn kiểm tra dấu ngoặc. Chạy code do model sinh cần sandbox và giới hạn quyền phù hợp; không thực thi trực tiếp trong tiến trình production chỉ vì model báo đã hoàn tất.
+For code, compiling/testing is a stronger check than counting braces. Running model-generated code requires sandboxing and appropriate permission restrictions; never execute it directly in a production process merely because the model reported completion.
 
-Với structured output của Spring AI, ánh xạ thành DTO giúp kiểm tra kiểu dữ liệu nhưng không bảo đảm mọi trường đã có ý nghĩa đúng. Hãy kiểm tra trường bắt buộc, miền giá trị, quan hệ giữa các trường và quy tắc nghiệp vụ sau khi chuyển đổi.
+With Spring AI structured output, mapping to a DTO checks data types but does not guarantee every field is semantically valid. Validate required fields, value ranges, cross-field relationships, and business rules after conversion.
 
-## 11. Phát hiện truncation trong streaming
+## 11. Detecting Truncation in Streaming
 
-Khi dùng `stream().content()` hoặc `stream().chatResponse()`, ứng dụng nhận nhiều phần tử trước khi luồng kết thúc. Cần phân biệt ba tín hiệu:
+When using `stream().content()` or `stream().chatResponse()`, the application receives multiple elements before the stream ends. Distinguish three signals:
 
-- **Complete:** luồng kết thúc bình thường ở tầng reactive.
-- **Error:** luồng kết thúc do lỗi.
-- **Cancel:** subscription bị hủy, thường do client ngắt kết nối hoặc ứng dụng dừng xử lý.
+- **Complete:** the reactive stream terminated normally.
+- **Error:** the stream terminated due to an error.
+- **Cancel:** the subscription was canceled, usually because the client disconnected or the application stopped processing.
 
-`onComplete` chỉ cho biết luồng reactive đã hoàn tất; nó không chứng minh model đã trả lời đầy đủ về mặt ngữ nghĩa. Hãy kiểm tra finish reason và category nếu provider cung cấp, cùng với nội dung đã tích lũy.
+`onComplete` only indicates the reactive stream finished; it does not prove the model delivered a semantically complete answer. Inspect finish reason and category if provided by the provider, alongside the accumulated content.
 
-Ví dụ khung xử lý event và trạng thái:
+Example skeleton for handling events and state:
 
 ~~~java
 public Flux<String> streamAnswer(String question) {
@@ -380,71 +380,71 @@ public Flux<String> streamAnswer(String question) {
                 sink.next(text);
             }
 
-            // Nếu cần finish reason, thu thập metadata theo event
-            // và xác định event cuối theo contract của provider.
+            // If finish reason is needed, collect metadata per event
+            // and identify the final event according to the provider contract.
         });
 }
 ~~~
 
-Đoạn code minh họa cách lấy text từ event. Việc xác định event cuối và đọc finish reason cần theo contract của integration/provider; không nên giả định mọi event đều có metadata kết thúc. Với các phiên bản có `FinishReasonCategory`, category trên từng chunk phản ánh nội dung chunk đó. Một số provider phân tán refusal hoặc tool call qua nhiều chunk, nên category của chunk cuối không nhất thiết đại diện cho toàn bộ response đã ghép. Nếu cần quyết định trên toàn bộ generation, hãy dùng cơ chế tổng hợp response được integration hỗ trợ hoặc chọn chế độ không streaming khi nghiệp vụ bắt buộc cần kiểm tra kết quả hoàn chỉnh trước khi hiển thị.
+The snippet illustrates reading text from events. Identifying the final event and reading the finish reason must follow the integration/provider contract; do not assume every event carries completion metadata. In versions with `FinishReasonCategory`, the category on an individual chunk reflects that chunk's content. Some providers spread refusals or tool calls across multiple chunks, so the last chunk's category does not necessarily represent the entire assembled response. If you need a decision over the whole generation, use the response aggregation mechanism supported by the integration or choose non-streaming mode when business logic must verify the complete result before displaying it.
 
-Nếu client disconnect, không được đánh dấu câu trả lời là hoàn chỉnh chỉ vì ứng dụng đã nhận được một số chunk. Lưu trạng thái `CANCELLED` hoặc `INTERRUPTED` và giữ thông tin rằng nội dung là partial.
+If the client disconnects, do not mark the answer as complete just because the application received some chunks. Record `CANCELLED` or `INTERRUPTED` and retain the fact that the content is partial.
 
-## 12. Không nhầm truncation với các kiểu kết thúc khác
+## 12. Do Not Confuse Truncation with Other Termination Types
 
-| Hiện tượng | Dấu hiệu | Cách xử lý |
+| Phenomenon | Signals | How to Handle |
 |---|---|---|
-| Kết thúc bình thường | Finish reason thông thường và nội dung đạt tiêu chí tác vụ. | Chấp nhận sau validation. |
-| Chạm giới hạn output | Finish reason giới hạn, usage gần/bằng max output, nội dung có thể thiếu. | Điều chỉnh ngân sách, chia nhỏ hoặc tiếp tục có kiểm soát. |
-| Stop sequence | Model dừng tại chuỗi kết thúc đã cấu hình. | Kiểm tra stop sequence có được dùng có chủ đích không. |
-| Tool handoff | Assistant message chứa tool call, finish reason báo tool. | Xác thực và thực thi tool, sau đó tiếp tục hội thoại nếu cần. |
-| Policy/refusal | Provider báo content filter/safety/refusal. | Xử lý theo chính sách; không cố vượt bộ lọc bằng cách tăng token. |
-| Transport error | Flux báo lỗi, timeout hoặc mất kết nối. | Điều tra mạng/provider; phân loại output đã nhận là partial. |
-| Client cancellation | Subscription bị cancel. | Dừng xử lý, giải phóng tài nguyên và đánh dấu cancelled. |
+| Normal completion | Normal finish reason and content meets task criteria. | Accept after validation. |
+| Output limit reached | Limit finish reason, usage near/at max output, content may be missing. | Adjust budget, split task, or perform controlled continuation. |
+| Stop sequence | Model stopped at a configured stop sequence. | Check whether the stop sequence was used intentionally. |
+| Tool handoff | Assistant message contains tool calls, finish reason indicates tool. | Validate and execute tools, then continue conversation if needed. |
+| Policy/refusal | Provider reports content filter/safety/refusal. | Handle per policy; do not try to bypass filters by raising token limits. |
+| Transport error | Flux errors, timeout, or connection loss. | Investigate network/provider; classify received output as partial. |
+| Client cancellation | Subscription canceled. | Stop processing, release resources, and mark as cancelled. |
 
-Stop sequence có thể kết thúc model một cách có chủ đích nhưng vẫn làm nội dung thiếu nếu ứng dụng cấu hình sai chuỗi dừng. Vì vậy, hãy xem lại cả prompt và chat options, không chỉ finish reason.
+A stop sequence can terminate the model intentionally yet still leave content incomplete if the application misconfigured the stop string. Therefore, review both the prompt and chat options, not just the finish reason.
 
-## 13. Quan sát và ghi log
+## 13. Observability and Logging
 
-Để điều tra các trường hợp bị cắt, nên ghi nhận metadata đủ để tái dựng request:
+To investigate truncation cases, log enough metadata to reconstruct the request context:
 
-- Request ID và conversation ID đã được bảo vệ.
-- Provider, model/deployment và phiên bản cấu hình.
+- Protected request ID and conversation ID.
+- Provider, model/deployment, and configuration version.
 - Prompt/template version.
-- Output token limit đã gửi.
-- Raw finish reason và trạng thái phân loại nội bộ.
-- Prompt/completion token usage nếu có.
-- Trạng thái `COMPLETE`, `TRUNCATED`, `TOOL_PENDING`, `POLICY_STOP`, `ERROR` hoặc `CANCELLED`.
-- Thời gian phản hồi và trạng thái kết thúc của stream.
+- Output token limit sent.
+- Raw finish reason and internal classification status.
+- Prompt/completion token usage if available.
+- Result status: `COMPLETE`, `TRUNCATED`, `TOOL_PENDING`, `POLICY_STOP`, `ERROR`, or `CANCELLED`.
+- Response latency and stream termination state.
 
-Không ghi API key, access token hoặc toàn bộ dữ liệu nhạy cảm vào log. Nếu cần giữ một phần nội dung để điều tra, áp dụng che dữ liệu, phân quyền và thời hạn lưu giữ.
+Never log API keys, access tokens, or full sensitive data. If partial content must be kept for investigation, apply redaction, access control, and retention policies.
 
-Một số chỉ số có thể theo dõi:
+Useful metrics to track:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Output-limit rate | Tỷ lệ generation kết thúc do chạm giới hạn. |
-| Incomplete-output rate | Tỷ lệ kết quả không vượt qua kiểm tra hoàn chỉnh. |
-| Finish-reason distribution | Phân bố các lý do kết thúc theo model/provider. |
-| Average completion tokens | Số token đầu ra trung bình. |
-| Retry/continuation rate | Tỷ lệ request cần sinh tiếp hoặc chạy lại. |
-| Stream interruption rate | Tỷ lệ luồng lỗi hoặc bị hủy trước khi hoàn tất. |
+| Output-limit rate | Share of generations ending due to hitting the limit. |
+| Incomplete-output rate | Share of results failing completeness checks. |
+| Finish-reason distribution | Distribution of termination reasons per model/provider. |
+| Average completion tokens | Mean output token count. |
+| Retry/continuation rate | Share of requests needing continuation or rerun. |
+| Stream interruption rate | Share of streams failing or canceled before completion. |
 
-Nếu output-limit rate tăng đột ngột sau khi đổi model hoặc prompt, hãy kiểm tra cấu hình giới hạn, độ dài context và thay đổi hành vi của provider.
+If the output-limit rate spikes after changing a model or prompt, check limit configurations, context length, and changes in provider behavior.
 
-## 14. Kiểm thử phát hiện output bị cắt ngắn
+## 14. Testing Truncated Output Detection
 
-Unit test nên bao gồm:
+Unit tests should cover:
 
-- Finish reason thông thường.
-- Finish reason báo giới hạn token.
-- Finish reason không xác định hoặc metadata null.
-- Completion token bằng giới hạn cấu hình.
-- JSON không parse được hoặc thiếu trường bắt buộc.
-- Tool call được phân loại là handoff thay vì truncation.
-- Stream hoàn tất, lỗi giữa chừng và bị hủy.
+- Normal finish reason.
+- Finish reason reporting token limit.
+- Unknown finish reason or null metadata.
+- Completion tokens equal to configured limit.
+- Unparseable JSON or missing required fields.
+- Tool call classified as handoff rather than truncation.
+- Stream completion, mid-stream error, and cancellation.
 
-Ví dụ kiểm thử bộ phân loại:
+Example classifier test:
 
 ~~~java
 class FinishReasonClassifierTest {
@@ -466,46 +466,46 @@ class FinishReasonClassifierTest {
 }
 ~~~
 
-Ví dụ trên kiểm tra logic ánh xạ do ứng dụng định nghĩa. Hãy bổ sung các giá trị raw thực tế từ provider trong integration test hoặc fixture của dự án.
+The example tests application-defined mapping logic. Include real raw values from your provider in project fixtures or integration tests.
 
-Với model thật, không yêu cầu câu trả lời phải kết thúc ở một vị trí văn bản cố định. Hãy kiểm tra finish reason, cấu trúc, các điều kiện hoàn thành và trạng thái stream. Lưu kết quả kiểm thử cùng model, prompt version và giới hạn token để so sánh khi nâng cấp.
+With real models, do not assert that an answer stops at a fixed text position. Check finish reason, structure, completion criteria, and stream status. Record test results along with model, prompt version, and token limits for comparison during upgrades.
 
-## 15. Lỗi thường gặp và cách xử lý
+## 15. Common Pitfalls and How to Handle Them
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Câu trả lời dừng giữa chừng nhưng ứng dụng vẫn báo thành công | Chỉ kiểm tra HTTP/Flux complete, bỏ qua finish reason và validation. | Phân loại kết quả và kiểm tra tiêu chí hoàn thành. |
-| Không đọc được finish reason | Chỉ lấy `content()` hoặc provider không trả metadata. | Dùng `chatResponse()` và kiểm tra khả năng provider. |
-| Finish reason null bị coi là normal | Code mặc định giá trị thiếu thành thành công. | Dùng trạng thái UNKNOWN và kiểm tra thêm nội dung. |
-| Tăng max output nhưng vẫn bị cắt | Chạm giới hạn model/provider hoặc tổng context window. | Kiểm tra mức tối đa và giảm input context. |
-| Retry làm nội dung lặp | Gửi lại toàn bộ request sau khi đã phát một phần. | Dùng continuation có điểm nối rõ hoặc thay thế attempt cũ. |
-| JSON parse lỗi nhưng vẫn lưu dữ liệu | Không validate trước khi ghi. | Parse, validate schema và chỉ lưu khi hợp lệ. |
-| Stream complete nhưng câu trả lời thiếu | Complete ở tầng transport không đảm bảo đầy đủ ngữ nghĩa. | Kiểm tra finish reason và điều kiện nghiệp vụ. |
+| Answer stops mid-way yet application reports success | Only checking HTTP/Flux complete, ignoring finish reason and validation. | Classify the result and verify completion criteria. |
+| Cannot read finish reason | Only calling `content()` or provider omits metadata. | Use `chatResponse()` and check provider capabilities. |
+| Null finish reason treated as normal | Code defaults missing value to success. | Use `UNKNOWN` status and perform additional content checks. |
+| Still truncated after raising max output | Hit model/provider ceiling or total context window limit. | Check maximum allowed limits and reduce input context. |
+| Retry causes duplicated content | Resending full request after partial emission. | Use continuation with clear join points or replace previous attempt. |
+| JSON parse error yet data still persisted | Not validating before writing. | Parse, validate schema, and persist only when valid. |
+| Stream completes yet answer is incomplete | Transport-level complete does not guarantee semantic completeness. | Check finish reason and business criteria. |
 
-## 16. Bài tập thực hành
+## 16. Hands-On Exercise
 
-Xây dựng service sinh bản tóm tắt tài liệu có giới hạn độ dài:
+Build a document summarization service with a length limit:
 
-1. Tạo prompt yêu cầu model trả về bản tóm tắt theo các mục bắt buộc.
-2. Cấu hình output token limit phù hợp với model/provider.
-3. Gọi `ChatClient.call().chatResponse()` để lấy response đầy đủ.
-4. Đọc finish reason, usage và nội dung generation.
-5. Xác định trạng thái `COMPLETE`, `TRUNCATED`, `POLICY_STOP` hoặc `UNKNOWN`.
-6. Kiểm tra các mục bắt buộc trong bản tóm tắt.
-7. Khi bị cắt, thử giảm context không liên quan hoặc chia tài liệu thành nhiều phần.
-8. Thử chiến lược tiếp tục sinh và kiểm tra phần ghép không bị lặp.
-9. Viết test cho finish reason null, output limit, JSON lỗi và stream bị hủy.
+1. Create a prompt asking the model to return a summary with required sections.
+2. Configure an output token limit suited to the model/provider.
+3. Call `ChatClient.call().chatResponse()` to retrieve the full response.
+4. Read finish reason, usage, and generation content.
+5. Determine status as `COMPLETE`, `TRUNCATED`, `POLICY_STOP`, or `UNKNOWN`.
+6. Verify required sections in the summary.
+7. When truncated, try trimming unrelated context or splitting the document into sections.
+8. Try a continuation strategy and verify the stitched output contains no duplication.
+9. Write tests for null finish reason, output limit, invalid JSON, and canceled stream.
 
-Ghi lại finish reason thô, token usage, độ dài nội dung và kết quả validation. So sánh khi thay đổi output limit và kích thước context để hiểu tác động của từng cấu hình.
+Record raw finish reason, token usage, content length, and validation outcomes. Compare them when changing output limits and context size to understand each setting's impact.
 
-## 17. Những điểm cần nhớ
+## 17. Key Takeaways
 
-- Finish reason cho biết vì sao một generation kết thúc theo thông tin provider cung cấp.
-- Đọc raw finish reason và category từ metadata của Generation nếu phiên bản Spring AI hỗ trợ; usage thường nằm ở metadata cấp ChatResponse.
-- Giá trị finish reason phụ thuộc provider, không có danh sách chuỗi thống nhất cho mọi model.
-- Chạm giới hạn token là dấu hiệu mạnh của truncation; vẫn cần kiểm tra nội dung và yêu cầu tác vụ.
-- Flux complete không chứng minh câu trả lời đầy đủ về mặt ngữ nghĩa.
-- Phân biệt output limit, stop sequence, tool handoff, policy stop, transport error và cancellation.
-- Khắc phục bằng điều chỉnh ngân sách, lọc context, chia nhỏ tác vụ hoặc tiếp tục sinh có kiểm soát.
-- Validate JSON, DTO, danh sách và code trước khi coi kết quả là hoàn chỉnh.
-- Ghi nhận raw finish reason, usage, model, prompt version và trạng thái kết quả để quan sát đầu ra không tất định.
+- Finish reason explains why a generation ended based on provider-reported information.
+- Read raw finish reason and category from `Generation` metadata when supported by your Spring AI version; usage usually resides in `ChatResponse`-level metadata.
+- Finish reason values depend on the provider; there is no uniform list of strings across all models.
+- Hitting a token limit is a strong signal of truncation; still inspect content and task requirements.
+- Flux completion does not prove the answer is semantically complete.
+- Distinguish output limit, stop sequence, tool handoff, policy stop, transport error, and cancellation.
+- Recover by adjusting budgets, filtering context, splitting tasks, or applying controlled continuation.
+- Validate JSON, DTOs, lists, and code before treating results as complete.
+- Log raw finish reason, usage, model, prompt version, and result status to observe non-deterministic output.

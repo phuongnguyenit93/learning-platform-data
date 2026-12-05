@@ -1,46 +1,46 @@
-# Cài đặt cùng một luồng CRUD bằng Repository và KeyValueTemplate
+# Implementing the Same CRUD Flow Using Repository and KeyValueTemplate
 
-Trong capstone này, bạn xây dựng một mini product catalog để thực hiện cùng một luồng CRUD theo hai cách: dùng Spring Data Repository và dùng `KeyValueTemplate`. Cả hai cách thao tác trên cùng entity `Product`, cùng keyspace `products` và cùng backing store. Nhờ đó, dữ liệu tạo qua repository có thể đọc qua template, và ngược lại.
+In this capstone, you build a mini product catalog to implement the same CRUD flow in two ways: using a Spring Data Repository and using `KeyValueTemplate`. Both approaches operate on the same `Product` entity, the same `products` keyspace, and the same backing store. As a result, data created through the repository can be read through the template, and vice versa.
 
-Mục tiêu không chỉ là gọi được các API. Bạn cần hiểu repository đóng gói thao tác theo entity type như thế nào, template cung cấp quyền điều khiển trực tiếp hơn ra sao, và vì sao hai thành phần phải dùng chung `KeyValueAdapter` nếu muốn nhìn thấy cùng dữ liệu.
+The goal is not merely to call the APIs. You need to understand how a repository encapsulates operations per entity type, how the template gives more direct control, and why both components must share the same `KeyValueAdapter` if they are to see the same data.
 
-## 1. Yêu cầu của bài capstone
+## 1. Capstone Requirements
 
-Ứng dụng quản lý sản phẩm với các trường:
+The application manages products with the following fields:
 
-| Trường | Kiểu | Quy tắc |
+| Field | Type | Rule |
 |---|---|---|
-| `id` | `String` | Định danh sản phẩm, không được null hoặc rỗng. |
-| `name` | `String` | Tên sản phẩm, không được rỗng. |
-| `price` | `BigDecimal` | Giá phải lớn hơn zero. |
-| `stock` | `int` | Số lượng tồn kho không âm. |
+| `id` | `String` | Product identifier, must not be null or blank. |
+| `name` | `String` | Product name, must not be blank. |
+| `price` | `BigDecimal` | Price must be greater than zero. |
+| `stock` | `int` | Stock quantity must be non-negative. |
 
-Bạn cần hoàn thành các thao tác:
+You need to complete the following operations:
 
-1. **Create:** lưu sản phẩm mới.
-2. **Read:** tìm một sản phẩm theo ID.
-3. **Update:** thay đổi tên, giá hoặc tồn kho của sản phẩm đã tồn tại.
-4. **Delete:** xóa sản phẩm theo ID.
-5. **Cross-check:** ghi bằng Repository rồi đọc bằng Template, và ghi bằng Template rồi đọc bằng Repository.
+1. **Create:** save a new product.
+2. **Read:** find a product by ID.
+3. **Update:** change the name, price, or stock of an existing product.
+4. **Delete:** delete a product by ID.
+5. **Cross-check:** write with Repository then read with Template, and write with Template then read with Repository.
 
-Hai cách triển khai sử dụng cùng một entity và cùng một store:
+Both implementations use the same entity and the same store:
 
 ```mermaid
 flowchart TD
     A[Product service] --> B[Repository API]
     A --> C[KeyValueTemplate API]
-    B --> D[KeyValueTemplate dùng chung]
+    B --> D[Shared KeyValueTemplate]
     C --> D
     D --> E[MapKeyValueAdapter]
     E --> F[(Keyspace products)]
-    F --> G[Product theo ID]
+    F --> G[Product by ID]
 ```
 
-Nếu mỗi API được cấu hình với một adapter Map riêng, chúng sẽ có hai backing store khác nhau. Khi đó, dữ liệu ghi qua Repository không tự xuất hiện trong Template. Việc chia sẻ cùng adapter là điều kiện của bài thực hành.
+If each API is configured with a separate Map adapter, they will have two different backing stores. In that case, data written through the Repository will not automatically appear in the Template. Sharing the same adapter is a prerequisite for this practice.
 
-## 2. Entity dùng chung cho cả hai cách
+## 2. Shared Entity for Both Approaches
 
-Tạo entity `Product` với `@KeySpace` và `@Id`:
+Create the `Product` entity with `@KeySpace` and `@Id`:
 
 ```java
 import java.math.BigDecimal;
@@ -60,7 +60,7 @@ public class Product {
     private int stock;
 
     protected Product() {
-        // Constructor mặc định phục vụ mapping.
+        // Default constructor for mapping.
     }
 
     public Product(String id, String name, BigDecimal price, int stock) {
@@ -103,13 +103,13 @@ public class Product {
 }
 ```
 
-`@KeySpace("products")` đặt entity vào keyspace `products`. `@Id` xác định ID của từng entry. Địa chỉ logic của một sản phẩm là cặp `(products, id)`.
+`@KeySpace("products")` places the entity in the `products` keyspace. `@Id` identifies the ID of each entry. The logical address of a product is the pair `(products, id)`.
 
-Phương thức `withChanges` tạo một instance mới thay vì sửa trực tiếp object vừa đọc. Cách làm này giúp luồng update thể hiện rõ thời điểm tạo trạng thái mới và tránh phụ thuộc vào việc Map adapter có thể giữ cùng object reference. Constructor mặc định và getter giúp Spring Data mapping truy cập entity theo quy ước của module.
+The `withChanges` method creates a new instance instead of mutating the object just read. This makes the update flow clearly show when the new state is created and avoids relying on the fact that the Map adapter might hold the same object reference. The default constructor and getters allow Spring Data mapping to access the entity according to the module's conventions.
 
-## 3. Repository interface
+## 3. Repository Interface
 
-Repository chỉ cần kế thừa `CrudRepository` để có sẵn các thao tác CRUD:
+The repository only needs to extend `CrudRepository` to get standard CRUD operations:
 
 ```java
 import java.util.Optional;
@@ -121,22 +121,22 @@ public interface ProductRepository extends CrudRepository<Product, String> {
 }
 ```
 
-`CrudRepository<Product, String>` xác định entity type là `Product` và ID type là `String`. Các phương thức cơ bản gồm:
+`CrudRepository<Product, String>` specifies `Product` as the entity type and `String` as the ID type. Basic methods include:
 
-| Phương thức | Mục đích |
+| Method | Purpose |
 |---|---|
-| `save(product)` | Lưu entity; repository chọn đường ghi phù hợp với trạng thái entity và implementation. |
-| `findById(id)` | Đọc một entity theo ID, kết quả là `Optional<Product>`. |
-| `existsById(id)` | Kiểm tra ID có tồn tại trong repository hay không. |
-| `deleteById(id)` | Xóa entity theo ID. |
-| `findAll()` | Lấy các entity trong phạm vi repository. |
-| `count()` | Đếm entity thuộc repository. |
+| `save(product)` | Save an entity; the repository chooses the write path suited to the entity state and implementation. |
+| `findById(id)` | Read an entity by ID; returns `Optional<Product>`. |
+| `existsById(id)` | Check whether an ID exists in the repository. |
+| `deleteById(id)` | Delete an entity by ID. |
+| `findAll()` | Retrieve entities within the repository scope. |
+| `count()` | Count entities belonging to the repository. |
 
-`findByName` là ví dụ derived query. Khả năng tạo và thực thi derived query phụ thuộc query creator cùng adapter đã cấu hình; trong bài này, nó là phần mở rộng để luyện tập, còn bốn thao tác CRUD là yêu cầu chính.
+`findByName` is an example of a derived query. The ability to generate and execute derived queries depends on the query creator and the configured adapter; in this exercise, it is an optional extension for practice, while the four CRUD operations are the core requirement.
 
-## 4. Cấu hình một backing store dùng chung
+## 4. Configuring a Shared Backing Store
 
-Khi bật Map repositories, cần bảo đảm repository và template cùng sử dụng một `KeyValueTemplate` và adapter. Cấu hình chính xác có thể thay đổi theo phiên bản Spring Data KeyValue; ví dụ dưới đây thể hiện ý tưởng wiring rõ ràng:
+When enabling Map repositories, ensure that the repository and template use the same `KeyValueTemplate` and adapter. Exact configuration may vary by Spring Data KeyValue version; the example below shows the wiring clearly:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -164,9 +164,9 @@ class KeyValueConfiguration {
 }
 ```
 
-Trong dự án thực tế, đối chiếu cấu hình với phiên bản Spring Data Map đang dùng. Nếu infrastructure của `@EnableMapRepositories` đã tự đăng ký template hoặc adapter, hãy cấu hình bean theo extension point của phiên bản đó và tránh tạo thêm một adapter độc lập. Yêu cầu bắt buộc là repository factory và service dùng template phải tham chiếu cùng một store.
+In a real project, check the configuration against the Spring Data Map version in use. If the `@EnableMapRepositories` infrastructure already registers a template or adapter automatically, configure beans according to that version's extension points and avoid creating an extra independent adapter. The strict requirement is that the repository factory and the template-using service reference the exact same store.
 
-Inject template qua API `KeyValueOperations`:
+Inject the template via the `KeyValueOperations` API:
 
 ```java
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -185,11 +185,11 @@ class ProductTemplateGateway {
 }
 ```
 
-`KeyValueTemplate` triển khai `KeyValueOperations`. Dùng interface ở service giúp code tập trung vào hợp đồng thao tác, trong khi bean được inject vẫn là template đã cấu hình.
+`KeyValueTemplate` implements `KeyValueOperations`. Using the interface in the service keeps the code focused on the operations contract while the injected bean remains the configured template.
 
-## 5. Luồng CRUD qua Repository
+## 5. CRUD Flow via Repository
 
-Tạo service sử dụng `ProductRepository`:
+Create a service using `ProductRepository`:
 
 ```java
 import java.math.BigDecimal;
@@ -237,15 +237,15 @@ class ProductRepositoryService {
 }
 ```
 
-Ở đường Repository, `create` xác minh ID chưa tồn tại, tạo entity rồi gọi `save`; `get` chuyển `Optional` thành entity hoặc lỗi nghiệp vụ; `update` đọc trạng thái hiện tại, tạo instance mới rồi gọi `save`; `delete` kiểm tra tồn tại trước khi gọi `deleteById`.
+On the Repository path, `create` verifies that the ID does not yet exist, creates the entity, and calls `save`; `get` converts `Optional` into an entity or business error; `update` reads the current state, creates a new instance, and calls `save`; `delete` checks existence before calling `deleteById`.
 
-`existsById` rồi `save` là hai thao tác riêng. Hai request đồng thời vẫn có thể cùng vượt qua bước kiểm tra; đoạn mã này không tạo unique constraint hay thao tác create-if-absent nguyên tử. Nếu cần bảo đảm duy nhất dưới tải đồng thời, dùng cơ chế của backend hỗ trợ constraint hoặc atomic insert.
+`existsById` followed by `save` are two separate operations. Two concurrent requests can both pass the check; this code does not create a unique constraint or an atomic create-if-absent operation. If uniqueness under concurrent load is needed, use a backend mechanism that supports constraints or atomic inserts.
 
-`save` là API lưu của repository; không nên coi nó là lệnh insert-only. Với entity có ID được gán sẵn, quy tắc xác định entity mới/cũ và cách adapter thực hiện cần được xác minh theo implementation. Nếu nghiệp vụ cần semantics insert hoặc update rõ ràng, template cung cấp các thao tác tương ứng.
+`save` is the repository's save API; do not treat it as an insert-only command. For entities with pre-assigned IDs, the rules for determining new vs. existing entities and how the adapter executes them must be verified against the implementation. If business logic requires explicit insert or update semantics, the template provides corresponding operations.
 
-## 6. Cùng luồng CRUD qua KeyValueTemplate
+## 6. Same CRUD Flow via KeyValueTemplate
 
-Template cho phép chỉ định entity type trực tiếp ở những thao tác cần metadata. Ví dụ gateway sau triển khai cùng bốn use case:
+The template lets you specify the entity type directly for operations that require metadata. The following example gateway implements the same four use cases:
 
 ```java
 import java.math.BigDecimal;
@@ -299,36 +299,36 @@ class ProductTemplateService {
 }
 ```
 
-Các thao tác template tương ứng:
+Corresponding template operations:
 
 | Use case | Repository | KeyValueTemplate / KeyValueOperations |
 |---|---|---|
 | Create | `save(product)` | `insert(product)` |
 | Read | `findById(id)` | `findById(id, Product.class)` |
-| Update | Đọc, tạo entity mới, `save(changed)` | Đọc, tạo entity mới, `update(changed)` |
+| Update | Read, create new entity, `save(changed)` | Read, create new entity, `update(changed)` |
 | Delete | `deleteById(id)` | `delete(id, Product.class)` |
 | Exists | `existsById(id)` | `contains(id, Product.class)` |
 
-Template yêu cầu truyền `Product.class` khi thao tác theo ID để Spring Data xác định metadata và keyspace. Repository đã gắn với `Product`, nên entity type được giữ trong repository abstraction.
+The template requires passing `Product.class` when operating by ID so Spring Data can resolve metadata and the keyspace. The repository is already bound to `Product`, so the entity type is held inside the repository abstraction.
 
-`contains` rồi `insert` vẫn là check-then-act, không phải thao tác nguyên tử. Nếu hai request cùng tạo một ID, cần backend primitive hoặc cơ chế đồng bộ phù hợp. Không suy ra `insert` luôn có cùng chính sách duplicate-key giữa mọi adapter.
+`contains` followed by `insert` is still check-then-act, not an atomic operation. If two requests create the same ID concurrently, a backend primitive or appropriate synchronization mechanism is needed. Do not assume `insert` always has the same duplicate-key policy across every adapter.
 
-## 7. So sánh hai cách triển khai
+## 7. Comparing the Two Implementations
 
-| Tiêu chí | Repository | KeyValueTemplate |
+| Criterion | Repository | KeyValueTemplate |
 |---|---|---|
-| Entity type | Được cố định trong interface | Truyền qua class khi cần. |
-| API | Theo miền, tên phương thức dễ diễn đạt use case | Tổng quát, điều khiển thao tác trực tiếp. |
+| Entity type | Fixed in the interface | Passed via class when needed. |
+| API | Domain-oriented, method names express use cases clearly | General-purpose, direct control over operations. |
 | CRUD | `save`, `findById`, `deleteById` | `insert`, `findById`, `update`, `delete`. |
-| Query | Derived query hoặc query method được hỗ trợ | Tạo query và truyền trực tiếp vào template. |
-| Phù hợp | Service tập trung vào một entity | Thành phần hạ tầng hoặc service cần thao tác KeyValue tổng quát. |
-| Độ phức tạp | Ít chi tiết lưu trữ lộ ra hơn | Caller phải cung cấp type và chọn thao tác phù hợp. |
+| Query | Derived queries or supported query methods | Build a query and pass it directly to the template. |
+| Best suited for | Services focused on a single entity | Infrastructure components or services needing generic KeyValue operations. |
+| Complexity | Fewer storage details exposed | Caller must supply the type and choose the right operation. |
 
-Repository thường làm API service gọn và thể hiện ngôn ngữ miền. Template hữu ích khi cần điều khiển insert/update riêng biệt, thao tác với nhiều entity type hoặc xây một thành phần hạ tầng dùng chung.
+Repositories usually keep service APIs concise and express domain language. Templates are useful when you need separate control over insert/update, operate across multiple entity types, or build a shared infrastructure component.
 
-## 8. Kiểm chứng hai API dùng chung dữ liệu
+## 8. Verifying Both APIs Share Data
 
-Đây là phần quan trọng nhất của capstone. Hãy kiểm tra theo cả hai chiều:
+This is the most important part of the capstone. Test in both directions:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -388,106 +388,106 @@ class ProductCrudIntegrationTest {
 }
 ```
 
-Hai test chứng minh repository và template nhìn thấy cùng backing store. Nếu một test không đọc được dữ liệu do API kia ghi, hãy kiểm tra:
+Both tests prove that the repository and template see the same backing store. If one test fails to read data written by the other API, check:
 
-1. Hai thành phần có dùng cùng bean `KeyValueTemplate` không?
-2. Repository registrar có tham chiếu đúng `keyValueTemplateRef` không?
-3. Có vô tình tạo hai `MapKeyValueAdapter` riêng không?
-4. Entity có cùng `@KeySpace` và `@Id` trong cả hai đường không?
-5. Test có đang dùng cùng `ApplicationContext` và store không?
+1. Do both components use the same `KeyValueTemplate` bean?
+2. Does the repository registrar reference the right `keyValueTemplateRef`?
+3. Were two separate `MapKeyValueAdapter` instances accidentally created?
+4. Does the entity have the same `@KeySpace` and `@Id` on both paths?
+5. Are the tests using the same `ApplicationContext` and store?
 
-`repository.deleteAll()` trong setup chỉ phù hợp khi test sở hữu toàn bộ keyspace/store dùng chung. Nếu có test chạy song song hoặc dữ liệu fixture khác, cô lập context/store hoặc dọn đúng ID của test.
+Calling `repository.deleteAll()` in setup is only appropriate when the test owns the entire shared keyspace/store. If tests run in parallel or other fixture data exists, isolate the context/store or clean only the test's own IDs.
 
-## 9. Kiểm thử đầy đủ luồng CRUD
+## 9. Testing the Full CRUD Flow
 
-Sau hai test cross-read, bổ sung một kịch bản end-to-end:
+After the two cross-read tests, add an end-to-end scenario:
 
-1. Tạo `p-10` qua Repository.
-2. Đọc `p-10` qua Template và xác minh name, price, stock.
-3. Tạo entity mới bằng `withChanges`, gọi `operations.update`.
-4. Đọc lại qua Repository và xác minh giá trị mới.
-5. Xóa bằng `repository.deleteById`.
-6. Kiểm tra `operations.contains("p-10", Product.class)` trả `false`.
+1. Create `p-10` via the Repository.
+2. Read `p-10` via the Template and verify name, price, and stock.
+3. Create a new entity using `withChanges`, and call `operations.update`.
+4. Read again via the Repository and verify the new values.
+5. Delete using `repository.deleteById`.
+6. Check that `operations.contains("p-10", Product.class)` returns `false`.
 
-Kịch bản ngược lại cũng cần có:
+The reverse scenario should also be included:
 
-1. Tạo qua Template.
-2. Đọc qua Repository.
-3. Update bằng `repository.save`.
-4. Đọc qua Template.
-5. Xóa bằng `operations.delete(id, Product.class)`.
-6. Xác minh Repository không còn tìm thấy ID.
+1. Create via the Template.
+2. Read via the Repository.
+3. Update using `repository.save`.
+4. Read via the Template.
+5. Delete using `operations.delete(id, Product.class)`.
+6. Verify that the Repository can no longer find the ID.
 
-Test nên so sánh các field có ý nghĩa nghiệp vụ, không chỉ kiểm tra object khác null. Với entity mutable và Map adapter giữ object reference, tránh sửa trực tiếp instance vừa đọc nếu muốn kiểm tra ranh giới ghi; dùng `withChanges` để tạo object mới.
+Tests should compare business-meaningful fields, not just check that the object is non-null. With mutable entities and a Map adapter holding object references, avoid mutating a just-read instance directly if you want to verify write boundaries; use `withChanges` to create a new object.
 
-## 10. Xử lý lỗi và semantics khi không tồn tại
+## 10. Error Handling and Missing-Entity Semantics
 
-Hai API trả kết quả khác nhau:
+The two APIs return different results:
 
-- `repository.findById(id)` trả `Optional<Product>`.
-- `operations.findById(id, Product.class)` trả entity hoặc `null` nếu không tìm thấy theo contract của template.
+- `repository.findById(id)` returns `Optional<Product>`.
+- `operations.findById(id, Product.class)` returns the entity or `null` if not found according to the template's contract.
 
-Hãy chuẩn hóa khác biệt này ở tầng service bằng một lỗi miền thống nhất, như `ProductNotFoundException`, để controller không cần biết service dùng Repository hay Template.
+Normalize this difference in the service layer with a unified domain error, such as `ProductNotFoundException`, so the controller does not need to know whether the service uses the Repository or the Template.
 
-Khi xóa:
+When deleting:
 
-- `repository.deleteById(id)` không yêu cầu caller truyền entity type vì repository đã gắn với `Product`.
-- `operations.delete(id, Product.class)` cần class để xác định keyspace.
+- `repository.deleteById(id)` does not require the caller to pass an entity type because the repository is already bound to `Product`.
+- `operations.delete(id, Product.class)` needs the class to determine the keyspace.
 
-Nếu API bên ngoài yêu cầu xóa idempotent, hãy quy định rõ xóa ID không tồn tại được xem là thành công hay trả 404. Không để hành vi của adapter vô tình quyết định HTTP contract.
+If an external API requires idempotent deletion, explicitly define whether deleting a non-existent ID counts as success or returns 404. Do not let adapter behavior accidentally dictate the HTTP contract.
 
-## 11. Giới hạn của Map adapter cần ghi nhận
+## 11. Limitations of the Map Adapter to Note
 
-Capstone dùng Map adapter để học abstraction, vì vậy cần hiểu các giới hạn:
+The capstone uses the Map adapter to learn the abstraction, so its limitations must be understood:
 
-- **In-memory:** dữ liệu nằm trong heap JVM và mất khi process kết thúc.
-- **Không có durability:** `save`, `insert` hoặc `update` không tự ghi xuống database hay file.
-- **Không có transaction rollback mặc định:** `@Transactional` không biến Map adapter thành transactional resource.
-- **Reference semantics:** object được lưu có thể được giữ bằng reference; sửa object đã đọc có thể làm thay đổi dữ liệu nhìn thấy trong Map trước khi gọi API ghi.
-- **Concurrency:** `contains` rồi `insert` không nguyên tử; thread safety của Map không biến read-modify-write thành transaction.
-- **TTL/eviction:** Map adapter mặc định không tự cung cấp TTL hoặc policy giới hạn dung lượng.
+- **In-memory:** data resides in the JVM heap and is lost when the process exits.
+- **No durability:** `save`, `insert`, or `update` does not automatically persist to a database or file.
+- **No default transaction rollback:** `@Transactional` does not turn the Map adapter into a transactional resource.
+- **Reference semantics:** stored objects may be held by reference; mutating a read object can alter the data visible in the Map even before calling a write API.
+- **Concurrency:** `contains` followed by `insert` is not atomic; Map thread safety does not turn read-modify-write into a transaction.
+- **TTL/eviction:** the default Map adapter does not automatically provide TTL or capacity eviction policies.
 
-Vì thế, ví dụ này phù hợp để học Repository và Template, kiểm thử hoặc dữ liệu tạm. Nếu nghiệp vụ cần persistence, transaction, constraint, TTL native hoặc chia sẻ trạng thái giữa nhiều instance, hãy chọn backend tương ứng và kiểm tra adapter của backend đó.
+Therefore, this example is suitable for learning Repositories and Templates, testing, or temporary data. If the business requires persistence, transactions, constraints, native TTL, or shared state across multiple instances, choose an appropriate backend and verify that backend's adapter.
 
-## 12. Tiêu chí hoàn thành capstone
+## 12. Capstone Completion Criteria
 
-| Tiêu chí | Bằng chứng |
+| Criterion | Evidence |
 |---|---|
-| Entity mapping | `Product` có `@KeySpace("products")` và `@Id`. |
-| Repository CRUD | Service thực hiện create/read/update/delete bằng `ProductRepository`. |
-| Template CRUD | Service thực hiện cùng use case bằng `KeyValueOperations`. |
-| Store dùng chung | Repository write được Template read và Template write được Repository read. |
-| Update tường minh | Dùng instance mới từ `withChanges` trước khi ghi. |
-| Delete đúng keyspace | Template truyền `Product.class` khi xóa theo ID. |
-| Validation | ID, name, price và stock được kiểm tra. |
-| Test | Có integration test hai chiều và test đầy đủ CRUD. |
-| Giới hạn | Giải thích được in-memory, durability, transaction và concurrency. |
+| Entity mapping | `Product` has `@KeySpace("products")` and `@Id`. |
+| Repository CRUD | Service implements create/read/update/delete using `ProductRepository`. |
+| Template CRUD | Service implements the same use cases using `KeyValueOperations`. |
+| Shared store | Repository writes are readable by Template and Template writes are readable by Repository. |
+| Explicit update | Uses a new instance from `withChanges` before writing. |
+| Keyspace-aware delete | Template passes `Product.class` when deleting by ID. |
+| Validation | ID, name, price, and stock are validated. |
+| Tests | Bidirectional integration tests and full CRUD tests exist. |
+| Limitations | Can explain in-memory, durability, transaction, and concurrency limits. |
 
-## 13. Mở rộng sau capstone
+## 13. Extending After the Capstone
 
-Khi luồng CRUD cơ bản đã chạy, có thể mở rộng theo các hướng:
+Once the basic CRUD flow works, you can extend it in the following directions:
 
-- Thêm `findByName` và kiểm tra query method trên adapter Map đang dùng.
-- Thêm `Sort` cho danh sách sản phẩm và kiểm tra thứ tự ổn định bằng ID làm tie-breaker.
-- Thêm trường `category` và so sánh derived query với `KeyValueQuery`.
-- Tạo một adapter khác có persistence để so sánh semantics với Map.
-- Bổ sung audit fields và lifecycle event để quan sát insert/update.
-- Bổ sung TTL ở custom adapter hoặc backend có TTL native.
-- Tạo contract test để chạy cùng bộ test CRUD trên nhiều adapter.
+- Add `findByName` and test query methods on the Map adapter in use.
+- Add `Sort` for the product list and verify deterministic ordering using ID as a tie-breaker.
+- Add a `category` field and compare derived queries with `KeyValueQuery`.
+- Build another adapter with persistence to compare semantics against Map.
+- Add audit fields and lifecycle events to observe inserts and updates.
+- Add TTL in a custom adapter or a backend with native TTL.
+- Create contract tests to run the same CRUD test suite across multiple adapters.
 
-Contract test nên kiểm tra cùng một hành vi quan sát được thay vì phụ thuộc chi tiết nội bộ của từng adapter. Những điểm như durability, transaction, duplicate-key behavior và TTL cần có test riêng theo khả năng mà backend cam kết.
+Contract tests should verify the same observable behavior rather than relying on internal details of each adapter. Aspects such as durability, transactions, duplicate-key behavior, and TTL require separate tests aligned with the guarantees promised by each backend.
 
-## 14. Checklist tự đánh giá
+## 14. Self-Assessment Checklist
 
-- [ ] Tôi giải thích được vai trò của `@KeySpace` và `@Id`.
-- [ ] Tôi khai báo được `ProductRepository extends CrudRepository<Product, String>`.
-- [ ] Tôi thực hiện được create/read/update/delete qua Repository.
-- [ ] Tôi thực hiện được create/read/update/delete qua `KeyValueOperations`.
-- [ ] Tôi biết khi nào dùng `save`, `insert` và `update`.
-- [ ] Tôi truyền `Product.class` khi template thao tác theo ID.
-- [ ] Tôi cấu hình repository và template dùng chung adapter.
-- [ ] Tôi chứng minh được dữ liệu ghi qua API này đọc được qua API kia.
-- [ ] Tôi xử lý thống nhất trường hợp không tìm thấy entity.
-- [ ] Tôi hiểu giới hạn in-memory, transaction, concurrency và durability.
+- [ ] I can explain the roles of `@KeySpace` and `@Id`.
+- [ ] I can declare `ProductRepository extends CrudRepository<Product, String>`.
+- [ ] I can perform create/read/update/delete via a Repository.
+- [ ] I can perform create/read/update/delete via `KeyValueOperations`.
+- [ ] I know when to use `save`, `insert`, and `update`.
+- [ ] I pass `Product.class` when the template operates by ID.
+- [ ] I configured the repository and template to share the same adapter.
+- [ ] I proved that data written through one API can be read through the other.
+- [ ] I handle missing-entity cases consistently.
+- [ ] I understand in-memory, transaction, concurrency, and durability limitations.
 
-Capstone hoàn thành khi hai đường CRUD cho cùng kết quả nghiệp vụ và các bài test chứng minh chúng chia sẻ cùng một backing store. Repository cung cấp API theo entity type, còn `KeyValueTemplate` cho phép thao tác trực tiếp hơn với key-value abstraction. Khi hiểu rõ cách cấu hình store dùng chung và các giới hạn của Map adapter, bạn có thể chọn đúng abstraction cho từng tầng của ứng dụng Spring Data KeyValue.
+The capstone is complete when both CRUD paths produce the same business results and tests prove they share the same backing store. The Repository provides an entity-typed API, while `KeyValueTemplate` enables more direct interaction with the key-value abstraction. Once you understand how to configure a shared store and the limitations of the Map adapter, you can choose the right abstraction for each layer of a Spring Data KeyValue application.

@@ -1,14 +1,14 @@
-# Nested embedded trong Spring HATEOAS
+# Nested Embedded in Spring HATEOAS
 
-Nested embedded là cách biểu diễn một tài nguyên được nhúng bên trong tài nguyên khác, trong khi tài nguyên được nhúng vẫn có thể chứa các tài nguyên nhúng sâu hơn. Với HAL, cấu trúc này được thể hiện bằng các lớp _embedded lồng nhau. Nó giúp máy khách nhận một phần dữ liệu liên quan trong cùng response và tiếp tục khám phá các quan hệ ở từng cấp.
+Nested embedding is a way of representing a resource embedded inside another resource, where the embedded resource can itself contain more deeply embedded resources. In HAL, this structure is expressed with nested `_embedded` objects. It allows clients to receive a portion of related data in the same response and continue discovering relationships at each level.
 
-Trong Spring HATEOAS, **HalModelBuilder** được thiết kế để tạo các HAL representation phức tạp. Builder có thể nhúng object thông thường hoặc một HAL representation đã có link và embedded resources. Vì vậy, một đơn hàng có thể nhúng khách hàng, khách hàng nhúng địa chỉ, còn đơn hàng nhúng thêm danh sách mặt hàng. Mỗi cấp vẫn giữ relation và link của chính nó.
+In Spring HATEOAS, **HalModelBuilder** is designed to build complex HAL representations. The builder can embed ordinary objects or an already constructed HAL representation that has its own links and embedded resources. As a result, an order can embed a customer, the customer can embed an address, and the order can also embed a list of items. Each level retains its own relations and links.
 
-## 1. Nested embedded là gì?
+## 1. What Is Nested Embedding?
 
-Giả sử API trả về tài nguyên đơn hàng. Máy khách thường cần thông tin đơn hàng, người mua và danh sách mặt hàng. Nếu chỉ trả về link, máy khách phải gọi thêm endpoint để lấy thông tin khách hàng và mặt hàng. Nếu nhúng các phần dữ liệu thường xuyên được dùng cùng nhau, máy khách có thể nhận một response giàu thông tin hơn.
+Suppose an API returns an order resource. Clients often need the order details, the buyer, and the list of line items. If only links are returned, the client must call additional endpoints to fetch customer and item information. By embedding pieces of data that are frequently consumed together, the client can receive a richer response.
 
-Một cấu trúc HAL có thể trông như sau:
+A HAL structure might look like this:
 
 ~~~json
 {
@@ -55,19 +55,19 @@ Một cấu trúc HAL có thể trông như sau:
 }
 ~~~
 
-Có ba cấp tài nguyên:
+There are three resource levels:
 
-1. **order** là tài nguyên gốc.
-2. **customer** và **items** là tài nguyên được nhúng trực tiếp trong order.
-3. **address** được nhúng bên trong customer.
+1. **order** is the root resource.
+2. **customer** and **items** are resources embedded directly inside order.
+3. **address** is embedded inside customer.
 
-Mỗi embedded relation có tên riêng. Trong ví dụ, customer, items và address là relation keys nằm dưới _embedded. Các tài nguyên con cũng có thể có _links riêng để máy khách mở chúng độc lập.
+Each embedded relation has its own name. In the example, `customer`, `items`, and `address` are relation keys located under `_embedded`. Child resources can also have their own `_links` so clients can open them independently.
 
-Nested embedded là cấu trúc của hypermedia representation. Nó không bắt buộc object trong domain hoặc entity JPA phải có cùng cấu trúc lồng nhau.
+Nested embedding is a structure of the hypermedia representation. It does not require domain objects or JPA entities to share the same nested structure.
 
-## 2. Phân biệt embedded resource với object lồng nhau thông thường
+## 2. Distinguishing Embedded Resources from Ordinary Nested Objects
 
-Một object lồng nhau trong JSON chỉ là một phần dữ liệu:
+A nested object in JSON is just a piece of data:
 
 ~~~json
 {
@@ -79,9 +79,9 @@ Một object lồng nhau trong JSON chỉ là một phần dữ liệu:
 }
 ~~~
 
-Cấu trúc này không tự thể hiện customer là một tài nguyên hypermedia. Nó không có relation trong _embedded và cũng không nhất thiết có link để truy cập khách hàng độc lập.
+This structure does not indicate that `customer` is a hypermedia resource. It has no relation in `_embedded` and does not necessarily have a link to access the customer independently.
 
-Trong HAL, embedded resource được đặt dưới _embedded và được gắn với một link relation:
+In HAL, an embedded resource is placed under `_embedded` and associated with a link relation:
 
 ~~~json
 {
@@ -100,45 +100,45 @@ Trong HAL, embedded resource được đặt dưới _embedded và được gắ
 }
 ~~~
 
-Điều đó giúp máy khách nhận biết customer là một tài nguyên liên quan được nhúng, có thể được truy cập qua link self. Nếu representation con lại có _embedded, cấu trúc trở thành nested embedded.
+This helps clients recognize `customer` as a related embedded resource that can be accessed via its `self` link. When the child representation also has `_embedded`, the structure becomes nested embedding.
 
-## 3. Khi nào nên nhúng nhiều cấp?
+## 3. When Should You Embed Multiple Levels?
 
-Không phải quan hệ nào trong domain cũng nên trở thành embedded resource. Quyết định nhúng cần dựa vào cách máy khách tiêu thụ dữ liệu.
+Not every domain relationship should become an embedded resource. The decision to embed should be based on how clients consume the data.
 
-| Trường hợp | Cách biểu diễn thường phù hợp |
+| Scenario | Typically Appropriate Representation |
 |---|---|
-| Dữ liệu nhỏ, gần như luôn được hiển thị cùng tài nguyên cha | Nhúng |
-| Tóm tắt của tài nguyên liên quan | Nhúng preview |
-| Tài nguyên có thể được truy cập độc lập | Cung cấp link; có thể nhúng nếu use case cần |
-| Tập hợp lớn, cần phân trang hoặc lọc | Link tới collection endpoint |
-| Dữ liệu nhạy cảm hoặc có quyền xem riêng | Chỉ nhúng sau khi kiểm tra quyền và giới hạn trường |
-| Quan hệ có thể phát triển thành đồ thị sâu hoặc vòng lặp | Giới hạn độ sâu và dùng link cho phần còn lại |
+| Small data almost always displayed with the parent resource | Embed |
+| Summary of a related resource | Embed a preview |
+| Resource that can be accessed independently | Provide a link; optionally embed if the use case requires it |
+| Large collection needing pagination or filtering | Link to a collection endpoint |
+| Sensitive data or data with separate view permissions | Embed only after checking permissions and restricting fields |
+| Relationship that may grow into a deep graph or cycle | Limit depth and use links for the rest |
 
-Ví dụ, chi tiết khách hàng có thể được nhúng trong đơn hàng nếu màn hình đơn hàng luôn cần tên và thông tin liên hệ cơ bản. Danh sách lịch sử giao dịch của khách hàng có thể quá lớn để nhúng; nên công bố link tới collection giao dịch và để máy khách tải khi cần.
+For example, customer details can be embedded in an order if the order screen always needs the customer's name and basic contact info. The customer's transaction history list may be too large to embed; expose a link to the transactions collection and let the client load it on demand.
 
-## 4. Dùng HalModelBuilder để tạo representation nhiều cấp
+## 4. Using HalModelBuilder to Build Multi-Level Representations
 
-Spring HATEOAS cung cấp **HalModelBuilder** trong package org.springframework.hateoas.mediatype.hal. Đây là API chuyên biệt để tạo một HAL representation có payload chính, các embedded documents và các link.
+Spring HATEOAS provides **HalModelBuilder** in the `org.springframework.hateoas.mediatype.hal` package. This is the dedicated API for creating a HAL representation with a primary payload, embedded documents, and links.
 
-Các phương thức thường dùng:
+Commonly used methods:
 
-| Phương thức | Vai trò |
+| Method | Role |
 |---|---|
-| halModelOf(entity) | Tạo builder với payload chính |
-| emptyHalModel() | Tạo builder không có payload chính |
-| embed(entity, relation) | Nhúng một object với relation được chỉ định |
-| embed(collection, relation) | Nhúng một collection dưới relation được chỉ định |
-| embed(collection, type) | Suy ra relation từ kiểu phần tử; hỗ trợ cả collection rỗng |
-| link(link) | Thêm link vào representation cấp hiện tại |
-| preview(entity).forLink(link) | Nhúng preview gắn với một link có cùng relation |
-| build() | Tạo RepresentationModel cuối cùng |
+| `halModelOf(entity)` | Creates a builder with a primary payload |
+| `emptyHalModel()` | Creates a builder without a primary payload |
+| `embed(entity, relation)` | Embeds an object with the specified relation |
+| `embed(collection, relation)` | Embeds a collection under the specified relation |
+| `embed(collection, type)` | Infers the relation from the element type; also supports empty collections |
+| `link(link)` | Adds a link to the current representation level |
+| `preview(entity).forLink(link)` | Embeds a preview attached to a link with the same relation |
+| `build()` | Creates the final `RepresentationModel` |
 
-Điểm quan trọng là embed(...) nhận được cả một HAL representation đã được tạo trước. Khi nhúng representation con, các link và embedded resources của nó vẫn nằm trong tài nguyên con đó. Đây là cơ chế để tạo cấu trúc nhiều cấp.
+The key point is that `embed(...)` can accept a previously constructed HAL representation. When embedding a child representation, its links and embedded resources remain inside that child resource. This is the mechanism for building multi-level structures.
 
-## 5. Tạo tài nguyên con trước, sau đó nhúng vào tài nguyên cha
+## 5. Build Child Resources First, Then Embed into the Parent
 
-Ví dụ đơn hàng có khách hàng và địa chỉ. Mỗi tài nguyên con được tạo bằng một HalModelBuilder riêng:
+Consider an order with a customer and an address. Each child resource is built with its own `HalModelBuilder`:
 
 ~~~java
 import org.springframework.hateoas.LinkRelation;
@@ -163,21 +163,21 @@ RepresentationModel<?> orderModel =
         .build();
 ~~~
 
-Các biến addressDto, customerDto, orderDto là DTO đã được ánh xạ từ domain object. Các biến addressSelfLink, customerSelfLink và orderSelfLink là Link đã được tạo từ mapping controller hoặc URI phù hợp.
+The variables `addressDto`, `customerDto`, and `orderDto` are DTOs mapped from domain objects. `addressSelfLink`, `customerSelfLink`, and `orderSelfLink` are `Link` instances built from controller mappings or appropriate URIs.
 
-Luồng dựng model:
+Model construction flow:
 
-1. Tạo address representation và thêm link self.
-2. Nhúng address representation vào customer dưới relation address.
-3. Tạo customer representation và thêm link self.
-4. Nhúng customer representation vào order dưới relation customer.
-5. Tạo order representation gốc và thêm link self.
+1. Create the address representation and add its `self` link.
+2. Embed the address representation into customer under the `address` relation.
+3. Create the customer representation and add its `self` link.
+4. Embed the customer representation into order under the `customer` relation.
+5. Create the root order representation and add its `self` link.
 
-Khi serializer HAL xử lý representation gốc, nó có thể tạo _embedded.customer._embedded.address. Link self của từng cấp nằm trong representation tương ứng.
+When the HAL serializer processes the root representation, it can produce `_embedded.customer._embedded.address`. Each level's `self` link resides in its respective representation.
 
-## 6. Nhúng một collection ở cấp con
+## 6. Embedding a Collection at a Child Level
 
-Một đơn hàng thường có nhiều mặt hàng. Có thể tạo representation riêng cho từng mặt hàng rồi nhúng danh sách dưới relation items.
+An order typically has multiple line items. You can build a separate representation for each item and embed the list under the `items` relation.
 
 ~~~java
 import java.util.List;
@@ -195,9 +195,9 @@ RepresentationModel<?> orderModel =
         .build();
 ~~~
 
-Ở đây, mỗi item model có dữ liệu DTO và link self riêng. embed(itemModels, LinkRelation.of("items")) đặt toàn bộ danh sách dưới relation items.
+Here, each item model has its DTO data and its own `self` link. `embed(itemModels, LinkRelation.of("items"))` places the entire list under the `items` relation.
 
-HAL sẽ biểu diễn collection dưới dạng mảng:
+HAL serializes the collection as an array:
 
 ~~~json
 {
@@ -226,11 +226,11 @@ HAL sẽ biểu diễn collection dưới dạng mảng:
 }
 ~~~
 
-Nếu danh sách có thể lớn, không nên nhúng toàn bộ. Khi đó, hãy nhúng một vài item preview hoặc chỉ cung cấp link đến collection /orders/{id}/items để máy khách phân trang.
+If the list can grow large, do not embed all of it. Instead, embed a few preview items or provide only a link to the `/orders/{id}/items` collection so the client can paginate.
 
-## 7. Kết hợp nested embedded trong một representation hoàn chỉnh
+## 7. Combining Nested Embeds in a Complete Representation
 
-Có thể kết hợp khách hàng, địa chỉ và mặt hàng vào một order representation:
+You can combine customer, address, and items into a single order representation:
 
 ~~~java
 List<?> itemModels = order.getItems().stream()
@@ -258,7 +258,7 @@ RepresentationModel<?> orderModel =
         .build();
 ~~~
 
-Kết quả có dạng khái quát:
+The result has the general shape:
 
 ~~~json
 {
@@ -302,11 +302,11 @@ Kết quả có dạng khái quát:
 }
 ~~~
 
-Đây là ví dụ minh họa cấu trúc HAL. Các trường dữ liệu thực tế phụ thuộc DTO và serializer; các link cần được tạo theo mapping hoặc URI mà API công bố.
+This example illustrates the HAL structure. Actual data fields depend on the DTOs and serializer; links must be created according to the mappings or URIs exposed by the API.
 
-## 8. Dùng @Relation để đặt tên embedded relation nhất quán
+## 8. Using @Relation for Consistent Embedded Relation Naming
 
-Khi relation được suy ra từ kiểu representation, Spring HATEOAS có thể dùng **@Relation** để xác định tên item relation và collection relation.
+When relations are inferred from representation types, Spring HATEOAS can use **@Relation** to determine item relation and collection relation names.
 
 ~~~java
 import org.springframework.hateoas.server.core.Relation;
@@ -322,15 +322,15 @@ public record OrderItemDto(
 ) {}
 ~~~
 
-itemRelation mô tả tên relation cho một phần tử; collectionRelation mô tả tên relation cho collection. Điều này đặc biệt hữu ích khi serializer hoặc assembler cần suy ra tên relation từ kiểu dữ liệu.
+`itemRelation` describes the relation name for a single element; `collectionRelation` describes the relation name for a collection. This is especially helpful when the serializer or assembler needs to infer relation names from data types.
 
-Khi dùng HalModelBuilder.embed(collection, LinkRelation.of("items")), relation được truyền trực tiếp và không cần suy ra từ annotation. Chọn một quy ước ổn định cho toàn API, tránh để cùng một loại tài nguyên xuất hiện với các tên relation khác nhau ở các endpoint.
+When using `HalModelBuilder.embed(collection, LinkRelation.of("items"))`, the relation is passed directly and does not need to be inferred from the annotation. Choose a consistent convention across the entire API to avoid having the same resource type appear under different relation names across endpoints.
 
-## 9. Preview cho tài nguyên có link riêng
+## 9. Previews for Resources with Their Own Links
 
-Đôi khi máy khách cần một phần thông tin của tài nguyên liên quan nhưng vẫn cần link để mở bản đầy đủ. HAL hỗ trợ preview: representation nhúng một bản tóm tắt dưới cùng relation với link trỏ tới tài nguyên đầy đủ.
+Sometimes clients need partial information about a related resource while still needing a link to open the full version. HAL supports previews: the representation embeds a summary under the same relation as the link pointing to the full resource.
 
-Với HalModelBuilder, có thể viết:
+With `HalModelBuilder`, you can write:
 
 ~~~java
 import org.springframework.hateoas.Link;
@@ -348,15 +348,15 @@ RepresentationModel<?> orderModel =
         .build();
 ~~~
 
-Builder thêm link customer ở cấp order và đặt preview của khách hàng dưới _embedded.customer. Máy khách nhận được bản tóm tắt ngay trong response và có thể theo link để lấy tài nguyên đầy đủ.
+The builder adds the `customer` link at the order level and places the customer preview under `_embedded.customer`. Clients receive the summary immediately in the response and can follow the link to fetch the full resource.
 
-Preview khác với việc nhúng toàn bộ representation khách hàng. Hãy chọn các trường tối thiểu đủ cho use case, chẳng hạn tên hiển thị và loại khách hàng, thay vì nhúng toàn bộ hồ sơ.
+A preview differs from embedding the entire customer representation. Select the minimal fields needed for the use case, such as display name and customer tier, rather than embedding the full profile.
 
-## 10. Collection rỗng và relation vẫn cần xuất hiện
+## 10. Empty Collections When the Relation Still Needs to Appear
 
-Một collection rỗng vẫn có thể là một phần của hợp đồng API. Overload chỉ nhận collection không có type hoặc relation để suy ra tên khi collection rỗng, nên không thêm embedded entry. Khi muốn _embedded.items luôn xuất hiện dưới dạng mảng rỗng, hãy dùng overload nhận type hoặc LinkRelation tường minh.
+An empty collection can still be part of the API contract. The overload taking only a collection has no type or relation to infer the name when the collection is empty, so no embedded entry is added. When you want `_embedded.items` to always appear as an empty array, use an overload accepting an explicit type or `LinkRelation`.
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.util.List;
@@ -368,7 +368,7 @@ RepresentationModel<?> orderModel =
         .build();
 ~~~
 
-Hoặc chỉ định relation trực tiếp:
+Or specify the relation directly:
 
 ~~~java
 RepresentationModel<?> orderModel =
@@ -378,7 +378,7 @@ RepresentationModel<?> orderModel =
         .build();
 ~~~
 
-Kết quả có thể giữ cấu trúc:
+The result can preserve the structure:
 
 ~~~json
 {
@@ -389,13 +389,13 @@ Kết quả có thể giữ cấu trúc:
 }
 ~~~
 
-Điều này giúp máy khách phân biệt rõ collection rỗng với relation không được công bố. API cần chọn và duy trì một quy ước nhất quán.
+This helps clients clearly distinguish an empty collection from an unpublished relation. The API should choose and maintain a consistent convention.
 
-## 11. Relation và link ở đúng cấp
+## 11. Placing Relations and Links at the Right Level
 
-Trong nested embedded, cần đặt link vào đúng representation. Link của order nằm ở cấp order; link của customer nằm bên trong customer; link của address nằm bên trong address.
+In nested embedding, links must be placed on the proper representation. Order links belong at the order level; customer links belong inside customer; address links belong inside address.
 
-Ví dụ:
+Example:
 
 ~~~java
 RepresentationModel<?> customerModel =
@@ -410,15 +410,15 @@ RepresentationModel<?> orderModel =
         .build();
 ~~~
 
-HalModelBuilder.link(...) thêm link vào representation đang được xây dựng. Nếu cần link thuộc tài nguyên con, hãy thêm link khi tạo builder của tài nguyên con trước khi nhúng nó vào cha.
+`HalModelBuilder.link(...)` adds a link to the representation currently being built. If a link belongs to a child resource, add it when creating the child resource's builder before embedding it into the parent.
 
-Không nên thêm tất cả link vào builder gốc rồi mong serializer tự phân loại chúng theo object con. Link ở cấp nào thì phải được tạo trên representation của cấp đó.
+Do not add all links to the root builder and expect the serializer to sort them into child objects automatically. Each link must be added to the representation at the level where it belongs.
 
-## 12. Bảo đảm HAL serialization
+## 12. Ensuring HAL Serialization
 
-HalModelBuilder tạo một RepresentationModel theo cấu trúc HAL, nhưng ứng dụng vẫn cần cấu hình hypermedia serialization để Spring chuyển model thành JSON có _links và _embedded. Trong Spring Boot MVC, cấu hình Spring HATEOAS thường được auto-configure khi dùng starter phù hợp. Với ứng dụng tự cấu hình, có thể bật HAL support bằng @EnableHypermediaSupport với HypermediaType.HAL.
+`HalModelBuilder` creates a `RepresentationModel` structured for HAL, but the application still needs hypermedia serialization configuration so Spring converts the model into JSON with `_links` and `_embedded`. In Spring Boot MVC, Spring HATEOAS configuration is usually auto-configured when using the appropriate starter. For manually configured applications, enable HAL support with `@EnableHypermediaSupport` and `HypermediaType.HAL`.
 
-Controller có thể trả về representation đã dựng:
+The controller can return the constructed representation:
 
 ~~~java
 @GetMapping("/{id}")
@@ -428,68 +428,68 @@ public RepresentationModel<?> one(@PathVariable Long id) {
 }
 ~~~
 
-Máy khách có thể yêu cầu HAL JSON bằng header:
+Clients can request HAL JSON using the header:
 
 ~~~http
 Accept: application/hal+json
 ~~~
 
-Nếu ứng dụng có custom Jackson ObjectMapper hoặc message converter, cần xác nhận module HAL vẫn được đăng ký. Kiểm thử response HTTP giúp phát hiện trường hợp model Java có embedded data nhưng JSON đầu ra không có cấu trúc HAL như hợp đồng mong muốn.
+If the application has a custom Jackson `ObjectMapper` or message converter, verify that the HAL module remains registered. Testing the HTTP response catches cases where the Java model holds embedded data, yet the output JSON lacks the HAL structure expected by the contract.
 
-HalModelBuilder là API đặc thù cho HAL. Nếu ứng dụng cần xuất nhiều media type hypermedia khác nhau, hãy cân nhắc tách logic tạo dữ liệu và link khỏi bước dựng HAL representation để không khóa toàn bộ tầng ứng dụng vào một định dạng.
+`HalModelBuilder` is a HAL-specific API. If the application must output multiple hypermedia media types, consider separating data and link assembly logic from the HAL representation-building step so the entire application layer is not locked into one format.
 
-## 13. Nested embedded và hiệu năng
+## 13. Nested Embedding and Performance
 
-Nhúng sâu làm response thuận tiện hơn cho máy khách nhưng cũng làm payload tăng nhanh. Nếu mỗi tài nguyên nhúng nhiều tài nguyên con, tổng số object có thể tăng theo cấp số nhân.
+Deep embedding makes responses more convenient for clients, but it also causes payload sizes to grow rapidly. If each resource embeds multiple child resources, the total number of objects can grow exponentially.
 
-Ví dụ:
+For example:
 
-- Một order nhúng một customer và 10 items.
-- Mỗi item lại nhúng product và category.
-- Product lại nhúng inventory summary và supplier.
+- An order embeds a customer and 10 items.
+- Each item embeds a product and category.
+- The product embeds an inventory summary and supplier.
 
-Một response tưởng như chỉ lấy một order có thể kéo theo hàng chục hoặc hàng trăm object. Việc này làm tăng thời gian truy vấn, dung lượng JSON, bộ nhớ và chi phí serialize.
+A response that appears to fetch a single order can pull in dozens or hundreds of objects. This increases query time, JSON size, memory usage, and serialization cost.
 
-Một số nguyên tắc:
+Key principles:
 
-- Giới hạn độ sâu embedded theo use case.
-- Chỉ nhúng trường thực sự cần thiết.
-- Không nhúng collection lớn nếu cần phân trang.
-- Dùng preview cho dữ liệu liên quan chỉ cần tóm tắt.
-- Dùng link cho tài nguyên độc lập hoặc ít được truy cập.
-- Tránh vòng lặp quan hệ, chẳng hạn order nhúng customer rồi customer lại nhúng toàn bộ orders.
+- Limit embedding depth according to the use case.
+- Embed only truly necessary fields.
+- Do not embed large collections if pagination is needed.
+- Use previews for related data that only needs a summary.
+- Use links for independent or rarely accessed resources.
+- Avoid relationship cycles, such as an order embedding a customer and the customer embedding all orders.
 
-Nested embedded nên là một biểu diễn được chọn lọc, không phải bản sao toàn bộ đồ thị object của domain.
+Nested embedding should be a curated representation, not a copy of the entire domain object graph.
 
-## 14. Quyền truy cập và dữ liệu nhạy cảm
+## 14. Access Permissions and Sensitive Data
 
-Mỗi embedded resource là dữ liệu được công bố trong response của tài nguyên cha. Người dùng có quyền xem order không nhất thiết có quyền xem mọi thông tin customer, address hoặc payment.
+Every embedded resource is data published inside the parent resource's response. A user authorized to view an order does not necessarily have permission to view all customer, address, or payment information.
 
-Trước khi nhúng tài nguyên con, cần kiểm tra:
+Before embedding a child resource, check:
 
-- Người gọi có quyền xem tài nguyên con không?
-- Có trường nào nhạy cảm cần loại bỏ khỏi DTO không?
-- Dữ liệu có thuộc tenant hoặc phạm vi truy cập của người gọi không?
-- Việc nhúng có làm lộ quan hệ hoặc thông tin mà endpoint riêng đang bảo vệ không?
+- Does the caller have permission to view the child resource?
+- Are there sensitive fields that must be removed from the DTO?
+- Does the data belong to the caller's tenant or access scope?
+- Does embedding expose relationships or information protected by a standalone endpoint?
 
-Không nên dựa vào việc link tới tài nguyên con bị ẩn để coi dữ liệu nhúng là an toàn. Nếu thông tin không được phép xem, không đưa nó vào embedded representation.
+Do not rely on hiding links to child resources to treat embedded data as safe. If information is not permitted to be viewed, do not include it in the embedded representation.
 
-## 15. Cache và tính nhất quán dữ liệu
+## 15. Caching and Data Consistency
 
-Một response chứa nested embedded kết hợp dữ liệu từ nhiều tài nguyên. Khi customer thay đổi tên hoặc address thay đổi, response order mới có thể khác dù bản thân order không đổi.
+A response containing nested embeds combines data from multiple resources. When a customer's name or address changes, a new order response may differ even though the order itself has not changed.
 
-Điều này ảnh hưởng đến cache:
+This affects caching:
 
-- Cache order representation có thể chứa snapshot customer cũ.
-- ETag của response tổng có thể thay đổi khi tài nguyên con thay đổi.
-- Chính sách cache của tài nguyên cha và tài nguyên con có thể khác nhau.
-- Cache một response lớn làm mất lợi thế cache độc lập từng tài nguyên.
+- A cached order representation may contain a stale customer snapshot.
+- The combined response's ETag may change when a child resource changes.
+- Caching policies of the parent and child resources may differ.
+- Caching one large response loses the advantage of caching each resource independently.
 
-Nếu dữ liệu con thay đổi thường xuyên hoặc cần cache độc lập, link tới tài nguyên con có thể phù hợp hơn. Nếu dữ liệu cần đồng bộ theo một snapshot cho màn hình, nested embedded có thể là lựa chọn tốt.
+If child data changes frequently or requires independent caching, linking to the child resource may be more appropriate. If data needs to be synchronized as a snapshot for a screen, nested embedding can be a good choice.
 
-## 16. Kiểm thử nested embedded bằng MockMvc
+## 16. Testing Nested Embeds with MockMvc
 
-Kiểm thử cần xác nhận cấu trúc _embedded ở từng cấp, relation name và link của từng tài nguyên.
+Tests should verify the `_embedded` structure at every level, relation names, and each resource's links.
 
 ~~~java
 mockMvc.perform(
@@ -510,44 +510,44 @@ mockMvc.perform(
     ).exists());
 ~~~
 
-Nên bổ sung kiểm thử cho:
+Add additional tests for:
 
-- Relation customer, address và items đúng tên.
-- Collection rỗng vẫn xuất hiện nếu hợp đồng yêu cầu mảng rỗng.
-- Preview chỉ chứa các trường được phép công bố.
-- Tài nguyên con không có quyền truy cập không xuất hiện trong response.
-- Link self ở từng cấp trỏ đúng endpoint.
-- Số lượng embedded được giới hạn theo yêu cầu.
-- Response không chứa vòng lặp hoặc dữ liệu nhạy cảm.
+- `customer`, `address`, and `items` relations having the exact expected names.
+- Empty collections still appearing as empty arrays when required by the contract.
+- Previews containing only permitted public fields.
+- Unauthorized child resources not appearing in the response.
+- Self links at each level pointing to the right endpoints.
+- Embedded counts being bounded as required.
+- Responses containing no cycles or sensitive data.
 
-Kiểm thử ở cấp HTTP quan trọng vì cấu trúc cuối cùng phụ thuộc HAL serializer và relation provider, không chỉ phụ thuộc object Java được tạo trong bộ nhớ.
+Testing at the HTTP level is important because the final structure depends on the HAL serializer and relation provider, not just the Java objects created in memory.
 
-## 17. Những lỗi thường gặp
+## 17. Common Pitfalls
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Nhầm object lồng nhau với embedded resource | Máy khách không nhận được relation hypermedia | Dùng _embedded và relation rõ ràng |
-| Nhúng DTO thô rồi kỳ vọng có link con | Tài nguyên con không có link riêng | Tạo HAL representation cho tài nguyên con rồi embed |
-| Đưa link con vào builder cha | Link xuất hiện sai cấp | Thêm link khi xây representation con |
-| Dùng relation suy ra không nhất quán | Máy khách khó tìm embedded resource | Dùng @Relation hoặc LinkRelation tường minh |
-| Nhúng collection lớn | Response nặng và khó phân trang | Dùng link tới collection endpoint |
-| Không khai báo type cho collection rỗng | Relation có thể không xuất hiện | Dùng overload embed(collection, type) hoặc relation |
-| Nhúng toàn bộ entity JPA | Lộ trường nội bộ và kéo theo quan hệ không cần thiết | Ánh xạ sang DTO trước |
-| Không kiểm tra quyền của tài nguyên con | Rò rỉ dữ liệu qua response cha | Áp dụng authorization trước khi embed |
-| Tạo đồ thị embedded không giới hạn | Payload lớn hoặc vòng lặp | Giới hạn độ sâu và chuyển phần còn lại thành link |
+| Confusing ordinary nested objects with embedded resources | Clients do not receive hypermedia relations | Use `_embedded` and explicit relations |
+| Embedding raw DTOs and expecting child links | Child resources have no links of their own | Build a HAL representation for the child resource and then embed it |
+| Adding child links to the parent builder | Links appear at the wrong level | Add links while building the child representation |
+| Using inconsistent inferred relations | Clients struggle to locate embedded resources | Use `@Relation` or explicit `LinkRelation` |
+| Embedding large collections | Heavy responses and difficult pagination | Link to a collection endpoint |
+| Not declaring a type for empty collections | The relation may be omitted | Use the `embed(collection, type)` or relation overload |
+| Embedding entire JPA entities | Exposes internal fields and pulls in unnecessary relationships | Map to DTOs first |
+| Not checking permissions on child resources | Data leakage through the parent response | Apply authorization before embedding |
+| Creating unbounded embedded graphs | Huge payloads or cycles | Limit depth and convert the rest into links |
 
-## 18. Quy trình thiết kế nested embedded
+## 18. Workflow for Designing Nested Embeds
 
-Khi xây dựng nested embedded bằng Spring HATEOAS, hãy thực hiện theo trình tự:
+When building nested embeds with Spring HATEOAS, follow this sequence:
 
-1. Xác định tài nguyên gốc và các quan hệ mà máy khách thường cần.
-2. Quyết định quan hệ nào nên nhúng, quan hệ nào chỉ cần link.
-3. Thiết kế DTO riêng cho từng cấp để giới hạn dữ liệu công khai.
-4. Tạo representation con bằng HalModelBuilder và thêm link của chính tài nguyên con.
-5. Nhúng representation con vào representation cha bằng relation rõ ràng.
-6. Dùng @Relation hoặc LinkRelation để duy trì tên relation ổn định.
-7. Xử lý collection rỗng với type hoặc relation tường minh nếu hợp đồng yêu cầu.
-8. Giới hạn độ sâu, kích thước payload và dữ liệu nhạy cảm.
-9. Kiểm thử cấu trúc _embedded, _links ở mọi cấp bằng response HTTP thực tế.
+1. Identify the root resource and the relationships clients frequently need.
+2. Decide which relationships to embed and which only need links.
+3. Design dedicated DTOs for each level to restrict public data.
+4. Build child representations with `HalModelBuilder` and add each child resource's own links.
+5. Embed child representations into the parent representation with explicit relations.
+6. Use `@Relation` or `LinkRelation` to maintain stable relation names.
+7. Handle empty collections with an explicit type or relation if required by the contract.
+8. Limit depth, payload size, and sensitive data.
+9. Test `_embedded` and `_links` structures at all levels via real HTTP responses.
 
-Nested embedded cho phép một HAL representation mô tả các tài nguyên liên quan theo nhiều cấp, đồng thời giữ relation và link của từng tài nguyên con. HalModelBuilder hỗ trợ dựng cấu trúc này bằng cách tạo representation con trước rồi nhúng vào representation cha. Khi chọn đúng dữ liệu, giới hạn độ sâu và kiểm soát quyền truy cập, nested embedded giúp máy khách nhận đủ thông tin cho use case mà vẫn giữ khả năng điều hướng hypermedia.
+Nested embedding allows a single HAL representation to describe related resources across multiple levels while preserving the relations and links of each child resource. `HalModelBuilder` supports constructing this structure by building child representations first and then embedding them into the parent representation. By choosing the right data, limiting depth, and enforcing access controls, nested embedding gives clients enough information for their use cases while preserving hypermedia navigability.

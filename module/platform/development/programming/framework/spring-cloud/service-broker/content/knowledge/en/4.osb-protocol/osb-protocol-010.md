@@ -1,36 +1,36 @@
-# Phân biệt tính năng đã phát hành với phần mở rộng phụ thuộc phiên bản
+# Distinguishing Released Features from Version-Dependent Extensions
 
-Khi triển khai service broker theo Open Service Broker API (OSB API), một tính năng được mô tả trong tài liệu chưa chắc đã dùng được ngay trên mọi nền tảng. Tính năng đó có thể thuộc phiên bản giao thức đã phát hành, là khả năng tùy chọn mà broker phải công bố, chỉ xuất hiện ở một phiên bản OSB API mới hơn, hoặc là phần mở rộng riêng của nhà cung cấp. Spring Cloud Open Service Broker cũng có vòng đời phiên bản riêng, vì vậy việc giao thức có định nghĩa một tính năng chưa đồng nghĩa phiên bản framework đang dùng đã hỗ trợ đầy đủ tính năng đó.
+When implementing a service broker according to the Open Service Broker API (OSB API), a feature described in the documentation is not necessarily usable immediately on every platform. That feature might belong to a released protocol version, be an optional capability that the broker must advertise, appear only in a newer OSB API version, or be a vendor-specific extension. Spring Cloud Open Service Broker also has its own release lifecycle, so the fact that the protocol defines a feature does not mean the framework version in use already supports it completely.
 
-Trong module **SPRING_CLOUD_SERVICE_BROKER**, việc phân biệt các nhóm này giúp thiết kế catalog chính xác, chọn đúng phiên bản thư viện, tránh gửi request mà broker không xử lý được và duy trì khả năng tương thích với Cloud Foundry, Kubernetes hoặc nền tảng khác. Bài học này tập trung vào cách nhận diện mức độ hỗ trợ và cách kiểm chứng trước khi đưa tính năng vào môi trường chạy thật.
+In the **SPRING_CLOUD_SERVICE_BROKER** module, distinguishing these categories helps design catalogs accurately, choose the right library version, avoid sending requests the broker cannot process, and maintain compatibility with Cloud Foundry, Kubernetes, or other platforms. This lesson focuses on identifying support levels and verifying them before introducing a feature into production.
 
-## 1. Bốn khái niệm cần tách biệt
+## 1. Four Concepts to Separate
 
-**Tính năng đã phát hành trong đặc tả (released specification feature)** là hành vi được định nghĩa trong một bản phát hành chính thức của OSB API. Đặc tả mô tả endpoint, trường dữ liệu, điều kiện áp dụng và cách client với broker trao đổi. Khi nói một tính năng thuộc phiên bản giao thức nào, cần dựa trên tài liệu hoặc release note của chính phiên bản đó.
+**Released specification feature** is behavior defined in an official OSB API release. The specification describes endpoints, data fields, applicability conditions, and how clients and brokers exchange messages. When stating which protocol version a feature belongs to, rely on the documentation or release notes of that exact version.
 
-**Khả năng tùy chọn (optional capability)** là tính năng đã được đặc tả chuẩn hóa nhưng không bắt buộc mọi broker phải cung cấp. Broker chỉ nên quảng bá khả năng khi đã triển khai đúng hợp đồng và có thể duy trì hành vi đó. Ví dụ, một broker có thể hỗ trợ cập nhật service instance hoặc truy xuất thông tin instance, trong khi broker khác chỉ hỗ trợ provision, bind và deprovision.
+**Optional capability** is a feature standardized in the specification but not mandatory for every broker to provide. A broker should only advertise a capability once it has implemented the contract properly and can sustain that behavior. For example, one broker may support updating service instances or retrieving instance info, while another supports only provision, bind, and deprovision.
 
-**Tính năng phụ thuộc phiên bản (version-dependent feature)** là tính năng chỉ có trong một mức phiên bản giao thức, framework hoặc nền tảng nhất định. Một thành phần cũ có thể không nhận diện trường mới, endpoint mới hoặc quy tắc xử lý mới. Việc nâng phiên bản một thành phần không tự động nâng các thành phần còn lại.
+**Version-dependent feature** is a feature available only at a specific protocol, framework, or platform version level. An older component may not recognize new fields, new endpoints, or new processing rules. Upgrading one component does not automatically upgrade the remaining components.
 
-**Phần mở rộng riêng (vendor-specific extension)** là hành vi hoặc dữ liệu nằm ngoài hợp đồng chuẩn của OSB API và chỉ có ý nghĩa với một broker, nhà cung cấp hoặc nền tảng cụ thể. Phần mở rộng có thể hữu ích, nhưng client không được giả định broker khác cũng hiểu nó.
+**Vendor-specific extension** is behavior or data outside the standard OSB API contract that is meaningful only to a specific broker, provider, or platform. Extensions can be useful, yet clients must not assume other brokers understand them.
 
-Bốn khái niệm này không loại trừ nhau. Một tính năng có thể đã được phát hành trong đặc tả nhưng vẫn là tùy chọn đối với broker. Một broker cũng có thể cung cấp phần mở rộng riêng bên cạnh các tính năng chuẩn.
+These four concepts are not mutually exclusive. A feature can already be released in the specification while remaining optional for brokers. A broker can also provide vendor-specific extensions alongside standard features.
 
-## 2. Lớp nền tảng của OSB API đã phát hành
+## 2. The Released OSB API Baseline Layer
 
-OSB API chuẩn hóa hợp đồng giữa nền tảng và service broker. Một quy trình cung cấp dịch vụ thường có các nhóm thao tác sau:
+The OSB API standardizes the contract between a platform and a service broker. A service provisioning workflow typically includes these operation groups:
 
-| Nhóm thao tác | Mục đích | Vai trò trong vòng đời |
+| Operation Group | Purpose | Role in the Lifecycle |
 |---|---|---|
-| Catalog | Trả danh sách service và plan | Cho nền tảng biết broker có thể cung cấp gì |
-| Provision | Yêu cầu tạo service instance | Bắt đầu cấp phát tài nguyên |
-| Last operation | Tra cứu trạng thái một thao tác bất đồng bộ | Theo dõi tiến độ provision, update hoặc deprovision |
-| Bind | Yêu cầu thông tin truy cập cho một consumer | Cho ứng dụng sử dụng service instance |
-| Unbind | Hủy một binding | Thu hồi quyền hoặc thông tin truy cập của consumer |
-| Deprovision | Yêu cầu thu hồi service instance | Kết thúc vòng đời tài nguyên |
-| Update | Yêu cầu thay đổi service instance | Điều chỉnh plan hoặc cấu hình khi được hỗ trợ |
+| Catalog | Return the list of services and plans | Tells the platform what the broker can provide |
+| Provision | Request creation of a service instance | Initiates resource allocation |
+| Last operation | Query the status of an asynchronous operation | Tracks progress of provision, update, or deprovision |
+| Bind | Request access details for a consumer | Enables applications to use the service instance |
+| Unbind | Revoke a binding | Revokes a consumer's permissions or credentials |
+| Deprovision | Request reclamation of a service instance | Ends the resource lifecycle |
+| Update | Request changes to a service instance | Adjusts plan or configuration when supported |
 
-Các endpoint thuộc API v2 có hình dạng quen thuộc như:
+API v2 endpoints have familiar shapes such as:
 
 ~~~http
 GET /v2/catalog
@@ -42,23 +42,23 @@ DELETE /v2/service_instances/{instance_id}
 PATCH /v2/service_instances/{instance_id}
 ~~~
 
-Đây là hình dạng tổng quát để nhận diện nhóm thao tác. Phương thức HTTP, query parameter, request body, response code và điều kiện áp dụng cụ thể phải được đối chiếu với phiên bản OSB API mà nền tảng và broker cùng hỗ trợ. Chẳng hạn, update không có nghĩa mọi service đều cho phép đổi plan hoặc thay đổi mọi tham số.
+These are general shapes for identifying operation groups. Exact HTTP methods, query parameters, request bodies, response codes, and applicability conditions must be cross-checked against the OSB API version jointly supported by the platform and broker. For instance, update does not mean every service allows changing plans or arbitrary parameters.
 
-Một broker cần triển khai đúng các thao tác bắt buộc của hợp đồng mà nó công bố. Với thao tác hoặc khả năng tùy chọn, broker chỉ công bố và nhận request khi đã hỗ trợ. Client cần dựa vào hợp đồng và capability được công bố, không suy luận chỉ từ việc một endpoint có thể tồn tại trong tài liệu.
+A broker must implement the mandatory operations of the contract it advertises. For optional operations or capabilities, the broker advertises and accepts requests only after implementing support. Clients must rely on the advertised contract and capabilities rather than inferring support simply because an endpoint exists in documentation.
 
-### Phiên bản giao thức và phiên bản thư viện là hai việc khác nhau
+### Protocol Version and Library Version Are Two Different Things
 
-API v2 là dòng phiên bản chính của giao thức. Trong các bản phát hành thuộc cùng dòng, đặc tả có thể bổ sung trường, capability hoặc quy tắc xử lý. Vì vậy, chỉ nhìn thấy đường dẫn /v2 chưa đủ để kết luận mọi tính năng được bổ sung về sau đều được hỗ trợ.
+API v2 is the major version line of the protocol. Across releases within that line, the specification can add fields, capabilities, or processing rules. Consequently, merely seeing the `/v2` path is insufficient to conclude every subsequently added feature is supported.
 
-Trong trao đổi giữa nền tảng và broker, cần kiểm tra cơ chế chỉ báo phiên bản mà phiên bản OSB API đang áp dụng, bao gồm header phiên bản giao thức nếu có trong hợp đồng triển khai. Một header phiên bản không phải cơ chế tự động biến broker cũ thành broker mới; nó chỉ giúp hai phía xác định ngữ cảnh giao thức và áp dụng quy tắc tương ứng.
+In exchanges between platform and broker, check the version signaling mechanism used by the OSB API version in force, including the protocol version header when present in the deployment contract. A version header does not automatically turn an old broker into a new one; it merely lets both sides establish protocol context and apply matching rules.
 
-Spring Cloud Open Service Broker là thư viện triển khai phía server. Phiên bản thư viện có thể hỗ trợ một tập tính năng cụ thể của OSB API, có thể bổ sung hỗ trợ sau khi đặc tả phát hành hoặc có thể chưa cung cấp API tiện dụng cho một trường hợp mới. Do đó, phải kiểm tra tài liệu phiên bản Spring Cloud Open Service Broker thực tế của dự án, thay vì suy ra khả năng từ tên thư viện hoặc phiên bản OSB API mong muốn.
+Spring Cloud Open Service Broker is the server-side implementation library. A library version may support a specific subset of OSB API features, add support after the spec is published, or not yet expose convenience APIs for a newer case. Therefore, inspect the documentation for the exact Spring Cloud Open Service Broker version in your project rather than inferring support from the library name or desired OSB API version.
 
-## 3. Nhận diện khả năng tùy chọn trong catalog
+## 3. Identifying Optional Capabilities in the Catalog
 
-Catalog là nơi quan trọng để nền tảng biết một service hoặc plan hỗ trợ những khả năng nào. Các cờ capability trong catalog là cam kết về hành vi mà broker cung cấp.
+The catalog is where the platform learns which capabilities a service or plan supports. Capability flags in the catalog are commitments about behavior provided by the broker.
 
-Ví dụ, một service có thể khai báo:
+For example, a service might declare:
 
 ~~~json
 {
@@ -66,7 +66,7 @@ Ví dụ, một service có thể khai báo:
     {
       "id": "managed-database",
       "name": "managed-database",
-      "description": "Cơ sở dữ liệu được quản lý",
+      "description": "Managed database",
       "bindable": true,
       "plan_updateable": true,
       "instances_retrievable": true,
@@ -75,7 +75,7 @@ Ví dụ, một service có thể khai báo:
         {
           "id": "standard-plan",
           "name": "standard",
-          "description": "Gói tiêu chuẩn",
+          "description": "Standard plan",
           "free": false
         }
       ]
@@ -84,22 +84,22 @@ Ví dụ, một service có thể khai báo:
 }
 ~~~
 
-Ví dụ này minh họa ý nghĩa của một số capability, không phải cấu hình mặc định cho mọi broker:
+This example illustrates the meaning of several capabilities, not a default configuration for every broker:
 
-- **bindable** cho biết service có hỗ trợ tạo binding hay không.
-- **plan_updateable** cho biết broker hỗ trợ thay đổi plan của service instance theo hợp đồng hay không.
-- **instances_retrievable** cho biết broker có hỗ trợ truy xuất thông tin service instance hay không.
-- **bindings_retrievable** cho biết broker có hỗ trợ truy xuất thông tin binding hay không.
+- **bindable** indicates whether the service supports creating bindings.
+- **plan_updateable** indicates whether the broker supports changing a service instance's plan per the contract.
+- **instances_retrievable** indicates whether the broker supports retrieving service instance info.
+- **bindings_retrievable** indicates whether the broker supports retrieving binding info.
 
-Các capability này phải được kiểm tra theo schema và phiên bản OSB API cụ thể. Tên trường có thể quen thuộc nhưng không nên sao chép từ một ví dụ trên Internet rồi giả định mọi nền tảng đều gửi các request tương ứng.
+These capabilities must be verified against the exact schema and OSB API version. Field names may look familiar, yet you should not copy them from an online example and assume every platform sends the corresponding requests.
 
-Ví dụ, nếu broker khai báo không hỗ trợ truy xuất binding, nền tảng không được dựa vào endpoint truy xuất binding để khôi phục trạng thái. Nếu broker khai báo hỗ trợ update plan, thao tác update vẫn phải tuân thủ điều kiện, schema và chính sách của service plan. Capability không thay thế việc kiểm tra request.
+For example, if the broker declares it does not support binding retrieval, the platform must not rely on the binding retrieval endpoint to recover state. If the broker advertises plan update support, update operations must still obey the conditions, schemas, and policies of the service plan. Capabilities do not replace request validation.
 
-### Trường schema và tham số theo service plan
+### Schema Fields and Plan-Specific Parameters
 
-OSB API có cơ chế mô tả schema cho các tham số tạo service instance, cập nhật instance và tạo binding. Nhờ đó, nền tảng có thể hiểu cấu trúc tham số mà broker mong đợi.
+The OSB API provides a mechanism to describe schemas for service instance creation, instance updates, and binding creation parameters. This enables the platform to understand the parameter structure expected by the broker.
 
-Ví dụ rút gọn về ý tưởng schema:
+A concise illustration of the schema concept:
 
 ~~~json
 {
@@ -125,56 +125,56 @@ Ví dụ rút gọn về ý tưởng schema:
 }
 ~~~
 
-Schema mô tả dữ liệu hợp lệ cho một thao tác. Nó không tự tạo ra một endpoint mới và cũng không đảm bảo mọi phiên bản nền tảng đều hiển thị hoặc kiểm tra schema theo cùng một cách. Broker vẫn phải xác thực tham số ở phía server, vì client có thể gửi request trực tiếp hoặc bỏ qua giao diện người dùng của nền tảng.
+A schema describes valid data for an operation. It does not automatically create a new endpoint, nor does it guarantee every platform version renders or validates schemas identically. The broker must still validate parameters server-side, because clients can send requests directly or bypass the platform's UI.
 
-## 4. Ví dụ về tính năng được chuẩn hóa nhưng chỉ áp dụng khi có hỗ trợ
+## 4. Examples of Standardized Features Applied Only When Supported
 
-Một số tính năng minh họa rõ sự khác biệt giữa hợp đồng đã phát hành và khả năng triển khai thực tế.
+Several features clearly illustrate the difference between the released contract and actual implementation capability.
 
-### Cập nhật service instance
+### Updating Service Instances
 
-OSB API định nghĩa thao tác update cho service instance. Tuy nhiên, không phải mọi service đều cho phép đổi plan hoặc thay đổi cấu hình sau khi provision.
+The OSB API defines an update operation for service instances. However, not every service permits plan changes or configuration updates after provisioning.
 
-Broker cần khai báo khả năng cập nhật phù hợp, mô tả schema tham số update nếu áp dụng và từ chối các thay đổi không được hỗ trợ theo đúng quy tắc của giao thức. Nếu plan không thể thay đổi, client không nên đưa ra lựa chọn chuyển plan như thể thao tác đó luôn khả dụng.
+The broker must declare appropriate update capabilities, describe update parameter schemas if applicable, and reject unsupported changes according to protocol rules. If a plan cannot be changed, clients should not present a plan-switching option as though that operation were always available.
 
-### Truy xuất service instance và binding
+### Retrieving Service Instances and Bindings
 
-Một số nền tảng cần đọc lại thông tin instance hoặc binding để đối soát trạng thái. Đây là khả năng riêng cần được broker công bố và triển khai theo hợp đồng tương ứng. Không nên nhầm việc broker lưu dữ liệu nội bộ với việc broker hỗ trợ endpoint truy xuất công khai của OSB API.
+Some platforms need to read back instance or binding info to reconcile state. This is a distinct capability that the broker must advertise and implement per the corresponding contract. Do not confuse the broker storing internal data with the broker supporting the public OSB API retrieval endpoints.
 
-### Xử lý bất đồng bộ
+### Asynchronous Processing
 
-Provision hoặc deprovision có thể mất nhiều thời gian vì broker phải gọi API nhà cung cấp, chờ tạo tài nguyên hoặc thực hiện nhiều bước. OSB API có cơ chế cho phép nền tảng chấp nhận thao tác chưa hoàn tất ngay, sau đó truy vấn trạng thái qua last operation.
+Provisioning or deprovisioning can take significant time because the broker must call provider APIs, wait for resource creation, or execute multiple steps. The OSB API provides a mechanism allowing the platform to accept an operation that does not finish immediately, then poll status via last operation.
 
-Ví dụ:
+Example:
 
 ~~~http
 PUT /v2/service_instances/instance-123?accepts_incomplete=true
 Content-Type: application/json
 ~~~
 
-Nếu broker chấp nhận xử lý bất đồng bộ, response sẽ cho nền tảng biết thao tác đã được tiếp nhận và cung cấp thông tin cần thiết để theo dõi. Nền tảng tiếp tục truy vấn endpoint last operation theo hợp đồng. Nếu client không cho phép thao tác bất đồng bộ mà broker không thể hoàn tất đồng bộ, broker phải trả lỗi phù hợp thay vì giả vờ đã provision thành công.
+If the broker accepts asynchronous processing, the response informs the platform that the operation was accepted and provides the details needed for tracking. The platform continues polling the last operation endpoint per the contract. If the client does not permit asynchronous operations and the broker cannot complete synchronously, the broker must return an appropriate error rather than pretending provisioning succeeded.
 
-Hỗ trợ bất đồng bộ không chỉ là trả về HTTP 202. Broker còn phải lưu operation, duy trì trạng thái nhất quán, xử lý retry và trả kết quả cuối cùng có thể quan sát được.
+Supporting asynchrony is not just returning HTTP 202. The broker must also persist the operation, maintain consistent state, handle retries, and return an observable terminal result.
 
-### Yêu cầu tích hợp ở tầng binding
+### Integration Requirements at the Binding Layer
 
-Một service có thể cần cung cấp thêm khả năng như syslog drain, route forwarding hoặc volume mount. Các khả năng này gắn với yêu cầu và dữ liệu binding được đặc tả. Chúng chỉ có ý nghĩa khi broker, nền tảng và môi trường chạy cùng hỗ trợ đúng hợp đồng.
+A service may need to provide additional capabilities such as syslog drain, route forwarding, or volume mount. These capabilities are tied to specified binding requirements and data. They are meaningful only when the broker, platform, and runtime environment jointly support the matching contract.
 
-Ví dụ, một broker trả thông tin volume mount không có nghĩa mọi nền tảng đều biết cách gắn volume đó vào workload. Tương tự, việc khai báo một capability không thay thế bước kiểm tra quyền, cấu hình và điều kiện của môi trường triển khai.
+For example, a broker returning volume mount details does not mean every platform knows how to mount that volume into a workload. Similarly, declaring a capability does not replace checking permissions, configuration, and deployment environment conditions.
 
-### Thông tin bảo trì và cập nhật plan
+### Maintenance Info and Plan Updates
 
-Một số phiên bản OSB API bổ sung cách mô tả thông tin bảo trì của plan, chẳng hạn thông tin phiên bản bảo trì hoặc thay đổi cần thiết khi cập nhật. Đây là ví dụ điển hình của trường dữ liệu phụ thuộc phiên bản: broker chỉ nên phát ra trường đó khi phiên bản giao thức và các thành phần liên quan hiểu được ngữ nghĩa của nó.
+Some OSB API versions add ways to describe plan maintenance info, such as maintenance version details or changes required during updates. This is a classic example of a version-dependent field: a broker should emit that field only when the protocol version and participating components understand its semantics.
 
-Không được xem một trường mới là dữ liệu trang trí. Nền tảng có thể dùng nó để quyết định thời điểm, cách thức hoặc điều kiện thực hiện cập nhật tài nguyên.
+Never treat a new field as decorative data. Platforms may use it to decide when, how, or under what conditions to execute resource updates.
 
-## 5. Phân biệt tính năng chuẩn với phần mở rộng riêng của broker
+## 5. Distinguishing Standard Features from Broker-Specific Extensions
 
-OSB API cho phép broker nhận các tham số tùy chỉnh trong những phần request được đặc tả dành cho cấu hình riêng của service. Ví dụ, broker PostgreSQL có thể nhận database name, collation hoặc giới hạn kết nối. Broker Redis có thể nhận cấu hình persistence hoặc quota.
+The OSB API allows brokers to receive custom parameters in request sections designated for service-specific configuration. For example, a PostgreSQL broker might accept database name, collation, or connection limits. A Redis broker might accept persistence or quota settings.
 
-Các tham số nghiệp vụ này không tự động trở thành tính năng chuẩn của OSB API. Chúng là hợp đồng cấu hình của service do broker cung cấp. Broker cần mô tả schema, giá trị mặc định, giới hạn và ảnh hưởng của từng tham số.
+These business parameters do not automatically become standard OSB API features. They are the service's configuration contract provided by the broker. The broker must document schemas, default values, limits, and effects of each parameter.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -186,100 +186,99 @@ Ví dụ:
 }
 ~~~
 
-Ở đây, OSB API chuẩn hóa vị trí và cách truyền object parameters trong request. Ý nghĩa của database_name, storage_gb và backup_window do broker định nghĩa. Một broker khác có thể không nhận các trường này hoặc dùng tên và quy tắc khác.
+Here, the OSB API standardizes the placement and transmission of the `parameters` object in requests. The meaning of `database_name`, `storage_gb`, and `backup_window` is defined by the broker. Another broker might not accept these fields or might use different names and rules.
 
-Một phần mở rộng riêng có thể xuất hiện dưới dạng:
+A vendor-specific extension may appear as:
 
-- Tham số cấu hình đặc thù của nhà cung cấp.
-- Header hoặc metadata chỉ có ý nghĩa trong một môi trường.
-- Endpoint quản trị bổ sung ngoài OSB API.
-- Trường dữ liệu tùy chỉnh trong response mà client riêng biết cách xử lý.
-- Quy tắc vận hành riêng như lịch bảo trì, quota hoặc chính sách backup.
+- Provider-specific configuration parameters.
+- Headers or metadata meaningful only in one environment.
+- Supplementary administrative endpoints outside the OSB API.
+- Custom response fields that specific clients know how to process.
+- Custom operational rules such as maintenance schedules, quotas, or backup policies.
 
-Không nên đặt một trường tùy chỉnh vào vị trí mà đặc tả dành cho trường chuẩn rồi kỳ vọng nền tảng khác hiểu nó. Khi cần mở rộng, hãy dùng cơ chế mở rộng được hợp đồng cho phép, tài liệu hóa rõ phạm vi, version và hành vi khi client không hỗ trợ.
+Do not place a custom field into a slot reserved by the specification for standard fields and expect other platforms to understand it. When extending, use extension mechanisms permitted by the contract and clearly document scope, versioning, and fallback behavior when clients do not support it.
 
-## 6. Ma trận tương thích có ba lớp
+## 6. Three-Layer Compatibility Matrix
 
-Một tính năng chỉ dùng được ổn định khi cả ba lớp liên quan đều tương thích:
+A feature works reliably only when all three participating layers are compatible:
 
-| Lớp | Cần kiểm tra | Ví dụ câu hỏi |
+| Layer | What to Verify | Example Questions |
 |---|---|---|
-| OSB API | Phiên bản đặc tả và capability có liên quan | Trường hoặc thao tác này có thuộc phiên bản giao thức đang dùng không? |
-| Spring Cloud Open Service Broker | Phiên bản thư viện và API lập trình | Thư viện có model, handler và serializer hỗ trợ tính năng này không? |
-| Nền tảng triển khai | Phiên bản và cách tích hợp của Cloud Foundry, Kubernetes hoặc nền tảng khác | Nền tảng có gửi request, đọc capability và xử lý response này không? |
+| OSB API | Specification version and relevant capability | Does this field or operation belong to the protocol version in use? |
+| Spring Cloud Open Service Broker | Library version and programming API | Does the library include the models, handlers, and serializers to support this feature? |
+| Deployment platform | Version and integration mode of Cloud Foundry, Kubernetes, or other platform | Does the platform send this request, read this capability, and handle this response? |
 
-Ví dụ, đặc tả OSB API có thể mô tả một trường mới. Nhưng nếu phiên bản Spring Cloud Open Service Broker của ứng dụng chưa ánh xạ trường đó, broker có thể không đọc hoặc phát dữ liệu đúng cách. Ngược lại, framework có thể cung cấp một API lập trình mới nhưng nền tảng cũ không gửi request hoặc không hiểu response tương ứng.
+For example, the OSB API specification may describe a new field. Yet if the application's Spring Cloud Open Service Broker version has not mapped that field, the broker may fail to read or emit data properly. Conversely, the framework may offer a new programming API while an older platform neither sends the request nor understands the corresponding response.
 
-Với Kubernetes, cần xác định rõ cơ chế tích hợp đang dùng. Kubernetes Service và DNS phục vụ discovery; operator, controller hoặc cơ chế service binding có thể quản lý tài nguyên theo mô hình riêng. Không nên mặc định một cụm Kubernetes bất kỳ có sẵn client OSB API hoặc hỗ trợ mọi capability mà broker công bố.
+With Kubernetes, clearly identify the integration mechanism in use. Kubernetes Services and DNS serve discovery; operators, controllers, or service binding mechanisms may manage resources under their own models. Never assume an arbitrary Kubernetes cluster includes an OSB API client out of the box or supports every capability advertised by the broker.
 
-Với Cloud Foundry, cần đối chiếu phiên bản nền tảng, quy trình đăng ký broker và tập tính năng OSB API mà nền tảng thực sự hỗ trợ. Tên nền tảng không đủ để xác định mức tương thích nếu chưa biết phiên bản và cấu hình triển khai.
+With Cloud Foundry, verify the platform version, broker registration workflow, and the set of OSB API features the platform actually supports. A platform name alone is insufficient to determine compatibility without knowing its version and deployment configuration.
 
-## 7. Cách kiểm tra một tính năng trước khi triển khai
+## 7. How to Verify a Feature Before Implementation
 
-Khi nhận yêu cầu thêm một tính năng, hãy kiểm tra theo trình tự sau:
+When receiving a request to add a feature, verify in this order:
 
-1. **Xác định tên và ngữ nghĩa chính xác.** Ghi rõ endpoint, trường, capability hoặc hành vi đang cần hỗ trợ. Tránh dùng tên gọi chung như “hỗ trợ update” nếu chưa biết update plan, tham số hay metadata nào.
-2. **Tìm bản đặc tả chính thức đầu tiên có định nghĩa tính năng.** Kiểm tra release note và schema của phiên bản đó. Xác định tính năng là bắt buộc, tùy chọn hay chỉ là khuyến nghị.
-3. **Kiểm tra phiên bản giao thức của nền tảng.** Xác định header phiên bản, request mẫu và response mà nền tảng gửi hoặc mong đợi.
-4. **Kiểm tra phiên bản Spring Cloud Open Service Broker.** Đọc tài liệu đúng phiên bản đang dùng để xác nhận model, handler và cách serialize/deserialize.
-5. **Kiểm tra capability trong catalog.** Chỉ công bố khả năng khi broker triển khai đầy đủ và có thể duy trì hành vi trong toàn bộ vòng đời.
-6. **Kiểm tra phần mở rộng riêng.** Xác định client nào hiểu dữ liệu, cách version hóa, cách xử lý khi trường không được nhận diện và cách tránh xung đột với trường chuẩn.
-7. **Viết kiểm thử hợp đồng.** Kiểm tra request/response, HTTP status, header, trạng thái đồng bộ hoặc bất đồng bộ, retry và các trường hợp broker không hỗ trợ tính năng.
-8. **Triển khai tương thích ngược.** Khi thêm trường hoặc capability, bảo đảm client cũ vẫn có hành vi hợp lệ; không thay đổi ngữ nghĩa trường cũ một cách âm thầm.
+1. **Identify exact name and semantics.** Specify the endpoint, field, capability, or behavior to support. Avoid vague labels like "support update" before knowing which plan, parameters, or metadata updates apply.
+2. **Locate the first official specification release defining the feature.** Check that version's release notes and schemas. Determine whether the feature is mandatory, optional, or recommended.
+3. **Check the platform's protocol version.** Identify the version header, sample requests, and responses the platform sends or expects.
+4. **Check the Spring Cloud Open Service Broker version.** Read documentation for the exact version in use to verify models, handlers, and serialization/deserialization behavior.
+5. **Verify capabilities in the catalog.** Advertise a capability only once the broker implements it completely and can sustain behavior across the entire lifecycle.
+6. **Check vendor-specific extensions.** Determine which clients understand the data, how it is versioned, how unrecognized fields are handled, and how to avoid colliding with standard fields.
+7. **Write contract tests.** Test request/response payloads, HTTP statuses, headers, synchronous or asynchronous states, retries, and cases where the broker does not support the feature.
+8. **Deploy backward-compatibly.** When adding fields or capabilities, ensure older clients still receive valid behavior; never silently alter the semantics of existing fields.
 
-Một bảng theo dõi tính năng giúp nhóm phát triển tránh nhầm lẫn:
+A feature tracking matrix helps the development team avoid confusion:
 
-| Tính năng | Phiên bản OSB API | Hỗ trợ của framework | Hỗ trợ nền tảng | Trạng thái dự án |
+| Feature | OSB API Version | Framework Support | Platform Support | Project Status |
 |---|---|---|---|---|
-| Catalog và provision | Xác nhận theo baseline dự án | Đã kiểm tra | Đã kiểm tra | Đã xác nhận |
-| Provision bất đồng bộ | Xác nhận phiên bản và quy tắc | Đã kiểm tra handler/trạng thái | Đã kiểm tra polling | Đã xác nhận |
-| Update plan | Xác nhận capability và schema | Đã kiểm tra | Đã kiểm tra | Tùy service |
-| Retrieve binding | Xác nhận capability | Đã kiểm tra endpoint | Đã kiểm tra | Có thể không hỗ trợ |
-| Trường bảo trì mới | Kiểm tra phiên bản bổ sung | Kiểm tra model/serialization | Kiểm tra cách sử dụng | Chưa bật nếu thiếu tương thích |
-| Tham số riêng của broker | Theo hợp đồng broker | Kiểm tra binding dữ liệu | Cần client hiểu tham số | Tài liệu hóa riêng |
+| Catalog and provision | Confirmed per project baseline | Verified | Verified | Confirmed |
+| Async provision | Confirmed version and rules | Verified handlers/state | Verified polling | Confirmed |
+| Plan update | Confirmed capability and schema | Verified | Verified | Per-service |
+| Retrieve binding | Confirmed capability | Verified endpoint | Verified | May be unsupported |
+| New maintenance fields | Check introducing version | Check models/serialization | Check usage | Disabled if compatibility missing |
+| Broker-specific parameters | Per broker contract | Verify data binding | Requires client understanding parameters | Documented separately |
 
-Các trạng thái trong bảng là ví dụ về cách quản lý công việc. Nhóm dự án cần điền phiên bản và bằng chứng kiểm thử thực tế, không sao chép trạng thái minh họa thành kết quả đã xác nhận.
+Statuses in the table are examples of how to track work. The project team must fill in actual versions and test evidence rather than copying illustrative statuses as verified results.
 
-## 8. Ví dụ: thêm một capability update plan an toàn
+## 8. Example: Safely Adding a Plan Update Capability
 
-Giả sử broker hiện cung cấp một plan database tiêu chuẩn. Đội phát triển muốn cho phép nền tảng nâng cấp instance sang plan lớn hơn.
+Suppose a broker currently offers a standard database plan. The development team wants to allow the platform to upgrade instances to a larger plan.
 
-Trước tiên, cần xác nhận phiên bản OSB API mà nền tảng hỗ trợ có định nghĩa đúng hành vi update cần dùng hay không. Tiếp theo, kiểm tra phiên bản Spring Cloud Open Service Broker có hỗ trợ xử lý update và dữ liệu liên quan hay không. Cuối cùng, xác định nền tảng có đọc capability update plan từ catalog và gửi request update đúng định dạng không.
+First, confirm whether the OSB API version supported by the platform defines the exact update behavior needed. Next, check whether the Spring Cloud Open Service Broker version supports handling updates and associated data. Finally, verify whether the platform reads the plan update capability from the catalog and sends properly formatted update requests.
 
-Nếu cả ba lớp tương thích, broker mới công bố capability tương ứng. Khi nhận request, broker cần:
+Only when all three layers are compatible should the broker advertise the corresponding capability. Upon receiving a request, the broker must:
 
-- Xác thực instance tồn tại và thuộc đúng service.
-- Kiểm tra plan đích có thuộc service đó và được phép chuyển đổi.
-- Kiểm tra các tham số update theo schema và chính sách.
-- Xác định thao tác có thể hoàn tất đồng bộ hay cần xử lý bất đồng bộ.
-- Lưu operation và trạng thái trước khi gọi hệ thống quản trị bên ngoài nếu cần.
-- Xử lý retry idempotent để không nâng cấp tài nguyên nhiều lần.
-- Chỉ báo thành công khi nhà cung cấp xác nhận trạng thái mong muốn.
-- Trả lỗi có thể xử lý khi plan đích không hợp lệ hoặc nhà cung cấp từ chối thay đổi.
+- Verify the instance exists and belongs to the right service.
+- Verify the target plan belongs to that service and the transition is allowed.
+- Validate update parameters against schemas and policies.
+- Determine whether the operation can complete synchronously or requires asynchronous processing.
+- Persist the operation and state before calling external management systems if needed.
+- Handle idempotent retries so resources are not upgraded multiple times.
+- Report success only after the provider confirms the desired state.
+- Return actionable errors when the target plan is invalid or the provider rejects the change.
 
-Nếu một trong ba lớp chưa hỗ trợ, broker không nên quảng bá capability như thể tính năng đã sẵn sàng. Có thể triển khai sau một cờ cấu hình hoặc trong môi trường thử nghiệm, nhưng cần kiểm soát rõ client nào được phép sử dụng và không làm sai hợp đồng công khai.
+If any of the three layers lacks support, the broker should not advertise the capability as though the feature were ready. It can be implemented behind a feature flag or in a staging environment, but clearly control which clients are allowed to use it and never break the public contract.
 
-## 9. Những lỗi thường gặp khi quản lý phiên bản
+## 9. Common Mistakes When Managing Versions
 
-**Dùng tài liệu phiên bản mới để viết code trên thư viện cũ.** Tài liệu mới có thể nhắc đến class hoặc trường chưa tồn tại trong dependency hiện tại. Hãy mở đúng tài liệu theo phiên bản framework của dự án và kiểm tra API thực tế trước khi triển khai.
+**Using new-version docs to write code on an older library.** Newer documentation may mention classes or fields that do not exist in current dependencies. Open the documentation matching your project's exact framework version and verify actual APIs before implementing.
 
-**Cho rằng tính năng có trong đặc tả thì mọi broker phải hỗ trợ.** Nhiều capability là tùy chọn. Broker phải công bố đúng khả năng và nền tảng phải tôn trọng thông tin đó.
+**Assuming a feature in the spec must be supported by every broker.** Many capabilities are optional. Brokers must advertise capabilities accurately, and platforms must respect that information.
 
-**Coi tham số riêng là trường chuẩn.** Một tham số do broker tự định nghĩa chỉ có ý nghĩa trong hợp đồng của broker đó. Client không nên gửi tham số này đến broker khác nếu chưa có thỏa thuận tương thích.
+**Treating custom parameters as standard fields.** A broker-defined parameter has meaning only within that broker's contract. Clients should not send that parameter to other brokers without a compatibility agreement.
 
-**Bật capability trước khi hoàn tất triển khai.** Công bố một capability tạo kỳ vọng cho nền tảng. Nếu handler, persistence, retry hoặc tích hợp nhà cung cấp chưa sẵn sàng, thao tác có thể thất bại giữa chừng và làm trạng thái tài nguyên không nhất quán.
+**Enabling a capability before implementation is complete.** Advertising a capability creates expectations for the platform. If handlers, persistence, retries, or provider integration are not ready, operations can fail mid-flight and leave resource state inconsistent.
 
-**Chỉ kiểm thử broker mà không kiểm thử nền tảng.** Một response hợp lệ theo broker chưa đảm bảo nền tảng sẽ hiểu hoặc sử dụng nó. Kiểm thử tích hợp phải xác nhận cả request do nền tảng gửi và cách nền tảng xử lý response.
+**Testing only the broker without testing the platform.** A response valid from the broker's perspective does not guarantee the platform will understand or use it. Integration tests must verify both requests sent by the platform and how the platform processes responses.
 
-**Nâng phiên bản thư viện mà không kiểm tra thay đổi tương thích.** Phiên bản mới có thể thay đổi API lập trình, dependency hoặc cách ánh xạ dữ liệu. Cần đọc release note, kiểm thử hợp đồng và xác nhận cấu hình trước khi nâng cấp môi trường sản xuất.
+**Upgrading library versions without checking compatibility changes.** Newer versions may alter programming APIs, dependencies, or data mappings. Read release notes, run contract tests, and validate configuration before upgrading production.
 
-## 10. Nguyên tắc triển khai trong dự án Spring Cloud Service Broker
+## 10. Implementation Principles in a Spring Cloud Service Broker Project
 
-Với ứng dụng xây dựng bằng Spring Cloud Open Service Broker, hãy quản lý phiên bản giao thức và phiên bản thư viện như hai thông tin riêng. Ghi lại phiên bản đặc tả mà broker cam kết hỗ trợ, phiên bản framework đang dùng và phiên bản nền tảng đã kiểm thử.
+For applications built with Spring Cloud Open Service Broker, manage the protocol version and library version as two separate pieces of information. Record the specification version the broker commits to supporting, the framework version in use, and the platform versions tested.
 
-Catalog phải phản ánh chính xác những gì handler có thể thực hiện. Khi bổ sung một capability, cập nhật đồng bộ phần mô tả catalog, xử lý nghiệp vụ, lưu trạng thái, bảo mật, tài liệu tích hợp và kiểm thử hợp đồng. Nếu tính năng cần tham số riêng, hãy mô tả schema và giới hạn rõ ràng.
+The catalog must accurately reflect what handlers can execute. When adding a capability, update catalog descriptions, business logic, state persistence, security, integration docs, and contract tests in sync. If a feature requires custom parameters, document schemas and limits clearly.
 
-Với thao tác bất đồng bộ, lưu trạng thái operation bền vững và bảo đảm endpoint last operation phản ánh đúng tiến độ. Với binding, bảo vệ credentials và kiểm tra quyền thu hồi. Với update, kiểm tra khả năng chuyển đổi plan và xử lý lỗi từ nhà cung cấp. Với phần mở rộng riêng, version hóa hợp đồng và giữ cho client không hỗ trợ vẫn xử lý được theo quy tắc đã công bố.
+For asynchronous operations, persist operation state durably and ensure the last operation endpoint reflects accurate progress. For bindings, protect credentials and verify revocation permissions. For updates, validate plan transitions and handle provider errors. For vendor-specific extensions, version the contract and ensure unsupported clients still receive compliant handling per published rules.
 
-Sự tương thích của một tính năng không chỉ phụ thuộc vào việc nó có tên trong đặc tả. Nó phụ thuộc vào phiên bản giao thức, mức hỗ trợ của framework, khả năng của nền tảng và việc broker thực sự triển khai đúng hợp đồng. Kiểm tra đủ các lớp này trước khi công bố capability sẽ giúp service broker hoạt động ổn định và tránh tạo ra những cam kết mà hệ thống chưa thể thực hiện.
-
+Feature compatibility does not depend solely on having a name in the specification. It depends on the protocol version, framework support level, platform capabilities, and the broker faithfully implementing the contract. Checking all these layers before advertising a capability keeps the service broker operating reliably and avoids making commitments the system cannot yet fulfill.

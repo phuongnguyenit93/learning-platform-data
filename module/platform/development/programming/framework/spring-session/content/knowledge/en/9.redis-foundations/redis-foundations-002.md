@@ -1,37 +1,37 @@
-# RedisConnectionFactory, kết nối và cấu hình xác thực, TLS
+# RedisConnectionFactory, Connections, Authentication, and TLS Configuration
 
-Khi dùng Spring Session với Redis, ứng dụng cần một kết nối tới Redis để lưu và đọc session. Trong Spring Data Redis, `RedisConnectionFactory` là abstraction cung cấp các kết nối mà `RedisTemplate`, repository và Spring Session sử dụng. Factory che giấu chi tiết client Redis cụ thể, chẳng hạn Lettuce hoặc Jedis, đồng thời giữ cấu hình máy chủ, xác thực, TLS và cách quản lý kết nối ở một nơi.
+When using Spring Session with Redis, the application needs a connection to Redis to store and read sessions. In Spring Data Redis, `RedisConnectionFactory` is the abstraction that provides the connections used by `RedisTemplate`, repositories, and Spring Session. The factory hides the details of a specific Redis client, such as Lettuce or Jedis, while keeping server configuration, authentication, TLS, and connection management in one place.
 
-`@EnableRedisHttpSession` kích hoạt repository session Redis cho ứng dụng Servlet. Cấu hình đó cần một `RedisConnectionFactory` hợp lệ. Khi ứng dụng chạy nhiều instance, mỗi instance có thể có factory riêng nhưng tất cả phải kết nối tới cùng Redis deployment, dùng thông tin xác thực được cấp đúng quyền và có cấu hình TLS tương thích. Nhờ vậy, session được tạo ở instance này có thể được đọc ở instance khác.
+`@EnableRedisHttpSession` enables the Redis session repository for Servlet applications. That configuration requires a valid `RedisConnectionFactory`. When an application runs multiple instances, each instance can have its own factory, but all of them must connect to the same Redis deployment, use credentials granted the proper permissions, and share compatible TLS settings. As a result, a session created on one instance can be read by another instance.
 
-Chủ đề này nằm trong chương Redis cơ bản của `SPRING_SESSION`, module quản lý session ứng dụng Spring độc lập với một máy chủ bằng kho dữ liệu chia sẻ như Redis hoặc JDBC. Mục tiêu là hiểu factory có vai trò gì, cấu hình endpoint và credentials thế nào, bật TLS ra sao và kiểm tra kết nối trước khi đưa session store vào vận hành.
+This topic is part of the Redis foundations chapter of `SPRING_SESSION`, the module for managing Spring application sessions independently of a single server using a shared data store such as Redis or JDBC. The goal is to understand the role of the factory, how to configure endpoints and credentials, how to enable TLS, and how to verify connectivity before putting the session store into production.
 
-## 1. RedisConnectionFactory là gì?
+## 1. What Is RedisConnectionFactory?
 
-`RedisConnectionFactory` là interface của Spring Data Redis. Nó cung cấp `RedisConnection` để các thành phần Spring gửi lệnh tới Redis. Ứng dụng thường không cần tự tạo socket hoặc quản lý giao thức Redis; thay vào đó, cấu hình một factory rồi để `RedisTemplate` hoặc Spring Session sử dụng.
+`RedisConnectionFactory` is a Spring Data Redis interface. It provides `RedisConnection` instances for Spring components to send commands to Redis. Applications typically do not need to create sockets or manage the Redis protocol manually; instead, you configure a factory and let `RedisTemplate` or Spring Session use it.
 
-Các implementation phổ biến gồm:
+Common implementations include:
 
-- `LettuceConnectionFactory`: tích hợp client Lettuce. Đây là lựa chọn mặc định thường gặp trong Spring Boot khi dependency phù hợp có mặt.
-- `JedisConnectionFactory`: tích hợp client Jedis. Có thể phù hợp với hệ thống đang chuẩn hóa trên Jedis hoặc cần các đặc tính client cụ thể.
+- `LettuceConnectionFactory`: integrates the Lettuce client. This is the typical default choice in Spring Boot when the appropriate dependency is present.
+- `JedisConnectionFactory`: integrates the Jedis client. It may suit systems standardized on Jedis or requiring specific client characteristics.
 
-Factory chịu trách nhiệm tạo và quản lý kết nối theo client. Nó cũng có thể cung cấp các loại kết nối dành cho standalone, cluster hoặc Sentinel tùy cấu hình. Ứng dụng nên dùng abstraction `RedisConnectionFactory` trong các bean phụ thuộc để giảm gắn chặt vào một client cụ thể.
+The factory is responsible for creating and managing connections according to the underlying client. It can also provide connection types tailored for standalone, cluster, or Sentinel depending on configuration. Applications should depend on the `RedisConnectionFactory` abstraction in dependent beans to reduce coupling to a specific client.
 
 ```mermaid
 flowchart TD
     A[Spring Session repository] --> F[RedisConnectionFactory]
     B[RedisTemplate] --> F
     C[Spring Data Redis repository] --> F
-    F --> L[Lettuce hoặc Jedis client]
-    L --> N[DNS, TCP và TLS nếu bật]
+    F --> L[Lettuce or Jedis client]
+    L --> N[DNS, TCP, and TLS if enabled]
     N --> R[(Redis server / cluster)]
 ```
 
-Với Spring Session, `RedisConnectionFactory` được dùng bởi repository session để thực hiện các thao tác đọc, ghi, cập nhật TTL và xóa dữ liệu phiên. Controller không nên tự mở kết nối Redis cho mỗi request; controller làm việc với `HttpSession`, còn Spring Session quản lý persistence thông qua repository và factory.
+With Spring Session, `RedisConnectionFactory` is used by the session repository to perform read, write, TTL update, and session deletion operations. Controllers should not manually open a Redis connection per request; controllers work with `HttpSession`, while Spring Session manages persistence through the repository and factory.
 
-## 2. Kết nối Redis trong Spring Boot
+## 2. Connecting to Redis in Spring Boot
 
-Nếu ứng dụng dùng Spring Boot, cách đơn giản là khai báo dependency Spring Session Redis và cấu hình kết nối bằng application properties. Ví dụ YAML sau dùng namespace cấu hình của Spring Boot 3:
+If the application uses Spring Boot, the simplest approach is to declare the Spring Session Redis dependency and configure the connection via application properties. The following YAML example uses Spring Boot 3's configuration namespace:
 
 ```yaml
 spring:
@@ -48,13 +48,13 @@ spring:
 
 ```
 
-`REDIS_HOST`, `REDIS_PORT`, `REDIS_USERNAME` và `REDIS_PASSWORD` được cung cấp từ môi trường triển khai hoặc secret manager. Không commit mật khẩu thật vào repository mã nguồn, không ghi credentials vào log và không dùng cùng một tài khoản Redis quyền cao cho mọi ứng dụng.
+`REDIS_HOST`, `REDIS_PORT`, `REDIS_USERNAME`, and `REDIS_PASSWORD` are supplied from the deployment environment or a secret manager. Never commit real passwords to the source code repository, never log credentials, and never share the same high-privilege Redis account across all applications.
 
-Với Spring Boot 2, prefix cấu hình Redis thường là `spring.redis` thay vì `spring.data.redis`. Hãy dùng đúng prefix theo phiên bản Boot của dự án; không chép nguyên cấu hình giữa các major version mà chưa kiểm tra metadata cấu hình.
+In Spring Boot 2, the Redis configuration prefix is typically `spring.redis` instead of `spring.data.redis`. Always use the prefix matching your project's Boot version; do not copy configuration verbatim across major versions without checking configuration metadata.
 
-Nếu Redis không bật xác thực, bỏ các dòng `username` và `password`. Nếu Redis dùng ACL (Redis 6 trở lên), cấu hình cả username và password của tài khoản ứng dụng. Nếu deployment chỉ hỗ trợ `AUTH` với mật khẩu cho user mặc định, cung cấp password theo cấu hình client và không đặt username ACL không tồn tại.
+If Redis does not have authentication enabled, omit the `username` and `password` lines. If Redis uses ACLs (Redis 6 and later), configure both the username and password for the application's account. If the deployment only supports `AUTH` with a password for the default user, provide the password as supported by client configuration and do not set a nonexistent ACL username.
 
-Khi cấu hình Spring Session:
+When configuring Spring Session:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -66,11 +66,11 @@ public class RedisSessionConfiguration {
 }
 ```
 
-Trong ứng dụng Boot, auto-configuration thường tạo `RedisConnectionFactory` từ các thuộc tính `spring.data.redis.*` nếu có client và cấu hình phù hợp. `@EnableRedisHttpSession` sử dụng factory đó để tạo repository session. Không khai báo thêm một factory thủ công nếu auto-configuration đã cung cấp factory đúng yêu cầu; hai factory cạnh tranh có thể khiến repository dùng nhầm endpoint hoặc credentials.
+In a Boot application, auto-configuration typically creates `RedisConnectionFactory` from `spring.data.redis.*` properties when the appropriate client and configuration are present. `@EnableRedisHttpSession` uses that factory to create the session repository. Do not declare an extra manual factory if auto-configuration already provides the required one; two competing factories can cause the repository to use the wrong endpoint or credentials.
 
-## 3. Cấu hình RedisConnectionFactory thủ công
+## 3. Manual RedisConnectionFactory Configuration
 
-Khi cần tùy chỉnh client, cấu hình SSL, Sentinel, cluster hoặc các tùy chọn kết nối nâng cao, ứng dụng có thể tạo `LettuceConnectionFactory` trực tiếp. Ví dụ sau minh họa kết nối standalone có ACL username/password và TLS:
+When you need to customize the client or configure SSL, Sentinel, cluster, or advanced connection options, the application can create `LettuceConnectionFactory` directly. The following example illustrates a standalone connection with an ACL username/password and TLS:
 
 ```java
 import java.time.Duration;
@@ -111,18 +111,18 @@ public class RedisConnectionConfiguration {
 }
 ```
 
-Các thuộc tính `app.redis.*` phải được khai báo trong cấu hình ngoài hoặc biến môi trường. Ví dụ giả định Redis hỗ trợ TLS và ACL user đã được tạo. Nếu Redis không dùng ACL username, bỏ `setUsername`; nếu không bật TLS, bỏ phần `.useSsl().and()` và chỉ dùng cấu hình plaintext trong mạng được bảo vệ phù hợp. Tên package và các tùy chọn builder có thể thay đổi theo phiên bản Spring Data Redis/Lettuce, vì vậy cần đối chiếu với dependency thực tế.
+The `app.redis.*` properties must be declared in external configuration or environment variables. The example assumes Redis supports TLS and the ACL user has already been created. If Redis does not use an ACL username, omit `setUsername`; if TLS is not enabled, omit `.useSsl().and()` and only use a plaintext configuration inside an appropriately protected network. Package names and builder options may vary across Spring Data Redis/Lettuce versions, so verify against your actual dependencies.
 
-Khi tự khai báo `RedisConnectionFactory`, thường nên tắt hoặc loại bỏ cấu hình auto-configuration trùng lặp theo cách phù hợp với ứng dụng. Chỉ nên có một factory chính mà Spring Session repository sử dụng, trừ khi ứng dụng chủ động quản lý nhiều Redis deployment với qualifier và repository riêng.
+When declaring `RedisConnectionFactory` manually, you should typically disable or exclude duplicate auto-configuration as appropriate for the application. There should be only one primary factory used by the Spring Session repository, unless the application intentionally manages multiple Redis deployments with distinct qualifiers and repositories.
 
-## 4. Cấu hình xác thực: AUTH và Redis ACL
+## 4. Configuring Authentication: AUTH and Redis ACL
 
-Redis có thể chạy không yêu cầu xác thực trong môi trường phát triển cô lập, nhưng hệ thống triển khai thật nên dùng tài khoản riêng cho ứng dụng. Cần phân biệt hai cách xác thực thường gặp:
+Redis can run without authentication in isolated development environments, but real deployments should use a dedicated account for the application. Distinguish between two common authentication modes:
 
-- **Password-only AUTH:** client gửi mật khẩu cho user mặc định. Đây là mô hình cũ hoặc đơn giản.
-- **ACL username/password:** client gửi cả username và password. Redis ACL cho phép tạo user riêng và giới hạn command, key pattern hoặc channel mà user được phép truy cập.
+- **Password-only AUTH:** The client sends a password for the default user. This is the legacy or simpler model.
+- **ACL username/password:** The client sends both username and password. Redis ACL allows creating dedicated users and restricting which commands, key patterns, or channels a user may access.
 
-Với Spring Data Redis, `RedisStandaloneConfiguration` hỗ trợ đặt username và password. Trong cấu hình Boot, các thuộc tính `username` và `password` được bind vào cấu hình client. Ví dụ cấu hình cho tài khoản ACL riêng:
+With Spring Data Redis, `RedisStandaloneConfiguration` supports setting both username and password. In Boot configuration, the `username` and `password` properties are bound into the client configuration. Example configuration for a dedicated ACL account:
 
 ```yaml
 spring:
@@ -134,23 +134,23 @@ spring:
       password: ${REDIS_SESSION_PASSWORD}
 ```
 
-Tài khoản `spring-session-app` cần được cấp quyền cho các lệnh và key pattern mà Spring Session Redis repository thực sự sử dụng. Không nên tự giới hạn quyền theo phỏng đoán rồi triển khai trực tiếp; hãy kiểm tra command/key access của phiên bản repository, chạy integration test và quan sát lỗi `NOPERM` nếu có.
+The `spring-session-app` account needs permissions for the commands and key patterns that the Spring Session Redis repository actually uses. Do not restrict permissions by guesswork and deploy directly; check the command/key access required by your repository version, run integration tests, and watch for any `NOPERM` errors.
 
-Nguyên tắc quản lý credentials:
+Credential management principles:
 
-1. Tạo một user riêng cho từng ứng dụng hoặc nhóm dịch vụ có cùng ranh giới tin cậy.
-2. Chỉ cấp quyền cần thiết cho các thao tác session; không cấp `allcommands` hoặc `allkeys` nếu không cần.
-3. Lưu password trong secret manager hoặc hệ thống quản lý secrets của nền tảng triển khai.
-4. Luân chuyển password có kế hoạch, bảo đảm mọi instance nhận cấu hình mới trước khi thu hồi credential cũ.
-5. Không đặt password trong command line, log startup, exception message hoặc file cấu hình được commit.
+1. Create a separate user for each application or group of services sharing the same trust boundary.
+2. Grant only the permissions required for session operations; do not grant `allcommands` or `allkeys` unless needed.
+3. Store passwords in a secret manager or the deployment platform's secrets management system.
+4. Plan password rotations, ensuring all instances receive the new configuration before revoking old credentials.
+5. Never place passwords on the command line, in startup logs, in exception messages, or in committed configuration files.
 
-Nếu Redis không xác thực thành công, client có thể nhận lỗi `NOAUTH` hoặc `WRONGPASS`. Nếu username ACL không đúng hoặc thiếu quyền, lỗi có thể là `WRONGPASS` hoặc `NOPERM`. Cần phân biệt lỗi xác thực với lỗi mạng và lỗi TLS để xử lý đúng lớp.
+If Redis authentication fails, the client may receive `NOAUTH` or `WRONGPASS` errors. If the ACL username is wrong or lacks permissions, the error may be `WRONGPASS` or `NOPERM`. Distinguish authentication errors from network and TLS errors so you fix the right layer.
 
-## 5. TLS bảo vệ kết nối Redis
+## 5. Protecting Redis Connections with TLS
 
-TLS mã hóa dữ liệu trên đường truyền giữa ứng dụng và Redis, đồng thời có thể xác thực danh tính máy chủ bằng chứng thư. Khi bật TLS, client phải kết nối tới cổng TLS của Redis hoặc endpoint TLS do dịch vụ Redis quản lý cung cấp. Không thể chỉ bật `ssl.enabled` rồi tiếp tục kết nối tới một endpoint plaintext.
+TLS encrypts data in transit between the application and Redis, and can verify server identity via certificates. When TLS is enabled, the client must connect to Redis's TLS port or the TLS endpoint provided by the managed Redis service. You cannot simply enable `ssl.enabled` and keep connecting to a plaintext endpoint.
 
-Với Spring Boot, cấu hình thường có dạng:
+With Spring Boot, the configuration typically looks like:
 
 ```yaml
 spring:
@@ -164,34 +164,34 @@ spring:
         enabled: true
 ```
 
-Port `6380` chỉ là ví dụ; dùng port/hostname TLS do nhà cung cấp hoặc quản trị viên Redis cấp. Cổng Redis mặc định `6379` thường được dùng cho plaintext nhưng có thể được cấu hình TLS riêng. Không suy đoán port dựa trên môi trường.
+Port `6380` is only an example; use the TLS port/hostname provided by your Redis provider or administrator. The default Redis port `6379` is typically used for plaintext, though it can be configured specifically for TLS. Do not guess the port based on the environment.
 
-### 5.1. Trust certificate và xác thực hostname
+### 5.1. Trusting Certificates and Hostname Verification
 
-Khi Redis dùng chứng thư được CA nội bộ ký, JVM/client phải tin CA đó. Có thể cấu hình truststore của JVM khi khởi động ứng dụng, hoặc cấu hình SSL context/SSL bundle theo khả năng của Spring Boot và Lettuce phiên bản đang dùng. Không tắt xác minh chứng thư để né lỗi trust.
+When Redis uses certificates signed by an internal CA, the JVM/client must trust that CA. You can configure the JVM truststore at startup, or configure an SSL context/SSL bundle as supported by the Spring Boot and Lettuce versions in use. Never disable certificate verification to bypass trust errors.
 
-Client cần kiểm tra chứng thư phù hợp với hostname mà nó kết nối. Nếu certificate không chứa hostname endpoint hoặc CA chưa được tin cậy, TLS handshake có thể thất bại. Dùng hostname chuẩn do hạ tầng cấp, phân phối CA certificate qua kênh tin cậy và cập nhật truststore an toàn.
+The client must validate that the certificate matches the hostname it connects to. If the certificate does not include the endpoint hostname or the CA is not trusted, the TLS handshake may fail. Use the canonical hostname provided by infrastructure, distribute the CA certificate through a trusted channel, and update the truststore securely.
 
 ### 5.2. Mutual TLS (mTLS)
 
-Một số deployment yêu cầu client certificate ngoài việc xác minh certificate của server. Đây là mutual TLS: Redis xác minh chứng thư client và client xác minh chứng thư server. Khi dùng mTLS, ứng dụng cần có private key và certificate client trong keystore/SSL context phù hợp, đồng thời Redis phải được cấu hình tin CA phát hành client certificate.
+Some deployments require a client certificate in addition to verifying the server certificate. This is mutual TLS: Redis verifies the client certificate and the client verifies the server certificate. When using mTLS, the application needs a client private key and certificate in an appropriate keystore/SSL context, and Redis must be configured to trust the CA issuing the client certificate.
 
-Không lưu private key hoặc keystore password trong source code. Dùng secret manager hoặc volume/keystore được bảo vệ, giới hạn quyền đọc và có kế hoạch thay chứng thư trước khi hết hạn. Cách cấu hình mTLS cụ thể phụ thuộc Lettuce, Netty và phiên bản Spring Data Redis; cần kiểm thử bằng endpoint TLS thật.
+Do not store private keys or keystore passwords in source code. Use a secret manager or a protected volume/keystore, restrict read permissions, and plan certificate renewal before expiration. Exact mTLS configuration depends on Lettuce, Netty, and the Spring Data Redis version; test against a real TLS endpoint.
 
-### 5.3. TLS không thay thế xác thực Redis
+### 5.3. TLS Does Not Replace Redis Authentication
 
-TLS bảo vệ đường truyền và xác minh endpoint theo cấu hình chứng thư. Nó không tự cấp quyền đọc/ghi Redis. Vẫn cần AUTH hoặc ACL nếu deployment yêu cầu. Ngược lại, AUTH gửi credentials qua kết nối plaintext có thể làm lộ mật khẩu trên mạng; vì vậy nên dùng TLS khi credentials đi qua mạng không hoàn toàn tin cậy.
+TLS protects the transport layer and verifies the endpoint according to certificate configuration. It does not automatically grant Redis read/write permissions. AUTH or ACL is still required if the deployment enforces it. Conversely, sending AUTH credentials over a plaintext connection can expose passwords on the network; therefore, use TLS whenever credentials traverse untrusted networks.
 
-## 6. Timeout, DNS và quản lý kết nối
+## 6. Timeouts, DNS, and Connection Management
 
-Kết nối Redis có nhiều khoảng thời gian cần cấu hình riêng:
+Redis connections involve several distinct timeout durations to configure separately:
 
-- **Connect timeout:** giới hạn thời gian thiết lập kết nối TCP/TLS tới Redis.
-- **Command timeout:** giới hạn thời gian chờ một lệnh Redis hoàn tất ở client.
-- **Socket/network timeout:** phụ thuộc client và cấu hình hạ tầng, ảnh hưởng việc phát hiện kết nối bị treo.
-- **Shutdown timeout:** thời gian client chờ đóng tài nguyên khi ứng dụng dừng.
+- **Connect timeout:** Limits the time to establish a TCP/TLS connection to Redis.
+- **Command timeout:** Limits how long the client waits for a Redis command to complete.
+- **Socket/network timeout:** Depends on the client and infrastructure configuration; affects detection of hung connections.
+- **Shutdown timeout:** The time the client waits to close resources when the application stops.
 
-Ví dụ Boot:
+Boot example:
 
 ```yaml
 spring:
@@ -201,11 +201,11 @@ spring:
       timeout: 2s
 ```
 
-Giá trị phù hợp phụ thuộc độ trễ mạng, tải Redis và yêu cầu request. Timeout quá ngắn gây lỗi giả khi có spike; timeout quá dài làm thread/request giữ tài nguyên lâu khi Redis mất kết nối. Hãy đặt timeout dựa trên latency thực tế và ngân sách thời gian của request.
+Appropriate values depend on network latency, Redis load, and request requirements. Timeouts that are too short cause false failures during spikes; timeouts that are too long keep threads/requests holding resources when Redis loses connectivity. Set timeouts based on measured latency and the request time budget.
 
-`RedisConnectionFactory` quản lý vòng đời kết nối theo client. Với Lettuce, kết nối native có thể được chia sẻ cho các thao tác thông thường tùy cấu hình; không nên mặc định rằng mỗi lệnh luôn tạo một TCP connection mới. Cũng không nên giữ một `RedisConnection` được lấy thủ công trong field singleton rồi dùng mãi. Hãy để template/repository quản lý việc lấy và đóng kết nối theo đúng abstraction.
+`RedisConnectionFactory` manages connection lifecycles according to the client. With Lettuce, a native connection may be shared across normal operations depending on configuration; do not assume every command always opens a new TCP connection. Likewise, do not store a manually obtained `RedisConnection` in a singleton field and reuse it indefinitely. Let templates/repositories manage acquiring and closing connections through the proper abstraction.
 
-Nếu cần lấy kết nối trực tiếp cho một thao tác đặc biệt, đóng connection trong `finally` hoặc dùng try-with-resources nếu API/implementation hỗ trợ `AutoCloseable`:
+If you need to acquire a connection directly for a special operation, close the connection in a `finally` block or use try-with-resources if the API/implementation supports `AutoCloseable`:
 
 ```java
 try (RedisConnection connection = connectionFactory.getConnection()) {
@@ -213,25 +213,25 @@ try (RedisConnection connection = connectionFactory.getConnection()) {
 }
 ```
 
-Đoạn code chỉ minh họa vòng đời một connection đồng bộ; không dùng thao tác này cho từng request session vì Spring Session đã quản lý persistence. Với Lettuce, đóng wrapper connection trả tài nguyên theo chính sách của factory, không nhất thiết đóng socket native được chia sẻ.
+This snippet only illustrates the lifecycle of a synchronous connection; do not perform this manually for each session request since Spring Session already manages persistence. With Lettuce, closing the connection wrapper releases resources according to the factory's policy and does not necessarily close the shared native socket.
 
-### 6.1. Connection pool
+### 6.1. Connection Pooling
 
-Connection pool có thể hữu ích khi workload cần nhiều connection độc lập, nhưng không phải cứ dùng Redis là phải bật pool. Lettuce có mô hình kết nối và multiplexing riêng; pooling thường cần cấu hình và dependency bổ sung, chẳng hạn Commons Pool. Trước khi bật pool, đo số connection, latency, concurrency và đặc điểm command (đặc biệt blocking command).
+Connection pooling can be useful when a workload requires many independent connections, but you do not have to enable pooling just because you use Redis. Lettuce has its own connection and multiplexing model; pooling typically requires extra configuration and dependencies, such as Commons Pool. Before enabling pooling, measure connection count, latency, concurrency, and command characteristics (especially blocking commands).
 
-Pool quá nhỏ có thể gây chờ lấy connection; pool quá lớn làm tăng số kết nối và tải lên Redis. Giám sát active/idle connection, borrow wait time, timeout và số connection phía server. Chỉ cấu hình pool sau khi có số liệu hoặc yêu cầu rõ ràng.
+A pool that is too small causes threads to wait for connections; a pool that is too large increases connection count and load on Redis. Monitor active/idle connections, borrow wait time, timeouts, and server-side connection counts. Only configure pooling once you have supporting metrics or a clear requirement.
 
-## 7. Standalone, Sentinel và Cluster
+## 7. Standalone, Sentinel, and Cluster
 
-`RedisConnectionFactory` có thể cấu hình các kiểu deployment khác nhau:
+`RedisConnectionFactory` can be configured for different deployment topologies:
 
-| Kiểu triển khai | Cấu hình chính | Khi phù hợp |
+| Deployment Type | Main Configuration | When Appropriate |
 |---|---|---|
-| Standalone | Host và port của một Redis node | Phát triển, kiểm thử hoặc deployment đơn giản có cơ chế HA bên ngoài |
-| Sentinel | Tên master và danh sách Sentinel nodes | Cần phát hiện master mới khi failover trong Redis Sentinel |
-| Cluster | Danh sách cluster nodes | Cần sharding và phân phối dữ liệu trên nhiều Redis node |
+| Standalone | Host and port of a single Redis node | Development, testing, or simple deployments with external HA mechanisms |
+| Sentinel | Master name and list of Sentinel nodes | When automatic discovery of a new master during Redis Sentinel failover is needed |
+| Cluster | List of cluster nodes | When sharding and distributing data across multiple Redis nodes is needed |
 
-Ví dụ Sentinel trong Boot:
+Sentinel example in Boot:
 
 ```yaml
 spring:
@@ -247,7 +247,7 @@ spring:
           - redis-sentinel-3.internal:26379
 ```
 
-Ví dụ Cluster:
+Cluster example:
 
 ```yaml
 spring:
@@ -262,49 +262,49 @@ spring:
           - redis-node-3.internal:6379
 ```
 
-Các ví dụ tập trung vào cấu trúc endpoint; cấu hình xác thực riêng cho Sentinel hoặc node, TLS, topology refresh và các tùy chọn khác có thể cần bổ sung theo deployment. Redis Cluster có quy tắc hash slot và giới hạn đối với multi-key operation; cần xác nhận các key session mà Spring Session sử dụng tương thích với cách repository triển khai. Không giả định mọi lệnh hoặc transaction hoạt động giống standalone.
+These examples focus on endpoint structure; separate authentication settings for Sentinel or nodes, TLS, topology refresh, and other options may need to be added depending on the deployment. Redis Cluster enforces hash slot rules and restrictions on multi-key operations; confirm that the session keys used by Spring Session are compatible with how the repository implements them. Do not assume all commands or transactions behave identically to standalone mode.
 
-Khi chuyển từ standalone sang Sentinel/Cluster, mọi instance Spring Session cần được cập nhật cấu hình thống nhất. Không trộn factory trỏ tới các Redis deployment khác nhau nếu chúng phải chia sẻ cùng session.
+When migrating from standalone to Sentinel/Cluster, all Spring Session instances must have their configurations updated consistently. Do not mix factories pointing to different Redis deployments if they are expected to share sessions.
 
-## 8. Kết nối factory với Spring Session
+## 8. Connecting the Factory to Spring Session
 
-Khi `@EnableRedisHttpSession` được kích hoạt, Spring Session tạo repository Redis và sử dụng `RedisConnectionFactory` trong Spring context. Nếu ứng dụng Boot auto-configure factory, repository sẽ sử dụng factory đó. Nếu ứng dụng tự tạo factory, cần bảo đảm bean có thể được inject đúng và không có nhiều candidate gây mơ hồ.
+When `@EnableRedisHttpSession` is enabled, Spring Session creates a Redis repository and uses the `RedisConnectionFactory` in the Spring context. If the Boot application auto-configures the factory, the repository uses that factory. If the application creates the factory manually, ensure the bean can be injected cleanly without multiple ambiguous candidates.
 
-Ví dụ cấu hình tối thiểu theo hướng Boot auto-configuration:
+Minimal configuration example following Boot auto-configuration:
 
 ```java
 @Configuration
 @EnableRedisHttpSession(maxInactiveIntervalInSeconds = 1800)
 public class SessionConfiguration {
-    // RedisConnectionFactory được Spring Boot cung cấp từ application.yml.
+    // RedisConnectionFactory is provided by Spring Boot from application.yml.
 }
 ```
 
-Ứng dụng không cần tự tạo `RedisTemplate` chỉ để Spring Session hoạt động. Repository session dùng factory theo cơ chế tích hợp riêng. `RedisTemplate` có thể hữu ích cho dữ liệu Redis khác của ứng dụng, nhưng không nên dùng để tự ghi đè cấu trúc key session mà Spring Session quản lý.
+The application does not need to create a `RedisTemplate` solely for Spring Session to work. The session repository uses the factory via its own built-in integration. `RedisTemplate` can be useful for other application data in Redis, but it should not be used to manually overwrite the session key structure managed by Spring Session.
 
-Trong nhiều instance:
+Across multiple instances:
 
-- Mỗi instance có cấu hình host, port, username, password và TLS tương thích.
-- Mỗi instance kết nối cùng Redis deployment hoặc cùng topology Sentinel/Cluster.
-- Tài khoản ACL được cấp quyền phù hợp trên toàn bộ node liên quan.
-- Mọi instance dùng phiên bản Spring Session và serializer tương thích.
-- Việc luân chuyển credential/certificate được triển khai đồng bộ để tránh chỉ một phần instance kết nối được.
+- Every instance has compatible host, port, username, password, and TLS settings.
+- Every instance connects to the same Redis deployment or the same Sentinel/Cluster topology.
+- The ACL account has appropriate permissions across all relevant nodes.
+- All instances use compatible Spring Session versions and serializers.
+- Credential/certificate rotations are rolled out in sync so no subset of instances loses connectivity.
 
-## 9. Kiểm tra kết nối và xác thực
+## 9. Verifying Connectivity and Authentication
 
-Không nên đợi request người dùng đầu tiên mới phát hiện Redis không truy cập được. Có thể kiểm tra cấu hình bằng health indicator của Spring Boot Actuator nếu dependency và health contributor phù hợp được bật. Health check nên phân biệt Redis unreachable, authentication failure và TLS handshake failure.
+Do not wait for the first user request to discover that Redis is unreachable. You can verify the configuration using Spring Boot Actuator's health indicator when the appropriate dependency and health contributor are enabled. Health checks should distinguish between Redis being unreachable, authentication failures, and TLS handshake failures.
 
-Một bài kiểm tra tích hợp có thể thực hiện các bước:
+An integration test can follow these steps:
 
-1. Khởi động ứng dụng với endpoint Redis, credentials và TLS giống môi trường mục tiêu.
-2. Xác nhận Spring context tạo được `RedisConnectionFactory` và Spring Session repository.
-3. Thực hiện thao tác Redis đơn giản trong test hoặc dùng health indicator để kiểm tra ping.
-4. Tạo session qua một request, ghi một thuộc tính và gửi request tiếp theo với cùng cookie.
-5. Xác nhận session được đọc lại sau khi request đi tới instance khác.
-6. Kiểm tra log và metrics không chứa password hoặc session ID.
-7. Thử credential sai, CA không tin cậy hoặc hostname không khớp trong môi trường kiểm thử để xác nhận lỗi được phát hiện rõ ràng.
+1. Start the application with the Redis endpoint, credentials, and TLS matching the target environment.
+2. Confirm the Spring context creates `RedisConnectionFactory` and the Spring Session repository.
+3. Run a simple Redis operation in the test or use the health indicator to verify ping.
+4. Create a session via one request, write an attribute, and send a subsequent request with the same cookie.
+5. Confirm the session is read back when the request hits another instance.
+6. Verify that logs and metrics do not contain passwords or session IDs.
+7. Test wrong credentials, an untrusted CA, or a mismatched hostname in a test environment to confirm errors are surfaced clearly.
 
-Ví dụ kiểm tra ping thủ công chỉ dùng trong test hoặc diagnostic endpoint được bảo vệ:
+Example of a manual ping check for tests or protected diagnostic endpoints only:
 
 ```java
 public String pingRedis(RedisConnectionFactory factory) {
@@ -314,64 +314,64 @@ public String pingRedis(RedisConnectionFactory factory) {
 }
 ```
 
-Không công khai endpoint diagnostic cho người dùng không xác thực vì nó có thể tiết lộ thông tin hạ tầng. Health endpoint công khai nên trả trạng thái tối thiểu, không trả host, username, certificate path hoặc chi tiết lỗi nội bộ.
+Do not expose diagnostic endpoints to unauthenticated users because they can leak infrastructure details. Public health endpoints should return minimal status information, without exposing hosts, usernames, certificate paths, or internal error details.
 
-## 10. Phân loại lỗi kết nối
+## 10. Classifying Connection Errors
 
-| Triệu chứng | Lớp có thể gặp lỗi | Việc cần kiểm tra |
+| Symptom | Likely Failure Layer | What to Check |
 |---|---|---|
-| `Connection refused` | TCP hoặc Redis listener | Host, port, service đang chạy, firewall và network policy |
-| `UnknownHostException` | DNS | Tên host, DNS nội bộ, service discovery và search domain |
-| Timeout khi kết nối | TCP/TLS hoặc mạng | Connect timeout, route, firewall, Redis load và pool |
-| `NOAUTH` / `WRONGPASS` | Xác thực | Password, username ACL, secret version và user mặc định |
-| `NOPERM` | Redis ACL | Command/key pattern mà Spring Session repository cần |
-| TLS handshake failure | TLS | Cổng TLS, CA trust, certificate expiry, hostname và protocol |
-| Hostname verification failure | Xác minh server identity | Host kết nối có khớp SAN trong certificate không |
-| Session không chia sẻ giữa instance | Cấu hình ứng dụng/repository | Hai instance có cùng Redis, prefix, database index, serializer và credentials không |
-| Nhiều connection hoặc pool wait | Quản lý kết nối/tải | Pool size, leak connection, blocking command và workload |
+| `Connection refused` | TCP or Redis listener | Host, port, running service, firewall, and network policy |
+| `UnknownHostException` | DNS | Hostname, internal DNS, service discovery, and search domain |
+| Timeout on connect | TCP/TLS or network | Connect timeout, routing, firewall, Redis load, and pool |
+| `NOAUTH` / `WRONGPASS` | Authentication | Password, ACL username, secret version, and default user |
+| `NOPERM` | Redis ACL | Commands/key patterns required by the Spring Session repository |
+| TLS handshake failure | TLS | TLS port, CA trust, certificate expiry, hostname, and protocol |
+| Hostname verification failure | Server identity check | Whether the connected host matches the SAN in the certificate |
+| Sessions not shared across instances | Application/repository config | Whether instances share the same Redis, prefix, database index, serializer, and credentials |
+| High connection count or pool wait | Connection management/load | Pool size, connection leaks, blocking commands, and workload |
 
-Không xử lý mọi lỗi Redis bằng cách retry vô hạn. Retry quá dày có thể khuếch đại sự cố và làm Redis quá tải. Dùng retry có giới hạn, backoff, circuit breaker nếu phù hợp và trả lỗi dịch vụ rõ ràng. Với thao tác session, cân nhắc ảnh hưởng tới đăng nhập và request đang xử lý khi repository tạm thời không sẵn sàng.
+Do not handle every Redis error with unbounded retries. Aggressive retries can amplify an incident and overload Redis. Use bounded retries, backoff, and circuit breakers where appropriate, and return clear service errors. For session operations, consider the impact on logins and in-flight requests when the repository is temporarily unavailable.
 
-## 11. Bảo mật vận hành và luân chuyển credentials
+## 11. Operational Security and Credential Rotation
 
-Redis session store chứa dữ liệu có thể gắn với danh tính đã xác thực. Bảo vệ Redis quan trọng như bảo vệ session cookie:
+A Redis session store holds data that can be tied to authenticated identities. Securing Redis is just as important as securing session cookies:
 
-- Đặt Redis trong private network; không mở port công khai nếu không có yêu cầu và kiểm soát tương ứng.
-- Bật AUTH/ACL, tạo user riêng và giới hạn quyền theo nhu cầu repository.
-- Dùng TLS cho kết nối qua mạng không hoàn toàn tin cậy; xác minh certificate thay vì bỏ qua kiểm tra.
-- Bảo vệ secret và private key bằng secret manager, file permission hoặc workload identity phù hợp.
-- Không ghi connection URI có password vào log, metric label hoặc exception trả về client.
-- Giới hạn quyền quản trị Redis và tách user ứng dụng khỏi user vận hành.
-- Theo dõi certificate expiry, password rotation, connection failures và ACL errors.
+- Place Redis on a private network; do not open public ports without strict requirements and corresponding controls.
+- Enable AUTH/ACL, create dedicated users, and restrict permissions to repository needs.
+- Use TLS for connections over untrusted networks; verify certificates rather than skipping validation.
+- Protect secrets and private keys with a secret manager, file permissions, or appropriate workload identity.
+- Never write connection URIs containing passwords to logs, metric labels, or client-facing exceptions.
+- Restrict Redis administrative privileges and separate application users from operational users.
+- Monitor certificate expiry, password rotations, connection failures, and ACL errors.
 
-Khi đổi password hoặc certificate, có thể dùng quy trình chuyển tiếp: tạo credential/certificate mới, cập nhật secret cho các instance, triển khai hoặc reload theo cơ chế hỗ trợ, xác nhận toàn bộ instance kết nối thành công rồi mới thu hồi credential cũ. Nếu thu hồi trước khi tất cả instance cập nhật, một số instance có thể mất khả năng đọc/ghi session và người dùng bị lỗi xác thực.
+When rotating passwords or certificates, use a staged transition process: create the new credential/certificate, update the secret for instances, deploy or reload via supported mechanisms, verify all instances connect successfully, and only then revoke the old credential. Revoking before all instances have updated can leave some instances unable to read/write sessions, causing authentication failures for users.
 
-## 12. Lỗi thường gặp và cách khắc phục
+## 12. Common Mistakes and Fixes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | How to Fix |
 |---|---|---|
-| Khai báo hai `RedisConnectionFactory` không rõ factory chính | Repository có thể inject nhầm hoặc Spring báo ambiguous bean | Chỉ tạo một factory chính hoặc dùng qualifier rõ ràng |
-| Cấu hình sai prefix Boot | Host/password/SSL không được bind như mong muốn | Kiểm tra phiên bản Boot: `spring.data.redis` hay `spring.redis` |
-| Bật TLS nhưng dùng cổng plaintext | Handshake thất bại hoặc kết nối bị đóng | Dùng đúng TLS endpoint/port được cấp |
-| Tắt certificate verification | Mở đường cho giả mạo endpoint | Cấu hình truststore/CA và hostname đúng |
-| Dùng user ACL thiếu quyền | Lỗi `NOPERM` khi Spring Session thao tác | Kiểm tra command/key pattern và cấp quyền tối thiểu cần thiết |
-| Ghi password trực tiếp vào YAML commit | Lộ credential trong lịch sử source control | Dùng environment variable hoặc secret manager |
-| Tự tạo connection rồi không đóng | Tài nguyên bị giữ, cạn pool hoặc tăng connection count | Dùng template/repository hoặc đóng connection đúng vòng đời |
-| Bật pool quá lớn | Redis chịu quá nhiều kết nối và tài nguyên tăng | Đo workload và cấu hình pool theo số liệu |
-| Các instance trỏ Redis khác nhau | Session không được chia sẻ hoặc trạng thái không nhất quán | Đồng bộ endpoint, topology, database và prefix |
+| Declaring two `RedisConnectionFactory` beans without marking a primary | Repository may inject the wrong bean or Spring fails with ambiguous bean | Create only one primary factory or use explicit qualifiers |
+| Using the wrong Boot property prefix | Host/password/SSL does not bind as expected | Check Boot version: `spring.data.redis` vs `spring.redis` |
+| Enabling TLS while using a plaintext port | Handshake fails or connection closes | Use the assigned TLS endpoint/port |
+| Disabling certificate verification | Opens the door to endpoint spoofing | Configure truststore/CA and hostname properly |
+| Using an ACL user with insufficient permissions | `NOPERM` errors during Spring Session operations | Check required commands/key patterns and grant least-privilege access |
+| Committing passwords directly into YAML | Credential leaked in source control history | Use environment variables or a secret manager |
+| Manually acquiring connections without closing them | Resources leaked, pool exhausted, or rising connection counts | Use templates/repositories or close connections properly |
+| Configuring an oversized pool | Redis faces excessive connections and higher resource usage | Measure workload and size the pool based on data |
+| Instances pointing to different Redis deployments | Sessions are not shared or state becomes inconsistent | Synchronize endpoint, topology, database, and prefix |
 
-## 13. Quy trình cấu hình Redis cho Spring Session
+## 13. Checklist for Configuring Redis for Spring Session
 
-Khi đưa Redis vào làm session store, thực hiện theo trình tự:
+When introducing Redis as a session store, follow this sequence:
 
-1. Xác định kiểu deployment: standalone, Sentinel hay Cluster; lấy hostname và port chính xác từ hạ tầng.
-2. Chọn client phù hợp, thường dùng Lettuce theo cấu hình Boot mặc định nếu không có lý do chọn client khác.
-3. Cấu hình `RedisConnectionFactory` qua Boot properties hoặc tạo một factory thủ công có chủ đích.
-4. Cấu hình AUTH hoặc ACL user riêng, cấp quyền tối thiểu và lấy password từ secret manager.
-5. Bật TLS khi cần, cấu hình trust CA và hostname verification; dùng mTLS nếu hạ tầng yêu cầu.
-6. Đặt connect timeout, command timeout và chỉ bật pool khi có số liệu chứng minh cần thiết.
-7. Kết nối factory với `@EnableRedisHttpSession` và xác nhận repository dùng đúng bean.
-8. Kiểm thử ping, tạo/đọc session, lỗi credentials, TLS và truy cập qua nhiều instance.
-9. Giám sát kết nối, latency, pool, lỗi ACL, certificate expiry và quá trình luân chuyển secret.
+1. Identify the deployment type: standalone, Sentinel, or Cluster; obtain the exact hostname and port from infrastructure.
+2. Choose an appropriate client, typically Lettuce via Boot defaults unless there is a reason to pick another client.
+3. Configure `RedisConnectionFactory` via Boot properties or create a single factory manually on purpose.
+4. Configure AUTH or a dedicated ACL user, grant least-privilege permissions, and retrieve the password from a secret manager.
+5. Enable TLS when needed, configure CA trust and hostname verification; use mTLS if infrastructure requires it.
+6. Set connect timeout, command timeout, and enable pooling only when data proves it is needed.
+7. Wire the factory with `@EnableRedisHttpSession` and verify the repository uses the expected bean.
+8. Test ping, session creation/reading, invalid credentials, TLS, and access across multiple instances.
+9. Monitor connections, latency, pool metrics, ACL errors, certificate expiry, and secret rotations.
 
-`RedisConnectionFactory` là điểm nối giữa Spring Session và Redis. Cấu hình đúng endpoint, client, xác thực và TLS giúp repository lưu session ổn định; quản lý timeout, quyền ACL, chứng thư và vòng đời kết nối giúp hệ thống tiếp tục hoạt động an toàn khi chạy nhiều instance và khi hạ tầng Redis có thay đổi.
+`RedisConnectionFactory` is the bridge between Spring Session and Redis. Properly configuring endpoints, clients, authentication, and TLS enables the repository to store sessions reliably; managing timeouts, ACL permissions, certificates, and connection lifecycles keeps the system operating safely across multiple instances and Redis infrastructure changes.

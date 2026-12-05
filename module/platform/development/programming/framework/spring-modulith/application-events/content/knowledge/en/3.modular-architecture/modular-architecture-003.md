@@ -1,59 +1,59 @@
-# API công khai của module trong Spring Modulith
+# Module Public APIs in Spring Modulith
 
-Trong kiến trúc **modular monolith**, các module cùng chạy trong một ứng dụng Spring Boot nhưng vẫn cần ranh giới rõ ràng. Mỗi module sở hữu nghiệp vụ, dữ liệu và cách triển khai riêng; phần còn lại của hệ thống chỉ nên tiếp xúc với **API công khai** mà module chủ động cung cấp. Đây là một nguyên tắc cốt lõi khi tổ chức giao tiếp bằng **application events** trong Spring Modulith: module đặt hàng có thể thông báo “đơn hàng đã được tạo” mà không cần cho module thông báo truy cập service, repository hoặc entity nội bộ.
+In a **modular monolith** architecture, modules run together inside a single Spring Boot application yet still need clear boundaries. Each module owns its business logic, data, and implementation; the rest of the system should only interact with the **public API** that the module deliberately exposes. This is a core principle when organizing communication with **application events** in Spring Modulith: the ordering module can announce "an order has been created" without letting the notification module access its internal services, repositories, or entities.
 
-Trong chương **Kiến trúc theo module** của `SPRING_MODULITH_APPLICATION_EVENTS`, bài học này tập trung vào cách xác định, công bố và bảo vệ API module. Các ví dụ dùng publisher, listener, xử lý sau commit và kiểm tra ranh giới để làm nền cho việc bổ sung event publication registry, retry và quan sát quá trình giao sự kiện đáng tin cậy.
+In the **Modular Architecture** chapter of `SPRING_MODULITH_APPLICATION_EVENTS`, this lesson focuses on how to define, expose, and protect module APIs. The examples use publishers, listeners, post-commit processing, and boundary checks to lay the groundwork for adding the event publication registry, retries, and observability for reliable event delivery.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **public trong Java** với **API công khai theo ranh giới Spring Modulith**.
-- Giải thích quy ước module root package, package con nội bộ và named interface.
-- Thiết kế API theo mục đích: service/facade cho lời gọi trực tiếp, event contract cho giao tiếp bằng sự kiện.
-- Dùng `@NamedInterface` để công bố một phần API từ package con và `@ApplicationModule(allowedDependencies = ...)` để giới hạn phụ thuộc.
-- Thiết kế publisher và listener chỉ dựa trên hợp đồng được công bố, tránh lộ implementation.
-- Kiểm tra ranh giới module bằng `ApplicationModules.verify()` và nhận biết giới hạn của kiểm tra kiến trúc tĩnh.
+- Distinguish **Java `public`** from a **public API according to Spring Modulith boundaries**.
+- Explain the conventions for a module root package, internal subpackages, and named interfaces.
+- Design purpose-built APIs: services/facades for direct calls, and event contracts for event-based communication.
+- Use `@NamedInterface` to expose part of an API from a subpackage and `@ApplicationModule(allowedDependencies = ...)` to restrict dependencies.
+- Design publishers and listeners that rely only on exposed contracts, avoiding implementation leakage.
+- Verify module boundaries with `ApplicationModules.verify()` and recognize the limits of static architecture verification.
 
-## 2. API công khai của module là gì?
+## 2. What is a module's public API?
 
-**API công khai của module** là tập hợp các kiểu và hành vi mà module **cho phép module khác sử dụng như một hợp đồng ổn định**. API có thể bao gồm Java interface, facade, record/DTO, kiểu giá trị (value object), event hoặc một điểm mở rộng có chủ đích.
+A **module's public API** is the set of types and behaviors that a module **allows other modules to use as a stable contract**. An API can include Java interfaces, facades, records/DTOs, value objects, events, or intentional extension points.
 
-Ví dụ, hệ thống thương mại điện tử có ba module:
+For example, an e-commerce system has three modules:
 
-| Module | Sở hữu | Hợp đồng cần công bố |
+| Module | Owns | Contract to expose |
 | --- | --- | --- |
-| `ordering` | Đặt hàng, trạng thái đơn, lưu dữ liệu đơn hàng | `OrderFacade` để đặt hàng; `OrderPlaced` để thông báo đơn hàng đã tạo |
-| `notification` | Nội dung và phương thức gửi thông báo | Listener nhận `OrderPlaced`; không cần gọi repository đặt hàng |
-| `analytics` | Thống kê và báo cáo | Listener nhận `OrderPlaced`; không cần biết logic lưu đơn |
+| `ordering` | Ordering, order status, saving order data | `OrderFacade` to place orders; `OrderPlaced` to announce an order was created |
+| `notification` | Notification content and delivery methods | Listener receiving `OrderPlaced`; no need to call the ordering repository |
+| `analytics` | Statistics and reporting | Listener receiving `OrderPlaced`; no need to know order persistence logic |
 
-Sự khác biệt quan trọng:
+Important distinctions:
 
-- **Public ở cấp ngôn ngữ Java** (`public class`, `public record`, `public method`) xác định mã nguồn khác có thể truy cập về mặt cú pháp và classpath/module path.
-- **Public API ở cấp application module** xác định **kiến trúc cho phép** module khác phụ thuộc vào kiểu nào. Một class `public` nằm trong package nội bộ vẫn có thể bị coi là **implementation detail**.
-- **API công khai không nhất thiết là HTTP API**. Một Java interface hoặc event contract được các module trong cùng JVM sử dụng cũng là API của module.
+- **Java language-level `public`** (`public class`, `public record`, `public method`) determines what other code can access syntactically on the classpath/module path.
+- **Application-module-level public API** determines which types the **architecture permits** other modules to depend on. A `public` class located in an internal package may still be treated as an **implementation detail**.
+- **A public API is not necessarily an HTTP API.** A Java interface or event contract used by modules in the same JVM is also a module API.
 
-Spring Modulith giúp mô hình hóa và kiểm tra quy ước này. Với quy tắc module mặc định, **package gốc của application module** chính là bề mặt API công khai; các **subpackage** được xem là nội bộ, trừ khi được công bố rõ ràng qua **named interface**. Khi kiểm tra kiến trúc, Spring Modulith có thể phát hiện các module phụ thuộc vào kiểu nội bộ dù Java compiler cho phép import.
+Spring Modulith helps model and verify this convention. Under the default module rules, the **root package of an application module** serves as its public API surface; **subpackages** are considered internal unless explicitly exposed via a **named interface**. During architecture verification, Spring Modulith can detect modules depending on internal types even when the Java compiler permits the import.
 
-## 3. Phân chia package và ranh giới trách nhiệm
+## 3. Package layout and responsibility boundaries
 
-Giả sử class khởi động `ShopApplication` nằm trong package `com.example.shop` và các module được phát hiện theo cách bố trí mặc định từ các package con trực tiếp.
+Suppose the startup class `ShopApplication` resides in package `com.example.shop`, and modules are detected using the default layout from direct subpackages.
 
 ~~~text
 com.example.shop
 ├── ShopApplication.java
 ├── ordering/                      # Application module: ordering
-│   ├── OrderFacade.java           # API công khai ở root package
-│   ├── PlaceOrderRequest.java     # DTO công khai
+│   ├── OrderFacade.java           # Public API in root package
+│   ├── PlaceOrderRequest.java     # Public DTO
 │   ├── events/
 │   │   ├── package-info.java      # @NamedInterface("events")
-│   │   └── OrderPlaced.java       # Event contract được công bố
+│   │   └── OrderPlaced.java       # Exposed event contract
 │   └── internal/
-│       ├── OrderingService.java   # Chi tiết triển khai
-│       ├── OrderRepository.java   # Chi tiết persistence
-│       └── OrderEntity.java       # Entity nội bộ
+│       ├── OrderingService.java   # Implementation detail
+│       ├── OrderRepository.java   # Persistence detail
+│       └── OrderEntity.java       # Internal entity
 ├── notification/                  # Application module: notification
-│   ├── package-info.java          # Ràng buộc allowedDependencies
+│   ├── package-info.java          # allowedDependencies constraint
 │   └── internal/
 │       ├── OrderNotificationListener.java
 │       └── EmailSender.java
@@ -62,16 +62,16 @@ com.example.shop
         └── OrderAnalyticsListener.java
 ~~~
 
-Với cấu trúc này:
+With this structure:
 
-1. `ordering` công bố `OrderFacade` và `PlaceOrderRequest` ở root package.
-2. `ordering.events` là subpackage nhưng có thể được công bố thêm như một **named interface**.
-3. `ordering.internal` chứa implementation và dữ liệu mà consumer không nên truy cập.
-4. `notification` chỉ cần sự kiện `OrderPlaced`. Nếu module này không có nhu cầu gọi đặt hàng đồng bộ, có thể giới hạn nó chỉ được phụ thuộc vào interface `ordering::events`.
+1. `ordering` exposes `OrderFacade` and `PlaceOrderRequest` in its root package.
+2. `ordering.events` is a subpackage, yet can be additionally exposed as a **named interface**.
+3. `ordering.internal` holds implementations and data that consumers should not access.
+4. `notification` only needs the `OrderPlaced` event. If this module does not need to place orders synchronously, it can be restricted to depend only on the `ordering::events` interface.
 
-Tên `internal` giúp người phát triển nhận biết ý đồ, nhưng **quy tắc không dựa riêng vào chuỗi tên này**: trong mô hình Spring Modulith mặc định, các subpackage khác của module cũng được coi là nội bộ nếu không khai báo thành named interface. Ngoài ra, khả năng phát hiện module có thể được tùy biến; các ví dụ trong bài dựa trên cách sắp xếp module mặc định.
+The name `internal` signals intent to developers, but **the rule does not rely solely on that string**: in the default Spring Modulith model, other subpackages of a module are also considered internal unless declared as a named interface. Moreover, module detection can be customized; the examples in this lesson assume the default module layout.
 
-### Sơ đồ phụ thuộc mong muốn
+### Desired dependency diagram
 
 ~~~mermaid
 flowchart LR
@@ -86,11 +86,11 @@ flowchart LR
     A["analytics<br/>OrderAnalyticsListener"] --> EVENT
 ~~~
 
-Các mũi tên từ `notification` và `analytics` thể hiện **phụ thuộc mã nguồn vào hợp đồng sự kiện**. Ở chiều runtime, module `ordering` phát sự kiện và Spring chuyển cho các listener. `ordering` không import các listener, nên không có phụ thuộc mã nguồn ngược trở lại.
+The arrows from `notification` and `analytics` represent **source-code dependencies on the event contract**. At runtime, the `ordering` module publishes the event and Spring dispatches it to the listeners. `ordering` does not import the listeners, so there is no reverse source-code dependency.
 
-## 4. Root package: API mặc định của application module
+## 4. Root package: the default API of an application module
 
-Một facade giúp bên gọi yêu cầu hành động và nhận kết quả rõ ràng mà không biết chi tiết xử lý:
+A facade lets callers request an action and receive a clear result without knowing processing details:
 
 ~~~java
 // file: com/example/shop/ordering/OrderFacade.java
@@ -120,9 +120,9 @@ public record PlaceOrderRequest(
 }
 ~~~
 
-`OrderFacade` và `PlaceOrderRequest` nằm trực tiếp dưới `ordering` nên thuộc bề mặt API mặc định. `List.copyOf(...)` ngăn caller thay đổi danh sách sản phẩm thông qua tham chiếu truyền vào record, giúp hợp đồng dữ liệu dễ kiểm soát hơn.
+`OrderFacade` and `PlaceOrderRequest` reside directly under `ordering`, so they belong to the default API surface. `List.copyOf(...)` prevents callers from mutating the product list through the reference passed to the record, keeping the data contract easier to control.
 
-Implementation có thể nằm trong `ordering.internal`:
+The implementation can reside in `ordering.internal`:
 
 ~~~java
 // file: com/example/shop/ordering/internal/OrderingService.java
@@ -144,21 +144,21 @@ class OrderingService implements OrderFacade {
 
     @Override
     public UUID placeOrder(PlaceOrderRequest request) {
-        // Repository giả định của riêng module ordering.
+        // Hypothetical repository owned exclusively by the ordering module.
         return orders.createOrder(request);
     }
 }
 ~~~
 
-`OrderingService` có phạm vi truy cập package-private và nằm trong subpackage nội bộ. Module khác chỉ nên phụ thuộc vào `OrderFacade`; việc Spring inject bean theo interface không yêu cầu class implementation phải trở thành API của module.
+`OrderingService` has package-private visibility and resides in an internal subpackage. Other modules should depend only on `OrderFacade`; Spring injecting beans by interface does not require the implementation class to become part of the module's API.
 
-**Khi nào dùng facade?** Khi caller cần hành động ngay, phải biết kết quả trước khi tiếp tục hoặc cần một truy vấn đồng bộ. Ví dụ thao tác đặt hàng cần trả về ID mới tạo. Trong những trường hợp có thể phát đi một sự thật rồi để các module khác tự quyết định phản ứng, **event contract** thường phù hợp hơn.
+**When should you use a facade?** When the caller needs an immediate action, must know the outcome before proceeding, or needs a synchronous query. For example, placing an order needs to return the newly created ID. In cases where you can publish a fact and let other modules decide their reactions independently, an **event contract** is usually a better fit.
 
-## 5. Named interface: công bố có chọn lọc một subpackage
+## 5. Named interfaces: selectively exposing a subpackage
 
-Không phải hợp đồng công khai nào cũng cần nằm trong root package. Khi module có nhiều nhóm hợp đồng, gom chúng vào subpackage giúp code rõ mục đích hơn. Spring Modulith cho phép công bố một package con như một **named interface**.
+Not every public contract needs to live in the root package. When a module has multiple groups of contracts, grouping them into subpackages makes the code's intent clearer. Spring Modulith lets you expose a subpackage as a **named interface**.
 
-Ví dụ, đặt event contract ở `ordering.events`:
+For example, place the event contract in `ordering.events`:
 
 ~~~java
 // file: com/example/shop/ordering/events/OrderPlaced.java
@@ -180,13 +180,13 @@ public record OrderPlaced(
 package com.example.shop.ordering.events;
 ~~~
 
-Annotation `@NamedInterface("events")` khai báo package `ordering.events` là một nhóm hợp đồng được phép cho module khác tham chiếu. Vì vậy:
+The `@NamedInterface("events")` annotation declares the `ordering.events` package as a group of contracts permitted for other modules to reference. Consequently:
 
-- `ordering.events.OrderPlaced` được công bố qua interface có tên `events`.
-- `ordering.internal.OrderEntity` vẫn là kiểu nội bộ, dù có thể được khai báo `public` trong mã Java.
-- Consumer có thể được cấu hình phụ thuộc **chỉ** vào interface `events`, không cần truy cập mọi API của `ordering`.
+- `ordering.events.OrderPlaced` is exposed through the interface named `events`.
+- `ordering.internal.OrderEntity` remains an internal type, even if declared `public` in Java source code.
+- Consumers can be configured to depend **only** on the `events` interface without accessing all of `ordering`'s APIs.
 
-Giả sử `notification` không cần đặt hàng trực tiếp, mà chỉ phản ứng với event. Khai báo trên root package của module `notification`:
+Suppose `notification` does not need to place orders directly and only reacts to events. Declare this on the root package of the `notification` module:
 
 ~~~java
 // file: com/example/shop/notification/package-info.java
@@ -196,38 +196,38 @@ Giả sử `notification` không cần đặt hàng trực tiếp, mà chỉ ph�
 package com.example.shop.notification;
 ~~~
 
-Ý nghĩa cú pháp `ordering::events`:
+Meaning of the `ordering::events` syntax:
 
-| Thành phần | Ý nghĩa |
+| Part | Meaning |
 | --- | --- |
-| `ordering` | Tên application module mà `notification` được phép tham chiếu |
-| `::` | Dấu phân tách module và named interface |
-| `events` | Tên interface được định nghĩa bởi `@NamedInterface("events")` |
+| `ordering` | Name of the application module that `notification` is allowed to reference |
+| `::` | Separator between the module and the named interface |
+| `events` | Interface name defined by `@NamedInterface("events")` |
 
-Theo đó, code ở `notification` được phép phụ thuộc vào `OrderPlaced` đã công bố nhưng không được tự ý tham chiếu facade hoặc implementation khác của `ordering` nếu ràng buộc dependency không cho phép. **Giới hạn này được kiểm tra bởi công cụ kiến trúc của Spring Modulith**, chứ không phải Java compiler tự thực thi quy tắc `allowedDependencies`.
+Accordingly, code in `notification` is allowed to depend on the exposed `OrderPlaced` event, but cannot arbitrarily reference `ordering`'s facade or other implementations if dependency constraints forbid it. **This restriction is checked by Spring Modulith's architecture verification**, rather than the Java compiler enforcing `allowedDependencies` on its own.
 
-Nếu muốn một consumer được phép dùng cả API root và nhóm events, cần mô tả đúng nhu cầu phụ thuộc trong thiết kế module và cấu hình các named interface tương ứng. Không nên mở toàn bộ module chỉ vì một listener cần một event.
+If a consumer needs access to both the root API and the events group, represent that dependency need accurately in the module design and configure the corresponding named interfaces. Do not open up the entire module just because a listener needs one event.
 
-### Public trong Java nhưng chưa công khai về kiến trúc
+### Public in Java yet not architecturally public
 
-Đoạn code dưới đây biểu diễn một phụ thuộc sai:
+The code below illustrates an invalid dependency:
 
 ~~~java
 package com.example.shop.notification.internal;
 
-// Sai ranh giới module: import implementation của ordering.
+// Violates module boundaries: imports ordering implementation.
 import com.example.shop.ordering.internal.OrderEntity;
 
 class OrderNotificationHelper {
     void prepare(OrderEntity order) {
-        // Phụ thuộc chặt vào entity và cấu trúc dữ liệu của ordering.
+        // Tightly coupled to ordering's entity and data structure.
     }
 }
 ~~~
 
-Nếu `OrderEntity` được khai báo `public`, đoạn code này **có thể biên dịch Java thành công**. Tuy nhiên, việc tham chiếu vào subpackage nội bộ vi phạm ranh giới Spring Modulith mặc định và có thể bị `ApplicationModules.verify()` phát hiện. Nếu entity package-private, Java compiler đã chặn truy cập từ package khác trước đó.
+If `OrderEntity` is declared `public`, this code **can compile cleanly in Java**. However, referencing an internal subpackage violates default Spring Modulith boundaries and can be caught by `ApplicationModules.verify()`. If the entity is package-private, the Java compiler blocks cross-package access upfront.
 
-Sửa theo hướng dùng API hợp lệ:
+Fix it to use the valid API:
 
 ~~~java
 package com.example.shop.notification.internal;
@@ -236,18 +236,18 @@ import com.example.shop.ordering.events.OrderPlaced;
 
 class OrderNotificationHelper {
     void prepare(OrderPlaced event) {
-        // Chỉ phụ thuộc vào dữ liệu hợp đồng sự kiện.
+        // Depends only on the event contract data.
     }
 }
 ~~~
 
-Đừng lạm dụng named interface để đưa toàn bộ entity, repository hoặc service nội bộ ra ngoài. Việc mở API rộng khiến module khác ngày càng khó thay đổi độc lập.
+Do not overuse named interfaces to expose all internal entities, repositories, or services. Broadening the API makes it increasingly hard for modules to change independently.
 
-## 6. API sự kiện: công bố sự thật, không công bố cách xử lý
+## 6. Event APIs: publish facts, not processing steps
 
-Trong `SPRING_MODULITH_APPLICATION_EVENTS`, kiểu API đặc biệt quan trọng là **event contract**. Module phát công bố một sự kiện có ý nghĩa nghiệp vụ; các module quan tâm lắng nghe và thực hiện tác vụ trong phạm vi sở hữu của chúng.
+In `SPRING_MODULITH_APPLICATION_EVENTS`, a particularly important API type is the **event contract**. The publishing module announces a business-meaningful event; interested modules listen and perform tasks within their own scope of ownership.
 
-Giả sử phiên bản đầy đủ của `OrderingService` có lưu dữ liệu và publish event:
+Suppose the full version of `OrderingService` persists data and publishes an event:
 
 ~~~java
 package com.example.shop.ordering.internal;
@@ -295,16 +295,16 @@ class OrderingService implements OrderFacade {
 }
 ~~~
 
-Đây là đoạn code minh họa: `OrderRepository` là thành phần persistence riêng của module, và `Clock` được cấu hình như bean để kiểm soát thời gian trong kiểm thử. Ví dụ này thay thế implementation giản lược ở phần trước, không phải tạo hai bean `OrderingService` cùng tồn tại.
+This is illustrative code: `OrderRepository` is the module's private persistence component, and `Clock` is configured as a bean to control time in tests. This example replaces the simplified implementation from the previous section rather than creating two coexisting `OrderingService` beans.
 
-Lưu ý các hướng phụ thuộc:
+Notice the dependency directions:
 
-- `OrderingService` biết `ApplicationEventPublisher` và `OrderPlaced`.
-- `OrderingService` **không import** `OrderNotificationListener` hay `OrderAnalyticsListener`.
-- Bên nhận chỉ cần import `OrderPlaced` từ named interface `ordering::events`.
-- Event chứa ID và thời gian; không mang `OrderEntity`, persistence context hoặc đối tượng phụ thuộc lazy-loading sang module khác.
+- `OrderingService` knows `ApplicationEventPublisher` and `OrderPlaced`.
+- `OrderingService` **does not import** `OrderNotificationListener` or `OrderAnalyticsListener`.
+- Consumers only need to import `OrderPlaced` from the `ordering::events` named interface.
+- The event carries an ID and timestamp; it does not carry `OrderEntity`, a persistence context, or lazy-loading objects across module boundaries.
 
-### Listener trong module tiêu thụ
+### Listener in the consuming module
 
 ~~~java
 package com.example.shop.notification.internal;
@@ -329,11 +329,11 @@ class OrderNotificationListener {
 }
 ~~~
 
-`EmailSender` là implementation do `notification` sở hữu. `@ApplicationModuleListener` của Spring Modulith hỗ trợ mô hình listener giao dịch xử lý **sau khi transaction nguồn commit**, thường theo cơ chế bất đồng bộ với transaction riêng khi hạ tầng async được bật và cấu hình phù hợp.
+`EmailSender` is an implementation owned by `notification`. Spring Modulith's `@ApplicationModuleListener` supports a transactional listener model that runs **after the source transaction commits**, typically asynchronously in its own transaction when async infrastructure is enabled and properly configured.
 
-Tại sao điều này liên quan đến **API công khai**? Vì sự thay đổi ở bên phát chỉ làm thay đổi **sự thật được công bố**; bên phát không biết người nhận và không quyết định người nhận phải thực hiện những thao tác nào. Module `notification` có thể thay email bằng push notification mà không sửa `OrderingService`, miễn hợp đồng `OrderPlaced` vẫn phù hợp.
+Why does this matter for **public APIs**? Because changes on the publisher side only change the **published fact**; the publisher does not know its subscribers and does not dictate what actions subscribers must take. The `notification` module can swap email for push notifications without modifying `OrderingService`, as long as the `OrderPlaced` contract remains suitable.
 
-### Phụ thuộc mã nguồn và luồng runtime không trùng nhau
+### Source-code dependencies vs. runtime flow do not match in direction
 
 ~~~mermaid
 flowchart TD
@@ -342,64 +342,64 @@ flowchart TD
     E -->|listener| A["analytics.internal<br/>OrderAnalyticsListener"]
 ~~~
 
-Sơ đồ trên trình bày **luồng giao sự kiện trong runtime**. Ở lớp phụ thuộc Java, `notification` và `analytics` import kiểu `OrderPlaced` từ `ordering`. Spring Modulith không yêu cầu `ordering` import người nhận để biết sự kiện đã được xử lý.
+The diagram above illustrates the **runtime event delivery flow**. At the Java dependency layer, `notification` and `analytics` import the `OrderPlaced` type from `ordering`. Spring Modulith does not require `ordering` to import recipients to know that events are handled.
 
-## 7. Phân biệt các cách giao tiếp tại ranh giới API
+## 7. Distinguish communication styles at the API boundary
 
-Một module có thể công bố nhiều kiểu hợp đồng, vì nhu cầu nghiệp vụ không giống nhau.
+A module can expose multiple types of contracts because business requirements vary.
 
-| Cách giao tiếp | Hợp đồng công khai | Khi nên dùng | Điều cần chú ý |
+| Communication style | Public contract | When to use | Things to watch out for |
 | --- | --- | --- | --- |
-| **Synchronous facade** | `OrderFacade.placeOrder(request)` | Cần kết quả hoặc lỗi ngay | Caller biết bên phục vụ và có phụ thuộc trực tiếp |
-| **Domain/application event** | `OrderPlaced` | Thông báo sự thật cho nhiều bên tự phản ứng | Listener có thể chạy sau commit, bất đồng bộ; không bảo đảm hoàn tất tức thì |
-| **Command gửi cho một bên** | `ReserveInventory` hoặc facade tương ứng | Yêu cầu thực hiện một hành động cụ thể | Cần xác định bên chịu trách nhiệm, trạng thái kết quả và retry |
-| **Integration message** | Message chứa `OrderPlaced` đã được ánh xạ | Thông báo ra tiến trình/hệ thống ngoài | Cần serialization, versioning, transport và chính sách delivery |
+| **Synchronous facade** | `OrderFacade.placeOrder(request)` | Need an immediate result or error | Caller knows the serving module and has a direct dependency |
+| **Domain/application event** | `OrderPlaced` | Announce a fact for multiple parties to react independently | Listeners may run post-commit and asynchronously; no immediate completion guarantee |
+| **Command sent to one party** | `ReserveInventory` or equivalent facade | Request execution of a specific action | Must identify the responsible party, result state, and retry behavior |
+| **Integration message** | Message carrying mapped `OrderPlaced` | Notify external processes or systems | Requires serialization, versioning, transport, and delivery policies |
 
-**Event không đồng nghĩa với message.** `OrderPlaced` là một sự thật nghiệp vụ được mô tả trong code. Một message trên Kafka/RabbitMQ có thể mang payload tương ứng cùng metadata; gọi `ApplicationEventPublisher.publishEvent(...)` trong Spring Boot không tự động gửi message qua broker.
+**An event is not synonymous with a message.** `OrderPlaced` is a business fact described in code. A message on Kafka/RabbitMQ can carry a corresponding payload and metadata; calling `ApplicationEventPublisher.publishEvent(...)` in Spring Boot does not automatically send a message through a broker.
 
-Trong nội bộ Spring Modulith, application event có thể đi hoàn toàn qua Spring event infrastructure trong cùng JVM. Khi cần externalization, hệ thống phải chọn và cấu hình adapter tương ứng. Vì vậy API module có thể ổn định trước, trong khi cách vận chuyển sự kiện được bổ sung sau.
+Inside Spring Modulith, application events can travel completely through Spring's event infrastructure within the same JVM. When externalization is needed, the system must select and configure the corresponding adapter. Thus, the module API can stabilize first while event transport mechanisms are added later.
 
-## 8. Giao dịch và hợp đồng sự kiện
+## 8. Transactions and the event contract
 
-Định nghĩa API công khai không chỉ là **tên kiểu và trường dữ liệu**. Với event, consumer còn phải hiểu sự kiện có ý nghĩa khi nào:
+Defining a public API is not just about **type names and data fields**. For events, consumers must also understand *when* the event is meaningful:
 
-1. `ordering` mở transaction và lưu đơn hàng.
-2. `ordering` gọi `publishEvent(new OrderPlaced(...))`.
-3. Transaction có thể **commit** hoặc **rollback** sau lệnh publish.
-4. Bên nhận cần quyết định phản ứng ngay lúc publish hay chỉ sau khi dữ liệu đã commit.
+1. `ordering` opens a transaction and saves the order.
+2. `ordering` calls `publishEvent(new OrderPlaced(...))`.
+3. The transaction can **commit** or **roll back** after the publish call.
+4. Consumers must decide whether to react immediately at publish time or only after the data has committed.
 
-Ví dụ với listener Spring thông thường:
+Example with a standard Spring listener:
 
 ~~~java
 @EventListener
 void on(OrderPlaced event) {
-    // Theo cấu hình mặc định, có thể chạy đồng bộ ngay khi publish.
+    // By default, may run synchronously right when published.
 }
 ~~~
 
-Với listener giao dịch sau commit:
+With a post-commit transactional listener:
 
 ~~~java
 @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
 void on(OrderPlaced event) {
-    // Chạy sau khi transaction đã commit thành công.
+    // Runs after the transaction has committed successfully.
 }
 ~~~
 
-`@TransactionalEventListener` mặc định dùng phase `AFTER_COMMIT`; đoạn code ghi rõ phase để dễ đọc. Khi publish không có transaction đang hoạt động, listener giao dịch sẽ không chạy theo mặc định, trừ khi cấu hình fallback phù hợp. Nếu callback sau commit cần ghi dữ liệu vào database, phải thiết kế transaction mới thích hợp, chẳng hạn `REQUIRES_NEW` hoặc cơ chế tích hợp của `@ApplicationModuleListener`.
+`@TransactionalEventListener` uses the `AFTER_COMMIT` phase by default; the code states the phase explicitly for readability. When published outside an active transaction, a transactional listener will not run by default unless an appropriate fallback is configured. If a post-commit callback needs to write data to the database, it must establish a suitable new transaction, such as `REQUIRES_NEW` or the built-in mechanism of `@ApplicationModuleListener`.
 
-Vì thế, hợp đồng event nên mô tả rõ:
+Therefore, an event contract should clearly describe:
 
-- **Ý nghĩa thời điểm**: “đã được xử lý trong bộ nhớ”, “đã ghi nhận vào transaction” hay “đã được commit”?
-- **Khả năng quan sát dữ liệu**: consumer có được giả định order ID đã tra cứu được từ dữ liệu commit không?
-- **Chính sách lỗi**: lỗi consumer có ảnh hưởng transaction của publisher không?
-- **Khả năng xử lý lại**: consumer có thể nhận cùng một event nhiều lần không?
+- **Timing semantics:** "processed in memory," "recorded in transaction," or "committed"?
+- **Data visibility:** can consumers assume the order ID can already be queried from committed data?
+- **Error policy:** does a consumer error affect the publisher's transaction?
+- **Reprocessing:** can a consumer receive the same event multiple times?
 
-Trong mô hình dùng `@ApplicationModuleListener` sau commit, lỗi email không mặc nhiên làm rollback đơn hàng đã commit. Nhưng điều đó **không tự động bảo đảm** sự kiện không mất hoặc listener chắc chắn được retry.
+In the post-commit `@ApplicationModuleListener` model, an email failure does not automatically roll back an already committed order. However, that **does not automatically guarantee** the event cannot be lost or that the listener is guaranteed to be retried.
 
-## 9. API của event cần hỗ trợ độ tin cậy
+## 9. Event APIs must support reliability
 
-Một hợp đồng event đơn giản:
+A simple event contract:
 
 ~~~java
 public record OrderPlaced(
@@ -409,85 +409,85 @@ public record OrderPlaced(
 ) {}
 ~~~
 
-Ba trường có vai trò khác nhau:
+The three fields serve distinct roles:
 
-- `eventId`: định danh **lần xảy ra sự kiện**, có thể dùng để ghi nhận đã xử lý và khử trùng lặp.
-- `orderId`: định danh **đơn hàng**, cho phép liên hệ tới aggregate nghiệp vụ.
-- `occurredAt`: thời điểm nghiệp vụ ghi nhận sự kiện; không nhất thiết là thời điểm consumer nhận hoặc xử lý xong.
+- `eventId`: identifies the **event occurrence**, usable for tracking completed processing and deduplication.
+- `orderId`: identifies the **order**, enabling correlation with the business aggregate.
+- `occurredAt`: business timestamp when the event was recorded; not necessarily when the consumer received or finished processing it.
 
-Nếu cùng một event được gửi lại do retry, hãy **giữ nguyên `eventId`**. Không tạo event ID mới cho bản phát lại, nếu không consumer khó nhận biết việc xử lý trùng.
+If the same event is redelivered on retry, **keep the same `eventId`**. Do not generate a new event ID on redelivery, otherwise consumers cannot easily detect duplicate processing.
 
-Spring Modulith có **Event Publication Registry** để ghi nhận publication dành cho các listener được hỗ trợ, theo dõi việc hoàn tất và hỗ trợ tìm publication chưa hoàn tất khi đã cấu hình cơ chế lưu trữ tương ứng. Đây là phần hạ tầng phục vụ giao sự kiện đáng tin cậy; **API công khai vẫn cần hợp đồng dữ liệu phù hợp** để thực hiện idempotency và truy vết.
+Spring Modulith provides the **Event Publication Registry** to record publications for supported listeners, track completion, and help find incomplete publications when a suitable storage mechanism is configured. This is the infrastructure for reliable event delivery; **the public API still needs an appropriate data contract** to implement idempotency and traceability.
 
-Ví dụ khi listener ghi trạng thái đã gửi email, chiến lược có thể là:
+For instance, when a listener records that an email was sent, the strategy can look like this:
 
 ~~~text
 OrderPlaced(eventId=E1, orderId=O1)
                 |
                 v
-      Đã xử lý E1 thành công?
+       Already handled E1 successfully?
           /           \
-        Có            Chưa
+        Yes            No
         |              |
-   Bỏ qua an toàn   Thử gửi email
+   Safely skip     Attempt to send email
                        |
-                 Lưu kết quả / lỗi
+                 Save result / error
 ~~~
 
-Đây là sơ đồ nguyên tắc. Để ngăn xử lý trùng trong môi trường có concurrency, cần áp dụng ràng buộc dữ liệu, transaction và/hoặc khóa idempotency phù hợp. Với việc gửi ra hệ thống bên ngoài, khả năng chống gửi trùng còn phụ thuộc API đích có hỗ trợ idempotency key hay không.
+This is a conceptual diagram. To prevent duplicate processing under concurrency, apply appropriate database constraints, transactions, and/or idempotency keys. When calling external systems, duplicate prevention also depends on whether the target API supports idempotency keys.
 
-Không nên đưa retry policy, trạng thái persistence nội bộ, class của registry hoặc DTO của broker vào contract nghiệp vụ nếu consumer không cần chúng. Bên nhận phải hiểu **điều gì đã xảy ra** và **cách nhận diện sự kiện**, trong khi cơ chế giao nhận có thể tiến hóa độc lập.
+Do not put retry policies, internal persistence states, registry classes, or broker DTOs into the business contract if consumers do not need them. Consumers must understand **what happened** and **how to identify the event**, while delivery mechanics can evolve independently.
 
-## 10. Giữ API nhỏ, ổn định và đúng trách nhiệm
+## 10. Keep APIs small, stable, and properly scoped
 
-### 10.1. API dựa trên nhu cầu của consumer
+### 10.1. Base APIs on consumer needs
 
-Đừng công bố cả repository chỉ vì `notification` cần tên khách hàng. Tùy nghiệp vụ, có thể:
+Do not expose an entire repository just because `notification` needs the customer's name. Depending on the domain, you can:
 
-- Đưa một snapshot dữ liệu tối thiểu, hợp pháp vào event (ví dụ loại thông báo và locale).
-- Công bố một query API có chủ đích để consumer lấy dữ liệu.
-- Giao việc chuẩn bị nội dung cho module sở hữu dữ liệu hoặc tích hợp qua một hợp đồng rõ ràng.
+- Include a minimal, legitimate data snapshot in the event (e.g., notification type and locale).
+- Expose a purposeful query API for consumers to fetch data.
+- Delegate content preparation to the module owning the data or integrate through a clear contract.
 
-Lựa chọn phụ thuộc vào tính nhất quán, dữ liệu nhạy cảm, độ trễ và khả năng thay đổi. **Truy vấn ngược sau khi nhận event** có thể tạo phụ thuộc runtime và gặp trạng thái dữ liệu đã thay đổi; **snapshot trong event** giữ được ngữ cảnh tại lúc xảy ra sự kiện nhưng làm hợp đồng có nhiều dữ liệu hơn.
+The choice depends on consistency, sensitive data, latency, and evolvability. **Querying back after receiving an event** introduces a runtime dependency and may observe mutated data; **a snapshot in the event** preserves context at event time but enlarges the contract.
 
-### 10.2. Hạn chế rò rỉ persistence model
+### 10.2. Avoid leaking the persistence model
 
-Ví dụ nên tránh:
+Example to avoid:
 
 ~~~java
 public record OrderPlaced(OrderEntity entity) {}
 ~~~
 
-Kiểu này khiến consumer hiểu chi tiết JPA, relation, lazy loading và phiên bản entity. Thay vào đó:
+This exposes JPA details, relationships, lazy loading, and entity versioning to consumers. Instead:
 
 ~~~java
 public record OrderPlaced(UUID eventId, UUID orderId, Instant occurredAt) {}
 ~~~
 
-Event không bắt buộc chỉ chứa ID, nhưng các trường phải là **dữ liệu hợp đồng có ý nghĩa**, không phải cách triển khai persistence được vô tình tiết lộ.
+Events do not have to contain only IDs, but their fields must be **meaningful contract data**, not persistence details accidentally leaked out.
 
-### 10.3. Quản lý phiên bản hợp đồng
+### 10.3. Manage contract versioning
 
-Với event được nhiều module sử dụng:
+For events used by multiple modules:
 
-1. Thêm trường khi có nhu cầu thực và xác định xử lý giá trị mặc định cho consumer cũ.
-2. Tránh thay đổi ý nghĩa trường cũ khi không có kế hoạch chuyển đổi.
-3. Phân biệt phiên bản Java contract trong cùng ứng dụng với phiên bản schema của integration message qua broker.
-4. Khi có nhiều nhóm consumer, dùng named interface để xác định tập hợp hợp đồng họ thật sự cần.
+1. Add fields only when genuinely needed and define default handling for older consumers.
+2. Avoid changing the meaning of existing fields without a migration plan.
+3. Distinguish in-application Java contract versioning from broker integration message schema versioning.
+4. When there are multiple consumer groups, use named interfaces to specify the exact contracts each group needs.
 
-Với message liên tiến trình, rolling deployment và việc consumer dùng phiên bản khác producer có thể yêu cầu schema evolution chặt chẽ hơn so với bản build modular monolith chung.
+For cross-process messaging, rolling deployments and consumers running different versions than producers may require stricter schema evolution than a single modular monolith build.
 
-### 10.4. Không tạo phụ thuộc vòng
+### 10.4. Avoid cyclic dependencies
 
-Nếu `ordering` gọi service trong `notification` và `notification` lại import repository trong `ordering`, hai module có thể hình thành chu trình phụ thuộc và khó bảo trì.
+If `ordering` calls a service in `notification` and `notification` imports a repository in `ordering`, the two modules can form a dependency cycle and become hard to maintain.
 
-Application events giúp đổi hướng giao tiếp: `ordering` công bố `OrderPlaced`, còn `notification` chỉ phụ thuộc hợp đồng event. Tuy nhiên event chỉ giảm phụ thuộc khi được thiết kế đúng; một listener gọi ngược vào nhiều implementation nội bộ vẫn tạo ràng buộc phức tạp.
+Application events invert the communication direction: `ordering` publishes `OrderPlaced`, and `notification` depends only on the event contract. Still, events only reduce coupling when designed properly; a listener calling back into multiple internal implementations still creates tangled coupling.
 
-## 11. Kiểm tra ranh giới bằng Spring Modulith
+## 11. Verify boundaries with Spring Modulith
 
-Một trong những lợi ích của Spring Modulith là khả năng **xác minh cấu trúc application modules** dựa trên mô hình package và ràng buộc đã khai báo.
+One of Spring Modulith's benefits is the ability to **verify application module structure** based on the package model and declared constraints.
 
-Trong test của ứng dụng, có thể viết:
+In application tests, you can write:
 
 ~~~java
 package com.example.shop;
@@ -504,73 +504,73 @@ class ModuleArchitectureTest {
 }
 ~~~
 
-Khi được chạy với các dependency Spring Modulith phù hợp, `verify()` có thể phát hiện các lỗi kiến trúc như:
+When run with the appropriate Spring Modulith dependencies, `verify()` can detect architectural errors such as:
 
-- Một module tham chiếu kiểu từ **subpackage nội bộ** của module khác.
-- Phụ thuộc trái với khai báo `allowedDependencies`.
-- Các chu trình phụ thuộc giữa application modules mà mô hình phát hiện.
+- A module referencing types from another module's **internal subpackages**.
+- Dependencies violating `allowedDependencies` declarations.
+- Dependency cycles between application modules detected by the model.
 
-Chẳng hạn `notification` khai báo chỉ phụ thuộc `ordering::events` nhưng vô tình import `ordering.internal.OrderRepository`: test xác minh phải phản ánh vi phạm theo mô hình module được cấu hình.
+For instance, if `notification` declares a dependency only on `ordering::events` yet accidentally imports `ordering.internal.OrderRepository`, the verification test should report a violation under the configured module model.
 
-**Giới hạn cần nhớ:** kiểm tra kiến trúc dựa trên cấu trúc và phụ thuộc mã nguồn không tự chứng minh listener sẽ được gọi, xử lý sau commit chính xác, retry thành công, hay message được giao đúng một lần. Những hành vi đó cần kiểm thử runtime và quan sát phù hợp.
+**Important limitation:** architecture verification based on code structure and dependencies does not by itself prove that listeners will be invoked, post-commit handling is accurate, retries succeed, or messages are delivered exactly once. Those behaviors require runtime testing and appropriate observability.
 
-Khi kiểm thử module, `@ApplicationModuleTest` còn giúp bootstrap một module theo ranh giới Spring Modulith để tập trung kiểm tra logic và các tương tác được cho phép. Với application events, các bài test nên kiểm tra thêm:
+When testing modules, `@ApplicationModuleTest` also bootstraps a module according to Spring Modulith boundaries to focus on testing logic and permitted interactions. For application events, tests should also verify:
 
-| Tình huống | Cần chứng minh |
+| Scenario | What must be proven |
 | --- | --- |
-| Đặt hàng thành công | `OrderPlaced` được phát với `orderId` và `eventId` hợp lệ |
-| Transaction rollback | Listener sau commit không thực hiện side effect |
-| Consumer bị lỗi | Transaction đơn hàng đã commit không bị “rollback ngược”; publication chưa hoàn tất được xử lý theo cấu hình |
-| Phát lại cùng event | Consumer xử lý an toàn, không nhân đôi tác vụ nghiệp vụ |
-| Thêm consumer mới | Publisher vẫn không phụ thuộc code của consumer |
+| Order placed successfully | `OrderPlaced` is published with a valid `orderId` and `eventId` |
+| Transaction rollback | Post-commit listener does not execute side effects |
+| Consumer fails | The already committed order transaction is not "rolled back"; incomplete publications are handled as configured |
+| Same event redelivered | Consumer handles it safely without duplicating business work |
+| New consumer added | Publisher still has no code dependency on the consumer |
 
-Đây là các **kịch bản kiểm thử cần triển khai ở những bước chuyên sâu**, không phải kết quả đã được xác nhận chỉ nhờ `verify()`.
+These are **test scenarios to implement in deeper steps**, not results already confirmed solely by `verify()`.
 
-## 12. Những lỗi thiết kế thường gặp
+## 12. Common design mistakes
 
-| Dấu hiệu | Vấn đề | Cách khắc phục |
+| Symptom | Problem | Fix |
 | --- | --- | --- |
-| Module khác import `ordering.internal.*` | Phụ thuộc vào implementation | Dùng root API hoặc named interface được công bố |
-| Đặt mọi class vào root package | API trở nên quá rộng, khó biết kiểu nào ổn định | Chuyển implementation xuống subpackage, chỉ giữ hợp đồng cần thiết |
-| Công bố JPA entity trong event | Lộ persistence model và lazy loading | Dùng record/DTO chứa ID, dữ liệu nghiệp vụ rõ nghĩa |
-| `ordering` gọi trực tiếp từng listener | Publisher biết mọi consumer | Publish một event, để từng consumer đăng ký listener |
-| Có `@NamedInterface` nhưng không chạy `verify()` | Vi phạm dễ tồn tại mà Java compiler không phát hiện | Bổ sung kiểm tra kiến trúc trong test/CI |
-| Xem `@Async` như cơ chế giao sự kiện bền vững | Crash có thể làm mất tác vụ chưa hoàn thành | Thiết kế registry/persistence, retry và idempotency phù hợp |
-| Đổi trường event không quản lý tác động | Consumer có thể không còn biên dịch hoặc hiểu sai sự kiện | Quản lý hợp đồng và quy trình nâng phiên bản |
-| Dùng event cho yêu cầu bắt buộc có kết quả ngay | Khó thể hiện điều kiện thành công và xử lý lỗi | Cân nhắc facade/command đồng bộ cho thao tác đó |
+| Another module imports `ordering.internal.*` | Coupling to implementation | Use the root API or an exposed named interface |
+| Putting all classes in the root package | API becomes too broad; hard to tell which types are stable | Move implementations to subpackages; keep only required contracts |
+| Exposing JPA entities in events | Leaks persistence model and lazy loading | Use records/DTOs containing IDs and well-defined business data |
+| `ordering` calls each listener directly | Publisher knows every consumer | Publish one event and let each consumer register a listener |
+| Having `@NamedInterface` without running `verify()` | Violations slip in unnoticed by the Java compiler | Add architectural verification in tests/CI |
+| Treating `@Async` as durable event delivery | Crashes can lose unfinished work | Design appropriate registry/persistence, retries, and idempotency |
+| Changing event fields without managing impact | Consumers may fail to compile or misinterpret events | Manage contracts and versioning workflows |
+| Using events for operations needing immediate results | Hard to express success criteria and handle errors | Consider a synchronous facade/command for that operation |
 
-## 13. Bài thực hành: bảo vệ API giữa ba module
+## 13. Hands-on exercise: protect APIs across three modules
 
-Xây dựng ứng dụng minh họa với `ordering`, `notification` và `analytics`:
+Build a sample application with `ordering`, `notification`, and `analytics`:
 
-1. Trong root `ordering`, công bố `OrderFacade` và `PlaceOrderRequest`. Đặt implementation service, repository, entity trong `ordering.internal`.
-2. Tạo `OrderPlaced` trong `ordering.events` gồm `eventId`, `orderId`, `occurredAt`; khai báo `@NamedInterface("events")` ở `package-info.java`.
-3. Trong root `notification`, khai báo `@ApplicationModule(allowedDependencies = "ordering::events")`. Tạo listener chỉ import `OrderPlaced` và gọi service gửi thông báo nội bộ.
-4. Trong `analytics`, tạo listener thứ hai cập nhật thống kê theo event. Không chỉnh lại `OrderingService` khi thêm consumer mới.
-5. Viết test `ApplicationModules.of(ShopApplication.class).verify()` và chạy để kiểm tra phụ thuộc.
-6. Cố tình thêm import tới `ordering.internal.OrderEntity` trong `notification`; dự đoán loại vi phạm và kiểm tra kết quả test, sau đó gỡ import.
-7. Mô phỏng việc transaction đặt hàng rollback và việc listener thất bại sau commit; giải thích khác biệt giữa ranh giới module và độ tin cậy giao sự kiện.
+1. In the root of `ordering`, expose `OrderFacade` and `PlaceOrderRequest`. Put service, repository, and entity implementations in `ordering.internal`.
+2. Create `OrderPlaced` in `ordering.events` with `eventId`, `orderId`, and `occurredAt`; declare `@NamedInterface("events")` in `package-info.java`.
+3. In the root of `notification`, declare `@ApplicationModule(allowedDependencies = "ordering::events")`. Create a listener that imports only `OrderPlaced` and calls an internal notification service.
+4. In `analytics`, create a second listener that updates statistics from the event. Do not modify `OrderingService` when adding the new consumer.
+5. Write a test with `ApplicationModules.of(ShopApplication.class).verify()` and run it to check dependencies.
+6. Intentionally add an import to `ordering.internal.OrderEntity` in `notification`; predict the violation type, check the test output, and then remove the import.
+7. Simulate an order transaction rollback and a post-commit listener failure; explain the difference between module boundaries and event delivery reliability.
 
-### Câu hỏi tự đánh giá
+### Self-check questions
 
-**Câu 1.** Một `public class` nằm trong `ordering.internal` có mặc nhiên là API công khai của module không?
+**Question 1.** Is a `public class` in `ordering.internal` automatically part of the module's public API?
 
-*Không.* `public` chỉ là quyền truy cập Java; với ranh giới mặc định của Spring Modulith, subpackage nội bộ không được module khác sử dụng trừ khi có cấu hình công bố hợp lệ.
+*No.* `public` is only Java visibility; under default Spring Modulith boundaries, internal subpackages cannot be used by other modules unless properly exposed via configuration.
 
-**Câu 2.** Vì sao cần `@NamedInterface("events")` khi đã có root package API?
+**Question 2.** Why do we need `@NamedInterface("events")` when a root package API already exists?
 
-*Để công bố có chọn lọc hợp đồng từ một package con*, và cho phép consumer chỉ phụ thuộc vào nhóm hợp đồng sự kiện cụ thể thay vì toàn bộ implementation hoặc API không liên quan.
+*To selectively expose contracts from a subpackage*, and allow consumers to depend only on that specific group of event contracts rather than unrelated APIs or implementations.
 
-**Câu 3.** Consumer biết kiểu `OrderPlaced` có phá vỡ mục tiêu giảm phụ thuộc không?
+**Question 3.** Does a consumer knowing the `OrderPlaced` type defeat the goal of reducing coupling?
 
-*Không.* Consumer có một phụ thuộc **có chủ đích vào hợp đồng**; thiết kế giảm phụ thuộc vào implementation và giảm việc publisher phải biết từng consumer.
+*No.* The consumer has an **intentional dependency on a contract**; the design reduces coupling to implementations and avoids requiring the publisher to know every consumer.
 
-**Câu 4.** `ApplicationModules.verify()` có chứng minh event đã được giao đáng tin cậy không?
+**Question 4.** Does `ApplicationModules.verify()` prove that events are delivered reliably?
 
-*Không.* Nó kiểm tra kiến trúc module; delivery, transaction, retry, idempotency và khả năng khôi phục cần cấu hình, kiểm thử hành vi và quan sát riêng.
+*No.* It verifies module architecture; delivery, transactions, retries, idempotency, and recovery require separate configuration, behavioral testing, and observability.
 
-## 14. Ghi nhớ để áp dụng
+## 14. Key takeaways
 
-**API công khai của module là lời cam kết về những gì module cho phép bên ngoài phụ thuộc**, không chỉ là các class được gắn từ khóa `public`. Trong Spring Modulith, root package cung cấp API mặc định, named interface công bố có chọn lọc từ package con, còn `allowedDependencies` và `ApplicationModules.verify()` giúp kiểm soát việc sử dụng các hợp đồng đó.
+**A module's public API is a commitment about what the module allows external code to depend on**, not just classes marked with the `public` keyword. In Spring Modulith, the root package provides the default API, named interfaces selectively expose subpackages, and `allowedDependencies` together with `ApplicationModules.verify()` govern how those contracts are used.
 
-Với bài toán application events, đặt kiểu event ở bề mặt API được công bố, giữ publisher và listener implementation trong module sở hữu, và chỉ trao đổi dữ liệu nghiệp vụ cần thiết. Khi thiết kế thêm xử lý sau commit, event publication registry, retry, kiểm thử và observability, ranh giới API rõ ràng sẽ giúp các module tiến hóa mà không phải phụ thuộc vào chi tiết triển khai của nhau.
+For application events, place event types on the exposed API surface, keep publisher and listener implementations inside their owning modules, and exchange only necessary business data. As you add post-commit processing, the Event Publication Registry, retries, testing, and observability, clear API boundaries allow modules to evolve without depending on each other's implementation details.

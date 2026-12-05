@@ -1,24 +1,24 @@
-# Khóa bất biến, đổi khóa và chuyển dữ liệu sang partition khác trong Cassandra
+# Immutable keys, changing keys, and moving data across partitions in Cassandra
 
-## 1. Bài toán: một bản ghi cần chuyển sang nhóm khác
+## 1. The problem: a record needs to move to another group
 
-Trong **Spring Data Cassandra**, ứng dụng Java có thể truy cập Apache Cassandra thông qua entity mapping, repository, **CassandraTemplate** và CQL. Nhưng khi nghiệp vụ yêu cầu **đổi giá trị một phần khóa chính**, cách làm khác đáng kể so với việc sửa một cột thông thường.
+In **Spring Data Cassandra**, Java applications can access Apache Cassandra via entity mapping, repositories, **CassandraTemplate**, and CQL. Yet when business logic requires **changing the value of part of the primary key**, the approach differs significantly from updating a regular column.
 
-Ví dụ hệ thống quản lý công việc hiển thị danh sách task theo **đội phụ trách và ngày đến hạn**. Task 42 ban đầu thuộc đội A, hạn ngày 10/03. Sau đó người dùng chuyển task sang đội B, hạn ngày 12/03. Nếu đội và ngày nằm trong **partition key**, đây là thay đổi vị trí logic của dữ liệu. Cassandra không cung cấp lệnh “đổi partition key của hàng hiện tại” như một thao tác cập nhật trực tiếp.
+For example, a task management system lists tasks by **assigned team and due date**. Task 42 initially belongs to team A, due March 10. Later, a user moves the task to team B, due March 12. If team and date are in the **partition key**, this changes the data's logical placement. Cassandra provides no "change the partition key of an existing row" command as an in-place update.
 
-Các mục tiêu của bài học:
+Lesson objectives:
 
-1. Phân biệt **partition key**, **clustering key** và cột dữ liệu có thể cập nhật.
-2. Giải thích vì sao muốn đổi giá trị khóa phải **ghi hàng với khóa mới và loại bỏ hàng với khóa cũ**.
-3. Thực hiện quy trình di chuyển với CQL và hiểu những tình huống lỗi, retry, concurrency và tính nhất quán.
-4. Ánh xạ khóa tổng hợp trong Spring Data Cassandra mà không vô tình tạo thêm hàng hoặc để lại dữ liệu cũ.
-5. Thiết kế đường tra cứu theo **định danh ổn định** khi bản ghi phải đổi partition nhiều lần.
+1. Distinguish **partition keys**, **clustering keys**, and updatable data columns.
+2. Explain why changing a key value requires **writing a row under the new key and removing the row under the old key**.
+3. Execute the migration flow in CQL and understand failure modes, retries, concurrency, and consistency.
+4. Map composite keys in Spring Data Cassandra without accidentally creating extra rows or leaving stale data behind.
+5. Design a lookup path using a **stable identifier** when records must move across partitions repeatedly.
 
-Đây là kiến thức cốt lõi của chương **Khóa và phân vùng**, đồng thời liên hệ trực tiếp đến thiết kế bảng theo truy vấn, paging và hiệu năng trên hệ dữ liệu phân tán.
+This is core knowledge in the **Keys and Partitioning** chapter, directly tied to query-driven table design, pagination, and performance in a distributed data system.
 
-## 2. Khóa của Cassandra quyết định điều gì?
+## 2. What do Cassandra keys determine?
 
-Xét bảng chuyên phục vụ truy vấn “liệt kê task của một đội trong một ngày”:
+Consider a table dedicated to the query "list tasks of a team on a day":
 
 ~~~sql
 CREATE TABLE tasks_by_team_day (
@@ -33,19 +33,19 @@ CREATE TABLE tasks_by_team_day (
 );
 ~~~
 
-Trong cú pháp **`PRIMARY KEY ((tenant_id, team_id, due_day), task_id)`**:
+In **`PRIMARY KEY ((tenant_id, team_id, due_day), task_id)`**:
 
-| Thành phần | Vai trò | Hệ quả khi muốn đổi |
+| Component | Role | Consequence when changed |
 | --- | --- | --- |
-| `tenant_id` | Phần thứ nhất của **partition key tổng hợp** | Đổi tenant là đổi partition; có thể còn liên quan ranh giới quyền truy cập |
-| `team_id` | Phần thứ hai của partition key | Chuyển task sang đội khác đòi hỏi ghi hàng ở partition mới |
-| `due_day` | Phần thứ ba của partition key | Đổi ngày đến hạn cũng đòi hỏi ghi hàng ở partition mới |
-| `task_id` | **Clustering column**, phân biệt task trong một partition | Đổi giá trị này tạo khóa chính mới dù partition có thể giữ nguyên |
-| `title`, `state`, `revision` | Cột thông thường | Có thể cập nhật tại khóa chính hiện tại |
+| `tenant_id` | First part of the **composite partition key** | Changing tenant changes partition; may also involve access-control boundaries |
+| `team_id` | Second part of the partition key | Reassigning to another team requires writing a row in a new partition |
+| `due_day` | Third part of the partition key | Changing the due date also requires writing a row in a new partition |
+| `task_id` | **Clustering column**, distinguishing tasks within a partition | Changing this creates a new primary key even if the partition stays the same |
+| `title`, `state`, `revision` | Regular columns | Can be updated in place under the current primary key |
 
-Partition key được Cassandra dùng để tính token và xác định vị trí replica của partition theo cơ chế phân bố dữ liệu. Clustering key xác định vị trí/thứ tự hàng **bên trong partition**. Toàn bộ các thành phần của khóa chính cùng xác định duy nhất một hàng trong **bảng đó**.
+Cassandra uses the partition key to compute the token and locate the partition's replica nodes under the data distribution mechanism. The clustering key determines row position/order **within the partition**. All primary key components together uniquely identify a row in **that table**.
 
-Một câu cập nhật các cột thường:
+A statement updating regular columns:
 
 ~~~sql
 UPDATE tasks_by_team_day
@@ -53,54 +53,54 @@ SET title = ?, state = ?, revision = ?
 WHERE tenant_id = ? AND team_id = ? AND due_day = ? AND task_id = ?;
 ~~~
 
-Đây là dạng CQL hợp lệ khi tham số `WHERE` cung cấp đầy đủ khóa hàng. Ngược lại, ý tưởng sau **không hợp lệ** vì `team_id` thuộc primary key:
+This is valid CQL when `WHERE` provides the full row key. Conversely, the following attempt is **invalid** because `team_id` is part of the primary key:
 
 ~~~sql
--- MINH HỌA LỆNH SAI: primary-key column không được SET
+-- INVALID STATEMENT ILLUSTRATION: primary-key columns cannot be SET
 UPDATE tasks_by_team_day
 SET team_id = ?
 WHERE tenant_id = ? AND team_id = ? AND due_day = ? AND task_id = ?;
 ~~~
 
-**Quy tắc:** Cassandra không hỗ trợ `UPDATE ... SET` hoặc `DELETE` để “sửa tại chỗ” một thành phần khóa chính. Cần ghi **một hàng mới với khóa mới** và xóa **hàng cũ với khóa cũ**. Đổi clustering key cũng theo nguyên tắc này; không chỉ riêng partition key mới có tính bất biến.
+**Rule:** Cassandra does not support `UPDATE ... SET` or `DELETE` to "modify in place" a primary key component. You must write **a new row with the new key** and delete **the old row with the old key**. Changing a clustering key follows the exact same rule; immutability is not limited to partition keys alone.
 
-> “Khóa bất biến” nói về **định danh của hàng lưu trong Cassandra**. Ở tầng nghiệp vụ, giá trị như đội phụ trách hoặc ngày đến hạn vẫn có thể thay đổi; ứng dụng phải biểu diễn thay đổi đó bằng các thao tác lưu trữ phù hợp.
+> "Immutable key" refers to **the identity of a stored row in Cassandra**. At the business layer, values like assigned team or due date can still change; the application must express those changes through appropriate storage operations.
 
-## 3. Phân biệt đổi khóa với cập nhật cột và tái cân bằng cluster
+## 3. Distinguishing key changes from column updates and cluster rebalancing
 
-Ba tình huống dễ bị nhầm là:
+Three easily confused situations:
 
-| Tình huống | Điều xảy ra | Có cần ghi lại hàng với khóa mới? |
+| Situation | What happens | Must rewrite row under a new key? |
 | --- | --- | --- |
-| Sửa `title`, `state` của task | Thay dữ liệu tại cùng primary key | **Không** |
-| Chuyển `team_id` hoặc `due_day` | Primary key mới, do đó đường truy cập logic mới | **Có: insert/upsert khóa mới, delete khóa cũ** |
-| Thêm/bớt node Cassandra làm token ownership thay đổi | Cassandra có thể **streaming** dữ liệu giữa các node khi thay đổi topology | **Không cần ứng dụng đổi partition key** |
+| Editing task `title`, `state` | Mutates data at the same primary key | **No** |
+| Changing `team_id` or `due_day` | New primary key, hence new logical access path | **Yes: insert/upsert new key, delete old key** |
+| Adding/removing Cassandra nodes shifts token ownership | Cassandra may **stream** data between nodes during topology changes | **Application does not change partition keys** |
 
-**Thay đổi partition key ở tầng ứng dụng** không có nghĩa gọi lệnh chuyển một SSTable từ node A sang node B. Một thao tác ghi với khóa mới đi đến replica được xác định từ khóa mới; việc xóa khóa cũ là một mutation khác. Hai khóa thậm chí có thể nằm trên các replica khác nhau.
+**Changing a partition key at the application layer** does not mean issuing a command to move an SSTable from node A to node B. A write with the new key routes to the replicas determined by the new key; deleting the old key is a separate mutation. The two keys may even live on different replicas.
 
-Điều này lý giải vì sao **Spring Data repository** không có phép “rename primary key” tương đương cập nhật trường Java: một bài toán di chuyển có thể liên quan nhiều partition, nhiều bản sao và nhiều trạng thái trung gian.
+This explains why a **Spring Data repository** has no "rename primary key" equivalent to mutating a Java field: a migration can span multiple partitions, multiple replicas, and intermediate states.
 
-## 4. Cách di chuyển dữ liệu cơ bản bằng CQL
+## 4. Basic data migration using CQL
 
-Giả sử một task có định danh `task_id` cố định, cần đổi từ:
+Suppose a task has a fixed `task_id` and must move from:
 
-- **Khóa cũ:** `(tenant_id=T, team_id=A, due_day=2026-03-10, task_id=X)`.
-- **Khóa mới:** `(tenant_id=T, team_id=B, due_day=2026-03-12, task_id=X)`.
+- **Old key:** `(tenant_id=T, team_id=A, due_day=2026-03-10, task_id=X)`.
+- **New key:** `(tenant_id=T, team_id=B, due_day=2026-03-12, task_id=X)`.
 
-Quy trình cơ bản:
+Basic workflow:
 
 ~~~mermaid
 flowchart TD
-    A[Đọc hàng theo khóa cũ] --> B[Chuẩn bị khóa mới và dữ liệu cần giữ]
-    B --> C[INSERT hoặc upsert hàng ở khóa mới]
-    C --> D{Ghi và xác minh theo yêu cầu nghiệp vụ thành công?}
-    D -->|Chưa rõ hoặc thất bại| E[Đối chiếu trạng thái, retry an toàn]
+    A[Read row by old key] --> B[Prepare new key and data to preserve]
+    B --> C[INSERT or upsert row at new key]
+    C --> D{Write and business verification succeeded?}
+    D -->|Uncertain or failed| E[Reconcile state, retry safely]
     E --> C
-    D -->|Có| F[DELETE hàng theo khóa cũ]
-    F --> G[Đối chiếu kết quả và hoàn tất]
+    D -->|Yes| F[DELETE row at old key]
+    F --> G[Verify result and complete]
 ~~~
 
-### Bước 1 — Đọc bản ghi cũ theo đầy đủ khóa
+### Step 1 — Read the old record by full key
 
 ~~~sql
 SELECT title, state, revision
@@ -108,9 +108,9 @@ FROM tasks_by_team_day
 WHERE tenant_id = ? AND team_id = ? AND due_day = ? AND task_id = ?;
 ~~~
 
-Đường đọc này nhắm đúng một hàng trong partition đã biết. Cần bảo toàn các giá trị nghiệp vụ cần chuyển và ghi nhận **phiên bản dữ liệu** để tránh ghi đè thay đổi mới từ luồng khác.
+This read targets one exact row in a known partition. Preserve the business values being moved and capture the **data revision** to avoid overwriting newer updates from another thread.
 
-### Bước 2 — Ghi bản sao theo khóa mới
+### Step 2 — Write the copy under the new key
 
 ~~~sql
 INSERT INTO tasks_by_team_day (
@@ -118,59 +118,59 @@ INSERT INTO tasks_by_team_day (
 ) VALUES (?, ?, ?, ?, ?, ?, ?);
 ~~~
 
-Tham số ở câu `INSERT` dùng **khóa mới**; `task_id` giữ nguyên để định danh task ở tầng nghiệp vụ. Cassandra thực hiện **upsert**: ghi cùng primary key có thể cập nhật các cột được nêu thay vì tạo bản ghi thứ hai tại chính khóa đó. Tuy nhiên, việc thử lại vẫn phải xét cạnh tranh giữa các writer và giá trị timestamp/TTL.
+The `INSERT` parameters use the **new key**; `task_id` stays unchanged to identify the task at the business layer. Cassandra performs an **upsert**: writing to the same primary key updates the specified columns rather than creating a second row at that key. However, retries must still account for competing writers and timestamp/TTL values.
 
-### Bước 3 — Xóa bản ghi ở khóa cũ
+### Step 3 — Delete the record at the old key
 
 ~~~sql
 DELETE FROM tasks_by_team_day
 WHERE tenant_id = ? AND team_id = ? AND due_day = ? AND task_id = ?;
 ~~~
 
-Tham số ở câu `DELETE` phải là **khóa cũ**. Nếu vô tình dùng khóa mới, có thể xóa chính dữ liệu vừa ghi và để lại hàng cũ. Sau bước này, Cassandra ghi dấu xóa (**tombstone**); dữ liệu không nhất thiết biến mất khỏi ổ đĩa ngay lập tức. Compaction và các cơ chế phân tán xử lý vòng đời tombstone sau đó.
+The `DELETE` parameters must be the **old key**. Accidentally passing the new key can delete the data just written and leave the old row behind. After this step, Cassandra writes a deletion marker (**tombstone**); data does not necessarily vanish from disk immediately. Compaction and distributed mechanisms handle tombstone lifecycle afterward.
 
-### Bước 4 — Kiểm chứng kết quả
+### Step 4 — Verify the outcome
 
-Tùy yêu cầu ứng dụng, xác minh hàng với khóa mới đọc được, hàng với khóa cũ không còn hiện trong đường truy cập chính, và không có cập nhật đồng thời bị bỏ mất. **Không chỉ kiểm tra kết quả HTTP của một lệnh** khi yêu cầu có tính quan trọng cao. Sử dụng mức nhất quán đọc/ghi phù hợp, chính sách xử lý timeout rõ ràng và cơ chế đối soát khi kết quả không chắc chắn.
+Depending on application requirements, verify that the new-key row is readable, the old-key row no longer appears in the primary read path, and no concurrent update was lost. **Do not rely solely on a single command's HTTP/driver return** when requirements are critical. Use appropriate read/write consistency levels, explicit timeout handling, and reconciliation when outcomes are uncertain.
 
-**Giới hạn của quy trình cơ bản:** nó có ít nhất hai mutation tách biệt, có thể thất bại ở giữa. Do đó chỉ thích hợp để minh họa thao tác khóa, chưa đủ cho luồng nghiệp vụ cần điều khiển cạnh tranh hay khôi phục tự động.
+**Limitation of the basic workflow:** it consists of at least two separate mutations and can fail in the middle. Therefore it serves only to illustrate key mechanics, and is insufficient for production workflows needing concurrency control or automatic recovery.
 
-## 5. Tại sao INSERT rồi DELETE không phải giao dịch di chuyển nguyên tử?
+## 5. Why INSERT followed by DELETE is not an atomic move transaction
 
-Một lần chuyển từ partition A sang partition B không mang sẵn bảo đảm “người đọc chỉ thấy đúng một hàng tại mọi thời điểm”.
+A move from partition A to partition B carries no built-in guarantee that "readers observe exactly one row at all times."
 
-| Thời điểm hoặc lỗi | Trạng thái có thể quan sát | Rủi ro |
+| Moment or failure | Observable state | Risk |
 | --- | --- | --- |
-| Chưa ghi khóa mới | Chỉ còn hàng cũ | Truy vấn vào đội mới không thấy task |
-| Ghi khóa mới thành công, chưa xóa cũ | **Hai hàng** cùng mô tả task ở hai partition | Danh sách theo đội/ngày có thể hiển thị trùng |
-| Xóa cũ trước khi ghi mới | Có khoảng thời gian **không có hàng** ở cả hai vị trí | Mất khả năng tìm task trong lúc chuyển |
-| Ghi mới timeout nhưng thực tế một số replica đã ghi | Trạng thái kết quả chưa chắc chắn | Retry/xóa sớm có thể làm dữ liệu không như mong muốn |
-| Writer khác cập nhật hàng cũ khi đang chuyển | Bản sao mới có thể thiếu thay đổi vừa xảy ra | Mất cập nhật logic hoặc xuất hiện dữ liệu cũ trở lại |
-| Xóa cũ thành công nhưng worker chưa ghi nhận hoàn thành | Hàng mới đã có, luồng điều phối có thể chạy lại | Cần nhận ra thao tác đã hoàn tất thay vì tạo tác dụng phụ mới |
+| Before writing new key | Only the old row exists | Querying the new team misses the task |
+| New key written, old key not yet deleted | **Two rows** describing the same task in two partitions | Team/day lists may show duplicates |
+| Deleted old before writing new | A window with **no row** in either location | Task temporarily unfindable during move |
+| New write times out though some replicas persisted it | Outcome uncertain | Premature retry/delete can corrupt desired state |
+| Another writer updates old row mid-move | New copy may miss the recent change | Lost logical update or old data resurfacing |
+| Old deleted, but worker crashes before recording completion | New row exists; orchestration may rerun | Must recognize completion instead of causing new side effects |
 
-### Logged batch có giúp di chuyển an toàn hoàn toàn không?
+### Does a logged batch make moving completely safe?
 
-Cassandra hỗ trợ **batch**. Với logged batch, cơ chế batch log hỗ trợ việc các mutation trong batch cuối cùng được áp dụng khi vượt qua một số loại sự cố; tuy nhiên **batch không phải transaction nhiều partition với tính cô lập (isolation) kiểu cơ sở dữ liệu quan hệ**. Người đọc có thể quan sát trạng thái trung gian trên các partition khác nhau. Batch cũng không giải quyết việc nhiều luồng cùng thay đổi dữ liệu nghiệp vụ và không phải công cụ tăng tốc mặc định cho những ghi rải khắp cluster.
+Cassandra supports **batches**. With a logged batch, the batch log helps ensure mutations in the batch are eventually applied across certain failures; however, **batches are not multi-partition transactions with relational-style isolation**. Readers can observe intermediate states across different partitions. Batches also do not solve concurrent business modifications and are not a default performance booster for writes scattered across the cluster.
 
-Vì vậy **đừng tuyên bố “dùng BEGIN BATCH là chuyển partition nguyên tử đối với mọi reader”**. Cần xem yêu cầu nghiệp vụ cho phép hiển thị trùng tạm thời, bỏ sót tạm thời hay đòi hỏi một định danh tra cứu ổn định và quy trình điều phối riêng.
+Therefore, **never claim "using BEGIN BATCH makes partition moves atomic to all readers."** Evaluate whether business rules tolerate temporary duplicates, temporary gaps, or require a stable lookup identifier and dedicated orchestration.
 
-### Lightweight transactions cũng có phạm vi giới hạn
+### Lightweight transactions also have bounded scope
 
-Các điều kiện **`IF`** trong Cassandra thực thi bằng **lightweight transaction (LWT)**, hữu ích để bảo vệ cập nhật có điều kiện trong phạm vi khóa/partition tương ứng. Ví dụ, ứng dụng có thể chỉ cập nhật một bản ghi trạng thái chuyển khi `revision` vẫn bằng giá trị dự kiến. Nhưng **LWT trên một partition không biến việc INSERT sang partition mới và DELETE ở partition cũ thành một transaction có isolation xuyên partition**.
+**`IF`** conditions in Cassandra execute via **lightweight transactions (LWT)**, useful for guarding conditional updates within a given key/partition scope. For example, an application can update a move-status record only when `revision` still matches the expected value. Yet **an LWT on one partition does not turn an INSERT into a new partition and a DELETE in an old partition into an isolated cross-partition transaction**.
 
-LWT có chi phí đồng thuận và độ trễ; chỉ dùng khi cần điều kiện cạnh tranh thật sự.
+LWTs carry consensus overhead and latency; use them only where genuine concurrency protection is required.
 
-## 6. Thiết kế định danh ổn định và bảng chỉ vị trí
+## 6. Designing a stable identifier and location table
 
-Một bài toán phổ biến: **task_id phải giữ nguyên**, dù task thay đổi đội/ngày. Nếu mọi truy vấn theo ID phải biết `team_id` và `due_day` hiện tại, client rất khó tìm task sau khi di chuyển.
+A common requirement: **`task_id` must remain constant**, even as the task changes team/day. If every ID lookup required knowing the current `team_id` and `due_day`, clients could barely locate a task after a move.
 
-Giải pháp thực tế là tách:
+The practical solution separates:
 
-- **Định danh nghiệp vụ ổn định:** `(tenant_id, task_id)`.
-- **Vị trí phục vụ danh sách:** `(tenant_id, team_id, due_day, task_id)` trong `tasks_by_team_day`.
-- **Bảng tra cứu theo ID:** lưu vị trí mới nhất và trạng thái chuyển đổi, truy vấn trực tiếp bằng định danh ổn định.
+- **Stable business identity:** `(tenant_id, task_id)`.
+- **List-serving placement:** `(tenant_id, team_id, due_day, task_id)` in `tasks_by_team_day`.
+- **Lookup table by ID:** stores the latest location and transition state, queried directly by the stable identifier.
 
-Ví dụ bảng tra cứu:
+Example lookup table:
 
 ~~~sql
 CREATE TABLE task_location_by_id (
@@ -184,7 +184,7 @@ CREATE TABLE task_location_by_id (
 );
 ~~~
 
-Partition key của `task_location_by_id` là **cặp tenant_id + task_id**, nên thao tác tìm vị trí theo ID có đường truy cập cụ thể và tránh dồn toàn bộ task của một tenant vào một partition duy nhất. Ví dụ:
+The partition key of `task_location_by_id` is the **pair `tenant_id + task_id`**, giving ID-based location lookups a direct access path and avoiding dumping all of a tenant's tasks into one partition. Example:
 
 ~~~sql
 SELECT team_id, due_day, revision, move_state
@@ -192,31 +192,31 @@ FROM task_location_by_id
 WHERE tenant_id = ? AND task_id = ?;
 ~~~
 
-Ứng dụng có thể đọc vị trí từ bảng này rồi tra bảng danh sách theo khóa đầy đủ. Hai bảng mang **hai bản biểu diễn có chủ đích** cho hai access pattern khác nhau; điều này phù hợp mô hình dữ liệu Cassandra. Chi phí đánh đổi là phải tổ chức cập nhật, đối soát và xử lý tình huống lệch trạng thái.
+The application can read the location from this table and then query the list table by full key. The two tables maintain **two intentional representations** for two different access patterns, fitting Cassandra's data model. The trade-off is orchestrating updates, reconciliation, and handling state divergence.
 
-### 6.1. Điều phối một lần chuyển với trạng thái và revision
+### 6.1. Orchestrating a move with state and revision
 
-Một hướng thiết kế đáng cân nhắc với ứng dụng quan trọng:
+A design approach worth considering for critical applications:
 
-1. **Đặt định danh thao tác chuyển** (ví dụ `move_id`) hoặc sử dụng revision tăng dần. Yêu cầu lặp lại cùng thao tác phải nhận diện được.
-2. **Giành quyền chuyển:** sử dụng cập nhật có điều kiện trên hàng `task_location_by_id` để chuyển từ `ACTIVE` sang `MOVING` nếu revision vẫn bằng giá trị đã đọc. Với LWT, kiểm tra kết quả `[applied]` thay vì xem câu CQL chạy xong là đã đổi thành công.
-3. **Ghi hàng đích** với cùng định danh ổn định và revision dự kiến. Bảo đảm retry không sinh sự kiện phụ không mong muốn.
-4. **Chuyển con trỏ vị trí** sang khóa mới theo điều kiện phù hợp, chỉ sau khi ghi đích đã được xác nhận theo mức nhất quán yêu cầu.
-5. **Xóa hàng nguồn**, đối soát hai vị trí, đánh dấu hoàn tất. Nếu thao tác bị ngắt, worker có thể tiếp tục từ trạng thái còn lưu.
+1. **Assign a move operation ID** (e.g. `move_id`) or use an incrementing revision. Repeated requests for the same operation must be identifiable.
+2. **Claim move ownership:** use a conditional update on the `task_location_by_id` row to transition from `ACTIVE` to `MOVING` if `revision` still matches the read value. With LWT, check `[applied]` rather than treating query completion as guaranteed success.
+3. **Write the target row** with the same stable ID and expected revision. Ensure retries do not emit unwanted side effects.
+4. **Flip the location pointer** to the new key conditionally, only after the target write is confirmed at the required consistency level.
+5. **Delete the source row**, reconcile both locations, and mark complete. If interrupted, a worker can resume from persisted state.
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> ACTIVE: Đã có hàng ở vị trí cũ
-    ACTIVE --> MOVING: Nhận quyền chuyển và lưu revision
-    MOVING --> TARGET_READY: Đã ghi/xác minh hàng đích
-    TARGET_READY --> POINTER_UPDATED: Chuyển vị trí tra cứu sang khóa mới
-    POINTER_UPDATED --> CLEANUP: Xóa hàng nguồn và đối soát
-    CLEANUP --> ACTIVE: Hoàn tất với revision mới
+    [*] --> ACTIVE: Row exists at old location
+    ACTIVE --> MOVING: Claim move ownership and record revision
+    MOVING --> TARGET_READY: Target row written/verified
+    TARGET_READY --> POINTER_UPDATED: Update lookup pointer to new key
+    POINTER_UPDATED --> CLEANUP: Delete source row and reconcile
+    CLEANUP --> ACTIVE: Complete with new revision
 ~~~
 
-Sơ đồ mô tả **trạng thái nghiệp vụ logic**; bảng ví dụ chỉ có `move_state` và `revision`, nên nếu triển khai cần bổ sung cách lưu `move_id`, khóa nguồn/đích, giai đoạn xử lý hoặc nhật ký thao tác để khôi phục đầy đủ. Các trạng thái trong sơ đồ không tự được Cassandra sinh ra.
+The diagram depicts **logical business states**; the sample table only includes `move_state` and `revision`, so a real implementation must add storage for `move_id`, source/target keys, processing stage, or an operation log for full recovery. The states in the diagram are not generated automatically by Cassandra.
 
-Một ví dụ thao tác bảo vệ giai đoạn khởi đầu bằng điều kiện:
+Example statement guarding the initial claim conditionally:
 
 ~~~sql
 UPDATE task_location_by_id
@@ -225,22 +225,22 @@ WHERE tenant_id = ? AND task_id = ?
 IF move_state = 'ACTIVE' AND revision = ?;
 ~~~
 
-Câu lệnh áp dụng trong **partition ổn định của hàng chỉ vị trí**, giúp tránh hai luồng cùng nắm quyền chuyển tại thời điểm cập nhật có điều kiện. Nhưng để bảo vệ toàn bộ vòng đời, hệ thống còn cần chiến lược lease/timeout phục hồi, kiểm soát các writer của task, và phân biệt retry của cùng một thao tác với yêu cầu mới.
+This statement operates within the **stable partition of the location row**, preventing two threads from simultaneously claiming the move at the conditional update point. To protect the full lifecycle, the system also needs lease/timeout recovery strategies, writer coordination on the task, and differentiation between retries of the same operation and new requests.
 
-### 6.2. Nhất quán giữa bảng theo ID và bảng theo danh sách
+### 6.2. Consistency between the ID table and the list table
 
-Trong khoảng chuyển đổi, danh sách của đội cũ và đội mới có thể tạm thời lệch nhau. Có vài lựa chọn thiết kế:
+During the transition window, the old team's list and new team's list may momentarily diverge. Several design choices exist:
 
-- **Chấp nhận nhất quán cuối cùng** cho màn hình danh sách, để luồng cleanup xử lý hàng cũ.
-- **Xác thực bằng định danh ổn định** khi xử lý thao tác quan trọng: đọc trạng thái vị trí hiện tại, kiểm tra revision rồi mới thực hiện nghiệp vụ.
-- **Dùng luồng sự kiện hoặc outbox có khả năng phục hồi** để cập nhật những bảng chiếu (projection) và đối soát định kỳ.
-- **Đổi mô hình lưu trữ** nếu sản phẩm thực sự đòi hỏi một thao tác di chuyển nguyên tử và truy vấn tức thời trên nhiều partition; không nên hứa hẹn mức bảo đảm Cassandra không cung cấp.
+- **Accept eventual consistency** on list screens, letting the cleanup flow remove the old row.
+- **Verify via the stable identifier** on critical operations: read current location state and check revision before executing business logic.
+- **Use a resilient event stream or outbox** to update projections and run periodic reconciliation.
+- **Reconsider the storage engine** if the product strictly demands atomic cross-partition moves and instantaneous multi-partition queries; never promise guarantees Cassandra does not provide.
 
-Đây là bài toán **định nghĩa hành vi cho các trạng thái trung gian**, không chỉ viết thêm câu DELETE.
+This is a problem of **defining behavior for intermediate states**, not simply appending a DELETE statement.
 
-## 7. Liên hệ với Spring Data Cassandra: entity và repository
+## 7. Connecting to Spring Data Cassandra: entity and repository
 
-Một cách biểu diễn khóa tổng hợp trong Spring Data Cassandra là dùng **`@PrimaryKeyClass`** cùng các **`@PrimaryKeyColumn`**. Ví dụ minh họa về cấu trúc mapping:
+One way to model a composite key in Spring Data Cassandra is with **`@PrimaryKeyClass`** and **`@PrimaryKeyColumn`**. Illustrative mapping structure:
 
 ~~~java
 @PrimaryKeyClass
@@ -261,7 +261,7 @@ public class TaskByTeamDayKey implements java.io.Serializable {
         name = "task_id", ordinal = 3, type = PrimaryKeyType.CLUSTERED)
     private UUID taskId;
 
-    // Constructors, getters/setters, equals() và hashCode().
+    // Constructors, getters/setters, equals(), and hashCode().
 }
 
 @Table("tasks_by_team_day")
@@ -278,11 +278,11 @@ public class TaskByTeamDay {
     @Column("revision")
     private Long revision;
 
-    // Constructors, getters/setters và các phương thức nghiệp vụ.
+    // Constructors, getters/setters, and business methods.
 }
 ~~~
 
-Các annotation trên chỉ thể hiện **ý tưởng mapping**; cần khai báo import, constructor, phương thức và kiểm tra khả năng tương thích với phiên bản Spring Data Cassandra đang sử dụng. Nên đảm bảo `equals/hashCode` của khóa có ngữ nghĩa theo đủ thành phần định danh.
+These annotations show the **mapping idea**; add imports, constructors, methods, and verify compatibility with your Spring Data Cassandra version. Ensure the key's `equals/hashCode` reflects all identity components.
 
 Repository:
 
@@ -292,38 +292,38 @@ public interface TaskByTeamDayRepository
 }
 ~~~
 
-Giả sử đã xác định chính xác `oldKey`, `newKey` và trạng thái dữ liệu, mã minh họa hai mutation ở mức cao:
+Assuming `oldKey`, `newKey`, and data state have been accurately determined, high-level illustration of the two mutations:
 
 ~~~java
 TaskByTeamDay source = repository.findById(oldKey)
     .orElseThrow(() -> new IllegalStateException("Task not found"));
 
 TaskByTeamDay copy = copyWithNewKey(source, newKey);
-repository.save(copy);        // INSERT/upsert tại primary key mới
-repository.deleteById(oldKey); // Xóa hàng tại primary key cũ
+repository.save(copy);        // INSERT/upsert at new primary key
+repository.deleteById(oldKey); // Delete row at old primary key
 ~~~
 
-**Đoạn mã này chỉ minh họa cơ chế**, chưa phải quy trình chuyển an toàn cho production: thiếu kiểm soát cạnh tranh, phân biệt trạng thái timeout, kiểm tra replica và cơ chế tiếp tục sau lỗi. Quan trọng hơn, **không sửa `source.getKey().setTeamId(...)` rồi kỳ vọng Cassandra tự di chuyển hàng và xóa hàng cũ**. Một lệnh save với khóa mới là một mutation đến một định danh hàng khác.
+**This snippet only illustrates the mechanism**, not a production-safe migration workflow: it lacks concurrency control, timeout ambiguity handling, replica checks, and crash recovery. More importantly, **do not mutate `source.getKey().setTeamId(...)` and expect Cassandra to move the row and delete the old one automatically**. Saving with a new key is a mutation to a different row identity.
 
-Nếu cần kiểm soát truy vấn, consistency, TTL hoặc các điều kiện CQL chuyên biệt, có thể sử dụng **CassandraTemplate** hoặc Java driver. Công cụ truy cập nào cũng phải tôn trọng bất biến của primary key và giới hạn giao dịch giữa các partition.
+When you need finer control over queries, consistency, TTL, or specialized CQL conditions, use **CassandraTemplate** or the Java driver. Every access layer must still respect primary key immutability and cross-partition transaction limits.
 
-## 8. Những yếu tố thường bị bỏ sót khi chuyển partition
+## 8. Factors often overlooked when moving partitions
 
-### 8.1. Race condition và lost update
+### 8.1. Race conditions and lost updates
 
-Trong khi worker chuyển task, người dùng có thể đổi `state` hoặc `title` tại vị trí cũ. Nếu worker sao chép một snapshot cũ sang vị trí mới rồi xóa nguồn, thay đổi vừa xảy ra có thể bị bỏ sót. Giải pháp thường cần:
+While a worker moves a task, a user may update `state` or `title` at the old location. If the worker copies a stale snapshot to the new location and deletes the source, the recent update can be lost. Solutions typically require:
 
-- Một điểm điều phối có revision/ownership rõ ràng cho mỗi task.
-- Các writer kiểm tra trạng thái `MOVING` và biết cách chuyển hướng hoặc từ chối thao tác tạm thời.
-- Quy trình idempotent có thể tiếp tục sau crash, cộng với đối soát những bản chiếu phụ.
+- A coordination point with clear revision/ownership per task.
+- Writers checking the `MOVING` state and redirecting or temporarily rejecting conflicting edits.
+- An idempotent workflow capable of resuming after crashes, plus reconciliation across secondary projections.
 
-**Timestamp ghi của Cassandra và last-write-wins không thay thế cho kiểm soát phiên bản nghiệp vụ.** Hai khóa khác nhau là hai hàng khác nhau, không tự xung đột theo cùng một primary key.
+**Cassandra write timestamps and last-write-wins do not replace business-level version control.** Two different keys are two separate rows and do not conflict with each other on primary key.
 
-### 8.2. TTL và hạn lưu dữ liệu
+### 8.2. TTL and data expiration
 
-Nếu dữ liệu nguồn có **TTL**, thực hiện INSERT mới mà không cân nhắc TTL có thể làm bản sao mới sống lâu hơn mục tiêu lưu trữ. TTL trong Cassandra có thể gắn với từng cột và cách ghi; phần thời gian còn lại không nhất thiết bằng TTL ban đầu. Khi cần bảo toàn vòng đời dữ liệu, xác định chính sách hết hạn theo một **thời điểm tuyệt đối** ở tầng ứng dụng rồi tính TTL phù hợp cho hàng đích, đồng thời xử lý tình huống dữ liệu hết hạn ngay trong lúc chuyển.
+If source data has a **TTL**, performing a fresh INSERT without preserving TTL can make the new copy outlive the retention target. TTL in Cassandra can apply per column and per write; remaining lifetime does not equal the original TTL. To preserve data lifetime, compute expiration from an **absolute deadline** at the application layer and derive the remaining TTL for the target row, while handling records that expire mid-move.
 
-Có thể kiểm tra TTL hiện tại của cột thông thường trong CQL:
+You can inspect current TTL on regular columns in CQL:
 
 ~~~sql
 SELECT TTL(title), TTL(state)
@@ -331,78 +331,78 @@ FROM tasks_by_team_day
 WHERE tenant_id = ? AND team_id = ? AND due_day = ? AND task_id = ?;
 ~~~
 
-Không giả định rằng mọi cột cùng TTL, hay mọi cột đều có TTL. Việc xóa hàng cũ và dữ liệu hết hạn đều có thể sinh **tombstone**, làm tăng chi phí đọc/compaction nếu chuyển hàng với tần suất lớn.
+Never assume all columns share the same TTL, or that every column has a TTL. Deleting old rows and expiring data both create **tombstones**, increasing read/compaction cost if moves occur at high frequency.
 
-### 8.3. Consistency, timeout và retry
+### 8.3. Consistency, timeouts, and retries
 
-Với dữ liệu ở nhiều replica, một mutation được xác nhận ở mức nhất quán nào còn ảnh hưởng khả năng đọc thấy kết quả từ một truy vấn kế tiếp. Chọn consistency level dựa trên replication factor và yêu cầu nghiệp vụ; chẳng hạn trong một datacenter với RF = 3, `LOCAL_QUORUM` thường cần phản hồi từ hai replica cho thao tác tương ứng.
+With replicated data, the consistency level confirming a mutation affects whether subsequent reads observe the result. Choose consistency levels based on replication factor and business needs; for example, in one datacenter with RF = 3, `LOCAL_QUORUM` typically requires responses from two replicas for that operation.
 
-Đặc biệt, **WriteTimeout không khẳng định mutation chưa được áp dụng**. Nếu retry một bước di chuyển, phải nhận diện được cùng task/khóa/phiên bản và xử lý sao cho không sinh tác dụng phụ lặp lại. Với thao tác nhiều bước, cần lưu tiến độ bền vững; đừng chỉ retry nguyên khối một cách vô điều kiện.
+Crucially, **WriteTimeout does not prove a mutation was not applied**. When retrying a move step, identify the exact task/key/revision and ensure repeated execution causes no duplicate side effects. For multi-step workflows, persist progress durably; never blindly retry the whole sequence.
 
-### 8.4. Thiết kế partition, paging và tải hệ thống
+### 8.4. Partition design, paging, and system load
 
-Nếu `tasks_by_team_day` dùng `(tenant_id, team_id, due_day)`, hãy đo số task trong mỗi partition và khả năng có **hot partition** ở đội lớn hoặc ngày đặc biệt. Chuyển quá nhiều task cùng lúc sẽ tạo lưu lượng đọc/ghi và tombstone; nên chia lô và điều tiết tốc độ.
+If `tasks_by_team_day` uses `(tenant_id, team_id, due_day)`, measure task counts per partition and watch for **hot partitions** on large teams or peak dates. Moving many tasks at once generates read/write load and tombstones; batch and rate-limit migrations.
 
-Với màn hình liệt kê task theo đội/ngày, Cassandra paging dựa trên **paging state**. Khi dữ liệu đang được chuyển giữa hai partition, hai trang truy vấn ở hai thời điểm không tự tạo thành một ảnh chụp nhất quán toàn cục. Nếu giao diện cần chống hiển thị trùng, có thể deduplicate theo **`(tenant_id, task_id)`** ở tầng thích hợp và có chiến lược refresh khi vị trí thay đổi.
+For team/day task list screens, Cassandra pagination relies on **paging state**. When rows are actively moving between partitions, two paged queries taken at different instants do not form a global consistent snapshot. If the UI must prevent duplicate items, deduplicate by **`(tenant_id, task_id)`** at an appropriate layer and provide a refresh strategy when placements change.
 
-### 8.5. Đổi partition key có phải cách giải quyết mọi truy vấn mới?
+### 8.5. Is changing partition keys the answer to every new query?
 
-Không. Nếu một task cần được tìm bằng nhiều hướng — theo người tạo, đội phụ trách, trạng thái, ngày đến hạn — đừng cố ép một bảng phục vụ tất cả truy vấn bằng `ALLOW FILTERING` hoặc liên tục “chuyển hàng” theo bộ lọc hiện tại. Cassandra thường dùng **các bảng được thiết kế riêng cho access pattern**, chấp nhận sao chép dữ liệu có chủ đích và tổ chức đồng bộ ở tầng ứng dụng.
+No. If a task must be searched in many ways—by creator, assigned team, status, due date—do not force one table to serve every query via `ALLOW FILTERING` or constantly "moving rows" around to fit the active filter. Cassandra favors **tables tailored to each access pattern**, accepting intentional data duplication and organizing synchronization at the application layer.
 
-## 9. Thực hành: đổi đội và ngày đến hạn
+## 9. Hands-on practice: changing team and due date
 
-**Mục tiêu:** từ một task ở khóa cũ, tạo task tại khóa mới, kiểm chứng kết quả và nhận diện được rủi ro phân tán.
+**Goal:** from a task under an old key, create the task under a new key, verify the outcome, and identify distributed risks.
 
-### Phần A — Quan sát hành vi khóa
+### Part A — Observing key behavior
 
-1. Tạo bảng `tasks_by_team_day` trong một keyspace thử nghiệm.
-2. Ghi một task với `tenant_id`, `team_id=A`, `due_day=2026-03-10` và `task_id=X`.
-3. Chạy UPDATE chỉ thay `title`; xác nhận hàng vẫn được đọc bằng **khóa cũ**.
-4. Thử giải thích vì sao không thể đặt `team_id` trong phần `SET` của UPDATE.
-5. Viết INSERT với `team_id=B` và `due_day=2026-03-12`, giữ nguyên `task_id=X`. Truy vấn cả khóa cũ và khóa mới: lúc này có thể thấy **hai hàng**.
-6. Chạy DELETE bằng **khóa cũ** rồi truy vấn cả hai vị trí để xác minh.
+1. Create the `tasks_by_team_day` table in a test keyspace.
+2. Insert a task with `tenant_id`, `team_id=A`, `due_day=2026-03-10`, and `task_id=X`.
+3. Run an UPDATE changing only `title`; verify the row is still read using the **old key**.
+4. Explain why `team_id` cannot be placed in the `SET` clause of an UPDATE.
+5. Run an INSERT with `team_id=B` and `due_day=2026-03-12`, keeping `task_id=X`. Query both old and new keys: at this point **two rows** can be observed.
+6. Run a DELETE with the **old key**, then query both locations to verify.
 
-### Phần B — Giả lập lỗi từng bước
+### Part B — Simulating step-by-step failures
 
-| Điểm dừng mô phỏng | Câu hỏi cần trả lời |
+| Simulated stop point | Question to answer |
 | --- | --- |
-| Trước INSERT đích | Task được tìm ở đâu? |
-| Sau INSERT đích, trước DELETE nguồn | Hai màn hình danh sách có thể hiện task không? |
-| Sau DELETE nguồn | Nếu worker khởi động lại và chạy tiếp, làm sao biết cần tiếp tục từ bước nào? |
-| INSERT đích timeout | Có được xóa nguồn ngay chỉ vì thấy timeout không? |
-| Có writer cập nhật nguồn cùng lúc | Làm sao phát hiện và tránh ghi đè phiên bản mới? |
+| Before target INSERT | Where is the task found? |
+| After target INSERT, before source DELETE | Can two list screens both show the task? |
+| After source DELETE | If the worker restarts and resumes, how does it know which step to continue from? |
+| Target INSERT times out | Is it safe to delete the source immediately just because a timeout occurred? |
+| Another writer updates the source concurrently | How do you detect and avoid overwriting the newer version? |
 
-### Phần C — Thiết kế quy trình production trên giấy
+### Part C — Designing a production flow on paper
 
-Vẽ bảng `task_location_by_id` làm điểm tra cứu ổn định. Mô tả trạng thái `ACTIVE` → `MOVING` → chuyển con trỏ sang khóa mới → cleanup; chỉ rõ vị trí cần **LWT**, nơi có thể **retry an toàn**, thông tin cần lưu để khôi phục crash và chính sách khi danh sách tạm thời trùng.
+Sketch `task_location_by_id` as a stable lookup point. Trace the states `ACTIVE` → `MOVING` → flipping the pointer to the new key → cleanup; pinpoint where **LWT** is needed, where **safe retries** apply, what state must be persisted for crash recovery, and the policy when lists temporarily duplicate entries.
 
-**Tiêu chí đạt:** người học không chỉ chạy được INSERT/DELETE mà còn giải thích tại sao đổi khóa là thao tác tạo/xóa hàng, nhận diện trạng thái trung gian và đề xuất được cách khôi phục sau một lỗi cụ thể.
+**Completion criteria:** learners can not only execute INSERT/DELETE, but also explain why key changes require row creation/deletion, identify intermediate states, and propose recovery strategies for specific failures.
 
-## 10. Các hiểu nhầm phổ biến
+## 10. Common misconceptions
 
-| Hiểu nhầm | Cách hiểu đúng |
+| Misconception | Correct understanding |
 | --- | --- |
-| “`team_id` là field Java, cứ set rồi save là Cassandra sửa partition.” | Save với khóa mới ghi sang hàng khác; hàng khóa cũ không tự bị xóa |
-| “Chỉ partition key bất biến, clustering key có thể đổi trực tiếp.” | Mọi thành phần primary key đều góp phần định danh hàng, không được sửa bằng `SET` |
-| “INSERT rồi DELETE luôn nguyên tử.” | Hai mutation khác partition có thể tạo trạng thái trùng/thiếu tạm thời |
-| “Logged batch cho phép tất cả reader thấy dữ liệu chuyển cùng lúc.” | Batch không cung cấp isolation xuyên partition như transaction quan hệ |
-| “LWT làm cho mọi bảng thay đổi cùng lúc.” | Điều kiện LWT có phạm vi, không biến nhiều partition thành một giao dịch nguyên tử toàn cục |
-| “WriteTimeout nghĩa là chắc chắn chưa ghi gì.” | Mutation có thể đã đến một số replica; phải đối soát trước khi hành động tiếp |
-| “Xóa hàng là giải phóng dung lượng ngay.” | DELETE tạo tombstone; việc thu hồi vật lý phụ thuộc cơ chế lưu trữ/compaction |
-| “Task ID giống nhau ở hai partition là cùng một hàng Cassandra.” | Hai primary key khác nhau là hai hàng, dù đại diện cùng thực thể nghiệp vụ |
-| “Chỉ cần đổi key là giải quyết được mọi truy vấn.” | Thiết kế bảng phải theo access pattern, có thể cần nhiều bảng và đường tra cứu |
+| "`team_id` is a Java field; just set it and save and Cassandra moves the partition." | Saving with a new key writes a different row; the old-key row is not deleted automatically |
+| "Only the partition key is immutable; clustering keys can be updated directly." | Every primary key component identifies the row and cannot be mutated via `SET` |
+| "INSERT followed by DELETE is always atomic." | Two mutations across partitions can produce temporary duplicates or gaps |
+| "A logged batch lets every reader see moved data simultaneously." | Batches do not provide cross-partition isolation like relational transactions |
+| "LWT makes multiple tables change simultaneously." | LWT conditions are scoped and do not turn multiple partitions into a global atomic transaction |
+| "WriteTimeout means nothing was definitely written." | The mutation may have reached some replicas; reconcile before acting further |
+| "Deleting a row frees disk space immediately." | DELETE writes a tombstone; physical reclamation depends on storage/compaction |
+| "The same Task ID in two partitions is the same Cassandra row." | Two distinct primary keys are two rows, even when representing the same business entity |
+| "Changing the key solves every query requirement." | Tables must be designed per access pattern, potentially requiring multiple tables and lookup paths |
 
-## 11. Tự kiểm tra
+## 11. Self-check
 
-1. Với `PRIMARY KEY ((tenant_id, team_id, due_day), task_id)`, những cột nào quyết định partition và cột nào là clustering key?
-2. Vì sao thay `state` khác với thay `team_id`? Nếu đổi `task_id` mà không đổi các trường partition thì sao?
-3. Vì sao hai lần ghi cùng `task_id` nhưng khác `team_id` lại có thể tạo hai hàng?
-4. Trình bày thứ tự INSERT/DELETE và hai điểm có thể khiến ứng dụng mất tính nhất quán quan sát được.
-5. Trong quy trình di chuyển, khi nào việc retry là an toàn? Vì sao cần idempotency và revision?
-6. Vì sao logged batch và LWT không tự giải quyết yêu cầu cập nhật nguyên tử trên hai partition?
-7. Bảng `task_location_by_id` giúp gì cho việc tra task bằng ID ổn định? Nó tạo thêm nghĩa vụ đồng bộ nào?
-8. Nếu dữ liệu có TTL, điều gì xảy ra khi ghi lại ở partition mới với TTL mặc định?
-9. Tombstone, hot partition và việc di chuyển nhiều hàng ảnh hưởng hiệu năng thế nào?
-10. Repository và CassandraTemplate khác nhau về API, nhưng có thể bỏ qua quy tắc primary key của Cassandra hay không?
+1. With `PRIMARY KEY ((tenant_id, team_id, due_day), task_id)`, which columns determine the partition and which column is the clustering key?
+2. Why is changing `state` different from changing `team_id`? What happens if `task_id` changes without changing partition fields?
+3. Why can two writes with the same `task_id` but different `team_id` create two rows?
+4. Explain the INSERT/DELETE ordering and two points where the application can lose observable consistency.
+5. In a migration workflow, when is retrying safe? Why are idempotency and revisions needed?
+6. Why don't logged batches and LWTs automatically solve atomic updates across two partitions?
+7. How does `task_location_by_id` help look up tasks by stable ID? What extra synchronization obligation does it add?
+8. If data has a TTL, what happens when rewriting to a new partition using the default TTL?
+9. How do tombstones, hot partitions, and high-volume row moves affect performance?
+10. Repositories and `CassandraTemplate` differ in API, yet can either bypass Cassandra's primary key rules?
 
-**Ghi nhớ:** primary key của một hàng Cassandra là định danh bất biến cho hàng đó. Đổi partition key hoặc clustering key có nghĩa là **tạo hàng dưới khóa mới rồi loại bỏ hàng cũ**, đồng thời phải thiết kế cách xử lý trạng thái trung gian, cạnh tranh và retry. Đó là phần kết nối giữa mapping trong Spring Data Cassandra và những bảo đảm thực tế của mô hình dữ liệu phân tán.
+**Takeaway:** a Cassandra row's primary key is its immutable identifier. Changing a partition key or clustering key means **creating a row under the new key and removing the old row**, while designing for intermediate states, concurrency, and retries. That is the bridge between Spring Data Cassandra mappings and the real-world guarantees of a distributed data model.

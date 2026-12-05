@@ -1,10 +1,10 @@
-# Stub kết quả lỗi và kết quả thành công
+# Stubbing Failure and Success Outcomes
 
-## 1. Vì sao phải kiểm thử cả thành công lẫn thất bại?
+## 1. Why Must We Test Both Success and Failure?
 
-Trong một ứng dụng Spring Modulith, module `orders` có thể hỏi module `customers` xem khách hàng có được phép đặt hàng không. Nếu nhận kết quả **được phép**, `orders` lưu đơn hàng và phát `OrderPlaced`. Nếu nhận kết quả **bị từ chối**, module không được tạo đơn. Nếu collaborator bị **lỗi kỹ thuật** — ví dụ service khách hàng hoặc database không sẵn sàng — module cũng không được âm thầm coi đó là một lần kiểm tra hợp lệ.
+In a Spring Modulith application, the `orders` module may ask the `customers` module whether a customer is permitted to place an order. When receiving an **approved** result, `orders` persists the order and publishes `OrderPlaced`. When receiving a **rejected** result, the module must not create the order. When the collaborator suffers a **technical failure** — for example, the customer service or database is unavailable — the module must likewise not silently treat it as a valid check.
 
-Khi viết test, ta thường cần điều khiển câu trả lời của collaborator. **Stubbing** là cấu hình cho test double trả một giá trị hoặc ném một exception khi được gọi với dữ liệu nhất định. Với Mockito, hai dạng quen thuộc nhất là:
+When writing tests, we often need to control the collaborator's response. **Stubbing** is configuring a test double to return a value or throw an exception when invoked with given data. With Mockito, the two most familiar forms are:
 
 ~~~java
 when(customers.check(customerId))
@@ -14,37 +14,37 @@ when(customers.check(customerId))
         .thenThrow(new CustomerEligibilityUnavailableException());
 ~~~
 
-Nhưng hai dòng ấy chỉ là **test setup**, chưa phải kết quả kiểm thử. Điều quan trọng là xác minh module đang kiểm thử đã phản ứng đúng: dữ liệu nào được commit hoặc rollback, sự kiện nào được phát, ngoại lệ nào đi ra ngoài, và có lời gọi không mong muốn nào xảy ra không.
+Yet those two lines are only **test setup**, not test verification. What matters is verifying that the module under test reacted properly: which data was committed or rolled back, which events were published, which exception escaped, and whether any unwanted calls occurred.
 
-Trong học phần **SPRING_MODULITH_VERIFICATION_TESTING**, chủ đề thuộc chương **Mock và spy**. Mục tiêu chung là rèn kỹ năng kiểm chứng ranh giới kiến trúc bằng `ApplicationModules`, kiểm thử `@ApplicationModuleTest`, sự kiện, database và tích hợp; đưa các phép kiểm tra này vào quality gate CI để ngăn phụ thuộc sai và hồi quy.
+In the **SPRING_MODULITH_VERIFICATION_TESTING** course, this topic belongs to the **Mocks and Spies** chapter. The overall objective is to build skill in verifying architectural boundaries with `ApplicationModules`, testing `@ApplicationModuleTest`, events, databases, and integrations, and placing these checks into CI quality gates to prevent invalid dependencies and regressions.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **success result**, **business rejection** và **technical failure** trước khi stub.
-2. Dùng `thenReturn`, `thenThrow`, `doThrow`, `doReturn`, `thenAnswer` và các API BDD theo đúng mục tiêu.
-3. Viết module test `STANDALONE` có mock **public collaborator ngoài module** nhưng vẫn giữ service, JPA repository và event publisher thật.
-4. Kiểm tra cả nhánh thành công, từ chối, exception, lỗi dữ liệu hợp đồng và lần gọi lại.
-5. Phân biệt kết quả giả lập từ Mockito với transaction thực, callback sau commit và hành vi của provider thật.
-6. Tránh lỗi stub nhầm tham số, mock không được inject, strict stubbing, spy gọi method thật và test xanh giả.
-7. Kết hợp test unit, module, contract, integration và architecture test trong CI.
+1. Distinguish **success results**, **business rejections**, and **technical failures** before stubbing.
+2. Use `thenReturn`, `thenThrow`, `doThrow`, `doReturn`, `thenAnswer`, and BDD APIs according to the right goal.
+3. Write `STANDALONE` module tests that mock **cross-module public collaborators** while keeping real services, JPA repositories, and event publishers.
+4. Test success paths, rejections, exceptions, contract data errors, and retry invocations.
+5. Distinguish simulated Mockito outcomes from real transactions, post-commit callbacks, and real provider behavior.
+6. Avoid stubbing the wrong parameters, un-injected mocks, strict stubbing pitfalls, spies calling real methods, and false-green tests.
+7. Combine unit, module, contract, integration, and architecture tests in CI.
 
-## 2. Ba loại kết quả không được đánh đồng
+## 2. Three Kinds of Outcomes That Must Not Be Equated
 
-Một phương thức `CustomerEligibility.check(customerId)` có thể dẫn đến ba nhóm kết quả:
+A `CustomerEligibility.check(customerId)` method can lead to three groups of outcomes:
 
-| Trường hợp | Ví dụ | Ngữ nghĩa | Kỳ vọng ở module `orders` |
+| Case | Example | Semantics | Expectation in the `orders` module |
 | --- | --- | --- | --- |
-| **Thành công** | Trả `APPROVED`. | Khách hàng hợp lệ để tiếp tục nghiệp vụ. | Lưu order, phát một `OrderPlaced`. |
-| **Từ chối nghiệp vụ** | Trả `DENIED`. | Hệ thống đã kiểm tra thành công, nhưng quy tắc không cho đặt hàng. | Không lưu order, không phát `OrderPlaced`, trả lỗi nghiệp vụ phù hợp. |
-| **Lỗi kỹ thuật** | Ném `CustomerEligibilityUnavailableException`. | Không thể xác định điều kiện hợp lệ vì phụ thuộc thất bại. | Không tạo order hoặc event xác nhận; để caller/chính sách retry xử lý đúng. |
+| **Success** | Returns `APPROVED`. | The customer is eligible to proceed with business logic. | Save order, publish one `OrderPlaced`. |
+| **Business rejection** | Returns `DENIED`. | The system checked successfully, but business rules disallow placing an order. | Do not save order, do not publish `OrderPlaced`, return an appropriate business error. |
+| **Technical failure** | Throws `CustomerEligibilityUnavailableException`. | Eligibility could not be determined because the dependency failed. | Do not create order or confirmation event; let caller/retry policy handle properly. |
 
-**DENIED không phải tương đương với service unavailable.** Nếu module `orders` chuyển timeout thành `DENIED`, người dùng sẽ nhận lời từ chối nghiệp vụ sai. Nếu chuyển `DENIED` thành exception có thể retry, hệ thống có thể gọi lại vô ích một quyết định từ chối đã rõ ràng.
+**`DENIED` is not equivalent to service unavailable.** If the `orders` module converts a timeout into `DENIED`, users receive a false business rejection. If it converts `DENIED` into a retryable exception, the system may pointlessly retry an already definitive refusal.
 
-Một hệ thống khác có thể mô hình hóa lỗi kỹ thuật bằng một kiểu `Result.Failure` thay vì ném exception. Khi đó hãy stub **đúng contract thật**. Bài này chọn `enum` cho quyết định nghiệp vụ và unchecked exception cho lỗi kỹ thuật để minh họa rõ.
+Another system might model technical failures with a `Result.Failure` type instead of throwing an exception. In that case, stub **the exact real contract**. This lesson chooses an `enum` for business decisions and an unchecked exception for technical errors for clear illustration.
 
-### 2.1. Hành vi quan sát được quan trọng hơn dòng stub
+### 2.1. Observable Behavior Matters More Than the Stub Line
 
 ~~~mermaid
 flowchart TD
@@ -53,16 +53,16 @@ flowchart TD
     C -->|"APPROVED"| D["Save order"]
     D --> E["publishEvent(OrderPlaced)"]
     C -->|"DENIED"| F["OrderRejectedException"]
-    F --> G["Không save, không publish"]
-    C -->|"Throw technical exception"| H["Báo lỗi phụ thuộc"]
+    F --> G["No save, no publish"]
+    C -->|"Throw technical exception"| H["Report dependency failure"]
     H --> G
 ~~~
 
-Sơ đồ giả định code xác minh khách hàng **trước khi lưu/phát**. Nếu thực tế lỗi xảy ra sau `publishEvent`, một test `PublishedEvents` vẫn có thể ghi nhận lời gọi phát dù transaction bị rollback; cần kiểm thử after-commit và persistence riêng.
+The diagram assumes the code checks customer eligibility **before saving/publishing**. If in reality an error occurs after `publishEvent`, a `PublishedEvents` test may still record the publish call even though the transaction rolls back; after-commit and persistence behavior must be tested separately.
 
-## 3. Thiết kế ví dụ theo đúng module boundary
+## 3. Designing the Example Along Valid Module Boundaries
 
-Giả sử application root là `com.example.shop`. Theo cách phát hiện module mặc định của Spring Modulith, các package con trực tiếp là application module:
+Suppose the application root is `com.example.shop`. Under Spring Modulith's default module detection, direct subpackages are application modules:
 
 ~~~text
 com.example.shop
@@ -88,20 +88,20 @@ com.example.shop
         └── OrderRepository.java
 ~~~
 
-**Ranh giới kiểm thử:** `orders` được chạy thật trong `@ApplicationModuleTest(STANDALONE)`, còn API `customers.api.CustomerEligibility` được thay bằng mock. Test không cần biết `customers.internal.CustomerRepository` hay database của module `customers` hoạt động như thế nào.
+**Test boundary:** `orders` runs for real in `@ApplicationModuleTest(STANDALONE)`, while the `customers.api.CustomerEligibility` API is replaced with a mock. The test does not need to know how `customers.internal.CustomerRepository` or the `customers` module's database works.
 
 ~~~mermaid
 flowchart LR
-    T["@ApplicationModuleTest(orders)"] --> O["orders.OrderService THẬT"]
+    T["@ApplicationModuleTest(orders)"] --> O["orders.OrderService REAL"]
     O --> C["customers.api.CustomerEligibility MOCK"]
-    O --> R["orders.OrderRepository THẬT"]
-    O --> P["ApplicationEventPublisher THẬT"]
+    O --> R["orders.OrderRepository REAL"]
+    O --> P["ApplicationEventPublisher REAL"]
     R --> DB[("Test database")]
     P --> EV["PublishedEvents"]
-    X["customers.internal.CustomerEligibilityService"] -. "Không bootstrap ở STANDALONE" .-> C
+    X["customers.internal.CustomerEligibilityService"] -. "Not bootstrapped in STANDALONE" .-> C
 ~~~
 
-### 3.1. Công bố API của module customers
+### 3.1. Publishing the customers Module API
 
 File `customers/api/EligibilityDecision.java`:
 
@@ -147,7 +147,7 @@ File `customers/api/package-info.java`:
 package com.example.shop.customers.api;
 ~~~
 
-Trong ví dụ, `DENIED` là kết quả bình thường của contract, còn `CustomerEligibilityUnavailableException` diễn đạt lỗi hệ thống không thể xác minh. Module `customers` chịu trách nhiệm triển khai interface trong package `internal`; module `orders` **không** truy cập repository hoặc implementation nội bộ ấy.
+In this example, `DENIED` is a normal contract outcome, whereas `CustomerEligibilityUnavailableException` expresses a system failure preventing verification. The `customers` module is responsible for implementing the interface in its `internal` package; the `orders` module does **not** access that repository or internal implementation.
 
 File `orders/package-info.java`:
 
@@ -158,9 +158,9 @@ File `orders/package-info.java`:
 package com.example.shop.orders;
 ~~~
 
-Quy tắc `allowedDependencies` cho phép module `orders` import API công khai của `customers`, không cho phép import `customers.internal.*`. **Mockito không sửa được vi phạm ranh giới này**; cần architecture test `ApplicationModules.verify()` độc lập.
+The `allowedDependencies` rule permits `orders` to import the public API of `customers` and forbids importing `customers.internal.*`. **Mockito cannot fix violations of this boundary**; an independent `ApplicationModules.verify()` architecture test is required.
 
-### 3.2. Repository và event của module orders
+### 3.2. Repository and Event of the orders Module
 
 File `orders/internal/OrderEntity.java`:
 
@@ -227,9 +227,9 @@ File `orders/events/package-info.java`:
 package com.example.shop.orders.events;
 ~~~
 
-Những kiểu này cố ý tối giản để tập trung vào nhánh thành công/lỗi. Trong production cần xác định aggregate lifecycle, unique constraint, transaction/concurrency và event idempotency phù hợp. Repository là implementation thuộc **chính module `orders`**, nên sẽ giữ thật trong module integration test.
+These types are intentionally minimal to focus on success/failure paths. Production systems need aggregate lifecycles, unique constraints, transaction/concurrency handling, and proper event idempotency. The repository is an implementation belonging to **the `orders` module itself**, so it stays real in module integration tests.
 
-### 3.3. Service thật phân biệt approved, denied và unavailable
+### 3.3. Real Service Distinguishing approved, denied, and unavailable
 
 File `orders/OrderRejectedException.java`:
 
@@ -296,26 +296,26 @@ public class OrderService {
 }
 ~~~
 
-Hành vi service theo contract:
+Service behavior per the contract:
 
-- `APPROVED`: lưu order và phát event.
-- `DENIED`: ném `OrderRejectedException`, **chưa lưu/chưa phát**.
-- Collaborator ném `CustomerEligibilityUnavailableException`: lỗi truyền qua service; do chưa lưu/chưa phát nên không tạo order.
-- Collaborator trả `null` trái contract: `Objects.requireNonNull` báo lỗi cấu hình/dữ liệu, không mặc định coi là approved hoặc denied.
+- `APPROVED`: saves the order and publishes the event.
+- `DENIED`: throws `OrderRejectedException`, **no save/no publish**.
+- Collaborator throws `CustomerEligibilityUnavailableException`: the error propagates out of the service; because nothing was saved or published yet, no order is created.
+- Collaborator returns `null` violating the contract: `Objects.requireNonNull` reports a configuration/data error instead of defaulting to approved or denied.
 
-`@Transactional` có hiệu lực khi lời gọi đi qua Spring proxy. Nếu mock `OrderService` thay vì mock collaborator `customers`, các nhánh này **không còn được thực thi thật**.
+`@Transactional` takes effect when calls go through a Spring proxy. If you mock `OrderService` instead of mocking the `customers` collaborator, these branches **never execute for real**.
 
-## 4. Chọn đúng phạm vi test và annotation
+## 4. Choosing the Right Test Scope and Annotations
 
-Spring Modulith hỗ trợ `@ApplicationModuleTest` với các mode:
+Spring Modulith supports `@ApplicationModuleTest` with these modes:
 
-| BootstrapMode | Context được tải | Ảnh hưởng đến việc mock |
+| BootstrapMode | Loaded context | Impact on mocking |
 | --- | --- | --- |
-| `STANDALONE` (mặc định) | Module chứa lớp test. | Implementation ngoài module không nạp; `@MockitoBean` tạo mock public API cần thiết. |
-| `DIRECT_DEPENDENCIES` | Module đang test và các module phụ thuộc trực tiếp. | Có thể dùng `CustomerEligibility` thật để kiểm tra kết nối giữa modules. |
-| `ALL_DEPENDENCIES` | Module đang test và toàn bộ cây phụ thuộc. | Test rộng hơn; không nên dùng chỉ để né lỗi thiếu bean. |
+| `STANDALONE` (default) | Module containing the test class. | Cross-module implementations are not loaded; `@MockitoBean` creates needed public API mocks. |
+| `DIRECT_DEPENDENCIES` | Module under test and direct dependency modules. | Can use real `CustomerEligibility` to verify connections across modules. |
+| `ALL_DEPENDENCIES` | Module under test and the entire dependency tree. | Broader test; should not be used just to dodge missing-bean errors. |
 
-Trong Spring Framework 6.2+ (ví dụ Spring Boot 3.4+):
+In Spring Framework 6.2+ (such as Spring Boot 3.4+):
 
 ~~~java
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -323,40 +323,40 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 @MockitoBean CustomerEligibility customers;
 ~~~
 
-`@MockitoBean` đăng ký một mock **trong Spring Test ApplicationContext**, dùng chiến lược `REPLACE_OR_CREATE` mặc định. Với `STANDALONE`, implementation `customers` không có trong context; Spring tạo một bean mock mới cho public interface để inject vào `OrderService` thật.
+`@MockitoBean` registers a mock **in the Spring Test `ApplicationContext`**, using the default `REPLACE_OR_CREATE` strategy. With `STANDALONE`, the `customers` implementation is absent from the context; Spring creates a new mock bean for the public interface to inject into the real `OrderService`.
 
-**Không dùng `@MockitoBean(enforceOverride = true)` cho trường hợp này**, vì tùy chọn ấy yêu cầu bean thật đã hiện diện để thay; khi module ngoài bị loại khỏi context, test có thể không khởi động.
+**Do not use `@MockitoBean(enforceOverride = true)` in this scenario**, because that option requires a real bean to already be present to replace; when the external module is excluded from the context, the test may fail to start.
 
-### 4.1. @Mock khác @MockitoBean
+### 4.1. @Mock vs. @MockitoBean
 
 ~~~java
 @Mock CustomerEligibility customers;       // Mockito unit test object.
 @MockitoBean CustomerEligibility customers; // Spring context bean override.
 ~~~
 
-`@Mock` trong test thuần dùng `MockitoExtension`/Mockito initialization; nó không tự đưa mock vào Spring context. `@MockitoBean` dành cho những bài test có Spring ApplicationContext như `@ApplicationModuleTest`.
+`@Mock` in plain tests uses `MockitoExtension`/Mockito initialization; it does not put the mock into a Spring context. `@MockitoBean` is meant for tests with a Spring `ApplicationContext`, such as `@ApplicationModuleTest`.
 
-Trong Spring Boot cũ chưa có `@MockitoBean`, dự án có thể dùng `@MockBean` của Spring Boot theo phiên bản phù hợp. `@MockBean`/`@SpyBean` của Boot bị deprecated từ 3.4 để chuyển sang Framework annotations; **đừng đổi import mà chưa kiểm tra dependency**.
+In older Spring Boot versions without `@MockitoBean`, projects can use Spring Boot's version-appropriate `@MockBean`. Boot's `@MockBean`/`@SpyBean` were deprecated in 3.4 in favor of the Framework annotations; **do not swap imports without checking dependencies**.
 
-## 5. Stubbing một kết quả thành công
+## 5. Stubbing a Success Result
 
-Mẫu cơ bản:
+Basic pattern:
 
 ~~~java
 when(customers.check(customerId))
         .thenReturn(EligibilityDecision.APPROVED);
 ~~~
 
-Nó có hai phần:
+It has two parts:
 
-1. `when(customers.check(customerId))`: chỉ định lời gọi cần stub với **đúng customer ID**.
-2. `thenReturn(APPROVED)`: cung cấp kết quả mà module `orders` sẽ nhận trong test.
+1. `when(customers.check(customerId))`: specifies the call to stub with the **exact customer ID**.
+2. `thenReturn(APPROVED)`: supplies the result the `orders` module will receive in the test.
 
-Nếu `orders` vô tình gọi `check(otherId)`, stub cụ thể sẽ không khớp; với Mockito mock và enum, mặc định trả `null`, và code service sẽ báo vi phạm contract thay vì lặng lẽ tạo order.
+If `orders` accidentally calls `check(otherId)`, the specific stub will not match; with a Mockito mock returning an enum, the default is `null`, and the service code reports a contract violation rather than silently creating an order.
 
-### 5.1. Module integration test đầy đủ: nhánh approved
+### 5.1. Complete Module Integration Test: Approved Branch
 
-Đặt test trong `com.example.shop.orders`:
+Place the test in `com.example.shop.orders`:
 
 ~~~java
 package com.example.shop.orders;
@@ -384,7 +384,7 @@ class OrderPlacementModuleTests {
     @Autowired OrderService service;
     @Autowired OrderRepository repository;
 
-    // Chỉ thay public collaborator của module customers.
+    // Replace only the public collaborator of the customers module.
     @MockitoBean CustomerEligibility customers;
 
     @Test
@@ -418,36 +418,36 @@ class OrderPlacementModuleTests {
 }
 ~~~
 
-**Bằng chứng nhận được:**
+**Evidence gained:**
 
-- **Interaction:** `orders` hỏi đúng `customerId` qua public API một lần.
-- **Persistence:** `OrderRepository` thật nhìn thấy order được lưu bởi `OrderService` thật.
-- **Publication:** Spring event publisher thật đã phát chính xác một `OrderPlaced` cho order đó.
+- **Interaction:** `orders` queried the exact `customerId` via the public API once.
+- **Persistence:** the real `OrderRepository` observes the order saved by the real `OrderService`.
+- **Publication:** the real Spring event publisher emitted exactly one `OrderPlaced` for that order.
 
-Test cần Spring Data JPA, test datasource/transaction manager, schema và dependency test tương ứng. Không gắn `@Transactional` bao ngoài nếu mục tiêu mở rộng là quan sát commit của transaction service hoặc listener `AFTER_COMMIT`.
+The test requires Spring Data JPA, a test datasource/transaction manager, schema, and corresponding test dependencies. Do not attach an outer `@Transactional` if your broader goal is to observe the service transaction's commit or `AFTER_COMMIT` listeners.
 
-### 5.2. Vì sao không dừng ở verify(mock)?
+### 5.2. Why Not Stop at verify(mock)?
 
 ~~~java
 verify(customers).check(customerId);
 ~~~
 
-Assertion này **chưa đủ**: service có thể hỏi đúng khách hàng rồi không lưu order, lưu nhầm customer hoặc quên phát event. Đó là lý do test approved kết hợp **interaction**, **state** và **event** assertions.
+This assertion is **not enough**: the service could query the right customer and then fail to save the order, save the wrong customer, or forget to publish the event. That is why the approved test combines **interaction**, **state**, and **event** assertions.
 
-Trong module test, không mock `OrderRepository` hay `ApplicationEventPublisher` nếu chính điều bạn cần chứng minh là DB persistence và Spring event publication.
+In module tests, do not mock `OrderRepository` or `ApplicationEventPublisher` if what you need to prove is DB persistence and Spring event publication.
 
-## 6. Stub kết quả từ chối hợp lệ theo nghiệp vụ
+## 6. Stubbing a Valid Business Rejection
 
-Đây là kết quả bình thường của interface, không phải một lần gọi lỗi:
+This is a normal outcome of the interface, not a failed call:
 
 ~~~java
 when(customers.check(customerId))
         .thenReturn(EligibilityDecision.DENIED);
 ~~~
 
-Vì service định nghĩa `DENIED` là một quyết định rõ ràng, test phải assert **không có đơn hàng và không có event**.
+Because the service defines `DENIED` as an explicit decision, the test must assert **no order and no event**.
 
-Trong cùng `OrderPlacementModuleTests`, thêm:
+In the same `OrderPlacementModuleTests`, add:
 
 ~~~java
 @Test
@@ -472,23 +472,23 @@ void deniedCustomerDoesNotPersistOrPublish(
 }
 ~~~
 
-Thêm import khi tích hợp vào lớp test:
+Add the import when integrating into the test class:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 ~~~
 
-Tránh gọi `thenThrow(...)` chỉ vì muốn test từ chối nếu contract thật trả về `DENIED`. Nếu test chỉ stub exception, nhánh `if (decision == DENIED)` của production sẽ **không được chạy**, và lỗi hồi quy của nhánh ấy không bị phát hiện.
+Avoid calling `thenThrow(...)` just to test a rejection if the real contract returns `DENIED`. If the test only stubs an exception, the production `if (decision == DENIED)` branch will **never run**, and regressions in that branch will go undetected.
 
-### 6.1. Vì sao “không có event” đúng trong case này?
+### 6.1. Why Is "No Event" Valid in This Case?
 
-Trong `OrderService.place`, kiểm tra eligibility chạy **trước** `orders.save` và `publisher.publishEvent`. Vì vậy với `DENIED`, đường thực thi không tới lời gọi publish.
+In `OrderService.place`, the eligibility check runs **before** `orders.save` and `publisher.publishEvent`. Thus, on `DENIED`, execution never reaches the publish call.
 
-Đừng suy ra quy tắc chung “cứ transaction rollback thì PublishedEvents rỗng”. Khi code đã gọi `publishEvent` rồi mới rollback, bộ quan sát `PublishedEvents` có thể vẫn thấy lời gọi; việc callback `AFTER_COMMIT` có chạy hay không là câu hỏi khác.
+Do not generalize a rule that "whenever a transaction rolls back, `PublishedEvents` is empty." When code calls `publishEvent` and rolls back afterward, the `PublishedEvents` observer may still see the call; whether an `AFTER_COMMIT` callback runs is a separate question.
 
-## 7. Stub exception: lỗi kỹ thuật không phải từ chối nghiệp vụ
+## 7. Stubbing Exceptions: Technical Failures Are Not Business Rejections
 
-Mockito cho phép một mock ném exception:
+Mockito lets a mock throw an exception:
 
 ~~~java
 when(customers.check(customerId))
@@ -496,7 +496,7 @@ when(customers.check(customerId))
                 "Customer service timed out"));
 ~~~
 
-Test của module `orders` cần chứng minh lỗi không bị “nuốt” hoặc biến thành kết quả approved:
+Tests of the `orders` module must prove the error is neither swallowed nor turned into an approved outcome:
 
 ~~~java
 @Test
@@ -522,17 +522,17 @@ void unavailableCustomerServiceDoesNotPersistOrPublish(
 }
 ~~~
 
-Đoạn test thuộc lớp mục 5, cần import:
+This test snippet belongs to the class in Section 5 and requires importing:
 
 ~~~java
 import com.example.shop.customers.api.CustomerEligibilityUnavailableException;
 ~~~
 
-Vì exception phát sinh **trước khi ghi dữ liệu**, test chứng minh service không ghi/phát. Với một service ghi dữ liệu **trước** khi gọi collaborator rồi bị lỗi, test phải dùng transaction thật để kiểm tra rollback và xác nhận row không được commit.
+Because the exception is raised **before writing data**, the test proves the service does not persist or publish. For a service that writes data **before** calling a collaborator that fails, the test must use a real transaction to check rollback and confirm the row was not committed.
 
-### 7.1. thenThrow(instance) và thenThrow(Class)
+### 7.1. thenThrow(instance) vs. thenThrow(Class)
 
-Mockito có hai kiểu thông dụng:
+Mockito supports two common forms:
 
 ~~~java
 when(customers.check(customerId))
@@ -543,32 +543,32 @@ when(customers.check(customerId))
         .thenThrow(IllegalStateException.class);
 ~~~
 
-Với **exception instance**, test kiểm soát message, cause và danh tính object; phù hợp cho test ánh xạ lỗi. Với **exception class**, Mockito tạo exception của class theo cơ chế hỗ trợ; phù hợp khi chỉ cần xác nhận type và class có constructor hợp lệ.
+With an **exception instance**, the test controls the message, cause, and object identity; this fits error-mapping tests. With an **exception class**, Mockito instantiates the exception using its supported mechanism; this fits when you only need to confirm the type and the class has a suitable constructor.
 
-**Đừng test cứng nội dung stack trace**. Những thông tin ấy không phải contract nghiệp vụ và có thể thay đổi theo runtime/Mockito version.
+**Do not assert exact stack trace text.** Stack trace details are not a business contract and can change across runtimes or Mockito versions.
 
-### 7.2. Mockito không cho ném checked exception tùy tiện
+### 7.2. Mockito Disallows Throwing Arbitrary Checked Exceptions
 
-Nếu method `CustomerEligibility.check(UUID)` **không khai báo** `throws IOException`, stubbing:
+If `CustomerEligibility.check(UUID)` **does not declare** `throws IOException`, stubbing:
 
 ~~~java
 when(customers.check(customerId))
         .thenThrow(new IOException("timeout"));
 ~~~
 
-có thể bị Mockito từ chối bằng `MockitoException: Checked exception is invalid for this method!`. Đó là do Java checked-exception contract, không phải Spring Modulith.
+may be rejected by Mockito with `MockitoException: Checked exception is invalid for this method!`. That comes from Java's checked-exception contract, not Spring Modulith.
 
-Các hướng đúng:
+The right approaches:
 
-- Dùng **unchecked exception** được public API định nghĩa cho lỗi kỹ thuật, như `CustomerEligibilityUnavailableException`.
-- Nếu interface thực sự khai báo checked exception, test có thể stub checked exception hợp lệ.
-- Không thay đổi signature production chỉ để phục vụ một test nhân tạo; chọn đúng failure mode của collaborator.
+- Use **unchecked exceptions** defined by the public API for technical errors, such as `CustomerEligibilityUnavailableException`.
+- If the interface truly declares checked exceptions, tests may stub a valid checked exception.
+- Do not alter production signatures just to serve an artificial test; match the collaborator's real failure modes.
 
-## 8. Khi nào dùng doThrow, doNothing và doAnswer?
+## 8. When to Use doThrow, doNothing, and doAnswer?
 
-`when(...).thenThrow(...)` phù hợp với method **có giá trị trả về**. Với method `void`, không thể viết `when(port.send(...))` vì biểu thức `void` không có giá trị để truyền vào `when`.
+`when(...).thenThrow(...)` fits methods **with a return value**. For `void` methods, you cannot write `when(port.send(...))` because a `void` expression has no value to pass into `when`.
 
-Giả sử một port ngoài module:
+Suppose a cross-module port:
 
 ~~~java
 public interface NotificationGateway {
@@ -576,7 +576,7 @@ public interface NotificationGateway {
 }
 ~~~
 
-### 8.1. Void method thất bại
+### 8.1. Failing Void Method
 
 ~~~java
 doThrow(new IllegalStateException("SMTP unavailable"))
@@ -584,20 +584,20 @@ doThrow(new IllegalStateException("SMTP unavailable"))
         .sendOrderConfirmation(orderId);
 ~~~
 
-`doThrow` là lựa chọn đúng cho phương thức `void`. Test sau đó gọi class thực thi use case rồi assert exception hoặc chính sách recovery của use case, **không chỉ verify số lần gọi mock**.
+`doThrow` is the right choice for `void` methods. The test then invokes the class executing the use case and asserts the exception or recovery policy, **not just the mock call count**.
 
-### 8.2. Void method thành công
+### 8.2. Succeeding Void Method
 
-Mockito mock mặc định **không làm gì** khi method `void` được gọi. Nếu muốn diễn đạt rõ:
+Mockito mocks **do nothing** by default when a `void` method is called. If you want to state it explicitly:
 
 ~~~java
 doNothing().when(notificationGateway)
         .sendOrderConfirmation(orderId);
 ~~~
 
-`doNothing` có giá trị khi muốn nhấn mạnh nhánh thành công hoặc thiết lập chuỗi hành vi. Nhưng thông thường nó **không cần thiết** cho mock method `void`; thêm stubbing không sử dụng còn có thể gây cảnh báo dưới strict stubbing.
+`doNothing` is useful when highlighting a success branch or configuring chained behaviors. Normally, however, it is **unnecessary** for `void` methods on mocks; adding unused stubbings can also trigger warnings under strict stubbing.
 
-### 8.3. doAnswer để kiểm soát phản hồi tùy tham số
+### 8.3. doAnswer to Control Parameter-Dependent Responses
 
 ~~~java
 doAnswer(invocation -> {
@@ -605,35 +605,35 @@ doAnswer(invocation -> {
     if (!actualOrderId.equals(orderId)) {
         throw new IllegalArgumentException("Unexpected order ID");
     }
-    return null; // Method void.
+    return null; // Void method.
 }).when(notificationGateway)
   .sendOrderConfirmation(any(UUID.class));
 ~~~
 
-`doAnswer` hữu ích khi hành vi test double cần tính theo input, đếm attempt hoặc mô phỏng callback. Tuy nhiên đừng biến mock thành một **hệ thống giả quá phức tạp** với nhiều state, lock và timer; khi đó fake implementation có contract riêng thường dễ hiểu hơn.
+`doAnswer` is helpful when the test double's behavior depends on inputs, attempt counts, or simulating callbacks. However, do not turn a mock into an **overly complex fake system** full of state, locks, and timers; a dedicated fake implementation with its own contract tests is usually easier to maintain.
 
-### 8.4. Không dùng doThrow để che một real side effect đã xảy ra
+### 8.4. Do Not Use doThrow to Mask a Real Side Effect That Already Happened
 
-Nếu service gọi `notificationGateway` **sau khi đơn hàng commit**, ném exception từ mock chỉ mô phỏng phần notification lỗi; nó không tự chứng minh email đã/không được gửi hay Event Publication Registry đã cập nhật đúng.
+If a service calls `notificationGateway` **after the order commits**, throwing an exception from the mock only simulates the notification failing; it does not prove whether an email was or was not sent or whether the Event Publication Registry updated properly.
 
-Để kiểm thử đường listener `@ApplicationModuleListener`, cần module/integration test có transaction commit, listener được nạp thật, và một gateway mock/fake ở **ranh giới I/O** của module nhận.
+To test an `@ApplicationModuleListener` flow, you need a module/integration test with a committed transaction, the real listener loaded, and a mock/fake gateway at the receiving module's **I/O boundary**.
 
-## 9. Success, business rejection và technical failure trong cùng test suite
+## 9. Success, Business Rejection, and Technical Failure in the Same Suite
 
-Một test suite nên bao phủ ít nhất ma trận sau:
+A test suite should cover at least the following matrix:
 
-| Kịch bản | Stub `check(customerId)` | DB orders | `OrderPlaced` | Exception dự kiến |
+| Scenario | Stub `check(customerId)` | `orders` DB | `OrderPlaced` | Expected exception |
 | --- | --- | --- | --- | --- |
-| Khách hợp lệ | `APPROVED` | Có một order. | Đúng một event. | Không. |
-| Khách bị từ chối | `DENIED` | Không có order mới. | Không. | `OrderRejectedException`. |
-| Service customers lỗi | `thenThrow(CustomerEligibilityUnavailableException)` | Không có order mới. | Không. | Technical exception. |
-| Stub trả null trái contract | `thenReturn(null)` | Không. | Không. | `NullPointerException` theo guard. |
-| Gọi sai customer ID | Stub đúng ID, service gọi nhầm ID. | Không được tạo order. | Không. | Contract guard/interaction assertion bắt lỗi. |
-| Lỗi tạm thời rồi gọi lại | `thenThrow(...).thenReturn(APPROVED)` | Order chỉ có sau lần gọi thành công. | Một event phù hợp. | Lần đầu ném lỗi. |
+| Eligible customer | `APPROVED` | One order present. | Exactly one event. | None. |
+| Rejected customer | `DENIED` | No new order. | None. | `OrderRejectedException`. |
+| Customers service failure | `thenThrow(CustomerEligibilityUnavailableException)` | No new order. | None. | Technical exception. |
+| Contract-violating null return | `thenReturn(null)` | None. | None. | `NullPointerException` from guard. |
+| Wrong customer ID passed | Stub exact ID; service passes wrong ID. | Order must not be created. | None. | Contract guard/interaction assertion catches it. |
+| Transient failure then retry | `thenThrow(...).thenReturn(APPROVED)` | Order exists only after successful attempt. | One matching event. | First attempt throws. |
 
-**Ma trận phải khớp production contract.** Với hệ thống có typed `Result<Approved, Rejected, Unavailable>`, failure có thể là một giá trị thay vì exception. Không bắt mọi module dùng đúng enum/exception của ví dụ.
+**The matrix must match the production contract.** In a system using a typed `Result<Approved, Rejected, Unavailable>`, a failure may be a return value rather than an exception. Do not force every module to use the exact enum/exception of this example.
 
-### 9.1. Test null để bắt vi phạm hợp đồng
+### 9.1. Testing Null to Catch Contract Violations
 
 ~~~java
 @Test
@@ -655,11 +655,11 @@ void nullEligibilityResponseFailsClosed(PublishedEvents events) {
 }
 ~~~
 
-Một mock chưa được stub thường trả `null` cho enum/object return type. **Không dựa vào default answer như một kịch bản nghiệp vụ chính thức**; khi cần test vi phạm hợp đồng, stub `null` rõ ràng và assert đúng guard. Nếu hệ thống có business fallback rõ ràng, test phải phản ánh chính sách đó thay vì luôn ném `NullPointerException`.
+An unstubbed mock typically returns `null` for enum/object return types. **Do not rely on default answers as an official business scenario**; when testing contract violations, stub `null` explicitly and assert the guard. If the system defines a clear business fallback, tests should reflect that policy instead of always throwing `NullPointerException`.
 
-## 10. Stub chuỗi kết quả: lỗi lần đầu, thành công lần sau
+## 10. Stubbing Consecutive Outcomes: Fail First, Succeed Next
 
-Mockito hỗ trợ **consecutive stubbing** khi một mock method được gọi nhiều lần với cùng arguments:
+Mockito supports **consecutive stubbing** when a mock method is called multiple times with matching arguments:
 
 ~~~java
 when(customers.check(customerId))
@@ -668,7 +668,7 @@ when(customers.check(customerId))
         .thenReturn(EligibilityDecision.APPROVED);
 ~~~
 
-Lời gọi đầu tiên ném lỗi; lời gọi thứ hai trả `APPROVED`. Với `OrderService.place` hiện tại, **không có retry tự động trong service**. Bởi vậy test phải chủ động gọi service hai lần để mô phỏng caller retry sau lỗi:
+The first call throws; the second call returns `APPROVED`. In the current `OrderService.place`, there is **no automatic retry inside the service**. Therefore, the test must explicitly call the service twice to simulate a caller retrying after failure:
 
 ~~~java
 @Test
@@ -688,7 +688,7 @@ void explicitSecondAttemptSucceedsAfterTemporaryFailure(
 
     assertThat(repository.existsById(orderId)).isFalse();
 
-    // Caller thử lại rõ ràng; đây KHÔNG phải retry tự động.
+    // Explicit caller retry; this is NOT automatic retry.
     service.place(orderId, customerId);
 
     verify(customers, times(2)).check(customerId);
@@ -699,25 +699,25 @@ void explicitSecondAttemptSucceedsAfterTemporaryFailure(
 }
 ~~~
 
-Đây là một kịch bản có chủ đích: lần đầu exception **trước khi lưu/phát**, lần hai mới ghi order. Trong thực tế, retry cùng một command cần idempotency/unique constraint; nếu lần đầu **đã commit** nhưng caller không nhận được phản hồi, retry toàn bộ use case có thể tạo event mới. Không suy ra an toàn của mọi retry chỉ từ bài test này.
+This is an intentional scenario: the first attempt throws **before saving/publishing**, and the second records the order. In practice, retrying the same command requires idempotency/unique constraints; if the first attempt **already committed** while the caller failed to receive a response, retrying the entire use case could emit a duplicate event. Do not infer retry safety across all scenarios from this test alone.
 
-### 10.1. Nếu service có @Retryable hoặc retry policy riêng
+### 10.1. If the Service Uses @Retryable or a Custom Retry Policy
 
-Giả sử production có `@Retryable` hoặc Resilience4j retry ở boundary. Khi đó lời gọi `service.place(...)` **một lần** có thể gọi collaborator nhiều lần trước khi trả kết quả.
+Suppose production has `@Retryable` or Resilience4j retry at the boundary. Then a **single** call to `service.place(...)` may call the collaborator multiple times before returning.
 
-Một test đúng phải:
+A sound test should:
 
-1. Nạp **bean thật qua Spring proxy**, không dựng service bằng `new` nếu muốn kiểm tra AOP retry.
-2. Cấu hình policy thử lại đúng trên boundary mà production sử dụng.
-3. Stub chuỗi lỗi → thành công theo số attempt cho phép.
-4. Assert kết quả DB/event **cuối cùng** và số lần gọi collaborator.
-5. Có test vượt quá giới hạn retry, kiểm tra exception/fallback đúng.
+1. Load the **real bean via Spring proxy**, not instantiate the service with `new`, when testing AOP retry.
+2. Configure the retry policy on the exact boundary used in production.
+3. Stub the failure → success sequence matching the allowed attempts.
+4. Assert the **final** DB/event outcome and collaborator invocation count.
+5. Include a test exhausting the retry limit, verifying the right exception/fallback.
 
-Không thêm `@Retryable` vào service chỉ để làm test minh họa cho stubbing; retry phải là lựa chọn thiết kế có cân nhắc idempotency, transaction, delay, jitter và failure classification.
+Do not add `@Retryable` to a service just to illustrate stubbing; retry must be a design choice accounting for idempotency, transactions, delay, jitter, and failure classification.
 
-### 10.2. Quy tắc khi chuỗi stubbing kết thúc
+### 10.2. Behavior When a Stubbing Chain Ends
 
-Nếu cấu hình:
+If you configure:
 
 ~~~java
 when(customers.check(customerId))
@@ -725,31 +725,31 @@ when(customers.check(customerId))
         .thenReturn(EligibilityDecision.APPROVED);
 ~~~
 
-lời gọi một trả `DENIED`, lời gọi tiếp theo trả `APPROVED`; sau khi hết các hành vi đã khai báo, Mockito tiếp tục dùng hành vi cuối cùng cho các lời gọi kế tiếp, trừ khi test cấu hình lại. Đừng viết test phụ thuộc số lần ngẫu nhiên của một callback async hoặc một cache; hãy chủ động xác định số attempt cần kiểm chứng.
+the first call returns `DENIED`, and the next call returns `APPROVED`; once the declared behaviors are exhausted, Mockito continues returning the last configured behavior for subsequent calls unless reconfigured. Do not write tests dependent on an arbitrary number of async callback or cache hits; explicitly determine the attempt count you want to verify.
 
-## 11. BDDMockito: cùng ý tưởng, cách diễn đạt Given–When–Then
+## 11. BDDMockito: Same Idea, Given–When–Then Expression
 
-Mockito có API dạng Behavior-Driven Development:
+Mockito provides a Behavior-Driven Development style API:
 
 ~~~java
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
 import static org.mockito.BDDMockito.willThrow;
 
-// Given: quyết định hợp lệ.
+// Given: eligible decision.
 given(customers.check(customerId))
         .willReturn(EligibilityDecision.APPROVED);
 
-// When: chạy nghiệp vụ thật.
+// When: execute real business logic.
 service.place(orderId, customerId);
 
-// Then: verify hợp đồng tương tác và kết quả DB/event.
+// Then: verify interaction contract and DB/event outcomes.
 then(customers).should().check(customerId);
 ~~~
 
-Kết quả và ý nghĩa tương ứng với `when(...).thenReturn(...)` + `verify(...)`. **BDDMockito không tự làm test có độ bao phủ cao hơn**; chất lượng đến từ assertion và lựa chọn điều cần mock.
+The result and semantics match `when(...).thenReturn(...)` + `verify(...)`. **BDDMockito does not by itself give higher coverage**; quality comes from assertions and choosing what to mock.
 
-Để stub exception với method trả giá trị:
+To stub an exception on a value-returning method:
 
 ~~~java
 given(customers.check(customerId))
@@ -757,7 +757,7 @@ given(customers.check(customerId))
                 "Customer service down"));
 ~~~
 
-Với `void` method, sử dụng cú pháp BDD kiểu:
+For `void` methods, use BDD syntax like:
 
 ~~~java
 willThrow(new IllegalStateException("SMTP down"))
@@ -765,30 +765,30 @@ willThrow(new IllegalStateException("SMTP down"))
         .sendOrderConfirmation(orderId);
 ~~~
 
-**Lưu ý:** Trong `BDDMockito`, tên `willThrow` khi dùng với `given(...)` và `willThrow(...).given(mock).voidMethod()` có overload khác nhau. Chọn cú pháp phù hợp chữ ký method.
+**Note:** In `BDDMockito`, `willThrow` used with `given(...)` and `willThrow(...).given(mock).voidMethod()` have different overloads. Choose the syntax matching the method signature.
 
-## 12. Stub theo tham số: một lỗi phổ biến khiến test xanh giả
+## 12. Stubbing by Parameters: A Common Bug Behind False-Green Tests
 
-So sánh hai cách:
+Compare the two styles:
 
 ~~~java
-// Chặt chẽ: quyết định chỉ gắn với đúng customer.
+// Strict: decision applies only to the exact customer.
 when(customers.check(customerId))
         .thenReturn(EligibilityDecision.APPROVED);
 
-// Rộng: bất kỳ UUID hợp lệ nào cũng được phép.
+// Broad: any valid UUID is allowed.
 when(customers.check(any(UUID.class)))
         .thenReturn(EligibilityDecision.APPROVED);
 ~~~
 
-Nếu `OrderService` bị bug và truyền sai `customerId`, cách thứ hai vẫn trả `APPROVED`; test có thể vô tình lưu đơn cho khách hàng sai. Vì vậy:
+If `OrderService` has a bug and passes the wrong `customerId`, the second style still returns `APPROVED`; the test could unknowingly save an order for the wrong customer. Therefore:
 
-- Stub input cụ thể khi **định danh** là thành phần của hợp đồng.
-- Dùng `eq(customerId)`, `argThat`, `ArgumentCaptor` khi cần mô tả điều kiện phức tạp.
-- Nếu method có nhiều tham số và bạn dùng matcher cho một tham số, các tham số còn lại cũng phải là matcher phù hợp trong cùng lời gọi stub/verify.
-- Không dùng `any()` chỉ để tránh làm rõ dữ liệu fixture.
+- Stub exact inputs when **identity** is part of the contract.
+- Use `eq(customerId)`, `argThat`, or `ArgumentCaptor` when describing complex conditions.
+- If a method has multiple parameters and you use a matcher for one parameter, the remaining parameters must also be matchers in that same stub/verify call.
+- Do not use `any()` merely to avoid clarifying fixture data.
 
-### 12.1. Stub cho nhiều khách hàng với kết quả khác nhau
+### 12.1. Stubbing Multiple Customers with Different Results
 
 ~~~java
 UUID approvedId = UUID.randomUUID();
@@ -800,9 +800,9 @@ when(customers.check(deniedId))
         .thenReturn(EligibilityDecision.DENIED);
 ~~~
 
-Khi cùng test thực hiện hai yêu cầu độc lập, có thể xác nhận order của khách approved được tạo, còn của khách denied bị từ chối. Nếu production gọi nhầm ID, tương tác hoặc default result sẽ giúp bắt lỗi.
+When the same test performs two independent requests, you can verify the approved customer's order is created while the denied customer's order is rejected. If production passes the wrong ID, interaction checks or default results help catch the bug.
 
-### 12.2. thenAnswer khi đầu ra phụ thuộc input
+### 12.2. thenAnswer When Output Depends on Input
 
 ~~~java
 Set<UUID> approvedCustomers = Set.of(approvedId);
@@ -816,65 +816,65 @@ when(customers.check(any(UUID.class)))
         });
 ~~~
 
-`thenAnswer` hợp lý với nhiều input cần mô phỏng quy luật đơn giản. Tuy nhiên, nếu `Answer` có hàng chục nhánh, network timer và trạng thái khó kiểm soát, một **fake collaborator** có implement public interface và unit tests riêng có thể dễ bảo trì hơn. Đừng viết lại toàn bộ logic `customers` bằng một fake rồi coi nó đã chứng minh implementation thật.
+`thenAnswer` makes sense for multiple inputs following a simple rule. However, if an `Answer` accumulates dozens of branches, network timers, and hard-to-control state, a **fake collaborator** implementing the public interface with its own unit tests may be easier to maintain. Do not rewrite all of `customers`'s logic in a fake and assume it proves the real implementation.
 
-## 13. Không stub kết quả lỗi bằng cách mock chi tiết triển khai
+## 13. Do Not Stub Failures by Mocking Implementation Details
 
-Giả sử thay vì mock `customers.api.CustomerEligibility`, test mock `customers.internal.CustomerRepository`:
+Suppose instead of mocking `customers.api.CustomerEligibility`, a test mocks `customers.internal.CustomerRepository`:
 
 ~~~java
 @MockitoBean
 CustomerRepository customerRepository;
 ~~~
 
-Đây là **sai ranh giới** nếu module `orders` đang import repository nội bộ từ `customers`: mock có thể giúp context khởi động nhưng vẫn vi phạm boundary. Cách thiết kế đúng là `orders` gọi API công khai, module `customers` tự xử lý repository của mình.
+This is the **wrong boundary** if the `orders` module is importing an internal repository from `customers`: a mock may allow the context to boot, yet it still violates the boundary. The right design is for `orders` to call the public API while `customers` manages its own repository.
 
-Tương tự, trong module test của `orders`, nếu mock `OrderService`, `OrderRepository` hoặc `ApplicationEventPublisher` rồi chỉ verify method, các test không còn chứng minh transaction, DB và event thực.
+Likewise, in `orders` module tests, if you mock `OrderService`, `OrderRepository`, or `ApplicationEventPublisher` and only verify method calls, the tests no longer prove real transactions, DB persistence, and events.
 
-| Khi kiểm thử `orders` | Nên giả lập? | Lý do |
+| When testing `orders` | Should it be mocked/faked? | Reason |
 | --- | --- | --- |
-| `customers.api.CustomerEligibility` | **Có**, nếu mục tiêu là cô lập `orders`. | Public collaborator thuộc module khác. |
-| `orders.OrderService` | **Không**. | Đây là system under test. |
-| `orders.internal.OrderRepository` | Không trong module integration test DB. | Cần JPA/persistence thật để kiểm chứng. |
-| `ApplicationEventPublisher` | Không khi test `PublishedEvents`. | Cần luồng event thật. |
-| External HTTP client phía `customers` | Có thể fake trong test của `customers`. | I/O boundary, cần adapter/contract tests riêng. |
+| `customers.api.CustomerEligibility` | **Yes**, if the goal is isolating `orders`. | Public collaborator owned by another module. |
+| `orders.OrderService` | **No**. | This is the system under test. |
+| `orders.internal.OrderRepository` | No in DB module integration tests. | Real JPA/persistence is needed for verification. |
+| `ApplicationEventPublisher` | No when testing `PublishedEvents`. | Real event pipeline is needed. |
+| External HTTP client inside `customers` | Can be faked in `customers` tests. | I/O boundary, needing separate adapter/contract tests. |
 
-### 13.1. Một mock success không chứng minh provider thật thành công
+### 13.1. A Mocked Success Does Not Prove the Real Provider Succeeds
 
-`when(customers.check(id)).thenReturn(APPROVED)` chỉ thiết lập tiền đề **giả định**. Nó không chứng minh implementation thật của `CustomerEligibilityService` trả `APPROVED` cho đúng dữ liệu, không chứng minh query database đúng hoặc credential ngoài hệ thống còn hợp lệ.
+`when(customers.check(id)).thenReturn(APPROVED)` only establishes an **assumed precondition**. It does not prove the real `CustomerEligibilityService` returns `APPROVED` for valid data, that database queries are right, or that external credentials remain valid.
 
-Vì vậy cần:
+Therefore you need:
 
-- Provider module tests cho `customers` với dữ liệu khách hàng active/blocked.
-- Contract tests cho public API và cách mapping errors.
-- Integration test nạp `orders` + `customers` thật khi cần xác nhận wiring.
+- Provider module tests for `customers` with active/blocked customer data.
+- Contract tests for the public API and error mapping.
+- Integration tests loading real `orders` + `customers` when confirming wiring.
 
-Một mock failure cũng không chứng minh provider thật luôn ném đúng exception: test phải dựa trên **public contract có tài liệu và kiểm chứng**.
+A mocked failure also does not prove the real provider always throws that exact exception: tests must rely on a **documented and verified public contract**.
 
-## 14. Mock hay spy khi muốn mô phỏng lỗi?
+## 14. Mock or Spy When Simulating Failures?
 
-**Mock** không gọi implementation thật trừ khi được cấu hình để làm thế. **Spy** thường gọi method thật khi chưa stub.
+A **Mock** does not invoke real implementations unless configured to do so. A **Spy** normally calls real methods when unstubbed.
 
-Trong Spring Framework 6.2+:
+In Spring Framework 6.2+:
 
 ~~~java
 @MockitoBean
-CustomerEligibility customers; // Tạo/thay bean bằng mock.
+CustomerEligibility customers; // Create/replace bean with a mock.
 
 @MockitoSpyBean
-SomeRealComponent component;    // Wrap một bean thật.
+SomeRealComponent component;    // Wrap a real bean.
 ~~~
 
-`@MockitoSpyBean` yêu cầu **có đúng một bean thật**. Trong `@ApplicationModuleTest(STANDALONE)` của `orders`, implementation `customers` không được nạp; `@MockitoSpyBean CustomerEligibility` vì vậy không dùng để chữa lỗi thiếu bean.
+`@MockitoSpyBean` requires **an exact real bean**. In `@ApplicationModuleTest(STANDALONE)` for `orders`, the `customers` implementation is not loaded; `@MockitoSpyBean CustomerEligibility` therefore cannot be used to fix missing-bean errors.
 
-### 14.1. Bẫy stubbing spy bằng when(...)
+### 14.1. Pitfall of Stubbing a Spy with when(...)
 
 ~~~java
 when(spy.expensiveOperation())
         .thenReturn(result);
 ~~~
 
-Với spy, `expensiveOperation()` có thể chạy **ngay lúc setup**, tạo side effect HTTP/DB hoặc exception trước khi test bắt đầu phần `When`. Khi muốn stub spy mà **không gọi method thật lúc stubbing**, dùng:
+With a spy, `expensiveOperation()` can execute **during setup**, causing HTTP/DB side effects or exceptions before the test even reaches its `When` phase. When you want to stub a spy **without calling the real method during stubbing**, use:
 
 ~~~java
 doReturn(result).when(spy).expensiveOperation();
@@ -882,58 +882,58 @@ doThrow(new IllegalStateException("Simulated"))
         .when(spy).expensiveOperation();
 ~~~
 
-Những đoạn này là cú pháp minh họa, cần biến `spy`, `result` và method thực. Nếu bean spy có Spring AOP như `@Cacheable`, `@Transactional` hoặc `@Retryable`, việc stub qua proxy có thể khác việc stub trực tiếp trên spy target. Tài liệu Spring Framework hướng dẫn `AopTestUtils.getUltimateTargetObject(...)` cho những trường hợp cần bỏ proxy trước khi stub.
+These snippets illustrate syntax and require real `spy`, `result`, and method definitions. If the spied bean has Spring AOP such as `@Cacheable`, `@Transactional`, or `@Retryable`, stubbing through a proxy may behave differently from stubbing the spy target directly. Spring Framework documentation points to `AopTestUtils.getUltimateTargetObject(...)` when you need to unwrap proxies before stubbing.
 
-**Đừng chọn spy chỉ vì muốn mô phỏng exception.** Với collaborator ngoài module không có bean thật, `@MockitoBean` + `thenThrow` đơn giản và ít side effect hơn.
+**Do not pick a spy merely to simulate an exception.** For cross-module collaborators with no real bean present, `@MockitoBean` + `thenThrow` is simpler and avoids unintended side effects.
 
-## 15. Strict stubbing, reset và test isolation
+## 15. Strict Stubbing, Resets, and Test Isolation
 
-### 15.1. Stubbing không được sử dụng
+### 15.1. Unused Stubbings
 
-Ví dụ:
+For example:
 
 ~~~java
 when(customers.check(approvedId))
         .thenReturn(EligibilityDecision.APPROVED);
 
-// Nhưng test gọi service với một customerId khác.
+// Yet the test calls the service with a different customerId.
 service.place(orderId, otherCustomerId);
 ~~~
 
-Tùy strictness của Mockito/Test runner, test có thể báo `PotentialStubbingProblem` hoặc `UnnecessaryStubbingException`; hoặc service nhận `null` vì input không khớp. Đừng sửa bằng cách thay mọi stub thành `lenient()`:
+Depending on Mockito/test-runner strictness, the test may fail with `PotentialStubbingProblem` or `UnnecessaryStubbingException`, or the service may receive `null` due to mismatched input. Do not fix this by turning every stub into `lenient()`:
 
 ~~~java
 lenient().when(customers.check(any(UUID.class)))
         .thenReturn(EligibilityDecision.APPROVED);
 ~~~
 
-Cách này che bug truyền tham số sai và stubbing thừa. Chỉ dùng lenient khi có lý do **rõ ràng**, ví dụ setup dùng chung một số test không thực sự gọi collaborator; tốt hơn thường là **đưa stub vào đúng test cần nó**.
+That hides wrong-parameter bugs and dead stubbings. Use `lenient()` only with an **explicit reason**, such as shared setup across tests where some tests legitimately skip the collaborator; even better is usually **moving each stub into the test that needs it**.
 
-### 15.2. Mock reset không đồng nghĩa dọn database
+### 15.2. Resetting Mocks Is Not Cleaning the Database
 
-`@MockitoBean` trong Spring Framework hỗ trợ reset mock giữa các test method; mặc định reset theo cơ chế `AFTER`. Nhưng:
+`@MockitoBean` in Spring Framework supports resetting mocks between test methods; by default it resets `AFTER`. However:
 
-- JPA records có thể vẫn tồn tại nếu test không rollback/dọn fixture.
-- Event Publication Registry có thể còn publication từ test khác.
-- Callback async có thể tiếp tục chạy sau khi mock reset.
-- Test dùng chung Spring context có thể làm nhiều bài test tranh chấp cùng mock nếu chạy song song thiếu kiểm soát.
+- JPA records may persist if tests do not roll back or clean fixtures.
+- The Event Publication Registry may hold publications from prior tests.
+- Async callbacks may keep running after mocks reset.
+- Tests sharing a Spring context can contend on the same mock if run in parallel without care.
 
-Dùng `UUID.randomUUID()` riêng, fixture database cô lập, chờ async theo điều kiện khi cần, và tránh phụ thuộc thứ tự thực thi test. Không gọi `Mockito.reset(mock)` giữa một test nếu bạn vẫn cần stubbing/interaction đã có.
+Use distinct `UUID.randomUUID()` values, isolated database fixtures, conditional waits for async work, and avoid test execution-order dependencies. Do not call `Mockito.reset(mock)` mid-test if you still need existing stubbings or interactions.
 
-### 15.3. Nhiều bean cùng interface
+### 15.3. Multiple Beans Sharing the Same Interface
 
-Nếu context có hai bean `CustomerEligibility`, mock theo type có thể mơ hồ. Dùng qualifier hoặc tên:
+If the context has two `CustomerEligibility` beans, mocking by type can be ambiguous. Use a qualifier or name:
 
 ~~~java
 @MockitoBean(name = "retailCustomerEligibility")
 CustomerEligibility customers;
 ~~~
 
-Cũng phải bảo đảm constructor injection của `OrderService` dùng bean name/qualifier tương ứng. Khi nhiều test cùng override một bean, đặt tên field nhất quán giúp Spring tái sử dụng test context cache thay vì tạo thêm context.
+Also ensure `OrderService`'s constructor injection uses the matching bean name/qualifier. When multiple tests override the same bean, consistent field naming helps Spring reuse the cached test context instead of creating extra contexts.
 
-## 16. Transaction: stub failure không tự chứng minh rollback
+## 16. Transactions: Stubbing a Failure Does Not Automatically Prove Rollback
 
-Một test:
+A test like:
 
 ~~~java
 when(customers.check(customerId))
@@ -944,13 +944,13 @@ assertThatThrownBy(() -> service.place(orderId, customerId))
         .isInstanceOf(CustomerEligibilityUnavailableException.class);
 ~~~
 
-chỉ chứng minh exception đã đi ra ngoài. Muốn khẳng định dữ liệu **không commit**, phải có assertion với repository/datasource thật.
+only proves the exception escaped. To prove data **did not commit**, you must assert against the real repository/datasource.
 
-### 16.1. Trước khi ghi dữ liệu và sau khi ghi dữ liệu khác nhau
+### 16.1. Failing Before Writing Data vs. Failing After Writing Data
 
-Trong service ví dụ, collaborator được gọi **trước** `orders.save` và `publishEvent`. Khi stub ném lỗi, service dừng trước side effect; kết quả DB/event rỗng là đương nhiên theo đường code.
+In our example service, the collaborator is called **before** `orders.save` and `publishEvent`. When the stub throws, the service aborts prior to side effects; empty DB/event state follows naturally from that code path.
 
-Một service khác có thể:
+Another service might do:
 
 ~~~java
 @Transactional
@@ -958,33 +958,33 @@ public void place(UUID orderId, UUID customerId) {
     orders.save(new OrderEntity(orderId, customerId));
     publisher.publishEvent(new OrderPlaced(
             UUID.randomUUID(), orderId, customerId, Instant.now()));
-    customers.check(customerId); // Exception sau save + publish.
+    customers.check(customerId); // Exception after save + publish.
 }
 ~~~
 
-Khi mock `customers.check` ném unchecked exception, transaction nguồn có thể rollback nên row không còn bền vững. Tuy nhiên **lời gọi `publishEvent` đã xảy ra**; một bộ quan sát `PublishedEvents` có thể vẫn đếm event đó dù callback `AFTER_COMMIT` không chạy.
+When mocking `customers.check` to throw an unchecked exception, the source transaction can roll back so the row is not persisted. However, **the `publishEvent` call already happened**; a `PublishedEvents` observer may still count that event even though `AFTER_COMMIT` callbacks do not run.
 
-**Không áp dụng `assertThat(PublishedEvents).isEmpty()` cho nhánh lỗi muộn này.** Cần phân biệt ba kiểm tra:
+**Do not apply `assertThat(PublishedEvents).isEmpty()` to that late-failure branch.** You must separate three checks:
 
-1. Publisher có được gọi không?
-2. Transaction nguồn có commit không?
-3. Listener `AFTER_COMMIT` hoặc publication registry có hoàn tất/được lưu bền vững không?
+1. Was the publisher called?
+2. Did the source transaction commit?
+3. Did `AFTER_COMMIT` listeners or the publication registry complete/persist properly?
 
-### 16.2. @Transactional ở cấp test có thể làm sai thời điểm commit
+### 16.2. Class-Level @Transactional on Tests Can Distort Commit Timing
 
-Với `@ApplicationModuleTest`, nếu bạn thêm `@Transactional` lên test class, Spring Test có thể mở transaction bao ngoài và rollback khi kết thúc. Lúc đó các lần gọi service thường tham gia transaction test, callback after-commit không chạy giữa các assertion.
+With `@ApplicationModuleTest`, adding `@Transactional` on the test class causes Spring Test to open an outer transaction and roll it back at the end. Service calls then join the test transaction, so after-commit callbacks do not run between assertions.
 
-Khi test cần commit/rollback rõ ràng:
+When tests need explicit commit/rollback behavior:
 
-- Ưu tiên test **không có transaction bao ngoài**, gọi service qua Spring proxy.
-- Hoặc điều khiển bằng `TransactionTemplate` hay `TestTransaction`.
-- Với `@ApplicationModuleListener` async, dùng `Scenario` hoặc Awaitility và kiểm tra side effect thật.
+- Prefer tests **without an outer transaction**, calling the service through a Spring proxy.
+- Or control boundaries via `TransactionTemplate` or `TestTransaction`.
+- For async `@ApplicationModuleListener`, use `Scenario` or Awaitility and check real side effects.
 
-Stubbing error đúng chưa đủ nếu test transaction setup vô tình không phản ánh production.
+Stubbing an error accurately is not enough if the test's transaction setup fails to reflect production.
 
-## 17. Khi lỗi xảy ra trong listener hoặc I/O adapter
+## 17. When Errors Occur in Listeners or I/O Adapters
 
-Nếu `orders` chỉ phát `OrderPlaced`, module `notifications` có thể nhận qua:
+If `orders` only publishes `OrderPlaced`, the `notifications` module may listen via:
 
 ~~~java
 @ApplicationModuleListener
@@ -993,41 +993,41 @@ void on(OrderPlaced event) {
 }
 ~~~
 
-Trong module test nguồn `orders`, **không cần mock listener của `notifications`** vì listener ngoài module thường không được nạp ở `STANDALONE`. Dùng `PublishedEvents` để kiểm chứng producer.
+In the producer module test for `orders`, **there is no need to mock `notifications`'s listener** because external listeners are normally not loaded in `STANDALONE`. Use `PublishedEvents` to verify the producer.
 
-Nếu muốn test module nhận:
+When testing the receiving module:
 
-1. Đặt `@ApplicationModuleTest` tại `notifications` hoặc integration test nạp listener.
-2. Giữ listener thật; mock/fake **`NotificationGateway` ở I/O boundary**.
-3. Với success, stub void method (thường không cần `doNothing`) rồi kiểm tra completion/side effect của module.
-4. Với failure, `doThrow(...)` để callback ném lỗi và publication chưa completed theo registry.
-5. Phát event trong transaction **commit thật**; chờ callback async qua `Scenario`/Awaitility.
-6. Với retry, chứng minh side effect không bị nhân đôi bằng idempotency key/marker bền vững.
+1. Place `@ApplicationModuleTest` in `notifications` or an integration test loading the listener.
+2. Keep the listener real; mock/fake **`NotificationGateway` at the I/O boundary**.
+3. For success, stub the void method (usually `doNothing` is unneeded) and assert module completion/side effects.
+4. For failure, `doThrow(...)` so the callback fails and the publication stays incomplete in the registry.
+5. Publish the event inside a **really committed** transaction; await the async callback via `Scenario`/Awaitility.
+6. For retries, prove side effects are not duplicated using idempotency keys/durable markers.
 
-**Một `verify(notificationGateway).sendOrderConfirmation(id)` không chứng minh email provider thật nhận request**, cũng không chứng minh Event Publication Registry đã đánh dấu completed. Cần integration/contract tests cho adapter và storage đúng mục tiêu.
+**A `verify(notificationGateway).sendOrderConfirmation(id)` does not prove the real email provider received the request**, nor does it prove the Event Publication Registry marked the publication completed. Dedicated integration/contract tests are needed for the adapter and storage.
 
-## 18. Tách module test và contract/integration test
+## 18. Separating Module Tests from Contract/Integration Tests
 
-Mock là một cam kết giả định: “nếu `CustomerEligibility` trả `APPROVED` hoặc ném exception này, `OrderService` sẽ phản ứng đúng”. Nó **không chứng minh provider thật tuân thủ giả định**.
+A mock is a conditional promise: "if `CustomerEligibility` returns `APPROVED` or throws this exception, `OrderService` reacts properly." It **does not prove the real provider obeys that assumption**.
 
-Ví dụ provider thật có thể:
+For example, the real provider might:
 
-- Trả `DENIED` cho customer bị khóa.
-- Ném `CustomerEligibilityUnavailableException` khi database không sẵn sàng.
-- Trả `null` do bug serialization hoặc mapping.
-- Chậm, timeout hoặc trả kết quả không nhất quán khi update đồng thời.
+- Return `DENIED` for locked customers.
+- Throw `CustomerEligibilityUnavailableException` when the database is down.
+- Return `null` due to serialization or mapping bugs.
+- Stall, time out, or return inconsistent results under concurrent updates.
 
-Để tránh test của consumer tạo một contract tưởng tượng:
+To prevent consumer tests from inventing an imaginary contract:
 
-| Test | Bean chạy thật | Ý nghĩa |
+| Test | Real beans running | Meaning |
 | --- | --- | --- |
-| `orders` module test với `@MockitoBean CustomerEligibility` | `OrderService`, JPA, publisher. | Phản ứng với approved/denied/error đã stub. |
-| `customers` module test | `CustomerEligibilityService`, repository/provider của `customers`. | Implementation thật tuân thủ public contract. |
-| `orders` + `customers` `DIRECT_DEPENDENCIES` | Public API và implementation thật của hai module. | Wiring và tương tác thực không bị mock che giấu. |
-| Architecture test | Mô hình module dependency. | Không có import trái luật hoặc cycle. |
-| External adapter integration | Client HTTP/DB/broker thật trong test harness. | Protocol, serialization, timeout/retry đúng. |
+| `orders` module test with `@MockitoBean CustomerEligibility` | `OrderService`, JPA, publisher. | Reaction to stubbed approved/denied/error cases. |
+| `customers` module test | `CustomerEligibilityService`, `customers` repository/provider. | Real implementation conforms to the public contract. |
+| `orders` + `customers` `DIRECT_DEPENDENCIES` | Public API and real implementations of both modules. | Real wiring and interaction unmasked by mocks. |
+| Architecture test | Module dependency model. | No illegal imports or cycles. |
+| External adapter integration | Real HTTP/DB/broker client in a test harness. | Protocol, serialization, timeouts/retries are right. |
 
-### 18.1. Wiring test không mock public API đang được kiểm chứng
+### 18.1. Wiring Test Without Mocking the Public API Under Verification
 
 ~~~java
 @ApplicationModuleTest(
@@ -1050,11 +1050,11 @@ class OrdersWithRealCustomersTests {
 }
 ~~~
 
-`CustomerFixture` ở đây là một **test fixture cần triển khai** và expose đúng trong test context, không phải class sẵn có của Spring Modulith. Khi test wiring, không khai báo `@MockitoBean CustomerEligibility`, vì điều đó lại thay bean thật mà bạn muốn kiểm chứng.
+`CustomerFixture` here is a **test fixture you must implement** and expose properly in the test context, not a built-in Spring Modulith class. When testing wiring, do not declare `@MockitoBean CustomerEligibility`, as that replaces the very real bean you want to verify.
 
-## 19. Kiểm chứng kiến trúc bằng ApplicationModules
+## 19. Verifying Architecture with ApplicationModules
 
-Stubbing không cho phép truy cập implementation nội bộ của module khác. Mỗi module chỉ nên gọi API được công bố hợp lệ; trong ví dụ là `customers :: api`.
+Stubbing does not permit accessing another module's internal implementation. Each module should call only validly exposed APIs; here, `customers :: api`.
 
 ~~~java
 package com.example.shop;
@@ -1071,151 +1071,151 @@ class ModuleArchitectureTests {
 }
 ~~~
 
-`verify()` kiểm tra quy tắc module dependencies, API không được công bố và chu trình module theo Spring Modulith. Nó không thực thi `CustomerEligibility.check`, không biết Mockito stub gì và không chứng minh transaction source đã commit.
+`verify()` checks module dependency rules, unexposed APIs, and module cycles per Spring Modulith. It does not invoke `CustomerEligibility.check`, knows nothing about Mockito stubs, and does not prove the source transaction committed.
 
-**Cả test kiến trúc lẫn test hành vi đều cần trong CI**: một test mock success/error có thể pass dù module `orders` vô tình import `customers.internal.CustomerRepository`; `ApplicationModules.verify()` bảo vệ ranh giới ấy.
+**Both architecture tests and behavior tests are required in CI**: a test mocking success/failure can pass even if `orders` accidentally imports `customers.internal.CustomerRepository`; `ApplicationModules.verify()` guards that boundary.
 
-## 20. Ma trận quality gate CI
+## 20. CI Quality Gate Matrix
 
-| Quality gate | Kịch bản | Kết quả cần chứng minh |
+| Quality gate | Scenario | What must be proven |
 | --- | --- | --- |
-| **Architecture** | `ApplicationModules.of(...).verify()`. | Không phụ thuộc sai named interface/cycle. |
-| **Unit logic** | Validation và nhánh approved/denied ở class đơn lẻ. | Logic đúng, không cần Spring context. |
-| **Module happy path** | `@MockitoBean` trả `APPROVED`. | DB lưu đúng, đúng một `OrderPlaced`. |
-| **Module business rejection** | `thenReturn(DENIED)`. | `OrderRejectedException`, không lưu/phát. |
-| **Module technical failure** | `thenThrow(UnavailableException)`. | Exception kỹ thuật đúng, không lưu/phát nếu lỗi trước side effect. |
-| **Contract violation** | `thenReturn(null)` hoặc input không khớp. | Không chấp nhận thành công giả; fail closed đúng. |
-| **Explicit retry** | `thenThrow(...).thenReturn(APPROVED)`. | Lần hai thành công, không tạo event/order trùng. |
-| **Provider module test** | `customers` thật trả quyết định từ DB. | Provider khớp với contract đã stub. |
-| **Wiring integration** | Nạp `orders` + `customers` thật. | Bean resolution/transaction/semantics đúng. |
-| **Listener/registry** | Listener sau commit lỗi rồi recovery. | Publication theo target đúng, idempotency. |
-| **Adapter contract** | Database/HTTP/broker client xử lý lỗi thật. | Timeout, status mapping, serialization đúng. |
+| **Architecture** | `ApplicationModules.of(...).verify()`. | No invalid named-interface dependencies or cycles. |
+| **Unit logic** | Validation and approved/denied branches in a single class. | Logic is right without a Spring context. |
+| **Module happy path** | `@MockitoBean` returns `APPROVED`. | DB persists properly, exactly one `OrderPlaced`. |
+| **Module business rejection** | `thenReturn(DENIED)`. | `OrderRejectedException`, no save/no publish. |
+| **Module technical failure** | `thenThrow(UnavailableException)`. | Proper technical exception, no save/no publish if failure precedes side effects. |
+| **Contract violation** | `thenReturn(null)` or unmatched inputs. | Does not accept false success; fails closed properly. |
+| **Explicit retry** | `thenThrow(...).thenReturn(APPROVED)`. | Second attempt succeeds, no duplicate event/order. |
+| **Provider module test** | Real `customers` returns decisions from DB. | Provider matches the stubbed contract. |
+| **Wiring integration** | Loads real `orders` + `customers`. | Bean resolution/transactions/semantics are right. |
+| **Listener/registry** | Post-commit listener fails then recovers. | Target-based publication, idempotency. |
+| **Adapter contract** | Real DB/HTTP/broker client handles errors. | Timeouts, status mapping, serialization are right. |
 
-Những test nhanh (unit, architecture, module) có thể chạy trên mỗi pull request. Test database/adapter/broker nên chạy ở integration stage phù hợp và là gate bắt buộc đối với thay đổi contract hoặc transaction.
+Fast tests (unit, architecture, module) can run on every pull request. Database/adapter/broker tests should run in an appropriate integration stage and serve as mandatory gates for contract or transaction changes.
 
-**CI không nên chỉ đếm số test có `thenReturn` và `thenThrow`.** Chất lượng đến từ sự phân biệt outcome, assertion dữ liệu cuối cùng, đường lỗi, hợp đồng provider và boundary dependency.
+**CI should not merely count tests containing `thenReturn` and `thenThrow`.** Quality comes from distinguishing outcomes, asserting final data, testing error paths, verifying provider contracts, and enforcing dependency boundaries.
 
-## 21. Các anti-pattern thường gặp
+## 21. Common Anti-Patterns
 
-### 21.1. Dùng thenThrow cho mọi trường hợp không thành công
+### 21.1. Using thenThrow for Every Non-Success Case
 
 ~~~java
 when(customers.check(customerId))
         .thenThrow(new IllegalStateException("Rejected"));
 ~~~
 
-Nếu public contract trả `DENIED`, đây là mock mô phỏng **sai nhánh nghiệp vụ**. Sửa thành `thenReturn(DENIED)` và assert `OrderRejectedException`.
+If the public contract returns `DENIED`, this mock simulates the **wrong business branch**. Change it to `thenReturn(DENIED)` and assert `OrderRejectedException`.
 
-### 21.2. Dùng thenReturn(false) cho lỗi hạ tầng
+### 21.2. Using thenReturn(false) for Infrastructure Errors
 
-Với interface trả boolean, `false` thường là kết quả không đủ điều kiện; không dùng nó thay cho timeout nếu business không cho phép. Thiết kế typed result hoặc exception làm rõ **không biết được** khác với **đã xác định là không hợp lệ**.
+For boolean-returning interfaces, `false` usually means ineligible; do not use it in place of a timeout if business rules disallow that. Design a typed result or exception clarifying **unknown outcome** vs. **determined ineligible**.
 
-### 21.3. Mock chính service đang kiểm thử
+### 21.3. Mocking the Service Under Test Itself
 
 ~~~java
 @MockitoBean OrderService service;
 ~~~
 
-Khi đó `service.place(...)` không chạy logic thật, test có thể chỉ tự xác nhận stubbing của `OrderService` mock.
+Then `service.place(...)` runs no real logic, and the test may only verify stubs on the `OrderService` mock itself.
 
-### 21.4. Mock repository khi test tuyên bố kiểm tra database
+### 21.4. Mocking the Repository in Tests Claiming to Verify the Database
 
 ~~~java
 @MockitoBean OrderRepository repository;
 ~~~
 
-`verify(repository).save(...)` không chứng minh JPA mapping, schema, transaction hay row đã commit. Dùng repo/datasource thật trong `@ApplicationModuleTest` nếu đó là mục tiêu.
+`verify(repository).save(...)` does not prove JPA mappings, schemas, transactions, or committed rows. Use a real repository/datasource in `@ApplicationModuleTest` if that is the goal.
 
-### 21.5. Mock publisher rồi mong PublishedEvents thấy event
+### 21.5. Mocking the Publisher and Expecting PublishedEvents to See Events
 
 ~~~java
 @MockitoBean ApplicationEventPublisher publisher;
 ~~~
 
-Điều này thay infrastructure event thật, khiến `PublishedEvents` không còn quan sát đúng luồng publish cần kiểm chứng.
+This replaces the real event infrastructure, preventing `PublishedEvents` from observing the actual publish flow under verification.
 
-### 21.6. Stub sai tham số rồi đổi thành any() cho test xanh
+### 21.6. Stubbing the Wrong Parameter and Switching to any() to Turn Tests Green
 
-Bug có thể nằm ở production truyền nhầm ID. Kiểm tra fixture và interaction trước khi nới matcher.
+The bug may be production passing the wrong ID. Inspect fixtures and interactions before relaxing matchers.
 
-### 21.7. Dùng Mockito spy như mock không có bean thật
+### 21.7. Using a Mockito Spy as a Mock Without a Real Bean
 
-`@MockitoSpyBean` cần một bean tồn tại; trong `STANDALONE`, collaborator module ngoài thường bị loại khỏi context.
+`@MockitoSpyBean` requires an existing bean; in `STANDALONE`, cross-module collaborators are typically excluded from the context.
 
-### 21.8. Gọi khi(spy.realMethod()) và vô tình chạy I/O
+### 21.8. Calling when(spy.realMethod()) and Accidentally Running I/O
 
-Sử dụng `doReturn`/`doThrow` khi cần stub spy mà không muốn method thật chạy tại thời điểm cấu hình, hoặc đổi về mock của public port nếu mục tiêu chỉ là cô lập external dependency.
+Use `doReturn`/`doThrow` when stubbing a spy without invoking the real method during setup, or switch to mocking a public port if the goal is simply isolating an external dependency.
 
-### 21.9. Assert exception nhưng không kiểm tra state/event
+### 21.9. Asserting an Exception Without Checking State/Events
 
-Một service có thể đã lưu dữ liệu/phát event trước khi lỗi. Chỉ `assertThatThrownBy` chưa chứng minh hành vi rollback, không trùng hoặc không side effect.
+A service may have already persisted data or published events before failing. `assertThatThrownBy` alone does not prove rollback, non-duplication, or absence of side effects.
 
-### 21.10. Coi chuỗi thenThrow-thenReturn là chứng minh retry tự động
+### 21.10. Treating a thenThrow-thenReturn Chain as Proof of Automatic Retry
 
-Chuỗi stub chỉ thay kết quả giữa các invocation. Retry tự động phải được triển khai và kiểm chứng riêng; test gọi service hai lần là **manual retry**, không phải test Spring Retry.
+Chained stubs only vary results across invocations. Automatic retries must be configured and tested separately; a test calling the service twice is a **manual retry**, not a Spring Retry test.
 
-## 22. Bài tập thực hành
+## 22. Practical Exercise
 
-Module `checkout` trong một Spring Modulith app gọi API công khai `payments.api.PaymentAuthorization.authorize(orderId, amount)` trước khi xác nhận giao dịch. API có các kết quả:
+The `checkout` module in a Spring Modulith app calls the public API `payments.api.PaymentAuthorization.authorize(orderId, amount)` before confirming a transaction. The API has these outcomes:
 
-- `AuthorizationResult.APPROVED`: chấp nhận thanh toán.
-- `AuthorizationResult.DECLINED`: nhà cung cấp đã phản hồi từ chối theo nghiệp vụ.
-- `PaymentProviderUnavailableException`: không thể liên lạc provider, chưa biết thanh toán thành công hay chưa.
+- `AuthorizationResult.APPROVED`: payment authorized.
+- `AuthorizationResult.DECLINED`: provider returned a business decline.
+- `PaymentProviderUnavailableException`: provider unreachable; whether payment succeeded is unknown.
 
-`CheckoutService` sẽ lưu `CheckoutEntity` và phát `CheckoutCompleted` **chỉ nếu được phê duyệt**.
+`CheckoutService` saves `CheckoutEntity` and publishes `CheckoutCompleted` **only if approved**.
 
-### Câu hỏi
+### Questions
 
-1. Với khách được phê duyệt, bạn stub gì và assert gì?
-2. Với kết quả `DECLINED`, vì sao `thenReturn(DECLINED)` đúng hơn `thenThrow(...)` nếu API trả enum?
-3. Nếu provider timeout, tại sao không chuyển `PaymentProviderUnavailableException` thành `DECLINED`?
-4. Nếu `authorize` là method `void`, cú pháp Mockito nào dùng để mô phỏng lỗi?
-5. Nếu muốn lần đầu timeout rồi lần hai trả `APPROVED`, nên stub thế nào? Kết quả ấy có chứng minh retry tự động chưa?
-6. Vì sao không mock `CheckoutRepository` và `ApplicationEventPublisher` trong bài `@ApplicationModuleTest` kiểm tra DB/event?
-7. Nếu module `checkout` import `payments.internal.PaymentRepository`, mock repository có làm dependency hợp lệ không?
-8. Nếu `PaymentAuthorization` thật có thể trả `DECLINED` nhưng tất cả test consumer đều stub `APPROVED`, cần bổ sung test nào?
+1. For an approved customer, what do you stub and what do you assert?
+2. For `DECLINED`, why is `thenReturn(DECLINED)` more accurate than `thenThrow(...)` when the API returns an enum?
+3. If the provider times out, why shouldn't `PaymentProviderUnavailableException` be converted into `DECLINED`?
+4. If `authorize` were a `void` method, which Mockito syntax would you use to simulate an error?
+5. If you want the first call to time out and the second to return `APPROVED`, how should you stub? Does that prove automatic retry?
+6. Why shouldn't `CheckoutRepository` and `ApplicationEventPublisher` be mocked in an `@ApplicationModuleTest` verifying DB/events?
+7. If `checkout` imports `payments.internal.PaymentRepository`, does mocking the repository make the dependency valid?
+8. If real `PaymentAuthorization` can return `DECLINED` yet all consumer tests stub `APPROVED`, what additional tests are needed?
 
-### Đáp án gợi ý
+### Suggested Answers
 
-1. `when(paymentAuthorization.authorize(...)).thenReturn(APPROVED)`; assert checkout được lưu đúng và đúng một `CheckoutCompleted`, verify đúng order/amount.
-2. `DECLINED` là kết quả **đã xử lý thành công nhưng bị từ chối nghiệp vụ**, không phải exception hạ tầng.
-3. Timeout có thể là trạng thái **chưa xác định kết quả**, cần reconciliation/idempotency; gán `DECLINED` dễ làm sai nghiệp vụ và che lỗi.
+1. `when(paymentAuthorization.authorize(...)).thenReturn(APPROVED)`; assert the checkout is persisted properly and exactly one `CheckoutCompleted` is published, and verify the exact order/amount.
+2. `DECLINED` is a **successfully processed business refusal**, not an infrastructure exception.
+3. A timeout represents an **indeterminate status** requiring reconciliation/idempotency; mapping it to `DECLINED` can corrupt business state and hide faults.
 4. `doThrow(exception).when(mock).voidMethod(...)`.
-5. `when(...).thenThrow(...).thenReturn(APPROVED)`; cần code/test có invocation thứ hai thực sự, và phải kiểm soát khả năng provider đã charge ở lần trước.
-6. Vì cần JPA và event publisher thật để kiểm chứng persistence, transaction và publication; mock chỉ chứng minh lời gọi method.
-7. Không. Phải gọi public API/named interface của `payments` và chạy `ApplicationModules.verify()`.
-8. Provider module/contract tests cho `payments` và integration test `checkout` + `payments` thật, bao phủ cả approved/declined/unavailable.
+5. `when(...).thenThrow(...).thenReturn(APPROVED)`; code or the test must execute a real second invocation, and you must account for the possibility that the provider already charged on the first attempt.
+6. Because real JPA and the real event publisher are needed to verify persistence, transactions, and publication; mocks only prove method calls.
+7. No. Call the public API/named interface of `payments` and run `ApplicationModules.verify()`.
+8. Provider module/contract tests for `payments` and real `checkout` + `payments` integration tests covering approved/declined/unavailable.
 
-## 23. Checklist trước khi viết stub
+## 23. Checklist Before Writing Stubs
 
-- [ ] Đã phân biệt **success**, **business rejection** và **technical failure** trong contract.
-- [ ] Biết module nào là system under test và collaborator thuộc public API module nào.
-- [ ] Không mock implementation nội bộ hoặc repository của module khác để che vi phạm boundary.
-- [ ] Dùng `@MockitoBean` cho bean trong Spring context; dùng `@Mock` cho unit test thuần theo phiên bản hỗ trợ.
-- [ ] Không dùng `@MockitoSpyBean` nếu không có một bean thật để wrap.
-- [ ] `thenReturn` dùng cho giá trị thành công và từ chối nghiệp vụ theo contract.
-- [ ] `thenThrow` dùng cho exception hợp lệ mà collaborator có thể ném.
-- [ ] `doThrow` dùng cho `void` method; tránh `when(voidCall)`.
-- [ ] Checked exception trong stub phải tương thích chữ ký Java của method.
-- [ ] Stub tham số đủ cụ thể để phát hiện service truyền nhầm ID.
-- [ ] Có test happy path, rejection, technical exception và trường hợp dữ liệu contract không hợp lệ.
-- [ ] Nếu dùng sequential stubbing, hiểu rõ số invocation và không nhầm với retry tự động.
-- [ ] Assert kết quả database, event và exception, không dừng ở `verify(mock)`.
-- [ ] Không mock repository/publisher nếu mục tiêu là JPA hoặc `PublishedEvents` thật.
-- [ ] Nếu lỗi xảy ra sau lời gọi `publishEvent`, phân biệt việc phát với callback `AFTER_COMMIT`.
-- [ ] Có test transaction commit/rollback rõ, không vô tình bao toàn bộ test bằng transaction rollback.
-- [ ] Với listener async, chờ theo điều kiện và kiểm tra side effect/Registry riêng.
-- [ ] Có provider module test và ít nhất một wiring/integration test không override public API đã mock.
-- [ ] Chạy `ApplicationModules.verify()` để bảo vệ `allowedDependencies` và public named interfaces.
-- [ ] Test isolation, reset mock, database fixture và CI quality gates được quản lý độc lập.
+- [ ] Distinguished **success**, **business rejection**, and **technical failure** in the contract.
+- [ ] Know which module is the system under test and which module owns the collaborator's public API.
+- [ ] Never mock internal implementations or repositories of another module to mask boundary violations.
+- [ ] Use `@MockitoBean` for beans in a Spring context; `@Mock` for pure unit tests per supported version.
+- [ ] Never use `@MockitoSpyBean` without a real bean to wrap.
+- [ ] Use `thenReturn` for success values and contract-defined business rejections.
+- [ ] Use `thenThrow` for valid exceptions the collaborator can throw.
+- [ ] Use `doThrow` for `void` methods; avoid `when(voidCall)`.
+- [ ] Checked exceptions in stubs match the Java method signature.
+- [ ] Stub parameters specifically enough to catch the service passing the wrong ID.
+- [ ] Cover happy paths, rejections, technical exceptions, and invalid contract data.
+- [ ] When using sequential stubbing, account for invocation counts and do not confuse it with automatic retries.
+- [ ] Assert database, event, and exception outcomes instead of stopping at `verify(mock)`.
+- [ ] Do not mock repositories/publishers when real JPA or `PublishedEvents` is the target.
+- [ ] If failures occur after `publishEvent`, distinguish publishing from `AFTER_COMMIT` callbacks.
+- [ ] Have explicit transaction commit/rollback tests without accidentally wrapping the whole test in a rollback transaction.
+- [ ] For async listeners, wait conditionally and verify side effects/Registry separately.
+- [ ] Have provider module tests and at least one wiring/integration test without overriding the mocked public API.
+- [ ] Run `ApplicationModules.verify()` to protect `allowedDependencies` and public named interfaces.
+- [ ] Manage test isolation, mock resets, database fixtures, and CI quality gates independently.
 
-**Kết luận:** Stubbing giúp mô phỏng **đầu ra của một collaborator ở ranh giới kiểm thử**, nhưng không phải mục tiêu của bài test. Với Spring Modulith, hãy dùng `@MockitoBean` để điều khiển kết quả hợp lệ, từ chối và lỗi kỹ thuật từ public API của module khác; giữ service, repository và event publisher thật khi kiểm tra một module. Kết hợp assertion về **state, exception và publication**, rồi bổ sung contract/integration tests cùng `ApplicationModules.verify()`, mới đủ bảo vệ cả hành vi nghiệp vụ lẫn ranh giới kiến trúc.
+**Conclusion:** Stubbing simulates **the output of a collaborator at a test boundary**, rather than being the goal of the test itself. With Spring Modulith, use `@MockitoBean` to control valid, rejected, and technical failure outcomes from another module's public API; keep services, repositories, and event publishers real when verifying a module. Combining assertions on **state, exceptions, and publication**, then adding contract/integration tests alongside `ApplicationModules.verify()`, protects both business behavior and architectural boundaries.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Modulith — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `@ApplicationModuleTest`, bootstrap modes, mock efferent dependencies và `Scenario`.
-- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): transactional listeners, publication registry và retry.
-- [Spring Framework — MockitoBean and MockitoSpyBean](https://docs.spring.io/spring-framework/reference/testing/annotations/integration-spring/annotation-mockitobean.html): replace-or-create, qualifiers, AOP proxy và stubbing spy.
-- [Mockito API — Mockito](https://javadoc.io/doc/org.mockito/mockito-core/latest/org.mockito/Mockito.html): `when`, `thenReturn`, `thenThrow`, `doThrow`, `doAnswer`, consecutive stubbing và verification.
+- [Spring Modulith — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `@ApplicationModuleTest`, bootstrap modes, mocking efferent dependencies, and `Scenario`.
+- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): transactional listeners, publication registry, and retries.
+- [Spring Framework — MockitoBean and MockitoSpyBean](https://docs.spring.io/spring-framework/reference/testing/annotations/integration-spring/annotation-mockitobean.html): replace-or-create, qualifiers, AOP proxies, and stubbing spies.
+- [Mockito API — Mockito](https://javadoc.io/doc/org.mockito/mockito-core/latest/org.mockito/Mockito.html): `when`, `thenReturn`, `thenThrow`, `doThrow`, `doAnswer`, consecutive stubbing, and verification.
 
-> Ghi chú: Mã minh họa giả định Spring Framework 6.2+, Spring Modulith, Spring Data JPA và môi trường test database tương thích. Đây là bài học được biên soạn theo STEP_4; chưa chạy Gradle hoặc vòng Content QA chuyên môn. Khi áp dụng, cần kiểm tra lại dependency, schema, transaction manager và policy retry thực tế của dự án.
+> Note: Illustrative code assumes Spring Framework 6.2+, Spring Modulith, Spring Data JPA, and a compatible test database environment. This lesson was authored at STEP_4 and has not yet undergone Gradle execution or specialist Content QA. When applying it, double-check your project's dependencies, schema, transaction manager, and actual retry policies.

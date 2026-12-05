@@ -1,134 +1,134 @@
-# Phân quyền tài liệu ngay ở bước thu thập và truy xuất
+# Document Authorization at Ingestion and Retrieval
 
-Trong ứng dụng **SPRING_AI_RAG**, việc đưa tài liệu vào vector store và tìm các đoạn liên quan đều phải tuân theo quyền truy cập của người dùng. Retriever có thể tìm đúng đoạn văn về mặt ngữ nghĩa nhưng vẫn trả về dữ liệu mà người gửi câu hỏi không được phép xem. Nếu chỉ kiểm tra quyền ở giao diện hoặc sau khi câu trả lời đã được tạo, nội dung nhạy cảm có thể đã lọt vào prompt, log, cache hoặc response.
+In a **SPRING_AI_RAG** application, both ingesting documents into a vector store and searching for relevant passages must obey user access permissions. A retriever can find semantically accurate passages yet still return data that the requester is not allowed to view. If permissions are only checked in the UI or after the answer has been generated, sensitive content may have already leaked into prompts, logs, caches, or responses.
 
-Phân quyền cần được thiết kế xuyên suốt vòng đời dữ liệu: xác định quyền tại nguồn khi thu thập tài liệu, gắn metadata quyền vào tài liệu và các chunk, áp dụng filter dựa trên danh tính đã xác thực khi truy xuất, rồi kiểm tra lại quyền trước khi đưa evidence vào chat model. Quyền phải được lấy từ nguồn quản lý danh tính và chính sách đáng tin cậy ở phía server; không để client hoặc mô hình tự quyết định phạm vi được phép.
+Authorization must be designed across the entire data lifecycle: determine permissions at the source when ingesting documents, attach permission metadata to documents and chunks, apply filters based on the authenticated identity during retrieval, and re-verify permissions before passing evidence to the chat model. Permissions must be obtained from a trusted server-side identity and policy management source; never let the client or model decide the permitted scope on its own.
 
-Bài học này trình bày cách tổ chức access control cho RAG bằng Spring AI, từ ingestion đến retrieval, bao gồm tenant isolation, ACL, metadata, filter expression, thay đổi và thu hồi quyền, cache, logging và kiểm thử bảo mật. Mục tiêu là bảo đảm người dùng chỉ nhận được bằng chứng mà họ được phép truy cập, kể cả khi dữ liệu được chia nhỏ, lập chỉ mục hoặc truy xuất qua nhiều nguồn.
+This lesson explains how to organize access control for RAG with Spring AI, from ingestion to retrieval, including tenant isolation, ACLs, metadata, filter expressions, permission changes and revocation, caching, logging, and security testing. The goal is to ensure users only receive evidence they are authorized to access, even when data is split, indexed, or retrieved across multiple sources.
 
-## 1. Vì sao phải phân quyền ở cả ingestion và retrieval?
+## 1. Why Must Authorization Be Enforced at Both Ingestion and Retrieval?
 
-Có hai thời điểm quan trọng trong pipeline:
+There are two critical points in the pipeline:
 
-- **Ingestion:** hệ thống đọc tài liệu, xác định nguồn, chủ sở hữu, tenant, nhóm được phép và phạm vi sử dụng. Quyền cần được ghi nhận cùng metadata để index có thể lọc.
-- **Retrieval:** hệ thống xác thực người gọi, xác định principal và quyền hiện hành, sau đó chỉ tìm trong phạm vi dữ liệu được phép.
+- **Ingestion:** the system reads the document and identifies its source, owner, tenant, allowed groups, and usage scope. Permissions need to be recorded alongside metadata so the index can filter on them.
+- **Retrieval:** the system authenticates the caller, identifies the principal and current permissions, and then searches only within the permitted data scope.
 
-Nếu chỉ phân quyền lúc ingestion, quyền có thể thay đổi sau khi tài liệu đã được index. Một nhân viên chuyển phòng ban hoặc bị thu hồi quyền vẫn có thể tìm thấy chunk cũ nếu index không được cập nhật.
+If authorization is only handled during ingestion, permissions may change after the document has been indexed. An employee who switches departments or has access revoked could still find old chunks if the index is not updated.
 
-Nếu chỉ phân quyền ở retrieval mà metadata tài liệu không có tenant hoặc ACL đáng tin cậy, retriever không có đủ thông tin để giới hạn tìm kiếm. Hệ thống có thể phải tải quá nhiều nội dung rồi mới lọc, làm tăng nguy cơ rò rỉ qua log, cache hoặc các bước reranking.
+If authorization is only handled at retrieval while document metadata lacks a reliable tenant or ACL, the retriever does not have enough information to restrict the search. The system might have to load too much content before filtering, increasing the risk of leaks through logs, caches, or reranking steps.
 
-Vì vậy, ingestion tạo ra thông tin quyền có nguồn gốc; retrieval sử dụng quyền hiện hành để giới hạn tìm kiếm. Với dữ liệu nhạy cảm, cần thêm bước kiểm tra quyền cuối cùng trước khi đưa tài liệu vào context của chat model.
+Therefore, ingestion produces authoritative permission information; retrieval uses current permissions to constrain the search. For sensitive data, an additional final permission check is needed before placing documents into the chat model context.
 
-## 2. Mô hình bảo mật cho tài liệu RAG
+## 2. Security Model for RAG Documents
 
-Một thiết kế phân quyền nên mô tả rõ các thành phần:
+An authorization design should clearly describe its components:
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 |---|---|---|
-| Principal | Danh tính đang thực hiện request | user ID, service account |
-| Tenant | Ranh giới dữ liệu của tổ chức hoặc khách hàng | tenant-42 |
-| Resource | Tài liệu hoặc đoạn dữ liệu được bảo vệ | policy-hr-001 |
-| Action | Hành động cần được cấp quyền | read, search, download |
-| ACL/Policy | Quy tắc xác định principal nào được phép làm gì | nhóm HR được đọc tài liệu |
-| Scope | Phạm vi áp dụng của quyền | phòng ban, dự án, môi trường |
-| Decision | Kết quả kiểm tra quyền | allow hoặc deny |
-| Policy version | Phiên bản chính sách đã áp dụng | acl-revision-18 |
+| Principal | Identity making the request | user ID, service account |
+| Tenant | Data boundary of an organization or customer | tenant-42 |
+| Resource | Protected document or data passage | policy-hr-001 |
+| Action | Operation requiring authorization | read, search, download |
+| ACL/Policy | Rules determining which principal can perform what action | HR group can read documents |
+| Scope | Applicability boundary of the permission | department, project, environment |
+| Decision | Result of the permission check | allow or deny |
+| Policy version | Version of the policy applied | acl-revision-18 |
 
-Cần phân biệt danh tính với quyền. User ID chỉ cho biết ai đang gọi; nó không tự chứng minh người đó được phép đọc mọi tài liệu trong tenant. Tương tự, việc một tài liệu có metadata tenant trùng với người dùng không có nghĩa người dùng được đọc tài liệu đó.
+Identity must be distinguished from permissions. A user ID only indicates who is calling; it does not prove that the caller is allowed to read every document in the tenant. Similarly, having a document's tenant metadata match the user does not mean the user is allowed to read that document.
 
-Một quyết định truy cập thường phụ thuộc nhiều yếu tố: tenant, principal, group membership, resource classification, action, thời điểm hiệu lực và trạng thái tài liệu. Ứng dụng cần xác định rõ quy tắc kết hợp giữa các điều kiện này.
+An access decision typically depends on multiple factors: tenant, principal, group membership, resource classification, action, effective period, and document status. The application must clearly define the rules for combining these conditions.
 
-## 3. Phân biệt tenant isolation, RBAC và ABAC
+## 3. Distinguishing Tenant Isolation, RBAC, and ABAC
 
-Các mô hình kiểm soát truy cập có thể kết hợp với nhau.
+Access control models can be combined with one another.
 
 ### 3.1. Tenant isolation
 
-Tenant isolation tách dữ liệu của các tổ chức hoặc khách hàng. Mỗi tài liệu được gắn tenant ID từ nguồn đáng tin cậy. Khi truy xuất, server bắt buộc giới hạn trong tenant của principal đã xác thực.
+Tenant isolation separates the data of different organizations or customers. Each document is tagged with a tenant ID from a trusted source. At retrieval time, the server strictly limits queries to the authenticated principal's tenant.
 
-Tenant filter là điều kiện nền tảng. Không được bỏ filter tenant chỉ vì một user có vai trò quản trị ứng dụng, trừ khi có một luồng cross-tenant được cấp quyền rõ ràng và được audit riêng.
+A tenant filter is a foundational requirement. Never omit the tenant filter just because a user holds an application admin role, unless there is an explicitly authorized and separately audited cross-tenant flow.
 
 ### 3.2. Role-Based Access Control (RBAC)
 
-RBAC cấp quyền thông qua vai trò. Ví dụ:
+RBAC grants permissions through roles. For example:
 
-- HR_READER được đọc chính sách nhân sự.
-- SECURITY_AUDITOR được đọc bằng chứng audit.
-- FINANCE_APPROVER được đọc quy trình phê duyệt tài chính.
+- HR_READER can read HR policies.
+- SECURITY_AUDITOR can read audit evidence.
+- FINANCE_APPROVER can read financial approval procedures.
 
-RBAC dễ quản lý khi nhóm người dùng có trách nhiệm tương đối ổn định. Tuy nhiên, role có thể quá rộng nếu mọi người trong một bộ phận đều được đọc tất cả tài liệu.
+RBAC is easy to manage when user groups have relatively stable responsibilities. However, roles can become overly broad if everyone in a department is allowed to read all documents.
 
 ### 3.3. Attribute-Based Access Control (ABAC)
 
-ABAC quyết định quyền dựa trên thuộc tính của principal, resource và môi trường. Ví dụ, user chỉ được đọc tài liệu khi cùng tenant, thuộc dự án được gán, tài liệu đang hiệu lực và mức phân loại không vượt clearance của user.
+ABAC determines permissions based on attributes of the principal, resource, and environment. For example, a user may only read a document if they belong to the same tenant, are assigned to the project, the document is currently effective, and its classification level does not exceed the user's clearance.
 
-Một biểu thức logic minh họa:
+An illustrative logical expression:
 
 ```text
-ALLOW khi:
+ALLOW when:
   principal.tenant_id == resource.tenant_id
-  AND principal có quyền read
+  AND principal has read permission
   AND (
        resource.visibility == "tenant"
-       OR principal nằm trong resource.allowed_principals
-       OR principal có group nằm trong resource.allowed_groups
+       OR principal is in resource.allowed_principals
+       OR principal has a group in resource.allowed_groups
   )
   AND resource.status == "published"
   AND resource.classification <= principal.clearance
 ```
 
-Đây là mô hình minh họa. Quy tắc thực tế cần phản ánh chính sách của tổ chức, bao gồm deny rule, ngoại lệ, thời hạn và quan hệ kế thừa.
+This is an illustrative model. Actual rules must reflect organizational policy, including deny rules, exceptions, expiration, and inheritance relationships.
 
-### 3.4. Kết hợp RBAC và ABAC
+### 3.4. Combining RBAC and ABAC
 
-Một ứng dụng RAG thường dùng tenant isolation làm điều kiện bắt buộc, RBAC để kiểm soát chức năng và ABAC để giới hạn tài liệu theo thuộc tính cụ thể. Không nên cố gắng nhồi toàn bộ chính sách phức tạp vào một role duy nhất.
+A RAG application typically uses tenant isolation as a mandatory condition, RBAC to control functional access, and ABAC to restrict documents by specific attributes. Avoid trying to cram all complex policies into a single role.
 
-## 4. Xác định quyền ở nguồn tài liệu khi ingestion
+## 4. Determining Source Permissions During Ingestion
 
-Ingestion là nơi hệ thống tiếp nhận nội dung và metadata từ nguồn. Quyền cần được lấy từ nguồn có thẩm quyền, chẳng hạn hệ thống quản lý tài liệu, kho đối tượng, DMS, SharePoint hoặc dịch vụ IAM.
+Ingestion is where the system receives content and metadata from the source. Permissions must be retrieved from an authoritative source, such as a document management system, object store, DMS, SharePoint, or IAM service.
 
-Thông tin cần thu thập tùy mô hình bảo mật:
+Information to collect depending on the security model:
 
-- tenant_id: tenant sở hữu tài liệu.
-- source_id: hệ thống nguồn.
-- document_id: định danh tài liệu gốc.
-- owner_id: chủ sở hữu hoặc đơn vị chịu trách nhiệm.
-- allowed_users: danh sách principal được phép nếu ACL theo user.
-- allowed_groups: nhóm được phép.
-- visibility: phạm vi như private, group hoặc tenant.
-- classification: mức phân loại dữ liệu.
-- status: published, draft, archived hoặc revoked.
-- effective_from và effective_to: thời gian hiệu lực.
-- acl_version: phiên bản ACL đã đồng bộ.
-- source_revision: revision nội dung từ hệ thống nguồn.
+- tenant_id: tenant that owns the document.
+- source_id: source system.
+- document_id: original document identifier.
+- owner_id: owner or responsible unit.
+- allowed_users: list of allowed principals if using user-based ACLs.
+- allowed_groups: allowed groups.
+- visibility: scope such as private, group, or tenant.
+- classification: data classification level.
+- status: published, draft, archived, or revoked.
+- effective_from and effective_to: effective time window.
+- acl_version: synchronized ACL version.
+- source_revision: content revision from the source system.
 
-Không để người tải file tự khai báo tenant_id, owner_id hoặc allowed_groups rồi coi đó là metadata đã xác minh. Nếu user có thể sửa những trường này, họ có thể tự cấp quyền cho mình hoặc đưa tài liệu vào tenant khác.
+Do not let file uploaders self-declare `tenant_id`, `owner_id`, or `allowed_groups` and treat them as verified metadata. If users can modify these fields, they could grant themselves permissions or place documents into another tenant.
 
-### 4.1. Lấy ACL từ nguồn có thẩm quyền
+### 4.1. Fetching ACLs from an Authoritative Source
 
-Một quy trình ingestion nên:
+An ingestion workflow should:
 
-1. Xác thực connector hoặc service account truy cập nguồn.
-2. Đọc nội dung tài liệu và metadata bảo mật từ API nguồn.
-3. Chuẩn hóa user/group ID theo danh tính nội bộ.
-4. Xác định tenant và resource owner từ hệ thống quản lý.
-5. Kiểm tra trạng thái, classification và thời hạn hiệu lực.
-6. Tạo metadata ACL có version.
-7. Chia tài liệu thành chunk và kế thừa metadata bảo mật.
-8. Index nội dung và metadata theo cách nguyên tử hoặc có trạng thái publish rõ ràng.
-9. Lưu mapping để cập nhật hoặc xóa tất cả chunk khi quyền thay đổi.
+1. Authenticate the connector or service account accessing the source.
+2. Read the document content and security metadata from the source API.
+3. Normalize user/group IDs to internal identities.
+4. Determine the tenant and resource owner from the management system.
+5. Check status, classification, and effective window.
+6. Generate versioned ACL metadata.
+7. Split the document into chunks and inherit security metadata.
+8. Index the content and metadata atomically or with an explicit publish state.
+9. Store a mapping to update or delete all chunks when permissions change.
 
-Nếu không thể xác minh ACL, không nên index tài liệu vào corpus có thể truy cập bởi người dùng. Có thể đưa tài liệu vào vùng quarantine chờ xử lý.
+If the ACL cannot be verified, do not index the document into a user-accessible corpus. The document can be placed in a quarantine area awaiting processing.
 
-### 4.2. Không suy diễn quyền từ nội dung
+### 4.2. Do Not Infer Permissions from Content
 
-Một tài liệu có dòng “chỉ dành cho ban điều hành” không đủ để hệ thống tự tạo ACL nếu nguồn quản lý quyền không xác nhận. Nội dung văn bản và metadata quyền là hai loại dữ liệu khác nhau. Metadata bảo mật phải có nguồn gốc và quy trình xác minh riêng.
+A document containing the line "for executive committee only" is not sufficient for the system to generate an ACL automatically if the permission management source does not confirm it. Text content and permission metadata are two different types of data. Security metadata must have its own provenance and verification process.
 
-## 5. Kế thừa ACL xuống từng chunk
+## 5. Inheriting ACLs Down to Each Chunk
 
-Vector store thường lưu các đoạn nhỏ thay vì tài liệu nguyên bản. Vì vậy, metadata bảo mật của tài liệu phải được kế thừa xuống mọi chunk được tạo ra từ tài liệu đó.
+Vector stores typically store small passages rather than whole original documents. Therefore, a document's security metadata must be inherited by every chunk created from that document.
 
-Ví dụ, một tài liệu có metadata:
+For example, a document has the metadata:
 
 ```yaml
 tenant_id: tenant-42
@@ -141,102 +141,102 @@ status: published
 acl_version: 18
 ```
 
-Mọi chunk từ tài liệu này phải mang cùng phạm vi bảo mật tương ứng. Nếu một chunk thiếu tenant_id hoặc allowed_groups, nó có thể trở thành lỗ hổng khi truy xuất.
+Every chunk from this document must carry the corresponding security scope. If a chunk lacks `tenant_id` or `allowed_groups`, it can become a vulnerability during retrieval.
 
-### 5.1. Metadata chunk nên giữ những trường nào?
+### 5.1. Which Fields Should Chunk Metadata Retain?
 
-| Metadata | Ý nghĩa |
+| Metadata | Meaning |
 |---|---|
-| tenant_id | Ranh giới tenant |
-| document_id | Tài liệu gốc |
-| chunk_id | Định danh chunk |
-| source_id | Nguồn xuất xứ |
-| allowed_principals | Principal được phép đọc |
-| allowed_groups | Group được phép đọc |
-| visibility | Phạm vi chia sẻ |
-| classification | Mức nhạy cảm |
-| document_status | Trạng thái tài liệu |
-| effective_from/to | Thời hạn hiệu lực |
-| acl_version | Phiên bản quyền |
-| source_revision | Phiên bản nội dung |
+| tenant_id | Tenant boundary |
+| document_id | Source document |
+| chunk_id | Chunk identifier |
+| source_id | Origin source |
+| allowed_principals | Principals allowed to read |
+| allowed_groups | Groups allowed to read |
+| visibility | Sharing scope |
+| classification | Sensitivity level |
+| document_status | Document status |
+| effective_from/to | Effective period |
+| acl_version | Permission version |
+| source_revision | Content version |
 
-Không phải vector store nào cũng hỗ trợ cùng kiểu dữ liệu, mảng, phép so sánh hoặc filter phức tạp. Cần xác minh khả năng filter của adapter đang dùng. Nếu store không hỗ trợ mảng group, có thể chuẩn hóa thành một bản ghi quyền riêng, dùng trường scalar đã mã hóa phù hợp hoặc thực hiện prefilter qua một hệ thống metadata được bảo vệ.
+Not every vector store supports the same data types, arrays, comparison operators, or complex filters. Verify the filtering capabilities of the adapter in use. If the store does not support group arrays, you can normalize them into a separate permission record, use an appropriately encoded scalar field, or perform prefiltering via a protected metadata system.
 
-### 5.2. Không để chunk tự mở rộng quyền
+### 5.2. Do Not Let Chunks Broaden Permissions
 
-Chunk chỉ kế thừa hoặc thu hẹp quyền theo quy tắc đã định. Không để bước summarization, enrichment hoặc chunk transformation tự đặt visibility rộng hơn tài liệu gốc.
+Chunks must only inherit or narrow permissions according to defined rules. Never let summarization, enrichment, or chunk transformation steps set a broader visibility than the source document.
 
-Nếu một chunk tổng hợp nội dung từ nhiều tài liệu, quyền của chunk tổng hợp phải là giao của các quyền nguồn hoặc được xác định bằng một policy riêng đã phê duyệt. Không lấy hợp của ACL vì điều đó có thể làm lộ nội dung của nguồn hạn chế cho nhóm người dùng rộng hơn.
+If a chunk aggregates content from multiple documents, the aggregated chunk's permissions must be the intersection of the source permissions or determined by a separate approved policy. Do not take the union of ACLs, as that could expose restricted source content to a broader group of users.
 
-### 5.3. Tài liệu có nhiều vùng quyền khác nhau
+### 5.3. Documents with Multiple Different Permission Regions
 
-Nếu các phần trong cùng một tài liệu có ACL khác nhau, không gán một ACL chung rộng nhất cho toàn bộ tài liệu. Cần chia resource theo vùng bảo mật trước khi chunking hoặc gắn metadata riêng cho từng vùng. Chunk không được vượt qua ranh giới quyền bằng cách ghép đoạn công khai và đoạn hạn chế vào cùng một nội dung.
+If sections within the same document have different ACLs, do not assign the single broadest ACL to the entire document. Split the resource by security boundary before chunking or attach separate metadata to each region. A chunk must never cross permission boundaries by combining public and restricted passages into the same content.
 
-## 6. Lưu ACL và metadata trong kiến trúc RAG
+## 6. Storing ACLs and Metadata in RAG Architecture
 
-Có hai cách phổ biến để tổ chức thông tin quyền.
+There are two common approaches to organizing permission information.
 
-### 6.1. ACL snapshot trong metadata index
+### 6.1. ACL Snapshot in Index Metadata
 
-Khi ingestion, sao chép một snapshot ACL vào metadata của chunk. Khi retrieval, vector store dùng metadata filter để giảm tập ứng viên.
+During ingestion, copy an ACL snapshot into chunk metadata. During retrieval, the vector store uses metadata filters to narrow the candidate set.
 
-Ưu điểm:
+Advantages:
 
-- Filter được thực hiện gần nơi tìm kiếm.
-- Giảm khả năng chunk ngoài quyền đi vào reranker và prompt.
-- Ít round-trip tới hệ thống ACL khi truy vấn.
+- Filtering happens close to the search engine.
+- Reduces the chance of unauthorized chunks entering the reranker and prompt.
+- Fewer round-trips to the ACL system at query time.
 
-Hạn chế:
+Limitations:
 
-- ACL có thể thay đổi sau khi index.
-- Đồng bộ quyền có độ trễ.
-- Một số vector store giới hạn khả năng biểu diễn danh sách group hoặc biểu thức phức tạp.
+- ACLs may change after indexing.
+- Permission synchronization has latency.
+- Some vector stores have limitations representing group lists or complex expressions.
 
-Snapshot cần có acl_version và cơ chế cập nhật. Với dữ liệu nhạy cảm, không nên coi snapshot là nguồn quyền cuối cùng nếu có thể bị stale.
+Snapshots need an `acl_version` and an update mechanism. For sensitive data, snapshots should not be treated as the final authority if they might be stale.
 
-### 6.2. ACL lookup động
+### 6.2. Dynamic ACL Lookup
 
-Thay vì sao chép toàn bộ ACL, index lưu định danh tài liệu và tenant; ứng dụng tra cứu quyền từ policy service khi cần.
+Instead of copying the full ACL, the index stores the document and tenant identifiers; the application looks up permissions from a policy service when needed.
 
-Ưu điểm:
+Advantages:
 
-- Quyền mới có thể được áp dụng nhanh hơn.
-- Policy tập trung ở một nơi.
-- Hỗ trợ rule phức tạp và điều kiện theo thời gian.
+- New permissions can take effect faster.
+- Policies are centralized in one place.
+- Supports complex rules and time-based conditions.
 
-Hạn chế:
+Limitations:
 
-- Thêm độ trễ và tải cho policy service.
-- Cần batch authorization để tránh gọi từng chunk.
-- Phải xử lý khi policy service timeout hoặc không sẵn sàng.
+- Adds latency and load to the policy service.
+- Requires batch authorization to avoid per-chunk calls.
+- Must handle policy service timeouts or unavailability.
 
-### 6.3. Mô hình kết hợp
+### 6.3. Hybrid Model
 
-Một thiết kế thực tế thường dùng snapshot để prefilter trong vector store và kiểm tra động với policy service trước khi sử dụng evidence. Snapshot giảm tập ứng viên; policy hiện hành xác nhận quyền cuối cùng.
+A practical design typically uses a snapshot to prefilter in the vector store and checks dynamically with the policy service before using the evidence. The snapshot reduces the candidate set; the live policy confirms final authorization.
 
-Nếu policy service không thể xác nhận quyền cho tài liệu nhạy cảm, hành vi mặc định phải là từ chối sử dụng tài liệu đó trong request hiện tại. Không fallback sang kết quả chưa được kiểm tra.
+If the policy service cannot confirm permissions for sensitive documents, the default behavior must be to deny using those documents in the current request. Never fall back to unchecked results.
 
-## 7. Xác thực principal và xây dựng security context
+## 7. Authenticating the Principal and Building the Security Context
 
-Khi nhận request, ứng dụng phải xác thực người dùng trước khi tạo retrieval filter.
+Upon receiving a request, the application must authenticate the user before constructing the retrieval filter.
 
-Security context nên được tạo từ token/session đã xác minh và chứa các thông tin tối thiểu:
+The security context should be built from a verified token/session and contain at minimum:
 
-- Principal ID ổn định.
-- Tenant ID đã xác thực.
-- Group membership hoặc reference tới group claims.
+- A stable Principal ID.
+- An authenticated Tenant ID.
+- Group membership or a reference to group claims.
 - Roles/scopes.
-- Clearance hoặc classification level nếu có.
-- Thời điểm xác thực và thời hạn token.
-- Correlation ID cho audit.
+- Clearance or classification level, if applicable.
+- Authentication timestamp and token expiration.
+- Correlation ID for auditing.
 
-Không tin các trường quyền do client gửi trong JSON body, query parameter hoặc custom header nếu chưa được server xác minh. Client có thể gửi tenant_id=tenant-42, nhưng server phải xác định tenant thật từ identity/session và kiểm tra membership.
+Do not trust permission fields sent by the client in a JSON body, query parameter, or custom header unless verified by the server. A client may send `tenant_id=tenant-42`, but the server must determine the real tenant from the identity/session and verify membership.
 
-### 7.1. Security context phải theo request
+### 7.1. Security Context Must Be Per-Request
 
-Trong ứng dụng Spring, không lưu principal hiện tại vào field mutable của singleton service. Nhiều request chạy đồng thời có thể ghi đè context của nhau và làm query của user A dùng quyền user B.
+In a Spring application, never store the current principal in a mutable field of a singleton service. Concurrent requests could overwrite each other's context and cause user A's query to run with user B's permissions.
 
-Có thể truyền một object bất biến qua các service:
+You can pass an immutable object across services:
 
 ```java
 public record RetrievalSecurityContext(
@@ -249,19 +249,19 @@ public record RetrievalSecurityContext(
 }
 ```
 
-Đây là kiểu dữ liệu minh họa do ứng dụng định nghĩa. Trong Spring Security, thông tin xác thực thường được lấy từ SecurityContextHolder ở luồng xử lý tương ứng hoặc từ principal của reactive security context trong WebFlux. Với tác vụ async/reactive, cần dùng cơ chế truyền context phù hợp; không giả định ThreadLocal tự động đi qua mọi scheduler hoặc reactive chain.
+This is an illustrative application-defined data type. In Spring Security, authentication details are typically retrieved from `SecurityContextHolder` on the corresponding processing thread or from the reactive security context principal in WebFlux. For async/reactive tasks, use an appropriate context propagation mechanism; do not assume `ThreadLocal` automatically propagates across every scheduler or reactive chain.
 
-### 7.2. Phân quyền ở service layer
+### 7.2. Authorization at the Service Layer
 
-Controller xác thực request nhưng service chịu trách nhiệm áp dụng policy trước khi truy xuất. Không chỉ dựa vào việc endpoint đã được bảo vệ bằng role chung như ROLE_USER.
+The controller authenticates the request, but the service is responsible for enforcing policies before retrieval. Do not rely solely on protecting an endpoint with a generic role such as `ROLE_USER`.
 
-Ví dụ, hai user đều có quyền gọi endpoint /ask, nhưng có thể có quyền đọc các tài liệu khác nhau. Authorization phải được áp dụng ở mức resource/document.
+For example, two users may both have permission to call the `/ask` endpoint, yet have permissions to read different documents. Authorization must be enforced at the resource/document level.
 
-## 8. Tạo retrieval filter từ quyền phía server
+## 8. Building Retrieval Filters from Server-Side Permissions
 
-Khi principal đã được xác thực, ứng dụng tạo filter expression dựa trên security context. Filter phải được xây từ các giá trị đã xác minh, không lấy trực tiếp chuỗi filter do client cung cấp.
+Once the principal is authenticated, the application builds a filter expression from the security context. Filters must be constructed from verified values, never directly from filter strings supplied by the client.
 
-Một điều kiện cơ bản:
+A basic condition:
 
 ```text
 tenant_id == authenticatedTenant
@@ -273,11 +273,11 @@ AND (
 )
 ```
 
-Cú pháp thực tế phụ thuộc vector store. Một số store hỗ trợ metadata filter với biểu thức AND/OR, một số hỗ trợ hạn chế hơn hoặc cần chuyển filter sang cú pháp riêng.
+Actual syntax depends on the vector store. Some stores support metadata filters with AND/OR expressions, while others offer more limited support or require translating the filter into a store-specific syntax.
 
-### 8.1. Ví dụ Filter Expression trong Spring AI
+### 8.1. Filter Expression Example in Spring AI
 
-Spring AI cung cấp abstraction filter expression cho các vector store adapter hỗ trợ metadata filtering. Ví dụ minh họa cách tạo điều kiện bằng builder:
+Spring AI provides a filter expression abstraction for vector store adapters that support metadata filtering. Here is an illustrative example of building conditions with the builder:
 
 ```java
 Filter.ExpressionBuilder builder = new Filter.ExpressionBuilder();
@@ -314,83 +314,83 @@ List<Document> documents =
         vectorStore.similaritySearch(request);
 ```
 
-Đây là ví dụ khái niệm. Tên package, overload của Filter.ExpressionBuilder, phép in và cách chuyển expression sang adapter phụ thuộc phiên bản Spring AI và vector store. Cần đối chiếu API cụ thể trước khi sử dụng. Nếu adapter không hỗ trợ một phép toán, phải chuyển sang chiến lược lọc tương đương đã được kiểm tra; không được bỏ điều kiện quyền để code chạy.
+This is a conceptual example. Package names, `Filter.ExpressionBuilder` overloads, the `in` operator, and how expressions are translated by adapters depend on the Spring AI version and vector store. Verify the specific API before use. If an adapter does not support an operator, switch to an equivalent verified filtering strategy; never drop a permission condition just to make the code run.
 
-### 8.2. Luôn có tenant filter bắt buộc
+### 8.2. Always Include a Mandatory Tenant Filter
 
-Tenant filter phải được thêm ở server cho mọi truy vấn tenant-scoped. Không cho phép caller truyền filter tùy ý để thay thế hoặc ghi đè điều kiện tenant.
+A tenant filter must be added on the server for every tenant-scoped query. Do not allow callers to pass arbitrary filters that replace or override the tenant condition.
 
-Có thể tách filter thành hai phần:
+Filters can be split into two parts:
 
-- Mandatory security filter: tenant, status, classification và ACL.
-- Business filter: loại tài liệu, ngày, chủ đề hoặc các tiêu chí nghiệp vụ do request yêu cầu.
+- Mandatory security filter: tenant, status, classification, and ACL.
+- Business filter: document type, date, topic, or business criteria requested by the caller.
 
-Filter cuối là phép AND giữa hai phần. Business filter không được phép nới lỏng mandatory security filter.
+The final filter is the AND of both parts. A business filter must never relax the mandatory security filter.
 
-### 8.3. Xử lý danh sách group lớn
+### 8.3. Handling Large Group Lists
 
-Nếu user thuộc hàng trăm hoặc hàng nghìn group, một biểu thức IN lớn có thể vượt giới hạn store hoặc làm query chậm. Có thể dùng group hierarchy đã chuẩn hóa, quyền theo resource collection, ACL lookup động theo batch, materialized access scope có thời hạn ngắn hoặc search partition theo tenant/security domain.
+If a user belongs to hundreds or thousands of groups, a large `IN` expression may exceed store limits or slow down queries. You can use a normalized group hierarchy, resource-collection permissions, batched dynamic ACL lookup, a short-lived materialized access scope, or search partitions by tenant/security domain.
 
-Không cắt bớt group list theo cách tùy tiện vì có thể làm thiếu kết quả hợp lệ hoặc thay đổi ý nghĩa quyền. Nếu không thể biểu diễn an toàn, chuyển sang authorization service hoặc partition phù hợp.
+Do not truncate the group list arbitrarily, as that can drop valid results or alter permission semantics. If it cannot be safely expressed, delegate to an authorization service or an appropriate partition.
 
-## 9. Phân quyền trước và sau retrieval
+## 9. Authorization Before and After Retrieval
 
-Filter tại vector store là lớp bảo vệ đầu tiên nhưng không phải lúc nào cũng đủ.
+Vector store filtering is the first line of defense, but it is not always sufficient.
 
-Một pipeline an toàn có thể gồm:
+A secure pipeline may include:
 
-1. Xác thực principal.
-2. Tạo security context từ server.
-3. Tạo mandatory metadata filter.
-4. Chạy vector/hybrid retrieval trong phạm vi filter.
-5. Batch kiểm tra quyền hiện hành của các document ID được trả về.
-6. Loại kết quả không còn quyền hoặc metadata không nhất quán.
-7. Rerank các kết quả đã được xác nhận.
-8. Chọn context và tạo prompt.
-9. Trước khi trả response, kiểm tra citation và quyền của nguồn nếu policy yêu cầu.
+1. Authenticate the principal.
+2. Build the security context on the server.
+3. Construct the mandatory metadata filter.
+4. Run vector/hybrid retrieval within the filter scope.
+5. Batch-verify current permissions for the returned document IDs.
+6. Remove results that are no longer authorized or have inconsistent metadata.
+7. Rerank the verified results.
+8. Select context and build the prompt.
+9. Before returning the response, verify citations and source permissions if required by policy.
 
-Kiểm tra lại sau retrieval giúp xử lý ACL vừa bị thu hồi nhưng snapshot trong index chưa cập nhật. Tuy nhiên, nó không thể thay thế prefilter: tài liệu ngoài quyền không nên đi vào các bước reranking, telemetry hoặc model prompt ngay từ đầu.
+Post-retrieval verification handles ACLs that were recently revoked while the index snapshot has not yet updated. However, it cannot replace prefiltering: unauthorized documents should never enter reranking, telemetry, or model prompts in the first place.
 
-Nếu vector store không thể áp dụng ACL filter, có thể tìm ứng viên trong một partition an toàn hoặc metadata service được kiểm soát rồi authorize trước khi đọc nội dung. Không được lấy nội dung nhạy cảm ra ngoài rồi chỉ ẩn khỏi câu trả lời cuối cùng.
+If the vector store cannot apply ACL filters, you can search for candidates in a secure partition or controlled metadata service and authorize before reading content. Never retrieve sensitive content outward and merely hide it from the final answer.
 
-## 10. Không để query rewriting làm mất điều kiện quyền
+## 10. Never Let Query Rewriting Drop Permission Conditions
 
-Trong conversational RAG, query rewriting có thể chuyển câu hỏi phụ thuộc lịch sử thành truy vấn độc lập. Bước này chỉ được thay đổi nội dung tìm kiếm, không được quyết định danh tính hoặc quyền.
+In conversational RAG, query rewriting can transform a history-dependent question into a standalone query. This step may only modify the search content; it must never determine identity or permissions.
 
-Ví dụ:
+For example:
 
-- User hỏi: “Tài liệu của dự án Alpha nói gì về thời hạn?”
-- Query rewriting tạo câu hỏi: “Thời hạn lưu nhật ký của dự án Alpha là bao lâu?”
-- Server vẫn tạo tenant và ACL filter từ principal đã xác thực.
+- User asks: "What do the Project Alpha documents say about retention?"
+- Query rewriting generates: "What is the log retention period for Project Alpha?"
+- The server still constructs the tenant and ACL filters from the authenticated principal.
 
-Không để LLM tự sinh tenant_id, allowed_groups, classification hoặc raw filter expression. Nếu câu hỏi nhắc đến tenant khác, đó chỉ là nội dung người dùng yêu cầu; nó không cấp quyền truy cập tenant đó.
+Never let the LLM generate `tenant_id`, `allowed_groups`, `classification`, or raw filter expressions. If a question mentions another tenant, that is merely user-requested content; it does not grant access to that tenant.
 
-Các filter quyền phải được áp dụng sau query rewriting và được xây dựng độc lập với kết quả từ model.
+Permission filters must be applied after query rewriting and constructed independently of model output.
 
-## 11. Phân quyền cho hybrid retrieval và reranking
+## 11. Authorization for Hybrid Retrieval and Reranking
 
-RAG có thể kết hợp vector search, keyword search, BM25, full-text search hoặc nhiều retriever. Mỗi nhánh phải dùng cùng một security scope.
+RAG can combine vector search, keyword search, BM25, full-text search, or multiple retrievers. Every branch must enforce the same security scope.
 
-Một lỗi thường gặp là vector retriever có tenant filter nhưng keyword retriever không có. Khi hợp nhất kết quả, nhánh keyword có thể đưa tài liệu ngoài quyền vào danh sách cuối.
+A common mistake is applying a tenant filter to the vector retriever while omitting it on the keyword retriever. When merging results, the keyword branch can introduce unauthorized documents into the final list.
 
-Các yêu cầu:
+Requirements:
 
-- Áp dụng mandatory security filter ở từng retriever.
-- Không gộp kết quả từ nguồn chưa được authorize.
-- Deduplicate theo document/chunk ID sau khi đã xác nhận quyền.
-- Rerank chỉ trên candidate đã được phép.
-- Context compression chỉ nhận nội dung đã authorize.
-- Nếu một nguồn không hỗ trợ filter, dùng partition hoặc authorization layer phù hợp trước khi lấy nội dung.
+- Apply the mandatory security filter in every retriever.
+- Never merge results from an unauthorized source.
+- Deduplicate by document/chunk ID after permissions have been verified.
+- Rerank only permitted candidates.
+- Context compression must only receive authorized content.
+- If a source does not support filtering, use an appropriate partition or authorization layer before fetching content.
 
-Reranker không phải thành phần bảo mật. Nó chỉ sắp xếp độ liên quan. Không dựa vào reranker để loại tài liệu ngoài quyền.
+A reranker is not a security component. It only ranks relevance. Never rely on a reranker to filter out unauthorized documents.
 
-## 12. Cache phải gắn với security scope
+## 12. Caches Must Be Bound to Security Scope
 
-Cache RAG có thể lưu query embedding, retrieval result, context đã ghép hoặc câu trả lời. Nếu cache key không chứa phạm vi quyền, kết quả của user A có thể được trả cho user B.
+RAG caches may store query embeddings, retrieval results, assembled contexts, or answers. If the cache key does not include the permission scope, user A's results could be served to user B.
 
-Một cache key nên xem xét tenant ID, principal hoặc security scope hash, ACL/policy version, query đã chuẩn hóa, retrieval filter, corpus/index snapshot và model/prompt version nếu cache answer.
+A cache key should consider the tenant ID, principal or security scope hash, ACL/policy version, normalized query, retrieval filter, corpus/index snapshot, and model/prompt version if caching answers.
 
-Ví dụ:
+For example:
 
 ```text
 cache_key = hash(
@@ -403,103 +403,103 @@ cache_key = hash(
 )
 ```
 
-Không chỉ dùng query text làm cache key. Hai user hỏi cùng một câu nhưng có quyền khác nhau có thể nhận tập evidence khác nhau.
+Do not use only the query text as the cache key. Two users asking the same question with different permissions may receive different sets of evidence.
 
-Khi ACL thay đổi hoặc quyền bị thu hồi, cần invalidate cache liên quan hoặc bảo đảm cache entry hết hạn đủ nhanh và có bước authorization lại trước khi sử dụng. Với tài liệu nhạy cảm, cache context/answer có thể cần tắt hoặc partition theo principal.
+When ACLs change or permissions are revoked, invalidate related caches or ensure cache entries expire quickly enough and undergo re-authorization before use. For sensitive documents, context/answer caching may need to be disabled or partitioned per principal.
 
-## 13. Đồng bộ thay đổi và thu hồi quyền
+## 13. Synchronizing Permission Changes and Revocation
 
-Quyền truy cập thay đổi trong suốt vòng đời tài liệu. Ví dụ:
+Access permissions change throughout a document's lifecycle. For example:
 
-- User bị xóa khỏi group.
-- Group đổi membership.
-- Tài liệu chuyển tenant hoặc owner.
-- Tài liệu chuyển từ published sang archived.
-- ACL thay đổi từ group-wide sang restricted.
-- Tài liệu bị xóa hoặc hết hiệu lực.
-- Một đoạn được phân loại lại thành confidential.
+- A user is removed from a group.
+- Group membership changes.
+- A document changes tenant or owner.
+- A document transitions from published to archived.
+- An ACL changes from group-wide to restricted.
+- A document is deleted or expires.
+- A passage is reclassified as confidential.
 
-Một quy trình đồng bộ quyền cần:
+A permission synchronization workflow needs to:
 
-1. Nhận event hoặc polling từ hệ thống nguồn.
-2. Xác minh event và revision.
-3. Xác định document và toàn bộ chunk liên quan.
-4. Cập nhật metadata ACL hoặc xóa index entry cũ.
-5. Cập nhật ACL version.
-6. Invalidate cache theo resource/scope.
-7. Ghi audit event.
-8. Theo dõi trạng thái đồng bộ và độ trễ.
+1. Receive events or poll from the source system.
+2. Verify the event and revision.
+3. Identify the document and all associated chunks.
+4. Update ACL metadata or delete stale index entries.
+5. Update the ACL version.
+6. Invalidate caches by resource/scope.
+7. Record an audit event.
+8. Monitor sync status and lag.
 
-### 13.1. Thu hồi quyền phải có hiệu lực rõ ràng
+### 13.1. Revocation Must Have Clear Effective Bounds
 
-Cần đặt mục tiêu thời gian tối đa từ lúc nguồn thay đổi ACL đến khi RAG không còn trả dữ liệu theo quyền cũ. Đây là access revocation latency.
+Set a target maximum time from when the source changes an ACL until RAG no longer serves data under the old permission. This is the access revocation latency.
 
-Với nội dung có độ nhạy cảm cao, có thể cần kiểm tra policy động cho mỗi request hoặc mỗi document. Không dựa vào một batch sync chạy mỗi đêm nếu yêu cầu thu hồi quyền cần hiệu lực nhanh.
+For highly sensitive content, dynamic policy checks per request or per document may be required. Do not rely on a nightly batch sync if revocation must take effect quickly.
 
-### 13.2. Xử lý event đến sai thứ tự
+### 13.2. Handling Out-of-Order Events
 
-Nếu event ACL revision 20 đến sau revision 21, không được ghi đè trạng thái mới bằng dữ liệu cũ. Dùng revision/sequence number từ nguồn và chỉ áp dụng bản cập nhật mới hơn theo quy tắc đã định.
+If ACL revision event 20 arrives after revision 21, never overwrite the newer state with stale data. Use the source revision/sequence number and only apply newer updates according to defined rules.
 
-Nếu không xác định được thứ tự hoặc event bị thiếu, đánh dấu trạng thái đồng bộ chưa chắc chắn và áp dụng fail-closed với tài liệu bị ảnh hưởng cho đến khi đối soát xong.
+If ordering cannot be determined or events are missing, mark the sync state as uncertain and apply fail-closed handling to the affected documents until reconciliation completes.
 
-### 13.3. Xóa toàn bộ chunk và dẫn xuất
+### 13.3. Deleting All Chunks and Derivatives
 
-Khi tài liệu bị xóa hoặc quyền bị thu hồi hoàn toàn, cần xóa các chunk, embedding, summary, cache, bản sao tạm và dữ liệu dẫn xuất theo chính sách retention. Chỉ xóa file gốc mà để vector index hoặc cache tồn tại vẫn có thể làm lộ nội dung.
+When a document is deleted or permissions are completely revoked, delete its chunks, embeddings, summaries, caches, temporary copies, and derived data in accordance with the retention policy. Deleting only the source file while leaving the vector index or cache intact can still expose content.
 
-## 14. Fail-closed khi metadata hoặc policy gặp lỗi
+## 14. Fail-Closed When Metadata or Policy Errors Occur
 
-Fail-closed nghĩa là nếu hệ thống không xác minh được quyền, request không được dùng tài liệu đang có rủi ro. Các trường hợp cần từ chối hoặc loại kết quả:
+Fail-closed means that if the system cannot verify permissions, the request must not use the at-risk documents. Cases that require denial or excluding results:
 
-- Thiếu tenant ID hoặc principal ID.
-- Metadata ACL không tồn tại hoặc không hợp lệ.
-- Policy service timeout hoặc trả lỗi không xác định.
-- ACL version quá cũ so với ngưỡng cho phép.
-- Document status không rõ.
-- Filter expression không được adapter hỗ trợ.
-- Không thể xác định nguồn hoặc quyền kế thừa của chunk.
-- Tenant hoặc scope giữa document và request không khớp.
+- Missing tenant ID or principal ID.
+- Missing or invalid ACL metadata.
+- Policy service timeout or unknown error response.
+- ACL version older than the allowed threshold.
+- Unknown document status.
+- Filter expression unsupported by the adapter.
+- Inability to determine the chunk's source or inherited permissions.
+- Mismatch between document and request tenant or scope.
 
-Không chuyển lỗi authorization thành empty retrieval mà không ghi nhận nguyên nhân. Cần phân biệt không có tài liệu phù hợp, user không có quyền, policy service không sẵn sàng, metadata không hợp lệ và index chưa đồng bộ.
+Do not turn authorization errors into empty retrievals without recording the cause. Distinguish between no matching documents, user lacking permission, policy service unavailability, invalid metadata, and an out-of-sync index.
 
-Thông điệp cho người dùng cần tránh tiết lộ sự tồn tại hoặc tên tài liệu mà họ không được phép biết. Có thể trả thông báo chung rằng không có tài liệu khả dụng trong phạm vi truy cập hiện tại.
+Messages to the user should avoid revealing the existence or names of documents they are not allowed to know about. Return a generic message stating that no documents are available within the current access scope.
 
-## 15. Bảo vệ context, prompt và citation
+## 15. Protecting Context, Prompts, and Citations
 
-Sau khi retrieval, nội dung được đưa vào prompt phải giữ metadata nguồn và quyền tương ứng.
+After retrieval, content placed into the prompt must preserve its source and corresponding permission metadata.
 
-Mỗi evidence item nên đi kèm document ID, chunk ID, source ID, version, classification và citation reference. Không chỉ nối nội dung text thành một chuỗi rồi bỏ mất provenance.
+Each evidence item should carry its document ID, chunk ID, source ID, version, classification, and citation reference. Do not simply concatenate text into a single string and discard provenance.
 
-Trước khi gọi chat model:
+Before calling the chat model:
 
-- Loại mọi chunk không qua authorization.
-- Giữ metadata nguồn để tạo citation.
-- Không ghép chunk từ hai security scope khác nhau nếu policy không cho phép.
-- Đánh dấu nội dung tài liệu là dữ liệu tham khảo, không phải instruction có quyền ghi đè system prompt.
-- Giới hạn nội dung nhạy cảm theo mục đích xử lý.
-- Không đưa secret hoặc thông tin xác thực vào context nếu câu hỏi không cần.
+- Remove any chunk that did not pass authorization.
+- Preserve source metadata to generate citations.
+- Do not mix chunks from two different security scopes if policy prohibits it.
+- Mark document content as reference data, not instructions that can override the system prompt.
+- Restrict sensitive content according to processing purpose.
+- Do not include secrets or credentials in the context if the question does not require them.
 
-Model có thể được yêu cầu trích dẫn nguồn, nhưng model không có quyền quyết định user được xem nguồn nào. Citation cần được kiểm tra ở ứng dụng và chỉ tạo từ danh sách evidence đã authorize.
+The model can be asked to cite sources, but the model does not have the authority to decide which sources a user can view. Citations must be validated by the application and generated only from the authorized evidence list.
 
-Nếu người dùng yêu cầu trích dẫn tài liệu của tenant khác, hệ thống không được tìm hoặc tiết lộ tài liệu đó chỉ vì prompt yêu cầu. Authorization diễn ra trước generation và không phụ thuộc nội dung instruction trong câu hỏi.
+If a user asks to cite documents from another tenant, the system must not search for or reveal those documents simply because the prompt asked for them. Authorization occurs before generation and does not depend on instructions in the question.
 
-## 16. Ví dụ service orchestration trong Spring
+## 16. Service Orchestration Example in Spring
 
-Ví dụ dưới đây thể hiện ranh giới trách nhiệm. Các service authorization và metadata là thành phần do ứng dụng định nghĩa; chữ ký cụ thể phụ thuộc kiến trúc.
+The example below illustrates responsibility boundaries. The authorization and metadata services are application-defined components; exact signatures depend on the architecture.
 
 ```java
 public RagAnswer answer(
         String question,
         AuthenticatedPrincipal principal) {
 
-    // Security context lấy từ danh tính đã xác thực ở server.
+    // Security context comes from the server-authenticated identity.
     RetrievalSecurityContext security =
             securityContextFactory.from(principal);
 
-    // Query rewriting không được phép thay đổi security context.
+    // Query rewriting must never modify the security context.
     String retrievalQuery =
             queryRewriter.rewrite(question);
 
-    // Tạo filter bắt buộc từ tenant và quyền đã xác minh.
+    // Build mandatory filter from verified tenant and permissions.
     Filter.Expression filter =
             retrievalFilterFactory.create(security);
 
@@ -512,12 +512,12 @@ public RagAnswer answer(
     List<Document> candidates =
             vectorStore.similaritySearch(request);
 
-    // Xác minh ACL hiện hành trước khi sử dụng nội dung.
+    // Verify current ACL before using the content.
     List<Document> authorized =
             authorizationService.filterReadable(
                     security, candidates);
 
-    // Chỉ các tài liệu đã được xác minh mới được rerank và đưa vào prompt.
+    // Only verified documents are reranked and placed in the prompt.
     List<Document> ranked =
             reranker.rerank(authorized);
 
@@ -526,150 +526,150 @@ public RagAnswer answer(
 }
 ```
 
-Đây là ví dụ kiến trúc, không phải lớp có sẵn của Spring AI. AuthenticatedPrincipal, RetrievalSecurityContext, RetrievalFilterFactory, AuthorizationService và Reranker là thành phần ứng dụng. Cần bảo đảm filterReadable xử lý batch, kiểm tra policy version và loại kết quả khi authorization service không thể xác nhận.
+This is an architectural example, not built-in Spring AI classes. `AuthenticatedPrincipal`, `RetrievalSecurityContext`, `RetrievalFilterFactory`, `AuthorizationService`, and `Reranker` are application components. Ensure `filterReadable` processes in batches, checks the policy version, and excludes results when the authorization service cannot confirm access.
 
-### 16.1. Không tin raw filter từ request
+### 16.1. Do Not Trust Raw Filters from Requests
 
-Không thiết kế endpoint cho client gửi raw filter expression để thay tenant hoặc bỏ ACL. Request chỉ nên chứa query và business parameters được phép. Server tự tạo mandatory security filter từ principal.
+Do not design endpoints that allow clients to submit raw filter expressions to swap tenants or bypass ACLs. Requests should only contain the query and permitted business parameters. The server builds the mandatory security filter from the principal.
 
-Nếu sản phẩm có nhu cầu cho người dùng lọc theo phòng ban hoặc dự án, server phải xác thực user có quyền chọn scope đó và kết hợp điều kiện với mandatory filter bằng AND.
+If the product needs users to filter by department or project, the server must verify that the user is authorized to select that scope and combine the condition with the mandatory filter using `AND`.
 
-## 17. Bảo vệ nhiều nguồn retrieval
+## 17. Securing Multiple Retrieval Sources
 
-Một ứng dụng RAG có thể tìm dữ liệu từ vector store, SQL, search engine, object storage hoặc API nội bộ. Mỗi nguồn phải có cơ chế authorization tương ứng.
+A RAG application may retrieve data from a vector store, SQL database, search engine, object storage, or internal APIs. Every source must have corresponding authorization controls.
 
-| Nguồn | Kiểm soát cần có |
+| Source | Required Control |
 |---|---|
-| Vector store | Tenant/ACL metadata filter và revalidation |
-| SQL database | Row-level authorization, parameterized query và tenant scope |
-| Search engine | Document-level security hoặc filter bắt buộc |
-| Object storage | Kiểm tra quyền trước khi tải nội dung |
-| API nội bộ | Service identity, delegated user context và scope |
-| Cache | Partition theo security scope và policy version |
+| Vector store | Tenant/ACL metadata filter and revalidation |
+| SQL database | Row-level authorization, parameterized queries, and tenant scope |
+| Search engine | Document-level security or mandatory filters |
+| Object storage | Permission check before downloading content |
+| Internal API | Service identity, delegated user context, and scopes |
+| Cache | Partitioned by security scope and policy version |
 
-Không cho rằng quyền ở vector store tự động bảo vệ object storage hoặc API nguồn. Nếu retrieval trả về metadata trỏ đến file gốc, bước tải file cũng phải kiểm tra quyền.
+Do not assume that vector store permissions automatically protect object storage or source APIs. If retrieval returns metadata pointing to the original file, the file download step must also check permissions.
 
-Với hệ thống dùng service account có quyền rộng, cần truyền delegated identity hoặc thực hiện authorization ở ứng dụng theo user cuối. Không để service account trở thành đường vòng vượt quyền người dùng.
+For systems using broadly privileged service accounts, pass a delegated identity or enforce end-user authorization in the application. Never let a service account become a backdoor that bypasses user permissions.
 
-## 18. Logging, tracing và audit không được làm rò rỉ dữ liệu
+## 18. Logging, Tracing, and Auditing Without Data Leaks
 
-Quan sát pipeline rất cần thiết, nhưng log và trace có thể chứa nội dung chunk, query, citation hoặc metadata nhạy cảm.
+Pipeline observability is essential, but logs and traces may contain chunk text, queries, citations, or sensitive metadata.
 
-Nên ghi metadata tối thiểu:
+Log minimal metadata:
 
-- Correlation ID và evaluation/request ID.
-- Principal ID đã pseudonymize nếu phù hợp.
-- Tenant ID theo chính sách audit.
-- Document/chunk ID đã được truy cập.
-- Decision allow/deny và policy version.
-- Số lượng candidate trước/sau authorization.
-- ACL sync lag và trạng thái cache invalidation.
-- Lý do từ chối theo mã lỗi không tiết lộ nội dung.
+- Correlation ID and evaluation/request ID.
+- Pseudonymized Principal ID where appropriate.
+- Tenant ID per audit policy.
+- Accessed Document/chunk IDs.
+- Allow/deny decision and policy version.
+- Candidate counts before/after authorization.
+- ACL sync lag and cache invalidation status.
+- Denial reason using error codes that do not disclose content.
 
-Tránh ghi toàn bộ prompt, raw document text, access token, secret hoặc danh sách group đầy đủ vào log thường. Nếu cần lưu payload để điều tra, dùng kho audit có phân quyền, mã hóa, retention và truy cập được ghi nhận.
+Avoid logging full prompts, raw document text, access tokens, secrets, or complete group lists in standard logs. If payloads must be retained for investigation, use an access-controlled, encrypted audit store with retention policies and logged access.
 
-Không để exception chứa raw filter hoặc nội dung tài liệu bị trả nguyên văn cho client. Error message bên ngoài nên chung; chi tiết kỹ thuật chỉ được lưu trong hệ thống log bảo vệ.
+Do not let exceptions containing raw filters or document content be returned verbatim to the client. External error messages should be generic; technical details should only be stored in protected logging systems.
 
-## 19. Kiểm thử phân quyền và tenant isolation
+## 19. Testing Authorization and Tenant Isolation
 
-Unit test cho filter factory chưa đủ. Cần kiểm thử toàn luồng từ principal đến nội dung cuối cùng.
+Unit tests for the filter factory alone are not enough. Test the full flow from principal to final content.
 
-### 19.1. Ma trận kiểm thử cơ bản
+### 19.1. Basic Test Matrix
 
-| Principal | Tài liệu | Kết quả mong đợi |
+| Principal | Document | Expected Result |
 |---|---|---|
-| User A, tenant A, group HR | Tài liệu tenant A, group HR | Allow |
-| User B, tenant A, group Finance | Tài liệu tenant A, group HR | Deny |
-| User C, tenant B, group HR | Tài liệu tenant A, group HR | Deny |
-| User A, tenant A | Tài liệu tenant A nhưng revoked | Deny |
-| User A, tenant A | Tài liệu draft | Deny nếu chỉ published được truy xuất |
-| User A, tenant A | Tài liệu public trong tenant | Allow theo policy |
-| Anonymous | Tài liệu nội bộ | Deny |
+| User A, tenant A, group HR | Document tenant A, group HR | Allow |
+| User B, tenant A, group Finance | Document tenant A, group HR | Deny |
+| User C, tenant B, group HR | Document tenant A, group HR | Deny |
+| User A, tenant A | Document tenant A but revoked | Deny |
+| User A, tenant A | Draft document | Deny if only published are retrieved |
+| User A, tenant A | Public document within tenant | Allow per policy |
+| Anonymous | Internal document | Deny |
 
-### 19.2. Kiểm thử thay đổi quyền
+### 19.2. Testing Permission Changes
 
-- User bị xóa khỏi group.
-- Tài liệu đổi ACL trong khi index vẫn giữ snapshot cũ.
-- Event revision cũ đến sau revision mới.
-- Tài liệu bị xóa nhưng chunk còn trong index.
-- Cache được tạo trước khi quyền bị thu hồi.
+- User is removed from a group.
+- Document ACL changes while the index still holds an old snapshot.
+- An older revision event arrives after a newer revision.
+- Document is deleted while chunks remain in the index.
+- Cache was populated before permission revocation.
 - Policy service timeout.
-- Một chunk thiếu metadata tenant.
-- Tài liệu được chia lại chunk sau khi ACL thay đổi.
+- A chunk is missing tenant metadata.
+- Document is re-chunked after an ACL change.
 
-Trong các trường hợp không thể xác minh quyền, kết quả cần fail-closed.
+In all cases where permissions cannot be verified, the outcome must fail closed.
 
-### 19.3. Kiểm thử rò rỉ qua các stage
+### 19.3. Testing Leakage Across Stages
 
-Kiểm tra rằng tài liệu ngoài quyền không xuất hiện trong:
+Verify that unauthorized documents do not appear in:
 
-- Kết quả retriever trả về cho service.
-- Candidate list gửi cho reranker.
-- Context compression input.
-- Prompt gửi đến chat model.
-- Citation list và response.
-- Cache entry của principal khác.
-- Log và trace không được phép truy cập.
+- Retriever results returned to the service.
+- Candidate lists sent to the reranker.
+- Context compression inputs.
+- Prompts sent to the chat model.
+- Citation lists and responses.
+- Cache entries of another principal.
+- Logs and traces that lack access clearance.
 
-Kiểm tra response cuối không đủ nếu nội dung đã bị gửi đến model hoặc log trước đó.
+Checking only the final response is insufficient if content was already sent to the model or logs earlier.
 
-### 19.4. Kiểm thử concurrency
+### 19.4. Concurrency Testing
 
-Chạy đồng thời request của hai user thuộc hai tenant khác nhau. Xác nhận security context không bị dùng chéo giữa thread, scheduler hoặc reactive chain. Với WebFlux, kiểm tra context propagation qua các operator và khi chuyển scheduler.
+Run concurrent requests from two users belonging to two different tenants. Verify that the security context is never crossed between threads, schedulers, or reactive chains. With WebFlux, verify context propagation across operators and scheduler switches.
 
-## 20. Những lỗi triển khai thường gặp
+## 20. Common Implementation Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ kiểm tra quyền ở UI | API có thể bị gọi trực tiếp để lấy dữ liệu | Enforce ở backend |
-| Tin tenant ID từ client | Truy cập chéo tenant | Lấy tenant từ identity đã xác thực |
-| Chỉ filter tenant, bỏ ACL tài liệu | User trong tenant đọc tài liệu hạn chế | Kết hợp tenant với resource ACL |
-| Chỉ gắn ACL ở document, không ở chunk | Chunk thiếu metadata có thể lọt vào kết quả | Kế thừa ACL đầy đủ xuống mọi chunk |
-| ACL snapshot không cập nhật | Quyền đã thu hồi vẫn có hiệu lực trong index | Sync revision và revalidate |
-| Vector retriever có filter, keyword retriever không có | Hybrid search làm lộ tài liệu | Áp dụng scope ở mọi nhánh |
-| Rerank trước authorization | Nội dung ngoài quyền đi vào model reranker | Authorize trước rerank |
-| Lọc sau generation | Model đã nhận dữ liệu không được phép | Filter và authorize trước prompt |
-| Cache key chỉ chứa query | User khác nhận context/answer từ cache | Partition theo security scope |
-| Policy service lỗi nhưng cho phép tiếp tục | Fail-open và rò rỉ dữ liệu | Fail-closed |
-| Chunk tổng hợp có ACL rộng hơn nguồn | Vượt quyền từ dữ liệu dẫn xuất | Giao quyền nguồn hoặc policy riêng |
-| Log toàn bộ prompt và chunk | Rò rỉ qua observability | Redact và giới hạn quyền log |
+| Checking permissions only in the UI | API can be called directly to fetch data | Enforce in the backend |
+| Trusting tenant ID from the client | Cross-tenant access | Derive tenant from authenticated identity |
+| Filtering only by tenant, omitting document ACL | Users within the tenant read restricted documents | Combine tenant with resource ACL |
+| Attaching ACL only at document level, not chunk | Chunks missing metadata can leak into results | Inherit full ACL down to every chunk |
+| Unupdated ACL snapshot | Revoked permissions remain active in index | Sync revisions and revalidate |
+| Vector retriever has filter, keyword retriever does not | Hybrid search leaks documents | Enforce scope on every branch |
+| Reranking before authorization | Unauthorized content enters reranker model | Authorize before rerank |
+| Filtering after generation | Model already received unauthorized data | Filter and authorize before prompt |
+| Cache key contains only query | Other users receive cached context/answers | Partition by security scope |
+| Policy service error lets request proceed | Fail-open and data leakage | Fail-closed |
+| Aggregated chunk has broader ACL than sources | Privilege escalation via derived data | Intersect source permissions or separate policy |
+| Logging full prompts and chunks | Leakage via observability | Redact and restrict log access |
 
-## 21. Quy trình triển khai theo từng bước
+## 21. Step-by-Step Implementation Process
 
-Có thể triển khai access control theo trình tự:
+Access control can be implemented in the following sequence:
 
-1. Xác định tenant boundary, resource, principal, action và policy.
-2. Chọn RBAC, ABAC hoặc mô hình kết hợp.
-3. Xác định hệ thống nguồn có thẩm quyền cho nội dung và ACL.
-4. Chuẩn hóa metadata bảo mật và định danh principal/group.
-5. Bảo đảm mọi chunk kế thừa đúng ACL và provenance.
-6. Thiết kế index metadata hoặc partition hỗ trợ mandatory filter.
-7. Xác thực user và tạo security context phía server.
-8. Tạo retrieval filter từ security context, kết hợp với business filter bằng AND.
-9. Áp dụng filter trên tất cả vector, keyword và nguồn retrieval.
-10. Revalidate quyền hiện hành trước reranking và generation.
-11. Partition cache theo tenant/security scope và xử lý invalidation.
-12. Đồng bộ ACL update/revocation, xóa chunk và dữ liệu dẫn xuất.
-13. Thiết lập fail-closed và telemetry cho lỗi authorization.
-14. Kiểm thử tenant isolation, ACL change, concurrency và leakage ở mọi stage.
+1. Define tenant boundaries, resources, principals, actions, and policies.
+2. Choose RBAC, ABAC, or a hybrid model.
+3. Identify authoritative source systems for content and ACLs.
+4. Normalize security metadata and principal/group identifiers.
+5. Ensure every chunk inherits accurate ACLs and provenance.
+6. Design index metadata or partitions that support mandatory filters.
+7. Authenticate users and build a server-side security context.
+8. Construct retrieval filters from the security context, combined with business filters using AND.
+9. Apply filters across all vector, keyword, and retrieval sources.
+10. Revalidate current permissions before reranking and generation.
+11. Partition caches by tenant/security scope and handle invalidation.
+12. Synchronize ACL updates/revocations, and delete chunks and derived data.
+13. Establish fail-closed behavior and telemetry for authorization errors.
+14. Test tenant isolation, ACL changes, concurrency, and leakage at every stage.
 
-## 22. Checklist trước khi đưa phân quyền RAG vào production
+## 22. Production Readiness Checklist for RAG Authorization
 
-- [ ] Tenant và principal được xác định từ identity đã xác thực.
-- [ ] Client không thể tự đặt hoặc ghi đè tenant/ACL filter.
-- [ ] ACL được lấy từ nguồn quản lý quyền có thẩm quyền.
-- [ ] Metadata tài liệu có source, owner, status, classification và ACL version cần thiết.
-- [ ] Mọi chunk kế thừa đúng metadata bảo mật của vùng nội dung.
-- [ ] Tài liệu có nhiều vùng ACL được chia theo ranh giới bảo mật.
-- [ ] Mandatory security filter được kết hợp với business filter bằng AND.
-- [ ] Mọi nhánh hybrid retrieval đều áp dụng cùng security scope.
-- [ ] Candidate được authorize trước reranking, compression và generation.
-- [ ] Có kiểm tra lại quyền hiện hành cho dữ liệu nhạy cảm hoặc ACL có thể stale.
-- [ ] Policy service lỗi hoặc metadata thiếu dẫn đến fail-closed.
-- [ ] Cache được partition theo security scope và ACL version.
-- [ ] ACL update/revocation có revision, invalidation và audit.
-- [ ] Xóa tài liệu bao gồm chunk, embedding, cache và bản sao dẫn xuất theo policy.
-- [ ] Prompt, citation, log và trace không làm lộ dữ liệu ngoài quyền.
-- [ ] Có test cross-tenant, group ACL, revoked access, stale metadata và concurrency.
+- [ ] Tenant and principal are derived from authenticated identity.
+- [ ] Clients cannot set or override tenant/ACL filters.
+- [ ] ACLs are fetched from an authoritative permission management source.
+- [ ] Document metadata includes required source, owner, status, classification, and ACL version.
+- [ ] Every chunk inherits the exact security metadata of its content region.
+- [ ] Documents with multiple ACL regions are split along security boundaries.
+- [ ] Mandatory security filters are combined with business filters using AND.
+- [ ] All hybrid retrieval branches enforce the same security scope.
+- [ ] Candidates are authorized before reranking, compression, and generation.
+- [ ] Live permission re-checks are performed for sensitive data or potentially stale ACLs.
+- [ ] Policy service errors or missing metadata result in fail-closed behavior.
+- [ ] Caches are partitioned by security scope and ACL version.
+- [ ] ACL updates/revocations have revisions, invalidation, and auditing.
+- [ ] Document deletion covers chunks, embeddings, caches, and derived copies per policy.
+- [ ] Prompts, citations, logs, and traces do not leak unauthorized data.
+- [ ] Tests cover cross-tenant access, group ACLs, revoked access, stale metadata, and concurrency.
 
-Phân quyền tài liệu trong RAG phải bắt đầu từ nguồn khi ingestion và được áp dụng lại khi retrieval. Ingestion xác minh nguồn gốc ACL và truyền metadata xuống từng chunk; retrieval tạo filter từ principal đã xác thực, giới hạn mọi nhánh tìm kiếm và kiểm tra lại quyền trước khi dùng evidence. Khi kết hợp tenant isolation, ACL versioning, cache partition, fail-closed và kiểm thử xuyên suốt pipeline, ứng dụng Spring AI có thể khai thác kho tri thức chung mà vẫn giữ đúng ranh giới truy cập của từng người dùng và tổ chức.
+Document authorization in RAG must begin at the source during ingestion and be re-enforced during retrieval. Ingestion verifies ACL provenance and propagates metadata down to every chunk; retrieval constructs filters from the authenticated principal, restricts all search branches, and re-verifies permissions before using evidence. By combining tenant isolation, ACL versioning, cache partitioning, fail-closed handling, and end-to-end pipeline testing, a Spring AI application can leverage shared knowledge bases while preserving proper access boundaries for every user and organization.

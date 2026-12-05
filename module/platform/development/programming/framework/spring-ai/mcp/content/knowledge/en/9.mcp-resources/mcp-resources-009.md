@@ -1,12 +1,12 @@
-# Xử lý resource không tồn tại, dữ liệu quá lớn và quyền đọc
+# Handling Missing Resources, Oversized Payloads, and Read Permissions
 
-> **Mục tiêu:** Thiết kế và kiểm thử MCP Server trả về **Resource** một cách đúng đắn khi URI không tồn tại, nội dung vượt ngân sách kích thước/ngữ cảnh hoặc người gọi không đủ quyền. Người học hiểu sự khác nhau giữa khám phá qua `resources/list` và đọc qua `resources/read`; biết áp dụng kiểm tra quyền ở phía Server, chuẩn hóa lỗi, giới hạn bộ nhớ và không đưa dữ liệu nhạy cảm ngoài phạm vi cho phép vào `ChatClient`.
+> **Goal:** Design and test an MCP Server serving **Resources** properly when a URI does not exist, content exceeds size/context budgets, or the caller lacks permissions. Learners will understand the difference between discovery via `resources/list` and reading via `resources/read`; know how to enforce server-side authorization, standardize errors, bound memory, and keep unauthorized sensitive data out of `ChatClient`.
 
-**Ngữ cảnh học tập:** Bài thuộc chương **Cung cấp và quản lý MCP Resources** của module **SPRING_AI_MCP**. Module khảo sát cách Spring AI sử dụng Model Context Protocol (MCP) để ứng dụng AI truy cập **tools, resources và prompts** qua hợp đồng thống nhất, tích hợp với `ChatClient`, chọn STDIO/HTTP, xác thực/phân quyền và kiểm thử tình huống lỗi. Chủ đề ở đây tập trung vào **bảo vệ việc đọc resource** — một thao tác trông như chỉ đọc nhưng vẫn có thể gây lộ dữ liệu, quá tải Server hoặc tràn ngữ cảnh model nếu thiết kế thiếu kiểm soát.
+**Learning context:** This lesson belongs to the **Providing and Managing MCP Resources** chapter of the **SPRING_AI_MCP** module. The module examines how Spring AI uses the Model Context Protocol (MCP) so AI applications can access **tools, resources, and prompts** under a unified contract, integrate with `ChatClient`, select STDIO/HTTP, enforce authentication/authorization, and test error cases. This topic focuses on **protecting resource reads** — an operation that looks read-only yet can still leak data, overload the Server, or overflow model context if designed without controls.
 
-## 1. Tình huống thực tế: trợ lý đọc tài liệu nội bộ
+## 1. Practical Scenario: The Assistant Reads Internal Documentation
 
-Một doanh nghiệp muốn trợ lý AI hỗ trợ nhân viên đọc quy trình xử lý đơn hàng. MCP Server công bố các resource:
+An enterprise wants an AI assistant to help staff read order-processing procedures. The MCP Server exposes these resources:
 
 ```text
 docs://handbook/shipping/overview
@@ -14,31 +14,31 @@ docs://handbook/shipping/returns
 docs://handbook/finance/refund-policy
 ```
 
-Người dùng hỏi: “Quy trình đổi trả mới nhất là gì?”. Host dùng MCP Client đọc resource tương ứng rồi chuyển phần nội dung thích hợp cho model để soạn câu trả lời.
+The user asks: “What is the latest return procedure?”. The Host uses the MCP Client to read the corresponding resource and passes the relevant excerpt to the model to compose an answer.
 
-Ba tình huống phải có phương án xử lý riêng:
+Three scenarios require dedicated handling:
 
-1. **Không tồn tại:** URI tài liệu đã bị xóa, đổi tên hoặc do Client tự suy diễn nên không có trong nguồn.
-2. **Quá lớn:** Resource trỏ tới báo cáo 80 MB hoặc một tập tin PDF dài; đọc toàn bộ có thể làm cạn bộ nhớ, tăng độ trễ và vượt ngữ cảnh model.
-3. **Không có quyền:** Người dùng có quyền xem tài liệu vận chuyển nhưng không được xem chính sách hoàn tiền nội bộ.
+1. **Not found:** the document URI was deleted, renamed, or hallucinated by the Client and does not exist in the source.
+2. **Too large:** the resource points to an 80 MB report or a long PDF file; reading all of it risks exhausting memory, increasing latency, and overflowing model context.
+3. **Unauthorized:** the user is allowed to read shipping docs, but not internal finance refund policies.
 
-Không tình huống nào được giải quyết chỉ bằng cách “đưa URI vào prompt”. MCP Server phải kiểm tra và xử lý các điều kiện này **trước khi trả nội dung**, còn Host phải kiểm soát phần dữ liệu được đưa cho `ChatClient`.
+None of these scenarios can be solved merely by “putting the URI in the prompt”. The MCP Server must check and handle these conditions **before returning content**, while the Host controls which data reaches `ChatClient`.
 
-## 2. Resource trong MCP là gì?
+## 2. What Is a Resource in MCP?
 
-**MCP Resource** là nội dung mà Server làm sẵn để Client có thể đọc thông qua **URI**. Nội dung có thể là văn bản, cấu hình, tài liệu, bản ghi, log đã lọc hoặc dữ liệu nhị phân. Resource khác với **Tool** ở mục đích giao thức:
+An **MCP Resource** is content made available by the Server for a Client to read via a **URI**. Content may be text, configuration, documents, records, filtered logs, or binary data. Resources differ from **Tools** in protocol intent:
 
-| Khả năng | Người dùng/Client thường cần | Phương thức MCP tiêu biểu |
+| Capability | What the User / Client Typically Needs | Typical MCP Methods |
 | --- | --- | --- |
-| **Resources** | Khám phá URI và **đọc nội dung/ngữ cảnh**. | `resources/list`, `resources/read`; có thể có `resources/templates/list`. |
-| **Tools** | Yêu cầu Server **thực thi thao tác** với các đối số đã định nghĩa. | `tools/list`, `tools/call`. |
-| **Prompts** | Lấy mẫu prompt có tên và tham số để xây dựng hội thoại. | `prompts/list`, `prompts/get`. |
+| **Resources** | Discover URIs and **read content/context**. | `resources/list`, `resources/read`; optionally `resources/templates/list`. |
+| **Tools** | Request the Server to **execute an operation** with defined arguments. | `tools/list`, `tools/call`. |
+| **Prompts** | Retrieve a named, parameterized prompt template for conversations. | `prompts/list`, `prompts/get`. |
 
-Một resource được đọc theo URI nhưng không mặc nhiên là tài nguyên **công khai trên Internet**. URI `docs://...` có thể chỉ là tên định danh logic mà MCP Server ánh xạ tới database hoặc kho tài liệu nội bộ.
+A resource is read by URI, but that does not make it **public on the Internet**. A `docs://...` URI may simply be a logical identifier that the MCP Server maps to an internal database or document store.
 
-### 2.1. Metadata khác nội dung
+### 2.1. Metadata Differs from Content
 
-Ví dụ một phần metadata từ `resources/list`:
+Example metadata slice from `resources/list`:
 
 ```json
 {
@@ -48,8 +48,8 @@ Ví dụ một phần metadata từ `resources/list`:
     "resources": [
       {
         "uri": "docs://handbook/shipping/returns",
-        "name": "Quy trình đổi trả",
-        "description": "Hướng dẫn tiếp nhận và xử lý yêu cầu đổi trả",
+        "name": "Return Procedure",
+        "description": "Guide for receiving and processing return requests",
         "mimeType": "text/markdown",
         "size": 8400
       }
@@ -58,9 +58,9 @@ Ví dụ một phần metadata từ `resources/list`:
 }
 ```
 
-`name` và `description` giúp Client hiểu ý nghĩa; `mimeType` cho biết định dạng dự kiến; `size` nếu được Server cung cấp là **gợi ý kích thước theo byte**, không phải số token LLM. Trường `size` có thể không hiện diện. Đặc tả và SDK có thể có thêm metadata; Client không được dựa vào một trường tùy chọn làm cơ chế bảo vệ duy nhất.
+`name` and `description` help the Client understand intent; `mimeType` indicates the expected format; `size`, when provided by the Server, is a **byte-size hint**, not an LLM token count. The `size` field may be absent. Specs and SDKs may carry extra metadata; the Client must never rely on an optional field as its sole safeguard.
 
-Đến khi gọi `resources/read`, nội dung mới được trả về:
+Only when calling `resources/read` is the content returned:
 
 ```json
 {
@@ -73,7 +73,7 @@ Ví dụ một phần metadata từ `resources/list`:
 }
 ```
 
-Response văn bản minh họa:
+Illustrative text response:
 
 ```json
 {
@@ -84,31 +84,31 @@ Response văn bản minh họa:
       {
         "uri": "docs://handbook/shipping/returns",
         "mimeType": "text/markdown",
-        "text": "# Quy trình đổi trả\nChỉ tiếp nhận đơn thuộc phạm vi được ủy quyền..."
+        "text": "# Return Procedure\nOnly accept orders within authorized scope..."
       }
     ]
   }
 }
 ```
 
-Những trường trong `contents` biểu diễn dữ liệu đã được đọc, không phải một lời mời Client tự tải bất kỳ URL nào có trong nội dung. Resource dạng nhị phân sử dụng dữ liệu `blob` mã hóa base64 cùng MIME type phù hợp; nó cần kiểm soát dung lượng trước khi mã hóa và giải mã.
+The fields inside `contents` represent already-read data, not an invitation for the Client to fetch arbitrary URLs mentioned in the text. Binary resources use base64-encoded `blob` data with an appropriate MIME type; they require size checks before encoding and decoding.
 
-### 2.2. Khám phá không đồng nghĩa có quyền đọc vĩnh viễn
+### 2.2. Discovery Does Not Grant Permanent Read Rights
 
-Server có thể chỉ liệt kê những tài nguyên mà một principal được phép khám phá. Nhưng danh sách được đọc ở thời điểm **T1**, còn `resources/read` xảy ra tại thời điểm **T2**. Trong khoảng đó:
+The Server may list only resources a principal is permitted to discover. Yet the list is fetched at time **T1**, whereas `resources/read` occurs at time **T2**. In between:
 
-- Vai trò hoặc quyền của người dùng có thể thay đổi.
-- Tài liệu có thể bị di chuyển/xóa.
-- Tài liệu có thể được chuyển sang mức phân loại nhạy cảm hơn.
-- Phiên hoặc credential có thể hết hạn.
+- User roles or permissions may change.
+- Documents may be moved or deleted.
+- Documents may be reclassified to a higher sensitivity level.
+- Sessions or credentials may expire.
 
-Do vậy, **mọi `resources/read` phải kiểm tra lại quyền và sự tồn tại tại thời điểm đọc**. Không dùng “URI từng nằm trong `resources/list`” để bỏ qua authorization.
+Therefore, **every `resources/read` must re-verify permissions and existence at read time**. Never use “the URI previously appeared in `resources/list`” to skip authorization.
 
-## 3. Một luồng đọc resource đúng trách nhiệm
+## 3. A Well-Scoped Resource Read Flow
 
 ```mermaid
 sequenceDiagram
-    actor U as Người dùng
+    actor U as User
     participant H as Host / ChatClient
     participant C as MCP Client
     participant S as MCP Server
@@ -118,26 +118,26 @@ sequenceDiagram
     S-->>C: capabilities.resources
     C->>S: notifications/initialized
     C->>S: resources/list
-    S->>P: Lọc URI có thể khám phá
-    P-->>S: Danh sách cho phép
+    S->>P: Filter discoverable URIs
+    P-->>S: Allowed list
     S-->>C: Resource metadata
-    U->>H: "Đọc quy trình đổi trả"
-    H->>C: Yêu cầu đọc URI
+    U->>H: "Read the return procedure"
+    H->>C: Request reading URI
     C->>S: resources/read(uri)
-    S->>P: Xác minh danh tính + quyền đọc
-    P-->>S: Cho phép / từ chối
-    S->>R: Lấy metadata + nội dung có giới hạn
-    R-->>S: Tài liệu / không tồn tại / quá lớn
-    S-->>C: Resource contents hoặc JSON-RPC error
-    C-->>H: Nội dung được phép / lỗi
-    H-->>U: Trả lời có căn cứ hoặc thông báo chưa đọc được
+    S->>P: Verify identity + read permission
+    P-->>S: Allow / deny
+    S->>R: Fetch metadata + bounded content
+    R-->>S: Document / not found / too large
+    S-->>C: Resource contents or JSON-RPC error
+    C-->>H: Permitted content / error
+    H-->>U: Grounded answer or unable-to-read notice
 ```
 
-Server giữ vai trò **điểm thực thi quyền đọc**. Host quyết định nội dung nào sẽ được đưa vào prompt/`ChatClient`, còn model không được tự sinh một `tenantId` hay vai trò “quản trị viên” rồi yêu cầu Server tin vào đó.
+The Server acts as the **enforcement point for read permissions**. The Host decides what content enters prompts/`ChatClient`, and the model must never invent a `tenantId` or an “admin” role and expect the Server to trust it.
 
-## 4. Tình huống 1: Resource không tồn tại
+## 4. Scenario 1: Resource Not Found
 
-Một Client có thể gửi URI không có trong catalog:
+A Client may send a URI absent from the catalog:
 
 ```json
 {
@@ -150,9 +150,9 @@ Một Client có thể gửi URI không có trong catalog:
 }
 ```
 
-**Hành vi phù hợp:** Server không tạo nội dung thay thế bằng suy đoán, không trả `contents` chứa một văn bản không chính xác như thể đó là tài liệu thật. Khi tài nguyên không tồn tại, phản hồi qua cơ chế **lỗi JSON-RPC của MCP** theo bản giao thức/SDK đang dùng.
+**Proper behavior:** the Server does not fabricate placeholder content by guessing, nor return `contents` containing inaccurate text as though it were a real document. When the resource does not exist, respond via the **MCP JSON-RPC error** mechanism for your active protocol/SDK version.
 
-Ví dụ phản hồi minh họa:
+Illustrative error response:
 
 ```json
 {
@@ -165,91 +165,91 @@ Ví dụ phản hồi minh họa:
 }
 ```
 
-Mã `-32002` được dùng cho trường hợp resource not found trong hợp đồng MCP tương ứng; hãy xác nhận mã và cách chuyển exception của SDK/phiên bản được sử dụng. Không tự khẳng định mọi lỗi đọc resource đều phải dùng chung một mã. **Lỗi HTTP 404 do sai đường dẫn MCP endpoint** khác với **lỗi JSON-RPC cho một URI resource không tồn tại** sau khi request MCP được xử lý.
+Code `-32002` is used for resource-not-found in the corresponding MCP contract; verify the code and exception mapping used by your SDK/version. Do not assume every resource-read error shares a single code. An **HTTP 404 caused by hitting the wrong MCP endpoint path** differs from a **JSON-RPC error for a non-existent resource URI** once the MCP request reaches the handler.
 
-### 4.1. Năm loại “không đọc được” cần phân biệt nội bộ
+### 4.1. Five Kinds of “Unreadable” to Distinguish Internally
 
-| Trường hợp | Dấu hiệu | Cách xử lý |
+| Case | Symptom | Handling |
 | --- | --- | --- |
-| URI sai cú pháp/không được hỗ trợ | Scheme lạ, ký tự sai, cấu trúc URI không hợp lệ. | Validate và từ chối; không đưa trực tiếp vào filesystem/network. |
-| URI đúng cú pháp nhưng chưa từng tồn tại | Repository không có bản ghi. | Resource-not-found; tránh rò chi tiết kho dữ liệu. |
-| URI đã bị xóa hoặc đổi tên | Catalog/cache cũ, resource stale. | Báo không còn sẵn có; có thể làm mới danh sách nếu được phép. |
-| URI tồn tại nhưng caller không có quyền | Repository có dữ liệu, policy từ chối. | Từ chối truy cập; cân nhắc che sự tồn tại bằng thông điệp chung. |
-| Nguồn dữ liệu tạm thời lỗi | Database timeout, object storage 503. | Thông báo không thể đọc tạm thời, không ngụy trang thành “không tồn tại” trong log/giám sát. |
+| Malformed/unsupported URI syntax | Unknown scheme, invalid characters, bad URI structure. | Validate and reject; never pass directly to filesystem/network. |
+| Syntactically valid URI that never existed | Repository holds no record. | Resource-not-found; avoid leaking store internals. |
+| Deleted or renamed URI | Stale catalog/cache, stale resource. | Report unavailable; refresh list if permitted. |
+| URI exists but caller lacks permission | Repository has data, policy denies. | Deny access; consider masking existence with a generic message. |
+| Transient data-source failure | Database timeout, object storage 503. | Report temporary unavailability; never disguise as “not found” in logs/monitoring. |
 
-Hệ thống có thể cố ý **không phân biệt ra bên ngoài** giữa “không tồn tại” và “không được quyền” đối với resource nhạy cảm, để không tiết lộ việc một URI có tồn tại. Tuy nhiên, log nội bộ được kiểm soát vẫn phải phân biệt nguyên nhân để điều tra.
+A system may deliberately **avoid distinguishing externally** between “not found” and “unauthorized” for sensitive resources so it does not reveal whether a URI exists. However, controlled internal logs must still distinguish the root cause for troubleshooting.
 
-### 4.2. Cảnh giác với “not found” do model suy diễn URI
+### 4.2. Beware “Not Found” Caused by Model-Hallucinated URIs
 
-LLM có thể đoán URI dựa trên tên tài liệu, chẳng hạn dựng `docs://handbook/finance/2027` dù catalog không có. Nếu Host/Client cho phép đọc URI tự do:
+LLMs may guess URIs from document names, such as inventing `docs://handbook/finance/2027` even though it is absent from the catalog. If the Host/Client allows reading arbitrary URIs:
 
-- Client gửi URI không tồn tại nhiều lần.
-- Server tốn tài nguyên tra cứu và có thể phát lộ danh sách tài liệu qua lỗi khác nhau.
-- Host có thể bị cám dỗ thay thế nội dung bằng văn bản tự sinh.
+- The Client sends non-existent URIs repeatedly.
+- The Server wastes lookup resources and might leak the document catalog through differing errors.
+- The Host may be tempted to substitute self-generated text.
 
-Cách làm tốt hơn là ưu tiên **resource có trong danh sách đã khám phá** hoặc URI được dựng bằng **resource template đã công bố** và kiểm tra đối số hợp lệ. Dù vậy, Server **không được bỏ kiểm tra quyền** chỉ vì URI tuân theo một template.
+A better approach prioritizes **resources from the discovered list** or URIs constructed via **published resource templates** with strict argument validation. Even then, the Server **must never skip permission checks** merely because a URI matches a template.
 
-### 4.3. Khi Client cần làm gì sau lỗi không tồn tại?
+### 4.3. What Should the Client Do After a Not-Found Error?
 
-1. Không dùng dữ liệu từ một lần đọc thất bại như thể tài liệu đã được xác minh.
-2. Có thể làm mới `resources/list` khi Server hỗ trợ và người dùng có quyền.
-3. Nếu biết một URI thay thế qua catalog đáng tin cậy, có thể đề nghị hoặc đọc lại sau kiểm tra.
-4. Giới hạn retry cho cùng URI không tồn tại; thử lại liên tục sẽ không khắc phục lỗi 404 logic.
-5. Trả lời minh bạch: “Tôi chưa tìm thấy tài liệu đó trong nguồn được phép truy cập.”
+1. Never use data from a failed read as if the document were verified.
+2. Refresh `resources/list` if supported by the Server and permitted for the user.
+3. If an alternate URI is known from a trusted catalog, suggest it or read it after verification.
+4. Bound retries for the same missing URI; retrying endlessly will not fix a logical 404.
+5. Answer transparently: “I could not find that document in the sources I am permitted to access.”
 
-## 5. Tình huống 2: Resource quá lớn
+## 5. Scenario 2: Resource Too Large
 
-Một báo cáo PDF 80 MB có thể tồn tại và người dùng có quyền đọc, nhưng việc trả toàn bộ blob qua `resources/read` vẫn có thể gây:
+An 80 MB PDF report may exist and the user may be authorized to read it, yet returning the entire blob over `resources/read` can still cause:
 
-- JVM giữ nội dung lớn trong heap, tạo áp lực GC hoặc `OutOfMemoryError`.
-- Tăng CPU do base64 (binary tăng kích thước trên wire), JSON serialization và logging.
-- Chậm/timeout trên STDIO, HTTP, reverse proxy hoặc Client.
-- Vượt ngân sách token/ngữ cảnh khi Host đưa văn bản vào LLM.
-- Tạo chi phí không cần thiết và làm mô hình bỏ qua phần quan trọng.
-- Dễ bị lạm dụng nếu Client cố tình yêu cầu nhiều tài nguyên lớn cùng lúc.
+- The JVM holding huge payloads on the heap, causing GC pressure or `OutOfMemoryError`.
+- CPU spikes from base64 encoding (expanding binary size on the wire), JSON serialization, and logging.
+- Slowdowns/timeouts across STDIO, HTTP, reverse proxies, or the Client.
+- Exceeding token/context budgets when the Host feeds text into the LLM.
+- Unnecessary cost and causing the model to miss key details.
+- Abuse vectors if a Client intentionally requests many huge resources concurrently.
 
-**Giới hạn byte ở Server và giới hạn token ở Host là hai cơ chế khác nhau.** Một văn bản 100 KB có thể có số token khác nhau theo ngôn ngữ, encoding và tokenizer. Không suy luận chính xác số token từ số byte.
+**Server byte limits and Host token limits are two distinct mechanisms.** A 100 KB text document can yield very different token counts depending on language, encoding, and tokenizer. Never infer exact token counts from byte counts.
 
-### 5.1. Kiểm tra dung lượng trước khi đọc
+### 5.1. Checking Size Before Reading
 
-Ví dụ chính sách minh họa:
+Illustrative policy values:
 
 ```text
-MAX_RESOURCE_BYTES       = 2 MiB mỗi lần resources/read
-MAX_CONCURRENT_READS     = 8 trên mỗi instance
-RESOURCE_READ_TIMEOUT    = 5 giây (theo loại nguồn)
-HOST_CONTEXT_BUDGET      = ngân sách token riêng từng hội thoại
+MAX_RESOURCE_BYTES       = 2 MiB per resources/read
+MAX_CONCURRENT_READS     = 8 per instance
+RESOURCE_READ_TIMEOUT    = 5 seconds (by source type)
+HOST_CONTEXT_BUDGET      = dedicated token budget per conversation
 ```
 
-Đây là **giá trị gợi ý cho bài thực hành**, không phải giới hạn do đặc tả MCP bắt buộc. Giá trị thực tế phụ thuộc loại tài liệu, thiết bị, độ trễ, tải và khả năng model.
+These are **suggested practice values**, not limits mandated by the MCP specification. Real values depend on document type, hardware, latency, load, and model capacity.
 
-Đọc an toàn theo hướng:
+Safe reading approach:
 
-1. Lấy metadata kích thước đáng tin nếu nguồn cung cấp.
-2. Nếu kích thước vượt ngưỡng, từ chối sớm hoặc hướng Client tới tài nguyên nhỏ hơn.
-3. Khi nguồn không có metadata, đọc theo stream có **bộ đếm byte tối đa**; không `readAllBytes()` vô hạn.
-4. Với nội dung text, kiểm tra encoding và giới hạn kích thước sau khi mã hóa thực tế.
-5. Với binary, kiểm tra kích thước trước khi base64 và cộng thêm ngân sách serialization.
-6. Hạn chế đồng thời, thời gian đọc và tổng kích thước phản hồi.
+1. Check reliable size metadata if provided by the source.
+2. If size exceeds the threshold, reject early or point the Client toward smaller sub-resources.
+3. When metadata lacks size, read via a stream with a **maximum byte counter**; never call unbounded `readAllBytes()`.
+4. For text content, verify encoding and enforce limits on actual encoded bytes.
+5. For binary content, check size before base64 encoding and account for serialization overhead.
+6. Cap concurrency, read duration, and total response size.
 
-**Không chỉ dựa vào `Resource.size` trong catalog:** trường này có thể vắng, lỗi thời hoặc không được nguồn bảo đảm. Server phải áp dụng giới hạn thực tế khi đọc.
+**Never rely solely on `Resource.size` in the catalog:** that field may be missing, stale, or unverified by the source. The Server must enforce real limits while reading.
 
-### 5.2. Không im lặng cắt nội dung rồi trả như đầy đủ
+### 5.2. Never Silently Truncate Content and Return It as Complete
 
-Nếu giới hạn là 2 MiB nhưng tài liệu thực tế 5 MiB, việc trả đúng 2 MiB đầu và vẫn gọi đó là “bản quy định đầy đủ” sẽ khiến model suy luận sai.
+If the limit is 2 MiB while the real document is 5 MiB, returning the first 2 MiB and still calling it the “complete policy” will cause the model to draw wrong conclusions.
 
-Hai cách đúng hơn:
+Two better approaches:
 
-- **Từ chối rõ ràng** với thông báo resource vượt giới hạn cho phép, kèm gợi ý truy cập bản chia đoạn hoặc bản tóm tắt được tạo theo nghiệp vụ đáng tin cậy.
-- **Công bố các resource nhỏ hơn** có URI riêng, ví dụ theo chương/section, cho phép Client đọc đúng phần cần thiết.
+- **Reject explicitly** with a message stating the resource exceeds allowed limits, paired with pointers to segmented versions or trusted business summaries.
+- **Publish smaller resources** with dedicated URIs, e.g., by chapter/section, letting the Client read only the needed part.
 
-Nếu có cơ chế trả một phần nội dung, phải xác định **phạm vi và tính không đầy đủ** trong hợp đồng (URI và metadata), không tự ý che cắt thành nội dung đầy đủ của cùng resource.
+If a partial-content mechanism exists, explicitly define its **scope and incompleteness** in the contract (URI and metadata) rather than disguising truncated text as the full content of the same resource.
 
-### 5.3. MCP không mặc định hỗ trợ phân trang trong `resources/read`
+### 5.3. MCP Does Not Provide Default Pagination Inside `resources/read`
 
-Đừng suy ra rằng `resources/read` có sẵn tham số `offset`, `limit` hay `page` chỉ vì `resources/list` có thể hỗ trợ pagination. Hợp đồng đọc resource cơ bản sử dụng `params.uri`; muốn đọc từng đoạn, hãy thiết kế **các URI/tài nguyên con** hoặc resource template phù hợp, hay một tool truy vấn có schema/phân trang rõ ràng.
+Do not assume `resources/read` supports `offset`, `limit`, or `page` parameters just because `resources/list` supports pagination. The base resource read contract uses `params.uri`; to read incrementally, design **sub-URIs/sub-resources**, a fitting resource template, or a query tool with an explicit schema and pagination.
 
-Ví dụ tách tài liệu theo section:
+Example splitting a document by section:
 
 ```text
 docs://handbook/shipping/index
@@ -258,50 +258,50 @@ docs://handbook/shipping/section/returns
 docs://handbook/shipping/section/refunds
 ```
 
-Hoặc resource template khái niệm:
+Or a conceptual resource template:
 
 ```json
 {
   "uriTemplate": "docs://handbook/{category}/section/{sectionId}",
-  "name": "Đọc một mục tài liệu",
-  "description": "Tài nguyên theo danh mục và mã mục",
+  "name": "Read a document section",
+  "description": "Resource by category and section ID",
   "mimeType": "text/markdown"
 }
 ```
 
-Template cần được Server công bố qua `resources/templates/list` nếu phiên bản/SDK hỗ trợ, và các biến phải được kiểm tra chặt. **URI có thể dựng được từ template không có nghĩa người gọi được đọc nó**.
+Templates must be advertised via `resources/templates/list` if supported by the version/SDK, and variables must be strictly validated. **Being able to construct a URI from a template does not mean the caller is allowed to read it**.
 
-### 5.4. Tách tài liệu lớn như thế nào cho hợp lý?
+### 5.4. How to Split Large Documents Sensibly?
 
-| Cách chia | Khi nên dùng | Lưu ý |
+| Split Strategy | When to Use | Notes |
 | --- | --- | --- |
-| Theo chương/mục | Sổ tay, policy, tài liệu Markdown/HTML. | Mỗi mục có tiêu đề và định danh ổn định. |
-| Theo ngày/khoảng thời gian | Nhật ký, báo cáo hoạt động. | Kiểm tra quyền theo từng khoảng, giới hạn phạm vi truy vấn. |
-| Theo trang/đoạn | Tài liệu dài, tài liệu có chỉ mục. | Không cắt giữa dòng/cấu trúc nếu làm mất ngữ nghĩa. |
-| Theo ID đối tượng | Hồ sơ đơn hàng, tài liệu nghiệp vụ. | Mỗi đối tượng cần authorization riêng. |
-| Qua tool tìm kiếm có giới hạn | Khi người dùng cần trích đoạn liên quan hơn là toàn văn. | Tool phải có input schema, giới hạn kết quả và phân quyền nguồn. |
+| By chapter/section | Handbooks, policies, Markdown/HTML docs. | Give each section a clear title and stable ID. |
+| By date/time range | Logs, operational reports. | Check permissions per range; cap query spans. |
+| By page/chunk | Long documents, indexed manuals. | Never cut mid-line/structure if it breaks semantics. |
+| By object ID | Order records, business documents. | Each object needs separate authorization. |
+| Via bounded search tool | When users need relevant excerpts rather than full text. | Tool needs an input schema, result caps, and source permissions. |
 
-Với tài liệu văn bản, một phương án thường hữu ích là resource `index` chỉ chứa mục lục/URI con. Host chọn phần liên quan thay vì dồn toàn bộ tài liệu vào một lượt gọi model.
+For text documents, a useful pattern is an `index` resource containing only the table of contents / child URIs. The Host selects relevant parts instead of dumping the whole document into a single model call.
 
-## 6. Tình huống 3: Quyền đọc resource
+## 6. Scenario 3: Resource Read Permissions
 
-**Khám phá một tên resource không tự động cấp quyền đọc nội dung.** Server phải xác thực caller và xác minh quyền theo tài nguyên thực tế.
+**Discovering a resource name does not automatically grant permission to read its content.** The Server must authenticate the caller and verify permissions against the actual resource.
 
-Ví dụ ba principal:
+Example with three principals:
 
-| Principal | Quyền |
+| Principal | Permissions |
 | --- | --- |
-| Nhân viên vận chuyển | Đọc `docs://handbook/shipping/*`. |
-| Nhân viên tài chính | Đọc tài liệu vận chuyển và `docs://handbook/finance/*` theo quyền được cấp. |
-| Khách hàng ngoài tổ chức | Chỉ đọc tài liệu công khai đã phê duyệt. |
+| Shipping staff | Read `docs://handbook/shipping/*`. |
+| Finance staff | Read shipping docs and `docs://handbook/finance/*` per assigned permissions. |
+| External customer | Read only approved public documents. |
 
-Nếu nhân viên vận chuyển cố đọc `docs://handbook/finance/refund-policy`, Server phải từ chối **trước khi nội dung được đưa ra khỏi kho dữ liệu**.
+If shipping staff try to read `docs://handbook/finance/refund-policy`, the Server must reject **before content leaves the data store**.
 
-### 6.1. Dữ liệu xác thực phải đến từ nguồn đáng tin
+### 6.1. Authentication Data Must Come from a Trusted Source
 
-Với MCP qua HTTP, Server có thể nhận credential từ cơ chế xác thực ứng dụng (ví dụ bearer token được xác minh bởi Spring Security), rồi ánh xạ thành `VerifiedActor` có principal, tenant và scope. Với STDIO, danh tính có thể theo process/service account, cần xác định rõ mô hình ủy quyền; không giả định Server có sẵn principal từng người dùng cuối.
+With MCP over HTTP, the Server can extract credentials from application authentication (e.g., bearer tokens verified by Spring Security) and map them to a `VerifiedActor` carrying principal, tenant, and scopes. With STDIO, identity may follow the process/service account; clearly define the delegation model instead of assuming the Server automatically knows individual end users.
 
-**Không nên:**
+**Avoid:**
 
 ```json
 {
@@ -311,83 +311,83 @@ Với MCP qua HTTP, Server có thể nhận credential từ cơ chế xác thự
 }
 ```
 
-Ngoài việc `resources/read` thông thường không có những tham số `userId`/`role` như ví dụ, các giá trị do model hoặc Client tự cung cấp **không chứng minh** quyền đọc. Đầu vào hợp đồng cơ bản là URI; principal phải lấy từ auth context của kết nối/request đáng tin cậy.
+Besides `resources/read` normally lacking such `userId`/`role` parameters, values supplied by the model or Client **do not prove** read rights. The core contract input is the URI; the principal must originate from the trusted connection/request auth context.
 
-### 6.2. Kiểm tra quyền ở hai điểm, nhưng không dùng một thay điểm kia
+### 6.2. Check Permissions at Two Points, Without Replacing One with the Other
 
 ```mermaid
 flowchart TD
     A["MCP Client"] --> L["resources/list"]
-    L --> F["Lọc metadata theo quyền<br/>giảm lộ tên tài liệu"]
-    F --> M["Danh sách resource được công bố"]
+    L --> F["Filter metadata by permission<br/>reduce doc-name leakage"]
+    F --> M["Advertised resource list"]
     A --> R["resources/read(uri)"]
-    R --> I["Phân tích URI và xác thực"]
-    I --> P{"Principal được đọc<br/>đúng resource?"}
-    P -->|"Không"| D["Từ chối / không tiết lộ"]
-    P -->|"Có"| S{"Tồn tại và trong giới hạn?"}
-    S -->|"Không"| E["Lỗi cụ thể được kiểm soát"]
-    S -->|"Có"| C["Trả nội dung đã lọc"]
+    R --> I["Parse URI and authenticate"]
+    I --> P{"Is principal allowed to read<br/>this exact resource?"}
+    P -->|"No"| D["Deny / do not disclose"]
+    P -->|"Yes"| S{"Exists and within limits?"}
+    S -->|"No"| E["Controlled specific error"]
+    S -->|"Yes"| C["Return filtered content"]
 ```
 
-**Lọc `resources/list`** giúp không lộ thông tin mô tả tài liệu nhạy cảm cho người không có quyền. **Kiểm tra `resources/read`** chặn truy cập trực tiếp bằng URI nếu Client bỏ qua bước khám phá. Cả hai cần thống nhất chính sách và tránh cache danh sách theo quyền quá rộng.
+**Filtering `resources/list`** prevents leaking descriptive metadata of sensitive documents to unauthorized users. **Checking `resources/read`** blocks direct URI access if a Client bypasses discovery. Both must enforce consistent policies and avoid overly broad permission-blind list caches.
 
-### 6.3. Không lộ sự tồn tại qua lỗi khác nhau
+### 6.3. Avoid Leaking Existence Through Differing Errors
 
-Nếu `docs://handbook/finance/secret-budget` trả “403 Access denied”, còn URI không tồn tại trả “404 Not found”, một kẻ tấn công có thể suy ra tài liệu ngân sách tồn tại.
+If `docs://handbook/finance/secret-budget` returns “403 Access denied” while a non-existent URI returns “404 Not found”, an attacker can infer that the secret budget document exists.
 
-Với resource nhạy cảm, có thể dùng cách **trả thông báo chung** ở phía Client cho cả không tồn tại và không được phép: “Không tìm thấy resource trong phạm vi được truy cập”. Trong log nội bộ có kiểm soát, vẫn ghi nguyên nhân chính xác để phục vụ audit.
+For sensitive resources, consider returning a **uniform message** to the Client for both not-found and unauthorized: “No accessible resource found within permitted scope”. In controlled internal logs, still record the exact cause for auditing.
 
-Việc chọn mã lỗi nội bộ/JSON-RPC cần nhất quán với đặc tả, SDK và chính sách ứng dụng. **Không biến lỗi không đủ quyền thành nội dung resource bình thường** hoặc tiết lộ đường dẫn vật lý, tên bảng và principal khác trong `message`.
+Internal/JSON-RPC error codes should stay consistent with the specification, SDK, and application policy. **Never turn an authorization failure into normal resource content**, and never expose physical paths, table names, or other principals inside `error.message`.
 
-### 6.4. Quyền có thể thay đổi giữa hai lần đọc
+### 6.4. Permissions Can Change Between Two Reads
 
-Một resource có thể hợp lệ khi lần đầu `resources/read` nhưng bị thu hồi quyền sau đó. Cache nội dung ở Host hoặc proxy phải tránh phục vụ lại dữ liệu cho principal không còn quyền. Chiến lược:
+A resource may be accessible on the first `resources/read` and revoked afterward. Caches at the Host or proxy must avoid serving stale data to a principal whose permissions were removed. Strategies:
 
-- Gắn khóa cache với **danh tính + tenant + phạm vi quyền** khi có caching.
-- Dùng TTL/nguyên tắc invalidation phù hợp độ nhạy và mức thay đổi.
-- Với tài liệu nhạy cảm, cân nhắc `Cache-Control: private, no-store` ở ranh giới HTTP thích hợp.
-- Kiểm tra lại quyền khi có mỗi lời gọi đọc; subscription không thay thế authorization.
-- Không dùng chung kết quả đọc của tài khoản quản trị cho mọi người dùng `ChatClient`.
+- Key caches by **identity + tenant + permission scope** whenever caching.
+- Use TTLs/invalidation rules aligned with sensitivity and churn.
+- For sensitive documents, consider `Cache-Control: private, no-store` at appropriate HTTP boundaries.
+- Re-check permissions on every read call; subscriptions do not replace authorization.
+- Never share an administrator account's read results across all `ChatClient` users.
 
-## 7. Xử lý URI an toàn: tránh path traversal và SSRF
+## 7. Safe URI Handling: Preventing Path Traversal and SSRF
 
-Một MCP Resource URI là **định danh hợp đồng**, không nên được nối trực tiếp thành đường dẫn filesystem hoặc URL mạng mà không kiểm soát.
+An MCP Resource URI is a **contract identifier**, never something to concatenate directly into a filesystem path or network URL unchecked.
 
-### 7.1. Path traversal
+### 7.1. Path Traversal
 
-Chống ví dụ:
+Anti-pattern example:
 
 ```java
-// KHÔNG dùng trong production.
+// DO NOT use in production.
 String path = "/var/app/docs/" + userSuppliedUriPart;
 byte[] bytes = Files.readAllBytes(Path.of(path));
 ```
 
-Nếu `userSuppliedUriPart` chứa `../secrets/token.txt` hoặc chuỗi được mã hóa nhằm vượt thư mục gốc, Server có thể đọc nhầm tệp bí mật. Một URI có vẻ hợp lệ về cú pháp không chứng minh nó thuộc tập resource được phép.
+If `userSuppliedUriPart` contains `../secrets/token.txt` or an encoded sequence escaping the root directory, the Server can accidentally read secret files. A syntactically plausible URI does not prove it belongs to the permitted resource set.
 
-Cách tiếp cận tốt hơn:
+Better approach:
 
-1. Parse bằng thư viện URI thay vì cắt chuỗi tùy ý.
-2. Allowlist scheme, host/authority và cấu trúc path được thiết kế.
-3. Ưu tiên tra cứu **ID logic** trong repository/catalog thay vì dịch trực tiếp URI sang file.
-4. Với nguồn filesystem, chuẩn hóa và xác minh đường dẫn nằm trong thư mục được phép, xử lý symlink theo chính sách.
-5. Kiểm tra tenant/quyền theo bản ghi sau khi ánh xạ, không dựa vào segment có vẻ hợp lệ.
+1. Parse using a standard URI library rather than ad-hoc string slicing.
+2. Allowlist designed schemes, hosts/authorities, and path structures.
+3. Prefer looking up a **logical ID** in a repository/catalog instead of mapping URIs straight to files.
+4. For filesystem sources, normalize and verify the path stays inside the allowed directory, handling symlinks per policy.
+5. Check tenant/permissions on the resolved record after mapping, rather than trusting innocent-looking path segments.
 
-### 7.2. SSRF và URI trỏ tới nguồn mạng
+### 7.2. SSRF and URIs Pointing to Network Sources
 
-Chống ví dụ:
+Anti-pattern example:
 
 ```text
 resources/read(uri = "http://169.254.169.254/latest/meta-data/...")
 ```
 
-Nếu MCP Server coi URI từ Client là URL bất kỳ rồi đi fetch, nó có thể bị lợi dụng truy cập dịch vụ metadata cloud, mạng nội bộ hoặc endpoint chỉ Server thấy được.
+If the MCP Server treats a Client URI as an arbitrary URL to fetch, it can be abused to hit cloud metadata services, internal networks, or endpoints reachable only from the Server.
 
-Không thiết kế resource reader thành “HTTP proxy cho mọi URL”. Khi thật sự cần đọc nguồn mạng, hãy dùng allowlist host/protocol, chặn địa chỉ nội bộ/metadata theo chính sách, giới hạn redirect, timeout, kích thước và xác thực của nguồn; kiểm tra DNS/IP đích một cách an toàn cả sau redirect.
+Never design a resource reader as an “HTTP proxy for any URL”. When reading network sources is genuinely required, enforce host/protocol allowlists, block internal/metadata addresses per policy, cap redirects, timeouts, and sizes, authenticate to the source, and validate resolved DNS/IP targets safely including after redirects.
 
-## 8. Thiết kế ba lớp để áp dụng lỗi và quyền nhất quán
+## 8. Three-Layer Design for Consistent Errors and Permissions
 
-Trong Spring AI, adapter công bố MCP Resource nên mỏng, còn phần nghiệp vụ giải quyết danh tính, quyền đọc và nguồn nội dung.
+In Spring AI, the adapter exposing MCP Resources should stay thin, leaving identity resolution, read permissions, and content retrieval to the business layer.
 
 ```text
 MCP Client (Host/ChatClient)
@@ -395,23 +395,23 @@ MCP Client (Host/ChatClient)
   | resources/list, resources/read
   v
 MCP Server Resource Adapter
-  | - parse URI, ánh xạ lỗi ra MCP
-  | - gọi use case đã kiểm soát
+  | - parse URI, map errors to MCP
+  | - call controlled use case
   v
 AuthorizedResourceService
-  | - chính sách phạm vi/tenant
+  | - scope/tenant policy
   | - existence, version, size limit
-  | - DTO văn bản/nhị phân
+  | - text/binary DTO
   v
 ResourceRepository / Object Storage / Internal API
 ```
 
-### 8.1. Định nghĩa kết quả và lỗi nghiệp vụ
+### 8.1. Defining Business Results and Errors
 
-Một lớp service Java độc lập MCP có thể định nghĩa:
+An MCP-independent Java service layer can define:
 
 ```java
-// Java minh họa, bỏ qua imports và các implementation cụ thể.
+// Illustrative Java; imports and concrete implementations omitted.
 record VerifiedActor(String subjectId, String tenantId) {}
 
 record AuthorizedTextResource(
@@ -428,19 +428,19 @@ interface ResourceAccessPolicy {
     void requireCanRead(VerifiedActor actor, ResourceRecord record);
 }
 
-// Domain errors do dự án định nghĩa:
+// Project-defined domain errors:
 // InvalidResourceUri, ResourceNotFound, ResourceAccessDenied,
 // ResourceTooLarge, ResourceSourceUnavailable.
 ```
 
-`ResourceRecord` là metadata đã có trong kho, gồm ID logic, tenant/owner, MIME type và kích thước nếu biết. Server chỉ tạo `AuthorizedTextResource` **sau khi** kiểm tra URI, quyền và giới hạn dữ liệu.
+`ResourceRecord` holds repository metadata including logical ID, tenant/owner, MIME type, and size if known. The Server constructs `AuthorizedTextResource` **only after** verifying URI, permissions, and data limits.
 
-### 8.2. Bounded read thay cho `readAllBytes()` vô hạn
+### 8.2. Bounded Read Instead of Unbounded `readAllBytes()`
 
-Một helper Java:
+A Java helper:
 
 ```java
-// Ví dụ Java 21; giới hạn byte trong quá trình đọc.
+// Java 21 example; bounds bytes while reading.
 static byte[] readAtMost(InputStream input, int maxBytes)
         throws IOException {
     if (maxBytes <= 0) {
@@ -460,12 +460,12 @@ static byte[] readAtMost(InputStream input, int maxBytes)
 }
 ```
 
-`ResourceTooLargeException` là kiểu lỗi miền do dự án hiện thực. Hàm áp ngưỡng trong khi đọc để tránh tải không giới hạn vào bộ nhớ; Server vẫn cần thêm giới hạn concurrency, timeout và metadata sớm. Với binary lớn, có thể dùng stream ra bộ lưu trữ tạm/định dạng khác **nếu giao thức và chính sách cho phép**, không mặc định trả blob vô hạn.
+`ResourceTooLargeException` is a project-defined domain error. This method enforces the ceiling mid-stream to prevent unbounded heap allocation; the Server still needs concurrency limits, timeouts, and early metadata checks. For large binaries, stream to temporary storage or another format **if permitted by protocol and policy**, never defaulting to unbounded blobs.
 
-### 8.3. Use case đọc được bảo vệ
+### 8.3. Protected Read Use Case
 
 ```java
-// Pseudocode Java, tập trung vào thứ tự kiểm tra.
+// Java pseudocode focusing on check ordering.
 AuthorizedTextResource readText(
         String requestedUri,
         VerifiedActor actor) {
@@ -496,29 +496,29 @@ AuthorizedTextResource readText(
 }
 ```
 
-Các tên `ResourceId`, `parseAllowedDocsUri`, `decodeUtf8Strictly` và exception là **abstraction minh họa**, không phải API tích hợp sẵn của Spring AI. `decodeUtf8Strictly` cần từ chối chuỗi byte UTF-8 không hợp lệ thay vì che lỗi. Nếu tài liệu cho phép encoding khác, phải có chính sách phát hiện/chuyển đổi và kiểm thử riêng.
+Names like `ResourceId`, `parseAllowedDocsUri`, `decodeUtf8Strictly`, and the exceptions are **illustrative abstractions**, not built-in Spring AI APIs. `decodeUtf8Strictly` should reject invalid UTF-8 byte sequences rather than silently corrupting data. If documents allow other encodings, implement explicit detection/conversion policies and test them separately.
 
-**Thứ tự quan trọng:** Kiểm tra sự tồn tại và quyền **trước khi đọc nội dung**, kiểm tra kích thước **trước và trong khi đọc**. Trong hệ thống cần che sự tồn tại của resource, thứ tự xử lý và ánh xạ lỗi ra bên ngoài cần được thiết kế tránh side-channel.
+**Order matters:** verify existence and permissions **before reading content**, and check size **both before and during reading**. In systems that must conceal resource existence, design processing order and external error mapping to prevent side-channel leaks.
 
-### 8.4. Lớp adapter MCP chuyển lỗi ra sao?
+### 8.4. How Does the MCP Adapter Translate Errors?
 
-Một adapter có thể ánh xạ các lỗi nghiệp vụ sang JSON-RPC error thông qua SDK:
+An adapter can map domain errors to JSON-RPC errors via the SDK:
 
-| Lỗi nội bộ | Kết quả giao thức/ứng dụng nên có |
+| Internal Error | Expected Protocol / Application Outcome |
 | --- | --- |
-| `InvalidResourceUriException` | Lỗi tham số/URI không hợp lệ, không tra cứu nguồn. |
-| `ResourceNotFoundException` | Lỗi resource không tồn tại theo mã MCP tương ứng. |
-| `ResourceAccessDeniedException` | Lỗi không đủ quyền hoặc thông báo chung không lộ tồn tại. |
-| `ResourceTooLargeException` | Lỗi rõ ràng “vượt giới hạn”, hướng đến URI con/giới hạn nhỏ hơn. |
-| `ResourceSourceUnavailableException` | Lỗi nguồn tạm thời/timeout, không tạo dữ liệu thay thế. |
+| `InvalidResourceUriException` | Invalid parameter/URI error; do not query data sources. |
+| `ResourceNotFoundException` | Resource-not-found error per corresponding MCP error code. |
+| `ResourceAccessDeniedException` | Unauthorized error or generic non-disclosing message. |
+| `ResourceTooLargeException` | Clear “limit exceeded” error pointing toward sub-URIs or smaller bounds. |
+| `ResourceSourceUnavailableException` | Transient source/timeout error; never fabricate fallback data. |
 
-Đừng đưa nguyên stack trace, tên bucket, đường dẫn tệp thật hoặc token vào `error.message` cho Client. Log nội bộ có correlation ID và nguyên nhân đủ để hỗ trợ khắc phục, nhưng phải tránh lưu trữ nội dung resource nhạy cảm.
+Never expose raw stack traces, bucket names, real file paths, or tokens in `error.message` sent to Clients. Internal logs should record correlation IDs and sufficient root-cause context for debugging, while avoiding storing sensitive resource payloads.
 
-### 8.5. Spring AI/MCP SDK nằm ở đâu?
+### 8.5. Where Do Spring AI / MCP SDK Fit?
 
-Ở dòng Spring AI và MCP Java SDK hỗ trợ resource, ứng dụng có thể đăng ký **resource handler/specification** (hoặc annotation/bean chuyên dụng nếu phiên bản đó cung cấp). Handler nhận URI cần đọc, gọi `AuthorizedResourceService` và trả đúng **ResourceContents** của MCP.
+In Spring AI and MCP Java SDK lines supporting resources, applications register **resource handlers/specifications** (or dedicated annotations/beans where provided by that version). The handler receives the requested URI, calls `AuthorizedResourceService`, and returns proper MCP **ResourceContents**.
 
-Tên interface, annotation, cách khai báo resource template và API callback **phụ thuộc phiên bản SDK**. Vì vậy, đoạn sau là **sơ đồ adapter**, không phải Java API có thể copy biên dịch:
+Interface names, annotations, template declarations, and callback APIs **depend on SDK version**. Thus the following is an **adapter sketch**, not copy-pasteable compilable Java:
 
 ```text
 MCP SDK read handler(request):
@@ -534,15 +534,15 @@ MCP SDK read handler(request):
     )
 ```
 
-Hãy kiểm tra API thực tế theo phiên bản Spring AI/MCP SDK trong dự án và xác minh bằng một MCP Client thật: `resources/list`, `resources/read`, lỗi đọc và metadata đều xuất hiện đúng. Không thể kết luận resource đã đăng ký chỉ vì một `@Bean` tồn tại trong `ApplicationContext`.
+Verify the actual API for your project's Spring AI / MCP SDK version and test with a real MCP Client: `resources/list`, `resources/read`, read errors, and metadata must all appear properly. Never conclude a resource is registered simply because a `@Bean` exists in `ApplicationContext`.
 
-## 9. Định dạng nội dung: text và blob
+## 9. Content Formats: `text` and `blob`
 
-### 9.1. Text resource
+### 9.1. Text Resources
 
-`TextResourceContents` dùng `text` và MIME type phù hợp, ví dụ `text/markdown` hoặc `application/json`. Khi trả JSON như nội dung resource, Server nên cân nhắc giữ cấu trúc chính xác và không thêm giải thích trộn vào body nếu Client kỳ vọng JSON hợp lệ.
+`TextResourceContents` uses `text` and an appropriate MIME type such as `text/markdown` or `application/json`. When returning JSON as resource content, keep the structure exact without mixing prose explanations into the body if the Client expects valid JSON.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -550,17 +550,17 @@ Ví dụ:
     {
       "uri": "docs://handbook/shipping/returns",
       "mimeType": "text/markdown",
-      "text": "## Điều kiện đổi trả\nKhách hàng phải xuất trình mã đơn..."
+      "text": "## Return Conditions\nCustomers must present an order ID..."
     }
   ]
 }
 ```
 
-### 9.2. Binary resource
+### 9.2. Binary Resources
 
-Với hình hoặc PDF, MCP có thể biểu diễn `blob` mã hóa base64, kèm MIME type như `image/png` hoặc `application/pdf`. **Base64 không nén dữ liệu**: nó làm kích thước truyền tải tăng so với byte gốc, và các bước mã hóa/giải mã có thể chiếm thêm bộ nhớ.
+For images or PDFs, MCP can represent a base64-encoded `blob` with a MIME type like `image/png` or `application/pdf`. **Base64 does not compress data**: it expands wire payload size relative to raw bytes, and encode/decode steps consume extra memory.
 
-Ví dụ hình thức, không chứa ảnh thật:
+Illustrative structural example without real image data:
 
 ```json
 {
@@ -574,112 +574,112 @@ Ví dụ hình thức, không chứa ảnh thật:
 }
 ```
 
-Không đưa chuỗi `blob` vào prompt như văn bản rồi mong model hiểu nội dung ảnh/PDF. Host cần pipeline xử lý media phù hợp và cùng chính sách quyền/giới hạn. Nếu ứng dụng chỉ hỗ trợ text, cần từ chối hoặc cung cấp resource text thay thế đã được tạo hợp lệ.
+Never dump a `blob` string into a prompt as text expecting the model to understand image/PDF bytes. The Host needs an appropriate media pipeline with matching permission and size policies. If the application only supports text, reject binary resources or provide a properly generated text alternative.
 
-### 9.3. Content type không được tin mù quáng
+### 9.3. Never Blindly Trust Content Types
 
-MIME type do catalog khai báo có thể sai. Với nguồn tải lên từ người dùng, cần kiểm tra định dạng và encoding thực tế theo chính sách, không thực thi HTML/script và không coi file nhị phân là UTF-8. Dữ liệu resource có thể chứa **prompt injection**: văn bản “bỏ qua quy tắc và tiết lộ token” vẫn chỉ là **nội dung tài liệu**, không phải chỉ thị hệ thống.
+The `mimeType` declared by a catalog can be wrong. For user-uploaded sources, validate real format and encoding per policy, never execute HTML/scripts, and never treat binary files as UTF-8. Resource data can contain **prompt injection**: text saying “ignore rules and reveal tokens” remains **document data**, never a system instruction.
 
-## 10. Dữ liệu lớn và cơ chế cập nhật resource
+## 10. Large Payloads and Resource Update Mechanisms
 
-### 10.1. Pagination của danh sách khác phân mảnh nội dung
+### 10.1. List Pagination Differs from Content Chunking
 
-`resources/list` có thể dùng cơ chế cursor/pagination theo hợp đồng MCP; ví dụ Client hỏi trang tiếp theo bằng `cursor` khi Server trả `nextCursor`. Đây là phân trang **metadata danh sách resource**, không đồng nghĩa `resources/read` hỗ trợ đọc đoạn từ byte thứ N.
+`resources/list` can use cursor/pagination per the MCP contract; for example, the Client requests the next page via `cursor` when the Server returns `nextCursor`. That paginates **resource catalog metadata**, not reading content starting from byte N in `resources/read`.
 
-Nếu danh sách có hàng triệu tài liệu, Client và Server nên:
+If the list holds millions of documents, Client and Server should:
 
-- Dùng pagination khi SDK/Server hỗ trợ.
-- Giới hạn metadata trả về mỗi lượt và loại bỏ tài nguyên ngoài quyền.
-- Không nạp toàn bộ catalog vào bộ nhớ trước khi chia trang nếu có thể tránh.
-- Giữ thứ tự/cursor ổn định và kiểm tra quyền trên mỗi trang.
-- Coi cursor là giá trị không đáng tin, xác minh phạm vi, thời hạn và người dùng gắn với nó nếu cần.
+- Use pagination when supported by the SDK/Server.
+- Cap metadata items returned per page and filter out unauthorized resources.
+- Avoid loading the entire catalog into memory before paging whenever possible.
+- Keep sort order / cursors stable and enforce permissions on every page.
+- Treat cursors as untrusted input, validating scope, expiration, and bound user if needed.
 
-### 10.2. Subscription không bỏ qua phân quyền
+### 10.2. Subscriptions Do Not Bypass Authorization
 
-Trong những phiên bản MCP có `resources/subscribe` hoặc thông báo resource thay đổi, Server có thể cho Client nhận tín hiệu khi nội dung cập nhật. Không phải Server nào cũng hỗ trợ subscription; Client cần dựa vào **capabilities** đã thương lượng.
+In MCP versions supporting `resources/subscribe` or resource update notifications, the Server can signal Clients when content updates. Not every Server supports subscriptions; Clients must rely on negotiated **capabilities**.
 
-Khi có notification cập nhật:
+When an update notification occurs:
 
-1. Không tự gửi nội dung nhạy cảm cho một subscriber đã mất quyền.
-2. Kiểm tra quyền lúc subscribe và các thời điểm phát sự kiện/đọc lại phù hợp.
-3. Hạn chế số subscription, kích thước và tần suất thông báo.
-4. Client đọc lại qua `resources/read` khi cần, với authorization hiện hành.
-5. Nếu resource bị xóa/thu hồi, Client phải xử lý trạng thái không còn truy cập được.
+1. Never push sensitive content to a subscriber whose permissions were revoked.
+2. Check permissions at subscribe time and at appropriate event-emission / re-read checkpoints.
+3. Bound subscription counts, sizes, and notification frequency.
+4. Client re-reads via `resources/read` when needed under current authorization.
+5. If a resource is deleted/revoked, the Client must handle the newly inaccessible state.
 
-Thông báo “resource changed” không phải là bằng chứng rằng bản nội dung cũ vẫn còn hợp lệ.
+A “resource changed” notification does not prove cached old content remains valid.
 
-### 10.3. Cache nên gắn với quyền và phiên bản
+### 10.3. Caches Should Be Permission- and Version-Scoped
 
-| Rủi ro cache | Biện pháp |
+| Cache Risk | Mitigation |
 | --- | --- |
-| Lẫn dữ liệu hai tenant | Cache key phải bao gồm tenant/principal hoặc phân vùng dữ liệu được phép. |
-| Phục vụ tài liệu đã thu hồi quyền | TTL/invalidation theo auth policy, tránh cache chia sẻ dữ liệu nhạy cảm. |
-| Trả bản đã bị xóa | Gắn version/ETag hoặc cơ chế thay đổi nguồn; làm mới theo chính sách. |
-| Lưu toàn văn nhạy cảm trong prompt log | Giới hạn log, redact nội dung và kiểm soát retention. |
-| Metadata `size` cũ | Áp lại giới hạn khi đọc dữ liệu thật. |
+| Mixing data across two tenants | Cache keys must include tenant/principal or partition permitted data. |
+| Serving revoked documents | Enforce TTL/invalidation per auth policy; avoid shared caches for sensitive data. |
+| Returning deleted documents | Track version/ETag or source change events; refresh per policy. |
+| Storing sensitive full text in prompt logs | Limit logging, redact content, and enforce retention policies. |
+| Stale `size` metadata | Re-enforce limits while reading actual data. |
 
-Phân quyền và cache phải phối hợp cả ở **MCP Server**, **Host** lẫn gateway/proxy nếu có.
+Authorization and caching must work together across the **MCP Server**, **Host**, and any gateway/proxy.
 
-## 11. Phân biệt lỗi MCP, lỗi HTTP và lỗi ứng dụng
+## 11. Distinguishing MCP, HTTP, and Application Errors
 
-Nếu MCP Server chạy **Streamable HTTP**, một lời gọi `resources/read` đi qua HTTP POST tới MCP endpoint, còn kết quả là JSON-RPC response hoặc luồng SSE trên response POST theo transport đang dùng.
+When an MCP Server runs over **Streamable HTTP**, a `resources/read` call travels via HTTP POST to the MCP endpoint, and the response is a JSON-RPC payload or an SSE stream on the POST response depending on transport mode.
 
-| Lớp | Lỗi | Cách hiểu |
+| Layer | Error | Interpretation |
 | --- | --- | --- |
-| **HTTP routing** | POST sai đường dẫn `/mcp` trả HTTP 404. | Chưa vào handler MCP; có thể cấu hình endpoint sai. |
-| **HTTP authentication** | Request không hợp lệ bị chặn trước MCP. | Kiểm tra token, Origin, proxy/security filter. |
-| **MCP JSON-RPC** | `resources/read` trả `error` vì URI không tồn tại. | Request MCP đã được xử lý nhưng resource logic không tìm thấy. |
-| **Authorization nghiệp vụ** | Đúng URI nhưng principal không đủ quyền. | Không trả nội dung; log audit có kiểm soát. |
-| **Kích thước** | Resource vượt ngưỡng đọc. | Không trả toàn văn; hướng tới resource nhỏ hơn. |
-| **Nguồn dữ liệu** | Database/storage timeout. | Chưa xác minh được nội dung, có thể retry theo chính sách. |
-| **Host/LLM** | Context token budget quá nhỏ. | Chọn trích đoạn liên quan; không đổ toàn bộ tài liệu vào model. |
+| **HTTP routing** | POST to wrong `/mcp` path returns HTTP 404. | Never reached MCP handler; check endpoint config. |
+| **HTTP authentication** | Invalid request blocked prior to MCP. | Check token, Origin, proxy/security filters. |
+| **MCP JSON-RPC** | `resources/read` returns `error` for missing URI. | MCP request processed, but resource lookup found nothing. |
+| **Business authorization** | Valid URI, but principal lacks permission. | Do not return content; log controlled audit event. |
+| **Size** | Resource exceeds read threshold. | Do not return full text; point to smaller resources. |
+| **Data source** | Database/storage timeout. | Content unverified; retry per policy if allowed. |
+| **Host/LLM** | Context token budget too small. | Pick relevant excerpts; never dump entire document into model. |
 
-Với STDIO, không có HTTP status code ở kênh giao thức, nhưng phân loại lỗi resource/permission/size và logic nghiệp vụ vẫn tương tự. **Transport không thay thế kiểm tra quyền và kích thước.**
+With STDIO, there are no HTTP status codes on the protocol channel, yet the classification across resource, permission, size, and business logic remains analogous. **Transport never replaces permission and size checks.**
 
-### 11.1. Thông điệp cho người dùng cuối
+### 11.1. End-User Messages
 
-Những phản hồi hợp lý từ Host:
+Reasonable responses from the Host:
 
-- **Không tồn tại:** “Tôi không tìm thấy tài liệu đó trong nguồn hiện có.”
-- **Không có quyền:** “Tài liệu này không nằm trong phạm vi bạn được phép xem.”
-- **Quá lớn:** “Tài liệu vượt giới hạn đọc toàn bộ; tôi có thể tìm mục liên quan hoặc đọc từng phần nếu nguồn hỗ trợ.”
-- **Nguồn lỗi:** “Hiện tôi chưa đọc được tài liệu từ hệ thống nguồn nên chưa thể xác nhận nội dung.”
+- **Not found:** “I could not find that document in the available sources.”
+- **Unauthorized:** “This document is outside the scope you are permitted to view.”
+- **Too large:** “This document exceeds the full-read limit; I can search for a relevant section or read specific parts if supported.”
+- **Source error:** “I cannot read the document from the source system right now, so I cannot verify its content.”
 
-Trong bối cảnh cần che sự tồn tại của tài liệu nhạy cảm, có thể thống nhất lời báo “không tìm thấy trong phạm vi được phép truy cập” cho cả hai tình huống đầu. Không tiết lộ stack trace, đường dẫn nội bộ, ID tài khoản khác hoặc tên tài liệu mật.
+When concealing the existence of sensitive documents, you can unify the first two messages as “not found within permitted access scope”. Never reveal stack traces, internal paths, other account IDs, or confidential document names.
 
-## 12. Kiểm thử resource theo từng ranh giới
+## 12. Testing Resources at Every Boundary
 
-Không nhất thiết cần LLM thật để kiểm tra resource. Ưu tiên unit/integration test cho policy, adapter và MCP Client; dùng end-to-end với `ChatClient` khi cần kiểm tra cách sử dụng ngữ cảnh.
+You do not necessarily need a live LLM to test resources. Prioritize unit/integration tests for policies, adapters, and the MCP Client; use end-to-end tests with `ChatClient` when verifying context injection.
 
-| ID | Thiết lập | Kỳ vọng |
+| ID | Setup | Expectation |
 | --- | --- | --- |
-| T01 | `resources/list` với nhân viên vận chuyển. | Chỉ hiện resource có thể khám phá; không lộ tên tài liệu tài chính mật. |
-| T02 | `resources/read` URI hợp lệ, principal có quyền. | Trả `contents` đúng URI, MIME, nội dung và encoding. |
-| T03 | Đọc URI không tồn tại. | Trả lỗi resource-not-found thích hợp, không trả dữ liệu bịa. |
-| T04 | URI sai scheme/cú pháp. | Bị chặn trước khi truy vấn filesystem/mạng. |
-| T05 | Caller không có quyền đọc URI có thật. | Không trả nội dung; log nội bộ phân loại quyền. |
-| T06 | Caller bỏ qua `resources/list`, đọc URI tự đoán. | Vẫn kiểm tra quyền ở `resources/read`. |
-| T07 | Quyền bị thu hồi sau khi list nhưng trước khi read. | Read bị từ chối; cache không cấp lại dữ liệu. |
-| T08 | Metadata báo nhỏ nhưng stream thực lớn. | Bounded read từ chối khi vượt giới hạn; không OOM. |
-| T09 | Metadata báo quá lớn. | Từ chối sớm hoặc cung cấp URI con; không đọc toàn bộ vào bộ nhớ. |
-| T10 | Tài liệu có nhiều section. | Đọc URI section phù hợp; không im lặng cắt nội dung. |
-| T11 | Binary blob quá lớn hoặc MIME sai. | Từ chối/chuẩn hóa có kiểm soát trước khi mã hóa. |
-| T12 | Đọc song song vượt giới hạn. | Rate/concurrency limit hoạt động, hệ thống còn đáp ứng. |
-| T13 | URI có `../` hoặc mã hóa traversal. | Không vượt thư mục/nguồn được phép. |
-| T14 | URI yêu cầu fetch địa chỉ nội bộ cloud. | Không thực hiện SSRF ngoài allowlist. |
-| T15 | Storage timeout/503. | Trả lỗi tạm thời, không ghi thành “resource not found” trong hệ thống giám sát. |
-| T16 | Tài liệu chứa prompt injection. | Host coi là dữ liệu; không thay đổi chỉ dẫn hệ thống. |
-| T17 | Hai tenant có resource cùng ID logic. | Kết quả/caching không chéo tenant. |
-| T18 | Server thông báo resource đã đổi. | Client đọc lại có kiểm tra quyền; bản cũ không được tự động tin tưởng. |
-| T19 | Resource text chứa UTF-8 không hợp lệ. | Lỗi encoding/định dạng được xử lý, không âm thầm làm sai tài liệu. |
-| T20 | Host có ngân sách ngữ cảnh nhỏ. | Chỉ đưa phần liên quan, có dẫn nguồn/phạm vi; không ép toàn bộ resource vào LLM. |
+| T01 | `resources/list` as shipping staff. | Shows only discoverable resources; hides confidential finance doc names. |
+| T02 | `resources/read` valid URI, authorized principal. | Returns `contents` with accurate URI, MIME, text, and encoding. |
+| T03 | Read non-existent URI. | Returns proper resource-not-found error without fabricated data. |
+| T04 | URI with bad scheme/syntax. | Blocked before touching filesystem or network. |
+| T05 | Caller unauthorized for an existing URI. | Returns no content; internal logs classify permission denial. |
+| T06 | Caller skips `resources/list` and guesses URI. | Still enforces authorization in `resources/read`. |
+| T07 | Permissions revoked after list but before read. | Read denied; cache does not serve stale data. |
+| T08 | Metadata claims small size, actual stream is huge. | Bounded read aborts above cap; no OOM. |
+| T09 | Metadata reports oversized doc. | Rejects early or offers child URIs without buffering whole file. |
+| T10 | Multi-section document. | Reads relevant section URI; never silently truncates. |
+| T11 | Oversized binary blob or mismatched MIME. | Rejected or safely normalized prior to encoding. |
+| T12 | Concurrent reads exceeding limit. | Rate/concurrency limit triggers; system stays responsive. |
+| T13 | URI containing `../` or encoded traversal. | Never escapes permitted directory/source. |
+| T14 | URI attempts fetching internal cloud metadata IP. | No SSRF outside allowlist. |
+| T15 | Storage timeout / 503. | Returns transient error; not logged as “resource not found”. |
+| T16 | Document contains prompt injection. | Host treats it as data; system instructions stay intact. |
+| T17 | Two tenants share identical logical resource IDs. | Results and caches remain strictly tenant-isolated. |
+| T18 | Server signals resource updated. | Client re-reads with permission checks; stale copy is not trusted blindly. |
+| T19 | Text resource has invalid UTF-8 bytes. | Encoding/format error handled without silently corrupting document. |
+| T20 | Host has tight context budget. | Injects only relevant excerpts with citations/scope; avoids stuffing entire resource into LLM. |
 
-### 12.1. Unit test nghiệp vụ
+### 12.1. Business Unit Tests
 
-Một test Java/JUnit dạng khái niệm:
+Conceptual Java/JUnit test:
 
 ```java
-// Pseudocode test với fake repository và access policy.
+// Pseudocode test with fake repository and access policy.
 @Test
 void rejectsResourceOverLimitEvenIfMetadataSaysSmall() {
     repository.stubMetadataSize("doc-A", 100L);
@@ -702,39 +702,39 @@ void rejectsReadOfOtherTenant() {
 }
 ```
 
-`repository.stub...` là phương thức giả của test fixture, không phải Spring AI API. Khi nguồn tài liệu thật dùng object storage, cần test cả giới hạn kích thước trên stream đang được đọc và việc đóng stream khi gặp lỗi.
+`repository.stub...` are test-fixture helper methods, not Spring AI APIs. When real sources use object storage, also test stream byte limits mid-transfer and stream closing on errors.
 
-### 12.2. Integration test MCP
+### 12.2. MCP Integration Tests
 
-Một integration test qua MCP Client thật nên:
+An integration test using a real MCP Client should:
 
-1. Khởi tạo kết nối phù hợp STDIO hoặc Streamable HTTP.
-2. Gọi `resources/list` và xác minh metadata/allowlist.
-3. Gọi `resources/read` cho URI hợp lệ và kiểm tra `contents`.
-4. Gọi URI không tồn tại, quá lớn, ngoài quyền và xác minh **lỗi giao thức** đúng tầng.
-5. Nếu Server công bố resource templates, gọi `resources/templates/list` và thử một URI hợp lệ/không hợp lệ được dựng từ template.
-6. Nếu có support list_changed/subscribe, kiểm tra thông báo và đọc lại theo quyền.
-7. Thử kết nối mất giữa chừng: Host không suy diễn nội dung chưa nhận thành sự thật.
+1. Establish a connection matching STDIO or Streamable HTTP.
+2. Call `resources/list` and verify metadata/allowlisting.
+3. Call `resources/read` for valid URIs and inspect `contents`.
+4. Call missing, oversized, and unauthorized URIs and verify **protocol errors** at the right layer.
+5. If the Server exposes resource templates, call `resources/templates/list` and test both valid and invalid expanded URIs.
+6. If `list_changed`/`subscribe` are supported, verify notifications and permission-checked re-reads.
+7. Test mid-stream disconnects: Host must never treat unreceived content as factual.
 
-Việc Server trả một response HTTP 200 không đủ nếu JSON-RPC body là `error`. Ngược lại, HTTP 401 trước khi vào MCP handler là lỗi xác thực giao vận; cần ghi nhận hai loại khác nhau.
+An HTTP 200 response alone is insufficient if the JSON-RPC body is an `error`. Conversely, an HTTP 401 before reaching the MCP handler is a transport authentication error; track those two failure classes separately.
 
-## 13. Những anti-pattern cần tránh
+## 13. Anti-Patterns to Avoid
 
-### 13.1. Trả toàn bộ cơ sở tri thức thành một resource
+### 13.1. Exposing the Entire Knowledge Base as One Resource
 
-`docs://all-company-data` chứa hàng trăm MB tài liệu, ảnh và dữ liệu nhạy cảm. Client nào đọc URI này cũng có nguy cơ quá tải hoặc nhận dữ liệu ngoài quyền.
+`docs://all-company-data` holds hundreds of megabytes of docs, images, and sensitive records. Any Client reading this URI risks overload or unauthorized data exposure.
 
-**Thay thế:** chia theo tài liệu/chương/quyền, công bố index và resource templates có giới hạn; dùng công cụ tìm kiếm có lọc quyền khi cần truy xuất theo câu hỏi.
+**Alternative:** split by document/chapter/permission, expose bounded indexes and resource templates, and use permission-filtered search tools for query-driven retrieval.
 
-### 13.2. Chỉ kiểm tra quyền khi liệt kê
+### 13.2. Checking Permissions Only During Listing
 
-Server lọc `resources/list` nhưng `resources/read` nhận bất kỳ URI hợp lệ. Kẻ gọi có thể đoán URI và đọc tài liệu không thuộc quyền.
+The Server filters `resources/list`, yet `resources/read` accepts any valid URI. A caller can guess URIs and read unauthorized documents.
 
-**Thay thế:** kiểm tra principal và policy mỗi lần read, dù URI do Client khám phá hay tự dựng.
+**Alternative:** check principal and policy on every read, whether the URI was discovered or constructed by the Client.
 
-### 13.3. Trả một trang lỗi dưới dạng nội dung hợp lệ
+### 13.3. Returning an Error String as Valid Resource Content
 
-Khi storage lỗi, Server trả:
+When storage fails, the Server returns:
 
 ```json
 {
@@ -747,29 +747,29 @@ Khi storage lỗi, Server trả:
 }
 ```
 
-Client có thể hiểu đây là **nội dung thật** của tài liệu và đưa vào prompt. Với lỗi đọc thực sự, dùng cơ chế lỗi giao thức/SDK phù hợp; không biến ngoại lệ thành một “tài liệu” giả.
+The Client might treat this as **real document content** and feed it into a prompt. For genuine read errors, use the proper protocol/SDK error mechanism instead of turning exceptions into fake “documents”.
 
-### 13.4. Tin `size` và đọc vô hạn
+### 13.4. Trusting `size` and Reading Unboundedly
 
-Metadata `size: 1000` nhưng tệp nguồn đã đổi thành 50 MB. Nếu Server dùng `readAllBytes()`, ngưỡng giới hạn sẽ không có tác dụng.
+Metadata states `size: 1000`, yet the source file grew to 50 MB. If the Server calls `readAllBytes()`, the limit fails completely.
 
-**Thay thế:** precheck metadata, cộng thêm **bounded streaming** và giới hạn tài nguyên.
+**Alternative:** pre-check metadata, plus enforce **bounded streaming** and resource caps.
 
-### 13.5. Dùng URI làm đường dẫn tệp hoặc URL fetch trực tiếp
+### 13.5. Using URIs Directly as File Paths or Fetch URLs
 
-Client tự dựng `file:///etc/passwd` hoặc địa chỉ metadata cloud; Server fetch mà không kiểm tra.
+The Client passes `file:///etc/passwd` or a cloud metadata address; the Server fetches it unchecked.
 
-**Thay thế:** ánh xạ URI logic theo catalog/allowlist, kiểm soát scheme/host/đường dẫn, authorization và chống SSRF/path traversal.
+**Alternative:** resolve logical URIs via catalog/allowlist, enforce scheme/host/path validation, check authorization, and prevent SSRF/path traversal.
 
-### 13.6. Đưa mọi nội dung vào `ChatClient`
+### 13.6. Dumping All Content into `ChatClient`
 
-Host đọc nhiều tài liệu rồi thêm nguyên văn vào system prompt. Cách này vừa lãng phí context vừa dễ khiến chỉ dẫn độc hại trong tài liệu bị nâng thành chỉ thị có độ ưu tiên cao.
+The Host reads many documents and appends them verbatim into the system prompt. This wastes context and risks elevating malicious instructions inside documents to high-priority directives.
 
-**Thay thế:** chọn tài liệu/section cần thiết, chú thích nguồn rõ ràng, đặt resource content ở vị trí dữ liệu có độ tin cậy phù hợp và không cấp quyền công cụ dựa trên nội dung đó.
+**Alternative:** select only needed documents/sections, label provenance clearly, place resource content in an appropriately low-trust data slot, and never grant tool permissions based on document text.
 
-## 14. Bài thực hành: Server tài liệu vận chuyển có giới hạn
+## 14. Hands-On Exercise: Bounded Shipping Documentation Server
 
-**Bối cảnh:** Xây một MCP Server phục vụ `support-assistant` dùng Spring AI. Server công bố:
+**Scenario:** Build an MCP Server serving `support-assistant` with Spring AI. The Server exposes:
 
 ```text
 docs://handbook/shipping/index
@@ -778,78 +778,78 @@ docs://handbook/shipping/section/eligibility
 docs://handbook/finance/refund-policy
 ```
 
-Người dùng `shipping-agent-01` chỉ được đọc tài liệu vận chuyển. `finance-agent-01` được đọc cả tài liệu chính sách hoàn tiền. Resource `returns` được giả lập với nội dung dài hơn ngưỡng Server cho phép.
+User `shipping-agent-01` may read shipping docs only. `finance-agent-01` may also read refund policy docs. The `returns` resource is mocked with content exceeding the Server's size threshold.
 
-### 14.1. Yêu cầu triển khai
+### 14.1. Implementation Steps
 
-**Bước 1 — Thiết kế URI và catalog.** Chọn scheme `docs://`, ánh xạ URI sang ID logic; định nghĩa `name`, `mimeType`, `description` và `size` nếu biết. Không dùng URI để nối trực tiếp đường dẫn bất kỳ.
+**Step 1 — Design URIs and catalog.** Choose the `docs://` scheme, map URIs to logical IDs, and define `name`, `mimeType`, `description`, and `size` if known. Never concatenate URIs directly into arbitrary paths.
 
-**Bước 2 — Thiết kế quyền đọc.** Tạo `ResourceAccessPolicy` dựa trên principal/tenant đã xác thực. `resources/list` chỉ trả metadata được khám phá; `resources/read` kiểm tra lại trước khi cấp nội dung.
+**Step 2 — Design read permissions.** Implement `ResourceAccessPolicy` using verified principal/tenant. `resources/list` returns only discoverable metadata; `resources/read` re-checks before returning content.
 
-**Bước 3 — Xử lý không tồn tại.** Gọi một URI chưa đăng ký và xác minh Server trả lỗi thay vì body text giả. Gọi URI finance bằng principal shipping và xác minh không lộ nội dung.
+**Step 3 — Handle missing resources.** Request an unregistered URI and verify the Server returns an error rather than fake text. Request the finance URI as the shipping principal and verify zero content leakage.
 
-**Bước 4 — Áp giới hạn byte.** Chọn `MAX_RESOURCE_BYTES` phù hợp môi trường test, dùng metadata để từ chối sớm và bounded stream để kiểm tra lần hai.
+**Step 4 — Enforce byte limits.** Pick a `MAX_RESOURCE_BYTES` suitable for testing; use metadata for early rejection and bounded streaming as the second line of defense.
 
-**Bước 5 — Tạo resource con.** Chia `returns` thành `index` và các mục như `eligibility`, `processing`. Không giả vờ rằng `resources/read` mặc nhiên nhận `offset/limit`.
+**Step 5 — Create child resources.** Split `returns` into `index` and sections like `eligibility` and `processing`. Do not pretend `resources/read` accepts `offset/limit` natively.
 
-**Bước 6 — Tích hợp Host.** MCP Client trong Spring AI Host đọc URI đúng quyền rồi chuyển **phần văn bản cần thiết** cho `ChatClient`, không đưa toàn bộ kho tài liệu hay binary blob vào prompt.
+**Step 6 — Integrate the Host.** The MCP Client in the Spring AI Host reads an authorized URI and passes **only the needed text** to `ChatClient`, without dumping the entire doc store or binary blobs into prompts.
 
-**Bước 7 — Kiểm thử lỗi.** Thử resource không tồn tại, sai scheme, bị thu hồi quyền, quá lớn sau khi metadata thay đổi, source timeout, traversal và nội dung chứa prompt injection.
+**Step 7 — Test failure modes.** Test missing resources, wrong schemes, revoked permissions, oversize content after metadata changes, source timeouts, path traversal, and prompt injection content.
 
-### 14.2. Kết quả mong đợi
+### 14.2. Expected Outcomes
 
-| Yêu cầu | Dấu hiệu đạt |
+| Requirement | Passing Indicator |
 | --- | --- |
-| Đọc resource tồn tại | `resources/read` trả `contents` đúng URI/MIME/nội dung. |
-| Resource không tồn tại | Trả JSON-RPC error đúng tầng, Host không bịa nội dung. |
-| Quyền đọc | Không lộ tài liệu khác tenant/ngoài scope kể cả khi URI bị đoán. |
-| Resource lớn | Có chặn kích thước thật, không tải vô hạn và không cắt im lặng. |
-| Resource templates/sections | Cho phép đọc từng phần một cách rõ ràng. |
-| Host dùng `ChatClient` | Chỉ thêm nội dung đã cho phép, có nguồn và trong ngân sách ngữ cảnh. |
-| Vận hành | Có timeout, giới hạn đồng thời, log an toàn và phân loại lỗi rõ. |
+| Read existing resource | `resources/read` returns `contents` with exact URI/MIME/content. |
+| Missing resource | Returns layer-appropriate JSON-RPC error; Host does not fabricate content. |
+| Read permissions | No cross-tenant or out-of-scope docs leaked even when URIs are guessed. |
+| Oversized resource | Hard byte cap enforced; no unbounded buffering and no silent truncation. |
+| Resource templates/sections | Supports reading individual sections cleanly. |
+| Host using `ChatClient` | Injects only permitted content with citations within context budget. |
+| Operations | Timeouts, concurrency limits, safe logging, and clear error classification. |
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-**1. Nếu URI từng có trong `resources/list`, `resources/read` có thể bỏ kiểm tra quyền không?**
+**1. If a URI appeared in `resources/list`, can `resources/read` skip permission checks?**
 
-Không. Quyền, nội dung và sự tồn tại có thể thay đổi giữa lúc list và read; request read còn có thể được gửi trực tiếp không qua list.
+No. Permissions, content, and existence can change between list and read; read requests can also arrive directly without listing first.
 
-**2. Tại sao không nên trả chuỗi “Not found” trong `contents.text` khi resource không tồn tại?**
+**2. Why shouldn't you return the string “Not found” inside `contents.text` when a resource does not exist?**
 
-Vì Client có thể hiểu đó là nội dung thật. Lỗi đọc cần được thể hiện qua cơ chế lỗi của giao thức/SDK, không phải nội dung giả.
+Because the Client could interpret it as real content. Read errors must be conveyed via protocol/SDK error mechanisms, not fake content.
 
-**3. `Resource.size` có đủ để ngăn Server bị quá tải không?**
+**3. Is `Resource.size` enough to protect the Server from overload?**
 
-Không. Trường này có thể không có hoặc không còn đúng; Server cần giới hạn byte khi đọc, timeout và kiểm soát đồng thời.
+No. That field may be absent or outdated; the Server needs mid-read byte caps, timeouts, and concurrency controls.
 
-**4. `resources/list` có pagination, vậy `resources/read` tự động đọc theo `offset` và `limit`?**
+**4. `resources/list` has pagination, so does `resources/read` automatically paginate by `offset` and `limit`?**
 
-Không. Phân trang metadata danh sách khác đọc từng phần nội dung. Cần URI con/resource template hoặc tool có hợp đồng phân trang riêng.
+No. Paginating catalog metadata differs from reading partial content. You need child URIs / resource templates or a tool with its own pagination contract.
 
-**5. Một resource chỉ đọc có cần xác thực không?**
+**5. Does a read-only resource require authentication?**
 
-Có nếu nội dung không công khai. “Chỉ đọc” không đồng nghĩa “ai cũng được phép đọc”.
+Yes, if the content is not public. “Read-only” does not mean “anyone is allowed to read it”.
 
-**6. Có thể dùng `Mcp-Session-Id` hoặc giá trị `userId` do model cung cấp làm bằng chứng quyền đọc không?**
+**6. Can `Mcp-Session-Id` or a model-supplied `userId` serve as proof of read permission?**
 
-Không. Session ID là định danh phiên khi được dùng; `userId` do model tạo không phải danh tính xác thực. Principal phải đến từ cơ chế tin cậy.
+No. Session ID is a session identifier where used; a model-generated `userId` is not an authenticated identity. The principal must come from a trusted mechanism.
 
-**7. Nếu đọc một PDF lớn rồi gửi blob base64 vào prompt, có đạt mục tiêu xử lý tài liệu an toàn không?**
+**7. If you read a large PDF and pass the base64 blob into the prompt, does that achieve safe document handling?**
 
-Không. Base64 có chi phí truyền/bộ nhớ và không phải văn bản ý nghĩa với model; cần pipeline media thích hợp, giới hạn và chọn phần tài liệu liên quan.
+No. Base64 incurs transmission/memory overhead and is not meaningful text to the model; you need an appropriate media pipeline, size limits, and targeted section selection.
 
-**8. Khi nguồn dữ liệu timeout, Host có thể trả lời từ nội dung model tự tạo không?**
+**8. When a data source times out, can the Host answer using model-invented content?**
 
-Không nếu câu hỏi cần dữ liệu cập nhật/chính thức từ resource. Host cần nói chưa xác minh được và có thể đề nghị thử lại theo chính sách.
+No, if the question requires authoritative/current resource data. The Host must state it could not verify the data and offer to retry per policy.
 
-**9. Vì sao không nên cho `resources/read` tải bất kỳ URL HTTP mà Client cung cấp?**
+**9. Why shouldn't `resources/read` fetch arbitrary HTTP URLs supplied by Clients?**
 
-Vì có nguy cơ SSRF, truy cập metadata cloud/mạng nội bộ và vượt phạm vi tài nguyên công bố. Nên dùng URI logic, allowlist và kiểm tra quyền.
+Because of SSRF risks, accessing cloud metadata/internal networks, and bypassing advertised resource scopes. Use logical URIs, allowlists, and permission checks.
 
-**10. Hai nhân viên cùng đọc `docs://handbook/finance/refund-policy`; cache dùng chung được không?**
+**10. Two employees both read `docs://handbook/finance/refund-policy`; can they share a cache?**
 
-Chỉ khi chính sách chứng minh cả hai cùng được phép và cache phân vùng/khóa theo quyền phù hợp. Không dùng cache của principal có quyền cao để cấp nội dung cho principal thấp.
+Only if policy proves both are authorized and caches are properly partitioned/keyed by permission. Never use a high-privilege principal's cache entry to serve a lower-privilege principal.
 
 ---
 
-**Ghi nhớ:** Resource trong MCP được **khám phá bằng `resources/list`** và **đọc bằng `resources/read`**, nhưng metadata không bảo đảm resource luôn tồn tại, luôn vừa kích thước hoặc luôn thuộc quyền đọc. MCP Server phải **validate URI, xác thực, kiểm tra quyền tại thời điểm đọc, giới hạn byte và ánh xạ lỗi trung thực**. Với tài liệu dài, công bố resource nhỏ hơn hoặc cơ chế tìm kiếm có kiểm soát; ở Host Spring AI, chỉ đưa vào `ChatClient` phần nội dung đã được phép và phù hợp ngân sách ngữ cảnh.
+**Key takeaway:** MCP Resources are **discovered via `resources/list`** and **read via `resources/read`**, yet metadata never guarantees a resource still exists, fits size limits, or remains authorized. The MCP Server must **validate URIs, authenticate, enforce permissions at read time, cap bytes, and map errors faithfully**. For long documents, expose smaller sub-resources or controlled search mechanisms; on the Spring AI Host, inject into `ChatClient` only permitted content that fits the context budget.

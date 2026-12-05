@@ -1,26 +1,26 @@
-# Content negotiation MVC
+# MVC Content Negotiation
 
-Content negotiation là cơ chế để client và server thống nhất định dạng representation được trao đổi qua HTTP. Trong Spring MVC, client thường gửi header `Accept` để yêu cầu media type muốn nhận; Spring chọn controller mapping và `HttpMessageConverter` phù hợp để ghi response. Với Spring HATEOAS, cơ chế này quyết định representation model được serialize thành HAL, HAL-FORMS hay một định dạng khác.
+Content negotiation is the mechanism by which a client and server agree on the format of the representation exchanged over HTTP. In Spring MVC, a client typically sends an `Accept` header to request the desired media type; Spring selects the matching controller mapping and `HttpMessageConverter` to write the response. With Spring HATEOAS, this mechanism determines whether a representation model is serialized as HAL, HAL-FORMS, or another format.
 
-Ví dụ, cùng một đơn hàng có thể được trả dưới dạng HAL JSON (`application/hal+json`) để client điều hướng qua `_links`, hoặc HAL-FORMS (`application/prs.hal-forms+json`) để client còn đọc được `_templates` mô tả thao tác. Việc chọn media type cần nhất quán giữa `Accept`, `produces`, hypermedia configuration và converter đang được đăng ký trong ứng dụng.
+For example, the same order can be returned as HAL JSON (`application/hal+json`) so the client navigates via `_links`, or HAL-FORMS (`application/prs.hal-forms+json`) so the client can also read `_templates` describing operations. Media type selection must remain consistent across `Accept`, `produces`, hypermedia configuration, and the converters registered in the application.
 
-## Hai header cần phân biệt
+## Two headers to distinguish
 
-`Accept` và `Content-Type` thường bị nhầm vì cả hai đều chứa media type, nhưng chúng mô tả hai chiều khác nhau:
+`Accept` and `Content-Type` are often confused because both contain a media type, yet they describe opposite directions:
 
-| Header | Hướng | Ý nghĩa | Ví dụ |
+| Header | Direction | Meaning | Example |
 |---|---|---|---|
-| `Accept` | Client gửi tới server | Client muốn nhận response ở định dạng nào | `application/hal+json` |
-| `Content-Type` | Client gửi body tới server hoặc server gửi response | Body hiện tại được mã hóa theo định dạng nào | `application/json` |
+| `Accept` | Client to server | What format the client wants to receive in the response | `application/hal+json` |
+| `Content-Type` | Client body to server or server response | What format the current body is encoded in | `application/json` |
 
-Ví dụ request GET không có body:
+Example GET request without a body:
 
 ```http
 GET /api/orders/ORD-2048 HTTP/1.1
 Accept: application/hal+json
 ```
 
-Server có thể trả:
+The server may respond:
 
 ```http
 HTTP/1.1 200 OK
@@ -35,7 +35,7 @@ Content-Type: application/hal+json
 }
 ```
 
-Với request PUT có JSON body, client gửi cả hai header:
+For a PUT request with a JSON body, the client sends both headers:
 
 ```http
 PUT /api/orders/ORD-2048 HTTP/1.1
@@ -43,45 +43,45 @@ Content-Type: application/json
 Accept: application/hal+json
 
 {
-  "note": "Giao hàng buổi sáng"
+  "note": "Deliver in the morning"
 }
 ```
 
-`Content-Type` cho biết cách đọc request body; `Accept` cho biết client muốn nhận response theo định dạng nào. Server có thể đọc JSON và trả HAL JSON trong cùng một request.
+`Content-Type` specifies how to read the request body; `Accept` specifies what format the client wants for the response. The server can read JSON and return HAL JSON within the same request.
 
-## Spring MVC chọn media type như thế nào?
+## How does Spring MVC choose a media type?
 
-Spring MVC mặc định dùng header `Accept` để xác định media type client yêu cầu. Quá trình xử lý có thể hình dung như sau:
+By default, Spring MVC uses the `Accept` header to determine the media type requested by the client. The process can be visualized as follows:
 
 ```mermaid
 flowchart TD
-    A[Client gửi request] --> B[Đọc Accept và Content-Type]
-    B --> C[RequestMapping chọn handler theo path, method, consumes, produces]
-    C --> D[Controller trả DTO hoặc RepresentationModel]
-    D --> E[HttpMessageConverter tìm converter tương thích]
-    E --> F[Jackson/HAL module serialize body]
-    F --> G[Response với Content-Type phù hợp]
+    A[Client sends request] --> B[Read Accept and Content-Type]
+    B --> C[RequestMapping selects handler by path, method, consumes, produces]
+    C --> D[Controller returns DTO or RepresentationModel]
+    D --> E[HttpMessageConverter finds compatible converter]
+    E --> F[Jackson/HAL module serializes body]
+    F --> G[Response with matching Content-Type]
 ```
 
-Các thành phần có vai trò riêng:
+Each component plays a specific role:
 
-- `Accept` tham gia lựa chọn representation mà client muốn nhận.
-- `produces` giới hạn media type mà một handler có thể trả.
-- `Content-Type` của request được so với `consumes` khi handler nhận body.
-- `HttpMessageConverter` đọc request body hoặc ghi response body theo media type và kiểu Java.
-- Hypermedia configuration đăng ký Jackson module và converter để serialize representation model theo định dạng được hỗ trợ.
+- `Accept` participates in selecting the representation the client wants to receive.
+- `produces` restricts the media types a handler can return.
+- The request's `Content-Type` is matched against `consumes` when the handler accepts a body.
+- `HttpMessageConverter` reads request bodies or writes response bodies according to media type and Java type.
+- Hypermedia configuration registers Jackson modules and converters to serialize representation models into supported formats.
 
-Nếu client gửi nhiều media type trong `Accept`, có thể kèm quality value (`q`) để biểu thị mức ưu tiên:
+If the client sends multiple media types in `Accept`, it can include quality values (`q`) to express preference:
 
 ```http
 Accept: application/prs.hal-forms+json;q=1.0, application/hal+json;q=0.8, application/json;q=0.5
 ```
 
-Server chọn một định dạng tương thích theo mapping và khả năng của converter. Nếu không có định dạng nào được chấp nhận, Spring MVC có thể trả `406 Not Acceptable`.
+The server selects a compatible format based on mappings and converter capabilities. If no format is acceptable, Spring MVC may return `406 Not Acceptable`.
 
-## Khai báo media type bằng produces
+## Declaring media types with produces
 
-`produces` khai báo định dạng response mà một controller method có thể tạo. Spring MVC dùng điều kiện này để so khớp với `Accept`:
+`produces` declares the response formats a controller method can generate. Spring MVC uses this condition to match against `Accept`:
 
 ```java
 import java.util.UUID;
@@ -112,9 +112,9 @@ public class OrderController {
 }
 ```
 
-Ở đây handler chỉ nhận request có `Accept` tương thích với `application/hal+json`. Spring HATEOAS chuyển `EntityModel<OrderResponse>` thành HAL JSON thông qua hypermedia-aware message converter.
+Here, the handler only accepts requests whose `Accept` is compatible with `application/hal+json`. Spring HATEOAS transforms `EntityModel<OrderResponse>` into HAL JSON through the hypermedia-aware message converter.
 
-Có thể khai báo nhiều media type trong một mapping nếu cùng handler và representation có thể phục vụ các định dạng đó:
+You can declare multiple media types in a single mapping if the same handler and representation can serve those formats:
 
 ```java
 @GetMapping(
@@ -129,11 +129,11 @@ public EntityModel<OrderResponse> one(@PathVariable UUID id) {
 }
 ```
 
-Chỉ khai báo nhiều `produces` khi ứng dụng đã đăng ký hỗ trợ tất cả media type tương ứng. Nếu response cần khác nhau đáng kể, ví dụ một dạng có `_templates` và một dạng không có, hãy cân nhắc handler riêng cho từng representation để dễ kiểm soát hợp đồng.
+Only declare multiple `produces` values when the application has registered support for all corresponding media types. If responses need to differ significantly—for instance, one format includes `_templates` and another does not—consider separate handlers for each representation to keep the contract easier to control.
 
-## Khai báo consumes cho request body
+## Declaring consumes for request bodies
 
-`consumes` giới hạn media type của body client gửi lên. Nó không quyết định định dạng response; định dạng response vẫn được thương lượng qua `Accept` và `produces`.
+`consumes` restricts the media type of the body sent by the client. It does not determine the response format; the response format is still negotiated via `Accept` and `produces`.
 
 ```java
 import java.util.UUID;
@@ -161,31 +161,31 @@ public ResponseEntity<EntityModel<OrderResponse>> update(
 }
 ```
 
-Trong ví dụ, server chỉ nhận request body JSON. Sau khi cập nhật thành công, server trả representation HAL JSON. Nếu client gửi XML trong `Content-Type`, request không thỏa `consumes` và Spring MVC trả `415 Unsupported Media Type`.
+In this example, the server only accepts JSON request bodies. After updating successfully, the server returns a HAL JSON representation. If a client sends XML in `Content-Type`, the request does not satisfy `consumes` and Spring MVC returns `415 Unsupported Media Type`.
 
-Nếu không khai báo `consumes`, Spring vẫn dùng các `HttpMessageConverter` đã đăng ký để tìm converter có thể đọc body. Khai báo `consumes` hữu ích khi API muốn giới hạn rõ hợp đồng đầu vào.
+If `consumes` is omitted, Spring still scans registered `HttpMessageConverter`s to find one capable of reading the body. Declaring `consumes` is helpful when the API wants to strictly constrain its input contract.
 
-## Media type thường dùng với Spring HATEOAS
+## Common media types with Spring HATEOAS
 
-Spring HATEOAS cung cấp hằng media type trong `MediaTypes`, tránh phải tự gõ chuỗi ở nhiều nơi:
+Spring HATEOAS provides media type constants in `MediaTypes`, avoiding repeated string literals:
 
-| Media type | Hằng Spring HATEOAS | Công dụng |
+| Media type | Spring HATEOAS constant | Purpose |
 |---|---|---|
-| `application/hal+json` | `MediaTypes.HAL_JSON` / `HAL_JSON_VALUE` | HAL JSON với `_links` và `_embedded` |
-| `application/prs.hal-forms+json` | `MediaTypes.HAL_FORMS_JSON` / `HAL_FORMS_JSON_VALUE` | HAL-FORMS với `_templates` mô tả thao tác |
-| `application/alps+json` | `MediaTypes.ALPS_JSON` / `ALPS_JSON_VALUE` | ALPS profile mô tả ngữ nghĩa và descriptor |
+| `application/hal+json` | `MediaTypes.HAL_JSON` / `HAL_JSON_VALUE` | HAL JSON with `_links` and `_embedded` |
+| `application/prs.hal-forms+json` | `MediaTypes.HAL_FORMS_JSON` / `HAL_FORMS_JSON_VALUE` | HAL-FORMS with `_templates` describing actions |
+| `application/alps+json` | `MediaTypes.ALPS_JSON` / `ALPS_JSON_VALUE` | ALPS profile describing semantics and descriptors |
 | `application/vnd.collection+json` | `MediaTypes.COLLECTION_JSON` / `COLLECTION_JSON_VALUE` | Collection+JSON |
 | `application/vnd.amundsen-uber+json` | `MediaTypes.UBER_JSON` / `UBER_JSON_VALUE` | UBER hypermedia format |
 
-Với module Spring HATEOAS cơ bản, HAL và HAL-FORMS là hai định dạng thường gặp nhất. Chỉ đưa media type vào `produces` nếu ứng dụng có hypermedia mapping và converter thực sự hỗ trợ nó.
+With the core Spring HATEOAS module, HAL and HAL-FORMS are the two most common formats. Only include a media type in `produces` if the application actually has hypermedia mappings and converters supporting it.
 
-## Bật hypermedia support cho Spring MVC
+## Enabling hypermedia support for Spring MVC
 
-Spring HATEOAS cần đăng ký Jackson module và converter tương ứng để serialize `EntityModel`, `CollectionModel` và các kiểu kế thừa `RepresentationModel` theo media type được chọn.
+Spring HATEOAS must register Jackson modules and corresponding converters to serialize `EntityModel`, `CollectionModel`, and subclasses of `RepresentationModel` into the selected media type.
 
-### Ứng dụng Spring Boot
+### Spring Boot applications
 
-Với Spring Boot MVC, thêm starter:
+With Spring Boot MVC, add the starter:
 
 ```groovy
 dependencies {
@@ -194,9 +194,9 @@ dependencies {
 }
 ```
 
-Spring Boot tự cấu hình phần lớn hạ tầng Spring HATEOAS. Auto-configuration đăng ký `JsonMapper` phù hợp và các bean cần thiết, vì vậy ứng dụng Boot thường không cần thêm `@EnableHypermediaSupport`.
+Spring Boot auto-configures most of the Spring HATEOAS infrastructure. Auto-configuration registers the appropriate `JsonMapper` and required beans, so Boot applications generally do not need `@EnableHypermediaSupport`.
 
-Boot mặc định có hành vi đặc biệt: request chấp nhận `application/json` có thể nhận response `application/hal+json`. Điều này giúp client JSON thông thường tương thích với API hypermedia mà không cần gửi media type HAL tường minh. Có thể tắt alias này bằng cấu hình:
+Boot has a special default behavior: requests accepting `application/json` may receive an `application/hal+json` response. This makes standard JSON clients compatible with the hypermedia API without explicitly sending the HAL media type. This alias can be disabled via configuration:
 
 ```yaml
 spring:
@@ -204,13 +204,13 @@ spring:
     use-hal-as-default-json-media-type: false
 ```
 
-Sau khi tắt, `application/json` và `application/hal+json` được phân biệt rõ hơn. Điều này hữu ích khi API thật sự muốn cung cấp một DTO JSON thuần song song với HAL.
+Once disabled, `application/json` and `application/hal+json` are clearly separated. This is useful when the API genuinely intends to serve plain JSON DTOs alongside HAL.
 
-Không thêm `@EnableHypermediaSupport` chỉ để “bật HATEOAS” trong ứng dụng Boot đã dùng auto-configuration. Khi tự bật annotation, ứng dụng chuyển sang tự kiểm soát cấu hình hypermedia và phần tùy biến `JsonMapper` mà Boot thực hiện trước đó không còn được áp dụng theo cách mặc định.
+Do not add `@EnableHypermediaSupport` just to "turn on HATEOAS" in a Boot application already using auto-configuration. Enabling the annotation switches the application to manual hypermedia configuration, and Boot's default `JsonMapper` customizations will no longer apply automatically.
 
-### Cấu hình Spring MVC tự quản lý
+### Self-managed Spring MVC configuration
 
-Nếu không dùng auto-configuration của Spring Boot, có thể bật một hoặc nhiều định dạng hypermedia cho Web MVC:
+If not using Spring Boot auto-configuration, you can enable one or more hypermedia formats for Web MVC:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -227,13 +227,13 @@ public class HypermediaMvcConfiguration {
 }
 ```
 
-`type` nhận một mảng `HypermediaType`, vì vậy có thể bật HAL và HAL-FORMS cùng lúc. `stacks = WebStack.WEBMVC` giới hạn cấu hình vào Spring MVC; điều này hữu ích nếu ứng dụng đồng thời dùng một số thành phần WebFlux cho client nhưng không muốn tự động bật hypermedia cho stack đó.
+`type` takes an array of `HypermediaType`, allowing HAL and HAL-FORMS to be enabled simultaneously. `stacks = WebStack.WEBMVC` restricts the configuration to Spring MVC; this is useful if the application also uses some WebFlux components for clients without wanting hypermedia automatically enabled for that stack.
 
-Annotation đăng ký các Jackson module và hạ tầng cần thiết để render representation model. Nếu dùng Spring Boot, hãy chọn auto-configuration hoặc tự kiểm soát cấu hình có chủ đích, tránh khai báo chồng lấp.
+The annotation registers the Jackson modules and infrastructure needed to render representation models. When using Spring Boot, choose either auto-configuration or deliberate manual control, avoiding overlapping declarations.
 
-## Phục vụ HAL và HAL-FORMS tại cùng URI
+## Serving HAL and HAL-FORMS at the same URI
 
-Một tài nguyên có thể được biểu diễn theo HAL hoặc HAL-FORMS. HAL tập trung vào link và embedded resource; HAL-FORMS bổ sung template mô tả method và input. Có thể dùng hai handler cùng path nhưng khác `produces` để mỗi media type có representation rõ ràng:
+A resource can be represented as HAL or HAL-FORMS. HAL focuses on links and embedded resources; HAL-FORMS adds templates describing methods and inputs. You can use two handlers at the same path with different `produces` values so each media type has a clear representation:
 
 ```java
 @GetMapping(value = "/{id}", produces = MediaTypes.HAL_JSON_VALUE)
@@ -247,27 +247,27 @@ public EntityModel<EmployeeResponse> oneAsHalForms(@PathVariable UUID id) {
 }
 ```
 
-Assembler có thể gắn affordance PUT vào self link. Với HAL JSON, client nhận link; với HAL-FORMS, converter có thể render thêm `_templates` dựa trên affordance. Controller không phải tự tạo JSON template.
+The assembler can attach a PUT affordance to the self link. With HAL JSON, the client receives links; with HAL-FORMS, the converter can additionally render `_templates` based on the affordances. The controller does not need to build JSON templates manually.
 
-Client chọn representation qua `Accept`:
+The client selects the representation via `Accept`:
 
 ```http
 GET /api/employees/42 HTTP/1.1
 Accept: application/hal+json
 ```
 
-hoặc:
+or:
 
 ```http
 GET /api/employees/42 HTTP/1.1
 Accept: application/prs.hal-forms+json
 ```
 
-Nếu ứng dụng chỉ bật HAL mà chưa bật HAL-FORMS, request thứ hai không có converter tương thích và có thể nhận `406 Not Acceptable`. Khai báo `produces` một mình không tự đăng ký converter cho media type đó.
+If the application only enables HAL without HAL-FORMS, the second request has no compatible converter and may receive `406 Not Acceptable`. Declaring `produces` alone does not register a converter for that media type.
 
-## Phân biệt HAL và JSON thuần trong cùng API
+## Distinguishing HAL and plain JSON in the same API
 
-Một số API cần duy trì endpoint JSON thuần cho client cũ và đồng thời cung cấp HAL cho client có khả năng điều hướng. Với Spring Boot, trước hết tắt hành vi mặc định map `application/json` sang HAL:
+Some APIs must maintain plain JSON endpoints for legacy clients while simultaneously offering HAL for navigation-capable clients. With Spring Boot, first disable the default behavior mapping `application/json` to HAL:
 
 ```yaml
 spring:
@@ -275,7 +275,7 @@ spring:
     use-hal-as-default-json-media-type: false
 ```
 
-Sau đó có thể khai báo hai handler cùng URL, một handler trả DTO JSON và handler còn lại trả `EntityModel`:
+Then you can declare two handlers on the same URL, one returning a JSON DTO and the other returning an `EntityModel`:
 
 ```java
 @GetMapping(value = "/{id}", produces = MediaType.APPLICATION_JSON_VALUE)
@@ -289,11 +289,11 @@ public EntityModel<OrderResponse> oneAsHal(@PathVariable UUID id) {
 }
 ```
 
-Khi client gửi `Accept: application/json`, Spring chọn handler JSON; khi client gửi `Accept: application/hal+json`, Spring chọn handler HAL. Cả hai representation cần có hợp đồng riêng và được kiểm thử độc lập. Chỉ nên duy trì hai dạng nếu có nhu cầu tương thích hoặc tích hợp thực tế, vì mỗi dạng làm tăng số hợp đồng mà nhóm phát triển phải bảo vệ.
+When the client sends `Accept: application/json`, Spring selects the JSON handler; when the client sends `Accept: application/hal+json`, Spring selects the HAL handler. Both representations need separate contracts and independent tests. Only maintain both formats when there is a real compatibility or integration need, because each format increases the number of contracts the development team must protect.
 
-## Cấu hình ContentNegotiationConfigurer
+## Configuring ContentNegotiationConfigurer
 
-Spring MVC mặc định dùng `Accept`. Nếu hệ thống cũ cần chọn media type bằng query parameter, có thể đăng ký mapping qua `WebMvcConfigurer`:
+Spring MVC defaults to `Accept`. If legacy systems need to select the media type via a query parameter, mappings can be registered through `WebMvcConfigurer`:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -316,24 +316,24 @@ public class WebContentNegotiationConfiguration implements WebMvcConfigurer {
 }
 ```
 
-Client khi đó có thể gọi `/api/orders/ORD-2048?format=hal` hoặc `?format=json`. Query parameter strategy cần mapping media type tương ứng. Nếu đã bật strategy này, hãy quy định rõ thứ tự ưu tiên giữa query parameter và `Accept` để client không gửi hai lựa chọn mâu thuẫn.
+Clients can then call `/api/orders/ORD-2048?format=hal` or `?format=json`. The query parameter strategy requires corresponding media type mappings. If this strategy is enabled, define a clear precedence between query parameters and `Accept` so clients do not send conflicting choices.
 
-Đối với API mới, ưu tiên header `Accept` theo HTTP. Không nên dùng path extension như `/orders/42.json` làm chiến lược chính; Spring Framework khuyến nghị query parameter nếu bắt buộc phải dùng URL-based content negotiation, do các vấn đề an toàn và mơ hồ khi suy luận media type từ phần mở rộng đường dẫn.
+For new APIs, prefer the standard HTTP `Accept` header. Avoid using path extensions like `/orders/42.json` as a primary strategy; Spring Framework recommends query parameters if URL-based content negotiation is strictly necessary, due to security concerns and ambiguity when inferring media types from path extensions.
 
-## Lỗi 406 và 415
+## Errors 406 and 415
 
-Hai lỗi này liên quan tới hai chiều media type khác nhau:
+These two errors correspond to two different media type directions:
 
-| Status | Nguyên nhân | Ví dụ |
+| Status | Cause | Example |
 |---|---|---|
-| `406 Not Acceptable` | Server không thể tạo response theo `Accept` mà client yêu cầu | Endpoint chỉ `produces = application/hal+json`, client yêu cầu `application/xml` |
-| `415 Unsupported Media Type` | Server không thể đọc request body theo `Content-Type` gửi lên hoặc body không khớp `consumes` | Endpoint `consumes = application/json`, client gửi XML |
+| `406 Not Acceptable` | The server cannot produce a response matching the client's `Accept` | Endpoint only `produces = application/hal+json`, client requests `application/xml` |
+| `415 Unsupported Media Type` | The server cannot read the request body per its `Content-Type` or the body does not match `consumes` | Endpoint `consumes = application/json`, client sends XML |
 
-Khi gặp 406, kiểm tra `produces`, `Accept`, hypermedia support và converter ghi response. Khi gặp 415, kiểm tra `Content-Type`, `consumes` và converter đọc request body. Không xử lý cả hai lỗi bằng cách thay header một cách ngẫu nhiên; hãy xác định phía nào của quá trình trao đổi không tương thích.
+When encountering 406, check `produces`, `Accept`, hypermedia support, and response-writing converters. When encountering 415, check `Content-Type`, `consumes`, and request-reading converters. Do not resolve either error by changing headers at random; identify which side of the exchange is incompatible.
 
-## Kiểm thử Content Negotiation bằng MockMvc
+## Testing Content Negotiation with MockMvc
 
-MockMvc giúp kiểm tra handler được chọn, status và `Content-Type` thực tế. Ví dụ test HAL:
+MockMvc helps verify the selected handler, status, and actual `Content-Type`. Example HAL test:
 
 ```java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -366,9 +366,9 @@ class OrderContentNegotiationTest {
 }
 ```
 
-Kiểm tra 406 khi yêu cầu media type không được endpoint hỗ trợ:
+Testing 406 when requesting a media type unsupported by the endpoint:
 
-Các đoạn kiểm tra 406 và 415 sau đây là phần bổ sung cho test class `OrderContentNegotiationTest` ở trên.
+The following 406 and 415 test snippets are additions to the `OrderContentNegotiationTest` class above.
 
 ```java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -381,7 +381,7 @@ mockMvc.perform(get("/api/orders/ORD-2048")
     .andExpect(status().isNotAcceptable());
 ```
 
-Kiểm tra 415 khi gửi sai `Content-Type` cho endpoint chỉ nhận JSON:
+Testing 415 when sending an invalid `Content-Type` to a JSON-only endpoint:
 
 ```java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -390,11 +390,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 mockMvc.perform(put("/api/orders/ORD-2048")
         .contentType(MediaType.APPLICATION_XML)
         .accept(MediaTypes.HAL_JSON)
-        .content("<order><note>Giao buổi sáng</note></order>"))
+        .content("<order><note>Deliver in the morning</note></order>"))
     .andExpect(status().isUnsupportedMediaType());
 ```
 
-Nếu ứng dụng bật alias `application/json` sang HAL theo mặc định của Spring Boot, hãy kiểm thử hành vi đó:
+If the application uses Spring Boot's default `application/json` to HAL alias, test that behavior:
 
 ```java
 mockMvc.perform(get("/api/orders/ORD-2048")
@@ -404,9 +404,9 @@ mockMvc.perform(get("/api/orders/ORD-2048")
     .andExpect(jsonPath("$._links.self.href").exists());
 ```
 
-Nếu đã đặt `spring.hateoas.use-hal-as-default-json-media-type=false`, assertion cuối phải phản ánh representation JSON thuần mà API công bố. Không dùng chung một test cho hai cấu hình trái ngược.
+If `spring.hateoas.use-hal-as-default-json-media-type=false` is set, the final assertions must reflect the plain JSON representation exposed by the API. Do not share one test across two opposing configurations.
 
-Với endpoint hỗ trợ HAL-FORMS, thêm test tương ứng:
+For endpoints supporting HAL-FORMS, add the corresponding test:
 
 ```java
 mockMvc.perform(get("/api/employees/42")
@@ -416,41 +416,41 @@ mockMvc.perform(get("/api/employees/42")
     .andExpect(jsonPath("$._templates").exists());
 ```
 
-Test cần có affordance thực sự được gắn vào model; chỉ bật converter HAL-FORMS không tự tạo template nếu controller/assembler không công bố thao tác.
+The test requires affordances to actually be attached to the model; enabling the HAL-FORMS converter alone does not generate templates if the controller or assembler does not expose operations.
 
-## Những lỗi thường gặp
+## Common mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng `Content-Type` để chọn response | Client gửi header sai mục đích | Dùng `Accept` và `produces` cho response |
-| Dùng `Accept` để mô tả request body | Server không biết body được mã hóa theo dạng nào | Dùng `Content-Type` và `consumes` |
-| Chỉ khai báo `produces` rồi nghĩ converter tự có | Có thể nhận 406 khi thiếu hypermedia support | Bật Spring HATEOAS media type/converter tương ứng |
-| Chỉ bật HAL nhưng yêu cầu HAL-FORMS | Không có converter tương thích | Bật `HypermediaType.HAL_FORMS` và kiểm tra affordance |
-| Gắn `produces` quá rộng | Handler có thể được chọn cho định dạng mà nó không serialize đúng | Khai báo media type thực sự được hỗ trợ |
-| Không hiểu alias JSON mặc định của Boot | Client `Accept: application/json` nhận HAL ngoài dự kiến | Giữ mặc định có chủ đích hoặc đặt property thành `false` |
-| Thêm `@EnableHypermediaSupport` vào Boot tùy tiện | Can thiệp auto-configuration và tùy biến mapper | Ưu tiên Boot auto-configuration nếu không cần tự kiểm soát |
-| Dùng path extension để chọn media type | URL mơ hồ và có rủi ro bảo mật | Dùng `Accept`; nếu cần URL-based, ưu tiên query parameter |
-| Không test 406/415 | Lỗi tích hợp chỉ xuất hiện ở môi trường client thật | Viết MockMvc test cho cả hai chiều media type |
+| Using `Content-Type` to select response format | Client sends the header for the wrong purpose | Use `Accept` and `produces` for responses |
+| Using `Accept` to describe the request body | Server does not know how the body is encoded | Use `Content-Type` and `consumes` |
+| Only declaring `produces` and expecting a converter automatically | May receive 406 when hypermedia support is missing | Enable the corresponding Spring HATEOAS media type/converter |
+| Enabling only HAL while requesting HAL-FORMS | No compatible converter available | Enable `HypermediaType.HAL_FORMS` and verify affordances |
+| Declaring `produces` too broadly | Handler may be selected for a format it cannot serialize properly | Declare only genuinely supported media types |
+| Not understanding Boot's default JSON alias | Clients sending `Accept: application/json` unexpectedly receive HAL | Keep the default intentionally or set the property to `false` |
+| Adding `@EnableHypermediaSupport` into Boot arbitrarily | Interferes with auto-configuration and mapper customizations | Prefer Boot auto-configuration unless manual control is required |
+| Using path extensions to select media types | Ambiguous URLs and security risks | Use `Accept`; if URL-based is required, prefer query parameters |
+| Not testing 406/415 | Integration bugs surface only in real client environments | Write MockMvc tests for both media type directions |
 
-## Quy trình triển khai
+## Implementation workflow
 
-1. Chọn media type mà API sẽ công bố, ví dụ HAL hoặc HAL-FORMS.
-2. Bật hypermedia support cho Spring MVC bằng Spring Boot auto-configuration hoặc cấu hình tường minh.
-3. Dùng `produces` để khai báo response media type của từng handler.
-4. Dùng `consumes` để giới hạn media type của request body khi cần.
-5. Kiểm tra `Accept` và `Content-Type` mà client thực sự gửi.
-6. Quyết định rõ có giữ alias `application/json` sang HAL mặc định của Spring Boot hay không.
-7. Nếu phục vụ nhiều representation, tách mapping hoặc handler theo `produces` và định nghĩa hợp đồng riêng.
-8. Kiểm thử media type thành công, `406`, `415`, HAL-FORMS template và hành vi alias JSON.
+1. Choose the media types the API will expose, such as HAL or HAL-FORMS.
+2. Enable hypermedia support for Spring MVC via Spring Boot auto-configuration or explicit configuration.
+3. Use `produces` to declare response media types on each handler.
+4. Use `consumes` to restrict request body media types when needed.
+5. Verify the `Accept` and `Content-Type` headers clients actually send.
+6. Decide explicitly whether to keep Spring Boot's default `application/json` to HAL alias.
+7. If serving multiple representations, separate mappings or handlers by `produces` and define distinct contracts.
+8. Test successful media types, `406`, `415`, HAL-FORMS templates, and JSON alias behavior.
 
-## Kết luận
+## Conclusion
 
-Content negotiation trong Spring MVC kết nối yêu cầu media type của client với representation mà server có thể tạo. `Accept` và `produces` điều khiển định dạng response; `Content-Type` và `consumes` điều khiển định dạng request body. Spring HATEOAS cung cấp media type constants và hypermedia-aware converter để serialize representation model thành HAL hoặc HAL-FORMS. Trong Spring Boot, auto-configuration thường đủ và mặc định ánh xạ `application/json` sang HAL; với cấu hình MVC tự quản lý, `@EnableHypermediaSupport` đăng ký hạ tầng cho các hypermedia type được chọn. Khi hiểu rõ alias mặc định, khai báo media type chính xác và kiểm thử cả 406 lẫn 415, API có thể phục vụ nhiều client với representation phù hợp mà vẫn giữ hợp đồng HTTP rõ ràng.
+Content negotiation in Spring MVC connects the client's media type request with the representation the server can produce. `Accept` and `produces` govern response formats; `Content-Type` and `consumes` govern request body formats. Spring HATEOAS provides media type constants and hypermedia-aware converters to serialize representation models into HAL or HAL-FORMS. In Spring Boot, auto-configuration is usually sufficient and maps `application/json` to HAL by default; in self-managed MVC configurations, `@EnableHypermediaSupport` registers infrastructure for the selected hypermedia types. By understanding the default alias, declaring media types accurately, and testing both 406 and 415, an API can serve diverse clients with appropriate representations while keeping its HTTP contract clear.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Framework – Content Types in Spring MVC](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-config/content-negotiation.html): cách Spring MVC xác định media type được yêu cầu và cấu hình `ContentNegotiationConfigurer`.
-- [Spring Framework – Request Mapping: Consumes and Produces](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-requestmapping.html): cách `consumes` khớp `Content-Type` và `produces` khớp `Accept`.
-- [Spring HATEOAS Reference – Configuration](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#configuration): kích hoạt hypermedia support và Jackson modules.
-- [Spring HATEOAS – MediaTypes API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/MediaTypes.html): hằng HAL, HAL-FORMS và các media type khác.
-- [Spring Boot – Spring HATEOAS](https://docs.spring.io/spring-boot/reference/web/spring-hateoas.html): auto-configuration và `spring.hateoas.use-hal-as-default-json-media-type`.
+- [Spring Framework – Content Types in Spring MVC](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-config/content-negotiation.html): how Spring MVC resolves requested media types and configures `ContentNegotiationConfigurer`.
+- [Spring Framework – Request Mapping: Consumes and Produces](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-requestmapping.html): how `consumes` matches `Content-Type` and `produces` matches `Accept`.
+- [Spring HATEOAS Reference – Configuration](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#configuration): enabling hypermedia support and Jackson modules.
+- [Spring HATEOAS – MediaTypes API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/MediaTypes.html): constants for HAL, HAL-FORMS, and other media types.
+- [Spring Boot – Spring HATEOAS](https://docs.spring.io/spring-boot/reference/web/spring-hateoas.html): auto-configuration and `spring.hateoas.use-hal-as-default-json-media-type`.

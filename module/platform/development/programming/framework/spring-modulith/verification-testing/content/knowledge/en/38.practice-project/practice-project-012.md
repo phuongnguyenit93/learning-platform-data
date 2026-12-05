@@ -1,33 +1,33 @@
-# Đưa verify và module test vào CI
+# Wiring `verify()` and Module Tests into CI
 
-> **Chương:** Dự án thực hành  
-> **Module học:** `SPRING_MODULITH_VERIFICATION_TESTING` — kiểm chứng ranh giới kiến trúc Spring Modulith bằng `ApplicationModules`, quy tắc phụ thuộc module; thực hành `@ApplicationModuleTest`, sự kiện, database/tích hợp và quality gate trong CI để chặn phụ thuộc sai, hồi quy.
+> **Chapter:** Practice Project  
+> **Learning Module:** `SPRING_MODULITH_VERIFICATION_TESTING` — verifying Spring Modulith architectural boundaries with `ApplicationModules` and module dependency rules; practicing `@ApplicationModuleTest`, events, database/integration tests, and CI quality gates to block invalid dependencies and regressions.
 
-## 1. Đề bài: một pull request sai kiến trúc hoặc sai event phải bị chặn
+## 1. Problem Statement: A Pull Request with Broken Architecture or Events Must Be Blocked
 
-Ứng dụng `shop` có ba module: `inventory` công bố API tra tồn kho, `orders` sử dụng API đó để đặt hàng và publish `OrderPlaced`, `billing` là consumer của sự kiện. Nhóm có hai JUnit tests chạy được trên laptop nhưng chưa đưa vào pipeline. Một pull request có thể vô tình import `inventory.internal` vào `orders`, hoặc xóa câu lệnh publish event, mà CI vẫn báo thành công vì chỉ chạy compile.
+The `shop` application has three modules: `inventory` exposes a stock-lookup API, `orders` uses that API to place orders and publish `OrderPlaced`, and `billing` consumes the event. The team has two JUnit tests that pass on laptops yet are not wired into the pipeline. A pull request can accidentally import `inventory.internal` into `orders`, or delete the event-publish statement, while CI still reports success because it only runs compile.
 
-**Mục tiêu bài thực hành:** biến hai phép kiểm độc lập thành **required CI gate**:
+**Practice goal:** turn two independent checks into a **required CI gate**:
 
-1. **Structural verification:** `ApplicationModules.of(ShopApplication.class).verify()` phải FAIL khi vi phạm module boundaries, chu trình hoặc ràng buộc dependencies.
-2. **Module behavior:** `@ApplicationModuleTest` gọi service thật, `PublishedEvents` kiểm `OrderPlaced` được publish với payload đúng. Phép kiểm phải FAIL khi code bỏ publish hoặc map event sai.
+1. **Structural verification:** `ApplicationModules.of(ShopApplication.class).verify()` must FAIL when module boundaries, cycles, or dependency constraints are violated.
+2. **Module behavior:** `@ApplicationModuleTest` invokes the real service, and `PublishedEvents` verifies `OrderPlaced` is published with the exact payload. The check must FAIL when code omits publishing or mis-maps the event.
 
-| Thay đổi trong PR | Compile | Verify kiến trúc | Module event test | Kết luận CI |
+| Change in PR | Compile | Architecture Verify | Module Event Test | CI Outcome |
 | --- | --- | --- | --- | --- |
-| Đổi tên biến local, không đổi contract | PASS | PASS | PASS | Có thể merge sau các checks khác |
-| `orders` tham chiếu `inventory.internal` | Có thể PASS | **FAIL** | Có thể PASS | **Chặn merge** |
-| Thêm `inventory → orders`, tạo cycle | Có thể PASS | **FAIL** | Không liên quan | **Chặn merge** |
-| `OrderManagement` bỏ publish event | PASS | Có thể PASS | **FAIL** | **Chặn merge** |
-| Publish `OrderPlaced` sai `orderId` | PASS | Có thể PASS | **FAIL** | **Chặn merge** |
-| Runner không chạy JUnit tests | PASS | Không thực thi | Không thực thi | **Chặn merge vì gate thiếu bằng chứng** |
+| Rename local variable, contract unchanged | PASS | PASS | PASS | Eligible to merge after other checks |
+| `orders` references `inventory.internal` | May PASS | **FAIL** | May PASS | **Block merge** |
+| Add `inventory → orders`, creating a cycle | May PASS | **FAIL** | Unrelated | **Block merge** |
+| `OrderManagement` omits event publish | PASS | May PASS | **FAIL** | **Block merge** |
+| Publish `OrderPlaced` with wrong `orderId` | PASS | May PASS | **FAIL** | **Block merge** |
+| Runner does not execute JUnit tests | PASS | Not executed | Not executed | **Block merge due to missing gate evidence** |
 
-**Bằng chứng hoàn thành** không phải chỉ một dòng `BUILD SUCCESS`. Người học cần nộp: mã hai JUnit tests, lệnh chạy tương ứng, CI workflow, báo cáo số tests đã được thực thi, một negative architecture probe và một negative event probe khiến **chính job required** chuyển đỏ.
+**Completion evidence** is not just a single `BUILD SUCCESS` line. Learners must submit: the two JUnit test sources, corresponding run commands, CI workflow, report of executed test counts, one negative architecture probe, and one negative event probe that turn **the required job itself** red.
 
-**Giới hạn:** Bài này triển khai CI verification, không xây lại đầy đủ hệ thống bán hàng. Ví dụ module behavior không cần database để tránh lặp bài Testcontainers; nếu module production có persistence thì bổ sung database integration suite ở đúng job, không coi event test là bằng chứng DB đã commit.
+**Limitation:** This lesson implements CI verification, not a full-featured sales system rebuild. The module behavior example skips a database to avoid duplicating the Testcontainers lesson; if production modules have persistence, add a database integration suite in its proper job rather than treating event tests as proof of DB commits.
 
-## 2. Bố cục source nhỏ để cả hai gate có đối tượng kiểm
+## 2. Small Source Layout Giving Both Gates Concrete Targets
 
-Giữ entry point `ShopApplication` tại `com.example.shop`, các package con trực tiếp là các application modules:
+Keep entry point `ShopApplication` at `com.example.shop`, with direct subpackages as application modules:
 
 ```text
 src/main/java/com/example/shop/
@@ -49,7 +49,7 @@ src/test/java/com/example/shop/
 └── orders/OrdersModuleEventTest.java
 ```
 
-Sơ đồ phụ thuộc **tĩnh**:
+**Static** dependency diagram:
 
 ```mermaid
 flowchart LR
@@ -57,9 +57,9 @@ flowchart LR
     O -->|"public StockAvailability"| I["inventory"]
 ```
 
-Khi `orders` phát event, dữ liệu đi từ `orders` đến `billing` ở runtime; nhưng Java type dependency vẫn là `billing → orders` do consumer import `OrderPlaced`. Không lẫn **hướng event flow** với **hướng dependency** khi giải thích lỗi `verify()`.
+When `orders` publishes an event, data flows from `orders` to `billing` at runtime; yet the Java type dependency remains `billing → orders` because the consumer imports `OrderPlaced`. Never confuse **event flow direction** with **dependency direction** when interpreting `verify()` errors.
 
-### 2.1. Root application và public inventory contract
+### 2.1. Root Application and Public Inventory Contract
 
 `src/main/java/com/example/shop/ShopApplication.java`:
 
@@ -107,9 +107,9 @@ public class FixedStockAvailability implements StockAvailability {
 }
 ```
 
-`StockAvailability` nằm ở package root `inventory` và là public module API. `FixedStockAvailability` là `public class` theo Java, nhưng vì ở `inventory.internal` nên module khác **không nên tham chiếu nó**. Sự phân biệt này cần được structural gate bảo vệ.
+`StockAvailability` lives in the root `inventory` package and is a public module API. `FixedStockAvailability` is a Java `public class`, yet because it sits in `inventory.internal`, other modules **must not reference it**. This distinction must be enforced by the structural gate.
 
-### 2.2. Orders command, event và service
+### 2.2. `orders` Command, Event, and Service
 
 `src/main/java/com/example/shop/orders/PlaceOrderCommand.java`:
 
@@ -179,9 +179,9 @@ public class OrderManagement {
 }
 ```
 
-Ở demo này, `OrderManagement` không ghi database. Nhờ vậy `OrdersModuleEventTest` chỉ kiểm event behavior — không cần H2, Docker hoặc SQL fixture. Nếu dự án thực có JDBC repository trong module `orders`, phải cấu hình database test phù hợp khi boot module scope, không bỏ qua production collaborator để được xanh.
+In this demo, `OrderManagement` does not write to a database. Thus `OrdersModuleEventTest` tests only event behavior — needing no H2, Docker, or SQL fixtures. If a real project has a JDBC repository in `orders`, configure an appropriate test database when booting the module scope rather than dropping production collaborators to stay green.
 
-### 2.3. Billing consumer và whitelist module dependencies
+### 2.3. `billing` Consumer and Module Dependency Whitelists
 
 `src/main/java/com/example/shop/billing/internal/OrderPlacedListener.java`:
 
@@ -197,12 +197,12 @@ public class OrderPlacedListener {
 
     @EventListener
     public void on(OrderPlaced event) {
-        // Demo consumer type dependency, chưa có DB side effect.
+        // Demo consumer type dependency, no DB side effects yet.
     }
 }
 ```
 
-Để structural gate chặn cả một dependency **không tạo cycle** như `billing → inventory`, đặt chính sách whitelist:
+So the structural gate also blocks a **non-cyclic** dependency such as `billing → inventory`, define whitelist policies:
 
 `src/main/java/com/example/shop/orders/package-info.java`:
 
@@ -220,9 +220,9 @@ package com.example.shop.orders;
 package com.example.shop.billing;
 ```
 
-Như vậy `orders` chỉ được phụ thuộc API công bố của `inventory`; `billing` chỉ được phụ thuộc API công bố của `orders`. Hãy giữ package `internal` thật sự không được công bố — không mở `@NamedInterface` toàn bộ `internal` chỉ để tránh architectural test FAIL.
+Thus `orders` may depend only on `inventory`'s exposed APIs; `billing` may depend only on `orders`' exposed APIs. Keep `internal` packages genuinely unexposed — never open an entire `internal` package with `@NamedInterface` just to stop architectural tests from FAILing.
 
-## 3. JUnit kiến trúc: `verify()` phải fail build khi source lệch boundary
+## 3. Architectural JUnit: `verify()` Must Fail the Build When Source Drifts from Boundaries
 
 `src/test/java/com/example/shop/ModuleArchitectureTest.java`:
 
@@ -259,21 +259,21 @@ class ModuleArchitectureTest {
 }
 ```
 
-**Hai bất biến khác nhau:**
+**Two distinct invariants:**
 
-- `expectedThreeModulesAreDiscovered` kiểm mô hình kỳ vọng: có đúng ba modules; nếu xuất hiện module `reports` ngoài kế hoạch, đây là thay đổi cần review dù dependencies vẫn hợp lệ.
-- `architecturalDependenciesAreValid` chạy `verify()`: kiểm chu trình, API exposure và whitelist `allowedDependencies` theo cấu hình. Một import sang `inventory.internal` hoặc một cạnh `billing → inventory` phải khiến test FAIL.
+- `expectedThreeModulesAreDiscovered` verifies the expected model: exactly three modules; if an unplanned `reports` module appears, it requires review even if its dependencies are valid.
+- `architecturalDependenciesAreValid` runs `verify()`: checks cycles, API exposure, and `allowedDependencies` whitelists per configuration. An import into `inventory.internal` or a `billing → inventory` edge must make this test FAIL.
 
-Không cần `@SpringBootTest`, database hay container cho test cấu trúc. Nó phân tích bytecode/package/module model, nên chạy nhanh và báo lỗi sát nguyên nhân.
+No `@SpringBootTest`, database, or container is needed for the structural test. It analyzes bytecode/package/module models, so it runs fast and pinpoints root causes accurately.
 
-**Không viết `assertThrows(...verify())` trong test chính.** Required gate mong source **không** vi phạm, vì vậy gọi `verify()` trực tiếp trong JUnit. Khi muốn chứng minh detector hoạt động, thay đổi source trên nhánh thử và yêu cầu test chuẩn chuyển đỏ, rồi hoàn nguyên.
+**Never write `assertThrows(...verify())` in main-branch tests.** The required gate expects valid source with **zero** violations, so invoke `verify()` directly in JUnit. To prove the detector works, edit source on a test branch, verify the standard test turns red, and revert.
 
-### 3.1. Một lỗi CI phải mang đúng nguyên nhân
+### 3.1. A CI Failure Must Reflect the Right Cause
 
-Ví dụ sau Java vẫn có thể compile:
+The following still compiles in Java:
 
 ```java
-// Chỉ dùng làm negative probe rồi xóa.
+// Used only as a negative probe, then deleted.
 package com.example.shop.orders;
 
 import com.example.shop.inventory.internal.FixedStockAvailability;
@@ -283,13 +283,13 @@ class ForbiddenInventoryImplementation {
 }
 ```
 
-Field type tạo dependency thật tới `inventory.internal`, không chỉ là import không dùng. `ModuleArchitectureTest.architecturalDependenciesAreValid` phải FAIL với violation tương ứng. Nếu job chỉ fail do syntax error hoặc thiếu dependency, điều đó **không** chứng minh architectural gate có tác dụng.
+The field type creates a real dependency into `inventory.internal`, not merely an unused import. `ModuleArchitectureTest.architecturalDependenciesAreValid` must FAIL with the corresponding violation. If the job fails only due to a syntax error or missing dependency, that **does not** prove the architectural gate works.
 
-## 4. JUnit module: `@ApplicationModuleTest` và `PublishedEvents` bảo vệ hợp đồng event
+## 4. Module JUnit: `@ApplicationModuleTest` and `PublishedEvents` Protect the Event Contract
 
-Một PR có thể giữ tất cả dependencies đúng nhưng xóa `publisher.publishEvent(event)` hoặc thay `event.orderId` bằng UUID khác. Khi đó `ApplicationModules.verify()` vẫn có thể PASS. **Module event test** cần đặt một yêu cầu runtime cụ thể: khi còn đủ tồn kho, service thực sự phát `OrderPlaced` với ID, SKU và quantity của request; khi hết hàng, service không phát event.
+A PR can keep all dependencies valid while deleting `publisher.publishEvent(event)` or substituting another UUID for `event.orderId`. In that case `ApplicationModules.verify()` can still PASS. **The module event test** must enforce a concrete runtime requirement: when stock suffices, the service actually emits `OrderPlaced` with the request's ID, SKU, and quantity; when out of stock, it emits no event.
 
-### 4.1. Boot đúng module, stub đúng public API
+### 4.1. Boot Only the Target Module, Stub Only the Public API
 
 `src/test/java/com/example/shop/orders/OrdersModuleEventTest.java`:
 
@@ -367,14 +367,14 @@ class OrdersModuleEventTest {
 }
 ```
 
-**Bằng chứng kiểm được:**
+**Verifiable evidence:**
 
-- `orders` production service chạy trong module context của Spring, không phải object fixture tự tạo.
-- Stub bên ngoài module được cung cấp qua **public `inventory.StockAvailability`**, không import `inventory.internal.FixedStockAvailability`.
-- `PublishedEvents` quan sát event được Spring publish từ service thật.
-- Test thứ hai bảo vệ việc **không phát event trên đường lỗi**, điều kiện thường bị bỏ quên khi chỉ kiểm happy path.
+- The `orders` production service executes inside Spring's module context, not as a manually constructed object fixture.
+- The cross-module stub is supplied via **public `inventory.StockAvailability`**, never importing `inventory.internal.FixedStockAvailability`.
+- `PublishedEvents` observes the event published by Spring from the real service.
+- The second test protects **emitting no event on the error path**, an invariant often missed when testing only happy paths.
 
-### 4.2. Không để CI xanh dù test chỉ assert fixture do chính nó tạo
+### 4.2. Never Let CI Go Green on a Test Asserting Only Self-Created Fixtures
 
 Anti-pattern:
 
@@ -387,28 +387,28 @@ void weakEventTest() {
 }
 ```
 
-Test này có thể PASS ngay cả khi production không bao giờ publish. `OrdersModuleEventTest` phải gọi `orders.place(command)` và assert trên `PublishedEvents`, không chỉ xây một record mới rồi tự so với chính nó.
+This test can PASS even if production never publishes anything. `OrdersModuleEventTest` must invoke `orders.place(command)` and assert against `PublishedEvents`, rather than constructing a record and comparing it with itself.
 
-### 4.3. Quy mô assertion hợp lý
+### 4.3. Appropriate Assertion Strength
 
-`anySatisfy(...)` chứng minh **ít nhất một** event khớp; nó chưa chứng minh **chính xác một** event. Nếu business contract quy định không được phát duplicate, bổ sung assertion số event phù hợp API `PublishedEvents` của Spring Modulith version đang dùng hoặc một recorder đếm sự kiện độc lập.
+`anySatisfy(...)` proves **at least one** matching event; it does not yet prove **exactly one** event. If the business contract forbids duplicates, add an event-count assertion matching your Spring Modulith version's `PublishedEvents` API or an independent counting recorder.
 
-Trong ví dụ ở trên, `PublishedEvents` được cấp cho từng test method; không dùng một `static List<OrderPlaced>` chung làm recorder, tránh test order dependence khi CI chạy suite song song.
+In the example above, `PublishedEvents` is injected per test method; do not share a `static List<OrderPlaced>` as a recorder, avoiding test-order dependence when CI runs suites in parallel.
 
-### 4.4. Nếu module service có database
+### 4.4. When the Module Service Has a Database
 
-Khi `OrderManagement` về sau có `JdbcOrderRepository` và transaction:
+When `OrderManagement` later gains `JdbcOrderRepository` and transactions:
 
-- `@ApplicationModuleTest` có thể cần DataSource/Flyway/Testcontainers để boot production repository của module.
-- `PublishedEvents` vẫn chỉ chứng minh event **được publish**, không chứng minh database đã commit hoặc consumer `billing` đã xử lý.
-- Đưa một database integration test đúng engine vào CI; không thay repository bằng no-op rồi tuyên bố SQL đã được kiểm.
-- Nếu listener chạy after-commit/async, phải viết test theo transaction lifecycle và chờ effect có điều kiện, không `Thread.sleep(...)` tùy tiện.
+- `@ApplicationModuleTest` may require a DataSource/Flyway/Testcontainers to boot the module's production repository.
+- `PublishedEvents` still only proves the event **was published**, not that the database committed or the `billing` consumer processed it.
+- Add a real-engine database integration test to CI; never replace the repository with a no-op and claim SQL was tested.
+- If listeners run after-commit/async, write tests respecting transaction lifecycles and wait conditionally on effects rather than using arbitrary `Thread.sleep(...)`.
 
-**Chốt phạm vi:** `ModuleArchitectureTest` kiểm static boundaries; `OrdersModuleEventTest` kiểm runtime event behavior trong module; database/integration tests là lớp tiếp theo khi use case thực sự có DB.
+**Scope lock:** `ModuleArchitectureTest` checks static boundaries; `OrdersModuleEventTest` checks runtime module event behavior; database/integration tests form the next layer once use cases actually touch a DB.
 
-## 5. Maven Surefire: làm sao để cả hai test thật sự được khám phá?
+## 5. Maven Surefire: How to Ensure Both Tests Are Actually Discovered
 
-### 5.1. Đặt test ở `src/test/java` với tên nhận diện được
+### 5.1. Place Tests in `src/test/java` with Discoverable Names
 
 ```text
 src/test/java/
@@ -416,12 +416,12 @@ src/test/java/
   com/example/shop/orders/OrdersModuleEventTest.java
 ```
 
-Với Maven Surefire/JUnit Platform thông thường, các tên `*Test` này được phát hiện. Một file `OrdersModuleEventSpec.java` có thể không được Surefire chọn nếu không cấu hình convention; không dựa vào việc nó **biên dịch** để suy rằng đã chạy.
+With standard Maven Surefire/JUnit Platform conventions, these `*Test` names are discovered. A file named `OrdersModuleEventSpec.java` may be skipped by Surefire unless configured explicitly; never assume **compiling** means it ran.
 
-Trong `pom.xml`, phải có Spring Modulith core/test và Boot JUnit dependencies dưới BOM tương thích. Ví dụ phần dependencies liên quan:
+In `pom.xml`, include Spring Modulith core/test and Boot JUnit dependencies under a compatible BOM. Example relevant dependencies:
 
 ```xml
-<!-- Dependencies fragment, chưa phải toàn bộ pom.xml -->
+<!-- Dependencies fragment, not a full pom.xml -->
 <dependency>
     <groupId>org.springframework.modulith</groupId>
     <artifactId>spring-modulith-starter-core</artifactId>
@@ -438,11 +438,11 @@ Trong `pom.xml`, phải có Spring Modulith core/test và Boot JUnit dependencie
 </dependency>
 ```
 
-Chọn các phiên bản Spring Boot, Modulith và Surefire **tương thích theo BOM/plugin management**, không hardcode ngẫu nhiên một artifact version chỉ để hết lỗi dependency resolution.
+Pick **BOM/plugin-management compatible** Spring Boot, Modulith, and Surefire versions rather than hardcoding random artifact versions just to silence resolution errors.
 
-### 5.2. Không chấp nhận project không có test mà vẫn báo xanh
+### 5.2. Reject a Project with Zero Executed Tests Reporting Green
 
-Nếu đang dùng Spring Boot parent quản lý Surefire, có thể bật kiểm tra tối thiểu:
+If using Spring Boot parent to manage Surefire, enable a minimal guard:
 
 ```xml
 <build>
@@ -458,44 +458,44 @@ Nếu đang dùng Spring Boot parent quản lý Surefire, có thể bật kiểm
 </build>
 ```
 
-Đây là **một đoạn cấu hình bổ sung**; ghép vào `<build><plugins>` hiện có, không tạo hai block `<build>` cạnh nhau. `failIfNoTests` kiểm tình huống không có test trong module Maven; nó **không** tự chứng minh hai class cụ thể đã chạy. Bước kiểm JUnit XML ở mục 7 sẽ làm chốt thứ hai.
+This is an **additive configuration snippet**; merge it into the existing `<build><plugins>` rather than adding two adjacent `<build>` blocks. `failIfNoTests` catches a Maven module with zero tests; it **does not** by itself prove both specific classes ran. The JUnit XML verification step in section 7 closes that gap.
 
-### 5.3. Chạy một test, hai test và toàn suite
+### 5.3. Running One Test, Two Tests, and the Full Suite
 
 ```bash
-# Chạy structural verification trước để báo lỗi architecture rõ.
+# Run structural verification first to report architecture violations clearly.
 ./mvnw -B -ntp -Dtest=ModuleArchitectureTest test
 
-# Chạy module behavior, gồm cả nhánh thành công và hết hàng.
+# Run module behavior, including both success and out-of-stock branches.
 ./mvnw -B -ntp -Dtest=OrdersModuleEventTest test
 
-# Chạy mọi test được nối vào lifecycle và các verify goals.
+# Run all tests wired into the lifecycle and verify goals.
 ./mvnw -B -ntp verify
 ```
 
-Sau từng lệnh, xem report Surefire trong `target/surefire-reports`. `-Dtest=...` yêu cầu test cụ thể; khi class không tồn tại hoặc không được tìm thấy, command phải trả lỗi theo cấu hình Surefire thông thường. Không thêm `-Dsurefire.failIfNoSpecifiedTests=false` để bỏ qua lỗi đó.
+After each command, inspect Surefire reports in `target/surefire-reports`. `-Dtest=...` requests specific tests; if a class does not exist or is not found, the command must fail under normal Surefire rules. Never pass `-Dsurefire.failIfNoSpecifiedTests=false` to suppress that error.
 
-### 5.4. Đừng bỏ sót các integration test đặt tên `*IT`
+### 5.4. Do Not Miss Integration Tests Named `*IT`
 
-Maven `verify` không tự động chạy mọi class tên `*IT` nếu Failsafe không được cấu hình chạy trong các phases thích hợp. Khi dự án có PostgreSQL/Testcontainers integration tests, chọn một convention rõ:
+Maven `verify` does not automatically run `*IT` classes unless Failsafe is configured to execute in the proper phases. When a project adds PostgreSQL/Testcontainers integration tests, pick one clear convention:
 
-- Hoặc đặt trong `src/test/java` với tên `*Test` để Surefire chạy qua task đang dùng.
-- Hoặc dùng `*IT` + Maven Failsafe `integration-test`/`verify` executions, đồng thời buộc CI kiểm reports của nhóm đó.
+- Either keep them under `src/test/java` named `*Test` so Surefire runs them via the active task.
+- Or use `*IT` + Maven Failsafe `integration-test`/`verify` executions while making CI check that group's reports as well.
 
-Không “đẩy” database test sang task khác rồi quên nối nó vào required CI gate. Đối với hai class chính của bài, chỉ cần Surefire/JUnit Platform như trên.
+Never "move" database tests to another task and forget to wire it into the required CI gate. For this lesson's two primary classes, Surefire/JUnit Platform as above suffices.
 
-## 6. Gradle tương đương: dùng `check` đúng task graph, không chỉ chạy compile
+## 6. Gradle Equivalent: Using `check` with the Right Task Graph, Not Just Compile
 
-Nếu dự án dùng Gradle thay Maven, chọn **một** pipeline phù hợp. Với Java/Spring Boot Gradle project có test dependencies, cấu hình JUnit Platform:
+If your project uses Gradle instead of Maven, pick **one** appropriate pipeline. For a Java/Spring Boot Gradle project with test dependencies, configure JUnit Platform:
 
 ```groovy
-// build.gradle, ghép vào cấu hình build hiện có.
+// build.gradle, merge into existing build configuration.
 tasks.withType(Test).configureEach {
     useJUnitPlatform()
 }
 ```
 
-Với Java plugin, task `check` thông thường phụ thuộc task `test`. Có thể chạy các phép kiểm theo thứ tự:
+With the Java plugin, the `check` task normally depends on `test`. You can run checks in order:
 
 ```bash
 ./gradlew --no-daemon test --tests 'com.example.shop.ModuleArchitectureTest'
@@ -503,34 +503,34 @@ Với Java plugin, task `check` thông thường phụ thuộc task `test`. Có 
 ./gradlew --no-daemon check
 ```
 
-**Hai sai sót cần tránh:**
+**Two mistakes to avoid:**
 
-1. Chạy `./gradlew classes` hoặc `./gradlew assemble` rồi xem đó là architectural gate. Các task build artifacts này không thay thế JUnit test execution.
-2. Tạo custom `integrationTest` task nhưng không nối `check.dependsOn(integrationTest)` hoặc không thêm một CI required job tương ứng. Khi đó `check` xanh không bảo đảm integration tests đã chạy.
+1. Running `./gradlew classes` or `./gradlew assemble` and treating it as an architectural gate. Artifact-building tasks do not replace JUnit test execution.
+2. Creating a custom `integrationTest` task without wiring `check.dependsOn(integrationTest)` or adding a corresponding required CI job. A green `check` would not guarantee integration tests ran.
 
-Nếu cấu hình task riêng cho architecture/module tests, cần đặt `testClassesDirs`, `classpath`, `useJUnitPlatform()` và filter đúng, rồi nối vào `check`; kiểm report mỗi task. Không cần tách task chỉ để tăng số jobs CI nếu bộ test nhỏ, bởi `test` mặc định đã chạy hai lớp.
+When configuring a dedicated task for architecture/module tests, set `testClassesDirs`, `classpath`, `useJUnitPlatform()`, and filters accurately, then wire it into `check` and verify each task's report. There is no need to split tasks just to inflate CI job counts on a small suite, since default `test` already runs both classes.
 
-## 7. GitHub Actions: hai test trở thành một required quality gate
+## 7. GitHub Actions: Turning Two Tests into One Required Quality Gate
 
-Một workflow tốt cho bài này phải có cả **đường chạy** và **đường thất bại**:
+A solid workflow for this lesson must cover both **execution paths** and **failure paths**:
 
 ```mermaid
 flowchart TD
-    PR["Pull request"] --> COM["Compile và test discovery"]
+    PR["Pull request"] --> COM["Compile and test discovery"]
     COM --> ARCH["ApplicationModules.verify()"]
-    ARCH -->|"Vi phạm dependency/cycle"| RED["Required CI job FAIL"]
+    ARCH -->|"Dependency/cycle violation"| RED["Required CI job FAIL"]
     ARCH --> MOD["@ApplicationModuleTest + PublishedEvents"]
-    MOD -->|"Không publish/sai event"| RED
+    MOD -->|"Missing/wrong event"| RED
     MOD --> ALL["Full Maven verify"]
     ALL -->|"Test/lifecycle FAIL"| RED
-    ALL --> REPORT["Kiểm JUnit XML: 2 suites executed"]
-    REPORT -->|"Thiếu/skipped"| RED
+    ALL --> REPORT["Check JUnit XML: 2 suites executed"]
+    REPORT -->|"Missing/skipped"| RED
     REPORT --> GREEN["Required CI job PASS"]
 ```
 
-### 7.1. Workflow hoàn chỉnh cho Maven project một module
+### 7.1. Complete Workflow for a Single-Module Maven Project
 
-Trong **project người học**, tạo `.github/workflows/modulith-gate.yml`:
+In **the learner's project**, create `.github/workflows/modulith-gate.yml`:
 
 ```yaml
 name: modulith-gate
@@ -592,60 +592,60 @@ jobs:
           done
 ```
 
-**Những điều workflow này làm rõ:**
+**What this workflow makes explicit:**
 
-1. Hai JUnit classes có **bước chạy riêng**, nên lỗi architectural không lẫn với lỗi event behavior.
-2. `./mvnw verify` chạy full test lifecycle theo cấu hình POM, không chỉ hai test được liệt kê.
-3. Bước cuối yêu cầu JUnit XML của **từng class bắt buộc** phải tồn tại, chứa số tests khác 0, không có failures/errors/skipped.
-4. Mỗi `run` trả exit code không 0 sẽ làm job FAIL; không dùng `continue-on-error` hoặc `|| true`.
+1. Both JUnit classes have **dedicated steps**, so architectural failures are never mixed up with event behavior failures.
+2. `./mvnw verify` runs the full test lifecycle configured in the POM, not only the two listed tests.
+3. The final step requires JUnit XML reports for **each mandatory class** to exist, contain a non-zero test count, and report zero failures/errors/skipped.
+4. Any `run` exiting non-zero fails the job; never use `continue-on-error` or `|| true`.
 
-Ví dụ dùng format XML phổ biến của Maven Surefire, nơi root test suite có attributes `tests`, `failures`, `errors`, `skipped`. Nếu version Surefire/reporter xuất format khác, sửa đoạn kiểm bằng XML parser và xác nhận bằng một report thực — **không bỏ kiểm suite presence**. Với multi-module Maven build, đổi report path sang submodule chứa tests; không suy mọi XML nằm ở `target/` root.
+The example uses Maven Surefire's standard XML format, where the root test suite carries attributes `tests`, `failures`, `errors`, and `skipped`. If your Surefire/reporter version emits a different format, adapt the check using an XML parser and verify against an actual report — **never drop suite-presence verification**. For multi-module Maven builds, point report paths to the submodule containing the tests rather than assuming every XML sits under root `target/`.
 
-### 7.2. Vì sao không dùng một bước `mvn package -DskipTests`?
+### 7.2. Why Not Run a Single `mvn package -DskipTests` Step?
 
-`compile` và `package` có thể thành công ngay cả khi code:
+`compile` and `package` can succeed even when code:
 
-- Tham chiếu kiểu `public` nằm ở `inventory.internal`.
-- Có cycle ở application module level.
-- Không còn `publisher.publishEvent(event)`.
+- References a `public` type inside `inventory.internal`.
+- Contains a cycle at the application module level.
+- No longer calls `publisher.publishEvent(event)`.
 
-Vì Java compiler không thể thay thế Spring Modulith verification/behavior assertions, job CI phải thực thi JUnit tests thật. Không lách required check bằng cách chạy lệnh `-DskipTests` hoặc `-x test`.
+Because the Java compiler cannot replace Spring Modulith verification or behavioral assertions, CI jobs must execute real JUnit tests. Never bypass a required check using `-DskipTests` or `-x test`.
 
-### 7.3. Cấu hình nhánh bảo vệ
+### 7.3. Configuring Branch Protection
 
-Trong branch protection/ruleset, đặt status check **`modulith-gate / verify`** (tên hiển thị thực tế của workflow/job theo repository) làm *required* trước khi merge. Không chỉ thêm file YAML rồi giả định mọi PR đã bị chặn: người có quyền merge có thể vượt qua nếu policy chưa yêu cầu check.
+In branch protection/rulesets, mark status check **`modulith-gate / verify`** (the exact displayed workflow/job name in your repository) as *required* before merging. Do not merely add the YAML file and assume PRs are blocked: users with merge privileges can bypass it unless policy enforces the check.
 
-Khi tổ chức có queue/merge groups, bổ sung triggers tương ứng để required status luôn được sinh cho commit đang merge; không cấu hình required check chỉ hoạt động ở một số nhánh rồi bỏ sót PR khác.
+When an organization uses merge queues/merge groups, add the corresponding triggers so required statuses are always generated for the commit being merged; never configure required checks on only select branches while leaving other PRs unprotected.
 
-### 7.4. Chọn phiên bản GitHub Actions và môi trường runner
+### 7.4. Choosing GitHub Actions Versions and Runner Environments
 
-Các phiên bản actions ở trên là ví dụ dễ đọc; trong hệ thống có security policy, pin action tới revision được phép và cập nhật theo tổ chức. Runner phải có Java 21 và khả năng chạy Maven Wrapper. Nếu `./mvnw` không có executable bit trên Linux, sửa quyền trong repository **một lần** rồi commit, không đổi workflow thành bỏ bước test.
+The action versions above are readable examples; in systems with security policies, pin actions to approved revisions and keep them updated per organizational standards. The runner must have Java 21 and be able to invoke the Maven Wrapper. If `./mvnw` lacks the executable bit on Linux, commit the executable permission **once** rather than modifying the workflow to skip tests.
 
-Nếu module test vẫn còn gọi database/broker thật, runner cũng phải có infrastructure tương ứng. Trong mini project hiện tại, module event test dùng stub `StockAvailability` và không đòi Docker.
+If module tests still call a real database/broker, the runner must also provide that infrastructure. In the current mini project, the module event test uses a `StockAvailability` stub and does not require Docker.
 
-### 7.5. Test reports là artifacts có thể chứa dữ liệu nhạy cảm
+### 7.5. Test Reports Are Artifacts That Can Contain Sensitive Data
 
-JUnit XML có thể chứa exception message, assertion diff và captured logs. Chỉ dùng synthetic fixtures, không in token/PII thật vào failure messages. Nếu cần upload XML làm artifacts cho review, kiểm quyền truy cập, retention và dữ liệu cần redaction; không tự động upload toàn bộ `target/` rồi mặc định mọi thứ an toàn.
+JUnit XML can contain exception messages, assertion diffs, and captured logs. Use only synthetic fixtures and never print real tokens/PII into failure messages. When uploading XMLs as artifacts for review, audit access permissions, retention, and redaction requirements; never blindly upload the entire `target/` directory assuming everything is safe.
 
-## 8. Negative probes: chứng minh CI **đỏ đúng lý do**
+## 8. Negative Probes: Proving CI Turns **Red for the Right Reason**
 
-Không chỉ chụp màn hình job xanh. Trên **nhánh tạm**, thực hiện ba phép thử dưới đây, mỗi lần chỉ thay đổi một điều và khôi phục ngay sau khi xem kết quả.
+Do not just screenshot a green job. On a **temporary branch**, run the three probes below, changing one thing at a time and reverting immediately after observing the result.
 
-### 8.1. Probe A — truy cập `inventory.internal`
+### 8.1. Probe A — Accessing `inventory.internal`
 
-Tạo class `ForbiddenInventoryImplementation` đã minh họa ở mục 3 trong production `orders`. Chạy:
+Create the `ForbiddenInventoryImplementation` class shown in section 3 inside production `orders`. Run:
 
 ```bash
 ./mvnw -B -ntp -Dtest=ModuleArchitectureTest test
 ```
 
-**Kỳ vọng:** Java compile có thể PASS, `architecturalDependenciesAreValid` FAIL do reference `orders → inventory.internal.FixedStockAvailability`. Trên pull request, bước `Verify module boundaries` phải chuyển đỏ và chặn toàn job.
+**Expected:** Java compiles, while `architecturalDependenciesAreValid` FAILs due to the reference `orders → inventory.internal.FixedStockAvailability`. On a pull request, `Verify module boundaries` must turn red and block the entire job.
 
-Đừng thêm chỉ một `import` không được sử dụng: compiler có thể không giữ nó như một bytecode dependency. Dùng field type/reference thật.
+Do not add only an unused `import`: the compiler may omit it as a bytecode dependency. Use an actual field type or code reference.
 
-### 8.2. Probe B — dependency ngoài whitelist nhưng không có cycle
+### 8.2. Probe B — Non-Cyclic Dependency Outside the Whitelist
 
-Tạo tạm một class trong `billing.internal` tham chiếu `inventory.StockAvailability`:
+Temporarily create a class in `billing.internal` referencing `inventory.StockAvailability`:
 
 ```java
 package com.example.shop.billing.internal;
@@ -657,251 +657,251 @@ class ForbiddenDirectInventoryQuery {
 }
 ```
 
-`billing → inventory` không tự tạo chu trình trong đồ thị `billing → orders → inventory`, nhưng `billing/package-info.java` chỉ cho phép `orders`. `verify()` phải FAIL theo whitelist. Nếu test vẫn PASS, kiểm annotation `allowedDependencies` có được đặt đúng package-info và source class có nằm trong module dự kiến không.
+`billing → inventory` does not itself create a cycle in `billing → orders → inventory`, yet `billing/package-info.java` allows only `orders`. `verify()` must FAIL per the whitelist. If the test still PASSes, check whether `allowedDependencies` is on the right `package-info` and whether the source class sits inside the expected module.
 
-### 8.3. Probe C — bỏ publication dù kiến trúc vẫn đúng
+### 8.3. Probe C — Omitting Publication While Architecture Remains Valid
 
-Trong `OrderManagement.place`, tạm bỏ:
+In `OrderManagement.place`, temporarily remove:
 
 ```java
 publisher.publishEvent(event);
 ```
 
-**Kỳ vọng:** `ModuleArchitectureTest` vẫn có thể PASS, bởi static dependency graph không đổi. `OrdersModuleEventTest.publishesExpectedOrderPlaced` phải FAIL vì `PublishedEvents` không quan sát event cần thiết. Job `Verify module event contract` chuyển đỏ.
+**Expected:** `ModuleArchitectureTest` can still PASS because the static dependency graph is unchanged. `OrdersModuleEventTest.publishesExpectedOrderPlaced` must FAIL because `PublishedEvents` observes no matching event. The `Verify module event contract` step turns red.
 
-Một biến thể khác: tạo event với `UUID.randomUUID()` mới ở vị trí `orderId`. `PublishedEvents` có thể vẫn thấy `OrderPlaced`, nhưng field assertions sẽ FAIL. Vì vậy test không chỉ kiểm “có event” mà còn kiểm **payload**.
+Another variant: construct the event with a new `UUID.randomUUID()` in the `orderId` slot. `PublishedEvents` still sees an `OrderPlaced`, yet field assertions FAIL. That is why tests must assert **payload**, not merely "event present."
 
-### 8.4. Đọc negative probe theo ma trận
+### 8.4. Reading Negative Probes via a Matrix
 
-| Source state | Structural test | Module behavior test | CI required job |
+| Source State | Structural Test | Module Behavior Test | CI Required Job |
 | --- | --- | --- | --- |
-| Code đúng | PASS | PASS | PASS nếu full suite cũng xanh |
-| `orders → inventory.internal` | **FAIL** | Có thể PASS | **FAIL** |
-| `billing → inventory` ngoài whitelist | **FAIL** | Có thể PASS | **FAIL** |
-| Bỏ publish event | Có thể PASS | **FAIL** | **FAIL** |
-| Không khám phá hai class test | Không có bằng chứng | Không có bằng chứng | **FAIL** ở lệnh chọn test/report check |
+| Valid code | PASS | PASS | PASS if full suite also green |
+| `orders → inventory.internal` | **FAIL** | May PASS | **FAIL** |
+| `billing → inventory` outside whitelist | **FAIL** | May PASS | **FAIL** |
+| Omit event publish | May PASS | **FAIL** | **FAIL** |
+| Neither test class discovered | No evidence | No evidence | **FAIL** on test-selection / report check |
 
-**Điều kiện nghiệm thu của probe:** phải biết test nào FAIL, vì sao, exit code của CI là nonzero và code vi phạm đã được hoàn nguyên. Một lỗi không liên quan (ví dụ thiếu Maven dependency hoặc sai syntax Java) không chứng minh gate architectural/event hoạt động.
+**Probe acceptance criteria:** you must know which test FAILed, why, that CI exited non-zero, and that the violating code was reverted. An unrelated error (such as a missing Maven dependency or Java syntax error) does not prove the architecture/event gates work.
 
-### 8.5. Không thay test chuẩn để mong nó PASS khi source sai
+### 8.5. Never Alter Standard Tests to Expect PASS on Broken Source
 
-Không sửa `ModuleArchitectureTest` thành `assertThrows(...verify())` hoặc sửa `OrdersModuleEventTest` thành `assertThat(published...).isEmpty()` trên nhánh chính chỉ để âm tính “đã chạy thành công”. Trong quality gate thực, **source sai phải khiến test chuẩn FAIL**. Negative probe dùng branch hoặc commit tạm rồi revert, không đổi định nghĩa đúng–sai của test.
+Never rewrite `ModuleArchitectureTest` to `assertThrows(...verify())` or `OrdersModuleEventTest` to `assertThat(published...).isEmpty()` on the main branch just to claim negative tests "passed." In a real quality gate, **broken source must make standard tests FAIL**. Negative probes use temporary branches or commits that are reverted, without flipping the pass/fail meaning of standard tests.
 
-## 9. Khi có database/integration tests: nối chúng vào CI mà không che hai gate chính
+## 9. When Database/Integration Tests Exist: Wiring Them into CI Without Masking the Two Core Gates
 
-Ứng dụng thực tế có thể thêm `orders.internal.JdbcOrderStore`, bảng `placed_orders`, `billing_receipts` và after-commit event handlers. Hai test ở mục 3–4 vẫn cần giữ, nhưng chúng **không** chứng minh transaction/SQL đầy đủ.
+A real application may add `orders.internal.JdbcOrderStore`, `placed_orders`, `billing_receipts`, and after-commit event handlers. The two tests in sections 3–4 must stay, yet they **do not** fully verify transactions or SQL.
 
-### 9.1. Ba tầng CI phải được đặt tên rõ
+### 9.1. Three CI Tiers Must Have Clear Names
 
-| Tầng | Test đại diện | Runtime cần | Rủi ro bị phát hiện |
+| Tier | Representative Test | Required Runtime | Risks Caught |
 | --- | --- | --- | --- |
-| Structural | `ModuleArchitectureTest` | Không cần Spring context/DB | Module cycles, non-public API, whitelist |
-| Module | `OrdersModuleEventTest` | Module context + public port stub | Thiếu/sai `OrderPlaced` |
-| Database/integration | `ShopDatabasePostgresTest` nếu dự án đã có | PostgreSQL Testcontainers/Flyway | SQL, constraints, rollback, listener side effect |
+| Structural | `ModuleArchitectureTest` | No Spring context/DB needed | Module cycles, non-public APIs, whitelists |
+| Module | `OrdersModuleEventTest` | Module context + public port stub | Missing/wrong `OrderPlaced` |
+| Database/integration | `ShopDatabasePostgresTest` if present in project | PostgreSQL Testcontainers/Flyway | SQL, constraints, rollbacks, listener side effects |
 
-Không đưa `PostgresTestConfig` vào structural test. Nó chỉ làm test chậm và biến lỗi Docker thành nhiễu khi kiểm module boundary.
+Do not import `PostgresTestConfig` into structural tests. It only slows them down and turns Docker errors into noise when checking module boundaries.
 
-### 9.2. Nếu dùng Maven Failsafe cho `*IT`
+### 9.2. If Using Maven Failsafe for `*IT`
 
-Khi chuyển DB tests sang `*IT`, phải cấu hình Failsafe chạy `integration-test`/`verify` và đọc `target/failsafe-reports`. Dùng `./mvnw verify` **chỉ sau khi** task graph đã được xác nhận có chạy DB integration tests; test class nằm trong source chưa đủ.
+When moving DB tests to `*IT`, configure Failsafe to run `integration-test`/`verify` and inspect `target/failsafe-reports`. Rely on `./mvnw verify` **only after** confirming the task graph executes DB integration tests; having the test class in source is not enough.
 
-Với Gradle, nếu có `integrationTest` task riêng:
+With Gradle, if you have a separate `integrationTest` task:
 
 ```groovy
-// Ghép khi project đã khai báo task integrationTest.
+// Merge once the project declares an integrationTest task.
 tasks.named('check') {
     dependsOn tasks.named('integrationTest')
 }
 ```
 
-Đoạn trên không tự tạo task `integrationTest`. Nếu chưa có task, thiết lập source set, JUnit Platform, test runtime classpath và report trước; hoặc giữ DB tests trong task `test` tiêu chuẩn.
+The snippet above does not create the `integrationTest` task automatically. If none exists yet, configure its source set, JUnit Platform, test runtime classpath, and reports first — or keep DB tests in the standard `test` task.
 
-### 9.3. CI với Testcontainers
+### 9.3. CI with Testcontainers
 
-Runner cho integration tests cần Docker hoặc container runtime được hỗ trợ, quyền pull PostgreSQL image và cấu hình `@ServiceConnection`/DataSource trỏ vào container. Thiếu container runtime phải làm DB required gate **FAIL rõ ràng**, không tự chuyển về H2 mà vẫn gắn nhãn PostgreSQL integration PASS.
+Runners for integration tests need Docker or a supported container runtime, permissions to pull PostgreSQL images, and `@ServiceConnection`/DataSource configured to target the container. Missing a container runtime must make the DB required gate **FAIL loudly**, never silently falling back to H2 while still labeling PostgreSQL integration PASS.
 
-Không xóa trách nhiệm đó bằng cách mock tất cả repositories trong `@SpringBootTest`, rồi tuyên bố SQL/commit đã được kiểm. Nếu test cần database thật, giữ một suite riêng có report và status bắt buộc.
+Never shirk that responsibility by mocking all repositories inside `@SpringBootTest` and claiming SQL/commits were verified. When tests require a real database, keep a dedicated suite with mandatory reporting and status checks.
 
-### 9.4. CI song song và dữ liệu kiểm thử
+### 9.4. Parallel CI and Test Data
 
-Test execution order trên CI không phải hợp đồng. Mỗi scenario dùng ID riêng, không chia sẻ mutable static fixture, tránh cleanup `DELETE` toàn bảng giữa các tests song song. Với `@ApplicationModuleTest`, Spring context cache và singleton test stubs có thể được tái sử dụng; ưu tiên stateless stub như `InventoryStub` trong bài.
+Test execution order in CI is never a contract. Each scenario uses unique IDs, avoids mutable shared static fixtures, and avoids whole-table `DELETE` cleanup across parallel tests. With `@ApplicationModuleTest`, Spring context caches and singleton test stubs may be reused; prefer stateless stubs like `InventoryStub` in this lesson.
 
-Khi event processing bất đồng bộ, thay assertion “receipt có ngay” bằng chờ một điều kiện cụ thể theo `eventId` với timeout và cleanup, không ngủ cố định `Thread.sleep(2000)` rồi suy từ timing.
+When event processing is asynchronous, replace "receipt exists immediately" assertions with bounded conditional waits by `eventId` and proper cleanup, rather than fixed `Thread.sleep(2000)` guesses.
 
-**Kết luận phạm vi:** CI chỉ có ý nghĩa khi phân biệt tên và bằng chứng của từng gate. `verify()`, `PublishedEvents` và DB integration là ba lớp bổ sung nhau, không có lớp nào thay thế hoàn toàn hai lớp còn lại.
+**Scope conclusion:** CI only has meaning when each gate's name and evidence remain distinct. `verify()`, `PublishedEvents`, and DB integration are three complementary layers — none fully replaces the other two.
 
-## 10. Chẩn đoán CI đỏ, CI xanh giả và khác biệt local–runner
+## 10. Diagnosing Red CI, False-Green CI, and Local–Runner Differences
 
-Khi CI lỗi, hãy phân loại **mục nào thực thi và thất bại**, không sửa dữ liệu hoặc nới kiến trúc theo phản xạ. Một lỗi từ `verify()` có hướng xử lý khác hẳn lỗi Spring module context không tìm thấy bean hoặc report không có test.
+When CI fails, classify **which step ran and failed** rather than reflexively tweaking data or loosening architecture. A `verify()` failure demands a completely different fix than a Spring module context missing a bean or a report missing tests.
 
-### 10.1. Bảng điều tra theo nơi lỗi xuất hiện
+### 10.1. Investigation Table by Failure Stage
 
-| Bước | Triệu chứng | Kiểm trước | Hướng sửa đúng |
+| Step | Symptom | Check First | Proper Fix |
 | --- | --- | --- | --- |
-| Compile | `cannot find symbol` với `OrderPlaced` | Package/public API đã đổi? | Sửa đúng imports, không mở `internal` |
-| Structural | Violation `orders → inventory.internal` | Class nào giữ reference thực? | Dùng public `StockAvailability` |
-| Structural | Cycle `orders ↔ billing` | `orders` có inject concrete consumer? | Loại dependency ngược, dùng event contract |
-| Structural | `billing → inventory` ngoài whitelist | `billing/package-info.java` | Bỏ direct dependency, không mở rộng allowedDependencies tùy tiện |
-| Model count | Xuất hiện module thứ tư | Có package con trực tiếp ngoài thiết kế? | Review mô hình, cập nhật policy nếu thay đổi hợp lệ |
-| Module bootstrap | `No qualifying bean of type StockAvailability` | Standalone scope không load `inventory` | Import test stub qua public interface |
-| Module bootstrap | Có hai bean `StockAvailability` | Đang boot dependent modules + test stub? | Điều chỉnh bootstrap/replacement theo version |
-| Event test | Không có `OrderPlaced` | `publishEvent` có được gọi? | Sửa production event path, không assert fixture tự tạo |
-| Event test | `orderId`/quantity sai | Service map từ command thế nào? | Sửa mapping, giữ independent expected values |
-| Maven runner | `No tests were executed` | Class tên `*Test`? JUnit/Surefire discovery? | Sửa naming, plugin config, source set |
-| Gradle runner | Task `NO-SOURCE`/`SKIPPED` | `check` có nối `test`/custom task? | Sửa task graph/filters |
-| GHA runner | `./mvnw: Permission denied` | Wrapper executable bit trên Linux? | Commit quyền execute, không skip command |
-| XML gate | Không có `TEST-...xml` | Test class đã chạy? Report path đúng? | Sửa report path sau khi xác minh executed tests |
-| Testcontainers | Không tìm được Docker | Runner có container runtime? | Cấp runtime hoặc dùng runner phù hợp; không H2 fallback |
+| Compile | `cannot find symbol` for `OrderPlaced` | Did package/public API change? | Fix imports properly; do not expose `internal` |
+| Structural | `orders → inventory.internal` violation | Which class holds the real reference? | Use public `StockAvailability` |
+| Structural | `orders ↔ billing` cycle | Does `orders` inject concrete consumer? | Remove reverse dependency; use event contract |
+| Structural | `billing → inventory` outside whitelist | `billing/package-info.java` | Remove direct dependency; do not widen `allowedDependencies` carelessly |
+| Model count | Fourth module appears | Unintended direct subpackage? | Review model; update policy if change is valid |
+| Module bootstrap | `No qualifying bean of type StockAvailability` | Standalone scope excludes `inventory` | Import test stub via public interface |
+| Module bootstrap | Two `StockAvailability` beans | Booting dependent modules + test stub? | Adjust bootstrap/replacement per version |
+| Event test | Missing `OrderPlaced` | Is `publishEvent` called? | Fix production event path; do not assert self-built fixtures |
+| Event test | Wrong `orderId`/quantity | How does service map from command? | Fix mapping; keep independent expected values |
+| Maven runner | `No tests were executed` | Class named `*Test`? JUnit/Surefire discovery? | Fix naming, plugin config, source sets |
+| Gradle runner | Task `NO-SOURCE`/`SKIPPED` | Does `check` wire `test`/custom task? | Fix task graph/filters |
+| GHA runner | `./mvnw: Permission denied` | Wrapper executable bit on Linux? | Commit executable permission; never skip commands |
+| XML gate | Missing `TEST-...xml` | Did test class run? Report path right? | Fix report path after confirming executed tests |
+| Testcontainers | Cannot find Docker | Does runner have container runtime? | Provide runtime or appropriate runner; no H2 fallback |
 
-### 10.2. Ưu tiên tìm “lỗi đầu tiên đúng tầng”
+### 10.2. Prioritizing the "First Failure at the Right Layer"
 
-Một workflow có ba bước riêng giúp xác định tầng lỗi:
+A three-step workflow pinpoints the failing layer:
 
 ```text
 Verify module boundaries          FAIL
 Verify module event contract      NOT RUN
 Run full build verification       NOT RUN
 
-=> Bắt đầu từ ApplicationModules.verify().
+=> Start with ApplicationModules.verify().
 
 Verify module boundaries          PASS
 Verify module event contract      FAIL
 Run full build verification       NOT RUN
 
-=> Bắt đầu từ @ApplicationModuleTest,
-   StockAvailability stub và PublishedEvents assertions.
+=> Start with @ApplicationModuleTest,
+   StockAvailability stub, and PublishedEvents assertions.
 
 Verify module boundaries          PASS
 Verify module event contract      PASS
 Run full build verification       FAIL
 
-=> Kiểm các tests/lifecycle khác trong build,
-   có thể là database/integration hoặc packaging.
+=> Check other tests/lifecycle phases in the build,
+   such as database/integration or packaging.
 ```
 
-Nếu bước report check FAIL nhưng ba bước trước đều PASS, có thể đang dùng path/file naming XML khác hoặc reporter không xuất thuộc tính như giả định. Cần xem **tên file report thực sự được sinh**, số test và số skipped; sửa kiểm chứng để phản ánh đúng format, không tắt report presence check.
+If the report check FAILs even though all three preceding steps PASSed, you may be using a different XML path/filename or a reporter emitting different attributes than assumed. Inspect **the actual generated report filenames**, test counts, and skipped counts; update the check to match the real format rather than turning off report-presence checks.
 
-### 10.3. CI xanh giả có thể đến từ đâu?
+### 10.3. Where Can False-Green CI Come From?
 
-Các lỗi thường khiến một repository “có test” nhưng pipeline không kiểm:
+Common mistakes allowing a repository "with tests" to pass CI unchecked:
 
-- CI chỉ chạy `compile`/`assemble`; không có test runner.
-- Maven có `-DskipTests` hoặc Surefire `<skipTests>true</skipTests>` trong active profile.
-- Gradle `-x test` hoặc task `test.enabled = false`.
-- Một test bị `@Disabled`, bị exclude theo filter/tag hoặc không có trong source set của job.
-- Custom `integrationTest` task không nằm dưới `check`.
-- CI dùng `continue-on-error: true` hoặc shell `|| true` nên exit code đỏ không chặn merge.
-- Có JUnit XML cũ trong artifact/cache và script kiểm file tồn tại thay vì run mới.
-- Branch protection không buộc job kiểm tra kiến trúc là required.
+- CI runs only `compile`/`assemble` without a test runner.
+- Maven passes `-DskipTests` or Surefire `<skipTests>true</skipTests>` in an active profile.
+- Gradle passes `-x test` or sets `test.enabled = false`.
+- A test is `@Disabled`, excluded by filter/tag, or outside the job's source set.
+- A custom `integrationTest` task is not wired beneath `check`.
+- CI sets `continue-on-error: true` or shell `|| true` so red exit codes do not block merges.
+- Stale JUnit XML remains in artifacts/cache and the script checks file existence rather than the current run.
+- Branch protection does not mark the architecture-checking job as required.
 
-Trong workflow đề xuất, checkout sạch và **chạy riêng từng class** trước khi đọc report giúp giảm nguy cơ “sáng tạo cảm giác xanh” từ một suite bị bỏ sót. Khi project chia thành nhiều Maven modules, dùng paths tương ứng với modules; đừng để script trỏ nhầm report của module khác.
+In the proposed workflow, clean checkouts and **running each class explicitly** before checking reports reduce the risk of a "false green" from an omitted suite. In multi-module Maven builds, point paths to each module's own `target/` rather than accidentally checking another module's report.
 
-### 10.4. Lỗi môi trường không phải lý do bỏ gate
+### 10.4. Environment Differences Are Not a Reason to Drop Gates
 
-Nếu local PASS nhưng CI FAIL do Java version khác, Maven plugin drift, container registry hoặc khác biệt timezone, cần **khóa/chỉnh môi trường** thay vì disable test. Với architecture tests, kiểm JDK, compiled classes và BOM/Modulith versions; với module tests, kiểm Spring test configuration và bean scope. Với database tests, kiểm PostgreSQL image/driver/migrations và Docker runtime.
+If local runs PASS while CI FAILs due to different Java versions, Maven plugin drift, container registries, or timezones, **lock down/align the environment** rather than disabling tests. For architecture tests, check JDK, compiled classes, and BOM/Modulith versions; for module tests, check Spring test configuration and bean scopes. For database tests, check PostgreSQL images/drivers/migrations and Docker runtime.
 
-Test có fixed Clock/test-local IDs, không phụ thuộc thứ tự và không gọi external services thật sẽ dễ tái lập hơn khi chạy song song. Dữ liệu nhạy cảm và secrets thật không nên xuất hiện trong fixtures hoặc CI failure logs.
+Tests using a fixed `Clock`, test-local IDs, no order dependencies, and no calls to real external services reproduce reliably in parallel runs. Sensitive data and real secrets must never appear in fixtures or CI failure logs.
 
-### 10.5. Khi nào thay đổi policy thay vì sửa import?
+### 10.5. When Should You Update Policy Instead of Fixing Imports?
 
-Một architectural test đỏ **có thể** phản ánh quyết định thiết kế mới hợp lệ, ví dụ team đã review bổ sung module `reports` hoặc thêm một public named interface. Khi đó cập nhật diagram, package-info policy và expected modules **cùng PR**. Nhưng không được mở `allowedDependencies` thành không giới hạn chỉ vì một unit test đang cần repository nội bộ; hãy tạo/đi qua API chính thức.
+A red architecture test **may** reflect a valid new design decision — for example, the team reviewed adding a `reports` module or a new public named interface. In that case, update the diagram, `package-info` policy, and expected modules **in the same PR**. Never widen `allowedDependencies` indefinitely just because a unit test wants an internal repository; create and go through a proper official API.
 
-## 11. Bài thực hành cuối, checklist CI và câu hỏi tự kiểm tra
+## 11. Final Practice Exercises, CI Checklist, and Self-Check Questions
 
-### Bài A — Xác nhận baseline
+### Exercise A — Confirming the Baseline
 
-1. Bố trí source theo ba module ở mục 2.
-2. Viết `ModuleArchitectureTest` với hai JUnit methods: kiểm đúng ba modules và chạy `verify()`.
-3. Viết `OrdersModuleEventTest` với `@ApplicationModuleTest` và `PublishedEvents`, một happy case và một out-of-stock case.
-4. Chạy lần lượt từng test class bằng Maven `-Dtest=...` hoặc Gradle `--tests`.
-5. Ghi lại số tests thực thi và vị trí report XML.
+1. Lay out the three-module source structure from section 2.
+2. Write `ModuleArchitectureTest` with two JUnit methods: confirming exactly three modules and running `verify()`.
+3. Write `OrdersModuleEventTest` with `@ApplicationModuleTest` and `PublishedEvents`, covering one happy path and one out-of-stock case.
+4. Run each test class individually via Maven `-Dtest=...` or Gradle `--tests`.
+5. Record the executed test counts and XML report locations.
 
-**Kết quả mong đợi:** Bốn JUnit methods của hai classes có tên rõ đều PASS; architectural test không cần Spring context/database.
+**Expected result:** All four JUnit methods across the two clearly named classes PASS; the architecture test needs no Spring context or database.
 
-### Bài B — Bật CI required gate
+### Exercise B — Enabling the Required CI Gate
 
-1. Thêm workflow `modulith-gate.yml` ở mục 7 vào project Maven.
-2. Giữ ba bước riêng: `Verify module boundaries`, `Verify module event contract`, `Run full build verification`.
-3. Thêm bước xác nhận Surefire XML của hai test classes, bảo đảm tests count lớn hơn 0 và không skipped.
-4. Mở pull request và xác nhận job `verify` chạy trên commit của PR.
-5. Đặt `modulith-gate / verify` thành required check theo chính sách repository.
+1. Add the `modulith-gate.yml` workflow from section 7 to the Maven project.
+2. Keep the three separate steps: `Verify module boundaries`, `Verify module event contract`, and `Run full build verification`.
+3. Add the step validating Surefire XMLs for both test classes, verifying test counts > 0 and zero skipped.
+4. Open a pull request and confirm the `verify` job runs on the PR commit.
+5. Configure `modulith-gate / verify` as a required check per repository policy.
 
-**Kết quả mong đợi:** Không thể merge PR khi job required chưa chạy hoặc FAIL, ngay cả khi compile thành công.
+**Expected result:** A PR cannot be merged when the required job has not run or FAILs, even if compilation succeeds.
 
-### Bài C — Cố ý vi phạm kiến trúc
+### Exercise C — Intentionally Violating Architecture
 
-1. Trên branch tạm, thêm field kiểu `inventory.internal.FixedStockAvailability` trong production `orders`.
-2. Push hoặc chạy CI tương đương.
-3. Xác nhận `ModuleArchitectureTest` FAIL đúng nguyên nhân package nội bộ.
-4. Hoàn nguyên source, chạy lại và xác nhận PASS.
-5. Lặp nếu cần với `billing → inventory` để kiểm whitelist mà **không tạo cycle**.
+1. On a temporary branch, add a field of type `inventory.internal.FixedStockAvailability` in production `orders`.
+2. Push or run equivalent CI.
+3. Confirm `ModuleArchitectureTest` FAILs specifically due to the internal package violation.
+4. Revert source, re-run, and confirm PASS.
+5. Repeat if needed with `billing → inventory` to test the whitelist **without creating a cycle**.
 
-**Kết quả mong đợi:** Có bằng chứng **structural job đỏ** trước khi source được khôi phục.
+**Expected result:** Concrete evidence of **a red structural job** before reverting the source.
 
-### Bài D — Cố ý làm mất event
+### Exercise D — Intentionally Dropping an Event
 
-1. Trên branch tạm khác, bỏ `publisher.publishEvent(event)` trong `OrderManagement`.
-2. Xác nhận `verify()` vẫn có thể PASS nhưng `OrdersModuleEventTest` FAIL.
-3. Khôi phục publication, xác nhận cả hai gate PASS.
-4. Thử thay `orderId` trong event bằng UUID khác để xác nhận payload assertions cũng bắt lỗi.
+1. On another temporary branch, remove `publisher.publishEvent(event)` in `OrderManagement`.
+2. Confirm `verify()` can still PASS while `OrdersModuleEventTest` FAILs.
+3. Restore publication and confirm both gates PASS.
+4. Try substituting a different UUID for `orderId` inside the event to confirm payload assertions also catch the bug.
 
-**Kết quả mong đợi:** Có bằng chứng **module behavior job đỏ**, không chỉ dependency gate.
+**Expected result:** Concrete evidence of **a red module behavior job**, not just the dependency gate.
 
-### Bài E — Kiểm full workflow không bỏ sót test
+### Exercise E — Checking Full Workflow Without Omitting Tests
 
-1. Chạy `./mvnw -B -ntp verify` hoặc `./gradlew check` trong project thật.
-2. Xem số tests executed, số skipped và XML report paths.
-3. Nếu có `*IT`/Testcontainers tests, xác nhận tasks tương ứng nằm trong required pipeline.
-4. Xem security của build logs và reports trước khi tải/đính kèm artifacts.
-5. Ghi lại tên required check và cách sửa khi job không phát hiện test.
+1. Run `./mvnw -B -ntp verify` or `./gradlew check` in the real project.
+2. Inspect executed counts, skipped counts, and XML report paths.
+3. If `*IT`/Testcontainers tests exist, confirm their tasks sit in the required pipeline.
+4. Audit build logs and reports for sensitive data before uploading/attaching artifacts.
+5. Document the required check name and how to fix cases where a job fails to discover tests.
 
-**Kết quả mong đợi:** Báo cáo đầy đủ gồm structural, module và những integration tests đã được project yêu cầu; không có lỗi bị nuốt bởi runner.
+**Expected result:** Complete reports covering structural, module, and project-required integration tests, with zero failures swallowed by the runner.
 
-### Checklist nghiệm thu
+### Acceptance Checklist
 
-**Test và contract**
+**Tests and contracts**
 
-- [ ] `ModuleArchitectureTest` gọi `ApplicationModules.of(ShopApplication.class).verify()` trực tiếp.
-- [ ] Quy tắc `allowedDependencies` thể hiện đúng giới hạn `orders → inventory`, `billing → orders`.
-- [ ] Test cũng kiểm expected modules/count nếu project cần bảo vệ mô hình ba module.
-- [ ] `OrdersModuleEventTest` thật sự gọi `OrderManagement.place(...)`.
-- [ ] Stub tồn kho dùng public `StockAvailability`, không import `inventory.internal`.
-- [ ] `PublishedEvents` kiểm ID, SKU, quantity; negative path không publish event.
-- [ ] Các JUnit methods không bị `@Disabled` hoặc che lỗi bằng assertion tự tạo fixture.
+- [ ] `ModuleArchitectureTest` invokes `ApplicationModules.of(ShopApplication.class).verify()` directly.
+- [ ] `allowedDependencies` rules accurately express `orders → inventory` and `billing → orders` constraints.
+- [ ] Tests also verify expected module names/count if the project protects the three-module model.
+- [ ] `OrdersModuleEventTest` genuinely invokes `OrderManagement.place(...)`.
+- [ ] Inventory stub implements public `StockAvailability`, never importing `inventory.internal`.
+- [ ] `PublishedEvents` asserts ID, SKU, and quantity; negative path publishes no event.
+- [ ] JUnit methods are not `@Disabled` and never pass using self-constructed fixture assertions.
 
-**CI và build**
+**CI and build**
 
-- [ ] Maven Surefire/JUnit Platform hoặc Gradle `useJUnitPlatform()` được cấu hình.
-- [ ] Hai test classes được runner phát hiện, có số tests executed lớn hơn 0.
-- [ ] Workflow chạy structural test, module event test và full lifecycle/test task.
-- [ ] Reports xác minh không có failures/errors/skipped cho hai suites bắt buộc.
-- [ ] Build failures trả exit code nonzero và làm required status đỏ.
-- [ ] Branch protection/ruleset yêu cầu job `verify` PASS trước khi merge.
-- [ ] Không có `-DskipTests`, `-x test`, `ignoreFailures`, `|| true` hoặc `continue-on-error` làm mất gate.
-- [ ] Nếu có DB integration tests, chúng được nối vào required workflow riêng hoặc full `verify`/`check`.
-- [ ] CI reports/logs không phát tán dữ liệu nhạy cảm từ fixtures.
+- [ ] Maven Surefire/JUnit Platform or Gradle `useJUnitPlatform()` is configured.
+- [ ] Both test classes are discovered by the runner with executed counts greater than 0.
+- [ ] Workflow runs the structural test, module event test, and full lifecycle/test task.
+- [ ] Reports confirm zero failures/errors/skipped for both mandatory suites.
+- [ ] Build failures exit non-zero and turn the required status red.
+- [ ] Branch protection/rulesets require the `verify` job to PASS before merging.
+- [ ] No `-DskipTests`, `-x test`, `ignoreFailures`, `|| true`, or `continue-on-error` weakens the gate.
+- [ ] If DB integration tests exist, they are wired into a required workflow or full `verify`/`check`.
+- [ ] CI reports/logs leak no sensitive data from fixtures.
 
 **Negative probes**
 
-- [ ] Import internal type có **field/method reference thật** khiến structural test FAIL.
-- [ ] Phụ thuộc ngoài whitelist nhưng không cycle khiến `verify()` FAIL.
-- [ ] Bỏ publish event hoặc map sai payload khiến module test FAIL.
-- [ ] Sau mỗi probe, source đã hoàn nguyên và full required gate PASS.
-- [ ] Có bằng chứng lỗi đúng nguyên nhân, không chỉ chụp dòng `BUILD FAILURE` chung chung.
+- [ ] Importing an internal type with a **real field/method reference** turns the structural test FAIL.
+- [ ] A non-cyclic dependency outside the whitelist turns `verify()` FAIL.
+- [ ] Omitting event publication or mis-mapping payload turns the module test FAIL.
+- [ ] After each probe, source is reverted and the full required gate PASSes.
+- [ ] Evidence captures failures for the right reason, not merely a generic `BUILD FAILURE` line.
 
-### Tự kiểm tra
+### Self-Check
 
-1. Vì sao `verify()` PASS vẫn không chứng minh `OrderPlaced` được publish?
-2. Vì sao `OrdersModuleEventTest` PASS không chứng minh module boundaries đúng?
-3. CI chỉ chạy `mvn compile` thì có thể bỏ lọt hai lỗi nào của bài?
-4. Điều gì khiến `billing → inventory` bị cấm dù không có module cycle?
-5. Vì sao `@ApplicationModuleTest` của `orders` cần stub `StockAvailability` theo standalone scope?
-6. `PublishedEvents.ofType(...).anySatisfy(...)` chứng minh ít nhất một event hay đúng một event?
-7. Khi đổi tên test class thành `*Spec`, Surefire có nhất thiết chạy nó không?
-8. `failIfNoTests=true` đã đủ chứng minh **hai lớp cụ thể** đều được chạy chưa?
-9. Bước kiểm `TEST-...xml` bổ sung bằng chứng gì so với chỉ nhìn `BUILD SUCCESS`?
-10. Khi dự án thêm Testcontainers integration test, cần xem lại cấu hình runner và task graph nào?
-11. Tại sao không nên nuốt exit code của `mvn verify` trong CI?
-12. Bạn sẽ làm negative probe nào để chứng minh architecture job đỏ, và probe nào để chứng minh module event job đỏ?
+1. Why does a passing `verify()` still not prove `OrderPlaced` is published?
+2. Why does a passing `OrdersModuleEventTest` not prove module boundaries are valid?
+3. Which two errors from this lesson can slip past a CI job that only runs `mvn compile`?
+4. What causes `billing → inventory` to be forbidden even without creating a module cycle?
+5. Why does `@ApplicationModuleTest` for `orders` need a `StockAvailability` stub under standalone scope?
+6. Does `PublishedEvents.ofType(...).anySatisfy(...)` prove at least one event or exactly one event?
+7. If you rename a test class to `*Spec`, will Surefire necessarily run it?
+8. Is `failIfNoTests=true` enough to prove **both specific classes** ran?
+9. What evidence does checking `TEST-...xml` add beyond seeing `BUILD SUCCESS`?
+10. When a project adds Testcontainers integration tests, which runner and task-graph settings must be reviewed?
+11. Why should exit codes of `mvn verify` never be swallowed in CI?
+12. Which negative probe proves the architecture job turns red, and which proves the module event job turns red?
 
-**Ghi nhớ:** Đưa `verify()` và module test vào CI là tạo **hai quality gates độc lập nhưng cùng bắt buộc**: `ApplicationModules.verify()` ngăn dependency/cycle sai; `@ApplicationModuleTest` với `PublishedEvents` ngăn hồi quy event behavior. Chỉ khi runner thật sự phát hiện, thực thi, ghi report và truyền lỗi thành required status — đồng thời negative probes chứng minh hai gate có thể chuyển đỏ — thì pull request mới được bảo vệ, thay vì chỉ có các file JUnit đẹp trong repository.
+**Remember:** Wiring `verify()` and module tests into CI means creating **two independent yet jointly mandatory quality gates**: `ApplicationModules.verify()` prevents invalid dependencies/cycles; `@ApplicationModuleTest` with `PublishedEvents` prevents event-behavior regressions. Only when the runner genuinely discovers, executes, reports, and propagates failures as required statuses — and negative probes prove both gates can turn red — are pull requests truly protected instead of merely housing clean JUnit files in the repository.

@@ -1,31 +1,31 @@
-# Đo hiệu năng tìm kiếm và đánh giá cấu hình pool
+# Measuring Search Performance and Evaluating Pool Configuration
 
-> **Chương:** Thực hành  
-> **Module:** SPRING_DATA_LDAP — truy cập dịch vụ thư mục LDAP qua Spring Data LDAP repository và Spring LDAP LdapTemplate; ánh xạ entry phân cấp sang Java, hiểu DN, objectClass, schema, truy vấn, CRUD, filter an toàn, bảo mật kết nối và kiểm thử với directory.
+> **Chapter:** Practice  
+> **Module:** SPRING_DATA_LDAP — accessing LDAP directory services via Spring Data LDAP repositories and Spring LDAP `LdapTemplate`; mapping hierarchical entries to Java, understanding DNs, objectClass, schemas, queries, CRUD, safe filters, connection security, and testing with a directory.
 
-## Mục tiêu thực hành
+## Lab Objectives
 
-Hoàn thành bài lab, bạn sẽ:
+Upon completing this lab, you will be able to:
 
-1. Chuẩn bị LDAP dataset có quy mô và phân bố đủ để đo search.
-2. Đo baseline khi LdapTemplate dùng ContextSource không có pool.
-3. Bật Spring LDAP context pool và kiểm tra maxTotalPerKey, maxIdlePerKey, maxWaitMillis.
-4. So sánh exact lookup và subtree search dưới nhiều mức concurrency.
-5. Đọc số context active/idle/waiter để xác định pool contention.
-6. Phân biệt chi phí tạo kết nối, thời gian chờ pool và thời gian xử lý search.
-7. Chọn cấu hình pool dựa trên p95/p99, throughput, error rate và giới hạn directory.
-8. Viết báo cáo có thể tái lập, giữ nguyên kết quả và quyền truy cập của truy vấn.
+1. Prepare an LDAP dataset of sufficient scale and distribution to benchmark searches.
+2. Measure a baseline where `LdapTemplate` uses an unpooled `ContextSource`.
+3. Enable Spring LDAP context pooling and tune `maxTotalPerKey`, `maxIdlePerKey`, and `maxWaitMillis`.
+4. Compare exact lookups and subtree searches across multiple concurrency levels.
+5. Read active/idle/waiter context counts to diagnose pool contention.
+6. Separate connection creation overhead, pool wait time, and directory search processing time.
+7. Choose a pool configuration based on p95/p99, throughput, error rate, and directory limits.
+8. Write a reproducible report while preserving query results and access boundaries.
 
-**Kết quả cần nộp:** một bảng so sánh tối thiểu ba cấu hình pool, log/metrics của các lần chạy, cấu hình được chọn và giải thích vì sao cấu hình đó phù hợp với workload thử nghiệm.
+**Deliverable:** a comparison table across at least three pool configurations, run logs/metrics, the chosen configuration, and an explanation of why it fits the tested workload.
 
-## 1. Bối cảnh và sơ đồ lab
+## 1. Context and Lab Diagram
 
-Bạn xây dựng một API danh bạ nhỏ. API nhận uid, tìm đúng LDAP entry trong ou=people, rồi trả về ba thuộc tính uid, cn, mail. Load generator gọi API với nhiều user khác nhau. Bạn chạy cùng workload trên hai profile:
+You are building a small directory API. The API accepts a `uid`, looks up the matching LDAP entry under `ou=people`, and returns three attributes: `uid`, `cn`, and `mail`. A load generator calls the API with varying users. You run the exact same workload against two profiles:
 
-- direct: LdapTemplate dùng trực tiếp LdapContextSource;
-- pooled: LdapTemplate dùng PooledContextSource bọc cùng một LdapContextSource.
+- `direct`: `LdapTemplate` uses `LdapContextSource` directly;
+- `pooled`: `LdapTemplate` uses `PooledContextSource` wrapping the same `LdapContextSource`.
 
-Giữ nguyên server, schema, index, dataset, ACL, TLS, filter và response mapping giữa hai profile. Chỉ thay đổi việc dùng pool và tham số pool. Nếu thay nhiều điều kiện cùng lúc, bạn sẽ không biết thay đổi nào làm kết quả khác đi.
+Keep the server, schema, indexes, dataset, ACLs, TLS, filters, and response mapping identical between both profiles. Vary only pooling and pool parameters. Changing multiple variables at once makes it impossible to tell what caused performance differences.
 
 ```mermaid
 flowchart LR
@@ -39,20 +39,20 @@ flowchart LR
     E --> I["Server CPU / connections / operation stats"]
 ```
 
-### Phạm vi và điều kiện
+### Scope and Conditions
 
-- Chạy trên LDAP test hoặc staging được phép tạo fixture; không dùng production để stress test.
-- Dùng cùng một service account read-only cho cả hai profile.
-- Chỉ search trong OU của fixture.
-- Không thay đổi schema, index hoặc ACL giữa các lần so sánh.
-- Không log password, token, DN đầy đủ hoặc raw filter vào metrics.
-- Đồng bộ đồng hồ của load generator, ứng dụng và directory server.
+- Run against a test or staging LDAP server authorized for fixture data; never stress-test production.
+- Use the exact same read-only service account for both profiles.
+- Search only within the fixture OU.
+- Do not change schemas, indexes, or ACLs between comparison runs.
+- Never log passwords, tokens, full DNs, or raw filters into metrics.
+- Synchronize clocks across the load generator, application, and directory server.
 
-## 2. Chuẩn bị dữ liệu kiểm thử
+## 2. Preparing Test Data
 
-### 2.1. Tạo fixture
+### 2.1. Creating the Fixture
 
-Tạo naming context test và OU people. Ví dụ LDIF cho hai user đầu tiên:
+Create a test naming context and the `people` OU. Sample LDIF for the first two users:
 
 ```ldif
 dn: ou=people,dc=example,dc=org
@@ -85,13 +85,13 @@ mail: user-000002@example.org
 departmentNumber: ENG-02
 ```
 
-Tạo thêm ít nhất 10.000 entry cho dataset lab. Nếu cần kiểm tra độ chọn lọc và index ở quy mô lớn hơn, tạo thêm bộ 100.000 entry trên môi trường có tài nguyên phù hợp.
+Generate at least 10,000 entries for the lab dataset. If testing selectivity and index behavior at larger scale, generate a 100,000-entry set on appropriately provisioned infrastructure.
 
-Dùng generator có seed cố định, ví dụ seed 42. Phân bố departmentNumber có cả nhóm lớn và nhóm nhỏ; một phần entry không có mail; một phần có nhiều giá trị telephoneNumber. Không lặp một record duy nhất rồi xem đó là dataset thực tế.
+Use a deterministic generator with a fixed seed, such as seed 42. Distribute `departmentNumber` across both large and small groups; leave `mail` absent on some entries; give some entries multiple `telephoneNumber` values. Do not clone a single record and treat it as a realistic dataset.
 
-### 2.2. Nạp dữ liệu
+### 2.2. Importing Data
 
-Dùng công cụ LDAP phù hợp với directory server. Với ldapadd:
+Use the LDAP import tool matching your directory server. With `ldapadd`:
 
 ```bash
 ldapadd -x \
@@ -101,7 +101,7 @@ ldapadd -x \
   -f people-fixture.ldif
 ```
 
-Sau khi import, xác minh số entry bằng bind identity của ứng dụng:
+After importing, verify the entry count using the application's bind identity:
 
 ```bash
 ldapsearch -x -LLL \
@@ -112,9 +112,9 @@ ldapsearch -x -LLL \
   "(objectClass=inetOrgPerson)" dn
 ```
 
-Đếm kết quả dn: từ output và so với số entry generator dự kiến. Nếu ACL làm ẩn entry, phép xác minh phải ghi nhận đó là vấn đề quyền hoặc fixture; không được tiếp tục benchmark với số lượng chưa rõ.
+Count `dn:` lines in the output and compare against the generator's expected count. If ACLs hide entries, flag that as a permission or fixture issue; never proceed with benchmarking on an unverified count.
 
-### 2.3. Kiểm tra filter trước khi đo
+### 2.3. Verifying Filters Before Measuring
 
 Exact lookup:
 
@@ -122,19 +122,19 @@ Exact lookup:
 (&(objectClass=inetOrgPerson)(uid=user-000001))
 ```
 
-Subtree search có nhiều kết quả:
+Subtree search with multiple results:
 
 ```text
 (&(objectClass=inetOrgPerson)(departmentNumber=FIN-01))
 ```
 
-Chọn một UID chắc chắn tồn tại, một UID chắc chắn không tồn tại và một department có cardinality đã biết. Ghi expected result count của mỗi truy vấn. Dùng cùng tập input cho tất cả các profile.
+Pick one UID known to exist, one UID known not to exist, and one department with known cardinality. Record the expected result count for each query. Reuse the exact same input set across all profiles.
 
-## 3. Tạo API tìm kiếm có phép đo
+## 3. Building an Instrumented Search API
 
-### 3.1. DTO và service
+### 3.1. DTO and Service
 
-Ví dụ dưới đây dùng Spring LDAP LdapOperations để tìm user theo uid và chỉ yêu cầu ba attribute:
+The example below uses Spring LDAP `LdapOperations` to look up a user by `uid` and fetch only three attributes:
 
 ```java
 package com.example.directory;
@@ -222,11 +222,11 @@ public class PersonSearchService {
 }
 ```
 
-PersonNotFoundException là exception ứng dụng định nghĩa; map exception này thành HTTP 404 trong controller advice. Có thể expose hai route test: GET /api/people/{uid} cho exact lookup và GET /api/people/search?department=FIN-01 cho subtree search. Route subtree nên trả result count hoặc projection giới hạn để response serialization không lấn át phép đo LDAP; vẫn ghi cardinality đầy đủ ở metric. Controller chỉ trả response cần thiết; không trả toàn bộ LDAP attributes. Nếu API public, bảo vệ endpoint bằng authentication phù hợp và không cho caller chọn base DN, filter hay attribute name.
+`PersonNotFoundException` is an application-defined exception; map it to HTTP 404 in controller advice. You can expose two test routes: `GET /api/people/{uid}` for exact lookup and `GET /api/people/search?department=FIN-01` for subtree search. The subtree route should return a result count or bounded projection so response serialization does not dominate the LDAP measurement, while still recording full cardinality in metrics. Controllers should return only necessary fields, never all LDAP attributes. If the API is exposed beyond local tests, protect endpoints with appropriate authentication and never let callers pick base DNs, filters, or attribute names.
 
-### 3.2. Đo latency ở application boundary
+### 3.2. Measuring Latency at the Application Boundary
 
-Bọc operation bằng Micrometer Timer. Timer này đo thời gian từ trước khi gọi ldap.search tới khi mapping hoàn tất. Nó bao gồm thời gian lấy context từ ContextSource, network round-trip, directory processing và mapping.
+Wrap the operation with a Micrometer `Timer`. This timer measures duration from right before `ldap.search` until mapping completes, capturing context acquisition from `ContextSource`, network round-trip, directory processing, and mapping.
 
 ```java
 Timer.Sample sample = Timer.start(registry);
@@ -252,15 +252,15 @@ try {
 }
 ```
 
-Đây là mẫu instrumentation đặt quanh lời gọi service. Đưa nó vào controller/filter hoặc một wrapper phù hợp với cấu trúc ứng dụng. Tag chỉ dùng giá trị hữu hạn; không đưa UID, DN, email hoặc raw filter vào tag.
+This is an instrumentation pattern placed around the service call. Put it in a controller, filter, or wrapper suited to your application structure. Use only low-cardinality bounded values for tags; never put UID, DN, email, or raw filters in tags.
 
-Ghi thêm số kết quả và expected count để phát hiện trường hợp latency thấp do query trả thiếu dữ liệu.
+Also record returned result counts and expected counts to catch cases where latency looks low simply because a query returned truncated data.
 
-## 4. Cấu hình hai profile để so sánh
+## 4. Configuring Two Profiles for Comparison
 
-### 4.1. ContextSource cơ sở
+### 4.1. Base ContextSource
 
-Cấu hình một LdapContextSource dùng endpoint TLS và service account read-only. Mật khẩu lấy từ secret/environment của môi trường test:
+Configure an `LdapContextSource` using a TLS endpoint and a read-only service account. Read the password from test environment secrets:
 
 ```java
 @Bean
@@ -272,17 +272,17 @@ LdapContextSource directoryTargetContextSource(
     source.setBase(properties.baseDn());
     source.setUserDn(properties.readerDn());
     source.setPassword(properties.readerPassword());
-    source.setPooled(false); // Tắt native JNDI pool để baseline chỉ đo Spring ContextSource.
+    source.setPooled(false); // Disable native JNDI pool so baseline measures only Spring ContextSource.
     source.afterPropertiesSet();
     return source;
 }
 ```
 
-Không ghi secret trực tiếp vào source code hoặc report. Base DN, URL và bind identity phải giống nhau giữa các profile.
+Never hardcode secrets in source code or reports. Base DN, URL, and bind identity must remain identical across profiles.
 
-### 4.2. Profile direct
+### 4.2. The `direct` Profile
 
-Tạo LdapTemplate dùng thẳng context source:
+Create an `LdapTemplate` directly over the target context source:
 
 ```java
 @Bean
@@ -295,11 +295,11 @@ LdapTemplate directLdapTemplate(
 }
 ```
 
-Đây là baseline không dùng Spring LDAP pool. Mỗi operation lấy/đóng context theo lifecycle của ContextSource và LdapTemplate.
+This is the baseline without Spring LDAP pooling. Each operation acquires and closes a context according to `ContextSource` and `LdapTemplate` lifecycles.
 
-### 4.3. Profile pooled với Commons Pool 2
+### 4.3. The `pooled` Profile with Commons Pool 2
 
-Với Spring LDAP có hỗ trợ package org.springframework.ldap.pool2, cấu hình PooledContextSource và PoolConfig:
+On Spring LDAP versions supporting `org.springframework.ldap.pool2`, configure `PooledContextSource` and `PoolConfig`:
 
 ```java
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -344,60 +344,60 @@ LdapTemplate pooledLdapTemplate(
 }
 ```
 
-Cấu hình trên là điểm xuất phát cho lab, không phải giá trị tối ưu mặc định. Thử các giá trị maxTotalPerKey 8, 16 và 32, giữ các tham số khác cố định trong từng lượt so sánh.
+These settings are a starting point for the lab, not a universal optimal default. Test `maxTotalPerKey` values of 8, 16, and 32 while holding all other parameters constant during each comparison round.
 
-maxTotalPerKey giới hạn số context cho mỗi loại key của pool; maxTotal giới hạn tổng pool. Pool có phân biệt read-only và read-write context. Trong lab chỉ chạy search, nên theo dõi số read context.
+`maxTotalPerKey` limits contexts per pool key; `maxTotal` limits the overall pool. The pool distinguishes read-only and read-write contexts. Since this lab runs searches only, monitor read context counts.
 
-testOnBorrow=false tránh thêm một validation search vào mỗi lần lấy context trong lượt đo chính. testWhileIdle=true kiểm tra context idle theo chu kỳ. Chạy thêm một lượt riêng với testOnBorrow=true để đo chi phí validation trên đường request. Khi bật bất kỳ chế độ validation nào, phải cấu hình DirContextValidator.
+`testOnBorrow=false` avoids adding an extra validation search on every borrow during main runs. `testWhileIdle=true` validates idle contexts periodically. Run a separate pass with `testOnBorrow=true` to measure per-request validation overhead. Whenever any validation mode is enabled, configure a `DirContextValidator`.
 
-DefaultDirContextValidator thực hiện một search kiểm tra trên context. Bind identity cần được phép thực hiện thao tác kiểm tra đó; nếu ACL chặn truy vấn validator, context có thể bị loại khỏi pool dù truy vấn nghiệp vụ có thể được phép. Xác minh validator trên directory test trước khi chạy tải.
+`DefaultDirContextValidator` runs a lightweight validation search on the context. The bind identity must have permission to run that check; if ACLs block the validator query, contexts may be evicted from the pool even though business queries are permitted. Verify the validator against the test directory before load testing.
 
-### 4.4. Nếu module đang dùng API pooling Commons Pool 1
+### 4.4. If Your Module Uses the Commons Pool 1 Pooling API
 
-Một số phiên bản Spring LDAP cung cấp PoolingContextSource trong package org.springframework.ldap.pool.factory, cùng DefaultDirContextValidator trong org.springframework.ldap.pool.validation. API này dùng các thuộc tính như maxActive, maxIdle, minIdle, maxWait, testOnBorrow và testWhileIdle.
+Some Spring LDAP versions provide `PoolingContextSource` in `org.springframework.ldap.pool.factory` with `DefaultDirContextValidator` in `org.springframework.ldap.pool.validation`. That API uses properties such as `maxActive`, `maxIdle`, `minIdle`, `maxWait`, `testOnBorrow`, and `testWhileIdle`.
 
-Không trộn hai API:
-- Commons Pool 2: PooledContextSource, PoolConfig, package org.springframework.ldap.pool2;
-- Commons Pool 1: PoolingContextSource, package org.springframework.ldap.pool.
+Do not mix the two APIs:
+- Commons Pool 2: `PooledContextSource`, `PoolConfig`, package `org.springframework.ldap.pool2`;
+- Commons Pool 1: `PoolingContextSource`, package `org.springframework.ldap.pool`.
 
-Kiểm tra version Spring LDAP và tài liệu API đi kèm trước khi chọn cấu hình. Không copy package/import của một dòng version sang dòng khác.
+Check your Spring LDAP version and matching API docs before choosing a configuration. Never copy packages or imports across major versions.
 
-Chạy đúng một profile tại một thời điểm. Nếu bật đồng thời direct và pooled, Spring sẽ có hai bean LdapOperations cùng loại và service cần qualifier rõ ràng; điều đó làm sai phép so sánh nếu vô tình gọi nhầm bean.
+Activate only one profile at a time. Enabling both `direct` and `pooled` simultaneously produces two `LdapOperations` beans of the same type, requiring explicit qualifiers and risking invalid comparisons if the wrong bean is injected.
 
-### 4.5. Giới hạn quan trọng về identity
+### 4.5. Important Identity Limitation
 
-Pool được thiết kế cho các context có cùng môi trường và credentials trong từng loại pool. Không bọc một ContextSource dùng AuthenticationSource thay đổi principal theo từng request rồi kỳ vọng pool tự cô lập user. Có nguy cơ context của user trước được tái sử dụng cho request sau.
+Pools are designed for contexts sharing identical environments and credentials within each pool key. Never wrap a `ContextSource` whose `AuthenticationSource` changes principals per request and expect the pool to isolate users automatically—another user's context could be reused for a subsequent request.
 
-Trong bài lab, tất cả request dùng cùng service account. Nếu cần bind theo từng người dùng, hãy kiểm tra cách ContextSource.getContext(principal, credentials) hoạt động ở version đang dùng; API này không lấy context từ native Java LDAP pool. Không dùng một pool service-account để giả lập user-bound authorization.
+In this lab, all requests share a single service account. If per-user binding is needed, verify how `ContextSource.getContext(principal, credentials)` behaves in your version; that method does not draw from the native Java LDAP pool. Never use a service-account pool to simulate user-bound authorization.
 
-## 5. Đo baseline không pool
+## 5. Measuring the Unpooled Baseline
 
-### 5.1. Khởi chạy profile
+### 5.1. Launching the Profile
 
-Chạy ứng dụng với profile direct, kết nối cùng LDAP test server và dataset. Xác minh endpoint trả đúng user fixture trước khi chạy tải.
+Start the application with the `direct` profile against the test LDAP server and dataset. Verify the endpoint returns the expected fixture users before applying load.
 
-Ví dụ khởi chạy jar, mỗi lần chỉ bật một profile:
+Example jar invocations, enabling one profile at a time:
 
 ```bash
 java -jar app.jar --spring.profiles.active=direct
 java -jar app.jar --spring.profiles.active=pooled
 ```
 
-Thực hiện các bước:
+Procedure:
 
-1. Gửi 20 request tuần tự để kiểm tra correctness.
-2. Warm-up 1–2 phút, không tính vào kết quả.
-3. Chạy 5 virtual users trong 3 phút.
-4. Chạy tiếp 10, 25 và 50 virtual users, mỗi mức 3 phút.
-5. Giữ cùng tập UID và cùng tỷ lệ query hit/miss.
-6. Nghỉ giữa các lượt để directory và app trở về trạng thái ổn định.
-7. Ghi throughput, p50/p95/p99, error rate, result count và server connection count.
+1. Send 20 sequential requests to verify correctness.
+2. Warm up for 1–2 minutes; exclude warm-up data from results.
+3. Run 5 virtual users for 3 minutes.
+4. Run 10, 25, and 50 virtual users, 3 minutes each.
+5. Keep the same UID set and hit/miss query ratio.
+6. Pause between runs so the directory and app return to steady state.
+7. Record throughput, p50/p95/p99, error rate, result counts, and server connection counts.
 
-Không chạy dataset import, index rebuild hoặc backup trong thời gian benchmark.
+Do not run dataset imports, index rebuilds, or backups during benchmarking.
 
-### 5.2. Script k6 gọi endpoint
+### 5.2. k6 Load Script
 
-Ví dụ script tối giản:
+Minimal example script:
 
 ```javascript
 import http from "k6/http";
@@ -448,32 +448,32 @@ export default function () {
 }
 ```
 
-Chạy trên môi trường test:
+Run in a test environment:
 
 ```bash
 BASE_URL=https://localhost:8443 TEST_TOKEN=... k6 run ldap-search.js
 ```
 
-Token là tùy chọn tùy endpoint. Nếu dùng HTTPS với chứng thư test, cấu hình trust đúng cho load generator; không tắt TLS verification trong một benchmark dùng để đánh giá môi trường production-like.
+The token is optional depending on endpoint security. When using HTTPS with test certificates, configure proper CA trust on the load generator; never disable TLS verification in a benchmark evaluating a production-like environment.
 
-Script này dùng constant-vus để tạo tải theo số virtual users cố định. Ngưỡng p95/p99 trong ví dụ chỉ là giá trị minh họa; thay bằng SLO của lab. Khi cần so sánh theo arrival rate, có thể đổi sang executor constant-arrival-rate; phải bảo đảm load generator đủ CPU để không trở thành bottleneck. Để đo subtree search, tạo một scenario riêng gọi route /api/people/search với department có cardinality đã biết; giữ riêng metrics cho hai operation.
+This script uses `constant-vus` to generate load from a fixed virtual-user count. Thresholds in the example are illustrative; substitute your lab SLOs. When comparing at fixed arrival rates, switch to `constant-arrival-rate` and ensure the load generator has ample CPU so it never becomes the bottleneck. To benchmark subtree search independently, create a dedicated scenario targeting `/api/people/search` with a known-cardinality department and separate metrics for both operations.
 
-### 5.3. Bảng ghi baseline
+### 5.3. Baseline Recording Table
 
-| Concurrency | Throughput (req/s) | p50 (ms) | p95 (ms) | p99 (ms) | Error (%) | Kết quả đúng |
+| Concurrency | Throughput (req/s) | p50 (ms) | p95 (ms) | p99 (ms) | Error (%) | Correct Results |
 | ---: | ---: | ---: | ---: | ---: | ---: | --- |
 | 5 |  |  |  |  |  |  |
 | 10 |  |  |  |  |  |  |
 | 25 |  |  |  |  |  |  |
 | 50 |  |  |  |  |  |  |
 
-Không điền số dự đoán vào báo cáo. Chỉ ghi số đo thực tế của môi trường lab.
+Never fill predicted numbers into a report. Record only actual measurements from the lab environment.
 
-## 6. Đo profile có pool
+## 6. Measuring the Pooled Profile
 
-Chạy lại đúng workload và thời lượng ở profile pooled.
+Re-run the exact same workload and durations under the `pooled` profile.
 
-Thử lần lượt:
+Test sequentially:
 
 | Run | maxTotalPerKey | maxIdlePerKey | minIdlePerKey | maxWaitMillis | Validation |
 | --- | ---: | ---: | ---: | ---: | --- |
@@ -482,19 +482,19 @@ Thử lần lượt:
 | P32 | 32 | 16 | 4 | 1000 | testWhileIdle |
 | P16V | 16 | 8 | 2 | 1000 | testOnBorrow + testWhileIdle |
 
-Thứ tự chạy đề xuất:
+Suggested run order:
 
-1. P8 ở concurrency 5, 10, 25, 50;
-2. P16 với cùng các mức;
-3. P32 với cùng các mức;
-4. P16V để thấy chi phí validate khi borrow;
-5. Chạy lại baseline direct một lần để kiểm tra biến động theo thời gian.
+1. P8 at concurrency 5, 10, 25, 50;
+2. P16 at the same levels;
+3. P32 at the same levels;
+4. P16V to observe borrow-time validation overhead;
+5. Re-run the `direct` baseline once to check for temporal drift.
 
-Giữa các lượt, chờ hệ thống ổn định. Không đổi đồng thời pool size, dataset, index, ACL, query hoặc JVM options.
+Wait for the system to stabilize between runs. Do not change pool size, dataset, indexes, ACLs, queries, or JVM options simultaneously.
 
-### 6.1. Đọc trạng thái pool
+### 6.1. Reading Pool State
 
-PooledContextSource Commons Pool 2 cung cấp các số liệu hữu ích:
+Commons Pool 2 `PooledContextSource` exposes useful metrics:
 
 ```java
 int activeRead = pooled.getNumActiveRead();
@@ -509,36 +509,36 @@ log.info(
 );
 ```
 
-Thu thập định kỳ trong lúc chạy tải, không chỉ đọc một lần sau khi test kết thúc. Ý nghĩa:
+Sample periodically during the load test rather than reading once after completion. Interpretation:
 
-- activeRead gần maxTotalPerKey liên tục: pool thường xuyên dùng hết context read.
-- waiters tăng và kéo dài: request phải chờ context được trả lại.
-- idleRead luôn bằng 0 khi tải cao: pool không có nhiều context rảnh.
-- activeRead thấp nhưng latency cao: bottleneck có thể nằm ở LDAP server, network, index, ACL hoặc mapping.
-- Pool có nhiều idle context nhưng throughput không tăng: mở rộng pool có thể không giải quyết đúng bottleneck.
+- `activeRead` stays near `maxTotalPerKey`: the pool frequently exhausts read contexts.
+- `waiters` grows and persists: requests are queuing for contexts to be returned.
+- `idleRead` stays at 0 under high load: the pool has few spare contexts.
+- `activeRead` is low while latency is high: the bottleneck lies in the LDAP server, network, indexes, ACLs, or mapping.
+- Pool has many idle contexts yet throughput plateaus: enlarging the pool will not fix the underlying bottleneck.
 
-Đối chiếu số liệu pool với server concurrent connections. Không suy ra rằng mỗi HTTP request luôn tương ứng một kết nối LDAP; LdapTemplate mượn context theo operation và pool tái sử dụng chúng.
+Cross-check pool metrics against server concurrent connections. Never assume each HTTP request maps 1:1 to a separate LDAP connection; `LdapTemplate` borrows contexts per operation and the pool reuses them.
 
-### 6.2. Quan sát thời gian chờ pool
+### 6.2. Observing Pool Wait Time
 
-Nếu API metrics của pool hoặc instrumentation hiện có không cung cấp borrow wait time trực tiếp, ghi nhận ở tầng ContextSource/pool wrapper phù hợp với version đang dùng. Không sửa Spring LDAP internals chỉ để lấy một metric.
+If existing pool APIs or instrumentation do not expose borrow wait time directly, record it at the `ContextSource`/pool wrapper layer appropriate for your version. Do not modify Spring LDAP internals just to capture a metric.
 
-Tối thiểu phải có:
-- Số waiter;
-- Active/idle read context;
-- Số lần pool exhaustion hoặc borrow timeout;
-- Tổng latency của LDAP operation;
+At minimum, capture:
+- Waiter count;
+- Active and idle read contexts;
+- Pool exhaustion or borrow timeout counts;
+- Total LDAP operation latency;
 - Error category.
 
-Nếu waiters tăng cùng lúc p95 tăng nhưng server CPU vẫn thấp, kiểm tra pool limit và lifecycle trả context trước khi tăng concurrency.
+If `waiters` rises alongside p95 while server CPU remains low, inspect pool limits and context-return lifecycles before increasing concurrency.
 
-## 7. So sánh search và pool
+## 7. Comparing Search and Pool Configurations
 
-### 7.1. Kết quả tổng hợp
+### 7.1. Summary Results
 
-Điền bảng từ các lần chạy:
+Fill in the table from your runs:
 
-| Profile | Pool size | Concurrency | Throughput | p95 | p99 | Error rate | Waiters peak | Result count đúng |
+| Profile | Pool size | Concurrency | Throughput | p95 | p99 | Error rate | Peak waiters | Accurate result count |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
 | direct | — | 10 |  |  |  |  | — |  |
 | P8 | 8 | 10 |  |  |  |  |  |  |
@@ -546,11 +546,11 @@ Nếu waiters tăng cùng lúc p95 tăng nhưng server CPU vẫn thấp, kiểm 
 | P32 | 32 | 10 |  |  |  |  |  |  |
 | P16V | 16 | 10 |  |  |  |  |  |  |
 
-Lặp lại bảng cho concurrency 25 và 50 nếu cần đánh giá saturation.
+Repeat the table for concurrency 25 and 50 to evaluate saturation.
 
-### 7.2. Tính mức cải thiện
+### 7.2. Calculating Improvements
 
-Dùng cùng đơn vị và cùng workload:
+Use identical units and workloads:
 
 ```text
 p95 improvement (%) =
@@ -564,104 +564,104 @@ error delta (percentage points) =
   error_pooled - error_direct
 ```
 
-Nếu p95 giảm nhưng error rate tăng hoặc result count sai, cấu hình đó không đạt. Nếu throughput tăng nhưng p99 vượt SLO, không nên chọn chỉ dựa trên throughput.
+If p95 drops while error rates rise or result counts become inaccurate, that configuration fails. If throughput increases while p99 breaches the SLO, do not choose it on throughput alone.
 
-### 7.3. Cách diễn giải
+### 7.3. Interpreting Observations
 
-| Quan sát | Diễn giải có thể | Việc cần làm |
+| Observation | Possible Interpretation | Next Step |
 | --- | --- | --- |
-| Pool cải thiện p95 ở tải thấp và vừa | Giảm chi phí tạo context/TLS connection | Kiểm tra connection count và p99 ở tải cao |
-| P8 có waiter ở concurrency 25 | Pool nhỏ hơn nhu cầu đồng thời hoặc operation giữ context lâu | Đo borrow wait, context lifecycle và server capacity |
-| P32 tăng server connection/CPU nhưng throughput không tăng | Pool đã vượt điểm hiệu quả | Giảm pool và kiểm tra server saturation |
-| P16V chậm hơn P16 | Validation trên mỗi borrow thêm một LDAP search | Cân nhắc validation idle/return theo rủi ro và yêu cầu |
-| Direct và pooled gần như nhau | Tạo connection không phải bottleneck chính hoặc connection đã được tối ưu ở tầng khác | Profile network, server search, index, ACL, mapping |
-| p50 tốt nhưng p99 xấu | Queueing, GC, network spike hoặc server contention | Xem histogram và metrics đồng thời |
-| Error tăng khi pool idle lâu | Context cũ bị server đóng hoặc validation chưa phù hợp | Kiểm tra idle validation và stale connection behavior |
+| Pooling improves p95 at low/moderate load | Eliminates per-operation context/TLS setup cost | Check connection counts and p99 under peak load |
+| P8 shows waiters at concurrency 25 | Pool too small for concurrency or operations hold contexts too long | Measure borrow wait, context lifecycle, and server capacity |
+| P32 increases server connections/CPU without throughput gain | Pool is past diminishing returns | Shrink pool and investigate server saturation |
+| P16V is slower than P16 | Per-borrow validation adds an extra LDAP search | Weigh idle/return validation against risk and latency targets |
+| Direct and pooled perform nearly identically | Connection setup is not the main bottleneck or is cached elsewhere | Profile network, server search, indexes, ACLs, and mapping |
+| p50 is healthy while p99 degrades | Queueing, GC, network spikes, or server contention | Inspect histograms alongside concurrent metrics |
+| Errors rise after long idle periods | Server closed idle connections or validation is misconfigured | Verify idle validation and stale-connection handling |
 
-## 8. Tìm cấu hình pool phù hợp
+## 8. Finding the Right Pool Configuration
 
-Không chọn pool size chỉ dựa trên số virtual users. Một request có thể gọi nhiều LDAP operation; nhiều request có thể không dùng LDAP; thời gian mỗi operation khác nhau. Pool size phải được chọn dựa trên concurrency thực tế của LDAP operations.
+Never size a pool solely from virtual user counts. One request may trigger multiple LDAP operations; other requests may make none; operation durations vary. Size the pool based on actual concurrent LDAP operations.
 
-Thực hiện tinh chỉnh theo thứ tự:
+Tune in this order:
 
-1. Chọn một concurrency đại diện cho traffic dự kiến.
-2. Tìm maxTotalPerKey nhỏ nhất vẫn đạt p95/p99 và throughput mục tiêu.
-3. Kiểm tra server connection limit và tài nguyên directory.
-4. Điều chỉnh maxIdlePerKey để giữ đủ context cho burst nhưng không giữ quá nhiều kết nối nhàn rỗi.
-5. Chọn minIdlePerKey dựa trên cold-start/burst và chi phí duy trì idle connection.
-6. Đặt maxWaitMillis hữu hạn để request không chờ vô hạn khi pool cạn.
-7. Đánh giá validation theo yêu cầu phát hiện stale connection và chi phí thêm operation.
-8. Chạy soak test để phát hiện connection leak và suy giảm theo thời gian.
+1. Pick a concurrency level representative of expected traffic.
+2. Find the smallest `maxTotalPerKey` that still meets p95/p99 and throughput targets.
+3. Verify server connection limits and directory capacity.
+4. Tune `maxIdlePerKey` to hold enough contexts for bursts without keeping excessive idle sockets.
+5. Choose `minIdlePerKey` balancing cold-start/burst absorption against idle connection overhead.
+6. Set a finite `maxWaitMillis` so requests fail cleanly instead of hanging indefinitely when the pool is exhausted.
+7. Evaluate validation against stale-connection risk and extra operation cost.
+8. Run a soak test to catch connection leaks and gradual degradation over time.
 
-### Câu hỏi ra quyết định
+### Decision Questions
 
-- Nếu tăng pool size mà throughput không tăng, server hay network đã bão hòa chưa?
-- Nếu waiter tăng, context có bị giữ lâu bởi operation hoặc code không đóng resource không?
-- Nếu testOnBorrow làm p95 tăng, rủi ro stale connection có đáng với chi phí validation không?
-- Nếu maxWaitMillis quá ngắn, có xuất hiện lỗi pool exhaustion dù directory vẫn khỏe không?
-- Nếu minIdlePerKey cao, số kết nối idle có vượt giới hạn server khi nhiều application replica cùng chạy không?
+- If increasing pool size no longer improves throughput, are the directory server or network saturated?
+- If waiters rise, are contexts held too long by operations or unclosed resources?
+- If `testOnBorrow` increases p95, does stale-connection risk justify the validation overhead?
+- If `maxWaitMillis` is too short, do pool exhaustion errors happen even when the directory is healthy?
+- If `minIdlePerKey` is high, will total idle connections exceed server limits across all application replicas?
 
-Tính tổng connection budget theo số instance ứng dụng. Ví dụ 4 replica, mỗi replica có maxTotalPerKey=16, có thể tạo đến khoảng 64 context cho cùng pool key khi tải đủ lớn. Phải cộng cả writer pool, background job và các ứng dụng khác dùng chung directory.
+Calculate the total connection budget across all application instances. For example, 4 replicas each with `maxTotalPerKey=16` can open roughly 64 contexts per pool key under load. Add writer pools, background jobs, and other clients sharing the same directory.
 
-## 9. Kiểm tra correctness và quyền truy cập
+## 9. Verifying Correctness and Access Boundaries
 
-Mỗi lượt benchmark phải xác minh:
+Every benchmark run must verify:
 
-- Exact lookup trả đúng một entry;
-- UID không tồn tại trả trạng thái not-found dự kiến;
-- Subtree search trả đúng số entry theo fixture;
-- Attribute mail có thể vắng mặt và được xử lý đúng;
-- Service account chỉ đọc được OU/attribute đã cấp;
-- Không dùng administrator bind trong profile benchmark;
-- Không có partial result hoặc server size/time limit bị bỏ qua;
-- Pooled context không bị dùng nhầm giữa read/write hoặc giữa các bind identity;
-- Sau khi server đóng idle connection, pool loại bỏ hoặc thay thế context hỏng theo cấu hình validation.
+- Exact lookups return exactly one entry;
+- Nonexistent UIDs return the expected not-found status;
+- Subtree searches return the exact fixture entry count;
+- Optional `mail` attributes may be absent and are handled cleanly;
+- The service account reads only granted OUs and attributes;
+- No administrator bind is used in benchmark profiles;
+- No partial results or server size/time limits are silently ignored;
+- Pooled contexts are never confused between read/write operations or bind identities;
+- After the server closes an idle connection, the pool discards or replaces broken contexts per validation settings.
 
-Pool không thay thế ACL. Giữ nguyên bind identity và ACL trong direct/pooled comparison. Không dùng pool có custom AuthenticationSource thay đổi user credentials cho mỗi request nếu chưa xử lý rõ giới hạn identity của pool.
+Pooling does not replace ACLs. Keep bind identity and ACLs identical between `direct` and `pooled` runs. Never pool a `ContextSource` with a custom `AuthenticationSource` that varies user credentials per request unless identity-partitioning limits are explicitly handled.
 
-## 10. Các lỗi thường gặp trong bài lab
+## 10. Common Mistakes in This Lab
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Mistake | Cause | Fix |
 | --- | --- | --- |
-| Pool bật nhưng không cải thiện latency | Bottleneck ở search/index/network/mapping | Đo thêm server operation time và app mapping |
-| Pool size lớn làm hệ thống chậm hơn | Directory quá nhiều connection đồng thời | Giảm pool, theo dõi CPU/connection limit |
-| waiters tăng liên tục | Pool cạn hoặc context không được trả | Kiểm tra close lifecycle, operation duration, max wait |
-| Validation khiến request chậm | Test-on-borrow thực hiện thêm search | Đo riêng và chọn chính sách validation |
-| Kết quả direct/pooled khác nhau | Dataset, ACL, filter hoặc replica khác nhau | Chuẩn hóa fixture và expected count |
-| Lỗi sau thời gian idle | Server đóng connection cũ | Bật idle validation phù hợp, đo chi phí |
-| User A/B dùng nhầm context | Pool bị dùng với credentials động | Chỉ pool context cùng identity hoặc tách pool theo principal có thiết kế rõ |
-| Pool vượt connection budget | Nhân pool size với số replica bị bỏ sót | Tính tổng budget toàn hệ thống |
-| Test chỉ chạy vài giây | Chưa thấy warm-up, queue và leak | Tách warm-up, steady-state và soak |
+| Pooling enabled, yet latency does not improve | Bottleneck is in search/indexes/network/mapping | Profile server operation time and app mapping |
+| Larger pool degrades system performance | Directory overloaded by too many concurrent connections | Reduce pool size and watch CPU/connection limits |
+| `waiters` rises continuously | Pool exhausted or contexts not returned | Check close lifecycles, operation durations, and `maxWaitMillis` |
+| Validation slows down requests | Test-on-borrow runs an extra search | Measure separately and pick an appropriate validation policy |
+| `direct` and `pooled` return different results | Datasets, ACLs, filters, or replicas differ | Standardize fixtures and expected counts |
+| Errors after idle periods | Server closes aged connections | Enable suitable idle validation and measure cost |
+| User A/B share wrong context | Pool used with dynamic credentials | Pool only identical identities or partition pools cleanly |
+| Pool exceeds connection budget | Forgot to multiply pool size by replica count | Sum budgets across the entire fleet |
+| Tests run only a few seconds | Misses warm-up, queuing, and leaks | Separate warm-up, steady-state, and soak phases |
 
-## 11. Ma trận thực hành và tiêu chí hoàn thành
+## 11. Practice Matrix and Completion Criteria
 
-| Bài tập | Việc cần làm | Tiêu chí đạt |
+| Exercise | Task | Acceptance Criterion |
 | --- | --- | --- |
-| P1 — Fixture | Nạp ít nhất 10.000 people và xác minh số lượng | Expected/actual count khớp |
-| P2 — Exact search | Đo lookup theo UID | Một kết quả cho UID tồn tại |
-| P3 — Subtree search | Đo filter theo department | Cardinality được ghi rõ |
-| P4 — Direct baseline | Chạy 5/10/25/50 VUs | Có p50/p95/p99 và error rate |
-| P5 — Pool 8 | Chạy với maxTotalPerKey=8 | Có pool metrics |
-| P6 — Pool 16 | Chạy với maxTotalPerKey=16 | Có so sánh cùng workload |
-| P7 — Pool 32 | Chạy với maxTotalPerKey=32 | Có đánh giá server connection budget |
-| P8 — Validation | Bật test-on-borrow | Ghi chi phí p95/p99 tăng thêm |
-| P9 — Exhaustion | Tăng concurrency có kiểm soát đến khi pool cạn | Xác định wait/timeout behavior |
-| P10 — Idle connection | Để pool idle rồi chạy lại sau khi server đóng idle context | Xác minh stale connection handling |
-| P11 — Correctness | So expected và actual result ở mọi profile | Không có sai khác |
-| P12 — Recommendation | Chọn cấu hình cuối cùng và giải thích | Có số liệu, SLO và connection budget |
+| P1 — Fixture | Load at least 10,000 people and verify counts | Expected and actual counts match |
+| P2 — Exact search | Measure lookup by UID | One match for existing UIDs |
+| P3 — Subtree search | Measure department filter | Cardinality recorded explicitly |
+| P4 — Direct baseline | Run 5/10/25/50 VUs | Recorded p50/p95/p99 and error rate |
+| P5 — Pool 8 | Run with `maxTotalPerKey=8` | Pool metrics collected |
+| P6 — Pool 16 | Run with `maxTotalPerKey=16` | Compared under identical workload |
+| P7 — Pool 32 | Run with `maxTotalPerKey=32` | Server connection budget evaluated |
+| P8 — Validation | Enable `testOnBorrow` | Additional p95/p99 cost measured |
+| P9 — Exhaustion | Increase concurrency systematically until pool saturates | Wait/timeout behavior documented |
+| P10 — Idle connection | Leave pool idle, then re-run after server closes idle contexts | Stale-connection handling verified |
+| P11 — Correctness | Compare expected and actual results across all profiles | Zero discrepancies |
+| P12 — Recommendation | Select final configuration and justify it | Backed by metrics, SLOs, and connection budget |
 
-Bài lab đạt khi có baseline direct, ít nhất ba pool size, một lượt validation, một lượt kiểm tra pool exhaustion, bảng kết quả có correctness và một quyết định cấu hình được giải thích bằng số đo.
+The lab passes when you have a `direct` baseline, at least three pool sizes, one validation pass, one pool exhaustion test, a results table with correctness verification, and a configuration decision justified by measurements.
 
-## 12. Mẫu báo cáo kết quả
+## 12. Results Report Template
 
-Sao chép bảng sau vào báo cáo thực hành:
+Copy this table into your lab report:
 
-| Trường | Giá trị |
+| Field | Value |
 | --- | --- |
 | Directory product/version | |
 | Spring LDAP version | |
 | JDK / Spring Boot version | |
-| Schema và index profile | |
+| Schema and index profile | |
 | Dataset size / seed | |
 | Bind identity / ACL profile | |
 | TLS endpoint | |
@@ -681,35 +681,35 @@ Sao chép bảng sau vào báo cáo thực hành:
 | Chosen pool parameters | |
 | Trade-off / remaining risk | |
 
-Kết luận cần trả lời: pool cải thiện điều gì, điểm nghẽn còn lại ở đâu, cấu hình được chọn có nằm trong connection budget không và kết quả có đạt SLO không.
+Your conclusion must answer: what pooling improved, where remaining bottlenecks sit, whether the chosen configuration fits within the connection budget, and whether results meet the SLO.
 
-## 13. Câu hỏi tự đánh giá
+## 13. Self-Assessment Questions
 
-**Câu 1.** Vì sao phải chạy direct baseline trước khi bật pool?  
-**Đáp án:** Để biết chi phí hiện tại và có mốc so sánh. Nếu không có baseline cùng điều kiện, không thể xác định pool có tạo cải thiện hay không.
+**Question 1.** Why run a `direct` baseline before enabling pooling?  
+**Answer:** To establish current cost and a reference point. Without a baseline under identical conditions, you cannot prove pooling improved anything.
 
-**Câu 2.** maxTotalPerKey quá nhỏ thể hiện qua chỉ số nào?  
-**Đáp án:** Active context thường xuyên chạm giới hạn, waiter tăng, borrow wait/p95 tăng và có thể xuất hiện timeout khi pool cạn.
+**Question 2.** Which metrics reveal that `maxTotalPerKey` is too small?  
+**Answer:** Active contexts frequently hit the cap, `waiters` grows, borrow wait and p95 rise, and timeouts appear when the pool is exhausted.
 
-**Câu 3.** Tăng pool size có luôn làm throughput tăng không?  
-**Đáp án:** Không. Directory server có thể bão hòa CPU, memory, disk hoặc connection limit; nhiều context hơn có thể làm tail latency xấu hơn.
+**Question 3.** Does increasing pool size always increase throughput?  
+**Answer:** No. The directory server can saturate CPU, memory, disk, or connection limits; extra contexts can worsen tail latency.
 
-**Câu 4.** testOnBorrow có thể làm tăng latency vì sao?  
-**Đáp án:** Pool validation thực hiện một thao tác kiểm tra DirContext trước khi trả context cho ứng dụng, tạo thêm công việc và round-trip LDAP.
+**Question 4.** Why can `testOnBorrow` increase latency?  
+**Answer:** Pool validation executes a `DirContext` check before handing the context to the application, adding extra work and an LDAP round-trip.
 
-**Câu 5.** Vì sao phải dùng cùng bind identity và ACL trong hai profile?  
-**Đáp án:** ACL ảnh hưởng quyền và số entry nhìn thấy. Dùng identity khác sẽ làm thay đổi semantics và khiến kết quả không còn so sánh công bằng.
+**Question 5.** Why use the exact same bind identity and ACLs across both profiles?  
+**Answer:** ACLs affect permissions and visible entry counts. Changing identities alters query semantics and invalidates fair comparison.
 
-**Câu 6.** Khi nào không nên dùng một pool chung cho nhiều user credentials?  
-**Đáp án:** Khi principal/credentials thay đổi theo request mà pool không phân vùng theo identity. Context của user này có thể bị tái sử dụng sai cho user khác.
+**Question 6.** When should a single shared pool never be used for multiple user credentials?  
+**Answer:** When principals/credentials vary per request and the pool does not partition by identity. One user's context could be erroneously reused for another user.
 
-**Câu 7.** Nếu p95 giảm nhưng result count thiếu, cấu hình có được chấp nhận không?  
-**Đáp án:** Không. Hiệu năng chỉ có ý nghĩa khi truy vấn vẫn trả đúng dữ liệu theo ACL và policy mong đợi.
+**Question 7.** If p95 improves while result counts are incomplete, is the configuration acceptable?  
+**Answer:** No. Performance only matters when queries still return accurate results matching expected ACLs and policies.
 
-**Câu 8.** Vì sao phải tính connection budget theo số replica ứng dụng?  
-**Đáp án:** Mỗi replica có pool riêng. Tổng kết nối có thể bằng pool size nhân số replica, cộng thêm writer, sync job và client khác.
+**Question 8.** Why calculate the connection budget by application replica count?  
+**Answer:** Each replica maintains its own pool. Total connections equal pool size multiplied by replica count, plus writers, sync jobs, and other clients.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring LDAP — Pooling Support](https://docs.spring.io/spring-ldap/reference/pooling.html)
 - [Spring LDAP — PooledContextSource API (Commons Pool 2)](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/pool2/factory/PooledContextSource.html)
@@ -720,4 +720,3 @@ Kết luận cần trả lời: pool cải thiện điều gì, điểm nghẽn 
 - [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html)
 - [Micrometer — Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html)
 - [k6 — Constant VUs executor](https://grafana.com/docs/k6/latest/using-k6/scenarios/executors/constant-vus/)
-

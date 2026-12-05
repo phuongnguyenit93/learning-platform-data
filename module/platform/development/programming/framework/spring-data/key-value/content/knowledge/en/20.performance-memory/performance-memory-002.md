@@ -1,12 +1,12 @@
-# Chi phí lọc, đếm, sắp xếp và phân trang trên Map
+# Cost of Filtering, Counting, Sorting, and Pagination on Maps
 
-Trong module **SPRING_DATA_KEY_VALUE**, dữ liệu được truy cập qua entity, keyspace, `KeyValueTemplate` và repository. Khi dùng Map-backed adapter, các entry được giữ trong bộ nhớ của tiến trình. Tra cứu trực tiếp theo ID thường tận dụng cấu trúc Map, nhưng lọc theo thuộc tính, đếm có điều kiện, sắp xếp và phân trang có thể phải duyệt hoặc tạo collection tạm trong heap.
+In the **SPRING_DATA_KEY_VALUE** module, data is accessed via entities, keyspaces, `KeyValueTemplate`, and repositories. When using a Map-backed adapter, entries are held in the process memory. Direct lookup by ID typically leverages the Map structure, whereas filtering by properties, conditional counting, sorting, and pagination may require scanning or creating temporary collections on the heap.
 
-Điểm cần đánh giá không chỉ là thời gian của một lời gọi. Một request đọc danh sách có thể đồng thời tiêu thụ CPU để lọc/sort, heap để giữ kết quả và metadata phân trang, cùng thời gian garbage collection khi collection tạm được giải phóng. Khi số entity tăng, chi phí này có thể trở thành giới hạn chính của Map adapter.
+What needs to be evaluated is not just the latency of a single call. A list-reading request can simultaneously consume CPU for filtering/sorting, heap for holding results and pagination metadata, and garbage collection time when temporary collections are reclaimed. As the number of entities grows, these costs can become the primary bottleneck of the Map adapter.
 
-## 1. Mô hình dữ liệu và ký hiệu phân tích
+## 1. Data Model and Analytical Notation
 
-Hãy hình dung một adapter Map lưu nhiều keyspace, mỗi keyspace chứa các cặp ID–entity:
+Imagine a Map adapter storing multiple keyspaces, where each keyspace holds ID–entity pairs:
 
 ```text
 MapKeyValueAdapter
@@ -19,58 +19,58 @@ MapKeyValueAdapter
     └── ...
 ```
 
-Trong các phần dưới, dùng các ký hiệu:
+In the sections below, we use the following notation:
 
-- (n): số entity trong keyspace cần truy vấn.
-- (m): số entity còn lại sau khi lọc, với (0 \le m \le n).
-- (k): số điều kiện hoặc số thuộc tính tham gia so sánh.
-- (p): kích thước một trang.
-- (o): offset của trang, thường là `pageNumber × pageSize`.
+- (n): number of entities in the keyspace being queried.
+- (m): number of entities remaining after filtering, with (0 \le m \le n).
+- (k): number of conditions or properties participating in comparisons.
+- (p): size of one page.
+- (o): page offset, typically `pageNumber × pageSize`.
 
-Đây là mô hình phân tích chi phí phổ biến khi adapter thực hiện thao tác trên Map trong bộ nhớ. Độ phức tạp thực tế phụ thuộc implementation, kiểu dữ liệu, comparator, cách query engine xử lý và kích thước object. Adapter dùng index hoặc backend chuyên dụng có thể có chi phí khác.
+This is a common cost analysis model when an adapter performs operations on an in-memory Map. Actual complexity depends on the implementation, data types, comparators, how the query engine processes queries, and object sizes. Adapters using indexes or dedicated backends may have different costs.
 
-## 2. Tra cứu theo ID khác với lọc theo thuộc tính
+## 2. Lookup by ID vs. Filtering by Property
 
-Map được thiết kế để tra cứu theo khóa. Với hash-based Map, thao tác `get`, `containsKey` hoặc cập nhật theo ID thường có chi phí trung bình gần (O(1)), nếu hàm hash phân bố tốt và không có quá nhiều va chạm.
+Maps are designed for key lookup. With a hash-based Map, `get`, `containsKey`, or update operations by ID typically have an average cost near (O(1)), provided the hash function distributes well and collisions are not excessive.
 
-Ví dụ:
+Example:
 
 ```java
 Optional<Customer> customer = customerRepository.findById("c-001");
 boolean exists = customerRepository.existsById("c-001");
 ```
 
-Hai thao tác này có thể truy cập trực tiếp entry theo ID trong keyspace của entity.
+These two operations can access the entry directly by ID in the entity's keyspace.
 
-Truy vấn theo thuộc tính như `status = ACTIVE` lại khác:
+Querying by a property such as `status = ACTIVE` is different:
 
 ```java
 Iterable<Customer> activeCustomers =
         customerRepository.findByStatus("ACTIVE");
 ```
 
-Nếu adapter không có secondary index cho `status`, nó phải kiểm tra các entity trong keyspace để tìm những bản ghi phù hợp. Với (n) entity, một lần lọc đơn giản thường có chi phí (O(n)). Tăng số điều kiện có thể tăng chi phí đánh giá trên mỗi entity, dù vẫn phải duyệt gần như toàn bộ tập dữ liệu.
+If the adapter has no secondary index for `status`, it must inspect the entities in the keyspace to find matching records. With (n) entities, a simple filter typically costs (O(n)). Increasing the number of conditions can increase the evaluation cost per entity, while still having to scan nearly the entire dataset.
 
-Không nên coi mọi query method là một lần tra cứu Map trực tiếp. Chỉ các điều kiện dựa trên ID hoặc cấu trúc index thực sự có thể tránh quét toàn bộ keyspace.
+Do not treat every query method as a direct Map lookup. Only conditions based on IDs or actual index structures can avoid scanning the entire keyspace.
 
-## 3. Chi phí lọc theo thuộc tính
+## 3. Cost of Property-Based Filtering
 
-Với điều kiện equality như `findByStatus("ACTIVE")`, query engine cần xác định entity nào có thuộc tính `status` khớp giá trị. Nếu không có index, mỗi entity được kiểm tra một lần:
+With an equality condition like `findByStatus("ACTIVE")`, the query engine needs to determine which entities have a `status` property matching the value. Without an index, each entity is checked once:
 
 ```text
-n entity trong keyspace
+n entities in keyspace
         |
         v
-  kiểm tra status
+   check status
         |
-        +---- khớp ----> thêm vào kết quả
+        +---- match ------> add to results
         |
-        +---- không khớp -> bỏ qua
+        +---- no match ---> skip
 ```
 
-Chi phí gần (O(n)), chưa tính chi phí truy cập property, chuyển đổi kiểu hoặc so sánh giá trị. Với (k) điều kiện kết hợp bằng AND/OR, một mô hình đơn giản là (O(n \times k)) trong trường hợp mỗi điều kiện có chi phí hằng số. Điều kiện có thể dừng sớm khi một nhánh AND đã sai, nhưng không nên dựa vào đó như một bảo đảm hiệu năng.
+The cost is close to (O(n)), excluding property access, type conversion, or value comparison costs. With (k) conditions combined using AND/OR, a simple model is (O(n \times k)) when each condition has constant cost. Evaluation may short-circuit when an AND branch is already false, but you should not rely on that as a performance guarantee.
 
-Ví dụ truy vấn bằng `KeyValueTemplate`:
+Example query using `KeyValueTemplate`:
 
 ```java
 Criteria criteria = Criteria.where("status").is("ACTIVE")
@@ -81,25 +81,25 @@ Iterable<Customer> result =
         keyValueTemplate.find(query, Customer.class);
 ```
 
-Nếu không có index, việc thêm `region` giúp thu hẹp kết quả nhưng không nhất thiết giảm số entity phải đọc và kiểm tra. Nó làm tăng công việc đánh giá trên mỗi entity.
+Without an index, adding `region` narrows the results but does not necessarily reduce the number of entities that must be read and inspected. It increases the evaluation work per entity.
 
-### Độ chọn lọc của điều kiện
+### Condition Selectivity
 
-Độ chọn lọc cho biết điều kiện giữ lại bao nhiêu phần trăm dữ liệu. Nếu keyspace có 100.000 entity và điều kiện chỉ giữ lại 100 entity, (m = 100), nhưng adapter vẫn có thể phải kiểm tra đủ 100.000 entity để tìm ra chúng.
+Selectivity indicates what percentage of data a condition retains. If a keyspace has 100,000 entities and the condition only retains 100 entities, (m = 100), yet the adapter may still have to inspect all 100,000 entities to find them.
 
-Do đó, kết quả nhỏ không đồng nghĩa truy vấn rẻ. Khi workload thường xuyên lọc theo một thuộc tính, cần cân nhắc index hoặc cấu trúc lưu trữ phù hợp với thuộc tính đó.
+Therefore, a small result set does not imply a cheap query. When a workload frequently filters by a property, consider an index or a storage structure tailored to that property.
 
-## 4. Chi phí đếm
+## 4. Cost of Counting
 
-Đếm toàn bộ entity trong một keyspace có thể rất rẻ nếu adapter gọi trực tiếp `size()` trên Map tương ứng. Với cấu trúc Map có lưu sẵn kích thước, thao tác này thường gần (O(1)):
+Counting all entities in a keyspace can be very cheap if the adapter calls `size()` directly on the corresponding Map. With a Map structure that tracks its size, this operation is usually near (O(1)):
 
 ```java
 long totalCustomers = customerRepository.count();
 ```
 
-Tuy nhiên, không phải mọi adapter đều có thể trả số lượng trực tiếp. Một adapter tự triển khai có thể phải đọc hoặc duyệt các entry để đếm, khiến chi phí tăng lên (O(n)). Vì vậy, cần phân biệt hợp đồng `count` với cách adapter hiện thực nó.
+However, not every adapter can return the count directly. A custom adapter might have to read or iterate over entries to count them, raising the cost to (O(n)). Therefore, distinguish the `count` contract from how the adapter implements it.
 
-Đếm có điều kiện thường khác đếm toàn bộ. Ví dụ, đếm số khách hàng `ACTIVE` mà không có index phải duyệt các entity và đánh giá điều kiện, thường là (O(n)):
+Conditional counting usually differs from counting everything. For example, counting `ACTIVE` customers without an index requires scanning entities and evaluating the condition, typically (O(n)):
 
 ```java
 Criteria criteria = Criteria.where("status").is("ACTIVE");
@@ -108,15 +108,15 @@ KeyValueQuery<Criteria> query = new KeyValueQuery<>(criteria);
 long activeCount = keyValueTemplate.count(query, Customer.class);
 ```
 
-Khi tạo `Page<T>`, framework có thể cần tổng số phần tử để điền `getTotalElements()` và `getTotalPages()`. Việc tính tổng có thể phát sinh một lượt đếm riêng ngoài việc lấy nội dung trang. Với query lọc không có index, đây có thể là một lượt quét khác.
+When building a `Page<T>`, the framework may need the total element count to populate `getTotalElements()` and `getTotalPages()`. Computing the total may trigger a separate count pass in addition to fetching the page content. For unindexed filter queries, this can mean another full scan.
 
-Nếu số đếm được gọi thường xuyên và chấp nhận độ trễ cập nhật, có thể cân nhắc cache hoặc counter duy trì trước. Nhưng counter phải được cập nhật nhất quán khi insert, update làm thay đổi nhóm, delete và khi khôi phục dữ liệu. Một counter sai còn nguy hiểm hơn một phép đếm chậm.
+If counts are requested frequently and update lag is acceptable, consider caching or maintaining a precomputed counter. However, the counter must be updated consistently on inserts, updates that change group membership, deletes, and data recovery. An inaccurate counter is more dangerous than a slow count.
 
-## 5. Chi phí sắp xếp
+## 5. Cost of Sorting
 
-Nếu backend không có cấu trúc dữ liệu đã sắp xếp hoặc index hỗ trợ thứ tự yêu cầu, adapter cần thu thập các phần tử phù hợp rồi sắp xếp trong bộ nhớ.
+If the backend does not have a sorted data structure or an index supporting the requested order, the adapter needs to collect matching elements and then sort them in memory.
 
-Với (m) phần tử sau lọc, sort tổng quát thường có chi phí khoảng (O(m \log m)). Bộ so sánh nhiều thuộc tính còn phải đánh giá các thuộc tính phụ khi các thuộc tính đứng trước bằng nhau.
+With (m) elements after filtering, general sorting typically costs around (O(m \log m)). Multi-property comparators must also evaluate secondary properties when preceding properties are equal.
 
 ```java
 Sort sort = Sort.by(
@@ -128,21 +128,21 @@ Sort sort = Sort.by(
 Iterable<Customer> customers = customerRepository.findAll(sort);
 ```
 
-Thêm ID làm tiêu chí cuối giúp thứ tự xác định hơn khi nhiều khách hàng có cùng tên. Tuy vậy, sort theo field không có index vẫn có thể yêu cầu duyệt và sắp xếp toàn bộ (n) entity.
+Adding ID as the final criterion makes the ordering deterministic when multiple customers share the same name. Still, sorting by an unindexed field may require scanning and sorting all (n) entities.
 
-### Chi phí bộ nhớ khi sort
+### Memory Cost of Sorting
 
-Sort thường cần một vùng lưu tham chiếu hoặc bản sao collection để sắp xếp. Nếu có (m) kết quả, vùng phụ trợ thường tăng theo (O(m)), ngoài các entity đã được Map giữ trong heap. Nếu request đồng thời tạo nhiều kết quả sort lớn, tổng heap tạm có thể tăng nhanh.
+Sorting typically requires storage for references or a copy of the collection to sort. With (m) results, this auxiliary space typically grows as (O(m)), in addition to the entities already retained by the Map on the heap. If concurrent requests produce many large sorted results, total temporary heap usage can spike rapidly.
 
-### Comparator cũng có chi phí
+### Comparators Also Have Costs
 
-So sánh chuỗi dài, chuẩn hóa chữ hoa/thường, chuyển đổi ngày giờ hoặc so sánh nested property có thể đắt hơn so sánh số nguyên. Nếu comparator thực hiện chuyển đổi hoặc tính toán lặp lại cho mỗi lần so sánh, tổng CPU có thể tăng đáng kể.
+Comparing long strings, case normalization, date-time conversions, or nested property comparisons can be much more expensive than integer comparisons. If a comparator performs conversions or repeated computations on every comparison, total CPU usage can increase substantially.
 
-Nên chuẩn hóa dữ liệu khi ghi, chọn field có quy tắc so sánh rõ ràng và tránh comparator tùy chỉnh thực hiện I/O hoặc logic nặng.
+Normalize data at write time, choose fields with clear comparison rules, and avoid custom comparators that perform I/O or heavy logic.
 
-## 6. Chi phí phân trang theo offset
+## 6. Cost of Offset Pagination
 
-`PageRequest` xác định số trang, kích thước trang và có thể mang `Sort`:
+`PageRequest` specifies the page number, page size, and can carry a `Sort`:
 
 ```java
 Pageable pageable = PageRequest.of(
@@ -152,54 +152,54 @@ Pageable pageable = PageRequest.of(
 );
 ```
 
-Trang đầu có offset 0. Trang thứ 100 với kích thước 20 có offset 2.000. Với backend có index phù hợp, nó có thể bỏ qua một phần dữ liệu hiệu quả. Nhưng với Map adapter, nếu cần lọc và sort trong bộ nhớ, adapter có thể phải xử lý phần lớn hoặc toàn bộ keyspace trước khi lấy đoạn từ `offset` đến `offset + pageSize`.
+The first page has offset 0. Page 100 with size 20 has offset 2,000. A backend with an appropriate index can skip a portion of data efficiently. With a Map adapter, however, if filtering and sorting are done in memory, the adapter may have to process most or all of the keyspace before slicing from `offset` to `offset + pageSize`.
 
-Một mô hình chi phí điển hình cho filter + sort + offset pagination là:
+A typical cost model for filter + sort + offset pagination is:
 
-1. Duyệt (n) entity để lọc: (O(n)).
-2. Sắp xếp (m) kết quả: (O(m \log m)).
-3. Lấy đoạn trang: (O(p)) để tạo nội dung trang sau khi đã có kết quả, hoặc thêm chi phí bỏ qua tùy cấu trúc collection.
-4. Đếm tổng số phần tử nếu cần metadata Page: có thể thêm một lượt xử lý (O(n)) cho điều kiện lọc.
+1. Scan (n) entities to filter: (O(n)).
+2. Sort (m) results: (O(m \log m)).
+3. Slice the page: (O(p)) to construct the page content once results exist, plus any skipping cost depending on the collection structure.
+4. Count total elements if `Page` metadata is needed: may add another (O(n)) pass for the filter condition.
 
-Vì vậy, tăng `pageNumber` không nhất thiết chỉ làm backend đọc thêm 20 entity. Trang sâu có thể vẫn cần xử lý toàn bộ dữ liệu và bỏ qua một đoạn lớn.
+Thus, incrementing `pageNumber` does not necessarily mean the backend merely reads 20 additional entities. Deep pages may still require processing the entire dataset and skipping a large prefix.
 
-## 7. Tổng hợp độ phức tạp thường gặp
+## 7. Summary of Typical Complexities
 
-Bảng sau là mô hình tham khảo cho Map-backed storage khi không có secondary index và adapter phải xử lý query trong bộ nhớ:
+The table below is a reference model for Map-backed storage when no secondary index exists and the adapter must process queries in memory:
 
-| Thao tác | Chi phí thời gian thường gặp | Bộ nhớ phụ | Ghi chú |
+| Operation | Typical Time Cost | Auxiliary Memory | Notes |
 |---|---:|---:|---|
-| `findById` / `existsById` | Trung bình (O(1)) | (O(1)) | Hash lookup theo ID |
-| `count()` toàn keyspace | (O(1)) nếu dùng Map size; có thể (O(n)) nếu duyệt | (O(1)) hoặc tùy implementation | Kiểm tra cách adapter triển khai |
-| Lọc theo thuộc tính | (O(n)) | (O(m)) nếu materialize kết quả | Không có index thì phải xét từng entity |
-| Đếm có điều kiện | (O(n)) | Có thể (O(1)) nếu chỉ tăng counter; tùy engine | Không cần giữ toàn bộ kết quả nếu chỉ đếm |
-| Sort toàn bộ | (O(n \log n)) | Thường (O(n)) | Cần comparator và vùng sắp xếp |
-| Filter rồi sort | (O(n + m \log m)) | Thường (O(m)) | (m) là số kết quả sau lọc |
-| Filter + sort + page | Thường (O(n + m \log m)), có thể thêm count | Thường (O(m)) | Page không đảm bảo streaming |
-| Đọc toàn bộ `findAll` | (O(n)) để duyệt | Tùy việc materialize kết quả | Không có giới hạn số phần tử mặc định |
+| `findById` / `existsById` | Average (O(1)) | (O(1)) | Hash lookup by ID |
+| Full-keyspace `count()` | (O(1)) if using Map size; may be (O(n)) if iterating | (O(1)) or implementation-dependent | Check how the adapter implements it |
+| Filter by property | (O(n)) | (O(m)) if materializing results | Without an index, each entity must be checked |
+| Conditional count | (O(n)) | Can be (O(1)) if only incrementing a counter; engine-dependent | No need to hold all results when only counting |
+| Full sort | (O(n \log n)) | Typically (O(n)) | Requires comparator and sorting buffer |
+| Filter then sort | (O(n + m \log m)) | Typically (O(m)) | (m) is the number of filtered results |
+| Filter + sort + page | Typically (O(n + m \log m)), plus possible count | Typically (O(m)) | `Page` does not guarantee streaming |
+| Read all `findAll` | (O(n)) to iterate | Depends on result materialization | No default element count limit |
 
-Đây không phải cam kết độ phức tạp của interface `KeyValueAdapter`. Adapter khác có thể dùng index, cursor, query native hoặc remote server, dẫn đến đặc tính khác. Dùng bảng để nhận diện điểm có khả năng tốn kém, sau đó đo trên implementation thật.
+This is not a complexity guarantee of the `KeyValueAdapter` interface. Other adapters may use indexes, cursors, native queries, or remote servers, resulting in different characteristics. Use this table to identify potentially expensive paths, then measure against your actual implementation.
 
-## 8. Chi phí bộ nhớ của Map-backed storage
+## 8. Memory Cost of Map-Backed Storage
 
-Map adapter giữ dữ liệu trong heap của JVM. Bộ nhớ không chỉ gồm payload của entity:
+The Map adapter keeps data in the JVM heap. Memory usage is not limited to entity payloads:
 
-- Object entity và các object con.
-- Entry/node của Map, hash và reference.
-- Keyspace Map và khóa ID.
-- Collection tạm tạo bởi filter, sort, pagination hoặc chuyển đổi DTO.
-- Metadata và object phụ trợ do mapping/query engine tạo.
-- Các bản sao hoặc payload serialization nếu adapter/backend tạo chúng.
+- Entity objects and their child objects.
+- Map entries/nodes, hashes, and references.
+- Keyspace Maps and ID keys.
+- Temporary collections created by filtering, sorting, pagination, or DTO mapping.
+- Metadata and auxiliary objects created by the mapping/query engine.
+- Copies or serialized payloads if created by the adapter/backend.
 
-Với (n) entity, bộ nhớ thường tăng gần tuyến tính theo số lượng và kích thước object. Nếu mỗi entity giữ collection lồng nhau hoặc chuỗi lớn, tổng heap có thể lớn hơn nhiều so với số lượng entry gợi ý.
+With (n) entities, memory typically grows nearly linearly with object count and size. If each entity holds nested collections or large strings, total heap can be far larger than the entry count suggests.
 
-Khi nhiều request đồng thời gọi query lớn, mỗi request có thể tạo collection tạm riêng. Ví dụ, 10 request cùng sort 100.000 entity có thể tạo nhiều vùng tham chiếu và gây áp lực GC dù dữ liệu gốc chỉ được lưu một lần trong Map.
+When multiple concurrent requests execute large queries, each request can allocate its own temporary collections. For example, 10 concurrent requests sorting 100,000 entities can create multiple reference arrays and trigger GC pressure even though the underlying data is stored only once in the Map.
 
-Map adapter cũng không tự đặt TTL, giới hạn dung lượng hay eviction policy theo yêu cầu nghiệp vụ. Nếu dữ liệu tăng không giới hạn, heap có thể cạn và tiến trình gặp `OutOfMemoryError`.
+The Map adapter also does not automatically enforce TTLs, capacity limits, or eviction policies driven by business rules. If data grows unbounded, the heap can be exhausted and the process can hit `OutOfMemoryError`.
 
-## 9. Ví dụ kết hợp lọc, sort và pagination
+## 9. Example Combining Filtering, Sorting, and Pagination
 
-Ví dụ sau tìm khách hàng đang hoạt động, sắp xếp theo thời gian tạo và ID, rồi lấy một trang:
+The following example finds active customers, sorts by creation time and ID, and fetches a page:
 
 ```java
 Criteria criteria = Criteria.where("status").is("ACTIVE");
@@ -215,7 +215,7 @@ Page<Customer> page =
         keyValueTemplate.find(query, Customer.class, pageable);
 ```
 
-Để đọc dữ liệu trang:
+To read the page data:
 
 ```java
 List<Customer> content = page.getContent();
@@ -223,11 +223,11 @@ long total = page.getTotalElements();
 boolean hasNext = page.hasNext();
 ```
 
-Với Map adapter, hãy xem lời gọi này là một truy vấn có thể cần quét keyspace, lọc, sort và tính tổng. `Page` là cấu trúc kết quả có metadata; nó không chứng minh rằng backend chỉ tải đúng 25 object.
+With the Map adapter, treat this call as a query that may need to scan the keyspace, filter, sort, and compute totals. `Page` is a result structure with metadata; it does not prove that the backend only loaded 25 objects.
 
-## 10. Tránh các mẫu sử dụng tốn kém
+## 10. Avoiding Expensive Usage Patterns
 
-### Gọi findAll rồi lọc, sort và phân trang thủ công cho mỗi request
+### Calling findAll Then Manually Filtering, Sorting, and Paginating on Every Request
 
 ```java
 List<Customer> page = StreamSupport
@@ -239,35 +239,35 @@ List<Customer> page = StreamSupport
         .toList();
 ```
 
-Đoạn mã trên dễ đọc nhưng có thể giữ toàn bộ kết quả trung gian trong bộ nhớ. `sorted()` phải tiêu thụ toàn bộ stream trước khi phát phần tử đầu tiên; `skip()` với offset lớn không làm giảm chi phí sort trước đó.
+The code above is readable, but it can hold all intermediate results in memory. `sorted()` must consume the entire stream before emitting the first element; `skip()` with a large offset does not reduce the preceding sort cost.
 
-Nếu adapter/query API hỗ trợ điều kiện, sort và pageable, hãy để query được mô tả tập trung qua template/repository. Tuy nhiên, với Map adapter, việc chuyển các tham số đó vào API không tự biến thao tác thành index scan hoặc streaming.
+If the adapter/query API supports criteria, sorting, and pageable, express the query centrally through the template/repository. However, with the Map adapter, passing those parameters into the API does not automatically turn the operation into an index scan or streaming execution.
 
-### Lấy toàn bộ Page chỉ để đếm
+### Fetching an Entire Page Just to Count
 
-Nếu chỉ cần số lượng, dùng API count phù hợp thay vì đọc toàn bộ entity và gọi `size()` trên một List vừa tạo. Với count có điều kiện, vẫn phải tính đến khả năng quét keyspace.
+If you only need a count, use the appropriate count API rather than loading all entities and calling `size()` on a newly created `List`. For conditional counts, still account for potential keyspace scanning.
 
-### Sắp xếp theo field không ổn định
+### Sorting by an Unstable Field
 
-Sort theo thuộc tính không duy nhất có thể khiến thứ tự các bản ghi bằng nhau thay đổi giữa các lần gọi. Khi phân trang, thêm ID hoặc khóa duy nhất làm tie-breaker.
+Sorting by a non-unique property can cause the relative order of tied records to vary between calls. When paginating, add ID or a unique key as a tie-breaker.
 
-## 11. Tối ưu bằng cách thu hẹp tập dữ liệu
+## 11. Optimizing by Narrowing the Dataset
 
-Các biện pháp đơn giản thường hiệu quả nhất:
+Simple measures are often the most effective:
 
-1. Tra cứu bằng ID khi use case đã biết ID thay vì đọc toàn bộ rồi tìm trong Java.
-2. Dùng keyspace phản ánh nhóm dữ liệu có vòng đời và cách truy cập khác nhau.
-3. Đặt giới hạn page size ở tầng API/service.
-4. Tránh gọi `findAll` lặp lại trong mỗi request nếu dữ liệu lớn.
-5. Chỉ yêu cầu sort khi giao diện hoặc nghiệp vụ thực sự cần.
-6. Chỉ materialize sang `List` khi cần nhiều lần duyệt hoặc truy cập theo chỉ số.
-7. Dọn dữ liệu tạm theo vòng đời và giới hạn số entry được phép lưu.
+1. Look up by ID when the use case already knows the ID instead of reading everything and searching in Java.
+2. Use keyspaces that reflect data groups with distinct lifecycles and access patterns.
+3. Enforce page size limits at the API/service layer.
+4. Avoid calling `findAll` repeatedly on every request when data is large.
+5. Only request sorting when the UI or business logic genuinely requires it.
+6. Only materialize into a `List` when multiple passes or indexed access are needed.
+7. Clean up temporary data according to its lifecycle and cap the number of allowed entries.
 
-Không chia nhỏ keyspace tùy tiện. Việc phân vùng nên dựa trên truy vấn, vòng đời hoặc quyền truy cập thực tế; quá nhiều namespace có thể làm tăng độ phức tạp quản lý và migration.
+Do not split keyspaces arbitrarily. Partitioning should be based on actual queries, lifecycles, or access controls; too many namespaces can increase management and migration complexity.
 
-## 12. Khi nào nên bổ sung secondary index?
+## 12. When Should You Add a Secondary Index?
 
-Nếu một thuộc tính thường xuyên được dùng để lọc và số entity lớn, có thể duy trì index phụ trong adapter hoặc một lớp lưu trữ riêng. Ví dụ:
+If a property is frequently used for filtering and the entity count is large, you can maintain a secondary index in the adapter or a dedicated storage layer. For example:
 
 ```text
 customersByStatus
@@ -275,100 +275,100 @@ customersByStatus
 └── SUSPENDED -> {c-002, c-008}
 ```
 
-Khi cập nhật `Customer`, ứng dụng phải cập nhật cả Map chính và index phụ:
+When updating a `Customer`, the application must update both the primary Map and the secondary index:
 
-1. Đọc trạng thái cũ.
-2. Gỡ ID khỏi nhóm index cũ nếu thuộc tính được index thay đổi.
-3. Ghi entity mới.
-4. Thêm ID vào nhóm index mới.
+1. Read the old status.
+2. Remove the ID from the old index group if the indexed property changed.
+3. Write the new entity.
+4. Add the ID to the new index group.
 
-Index giúp giảm phạm vi ứng viên khi query theo `status`, nhưng tạo thêm chi phí bộ nhớ và ghi. Nếu cập nhật Map chính thành công nhưng cập nhật index thất bại, index có thể sai. Cần cơ chế đồng bộ, sửa chữa hoặc rebuild index; với nhiều instance, cần backend hỗ trợ cập nhật nguyên tử hoặc một thiết kế nhất quán phù hợp.
+An index narrows the candidate set when querying by `status`, but introduces extra memory and write overhead. If updating the primary Map succeeds while updating the index fails, the index can become inconsistent. Synchronization, repair, or index rebuild mechanisms are required; across multiple instances, you need a backend supporting atomic updates or a suitable consistency design.
 
-Không nên tự tạo index phụ nếu workload chưa chứng minh cần thiết. Đo tần suất truy vấn, độ chọn lọc, số lần ghi và chi phí duy trì index trước khi chọn.
+Do not build secondary indexes prematurely if the workload has not demonstrated the need. Measure query frequency, selectivity, write rate, and index maintenance cost before deciding.
 
-## 13. Tối ưu đếm thường xuyên
+## 13. Optimizing Frequent Counts
 
-Nếu ứng dụng liên tục cần số lượng theo trạng thái, có thể duy trì counter theo nhóm thay vì quét mọi entity mỗi lần. Ví dụ, lưu số lượng khách hàng `ACTIVE`.
+If the application continuously needs counts by status, you can maintain per-group counters instead of scanning every entity each time. For example, store the count of `ACTIVE` customers.
 
-Counter chỉ đúng nếu mọi thay đổi ảnh hưởng đến nhóm đều được xử lý: insert, delete, chuyển trạng thái, import dữ liệu và rebuild sau sự cố. Cập nhật counter và entity cần cùng một cơ chế nguyên tử nếu yêu cầu chính xác tuyệt đối. Một `AtomicLong` trong JVM không đồng bộ giữa nhiều instance và mất giá trị khi restart.
+A counter is only accurate if every change affecting the group is handled: inserts, deletes, status transitions, data imports, and post-failure rebuilds. Updating the counter and entity requires the same atomic mechanism if strict accuracy is required. An `AtomicLong` inside a single JVM does not synchronize across multiple instances and loses its value on restart.
 
-Nếu chấp nhận số liệu gần đúng hoặc trễ một khoảng thời gian, có thể tính lại định kỳ và cache kết quả. Hãy ghi rõ mức độ trễ chấp nhận được để người dùng không hiểu nhầm số liệu là tức thời.
+If approximate or slightly stale numbers are acceptable, you can recompute periodically and cache the result. Clearly document the acceptable lag so users do not mistake the metric for real-time exactness.
 
-## 14. Phân trang sâu và keyset pagination
+## 14. Deep Pagination and Keyset Pagination
 
-Offset pagination dễ dùng nhưng trang càng sâu có thể càng tốn công nếu adapter phải duyệt và bỏ qua nhiều kết quả. Keyset pagination thay vì gửi offset sẽ dùng giá trị của phần tử cuối trang trước làm mốc cho trang kế tiếp.
+Offset pagination is easy to use, but deeper pages can become increasingly expensive if the adapter must iterate and skip many results. Keyset pagination, instead of sending an offset, uses the values of the last element from the previous page as a bookmark for the next page.
 
-Ví dụ thứ tự theo `createdAt` và `id`:
+Example ordering by `createdAt` and `id`:
 
 ```text
-Trang trước kết thúc tại:
+Previous page ended at:
 createdAt = 2026-11-28T10:00:00Z
 id        = c-050
 
-Trang kế tiếp chỉ lấy các bản ghi đứng sau cặp giá trị đó
-theo đúng thứ tự đã chọn.
+The next page only retrieves records after that value pair
+in the chosen sort order.
 ```
 
-Keyset pagination có thể giảm chi phí bỏ qua nếu backend hỗ trợ điều kiện range và index theo các field sort. Tuy nhiên, API `Pageable`/`PageRequest` thông thường biểu diễn phân trang theo page/offset; không nên giả định Map adapter tự hỗ trợ cursor hoặc keyset. Có thể cần repository/query extension và cấu trúc index riêng.
+Keyset pagination can reduce skipping overhead if the backend supports range predicates and indexes on the sort fields. However, standard `Pageable`/`PageRequest` APIs model page/offset pagination; do not assume the Map adapter natively supports cursors or keysets. Custom repository/query extensions and dedicated index structures may be needed.
 
-## 15. Dữ liệu thay đổi trong khi phân trang
+## 15. Data Changes During Pagination
 
-Nếu bản ghi được thêm, xóa hoặc thay đổi thuộc tính sort giữa hai request, trang tiếp theo có thể bị dịch chuyển. Một entity có thể xuất hiện lại hoặc bị bỏ qua khi dùng offset pagination trên dữ liệu thay đổi liên tục.
+If records are added, deleted, or have their sort property modified between two requests, the next page can shift. An entity may appear again or be skipped when using offset pagination over continuously changing data.
 
-Các biện pháp giảm rủi ro:
+Ways to reduce this risk:
 
-- Dùng sort ổn định với tie-breaker duy nhất.
-- Chỉ phân trang trên tập dữ liệu có ít thay đổi nếu use case cho phép.
-- Dùng snapshot/version hoặc backend có cơ chế đọc nhất quán nếu cần báo cáo chính xác.
-- Cân nhắc keyset pagination với index phù hợp cho luồng dữ liệu thay đổi thường xuyên.
+- Use a stable sort with a unique tie-breaker.
+- Only paginate over relatively static datasets if the use case allows.
+- Use snapshots/versions or a backend with consistent reads when exact reporting is required.
+- Consider keyset pagination with appropriate indexes for frequently changing data streams.
 
-`ConcurrentHashMap` giúp thao tác trên Map an toàn đồng thời ở mức cấu trúc; nó không biến việc duyệt toàn bộ keyspace thành snapshot nguyên tử.
+`ConcurrentHashMap` makes individual Map operations thread-safe at the structural level; it does not turn iterating over the entire keyspace into an atomic snapshot.
 
-## 16. Đo hiệu năng và theo dõi bộ nhớ
+## 16. Benchmarking Performance and Monitoring Memory
 
-Không nên chọn ngưỡng tối ưu chỉ dựa vào số lượng entity. Hãy đo theo workload gần thực tế:
+Do not pick optimization thresholds based solely on entity count. Measure under a realistic workload:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Latency p50/p95/p99 | Thời gian truy vấn điển hình và các request chậm |
-| CPU time | Chi phí lọc, so sánh và sắp xếp |
-| Heap used / committed | Dung lượng heap đang dùng và đã cấp |
-| Allocation rate | Tốc độ tạo object/collection tạm |
-| GC pause và frequency | Áp lực thu gom rác do query lớn |
-| Số entity/keyspace | Quy mô dữ liệu thực tế |
-| Query rate và concurrency | Tần suất và số request chạy đồng thời |
+| Latency p50/p95/p99 | Typical query time and slow tail requests |
+| CPU time | Cost of filtering, comparing, and sorting |
+| Heap used / committed | Heap currently used and committed |
+| Allocation rate | Rate of temporary object/collection creation |
+| GC pause and frequency | Garbage collection pressure from large queries |
+| Entities per keyspace | Actual data scale |
+| Query rate and concurrency | Request frequency and concurrent request count |
 
-Nên đo riêng các workload: tra cứu theo ID, lọc một thuộc tính, lọc nhiều điều kiện, count, sort, trang đầu và trang sâu. Sau đó tăng dần số entity và số request đồng thời để tìm điểm độ trễ hoặc heap tăng nhanh.
+Measure each workload separately: ID lookup, single-property filter, multi-condition filter, count, sort, first page, and deep pages. Then gradually increase entity count and concurrency to find where latency or heap spikes.
 
-Với Map adapter, dữ liệu gốc vốn đã nằm trong heap. Khi đo, phân biệt heap nền của Map với allocation tạm do query. Nếu chỉ nhìn tổng heap sau một lần chạy, có thể khó nhận ra collection tạm đã được giải phóng hay còn bị giữ tham chiếu.
+With the Map adapter, the base data already resides on the heap. When measuring, distinguish baseline Map heap from temporary allocations caused by queries. Looking only at total heap after a run can make it hard to tell whether temporary collections were freed or remain referenced.
 
-## 17. Khi nào Map không còn phù hợp?
+## 17. When Is Map No Longer Suitable?
 
-Hãy cân nhắc backend khác khi có một hoặc nhiều dấu hiệu:
+Consider another backend when one or more of the following signs appear:
 
-- Keyspace lớn đến mức quét để lọc/sort làm p95/p99 vượt ngân sách.
-- Dữ liệu tăng liên tục và không có giới hạn heap an toàn.
-- Nhiều request cùng sort hoặc phân trang tạo áp lực allocation/GC.
-- Truy vấn theo thuộc tính cần index và lọc tại backend.
-- Cần phân trang sâu hiệu quả, cursor hoặc streaming thực sự.
-- Nhiều instance phải chia sẻ dữ liệu và cập nhật nhất quán.
-- Dữ liệu phải tồn tại qua restart, backup và restore.
+- The keyspace is large enough that scanning for filter/sort pushes p95/p99 over budget.
+- Data grows continuously without a safe heap bound.
+- Concurrent requests sorting or paginating create allocation/GC pressure.
+- Property queries need backend-side indexing and filtering.
+- Efficient deep pagination, cursors, or true streaming is required.
+- Multiple instances must share data and update it consistently.
+- Data must survive restarts, backups, and restores.
 
-Backend có index không tự động giải quyết mọi vấn đề; cần chọn index theo workload, kiểm tra chi phí ghi và dung lượng. Nhưng với tập dữ liệu lớn, một kho có query engine, index và phân trang native thường phù hợp hơn việc quét Map trong heap cho mỗi request.
+A backend with indexes does not automatically solve everything; indexes must be chosen for the workload, and write and storage costs must be checked. However, for large datasets, a store with a native query engine, indexes, and pagination is usually more suitable than scanning an in-heap Map on every request.
 
-## 18. Checklist đánh giá chi phí truy vấn
+## 18. Query Cost Assessment Checklist
 
-| Câu hỏi | Điều cần xác định |
+| Question | What to Determine |
 |---|---|
-| Truy vấn theo ID hay thuộc tính? | ID lookup thường rẻ hơn scan theo field |
-| Keyspace có bao nhiêu entity? | Ước lượng (n) và tốc độ tăng trưởng |
-| Điều kiện có index không? | Nếu không, dự kiến phải duyệt nhiều hoặc toàn bộ keyspace |
-| Count được triển khai thế nào? | Dùng Map size, counter hay phải scan |
-| Sort có bao nhiêu kết quả? | Ước lượng (m \log m) và vùng nhớ phụ |
-| Page size có giới hạn không? | Đặt ngưỡng an toàn ở API/service |
-| Có trang sâu không? | Đánh giá offset và cân nhắc keyset/cursor |
-| Page có cần total count không? | Tổng count có thể tạo thêm lượt scan |
-| Nhiều query lớn chạy đồng thời không? | Đo allocation rate, heap và GC |
-| Dữ liệu có cần bền vững hoặc chia sẻ nhiều instance? | Chọn backend phù hợp thay vì Map cục bộ |
+| Querying by ID or by property? | ID lookup is usually cheaper than field scanning |
+| How many entities are in the keyspace? | Estimate (n) and growth rate |
+| Does the condition have an index? | If not, expect to scan much or all of the keyspace |
+| How is count implemented? | Using Map size, counter, or full scan |
+| How many results are sorted? | Estimate (m \log m) and auxiliary memory |
+| Is page size bounded? | Set safe limits at the API/service layer |
+| Are there deep pages? | Evaluate offset cost and consider keyset/cursor |
+| Does the page need a total count? | Total count may trigger an extra scan pass |
+| Do many large queries run concurrently? | Measure allocation rate, heap, and GC |
+| Must data be durable or shared across instances? | Choose a suitable backend instead of a local Map |
 
-Trên Map, tra cứu theo ID thường tận dụng được cấu trúc hash; lọc theo thuộc tính thường phải quét, sort có thể cần (O(m \log m)), còn phân trang không bảo đảm chỉ đọc đúng số phần tử của trang. `count()` toàn keyspace có thể rẻ nếu adapter lấy trực tiếp kích thước Map, trong khi count có điều kiện thường cần duyệt dữ liệu. Hãy tính cả heap tạm, số request đồng thời và chi phí metadata của `Page`, sau đó đo trên adapter thực tế trước khi quyết định tiếp tục dùng Map hay chuyển sang backend có index và pagination phù hợp.
+On a Map, ID lookup generally leverages the hash structure; property filtering usually requires scanning, sorting can require (O(m \log m)), and pagination does not guarantee reading only the page's elements. Full-keyspace `count()` can be cheap if the adapter reads Map size directly, while conditional counts usually require scanning data. Account for temporary heap, concurrent requests, and `Page` metadata costs, then measure against your actual adapter before deciding whether to stay on Map or move to a backend with proper indexes and pagination.

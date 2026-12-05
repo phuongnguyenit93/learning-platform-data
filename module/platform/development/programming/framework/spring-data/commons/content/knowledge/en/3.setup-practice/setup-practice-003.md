@@ -1,32 +1,32 @@
-# Khai báo repository đầu tiên và lấy bean từ Spring
+# Declare Your First Repository and Retrieve the Bean from Spring
 
-Một repository Spring Data bắt đầu bằng một interface mô tả các thao tác với một domain type. Để sử dụng interface đó trong ứng dụng, bạn cần một repository bean do hạ tầng Spring Data tạo và do Spring quản lý.
+A Spring Data repository begins with an interface describing operations against a domain type. To use that interface in an application, you need a repository bean created by Spring Data infrastructure and managed by Spring.
 
-Trong bài thực hành thuộc module `SPRING_DATA_COMMONS`, bạn sẽ khai báo `CustomerRepository`, nhận bean qua constructor injection, rồi lấy lại bean bằng `ApplicationContext.getBean(...)` để quan sát cách Spring cung cấp đối tượng. Ví dụ dùng Spring Data JPA và H2 để có một đường đọc/ghi dữ liệu cụ thể.
+In this practice lesson belonging to the `SPRING_DATA_COMMONS` module, you will declare `CustomerRepository`, receive the bean via constructor injection, and retrieve the bean again using `ApplicationContext.getBean(...)` to observe how Spring supplies the object. The example uses Spring Data JPA and H2 so there is a concrete read/write data path.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Gắn đúng domain type và kiểu ID vào repository interface.
-- Tổ chức package để ứng dụng nhận diện entity, repository và service.
-- Nhận repository bean từ Spring thay vì tự tìm một lớp implementation để khởi tạo.
-- Phân biệt lỗi không có bean với lỗi mapping, cấu hình database hoặc thực thi truy vấn.
-- Viết một kiểm tra tích hợp nhỏ cho cả wiring bean và thao tác CRUD.
+- Bind the right domain type and ID type to a repository interface.
+- Organize packages so the application discovers entities, repositories, and services.
+- Obtain a repository bean from Spring rather than looking for an implementation class to instantiate manually.
+- Distinguish missing-bean errors from mapping, database configuration, or query execution errors.
+- Write a small integration test covering both bean wiring and CRUD operations.
 
-## 1. Phạm vi của ví dụ và điều kiện bắt đầu
+## 1. Scope of the Example and Starting Conditions
 
-Commons cung cấp `Repository`, `CrudRepository` cùng nhiều abstraction dùng chung. Phần truy cập JPA thực tế do Spring Data JPA tích hợp với `EntityManager` và JPA provider thực hiện. H2 là database trong bộ nhớ cho lượt thực hành.
+Commons provides `Repository`, `CrudRepository`, and many shared abstractions. Actual JPA access is handled by Spring Data JPA integrating with `EntityManager` and the JPA provider. H2 serves as the in-memory database for this practice run.
 
-| Thành phần | Vai trò trong ví dụ |
+| Component | Role in the Example |
 | --- | --- |
-| Spring Data Commons | Cung cấp hợp đồng `CrudRepository<Customer, Long>` |
-| Spring Data JPA | Tạo repository theo JPA và cung cấp triển khai truy cập entity |
-| Spring Boot | Khởi tạo application context và hỗ trợ auto-configuration |
-| H2 | Lưu dữ liệu thực hành trong bộ nhớ |
-| Spring Framework | Quản lý bean và giải quyết dependency injection |
+| Spring Data Commons | Provides the `CrudRepository<Customer, Long>` contract |
+| Spring Data JPA | Creates JPA-backed repositories and supplies entity access implementation |
+| Spring Boot | Initializes the application context and supports auto-configuration |
+| H2 | Stores practice data in memory |
+| Spring Framework | Manages beans and resolves dependency injection |
 
-Chuẩn bị một dự án Spring Boot với Java và build tool phù hợp với phiên bản Boot đã chọn. Ví dụ sử dụng namespace `jakarta.persistence`; không trộn các annotation này với một dự án đang dùng nền tảng JPA cũ dựa trên `javax.persistence`.
+Prepare a Spring Boot project with Java and a build tool compatible with the chosen Boot version. The example uses the `jakarta.persistence` namespace; do not mix these annotations into a project running an older JPA stack based on `javax.persistence`.
 
-Với Maven và dependency management của Boot đã được thiết lập, các dependency cần cho bài là:
+With Maven and Boot dependency management set up, the dependencies needed for this lesson are:
 
 ```xml
 <dependencies>
@@ -49,15 +49,15 @@ Với Maven và dependency management của Boot đã được thiết lập, c�
 </dependencies>
 ```
 
-Đây là phần dependencies của một dự án Boot, không phải toàn bộ `pom.xml`. Parent hoặc BOM phải quản lý phiên bản trước khi bạn bỏ các thẻ version như trên.
+This is the dependencies block of a Boot project, not a complete `pom.xml`. A parent or BOM must manage versions before you omit version tags as shown above.
 
-Starter JPA đưa module Spring Data JPA và các thành phần liên quan vào dự án; Commons được đưa vào qua quan hệ phụ thuộc. Chỉ thêm `spring-data-commons` để import được `CrudRepository` chưa đủ tạo một repository JPA hoạt động.
+The JPA starter brings the Spring Data JPA module and related components into the project; Commons is pulled in transitively. Adding only `spring-data-commons` so `CrudRepository` compiles is not enough to create a working JPA repository.
 
-Spring Boot hỗ trợ auto-configuration cho database nhúng như H2 khi có dependency và các điều kiện phù hợp. Trong bài, ta khai báo URL rõ ràng để dễ theo dõi database đang dùng. [Spring Boot — SQL Databases](https://docs.spring.io/spring-boot/reference/data/sql.html)
+Spring Boot supports auto-configuration for embedded databases like H2 when dependencies and conditions align. In this lesson, we declare the URL explicitly so it is easy to track which database is being used. [Spring Boot — SQL Databases](https://docs.spring.io/spring-boot/reference/data/sql.html)
 
-## 2. Tổ chức package để Spring tìm đúng thành phần
+## 2. Organize Packages so Spring Finds the Right Components
 
-Sử dụng cấu trúc sau trong dự án mẫu:
+Use the following structure in the sample project:
 
 ```text
 src/main/java/com/example/repositorydemo/
@@ -76,11 +76,11 @@ src/test/java/com/example/repositorydemo/
 └── CustomerRepositoryContextTest.java
 ```
 
-Lớp application nằm ở `com.example.repositorydemo`, phía trên các package con. Với cấu hình Boot thông thường trong ví dụ, cách tổ chức này giúp việc tìm component, entity và repository nhất quán.
+The application class sits in `com.example.repositorydemo`, above the subpackages. With standard Boot configuration in the example, this layout keeps component, entity, and repository discovery consistent.
 
-Không đặt lớp application vào một package con không bao phủ các thành phần còn lại. Cũng tránh default package, tức lớp Java không có khai báo `package`. Tài liệu Boot khuyến nghị đặt lớp application trong root package của ứng dụng. [Spring Boot — Structuring Your Code](https://docs.spring.io/spring-boot/reference/using/structuring-your-code.html)
+Do not place the application class in a subpackage that does not cover the remaining components. Also avoid the default package, meaning Java classes without a `package` declaration. Boot documentation recommends placing the application class in the application's root package. [Spring Boot — Structuring Your Code](https://docs.spring.io/spring-boot/reference/using/structuring-your-code.html)
 
-Lớp khởi động:
+Startup class:
 
 ```java
 package com.example.repositorydemo;
@@ -97,13 +97,13 @@ public class RepositoryDemoApplication {
 }
 ```
 
-`SpringApplication.run(...)` tạo và khởi động application context. Trong context đó, Spring quản lý các bean và hạ tầng Spring Data đăng ký repository phù hợp.
+`SpringApplication.run(...)` creates and starts the application context. Within that context, Spring manages beans and Spring Data infrastructure registers matching repositories.
 
-Repository không được tạo chỉ vì JVM nhìn thấy interface trên classpath. Cấu hình repository, phạm vi tìm kiếm và các tài nguyên lưu trữ phải cùng đáp ứng yêu cầu.
+A repository is not created merely because the JVM sees the interface on the classpath. Repository configuration, scan scope, and storage resources must all satisfy the requirements together.
 
-## 3. Tạo domain type có định danh rõ ràng
+## 3. Create a Domain Type with a Clear Identifier
 
-Trong `Customer.java`:
+In `Customer.java`:
 
 ```java
 package com.example.repositorydemo.customer;
@@ -151,23 +151,23 @@ public class Customer {
 }
 ```
 
-Các lựa chọn cần hiểu:
+Choices to understand:
 
-- `@Entity` đánh dấu kiểu được JPA quản lý.
-- `@Id` xác định thuộc tính định danh.
-- `Long` là kiểu ID sẽ dùng trong repository.
-- Constructor không tham số `protected` phục vụ JPA.
-- Đặt mapping trên field cho phép JPA truy cập field; ví dụ không cần thêm setter chỉ để persistence hoạt động.
-- Tên bảng `customers` được khai báo để phân biệt tên entity Java với tên bảng.
-- Ràng buộc email duy nhất giúp mô hình thực hành có một quy tắc dữ liệu cụ thể.
+- `@Entity` marks the type as managed by JPA.
+- `@Id` identifies the identifier property.
+- `Long` is the ID type that will be used in the repository.
+- The `protected` no-argument constructor serves JPA.
+- Placing mappings on fields enables field access for JPA; the example does not need extra setters just for persistence to work.
+- The table name `customers` is declared to distinguish the Java entity name from the table name.
+- A unique email constraint gives the practice model a concrete data rule.
 
-Đây là mapping JPA, không phải mẫu annotation bắt buộc cho mọi kho dữ liệu. Với MongoDB hoặc module khác, cách khai báo domain và metadata có thể khác.
+This is JPA mapping, not a mandatory annotation template for every data store. With MongoDB or another module, how domains and metadata are declared may differ.
 
-Trong bài chưa cần quan hệ giữa entity, auditing hay projection. Tập trung vào một domain type đơn giản giúp quan sát việc tạo và lấy bean rõ hơn.
+This lesson does not yet need relationships between entities, auditing, or projections. Focusing on a simple domain type makes observing bean creation and retrieval clearer.
 
-## 4. Khai báo repository đầu tiên
+## 4. Declare the First Repository
 
-Trong `CustomerRepository.java`:
+In `CustomerRepository.java`:
 
 ```java
 package com.example.repositorydemo.customer;
@@ -179,15 +179,15 @@ public interface CustomerRepository
 }
 ```
 
-Hai tham số generic có ý nghĩa:
+The two generic parameters mean:
 
-| Khai báo | Ý nghĩa |
+| Declaration | Meaning |
 | --- | --- |
-| `Customer` | Domain type được repository quản lý |
-| `Long` | Kiểu ID của domain type |
-| `CrudRepository` | Hợp đồng các thao tác tạo, đọc, cập nhật và xóa |
+| `Customer` | Domain type managed by the repository |
+| `Long` | ID type of the domain type |
+| `CrudRepository` | Contract for create, read, update, and delete operations |
 
-Một số method được kế thừa:
+Some inherited methods:
 
 ```java
 <S extends Customer> S save(S entity);
@@ -203,27 +203,27 @@ long count();
 void deleteById(Long id);
 ```
 
-Đoạn trên minh họa các chữ ký sau khi thay generic bằng kiểu của bài; không cần chép lại chúng vào `CustomerRepository`.
+The snippet above illustrates the signatures after substituting the generics with this lesson's types; do not copy them into `CustomerRepository`.
 
-`Repository` là hợp đồng nền, còn `CrudRepository` cung cấp các method CRUD. Chỉ mở rộng `Repository<Customer, Long>` chưa tự làm cho mã nguồn gọi được toàn bộ method CRUD. [Spring Data Commons — Defining Repository Interfaces](https://docs.spring.io/spring-data/commons/reference/repositories/definition.html)
+`Repository` is the foundational contract, while `CrudRepository` provides the CRUD methods. Extending only `Repository<Customer, Long>` does not automatically let your code call all CRUD methods. [Spring Data Commons — Defining Repository Interfaces](https://docs.spring.io/spring-data/commons/reference/repositories/definition.html)
 
-### 4.1. Có cần thêm annotation `@Repository` không?
+### 4.1. Is It Necessary to Add `@Repository`?
 
-Với repository interface được hạ tầng Spring Data phát hiện theo cấu hình phù hợp, bạn không cần thêm `@Repository` chỉ để tạo bean như trong ví dụ này.
+For a repository interface detected by Spring Data infrastructure under appropriate configuration, you do not need to add `@Repository` just to create a bean as in this example.
 
-Điều quan trọng là interface thuộc phạm vi repository scanning và có module hỗ trợ. Đặt `@Repository` lên một interface bất kỳ không làm Spring tự biết cách triển khai mọi method của interface đó.
+What matters is that the interface falls within repository scanning scope and has a supporting module. Placing `@Repository` on an arbitrary interface does not automatically teach Spring how to implement every method of that interface.
 
-### 4.2. Có cần viết `CustomerRepositoryImpl` không?
+### 4.2. Is It Necessary to Write `CustomerRepositoryImpl`?
 
-Chưa cần cho các method CRUD đã được module hỗ trợ. Spring Data dùng factory để tạo đối tượng thực hiện hợp đồng repository và tổ chức phần thực thi phía sau.
+Not for CRUD methods already supported by the module. Spring Data uses a factory to create an object implementing the repository contract and wires the underlying execution.
 
-Trong JPA, triển khai cơ sở thường gặp là `SimpleJpaRepository`. Đối tượng ứng dụng nhận thường là proxy thực hiện interface `CustomerRepository`. Không nên giả định framework phải tạo một file `CustomerRepositoryImpl.java` trong source tree để bạn có thể gọi `new`.
+In JPA, the typical base implementation is `SimpleJpaRepository`. The object your application receives is usually a proxy implementing the `CustomerRepository` interface. Do not assume the framework must generate a `CustomerRepositoryImpl.java` file in your source tree for you to call `new`.
 
-Custom fragment có triển khai riêng là một cơ chế mở rộng cho nhu cầu khác; không cần đưa nó vào bài repository đầu tiên.
+A custom fragment with its own implementation is an extension mechanism for different needs; there is no need to include it in this first repository lesson.
 
-## 5. Cấu hình database thực hành
+## 5. Configure the Practice Database
 
-Trong `application.properties`:
+In `application.properties`:
 
 ```properties
 spring.application.name=repository-demo
@@ -237,17 +237,17 @@ spring.jpa.hibernate.ddl-auto=create-drop
 spring.jpa.show-sql=true
 ```
 
-Ứng dụng chạy ở chế độ không có web server. Mục tiêu là khởi động context và thử repository, nên chưa cần controller hoặc endpoint HTTP.
+The application runs without a web server. The goal is to start the context and exercise the repository, so no controllers or HTTP endpoints are needed yet.
 
-`create-drop` chủ động tạo và xóa schema phục vụ bài trên H2 trong bộ nhớ. Cấu hình này dành cho dữ liệu thực hành có thể bỏ đi sau lượt chạy, không phải lựa chọn giữ dữ liệu lâu dài.
+`create-drop` actively creates and drops the schema for this lesson on in-memory H2. This setting is meant for practice data that can be discarded after a run, not a choice for retaining data long-term.
 
-`show-sql` giúp nhìn thao tác do provider tạo ra. SQL, tên cột và cách hiển thị có thể thay đổi theo provider, phiên bản và naming strategy; không dùng một dòng log SQL cố định làm hợp đồng của Commons.
+`show-sql` lets you inspect operations generated by the provider. SQL, column names, and formatting can vary by provider, version, and naming strategy; do not treat a specific SQL log line as a Commons contract.
 
-Không cần tự khai báo `DataSource` và `EntityManagerFactory` trong ví dụ Boot này khi auto-configuration đáp ứng đầy đủ điều kiện. Nếu ứng dụng có cấu hình tùy biến hoặc nhiều nguồn dữ liệu, cách thiết lập sẽ khác.
+You do not need to declare `DataSource` and `EntityManagerFactory` manually in this Boot example when auto-configuration meets all conditions. If an application has custom configuration or multiple data sources, setup will differ.
 
-## 6. Nhận repository bằng constructor injection
+## 6. Receive the Repository via Constructor Injection
 
-Trong `CustomerService.java`:
+In `CustomerService.java`:
 
 ```java
 package com.example.repositorydemo.customer;
@@ -274,42 +274,42 @@ public class CustomerService {
         return customers.findById(id)
                 .orElseThrow(() ->
                         new IllegalArgumentException(
-                                "Không tìm thấy customer với ID " + id));
+                                "Customer not found with ID " + id));
     }
 }
 ```
 
-Luồng cấp dependency là:
+The dependency injection flow is:
 
-1. Spring nhận diện `CustomerService` là một component.
-2. Constructor yêu cầu một bean có kiểu `CustomerRepository`.
-3. Hạ tầng repository cung cấp bean thực hiện interface đó.
-4. Spring truyền bean vào constructor và quản lý service đã được khởi tạo.
+1. Spring detects `CustomerService` as a component.
+2. The constructor requires a bean of type `CustomerRepository`.
+3. Repository infrastructure supplies a bean implementing that interface.
+4. Spring passes the bean into the constructor and manages the initialized service.
 
-Trong cấu hình thông thường, một constructor duy nhất không cần thêm `@Autowired`. Dependency được giữ trong field `final`, thể hiện service cần repository để hoạt động.
+In typical configuration, a single constructor does not need `@Autowired`. The dependency is kept in a `final` field, showing that the service requires the repository to operate.
 
-Constructor injection làm dependency bắt buộc hiện rõ trong thiết kế lớp và giúp khởi tạo đối tượng ở trạng thái đầy đủ. Tài liệu Spring Framework khuyến nghị cách này cho dependency bắt buộc. [Spring Framework — Dependency Injection](https://docs.spring.io/spring-framework/reference/7.0/core/beans/dependencies/factory-collaborators.html)
+Constructor injection makes mandatory dependencies explicit in the class design and helps initialize objects in a valid state. Spring Framework documentation recommends this approach for mandatory dependencies. [Spring Framework — Dependency Injection](https://docs.spring.io/spring-framework/reference/7.0/core/beans/dependencies/factory-collaborators.html)
 
-Hai annotation `@Transactional` trong service xác định ranh giới cho thao tác nghiệp vụ. Trong ví dụ, các method được gọi từ một bean khác qua service do Spring quản lý. Nếu tự khởi tạo service hoặc gọi nội bộ theo cách không đi qua proxy, không được mặc định rằng advice giao dịch vẫn được áp dụng như ở đây.
+The two `@Transactional` annotations on the service define boundaries for business operations. In the example, methods are called from another bean through the Spring-managed service. If you instantiate the service yourself or invoke it internally in a way that bypasses the proxy, do not assume transactional advice still applies as shown here.
 
-### Điều dễ nhầm khi dùng `new`
+### Common Mistake with `new`
 
-Một biểu thức như sau không thể khởi tạo repository interface:
+An expression like the following cannot instantiate a repository interface:
 
 ```java
-// Không hợp lệ: CustomerRepository là interface.
+// Invalid: CustomerRepository is an interface.
 // CustomerRepository customers = new CustomerRepository();
 ```
 
-Bạn có thể tự tạo `new Customer(...)` vì entity là một đối tượng dữ liệu. Còn repository bean phải được lấy từ hạ tầng đã cấu hình.
+You can call `new Customer(...)` yourself because the entity is a data object. By contrast, the repository bean must be obtained from the configured infrastructure.
 
-Tự gọi `new CustomerService(repository)` có thể hữu ích trong unit test với một test double. Đối tượng service đó không tự trở thành bean và không tự có transaction proxy của Spring.
+Calling `new CustomerService(repository)` yourself can be useful in a unit test with a test double. That service instance does not automatically become a bean and does not get a Spring transaction proxy.
 
-## 7. Lấy lại bean bằng `ApplicationContext.getBean(...)`
+## 7. Retrieve the Bean Again with `ApplicationContext.getBean(...)`
 
-Constructor injection là cách dùng repository trong service. Để quan sát trực tiếp container, ta thêm một runner có profile riêng.
+Constructor injection is how a service uses a repository. To observe the container directly, we add a runner with a dedicated profile.
 
-Trong `RepositoryDemoConfig.java`:
+In `RepositoryDemoConfig.java`:
 
 ```java
 package com.example.repositorydemo.config;
@@ -339,11 +339,11 @@ public class RepositoryDemoConfig {
                     context.getBean(CustomerRepository.class);
 
             System.out.println(
-                    "Đúng kiểu repository: "
+                    "Correct repository type: "
                             + CustomerRepository.class.isInstance(fromContext));
 
             System.out.println(
-                    "Cùng bean singleton: " + (customers == fromContext));
+                    "Same singleton bean: " + (customers == fromContext));
 
             Customer saved = customerService.register(
                     "An Nguyen", "an@example.com");
@@ -351,7 +351,7 @@ public class RepositoryDemoConfig {
             Customer loaded = customerService.getRequired(saved.getId());
 
             System.out.println(
-                    "Tìm lại theo ID: "
+                    "Found again by ID: "
                             + saved.getId().equals(loaded.getId()));
 
             System.out.println("Email: " + loaded.getEmail());
@@ -360,113 +360,113 @@ public class RepositoryDemoConfig {
 }
 ```
 
-Runner thực hiện hai việc tách biệt:
+The runner performs two distinct tasks:
 
-- Đối chiếu bean Spring truyền vào tham số `@Bean` với bean được tra cứu theo kiểu.
-- Gọi service để lưu và đọc lại dữ liệu qua repository.
+- Compares the Spring bean passed into the `@Bean` parameter with the bean looked up by type.
+- Calls the service to save and read back data through the repository.
 
-`context.getBean(CustomerRepository.class)` yêu cầu container tìm một bean phù hợp với kiểu đó. Bạn nhận đối tượng thực hiện hợp đồng, không phải đối tượng `Class` hay một tên lớp để tự khởi tạo.
+`context.getBean(CustomerRepository.class)` asks the container to find a bean matching that type. You receive an object implementing the contract, not a `Class` object or a class name to instantiate manually.
 
-Trong ví dụ có một repository bean singleton tương ứng, hai tham chiếu được đối chiếu là cùng một bean. Đây là kiểm tra theo cấu hình cụ thể của bài; không suy rộng thành mọi bean trong Spring đều có singleton scope.
+In this example, which has a matching singleton repository bean, the two compared references point to the same bean. This check applies to this lesson's specific configuration; do not generalize it to mean every bean in Spring has singleton scope.
 
-`ApplicationContext` kế thừa khả năng tra cứu bean của `BeanFactory`. Khi không có bean phù hợp hoặc có nhiều ứng viên không phân giải được, thao tác tra cứu theo kiểu có thể thất bại. [Spring Framework — BeanFactory API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/beans/factory/BeanFactory.html)
+`ApplicationContext` inherits bean lookup capabilities from `BeanFactory`. When no matching bean exists or multiple candidates cannot be resolved, a lookup by type can fail. [Spring Framework — BeanFactory API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/beans/factory/BeanFactory.html)
 
-### 7.1. Vì sao dùng profile `demo`?
+### 7.1. Why Use the `demo` Profile?
 
-Profile này giúp đoạn seed dữ liệu và in kết quả chỉ chạy khi bạn chủ động kích hoạt demo. Khi chạy kiểm tra tích hợp ở phần sau, ta dùng profile `test` để không chạy lại runner.
+This profile ensures the data-seeding and printing code only runs when you explicitly activate the demo. When running the integration test later, we use the `test` profile so the runner does not execute again.
 
-Khi khởi chạy lớp application từ IDE, thêm program argument:
+When launching the application class from your IDE, add the program argument:
 
 ```text
 --spring.profiles.active=demo
 ```
 
-Đây là đối số cho ứng dụng, không phải một khai báo annotation Java hay một tên bean.
+This is an argument to the application, not a Java annotation declaration or a bean name.
 
-Nếu không kích hoạt profile `demo`, ứng dụng vẫn có thể khởi tạo repository và service nhưng runner của bài không được đăng ký. Không thấy các dòng in của runner trong trường hợp đó không chứng minh repository bean bị thiếu.
+If the `demo` profile is not activated, the application can still initialize the repository and service, but the lesson's runner will not be registered. Not seeing the runner's output lines in that case does not prove the repository bean is missing.
 
-### 7.2. Đầu ra kỳ vọng
+### 7.2. Expected Output
 
-Bỏ qua các log hạ tầng và SQL, các dòng do runner in ra có dạng:
+Ignoring infrastructure and SQL logs, the lines printed by the runner look like:
 
 ```text
-Đúng kiểu repository: true
-Cùng bean singleton: true
-Tìm lại theo ID: true
+Correct repository type: true
+Same singleton bean: true
+Found again by ID: true
 Email: an@example.com
 ```
 
-Đây là đầu ra kỳ vọng từ mã minh họa, không phải log đã đo của một dự án cụ thể. Bài không cố định ID phải là `1`, cũng không cố định tên lớp proxy.
+This is the expected output from the illustrative code, not a measured log from a specific project. The lesson does not require the ID to be `1`, nor does it fix the proxy class name.
 
-Nếu muốn xem tên lớp runtime để học thêm, có thể in `fromContext.getClass().getName()`. Tên lớp này là chi tiết triển khai, không nên xuất hiện trong logic nghiệp vụ hoặc assertion bắt buộc.
+If you want to inspect the runtime class name for learning purposes, you can print `fromContext.getClass().getName()`. That class name is an implementation detail and should not appear in business logic or mandatory assertions.
 
-### 7.3. Vì sao không dùng `getBean` khắp service?
+### 7.3. Why Not Use `getBean` Throughout Services?
 
-Nếu mỗi service tự giữ `ApplicationContext` rồi tìm repository khi cần, dependency của service khó nhìn thấy từ constructor và việc kiểm tra độc lập trở nên phức tạp hơn.
+If every service held onto `ApplicationContext` and looked up repositories when needed, service dependencies would be hidden from constructors and isolated testing would become more complex.
 
-Dùng `getBean` ở đây để học cơ chế container. Trong luồng nghiệp vụ thông thường của bài, service nhận `CustomerRepository` qua constructor và gọi hợp đồng đó trực tiếp.
+Using `getBean` here is for learning how the container works. In the lesson's normal business flow, the service receives `CustomerRepository` via its constructor and calls that contract directly.
 
-Không tạo một application context thứ hai chỉ để lấy repository. Context mới cần có cấu hình và tài nguyên riêng; nó không tự chia sẻ mọi bean với context do `SpringApplication.run(...)` tạo ra.
+Do not create a second application context just to retrieve a repository. A new context requires its own configuration and resources; it does not automatically share beans with the context created by `SpringApplication.run(...)`.
 
-## 8. Điều gì diễn ra từ lúc khởi động đến lần gọi đầu tiên?
+## 8. What Happens From Startup to the First Call?
 
 ```mermaid
 sequenceDiagram
     participant Boot as Spring Boot
     participant Context as ApplicationContext
-    participant Data as Hạ tầng Spring Data JPA
+    participant Data as Spring Data JPA Infrastructure
     participant Service as CustomerService
-    participant Runner as Runner profile demo
+    participant Runner as Demo Profile Runner
     participant DB as H2
 
-    Boot->>Context: Khởi tạo context và cấu hình
-    Context->>Data: Kích hoạt repository theo điều kiện
-    Data->>Context: Đăng ký và cung cấp CustomerRepository
-    Context->>Service: Inject repository vào constructor
-    Context->>Runner: Cấp repository, service và context
+    Boot->>Context: Initialize context and configuration
+    Context->>Data: Activate repository per conditions
+    Data->>Context: Register and provide CustomerRepository
+    Context->>Service: Inject repository into constructor
+    Context->>Runner: Supply repository, service, and context
     Runner->>Context: getBean(CustomerRepository.class)
-    Context-->>Runner: Bean thực hiện interface
+    Context-->>Runner: Bean implementing interface
     Runner->>Service: register(name, email)
     Service->>Data: repository.save(customer)
-    Data->>DB: Lưu qua hạ tầng JPA
-    DB-->>Data: Kết quả thao tác
-    Data-->>Service: Entity kết quả
-    Service-->>Runner: Customer có ID
+    Data->>DB: Save via JPA infrastructure
+    DB-->>Data: Operation result
+    Data-->>Service: Resulting entity
+    Service-->>Runner: Customer with ID
 ```
 
-Sơ đồ thể hiện trách nhiệm khái quát; không phải thứ tự chi tiết của mọi callback khởi tạo hoặc mọi interceptor.
+The diagram shows high-level responsibilities, not the exact order of every initialization callback or interceptor.
 
-Cần phân biệt ba mốc:
+Three milestones should be distinguished:
 
-| Mốc | Điều đã chứng minh | Điều chưa được chứng minh chỉ từ mốc đó |
+| Milestone | What Has Been Proven | What Has Not Yet Been Proven From That Milestone Alone |
 | --- | --- | --- |
-| Java biên dịch được | Interface và các kiểu cần thiết có trên compile classpath | Repository bean đã được tạo |
-| Lấy được bean từ context | Wiring và đăng ký repository đã đáp ứng yêu cầu lúc đó | Mọi thao tác database đều sẽ thành công |
-| Lưu và đọc lại thành công | Đường truy cập được thực hiện cho dữ liệu thử | Tất cả query, ràng buộc và tình huống đồng thời đều đúng |
+| Java compiles | The interface and required types are on the compile classpath | That the repository bean has been created |
+| Bean retrieved from context | Repository wiring and registration met requirements at that time | That all database operations will succeed |
+| Save and read back succeed | The access path worked for test data | That all queries, constraints, and concurrency scenarios are correct |
 
-Một ứng dụng có thể lấy được bean nhưng chỉ gặp lỗi kết nối khi thực thi thao tác. Tùy chế độ bootstrap, một số lỗi tạo repository cũng có thể được quan sát muộn hơn lúc khởi động.
+An application may successfully retrieve a bean yet hit a connection error when executing an operation. Depending on bootstrap mode, some repository creation failures may also surface later than startup.
 
-## 9. Nếu không dùng cơ chế scan mặc định của Boot
+## 9. If You Do Not Use Boot's Default Scan Mechanism
 
-Với cấu hình Spring Data JPA chủ động, annotation kích hoạt repository là `@EnableJpaRepositories`. Có thể chỉ rõ phạm vi bằng class đại diện:
+With explicit Spring Data JPA configuration, the annotation that activates repositories is `@EnableJpaRepositories`. You can specify the scope using a representative class:
 
 ```java
 @EnableJpaRepositories(basePackageClasses = CustomerRepository.class)
 ```
 
-Đây là một mảnh cấu hình dành cho tình huống cần kiểm soát phạm vi; không cần thêm nó vào ví dụ mặc định chỉ vì repository là interface.
+This is a configuration snippet for cases where you need explicit scope control; do not add it to the default example merely because the repository is an interface.
 
-Annotation này điều khiển repository scanning. Việc entity được nhận diện và việc `EntityManagerFactory`, transaction manager được cung cấp vẫn cần cấu hình tương ứng. Mở rộng component scan cho service không tự đồng nghĩa đã mở rộng đúng mọi phạm vi của entity và repository.
+This annotation controls repository scanning. Entity discovery and providing `EntityManagerFactory` and a transaction manager still require appropriate configuration. Broadening component scan for services does not automatically mean every entity and repository scope has been broadened properly.
 
-Commons mô tả việc tạo repository theo module; ví dụ JPA dùng annotation và tài nguyên JPA, module khác cần cấu hình phù hợp với công nghệ đó. [Spring Data Commons — Creating Repository Instances](https://docs.spring.io/spring-data/commons/reference/repositories/create-instances.html)
+Commons describes repository creation per module; the JPA example uses JPA annotations and resources, while other modules require configuration matching their technology. [Spring Data Commons — Creating Repository Instances](https://docs.spring.io/spring-data/commons/reference/repositories/create-instances.html)
 
-Với bài đầu tiên, giữ lớp application ở root package và đặt các thành phần bên dưới là cách đơn giản để tránh phải tùy biến nhiều phạm vi cùng lúc.
+For this first lesson, keeping the application class in the root package and placing components underneath is the simplest way to avoid tuning multiple scan scopes at once.
 
-## 10. Kiểm tra tích hợp: bean có tồn tại và thực hiện được CRUD
+## 10. Integration Test: Verify the Bean Exists and Performs CRUD
 
-Một kiểm tra phù hợp cần xác nhận cả việc lấy bean lẫn đường truy cập dữ liệu. Chỉ assertion rằng field không `null` chưa kiểm tra được mapping và thao tác lưu/đọc.
+A proper check should verify both bean retrieval and the data access path. Asserting only that a field is non-`null` does not test mapping or save/read operations.
 
-Trong `CustomerRepositoryContextTest.java`:
+In `CustomerRepositoryContextTest.java`:
 
 ```java
 package com.example.repositorydemo;
@@ -526,63 +526,63 @@ class CustomerRepositoryContextTest {
 }
 ```
 
-Ý nghĩa của các lựa chọn:
+Meaning of the choices:
 
-- `@SpringBootTest` khởi tạo context theo ứng dụng để kiểm tra wiring thực tế.
-- Profile `test` giúp runner có profile `demo` không tham gia trong cấu hình test của bài.
-- URL riêng đặt database kiểm tra khác tên với database demo.
-- `@Transactional` của Spring đặt test trong giao dịch do hạ tầng kiểm tra quản lý.
-- `flush` gửi các thay đổi đang chờ xuống database; `clear` làm lần đọc sau không chỉ lấy lại entity đã nằm trong persistence context.
-- Không assertion tên lớp proxy hoặc giả định ID bắt đầu từ một số cụ thể.
+- `@SpringBootTest` boots the context according to the application to test real wiring.
+- The `test` profile keeps the `demo`-profile runner out of this lesson's test configuration.
+- A separate URL gives the test database a different name from the demo database.
+- Spring's `@Transactional` places the test inside a transaction managed by test infrastructure.
+- `flush` sends pending changes to the database; `clear` ensures the subsequent read does not simply return the entity already sitting in the persistence context.
+- No assertions on proxy class names or assumptions that IDs start at a specific number.
 
-Hai lệnh trên `EntityManager` là chi tiết JPA để tăng ý nghĩa của kiểm tra đọc lại. Chúng không phải method bắt buộc của hợp đồng repository trong Commons.
+The two calls on `EntityManager` are JPA details to strengthen the read-back check. They are not mandatory methods of the Commons repository contract.
 
-Với Spring TestContext và cấu hình transaction manager phù hợp, giao dịch của test có `@Transactional` mặc định được rollback sau test. Điều này không có nghĩa mọi công việc chạy ở thread khác hoặc một giao dịch độc lập đều tự rollback theo cùng cách. [Spring Framework — Transaction Management in Tests](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/tx.html)
+With Spring TestContext and a properly configured transaction manager, a `@Transactional` test transaction rolls back by default after the test. This does not mean work running on another thread or in an independent transaction automatically rolls back the same way. [Spring Framework — Transaction Management in Tests](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/tx.html)
 
-Đoạn test là mã để đưa vào dự án thực hành. Khi test chạy thành công trong môi trường đó, bạn có bằng chứng cho wiring và một đường CRUD cụ thể; không suy ra mọi chức năng repository đã được kiểm tra.
+This test snippet is code to place in the practice project. When the test passes in that environment, you have evidence for wiring and one concrete CRUD path; do not infer that every repository feature has been tested.
 
-## 11. Các lỗi thường gặp và điểm bắt đầu chẩn đoán
+## 11. Common Errors and Where to Start Diagnosing
 
-| Biểu hiện | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Cause to Check | Resolution Direction |
 | --- | --- | --- |
-| Không import được `CrudRepository` | Thiếu dependency trên compile classpath | Kiểm tra starter/module và scope của dependency |
-| Không có bean `CustomerRepository` | Repository ngoài phạm vi scan hoặc thiếu module | Kiểm tra package, kích hoạt repository và điều kiện cấu hình |
-| `UnsatisfiedDependencyException` khi tạo service | Dependency repository không giải quyết được | Đọc nguyên nhân gốc thay vì chỉ tên lỗi ở service |
-| `Not a managed type` | JPA chưa nhận diện `Customer` là entity | Kiểm tra `@Entity`, namespace và entity scanning |
-| Lỗi không có datasource phù hợp | H2 chưa có ở runtime hoặc cấu hình bị thay | Kiểm tra dependency runtime và URL kết nối |
-| Context khởi động nhưng không có dòng in demo | Profile `demo` chưa được kích hoạt | Kiểm tra active profiles và đối số khởi chạy |
-| Nhiều bean cùng khớp kiểu yêu cầu | Có cấu hình hoặc bean tùy biến tạo nhiều ứng viên | Xác định các bean, rồi phân giải bằng thiết kế hoặc qualifier phù hợp |
-| Lỗi ràng buộc email duy nhất | Đã có dữ liệu cùng email trong database đang dùng | Kiểm tra dữ liệu và vòng đời database của bài |
-| `@Transactional` không có hiệu lực như dự kiến | Đối tượng tự tạo hoặc lời gọi không qua proxy cần thiết | Theo dõi nguồn gốc service và ranh giới lời gọi |
+| Cannot import `CrudRepository` | Missing dependency on compile classpath | Check starter/module and dependency scope |
+| No `CustomerRepository` bean | Repository outside scan scope or missing module | Check packages, repository activation, and configuration conditions |
+| `UnsatisfiedDependencyException` creating service | Repository dependency cannot be resolved | Read the root cause rather than only the service-level error name |
+| `Not a managed type` | JPA has not recognized `Customer` as an entity | Check `@Entity`, namespace, and entity scanning |
+| Error saying no suitable datasource | H2 missing at runtime or configuration altered | Check runtime dependency and connection URL |
+| Context starts but no demo output | `demo` profile is not active | Check active profiles and startup arguments |
+| Multiple beans match requested type | Custom configuration or bean created multiple candidates | Identify the beans, then resolve via design or an appropriate qualifier |
+| Unique email constraint error | Data with the same email already exists in the active database | Check data and the lesson's database lifecycle |
+| `@Transactional` does not take effect as expected | Manually constructed object or call bypassing required proxy | Trace the origin of the service and call boundaries |
 
-Không sửa mọi lỗi bằng cách thêm `@Component` hoặc `@Repository`. Repository scanning, component scanning, entity mapping và datasource là các trách nhiệm liên quan nhưng khác nhau.
+Do not fix every error by adding `@Component` or `@Repository`. Repository scanning, component scanning, entity mapping, and datasource setup are related but distinct responsibilities.
 
-Khi đọc stack trace, đi đến nguyên nhân gốc. Lỗi service không được tạo có thể chỉ là hệ quả của entity mapping hoặc kết nối database thất bại trước đó.
+When reading a stack trace, trace down to the root cause. A failure to create a service may simply be the downstream consequence of an earlier entity mapping or database connection failure.
 
-## 12. Bài tập củng cố
+## 12. Reinforcement Exercises
 
-### Bài tập 1: bỏ runner demo
+### Exercise 1: Omit the Demo Runner
 
-Khởi động ứng dụng mà không kích hoạt profile `demo`. Dự đoán thành phần nào vẫn được đăng ký và vì sao không có các dòng in từ runner.
+Start the application without activating the `demo` profile. Predict which components are still registered and why none of the runner's print lines appear.
 
-**Gợi ý:** profile đặt trên lớp config của runner, không đặt trên repository hoặc service.
+**Hint:** The profile is placed on the runner's configuration class, not on the repository or service.
 
-### Bài tập 2: đổi vị trí repository
+### Exercise 2: Move the Repository Location
 
-Trong dự án thử nghiệm, chuyển repository ra ngoài root package. Mô tả riêng yêu cầu scan repository, scan service và nhận diện entity trước khi lựa chọn cấu hình bổ sung.
+In the trial project, move the repository outside the root package. Separately describe the requirements for repository scanning, service scanning, and entity detection before choosing additional configuration.
 
-**Gợi ý:** một annotation mở rộng component scan không phải lời giải tự động cho mọi phạm vi.
+**Hint:** An annotation that expands component scanning is not an automatic fix for every scope.
 
-### Bài tập 3: phân biệt bean và đối tượng tự tạo
+### Exercise 3: Distinguish a Bean From a Manually Instantiated Object
 
-So sánh service được inject từ context với service được tạo bằng `new CustomerService(repository)` trong một unit test.
+Compare a service injected from the context with a service created via `new CustomerService(repository)` in a unit test.
 
-**Gợi ý:** cả hai đều có thể gọi method Java, nhưng chỉ đối tượng đi qua hạ tầng phù hợp mới nhận các hành vi do Spring proxy cung cấp.
+**Hint:** Both can invoke Java methods, yet only an object routed through the proper infrastructure receives behaviors provided by a Spring proxy.
 
-### Bài tập 4: giải thích generic
+### Exercise 4: Explain Generics
 
-Nếu đổi ID của entity sang `String` mà vẫn giữ repository là `CrudRepository<Customer, Long>`, hãy chỉ ra thông tin nào đang mâu thuẫn và cần sửa ở đâu.
+If you change the entity's ID to `String` while leaving the repository as `CrudRepository<Customer, Long>`, point out which metadata conflicts and where changes are needed.
 
-**Gợi ý:** generic là một phần của hợp đồng repository, không phải phần trang trí để trình biên dịch bỏ qua.
+**Hint:** Generics are part of the repository contract, not decoration ignored by the compiler.
 
-Kết quả cần đạt của bài là một interface đúng hợp đồng, một bean được Spring cung cấp, một service nhận dependency rõ ràng và một đường lưu/đọc hoạt động trong cấu hình đã chọn. Từ nền tảng này, bạn có thể bổ sung query method, phân trang, projection hoặc auditing theo khả năng của module lưu trữ.
+The goal of this lesson is a contract-compliant interface, a Spring-supplied bean, a service receiving explicit dependencies, and a working save/read path in the chosen configuration. From this foundation, you can add query methods, pagination, projections, or auditing according to your storage module's capabilities.

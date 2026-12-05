@@ -1,27 +1,27 @@
-# @GeneratedValue và chiến lược sinh ID
+# @GeneratedValue and ID Generation Strategies
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của `@Id` và `@GeneratedValue` trong Spring Data Neo4j.
-- Phân biệt ID nội bộ do Neo4j cấp, ID bên ngoài do ứng dụng sinh và khóa nghiệp vụ do ứng dụng gán.
-- Cấu hình bộ sinh UUID có sẵn hoặc bộ sinh ID tùy chỉnh.
-- Nhận biết giới hạn của internal ID và cách bảo đảm tính duy nhất của khóa.
-- Hiểu vì sao entity dùng business ID cần trường `@Version` để Spring Data Neo4j nhận diện trạng thái mới và đã lưu.
+- Explain the roles of `@Id` and `@GeneratedValue` in Spring Data Neo4j.
+- Distinguish between Neo4j-assigned internal IDs, application-generated external IDs, and application-assigned business keys.
+- Configure the built-in UUID generator or a custom ID generator.
+- Recognize the limitations of internal IDs and how to ensure key uniqueness.
+- Understand why entities using a business ID need a `@Version` field so Spring Data Neo4j can distinguish new and persisted states.
 
-## 1. Vì sao entity cần ID?
+## 1. Why Does an Entity Need an ID?
 
-Trong Neo4j, node có thể được nhận diện bằng label và các property. Tuy nhiên, tầng ánh xạ đối tượng cần một cách xác định ổn định node nào tương ứng với một instance Java cụ thể. Spring Data Neo4j (SDN) dùng trường định danh trong entity để theo dõi việc đọc, cập nhật và lưu dữ liệu.
+In Neo4j, a node can be identified by its labels and properties. However, the object mapping layer needs a stable way to determine which node corresponds to a specific Java instance. Spring Data Neo4j (SDN) uses the entity's identifier field to track reading, updating, and saving data.
 
-Ví dụ, hai node cùng có label `Person` và cùng tên “An” vẫn có thể là hai người khác nhau. Tên không nhất thiết duy nhất và có thể thay đổi. Vì vậy, ứng dụng cần một thuộc tính định danh riêng, chẳng hạn mã khách hàng, UUID hoặc ID do Neo4j quản lý.
+For example, two nodes both carrying the `Person` label and the same name "An" can still be two different people. Names are not necessarily unique and can change. Therefore, the application needs a dedicated identifier property, such as a customer code, a UUID, or a Neo4j-managed ID.
 
-Hai annotation chính là:
+The two main annotations are:
 
-- **`@Id`:** đánh dấu thuộc tính mà SDN dùng làm định danh của entity.
-- **`@GeneratedValue`:** chỉ định rằng giá trị định danh được sinh tự động và lựa chọn cơ chế sinh.
+- **`@Id`:** marks the property that SDN uses as the entity's identifier.
+- **`@GeneratedValue`:** specifies that the identifier value is generated automatically and selects the generation mechanism.
 
-`@GeneratedValue` phải đi cùng `@Id`. Nếu chỉ dùng `@Id`, ứng dụng có trách nhiệm gán giá trị định danh trước khi lưu entity.
+`@GeneratedValue` must be paired with `@Id`. If only `@Id` is used, the application is responsible for assigning the identifier value before saving the entity.
 
 ```java
 @Node("Person")
@@ -34,11 +34,11 @@ public class Person {
 }
 ```
 
-Trong ví dụ này, `personCode` là định danh do ứng dụng cung cấp. Nếu muốn SDN sử dụng một cơ chế sinh ID, có thể bổ sung `@GeneratedValue` và chọn chiến lược phù hợp.
+In this example, `personCode` is an application-provided identifier. If you want SDN to use an ID generation mechanism, you can add `@GeneratedValue` and choose an appropriate strategy.
 
-## 2. Sinh ID nội bộ bằng Neo4j
+## 2. Generating Internal IDs with Neo4j
 
-Cách đơn giản nhất là dùng `@Id` kết hợp `@GeneratedValue` mà không chỉ định generator:
+The simplest approach is to use `@Id` together with `@GeneratedValue` without specifying a generator:
 
 ```java
 import org.springframework.data.neo4j.core.schema.GeneratedValue;
@@ -71,29 +71,29 @@ public class Person {
 }
 ```
 
-Khi không cấu hình generator khác, SDN sử dụng cơ chế internal ID mặc định. Neo4j cấp ID khi node được tạo; SDN nhận giá trị đó và gán vào trường `id` của entity. Ứng dụng không cần tự tạo giá trị cho trường này.
+When no other generator is configured, SDN uses the default internal ID mechanism. Neo4j assigns an ID when the node is created; SDN receives that value and assigns it to the entity's `id` field. The application does not need to generate a value for this field itself.
 
-Nên dùng kiểu bao bọc `Long` thay vì kiểu nguyên thủy `long`. Giá trị `null` thể hiện entity chưa có ID và giúp phân biệt trạng thái mới trước khi lưu. Với kiểu nguyên thủy, giá trị mặc định `0` có thể gây nhầm lẫn giữa trạng thái chưa được gán và một giá trị số hợp lệ.
+You should use the wrapper type `Long` instead of the primitive type `long`. A `null` value indicates that the entity does not yet have an ID and helps distinguish the new state before saving. With a primitive type, the default value `0` can blur the line between an unassigned state and a valid numeric value.
 
-### 2.1. Internal ID thực chất là gì?
+### 2.1. What Is an Internal ID Actually?
 
-Internal ID là định danh kỹ thuật do Neo4j quản lý. Nó không phải property thông thường được lưu trên node. Trong cách ánh xạ hiện hành, trường `Long` dùng với `@GeneratedValue` tương ứng với internal node ID; trường `String` dùng với generator nội bộ tương ứng với `elementId` của Neo4j 5 trở lên.
+An internal ID is a technical identifier managed by Neo4j. It is not a regular property stored on the node. In the current mapping approach, a `Long` field used with `@GeneratedValue` corresponds to the internal node ID; a `String` field used with the internal generator corresponds to the `elementId` in Neo4j 5 and later.
 
-Vì đây là định danh nội bộ của cơ sở dữ liệu, không nên xem nó như mã nghiệp vụ lâu dài. ID nội bộ có thể được tái sử dụng sau khi node bị xóa và không phải khóa ổn định để trao đổi giữa nhiều hệ thống, lưu trong URL công khai hoặc dùng làm định danh trong sự kiện tích hợp.
+Because this is a database-internal identifier, it should not be treated as a long-lived business code. Internal IDs can be reused after nodes are deleted and are not stable keys for sharing across multiple systems, embedding in public URLs, or using as identifiers in integration events.
 
-Internal ID phù hợp khi:
+Internal IDs are suitable when:
 
-- Ứng dụng chỉ cần một định danh kỹ thuật để SDN quản lý entity.
-- ID không cần xuất hiện trong hợp đồng API hoặc được hệ thống khác lưu giữ lâu dài.
-- Vòng đời của ID gắn chặt với dữ liệu trong một cơ sở dữ liệu Neo4j.
+- The application only needs a technical identifier for SDN to manage entities.
+- The ID does not need to appear in API contracts or be retained long-term by other systems.
+- The ID's lifecycle is tightly bound to data within a single Neo4j database.
 
-Không nên dùng internal ID làm mã khách hàng, mã đơn hàng hoặc khóa tham chiếu xuyên hệ thống. Nếu một hệ thống bên ngoài lưu ID này rồi tiếp tục tham chiếu sau khi dữ liệu được di chuyển, khôi phục hoặc tái tạo, mối liên kết có thể không còn đáng tin cậy.
+Do not use internal IDs as customer codes, order codes, or cross-system reference keys. If an external system stores this ID and keeps referencing it after data is migrated, restored, or recreated, the link may no longer be reliable.
 
-### 2.2. Internal ID không phải property của node
+### 2.2. An Internal ID Is Not a Node Property
 
-Với internal ID, trường định danh trong Java phục vụ cho việc ánh xạ. Nó không xuất hiện như một property thông thường trên node và không thể đổi tên bằng `@Property`.
+With internal IDs, the identifier field in Java exists for mapping purposes. It does not appear as a regular property on the node and cannot be renamed with `@Property`.
 
-Ví dụ, khai báo sau không có nghĩa Neo4j sẽ lưu property `personId`:
+For example, the following declaration does not mean Neo4j will store a `personId` property:
 
 ```java
 @Id
@@ -102,11 +102,11 @@ Ví dụ, khai báo sau không có nghĩa Neo4j sẽ lưu property `personId`:
 private Long id;
 ```
 
-Nếu cần một mã được lưu trực tiếp trên node để hệ thống khác có thể truy vấn, hãy sử dụng ID bên ngoài hoặc business ID. Không nên nhầm trường internal ID của entity với một property do ứng dụng quản lý.
+If you need a code stored directly on the node so other systems can query it, use an external ID or a business ID. Do not confuse an entity's internal ID field with an application-managed property.
 
-## 3. Sinh ID bên ngoài bằng UUID
+## 3. Generating External IDs with UUIDs
 
-Khi ID cần ổn định và có thể được tạo ở nhiều instance ứng dụng, một lựa chọn phổ biến là UUID. SDN cung cấp sẵn `UUIDStringGenerator`, tạo giá trị UUID dạng chuỗi cho mỗi entity mới.
+When an ID needs to be stable and generated across multiple application instances, a common choice is a UUID. SDN provides `UUIDStringGenerator` out of the box, which generates a string UUID value for each new entity.
 
 ```java
 import org.springframework.data.neo4j.core.schema.GeneratedValue;
@@ -136,9 +136,9 @@ public class Person {
 }
 ```
 
-Ở đây, `UUIDStringGenerator.class` chỉ định generator mà SDN sử dụng. Giá trị được sinh ở phía ứng dụng và được lưu thành property trên node. Vì vậy, khác với internal ID, ID UUID có thể được đọc như một thuộc tính dữ liệu và có thể đổi tên bằng `@Property` nếu cần.
+Here, `UUIDStringGenerator.class` specifies the generator that SDN uses. The value is generated on the application side and stored as a property on the node. Therefore, unlike an internal ID, a UUID ID can be read like any data property and can be renamed with `@Property` if needed.
 
-Ví dụ, node có thể chứa dữ liệu tương tự:
+For example, the node might hold data like:
 
 ```cypher
 (:Person {
@@ -147,24 +147,24 @@ Ví dụ, node có thể chứa dữ liệu tương tự:
 })
 ```
 
-Chuỗi UUID trong ví dụ chỉ minh họa định dạng. Khi lưu thực tế, generator tạo một giá trị mới.
+The UUID string in the example merely illustrates the format. During actual persistence, the generator produces a new value.
 
-UUID phù hợp khi:
+UUIDs are suitable when:
 
-- ID cần được tạo trước khi gửi dữ liệu xuống Neo4j.
-- Nhiều instance ứng dụng có thể tạo entity đồng thời.
-- ID cần được dùng trong API, message hoặc trao đổi giữa các dịch vụ.
-- Không muốn phụ thuộc vào bộ đếm tuần tự tập trung.
+- The ID needs to be generated before sending data to Neo4j.
+- Multiple application instances can create entities concurrently.
+- The ID needs to be used in APIs, messages, or cross-service communication.
+- You want to avoid relying on a centralized sequential counter.
 
-UUID có độ dài lớn hơn một số ID số nguyên và khó đọc bằng mắt. Xác suất trùng của UUID được thiết kế rất thấp, nhưng ứng dụng vẫn nên thiết lập unique constraint ở Neo4j để bảo vệ tính toàn vẹn dữ liệu.
+UUIDs are longer than integer IDs and harder for humans to read. Although UUID collision probability is designed to be extremely low, the application should still establish a unique constraint in Neo4j to protect data integrity.
 
-## 4. Tự định nghĩa chiến lược sinh ID
+## 4. Defining a Custom ID Generation Strategy
 
-Khi quy tắc sinh ID có yêu cầu riêng, chẳng hạn thêm tiền tố theo loại node, tạo mã theo tenant hoặc tích hợp với một hệ thống cấp mã, có thể triển khai `IdGenerator`.
+When ID generation rules have custom requirements—such as adding a prefix by node type, generating per-tenant codes, or integrating with an ID allocation service—you can implement `IdGenerator`.
 
-SDN định nghĩa giao diện `IdGenerator<T>`. Generator nhận label chính của entity và instance cần lưu, sau đó trả về ID có kiểu tương ứng.
+SDN defines the `IdGenerator<T>` interface. The generator receives the entity's primary label and the instance being saved, and returns an ID of the corresponding type.
 
-Ví dụ, generator tạo ID chuỗi có tiền tố là label và phần UUID:
+For example, a generator that creates a string ID prefixed with the label and a UUID part:
 
 ```java
 import java.util.Locale;
@@ -183,7 +183,7 @@ public class PersonIdGenerator implements IdGenerator<String> {
 }
 ```
 
-Entity khai báo generator bằng thuộc tính `generatorClass`:
+The entity declares the generator via the `generatorClass` attribute:
 
 ```java
 @Node("Person")
@@ -197,7 +197,7 @@ public class Person {
 }
 ```
 
-Generator trong ví dụ là lớp độc lập, có thể được SDN khởi tạo mà không cần truy cập các bean khác. Với generator cần phụ thuộc vào dịch vụ trong Spring, có thể đăng ký generator thành bean và tham chiếu bằng `generatorRef`:
+The generator in the example is a standalone class that SDN can instantiate without needing access to other beans. For a generator that depends on Spring services, you can register the generator as a bean and reference it using `generatorRef`:
 
 ```java
 @Component("personIdGenerator")
@@ -216,7 +216,7 @@ public class PersonIdGenerator implements IdGenerator<String> {
 }
 ```
 
-Khai báo trên entity:
+Declaration on the entity:
 
 ```java
 @Id
@@ -224,21 +224,21 @@ Khai báo trên entity:
 private String id;
 ```
 
-Generator được tham chiếu bằng `generatorRef` phải là bean trong Spring ApplicationContext và triển khai `IdGenerator`. Cách này hữu ích khi việc cấp ID cần gọi một dịch vụ hoặc sử dụng logic đã được cấu hình trong ứng dụng.
+A generator referenced by `generatorRef` must be a bean in the Spring `ApplicationContext` and implement `IdGenerator`. This is useful when ID allocation needs to invoke a service or use logic already configured in the application.
 
-### 4.1. Tránh bộ đếm cục bộ trong môi trường nhiều instance
+### 4.1. Avoiding Local Counters in Multi-Instance Environments
 
-Một ví dụ đơn giản thường gặp là dùng `AtomicInteger` để tăng số thứ tự. Cách đó có thể dùng trong minh họa hoặc phạm vi chạy đơn lẻ, nhưng không bảo đảm duy nhất khi ứng dụng chạy nhiều instance. Mỗi instance có bộ đếm riêng, vì vậy hai máy có thể cùng tạo ra mã `person-1`.
+A common toy example uses `AtomicInteger` to increment sequence numbers. That works in demos or single-instance scopes, but does not guarantee uniqueness when the application runs multiple instances. Each instance has its own counter, so two machines can both generate `person-1`.
 
-Với hệ thống phân tán, generator phải có cơ chế bảo đảm tính duy nhất giữa các tiến trình và lần khởi động. Có thể dùng UUID, dịch vụ cấp mã tập trung, sequence được quản lý an toàn hoặc một thuật toán có không gian ID được phân vùng. Nếu generator dựa vào Neo4j hoặc dịch vụ ngoài, cần thiết kế xử lý lỗi, tính đồng thời và khả năng thử lại.
+In distributed systems, the generator must have a mechanism that guarantees uniqueness across processes and restarts. You can use UUIDs, a centralized ID allocation service, a safely managed sequence, or an algorithm with partitioned ID spaces. If the generator relies on Neo4j or an external service, design error handling, concurrency, and retry logic carefully.
 
-Không nên giả định rằng việc triển khai `IdGenerator` tự động bảo đảm ID duy nhất. Trách nhiệm thiết kế thuật toán và kiểm soát xung đột vẫn thuộc về ứng dụng.
+Do not assume that implementing `IdGenerator` automatically guarantees unique IDs. Responsibility for designing the algorithm and controlling conflicts still belongs to the application.
 
-## 5. Sử dụng business ID do ứng dụng gán
+## 5. Using Application-Assigned Business IDs
 
-Không phải mọi ID đều cần được sinh tự động. Nếu miền nghiệp vụ đã có một khóa ổn định và duy nhất, ứng dụng có thể gán giá trị đó rồi đánh dấu bằng `@Id` mà không dùng `@GeneratedValue`.
+Not every ID needs to be auto-generated. If the business domain already has a stable, unique key, the application can assign that value and annotate it with `@Id` without `@GeneratedValue`.
 
-Ví dụ, mã khách hàng được cấp bởi hệ thống nghiệp vụ:
+For example, a customer code issued by a business system:
 
 ```java
 import org.springframework.data.annotation.Version;
@@ -276,29 +276,29 @@ public class Customer {
 }
 ```
 
-Ở đây, `code` là business ID. Giá trị phải được cung cấp trước khi gọi repository hoặc template để lưu entity. `@Property("customerCode")` ánh xạ thuộc tính Java `code` thành property `customerCode` trên node.
+Here, `code` is the business ID. The value must be supplied before calling the repository or template to save the entity. `@Property("customerCode")` maps the Java property `code` to the `customerCode` property on the node.
 
-### 5.1. Vì sao business ID cần @Version?
+### 5.1. Why Do Business IDs Need `@Version`?
 
-Khi ID đã có giá trị ngay lúc tạo object, SDN không thể chỉ dựa vào việc ID có null hay không để phân biệt entity mới với entity đã được lưu. Vì vậy, khi dùng business ID, SDN yêu cầu trường `@Version` để xác định trạng thái của entity.
+When the ID already has a value upon object creation, SDN cannot rely solely on whether the ID is null to tell a new entity apart from an already saved entity. Therefore, when using a business ID, SDN requires a `@Version` field to determine the entity's state.
 
-Trường version cũng hỗ trợ optimistic locking. Khi entity được cập nhật, SDN kiểm tra version hiện tại và tăng version sau khi ghi thành công. Nếu một tiến trình khác đã cập nhật cùng entity trước đó, thao tác với version cũ có thể thất bại bằng `OptimisticLockingFailureException`. Ứng dụng cần tải lại dữ liệu mới nhất trước khi quyết định thử lại.
+The version field also supports optimistic locking. When an entity is updated, SDN checks the current version and increments it after a successful write. If another process has already updated the same entity in the meantime, an operation with the stale version can fail with `OptimisticLockingFailureException`. The application must reload the latest data before deciding whether to retry.
 
-Không tự gán hoặc tăng trường version trong code nghiệp vụ. Hãy để SDN quản lý trường này.
+Do not manually assign or increment the version field in business code. Let SDN manage this field.
 
-### 5.2. Chọn business key cẩn thận
+### 5.2. Choosing Business Keys Carefully
 
-Business key có ý nghĩa trực tiếp trong miền nghiệp vụ, chẳng hạn mã khách hàng do hệ thống chính thức cấp. Ưu điểm là ID dễ hiểu và có thể được dùng trong trao đổi nghiệp vụ. Tuy nhiên, business key phải thực sự ổn định và duy nhất.
+A business key has direct meaning in the business domain, such as a customer code issued by an authoritative system. The advantage is that the ID is intuitive and can be used in business communication. However, the business key must truly be stable and unique.
 
-Tên người, email hoặc số điện thoại có thể thay đổi, được chia sẻ hoặc được tái sử dụng. Chúng thường không phải lựa chọn tốt cho primary ID nếu nghiệp vụ không bảo đảm tính duy nhất và vòng đời của chúng.
+Person names, emails, or phone numbers can change, be shared, or be reused. They are usually not good choices for a primary ID if the business does not guarantee their uniqueness and lifecycle.
 
-Nếu business key thay đổi, việc cập nhật định danh có thể ảnh hưởng đến tham chiếu và tích hợp. Khi chưa chắc chắn một thuộc tính có ổn định suốt vòng đời entity hay không, surrogate key như UUID thường là lựa chọn an toàn hơn.
+If a business key changes, updating the identifier can affect references and integrations. When you are unsure whether a property will remain stable throughout the entity's lifecycle, a surrogate key such as a UUID is usually a safer choice.
 
-## 6. Bảo đảm tính duy nhất trong Neo4j
+## 6. Ensuring Uniqueness in Neo4j
 
-Generator tạo giá trị ID ở phía ứng dụng không thay thế ràng buộc dữ liệu trong cơ sở dữ liệu. Để tránh hai node cùng label có cùng business ID hoặc UUID, hãy tạo unique constraint phù hợp.
+A generator producing ID values on the application side does not replace database constraints. To prevent two nodes with the same label from sharing the same business ID or UUID, create an appropriate unique constraint.
 
-Ví dụ với mã khách hàng:
+Example with customer code:
 
 ```cypher
 CREATE CONSTRAINT customer_code_unique IF NOT EXISTS
@@ -306,9 +306,9 @@ FOR (customer:Customer)
 REQUIRE customer.customerCode IS UNIQUE
 ```
 
-Constraint này bảo đảm các node mang label `Customer` không thể có cùng giá trị `customerCode` khi property đó được thiết lập. Ứng dụng vẫn phải kiểm tra đầu vào và xử lý lỗi vi phạm constraint khi lưu.
+This constraint ensures that nodes with the `Customer` label cannot share the same `customerCode` value when that property is set. The application must still validate inputs and handle constraint violation errors on save.
 
-Có thể kiểm tra dữ liệu trùng trước khi tạo constraint:
+You can check for duplicate data before creating the constraint:
 
 ```cypher
 MATCH (customer:Customer)
@@ -318,23 +318,23 @@ RETURN code, total
 ORDER BY total DESC
 ```
 
-Nếu truy vấn trả về kết quả, cần xử lý các bản ghi trùng trước khi tạo unique constraint. Việc quản lý constraint nên được thực hiện qua migration hoặc quy trình quản lý schema của dự án để môi trường phát triển, kiểm thử và production có cấu trúc nhất quán.
+If the query returns results, resolve the duplicate records before creating the unique constraint. Constraint management should be carried out through migrations or the project's schema management process so development, testing, and production environments stay consistent.
 
-## 7. So sánh các chiến lược ID
+## 7. Comparing ID Strategies
 
-| Chiến lược | Cách khai báo | Ưu điểm | Điểm cần cân nhắc |
+| Strategy | Declaration | Pros | Considerations |
 | --- | --- | --- | --- |
-| Internal ID | `@Id @GeneratedValue Long id` | Cấu hình đơn giản, Neo4j cấp ID | Gắn với cơ sở dữ liệu; không dùng làm mã tham chiếu lâu dài |
-| Internal element ID | `@Id @GeneratedValue String id` | Dùng dạng chuỗi do Neo4j quản lý | Vẫn là định danh nội bộ, không phải property nghiệp vụ |
-| UUID bên ngoài | `@Id @GeneratedValue(UUIDStringGenerator.class) String id` | Sinh độc lập với internal ID, phù hợp tích hợp nhiều dịch vụ | Dài hơn, cần constraint và quản lý như property |
-| Generator tùy chỉnh | `generatorClass` hoặc `generatorRef` | Linh hoạt theo quy tắc ứng dụng | Phải tự bảo đảm duy nhất, an toàn đồng thời và xử lý lỗi |
-| Business ID | `@Id String code` | Mang ý nghĩa nghiệp vụ, dễ tra cứu | Phải ổn định, duy nhất; cần `@Version` |
+| Internal ID | `@Id @GeneratedValue Long id` | Simple configuration, Neo4j assigns ID | Tied to the database; do not use as a long-lived reference code |
+| Internal element ID | `@Id @GeneratedValue String id` | String format managed by Neo4j | Still an internal identifier, not a business property |
+| External UUID | `@Id @GeneratedValue(UUIDStringGenerator.class) String id` | Generated independently of internal ID, suitable for multi-service integration | Longer, requires a constraint and management as a property |
+| Custom generator | `generatorClass` or `generatorRef` | Flexible per application rules | Must ensure uniqueness, concurrency safety, and error handling yourself |
+| Business ID | `@Id String code` | Carries business meaning, easy to look up | Must be stable and unique; requires `@Version` |
 
-Không có một chiến lược phù hợp với mọi hệ thống. Hãy chọn theo phạm vi sử dụng ID, cách triển khai ứng dụng, yêu cầu tích hợp và khả năng thay đổi của dữ liệu nghiệp vụ.
+No single strategy fits every system. Choose based on where the ID is used, how the application is deployed, integration requirements, and how likely the business data is to change.
 
-## 8. Vòng đời ID khi lưu entity
+## 8. ID Lifecycle When Saving an Entity
 
-Với entity dùng internal ID, ID thường chưa có trước khi lưu. Sau khi repository lưu thành công, SDN nhận ID từ Neo4j và gán lại vào entity được lưu.
+For entities using an internal ID, the ID is typically absent before saving. After the repository saves successfully, SDN receives the ID from Neo4j and assigns it back to the saved entity.
 
 ```java
 Person person = new Person("An");
@@ -344,54 +344,54 @@ Person savedPerson = personRepository.save(person);
 Long generatedId = savedPerson.getId();
 ```
 
-Luồng khái quát:
+Overview flow:
 
 ```mermaid
 flowchart TD
-    A["Tạo entity mới"] --> B{"Chiến lược ID"}
-    B -->|"Internal ID"| C["Để ID null"]
-    B -->|"UUID / generator"| D["SDN gọi generator"]
-    B -->|"Business ID"| E["Ứng dụng gán khóa"]
+    A["Create new entity"] --> B{"ID Strategy"}
+    B -->|"Internal ID"| C["Leave ID null"]
+    B -->|"UUID / generator"| D["SDN invokes generator"]
+    B -->|"Business ID"| E["Application assigns key"]
     C --> F["Repository / Template save"]
     D --> F
     E --> F
-    F --> G["Neo4j ghi node"]
-    G --> H["SDN đồng bộ ID và version"]
-    H --> I["Entity sẵn sàng được sử dụng"]
+    F --> G["Neo4j writes node"]
+    G --> H["SDN syncs ID and version"]
+    H --> I["Entity ready for use"]
 ```
 
-Với entity bất biến có trường ID là `final`, ứng dụng cần cung cấp cơ chế tạo instance mới chứa ID sau khi lưu, thường gọi là *wither*. Với entity mutable, SDN có thể gán ID thông qua setter hoặc cơ chế ánh xạ phù hợp.
+For immutable entities with a `final` ID field, the application needs to provide a mechanism to create a new instance containing the ID after saving, commonly called a *wither*. For mutable entities, SDN can assign the ID through a setter or an appropriate mapping mechanism.
 
-Khi dùng UUID generator, ID được tạo ở phía ứng dụng trong quá trình lưu. Với business ID, giá trị đã có từ trước. Vì vậy, cách khởi tạo và nhận biết entity mới phụ thuộc chiến lược đã chọn.
+When using a UUID generator, the ID is generated on the application side during saving. With a business ID, the value exists beforehand. Therefore, how entities are initialized and how new entities are recognized depend on the chosen strategy.
 
-## 9. Những lỗi thường gặp
+## 9. Common Mistakes
 
-| Lỗi | Hệ quả hoặc cách xử lý |
+| Mistake | Consequence or Resolution |
 | --- | --- |
-| Dùng `@GeneratedValue` mà không có `@Id` | SDN không có trường định danh để áp dụng chiến lược |
-| Tự gán giá trị vào trường internal ID | Làm sai giả định về ID do Neo4j quản lý; để trường này chưa có giá trị khi tạo entity mới |
-| Dùng internal ID làm khóa API lâu dài | ID có thể không còn phù hợp sau xóa, khôi phục hoặc di chuyển dữ liệu |
-| Dùng business ID nhưng không có `@Version` | SDN không có thông tin version cần thiết để phân biệt entity mới và đã lưu |
-| Dùng tên hoặc email làm ID mà không bảo đảm tính ổn định | Có thể phát sinh xung đột hoặc phải thay đổi định danh |
-| Tạo ID bằng bộ đếm trong bộ nhớ khi chạy nhiều instance | Các instance có thể sinh cùng một giá trị |
-| Chỉ tin generator mà không có unique constraint | Dữ liệu trùng vẫn có thể lọt vào khi có lỗi đồng thời hoặc lỗi thuật toán |
-| Tự cập nhật trường `@Version` | Có thể làm sai cơ chế optimistic locking; để SDN quản lý |
+| Using `@GeneratedValue` without `@Id` | SDN has no identifier field to apply the strategy to |
+| Manually assigning a value to an internal ID field | Breaks assumptions about Neo4j-managed IDs; leave this field unset when creating a new entity |
+| Using an internal ID as a long-lived API key | The ID may no longer match after deletion, restoration, or data migration |
+| Using a business ID without `@Version` | SDN lacks the version information needed to distinguish new and persisted entities |
+| Using a name or email as an ID without ensuring stability | Conflicts may arise or identifiers may have to be changed |
+| Generating IDs with an in-memory counter across multiple instances | Instances can generate the same value |
+| Trusting only the generator without a unique constraint | Duplicate data can still slip in on concurrency bugs or algorithm errors |
+| Manually updating the `@Version` field | Can break optimistic locking; let SDN manage it |
 
-## 10. Câu hỏi tự kiểm tra
+## 10. Self-Check Questions
 
-1. `@Id` và `@GeneratedValue` có vai trò khác nhau như thế nào?
-2. Khi chỉ dùng `@Id @GeneratedValue`, SDN mặc định sử dụng cơ chế sinh ID nào?
-3. Vì sao không nên dùng internal ID của Neo4j làm mã nghiệp vụ hoặc khóa tham chiếu công khai?
-4. `UUIDStringGenerator` tạo loại ID nào và khác internal ID ở điểm nào?
-5. Khi nào nên triển khai `IdGenerator` tùy chỉnh hoặc đăng ký generator bằng `generatorRef`?
-6. Vì sao một generator dùng bộ đếm trong bộ nhớ có thể sinh ID trùng khi ứng dụng chạy nhiều instance?
-7. Vì sao entity dùng business ID cần có trường `@Version`?
-8. Unique constraint trong Neo4j bảo vệ dữ liệu như thế nào khi có hai thao tác lưu cùng một ID?
+1. How do `@Id` and `@GeneratedValue` differ in role?
+2. When using only `@Id @GeneratedValue`, which ID generation mechanism does SDN use by default?
+3. Why should Neo4j's internal ID not be used as a business code or public reference key?
+4. What kind of ID does `UUIDStringGenerator` create, and how does it differ from an internal ID?
+5. When should you implement a custom `IdGenerator` or register a generator using `generatorRef`?
+6. Why can a generator using an in-memory counter produce duplicate IDs when the application runs multiple instances?
+7. Why does an entity using a business ID need a `@Version` field?
+8. How does a unique constraint in Neo4j protect data when two save operations use the same ID?
 
-## Kết luận
+## Conclusion
 
-`@Id` xác định trường nhận diện entity; `@GeneratedValue` chỉ định cách tạo giá trị đó. SDN hỗ trợ internal ID do Neo4j cấp, generator bên ngoài như UUID, generator tùy chỉnh qua `IdGenerator` hoặc bean, và business ID do ứng dụng gán.
+`@Id` defines the field that identifies an entity; `@GeneratedValue` specifies how that value is created. SDN supports Neo4j-assigned internal IDs, external generators like UUID, custom generators via `IdGenerator` or beans, and application-assigned business IDs.
 
-Internal ID thuận tiện cho định danh kỹ thuật trong phạm vi cơ sở dữ liệu. UUID hoặc một generator có thiết kế phù hợp giúp ứng dụng tạo ID ổn định để tích hợp. Business ID phù hợp khi miền nghiệp vụ có khóa thật sự duy nhất và ít thay đổi; trường hợp này cần `@Version` để SDN quản lý trạng thái entity và optimistic locking.
+Internal IDs are convenient for technical identification within the scope of a database. UUIDs or a well-designed generator help applications create stable IDs for integration. Business IDs work well when the business domain has a truly unique and rarely changing key; in that case, `@Version` is needed so SDN can manage entity state and optimistic locking.
 
-Khi lựa chọn chiến lược, hãy xác định ID được dùng ở đâu, ai tạo nó, nó có thể thay đổi hay không và cơ chế nào bảo đảm tính duy nhất. Kết hợp generator phù hợp với unique constraint ở Neo4j sẽ giúp tầng dữ liệu quản lý định danh nhất quán hơn.
+When choosing a strategy, determine where the ID is used, who creates it, whether it can change, and what mechanism guarantees uniqueness. Combining an appropriate generator with a unique constraint in Neo4j will help the data layer manage identity more consistently.

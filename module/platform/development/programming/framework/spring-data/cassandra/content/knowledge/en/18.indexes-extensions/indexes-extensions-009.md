@@ -1,29 +1,29 @@
-# Phạm vi annotation và API tìm kiếm nâng cao của Spring Data
+# Scope of Spring Data Annotations and Advanced Search APIs
 
-Trong **Spring Data Cassandra**, các annotation như `@Table`, `@PrimaryKey`, `@Column` và `@Indexed` giúp mô tả cách ánh xạ object Java sang bảng và cột CQL. Repository, `@Query`, `CassandraTemplate`, `CqlTemplate` và Java Driver giúp gửi các câu truy vấn. Tuy nhiên, **có API để biểu diễn điều kiện tìm kiếm không có nghĩa Apache Cassandra có thể thực thi điều kiện đó một cách hiệu quả**.
+In **Spring Data Cassandra**, annotations such as `@Table`, `@PrimaryKey`, `@Column`, and `@Indexed` describe how Java objects map to CQL tables and columns. Repositories, `@Query`, `CassandraTemplate`, `CqlTemplate`, and the Java Driver send queries. However, **having an API to express a search condition does not mean Apache Cassandra can execute that condition efficiently**.
 
-Bài học thuộc chương **Chỉ mục và mở rộng** của module **SPRING_DATA_CASSANDRA**. Trọng tâm là **phạm vi của annotation và các API tìm kiếm nâng cao trong Spring Data Cassandra**, không đồng nhất chúng với những tính năng của Spring Data Elasticsearch, MongoDB hoặc cơ sở dữ liệu SQL. Chúng ta sẽ đối chiếu metadata Java với schema thật, phân biệt index và bảng truy cập theo truy vấn, áp dụng repository/template cho những câu CQL hợp lệ và xác định khi nào cần tìm kiếm chuyên dụng.
+This lesson belongs to the **Indexes and Extensions** chapter of the **SPRING_DATA_CASSANDRA** module. The focus is the **scope of annotations and advanced search APIs in Spring Data Cassandra**, without equating them to features of Spring Data Elasticsearch, MongoDB, or SQL databases. We will cross-check Java metadata against the physical schema, distinguish indexes from query-driven read tables, apply repositories/templates to valid CQL statements, and recognize when dedicated search capabilities are needed.
 
-Kết thúc bài, bạn có thể:
+By the end of this lesson, you will be able to:
 
-1. Giải thích `@Indexed` hỗ trợ mô tả metadata gì và **không** tự bảo đảm những gì ở cluster.
-2. Phân biệt **partition key**, **clustering columns**, **secondary index**, **Storage-Attached Index (SAI)** và **SASI** theo khả năng của phiên bản Cassandra cụ thể.
-3. Chọn giữa `CassandraRepository`, `@Query`, `CassandraTemplate`, `CqlTemplate` và `CqlSession` cho một truy vấn cần kiểm soát.
-4. Nhận diện bộ lọc trên cột thường, truy vấn collection, tìm kiếm văn bản và các điều kiện không phù hợp với mô hình khóa.
-5. Kiểm tra schema/index vật lý, CQL thực tế và chi phí thực thi bằng integration test cùng dữ liệu đại diện.
+1. Explain what metadata `@Indexed` describes and what it **does not** automatically guarantee in the cluster.
+2. Distinguish **partition keys**, **clustering columns**, **secondary indexes**, **Storage-Attached Indexes (SAI)**, and **SASI** according to your specific Cassandra version's capabilities.
+3. Choose among `CassandraRepository`, `@Query`, `CassandraTemplate`, `CqlTemplate`, and `CqlSession` for a query needing control.
+4. Recognize regular-column filters, collection queries, text searches, and conditions unsuited to key-based modeling.
+5. Verify physical schemas/indexes, actual CQL, and execution costs through integration tests with representative data.
 
-> **Nguyên tắc:** Spring Data là **lớp truy cập dữ liệu**, còn Cassandra mới quyết định những đường truy cập nào được hỗ trợ. Annotation và method name không thay đổi thuật toán phân bố dữ liệu theo partition key.
+> **Principle:** Spring Data is the **data access layer**, whereas Cassandra decides which access paths are supported. Annotations and method names do not alter partition-key data distribution algorithms.
 
-## 1. Phân biệt năm lớp trách nhiệm
+## 1. Distinguishing Five Layers of Responsibility
 
 ~~~text
-Yêu cầu sản phẩm
+Product requirement
     |
     v
-Access pattern: đọc theo ID, category, status, tên, tag?
+Access pattern: read by ID, category, status, name, tag?
     |
     v
-Thiết kế CQL: partition key, clustering key, index, read model
+CQL design: partition key, clustering key, index, read model
     |
     v
 Spring Data: @Table/@Column/@Indexed, repository, @Query, template
@@ -32,22 +32,22 @@ Spring Data: @Table/@Column/@Indexed, repository, @Query, template
 Java Driver: CqlSession, bind markers, consistency, paging
     |
     v
-Apache Cassandra: schema vật lý, replica, index, giới hạn CQL
+Apache Cassandra: physical schema, replicas, indexes, CQL limits
 ~~~
 
-| Lớp | Quyết định điều gì? | Không làm được |
+| Layer | What It Controls | What It Cannot Do |
 |---|---|---|
-| Access pattern | API cần tìm gì, giới hạn dữ liệu nào, sort/paging ra sao | Không tự tạo truy vấn CQL |
-| Bảng và primary key CQL | Dữ liệu nằm ở partition nào, sắp xếp ra sao | Không tự tìm kiếm tự do mọi cột |
-| Index/extension Cassandra | Hỗ trợ thêm các phép lọc theo khả năng index thực tế | Không bảo đảm mọi truy vấn đều nhanh hoặc phân trang rẻ |
-| Annotation và Spring Data API | Ánh xạ entity, dựng/bind câu CQL, chuyển kết quả sang Java | Không tự sửa index production hay phá quy tắc Cassandra |
-| Driver/vận hành | Timeout, retry, consistency, paging và kết nối | Không khắc phục sai lầm về mô hình dữ liệu |
+| Access pattern | What the API searches for, data bounds, sorting/paging | Does not automatically generate CQL queries |
+| CQL table and primary key | Which partition data lives in and how it is ordered | Does not allow free-form searches on any column |
+| Cassandra index/extension | Adds filtering capabilities per actual index support | Does not guarantee every query is fast or paging is cheap |
+| Annotations & Spring Data APIs | Maps entities, builds/binds CQL, converts results to Java | Does not auto-fix production indexes or bypass Cassandra rules |
+| Driver/operations | Timeouts, retries, consistency, paging, connections | Does not repair a flawed data model |
 
-Một câu hỏi kỹ thuật tốt là: **“CQL được tạo cuối cùng sẽ đọc những partition nào, bằng khóa hoặc index nào, và tốn bao nhiêu tài nguyên?”** Câu hỏi “có annotation nào để tìm theo field này?” chỉ là bước phụ.
+A good engineering question is: **"Which partitions will the final generated CQL read, via which key or index, and at what resource cost?"** Asking "which annotation lets me search by this field?" is secondary.
 
-## 2. Ví dụ nghiệp vụ: tra sản phẩm theo ID, danh mục và văn bản
+## 2. Business Example: Looking Up Products by ID, Category, and Text
 
-Giả sử một ứng dụng thương mại điện tử cần:
+Suppose an e-commerce application needs:
 
 ~~~text
 GET /tenants/{tenantId}/products/{productId}
@@ -56,14 +56,14 @@ GET /tenants/{tenantId}/products?status=ACTIVE
 GET /tenants/{tenantId}/products/search?q=wireless+mouse
 ~~~
 
-Đây là **bốn access patterns khác nhau**. Cần phân biệt:
+These are **four distinct access patterns**. Distinguish them:
 
-- Tra một sản phẩm theo ID thường là **point read** với đầy đủ partition key.
-- Liệt kê sản phẩm trong một danh mục có thể dùng **bảng đọc riêng** theo `(tenant_id, category)`, hỗ trợ clustering order và paging.
-- Lọc sản phẩm theo trạng thái là truy vấn có thể làm bằng read model hoặc index **nếu** index phù hợp, hỗ trợ điều kiện và có chi phí chấp nhận được.
-- Tìm kiếm tên tự do, sửa lỗi chính tả, xếp hạng theo relevance hoặc tìm gần đúng thường cần một **năng lực tìm kiếm chuyên dụng**, không thể suy ra chỉ từ `@Indexed`.
+- Looking up a product by ID is typically a **point read** with the full partition key.
+- Listing products in a category can use a **dedicated read table** keyed by `(tenant_id, category)`, supporting clustering order and paging.
+- Filtering products by status is a query that can be served by a read model or an index **if** an appropriate index exists, supports the condition, and has acceptable cost.
+- Free-text name search, typo correction, relevance ranking, or fuzzy matching typically requires **dedicated search capabilities**, which cannot be inferred solely from `@Indexed`.
 
-### 2.1. Bảng gốc để đọc theo ID
+### 2.1. Base Table for Reading by ID
 
 ~~~sql
 CREATE TABLE catalog_products_by_id (
@@ -79,19 +79,19 @@ CREATE TABLE catalog_products_by_id (
 );
 ~~~
 
-Ở bảng này:
+In this table:
 
-| Cột | Loại | Ý nghĩa |
+| Column | Kind | Meaning |
 |---|---|---|
-| `tenant_id` | Partition key, vị trí 0 | Định danh tenant |
-| `product_id` | Partition key, vị trí 1 | Định danh sản phẩm trong tenant |
-| `category` | Cột thường | Dữ liệu để hiển thị, **không phải khóa đọc** |
-| `status` | Cột thường | Trạng thái kinh doanh |
-| `product_name` | Cột thường | Tên có thể cần chức năng tìm kiếm riêng |
-| `tags` | `set<text>` | Tập nhãn nhỏ, không có thứ tự chèn |
-| `created_at` | Cột thường | Không được `ORDER BY` tùy ý với schema này |
+| `tenant_id` | Partition key, position 0 | Identifies the tenant |
+| `product_id` | Partition key, position 1 | Identifies the product within the tenant |
+| `category` | Regular column | Display data, **not a read key** |
+| `status` | Regular column | Business status |
+| `product_name` | Regular column | Name that may require dedicated search capabilities |
+| `tags` | `set<text>` | Small set of labels, without insertion order |
+| `created_at` | Regular column | Cannot be arbitrarily used in `ORDER BY` under this schema |
 
-Point read hợp lệ:
+Valid point read:
 
 ~~~sql
 SELECT sku, product_name, category, status, tags, created_at
@@ -99,29 +99,29 @@ FROM catalog_products_by_id
 WHERE tenant_id = ? AND product_id = ?;
 ~~~
 
-Cassandra dùng **cả hai thành phần partition key**. Nếu chỉ có `tenant_id`, query không xác định một partition; nếu chỉ có `category`, bảng cũng không có đường đọc theo category. Đây là lý do cần thiết kế index hoặc bảng đọc khác **trước** khi viết `findByCategory`.
+Cassandra uses **both partition key components**. With only `tenant_id`, the query does not identify a single partition; with only `category`, the table also lacks a category read path. That is why you must design an index or another read table **before** writing `findByCategory`.
 
-## 3. Phạm vi từng annotation thường gặp trong Spring Data Cassandra
+## 3. Scope of Common Spring Data Cassandra Annotations
 
-| Annotation | Đặt trên | Công dụng chính | Có tự tạo tìm kiếm toàn văn/secondary index không? |
+| Annotation | Placed On | Primary Purpose | Does It Auto-Create Full-Text / Secondary Indexes? |
 |---|---|---|---|
-| `@Table` | Class entity | Ánh xạ bảng CQL | Không |
-| `@PrimaryKey` | Field ID | Khai báo khóa đơn hoặc object chứa khóa | Không; khóa phải khớp schema |
-| `@PrimaryKeyClass` | Class khóa ghép | Mô tả object primary key | Không |
-| `@PrimaryKeyColumn` | Field của class khóa | `PARTITIONED`/`CLUSTERED`, thứ tự khóa | Không |
-| `@Column` | Field thông thường | Ánh xạ tên cột CQL | Không |
-| `@Indexed` | Field được mapping | Khai báo **metadata chỉ mục** cho đường tạo schema được hỗ trợ | **Không bảo đảm** index đã tồn tại hoặc được chọn khi chạy |
-| `@CassandraType` | Field cần kiểu CQL rõ ràng | Mô tả kiểu CQL cụ thể | Không |
-| `@Frozen` | Field collection/UDT thích hợp | Biểu diễn kiểu frozen theo schema | Không |
-| `@Query` | Method repository | Chỉ định câu **CQL** tường minh | Không |
+| `@Table` | Entity class | Maps a CQL table | No |
+| `@PrimaryKey` | ID field | Declares a single key or key class object | No; key must match schema |
+| `@PrimaryKeyClass` | Composite key class | Describes a primary key object | No |
+| `@PrimaryKeyColumn` | Key class field | `PARTITIONED`/`CLUSTERED`, key ordinal | No |
+| `@Column` | Regular field | Maps a CQL column name | No |
+| `@Indexed` | Mapped field | Declares **index metadata** for supported schema generation paths | **Does not guarantee** the index exists or is chosen at runtime |
+| `@CassandraType` | Field needing explicit CQL type | Specifies concrete CQL type | No |
+| `@Frozen` | Appropriate collection/UDT field | Represents a frozen type per schema | No |
+| `@Query` | Repository method | Specifies an explicit **CQL** query | No |
 
-Trong một số phiên bản Spring Data Cassandra có annotation/khả năng khai báo **SASI** hoặc các tính năng mapping nâng cao. Chúng là **tính năng theo phiên bản và loại Cassandra**, không nên giả định sẽ hoạt động trên mọi cluster. **SAI, SASI và legacy secondary index không phải ba tên gọi đồng nghĩa**; chọn loại nào phải dựa trên server/driver/Spring Data đang triển khai.
+Some Spring Data Cassandra versions offer annotations/metadata for declaring **SASI** or advanced mapping features. Those are **version- and Cassandra-flavor-specific features**, and should not be assumed to work on every cluster. **SAI, SASI, and legacy secondary indexes are not three synonyms**; which one to choose depends on your deployed server, driver, and Spring Data versions.
 
-Đặc biệt, `@Indexed` không phải `@Index` của một framework JPA tùy ý, cũng không phải `@TextIndexed` của Spring Data MongoDB hoặc annotation dùng cho Elasticsearch. Các module Spring Data chia sẻ một số khái niệm repository, nhưng **không chia sẻ toàn bộ API truy vấn và index backend**.
+In particular, `@Indexed` is not JPA's `@Index`, nor is it Spring Data MongoDB's `@TextIndexed` or an annotation for Elasticsearch. Spring Data modules share certain repository concepts, but **do not share the same query APIs and index backends**.
 
-### 3.1. Metadata annotation và schema vật lý là hai thứ khác nhau
+### 3.1. Metadata Annotations and Physical Schemas Are Two Different Things
 
-Giả sử Java có:
+Suppose Java has:
 
 ~~~java
 @Indexed
@@ -129,19 +129,19 @@ Giả sử Java có:
 private String category;
 ~~~
 
-Điều này biểu thị **ý định khai báo index trong mapping metadata**. Tùy phiên bản và chế độ schema management, framework có thể dùng metadata để sinh DDL; nhưng nó **không tự bảo đảm**:
+This expresses **the intent to declare an index in mapping metadata**. Depending on the version and schema management mode, the framework may use this metadata to generate DDL; however, it **does not automatically guarantee**:
 
-- Cassandra production đã có index tương ứng.
-- Index mới là **SAI** thay vì secondary index cổ điển.
-- Một index trên `category` làm `WHERE tenant_id = ? AND category = ?` hiệu quả.
-- Index hỗ trợ tìm kiếm prefix, substring, typo hoặc relevance ranking.
-- Bảng đang có sẽ được **migrate tự động** khi thêm annotation.
+- Production Cassandra already has the corresponding index.
+- The new index is **SAI** rather than a classic secondary index.
+- An index on `category` makes `WHERE tenant_id = ? AND category = ?` efficient.
+- The index supports prefix, substring, typo-tolerant, or relevance-ranked searches.
+- Existing tables will be **automatically migrated** when adding the annotation.
 
-Nếu bảng đã tồn tại và `spring.cassandra.schema-action: NONE`, thêm `@Indexed` trong code **không phải một migration**. Muốn tạo/sửa index ở production, sử dụng DDL được phê duyệt theo đúng engine/version; sau đó đọc lại `system_schema.indexes` và kiểm chứng truy vấn.
+If the table already exists and `spring.cassandra.schema-action: NONE`, adding `@Indexed` in code **is not a migration**. To create or modify indexes in production, apply approved DDL matching your engine/version, then inspect `system_schema.indexes` and verify queries.
 
-## 4. Mapping Java có @Indexed: hiểu đúng và không lạm dụng
+## 4. Java Mapping with @Indexed: Using It Correctly Without Abuse
 
-Đối tượng khóa ghép của `catalog_products_by_id`:
+Composite key class for `catalog_products_by_id`:
 
 ~~~java
 package example.catalog;
@@ -195,7 +195,7 @@ public class ProductIdKey implements Serializable {
 }
 ~~~
 
-Entity có annotation:
+Annotated entity:
 
 ~~~java
 package example.catalog;
@@ -252,26 +252,26 @@ public class CatalogProduct {
 }
 ~~~
 
-`@Indexed` ở field `category` **không thay đổi** `ProductIdKey`. Repository `findById(new ProductIdKey(tenantId, productId))` vẫn là đường truy cập trực tiếp theo khóa. Một repository method `findByCategory(...)` có thể được Spring Data phân tích tên, nhưng việc Cassandra thực thi được và có phù hợp với yêu cầu tenant/paging hay không phải kiểm chứng riêng.
+Putting `@Indexed` on `category` **does not alter** `ProductIdKey`. Repository `findById(new ProductIdKey(tenantId, productId))` remains the direct key-based access path. A repository method `findByCategory(...)` can be parsed by Spring Data, yet whether Cassandra executes it and satisfies tenant/paging requirements must be verified separately.
 
-Lưu ý kiểu `Instant` ánh xạ CQL `timestamp` với độ chính xác mili giây; `Set<String>` ánh xạ `set<text>` và không giữ thứ tự thêm phần tử. Annotation index không sửa những quy tắc chuyển đổi dữ liệu đó.
+Note that `Instant` maps to CQL `timestamp` with millisecond precision; `Set<String>` maps to `set<text>` and does not preserve insertion order. Index annotations do not change those data-conversion rules.
 
-## 5. Chỉ mục trong Cassandra: 2i, SAI, SASI và giới hạn
+## 5. Indexes in Cassandra: 2i, SAI, SASI, and Limits
 
-**Index là cấu trúc truy cập bổ sung do Cassandra quản lý**, khác với primary key. Các họ index có khả năng và lịch sử khác nhau. Việc một tài liệu đề cập `CREATE INDEX`, `CREATE CUSTOM INDEX` hoặc `USING 'sai'` **không có nghĩa mọi cú pháp đều chạy trên mọi server**.
+**Indexes are supplementary access structures managed by Cassandra**, distinct from the primary key. Index families differ in capabilities and history. Seeing `CREATE INDEX`, `CREATE CUSTOM INDEX`, or `USING 'sai'` in documentation **does not mean every syntax runs on every server**.
 
-### 5.1. Legacy secondary index (2i)
+### 5.1. Legacy Secondary Index (2i)
 
-Secondary index truyền thống có thể hỗ trợ truy vấn theo một cột không thuộc primary key trong một số điều kiện. Ví dụ DDL minh họa:
+Traditional secondary indexes can support queries on a non-primary-key column under certain conditions. Illustrative DDL:
 
 ~~~sql
--- DDL minh họa chỉ mục thứ cấp kiểu truyền thống.
--- Hãy đối chiếu cú pháp và loại index hiệu lực trên phiên bản server.
+-- DDL illustrating a traditional secondary index.
+-- Verify valid syntax and index type on your server version.
 CREATE INDEX catalog_products_category_idx
 ON catalog_products_by_id (category);
 ~~~
 
-Nếu môi trường tạo được index hỗ trợ phép bằng trên `category`, truy vấn sau có thể được server chấp nhận:
+If the environment creates an index supporting equality on `category`, the server may accept:
 
 ~~~sql
 SELECT product_id, product_name, category
@@ -279,81 +279,81 @@ FROM catalog_products_by_id
 WHERE category = 'peripherals';
 ~~~
 
-**Nhưng** category có thể là giá trị có độ chọn lọc thấp (“peripherals” xuất hiện ở hàng triệu sản phẩm); truy vấn có thể phải làm việc qua nhiều node/partition. Đặc biệt nếu API thật cần **lọc theo tenant, sort mới nhất và phân trang**, chỉ có một index `category` không bảo đảm toàn bộ hợp đồng ấy được hỗ trợ/hiệu quả.
+**However**, `category` may have low selectivity ("peripherals" appearing across millions of products); the query may have to span many nodes and partitions. Especially if the real API needs **tenant filtering, newest-first sorting, and pagination**, having only an index on `category` does not ensure the full contract is supported or efficient.
 
-Vì vậy, đừng đánh giá index chỉ bằng câu hỏi “CQL có chạy không?”. Cần đo số dữ liệu được đọc, phân bố giá trị, fan-out, độ trễ và chi phí ghi index.
+Therefore, never judge an index solely by "does the CQL run?" Measure bytes read, value distribution, fan-out, latency, and index write costs.
 
 ### 5.2. Storage-Attached Index (SAI)
 
-**SAI** là cơ chế index được hỗ trợ trong một số phiên bản/nền tảng Cassandra hiện đại. SAI có thiết kế và khả năng lọc khác với legacy 2i; một số môi trường hỗ trợ phép truy vấn linh hoạt hơn trên các trường được index.
+**SAI** is an indexing mechanism supported in certain modern Cassandra versions/platforms. SAI differs in design and filtering power from legacy 2i; some environments allow more flexible queries over indexed fields.
 
-Tuy nhiên, trước khi dùng:
+Still, before adopting it:
 
-1. Xác nhận phiên bản Apache Cassandra và bản phân phối/managed service thực tế **có hỗ trợ SAI**.
-2. Xác nhận cú pháp DDL của **đúng môi trường** (một số ví dụ sử dụng `USING 'sai'`, môi trường khác có cú pháp/hạn chế khác).
-3. Kiểm tra hỗ trợ của kiểu cột, toán tử `=`/`IN`/`CONTAINS`/`LIKE`, số index được kết hợp và các giới hạn phiên bản.
-4. Đo chi phí tạo index, write amplification, compaction, selectivity và hiệu năng khi kết quả lớn.
-5. Dùng migration và test thực tế; không suy ra SAI sẽ được tạo đúng chỉ vì field Java có `@Indexed`.
+1. Confirm your actual Apache Cassandra version and distribution/managed service **support SAI**.
+2. Confirm DDL syntax for **your exact environment** (some examples use `USING 'sai'`, while others have different syntax/limits).
+3. Check support for column types, operators `=`/`IN`/`CONTAINS`/`LIKE`, combined index counts, and version limits.
+4. Measure index build cost, write amplification, compaction, selectivity, and performance on large result sets.
+5. Use migrations and real tests; never assume SAI will be created correctly just because a Java field has `@Indexed`.
 
-**SAI không phải search engine tổng quát**. Nếu nghiệp vụ yêu cầu ranking theo relevance, autocomplete, typo tolerance, stemming phức tạp hoặc phân tích ngôn ngữ đa dạng, cần xem khả năng thực tế của bản phân phối hoặc một hệ tìm kiếm chuyên biệt.
+**SAI is not a general-purpose search engine.** If business rules demand relevance ranking, autocomplete, typo tolerance, complex stemming, or multi-language analysis, evaluate your distribution's actual capabilities or a dedicated search engine.
 
-### 5.3. SASI và các extension tùy phiên bản
+### 5.3. SASI and Version-Specific Extensions
 
-**SASI (SSTable-Attached Secondary Index)** là một cơ chế index tồn tại ở những hệ sinh thái/phiên bản Cassandra nhất định. Một số phiên bản Spring Data Cassandra có metadata/annotation liên quan SASI; nhưng **không nên coi SASI là lựa chọn mặc định cho thiết kế mới** hoặc giả định nó hiện diện trên mọi cluster.
+**SASI (SSTable-Attached Secondary Index)** is an indexing mechanism found in specific Cassandra ecosystems/versions. Some Spring Data Cassandra versions include metadata/annotations related to SASI; however, **never treat SASI as a default choice for new designs** or assume it is available on every cluster.
 
-Nếu gặp tài liệu/blog sử dụng annotation SASI hoặc CQL `CREATE CUSTOM INDEX`:
+If you encounter docs/blogs using SASI annotations or CQL `CREATE CUSTOM INDEX`:
 
-- Xác minh phiên bản Cassandra, tình trạng hỗ trợ và khả năng vận hành hiện tại.
-- Kiểm tra cú pháp `LIKE`, tokenization và các chế độ index được backend thực sự hỗ trợ.
-- Đọc cảnh báo về trạng thái tính năng (experimental/deprecated nếu áp dụng cho môi trường cụ thể).
-- Ưu tiên index được nhà cung cấp hỗ trợ chính thức hoặc **bảng truy cập theo truy vấn** khi đáp ứng tốt hơn.
+- Verify the Cassandra version, support status, and current operational viability.
+- Check `LIKE` syntax, tokenization, and index modes actually supported by the backend.
+- Read warnings on feature status (experimental/deprecated where applicable to the environment).
+- Favor officially supported provider indexes or **query-driven read tables** when they serve better.
 
-Không tự chuyển đoạn code có `@SASI` sang `@Indexed` rồi khẳng định kết quả tìm kiếm tương đương.
+Never convert code with `@SASI` to `@Indexed` and assert that search results remain equivalent.
 
-### 5.4. Bảng so sánh theo nhu cầu
+### 5.4. Comparison Table by Need
 
-| Nhu cầu | Primary key/read model | 2i truyền thống | SAI / extension | Search engine |
+| Need | Primary Key / Read Model | Traditional 2i | SAI / Extension | Search Engine |
 |---|---|---|---|---|
-| Tra đúng một sản phẩm theo tenant + ID | **Phù hợp nhất** | Không cần | Không cần | Không cần |
-| Liệt kê sản phẩm một danh mục, có sort và paging ổn định | **Rất phù hợp** | Cần benchmark; thường không thay thế sort theo clustering | Cần kiểm tra khả năng và tải | Có thể, tùy SLA |
-| Lọc có chọn lọc theo cột ngoài khóa | Cần thêm bảng nếu query quan trọng | Có thể theo giới hạn | Có thể theo capability cụ thể | Có thể |
-| Tìm giá trị bên trong `set/map` | Bảng đảo nếu query thường xuyên | Phụ thuộc index collection | Phụ thuộc loại index/operator | Có thể |
-| Full-text, fuzzy, relevance, autocomplete | Không phải thế mạnh mặc định | Không | Phụ thuộc backend; không mặc nhiên đầy đủ | **Thường phù hợp hơn** |
-| Truy vấn lớn cần phân tích nhiều tenant | Thiết kế ETL/read model | Không nên kỳ vọng thay data warehouse | Chỉ khi đã chứng minh | Hệ thống phân tích/search phù hợp |
+| Fetch an exact product by tenant + ID | **Best fit** | Not needed | Not needed | Not needed |
+| List products in a category with stable sort & paging | **Strong fit** | Needs benchmarking; usually cannot replace clustering sort | Check capability and load | Possible, depending on SLA |
+| Selective filter on non-key column | Needs extra table if query is critical | Possible within limits | Possible per specific capabilities | Possible |
+| Search values inside `set/map` | Inverted table if queried frequently | Depends on collection index | Depends on index/operator type | Possible |
+| Full-text, fuzzy, relevance, autocomplete | Not a native strength | No | Backend dependent; not full-featured by default | **Usually better fit** |
+| Large analytical queries across tenants | Design ETL/read models | Do not expect to replace data warehouses | Only if proven | Appropriate analytics/search system |
 
-Bảng trên là **khung lựa chọn**, không phải cam kết hỗ trợ toán tử. Quyết định cuối cùng dựa trên schema, version, lượng dữ liệu và benchmark.
+The table above is a **decision framework**, not a guarantee of operator support. The final decision depends on schema, version, data volume, and benchmarks.
 
-## 6. Điều kiện WHERE hợp lệ không do tên repository quyết định
+## 6. Valid WHERE Clauses Are Not Decided by Repository Names
 
-Với `catalog_products_by_id`, thử phân loại:
+Using `catalog_products_by_id`, let us classify queries:
 
-| CQL muốn thực thi | Đường truy cập | Đánh giá |
+| CQL to Execute | Access Path | Assessment |
 |---|---|---|
-| `WHERE tenant_id=? AND product_id=?` | Đầy đủ partition key | Tốt cho point read |
-| `WHERE product_id=?` | Thiếu thành phần tenant của partition key | Không phải point read chuẩn |
-| `WHERE category=?` | Cột thường | Chỉ khi có index/access path phù hợp |
-| `WHERE tenant_id=? AND category=?` | Thiếu một phần partition key, cộng filter cột thường | Không suy ra hợp lệ/chạy nhanh chỉ từ index đơn cột |
-| `WHERE status=?` | Cột thường | Cần đường truy cập được thiết kế riêng |
-| `ORDER BY created_at DESC` | `created_at` không phải clustering | Không phải sort CQL phù hợp với bảng này |
-| `WHERE tags CONTAINS ?` | Phép lọc collection | Cần index hỗ trợ toán tử hoặc bảng đảo |
-| Tìm tên gần đúng, xếp hạng | Ngoài semantics primary key thông thường | Chọn backend có chức năng tìm kiếm thích hợp |
+| `WHERE tenant_id=? AND product_id=?` | Full partition key | Ideal for point reads |
+| `WHERE product_id=?` | Missing tenant part of partition key | Not a standard point read |
+| `WHERE category=?` | Regular column | Only when a suitable index/access path exists |
+| `WHERE tenant_id=? AND category=?` | Partial partition key plus regular-column filter | Do not assume valid/fast from a single-column index alone |
+| `WHERE status=?` | Regular column | Needs a purposefully designed access path |
+| `ORDER BY created_at DESC` | `created_at` is not a clustering column | Invalid CQL sort for this table |
+| `WHERE tags CONTAINS ?` | Collection filter | Requires an index supporting the operator or an inverted table |
+| Fuzzy name search, ranking | Outside standard primary-key semantics | Choose a backend with suitable search features |
 
-**Không dùng `ALLOW FILTERING` như cách chữa mặc định**. Nó có thể cho phép Cassandra xử lý một số câu truy vấn bằng lọc dữ liệu nhiều hơn, nhưng không tạo đường truy cập hợp lý, có thể đọc nhiều node/partition và khiến latency khó dự đoán.
+**Do not use `ALLOW FILTERING` as a default fix.** It may let Cassandra execute certain queries by filtering more data, yet it creates no sound access path, can touch many nodes/partitions, and produces unpredictable latency.
 
-### 6.1. Có index vẫn phải hiểu giới hạn của index
+### 6.1. Even with an Index, Understand Its Limits
 
-Giả sử index hỗ trợ `WHERE category = 'peripherals'`. Nếu ứng dụng muốn:
+Suppose an index supports `WHERE category = 'peripherals'`. If the application needs:
 
 ~~~text
 GET /tenants/{tenantId}/categories/peripherals/products
    ?sort=createdAt,desc&pageSize=20
 ~~~
 
-thì điều kiện tenant, sort theo thời điểm và paging có ý nghĩa nghiệp vụ riêng. **Không thể mặc định** một index chỉ trên `category` đáp ứng toàn bộ. Nên cân nhắc **bảng truy cập theo tenant/category**, chứa dữ liệu cần hiển thị và clustering key phục vụ thứ tự mong muốn.
+then tenant scoping, timestamp sorting, and paging each carry business semantics. **You cannot assume** a single index on `category` satisfies the entire contract. Consider a **read table keyed by tenant/category**, holding display columns and a clustering key serving the desired order.
 
-## 7. Repository và derived queries: API không tạo index
+## 7. Repositories and Derived Queries: APIs Do Not Create Indexes
 
-Repository cho bảng theo ID:
+Repository for the ID-based table:
 
 ~~~java
 package example.catalog;
@@ -365,35 +365,35 @@ public interface CatalogProductRepository
 }
 ~~~
 
-Đường CRUD phù hợp:
+Appropriate CRUD path:
 
 ~~~java
 ProductIdKey key = new ProductIdKey(tenantId, productId);
 Optional<CatalogProduct> product = repository.findById(key);
 ~~~
 
-`findById` sử dụng metadata `@PrimaryKeyClass` và đủ hai thành phần khóa. Đây là lựa chọn mặc định cho API tra một sản phẩm.
+`findById` uses `@PrimaryKeyClass` metadata and supplies both key components. This is the default choice for looking up a single product.
 
-Nếu bạn thêm:
+If you add:
 
 ~~~java
-// Chỉ là tên phương thức có thể được parser nhận biết.
-// KHÔNG đủ bằng chứng rằng Cassandra sẽ xử lý hiệu quả.
+// Just a method name that the parser can recognize.
+// NOT sufficient proof that Cassandra will execute it efficiently.
 List<CatalogProduct> findByCategory(String category);
 ~~~
 
-Spring Data có thể phân tích property `category` và tạo CQL tương ứng, nhưng:
+Spring Data can parse the `category` property and generate the corresponding CQL, yet:
 
-- Bảng phải có index/access path cho `category`; `@Indexed` không phải bằng chứng index đã được deploy.
-- Phương thức **không mang tenantId**, nên có nguy cơ không khớp hợp đồng phân quyền hoặc trả dữ liệu của nhiều tenant.
-- Nếu kết quả rất lớn, `List` có thể materialize dữ liệu không giới hạn; cần phân trang đúng query.
-- Nếu muốn sort `created_at`, schema/index thực tế phải hỗ trợ, không thể tùy tiện truyền `Sort`.
+- The table must have an index/access path for `category`; `@Indexed` does not prove the index was deployed.
+- The method **omits `tenantId`**, risking authorization mismatches or returning cross-tenant data.
+- If the result set is huge, `List` can materialize unbounded data; use query-aligned pagination.
+- If sorting by `created_at` is needed, the actual schema/index must support it—you cannot pass `Sort` arbitrarily.
 
-Khi method không thể phân tích property, có thể gặp `PropertyReferenceException` lúc tạo repository. Khi method parse được nhưng CQL sai đường khóa, có thể gặp `InvalidQueryException` từ driver/server khi thực thi. Đây là **hai tầng lỗi khác nhau**.
+When a method cannot parse a property, you may hit `PropertyReferenceException` when creating the repository. When the method parses but CQL lacks a valid key path, you may hit `InvalidQueryException` from the driver/server at execution time. Those are **two distinct error layers**.
 
-## 8. @Query: viết CQL rõ ràng nhưng không vượt giới hạn schema
+## 8. @Query: Explicit CQL Without Bypassing Schema Limits
 
-`@Query` của **Spring Data Cassandra** là cách chỉ định **CQL** tường minh:
+`@Query` in **Spring Data Cassandra** lets you specify explicit **CQL**:
 
 ~~~java
 import java.util.List;
@@ -410,35 +410,35 @@ public interface CatalogProductRepository
 }
 ~~~
 
-Đoạn code minh họa cách bind hai giá trị; có thể dùng `Optional<CatalogProduct>` cho nghiệp vụ cho phép không tồn tại và xác minh kiểu trả về phù hợp phiên bản Spring Data đang dùng. Câu CQL hợp lệ vì đầy đủ partition key.
+This snippet illustrates binding two values; you can return `Optional<CatalogProduct>` where absence is valid and verify return-type support in your Spring Data version. The CQL is valid because it supplies the full partition key.
 
-Ngược lại:
+Conversely:
 
 ~~~java
-// Câu lệnh này CHỈ có thể chạy khi Cassandra đã có
-// index/access path phù hợp cho category trong schema thật.
+// This query can ONLY run when Cassandra already has
+// a suitable index/access path for category in the real schema.
 @Query("SELECT * FROM catalog_products_by_id WHERE category = ?0")
 List<CatalogProduct> findByCategoryWithIndex(String category);
 ~~~
 
-`@Query` **không tự tạo index**, không bảo đảm chọn replica hiệu quả, không bỏ qua quyền truy cập tenant và không tự giới hạn một tập kết quả rất lớn. Để dùng code trên cho production phải đánh giá vấn đề multi-tenant, index và số lượng kết quả trước.
+`@Query` **does not create indexes**, guarantee efficient replica selection, bypass tenant access checks, or automatically bound a huge result set. Before using such code in production, evaluate multi-tenancy, indexes, and result sizes first.
 
-### 8.1. Khi nào @Query đáng dùng?
+### 8.1. When Is @Query Worth Using?
 
-`@Query` phù hợp khi:
+`@Query` fits well when you:
 
-- Muốn kiểm soát rõ **các cột được SELECT**, bind markers và giới hạn kết quả.
-- Muốn tránh nhập nhằng của tên method với khóa ghép/property nested.
-- Muốn dùng câu CQL ổn định đã được kiểm thử với index/access table.
-- Cần `CONTAINS`, `IN` hoặc điều kiện đặc biệt mà parser derived method không thể diễn đạt rõ ràng (sau khi **xác minh backend hỗ trợ**).
+- Want explicit control over **selected columns**, bind markers, and result limits.
+- Want to avoid ambiguity in derived method names with composite keys/nested properties.
+- Want stable CQL already verified against indexes/read tables.
+- Need `CONTAINS`, `IN`, or special predicates that derived-method parsers cannot express clearly (after **verifying backend support**).
 
-Nó **không** biến `LIKE '%mouse%'` thành truy vấn full-text có ranking. Việc có toán tử CQL trong một phiên bản không có nghĩa nó tương đương một API search engine.
+It **does not** turn `LIKE '%mouse%'` into a ranked full-text query. A CQL operator existing in one version does not make it equivalent to a search engine API.
 
-## 9. CassandraTemplate và Query/Criteria: điều kiện động nhưng có kiểm soát
+## 9. CassandraTemplate and Query/Criteria: Controlled Dynamic Conditions
 
-`CassandraTemplate` (thông qua `CassandraOperations`) giúp dựng CQL từ `Query` và `Criteria`, phù hợp khi các nhánh lọc được **whitelist** theo access pattern đã thiết kế.
+`CassandraTemplate` (via `CassandraOperations`) builds CQL from `Query` and `Criteria`, suitable when filter branches are **whitelisted** around designed access patterns.
 
-Ví dụ point read hợp lệ:
+Valid point-read example:
 
 ~~~java
 import java.util.UUID;
@@ -459,18 +459,18 @@ public CatalogProduct findProduct(
 }
 ~~~
 
-Trong Spring Data Cassandra, `Query/Criteria` là **DSL biểu diễn CQL**, không phải một engine thực thi truy vấn client-side. Nếu thêm:
+In Spring Data Cassandra, `Query/Criteria` is a **DSL expressing CQL**, not a client-side query engine. If you append:
 
 ~~~java
-// Không nên tự động thêm bộ lọc không có access path.
+// Do not automatically append filters lacking an access path.
 query.and(Criteria.where("category").is(requestedCategory));
 ~~~
 
-thì câu CQL phải được Cassandra hỗ trợ trên schema thật. Các biến `query` và `requestedCategory` trong ví dụ là thuộc service; khi triển khai cần kiểm tra khả năng API với phiên bản thư viện. **Không chấp nhận mọi field/filter do client cung cấp rồi tự động thêm vào `Criteria`**.
+then Cassandra must support that CQL against the real schema. Variables `query` and `requestedCategory` belong to the service; verify exact API capabilities for your library version. **Never accept arbitrary client-supplied fields/filters and blindly add them into `Criteria`.**
 
-### 9.1. Truy vấn từ bảng đọc chuyên dụng
+### 9.1. Querying a Dedicated Read Table
 
-Giả sử ứng dụng tạo bảng `products_by_tenant_category` (phần 11) để đọc theo category, khi đó Query/Criteria có thể biểu diễn đầy đủ partition key mới:
+Suppose the application creates `products_by_tenant_category` (Section 11) to read by category; `Query/Criteria` can then express the full new partition key:
 
 ~~~java
 Query query = Query.query(
@@ -482,17 +482,17 @@ List<ProductByCategory> products =
         operations.select(query, ProductByCategory.class);
 ~~~
 
-`ProductByCategory` là entity **riêng** ánh xạ bảng đọc theo category; không sử dụng `CatalogProduct.class` để truy vấn sai bảng. Với phân trang dài, nên dùng `operations.slice(query.pageRequest(pageable), ProductByCategory.class)` thay vì tải mọi hàng vào `List`.
+`ProductByCategory` is a **separate** entity mapped to the category read table; never reuse `CatalogProduct.class` to query the wrong table. For multi-page reads, use `operations.slice(query.pageRequest(pageable), ProductByCategory.class)` instead of loading all rows into a `List`.
 
-### 9.2. Không có "OR" tùy ý như một bộ tìm kiếm SQL tổng quát
+### 9.2. No Arbitrary "OR" Like a General SQL Search Engine
 
-Cassandra CQL chỉ hỗ trợ các tổ hợp toán tử phù hợp với version, index và khóa. Việc `Criteria` có thể diễn đạt một điều kiện nào đó trong Java **không bảo đảm** server hỗ trợ tổ hợp đó.
+Cassandra CQL only supports operator combinations permitted by your version, indexes, and keys. The fact that `Criteria` can express a condition in Java **does not guarantee** the server supports that combination.
 
-Ví dụ người dùng muốn `category = A OR status = ACTIVE`, sort theo `created_at` trên toàn bộ tenant: đây không phải truy vấn mặc định được giải quyết bằng `Query` hoặc secondary index một cột. Cần phân tích mức chọn lọc, thiết kế read model, index kết hợp (nếu backend hỗ trợ) hoặc dịch vụ search.
+For example, if users ask for `category = A OR status = ACTIVE`, sorted by `created_at` across a tenant: that is not solved out of the box by `Query` or a single-column secondary index. Analyze selectivity, design read models, evaluate combined indexes (if supported), or use a search service.
 
-## 10. CqlTemplate và CqlSession khi cần CQL/driver tùy biến
+## 10. CqlTemplate and CqlSession for Custom CQL/Driver Control
 
-`CqlTemplate` là tầng CQL thấp hơn `CassandraTemplate`, thích hợp khi muốn tự viết statement, bind tham số và ánh xạ `Row`.
+`CqlTemplate` operates at a lower CQL layer than `CassandraTemplate`, fitting when you want to write statements, bind parameters, and map `Row`s directly.
 
 ~~~java
 import java.util.UUID;
@@ -509,9 +509,9 @@ public String findProductName(
 }
 ~~~
 
-Đoạn code minh họa phương thức trong DAO/service, cần xử lý tình huống không có hàng theo contract; một số overload `queryForObject` có thể ném ngoại lệ nếu không đúng một hàng. Nếu muốn tránh giả định số hàng, sử dụng `query(String, RowMapper<T>, Object...)` và chuyển kết quả thành `Optional` một cách rõ ràng.
+This snippet illustrates a DAO/service method and must handle missing rows per contract; some `queryForObject` overloads throw an exception if not exactly one row returns. To avoid assuming row count, use `query(String, RowMapper<T>, Object...)` and convert results into `Optional` explicitly.
 
-Ví dụ Java Driver `CqlSession`:
+Java Driver `CqlSession` example:
 
 ~~~java
 import java.util.UUID;
@@ -532,13 +532,13 @@ public Row findRaw(CqlSession session,
 }
 ~~~
 
-Với truy vấn gọi thường xuyên, nên giữ `PreparedStatement` theo vòng đời DAO/session thay vì prepare trong mỗi request. `Row` không được tự động chuyển thành entity như qua `CassandraTemplate`; code cần đọc cột và chuyển kiểu một cách tường minh.
+For frequently executed queries, retain the `PreparedStatement` across the DAO/session lifecycle instead of preparing on every request. `Row` is not auto-mapped to an entity as in `CassandraTemplate`; code must read columns and convert types explicitly.
 
-**Giới hạn chung:** `CqlSession` có API mạnh hơn về timeout, consistency và paging state, nhưng không vượt các quy tắc về index, partition key và toán tử CQL.
+**General limit:** `CqlSession` offers finer-grained APIs for timeouts, consistency, and paging state, yet it still cannot bypass rules on indexes, partition keys, and CQL operators.
 
-## 11. Bảng truy cập theo category: giải pháp thay index cho một API quan trọng
+## 11. Category Read Table: Replacing Indexes for a Critical API
 
-Nếu API sản phẩm cần “20 sản phẩm mới nhất trong một danh mục của một tenant”, với paging theo thứ tự tạo, hãy thiết kế bảng:
+If the product API needs "the 20 newest products in a category for a tenant" with creation-time paging, design the table:
 
 ~~~sql
 CREATE TABLE products_by_tenant_category (
@@ -555,7 +555,7 @@ CREATE TABLE products_by_tenant_category (
 ) WITH CLUSTERING ORDER BY (created_at DESC, product_id ASC);
 ~~~
 
-Ở đây, **partition key** là `(tenant_id, category)`; `created_at` và `product_id` là **clustering columns**. Truy vấn:
+Here, the **partition key** is `(tenant_id, category)`; `created_at` and `product_id` are **clustering columns**. Query:
 
 ~~~sql
 SELECT tenant_id, category, created_at,
@@ -564,24 +564,24 @@ FROM products_by_tenant_category
 WHERE tenant_id = ? AND category = ?;
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Cassandra định vị đúng **một partition** qua tenant/category.
-- `created_at DESC` phục vụ thứ tự tự nhiên cho danh sách mới nhất.
-- `product_id` phá hòa khi có các sản phẩm cùng timestamp.
-- Driver và Spring Data có thể phân trang các **hàng** theo paging state.
-- Không cần index trên cột thường chỉ để phục vụ đúng query contract này.
+- Cassandra routes directly to **one partition** by tenant/category.
+- `created_at DESC` naturally orders newest items first.
+- `product_id` breaks ties when products share the same timestamp.
+- Driver and Spring Data can paginate **rows** via paging state.
+- No regular-column index is needed for this exact query contract.
 
-Đánh đổi:
+Trade-offs:
 
-- Khi tạo sản phẩm, phải ghi cả `catalog_products_by_id` và bảng đọc category.
-- Nếu sản phẩm đổi category, phải xử lý xóa hàng ở category cũ và ghi sang category mới.
-- Dữ liệu trong hai bảng **không tự** có transaction ACID xuyên bảng.
-- Nếu một category trong một tenant quá lớn hoặc quá nóng, partition có thể cần time bucket/shard theo phân phối thật, với chi phí đọc nhiều partition.
+- Creating a product must write both `catalog_products_by_id` and the category read table.
+- Changing a product's category must delete the row from the old category and write to the new one.
+- Data across the two tables **does not automatically** share cross-table ACID transactions.
+- If one category in a tenant grows too large or hot, partitions may need time buckets/shards based on real distributions, trading off multi-partition reads.
 
-### 11.1. Entity và repository riêng cho read model
+### 11.1. Dedicated Entity and Repository for the Read Model
 
-`products_by_tenant_category` có khóa ghép riêng; không thể thay tên bảng rồi dùng lại `ProductIdKey` vì thành phần khóa khác nhau. Một entity thích hợp:
+`products_by_tenant_category` has its own composite key; you cannot just swap `@Table` and reuse `ProductIdKey` because key components differ. A fitting entity:
 
 ~~~java
 package example.catalog;
@@ -684,9 +684,9 @@ public class ProductByCategory {
 }
 ~~~
 
-Hai class trên phải được **tách thành hai file Java public riêng** khi triển khai. `ordinal` trên toàn bộ khóa chạy từ 0 đến 3. Với CQL `timestamp`, giữ `created_at` ổn định và chuẩn hóa độ chính xác mili giây khi tạo khóa; không thay các thành phần primary key sau khi ghi.
+Both public classes above must be **split into two separate Java files** in real code. `ordinal` runs from 0 to 3 across the entire key. For CQL `timestamp`, keep `created_at` immutable and normalize to millisecond precision when constructing the key; never mutate primary key components after writing.
 
-Repository đọc theo partition mới:
+Repository reading from the new partition:
 
 ~~~java
 import java.util.UUID;
@@ -707,7 +707,7 @@ public interface ProductByCategoryRepository
 }
 ~~~
 
-Lấy trang đầu, tiếp tục bằng cursor:
+Fetch the first page and continue via cursor:
 
 ~~~java
 import org.springframework.data.cassandra.core.query.CassandraPageRequest;
@@ -726,67 +726,67 @@ if (first.hasNext()) {
 }
 ~~~
 
-Đây là trang theo **một partition tenant/category**; không dùng paging state của category `peripherals` cho category `electronics`. Nếu cần lọc thêm `status` và kết quả đúng 20 hàng đã lọc, phải thiết kế đường truy vấn tương ứng hoặc dùng index đã được kiểm chứng; **lọc sau khi lấy 20 hàng trong JVM** có thể trả kết quả sai hợp đồng.
+This paginates within **a single tenant/category partition**; do not reuse paging state from `peripherals` for `electronics`. If you also need to filter by `status` and return exactly 20 filtered rows, design a corresponding query path or use a verified index; **filtering after fetching 20 rows in the JVM** can violate the API contract.
 
-## 12. Tìm kiếm nâng cao: những gì Spring Data Cassandra không tự cung cấp
+## 12. Advanced Search: What Spring Data Cassandra Does Not Provide Automatically
 
-Cụm “tìm kiếm nâng cao” dễ gây hiểu nhầm vì các module Spring Data dùng tên repository gần giống nhau. Trong Cassandra, cần phân biệt **structured filtering** và **search theo nội dung**.
+The phrase "advanced search" causes confusion because Spring Data modules share similar repository names. In Cassandra, distinguish **structured filtering** from **content-based search**.
 
-### 12.1. Structured filtering
+### 12.1. Structured Filtering
 
-Ví dụ:
+Examples:
 
 ~~~sql
--- Theo khóa:
+-- By key:
 SELECT * FROM products_by_tenant_category
 WHERE tenant_id = ? AND category = ?;
 
--- Điều kiện trên clustering column đầu trong một partition:
+-- Condition on first clustering column within a partition:
 SELECT * FROM products_by_tenant_category
 WHERE tenant_id = ? AND category = ?
   AND created_at >= ? AND created_at < ?;
 ~~~
 
-Hai câu trên đi theo primary-key path được thiết kế. Bộ lọc trên cột thường hoặc collection cần index hỗ trợ/đường đọc riêng và kiểm chứng từng toán tử.
+Both queries follow designed primary-key paths. Filtering on regular columns or collections requires a supported index or separate read path and per-operator verification.
 
-### 12.2. Collection search
+### 12.2. Collection Search
 
-Với `tags set<text>`, một nhu cầu:
+With `tags set<text>`, a requirement:
 
 ~~~sql
--- Chỉ áp dụng nếu backend/index hỗ trợ phép CONTAINS
--- trên cột tags theo schema thật.
+-- Applicable only if backend/index supports CONTAINS
+-- on the tags column in the actual schema.
 SELECT * FROM catalog_products_by_id
 WHERE tags CONTAINS 'sale';
 ~~~
 
-`CONTAINS` là phép CQL, không phải một tính năng “quét tags miễn phí” do Spring Data tự thêm. Nếu sản phẩm cần “liệt kê mọi sản phẩm có tag `sale` trong tenant A, mới nhất trước”, thiết kế bảng đảo như `products_by_tenant_tag` có thể phù hợp hơn, với `(tenant_id, tag)` làm partition key và clustering theo thời gian/ID.
+`CONTAINS` is a CQL predicate, not a "free tag scan" added by Spring Data. If the product needs "list all products tagged `sale` in tenant A, newest first", designing an inverted table like `products_by_tenant_tag` with `(tenant_id, tag)` as partition key and time/ID clustering may fit better.
 
-### 12.3. Tìm kiếm văn bản, ranking và autocomplete
+### 12.3. Text Search, Ranking, and Autocomplete
 
-Yêu cầu:
+A requirement such as:
 
 ~~~text
 q="wireles moues"
-→ gợi ý "wireless mouse"
-→ xếp hạng theo độ liên quan
-→ đánh dấu từ khớp
-→ filter tenant/category/availability
+-> suggest "wireless mouse"
+-> rank by relevance
+-> highlight matching terms
+-> filter tenant/category/availability
 ~~~
 
-không thể được suy ra từ `@Indexed`, `findByProductNameContaining(...)` hay `@Query` một cách tổng quát. Một số bản Cassandra/index extension có thể hỗ trợ `LIKE`/prefix hoặc tính năng text nhất định, nhưng **khả năng phân tích ngôn ngữ, fuzzy matching và ranking là phụ thuộc backend**.
+cannot be generally derived from `@Indexed`, `findByProductNameContaining(...)`, or `@Query`. Certain Cassandra versions/index extensions may support `LIKE`/prefix or specific text features, yet **linguistic analysis, fuzzy matching, and ranking depend on the backend**.
 
-Nếu yêu cầu là tìm kiếm văn bản phong phú, hãy đánh giá một công cụ search như Elasticsearch/OpenSearch hoặc giải pháp mà nhà cung cấp dữ liệu hỗ trợ, cùng chiến lược đồng bộ dữ liệu, quyền tenant, độ trễ cập nhật và chi phí vận hành. Không viết repository method với cú pháp “giống Spring Data Elasticsearch” rồi mong Cassandra tự triển khai thuật toán tương đương.
+If rich text search is required, evaluate a search engine like Elasticsearch/OpenSearch or a provider-supported solution, along with data sync strategies, tenant authorization, index lag, and operational cost. Never write a repository method with "Spring Data Elasticsearch-like" syntax expecting Cassandra to run the same algorithm automatically.
 
-### 12.4. Tìm kiếm vector, địa lý hoặc phân tích
+### 12.4. Vector, Geospatial, or Analytical Search
 
-Các nền tảng Cassandra hiện đại có thể mở rộng với kiểu vector hoặc khả năng truy vấn chuyên biệt, nhưng **không mặc định** có cùng API và toán tử trên mọi phiên bản. Các bài toán nearest-neighbor, geospatial hoặc OLAP cần kiểm tra **phiên bản server, driver, Spring Data và ngữ nghĩa index**. Nếu vượt phạm vi backend, dùng dịch vụ chuyên dụng hoặc pipeline phân tích.
+Modern Cassandra platforms may extend into vector types or specialized query features, yet **do not assume identical APIs and operators exist across every version**. Nearest-neighbor, geospatial, or OLAP workloads require checking **server, driver, Spring Data versions, and index semantics**. If a requirement exceeds the backend's scope, use a dedicated service or analytical pipeline.
 
-**Quy tắc thực hành:** lấy **query contract** làm điểm bắt đầu; sau đó mới chọn primary key, index/extension hoặc engine khác, rồi quyết định dùng API Spring Data nào để gửi câu truy vấn.
+**Practical rule:** start from the **query contract**; only then choose primary keys, indexes/extensions, or another engine, and finally pick which Spring Data API sends the query.
 
-## 13. Kiểm tra index vật lý và CQL thật
+## 13. Inspecting Physical Indexes and Actual CQL
 
-Trong production, thay annotation hoặc repository method **không chứng minh index đã tồn tại**. Hãy kiểm tra keyspace/schema bằng CQL với quyền phù hợp.
+In production, changing an annotation or repository method **does not prove an index exists**. Inspect the keyspace/schema via CQL with appropriate privileges.
 
 ~~~sql
 SELECT column_name, kind, position, type
@@ -800,41 +800,41 @@ WHERE keyspace_name = 'app_data'
   AND table_name = 'catalog_products_by_id';
 ~~~
 
-Thay `app_data` bằng keyspace đang dùng. `kind` và `options` của index giúp xác định **kiểu cấu trúc vật lý** đã được tạo; không chỉ nhìn tên `catalog_products_category_idx` để kết luận nó là SAI.
+Replace `app_data` with your active keyspace. The index's `kind` and `options` identify **the physical structure** created; never look only at the name `catalog_products_category_idx` and conclude it is SAI.
 
-Trong `cqlsh`, có thể dùng:
+In `cqlsh`, you can run:
 
 ~~~text
--- Lệnh của cqlsh, không phải prepared CQL gửi từ Java Driver.
+-- cqlsh command, not prepared CQL sent from the Java Driver.
 DESCRIBE TABLE catalog_products_by_id;
 ~~~
 
-Khi ứng dụng phát truy vấn, quan sát bằng **Java Driver request tracker/logging** trong môi trường test/staging có kiểm soát, không bật log chứa bind values nhạy cảm trên production. Ghi lại:
+When the application issues queries, observe via **Java Driver request tracking/logging** in controlled test/staging environments, without logging sensitive bind values in production. Record:
 
-- CQL thật, bảng, các cột `WHERE`, toán tử, `LIMIT`, `ORDER BY`.
-- Thứ tự và kiểu bind markers; không log giá trị tenant/customer nếu không cần.
-- Index đã được tạo, loại index, trạng thái hoạt động theo khả năng môi trường.
-- Consistency/timeout, paging state/page size, số hàng và latency.
-- Lỗi `InvalidQueryException` hoặc nguyên nhân server khác, thay vì chỉ xem exception wrapper của Spring.
+- Actual CQL, table, `WHERE` columns, operators, `LIMIT`, `ORDER BY`.
+- Order and types of bind markers; avoid logging tenant/customer values unless needed.
+- Created indexes, index types, and operational status per environment capabilities.
+- Consistency/timeouts, paging state/page size, row counts, and latency.
+- `InvalidQueryException` or other server causes, rather than stopping at Spring's wrapper exception.
 
-**Không chạy thử truy vấn lọc toàn bảng trên cluster lớn** chỉ để xem “có trả kết quả không”. Hãy dùng test data, benchmark được giới hạn và kế hoạch đo tải phù hợp.
+**Never test full-table filter queries on a large cluster** just to see "if it returns results." Use test datasets, bounded benchmarks, and proper load-testing plans.
 
-## 14. Testing: chứng minh annotation, index và API làm đúng việc
+## 14. Testing: Proving Annotations, Indexes, and APIs Work Correctly
 
-Unit test một phương thức repository mock được có thể kiểm tra service gọi đúng method, nhưng không chứng minh index tồn tại hay Cassandra chấp nhận CQL.
+Unit-testing a mocked repository method verifies that the service invokes the right method, not that an index exists or Cassandra accepts the CQL.
 
-Một bộ **integration test** nên có Cassandra test instance, keyspace và schema migration riêng:
+An **integration test** suite should have a Cassandra test instance, keyspace, and schema migrations:
 
-1. Tạo `catalog_products_by_id`, `products_by_tenant_category` trong test.
-2. Nếu muốn kiểm tra index, tạo **đúng loại index** của hệ mục tiêu và xác minh trong `system_schema.indexes`.
-3. Seed dữ liệu ở ít nhất hai tenant, nhiều category, nhiều status, có tên trùng và có tag.
-4. Kiểm tra `repository.findById(new ProductIdKey(...))` chỉ trả đúng sản phẩm.
-5. Kiểm tra repository/template đọc theo `products_by_tenant_category` trả đúng thứ tự và có paging state.
-6. Với index, chạy chính câu CQL mà sản phẩm định dùng; test cả trường hợp không có đường truy cập.
-7. Đo hành vi khi số hàng lớn, category phổ biến, nhiều truy vấn đồng thời và khi có cập nhật.
-8. Kiểm tra authorization: không dùng tenant ID tùy ý từ client khi chưa xác thực.
+1. Create `catalog_products_by_id` and `products_by_tenant_category` in the test.
+2. If testing an index, create **the exact index type** of your target system and verify it in `system_schema.indexes`.
+3. Seed data across at least two tenants, multiple categories, multiple statuses, duplicate names, and tags.
+4. Verify `repository.findById(new ProductIdKey(...))` returns only the exact product.
+5. Verify the repository/template reading `products_by_tenant_category` returns the right order and paging state.
+6. For indexes, execute the exact CQL the product intends to run; also test cases lacking an access path.
+7. Measure behavior under large row counts, popular categories, concurrent queries, and live updates.
+8. Verify authorization: never accept arbitrary client-supplied tenant IDs without authentication.
 
-### 14.1. Ví dụ kiểm tra schema bằng Java Driver
+### 14.1. Example Schema Verification with Java Driver
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -844,7 +844,7 @@ import com.datastax.oss.driver.api.core.cql.PreparedStatement;
 import com.datastax.oss.driver.api.core.cql.Row;
 import org.junit.jupiter.api.Test;
 
-// Ví dụ phương thức nằm trong integration test có CqlSession session.
+// Example test method inside an integration test holding CqlSession session.
 @Test
 void categoryIndexExistsInTestSchema() {
     PreparedStatement ps = session.prepare(
@@ -865,76 +865,76 @@ void categoryIndexExistsInTestSchema() {
 }
 ~~~
 
-**Đây là ví dụ cần bổ sung fixture và bean session**, không phải test đã chạy trong bước soạn bài. Test chỉ kiểm tra **có tên index**; cần thêm kiểm chứng `kind/options` phù hợp loại index mong đợi và chạy truy vấn thực để xác nhận capability.
+**This example still needs test fixtures and a `CqlSession` bean**, not a standalone runnable test as written. It also only checks **index name presence**; add checks for `kind/options` matching the expected index type and run actual queries to confirm capability.
 
-### 14.2. Test âm tính và test hiệu năng không giống nhau
+### 14.2. Negative Tests and Performance Tests Are Not the Same
 
-Ví dụ một test trên schema **không có index** có thể xác nhận câu `WHERE status = ?` không được hỗ trợ; nhưng khi triển khai phiên bản server/index khác, lỗi có thể thay đổi. Hãy kiểm tra khả năng thực thi theo **schema và version đã xác định**, không chỉ assert một message lỗi cố định.
+A test on a schema **without an index** can confirm `WHERE status = ?` is unsupported; however, across different server/index versions, the exact error may vary. Verify executability against a **defined schema and version**, rather than asserting solely on a hardcoded error message string.
 
-Ngược lại, query có thể chạy thành công trên 10 hàng mà timeout trên 10 triệu hàng. Đây là vấn đề **hiệu năng/đường truy cập**, không phải lỗi Java parser. Để đánh giá index/read model, cần benchmark với phân bố thật: nhiều tenant, category phổ biến/hiếm, giá trị null, updates, tombstones và concurrency.
+Conversely, a query can succeed on 10 rows and time out on 10 million rows. That is a **performance/access-path issue**, not a Java parser bug. To evaluate an index or read model, benchmark with realistic distributions: many tenants, common/rare categories, null values, updates, tombstones, and concurrency.
 
-## 15. Consistency, paging và chi phí duy trì chỉ mục
+## 15. Consistency, Paging, and Index Maintenance Costs
 
-### 15.1. Consistency không làm index thông minh hơn
+### 15.1. Consistency Does Not Make an Index Smarter
 
-`LOCAL_ONE`, `LOCAL_QUORUM` và các consistency levels phụ thuộc replication/keyspace. Chúng quyết định yêu cầu phản hồi replica của thao tác, **không** sửa một câu `WHERE` thiếu khóa hoặc index không phù hợp. Tăng consistency có thể ảnh hưởng latency và availability, nhưng không biến một `ORDER BY` trên cột thường thành sắp xếp hợp lệ.
+`LOCAL_ONE`, `LOCAL_QUORUM`, and other consistency levels depend on replication/keyspace settings. They govern replica acknowledgment requirements for an operation—they **do not** fix a `WHERE` clause missing keys or lacking a suitable index. Raising consistency can impact latency and availability, without turning an `ORDER BY` on a regular column into a valid sort.
 
-Với dữ liệu denormalized ở hai bảng, ghi theo các câu CQL độc lập **không tự tạo giao dịch ACID xuyên bảng**. Phải thiết kế retry có idempotency key, theo dõi projection lag và thực hiện đối soát khi cần.
+With denormalized data across two tables, independent CQL writes **do not automatically form a cross-table ACID transaction**. Design retries with idempotency keys, monitor projection lag, and run reconciliation when needed.
 
-### 15.2. Paging của index query không đồng nghĩa paging của một partition
+### 15.2. Index Query Paging Does Not Equal Single-Partition Paging
 
-Khi truy vấn đi theo `products_by_tenant_category`, Cassandra đọc một partition có thứ tự clustering và dùng paging state tiến một chiều. Với truy vấn qua secondary index, cách server tìm và gom kết quả có thể khác; **đừng mặc định** index cho phép sort toàn cục giống SQL hoặc ổn định tương đương một partition theo khóa.
+When querying `products_by_tenant_category`, Cassandra reads one partition in clustering order and advances forward with paging state. With a secondary index query, how the server locates and gathers rows differs; **do not assume** an index enables SQL-style global sorting or stability equivalent to a key-aligned partition.
 
-`Slice<T>`, `CassandraPageRequest.first(size)`, `nextPageable()` chỉ là cơ chế tiếp tục truy vấn được hỗ trợ. Page size không tự giới hạn tổng kết quả và **không sửa** tính chất fan-out của index search. Paging state không phải snapshot bất biến của dữ liệu qua nhiều HTTP requests.
+`Slice<T>`, `CassandraPageRequest.first(size)`, and `nextPageable()` are simply supported continuation mechanisms. Page size does not cap total results and **does not eliminate** the fan-out nature of index searches. Paging state is not an immutable snapshot across HTTP requests.
 
-### 15.3. Index có chi phí ghi
+### 15.3. Indexes Carry Write Costs
 
-Khi thêm/chỉnh index, hệ thống phải duy trì dữ liệu phụ trợ tương ứng. Tùy loại index/server:
+When adding or modifying indexes, the system must maintain auxiliary structures. Depending on index/server type:
 
-- Mỗi mutation có thể làm tăng I/O, CPU và độ trễ ghi.
-- Backfill/build index từ dữ liệu hiện có có thể tiêu thụ tài nguyên.
-- Compaction, TTL, delete và tombstones có thể ảnh hưởng chi phí đọc/ghi.
-- Truy vấn ít chọn lọc có thể trả nhiều kết quả và tạo áp lực lên node/coordinator.
-- Quá nhiều index làm phức tạp schema, nâng cấp, giám sát và kế hoạch phục hồi.
+- Every mutation can increase I/O, CPU, and write latency.
+- Backfilling/building indexes over existing data consumes resources.
+- Compaction, TTLs, deletes, and tombstones affect read/write costs.
+- Low-selectivity queries can return huge result sets and pressure nodes/coordinators.
+- Too many indexes complicate schemas, upgrades, monitoring, and recovery plans.
 
-Không có giới hạn “tốt nhất” cho mọi dataset; phải đo p50/p95/p99 latency, timeout, throughput, partition/index size, disk, CPU, GC và retry trên tải đại diện.
+There is no universal "best limit" for every dataset; measure p50/p95/p99 latency, timeouts, throughput, partition/index sizes, disk, CPU, GC, and retries under representative load.
 
-## 16. Quy trình lựa chọn API và index cho một yêu cầu mới
+## 16. Workflow for Choosing APIs and Indexes for a New Requirement
 
 ~~~mermaid
 flowchart TD
-    A[Nhận yêu cầu tìm kiếm] --> B{Có đầy đủ partition key?}
-    B -->|Có| C{Sort/range theo clustering hợp lệ?}
-    C -->|Có| D[Repository hoặc CassandraTemplate]
-    C -->|Không| E[Đánh giá bảng đọc riêng]
-    B -->|Không| F{Lọc có chọn lọc trên cột đã index?}
-    F -->|Có| G[Kiểm capability và benchmark index]
-    F -->|Không| H{Full-text/fuzzy/ranking?}
-    H -->|Có| I[Search backend/chức năng chuyên dụng]
-    H -->|Không| E
-    G --> J{Đạt SLA, sort và phân quyền?}
-    J -->|Có| K[@Query/CqlTemplate với CQL đã kiểm chứng]
-    J -->|Không| E
-    D --> L[Integration test và quan sát]
+    A[Receive search requirement] --> B{Has full partition key?}
+    B -->|Yes| C{Sort/range valid by clustering?}
+    C -->|Yes| D[Repository or CassandraTemplate]
+    C -->|No| E[Evaluate dedicated read table]
+    B -->|No| F{Selective filter on indexed column?}
+    F -->|Yes| G[Check capability & benchmark index]
+    F -->|No| H{Full-text/fuzzy/ranking?}
+    H -->|Yes| I[Dedicated search backend/service]
+    H -->|No| E
+    G --> J{Meets SLA, sort, and auth?}
+    J -->|Yes| K[@Query/CqlTemplate with verified CQL]
+    J -->|No| E
+    D --> L[Integration tests and observability]
     E --> L
     I --> L
     K --> L
 ~~~
 
-Quy trình thực hành:
+Practical workflow:
 
-1. **Ghi query contract**: filter nào bắt buộc, sort gì, bao nhiêu kết quả, có trang tiếp không, giới hạn tenant ra sao?
-2. **Đọc schema thực**: partition/clustering columns, index hiện có, loại index, version Cassandra.
-3. **Ưu tiên đường primary-key path** nếu truy vấn quan trọng có thể được thiết kế thành một partition hợp lý.
-4. **Đánh giá index** nếu là truy vấn theo cột khác và backend hỗ trợ, đặc biệt khi selectivity tốt.
-5. **Chọn Spring Data API**: repository cho CRUD, `@Query` cho CQL cố định, template cho điều kiện hợp lệ, driver cho trường hợp cần kiểm soát sâu.
-6. **Kiểm tra thực thi**: CQL thật, bind types, authorization, index usage theo công cụ phù hợp.
-7. **Kiểm thử đúng/hiệu năng**: nhiều tenant, kết quả lớn, độ trễ, paging, cập nhật concurrent.
-8. **Vận hành**: migration index/bảng, backfill, retry, consistency, metrics và quy trình rollback.
+1. **Document the query contract**: mandatory filters, sort order, result count, pagination, and tenant scope.
+2. **Inspect the real schema**: partition/clustering columns, existing indexes, index types, Cassandra version.
+3. **Favor primary-key paths** if a critical query can be modeled into a well-bounded partition.
+4. **Evaluate indexes** for queries on other columns when backend-supported, especially with good selectivity.
+5. **Choose the Spring Data API**: repositories for CRUD, `@Query` for fixed CQL, templates for validated dynamic criteria, driver for deep control.
+6. **Verify execution**: actual CQL, bind types, authorization, and index usage with appropriate tools.
+7. **Test correctness and performance**: multiple tenants, large results, latency, paging, concurrent updates.
+8. **Operate safely**: index/table migrations, backfills, retries, consistency, metrics, and rollback plans.
 
-## 17. Bài tập thực hành
+## 17. Practice Exercises
 
-Một nền tảng đặt lịch có bảng:
+A booking platform has the table:
 
 ~~~sql
 CREATE TABLE bookings_by_id (
@@ -948,7 +948,7 @@ CREATE TABLE bookings_by_id (
 );
 ~~~
 
-API cần:
+APIs needed:
 
 ~~~text
 GET /tenants/{tenantId}/bookings/{bookingId}
@@ -957,16 +957,16 @@ GET /tenants/{tenantId}/bookings?serviceType=HAIRCUT
 GET /tenants/{tenantId}/bookings/search?q=hair
 ~~~
 
-**Bài tập A — chọn đường đọc.**
+**Exercise A — Choosing the Read Path.**
 
-| Yêu cầu | Gợi ý đánh giá |
+| Requirement | Evaluation Hint |
 |---|---|
-| Tra theo tenant + bookingId | Dùng `bookings_by_id` theo primary key |
-| Danh sách CONFIRMED trong ngày | Cân nhắc `bookings_by_tenant_status_day` có time bucket, clustering theo `created_at` |
-| Lọc theo serviceType | Index nếu phiên bản/tải phù hợp, hoặc `bookings_by_tenant_service_type` |
-| Tìm “hair” dạng fuzzy/full text | Cần xác định chính xác semantics; có thể cần search backend |
+| Lookup by tenant + bookingId | Use `bookings_by_id` via primary key |
+| List CONFIRMED bookings for a day | Consider `bookings_by_tenant_status_day` with time bucket and clustering by `created_at` |
+| Filter by serviceType | Index if version/load fits, or `bookings_by_tenant_service_type` |
+| Fuzzy/full-text search for "hair" | Clarify exact semantics; likely needs a search backend |
 
-**Bài tập B — thiết kế read model.**
+**Exercise B — Designing a Read Model.**
 
 ~~~sql
 CREATE TABLE bookings_by_tenant_status_day (
@@ -984,63 +984,63 @@ CREATE TABLE bookings_by_tenant_status_day (
 ) WITH CLUSTERING ORDER BY (created_at DESC, booking_id ASC);
 ~~~
 
-Hãy viết `@Query` lấy một slice trong `(tenant_id, status, booking_day)`, dùng `CassandraPageRequest.first(20)` rồi `slice.nextPageable()`. Giải thích vì sao thay `status` giữa hai trang không được dùng lại paging state.
+Write a `@Query` fetching a slice within `(tenant_id, status, booking_day)` using `CassandraPageRequest.first(20)` and then `slice.nextPageable()`. Explain why changing `status` between two pages must not reuse the paging state.
 
-**Bài tập C — phân biệt annotation và migration.**
+**Exercise C — Distinguishing Annotations and Migrations.**
 
-Một developer thêm `@Indexed` vào `serviceType`, sau đó triển khai ứng dụng có `schema-action: NONE`. Hãy trả lời:
+A developer adds `@Indexed` to `serviceType`, then deploys the app with `schema-action: NONE`. Answer:
 
-1. Index vật lý có chắc đã tồn tại không?
-2. Kiểm tra `system_schema.indexes` như thế nào?
-3. Nếu cluster hỗ trợ SAI, có thể khẳng định `@Indexed` tạo SAI không?
-4. Nếu API cần sort mới nhất và chỉ trong một tenant, một index đơn cột đã đủ chưa?
-5. Kế hoạch migration, build index, benchmark và rollback nên bao gồm gì?
+1. Does the physical index definitely exist?
+2. How do you check `system_schema.indexes`?
+3. If the cluster supports SAI, can you assume `@Indexed` creates SAI?
+4. If the API needs newest-first sorting scoped to one tenant, is a single-column index enough?
+5. What should the migration, index build, benchmark, and rollback plan include?
 
-**Bài tập D — quyết định API Java.**
+**Exercise D — Deciding the Java API.**
 
-Chọn một trong các phương án và lý giải:
+Pick one of the options and justify:
 
-- `findById` theo khóa đầy đủ.
-- `@Query` cho CQL tường minh theo `tenant_id/status/booking_day`.
-- `CassandraTemplate` khi cần một khoảng thời gian tùy chọn trên clustering column đã có.
-- `CqlSession` khi cần statement options hoặc logic query chuyên biệt.
-- Search backend khác cho yêu cầu ranking/fuzzy.
+- `findById` using the full key.
+- `@Query` for explicit CQL by `tenant_id/status/booking_day`.
+- `CassandraTemplate` when an optional time range is needed on an existing clustering column.
+- `CqlSession` when specialized statement options or query logic are required.
+- Another search backend for ranking/fuzzy requirements.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. `@Indexed` có bảo đảm index đã được tạo và chọn khi thực thi không?
-2. `@Query` có làm `WHERE status=?` hợp lệ mà không có schema/index hỗ trợ không?
-3. Vì sao `findByCategory` có thể parse được nhưng vẫn không phù hợp với Cassandra?
-4. Điều kiện `WHERE tenant_id=? AND product_id=?` khác `WHERE category=?` ở đường truy cập nào?
-5. SAI, SASI và 2i có thể coi là đồng nghĩa không?
-6. Một index trên category có tự hỗ trợ `ORDER BY created_at DESC` không?
-7. Vì sao index trên giá trị phổ biến có thể gây chi phí cao?
-8. `CassandraTemplate` có tự xây index khi gọi `Query/Criteria` không?
-9. Khi nào nên chọn bảng `products_by_tenant_category`?
-10. Vì sao cần kiểm tra schema/index thực tế bằng CQL, không chỉ nhìn annotation?
+1. Does `@Indexed` guarantee an index was created and will be chosen at execution time?
+2. Does `@Query` make `WHERE status=?` valid without schema/index support?
+3. Why can `findByCategory` parse cleanly yet remain unsuitable for Cassandra?
+4. How does `WHERE tenant_id=? AND product_id=?` differ from `WHERE category=?` in access path?
+5. Can SAI, SASI, and 2i be treated as synonyms?
+6. Does an index on category automatically support `ORDER BY created_at DESC`?
+7. Why can an index on a common value incur high cost?
+8. Does `CassandraTemplate` automatically build indexes when running `Query/Criteria`?
+9. When should you choose `products_by_tenant_category`?
+10. Why verify physical schemas/indexes with CQL instead of looking only at annotations?
 
-**Gợi ý đáp án:** (1) không; (2) không; (3) parser không thay thế khả năng truy vấn backend; (4) một câu có đủ partition key, câu kia lọc trên cột thường; (5) không; (6) không tự động; (7) nhiều hàng/partition phải được xử lý, fan-out và chi phí index; (8) không; (9) khi đó là access pattern quan trọng cần sort/paging ổn định; (10) annotation không phải trạng thái vật lý đã được migrate.
+**Suggested answers:** (1) no; (2) no; (3) parser does not replace backend query capabilities; (4) one supplies the full partition key, the other filters a regular column; (5) no; (6) not automatically; (7) many rows/partitions must be scanned, fan-out, and index overhead; (8) no; (9) when it is a critical access pattern needing stable sorting and paging; (10) annotations are not migrated physical database state.
 
-## 18. Checklist trước khi release
+## 18. Pre-Release Checklist
 
-- [ ] Đã xác định **query contract** trước khi tìm annotation hoặc viết repository method.
-- [ ] Entity `@Table`, `@PrimaryKeyClass`, `@PrimaryKeyColumn`, `@Column` khớp với bảng vật lý.
-- [ ] `@Indexed` được hiểu là metadata theo khả năng schema generation, **không phải bằng chứng index production**.
-- [ ] Xác định rõ phiên bản/loại Cassandra và hỗ trợ 2i, SAI, SASI, toán tử liên quan.
-- [ ] DDL index được quản lý bằng migration có kiểm soát, có kế hoạch build/backfill/rollback.
-- [ ] Câu CQL thực tế được kiểm chứng với partition key, clustering order và index thực.
-- [ ] Các derived methods không bị nhầm với một full-text search API.
-- [ ] `@Query` và `Query/Criteria` chỉ biểu diễn truy vấn mà Cassandra có thể thực thi.
-- [ ] Không dùng `ALLOW FILTERING` làm giải pháp mặc định cho truy vấn sai mô hình.
-- [ ] Nếu cần sort/paging theo một access pattern quan trọng, đã đánh giá bảng đọc chuyên dụng.
-- [ ] Nếu cần full-text/fuzzy/relevance, đã đánh giá backend có tính năng phù hợp.
-- [ ] `Slice`, `LIMIT`, paging state được dùng đúng; không có OFFSET tùy ý hoặc cursor tái sử dụng giữa filter.
-- [ ] API xác thực tenant và quyền truy cập ở mọi request, không dựa vào một index để cô lập dữ liệu.
-- [ ] Có integration tests kiểm tra dữ liệu nhiều tenant/category, schema/index và kết quả truy vấn.
-- [ ] Đã đo p95/p99, timeout, index selectivity, hot partition, tombstones và write amplification.
-- [ ] Với nhiều bảng projection, có idempotency, đối soát và chính sách consistency phù hợp.
+- [ ] Defined the **query contract** before looking for annotations or writing repository methods.
+- [ ] Entity `@Table`, `@PrimaryKeyClass`, `@PrimaryKeyColumn`, and `@Column` match physical tables.
+- [ ] Understood `@Indexed` as metadata for schema-generation capabilities, **not proof of a production index**.
+- [ ] Confirmed exact Cassandra version/type and support for 2i, SAI, SASI, and related operators.
+- [ ] Index DDL is managed via controlled migrations with build/backfill/rollback plans.
+- [ ] Actual CQL statements verified against partition keys, clustering order, and real indexes.
+- [ ] Derived methods are not mistaken for a full-text search API.
+- [ ] `@Query` and `Query/Criteria` only express queries Cassandra can execute.
+- [ ] Never used `ALLOW FILTERING` as a default fix for poorly modeled queries.
+- [ ] For critical access patterns requiring sorting/paging, evaluated a dedicated read table.
+- [ ] For full-text/fuzzy/relevance needs, evaluated a backend offering matching capabilities.
+- [ ] `Slice`, `LIMIT`, and paging state used properly; no arbitrary OFFSET or cursor reuse across filters.
+- [ ] API authenticates tenant and access rights on every request, never relying on an index for data isolation.
+- [ ] Added integration tests covering multi-tenant/category data, schemas/indexes, and query outputs.
+- [ ] Measured p95/p99, timeouts, index selectivity, hot partitions, tombstones, and write amplification.
+- [ ] For multiple projection tables, ensured idempotency, reconciliation, and an appropriate consistency policy.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Cassandra — Object Mapping](https://docs.spring.io/spring-data/cassandra/reference/cassandra/object-mapping.html).
 - [Spring Data Cassandra — Repository Query Methods](https://docs.spring.io/spring-data/cassandra/reference/cassandra/repositories/query-methods.html).

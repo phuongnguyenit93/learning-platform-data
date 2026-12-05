@@ -1,36 +1,36 @@
-# Đánh giá queue backlog, thông điệp ưu tiên và tải không đồng đều
+# Evaluating Queue Backlogs, Priority Messages, and Skewed Load
 
-Một hệ thống dùng **Spring AMQP** có thể nhận 10.000 yêu cầu mỗi phút, publisher nhận confirm thành công và `@RabbitListener` vẫn đang chạy, nhưng người dùng tiếp tục chờ xử lý đơn hàng. Trong RabbitMQ, **queue backlog** có thể tăng vì producer gửi nhanh hơn khả năng xử lý, consumer bị kẹt tài nguyên, message lỗi được retry quá nhiều, hoặc một số queue/shard bị dồn tải trong khi những queue khác gần như rỗng.
+A system built with **Spring AMQP** might ingest 10,000 requests per minute, receive successful publisher confirms, and keep `@RabbitListener` running—yet users still wait for their orders to process. In RabbitMQ, **queue backlogs** grow when producers outpace processing capacity, consumers stall on downstream resources, failing messages loop in excessive retries, or a subset of queues/shards absorbs skewed traffic while others sit nearly empty.
 
-Một phản ứng quen thuộc là tăng `prefetch`, tăng số consumer hoặc bật **message priority**. Tuy nhiên, các thay đổi này giải quyết những vấn đề khác nhau. Prefetch không phải số thread, thêm consumer không loại bỏ giới hạn database, còn message priority chỉ ảnh hưởng đến **việc chọn message sẵn sàng giao**, chứ không thu hồi message ưu tiên thấp đã được prefetch và không bảo đảm một giao dịch ưu tiên cao luôn hoàn tất trước.
+A common reflex is raising `prefetch`, adding consumers, or enabling **message priority**. Yet those knobs solve completely different problems. Prefetch is not thread count, adding consumers does not lift database bottlenecks, and message priority only influences **which ready message is picked next**—it never recalls low-priority messages already prefetched and never guarantees a high-priority transaction always finishes first.
 
-Bài thuộc chương **Hiệu năng** của module **SPRING_AMQP**. Bằng `RabbitTemplate`, `@RabbitListener`, exchange, queue, binding, publisher confirm, consumer acknowledgement, retry và dead-letter, chúng ta sẽ đánh giá backlog, cơ chế ưu tiên và tải không đồng đều bằng **dữ liệu đo được**, rồi lựa chọn cách điều chỉnh mà không đánh đổi tính đúng đắn nghiệp vụ.
+This lesson belongs to the **Performance** chapter of the **SPRING_AMQP** module. Using `RabbitTemplate`, `@RabbitListener`, exchanges, queues, bindings, publisher confirms, consumer acknowledgements, retries, and dead-lettering, we will diagnose backlogs, priority mechanisms, and skewed loads using **measured data**, then apply adjustments without sacrificing business correctness.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-- Đọc đúng `messages_ready`, `messages_unacknowledged`, tốc độ publish/deliver/ack, redelivery và tuổi công việc.
-- Tính gần đúng tốc độ tăng backlog và thời gian xả khi producer vẫn tiếp tục gửi message.
-- Giải thích giới hạn **message priority** của RabbitMQ, quan hệ với `prefetchCount` và khả năng xử lý song song.
-- Cấu hình classic priority queue và gửi priority qua `RabbitTemplate` trong Spring AMQP.
-- Phát hiện **hot queue**, **hot shard**, **slow consumer**, **poison message** và độ lệch tải giữa instance/node.
-- Thiết kế phân vùng theo khóa nghiệp vụ, phân tách lane ưu tiên hoặc dùng admission control/backpressure tùy SLA.
-- Tổ chức benchmark và alert để cải thiện **p95/p99 end-to-end latency**, không chỉ tăng số message/giây.
+- Interpret `messages_ready`, `messages_unacknowledged`, publish/deliver/ACK rates, redeliveries, and work age accurately.
+- Estimate backlog growth rate and drain time while producers continue publishing.
+- Explain the limits of RabbitMQ **message priority**, its interaction with `prefetchCount`, and parallel processing.
+- Configure a classic priority queue and publish priorities via `RabbitTemplate` in Spring AMQP.
+- Detect **hot queues**, **hot shards**, **slow consumers**, **poison messages**, and load skew across instances/nodes.
+- Design business-key partitioning, separated priority lanes, or admission control/backpressure aligned with SLAs.
+- Structure benchmarks and alerts to improve **p95/p99 end-to-end latency**, not merely raw messages/second.
 
-## 1. Queue backlog thực sự là gì?
+## 1. What Is a Queue Backlog Really?
 
-Backlog là phần công việc đã vào hệ thống nhưng **chưa hoàn tất theo mục tiêu mà ta quan tâm**. Trong RabbitMQ AMQP 0-9-1, broker thường công bố:
+Backlog is work that has entered the system but **has not yet completed against the target outcome**. In RabbitMQ AMQP 0-9-1, the broker commonly reports:
 
-| Metric | Ý nghĩa | Một cách hiểu sai |
+| Metric | Meaning | Common Misconception |
 | --- | --- | --- |
-| `messages_ready` | Message đang nằm trong queue và chưa được giao cho consumer | “Đây là toàn bộ công việc chưa hoàn tất” |
-| `messages_unacknowledged` | Message đã giao nhưng chưa được ack; có thể đang xử lý hoặc chờ trong prefetch buffer | “Tất cả đều đang chạy trên CPU” |
-| `messages` | Thường là tổng `ready + unacknowledged` | “Đây là số business transaction chắc chắn sẽ hoàn thành” |
-| `consumers` | Số subscription đang đăng ký trên queue | “Có N consumer là N message được commit mỗi lúc” |
-| Publish / deliver / ack rate | Tốc độ các thao tác ở broker | “ACK bằng số nghiệp vụ thành công” |
-| Redelivery rate | Số message được giao lại | “Chắc chắn consumer đã xử lý trùng thành công” |
-| DLQ depth | Message nằm tại dead-letter queue | “Các message lỗi đã được xử lý xong” |
+| `messages_ready` | Messages sitting in the queue awaiting delivery to a consumer | "This is all unfinished work" |
+| `messages_unacknowledged` | Messages delivered but not yet ACKed; may be processing or buffered in prefetch | "All of these are actively running on CPU" |
+| `messages` | Typically `ready + unacknowledged` combined | "These are guaranteed completed business transactions" |
+| `consumers` | Subscriptions registered on the queue | "N consumers means N messages commit every instant" |
+| Publish / deliver / ACK rate | Rate of broker operations | "ACK equals successful business completions" |
+| Redelivery rate | Messages delivered again | "Consumers definitely deduplicated them safely" |
+| DLQ depth | Messages resting in the dead-letter queue | "Failed messages are done and handled" |
 
-Ví dụ có `ready=9.000`, `unacked=1.000` và một số retry chờ trong queue phụ. Khi đó **backlog ở queue chính** xấp xỉ 10.000 delivery chưa kết thúc, nhưng **backlog nghiệp vụ đầu cuối** còn có thể gồm message ở retry queue, outbox chưa phát và những task đã ack nhưng downstream chưa hoàn tất.
+Suppose a system has `ready=9,000`, `unacked=1,000`, and retries waiting in a side queue. The **primary queue backlog** is roughly 10,000 unfinished deliveries, while the **end-to-end business backlog** may also include retry queues, unpublished outbox rows, and ACKed tasks whose downstream steps have not settled.
 
 ```mermaid
 flowchart LR
@@ -38,132 +38,132 @@ flowchart LR
     X --> Q["Primary queue<br/>ready = 9000"]
     Q --> C["Consumers<br/>unacked = 1000"]
     C -->|"Commit + ACK"| D["Business DB"]
-    C -->|"Retry có backoff"| R["Retry queue"]
+    C -->|"Backoff retry"| R["Retry queue"]
     R -->|"TTL/DLX"| Q
-    C -->|"Lỗi vĩnh viễn"| E["DLQ"]
+    C -->|"Permanent error"| E["DLQ"]
     Q -.-> M["RabbitMQ metrics"]
     C -.-> A["App: latency / success"]
     D -.-> A
 ```
 
-**Phạm vi quyết định công thức đo:** nếu SLA yêu cầu “đơn hàng có hóa đơn trong vòng 30 giây”, hãy đo **tuổi event chưa có invoice** từ nguồn nghiệp vụ. `messages_ready` thấp nhưng toàn bộ event bị kẹt ở retry queue vẫn là vi phạm SLA.
+**Scope dictates the metric:** if the SLA states "orders must be invoiced within 30 seconds", measure the **age of events lacking an invoice** from the business source. Low `messages_ready` while all events are trapped in a retry queue is still an SLA breach.
 
-### 1.1. “Ready = 0” không đồng nghĩa không có tồn đọng
+### 1.1. "Ready = 0" Does Not Mean Zero Backlog
 
-Với 20 consumer và `prefetch=100`, broker có thể giao trước tới hàng nghìn delivery. `messages_ready` giảm về 0, trong khi `messages_unacknowledged` tăng mạnh. Nếu mỗi consumer chỉ xử lý **một** message tại một thời điểm, phần lớn delivery có thể đang nằm chờ trong bộ đệm phía consumer, chưa thực sự được xử lý.
+With 20 consumers and `prefetch=100`, the broker can pre-deliver thousands of messages. `messages_ready` drops to 0 while `messages_unacknowledged` surges. If each consumer handles **one** message at a time, most deliveries simply wait inside client prefetch buffers rather than actively executing.
 
-Điều tương tự xảy ra nếu listener đã nhận message nhưng bị kẹt DB, gọi API bên ngoài hoặc quên ack trong manual mode. Muốn biết hệ thống đang tiến triển, cần xem **ack rate, tỷ lệ commit nghiệp vụ, listener duration và tuổi message**, không chỉ độ sâu ready.
+The same happens if listeners receive messages and hang on a DB lock, call slow external APIs, or forget to ACK in manual mode. To know whether work is actually progressing, inspect **ACK rate, business commit rate, listener duration, and message age**, not just ready depth.
 
-## 2. Ước tính tốc độ tăng backlog và thời gian xả
+## 2. Estimating Backlog Growth Rate and Drain Time
 
-Đặt:
+Let:
 
-- `λ` (*lambda*): tốc độ message mới đến queue, đơn vị message/giây.
-- `μ` (*mu*): tốc độ **hoàn tất hiệu dụng**, thường lấy từ ACK sau xử lý thành công; nếu ACK không đại diện cho thành công, dùng metric nghiệp vụ.
-- `B`: backlog hiện có, được đo trong cùng phạm vi.
-- `Δt`: khoảng thời gian đo, tính bằng giây.
+- `λ` (*lambda*): rate of new messages arriving at the queue, in messages/second.
+- `μ` (*mu*): **effective completion rate**, usually taken from post-success ACKs; if ACKs do not reflect success, use business metrics.
+- `B`: current backlog measured over the same boundary.
+- `Δt`: measurement interval, in seconds.
 
-Trong mô hình giản lược không có vòng retry, không có message bị drop và tốc độ khá ổn định:
+In a simplified steady-rate model without retry loops or dropped messages:
 
 \[
 \Delta B \approx (\lambda-\mu)\,\Delta t
 \]
 
-Khi `μ > λ`, thời gian xả backlog về gần 0 trong lúc vẫn tiếp nhận tải mới xấp xỉ:
+When `μ > λ`, the time to drain the backlog toward 0 while continuing to accept new arrivals is approximately:
 
 \[
 T_{\text{drain}}\approx\frac{B}{\mu-\lambda}
 \]
 
-Ngược lại, nếu `μ \leq λ` liên tục, **không thể xả backlog chỉ bằng cách chờ**.
+Conversely, if `μ \leq λ` persistently, **you cannot drain the backlog simply by waiting**.
 
-### Ví dụ tính toán
+### Calculation Example
 
-Hệ thống nhận **850 message/giây**, nhưng consumer hoàn tất **750 message/giây**:
+Suppose the system receives **850 messages/second** while consumers complete **750 messages/second**:
 
-- Backlog tăng khoảng **100 message/giây**.
-- Sau 10 phút, backlog tăng thêm khoảng **60.000 message**.
-- Khi tối ưu nâng thông lượng xử lý lên **1.100 message/giây**, với producer giữ nguyên 850 message/giây, năng lực xả thuần khoảng **250 message/giây**.
-- Nếu backlog lúc đó là **60.000 message**, thời gian xả ước tính `60.000 / 250 = 240 giây`, tức khoảng **4 phút**.
+- The backlog grows by about **100 messages/second**.
+- Over 10 minutes, the backlog expands by roughly **60,000 messages**.
+- After optimizations lift processing throughput to **1,100 messages/second** while the producer stays at 850 messages/second, net drain capacity is **250 messages/second**.
+- With a **60,000-message** backlog at that point, estimated drain time is `60,000 / 250 = 240 seconds`, or roughly **4 minutes**.
 
-Tất cả các số trên chỉ để **ước lượng công suất**. Trong thực tế, λ/μ dao động, message khác nhau về thời gian xử lý, các vòng retry có thể tạo thêm delivery, và bottleneck DB hoặc broker có thể đổi theo mức tải.
+All figures above are for **rough capacity planning**. In reality, λ/μ fluctuate, messages vary in processing duration, retry loops inject extra deliveries, and DB or broker bottlenecks shift with load.
 
-### 2.1. Dùng Little’s Law nhưng không sai phạm vi
+### 2.1. Applying Little’s Law Within Consistent Boundaries
 
-Ở một hệ thống **ổn định** và khi các đại lượng cùng phạm vi đo, định luật Little cho:
+In a **stable** system with metrics spanning the exact same boundary, Little’s Law gives:
 
 \[
 L = \lambda_{\text{effective}} \times W
 \]
 
-Trong đó `L` là số phần tử trung bình trong **giai đoạn đo**, `λ_effective` là throughput hiệu dụng và `W` là thời gian trung bình phần tử ở **giai đoạn đó**. Không lấy `messages_ready` của riêng queue nhân/chia với thời gian end-to-end gồm cả database, retry và xử lý downstream rồi coi kết quả chính xác.
+Where `L` is the average items in the **measured stage**, `λ_effective` is effective throughput, and `W` is average residence time in **that stage**. Never divide queue `messages_ready` by end-to-end time spanning database, retries, and downstream processing and treat the result as exact.
 
-Ví dụ nếu trung bình **2.000 message đang chờ trong queue** và throughput ổn định là **400 message/giây**, thời gian chờ queue trung bình có thể xấp xỉ **5 giây** theo mô hình ổn định. Nhưng tail latency, message priority, prefetch và tải lệch có thể khiến một nhóm message chờ **lâu hơn nhiều** mức trung bình.
+For example, if an average of **2,000 messages wait in the queue** at a steady **400 messages/second**, mean queue waiting time is roughly **5 seconds** under stability. Even then, tail latency, message priority, prefetch, and skewed load can force a subset of messages to wait **far longer** than the mean.
 
-**Kết luận:** đánh giá backlog bằng ít nhất ba chiều: **số lượng chưa hoàn tất**, **tốc độ vào–ra** và **độ tuổi/độ trễ của công việc**.
+**Conclusion:** evaluate backlogs along at least three dimensions: **unfinished item count**, **ingress–egress rates**, and **work age/latency**.
 
-## 3. Xác định nút thắt trước khi tăng concurrency
+## 3. Locate the Bottleneck Before Increasing Concurrency
 
-Tăng `concurrentConsumers` thường chỉ giúp khi chính năng lực consumer là nút thắt **có thể song song hóa**. Nếu thời gian commit tăng do database đã dùng hết connection pool, thêm consumer còn làm tình trạng tệ hơn.
+Raising `concurrentConsumers` usually helps only when consumer capacity itself is the **parallelizable** choke point. If commit time is rising because the database connection pool is exhausted, adding consumers makes things worse.
 
-| Triệu chứng | Nghi vấn ban đầu | Bằng chứng nên tìm |
+| Symptom | Initial Suspect | Evidence to Collect |
 | --- | --- | --- |
-| `ready` tăng, `consumers=0` | Listener chưa subscribe, queue thiếu, lỗi quyền/kết nối | Container events, broker `consumer_count`, logs |
-| `ready` tăng, `unacked` rất thấp | Consumer không lấy kịp, prefetch nhỏ, executor kẹt hoặc dispatch lỗi | Deliver rate, thread pool, listener startup, channel close |
-| `unacked` gần `prefetch × consumers`, ACK chậm | Listener chậm, DB lock/API timeout, quên ack hoặc prefetch đệm nhiều | p95/p99 listener, DB pool, thread dump, ack mode |
-| Redelivery tăng vọt, thông lượng thành công thấp | NACK/requeue nóng, crash loop hoặc poison message | Retry count, DLQ, exception theo nhóm |
-| Publisher confirm chậm, connection bị blocked | Broker memory/disk alarm, network hoặc storage pressure | Broker alarms, disk I/O, confirm latency |
-| Chỉ một queue/shard tăng backlog | Khóa nóng, định tuyến lệch, consumer chậm ở shard đó | Arrival rate theo shard, key distribution, worker latency |
-| CPU broker cao sau bật priority | Priority levels quá nhiều, message churn/queue work | CPU, memory, throughput, priority distribution |
+| `ready` climbs, `consumers=0` | Listener not subscribed, missing queue, permission/connection failure | Container events, broker `consumer_count`, logs |
+| `ready` climbs, `unacked` very low | Consumers not pulling fast enough, tiny prefetch, stalled executor, dispatch error | Deliver rate, thread pool, listener startup, channel closes |
+| `unacked` near `prefetch × consumers`, slow ACKs | Slow listener, DB lock/API timeout, missed ACK, or large prefetch buffering | Listener p95/p99, DB pool, thread dumps, ACK mode |
+| Redeliveries spike, low success throughput | Hot NACK/requeue, crash loop, or poison message | Retry counts, DLQ, exception categories |
+| Slow publisher confirms, connection blocked | Broker memory/disk alarm, network or storage pressure | Broker alarms, disk I/O, confirm latency |
+| Only one queue/shard builds backlog | Hot key, skewed routing, slow consumer on that shard | Per-shard arrival rate, key distribution, worker latency |
+| High broker CPU after enabling priority | Too many priority levels, message churn/queue overhead | CPU, memory, throughput, priority distribution |
 
-### 3.1. Phân biệt ba độ trễ
+### 3.1. Distinguishing Three Latencies
 
-1. **Publish latency:** từ `RabbitTemplate` gửi đến khi producer nhận xác nhận của broker, nếu có publisher confirms.
-2. **Queue waiting latency:** từ lúc message vào queue đến lúc consumer bắt đầu xử lý; không nhất thiết được đo trực tiếp bởi broker metrics.
-3. **Processing/completion latency:** từ lúc listener bắt đầu đến khi transaction/side effect hoàn tất; rồi mới tính ACK/retry.
+1. **Publish latency:** from `RabbitTemplate` send until the producer receives broker confirmation, if confirms are enabled.
+2. **Queue waiting latency:** from queue entry until a consumer begins processing; not necessarily exposed directly by broker metrics.
+3. **Processing/completion latency:** from listener start until business transaction/side effect finishes, before ACK/retry.
 
-Độ trễ đầu cuối thường gồm cả ba phần **và các lượt retry**, nhưng không nên cộng chúng một cách cơ học khi một event được phát lại nhiều lần. Phải dùng **event ID** và mốc timestamp đáng tin cậy để đo theo nghiệp vụ.
+End-to-end latency generally spans all three **plus retries**, though you should never sum them mechanically when an event replays multiple times. Use **event IDs** and reliable timestamps to measure business latency.
 
-Nếu tối ưu `prefetch` khiến queue waiting dường như về 0 nhưng listener phải đợi trong prefetch buffer lâu hơn, **end-to-end latency có thể không cải thiện**.
+If tuning `prefetch` drives apparent queue wait toward 0 only to leave messages waiting longer inside consumer prefetch buffers, **end-to-end latency may not improve at all**.
 
-## 4. Message priority trong RabbitMQ hoạt động như thế nào?
+## 4. How Does Message Priority Work in RabbitMQ?
 
-**Message priority** là metadata trên message. Broker có thể ưu tiên **message đang sẵn sàng giao trong queue có hỗ trợ ưu tiên** so với message có priority thấp hơn. Nó không có nghĩa message ưu tiên cao sẽ chiếm CPU ngay, dừng công việc thấp đang thực thi hoặc được commit trước mọi message khác.
+**Message priority** is metadata attached to a message. The broker can favor **ready messages in a priority-enabled queue** over lower-priority ones. It does not mean high-priority messages preempt CPU immediately, halt low-priority work already executing, or commit ahead of every other message.
 
-Với **classic queue** hỗ trợ priority, queue được khai báo argument `x-max-priority`. Một message được publish với `priority` nguyên; broker dùng cấu hình queue để phân loại/so sánh mức ưu tiên. Chọn **ít mức ưu tiên** vì mỗi mức có chi phí tài nguyên/điều phối; RabbitMQ thường khuyến nghị dùng số mức thấp, chẳng hạn **5**, thay vì mặc định trải rộng hàng chục/hàng trăm mức.
+For a priority-enabled **classic queue**, declare the queue with argument `x-max-priority`. Messages are published with an integer `priority`; the broker uses the queue setting to order ready deliveries. Choose **few priority levels** because each level adds resource/scheduling overhead; RabbitMQ typically recommends a low number such as **5** rather than spreading across dozens or hundreds of levels.
 
 ```text
 orders.priority (classic queue, x-max-priority = 5)
 
 ready: LOW-A(p=1), LOW-B(p=1), HIGH-C(p=5), LOW-D(p=1)
 
-Nếu HIGH-C còn ready khi broker chọn delivery kế tiếp:
-   HIGH-C có cơ hội được giao trước LOW-* đang ready.
+If HIGH-C is still ready when the broker picks the next delivery:
+   HIGH-C can be delivered ahead of ready LOW-* messages.
 
-Nhưng nếu LOW-A/LOW-B đã được prefetch sang consumer trước:
-   HIGH-C KHÔNG tự kéo chúng về queue;
-   HIGH-C cũng không preempt transaction đang chạy.
+However, if LOW-A/LOW-B were already prefetched to a consumer:
+   HIGH-C does NOT pull them back to the queue;
+   HIGH-C also does NOT preempt an in-flight transaction.
 ```
 
-### 4.1. Phân biệt theo queue type
+### 4.1. Differences by Queue Type
 
-| Queue type | Cơ chế ưu tiên | Lưu ý quyết định |
+| Queue Type | Priority Mechanism | Decision Notes |
 | --- | --- | --- |
-| **Classic queue** | Hỗ trợ nhiều priority levels qua `x-max-priority` | Tăng số mức gây overhead; priority chủ yếu ảnh hưởng ready messages |
-| **Quorum queue** | Các phiên bản RabbitMQ gần đây có cơ chế **hai nhóm ưu tiên** (normal/high) với quy tắc riêng | Không áp đặt `x-max-priority` của classic queue; kiểm tra chính xác phiên bản broker và hành vi của quorum |
-| **RabbitMQ stream** | Mô hình append-only log/offset, không phải hàng đợi công việc có reorder theo `x-max-priority` kiểu classic | Chia stream/partition hoặc lane và xử lý ưu tiên ở ứng dụng khi cần |
+| **Classic queue** | Supports multiple priority levels via `x-max-priority` | More levels add overhead; priority mainly affects ready messages |
+| **Quorum queue** | Recent RabbitMQ versions offer a **two-priority mechanism** (normal/high) with distinct rules | Do not assume classic `x-max-priority` applies; check exact broker version and quorum behavior |
+| **RabbitMQ stream** | Append-only log/offset model, not a classic `x-max-priority` reordering work queue | Split streams/partitions or lanes and handle priority in the app if needed |
 
-**Đừng suy ra tương thích chỉ từ chữ “queue”.** Một thiết kế phụ thuộc priority phải kiểm tra queue type và tài liệu đúng **RabbitMQ release** đang chạy. Không thể đổi classic queue hiện có sang quorum queue chỉ bằng cách redeclare cùng tên với argument khác.
+**Never assume compatibility merely from the word "queue".** Any design relying on priority must verify the queue type and documentation for the exact **RabbitMQ release** deployed. You cannot convert an existing classic queue into a quorum queue by redeclaring the same name with new arguments.
 
-### 4.2. Hai điều message priority không thể làm
+### 4.2. Two Things Message Priority Cannot Do
 
-**Không preempt công việc đang xử lý.** Consumer A có thể đã nhận task ưu tiên thấp và đang gọi API 20 giây. Task ưu tiên cao đến sau vẫn phải chờ tài nguyên thực thi phù hợp.
+**It cannot preempt in-flight work.** Consumer A may already be running a 20-second API call for a low-priority task. A high-priority task arriving later still has to wait for available execution capacity.
 
-**Không bảo đảm một SLA nghiêm ngặt.** Nếu lượng message high liên tục quá lớn, low có thể chờ rất lâu; nếu cùng queue có consumer hoặc retry khác nhau, completion order còn phụ thuộc processing time, DB lock, redelivery và routing. Priority là **điều phối ưu tiên tương đối**, không phải hợp đồng deadline.
+**It cannot guarantee a strict SLA.** If high-priority arrivals stay too dense, low-priority work can starve indefinitely; if consumers or retries vary on the same queue, completion order still depends on processing duration, DB locks, redeliveries, and routing. Priority is **relative scheduling preference**, not a deadline contract.
 
-## 5. Cấu hình classic priority queue bằng Spring AMQP
+## 5. Configuring a Classic Priority Queue with Spring AMQP
 
-Ví dụ service có một queue ưu tiên nhận lệnh `invoice.create`:
+Example service with a priority queue receiving `invoice.create` commands:
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -184,7 +184,7 @@ public class InvoicePriorityTopology {
 
     @Bean
     Queue invoicePriorityQueue() {
-        // Bài thử chọn CLASSIC queue để minh họa x-max-priority.
+        // Lab chooses a CLASSIC queue to illustrate x-max-priority.
         return QueueBuilder.durable("invoice.priority")
                 .withArgument("x-queue-type", "classic")
                 .withArgument("x-max-priority", 5)
@@ -201,9 +201,9 @@ public class InvoicePriorityTopology {
 }
 ```
 
-**Cảnh báo tương thích:** nếu môi trường đã có queue `invoice.priority` khai báo không có `x-max-priority`, redeclare với argument mới có thể gây lỗi `406 PRECONDITION_FAILED`. Priority queue phải được provision đúng ngay từ đầu hoặc migrate có kế hoạch qua queue mới. Nếu broker/vhost có default queue type hoặc policy áp dụng, cần kiểm tra điều kiện vận hành cụ thể.
+**Compatibility warning:** if the environment already has `invoice.priority` declared without `x-max-priority`, redeclaring with the new argument can fail with `406 PRECONDITION_FAILED`. Priority queues must be provisioned accurately from the start or migrated cleanly to a new queue. If the broker/vhost enforces a default queue type or policy, verify operational conditions.
 
-### 5.1. Đặt priority ở RabbitTemplate
+### 5.1. Setting Priority in RabbitTemplate
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -236,11 +236,11 @@ public class InvoicePriorityPublisher {
 }
 ```
 
-`MessageProperties.setPriority(...)` đặt thuộc tính message của AMQP 0-9-1. `x-max-priority` quyết định queue hỗ trợ/đánh giá giá trị đó ra sao; **đặt priority nhưng queue không hỗ trợ sẽ không tạo ưu tiên mong muốn**. Đoạn ví dụ giới hạn đầu vào 0–5, nhưng production cần một **quy tắc nghiệp vụ được kiểm soát**: ai được chọn priority, hạn mức high, có audit, và không lấy mức ưu tiên do client bên ngoài tự khai tùy ý.
+`MessageProperties.setPriority(...)` sets the AMQP 0-9-1 message property. `x-max-priority` governs how the queue supports/ranks that value; **setting priority on a message sent to a queue without priority support yields no prioritization**. This example clamps input to 0–5, whereas production needs **governed business rules**: who may request priority, quotas on high priority, auditing, and never trusting arbitrary priorities supplied by untrusted external clients.
 
-**Lưu ý:** message delivery mode persistent và queue durable giúp độ bền theo các điều kiện thích hợp, nhưng không làm việc xử lý “exactly once”. Producer nên có publisher confirms/returns và outbox khi yêu cầu không mất command; consumer nên idempotent và ACK sau commit.
+**Note:** persistent delivery mode and durable queues aid durability under appropriate conditions, yet do not provide "exactly once" processing. Producers should use publisher confirms/returns and an outbox when commands must not be lost; consumers should be idempotent and ACK post-commit.
 
-### 5.2. Listener với số consumer và prefetch có chủ đích
+### 5.2. Listener with Deliberate Concurrency and Prefetch
 
 ```java
 import org.springframework.amqp.core.AcknowledgeMode;
@@ -283,19 +283,19 @@ public class InvoicePriorityListener {
         queues = "invoice.priority",
         containerFactory = "invoicePriorityListenerFactory")
     public void onInvoiceCreate(String command) {
-        // InvoiceService do ứng dụng triển khai: transaction + idempotency.
+        // Application-implemented InvoiceService: transaction + idempotency.
         service.processOnce(command);
     }
 }
 ```
 
-Ở `AcknowledgeMode.AUTO`, container ACK sau khi listener trả về thành công, còn exception được xử lý theo cấu hình listener/error handler. Không gọi `basicAck` thủ công trong phương thức AUTO. Trong hệ thống cần quyết định ack từng delivery, có thể dùng `MANUAL` và ACK **sau transaction commit**.
+In `AcknowledgeMode.AUTO`, the container ACKs after the listener returns cleanly, while exceptions follow the listener/error-handler policy. Never call `basicAck` manually in AUTO mode. When explicit per-delivery control is needed, use `MANUAL` mode and ACK **after transaction commit**.
 
-**Không coi `prefetch=5` là giá trị tối ưu.** Nó chỉ là lựa chọn thử nghiệm để cân bằng throughput và thời gian message nằm sẵn trong consumer. Với priority queue, cần **đo latency high/normal/low sau khi thay prefetch**.
+**Do not treat `prefetch=5` as a universal optimum.** It is simply an experimental choice balancing throughput against messages buffered inside consumers. With priority queues, **measure high/normal/low latency after every prefetch adjustment**.
 
-## 6. Prefetch ảnh hưởng “độ sắc” của ưu tiên
+## 6. How Prefetch Affects Priority "Sharpness"
 
-RabbitMQ không thể ưu tiên lại message **đã được giao** cho consumer. Khi `prefetchCount` cao, nhiều message thấp có thể bị kéo khỏi queue và giữ trong bộ đệm; message cao tới sau phải đợi những delivery đang chiếm credit/slot hoàn tất.
+RabbitMQ cannot reprioritize messages **already delivered** to a consumer. When `prefetchCount` is high, many low-priority messages can be pulled from the queue and buffered on the client; high-priority arrivals must wait for those in-flight credits/slots to clear.
 
 ```mermaid
 sequenceDiagram
@@ -305,68 +305,68 @@ sequenceDiagram
     P->>Q: LOW-1, LOW-2, LOW-3, LOW-4
     Q->>C: Deliver LOW-1..LOW-4 (unacked)
     P->>Q: HIGH-5
-    Note over Q,C: HIGH-5 không thể thu hồi LOW-* đã giao
+    Note over Q,C: HIGH-5 cannot recall already-delivered LOW-*
     C-->>Q: ACK LOW-1
-    Q->>C: Có credit để giao tiếp HIGH-5
+    Q->>C: Credit freed to deliver HIGH-5
 ```
 
-| Cấu hình | Lợi ích khả dĩ | Rủi ro/cái giá |
+| Configuration | Potential Benefit | Risk / Cost |
 | --- | --- | --- |
-| Một consumer, `prefetch=1` | Cơ hội ưu tiên message ready ở mỗi lần cấp credit; dễ quan sát | Throughput có thể giảm khi message rất ngắn và network latency lớn |
-| Nhiều consumer, `prefetch=1` | Có song song, ít delivery nằm đệm ở consumer | High vẫn có thể commit sau low đang xử lý |
-| Nhiều consumer, `prefetch=20` | Giảm round-trip/đợi broker, có thể cải thiện throughput | Nhiều low đã ở unacked; high đợi tài nguyên lâu hơn |
-| Prefetch lớn + handler bất đồng bộ | Có thể giữ nhiều việc trong client | Phức tạp ACK/thread safety, out-of-order completion, tăng memory |
+| Single consumer, `prefetch=1` | Prioritizes ready messages on every credit grant; easy to observe | Throughput can drop on ultra-fast messages over high network latency |
+| Multiple consumers, `prefetch=1` | Parallelism with minimal consumer-side buffering | High can still commit after already-running low tasks |
+| Multiple consumers, `prefetch=20` | Cuts round-trips/broker waits, can raise throughput | More low messages sit unacked; high waits longer for workers |
+| Large prefetch + async handlers | Can hold lots of work in the client | Complex ACK/thread safety, out-of-order completion, higher memory |
 
-Giả sử có 4 consumer và `prefetch=20`. Broker có thể giao tới khoảng **80 delivery chưa ACK** trong kịch bản thông thường; con số đó **không có nghĩa 80 message đang xử lý song song**. Với listener đồng bộ của SMLC, thực tế có khoảng bốn luồng consumer đang làm việc, còn các message khác có thể chờ.
+Suppose 4 consumers run with `prefetch=20`. The broker can dispatch up to roughly **80 unacknowledged deliveries** under normal scenarios; that **does not mean 80 messages process concurrently**. With synchronous SMLC listeners, about four consumer threads actively work while the rest wait.
 
-**Chiến lược tuning:** tăng prefetch để cải thiện throughput khi thực sự bị network overhead, nhưng nếu mục tiêu là ưu tiên high message, hãy thử giảm prefetch và đo **p95/p99 thời gian chờ của high**, đồng thời so sánh tổng throughput. Không phải lúc nào prefetch thấp nhất cũng thắng vì workload và loại queue khác nhau.
+**Tuning strategy:** raise prefetch to boost throughput only when network round-trips actually bottleneck you; if keeping high-priority latency low is the goal, try lowering prefetch and measure **high-priority p95/p99 wait times** alongside total throughput. Lowest prefetch does not always win—workload and queue type matter.
 
-## 7. Message priority khác consumer priority
+## 7. Message Priority Is Not Consumer Priority
 
-RabbitMQ còn có cơ chế **consumer priority**, thường truyền argument `x-priority` khi đăng ký `basic.consume`. Nó xác định **consumer nào được ưu tiên nhận delivery** trên cùng queue, không thay đổi priority của **message** trong queue.
+RabbitMQ also has **consumer priority**, typically set via the `x-priority` argument on `basic.consume`. It determines **which consumer is preferred to receive deliveries** from the same queue, without changing the priority of **messages** inside the queue.
 
-| Cơ chế | Được gắn với | Quyết định |
+| Mechanism | Attached To | What It Controls |
 | --- | --- | --- |
-| **Message priority** | Message property `priority` + queue hỗ trợ ưu tiên | Chọn message sẵn sàng giao khi có nhiều mức |
-| **Consumer priority** | Consumer subscription argument `x-priority` | Ưu tiên consumer nào có thể nhận message |
-| **Routing/queue lane priority** | Exchange, queue/binding, pool worker | Cấp năng lực/tài nguyên riêng cho nhóm việc |
-| **Business priority** | Hợp đồng nghiệp vụ, deadline, tenant tier | Xác định SLA và quyền xếp loại; không tự có ở RabbitMQ |
+| **Message priority** | Message `priority` property + priority-enabled queue | Which ready message gets dispatched first when levels differ |
+| **Consumer priority** | Consumer subscription argument `x-priority` | Which consumer is preferred to receive messages |
+| **Routing/queue lane priority** | Exchanges, queues/bindings, worker pools | Dedicates capacity/resources to specific work classes |
+| **Business priority** | Business contracts, deadlines, tenant tiers | Defines SLAs and classification; not automatic in RabbitMQ |
 
-Ví dụ hai nhóm consumer đọc cùng queue: nhóm “primary” có consumer priority cao hơn nhóm “standby”. Điều này **không làm message HIGH được xử lý trước LOW** nếu không có message priority hoặc thiết kế lane phù hợp.
+For example, two consumer groups read the same queue: a "primary" group with higher consumer priority than a "standby" group. That **does not make HIGH messages process ahead of LOW messages** without message priority or dedicated lanes.
 
-Đừng dùng consumer priority như một công cụ điều phối tenant công bằng: ưu tiên consumer không phải thuật toán weighted-fair scheduling theo khách hàng.
+Never use consumer priority as a multi-tenant fairness scheduler: consumer priority is not weighted-fair queueing across customers.
 
-## 8. Priority queue hay tách nhiều queue ưu tiên?
+## 8. Single Priority Queue vs. Separate Priority Queues (Lanes)?
 
-Khi chỉ có một nhóm handler với công việc tương tự nhau và yêu cầu “HIGH thường đi trước khi còn ready”, **một classic priority queue** có thể đủ. Khi có deadline nghiêm ngặt hoặc nhóm việc khác nhau quá nhiều về thời gian xử lý, nên cân nhắc **tách lane**:
+When one worker pool handles similar tasks and the goal is simply "HIGH usually goes first while ready", **a single classic priority queue** may suffice. When strict deadlines apply or task durations vary wildly across classes, consider **separate lanes**:
 
 ```mermaid
 flowchart LR
     P["Order API"] --> X{"orders.commands<br/>direct exchange"}
-    X -->|"priority.high"| H["orders.high<br/>Queue riêng"]
-    X -->|"priority.normal"| N["orders.normal<br/>Queue riêng"]
-    X -->|"priority.bulk"| L["orders.bulk<br/>Queue riêng"]
-    H --> HC["High worker pool<br/>tài nguyên dành trước"]
+    X -->|"priority.high"| H["orders.high<br/>Dedicated queue"]
+    X -->|"priority.normal"| N["orders.normal<br/>Dedicated queue"]
+    X -->|"priority.bulk"| L["orders.bulk<br/>Dedicated queue"]
+    H --> HC["High worker pool<br/>reserved capacity"]
     N --> NC["Normal worker pool"]
-    L --> LC["Bulk worker pool<br/>có giới hạn"]
+    L --> LC["Bulk worker pool<br/>bounded"]
     HC --> D["Order DB"]
     NC --> D
     LC --> D
 ```
 
-| Tiêu chí | Một priority queue | Nhiều queue/lane |
+| Criterion | Single Priority Queue | Multiple Queues / Lanes |
 | --- | --- | --- |
-| Topology | Đơn giản hơn | Nhiều queue, binding và consumer |
-| Ưu tiên message ready | Do broker hỗ trợ trong cùng queue | Do routing + công suất phân bổ theo lane |
-| Cách ly việc bulk chậm | Hạn chế: cùng pool worker có thể bị bận | Có thể dành worker/CPU/DB connection cho high |
-| Rủi ro low bị đói | Có thể có nếu high đến liên tục | Cần quota/fairness; bulk lane cũng có thể bị thiếu tài nguyên |
-| Quan sát backlog theo class | Cần gắn metric/application context phù hợp | Có `ready/unacked/age` theo từng queue |
-| Thay đổi mức ưu tiên | Hạn chế theo queue arguments/logic | Có thể điều chỉnh worker pool/routing linh hoạt hơn |
-| Bảo đảm high luôn đúng SLA | **Không** | Vẫn **không**, nếu downstream chung bão hòa |
+| Topology | Simpler | More queues, bindings, and consumers |
+| Ready-message prioritization | Handled by broker inside one queue | Handled by routing + per-lane capacity allocation |
+| Isolating slow bulk jobs | Limited: shared worker pool can saturate | Can reserve workers/CPU/DB connections for high lane |
+| Risk of starving low | Possible if high arrives continuously | Needs quotas/fairness; bulk lane can still starve of resources |
+| Observing backlog by class | Requires custom app metrics/context | Built-in `ready/unacked/age` per queue |
+| Adjusting priority allocation | Constrained by queue arguments/logic | Can tune worker pools/routing flexibly |
+| Guarantees high always meets SLA | **No** | Still **no**, if shared downstream saturates |
 
-**Không tự động đẩy mọi thao tác “VIP” vào priority cao.** Nếu mọi request đều được gắn HIGH, cơ chế ưu tiên mất giá trị. Cần hạn mức và quy trình gán priority dựa trên chính sách nghiệp vụ.
+**Never automatically route every "VIP" action into high priority.** If every request gets tagged HIGH, prioritization collapses. Enforce quotas and business-governed classification rules.
 
-### 8.1. Cấu hình routing theo lane
+### 8.1. Configuring Lane-Based Routing
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -415,44 +415,44 @@ public class OrderLanesTopology {
 }
 ```
 
-Sau đó có thể cấu hình **listener factories riêng** cho mỗi queue với concurrency/prefetch phù hợp. Lưu ý **tài nguyên downstream vẫn có thể dùng chung**: ba pool Java khác nhau cùng gọi một database có 20 connections vẫn tranh chấp. Nếu cần dành capacity cho high, phải kiểm soát cả DB concurrency/API rate limiter hoặc reserve phù hợp.
+You can then bind **separate listener factories** to each queue with tailored concurrency and prefetch. Remember **downstream resources may still be shared**: three separate Java pools hitting one 20-connection database still contend. To truly reserve capacity for high priority, also isolate or budget DB concurrency, API rate limiters, or pool reservations.
 
-### 8.2. Khi công việc có phụ thuộc thứ tự
+### 8.2. When Tasks Have Ordering Dependencies
 
-Tách HIGH và LOW của **cùng một orderId** vào hai queue có thể làm sự kiện phiên bản mới **vượt qua** sự kiện cũ. Priority không sửa tính đúng đắn nghiệp vụ: cần **event version**, transaction có điều kiện, idempotency hoặc phân vùng theo `orderId`. Với tác vụ kiểu **delta bắt buộc áp dụng đủ**, không được bỏ event cũ chỉ vì một event mới được gắn priority cao hơn.
+Splitting HIGH and LOW events for **the exact same `orderId`** across two queues lets a newer version **overtake** an older version. Priority never fixes business correctness: enforce **event versions**, conditional updates, idempotency, or partitioning by `orderId`. For **ordered delta** workloads that must apply every transition sequentially, never skip or reorder an older event simply because a newer one carried higher priority.
 
-## 9. Tải không đồng đều: nguyên nhân không chỉ nằm ở queue
+## 9. Skewed Load: Causes Go Beyond Queue Configuration
 
-**Skew** xuất hiện khi một số queue, key, consumer hoặc node chịu phần lớn lưu lượng/cost, trong khi phần còn lại nhàn rỗi.
+**Skew** happens when a few queues, keys, consumers, or nodes absorb most traffic or cost while the rest sit idle.
 
-### 9.1. Năm dạng lệch thường gặp
+### 9.1. Five Common Types of Skew
 
-| Dạng lệch | Triệu chứng | Nguyên nhân có thể |
+| Skew Type | Symptom | Possible Causes |
 | --- | --- | --- |
-| **Hot aggregate/key** | Các event của `customerId=A`/`orderId=X` tập trung trên một worker/shard | Phân vùng theo key, “khách hàng lớn” phát nhiều giao dịch |
-| **Hot queue** | Queue A có `ready` rất lớn, B/C gần rỗng | Routing/binding lệch hoặc workload không cân |
-| **Slow consumer** | Một instance có nhiều unacked, ACK thấp | DB/network tới shard, GC pause, CPU, message nặng |
-| **Heavy message mix** | Số lượng message cân nhưng một nhóm xử lý chậm gấp nhiều lần | Mỗi message có chi phí khác nhau (file lớn, API timeout) |
-| **Node/leader locality** | Queue leader/replica/node nào đó nóng, node khác rảnh | Queue placement, disk I/O, network, quorum replica, cluster topology |
+| **Hot aggregate/key** | Events for `customerId=A`/`orderId=X` pile onto one worker/shard | Key-based partitioning, "whale" customer generating high volume |
+| **Hot queue** | Queue A has huge `ready`, B/C nearly empty | Skewed routing/bindings or uneven workload |
+| **Slow consumer** | One instance holds many unacked, low ACK rate | DB/network to specific shard, GC pauses, CPU, heavy messages |
+| **Heavy message mix** | Message counts look balanced, yet one subset takes multiples longer | Uneven per-message cost (large files, API timeouts) |
+| **Node/leader locality** | One queue leader/replica/node runs hot while others sit idle | Queue placement, disk I/O, network, quorum replicas, cluster layout |
 
-**Đếm message không đủ để đo tải.** Hai queue cùng 10.000 message/s nhưng queue A mất 2 ms mỗi message, B mất 200 ms mỗi message thì CPU/I/O cần thiết khác nhau rất lớn. Có thể lập chỉ số đơn giản:
+**Counting messages alone cannot measure load.** If Queue A and Queue B both receive 10,000 messages/s, yet Queue A takes 2 ms/message while Queue B takes 200 ms/message, their CPU/I/O demands differ dramatically. A simple demand metric:
 
 \[
 \text{workload demand} \approx
 \text{arrival rate}\times\text{mean processing time}
 \]
 
-Ví dụ A: `100 msg/s × 0,01 s = 1` đơn vị worker bận liên tục. B: `100 msg/s × 0,2 s = 20` worker tương đương, nếu giả định công việc có thể song song và không còn nút thắt ngoài. Đừng đồng nhất số này với CPU core khi handler chờ I/O; đây là cách ước lượng **độ đồng thời** cần thiết theo mô hình đơn giản.
+For example, A: `100 msg/s × 0.01 s = 1` busy worker equivalent; B: `100 msg/s × 0.2 s = 20` busy worker equivalents, assuming parallelizable work with no external choke points. Do not equate this with CPU cores when handlers block on I/O; it is a simplified **concurrency demand** estimate.
 
-### 9.2. Prefetch có thể làm lệch phân phối
+### 9.2. Prefetch Can Skew Distribution
 
-Khi hai consumer cùng đọc một queue nhưng `prefetch` lớn, consumer nhận nhanh có thể giữ nhiều delivery chưa ack. Nếu sau đó consumer ấy chậm vì DB hay GC, phần việc nó đã prefetch **không tự được lấy lại** để chuyển ngay sang consumer đang rảnh. Broker chỉ có thể giao message **còn ready** dựa trên credit hiện có.
+When two consumers share a queue with a large `prefetch`, a fast-pulling consumer can grab many unacknowledged deliveries. If that consumer later slows down on DB or GC, its prefetched messages **are not automatically reclaimed** for an idle peer. The broker can only dispatch messages **still in `ready`** as credits open.
 
-Để giảm hiện tượng message “nằm đệm” quá lâu trên consumer chậm, thử giảm prefetch và kiểm tra độ lệch `unacked` theo consumer/channel. Không mặc định broker luôn phân phối tuyệt đối round-robin hoặc fair theo **chi phí xử lý**; đó là mục tiêu không thể suy ra từ message count.
+To stop messages from sitting "parked" on slow consumers, try lowering prefetch and checking `unacked` skew across consumers/channels. Never assume the broker guarantees strict round-robin or **processing-cost fairness**—you cannot infer fair load sharing from message counts alone.
 
-## 10. Phân vùng theo key: giữ thứ tự nhưng phải chấp nhận hot shard
+## 10. Partitioning by Key: Preserving Order While Accepting Hot Shards
 
-Khi cần xử lý nhiều đơn hàng song song mà **thứ tự trong từng orderId** vẫn quan trọng, có thể định tuyến về nhiều queue shard:
+To process many orders in parallel while keeping **per-`orderId` ordering**, route across sharded queues:
 
 ```text
 shard = stableHash(orderId) % 4
@@ -463,10 +463,10 @@ orders.shards (exchange)
   ├─ orders.shard.2 -> consumer shard 2
   └─ orders.shard.3 -> consumer shard 3
 
-Mọi event của cùng orderId luôn tới cùng shard.
+All events for the same orderId always land on the same shard.
 ```
 
-Một producer minh họa cách chọn routing key ổn định theo chuỗi UTF-8:
+Illustrative producer computing a deterministic routing key from UTF-8 bytes:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -493,27 +493,27 @@ public class ShardedOrderPublisher {
 }
 ```
 
-Đây là ví dụ **routing**, không phải triển khai đầy đủ. Phải khai báo exchange và từng queue/binding, có event ID, persistent delivery/outbox và publisher confirms/returns theo yêu cầu. `CRC32` chỉ là hash ổn định để phân vùng, **không dùng làm cơ chế bảo mật**.
+This is a **routing snippet**, not a complete implementation. You still must declare the exchange and each queue/binding, attach event IDs, use persistent delivery/outbox, and handle publisher confirms/returns. `CRC32` here is only a deterministic hash for sharding, **never a security mechanism**.
 
-### Tại sao shard vẫn bị lệch?
+### Why Do Shards Still Skew?
 
-Hash phân bố **số lượng key** tương đối đều khi key đủ đa dạng, nhưng **không bảo đảm tải mỗi key đều nhau**. Nếu một customer/order phát ra lượng event gấp 100 lần các key còn lại, shard chứa key đó vẫn có thể nóng hơn ba shard kia.
+Hashing balances **key counts** fairly well when keys are diverse, yet **cannot guarantee equal load per key**. If one customer or order emits 100× more events than others, the shard holding that hot key still runs much hotter than the other three.
 
-Tăng từ 4 lên 8 shard bằng cách đổi `%4` thành `%8` ngay khi backlog cũ còn tồn tại có thể chuyển event của cùng orderId sang queue khác và làm **đảo thứ tự xử lý**. Cần migration có kế hoạch: versioned routing, drain, mapping ổn định hoặc chuyển nguồn phát khi các event cũ đã được xử lý an toàn.
+Scaling from 4 to 8 shards by flipping `%4` to `%8` while old backlogs remain can move future events for the same `orderId` to another queue and **scramble processing order**. Plan shard migrations carefully: versioned routing, draining, stable mappings, or cutovers only after prior events settle safely.
 
-Nếu một key cực nóng gây nghẽn, thêm shard **không chắc** giúp, vì không thể chia cùng key qua nhiều consumer mà vẫn giữ thứ tự tuyệt đối nếu không có cơ chế phiên bản/serialize khác. Cân nhắc tối ưu xử lý key nóng, batching khi hợp lệ hoặc đổi hợp đồng xử lý theo version/commutative operations.
+If a single ultra-hot key saturates a shard, adding shards **may not help**, because the same key cannot span multiple concurrent consumers under strict sequential ordering without versioning/serialization redesign. Optimize hot-key processing, batch where legal, or evolve contracts toward version guards / commutative operations.
 
-### 10.1. Single consumer per shard không đủ nếu upstream phát sai thứ tự
+### 10.1. One Consumer per Shard Is Not Enough If Upstream Publishes Out of Order
 
-Giữ một active consumer ở mỗi shard có thể giúp giữ thứ tự delivery và xử lý đồng bộ theo queue, nhưng phải bảo đảm **event cùng key được publish tuần tự đúng sequence**, không có retry tạo reordering và có idempotency khi redelivery. Đặc biệt, nếu publisher chạy song song và phát v3 trước v2, broker không biết thứ tự nghiệp vụ.
+Keeping a single active consumer per shard preserves delivery and synchronous queue order, yet you must also guarantee **events for the same key are published in sequence**, retries do not reorder them, and consumers handle redeliveries idempotently. Notably, if parallel publishers emit v3 before v2, the broker has no awareness of business sequence.
 
-Chọn thứ tự theo domain: `aggregateId` + `version`, transaction/outbox ở producer, version check ở consumer và cơ chế xử lý gap nếu cần.
+Enforce domain ordering with `aggregateId` + `version`, producer transaction/outbox, consumer version checks, and gap handling where needed.
 
-## 11. Retry, DLQ, TTL và queue limits làm backlog khó đọc hơn
+## 11. Retries, DLQ, TTL, and Queue Limits Obscure Backlogs
 
-Một queue tăng backlog không nhất thiết vì arrival rate nghiệp vụ cao. Có thể vì **một message bị NACK requeue lặp lại**, hoặc retry queue đang chứa một lượng lớn message sẽ quay lại cùng lúc.
+A growing queue backlog does not always mean high business arrival rates. It can stem from **one message endlessly NACK-requeued**, or a retry queue holding a large wave about to flood back in.
 
-### 11.1. Retry storm
+### 11.1. Retry Storm
 
 ```mermaid
 sequenceDiagram
@@ -528,244 +528,244 @@ sequenceDiagram
     C->>D: Write
     D-->>C: Timeout
     C-->>B: NACK requeue=true
-    Note over B,C: Retry nóng tăng số delivery nhưng không tăng business success
+    Note over B,C: Tight retries inflate deliveries without raising business success
 ```
 
-Nếu chỉ xem `deliver rate`, hệ thống có thể trông như đang xử lý rất nhanh, trong khi `business_success_rate` gần bằng 0. Retry nóng cạnh tranh tài nguyên với message mới, gây thêm queueing delay và tạo nghẽn lan truyền.
+Looking only at `deliver rate`, the system may appear busy while `business_success_rate` hovers near 0. Tight retries compete with fresh messages for resources, adding queueing delay and cascading stalls.
 
-**Giải pháp:** phân loại lỗi transient/permanent, giới hạn số attempt, exponential backoff có jitter, delayed retry khi hợp lý, DLQ/quarantine, và **idempotency**. Đếm retry theo event ID, không dựa duy nhất vào broker `redelivered` vì retry nội bộ tại Spring có thể xảy ra mà không tạo broker redelivery.
+**Fix:** separate transient vs. permanent errors, cap attempts, apply exponential backoff with jitter, use delayed retries where appropriate, route to DLQ/quarantine, and enforce **idempotency**. Count retries by event ID rather than relying solely on broker `redelivered`, since Spring in-process retries can occur without broker redelivery.
 
-### 11.2. TTL, DLX và ngưỡng queue
+### 11.2. TTL, DLX, and Queue Limits
 
-- TTL có thể làm message hết hạn hoặc chuyển sang DLX nếu cấu hình tương ứng; **không có nghĩa nghiệp vụ đã xử lý thành công**.
-- `max-length`, `max-length-bytes` và `overflow` (hoặc policy tương ứng) giới hạn backlog ở một số loại queue/cấu hình; hành vi khi tràn **phải được kiểm tra theo queue type**. Một số cấu hình có thể loại message cũ hoặc từ chối publish.
-- Với publisher confirms/returns, phân biệt broker chấp nhận publish, message được route và message thực sự xử lý thành công.
-- Nếu ứng dụng dùng retry queue TTL, backlog nghiệp vụ có thể **ẩn ở retry queue**, chưa hiện trong ready của primary queue.
-- DLQ không tự làm công việc hoàn tất. Cần chính sách review/replay, alert, retention và đối soát.
+- TTL can expire messages or route them to a DLX when configured; **neither means business work succeeded**.
+- `max-length`, `max-length-bytes`, and `overflow` (or policies) cap backlogs in certain queue configurations; overflow behavior **must be verified per queue type**. Some policies drop old messages or reject new publishes.
+- With publisher confirms/returns, distinguish broker publish acceptance, queue routing, and actual business completion.
+- If using TTL-based retry queues, business backlogs can **hide in retry queues**, invisible in the primary queue's `ready` count.
+- A DLQ never resolves work automatically. Maintain review/replay runbooks, alerts, retention, and reconciliation.
 
-**Không giới hạn queue bằng cách xóa message quan trọng để dashboard đẹp.** Khi backlog đe dọa bộ nhớ/disk, cần có **admission control/backpressure** phía ingress, quota theo tenant hoặc cơ chế từ chối có thể phát hiện và retry từ nguồn bền vững. Định nghĩa trước quyết định mất/giữ message theo yêu cầu nghiệp vụ.
+**Never cap queues by dropping critical messages just to keep dashboards tidy.** When backlogs threaten memory or disk, enforce **admission control/backpressure** at ingress, per-tenant quotas, or explicit rejections backed by durable replay sources. Define drop/keep policies upfront per business requirements.
 
-## 12. Thí nghiệm benchmark: đo throughput và tail latency theo priority
+## 12. Benchmark Experiment: Measuring Throughput and Tail Latency by Priority
 
-Một lần benchmark có ý nghĩa phải có **workload và cách đo cố định**, thay đổi từng biến, đo nhiều khoảng thời gian và tách giai đoạn warm-up khỏi số liệu chính.
+A meaningful benchmark fixes **workload and measurement boundaries**, varies one factor at a time, measures across multiple windows, and excludes warm-up from steady-state numbers.
 
-### 12.1. Bộ tham số thử nghiệm
+### 12.1. Experiment Parameter Suite
 
-| Tham số | Bộ giá trị thử | Vì sao |
+| Parameter | Test Values | Why |
 | --- | --- | --- |
-| Consumer count | `1, 4, 8, 16` | Tìm mức scale hữu ích và bão hòa DB |
-| Prefetch | `1, 5, 20, 100` | So throughput với latency ưu tiên và unacked |
-| Message priority | `0/1/5` trên classic queue đã khai báo đúng | Kiểm tra head-of-line và độ trễ high |
-| Tỷ lệ high | `1%, 10%, 50%` | Xem khi nào high áp đảo, low bị đói |
-| Thời gian xử lý | `5 ms, 50 ms, 500 ms`; có I/O giả lập được kiểm soát | Message count giống nhau nhưng chi phí khác |
-| Phân bố key | Uniform, 80/20, một hot key chiếm 30% | Đo shard skew |
-| Retry rate | `0%, 1%, 10%` | Tách lỗi ứng dụng với tải publish mới |
-| Replica/queue type | Cấu hình được tổ chức hỗ trợ | So durability/cost; không suy kết quả cho mọi cluster |
+| Consumer count | `1, 4, 8, 16` | Find useful scaling range and DB saturation |
+| Prefetch | `1, 5, 20, 100` | Trade throughput against priority latency and unacked volume |
+| Message priority | `0/1/5` on properly declared classic queue | Test head-of-line behavior and high-priority latency |
+| High-priority share | `1%, 10%, 50%` | See when high dominates and low starves |
+| Processing time | `5 ms, 50 ms, 500 ms`; controlled simulated I/O | Same message counts, very different resource cost |
+| Key distribution | Uniform, 80/20, single hot key at 30% | Measure shard skew |
+| Retry rate | `0%, 1%, 10%` | Separate app error load from fresh publishes |
+| Replicas/queue type | Organization-supported configurations | Compare durability/cost; do not extrapolate blindly across clusters |
 
-**Không mô phỏng latency bằng `Thread.sleep` trong mã production.** Khi thử nghiệm riêng, có thể dùng fault-injection/sleep có chủ đích trong test worker để tạo phân bố processing time, nhưng phải ghi lại và không dùng sleep làm cơ chế đồng bộ assertion.
+**Never simulate latency with `Thread.sleep` in production code.** In isolated tests, controlled fault-injection/sleeps inside test workers can shape processing distributions, provided they are documented and never used as assertion synchronization.
 
-### 12.2. Ghi nhận chuỗi thời gian
+### 12.2. Recording Event Timelines
 
-Mỗi event test có:
+Each test event carries:
 
 ```text
 eventId
 aggregateId
 priorityClass = HIGH | NORMAL | BULK
 producerCreatedAt
-publisherConfirmedAt (nếu có)
+publisherConfirmedAt (if available)
 listenerStartedAt
 businessCommittedAt
 attemptNumber
 result = SUCCESS | RETRY | DLQ | FAILED
 ```
 
-Từ đó tính:
+From these, compute:
 
-- **Throughput end-to-end:** số `eventId` duy nhất hoàn tất nghiệp vụ mỗi giây.
-- **p50/p95/p99 completion latency theo priority class**, không gộp HIGH/LOW thành một trung bình.
-- **Time in queue/consumer:** chênh lệch thời điểm publish và listener start; cần đồng bộ đồng hồ hoặc dùng timestamp trên cùng hệ đo và nêu sai số.
-- **Tốc độ tăng `ready + unacked`** và **oldest pending age**; tính riêng retry/DLQ.
-- **Saturation:** CPU, memory, disk I/O, broker flow control, DB connection pool, thread executor, publisher confirms.
-- **Fairness:** tỷ lệ LOW vẫn được hoàn tất trong mỗi khoảng, kể cả khi HIGH tăng mạnh.
+- **End-to-end throughput:** unique `eventId`s completing business logic per second.
+- **p50/p95/p99 completion latency per priority class**—never merge HIGH and LOW into one average.
+- **Queue/consumer wait time:** difference between publish and listener start; requires clock sync or unified clock source with reported skew.
+- **Growth rate of `ready + unacked`** and **oldest pending age**; track retry/DLQ separately.
+- **Saturation:** CPU, memory, disk I/O, broker flow control, DB connection pools, thread executors, publisher confirms.
+- **Fairness:** share of LOW messages still completing per interval even during heavy HIGH bursts.
 
-### 12.3. Ví dụ bảng kết quả chưa điền
+### 12.3. Blank Result Table Template
 
-| Case | Consumers | Prefetch | High mix | Throughput success (msg/s) | High p99 (ms) | Low p99 (ms) | Ready / unacked | Kết luận |
+| Case | Consumers | Prefetch | High Mix | Success Throughput (msg/s) | High p99 (ms) | Low p99 (ms) | Ready / Unacked | Conclusion |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- |
-| Baseline | 4 | 1 | 10% | Đo thực tế | Đo thực tế | Đo thực tế | Đo thực tế | Mốc so sánh |
-| A | 4 | 20 | 10% | Đo thực tế | Đo thực tế | Đo thực tế | Đo thực tế | Xem prefetch có gây nghẽn high? |
-| B | 8 | 5 | 10% | Đo thực tế | Đo thực tế | Đo thực tế | Đo thực tế | Xem DB có scale tương ứng? |
-| C | 4 | 5 | 50% | Đo thực tế | Đo thực tế | Đo thực tế | Đo thực tế | Kiểm tra low starvation |
-| D | 4+4 | 5 | Lane riêng | Đo thực tế | Đo thực tế | Đo thực tế | Đo thực tế | Đối chiếu chi phí cách ly |
+| Baseline | 4 | 1 | 10% | Measured | Measured | Measured | Measured | Reference point |
+| A | 4 | 20 | 10% | Measured | Measured | Measured | Measured | Does prefetch delay high? |
+| B | 8 | 5 | 10% | Measured | Measured | Measured | Measured | Does DB scale cleanly? |
+| C | 4 | 5 | 50% | Measured | Measured | Measured | Measured | Check low starvation |
+| D | 4+4 | 5 | Separate lanes | Measured | Measured | Measured | Measured | Weigh isolation cost |
 
-Không có bộ số nào ở bảng trên là kết quả đo thật; **không điền số theo kỳ vọng**. Với SLA, quan trọng là *HIGH p99*, *LOW starvation*, *tốc độ hoàn tất nghiệp vụ* và *khả năng hồi phục sau sự cố*, không chỉ throughput cao nhất ở trạng thái bình thường.
+No values above are measured results; **never fill in numbers by expectation**. For SLAs, what counts is *HIGH p99*, *LOW starvation*, *business completion rate*, and *fault recovery*, not merely peak normal-state throughput.
 
-## 13. Giám sát backlog và tải lệch bằng Prometheus
+## 13. Monitoring Backlogs and Skew with Prometheus
 
-RabbitMQ có Management UI/HTTP API và plugin `rabbitmq_prometheus`. Broker cần được scrape bằng endpoint phù hợp; tên metric chi tiết có thể thay đổi theo phiên bản hoặc family được bật. Khi giám sát queue cụ thể, dùng `/metrics/detailed` với nhóm metric cần thiết, thay vì luôn bật toàn bộ per-object metrics.
+RabbitMQ provides the Management UI/HTTP API and the `rabbitmq_prometheus` plugin. Scrape the broker at the appropriate endpoint; exact metric names vary by version and enabled families. When tracking specific queues, use `/metrics/detailed` with targeted metric families instead of enabling all per-object metrics indiscriminately.
 
-### 13.1. Tín hiệu nên có trên dashboard
+### 13.1. Recommended Dashboard Signals
 
-| Nhóm | Tín hiệu | Diễn giải |
+| Group | Signals | Interpretation |
 | --- | --- | --- |
-| Queue | `ready`, `unacked`, consumer count, queue existence | Có công việc đang chờ và có người nhận hay không |
-| Broker | Publish/deliver/ack/redeliver rates | Luồng vào–ra và retry storm |
-| Publisher | Confirms ACK/NACK/unknown, returns, outbox age | Có publish thành công/route đúng không |
-| Spring listener | Success/error, p95/p99 duration, retry count, consumer restarts | Có xử lý và commit nhanh không |
-| Capacity | Broker CPU/disk, DB pool/latency, executor active/queued | Tài nguyên đang bão hòa ở đâu |
-| Priority | Arrival/success/latency theo HIGH/NORMAL/BULK | High có thực sự nhanh hơn và Low có bị bỏ đói không |
-| Shards | Arrival/ACK/oldest age theo shard, hot-key share | Tải có lệch giữa các shard không |
-| Business | Pending age, SLA breach, dedup hits, DLQ outcomes | Người dùng có nhận kết quả đúng hạn không |
+| Queue | `ready`, `unacked`, consumer count, queue existence | Is work waiting and are consumers attached? |
+| Broker | Publish/deliver/ACK/redeliver rates | Ingress–egress balance and retry storms |
+| Publisher | Confirm ACK/NACK/unknown, returns, outbox age | Are publishes succeeding and routing properly? |
+| Spring listener | Success/error, p95/p99 duration, retry count, restarts | Are handlers processing and committing quickly? |
+| Capacity | Broker CPU/disk, DB pool/latency, executor active/queued | Where are resources saturating? |
+| Priority | Arrival/success/latency split by HIGH/NORMAL/BULK | Is High actually faster and is Low starving? |
+| Shards | Per-shard arrival/ACK/oldest age, hot-key share | Is load skewed across shards? |
+| Business | Pending age, SLA breaches, dedup hits, DLQ outcomes | Are users getting results on time? |
 
-Một số metric RabbitMQ khi dùng endpoint **detailed** có tên như `rabbitmq_detailed_queue_messages_ready`, `rabbitmq_detailed_queue_messages_unacked` và `rabbitmq_detailed_queue_consumers`. Trước khi copy query, xác minh metric/label/endpoint thực tế trên broker và lưu ý queue có thể chuyển node/leader.
+When using the **detailed** RabbitMQ endpoint, metrics include names like `rabbitmq_detailed_queue_messages_ready`, `rabbitmq_detailed_queue_messages_unacked`, and `rabbitmq_detailed_queue_consumers`. Before copying queries, verify exact metric/label/endpoint names on your broker and remember queues can move nodes/leaders.
 
-### 13.2. PromQL minh họa
+### 13.2. Illustrative PromQL
 
-Giả định Prometheus đã scrape đúng các detailed metric và có label `vhost`, `queue`:
+Assuming Prometheus scrapes detailed metrics with `vhost` and `queue` labels:
 
 ```promql
-# Backlog ready ở queue xử lý hóa đơn:
+# Ready backlog on the invoice priority queue:
 rabbitmq_detailed_queue_messages_ready{
   vhost="orders-prod", queue="invoice.priority"
 }
 
-# Những delivery đã giao nhưng chưa ack:
+# Deliveries dispatched but not yet ACKed:
 rabbitmq_detailed_queue_messages_unacked{
   vhost="orders-prod", queue="invoice.priority"
 }
 
-# Consumer count đã về 0:
+# Consumer count dropped to 0:
 rabbitmq_detailed_queue_consumers{
   vhost="orders-prod", queue="invoice.priority"
 } == 0
 
-# Queue biến mất có thể làm series không tồn tại, không phải bằng 0:
+# A missing queue drops the series rather than reporting 0:
 absent(rabbitmq_detailed_queue_consumers{
   vhost="orders-prod", queue="invoice.priority"
 })
 ```
 
-`absent()` cũng có thể báo khi exporter/scrape không hoạt động; hãy kết hợp `up` và giám sát topology. Nếu cùng queue được xuất từ nhiều target hoặc label node khác nhau, cần xác minh logic tổng hợp để tránh **đếm đôi**. Không tự giả định metric ready được cộng trên mọi replica quorum.
+`absent()` also fires if the exporter or scrape stops working; pair with `up` and topology monitoring. If the same queue is scraped across multiple targets or node labels, verify aggregation logic to avoid **double counting**. Never blindly sum `ready` across quorum replicas.
 
-### 13.3. Không dùng eventId làm metric label
+### 13.3. Never Use `eventId` as a Metric Label
 
-Một log có `eventId`, `orderId`, priority và thời gian từng giai đoạn rất hữu ích khi truy vết. Nhưng gắn `eventId`/`orderId` thành label Prometheus sẽ tạo số time series khổng lồ. Với metric, dùng **priorityClass**, **queue**, **service**, **environment**, **outcome** (tập giá trị nhỏ). Với trace/log, lưu event ID dưới chính sách bảo mật và retention hợp lý.
+Logs carrying `eventId`, `orderId`, priority, and stage timestamps are invaluable for tracing. Turning `eventId`/`orderId` into Prometheus labels, however, creates an explosion of time series. For metrics, use bounded labels like **priorityClass**, **queue**, **service**, **environment**, and **outcome**. Keep specific IDs in traces/logs with appropriate security and retention policies.
 
-## 14. Quy trình điều tra và xử lý backlog production
+## 14. Production Backlog Investigation and Mitigation Workflow
 
-Khi nhận cảnh báo “queue backlog tăng nhanh”, đi theo thứ tự để tránh một thay đổi tưởng đúng nhưng gây lỗi thứ tự/duplicate.
+When paged for a "fast-growing queue backlog", follow a disciplined order so an apparently helpful fix does not break ordering or cause duplicates.
 
-1. **Xác minh ý nghĩa backlog:** queue/vhost nào, ready hay unacked, retry queue, DLQ, outbox và độ tuổi business event? Queue có bị xóa hay metric exporter mất không?
-2. **Phân tích tốc độ:** đo arrival `λ`, ACK/business completion `μ` qua cửa sổ đủ dài; ước tính `λ-μ`. Tách redelivery/retry khỏi message mới.
-3. **Kiểm tra consumer:** có subscription không, `@RabbitListener` running không, lỗi channel/permissions/connection recovery gì? Bị kẹt một message hay tất cả?
-4. **Kiểm tra tài nguyên:** p95/p99 handler, DB locks/connections, remote API timeout, executor, broker disk/memory alarms; tìm bottleneck thực.
-5. **Phân loại tải:** high/normal/bulk chiếm bao nhiêu, key/shard nào nóng, có nhiều message nặng hoặc poison không?
-6. **Chọn biện pháp ít rủi ro:** sửa lỗi retry nóng, khôi phục DB/consumer, sửa định tuyến hoặc giới hạn nguồn gửi; sau đó mới cân nhắc tăng concurrency/prefetch.
-7. **Nếu thay topology:** ưu tiên queue riêng/capacity reservation khi SLA cần; cân nhắc thứ tự per aggregate và kế hoạch chuyển shard, không redeclare queue type/priority arguments tùy tiện.
-8. **Kiểm chứng bằng SLO:** sau thay đổi, so high/low p95/p99, lượng message unique hoàn tất, tuổi backlog, DLQ và duplicate; không chỉ đo `ready` giảm.
-9. **Đối soát:** nếu có publisher confirm unknown, consumer crash hoặc retry, dùng event ID/outbox/idempotency để bảo đảm nghiệp vụ không mất/lặp.
+1. **Verify backlog scope:** which queue/vhost, ready vs. unacked, retry queue, DLQ, outbox, and business event age? Was a queue deleted or did the exporter stop?
+2. **Analyze rates:** measure arrival `λ` and ACK/business completion `μ` over an adequate window; estimate `λ-μ`. Separate redeliveries/retries from fresh arrivals.
+3. **Check consumers:** are subscriptions active, are `@RabbitListener`s running, any channel/permission/connection-recovery errors? Stuck on one message or all?
+4. **Check resources:** handler p95/p99, DB locks/connections, remote API timeouts, executors, broker disk/memory alarms; locate the real bottleneck.
+5. **Classify load:** share of high/normal/bulk, hot keys/shards, heavy payloads, or poison messages?
+6. **Pick the lowest-risk mitigation:** stop tight retry loops, restore DB/consumers, fix routing, or throttle ingress before raising concurrency/prefetch.
+7. **If changing topology:** favor dedicated queues/capacity reservation when SLAs demand it; preserve per-aggregate ordering and shard migration plans instead of casually redeclaring queue types/priority arguments.
+8. **Verify against SLOs:** after changes, compare high/low p95/p99, unique completed events, backlog age, DLQ, and duplicates—not just falling `ready`.
+9. **Reconcile:** if confirms were unknown or consumers crashed/retried, use event IDs/outbox/idempotency to verify zero lost or duplicate business work.
 
-### 14.1. Chọn công cụ theo nguyên nhân
+### 14.1. Matching Actions to Root Causes
 
-| Quan sát xác thực | Hành động ứng viên | Điều phải kiểm chứng |
+| Verified Observation | Candidate Action | What to Verify |
 | --- | --- | --- |
-| Consumer chết/không subscribe | Khôi phục listener, queue, permission | Queue có consumer và business completion trở lại |
-| DB pool đầy, transaction chậm | Sửa truy vấn/lock, tăng tài nguyên DB hợp lý | Throughput tăng mà DB không bị quá tải |
-| Producer đột biến vượt công suất | Admission control, rate limit, scale có kiểm soát | Không mất command; outbox/retry có bảo vệ |
-| Prefetch đệm nhiều LOW, HIGH đợi lâu | Giảm prefetch hoặc tách lane | HIGH p99 giảm, throughput/LOW vẫn chấp nhận |
-| Một hot shard | Phân tích key, tối ưu/thiết kế partition | Giữ thứ tự per key, không chuyển backlog gây đảo version |
-| Retry nóng | Backoff, giới hạn retry, DLQ/quarantine | Redelivery giảm, lỗi thật được điều tra |
-| Queue priority overhead lớn | Giảm số priority levels hoặc tách lane | Broker CPU/memory và latency sau thay đổi |
-| Tất cả queue nóng trên một node | Xem leader placement/cluster sizing | Không làm mất quorum, bảo đảm độ bền |
+| Consumers dead / unsubscribed | Restore listeners, queues, permissions | Queue has consumers and business commits resume |
+| DB pool full, slow transactions | Fix queries/locks, scale DB resources sensibly | Throughput climbs without overloading DB |
+| Producer surge exceeds capacity | Admission control, rate limiting, controlled scaling | Zero lost commands; outbox/retries protected |
+| High prefetch buffers LOW, HIGH waits | Lower prefetch or split into lanes | HIGH p99 drops while throughput/LOW stay acceptable |
+| Single hot shard | Analyze key, optimize/redesign partitioning | Per-key order preserved; backlog migration avoids version inversions |
+| Tight retry storm | Backoff, bounded retries, DLQ/quarantine | Redeliveries fall; real errors investigated |
+| Heavy priority-queue overhead | Cut priority levels or split into lanes | Broker CPU/memory and latency improve |
+| All hot queues sit on one node | Review leader placement / cluster sizing | Quorum preserved; durability intact |
 
-**Không purge backlog chỉ để đưa dashboard về 0.** Purge là thao tác phá hủy dữ liệu chưa xử lý. Chỉ thực hiện qua quy trình xử lý sự cố có phê duyệt khi nghiệp vụ cho phép bỏ dữ liệu và đã có phương án đối soát.
+**Never purge a backlog just to reset dashboards to 0.** Purging destroys unprocessed work. Only purge under an approved incident procedure when business rules permit discarding data and reconciliation exists.
 
-## 15. Thực hành định lượng: bốn kịch bản nên chạy
+## 15. Quantitative Practice: Four Recommended Scenarios
 
-Hãy dùng **RabbitMQ development/Testcontainers**, queue và dữ liệu giả. Ghi lại cấu hình broker, queue type, prefetch, concurrency, số message, kích thước payload, tỷ lệ retry và thời gian xử lý. Không tiến hành benchmark phá tải hoặc xóa queue trên production.
+Use **dev RabbitMQ / Testcontainers** with isolated queues and synthetic data. Record broker config, queue type, prefetch, concurrency, message count, payload size, retry rate, and processing duration. Never run destructive load tests or purge queues in production.
 
-### Kịch bản A — Backlog tăng vì công suất thiếu
+### Scenario A — Backlog Growing from Insufficient Capacity
 
-1. Publish cố định khoảng **300 message/giây** vào một queue test.
-2. Dùng consumer có thời gian xử lý mục tiêu để chỉ hoàn tất khoảng **200 message/giây**.
-3. Đo ready/unacked và throughput nghiệp vụ theo 30 giây.
-4. Tính dự đoán backlog tăng khoảng **100 message/giây** rồi so với dữ liệu thực.
-5. Nâng công suất xử lý **trong môi trường test**, đo tốc độ xả và đối chiếu công thức `B/(μ-λ)`.
+1. Publish at a steady **300 messages/second** to a test queue.
+2. Tune consumers so processing completes at roughly **200 messages/second**.
+3. Measure ready/unacked and business throughput every 30 seconds.
+4. Predict backlog growth (~**100 messages/second**) and compare against observed data.
+5. Increase consumer capacity **in the test environment**, measure drain speed, and check against `B/(μ-λ)`.
 
-**Kiểm tra:** nếu ACK cao nhưng DB chưa ghi thành công, test phải thất bại ở oracle nghiệp vụ, không ghi nhận đã giải quyết backlog.
+**Check:** if ACKs look high while DB writes fail, the business oracle must fail the test rather than claiming the backlog drained.
 
-### Kịch bản B — Priority và prefetch
+### Scenario B — Priority and Prefetch
 
-1. Tạo classic queue với `x-max-priority=5` trước khi gửi.
-2. Gửi nhiều LOW (priority 1), sau đó HIGH (priority 5).
-3. Chạy một consumer với `prefetch=1`, đo thời gian từ publish đến listener start và đến business commit của HIGH/LOW.
-4. Lặp lại với `prefetch=20` và 4 consumer, giữ nguyên workload.
-5. Quan sát vì sao một số LOW đã prefetch **không bị thay thế**, và vì sao HIGH không nhất thiết commit đầu tiên.
+1. Create a classic queue with `x-max-priority=5` before sending.
+2. Publish many LOW (priority 1) messages, then HIGH (priority 5).
+3. Run one consumer with `prefetch=1`; time publish-to-listener-start and publish-to-commit for HIGH vs. LOW.
+4. Repeat with `prefetch=20` and 4 consumers under the same workload.
+5. Observe why already-prefetched LOW messages **are not preempted**, and why HIGH does not always commit first.
 
-**Không khẳng định FIFO tuyệt đối trong mọi kết quả**: dispatch phụ thuộc lịch xử lý, thời điểm message vào queue, credit và topology. Muốn thấy rõ tác động priority, tạo backlog LOW **chưa được giao** rồi publish HIGH trong khi consumer đang bận; không dựa vào thứ tự timestamp của nhiều publisher chạy song song.
+**Never claim strict FIFO across every outcome**: dispatch depends on scheduling, queue arrival timing, credits, and topology. To observe priority clearly, build an **undelivered** LOW backlog first and publish HIGH while consumers are busy rather than relying on timestamps from parallel publishers.
 
-### Kịch bản C — Tải lệch và hot shard
+### Scenario C — Skewed Load and Hot Shards
 
-1. Tạo bốn shard queue, routing cố định theo `orderId`.
-2. Với key phân bố đều, đo arrival/ACK rate từng shard và backlog.
-3. Cho một `orderId` phát chiếm 30% traffic, giữ nguyên tổng message/giây.
-4. Quan sát shard chứa key nóng; xác định xem vấn đề nằm ở **key skew** hay **chi phí xử lý**.
-5. So sánh việc thêm consumer trên shard nóng với yêu cầu **giữ thứ tự per key**. Nếu xử lý song song phá version order, kết quả không chấp nhận dù throughput tăng.
+1. Create four shard queues with deterministic routing by `orderId`.
+2. With uniform keys, measure arrival/ACK rates and backlog per shard.
+3. Have one `orderId` emit 30% of traffic while keeping total messages/second unchanged.
+4. Inspect the hot-key shard; distinguish **key skew** from **processing cost**.
+5. Weigh adding consumers on the hot shard against **per-key ordering**. If parallel execution breaks version order, the result is unacceptable even with higher throughput.
 
-### Kịch bản D — Retry storm và priority starvation
+### Scenario D — Retry Storms and Priority Starvation
 
-1. Gây lỗi transient có kiểm soát cho 10% message, rồi mô phỏng NACK requeue quá nhanh.
-2. Đo broker deliver/redeliver rate, business success rate, queue depth và độ trễ HIGH.
-3. Thay bằng retry có backoff/giới hạn, DLQ khi quá số lần thử.
-4. Thử tỷ lệ HIGH rất lớn, kiểm tra LOW có tiếp tục được hoàn tất trong khoảng SLA không.
-5. Đánh giá một priority queue so với các lane queue riêng, cùng giới hạn tài nguyên DB.
+1. Inject controlled transient errors on 10% of messages and simulate rapid NACK requeues.
+2. Measure broker deliver/redeliver rates, business success rate, queue depth, and HIGH latency.
+3. Replace with bounded backoff retries and a DLQ on exhaustion.
+4. Push HIGH ratio very high; check whether LOW still finishes within acceptable SLA bounds.
+5. Compare one priority queue vs. separate lane queues under identical DB limits.
 
-**Kết quả cần ghi:** không chỉ “queue hết message”, mà gồm số unique event hoàn tất, retry/DLQ, p95/p99 theo priority, backlog age, CPU/DB saturation và tỷ lệ lỗi.
+**Record completely:** not just "queue emptied", but unique completed events, retries/DLQ, per-priority p95/p99, backlog age, CPU/DB saturation, and error rates.
 
-## 16. Những ngộ nhận thường gặp
+## 16. Common Misconceptions
 
-| Ngộ nhận | Vì sao sai | Cách nhìn đúng |
+| Misconception | Why It Is Wrong | Accurate View |
 | --- | --- | --- |
-| “`messages_ready=0` nghĩa là hết backlog” | Delivery có thể đang unacked, retry hoặc pending downstream | Đo cả các giai đoạn và business completion |
-| “Tăng consumer lên gấp đôi sẽ gấp đôi throughput” | Có thể nghẽn DB, API, broker hoặc hot key | Tìm bottleneck và đo saturation |
-| “`prefetch=100` nghĩa là 100 thread xử lý” | Prefetch là outstanding delivery credit | Phân biệt concurrency/threads với message buffer |
-| “Priority 5 luôn hoàn tất trước priority 1” | Không preempt delivery đã giao; xử lý khác thời gian | Đo high completion latency và tail |
-| “Đặt property priority là đủ” | Queue có thể không hỗ trợ ưu tiên | Kiểm tra queue type và cấu hình priority |
-| “Càng nhiều priority level càng tốt” | Mỗi mức có chi phí/độ phức tạp; ít khi cần | Dùng ít mức và chính sách phân loại rõ |
-| “Consumer priority cũng là message priority” | Một bên ưu tiên subscription, một bên ưu tiên message | Chọn đúng cơ chế |
-| “Chia shard bằng hash sẽ cân tuyệt đối” | Hot key vẫn dồn một shard | Đo load per key và per shard |
-| “Tăng số shard từ 4 lên 8 an toàn” | Cùng key có thể chuyển queue khi còn backlog | Migration, versioned routing, drain |
-| “Deliver rate cao chứng minh nghiệp vụ nhanh” | Retry nóng có thể liên tục redeliver | Đo unique business success |
-| “Bật DLQ làm lỗi biến mất” | DLQ chứa công việc chưa giải quyết | Alert, review và replay có kiểm soát |
-| “Có queue max-length thì không thể mất dữ liệu” | Overflow/TTL có thể loại hoặc từ chối message | Xác định policy, confirm/returns và nguồn phát lại |
+| "`messages_ready=0` means zero backlog" | Deliveries may sit unacked, in retries, or pending downstream | Measure all stages and business completion |
+| "Doubling consumers doubles throughput" | DB, API, broker, or hot keys may bottleneck | Locate bottleneck and measure saturation |
+| "`prefetch=100` means 100 processing threads" | Prefetch is outstanding delivery credit | Separate thread concurrency from message buffers |
+| "Priority 5 always finishes before priority 1" | Already-delivered work isn't preempted; durations differ | Measure high completion latency and tail |
+| "Setting the message priority property is enough" | The queue may not support priority | Verify queue type and priority settings |
+| "More priority levels are always better" | Each level adds overhead/complexity; rarely needed | Keep levels few with clear classification rules |
+| "Consumer priority is the same as message priority" | One prioritizes subscriptions, the other prioritizes messages | Pick the right mechanism |
+| "Hash sharding guarantees perfectly even load" | Hot keys still concentrate on one shard | Measure load per key and per shard |
+| "Changing 4 shards to 8 is always safe" | Keys can move queues while backlogs remain | Plan migrations, versioned routing, and draining |
+| "High deliver rate proves fast business work" | Tight retries can redeliver continuously | Measure unique business successes |
+| "Adding a DLQ makes errors disappear" | DLQ holds unresolved work | Alert, review, and replay safely |
+| "Queue `max-length` prevents data loss" | Overflow/TTL can drop or reject messages | Define policies, confirms/returns, and replay sources |
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. `messages_ready=500`, `messages_unacknowledged=2.000`, 20 consumer với `prefetch=100`. Vì sao không thể kết luận tất cả 2.000 message đang xử lý đồng thời?
-2. Producer gửi 600 message/giây, consumer hoàn tất 450 message/giây. Backlog tăng khoảng bao nhiêu sau 5 phút nếu tốc độ ổn định và không retry?
-3. Backlog hiện là 90.000 message, producer tiếp tục 500 message/giây và consumer xử lý 800 message/giây. Ước tính thời gian xả là bao nhiêu?
-4. Tại sao nâng `prefetch` có thể tăng throughput mà **làm HIGH message chờ lâu hơn** trong một priority queue?
-5. `x-max-priority` dùng cho loại queue nào? Khi chuyển sang quorum queue, những giả định nào cần kiểm tra lại?
-6. Message priority khác consumer `x-priority` thế nào?
-7. Khi nào nên tách HIGH/NORMAL/BULK thành ba queue thay vì một priority queue?
-8. Vì sao 4 shard dùng hash theo `orderId` vẫn có thể có một shard nhận 50% chi phí xử lý?
-9. Điều gì có thể xảy ra nếu thay `hash(orderId)%4` thành `hash(orderId)%8` khi còn message cũ trên các shard?
-10. Vì sao `redelivery rate` tăng mạnh có thể làm `deliver rate` trông tốt nhưng `business_success_rate` không tăng?
-11. Với priority cao đến liên tục, cần giám sát thêm điều gì để phát hiện các message LOW bị bỏ đói?
-12. Bạn sẽ dùng những metric nào để biết backlog chủ yếu do broker, executor, DB, hot key hay retry storm?
+1. `messages_ready=500`, `messages_unacknowledged=2,000`, 20 consumers with `prefetch=100`. Why can't you conclude all 2,000 messages are processing concurrently?
+2. Producer sends 600 messages/s; consumers complete 450 messages/s. Roughly how much does the backlog grow after 5 minutes at steady rates with no retries?
+3. Current backlog is 90,000 messages, producer continues at 500 messages/s, and consumers process 800 messages/s. What is the estimated drain time?
+4. Why can raising `prefetch` boost throughput while **making HIGH messages wait longer** in a priority queue?
+5. Which queue type uses `x-max-priority`? When moving to a quorum queue, which assumptions must be re-verified?
+6. How does message priority differ from consumer `x-priority`?
+7. When should HIGH/NORMAL/BULK be split into three queues instead of one priority queue?
+8. Why can 4 hash-partitioned `orderId` shards still leave one shard bearing 50% of processing cost?
+9. What can go wrong if you change `hash(orderId)%4` to `hash(orderId)%8` while older messages still sit in the shards?
+10. Why can a surging `redelivery rate` make `deliver rate` look healthy while `business_success_rate` stalls?
+11. Under continuous high-priority arrivals, what additional metrics detect starvation of LOW messages?
+12. Which metrics tell you whether a backlog is driven primarily by broker, executor, DB, hot keys, or a retry storm?
 
-## Tài liệu tham khảo
+## References
 
-- [RabbitMQ — Priority Queues](https://www.rabbitmq.com/docs/priority): message priority trong classic queue, `x-max-priority`, ảnh hưởng của prefetch và chi phí các mức ưu tiên.
-- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): mô hình queue, hỗ trợ ưu tiên theo phiên bản và giới hạn triển khai.
-- [RabbitMQ — Consumer Prefetch](https://www.rabbitmq.com/docs/consumer-prefetch): outstanding delivery, QoS và quan hệ với concurrency.
-- [RabbitMQ — Consumers](https://www.rabbitmq.com/docs/consumers): competing consumers, consumer priority và giới hạn phân phối.
-- [RabbitMQ — Monitoring with Prometheus](https://www.rabbitmq.com/docs/prometheus): queue metrics, exporter, detailed metrics và cardinality.
-- [RabbitMQ — Queue Length Limits](https://www.rabbitmq.com/docs/maxlength): `max-length`, `overflow` và những đánh đổi khi queue đầy.
-- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): dead-letter, TTL/retry và xử lý message lỗi.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): ACK, redelivery, publish confirms và độ tin cậy đầu cuối.
-- [Spring AMQP — Message Listener Concurrency](https://docs.spring.io/spring-amqp/reference/amqp/listener-concurrency.html): cấu hình consumer count của SMLC/DMLC.
-- [Spring AMQP — Listener Container Properties](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): `prefetchCount`, acknowledgement, retry và concurrency.
-- [Spring AMQP — Configuring the Broker](https://docs.spring.io/spring-amqp/reference/amqp/broker-configuration.html): `QueueBuilder`, exchange, queue và binding.
-- [Spring AMQP — RabbitTemplate](https://docs.spring.io/spring-amqp/reference/amqp/sending-messages.html): publish message, `MessagePostProcessor` và xác nhận gửi.
+- [RabbitMQ — Priority Queues](https://www.rabbitmq.com/docs/priority): classic queue message priority, `x-max-priority`, prefetch interactions, and priority level costs.
+- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): queue model, version-dependent priority support, and deployment limits.
+- [RabbitMQ — Consumer Prefetch](https://www.rabbitmq.com/docs/consumer-prefetch): outstanding deliveries, QoS, and concurrency interactions.
+- [RabbitMQ — Consumers](https://www.rabbitmq.com/docs/consumers): competing consumers, consumer priority, and dispatch limits.
+- [RabbitMQ — Monitoring with Prometheus](https://www.rabbitmq.com/docs/prometheus): queue metrics, exporter, detailed metrics, and cardinality.
+- [RabbitMQ — Queue Length Limits](https://www.rabbitmq.com/docs/maxlength): `max-length`, `overflow`, and full-queue trade-offs.
+- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): dead-lettering, TTL/retries, and handling failed messages.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): ACKs, redeliveries, publish confirms, and end-to-end reliability.
+- [Spring AMQP — Message Listener Concurrency](https://docs.spring.io/spring-amqp/reference/amqp/listener-concurrency.html): SMLC/DMLC consumer count configuration.
+- [Spring AMQP — Listener Container Properties](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): `prefetchCount`, acknowledgements, retries, and concurrency.
+- [Spring AMQP — Configuring the Broker](https://docs.spring.io/spring-amqp/reference/amqp/broker-configuration.html): `QueueBuilder`, exchanges, queues, and bindings.
+- [Spring AMQP — RabbitTemplate](https://docs.spring.io/spring-amqp/reference/amqp/sending-messages.html): message publishing, `MessagePostProcessor`, and publish confirmations.

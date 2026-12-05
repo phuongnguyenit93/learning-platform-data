@@ -1,29 +1,29 @@
-# Khi nào VectorStore gọi EmbeddingModel trong bước ghi và tìm kiếm
+# When VectorStore Calls EmbeddingModel During Write and Search
 
-Trong ứng dụng Spring AI, `EmbeddingModel` biến văn bản thành vector số, còn `VectorStore` quản lý việc lưu và tìm kiếm các vector đó. Hai abstraction phối hợp với nhau ở hai thời điểm chính: khi thêm tài liệu vào kho và khi tìm kiếm bằng câu truy vấn. Hiểu rõ thời điểm gọi giúp tránh tạo embedding hai lần, kiểm soát chi phí và bảo đảm vector tài liệu tương thích với vector truy vấn.
+In a Spring AI application, `EmbeddingModel` converts text into numeric vectors, while `VectorStore` manages storing and searching those vectors. The two abstractions collaborate at two main points: when adding documents to the store and when searching with a query. Understanding exactly when calls happen avoids double embedding, controls costs, and ensures document vectors remain compatible with query vectors.
 
-Với cách tích hợp `VectorStore` thông thường của Spring AI, ứng dụng truyền `Document` hoặc câu truy vấn dạng text cho vector store. Vector store sử dụng `EmbeddingModel` đã được cấu hình để tạo vector trước khi ghi hoặc tìm kiếm. Vì vậy, service nghiệp vụ thường chỉ cần gọi `vectorStore.add(...)` và `vectorStore.similaritySearch(...)`; không cần tự gọi embedding model trước mỗi thao tác đó.
+In a typical Spring AI `VectorStore` integration, the application passes `Document` objects or a text query to the vector store. The vector store uses its configured `EmbeddingModel` to generate vectors before writing or searching. Consequently, business services normally only need to call `vectorStore.add(...)` and `vectorStore.similaritySearch(...)`; they do not need to call the embedding model manually before each operation.
 
-## 1. Vai trò của hai thành phần
+## 1. Roles of the Two Components
 
-`EmbeddingModel` chịu trách nhiệm biểu diễn văn bản thành vector. Kết quả là một dãy số thực thể hiện đặc trưng mà mô hình đã học. Những văn bản có ý nghĩa gần nhau có xu hướng tạo ra vector gần nhau theo không gian và độ đo mà model được huấn luyện.
+`EmbeddingModel` is responsible for representing text as vectors. The output is a sequence of floating-point numbers encoding features learned by the model. Texts with similar meaning tend to produce vectors that are close under the space and metric the model was trained for.
 
-`VectorStore` chịu trách nhiệm quản lý document cùng embedding và metadata. Tùy implementation, nó có thể lưu nội dung, vector, ID và metadata vào PGvector, Redis, Elasticsearch, một vector database khác hoặc dịch vụ lưu trữ tương thích.
+`VectorStore` is responsible for managing documents together with embeddings and metadata. Depending on the implementation, it persists content, vectors, IDs, and metadata in PGvector, Redis, Elasticsearch, another vector database, or a compatible storage service.
 
-| Thành phần | Đầu vào thường gặp | Đầu ra hoặc tác dụng |
+| Component | Typical Input | Output or Effect |
 |---|---|---|
-| `EmbeddingModel` | Văn bản hoặc danh sách văn bản | Một hoặc nhiều vector embedding |
-| `VectorStore.add(...)` | Danh sách `Document` | Tạo embedding cho nội dung rồi lưu document/vector/metadata |
-| `VectorStore.similaritySearch(...)` | `SearchRequest` chứa câu truy vấn text và tùy chọn tìm kiếm | Tạo embedding cho câu truy vấn rồi tìm các vector gần nhất |
-| `VectorStore.delete(...)` | ID document hoặc điều kiện xóa theo implementation | Xóa bản ghi; thông thường không cần tạo embedding |
+| `EmbeddingModel` | Text or list of texts | One or more embedding vectors |
+| `VectorStore.add(...)` | List of `Document` | Generates embeddings for content then stores document/vector/metadata |
+| `VectorStore.similaritySearch(...)` | `SearchRequest` containing query text and search options | Generates query embedding then finds nearest vectors |
+| `VectorStore.delete(...)` | Document IDs or deletion criteria per implementation | Deletes records; normally does not generate embeddings |
 
-Trong mô hình phổ biến, vector store giữ tham chiếu tới `EmbeddingModel` thông qua constructor hoặc builder. Ứng dụng cấu hình mối liên hệ này một lần khi tạo bean. Việc khởi tạo bean không đồng nghĩa mô hình đã tạo embedding cho tài liệu; lời gọi embedding thường chỉ diễn ra khi pipeline ghi hoặc tìm kiếm được thực thi.
+In the standard model, the vector store holds a reference to `EmbeddingModel` via constructor or builder. The application configures this relationship once when defining the bean. Creating the bean does not mean the model has already embedded any documents; embedding calls typically occur only when the write or search pipeline executes.
 
-## 2. Khi ghi tài liệu: VectorStore gọi EmbeddingModel
+## 2. When Writing Documents: VectorStore Calls EmbeddingModel
 
-Khi ứng dụng gọi `VectorStore.add(List<Document>)`, vector store cần có vector cho nội dung của từng document trước khi lưu vào chỉ mục vector. Với tích hợp Spring AI thông thường, vector store chuyển text của document tới `EmbeddingModel`, nhận vector, rồi ghi dữ liệu cần thiết vào backend.
+When the application calls `VectorStore.add(List<Document>)`, the vector store needs a vector for each document's content before writing it to the vector index. In standard Spring AI integrations, the vector store forwards the document text to `EmbeddingModel`, receives the vector, and writes the required data to the backend.
 
-Luồng xử lý khái quát:
+High-level processing flow:
 
 ```mermaid
 sequenceDiagram
@@ -34,12 +34,12 @@ sequenceDiagram
     App->>VS: add(documents)
     VS->>EM: embed(document text)
     EM-->>VS: embedding vector(s)
-    VS->>DB: lưu ID, text, vector, metadata
-    DB-->>VS: kết quả ghi
-    VS-->>App: hoàn tất hoặc báo lỗi
+    VS->>DB: store ID, text, vector, metadata
+    DB-->>VS: write result
+    VS-->>App: complete or report error
 ```
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.List;
@@ -60,26 +60,26 @@ class KnowledgeIngestionService {
 
     void indexGuide() {
         Document document = new Document(
-                "Spring Boot cấu hình datasource bằng JDBC URL và thông tin xác thực.",
+                "Spring Boot configures a datasource using a JDBC URL and credentials.",
                 Map.of(
                         "sourceId", "spring-datasource-guide",
                         "section", "configuration",
-                        "language", "vi"));
+                        "language", "en"));
 
         vectorStore.add(List.of(document));
     }
 }
 ```
 
-Trong ví dụ, `KnowledgeIngestionService` không gọi `embeddingModel.embed(...)`. Lời gọi `add` là điểm bắt đầu của quá trình ghi; vector store sử dụng model đã được cấu hình để tạo embedding cho nội dung document. Sau đó backend lưu vector cùng text và metadata theo khả năng của implementation.
+In this example, `KnowledgeIngestionService` does not call `embeddingModel.embed(...)`. Calling `add` initiates the write workflow; the vector store uses its configured model to generate embeddings for the document content. Then the backend stores the vector alongside text and metadata according to the implementation's capabilities.
 
-Nếu pipeline đã chia tài liệu thành nhiều chunk, mỗi chunk thường được biểu diễn bằng một `Document` và được gửi vào `add`. Số vector tạo ra tương ứng với số document/chunk được lập chỉ mục, trừ khi implementation có cơ chế lọc, gộp hoặc xử lý riêng.
+If the pipeline has split a document into multiple chunks, each chunk is typically represented as a `Document` and passed to `add`. The number of generated vectors corresponds to the number of indexed documents/chunks, unless the implementation performs custom filtering, merging, or handling.
 
-## 3. Khi tìm kiếm bằng câu hỏi: VectorStore tiếp tục gọi EmbeddingModel
+## 3. When Searching by Question: VectorStore Continues Calling EmbeddingModel
 
-Khi ứng dụng gọi `VectorStore.similaritySearch(SearchRequest)`, request thông thường chứa câu hỏi dạng văn bản. Vector store cần chuyển câu hỏi thành vector để so sánh với các vector đã lưu. Nó gọi `EmbeddingModel` để tạo query embedding, sau đó gửi vector này tới backend để thực hiện nearest-neighbor search.
+When the application calls `VectorStore.similaritySearch(SearchRequest)`, the request typically holds a text question. The vector store must convert that question into a vector to compare against stored vectors. It invokes `EmbeddingModel` to generate a query embedding, then sends that vector to the backend to run nearest-neighbor search.
 
-Luồng xử lý:
+Processing flow:
 
 ```mermaid
 sequenceDiagram
@@ -95,7 +95,7 @@ sequenceDiagram
     VS-->>App: List<Document>
 ```
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.List;
@@ -125,13 +125,13 @@ class KnowledgeSearchService {
 }
 ```
 
-Trong luồng này, `EmbeddingModel` được gọi để tạo vector cho `question`. Backend không so sánh câu chữ trực tiếp; nó so sánh vector truy vấn với các vector đã lập chỉ mục bằng độ đo được cấu hình, rồi trả về những document phù hợp.
+In this flow, `EmbeddingModel` is called to produce a vector for `question`. The backend does not match wording literally; it compares the query vector against indexed vectors using the configured distance metric and returns matching documents.
 
-Điều này cũng giải thích vì sao model dùng lúc ghi và lúc tìm kiếm phải tương thích. Nếu tài liệu được embedding bằng model A nhưng câu hỏi được embedding bằng model B, hai vector có thể thuộc hai không gian biểu diễn khác nhau. Ngay cả khi chúng có cùng số chiều, phép so sánh khoảng cách vẫn có thể không mang ý nghĩa.
+This also explains why the models used at write time and search time must be compatible. If documents are embedded with model A while questions are embedded with model B, the two vectors may occupy different representation spaces. Even if they share the same dimensionality, distance comparisons can become meaningless.
 
-## 4. Cấu hình VectorStore với EmbeddingModel
+## 4. Configuring VectorStore with EmbeddingModel
 
-Một vector store cần biết dùng model nào để tạo vector cho document và query. Với PGvector, cấu hình thường truyền `EmbeddingModel` vào builder của `PgVectorStore`:
+A vector store needs to know which model to use for generating document and query vectors. With PGvector, configuration typically passes `EmbeddingModel` into the `PgVectorStore` builder:
 
 ```java
 import org.springframework.ai.embedding.EmbeddingModel;
@@ -156,97 +156,97 @@ class VectorStoreConfiguration {
 }
 ```
 
-Ví dụ giả định embedding model tạo vector 768 chiều. Con số này chỉ minh họa; phải cấu hình đúng số chiều thực tế của model và schema PGvector. Các phương thức builder, package và tùy chọn khởi tạo schema phụ thuộc release Spring AI đang dùng. Hãy đồng bộ dependency bằng BOM và kiểm tra API của đúng phiên bản.
+This example assumes an embedding model producing 768-dimensional vectors. That number is illustrative; you must configure the actual dimensionality of your model and PGvector schema. Builder methods, packages, and schema initialization options depend on the Spring AI release in use. Align dependencies via the BOM and verify the API for your exact version.
 
-Sau khi bean được cấu hình, các service có thể inject `VectorStore`. Nếu ứng dụng có nhiều embedding model hoặc vector store, dùng `@Qualifier` để ghép đúng cặp. Không để service tìm kiếm vô tình dùng store gắn với model khác nghiệp vụ.
+Once the bean is configured, services can inject `VectorStore`. If the application defines multiple embedding models or vector stores, use `@Qualifier` to pair them properly. Never let a search service accidentally use a store wired to a mismatched domain model.
 
-## 5. Những thao tác nào cần gọi EmbeddingModel?
+## 5. Which Operations Invoke EmbeddingModel?
 
-Không phải mọi thao tác của `VectorStore` đều tạo embedding. Cần phân biệt những thao tác xử lý nội dung mới với thao tác quản lý dữ liệu đã có.
+Not every `VectorStore` operation generates embeddings. Distinguish operations that process new content from operations that manage existing data.
 
-| Thao tác | Có cần gọi EmbeddingModel? | Giải thích |
+| Operation | Calls EmbeddingModel? | Explanation |
 |---|---|---|
-| `add(documents)` | Có, theo luồng VectorStore thông thường | Tạo vector cho text của document trước khi ghi |
-| `similaritySearch(request)` với query text | Có | Tạo vector truy vấn trước khi tìm kiếm tương đồng |
-| `delete(ids)` | Không | Xóa các bản ghi đã biết ID, không cần vector mới |
-| Xóa theo metadata/filter | Thông thường không | Backend lọc và xóa bản ghi theo điều kiện |
-| Đọc hoặc liệt kê dữ liệu đã lưu | Không | Chỉ đọc dữ liệu đã có |
-| Kiểm tra metadata/schema | Không | Không cần biểu diễn văn bản thành vector |
-| Keyword-only search | Không, nếu không chạy nhánh semantic | Tìm kiếm văn bản dựa trên chỉ mục từ khóa |
+| `add(documents)` | Yes, in standard VectorStore flows | Generates vectors for document text before storing |
+| `similaritySearch(request)` with query text | Yes | Generates query vector before similarity search |
+| `delete(ids)` | No | Deletes records with known IDs; no new vector needed |
+| Delete by metadata/filter | Usually no | Backend filters and deletes matching records |
+| Reading or listing stored data | No | Reads existing stored data only |
+| Inspecting metadata/schema | No | No need to vectorize text |
+| Keyword-only search | No, unless running a semantic branch | Text search over keyword indexes |
 
-Các implementation có thể có thêm API riêng, ví dụ tìm kiếm bằng vector đã được tạo sẵn hoặc sử dụng cơ chế embedding phía server của nhà cung cấp. Những trường hợp này phụ thuộc hợp đồng cụ thể của vector store và provider. Bảng trên mô tả luồng `VectorStore` chuẩn nhận `Document` và `SearchRequest` chứa text.
+Implementations may offer additional APIs, such as searching with pre-computed vectors or relying on provider-side server embedding mechanisms. Those cases depend on the specific vector store and provider contract. The table above describes the standard `VectorStore` flow taking text-bearing `Document` and `SearchRequest` objects.
 
-## 6. Vì sao không nên tự embed rồi lại gọi VectorStore.add?
+## 6. Why Avoid Manual Embedding Before Calling VectorStore.add?
 
-Một lỗi thường gặp là service gọi `EmbeddingModel` trực tiếp, sau đó gọi `VectorStore.add(document)` như thể vector vừa tạo sẽ được tái sử dụng. Trong cách tích hợp thông thường, `VectorStore.add` tự tạo embedding từ text. Nếu ứng dụng đã gọi `embed` trước đó mà không dùng vector này vào một API ghi vector chuyên biệt, hệ thống có thể tạo embedding hai lần.
+A common mistake is calling `EmbeddingModel` directly in a service and then calling `VectorStore.add(document)` as if the newly created vector will be reused. In standard integrations, `VectorStore.add` generates embeddings from text itself. If the application calls `embed` beforehand without routing that vector into a specialized raw-vector write API, the system ends up embedding twice.
 
-Ví dụ không cần thiết:
+Unnecessary example:
 
 ```java
 float[] vector = embeddingModel.embed(document.getText());
 
-// Với VectorStore thông thường, lời gọi add vẫn tự tạo embedding.
+// With a standard VectorStore, calling add still generates embeddings.
 vectorStore.add(List.of(document));
 ```
 
-Trong đoạn mã này, biến `vector` không được truyền vào `vectorStore.add`. Việc gọi `embed` đầu tiên chỉ làm phát sinh thêm một lần xử lý, thời gian và có thể cả chi phí provider.
+In this snippet, the `vector` variable is never passed to `vectorStore.add`. The initial `embed` call only adds extra processing, latency, and potentially provider cost.
 
-Cách thông thường nên dùng:
+Recommended standard usage:
 
 ```java
 vectorStore.add(List.of(document));
 ```
 
-Chỉ gọi `EmbeddingModel` trực tiếp khi ứng dụng thực sự cần vector ngoài luồng `VectorStore`, chẳng hạn để tính toán, kiểm tra số chiều, so sánh trong một thử nghiệm hoặc gửi tới một API vector database chấp nhận vector có sẵn. Nếu cần tự quản lý vector và ghi vector đã tính trước, phải dùng đúng API hỗ trợ raw vector của backend hoặc repository chuyên biệt; không giả định `VectorStore.add(Document)` sẽ nhận và tái sử dụng vector do ứng dụng tính.
+Only call `EmbeddingModel` directly when the application genuinely needs the vector outside the `VectorStore` flow, such as for calculations, dimension checks, experimental comparisons, or sending to a vector database API that accepts pre-computed vectors. If you need to manage and persist pre-computed vectors manually, use the backend's raw-vector API or a dedicated repository; do not assume `VectorStore.add(Document)` will accept and reuse an application-computed vector.
 
-## 7. Batch embedding khi ghi nhiều document
+## 7. Batch Embedding When Writing Many Documents
 
-Một lần ingest có thể tạo ra hàng trăm hoặc hàng nghìn chunk. Gọi `add` với từng document riêng lẻ có thể tạo nhiều request nhỏ và tăng overhead. Nhiều embedding provider và vector store hỗ trợ xử lý theo batch, nhưng kích thước batch, giới hạn token và cách chia request phụ thuộc implementation.
+A single ingestion run may produce hundreds or thousands of chunks. Calling `add` one document at a time can generate many small requests and high overhead. Many embedding providers and vector stores support batch processing, though batch sizes, token limits, and request chunking depend on the implementation.
 
-Ví dụ gửi nhiều chunk trong một lần:
+Example sending multiple chunks at once:
 
 ```java
 List<Document> chunks = textSplitter.split(sourceDocument);
 
-// VectorStore chịu trách nhiệm tạo embedding và ghi các chunk.
+// VectorStore is responsible for generating embeddings and writing chunks.
 vectorStore.add(chunks);
 ```
 
-Về mặt logic, mỗi chunk cần một embedding. Implementation có thể gom nhiều văn bản thành một batch embedding request, chia thành nhiều batch nhỏ hoặc xử lý tuần tự. Vì vậy, không nên suy luận rằng một lần gọi `add` luôn tương ứng với đúng một HTTP request tới embedding provider.
+Logically, each chunk needs an embedding. An implementation may group multiple texts into a single batch embedding request, split them into smaller batches, or process sequentially. Therefore, do not assume a single `add` call always corresponds to exactly one HTTP request to the embedding provider.
 
-Khi chọn batch size, cần cân nhắc:
+When choosing batch sizes, consider:
 
-- Giới hạn số input và tổng token của provider.
-- Kích thước tối đa của request và thời gian timeout.
-- Bộ nhớ khi giữ danh sách văn bản và vector trung gian.
-- Khả năng ghi batch của vector database.
-- Cơ chế retry khi một batch thất bại.
-- Mức độ idempotent khi chạy lại ingest.
+- Provider input count and total token limits.
+- Maximum request size and timeout windows.
+- Memory footprint when holding intermediate text lists and vectors.
+- Vector database batch write throughput.
+- Retry strategy when a batch fails.
+- Idempotency guarantees when re-running ingestion.
 
-Nếu một batch lớn thất bại, cần biết implementation có thể retry toàn bộ batch hay phải tách nhỏ để xác định document lỗi. Với dữ liệu lớn, pipeline nên chia lô, lưu checkpoint và dùng ID ổn định để tránh tạo bản ghi trùng.
+If a large batch fails, know whether the implementation can retry the whole batch or must split into smaller pieces to isolate a failing document. For large datasets, pipelines should process in bounded batches, checkpoint progress, and use stable IDs to prevent duplicate records.
 
-## 8. Batch và cache ở bước tìm kiếm
+## 8. Batching and Caching at Search Time
 
-Trong một yêu cầu tìm kiếm thông thường, một câu hỏi text tạo ra một query embedding. Nếu ứng dụng cần chạy nhiều truy vấn độc lập, số lần gọi embedding có thể tăng theo số truy vấn. Một số provider hỗ trợ batch embedding, nhưng `similaritySearch` chuẩn thường biểu diễn một truy vấn tìm kiếm cho một `SearchRequest`.
+In a typical search request, one text question yields one query embedding. If an application runs many independent queries, embedding call volume scales with query count. Some providers support batch embedding, though standard `similaritySearch` normally represents a single search per `SearchRequest`.
 
-Nếu có nhiều request giống hệt nhau, cache query embedding có thể giảm số lần gọi model. Tuy nhiên, cache key cần bao gồm ít nhất model ID/revision, nội dung query đã chuẩn hóa và các tham số tiền xử lý ảnh hưởng đến embedding. Khi đổi model hoặc preprocessing, cache cũ phải được vô hiệu hóa.
+When identical requests recur frequently, caching query embeddings can reduce model calls. However, the cache key must include at least the model ID/revision, normalized query text, and any preprocessing parameters affecting the embedding. When changing models or preprocessing, invalidate old cache entries.
 
-Cache chỉ nên dùng khi phù hợp với chính sách dữ liệu. Truy vấn có thể chứa thông tin nhạy cảm hoặc phụ thuộc người dùng/tenant. Không dùng cache chung nếu điều đó làm lộ nội dung truy vấn hoặc bỏ qua phạm vi quyền truy cập. Dù query embedding được cache, backend vẫn phải áp dụng filter và authorization cho từng request.
+Use caching only when permitted by data policies. Queries may contain sensitive information or depend on user/tenant context. Never share caches if doing so could leak query text or bypass access scopes. Even when a query embedding is cached, the backend must still enforce filters and authorization on every request.
 
-## 9. Metadata filter có gọi EmbeddingModel không?
+## 9. Does Metadata Filtering Call EmbeddingModel?
 
-Metadata filter giới hạn phạm vi document mà vector database được phép xét, ví dụ chỉ tìm tài liệu thuộc tenant hiện tại, trạng thái `PUBLISHED` hoặc loại `manual`. Bản thân điều kiện filter không cần tạo embedding.
+Metadata filters restrict which documents the vector database evaluates, such as searching only documents belonging to the current tenant, `PUBLISHED` status, or `manual` type. Filter predicates themselves do not require generating embeddings.
 
-Với semantic search, luồng có thể gồm hai phần:
+For semantic search, the flow typically has two parts:
 
-1. `EmbeddingModel` chuyển câu hỏi thành vector.
-2. Vector store gửi vector cùng metadata filter tới backend để tìm kiếm trong tập bản ghi thỏa điều kiện.
+1. `EmbeddingModel` converts the question into a vector.
+2. The vector store sends the vector along with metadata filters to the backend to search within matching records.
 
-Ví dụ:
+Example:
 
 ```java
 SearchRequest request = SearchRequest.builder()
-        .query("Cách cấu hình kết nối PostgreSQL?")
+        .query("How to configure a PostgreSQL connection?")
         .topK(5)
         .filterExpression("tenantId == 'tenant-a' && status == 'PUBLISHED'")
         .build();
@@ -254,91 +254,91 @@ SearchRequest request = SearchRequest.builder()
 List<Document> results = vectorStore.similaritySearch(request);
 ```
 
-Ở đây câu hỏi vẫn cần embedding vì đây là semantic search. `filterExpression` được dùng để giới hạn bản ghi ở backend; nó không được đưa qua `EmbeddingModel` để tạo vector. Cú pháp filter và các toán tử được hỗ trợ phụ thuộc vector store implementation. Cần kiểm tra biểu thức, kiểu dữ liệu metadata và khả năng filter của backend trước khi triển khai.
+Here, the question still needs embedding because this is a semantic search. `filterExpression` narrows records at the backend; it is not sent through `EmbeddingModel` for vectorization. Supported filter syntax and operators depend on the vector store implementation. Verify expressions, metadata data types, and backend filtering capabilities before deployment.
 
-Filter không thay thế authorization. Tenant hoặc quyền truy cập phải được xác định từ ngữ cảnh đã xác thực, không tin trực tiếp giá trị do client tùy ý gửi lên.
+Filters do not replace authorization. Tenant or access permissions must be resolved from an authenticated context, never blindly trusting values sent by the client.
 
-## 10. Điều gì xảy ra nếu EmbeddingModel hoặc vector database lỗi?
+## 10. What Happens If EmbeddingModel or the Vector Database Fails?
 
-Ở bước ghi, lỗi có thể xảy ra khi provider không phản hồi, model không nhận đầu vào, giới hạn tốc độ bị vượt, hoặc vector database không lưu được dữ liệu. Ở bước tìm kiếm, lỗi embedding khiến vector store không có query vector; lỗi backend khiến quá trình nearest-neighbor search không hoàn tất.
+At write time, failures can happen if the provider is unresponsive, the model rejects inputs, rate limits are exceeded, or the vector database fails to persist data. At search time, an embedding failure leaves the vector store without a query vector; a backend failure prevents nearest-neighbor search from completing.
 
-| Vị trí lỗi | Triệu chứng có thể gặp | Cách xử lý |
+| Failure Point | Possible Symptoms | Resolution |
 |---|---|---|
-| Embedding provider khi ghi | Không tạo được vector cho một hoặc nhiều chunk | Kiểm tra model, credential, input limit, timeout và rate limit; retry có giới hạn |
-| Vector database khi ghi | Embedding tạo được nhưng bản ghi không lưu thành công | Kiểm tra kết nối, schema, dimension, index và transaction; retry theo ID ổn định |
-| Embedding provider khi tìm kiếm | Không tạo được vector truy vấn | Trả lỗi có thể quan sát được; không trả danh sách rỗng như thể không có kết quả |
-| Vector database khi tìm kiếm | Có query vector nhưng backend không trả kết quả do lỗi | Kiểm tra backend, index, filter expression và timeout |
-| Dimension không khớp | Backend từ chối insert hoặc search | Đối chiếu dimension model với schema vector |
+| Embedding provider on write | Cannot generate vectors for one or more chunks | Check model, credentials, input limits, timeouts, and rate limits; retry with bounds |
+| Vector database on write | Embeddings succeed but records fail to save | Check connectivity, schema, dimensions, indexes, and transactions; retry with stable IDs |
+| Embedding provider on search | Cannot generate query vector | Surface an observable error; do not return an empty list as if nothing matched |
+| Vector database on search | Query vector exists but backend fails to return results | Inspect backend, indexes, filter expressions, and timeouts |
+| Dimension mismatch | Backend rejects inserts or searches | Reconcile model dimensions against vector schema |
 
-Không nên nuốt lỗi embedding rồi trả về kết quả rỗng. Người dùng cần phân biệt “không tìm thấy tài liệu phù hợp” với “hệ thống không thực hiện được tìm kiếm”. Log nên ghi loại lỗi, model, số batch và correlation ID; tránh ghi toàn bộ nội dung tài liệu hoặc query nhạy cảm.
+Do not swallow embedding errors and return empty results. Users must be able to distinguish "no matching documents found" from "the system could not execute the search." Logs should capture error category, model, batch number, and correlation ID; avoid logging full document bodies or sensitive queries.
 
-## 11. Số chiều và tính nhất quán của embedding model
+## 11. Dimensionality and Embedding Model Consistency
 
-Vector database thường yêu cầu cột hoặc collection có số chiều xác định. Số chiều này phải khớp với vector do `EmbeddingModel` trả về. Nếu model tạo vector 768 chiều nhưng bảng khai báo 1536 chiều, thao tác ghi hoặc tìm kiếm có thể thất bại.
+Vector databases usually require columns or collections with a fixed dimensionality. This dimension must match the vectors returned by `EmbeddingModel`. If the model emits 768-dimensional vectors while the table declares 1536 dimensions, writes or searches will fail.
 
-Ngoài số chiều, vector tài liệu và vector truy vấn phải được tạo bởi model và cấu hình tương thích. Các yếu tố cần giữ nhất quán gồm:
+Beyond dimensionality, document vectors and query vectors must be produced by a compatible model and configuration. Attributes to keep consistent include:
 
-- Provider và model ID.
-- Model revision hoặc phiên bản cụ thể.
-- Số chiều đầu ra và tùy chọn rút gọn vector nếu có.
-- Quy tắc tiền xử lý, chuẩn hóa và tiền tố theo tác vụ nếu model yêu cầu.
-- Cách xử lý ngôn ngữ và nội dung đầu vào.
+- Provider and model ID.
+- Specific model revision or version.
+- Output dimensionality and vector truncation options, if any.
+- Preprocessing rules, normalization, and task prefixes if required by the model.
+- Input language and content handling.
 
-Không thể kết luận hai embedding model tương thích chỉ vì chúng trả vector cùng số chiều. Khi đổi model, cần tạo lại embedding cho tài liệu, xây index phù hợp, đánh giá retrieval rồi chuyển truy vấn sang index mới. Không trộn vector cũ và mới trong cùng không gian tìm kiếm nếu chưa xác minh khả năng tương thích.
+You cannot assume two embedding models are compatible simply because they emit vectors of the same dimensionality. When switching models, re-embed documents, build appropriate indexes, evaluate retrieval, and cut queries over to the new index. Never mix old and new vectors in the same search space without verified compatibility.
 
-## 12. Phân biệt EmbeddingModel được inject với model được gọi
+## 12. Distinguishing Injected EmbeddingModel from Invoked Calls
 
-Khi Spring khởi tạo ứng dụng, dependency injection tạo hoặc cung cấp bean `EmbeddingModel` và truyền bean đó vào cấu hình `VectorStore`. Đây là bước wiring. Nó chưa nhất thiết gửi văn bản tới provider.
+When Spring initializes the application, dependency injection instantiates or supplies the `EmbeddingModel` bean and wires it into the `VectorStore` configuration. This is the wiring step. It does not necessarily send text to the provider.
 
-Lời gọi thực tế thường xuất hiện khi:
+Actual calls normally happen when:
 
-- Pipeline gọi `vectorStore.add(...)` để index document.
-- Search service gọi `vectorStore.similaritySearch(...)` với câu truy vấn text.
-- Một service chủ động gọi `embeddingModel.embed(...)` cho nhu cầu riêng.
+- The pipeline calls `vectorStore.add(...)` to index documents.
+- A search service calls `vectorStore.similaritySearch(...)` with a text query.
+- A service explicitly calls `embeddingModel.embed(...)` for its own needs.
 
-Các bước như khởi tạo schema, tạo index database, xóa theo ID hoặc đọc metadata không cần tạo embedding chỉ vì bean `EmbeddingModel` đang được inject. Tuy nhiên, một implementation cụ thể có thể có hành vi khởi động riêng; hãy xem tài liệu và log của provider nếu nó thực hiện warm-up hoặc health check.
+Steps like schema initialization, database index creation, deletion by ID, or reading metadata do not generate embeddings simply because an `EmbeddingModel` bean is injected. However, a specific implementation might perform its own startup behavior; inspect provider docs and logs if it runs warm-up or health checks.
 
-Sự phân biệt này hữu ích khi phân tích chi phí lúc khởi động, latency của request đầu tiên và lỗi kết nối provider. Nếu ứng dụng chỉ khởi động nhưng chưa ingest hay search, không nên mặc định rằng đã có embedding cho dữ liệu.
+This distinction is helpful when analyzing startup costs, first-request latency, and provider connection errors. If an application merely starts up without ingesting or searching, do not assume embeddings already exist for your data.
 
-## 13. Đo số lần gọi và tối ưu chi phí
+## 13. Measuring Call Volume and Optimizing Costs
 
-Chi phí embedding phụ thuộc số lượng văn bản, tổng token, model, batch size và cách provider tính phí. Với pipeline ingest, tổng lượng text được embedding thường gắn với số chunk và độ dài chunk. Với truy vấn, mỗi câu hỏi mới có thể tạo thêm một query embedding.
+Embedding costs depend on text volume, total tokens, model choice, batch size, and provider pricing rules. In ingestion pipelines, total embedded text typically tracks chunk count and chunk length. For queries, each new question can trigger an additional query embedding.
 
-Nên theo dõi:
+Track the following metrics:
 
-- Số document và chunk được gửi tới `VectorStore.add`.
-- Tổng số token đầu vào embedding theo batch nếu provider cung cấp metric.
-- Số request và số lần retry tới embedding provider.
-- Latency embedding riêng với latency truy vấn database.
-- Số query embedding theo tenant hoặc loại nghiệp vụ.
-- Tỷ lệ query cache hit nếu có cache.
-- Chi phí ingest định kỳ và chi phí tìm kiếm theo lưu lượng thực tế.
+- Number of documents and chunks sent to `VectorStore.add`.
+- Total embedding input tokens per batch if exposed by the provider.
+- Request count and retry count to the embedding provider.
+- Embedding latency separated from database query latency.
+- Query embedding volume by tenant or business workflow.
+- Query cache hit rate, if caching is enabled.
+- Periodic ingestion cost and search cost under real traffic.
 
-Một số cách giảm chi phí:
+Ways to reduce costs:
 
-1. Chỉ ingest document mới hoặc thay đổi, dùng content hash để tránh embedding lại nội dung không đổi.
-2. Chọn chunk size hợp lý để không tạo quá nhiều vector nhỏ hoặc các đoạn quá dài.
-3. Dùng batch theo giới hạn provider để giảm overhead request.
-4. Cache embedding cho nội dung bất biến nếu chính sách dữ liệu cho phép.
-5. Chọn model đáp ứng chất lượng retrieval với chi phí phù hợp.
-6. Theo dõi retry và lỗi để tránh một batch liên tục tạo request lặp.
+1. Ingest only new or changed documents, using content hashes to skip re-embedding unchanged content.
+2. Choose reasonable chunk sizes to avoid generating excessive tiny vectors or overly long segments.
+3. Batch within provider limits to minimize per-request overhead.
+4. Cache embeddings for immutable content if data policies allow.
+5. Choose a model that meets retrieval quality targets at an appropriate cost.
+6. Monitor retries and failures so a broken batch does not repeatedly trigger calls.
 
-Không nên tối ưu bằng cách bỏ qua việc tạo query embedding trong semantic search, vì vector store cần biểu diễn truy vấn trong cùng không gian với tài liệu. Nếu muốn tìm kiếm không dùng embedding, hãy chọn keyword/full-text search hoặc một nhánh hybrid được thiết kế rõ ràng.
+Do not optimize by skipping query embedding generation during semantic search, because the vector store needs to represent the query in the same space as documents. If you want embedding-free search, choose keyword/full-text search or an explicitly designed hybrid branch.
 
-## 14. Quy trình kiểm tra khi tích hợp
+## 14. Integration Verification Checklist
 
-Khi tích hợp `EmbeddingModel` với `VectorStore`, có thể kiểm tra theo trình tự:
+When integrating `EmbeddingModel` with `VectorStore`, verify in sequence:
 
-1. Xác nhận Spring context tạo được đúng bean `EmbeddingModel` và `VectorStore`.
-2. Ghi một `Document` mẫu bằng `vectorStore.add(...)` và kiểm tra bản ghi cùng vector xuất hiện trong backend.
-3. Gửi một truy vấn có nội dung tương ứng bằng `similaritySearch(...)` và xác nhận document được tìm thấy.
-4. Thử truy vấn không liên quan để kiểm tra thứ hạng và ngưỡng similarity nếu implementation hỗ trợ.
-5. Thử metadata filter để xác nhận backend chỉ xét đúng phạm vi dữ liệu.
-6. Kiểm tra số chiều vector trong schema và model output.
-7. Tắt hoặc làm sai endpoint embedding trong môi trường test để xác nhận lỗi được báo rõ ràng.
-8. Kiểm tra log/metrics để phân biệt thời gian embedding với thời gian truy vấn database.
+1. Confirm the Spring context creates the expected `EmbeddingModel` and `VectorStore` beans.
+2. Write a sample `Document` via `vectorStore.add(...)` and verify the record and vector appear in the backend.
+3. Send a matching query via `similaritySearch(...)` and confirm the document is retrieved.
+4. Try an unrelated query to check ranking and similarity thresholds if supported by the implementation.
+5. Test metadata filters to verify the backend restricts the search scope accurately.
+6. Verify vector dimensions in both the schema and model output.
+7. Disable or misconfigure the embedding endpoint in a test environment to confirm errors surface clearly.
+8. Inspect logs/metrics to separate embedding duration from database query duration.
 
-Ví dụ integration test tối giản:
+Minimal integration test example:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -361,13 +361,13 @@ class VectorStoreEmbeddingIntegrationTest {
     @Test
     void shouldIndexAndRetrieveDocument() {
         Document document = new Document(
-                "Spring AI VectorStore sử dụng EmbeddingModel để tạo vector cho tài liệu.");
+                "Spring AI VectorStore uses EmbeddingModel to generate vectors for documents.");
 
         vectorStore.add(List.of(document));
 
         List<Document> results = vectorStore.similaritySearch(
                 SearchRequest.builder()
-                        .query("Thành phần nào tạo embedding cho tài liệu?")
+                        .query("Which component generates embeddings for documents?")
                         .topK(3)
                         .build());
 
@@ -376,26 +376,26 @@ class VectorStoreEmbeddingIntegrationTest {
 }
 ```
 
-Test cần một embedding provider và vector database đã cấu hình, hoặc test container/test double phù hợp. Trong môi trường CI, có thể dùng model local hoặc mock embedding model để kiểm tra wiring; cần thêm integration test với provider thật để xác nhận request/response và số chiều.
+The test requires a configured embedding provider and vector database, or an appropriate testcontainer/test double. In CI, a local model or mock embedding model can verify wiring; complement this with integration tests against a real provider to confirm request/response behavior and dimensions.
 
-## 15. Những lỗi thường gặp
+## 15. Common Pitfalls
 
-- **Tự embed trước khi gọi `add`:** tạo embedding không được sử dụng, sau đó vector store lại embed lần nữa.
-- **Dùng hai model khác nhau khi ghi và tìm kiếm:** vector truy vấn không cùng không gian với vector tài liệu.
-- **Nhầm wiring với lời gọi thực tế:** bean được inject không có nghĩa model đã xử lý dữ liệu lúc startup.
-- **Coi metadata filter là embedding input:** filter được xử lý như điều kiện truy vấn, không phải văn bản cần vector hóa.
-- **Cho rằng delete cần embedding:** xóa theo ID hoặc điều kiện thường chỉ thao tác trên bản ghi đã lưu.
-- **Không kiểm soát batch:** một lần add lớn có thể vượt giới hạn provider hoặc gây timeout.
-- **Không phân biệt lỗi embedding và lỗi database:** trả kết quả rỗng khiến sự cố bị hiểu nhầm thành không có dữ liệu.
-- **Chỉ kiểm tra số chiều:** cùng dimension không bảo đảm vector của hai model tương thích.
-- **Đo tổng latency mà không tách bước:** khó xác định chậm do provider tạo embedding hay vector database tìm kiếm.
+- **Embedding manually before calling `add`:** produces an unused embedding, then the vector store embeds it again.
+- **Using two different models for write and search:** query vectors lie in a different space from document vectors.
+- **Confusing wiring with actual calls:** an injected bean does not mean the model processed data at startup.
+- **Treating metadata filters as embedding inputs:** filters are evaluated as query predicates, not vectorized text.
+- **Assuming delete requires embeddings:** deletion by ID or condition typically acts solely on stored records.
+- **Unbounded batching:** a single huge `add` call can exceed provider limits or cause timeouts.
+- **Conflating embedding errors with database errors:** returning empty results masks outages as missing data.
+- **Checking dimensions only:** matching dimensionality does not guarantee compatibility between two models.
+- **Measuring total latency without breakdown:** makes it hard to tell if slowness comes from embedding generation or vector search.
 
-## 16. Quy tắc ghi nhớ khi sử dụng VectorStore
+## 16. Rules of Thumb When Using VectorStore
 
-Với tích hợp Spring AI thông thường, hãy nhớ ba quy tắc:
+With standard Spring AI integrations, keep three rules in mind:
 
-1. **Ghi document:** gọi `vectorStore.add(documents)`; vector store dùng `EmbeddingModel` để tạo embedding cho nội dung trước khi lưu.
-2. **Tìm bằng câu hỏi:** gọi `vectorStore.similaritySearch(request)`; vector store dùng cùng `EmbeddingModel` để tạo query embedding trước khi tìm kiếm.
-3. **Quản lý bản ghi:** các thao tác như delete theo ID, đọc metadata hoặc áp dụng filter không cần tạo embedding mới.
+1. **Writing documents:** call `vectorStore.add(documents)`; the vector store uses `EmbeddingModel` to generate embeddings for content before persisting.
+2. **Searching by question:** call `vectorStore.similaritySearch(request)`; the vector store uses the same `EmbeddingModel` to generate the query embedding before searching.
+3. **Managing records:** operations like deleting by ID, reading metadata, or applying filters do not require generating new embeddings.
 
-Nếu ứng dụng cần tự tạo vector, chỉ gọi `EmbeddingModel` trực tiếp cho mục đích rõ ràng và dùng API chấp nhận vector có sẵn. Khi cấu hình nhiều provider hoặc nhiều kho vector, hãy ghép đúng model/store, giữ nhất quán model ID và dimension, đồng thời đo số lần gọi để kiểm soát chi phí. Đây là cách sử dụng `EmbeddingModel` và `VectorStore` rõ ràng, hiệu quả trong pipeline ingest và semantic search của Spring AI.
+If the application needs to produce vectors itself, call `EmbeddingModel` directly only for a clear purpose and use an API that accepts pre-computed vectors. When configuring multiple providers or vector stores, pair models and stores accurately, keep model IDs and dimensions consistent, and measure call counts to manage costs. This provides a clear, efficient pattern for `EmbeddingModel` and `VectorStore` across Spring AI ingestion and semantic search pipelines.

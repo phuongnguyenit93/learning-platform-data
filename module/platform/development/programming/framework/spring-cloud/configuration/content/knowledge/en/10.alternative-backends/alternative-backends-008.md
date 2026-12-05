@@ -1,23 +1,23 @@
-# Kho đối tượng và dịch vụ tham số đám mây: hỗ trợ theo phiên bản
+# Object Storage and Cloud Parameter Services: Version Support
 
-Spring Cloud Config Server không bắt buộc phải đọc cấu hình từ Git. Nó làm việc với một abstraction tên `EnvironmentRepository`, nên có thể lấy property source từ những backend khác như object storage hoặc dịch vụ quản lý tham số của nhà cung cấp cloud. Các lựa chọn này hữu ích khi tổ chức muốn lưu file cấu hình trong bucket, quản lý từng property bằng API cloud hoặc dùng danh tính workload và IAM thay cho credential Git.
+Spring Cloud Config Server does not have to read configuration from Git. It works against an abstraction called `EnvironmentRepository`, so it can retrieve property sources from other backends such as object storage or a cloud provider's parameter management service. These options are useful when an organization wants to store configuration files in a bucket, manage individual properties via cloud APIs, or use workload identities and IAM instead of Git credentials.
 
-Khả năng hỗ trợ phụ thuộc vào phiên bản Spring Cloud Config, thư viện cloud client và Spring profile được kích hoạt. Vì vậy, cần kiểm tra tài liệu đúng release train trước khi thêm dependency hoặc copy cấu hình. Bài này tập trung vào bốn ví dụ được tài liệu Spring Cloud Config mô tả: AWS S3, AWS Systems Manager Parameter Store, Google Cloud Storage và Google Cloud Parameter Manager.
+Support depends on the Spring Cloud Config version, cloud client libraries, and activated Spring profile. Therefore, verify the documentation for your exact release train before adding dependencies or copying configuration. This article focuses on four examples described in the Spring Cloud Config documentation: AWS S3, AWS Systems Manager Parameter Store, Google Cloud Storage, and Google Cloud Parameter Manager.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt object storage với dịch vụ lưu từng tham số cấu hình.
-- Chọn backend phù hợp với cách tổ chức và phát hành cấu hình.
-- Nhận biết profile, dependency và property prefix cần thiết cho từng backend.
-- Hiểu cách application, profile, label hoặc version được ánh xạ trong từng dịch vụ.
-- Cấu hình xác thực bằng IAM role, Application Default Credentials hoặc danh tính workload.
-- Kiểm tra mức hỗ trợ theo phiên bản Spring Cloud Config và tránh nhầm backend server với tích hợp cấu hình trực tiếp ở client.
+- Distinguish object storage from a service storing individual configuration parameters.
+- Choose a backend suited to how configuration is organized and released.
+- Identify the required profile, dependency, and property prefix for each backend.
+- Understand how application, profile, label, or version are mapped in each service.
+- Configure authentication using IAM roles, Application Default Credentials, or workload identities.
+- Check support by Spring Cloud Config version and avoid confusing server backends with direct client-side configuration integration.
 
-## `EnvironmentRepository` giữ vai trò gì?
+## What Role Does `EnvironmentRepository` Play?
 
-Config Server nhận yêu cầu theo ba thông tin chính: application, profile và label. Backend được cấu hình sẽ tìm dữ liệu tương ứng và trả về các `PropertySource`. Config Client vẫn gọi API Config Server như trước; việc thay Git bằng S3, Parameter Store hoặc GCS không buộc client thay đổi cách đọc cấu hình nếu hợp đồng thuộc tính vẫn được giữ ổn định.
+Config Server receives requests with three main pieces of information: application, profile, and label. The configured backend looks up matching data and returns `PropertySource` objects. Config Clients still call the Config Server API as before; replacing Git with S3, Parameter Store, or GCS does not force clients to change how they read configuration as long as the property contract remains stable.
 
 ```mermaid
 flowchart TD
@@ -32,41 +32,41 @@ flowchart TD
     E --> C
 ```
 
-Object storage thường chứa file cấu hình hoàn chỉnh như YAML, properties hoặc JSON. Parameter service thường lưu các giá trị theo từng key, có phân cấp, nhãn hoặc version. Hai mô hình này khác nhau về cách đặt tên, tìm kiếm, giới hạn kích thước, phiên bản và phân quyền.
+Object storage typically holds complete configuration files such as YAML, properties, or JSON. Parameter services typically store values key-by-key, with hierarchy, labels, or versions. These two models differ in naming, lookup, size limits, versioning, and permissions.
 
-## So sánh các lựa chọn
+## Comparing the Options
 
-| Backend | Kiểu dữ liệu chính | Cách phân nhóm | Cơ chế xác thực thường dùng |
+| Backend | Primary Data Type | Grouping Mechanism | Common Authentication Mechanism |
 |---|---|---|---|
-| AWS S3 | File `.yml`, `.yaml`, `.properties`, `.json` trong bucket | Tên file, thư mục, label và search paths | AWS Default Credential Provider Chain, thường là IAM role |
-| AWS Systems Manager Parameter Store | Các parameter key/value trong hierarchy | Prefix, application, profile separator và parameter version | AWS Default Credential Provider Chain, IAM policy |
-| Google Cloud Storage | File cấu hình trong bucket | Label, application, profile, directory layout và search paths | Application Default Credentials (ADC) |
-| Google Cloud Parameter Manager | Parameter có tên, payload và labels | Label ứng dụng, label profile, location và version parameter | ADC và IAM |
+| AWS S3 | `.yml`, `.yaml`, `.properties`, `.json` files in a bucket | Filenames, directories, labels, and search paths | AWS Default Credential Provider Chain, typically an IAM role |
+| AWS Systems Manager Parameter Store | Key/value parameters in a hierarchy | Prefix, application, profile separator, and parameter version | AWS Default Credential Provider Chain, IAM policies |
+| Google Cloud Storage | Configuration files in a bucket | Labels, application, profile, directory layout, and search paths | Application Default Credentials (ADC) |
+| Google Cloud Parameter Manager | Named parameters with payload and labels | Application label, profile label, location, and parameter version | ADC and IAM |
 
-S3 và GCS phù hợp khi nhóm muốn tiếp tục quản lý cấu hình dưới dạng file. Parameter Store và Parameter Manager phù hợp khi muốn quản lý giá trị riêng lẻ, cấp quyền theo parameter và tích hợp với dịch vụ quản trị tham số của cloud.
+S3 and GCS fit when a team wants to continue managing configuration as files. Parameter Store and Parameter Manager fit when managing individual values, granting per-parameter permissions, and integrating with cloud parameter governance services.
 
-## Hỗ trợ theo phiên bản Spring Cloud Config
+## Support by Spring Cloud Config Version
 
-Không nên suy ra backend có sẵn chỉ từ việc SDK của nhà cung cấp tồn tại. Backend cần được Spring Cloud Config cung cấp implementation, nhận diện dependency và kích hoạt đúng Spring profile.
+Do not infer that a backend is available merely because a provider's SDK exists. The backend must have an implementation provided by Spring Cloud Config, recognize the dependency, and activate the right Spring profile.
 
-Theo tài liệu Spring Cloud Config được đối chiếu khi biên soạn:
+According to the Spring Cloud Config documentation consulted at the time of writing:
 
-| Backend | Dòng tài liệu có mô tả hỗ trợ | Dependency bổ sung | Spring profile |
+| Backend | Documentation Lines Describing Support | Additional Dependency | Spring Profile |
 |---|---|---|---|
-| AWS S3 | Có trong tài liệu 4.1.x, 4.2.x, 4.3.x và 5.0.x | `software.amazon.awssdk:s3` | `awss3` |
-| AWS Parameter Store | Có trong tài liệu 4.1.x, 4.2.x, 4.3.x và 5.0.x | `software.amazon.awssdk:ssm` | `awsparamstore` |
-| Google Cloud Storage | Được mô tả trong tài liệu 5.1.x | `com.google.cloud:google-cloud-storage` | `gcs` |
-| Google Cloud Parameter Manager | Được mô tả trong tài liệu 5.1.x | `com.google.cloud:google-cloud-parameter-manager` | `parameter-manager` |
+| AWS S3 | Present in 4.1.x, 4.2.x, 4.3.x, and 5.0.x docs | `software.amazon.awssdk:s3` | `awss3` |
+| AWS Parameter Store | Present in 4.1.x, 4.2.x, 4.3.x, and 5.0.x docs | `software.amazon.awssdk:ssm` | `awsparamstore` |
+| Google Cloud Storage | Described in 5.1.x docs | `com.google.cloud:google-cloud-storage` | `gcs` |
+| Google Cloud Parameter Manager | Described in 5.1.x docs | `com.google.cloud:google-cloud-parameter-manager` | `parameter-manager` |
 
-Bảng trên phản ánh những dòng tài liệu đã kiểm tra, không thay thế ma trận tương thích của dự án. Khi dùng một bản vá cụ thể, hãy mở tài liệu đúng phiên bản và xác nhận backend, dependency, property prefix cùng Spring profile thực sự có mặt. Nếu đang ở dòng 4.x hoặc 5.0.x, không tự thêm cấu hình `gcs` hay `parameter-manager` chỉ vì ví dụ 5.1.x có chúng.
+The table above reflects the documentation lines checked and does not replace your project's compatibility matrix. When using a specific patch release, open the documentation for that exact version and verify that the backend, dependency, property prefix, and Spring profile are actually present. If you are on 4.x or 5.0.x, do not add `gcs` or `parameter-manager` configuration just because 5.1.x examples include them.
 
-Spring Cloud Config Server vẫn cần dependency nền `spring-cloud-config-server`. Các SDK cloud là dependency bổ sung cho module server. Hãy quản lý phiên bản Spring Cloud bằng BOM tương thích với Spring Boot; phiên bản AWS SDK và Google Cloud libraries cũng cần được quản lý bằng BOM tương ứng hoặc cơ chế dependency management của dự án. Không chọn ngẫu nhiên phiên bản SDK mới nhất rồi giả định tương thích với mọi release train.
+Spring Cloud Config Server still requires the base `spring-cloud-config-server` dependency. Cloud SDKs are additional dependencies for the server module. Manage the Spring Cloud version with a BOM compatible with Spring Boot; AWS SDK and Google Cloud library versions should also be managed with their respective BOMs or the project's dependency management mechanism. Do not pick the latest SDK version arbitrarily and assume compatibility with every release train.
 
-## AWS S3: lưu file cấu hình trong bucket
+## AWS S3: Storing Configuration Files in a Bucket
 
-AWS S3 backend phù hợp khi nhóm muốn lưu các file YAML, properties hoặc JSON trong bucket. Theo tài liệu Spring Cloud Config, backend được kích hoạt khi profile `awss3` hoạt động và AWS S3 SDK có trên classpath.
+The AWS S3 backend fits when a team wants to store YAML, properties, or JSON files in a bucket. According to Spring Cloud Config documentation, the backend is activated when the `awss3` profile is active and the AWS S3 SDK is on the classpath.
 
-### Dependency Maven
+### Maven Dependency
 
 ```xml
 <dependency>
@@ -75,9 +75,9 @@ AWS S3 backend phù hợp khi nhóm muốn lưu các file YAML, properties hoặ
 </dependency>
 ```
 
-Phiên bản SDK cần được quản lý bởi AWS SDK BOM hoặc dependency management đã chọn. Không hard-code nhiều phiên bản AWS SDK khác nhau trong cùng một ứng dụng.
+The SDK version should be managed by the AWS SDK BOM or chosen dependency management. Do not hard-code multiple differing AWS SDK versions within the same application.
 
-### Cấu hình Config Server
+### Config Server Configuration
 
 ```yaml
 spring:
@@ -92,17 +92,17 @@ spring:
           useDirectoryLayout: true
 ```
 
-Các thuộc tính chính:
+Key properties:
 
-- `region`: AWS Region chứa bucket.
-- `bucket`: tên bucket lưu file cấu hình.
-- `endpoint`: có thể ghi đè endpoint S3 mặc định, ví dụ khi dùng endpoint tương thích S3.
-- `useDirectoryLayout`: bật cấu trúc thư mục theo ứng dụng.
-- `search-paths`: chỉ định các đường dẫn tìm file, có thể chứa `{application}`, `{profile}` và `{label}`.
+- `region`: the AWS Region hosting the bucket.
+- `bucket`: the name of the bucket storing configuration files.
+- `endpoint`: can override the default S3 endpoint, such as when using an S3-compatible endpoint.
+- `useDirectoryLayout`: enables a per-application directory structure.
+- `search-paths`: specifies file search paths, which can contain `{application}`, `{profile}`, and `{label}`.
 
-Backend tìm file theo quy ước tên như `{application}-{profile}.yml`, `{application}-{profile}.properties` hoặc `{application}-{profile}.json`. Khi bật directory layout, có thể tổ chức object dưới thư mục tên ứng dụng. Label có thể được dùng như thành phần đường dẫn để phân biệt bộ cấu hình.
+The backend locates files following naming conventions such as `{application}-{profile}.yml`, `{application}-{profile}.properties`, or `{application}-{profile}.json`. When directory layout is enabled, objects can be organized under folders named after the application. Labels can be used as path segments to distinguish configuration sets.
 
-Ví dụ bucket:
+Bucket example:
 
 ```text
 platform-config/
@@ -115,13 +115,13 @@ platform-config/
     └── application-prod.yml
 ```
 
-S3 backend dùng AWS Default Credential Provider Chain. Trong production, nên dùng IAM role gắn với workload hoặc EC2/ECS/EKS role phù hợp thay vì lưu access key dài hạn trong YAML. Tài liệu backend cũng mô tả hỗ trợ bucket versioning và encryption; tuy nhiên cách ánh xạ label của Config Server vẫn cần được kiểm tra riêng, không nên coi label của S3 mặc nhiên tương đương Git branch hoặc tag.
+The S3 backend uses the AWS Default Credential Provider Chain. In production, use an IAM role attached to the workload or an appropriate EC2/ECS/EKS role instead of storing long-lived access keys in YAML. The backend documentation also describes support for bucket versioning and encryption; however, Config Server's label mapping must still be verified separately—do not assume S3 labels are automatically equivalent to Git branches or tags.
 
-## AWS Systems Manager Parameter Store: lưu từng tham số
+## AWS Systems Manager Parameter Store: Storing Individual Parameters
 
-AWS Parameter Store phù hợp khi cấu hình được quản lý dưới dạng từng parameter trong một hierarchy. Backend của Config Server dùng AWS SDK for SSM và Spring profile `awsparamstore`.
+AWS Parameter Store fits when configuration is managed as individual parameters in a hierarchy. Config Server's backend uses the AWS SDK for SSM and the `awsparamstore` Spring profile.
 
-### Dependency Maven
+### Maven Dependency
 
 ```xml
 <dependency>
@@ -130,7 +130,7 @@ AWS Parameter Store phù hợp khi cấu hình được quản lý dưới dạn
 </dependency>
 ```
 
-### Cấu hình Config Server
+### Config Server Configuration
 
 ```yaml
 spring:
@@ -148,16 +148,16 @@ spring:
           max-results: 10
 ```
 
-Một số thuộc tính quan trọng:
+Several important properties:
 
-- `prefix`: cấp đầu của hierarchy, mặc định là `/config`.
-- `profile-separator`: ký tự phân tách tên context và profile, mặc định là dấu gạch ngang.
-- `recursive`: đọc các parameter bên dưới hierarchy.
-- `decrypt-values`: yêu cầu giải mã giá trị được mã hóa, ví dụ `SecureString`, theo quyền KMS/SSM của danh tính chạy server.
-- `max-results`: số lượng parameter tối đa trong một lần gọi; tài liệu quy định giá trị trong khoảng 1 đến 10.
-- `region` và `endpoint`: chọn AWS Region hoặc endpoint API cần sử dụng.
+- `prefix`: top level of the hierarchy, defaulting to `/config`.
+- `profile-separator`: character separating context name and profile, defaulting to a hyphen.
+- `recursive`: reads parameters beneath the hierarchy.
+- `decrypt-values`: requests decryption of encrypted values, such as `SecureString`, using the server identity's KMS/SSM permissions.
+- `max-results`: maximum number of parameters per call; the documentation specifies values between 1 and 10.
+- `region` and `endpoint`: selects the AWS Region or API endpoint to use.
 
-Ví dụ các parameter có thể được tổ chức như sau:
+Parameters can be organized as follows:
 
 ```text
 /config/application/orders.default-currency
@@ -166,17 +166,17 @@ Ví dụ các parameter có thể được tổ chức như sau:
 /config/order-service-prod/orders.payment-timeout
 ```
 
-Hierarchy `/application` chứa giá trị dùng chung. Tên application và profile được ánh xạ vào các context tương ứng; profile separator quyết định cách ghép tên. Hãy kiểm tra chính xác quy tắc đặt tên trong tài liệu phiên bản đang chạy và gọi Config Server API để xác nhận parameter nào được đưa vào `PropertySource`.
+The `/application` hierarchy holds shared values. Application names and profiles are mapped into corresponding contexts; the profile separator determines how names are joined. Verify the exact naming rules in the documentation for your running version and call the Config Server API to confirm which parameters enter `PropertySource`.
 
-AWS credentials được phân giải qua Default Credential Provider Chain. IAM policy nên giới hạn quyền đọc đúng path cần thiết và quyền giải mã KMS khi sử dụng SecureString. `decrypt-values: true` không tự cấp quyền giải mã; danh tính của Config Server vẫn cần quyền SSM và KMS tương ứng.
+AWS credentials are resolved through the Default Credential Provider Chain. IAM policies should scope read access to only the required paths and KMS decrypt permissions when using `SecureString`. `decrypt-values: true` does not automatically grant decryption permissions; Config Server's identity still needs the corresponding SSM and KMS permissions.
 
-Parameter Store có version cho từng parameter. Backend mặc định lấy version mới nhất; điều này khác với việc pin toàn bộ bộ cấu hình vào một Git commit. Nếu cần triển khai có thể tái lập, hãy thiết kế quy trình phát hành và ghi nhận phiên bản parameter đã sử dụng.
+Parameter Store maintains versions for each parameter. By default, the backend retrieves the latest version; this differs from pinning an entire configuration set to a Git commit. If reproducible deployments are needed, design a release workflow and record the parameter versions used.
 
-## Google Cloud Storage: file cấu hình trong bucket
+## Google Cloud Storage: Configuration Files in a Bucket
 
-Google Cloud Storage backend được mô tả trong tài liệu Spring Cloud Config 5.1.x. Backend được đăng ký khi profile `gcs` hoạt động và thư viện Google Cloud Storage có trên classpath.
+The Google Cloud Storage backend is described in the Spring Cloud Config 5.1.x documentation. The backend is registered when the `gcs` profile is active and the Google Cloud Storage library is on the classpath.
 
-### Dependency Maven
+### Maven Dependency
 
 ```xml
 <dependency>
@@ -185,7 +185,7 @@ Google Cloud Storage backend được mô tả trong tài liệu Spring Cloud Co
 </dependency>
 ```
 
-### Cấu hình Config Server
+### Config Server Configuration
 
 ```yaml
 spring:
@@ -203,17 +203,17 @@ spring:
             - '{application}/{profile}'
 ```
 
-`bucket` là trường bắt buộc. `project-id` có thể được cung cấp tường minh hoặc để Google Cloud client library phân giải theo cơ chế mặc định. `use-directory-layout` chọn cách tra cứu theo thư mục; `search-paths` hỗ trợ placeholder `{application}`, `{profile}` và `{label}`.
+`bucket` is a required field. `project-id` can be provided explicitly or resolved by the Google Cloud client library via its default mechanism. `use-directory-layout` selects directory-based lookup; `search-paths` supports `{application}`, `{profile}`, and `{label}` placeholders.
 
-Backend hỗ trợ file `.properties`, `.json`, `.yml` và `.yaml`. Cách tìm kiếm được xây dựng từ label, application và profile; khi khai báo search paths, các mẫu này quyết định những file được đưa vào kết quả.
+The backend supports `.properties`, `.json`, `.yml`, and `.yaml` files. Lookups are built from label, application, and profile; when search paths are declared, these patterns determine which files are included in the result.
 
-Google Cloud client library dùng Application Default Credentials (ADC). Trên môi trường cloud, nên gắn service account hoặc workload identity cho Config Server và cấp quyền tối thiểu để liệt kê/đọc object trong bucket. Tránh đưa service account key JSON vào repository hoặc image.
+The Google Cloud client library uses Application Default Credentials (ADC). In cloud environments, attach a service account or workload identity to Config Server and grant minimal permissions to list/read objects in the bucket. Avoid placing service account JSON keys inside repositories or container images.
 
-## Google Cloud Parameter Manager: parameter có labels
+## Google Cloud Parameter Manager: Parameters with Labels
 
-Google Cloud Parameter Manager backend cũng được mô tả trong tài liệu Spring Cloud Config 5.1.x. Khác với GCS lưu file, Parameter Manager lưu parameter và dùng labels để ánh xạ application/profile của Config Server.
+The Google Cloud Parameter Manager backend is also described in the Spring Cloud Config 5.1.x documentation. Unlike GCS which stores files, Parameter Manager stores parameters and uses labels to map Config Server's application/profile.
 
-### Dependency Maven
+### Maven Dependency
 
 ```xml
 <dependency>
@@ -222,7 +222,7 @@ Google Cloud Parameter Manager backend cũng được mô tả trong tài liệu
 </dependency>
 ```
 
-### Cấu hình Config Server
+### Config Server Configuration
 
 ```yaml
 spring:
@@ -239,99 +239,99 @@ spring:
           default-label: main
 ```
 
-Các thuộc tính:
+Properties:
 
-- `project-id`: Google Cloud project chứa parameters; cần khai báo.
-- `location`: vị trí Parameter Manager, mặc định là `global`.
-- `application-label`: tên label dùng để khớp application, mặc định `application`.
-- `profile-label`: tên label dùng để khớp profile, mặc định `profile`.
-- `default-label`: label Config Server trả về khi client không truyền label, mặc định `main`.
-- `order`: thứ tự của repository khi được dùng trong composite repository.
+- `project-id`: Google Cloud project containing parameters; must be declared.
+- `location`: Parameter Manager location, defaulting to `global`.
+- `application-label`: label name used to match the application, defaulting to `application`.
+- `profile-label`: label name used to match the profile, defaulting to `profile`.
+- `default-label`: label Config Server returns when the client does not pass a label, defaulting to `main`.
+- `order`: repository order when used inside a composite repository.
 
-Parameter được lọc theo label application và profile. Khi client yêu cầu một ứng dụng cụ thể, các parameter có application label `application` cũng được đưa vào để cung cấp cấu hình dùng chung. Profile mặc định có thể được thêm trước các profile được yêu cầu.
+Parameters are filtered by application and profile labels. When a client requests a specific application, parameters carrying the `application` application label are also included to provide shared configuration. The default profile can be included ahead of requested profiles.
 
-Một điểm cần lưu ý về phiên bản: backend đọc version mới nhất của từng parameter và đưa payload đã render thành property value. `default-label` là label mặc định của Config Server; không nên hiểu rằng nó tự động pin toàn bộ Parameter Manager vào một snapshot bất biến như Git commit. Nếu cần tái lập chính xác, cần thiết kế cách phát hành/ghi nhận version parameter riêng.
+One versioning caveat: the backend reads the latest version of each parameter and turns the rendered payload into property values. `default-label` is Config Server's default label; do not assume it automatically pins all of Parameter Manager to an immutable snapshot like a Git commit. If exact reproducibility is needed, design a separate release/recording mechanism for parameter versions.
 
-Client của Parameter Manager sử dụng ADC. Service account hoặc workload identity của Config Server cần quyền liệt kê và đọc parameter trong đúng project/location.
+The Parameter Manager client uses ADC. Config Server's service account or workload identity needs permissions to list and read parameters in the target project/location.
 
-## Không nhầm Config Server backend với client-side integration
+## Do Not Confuse Config Server Backends with Client-Side Integration
 
-Một số thư viện cloud tích hợp trực tiếp vào Spring Boot client để thêm `PropertySource` lúc khởi động. Ví dụ Spring Cloud AWS có module Parameter Store Config cho client. Mô hình này khác với AWS Parameter Store backend của Config Server:
+Some cloud libraries integrate directly into Spring Boot clients to add a `PropertySource` at startup. For example, Spring Cloud AWS offers a Parameter Store Config module for clients. This model differs from Config Server's AWS Parameter Store backend:
 
-| Mô hình | Ai gọi dịch vụ cloud? | Luồng cấu hình |
+| Model | Who Calls the Cloud Service? | Configuration Flow |
 |---|---|---|
 | Config Server backend | Config Server | Cloud service → Config Server → Config Client |
-| Client-side integration | Từng ứng dụng Spring Boot | Cloud service → từng Config Client |
+| Client-side integration | Each Spring Boot application | Cloud service → each Config Client |
 
-Hai cách có khác biệt về dependency, property prefix, bootstrap/Config Data API, phân quyền và điểm kiểm soát tập trung. Không lấy dependency hoặc thuộc tính của client-side integration để cấu hình cho `EnvironmentRepository` ở Config Server. Hãy đọc đúng tài liệu sản phẩm và phiên bản đang triển khai.
+The two approaches differ in dependencies, property prefixes, bootstrap/Config Data APIs, permissions, and centralized control points. Do not take dependencies or properties from a client-side integration to configure an `EnvironmentRepository` on Config Server. Read the documentation for the exact product and deployed version.
 
-## Chọn backend theo nhu cầu
+## Choosing a Backend by Need
 
-| Nhu cầu | Lựa chọn thường phù hợp | Lý do |
+| Need | Usually Suitable Choice | Reason |
 |---|---|---|
-| Muốn giữ cấu hình dưới dạng YAML/properties và quản lý file | S3 hoặc GCS | Cách tổ chức file quen thuộc; có bucket, directory layout và search paths |
-| Muốn từng thuộc tính có path, version và IAM policy | AWS Parameter Store | Parameter hierarchy, versioning và SecureString |
-| Muốn ánh xạ parameter theo application/profile labels trên GCP | Google Cloud Parameter Manager | Mô hình labels và payload theo parameter |
-| Cần review thay đổi bằng pull request, commit và tag | Git | Lịch sử thay đổi và label theo branch/tag/commit rõ ràng |
-| Cần secret chuyên dụng | Secret Manager/Vault hoặc backend secret phù hợp | Có quyền truy cập, rotation và audit theo secret |
+| Keep configuration as YAML/properties and manage files | S3 or GCS | Familiar file organization; supports buckets, directory layouts, and search paths |
+| Give each property a path, version, and IAM policy | AWS Parameter Store | Parameter hierarchy, versioning, and `SecureString` |
+| Map parameters by application/profile labels on GCP | Google Cloud Parameter Manager | Label model and per-parameter payloads |
+| Review changes via pull requests, commits, and tags | Git | Explicit change history and labels via branches/tags/commits |
+| Dedicated secret management | Secret Manager/Vault or an appropriate secret backend | Per-secret access control, rotation, and auditing |
 
-Object storage không tự trở thành secret manager. Bucket có thể được mã hóa và versioning, nhưng vẫn cần IAM, policy, audit, backup và quy trình xoay khóa. Parameter Store có thể chứa SecureString, nhưng cần phân quyền KMS và hiểu giới hạn, quota, kích thước cũng như chi phí API của dịch vụ.
+Object storage does not automatically become a secret manager. Buckets can use encryption and versioning, yet still require IAM, policies, auditing, backups, and key rotation workflows. Parameter Store can hold `SecureString` values, yet requires KMS permissions and understanding of service limits, quotas, payload sizes, and API costs.
 
-## Cấu hình xác thực và bảo mật
+## Configuring Authentication and Security
 
-Config Server là thành phần có quyền đọc dữ liệu cấu hình cho nhiều ứng dụng, nên danh tính của nó cần được quản lý chặt:
+Config Server is a component with read access to configuration data for many applications, so its identity must be tightly governed:
 
-- Với AWS, ưu tiên IAM role/workload identity và Default Credential Provider Chain. Không lưu access key dài hạn trong `application.yml`.
-- Với Google Cloud, ưu tiên ADC dựa trên service account hoặc Workload Identity. Không đóng gói key JSON trong container image.
-- Giới hạn quyền đọc theo bucket, prefix, parameter path, project và location cần thiết.
-- Chỉ bật giải mã SecureString khi ứng dụng thực sự cần; cấp quyền KMS theo đúng key và operation.
-- Không đưa secret vào tên parameter, label hoặc log. Không ghi payload nhạy cảm trong access log hay exception.
-- Bảo vệ API Config Server bằng TLS, xác thực và phân quyền theo ứng dụng/môi trường.
-- Kiểm tra mã hóa at rest, versioning, retention, audit và backup theo chính sách của cloud provider.
+- For AWS, prefer IAM roles/workload identities and the Default Credential Provider Chain. Do not store long-lived access keys in `application.yml`.
+- For Google Cloud, prefer ADC backed by service accounts or Workload Identity. Do not package JSON keys inside container images.
+- Scope read permissions to the required buckets, prefixes, parameter paths, projects, and locations.
+- Enable `SecureString` decryption only when applications genuinely need it; grant KMS permissions to exact keys and operations.
+- Do not put secrets into parameter names, labels, or logs. Do not log sensitive payloads in access logs or exceptions.
+- Protect the Config Server API with TLS, authentication, and authorization per application/environment.
+- Verify encryption at rest, versioning, retention, auditing, and backups according to cloud provider policies.
 
-Khi dùng nhiều môi trường, nên tách bucket hoặc path/project và IAM policy tương ứng. Một Config Server phục vụ nhiều application cần tránh dùng danh tính có quyền đọc mọi tài nguyên production nếu chỉ một số repository hoặc project là cần thiết.
+When operating multiple environments, separate buckets or paths/projects and corresponding IAM policies. A Config Server serving multiple applications should avoid using an identity permitted to read all production resources when only specific repositories or projects are required.
 
-## Kiểm tra backend sau khi cấu hình
+## Verifying the Backend After Configuration
 
-Sau khi thêm dependency và kích hoạt profile, kiểm tra từ chính môi trường chạy Config Server:
+After adding dependencies and activating the profile, verify from the Config Server runtime environment itself:
 
-1. Xác nhận dependency tree có SDK cần thiết và không có xung đột phiên bản.
-2. Kiểm tra Spring profile backend thực sự được kích hoạt (`awss3`, `awsparamstore`, `gcs` hoặc `parameter-manager`).
-3. Xác minh region/project/location/bucket/prefix và danh tính workload.
-4. Kiểm tra IAM/ADC có quyền list và read đúng tài nguyên; với SecureString, kiểm tra thêm quyền KMS.
-5. Tạo một cấu hình thử nghiệm không nhạy cảm cho `application` và một application cụ thể.
-6. Gọi Config Server API theo application/profile/label và kiểm tra `propertySources` cùng giá trị trả về.
-7. Thay đổi một giá trị trong môi trường thử nghiệm, chờ hoặc kích hoạt cơ chế cập nhật phù hợp, rồi xác nhận backend trả về phiên bản mong muốn.
-8. Kiểm tra lỗi quyền, parameter không tồn tại, bucket rỗng, timeout và giới hạn API.
+1. Confirm the dependency tree includes the required SDK without version conflicts.
+2. Check that the backend Spring profile is actually active (`awss3`, `awsparamstore`, `gcs`, or `parameter-manager`).
+3. Verify the region/project/location/bucket/prefix and workload identity.
+4. Check that IAM/ADC has permissions to list and read the target resources; for `SecureString`, also verify KMS permissions.
+5. Create non-sensitive test configuration for `application` and a specific application.
+6. Call the Config Server API by application/profile/label and inspect `propertySources` and returned values.
+7. Change a value in the test environment, wait for or trigger the appropriate update mechanism, and confirm the backend returns the expected version.
+8. Test permission errors, missing parameters, empty buckets, timeouts, and API rate limits.
 
-Ví dụ kiểm tra endpoint chung của Config Server:
+Example of checking the general Config Server endpoint:
 
 ```bash
 curl -i http://localhost:8888/order-service/prod/main
 ```
 
-Nếu phản hồi rỗng hoặc thiếu property, kiểm tra cách backend ánh xạ application/profile/label và layout của dữ liệu. Với parameter service, kiểm tra path/labels và version parameter; với object storage, kiểm tra object key, directory layout, search paths và label. Không giả định cách ánh xạ của S3, GCS, SSM và Parameter Manager giống nhau.
+If the response is empty or missing properties, check how the backend maps application/profile/label and how data is laid out. For parameter services, inspect paths/labels and parameter versions; for object storage, inspect object keys, directory layouts, search paths, and labels. Do not assume that S3, GCS, SSM, and Parameter Manager map them identically.
 
-## Lưu ý về phiên bản và nâng cấp
+## Version and Upgrade Considerations
 
-Khi nâng Spring Boot hoặc Spring Cloud release train, hãy kiểm tra lại:
+When upgrading Spring Boot or the Spring Cloud release train, re-verify:
 
-- Backend còn được đăng ký trong phiên bản mới không và Spring profile kích hoạt có thay đổi không.
-- Dependency cloud client có còn đúng artifact/group ID và tương thích với Java/Spring Boot không.
-- Property prefix, tên thuộc tính và kiểu dữ liệu có thay đổi không.
-- Cách ánh xạ label, profile separator, directory layout và search path có thay đổi không.
-- Cơ chế credential mặc định và quyền IAM/ADC có còn hợp lệ không.
-- Các giới hạn API, phân trang, timeout và retry có đáp ứng quy mô mới không.
+- Whether the backend is still registered in the new version and whether the activating Spring profile changed.
+- Whether cloud client dependencies still use the same artifact/group IDs and remain compatible with Java/Spring Boot.
+- Whether property prefixes, property names, and data types changed.
+- Whether label mapping, profile separators, directory layouts, and search paths changed.
+- Whether default credential mechanisms and IAM/ADC permissions remain valid.
+- Whether API limits, pagination, timeouts, and retries meet the new scale.
 
-Không nâng SDK cloud riêng lẻ mà bỏ qua BOM và ma trận tương thích. Khi backend mới chỉ xuất hiện trong tài liệu release train mới hơn, cần nâng cấp theo lộ trình tương thích của Spring Boot/Spring Cloud hoặc chọn backend đã được hỗ trợ trong phiên bản hiện tại.
+Do not upgrade cloud SDKs independently while ignoring BOMs and compatibility matrices. When a new backend only appears in documentation for a newer release train, upgrade along a compatible Spring Boot/Spring Cloud path or choose a backend already supported in your current version.
 
-## Kết luận
+## Conclusion
 
-Spring Cloud Config có thể đọc cấu hình từ object storage và cloud parameter services thông qua các `EnvironmentRepository` tương ứng. AWS S3 và GCS lưu file cấu hình; AWS Parameter Store và Google Cloud Parameter Manager lưu các tham số theo hierarchy hoặc labels. Mỗi backend có dependency, Spring profile, cách xác thực và quy tắc ánh xạ application/profile/label riêng.
+Spring Cloud Config can read configuration from object storage and cloud parameter services through their respective `EnvironmentRepository` implementations. AWS S3 and GCS store configuration files; AWS Parameter Store and Google Cloud Parameter Manager store parameters by hierarchy or labels. Each backend has its own dependencies, Spring profile, authentication mechanism, and application/profile/label mapping rules.
 
-Hãy kiểm tra tài liệu theo đúng phiên bản trước khi triển khai. Quản lý BOM và SDK đồng bộ, cấp quyền theo workload, kiểm thử API từ Config Server và ghi nhận semantics version/label của backend giúp việc chuyển nguồn lưu trữ không làm thay đổi hợp đồng cấu hình mà các ứng dụng đang sử dụng.
+Check documentation for your exact version before deploying. Keeping BOMs and SDKs aligned, scoping permissions by workload, testing the Config Server API, and documenting backend version/label semantics allow switching storage sources without breaking the configuration contract applications rely on.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Cloud Config – AWS S3 Backend](https://docs.spring.io/spring-cloud-config/reference/server/environment-repository/aws-s3-backend.html)
 - [Spring Cloud Config – AWS Parameter Store Backend](https://docs.spring.io/spring-cloud-config/reference/server/environment-repository/aws-parameter-store-backend.html)

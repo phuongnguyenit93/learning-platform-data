@@ -1,88 +1,88 @@
-# Hiển thị lỗi và cách lấy token mới khi cần
+# Displaying Errors and Obtaining a New Token When Needed
 
-Trong module `SPRING_SECURITY_HTTP_PROTECTION`, Spring Security phòng vệ HTTP và trình duyệt bằng CSRF, CORS, security headers/CSP/HSTS, HTTP firewall và quản lý phiên. Khi người dùng gửi biểu mẫu nhưng CSRF token thiếu hoặc không hợp lệ, bộ lọc có thể chặn request trước controller. Ứng dụng cần **hiển thị thông báo đủ rõ để người dùng tiếp tục**, đồng thời **cấp lại token theo đúng phiên và trạng thái xác thực** khi cần thiết.
+In the `SPRING_SECURITY_HTTP_PROTECTION` module, Spring Security protects HTTP and browser traffic using CSRF, CORS, security headers/CSP/HSTS, HTTP firewall, and session management. When a user submits a form with a missing or invalid CSRF token, the filter may block the request before it reaches the controller. The application must **display a clear enough message for the user to proceed** while **issuing a fresh token aligned with the current session and authentication state** when needed.
 
-Bài thuộc chương **CSRF và biểu mẫu**, tập trung hai nhiệm vụ: giải thích lỗi một cách an toàn và thiết kế luồng lấy token mới cho form render phía máy chủ hoặc request JavaScript. Phần chính dùng **Spring MVC/Servlet**, sau đó đối chiếu **Spring WebFlux/Reactive**. Ví dụ theo phong cách Spring Boot 3.x, Spring Security 6.x và Java 17+.
+This lesson belongs to the **CSRF and Forms** chapter and focuses on two tasks: communicating errors safely and designing flows to obtain a new token for server-rendered forms or JavaScript requests. The main examples use **Spring MVC/Servlet**, followed by a comparison with **Spring WebFlux/Reactive**. Code follows Spring Boot 3.x, Spring Security 6.x, and Java 17+ conventions.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau bài học, người đọc có thể:
+After this lesson, readers can:
 
-- Phân biệt **thiếu token**, **token sai**, **hết phiên**, **chưa đăng nhập** và **không có quyền** khi nhận phản hồi 403/401/redirect.
-- Tạo thông báo lỗi phù hợp cho HTML và API JSON, không tiết lộ CSRF token kỳ vọng, cookie hay dữ liệu nhạy cảm.
-- Giải thích cơ chế `CsrfFilter`, `CsrfTokenRepository` và `CsrfTokenRequestHandler` khi biểu mẫu bị từ chối.
-- Biết khi nào nên **GET render lại form** và khi nào có thể **GET endpoint token** cho AJAX.
-- Giữ dữ liệu đang nhập, không tự phát lại các lệnh ghi có nguy cơ tạo tác động lặp.
-- Kiểm thử missing/invalid token, token cũ qua phiên mới, token GET hợp lệ và luồng WebFlux.
+- Distinguish **missing token**, **invalid token**, **expired session**, **unauthenticated**, and **insufficient permissions** when receiving 403/401/redirect responses.
+- Craft appropriate error messages for HTML and JSON APIs without leaking expected CSRF tokens, cookies, or sensitive data.
+- Explain how `CsrfFilter`, `CsrfTokenRepository`, and `CsrfTokenRequestHandler` behave when a form is rejected.
+- Know when to **re-render the form via GET** and when to **GET a token endpoint** for AJAX.
+- Preserve typed input without automatically replaying write commands that risk duplicate side effects.
+- Test missing/invalid tokens, stale tokens across a new session, valid GET token endpoints, and WebFlux flows.
 
-## 2. Hiểu đúng phản hồi lỗi
+## 2. Understanding Error Responses Correctly
 
-Spring Security thông thường yêu cầu CSRF đối với HTTP method thay đổi trạng thái như `POST`, `PUT`, `PATCH` và `DELETE`. Trình duyệt gửi cookie phiên tự động; đồng thời form hoặc JavaScript cần mang token riêng được server cấp. Nếu không có token hoặc token không khớp, mặc định request bị từ chối **403 Forbidden**.
+Spring Security normally requires CSRF for state-changing HTTP methods such as `POST`, `PUT`, `PATCH`, and `DELETE`. Browsers send session cookies automatically, while forms or JavaScript must also carry the server-issued token. If the token is missing or mismatches, the request is rejected with **403 Forbidden** by default.
 
-Tuy nhiên, không phải mọi 403 đều có nghĩa “token đã hết hạn”:
+However, not every 403 means "the token expired":
 
-| Tình huống | Dấu hiệu | Nguồn lỗi | Người dùng cần làm |
+| Scenario | Symptom | Source of Error | What the User Should Do |
 | --- | --- | --- | --- |
-| Form quên chèn token | POST không có trường `_csrf` / header tương ứng; 403 | Tích hợp template/CSRF | Mở lại form sau khi sửa view. |
-| Token bị sửa hoặc sai phiên | POST mang token nhưng 403 | CSRF filter, repository/handler | Đảm bảo cookie cùng phiên, lấy token phù hợp. |
-| Session mất do timeout/logout | Tab cũ vẫn có token nhưng session cũ không còn | CSRF, authentication hoặc session strategy | Đăng nhập nếu cần, GET lại form và khôi phục bản nháp. |
-| Chưa authenticated | Redirect tới login hoặc API 401; POST cũng có thể bị CSRF chặn trước | Authentication/CSRF | Xác thực rồi nhận token của ngữ cảnh mới. |
-| Đã authenticated nhưng thiếu role | 403 dù CSRF hợp lệ | Authorization | Kiểm tra quyền, không refresh token liên tục. |
-| Bản nháp đã đổi phiên bản | Ví dụ 409 Conflict | Tầng nghiệp vụ | Tải bản mới, xử lý xung đột. |
-| Lệnh ghi được gửi lặp | Có thể tạo nhiều kết quả | Tầng nghiệp vụ/idempotency | Kiểm tra kết quả, dùng khóa chống xử lý lặp. |
+| Form forgot to insert token | POST lacks `_csrf` field / corresponding header; 403 | Template/CSRF integration | Reopen the form after fixing the view. |
+| Token tampered with or wrong session | POST carries a token, yet 403 | CSRF filter, repository/handler | Ensure cookie belongs to the same session and obtain the right token. |
+| Session lost due to timeout/logout | Old tab still holds token, but old session is gone | CSRF, authentication, or session strategy | Log in if needed, re-GET the form, and restore draft. |
+| Unauthenticated | Redirects to login or API 401; POST may also be blocked by CSRF first | Authentication/CSRF | Authenticate, then obtain a token for the new context. |
+| Authenticated but lacks role | 403 even though CSRF is valid | Authorization | Check permissions; do not keep refreshing tokens in a loop. |
+| Draft version changed | e.g., 409 Conflict | Business layer | Load the latest version and resolve the conflict. |
+| Write command submitted multiple times | Can produce multiple results | Business/idempotency layer | Check existing outcome and use a deduplication key. |
 
-Trong Servlet, `MissingCsrfTokenException` và `InvalidCsrfTokenException` là những loại lỗi liên quan CSRF cần quan sát; ứng dụng có thể tùy biến cách chúng được trả về. Nhưng **chỉ dựa vào status code** thì không đủ để phân biệt chính xác mọi nguyên nhân.
+In Servlet, `MissingCsrfTokenException` and `InvalidCsrfTokenException` are CSRF-related exception types to watch for; the application can customize how they are returned. Yet **status codes alone** are not enough to distinguish every root cause accurately.
 
-### 2.1. Đường đi của request bị từ chối
+### 2.1. Path of a Rejected Request
 
 ```mermaid
 flowchart TD
-  A["POST với cookie + dữ liệu form + CSRF"] --> B{"CSRF bắt buộc?"}
-  B -- "Có" --> C{"Token hợp lệ?"}
-  C -- "Không" --> D["CsrfFilter / CsrfWebFilter từ chối"]
-  D --> E["HTTP 403 hoặc xử lý lỗi tùy cấu hình"]
-  C -- "Có" --> F{"Authenticated và có quyền?"}
-  B -- "Không" --> F
-  F -- "Không" --> G["Redirect login / 401 / 403"]
-  F -- "Có" --> H{"Dữ liệu nghiệp vụ hợp lệ?"}
-  H -- "Không" --> I["Ví dụ 400 hoặc 409"]
-  H -- "Có" --> J["Thực hiện thao tác và phản hồi"]
+  A["POST with cookie + form data + CSRF"] --> B{"Is CSRF required?"}
+  B -- "Yes" --> C{"Is token valid?"}
+  C -- "No" --> D["CsrfFilter / CsrfWebFilter rejects"]
+  D --> E["HTTP 403 or configured error handling"]
+  C -- "Yes" --> F{"Authenticated and authorized?"}
+  B -- "No" --> F
+  F -- "No" --> G["Login redirect / 401 / 403"]
+  F -- "Yes" --> H{"Business data valid?"}
+  H -- "No" --> I["e.g., 400 or 409"]
+  H -- "Yes" --> J["Execute operation and respond"]
 ```
 
-Đây là sơ đồ **logic chẩn đoán**; thứ tự thực tế phụ thuộc filter chain. `CsrfFilter` có thể từ chối trước controller, do đó `@ControllerAdvice` dành cho ngoại lệ MVC không phải cơ chế bắt tất cả lỗi CSRF.
+This is a **logical diagnostic diagram**; exact ordering depends on the filter chain. `CsrfFilter` can reject before the controller runs, so an MVC `@ControllerAdvice` will not catch all CSRF failures.
 
-### 2.2. “Token mới” có hai ý nghĩa
+### 2.2. "New Token" Has Two Meanings
 
-Spring Security 6 mặc định có cơ chế deferred token và `XorCsrfTokenRequestAttributeHandler` trên Servlet, giúp che biểu diễn token trong HTML nhằm giảm nguy cơ BREACH. Khi GET lại một trang, giá trị hidden input có thể **khác chuỗi trước đó nhưng token kỳ vọng trong session vẫn giữ nguyên**.
+Spring Security 6 uses deferred tokens and `XorCsrfTokenRequestAttributeHandler` on Servlet by default, masking the token representation in HTML to mitigate BREACH attacks. When reloading a page via GET, the hidden input value may **differ from the previous string while the expected token in the session remains unchanged**.
 
-Ngược lại, khi người dùng đăng nhập, đăng xuất hoặc session bị hủy, token ở repository có thể bị xóa hoặc tạo mới. Form cũ vì vậy có thể không còn phù hợp.
+Conversely, when a user logs in, logs out, or the session is invalidated, the token in the repository may be cleared or regenerated. As a result, older forms may no longer be valid.
 
-**Không so sánh chuỗi `_csrf.token` từ hai lần GET để kết luận session đã hết hạn.** Hãy kiểm tra bằng một POST gửi token được server render trong ngữ cảnh hiện tại, cùng cookie/credentials phù hợp.
+**Do not compare `_csrf.token` strings across two GET requests to conclude a session expired.** Test by sending a POST with the token rendered by the server in the current context alongside the matching cookies/credentials.
 
-## 3. Nguyên tắc phục hồi an toàn
+## 3. Safe Recovery Principles
 
-Sau khi một POST bị từ chối, luồng được khuyến nghị:
+After a POST is rejected, the recommended flow is:
 
-1. Giữ nguyên **trạng thái đã nhập** nếu giao diện còn giữ được, hiển thị lỗi dễ hiểu.
-2. Xác định đây có phải lỗi CSRF hay lỗi xác thực/phân quyền bằng response có mã lỗi ổn định và log server phù hợp.
-3. Nếu cần login, cho người dùng **đăng nhập lại**. Token cho phiên ẩn danh không phục hồi được quyền của người đã đăng nhập.
-4. **GET trang form mới** hoặc gọi endpoint token thuộc phiên hiện tại.
-5. Khôi phục bản nháp được phép giữ, kiểm tra version và quyền sở hữu nếu có.
-6. Cho người dùng **xem lại và chủ động gửi lại**. Với giao dịch có tác động không thể đảo ngược, xác minh kết quả/idempotency trước khi retry.
+1. Preserve **entered input state** if the UI still holds it and display a clear error message.
+2. Distinguish CSRF errors from authentication/authorization errors using responses with stable error codes and proper server logs.
+3. If login is required, let the user **log in again**. An anonymous session token does not restore an authenticated user's permissions.
+4. **GET a fresh form page** or call the token endpoint belonging to the current session.
+5. Restore any permitted draft, checking version and ownership where applicable.
+6. Let the user **review and actively resubmit**. For irreversible operations, verify prior outcome/idempotency before retrying.
 
-Không tắt CSRF để “sửa” một form 403. Không chuyển lệnh ghi dữ liệu sang GET để tránh hidden input. Không tự động replay request có tác động cao như thanh toán, xóa dữ liệu hoặc tạo đơn chỉ vì đã có token mới.
+Never disable CSRF to "fix" a 403 form. Never switch write commands to GET to avoid hidden inputs. Never automatically replay high-impact requests such as payments, deletions, or order creation simply because a new token was fetched.
 
-### 3.1. Nội dung thông báo dành cho người dùng
+### 3.1. User-Facing Error Message Content
 
-Một mẫu phù hợp:
+A suitable template:
 
-> **Chưa thể lưu biểu mẫu.** Phiên hoặc yêu cầu bảo mật có thể đã thay đổi. Hãy đăng nhập lại nếu cần, mở lại biểu mẫu để lấy thông tin bảo mật mới, rồi kiểm tra dữ liệu trước khi gửi lại.
+> **Unable to save the form.** Your session or security state may have changed. Please log in again if needed, reopen the form to refresh your security details, and review your data before submitting again.
 
-Thông báo này không khẳng định “session đã hết hạn” khi chỉ biết POST 403; nó cũng không phơi bày token, user ID, cookie hoặc chi tiết validation nội bộ. Với form quan trọng, bổ sung nút “Mở lại biểu mẫu” và lời nhắc khôi phục bản nháp.
+This message does not claim "session expired" solely from seeing a POST 403; nor does it expose tokens, user IDs, cookies, or internal validation details. For important forms, add a "Reopen Form" button and draft-recovery guidance.
 
-Một trang lỗi HTML nên giữ nguyên mã 403 cho request bị từ chối, có đường dẫn GET an toàn về form hoặc trang đăng nhập, tránh đưa POST body vào URL. Trong luồng `fetch`/API, trả JSON có mã lỗi ổn định để frontend phân biệt CSRF với authorization.
+An HTML error page should preserve status 403 for rejected requests, provide a safe GET link back to the form or login page, and avoid putting POST body values into URLs. In `fetch`/API flows, return JSON with a stable error code so the frontend can distinguish CSRF from authorization.
 
-Ví dụ JSON ứng dụng có thể trả:
+Example JSON response the application might return:
 
 ```http
 HTTP/1.1 403 Forbidden
@@ -91,19 +91,19 @@ Cache-Control: no-store
 
 {
   "type": "about:blank",
-  "title": "Yêu cầu không được chấp nhận",
+  "title": "Request could not be accepted",
   "status": 403,
   "code": "CSRF_REJECTED"
 }
 ```
 
-Chỉ trả mã lỗi và thông điệp an toàn; **không trả token kỳ vọng trong response lỗi** và không đưa vào log.
+Return only the error code and a safe message; **never return the expected token in the error response** or write it to logs.
 
-## 4. Cấu hình ví dụ Spring MVC/Servlet
+## 4. Spring MVC/Servlet Example Configuration
 
-Ứng dụng mẫu dùng `spring-boot-starter-web`, `spring-boot-starter-security` và `spring-boot-starter-thymeleaf`. Với kiểm thử bổ sung `spring-boot-starter-test` và `spring-security-test`.
+The sample app uses `spring-boot-starter-web`, `spring-boot-starter-security`, and `spring-boot-starter-thymeleaf`. Add `spring-boot-starter-test` and `spring-security-test` for testing.
 
-Security chain minh họa:
+Illustrative security chain:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -130,11 +130,11 @@ public class SecurityConfig {
 }
 ```
 
-`GET /login` cho phép người chưa đăng nhập xem form, nhưng POST đăng nhập vẫn cần CSRF token theo cấu hình bình thường. `/profile/**` và `/api/**` cần authentication; nếu ứng dụng chưa đăng nhập, GET endpoint token có thể bị redirect tới login.
+`GET /login` lets unauthenticated users view the form, while POST login still requires a CSRF token under normal configuration. `/profile/**` and `/api/**` require authentication; if not logged in, calling the GET token endpoint may redirect to login.
 
-Phân quyền thật còn cần quy tắc theo vai trò và tài nguyên; ví dụ chỉ tập trung CSRF. Không thêm `csrf.disable()` hoặc `ignoringRequestMatchers("/profile/**")` để che lỗi form.
+Real authorization also requires role and resource rules; this example focuses on CSRF. Never add `csrf.disable()` or `ignoringRequestMatchers("/profile/**")` to hide form bugs.
 
-### 4.1. Form Thymeleaf tự sinh hidden input
+### 4.1. Thymeleaf Form Auto-Generating Hidden Input
 
 Controller:
 
@@ -156,8 +156,8 @@ public class ProfileFormController {
     @PostMapping("/profile/update")
     String save(@RequestParam String displayName,
                 RedirectAttributes redirects) {
-        // Ví dụ: cần kiểm tra dữ liệu, owner và lưu thật tại service.
-        redirects.addFlashAttribute("notice", "Đã nhận dữ liệu");
+        // Example: real service must validate input, verify ownership, and persist data.
+        redirects.addFlashAttribute("notice", "Data received");
         return "redirect:/profile/edit";
     }
 }
@@ -167,42 +167,42 @@ Template `src/main/resources/templates/profile-edit.html`:
 
 ```html
 <!doctype html>
-<html lang="vi" xmlns:th="http://www.thymeleaf.org">
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
 <head>
     <meta charset="utf-8">
-    <title>Chỉnh sửa hồ sơ</title>
+    <title>Edit Profile</title>
 </head>
 <body>
-    <h1>Chỉnh sửa hồ sơ</h1>
+    <h1>Edit Profile</h1>
     <p th:if="${notice}" th:text="${notice}"></p>
     <form th:action="@{/profile/update}" method="post">
-        <label for="displayName">Tên hiển thị</label>
+        <label for="displayName">Display name</label>
         <input id="displayName" name="displayName" required>
-        <button type="submit">Lưu</button>
+        <button type="submit">Save</button>
     </form>
 </body>
 </html>
 ```
 
-Với Thymeleaf tích hợp Spring MVC/Spring Security đúng cách, `th:action` làm việc cùng `CsrfRequestDataValueProcessor` để chèn CSRF token vào HTML trả về:
+With Thymeleaf properly integrated with Spring MVC/Spring Security, `th:action` works with `CsrfRequestDataValueProcessor` to insert the CSRF token into the returned HTML:
 
 ```html
 <form action="/profile/update" method="post">
     <input id="displayName" name="displayName" required>
-    <button type="submit">Lưu</button>
-    <input type="hidden" name="_csrf" value="token-do-server-render">
+    <button type="submit">Save</button>
+    <input type="hidden" name="_csrf" value="server-rendered-token">
 </form>
 ```
 
-Ví dụ giá trị token chỉ mang tính minh họa. Nếu người dùng mở lại `GET /profile/edit` sau khi xác thực lại, view được render với token của ngữ cảnh hiện tại. Không cần viết JavaScript để gọi endpoint token chỉ nhằm làm mới một form server-rendered bình thường.
+The token value is illustrative only. When a user reopens `GET /profile/edit` after re-authenticating, the view renders with a token for the current context. There is no need to write JavaScript calling a token endpoint just to refresh a normal server-rendered form.
 
-Với JSP, form sử dụng `<form:form>` có thể tự thêm token qua tích hợp Spring MVC. Với JSP form HTML thuần, dùng `<sec:csrfInput />` hoặc input từ request attribute `_csrf`. Chỉ chọn **một cách chèn** để tránh hai field có cùng tên.
+For JSP, forms using `<form:form>` can automatically add the token via Spring MVC integration. For plain HTML forms in JSP, use `<sec:csrfInput />` or an input from the `_csrf` request attribute. Choose **only one insertion approach** to avoid duplicate fields with the same name.
 
-## 5. Tùy chỉnh phản hồi lỗi của CsrfFilter
+## 5. Customizing CsrfFilter Error Responses
 
-Spring Security Servlet có `AccessDeniedHandler` riêng được `CsrfFilter` gọi khi từ chối CSRF request. Cần phân biệt với handler trong `ExceptionTranslationFilter`; chỉ cài `exceptionHandling().accessDeniedHandler(...)` không bảo đảm thay thế mọi response do `CsrfFilter` tạo.
+Spring Security Servlet has a dedicated `AccessDeniedHandler` invoked by `CsrfFilter` when rejecting CSRF requests. Distinguish it from the handler in `ExceptionTranslationFilter`; configuring only `exceptionHandling().accessDeniedHandler(...)` does not guarantee replacing every response produced by `CsrfFilter`.
 
-Một handler minh họa trả JSON cho `/api/**` và HTTP 403 cho form HTML:
+An illustrative handler returning JSON for `/api/**` and HTTP 403 for HTML forms:
 
 ```java
 import jakarta.servlet.http.HttpServletRequest;
@@ -226,24 +226,24 @@ public class CsrfFailureHandler implements AccessDeniedHandler {
             response.setCharacterEncoding("UTF-8");
             response.getWriter().write(
                     "{\"type\":\"about:blank\","
-                    + "\"title\":\"Yêu cầu không được chấp nhận\","
+                    + "\"title\":\"Request could not be accepted\","
                     + "\"status\":403,\"code\":\"CSRF_REJECTED\"}");
             return;
         }
 
         response.sendError(HttpServletResponse.SC_FORBIDDEN,
-                "Biểu mẫu không còn hợp lệ; hãy mở lại trang.");
+                "The form is no longer valid; please reopen the page.");
     }
 }
 ```
 
-Trong Spring Security 6, có thể đăng ký postprocessor cho `CsrfFilter` để gắn handler này; đoạn bên dưới thay thế phần `csrf(...)` trong SecurityFilterChain ở mục 4:
+In Spring Security 6, you can register an `ObjectPostProcessor` for `CsrfFilter` to attach this handler; the snippet below replaces the `csrf(...)` section in the `SecurityFilterChain` from Section 4:
 
 ```java
 import org.springframework.security.config.annotation.ObjectPostProcessor;
 import org.springframework.security.web.csrf.CsrfFilter;
 
-// Bên trong chuỗi cấu hình HttpSecurity:
+// Inside HttpSecurity configuration chain:
 .csrf(csrf -> csrf.addObjectPostProcessor(
         new ObjectPostProcessor<CsrfFilter>() {
             @Override
@@ -254,33 +254,33 @@ import org.springframework.security.web.csrf.CsrfFilter;
         }))
 ```
 
-Đây là **đoạn cấu hình thay thế**, không thêm một `SecurityFilterChain` thứ hai. Nếu không cần JSON custom, có thể dùng phản hồi mặc định của Spring Security và thiết kế trang lỗi 403 của ứng dụng.
+This is a **replacement configuration snippet**—do not add a second `SecurityFilterChain`. If custom JSON is unnecessary, you can rely on Spring Security's default response and customize the application's 403 error page.
 
-**Không viết lại POST body vào error page**, không log token/cookie/password và không gọi controller ghi dữ liệu khi request chưa vượt kiểm tra CSRF. Handler này chỉ định dạng phản hồi lỗi, không cấp token hay sửa authentication.
+**Never write the POST body onto the error page**, never log tokens/cookies/passwords, and never invoke write controllers when the request failed CSRF validation. This handler only formats the error response; it does not issue tokens or fix authentication.
 
-## 6. Khi nào lấy token mới?
+## 6. When Should You Obtain a New Token?
 
-| Sự kiện | Cách xử lý |
+| Event | How to Handle |
 | --- | --- |
-| GET trang form mới bình thường | Dùng hidden token được server render, không cần GET token riêng. |
-| Người dùng refresh trang GET | Render lại token từ request hiện hành; chuỗi masking có thể đổi. |
-| Đăng nhập thành công | GET trang sau login/token của ngữ cảnh xác thực mới. |
-| Đăng xuất rồi mở login | GET trang login mới và dùng token được render tại đó. |
-| Session hết hạn | Đăng nhập lại nếu route yêu cầu authentication, sau đó GET form/token mới. |
-| POST bị CSRF từ chối | Giữ dữ liệu, xác minh session, GET token/form mới và để người dùng chủ động retry. |
-| POST bị authorization 403 | Kiểm tra quyền; việc refresh token không thêm quyền. |
-| Bản nháp đã đổi version (409) | Lấy bản nháp mới và xử lý xung đột; token mới không sửa được version. |
-| Lệnh tạo đơn đã gửi nhưng response thất lạc | Kiểm tra transaction/idempotency trước khi gửi lại. |
+| Normal GET of a new form page | Use the server-rendered hidden token; no separate token GET is needed. |
+| User refreshes the GET page | Re-render the token from the current request; the masked string may change. |
+| Successful login | GET the post-login page/token belonging to the new authentication context. |
+| Log out and open login page | GET the new login page and use the token rendered there. |
+| Session expires | Log in again if the route requires authentication, then GET a fresh form/token. |
+| POST rejected by CSRF | Keep data, verify session, GET a new token/form, and let the user actively retry. |
+| POST gets authorization 403 | Check permissions; refreshing the token does not grant roles. |
+| Draft version changed (409) | Fetch the latest draft and resolve conflicts; a new token does not fix stale versions. |
+| Order creation sent, response lost | Check transaction/idempotency before resending. |
 
-Với Servlet, `CsrfAuthenticationStrategy` và `CsrfLogoutHandler` có thể xóa token sau login/logout, khiến form render trước đó không còn phù hợp. Với repository mặc định `HttpSessionCsrfTokenRepository`, session timeout cũng có thể làm mất token kỳ vọng. **GET endpoint lấy token không khôi phục quyền đăng nhập** đã mất.
+On Servlet, `CsrfAuthenticationStrategy` and `CsrfLogoutHandler` can clear tokens after login/logout, rendering previously printed forms unusable. With the default `HttpSessionCsrfTokenRepository`, session timeout can also lose the expected token. **A GET token endpoint does not restore lost login authentication.**
 
-Không có quy tắc Spring Security mặc định yêu cầu gọi GET token mới trước **mọi POST**. Làm thế mỗi lần có thể tạo request dư thừa và ảnh hưởng idle timeout. Lấy token khi trang được render, khi authentication/session đổi hoặc khi luồng recovery thực sự cần.
+There is no Spring Security rule requiring a GET for a new token before **every POST**. Doing so every time creates redundant requests and affects idle timeouts. Fetch tokens when rendering pages, when authentication/session changes, or when a recovery flow truly requires it.
 
-## 7. GET endpoint cấp CSRF token cho API/AJAX
+## 7. GET Endpoint Issuing a CSRF Token for API/AJAX
 
-Với ứng dụng JavaScript, đôi khi không muốn reload form chỉ để nhận token. Có thể cung cấp endpoint **GET /api/csrf** trên cùng origin và yêu cầu authentication.
+With JavaScript applications, sometimes you do not want to reload the entire form just to receive a token. You can provide a **GET /api/csrf** endpoint on the same origin that requires authentication.
 
-### 7.1. Servlet: lấy từ request attribute
+### 7.1. Servlet: Reading from Request Attribute
 
 ```java
 import jakarta.servlet.http.HttpServletRequest;
@@ -305,7 +305,7 @@ public class CsrfTokenEndpoint {
 
         if (csrf == null) {
             throw new IllegalStateException(
-                    "Request chưa có thuộc tính CSRF");
+                    "Request does not have a CSRF attribute");
         }
 
         CsrfResponse body = new CsrfResponse(
@@ -320,25 +320,25 @@ public class CsrfTokenEndpoint {
 }
 ```
 
-`getToken()` yêu cầu token hiện tại khi Spring Security đang dùng cơ chế deferred loading. Với token masking, hãy trả **giá trị được request handler expose** thay vì tự gọi repository lấy raw token rồi đưa lên frontend.
+`getToken()` triggers resolution of the current token when Spring Security uses deferred loading. With token masking, return **the value exposed by the request handler** rather than calling the repository for the raw token to send to the frontend.
 
-Một phản hồi JSON có thể trông như sau:
+A JSON response might look like this:
 
 ```json
 {
   "parameterName": "_csrf",
   "headerName": "X-CSRF-TOKEN",
-  "token": "gia-tri-duoc-server-cap"
+  "token": "server-issued-value"
 }
 ```
 
-Đừng hardcode tên parameter/header trong frontend nếu ứng dụng có thể tùy chỉnh repository. Đặt `Cache-Control: no-store` để token không bị cache dùng chung; cấu hình CORS chặt chẽ, không để origin ngoài ý muốn đọc response có credentials.
+Do not hardcode parameter/header names in the frontend if the app can customize the repository. Set `Cache-Control: no-store` so tokens are not shared via caches; configure CORS strictly so unintended origins cannot read responses with credentials.
 
-Nếu người dùng chưa authenticated, GET endpoint có thể redirect đến trang login. JavaScript phải kiểm tra **redirect, status và Content-Type**, không coi HTML login status 200 là token JSON.
+If the user is unauthenticated, the GET endpoint may redirect to the login page. JavaScript must check **redirects, status, and Content-Type**, rather than treating a 200 HTML login page as JSON token data.
 
-### 7.2. API POST minh họa
+### 7.2. Illustrative POST API
 
-Để phân biệt HTML form POST ở mục 4 với request JSON, tạo endpoint API riêng:
+To distinguish the HTML form POST in Section 4 from JSON requests, create a separate API endpoint:
 
 ```java
 import org.springframework.http.ResponseEntity;
@@ -353,15 +353,15 @@ public class ProfileApiController {
 
     @PostMapping("/api/profile/update")
     ResponseEntity<Void> update(@RequestBody ProfileUpdate payload) {
-        // Cần thêm validation, kiểm tra owner và lưu dữ liệu thật.
+        // Must add validation, ownership checks, and real persistence.
         return ResponseEntity.noContent().build();
     }
 }
 ```
 
-Đây là endpoint JSON để thử `fetch`; trong hệ thống thật, HTML form và API có thể gọi chung một service.
+This is a JSON endpoint for testing `fetch`; in a real system, the HTML form and API can share the same service.
 
-### 7.3. JavaScript đọc token và gửi header
+### 7.3. JavaScript Fetching the Token and Sending the Header
 
 ```javascript
 async function loadCsrf() {
@@ -375,12 +375,12 @@ async function loadCsrf() {
     const type = response.headers.get("Content-Type") || "";
     if (response.redirected || !response.ok ||
         !type.includes("application/json")) {
-        throw new Error("Cần đăng nhập lại hoặc tải lại trang.");
+        throw new Error("Please log in again or reload the page.");
     }
 
     const csrf = await response.json();
     if (!csrf.headerName || !csrf.token) {
-        throw new Error("Phản hồi token thiếu dữ liệu.");
+        throw new Error("Token response is missing required fields.");
     }
     return csrf;
 }
@@ -399,28 +399,28 @@ async function saveProfile(displayName, csrf) {
 }
 ```
 
-`fetch` sử dụng `same-origin` vì ví dụ phục vụ từ cùng origin. Nếu client chạy khác origin, preflight/CORS, credentials/cookie và chính sách session phải được phân tích riêng; không mở wildcard CORS để sửa lỗi. Với Spring Security 6, cách truyền token cookie thô có thể đòi hỏi handler dành cho SPA vì request token dùng masking; đừng tùy tiện chuyển sang `CookieCsrfTokenRepository.withHttpOnlyFalse()` nếu chưa hiểu threat model.
+`fetch` uses `same-origin` because this example serves from the same origin. If the client runs on another origin, preflight/CORS, credentials/cookies, and session policy must be analyzed separately; never enable wildcard CORS to fix errors. With Spring Security 6, passing raw cookie tokens may require an SPA-specific handler because request tokens use masking; never switch carelessly to `CookieCsrfTokenRepository.withHttpOnlyFalse()` without understanding the threat model.
 
-## 8. Giữ dữ liệu và cho người dùng chủ động thử lại
+## 8. Preserving Data and Letting Users Retry Intentionally
 
-Một frontend nhận `CSRF_REJECTED` cần tránh mất dữ liệu hoặc gửi lại một nghiệp vụ không rõ kết quả.
+A frontend receiving `CSRF_REJECTED` must avoid losing user input or resending a business operation whose outcome is uncertain.
 
-Ví dụ giao diện:
+UI example:
 
 ```html
 <form id="profileForm">
-    <label for="displayName">Tên hiển thị</label>
+    <label for="displayName">Display name</label>
     <input id="displayName" name="displayName" required>
-    <button type="submit">Lưu</button>
+    <button type="submit">Save</button>
 </form>
 
 <p id="saveMessage" role="status" aria-live="polite"></p>
 <button id="reloadCsrf" type="button" hidden>
-    Lấy thông tin bảo mật mới
+    Get new security details
 </button>
 ```
 
-JavaScript xử lý không reset input và không tự POST lại:
+JavaScript handling without resetting inputs or auto-POSTing again:
 
 ```javascript
 const form = document.getElementById("profileForm");
@@ -436,7 +436,7 @@ async function initSecurity() {
         currentCsrf = null;
         reloadButton.hidden = false;
         message.textContent =
-            "Cần đăng nhập hoặc tải lại trang trước khi lưu.";
+            "Please log in or reload the page before saving.";
     }
 }
 
@@ -446,7 +446,7 @@ form.addEventListener("submit", async (event) => {
 
     if (!currentCsrf) {
         message.textContent =
-            "Chưa có token hợp lệ. Hãy lấy thông tin bảo mật mới.";
+            "No valid token available. Please get new security details.";
         reloadButton.hidden = false;
         return;
     }
@@ -459,22 +459,22 @@ form.addEventListener("submit", async (event) => {
             currentCsrf = null;
             reloadButton.hidden = false;
             message.textContent =
-                "Chưa lưu được; dữ liệu vẫn còn. Nếu cần, hãy đăng nhập " +
-                "lại rồi lấy token mới trước khi thử tiếp.";
+                "Could not save; your data is preserved. If needed, log in " +
+                "again and obtain a new token before retrying.";
             return;
         }
 
         if (!response.ok) {
             message.textContent =
-                "Không thể lưu. Hãy kiểm tra lại dữ liệu.";
+                "Unable to save. Please check your input.";
             return;
         }
 
-        message.textContent = "Đã lưu thành công.";
+        message.textContent = "Saved successfully.";
         reloadButton.hidden = true;
     } catch {
         message.textContent =
-            "Không rõ kết quả do mất kết nối. Hãy kiểm tra trước khi gửi lại.";
+            "Outcome unknown due to connection loss. Please verify before resubmitting.";
     }
 });
 
@@ -483,62 +483,62 @@ reloadButton.addEventListener("click", async () => {
         currentCsrf = await loadCsrf();
         reloadButton.hidden = true;
         message.textContent =
-            "Đã cập nhật token. Kiểm tra lại dữ liệu và bấm Lưu.";
+            "Token updated. Review your input and click Save.";
     } catch {
         message.textContent =
-            "Chưa thể lấy token; có thể cần đăng nhập lại.";
+            "Unable to obtain token; you may need to log in again.";
     }
 });
 
 initSecurity();
 ```
 
-Đoạn code này dùng `fetch` với API JSON ở mục 7. Nó **không thay thế form server-rendered tự submit**; khi chọn cách này, frontend chịu trách nhiệm xử lý response và hiển thị lỗi. Trong sản phẩm thực tế nên disable nút khi request đang diễn ra để giảm double-submit, phân biệt rõ mã `CSRF_REJECTED` với 403 authorization, và xử lý trường hợp đã lưu thành công nhưng response bị mất.
+This snippet uses `fetch` against the JSON API from Section 7. It **does not replace normal server-rendered auto-submitting forms**; when choosing this pattern, the frontend owns response handling and error display. In production, disable the button while a request is in flight to reduce double-submits, clearly separate `CSRF_REJECTED` from authorization 403s, and handle cases where the save succeeded on the server but the response was lost.
 
-**Không phát lại POST nhạy cảm tự động** sau khi GET được token mới. Với giao dịch đặt hàng, chuyển tiền hay gửi hồ sơ cuối cùng, cần kiểm tra kết quả theo operation ID và dùng cơ chế idempotency ở service/database. CSRF token không bảo đảm request chỉ được xử lý một lần.
+**Never automatically replay a sensitive POST** immediately after fetching a new token. For orders, money transfers, or final application submissions, check the outcome by operation ID and enforce idempotency at the service/database layer. A CSRF token does not guarantee a request runs only once.
 
-### 8.1. Trường hợp dùng HTML form truyền thống
+### 8.1. When Using Traditional HTML Forms
 
-Nếu form gửi trực tiếp và trình duyệt chuyển sang trang lỗi, nội dung đang nhập có thể biến mất. Với form dài, có thể:
+If a form submits directly and the browser navigates to an error page, typed input may disappear. For long forms, you can:
 
-- Lưu bản nháp **ở server** theo user/draft ID, có quyền sở hữu, version và thời hạn lưu.
-- Với dữ liệu không nhạy cảm và chính sách cho phép, lưu bản tạm theo tab bằng `sessionStorage`, có thời hạn và xóa sau khi lưu thành công.
-- Sau đăng nhập lại, GET form mới và khôi phục bản nháp, để server render CSRF token của session hiện tại.
+- Save drafts **on the server** keyed by user/draft ID with ownership checks, versioning, and expiration.
+- For non-sensitive data when policy allows, store temporary per-tab backups in `sessionStorage` with expiration and clear them after a successful save.
+- After re-logging in, GET a fresh form and restore the draft so the server renders a CSRF token for the current session.
 
-Đừng dùng sessionStorage/localStorage làm nơi lưu password, CSRF token, session cookie hay thông tin nhạy cảm để cố “vượt qua” lỗi 403. Trang quay lại bằng Back/bfcache có thể giữ HTML và token cũ; dữ liệu hiển thị trên trang không bảo đảm session còn sống.
+Never use `sessionStorage`/`localStorage` to store passwords, CSRF tokens, session cookies, or sensitive information to try to "bypass" 403 errors. Pages restored via Back/bfcache may still show stale HTML and old tokens; visible page content does not prove the session is alive.
 
-## 9. Một số lỗi chỉ trông giống CSRF
+## 9. Errors That Only Look Like CSRF
 
-### 9.1. GET token trả HTML login
+### 9.1. GET Token Returns Login HTML
 
-Với `formLogin`, endpoint `GET /api/csrf` yêu cầu authenticated user có thể redirect tới `/login`. `fetch` thường theo redirect, cuối cùng nhận status 200 và `text/html`. Code chỉ kiểm tra `response.ok` sẽ hiểu sai.
+With `formLogin`, a `GET /api/csrf` endpoint requiring authentication may redirect to `/login`. `fetch` usually follows redirects and ends up receiving status 200 and `text/html`. Code checking only `response.ok` will misinterpret it.
 
-Giải pháp: kiểm tra `response.redirected`, Content-Type và status; hoặc cấu hình authentication entry point riêng cho `/api/**` trả **401 JSON**. Người dùng cần đăng nhập, sau đó GET token trong phiên mới.
+Solution: check `response.redirected`, `Content-Type`, and status; or configure a dedicated authentication entry point for `/api/**` returning **401 JSON**. The user must log in first, then GET the token in the new session.
 
-### 9.2. GET token mới nhưng POST vẫn 403
+### 9.2. Got a New Token, Yet POST Still Returns 403
 
-Kiểm tra theo thứ tự:
+Check in order:
 
-1. Cookie và session ID của GET token và POST có tương ứng không?
-2. POST có gửi đúng token vào **headerName** hoặc **parameterName** do server cung cấp?
-3. Repository và request handler trên GET/POST có giống nhau không, đặc biệt khi có nhiều `SecurityFilterChain`?
-4. Có dùng raw token với handler XOR mặc định và bị từ chối không?
-5. Form đã bị chèn hai input `_csrf` hoặc không qua Thymeleaf/Spring form tags đúng cách?
-6. Browser có chặn cookies hoặc CORS preflight/credentials không?
-7. Proxy/WAF có loại bỏ header CSRF?
-8. 403 là CSRF thật hay từ quy tắc authorization?
+1. Do the cookies and session ID of the token GET and the POST match?
+2. Is the POST sending the token in the exact **`headerName`** or **`parameterName`** provided by the server?
+3. Are the repository and request handler identical between GET and POST, especially when multiple `SecurityFilterChain` beans exist?
+4. Was a raw token sent to the default XOR handler and rejected?
+5. Did the form receive two `_csrf` inputs or skip Thymeleaf/Spring form tag integration?
+6. Is the browser blocking cookies or CORS preflight/credentials?
+7. Is a proxy/WAF stripping the CSRF header?
+8. Is the 403 truly CSRF, or from an authorization rule?
 
-Với ứng dụng có nhiều node, kiểm tra session sharing/sticky session và store TTL. Token lưu trong session sẽ bị ảnh hưởng khi GET và POST đến các node không truy cập được cùng trạng thái. Đừng sửa bằng cách nới CORS, bỏ firewall hoặc tắt CSRF.
+In multi-node deployments, check session sharing/sticky sessions and store TTL. Session-backed tokens break when GET and POST hit nodes that cannot access the same session state. Never fix this by loosening CORS, disabling the firewall, or turning off CSRF.
 
-### 9.3. Token mới không đồng nghĩa với phiên mới đã xác thực
+### 9.3. A New Token Does Not Mean an Authenticated Session
 
-Một GET an toàn có thể tạo CSRF token cho session ẩn danh. Token đó giúp request phù hợp **về mặt CSRF** nhưng không tạo principal hay cấp quyền. Khi session cũ hết hạn, luồng đúng thường là login trước, render lại trang/token sau. Đồng thời form có dữ liệu cũ cần được kiểm tra version, owner và trạng thái nghiệp vụ.
+A safe GET can generate a CSRF token for an anonymous session. That token satisfies **CSRF checks** but creates no principal and grants no authorization. Once an old session expires, the right sequence is to log in first, then re-render the page/token. Forms carrying old data must still check version, ownership, and business state.
 
-## 10. Kiểm thử với MockMvc (Servlet)
+## 10. Testing with MockMvc (Servlet)
 
-Bài thực hành cần kiểm tra cả **HTML đã render** và **hành vi filter**. `csrf()` trong `spring-security-test` thêm token hợp lệ vào test request; nó **không chứng minh** Thymeleaf/JSP tự chèn hidden input, nên cần kiểm tra GET riêng.
+The exercise should verify both **rendered HTML** and **filter behavior**. `csrf()` in `spring-security-test` attaches a valid token to the test request; it **does not prove** Thymeleaf/JSP automatically inserts the hidden input, so separate GET checks are necessary.
 
-Các test dưới đây áp dụng cho controller ở mục 4 và API ở mục 7, dùng mock user để tập trung vào CSRF:
+The tests below target the controller in Section 4 and API in Section 7, using a mock user to focus on CSRF:
 
 ```java
 import static org.hamcrest.Matchers.containsString;
@@ -609,11 +609,11 @@ class CsrfErrorAndRecoveryTests {
 }
 ```
 
-Nếu cấu hình `CsrfFailureHandler` ở mục 5, thêm assertion `jsonPath("$.code").value("CSRF_REJECTED")` cho POST `/api/**`. Nếu dùng handler mặc định, chỉ nên kỳ vọng status 403; đừng gắn cố định mã lỗi JSON chưa được cấu hình.
+If `CsrfFailureHandler` from Section 5 is configured, add `jsonPath("$.code").value("CSRF_REJECTED")` assertions for `POST /api/**`. With the default handler, only expect status 403; do not hardcode assertions for JSON error fields that are not configured.
 
-### 10.1. Mô phỏng token thuộc session cũ
+### 10.1. Simulating a Token from an Old Session
 
-Có thể thêm method sau vào class test để gửi token của một request GET từ phiên cũ trong một phiên mới:
+You can add this test method to send a token obtained from an old session's GET inside a new session:
 
 ```java
 import org.springframework.mock.web.MockHttpSession;
@@ -639,34 +639,34 @@ void oldSessionTokenIsRejectedInNewSession() throws Exception {
 }
 ```
 
-Đây là test **đổi session**, không phải mô phỏng bộ đếm idle timeout của servlet container. Test dùng session repository mặc định; nếu dùng `CookieCsrfTokenRepository` thì kết quả/phương pháp phải điều chỉnh theo chính sách thực tế.
+This tests **session change**, not the servlet container's idle-timeout timer. It assumes the default session repository; if using `CookieCsrfTokenRepository`, adjust expectations and test setup to match your actual policy.
 
-### 10.2. Kiểm thử từ trình duyệt
+### 10.2. Browser Testing
 
-- Mở GET form và xác nhận hidden input được render đúng.
-- Submit bình thường bằng token hợp lệ, kiểm tra status/redirect.
-- Dùng DevTools sao chép POST, lần lượt bỏ token và thay token sai, giữ cookie phù hợp; xác nhận request không vào controller.
-- Đăng xuất ở tab khác hoặc thay session, gửi lại POST từ form cũ; quan sát 403/redirect.
-- Đăng nhập lại, GET form/token mới; thử POST với cookie hiện tại.
-- Với `fetch`, kiểm tra khi bị 403 input không bị xóa, nút lấy token mới hoạt động và lần gửi lại phải do người dùng xác nhận.
-- Với lệnh quan trọng, kiểm tra idempotency/retry ở tầng nghiệp vụ thay vì chỉ test CSRF.
+- Open GET form and verify the hidden input is rendered properly.
+- Submit normally with a valid token and check status/redirect.
+- Use DevTools to copy the POST, then omit the token and swap in an invalid token while keeping the matching cookie; confirm the request never reaches the controller.
+- Log out in another tab or change sessions, then resubmit the POST from the old form; observe 403/redirect.
+- Log back in, GET a fresh form/token, and test POST with the current cookie.
+- For `fetch`, verify that on 403 the input is not cleared, the refresh-token button works, and resubmission requires explicit user confirmation.
+- For high-impact commands, test business-layer idempotency/retries rather than testing CSRF alone.
 
-Không ghi token hoặc cookie thật trong ảnh chụp và báo cáo kiểm thử.
+Never record real tokens or cookies in screenshots or test reports.
 
-## 11. Đối chiếu Spring WebFlux/Reactive
+## 11. Comparison with Spring WebFlux/Reactive
 
-Spring WebFlux dùng `CsrfWebFilter` và `WebSessionServerCsrfTokenRepository`. Token được expose dưới dạng **`Mono<CsrfToken>`** qua `ServerWebExchange` với khóa `CsrfToken.class.getName()`; khác Servlet có thể lấy `CsrfToken` trực tiếp từ request attribute.
+Spring WebFlux uses `CsrfWebFilter` and `WebSessionServerCsrfTokenRepository`. The token is exposed as a **`Mono<CsrfToken>`** on `ServerWebExchange` under key `CsrfToken.class.getName()`, unlike Servlet where `CsrfToken` is read directly from a request attribute.
 
-| Nội dung | Servlet / MVC | Reactive / WebFlux |
+| Aspect | Servlet / MVC | Reactive / WebFlux |
 | --- | --- | --- |
 | CSRF filter | `CsrfFilter` | `CsrfWebFilter` |
-| Repository mặc định | `HttpSessionCsrfTokenRepository` | `WebSessionServerCsrfTokenRepository` |
-| Thuộc tính view | `CsrfToken` từ request | `Mono<CsrfToken>` từ exchange |
-| Test POST | `MockMvc` + `csrf()` | `WebTestClient` + `SecurityMockServerConfigurers.csrf()` |
-| GET token | Lấy trực tiếp từ request, trả response | Tiêu thụ publisher rồi trả JSON |
-| Tùy biến lỗi | Servlet `AccessDeniedHandler` trong CSRF filter | Cấu hình xử lý access denied tương ứng trong reactive filter chain |
+| Default repository | `HttpSessionCsrfTokenRepository` | `WebSessionServerCsrfTokenRepository` |
+| View attribute | `CsrfToken` from request | `Mono<CsrfToken>` from exchange |
+| POST testing | `MockMvc` + `csrf()` | `WebTestClient` + `SecurityMockServerConfigurers.csrf()` |
+| GET token | Read directly from request, return response | Consume publisher, then return JSON |
+| Error customization | Servlet `AccessDeniedHandler` on CSRF filter | Configure corresponding access-denied handling in the reactive filter chain |
 
-Ví dụ GET endpoint token Reactive:
+Example Reactive GET token endpoint:
 
 ```java
 import org.springframework.http.CacheControl;
@@ -692,7 +692,7 @@ public class ReactiveCsrfEndpoint {
 
         if (publisher == null) {
             return Mono.error(new IllegalStateException(
-                    "CSRF publisher chưa được expose"));
+                    "CSRF publisher has not been exposed"));
         }
 
         return publisher.map(csrf -> ResponseEntity.ok()
@@ -705,47 +705,47 @@ public class ReactiveCsrfEndpoint {
 }
 ```
 
-Đoạn code thuộc **ứng dụng WebFlux riêng**, cần cấu hình `ServerHttpSecurity` với CSRF và authorization phù hợp. Không copy cấu hình `HttpSecurity` hay postprocessor của `CsrfFilter` sang `CsrfWebFilter`. Không cast `Mono<CsrfToken>` thành token đồng bộ và không gọi `block()` trên Reactor event loop.
+This snippet belongs to a **separate WebFlux application**, which must configure `ServerHttpSecurity` with appropriate CSRF and authorization. Do not copy `HttpSecurity` configuration or `CsrfFilter` postprocessors onto `CsrfWebFilter`. Never cast `Mono<CsrfToken>` to a synchronous token, and never call `block()` on the Reactor event loop.
 
-Trong WebFlux, view engine Thymeleaf Reactive tích hợp phù hợp có thể tự render CSRF hidden input. Khi tự viết renderer, cần giải quyết publisher và đưa token vào model trước khi xuất HTML. Kiểm thử WebFlux có thể dùng `SecurityMockServerConfigurers.csrf()` và `WebTestClient`, đồng thời cần test GET HTML thực sự chứa token.
+In WebFlux, properly integrated Reactive Thymeleaf can render the CSRF hidden input automatically. When building a custom renderer, resolve the publisher and put the token into the model before rendering HTML. WebFlux tests can use `SecurityMockServerConfigurers.csrf()` with `WebTestClient`, alongside GET HTML checks verifying the token is actually present.
 
-## 12. Bảng chẩn đoán khi triển khai
+## 12. Deployment Diagnostic Table
 
-| Quan sát | Nguyên nhân cần xác minh | Hành động |
+| Observation | Cause to Verify | Action |
 | --- | --- | --- |
-| Form HTML không thấy `_csrf` | Không qua tích hợp Thymeleaf/Spring MVC, JSP tag sai | Kiểm tra HTML trả về, sử dụng `th:action` hoặc tag/hidden input đúng. |
-| POST bị 403 sau khi để tab lâu | Session/CSRF token cũ hoặc quyền thay đổi | Đăng nhập nếu cần, GET form mới rồi dùng token hiện tại. |
-| GET /api/csrf trả HTML login | Auth entry point redirect và `fetch` theo redirect | Kiểm tra Content-Type/redirect hoặc dùng API 401 JSON. |
-| Token mỗi lần GET có chuỗi khác | Cơ chế masking chống BREACH | Không tự kết luận token gốc đổi. |
-| Token vừa GET nhưng POST vẫn 403 | Cookie khác phiên, header sai, chain/repository khác, reverse proxy | Đối chiếu Network/log; không bỏ CSRF. |
-| POST bị 403 vì role thiếu | Authorization | Kiểm tra quyền, không refresh token vòng lặp. |
-| Form cũ vẫn có token nhưng bản nháp 409 | Version data cũ | Tải bản nháp mới và xử lý xung đột. |
-| Request AJAX lỗi sau logout | Token/authentication đã thay đổi | Login lại, GET token mới, kiểm tra trước khi retry. |
-| POST quan trọng bị gửi lại nhiều lần | Thiếu idempotency hoặc không rõ kết quả | Dùng operation ID và transaction/unique constraint. |
-| CORS preflight thất bại | Origin/header/credentials không được chấp nhận | Chỉnh allowlist CORS và cookie phù hợp; không mở wildcard credentials. |
+| HTML form lacks `_csrf` | Bypassed Thymeleaf/Spring MVC integration, wrong JSP tag | Inspect returned HTML; use `th:action` or the right tag/hidden input. |
+| POST returns 403 after leaving tab open | Stale session/CSRF token or changed permissions | Log in if needed, GET a fresh form, and use the current token. |
+| `GET /api/csrf` returns login HTML | Auth entry point redirected and `fetch` followed it | Check `Content-Type`/redirect or configure 401 JSON for APIs. |
+| Token string differs on every GET | BREACH token masking | Do not assume the underlying token changed. |
+| Just fetched token via GET, yet POST returns 403 | Cookie from different session, wrong header, mismatched chain/repository, reverse proxy | Inspect Network/logs; do not disable CSRF. |
+| POST returns 403 due to missing role | Authorization | Check permissions; do not refresh tokens in a loop. |
+| Old form has token, yet draft returns 409 | Stale data version | Load the latest draft and resolve the conflict. |
+| AJAX request fails after logout | Token/authentication changed | Log in again, GET a new token, and verify before retrying. |
+| Important POST executes multiple times | Missing idempotency or uncertain response | Use an operation ID and transactions/unique constraints. |
+| CORS preflight fails | Disallowed origin/header/credentials | Adjust CORS allowlist and cookie settings properly; never open wildcard credentials. |
 
-## 13. Bài thực hành
+## 13. Hands-On Exercise
 
-**Bối cảnh:** Một ứng dụng quản lý hồ sơ dùng cookie session, CSRF mặc định, có trang Thymeleaf và nút Lưu sử dụng JSON API. Người dùng giữ trang qua đăng nhập/đăng xuất ở tab khác.
+**Context:** A profile management app uses session cookies, default CSRF, a Thymeleaf page, and a Save button backed by a JSON API. Users keep the page open across login/logout in another tab.
 
-1. Tạo trang form `GET /profile/edit` và xác minh hidden CSRF input trong HTML được render.
-2. Tạo `POST /api/profile/update` có CSRF protection; thử token đúng, thiếu và sai để ghi nhận kết quả.
-3. Thiết kế trang lỗi 403 và phản hồi API `CSRF_REJECTED` an toàn, không lộ token kỳ vọng.
-4. Cấp endpoint `GET /api/csrf` với `Cache-Control: no-store`, trả tên header/parameter và token cho đúng user/session.
-5. Cho frontend giữ giá trị input khi POST bị từ chối; hiển thị nút lấy token mới và yêu cầu người dùng bấm Lưu lại.
-6. Thử login/logout trong tab khác; chứng minh khi quyền/phiên đổi cần nhận token mới, nhưng GET token không thể tự cấp lại authentication.
-7. Phân biệt 403 CSRF với 403 authorization, và 409 do bản nháp thay đổi.
-8. Với thao tác có tác động lớn, bổ sung kiểm tra idempotency trước khi retry.
-9. Nếu có WebFlux, viết GET token dựa trên `Mono<CsrfToken>` và kiểm thử WebTestClient tương ứng.
+1. Create `GET /profile/edit` and verify the hidden CSRF input in the rendered HTML.
+2. Create `POST /api/profile/update` with CSRF protection; test valid, missing, and invalid tokens and record the results.
+3. Design a safe 403 error page and `CSRF_REJECTED` API response that do not leak the expected token.
+4. Provide `GET /api/csrf` with `Cache-Control: no-store`, returning header/parameter names and token for the right user/session.
+5. Keep input values in the frontend when a POST is rejected; display a button to fetch a new token and require the user to click Save again.
+6. Test logging in/out in another tab; demonstrate that when permissions/session change a fresh token is needed, while a token GET alone cannot restore authentication.
+7. Distinguish CSRF 403 from authorization 403, and from 409 caused by a modified draft.
+8. For high-impact actions, add idempotency checks before retrying.
+9. If building a WebFlux variant, write the GET token endpoint using `Mono<CsrfToken>` and corresponding `WebTestClient` tests.
 
-**Đạt yêu cầu:** Request CSRF sai bị chặn; thông báo lỗi hướng dẫn được người dùng, token mới được lấy qua ngữ cảnh phiên hiện tại, dữ liệu chưa lưu không bị xóa vô cớ, và không tự phát lại lệnh ghi nguy hiểm.
+**Success criteria:** Invalid CSRF requests are blocked; error messages guide the user clearly; fresh tokens are obtained from the current session context; unsaved input is not wiped unnecessarily; and dangerous write commands are never replayed automatically.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Security Reference — Servlet CSRF](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html): repository, request handler, deferred token, BREACH, tích hợp form.
-- [Spring Security Reference — Session Management](https://docs.spring.io/spring-security/reference/servlet/authentication/session-management.html): invalid session, authentication và timeout.
-- [Spring Security Reference — MockMvc CSRF](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/csrf.html): kiểm thử token đúng/sai.
-- [Spring Security Reference — Reactive CSRF](https://docs.spring.io/spring-security/reference/reactive/exploits/csrf.html): `CsrfWebFilter` và `Mono<CsrfToken>`.
-- [Spring Security Reference — WebFlux CSRF Testing](https://docs.spring.io/spring-security/reference/reactive/test/web/csrf.html): kiểm thử CSRF bằng `WebTestClient`.
-- [OWASP — CSRF Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html): đồng bộ token, SPA, cookie và các giới hạn.
-- [MDN — HTTP 403 Forbidden](https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/403): ý nghĩa phản hồi 403.
+- [Spring Security Reference — Servlet CSRF](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html): repositories, request handlers, deferred tokens, BREACH, and form integration.
+- [Spring Security Reference — Session Management](https://docs.spring.io/spring-security/reference/servlet/authentication/session-management.html): invalid sessions, authentication, and timeouts.
+- [Spring Security Reference — MockMvc CSRF](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/csrf.html): testing valid and invalid tokens.
+- [Spring Security Reference — Reactive CSRF](https://docs.spring.io/spring-security/reference/reactive/exploits/csrf.html): `CsrfWebFilter` and `Mono<CsrfToken>`.
+- [Spring Security Reference — WebFlux CSRF Testing](https://docs.spring.io/spring-security/reference/reactive/test/web/csrf.html): testing CSRF with `WebTestClient`.
+- [OWASP — CSRF Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html): synchronizer tokens, SPAs, cookies, and limitations.
+- [MDN — HTTP 403 Forbidden](https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/403): semantics of 403 responses.

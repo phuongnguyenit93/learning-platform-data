@@ -1,51 +1,51 @@
-# Chuyển chatbot sang JDBC và kiểm chứng khôi phục sau khởi động lại
+# Migrating the Chatbot to JDBC and Verifying Post-Restart Recovery
 
-## 1. Đề bài capstone và tiêu chí hoàn thành
+## 1. Capstone Problem and Completion Criteria
 
-Bạn đang vận hành một chatbot trợ giảng Java viết bằng **Spring Boot + Spring AI**. Chatbot dùng `ChatClient` và `MessageChatMemoryAdvisor` để đưa lịch sử gần đây vào prompt, còn `MessageWindowChatMemory` giữ một cửa sổ hữu hạn. Phiên bản đầu lưu dữ liệu trong `InMemoryChatMemoryRepository`. Người học nói “Dự án dùng Java 21, tên mã ORBIT-26”, sau đó ứng dụng được khởi động lại; chatbot quên toàn bộ ngữ cảnh.
+You are operating a Java teaching assistant chatbot built with **Spring Boot + Spring AI**. The chatbot uses `ChatClient` and `MessageChatMemoryAdvisor` to inject recent history into the prompt, while `MessageWindowChatMemory` maintains a bounded window. The initial version stores data in `InMemoryChatMemoryRepository`. A learner says "The project uses Java 21, codename ORBIT-26", and then the application restarts; the chatbot forgets all context.
 
-Mục tiêu bài **“Chuyển chatbot sang JDBC và kiểm chứng khôi phục sau khởi động lại”**, thuộc chương **Thực hành tổng hợp** của module **SPRING_AI_MEMORY_ADVISORS**, là **đổi nơi lưu memory sang PostgreSQL thông qua `JdbcChatMemoryRepository`** và cung cấp bằng chứng độc lập rằng cùng một cuộc hội thoại được đọc lại sau khi JVM cũ đã dừng, JVM mới khởi động.
+The goal of **"Migrating the Chatbot to JDBC and Verifying Post-Restart Recovery"**, in the **Capstone Practice** chapter of the **SPRING_AI_MEMORY_ADVISORS** module, is to **switch memory storage to PostgreSQL via `JdbcChatMemoryRepository`** and provide independent evidence that the same conversation is read back after the old JVM stops and a new JVM starts.
 
-Đây là một bài thực hành tích hợp về quản lý ngữ cảnh hội thoại bằng `ChatMemory`, `ChatMemoryRepository` và Advisor trên `ChatClient`; người học đồng thời kiểm tra cửa sổ message, độ bền lưu trữ, thứ tự, phân tách người dùng, quyền riêng tư, chi phí token và tính nhất quán. **Không** chỉ thay một dependency rồi gọi là xong.
+This is an integration practice on managing conversation context with `ChatMemory`, `ChatMemoryRepository`, and an Advisor on `ChatClient`; learners simultaneously verify the message window, storage durability, ordering, user isolation, privacy, token cost, and consistency. **Do not** just swap one dependency and call it done.
 
-### 1.1. Yêu cầu chức năng
+### 1.1. Functional Requirements
 
-1. Giữ nguyên API chat ở tầng ứng dụng: người dùng có thể gửi một câu hỏi kèm `conversationId` hợp lệ.
-2. Lượt 1 ghi nhận một dữ kiện kiểm thử, ví dụ `ORBIT-26`, bằng `MessageChatMemoryAdvisor`.
-3. Lượt tiếp theo trên **cùng ID** dùng lại lịch sử sau khi **Spring Boot process đã dừng hoàn toàn và được chạy mới**.
-4. Một `conversationId` khác không đọc được history của cuộc hội thoại trước.
-5. `MessageWindowChatMemory.maxMessages` tiếp tục giới hạn số message đưa vào prompt và snapshot đã lưu; không nhầm memory window với **raw history đầy đủ**.
-6. Chỉ ghi dữ liệu khi repository JDBC sẵn sàng; lỗi kết nối, sai schema hoặc không commit phải được phát hiện.
-7. Có tối thiểu một phép kiểm chứng **không cần LLM thật**: so sánh các `Message` đọc lại từ DB, không chỉ dựa vào câu trả lời ngẫu nhiên của model.
-8. Nêu được rủi ro migration dữ liệu RAM cũ, dữ liệu nhạy cảm, xóa dữ liệu và các request đồng thời.
+1. Keep the application-layer chat API unchanged: users can send a question with a valid `conversationId`.
+2. Turn 1 records a test fact, such as `ORBIT-26`, via `MessageChatMemoryAdvisor`.
+3. Subsequent turns on the **same ID** reuse history after the **Spring Boot process has completely stopped and restarted fresh**.
+4. A different `conversationId` cannot read the previous conversation's history.
+5. `MessageWindowChatMemory.maxMessages` continues to limit the number of messages included in the prompt and saved snapshot; do not confuse the memory window with **full raw history**.
+6. Only write data when the JDBC repository is ready; connection failures, schema mismatches, or failed commits must be detected.
+7. Include at least one verification **without a real LLM**: compare `Message` objects read back from the DB, rather than relying solely on probabilistic model replies.
+8. Identify risks of migrating legacy RAM data, sensitive data, data deletion, and concurrent requests.
 
-### 1.2. Sản phẩm đầu ra mong đợi
+### 1.2. Expected Deliverables
 
-| Hạng mục | Dấu hiệu đạt |
+| Item | Acceptance Indicator |
 | --- | --- |
-| Kiến trúc | Diagram thể hiện ChatClient → Advisor → ChatMemory → JDBC repository → PostgreSQL. |
-| PostgreSQL | Có database/schema và persistent volume hoặc DB server không bị xóa theo vòng đời ứng dụng. |
-| Cấu hình | `spring.datasource.*` đúng; JDBC starter có mặt; chỉ có **một** ChatMemoryRepository dự kiến. |
-| Java | Bean `ChatMemory` dùng repository JDBC, `ChatClient` gắn `MessageChatMemoryAdvisor`, mỗi request có conversation ID. |
-| Bằng chứng trước restart | DB hoặc repository có message với ID `C1`; application trả lời lượt 1. |
-| Bằng chứng sau restart | **PID/JVM mới**, cùng database và cùng ID đọc ra message đã lưu trước đó. |
-| Tách biệt | ID `C2` không có marker của `C1`. |
-| Lỗi | Thiếu ID, database down, schema sai và mất quyền được xử lý đúng. |
-| Vận hành | Có rollback/backup, log tối thiểu, không ghi secret hoặc prompt thật ra log. |
+| Architecture | Diagram showing ChatClient → Advisor → ChatMemory → JDBC repository → PostgreSQL. |
+| PostgreSQL | Database/schema and persistent volume or DB server that is not wiped with the app lifecycle. |
+| Configuration | Proper `spring.datasource.*`; JDBC starter present; only **one** expected ChatMemoryRepository. |
+| Java | `ChatMemory` bean using JDBC repository, `ChatClient` with `MessageChatMemoryAdvisor`, conversation ID per request. |
+| Pre-restart evidence | DB or repository contains messages for ID `C1`; application answers turn 1. |
+| Post-restart evidence | **New PID/JVM**, same database and same ID read back previously stored messages. |
+| Isolation | ID `C2` has no markers from `C1`. |
+| Errors | Missing ID, database down, invalid schema, and unauthorized access handled properly. |
+| Operations | Rollback/backup plan, minimal logging, no secrets or real prompts logged. |
 
-### 1.3. Định nghĩa chính xác “khôi phục thành công”
+### 1.3. Exact Definition of "Successful Recovery"
 
-Tuyên bố đạt khi có **ba bằng chứng đồng thời**:
+Success is claimed only with **three concurrent pieces of evidence**:
 
-- **Dữ liệu tồn tại ở nguồn chuẩn:** truy vấn PostgreSQL hoặc `JdbcChatMemoryRepository.findByConversationId(C1)` trả các message đã ghi.
-- **Ứng dụng đã restart thực sự:** PID/process hoặc container ID ứng dụng **thay đổi**; `ChatClient`/`ChatMemory`/repository trong JVM mới được dựng lại, không dùng object Java trước đó.
-- **Lượt sau tiếp tục bằng đúng ID:** history cũ được nạp vào prompt hoặc đọc qua repository, không phải chỉ vì model tình cờ đoán ra câu trả lời.
+- **Data exists in the source of truth:** querying PostgreSQL or `JdbcChatMemoryRepository.findByConversationId(C1)` returns the recorded messages.
+- **The application truly restarted:** the application's PID/process or container ID **changed**; `ChatClient`/`ChatMemory`/repository in the new JVM were reconstructed, not reusing prior Java objects.
+- **Subsequent turns continue with the same ID:** old history is loaded into the prompt or read via the repository, not merely guessed by chance by the model.
 
-Nếu chỉ tạo một bean `MessageWindowChatMemory` mới nhưng dùng cùng `InMemoryChatMemoryRepository` còn sống, đó **chưa phải** bằng chứng khôi phục sau restart. Ngược lại, nếu dừng cả PostgreSQL rồi vô tình xóa volume, mất dữ liệu do thao tác môi trường thử nghiệm không chứng minh lỗi của `JdbcChatMemoryRepository`.
+Merely creating a new `MessageWindowChatMemory` bean pointing to the same still-running `InMemoryChatMemoryRepository` is **not** proof of post-restart recovery. Conversely, stopping PostgreSQL and accidentally deleting its volume causes data loss due to test environment handling, not a `JdbcChatMemoryRepository` bug.
 
-## 2. Kiến trúc trước và sau khi chuyển
+## 2. Architecture Before and After Migration
 
-### 2.1. Trước: dữ liệu nằm trong heap của ứng dụng
+### 2.1. Before: Data Lives on the Application Heap
 
 ```mermaid
 flowchart LR
@@ -54,12 +54,12 @@ flowchart LR
     ADV --> WIN["MessageWindowChatMemory"]
     WIN --> RAM[("InMemoryChatMemoryRepository — JVM heap")]
     CLIENT --> MODEL["ChatModel"]
-    RESTART["Restart JVM"] -. "Mất toàn bộ heap" .-> RAM
+    RESTART["Restart JVM"] -. "Entire heap lost" .-> RAM
 ```
 
-`InMemoryChatMemoryRepository` sử dụng map trong memory của process; khi process kết thúc, dữ liệu biến mất. Nó rất phù hợp unit test và demo nhưng không phải persistent storage. Nếu có hai Spring Boot replicas, mỗi replica có **một heap khác nhau**.
+`InMemoryChatMemoryRepository` uses an in-process memory map; when the process exits, data disappears. It is great for unit tests and demos, but is not persistent storage. With two Spring Boot replicas, each replica has **a different heap**.
 
-### 2.2. Sau: repository dùng PostgreSQL chung
+### 2.2. After: Repository Uses Shared PostgreSQL
 
 ```mermaid
 flowchart TD
@@ -70,47 +70,47 @@ flowchart TD
     WINDOW --> REPO["JdbcChatMemoryRepository"]
     REPO --> DB[("PostgreSQL: SPRING_AI_CHAT_MEMORY")]
     CC --> MODEL["ChatModel / LLM"]
-    R["Restart JVM"] -. "Rebuild beans; DB không bị xóa" .-> CC
+    R["Restart JVM"] -. "Rebuild beans; DB not wiped" .-> CC
     DB --> BACKUP["Backups / retention / ACL"]
 ```
 
-**Điểm thay đổi nhỏ nhưng quan trọng:** `ChatClient` vẫn dùng `MessageChatMemoryAdvisor` và `ChatMemory`; chỉ thay implementation của `ChatMemoryRepository` từ RAM sang JDBC. Đây là tính chất của abstraction: phần gọi model không cần tự viết SQL.
+**Small but important change:** `ChatClient` still uses `MessageChatMemoryAdvisor` and `ChatMemory`; only the `ChatMemoryRepository` implementation changes from RAM to JDBC. This is the power of the abstraction: the model-calling code does not write SQL manually.
 
-**Điểm không thay đổi:** một chatbot vẫn phải gửi `conversationId` ở **mỗi lần gọi** Advisor; DB không tự biết user nào đang nói. DataSource không phải authorization. `MessageWindowChatMemory` vẫn giới hạn context; JDBC không tự biến memory window thành nhật ký lưu mọi lượt bất biến.
+**What does not change:** a chatbot still must pass `conversationId` on **every Advisor call**; the DB does not automatically know which user is speaking. A DataSource is not authorization. `MessageWindowChatMemory` still bounds context; JDBC does not turn a memory window into an immutable audit log of every turn.
 
-### 2.3. Chữ “migration” có hai nghĩa
+### 2.3. Two Meanings of "Migration"
 
-| Việc bạn làm | Dữ liệu có tự chuyển không? |
+| What You Do | Does Data Migrate Automatically? |
 | --- | --- |
-| Thay bean repository mới, các cuộc hội thoại sẽ tạo **sau** deploy | Có, message mới được lưu JDBC khi wiring/schema đúng. |
-| Muốn mang các conversation **đã lưu trong RAM** sang JDBC | **Không tự động**; phải copy khi process cũ còn sống hoặc có nguồn lịch sử khác. |
-| Muốn nâng từ schema JDBC Spring AI 1.x sang 2.x | Phải migration schema, bao gồm `sequence_id`. |
-| Muốn chuyển từ Chat Memory JDBC sang **Session Memory JDBC 2.1** | Hai loại kho dùng **bảng khác nhau**, cần kế hoạch chuyển dữ liệu/lifecycle riêng. |
+| Swap in the new repository bean for conversations created **after** deploy | Yes, new messages are stored in JDBC when wiring/schema are valid. |
+| Bring conversations **already in RAM** over to JDBC | **Not automatic**; must copy while the old process is still alive or backfill from another history source. |
+| Upgrade from Spring AI 1.x JDBC schema to 2.x | Must migrate schema, including `sequence_id`. |
+| Move from Chat Memory JDBC to **Session Memory JDBC 2.1** | Both stores use **different tables**, requiring a separate data/lifecycle migration plan. |
 
-Bài tập chính thực hiện **chuyển backend cho các conversation tiếp theo**. Mục 13 giải thích cách xử lý history RAM cũ nếu nghiệp vụ yêu cầu.
+The core exercise performs **backend cutover for subsequent conversations**. Section 13 explains how to handle legacy RAM history if business requirements demand it.
 
-## 3. Chuẩn bị môi trường và giới hạn phiên bản
+## 3. Environment Setup and Version Constraints
 
-Ví dụ chuẩn dùng **Spring AI 2.1.0**, Spring Boot cùng phiên bản được BOM tương thích quản lý, **Java 17+**, PostgreSQL và Maven. Nếu dự án đã dùng Java 21, có thể giữ Java 21, nhưng **không** cần đổi JVM chỉ để chuyển memory sang JDBC.
+The standard example uses **Spring AI 2.1.0**, a compatible Spring Boot version managed by BOM, **Java 17+**, PostgreSQL, and Maven. If the project already uses Java 21, keep Java 21, though you do **not** need to switch JVMs solely to move memory to JDBC.
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| Java/Spring Boot | Chạy ChatClient, REST controller và bean configuration. |
-| Spring AI `ChatModel` | Model trả lời; có thể dùng fake model cho test persistence. |
-| `spring-ai-starter-model-chat-memory-repository-jdbc` | Tạo JdbcChatMemoryRepository qua auto-configuration. |
-| `postgresql` JDBC driver | Kết nối `DataSource` với PostgreSQL. |
-| PostgreSQL server | Nguồn lưu có độ bền qua restart JVM. |
-| Docker Compose + volume (tùy chọn) | Dựng DB local và tránh mất data khi dừng container. |
-| JUnit 5/Mockito/Testcontainers (tùy chọn) | Kiểm thử repository không lệ thuộc model thật. |
+| Java/Spring Boot | Runs ChatClient, REST controller, and bean configuration. |
+| Spring AI `ChatModel` | Answering model; a fake model can be used for persistence tests. |
+| `spring-ai-starter-model-chat-memory-repository-jdbc` | Auto-configures JdbcChatMemoryRepository. |
+| `postgresql` JDBC driver | Connects `DataSource` to PostgreSQL. |
+| PostgreSQL server | Durable storage surviving JVM restarts. |
+| Docker Compose + volume (optional) | Spins up local DB and preserves data across container stops. |
+| JUnit 5/Mockito/Testcontainers (optional) | Tests the repository without relying on a real model. |
 
-> **Mốc lifecycle:** Spring AI **2.1.0** đã đánh dấu `ChatMemory`, `MessageWindowChatMemory`, `ChatMemoryRepository`, `MessageChatMemoryAdvisor` và JDBC repository cũ là *deprecated*, dự kiến loại bỏ ở Spring AI 3.0.0. Ví dụ legacy JDBC trong bài phục vụ **capstone nâng cấp hệ đang dùng API đó**. Với ứng dụng mới cần giữ tool events/compaction và hướng dài hạn, cân nhắc **Session Memory + JDBC** ở mục 16. Đừng chọn hai kiến trúc cùng lúc cho cùng một nguồn history nếu chưa thiết kế rõ.
+> **Lifecycle milestone:** Spring AI **2.1.0** deprecated `ChatMemory`, `MessageWindowChatMemory`, `ChatMemoryRepository`, `MessageChatMemoryAdvisor`, and the legacy JDBC repository, slated for removal in Spring AI 3.0.0. The legacy JDBC examples in this lesson serve **capstones upgrading systems already using those APIs**. For new applications needing tool events/compaction and long-term direction, consider **Session Memory + JDBC** in Section 16. Do not run both architectures simultaneously against the same history source without an explicit design.
 
-## 4. Dựng PostgreSQL local với persistent volume
+## 4. Setting Up Local PostgreSQL with a Persistent Volume
 
-Có thể dùng một PostgreSQL sẵn có. Nếu dùng Docker Compose, tạo file cấu hình **trong dự án thực hành của bạn** theo ví dụ sau:
+You can use an existing PostgreSQL instance. If using Docker Compose, create a config file **in your practice project** following this example:
 
 ```yaml
-# compose.yaml — môi trường phát triển, không phải cấu hình production.
+# compose.yaml — development environment, not production configuration.
 services:
   postgres:
     image: postgres:16-alpine
@@ -132,9 +132,9 @@ volumes:
   chat_memory_pgdata:
 ```
 
-**Các giá trị `local_dev_only` chỉ là mật khẩu DEMO**. Không commit secret của môi trường thật; production dùng secrets manager, TLS, security groups và tài khoản DB ít quyền nhất. Port được bind về loopback để tránh vô tình mở PostgreSQL ra toàn mạng.
+**Values like `local_dev_only` are DEMO passwords only**. Never commit real environment secrets; production uses a secrets manager, TLS, security groups, and least-privilege DB accounts. The port is bound to loopback to avoid accidentally exposing PostgreSQL to the network.
 
-Khởi động DB:
+Start the DB:
 
 ```bash
 docker compose up -d postgres
@@ -142,31 +142,31 @@ docker compose ps
 docker compose exec postgres pg_isready -U chat_demo -d chat_memory_demo
 ```
 
-Truy vấn sau khi ứng dụng đã ghi:
+Query after the app has written data:
 
 ```bash
 docker compose exec postgres psql -U chat_demo -d chat_memory_demo
 ```
 
-Trong `psql`:
+Inside `psql`:
 
 ```sql
 SELECT COUNT(*) AS total_messages
 FROM spring_ai_chat_memory;
 ```
 
-**Không** dùng `docker compose down -v` hoặc `docker volume rm` giữa hai lượt kiểm thử, vì lệnh đó xóa volume dữ liệu. `docker compose down` thông thường vẫn giữ **named volume**; `docker compose up` có thể gắn lại volume đó. Dù vậy, volume Docker không thay backup production; muốn phục hồi sau xóa volume/disk failure cần cơ chế backup/restore riêng.
+**Do not** run `docker compose down -v` or `docker volume rm` between test runs, as those delete the data volume. Plain `docker compose down` preserves the **named volume**; `docker compose up` can reattach it. Even so, a Docker volume does not replace production backups; recovering from volume deletion or disk failure requires dedicated backup/restore mechanisms.
 
-### 4.1. Khi chạy app trong container khác
+### 4.1. When Running the App in Another Container
 
-`jdbc:postgresql://localhost:5432/chat_memory_demo` phù hợp khi ứng dụng chạy **trên host** và PostgreSQL dùng port mapping 127.0.0.1. Nếu cả ứng dụng và DB ở **hai service trong cùng Docker Compose network**, host JDBC nên là `postgres`, tức `jdbc:postgresql://postgres:5432/chat_memory_demo`. Đây là lỗi cấu hình kết nối phổ biến, dễ bị nhầm thành “JDBC memory không hoạt động”.
+`jdbc:postgresql://localhost:5432/chat_memory_demo` works when the app runs **on the host** and PostgreSQL binds port 127.0.0.1. If both app and DB are **services on the same Docker Compose network**, the JDBC host should be `postgres`, i.e. `jdbc:postgresql://postgres:5432/chat_memory_demo`. This is a common connection misconfiguration often mistaken for "JDBC memory not working".
 
-## 5. Chuyển dependencies sang JDBC repository
+## 5. Switching Dependencies to the JDBC Repository
 
-Một ứng dụng Spring AI hiện tại thường đã có `spring-ai-client-chat` và starter model provider. Bổ sung:
+An existing Spring AI application typically already has `spring-ai-client-chat` and a model provider starter. Add:
 
 ```xml
-<!-- Spring AI BOM quản lý version, không tự pin xung đột. -->
+<!-- Spring AI BOM manages versions, do not pin conflicting versions manually. -->
 <dependency>
     <groupId>org.springframework.ai</groupId>
     <artifactId>spring-ai-starter-model-chat-memory-repository-jdbc</artifactId>
@@ -178,26 +178,26 @@ Một ứng dụng Spring AI hiện tại thường đã có `spring-ai-client-c
     <scope>runtime</scope>
 </dependency>
 
-<!-- Nếu dự án chưa có web/controller: -->
+<!-- If the project does not have web/controller yet: -->
 <dependency>
     <groupId>org.springframework.boot</groupId>
     <artifactId>spring-boot-starter-web</artifactId>
 </dependency>
 
-<!-- Provider ví dụ; có thể thay bằng provider mà dự án đang dùng. -->
+<!-- Example provider; replace with the provider your project uses. -->
 <dependency>
     <groupId>org.springframework.ai</groupId>
     <artifactId>spring-ai-starter-model-openai</artifactId>
 </dependency>
 ```
 
-JDBC repository starter có phần hỗ trợ JDBC của Spring Boot; khi ứng dụng còn dùng database khác cho nghiệp vụ, **xem lại số lượng `DataSource` beans**. Nếu có hai DataSources, auto-configuration cần một `@Primary` đúng hoặc phải tạo repository thủ công với đúng `JdbcTemplate`. Không để memory vô tình ghi nhầm vào DB nghiệp vụ hoặc vào H2 test.
+The JDBC repository starter pulls in Spring Boot's JDBC support; if the app also uses another database for business logic, **check the number of `DataSource` beans**. With two DataSources, auto-configuration needs an accurate `@Primary` or manual repository creation using the right `JdbcTemplate`. Never let memory accidentally write into the business DB or test H2.
 
-**Lưu ý:** các đoạn XML ở đây chỉ là **phần `<dependencies>` bổ sung** của `pom.xml` hiện hữu, không phải POM hoàn chỉnh. Giữ BOM phiên bản Spring AI, Spring Boot và model starter tương thích với dự án; không copy một phiên bản milestone vào bản stable không kiểm tra.
+**Note:** these XML blocks are **additional `<dependencies>` entries** for an existing `pom.xml`, not a complete POM. Keep Spring AI, Spring Boot, and model starter BOM versions compatible with your project; do not copy a milestone version into a stable build unchecked.
 
-## 6. application-local.yml: cấu hình datasource và schema
+## 6. application-local.yml: Datasource and Schema Configuration
 
-Giả sử Spring Boot app chạy trên host:
+Assuming the Spring Boot app runs on the host:
 
 ```yaml
 # application-local.yml
@@ -222,20 +222,20 @@ spring:
             initialize-schema: always
 ```
 
-Cấu hình trên là **profile `local` và chỉ dành cho thực hành**. `initialize-schema: always` cho phép Spring AI chạy vendor-specific schema script trên PostgreSQL; mặc định property này là **`embedded`**, nên với PostgreSQL chưa có bảng thì ứng dụng có thể kết nối thành công nhưng lưu message thất bại vì không tồn tại `SPRING_AI_CHAT_MEMORY`. Cấu hình schema script mặc định là `classpath:org/springframework/ai/chat/memory/repository/jdbc/schema-@@platform@@.sql`, platform thường được nhận diện từ DB.
+This configuration is for the **`local` profile and practice only**. `initialize-schema: always` tells Spring AI to run the vendor-specific schema script on PostgreSQL; by default this property is **`embedded`**, so against an uninitialized PostgreSQL instance, the app may connect fine yet fail to save messages because `SPRING_AI_CHAT_MEMORY` does not exist. The default schema location is `classpath:org/springframework/ai/chat/memory/repository/jdbc/schema-@@platform@@.sql`, with platform typically detected from the DB.
 
 **Production:**
-- Dùng `initialize-schema: never` và quản lý schema với Flyway/Liquibase đã kiểm thử;
-- database migration chạy một lần, trong quy trình deploy có quyền phù hợp, thay vì mọi app instance tự chạy DDL;
-- secret phải lấy từ môi trường/vault; không chứa mật khẩu thực trong git;
-- bật TLS/SSL và giới hạn quyền DB theo chính sách;
-- không dùng profile local expose debug endpoint ra Internet.
+- Use `initialize-schema: never` and manage schemas with tested Flyway/Liquibase migrations;
+- run database migrations once in a deployment step with proper privileges, rather than every app instance executing DDL;
+- pull secrets from environment/vault; never store real passwords in git;
+- enable TLS/SSL and restrict DB privileges per policy;
+- never use the local profile or expose debug endpoints to the Internet.
 
-### 6.1. Hạn chế schema và DB dialect
+### 6.1. Schema Limitations and DB Dialects
 
-Spring AI 2.x dùng bảng `SPRING_AI_CHAT_MEMORY`, trong đó `sequence_id` quyết định thứ tự message trong conversation, còn `timestamp` ghi thời điểm message được tạo và được đưa vào metadata khi đọc lại. Khi database đang có **schema từ Spring AI 1.x**, không được chỉ bật `initialize-schema: always` rồi cho rằng schema tự nâng cấp: **phải migration cột `sequence_id` và index tương ứng**.
+Spring AI 2.x uses the `SPRING_AI_CHAT_MEMORY` table, where `sequence_id` determines message ordering within a conversation, and `timestamp` records creation time and is populated into metadata on readback. When a database already holds a **Spring AI 1.x schema**, do not merely turn on `initialize-schema: always` and assume automatic upgrades: **you must migrate the `sequence_id` column and corresponding index**.
 
-Nếu tự build repository thay vì auto-configuration:
+If building the repository manually instead of via auto-configuration:
 
 ```java
 ChatMemoryRepository jdbcRepository =
@@ -245,11 +245,11 @@ ChatMemoryRepository jdbcRepository =
                 .build();
 ```
 
-Đây là **phương án thay thế**, không nên đăng ký đồng thời với repository do starter auto-create nếu không kiểm soát `@Bean` và dependency injection. Mục 7 dùng auto-configuration để giảm code.
+This is an **alternative approach** and must not be registered alongside the starter's auto-created repository without explicitly managing `@Bean` and dependency injection. Section 7 uses auto-configuration to minimize boilerplate.
 
-## 7. Wiring ChatMemory và ChatClient với repository JDBC
+## 7. Wiring ChatMemory and ChatClient with the JDBC Repository
 
-### 7.1. Cấu hình bean Spring Boot
+### 7.1. Spring Boot Bean Configuration
 
 ```java
 package demo.memory;
@@ -278,9 +278,9 @@ public class ChatConfiguration {
     ChatClient chatClient(ChatModel model, ChatMemory memory) {
         return ChatClient.builder(model)
                 .defaultSystem("""
-                        Bạn là trợ giảng Java.
-                        Chỉ sử dụng thông tin từ ngữ cảnh được cấp;
-                        khi chưa rõ, hãy nói chưa rõ.
+                        You are a Java teaching assistant.
+                        Use only information from the provided context;
+                        when unclear, say it is unclear.
                         """)
                 .defaultAdvisors(
                         MessageChatMemoryAdvisor.builder(memory).build())
@@ -289,14 +289,14 @@ public class ChatConfiguration {
 }
 ```
 
-Tại đây `ChatMemoryRepository` do JDBC starter auto-configure từ `DataSource`, **không còn `new InMemoryChatMemoryRepository()`**. `maxMessages(12)` giới hạn theo **số message**, không phải số lượt hay số token. `ChatClient` dùng một Advisor mặc định; caller vẫn phải truyền `conversationId` trên mọi request. Nếu ứng dụng có nhiều bean `ChatMemory` hoặc `ChatClient`, phải kiểm xem endpoint dùng đúng bean — không cho builder khác bỏ sót Advisor.
+Here, `ChatMemoryRepository` is auto-configured by the JDBC starter from `DataSource` — **no more `new InMemoryChatMemoryRepository()`**. `maxMessages(12)` bounds **message count**, not turn count or token count. `ChatClient` configures a default Advisor; callers must still pass `conversationId` on every request. If the application has multiple `ChatMemory` or `ChatClient` beans, verify endpoints inject the right bean — do not let another builder omit the Advisor.
 
-### 7.2. Kiểm tra repository implementation
+### 7.2. Verifying the Repository Implementation
 
-Một kiểm tra startup trong môi trường local có thể là:
+A startup check in the local environment can look like:
 
 ```java
-// Thêm trong @Configuration với các import tương ứng.
+// Add inside @Configuration with the corresponding imports.
 @Bean
 @Profile("local")
 ApplicationRunner verifyRepositoryType(ChatMemoryRepository repository) {
@@ -311,12 +311,12 @@ ApplicationRunner verifyRepositoryType(ChatMemoryRepository repository) {
 }
 ```
 
-Import `ApplicationRunner`, `@Profile`, `@Bean` và `JdbcChatMemoryRepository` từ package đúng phiên bản (ví dụ `org.springframework.ai.chat.memory.repository.jdbc.JdbcChatMemoryRepository`). Nếu có proxy/decorator, `instanceof` có thể không đủ; test hành vi **đọc bằng repository instance mới** ở mục 12 đáng tin hơn. Không log JDBC URL kèm mật khẩu hoặc raw messages.
+Import `ApplicationRunner`, `@Profile`, `@Bean`, and `JdbcChatMemoryRepository` from the right version's package (e.g., `org.springframework.ai.chat.memory.repository.jdbc.JdbcChatMemoryRepository`). If proxies/decorators are present, `instanceof` may not suffice; behavioral tests **reading via a fresh repository instance** in Section 12 are more reliable. Never log JDBC URLs containing passwords or raw messages.
 
-### 7.3. Tùy chọn manual bean cho nhiều DataSource
+### 7.3. Manual Bean Option for Multiple DataSources
 
 ```java
-// Phương án thay thế auto-config nếu ứng dụng có nhiều DataSources.
+// Alternative to auto-config if the application has multiple DataSources.
 @Bean
 ChatMemoryRepository jdbcMemoryRepository(
         @Qualifier("chatMemoryJdbcTemplate") JdbcTemplate template) {
@@ -327,11 +327,11 @@ ChatMemoryRepository jdbcMemoryRepository(
 }
 ```
 
-`chatMemoryJdbcTemplate` phải do ứng dụng cấu hình trỏ vào DB memory. Đừng tạo bean manual song song với bean auto-config và để dependency injection chọn tùy ý. Khi tự dựng repository, cần xử lý schema initialization riêng. Trong demo một DataSource, **ưu tiên cách auto-config ở mục 7.1**.
+`chatMemoryJdbcTemplate` must be configured by the application to point to the memory DB. Never register a manual bean alongside an auto-configured bean and let dependency injection pick arbitrarily. When building the repository manually, handle schema initialization separately. In a single-DataSource demo, **prefer the auto-config approach in Section 7.1**.
 
-## 8. API chatbot local với conversation ID ổn định
+## 8. Local Chatbot API with a Stable Conversation ID
 
-Một endpoint chạy **chỉ profile local** đủ để kiểm hai lượt qua restart. Code dưới đây **không có authentication/authorization**; không deploy nguyên xi lên production.
+An endpoint running **only under the local profile** is sufficient to test two turns across a restart. The code below has **no authentication/authorization**; do not deploy it as-is to production.
 
 ```java
 package demo.memory;
@@ -390,9 +390,9 @@ public class LocalChatController {
 }
 ```
 
-**Lưu ý:** `UUID.fromString` chỉ kiểm **định dạng**; ai biết ID không đồng nghĩa được quyền đọc history. Production phải lấy user/tenant từ authentication, kiểm owner, hạn mức, requestId/idempotency và quyền trước khi gọi `ChatClient`. Controller inject bean `ChatClient`; không gọi `ChatClient.create(model)` trong mỗi request, vì sẽ bỏ mặc định Memory Advisor.
+**Note:** `UUID.fromString` only validates **format**; knowing an ID does not grant permission to read history. Production must extract user/tenant from authentication, verify owner, quotas, requestId/idempotency, and permissions before calling `ChatClient`. The controller injects the `ChatClient` bean; never call `ChatClient.create(model)` per request, as that drops the default Memory Advisor.
 
-### 8.1. Luồng an toàn ở API thật
+### 8.1. Secure Flow in a Real API
 
 ```text
 POST /api/conversations/{conversationId}/messages
@@ -405,74 +405,74 @@ POST /api/conversations/{conversationId}/messages
  -> return permitted response fields
 ```
 
-Đây là **pseudocode ứng dụng**, không phải endpoint/framework API được Spring AI cung cấp. `conversationId` xác định hội thoại, không thay thế `requestId`.
+This is **application pseudocode**, not an endpoint/framework API provided by Spring AI. `conversationId` identifies the conversation, not `requestId`.
 
-## 9. Nghiệm thu bằng hai lần chạy JVM thật sự
+## 9. Acceptance Verification Across Two Real JVM Runs
 
-**Mục tiêu:** JVM-A dừng hoàn toàn; JVM-B khởi động lại, dùng **cùng DB/volume và cùng conversation ID**, đọc được message của JVM-A. Đừng dùng việc tạo lại một bean trong cùng JVM làm bằng chứng restart.
+**Objective:** JVM-A stops completely; JVM-B starts fresh, using **the same DB/volume and the same conversation ID**, and reads back JVM-A's messages. Never treat recreating a bean inside the same JVM as restart proof.
 
-### 9.1. Chạy lần thứ nhất và ghi lại PID
+### 9.1. First Run and Recording the PID
 
-Đảm bảo PostgreSQL sẵn sàng:
+Ensure PostgreSQL is ready:
 
 ```bash
 docker compose up -d postgres
 docker compose ps
 ```
 
-Chạy ứng dụng theo profile local:
+Run the application with the local profile:
 
 ```bash
 ./mvnw spring-boot:run -Dspring-boot.run.profiles=local
 ```
 
-Với Windows PowerShell, dùng `.\mvnw.cmd` thay vì `./mvnw`. Provider thật cần `OPENAI_API_KEY`; kiểm chứng JDBC thuần ở mục 12 không cần LLM hay API key. Ghi **PID-A** hoặc container ID của ứng dụng.
+On Windows PowerShell, use `.\mvnw.cmd` instead of `./mvnw`. A real provider requires `OPENAI_API_KEY`; pure JDBC verification in Section 12 requires neither an LLM nor an API key. Record **PID-A** or the application's container ID.
 
-Chọn hai UUID thử nghiệm:
+Pick two test UUIDs:
 
 ```text
 C1 = 11111111-1111-4111-8111-111111111111
 C2 = 22222222-2222-4222-8222-222222222222
 ```
 
-Hai ID này chỉ dành cho local, **không phải token cấp quyền**.
+These two IDs are for local testing only, **not authorization tokens**.
 
-### 9.2. Gửi hai lượt C1 trước restart
+### 9.2. Send Two Turns for C1 Before Restart
 
-Ví dụ Bash/curl:
+Bash/curl example:
 
 ```bash
 curl --fail-with-body -X POST "http://127.0.0.1:8080/demo/chat" \
   -H "Content-Type: application/json" \
-  -d '{"conversationId":"11111111-1111-4111-8111-111111111111","question":"Mã dự án thử nghiệm của tôi là ORBIT-26. Hãy xác nhận."}'
+  -d '{"conversationId":"11111111-1111-4111-8111-111111111111","question":"My test project code is ORBIT-26. Please confirm."}'
 
 curl --fail-with-body -X POST "http://127.0.0.1:8080/demo/chat" \
   -H "Content-Type: application/json" \
-  -d '{"conversationId":"11111111-1111-4111-8111-111111111111","question":"Tôi đã nói mã dự án nào?"}'
+  -d '{"conversationId":"11111111-1111-4111-8111-111111111111","question":"What project code did I mention?"}'
 ```
 
-PowerShell tương đương cho một lượt:
+PowerShell equivalent for one turn:
 
 ```powershell
 $body = @{
   conversationId = '11111111-1111-4111-8111-111111111111'
-  question = 'Mã dự án thử nghiệm của tôi là ORBIT-26.'
+  question = 'My test project code is ORBIT-26.'
 } | ConvertTo-Json
 
 Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:8080/demo/chat' -ContentType 'application/json' -Body $body
 ```
 
-Nếu model không nhắc chính xác `ORBIT-26` thì **chưa đủ kết luận** JDBC bị lỗi; phải kiểm history thực được lưu.
+If the model fails to cite `ORBIT-26` verbatim, that **is not enough to conclude** JDBC failed; inspect the actual stored history.
 
-### 9.3. Kiểm dữ liệu DB trước restart
+### 9.3. Inspect DB Data Before Restart
 
-Kết nối:
+Connect:
 
 ```bash
 docker compose exec postgres psql -U chat_demo -d chat_memory_demo
 ```
 
-Truy vấn **chỉ metadata**:
+Query **metadata only**:
 
 ```sql
 SELECT conversation_id,
@@ -489,9 +489,9 @@ WHERE conversation_id = '11111111-1111-4111-8111-111111111111'
 ORDER BY sequence_id;
 ```
 
-Hai lượt bình thường không có tool thường lưu **4 message** (USER/ASSISTANT theo cặp), trong phạm vi `maxMessages(12)`. Nhưng con số có thể khác khi model lỗi, guardrail từ chối, stream bị hủy hay có policy khác. Thứ tự `sequence_id` là bằng chứng bổ sung mà `COUNT(*)` không có.
+Two normal turns without tools typically store **4 messages** (USER/ASSISTANT pairs), within `maxMessages(12)`. However, the count can differ on model errors, guardrail refusals, canceled streams, or different policies. `sequence_id` ordering is additional evidence that `COUNT(*)` alone lacks.
 
-Với **fixture giả** duy nhất của bài tập, có thể đếm marker mà không in raw content:
+For this **synthetic test fixture** only, you can count the marker without printing raw content:
 
 ```sql
 SELECT COUNT(*) AS marker_rows
@@ -500,52 +500,52 @@ WHERE conversation_id = '11111111-1111-4111-8111-111111111111'
   AND content LIKE '%ORBIT-26%';
 ```
 
-`content` có thể chứa serialized message; substring chỉ là sanity check cho dữ liệu demo. **Không** dùng query này để dò dữ liệu người dùng thật hoặc dump message vào log production.
+`content` may contain serialized messages; substring matching is only a sanity check for demo data. **Never** run this query to inspect real user data or dump messages into production logs.
 
-### 9.4. Dừng Spring Boot, giữ nguyên PostgreSQL
+### 9.4. Stop Spring Boot, Keep PostgreSQL Running
 
-1. Dừng ứng dụng bằng Ctrl+C/stop service và xác nhận HTTP `127.0.0.1:8080` không còn trả response.
-2. Xác nhận **PID-A đã kết thúc**; không chỉ reload trang web.
-3. `docker compose ps` phải cho thấy DB vẫn chạy.
-4. Có thể truy vấn PostgreSQL lần nữa **khi ứng dụng đã tắt**: dữ liệu vẫn ở DB.
-5. **Không dùng `docker compose down -v`**; nó xóa named volume. Đừng xóa database/table hoặc thay `spring.datasource.url` giữa hai lượt.
+1. Stop the application via Ctrl+C/stop service and confirm HTTP `127.0.0.1:8080` stops responding.
+2. Confirm **PID-A has terminated**; do not just reload the web page.
+3. `docker compose ps` must show the DB is still running.
+4. Query PostgreSQL again **while the app is stopped**: data remains in the DB.
+5. **Do not run `docker compose down -v`**; it deletes the named volume. Do not drop the database/table or change `spring.datasource.url` between runs.
 
-### 9.5. Khởi động JVM-B và gửi lại đúng C1
+### 9.5. Start JVM-B and Resend the Exact Same C1
 
 ```bash
 ./mvnw spring-boot:run -Dspring-boot.run.profiles=local
 
 curl --fail-with-body -X POST "http://127.0.0.1:8080/demo/chat" \
   -H "Content-Type: application/json" \
-  -d '{"conversationId":"11111111-1111-4111-8111-111111111111","question":"Sau khi restart, tôi đã nói mã dự án nào?"}'
+  -d '{"conversationId":"11111111-1111-4111-8111-111111111111","question":"After restarting, what project code did I mention?"}'
 ```
 
-Ghi **PID-B khác PID-A**. Chạy lại `SELECT`; dữ liệu cũ còn và có thêm message của lượt mới. Nếu đáp án model chính xác, đây là **tín hiệu bổ trợ**, không thay thế bằng chứng repository/typed history.
+Record **PID-B distinct from PID-A**. Re-run the `SELECT`; old data remains and the new turn's messages are added. An accurate model answer is **supporting signal**, not a replacement for repository/typed-history proof.
 
-Sau đó gửi request bằng ID **C2**:
+Then send a request with ID **C2**:
 
 ```bash
 curl --fail-with-body -X POST "http://127.0.0.1:8080/demo/chat" \
   -H "Content-Type: application/json" \
-  -d '{"conversationId":"22222222-2222-4222-8222-222222222222","question":"Tôi là một cuộc hội thoại khác."}'
+  -d '{"conversationId":"22222222-2222-4222-8222-222222222222","question":"I am a different conversation."}'
 ```
 
-C2 phải có history riêng, **không mang marker `ORBIT-26` từ C1**. Kiểm bằng repository/Prompt trong test; một API production còn phải **từ chối** khi user B cố dùng ID của user A.
+C2 must have its own history, **never carrying the `ORBIT-26` marker from C1**. Verify via repository/Prompt in tests; a production API must also **reject** attempts by user B to use user A's ID.
 
-### 9.6. Biên bản bằng chứng
+### 9.6. Evidence Record
 
-| Mốc | Process | ID | Database | Kỳ vọng |
+| Milestone | Process | ID | Database | Expectation |
 | --- | --- | --- | --- | --- |
-| Trước restart | PID-A | C1 | PostgreSQL volume V1 | Có history U1/A1/U2/A2 theo policy. |
-| Sau khi dừng app | Không có JVM app | C1 | V1 vẫn hoạt động | SQL vẫn đọc được rows. |
-| Sau restart | PID-B ≠ PID-A | **C1 cũ** | **V1 cũ** | History trước restart còn; lưu lượt sau bình thường. |
-| Isolation | PID-B | C2 | V1 | Không có dữ liệu C1 trong C2. |
+| Before restart | PID-A | C1 | PostgreSQL volume V1 | Contains U1/A1/U2/A2 history per policy. |
+| While app stopped | No app JVM | C1 | V1 still running | SQL still reads rows. |
+| After restart | PID-B ≠ PID-A | **Same old C1** | **Same old V1** | Pre-restart history intact; new turn saves normally. |
+| Isolation | PID-B | C2 | V1 | No C1 data inside C2. |
 
-**Điều kiện bắt buộc:** cùng DB, cùng schema, cùng ID, **process mới**. Nếu chỉ tạo một `ChatMemory` bean mới trong cùng process, test đó chưa đủ mạnh.
+**Mandatory condition:** same DB, same schema, same ID, **new process**. Merely instantiating a new `ChatMemory` bean inside the same process is not strong enough.
 
-## 10. Xác nhận đúng typed Message và prompt, không chỉ đếm rows
+## 10. Verifying Typed Messages and Prompts, Not Just Row Counts
 
-Spring AI đưa **typed Message** vào prompt, không phải một chuỗi được nối tùy ý. Một helper test đọc qua `ChatMemoryRepository`:
+Spring AI injects **typed Messages** into the prompt, not an arbitrarily concatenated string. A test helper reading via `ChatMemoryRepository`:
 
 ```java
 import java.util.List;
@@ -567,14 +567,14 @@ static boolean hasPriorUserMarker(
 }
 ```
 
-Khi đã ghi `C1` vào DB, tạo **repository instance mới** hoặc chạy **JVM thứ hai** trỏ cùng `DataSource` rồi assert helper trả `true` với marker `ORBIT-26`. Kiểm thêm:
-- USER/ASSISTANT có **đúng role**.
-- Message được đọc từ cũ đến mới (`sequence_id`).
-- Memory window giữ đúng turn-boundary/policy.
-- C2 không có marker thuộc C1.
-- Nếu có timestamp metadata, giá trị tạo gốc không bị thay vô cớ sau restart.
+Once `C1` is written to the DB, create a **new repository instance** or run a **second JVM** pointing at the same `DataSource` and assert the helper returns `true` for marker `ORBIT-26`. Also verify:
+- USER/ASSISTANT have the **exact roles**.
+- Messages are read oldest-to-newest (`sequence_id`).
+- Memory window preserves turn boundaries/policies.
+- C2 has no markers from C1.
+- If timestamp metadata exists, the original creation time is not arbitrarily overwritten after restart.
 
-### 10.1. Timestamp từ JdbcChatMemoryRepository
+### 10.1. Timestamp from JdbcChatMemoryRepository
 
 ```java
 import java.time.Instant;
@@ -584,16 +584,16 @@ for (Message m : chatMemory.get(conversationId)) {
     Instant createdAt = (Instant) m.getMetadata()
             .get(JdbcChatMemoryRepository.CONVERSATION_TS);
 
-    // Trong unit/integration test: assertNotNull(createdAt).
-    // Không in m.getText() trong log production.
+    // In unit/integration tests: assertNotNull(createdAt).
+    // Never print m.getText() in production logs.
 }
 ```
 
-`CONVERSATION_TS` tương ứng thời gian message **được tạo**, không phải thời gian JVM-B restart. Nếu dữ liệu 1.x được nâng cấp, metadata/timestamp và việc so sánh `Message.equals` có thể khác so với object mới khởi tạo.
+`CONVERSATION_TS` corresponds to when the message **was created**, not when JVM-B restarted. If 1.x data was upgraded, metadata/timestamps and `Message.equals` comparisons may differ from newly instantiated objects.
 
-### 10.2. Capture prompt bằng fake model
+### 10.2. Capturing the Prompt with a Fake Model
 
-Một phép kiểm riêng nhằm chứng minh Advisor đã **nạp history vào prompt**, thay vì model tự đoán:
+A separate check to prove the Advisor **loaded history into the prompt**, rather than the model guessing:
 
 ```java
 ArgumentCaptor<Prompt> captured = ArgumentCaptor.forClass(Prompt.class);
@@ -607,13 +607,13 @@ boolean hasOldMarker = captured.getValue().getInstructions()
 assertTrue(hasOldMarker);
 ```
 
-Đoạn assertion này thuộc **fixture JUnit có `fakeModel`** và imports Mockito/JUnit. Nó chứng minh prompt có user message cũ; **không thay thế test restart process** ở mục 9.
+This assertion snippet belongs in a **JUnit fixture with `fakeModel`** and Mockito/JUnit imports. It proves the prompt contains the old user message; it **does not replace the process restart test** in Section 9.
 
-## 11. Đảm bảo cửa sổ message và thứ tự không đổi sau JDBC
+## 11. Ensuring Window and Ordering Remain Unchanged After JDBC
 
-`MessageWindowChatMemory` không phải một append-only history store. Khi `add`, nó lấy snapshot, thêm messages, thực hiện eviction rồi gọi `ChatMemoryRepository.saveAll`. Phương thức `saveAll` **thay thế toàn bộ snapshot của conversation ID**, không append hai message mới vào một transaction log.
+`MessageWindowChatMemory` is not an append-only history store. On `add`, it fetches the snapshot, appends messages, runs eviction, and calls `ChatMemoryRepository.saveAll`. `saveAll` **replaces the entire snapshot for the conversation ID**, rather than appending two new messages to a transaction log.
 
-### 11.1. Test window không phụ thuộc model
+### 11.1. Model-Independent Window Test
 
 ```java
 ChatMemory memory = MessageWindowChatMemory.builder()
@@ -646,32 +646,32 @@ assertFalse(after.stream()
         .anyMatch(m -> "T1-U".equals(m.getText())));
 ```
 
-Đây là snippet dành cho test Java có imports `List`, `UUID`, `UserMessage`, `AssistantMessage`, `Message`, `ChatMemory` và JUnit. Sau eviction, **T1 có thể biến mất khỏi snapshot JDBC**; nếu business yêu cầu lịch sử đầy đủ để audit, phải lưu một raw history riêng hoặc dùng Session Memory event log với retention phù hợp.
+This snippet is for a Java test importing `List`, `UUID`, `UserMessage`, `AssistantMessage`, `Message`, `ChatMemory`, and JUnit. After eviction, **T1 may disappear from the JDBC snapshot**; if business needs full history for auditing, store raw history separately or use Session Memory event logs with proper retention.
 
-### 11.2. Nguy cơ truncate turn
+### 11.2. Risk of Turn Truncation
 
-Khi `maxMessages` thấp hơn độ dài một lượt (ví dụ tool loop lớn), eviction không nên để một `ToolResponseMessage` bị “mồ côi”. Implementation Spring AI 2.x cắt theo **turn boundary**, nên số message thực lưu có thể **nhỏ hơn** giới hạn đặt ra. Đừng assert luôn đúng `maxMessages` sau mỗi lần `add`; hãy assert các role/turn hợp lệ.
+When `maxMessages` is smaller than a single turn's length (e.g., a large tool loop), eviction should not leave an "orphaned" `ToolResponseMessage`. Spring AI 2.x trims at **turn boundaries**, so the actual stored count can be **fewer** than the configured limit. Never assert exact `maxMessages` after every `add`; assert valid roles/turns instead.
 
-### 11.3. SystemMessage và nội dung được lưu
+### 11.3. SystemMessage and Stored Content
 
-Theo Spring AI Chat Memory, `MessageWindowChatMemory` giữ `SystemMessage` theo rule và khi xuất hiện chỉ dẫn hệ thống mới có thể loại chỉ dẫn cũ. Tuy nhiên trong ứng dụng ở mục 7, `defaultSystem(...)` trên ChatClient là policy **cấu hình ứng dụng**, không nên suy mọi system prompt đều được lưu trong JDBC memory. Test cần phân biệt system policy hiện hành với message lịch sử được `ChatMemory` quản lý.
+Per Spring AI Chat Memory, `MessageWindowChatMemory` preserves `SystemMessage` by rule and evicts older system instructions when a new one arrives. However, in Section 7's app, `defaultSystem(...)` on ChatClient is an **application configuration** policy; do not assume every system prompt is persisted in JDBC memory. Tests must distinguish active system policies from history messages managed by `ChatMemory`.
 
-### 11.4. Khi nào `ChatMemory.get` khác bản ghi raw DB?
+### 11.4. When Does `ChatMemory.get` Differ from Raw DB Records?
 
-`ChatMemory.get(id)` trả window hiện được quản lý. `JdbcChatMemoryRepository.findByConversationId(id)` trả snapshot đã lưu theo ID; trong thiết kế `MessageWindowChatMemory` thông thường, hai tập này gần tương ứng, nhưng có thể khác nếu:
-- ứng dụng dùng cache/decorator hay summary;
-- có ghi bằng repository trực tiếp ngoài ChatMemory;
-- một request đang chạy song song với writer;
-- code custom đặt policy khác;
-- migration schema/serializer chưa tương thích.
+`ChatMemory.get(id)` returns the currently managed window. `JdbcChatMemoryRepository.findByConversationId(id)` returns the stored snapshot for that ID; in standard `MessageWindowChatMemory` designs, the two nearly match, but can diverge if:
+- the application uses a cache/decorator or summarization;
+- direct repository writes occur outside ChatMemory;
+- another request runs concurrently with a writer;
+- custom code sets a different policy;
+- schema/serializer migrations are incompatible.
 
-Vì vậy test nên so *vai trò, thứ tự và marker quan trọng* thay vì so serialized JSON text như một định dạng bất biến.
+Therefore, tests should compare *roles, ordering, and key markers* rather than comparing serialized JSON text as an immutable format.
 
-## 12. Integration test JDBC bằng Testcontainers, không cần LLM
+## 12. JDBC Integration Tests with Testcontainers, Without an LLM
 
-Test ở mục 9 là **process restart thật**. Trước khi chạy bài đó, có thể dùng Testcontainers để bắt lỗi schema, serialize và readback trong CI mà không cần model provider.
+Section 9 tests a **real process restart**. Prior to running that, use Testcontainers to catch schema, serialization, and readback bugs in CI without a model provider.
 
-### 12.1. Dependencies test
+### 12.1. Test Dependencies
 
 ```xml
 <dependency>
@@ -693,9 +693,9 @@ Test ở mục 9 là **process restart thật**. Trước khi chạy bài đó, 
 </dependency>
 ```
 
-Các artifact/test dependencies phải được BOM tương ứng quản lý. Testcontainers cần runtime Docker được phép chạy trong môi trường test, nhưng **bài viết này không chạy Docker hay Maven**; người học thực hành ở workspace riêng.
+Artifacts/test dependencies must be managed by the appropriate BOM. Testcontainers requires a working Docker runtime in the test environment, though **this lesson does not execute Docker or Maven**; learners practice in their own workspace.
 
-### 12.2. JUnit 5: hai repository instance, một PostgreSQL
+### 12.2. JUnit 5: Two Repository Instances, One PostgreSQL
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -762,9 +762,9 @@ class JdbcRepositoryRecoveryIntegrationTest {
         ChatMemoryRepository writer = freshJdbcRepository();
         writer.saveAll(id, List.of(
                 new UserMessage("ORBIT-26"),
-                new AssistantMessage("Đã ghi nhận.")));
+                new AssistantMessage("Noted.")));
 
-        // Không dùng lại object repository writer.
+        // Do not reuse the writer repository object.
         ChatMemoryRepository reader = freshJdbcRepository();
         List<Message> restored = reader.findByConversationId(id);
 
@@ -774,7 +774,7 @@ class JdbcRepositoryRecoveryIntegrationTest {
         assertEquals("ORBIT-26", restored.get(0).getText());
         assertEquals(MessageType.ASSISTANT,
                 restored.get(1).getMessageType());
-        assertEquals("Đã ghi nhận.", restored.get(1).getText());
+        assertEquals("Noted.", restored.get(1).getText());
 
         String differentId = UUID.randomUUID().toString();
         assertTrue(reader.findByConversationId(differentId).isEmpty());
@@ -782,24 +782,24 @@ class JdbcRepositoryRecoveryIntegrationTest {
 }
 ```
 
-**Về packages/imports:** Spring AI 2.1 có các package khác nhau trong phần JDBC tùy artifact; hãy dùng IDE/Javadoc để chọn đúng class `JdbcChatMemoryRepository` và `PostgresChatMemoryRepositoryDialect` theo dependency hiện tại. Mẫu tích hợp thể hiện luồng **JDBC datasource → schema → writer → fresh reader**, không đòi một `ChatModel` bean. Nếu dự án dùng auto-config, có thể thay `freshJdbcRepository()` bằng application context/slice thích hợp; không cố dùng `@SpringBootTest` toàn bộ rồi vô tình tạo provider client cần API key.
+**Regarding packages/imports:** Spring AI 2.1 has different JDBC packages depending on the artifact; use your IDE/Javadoc to select the right `JdbcChatMemoryRepository` and `PostgresChatMemoryRepositoryDialect` classes for your dependency. This integration pattern tests the **JDBC datasource → schema → writer → fresh reader** flow without requiring a `ChatModel` bean. If the project uses auto-config, replace `freshJdbcRepository()` with an appropriate application context/slice; avoid pulling in a full `@SpringBootTest` that accidentally creates a provider client requiring an API key.
 
-**Quan trọng:** bài test trên chứng minh **persistence qua một object mới trong cùng process**, **chưa chứng minh restart JVM**. Bài nghiệm thu mục 9 vẫn phải chạy vì nó bắt được lỗi profile/DB URL/volume/bean wiring chỉ xuất hiện giữa hai lần khởi động.
+**Important:** the test above proves **persistence via a new object in the same process**, **not JVM restart**. The acceptance check in Section 9 must still be run because it catches profile/DB URL/volume/bean-wiring bugs that only surface across two startups.
 
-### 12.3. Kiểm test thất bại có chủ đích
+### 12.3. Intentional Failure Testing
 
-Trước khi tin kết quả PASS, thử các lỗi có kiểm soát:
-- Trỏ `dataSource` vào DB trống **chưa có schema**: thao tác `saveAll` phải báo lỗi, không giả vờ ghi vào RAM.
-- Khởi tạo reader với **database khác**: `findByConversationId(id)` phải rỗng. Điều này cho biết test thực sự phụ thuộc DB.
-- Giảm permission tài khoản chỉ còn SELECT: write phải thất bại, không báo “đã lưu”.
-- Dùng ID C2 khác: không có marker C1.
-- Gọi `deleteByConversationId(C1)` rồi đọc lại: message bị xóa khỏi repository chuẩn.
+Before trusting a PASS result, test controlled failures:
+- Point `dataSource` to an empty DB **without a schema**: `saveAll` must throw an error, not pretend to save to RAM.
+- Initialize a reader against a **different database**: `findByConversationId(id)` must be empty. This proves the test truly depends on the DB.
+- Restrict account privileges to SELECT-only: writes must fail, not report "saved".
+- Use a different ID C2: no C1 markers.
+- Call `deleteByConversationId(C1)` and read back: messages are gone from the canonical repository.
 
-Các lỗi này chạy trên **database test cô lập**, không thay đổi schema dữ liệu thật.
+Run these failure tests against an **isolated test database**, never altering real production schemas.
 
-### 12.4. Thử “restart” tự động bằng hai tiến trình
+### 12.4. Automating "Restart" with Two Processes
 
-Để có test E2E tự động **thật sự**, cần chạy ứng dụng hai lần dưới một process supervisor/test harness:
+For a **true** automated E2E test, run the application twice under a process supervisor/test harness:
 
 ```text
 start PostgreSQL container + persistent test volume
@@ -816,31 +816,31 @@ stop app-process-B
 cleanup only TEST data/volumes at the end
 ```
 
-Đây là **test plan**, không phải file script có sẵn. Với CI, dùng fixtures và app ports riêng, health/readiness probe thực, timeout có giới hạn, record process/container IDs. Nếu model provider fake được cung cấp ở test profile, test E2E không bị token quota/network bên ngoài làm nhiễu.
+This is a **test plan**, not a ready-made script file. For CI, use dedicated fixtures and app ports, real health/readiness probes, bounded timeouts, and record process/container IDs. If a fake model provider is wired in a test profile, E2E tests will not be disrupted by external token quotas or network flakiness.
 
-## 13. Mang dữ liệu InMemory cũ sang JDBC: không có phép màu
+## 13. Moving Legacy InMemory Data to JDBC: No Magic Wand
 
-Thay `InMemoryChatMemoryRepository` bằng `JdbcChatMemoryRepository` **không tự di chuyển những object đang trong heap**. Nếu JVM cũ đã tắt và không có backup/history khác, những messages chỉ tồn tại trong RAM **không thể được khôi phục**. Cần ra quyết định rõ:
+Replacing `InMemoryChatMemoryRepository` with `JdbcChatMemoryRepository` **does not automatically migrate objects living in the heap**. If the old JVM has already shut down without backups or another history source, messages that only lived in RAM **cannot be recovered**. Make an explicit decision:
 
-| Trường hợp | Chiến lược |
+| Case | Strategy |
 | --- | --- |
-| Chatbot demo chưa có dữ liệu cần giữ | Chuyển backend, chấp nhận conversation cũ bắt đầu lại. |
-| Có business history riêng trong DB/log | Backfill từ nguồn đó, chuyển schema/role đúng. |
-| In-memory process cũ vẫn chạy | Tạm dừng traffic, copy snapshots từng ID sang JDBC trước khi tắt. |
-| Hệ nhiều instances giữ RAM rời rạc | Cần quét/copy từ **từng instance** còn sống, giải quyết ID collision và race; có thể không có snapshot toàn cục. |
-| Có dữ liệu nhạy cảm | Áp dụng consent/retention/authorization, không âm thầm copy mọi ID. |
+| Demo chatbot with no data worth keeping | Switch backend and accept old conversations starting fresh. |
+| Separate business history exists in DB/logs | Backfill from that source, mapping schema/roles properly. |
+| Old in-memory process is still running | Pause traffic, copy snapshots per ID to JDBC before shutdown. |
+| Multi-instance system with fragmented RAM | Must scan/copy from **each live instance**, resolving ID collisions and races; a global snapshot may not exist. |
+| Sensitive data present | Enforce consent/retention/authorization; never silently copy every ID. |
 
-### 13.1. Backfill khi nguồn RAM còn sống
+### 13.1. Backfilling While the RAM Source Is Still Alive
 
-Ví dụ mã **chỉ chạy trong migration job có bảo vệ**, sau khi đã chặn writers vào repository RAM:
+Example code **to run only in a protected migration job**, after writers to the RAM repository have been blocked:
 
 ```java
 ChatMemoryRepository sourceRam = existingInMemoryRepository;
 ChatMemoryRepository targetJdbc = preparedJdbcRepository;
 
 for (String id : sourceRam.findConversationIds()) {
-    // 1. Kiểm chủ sở hữu/quyền, chính sách retention và namespace.
-    // 2. Chặn các write cùng id trong toàn bộ thời gian snapshot.
+    // 1. Check ownership/permissions, retention policy, and namespace.
+    // 2. Block writes to the same id throughout the snapshot duration.
     List<Message> sourceMessages =
             sourceRam.findByConversationId(id);
 
@@ -850,61 +850,61 @@ for (String id : sourceRam.findConversationIds()) {
 
     List<Message> restored = targetJdbc.findByConversationId(id);
 
-    // 3. So số lượng/role/text/sequence được backend hỗ trợ;
-    // 4. Báo thiếu tool messages/metadata không thể lưu.
-    // 5. Audit kết quả bằng requestId/opaque ID, không in raw content.
+    // 3. Compare count/role/text/sequence supported by the backend;
+    // 4. Report missing tool messages/metadata that cannot be stored.
+    // 5. Audit results using requestId/opaque ID, never print raw content.
 }
 ```
 
-`sourceRam` và `targetJdbc` là **hai repository khác nhau**, được cung cấp tường minh cho migration job. `saveAll` **replace snapshot**; không chạy job trong lúc ChatClient đang tiếp tục ghi RAM/JDBC song song rồi mong last write luôn đúng.
+`sourceRam` and `targetJdbc` are **two separate repositories** explicitly supplied to the migration job. `saveAll` **replaces snapshots**; never run the job while ChatClient continues writing to RAM/JDBC concurrently and expect last-write-wins to stay accurate.
 
-### 13.2. Quy trình cutover an toàn hơn copy nóng
+### 13.2. Safer Cutover Procedure Than Hot-Copying
 
-1. **Plan:** liệt kê các nguồn memory và conversation có chủ, chốt retention, chọn migration window.
-2. **Backup:** tạo backup DB hiện có; chuẩn bị target schema, indexes và quyền.
-3. **Quiesce:** tạm ngừng nhận/gửi các lượt vào RAM, đợi in-flight writes kết thúc; nếu không, cần dual-write/CDC có conflict policy được thiết kế riêng.
-4. **Copy:** đọc snapshots từ nguồn RAM **khi chúng còn sống**, chuyển typed message theo thứ tự hợp lệ.
-5. **Verify:** kiểm count, role, ID, timestamp có thể giữ; test sample conversations và không lộ nội dung.
-6. **Switch:** thay repository cấu hình, buộc mọi request mới đi JDBC; quan sát errors và số JDBC rows.
-7. **Retire:** chỉ dừng RAM sources sau khi đã xác minh copy/traffic mới, hoặc có quyết định chấp nhận mất dữ liệu cũ.
-8. **Rollback:** tránh chuyển về RAM trống, vì có thể làm mất message đã ghi **sau cutover**; nếu cần rollback, giữ JDBC làm nguồn chuẩn hoặc có reverse migration được kiểm thử.
+1. **Plan:** inventory memory sources and owned conversations, finalize retention, pick a migration window.
+2. **Backup:** back up the existing DB; prepare target schema, indexes, and permissions.
+3. **Quiesce:** pause accepting/sending turns to RAM and wait for in-flight writes to finish; otherwise you need dual-write/CDC with an explicit conflict policy.
+4. **Copy:** read snapshots from RAM sources **while they remain alive**, converting typed messages in valid order.
+5. **Verify:** check counts, roles, IDs, and preservable timestamps; test sample conversations without exposing content.
+6. **Switch:** update repository config to force all new requests onto JDBC; monitor errors and JDBC row counts.
+7. **Retire:** shut down RAM sources only after verifying copied/new traffic, or after explicitly accepting old data loss.
+8. **Rollback:** avoid reverting to empty RAM, which loses messages written **after cutover**; if rolling back, keep JDBC as the source of truth or run a tested reverse migration.
 
-**Giới hạn:** InMemoryChatMemoryRepository chỉ có **window snapshot**, không chứa raw history đã bị eviction. Backfill không thể tái tạo lượt đã xóa khỏi cửa sổ. Nếu cần audit, khôi phục từ **nguồn nghiệp vụ** độc lập.
+**Limitation:** InMemoryChatMemoryRepository holds only a **window snapshot**, not raw history already evicted. Backfilling cannot reconstruct turns evicted from the window. If auditing is required, restore from an independent **business source**.
 
-### 13.3. Nâng cấp schema JDBC từ Spring AI 1.x
+### 13.3. Upgrading the JDBC Schema from Spring AI 1.x
 
-Khi repository JDBC đã có dữ liệu từ bản cũ, Spring AI 2.x bổ sung cột `sequence_id` và index `SPRING_AI_CHAT_MEMORY_CONVERSATION_ID_SEQUENCE_ID_IDX`. Tài liệu nâng cấp có hướng migration/backfill theo từng conversation. Không xóa bảng khi dữ liệu phải giữ; không tin `initialize-schema: always` tự đổi schema cũ sang mới. Nếu schema thiếu cột, có thể thấy lỗi SQL dù JDBC URL/credentials đều đúng.
+When the JDBC repository already contains data from an older release, Spring AI 2.x adds the `sequence_id` column and `SPRING_AI_CHAT_MEMORY_CONVERSATION_ID_SEQUENCE_ID_IDX` index. Upgrade docs describe per-conversation migration/backfill steps. Never drop tables whose data must be preserved; never trust `initialize-schema: always` to transform an old schema into the new one. Missing columns trigger SQL errors even when JDBC URL and credentials are valid.
 
-Thứ tự kiểm tra migration:
-- DB đã có bảng gì, version schema nào?
-- Có cột `sequence_id` và index đúng dialect không?
-- Dữ liệu cũ có thứ tự ổn định/không bị trùng timestamp không?
-- Script migration có được chạy một lần, được backup và rollback test không?
-- Version Spring AI trên tất cả app instances có tương thích schema khi rolling deploy không?
+Migration checklist order:
+- Which tables and schema version currently exist in the DB?
+- Do the `sequence_id` column and dialect-appropriate index exist?
+- Does legacy data have stable ordering without colliding timestamps?
+- Is the migration script executed once, backed up, and rollback-tested?
+- Are Spring AI versions across all app instances schema-compatible during a rolling deploy?
 
-## 14. Xử lý lỗi: từ “không có bảng” đến “model không nhớ”
+## 14. Troubleshooting: From "Missing Table" to "Model Forgets"
 
-### 14.1. Ma trận triệu chứng và kiểm tra
+### 14.1. Symptom and Verification Matrix
 
-| Triệu chứng | Nguyên nhân có thể | Bằng chứng/khắc phục |
+| Symptom | Possible Cause | Evidence/Fix |
 | --- | --- | --- |
-| `relation "spring_ai_chat_memory" does not exist` | PostgreSQL chưa được init schema; property mặc định chỉ init DB embedded. | Với **local**, đặt `spring.ai.chat.memory.repository.jdbc.initialize-schema=always`; với production, chạy migration đúng dialect. |
-| `column sequence_id does not exist` | Bảng từ Spring AI 1.x, ứng dụng đã nâng 2.x. | Dùng migration có backup để thêm/backfill `sequence_id` và index; không xóa table production. |
-| JDBC connect refused | DB chưa chạy, host/port sai, Docker network khác. | `pg_isready`, `docker compose ps`, kiểm `localhost` vs `postgres`. |
-| Password authentication failed | Sai tài khoản/secret, Postgres volume được tạo với credential cũ. | Kiểm secret manager, DB role; thay env `POSTGRES_PASSWORD` không tự cập nhật password của cluster đã init. |
-| Spring Boot tạo sai `ChatMemoryRepository` | Starter thiếu, có bean `InMemory...` custom, multiple beans/DataSources. | Kiểm bean injection, `@Qualifier`, dependency tree và test `freshJdbcRepository()`. |
-| Chatbot có lịch sử trước restart, mất sau restart | App nối vào DB khác, volume bị xóa, ID khác, profile khác, memory vẫn in-memory. | So cùng DB/volume/PID, schema, C1; đọc SQL lúc app đã tắt. |
-| DB có rows nhưng model nói không nhớ | Sai `conversationId`, Advisor chưa gắn, window eviction, prompt quá dài, model suy luận sai. | Capture `Prompt.getInstructions()` với fake model; đọc `ChatMemory.get(C1)`. |
-| Chỉ còn USER, thiếu ASSISTANT | Model lỗi, stream cancel, ghi after thất bại, request in-flight. | Kiểm error/terminal signal và persistence trước/sau model, không tự coi mọi request failed đã rollback. |
-| Order USER/ASSISTANT sai | Schema cũ, SQL ordering, concurrency hoặc custom writer. | Kiểm `sequence_id`, window policy, version migration và request timing. |
-| Lỗi unique/constraint khi save | Concurrent writes, schema mismatch, transaction bất thường. | Inspect transaction/SQL states; test hai writer cùng ID. |
-| Mỗi restart lại khởi tạo bảng | `always` trong môi trường dev hoặc schema script được chạy mỗi lần. | Với DB có dữ liệu, script đúng thường idempotent; production dùng migration/`never`. |
-| Tool result biến mất sau restart | `JdbcChatMemoryRepository` cũ không hỗ trợ tool call messages. | Dùng `Session Memory JDBC` nếu cần persisted tool history. |
-| RAG vẫn thấy dữ liệu cũ đã xóa | Vector Store khác kho JDBC Chat Memory. | Xóa cả vector documents/cache theo policy, không chỉ `memory.clear`. |
-| DB read nhanh nhưng prompt rất dài | Tăng memory window hoặc RAG topK; số message khác số token. | Đo token input, tóm tắt/chọn context, giới hạn prompt budget. |
-| User B thấy conversation A | Controller tin client-supplied ID mà không xác minh owner. | Bảo vệ ở service/API và từng source retrieval; không coi UUID là access token. |
+| `relation "spring_ai_chat_memory" does not exist` | PostgreSQL schema uninitialized; default property only initializes embedded DBs. | For **local**, set `spring.ai.chat.memory.repository.jdbc.initialize-schema=always`; for production, run dialect-appropriate migrations. |
+| `column sequence_id does not exist` | Table from Spring AI 1.x, app upgraded to 2.x. | Run backed-up migration to add/backfill `sequence_id` and index; never drop production tables. |
+| JDBC connect refused | DB stopped, wrong host/port, different Docker network. | `pg_isready`, `docker compose ps`, check `localhost` vs `postgres`. |
+| Password authentication failed | Wrong credentials/secret, Postgres volume initialized with old credentials. | Check secret manager, DB role; changing `POSTGRES_PASSWORD` env does not update an already-initialized cluster's password. |
+| Spring Boot creates wrong `ChatMemoryRepository` | Missing starter, custom `InMemory...` bean, multiple beans/DataSources. | Check bean injection, `@Qualifier`, dependency tree, and run `freshJdbcRepository()`. |
+| Chatbot remembers before restart, forgets after | App connected to different DB, volume wiped, different ID, different profile, still in-memory. | Verify same DB/volume/PID, schema, C1; query SQL while app is stopped. |
+| DB has rows but model claims it forgot | Wrong `conversationId`, Advisor not attached, window eviction, prompt too long, model hallucination. | Capture `Prompt.getInstructions()` with fake model; read `ChatMemory.get(C1)`. |
+| Only USER present, ASSISTANT missing | Model error, canceled stream, post-call write failed, request in-flight. | Inspect error/terminal signals and pre/post-model persistence; never assume every failed request rolled back. |
+| USER/ASSISTANT order wrong | Legacy schema, SQL ordering, concurrency, or custom writer. | Check `sequence_id`, window policy, version migration, and request timing. |
+| Unique/constraint violation on save | Concurrent writes, schema mismatch, abnormal transaction. | Inspect transaction/SQL states; test two concurrent writers on same ID. |
+| Table initialized on every restart | `always` in dev or schema script executed every boot. | With populated DBs, valid scripts are usually idempotent; production uses migrations/`never`. |
+| Tool results disappear after restart | Legacy `JdbcChatMemoryRepository` does not persist tool call messages. | Use `Session Memory JDBC` if persisted tool history is needed. |
+| RAG still surfaces deleted data | Vector Store is separate from JDBC Chat Memory. | Delete vector documents/caches per policy, not just `memory.clear`. |
+| DB reads fast yet prompt is huge | Increased memory window or RAG topK; message count differs from tokens. | Measure input tokens, summarize/select context, cap prompt budget. |
+| User B sees conversation A | Controller trusts client-supplied ID without owner verification. | Protect at service/API and every retrieval source; never treat UUID as an access token. |
 
-### 14.2. Các lệnh kiểm tra an toàn trong môi trường local
+### 14.2. Safe Inspection Commands in Local Environments
 
 ```bash
 docker compose ps
@@ -912,7 +912,7 @@ docker compose logs --tail=100 postgres
 docker compose exec postgres pg_isready -U chat_demo -d chat_memory_demo
 ```
 
-Với SQL:
+In SQL:
 
 ```sql
 SELECT current_database(), current_schema(), current_user;
@@ -928,36 +928,36 @@ WHERE table_name = 'spring_ai_chat_memory'
 ORDER BY ordinal_position;
 ```
 
-Không bật SQL DEBUG in cả bind parameters cho database production chứa PII; nội dung user message có thể lọt vào log. Để debug JDBC, dùng error code, operation, tên dialect, pool saturation, message count, duration và request correlation ID được kiểm soát.
+Never enable SQL DEBUG logging printing bind parameters on production databases holding PII; user message content can leak into logs. To debug JDBC, use error codes, operation names, dialect name, pool saturation, message count, duration, and controlled request correlation IDs.
 
-### 14.3. Vì sao reset Postgres password bằng Compose không hiệu quả?
+### 14.3. Why Resetting the Postgres Password via Compose Fails
 
-PostgreSQL official image áp dụng `POSTGRES_PASSWORD` khi **khởi tạo data directory mới**. Nếu named volume đã chứa cluster, đổi giá trị env trên container không tự chạy `ALTER ROLE ... PASSWORD`. Đây là lỗi môi trường thường bị hiểu nhầm thành lỗi Spring AI. Trong local, sửa mật khẩu bằng quản trị DB hoặc tái tạo **riêng dữ liệu thử nghiệm** có chủ đích; không xóa volume chứa dữ liệu cần giữ.
+The official PostgreSQL image applies `POSTGRES_PASSWORD` only when **initializing a new data directory**. If the named volume already holds a cluster, changing the container's env var does not execute `ALTER ROLE ... PASSWORD`. This is an environment gotcha often mistaken for a Spring AI bug. Locally, update the password via DB admin commands or intentionally recreate **test-only data**; never delete volumes holding data you need to keep.
 
-### 14.4. Lỗi test có thể là lỗi của fixture
+### 14.4. Test Failures May Be Fixture Failures
 
-Một `@SpringBootTest` có provider `ChatModel` thật có thể lỗi trước khi test repository vì thiếu API key. Để kiểm thuần JDBC, chọn bài `JdbcRepositoryRecoveryIntegrationTest` chỉ dựng `DataSource`, `JdbcTemplate`, repository và schema. Nếu test HTTP end-to-end, dùng fake model ở một profile test riêng để không lẫn độ trễ/chi phí provider.
+A `@SpringBootTest` with a real `ChatModel` provider can fail before testing the repository due to a missing API key. To test pure JDBC, use `JdbcRepositoryRecoveryIntegrationTest` which wires only `DataSource`, `JdbcTemplate`, the repository, and the schema. For end-to-end HTTP tests, wire a fake model in a dedicated test profile to avoid external provider latency and costs.
 
-## 15. Bảo mật, quyền riêng tư, retention và backup
+## 15. Security, Privacy, Retention, and Backups
 
-### 15.1. Tài khoản DB và thông tin nhạy cảm
+### 15.1. DB Accounts and Sensitive Information
 
-Conversation có thể chứa mã dự án, email, thông tin nội bộ, output của tool, dữ liệu người dùng. Chuyển sang persistent JDBC làm dữ liệu tồn tại **lâu hơn tuổi thọ JVM**, nên cần chính sách mới:
+Conversations may contain project codes, emails, internal info, tool outputs, and user data. Moving to persistent JDBC makes data outlive **the JVM lifespan**, requiring new policies:
 
-- DB role chỉ được đọc/ghi schema và bảng đã cấp, không dùng superuser cho ứng dụng.
-- Dùng TLS, firewall, network segmentation, secret manager và rotation.
-- Không log raw `UserMessage`, `AssistantMessage`, token API, filter metadata hay SQL bind values.
-- Không dùng `conversationId`/`userId` làm label Micrometer/Prometheus (high cardinality và rò định danh).
-- Ghi rõ thời hạn lưu, căn cứ xử lý dữ liệu, quy trình yêu cầu xóa, và backup retention.
-- Với dữ liệu nội bộ có hạn chế, tránh dùng một model provider ngoài tổ chức nếu chưa được phê duyệt.
-- Chỉ lưu **message cần thiết** cho context. Không coi ChatMemory là một kho audit đầy đủ bất biến.
+- DB roles may only read/write granted schemas and tables; never run the app as a superuser.
+- Use TLS, firewalls, network segmentation, secret managers, and rotation.
+- Never log raw `UserMessage`, `AssistantMessage`, API tokens, filter metadata, or SQL bind values.
+- Never use `conversationId`/`userId` as Micrometer/Prometheus labels (high cardinality and identifier leaks).
+- Document retention periods, legal basis for processing, deletion request workflows, and backup retention.
+- For restricted internal data, avoid external model providers without formal approval.
+- Store only **messages needed** for context. Do not treat ChatMemory as a complete immutable audit archive.
 
-### 15.2. Authorization trước mọi memory lookup
+### 15.2. Authorization Before Every Memory Lookup
 
-Ví dụ `conversationId` là UUID không đủ. Mỗi lần đọc/ghi/xóa, ứng dụng cần tra bản ghi owner/tenant bằng thông tin **đã xác thực** từ security context. Với hệ multi-tenant, có thể dùng một bảng nghiệp vụ:
+A UUID `conversationId` is not enough. On every read/write/delete, the application must look up the owner/tenant record using **authenticated** details from the security context. In multi-tenant systems, maintain a business table:
 
 ```sql
--- Schema nghiệp vụ MINH HỌA, không phải table Spring AI.
+-- ILLUSTRATIVE business schema, not a Spring AI table.
 CREATE TABLE app_conversation (
     id UUID PRIMARY KEY,
     owner_user_id VARCHAR(128) NOT NULL,
@@ -966,42 +966,42 @@ CREATE TABLE app_conversation (
 );
 ```
 
-Trong production API, `owner_user_id` phải lấy từ `Authentication` (không tin `userId` gửi trong body). Kiểm quyền **trước** `ChatMemory.get`, `ChatClient.prompt`, `deleteByConversationId` và trước truy hồi memory vector. `findConversationIds()` của repository là API thao tác backend, **không phải** endpoint liệt kê “conversation tôi có quyền xem”.
+In production APIs, `owner_user_id` must come from `Authentication` (never trust `userId` sent in the body). Check authorization **before** `ChatMemory.get`, `ChatClient.prompt`, `deleteByConversationId`, and vector memory retrieval. The repository's `findConversationIds()` is a backend operations API, **not** an endpoint for listing "conversations I am allowed to view".
 
-### 15.3. Xóa hội thoại và race khi còn request
+### 15.3. Conversation Deletion and Races with In-Flight Requests
 
-`ChatMemory.clear(conversationId)` hoặc `ChatMemoryRepository.deleteByConversationId(id)` xóa memory ở **repository đó**. Nhưng nếu App A đang gọi model trong khi App B xóa C1, App A có thể ghi assistant sau thao tác xóa và **hồi sinh dữ liệu**. Nếu ứng dụng có cache, session hoặc Vector Store, xóa một bảng JDBC chưa chắc xóa những bản sao khác.
+`ChatMemory.clear(conversationId)` or `ChatMemoryRepository.deleteByConversationId(id)` deletes memory in **that repository**. However, if App A is calling the model while App B deletes C1, App A may write the assistant message after deletion and **resurrect the data**. If the app uses caches, sessions, or Vector Stores, clearing one JDBC table does not remove other copies.
 
-Một quy trình an toàn hơn gồm:
-1. Xác minh owner và quyền xóa.
-2. Đặt `DELETING/DELETED` hoặc tombstone/generation ở nguồn chuẩn của ứng dụng.
-3. Chặn request mới và vô hiệu quyền commit của writer cũ.
-4. Xóa repository chính, invalidation cache và vector documents theo retention.
-5. Theo dõi/retry các bước xóa phân tán, đối chiếu backup và log theo chính sách.
+A safer workflow includes:
+1. Verify owner and deletion rights.
+2. Mark `DELETING/DELETED` or a tombstone/generation in the application's source of truth.
+3. Reject new requests and invalidate commit authority for stale writers.
+4. Clear the primary repository, invalidate caches, and delete vector documents per retention.
+5. Track/retry distributed cleanup steps, and reconcile backups and logs per policy.
 
-**Không cung cấp endpoint `DELETE /demo/chat/{id}` không có authorization trong bài lab** để tránh gợi ý một bề mặt tấn công không an toàn.
+**Do not expose an unauthenticated `DELETE /demo/chat/{id}` endpoint in the lab** to avoid modeling an unsafe attack surface.
 
-### 15.4. Backup/restore khác restart
+### 15.4. Backup/Restore Is Different from Restart
 
-| Sự cố | JDBC + PostgreSQL tự xử lý được? |
+| Failure | Does JDBC + PostgreSQL Handle It Automatically? |
 | --- | --- |
-| Spring Boot restart, DB giữ nguyên | **Có**, dữ liệu đã commit vẫn nằm ở DB. |
-| Một app instance bị kill, instance mới dùng chung DB | **Có thể**, nếu dữ liệu đã commit và không bị stale/ghi đè. |
-| PostgreSQL container restart, named volume còn | Thông thường **có**, theo tính bền vững của PostgreSQL/volume. |
-| Xóa volume/database hoặc disk bị mất | **Không**; cần backup/replication và restore. |
-| Schema migration sai/corrupt data | **Không tự chữa**; cần rollback/backup và quy trình migration. |
-| Hai concurrent requests ghi đè snapshot | **Không**; cần cơ chế đồng bộ/CAS/serial turn. |
-| Input message vượt cửa sổ `maxMessages` | Không tự giữ raw history; snapshot có thể eviction. |
+| Spring Boot restart, DB untouched | **Yes**, committed data stays in the DB. |
+| One app instance killed, new instance shares DB | **Possibly**, if data was committed and not stale/overwritten. |
+| PostgreSQL container restart, named volume intact | Usually **yes**, per PostgreSQL/volume durability. |
+| Volume/database deleted or disk lost | **No**; requires backups/replication and restore. |
+| Bad schema migration/corrupt data | **Does not self-heal**; requires rollback/backups and migration processes. |
+| Two concurrent requests overwrite snapshot | **No**; requires synchronization/CAS/serial turns. |
+| Input messages exceed `maxMessages` window | Does not keep raw history automatically; snapshot may evict. |
 
-Đừng ghi trong biên bản “hệ thống đã có disaster recovery” chỉ vì vượt qua test restart JVM.
+Never claim in an acceptance report that "the system has disaster recovery" just because it passed a JVM restart test.
 
-## 16. Mở rộng: Session Memory JDBC của Spring AI 2.1
+## 16. Extension: Spring AI 2.1 Session Memory JDBC
 
-Spring AI 2.1 hướng đến `SessionService` + `SessionRepository` với **append-only event log**, active view và compaction. `JdbcSessionRepository` dùng các bảng **`AI_SESSION`**, **`AI_SESSION_INDEX`** và **`AI_SESSION_EVENT`**, khác bảng **`SPRING_AI_CHAT_MEMORY`** của Chat Memory cũ.
+Spring AI 2.1 moves toward `SessionService` + `SessionRepository` with an **append-only event log**, active views, and compaction. `JdbcSessionRepository` uses tables **`AI_SESSION`**, **`AI_SESSION_INDEX`**, and **`AI_SESSION_EVENT`**, distinct from legacy Chat Memory's **`SPRING_AI_CHAT_MEMORY`** table.
 
-### 16.1. Thay starter và wiring — một thiết kế khác
+### 16.1. Swapping Starters and Wiring — A Different Design
 
-Nếu xây hệ mới trên Spring AI 2.1+ thay vì duy trì legacy Chat Memory:
+When building a new system on Spring AI 2.1+ rather than maintaining legacy Chat Memory:
 
 ```xml
 <dependency>
@@ -1010,7 +1010,7 @@ Nếu xây hệ mới trên Spring AI 2.1+ thay vì duy trì legacy Chat Memory:
 </dependency>
 ```
 
-Cấu hình local riêng của Session JDBC:
+Dedicated local configuration for Session JDBC:
 
 ```yaml
 spring:
@@ -1021,7 +1021,7 @@ spring:
           initialize-schema: always
 ```
 
-Đây là **property khác** `spring.ai.chat.memory.repository.jdbc.initialize-schema`. Production nên dùng `never` và migration schema được kiểm soát. Với DataSource, starter auto-config `JdbcSessionRepository` và `SessionService`.
+This is a **different property** from `spring.ai.chat.memory.repository.jdbc.initialize-schema`. Production should use `never` with controlled schema migrations. Given a DataSource, the starter auto-configures `JdbcSessionRepository` and `SessionService`.
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -1039,197 +1039,197 @@ ChatClient sessionChatClient(
 }
 
 String answer = sessionChatClient.prompt()
-        .user("Hãy nhắc lại mã dự án ORBIT-26.")
+        .user("Please repeat the project code ORBIT-26.")
         .advisors(SessionAdvisors.session(authorizedSessionId))
         .call()
         .content();
 ```
 
-`authorizedSessionId` do ứng dụng đã kiểm quyền. Session ID bắt buộc mỗi call và **không có shared default session**. Trong một app có cả legacy và Session Memory, không nên đồng thời dùng hai bộ Advisor ghi cùng một user turn mà không xác định nguồn chuẩn, tránh nhân đôi history.
+`authorizedSessionId` has already been authorized by the application. A Session ID is required on every call, and **there is no shared default session**. In an application with both legacy and Session Memory, never run both Advisor sets concurrently on the same user turn without defining a source of truth, to avoid duplicating history.
 
-### 16.2. Tiêu chí restart với Session Memory
+### 16.2. Restart Criteria with Session Memory
 
-**Quy trình PID-A → PID-B vẫn giữ nguyên**, nhưng bằng chứng dữ liệu thay đổi:
+**The PID-A → PID-B flow stays the same**, though data evidence changes:
 
-- Trước restart, đọc `SessionService.getEvents(id)` hoặc `SessionRepository` để thấy events.
-- Sau restart, `SessionService.getActiveMessages(id)` tạo lại active view và cho model memory của session cũ.
-- `AI_SESSION_EVENT` vẫn chứa event gốc kể cả khi active view đã được compact.
-- `EventFilter` hoặc compaction có thể làm **prompt không chứa hết raw history**, nên đừng nhầm với mất dữ liệu.
-- JDBC Session hỗ trợ event version và `appendEvents(expectedVersion)`; dữ liệu được append, khác `saveAll` replace snapshot.
-- Theo tài liệu Session ChatClient, phải **serialize một ChatClient call/session tại một thời điểm** để tool pause/resume không bị đan xen.
+- Before restart, read `SessionService.getEvents(id)` or `SessionRepository` to inspect events.
+- After restart, `SessionService.getActiveMessages(id)` reconstructs the active view and supplies model memory for the old session.
+- `AI_SESSION_EVENT` retains original events even after the active view is compacted.
+- `EventFilter` or compaction may omit portions of raw history from the prompt; do not mistake this for data loss.
+- JDBC Session supports event versioning and `appendEvents(expectedVersion)`; data is appended, unlike `saveAll` snapshot replacement.
+- Per Session ChatClient docs, **serialize one ChatClient call per session at a time** so tool pause/resume flows do not interleave.
 
-### 16.3. Không tự đọc lại được bảng legacy
+### 16.3. Cannot Automatically Read Legacy Tables
 
-**Đây không phải migration dữ liệu tự động:** một session ID giống `conversationId` cũ không khiến `JdbcSessionRepository` đọc từ `SPRING_AI_CHAT_MEMORY`. Khi chuyển, phải đưa legacy messages sang event log với type/order/metadata phù hợp, chuẩn hóa ownership/retention, và kiểm prompt mới. Đối với hệ nhiều tool calls, Session JDBC thích hợp hơn vì legacy `JdbcChatMemoryRepository` **không hỗ trợ tool call messages** và có thể âm thầm bỏ chúng khi save.
+**This is not an automatic data migration:** passing a session ID equal to an old `conversationId` will not make `JdbcSessionRepository` read from `SPRING_AI_CHAT_MEMORY`. When migrating, convert legacy messages into event logs with proper types/ordering/metadata, standardize ownership/retention, and verify the resulting prompts. For tool-heavy systems, Session JDBC is preferred because legacy `JdbcChatMemoryRepository` **does not support tool call messages** and may silently drop them on save.
 
-## 17. Quan sát hiệu năng và tính nhất quán sau cutover
+## 17. Monitoring Performance and Consistency After Cutover
 
-Capstone không kết thúc ở việc “sau restart vẫn còn messages”. Khi dữ liệu chuyển từ heap JVM sang JDBC, request chịu thêm chi phí I/O và rủi ro concurrency. Cần ít nhất một baseline trước/sau.
+The capstone does not end at "messages survive restart". Moving data from the JVM heap to JDBC adds I/O latency and concurrency risks. Establish at least a before/after baseline.
 
-### 17.1. Những số đo nên có
+### 17.1. Metrics to Track
 
-| Chỉ số | Đặt tại đâu | Dấu hiệu |
+| Metric | Placement | Signal |
 | --- | --- | --- |
-| `chat.memory.repository.find.latency` | `ChatMemoryRepository.findByConversationId` | Độ trễ đọc trong DB, cache miss/pool wait. |
-| `chat.memory.repository.save.latency` | `ChatMemoryRepository.saveAll` | Chi phí replace snapshot/transaction. |
-| `chat.memory.repository.errors` | Find/save/delete | Schema lỗi, timeout, DB down. |
-| `chat.memory.snapshot.message_count` | Sau load hoặc save | Window quá dài, dữ liệu bất thường. |
-| `chat.client.latency` | Quanh `ChatClient` | End-to-end gồm model, RAG, memory, tool. |
-| `gen_ai.client.operation` | Spring AI model observation | Độ trễ model, **không đồng nghĩa JDBC latency**. |
-| `gen_ai.client.token.usage` | Model adapter/provider | Token input/output và cost trend. |
-| `db.vector.client.operation` | Vector Store nếu có RAG | Retrieval/embedding overhead. |
-| `chat.memory.stale_or_conflict` | Application-specific | Lost update/cached stale khi có version và kiểm tra được. |
+| `chat.memory.repository.find.latency` | `ChatMemoryRepository.findByConversationId` | DB read latency, cache misses/pool wait. |
+| `chat.memory.repository.save.latency` | `ChatMemoryRepository.saveAll` | Snapshot replacement/transaction cost. |
+| `chat.memory.repository.errors` | Find/save/delete | Schema errors, timeouts, DB down. |
+| `chat.memory.snapshot.message_count` | After load or save | Oversized windows, anomalous data. |
+| `chat.client.latency` | Around `ChatClient` | End-to-end across model, RAG, memory, tools. |
+| `gen_ai.client.operation` | Spring AI model observation | Model latency, **not equivalent to JDBC latency**. |
+| `gen_ai.client.token.usage` | Model adapter/provider | Input/output tokens and cost trends. |
+| `db.vector.client.operation` | Vector Store if using RAG | Retrieval/embedding overhead. |
+| `chat.memory.stale_or_conflict` | Application-specific | Lost updates/stale cache when versioning is checked. |
 
-Các meter `chat.memory.*` ở bảng là **đề xuất tùy biến**, không phải mặc định Spring AI. Đặt Timer bao quanh **từng repository method**; không gọi thời gian `MessageChatMemoryAdvisor` inclusive là “thời gian JDBC”, vì nó bao cả model/provider và inner Advisors.
+The `chat.memory.*` meters in this table are **custom recommendations**, not Spring AI defaults. Place Timers around **individual repository methods**; do not label inclusive `MessageChatMemoryAdvisor` time as "JDBC time", because it includes model/provider calls and inner Advisors.
 
-**Không dùng `conversationId` hay `userId` làm metric labels**. Những giá trị này có cardinality cao, có thể khiến hệ giám sát quá tải và rò metadata. Log SQL error/correlation ID đã che giấu trong hệ thống bảo vệ riêng.
+**Never use `conversationId` or `userId` as metric labels**. High-cardinality values can overload monitoring systems and leak metadata. Log SQL error details and correlation IDs masked inside a separately protected audit system.
 
-### 17.2. Một DB dùng chung không tự bảo đảm chống mất lượt
+### 17.2. A Shared DB Does Not Automatically Prevent Lost Turns
 
-Ở legacy `MessageWindowChatMemory`:
+In legacy `MessageWindowChatMemory`:
 
 ```text
 App A: find(C1) -> snapshot V
 App B: find(C1) -> snapshot V
 App A: saveAll(C1, V + UserA)  -> committed
 App B: saveAll(C1, V + UserB)  -> committed
-Final snapshot: V + UserB (UserA có thể mất)
+Final snapshot: V + UserB (UserA may be lost)
 ```
 
-Hai ghi thành công không có nghĩa hai cập nhật được merge. `saveAll` **thay thế toàn bộ snapshot**, không có `expectedVersion` trong `ChatMemoryRepository` chuẩn.
+Two successful writes do not mean two updates were merged. `saveAll` **replaces the entire snapshot**, and standard `ChatMemoryRepository` has no `expectedVersion`.
 
-Khi production cho phép nhiều request cùng một ID:
-- tuần tự hóa **toàn bộ user turn** theo conversation (queue/actor/claim phân tán);
-- hoặc dùng backend versioned CAS custom, đồng thời nhận thức rằng CAS write không tự tuần tự hóa model inference;
-- áp dụng idempotency khi client retry; phân biệt request ID với conversation ID;
-- kiểm rollback/fencing khi worker đã mất quyền ghi sau timeout.
+When production allows multiple requests for the same ID:
+- serialize **the entire user turn** per conversation (queue/actor/distributed claim);
+- or use a custom versioned CAS backend, recognizing that CAS writes do not serialize model inference itself;
+- apply idempotency on client retries; distinguish request ID from conversation ID;
+- handle rollback/fencing when a worker loses write authority after a timeout.
 
-**`synchronized` ở một JVM** hoặc sticky session không ngăn lost update khi có nhiều replicas. `PostgreSQL transaction` quanh riêng `saveAll` cũng không bảo vệ việc hai node đọc snapshot V từ trước.
+**Single-JVM `synchronized`** or sticky sessions do not prevent lost updates across multiple replicas. A `PostgreSQL transaction` wrapping only `saveAll` also cannot protect against two nodes having already read stale snapshot V beforehand.
 
-### 17.3. Cửa sổ history và chi phí token
+### 17.3. History Window and Token Cost
 
-JDBC giữ snapshot qua restart, nhưng **không tự giảm token cost**. Khi window có 12 message, model vẫn có thể phải nhận tất cả 12 message (cộng system prompt, RAG documents, tool results và output reserve). Những message dài có thể vượt budget dù count nhỏ.
+JDBC preserves snapshots across restarts, yet **does not automatically lower token costs**. With a 12-message window, the model may still receive all 12 messages (plus system prompt, RAG documents, tool results, and output reserves). Long messages can blow the budget even with a small message count.
 
-Báo cáo nên so:
-- P95 của `repository.find/save` trước/sau cutover;
-- P95 của ChatClient/model riêng;
-- số message đang lưu, input/output tokens;
-- số lượt bị evict/summary;
-- tỉ lệ write failure;
-- chất lượng khôi phục sau process restart.
+Reports should compare:
+- P95 of `repository.find/save` before/after cutover;
+- P95 of ChatClient/model separately;
+- stored message count, input/output tokens;
+- evicted/summarized turn counts;
+- write failure rates;
+- recovery quality after process restarts.
 
-Nếu bottleneck là provider inference hay embedding, thêm một cache trước JDBC sẽ không tự giảm token context; cần tối ưu prompt/window/RAG một cách có kiểm thử.
+If the bottleneck is provider inference or embeddings, putting a cache in front of JDBC will not reduce token context; you must optimize prompts/windows/RAG with proper benchmarks.
 
-## 18. Các bài tập mở rộng và tình huống kiểm thử
+## 18. Extended Exercises and Test Scenarios
 
-### Bài tập 1 — Chứng minh RAM không bền vững
+### Exercise 1 — Proving RAM Is Ephemeral
 
-Chạy chatbot với `InMemoryChatMemoryRepository`, ghi C1 rồi restart app. Đọc lại `memory.get(C1)`.
+Run the chatbot with `InMemoryChatMemoryRepository`, write C1, then restart the app. Read `memory.get(C1)`.
 
-**Tiêu chí đạt:** C1 mới trống (nếu không có persistence bên ngoài), hiểu vì sao unit test trong cùng JVM không chứng minh restart.
+**Pass criteria:** C1 is empty on the new process (absent external persistence), and you understand why same-JVM unit tests do not prove restart recovery.
 
-### Bài tập 2 — Đổi đúng repository
+### Exercise 2 — Swapping to the Right Repository
 
-Thêm JDBC starter, PostgreSQL datasource và `MessageWindowChatMemory.builder().chatMemoryRepository(repo)`. Kiểm bean thực được inject.
+Add the JDBC starter, PostgreSQL datasource, and `MessageWindowChatMemory.builder().chatMemoryRepository(repo)`. Verify the injected bean type.
 
-**Tiêu chí đạt:** không còn `new InMemoryChatMemoryRepository()` trong production wiring, không bị chọn nhầm H2 test.
+**Pass criteria:** no `new InMemoryChatMemoryRepository()` left in production wiring, and test H2 is not picked up by mistake.
 
-### Bài tập 3 — Sửa lỗi thiếu schema
+### Exercise 3 — Fixing Missing Schema Errors
 
-Giữ PostgreSQL trống, tạm bỏ `initialize-schema: always` và quan sát lỗi. Sau đó bật `always` ở profile local.
+Keep PostgreSQL empty, temporarily omit `initialize-schema: always`, and observe the failure. Then enable `always` in the local profile.
 
-**Tiêu chí đạt:** phân biệt JDBC connection thành công với schema hợp lệ. Biết production nên dùng Flyway/Liquibase và `never`.
+**Pass criteria:** distinguish a successful JDBC connection from a valid schema. Know production should use Flyway/Liquibase and `never`.
 
-### Bài tập 4 — Lập biên bản hai JVM
+### Exercise 4 — Two-JVM Evidence Report
 
-Chạy app PID-A, gửi C1, kiểm SQL, dừng PID-A, chạy PID-B với **cùng DB**, gọi C1 cũ, kiểm history.
+Run app PID-A, send C1, check SQL, stop PID-A, start PID-B against the **same DB**, call old C1, and verify history.
 
-**Tiêu chí đạt:** nêu đủ ba bằng chứng process mới, DB cũ và message cũ; không dùng model answer làm bằng chứng duy nhất.
+**Pass criteria:** present all three proofs — new process, old DB, and old messages — never relying on the model answer as the sole proof.
 
-### Bài tập 5 — Tách biệt C1/C2
+### Exercise 5 — Isolating C1/C2
 
-Tạo conversation C1 có marker `ORBIT-26`, C2 có `LUNAR-17`. Đọc từ fresh repository sau restart.
+Create C1 with marker `ORBIT-26` and C2 with `LUNAR-17`. Read from a fresh repository after restart.
 
-**Tiêu chí đạt:** C1 không có LUNAR-17 và C2 không có ORBIT-26; user B còn bị API từ chối dùng C1 khi đã có authorization.
+**Pass criteria:** C1 has no LUNAR-17 and C2 has no ORBIT-26; additionally, user B is rejected by the API when attempting to use C1 once authorization is wired.
 
-### Bài tập 6 — Kiểm order và timestamp
+### Exercise 6 — Verifying Order and Timestamps
 
-Ghi ba cặp USER/ASSISTANT, đọc lại qua JDBC, kiểm `sequence_id` tăng theo thứ tự và `CONVERSATION_TS` có kiểu `Instant`.
+Write three USER/ASSISTANT pairs, read back via JDBC, check ascending `sequence_id` ordering and `Instant` type for `CONVERSATION_TS`.
 
-**Tiêu chí đạt:** không so `Message.equals` mù quáng với object dựng mới vì JDBC thêm timestamp metadata.
+**Pass criteria:** do not blindly assert `Message.equals` against freshly built objects since JDBC attaches timestamp metadata.
 
-### Bài tập 7 — Evict turn-boundary
+### Exercise 7 — Turn-Boundary Eviction
 
-Đặt `maxMessages(6)` và thêm 4 lượt. Kiểm `T1` cũ bị loại, các lượt còn lại không bị cắt giữa user/assistant.
+Set `maxMessages(6)` and add 4 turns. Verify old `T1` is evicted while remaining turns are never split mid-user/assistant pair.
 
-**Tiêu chí đạt:** phân biệt “JDBC persistent window” với raw history vĩnh viễn.
+**Pass criteria:** distinguish a "JDBC persistent window" from permanent raw history.
 
-### Bài tập 8 — Migration RAM còn sống
+### Exercise 8 — Migrating Live RAM
 
-Với một app local vẫn hoạt động, tạm dừng writers, đọc `sourceRam.findConversationIds()`, copy snapshots sang `targetJdbc.saveAll` và đối chiếu.
+On a still-running local app, pause writers, read `sourceRam.findConversationIds()`, copy snapshots to `targetJdbc.saveAll`, and reconcile.
 
-**Tiêu chí đạt:** hiểu không thể khôi phục dữ liệu RAM sau khi process đã chết, và job copy phải có quyền/retention/điều phối writes.
+**Pass criteria:** understand RAM data cannot be recovered once the process dies, and copy jobs require authorization/retention/write coordination.
 
-### Bài tập 9 — Testcontainers không dùng AI provider
+### Exercise 9 — Testcontainers Without an AI Provider
 
-Chạy `JdbcRepositoryRecoveryIntegrationTest` trong CI với PostgreSQL Testcontainers, khởi tạo schema, ghi bằng repository thứ nhất, đọc bằng repository thứ hai.
+Run `JdbcRepositoryRecoveryIntegrationTest` in CI with PostgreSQL Testcontainers, initialize the schema, write with repository #1, and read with repository #2.
 
-**Tiêu chí đạt:** test không cần API key; đồng thời nói rõ nó chưa chứng minh JVM restart.
+**Pass criteria:** test runs without an API key, while clearly noting it does not yet prove a JVM restart.
 
-### Bài tập 10 — Lỗi connectivity
+### Exercise 10 — Connectivity Failures
 
-Dừng PostgreSQL khi app đang chạy, thực hiện một request mới, quan sát write failure; phục hồi DB và đối chiếu state.
+Stop PostgreSQL while the app is running, send a new request, observe the write failure; restore the DB and reconcile state.
 
-**Tiêu chí đạt:** không báo đã lưu chỉ vì model trả lời; xử lý request trạng thái chưa rõ/partial write và retry có giới hạn.
+**Pass criteria:** never report saved just because the model answered; handle indeterminate/partial writes and bounded retries.
 
-### Bài tập 11 — Không lẫn tool history
+### Exercise 11 — Not Confusing Tool History
 
-Dùng một tool giả trả `TOOL_RESULT`; kiểm `JdbcChatMemoryRepository` cũ không lưu tool-call transcript đầy đủ theo tài liệu. Thử thiết kế tương tự với `SessionAdvisors`/JDBC Session Repository.
+Use a mock tool returning `TOOL_RESULT`; observe that legacy `JdbcChatMemoryRepository` does not store complete tool-call transcripts per docs. Try the equivalent design with `SessionAdvisors`/JDBC Session Repository.
 
-**Tiêu chí đạt:** biết khác biệt tool history của legacy snapshot và event log, tránh tuyên bố đã lưu đủ khi backend lọc tool messages.
+**Pass criteria:** know the difference in tool history between legacy snapshots and event logs, avoiding false claims of full persistence when the backend drops tool messages.
 
-### Bài tập 12 — Một conversation, hai writer
+### Exercise 12 — One Conversation, Two Writers
 
-Tạo barrier cho hai `MessageWindowChatMemory.add(C1, ...)` dùng chung repository. Sau khi cả hai đọc snapshot cũ, cho ghi cạnh tranh.
+Create a barrier for two `MessageWindowChatMemory.add(C1, ...)` calls sharing a repository. After both read the old snapshot, let them write concurrently.
 
-**Tiêu chí đạt:** tái hiện nguy cơ lost update và đề xuất queue/lock phân tán hoặc CAS thực tại nguồn chuẩn.
+**Pass criteria:** reproduce the lost-update risk and propose a distributed queue/lock or source-of-truth CAS.
 
-### Bài tập 13 — Xóa conversation an toàn
+### Exercise 13 — Safe Conversation Deletion
 
-Thử `chatMemory.clear(C1)`, đọc DB, sau đó mô phỏng một request in-flight ghi lại C1 sau khi xóa.
+Run `chatMemory.clear(C1)`, inspect the DB, then simulate an in-flight request writing back to C1 after deletion.
 
-**Tiêu chí đạt:** nhận ra nhu cầu tombstone/generation, authorization, invalidation cache/vector và xóa có retry.
+**Pass criteria:** recognize the need for tombstones/generations, authorization, cache/vector invalidation, and retriable deletion.
 
-### Bài tập 14 — Rollback triển khai
+### Exercise 14 — Deployment Rollback
 
-Sau khi JDBC nhận 10 lượt mới, giả sử app phải rollback code. Xây kế hoạch rollback không làm mất 10 lượt đã commit vào JDBC.
+After JDBC receives 10 new turns, suppose the app must roll back code. Design a rollback plan without losing those 10 turns committed to JDBC.
 
-**Tiêu chí đạt:** không rollback bằng cách quay về RAM trắng; giữ DB làm nguồn chuẩn hoặc có reverse migration được kiểm thử.
+**Pass criteria:** do not roll back to blank RAM; keep the DB as the source of truth or run a tested reverse migration.
 
-### Bài tập 15 — Nhánh Session JDBC
+### Exercise 15 — Session JDBC Branch
 
-Dùng `spring-ai-starter-model-session-jdbc`, `SessionAdvisors`, một session ID ổn định, thực hiện PID-A → PID-B và đối chiếu `AI_SESSION_EVENT`/active view.
+Use `spring-ai-starter-model-session-jdbc`, `SessionAdvisors`, and a stable session ID; run PID-A → PID-B and compare `AI_SESSION_EVENT`/active views.
 
-**Tiêu chí đạt:** không kỳ vọng `SessionRepository` đọc được `SPRING_AI_CHAT_MEMORY`, biết Session ID là bắt buộc và tool event được lưu đúng.
+**Pass criteria:** do not expect `SessionRepository` to read `SPRING_AI_CHAT_MEMORY`; know Session ID is required and tool events persist properly.
 
-## 19. Thang đánh giá sản phẩm capstone
+## 19. Capstone Grading Rubric
 
-Một cách chấm điểm đề xuất tổng **100 điểm**:
+Suggested **100-point** rubric:
 
-| Nhóm | Điểm | Cần nộp bằng chứng gì? |
+| Category | Points | Required Evidence |
 | --- | ---: | --- |
-| PostgreSQL, DataSource và schema | 15 | Compose/profile, DB live, bảng/cột/index thích hợp. |
-| Wiring đúng JDBC + Memory Advisor | 20 | Bean ChatMemoryRepository thật, ChatMemory window, ChatClient default Advisor, per-request ID. |
-| **Restart process thật** | **25** | PID-A đã dừng, PID-B mới, cùng DB/ID, query đọc lại message cũ. |
-| Test typed messages/isolation | 15 | JUnit/Testcontainers hoặc fake model prompt capture, C1/C2 tách biệt. |
-| Lỗi, migration và rollback | 10 | Sai schema/DB down/RAM-history plan, không mất dữ liệu có chủ đích. |
-| An toàn dữ liệu và vận hành | 10 | Authorization/retention, không lộ prompt/secret, backup/restore distinction. |
-| Tài liệu nghiệm thu và phân tích trade-off | 5 | Biên bản logic, window/token/concurrency, Session JDBC alternative. |
-| **Tổng** | **100** | Hoàn thành có thể tái lập. |
+| PostgreSQL, DataSource, and schema | 15 | Compose/profile, live DB, proper tables/columns/indexes. |
+| Proper JDBC + Memory Advisor wiring | 20 | Real ChatMemoryRepository bean, ChatMemory window, ChatClient default Advisor, per-request ID. |
+| **Real process restart** | **25** | Stopped PID-A, new PID-B, same DB/ID, queries reading back old messages. |
+| Typed message/isolation tests | 15 | JUnit/Testcontainers or fake-model prompt capture, C1/C2 isolated. |
+| Errors, migration, and rollback | 10 | Missing schema/DB down/RAM-history plan, no unintended data loss. |
+| Data security and operations | 10 | Authorization/retention, no prompt/secret leaks, backup/restore distinction. |
+| Acceptance report and trade-off analysis | 5 | Logical report, window/token/concurrency notes, Session JDBC alternative. |
+| **Total** | **100** | Reproducible completion. |
 
-**Điều kiện bắt buộc để được công nhận hoàn thành:** mục **PID-A → PID-B cùng DB/ID** phải có bằng chứng. Dù đạt nhiều điểm ở các phần khác, không có bước này thì chưa chứng minh đúng yêu cầu “khôi phục sau khởi động lại”.
+**Mandatory completion gate:** the **PID-A → PID-B with same DB/ID** step must have evidence. Even with high scores elsewhere, skipping this step fails to prove "post-restart recovery".
 
-### 19.1. Mẫu biên bản nghiệm thu
+### 19.1. Acceptance Report Template
 
 ```text
 SPRING_AI_MEMORY_ADVISORS — CAPSTONE JDBC RESTART
@@ -1269,36 +1269,35 @@ RESULT = PASS / FAIL / BLOCKED
 Evidence: metadata logs, sanitized SQL counts, test output.
 ```
 
-Biên bản chỉ chứa **test IDs và metadata đã được phép**, không lưu raw conversation của khách hàng, production credentials hay toàn bộ prompt.
+The report must contain only **test IDs and permitted metadata**, never real customer conversations, production credentials, or full prompts.
 
-## 20. Ghi nhớ và tài liệu tham khảo
+## 20. Key Takeaways and References
 
-1. **Restart test phải thay JVM thật**, giữ DB/volume và conversation ID; tạo bean mới trong cùng JVM chỉ chứng minh bean không giữ dữ liệu.
-2. **JDBC starter chỉ đổi backend cho memory mới**, không chuyển tự động messages đã tồn tại trong `InMemoryChatMemoryRepository`.
-3. **Spring AI 2.x JDBC dùng `sequence_id`** để phục hồi message đúng thứ tự; schema 1.x có thể cần migration.
-4. **Schema init trên PostgreSQL mặc định không chạy** khi chỉ chọn `embedded`; `always` là lựa chọn thực hành local, `never` kết hợp Flyway/Liquibase là lựa chọn production.
-5. **`MessageChatMemoryAdvisor` cần conversation ID mỗi lượt**, còn `JdbcChatMemoryRepository` lưu snapshot do `MessageWindowChatMemory` cắt theo policy.
-6. **Model answer không phải bằng chứng persistence.** Kiểm SQL, typed messages, captured prompt và ID isolation.
-7. **`ChatMemoryRepository.saveAll` replace snapshot**, nên shared DB không tự bảo đảm no-lost-update khi nhiều writers.
-8. **JDBC Chat Memory cũ không lưu đầy đủ tool calls/results**; Session Memory JDBC là hướng cho event log và compaction của Spring AI 2.1+.
-9. **Quyền riêng tư, backup/restore, TTL/retention và xóa data** là một phần của hệ memory persistent, không phải việc có thể bỏ sau khi capstone chạy được.
-10. **Bằng chứng nghiệm thu quan trọng nhất:** PID-A đã kết thúc, PID-B mới, **C1 và PostgreSQL vẫn là cùng nguồn**, typed memory cũ được đọc lại.
+1. **Restart tests must replace the real JVM**, keeping the DB/volume and conversation ID; creating a new bean in the same JVM only proves the bean itself is stateless.
+2. **The JDBC starter only switches the backend for new memory**; it does not automatically migrate messages already in `InMemoryChatMemoryRepository`.
+3. **Spring AI 2.x JDBC uses `sequence_id`** to restore messages in order; 1.x schemas may require migration.
+4. **PostgreSQL schema init does not run by default** when set to `embedded`; `always` is for local practice, while `never` with Flyway/Liquibase is for production.
+5. **`MessageChatMemoryAdvisor` requires a conversation ID on every turn**, while `JdbcChatMemoryRepository` saves snapshots trimmed by `MessageWindowChatMemory` per policy.
+6. **Model answers are not persistence proof.** Check SQL, typed messages, captured prompts, and ID isolation.
+7. **`ChatMemoryRepository.saveAll` replaces snapshots**, so a shared DB does not automatically prevent lost updates across concurrent writers.
+8. **Legacy JDBC Chat Memory does not persist complete tool calls/results**; Session Memory JDBC is the Spring AI 2.1+ path for event logs and compaction.
+9. **Privacy, backup/restore, TTL/retention, and data deletion** are integral to persistent memory systems, not optional afterthoughts once the capstone runs.
+10. **Most critical acceptance proof:** PID-A exited, new PID-B started, **C1 and PostgreSQL remain the exact same source**, and old typed memory is read back.
 
-### Nguồn chính thức nên đối chiếu theo phiên bản
+### Official Sources to Verify per Version
 
-- [Spring AI — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): `ChatMemory`, `MessageWindowChatMemory`, `JdbcChatMemoryRepository`, JDBC starter, schema, timestamp, tool-message limitation và migration.
-- [Spring AI — Upgrade Notes 2.0](https://docs.spring.io/spring-ai/reference/2.0/upgrade-notes.html): JDBC `sequence_id` migration, module/package name changes và thứ tự message.
-- [Spring AI — Upgrade Notes 2.1](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/upgrading/spring-ai-2-1.html): API Chat Memory deprecated và lý do chuyển sang Session Memory.
-- [Spring AI — Advisors API](https://docs.spring.io/spring-ai/reference/api/advisors.html): Advisor order và context propagation.
-- [Spring AI — ChatClient API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): `defaultAdvisors` và per-request `advisors`.
-- [Spring AI — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): ToolCallingAdvisor, message history trong/ngoài loop.
+- [Spring AI — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): `ChatMemory`, `MessageWindowChatMemory`, `JdbcChatMemoryRepository`, JDBC starter, schema, timestamps, tool-message limitations, and migration.
+- [Spring AI — Upgrade Notes 2.0](https://docs.spring.io/spring-ai/reference/2.0/upgrade-notes.html): JDBC `sequence_id` migration, module/package renames, and message ordering.
+- [Spring AI — Upgrade Notes 2.1](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/upgrading/spring-ai-2-1.html): deprecated Chat Memory APIs and rationale for migrating to Session Memory.
+- [Spring AI — Advisors API](https://docs.spring.io/spring-ai/reference/api/advisors.html): Advisor ordering and context propagation.
+- [Spring AI — ChatClient API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): `defaultAdvisors` and per-request `advisors`.
+- [Spring AI — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): ToolCallingAdvisor, message history inside/outside loops.
 - [Spring AI — Session Memory](https://docs.spring.io/spring-ai/reference/api/session.html): `SessionService`, append-only event log, SessionAdvisors.
-- [Spring AI — JDBC Session Repository](https://docs.spring.io/spring-ai/reference/api/session/jdbc.html): `AI_SESSION`/`AI_SESSION_EVENT`, dialect và schema init.
-- [Spring AI — Session ChatClient Integration](https://docs.spring.io/spring-ai/reference/api/session/chat-client.html): Session ID, serial execution, tool handling.
-- [Testcontainers Java — PostgreSQL](https://java.testcontainers.org/modules/databases/postgres/): PostgreSQL container và dependencies tương thích Testcontainers 2.x.
-- [Spring Boot — JDBC Data Access](https://docs.spring.io/spring-boot/reference/data/sql.html): DataSource, JDBC và cấu hình kết nối.
-- [PostgreSQL — Backup and Restore](https://www.postgresql.org/docs/current/backup.html): phân biệt persistence sau restart với backup/restore khi hỏng dữ liệu.
-
+- [Spring AI — JDBC Session Repository](https://docs.spring.io/spring-ai/reference/api/session/jdbc.html): `AI_SESSION`/`AI_SESSION_EVENT`, dialects, and schema init.
+- [Spring AI — Session ChatClient Integration](https://docs.spring.io/spring-ai/reference/api/session/chat-client.html): Session IDs, serial execution, tool handling.
+- [Testcontainers Java — PostgreSQL](https://java.testcontainers.org/modules/databases/postgres/): PostgreSQL container and Testcontainers 2.x compatible dependencies.
+- [Spring Boot — JDBC Data Access](https://docs.spring.io/spring-boot/reference/data/sql.html): DataSource, JDBC, and connection configuration.
+- [PostgreSQL — Backup and Restore](https://www.postgresql.org/docs/current/backup.html): distinguishing post-restart persistence from backup/restore after data corruption.
 
 
 

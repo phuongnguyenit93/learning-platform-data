@@ -1,88 +1,88 @@
-# Kiểm soát xóa theo phiên bản và xác minh ngữ nghĩa API sử dụng trong Spring Data Couchbase
+# Version-Controlled Deletion and Verifying API Semantics in Spring Data Couchbase
 
-## 1. Vấn đề: một lệnh xóa có thể xóa nhầm phiên bản mà người gọi chưa thấy
+## 1. The Problem: A Delete Command Can Wipe Out a Version the Caller Never Saw
 
-Giả sử một hệ thống quản lý đào tạo lưu cấu hình khóa học dưới document ID:
+Suppose a training management system stores a course configuration under the document ID:
 
 ```text
 course::acme::java-101
 ```
 
-Nội dung ở thời điểm người quản trị A mở trang:
+At the moment Administrator A opens the page, the content is:
 
 ```json
 {
   "tenantId": "acme",
   "courseCode": "java-101",
-  "title": "Java căn bản",
+  "title": "Java Fundamentals",
   "registrationOpen": false
 }
 ```
 
-Trong khi A đang xem nút **Xóa khóa học**, quản trị viên B sửa tài liệu để bổ sung cấu hình mở đăng ký. A vẫn nhìn bản cũ và nhấn Xóa. Nếu API chỉ nhận một ID rồi xóa document mới nhất tại ID đó, thay đổi mà B vừa lưu có thể bị xóa **mà A không hề biết**.
+While A is looking at the **Delete Course** button, Administrator B updates the document to add open-registration settings. A is still viewing the old version and clicks Delete. If the API takes only an ID and deletes whatever is currently at that key, the changes B just saved are deleted **without A ever knowing**.
 
 ```text
-T0  A đọc Course K: version=c0
-T1  B sửa Course K và lưu: version=c1
-T2  A bấm DELETE K dựa trên c0
-T3  Server xóa theo key K, không so CAS
-    -> phiên bản c1 vừa được B cập nhật bị xóa
+T0  A reads Course K: version=c0
+T1  B edits Course K and saves: version=c1
+T2  A clicks DELETE K based on c0
+T3  Server deletes by key K, without comparing CAS
+    -> version c1 just updated by B gets deleted
 ```
 
-Đây là một dạng **stale delete**: người gọi yêu cầu xóa dựa trên một phiên bản đã cũ, nhưng hệ thống lại xóa phiên bản mới. Trong chương **Khóa lạc quan**, đây là bài toán đối xứng với lost update khi `replace`.
+This is a **stale delete**: the caller requests deletion based on an outdated version, yet the system deletes the newer version. In the **Optimistic Locking** chapter, this is the symmetric counterpart to lost updates on `replace`.
 
-Mục tiêu của bài là hiểu **xóa có điều kiện theo CAS**, phân biệt rõ các đường gọi `delete(entity)`, `deleteById(id)`, `CouchbaseTemplate`, Java SDK và SQL++, sau đó **xác minh ngữ nghĩa xóa thực tế của từng API/phiên bản** thay vì suy diễn từ annotation `@Version`.
+This article explains **CAS-conditional deletion**, distinguishes `delete(entity)`, `deleteById(id)`, `CouchbaseTemplate`, the Java SDK, and SQL++, and shows how to **verify the actual deletion semantics of each API and library version** rather than inferring behavior solely from `@Version`.
 
-> **Thông điệp chính:** nếu hợp đồng là “chỉ xóa đúng phiên bản mà người dùng đã xem”, điều kiện CAS phải được áp dụng tại **chính thao tác xóa**. Chỉ kiểm tra phiên bản trước đó nhưng xóa vô điều kiện về sau là chưa đủ.
+> **Key message:** if the contract is "delete only the exact version the user saw", the CAS condition must be enforced at the **delete operation itself**. Checking the version beforehand and issuing an unconditional delete afterward is not enough.
 
-## 2. Phân biệt ID, CAS, quyền xóa và trạng thái nghiệp vụ
+## 2. Distinguishing ID, CAS, Delete Permission, and Business State
 
-Bốn khía cạnh thường bị gộp làm một:
+Four separate concerns are often conflated:
 
-| Thành phần | Câu hỏi | Tự bảo vệ điều gì? |
+| Component | Question | What Does It Protect By Itself? |
 | --- | --- | --- |
-| **Document ID / `@Id`** | Cần xóa document nào? | Định danh một key trong collection |
-| **CAS / `@Version`** | Phiên bản mà caller đã đọc còn hiện hành không? | Có thể ngăn mutation dựa trên bản cũ |
-| **Authorization** | Caller có quyền xóa resource của tenant này không? | Chặn thao tác trái quyền |
-| **Business rule** | Resource đã được phép xóa theo nghiệp vụ chưa? | Chặn xóa khi có enrollment/order/phụ thuộc |
+| **Document ID / `@Id`** | Which document should be deleted? | Identifies one key in a collection |
+| **CAS / `@Version`** | Is the version the caller read still current? | Can block mutations based on stale snapshots |
+| **Authorization** | Does the caller have permission to delete this tenant's resource? | Blocks unauthorized actions |
+| **Business rule** | Is the resource eligible for deletion under domain rules? | Blocks deletion when enrollments/orders/dependencies exist |
 
-Ví dụ, `course::acme::java-101` vẫn là cùng **key** sau khi B chỉnh sửa. Nhưng CAS đã đổi. Xóa chỉ theo key không phân biệt A đã nhìn thấy phiên bản nào.
+For instance, `course::acme::java-101` remains the exact same **key** after B edits it, yet its CAS changed. Deleting by key alone does not distinguish which version A saw.
 
-Một thao tác xóa an toàn có thể phải thỏa cả ba điều kiện:
+A safe deletion often must satisfy three conditions:
 
-1. Người gọi được xác thực và có quyền xóa tài nguyên trong tenant được ủy quyền.
-2. Tài nguyên ở trạng thái nghiệp vụ cho phép xóa, ví dụ không có đăng ký đang hoạt động.
-3. Phiên bản hiện hành vẫn chính là phiên bản mà người gọi đã đồng ý xóa.
+1. The caller is authenticated and authorized to delete resources in that tenant.
+2. The resource is in a domain state permitting deletion (e.g., no active enrollments).
+3. The current version is still the exact version the caller agreed to delete.
 
-**CAS không phải token cấp quyền.** Dù caller biết cả ID và CAS, server vẫn phải kiểm tra authorization. Và CAS của một document không chứng minh các document phụ thuộc đều thỏa điều kiện nghiệp vụ.
+**CAS is not an authorization token.** Even if a caller knows both the ID and CAS, the server must still verify authorization. Likewise, one document's CAS does not prove dependent documents satisfy business rules.
 
-### 2.1. “Có thể xóa theo ID” khác “chỉ xóa bản đã xem”
+### 2.1. "Delete by ID" Differs from "Delete Only the Viewed Version"
 
-Các hợp đồng API xóa có thể khác nhau:
+Delete API contracts vary:
 
-- **Delete by identity:** “Hãy bảo đảm tài nguyên tại key này không còn tồn tại.” API có thể chọn xóa theo ID, không cần phiên bản do người dùng cung cấp.
-- **Delete observed version:** “Chỉ xóa nếu resource vẫn là phiên bản tôi vừa xem.” API cần điều kiện phiên bản, ví dụ CAS hoặc `If-Match`.
-- **Business cancellation:** “Hủy khóa học nếu chưa có học viên đăng ký.” API cần kiểm tra trạng thái/phụ thuộc và có thể cần transaction.
-- **Soft delete:** “Đánh dấu đã xóa nhưng giữ lịch sử, audit và khả năng phục hồi.” Đây là một mutation cập nhật trạng thái, không phải xóa vật lý document.
+- **Delete by identity:** "Ensure no resource exists at this key." The API may choose to delete by ID without a user-supplied version.
+- **Delete observed version:** "Delete only if the resource is still the version I just viewed." The API needs a version condition such as CAS or `If-Match`.
+- **Business cancellation:** "Cancel the course if no learners are enrolled." The API must check state/dependencies and may need transactions.
+- **Soft delete:** "Mark as deleted while preserving history, audit, and recovery." This is a state-updating mutation, not physical document removal.
 
-Không có một chính sách xóa phù hợp mọi use case. Lựa chọn phải xuất phát từ **hợp đồng nghiệp vụ và API**, không chỉ từ tên phương thức repository.
+No single delete policy fits every use case. Your choice must follow the **business and API contract**, not merely a repository method name.
 
-## 3. CAS hoạt động với thao tác xóa như thế nào?
+## 3. How Does CAS Work with Delete Operations?
 
-Couchbase quản lý một CAS 64 bit cho phiên bản của document. CAS là **token opaque**, không phải timestamp hoặc counter do ứng dụng tự tăng.
+Couchbase maintains a 64-bit CAS for a document's version. CAS is an **opaque token**, not a timestamp or an application-incremented counter.
 
-Với Java SDK, một quy trình xóa có điều kiện gồm:
+With the Java SDK, a conditional delete workflow looks like:
 
 ```text
 READ:  get(key) -> body v0, CAS c0
-CHECK: xác minh quyền + điều kiện nghiệp vụ
+CHECK: verify permissions + business conditions
 DELETE: remove(key, cas=c0)
         |
-        +-- CAS vẫn là c0 --> xóa thành công
+        +-- CAS is still c0 --> delete succeeds
         |
-        +-- CAS đã là c1 --> CAS mismatch, không xóa v1
+        +-- CAS is now c1  --> CAS mismatch, v1 is not deleted
         |
-        +-- key biến mất --> not found hoặc lỗi phù hợp
+        +-- key is gone   --> not found or appropriate error
 ```
 
 ```mermaid
@@ -91,47 +91,47 @@ sequenceDiagram
     participant B as Admin B
     participant S as Service
     participant C as Couchbase KV
-    A->>S: Yêu cầu xóa dựa trên phiên bản c0
+    A->>S: Request delete based on version c0
     S->>C: get(K)
-    C-->>S: body và CAS c0
+    C-->>S: body and CAS c0
     B->>C: replace(K, bodyB, CAS=c0)
-    C-->>B: Thành công, CAS c1
+    C-->>B: Success, CAS c1
     S->>C: remove(K, CAS=c0)
     C-->>S: CAS mismatch
-    S-->>A: Từ chối xóa; cần tải lại
-    Note over C: Body c1 của B vẫn được giữ
+    S-->>A: Reject delete; reload required
+    Note over C: B's body c1 is preserved
 ```
 
-Đây là **kiểm tra nguyên tử tại thao tác remove** cho một document. Nó bảo vệ khỏi writer xen vào giữa đọc và xóa.
+This is an **atomic check inside the `remove` operation** for a single document. It protects against writers intervening between read and delete.
 
-### 3.1. Sai lầm: kiểm tra phiên bản trước rồi xóa không điều kiện
+### 3.1. Mistake: Checking Version First, Then Deleting Unconditionally
 
 ```text
 T0: GET K, CAS=c0
-T1: Server so với token client: khớp
-T2: Worker khác sửa K, CAS=c1
-T3: Server DELETE K không gửi CAS
-T4: Bản c1 của worker bị xóa
+T1: Server compares against client token: match
+T2: Another worker edits K, CAS=c1
+T3: Server DELETEs K without sending CAS
+T4: Worker's version c1 is deleted
 ```
 
-Bước T1 chỉ xác minh **ở thời điểm đã đọc**. Giữa T1 và T3 còn một cửa sổ race.
+Step T1 verifies only **at read time**. A race window remains between T1 and T3.
 
-Vì vậy, câu “tôi đã so version trước khi delete” **không đủ** nếu thao tác cuối không mang điều kiện CAS.
+Therefore, saying "I checked the version before calling delete" is **not enough** if the final delete command omits the CAS condition.
 
-### 3.2. CAS có thể báo lỗi gì?
+### 3.2. What Errors Can CAS Raise on Delete?
 
-Khi dùng Couchbase Java SDK:
+With the Couchbase Java SDK:
 
-- `CasMismatchException`: điều kiện CAS cho mutation không còn khớp, thường do document bị thay đổi.
-- `DocumentNotFoundException`: key không còn ở thời điểm thao tác (có thể đã bị xóa/hết TTL hoặc đang nhầm collection).
-- Timeout/lỗi kết nối: caller có thể **không biết chắc** server đã xóa hay chưa.
-- Lỗi quyền/validation: không phải xung đột phiên bản.
+- `CasMismatchException`: the CAS condition for the mutation no longer matches, typically because the document changed.
+- `DocumentNotFoundException`: the key no longer exists at operation time (deleted, TTL expired, or wrong collection).
+- Timeouts / connection errors: the caller may be **unsure whether the server deleted the document**.
+- Permission / validation errors: not version conflicts.
 
-Tên ngoại lệ cụ thể của Spring Data có thể khác SDK trực tiếp do exception translation. Không áp cùng một catch block cho mọi lớp API mà chưa kiểm thử.
+Exact Spring Data exception names may differ from the direct SDK due to exception translation. Never reuse a single catch block across API layers without testing.
 
-## 4. Java SDK: xóa đúng phiên bản đã đọc bằng `RemoveOptions.cas`
+## 4. Java SDK: Deleting the Exact Read Version with `RemoveOptions.cas`
 
-Couchbase Java SDK cung cấp thao tác xóa document với tùy chọn CAS. Đây là ví dụ có thể dùng làm chuẩn đối chiếu cho các API tầng cao hơn.
+The Couchbase Java SDK supports deleting a document with a CAS option. Use this as a baseline reference when evaluating higher-level APIs.
 
 ```java
 import com.couchbase.client.core.error.CasMismatchException;
@@ -157,15 +157,15 @@ public final class CourseDeleteKvService {
         GetResult observed = courses.get(documentId);
         JsonObject body = observed.contentAsObject();
 
-        // Kiểm tra bảo vệ dữ liệu trong cùng tenant.
+        // Check data isolation within the same tenant.
         if (!authorizedTenantId.equals(body.getString("tenantId"))) {
-            throw new SecurityException("Không có quyền với tài liệu");
+            throw new SecurityException("Not authorized for document");
         }
 
-        // Ví dụ domain rule; policy thực tế có thể phức tạp hơn.
+        // Sample domain rule; real policies may be more complex.
         if (Boolean.TRUE.equals(body.getBoolean("registrationOpen"))) {
             throw new IllegalStateException(
-                "Phải đóng đăng ký trước khi xóa khóa học");
+                "Registration must be closed before deleting the course");
         }
 
         try {
@@ -173,31 +173,31 @@ public final class CourseDeleteKvService {
                 documentId,
                 removeOptions().cas(observed.cas()));
 
-            return deleted.cas(); // Token của mutation trả về; không phải ID.
+            return deleted.cas(); // Returned mutation token; not an ID.
         } catch (CasMismatchException conflict) {
             throw new IllegalStateException(
-                "Khóa học đã thay đổi trước khi được xóa",
+                "Course changed before it could be deleted",
                 conflict);
         } catch (DocumentNotFoundException missing) {
             throw new IllegalStateException(
-                "Khóa học không còn tồn tại tại thời điểm xóa",
+                "Course no longer exists at delete time",
                 missing);
         }
     }
 }
 ```
 
-**Phạm vi của code:** minh họa xóa theo **snapshot mà service vừa đọc**, không phải xóa dựa trên version từ một trang web mở trước đó. Nếu yêu cầu là bảo vệ đúng **phiên bản client đã xem**, cần thêm bước so `If-Match` với CAS hiện tại, rồi vẫn truyền CAS vào `remove`. Phần 8 sẽ triển khai hợp đồng đó.
+**Scope of this snippet:** it illustrates deleting against **the snapshot the service just read**, not deleting based on a version from an earlier web page load. If you must protect **the version the client viewed**, add an `If-Match` check against the current CAS and still pass CAS into `remove`. Section 8 implements that contract.
 
-Một số chi tiết:
+Key details:
 
-1. `GetResult.cas()` lấy token cùng phiên bản với body vừa kiểm tra.
-2. `removeOptions().cas(observed.cas())` đặt điều kiện CAS **ngay tại lệnh xóa**.
-3. Nếu writer khác thay đổi document sau bước đọc, `remove` phải không xóa phiên bản mới.
-4. Nếu document không tồn tại, policy cần phân biệt xóa lặp, TTL và sai ID/collection.
-5. `MutationResult.cas()` là metadata của mutation, không được sử dụng như “phiên bản tài liệu còn tồn tại” sau xóa.
+1. `GetResult.cas()` retrieves the token matching the exact body validated above.
+2. `removeOptions().cas(observed.cas())` attaches the CAS condition **to the delete command itself**.
+3. If another writer alters the document after the read, `remove` will not delete the newer version.
+4. If the document is missing, your policy must distinguish duplicate deletes, TTL expiration, and wrong ID/collection.
+5. `MutationResult.cas()` is mutation metadata, not a "live document version" after deletion.
 
-### 4.1. Không dùng CAS của lần đọc khác với body đã kiểm tra
+### 4.1. Never Use CAS from One Read with a Body Checked in Another
 
 Anti-pattern:
 
@@ -205,47 +205,47 @@ Anti-pattern:
 GetResult checked = courses.get(key);
 validateBusinessRules(checked.contentAsObject());
 
-// Có thể có writer thay đổi dữ liệu tại đây.
+// Another writer may modify data here.
 GetResult latest = courses.get(key);
 
-// Sai: dùng CAS mới để cho phép xóa nội dung đã kiểm tra ở lần cũ.
+// Wrong: using new CAS to authorize deleting content checked in an older read.
 courses.remove(key, removeOptions().cas(latest.cas()));
 ```
 
-Nếu `latest` là phiên bản mới, các điều kiện nghiệp vụ đã kiểm tra trên `checked` không còn đủ. Server có thể xóa phiên bản mới vì CAS mới khớp, dù rule chưa được đánh giá trên body mới.
+If `latest` is a newer version, the domain checks run on `checked` are no longer valid. The server will delete the newer version because the new CAS matches, even though business rules were never checked on that new body.
 
-**Nguyên tắc:** body dùng để quyết định xóa và CAS dùng để xóa phải thuộc **cùng phiên bản đã được kiểm tra**.
+**Rule:** the body used to approve deletion and the CAS passed to `remove` must come from **the exact same checked version**.
 
-### 4.2. Không truyền CAS bằng suy đoán
+### 4.2. Never Guess CAS Values
 
 ```java
 long guessedCas = 1L;
 
-// Không phải cách dùng CAS hợp lệ:
+// Not a valid way to use CAS:
 courses.remove(key, removeOptions().cas(guessedCas));
 ```
 
-Couchbase tự cấp token. Không dùng CAS như số thứ tự, không lấy `cas + 1`, không chia sẻ CAS của document khác. Với Java SDK, token thường biểu diễn qua `long`; khi truyền qua JSON/JavaScript phải chú ý rủi ro mất chính xác của số 64 bit.
+Couchbase assigns tokens. Never treat CAS as a sequence number, compute `cas + 1`, or share CAS across documents. In the Java SDK, CAS is represented as `long`; when transporting via JSON/JavaScript, watch for 64-bit precision loss.
 
-## 5. Xóa không điều kiện theo ID là một hợp đồng khác
+## 5. Unconditional Delete by ID Is a Different Contract
 
-Couchbase Java SDK cũng có thể xóa không kèm CAS:
+The Couchbase Java SDK also allows deleting without CAS:
 
 ```java
 courses.remove(documentId);
 ```
 
-Về mặt hợp đồng, đây là yêu cầu xóa **document hiện hành tại ID**; nó không diễn đạt “chỉ xóa nếu document vẫn là bản c0 tôi đã đọc”.
+Contractually, this says "delete **whatever is currently at this ID**"; it does not say "delete only if the document is still version `c0` that I read".
 
-Trong một số use case, xóa theo ID là chủ đích:
+In some cases, deleting by ID is intentional:
 
-- Dọn document cache có thể tạo lại.
-- Cleanup bản ghi staging mà caller có quyền toàn phần.
-- Thực thi chính sách “bảo đảm key không còn tồn tại” trong một công việc đã có điều phối và phân quyền thích hợp.
+- Clearing cache documents that can be regenerated.
+- Cleaning up staging records where the caller has full authority.
+- Enforcing "ensure key is absent" inside a coordinated, authorized job.
 
-Nhưng nếu resource có người khác sửa đồng thời, xóa theo ID có thể xóa dữ liệu mới hơn. Hãy ghi rõ **xóa không điều kiện là một quyết định thiết kế**, không phải hành vi tình cờ do chọn nhầm method.
+However, if others edit the resource concurrently, delete-by-ID can erase newer data. Document **unconditional deletion as an explicit design decision**, not an accidental consequence of calling the wrong overload.
 
-### 5.1. `existsById → deleteById` không đóng cửa sổ race
+### 5.1. `existsById → deleteById` Does Not Close the Race Window
 
 ```java
 if (repository.existsById(id)) {
@@ -253,26 +253,26 @@ if (repository.existsById(id)) {
 }
 ```
 
-Hai lệnh trên không tự tạo transaction hoặc CAS condition. Giữa `existsById` và `deleteById`, writer khác có thể thay đổi resource. Bước `existsById` chỉ nói document tồn tại **ở thời điểm kiểm tra**.
+These two calls do not create a transaction or a CAS condition. Between `existsById` and `deleteById`, another writer can modify the resource. `existsById` only reports existence **at check time**.
 
-Khi cần xóa bản đã xem, không thay CAS bằng kiểm tra tồn tại.
+When you need to delete an observed version, never substitute existence checks for CAS.
 
-### 5.2. `findById → deleteById` cũng có thể chưa đủ
+### 5.2. `findById → deleteById` May Not Be Enough Either
 
 ```java
 CourseDocument loaded = repository.findById(id).orElseThrow();
 
-// Giả sử ở đây đã kiểm tra quyền và nghiệp vụ.
+// Assume permissions and business rules were checked here.
 repository.deleteById(id);
 ```
 
-Dù `loaded` mang `@Version`, method `deleteById(id)` chỉ nhận ID; từ chữ ký này **không có token CAS do caller truyền**. Cần xác minh xem implementation có tự truy xuất và dùng phiên bản như thế nào. Không được suy diễn rằng một `@Version` vừa đọc ở biến `loaded` chắc chắn được `deleteById` sử dụng.
+Even though `loaded` carries `@Version`, `deleteById(id)` accepts only an ID; from its signature, **no caller CAS token is passed**. You must verify how the underlying implementation retrieves or applies versions. Never assume the `@Version` on `loaded` is automatically enforced by `deleteById`.
 
-Nếu policy bắt buộc bảo vệ **đúng phiên bản**, chọn API được xác nhận có thao tác remove kèm CAS hoặc thiết kế wrapper KV rõ ràng.
+If policy mandates protecting **the exact version**, choose an API confirmed to invoke CAS-checked removal or write an explicit KV wrapper.
 
-## 6. Spring Data Couchbase: `@Version` có tự bảo vệ `delete(entity)` không?
+## 6. Spring Data Couchbase: Does `@Version` Automatically Guard `delete(entity)`?
 
-Spring Data Couchbase cho phép ánh xạ CAS vào field:
+Spring Data Couchbase maps CAS onto an entity field:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -303,7 +303,7 @@ public class CourseDocument {
 
     public void rename(String nextTitle) {
         if (nextTitle == null || nextTitle.isBlank()) {
-            throw new IllegalArgumentException("Tiêu đề không hợp lệ");
+            throw new IllegalArgumentException("Invalid title");
         }
         this.title = nextTitle;
     }
@@ -324,83 +324,83 @@ public interface CourseRepository
 }
 ```
 
-Ở đường `save` được ánh xạ hỗ trợ optimistic locking, Spring Data sử dụng `@Version` để kiểm soát stale update. **Nhưng từ đó không được tự kết luận mọi overload xóa cũng dùng CAS như nhau**.
+On supported optimistic-locking `save` paths, Spring Data uses `@Version` to guard against stale updates. **However, you must not assume every delete overload uses CAS identically.**
 
-Các API thường được cân nhắc:
+Commonly considered methods:
 
 ```java
-repository.delete(entity);    // Có một entity, có thể chứa version.
-repository.deleteById(id);    // Chỉ cung cấp ID.
+repository.delete(entity);    // Takes an entity, which may carry a version.
+repository.deleteById(id);    // Supplies only the ID.
 repository.deleteAll(entities);
 repository.deleteAllById(ids);
 ```
 
-**Câu hỏi cần xác minh với đúng phiên bản đang chạy:** method nào thực hiện `remove` kèm CAS, method nào xóa theo ID, và method nào dùng một luồng/đường mutation khác? Không coi sự có mặt của `@Version` trong class là bằng chứng đủ.
+**Questions to verify against your running version:** which methods perform CAS-checked `remove`, which delete purely by ID, and which follow a different mutation path? Never treat the mere presence of `@Version` on the class as proof.
 
-Một số tài liệu Spring Data về optimistic locking có nêu hành vi của việc xóa entity có version, nhưng **hợp đồng cụ thể của Spring Data Couchbase và đường implementation được dùng mới quyết định**. Hãy kiểm tra API/Javadoc của phiên bản phụ thuộc và dùng **integration test thực hiện xóa trên một phiên bản stale** như phần 14, thay vì dựa vào giả định.
+Some Spring Data optimistic locking docs describe versioned entity deletion, yet **the specific contract of Spring Data Couchbase and the implementation path you call determine actual behavior**. Check your dependency version's API/Javadoc and run **an integration test deleting a stale version** (see Section 14) instead of guessing.
 
-### 6.1. Bảng so sánh ngữ nghĩa cần kiểm chứng
+### 6.1. Semantic Verification Comparison Table
 
-| Đường gọi | Thông tin caller truyền | Có thể kỳ vọng điều gì? | Cách xác minh |
+| Call Path | Information Caller Passes | What Can You Expect? | How to Verify |
 | --- | --- | --- | --- |
-| `repository.delete(entity)` | ID và entity có thể mang `@Version` | Có thể có optimistic locking, nhưng phải xác minh ở module/version cụ thể | Tải hai bản, thay đổi bằng writer khác, thử xóa entity stale |
-| `repository.deleteById(id)` | ID | Không biểu lộ CAS đã thấy trong signature; không được giả định xóa có điều kiện | Thử stale-delete race, kiểm tra document còn không |
-| `repository.deleteAll(entities)` | Tập entity | Có thể có chính sách mỗi entity khác nhau | Kiểm tra partial failure và stale entity |
-| `repository.deleteAllById(ids)` | Tập ID | Thường không truyền CAS từng bản đã xem | Test danh sách có một document được sửa đồng thời |
-| `CouchbaseTemplate` remove/entity operations | Tùy overload | Tùy đường gọi, mapping và version SDK | Đọc Javadoc overload thực dùng + integration test |
-| `collection.remove(key)` | ID | Xóa theo ID, không so observed CAS | Test writer thay body trước lệnh remove |
-| `collection.remove(key, removeOptions().cas(c0))` | ID + CAS | Xóa có điều kiện trên c0 | Test CAS cũ phải thất bại |
-| SQL++ `DELETE` | Keyspace + điều kiện query | Không tự đọc Java `@Version` | Test query mutation và CAS outcome |
+| `repository.delete(entity)` | ID and entity possibly carrying `@Version` | May enforce optimistic locking, but must be verified on your module/version | Load two copies, mutate via another writer, try deleting stale entity |
+| `repository.deleteById(id)` | ID | Exposes no viewed CAS in signature; do not assume conditional delete | Run stale-delete race test; check whether document remains |
+| `repository.deleteAll(entities)` | Collection of entities | May have per-entity handling differences | Test partial failure and stale entity behavior |
+| `repository.deleteAllById(ids)` | Collection of IDs | Typically passes no per-entity viewed CAS | Test list where one document is concurrently modified |
+| `CouchbaseTemplate` remove/entity ops | Varies by overload | Depends on call path, mapping, and SDK version | Read exact overload Javadoc + integration test |
+| `collection.remove(key)` | ID | Deletes by ID without checking observed CAS | Test writer modifying body before remove |
+| `collection.remove(key, removeOptions().cas(c0))` | ID + CAS | Conditional delete on `c0` | Assert stale CAS fails |
+| SQL++ `DELETE` | Keyspace + query predicate | Does not read Java `@Version` automatically | Test query mutation and CAS outcome |
 
-**Bảng này là kế hoạch xác minh**, không tuyên bố mọi phiên bản repository hoạt động giống nhau. Khi yêu cầu xóa có điều kiện quan trọng, tốt hơn một **kiểm thử có thể lặp lại** so với suy luận dựa trên tên method.
+**This table is a verification plan**, not a claim that all repository versions behave identically. When conditional deletion matters, a **repeatable test** beats guessing from method names.
 
-### 6.2. Lỗi cần bắt ở tầng Spring Data
+### 6.2. Exceptions to Catch in the Spring Data Layer
 
-Trong đường mapping có hỗ trợ optimistic locking, một thao tác trên stale entity có thể phát sinh ngoại lệ thuộc họ:
+Along mapping paths supporting optimistic locking, operating on a stale entity may raise an exception in the family of:
 
 ```java
 import org.springframework.dao.OptimisticLockingFailureException;
 ```
 
-Nhưng nếu xóa theo ID, một số đường gọi có thể không thực hiện kiểm tra CAS của entity. Với SDK, `CasMismatchException` và `DocumentNotFoundException` có ý nghĩa khác nhau. Phải kiểm tra exception translation theo phiên bản.
+However, deleting by ID on some paths may skip entity CAS checks. In the SDK, `CasMismatchException` and `DocumentNotFoundException` mean different things. Verify exception translation for your version.
 
-Không định nghĩa một handler chung “mọi lỗi xóa là optimistic conflict”. Duplicate key, lỗi không tìm thấy, lỗi quyền, validation và timeout đều cần phân loại riêng.
+Never build one catch-all handler labeling "every delete failure is an optimistic conflict". Duplicate keys, missing documents, permission denials, validation errors, and timeouts each need separate classification.
 
-## 7. `CouchbaseTemplate`, repository, SDK và SQL++ có thể khác nhau
+## 7. `CouchbaseTemplate`, Repositories, SDK, and SQL++ Can Differ
 
-Module Spring Data Couchbase có nhiều API thao tác document:
+Spring Data Couchbase exposes several document APIs:
 
-- `CouchbaseRepository`: CRUD dựa trên entity mapping.
-- `CouchbaseTemplate` / `CouchbaseOperations`: thao tác entity, fluent API, điều kiện và mapping.
-- Couchbase Java SDK KV: thao tác trực tiếp trên `Collection` và key.
-- SQL++: thao tác theo keyspace/query với điều kiện riêng.
-- Reactive API: tương đương bất đồng bộ, nhưng không tự thay đổi quy tắc concurrent delete.
+- `CouchbaseRepository`: entity-mapped CRUD.
+- `CouchbaseTemplate` / `CouchbaseOperations`: entity operations, fluent API, conditions, and mapping.
+- Couchbase Java SDK KV: direct operations on `Collection` and keys.
+- SQL++: keyspace/query operations with explicit predicates.
+- Reactive API: asynchronous equivalent, which does not automatically change concurrent-delete rules.
 
-Điểm dễ mắc lỗi là **trộn các API mà không thống nhất hợp đồng xóa**. Một API controller có thể đọc entity bằng repository rồi gọi SDK `remove(key)` không CAS, khiến `@Version` bị bỏ qua ở bước cuối.
+A common pitfall is **mixing APIs without aligning the deletion contract**. A controller might load an entity via repository and then call SDK `remove(key)` without CAS, silently bypassing `@Version` at the final step.
 
-### 7.1. Không suy diễn từ thao tác save sang thao tác delete
+### 7.1. Do Not Infer Delete Behavior from Save Behavior
 
-Một quy tắc `save` theo version không chứng minh một phương thức `deleteById` có điều kiện. Tương tự, một phương thức template có tên `remove` không chắc áp dụng CAS nếu overload không mang hoặc không đọc token version.
+Versioned `save` rules do not prove `deleteById` is conditional. Likewise, a template method named `remove` does not necessarily enforce CAS if that overload neither accepts nor inspects a version token.
 
-Mọi đường xóa trong hệ thống nên được ghi lại thành một **bảng contract**:
+Document every delete path in your system in a **contract table**:
 
 ```text
 Operation: course.deleteIfUnchanged
 Entry:     DELETE /api/courses/{courseCode}
 Auth:      tenant + permission DELETE_COURSE
-Precond:   strong If-Match của phiên bản GET trước
+Precond:   strong If-Match from prior GET version
 Store:     collection.remove(key, CAS)
 Success:   204 No Content
 Stale:     412 Precondition Failed
-Missing:   404 Not Found (theo policy minh họa)
-Retry:     không tự lấy CAS mới để ép xóa
+Missing:   404 Not Found (per illustrative policy)
+Retry:     do not silently fetch new CAS to force delete
 ```
 
-Nếu một batch job có quyền xóa không điều kiện, hãy đặt tên và điều kiện khác hẳn, ví dụ `purgeExpiredStagingById`, để tránh bị sử dụng cho endpoint an toàn phiên bản.
+If a batch job is authorized for unconditional deletion, name and guard it distinctly — e.g., `purgeExpiredStagingById` — so it is never mistakenly used by a version-safe endpoint.
 
-### 7.2. SQL++ `DELETE` không tự kế thừa `@Version`
+### 7.2. SQL++ `DELETE` Does Not Inherit `@Version`
 
-Ví dụ minh họa câu xóa theo điều kiện:
+Illustrative conditional delete query:
 
 ```sql
 DELETE FROM `commerce`.`catalog`.`courses` AS c
@@ -409,15 +409,15 @@ WHERE c.tenantId = $tenantId
   AND c.archived = TRUE;
 ```
 
-Các tham số phải được bind đúng cách, nhất là tenant lấy từ ngữ cảnh đã được ủy quyền. Nhưng câu SQL++ trên **không chứa CAS của phiên bản client đã đọc**. Nó không tự đưa `@Version` từ Java entity vào điều kiện.
+Parameters must be bound properly, especially `tenantId` from the authorized security context. However, this SQL++ statement **carries no CAS from the version the client read**. It does not pull `@Version` from the Java entity into the predicate.
 
-Nếu dùng SQL++ update/delete theo điều kiện, phải xác nhận khả năng expression, CAS metadata, scan consistency và mutation semantics của phiên bản Couchbase thực tế. Với một key đã biết và cần CAS, SDK KV `remove(key, cas=...)` là cách thể hiện ý định rõ ràng hơn.
+If you use conditional SQL++ updates or deletes, verify expression capabilities, CAS metadata behavior, scan consistency, and mutation semantics in your exact Couchbase version. When you know a single key and need CAS, SDK KV `remove(key, cas=...)` expresses intent far more clearly.
 
-Một câu SQL++ query để tìm document chờ dọn dẹp cũng không phải lock: từ lúc query ra kết quả tới lúc delete, trạng thái có thể thay đổi.
+Nor does a SQL++ query finding candidates for cleanup lock anything: between query completion and deletion, state can change.
 
-## 8. HTTP `If-Match` và DELETE: bảo vệ phiên bản client thực sự đã xem
+## 8. HTTP `If-Match` and DELETE: Protecting the Version the Client Actually Viewed
 
-Một trang quản trị GET course, server trả ETag đại diện phiên bản body:
+An admin page calls GET on a course, and the server returns an ETag representing the body version:
 
 ```http
 GET /api/courses/java-101
@@ -426,71 +426,71 @@ HTTP/1.1 200 OK
 ETag: "cas-2f9a"
 Content-Type: application/json
 
-{"courseCode":"java-101","title":"Java căn bản"}
+{"courseCode":"java-101","title":"Java Fundamentals"}
 ```
 
-Client giữ ETag và gửi khi xóa:
+The client retains the ETag and sends it when deleting:
 
 ```http
 DELETE /api/courses/java-101
 If-Match: "cas-2f9a"
 ```
 
-Nếu document vẫn là phiên bản đó, server có thể xóa. Nếu server đã đổi sang CAS khác, request không được xóa phiên bản mới và nên nhận **412 Precondition Failed** theo hợp đồng HTTP có điều kiện.
+If the document is still at that version, the server may delete it. If the server has moved to another CAS, the request must not delete the newer version and should receive **412 Precondition Failed** under conditional HTTP semantics.
 
-### 8.1. Tại sao không chỉ GET lại ở server rồi xóa?
+### 8.1. Why Not Just Re-GET on the Server and Delete?
 
-Xét trường hợp:
+Consider:
 
 ```text
-GET lúc 09:00 -> client thấy CAS c0
-B sửa lúc 09:05 -> CAS c1
-DELETE lúc 09:10 -> server đọc latest c1
-                    rồi xóa theo c1
+GET at 09:00 -> client sees CAS c0
+B edits at 09:05 -> CAS c1
+DELETE at 09:10 -> server reads latest c1
+                    and deletes using c1
 ```
 
-Nếu server **bỏ qua** ETag mà client gửi, hoặc API không yêu cầu token, nó có thể xóa bản c1 dù người dùng chỉ xác nhận xóa c0.
+If the server **ignores** the client's ETag, or the API omits version tokens, it can delete `c1` even though the user only confirmed deleting `c0`.
 
-Cần **so token phiên bản của client với phiên bản hiện tại**. Sau đó vẫn phải dùng CAS ở lệnh remove để ngăn race phát sinh **sau bước so**.
+You must **compare the client's version token against the current version**, and then still pass CAS into `remove` to block races occurring **after the comparison**.
 
-### 8.2. Mã phản hồi cần phân biệt
+### 8.2. Response Codes to Distinguish
 
-| Tình huống | Kết quả minh họa | Giải thích |
+| Situation | Illustrative Outcome | Explanation |
 | --- | --- | --- |
-| CAS/If-Match khớp và xóa thành công | `204 No Content` | Không còn body trả về |
-| If-Match đúng cú pháp nhưng không còn khớp | `412 Precondition Failed` | Bản mà client đã thấy không còn hiện hành |
-| API bắt buộc If-Match nhưng thiếu | `428 Precondition Required` | Client phải đọc phiên bản trước |
-| If-Match không thuộc định dạng API hỗ trợ | `400 Bad Request` | Lỗi cú pháp/contract |
-| Resource không còn tồn tại | `404 Not Found` hoặc policy lặp xóa | Có thể đã xóa/hết TTL; không giả định lỗi CAS |
-| Business rule cấm xóa | `409 Conflict` hoặc lỗi domain | Ví dụ còn enrollment |
-| Caller không được truy cập tenant | `403` hoặc `404` theo security policy | Không tiết lộ dữ liệu của tenant khác |
-| Mutation timeout, outcome không rõ | Lỗi tạm thời theo contract | Phải đối soát trước khi kết luận |
-| Xóa theo ID được chủ đích idempotent | Có thể luôn trả `204` sau khi bảo đảm resource vắng mặt | Cần định nghĩa chính sách tài nguyên đã vắng mặt |
+| CAS/`If-Match` matches and delete succeeds | `204 No Content` | No response body returned |
+| Syntactically valid `If-Match` no longer matches | `412 Precondition Failed` | Version the client viewed is no longer current |
+| API requires `If-Match` and it is missing | `428 Precondition Required` | Client must read the version first |
+| `If-Match` format not supported by API | `400 Bad Request` | Syntax/contract error |
+| Resource no longer exists | `404 Not Found` or repeat-delete policy | May be deleted/TTL-expired; do not assume CAS error |
+| Business rule forbids deletion | `409 Conflict` or domain error | E.g., active enrollments remain |
+| Caller lacks tenant access | `403` or `404` per security policy | Never leak another tenant's data |
+| Mutation timeout, outcome unknown | Transient error per contract | Reconcile before concluding |
+| Intentionally idempotent delete-by-ID | May return `204` once absence is ensured | Requires explicit policy for already-absent resources |
 
-**Không có quy tắc cứng** rằng `deleteById` phải trả 204, repository phải ném 409 hoặc mọi not-found đều phải báo 404. Các lựa chọn trên phải được chuẩn hóa ở **contract của API**.
+**There is no rigid rule** that `deleteById` must return `204`, repositories must raise `409`, or every not-found must return `404`. Standardize these choices in your **API contract**.
 
-### 8.3. Strong ETag, weak ETag và ký hiệu `*`
+### 8.3. Strong ETag, Weak ETag, and `*`
 
-HTTP `If-Match` sử dụng **so sánh strong**. Một ETag yếu dạng `W/"..."` không nên được chấp nhận như một strong match.
+HTTP `If-Match` uses **strong comparison**. A weak ETag such as `W/"..."` should not be accepted as a strong match.
 
-HTTP còn cho phép:
+HTTP also allows:
 
-- Danh sách nhiều ETag trong `If-Match`.
-- Giá trị `If-Match: *` với ngữ nghĩa tiền điều kiện tồn tại.
+- Multiple ETags in a comma-separated `If-Match` list.
+- `If-Match: *` representing a pure existence precondition.
 
-Một demo đơn giản có thể **chỉ hỗ trợ một strong ETag duy nhất** và từ chối các dạng khác một cách có chủ đích. Nhưng không gọi parser giản lược là implementation đầy đủ của toàn bộ chuẩn HTTP.
+A focused implementation may intentionally **support only a single strong ETag** and reject other forms. Just do not claim a simplified parser implements the entire HTTP specification.
 
-`If-Match: *` chỉ thể hiện điều kiện tồn tại, **không bảo vệ phiên bản người dùng đã xem**. Nếu mục tiêu là version-specific delete, yêu cầu token strong cụ thể.
+`If-Match: *` expresses only existence — **it does not protect the version the user saw**. If your goal is version-specific deletion, require a specific strong token.
 
-### 8.4. CAS là 64 bit; không chuyển qua JavaScript Number
+### 8.4. CAS Is 64-Bit; Never Pass It Through a JavaScript Number
 
-CAS thường được SDK Java biểu diễn dưới dạng `long`. Một giá trị 64 bit có thể vượt vùng số nguyên biểu diễn chính xác của JavaScript. Khi đưa qua HTTP, hãy mã hóa thành **chuỗi opaque**, không ép qua JSON number.
+The Java SDK represents CAS as a `long`. A 64-bit value can exceed JavaScript's safe integer range. Over HTTP, encode it as an **opaque string**, never a raw JSON number.
 
-Hơn nữa, ETag cần mô tả phiên bản **representation** mà API trả về. Nếu response kết hợp dữ liệu từ nhiều nguồn hoặc có nội dung biến đổi ngoài Couchbase, không tự khẳng định CAS của một document là strong validator hợp lệ cho mọi representation. Thiết kế validator phải nhất quán với nội dung mà GET thực sự phục vụ.
+Furthermore, an ETag represents the version of the **representation** returned by the API. If the response aggregates data from multiple sources or varies outside Couchbase, do not automatically claim one document's CAS is a strong validator for the entire representation. Align the validator with what GET actually serves.
 
-## 9. Ví dụ codec ETag cho CAS: chỉ một strong token
+## 9. Example ETag Codec for CAS: Single Strong Token Only
 
-Ví dụ sau giả định API dùng mẫu `"cas-<hex>"`, không hỗ trợ danh sách hoặc wildcard. Nó giúp giao tiếp bit-pattern của CAS mà không mất chính xác.
+The example below assumes the API uses `"cas-<hex>"` without lists or wildcards. It transmits the CAS bit-pattern without precision loss.
 
 ```java
 import java.util.regex.Pattern;
@@ -513,10 +513,10 @@ public final class CasEtagCodec {
     public static long decode(String ifMatch) {
         if (!supported(ifMatch)) {
             throw new IllegalArgumentException(
-                "If-Match phải là một strong CAS ETag được API hỗ trợ");
+                "If-Match must be a strong CAS ETag supported by the API");
         }
 
-        // Chuỗi dạng: "cas-<hex>"
+        // String format: "cas-<hex>"
         String hex = ifMatch.substring(5, ifMatch.length() - 1);
         return Long.parseUnsignedLong(hex, 16);
     }
@@ -528,59 +528,59 @@ public final class CasEtagCodec {
 }
 ```
 
-Bộ codec này chỉ dành cho **hợp đồng minh họa đã được công bố**, không phải API tự sinh của Couchbase. Ký hiệu ETag là value header nguyên dạng bao gồm dấu ngoặc kép.
+This codec is for an **explicit illustrative contract**, not a built-in Couchbase API. The ETag string includes the surrounding quotes as sent in the HTTP header.
 
-**Không được suy đoán CAS bằng phép cộng hoặc so lớn/nhỏ.** Mọi phép so dùng đẳng thức trên bit-pattern. Token không thay thế authorization.
+**Never infer CAS via addition or ordering comparisons.** Use only equality on the bit-pattern. Tokens never replace authorization.
 
-## 10. Service xóa theo phiên bản client và CAS tại bước cuối
+## 10. Service Deleting by Client Version and Enforcing CAS at the Final Step
 
-Một service REST có thể nhận tenant **đã xác thực**, mã course đã validate và header If-Match. Sau đó nó:
+A REST service receives an **authenticated** tenant, a validated course code, and an `If-Match` header. It then:
 
-1. Kiểm tra sự tồn tại/cú pháp If-Match.
-2. Xây dựng document key an toàn trong tenant được ủy quyền.
-3. Đọc document hiện hành.
-4. Kiểm tra quyền và business rule.
-5. So CAS hiện tại với If-Match client gửi.
-6. Gọi `remove` cùng CAS vừa kiểm tra.
-7. Chuyển CAS conflict phát sinh sau bước kiểm tra thành lỗi tiền điều kiện.
+1. Checks `If-Match` presence and syntax.
+2. Builds a safe document key within the authorized tenant.
+3. Reads the current document.
+4. Verifies permissions and business rules.
+5. Compares the current CAS with the client's `If-Match`.
+6. Calls `remove` with that verified CAS.
+7. Translates any post-check CAS conflict into a precondition error.
 
-### 10.1. Các loại lỗi domain được ứng dụng định nghĩa
+### 10.1. Application-Defined Domain Exceptions
 
 ```java
 public class StaleDeletePrecondition extends RuntimeException {
     public StaleDeletePrecondition() {
-        super("Phiên bản tài liệu không còn khớp");
+        super("Document version no longer matches");
     }
 }
 
 public class IfMatchRequired extends RuntimeException {
     public IfMatchRequired() {
-        super("DELETE yêu cầu If-Match");
+        super("DELETE requires If-Match");
     }
 }
 
 public class InvalidIfMatch extends RuntimeException {
     public InvalidIfMatch() {
-        super("Định dạng If-Match không hợp lệ");
+        super("Invalid If-Match format");
     }
 }
 
 public class CourseMissing extends RuntimeException {
     public CourseMissing() {
-        super("Không tìm thấy khóa học");
+        super("Course not found");
     }
 }
 
 public class CourseCannotBeDeleted extends RuntimeException {
     public CourseCannotBeDeleted() {
-        super("Khóa học chưa đủ điều kiện xóa");
+        super("Course is not eligible for deletion");
     }
 }
 ```
 
-Đây là các exception ứng dụng để định nghĩa hợp đồng HTTP. Chúng không phải class SDK hoặc Spring Data có sẵn.
+These are application exceptions defining the HTTP contract — not built-in SDK or Spring Data classes.
 
-### 10.2. Ví dụ service dùng KV CAS có điều kiện
+### 10.2. Service Example Using Conditional KV CAS
 
 ```java
 import java.util.regex.Pattern;
@@ -615,10 +615,10 @@ public final class ConditionalCourseDeleteService {
             throw new InvalidIfMatch();
         }
         if (!COURSE_CODE.matcher(courseCode).matches()) {
-            throw new IllegalArgumentException("Course code không hợp lệ");
+            throw new IllegalArgumentException("Invalid course code");
         }
 
-        // trustedTenantId phải đến từ auth context, không từ header tùy ý.
+        // trustedTenantId must come from auth context, not an arbitrary header.
         String documentId =
             "course::" + trustedTenantId + "::" + courseCode;
 
@@ -632,11 +632,11 @@ public final class ConditionalCourseDeleteService {
         JsonObject body = found.contentAsObject();
 
         if (!trustedTenantId.equals(body.getString("tenantId"))) {
-            // Không được cho caller sửa tenantId để vượt quyền.
-            throw new SecurityException("Không có quyền xóa tài liệu");
+            // Callers must never tamper with tenantId to bypass authorization.
+            throw new SecurityException("Not authorized to delete document");
         }
 
-        // Trong production, quyền DELETE_COURSE phải được kiểm tra riêng.
+        // In production, DELETE_COURSE permission must be verified separately.
         if (!CasEtagCodec.matches(ifMatch, found.cas())) {
             throw new StaleDeletePrecondition();
         }
@@ -650,35 +650,35 @@ public final class ConditionalCourseDeleteService {
                 documentId,
                 removeOptions().cas(found.cas()));
         } catch (CasMismatchException changedAfterRead) {
-            // Writer khác đã sửa sau khi so If-Match.
+            // Another writer modified the document after the If-Match check.
             throw new StaleDeletePrecondition();
         } catch (DocumentNotFoundException goneAfterRead) {
-            // Policy minh họa: resource đã biến mất.
+            // Illustrative policy: resource has disappeared.
             throw new CourseMissing();
         }
     }
 }
 ```
 
-Mã minh họa chỉ giải quyết **xóa một document**. Trong một hệ thống thật, kiểm tra business rule “không còn enrollment” có thể nằm ở **document khác**; CAS của Course không tự bảo vệ điều kiện liên document đó. Cần transaction hoặc quy trình điều phối riêng.
+This code addresses **deleting a single document**. In real systems, checking "no enrollments remain" may involve **other documents**; the Course's CAS does not protect that cross-document condition. Use transactions or dedicated orchestration for that.
 
-Cũng cần xác thực và authorize caller **trước** khi đọc/tiết lộ resource. Ví dụ dùng `trustedTenantId` để cho thấy namespace phải đến từ ngữ cảnh được tin cậy, nhưng việc xác định quyền xóa cụ thể là trách nhiệm tầng security/application.
+Authenticate and authorize the caller **before** reading or revealing resources. Using `trustedTenantId` shows the namespace must come from a trusted context, while enforcing specific delete permissions remains the security/application layer's responsibility.
 
-### 10.3. Tại sao catch `CasMismatchException` chuyển thành `412`?
+### 10.3. Why Translate `CasMismatchException` into `412`?
 
-Vì đây là endpoint cam kết:
+Because this endpoint promises:
 
-> “Chỉ xóa phiên bản mà client đã chỉ định trong If-Match.”
+> "Delete only the version the client specified in `If-Match`."
 
-Nếu CAS khớp lúc `get` nhưng writer khác thay đổi trước `remove`, tiền điều kiện không còn đúng tại **thời điểm xóa**, nên trả lỗi tiền điều kiện là phù hợp. Không tự đọc CAS mới rồi xóa bản mới để làm request “thành công”.
+If CAS matched during `get` and another writer modified the document before `remove`, the precondition was no longer true at **delete time**, so returning a precondition failure is accurate. Never fetch the new CAS and delete the newer version just to make the request "succeed".
 
-Khi endpoint **không dùng If-Match** mà thực hiện một command xóa theo quy tắc nghiệp vụ trên dữ liệu mới nhất, lỗi CAS trong service có thể được biểu diễn thành `409 Conflict` hoặc được retry có kiểm soát. **Quyết định phụ thuộc hợp đồng**, không chỉ class exception.
+When an endpoint **does not use `If-Match`** and instead executes a rule-based delete command against the latest state, a CAS conflict in the service may be returned as `409 Conflict` or retried in a controlled way. **The decision depends on the contract**, not solely on the exception class.
 
-## 11. Controller và Problem Details: phản hồi có thể hành động
+## 11. Controller and Problem Details: Actionable Responses
 
-Với Spring Framework 6/Spring Boot 3, có thể dùng `ProblemDetail` trong `@RestControllerAdvice`.
+With Spring Framework 6 / Spring Boot 3, use `ProblemDetail` inside `@RestControllerAdvice`.
 
-### 11.1. Controller minh họa
+### 11.1. Illustrative Controller
 
 ```java
 import org.springframework.http.HttpHeaders;
@@ -705,7 +705,7 @@ public class CourseDeleteController {
                 name = HttpHeaders.IF_MATCH,
                 required = false) String ifMatch) {
 
-        // Chỉ minh họa: triển khai thật lấy tenant từ authenticated principal.
+        // Illustrative only: real implementations get tenant from authenticated principal.
         String authorizedTenantId = trustedTenantFromSecurityContext();
 
         service.deleteIfUnchanged(
@@ -716,14 +716,14 @@ public class CourseDeleteController {
 
     private String trustedTenantFromSecurityContext() {
         throw new UnsupportedOperationException(
-            "Ứng dụng phải tích hợp SecurityContext thực tế");
+            "Application must integrate real SecurityContext");
     }
 }
 ```
 
-Controller này là **khung hướng dẫn**, không chạy độc lập: cần tích hợp phương thức lấy tenant từ security context thật và triển khai authorization. Hàm ném `UnsupportedOperationException` cố ý tránh đưa ra một tenant giả mà người học có thể copy vào production.
+This controller is a **guiding skeleton**, not runnable standalone: integrate a real security-context tenant lookup and authorization enforcement. Throwing `UnsupportedOperationException` intentionally avoids hardcoding a fake tenant someone might copy into production.
 
-### 11.2. Exception handler nhất quán
+### 11.2. Consistent Exception Handler
 
 ```java
 import org.springframework.http.HttpStatus;
@@ -739,8 +739,8 @@ public class DeleteErrorAdvice {
     ResponseEntity<ProblemDetail> stale(StaleDeletePrecondition ex) {
         ProblemDetail p = ProblemDetail.forStatusAndDetail(
             HttpStatus.PRECONDITION_FAILED,
-            "Khóa học đã thay đổi. Hãy tải lại trước khi xóa.");
-        p.setTitle("Phiên bản không còn hợp lệ");
+            "The course has changed. Please reload before deleting.");
+        p.setTitle("Version no longer valid");
         p.setProperty("code", "STALE_DELETE_VERSION");
 
         return ResponseEntity.status(HttpStatus.PRECONDITION_FAILED)
@@ -751,7 +751,7 @@ public class DeleteErrorAdvice {
     ResponseEntity<ProblemDetail> missingHeader(IfMatchRequired ex) {
         ProblemDetail p = ProblemDetail.forStatusAndDetail(
             HttpStatus.PRECONDITION_REQUIRED,
-            "Yêu cầu phải gửi một strong If-Match hợp lệ.");
+            "Request must include a valid strong If-Match.");
         p.setProperty("code", "IF_MATCH_REQUIRED");
 
         return ResponseEntity.status(HttpStatus.PRECONDITION_REQUIRED)
@@ -762,7 +762,7 @@ public class DeleteErrorAdvice {
     ResponseEntity<ProblemDetail> invalidHeader(InvalidIfMatch ex) {
         ProblemDetail p = ProblemDetail.forStatusAndDetail(
             HttpStatus.BAD_REQUEST,
-            "If-Match không đúng định dạng API hỗ trợ.");
+            "If-Match is not in a format supported by the API.");
         p.setProperty("code", "INVALID_IF_MATCH");
 
         return ResponseEntity.badRequest().body(p);
@@ -771,7 +771,7 @@ public class DeleteErrorAdvice {
     @ExceptionHandler(CourseMissing.class)
     ResponseEntity<ProblemDetail> notFound(CourseMissing ex) {
         ProblemDetail p = ProblemDetail.forStatusAndDetail(
-            HttpStatus.NOT_FOUND, "Khóa học không còn tồn tại.");
+            HttpStatus.NOT_FOUND, "Course no longer exists.");
         p.setProperty("code", "COURSE_NOT_FOUND");
 
         return ResponseEntity.status(HttpStatus.NOT_FOUND).body(p);
@@ -782,7 +782,7 @@ public class DeleteErrorAdvice {
             CourseCannotBeDeleted ex) {
         ProblemDetail p = ProblemDetail.forStatusAndDetail(
             HttpStatus.CONFLICT,
-            "Khóa học chưa đủ điều kiện để xóa.");
+            "Course does not meet conditions for deletion.");
         p.setProperty("code", "COURSE_DELETE_NOT_ALLOWED");
 
         return ResponseEntity.status(HttpStatus.CONFLICT).body(p);
@@ -790,9 +790,9 @@ public class DeleteErrorAdvice {
 }
 ```
 
-Hệ thống thật cần bổ sung xử lý validation, authorization và exception hạ tầng; `ProblemDetail` không nên chứa stack trace, thông tin cluster, payload nhạy cảm hoặc document của tenant khác.
+Real systems also handle validation, authorization, and infrastructure exceptions; `ProblemDetail` must never expose stack traces, cluster details, sensitive payloads, or another tenant's documents.
 
-Ví dụ response `412`:
+Example `412` response:
 
 ```http
 HTTP/1.1 412 Precondition Failed
@@ -802,22 +802,22 @@ Content-Type: application/problem+json
 ```json
 {
   "type": "about:blank",
-  "title": "Phiên bản không còn hợp lệ",
+  "title": "Version no longer valid",
   "status": 412,
-  "detail": "Khóa học đã thay đổi. Hãy tải lại trước khi xóa.",
+  "detail": "The course has changed. Please reload before deleting.",
   "code": "STALE_DELETE_VERSION"
 }
 ```
 
-### 11.3. Không làm lộ tài nguyên của tenant khác
+### 11.3. Do Not Leak Other Tenants' Resources
 
-Một API có thể chủ động trả `404` thay cho `403` trong những trường hợp cần tránh xác nhận resource của người khác tồn tại. Dù chọn policy nào, việc biết `If-Match` không được cho phép caller bỏ qua authorization.
+An API may intentionally return `404` instead of `403` to avoid confirming whether another tenant's resource exists. Whichever policy you choose, knowing `If-Match` must never let a caller bypass authorization.
 
-Không log raw body nhạy cảm hoặc trả thông tin chi tiết về phiên bản của document ngoài tenant.
+Do not log sensitive raw bodies or return version details of cross-tenant documents.
 
-## 12. Hai thao tác DELETE đồng thời và xóa lặp
+## 12. Concurrent DELETEs and Repeated Deletions
 
-Giả sử hai người cùng đọc `CAS=c0` rồi cùng gọi xóa có điều kiện:
+Suppose two users both read `CAS=c0` and both issue a conditional delete:
 
 ```mermaid
 sequenceDiagram
@@ -825,108 +825,108 @@ sequenceDiagram
     participant B as Client B
     participant C as Couchbase
     A->>C: remove(K, CAS=c0)
-    C-->>A: Thành công, K không còn
+    C-->>A: Success, K removed
     B->>C: remove(K, CAS=c0)
-    C-->>B: Not found hoặc outcome theo API
+    C-->>B: Not found or outcome per API
 ```
 
-Sau khi A xóa, B không còn document để xóa. Điều này khác trường hợp B sửa document rồi A xóa stale CAS, nơi xung đột thường là **CAS mismatch**.
+After A deletes, B has no remaining document to delete. This differs from B editing the document and A issuing a stale delete, where the conflict is typically a **CAS mismatch**.
 
-### 12.1. DELETE có idempotent theo HTTP không?
+### 12.1. Is DELETE Idempotent Under HTTP?
 
-Trong HTTP, DELETE có ngữ nghĩa idempotent đối với **tác dụng dự định lên trạng thái resource**: gửi nhiều lần cùng lệnh xóa có thể dẫn đến cùng trạng thái cuối “resource không còn tồn tại”.
+In HTTP, `DELETE` has idempotent semantics regarding **its intended effect on resource state**: sending the same delete multiple times leaves the same end state ("resource no longer exists").
 
-Điều đó **không** buộc mọi response đều giống nhau. Ví dụ:
+That does **not** require every response to be identical. For example:
 
 ```text
-DELETE K lần 1 -> 204 No Content
-DELETE K lần 2 -> 404 Not Found
+DELETE K attempt 1 -> 204 No Content
+DELETE K attempt 2 -> 404 Not Found
 ```
 
-có thể là một hợp đồng hợp lệ. Hoặc API có thể chọn phản hồi 204 cho cả hai khi bảo đảm tài nguyên vắng mặt, tùy policy.
+can be a valid contract. Alternatively, an API may return `204` for both once absence is verified, depending on policy.
 
-Tuy nhiên, DELETE **không tự đảm bảo “đúng một lần”** đối với email, payment, sự kiện audit hoặc side effect ngoài Couchbase. Lệnh xóa lặp có thể kích hoạt tác vụ ngoài nếu thiết kế không có idempotency.
+However, `DELETE` **does not guarantee "exactly once"** for emails, payments, audit events, or non-Couchbase side effects. Repeated deletes can trigger external tasks again unless designed with idempotency.
 
-### 12.2. Có nên retry khi không biết xóa đã thành công?
+### 12.2. Should You Retry When Delete Success Is Uncertain?
 
-Timeout sau `remove` là trường hợp **commit outcome chưa rõ**:
+A timeout after `remove` is an **ambiguous commit outcome**:
 
 ```text
-T0: Client gửi remove(K, CAS=c0)
-T1: Server có thể xóa thành công
-T2: Response bị mất
-T3: Client nhận timeout
+T0: Client sends remove(K, CAS=c0)
+T1: Server may delete successfully
+T2: Response is lost
+T3: Client receives timeout
 ```
 
-Nếu lần tiếp theo `get(K)` trả not-found, có thể document đã bị xóa bởi request trước, bởi worker khác hoặc do TTL. **Không thể tự kết luận chính request này đã xóa** chỉ từ not-found, nhất là khi còn side effect hoặc quy trình audit.
+If a subsequent `get(K)` returns not-found, the document might have been deleted by the earlier request, by another worker, or by TTL expiration. **You cannot conclude this exact request deleted it** from not-found alone, especially when side effects or audits exist.
 
-Một API chỉ cần “resource absent” có thể coi not-found là trạng thái mục tiêu, nhưng workflow quan trọng cần operation ID, audit marker/tombstone hoặc reconciliation để biết ai đã làm gì.
+An API concerned only with "resource absent" may treat not-found as goal achieved, yet critical workflows need an operation ID, audit marker/tombstone, or reconciliation to know who acted.
 
-### 12.3. Không tái tạo document để “khắc phục” xóa lặp
+### 12.3. Do Not Recreate Documents to "Fix" Repeated Deletes
 
-Sau khi xóa, việc gán CAS cũ vào entity mới không làm sống lại phiên bản cũ. Nếu nghiệp vụ cho phép tạo lại cùng ID, đó là **một vòng đời mới**. Phải có quy tắc chống sự kiện cũ quay lại xóa document được tạo sau.
+After deletion, assigning an old CAS onto a new entity does not resurrect the old version. If business rules allow recreating the same ID, that starts **a new lifecycle**. Enforce rules preventing stale events from deleting a subsequently recreated document.
 
-## 13. Xóa cứng, xóa mềm và tombstone
+## 13. Hard Delete, Soft Delete, and Tombstones
 
-**Hard delete** là xóa document vật lý khỏi collection theo API KV/query. **Soft delete** thường là cập nhật một field như `deleted = true` hoặc `status = ARCHIVED`. **Tombstone** theo nghiệp vụ là record đánh dấu tài nguyên từng tồn tại/đã bị xóa để hỗ trợ audit, đồng bộ hoặc ngăn tái tạo không mong muốn.
+**Hard delete** physically removes the document from the collection via KV/query APIs. **Soft delete** updates a field such as `deleted = true` or `status = ARCHIVED`. A business **tombstone** is a record noting that a resource existed/was deleted to support auditing, synchronization, or preventing unwanted recreation.
 
-| Phương án | Lợi ích | Giới hạn |
+| Option | Benefit | Limitation |
 | --- | --- | --- |
-| Hard delete | Giải phóng tài nguyên, key không còn truy xuất | Khó audit/recovery nếu không lưu lịch sử riêng |
-| Soft delete | Có thể phục hồi, giữ khóa và lịch sử trong body | Query phải lọc đúng, TTL/index phải quản lý |
-| Tombstone riêng | Hỗ trợ phát hiện duplicate/late event và retention | Tốn thêm document, cần chính sách TTL/transaction |
-| Archive collection | Tách dữ liệu đang hoạt động và dữ liệu cũ | Di chuyển cần workflow nhất quán, không atomic mặc định |
+| Hard delete | Frees storage; key is no longer retrievable | Hard to audit/recover without separate history |
+| Soft delete | Recoverable; retains key and inline history | Queries must filter accurately; TTL/indexes must be managed |
+| Separate tombstone | Detects duplicates/late events; supports retention | Extra document overhead; needs TTL/transaction policy |
+| Archive collection | Separates active from historical data | Migration needs consistent workflow; not atomic by default |
 
-### 13.1. Soft delete cũng cần CAS
+### 13.1. Soft Delete Also Needs CAS
 
-Ví dụ:
+Example:
 
 ```java
 CourseDocument course = repository.findById(key).orElseThrow();
 
-// Domain method có thể đặt status=DELETED trên entity versioned.
+// Domain method can set status=DELETED on a versioned entity.
 course.markDeleted();
 
-repository.save(course); // Cần @Version/CAS theo đường mapping hỗ trợ.
+repository.save(course); // Requires @Version/CAS along a supported mapping path.
 ```
 
-Entity minh họa ở phần 6 có trường `deleted` và domain method `markDeleted()`. Đây vẫn là **pseudocode về quy trình**; ứng dụng thật phải định nghĩa cách query loại bỏ bản đã xóa mềm, kiểm tra quyền và các điều kiện liên quan.
+The entity shown in Section 6 has a `deleted` field and `markDeleted()` method. This remains **workflow pseudocode**; real applications must exclude soft-deleted records in queries, verify permissions, and enforce related rules.
 
-Nếu không dùng CAS, soft delete có thể ghi đè thay đổi mới của người khác giống bất kỳ phép update nào. Đồng thời, nếu query vẫn trả bản mềm đã xóa, API phải quyết định có cho sửa hay không.
+Without CAS, a soft delete can overwrite newer edits from someone else just like any update. Moreover, if queries still return soft-deleted records, the API must decide whether edits on them are forbidden.
 
-### 13.2. Xóa cứng kèm tạo tombstone không tự atomic
+### 13.2. Hard Delete Plus Creating a Tombstone Is Not Automatically Atomic
 
-Ví dụ quy trình:
+Example sequence:
 
 ```text
 remove(course K)
 insert(tombstone::K)
 ```
 
-Nếu lệnh đầu thành công và lệnh sau thất bại, hệ thống không có tombstone dù đã xóa. Khi cần atomic giữa nhiều document, cân nhắc Couchbase transaction được hỗ trợ hoặc một workflow có thể phục hồi. Không tuyên bố CAS của course tự bảo đảm tombstone được ghi.
+If the first command succeeds and the second fails, the document is gone with no tombstone. When cross-document atomicity is required, consider supported Couchbase transactions or a recoverable workflow. Never claim the course's CAS guarantees the tombstone is written.
 
-### 13.3. TTL và key được tái sử dụng
+### 13.3. TTL and Reused Keys
 
-Document có TTL có thể hết hạn giữa GET và remove. Một job cũng có thể xóa rồi tạo lại cùng ID. CAS đã đọc thuộc về một phiên bản/cycle đã quan sát; **không được dùng nó như quyền xóa mọi vòng đời tương lai của key**.
+A document with a TTL can expire between GET and `remove`. A job can also delete and recreate the same ID. The read CAS belongs to one observed version/lifecycle; **never use it as authority to delete all future lifecycles of that key**.
 
-Nếu nghiệp vụ cấm tái sử dụng mã course, cần một ràng buộc durable riêng. TTL của tombstone hoặc idempotency record cũng phải được chọn theo cửa sổ retry/late-event thực tế.
+If the business forbids reusing course codes, enforce a separate durable constraint. Set tombstone or idempotency record TTLs longer than realistic retry and late-event windows.
 
-## 14. Kiểm thử tích hợp: không đoán `delete(entity)` và `deleteById(id)`
+## 14. Integration Testing: Never Guess `delete(entity)` vs. `deleteById(id)`
 
-Vì mục tiêu bài là **xác minh ngữ nghĩa API được sử dụng**, cần thiết kế test phân biệt xóa có điều kiện với xóa theo ID. Bài test phải chạy trên **đúng Spring Data Couchbase/SDK và cấu hình production tương ứng**.
+Because this article aims to **verify the semantics of the API in use**, write tests distinguishing conditional deletion from delete-by-ID. Run tests against your **exact Spring Data Couchbase/SDK versions and production-equivalent configuration**.
 
-### 14.1. Test chuẩn KV có CAS: stale delete không được thành công
+### 14.1. Baseline KV Test with CAS: Stale Delete Must Fail
 
 Test setup:
 
-1. Tạo document K với body `v0`.
-2. `get(K)` lấy CAS c0.
-3. Một writer khác thực hiện `replace(K, v1, cas=c0)` thành công, nhận c1.
-4. Gọi `remove(K, cas=c0)`.
-5. Kỳ vọng `CasMismatchException`.
-6. `get(K)` lại, xác minh **v1 vẫn tồn tại**, không bị xóa.
+1. Create document K with body `v0`.
+2. `get(K)` to capture CAS `c0`.
+3. Another writer executes `replace(K, v1, cas=c0)` successfully, getting `c1`.
+4. Call `remove(K, cas=c0)`.
+5. Expect `CasMismatchException`.
+6. `get(K)` again and verify **`v1` still exists** and was not deleted.
 
-Code minh họa:
+Illustrative code:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -940,7 +940,7 @@ import static com.couchbase.client.java.kv.ReplaceOptions.replaceOptions;
 import static com.couchbase.client.java.kv.RemoveOptions.removeOptions;
 
 class ConditionalDeleteKvIntegrationTest {
-    private Collection courses; // Inject từ fixture test.
+    private Collection courses; // Injected from test fixture.
 
     @Test
     void staleCasMustNotDeleteNewerDocument() {
@@ -975,83 +975,83 @@ class ConditionalDeleteKvIntegrationTest {
 }
 ```
 
-Đây là **khung integration test**: phải inject `Collection` đúng và dùng ID riêng, cleanup an toàn, xử lý setup teardown. Chỉ chạy trên collection test, **không thử xóa một document production**.
+This is an **integration test skeleton**: inject `Collection` properly, use isolated keys, clean up safely, and handle setup/teardown. Run only on test collections — **never test deletes against production documents**.
 
-### 14.2. Test `repository.delete(entity)` với entity stale
+### 14.2. Testing `repository.delete(entity)` with a Stale Entity
 
-Đây là test phân biệt semantics quan trọng nhất:
+This is the most critical semantics-distinguishing test:
 
 ```java
-// Pseudocode: phải dùng repository và fixture Couchbase thật.
+// Pseudocode: must use real repository and Couchbase fixture.
 CourseDocument stale = repository.findById(key).orElseThrow();
 
 CourseDocument newest = repository.findById(key).orElseThrow();
-// Worker khác thay đổi newest rồi save thành công:
-newest.rename("Tiêu đề mới");
+// Another worker modifies newest and saves successfully:
+newest.rename("New Title");
 repository.save(newest);
 
-// Bây giờ stale giữ CAS cũ.
+// Now stale holds the old CAS.
 repository.delete(stale);
 
-// Sau lời gọi, đọc lại key để biết chính xác điều gì đã xảy ra.
+// After the call, re-read the key to see exactly what happened.
 ```
 
-Hai outcome cần phân biệt:
+Two outcomes to distinguish:
 
-- Nếu thao tác từ chối và giữ body mới: đường `delete(entity)` đang bảo vệ phiên bản theo cơ chế được hỗ trợ.
-- Nếu document bị xóa thành công: đường gọi này **không được dùng như version-specific delete** theo giả định hiện có (hoặc cấu hình/annotation khác dự kiến).
+- If the operation rejects and preserves the new body: `delete(entity)` enforces version protection under your configuration.
+- If the document is deleted: this path **must not be used as a version-specific delete** under current assumptions (or check configuration/annotations).
 
-Bài test **không nên assert một kết quả được đoán trước khi chưa xác minh phiên bản**. Sau khi có kết quả, khóa dependency, ghi contract vào test và chọn API phù hợp với yêu cầu.
+Do not hardcode an assumed assertion before verifying your library version. Once verified, pin dependencies, lock the contract in tests, and pick the API matching your requirements.
 
-Entity `CourseDocument` minh họa ở phần 6 có domain method `rename`. Khi triển khai integration test, vẫn phải chuẩn bị document ban đầu, inject repository, cleanup và kiểm tra exception thực tế.
+The `CourseDocument` in Section 6 includes `rename`. In an integration test, still seed the initial document, inject the repository, clean up, and assert the actual exception class.
 
-### 14.3. Test `repository.deleteById(id)` sau một mutation
+### 14.3. Testing `repository.deleteById(id)` After a Mutation
 
-Các bước:
+Steps:
 
-1. Tạo document K, đọc snapshot c0 cho client.
-2. Writer khác thay body thành v1.
-3. Service gọi `deleteById(K)` mà không cung cấp token client.
-4. Xác định document v1 **còn hay mất**.
-5. Nếu v1 bị xóa, xác nhận đây là hành vi xóa không điều kiện cần policy riêng.
-6. Dù outcome thế nào, test không được mặc định method dùng CAS c0 vì **method chỉ nhận ID**.
+1. Create document K and read snapshot `c0` for the client.
+2. Another writer updates the body to `v1`.
+3. Service calls `deleteById(K)` without supplying the client's token.
+4. Check whether document `v1` **still exists or is gone**.
+5. If `v1` was deleted, document this as unconditional deletion requiring a separate policy.
+6. Regardless of outcome, never assume the method uses `c0` since **it receives only the ID**.
 
-Bước quan trọng là **đặt một writer thay đổi document giữa lần đọc và lệnh xóa**. Nếu test chỉ tạo rồi delete tuần tự, nó không kiểm chứng version protection.
+The critical step is **having a writer modify the document between read and delete**. Simply creating and deleting sequentially does not test version protection.
 
-### 14.4. Ma trận API cần ghi vào suite
+### 14.4. API Matrix to Record in Your Test Suite
 
-| API | Test không cạnh tranh | Test stale version | Test key đã bị xóa | Test timeout |
+| API | Uncontended Test | Stale Version Test | Already-Deleted Key Test | Timeout Test |
 | --- | --- | --- | --- | --- |
-| SDK `remove(key, cas)` | Xóa đúng bản | Phải không xóa bản mới | Not found theo SDK | Outcome có thể không rõ |
-| SDK `remove(key)` | Xóa theo ID | Quan sát có thể xóa bản mới | Not found theo policy | Không đoán commit |
-| `repository.delete(entity)` | Xóa entity được tải | **Xác minh** stale-delete behavior | **Xác minh** exception | Reconciliation |
-| `repository.deleteById(id)` | Xóa theo ID | **Xác minh**, không suy CAS từ snapshot ngoài | **Xác minh** | Reconciliation |
-| `CouchbaseTemplate` remove overload | Theo contract overload | **Xác minh CAS có áp dụng không** | **Xác minh** | Reconciliation |
-| Reactive delete | Theo publisher | **Xác minh cùng đường API** | Error signal | Cancellation/timeout |
-| SQL++ DELETE | Theo điều kiện query | **Không tự dùng Java @Version** | Rows affected/query outcome | Query retry policy |
+| SDK `remove(key, cas)` | Deletes exact version | Must not delete newer version | Not found per SDK | Outcome may be unknown |
+| SDK `remove(key)` | Deletes by ID | Observe it can delete newer version | Not found per policy | Never guess commit |
+| `repository.delete(entity)` | Deletes loaded entity | **Verify** stale-delete behavior | **Verify** exception | Reconciliation |
+| `repository.deleteById(id)` | Deletes by ID | **Verify**; do not infer CAS from external snapshot | **Verify** | Reconciliation |
+| `CouchbaseTemplate` remove overloads | Per overload contract | **Verify whether CAS applies** | **Verify** | Reconciliation |
+| Reactive delete | Per publisher | **Verify along same API path** | Error signal | Cancellation/timeout |
+| SQL++ `DELETE` | Per query predicate | **Does not use Java `@Version`** | Rows affected/query outcome | Query retry policy |
 
-Nếu code thật có method xóa theo batch, test thêm tình huống **một entity stale trong tập**: cả batch fail, partial delete hay mỗi entity xử lý độc lập? Không tự tuyên bố thao tác batch có tính nguyên tử.
+If your code includes batch delete methods, also test **one stale entity inside a batch**: does the entire batch fail, perform partial deletes, or process each entity independently? Never assume batch operations are atomic.
 
-### 14.5. Test HTTP DELETE với If-Match
+### 14.5. Testing HTTP DELETE with `If-Match`
 
-Một integration test hoàn chỉnh nên:
+A complete integration test should:
 
-1. GET course và lưu ETag E0.
-2. Gửi DELETE E0 khi document chưa đổi, kỳ vọng 204 và resource biến mất.
+1. GET course and save ETag `E0`.
+2. Send DELETE with `E0` while unchanged; expect `204` and resource gone.
 3. Reset test data.
-4. GET nhận E0, cho writer khác sửa để nhận E1.
-5. Gửi DELETE với E0, kỳ vọng **412**; document E1 phải **còn nguyên**.
-6. Gửi DELETE thiếu If-Match khi endpoint bắt buộc, kỳ vọng **428**.
-7. Gửi weak ETag hoặc token sai định dạng, kỳ vọng lỗi cú pháp/contract.
-8. Test race: writer sửa **sau lúc server so ETag nhưng trước remove**; CAS phải chặn.
-9. Test resource bị xóa giữa GET và remove: phản hồi not-found theo policy, không lộ dữ liệu.
-10. Test tenant khác không thể xóa bằng cách đoán key + ETag.
+4. GET `E0`, then let another writer edit the document to `E1`.
+5. Send DELETE with `E0`; expect **`412`**, and verify `E1` remains **intact**.
+6. Send DELETE without `If-Match` when required; expect **`428`**.
+7. Send a weak ETag or malformed token; expect syntax/contract error.
+8. Test the race: another writer edits **after the server checks ETag and before `remove`**; CAS must block it.
+9. Test resource deleted between GET and `remove`: respond not-found per policy without leaking data.
+10. Test another tenant cannot delete by guessing key + ETag.
 
-**Assertion quan trọng nhất không phải status code đơn lẻ, mà là document mới vẫn tồn tại khi stale delete bị từ chối.**
+**The most important assertion is not the status code alone, but that the newer document still exists when a stale delete is rejected.**
 
-## 15. Reactive API: kiểm soát phiên bản tại mutation, không chỉ trong pipeline
+## 15. Reactive API: Enforce Version Control at the Mutation, Not Just in the Pipeline
 
-Với Reactive Couchbase Java SDK, ý tưởng tương tự:
+With the Reactive Couchbase Java SDK, the principle is the same:
 
 ```java
 import com.couchbase.client.java.Collection;
@@ -1083,7 +1083,7 @@ public final class ReactiveCourseDeleteKvService {
                 if (!authorizedTenantId.equals(
                         body.getString("tenantId"))) {
                     return Mono.error(
-                        new SecurityException("Sai tenant"));
+                        new SecurityException("Wrong tenant"));
                 }
 
                 if (!CasEtagCodec.matches(ifMatch, found.cas())) {
@@ -1106,21 +1106,21 @@ public final class ReactiveCourseDeleteKvService {
 }
 ```
 
-Ví dụ này trả `Mono<Void>`, giả định auth đã được kiểm tra ở tầng trên. Tín hiệu lỗi có thể được `onErrorMap` sang lỗi domain; cần xử lý `CasMismatchException` như stale precondition và `DocumentNotFoundException` theo policy, thay vì gửi tất cả thành 500.
+This example returns `Mono<Void>` and assumes authentication ran upstream. Error signals can be translated via `onErrorMap` into domain errors; treat `CasMismatchException` as a stale precondition and `DocumentNotFoundException` per policy rather than mapping everything to `500`.
 
-### 15.1. Vì sao không tự động `retryWhen` khi DELETE stale?
+### 15.1. Why Not Auto-`retryWhen` on a Stale DELETE?
 
-Một publisher có thể được subscribe lại. Nếu request có `If-Match=c0` và document đã là c1, **không được tự tải c1 rồi xóa c1** để ép thành công. Điều đó vi phạm ý định “chỉ xóa bản c0”.
+A publisher can be resubscribed. If a request specifies `If-Match=c0` and the document is already at `c1`, **you must not fetch `c1` and delete `c1`** to force success. That violates "delete only version `c0`".
 
-Với một command nội bộ “xóa bản hiện hành nếu vẫn thỏa điều kiện”, có thể cho phép retry **toàn bộ get → check → remove(CAS)** sau conflict, nhưng phải xác minh lại authorization/domain rule trên body mới mỗi lượt. Điều này khác với endpoint conditional DELETE có ETag của client.
+For an internal command meaning "delete current version if rules still pass", retrying **the whole `get` → check → `remove(CAS)`** after conflict can be allowed, provided authorization and domain rules are revalidated on the new body on every attempt. That differs from a conditional DELETE endpoint honoring a client ETag.
 
-### 15.2. Timeout và cancellation của reactive publisher
+### 15.2. Timeout and Cancellation of Reactive Publishers
 
-Timeout hoặc cancellation không chứng minh mutation chưa tới server. Không retry mù bằng cách dùng CAS mới nhất để xóa. Nếu có audit, event hoặc side effect quan trọng, dùng operation ID/idempotency và reconciliation.
+Timeout or cancellation does not prove the mutation never reached the server. Never retry blindly using the latest CAS to delete. Where audits, events, or critical side effects exist, use operation IDs / idempotency and reconciliation.
 
-## 16. Xóa liên quan nhiều document và giao dịch
+## 16. Multi-Document Deletion and Transactions
 
-Một khóa học có thể có:
+A course may span multiple documents:
 
 ```text
 course::acme::java-101
@@ -1129,67 +1129,67 @@ enrollment::acme::enr-002
 course-index::acme::java-101
 ```
 
-Bất biến nghiệp vụ: **không xóa course nếu còn enrollment đang hoạt động**.
+Business invariant: **never delete a course while active enrollments exist**.
 
-Service thực hiện:
+Suppose a service runs:
 
 ```text
-T0: Query xem còn enrollment không -> không thấy
-T1: Một request khác tạo enrollment mới
-T2: Service xóa course với CAS hợp lệ
+T0: Query whether enrollments remain -> none found
+T1: Another request creates a new enrollment
+T2: Service deletes course with valid CAS
 ```
 
-CAS của Course vẫn có thể khớp, vì **document enrollment** được tạo độc lập. Kết quả: Course bị xóa nhưng còn enrollment tham chiếu đến nó.
+The Course's CAS still matches because the **enrollment document** was created independently. Result: the Course is deleted while an enrollment still references it.
 
-Đây không còn là bài toán stale delete của **một document**; đây là một **bất biến liên document**. Cần thiết kế:
+This is no longer a **single-document** stale-delete problem; it is a **cross-document invariant**. Design for it using:
 
-- Transaction phù hợp cho các thao tác Couchbase hỗ trợ trong cùng ranh giới.
-- Cơ chế reservation/lock logic theo aggregate để ngăn tạo enrollment đồng thời.
-- State machine: chuyển Course sang `DELETING` bằng CAS, chặn tạo enrollment mới, sau đó dọn quan hệ và hoàn tất.
-- Saga/compensation nếu workflow liên quan hệ thống ngoài.
-- Outbox cho event hậu xóa và downstream idempotency.
+- Appropriate transactions for supported Couchbase operations within the same boundary.
+- Aggregate-level reservation/locking logic preventing concurrent enrollment creation.
+- A state machine: move Course to `DELETING` via CAS, block new enrollments, then clean up relations and finalize.
+- Saga/compensation when external systems are involved.
+- Outbox for post-delete events and downstream idempotency.
 
-**Không** cho rằng chỉ cần `@Version` trên Course là bảo vệ được mọi query hoặc thao tác trên Enrollment.
+**Never** assume `@Version` on Course guards queries or writes on Enrollment.
 
-### 16.1. Một transaction không bao trùm dịch vụ ngoài Couchbase
+### 16.1. A Transaction Does Not Cover External Services Outside Couchbase
 
-Nếu xóa course cần:
+If deleting a course requires:
 
-1. Xóa document Couchbase.
-2. Gỡ file khỏi object storage.
-3. Gửi email thông báo.
-4. Publish message.
+1. Deleting the Couchbase document.
+2. Removing files from object storage.
+3. Sending notification emails.
+4. Publishing messages.
 
-Không có một CAS hay một transaction Couchbase đơn lẻ nào tự bảo đảm các thao tác ngoài hệ thống cùng commit. Cần workflow có khả năng retry/compensate, audit và idempotency downstream.
+No single CAS or Couchbase transaction commits external systems together. Use workflows supporting retries/compensation, auditing, and downstream idempotency.
 
-### 16.2. Batch delete và consistency
+### 16.2. Batch Delete and Consistency
 
-Nếu xóa một tập document qua `deleteAll` hoặc SQL++ DELETE, **không suy ra cả tập được xóa nguyên tử** trừ khi chúng thực sự tham gia transaction được hỗ trợ. Khi một item bị stale, cần định nghĩa policy: rollback toàn bộ, bỏ qua item đó, hoặc ghi kết quả từng item.
+When deleting a set of documents via `deleteAll` or SQL++ `DELETE`, **do not assume the whole batch deletes atomically** unless it explicitly runs inside a supported transaction. When one item is stale, define the policy: roll back everything, skip that item, or record per-item outcomes.
 
-## 17. Retry, recovery và late event sau xóa
+## 17. Retries, Recovery, and Late Events After Deletion
 
-Một thao tác xóa có thể thành công nhưng client mất kết nối trước khi nhận 204. Khi retry, document không còn; nếu có thao tác side effect ngoài Couchbase, thực hiện lần nữa có thể không an toàn.
+A delete may succeed while the client loses the connection before receiving `204`. On retry, the document is gone; if external side effects exist, running them a second time can be unsafe.
 
-### 17.1. Phân biệt hai ý định retry
+### 17.1. Distinguishing Two Retry Intents
 
-**Idempotent absence:** mục tiêu chỉ là bảo đảm document không tồn tại. Việc lần hai thấy not-found có thể được coi là mục tiêu đạt, theo hợp đồng.
+**Idempotent absence:** the goal is simply ensuring the document does not exist. Seeing not-found on the second try counts as goal achieved per contract.
 
-**Version-specific delete:** mục tiêu là chỉ xóa **phiên bản cụ thể**. Sau khi bản đó đã bị xóa, caller không được mặc định xóa document được tạo lại ở cùng ID.
+**Version-specific delete:** the goal is deleting **one specific version**. Once that version is gone, callers must not automatically delete a newly recreated document under the same ID.
 
-Ví dụ:
+Example:
 
 ```text
 T0: Document K, CAS c0
-T1: DELETE K với c0 thành công
-T2: Worker tạo lại document K theo vòng đời mới
-T3: Retry DELETE cũ đến
+T1: DELETE K with c0 succeeds
+T2: Worker recreates document K in a new lifecycle
+T3: Old DELETE retry arrives
 ```
 
-Một lệnh xóa **theo ID không CAS** tại T3 có thể xóa nhầm phiên bản mới. Ngược lại, lệnh có CAS cũ sẽ không có quyền mặc nhiên xóa vòng đời mới.
+An **unconditional ID delete** at T3 would erase the new version. By contrast, a command carrying the old CAS will not hold implicit authority to delete the new lifecycle.
 
-### 17.2. Tombstone để xử lý event đến muộn
+### 17.2. Tombstones for Handling Late Events
 
-Nếu hệ thống nhận event xóa qua queue có thể trễ hoặc gửi lại, nên cân nhắc lưu:
+If delete events arrive over a queue subject to delays or redelivery, consider storing:
 
 ```json
 {
@@ -1201,28 +1201,28 @@ Nếu hệ thống nhận event xóa qua queue có thể trễ hoặc gửi lạ
 }
 ```
 
-Record này là **dữ liệu nghiệp vụ riêng**, không phải CAS hay metadata Couchbase tự cấp. Nó giúp nhận biết operation đã hoàn tất, hỗ trợ audit và tránh lặp side effect. Nhưng việc lưu tombstone cũng phải được điều phối với hard delete nếu muốn guarantee nhất quán.
+This record is **application domain data**, not CAS or Couchbase metadata. It identifies completed operations, supports audits, and prevents repeated side effects. Coordinate writing the tombstone with the hard delete if consistency guarantees are required.
 
-Retention/TTL của tombstone cần dài hơn cửa sổ retry và trễ sự kiện theo yêu cầu nghiệp vụ.
+Keep tombstone retention/TTL longer than the retry and late-event window required by the business.
 
-## 18. Quan sát và bảo vệ vận hành
+## 18. Observability and Operational Safeguards
 
-Một hệ thống có nhiều luồng xóa nên có metrics riêng:
+Systems with significant delete traffic should track dedicated metrics:
 
-- Số DELETE theo ID không điều kiện và số DELETE kèm CAS.
-- Số `CasMismatchException`/optimistic conflict trong thao tác xóa.
-- Tỷ lệ HTTP 204/404/409/412/428 theo endpoint.
-- Số event xóa lặp/idempotency hit.
-- Số timeout sau mutation cần reconciliation.
-- Số lần resource được tạo lại cùng ID và event đến muộn.
-- Số lần document có TTL hết hạn trong cửa sổ update/delete.
-- Số lần batch delete partial failure.
-- Tỷ lệ conflict từ SQL++/SDK/job nền.
-- Số yêu cầu bị từ chối vì authorization hoặc business rule.
+- Counts of unconditional ID-based DELETEs vs. CAS-conditional DELETEs.
+- Counts of `CasMismatchException` / optimistic conflicts on deletes.
+- Rates of HTTP `204`/`404`/`409`/`412`/`428` by endpoint.
+- Duplicate delete event / idempotency hit counts.
+- Post-mutation timeouts needing reconciliation.
+- Recreations under the same ID and late-arriving events.
+- TTL expirations within update/delete windows.
+- Batch delete partial failures.
+- Conflicts caused by SQL++/SDK/background jobs.
+- Requests rejected due to authorization or business rules.
 
-### 18.1. Log nên chứa gì?
+### 18.1. What Should Logs Contain?
 
-Ví dụ log có thể có:
+Example log entry:
 
 ```text
 event=conditional_delete_conflict
@@ -1233,88 +1233,88 @@ errorCode=STALE_DELETE_VERSION
 api=kv_remove_with_cas
 ```
 
-Không log dữ liệu nhạy cảm, không trả stack trace hay đường dẫn cluster ở response. Có thể rút gọn hoặc hash document ID nếu ID chứa PII; ưu tiên correlation ID để điều tra.
+Never log sensitive data or return stack traces or cluster paths in responses. Redact or hash document IDs if IDs contain PII; prefer correlation IDs for investigation.
 
-### 18.2. Chính sách đặc biệt cho xóa phá hủy
+### 18.2. Special Safeguards for Destructive Deletes
 
-Với document quan trọng như hợp đồng, tài khoản thanh toán hoặc chứng chỉ, ngoài CAS nên xem xét:
+For critical documents such as contracts, payment accounts, or certificates, consider beyond CAS:
 
-- Kiểm tra quyền ở mức tài nguyên, audit và xác thực lại hành động nếu phù hợp.
-- Soft delete/retention thay vì hard delete ngay.
-- Cơ chế phê duyệt hoặc trạng thái `DELETING`.
-- Chính sách khôi phục và backup/point-in-time theo khả năng hạ tầng.
-- Lưu operation ID giúp đối soát và giảm nguy cơ xóa nhầm sau retry.
+- Resource-level authorization, auditing, and step-up authentication where appropriate.
+- Soft delete / retention rather than immediate hard delete.
+- Approval workflows or a `DELETING` transitional state.
+- Recovery policies and point-in-time backups per infrastructure capabilities.
+- Operation ID persistence to aid reconciliation and curb accidental deletes after retries.
 
-CAS **bảo vệ phiên bản**, không tự thay thế chính sách bảo vệ dữ liệu khỏi xóa sai nghiệp vụ.
+CAS **protects versions**; it does not replace data-protection policies against misguided business deletions.
 
-## 19. Bài tập: xóa tài khoản học viên khi hồ sơ vừa được sửa
+## 19. Exercise: Deleting a Learner Account Right After Profile Edits
 
-Một hệ thống SaaS lưu:
+A SaaS system stores:
 
 ```text
 ID: learner::acme::learner-17
-CAS ban đầu: c0
+Initial CAS: c0
 Body: { active: false, certificates: [] }
 ```
 
-Quản trị viên A mở trang và dự định xóa tài khoản. Trong lúc đó:
+Administrator A opens the page intending to delete the account. Meanwhile:
 
-- Worker B cấp chứng chỉ mới, cập nhật body và tạo CAS c1.
-- Một event cũ mang lệnh DELETE c0 đến trễ.
-- Một job dọn dữ liệu khác gọi `repository.deleteById(id)`.
-- Một service SDK có quyền gọi `collection.remove(id)`.
+- Worker B issues a new certificate, updating the body and producing CAS `c1`.
+- An older event carrying a `DELETE c0` command arrives late.
+- A separate cleanup job calls `repository.deleteById(id)`.
+- An authorized SDK service calls `collection.remove(id)`.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Vẽ timeline trong đó A/B cùng thao tác và cho biết lệnh `remove(id, cas=c0)` sẽ làm gì khi CAS hiện hành là c1.
-2. Giải thích vì sao `repository.deleteById(id)` không được mặc định coi là xóa đúng phiên bản mà A đã thấy.
-3. Thiết kế một integration test xác minh `repository.delete(entity)` ở đúng version Spring Data đang dùng.
-4. Nếu client gửi `If-Match=c0`, API cần trả mã gì khi document đã c1?
-5. Nếu DELETE đầu thành công nhưng phản hồi bị mất, retry phải tránh xóa nhầm một document được tạo lại cùng ID ra sao?
-6. Nếu quy tắc “không xóa khi learner có chứng chỉ” cần đọc thêm document chứng chỉ riêng, CAS của Learner có đủ không?
-7. Nếu muốn giữ lịch sử và phục hồi, chọn soft delete hay tombstone thế nào?
-8. Nêu test và metrics cần có trước production.
+1. Draw a timeline where A and B act concurrently and state what `remove(id, cas=c0)` does when current CAS is `c1`.
+2. Explain why `repository.deleteById(id)` must not be assumed to delete only the version A saw.
+3. Design an integration test verifying `repository.delete(entity)` on your exact Spring Data version.
+4. If the client sends `If-Match=c0`, what status code should the API return when the document is at `c1`?
+5. If the first DELETE succeeded yet the response was lost, how should a retry avoid accidentally deleting a recreated document under the same ID?
+6. If the rule "never delete a learner with certificates" reads separate certificate documents, is the Learner's CAS enough?
+7. When history and recovery are needed, how do you choose between soft delete and tombstones?
+8. List the tests and metrics needed before production rollout.
 
-**Gợi ý lời giải:** stale CAS không được xóa phiên bản c1; endpoint có If-Match sẽ trả 412. `deleteById(id)` không truyền CAS cũ từ client nên phải được kiểm tra hành vi; không suy diễn từ `@Version`. Với phụ thuộc liên document, cần transaction/điều phối. Retry an toàn cần giữ operation ID và tránh xóa vòng đời key mới. Soft delete/tombstone giúp audit và xử lý sự kiện đến muộn nhưng cũng cần policy retention/TTL.
+**Solution hints:** a stale CAS must not delete version `c1`; an `If-Match` endpoint returns `412`. `deleteById(id)` passes no client CAS, so its behavior must be explicitly verified rather than inferred from `@Version`. Cross-document dependencies need transactions or coordination. Safe retries preserve an operation ID and avoid deleting a new key lifecycle. Soft deletes/tombstones support audits and late events while requiring retention/TTL policies.
 
-## 20. Checklist trước khi triển khai conditional delete
+## 20. Pre-Deployment Checklist for Conditional Delete
 
-1. Đã mô tả rõ **xóa theo ID** hay **chỉ xóa bản đã xem**?
-2. Có phân biệt document ID, CAS, authorization và business rule?
-3. Endpoint có yêu cầu `If-Match` khi cần bảo vệ phiên bản client đã xem?
-4. Có kiểm tra strong ETag và không coi `If-Match: *` là version-specific?
-5. ETag có được mã hóa an toàn từ CAS 64 bit, không làm mất độ chính xác?
-6. Sau khi so ETag, mutation cuối có thực sự truyền CAS?
-7. Với SDK, đã dùng `removeOptions().cas(observed.cas())` khi cần?
-8. Không lấy CAS của lần đọc mới để xóa body đã kiểm tra từ lần đọc cũ?
-9. Repository `delete(entity)` đã được integration test với stale entity?
-10. Repository `deleteById(id)` đã được kiểm thử với writer chen giữa đọc và xóa?
-11. Template remove overload đã được đối chiếu Javadoc/version cụ thể?
-12. SQL++ DELETE có policy concurrency riêng, không giả định kế thừa `@Version`?
-13. Có phân biệt CAS mismatch, not-found, TTL, permission, business conflict và timeout?
-14. API có thống nhất 204/404/409/412/428 và Problem Details?
-15. Có tránh tự retry DELETE If-Match cũ bằng CAS mới nhất?
-16. Có idempotency hoặc operation ID cho side effect/event xóa lặp?
-17. Có chặn event xóa cũ tác động tới document tạo lại cùng ID?
-18. Có transaction/state machine khi việc xóa phụ thuộc nhiều document?
-19. Có chính sách soft delete, tombstone, retention và restore nếu dữ liệu quan trọng?
-20. Có integration test kiểm tra **document phiên bản mới còn nguyên** sau stale delete?
-21. Reactive delete có xử lý error signal/cancellation/timeout phù hợp?
-22. Có dashboard stale delete, not-found, timeout, duplicate và hot key?
-23. Có khóa dependency và ghi contract xóa thực tế vào test suite?
-24. Có kiểm tra quyền tenant trước mọi truy cập hoặc phản hồi về resource?
+1. Is it clearly documented whether the operation is **delete by ID** or **delete observed version only**?
+2. Are document ID, CAS, authorization, and business rules distinguished?
+3. Does the endpoint require `If-Match` when protecting the version the client saw?
+4. Is strong ETag matching enforced without treating `If-Match: *` as version-specific?
+5. Is the ETag safely encoded from the 64-bit CAS without precision loss?
+6. After comparing ETags, does the final delete mutation still pass CAS?
+7. In the SDK, is `removeOptions().cas(observed.cas())` used where required?
+8. Do you avoid taking CAS from a new read to delete a body validated in an older read?
+9. Has `repository.delete(entity)` been integration-tested with a stale entity?
+10. Has `repository.deleteById(id)` been tested with a writer interleaving between read and delete?
+11. Have `CouchbaseTemplate` remove overloads been checked against exact Javadoc/versions?
+12. Does SQL++ `DELETE` have its own concurrency policy rather than assuming `@Version` applies?
+13. Are CAS mismatch, not-found, TTL, permission, business conflict, and timeouts distinguished?
+14. Are `204`/`404`/`409`/`412`/`428` and Problem Details standardized?
+15. Do you avoid retrying stale `If-Match` DELETEs with the latest CAS?
+16. Is there idempotency or an operation ID for repeated delete events and side effects?
+17. Are stale delete events blocked from affecting documents recreated under the same ID?
+18. Are transactions or state machines used when deletion depends on multiple documents?
+19. Are soft delete, tombstone, retention, and restore policies defined for critical data?
+20. Does an integration test verify **the newer document remains intact** when a stale delete is rejected?
+21. Do reactive deletes handle error signals, cancellation, and timeouts cleanly?
+22. Are dashboards tracking stale deletes, not-found, timeouts, duplicates, and hot keys?
+23. Are dependency versions pinned and verified deletion contracts captured in the test suite?
+24. Is tenant authorization checked prior to any resource access or response?
 
-## Tài liệu tham khảo
+## References
 
-- [Couchbase Java SDK — Key-Value Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): các thao tác `get`, `remove`, CAS và mutation options.
-- [Spring Data Couchbase Reference](https://docs.spring.io/spring-data/couchbase/reference/): entity `@Id`, `@Version`, repository, template và optimistic locking.
-- [Spring Data Couchbase API Documentation](https://docs.spring.io/spring-data/couchbase/reference/api/java/): tra cứu chính xác overload `delete`/`remove` của dependency được triển khai.
-- [Couchbase SQL++ Reference](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/index.html): câu lệnh DELETE, query predicates và metadata.
-- [Couchbase Java SDK — Distributed ACID Transactions](https://docs.couchbase.com/java-sdk/current/howtos/distributed-acid-transactions-from-the-sdk.html): tính nguyên tử khi xóa/cập nhật liên quan nhiều document.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): `DELETE`, strong `If-Match`, ETag, `412` và idempotency.
+- [Couchbase Java SDK — Key-Value Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): `get`, `remove`, CAS, and mutation options.
+- [Spring Data Couchbase Reference](https://docs.spring.io/spring-data/couchbase/reference/): `@Id`, `@Version`, repositories, templates, and optimistic locking.
+- [Spring Data Couchbase API Documentation](https://docs.spring.io/spring-data/couchbase/reference/api/java/): look up exact `delete`/`remove` overloads for your deployed dependency.
+- [Couchbase SQL++ Reference](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/index.html): `DELETE` statements, query predicates, and metadata.
+- [Couchbase Java SDK — Distributed ACID Transactions](https://docs.couchbase.com/java-sdk/current/howtos/distributed-acid-transactions-from-the-sdk.html): atomicity when deletes/updates span multiple documents.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): `DELETE`, strong `If-Match`, ETag, `412`, and idempotency.
 - [RFC 6585 — Additional HTTP Status Codes](https://www.rfc-editor.org/rfc/rfc6585): `428 Precondition Required`.
-- [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457): phản hồi lỗi có cấu trúc.
+- [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457): structured error responses.
 
-## Kết luận
+## Conclusion
 
-**Xóa theo document ID và xóa đúng phiên bản đã xem là hai hợp đồng khác nhau.** Trong Spring Data Couchbase, `@Version` ánh xạ CAS cho các đường entity hỗ trợ optimistic locking, nhưng **không được suy diễn mọi overload delete hoặc mọi SDK/SQL++ mutation đều kiểm tra CAS giống nhau**. Muốn bảo vệ người dùng khỏi stale delete, API phải giữ phiên bản client đã thấy, kiểm tra `If-Match` và thực hiện **remove có điều kiện CAS ngay tại server**. Đối với `repository.delete(entity)`, `deleteById(id)`, `CouchbaseTemplate` hoặc batch delete, hãy đọc đúng API contract và **chứng minh hành vi bằng integration test có writer thay đổi document giữa đọc và xóa**. Đồng thời xử lý rõ 204/404/409/412/428, timeout không rõ commit, TTL, tái sử dụng key, authorization, transaction nhiều document và idempotency cho side effect để lệnh xóa không gây mất dữ liệu mới hơn.
+**Deleting by document ID and deleting the exact viewed version are two different contracts.** In Spring Data Couchbase, `@Version` maps CAS for optimistic-locking-enabled entity paths, yet **you must never assume every `delete` overload or every SDK/SQL++ mutation checks CAS identically**. To protect users from stale deletes, the API must retain the version the client saw, verify `If-Match`, and issue a **CAS-conditional `remove` on the server**. For `repository.delete(entity)`, `deleteById(id)`, `CouchbaseTemplate`, or batch deletes, read the exact API contract and **prove behavior with integration tests where another writer mutates the document between read and delete**. Handle `204`/`404`/`409`/`412`/`428`, ambiguous timeouts, TTL, key reuse, authorization, multi-document transactions, and side-effect idempotency explicitly so deletes never destroy newer data.

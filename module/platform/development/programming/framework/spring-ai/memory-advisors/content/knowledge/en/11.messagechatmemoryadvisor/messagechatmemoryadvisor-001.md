@@ -1,72 +1,72 @@
-# Khởi tạo MessageChatMemoryAdvisor từ ChatMemory
+# Initializing MessageChatMemoryAdvisor from ChatMemory
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Người dùng hỏi một trợ lý AI: “Tôi học Java mỗi tối 35 phút.” Vài lượt sau, họ hỏi: “Hãy sắp xếp bài học theo thời gian tôi đã nói.” Nếu mô hình chỉ nhận câu hỏi mới, nó không biết chắc con số **35 phút**. Trong Spring AI, ứng dụng có thể quản lý lịch sử hội thoại thông qua `ChatMemory` và tích hợp bộ nhớ vào các lần gọi `ChatClient` bằng **`MessageChatMemoryAdvisor`**.
+A user asks an AI assistant: “I study Java for 35 minutes every evening.” A few turns later, they ask: “Please organize the lesson according to the time I mentioned.” If the model only receives the new question, it will not know the **35 minutes** figure. In Spring AI, an application can manage conversation history through `ChatMemory` and integrate memory into `ChatClient` calls using **`MessageChatMemoryAdvisor`**.
 
-Bài này thuộc chương **MessageChatMemoryAdvisor** của module **SPRING_AI_MEMORY_ADVISORS**, tập trung vào việc **khởi tạo MessageChatMemoryAdvisor từ ChatMemory**, sau đó gắn Advisor với ChatClient để đọc và lưu thông điệp theo từng cuộc trò chuyện.
+This lesson belongs to the **MessageChatMemoryAdvisor** chapter of the **SPRING_AI_MEMORY_ADVISORS** module, focusing on **initializing `MessageChatMemoryAdvisor` from `ChatMemory`**, then attaching the Advisor to `ChatClient` to read and store messages per conversation.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Tách bạch vai trò của `ChatMemory`, `ChatMemoryRepository`, `MessageChatMemoryAdvisor`, `ChatClient` và `conversationId`.
-- Tạo `MessageWindowChatMemory` với repository và giới hạn `maxMessages`.
-- Tạo Advisor bằng chính lời gọi `MessageChatMemoryAdvisor.builder(chatMemory).build()`.
-- Đăng ký Advisor trong ChatClient và sử dụng cùng một conversation ID qua nhiều lượt.
-- Đọc lại lịch sử bằng `chatMemory.get(conversationId)` để kiểm tra kết quả.
-- Hiểu những giới hạn về quyền riêng tư, chi phí, đồng thời, lưu trữ bền vững và truy xuất ngữ nghĩa bằng Vector Store.
+- Distinguish the roles of `ChatMemory`, `ChatMemoryRepository`, `MessageChatMemoryAdvisor`, `ChatClient`, and `conversationId`.
+- Create `MessageWindowChatMemory` with a repository and a `maxMessages` limit.
+- Create the Advisor using the exact call `MessageChatMemoryAdvisor.builder(chatMemory).build()`.
+- Register the Advisor in `ChatClient` and use the same conversation ID across multiple turns.
+- Read back the history with `chatMemory.get(conversationId)` to verify the result.
+- Understand the limitations regarding privacy, cost, concurrency, persistent storage, and semantic retrieval with a Vector Store.
 
-> **Lưu ý phiên bản:** Các ví dụ sử dụng hệ API Chat Memory truyền thống của Spring AI 1.x, vẫn có trong Spring AI 2.1.0. Từ **2.1.0**, `ChatMemory`, `MessageChatMemoryAdvisor` và các repository liên quan được đánh dấu **deprecated**, dự kiến loại bỏ ở **3.0.0**. Với ứng dụng mới trên dòng 2.1+, tài liệu khuyến nghị **Session Memory**; phần cuối bài giới thiệu mối liên hệ.
+> **Version note:** The examples use Spring AI 1.x's traditional Chat Memory APIs, which are still available in Spring AI 2.1.0. Starting in **2.1.0**, `ChatMemory`, `MessageChatMemoryAdvisor`, and related repositories are marked **deprecated**, with removal planned for **3.0.0**. For new applications on the 2.1+ line, the documentation recommends **Session Memory**; the end of this lesson introduces how they relate.
 
-## 2. MessageChatMemoryAdvisor nằm ở đâu?
+## 2. Where Does MessageChatMemoryAdvisor Fit?
 
-`ChatMemory` quản lý danh sách thông điệp theo `conversationId`, còn `ChatMemoryRepository` thực hiện thao tác lưu trữ. `MessageChatMemoryAdvisor` nối bộ nhớ đó với quá trình thực thi request của `ChatClient`.
+`ChatMemory` manages the list of messages by `conversationId`, while `ChatMemoryRepository` performs the storage operations. `MessageChatMemoryAdvisor` connects that memory to the request execution pipeline of `ChatClient`.
 
 ~~~mermaid
 sequenceDiagram
-    actor U as Người dùng
+    actor U as User
     participant C as ChatClient
     participant A as MessageChatMemoryAdvisor
     participant M as ChatMemory
     participant R as ChatMemoryRepository
     participant L as Chat Model
-    U->>C: Câu hỏi + conversationId
-    C->>A: Request với advisor context
+    U->>C: Question + conversationId
+    C->>A: Request with advisor context
     A->>M: get(conversationId)
-    M->>R: Lấy thông điệp đã lưu
+    M->>R: Fetch stored messages
     R-->>M: List Message
-    M-->>A: Lịch sử cần đưa vào prompt
-    A->>L: Message cũ + câu hỏi mới
-    L-->>A: Câu trả lời
-    A->>M: Cập nhật thông điệp của lượt mới
-    M->>R: Lưu trạng thái bộ nhớ
-    A-->>C: Phản hồi
-    C-->>U: Hiển thị câu trả lời
+    M-->>A: History to include in prompt
+    A->>L: Old messages + new question
+    L-->>A: Answer
+    A->>M: Update messages for new turn
+    M->>R: Save memory state
+    A-->>C: Response
+    C-->>U: Display answer
 ~~~
 
-Sơ đồ là mô tả **khái niệm**. Cách gọi mô hình, thời điểm lưu, các bước streaming và tool calling có thể khác nhau theo phiên bản và cấu hình.
+This diagram is a **conceptual** description. Model invocation details, save timing, streaming steps, and tool calling may vary depending on the version and configuration.
 
-| Thành phần | Vai trò chính | Ví dụ |
+| Component | Main Role | Example |
 |---|---|---|
-| `ChatClient` | API gửi prompt và nhận kết quả từ model | `ChatClient.builder(chatModel)` |
-| `MessageChatMemoryAdvisor` | Lấy thông điệp cũ, bổ sung vào yêu cầu và cập nhật bộ nhớ | `MessageChatMemoryAdvisor.builder(chatMemory).build()` |
-| `ChatMemory` | Chiến lược thêm, đọc, xóa lịch sử theo cuộc trò chuyện | `MessageWindowChatMemory` |
-| `ChatMemoryRepository` | Lưu và truy xuất danh sách message ở một nơi lưu trữ | `InMemoryChatMemoryRepository`, `JdbcChatMemoryRepository` |
-| `conversationId` | Khóa logic phân biệt các chuỗi trao đổi | `"student-17:conversation-001"` |
-| `ChatModel` | Sinh câu trả lời từ những Message thực nhận được | Model do ứng dụng cấu hình |
+| `ChatClient` | API for sending prompts and receiving results from the model | `ChatClient.builder(chatModel)` |
+| `MessageChatMemoryAdvisor` | Fetches past messages, appends them to the request, and updates memory | `MessageChatMemoryAdvisor.builder(chatMemory).build()` |
+| `ChatMemory` | Strategy for adding, reading, and clearing history per conversation | `MessageWindowChatMemory` |
+| `ChatMemoryRepository` | Stores and retrieves message lists in a storage backend | `InMemoryChatMemoryRepository`, `JdbcChatMemoryRepository` |
+| `conversationId` | Logical key distinguishing conversation threads | `"student-17:conversation-001"` |
+| `ChatModel` | Generates responses from the `Message` objects actually received | Model configured by the application |
 
-**Advisor không phải là database**. **Repository không tự gắn lịch sử vào prompt**. `MessageChatMemoryAdvisor` sử dụng `ChatMemory` để thực hiện việc đưa lịch sử phù hợp vào luồng ChatClient, thường dưới dạng các đối tượng `Message` vẫn giữ vai trò user/assistant/system.
+**An Advisor is not a database.** **A Repository does not automatically attach history to prompts.** `MessageChatMemoryAdvisor` uses `ChatMemory` to inject the appropriate history into the `ChatClient` flow, typically as `Message` objects that preserve their user/assistant/system roles.
 
-### Vì sao builder nhận ChatMemory, không nhận Repository?
+### Why Does the Builder Accept ChatMemory Instead of Repository?
 
-`ChatMemoryRepository` chỉ cung cấp khả năng lưu và đọc message. `ChatMemory` quyết định cách thêm mới, truy xuất, cắt cửa sổ hoặc xóa dữ liệu của hội thoại. Advisor cần hành vi này nên constructor/builder lấy **`ChatMemory`**, không phải `ChatMemoryRepository`.
+`ChatMemoryRepository` only provides capabilities to store and read messages. `ChatMemory` decides how to append, retrieve, window-trim, or clear conversation data. The Advisor needs this behavior, so its constructor/builder takes **`ChatMemory`**, not `ChatMemoryRepository`.
 
-Nếu bạn có một repository, hãy xây `ChatMemory` từ repository trước khi xây Advisor.
+If you have a repository, build a `ChatMemory` from that repository before building the Advisor.
 
-## 3. Chuẩn bị đối tượng ChatMemory
+## 3. Preparing the ChatMemory Object
 
-### 3.1. Repository dùng RAM cho ví dụ học tập
+### 3.1. In-Memory Repository for Learning Examples
 
-`InMemoryChatMemoryRepository` thích hợp để hiểu nguyên lý vì không cần cấu hình cơ sở dữ liệu:
+`InMemoryChatMemoryRepository` is suitable for understanding the concepts because it requires no database configuration:
 
 ~~~java
 import org.springframework.ai.chat.memory.ChatMemory;
@@ -79,20 +79,20 @@ ChatMemory chatMemory = MessageWindowChatMemory.builder()
     .build();
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `InMemoryChatMemoryRepository` giữ thông điệp trong RAM của tiến trình hiện tại.
-- `MessageWindowChatMemory` triển khai chính sách cửa sổ.
-- `maxMessages(12)` thiết lập giới hạn **12 thông điệp**, không phải 12 lượt hỏi đáp hay 12 token.
-- `ChatMemory` là giao diện mà Advisor sử dụng, cho phép ứng dụng thay một chiến lược bộ nhớ khác khi cần.
+- `InMemoryChatMemoryRepository` holds messages in the RAM of the current process.
+- `MessageWindowChatMemory` implements a windowing policy.
+- `maxMessages(12)` sets a limit of **12 messages**, not 12 Q&A turns or 12 tokens.
+- `ChatMemory` is the interface used by the Advisor, allowing the application to swap in another memory strategy when needed.
 
-Nếu không truyền repository vào builder, `MessageWindowChatMemory.builder().build()` dùng cấu hình repository mặc định tương ứng. Trong ứng dụng nhiều instance hoặc cần ghi bền vững, hãy chọn repository chủ động thay vì dựa vào bộ nhớ RAM.
+If no repository is passed to the builder, `MessageWindowChatMemory.builder().build()` uses the corresponding default repository configuration. In multi-instance applications or when persistence is required, explicitly choose a repository instead of relying on RAM.
 
-### 3.2. Tạo repository lưu bền vững
+### 3.2. Creating a Persistent Repository
 
-Ứng dụng có thể thay repository RAM bằng một triển khai khác như JDBC, MongoDB hay Redis tùy phiên bản Spring AI và starter đã cài.
+The application can replace the RAM repository with another implementation such as JDBC, MongoDB, or Redis depending on the Spring AI version and installed starters.
 
-Ví dụ khi Spring Boot đã cung cấp bean `ChatMemoryRepository`:
+Example when Spring Boot already provides a `ChatMemoryRepository` bean:
 
 ~~~java
 ChatMemory chatMemory = MessageWindowChatMemory.builder()
@@ -101,20 +101,20 @@ ChatMemory chatMemory = MessageWindowChatMemory.builder()
     .build();
 ~~~
 
-`repository` ở đây là biến đã được inject từ Spring, không phải biến do `MessageChatMemoryAdvisor` tự tạo. Nhờ đó, **cùng một cách khởi tạo Advisor** dùng được cho nhiều loại kho dữ liệu.
+Here `repository` is a variable injected by Spring, not created by `MessageChatMemoryAdvisor` itself. As a result, **the same Advisor initialization pattern** works across multiple storage backends.
 
-Tuy nhiên, lưu bền vững không đồng nghĩa giữ toàn bộ transcript. Nếu `MessageWindowChatMemory` loại thông điệp cũ, repository có thể chỉ còn phần lịch sử mà chính sách này quản lý.
+However, persistent storage does not guarantee keeping the entire transcript. If `MessageWindowChatMemory` evicts older messages, the repository may only retain the portion of history managed by this policy.
 
-## 4. Khởi tạo MessageChatMemoryAdvisor bằng builder
+## 4. Initializing MessageChatMemoryAdvisor with the Builder
 
-Lời gọi trung tâm của bài:
+The core call of this lesson:
 
 ~~~java
 MessageChatMemoryAdvisor advisor =
     MessageChatMemoryAdvisor.builder(chatMemory).build();
 ~~~
 
-Toàn bộ đoạn ghép các thành phần:
+Full snippet wiring the components together:
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -124,7 +124,7 @@ import org.springframework.ai.chat.memory.MessageWindowChatMemory;
 import org.springframework.ai.chat.memory.repository.InMemoryChatMemoryRepository;
 import org.springframework.ai.chat.model.ChatModel;
 
-// Đoạn mã nằm trong một phương thức đã nhận ChatModel chatModel.
+// This code sits inside a method that receives ChatModel chatModel.
 ChatMemory chatMemory = MessageWindowChatMemory.builder()
     .chatMemoryRepository(new InMemoryChatMemoryRepository())
     .maxMessages(12)
@@ -138,15 +138,15 @@ ChatClient chatClient = ChatClient.builder(chatModel)
     .build();
 ~~~
 
-Thứ tự thao tác:
+Order of operations:
 
-1. Chọn nơi lưu và tạo `ChatMemory`.
-2. Truyền đối tượng `ChatMemory` vừa tạo vào `MessageChatMemoryAdvisor.builder(...)`.
-3. Gọi `build()` để lấy đối tượng Advisor.
-4. Gắn Advisor vào ChatClient qua `defaultAdvisors(...)`.
-5. Gửi conversation ID khi thực hiện từng request.
+1. Choose a storage backend and create `ChatMemory`.
+2. Pass the created `ChatMemory` object into `MessageChatMemoryAdvisor.builder(...)`.
+3. Call `build()` to obtain the Advisor object.
+4. Attach the Advisor to `ChatClient` via `defaultAdvisors(...)`.
+5. Pass the conversation ID when executing each request.
 
-Bạn cũng có thể viết ngắn gọn:
+You can also write it concisely:
 
 ~~~java
 ChatClient chatClient = ChatClient.builder(chatModel)
@@ -156,17 +156,17 @@ ChatClient chatClient = ChatClient.builder(chatModel)
     .build();
 ~~~
 
-**Không cần tự ghép lịch sử vào user prompt** khi đã cấu hình Advisor và sử dụng đúng conversation ID. Nếu ứng dụng còn có xử lý memory thủ công, hãy kiểm tra để tránh thêm trùng thông điệp.
+**There is no need to manually concatenate history into the user prompt** once the Advisor is configured and the right conversation ID is used. If the application still has manual memory handling, check it to avoid duplicating messages.
 
-### 4.1. Khi nào Advisor được tạo?
+### 4.1. When Is the Advisor Created?
 
-Thông thường Advisor là một cấu hình dùng chung của ChatClient, còn **conversation ID thay đổi theo từng yêu cầu**. Không nên tạo một ChatMemory RAM mới cho mỗi request nếu muốn các request sau nhìn thấy dữ liệu đã lưu của request trước.
+Typically, the Advisor is a shared configuration on `ChatClient`, while **the conversation ID changes per request**. You should not create a new in-memory `ChatMemory` on every request if you want subsequent requests to see data saved by earlier requests.
 
-Nếu có nhiều ChatClient với cấu hình khác nhau, phải bảo đảm các lời gọi cần duy trì hội thoại đi qua **đúng** ChatClient đã gắn Advisor.
+If there are multiple `ChatClient` instances with different configurations, ensure that calls requiring conversation continuity go through the **right** `ChatClient` that has the Advisor attached.
 
-## 5. Cấu hình dưới dạng bean trong Spring Boot
+## 5. Configuring as a Bean in Spring Boot
 
-Spring Boot hỗ trợ dependency injection để tái sử dụng cùng repository và ChatMemory:
+Spring Boot supports dependency injection to reuse the same repository and `ChatMemory`:
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -200,11 +200,11 @@ public class MemoryConfiguration {
 }
 ~~~
 
-Trong ví dụ này, Spring cung cấp `ChatModel` và `ChatMemoryRepository` đã được cấu hình. Bean ChatMemory sử dụng repository tương ứng; ChatClient luôn nhận cùng bean ChatMemory đó.
+In this example, Spring provides the configured `ChatModel` and `ChatMemoryRepository`. The `ChatMemory` bean uses that repository; `ChatClient` always receives that same `ChatMemory` bean.
 
-Một số cấu hình Spring AI tự tạo sẵn bean `ChatMemory` mặc định. Nếu tự khai báo bean, cần kiểm tra điều kiện auto-configuration và xử lý các trường hợp có nhiều bean cùng loại bằng `@Qualifier` hoặc cấu hình rõ ràng. Không nên đăng ký nhiều repository mà không chọn cái nào được dùng cho cuộc trò chuyện.
+Some Spring AI configurations auto-create a default `ChatMemory` bean. If you declare your own bean, check the auto-configuration conditions and handle cases with multiple beans of the same type using `@Qualifier` or explicit configuration. Avoid registering multiple repositories without choosing which one is used for conversations.
 
-### 5.1. Chọn repository bền vững mà không đổi Advisor
+### 5.1. Choosing a Persistent Repository Without Changing the Advisor
 
 ~~~text
                          ChatClient
@@ -216,77 +216,77 @@ Một số cấu hình Spring AI tự tạo sẵn bean `ChatMemory` mặc địn
                   ChatMemoryRepository
                      /            \
                 InMemory          JDBC / NoSQL
-                (demo)            (lưu bền vững)
+                (demo)            (persistent)
 ~~~
 
-Để chuyển từ RAM sang JDBC, bạn cấu hình bean repository và DataSource phù hợp; dòng `MessageChatMemoryAdvisor.builder(chatMemory).build()` giữ nguyên.
+To switch from RAM to JDBC, you configure the appropriate repository bean and `DataSource`; the line `MessageChatMemoryAdvisor.builder(chatMemory).build()` remains unchanged.
 
-### 5.2. Đừng nhầm vòng đời bean với vòng đời cuộc trò chuyện
+### 5.2. Do Not Confuse Bean Lifecycle with Conversation Lifecycle
 
-Một bean ChatClient có thể phục vụ nhiều conversation ID. Nó không cần tạo lại cho mỗi người dùng. Ngược lại, mỗi cuộc trò chuyện cần **ID riêng** để không lấy nhầm lịch sử.
+A single `ChatClient` bean can serve many conversation IDs. It does not need to be recreated for each user. Conversely, each conversation needs its **own ID** to avoid fetching the wrong history.
 
-## 6. Đưa conversation ID vào đúng chỗ
+## 6. Passing the Conversation ID in the Right Place
 
-Spring AI dùng key `ChatMemory.CONVERSATION_ID` trong Advisor context để xác định hội thoại cần đọc/ghi.
+Spring AI uses the key `ChatMemory.CONVERSATION_ID` in the Advisor context to identify which conversation to read/write.
 
 ~~~java
 String conversationId = "student-17:conversation-001";
 
-// Lượt 1
+// Turn 1
 String answer1 = chatClient.prompt()
-    .user("Tôi tên là Lan và học 35 phút mỗi tối.")
+    .user("My name is Lan and I study 35 minutes every evening.")
     .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, conversationId))
     .call()
     .content();
 
-// Lượt 2, dùng lại cùng conversation ID
+// Turn 2, reusing the same conversation ID
 String answer2 = chatClient.prompt()
-    .user("Tôi có bao nhiêu phút học mỗi tối?")
+    .user("How many minutes do I study every evening?")
     .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, conversationId))
     .call()
     .content();
 ~~~
 
-**Lượt 1:** Advisor sử dụng conversation ID để đọc lịch sử hiện có (có thể rỗng), đưa câu hỏi vào lần gọi mô hình và cập nhật bộ nhớ khi có kết quả.
+**Turn 1:** The Advisor uses the conversation ID to read existing history (which may be empty), includes the question in the model call, and updates memory once a result returns.
 
-**Lượt 2:** Advisor đọc lại lịch sử của cùng ID, nhờ đó mô hình có thể trả lời dựa trên dữ kiện **35 phút**.
+**Turn 2:** The Advisor reads back the history for the same ID, allowing the model to answer based on the **35 minutes** fact.
 
-Câu trả lời mô hình vẫn có thể sai vì giới hạn ngữ cảnh, nội dung đã bị loại hoặc khả năng suy luận. Hãy kiểm tra message thực được lưu nếu cần đánh giá hành vi bộ nhớ.
+The model's answer can still be wrong due to context limits, evicted content, or reasoning limitations. Inspect the actual stored messages when evaluating memory behavior.
 
-### 6.1. Tham số Advisor khác biến mẫu prompt
+### 6.1. Advisor Parameters Differ from Prompt Template Variables
 
-Đúng:
+Correct:
 
 ~~~java
 .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, conversationId))
 ~~~
 
-Không tương đương với:
+Not equivalent to:
 
 ~~~java
 .user(u -> u
-    .text("Cuộc trò chuyện của tôi là {conversationId}.")
+    .text("My conversation is {conversationId}.")
     .param("conversationId", conversationId))
 ~~~
 
-Đoạn thứ hai render `{conversationId}` thành văn bản gửi mô hình; nó **không truyền conversation ID vào Advisor context**. Memory Advisor không tự tìm ID trong nội dung câu văn.
+The second snippet renders `{conversationId}` into text sent to the model; it **does not pass the conversation ID into the Advisor context**. The Memory Advisor does not extract IDs from sentence text.
 
-Với các bản Spring AI hiện hành, bỏ qua conversation ID trong Advisor context sẽ dẫn tới `IllegalArgumentException`; không có ID mặc định. Một số phiên bản cũ từng có phương thức builder đặt ID, nên hãy đối chiếu release notes khi nâng cấp. Trong ví dụ đa người dùng, cách an toàn và rõ ràng là cung cấp ID **tại từng request**.
+In current Spring AI versions, omitting the conversation ID in the Advisor context causes an `IllegalArgumentException`; there is no default ID. Some older versions had builder methods to set an ID, so check release notes when upgrading. In multi-user examples, the safe and explicit approach is to supply the ID **on each request**.
 
-### 6.2. Các conversation ID độc lập
+### 6.2. Independent Conversation IDs
 
-| Request | ID sử dụng | Kỳ vọng |
+| Request | ID Used | Expectation |
 |---|---|---|
-| Lượt 1 | A | Ghi dữ kiện vào A |
-| Lượt 2 | A | Nhận được lịch sử A đang được giữ |
-| Lượt 3 | B | Không tự truy xuất lịch sử A |
-| Người dùng khác gọi ID A | A nhưng không có quyền | Bị từ chối ở tầng ứng dụng trước khi đọc |
+| Turn 1 | A | Writes fact into A |
+| Turn 2 | A | Receives the history retained for A |
+| Turn 3 | B | Does not automatically retrieve A's history |
+| Another user calls ID A | A without permission | Rejected at the application layer before reading |
 
-**ID không phải cơ chế xác thực.** Không tin tưởng một ID bất kỳ mà client gửi lên nếu server chưa xác minh nó thuộc người dùng/tenant tương ứng.
+**An ID is not an authentication mechanism.** Never trust an arbitrary ID sent by a client unless the server has verified that it belongs to the corresponding user/tenant.
 
-## 7. Kiểm tra bộ nhớ sau khi gọi Advisor
+## 7. Inspecting Memory After Calling the Advisor
 
-Để phân biệt mô hình thực sự có lịch sử với việc mô hình chỉ đoán đúng, đọc danh sách `Message` trong cùng bean ChatMemory đã truyền cho Advisor:
+To distinguish whether the model truly had history or merely guessed right, read the `Message` list from the same `ChatMemory` bean passed to the Advisor:
 
 ~~~java
 import java.util.List;
@@ -294,15 +294,15 @@ import org.springframework.ai.chat.messages.Message;
 
 List<Message> messages = chatMemory.get(conversationId);
 
-System.out.println("Số message còn trong bộ nhớ: " + messages.size());
+System.out.println("Number of messages remaining in memory: " + messages.size());
 for (Message message : messages) {
     System.out.println(message.getMessageType());
 }
 ~~~
 
-Trong hội thoại đơn giản, bạn thường thấy các `UserMessage` và `AssistantMessage` theo thứ tự từ cũ đến mới. Số lượng và loại thực tế phụ thuộc luồng xử lý, system messages, tool calling và chính sách cắt cửa sổ.
+In a simple conversation, you typically see `UserMessage` and `AssistantMessage` entries ordered from oldest to newest. Actual counts and types depend on the processing flow, system messages, tool calling, and the window eviction policy.
 
-Có thể kiểm tra riêng logic lưu/đọc `ChatMemory` mà không cần gọi mô hình:
+You can test the read/write logic of `ChatMemory` on its own without calling a model:
 
 ~~~java
 import java.util.List;
@@ -321,24 +321,24 @@ ChatMemory memory = MessageWindowChatMemory.builder()
 String id = "memory-check-001";
 
 memory.add(id, List.of(
-    new UserMessage("Mã học tập là Q7M-42."),
-    new AssistantMessage("Tôi ghi nhận Q7M-42.")
+    new UserMessage("The study code is Q7M-42."),
+    new AssistantMessage("I have noted Q7M-42.")
 ));
 
 List<Message> saved = memory.get(id);
-System.out.println(saved.size()); // 2 nếu không có thao tác nào khác
+System.out.println(saved.size()); // 2 if no other operations occurred
 
 memory.clear(id);
 System.out.println(memory.get(id).isEmpty()); // true
 ~~~
 
-Ví dụ riêng lẻ này chứng minh `ChatMemory` hoạt động; muốn kiểm thử `MessageChatMemoryAdvisor` phải gọi một ChatClient **có gắn Advisor** rồi đọc cùng một ChatMemory để xác nhận thay đổi.
+This standalone example proves `ChatMemory` works; to test `MessageChatMemoryAdvisor`, you must invoke a `ChatClient` **with the Advisor attached** and then read from that same `ChatMemory` to verify changes.
 
-Trong môi trường thật, hạn chế log toàn bộ nội dung của `getText()` vì hội thoại có thể chứa dữ liệu nhạy cảm.
+In production environments, avoid logging the full contents of `getText()` because conversations may contain sensitive data.
 
-## 8. Giới hạn cửa sổ maxMessages
+## 8. The maxMessages Window Limit
 
-`MessageWindowChatMemory` thường được dùng để tránh gửi lịch sử quá dài:
+`MessageWindowChatMemory` is commonly used to avoid sending excessively long histories:
 
 ~~~java
 ChatMemory memory = MessageWindowChatMemory.builder()
@@ -347,64 +347,64 @@ ChatMemory memory = MessageWindowChatMemory.builder()
     .build();
 ~~~
 
-Cần hiểu rõ:
+Important clarifications:
 
-- `maxMessages(20)` giới hạn số `Message` trong bộ nhớ cửa sổ, không phải 20 lượt hay 20 token.
-- Một lượt có thể chứa nhiều message, đặc biệt ở luồng tool calling.
-- Trong Spring AI 2.1.0, tài liệu mô tả ưu tiên giữ `SystemMessage` và loại bỏ theo **ranh giới lượt hoàn chỉnh** khi cắt cửa sổ; số message giữ lại có thể thấp hơn giới hạn. Hành vi chi tiết cần đối chiếu phiên bản thư viện đang chạy.
-- Một message rất dài vẫn chỉ được tính là một đối tượng, nên maxMessages không bảo đảm tổng token dưới mức giới hạn của model.
-- Khi thông điệp cũ bị loại, mô hình không thể dựa vào thông tin đó nếu ứng dụng không có cơ chế bổ sung.
+- `maxMessages(20)` limits the number of `Message` objects in the windowed memory, not 20 turns or 20 tokens.
+- A single turn can contain multiple messages, especially in tool-calling flows.
+- In Spring AI 2.1.0, documentation states that `SystemMessage` is preserved with priority and eviction occurs along **complete turn boundaries** when trimming the window; the number of retained messages may be lower than the limit. Exact behavior should be verified against the library version you run.
+- A very long message still counts as a single object, so `maxMessages` does not guarantee that total tokens stay under the model's limit.
+- When older messages are evicted, the model cannot rely on that information unless the application provides a supplementary mechanism.
 
-Đối với thông tin cần giữ lâu, có thể kết hợp bản tóm tắt, kho dữ liệu cấu trúc hoặc **Vector Store** truy xuất ngữ nghĩa. `MessageChatMemoryAdvisor` tự nó không tạo embedding hoặc tự tìm kiếm vector.
+For information that must be kept long term, you can combine summaries, structured data stores, or a **Vector Store** for semantic retrieval. `MessageChatMemoryAdvisor` does not generate embeddings or run vector searches on its own.
 
-### 8.1. Phân biệt Chat Memory và bản ghi hội thoại đầy đủ
+### 8.1. Distinguishing Chat Memory from a Full Conversation Transcript
 
-`ChatMemory` tập trung vào dữ liệu cần thiết cho ngữ cảnh hiện tại, không phải giải pháp bảo đảm lưu transcript vĩnh viễn. Nếu ứng dụng cần lưu toàn bộ phiên để phục vụ giao diện, hỗ trợ khách hàng hay kiểm toán, nên thiết kế kho lịch sử riêng với phân quyền và quy định xóa phù hợp.
+`ChatMemory` focuses on the data needed for the current context, not on guaranteeing permanent transcript archival. If the application needs to store full sessions for UI display, customer support, or auditing, design a dedicated history store with proper access controls and retention/deletion policies.
 
-## 9. MessageChatMemoryAdvisor so với những cơ chế khác
+## 9. MessageChatMemoryAdvisor Compared to Other Mechanisms
 
-| Phương án | Cách đưa thông tin vào yêu cầu | Mục đích |
+| Approach | How Information Is Added to the Request | Purpose |
 |---|---|---|
-| **MessageChatMemoryAdvisor** | Đưa các đối tượng `Message` từ `ChatMemory` vào prompt | Duy trì mạch hội thoại gần đây theo conversation ID |
-| **VectorStoreChatMemoryAdvisor** | Truy xuất dữ liệu liên quan từ Vector Store rồi bổ sung vào system text | Gợi lại dữ kiện xa trong lịch sử hoặc kho ngữ nghĩa |
-| Tự dùng `ChatMemory` với `ChatModel` | Code ứng dụng tự đọc/ghi và tạo `Prompt` | Kiểm soát thủ công, không dùng ChatClient Advisor |
-| **Session Memory** | Xây ngữ cảnh từ log sự kiện lưu theo session | Kiến trúc khuyến nghị cho ứng dụng mới trên Spring AI 2.1+ |
+| **MessageChatMemoryAdvisor** | Injects `Message` objects from `ChatMemory` into the prompt | Maintains recent conversation flow per conversation ID |
+| **VectorStoreChatMemoryAdvisor** | Retrieves relevant data from a Vector Store and appends it to system text | Recalls distant facts from history or a semantic store |
+| Using `ChatMemory` directly with `ChatModel` | Application code manually reads/writes and constructs `Prompt` | Manual control without using `ChatClient` Advisors |
+| **Session Memory** | Builds context from an event log stored per session | Recommended architecture for new applications on Spring AI 2.1+ |
 
-Khi dùng MessageChatMemoryAdvisor, thông điệp cũ vẫn giữ vai trò user/assistant/system ở mức đối tượng `Message`. Điều này khác với cách dồn toàn bộ lịch sử thành một chuỗi ký tự trong system prompt.
+When using `MessageChatMemoryAdvisor`, past messages retain their user/assistant/system roles as `Message` objects. This differs from flattening the entire history into a single string inside the system prompt.
 
-### 9.1. Lưu tool calls và message trung gian
+### 9.1. Storing Tool Calls and Intermediate Messages
 
-Trong Spring AI 1.x, các bước trung gian của tool calling không được lưu như một transcript sự kiện đầy đủ bởi Memory Advisor thông thường. Ở Spring AI 2.x, vị trí Memory Advisor so với `ToolCallingAdvisor` tác động đến những message mà Advisor nhìn thấy; mặc định phù hợp với việc lưu câu hỏi và phản hồi cuối.
+In Spring AI 1.x, intermediate steps of tool calling are not stored as a complete event transcript by a standard Memory Advisor. In Spring AI 2.x, the position of the Memory Advisor relative to `ToolCallingAdvisor` affects which messages the Advisor sees; the default is suited for saving the user question and the final response.
 
-Không nên giả định mọi repository đều tuần tự hóa đầy đủ `ToolResponseMessage` hoặc `AssistantMessage` chứa tool calls. Nếu ứng dụng cần lịch sử công cụ chính xác, phải kiểm tra khả năng của repository và xem xét Session Memory.
+Do not assume every repository fully serializes `ToolResponseMessage` or `AssistantMessage` containing tool calls. If the application requires an accurate tool execution history, verify the repository's capabilities and consider Session Memory.
 
-## 10. Lỗi thường gặp
+## 10. Common Pitfalls
 
-| Dấu hiệu | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-| Lượt hai “quên” lượt đầu | ChatClient chưa gắn Advisor hoặc đi qua ChatClient khác | Kiểm tra `defaultAdvisors(...)` và bean đang sử dụng |
-| Thiếu conversation ID | Không gọi `.advisors(a -> a.param(...))` ở lượt hiện tại | Truyền key `ChatMemory.CONVERSATION_ID` cho từng request |
-| Không thể khởi tạo Advisor | Truyền `ChatMemoryRepository` thay cho `ChatMemory` | Dùng `MessageWindowChatMemory.builder().chatMemoryRepository(...).build()` trước |
-| Lịch sử A lẫn sang B | Dùng chung ID cố định hoặc thiếu phân quyền | Sinh ID riêng và kiểm tra ownership trên server |
-| Mất lịch sử sau restart | Kho lưu RAM | Dùng repository bền vững nếu nghiệp vụ cần |
-| Dữ kiện cũ không còn | Đã vượt cửa sổ message | Kiểm tra `maxMessages`, bổ sung tóm tắt hoặc truy xuất |
-| Bộ nhớ có dữ liệu nhưng mô hình không thấy | Advisor không chạy, sai ID hoặc ngữ cảnh được xử lý khác dự kiến | Quan sát các Message được đưa vào prompt, kiểm tra chain |
-| Sinh Advisor và RAM repository mới ở mọi request | Các request dùng những kho lưu độc lập | Quản lý cùng repository/ChatMemory như bean dùng chung |
-| Thông tin cũ và mới mâu thuẫn | Chưa có chính sách cập nhật dữ kiện | Quản lý thời điểm hiệu lực và nguồn xác nhận |
-| Chi phí token tăng | Lịch sử dài và tài liệu truy xuất nhiều | Đo token thực tế, độ trễ, chất lượng; điều chỉnh chiến lược |
+| Turn two "forgets" turn one | `ChatClient` has no Advisor attached or call went through another `ChatClient` | Check `defaultAdvisors(...)` and the bean being used |
+| Missing conversation ID | `.advisors(a -> a.param(...))` not called on the current turn | Pass the `ChatMemory.CONVERSATION_ID` key on every request |
+| Cannot initialize Advisor | Passed `ChatMemoryRepository` instead of `ChatMemory` | Use `MessageWindowChatMemory.builder().chatMemoryRepository(...).build()` first |
+| History A leaks into B | Shared hardcoded ID or missing authorization | Generate distinct IDs and enforce ownership on the server |
+| History lost after restart | RAM-based storage | Use a persistent repository if required by the business logic |
+| Old facts are gone | Exceeded the message window | Check `maxMessages`, add summarization or retrieval |
+| Memory has data but model does not see it | Advisor did not run, wrong ID, or context processed unexpectedly | Inspect the `Message` objects injected into the prompt and check the chain |
+| Creating a new Advisor and RAM repository per request | Requests use independent stores | Manage the same repository/`ChatMemory` as shared beans |
+| Old and new info conflict | No fact-update policy | Track effective timestamps and authoritative sources |
+| Token cost increases | Long history and many retrieved documents | Measure actual tokens, latency, and quality; tune the strategy |
 
-Để kiểm chứng khả năng nhớ, dùng một dữ kiện tùy ý như mã `Q7M-42`, rồi đọc trực tiếp `chatMemory.get(id)` sau từng lượt. Câu trả lời đoán đúng không đủ chứng minh đã lưu và đưa đúng lịch sử vào prompt.
+To verify memory capability, use an arbitrary fact such as code `Q7M-42`, then read `chatMemory.get(id)` directly after each turn. A correctly guessed answer is not sufficient proof that history was stored and injected into the prompt properly.
 
-## 11. Advisor chain và lựa chọn cấu hình nâng cao
+## 11. Advisor Chain and Advanced Configuration Options
 
-Builder cơ bản đã đủ cho hầu hết bài thực hành:
+The basic builder is sufficient for most practical exercises:
 
 ~~~java
 MessageChatMemoryAdvisor advisor =
     MessageChatMemoryAdvisor.builder(chatMemory).build();
 ~~~
 
-Một số phiên bản có tùy chọn `order(int)` để điều chỉnh thứ tự xử lý Advisor. Trong ChatClient có thể đồng thời có Advisor bộ nhớ, Advisor RAG và Advisor quan sát. Thứ tự thực thi có thể quyết định RAG truy xuất theo câu hỏi gốc hay câu hỏi đã được bổ sung lịch sử và ảnh hưởng tới việc lưu các bước tool calling.
+Some versions provide an `order(int)` option to adjust Advisor processing order. A `ChatClient` can simultaneously contain a memory Advisor, a RAG Advisor, and an observability Advisor. Execution order can determine whether RAG retrieves based on the original question or the history-augmented question, and affects how tool-calling steps are saved.
 
 ~~~text
 ChatClient
@@ -414,81 +414,81 @@ ChatClient
   +-- Chat Model
 ~~~
 
-Không cần thay đổi thứ tự chỉ để khởi tạo MessageChatMemoryAdvisor. Nếu điều chỉnh `order`, hãy kiểm tra hành vi trong cả chiều request và response, nhất là khi dùng streaming hay tool calling.
+There is no need to change the order just to initialize `MessageChatMemoryAdvisor`. If you adjust `order`, test behavior on both the request and response paths, especially with streaming or tool calling.
 
-## 12. Quyền riêng tư, chi phí và tính nhất quán
+## 12. Privacy, Cost, and Consistency
 
-### 12.1. Tách dữ liệu theo người dùng và hội thoại
+### 12.1. Isolating Data by User and Conversation
 
-`conversationId` cần được kiểm soát ở phía server. Khi nhận request, ứng dụng xác thực người dùng, xác minh họ có quyền với ID đã chọn, sau đó mới truyền ID vào Advisor context. ID khó đoán chỉ giảm nguy cơ dò quét, không thay thế kiểm tra quyền.
+`conversationId` must be controlled on the server side. Upon receiving a request, the application authenticates the user, verifies they have permission for the chosen ID, and only then passes the ID into the Advisor context. Unpredictable IDs only reduce guessing risk; they do not replace authorization checks.
 
-### 12.2. Lưu trữ và xóa dữ liệu
+### 12.2. Storage and Data Deletion
 
-ChatMemoryRepository có thể chứa tên, email hoặc nội dung nghiệp vụ. Nên có chính sách lưu/xóa, giới hạn quyền truy cập kho dữ liệu và hạn chế ghi log nội dung. Nếu dùng thêm cache, summary hoặc Vector Store, xóa thông điệp khỏi ChatMemoryRepository không tự xóa bản sao ở các nơi khác.
+`ChatMemoryRepository` may contain names, emails, or business content. Establish retention/deletion policies, restrict access to the data store, and limit content logging. If caches, summaries, or a Vector Store are also used, deleting messages from `ChatMemoryRepository` does not automatically delete copies elsewhere.
 
-### 12.3. Nhiều yêu cầu cùng ghi một hội thoại
+### 12.3. Concurrent Requests Writing to the Same Conversation
 
-Hai request đồng thời cùng cập nhật một conversation ID có thể làm thứ tự message không còn như dự kiến hoặc gây mất cập nhật, tùy repository và chiến lược ghi. Hãy xác định yêu cầu nhất quán của ứng dụng rồi áp dụng đồng bộ/transaction phù hợp.
+Two concurrent requests updating the same conversation ID can result in unexpected message ordering or lost updates, depending on the repository and write strategy. Identify the application's consistency requirements and apply appropriate synchronization or transactions.
 
-### 12.4. Kiểm soát token và độ trễ
+### 12.4. Controlling Tokens and Latency
 
-Advisor tăng khả năng trả lời theo ngữ cảnh, nhưng đưa thêm message vào prompt có thể tăng chi phí. `maxMessages` là giới hạn theo số message; bạn vẫn cần quan sát token, độ trễ, độ chính xác của câu trả lời và số message thực sự được gửi.
+The Advisor improves context-aware responses, but adding more messages to prompts can increase costs. `maxMessages` is a limit on message count; you still need to monitor tokens, latency, answer accuracy, and the number of messages actually sent.
 
-## 13. Bài thực hành
+## 13. Hands-On Exercises
 
-### Bài A — Xây dựng đầy đủ ChatMemory và Advisor
+### Exercise A — Build a Complete ChatMemory and Advisor
 
-Tạo repository trong RAM, tạo `MessageWindowChatMemory` với `maxMessages(12)`, sau đó khởi tạo `MessageChatMemoryAdvisor.builder(chatMemory).build()`. Gắn Advisor vào ChatClient và thực hiện hai lượt dùng cùng ID: lượt 1 chứa thông tin “35 phút”, lượt 2 hỏi lại thời lượng.
+Create an in-memory repository, create `MessageWindowChatMemory` with `maxMessages(12)`, then initialize `MessageChatMemoryAdvisor.builder(chatMemory).build()`. Attach the Advisor to `ChatClient` and execute two turns using the same ID: turn 1 contains the “35 minutes” fact, and turn 2 asks about the duration.
 
-**Tiêu chí đạt:** ChatClient gọi được mô hình; dữ kiện còn xuất hiện trong danh sách message được quản lý; không cần tự ghép lịch sử vào prompt ở mỗi lần gọi.
+**Pass criteria:** `ChatClient` successfully invokes the model; the fact appears in the managed message list; no manual history concatenation is needed in each prompt call.
 
-### Bài B — Tách conversation ID
+### Exercise B — Separate Conversation IDs
 
-Tạo hai ID khác nhau, chỉ đưa mã học tập `Q7M-42` vào ID A. Hỏi về mã đó trong B. Đọc danh sách `chatMemory.get(A)` và `chatMemory.get(B)` để so sánh.
+Create two distinct IDs, and pass study code `Q7M-42` only into ID A. Ask about that code in ID B. Read `chatMemory.get(A)` and `chatMemory.get(B)` to compare.
 
-**Tiêu chí đạt:** không nhầm lịch sử giữa A và B; hiểu vì sao cùng một repository có thể chứa nhiều cuộc trò chuyện.
+**Pass criteria:** no history cross-contamination between A and B; understand how a single repository can hold multiple conversations.
 
-### Bài C — Thử sai cấu hình
+### Exercise C — Test Misconfigurations
 
-Bỏ tham số `ChatMemory.CONVERSATION_ID` ở một request; quan sát lỗi Advisor. Tiếp theo, thử gửi ID qua biến mẫu `{conversationId}` trong user message rồi giải thích vì sao Advisor vẫn không có key context.
+Omit the `ChatMemory.CONVERSATION_ID` parameter on a request and observe the Advisor error. Next, try passing the ID via a `{conversationId}` template variable in the user message and explain why the Advisor still lacks the context key.
 
-**Tiêu chí đạt:** chỉ ra đúng API cần truyền ID và mô tả khác nhau giữa Advisor context và prompt template.
+**Pass criteria:** identify the exact API required to pass the ID and describe the difference between the Advisor context and a prompt template.
 
-### Bài D — Lưu bền vững và cửa sổ
+### Exercise D — Persistence and Windowing
 
-Thay repository RAM bằng JDBC được cấu hình đúng, khởi động lại dịch vụ và dùng lại cùng ID để đọc lịch sử. Sau đó giới hạn `maxMessages` nhỏ, tạo nhiều lượt và kiểm tra các dữ kiện cũ.
+Replace the in-memory repository with a properly configured JDBC repository, restart the service, and reuse the same ID to read back history. Then set a small `maxMessages` limit, run multiple turns, and inspect older facts.
 
-**Tiêu chí đạt:** phân biệt được khả năng lưu qua restart với phạm vi lịch sử mà mô hình được cung cấp.
+**Pass criteria:** distinguish persistence across restarts from the scope of history actually provided to the model.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Đối số của `MessageChatMemoryAdvisor.builder(...)` là gì? Tại sao không truyền trực tiếp repository?
-2. Có Advisor trong ChatClient nhưng không có conversation ID thì điều gì xảy ra?
-3. Vì sao phải dùng cùng ID giữa các lượt của một cuộc trò chuyện?
-4. `maxMessages(12)` có đồng nghĩa giữ 12 lượt hoặc 12 token không?
-5. Điều gì thay đổi khi thay `InMemoryChatMemoryRepository` bằng `JdbcChatMemoryRepository`?
-6. `MessageChatMemoryAdvisor` có tự truy xuất thông tin ngữ nghĩa qua Vector Store không?
-7. Vì sao không nên dùng `ChatMemory` như một kho lưu toàn bộ transcript phục vụ kiểm toán?
-8. Với Spring AI 2.1.0 trở lên, vì sao nên xem xét Session Memory?
+1. What is the argument to `MessageChatMemoryAdvisor.builder(...)`? Why isn't a repository passed directly?
+2. What happens when `ChatClient` has an Advisor attached, but no conversation ID is provided?
+3. Why must the same ID be used across turns of a conversation?
+4. Does `maxMessages(12)` mean keeping 12 turns or 12 tokens?
+5. What changes when replacing `InMemoryChatMemoryRepository` with `JdbcChatMemoryRepository`?
+6. Does `MessageChatMemoryAdvisor` automatically perform semantic retrieval through a Vector Store?
+7. Why shouldn't `ChatMemory` be used as a full transcript archive for auditing?
+8. For Spring AI 2.1.0 and later, why should Session Memory be considered?
 
-## 14. Định hướng nâng cấp lên Session Memory
+## 14. Migration Path to Session Memory
 
-Theo tài liệu Spring AI 2.1.0, `ChatMemory`, `ChatMemoryRepository` và `MessageChatMemoryAdvisor` thuộc nhóm deprecated, dự kiến bỏ ở 3.0.0. **Session Memory** tổ chức dữ liệu hội thoại thành log sự kiện append-only, còn phần tạo prompt lấy một view phù hợp của log. Kiến trúc này tách việc lưu lịch sử với việc giới hạn context.
+According to Spring AI 2.1.0 documentation, `ChatMemory`, `ChatMemoryRepository`, and `MessageChatMemoryAdvisor` are deprecated and slated for removal in 3.0.0. **Session Memory** organizes conversation data as an append-only event log, while prompt construction takes an appropriate view of that log. This architecture decouples history storage from context windowing.
 
-Bảng ánh xạ:
+Mapping table:
 
-| Chat Memory truyền thống | Session Memory |
+| Traditional Chat Memory | Session Memory |
 |---|---|
 | `MessageChatMemoryAdvisor.builder(chatMemory)` | `SessionAdvisors.builder(sessionService)` |
-| `ChatMemory.CONVERSATION_ID` | `MemoryAdvisor.CONVERSATION_ID` hoặc `SessionAdvisors.session(id)` |
-| `MessageWindowChatMemory.maxMessages` | Window trên Advisor, `EventFilter.lastN` hoặc compaction |
+| `ChatMemory.CONVERSATION_ID` | `MemoryAdvisor.CONVERSATION_ID` or `SessionAdvisors.session(id)` |
+| `MessageWindowChatMemory.maxMessages` | Window on Advisor, `EventFilter.lastN`, or compaction |
 | `chatMemory.get/add/clear` | `sessionService.getActiveMessages/appendMessage/delete` |
 | `ChatMemoryRepository` | `SessionRepository` |
 
-Ví dụ định hướng:
+Guidance example:
 
 ~~~java
-// Ở dự án đã cấu hình sessionService theo Session Memory.
+// In a project configured with sessionService using Session Memory.
 ChatClient client = ChatClient.builder(chatModel)
     .defaultAdvisors(
         SessionAdvisors.builder(sessionService).build()
@@ -496,25 +496,24 @@ ChatClient client = ChatClient.builder(chatModel)
     .build();
 
 client.prompt()
-    .user("Xin chào")
+    .user("Hello")
     .advisors(SessionAdvisors.session(conversationId))
     .call()
     .content();
 ~~~
 
-Đây là đoạn minh họa cho **dòng API mới**; bạn cần dependency Session Memory đúng phiên bản và session service đã cấu hình. Kho chat memory cũ không tự chia sẻ bảng hoặc dữ liệu với `SessionRepository` mới, nên nếu chuyển ứng dụng đang có lịch sử phải lập kế hoạch migration.
+This snippet illustrates the **new API line**; you need the appropriate version of the Session Memory dependency and a configured session service. Legacy chat memory stores do not automatically share tables or data with the new `SessionRepository`, so migrating an application with existing history requires a migration plan.
 
-## 15. Tổng kết
+## 15. Summary
 
-Muốn tạo `MessageChatMemoryAdvisor`, hãy xây dựng một `ChatMemory` trước, thường bằng `MessageWindowChatMemory` kết hợp một `ChatMemoryRepository`. Sau đó dùng **`MessageChatMemoryAdvisor.builder(chatMemory).build()`** và đăng ký Advisor vào `ChatClient` bằng `defaultAdvisors(...)`.
+To create `MessageChatMemoryAdvisor`, first build a `ChatMemory`, typically using `MessageWindowChatMemory` paired with a `ChatMemoryRepository`. Then use **`MessageChatMemoryAdvisor.builder(chatMemory).build()`** and register the Advisor on `ChatClient` via `defaultAdvisors(...)`.
 
-Với mỗi lần gọi, ứng dụng truyền **`ChatMemory.CONVERSATION_ID`** vào Advisor context để Advisor truy xuất đúng thông điệp và cập nhật bộ nhớ. Khi triển khai thật, cần kiểm tra phân quyền theo ID, lựa chọn repository, giới hạn cửa sổ, token, xử lý đồng thời và tính nhất quán của dữ kiện. Bộ nhớ dài hạn theo ngữ nghĩa cần chiến lược riêng, chẳng hạn Vector Store.
+On each call, the application passes **`ChatMemory.CONVERSATION_ID`** into the Advisor context so the Advisor retrieves the right messages and updates memory. In production deployments, enforce ID-based authorization, choose an appropriate repository, and manage window limits, tokens, concurrency, and fact consistency. Long-term semantic memory requires a separate strategy, such as a Vector Store.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring AI Reference — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): cấu hình ChatMemory, MessageChatMemoryAdvisor, conversation ID và Session Memory.
-- [Spring AI Reference — Chat Client](https://docs.spring.io/spring-ai/reference/api/chatclient.html): gắn Advisor với ChatClient và thực hiện request.
-- [Spring AI Reference — Advisors](https://docs.spring.io/spring-ai/reference/api/advisors.html): thứ tự xử lý và các Advisor tích hợp.
-- [Spring AI Reference — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): tương tác giữa Memory Advisor và vòng gọi công cụ.
-- [Spring AI Reference — Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): thay đổi hành vi và API trong các bản nâng cấp.
-
+- [Spring AI Reference — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): configuring `ChatMemory`, `MessageChatMemoryAdvisor`, conversation ID, and Session Memory.
+- [Spring AI Reference — Chat Client](https://docs.spring.io/spring-ai/reference/api/chatclient.html): attaching Advisors to `ChatClient` and executing requests.
+- [Spring AI Reference — Advisors](https://docs.spring.io/spring-ai/reference/api/advisors.html): execution ordering and built-in Advisors.
+- [Spring AI Reference — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): interaction between Memory Advisors and the tool-calling loop.
+- [Spring AI Reference — Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): behavior and API changes across upgrades.

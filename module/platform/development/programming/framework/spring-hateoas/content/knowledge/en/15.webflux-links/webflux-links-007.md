@@ -1,45 +1,45 @@
-# WebFlux và HAL
+# WebFlux and HAL
 
-Spring WebFlux cho phép xây dựng REST API theo mô hình reactive với `Mono` và `Flux`. Khi API cần trả về tài nguyên có liên kết hypermedia, Spring HATEOAS cung cấp các representation model như `EntityModel` và `CollectionModel`, cùng `WebFluxLinkBuilder` để tạo link trong pipeline reactive.
+Spring WebFlux lets you build REST APIs reactively with `Mono` and `Flux`. When an API needs to return resources with hypermedia links, Spring HATEOAS provides representation models such as `EntityModel` and `CollectionModel`, along with `WebFluxLinkBuilder` to build links inside a reactive pipeline.
 
-Điểm khác biệt quan trọng so với Spring MVC là việc tạo link trong WebFlux có thể cần ngữ cảnh request bất đồng bộ. Vì vậy, `WebFluxLinkBuilder` cung cấp `Mono<Link>` thay vì tạo `Link` ngay lập tức. Ứng dụng cần kết hợp kết quả đó bằng các toán tử Reactor như `map`, `flatMap` và `zip`, sau đó trả `Mono<RepresentationModel>` hoặc `Mono<CollectionModel<...>>` từ controller. Spring WebFlux sẽ tuần tự hóa representation thành HAL JSON khi media type được cấu hình và thương lượng phù hợp.
+An important difference compared to Spring MVC is that link creation in WebFlux may require asynchronous request context. Therefore, `WebFluxLinkBuilder` provides `Mono<Link>` instead of producing a `Link` immediately. The application needs to compose that result using Reactor operators such as `map`, `flatMap`, and `zip`, then return `Mono<RepresentationModel>` or `Mono<CollectionModel<...>>` from the controller. Spring WebFlux serializes the representation into HAL JSON when the media type is properly configured and negotiated.
 
-## WebFlux, HATEOAS và HAL phối hợp như thế nào?
+## How do WebFlux, HATEOAS, and HAL work together?
 
-Một endpoint WebFlux có thể trả `Mono<EntityModel<OrderResponse>>` cho một đơn hàng hoặc `Mono<CollectionModel<EntityModel<OrderResponse>>>` cho một tập hợp. Nội dung phản hồi chứa dữ liệu nghiệp vụ; các link mô tả quan hệ như `self`, `customer`, `orders` hoặc `cancel`.
+A WebFlux endpoint can return `Mono<EntityModel<OrderResponse>>` for a single order or `Mono<CollectionModel<EntityModel<OrderResponse>>>` for a collection. The response body carries business data; links describe relations such as `self`, `customer`, `orders`, or `cancel`.
 
-Luồng xử lý tổng quát:
+Overall processing flow:
 
 ```mermaid
 flowchart TD
     A[HTTP request] --> B[WebFlux controller]
     B --> C[Reactive service: Mono / Flux]
-    C --> D[Assembler tạo representation]
-    D --> E[WebFluxLinkBuilder tạo Mono Link]
-    E --> F[Ghép link trong Reactor pipeline]
+    C --> D[Assembler builds representation]
+    D --> E[WebFluxLinkBuilder creates Mono Link]
+    E --> F[Compose links in Reactor pipeline]
     F --> G[Mono EntityModel / CollectionModel]
-    G --> H[WebFlux codec và HAL serializer]
+    G --> H[WebFlux codec and HAL serializer]
     H --> I[HAL JSON response]
 ```
 
-Các thành phần đảm nhiệm những việc khác nhau:
+Each component has a distinct responsibility:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| `Mono<T>` | Biểu diễn kết quả bất đồng bộ có tối đa một phần tử |
-| `Flux<T>` | Biểu diễn một luồng có thể có nhiều phần tử |
-| `EntityModel<T>` | Bọc nội dung của một tài nguyên cùng các link |
-| `CollectionModel<T>` | Bọc các representation trong một collection cùng link cấp collection |
-| `WebFluxLinkBuilder` | Tạo link dựa trên mapping controller trong ngữ cảnh reactive |
-| HAL | Biểu diễn nội dung, link và embedded resource dưới dạng JSON hypermedia |
+| `Mono<T>` | Represents an asynchronous result with at most one element |
+| `Flux<T>` | Represents a stream that can emit multiple elements |
+| `EntityModel<T>` | Wraps a single resource's content together with its links |
+| `CollectionModel<T>` | Wraps representations in a collection together with collection-level links |
+| `WebFluxLinkBuilder` | Creates links from controller mappings in a reactive context |
+| HAL | Represents content, links, and embedded resources as hypermedia JSON |
 
-WebFlux không yêu cầu thay đổi ý nghĩa của HATEOAS. Client vẫn điều hướng theo relation (`rel`) và URL (`href`); phần thay đổi nằm ở cách server xây dựng link và trả response trong pipeline reactive.
+WebFlux does not require changing the meaning of HATEOAS. Clients still navigate by relation (`rel`) and URL (`href`); what changes is how the server constructs links and returns responses in a reactive pipeline.
 
-## Cấu hình dependency cho WebFlux
+## Configuring dependencies for WebFlux
 
-Với Spring Boot, dùng WebFlux starter và dependency Spring HATEOAS trực tiếp. `spring-boot-starter-hateoas` được thiết kế cho Spring MVC, vì vậy không nên dùng starter đó trong ứng dụng WebFlux.
+With Spring Boot, use the WebFlux starter and the Spring HATEOAS dependency directly. `spring-boot-starter-hateoas` is designed for Spring MVC, so that starter should not be used in a WebFlux application.
 
-Ví dụ Gradle:
+Gradle example:
 
 ```groovy
 dependencies {
@@ -48,9 +48,9 @@ dependencies {
 }
 ```
 
-Khi dùng Spring Boot dependency management, để BOM của Spring Boot quản lý phiên bản Spring HATEOAS tương thích. Tránh tự chọn phiên bản Spring HATEOAS khác dòng tương thích với Spring Framework và Spring Boot của ứng dụng.
+When using Spring Boot dependency management, let Spring Boot's BOM manage a compatible Spring HATEOAS version. Avoid manually picking a Spring HATEOAS version incompatible with your application's Spring Framework and Spring Boot versions.
 
-Spring Boot cung cấp auto-configuration cho Spring HATEOAS. Nếu cần kiểm soát tường minh việc kích hoạt hypermedia cho WebFlux, có thể dùng `@EnableHypermediaSupport`:
+Spring Boot provides auto-configuration for Spring HATEOAS. If you need explicit control over enabling hypermedia for WebFlux, you can use `@EnableHypermediaSupport`:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -67,11 +67,11 @@ public class HypermediaConfiguration {
 }
 ```
 
-`HypermediaType.HAL` bật cách tuần tự hóa HAL; `WebStack.WEBFLUX` giới hạn cấu hình vào stack WebFlux. Khi đã dùng Spring Boot auto-configuration, chỉ thêm annotation này nếu ứng dụng chủ động quản lý cấu hình hypermedia. Việc tự bật cấu hình có thể thay đổi cách Boot tùy biến `JsonMapper`.
+`HypermediaType.HAL` enables HAL serialization; `WebStack.WEBFLUX` scopes the configuration to the WebFlux stack. When using Spring Boot auto-configuration, only add this annotation if the application actively manages hypermedia configuration. Enabling configuration manually can alter how Boot customizes `JsonMapper`.
 
-## Tạo link bằng WebFluxLinkBuilder
+## Creating links with WebFluxLinkBuilder
 
-`WebFluxLinkBuilder` nằm trong package `org.springframework.hateoas.server.reactive`. Có thể tạo link từ một lời gọi phương thức controller giả lập bằng `methodOn(...)`:
+`WebFluxLinkBuilder` resides in the `org.springframework.hateoas.server.reactive` package. You can create links from a simulated controller method invocation using `methodOn(...)`:
 
 ```java
 import org.springframework.hateoas.Link;
@@ -87,18 +87,18 @@ Mono<Link> selfLink = linkTo(
 ).withSelfRel().toMono();
 ```
 
-Trong ví dụ, `exchange` là `ServerWebExchange` của request hiện tại. `linkTo(invocation, exchange)` dùng trực tiếp ngữ cảnh request để tạo URI. `withSelfRel()` đặt relation `self`, còn `toMono()` trả về `Mono<Link>` để tiếp tục xử lý bất đồng bộ.
+In this example, `exchange` is the `ServerWebExchange` of the current request. `linkTo(invocation, exchange)` uses that request context directly to construct the URI. `withSelfRel()` sets the `self` relation, and `toMono()` returns `Mono<Link>` for continued asynchronous processing.
 
-Có hai cách lấy ngữ cảnh request:
+There are two ways to obtain the request context:
 
-- `WebFluxLinkBuilder.linkTo(invocation)` kiểm tra Reactor Context để tìm `ServerWebExchange`. Nếu không có exchange, builder có thể tạo URI tương đối.
-- `WebFluxLinkBuilder.linkTo(invocation, exchange)` nhận `ServerWebExchange` tường minh, hữu ích khi assembler đã được truyền exchange.
+- `WebFluxLinkBuilder.linkTo(invocation)` inspects the Reactor Context to find `ServerWebExchange`. If no exchange is present, the builder may generate a relative URI.
+- `WebFluxLinkBuilder.linkTo(invocation, exchange)` accepts an explicit `ServerWebExchange`, which is useful when the assembler already receives the exchange.
 
-Không gọi `block()` để lấy link bên trong controller hoặc assembler reactive. Việc chặn luồng sẽ phá vỡ tính bất đồng bộ và có thể gây nghẽn event loop. Hãy giữ `Mono<Link>` trong pipeline và kết hợp bằng các toán tử Reactor.
+Never call `block()` to obtain a link inside a reactive controller or assembler. Blocking the thread breaks asynchronous behavior and can stall the event loop. Keep `Mono<Link>` in the pipeline and compose it with Reactor operators.
 
-## Xây dựng EntityModel trong pipeline reactive
+## Building EntityModel in a reactive pipeline
 
-Ví dụ dưới đây tạo representation đơn hàng với link `self`, `customer` và `cancel` nếu trạng thái cho phép:
+The example below constructs an order representation with `self`, `customer`, and conditional `cancel` links when the state allows:
 
 ```java
 import java.util.UUID;
@@ -153,13 +153,13 @@ public class OrderModelAssembler {
 }
 ```
 
-`self` và `customer` được tạo thành hai `Mono<Link>`, sau đó `Mono.zip(...)` chờ cả hai link trước khi tạo `EntityModel`. `cancel` là link tùy chọn; khi đơn hàng không thể hủy, `Mono.empty()` giúp pipeline trả model mà không thêm link. Khi có thể hủy, `flatMap(...)` gắn link vào model.
+`self` and `customer` are built as two `Mono<Link>` instances, then `Mono.zip(...)` awaits both links before creating the `EntityModel`. `cancel` is an optional link; when the order cannot be cancelled, `Mono.empty()` allows the pipeline to return the model without adding the link. When cancellation is allowed, `flatMap(...)` attaches the link to the model.
 
-Các kiểu `Order`, `OrderResponse` và các phương thức controller là thành phần của ứng dụng. Điểm cần giữ là việc tạo link và ghép link đều diễn ra trong pipeline reactive, không chặn luồng để chờ kết quả.
+Types like `Order`, `OrderResponse`, and the controller methods belong to the application. The essential takeaway is that creating and composing links both happen inside the reactive pipeline without blocking threads to wait for results.
 
-## Tạo controller trả về Mono và Flux
+## Creating controllers returning Mono and Flux
 
-Controller WebFlux trả trực tiếp publisher. Spring WebFlux subscribe và ghi kết quả vào response khi xử lý HTTP request.
+WebFlux controllers return publishers directly. Spring WebFlux subscribes and writes results to the response while handling the HTTP request.
 
 ```java
 import java.util.UUID;
@@ -198,13 +198,13 @@ public class OrderController {
 }
 ```
 
-`service.findById(...)` trả `Mono<Order>`. `flatMap(...)` gọi assembler vì assembler cũng trả `Mono<EntityModel<OrderResponse>>`. `switchIfEmpty(...)` chuyển trường hợp không tìm thấy tài nguyên thành lỗi HTTP theo exception handler của ứng dụng.
+`service.findById(...)` returns `Mono<Order>`. `flatMap(...)` invokes the assembler because the assembler also returns `Mono<EntityModel<OrderResponse>>`. `switchIfEmpty(...)` converts the resource-not-found case into an HTTP error according to the application's exception handler.
 
-Không gọi `subscribe()` trong controller. Nếu controller tự subscribe, Spring WebFlux không còn kiểm soát đúng vòng đời kết quả, lỗi và việc ghi response. Hãy trả publisher để framework xử lý.
+Do not call `subscribe()` inside the controller. If a controller subscribes manually, Spring WebFlux loses proper control over the result lifecycle, errors, and response writing. Return the publisher for the framework to manage.
 
-## Tạo collection response từ Flux
+## Creating collection responses from Flux
 
-Với collection, service trả `Flux<Order>`. Có thể chuyển từng phần tử thành `EntityModel` rồi gom thành `CollectionModel`. Ví dụ:
+For collections, the service returns `Flux<Order>`. Each element can be transformed into an `EntityModel` and collected into a `CollectionModel`. Example:
 
 ```java
 import java.util.UUID;
@@ -234,11 +234,11 @@ public Mono<CollectionModel<EntityModel<OrderResponse>>> all(
 }
 ```
 
-`flatMap(...)` chuyển từng đơn hàng thành representation bất đồng bộ. `collectList()` gom các model thành danh sách; sau đó link `self` của collection được tạo và dùng để khởi tạo `CollectionModel`.
+`flatMap(...)` transforms each order into a representation asynchronously. `collectList()` gathers the models into a list; then the collection's `self` link is created and used to construct `CollectionModel`.
 
-Với codebase lớn, Spring HATEOAS còn cung cấp `ReactiveRepresentationModelAssembler<T, D>` trong package `server.reactive`. Interface này có `toModel(T, ServerWebExchange)` trả `Mono<D>` và phương thức mặc định `toCollectionModel(Flux<T>, ServerWebExchange)` trả `Mono<CollectionModel<D>>`. Có thể triển khai interface này để dùng chung cách chuyển đổi tài nguyên và collection trong nhiều controller.
+For larger codebases, Spring HATEOAS also provides `ReactiveRepresentationModelAssembler<T, D>` in the `server.reactive` package. This interface defines `toModel(T, ServerWebExchange)` returning `Mono<D>` and a default method `toCollectionModel(Flux<T>, ServerWebExchange)` returning `Mono<CollectionModel<D>>`. You can implement this interface to standardize how resources and collections are converted across controllers.
 
-Ví dụ khai báo assembler theo interface reactive:
+Example declaring an assembler with the reactive interface:
 
 ```java
 import org.springframework.hateoas.EntityModel;
@@ -274,18 +274,18 @@ public class OrderModelAssembler
 }
 ```
 
-Khi đó controller có thể gọi `assembler.toCollectionModel(service.findAll(), exchange)` để tạo collection. Sau khi có collection, vẫn có thể bổ sung link cấp collection bằng `flatMap(...)` và `WebFluxLinkBuilder`.
+The controller can then call `assembler.toCollectionModel(service.findAll(), exchange)` to build the collection. Once the collection is produced, collection-level links can still be added using `flatMap(...)` and `WebFluxLinkBuilder`.
 
-## HAL JSON được trả về như thế nào?
+## How is HAL JSON returned?
 
-Client yêu cầu HAL bằng header:
+Clients request HAL using the header:
 
 ```http
 GET /api/orders/8a31 HTTP/1.1
 Accept: application/hal+json
 ```
 
-Controller trả `Mono<EntityModel<OrderResponse>>`. Khi publisher phát ra model, WebFlux codec kết hợp Jackson module của Spring HATEOAS để tạo HAL JSON:
+The controller returns `Mono<EntityModel<OrderResponse>>`. When the publisher emits the model, WebFlux codecs combine with Spring HATEOAS's Jackson module to produce HAL JSON:
 
 ```json
 {
@@ -306,30 +306,30 @@ Controller trả `Mono<EntityModel<OrderResponse>>`. Khi publisher phát ra mode
 }
 ```
 
-Các trường dữ liệu đến từ content của `EntityModel`; các link được biểu diễn trong `_links`. Với collection, HAL đặt các phần tử trong `_embedded` theo collection relation và link của collection trong `_links` ở cấp ngoài. Mỗi phần tử có thể chứa `_links` riêng.
+Data fields come from the `EntityModel` content; links are represented under `_links`. For collections, HAL places items inside `_embedded` under the collection relation and collection links in the top-level `_links`. Each item can carry its own `_links`.
 
-Không cần tự gọi Jackson để chuyển `EntityModel` thành chuỗi JSON trong controller. Hãy trả model từ endpoint để WebFlux codec thực hiện serialization theo media type được thương lượng.
+You do not need to invoke Jackson manually to serialize `EntityModel` into a JSON string in the controller. Return the model from the endpoint so WebFlux codecs perform serialization according to the negotiated media type.
 
-## Content negotiation và media type
+## Content negotiation and media types
 
-`Accept` cho biết client muốn nhận định dạng nào. Với HAL JSON, dùng `application/hal+json`. Controller có thể khai báo `produces` để làm rõ định dạng được hỗ trợ:
+`Accept` indicates which format the client wants to receive. For HAL JSON, use `application/hal+json`. Controllers can declare `produces` to clarify the supported format:
 
 ```java
 @GetMapping(value = "/{id}", produces = "application/hal+json")
 public Mono<EntityModel<OrderResponse>> one(...) {
-    // Trả representation model.
+    // Return representation model.
 }
 ```
 
-Nếu client yêu cầu một media type mà endpoint không hỗ trợ, WebFlux có thể trả `406 Not Acceptable`. Hãy thống nhất media type với client và kiểm tra `Content-Type` thực tế của response.
+If a client requests a media type the endpoint does not support, WebFlux may return `406 Not Acceptable`. Agree on media types with clients and verify the actual response `Content-Type`.
 
-Trong cấu hình Spring Boot, tài liệu hiện hành mô tả rằng request chấp nhận `application/json` mặc định có thể nhận response HAL. Nếu muốn tắt hành vi này, có thể đặt `spring.hateoas.use-hal-as-default-json-media-type=false` và cấu hình hypermedia mapping phù hợp. Đối với API công khai, nên công bố rõ media type mà client cần gửi.
+In Spring Boot configuration, current documentation notes that requests accepting `application/json` may receive HAL responses by default. If you want to disable that behavior, you can set `spring.hateoas.use-hal-as-default-json-media-type=false` and configure hypermedia mappings accordingly. For public APIs, explicitly document the media types clients should send.
 
-## Xử lý forwarded headers trong WebFlux
+## Handling forwarded headers in WebFlux
 
-Ứng dụng WebFlux có thể chạy phía sau reverse proxy hoặc load balancer. Khi đó địa chỉ nội bộ của ứng dụng có thể khác địa chỉ công khai. Nếu link builder chỉ nhìn thấy URI nội bộ, `href` có thể chứa hostname, scheme hoặc port mà client không truy cập được.
+A WebFlux application may run behind a reverse proxy or load balancer. In that setup, the application's internal address can differ from the public address. If the link builder only sees internal URIs, `href` values may contain hostnames, schemes, or ports unreachable by clients.
 
-Spring WebFlux có `ForwardedHeaderTransformer` để xử lý các header chuyển tiếp:
+Spring WebFlux provides `ForwardedHeaderTransformer` to handle forwarded headers:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -346,11 +346,11 @@ public class ForwardedHeaderConfiguration {
 }
 ```
 
-Transformer giúp request phản ánh scheme, host và port công khai được proxy chuyển tiếp. Chỉ bật forwarded header handling khi hạ tầng proxy được kiểm soát và cấu hình tin cậy rõ ràng. Không để client tùy ý gửi `Forwarded` hoặc `X-Forwarded-*` rồi quyết định host xuất hiện trong link; điều đó có thể khiến server tạo URL trỏ tới miền không mong muốn.
+The transformer ensures the request reflects the public scheme, host, and port forwarded by the proxy. Only enable forwarded header handling when proxy infrastructure is controlled and explicitly trusted. Never allow arbitrary clients to send `Forwarded` or `X-Forwarded-*` headers and dictate the host appearing in links; doing so can cause the server to emit URLs pointing to untrusted domains.
 
-## Kiểm thử bằng WebTestClient
+## Testing with WebTestClient
 
-Với Spring WebFlux, `WebTestClient` là công cụ phù hợp để gọi endpoint reactive và kiểm tra response. Có thể xác nhận status, media type, content và các link HAL bằng JSONPath:
+With Spring WebFlux, `WebTestClient` is the right tool for invoking reactive endpoints and inspecting responses. You can verify status, media type, content, and HAL links using JSONPath:
 
 ```java
 import java.util.UUID;
@@ -387,9 +387,9 @@ class OrderWebFluxTest {
 }
 ```
 
-Test kiểm tra HTTP response thực tế: status, `Content-Type`, dữ liệu và các quan hệ link. Có thể thêm test cho đơn hàng không được phép hủy để xác nhận `_links.cancel` không xuất hiện.
+The test verifies an actual HTTP response: status, `Content-Type`, data, and link relations. You can add tests for non-cancellable orders to confirm `_links.cancel` does not appear.
 
-Nếu cần giải mã response thành `EntityModel<T>` hoặc `CollectionModel<T>` trong test, hãy áp dụng `HypermediaWebTestClientConfigurer` cho `WebTestClient.Builder`:
+If you need to decode responses into `EntityModel<T>` or `CollectionModel<T>` in tests, apply `HypermediaWebTestClientConfigurer` to `WebTestClient.Builder`:
 
 ```java
 import org.springframework.hateoas.config.HypermediaWebTestClientConfigurer;
@@ -406,38 +406,38 @@ WebTestClient hypermediaClient = builder
         .build();
 ```
 
-Sau đó có thể dùng `TypeReferences.EntityModelType<OrderResponse>` hoặc `TypeReferences.CollectionModelType<EntityModel<OrderResponse>>` để yêu cầu body được giải mã thành kiểu Spring HATEOAS tương ứng. Cách này hữu ích khi muốn kiểm tra trực tiếp `getRequiredLink(...)` hoặc `getContent()` thay vì chỉ đọc JSONPath.
+You can then use `TypeReferences.EntityModelType<OrderResponse>` or `TypeReferences.CollectionModelType<EntityModel<OrderResponse>>` to decode the body into the corresponding Spring HATEOAS type. This is helpful when you want to inspect `getRequiredLink(...)` or `getContent()` directly instead of only reading JSONPath.
 
-## Những lỗi thường gặp khi dùng WebFlux với HAL
+## Common mistakes when using WebFlux with HAL
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | How to Fix |
 |---|---|---|
-| Dùng `WebMvcLinkBuilder` trong controller WebFlux | Dùng nhầm cơ chế tạo link theo Servlet request | Dùng `WebFluxLinkBuilder` |
-| Gọi `block()` để lấy `Link` | Chặn pipeline và có thể nghẽn event loop | Dùng `toMono()`, `map`, `flatMap`, `zip` |
-| Gọi `subscribe()` trong controller | Tách xử lý khỏi vòng đời HTTP và khó quản lý lỗi | Trả `Mono` hoặc `Flux` cho WebFlux |
-| Dùng `spring-boot-starter-hateoas` cho WebFlux | Kéo cấu hình starter dành cho Spring MVC | Dùng `spring-hateoas` cùng `spring-boot-starter-webflux` |
-| Không cấu hình hypermedia support | `EntityModel` không được tuần tự hóa theo HAL như mong muốn | Dùng Boot auto-configuration hoặc bật HAL cho WebFlux |
-| Không truyền `ServerWebExchange` khi cần URI tuyệt đối | Builder có thể chỉ tạo URI tương đối nếu không tìm thấy exchange trong Reactor Context | Dùng `linkTo(invocation, exchange)` hoặc bảo đảm Reactor Context được giữ |
-| Bỏ qua forwarded headers | Link chứa địa chỉ nội bộ sau reverse proxy | Cấu hình `ForwardedHeaderTransformer` từ proxy đáng tin cậy |
-| Chỉ kiểm tra status HTTP | Không phát hiện lỗi trong `_links` hoặc media type | Dùng WebTestClient kiểm tra JSONPath và `Content-Type` |
+| Using `WebMvcLinkBuilder` in a WebFlux controller | Uses the wrong Servlet request link-building mechanism | Use `WebFluxLinkBuilder` |
+| Calling `block()` to get a `Link` | Blocks the pipeline and can stall the event loop | Use `toMono()`, `map`, `flatMap`, `zip` |
+| Calling `subscribe()` in a controller | Detaches processing from the HTTP lifecycle and complicates error handling | Return `Mono` or `Flux` to WebFlux |
+| Using `spring-boot-starter-hateoas` for WebFlux | Pulls in starter configuration designed for Spring MVC | Use `spring-hateoas` with `spring-boot-starter-webflux` |
+| Not configuring hypermedia support | `EntityModel` is not serialized as HAL as expected | Use Boot auto-configuration or enable HAL for WebFlux |
+| Omitting `ServerWebExchange` when absolute URIs are needed | Builder may only generate relative URIs if no exchange is in Reactor Context | Use `linkTo(invocation, exchange)` or ensure Reactor Context is preserved |
+| Ignoring forwarded headers | Links contain internal addresses behind a reverse proxy | Configure `ForwardedHeaderTransformer` from a trusted proxy |
+| Checking only HTTP status | Misses errors in `_links` or media types | Use WebTestClient to check JSONPath and `Content-Type` |
 
-## Quy trình triển khai WebFlux và HAL
+## Implementation workflow for WebFlux and HAL
 
-1. Thêm `spring-boot-starter-webflux` và dependency `spring-hateoas` tương thích.
-2. Cấu hình hypermedia HAL bằng Boot auto-configuration hoặc `@EnableHypermediaSupport` cho `WebStack.WEBFLUX`.
-3. Dùng `Mono` cho tài nguyên đơn và `Flux` cho dữ liệu nhiều phần tử.
-4. Tạo link qua `WebFluxLinkBuilder` và giữ kết quả trong `Mono<Link>`.
-5. Ghép link với representation bằng `map`, `flatMap` hoặc `zip`; không chặn luồng bằng `block()`.
-6. Trả `Mono<EntityModel<T>>` hoặc `Mono<CollectionModel<T>>` từ controller.
-7. Kiểm tra media type HAL, forwarded headers và URI công khai khi chạy sau proxy.
-8. Dùng `WebTestClient` để kiểm thử status, content, relation và `href`.
+1. Add `spring-boot-starter-webflux` and the compatible `spring-hateoas` dependency.
+2. Configure HAL hypermedia via Boot auto-configuration or `@EnableHypermediaSupport` for `WebStack.WEBFLUX`.
+3. Use `Mono` for single resources and `Flux` for multi-element data.
+4. Build links via `WebFluxLinkBuilder` and keep results in `Mono<Link>`.
+5. Combine links with representations using `map`, `flatMap`, or `zip`; never block threads with `block()`.
+6. Return `Mono<EntityModel<T>>` or `Mono<CollectionModel<T>>` from controllers.
+7. Verify HAL media types, forwarded headers, and public URIs when running behind a proxy.
+8. Use `WebTestClient` to test status, content, relations, and `href` values.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Boot – Spring HATEOAS](https://docs.spring.io/spring-boot/reference/web/spring-hateoas.html): dependency và cấu hình auto-configuration cho WebFlux.
-- [Spring HATEOAS – WebFluxLinkBuilder API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/server/reactive/WebFluxLinkBuilder.html): tạo link trong reactive pipeline.
-- [Spring HATEOAS – ReactiveRepresentationModelAssembler API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/server/reactive/ReactiveRepresentationModelAssembler.html): chuyển đổi reactive cho tài nguyên và collection.
+- [Spring Boot – Spring HATEOAS](https://docs.spring.io/spring-boot/reference/web/spring-hateoas.html): dependencies and auto-configuration for WebFlux.
+- [Spring HATEOAS – WebFluxLinkBuilder API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/server/reactive/WebFluxLinkBuilder.html): building links in a reactive pipeline.
+- [Spring HATEOAS – ReactiveRepresentationModelAssembler API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/server/reactive/ReactiveRepresentationModelAssembler.html): reactive conversion for resources and collections.
 
-## Kết luận
+## Conclusion
 
-Spring WebFlux có thể trả representation HATEOAS theo mô hình reactive bằng `Mono`, `Flux`, `EntityModel` và `CollectionModel`. `WebFluxLinkBuilder` tạo link trong ngữ cảnh `ServerWebExchange` và trả `Mono<Link>`, vì vậy ứng dụng cần ghép link trong Reactor pipeline thay vì chặn luồng. Khi cấu hình HAL đúng, WebFlux codec tuần tự hóa các model thành JSON có `_links` và `_embedded`; `WebTestClient` giúp xác nhận response, relation và URI trong các tình huống thực tế.
+Spring WebFlux can return HATEOAS representations reactively using `Mono`, `Flux`, `EntityModel`, and `CollectionModel`. `WebFluxLinkBuilder` creates links in the `ServerWebExchange` context and returns `Mono<Link>`, so applications must compose links within the Reactor pipeline instead of blocking threads. When HAL is properly configured, WebFlux codecs serialize models into JSON with `_links` and `_embedded`; `WebTestClient` helps confirm responses, relations, and URIs in realistic scenarios.

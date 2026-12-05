@@ -1,20 +1,20 @@
-# Lỗi consent, code không hợp lệ, callback lặp và token endpoint thất bại trong luồng OAuth2 thực
+# Consent Denial, Invalid Codes, Replayed Callbacks, and Token Endpoint Failures in Real OAuth2 Flows
 
-Trong một ứng dụng đăng nhập bằng OAuth2 hoặc OpenID Connect (OIDC), test `.with(oauth2Login())` hay `.with(oidcLogin())` có thể nhanh chóng tạo một người dùng đã đăng nhập. Tuy nhiên, các test đó **không thực hiện authorization redirect, không nhận authorization code từ trình duyệt và không trao đổi code lấy token**. Vì vậy, chúng không phát hiện được lỗi người dùng từ chối consent, code hết hạn, callback bị phát lại hoặc lỗi từ token endpoint.
+In an application using OAuth2 or OpenID Connect (OIDC) login, `.with(oauth2Login())` or `.with(oidcLogin())` tests can quickly create a logged-in user. However, those tests **do not perform the authorization redirect, do not receive an authorization code from the browser, and do not exchange the code for tokens**. Therefore, they fail to detect errors when a user denies consent, a code expires, a callback is replayed, or the token endpoint fails.
 
-Đây là nội dung của chương **Luồng OAuth2 thực** trong module **`SPRING_SECURITY_TESTING`**, nơi người học kiểm chứng xác thực, phân quyền và bảo vệ HTTP bằng Spring Security Test trên Servlet và Reactive. Bài này tập trung vào **luồng Authorization Code có redirect thật qua các Spring Security filters** và **nhà cung cấp định danh giả lập qua HTTP**, để mô phỏng các tình huống lỗi mà không phụ thuộc tài khoản hoặc mạng của IdP bên ngoài.
+This is part of the **Real OAuth2 Flows** chapter in the **`SPRING_SECURITY_TESTING`** module, where learners verify authentication, authorization, and HTTP protection using Spring Security Test on Servlet and Reactive applications. This lesson focuses on the **Authorization Code flow with real redirects through the Spring Security filters** and a **simulated identity provider over HTTP**, allowing you to model error scenarios without depending on external IdP accounts or networks.
 
-Sau bài này, bạn sẽ có thể:
+After this lesson, you will be able to:
 
-- Phân biệt giai đoạn **authorization request/consent**, **callback**, **trao đổi code lấy token** và **tạo Authentication/phiên**.
-- Kiểm tra đúng vai trò của `state`, session, authorization code dùng một lần, PKCE (`code_verifier`) và `nonce` của OIDC.
-- Dùng `MockMvc` và một HTTP stub server như WireMock để mô phỏng `access_denied`, `invalid_grant`, callback lặp và `temporarily_unavailable`.
-- Đọc mã HTTP, `Location`, trạng thái đăng nhập và số lượt gọi token endpoint để biết lỗi xuất hiện ở bước nào.
-- Hiểu vì sao một response `302` không tự chứng minh đăng nhập thành công và vì sao các helper `oauth2Login()`/`oidcLogin()` không thay thế các test luồng thực.
+- Distinguish the **authorization request/consent**, **callback**, **code-for-token exchange**, and **Authentication/session creation** phases.
+- Properly test the roles of `state`, session, single-use authorization codes, PKCE (`code_verifier`), and OIDC `nonce`.
+- Use `MockMvc` and an HTTP stub server such as WireMock to simulate `access_denied`, `invalid_grant`, callback replay, and `temporarily_unavailable`.
+- Read HTTP status codes, `Location`, login state, and token endpoint call counts to pinpoint at which step a failure occurs.
+- Understand why a `302` response does not by itself prove successful login and why `oauth2Login()`/`oidcLogin()` helpers do not replace real-flow tests.
 
-## 1. Luồng Authorization Code và các điểm có thể thất bại
+## 1. The Authorization Code Flow and Potential Failure Points
 
-Trong Spring Security Servlet, URL bắt đầu đăng nhập thường là `/oauth2/authorization/{registrationId}`; callback mặc định thường là `/login/oauth2/code/{registrationId}`. Các URL này có thể thay đổi theo cấu hình `authorizationEndpoint(...)` hoặc `redirectionEndpoint(...)`.
+In Spring Security Servlet, the login initiation URL is typically `/oauth2/authorization/{registrationId}`; the default callback is typically `/login/oauth2/code/{registrationId}`. These URLs can change via `authorizationEndpoint(...)` or `redirectionEndpoint(...)` configuration.
 
 ```mermaid
 sequenceDiagram
@@ -22,72 +22,72 @@ sequenceDiagram
     participant C as OAuth2 Client (Spring Security)
     participant P as Authorization Server (IdP)
     B->>C: GET /oauth2/authorization/demo
-    C->>C: Tạo state, lưu OAuth2AuthorizationRequest trong session
+    C->>C: Generate state, save OAuth2AuthorizationRequest in session
     C-->>B: 302 Location: /authorize?...&state=...
-    B->>P: Mở authorization URL, đăng nhập và xác nhận consent
-    alt Consent bị từ chối
+    B->>P: Open authorization URL, log in and confirm consent
+    alt Consent denied
         P-->>B: Redirect callback?error=access_denied&state=...
-        B->>C: GET callback với error và state
-        C-->>B: Login failure theo failure handler
-    else Consent được chấp nhận
+        B->>C: GET callback with error and state
+        C-->>B: Login failure via failure handler
+    else Consent granted
         P-->>B: Redirect callback?code=...&state=...
-        B->>C: GET callback với code và state
-        C->>C: Tìm authorization request theo state/session
-        C->>P: POST token endpoint với authorization_code
-        alt Token exchange thất bại
+        B->>C: GET callback with code and state
+        C->>C: Look up authorization request by state/session
+        C->>P: POST token endpoint with authorization_code
+        alt Token exchange fails
             P-->>C: OAuth2 error (invalid_grant, temporarily_unavailable...)
-            C-->>B: Login failure theo failure handler
-        else Token exchange thành công
-            P-->>C: access_token (và id_token nếu OIDC)
-            C->>C: Xử lý user/ID token; tạo Authentication
+            C-->>B: Login failure via failure handler
+        else Token exchange succeeds
+            P-->>C: access_token (and id_token if OIDC)
+            C->>C: Process user/ID token; create Authentication
             C-->>B: 302 Location: success URL
         end
     end
 ```
 
-Ở tầng Servlet, các thành phần chính gồm:
+At the Servlet layer, the main components include:
 
-| Thành phần | Công việc |
+| Component | Responsibility |
 | --- | --- |
-| `OAuth2AuthorizationRequestRedirectFilter` | Tạo authorization request và redirect người dùng tới IdP |
-| `OAuth2AuthorizationRequestRepository` | Lưu request ban đầu cùng `state`, mặc định thường gắn với HTTP session |
-| `OAuth2LoginAuthenticationFilter` | Nhận callback thành công hoặc lỗi; đối chiếu request trước đó |
-| `OAuth2AuthorizationCodeAuthenticationProvider` | Đổi authorization code lấy access token cho OAuth2 Login |
-| `OAuth2AccessTokenResponseClient` | Gửi yêu cầu HTTP đến token endpoint và xử lý response |
-| `OidcAuthorizationCodeAuthenticationProvider` | Xử lý nhánh OIDC, bao gồm kiểm tra ID token và lấy thông tin user phù hợp |
-| `AuthenticationSuccessHandler` / `AuthenticationFailureHandler` | Chọn redirect hoặc phản hồi sau khi xác thực thành công/thất bại |
+| `OAuth2AuthorizationRequestRedirectFilter` | Creates the authorization request and redirects the user to the IdP |
+| `OAuth2AuthorizationRequestRepository` | Stores the initial request along with `state`, commonly tied to the HTTP session by default |
+| `OAuth2LoginAuthenticationFilter` | Receives success or error callbacks; matches the prior request |
+| `OAuth2AuthorizationCodeAuthenticationProvider` | Exchanges the authorization code for an access token for OAuth2 Login |
+| `OAuth2AccessTokenResponseClient` | Sends the HTTP request to the token endpoint and processes the response |
+| `OidcAuthorizationCodeAuthenticationProvider` | Handles the OIDC branch, including validating the ID token and fetching appropriate user info |
+| `AuthenticationSuccessHandler` / `AuthenticationFailureHandler` | Chooses the redirect or response after authentication succeeds/fails |
 
-**Ba dữ liệu không thể hoán đổi:**
+**Three non-interchangeable artifacts:**
 
-- `state` liên kết authorization request với callback, giúp chống CSRF/login CSRF và nhầm request. Test phải lấy `state` thực từ redirect rồi gửi lại cùng session.
-- `code` là authorization code ngắn hạn, **chỉ được đổi lấy token một lần** theo quy tắc Authorization Server. Callback chứa code chưa đồng nghĩa xác thực đã thành công.
-- `nonce` trong OIDC giúp liên kết ID token với yêu cầu đăng nhập OIDC trước đó. Nó không thay thế `state`. Với các client dùng PKCE, `code_challenge`/`code_verifier` còn ràng buộc token exchange với authorization request ban đầu.
+- `state` links the authorization request to the callback, protecting against CSRF/login CSRF and mismatched requests. Tests must take the real `state` from the redirect and send it back with the same session.
+- `code` is a short-lived authorization code that **may only be exchanged for tokens once** per Authorization Server rules. A callback containing a code does not mean authentication has succeeded.
+- `nonce` in OIDC links the ID token to the prior OIDC login request. It does not replace `state`. For clients using PKCE, `code_challenge`/`code_verifier` further binds the token exchange to the initial authorization request.
 
-## 2. Bốn nhánh lỗi và các kết quả cần quan sát
+## 2. Four Error Branches and What to Observe
 
-| Tình huống | Dấu hiệu ở đầu vào | Bước lỗi | Điều cần xác minh |
+| Situation | Input Signal | Failing Step | What to Verify |
 | --- | --- | --- | --- |
-| Người dùng từ chối consent | Callback có `error=access_denied`, `state` | Authorization endpoint / callback | Không có token exchange; chạy failure handler; không tạo login mới |
-| Authorization code không hợp lệ/hết hạn/đã dùng | Callback có `code` và `state` hợp lệ; token endpoint trả `invalid_grant` | Token exchange | Có POST token endpoint; không có `Authentication` thành công |
-| Callback được gọi lại | Cùng `code` và `state` xuất hiện lần hai | Request correlation hoặc token exchange | Authorization request đã bị tiêu thụ; không tạo lần login thứ hai |
-| Token endpoint lỗi | Timeout/network hoặc HTTP 5xx / OAuth2 `temporarily_unavailable` | Back-channel token request | Không xác thực thành công; phân biệt lỗi hạ tầng với `invalid_grant` |
+| User denies consent | Callback has `error=access_denied`, `state` | Authorization endpoint / callback | No token exchange; failure handler runs; no new login created |
+| Invalid/expired/used authorization code | Callback has valid `code` and `state`; token endpoint returns `invalid_grant` | Token exchange | POST to token endpoint occurred; no successful `Authentication` |
+| Callback is replayed | Same `code` and `state` appear a second time | Request correlation or token exchange | Authorization request was already consumed; no second login created |
+| Token endpoint error | Timeout/network or HTTP 5xx / OAuth2 `temporarily_unavailable` | Back-channel token request | Authentication fails; distinguish infrastructure errors from `invalid_grant` |
 
-Trong cấu hình browser login mặc định, nhiều lỗi được **redirect về trang login kèm thông báo lỗi**, chẳng hạn `302 Location: /login?error`. Đó là kết quả của **failure handler**, không phải status mà IdP trả về. Ứng dụng có thể chọn custom failure handler để trả JSON 4xx/5xx; vì vậy test phải theo cấu hình của chính ứng dụng.
+In default browser login configuration, many errors **redirect back to the login page with an error indicator**, such as `302 Location: /login?error`. That is the output of the **failure handler**, not the status code returned by the IdP. An application may choose a custom failure handler to return 4xx/5xx JSON; tests must therefore follow the application's own configuration.
 
-Những mã lỗi OAuth2 như `access_denied`, `invalid_grant`, `invalid_request`, `temporarily_unavailable` là **giá trị trường `error` trong giao thức**. Chúng không phải lúc nào cũng trùng với HTTP status của callback response. Một token endpoint có thể trả HTTP 400 với JSON `{"error":"invalid_grant"}`, trong khi browser chỉ nhìn thấy redirect `302` về login sau khi Spring xử lý lỗi.
+OAuth2 error codes such as `access_denied`, `invalid_grant`, `invalid_request`, and `temporarily_unavailable` are **values of the `error` field in the protocol**. They do not always match the HTTP status of the callback response. A token endpoint may return HTTP 400 with JSON `{"error":"invalid_grant"}`, while the browser only sees a `302` redirect to login after Spring processes the error.
 
-## 3. Thiết kế môi trường test: filter thật, IdP HTTP giả lập
+## 3. Designing the Test Environment: Real Filters, Simulated HTTP IdP
 
-Một test luồng tương đối sát thực tế nên giữ các thành phần sau:
+A realistic flow test should retain the following components:
 
-1. Spring Security filter chain, `ClientRegistrationRepository` và OAuth2 Login config thật trong test context.
-2. `MockMvc` gọi endpoint bắt đầu authorization và callback theo cùng session.
-3. HTTP stub server đóng vai IdP, có authorization URI dùng để sinh redirect; token endpoint và user-info endpoint trả response theo kịch bản.
-4. Assertion HTTP trên application **và** assertion số lần/chi tiết request đi tới stub token endpoint.
+1. The real Spring Security filter chain, `ClientRegistrationRepository`, and OAuth2 Login config in the test context.
+2. `MockMvc` calling the authorization initiation endpoint and callback using the same session.
+3. An HTTP stub server acting as the IdP, with an authorization URI used to produce redirects, plus token and user-info endpoints returning scenario-based responses.
+4. HTTP assertions on the application **and** assertions on the call count/details of requests reaching the stub token endpoint.
 
-Không cần mở trình duyệt thật trong các test này. MockMvc chủ động mô phỏng hai lượt HTTP ở phía browser; HTTP stub server nhận back-channel request từ Spring Security khi đổi code lấy token.
+No real browser is needed in these tests. MockMvc explicitly simulates both HTTP turns on the browser side; the HTTP stub server receives the back-channel request from Spring Security when exchanging the code for tokens.
 
-Các dependency điển hình cho Java 17+, Spring Boot 3.x, Spring Security 6.x:
+Typical dependencies for Java 17+, Spring Boot 3.x, Spring Security 6.x:
 
 ```text
 Implementation:
@@ -98,16 +98,16 @@ Implementation:
 Test:
   spring-boot-starter-test
   spring-security-test
-  WireMock 3.x (ví dụ org.wiremock:wiremock-standalone, phiên bản phù hợp)
+  WireMock 3.x (e.g., org.wiremock:wiremock-standalone, compatible version)
 ```
 
-Để tập trung vào lỗi Authorization Code, ví dụ dưới đây dùng một **OAuth2 Login provider thông thường**, không yêu cầu OIDC `id_token`. Phần OIDC sẽ được phân tích riêng ở mục 8 vì cần thêm xác minh chữ ký, issuer, audience và nonce. Các URL `localhost`/`example.test` và credentials bên dưới chỉ dùng trong test.
+To focus on Authorization Code errors, the example below uses a **standard OAuth2 Login provider** that does not require an OIDC `id_token`. OIDC is analyzed separately in section 8 because it adds signature, issuer, audience, and nonce verification. The `localhost`/`example.test` URLs and credentials below are for tests only.
 
-## 4. Ví dụ tích hợp MockMvc + WireMock
+## 4. MockMvc + WireMock Integration Example
 
-Ví dụ minh họa một lớp test có application context riêng với endpoint `/private`, filter chain `oauth2Login()` và registration `demo`. Test bắt đầu bằng `GET /oauth2/authorization/demo`, lấy **state và session thật**, sau đó gọi callback với response do IdP giả lập cung cấp.
+The example illustrates a test class with its own application context featuring a `/private` endpoint, an `oauth2Login()` filter chain, and registration `demo`. Tests begin with `GET /oauth2/authorization/demo`, capture the **real state and session**, and then call the callback with responses supplied by the simulated IdP.
 
-### 4.1. Khởi tạo ứng dụng test và ClientRegistration
+### 4.1. Setting Up the Test Application and ClientRegistration
 
 ```java
 import com.github.tomakehurst.wiremock.WireMockServer;
@@ -263,22 +263,22 @@ class OAuth2FlowFailuresTest {
                 .param("state", started.state());
     }
 
-    // Các @Test được đặt tiếp trong cùng lớp.
+    // Subsequent @Test methods are placed in the same class.
 }
 ```
 
-Trong Java, những đoạn `@Test` ở các mục tiếp theo được đặt **bên trong `OAuth2FlowFailuresTest` trước dấu `}` cuối của lớp**. Đây là một bộ khung để ghép vào project test; các lớp cấu hình nested chỉ phục vụ bài tập.
+In Java, the `@Test` snippets in the following sections belong **inside `OAuth2FlowFailuresTest` before the closing `}` of the class**. This is a skeleton to plug into a test project; the nested configuration classes are for the exercise only.
 
-**Điểm chủ chốt:** `beginLogin()` không tự nghĩ ra state; nó lấy giá trị từ redirect thật của `OAuth2AuthorizationRequestRedirectFilter` rồi giữ `MockHttpSession`. Trong ứng dụng mặc định, `HttpSessionOAuth2AuthorizationRequestRepository` lưu authorization request ở session đó. Callback dùng state khác hoặc không mang session sẽ không tìm được request thích hợp. Các test không nên hardcode state, bỏ session hay tự dựng `OAuth2AuthenticationToken` rồi khẳng định đã kiểm thử luồng thực.
+**Key point:** `beginLogin()` does not invent a state; it extracts the value from the real redirect emitted by `OAuth2AuthorizationRequestRedirectFilter` and retains the `MockHttpSession`. In a default application, `HttpSessionOAuth2AuthorizationRequestRepository` stores the authorization request in that session. A callback with a different state or missing session will not locate a matching request. Tests must not hardcode state, drop the session, or construct a fake `OAuth2AuthenticationToken` and claim to have tested the real flow.
 
-Client registration dùng `scope("profile")` và `userInfoUri(...)` để sau khi nhận access token, `DefaultOAuth2UserService` có thể lấy thông tin người dùng tại `/userinfo`. Nếu dùng một IDP chỉ phục vụ OIDC với scope `openid` thì còn phải xử lý `id_token` và các quy tắc OIDC khác.
+The client registration uses `scope("profile")` and `userInfoUri(...)` so that after receiving the access token, `DefaultOAuth2UserService` can fetch user details at `/userinfo`. With an OIDC-only IdP using scope `openid`, you must also handle `id_token` and other OIDC rules.
 
-### 4.2. Consent bị từ chối: không có bước đổi code lấy token
+### 4.2. Consent Denied: No Code-for-Token Exchange
 
-Người dùng bấm “Cancel” hoặc từ chối chia sẻ quyền trên màn hình consent của IdP. Theo OAuth2, IdP trả trình duyệt về `redirect_uri` với lỗi:
+The user clicks "Cancel" or declines to share permissions on the IdP's consent screen. Per OAuth2, the IdP sends the browser back to `redirect_uri` with an error:
 
 ```http
-GET /login/oauth2/code/demo?error=access_denied&state=<state-da-phat>
+GET /login/oauth2/code/demo?error=access_denied&state=<issued-state>
 ```
 
 Test:
@@ -301,15 +301,15 @@ void consentDenied_redirectsToFailureWithoutTokenExchange()
 }
 ```
 
-Đây là lỗi **front-channel authorization response**, do đó **không có authorization code để trao đổi** và token endpoint không được gọi. Việc xác thực thất bại được ánh xạ qua `AuthenticationFailureHandler`; ví dụ đã cấu hình rõ `failureUrl("/login?error")`.
+This is a **front-channel authorization response** error, so **there is no authorization code to exchange** and the token endpoint is never called. Authentication failure is routed through `AuthenticationFailureHandler`; the example explicitly configures `failureUrl("/login?error")`.
 
-Kiểm tra thêm trên ứng dụng thực: giao diện không nên coi lỗi consent là sự cố mật khẩu; client có thể hiển thị thông báo từ chối cấp quyền hoặc cho phép người dùng thử lại. Không log/access token vì không có token. `error_description` do IdP cung cấp là dữ liệu bên ngoài: không hiển thị nguyên văn không kiểm soát vào HTML.
+Additional checks on a real application: the UI should not treat a consent error as a password failure; the client may show a permission-denied message or allow the user to retry. Do not log access tokens because there is no token. `error_description` provided by the IdP is external input: never render it verbatim unescaped into HTML.
 
-### 4.3. Authorization code sai hoặc hết hạn: token endpoint trả `invalid_grant`
+### 4.3. Invalid or Expired Authorization Code: Token Endpoint Returns `invalid_grant`
 
-IdP đã redirect callback thành công về mặt URL, nhưng token endpoint từ chối authorization code. Theo OAuth2, các lý do có thể là code sai, hết hạn, đã sử dụng hoặc không khớp client/redirect URI/PKCE verifier.
+The IdP redirected to the callback URL successfully, but the token endpoint rejects the authorization code. Under OAuth2, reasons can include an invalid, expired, or already-used code, or a mismatch with client/redirect URI/PKCE verifier.
 
-HTTP giả lập từ token endpoint:
+Simulated HTTP from the token endpoint:
 
 ```http
 HTTP/1.1 400 Bad Request
@@ -345,15 +345,15 @@ void invalidCode_failsAfterCallingTokenEndpoint()
 }
 ```
 
-Lúc này **callback có state đúng và đã được xử lý**, khác với nhánh consent denial. Spring Security mới thực hiện HTTP POST đến token endpoint và thất bại khi nhận OAuth2 error. Đừng chỉ assert `302`: cả redirect login thành công lẫn redirect lỗi đều có thể là 302. Cần thêm `redirectedUrl("/login?error")` và `verify(1, token POST)`.
+Here, **the callback has a valid state and was processed**, unlike the consent-denial branch. Spring Security proceeds to send an HTTP POST to the token endpoint and fails upon receiving the OAuth2 error. Do not assert only `302`: both success and error redirects can be 302. Add `redirectedUrl("/login?error")` and `verify(1, token POST)`.
 
-`invalid_grant` là mã lỗi trong response OAuth2, không phải một HTTP status riêng. Không nên dịch nó thành 403 “thiếu quyền”: ứng dụng chưa tạo phiên đăng nhập hợp lệ; đây là **authentication failure**, không phải authorization failure sau đăng nhập.
+`invalid_grant` is an error code in the OAuth2 response, not a dedicated HTTP status. Do not translate it into a 403 "forbidden": the application has not established a valid login session; this is an **authentication failure**, not a post-login authorization failure.
 
-### 4.4. Callback lặp sau khi đăng nhập thành công
+### 4.4. Replayed Callback After Successful Login
 
-Authorization code là dữ liệu sử dụng một lần. Ngoài ra, authorization request được lưu bởi client thường bị **lấy ra và loại khỏi repository trong lần xử lý callback đầu tiên**. Vì vậy một callback giống hệt gửi lần hai có thể thất bại ngay ở bước lấy lại authorization request, **trước khi** cố đổi code thêm lần nữa.
+An authorization code is single-use data. In addition, the authorization request stored by the client is typically **fetched and removed from the repository during the first callback**. Therefore, an identical callback sent a second time may fail right at the step of retrieving the authorization request, **before** attempting to exchange the code a second time.
 
-Để mô phỏng một lượt đăng nhập thành công trước khi phát lại callback, stub hai HTTP endpoint:
+To simulate a successful login before replaying the callback, stub both HTTP endpoints:
 
 ```java
 private void stubSuccessfulProvider() {
@@ -376,7 +376,7 @@ private void stubSuccessfulProvider() {
 }
 ```
 
-Sau đó:
+Then:
 
 ```java
 @Test
@@ -390,8 +390,8 @@ void callbackReplay_isRejected_withoutAnotherTokenExchange()
             .andExpect(redirectedUrl("/private"))
             .andReturn();
 
-    // Sau login có thể xảy ra session fixation protection;
-    // lấy session sau callback thay vì cứng nhắc dùng session cũ.
+    // Session fixation protection may occur after login;
+    // retrieve the session after the callback rather than rigidly reusing the old session.
     MockHttpSession afterLogin =
             (MockHttpSession) first.getRequest().getSession(false);
     assertThat(afterLogin).isNotNull();
@@ -411,13 +411,13 @@ void callbackReplay_isRejected_withoutAnotherTokenExchange()
 }
 ```
 
-Assertion có ý nghĩa nhất là **hai callback nhưng chỉ một token exchange**. Lần thứ hai không có authorization request tương ứng để tiếp tục. Với callback thành công lần đầu, browser có thể đang giữ phiên đăng nhập; việc callback lặp bị báo lỗi **không nhất thiết chứng minh phiên đầu tiên đã bị thu hồi**. Phải tách rõ: “callback lặp không tạo một giao dịch xác thực thành công mới” và “session hiện tại có còn xác thực hay không” là hai điều kiện kiểm thử khác nhau.
+The most meaningful assertion is **two callbacks yet only one token exchange**. The second attempt has no matching authorization request to proceed. With the first callback having succeeded, the browser may still hold the logged-in session; the fact that the replayed callback returns an error **does not necessarily prove the first session was revoked**. Separate clearly: "a replayed callback does not create a new successful authentication transaction" and "whether the current session remains authenticated" are two distinct test conditions.
 
-Có một kịch bản khác: trình duyệt **bắt đầu một authorization request mới** với state mới, nhưng cố dùng lại **code đã tiêu thụ**. Lúc đó Spring Security vẫn tìm được authorization request mới, gửi code sang token endpoint và **IdP phải trả `invalid_grant`** do code một lần. Đây là kiểm thử nghĩa vụ của Authorization Server, có thể được mô phỏng bằng stub `invalid_grant` như mục 4.3.
+There is another scenario: the browser **starts a new authorization request** with a new state, yet tries to reuse an **already-consumed code**. In that case, Spring Security finds the new authorization request, sends the code to the token endpoint, and **the IdP must return `invalid_grant`** because codes are single-use. That tests the Authorization Server's responsibility and can be simulated with an `invalid_grant` stub as in section 4.3.
 
-### 4.5. Token endpoint thất bại do HTTP 503
+### 4.5. Token Endpoint Fails with HTTP 503
 
-Token endpoint có thể không khả dụng dù authorization code và state đều đúng. Ví dụ trả response OAuth2 error có cấu trúc:
+The token endpoint may be unavailable even when both authorization code and state are valid. For example, returning a structured OAuth2 error response:
 
 ```http
 HTTP/1.1 503 Service Unavailable
@@ -429,7 +429,7 @@ Content-Type: application/json
 }
 ```
 
-Trong cấu hình/phiên bản mà token client chuyển response lỗi OAuth2 này thành `OAuth2AuthorizationException`, failure handler của OAuth2 Login được kích hoạt:
+In configurations/versions where the token client converts this OAuth2 error response into an `OAuth2AuthorizationException`, OAuth2 Login's failure handler is triggered:
 
 ```java
 @Test
@@ -453,26 +453,26 @@ void tokenEndpointOAuthError_doesNotCreateLogin()
 }
 ```
 
-**Giới hạn của assertion:** không phải mọi lỗi token endpoint đều có cùng đường xử lý. Socket timeout, DNS failure, TLS error, HTTP 500 không có body OAuth2 hợp lệ hoặc response không đọc được có thể đi qua exception khác tùy `OAuth2AccessTokenResponseClient` và Spring Security version. Với nhánh timeout/network, hãy xác nhận contract của ứng dụng rồi kiểm tra kết quả phù hợp: có thể là redirect login error, một response lỗi 5xx đã được handler ánh xạ hoặc một exception để tầng khác xử lý. Không tự khẳng định “mọi lỗi IdP đều thành 302” và cũng không biến lỗi mạng thành “mật khẩu/token của người dùng sai”.
+**Limits of the assertion:** not every token endpoint failure follows the same handling path. Socket timeouts, DNS failures, TLS errors, HTTP 500s without a valid OAuth2 body, or unreadable responses may trigger different exceptions depending on `OAuth2AccessTokenResponseClient` and Spring Security version. For timeout/network branches, confirm your application's contract and verify the corresponding outcome: it may be a login error redirect, a handler-mapped 5xx error response, or an exception handled by another layer. Do not assume "every IdP error turns into a 302," and never turn a network error into "user password/token invalid."
 
-Ứng dụng nên **fail closed**: khi không đổi được authorization code thành token hợp lệ, không tạo Authentication mới đã được chứng thực. Retry tự động token exchange cũng cần cân nhắc: code dùng một lần có thể đã bị IdP tiêu thụ trước khi client gặp lỗi đọc response; gửi lại cùng code có thể nhận `invalid_grant`.
+Applications should **fail closed**: when an authorization code cannot be exchanged for a valid token, never create a newly authenticated Authentication. Automatic retries on token exchange also require caution: a single-use code may already have been consumed by the IdP before the client encountered a response read error; resending the same code could receive `invalid_grant`.
 
-## 5. Dùng đúng session, state và saved request trong test
+## 5. Using the Right Session, State, and Saved Request in Tests
 
-Các lỗi nhầm lẫn phổ biến đều bắt nguồn từ việc mô phỏng thiếu context của browser. Hãy giữ ba dữ liệu riêng biệt:
+Common confusing failures stem from simulating an incomplete browser context. Keep three artifacts distinct:
 
-| Dữ liệu | Lấy ở đâu? | Dùng ở đâu? |
+| Artifact | Where Obtained? | Where Used? |
 | --- | --- | --- |
-| `MockHttpSession` | Từ request bắt đầu `/oauth2/authorization/demo` | Truyền vào callback qua `.session(session)` |
-| `state` | Từ query string của header `Location` redirect tới IdP | Gửi lại nguyên vẹn qua callback `.param("state", state)` |
-| `code` | IdP cấp khi người dùng chấp nhận consent | Gửi trong callback; Spring dùng nó để gọi token endpoint |
+| `MockHttpSession` | From the initiating request `/oauth2/authorization/demo` | Passed to the callback via `.session(session)` |
+| `state` | From the query string of the `Location` header redirecting to the IdP | Sent back verbatim via callback `.param("state", state)` |
+| `code` | Issued by the IdP when the user grants consent | Sent in the callback; Spring uses it to call the token endpoint |
 
-Ví dụ một callback mất session:
+Example of a callback that lost its session:
 
 ```java
 StartedLogin started = beginLogin();
 
-// Không gửi session đã lưu authorization request.
+// Do not send the session that stored the authorization request.
 mvc.perform(get("/login/oauth2/code/demo")
                 .param("code", "any-code")
                 .param("state", started.state()))
@@ -482,9 +482,9 @@ mvc.perform(get("/login/oauth2/code/demo")
 idp.verify(0, postRequestedFor(urlEqualTo("/token")));
 ```
 
-Theo repository mặc định gắn session, lỗi sẽ xảy ra **trước token endpoint** vì không tìm thấy authorization request. Nếu ứng dụng dùng cookie repository hoặc repository phân tán tùy biến, cần điều chỉnh test để mang đúng dữ liệu tương ứng.
+Under the default session-backed repository, failure occurs **before the token endpoint** because no authorization request is found. If the application uses a cookie repository or custom distributed repository, adjust the test to carry the corresponding artifact.
 
-Callback có `state` sai cũng phải bị từ chối trước khi trao đổi code trong cấu hình chuẩn:
+A callback with a wrong `state` must also be rejected before code exchange in standard configurations:
 
 ```java
 StartedLogin started = beginLogin();
@@ -499,19 +499,19 @@ mvc.perform(get("/login/oauth2/code/demo")
 idp.verify(0, postRequestedFor(urlEqualTo("/token")));
 ```
 
-Trong trường hợp state không khớp, việc repository có giữ hay xóa request ban đầu sau callback lỗi phụ thuộc implementation. Bài test nên kiểm tra **không có token exchange và không có login mới**; đừng suy diễn cơ chế cleanup nội bộ nếu đó không phải hợp đồng được thiết kế cần bảo đảm.
+On a state mismatch, whether the repository retains or deletes the original request after a failed callback depends on the implementation. Tests should verify **no token exchange and no new login**; do not infer internal cleanup behavior unless that is an explicit design contract to guarantee.
 
-### Vì sao cần giữ session *sau* login?
+### Why Keep the Session *After* Login?
 
-Spring Security có thể đổi session ID khi xác thực thành công nhằm chống session fixation. Nếu test gọi tiếp `GET /private` bằng một session cũ đã bị thay thế/invalidated, lỗi test có thể xuất phát từ cách mô phỏng browser, không phải từ OAuth2. Dùng session từ `MvcResult` của callback thành công (hoặc cơ chế cookie/HTTP client được quản lý phù hợp) để kiểm tra request tiếp theo.
+Spring Security may change the session ID upon successful authentication to prevent session fixation. If a test subsequently calls `GET /private` using an old session that was replaced/invalidated, test failures may come from browser simulation rather than OAuth2. Obtain the session from the `MvcResult` of the successful callback (or an appropriately managed cookie/HTTP client mechanism) to test subsequent requests.
 
-### Khi trước login có saved request
+### When a Saved Request Exists Before Login
 
-Nếu user vào `GET /private` trước, ứng dụng có thể lưu request bị chặn, sau đó redirect tới màn hình login. Success handler mặc định có thể đưa user về URL ban đầu. Trong bộ ví dụ trên, `defaultSuccessUrl("/private", true)` được chọn rõ để assert ổn định. Nếu bỏ `true` và dùng saved request, test phải giữ đúng session từ request bị chặn, đăng nhập rồi kỳ vọng redirect theo request cache, không cứng nhắc kỳ vọng một URL.
+If a user visits `GET /private` first, the application may save the intercepted request and then redirect to the login screen. The default success handler may send the user back to the original URL. In the example suite above, `defaultSuccessUrl("/private", true)` was chosen explicitly for stable assertions. If you omit `true` and rely on saved requests, the test must retain the exact session from the intercepted request, complete login, and expect a redirect to the cached request rather than hardcoding a single URL.
 
-## 6. Phân biệt HTTP status của IdP và của ứng dụng
+## 6. Distinguishing IdP HTTP Statuses from Application HTTP Statuses
 
-Khi debug lỗi, luôn ghi rõ bạn đang quan sát **đoạn HTTP nào**:
+When debugging errors, always state **which HTTP hop** you are observing:
 
 ```text
 Browser -> App:
@@ -525,22 +525,22 @@ App -> IdP (back-channel):
   POST /token   -> 400 JSON {"error":"invalid_grant"}
 
 App -> Browser:
-  <- 302 Location: /login?error  (failure handler theo ví dụ)
+  <- 302 Location: /login?error  (failure handler in the example)
 ```
 
-Các mã HTTP ở ba kênh trên khác trách nhiệm:
+HTTP statuses across the three channels serve different responsibilities:
 
-- `302` từ app khi **bắt đầu OAuth2** chỉ báo trình duyệt đến authorization endpoint.
-- `302` từ app sau **callback thành công** chỉ báo trang tiếp theo; phải xác nhận session/danh tính hoặc truy cập được endpoint bảo vệ.
-- `302` từ app sau **callback lỗi** chỉ báo failure handler đã chọn redirect tới trang login.
-- `400 invalid_grant` hoặc `503 temporarily_unavailable` thuộc **HTTP trao đổi giữa app và token endpoint**; browser không tự nhìn thấy response đó.
-- `401` hoặc `403` từ **endpoint bảo vệ sau đăng nhập** phản ánh authentication/authorization cho request mới, không phải thay thế cho mã lỗi OAuth2 bên trong callback.
+- `302` from the app when **starting OAuth2** only sends the browser to the authorization endpoint.
+- `302` from the app after a **successful callback** only points to the next page; you must verify session/identity or protected endpoint access.
+- `302` from the app after a **failed callback** only means the failure handler chose to redirect to the login page.
+- `400 invalid_grant` or `503 temporarily_unavailable` belongs to the **HTTP exchange between the app and token endpoint**; the browser never directly sees that response.
+- `401` or `403` from a **protected endpoint after login** reflects authentication/authorization for the new request, not a replacement for the OAuth2 error code inside the callback.
 
-Một test chỉ assert `status().isFound()` cho callback có thể PASS cả lúc login thành công lẫn lúc thất bại. Bổ sung `redirectedUrl(...)`, trạng thái principal sau login, và kiểm tra đúng số lượt gọi token endpoint.
+A test asserting only `status().isFound()` on the callback can PASS both when login succeeds and when it fails. Add `redirectedUrl(...)`, post-login principal state, and exact token endpoint call counts.
 
-## 7. Kiểm tra request thật gửi tới token endpoint
+## 7. Verifying the Real Request Sent to the Token Endpoint
 
-Sau khi test `invalidCode_failsAfterCallingTokenEndpoint`, có thể tăng mức xác minh:
+After testing `invalidCode_failsAfterCallingTokenEndpoint`, you can strengthen verification:
 
 ```java
 idp.verify(1, postRequestedFor(urlEqualTo("/token"))
@@ -548,23 +548,23 @@ idp.verify(1, postRequestedFor(urlEqualTo("/token"))
         .withRequestBody(containing("code=code-invalid")));
 ```
 
-Khi dùng `ClientAuthenticationMethod.CLIENT_SECRET_BASIC`, request thường có HTTP Basic client authentication. Nếu kiểm tra giá trị thật của header, hãy chỉ dùng credentials thử nghiệm và tránh in header ra log. Trong các phiên bản cấu hình khác (client secret POST, private key JWT, public client), cách xác thực client và nội dung request body sẽ khác.
+When using `ClientAuthenticationMethod.CLIENT_SECRET_BASIC`, the request typically carries HTTP Basic client authentication. If inspecting the actual header value, use test credentials only and avoid printing the header to logs. In other configurations (client secret POST, private key JWT, public client), client authentication and request body contents differ.
 
-Kiểm chứng thêm các hợp đồng quan trọng:
+Verify additional key contracts:
 
-1. `redirect_uri` trong token request nhất quán với URI được đăng ký và đã dùng ở authorization request.
-2. Nếu PKCE được bật, token request chứa `code_verifier` tương ứng `code_challenge` ở authorization request; thiếu/mismatch phải bị IdP từ chối.
-3. Với lỗi consent hoặc callback không khớp state, số lần gọi token endpoint phải là **0**.
-4. Với code không hợp lệ, token endpoint được gọi **1 lần**, nhận `invalid_grant`, không tạo login thành công.
-5. Với callback lặp sau thành công, repository tiêu thụ authorization request khiến lượt phát lại không tạo exchange mới; số lần gọi token endpoint trong ví dụ tổng cộng vẫn là **1**.
+1. `redirect_uri` in the token request is consistent with the registered URI used in the authorization request.
+2. If PKCE is enabled, the token request includes `code_verifier` matching `code_challenge` from the authorization request; missing/mismatched verifiers must be rejected by the IdP.
+3. For consent denial or state-mismatched callbacks, the token endpoint call count must be **0**.
+4. For an invalid code, the token endpoint is called **1 time**, returns `invalid_grant`, and does not create a successful login.
+5. For a replayed callback after success, the repository consumes the authorization request so the replay triggers no new exchange; total token endpoint calls in the example remain **1**.
 
-Nếu muốn kiểm chứng token request bằng các trường chính xác, dùng WireMock `matching(...)` hoặc truy xuất request journal; tránh dựa vào thứ tự query/body không có ý nghĩa hoặc in toàn bộ authorization header.
+To verify the token request with exact fields, use WireMock `matching(...)` or inspect the request journal; avoid relying on meaningless query/body ordering or printing full authorization headers.
 
-**Không kiểm thử PKCE chỉ bằng cách kiểm tra chuỗi `code_challenge` xuất hiện.** Một test đúng cần kiểm tra việc Authorization Server hoặc token endpoint giả lập thực sự từ chối mismatch `code_verifier`. Spring Security hỗ trợ PKCE tùy cấu hình/client profile; điều kiện bật, công thức và các API cấu hình cụ thể phải được xem theo phiên bản đang dùng.
+**Do not test PKCE merely by checking that the `code_challenge` string appears.** A proper test must verify that the Authorization Server or simulated token endpoint actually rejects a mismatched `code_verifier`. Spring Security supports PKCE depending on configuration/client profile; exact enablement conditions, formulas, and configuration APIs must match the version in use.
 
-## 8. Khi chuyển từ OAuth2 Login sang OIDC Login
+## 8. Moving from OAuth2 Login to OIDC Login
 
-OIDC sử dụng Authorization Code trên nền OAuth2, nhưng thêm một bước quan trọng: xác minh **ID token** chứa claims về danh tính người dùng. Sau token exchange, OIDC provider thường trả:
+OIDC uses Authorization Code on top of OAuth2, adding a vital step: validating the **ID token** containing claims about the user's identity. After token exchange, an OIDC provider typically returns:
 
 ```json
 {
@@ -575,113 +575,113 @@ OIDC sử dụng Authorization Code trên nền OAuth2, nhưng thêm một bư�
 }
 ```
 
-ID token không thể thay bằng một chuỗi tùy ý trong bài test OIDC thực. Spring Security cần kiểm tra các điều kiện thích hợp như chữ ký (theo cấu hình issuer/JWK), `iss`, `aud`, thời điểm hiệu lực và `nonce` khi nonce được sử dụng. Sau đó mới có `OidcUser`/`OAuth2AuthenticationToken` để ứng dụng dùng.
+The ID token cannot be replaced with an arbitrary string in a real OIDC test. Spring Security must verify appropriate conditions such as signature (per issuer/JWK config), `iss`, `aud`, validity timestamps, and `nonce` when nonce is used. Only then does the application receive an `OidcUser`/`OAuth2AuthenticationToken`.
 
-Trong test OIDC tích hợp, thường cần thêm:
+In an OIDC integration test, you typically also need:
 
-- Một `ClientRegistration` OIDC có scope `openid` và metadata provider đúng.
-- Một endpoint JWKS giả lập hoặc khóa kiểm chứng đã cấu hình, ID token được ký bằng khóa thử nghiệm tương ứng.
-- Claims `iss`, `aud`, `sub`, `iat`, `exp`, `nonce` nhất quán với authorization request và quy tắc validation.
-- Test riêng cho `access_denied` ở callback, `invalid_grant` ở token endpoint, lỗi JWKS và lỗi ID token `nonce`/`aud`/`iss` không khớp.
+- An OIDC `ClientRegistration` with scope `openid` and valid provider metadata.
+- A simulated JWKS endpoint or configured verification key, with the ID token signed by the corresponding test key.
+- Claims `iss`, `aud`, `sub`, `iat`, `exp`, `nonce` consistent with the authorization request and validation rules.
+- Dedicated tests for `access_denied` at callback, `invalid_grant` at token endpoint, JWKS errors, and ID token `nonce`/`aud`/`iss` mismatches.
 
-Ví dụ ma trận lỗi OIDC:
+Example OIDC error matrix:
 
-| Nhánh | OAuth2 hay OIDC? | Giai đoạn chặn |
+| Branch | OAuth2 or OIDC? | Blocking Stage |
 | --- | --- | --- |
-| `error=access_denied` | Cả hai | Callback, trước token exchange |
-| `invalid_grant` | Cả hai | Token exchange |
-| State sai/mất session | Cả hai | Callback correlation |
-| Code bị dùng lại | Cả hai | Callback repository hoặc token endpoint |
-| ID token sai chữ ký/issuer/audience | OIDC | Validation ID token sau token exchange |
-| Nonce không khớp | OIDC | Binding ID token với request đăng nhập |
+| `error=access_denied` | Both | Callback, before token exchange |
+| `invalid_grant` | Both | Token exchange |
+| Wrong state / lost session | Both | Callback correlation |
+| Reused code | Both | Callback repository or token endpoint |
+| ID token invalid signature/issuer/audience | OIDC | ID token validation after token exchange |
+| Nonce mismatch | OIDC | Binding ID token to login request |
 
-**State và nonce phục vụ hai mục tiêu khác nhau.** State ràng buộc authorization response với request và browser đã khởi tạo; nonce ràng buộc ID token với phiên OIDC authentication. Đừng thay thế một test bằng test kia, hoặc dùng `.with(oidcLogin())` rồi kết luận được rằng các kiểm tra đó đã chạy.
+**State and nonce serve two different purposes.** State binds the authorization response to the initiating request and browser; nonce binds the ID token to the OIDC authentication session. Never substitute one test for the other, or use `.with(oidcLogin())` and conclude those checks ran.
 
-## 9. Vì sao `oauth2Login()` và `oidcLogin()` không đủ cho các lỗi này?
+## 9. Why Aren't `oauth2Login()` and `oidcLogin()` Enough for These Errors?
 
-Spring Security Test cung cấp cách tạo principal nhanh:
+Spring Security Test offers fast principal setup:
 
 ```java
 mockMvc.perform(get("/private")
         .with(oauth2Login()))
         .andExpect(status().isOk());
 
-// Ứng dụng OIDC có thể sử dụng:
+// OIDC applications can use:
 mockMvc.perform(get("/private")
         .with(oidcLogin()))
         .andExpect(status().isOk());
 ```
 
-Các post-processors này đặt sẵn authentication thử nghiệm vào request, có thể tạo authorized client giả lập liên quan đến login. Chúng phù hợp để kiểm tra authorization hoặc controller **sau khi đã xác thực**, nhưng không chạy `OAuth2AuthorizationRequestRedirectFilter`, callback, `state`, authorization code exchange hay token endpoint.
+These post-processors attach a pre-built test authentication to the request and can create a simulated authorized client tied to login. They are suitable for testing authorization or controllers **after authentication has already occurred**, but they do not run `OAuth2AuthorizationRequestRedirectFilter`, callbacks, `state`, authorization code exchange, or the token endpoint.
 
-| Mục tiêu | Công cụ phù hợp |
+| Goal | Appropriate Tool |
 | --- | --- |
-| Controller trả dữ liệu theo OAuth2/OIDC principal | `oauth2Login()` hoặc `oidcLogin()` |
-| Route với role/scope được phép hay bị chặn | Mock principal + MockMvc/WebTestClient |
-| Có tạo redirect đúng tới authorization endpoint không? | MockMvc gọi `/oauth2/authorization/{id}` |
-| Có xử lý `error=access_denied` mà không gọi token endpoint không? | MockMvc callback + session/state thực + WireMock verify |
-| Code bị token endpoint từ chối `invalid_grant` | MockMvc callback + token endpoint HTTP stub |
-| Callback bị phát lại | Hai callback dùng cùng code/state; kiểm tra token exchange và login |
-| OIDC ID token validation | Provider/JWKS giả lập với ID token ký thật |
-| Network timeout/token endpoint 503 | HTTP stub server + kiểm chứng exception/error contract |
+| Controller returns data based on OAuth2/OIDC principal | `oauth2Login()` or `oidcLogin()` |
+| Route allowed or blocked by role/scope | Mock principal + MockMvc/WebTestClient |
+| Does it build the right redirect to the authorization endpoint? | MockMvc calling `/oauth2/authorization/{id}` |
+| Does it handle `error=access_denied` without calling the token endpoint? | MockMvc callback + real session/state + WireMock verify |
+| Code rejected by token endpoint with `invalid_grant` | MockMvc callback + token endpoint HTTP stub |
+| Replayed callback | Two callbacks using same code/state; inspect token exchange and login |
+| OIDC ID token validation | Simulated provider/JWKS with genuinely signed ID token |
+| Network timeout / token endpoint 503 | HTTP stub server + exception/error contract verification |
 
-Với WebFlux, chọn `WebTestClient` và `SecurityWebFilterChain`; HTTP OAuth2 redirect/callback cũng cần state, session/cookie và IdP stub tương ứng. `mockOAuth2Login()`/`mockOidcLogin()` ở Reactive là các shortcut cho authentication, tương tự các helper Servlet. **Không dùng `MockMvc` để xác minh filter chain Reactive**, và không cho rằng test có mock principal là test exchange thật.
+With WebFlux, use `WebTestClient` and `SecurityWebFilterChain`; HTTP OAuth2 redirect/callback likewise needs corresponding state, session/cookie, and an IdP stub. `mockOAuth2Login()`/`mockOidcLogin()` in Reactive are authentication shortcuts similar to the Servlet helpers. **Never use `MockMvc` to verify a Reactive filter chain**, and never treat a test with a mock principal as a real exchange test.
 
-## 10. Các lỗi triển khai và test thường gặp
+## 10. Common Implementation and Testing Pitfalls
 
-**Tự chế `state` rồi gọi trực tiếp callback:** Spring Security không tìm được authorization request đã lưu. Khi muốn kiểm tra token endpoint, bắt buộc đi qua request bắt đầu OAuth2 và dùng lại session/state thật.
+**Fabricating `state` and calling the callback directly:** Spring Security cannot find a saved authorization request. When testing the token endpoint, you must go through the OAuth2 initiation request and reuse the real session/state.
 
-**Bỏ session giữa redirect và callback:** `HttpSessionOAuth2AuthorizationRequestRepository` không nhận ra request ban đầu; test có thể báo lỗi correlation trước khi chạm token endpoint. Hãy truyền session hoặc cookie phù hợp theo repository được cấu hình.
+**Dropping the session between redirect and callback:** `HttpSessionOAuth2AuthorizationRequestRepository` will not recognize the initial request; tests may fail correlation before ever touching the token endpoint. Pass the appropriate session or cookie per the configured repository.
 
-**Coi redirect `/login?error` là một HTTP 401:** Đó là redirect do failure handler. Nếu cần JSON 401/503 ở API, ứng dụng phải định nghĩa contract và handler thích hợp, rồi test theo contract đó.
+**Treating `/login?error` redirect as an HTTP 401:** That is a redirect from the failure handler. If an API requires JSON 401/503, the application must define the appropriate contract and handler, and tests must verify that contract.
 
-**Stub `GET /token` thay cho `POST /token`:** Authorization Code grant đổi code bằng HTTP POST. Một stub sai method sẽ không khớp và kết quả lỗi có thể gây hiểu lầm.
+**Stubbing `GET /token` instead of `POST /token`:** The Authorization Code grant exchanges codes via HTTP POST. A stub with the wrong method will not match, producing misleading errors.
 
-**Cho token endpoint luôn trả success dù code đã dùng:** Stub đơn giản không tự thực thi quy tắc code dùng một lần. Nếu test khả năng replay của chính Authorization Server, phải lập stub/state machine để token thứ hai trả `invalid_grant` hoặc dùng IdP thử nghiệm có hành vi thật.
+**Having the token endpoint always return success even for used codes:** A simple stub does not enforce single-use codes automatically. If testing replay enforcement at the Authorization Server itself, build a stateful stub/state machine so the second token request returns `invalid_grant`, or use a test IdP with real behavior.
 
-**Khẳng định callback lặp nhất định phải POST token lần hai:** Phần lớn luồng dùng session authorization request được loại bỏ sau lần xử lý đầu; lỗi replay có thể xuất hiện trước token exchange. Test nên chỉ ra chính xác bước thất bại.
+**Assuming a replayed callback must always POST to `/token` a second time:** Most flows remove the session authorization request after the first handling; replay failure can happen before token exchange. Tests should pinpoint the exact failing stage.
 
-**Nhầm lỗi `invalid_grant` với lỗi thiếu quyền sau login:** `invalid_grant` nghĩa là không đổi được code; `403` ở resource cần phân quyền thường nghĩa là đã có principal nhưng thiếu authority.
+**Confusing `invalid_grant` with post-login missing-permission errors:** `invalid_grant` means the code could not be exchanged; `403` on a protected resource usually means a principal exists but lacks an authority.
 
-**Trộn OIDC ID token với access token:** `id_token` có validation dành cho danh tính và nonce; access token phục vụ resource access. Cần kiểm thử cả hai mục tiêu khi ứng dụng hỗ trợ OIDC.
+**Mixing up OIDC ID tokens with access tokens:** `id_token` undergoes identity and nonce validation; the access token serves resource access. Test both targets when the application supports OIDC.
 
-**Hardcode mọi lỗi token endpoint thành 302:** OAuth2 error JSON có thể được chuyển thành authentication failure, còn timeout/TLS/invalid payload có thể đi qua nhánh exception khác. Mô phỏng từng loại lỗi và ghi rõ error contract của ứng dụng.
+**Hardcoding every token endpoint error as a 302:** OAuth2 JSON errors may map to authentication failure, while timeouts/TLS/invalid payloads may follow different exception branches. Simulate each failure type and document the application's error contract.
 
-**Dùng HTTP stub mà không xác minh request journal:** Một test 302 có thể PASS dù không gọi token endpoint. `verify(0)` hoặc `verify(1)` làm rõ request thật đã đi qua bước nào.
+**Using an HTTP stub without checking the request journal:** A 302 test can PASS even when the token endpoint was never called. `verify(0)` or `verify(1)` clarifies which steps real requests actually traversed.
 
-**Đặt credentials/token thật trong test:** Chỉ dùng giá trị thử nghiệm, không commit client secret production hoặc ghi authorization code/access token thật vào log. Có thể assert header/body theo matcher mà không xuất bản toàn bộ dữ liệu nhạy cảm.
+**Putting real credentials/tokens in tests:** Use test values only; never commit production client secrets or log real authorization codes/access tokens. Assert headers/bodies using matchers without printing sensitive payloads.
 
-**Test không mô phỏng trình duyệt qua cookie/session:** Sau callback thành công, cần dùng session mới/current để kiểm tra resource được bảo vệ. Nếu muốn kiểm tra tính liên tục qua reverse proxy, SameSite cookie hoặc domain redirects, cần bổ sung test HTTP/browser ở mức cao hơn.
+**Tests not simulating browser cookies/sessions:** After a successful callback, use the new/current session to test protected resources. To test continuity across reverse proxies, SameSite cookies, or domain redirects, add higher-level HTTP/browser tests.
 
-## 11. Checklist kiểm chứng và bài tập thực hành
+## 11. Verification Checklist and Practice Exercises
 
-Một bộ test luồng OAuth2 thật nên có đủ các bằng chứng sau:
+A real-flow OAuth2 test suite should provide all of the following evidence:
 
-1. **Bắt đầu authorization**: response redirect đúng authorization endpoint, có `client_id`, `response_type=code`, `redirect_uri` và `state`; session đã lưu request.
-2. **Consent denied**: callback chứa `error=access_denied` và state, failure handler chạy, token endpoint có **0 request**.
-3. **Code invalid/expired**: callback state hợp lệ; token endpoint nhận POST đúng grant/code và trả `invalid_grant`; app không tạo login thành công.
-4. **Callback replay**: gửi cùng callback hai lần; lần đầu thành công khi token/user-info hợp lệ, lần hai bị từ chối và không có token exchange mới.
-5. **Token endpoint 5xx/timeout**: application fail-closed; behavior HTTP/exception theo policy; log đã loại bỏ secret.
-6. **State/session bị sai**: request thất bại trước token endpoint; không tạo Authentication.
-7. **Nếu có OIDC**: ID token được ký và validate đúng; thêm ca nonce sai, issuer/audience sai và JWKS không khả dụng.
-8. **Sau thành công**: request mới mang session/cookie hợp lệ truy cập tài nguyên bảo vệ; sau thất bại không tạo login mới ngoài ý muốn.
+1. **Authorization initiation**: response redirects to the right authorization endpoint with `client_id`, `response_type=code`, `redirect_uri`, and `state`; the session saved the request.
+2. **Consent denied**: callback carries `error=access_denied` and state, failure handler runs, token endpoint receives **0 requests**.
+3. **Invalid/expired code**: valid callback state; token endpoint receives a POST with the right grant/code and returns `invalid_grant`; app creates no successful login.
+4. **Callback replay**: send the same callback twice; first succeeds when token/user-info are valid, second is rejected with no new token exchange.
+5. **Token endpoint 5xx/timeout**: application fails closed; HTTP/exception behavior matches policy; logs strip secrets.
+6. **Wrong state/session**: request fails before the token endpoint; no Authentication is created.
+7. **If OIDC is used**: ID token is signed and validated properly; add cases for wrong nonce, wrong issuer/audience, and unavailable JWKS.
+8. **Post-outcome state**: after success, a new request with valid session/cookie accesses protected resources; after failure, no unintended login is created.
 
-**Bài tập 1:** Thêm test cho `error=login_required` ở callback (IdP không thể xác thực người dùng), kiểm tra failure redirect và `verify(0, POST /token)`. So sánh kết quả với `access_denied`.
+**Exercise 1:** Add a test for `error=login_required` on the callback (IdP could not authenticate the user), checking the failure redirect and `verify(0, POST /token)`. Compare the outcome with `access_denied`.
 
-**Bài tập 2:** Tạo callback với đúng session nhưng sai `state`. Giải thích vì sao `GET /login/oauth2/code/demo` được gọi nhưng token endpoint vẫn có thể không có request nào.
+**Exercise 2:** Send a callback with the right session but wrong `state`. Explain why `GET /login/oauth2/code/demo` is called yet the token endpoint still receives zero requests.
 
-**Bài tập 3:** Thay stub `invalid_grant` bằng một response HTTP 500 không chứa OAuth2 JSON hợp lệ. Quan sát exception/status thực tế theo dependency/version của dự án; định nghĩa contract mà ứng dụng mong muốn và viết assertion tương ứng.
+**Exercise 3:** Replace the `invalid_grant` stub with an HTTP 500 response containing no valid OAuth2 JSON. Observe the actual exception/status under your project's dependencies/versions; define the desired application contract and write matching assertions.
 
-**Bài tập 4:** Giữ nguyên code lần đầu nhưng khởi tạo authorization request mới và dùng state mới cho callback lần hai. Stub IdP từ chối code đã sử dụng bằng `invalid_grant`; giải thích sự khác nhau giữa kiểm tra replay ở client và quy tắc code một lần ở IdP.
+**Exercise 4:** Reuse the first code, but initiate a new authorization request and use the new state for the second callback. Stub the IdP to reject the already-used code with `invalid_grant`; explain the difference between client-side replay checks and IdP single-use code enforcement.
 
-**Bài tập 5:** Xây dựng một nhánh OIDC với JWKS test và ID token được ký bằng khóa thử nghiệm. Thay đổi `nonce` trong ID token và kiểm tra cơ chế OIDC từ chối token sau token exchange.
+**Exercise 5:** Build an OIDC branch with test JWKS and an ID token signed with a test key. Change `nonce` in the ID token and verify that the OIDC mechanism rejects the token after token exchange.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Security — OAuth2 Login (Servlet)](https://docs.spring.io/spring-security/reference/servlet/oauth2/login/core.html)
 - [Spring Security — Testing OAuth2 with MockMvc](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/oauth2.html)
-- [OAuth 2.0 Authorization Framework — RFC 6749, mục Authorization Code](https://www.rfc-editor.org/rfc/rfc6749#section-4.1)
+- [OAuth 2.0 Authorization Framework — RFC 6749, Authorization Code section](https://www.rfc-editor.org/rfc/rfc6749#section-4.1)
 - [Proof Key for Code Exchange — RFC 7636](https://www.rfc-editor.org/rfc/rfc7636)
 - [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html)
 
-Một test OAuth2/OIDC có giá trị phải xác nhận được **lỗi xảy ra tại giai đoạn nào và request nào đã thực sự được thực hiện**. MockMvc giữ luồng Servlet filter và session; IdP HTTP stub cho phép điều khiển consent callback, response của token endpoint và user-info; assertion phối hợp `state`, `Location`, `Authentication` cùng số lần exchange giúp phân biệt lỗi xác thực thực sự với lỗi mô phỏng test. Khi hiểu ranh giới này, người học có thể dùng cả mock principal cho kiểm thử phân quyền nhanh lẫn các test luồng OAuth2 thực để bảo vệ những điểm nhạy cảm của đăng nhập.
+A valuable OAuth2/OIDC test must prove **at which stage an error occurred and which requests were actually executed**. MockMvc preserves the Servlet filter chain and session; the HTTP IdP stub lets you control consent callbacks, token endpoint responses, and user-info; combining `state`, `Location`, `Authentication`, and exchange-count assertions distinguishes real authentication failures from test-simulation bugs. Understanding this boundary lets learners use both mock principals for fast authorization checks and real OAuth2 flow tests to safeguard sensitive login paths.

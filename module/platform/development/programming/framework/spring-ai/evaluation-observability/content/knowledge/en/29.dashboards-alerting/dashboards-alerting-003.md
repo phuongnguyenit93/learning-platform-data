@@ -1,106 +1,106 @@
-# Hiển thị chi phí theo tính năng hoặc mô hình
+# Visualizing Cost by Feature or Model
 
-## 1. Vì sao cần nhìn chi phí theo cả tính năng và mô hình?
+## 1. Why You Need to View Cost by Both Feature and Model
 
-Một ứng dụng AI có thể dùng cùng một model cho nhiều mục đích: trả lời chat, RAG, tóm tắt tài liệu, phân loại yêu cầu và chạy agent. Nếu dashboard chỉ hiển thị tổng tiền theo provider, đội sản phẩm không biết tính năng nào đang tiêu tốn ngân sách. Nếu chỉ nhóm theo tính năng, đội kỹ thuật lại khó biết model nào làm chi phí tăng sau một lần thay đổi routing.
+An AI application may use the same model for many purposes: chat responses, RAG, document summarization, request classification, and running agents. If a dashboard only displays total spend by provider, the product team does not know which feature is consuming the budget. If it only groups by feature, the engineering team struggles to see which model caused costs to rise after a routing change.
 
-Hãy hình dung trong một ngày:
+Imagine a single day:
 
-| Tính năng | Model chính | Số tác vụ | Chi phí minh họa |
+| Feature | Primary Model | Tasks | Illustrative Cost |
 |---|---|---:|---:|
-| Chat hỗ trợ | Model A | 20.000 | $18,00 |
-| RAG hỏi đáp | Model A | 8.000 | $22,00 |
-| Tóm tắt tài liệu | Model B | 3.000 | $9,00 |
-| Agent xử lý yêu cầu | Model A + Model B | 1.000 | $16,00 |
+| Support chat | Model A | 20,000 | $18.00 |
+| RAG Q&A | Model A | 8,000 | $22.00 |
+| Document summary | Model B | 3,000 | $9.00 |
+| Request-handling agent | Model A + Model B | 1,000 | $16.00 |
 
-Tổng chi phí là $65,00. Nhưng con số tổng không cho biết RAG tốn nhiều hơn chat dù có ít tác vụ hơn, hoặc agent dùng hai model trong một workflow.
+The total cost is $65.00. Yet the total alone does not reveal that RAG costs more than chat despite having fewer tasks, or that the agent uses two models in a single workflow.
 
-Dashboard chi phí cần hỗ trợ ít nhất hai góc nhìn:
+A cost dashboard needs to support at least two perspectives:
 
-- **Theo tính năng (feature):** chi phí của chat, RAG, summarization, agent, classification hoặc chức năng nghiệp vụ khác.
-- **Theo mô hình (model):** chi phí theo provider, model thực tế, loại token và modality.
+- **By feature:** cost of chat, RAG, summarization, agent, classification, or other business functions.
+- **By model:** cost by provider, actual model, token type, and modality.
 
-Khi kết hợp hai chiều, bạn có thể trả lời: “RAG tốn bao nhiêu tiền trong tuần này?”, “Model B được dùng ở những tính năng nào?”, “Chi phí agent tăng do model hay do số vòng gọi?”, “Tính năng nào có cost per successful task cao nhất?”.
+Combining both dimensions lets you answer: "How much did RAG cost this week?", "Which features use Model B?", "Did agent cost rise because of the model or because of extra call rounds?", "Which feature has the highest cost per successful task?".
 
-Bài thuộc chương **Dashboard và cảnh báo** của module **SPRING_AI_EVALUATION_OBSERVABILITY**. Module học đánh giá ứng dụng Spring AI bằng dataset, tiêu chí relevance, fact checking và kiểm thử RAG/tool calling; đồng thời theo dõi metrics, traces, chi phí và độ trễ để tìm nguyên nhân suy giảm qua các phiên bản prompt, model và pipeline.
+This lesson belongs to the **Dashboards and Alerting** chapter of the **SPRING_AI_EVALUATION_OBSERVABILITY** module. The module covers evaluating Spring AI applications with datasets, relevance and fact-checking criteria, and RAG/tool calling testing; as well as monitoring metrics, traces, cost, and latency to diagnose regressions across prompt, model, and pipeline versions.
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-- Chuẩn hóa token usage và bảng giá theo từng provider/model.
-- Tính chi phí cho từng model operation và tổng hợp theo feature.
-- Gắn feature context vào model calls, kể cả khi có tool loop hoặc async execution.
-- Phân biệt chi phí model với tool, vector database và hạ tầng.
-- Thiết kế cost ledger có version bảng giá và chống ghi nhận trùng.
-- Xuất metric có cardinality hữu hạn và xây dashboard hai chiều feature/model.
-- Theo dõi budget, cost per task và chi phí trên mỗi tác vụ thành công.
+- Normalize token usage and pricing catalogs per provider/model.
+- Calculate cost for each model operation and aggregate by feature.
+- Propagate feature context into model calls, including across tool loops and async execution.
+- Separate model cost from tool, vector database, and infrastructure cost.
+- Design a cost ledger with versioned pricing tables and deduplication.
+- Export bounded-cardinality metrics and build a two-dimensional feature/model dashboard.
+- Track budgets, cost per task, and cost per successful task.
 
-## 2. Phân biệt usage, rate và cost
+## 2. Distinguishing Usage, Rate, and Cost
 
-Ba khái niệm này cần được lưu riêng:
+These three concepts must be stored separately:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Usage | Tài nguyên thực tế đã tiêu thụ | 2.000 input tokens, 300 output tokens |
-| Rate/price | Đơn giá áp dụng cho một đơn vị usage | USD trên một triệu tokens |
-| Cost | Usage nhân với rate, cộng các khoản tính theo request hoặc modality | 0,0042 USD |
+| Usage | Actual resources consumed | 2,000 input tokens, 300 output tokens |
+| Rate/price | Unit price applied per usage unit | USD per one million tokens |
+| Cost | Usage multiplied by rate, plus per-request or per-modality fees | 0.0042 USD |
 
-Một model call có usage nhưng chưa chắc đã có cost chính xác nếu chưa biết:
+Having usage for a model call does not guarantee accurate cost unless you also know:
 
-- Model billable thực tế.
-- Provider và region.
-- Bảng giá có hiệu lực tại thời điểm request.
-- Input/output/cached tokens được tính giá thế nào.
-- Service tier, batch mode hoặc discount.
-- Các khoản phí theo request, image, audio hoặc modality khác.
+- The actual billable model.
+- The provider and region.
+- The pricing table in effect at the time of the request.
+- How input/output/cached tokens are priced.
+- Service tier, batch mode, or discounts.
+- Additional charges per request, image, audio unit, or other modality.
 
-Không hardcode một con số giá vào prompt hay dashboard. Hãy quản lý rate card có version, thời điểm hiệu lực và nguồn tham chiếu.
+Do not hardcode price numbers into prompts or dashboards. Maintain a rate card with versions, effective dates, and verified references.
 
-## 3. Các nguồn dữ liệu để tính chi phí
+## 3. Data Sources for Cost Calculation
 
-Một cost pipeline thường lấy dữ liệu từ bốn nơi:
+A cost pipeline typically pulls data from four places:
 
-| Nguồn | Dữ liệu | Vai trò |
+| Source | Data | Role |
 |---|---|---|
-| Spring AI / provider usage | Provider, model, input/output tokens, operation | Usage thực tế của model |
-| Pricing catalog | Đơn giá, currency, effective date, billing unit | Rate áp dụng |
-| Application context | Feature, task type, workflow, release | Phân bổ chi phí |
-| Cost ledger / billing export | Operation ID, usage, price version, calculated amount | Đối soát và audit |
+| Spring AI / provider usage | Provider, model, input/output tokens, operation | Actual model usage |
+| Pricing catalog | Unit price, currency, effective date, billing unit | Applicable rate |
+| Application context | Feature, task type, workflow, release | Cost attribution |
+| Cost ledger / billing export | Operation ID, usage, price version, calculated amount | Reconciliation and audit |
 
-Spring AI cung cấp metric token usage theo thông tin provider báo cáo. Với Prometheus, metric stable là gen_ai_client_token_usage_total và tag gen_ai_token_type có input, output, total. Metric này hữu ích cho tổng hợp usage; để tính cost chính xác theo từng operation, ứng dụng nên ghi nhận usage metadata gắn với operation và lưu một cost event có thể truy vết.
+Spring AI exposes token usage metrics based on provider-reported information. In Prometheus, the stable metric is `gen_ai_client_token_usage_total`, and the `gen_ai_token_type` tag carries `input`, `output`, and `total`. This metric is useful for usage aggregation; to calculate exact per-operation cost, the application should capture usage metadata tied to each operation and store a traceable cost event.
 
-Tài liệu: [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/).
+Documentation: [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/).
 
-## 4. Chuẩn hóa token usage trước khi tính tiền
+## 4. Normalizing Token Usage Before Calculating Cost
 
-Provider có thể trả usage metadata với tên trường và semantics khác nhau. Hãy chuẩn hóa thành các nhóm billable không chồng lấn.
+Providers may return usage metadata with different field names and semantics. Normalize them into non-overlapping billable categories.
 
-Ví dụ normalized usage:
+Example normalized usage:
 
-| Nhóm | Ý nghĩa |
+| Category | Meaning |
 |---|---|
-| uncached input tokens | Input tokens bị tính theo giá input tiêu chuẩn |
-| cached input tokens | Input tokens được provider báo riêng và có thể có giá khác |
-| output tokens | Output tokens được tính theo quy tắc của provider/model |
-| reasoning tokens | Có thể được tính trong output hoặc được báo riêng tùy provider |
-| image/audio/video units | Đơn vị tính theo modality, ví dụ ảnh, giây audio hoặc frames |
+| uncached input tokens | Input tokens billed at the standard input rate |
+| cached input tokens | Input tokens reported separately by the provider that may have a different rate |
+| output tokens | Output tokens billed under provider/model rules |
+| reasoning tokens | May be included in output tokens or reported separately depending on provider |
+| image/audio/video units | Modality billing units, e.g., images, audio seconds, or frames |
 
-Điểm quan trọng: không tự cộng các trường provider báo cáo nếu chúng là phần con của một trường tổng.
+Key rule: do not blindly add provider-reported fields if one is a subset of a total field.
 
-Ví dụ, nếu provider báo input tokens đã bao gồm cached input tokens, hãy tách:
+For example, if a provider reports input tokens that already include cached input tokens, split them:
 
 \[
 UncachedInput = TotalInput - CachedInput
 \]
 
-Sau đó tính giá uncached input và cached input riêng. Nếu provider đã báo uncached input độc lập, không trừ cached lần nữa.
+Then price uncached input and cached input separately. If the provider already reports uncached input independently, do not subtract cached tokens again.
 
-Reasoning tokens cũng cần được xử lý theo pricing contract. Có provider tính reasoning tokens trong output tokens; provider khác có thể báo riêng. Adapter của từng provider phải chuyển dữ liệu về các nhóm billable không trùng nhau trước khi đưa vào calculator.
+Reasoning tokens must also follow the pricing contract. Some providers count reasoning tokens inside output tokens; others report them separately. Each provider adapter must map data into disjoint billable categories before passing it to the calculator.
 
-Không dùng tokenizer tự ước lượng thay cho usage provider khi provider có báo số billed tokens. Tokenizer có thể hữu ích cho dự toán trước request, nhưng cần đánh dấu là estimated.
+Do not use a local tokenizer estimate instead of provider usage when the provider reports billed tokens. Tokenizers can be helpful for pre-request estimates, but must be marked as estimated.
 
-## 5. Công thức tính chi phí token
+## 5. Token Cost Formula
 
-Với bảng giá theo một triệu tokens:
+For a pricing table per million tokens:
 
 \[
 Cost_{tokens} =
@@ -109,7 +109,7 @@ Cost_{tokens} =
 \frac{OutputTokens \times OutputRate}{1,000,000}
 \]
 
-Nếu có cached input:
+With cached input:
 
 \[
 Cost_{tokens} =
@@ -120,49 +120,49 @@ Cost_{tokens} =
 \frac{Output \times OutputRate}{1,000,000}
 \]
 
-Ví dụ minh họa, không phải giá hiện hành của một provider:
+Illustrative example, not current pricing from any provider:
 
-| Loại usage | Số tokens | Giá / 1M tokens | Thành tiền |
+| Usage Type | Token Count | Price / 1M Tokens | Amount |
 |---|---:|---:|---:|
-| Uncached input | 12.000 | $2,00 | $0,024 |
-| Cached input | 8.000 | $0,20 | $0,0016 |
-| Output | 2.000 | $8,00 | $0,016 |
-| **Tổng** | **22.000** | | **$0,0416** |
+| Uncached input | 12,000 | $2.00 | $0.024 |
+| Cached input | 8,000 | $0.20 | $0.0016 |
+| Output | 2,000 | $8.00 | $0.016 |
+| **Total** | **22,000** | | **$0.0416** |
 
-Tổng chi phí token của operation là $0,0416.
+The total token cost of the operation is $0.0416.
 
-Nếu provider tính thêm phí theo request, image, audio duration, batch processing hoặc service tier, hãy cộng các khoản đó thành từng line item riêng. Không ép mọi modality về token nếu pricing contract không tính theo token.
+If the provider charges additional fees per request, image, audio duration, batch processing, or service tier, add those as separate line items. Do not force every modality into tokens when the pricing contract is not token-based.
 
-## 6. Pricing catalog cần có những trường nào?
+## 6. Fields Required in a Pricing Catalog
 
-Một bảng giá đủ dùng nên có các trường:
+A practical pricing catalog should contain these fields:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| provider | Nhà cung cấp |
-| model_id | Model ID billable chính xác |
-| region | Khu vực áp dụng nếu giá khác nhau |
-| service_tier | Standard, batch hoặc tier tương ứng |
-| input_rate | Giá uncached input trên một đơn vị |
-| cached_input_rate | Giá cached input nếu có |
-| output_rate | Giá output |
-| image_rate | Giá theo image hoặc đơn vị ảnh nếu áp dụng |
-| audio_rate | Giá theo audio token/giây/phút nếu áp dụng |
-| embedding_rate | Giá embedding theo token hoặc request |
-| currency | USD, EUR hoặc currency hợp đồng |
+| provider | Provider name |
+| model_id | Exact billable model ID |
+| region | Applicable region if pricing varies |
+| service_tier | Standard, batch, or corresponding tier |
+| input_rate | Uncached input price per unit |
+| cached_input_rate | Cached input price if applicable |
+| output_rate | Output price |
+| image_rate | Price per image or image unit if applicable |
+| audio_rate | Price per audio token/second/minute if applicable |
+| embedding_rate | Embedding price per token or request |
+| currency | USD, EUR, or contract currency |
 | unit | Per 1M tokens, per image, per second, per request |
-| effective_from | Thời điểm bắt đầu hiệu lực |
-| effective_until | Thời điểm hết hiệu lực |
-| pricing_version | Phiên bản bảng giá |
-| source | URL/hợp đồng/nguồn giá đã xác minh |
+| effective_from | Start timestamp of validity |
+| effective_until | End timestamp of validity |
+| pricing_version | Pricing table version |
+| source | Verified URL, contract, or pricing source |
 
-Giá có thể thay đổi theo thời gian. Khi tính lại một operation lịch sử, phải dùng bảng giá có hiệu lực tại thời điểm operation phát sinh, trừ khi mục đích là mô phỏng giá mới.
+Prices change over time. When recalculating a historical operation, you must use the pricing table effective at the time the operation occurred, unless your goal is to simulate new pricing.
 
-Không dùng alias model như một định danh giá ổn định nếu alias có thể trỏ sang model khác. Lưu cả requested model và actual response model nếu provider báo được model thực tế.
+Do not rely on a model alias as a stable pricing identifier if the alias can switch targets. Store both the requested model and the actual response model if the provider reports it.
 
-## 7. Ví dụ cấu trúc bảng giá có version
+## 7. Example Versioned Pricing Catalog Structure
 
-Một catalog có thể lưu dạng YAML:
+A catalog can be stored in YAML format:
 
 ~~~yaml
 pricing:
@@ -180,15 +180,15 @@ pricing:
     source: "https://provider.example/pricing"
 ~~~
 
-Các giá trị trong ví dụ là giả định để minh họa cấu trúc. URL example không phải nguồn giá thực tế. Trong production, lưu URL chính thức hoặc hợp đồng đã được bộ phận phụ trách xác nhận.
+The values in this example are fictional to illustrate the structure. The example URL is not an actual pricing source. In production, store the official URL or contract approved by the responsible team.
 
-Nếu có nhiều region, service tier hoặc loại request, tạo rate card riêng theo tổ hợp provider/model/region/tier/unit. Tránh một dòng giá duy nhất áp dụng cho mọi tình huống.
+If there are multiple regions, service tiers, or request types, create distinct rate cards per provider/model/region/tier/unit combination. Avoid a single price row applied across all scenarios.
 
-## 8. Tính chi phí bằng BigDecimal trong Java
+## 8. Calculating Cost with BigDecimal in Java
 
-Tiền nên được tính bằng BigDecimal thay vì double để tránh sai số nhị phân khi cộng nhiều operation nhỏ.
+Monetary amounts should be calculated using `BigDecimal` instead of `double` to avoid binary floating-point rounding drift when summing many small operations.
 
-Ví dụ domain model tối giản:
+Minimal domain model example:
 
 ~~~java
 import java.math.BigDecimal;
@@ -255,31 +255,31 @@ public final class TokenCostCalculator {
 }
 ~~~
 
-Calculator trên chỉ tính token charges theo USD. Production implementation cần kiểm tra null, currency, rate effective date, model/provider match và các khoản phí theo modality. Chỉ làm tròn ở bước cuối cùng của từng line item hoặc invoice theo quy tắc kế toán đã chọn; không làm tròn từng token.
+The calculator above only computes token charges in USD. A production implementation must check nulls, currency, rate effective dates, model/provider matching, and modality fees. Round only at the final step of each line item or invoice according to the chosen accounting rule; never round individual tokens.
 
-## 9. Một model operation cần gắn với feature nào?
+## 9. Which Feature Should a Model Operation Be Attributed To?
 
-Chi phí chỉ có thể phân bổ theo feature nếu ứng dụng biết model operation phục vụ mục đích gì.
+Cost can only be attributed by feature if the application knows which purpose the model operation serves.
 
-Ví dụ feature catalog:
+Example feature catalog:
 
-| Feature key | Ý nghĩa |
+| Feature Key | Meaning |
 |---|---|
-| chat_support | Trả lời chat hỗ trợ |
-| rag_answer | Trả lời dựa trên tài liệu truy xuất |
-| document_summary | Tóm tắt tài liệu |
-| ticket_classification | Phân loại ticket |
-| agent_workflow | Điều phối agent và tools |
-| evaluation_judge | Chạy evaluator/judge |
-| embedding_ingestion | Tạo embeddings cho dữ liệu |
+| chat_support | Support chat responses |
+| rag_answer | Answers grounded in retrieved documents |
+| document_summary | Document summarization |
+| ticket_classification | Ticket classification |
+| agent_workflow | Agent and tool orchestration |
+| evaluation_judge | Running evaluators/judges |
+| embedding_ingestion | Generating embeddings for data |
 
-Feature key phải được gán ở application boundary, nơi đã biết use case. Không suy đoán feature bằng cách đọc prompt hoặc completion.
+The feature key must be assigned at the application boundary where the use case is known. Do not guess the feature by inspecting prompt or completion text.
 
-Một service có thể gọi nhiều model operations. Các operations này cần kế thừa feature của tác vụ gốc, đồng thời có thể thêm operation role như planner, answer, reranker hoặc judge để phân tích sâu hơn.
+A service may invoke multiple model operations. Those operations should inherit the parent task's feature while optionally adding an operation role such as `planner`, `answer`, `reranker`, or `judge` for deeper breakdown.
 
-## 10. Truyền feature context qua advisor và model calls
+## 10. Propagating Feature Context Across Advisors and Model Calls
 
-Ví dụ service biết request đang thuộc tính năng RAG:
+Example where a service knows the request belongs to the RAG feature:
 
 ~~~java
 public Answer answerQuestion(String question) {
@@ -289,25 +289,25 @@ public Answer answerQuestion(String question) {
 }
 ~~~
 
-FeatureContext là abstraction do ứng dụng định nghĩa. Nó cần hoạt động đúng trong thread pool, asynchronous callbacks và Reactor context nếu pipeline dùng reactive execution.
+`FeatureContext` is an application-defined abstraction. It must work reliably across thread pools, asynchronous callbacks, and Reactor context if the pipeline uses reactive execution.
 
-Khi ChatClient gọi ChatModel, cost instrumentation đọc feature context và gắn vào cost event. Nếu model call được phát sinh trong tool loop hoặc recursive advisor, context vẫn cần được truyền theo logical task.
+When `ChatClient` calls `ChatModel`, cost instrumentation reads the feature context and attaches it to the cost event. If a model call occurs inside a tool loop or recursive advisor, the context must still propagate along the logical task.
 
-Không chỉ dựa vào ThreadLocal nếu execution có thể chuyển thread. Dùng context propagation phù hợp với kiến trúc ứng dụng và kiểm thử các nhánh async/stream.
+Do not rely solely on `ThreadLocal` if execution can hop threads. Use context propagation suited to your application architecture and test async/streaming paths.
 
-Nếu một model operation không có feature context, ghi feature là unknown/unattributed và tạo metric để phát hiện. Không tự gán toàn bộ operations thiếu context vào feature mặc định vì điều đó che mất lỗi instrumentation.
+If a model operation lacks a feature context, record the feature as `unknown`/`unattributed` and emit a metric to detect it. Do not silently assign contextless operations to a default feature, as that hides instrumentation bugs.
 
-## 11. Phân biệt feature, operation role và model
+## 11. Separating Feature, Operation Role, and Model
 
-Ba chiều này trả lời ba câu hỏi:
+These three dimensions answer three distinct questions:
 
-| Dimension | Câu hỏi | Ví dụ |
+| Dimension | Question | Example |
 |---|---|---|
-| Feature | Tính năng nghiệp vụ nào dùng tài nguyên? | rag_answer |
-| Operation role | Model đang làm bước gì trong feature? | query_rewrite, answer, judge |
-| Model | Model/provider nào được dùng? | provider-a / model-a |
+| Feature | Which business feature consumed resources? | `rag_answer` |
+| Operation role | Which step in the feature is the model performing? | `query_rewrite`, `answer`, `judge` |
+| Model | Which model/provider was used? | `provider-a` / `model-a` |
 
-Ví dụ một RAG request:
+Example of a single RAG request:
 
 ~~~text
 feature = rag_answer
@@ -319,16 +319,16 @@ feature = rag_answer
     model = embedding-or-reranker-model
 ~~~
 
-Dashboard theo feature cho thấy tổng chi phí RAG. Dashboard theo operation role cho biết bước nào trong pipeline tốn tiền. Dashboard theo model cho biết model nào tiêu thụ ngân sách.
+Dashboarding by feature shows total RAG cost. Dashboarding by operation role reveals which pipeline stage costs the most. Dashboarding by model shows which model consumes the budget.
 
-Giữ ba chiều tách biệt. Không đặt tên model vào feature hoặc đặt operation role vào provider label.
+Keep the three dimensions separate. Do not embed model names into feature keys or operation roles into provider labels.
 
-## 12. Xử lý tool loop và nhiều model calls trong một tác vụ
+## 12. Handling Tool Loops and Multiple Model Calls in One Task
 
-Một agent task có thể gọi model nhiều lần:
+An agent task may call the model multiple times:
 
 ~~~text
-Một feature: agent_workflow
+One feature: agent_workflow
   Model operation #1: planner
   Tool execution: search_customer
   Model operation #2: tool_result_interpretation
@@ -336,58 +336,58 @@ Một feature: agent_workflow
   Model operation #3: final_answer
 ~~~
 
-Mỗi model operation tạo một cost line item. Tổng chi phí của feature là tổng các line items thuộc task đó.
+Each model operation produces a cost line item. Total feature cost is the sum of the line items belonging to that task.
 
 \[
 FeatureCost(task) = \sum_{i=1}^{N} ModelOperationCost_i
 \]
 
-Nếu model fallback từ A sang B, hãy ghi model thực tế đã xử lý operation. Nếu một tác vụ gọi cả generator và judge model, phân bổ judge cost vào feature evaluation hoặc operation role judge theo chính sách kế toán của sản phẩm.
+If a model falls back from A to B, record the actual model that processed the operation. If a task calls both a generator and a judge model, attribute judge cost either to the `evaluation` feature or to the `judge` operation role according to your product accounting policy.
 
-Không tính một model operation nhiều lần chỉ vì có nhiều spans hoặc advisors cùng quan sát nó. Cost event phải gắn với ranh giới ChatModel operation và có operation ID duy nhất.
+Do not count a single model operation multiple times just because multiple spans or advisors observed it. Cost events must attach to the `ChatModel` operation boundary with a unique operation ID.
 
-## 13. Phân bổ chi phí khi một operation phục vụ nhiều feature
+## 13. Allocating Cost When One Operation Serves Multiple Features
 
-Trường hợp phổ biến nhất là một operation phục vụ một feature. Nếu một operation dùng chung cho nhiều feature, cần quy tắc allocation rõ ràng.
+The most common case is one operation serving one feature. If an operation is shared across features, define an explicit allocation rule.
 
-Có ba cách:
+There are three approaches:
 
-1. **Single owner:** gán toàn bộ cost cho feature khởi tạo operation.
-2. **Weighted allocation:** chia theo tỷ trọng được tính từ workload hoặc business rule có thể kiểm chứng.
-3. **Shared platform bucket:** đưa chi phí vào nhóm shared và phân bổ sau theo kỳ.
+1. **Single owner:** assign 100% of the cost to the feature that initiated the operation.
+2. **Weighted allocation:** split according to weights derived from measurable workload or verifiable business rules.
+3. **Shared platform bucket:** place the cost into a shared pool and allocate periodically afterward.
 
-Ví dụ một batch summarization xử lý tài liệu của ba tính năng. Nếu batch có 60%, 30%, 10% tokens thuộc từng feature, có thể phân bổ cost theo tỷ lệ đó nếu token usage per item đo được đáng tin cậy.
+For example, a batch summarization job processes documents for three features. If the batch contains 60%, 30%, and 10% tokens belonging to each feature, you can allocate cost by those proportions provided per-item token usage is reliably measured.
 
-Không ghi toàn bộ cost vào cả ba feature rồi cộng lại. Cách đó làm tổng cost bị nhân lên. Tổng cost sau allocation phải bằng tổng cost gốc, sai khác chỉ do rounding theo quy tắc đã định.
+Never record the full cost against all three features and sum them up. That multiplies total spend. Total allocated cost must equal the original cost, differing only by defined rounding rules.
 
-## 14. Chi phí model khác chi phí toàn bộ tính năng
+## 14. Model Cost vs. Total Feature Cost
 
-Một feature có thể phát sinh nhiều loại chi phí:
+A feature can incur multiple cost categories:
 
-| Cost category | Ví dụ |
+| Cost Category | Examples |
 |---|---|
 | Model inference | Input/output tokens, image/audio usage |
-| Embedding | Tokens hoặc requests tạo embeddings |
-| Vector database | Query, storage, indexing |
-| Tool/service | API bên ngoài, search, CRM, geocoding |
+| Embedding | Tokens or requests generating embeddings |
+| Vector database | Queries, storage, indexing |
+| Tool/service | External APIs, search, CRM, geocoding |
 | Compute | CPU/GPU, memory, worker runtime |
 | Storage/network | Object storage, data transfer |
-| Human review | Chi phí reviewer hoặc moderation workflow |
+| Human review | Reviewer labor or moderation workflows |
 
-Để dashboard dễ hiểu, hãy hiển thị model cost riêng và feature total cost riêng.
+To keep dashboards clear, show model cost and total feature cost separately.
 
 \[
 FeatureTotalCost =
 ModelCost + ToolCost + RetrievalCost + AllocatedInfrastructureCost
 \]
 
-Chỉ cộng những thành phần đã có cách đo và allocation hợp lệ. Nếu chưa có số liệu compute/storage, ghi rõ dashboard đang hiển thị model spend thay vì total cost.
+Only sum components that have valid measurement and allocation rules. If compute/storage figures are unavailable, explicitly label the dashboard as showing model spend rather than total cost.
 
-## 15. Ghi cost ledger cho từng model operation
+## 15. Writing a Cost Ledger for Every Model Operation
 
-Metric tổng hợp tốt cho dashboard, nhưng không đủ cho audit hoặc tính lại theo bảng giá mới. Nên có cost ledger hoặc event store ghi một bản ghi cho mỗi model operation đã hoàn tất.
+Aggregated metrics work well for dashboards, but are insufficient for auditing or recalculating under updated pricing. Maintain a cost ledger or event store that writes one record per completed model operation.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -411,60 +411,60 @@ Ví dụ:
 }
 ~~~
 
-Đây là schema ứng dụng đề xuất, không phải payload mặc định của Spring AI.
+This is a recommended application schema, not a default Spring AI payload.
 
-Cost ledger giúp:
+A cost ledger enables you to:
 
-- Truy ngược một khoản chi phí đến model operation.
-- Tính lại theo rate card mới mà không thay dữ liệu usage gốc.
-- Phân tích theo feature, model, provider, release và operation role.
-- Đối soát với provider invoice.
-- Phát hiện operation trùng hoặc thiếu usage.
+- Trace any charge back to a specific model operation.
+- Recalculate historical costs against a new rate card without mutating raw usage data.
+- Analyze spend by feature, model, provider, release, and operation role.
+- Reconcile against provider invoices.
+- Detect duplicate operations or missing usage.
 
-Không lưu prompt, completion hoặc dữ liệu người dùng trong cost ledger nếu không có nhu cầu rõ ràng. Các trường định danh phải tuân theo retention và access control của hệ thống.
+Do not store prompts, completions, or user data in the cost ledger unless there is a clear requirement. Identifier fields must follow system retention and access-control policies.
 
-## 16. Idempotency và tránh ghi nhận trùng
+## 16. Idempotency and Preventing Duplicate Charges
 
-Một model operation có thể được retry ở tầng transport, provider SDK hoặc application. Mỗi attempt thực sự được billing phải được phân biệt theo usage event và provider response.
+A model operation can be retried at the transport layer, provider SDK, or application layer. Each genuinely billed attempt must be distinguished by its usage event and provider response.
 
-Nguyên tắc:
+Guidelines:
 
-- Tạo operation ID ổn định cho một model operation.
-- Nếu provider retry tạo ra request billable mới, ghi attempt ID riêng.
-- Dùng unique key để chống consumer xử lý lặp cùng cost event.
-- Không tạo cost event cho từng streaming chunk.
-- Nếu stream chỉ trả usage ở final chunk, ghi một event sau khi nhận usage cuối.
-- Nếu stream bị cancel và provider không trả usage, đánh dấu usage incomplete/estimated thay vì zero.
-- Giữ raw usage metadata cần thiết để audit, đã loại bỏ dữ liệu nhạy cảm.
+- Generate a stable operation ID for each model operation.
+- If a provider retry creates a new billable request, record a separate attempt ID.
+- Use a unique key to prevent consumers from processing the same cost event twice.
+- Do not emit cost events for individual streaming chunks.
+- If a stream only returns usage in the final chunk, emit one event upon receiving the final usage.
+- If a stream is cancelled and the provider returns no usage, mark usage as `incomplete`/`estimated` instead of zero.
+- Retain necessary raw usage metadata for auditing, stripped of sensitive content.
 
-Không gộp các lần retry billable thành một operation nếu provider tính tiền từng attempt. Ngược lại, không ghi hai lần cùng một usage report chỉ vì callback được phát lại.
+Do not collapse billable retries into one operation if the provider charges per attempt. Conversely, do not record the same usage report twice simply because a callback was replayed.
 
-## 17. Đối soát với hóa đơn provider
+## 17. Reconciling Against Provider Invoices
 
-Usage trong application telemetry là cơ sở ước tính. Provider invoice mới là nguồn đối soát tiền phải trả.
+Usage in application telemetry provides an estimate. The provider invoice is the authoritative source of amounts owed.
 
-Một quy trình đối soát:
+A reconciliation workflow:
 
-1. Tổng hợp cost ledger theo provider, model và ngày billing.
-2. Lấy usage/billing export chính thức của provider.
-3. Chuẩn hóa timezone, currency, model ID, region và billing unit.
-4. So sánh input/output/cached usage nếu provider cung cấp.
-5. Phân tích chênh lệch do pricing tier, discount, retries, rounding, taxes hoặc usage chưa được ghi.
-6. Cập nhật rate card version và ghi nhận adjustment có audit trail.
-7. Không sửa/xóa usage event gốc; tạo adjustment event riêng.
+1. Aggregate the cost ledger by provider, model, and billing date.
+2. Pull the official provider usage/billing export.
+3. Normalize timezones, currencies, model IDs, regions, and billing units.
+4. Compare input/output/cached usage where provided.
+5. Analyze discrepancies caused by pricing tiers, discounts, retries, rounding, taxes, or unrecorded usage.
+6. Update rate card versions and record adjustments with an audit trail.
+7. Never edit or delete original usage events; emit separate adjustment events.
 
-Ví dụ:
+Example:
 
-| Provider | Ledger estimate | Invoice | Chênh lệch |
+| Provider | Ledger Estimate | Invoice | Difference |
 |---|---:|---:|---:|
-| Provider A | $420,00 | $428,50 | +$8,50 |
-| Provider B | $180,00 | $176,00 | -$4,00 |
+| Provider A | $420.00 | $428.50 | +$8.50 |
+| Provider B | $180.00 | $176.00 | -$4.00 |
 
-Các con số minh họa. Chênh lệch không nhất thiết là bug trong calculator; có thể do discount, cached token billing, batch pricing hoặc các khoản phí chưa được mô hình hóa.
+Numbers are illustrative. Discrepancies do not necessarily mean a calculator bug; they may stem from discounts, cached token billing, batch pricing, or unmodeled fees.
 
-## 18. Thiết kế cost metrics cho dashboard
+## 18. Designing Cost Metrics for Dashboards
 
-Không dùng một metric chung cho mọi đơn vị. Một schema metric có thể gồm:
+Do not reuse a single generic metric across different units. A metric schema might include:
 
 ~~~text
 app_ai_model_cost_usd_total{feature,provider,model_family,usage_type}
@@ -474,23 +474,23 @@ app_ai_unpriced_model_operations_total{provider,model_family}
 app_ai_cost_adjustments_usd_total{provider,adjustment_type}
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- app_ai_model_cost_usd_total: counter cộng số tiền đã tính cho model operation.
-- app_ai_model_tokens_total: counter usage theo token category.
-- app_ai_feature_tasks_total: counter số tác vụ theo outcome.
-- app_ai_unpriced_model_operations_total: operation chưa tìm được rate card.
-- app_ai_cost_adjustments_usd_total: khoản điều chỉnh khi đối soát invoice.
+- `app_ai_model_cost_usd_total`: counter accumulating calculated USD cost for model operations.
+- `app_ai_model_tokens_total`: usage counter broken down by token category.
+- `app_ai_feature_tasks_total`: task counter broken down by outcome.
+- `app_ai_unpriced_model_operations_total`: operations that failed to match a rate card.
+- `app_ai_cost_adjustments_usd_total`: adjustments recorded during invoice reconciliation.
 
-Feature, provider, model family, usage type và outcome phải có danh mục hữu hạn. Không dùng task ID, operation ID, conversation ID, trace ID hoặc user ID làm labels.
+`feature`, `provider`, `model_family`, `usage_type`, and `outcome` must come from bounded catalogs. Never use task ID, operation ID, conversation ID, trace ID, or user ID as labels.
 
-Pricing version có thể được lưu trong ledger. Chỉ đưa vào metric label nếu số phiên bản hữu hạn và có nhu cầu so sánh trực tiếp; nếu không, hãy dùng deployment annotation hoặc cost ledger.
+Pricing version can live in the ledger. Only expose it as a metric label if the version set is bounded and you need direct dashboard comparisons; otherwise use deployment annotations or the cost ledger.
 
-Với app_ai_model_tokens_total, hãy dùng các token categories không chồng lấn như input_uncached, input_cached và output. Nếu xuất thêm total, dashboard phải loại total khỏi phép cộng để tránh double count.
+For `app_ai_model_tokens_total`, use disjoint token categories such as `input_uncached`, `input_cached`, and `output`. If you also export `total`, dashboards must exclude `total` when summing to prevent double counting.
 
-## 19. Xuất cost counter bằng Micrometer
+## 19. Exporting Cost Counters with Micrometer
 
-Ví dụ đơn giản khi cost calculator đã trả về số tiền USD:
+Simple example once the cost calculator returns an amount in USD:
 
 ~~~java
 import java.math.BigDecimal;
@@ -531,30 +531,30 @@ public final class ModelCostMetrics {
 }
 ~~~
 
-Micrometer Counter nhận một giá trị increment dương. Trong Prometheus, metric thường được xuất với hậu tố _total. Hãy xác nhận tên cuối cùng trong /actuator/prometheus.
+Micrometer `Counter` accepts a positive increment value. In Prometheus, the metric is typically exported with a `_total` suffix. Confirm the exact final name in `/actuator/prometheus`.
 
-Đây là ví dụ instrumentation cho dashboard. Cost ledger vẫn nên là nơi lưu line item có operation ID và pricing version để xử lý idempotency, audit và reconciliation. Không dùng một Counter trong bộ nhớ làm sổ kế toán duy nhất vì process có thể restart và metric có thể bị mất trước khi scrape.
+This is an instrumentation example for dashboards. The cost ledger should still remain the store for line items with operation IDs and pricing versions to handle idempotency, auditing, and reconciliation. Never use an in-memory `Counter` as the sole accounting ledger, because processes can restart and metrics can be lost between scrapes.
 
-Counter của Micrometer dùng số thực cho increment. Giá trị tổng hợp trên dashboard có thể có sai số biểu diễn nhỏ, đặc biệt với nhiều khoản rất nhỏ. Dùng BigDecimal và cost ledger làm nguồn số liệu kế toán; dùng metric counter để theo dõi xu hướng và cảnh báo.
+Micrometer counters use floating-point numbers for increments. Dashboard totals may exhibit slight representation drift, especially across many tiny amounts. Use `BigDecimal` and the cost ledger as the accounting source of truth; use metric counters for trend monitoring and alerting.
 
-## 20. Dashboard chi phí theo feature
+## 20. Cost Dashboard by Feature
 
-Dashboard feature nên trả lời tính năng nào đang tiêu ngân sách và chi phí có tạo ra kết quả hay không.
+A feature dashboard should show which features consume budget and whether spend produces results.
 
-Các panel đề xuất:
+Recommended panels:
 
-| Panel | Cách nhóm | Câu hỏi |
+| Panel | Grouping | Question |
 |---|---|---|
-| Daily cost by feature | feature | Tính năng nào tốn nhiều nhất hôm nay? |
-| Cost share | feature / total | Tỷ trọng chi phí của từng tính năng? |
-| Cost per task | feature | Một tác vụ trung bình tốn bao nhiêu? |
-| Cost per successful task | feature | Chi phí để hoàn thành một tác vụ đạt tiêu chí? |
-| Token usage by feature | feature, token_type | Feature nào dùng nhiều input/output? |
-| Model operations per task | feature | Có nhiều model rounds hơn không? |
-| Budget vs actual | feature | Feature nào sắp vượt ngân sách? |
-| Quality vs cost | feature, criterion | Chi phí tăng có cải thiện chất lượng không? |
+| Daily cost by feature | `feature` | Which feature costs the most today? |
+| Cost share | `feature / total` | What is each feature's share of spend? |
+| Cost per task | `feature` | How much does one average task cost? |
+| Cost per successful task | `feature` | What does it cost to complete one task meeting criteria? |
+| Token usage by feature | `feature`, `token_type` | Which feature uses heavy input/output tokens? |
+| Model operations per task | `feature` | Are model rounds increasing? |
+| Budget vs actual | `feature` | Which feature is close to exceeding budget? |
+| Quality vs cost | `feature`, `criterion` | Is higher spend improving quality? |
 
-Ví dụ cost per successful task:
+Example cost per successful task:
 
 \[
 CostPerSuccessfulTask(feature) =
@@ -562,34 +562,34 @@ CostPerSuccessfulTask(feature) =
 {SuccessfulTasks(feature)}
 \]
 
-Mẫu số phải là số tác vụ hoàn tất theo business contract, không phải số model calls. Với RAG, có thể định nghĩa success là câu trả lời đạt quality gate; với classification, success có thể dựa trên expected label hoặc human-reviewed outcome.
+The denominator must be tasks completed under the business contract, not model calls. For RAG, success might mean an answer passing the quality gate; for classification, success might be based on expected labels or human-reviewed outcomes.
 
-## 21. Dashboard chi phí theo model
+## 21. Cost Dashboard by Model
 
-Dashboard model giúp đội kỹ thuật tối ưu routing và lựa chọn model.
+A model dashboard helps engineering optimize routing and model selection.
 
-| Panel | Cách nhóm | Câu hỏi |
+| Panel | Grouping | Question |
 |---|---|---|
-| Daily cost by model | provider, model_family | Model nào tiêu nhiều nhất? |
-| Input vs output cost | model, usage_type | Chi phí đến từ prompt hay generation? |
-| Cached input savings | model | Cache giảm được bao nhiêu tiền? |
-| Cost per model operation | model | Mỗi lần gọi tốn trung bình bao nhiêu? |
-| Tokens per operation | model, token_type | Model nào dùng context dài? |
-| Model mix | feature, model_family | Feature đang dùng model nào? |
-| Fallback cost | requested/actual model | Fallback có làm chi phí tăng không? |
-| Quality by model | model, criterion | Model nào đạt quality tốt trên cùng dataset? |
+| Daily cost by model | `provider`, `model_family` | Which model costs the most? |
+| Input vs output cost | `model`, `usage_type` | Does cost come from prompts or generation? |
+| Cached input savings | `model` | How much money did caching save? |
+| Cost per model operation | `model` | What is the average cost per call? |
+| Tokens per operation | `model`, `token_type` | Which model uses long contexts? |
+| Model mix | `feature`, `model_family` | Which models is each feature using? |
+| Fallback cost | `requested`/`actual` model | Are fallbacks driving costs up? |
+| Quality by model | `model`, `criterion` | Which model achieves the best quality on the same dataset? |
 
-Nếu model alias có thể thay đổi đích, hãy giữ response model thực tế trong ledger. Dashboard tổng hợp có thể dùng model family để giữ cardinality ổn định; audit cần model ID thực tế.
+If a model alias can change targets, retain the actual response model in the ledger. Aggregate dashboards can use `model_family` to keep cardinality stable, while audits require the exact model ID.
 
-## 22. PromQL: chi phí theo feature
+## 22. PromQL: Cost by Feature
 
-Giả sử metric counter được xuất thành:
+Assume the counter metric is exported as:
 
 ~~~text
 app_ai_model_cost_usd_total{feature,provider,model_family,usage_type}
 ~~~
 
-Chi phí theo feature trong 24 giờ:
+Cost by feature over 24 hours:
 
 ~~~promql
 sum by (feature) (
@@ -597,7 +597,7 @@ sum by (feature) (
 )
 ~~~
 
-Chi phí theo feature và model:
+Cost by feature and model:
 
 ~~~promql
 sum by (feature, model_family) (
@@ -605,7 +605,7 @@ sum by (feature, model_family) (
 )
 ~~~
 
-Chi phí theo model/provider:
+Cost by model/provider:
 
 ~~~promql
 sum by (provider, model_family) (
@@ -613,11 +613,11 @@ sum by (provider, model_family) (
 )
 ~~~
 
-Các query dùng increase() trên counter để tính lượng tăng trong cửa sổ. Với môi trường có nhiều instance, Prometheus xử lý counter reset theo từng series trước khi tổng hợp.
+These queries use `increase()` on counters to compute accumulation over the window. In multi-instance deployments, Prometheus handles counter resets per series before aggregating.
 
-## 23. PromQL: cost rate và cost share
+## 23. PromQL: Cost Rate and Cost Share
 
-Cost rate theo feature, quy đổi thành USD/giờ:
+Cost rate by feature, converted to USD/hour:
 
 ~~~promql
 sum by (feature) (
@@ -625,7 +625,7 @@ sum by (feature) (
 ) * 3600
 ~~~
 
-Tỷ trọng chi phí theo feature trong 24 giờ:
+Cost share by feature over 24 hours:
 
 ~~~promql
 100 *
@@ -638,19 +638,19 @@ scalar(
 )
 ~~~
 
-Nếu tổng cost bằng zero hoặc không có sample, panel có thể không có dữ liệu. Dashboard nên xử lý trường hợp này thay vì hiển thị một tỷ lệ giả.
+If total cost is zero or samples are missing, panels may show no data. Dashboards should handle that gracefully rather than displaying a bogus percentage.
 
-Cost rate hữu ích để quan sát xu hướng ngắn hạn. Cost share hữu ích để xem cơ cấu chi phí. Không dùng cost rate trong 5 phút để suy ra invoice chính xác của cả tháng nếu traffic biến động mạnh.
+Cost rate is helpful for short-term trend spotting. Cost share is helpful for understanding spend composition. Do not extrapolate a 5-minute cost rate into a full-month invoice forecast when traffic varies sharply.
 
-## 24. PromQL: cost per successful task
+## 24. PromQL: Cost per Successful Task
 
-Metric tác vụ:
+Task metric:
 
 ~~~text
 app_ai_feature_tasks_total{feature,outcome}
 ~~~
 
-Cost per successful task trong 24 giờ:
+Cost per successful task over 24 hours:
 
 ~~~promql
 sum by (feature) (
@@ -662,11 +662,11 @@ sum by (feature) (
 )
 ~~~
 
-Query này giả định cost counter và task counter dùng cùng feature key, cùng khoảng thời gian và cùng phạm vi traffic.
+This query assumes the cost counter and task counter use the same `feature` key, time window, and traffic scope.
 
-Nếu denominator bằng zero, kết quả không xác định. Hãy hiển thị no data hoặc N/A thay vì zero USD/task.
+If the denominator is zero, the result is undefined. Display "no data" or "N/A" rather than zero USD/task.
 
-Có thể tạo thêm cost per 1.000 tasks:
+You can also compute cost per 1,000 tasks:
 
 ~~~promql
 1000 *
@@ -679,11 +679,11 @@ sum by (feature) (
 )
 ~~~
 
-Chỉ số này bao gồm cả successful và unsuccessful tasks nếu denominator không lọc outcome. Đặt tên panel đúng với mẫu số đang dùng.
+This includes both successful and unsuccessful tasks if the denominator does not filter on `outcome`. Name the panel accurately for the denominator used.
 
-## 25. PromQL: input và output cost
+## 25. PromQL: Input and Output Cost
 
-Nếu metric có usage_type là input_uncached, input_cached và output:
+If the metric uses `usage_type` values `input_uncached`, `input_cached`, and `output`:
 
 ~~~promql
 sum by (feature, usage_type) (
@@ -691,22 +691,22 @@ sum by (feature, usage_type) (
 )
 ~~~
 
-Query cho phép nhìn chi phí prompt/context so với generation. Nếu input cost tăng, kiểm tra system prompt, conversation history, RAG context size và tool definitions. Nếu output cost tăng, kiểm tra độ dài response, stop conditions và số lần model được gọi.
+This query reveals prompt/context spend versus generation spend. If input cost rises, inspect system prompts, conversation history, RAG context size, and tool definitions. If output cost rises, inspect response length, stop conditions, and model call counts.
 
-Không suy ra input cost bằng cách cộng token counters nếu rate input và cached input khác nhau. Hãy tính cost ở calculator rồi xuất cost counter theo usage type.
+Do not derive input cost by adding raw token counters if standard input and cached input have different rates. Calculate cost in the calculator and emit cost counters per usage type.
 
-## 26. Đặt budget và cảnh báo vượt ngân sách
+## 26. Setting Budgets and Budget-Overrun Alerts
 
-Budget có thể được quản lý theo feature, model hoặc toàn hệ thống.
+Budgets can be managed per feature, per model, or system-wide.
 
-Ví dụ budget gauge:
+Example budget gauges:
 
 ~~~text
 app_ai_feature_daily_budget_usd{feature}
 app_ai_global_daily_budget_usd
 ~~~
 
-Query cảnh báo feature vượt budget ngày:
+Alert query when a feature exceeds its daily budget:
 
 ~~~promql
 sum by (feature) (
@@ -717,9 +717,9 @@ on (feature)
 app_ai_feature_daily_budget_usd
 ~~~
 
-Đây là ví dụ so sánh với gauge budget do ứng dụng/configuration pipeline xuất ra. Hãy đảm bảo budget gauge chỉ có một series cho mỗi feature trong scope query.
+This example compares against a budget gauge exported by the application or configuration pipeline. Ensure the budget gauge has only one series per feature in the query scope.
 
-Một cảnh báo sớm có thể dự báo chi phí cuối ngày nếu tốc độ hiện tại tiếp tục:
+An early warning can project end-of-day cost if the current burn rate continues:
 
 ~~~promql
 sum by (feature) (
@@ -730,19 +730,19 @@ on (feature)
 app_ai_feature_daily_budget_usd
 ~~~
 
-Forecast tuyến tính giả định cost rate hiện tại giữ nguyên trong ngày. Với traffic theo giờ có tính chu kỳ, hãy so với baseline cùng khung giờ hoặc dùng budget burn model tốt hơn.
+A linear forecast assumes the current cost rate remains constant all day. For cyclical hourly traffic, compare against same-hour historical baselines or use a better budget burn model.
 
-Alert cần phân biệt:
+Alerts should distinguish:
 
-- Warning khi dự báo có nguy cơ vượt budget.
-- Page/incident khi chi phí tăng bất thường do lỗi vận hành hoặc nguy cơ vượt hard limit.
-- Release gate khi candidate prompt/model làm cost per successful task vượt ngưỡng.
+- Warning when projected spend risks exceeding budget.
+- Page/incident when spend spikes abnormally due to operational bugs or threatens hard limits.
+- Release gate when a candidate prompt/model pushes cost per successful task above threshold.
 
-## 27. Theo dõi pricing coverage và unknown cost
+## 27. Tracking Pricing Coverage and Unknown Cost
 
-Không được coi operation không tìm thấy bảng giá là cost bằng zero.
+Never treat operations missing a rate card as zero cost.
 
-Metric gợi ý:
+Suggested metrics:
 
 ~~~text
 app_ai_unpriced_model_operations_total{provider,model_family}
@@ -750,38 +750,38 @@ app_ai_usage_missing_total{provider,model_family}
 app_ai_cost_calculation_errors_total{reason}
 ~~~
 
-Dashboard cần hiển thị:
+Dashboards should display:
 
-- Tỷ lệ model operations có usage metadata.
-- Tỷ lệ operations có rate card khớp.
-- Số operations chưa được định giá.
-- Số operations có usage ước tính thay vì actual provider usage.
-- Thời điểm pricing catalog được cập nhật gần nhất.
+- Proportion of model operations with usage metadata.
+- Proportion of operations matching a rate card.
+- Count of unpriced operations.
+- Count of operations using estimated usage rather than actual provider usage.
+- Timestamp when the pricing catalog was last updated.
 
-Nếu unknown cost tăng, hãy kiểm tra model ID mới, alias thay đổi, provider mới, region/service tier chưa có rate card hoặc pricing catalog đã hết hiệu lực.
+If unknown cost increases, check for new model IDs, changed aliases, new providers, uncovered regions/service tiers, or expired pricing catalogs.
 
-Tổng cost đã tính chỉ là phần có rate card. Nếu có unpriced operations, hiển thị trạng thái incomplete và số lượng tương ứng; không báo tổng đó là toàn bộ spend.
+Calculated total cost only covers operations with a rate card. If unpriced operations exist, display an `incomplete` status and the corresponding count; do not report that sum as total spend.
 
-## 28. Kiểm thử cost calculator và attribution
+## 28. Testing the Cost Calculator and Attribution
 
-Một bộ test nên kiểm tra:
+A test suite should verify:
 
-| Scenario | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 |---|---|
-| Input/output đơn giản | Cost đúng theo rate card |
-| Cached input | Dùng cached rate, không tính hai lần |
-| Provider báo total input đã gồm cache | Adapter tách uncached/cached đúng |
-| Model alias đổi response model | Chọn rate theo billable model thực tế |
-| Rate card thay đổi theo ngày | Operation lịch sử dùng effective rate đúng |
-| Currency khác USD | Chuyển đổi theo FX rate versioned hoặc giữ currency riêng |
-| Model không có rate | Mark unpriced, không coi là zero |
-| Retry billable | Ghi từng billed attempt theo ID riêng |
-| Consumer nhận event hai lần | Idempotency ngăn cost event trùng |
-| Stream không có usage cuối | Mark incomplete/estimated |
-| Một operation có nhiều feature | Allocation theo rule, tổng không đổi |
-| Feature context mất ở async path | Ghi unknown và tăng diagnostic counter |
+| Simple input/output | Cost matches rate card |
+| Cached input | Uses cached rate, not billed twice |
+| Provider reports total input including cache | Adapter splits uncached/cached accurately |
+| Model alias resolves to new response model | Selects rate for actual billable model |
+| Rate card changes by date | Historical operation uses the right effective rate |
+| Non-USD currency | Converts via versioned FX rate or keeps separate currency |
+| Model lacks a rate | Marked unpriced, not treated as zero |
+| Billable retry | Records each billed attempt under its own ID |
+| Consumer receives duplicate event | Idempotency blocks duplicate cost event |
+| Stream lacks final usage | Marked incomplete/estimated |
+| One operation serves multiple features | Allocated by rule, total unchanged |
+| Feature context lost on async path | Recorded as `unknown` and increments diagnostic counter |
 
-Ví dụ test calculator:
+Example calculator test:
 
 ~~~java
 @Test
@@ -805,106 +805,106 @@ void calculatesCachedAndUncachedInputSeparately() {
 }
 ~~~
 
-Bộ test thực tế nên bổ sung effective-date resolution, currency, rounding policy và provider-specific usage normalization.
+A real test suite should add effective-date resolution, currency handling, rounding policies, and provider-specific usage normalization.
 
-## 29. Những sai lầm thường gặp
+## 29. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ xem tổng tiền theo provider | Không biết feature nào gây cost | Gắn feature context |
-| Chỉ nhóm theo feature | Không biết model nào làm cost tăng | Dashboard feature/model cross-tab |
-| Dùng token count làm cost | Bỏ qua rate khác nhau giữa models | Áp dụng pricing catalog |
-| Dùng giá hiện tại cho usage lịch sử | Báo cáo lịch sử sai | Effective date và pricing version |
-| Coi unknown model cost là zero | Under-report spend | Ghi unpriced operations |
-| Cộng input, cached input và total input | Double count | Chuẩn hóa billable categories |
-| Dùng double cho tiền | Sai số tích lũy | BigDecimal và rounding policy |
-| Ghi cost cho mỗi stream chunk | Chi phí bị nhân lên | Ghi một event theo final usage |
-| Không có operation ID | Retry consumer tạo cost trùng | Idempotent ledger |
-| Dùng user/task ID làm metric label | Cardinality cao | Dùng ledger/traces cho chi tiết |
-| Gán cost một operation cho nhiều feature | Tổng cost bị nhân | Single owner hoặc weighted allocation |
-| Chỉ đo model spend nhưng gọi là total cost | Bỏ qua tool/infra/storage | Tách model cost và feature total cost |
-| Không đối soát invoice | Không phát hiện lệch billing | Reconciliation định kỳ |
-| Không đo quality theo cost | Tối ưu tiền nhưng giảm chất lượng | Cost per successful task và evaluation |
+| Viewing only total spend by provider | Cannot see which feature drives cost | Attach feature context |
+| Grouping only by feature | Cannot tell which model caused spend to rise | Cross-tab feature/model dashboard |
+| Using token counts as cost | Ignores rate differences across models | Apply pricing catalog |
+| Applying current prices to historical usage | Inaccurate historical reporting | Use effective dates and pricing versions |
+| Treating unknown model cost as zero | Under-reports spend | Track unpriced operations |
+| Summing input, cached input, and total input | Double counting | Normalize into disjoint billable categories |
+| Using `double` for money | Cumulative floating-point errors | Use `BigDecimal` and rounding policy |
+| Recording cost per stream chunk | Multiplies cost | Emit one event from final usage |
+| Missing operation IDs | Consumer retries duplicate cost | Idempotent ledger |
+| Using user/task ID as a metric label | High cardinality | Store details in ledger/traces |
+| Attributing one operation's full cost to multiple features | Inflates total cost | Single owner or weighted allocation |
+| Measuring only model spend and calling it total cost | Ignores tools/infra/storage | Separate model cost from total feature cost |
+| Skipping invoice reconciliation | Misses billing discrepancies | Periodic reconciliation |
+| Ignoring quality alongside cost | Saves money while degrading quality | Track cost per successful task and evaluation |
 
-## 30. Bài tập tự kiểm tra
+## 30. Self-Check Exercises
 
-### Bài 1 — Tính cost theo token
+### Exercise 1 — Calculating Token Cost
 
-Một model operation dùng 10.000 uncached input tokens, 5.000 cached input tokens và 1.000 output tokens. Giá lần lượt là $1,00, $0,10 và $4,00 trên một triệu tokens. Cost là bao nhiêu?
+A model operation uses 10,000 uncached input tokens, 5,000 cached input tokens, and 1,000 output tokens. Rates are $1.00, $0.10, and $4.00 per million tokens, respectively. What is the cost?
 
-**Đáp án:** Input thường là $0,01; cached input là $0,0005; output là $0,004. Tổng là $0,0145.
+**Answer:** Standard input is $0.01; cached input is $0.0005; output is $0.004. Total is $0.0145.
 
-### Bài 2 — Chi phí theo feature
+### Exercise 2 — Cost by Feature
 
-RAG có 2.000 tasks và cost $12; chat có 10.000 tasks và cost $20. Feature nào có cost per task cao hơn?
+RAG has 2,000 tasks costing $12; chat has 10,000 tasks costing $20. Which feature has the higher cost per task?
 
-**Đáp án:** RAG là $0,006/task; chat là $0,002/task. RAG có cost per task cao gấp ba.
+**Answer:** RAG is $0.006/task; chat is $0.002/task. RAG has three times the cost per task.
 
-### Bài 3 — Model fallback
+### Exercise 3 — Model Fallback
 
-Feature agent dùng model A cho planner và model B cho final answer. Dashboard theo model cần ghi model nào?
+The agent feature uses Model A for the planner and Model B for the final answer. Which model should the model dashboard record?
 
-**Đáp án:** Ghi từng model operation theo model thực tế đã xử lý. Tổng feature cost là tổng cost của cả hai operations.
+**Answer:** Record each model operation under the actual model that executed it. Total feature cost is the sum of both operations' costs.
 
-### Bài 4 — Unknown pricing
+### Exercise 4 — Unknown Pricing
 
-Một model mới tạo 1.000 operations nhưng chưa có rate card. Có nên ghi cost là zero không?
+A new model runs 1,000 operations before a rate card is added. Should you record cost as zero?
 
-**Đáp án:** Không. Đánh dấu unpriced, theo dõi số operations và làm rõ rate card. Tổng cost đang incomplete.
+**Answer:** No. Mark them unpriced, track the operation count, and add the rate card. Total cost is currently incomplete.
 
-### Bài 5 — Cached tokens
+### Exercise 5 — Cached Tokens
 
-Provider báo input total 20.000 tokens, trong đó 8.000 cached tokens. Calculator cần tính uncached input bao nhiêu?
+The provider reports 20,000 total input tokens, of which 8,000 are cached tokens. How many uncached input tokens should the calculator price?
 
-**Đáp án:** 12.000 tokens nếu provider xác nhận cached là tập con của total input. Không trừ lần nữa nếu adapter đã nhận uncached input riêng.
+**Answer:** 12,000 tokens if the provider confirms cached tokens are a subset of total input. Do not subtract again if the adapter already receives uncached input separately.
 
-### Bài 6 — Một event được xử lý lại
+### Exercise 6 — Reprocessed Event
 
-Cost event bị message broker gửi lại hai lần. Làm sao tránh cộng cost hai lần?
+A cost event is redelivered twice by a message broker. How do you prevent double counting cost?
 
-**Đáp án:** Dùng operation/event ID duy nhất và idempotent upsert hoặc unique constraint trong ledger trước khi phát metric aggregate.
+**Answer:** Use a unique operation/event ID and an idempotent upsert or unique constraint in the ledger before emitting aggregate metrics.
 
-### Bài 7 — Cost tăng sau release
+### Exercise 7 — Cost Increases After a Release
 
-Cost/feature tăng 40%, nhưng task volume cũng tăng 40%. Có thể kết luận hiệu quả chi phí giảm không?
+Cost/feature rises 40%, while task volume also rises 40%. Can you conclude cost efficiency worsened?
 
-**Đáp án:** Chưa. So cost per task hoặc cost per successful task. Nếu hai tỷ lệ ổn định, spend tăng có thể chỉ do workload tăng.
+**Answer:** Not yet. Compare cost per task or cost per successful task. If both ratios remain stable, total spend may have risen simply from higher workload.
 
-### Bài 8 — Cost giảm nhưng factuality giảm
+### Exercise 8 — Cost Drops but Factuality Drops
 
-Một prompt mới giảm cost/task 20% nhưng factuality pass rate giảm từ 96% xuống 88%. Có nên promote?
+A new prompt reduces cost/task by 20%, yet factuality pass rate falls from 96% to 88%. Should you promote it?
 
-**Đáp án:** Không nên quyết định chỉ từ cost. Áp dụng quality gate theo rủi ro nghiệp vụ, review failed cases và so trade-off trên cùng dataset.
+**Answer:** Do not decide on cost alone. Apply quality gates aligned with business risk, review failed cases, and compare the trade-off on the same dataset.
 
-## 31. Checklist trước khi phát hành dashboard chi phí
+## 31. Pre-Launch Checklist for Cost Dashboards
 
-- [ ] Mỗi model operation có provider và model thực tế?
-- [ ] Usage đã được chuẩn hóa theo billable categories không chồng lấn?
-- [ ] Có feature context ở application boundary?
-- [ ] Feature context được truyền qua async, streaming và tool loops?
-- [ ] Có operation role để phân tích từng bước pipeline?
-- [ ] Pricing catalog có version, effective date, currency và source?
-- [ ] Có giá input, cached input, output và modality phù hợp?
-- [ ] Unknown pricing được đánh dấu riêng?
-- [ ] Cost calculator dùng BigDecimal và rounding policy?
-- [ ] Cost ledger có operation ID và idempotency?
-- [ ] Stream usage chỉ được ghi nhận một lần?
-- [ ] Có reconciliation với provider invoice?
-- [ ] Metric labels có cardinality hữu hạn?
-- [ ] Có dashboard theo feature và model?
-- [ ] Có cost per task và cost per successful task?
-- [ ] Có budget, forecast và cảnh báo pricing coverage?
-- [ ] Có phân biệt model spend với total feature cost?
-- [ ] Cost được đối chiếu với relevance, factuality và business success?
+- [ ] Every model operation captures actual provider and model?
+- [ ] Usage is normalized into non-overlapping billable categories?
+- [ ] Feature context is assigned at the application boundary?
+- [ ] Feature context propagates across async, streaming, and tool loops?
+- [ ] Operation roles exist to break down pipeline steps?
+- [ ] Pricing catalog includes version, effective date, currency, and source?
+- [ ] Rates exist for input, cached input, output, and relevant modalities?
+- [ ] Unknown pricing is flagged separately?
+- [ ] Cost calculator uses `BigDecimal` and an explicit rounding policy?
+- [ ] Cost ledger enforces operation IDs and idempotency?
+- [ ] Stream usage is recorded only once?
+- [ ] Reconciliation against provider invoices is in place?
+- [ ] Metric labels have bounded cardinality?
+- [ ] Dashboards exist by both feature and model?
+- [ ] Cost per task and cost per successful task are tracked?
+- [ ] Budgets, forecasts, and pricing coverage alerts are configured?
+- [ ] Model spend is separated from total feature cost?
+- [ ] Cost is evaluated alongside relevance, factuality, and business success?
 
-## 32. Tài liệu tham khảo
+## 32. References
 
-1. [Spring AI 2.1.0 — Observability](https://docs.spring.io/spring-ai/reference/observability/): ChatClient, ChatModel observations, token usage metrics và tags.
-2. [Spring AI — Chat Model API](https://docs.spring.io/spring-ai/reference/api/chatmodel.html): ChatResponse metadata và usage information theo provider.
-3. [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Micrometer counters, gauges, timers, tags và Actuator endpoints.
-4. [Micrometer — Counters](https://docs.micrometer.io/micrometer/reference/concepts/counters.html): đếm event và increment amount.
-5. [Prometheus — Instrumentation](https://prometheus.io/docs/practices/instrumentation/): metric names, labels, counters và cardinality.
-6. [Prometheus — Querying Basics](https://prometheus.io/docs/prometheus/latest/querying/basics/): selectors, range vectors, rate và increase.
-7. [OpenTelemetry — Semantic Conventions for Generative AI](https://opentelemetry.io/docs/specs/semconv/gen-ai/): model identity, provider attributes và token usage conventions.
+1. [Spring AI 2.1.0 — Observability](https://docs.spring.io/spring-ai/reference/observability/): ChatClient and ChatModel observations, token usage metrics, and tags.
+2. [Spring AI — Chat Model API](https://docs.spring.io/spring-ai/reference/api/chatmodel.html): ChatResponse metadata and provider-specific usage information.
+3. [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Micrometer counters, gauges, timers, tags, and Actuator endpoints.
+4. [Micrometer — Counters](https://docs.micrometer.io/micrometer/reference/concepts/counters.html): counting events and increment amounts.
+5. [Prometheus — Instrumentation](https://prometheus.io/docs/practices/instrumentation/): metric names, labels, counters, and cardinality.
+6. [Prometheus — Querying Basics](https://prometheus.io/docs/prometheus/latest/querying/basics/): selectors, range vectors, `rate`, and `increase`.
+7. [OpenTelemetry — Semantic Conventions for Generative AI](https://opentelemetry.io/docs/specs/semconv/gen-ai/): model identity, provider attributes, and token usage conventions.
 
-*Các giá và số liệu trong bài chỉ là ví dụ giả định. Pricing catalog production phải lấy từ nguồn chính thức hoặc hợp đồng của từng provider, lưu thời điểm hiệu lực và được đối soát với invoice. Tên metric/tag cần xác nhận trên registry thực tế; cost ledger là nguồn audit, còn Prometheus/Grafana phục vụ tổng hợp và cảnh báo.*
+*Prices and figures in this lesson are illustrative examples only. Production pricing catalogs must come from official provider sources or contracts, store effective timestamps, and be reconciled against invoices. Metric and tag names must be verified against the actual registry; the cost ledger is the audit source of truth, while Prometheus/Grafana serve aggregation and alerting.*

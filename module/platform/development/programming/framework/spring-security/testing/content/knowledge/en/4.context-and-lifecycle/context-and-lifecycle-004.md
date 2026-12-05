@@ -1,20 +1,20 @@
-# Thời điểm TEST_METHOD so với TEST_EXECUTION
+# TEST_METHOD vs TEST_EXECUTION Timing
 
-Một bài kiểm thử sử dụng `@WithUserDetails("lan")` có thể thất bại vì chưa tìm thấy người dùng `lan`, mặc dù phương thức `@BeforeEach` đã viết lệnh tạo người dùng đó. Nguyên nhân thường nằm ở **thời điểm Spring Security Test dựng `SecurityContext`**: mặc định việc dựng diễn ra *trước* `@BeforeEach`. Nếu chuyển sang `TestExecutionEvent.TEST_EXECUTION`, người dùng mới được nạp *sau* bước chuẩn bị dữ liệu.
+A test using `@WithUserDetails("lan")` may fail because user `lan` cannot be found yet, even though the `@BeforeEach` method already includes code to create that user. The cause usually lies in **when Spring Security Test builds the `SecurityContext`**: by default, setup happens *before* `@BeforeEach`. Switching to `TestExecutionEvent.TEST_EXECUTION` loads the user *after* the data preparation step.
 
-Trong chương **Ngữ cảnh và vòng đời** của module **SPRING_SECURITY_TESTING**, hai giá trị `TEST_METHOD` và `TEST_EXECUTION` giúp bạn điều khiển chính xác ranh giới thời gian của danh tính giả lập. Hiểu đúng chúng rất quan trọng khi kiểm chứng xác thực, phân quyền và bảo vệ HTTP bằng `spring-security-test` trên Servlet (`MockMvc`) hoặc Reactive (`WebTestClient`): một phép thử có thể thành công hoặc thất bại chỉ vì `Authentication` chưa tồn tại tại thời điểm mã test cần đọc.
+In the **Context and Lifecycle** chapter of the **SPRING_SECURITY_TESTING** module, the two values `TEST_METHOD` and `TEST_EXECUTION` let you precisely control the timing boundary of the mock identity. Understanding them accurately is essential when verifying authentication, authorization, and HTTP protection with `spring-security-test` on Servlet (`MockMvc`) or Reactive (`WebTestClient`): a test can pass or fail simply because `Authentication` does not yet exist at the moment test code reads it.
 
-Bài học giải thích cơ chế, các điểm chèn trong vòng đời JUnit Jupiter/Spring TestContext, cách dùng `@WithMockUser` và `@WithUserDetails`, những trường hợp nên đổi chế độ, tác động tới `@BeforeEach` và `@AfterEach`, ví dụ kiểm thử HTTP và các giới hạn khi sang luồng hoặc mô hình Reactive.
+This lesson explains the mechanism, insertion points in the JUnit Jupiter/Spring TestContext lifecycle, how to use `@WithMockUser` and `@WithUserDetails`, when to switch modes, effects on `@BeforeEach` and `@AfterEach`, HTTP testing examples, and limitations across threads or the Reactive model.
 
-## 1. TEST_METHOD và TEST_EXECUTION là gì?
+## 1. What Are TEST_METHOD and TEST_EXECUTION?
 
-Cả hai là giá trị của enum `TestExecutionEvent` trong `spring-security-test`:
+Both are values of the `TestExecutionEvent` enum in `spring-security-test`:
 
 ```java
 import org.springframework.security.test.context.support.TestExecutionEvent;
 ```
 
-Chúng được truyền vào thuộc tính `setupBefore` trên các annotation bảo mật như `@WithMockUser` hoặc `@WithUserDetails`:
+They are passed to the `setupBefore` attribute on security annotations such as `@WithMockUser` or `@WithUserDetails`:
 
 ```java
 @WithMockUser(
@@ -32,68 +32,68 @@ Chúng được truyền vào thuộc tính `setupBefore` trên các annotation 
 )
 ```
 
-Hai cách trên đều tạo một `SecurityContext` chứa `Authentication` giả lập cho bài test. **Khác biệt nằm ở lúc tạo và đặt context**, không nằm ở danh tính, authority, chính sách phân quyền hay cách dọn sau khi chạy.
+Both options create a `SecurityContext` containing a mock `Authentication` for the test. **The difference lies in when the context is created and set**, not in the identity, authorities, authorization policy, or post-test cleanup.
 
-| Thuộc tính | `TEST_METHOD` | `TEST_EXECUTION` |
+| Property | `TEST_METHOD` | `TEST_EXECUTION` |
 | --- | --- | --- |
-| Có phải giá trị mặc định không? | **Có** | Không, phải chọn tường minh |
-| Callback của Spring TestContext | `beforeTestMethod` | `beforeTestExecution` |
-| Thời điểm tương đối với JUnit `@BeforeEach` | **Trước** `@BeforeEach` | **Sau** `@BeforeEach` |
-| Khi bắt đầu thân phương thức `@Test` | Context đã được đặt | Context đã được đặt |
-| Khi `@AfterEach` đang chạy | Thông thường context vẫn còn | Thông thường context vẫn còn |
-| Cách dọn khi test kết thúc | Listener dọn ở `afterTestMethod` | Listener dọn ở `afterTestMethod` |
-| Trường hợp điển hình | `@BeforeEach` cần đọc người dùng đã giả lập | `@BeforeEach` cần chuẩn bị dữ liệu *trước khi* tạo `Authentication` |
+| Is it the default value? | **Yes** | No, must be explicitly specified |
+| Spring TestContext callback | `beforeTestMethod` | `beforeTestExecution` |
+| Timing relative to JUnit `@BeforeEach` | **Before** `@BeforeEach` | **After** `@BeforeEach` |
+| When `@Test` method body begins | Context is already set | Context is already set |
+| While `@AfterEach` is running | Context is normally still present | Context is normally still present |
+| Cleanup when the test ends | Listener clears in `afterTestMethod` | Listener clears in `afterTestMethod` |
+| Typical use case | `@BeforeEach` needs to read the mocked user | `@BeforeEach` needs to prepare data *before* `Authentication` is created |
 
-**Lưu ý tên gọi:** `TEST_METHOD` không có nghĩa context chỉ được tạo khi thân phương thức `@Test` bắt đầu. Theo Spring TestContext, callback `beforeTestMethod` diễn ra sớm hơn `@BeforeEach` của JUnit Jupiter. Tương tự, `TEST_EXECUTION` không có nghĩa listener chờ đến sau khi `@Test` chạy; `beforeTestExecution` vẫn diễn ra **trước** câu lệnh đầu tiên của `@Test`.
+**Naming note:** `TEST_METHOD` does not mean the context is created only when the `@Test` method body starts. In Spring TestContext, the `beforeTestMethod` callback runs earlier than JUnit Jupiter's `@BeforeEach`. Likewise, `TEST_EXECUTION` does not mean the listener waits until after `@Test` runs; `beforeTestExecution` still runs **before** the first statement of `@Test`.
 
-## 2. Mốc thời gian của JUnit Jupiter và Spring TestContext
+## 2. JUnit Jupiter and Spring TestContext Timeline
 
-Xét một bài test dùng `@SpringJUnitConfig` hoặc `@SpringBootTest` với `SpringExtension`. Thứ tự các mốc chính có thể được biểu diễn như sau:
+Consider a test using `@SpringJUnitConfig` or `@SpringBootTest` with `SpringExtension`. The sequence of key milestones can be represented as follows:
 
 ```text
-Thời gian
+Time
    │
    ▼
 Spring TestContext: beforeTestMethod
-   ├─ Với TEST_METHOD: tạo SecurityContext và đặt Authentication
-   └─ Với TEST_EXECUTION: chưa tạo Authentication từ annotation
+   ├─ With TEST_METHOD: creates SecurityContext and sets Authentication
+   └─ With TEST_EXECUTION: has not yet created Authentication from annotation
    │
 JUnit Jupiter: @BeforeEach
-   ├─ TEST_METHOD: có thể đọc Authentication của annotation
-   └─ TEST_EXECUTION: chưa thể đọc Authentication của annotation
+   ├─ TEST_METHOD: can read the annotation's Authentication
+   └─ TEST_EXECUTION: cannot yet read the annotation's Authentication
    │
 Spring TestContext: beforeTestExecution
-   └─ Với TEST_EXECUTION: bây giờ mới tạo và đặt context
+   └─ With TEST_EXECUTION: now creates and sets the context
    │
 JUnit Jupiter: @Test
-   └─ Cả hai chế độ đều có Authentication
+   └─ Both modes have Authentication available
    │
 Spring TestContext: afterTestExecution
    │
 JUnit Jupiter: @AfterEach
-   └─ Context của annotation thường vẫn còn nếu mã test chưa đổi nó
+   └─ The annotation's context is typically still present if test code hasn't changed it
    │
 Spring TestContext: afterTestMethod
-   └─ WithSecurityContextTestExecutionListener dọn context
+   └─ WithSecurityContextTestExecutionListener clears the context
    │
    ▼
-Kết thúc kiểm thử
+End of test
 ```
 
-Trong phần đầu bài test, `WithSecurityContextTestExecutionListener` tìm annotation được hỗ trợ (chẳng hạn `@WithMockUser` hoặc annotation tùy biến gắn `@WithSecurityContext`). Nó dùng factory tương ứng để tạo context vào sự kiện đã chọn. Khi bài test kết thúc, listener gọi cơ chế dọn ngữ cảnh thông qua `TestSecurityContextHolder.clearContext()`.
+At the start of the test, `WithSecurityContextTestExecutionListener` looks for supported annotations (such as `@WithMockUser` or a custom annotation meta-annotated with `@WithSecurityContext`). It invokes the corresponding factory to create the context at the chosen event. When the test finishes, the listener triggers context cleanup via `TestSecurityContextHolder.clearContext()`.
 
-Hai ranh giới cần phân biệt:
+Two boundaries must be distinguished:
 
-1. **`beforeTestMethod` so với `beforeTestExecution`** quyết định việc tạo context xảy ra trước hay sau `@BeforeEach`.
-2. **`afterTestExecution` so với `afterTestMethod`** là hai callback khác nhau; `WithSecurityContextTestExecutionListener` dọn context khi kết thúc phương thức test, trong `afterTestMethod`. Chọn `TEST_EXECUTION` không chuyển việc dọn thành “ngay sau `@Test`, trước `@AfterEach`”.
+1. **`beforeTestMethod` vs `beforeTestExecution`** determines whether context creation occurs before or after `@BeforeEach`.
+2. **`afterTestExecution` vs `afterTestMethod`** are two distinct callbacks; `WithSecurityContextTestExecutionListener` clears the context when the test method ends, in `afterTestMethod`. Choosing `TEST_EXECUTION` does not move cleanup to "immediately after `@Test`, before `@AfterEach`".
 
-Nếu có extension, listener hoặc logic khác chủ động đổi `SecurityContextHolder`, không nên khẳng định chắc chắn context còn nguyên vẹn tại mọi điểm. Thứ tự trên mô tả cơ chế mặc định, khi không có mã khác ghi đè.
+If another extension, listener, or logic actively modifies `SecurityContextHolder`, you cannot assume the context remains intact at every point. The sequence above describes the default mechanism when no other code overrides it.
 
-## 3. TEST_METHOD: @BeforeEach có thể sử dụng người dùng giả lập
+## 3. TEST_METHOD: @BeforeEach Can Use the Mocked User
 
-Với `TEST_METHOD`, Spring Security Test chuẩn bị authentication trước khi JUnit thực thi `@BeforeEach`. Đây là lựa chọn thuận tiện khi mã setup phải biết principal, ví dụ chuẩn bị dữ liệu sở hữu bởi người dùng hiện tại hoặc cấu hình một mock dựa trên quyền của người dùng.
+With `TEST_METHOD`, Spring Security Test prepares the authentication before JUnit executes `@BeforeEach`. This is convenient when setup code needs to know the principal, such as preparing data owned by the current user or configuring a mock based on the user's permissions.
 
-Ví dụ JUnit Jupiter dưới đây không yêu cầu database. `@SpringJUnitConfig` khởi tạo Spring TestContext, và một `@Configuration` rỗng đủ để trình diễn vai trò listener:
+The JUnit Jupiter example below requires no database. `@SpringJUnitConfig` initializes the Spring TestContext, and an empty `@Configuration` is enough to demonstrate the listener's role:
 
 ```java
 import org.junit.jupiter.api.BeforeEach;
@@ -115,7 +115,7 @@ class TestMethodTimingTest {
         Authentication authentication =
                 SecurityContextHolder.getContext().getAuthentication();
 
-        // beforeTestMethod đã chạy nên @BeforeEach thấy "lan".
+        // beforeTestMethod has already run, so @BeforeEach sees "lan".
         assertThat(authentication).isNotNull();
         assertThat(authentication.getName()).isEqualTo("lan");
     }
@@ -141,30 +141,30 @@ class TestMethodTimingTest {
 }
 ```
 
-Có thể lược bỏ `setupBefore = TEST_METHOD` vì đây là mặc định của `@WithMockUser`:
+You can omit `setupBefore = TEST_METHOD` because it is the default on `@WithMockUser`:
 
 ```java
 @Test
 @WithMockUser(username = "lan", authorities = "report:read")
 void vanLaTestMethod() {
-    // Authentication đã được chuẩn bị trước @BeforeEach.
+    // Authentication is already prepared before @BeforeEach.
 }
 ```
 
-Điểm quan trọng của ví dụ: `@BeforeEach` chỉ kiểm tra người dùng `lan` bởi lớp này có **một** phương thức test với annotation tương ứng. Nếu lớp có nhiều test dùng những danh tính khác nhau, `@BeforeEach` không nên hard-code `lan` cho tất cả. Có thể đọc tên hiện có nếu muốn chuẩn bị chung, hoặc đặt logic liên quan tới từng danh tính vào từng phương thức.
+An important detail of this example: `@BeforeEach` only asserts user `lan` because this class has **one** test method with that annotation. If a class has multiple tests using different identities, `@BeforeEach` should not hard-code `lan` for all of them. You can read whichever name is currently present for shared setup, or place identity-specific logic inside each test method.
 
-### Khi nào TEST_METHOD phù hợp?
+### When Is TEST_METHOD Appropriate?
 
-- Dữ liệu cần có để tạo `Authentication` đã tồn tại trước khi bắt đầu phương thức test.
-- `@BeforeEach` phải lấy tên/authorities từ `SecurityContextHolder` để chuẩn bị dữ liệu nghiệp vụ.
-- Muốn hành vi mặc định dễ đọc, ít khai báo.
-- Dùng `@WithMockUser` với principal và authorities giả lập có sẵn; không cần chờ repository tạo dữ liệu.
+- The data required to build `Authentication` already exists before the test method begins.
+- `@BeforeEach` needs to read the username/authorities from `SecurityContextHolder` to prepare business data.
+- You want concise, readable default behavior with minimal boilerplate.
+- You use `@WithMockUser` with a ready-made mock principal and authorities without waiting for a repository to insert data.
 
-## 4. TEST_EXECUTION: @BeforeEach chạy trước khi dựng context
+## 4. TEST_EXECUTION: @BeforeEach Runs Before Building the Context
 
-`TEST_EXECUTION` đảo thứ tự riêng giữa việc tạo context và `@BeforeEach`. Điều này hữu ích khi logic setup tạo tiền đề mà `WithSecurityContextFactory` phải sử dụng, như lưu tài khoản, gán quyền, xây tenant hoặc cấu hình `UserDetailsService`.
+`TEST_EXECUTION` reverses only the relative order between context creation and `@BeforeEach`. This is useful when setup logic creates prerequisites that `WithSecurityContextFactory` must use, such as saving an account, assigning permissions, creating a tenant, or configuring `UserDetailsService`.
 
-Một ví dụ tập trung vào mốc thời gian:
+An example focused on the timeline:
 
 ```java
 import org.junit.jupiter.api.AfterEach;
@@ -184,8 +184,8 @@ class TestExecutionTimingTest {
 
     @BeforeEach
     void beforeEach() {
-        // Trong ví dụ độc lập này, không có mã nào khác đặt context.
-        // Listener của TEST_EXECUTION chưa tạo user "lan".
+        // In this standalone example, no other code sets a context.
+        // The TEST_EXECUTION listener has not yet created user "lan".
         assertThat(SecurityContextHolder.getContext()
                 .getAuthentication()).isNull();
     }
@@ -209,7 +209,7 @@ class TestExecutionTimingTest {
 
     @AfterEach
     void afterEach() {
-        // Listener dọn ở afterTestMethod, sau callback @AfterEach.
+        // Listener cleans up in afterTestMethod, after the @AfterEach callback.
         assertThat(SecurityContextHolder.getContext()
                 .getAuthentication().getName()).isEqualTo("lan");
     }
@@ -220,37 +220,37 @@ class TestExecutionTimingTest {
 }
 ```
 
-Kỳ vọng `null` trong `@BeforeEach` là minh họa cho context độc lập chưa được thành phần nào khác đặt. Nó **không phải quy tắc toàn cục**: một extension, test infrastructure hoặc mã setup khác có thể đã đặt một authentication trước đó. Điều cần khẳng định là **authentication của `@WithMockUser(..., setupBefore = TEST_EXECUTION)` chưa được listener tạo trong `@BeforeEach`**.
+Expecting `null` inside `@BeforeEach` illustrates an isolated context not set by any other component. It is **not a universal rule**: another extension, test infrastructure, or setup code might have set an authentication earlier. What matters is that **the authentication from `@WithMockUser(..., setupBefore = TEST_EXECUTION)` has not yet been created by the listener during `@BeforeEach`**.
 
-`@AfterEach` ở ví dụ này vẫn đọc được `lan` bởi listener dọn ở `afterTestMethod`, muộn hơn JUnit `@AfterEach`. Không nên đặt `assertThat(...).isEqualTo("lan")` vào `@AfterEach` chung cho một lớp có nhiều phương thức test sử dụng các danh tính khác nhau hoặc không dùng annotation.
+`@AfterEach` in this example still reads `lan` because the listener cleans up in `afterTestMethod`, which runs later than JUnit's `@AfterEach`. You should not place `assertThat(...).isEqualTo("lan")` inside a shared `@AfterEach` for a class with multiple test methods using different identities or no annotation.
 
-## 5. Ca sử dụng quan trọng: tạo UserDetails trong @BeforeEach
+## 5. Crucial Use Case: Creating UserDetails in @BeforeEach
 
-Một lỗi rất dễ gặp là dùng `@WithUserDetails("lan")` trong khi tài khoản `lan` chỉ được tạo ở `@BeforeEach`.
+A very common mistake is using `@WithUserDetails("lan")` when the `lan` account is only created inside `@BeforeEach`.
 
-### 5.1. Vì sao mặc định có thể thất bại?
+### 5.1. Why Can the Default Mode Fail?
 
-Xét trình tự:
+Consider the sequence:
 
 ```text
-@WithUserDetails(value = "lan")    // setupBefore mặc định: TEST_METHOD
+@WithUserDetails(value = "lan")    // default setupBefore: TEST_METHOD
         │
         ▼
 beforeTestMethod
   └─ WithUserDetailsSecurityContextFactory
       └─ UserDetailsService.loadUserByUsername("lan")
-          └─ Không tìm thấy vì chưa có dữ liệu
+          └─ Not found because data does not exist yet
         │
-        X  TEST thất bại trước khi chạy @BeforeEach
+        X  TEST fails before @BeforeEach runs
         │
-@BeforeEach: createUser("lan")   // chưa kịp thực thi
+@BeforeEach: createUser("lan")   // did not get a chance to execute
 ```
 
-`@WithUserDetails` không phải một lần đăng nhập qua form hoặc HTTP Basic. Nó gọi `UserDetailsService` để nhận `UserDetails` và dựng `Authentication` cho test. Vì vậy, nếu dữ liệu chưa sẵn sàng đúng thời điểm, factory không thể tạo context.
+`@WithUserDetails` is not a form login or HTTP Basic login. It calls `UserDetailsService` to retrieve `UserDetails` and build `Authentication` for the test. Thus, if the data is not ready at the right moment, the factory cannot construct the context.
 
-### 5.2. Giải pháp: TEST_EXECUTION
+### 5.2. Solution: TEST_EXECUTION
 
-Ví dụ đầy đủ dưới đây dùng `InMemoryUserDetailsManager`. Nó chỉ có một phương thức test để tránh việc tạo trùng username trong một context được Spring cache. Ở dự án thực tế dùng repository/DB, bạn có thể thay `createUser(...)` bằng thao tác lưu dữ liệu phù hợp.
+The complete example below uses `InMemoryUserDetailsManager`. It contains only one test method to avoid duplicate-username collisions in a Spring-cached context. In a real project using a repository/DB, you can replace `createUser(...)` with the appropriate persistence call.
 
 ```java
 import org.junit.jupiter.api.BeforeEach;
@@ -311,25 +311,25 @@ class DynamicUserDetailsTest {
 }
 ```
 
-Đọc kết quả theo thứ tự:
+Tracing the outcome step by step:
 
-1. Spring TestContext gọi `beforeTestMethod`. Listener nhận ra annotation chọn `TEST_EXECUTION` và trì hoãn việc tạo context.
-2. JUnit chạy `@BeforeEach`. Bean `testUsers` nhận thêm `UserDetails` của `lan`.
-3. Spring TestContext gọi `beforeTestExecution`. Factory của `@WithUserDetails` lấy `lan` từ `testUsers`, sau đó đặt authentication vào context.
-4. Phương thức `@Test` đọc được principal và quyền mong đợi.
-5. Khi test kết thúc, listener dọn context; việc xóa dữ liệu người dùng (nếu cần) thuộc về thiết kế fixture, không phải chức năng của listener.
+1. Spring TestContext calls `beforeTestMethod`. The listener detects that the annotation specifies `TEST_EXECUTION` and defers context creation.
+2. JUnit runs `@BeforeEach`. The `testUsers` bean receives the `UserDetails` for `lan`.
+3. Spring TestContext calls `beforeTestExecution`. The `@WithUserDetails` factory fetches `lan` from `testUsers`, then sets the authentication on the context.
+4. The `@Test` method reads the expected principal and authority.
+5. When the test ends, the listener clears the context; deleting the user data (if needed) belongs to fixture design, not the listener's responsibility.
 
-`{noop}` trong chuỗi password chỉ dùng cho dữ liệu test của ví dụ; bài kiểm tra này **không xác minh mật khẩu**. Việc chọn `TEST_EXECUTION` bảo đảm thứ tự dựng context, không biến `@WithUserDetails` thành kiểm thử xác thực mật khẩu thật.
+`{noop}` in the password string is purely for the example's test data; this test **does not verify passwords**. Selecting `TEST_EXECUTION` ensures the right context-creation order, and does not turn `@WithUserDetails` into a real password-authentication test.
 
-**Nếu có nhiều phương thức test tạo cùng username trên một `InMemoryUserDetailsManager` được dùng lại**, cần xóa/tái tạo fixture hoặc tạo username riêng để tránh trùng dữ liệu. Với database, có thể dùng rollback theo transaction test, dữ liệu độc lập theo mỗi test hoặc chiến lược làm sạch rõ ràng. Listener chỉ dọn security context, không tự hoàn nguyên repository.
+**If multiple test methods create the same username on a reused `InMemoryUserDetailsManager`**, you must delete/recreate the fixture or use distinct usernames to avoid duplicate-data errors. With a database, you can use transactional test rollbacks, per-test isolated data, or an explicit cleanup strategy. The listener only clears the security context, not repositories.
 
-### Khi nào nên cân nhắc cách khác?
+### When Should You Consider Another Approach?
 
-Nếu tài khoản đã có từ fixture cấp lớp, SQL script hoặc cấu hình bean trước khi phương thức test bắt đầu, `TEST_METHOD` mặc định có thể là đủ. Không cần đổi sang `TEST_EXECUTION` theo thói quen. Chỉ thay thời điểm khi có **phụ thuộc thực sự** giữa code ở `@BeforeEach` và factory dựng context.
+If the account already exists from a class-level fixture, SQL script, or bean configuration before the test method begins, the default `TEST_METHOD` may be sufficient. Do not switch to `TEST_EXECUTION` out of habit. Change timing only when there is a **genuine dependency** between code in `@BeforeEach` and the factory creating the context.
 
-## 6. Tùy biến thời điểm với @WithSecurityContext
+## 6. Customizing Timing with @WithSecurityContext
 
-Spring Security Test cho phép viết annotation tùy biến cho principal phức tạp thông qua `@WithSecurityContext`:
+Spring Security Test lets you write custom annotations for complex principals via `@WithSecurityContext`:
 
 ```java
 @Retention(RetentionPolicy.RUNTIME)
@@ -344,35 +344,35 @@ public @interface WithTenantUser {
 }
 ```
 
-Ví dụ minh họa này giả định `WithTenantUserFactory` do ứng dụng triển khai `WithSecurityContextFactory<WithTenantUser>`. Khi annotation chọn `TEST_EXECUTION`, factory được gọi sau `@BeforeEach`, do đó có thể dùng dữ liệu tenant vừa được khởi tạo tại đó. Điều kiện vẫn là factory trả về một `SecurityContext` thích hợp, thường bằng `SecurityContextHolder.createEmptyContext()` rồi đặt `Authentication`.
+This illustrative example assumes an application-defined `WithTenantUserFactory` implementing `WithSecurityContextFactory<WithTenantUser>`. When the annotation specifies `TEST_EXECUTION`, the factory is invoked after `@BeforeEach`, so it can use tenant data initialized there. The requirement remains that the factory must return an appropriate `SecurityContext`, typically via `SecurityContextHolder.createEmptyContext()` followed by setting `Authentication`.
 
-Không nên nhầm lẫn ba hành động:
+Do not confuse three distinct concerns:
 
-- **Đặt thời điểm:** giá trị `setupBefore` trên annotation (hoặc meta-annotation `@WithSecurityContext`).
-- **Tạo nội dung:** `WithSecurityContextFactory` quyết định principal, credentials và authorities.
-- **Dọn dẹp:** `WithSecurityContextTestExecutionListener` quản lý context sau khi test kết thúc.
+- **Timing:** the `setupBefore` value on the annotation (or `@WithSecurityContext` meta-annotation).
+- **Content creation:** `WithSecurityContextFactory` determines the principal, credentials, and authorities.
+- **Cleanup:** `WithSecurityContextTestExecutionListener` manages the context after the test finishes.
 
-Muốn tùy biến thời điểm ở mỗi lần dùng annotation riêng, cần thiết kế thuộc tính và alias/meta-annotation cẩn thận. Không có bảo đảm một trường tùy ý mang tên `setupBefore` trong annotation tự tạo sẽ tự động điều khiển `@WithSecurityContext` nếu không cấu hình mapping đúng.
+If you want callers to override timing on each usage of a custom annotation, design the attribute and `@AliasFor`/meta-annotation mapping carefully. There is no guarantee that an arbitrary field named `setupBefore` on a custom annotation will automatically control `@WithSecurityContext` without proper mapping.
 
-## 7. TEST_METHOD và TEST_EXECUTION tác động thế nào tới MockMvc?
+## 7. How Do TEST_METHOD and TEST_EXECUTION Affect MockMvc?
 
-Với Servlet, `@WithMockUser` thiết lập người dùng của **bài test**, còn `MockMvc.perform(...)` gửi một request qua các filter bảo mật (khi đã tích hợp Spring Security). Hai phạm vi này có vòng đời khác nhau.
+On Servlet, `@WithMockUser` configures the user for the **test**, while `MockMvc.perform(...)` dispatches a request through the security filters (when Spring Security is integrated). These two scopes have different lifecycles.
 
 ```text
 Spring TestContext
-├─ trước @BeforeEach  ───────── TEST_METHOD đặt Authentication
-├─ @BeforeEach         ───────── khởi tạo MockMvc, fixture, mock dependency
-├─ sau @BeforeEach    ────────── TEST_EXECUTION đặt Authentication
+├─ before @BeforeEach  ───────── TEST_METHOD sets Authentication
+├─ @BeforeEach         ───────── initializes MockMvc, fixtures, mock dependencies
+├─ after @BeforeEach   ───────── TEST_EXECUTION sets Authentication
 ├─ @Test               ───────── MockMvc.perform(request)
 │                                ├─ Spring Security filter chain
-│                                ├─ kiểm tra authentication/authorization
-│                                └─ dọn context request
-└─ afterTestMethod     ───────── dọn TestSecurityContextHolder
+│                                ├─ checks authentication/authorization
+│                                └─ clears request context
+└─ afterTestMethod     ───────── clears TestSecurityContextHolder
 ```
 
-**Cả hai lựa chọn đều có thể dùng để kiểm thử request gọi trong thân `@Test`.** Mã xử lý request sẽ nhìn thấy danh tính giả lập nếu `MockMvc` được thiết lập đúng với Spring Security. Sự khác nhau lộ rõ khi `@BeforeEach` chủ động đọc context hoặc thực hiện một request cần danh tính của annotation.
+**Both options work for testing requests sent inside the `@Test` body.** Request handling code will see the mocked identity if `MockMvc` is properly configured with Spring Security. The difference shows up when `@BeforeEach` actively reads the context or sends a request that needs the annotation's identity.
 
-Ví dụ Servlet dùng `MockMvc` trong một ứng dụng đã có controller `GET /api/reports`, endpoint yêu cầu `ROLE_READER` và cấu hình HTTP Basic:
+Servlet example using `MockMvc` in an application that already has a `GET /api/reports` controller, where the endpoint requires `ROLE_READER` and HTTP Basic is configured:
 
 ```java
 import org.junit.jupiter.api.BeforeEach;
@@ -398,8 +398,8 @@ class ReportHttpTimingTest {
 
     @BeforeEach
     void prepareFixture() {
-        // Với TEST_EXECUTION, user "lan" chưa được listener gắn vào holder.
-        // Có thể khởi tạo dữ liệu, mock service và các fixture ở đây.
+        // With TEST_EXECUTION, user "lan" has not yet been attached by the listener.
+        // You can initialize data, mock services, and fixtures here.
     }
 
     @Test
@@ -418,42 +418,42 @@ class ReportHttpTimingTest {
 }
 ```
 
-Đây là ví dụ cần **ứng dụng Spring Boot thực tế** có endpoint và `SecurityFilterChain` đúng như giả định. Mã `@SpringBootTest` và `@AutoConfigureMockMvc` chỉ tạo cơ sở kiểm thử; chúng không tự tạo endpoint. Nếu test cấu hình `MockMvc` thủ công, có thể dùng `MockMvcBuilders.webAppContextSetup(webApplicationContext).apply(springSecurity()).build()` để tích hợp các security filter.
+This example requires a **real Spring Boot application** with the assumed endpoint and `SecurityFilterChain`. `@SpringBootTest` and `@AutoConfigureMockMvc` only set up the test harness; they do not create the endpoint themselves. If the test builds `MockMvc` manually, you can use `MockMvcBuilders.webAppContextSetup(webApplicationContext).apply(springSecurity()).build()` to integrate security filters.
 
-Trong bài kiểm thử HTTP đầy đủ, nên có cả các ca:
+In a complete HTTP test suite, all of the following cases should be covered:
 
-| Danh tính/request | Giả định chính sách `/api/reports` yêu cầu `ROLE_READER` | Kỳ vọng với HTTP Basic |
+| Identity/request | Assuming policy on `/api/reports` requires `ROLE_READER` | Expected with HTTP Basic |
 | --- | --- | --- |
-| Không có người dùng | Chưa xác thực | `401 Unauthorized` |
-| `@WithMockUser(roles = "GUEST")` | Đăng nhập nhưng thiếu quyền | `403 Forbidden` |
-| `@WithMockUser(roles = "READER")` | Đủ quyền | `200 OK` |
+| No user | Unauthenticated | `401 Unauthorized` |
+| `@WithMockUser(roles = "GUEST")` | Authenticated but missing authority | `403 Forbidden` |
+| `@WithMockUser(roles = "READER")` | Authorized | `200 OK` |
 
-Các mã trên phụ thuộc `SecurityFilterChain` và entry point thực tế; nếu ứng dụng bật form login, request chưa xác thực có thể nhận `302`. Cả `TEST_METHOD` và `TEST_EXECUTION` đều có thể kiểm chứng các ca này khi request được gửi **trong `@Test`**. Nếu dùng `@BeforeEach` để gọi endpoint có bảo vệ, chọn `TEST_METHOD` hoặc cấp danh tính tường minh cho request; `TEST_EXECUTION` chưa tạo người dùng từ annotation tại thời điểm `@BeforeEach` chạy.
+These status codes depend on the actual `SecurityFilterChain` and entry point; if the application enables form login, unauthenticated requests may receive `302`. Both `TEST_METHOD` and `TEST_EXECUTION` can verify these cases when requests are sent **inside `@Test`**. If `@BeforeEach` calls a protected endpoint, choose `TEST_METHOD` or explicitly attach an identity to the request; `TEST_EXECUTION` has not yet created the annotation's user when `@BeforeEach` runs.
 
-### Không lấy thời điểm tạo context làm bằng chứng HTTP đã bảo vệ
+### Do Not Treat Context Creation Timing as Proof of HTTP Protection
 
-Một bài test có `SecurityContextHolder.getContext().getAuthentication()` khác `null` chứng minh rằng danh tính được gắn trên **luồng test**. Nó chưa chứng minh `MockMvc` đã chạy `SecurityFilterChain`. Luôn cấu hình Spring Security vào `MockMvc` và assert response/behavior khi được phép cũng như khi bị từ chối.
+A test showing `SecurityContextHolder.getContext().getAuthentication()` is non-null proves that the identity was attached on the **test thread**. It does not prove that `MockMvc` executed `SecurityFilterChain`. Always integrate Spring Security into `MockMvc` and assert responses/behavior both when permitted and when denied.
 
-Khi thực hiện nhiều request và muốn dùng danh tính của test, có thể dùng `SecurityMockMvcRequestPostProcessors.testSecurityContext()` để chỉ rõ nguồn context cho request:
+When executing multiple requests and wanting to reuse the test's identity, you can use `SecurityMockMvcRequestPostProcessors.testSecurityContext()` to make the context source explicit for a request:
 
 ```java
 mockMvc.perform(get("/api/reports").with(testSecurityContext()))
         .andExpect(status().isOk());
 ```
 
-Với `springSecurity()` hoặc auto-configure phù hợp, việc cấp context từ annotation thường đã được tích hợp. Lời gọi `testSecurityContext()` hữu ích khi muốn minh họa ranh giới giữa test holder và request.
+With `springSecurity()` or appropriate auto-configuration, supplying the annotation context is usually already wired. Calling `testSecurityContext()` is useful when highlighting the boundary between the test holder and the request.
 
-## 8. Reactive, luồng nền và các giới hạn cần biết
+## 8. Reactive, Background Threads, and Important Limitations
 
-`setupBefore` điều khiển **thời điểm** listener đặt `SecurityContext`, không phải cơ chế lan truyền bảo mật giữa các luồng.
+`setupBefore` controls **when** the listener sets `SecurityContext`, not a mechanism for propagating security across threads.
 
-### Servlet và tác vụ bất đồng bộ
+### Servlet and Asynchronous Tasks
 
-`SecurityContextHolder` mặc định dùng `ThreadLocal` trên Servlet. Một `@WithMockUser(setupBefore = TEST_EXECUTION)` có thể gắn đúng user ngay trước `@Test` nhưng tác vụ chạy bằng `ExecutorService` vẫn không tự nhìn thấy user đó. Khi thực sự chuyển luồng, dùng các wrapper hỗ trợ như `DelegatingSecurityContextExecutorService` hoặc một executor/decorator tương ứng, và bảo đảm dọn context worker sau tác vụ. Đổi `setupBefore` không giải quyết vấn đề truyền luồng.
+`SecurityContextHolder` uses `ThreadLocal` by default on Servlet. `@WithMockUser(setupBefore = TEST_EXECUTION)` can attach the right user just before `@Test`, yet tasks executed on an `ExecutorService` still will not automatically see that user. Whenever switching threads, use supporting wrappers such as `DelegatingSecurityContextExecutorService` or a corresponding executor/decorator, and ensure the worker context is cleared after the task. Changing `setupBefore` does not solve thread propagation.
 
-### WebFlux và WebTestClient
+### WebFlux and WebTestClient
 
-Ứng dụng Reactive dùng **Reactor Context** cho security context trong pipeline, không dựa vào một `ThreadLocal` cố định xuyên suốt. Spring Security Test có tích hợp Reactive riêng, gồm `ReactorContextTestExecutionListener` cho kiểm thử Reactive phù hợp và `SecurityMockServerConfigurers` cho `WebTestClient`:
+Reactive applications use **Reactor Context** for the security context along the pipeline, rather than relying on a fixed `ThreadLocal` throughout. Spring Security Test has dedicated Reactive support, including `ReactorContextTestExecutionListener` for appropriate Reactive tests and `SecurityMockServerConfigurers` for `WebTestClient`:
 
 ```java
 import static org.springframework.security.test.web.reactive.server
@@ -465,48 +465,48 @@ webTestClient.mutateWith(mockUser("lan").roles("READER"))
         .expectStatus().isOk();
 ```
 
-Ví dụ giả định `WebTestClient` được tích hợp Spring Security và endpoint cho phép `ROLE_READER`. Cách cấp người dùng cho request Reactive này độc lập với lựa chọn `setupBefore` trên `@WithMockUser`; nếu code test cũng dùng annotation, cần hiểu phần listener dành cho Spring TestContext và phần Reactor Context/HTTP WebFlux phối hợp ra sao.
+This example assumes `WebTestClient` is integrated with Spring Security and the endpoint permits `ROLE_READER`. This way of supplying a user to a Reactive request is independent of `setupBefore` on `@WithMockUser`; if test code also uses annotations, understand how the Spring TestContext listener and Reactor Context/WebFlux HTTP work together.
 
-### JWT, OAuth2 và OIDC giả lập
+### Mocked JWT, OAuth2, and OIDC
 
-Khi `MockMvc` hoặc `WebTestClient` dùng `jwt()`, `oauth2Login()`, `oidcLogin()` và các mock security configurer tương ứng, danh tính/token giả lập thường được cấp ngay trên **request**. Không nên suy ra rằng đặt `setupBefore = TEST_EXECUTION` sẽ làm token được ký, được kiểm tra chữ ký, đi qua OAuth2 Authorization Server hay trải qua đăng nhập OIDC thật.
+When `MockMvc` or `WebTestClient` uses `jwt()`, `oauth2Login()`, `oidcLogin()`, and the corresponding mock security configurers, the mocked identity/token is usually supplied directly on the **request**. Do not infer that setting `setupBefore = TEST_EXECUTION` causes a token to be signed, signature-checked, routed through an OAuth2 Authorization Server, or verified via real OIDC login.
 
-Nếu mục tiêu là phân quyền theo claims/scope/roles, mock phù hợp. Nếu mục tiêu là xác minh JWT sai chữ ký, token hết hạn, issuer/audience hoặc luồng login thật, hãy thiết kế bài test đi qua thành phần xác thực thực tế tương ứng.
+If the goal is testing authorization by claims/scopes/roles, mocks are appropriate. If the goal is verifying invalid JWT signatures, expired tokens, issuer/audience validation, or real login flows, design tests that exercise the corresponding real authentication components.
 
-## 9. Những lỗi thường gặp khi chọn thời điểm
+## 9. Common Mistakes When Choosing Timing
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| `@BeforeEach` thấy user `lan` trong lúc muốn kiểm tra trạng thái chưa xác thực | Dùng mặc định `TEST_METHOD` | Cân nhắc `TEST_EXECUTION`; khi khởi tạo dữ liệu không nên giả định chưa có context nếu có listener khác |
-| `@BeforeEach` gọi `getAuthentication().getName()` và gặp `NullPointerException` | Test chọn `TEST_EXECUTION` | Di chuyển code cần user vào `@Test`/sau thời điểm setup hoặc dùng `TEST_METHOD` |
-| `@WithUserDetails("lan")` báo `UsernameNotFoundException` | User được tạo ở `@BeforeEach` nhưng factory chạy ở `beforeTestMethod` | Dùng `setupBefore = TEST_EXECUTION` hoặc tạo user sớm hơn |
-| `@Test` không có user dù đã chú thích `@WithMockUser` | Không có Spring TestContext, thiếu listener hoặc cấu hình listener bị thay thế | Kiểm tra `SpringExtension`/`@SpringBootTest` và `@TestExecutionListeners` |
-| `@AfterEach` vẫn thấy user, tưởng bị rò rỉ | Listener chưa chạy `afterTestMethod` | Đây là vòng đời bình thường; sau đó listener dọn context |
-| Test thứ hai nhận danh tính của test thứ nhất | Mã tự gắn context mà không dọn, dùng biến static hoặc thay chiến lược holder toàn cục | Dùng `TestSecurityContextHolder.clearContext()`, `try/finally` và giữ test độc lập |
-| Có người dùng trong `@Test` nhưng request trả `401` | `MockMvc` chưa tích hợp security filter/context từ test hoặc request chạy qua mạng thật | Tích hợp `springSecurity()`; với server thật, gửi credentials/token trong request |
-| Request trả `403` dù role đúng | Rule dùng authority khác, hoặc CSRF cản request thay đổi trạng thái | Kiểm tra `roles`/`authorities` và `csrf()` trong request |
-| Test Reactive mất user sau khi đổi luồng | Dùng `SecurityContextHolder` ThreadLocal để suy luận ngữ cảnh Reactor | Dùng API và mock configurer dành cho Reactor/WebFlux |
+| `@BeforeEach` sees user `lan` when trying to check unauthenticated state | Using default `TEST_METHOD` | Consider `TEST_EXECUTION`; during data setup, do not assume no context exists if other listeners are active |
+| `@BeforeEach` calls `getAuthentication().getName()` and hits `NullPointerException` | Test chose `TEST_EXECUTION` | Move code needing the user into `@Test`/after setup time, or use `TEST_METHOD` |
+| `@WithUserDetails("lan")` throws `UsernameNotFoundException` | User is created in `@BeforeEach` while factory runs in `beforeTestMethod` | Use `setupBefore = TEST_EXECUTION` or create the user earlier |
+| `@Test` has no user despite `@WithMockUser` | Missing Spring TestContext, missing listener, or overridden listener list | Check `SpringExtension`/`@SpringBootTest` and `@TestExecutionListeners` |
+| `@AfterEach` still sees the user, looks like a leak | Listener has not run `afterTestMethod` yet | That is normal lifecycle order; the listener clears the context afterward |
+| Second test receives the first test's identity | Context set manually without cleanup, static variable used, or global holder strategy changed | Call `TestSecurityContextHolder.clearContext()`, use `try/finally`, keep tests isolated |
+| `@Test` has a user but the request returns `401` | `MockMvc` lacks security filter/test-context integration, or request goes over real network | Integrate `springSecurity()`; for real servers, send credentials/token in the request |
+| Request returns `403` despite the right role | Rule checks a different authority, or CSRF blocks state-changing requests | Check `roles`/`authorities` and `csrf()` in the request |
+| Reactive test loses user after thread switch | Relying on `SecurityContextHolder` ThreadLocal to infer Reactor context | Use Reactor/WebFlux APIs and mock configurers |
 
-### Quy tắc chọn nhanh
+### Quick Selection Rule
 
-Nếu `@BeforeEach` **cần đọc** người dùng mà annotation cung cấp, ưu tiên `TEST_METHOD`. Nếu `@BeforeEach` **cần tạo dữ liệu để factory tạo được** người dùng đó, chọn `TEST_EXECUTION`. Nếu chỉ có `@Test` sử dụng user giả lập, cả hai thường tương đương về kết quả; giữ mặc định để mã ngắn gọn.
+If `@BeforeEach` **needs to read** the user provided by the annotation, prefer `TEST_METHOD`. If `@BeforeEach` **needs to create data so the factory can build** that user, choose `TEST_EXECUTION`. If only `@Test` uses the mock user, both usually produce the same outcome; keep the default to keep code concise.
 
-Đừng dùng `@DirtiesContext` hoặc đổi `SecurityContextHolder` sang `MODE_GLOBAL` để xử lý sai lệch thời điểm. Đây là các thay đổi ở phạm vi lớn hơn, không giải quyết đúng việc listener chạy trước hay sau `@BeforeEach`.
+Do not use `@DirtiesContext` or switch `SecurityContextHolder` to `MODE_GLOBAL` to work around timing mismatches. Those are broad changes that do not address whether the listener runs before or after `@BeforeEach`.
 
-## 10. Bài thực hành
+## 10. Practice Exercise
 
-Chuẩn bị một project Spring Security Test với JUnit Jupiter và một `UserDetailsService` kiểm thử. Hoàn thành các bước sau:
+Prepare a Spring Security Test project with JUnit Jupiter and a test `UserDetailsService`. Complete the following steps:
 
-1. Viết bài test dùng `@WithMockUser` mặc định. Trong `@BeforeEach` đọc `SecurityContextHolder.getContext().getAuthentication().getName()` và xác minh người dùng đã tồn tại.
-2. Chuyển annotation sang `setupBefore = TEST_EXECUTION`. Đặt assertion ở `@Test`, rồi kiểm tra rằng người dùng của annotation chưa được tạo tại `@BeforeEach` trong một context độc lập.
-3. Tạo `UserDetails` trong `@BeforeEach` và dùng `@WithUserDetails` mặc định để quan sát vì sao factory có thể thất bại. Chuyển sang `TEST_EXECUTION` và kiểm chứng người dùng được nạp thành công.
-4. Tạo endpoint HTTP yêu cầu `ROLE_READER`, tích hợp Spring Security vào `MockMvc` và gửi ba request với danh tính vô danh, `GUEST` và `READER`. Giải thích vì sao chọn `TEST_METHOD` hay `TEST_EXECUTION` không thay đổi rule phân quyền khi request chạy trong `@Test`.
-5. Thêm `@AfterEach` để quan sát authentication khi test vừa chạy xong. Giải thích callback nào của Spring TestContext chịu trách nhiệm dọn context.
-6. Tạo một bài test WebFlux tương tự với `WebTestClient.mutateWith(mockUser(...))` và so sánh thời điểm dựng context test với cách danh tính đi qua Reactor Context.
+1. Write a test using the default `@WithMockUser`. Inside `@BeforeEach`, read `SecurityContextHolder.getContext().getAuthentication().getName()` and verify the user already exists.
+2. Switch the annotation to `setupBefore = TEST_EXECUTION`. Put assertions in `@Test`, and verify that the annotation's user has not yet been created in `@BeforeEach` within an isolated context.
+3. Create `UserDetails` inside `@BeforeEach` and use the default `@WithUserDetails` to observe why the factory can fail. Switch to `TEST_EXECUTION` and verify the user loads successfully.
+4. Create an HTTP endpoint requiring `ROLE_READER`, integrate Spring Security into `MockMvc`, and send three requests as anonymous, `GUEST`, and `READER`. Explain why choosing `TEST_METHOD` or `TEST_EXECUTION` does not alter authorization rules when the requests run in `@Test`.
+5. Add `@AfterEach` to observe authentication right after the test finishes. Explain which Spring TestContext callback is responsible for clearing the context.
+6. Create a similar WebFlux test with `WebTestClient.mutateWith(mockUser(...))` and compare test-context setup timing with how identity flows through Reactor Context.
 
-Sau khi làm xong, bạn cần phân biệt được ba câu hỏi: **context được tạo lúc nào; context được dùng ở luồng/request nào; context được dọn ở đâu?** Chọn đúng `setupBefore` giải quyết câu hỏi đầu tiên; hai câu còn lại cần hiểu cơ chế lưu và truyền ngữ cảnh của Spring Security.
+Once done, you should be able to answer three questions: **when is the context created; which thread/request uses the context; and where is the context cleared?** Choosing the right `setupBefore` solves the first question; the other two require understanding Spring Security's context storage and propagation mechanisms.
 
-## Tài liệu tham khảo
+### References
 
 - [Spring Security — Testing Method Security](https://docs.spring.io/spring-security/reference/servlet/test/method.html)
 - [Spring Security API — TestExecutionEvent](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/test/context/support/TestExecutionEvent.html)

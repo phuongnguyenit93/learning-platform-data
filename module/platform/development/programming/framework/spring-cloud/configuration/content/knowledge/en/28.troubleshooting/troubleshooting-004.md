@@ -1,20 +1,20 @@
-# Lỗi clone hoặc fetch Git do token, SSH, proxy hay quyền thư mục
+# Git Clone or Fetch Failures Due to Tokens, SSH, Proxy, or Directory Permissions
 
-## 1. Hiểu đúng vị trí xảy ra lỗi
+## 1. Understand Exactly Where the Failure Occurs
 
-Khi dùng Git làm backend, Spring Cloud Config Server phải lấy repository từ xa và duy trì một working copy cục bộ. Việc clone/fetch này do Config Server thực hiện trong tiến trình Java, thông qua JGit. Nó không phải thao tác Git mà Config Client thực hiện trên máy của client.
+When using Git as a backend, Spring Cloud Config Server must pull the remote repository and maintain a local working copy. This clone/fetch is performed by Config Server inside the Java process via JGit. It is not a Git operation executed by Config Client on the client's machine.
 
-Luồng cơ bản:
+Basic flow:
 
 ```mermaid
 flowchart LR
     C[Config Client] -->|GET /application/profile/label| S[Config Server]
-    S --> R{Working copy đã có?}
-    R -->|Chưa| CL[Clone remote Git]
-    R -->|Có| F[Fetch remote Git]
-    CL --> D[Checkout label và đọc file cấu hình]
+    S --> R{Working copy exists?}
+    R -->|No| CL[Clone remote Git]
+    R -->|Yes| F[Fetch remote Git]
+    CL --> D[Checkout label and read config files]
     F --> D
-    D --> E[Trả Environment response]
+    D --> E[Return Environment response]
     G[(Git provider)] <--> CL
     G <--> F
     S --> FS[(basedir / local filesystem)]
@@ -22,23 +22,23 @@ flowchart LR
     F --> FS
 ```
 
-Một lỗi clone/fetch có thể đến từ nhiều lớp:
+A clone/fetch error can originate from several layers:
 
-- URI hoặc repository không đúng.
-- Token/username hết hạn, thiếu scope hoặc không có quyền đọc.
-- SSH private key không khớp, chưa được cấp quyền hoặc host key chưa được tin cậy.
-- DNS, firewall, proxy hoặc TLS ngăn kết nối.
-- Tài khoản chạy Config Server không đọc được key/known_hosts hoặc không ghi được thư mục làm việc.
-- Disk đầy, volume chỉ đọc, home directory không tồn tại hoặc JGit không ghi được cấu hình local.
-- Remote đã truy cập được nhưng branch/tag/label không tồn tại hoặc working copy cục bộ bị lệch.
+- Incorrect URI or repository.
+- Expired token/username, missing scopes, or lack of read permissions.
+- Mismatched SSH private key, unauthorized key, or untrusted host key.
+- DNS, firewall, proxy, or TLS blocking the connection.
+- The account running Config Server cannot read keys/`known_hosts` or cannot write to the working directory.
+- Full disk, read-only volume, missing home directory, or JGit unable to write local configuration.
+- The remote is reachable, but the branch/tag/label does not exist or the local working copy has drifted.
 
-Điều quan trọng là tìm đúng lớp lỗi trước khi thay credential, tắt kiểm tra TLS hoặc xóa working copy.
+It is important to locate the exact failing layer before rotating credentials, disabling TLS checks, or deleting the working copy.
 
-## 2. Phân biệt clone-on-start và lazy clone
+## 2. Distinguish `clone-on-start` From Lazy Clone
 
-Mặc định, Config Server clone remote repository khi có request cấu hình đầu tiên. Đây là *lazy clone*. Vì vậy, process Config Server có thể khởi động thành công dù Git URI sai, token hết hạn hoặc repository không truy cập được; lỗi chỉ xuất hiện khi client đầu tiên yêu cầu cấu hình.
+By default, Config Server clones the remote repository when the first configuration request arrives. This is *lazy clone*. As a result, the Config Server process can start successfully even when the Git URI is wrong, the token has expired, or the repository is unreachable; the error only surfaces when the first client requests configuration.
 
-Có thể yêu cầu clone ngay lúc server khởi động:
+You can instruct the server to clone immediately at startup:
 
 ```yaml
 spring:
@@ -50,28 +50,28 @@ spring:
           clone-on-start: true
 ```
 
-`clone-on-start: true` giúp phát hiện sớm lỗi URI, quyền và kết nối khi startup. Với nhiều repository, có thể bật theo repository tương ứng trong cấu hình `repos`.
+`clone-on-start: true` catches URI, permission, and connectivity errors early during startup. With multiple repositories, you can enable it per repository in the `repos` configuration.
 
-| Chế độ | Khi nào phát hiện lỗi? | Tác động vận hành |
+| Mode | When is the error detected? | Operational impact |
 |---|---|---|
-| Lazy clone (mặc định) | Khi request đầu tiên cần repository đó. | Server có thể `UP` nhưng endpoint cấu hình thất bại. |
-| `clone-on-start: true` | Trong startup của Config Server. | Deployment thất bại sớm nếu repository bắt buộc không thể clone. |
+| Lazy clone (default) | On the first request needing that repository. | Server may report `UP` while config endpoints fail. |
+| `clone-on-start: true` | During Config Server startup. | Deployment fails early if a required repository cannot be cloned. |
 
-Chọn chế độ dựa trên yêu cầu sẵn sàng. Với repository thiết yếu, clone-on-start giúp deployment không đưa server lên trạng thái tưởng như khỏe nhưng chưa đọc được cấu hình. Với repository chỉ được một số ứng dụng sử dụng, có thể cân nhắc lazy clone và kiểm tra health theo repository.
+Choose the mode based on availability requirements. For essential repositories, `clone-on-start` prevents deployments from marking a server healthy before it can read configuration. For repositories used by only a subset of applications, consider lazy clone and per-repository health checks.
 
-## 3. Kiểm tra đúng repository và URI trước khi kiểm tra credential
+## 3. Verify the Repository and URI Before Checking Credentials
 
-Đọc cấu hình runtime của Config Server và xác nhận:
+Inspect Config Server's runtime configuration and confirm:
 
-- `spring.cloud.config.server.git.uri` trỏ đến đúng clone URL, không phải URL trang web của repository.
-- Đúng giao thức: `https://` hoặc SSH như `git@host:group/repo.git`.
-- Đúng organization/group, project và tên repository.
-- Repository còn tồn tại và service account có quyền đọc.
-- Nếu dùng `repos` hoặc pattern matching, application/profile request có khớp repository được chọn không.
-- Nếu dùng placeholder `{application}` hoặc `{profile}`, giá trị được thay vào tạo thành URI hợp lệ.
-- Nếu dùng `search-paths`, kiểm tra đường dẫn thư mục cấu hình sau khi clone; đây là lỗi tìm file sau clone, không phải lỗi xác thực Git.
+- `spring.cloud.config.server.git.uri` points to the exact clone URL, not the repository's web UI URL.
+- The protocol is accurate: `https://` or SSH such as `git@host:group/repo.git`.
+- Organization/group, project, and repository names match.
+- The repository still exists and the service account has read access.
+- If using `repos` or pattern matching, the application/profile request matches the intended repository.
+- If using `{application}` or `{profile}` placeholders, substituted values form a valid URI.
+- If using `search-paths`, inspect the config directory path after cloning; that is a post-clone file lookup issue, not a Git authentication error.
 
-Ví dụ URI HTTPS:
+HTTPS URI example:
 
 ```yaml
 spring:
@@ -82,7 +82,7 @@ spring:
           uri: https://git.example.internal/platform/config-repo.git
 ```
 
-Ví dụ URI SSH:
+SSH URI example:
 
 ```yaml
 spring:
@@ -93,11 +93,11 @@ spring:
           uri: git@git.example.internal:platform/config-repo.git
 ```
 
-Một số Git provider trả `404 Not Found` khi repository không tồn tại **hoặc** khi danh tính hiện tại không có quyền nhìn thấy repository. Không kết luận URI sai chỉ từ 404; đối chiếu quyền đọc bằng tài khoản dịch vụ.
+Some Git providers return `404 Not Found` either when a repository does not exist **or** when the current identity does not have permission to see the repository. Do not conclude the URI is wrong solely from a 404; verify read access with the service account.
 
-## 4. HTTPS: kiểm tra username, token và quyền đọc repository
+## 4. HTTPS: Check Username, Token, and Repository Read Permissions
 
-Spring Cloud Config Server hỗ trợ HTTP Basic authentication với hai thuộc tính riêng `username` và `password`:
+Spring Cloud Config Server supports HTTP Basic authentication with two separate properties, `username` and `password`:
 
 ```yaml
 spring:
@@ -110,87 +110,87 @@ spring:
           password: ${CONFIG_GIT_TOKEN}
 ```
 
-Đối với Git provider dùng Personal Access Token (PAT), deploy token hoặc app password, cách đặt username/password phụ thuộc provider. Nhiều provider yêu cầu username tài khoản/bot và PAT ở vị trí password; một số provider cấp token có username riêng. Dùng đúng hướng dẫn của provider, không giả định mọi token đều dùng cùng một quy tắc.
+For Git providers using a Personal Access Token (PAT), deploy token, or app password, how `username`/`password` should be set depends on the provider. Many providers require an account/bot username with the PAT in the `password` field; some providers issue tokens with a dedicated username. Follow your provider's documentation rather than assuming every token follows the same rule.
 
-Kiểm tra các điểm sau:
+Check the following:
 
-1. Token chưa hết hạn, chưa bị revoke và chưa bị rotate mà Config Server vẫn dùng giá trị cũ.
-2. Token có quyền đọc repository/content; quyền quản trị hoặc ghi không cần thiết.
-3. Token được cấp cho đúng organization/project/repository.
-4. Nếu organization bật SSO/SAML, token đã được authorize cho organization đó.
-5. Account/bot chưa bị khóa và repository không bị chuyển tên hoặc chuyển namespace.
-6. Giá trị token được nạp vào tiến trình Config Server thực sự là bản mới; kiểm tra secret reference/version, không in token ra log.
+1. The token has not expired, been revoked, or been rotated while Config Server still holds the old value.
+2. The token has repository/content read permission; administrative or write permissions are unnecessary.
+3. The token is scoped to the right organization/project/repository.
+4. If the organization uses SSO/SAML, the token is authorized for that organization.
+5. The account/bot has not been suspended and the repository has not been renamed or moved to another namespace.
+6. The token value loaded into the Config Server process is genuinely the new one; check the secret reference/version without printing the token to logs.
 
-Không nhúng credential vào URI dạng `https://user:token@host/repo.git`. URL có thể xuất hiện trong log, exception, process arguments hoặc Actuator metadata. Giữ URI sạch và cấp credential qua secret manager/environment injection.
+Do not embed credentials inside the URI such as `https://user:token@host/repo.git`. URLs can appear in logs, exceptions, process arguments, or Actuator metadata. Keep the URI clean and supply credentials via a secret manager or environment injection.
 
-### Phân biệt lỗi xác thực và lỗi quyền
+### Distinguish Authentication Errors From Authorization Errors
 
-| Dấu hiệu | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common cause | How to handle |
 |---|---|---|
-| `401 Unauthorized` | Username/token thiếu, sai, hết hạn hoặc không được provider chấp nhận. | Xác minh credential và cách provider yêu cầu truyền PAT. |
-| `403 Forbidden` | Đã xác định danh tính nhưng token thiếu quyền hoặc policy chặn. | Cấp đúng quyền read repository, kiểm tra SSO/organization policy. |
-| `404 Not Found` | Sai URI hoặc provider ẩn repository không được phép truy cập. | Kiểm tra clone URL và quyền bằng đúng service account. |
-| `Authentication is required` | JGit không nhận được credential hợp lệ. | Kiểm tra username/password binding và secret injection. |
-| `not authorized`/`access denied` | Token không có quyền đọc repository hoặc branch bị bảo vệ theo policy. | Kiểm tra repo permission và policy phía provider. |
+| `401 Unauthorized` | Username/token missing, wrong, expired, or rejected by provider. | Verify credentials and how the provider expects PATs to be passed. |
+| `403 Forbidden` | Identity authenticated, but token lacks permissions or is blocked by policy. | Grant read repository permission and check SSO/organization policies. |
+| `404 Not Found` | Wrong URI or provider hides repositories without access. | Verify clone URL and permissions using the exact service account. |
+| `Authentication is required` | JGit did not receive valid credentials. | Check `username`/`password` binding and secret injection. |
+| `not authorized`/`access denied` | Token lacks repository read permission or branch is protected by policy. | Check repo permissions and provider-side policies. |
 
-## 5. Không nhầm Git CLI credential helper với credential của JGit
+## 5. Do Not Confuse Git CLI Credential Helpers With JGit Credentials
 
-Spring Cloud Config Server sử dụng JGit để truy cập Git. JGit chạy bên trong JVM và không nhất thiết dùng Git CLI, Git Credential Manager, `credential.helper`, shell profile hoặc thông tin đăng nhập của người đang mở terminal.
+Spring Cloud Config Server uses JGit to access Git. JGit runs inside the JVM and does not necessarily use the Git CLI, Git Credential Manager, `credential.helper`, shell profile, or the interactive login of the user opening a terminal.
 
-Do đó, lệnh `git clone` thành công trên máy developer chưa chứng minh Config Server clone được. Có thể hai môi trường khác nhau về:
+Therefore, a `git clone` command succeeding on a developer's laptop does not prove Config Server can clone. The two environments may differ in:
 
 - OS user/service account.
-- `HOME`, thư mục `.ssh`, `.gitconfig` và credential store.
-- Java trust store và proxy properties.
-- File private key, known_hosts và quyền đọc file.
-- Environment variables và secret version.
-- Network route, DNS và firewall.
+- `HOME`, `.ssh` directory, `.gitconfig`, and credential store.
+- Java trust store and proxy properties.
+- Private key files, `known_hosts`, and file read permissions.
+- Environment variables and secret versions.
+- Network routes, DNS, and firewall rules.
 
-Hãy thử kiểm tra dưới đúng identity chạy Config Server. Lệnh Git CLI chỉ là phép thử bổ sung cho URI, DNS và quyền cơ bản; nó không mô phỏng hoàn toàn JGit transport hoặc SSH configuration của Spring Cloud Config.
+Test under the exact identity running Config Server. Git CLI commands are only a supplementary check for URI, DNS, and basic permissions; they do not fully simulate JGit's transport or Spring Cloud Config's SSH configuration.
 
-Có thể dùng `git ls-remote` để xác nhận một danh tính có thể liệt kê refs từ remote:
+You can use `git ls-remote` to confirm an identity can list refs from the remote:
 
 ```bash
 git ls-remote https://git.example.internal/platform/config-repo.git HEAD
 git ls-remote git@git.example.internal:platform/config-repo.git HEAD
 ```
 
-Chỉ chạy lệnh tương ứng với giao thức đang cấu hình và dưới service identity. Với HTTPS, để credential helper đã được phê duyệt hoặc prompt an toàn cấp credential; không đưa PAT vào URL. Nếu `git ls-remote` thành công nhưng Config Server vẫn lỗi, tiếp tục kiểm tra JGit properties, Java trust store, SSH mode, proxy và filesystem.
+Only run the command matching the configured protocol and under the service identity. For HTTPS, let an approved credential helper or secure prompt supply credentials; never put a PAT into the URL. If `git ls-remote` succeeds while Config Server still fails, inspect JGit properties, the Java trust store, SSH mode, proxy settings, and the filesystem.
 
-## 6. SSH: private key, deploy key và known_hosts
+## 6. SSH: Private Key, Deploy Key, and `known_hosts`
 
-Với SSH URI, JGit mặc định có thể sử dụng cấu hình SSH local như `~/.ssh/known_hosts` và `/etc/ssh/ssh_config`. Những file này được đọc theo môi trường của tiến trình Config Server, không phải theo tài khoản developer đang đăng nhập.
+With an SSH URI, JGit by default may use local SSH configuration such as `~/.ssh/known_hosts` and `/etc/ssh/ssh_config`. These files are read from the Config Server process environment, not from a logged-in developer account.
 
-Ví dụ:
+Example:
 
 ```text
 git@git.example.internal:platform/config-repo.git
 ```
 
-Kiểm tra:
+Check:
 
-- Public key tương ứng với private key đã được thêm vào Git provider dưới dạng deploy key hoặc key của service account.
-- Deploy key được gắn đúng repository và được phép đọc.
-- Private key nằm trong filesystem mà Config Server có thể đọc.
-- Private key không bị lỗi định dạng, xuống dòng hoặc encoding khi mount từ secret.
-- Hostname trong URI khớp entry trong `known_hosts`.
-- SSH host key là fingerprint chính thức của Git provider.
-- Nếu Git server dùng cổng SSH khác mặc định, entry known_hosts phải thể hiện đúng hostname/port.
+- The public key matching the private key has been added to the Git provider as a deploy key or service account key.
+- The deploy key is attached to the right repository with read access.
+- The private key resides on a filesystem readable by Config Server.
+- The private key was not corrupted by formatting, line breaks, or encoding issues when mounted from a secret.
+- The hostname in the URI matches an entry in `known_hosts`.
+- The SSH host key matches the Git provider's official fingerprint.
+- If the Git server uses a non-default SSH port, the `known_hosts` entry reflects the exact hostname/port.
 
-### Cấu hình SSH bằng file hệ thống
+### Configure SSH Using Filesystem Files
 
-Nếu dùng cấu hình local mặc định, bảo đảm tài khoản dịch vụ có:
+If using default local configuration, ensure the service account has:
 
 ```text
 <service-home>/.ssh/id_ed25519
 <service-home>/.ssh/known_hosts
 ```
 
-Trên Linux, quyền phổ biến là thư mục `.ssh` chỉ chủ sở hữu truy cập (`700`) và private key chỉ chủ sở hữu đọc/ghi (`600`). Trên Windows, dùng ACL NTFS để giới hạn quyền đọc private key cho đúng service identity. Không copy private key vào home của tài khoản developer rồi giả định Windows/Linux service account sẽ dùng được.
+On Linux, standard permissions are owner-only access on `.ssh` (`700`) and owner-only read/write on the private key (`600`). On Windows, use NTFS ACLs to restrict read access on the private key to the exact service identity. Do not copy the private key into a developer account's home directory and assume a Windows/Linux service account will pick it up.
 
-### Cấu hình SSH bằng Spring properties
+### Configure SSH Using Spring Properties
 
-Trong môi trường container hoặc cloud, có thể cấu hình SSH trực tiếp bằng property. Bật `ignore-local-ssh-settings` ở cấp `spring.cloud.config.server.git`:
+In container or cloud environments, you can configure SSH directly via properties. Enable `ignore-local-ssh-settings` under `spring.cloud.config.server.git`:
 
 ```yaml
 spring:
@@ -205,44 +205,44 @@ spring:
           strict-host-key-checking: true
 ```
 
-`private-key` phải chứa private key hợp lệ. `known-hosts-file` phải chứa host key đã xác minh. Trong chế độ property-based, `strict-host-key-checking` mặc định là `true`; cần cung cấp `host-key` hoặc `known-hosts-file` để xác minh máy chủ.
+`private-key` must contain a valid private key. `known-hosts-file` must contain a verified host key. In property-based mode, `strict-host-key-checking` defaults to `true`; you must supply `host-key` or `known-hosts-file` to verify the server.
 
-Có thể cấu hình trực tiếp `host-key` cùng `host-key-algorithm` thay cho file known_hosts. Nếu đặt `host-key`, phải đặt thuật toán tương ứng.
+You can configure `host-key` together with `host-key-algorithm` directly instead of a `known_hosts` file. If `host-key` is set, the matching algorithm must also be set.
 
-**Không đặt `strict-host-key-checking: false` để chữa lỗi host key.** Giá trị `false` vô hiệu hóa việc xác minh host key hoàn toàn; kết nối có thể chấp nhận máy chủ giả mạo qua tấn công trung gian hoặc DNS spoofing. Hãy cập nhật known_hosts bằng fingerprint lấy từ kênh tin cậy.
+**Do not set `strict-host-key-checking: false` to fix a host key error.** Setting it to `false` disables host key verification completely; the connection may accept a spoofed server via man-in-the-middle attacks or DNS spoofing. Update `known_hosts` with a fingerprint obtained from a trusted channel instead.
 
-`ignore-local-ssh-settings` là cấu hình cấp cao nhất của Git backend, không đặt bên trong một repository entry trong `repos`.
+`ignore-local-ssh-settings` is a top-level setting of the Git backend; do not place it inside an individual repository entry under `repos`.
 
-## 7. Chẩn đoán lỗi SSH thường gặp
+## 7. Diagnose Common SSH Errors
 
-| Thông báo | Nguyên nhân thường gặp | Hướng xử lý |
+| Message | Common cause | How to handle |
 |---|---|---|
-| `Permission denied (publickey)` | Private key không khớp, không được nạp hoặc public key chưa được cấp cho repo. | Kiểm tra key pair, deploy key, identity và file path. |
-| `Host key verification failed` | Thiếu/sai entry known_hosts hoặc host key đã thay đổi. | Lấy fingerprint chính thức, xác minh rồi cập nhật known_hosts. |
-| `No authentication methods available` | JGit không tìm thấy phương thức/credential SSH phù hợp. | Kiểm tra private key, cấu hình property/file và `preferred-authentications` nếu cần. |
-| `invalid privatekey`/parse error | Key sai định dạng, bị cắt dòng hoặc encoding không đúng. | Mount file nguyên vẹn hoặc truyền multiline secret đúng cách. |
-| `Connection timed out` trên cổng SSH | Firewall, route, DNS hoặc cổng SSH không truy cập được. | Kiểm tra egress, DNS, port và SSH bastion/proxy theo kiến trúc. |
-| `Could not resolve hostname` | DNS sai hoặc hostname không được phân giải từ container/host. | Kiểm tra DNS resolver và hostname trong URI. |
+| `Permission denied (publickey)` | Private key mismatch, not loaded, or public key not authorized on repo. | Check key pair, deploy key, identity, and file path. |
+| `Host key verification failed` | Missing/wrong `known_hosts` entry or host key changed. | Obtain official fingerprint, verify it, and update `known_hosts`. |
+| `No authentication methods available` | JGit found no suitable SSH method/credentials. | Check private key, property/file configuration, and `preferred-authentications` if needed. |
+| `invalid privatekey`/parse error | Malformed key, truncated lines, or bad encoding. | Mount the file intact or pass multiline secrets properly. |
+| `Connection timed out` on SSH port | Firewall, route, DNS, or SSH port unreachable. | Check egress, DNS, port, and SSH bastion/proxy per architecture. |
+| `Could not resolve hostname` | Wrong DNS or hostname unresolvable from container/host. | Check DNS resolver and hostname in URI. |
 
-Có thể dùng OpenSSH để kiểm tra kết nối từ cùng service identity:
+You can use OpenSSH to test connectivity from the same service identity:
 
 ```bash
 ssh -T -o BatchMode=yes git@git.example.internal
 ```
 
-Để kiểm tra verbose trong môi trường được kiểm soát:
+For verbose testing in a controlled environment:
 
 ```bash
 ssh -vvv -T -o BatchMode=yes git@git.example.internal
 ```
 
-Lệnh trên kiểm tra OpenSSH, không chứng minh JGit đang dùng cùng key/configuration. Nếu Spring Cloud Config dùng `ignore-local-ssh-settings: true`, phải kiểm tra các property `private-key`, `known-hosts-file` và `host-key` mà JVM thực sự nhận.
+The command above tests OpenSSH; it does not prove JGit uses the same key/configuration. If Spring Cloud Config uses `ignore-local-ssh-settings: true`, inspect the `private-key`, `known-hosts-file`, and `host-key` properties the JVM actually receives.
 
-## 8. Proxy: cấu hình cho đúng protocol và từng repository
+## 8. Proxy: Configure for the Right Protocol and Each Repository
 
-Config Server có thể truy cập Git backend qua HTTP hoặc HTTPS proxy. Cấu hình proxy thuộc từng repository; nếu dùng composite/multiple repository, phải cấu hình proxy cho mỗi backend cần đi qua proxy.
+Config Server can reach a Git backend through an HTTP or HTTPS proxy. Proxy configuration belongs to each repository; when using composite/multiple repositories, configure the proxy for every backend that must traverse a proxy.
 
-Ví dụ HTTPS proxy:
+HTTPS proxy example:
 
 ```yaml
 spring:
@@ -260,50 +260,50 @@ spring:
               non-proxy-hosts: localhost|127.*|*.corp.internal
 ```
 
-Các thuộc tính gồm `host`, `port`, `username`, `password` và `nonProxyHosts`. Có thể cấu hình `proxy.http` và `proxy.https` riêng nếu mạng dùng proxy khác nhau cho hai giao thức.
+Properties include `host`, `port`, `username`, `password`, and `nonProxyHosts`. You can configure `proxy.http` and `proxy.https` separately if the network uses different proxies for the two protocols.
 
-Kiểm tra theo thứ tự:
+Check in order:
 
-1. Config Server có phân giải được hostname proxy không?
-2. Container/host có kết nối được cổng proxy không?
-3. Proxy có yêu cầu authentication không? Lỗi `407 Proxy Authentication Required` thường chỉ ra credential proxy thiếu hoặc sai.
-4. `nonProxyHosts` có vô tình đưa Git host vào danh sách bypass hoặc ngược lại không?
-5. Proxy có cho phép HTTP CONNECT đến Git host và cổng HTTPS/SSH cần dùng không?
-6. Proxy có thực hiện TLS inspection và thay certificate bằng CA nội bộ không?
+1. Can Config Server resolve the proxy hostname?
+2. Can the container/host connect to the proxy port?
+3. Does the proxy require authentication? `407 Proxy Authentication Required` usually indicates missing or wrong proxy credentials.
+4. Does `nonProxyHosts` accidentally include the Git host in the bypass list or vice versa?
+5. Does the proxy allow HTTP CONNECT to the Git host and required HTTPS/SSH port?
+6. Does the proxy perform TLS inspection and replace certificates with an internal CA?
 
-Proxy của HTTP/HTTPS backend không tự động cấu hình đường đi SSH. Với SSH qua bastion hoặc proxy command, phải kiểm tra khả năng và cách cấu hình của SSH transport đang dùng; đừng giả định `proxy.https` áp dụng cho SSH.
+An HTTP/HTTPS backend proxy does not automatically configure the SSH path. For SSH through a bastion or proxy command, verify the capabilities and configuration of the SSH transport in use; do not assume `proxy.https` applies to SSH.
 
-## 9. TLS và certificate khi clone qua HTTPS
+## 9. TLS and Certificates When Cloning Over HTTPS
 
-Các lỗi như `SSLHandshakeException`, `PKIX path building failed`, `unable to find valid certification path`, `certificate expired` hoặc hostname mismatch thường là vấn đề trust/certificate, không phải token.
+Errors such as `SSLHandshakeException`, `PKIX path building failed`, `unable to find valid certification path`, `certificate expired`, or hostname mismatch are usually trust/certificate issues, not token issues.
 
-Kiểm tra:
+Check:
 
-- Certificate Git server còn hạn và có đầy đủ intermediate chain.
-- Hostname trong URI nằm trong Subject Alternative Name của certificate.
-- JVM chạy Config Server tin cậy CA gốc/intermediate cần thiết.
-- Nếu proxy TLS inspection, CA nội bộ đã được thêm vào trust store đúng của JVM.
-- Đồng hồ host/container chính xác; clock skew có thể làm certificate bị coi là chưa hiệu lực hoặc hết hạn.
-- Config Server đang dùng đúng trust store sau khi restart/rollout.
+- The Git server certificate is valid and includes the full intermediate chain.
+- The hostname in the URI is listed in the certificate's Subject Alternative Name.
+- The JVM running Config Server trusts the required root/intermediate CA.
+- If a proxy performs TLS inspection, the internal CA has been added to the right JVM trust store.
+- The host/container clock is accurate; clock skew can make a certificate appear not yet valid or expired.
+- Config Server is using the right trust store after a restart/rollout.
 
-Không dùng `skip-ssl-validation: true` làm giải pháp production cho lỗi certificate. Thuộc tính này tắt kiểm tra certificate của Git server và khiến kết nối dễ bị giả mạo. Hãy cài CA đúng vào trust store và giữ validation bật.
+Do not use `skip-ssl-validation: true` as a production workaround for certificate errors. This property disables Git server certificate validation and leaves the connection vulnerable to spoofing. Install the proper CA into the trust store and keep validation enabled.
 
-## 10. Kiểm tra DNS, route, firewall và timeout
+## 10. Check DNS, Routing, Firewalls, and Timeouts
 
-Nếu log báo connect timeout, connection refused hoặc unknown host, tách các kiểm tra mạng:
+If logs report connect timeout, connection refused, or unknown host, separate the network checks:
 
-| Lớp | Câu hỏi | Dấu hiệu lỗi |
+| Layer | Question | Error sign |
 |---|---|---|
-| DNS | Hostname Git/proxy có phân giải đúng IP từ runtime không? | `UnknownHostException`, `Could not resolve hostname`. |
-| Routing | Container/host có route đến IP đích không? | Timeout, unreachable network. |
-| Firewall/egress | Cổng HTTPS/SSH có được phép outbound không? | Connection timeout hoặc reset. |
-| Proxy | Có cần proxy để ra ngoài không? | Timeout trực tiếp, 407 hoặc CONNECT bị từ chối. |
-| Server listener | Git provider đang lắng nghe đúng cổng không? | Connection refused. |
-| Timeout JGit | Thời gian kết nối có quá ngắn so với mạng không? | Timeout dù đường mạng cuối cùng có thể hoạt động. |
+| DNS | Does the Git/proxy hostname resolve to the expected IP from runtime? | `UnknownHostException`, `Could not resolve hostname`. |
+| Routing | Does the container/host have a route to the target IP? | Timeout, unreachable network. |
+| Firewall/egress | Is outbound HTTPS/SSH port allowed? | Connection timeout or reset. |
+| Proxy | Is a proxy required for outbound access? | Direct timeout, 407, or CONNECT rejected. |
+| Server listener | Is the Git provider listening on the expected port? | Connection refused. |
+| JGit timeout | Is the connection timeout too short for the network? | Timeout even though the network path eventually works. |
 
-Config Server có thuộc tính `spring.cloud.config.server.git.timeout`, tính bằng giây, để cấu hình thời gian chờ lấy HTTP hoặc SSH connection. Giá trị mặc định trong tài liệu hiện hành là 5 giây.
+Config Server provides `spring.cloud.config.server.git.timeout`, in seconds, to configure how long to wait for an HTTP or SSH connection. The default value in current documentation is 5 seconds.
 
-Ví dụ:
+Example:
 
 ```yaml
 spring:
@@ -314,13 +314,13 @@ spring:
           timeout: 15
 ```
 
-Chỉ tăng timeout sau khi đã xác nhận route/proxy hoạt động và có lý do mạng chậm. Timeout dài không sửa được DNS sai, firewall chặn hoặc credential lỗi; nó chỉ làm request thất bại muộn hơn.
+Only increase the timeout after confirming routing/proxy work and there is a legitimate slow-network reason. A longer timeout will not fix wrong DNS, blocked firewalls, or bad credentials; it only makes requests fail later.
 
-## 11. Quyền thư mục: basedir phải ghi được bởi service account
+## 11. Directory Permissions: `basedir` Must Be Writable by the Service Account
 
-Với remote Git backend, Config Server clone repository vào local working copy. `spring.cloud.config.server.git.basedir` xác định nơi lưu bản clone. Nếu không cấu hình, server dùng thư mục tạm của hệ điều hành với prefix `config-repo-`; một số hệ điều hành hoặc container có thể dọn thư mục tạm, gây mất working copy.
+With a remote Git backend, Config Server clones the repository into a local working copy. `spring.cloud.config.server.git.basedir` specifies where the clone is stored. If unconfigured, the server uses an OS temporary directory prefixed with `config-repo-`; some operating systems or containers periodically clean temporary directories, causing the working copy to disappear.
 
-Nên cấu hình một thư mục ổn định, nằm trên volume có quyền ghi:
+Configure a stable directory on a writable volume:
 
 ```yaml
 spring:
@@ -331,17 +331,17 @@ spring:
           basedir: /var/lib/config-server/git-cache
 ```
 
-Đảm bảo:
+Ensure:
 
-- Parent directory tồn tại và service user có quyền tạo thư mục con.
-- Service user có quyền đọc, ghi và traverse (`x`) trên các thư mục cha.
-- Filesystem không bị mount read-only.
-- Còn đủ dung lượng và inode.
-- Không có tiến trình khác dọn hoặc sửa working copy khi Config Server đang chạy.
-- Không dùng thư mục world-writable hoặc chia sẻ không kiểm soát giữa các ứng dụng.
-- Với nhiều Config Server instance, mỗi instance có working copy riêng hoặc có thiết kế shared filesystem được hỗ trợ; không để nhiều process cùng xóa/sửa một clone không có cơ chế phối hợp.
+- The parent directory exists and the service user can create subdirectories.
+- The service user has read, write, and traverse (`x`) permissions on parent directories.
+- The filesystem is not mounted read-only.
+- Sufficient disk space and inodes remain available.
+- No other process cleans up or modifies the working copy while Config Server is running.
+- Do not use world-writable directories or share directories uncontrollably across applications.
+- With multiple Config Server instances, give each instance its own working copy or use a supported shared filesystem design; never let multiple processes delete/modify the same clone without coordination.
 
-Trên Linux có thể kiểm tra:
+On Linux you can check:
 
 ```bash
 id configsvc
@@ -350,130 +350,130 @@ df -h /var/lib/config-server
 df -i /var/lib/config-server
 ```
 
-Kiểm tra khả năng ghi bằng đúng service account, không chỉ bằng tài khoản root:
+Verify writability using the exact service account, not just `root`:
 
 ```bash
 sudo -u configsvc test -w /var/lib/config-server
 ```
 
-Trên Windows, kiểm tra NTFS ACL của thư mục basedir và các thư mục cha, xác nhận identity chạy Windows Service có quyền Modify/Create files. Trên Kubernetes, kiểm tra `runAsUser`, `runAsGroup`, `fsGroup`, volume mount và `readOnlyRootFilesystem`.
+On Windows, inspect NTFS ACLs on the `basedir` folder and its parent folders, confirming the Windows Service identity has Modify/Create files permissions. On Kubernetes, check `runAsUser`, `runAsGroup`, `fsGroup`, volume mounts, and `readOnlyRootFilesystem`.
 
-## 12. Home directory và JGit config trong container
+## 12. Home Directory and JGit Config Inside Containers
 
-Một lỗi có thể xuất hiện dù `basedir` đã ghi được: JGit cần ghi cấu hình local trong home/XDG config directory. Ví dụ log:
+An error can still appear even when `basedir` is writable: JGit needs to write local configuration in the home/XDG config directory. Log example:
 
 ```text
 Cannot save config file 'FileBasedConfig[/.config/jgit/config]'
 java.io.IOException: Creating directories for /.config/jgit failed
 ```
 
-Đường dẫn `/.config/jgit` cho thấy tiến trình có thể không có home directory ghi được hoặc `XDG_CONFIG_HOME` đang trỏ đến vị trí không phù hợp.
+The path `/.config/jgit` indicates that the process may lack a writable home directory or `XDG_CONFIG_HOME` points to an unsuitable location.
 
-Có hai cách xử lý theo tài liệu Spring Cloud Config:
+There are two fixes according to Spring Cloud Config documentation:
 
-1. Cấp cho service user một home directory có quyền ghi trong container.
-2. Đặt `XDG_CONFIG_HOME` trỏ đến thư mục mà Java process có quyền ghi.
+1. Give the service user a writable home directory in the container.
+2. Set `XDG_CONFIG_HOME` to a directory where the Java process has write permission.
 
-Ví dụ Dockerfile/container environment:
+Dockerfile/container environment example:
 
 ```dockerfile
 ENV HOME=/home/configsvc
 ENV XDG_CONFIG_HOME=/home/configsvc/.config
 ```
 
-Đảm bảo thư mục thực sự tồn tại và owner/group khớp với UID/GID runtime. Không chỉ đặt biến môi trường mà bỏ qua quyền filesystem.
+Ensure the directory actually exists and its owner/group matches the runtime UID/GID. Do not just set environment variables while ignoring filesystem permissions.
 
-## 13. Phân biệt basedir permission với local file repository permission
+## 13. Distinguish `basedir` Permissions From Local File Repository Permissions
 
-Hai loại URI có cách sử dụng filesystem khác nhau:
+The two URI types use the filesystem differently:
 
-| URI | Cách Config Server sử dụng | Quyền cần thiết |
+| URI | How Config Server uses it | Required permissions |
 |---|---|---|
-| Remote HTTPS/SSH URI | Clone/fetch vào local `basedir`. | Quyền ghi basedir, home/XDG và đọc credential/key. |
-| `file:/path/to/repo` | Mở trực tiếp repository local, không clone như remote Git. | Quyền traverse/read repository và `.git`; không cần quyền ghi remote repository cho thao tác đọc thông thường. |
+| Remote HTTPS/SSH URI | Clones/fetches into local `basedir`. | Write permission on `basedir`, home/XDG, and read permission on credentials/keys. |
+| `file:/path/to/repo` | Opens the local repository directly without cloning like remote Git. | Traverse/read permission on the repository and `.git`; write permission on the remote repository is not needed for normal reads. |
 
-Với `file:` URI, dùng đường dẫn cụ thể, không dùng symlink ở repository root hoặc `.git` để chuyển hướng sang vị trí khác. Spring Cloud Config hiện hành kiểm tra symlink/path nhằm giảm rủi ro filesystem và TOCTOU. Nếu dùng symlink trong một cấu hình cũ từng hoạt động, phiên bản mới có thể từ chối; hãy chuyển sang đường dẫn thực thay vì tìm cách bỏ qua kiểm tra.
+With a `file:` URI, use a concrete path; do not use symlinks at the repository root or `.git` to redirect elsewhere. Current Spring Cloud Config releases validate symlinks/paths to reduce filesystem and TOCTOU risks. If symlinks worked in an older setup, newer versions may reject them; switch to the real path instead of trying to bypass validation.
 
-## 14. Cache local, refresh-rate và tình huống fetch thất bại
+## 14. Local Cache, `refresh-rate`, and Fetch Failure Scenarios
 
-Sau khi clone thành công, Config Server giữ local working copy. Nếu remote Git tạm thời unavailable, server có thể tiếp tục trả cấu hình từ bản local miễn là branch và file được yêu cầu còn tồn tại.
+After a successful clone, Config Server retains a local working copy. If the remote Git server becomes temporarily unavailable, the server can continue returning configuration from the local copy as long as the requested branch and files still exist.
 
-Thuộc tính `spring.cloud.config.server.git.refresh-rate` điều khiển tần suất fetch, tính bằng giây:
+`spring.cloud.config.server.git.refresh-rate` controls fetch frequency, in seconds:
 
-| Giá trị | Hành vi |
+| Value | Behavior |
 |---:|---|
-| `0` (mặc định) | Fetch cập nhật mỗi khi có request cấu hình. |
-| Số dương | Chỉ fetch khi đã qua khoảng thời gian refresh tối thiểu. |
-| Số âm | Không refresh remote. |
+| `0` (default) | Fetches updates on every configuration request. |
+| Positive number | Fetches only after the minimum refresh interval has elapsed. |
+| Negative number | Does not refresh from remote. |
 
-Khi remote unavailable sau lần clone thành công, server tiếp tục phục vụ revision local cuối cùng. Điều này giúp availability nhưng có thể trả cấu hình stale. Khi server restart trong lúc remote vẫn down và lazy clone chưa có local copy, request cấu hình có thể thất bại.
+When the remote becomes unavailable after a successful clone, the server keeps serving the last local revision. This helps availability but may return stale configuration. When the server restarts while the remote is still down and lazy clone has no local copy yet, configuration requests will fail.
 
-Nếu local working copy bị thay đổi ngoài ý muốn hoặc dirty, `force-pull: true` có thể buộc server bỏ local modifications và reset working copy theo remote ở mỗi lần fetch. Chỉ bật khi chính sách yêu cầu local cache luôn phản ánh remote; thay đổi local sẽ bị loại bỏ.
+If the local working copy gets altered unexpectedly or becomes dirty, `force-pull: true` can force the server to discard local modifications and reset the working copy to match the remote on every fetch. Enable this only when policy requires the local cache to always mirror the remote; local modifications will be discarded.
 
-Không xóa basedir khi Config Server đang xử lý request. Nếu cần dựng lại working copy bị hỏng:
+Do not delete `basedir` while Config Server is actively handling requests. If you need to rebuild a corrupted working copy:
 
-1. Đưa instance khỏi traffic hoặc dừng Config Server theo kế hoạch.
-2. Xác nhận remote Git hoạt động và credential hợp lệ.
-3. Sao lưu log và metadata cần điều tra; không sao lưu secret ra nơi không được bảo vệ.
-4. Xóa đúng thư mục clone/cache của repository bị lỗi theo quy trình vận hành.
-5. Khởi động lại hoặc kích hoạt clone lại, rồi kiểm tra revision/label trả về.
+1. Remove the instance from traffic or perform a planned stop of Config Server.
+2. Confirm remote Git is working and credentials are valid.
+3. Back up logs and metadata needed for investigation; do not copy secrets to unprotected locations.
+4. Delete the specific failing repository's clone/cache directory following operational procedures.
+5. Restart or trigger a fresh clone, then verify the returned revision/label.
 
-## 15. Quy trình chẩn đoán có thứ tự
+## 15. Step-by-Step Diagnostic Procedure
 
-Khi nhận lỗi clone/fetch, đi theo các bước sau để tránh thay đổi nhiều biến cùng lúc.
+When encountering a clone/fetch error, follow these steps to avoid changing multiple variables at once.
 
-### Bước 1: Xác định request và repository được chọn
+### Step 1: Identify the Request and Selected Repository
 
-Ghi nhận application, profile, label, thời điểm và URI repository mà Config Server đã chọn. Nếu dùng multiple repositories, kiểm tra pattern có chọn nhầm repository không.
+Record the application, profile, label, timestamp, and repository URI selected by Config Server. If using multiple repositories, check whether pattern matching selected the wrong repository.
 
-### Bước 2: Đọc exception gốc trong log Config Server
+### Step 2: Read the Root Exception in Config Server Logs
 
-Tìm nguyên nhân sâu nhất như HTTP 401/403/404, `UnknownHostException`, `ConnectException`, `SSLHandshakeException`, SSH host key error hoặc `AccessDeniedException`. Không chỉ dựa vào HTTP 500 trả về cho Config Client.
+Find the deepest cause such as HTTP 401/403/404, `UnknownHostException`, `ConnectException`, `SSLHandshakeException`, SSH host key error, or `AccessDeniedException`. Do not rely solely on the HTTP 500 returned to Config Client.
 
-### Bước 3: Kiểm tra network từ runtime
+### Step 3: Check Networking From Runtime
 
-Kiểm tra DNS, route, egress, proxy, port và TLS từ đúng host/container. Test từ laptop developer không đủ để kết luận runtime Config Server có cùng đường mạng.
+Check DNS, routing, egress, proxy, ports, and TLS from the exact host/container. Testing from a developer laptop is not enough to conclude Config Server runtime shares the same network path.
 
-### Bước 4: Kiểm tra credential theo giao thức
+### Step 4: Check Credentials by Protocol
 
-- HTTPS: username/token, scope, expiration, SSO và repository permission.
-- SSH: private key, deploy key, host key, known_hosts, service home và SSH config mode.
+- HTTPS: username/token, scopes, expiration, SSO, and repository permissions.
+- SSH: private key, deploy key, host key, `known_hosts`, service home, and SSH config mode.
 
-### Bước 5: Kiểm tra filesystem
+### Step 5: Check the Filesystem
 
-Kiểm tra basedir, home, XDG config path, UID/GID, quyền đọc/ghi, disk, inode, mount flags và file key.
+Check `basedir`, home, XDG config path, UID/GID, read/write permissions, disk space, inodes, mount flags, and key files.
 
-### Bước 6: Kiểm tra clone/fetch state
+### Step 6: Check Clone/Fetch State
 
-Phân biệt chưa clone, fetch remote thất bại, local copy dirty, label checkout thất bại hoặc branch không tồn tại. Kiểm tra `refresh-rate` và `force-pull` nếu server đang dùng cache.
+Distinguish between never cloned, remote fetch failed, dirty local copy, label checkout failed, or branch missing. Check `refresh-rate` and `force-pull` if the server is serving from cache.
 
-### Bước 7: Khắc phục một nguyên nhân rồi thử lại
+### Step 7: Fix One Cause and Retest
 
-Thay token, sửa known_hosts, cập nhật proxy/CA hoặc quyền thư mục theo nguyên nhân đã xác định. Dùng `clone-on-start` trong môi trường kiểm thử hoặc cửa sổ triển khai để xác nhận clone mới thành công.
+Replace the token, fix `known_hosts`, update proxy/CA, or fix directory permissions based on the identified cause. Use `clone-on-start` in a test environment or deployment window to confirm a fresh clone succeeds.
 
-## 16. Bảng triệu chứng và cách xử lý nhanh
+## 16. Quick Symptom and Resolution Table
 
-| Triệu chứng/log | Lớp lỗi | Hướng xử lý ưu tiên |
+| Symptom/log | Failure layer | Priority action |
 |---|---|---|
-| `Authentication is required` | HTTPS credential | Kiểm tra username/token, expiry và secret injection. |
-| HTTP `401` | Token không hợp lệ | Cấp token mới, xác nhận provider-specific auth format. |
-| HTTP `403` | Thiếu quyền | Cấp read-only repository permission, kiểm tra SSO/policy. |
-| HTTP `404` | URI hoặc quyền bị ẩn | Xác minh clone URL và quyền bằng service account. |
-| `Permission denied (publickey)` | SSH key | Kiểm tra private key, deploy key và identity. |
-| `Host key verification failed` | SSH trust | Xác minh fingerprint và cập nhật known_hosts đúng hostname/port. |
-| `PKIX path building failed` | TLS trust | Cài CA/intermediate vào trust store của JVM. |
-| `No subject alternative DNS name` | Hostname mismatch | Dùng hostname đúng SAN hoặc cấp certificate phù hợp. |
-| `407 Proxy Authentication Required` | Proxy auth | Cấu hình username/password của proxy. |
-| `Connection timed out` | Network/proxy/firewall | Kiểm tra DNS, route, egress và timeout. |
-| `AccessDeniedException` trên basedir | Filesystem permission | Sửa quyền cho service UID/GID trên parent và basedir. |
-| `No space left on device` | Disk/inode | Giải phóng hoặc mở rộng volume, kiểm tra inode. |
-| `/.config/jgit/config` không ghi được | HOME/XDG | Cấp writable HOME hoặc đặt `XDG_CONFIG_HOME`. |
-| Clone được nhưng thiếu property | Checkout/search path/config naming | Kiểm tra label, branch, `search-paths` và tên file. |
-| Fetch lỗi nhưng endpoint vẫn trả 200 | Local working copy/cache | Kiểm tra revision và `refresh-rate`; response có thể đang dùng dữ liệu cũ. |
+| `Authentication is required` | HTTPS credentials | Check username/token, expiry, and secret injection. |
+| HTTP `401` | Invalid token | Issue a new token and verify provider-specific auth format. |
+| HTTP `403` | Insufficient permissions | Grant read-only repository permission and check SSO/policies. |
+| HTTP `404` | URI or hidden permissions | Verify clone URL and access with the service account. |
+| `Permission denied (publickey)` | SSH key | Check private key, deploy key, and identity. |
+| `Host key verification failed` | SSH trust | Verify fingerprint and update `known_hosts` with exact host/port. |
+| `PKIX path building failed` | TLS trust | Install CA/intermediate certificates into JVM trust store. |
+| `No subject alternative DNS name` | Hostname mismatch | Use a hostname matching SAN or issue a proper certificate. |
+| `407 Proxy Authentication Required` | Proxy auth | Configure proxy `username`/`password`. |
+| `Connection timed out` | Network/proxy/firewall | Check DNS, routes, egress, and timeout. |
+| `AccessDeniedException` on `basedir` | Filesystem permissions | Fix permissions for service UID/GID on parent and `basedir`. |
+| `No space left on device` | Disk/inodes | Free or expand volume and check inodes. |
+| `/.config/jgit/config` not writable | HOME/XDG | Provide writable HOME or set `XDG_CONFIG_HOME`. |
+| Cloned successfully but property missing | Checkout/search path/config naming | Check label, branch, `search-paths`, and file names. |
+| Fetch fails yet endpoint still returns 200 | Local working copy/cache | Check revision and `refresh-rate`; response may be serving stale data. |
 
-## 17. Cấu hình mẫu cho HTTPS production
+## 17. Sample Configuration for Production HTTPS
 
-Ví dụ tổng hợp cho Git HTTPS qua proxy, có thư mục cache riêng và clone sớm:
+Combined example for Git HTTPS via proxy, with a dedicated cache directory and eager cloning:
 
 ```yaml
 spring:
@@ -497,82 +497,82 @@ spring:
               non-proxy-hosts: localhost|127.*
 ```
 
-Đây là ví dụ cấu trúc. Chỉ giữ phần proxy nếu môi trường thực sự cần proxy; token và password phải đến từ secret manager. CA của Git server/proxy phải được trust bởi JVM. `refresh-rate: 30` có nghĩa server không fetch remote cho mọi request; cần cân nhắc freshness và khả năng stale khi Git backend unavailable.
+This is a structural example. Keep the proxy section only if the environment actually requires a proxy; tokens and passwords must come from a secret manager. Git server/proxy CAs must be trusted by the JVM. `refresh-rate: 30` means the server does not fetch the remote on every request; weigh freshness against stale behavior when the Git backend is unavailable.
 
-## 18. Bảo vệ credential và log khi troubleshooting
+## 18. Protecting Credentials and Logs During Troubleshooting
 
-Clone/fetch lỗi thường khiến người vận hành muốn bật debug log hoặc in cấu hình. Cần tránh làm lộ credential trong lúc chẩn đoán:
+Clone/fetch errors often tempt operators to enable debug logs or print configurations. Avoid exposing credentials during diagnostics:
 
-- Không in `CONFIG_GIT_TOKEN`, proxy password hoặc private key.
-- Không dùng URI có user/password/token nhúng trong URL.
-- Không bật HTTP wire logging trong production nếu log có thể chứa Authorization header.
-- Khi chia sẻ stack trace, loại bỏ URI có credential và thông tin nội bộ không cần thiết.
-- Dùng token read-only, scope hẹp và riêng cho Config Server.
-- Rotate token/private key nếu nghi ngờ đã bị ghi vào log hoặc ticket.
-- Không tắt TLS certificate validation hoặc SSH host key verification để làm lỗi biến mất.
-- Giới hạn quyền đọc của basedir, `.ssh`, keystore và file cấu hình runtime.
+- Do not print `CONFIG_GIT_TOKEN`, proxy passwords, or private keys.
+- Do not use URIs with embedded user/password/token in the URL.
+- Do not enable HTTP wire logging in production if logs could capture Authorization headers.
+- When sharing stack traces, strip URIs containing credentials and unnecessary internal details.
+- Use read-only, narrowly scoped tokens dedicated to Config Server.
+- Rotate tokens/private keys if you suspect they were written to logs or tickets.
+- Do not disable TLS certificate validation or SSH host key verification just to make errors disappear.
+- Restrict read permissions on `basedir`, `.ssh`, keystores, and runtime configuration files.
 
-## 19. Bài thực hành
+## 19. Hands-On Lab
 
-### Bước 1: Tạo Git repository test
+### Step 1: Create a Test Git Repository
 
-Tạo một repository cấu hình riêng với `application.yml` và `orders-service.yml`. Cấp quyền read-only cho service account dùng bởi Config Server.
+Create a dedicated configuration repository with `application.yml` and `orders-service.yml`. Grant read-only access to the service account used by Config Server.
 
-**Kết quả cần đạt:** xác nhận URI đúng và tài khoản dịch vụ có quyền đọc.
+**Expected outcome:** confirm the URI is right and the service account has read permissions.
 
-### Bước 2: Mô phỏng token sai
+### Step 2: Simulate a Bad Token
 
-Đổi token test thành token hết hạn hoặc token không có quyền đọc. Bật `clone-on-start: true` trong môi trường lab và quan sát lỗi gốc.
+Change the test token to an expired token or one without read permissions. Enable `clone-on-start: true` in a lab environment and observe the root exception.
 
-**Kết quả cần đạt:** phân biệt lỗi authentication với lỗi authorization.
+**Expected outcome:** distinguish authentication failures from authorization failures.
 
-### Bước 3: Chuyển sang SSH
+### Step 3: Switch to SSH
 
-Tạo deploy key chỉ đọc, thêm public key vào repository, mount private key và known_hosts vào runtime. Bật property-based SSH config với `ignore-local-ssh-settings: true`.
+Generate a read-only deploy key, add the public key to the repository, and mount the private key and `known_hosts` into runtime. Enable property-based SSH config with `ignore-local-ssh-settings: true`.
 
-**Kết quả cần đạt:** clone thành công khi key và host key đúng; thất bại an toàn khi host key không khớp.
+**Expected outcome:** clone succeeds when the key and host key match; fails safely when the host key mismatches.
 
-### Bước 4: Mô phỏng proxy và TLS
+### Step 4: Simulate Proxy and TLS
 
-Đặt Git backend sau HTTPS proxy trong môi trường lab. Thử sai proxy credential, sau đó thử CA chưa được trust.
+Place the Git backend behind an HTTPS proxy in a lab environment. Test bad proxy credentials, then test an untrusted CA.
 
-**Kết quả cần đạt:** phân biệt lỗi 407 của proxy với TLS trust failure và biết vị trí cấu hình cần sửa.
+**Expected outcome:** distinguish proxy 407 errors from TLS trust failures and know where to fix each configuration.
 
-### Bước 5: Mô phỏng lỗi basedir
+### Step 5: Simulate a `basedir` Error
 
-Đặt basedir vào thư mục không cho service account ghi. Quan sát `AccessDeniedException`; cấp quyền đúng cho service user và thử lại.
+Set `basedir` to a directory not writable by the service account. Observe `AccessDeniedException`; grant proper permissions to the service user and retry.
 
-**Kết quả cần đạt:** xác nhận quyền phải thuộc đúng identity chạy JVM.
+**Expected outcome:** confirm permissions must belong to the exact identity running the JVM.
 
-### Bước 6: Mô phỏng Git outage sau clone
+### Step 6: Simulate a Git Outage After Cloning
 
-Clone thành công, sau đó chặn kết nối Git remote. Gọi Config Server và quan sát local working copy tiếp tục phục vụ revision cũ. Khôi phục Git và xác nhận fetch cập nhật thành công theo `refresh-rate`.
+Clone successfully, then block connectivity to the remote Git server. Call Config Server and observe the local working copy continuing to serve the old revision. Restore Git and confirm fetches resume according to `refresh-rate`.
 
-**Kết quả cần đạt:** phân biệt clone failure, fetch failure và dữ liệu stale từ cache local.
+**Expected outcome:** distinguish clone failure, fetch failure, and stale data from the local cache.
 
-## 20. Tự kiểm tra
+## 20. Self-Check
 
-1. Vì sao Config Server có thể khởi động thành công dù Git repository không truy cập được?
-2. `clone-on-start` thay đổi thời điểm phát hiện lỗi như thế nào?
-3. Vì sao `git clone` thành công trên máy developer chưa chứng minh JGit của Config Server cũng thành công?
-4. Token HTTPS cần những quyền gì và vì sao không nên nhúng token vào URI?
-5. SSH private key và `known_hosts` có vai trò khác nhau như thế nào?
-6. `ignore-local-ssh-settings` làm thay đổi cách JGit lấy SSH configuration ra sao?
-7. Vì sao không nên đặt `strict-host-key-checking: false`?
-8. Proxy HTTP/HTTPS được cấu hình ở đâu và vì sao phải cấu hình riêng cho từng repository?
-9. Làm sao phân biệt lỗi TLS trust với lỗi token?
-10. `basedir`, `HOME` và `XDG_CONFIG_HOME` ảnh hưởng đến clone/fetch như thế nào?
-11. Vì sao Config Server có thể trả cấu hình cũ khi Git remote đang unavailable?
-12. `refresh-rate` và `force-pull` giải quyết hai vấn đề khác nhau ra sao?
-13. Khi nào cần dừng Config Server trước khi dựng lại working copy?
-14. Những dữ liệu nào không được in ra log khi troubleshooting?
+1. Why can Config Server start up successfully even when the Git repository is unreachable?
+2. How does `clone-on-start` change when errors are detected?
+3. Why does a successful `git clone` on a developer machine not prove Config Server's JGit will succeed?
+4. What permissions does an HTTPS token need and why should tokens not be embedded in the URI?
+5. How do the roles of an SSH private key and `known_hosts` differ?
+6. How does `ignore-local-ssh-settings` change the way JGit obtains SSH configuration?
+7. Why should you not set `strict-host-key-checking: false`?
+8. Where is an HTTP/HTTPS proxy configured and why must it be configured per repository?
+9. How do you distinguish a TLS trust error from a token error?
+10. How do `basedir`, `HOME`, and `XDG_CONFIG_HOME` affect clone/fetch?
+11. Why can Config Server return old configuration when the remote Git server is unavailable?
+12. How do `refresh-rate` and `force-pull` solve two different problems?
+13. When should Config Server be stopped before rebuilding the working copy?
+14. What data must never be printed to logs during troubleshooting?
 
-Khi hoàn thành bài thực hành, người học có thể phân loại lỗi clone/fetch theo authentication, SSH trust, proxy, TLS và filesystem; kiểm tra đúng identity chạy Config Server; khắc phục credential hoặc quyền thư mục có kiểm soát; đồng thời nhận biết khi server đang phục vụ từ local working copy cũ.
+Upon completing the lab, learners can classify clone/fetch failures across authentication, SSH trust, proxy, TLS, and filesystem layers; test under the exact identity running Config Server; remediate credentials or directory permissions in a controlled way; and recognize when the server is serving from an older local working copy.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Cloud Config – Git Backend](https://docs.spring.io/spring-cloud-config/reference/server/environment-repository/git-backend.html): URI, HTTP authentication, SSH key/known_hosts, timeout, clone-on-start, refresh-rate và force-pull.
-- [Spring Cloud Config – Accessing Backends Through a Proxy](https://docs.spring.io/spring-cloud-config/reference/server/environment-repository/accessing-backends-through-a-proxy.html): cấu hình HTTP/HTTPS proxy theo repository.
-- [Spring Cloud Config – Version Control Backend Filesystem Use](https://docs.spring.io/spring-cloud-config/reference/server/environment-repository/version-control-backend-filesystem-use.html): basedir, thư mục tạm, filesystem permission và local path hardening.
-- [Git – git-ls-remote](https://git-scm.com/docs/git-ls-remote): kiểm tra khả năng liệt kê refs từ remote repository.
-- [OpenSSH – ssh](https://man.openbsd.org/ssh): kiểm tra kết nối SSH và cấu hình client.
+- [Spring Cloud Config – Git Backend](https://docs.spring.io/spring-cloud-config/reference/server/environment-repository/git-backend.html): URI, HTTP authentication, SSH key/known_hosts, timeout, `clone-on-start`, `refresh-rate`, and `force-pull`.
+- [Spring Cloud Config – Accessing Backends Through a Proxy](https://docs.spring.io/spring-cloud-config/reference/server/environment-repository/accessing-backends-through-a-proxy.html): per-repository HTTP/HTTPS proxy configuration.
+- [Spring Cloud Config – Version Control Backend Filesystem Use](https://docs.spring.io/spring-cloud-config/reference/server/environment-repository/version-control-backend-filesystem-use.html): `basedir`, temp directories, filesystem permissions, and local path hardening.
+- [Git – git-ls-remote](https://git-scm.com/docs/git-ls-remote): verifying the ability to list refs from a remote repository.
+- [OpenSSH – ssh](https://man.openbsd.org/ssh): testing SSH connectivity and client configuration.

@@ -1,21 +1,21 @@
-# Điều chỉnh kết nối, thời hạn chờ và tài nguyên của client theo từng kho
+# Tuning Client Connections, Timeouts, and Resources per Store
 
-Hiệu năng của ứng dụng Spring AI phụ thuộc vào nhiều client cùng lúc: client gọi embedding provider, client kết nối vector store, connection pool, executor xử lý ingestion và tài nguyên của chính database. Một pool quá nhỏ làm request phải chờ lấy connection; pool quá lớn có thể đẩy database vào tình trạng quá tải. Timeout không hợp lý khiến request treo lâu hoặc bị ngắt trước khi thao tác hợp lệ hoàn tất.
+The performance of a Spring AI application depends on multiple clients simultaneously: the client calling the embedding provider, the client connecting to the vector store, connection pools, ingestion executors, and the database's own resources. A pool that is too small forces requests to wait for a connection; a pool that is too large can push the database into overload. Poorly chosen timeouts cause requests to hang or get cut off before valid operations finish.
 
-Cần cấu hình riêng theo loại vector store và theo từng tầng của request. `PgVectorStore` dùng JDBC nên phụ thuộc connection pool của `DataSource`; Redis Vector Store phụ thuộc Redis connection factory/client và Search module; các kho từ xa có thể dùng HTTP hoặc gRPC. `EmbeddingModel` lại gọi một provider khác, có timeout, giới hạn tốc độ và connection pool riêng.
+Configuration must be tailored to each vector store type and each layer of the request path. `PgVectorStore` uses JDBC and depends on the `DataSource` connection pool; Redis Vector Store depends on the Redis connection factory/client and the Search module; remote stores may use HTTP or gRPC. Meanwhile, `EmbeddingModel` calls an external provider with its own timeouts, rate limits, and connection pool.
 
-## 1. Nhìn toàn bộ đường đi của một request
+## 1. Looking at the Full Request Path
 
-Một truy vấn semantic search thường có các bước:
+A semantic search query typically goes through these steps:
 
-1. Ứng dụng nhận request và xác thực quyền.
-2. `EmbeddingModel` tạo query embedding qua provider.
-3. Vector store lấy connection hoặc mượn HTTP/gRPC channel.
-4. Backend chạy vector search và metadata filter.
-5. Adapter chuyển kết quả thành `Document`.
-6. Ứng dụng xử lý kết quả và trả response.
+1. The application receives the request and checks authorization.
+2. `EmbeddingModel` generates the query embedding via the provider.
+3. The vector store acquires a connection or borrows an HTTP/gRPC channel.
+4. The backend executes vector search and metadata filtering.
+5. The adapter maps results into `Document` instances.
+6. The application post-processes the results and returns the response.
 
-Luồng ingestion có thêm đọc nguồn, chunking, batch embedding và ghi nhiều document. Vì hai luồng có tải khác nhau, không nên để ingestion chiếm hết connection hoặc thread cần cho truy vấn online.
+The ingestion flow adds source reading, chunking, batch embedding, and multi-document writes. Because the two flows have different load profiles, ingestion must not consume all connections or threads needed for online queries.
 
 ~~~mermaid
 flowchart LR
@@ -32,76 +32,76 @@ flowchart LR
     K --> F
 ~~~
 
-Các tài nguyên cần quan sát và giới hạn:
+Resources to observe and bound:
 
-| Tầng | Tài nguyên | Dấu hiệu quá tải |
+| Layer | Resources | Signs of Overload |
 |---|---|---|
-| Web/API | Request threads, async executor, queue | Request pending, queue tăng |
-| Embedding provider | HTTP connections, concurrent requests, token quota | 429, timeout, rate limit |
-| JDBC | Hikari connections, pending borrowers | Connection acquisition timeout |
-| Redis | Connections, command queue, server memory | Command timeout, blocked clients |
-| HTTP vector store | Connection pool, pending acquire, response buffer | Pool wait, connect/read timeout |
-| gRPC vector store | Channel, concurrent RPC, deadline | Deadline exceeded, reconnect |
-| Database | CPU, memory, I/O, locks, index | Query latency, saturation |
+| Web/API | Request threads, async executors, queues | Pending requests, growing queues |
+| Embedding provider | HTTP connections, concurrent requests, token quotas | 429s, timeouts, rate limiting |
+| JDBC | Hikari connections, pending borrowers | Connection acquisition timeouts |
+| Redis | Connections, command queues, server memory | Command timeouts, blocked clients |
+| HTTP vector store | Connection pool, pending acquires, response buffers | Pool wait, connect/read timeouts |
+| gRPC vector store | Channels, concurrent RPCs, deadlines | `DEADLINE_EXCEEDED`, reconnects |
+| Database | CPU, memory, I/O, locks, indexes | Query latency, saturation |
 
-## 2. Phân biệt các loại timeout
+## 2. Distinguishing Types of Timeouts
 
-Không có một timeout duy nhất bao phủ mọi thao tác. Mỗi timeout giới hạn một giai đoạn khác nhau:
+No single timeout covers every operation. Each timeout bounds a distinct phase:
 
-| Timeout | Giới hạn điều gì? | Ví dụ lỗi |
+| Timeout | What Does It Bound? | Failure Examples |
 |---|---|---|
-| Connection timeout | Thời gian thiết lập kết nối mới tới server | DNS, TCP hoặc TLS handshake quá lâu |
-| Pool acquire timeout | Thời gian chờ lấy connection có sẵn từ pool | Pool đã hết connection |
-| Socket/read timeout | Thời gian chờ dữ liệu từ server sau khi gửi request | Query hoặc server phản hồi chậm |
-| Statement/query timeout | Thời gian cho phép database thực thi câu SQL | SQL chạy quá lâu |
-| HTTP response timeout | Thời gian chờ response của API từ xa | Embedding/vector API không phản hồi |
-| gRPC deadline | Thời hạn hoàn tất một RPC | RPC vượt ngân sách request |
-| Overall request deadline | Tổng thời gian toàn bộ request được phép chạy | Các tầng cộng dồn vượt SLA |
+| Connection timeout | Time to establish a new connection to the server | Slow DNS, TCP, or TLS handshake |
+| Pool acquire timeout | Time waiting to borrow an available connection from the pool | Pool exhausted |
+| Socket/read timeout | Time waiting for bytes from the server after sending a request | Slow query or slow server response |
+| Statement/query timeout | Time allowed for the database to execute a SQL statement | Long-running SQL query |
+| HTTP response timeout | Time waiting for a remote API response | Embedding/vector API unresponsive |
+| gRPC deadline | Time limit to complete an RPC | RPC exceeds request budget |
+| Overall request deadline | Total wall-clock time the entire request is allowed to run | Cumulative layers exceed SLA |
 
-Ví dụ, Hikari `connection-timeout` chỉ giới hạn thời gian chờ lấy connection từ pool. Nó không giới hạn thời gian PostgreSQL thực thi truy vấn. Ngược lại, JDBC `socketTimeout` giới hạn thời gian đọc từ socket; nếu đặt quá thấp, connection có thể bị đóng khi database vẫn đang xử lý một truy vấn hợp lệ.
+For example, Hikari's `connection-timeout` only bounds how long a caller waits to borrow a connection from the pool. It does not limit how long PostgreSQL takes to execute a query. Conversely, JDBC `socketTimeout` limits socket read wait time; setting it too low can close connections while the database is still running a valid query.
 
-Hãy đặt timeout ở từng tầng, sau đó đặt deadline tổng cho request. Timeout của thao tác bên trong nên ngắn hơn deadline của tầng bên ngoài để ứng dụng còn thời gian xử lý lỗi và trả response có kiểm soát.
+Set timeouts at each layer, then enforce an overall request deadline. Inner operation timeouts should be shorter than outer layer deadlines so the application still has time to handle errors and return a controlled response.
 
-## 3. Thiết kế ngân sách thời gian
+## 3. Designing a Time Budget
 
-Giả sử API tìm kiếm có SLA 2,5 giây. Có thể phân bổ ngân sách ban đầu như sau:
+Suppose a search API has a 2.5-second SLA. An initial budget can be allocated as follows:
 
-| Công đoạn | Ngân sách minh họa |
+| Stage | Illustrative Budget |
 |---|---:|
-| Xác thực, điều phối và xử lý API | 250 ms |
-| Chờ/gọi embedding provider | 900 ms |
-| Chờ connection và vector query | 850 ms |
-| Chuyển đổi kết quả, logging và response | 200 ms |
-| Phần dự phòng | 300 ms |
-| **Tổng** | **2.500 ms** |
+| Auth, orchestration, and API handling | 250 ms |
+| Waiting/calling embedding provider | 900 ms |
+| Connection wait and vector query | 850 ms |
+| Result mapping, logging, and response | 200 ms |
+| Contingency headroom | 300 ms |
+| **Total** | **2,500 ms** |
 
-Đây là ngân sách mẫu, không phải cấu hình chung cho mọi ứng dụng. Hãy đo p50, p95, p99 và điều chỉnh theo SLA, vị trí mạng, provider và kích thước dữ liệu.
+This is a sample budget, not a universal configuration for every application. Measure p50, p95, and p99 and adjust for your SLA, network topology, provider, and dataset size.
 
-Không đặt mọi timeout thành 30 giây chỉ để tránh lỗi. Nếu request được phép chạy tối đa 2,5 giây, một vector query có timeout 30 giây vẫn có thể giữ connection sau khi client đã bỏ cuộc. Cũng không đặt timeout của database dài hơn nhiều so với deadline của API mà không có lý do vận hành rõ ràng.
+Do not set every timeout to 30 seconds just to avoid errors. If a request is allowed to run for at most 2.5 seconds, a vector query with a 30-second timeout can still hold a connection after the client has already given up. Likewise, do not configure database timeouts much longer than the API deadline without a clear operational reason.
 
-Với ingestion chạy nền, ngân sách có thể dài hơn request online. Nên cấu hình riêng executor, batch size và timeout cho ingestion thay vì dùng chung deadline của API tìm kiếm.
+For background ingestion, budgets can be longer than for online requests. Configure separate executors, batch sizes, and timeouts for ingestion rather than sharing the search API's deadline.
 
-## 4. Quản lý vòng đời client
+## 4. Managing Client Lifecycles
 
-Connection factory, HTTP client, gRPC channel và connection pool nên được tạo một lần ở cấp ứng dụng và tái sử dụng. Tránh tạo client mới cho từng request vì thao tác mở TCP/TLS, xác thực và khởi tạo pool làm tăng latency, socket và tải server.
+Connection factories, HTTP clients, gRPC channels, and connection pools should be created once at the application level and reused. Avoid creating new clients per request because TCP/TLS handshakes, authentication, and pool initialization add latency, socket churn, and server load.
 
-Các nguyên tắc:
+Principles:
 
-- Dùng singleton bean do Spring quản lý cho client/factory.
-- Đóng pool, channel và executor khi application context shutdown.
-- Không tự lấy connection rồi quên trả về pool.
-- Không giữ connection trong lúc thực hiện embedding call tới provider khác.
-- Giữ transaction database ngắn; tránh bao quanh cả quá trình gọi model từ xa trong một transaction.
-- Không dùng cùng một pool không giới hạn cho request online và batch ingestion.
-- Không tạo nhiều connection pool tới cùng database nếu chưa tính tổng số connection.
+- Use Spring-managed singleton beans for clients and factories.
+- Close pools, channels, and executors during application context shutdown.
+- Never borrow a connection manually and forget to return it to the pool.
+- Never hold a database connection open while calling an external embedding provider.
+- Keep database transactions short; avoid wrapping remote model calls inside a database transaction.
+- Do not share one unbounded pool across online requests and batch ingestion.
+- Do not create multiple connection pools to the same database without summing total connections.
 
-Nếu vector store và nghiệp vụ CRUD dùng chung PostgreSQL, hãy đo mức tranh chấp pool. Có thể tách pool cho workload vector nếu cần isolation, nhưng tổng connection của mọi pool phải nằm trong giới hạn database.
+If the vector store and business CRUD operations share PostgreSQL, measure pool contention. You can split out a dedicated pool for vector workloads if isolation is needed, provided total connections across all pools stay within database limits.
 
-## 5. PostgreSQL và PGvector: cấu hình JDBC pool
+## 5. PostgreSQL and PGvector: Configuring the JDBC Pool
 
-`PgVectorStore` dùng JDBC thông qua `JdbcTemplate`/`DataSource`. Trong Spring Boot, HikariCP thường là pool mặc định. Các thuộc tính Hikari điều khiển việc mượn connection, số connection tối đa và vòng đời connection.
+`PgVectorStore` uses JDBC via `JdbcTemplate`/`DataSource`. In Spring Boot, HikariCP is typically the default pool. Hikari properties control connection borrowing, maximum pool size, and connection lifecycle.
 
-Ví dụ cấu hình khởi điểm:
+Example starter configuration:
 
 ~~~yaml
 spring:
@@ -120,75 +120,75 @@ spring:
       keepalive-time: 300000
 ~~~
 
-Ý nghĩa các thuộc tính:
+Property meanings:
 
-| Thuộc tính | Ý nghĩa |
+| Property | Meaning |
 |---|---|
-| `maximum-pool-size` | Số connection tối đa trong pool |
-| `minimum-idle` | Số connection nhàn rỗi mục tiêu |
-| `connection-timeout` | Thời gian tối đa chờ lấy connection, đơn vị ms |
-| `validation-timeout` | Thời gian kiểm tra connection, đơn vị ms |
-| `idle-timeout` | Thời gian connection nhàn rỗi có thể bị thu hồi |
-| `max-lifetime` | Tuổi thọ tối đa của connection trước khi pool thay mới |
-| `keepalive-time` | Chu kỳ kiểm tra connection nhàn rỗi |
-| JDBC `connectTimeout` | Thời gian thiết lập kết nối PostgreSQL, đơn vị giây |
-| JDBC `socketTimeout` | Thời gian đọc socket PostgreSQL, đơn vị giây |
+| `maximum-pool-size` | Maximum connections in the pool |
+| `minimum-idle` | Target number of idle connections |
+| `connection-timeout` | Maximum wait time to borrow a connection, in ms |
+| `validation-timeout` | Connection validation timeout, in ms |
+| `idle-timeout` | Duration an idle connection may remain before eviction |
+| `max-lifetime` | Maximum lifetime of a connection before replacement |
+| `keepalive-time` | Interval for testing idle connections |
+| JDBC `connectTimeout` | Time to establish PostgreSQL connection, in seconds |
+| JDBC `socketTimeout` | PostgreSQL socket read timeout, in seconds |
 
-Các con số trong YAML chỉ là điểm bắt đầu cho môi trường demo. `max-lifetime` nên thấp hơn timeout/connection lifetime do database, proxy hoặc load balancer quy định. `keepalive-time` phải nhỏ hơn `max-lifetime`. `validation-timeout` phải nhỏ hơn `connection-timeout`.
+The numbers in the YAML are merely a starting point for a demo environment. `max-lifetime` should be shorter than any connection lifetime or timeout enforced by the database, proxy, or load balancer. `keepalive-time` must be smaller than `max-lifetime`. `validation-timeout` must be smaller than `connection-timeout`.
 
-### Chọn kích thước pool
+### Sizing the Pool
 
-Không đặt `maximum-pool-size` bằng số request threads. Nhiều request có thể đang xử lý embedding hoặc business logic mà chưa cần giữ connection database.
+Do not set `maximum-pool-size` equal to the number of request threads. Many requests may be executing embedding calls or business logic without holding a database connection.
 
-Một cách ước lượng ban đầu dựa trên định luật Little:
+An initial estimate based on Little's Law:
 
-`Số request đồng thời trung bình = tốc độ request × thời gian giữ tài nguyên`
+`Average concurrent connections = request rate × resource hold duration`
 
-Ví dụ vector query đạt 20 request/giây và mỗi query giữ connection trung bình 100 ms:
+For example, if vector queries run at 20 requests/second and each query holds a connection for an average of 100 ms:
 
-`20 × 0,1 = 2 connection` đang được sử dụng trung bình.
+`20 × 0.1 = 2 connections` in use on average.
 
-Pool thực tế cần thêm headroom cho burst, ingestion và các truy vấn khác. Hãy bắt đầu nhỏ, đo số connection active/pending rồi tăng có kiểm soát. Tổng connection của tất cả application instance, batch job và pool khác phải thấp hơn giới hạn PostgreSQL, đồng thời để lại connection cho quản trị và tác vụ vận hành.
+Real pools need headroom for bursts, ingestion, and other queries. Start small, measure active/pending connections, and increase in a controlled manner. Total connections across all application instances, batch jobs, and other pools must remain below PostgreSQL's limit while leaving room for administration and operational tasks.
 
-### Query timeout ở JDBC/PostgreSQL
+### Query Timeouts in JDBC/PostgreSQL
 
-Pool acquire timeout không phải query timeout. Để giới hạn thời gian SQL:
+Pool acquire timeout is not query timeout. To bound SQL execution time:
 
-- Dùng `JdbcTemplate.setQueryTimeout(...)` nếu ứng dụng tự cấu hình `JdbcTemplate`.
-- Dùng `Statement.setQueryTimeout(...)` cho thao tác JDBC cụ thể.
-- Có thể cấu hình `statement_timeout` của PostgreSQL ở cấp role/database/session hoặc dùng `SET LOCAL statement_timeout` trong transaction.
+- Use `JdbcTemplate.setQueryTimeout(...)` if the application configures `JdbcTemplate` directly.
+- Use `Statement.setQueryTimeout(...)` for specific JDBC operations.
+- Configure PostgreSQL's `statement_timeout` at the role/database/session level or use `SET LOCAL statement_timeout` inside a transaction.
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ~~~sql
 SET statement_timeout = '2s';
 ~~~
 
-`SET` áp dụng theo session hiện tại. Với connection pool, không nên đặt session state tùy tiện rồi để nó ảnh hưởng request kế tiếp. Nếu dùng `SET LOCAL`, lệnh phải nằm trong transaction và chỉ có hiệu lực trong transaction đó.
+`SET` applies to the current session. With a connection pool, never set session state arbitrarily and let it leak into subsequent requests. When using `SET LOCAL`, the statement must run inside a transaction and applies only to that transaction.
 
-JDBC `socketTimeout` là lớp bảo vệ mạng; `statement_timeout` là giới hạn thực thi ở PostgreSQL. Nên dùng query timeout phù hợp và giữ socket timeout đủ lớn để database trả lỗi có kiểm soát trước khi socket bị đóng.
+JDBC `socketTimeout` is the network safety net; `statement_timeout` is the execution limit inside PostgreSQL. Set an appropriate query timeout and keep socket timeout large enough for the database to return a controlled error before the socket is closed.
 
-## 6. Tách pool cho vector workload khi cần
+## 6. Splitting Pools for Vector Workloads When Needed
 
-Nếu cùng một `DataSource` phục vụ cả CRUD nghiệp vụ và vector search, ingestion batch có thể chiếm connection khiến API CRUD bị chậm. Khi đo được hiện tượng này, có thể tạo một `DataSource`/`JdbcTemplate` riêng cho PGvector và truyền vào cấu hình `PgVectorStore` theo API của phiên bản Spring AI đang dùng.
+If the same `DataSource` serves both business CRUD and vector search, ingestion batches can exhaust connections and slow down CRUD APIs. Once observed in metrics, you can create a separate `DataSource`/`JdbcTemplate` for PGvector and pass it to `PgVectorStore` using the API of your Spring AI version.
 
-Trước khi tách pool, xác định:
+Before splitting pools, determine:
 
-- Số instance ứng dụng và số pool hiện có.
-- Giới hạn `max_connections` của PostgreSQL.
-- Tải query online và batch ingestion.
-- Transaction manager và cách quản lý transaction của từng datasource.
-- Pool nào chịu trách nhiệm migration/schema initialization.
+- Number of application instances and existing pools.
+- PostgreSQL `max_connections` limit.
+- Online query and batch ingestion loads.
+- Transaction managers and transaction boundaries per datasource.
+- Which pool handles migrations/schema initialization.
 
-Không nhân đôi connection chỉ để “tăng hiệu năng”. Hai pool có thể làm tổng số connection tăng gấp đôi và khiến database chuyển từ chờ pool sang quá tải CPU, memory hoặc I/O.
+Do not double connections simply to "boost performance." Two pools can double total connection count and push the database from waiting on pools into CPU, memory, or I/O saturation.
 
-Với truy vấn vector nặng, hãy kiểm tra execution plan, index, filter selectivity và kích thước `topK`. Tăng pool không làm một câu SQL chậm trở nên nhanh hơn.
+For heavy vector queries, inspect execution plans, indexes, filter selectivity, and `topK`. Increasing pool size does not make a slow SQL query fast.
 
-## 7. Redis Vector Store: connection và command timeout
+## 7. Redis Vector Store: Connection and Command Timeouts
 
-Redis Vector Store dùng Redis client/connection factory để gửi lệnh tới Redis Search. Cần phân biệt thời gian thiết lập kết nối với thời gian chờ command. Redis server, mạng và client pool đều có thể là điểm nghẽn.
+Redis Vector Store uses a Redis client/connection factory to send commands to Redis Search. Distinguish connection establishment time from command wait time. The Redis server, network, and client pool can all become bottlenecks.
 
-Ví dụ cấu hình khi adapter sử dụng Jedis:
+Example configuration when the adapter uses Jedis:
 
 ~~~yaml
 spring:
@@ -208,86 +208,86 @@ spring:
           max-wait: 500ms
 ~~~
 
-- `connect-timeout`: giới hạn thiết lập kết nối tới Redis.
-- `timeout`: giới hạn thời gian chờ thao tác theo client/connector và phiên bản Spring Data Redis.
-- `max-active`: số connection tối đa mà pool có thể cấp.
-- `max-idle`/`min-idle`: số connection nhàn rỗi.
-- `max-wait`: thời gian chờ lấy connection từ pool.
+- `connect-timeout`: limit for establishing a connection to Redis.
+- `timeout`: operation wait limit depending on client/connector and Spring Data Redis version.
+- `max-active`: maximum connections the pool can allocate.
+- `max-idle`/`min-idle`: idle connection bounds.
+- `max-wait`: maximum wait time to borrow a connection from the pool.
 
-Tên và semantics của các thuộc tính có thể khác theo phiên bản Spring Boot, Spring Data Redis và client được chọn. Nếu ứng dụng dùng Lettuce, cấu hình pool nằm dưới `spring.data.redis.lettuce.pool`; pool cần thư viện pooling tương ứng. Không cấu hình cả Jedis và Lettuce một cách máy móc. Hãy kiểm tra connection factory thực tế mà starter Redis Vector Store đang sử dụng.
+Property names and semantics may differ across Spring Boot, Spring Data Redis, and client versions. If the application uses Lettuce, pool properties sit under `spring.data.redis.lettuce.pool`; pooling requires the corresponding pooling library. Do not blindly configure both Jedis and Lettuce. Verify which actual connection factory the Redis Vector Store starter uses.
 
-### Tuning Redis theo tải
+### Tuning Redis for Load
 
-- Giữ connection factory/client dùng chung thay vì tạo mới cho mỗi truy vấn.
-- Đặt `max-active` theo số lệnh đồng thời dự kiến và giới hạn `maxclients` của Redis.
-- Đặt `max-wait` hữu hạn để request không xếp hàng vô hạn.
-- Giới hạn concurrency của ingestion để batch không chiếm hết connection.
-- Theo dõi Redis memory, command latency, connected clients và blocked clients.
-- Kiểm tra Search query và index trước khi tăng connection pool.
+- Keep a shared connection factory/client instead of creating one per query.
+- Size `max-active` according to expected concurrent commands and Redis `maxclients`.
+- Set a finite `max-wait` so requests do not queue indefinitely.
+- Limit ingestion concurrency so batches do not exhaust connections.
+- Monitor Redis memory, command latency, connected clients, and blocked clients.
+- Inspect Search queries and indexes before increasing connection pools.
 
-Redis thường xử lý lệnh nhanh, nhưng KNN search trên index lớn hoặc filter phức tạp vẫn có thể tiêu tốn CPU và memory. Một pool lớn không giúp cải thiện nếu Redis server đã bão hòa.
+Redis typically executes commands rapidly, yet KNN search over large indexes or complex filters can still consume significant CPU and memory. A larger pool will not help if the Redis server is already saturated.
 
-## 8. HTTP vector stores: Chroma và các dịch vụ từ xa
+## 8. HTTP Vector Stores: Chroma and Remote Services
 
-Một số vector store được truy cập qua HTTP API. Chroma và các dịch vụ vector database managed có thể dùng HTTP client do adapter/SDK tạo. Các client này thường có connection pool riêng, connect timeout, response/read timeout và giới hạn số request đồng thời.
+Some vector stores are accessed over HTTP APIs. Chroma and managed vector database services may use HTTP clients created by the adapter/SDK. These clients typically maintain their own connection pools, connect timeouts, response/read timeouts, and concurrent request limits.
 
-Cần kiểm tra tài liệu đúng phiên bản adapter để biết cách tùy chỉnh client. Không giả định mọi Spring AI vector store đều dùng cùng một property hoặc cùng `RestClient.Builder`.
+Check documentation for your exact adapter version to see how to customize the client. Do not assume every Spring AI vector store uses identical properties or the same `RestClient.Builder`.
 
-Các tham số cần kiểm soát:
+Parameters to control:
 
-| Tham số | Mục đích |
+| Parameter | Purpose |
 |---|---|
-| Max connections | Giới hạn số kết nối TCP đồng thời |
-| Max connections per host | Tránh một backend chiếm toàn bộ pool |
-| Connection acquisition timeout | Giới hạn chờ connection rảnh |
-| Connect timeout | Giới hạn thiết lập TCP/TLS |
-| Response/read timeout | Giới hạn chờ dữ liệu phản hồi |
-| Idle connection eviction | Thu hồi connection nhàn rỗi quá lâu |
-| Keep-alive | Tái sử dụng kết nối giữa các request |
-| Pending request limit | Giới hạn số request xếp hàng chờ connection |
+| Max connections | Cap total concurrent TCP connections |
+| Max connections per host | Prevent one backend from consuming the entire pool |
+| Connection acquisition timeout | Bound waiting for an idle connection |
+| Connect timeout | Bound TCP/TLS establishment |
+| Response/read timeout | Bound waiting for response bytes |
+| Idle connection eviction | Reclaim connections idle for too long |
+| Keep-alive | Reuse connections across requests |
+| Pending request limit | Cap requests queued waiting for a connection |
 
-Ví dụ, nếu adapter dùng `RestClient` với request factory dựa trên Apache HttpClient, pool và timeout phải được cấu hình ở `HttpClient`/connection manager rồi gắn vào request factory mà adapter sử dụng. Nếu adapter tự tạo client nội bộ và không expose builder, dùng cơ chế customization mà phiên bản đó cung cấp hoặc cấu hình qua SDK được hỗ trợ.
+For example, if an adapter uses `RestClient` backed by an Apache HttpClient request factory, pools and timeouts must be configured on the `HttpClient`/connection manager and attached to the request factory used by the adapter. If an adapter builds an internal client without exposing a builder, use the customization hook provided by that version or configure through the supported SDK.
 
-Không tạo `RestClient` hoặc `HttpClient` mới trong mỗi lần `similaritySearch`. Một client dùng chung giúp tái sử dụng TCP/TLS connection và giảm chi phí handshake.
+Do not create a new `RestClient` or `HttpClient` on every `similaritySearch`. A shared client reuses TCP/TLS connections and eliminates repeated handshake overhead.
 
-## 9. gRPC vector stores: channel và deadline
+## 9. gRPC Vector Stores: Channels and Deadlines
 
-Các vector database như Milvus thường sử dụng gRPC client. Tài nguyên chính là channel, connection, stream và số RPC đồng thời. Một channel có thể được tái sử dụng cho nhiều request; không tạo channel mới cho mỗi lần search.
+Vector databases such as Milvus typically use gRPC clients. Key resources include channels, connections, streams, and concurrent RPCs. A single channel can be reused across many requests; do not create a new channel for each search.
 
-Khi cấu hình gRPC:
+When configuring gRPC:
 
-- Đặt deadline cho từng RPC theo ngân sách của request.
-- Đặt keepalive phù hợp với chính sách của server/proxy.
-- Giới hạn số RPC đồng thời và kích thước message.
-- Dùng channel pool chỉ khi SDK hoặc tải thực tế yêu cầu; không nhân bản channel vô cớ.
-- Theo dõi `DEADLINE_EXCEEDED`, `UNAVAILABLE`, reconnect và latency.
-- Đóng channel khi ứng dụng shutdown.
+- Set per-RPC deadlines aligned with request budgets.
+- Configure keepalive settings compatible with server/proxy policies.
+- Limit concurrent RPCs and message sizes.
+- Use a channel pool only if required by the SDK or real load; do not multiply channels unnecessarily.
+- Monitor `DEADLINE_EXCEEDED`, `UNAVAILABLE`, reconnects, and latency.
+- Shut down channels cleanly on application shutdown.
 
-Deadline cần được truyền xuyên suốt tới lời gọi SDK nếu API hỗ trợ. Timeout ở gateway không tự động bảo đảm client gRPC dừng server-side work; hãy kiểm tra hành vi cancellation của SDK và backend.
+Propagate deadlines down to SDK calls when the API supports it. A gateway timeout does not automatically ensure a gRPC client cancels server-side work; verify SDK and backend cancellation behavior.
 
-## 10. EmbeddingModel có pool và timeout riêng
+## 10. EmbeddingModel Has Its Own Pool and Timeouts
 
-`EmbeddingModel` thường gọi provider bên ngoài. Đây là một client khác với vector store. Nếu provider chậm, request có thể giữ thread và làm tăng queue dù PostgreSQL hoặc Redis vẫn khỏe.
+`EmbeddingModel` typically calls an external provider. This is a separate client from the vector store. If the provider slows down, requests can tie up threads and grow queues even while PostgreSQL or Redis remains healthy.
 
-Cần cấu hình theo provider/SDK:
+Configure per provider/SDK:
 
-- Connect timeout cho TCP/TLS.
-- Response/read timeout cho embedding API.
-- Max HTTP connections và max pending requests.
-- Giới hạn số request đồng thời theo quota provider.
-- Batch size theo token limit và giới hạn request.
-- Retry policy cho lỗi transient/429 theo `Retry-After` nếu provider trả header.
-- Deadline tổng để không retry vượt SLA.
+- Connect timeout for TCP/TLS.
+- Response/read timeout for the embedding API.
+- Max HTTP connections and max pending requests.
+- Concurrent request limits aligned with provider quotas.
+- Batch sizes aligned with token and request limits.
+- Retry policies for transient/429 errors honoring `Retry-After` if returned by the provider.
+- Overall deadline so retries never exceed SLAs.
 
-Không giả định `spring.ai.*` có một thuộc tính timeout giống nhau cho mọi provider. Một số provider dùng `RestClient`, một số dùng SDK hoặc HTTP client riêng. Cấu hình request factory/client theo extension point của provider trong đúng phiên bản Spring AI đang dùng.
+Do not assume `spring.ai.*` provides a uniform timeout property across every provider. Some providers use `RestClient`, while others use an SDK or custom HTTP client. Configure the request factory/client via the provider's extension points in your Spring AI version.
 
-Nếu query embedding được gọi theo từng request online, đặt concurrency limit riêng cho query path. Ingestion có thể batch nhiều document nhưng cần semaphore hoặc rate limiter để không chiếm toàn bộ quota. Có thể dùng cache query embedding cho các câu hỏi lặp lại nếu chính sách dữ liệu cho phép; cache key phải bao gồm model/profile và preprocessing version.
+If query embeddings are generated per online request, set a dedicated concurrency limit for the query path. Ingestion can batch multiple documents but needs a semaphore or rate limiter so it never consumes the entire quota. You can cache query embeddings for repeated queries if data policies allow; cache keys must include the model/profile and preprocessing version.
 
-## 11. Giới hạn concurrency và executor cho ingestion
+## 11. Limiting Concurrency and Executors for Ingestion
 
-Tăng thread không đồng nghĩa tăng throughput. Nếu worker nhiều hơn số connection hoặc quota provider, các request chỉ xếp hàng và timeout.
+Adding threads does not automatically increase throughput. If workers outnumber available connections or provider quotas, requests simply queue up and time out.
 
-Ví dụ executor có queue hữu hạn:
+Example executor with a bounded queue:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -314,135 +314,135 @@ public class IngestionExecutorConfig {
 }
 ~~~
 
-Các giá trị chỉ là ví dụ. Queue hữu hạn tạo backpressure: khi worker và queue đều đầy, ứng dụng phải từ chối, trì hoãn hoặc phát thông báo quá tải thay vì giữ task vô hạn trong RAM.
+Values are illustrative. A bounded queue provides backpressure: when both workers and the queue are full, the application must reject, defer, or signal overload instead of holding unbounded tasks in RAM.
 
-Tách executor cho ingestion khỏi request executor nếu hai workload có đặc tính khác nhau. Có thể dùng semaphore để giới hạn số embedding call hoặc vector write đang hoạt động. Khi batch thất bại, retry theo batch nhỏ và ID ổn định để không ghi trùng.
+Separate the ingestion executor from the request executor if the two workloads have different profiles. Semaphores can cap active embedding calls or vector writes. When a batch fails, retry in smaller batches using stable IDs to avoid duplicate writes.
 
-## 12. Retry, circuit breaker và bulkhead
+## 12. Retries, Circuit Breakers, and Bulkheads
 
-Retry hữu ích với lỗi mạng tạm thời, nhưng retry vô hạn có thể làm sự cố nặng hơn. Một request có thể giữ connection, timeout, retry rồi giữ thêm connection lần nữa.
+Retries help recover from transient network errors, but unbounded retries can worsen an incident. A single request can hold a connection, time out, retry, and tie up another connection.
 
-Quy tắc thực hành:
+Practical rules:
 
-- Retry lỗi transient như connection reset hoặc HTTP 503 có thể hồi phục.
-- Với HTTP 429, tôn trọng `Retry-After` và quota provider.
-- Không retry lỗi cấu hình, sai credential, dimension mismatch, filter không hợp lệ hoặc schema mismatch.
-- Dùng exponential backoff có jitter và số lần retry hữu hạn.
-- Giữ tổng thời gian retry trong deadline request.
-- Với thao tác ghi, dùng ID xác định và cơ chế idempotency trước khi retry.
-- Dùng circuit breaker để ngừng gọi backend đang lỗi liên tục.
-- Dùng bulkhead để giới hạn số request đồng thời tới từng provider/store.
+- Retry transient errors such as connection resets or recoverable HTTP 503 responses.
+- For HTTP 429, honor `Retry-After` and provider quotas.
+- Do not retry configuration errors, invalid credentials, dimension mismatches, invalid filters, or schema mismatches.
+- Use exponential backoff with jitter and a finite retry count.
+- Keep total retry duration within the request deadline.
+- For write operations, use deterministic IDs and idempotency mechanisms before retrying.
+- Use circuit breakers to stop calling a persistently failing backend.
+- Use bulkheads to limit concurrent requests per provider/store.
 
-Đối với vector search, retry một truy vấn đọc thường dễ kiểm soát hơn retry ingestion write. Nếu client timeout sau khi gửi write, không thể luôn biết server đã thực hiện hay chưa. Vì vậy cần chunk ID ổn định, run ID và bước kiểm tra trước khi gửi lại.
+For vector search, retrying a read query is usually easier to manage than retrying an ingestion write. If a client times out after sending a write, you cannot always know whether the server applied it. Therefore, use stable chunk IDs, run IDs, and state checks before resubmitting.
 
-## 13. Quan sát pool, timeout và tài nguyên
+## 13. Observing Pools, Timeouts, and Resources
 
-Không tuning chỉ dựa trên cảm giác. Thu thập metrics trước khi thay đổi cấu hình.
+Do not tune by guesswork. Collect metrics before changing configuration.
 
-| Backend | Metrics/log cần theo dõi |
+| Backend | Metrics/Logs to Track |
 |---|---|
 | HikariCP | Active, idle, pending, max, connection acquisition timeouts |
 | PostgreSQL | `pg_stat_activity`, query duration, locks, CPU, I/O, `pg_stat_statements` |
 | Redis | `INFO clients`, connected/blocked clients, command latency, `SLOWLOG`, memory |
-| HTTP client | Leased/available/pending connections, acquire timeout, connect/read timeout |
-| gRPC | RPC latency, active calls, deadline exceeded, unavailable, reconnect |
-| Embedding provider | Request latency, token count, 429, 5xx, retry count, quota |
+| HTTP client | Leased/available/pending connections, acquire timeouts, connect/read timeouts |
+| gRPC | RPC latency, active calls, `DEADLINE_EXCEEDED`, `UNAVAILABLE`, reconnects |
+| Embedding provider | Request latency, token counts, 429, 5xx, retry counts, quotas |
 | Executor | Active threads, queue depth, rejected tasks, task duration |
 
-Ví dụ Hikari metrics:
+Example Hikari metrics:
 
 - `hikaricp.connections.active`
 - `hikaricp.connections.idle`
 - `hikaricp.connections.pending`
 - `hikaricp.connections.timeout`
 
-Nếu `pending` thường xuyên lớn hơn 0 và query latency thấp, pool có thể quá nhỏ hoặc connection bị giữ quá lâu. Nếu pool active luôn chạm max và database CPU cao, tăng pool có thể làm tình trạng tệ hơn; hãy kiểm tra query plan, index và giới hạn backend trước.
+If `pending` is frequently above 0 while query latency is low, the pool may be too small or connections are being held too long. If active connections consistently hit max and database CPU is high, enlarging the pool can make things worse; inspect query plans, indexes, and backend limits first.
 
-Với Redis, `FT.INFO` giúp xem trạng thái index; `INFO clients`, `INFO memory`, `SLOWLOG GET` và `LATENCY DOCTOR` hỗ trợ phân tích connection, memory và command latency.
+For Redis, `FT.INFO` reveals index status; `INFO clients`, `INFO memory`, `SLOWLOG GET`, and `LATENCY DOCTOR` help diagnose connections, memory, and command latency.
 
-## 14. Health check và readiness
+## 14. Health Checks and Readiness
 
-Liveness chỉ nên trả lời ứng dụng có còn hoạt động hay không. Readiness phản ánh ứng dụng đã sẵn sàng nhận loại request tương ứng hay chưa.
+Liveness should only indicate whether the application process is still running. Readiness reflects whether the application is prepared to serve its corresponding request traffic.
 
-Có thể kiểm tra:
+Checks you can include:
 
-- PostgreSQL/Redis connection ở mức nhẹ.
-- Vector index/table tồn tại và có schema đúng.
-- Embedding provider credentials và cấu hình được load.
-- Dimension model và vector schema đã được xác minh trong startup/deployment check.
-- Các executor và connection pool đã khởi tạo.
+- Lightweight PostgreSQL/Redis connectivity.
+- Vector index/table existence and valid schema.
+- Embedding provider credentials and configuration loaded.
+- Model dimensions and vector schema verified during startup/deployment checks.
+- Executors and connection pools initialized.
 
-Không gọi embedding API ở mỗi health probe vì sẽ tốn token, tạo tải và có thể làm health endpoint phụ thuộc vào quota. Nếu cần kiểm tra provider end-to-end, chạy synthetic check theo lịch với tần suất thấp và có giới hạn riêng.
+Do not call the embedding API on every health probe because that consumes tokens, generates load, and ties health endpoints to provider quotas. If end-to-end provider verification is required, run a low-frequency scheduled synthetic check with its own quota limit.
 
-Nếu vector store bắt buộc để phục vụ endpoint tìm kiếm, readiness nên false khi store chưa kết nối hoặc schema chưa hợp lệ. Nếu một provider tùy chọn bị lỗi, có thể chỉ đánh dấu chức năng liên quan không sẵn sàng thay vì làm toàn bộ ứng dụng ngừng nhận mọi request.
+If the vector store is required for search endpoints, readiness should report false when the store is disconnected or schema validation fails. If an optional provider fails, mark only the affected feature unavailable rather than taking the entire application out of service.
 
-## 15. Shutdown và phục hồi connection
+## 15. Shutdown and Connection Recovery
 
-Khi ứng dụng dừng:
+When the application shuts down:
 
-1. Ngừng nhận ingestion job mới.
-2. Ngừng nhận request mới hoặc chuyển instance khỏi load balancer.
-3. Chờ task đang chạy trong giới hạn thời gian shutdown.
-4. Hoàn tất hoặc đánh dấu batch chưa hoàn thành để retry sau.
-5. Đóng executor, HTTP client, gRPC channel và connection pool theo lifecycle của Spring.
-6. Không giữ transaction mở trong lúc chờ shutdown dài.
+1. Stop accepting new ingestion jobs.
+2. Stop accepting new requests or drain the instance from the load balancer.
+3. Wait for in-flight tasks within the shutdown timeout window.
+4. Complete or mark unfinished batches for later retry.
+5. Close executors, HTTP clients, gRPC channels, and connection pools following Spring lifecycle hooks.
+6. Avoid keeping database transactions open during long shutdown waits.
 
-Khi backend restart hoặc network chập chờn, pool cần loại connection hỏng và tạo connection mới. Hikari `max-lifetime` và `keepalive-time` có thể giúp tránh connection cũ bị server/proxy đóng bất ngờ. Với Redis và HTTP/gRPC, cấu hình reconnect/backoff theo client SDK.
+When backends restart or networks flap, pools must evict broken connections and establish fresh ones. Hikari's `max-lifetime` and `keepalive-time` help prevent stale connections from being unexpectedly closed by servers or proxies. For Redis and HTTP/gRPC, configure reconnect/backoff policies according to the client SDK.
 
-Không tự viết vòng lặp reconnect vô hạn ở mỗi request. Để connection factory/client quản lý vòng đời kết nối, còn application layer áp dụng deadline, retry và circuit breaker có giới hạn.
+Do not write infinite reconnect loops inside every request handler. Let connection factories/clients manage connection lifecycles while the application layer enforces bounded deadlines, retries, and circuit breakers.
 
-## 16. Quy trình tuning theo số liệu
+## 16. Data-Driven Tuning Process
 
-Một quy trình điều chỉnh thực tế:
+A practical tuning workflow:
 
-1. Đo baseline: throughput, p50/p95/p99, lỗi, CPU, memory và pool metrics.
-2. Xác định tầng chiếm thời gian: embedding, pool acquire, network, database query hay xử lý kết quả.
-3. Chỉ thay một nhóm cấu hình tại một thời điểm.
-4. Chạy tải đại diện gồm query online và ingestion batch.
-5. Quan sát latency, error rate, pending queue, pool active và backend saturation.
-6. Giữ thay đổi nếu cải thiện p95/p99 mà không làm tăng lỗi hoặc chi phí quá mức.
-7. Ghi lại cấu hình, tải thử, phiên bản backend và kết quả để có thể rollback.
+1. Measure baselines: throughput, p50/p95/p99, errors, CPU, memory, and pool metrics.
+2. Identify which layer dominates latency: embedding, pool acquire, network, database query, or result processing.
+3. Change only one group of settings at a time.
+4. Run representative load combining online queries and batch ingestion.
+5. Observe latency, error rate, pending queues, active pool connections, and backend saturation.
+6. Keep changes that improve p95/p99 without excessively raising errors or cost.
+7. Record configuration, test load, backend versions, and results so changes can be rolled back.
 
-Nên kiểm thử ở cả tải bình thường và burst. Một pool có thể đủ ở mức 10 request/giây nhưng cạn khi 100 request đến cùng lúc. Cần thử cả trường hợp embedding provider chậm và vector store chậm để xem backpressure có lan sang toàn ứng dụng hay không.
+Test under both steady load and bursts. A pool sufficient for 10 requests/second may exhaust when 100 requests arrive simultaneously. Test both slow embedding provider scenarios and slow vector store scenarios to verify backpressure does not cascade across the entire application.
 
-## 17. Lỗi thường gặp
+## 17. Common Failure Modes
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Remediation |
 |---|---|---|
-| Hikari connection timeout | Pool hết connection hoặc connection bị giữ lâu | Kiểm tra active/pending, transaction và query duration |
-| PostgreSQL socket timeout | Query chậm hoặc network gián đoạn | Đo query, kiểm tra `statement_timeout`, socket timeout và network |
-| Redis command timeout | Search nặng, server bão hòa hoặc timeout quá thấp | Kiểm tra command latency, index, memory và client timeout |
-| HTTP pool acquire timeout | Hết connection tới embedding/vector API | Giới hạn concurrency, điều chỉnh pool và pending queue |
-| Provider trả 429 | Vượt rate limit hoặc token quota | Rate limit, batch phù hợp và retry theo `Retry-After` |
-| gRPC deadline exceeded | RPC vượt ngân sách hoặc backend chậm | Đo server latency, điều chỉnh deadline theo SLA và giới hạn tải |
-| Ingestion làm API tìm kiếm chậm | Dùng chung pool/executor và batch quá lớn | Tách workload, giảm batch/concurrency và áp dụng bulkhead |
-| Tăng pool nhưng latency vẫn tăng | Database/Redis đã bão hòa | Tối ưu query/index và giảm tải thay vì tăng connection |
-| Request bị xử lý sau khi client timeout | Deadline không truyền tới tầng dưới hoặc cancellation không hoạt động | Truyền timeout/deadline và kiểm tra cancellation behavior |
-| Shutdown mất batch đang chạy | Executor dừng ngay hoặc không lưu checkpoint | Drain task, lưu run state và retry theo ID ổn định |
+| Hikari connection timeout | Pool exhausted or connections held too long | Inspect active/pending counts, transactions, and query duration |
+| PostgreSQL socket timeout | Slow query or network interruption | Profile query, check `statement_timeout`, socket timeout, and network |
+| Redis command timeout | Heavy search, saturated server, or timeout too low | Inspect command latency, index, memory, and client timeout |
+| HTTP pool acquire timeout | Connections to embedding/vector API exhausted | Cap concurrency, tune pool and pending queue |
+| Provider returns 429 | Rate limit or token quota exceeded | Rate limit, adjust batching, retry honoring `Retry-After` |
+| gRPC deadline exceeded | RPC exceeded budget or slow backend | Measure server latency, align deadlines to SLA, cap load |
+| Ingestion slows search API | Shared pool/executor and overly large batches | Isolate workloads, reduce batch/concurrency, apply bulkheads |
+| Latency rises after enlarging pool | Database/Redis already saturated | Optimize queries/indexes and shed load instead of adding connections |
+| Request processed after client timeout | Deadlines not propagated or cancellation inactive | Propagate timeouts/deadlines and verify cancellation behavior |
+| Shutdown loses active batch | Executor terminates immediately or lacks checkpoints | Drain tasks, persist run state, retry with stable IDs |
 
-## 18. Checklist cấu hình theo từng kho
+## 18. Per-Store Configuration Checklist
 
-- [ ] Xác định loại client thực tế mà Spring AI adapter đang sử dụng.
-- [ ] Tạo connection factory/client dùng chung, không tạo theo request.
-- [ ] Đặt connection timeout và pool acquire timeout hữu hạn.
-- [ ] Đặt query/command/HTTP response/gRPC deadline phù hợp SLA.
-- [ ] Tính tổng connection từ mọi application instance và mọi pool.
-- [ ] Giới hạn concurrency và queue của ingestion.
-- [ ] Tách quota/concurrency của EmbeddingModel khỏi vector store.
-- [ ] Chỉ retry lỗi transient, có backoff, jitter và deadline.
-- [ ] Bật metrics cho pool, executor, backend và provider.
-- [ ] Kiểm tra readiness, shutdown và reconnect.
-- [ ] Chạy tải thử trước khi thay đổi pool hoặc timeout trong production.
+- [ ] Identified the exact client type used by the Spring AI adapter.
+- [ ] Created shared connection factories/clients rather than per-request instances.
+- [ ] Set finite connection timeouts and pool acquire timeouts.
+- [ ] Set query/command/HTTP response/gRPC deadlines aligned with SLAs.
+- [ ] Summed total connections across all application instances and all pools.
+- [ ] Bounded ingestion concurrency and queues.
+- [ ] Isolated `EmbeddingModel` quotas/concurrency from vector store limits.
+- [ ] Limited retries to transient errors with backoff, jitter, and deadlines.
+- [ ] Enabled metrics for pools, executors, backends, and providers.
+- [ ] Verified readiness, shutdown, and reconnect behavior.
+- [ ] Executed load tests before changing pool or timeout settings in production.
 
-## 19. Ghi nhớ
+## 19. Takeaways
 
-- `PgVectorStore` phụ thuộc JDBC `DataSource` và pool; `connection-timeout` của Hikari chỉ là thời gian chờ lấy connection.
-- PostgreSQL `statement_timeout` và JDBC `socketTimeout` kiểm soát hai lớp khác nhau.
-- Redis cần giới hạn connection, command timeout, pool wait và concurrency theo client thực tế.
-- HTTP/gRPC vector store cần pool/channel dùng chung, connect timeout và response timeout/deadline.
-- `EmbeddingModel` có pool, quota, timeout và retry độc lập với vector store.
-- Giới hạn ingestion bằng executor và queue hữu hạn để bảo vệ query online.
-- Tăng pool không giải quyết query chậm hoặc backend bão hòa.
-- Dùng metrics và tải thử để điều chỉnh p95/p99, throughput và error rate.
+- `PgVectorStore` depends on JDBC `DataSource` and its pool; Hikari `connection-timeout` only covers waiting for a connection.
+- PostgreSQL `statement_timeout` and JDBC `socketTimeout` enforce limits at two distinct layers.
+- Redis requires bounding connections, command timeouts, pool waits, and concurrency according to the actual client.
+- HTTP/gRPC vector stores need shared pools/channels, connect timeouts, and response timeouts/deadlines.
+- `EmbeddingModel` has its own pool, quotas, timeouts, and retries independent of the vector store.
+- Bound ingestion using finite executors and queues to protect online queries.
+- Enlarging a pool does not fix slow queries or a saturated backend.
+- Use metrics and load tests to tune p95/p99, throughput, and error rates.
 
-Khi điều chỉnh đúng client, pool, timeout và concurrency theo từng backend, ứng dụng Spring AI có thể giữ latency ổn định, tránh cạn tài nguyên và bảo vệ truy vấn online trước tải ingestion hoặc sự cố từ dịch vụ bên ngoài.
+When clients, pools, timeouts, and concurrency are tuned specifically for each backend, a Spring AI application can maintain stable latency, prevent resource exhaustion, and protect online queries from ingestion load or external service disruptions.

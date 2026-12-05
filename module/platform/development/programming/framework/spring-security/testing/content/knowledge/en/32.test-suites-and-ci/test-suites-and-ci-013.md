@@ -1,8 +1,8 @@
-# Phát hiện test không có khẳng định hoặc chỉ kiểm tra dữ liệu tự giả lập
+# Detecting Tests Without Assertions or That Only Test Self-Mocked Data
 
-## 1. Vì sao một test xanh có thể không tạo ra bằng chứng?
+## 1. Why can a green test produce zero evidence?
 
-Trong một dự án Spring Security, test sau có thể luôn xanh:
+In a Spring Security project, the following test can stay green forever:
 
 ~~~java
 @Test
@@ -11,9 +11,9 @@ void privateEndpointTest() throws Exception {
 }
 ~~~
 
-Nó có gửi một mock request, nhưng **không có assertion nào về kết quả**. Nếu endpoint vô tình đổi từ `401` sang `200`, test vẫn có thể xanh. Một lỗi cấu hình bảo mật nghiêm trọng đã không làm bộ test thất bại.
+It sends a mock request, yet **contains no assertion on the outcome**. If the endpoint accidentally flips from `401` to `200`, the test still passes. A critical security misconfiguration failed to break the suite.
 
-Trường hợp khác tinh vi hơn:
+A subtler case:
 
 ~~~java
 @Test
@@ -26,53 +26,53 @@ void jwtTest() throws Exception {
 }
 ~~~
 
-Test thứ hai **có assertion hợp lệ** nhưng chỉ xác nhận ứng dụng chấp nhận `JwtAuthenticationToken` **do test tự tạo**. Nó không chứng minh JWT được gửi qua HTTP, chữ ký được xác minh, issuer đúng hoặc token hết hạn bị từ chối.
+The second test **has a valid assertion**, yet only confirms the app accepts a `JwtAuthenticationToken` **constructed by the test itself**. It does not prove a JWT arrived over HTTP, its signature was verified, the issuer matched, or expired tokens are rejected.
 
-Trong chương **Bộ kiểm thử và CI** của module `SPRING_SECURITY_TESTING`, người học cần kiểm chứng xác thực, phân quyền và bảo vệ HTTP thực tế bằng `spring-security-test` trên Servlet và Reactive, bao gồm `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext` và JWT/OAuth2/OIDC giả lập. Vì thế, một test bảo mật có giá trị không chỉ phải **chạy**, mà còn phải **khẳng định điều quan sát được từ hệ thống thật sự đang kiểm thử**.
+In the **Test Suites and CI** chapter of the `SPRING_SECURITY_TESTING` module, learners must verify authentication, authorization, and real HTTP protection using `spring-security-test` on Servlet and Reactive stacks, including `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext`, and simulated JWT/OAuth2/OIDC. Consequently, a valuable security test must not merely **run**, it must **assert observable outcomes from the real system under test**.
 
-Mục tiêu của bài:
+Goals of this lesson:
 
-1. Nhận diện test **không có assertion**, assertion luôn đúng hoặc assertion không liên quan yêu cầu.
-2. Phân biệt **fixture / mock input** với **output của System Under Test (SUT)**.
-3. Phân tích đúng giới hạn của `@WithMockUser`, `user()`, `jwt()`, `oauth2Login()`, `mockJwt()` và `mockOidcLogin()`.
-4. Chuyển test yếu thành test có ca **được phép** và **bị từ chối**, kiểm chứng status, body, header và side effect theo hợp đồng.
-5. Dùng `StepVerifier` đúng cách để thực sự subscribe `Mono`/`Flux`.
-6. Thiết lập quy trình review và CI nhằm phát hiện lỗ hổng “test xanh giả”, hiểu vai trò của coverage và mutation testing.
+1. Identify tests with **no assertions**, tautological assertions, or assertions unrelated to the requirement.
+2. Distinguish **fixtures / mock inputs** from **System Under Test (SUT) outputs**.
+3. Accurately analyze the limits of `@WithMockUser`, `user()`, `jwt()`, `oauth2Login()`, `mockJwt()`, and `mockOidcLogin()`.
+4. Turn weak tests into **allow** and **deny** cases verifying status, body, headers, and side effects per contract.
+5. Use `StepVerifier` properly so `Mono`/`Flux` publishers are actually subscribed to.
+6. Establish review and CI processes to catch "false green" gaps, understanding the role of coverage and mutation testing.
 
-## 2. Phân loại các mức bằng chứng trong một test
+## 2. Classifying evidence strength in a test
 
-Khi review một test, đặt câu hỏi: **“Nếu cơ chế bảo mật tôi muốn kiểm tra bị tắt hoặc triển khai sai, assertion nào sẽ thất bại?”**
+When reviewing a test, ask: **"If the security mechanism I intend to test is turned off or misimplemented, which assertion fails?"**
 
-| Nhóm | Ví dụ | Ý nghĩa |
+| Category | Example | Meaning |
 | --- | --- | --- |
-| **Không có assertion** | `mockMvc.perform(get(...));` | Có thể chỉ cho biết request không ném exception tại điểm gọi |
-| **Assertion hình thức** | `assertNotNull(request);` ngay sau khi test tự tạo request | Chủ yếu kiểm tra dữ liệu test tự tạo |
-| **Assertion yếu về hành vi** | `status().isOk()` với principal do test tự cấp | Kiểm tra một phần đường xử lý, chưa kiểm tra nguồn authentication |
-| **Assertion policy rõ ràng** | USER `403`, ADMIN `200`, anonymous `401` | Kiểm tra phân quyền theo tình huống cụ thể |
-| **Assertion authentication thực** | HTTP Basic sai mật khẩu `401`, đúng mật khẩu `200` | Kiểm tra đường xác minh credentials nếu provider thật được bật |
-| **Assertion giao thức/token** | JWS ký sai `401`, ký đúng nhưng thiếu scope `403` | Kiểm tra decoder/validator và policy nếu không bị mock |
-| **Assertion side effect** | Request bị chặn và dữ liệu nhạy cảm không bị thay đổi | Kiểm tra việc từ chối có thực sự bảo vệ hệ thống |
+| **No assertion** | `mockMvc.perform(get(...));` | Shows only that the call threw no exception at the call site |
+| **Cosmetic assertion** | `assertNotNull(request);` right after constructing the request | Checks test-created data |
+| **Weak behavioral assertion** | `status().isOk()` with a test-supplied principal | Checks part of the processing path without checking authentication origin |
+| **Explicit policy assertion** | USER `403`, ADMIN `200`, anonymous `401` | Verifies authorization across concrete scenarios |
+| **Real authentication assertion** | HTTP Basic wrong password `401`, right password `200` | Verifies credential validation when the real provider is active |
+| **Protocol/token assertion** | Wrongly signed JWS `401`, valid JWS missing scope `403` | Verifies decoder/validator and policy when unmocked |
+| **Side-effect assertion** | Blocked request leaves sensitive data untouched | Verifies denial actually protects the system |
 
-Không có một con số assertion tối thiểu áp dụng cho mọi test. Một assertion có mục tiêu rõ có thể mạnh hơn hàng chục assertion chỉ kiểm tra DTO do test dựng sẵn. Ngược lại, test có nhiều matcher vẫn có thể vô giá trị khi matcher không đi qua component cần kiểm tra.
+There is no universal minimum assertion count for every test. One targeted assertion can be stronger than a dozen assertions checking test-built DTOs. Conversely, a test packed with matchers can still be worthless if those matchers never traverse the component under test.
 
-### 2.1. Cấu trúc một test bảo mật có sức phát hiện lỗi
+### 2.1. Anatomy of a bug-catching security test
 
-Một test nên làm rõ ít nhất bốn phần:
+A test should clarify at least four elements:
 
-1. **Threat / yêu cầu:** người chưa đăng nhập không xem được báo cáo; người có `ROLE_USER` không được xóa tài khoản khác.
-2. **Stimulus:** request HTTP hoặc lời gọi bean thực tế, gồm credentials/headers cần thiết.
-3. **Observation:** status/body/header/error/side effect từ **SUT**, không phải từ object do test tự tạo.
-4. **Counterexample:** ca trái ngược hoặc biến thể đối chứng để phát hiện policy bị mở quá rộng hoặc bị khóa hoàn toàn.
+1. **Threat / requirement:** unauthenticated users cannot view reports; users with `ROLE_USER` cannot delete other accounts.
+2. **Stimulus:** HTTP request or real bean invocation, including required credentials/headers.
+3. **Observation:** status/body/headers/errors/side effects from the **SUT**, not from test-constructed objects.
+4. **Counterexample:** opposing or control cases that catch overly permissive or locked-down policies.
 
-Ví dụ câu chấp nhận:
+Example acceptance statement:
 
-> Với `GET /api/admin`, khách không có credentials nhận `401`; tài khoản USER đã xác thực nhận `403`; ADMIN đã xác thực nhận `200`.
+> For `GET /api/admin`, guests without credentials receive `401`; authenticated USER accounts receive `403`; authenticated ADMIN accounts receive `200`.
 
-Nó mô tả ba trạng thái khác nhau và cho test một tiêu chí rõ hơn “endpoint hoạt động”.
+This states three distinct states and gives tests a much sharper criterion than "endpoint works".
 
-## 3. Test không có assertion: phát hiện và sửa
+## 3. Tests without assertions: detecting and fixing them
 
-### 3.1. Những mẫu mã nguồn đáng nghi
+### 3.1. Suspicious code patterns
 
 ~~~java
 @Test
@@ -94,16 +94,16 @@ void ignoredResult() {
 @Test
 void emptyBranch() {
     if (isUserAllowed()) {
-        // không assert gì
+        // no assertions
     }
 }
 ~~~
 
-Các test trên có thể phát hiện exception khi setup hoặc request thất bại nghiêm trọng, nhưng **không kiểm tra hợp đồng bảo mật**. `System.out.println` chỉ ghi log; `.andReturn()` hay `.exchange()` chỉ thu response, không có kỳ vọng cụ thể.
+These tests can catch severe setup or request crashes, yet **never check the security contract**. `System.out.println` just prints; `.andReturn()` or `.exchange()` merely collects the response without expressing expectations.
 
-Test JUnit Jupiter **không bắt buộc** có một hàm `assertEquals`. Assertions có thể nằm trong các API khác như `.andExpect(...)`, `.expectStatus()`, `StepVerifier` hoặc `assertThrows(...)`; vì vậy không nên dùng quy tắc máy móc “không thấy `assert*` thì test chắc chắn sai”.
+JUnit Jupiter tests do **not** strictly require an `assertEquals` call. Assertions can live inside `.andExpect(...)`, `.expectStatus()`, `StepVerifier`, or `assertThrows(...)`; avoid a rigid rule like "no `assert*` means the test is definitely broken".
 
-### 3.2. Sửa bằng assertion trên hành vi quan sát được
+### 3.2. Fixing with assertions on observable behavior
 
 ~~~java
 @Test
@@ -128,13 +128,13 @@ void adminCanReadAdminEndpoint() throws Exception {
 }
 ~~~
 
-Ví dụ giả định `SecurityFilterChain` yêu cầu authentication cho `/api/admin`, chỉ cho `ROLE_ADMIN`, dùng **HTTP Basic entry point** khi chưa có credentials, và controller trả chuỗi `admin`. Với form login, request anonymous có thể nhận `302` thay vì `401`; assertion phải phản ánh **security chain thực tế**, không sao chép máy móc.
+This example assumes `SecurityFilterChain` requires authentication on `/api/admin`, allows only `ROLE_ADMIN`, uses an **HTTP Basic entry point** when credentials are absent, and the controller returns `"admin"`. With form login, anonymous requests may get `302` instead of `401`; assertions must match the **actual security chain** rather than blindly copying status codes.
 
-`.andExpect(status().isUnauthorized())` sẽ thất bại nếu guest bỗng được `200`, nhưng nó vẫn chưa chứng minh provider đã kiểm tra password bởi không có credentials nào được gửi. Để kiểm tra password, xem mục 6.
+`.andExpect(status().isUnauthorized())` will fail if guests suddenly get `200`, yet still does not prove the provider checks passwords since no credentials were sent. For password checking, see section 6.
 
-## 4. Assertion chỉ kiểm tra dữ liệu do test tự giả lập
+## 4. Assertions that only test self-mocked data
 
-### 4.1. Test tự tạo cả input lẫn kết quả mong đợi
+### 4.1. Tests creating both input and expected output
 
 ~~~java
 @Test
@@ -144,9 +144,9 @@ void meaninglessRoleTest() {
 }
 ~~~
 
-Trong test trên, Spring Security, authorization manager và endpoint **không hề chạy**. Assertion kiểm tra `List` của chính test. Nó không cho biết người dùng thật nào được cấp quyền.
+In that test, Spring Security, the authorization manager, and endpoints **never execute**. The assertion inspects the test's own `List`. It says nothing about whether a real user receives authorization.
 
-Một biến thể khác:
+Another variant:
 
 ~~~java
 @Test
@@ -160,32 +160,32 @@ void fakeJwtClaimsLookCorrect() {
 }
 ~~~
 
-Đây chỉ là kiểm tra dữ liệu `Jwt` do test tự dựng. Nó **không** gửi bearer token qua decoder, không kiểm tra chữ ký và không chạy policy. Nếu mục tiêu thực sự là test builder/serialization, có thể là một unit test phụ trợ, nhưng tên “JWT security test” sẽ gây hiểu nhầm.
+This merely inspects a `Jwt` object built by the test itself. It **does not** pass a bearer token through a decoder, verify signatures, or execute policy. If the real goal is testing builder/serialization logic, it may serve as an auxiliary unit test, yet naming it "JWT security test" misleads readers.
 
-### 4.2. Không đồng nhất fixture với SUT
+### 4.2. Never conflate fixtures with the SUT
 
-Phân biệt:
+Distinguish:
 
-- **Fixture:** username, roles, JWT claims, response của mock server, dữ liệu được insert trước test.
-- **SUT:** Spring Security filters, authentication providers, authorization managers, token decoder/validator, controller/service hoặc cơ chế tích hợp mà ta muốn kiểm tra.
-- **Observation:** response status, error, principal/authorities do SUT tính ra, bản ghi database thay đổi hoặc không thay đổi, outbound HTTP request do SUT gửi.
+- **Fixture:** usernames, roles, JWT claims, mock server responses, pre-inserted test rows.
+- **SUT:** Spring Security filters, authentication providers, authorization managers, token decoders/validators, controllers/services, or integration mechanisms under verification.
+- **Observation:** response status, errors, principal/authorities computed by the SUT, changed or unchanged database rows, outbound HTTP requests emitted by the SUT.
 
-Ví dụ, tạo `OAuth2AuthorizedClient` với access token `"fake-token"` rồi assert `authorizedClient.getAccessToken().getTokenValue()` bằng chính chuỗi `"fake-token"` **không chứng minh token endpoint đã được gọi**. Để chứng minh giao thức OAuth2 Client, phải kích hoạt token grant và quan sát `POST` tới token endpoint thử nghiệm.
+For instance, constructing an `OAuth2AuthorizedClient` with access token `"fake-token"` and asserting `authorizedClient.getAccessToken().getTokenValue()` equals `"fake-token"` **does not prove the token endpoint was called**. To prove the OAuth2 Client protocol, trigger the token grant and observe a `POST` to the test token endpoint.
 
-### 4.3. Mock quá sâu có thể làm biến mất đối tượng cần kiểm tra
+### 4.3. Over-mocking can erase the very subject under test
 
 ~~~java
-// Anti-pattern khi mục tiêu là kiểm tra decoder thực:
+// Anti-pattern when the goal is testing the real decoder:
 when(jwtDecoder.decode(anyString())).thenReturn(fakeJwt);
 ~~~
 
-Nếu `JwtDecoder` luôn trả `Jwt` do Mockito cung cấp, test không thể phát hiện lỗi chữ ký, hạn, issuer hoặc algorithm trong decoder thật. Test đó có thể phù hợp để cô lập controller, **nhưng không nên được ghi nhận là test JWT validation**.
+If `JwtDecoder` always returns a Mockito-supplied `Jwt`, the test cannot catch signature, expiration, issuer, or algorithm bugs in the real decoder. That test may fit controller isolation, **yet must never be counted as JWT validation coverage**.
 
-Tương tự, nếu mock `AuthenticationManager` luôn chấp nhận hoặc mock cả service chứa `@PreAuthorize`, một test HTTP `200` có thể không đi qua các cơ chế cần kiểm tra.
+Likewise, mocking `AuthenticationManager` to always accept or mocking a service holding `@PreAuthorize` lets an HTTP `200` pass without touching the mechanisms under test.
 
-## 5. Một ứng dụng Servlet mẫu để kiểm tra quality của test
+## 5. A sample Servlet application for checking test quality
 
-Ví dụ Spring Boot Servlet nhỏ:
+Minimal Spring Boot Servlet app:
 
 ~~~java
 import java.util.Map;
@@ -214,7 +214,7 @@ class AuditController {
 }
 ~~~
 
-Cấu hình bảo mật:
+Security configuration:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -262,7 +262,7 @@ class AuditSecurityConfig {
 }
 ~~~
 
-Fixture có username/password **chỉ phục vụ test**. Trong môi trường thật cần tài khoản và secret được quản lý an toàn. Cấu hình này giữ mặc định CSRF; các ví dụ `GET` không cần CSRF token. Nếu muốn test `POST`, phải xét CSRF tách biệt.
+The fixture uses usernames/passwords **for tests only**. Real environments require securely managed accounts and secrets. This config keeps default CSRF; `GET` examples require no CSRF token. To test `POST`, handle CSRF separately.
 
 Test context:
 
@@ -288,15 +288,15 @@ class AuditSecurityTests {
     @Autowired
     MockMvc mockMvc;
 
-    // Các phương thức @Test bên dưới đặt trong lớp này.
+    // @Test methods below belong inside this class.
 }
 ~~~
 
-Ví dụ giả định Spring Boot application thực sự nạp controller và `AuditSecurityConfig`; `@AutoConfigureMockMvc` giữ Spring Security filters mặc định. Không sử dụng `addFilters = false` khi mục tiêu là kiểm tra HTTP security.
+This assumes the Spring Boot application loads the controller and `AuditSecurityConfig`; `@AutoConfigureMockMvc` keeps Spring Security filters enabled by default. Never use `addFilters = false` when testing HTTP security.
 
-## 6. Viết cặp test chứng minh authentication chứ không chỉ mock principal
+## 6. Writing test pairs proving authentication, not just mock principals
 
-### 6.1. Test policy với principal giả
+### 6.1. Testing policy with a simulated principal
 
 ~~~java
 @Test
@@ -310,9 +310,9 @@ void policyAllowsAnyAlreadyAuthenticatedUserAtAuditEndpoint()
 }
 ~~~
 
-Test có ích: endpoint yêu cầu `authenticated()`; principal do `spring-security-test` cung cấp được xử lý đúng. Nhưng `not-in-user-store` không tồn tại trong `UserDetailsService`. Test **không kiểm tra tra cứu account hoặc password**.
+Useful test: the endpoint requires `authenticated()`, and the `spring-security-test` principal is handled properly. Yet `not-in-user-store` does not even exist in `UserDetailsService`. The test **checks neither account lookup nor passwords**.
 
-### 6.2. Test authentication bằng HTTP Basic credentials
+### 6.2. Testing authentication with HTTP Basic credentials
 
 ~~~java
 @Test
@@ -344,9 +344,9 @@ void anonymousRequestIsRejected() throws Exception {
 }
 ~~~
 
-`httpBasic(...)` tạo header HTTP Basic; **nó không tự gắn principal đã được xác thực**. Các request được đưa qua security filters và provider thật của **test context** để kiểm tra credentials. Đây là bằng chứng tốt hơn về authentication so với `with(user(...))`.
+`httpBasic(...)` constructs the HTTP Basic header; **it does not attach an already-authenticated principal**. Requests traverse the **test context's** real security filters and provider to verify credentials. This provides stronger authentication evidence than `with(user(...))`.
 
-### 6.3. Thêm hai phía của authorization
+### 6.3. Adding both sides of authorization
 
 ~~~java
 @Test
@@ -365,29 +365,29 @@ void adminCanAccessAdmin() throws Exception {
 }
 ~~~
 
-Với các ca trên, nếu `hasRole("ADMIN")` bị xóa hoặc vô tình đổi sang `permitAll()`, ít nhất ca `readerCannotAccessAdmin` phải thất bại. Nếu mọi tài khoản bị từ chối vì provider hỏng, ca `adminCanAccessAdmin` sẽ thất bại.
+With these cases, if `hasRole("ADMIN")` is removed or accidentally changed to `permitAll()`, at least `readerCannotAccessAdmin` fails. If all accounts are rejected due to a broken provider, `adminCanAccessAdmin` fails.
 
-Một bộ test bảo mật vững nên có cả **ca dương** (đúng credentials, đủ quyền) và **ca âm** (thiếu credentials, sai credentials, thiếu quyền), không chỉ có một nhóm.
+A solid security test suite needs both **positive cases** (valid credentials, sufficient authority) and **negative cases** (missing credentials, wrong credentials, insufficient authority), never just one side.
 
-## 7. Kiểm tra mục tiêu của từng assertion
+## 7. Checking the exact goal of each assertion
 
-| Mục tiêu muốn chứng minh | Assertion nên quan sát | Đừng dừng ở |
+| Goal to prove | Assertion to observe | Do not stop at |
 | --- | --- | --- |
-| Guest không vào endpoint bảo vệ | `401`/redirect theo entry point thực | `perform(...)` không ném exception |
-| USER không vào admin | `403` với một user **đã xác thực** | Một user giả được cấp role khác trong list test |
-| ADMIN được phép | `200` và body mong đợi | `assertNotNull(mockUser)` |
-| Password sai bị từ chối | Gửi HTTP Basic/form credentials sai, assert auth failure | `@WithMockUser` được phép |
-| JWT sai chữ ký bị từ chối | Gửi bearer JWS ký bằng khóa khác qua decoder thật, assert `401` | `jwt()` hoặc `mockJwt()` với claims tự tạo |
-| Token thiếu scope không đủ quyền | Token đã xác thực nhưng scope thiếu, assert `403` | Assert một `List` chứa `SCOPE_reports.read` |
-| CSRF bảo vệ write request | POST thiếu CSRF `403`, POST có token + auth phù hợp thành công | Chỉ một GET được `200` |
-| Không có side effect khi bị chặn | Dữ liệu trước và sau request không đổi | Chỉ HTTP response `403` |
-| OIDC callback xác minh ID token | Integration test IdP/test server, token thật và validator | `oidcLogin()` tạo principal giả |
+| Guests cannot enter protected endpoint | `401`/redirect per real entry point | `perform(...)` throws no exception |
+| USER cannot enter admin | `403` with an **authenticated** user | Simulated user assigned another role in a test list |
+| ADMIN is allowed | `200` and expected body | `assertNotNull(mockUser)` |
+| Wrong password is rejected | Send wrong HTTP Basic/form credentials, assert auth failure | `@WithMockUser` allowed |
+| Badly signed JWT is rejected | Send bearer JWS signed with another key through real decoder, assert `401` | `jwt()` or `mockJwt()` with self-constructed claims |
+| Token lacking scope has insufficient authority | Authenticated token missing scope, assert `403` | Asserting a `List` contains `SCOPE_reports.read` |
+| CSRF protects write requests | POST missing CSRF `403`, POST with token + proper auth succeeds | Only a `GET` returning `200` |
+| Zero side effects when blocked | Data before and after request is unchanged | HTTP `403` response alone |
+| OIDC callback verifies ID token | Test IdP/server integration test, real token and validators | `oidcLogin()` creating simulated principal |
 
-Không nhất thiết assert mọi header/body trong mọi test. Chọn các tín hiệu đủ mạnh để phân biệt đúng tình huống. Với lỗi authorization, `403` quan trọng; với lỗi authentication, kết quả phải phù hợp entry point của cơ chế đó. Một status đơn lẻ có thể chưa cho biết filter nào từ chối, đặc biệt khi CSRF tham gia.
+You do not need to assert every header/body in every test. Pick strong enough signals to distinguish the scenario. For authorization failures, `403` matters; for authentication failures, the outcome must match that mechanism's entry point. A single status code may not tell which filter rejected, especially when CSRF is involved.
 
-## 8. Reactive test: `exchange()` không thay thế assertions
+## 8. Reactive tests: `exchange()` does not replace assertions
 
-WebFlux dùng `WebTestClient` để kiểm tra HTTP policy. Một test yếu:
+WebFlux uses `WebTestClient` to test HTTP policies. A weak test:
 
 ~~~java
 @Test
@@ -398,7 +398,7 @@ void emptyReactiveTest() {
 }
 ~~~
 
-Vẫn thiếu kỳ vọng về status/body. Một test tốt hơn:
+Still missing expectations on status/body. Better tests:
 
 ~~~java
 @Test
@@ -421,11 +421,11 @@ void mockAdminCanAccessReactiveAdmin() {
 }
 ~~~
 
-Ví dụ giả định một WebFlux application context có `SecurityWebFilterChain` yêu cầu `ROLE_ADMIN`, và `webTestClient` đã được bind bằng `WebTestClient.bindToApplicationContext(context).apply(springSecurity()).configureClient().build()`. Với HTTP Basic entry point, thêm ca guest `401`; nếu cấu hình form login redirect thì assert redirect thay vì `401`.
+The example assumes a WebFlux application context with a `SecurityWebFilterChain` requiring `ROLE_ADMIN`, and `webTestClient` bound via `WebTestClient.bindToApplicationContext(context).apply(springSecurity()).configureClient().build()`. With an HTTP Basic entry point, add a guest `401` case; if configured with a form login redirect, assert the redirect rather than `401`.
 
-### 8.1. Test password thật trong WebFlux
+### 8.1. Testing real passwords in WebFlux
 
-Khi muốn kiểm tra `ReactiveAuthenticationManager` và `ReactiveUserDetailsService` thay vì mock user, gửi Basic header:
+To test `ReactiveAuthenticationManager` and `ReactiveUserDetailsService` instead of a mock user, send a Basic header:
 
 ~~~java
 @Test
@@ -447,13 +447,13 @@ void correctReactivePasswordAndRoleWork() {
 }
 ~~~
 
-Các ca này chỉ kiểm tra provider thật khi **WebFlux test context thực sự cấu hình HTTP Basic và có user store dùng các credentials trên**. Không thể lấy `SecurityFilterChain` Servlet của mục 5 rồi cho rằng `WebTestClient.bindToApplicationContext` sẽ chạy nó: Servlet và Reactive dùng filter chain khác nhau.
+These cases test the real provider only when the **WebFlux test context actually configures HTTP Basic and a user store holding those credentials**. You cannot take the Servlet `SecurityFilterChain` from section 5 and expect `WebTestClient.bindToApplicationContext` to run it: Servlet and Reactive use distinct filter chains.
 
-`WebTestClient.bindToServer()` với `@SpringBootTest(RANDOM_PORT)` có thể kiểm tra thêm đường HTTP socket. Các `mockUser()`/`mockJwt()` không tự truyền principal qua mạng; khi thử authentication thật, phải gửi headers, cookies hoặc token.
+`WebTestClient.bindToServer()` with `@SpringBootTest(RANDOM_PORT)` also checks the HTTP socket path. `mockUser()`/`mockJwt()` do not transmit principals across the network; when testing real authentication, send headers, cookies, or tokens.
 
-## 9. Publisher Reactive: không subscribe thì chưa kiểm tra lỗi
+## 9. Reactive publishers: without subscribing, errors go untested
 
-Với Reactive method security, đoạn sau quá yếu:
+For Reactive method security, the following is too weak:
 
 ~~~java
 @Test
@@ -463,9 +463,9 @@ void monoIsNotNull() {
 }
 ~~~
 
-Nó chỉ nhìn thấy **publisher object**. Nhiều chuỗi Reactive là *lazy*: authorization, truy vấn dữ liệu và lỗi có thể chỉ xảy ra khi subscribe.
+It only inspects **the publisher object**. Many Reactive chains are *lazy*: authorization, data queries, and errors may execute only upon subscription.
 
-Giả sử service Spring bean có:
+Suppose a Spring service bean has:
 
 ~~~java
 @PreAuthorize("hasAuthority('REPORT_READ')")
@@ -474,7 +474,7 @@ public Mono<String> readReport() {
 }
 ~~~
 
-Test phù hợp:
+Appropriate tests:
 
 ~~~java
 @Test
@@ -494,44 +494,44 @@ void missingAuthorityIsDenied() {
 }
 ~~~
 
-Ở đây test cần nạp `@EnableReactiveMethodSecurity`, service phải là **Spring bean được proxy**, và `spring-security-test`/test listener phải tạo đúng Reactor SecurityContext. `StepVerifier` thực sự subscribe và kiểm tra tín hiệu `onNext`/`onComplete` hoặc `onError`.
+Here the test must enable `@EnableReactiveMethodSecurity`, the service must be a **proxied Spring bean**, and `spring-security-test`/test listeners must populate the Reactor `SecurityContext`. `StepVerifier` actually subscribes and verifies `onNext`/`onComplete` or `onError` signals.
 
-Test `assertNotNull(result)` có thể xanh ngay cả khi `@PreAuthorize` bị vô hiệu hóa. Ngược lại, ca âm yêu cầu `AccessDeniedException` sẽ phát hiện policy không còn chặn.
+`assertNotNull(result)` can pass even if `@PreAuthorize` is disabled. Conversely, the negative case expecting `AccessDeniedException` catches when the policy stops blocking.
 
-Không viết `.subscribe()` thủ công trong test rồi kết thúc trước khi publisher phản hồi; việc kiểm tra bất đồng bộ phải có completion/error assertion rõ ràng. Với luồng không kết thúc, thiết kế `StepVerifier` theo semantics của publisher, giới hạn timeout phù hợp và kiểm tra cancellation khi cần.
+Never call `.subscribe()` manually in a test and exit before the publisher emits; asynchronous checks require explicit completion/error assertions. For non-terminating streams, design `StepVerifier` around publisher semantics with sensible timeouts and cancellation checks where needed.
 
-## 10. Cảnh giác assertion chỉ kiểm tra mock interaction
+## 10. Beware assertions checking only mock interactions
 
-Đôi khi test dùng Mockito:
+Sometimes tests use Mockito:
 
 ~~~java
 verify(auditRepository).save(any());
 ~~~
 
-Nó chỉ chứng minh code gọi một mock method. Nó không xác minh database thật đã lưu bản ghi, không chứng minh transaction commit và cũng không chắc dữ liệu nhạy cảm được bảo vệ.
+That proves only that code called a mock method. It does not prove a real database saved the row, a transaction committed, or sensitive data is protected.
 
-**Interaction assertions có giá trị** khi hành vi mong muốn chính là “không gọi một dependency ở nhánh bị từ chối”, nhưng phải dùng đúng bối cảnh:
+**Interaction assertions are valuable** when the expected behavior is "do not call a dependency on the denied branch", used in the proper context:
 
 ~~~java
-// Nếu service thực hiện authorization trước khi gọi repository:
+// If the service checks authorization before invoking the repository:
 assertThrows(AccessDeniedException.class,
     () -> protectedService.deleteRecord("other-owner"));
 
 verifyNoInteractions(repository);
 ~~~
 
-Đây là một ví dụ mang tính thiết kế: `protectedService` phải đi qua security proxy hoặc check thực, và `repository` là dependency mock được inject dưới service. Nó không phù hợp để assert cho một hàm Reactive mà chưa subscribe. Với Reactive service, cần subscribe bằng `StepVerifier` rồi mới kiểm tra interactions.
+This is a design-dependent example: `protectedService` must pass through the security proxy or real check, and `repository` is the injected mock underneath. It is inappropriate for asserting an unsubscribed Reactive method. For Reactive services, subscribe with `StepVerifier` first, then check interactions.
 
-**Phân biệt hai câu hỏi:**
+**Distinguish two questions:**
 
-- “Có gọi dependency không?” → `verify(...)`, `verifyNoInteractions(...)` phù hợp.
-- “Người không đủ quyền có thể thay đổi dữ liệu thật không?” → thêm integration test với repository/database và assert trạng thái trước/sau.
+- "Was the dependency called?" → `verify(...)`, `verifyNoInteractions(...)` fit.
+- "Can an unauthorized user modify real data?" → add an integration test with a real repository/database and assert before/after state.
 
-Không coi một `verify(...)` đơn lẻ là bằng chứng end-to-end nếu dependency được mock chính là nơi thực hiện chính sách hoặc lưu trữ cần kiểm chứng.
+Never treat a lone `verify(...)` as end-to-end evidence if the mocked dependency is itself responsible for policy enforcement or persistence under test.
 
-## 11. Side effect và thuộc tính bảo mật âm
+## 11. Side effects and negative security properties
 
-Kiểm tra `403` là cần thiết, nhưng với hành động nguy hiểm nên bổ sung bằng chứng **không có side effect**:
+Checking `403` is necessary, yet for dangerous operations add proof of **zero side effects**:
 
 ~~~java
 @Test
@@ -548,13 +548,13 @@ void userCannotDeleteAnotherUsersRecord() throws Exception {
 }
 ~~~
 
-Ví dụ này **giả định** repository `records` và `protectedRecordId` là test fixtures đã được tạo trước test, endpoint thực sự có rule từ chối USER. `.with(csrf())` giúp tách nguyên nhân từ chối do **authorization** khỏi `403` do thiếu CSRF. Nếu không cung cấp CSRF khi CSRF đang bật, test có thể xanh vì request bị CSRF filter chặn trước khi đến rule quyền cần kiểm tra.
+This example **assumes** repository `records` and `protectedRecordId` are pre-seeded test fixtures and the endpoint actually denies USER. `.with(csrf())` separates **authorization** denials from `403` due to missing CSRF. Without CSRF when CSRF is enabled, the test could pass because the CSRF filter blocked before reaching the permission rule under test.
 
-Để tránh kiểm tra dữ liệu của test thay vì SUT, nên xác nhận `protectedRecordId` thuộc fixture đúng, gọi request, rồi **đọc lại trạng thái repository sau request**. Với database và `RANDOM_PORT`, đảm bảo transaction fixture được commit để server nhìn thấy dữ liệu.
+To avoid checking test setup instead of the SUT, verify `protectedRecordId` exists in the fixture, perform the request, and **re-read repository state afterward**. With a database and `RANDOM_PORT`, ensure the fixture transaction commits so the server sees the row.
 
-### 11.1. Cặp test chống “deny all”
+### 11.1. Paired test guarding against "deny all"
 
-Nếu service luôn trả `403` cho tất cả request, test “USER bị từ chối” có thể xanh. Vì vậy, thêm ca cùng endpoint:
+If the service always returns `403` to every request, "USER is denied" passes. Add a paired case on the same endpoint:
 
 ~~~java
 @Test
@@ -568,21 +568,21 @@ void adminCanDeleteAuthorizedRecord() throws Exception {
 }
 ~~~
 
-Fixture `disposableRecordId` phải riêng với bản ghi của ca từ chối, nếu không test sẽ phụ thuộc thứ tự. Với nghiệp vụ có soft delete, thay `existsById` bằng assertion đúng trạng thái mềm thay vì giả định bản ghi bị xóa vật lý.
+Fixture `disposableRecordId` must be separate from the denied case's record, or tests become order-dependent. For soft-delete domains, replace `existsById` with assertions on the soft-deleted flag instead of assuming physical removal.
 
-## 12. JWT/OAuth2/OIDC: đừng nhầm fake principal với validation
+## 12. JWT/OAuth2/OIDC: never confuse fake principals with validation
 
-| Helper | Điều làm được | Không tự chứng minh |
+| Helper | What it does | Does not prove |
 | --- | --- | --- |
-| Servlet `with(user(...))` | Principal/role giả trong request MockMvc | User store/password |
-| Servlet `with(jwt())` | `JwtAuthenticationToken` giả với claims/authorities | JWS signature, `iss`/`aud`/`exp` validation |
-| Servlet `with(oauth2Login())` | `OAuth2AuthenticationToken` giả sau login | Redirect/callback, token endpoint |
-| Servlet `with(oidcLogin())` | `OidcUser` giả với claims | ID token signature, nonce, issuer/audience |
-| Reactive `mockUser()` | Reactive authentication giả | Password/HTTP Basic |
-| Reactive `mockJwt()` | JWT principal giả | `ReactiveJwtDecoder`, JWS signature |
-| Reactive `mockOAuth2Login()`/`mockOidcLogin()` | OAuth2/OIDC principal giả | Authorization code flow, token exchange |
+| Servlet `with(user(...))` | Simulated principal/roles in MockMvc request | User store/passwords |
+| Servlet `with(jwt())` | Simulated `JwtAuthenticationToken` with claims/authorities | JWS signature, `iss`/`aud`/`exp` validation |
+| Servlet `with(oauth2Login())` | Simulated post-login `OAuth2AuthenticationToken` | Redirect/callback, token endpoint |
+| Servlet `with(oidcLogin())` | Simulated `OidcUser` with claims | ID token signature, nonce, issuer/audience |
+| Reactive `mockUser()` | Simulated Reactive authentication | Passwords/HTTP Basic |
+| Reactive `mockJwt()` | Simulated JWT principal | `ReactiveJwtDecoder`, JWS signature |
+| Reactive `mockOAuth2Login()`/`mockOidcLogin()` | Simulated OAuth2/OIDC principal | Authorization code flow, token exchange |
 
-### 12.1. Một test giả JWT tốt nếu đặt tên đúng
+### 12.1. A good simulated-JWT test when named honestly
 
 ~~~java
 @Test
@@ -594,97 +594,97 @@ void jwtPrincipalWithReadScopeMayAccessReports() throws Exception {
 }
 ~~~
 
-Đây có thể là một **authorization policy test** đúng nếu `/api/reports` có rule yêu cầu `SCOPE_reports.read`. Cần thêm ca thiếu scope bị `403`. Nhưng test này **không chạy JWT decoder**; một token giả mang giá trị `exp` quá khứ không khiến decoder thật tự động được gọi.
+This is a valid **authorization policy test** if `/api/reports` requires `SCOPE_reports.read`. Add a missing-scope `403` case as well. Yet this test **does not run the JWT decoder**; a simulated token carrying a past `exp` value does not automatically trigger a real decoder.
 
-### 12.2. Nếu yêu cầu là JWT validation
+### 12.2. When the requirement is JWT validation
 
-Test phải:
+The test must:
 
-1. Cấu hình `JwtDecoder`/`ReactiveJwtDecoder` thật với khóa và validators phù hợp.
-2. Tạo JWS **được ký thật** bằng khóa test, gửi `Authorization: Bearer <token>` qua request.
-3. Có token hợp lệ và đủ scope → thành công.
-4. Có token sai chữ ký hoặc hết hạn → authentication thất bại, thường `401`.
-5. Có token chữ ký/hạn hợp lệ nhưng thiếu scope → authorization thất bại, thường `403`.
-6. Không mock decoder thành luôn trả token hợp lệ khi test mục tiêu là chữ ký/issuer/hạn.
+1. Configure a real `JwtDecoder`/`ReactiveJwtDecoder` with matching keys and validators.
+2. Mint a **genuinely signed** JWS with a test key and send `Authorization: Bearer <token>` on the request.
+3. Valid token with sufficient scope → succeeds.
+4. Badly signed or expired token → authentication fails, typically `401`.
+5. Valid signature/expiry lacking scope → authorization fails, typically `403`.
+6. Never mock the decoder to always return a valid token when testing signature/issuer/expiry.
 
-Mọi assertions phải quan sát kết quả server xử lý token, **không chỉ assert claims của JWT trước khi gửi**.
+Every assertion must observe how the server processed the token, **not just assert JWT claims before sending**.
 
-### 12.3. Nếu yêu cầu là OAuth2/OIDC protocol
+### 12.3. When the requirement is OAuth2/OIDC protocol
 
-`oauth2Login()`/`oidcLogin()` có thể kiểm tra controller đọc principal sau login. Nếu yêu cầu là “client đã đổi authorization code thành token đúng”, cần dùng IdP/token server thử nghiệm và kiểm tra HTTP token request thật. Nếu yêu cầu là “ID token sai chữ ký hoặc nonce bị từ chối”, cần test validator/flow thật. Một mock principal `200` không đủ.
+`oauth2Login()`/`oidcLogin()` can test controllers reading post-login principals. If the requirement is "the client exchanged the authorization code for a valid token", use a test IdP/token server and verify the real HTTP token request. If the requirement is "ID tokens with bad signatures or nonces are rejected", test the real validator/flow. A `200` from a mock principal is insufficient.
 
-## 13. Kiểm thử API âm với `401`, `403` và CSRF
+## 13. Negative API testing with `401`, `403`, and CSRF
 
-Một bộ test dễ gây hiểu nhầm khi chỉ kiểm tra status mà không biết **filter nào từ chối**.
+A suite becomes misleading when it checks statuses without knowing **which filter rejected**.
 
-| Request | Ngữ cảnh | Kết quả thường gặp | Điều chứng minh |
+| Request | Context | Typical result | What it proves |
 | --- | --- | --- | --- |
-| GET bảo vệ, guest, HTTP Basic entry point | Chưa xác thực | `401` | Endpoint không mở công khai |
-| GET admin, USER đã xác thực | Thiếu `ROLE_ADMIN` | `403` | Authorization chặn USER |
-| POST bảo vệ, USER đã xác thực, thiếu CSRF | CSRF bật | `403` | **CSRF** chặn request; chưa kết luận policy role |
-| POST bảo vệ, USER có CSRF, thiếu quyền | CSRF hợp lệ | `403` | Có thể quy cho authorization nếu rule tương ứng được chạy |
-| POST bảo vệ, ADMIN có CSRF | Đủ quyền và CSRF | `2xx` theo API | Luồng được phép |
-| GET bảo vệ, form login | Guest | Thường redirect `302` | Authentication entry point là trang đăng nhập |
+| Protected GET, guest, HTTP Basic entry point | Unauthenticated | `401` | Endpoint is not public |
+| Admin GET, authenticated USER | Lacks `ROLE_ADMIN` | `403` | Authorization blocks USER |
+| Protected POST, authenticated USER, missing CSRF | CSRF enabled | `403` | **CSRF** blocked request; proves nothing about role policy |
+| Protected POST, USER with CSRF, lacking authority | Valid CSRF | `403` | Attributable to authorization if matching rule ran |
+| Protected POST, ADMIN with CSRF | Sufficient role and CSRF | `2xx` per API | Permitted flow |
+| Protected GET, form login | Guest | Typically `302` redirect | Authentication entry point is login page |
 
-Không biến mã `403` thành một lời khẳng định tổng quát “authorization chính xác”: `403` có thể do CSRF, custom access denied handler hoặc policy khác. Muốn kiểm tra rule cụ thể, phải **kiểm soát những điều kiện khác** để request có thể đi tới rule đó.
+Never turn `403` into a blanket claim that "authorization works": `403` can stem from CSRF, a custom access-denied handler, or another policy. To verify a specific rule, **control all other conditions** so requests reach that rule.
 
-## 14. Kiểm tra cả nhánh dương lẫn nhánh âm
+## 14. Testing both positive and negative branches
 
-Một ma trận tối thiểu cho tài nguyên quản trị:
+A minimal matrix for an administrative resource:
 
-| Test | Input | Kỳ vọng | Lỗi có thể bị bắt |
+| Test | Input | Expectation | Bug caught |
 | --- | --- | --- | --- |
-| Guest bị chặn | Không credentials | `401`/redirect | `permitAll` nhầm |
-| User sai mật khẩu | Basic sai | `401` | Authentication provider chấp nhận sai |
-| User đúng mật khẩu | Basic đúng | `200` ở endpoint riêng | Provider từ chối tất cả |
-| USER thiếu quyền | Basic đúng nhưng `ROLE_USER` | `403` ở admin | Admin policy bị mở |
-| ADMIN đủ quyền | Basic đúng với `ROLE_ADMIN` | `200` | Deny-all, mapping role sai |
-| CSRF thiếu | POST với user hợp lệ, không CSRF | `403` | CSRF bị tắt ngoài ý muốn |
-| CSRF đủ | POST với quyền hợp lệ và CSRF | `2xx` | Endpoint không hoạt động |
-| JWT sai chữ ký | JWS ký khóa khác | `401` | Decoder không validate |
-| JWT thiếu scope | JWS hợp lệ, thiếu scope | `403` | Scope policy bị mở |
+| Guest blocked | No credentials | `401`/redirect | Accidental `permitAll` |
+| User wrong password | Wrong Basic | `401` | Authentication provider accepts bad password |
+| User right password | Right Basic | `200` on private endpoint | Provider rejects everyone |
+| USER insufficient role | Right Basic with `ROLE_USER` | `403` on admin | Admin policy exposed |
+| ADMIN sufficient role | Right Basic with `ROLE_ADMIN` | `200` | Deny-all, broken role mapping |
+| Missing CSRF | POST with valid user, no CSRF | `403` | CSRF accidentally disabled |
+| Valid CSRF | POST with valid authority and CSRF | `2xx` | Endpoint broken |
+| Wrongly signed JWT | JWS signed with another key | `401` | Decoder fails to validate |
+| JWT missing scope | Valid JWS, missing scope | `403` | Scope policy exposed |
 
-Không nhất thiết mọi endpoint cần tất cả ca. Đặt ma trận theo **bề mặt tấn công và thành phần quan trọng**. Endpoint chỉ `permitAll` không cần password test, nhưng endpoint sửa quyền tài khoản phải có test authorization và side effect.
+Not every endpoint needs every row. Scope the matrix to **attack surface and critical components**. A `permitAll` endpoint needs no password test, whereas an endpoint modifying account privileges must test authorization and side effects.
 
-## 15. Dùng mutation testing để biết assertions có bắt được lỗi không
+## 15. Using mutation testing to verify assertions catch bugs
 
-Coverage cao không đồng nghĩa test có assertion tốt. Một test có thể chạy qua 100% dòng của `SecurityFilterChain` nhưng vẫn chỉ gọi `perform(...)` mà không kiểm tra status.
+High coverage does not mean tests have strong assertions. A test can execute 100% of `SecurityFilterChain` lines while merely calling `perform(...)` without checking status.
 
-**Mutation testing** cố ý thay đổi logic trong mã để đánh giá test có phát hiện thay đổi không. Ví dụ:
+**Mutation testing** intentionally alters logic in code to evaluate whether tests catch the change. For example:
 
 ~~~java
 .requestMatchers("/api/admin").hasRole("ADMIN")
 ~~~
 
-Một đột biến giả định:
+A hypothetical mutant:
 
 ~~~java
 .requestMatchers("/api/admin").permitAll()
 ~~~
 
-Nếu bộ test có ca guest/USER bị chặn, nó phải đỏ. Nếu chỉ có ca ADMIN `200`, test vẫn xanh, dù chính sách đã mất bảo vệ.
+If the suite has guest/USER denial tests, it must turn red. If only ADMIN `200` exists, tests stay green even though the policy lost protection.
 
-Không phải mọi công cụ mutation testing đều tự sinh ra đúng đột biến cho cấu hình Spring Security. Các điều kiện phát sinh từ DSL, reflection, proxy hoặc bean wiring có thể nằm ngoài phạm vi mutators của công cụ. Vì vậy, có thể thực hiện **một bài thử mutation thủ công trong nhánh cô lập**, rồi khôi phục code, hoặc dùng công cụ như PIT khi phù hợp để bổ sung đánh giá.
+Not every mutation testing tool automatically mutates Spring Security configs properly. Conditions expressed via DSL, reflection, proxies, or bean wiring can fall outside a tool's mutators. Hence you can run **a manual mutation trial on an isolated branch** and revert afterwards, or pair with tools like PIT where appropriate.
 
-### 15.1. Đọc đúng các loại mutation
+### 15.1. Interpreting mutation outcomes accurately
 
-| Kết quả mutation | Ý nghĩa |
+| Mutation result | Meaning |
 | --- | --- |
-| **Killed** | Có test thất bại khi logic bị biến đổi; đây là tín hiệu tích cực |
-| **Survived** | Các test được chạy không phát hiện đột biến; cần xem thêm assertion hoặc phạm vi test |
-| **No coverage** | Đột biến không được thực thi bởi tests hiện có |
-| **Timed out/error** | Có thể do mutation, build hoặc môi trường; cần phân tích, không tự coi là killed |
-| **Equivalent mutation** | Mã đổi nhưng hành vi không đổi trong mọi input liên quan; không thể đánh giá như lỗi thật |
+| **Killed** | A test failed when logic was mutated; positive signal |
+| **Survived** | Executed tests failed to catch the mutant; inspect assertions or test scope |
+| **No coverage** | Mutant was never executed by existing tests |
+| **Timed out/error** | May stem from the mutation, build, or environment; analyze rather than counting as killed |
+| **Equivalent mutation** | Code changed without changing behavior for any relevant input; cannot be judged as a real defect |
 
-Một tỷ lệ mutation score không phản ánh đầy đủ mọi ràng buộc bảo mật. Dùng nó để chỉ ra vùng yếu và thảo luận test scenarios, không thay thế security review hoặc integration tests.
+A mutation score does not capture every security constraint. Use it to pinpoint weak areas and discuss test scenarios, never as a substitute for security reviews or integration tests.
 
-## 16. Đánh giá test suite trong CI: nhiều lớp tín hiệu
+## 16. Evaluating the test suite in CI: layered signals
 
-Một pipeline tốt không chỉ chạy tests mà còn giúp phát hiện test **bị bỏ qua, không có hiệu lực hoặc quá nhiều mock**.
+A solid pipeline does more than run tests — it helps detect tests that are **skipped, ineffective, or over-mocked**.
 
-### 16.1. Tầng cơ bản: build và JUnit
+### 16.1. Base layer: build and JUnit
 
-Với Gradle:
+With Gradle:
 
 ~~~groovy
 tasks.withType(Test).configureEach {
@@ -699,17 +699,17 @@ tasks.withType(Test).configureEach {
 }
 ~~~
 
-Trong CI, chạy tác vụ test theo module thực tế:
+In CI, run the module's real test task:
 
 ~~~bash
 ./gradlew test
 ~~~
 
-Đây là **ví dụ lệnh cho dự án sử dụng Gradle**, không phải chỉ thị chạy trong bước soạn tài liệu này. CI cần kiểm tra số test được phát hiện, số test bị skip và exit code của task. Một task báo `BUILD SUCCESSFUL` nhưng không tìm thấy test hoặc toàn bộ test bị `@Disabled` **không thể được coi là bằng chứng bộ test bảo mật đã chạy**.
+This is an **example command for Gradle projects**, not an instruction to execute during this documentation task. CI must check discovered test counts, skipped counts, and task exit codes. A task reporting `BUILD SUCCESSFUL` with zero discovered tests or all tests `@Disabled` **cannot count as evidence that security tests ran**.
 
-### 16.2. Coverage chỉ là tín hiệu phụ
+### 16.2. Coverage is only a secondary signal
 
-JaCoCo có thể cho biết dòng/nhánh nào đã được thực thi:
+JaCoCo can report which lines/branches executed:
 
 ~~~groovy
 plugins {
@@ -729,66 +729,66 @@ tasks.named('jacocoTestReport') {
 }
 ~~~
 
-Để áp ngưỡng coverage, có thể thêm `jacocoTestCoverageVerification` với `violationRules` phù hợp. Nhưng ngưỡng cao chỉ cho thấy code được chạy, không bảo đảm request đã bị từ chối đúng hay JWT được validate.
+To enforce coverage thresholds, add `jacocoTestCoverageVerification` with appropriate `violationRules`. Still, a high threshold only proves code executed, not that requests were properly denied or JWTs validated.
 
-Ví dụ `GET /api/admin` với `with(user("admin"))` có thể chạy qua code authorization, nhưng không kiểm tra mật khẩu. Coverage không phân biệt được **nguồn principal** mà test sử dụng.
+For example, `GET /api/admin` with `with(user("admin"))` may execute authorization code without verifying passwords. Coverage cannot distinguish **where the principal came from**.
 
-### 16.3. Static analysis và review patterns
+### 16.3. Static analysis and review patterns
 
-Một công cụ lint nội bộ có thể đánh dấu để review các mẫu:
+An internal lint rule can flag patterns for review:
 
-- `@Test` chỉ có `perform(...)` hoặc `exchange()` mà không có `andExpect`/`expectStatus`/assertions.
-- `StepVerifier` không có kỳ vọng tín hiệu hữu ích hoặc publisher bị tạo nhưng không subscribe.
-- `System.out.println` là quan sát duy nhất.
+- `@Test` containing `perform(...)` or `exchange()` without `andExpect`/`expectStatus`/assertions.
+- `StepVerifier` lacking useful signal expectations, or a publisher created without subscribing.
+- `System.out.println` as the sole observation.
 - `assertTrue(true)`, `assertNotNull(new Object())`, `assertEquals(expected, expected)`.
-- Assert trực tiếp trên claims/authorities do test tự tạo khi tên test khẳng định “token verified”.
-- `@WithMockUser`/`mockJwt()` xuất hiện trong test mang tên “passwordAuthenticationWorks” hoặc “invalidSignatureIsRejected”.
-- `@AutoConfigureMockMvc(addFilters = false)` trong các lớp được coi là security integration tests.
-- Mock `JwtDecoder`, `AuthenticationManager` hoặc cả service chứa `@PreAuthorize` trong test nhận là kiểm chứng những thành phần ấy.
-- `@Disabled`, `@Ignore`, chỉ chạy một tập test qua filter hoặc test bị loại khỏi CI task.
-- Test âm `403` nhưng thiếu CSRF trên `POST` khi muốn kiểm tra role.
+- Asserting directly on test-created claims/authorities while the test name claims "token verified".
+- `@WithMockUser`/`mockJwt()` inside tests named `passwordAuthenticationWorks` or `invalidSignatureIsRejected`.
+- `@AutoConfigureMockMvc(addFilters = false)` in classes treated as security integration tests.
+- Mocking `JwtDecoder`, `AuthenticationManager`, or a `@PreAuthorize` service in tests claiming to verify those exact components.
+- `@Disabled`, `@Ignore`, overly narrow test filters, or tests excluded from CI tasks.
+- Negative `403` tests missing CSRF on `POST` when intending to test roles.
 
-**Không tự động gán tất cả là bug.** Có test mock principal rất đúng mục tiêu; có test cần in log để chẩn đoán bổ sung. Static analysis nên tạo **danh sách review**, sau đó developer xác định SUT và hành vi thực, thay vì chỉ đếm cú pháp `assert...`.
+**Do not automatically flag every match as a bug.** Some mock-principal tests are well-targeted; some tests print logs for extra diagnostics. Static analysis should emit a **review list** for developers to verify SUT and real behavior rather than blindly counting `assert...` syntax.
 
-## 17. Một checklist review có thể đưa vào pull request
+## 17. Pull-request review checklist
 
-Với mỗi test bảo mật mới hoặc vừa sửa, reviewer kiểm tra:
+For every new or modified security test, reviewers check:
 
-1. **Mục tiêu:** test có mô tả một ràng buộc bảo mật cụ thể không?
-2. **SUT:** thành phần nào đang thật sự chạy: filter, provider, decoder, authorization manager hay chỉ mock?
-3. **Input:** principal/authorities/claims có được test dựng sẵn không, hay được suy ra từ HTTP credentials qua provider thật?
-4. **Assertion:** ít nhất một điều kiện quan sát được từ SUT có thể thất bại khi policy bị phá không?
-5. **Ca âm/dương:** có một ca bị từ chối và một ca được phép phù hợp ranh giới không?
-6. **Lỗi nguyên nhân:** `403` có thể do CSRF thay vì role không? `401` có thể do thiếu user fixture thay vì password?
-7. **Side effect:** request bị từ chối có chắc không gây thay đổi dữ liệu cần bảo vệ?
-8. **Identity mapping:** authorities có đúng với policy và đúng nguồn tin cậy không?
-9. **Isolation:** fixture, session, database, test tokens và clock có bị dùng chung giữa tests không?
-10. **CI:** test có được phát hiện và chạy thật không? Có bị skip theo profile hoặc tag không?
-11. **Naming:** tên test có trung thực về phạm vi mock/integration và hành vi được chứng minh không?
-12. **Failure demonstration:** nếu bỏ `hasRole(...)` hoặc cho decoder chấp nhận token sai, test nào sẽ đỏ?
+1. **Goal:** does the test specify a concrete security constraint?
+2. **SUT:** which components actually run — filters, providers, decoders, authorization managers, or only mocks?
+3. **Input:** are principals/authorities/claims pre-built by the test, or derived from HTTP credentials through a real provider?
+4. **Assertion:** can at least one SUT-observable condition fail if the policy breaks?
+5. **Positive/negative pair:** is there both a deny case and an allow case around the boundary?
+6. **Cause isolation:** could `403` come from CSRF instead of role? Could `401` come from a missing user fixture instead of password?
+7. **Side effects:** are denied requests guaranteed not to alter protected data?
+8. **Identity mapping:** do authorities match the policy and come from a trusted source?
+9. **Isolation:** are fixtures, sessions, databases, test tokens, and clocks unshared across tests?
+10. **CI:** are tests actually discovered and executed? Are any skipped by profiles or tags?
+11. **Naming:** is the test name honest about mock/integration scope and the proved behavior?
+12. **Failure demonstration:** if `hasRole(...)` is removed or a decoder accepts bad tokens, which test turns red?
 
-Một cách review hiệu quả là yêu cầu tác giả mô tả **“đột biến tối thiểu nào sẽ làm test này thất bại?”**. Nếu không có câu trả lời rõ, assertion có thể chưa ràng buộc hành vi mong muốn.
+An effective review habit is asking the author to name **"the smallest mutation that makes this test fail"**. Without a clear answer, the assertion may not bind the intended behavior.
 
-## 18. Một chiến lược phân lớp test tránh tự lừa mình
+## 18. A layered testing strategy that avoids self-deception
 
-| Lớp | Mục tiêu | Ví dụ | Chi phí |
+| Layer | Goal | Example | Cost |
 | --- | --- | --- | --- |
-| Unit/policy | Quy tắc phân quyền độc lập | `@WithMockUser`, `@PreAuthorize` và `StepVerifier` | Thấp |
-| Mock HTTP integration | Web filters, controllers, method security | `MockMvc` / `WebTestClient` với chain thực | Trung bình |
-| Authentication integration | Provider/decoder/authorization được kích hoạt từ credentials | Basic/form/Bearer thật qua mock HTTP | Trung bình |
-| Embedded HTTP | Status/headers/cookies qua socket thật | `@SpringBootTest(RANDOM_PORT)` | Cao hơn |
-| External protocol contract | Token exchange/OIDC callback/IdP contract | Authorization server hoặc token endpoint test | Cao |
-| End-to-end môi trường | Proxy/TLS/IdP/session trên đường thực | Environment kiểm soát, account/secret test | Cao nhất |
+| Unit/policy | Independent authorization rules | `@WithMockUser`, `@PreAuthorize`, and `StepVerifier` | Low |
+| Mock HTTP integration | Web filters, controllers, method security | `MockMvc` / `WebTestClient` with real chain | Medium |
+| Authentication integration | Provider/decoder/authorization triggered from credentials | Real Basic/form/Bearer over mock HTTP | Medium |
+| Embedded HTTP | Status/headers/cookies over real sockets | `@SpringBootTest(RANDOM_PORT)` | Higher |
+| External protocol contract | Token exchange/OIDC callback/IdP contract | Test Authorization Server or token endpoint | High |
+| Environment end-to-end | Proxy/TLS/IdP/session on real paths | Controlled environment, test accounts/secrets | Highest |
 
-Không cần thay mọi `@WithMockUser` bằng login thật. Làm vậy thường khiến test chậm và khó khoanh vùng lỗi. Thay vào đó, **đặt tên và phạm vi trung thực**: nhiều test mock nhanh bao phủ permission matrix, kết hợp số lượng phù hợp integration tests để xác nhận đường xác thực không bị mock.
+There is no need to replace every `@WithMockUser` with real logins. Doing so slows suites down and obscures failure localization. Instead, **keep names and scopes honest**: many fast mock tests cover the permission matrix, paired with targeted integration tests confirming authentication paths are not mocked away.
 
-Với OAuth2/OIDC, dùng fake principal để kiểm tra logic sau login, nhưng có ca khác kiểm tra authorization code, token endpoint, chữ ký và session nếu hệ thống cần bảo đảm đó. Với JWT, dùng `mockJwt()` để kiểm tra claims/role policy, có ca khác dùng JWS ký thật để kiểm tra `JwtDecoder`.
+For OAuth2/OIDC, use fake principals to test post-login logic, while writing separate tests for authorization codes, token endpoints, signatures, and sessions where required. For JWT, use `mockJwt()` to test claims/role policies, paired with real signed JWS tests exercising `JwtDecoder`.
 
-## 19. Bộ câu hỏi thực hành
+## 19. Practice exercises
 
-### Bài 1 — Tìm assertion bị thiếu
+### Exercise 1 — Find the missing assertions
 
-Cho test:
+Given the test:
 
 ~~~java
 @Test
@@ -798,69 +798,69 @@ void adminEndpoint() throws Exception {
 }
 ~~~
 
-Hãy thêm assertion status đúng cho guest theo entry point, bổ sung USER `403` và ADMIN `200`. Giải thích vì sao `.andDo(print())` không đủ để phát hiện admin endpoint bị cấu hình `permitAll()`.
+Add the proper guest status assertion per entry point, plus USER `403` and ADMIN `200`. Explain why `.andDo(print())` fails to catch an admin endpoint accidentally set to `permitAll()`.
 
-### Bài 2 — Từ fixture tự giả thành authentication thật
+### Exercise 2 — From self-mocked fixture to real authentication
 
-So sánh `with(user("reader").roles("USER"))` với `with(httpBasic("reader", "reader-password"))`. Viết ca username không tồn tại, mật khẩu sai, mật khẩu đúng. Nêu chính xác test nào có gọi user store/password encoder.
+Compare `with(user("reader").roles("USER"))` with `with(httpBasic("reader", "reader-password"))`. Write tests for unknown username, wrong password, and right password. State precisely which tests hit the user store/password encoder.
 
-### Bài 3 — Phân biệt CSRF và authorization
+### Exercise 3 — Separating CSRF and authorization
 
-Với `DELETE /api/records/123`, viết ca USER có CSRF nhưng thiếu role, và ADMIN có CSRF được phép. Sau đó viết ca ADMIN thiếu CSRF bị từ chối. Giải thích lý do không dùng một `403` thiếu CSRF để khẳng định rule role hoạt động.
+For `DELETE /api/records/123`, write USER with CSRF lacking role, and ADMIN with CSRF allowed. Then write ADMIN missing CSRF denied. Explain why a missing-CSRF `403` cannot be used to claim the role rule works.
 
-### Bài 4 — Lấy bằng chứng từ SUT
+### Exercise 4 — Observing the SUT instead of the fixture
 
-Một test tạo JWT có `scope=reports.read` rồi assert chính claim ấy. Hãy biến nó thành policy test gửi `jwt()` qua endpoint, thêm ca thiếu scope. Nếu mục tiêu là validation, đề xuất test JWS ký đúng/sai/hết hạn qua decoder thật.
+A test creates a JWT with `scope=reports.read` and asserts that very claim. Turn it into a policy test sending `jwt()` to the endpoint, plus a missing-scope case. When the goal is validation, propose valid/invalid-signature/expired JWS tests hitting a real decoder.
 
-### Bài 5 — Test Reactive chưa subscribe
+### Exercise 5 — Unsubscribed Reactive test
 
-Biến `assertNotNull(service.readReport())` thành hai `StepVerifier` tests với `@WithMockUser`: đủ `REPORT_READ` nhận dữ liệu, thiếu `REPORT_READ` phát `AccessDeniedException`. Giải thích tại sao publisher được tạo chưa có nghĩa authorization hoàn tất.
+Convert `assertNotNull(service.readReport())` into two `StepVerifier` tests with `@WithMockUser`: `REPORT_READ` receives data, missing `REPORT_READ` emits `AccessDeniedException`. Explain why creating a publisher does not mean authorization ran.
 
-### Bài 6 — Mutation giả định
+### Exercise 6 — Hypothetical mutation
 
-Giả sử security config đổi `.hasRole("ADMIN")` thành `.permitAll()`. Chỉ ra test nào ở ma trận mục 14 phải thất bại. Nếu không có test nào thất bại, hãy bổ sung một ca âm; sau đó khôi phục policy.
+Suppose security config changes `.hasRole("ADMIN")` to `.permitAll()`. Identify which tests in the section 14 matrix must fail. If none fail, add a negative case; then restore the policy.
 
-### Bài 7 — Định nghĩa CI gate có ý nghĩa
+### Exercise 7 — Defining a meaningful CI gate
 
-Thiết kế một CI job chạy JUnit, báo số tests/skipped, sinh coverage và xuất danh sách test đáng nghi cần review. Đừng dừng ở ngưỡng coverage: bổ sung một số ca bảo mật “canary” mà nếu rule sai sẽ thất bại.
+Design a CI job running JUnit, reporting executed/skipped counts, generating coverage, and flagging suspicious tests for review. Do not stop at coverage thresholds: include security "canary" cases that fail whenever rules break.
 
-## 20. Những kết luận không nên đưa vào báo cáo kiểm thử
+## 20. Conclusions that must not appear in test reports
 
-| Đã quan sát | Kết luận hợp lệ | Kết luận vượt quá bằng chứng |
+| Observed | Valid conclusion | Conclusion exceeding evidence |
 | --- | --- | --- |
-| `@WithMockUser` có role admin → `200` | Policy chấp nhận mock admin | Password/admin login đã được xác minh |
-| `jwt()` có scope read → `200` | Policy chấp nhận JWT principal giả có scope | Chữ ký JWT thật đã được xác thực |
-| `oidcLogin()` có claim email → body trả đúng email | Controller đọc đúng OIDC principal giả | OIDC nonce/issuer/signature đã được kiểm tra |
-| `httpBasic()` sai password → `401` | Test context từ chối credentials sai qua filters | Hệ thống production với external IdP đã hoạt động |
-| `MockMvc` có `401`/`403` đúng | HTTP security trong mock Servlet pipeline hoạt động theo test | Socket/proxy/TLS đã được kiểm tra |
-| `RANDOM_PORT` trả `200` | Server HTTP thử nghiệm phục vụ request | Mọi route production, tài khoản và hạ tầng đều an toàn |
-| 100% line coverage | Code được thực thi ở mức đo đạc | Test đã kiểm chứng đủ các ràng buộc bảo mật |
-| Mutation score cao | Nhiều đột biến thuộc phạm vi công cụ bị tests phát hiện | Không còn lỗi bảo mật hoặc logic chưa được mutate |
+| `@WithMockUser` with admin role → `200` | Policy admits mock admin | Real password/admin login verified |
+| `jwt()` with read scope → `200` | Policy admits simulated JWT principal with scope | Real JWT signature verified |
+| `oidcLogin()` with email claim → body returns email | Controller reads simulated OIDC principal properly | OIDC nonce/issuer/signature verified |
+| `httpBasic()` wrong password → `401` | Test context rejects wrong credentials through filters | Production system with external IdP works |
+| `MockMvc` returns right `401`/`403` | HTTP security in mock Servlet pipeline matches test | Sockets/proxies/TLS verified |
+| `RANDOM_PORT` returns `200` | Test HTTP server serves the request | All production routes, accounts, and infra are safe |
+| 100% line coverage | Code executed at measured level | All security constraints verified |
+| High mutation score | Many tool-scoped mutants killed by tests | Zero remaining security bugs or unmutated logic |
 
-Trong báo cáo QA, ghi rõ **đối tượng được kiểm tra**, **input là giả lập hay thực**, **component thật sự chạy** và **giới hạn chưa bao phủ**. Điều này quan trọng hơn việc chỉ đưa ra con số “100% tests passed”.
+In QA reports, explicitly state **the subject under test**, **whether inputs were simulated or real**, **which components actually ran**, and **uncovered boundaries**. That matters far more than quoting "100% tests passed".
 
-## 21. Tổng kết
+## 21. Summary
 
-**Một test xanh không phải bằng chứng nếu nó không có điều kiện thất bại gắn với yêu cầu bảo mật.** Test không có assertion, test chỉ kiểm tra dữ liệu mình vừa tạo, hoặc test tự gắn `SecurityContext` rồi kết luận password/JWT/OIDC đã được xác minh là những ví dụ phổ biến của **false confidence**.
+**A passing test is not evidence unless it has a failure condition tied to a security requirement.** Tests with no assertions, tests asserting self-constructed data, or tests populating `SecurityContext` and claiming passwords/JWT/OIDC were verified are classic examples of **false confidence**.
 
-Để nâng giá trị của bộ kiểm thử Spring Security:
+To raise the value of a Spring Security test suite:
 
-- Viết assertions vào kết quả thực của SUT: status, response, lỗi, principal, dữ liệu sau request.
-- Có cả ca **cho phép** và **từ chối** để phát hiện lỗi “permit all” lẫn “deny all”.
-- Chọn đúng ranh giới: `@WithMockUser`/`mockJwt()` cho policy; credentials/JWS thật qua provider/decoder cho authentication.
-- Với Reactive, subscribe và kiểm tra signals bằng `StepVerifier`.
-- Đọc `403` theo đúng nguồn gốc, không nhầm CSRF với thiếu role.
-- Dùng CI, code review, coverage và mutation testing như những **tín hiệu bổ trợ**, không thay thế phân tích bảo mật.
+- Assert real SUT outcomes: status, response, errors, principal, post-request data.
+- Include both **allow** and **deny** cases to catch both "permit all" and "deny all" bugs.
+- Pick the right boundary: `@WithMockUser`/`mockJwt()` for policy; real credentials/JWS through providers/decoders for authentication.
+- For Reactive, subscribe and verify signals with `StepVerifier`.
+- Interpret `403` by its true cause without confusing CSRF with missing roles.
+- Treat CI, code review, coverage, and mutation testing as **supporting signals**, never replacing security analysis.
 
-## 22. Tài liệu tham khảo
+## 22. References
 
-- [Spring Security — MockMvc Testing](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/index.html): tích hợp security filters và MockMvc assertions.
-- [Spring Security — MockMvc Authentication](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/authentication.html): `user()`, `httpBasic()` và authentication requests.
-- [Spring Security — MockMvc OAuth2 Testing](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/oauth2.html): JWT/OAuth2/OIDC test helpers và phạm vi giả lập.
-- [Spring Security — Reactive Web Testing](https://docs.spring.io/spring-security/reference/reactive/test/web/index.html): WebTestClient và reactive security tests.
-- [Spring Security — Reactive Method Testing](https://docs.spring.io/spring-security/reference/reactive/test/method.html): `StepVerifier` và method authorization tests.
-- [JUnit 5 — User Guide](https://junit.org/junit5/docs/current/user-guide/): assertions, lifecycle và test discovery.
-- [Gradle — Testing in Java & JVM Projects](https://docs.gradle.org/current/userguide/java_testing.html): test tasks, reports và test filtering.
-- [JaCoCo — Documentation](https://www.jacoco.org/jacoco/trunk/doc/): coverage reports và giới hạn đo đạc.
-- [PIT — Mutation Testing](https://pitest.org/): kiểm tra khả năng phát hiện đột biến.
-- [Project Reactor — Testing](https://projectreactor.io/docs/core/release/reference/testing.html): `StepVerifier` và tín hiệu Reactive.
+- [Spring Security — MockMvc Testing](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/index.html): integrating security filters and MockMvc assertions.
+- [Spring Security — MockMvc Authentication](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/authentication.html): `user()`, `httpBasic()`, and authentication requests.
+- [Spring Security — MockMvc OAuth2 Testing](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/oauth2.html): JWT/OAuth2/OIDC test helpers and simulation scope.
+- [Spring Security — Reactive Web Testing](https://docs.spring.io/spring-security/reference/reactive/test/web/index.html): WebTestClient and reactive security tests.
+- [Spring Security — Reactive Method Testing](https://docs.spring.io/spring-security/reference/reactive/test/method.html): `StepVerifier` and method authorization tests.
+- [JUnit 5 — User Guide](https://junit.org/junit5/docs/current/user-guide/): assertions, lifecycle, and test discovery.
+- [Gradle — Testing in Java & JVM Projects](https://docs.gradle.org/current/userguide/java_testing.html): test tasks, reports, and test filtering.
+- [JaCoCo — Documentation](https://www.jacoco.org/jacoco/trunk/doc/): coverage reports and measurement limits.
+- [PIT — Mutation Testing](https://pitest.org/): evaluating mutant-detection capability.
+- [Project Reactor — Testing](https://projectreactor.io/docs/core/release/reference/testing.html): `StepVerifier` and Reactive signals.

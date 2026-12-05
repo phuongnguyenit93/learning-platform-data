@@ -1,35 +1,35 @@
-# Tránh dashboard dùng tag cardinality cao
+# Avoiding Dashboards with High-Cardinality Tags
 
-## 1. Vì sao dashboard cần quan tâm đến cardinality?
+## 1. Why Should Dashboards Care About Cardinality?
 
-Trong ứng dụng Spring Boot sử dụng **Spring Modulith**, các application module như **orders**, **payments**, **inventory** và **notifications** có thể phát domain event, gọi API của module khác và xử lý công việc bất đồng bộ. Nhóm vận hành thường xây dựng dashboard để theo dõi số event được công bố, thời lượng xử lý, tỷ lệ lỗi và các module đang hoạt động.
+In a Spring Boot application using **Spring Modulith**, application modules such as **orders**, **payments**, **inventory**, and **notifications** can publish domain events, call other modules' APIs, and process asynchronous work. Operations teams typically build dashboards to monitor published event counts, processing duration, error rates, and active modules.
 
-Một dashboard hữu ích phải trả lời câu hỏi vận hành nhanh:
+A useful dashboard must answer operational questions quickly:
 
-- Module nào đang phát nhiều event nhất?
-- Loại event nào tăng bất thường sau lần triển khai gần nhất?
-- Tỷ lệ lỗi và thời lượng xử lý của các module thay đổi thế nào?
-- Khi một chỉ số bất thường, có thể mở trace hoặc log liên quan để điều tra không?
+- Which module is emitting the most events?
+- Which event type spiked abnormally after the latest deployment?
+- How are module error rates and processing durations changing?
+- When a metric looks abnormal, can we open related traces or logs to investigate?
 
-Một sai lầm thường gặp là thêm **user ID, order ID, request ID hoặc trace ID** làm metric tag/label, sau đó tạo biến dashboard để lọc theo các giá trị đó. Cách làm này khiến mỗi giá trị mới có thể tạo thêm một time series. Khi số người dùng và giao dịch tăng, số series tăng theo, gây tốn bộ nhớ, dung lượng lưu trữ, thời gian truy vấn và chi phí monitoring.
+A common mistake is adding **user ID, order ID, request ID, or trace ID** as a metric tag/label, then creating dashboard variables to filter by those values. Doing so causes every new value to potentially create a new time series. As users and transactions grow, series counts grow alongside them, inflating memory usage, storage capacity, query latency, and monitoring costs.
 
-Bài **“Tránh dashboard dùng tag cardinality cao”** thuộc chương **Dashboard** của module **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**. Mục tiêu là thiết kế dashboard theo các chiều đo có tập giá trị giới hạn, nhận diện truy vấn và biến dashboard gây tải, rồi dùng logs/traces để drill-down khi cần điều tra một giao dịch cụ thể.
+This lesson **"Avoiding Dashboards with High-Cardinality Tags"** belongs to the **Dashboard** chapter of the **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY** module. The goal is to design dashboards around dimensions with bounded value sets, spot queries and dashboard variables that create heavy load, and use logs/traces for drill-down when investigating a specific transaction.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích metric label, time series và cardinality.
-- Phân biệt cardinality do instrumentation tạo ra với số kết quả một dashboard panel hiển thị.
-- Thiết kế dashboard Spring Modulith theo module, event type, outcome và môi trường.
-- Viết PromQL và Grafana variables dùng các chiều đo có giới hạn.
-- Nhận diện các mẫu truy vấn nguy hiểm như liệt kê mọi user ID hoặc group theo request ID.
-- Kết hợp metrics, traces, logs và exemplars để chuyển từ biểu đồ tổng hợp sang một trường hợp cụ thể.
-- Đặt guardrail tại Micrometer, Prometheus và quy trình review dashboard.
+- Explain metric labels, time series, and cardinality.
+- Distinguish cardinality created by instrumentation from the number of results displayed by a dashboard panel.
+- Design Spring Modulith dashboards by module, event type, outcome, and environment.
+- Write PromQL and Grafana variables using bounded dimensions.
+- Recognize dangerous query patterns such as listing all user IDs or grouping by request ID.
+- Combine metrics, traces, logs, and exemplars to move from an aggregated chart to a specific case.
+- Put guardrails in place in Micrometer, Prometheus, and dashboard review processes.
 
-## 2. Metric label và time series
+## 2. Metric Labels and Time Series
 
-Một metric thường có tên và một tập nhãn dạng key-value. Trong Micrometer, nhãn thường được gọi là **tag**; khi export sang Prometheus, chúng trở thành **labels**.
+A metric typically has a name and a set of key-value labels. In Micrometer, labels are usually called **tags**; when exported to Prometheus, they become **labels**.
 
-Ví dụ counter ghi nhận domain event publication:
+Example counter recording domain event publications:
 
 ~~~text
 module_events_published_total{
@@ -39,72 +39,72 @@ module_events_published_total{
 }
 ~~~
 
-Tên metric và tập label xác định một time series. Khi giá trị của counter tăng, dữ liệu mới được ghi vào chính series đó. Nếu một label thay đổi giá trị, tổ hợp mới có thể tạo một series khác.
+The metric name and label set identify a time series. When the counter increments, new samples are recorded on that same series. If a label changes value, the new combination can create a distinct series.
 
-**Cardinality** là số tổ hợp giá trị khác nhau có thể xuất hiện cho một metric. Với các label có tập giá trị lần lượt là V1, V2, ..., Vk, giới hạn trên lý thuyết là:
+**Cardinality** is the number of distinct value combinations that can occur for a metric. Given labels with value set sizes V1, V2, ..., Vk respectively, the theoretical upper bound is:
 
 \[
 N_{\text{series}} \leq \prod_{i=1}^{k} V_i
 \]
 
-Ví dụ:
+Example:
 
-| Label | Số giá trị có thể có |
+| Label | Possible Value Count |
 | --- | ---: |
-| module_identifier | 5 |
-| module_event_type | 8 |
-| channel | 3 |
-| outcome | 2 |
-| Tổng tổ hợp lý thuyết | 240 |
+| `module_identifier` | 5 |
+| `module_event_type` | 8 |
+| `channel` | 3 |
+| `outcome` | 2 |
+| Theoretical total combinations | 240 |
 
-Con số 240 là giới hạn trên trước khi xét các ràng buộc thực tế. Không phải mọi event type đều được phát từ mọi module hoặc mọi channel.
+240 is an upper bound before accounting for real-world constraints. Not every event type is emitted by every module or every channel.
 
-Nếu thêm label user_id với 100.000 người dùng, giới hạn trên tăng thành 24 triệu tổ hợp. Nếu request_id thay đổi gần như ở mỗi request, số series có thể tăng theo lượng traffic thay vì theo quy mô kiến trúc.
+If you add a `user_id` label with 100,000 users, the upper bound jumps to 24 million combinations. If `request_id` changes on nearly every request, series counts scale with traffic volume rather than architectural size.
 
-### 2.1. Những label thường có cardinality cao
+### 2.1. Labels That Commonly Have High Cardinality
 
-| Label | Ví dụ giá trị | Vì sao nguy hiểm? |
+| Label | Example Values | Why Is It Dangerous? |
 | --- | --- | --- |
-| user_id | UUID hoặc mã tài khoản | Tập giá trị tăng theo số người dùng. |
-| order_id | Mã đơn hàng | Gần như mỗi giao dịch có một giá trị mới. |
-| request_id | UUID mỗi request | Tăng theo số request. |
-| trace_id, span_id | ID tracing | Mỗi trace/span có định danh riêng. |
-| Email, số điện thoại | Giá trị liên hệ | Vừa có cardinality cao vừa có nguy cơ lộ dữ liệu cá nhân. |
-| URL thô | /orders/10001, /orders/10002 | Mỗi path parameter có thể tạo label khác. |
-| Exception message | Nội dung message chứa dữ liệu động | Vô số chuỗi khác nhau. |
-| SQL statement thô | Câu lệnh có literal động | Mỗi giá trị tham số có thể tạo chuỗi mới. |
-| File name hoặc session ID | Tên file/session riêng | Giá trị phát sinh liên tục. |
+| `user_id` | UUID or account ID | Value set grows with user count. |
+| `order_id` | Order ID | Nearly every transaction introduces a new value. |
+| `request_id` | Per-request UUID | Grows with request count. |
+| `trace_id`, `span_id` | Tracing IDs | Every trace/span has its own identifier. |
+| Email, phone number | Contact values | Both high cardinality and risk of exposing personal data. |
+| Raw URL | `/orders/10001`, `/orders/10002` | Every path parameter can create a different label. |
+| Exception message | Message text with dynamic data | Unbounded distinct strings. |
+| Raw SQL statement | Statements with dynamic literals | Every parameter value can create a new string. |
+| File name or session ID | Unique file/session names | Values are generated continuously. |
 
-Những label thường có thể kiểm soát tốt hơn:
+Labels that are usually easier to keep controlled:
 
-- module_identifier: tên module được khai báo trong ứng dụng.
-- module_event_type: tên một tập event class đã biết.
-- outcome: success, failure, unknown.
-- channel: web, mobile, store.
-- environment: dev, staging, prod.
-- region: danh sách region đã cấu hình.
-- http_method: GET, POST, PUT, DELETE.
-- http_route: route template như /orders/{orderId}, không phải URL có ID cụ thể.
+- `module_identifier`: module name declared in the application.
+- `module_event_type`: name from a known set of event classes.
+- `outcome`: `success`, `failure`, `unknown`.
+- `channel`: `web`, `mobile`, `store`.
+- `environment`: `dev`, `staging`, `prod`.
+- `region`: configured list of regions.
+- `http_method`: `GET`, `POST`, `PUT`, `DELETE`.
+- `http_route`: route template such as `/orders/{orderId}`, not a URL with concrete IDs.
 
-Một label có vẻ ít giá trị trong môi trường dev vẫn có thể tăng mạnh trong production. Hãy đánh giá **tập giá trị tối đa và tốc độ tăng trưởng**, không chỉ nhìn vào vài dòng dữ liệu thử.
+A label that looks small in a dev environment can still explode in production. Evaluate **maximum value set size and growth rate**, not just a handful of test records.
 
-## 3. Dashboard có thể làm vấn đề nặng hơn ra sao?
+## 3. How Can Dashboards Make the Problem Worse?
 
-Cần phân biệt hai vấn đề:
+Distinguish two issues:
 
-1. **Cardinality ở nguồn metric:** instrumentation tạo nhiều series vì label có quá nhiều giá trị. Đây là nguyên nhân gốc làm tăng chi phí ingest và lưu trữ.
-2. **Chi phí truy vấn/dashboard:** panel, biến và bộ lọc truy vấn quá nhiều series hoặc trả về quá nhiều kết quả. Dashboard có thể làm Prometheus/backend chậm hơn, dù bản thân dashboard không tạo ra label mới.
+1. **Cardinality at the metric source:** instrumentation creates many series because labels have too many values. This is the root cause driving up ingestion and storage costs.
+2. **Query/dashboard cost:** panels, variables, and filters query too many series or return too many results. Dashboards can slow down Prometheus/backends even though dashboards themselves do not create new labels.
 
-Ví dụ biến Grafana liệt kê toàn bộ user ID:
+Example of a Grafana variable listing every user ID:
 
 ~~~text
 Variable: user_id
 Query: label_values(module_events_published_total, user_id)
 ~~~
 
-Nếu metric có hàng trăm nghìn user ID, dropdown phải lấy và xử lý tập giá trị rất lớn. Panel dùng biến này còn phải truy vấn theo một chiều dữ liệu có cardinality cao. Người vận hành khó chọn giá trị, dashboard tải chậm và backend phải thực hiện thêm nhiều truy vấn.
+If the metric holds hundreds of thousands of user IDs, the dropdown must fetch and process a massive value set. Panels using that variable must also query across a high-cardinality dimension. Operators struggle to pick values, the dashboard loads slowly, and the backend executes heavier queries.
 
-Một panel như sau cũng không phù hợp:
+A panel like the following is also inappropriate:
 
 ~~~promql
 sum by (user_id) (
@@ -112,57 +112,57 @@ sum by (user_id) (
 )
 ~~~
 
-Truy vấn yêu cầu backend tổng hợp và trả về chuỗi theo từng user. topk(10, ...) có thể giới hạn số dòng hiển thị nhưng **không xóa các series đã được ingest**, không giảm chi phí lưu trữ và không biến label thành low-cardinality.
+The query asks the backend to aggregate and return a series per user. `topk(10, ...)` may limit displayed rows, yet **does not delete series already ingested**, does not reduce storage costs, and does not turn the label into a low-cardinality dimension.
 
-### 3.1. Những mẫu dashboard nên tránh
+### 3.1. Dashboard Anti-Patterns to Avoid
 
-- Biến dropdown liệt kê mọi user_id, order_id, request_id hoặc trace_id.
-- Panel có một dòng cho mỗi khách hàng/giao dịch khi mục tiêu là theo dõi sức khỏe hệ thống.
-- group by trên ID duy nhất của request, order hoặc session.
-- Bộ lọc regex rộng khớp tất cả giá trị của một label high-cardinality.
-- Bảng hiển thị toàn bộ series thô trong một khoảng thời gian dài.
-- Nhiều panel cùng truy vấn một metric high-cardinality với các tổ hợp label khác nhau.
-- Dùng exception message hoặc URL thô làm legend.
-- Dùng label user_id làm biến dashboard mặc định rồi để lựa chọn All khớp toàn bộ người dùng.
+- Dropdown variables listing every `user_id`, `order_id`, `request_id`, or `trace_id`.
+- Panels with one line per customer/transaction when the goal is monitoring system health.
+- `group by` on unique request, order, or session IDs.
+- Broad regex filters matching all values of a high-cardinality label.
+- Tables displaying all raw series over a long time range.
+- Multiple panels querying the same high-cardinality metric across different label combinations.
+- Using exception messages or raw URLs as legends.
+- Using `user_id` as a default dashboard variable with an `All` option matching all users.
 
-Dashboard không nên trở thành công cụ truy vấn dữ liệu nghiệp vụ theo từng bản ghi. Nếu cần xem một đơn hàng hoặc một request, dùng trace/log search hoặc màn hình nghiệp vụ có phân quyền.
+Dashboards should not become per-record business data query tools. When you need to inspect a single order or request, use trace/log search or an access-controlled business screen.
 
-## 4. Thiết kế dashboard theo câu hỏi vận hành
+## 4. Designing Dashboards Around Operational Questions
 
-Trước khi tạo panel, viết ra câu hỏi mà panel cần trả lời. Sau đó chọn metric và label có tập giá trị giới hạn.
+Before creating a panel, write down the question it must answer. Then choose metrics and labels with bounded value sets.
 
-| Câu hỏi | Metric/nguồn dữ liệu | Dimension nên dùng |
+| Question | Metric / Data Source | Dimensions to Use |
 | --- | --- | --- |
-| Module nào phát event nhiều nhất? | Spring Modulith event publication counter | module, event type |
-| Kênh nào có lượng event tăng bất thường? | Counter có custom channel tag | channel, module |
-| Module nào có nhiều lỗi xử lý? | Consumer outcome/error metric được instrument | module, outcome, event type |
-| Request HTTP đang chậm ở route nào? | HTTP server request timer | service, method, route template, status |
-| Module nào có thời lượng xử lý cao? | Module observation timer nếu registry xuất meter tương ứng | module, invocation type |
-| Một request cụ thể đi qua những module nào? | Trace backend | trace ID trong công cụ tracing |
-| Exception nào xảy ra trong một request? | Logs liên kết trace/span | trace ID, span ID trong log search |
+| Which module emits the most events? | Spring Modulith event publication counter | module, event type |
+| Which channel has an abnormal event surge? | Counter with custom `channel` tag | channel, module |
+| Which module has the most processing errors? | Instrumented consumer outcome/error metric | module, outcome, event type |
+| Which route has slow HTTP requests? | HTTP server request timer | service, method, route template, status |
+| Which module has high processing duration? | Module observation timer if registry exports matching meter | module, invocation type |
+| Which modules did a specific request cross? | Trace backend | trace ID in tracing tool |
+| Which exception occurred during a request? | Trace/span-correlated logs | trace ID, span ID in log search |
 
-### 4.1. Bố cục dashboard gợi ý
+### 4.1. Suggested Dashboard Layout
 
-Một dashboard tổng quan cho Spring Modulith có thể chia thành các hàng:
+An overview dashboard for Spring Modulith can be organized into rows:
 
-| Hàng | Panel | Mục đích |
+| Row | Panel | Purpose |
 | --- | --- | --- |
-| Tổng quan | Request rate, error rate, latency p95 | Nhận biết sức khỏe dịch vụ |
-| Module | Event publication rate theo module | So sánh hoạt động giữa module |
-| Event | Event type phổ biến theo module | Nhận biết luồng event bất thường |
-| Processing | Listener success/failure và duration | Theo dõi kết quả xử lý nếu ứng dụng đã instrument metric consumer |
-| Tracing | Link từ exemplar hoặc panel sang trace | Điều tra một mẫu cụ thể |
-| Kiến trúc | Link tới module graph hoặc /actuator/modulith | Đối chiếu dependency cấu trúc |
+| Overview | Request rate, error rate, p95 latency | Assess service health |
+| Module | Event publication rate by module | Compare activity across modules |
+| Event | Top event types by module | Spot anomalous event flows |
+| Processing | Listener success/failure and duration | Track processing results if app instruments consumer metrics |
+| Tracing | Links from exemplars or panels to traces | Investigate a specific sample |
+| Architecture | Link to module graph or `/actuator/modulith` | Cross-check structural dependencies |
 
-Các panel tổng quan nên ưu tiên số liệu theo module, event type, route template, outcome và environment. Một dashboard dành cho on-call cần trả lời nhanh “hệ thống nào/module nào đang bất thường?” trước khi mở công cụ tìm kiếm log/trace chi tiết.
+Overview panels should prioritize figures by module, event type, route template, outcome, and environment. An on-call dashboard should quickly answer "which system/module is abnormal?" before opening detailed log/trace search tools.
 
-## 5. Dùng Spring Modulith event metrics mà không tạo tag động
+## 5. Using Spring Modulith Event Metrics Without Dynamic Tags
 
-Spring Modulith cung cấp metrics cho domain event publication. Các meter có thể gồm counter tổng hợp module.events.published và counter riêng cho module/event type. Các tag mặc định mô tả module và event type, là những chiều có thể kiểm soát theo mô hình ứng dụng.
+Spring Modulith provides metrics for domain event publications. Meters can include the aggregated `module.events.published` counter and per-module/event-type individual counters. Default tags describe module and event type, which are dimensions controllable by the application model.
 
-Nếu cần bổ sung chiều nghiệp vụ, hãy dùng tập giá trị nhỏ đã được định nghĩa, ví dụ channel=web|mobile|store hoặc outcome=success|failure. Không thêm user ID, order ID hay trace ID vào counter.
+If you need to add a business dimension, use a small predefined value set such as `channel=web|mobile|store` or `outcome=success|failure`. Never add user ID, order ID, or trace ID to counters.
 
-Ví dụ customizer an toàn cho event type OrderPlaced:
+Example of a safe customizer for the `OrderPlaced` event type:
 
 ~~~java
 import java.util.Locale;
@@ -185,9 +185,9 @@ class EventMetricsConfiguration {
 }
 ~~~
 
-Ví dụ giả định OrderPlaced có trường channel là enum với tập giá trị cố định. Cần kiểm tra null hoặc chuẩn hóa dữ liệu trước khi phát event. Customizer tác động đến counter riêng của event theo API Spring Modulith; không mặc định rằng tag mới sẽ xuất hiện trên mọi counter tổng hợp.
+This example assumes `OrderPlaced` has a `channel` field that is an enum with a fixed set of values. Perform null checks or normalize values before publishing the event. The customizer applies to the event's individual counter per the Spring Modulith API; do not assume the new tag automatically appears on every aggregated counter.
 
-Ví dụ dashboard nên nhóm theo module và event type:
+Dashboard examples should group by module and event type:
 
 ~~~promql
 sum by (module_identifier, module_event_type) (
@@ -195,24 +195,24 @@ sum by (module_identifier, module_event_type) (
 )
 ~~~
 
-Tên metric và label trong Prometheus có thể được chuẩn hóa từ Micrometer name/tag. Hãy kiểm tra /actuator/prometheus để xác nhận tên thật trong ứng dụng trước khi đưa query vào dashboard. Nếu phiên bản hoặc registry dùng tên khác, thay bằng tên/label đã quan sát được.
+Metric and label names in Prometheus may be normalized from Micrometer names/tags. Check `/actuator/prometheus` to verify real names in your application before putting queries into a dashboard. If your version or registry uses different names, substitute the observed names/labels.
 
-### 5.1. Đo lường listener là một câu hỏi riêng
+### 5.1. Measuring Listeners Is a Separate Question
 
-Counter publication cho biết event đã được công bố; nó không khẳng định mọi listener đã xử lý thành công. Nếu dashboard cần success/failure của consumer, hãy instrument riêng ở điểm xử lý listener bằng counter/timer với tag giới hạn, ví dụ:
+The publication counter tells you an event was published; it does not assert that every listener handled it successfully. If a dashboard needs consumer success/failure, instrument the listener processing point separately using a counter/timer with bounded tags, such as:
 
-- module_identifier
-- event_type
-- outcome
-- listener_group nếu tập nhóm được khai báo cố định
+- `module_identifier`
+- `event_type`
+- `outcome`
+- `listener_group` if groups are statically declared
 
-Không gắn event_id, user_id, order_id hoặc exception message vào tag consumer metric. Dùng logs/traces để xem chi tiết một lần xử lý.
+Do not attach `event_id`, `user_id`, `order_id`, or exception messages to consumer metric tags. Use logs/traces to inspect details of an individual execution.
 
-## 6. Viết PromQL có giới hạn đầu ra
+## 6. Writing PromQL with Bounded Output
 
-Ví dụ các query tổng hợp cho dashboard:
+Examples of aggregated dashboard queries:
 
-### 6.1. Tốc độ event publication theo module
+### 6.1. Event Publication Rate by Module
 
 ~~~promql
 sum by (module_identifier) (
@@ -220,9 +220,9 @@ sum by (module_identifier) (
 )
 ~~~
 
-Panel này có một chuỗi cho mỗi module thay vì một chuỗi cho mỗi event/user. Nếu muốn so sánh event type, có thể thêm module_event_type khi đó là tập event đã biết và có giới hạn.
+This panel produces one line per module instead of one line per event/user. If you want to compare event types, you can add `module_event_type` when it is a known, bounded set of events.
 
-### 6.2. Số event trong một giờ theo module
+### 6.2. Hourly Event Count by Module
 
 ~~~promql
 sum by (module_identifier) (
@@ -230,9 +230,9 @@ sum by (module_identifier) (
 )
 ~~~
 
-increase ước lượng mức tăng counter trong cửa sổ thời gian. Dùng để hiển thị số event theo giờ; không cộng thêm counter tổng và counter per-event nếu chúng đại diện cùng một publication, tránh đếm trùng.
+`increase` estimates counter growth over the time window. Use it to show hourly event counts; do not sum both the aggregated counter and per-event counters if they represent the same publications, to avoid double-counting.
 
-### 6.3. Tỷ lệ lỗi HTTP theo route template
+### 6.3. HTTP Error Ratio by Route Template
 
 ~~~promql
 sum by (uri) (
@@ -244,9 +244,9 @@ sum by (uri) (
 )
 ~~~
 
-Đây là ví dụ theo tên metric Prometheus thường gặp của Spring Boot; label route ở metric HTTP mặc định thường có tên uri. Giá trị uri phải là route template có giới hạn, không phải URL chứa path ID. Nếu ứng dụng đã chuẩn hóa route thành label http_route riêng, thay uri bằng key đó. Cần xử lý trường hợp mẫu số bằng 0 khi triển khai panel thực tế.
+This follows common Spring Boot Prometheus metric names; the route label on default HTTP metrics is usually named `uri`. Values of `uri` must be bounded route templates, not URLs containing path IDs. If the application normalizes routes into a separate `http_route` label, replace `uri` with that key. Handle zero denominators when implementing real panels.
 
-### 6.4. p95 HTTP latency theo route
+### 6.4. p95 HTTP Latency by Route
 
 ~~~promql
 histogram_quantile(
@@ -257,9 +257,9 @@ histogram_quantile(
 )
 ~~~
 
-Query này yêu cầu histogram bucket và uri label tương ứng đã được xuất. Nó cho p95 theo route template; không group theo request_id hoặc user_id.
+This query requires histogram buckets and the matching `uri` label to be exported. It computes p95 per route template; never group by `request_id` or `user_id`.
 
-### 6.5. Giới hạn kết quả khi cần top module
+### 6.5. Limiting Results When Top Modules Are Needed
 
 ~~~promql
 topk(
@@ -270,111 +270,111 @@ topk(
 )
 ~~~
 
-topk hữu ích để giới hạn số module hiển thị khi có nhiều module. Tuy nhiên, đây chỉ là giới hạn kết quả panel; nó **không phải biện pháp xử lý cardinality ở nguồn**. Nếu metric đã có hàng triệu series do user ID, topk không làm mất chi phí ingest và lưu trữ đó.
+`topk` is useful to limit displayed modules when many modules exist. However, this only limits panel output; it is **not a fix for cardinality at the source**. If a metric already has millions of series due to user IDs, `topk` does not eliminate ingestion and storage costs.
 
-## 7. Thiết kế Grafana variables an toàn
+## 7. Designing Safe Grafana Variables
 
-Dashboard thường dùng variables để lọc theo môi trường, service hoặc module. Hãy chọn các chiều có tập giá trị nhỏ và ổn định.
+Dashboards commonly use variables to filter by environment, service, or module. Choose dimensions with small, stable value sets.
 
-| Variable | Query gợi ý | Có nên dùng? |
+| Variable | Suggested Query | Should You Use It? |
 | --- | --- | --- |
-| environment | label_values(up, environment) | Có, nếu environment là tập cấu hình cố định |
-| service | label_values(up, job) hoặc label service đã chuẩn hóa | Có, nếu số service có kiểm soát |
-| module | label_values(module_events_published_total, module_identifier) | Có, nếu chỉ gồm module đã khai báo |
-| event_type | label_values(module_events_published_total, module_event_type) | Có, nếu tập event type hữu hạn |
-| channel | label_values(module_events_published_total, channel) | Có, nếu là enum/allowlist |
-| user_id | label_values(metric, user_id) | Không |
-| request_id | label_values(metric, request_id) | Không |
-| trace_id | label_values(metric, trace_id) | Không |
+| `environment` | `label_values(up, environment)` | Yes, if `environment` is a fixed config set |
+| `service` | `label_values(up, job)` or normalized `service` label | Yes, if service count is controlled |
+| `module` | `label_values(module_events_published_total, module_identifier)` | Yes, if limited to declared modules |
+| `event_type` | `label_values(module_events_published_total, module_event_type)` | Yes, if event type set is finite |
+| `channel` | `label_values(module_events_published_total, channel)` | Yes, if an enum/allowlist |
+| `user_id` | `label_values(metric, user_id)` | No |
+| `request_id` | `label_values(metric, request_id)` | No |
+| `trace_id` | `label_values(metric, trace_id)` | No |
 
-Trong Grafana, tạo query variable cho module có thể dùng truy vấn dạng:
+In Grafana, creating a query variable for `module` can use a query such as:
 
 ~~~text
 label_values(module_events_published_total, module_identifier)
 ~~~
 
-Cú pháp cụ thể phụ thuộc phiên bản Grafana và chế độ query variable. Xác nhận label có tồn tại trên metric thực tế trước khi lưu dashboard.
+Exact syntax depends on the Grafana version and query variable mode. Confirm the label exists on the real metric before saving the dashboard.
 
-### 7.1. Cẩn thận với lựa chọn All và regex
+### 7.1. Be Careful with `All` Selections and Regexes
 
-Nếu variable cho phép All, Grafana có thể thay thế bằng regex rộng như .* . Với label có cardinality cao, lựa chọn này có thể khiến panel truy vấn toàn bộ series. Ngay cả với label ít giá trị, nhiều biến multi-select kết hợp có thể tạo truy vấn lớn.
+If a variable allows `All`, Grafana may substitute a broad regex like `.*`. On high-cardinality labels, this option can force panels to query all series. Even with low-value labels, combining multiple multi-select variables can generate large queries.
 
-Một số nguyên tắc:
+Guidelines:
 
-- Chỉ bật multi-value khi người dùng thực sự cần so sánh nhiều module/event.
-- Dùng custom All value phù hợp với truy vấn, không mặc định mở rộng sang các chiều không cần thiết.
-- Đặt time range hợp lý; panel không cần dữ liệu thô của nhiều tháng để hiển thị xu hướng 5 phút gần nhất.
-- Dùng refresh interval phù hợp với tần suất cập nhật metric; không refresh quá nhanh chỉ để dashboard trông realtime.
-- Tránh tạo biến phụ thuộc vào biến high-cardinality khác.
-- Không dùng ad hoc filter trên user_id, request_id, order_id trong dashboard metrics chung.
+- Enable multi-value only when users genuinely need to compare multiple modules/events.
+- Use a custom `All` value suited to the query rather than expanding unnecessarily across unneeded dimensions.
+- Choose sensible time ranges; a panel does not need months of raw data to show the last 5-minute trend.
+- Set refresh intervals suited to metric update frequency; do not refresh too aggressively just to make a dashboard look real-time.
+- Avoid chained variables depending on other high-cardinality variables.
+- Do not use ad hoc filters on `user_id`, `request_id`, or `order_id` in general metrics dashboards.
 
-### 7.2. Dashboard không phải công cụ tìm mọi ID
+### 7.2. A Dashboard Is Not a Search Tool for Every ID
 
-Nếu người vận hành cần tìm một request cụ thể, nên dùng:
+When an operator needs to find a specific request, use:
 
-- Trace UI để tìm theo trace ID hoặc điều kiện span.
-- Log search để lọc theo trace ID/span ID và nội dung exception.
-- Màn hình/API nghiệp vụ có phân quyền để tra cứu order/user.
-- Link từ metric exemplar sang trace nếu metrics pipeline và backend hỗ trợ.
+- Trace UI to search by trace ID or span conditions.
+- Log search to filter by trace ID/span ID and exception text.
+- Access-controlled business screens/APIs to look up orders/users.
+- Links from metric exemplars to traces if the metrics pipeline and backend support them.
 
-Không tạo metric variable cho hàng triệu ID chỉ để cung cấp một ô tìm kiếm. Công cụ log/trace được thiết kế cho truy vấn chi tiết đó.
+Do not build a metric variable over millions of IDs just to provide a search box. Log/trace tools are built for that detailed querying.
 
-## 8. Kết nối dashboard metrics với trace bằng exemplars
+## 8. Connecting Metrics Dashboards to Traces with Exemplars
 
-**Exemplar** là một mẫu tham chiếu gắn với một quan sát metric, thường chứa trace ID để người vận hành chuyển từ biểu đồ tổng hợp sang trace cụ thể. Exemplar không phải label thông thường và không tạo một time series cho mỗi trace ID theo cách gắn trace ID vào metric tag.
+An **exemplar** is a reference sample attached to a metric observation, usually holding a trace ID so operators can jump from an aggregated chart to a specific trace. An exemplar is not a regular label and does not create a time series per trace ID the way adding trace ID as a metric tag does.
 
-Một luồng điều tra có thể là:
+An investigation flow might be:
 
 ~~~mermaid
 flowchart LR
-    A["Dashboard: p95 latency tăng"] --> B["Chọn điểm dữ liệu / exemplar"]
-    B --> C["Mở trace có traceId"]
-    C --> D["Xem module entry spans"]
-    D --> E["Tìm log theo traceId/spanId"]
-    E --> F["Đối chiếu trạng thái nghiệp vụ"]
+    A["Dashboard: p95 latency rises"] --> B["Select data point / exemplar"]
+    B --> C["Open trace with traceId"]
+    C --> D["Inspect module entry spans"]
+    D --> E["Search logs by traceId/spanId"]
+    E --> F["Cross-check business state"]
 ~~~
 
-Điều kiện để dùng exemplar:
+Prerequisites for using exemplars:
 
-- Registry/exporter và backend metrics hỗ trợ exemplar.
-- Tracing được cấu hình để tạo trace ID tương ứng.
-- Dashboard data source có cấu hình trace datasource và exemplar link.
-- Trace còn tồn tại trong backend; sampling/retention có thể khiến exemplar trỏ tới trace không còn truy vấn được.
+- Registry/exporter and metrics backend support exemplars.
+- Tracing is configured to produce corresponding trace IDs.
+- Dashboard data source has a trace datasource and exemplar link configured.
+- The trace still exists in the backend; sampling/retention can cause exemplars to point to traces no longer queryable.
 
-Không phải mọi metric hoặc mọi điểm histogram đều có exemplar. Cần kiểm tra cấu hình cụ thể của Micrometer registry, Prometheus và Grafana đang dùng.
+Not every metric or every histogram point carries an exemplar. Check the specific configuration of the Micrometer registry, Prometheus, and Grafana in use.
 
-## 9. Nhận diện cardinality cao trong hệ thống
+## 9. Identifying High Cardinality in the System
 
-### 9.1. Kiểm tra ở ứng dụng
+### 9.1. Checking at the Application
 
-Nếu dùng Spring Boot Actuator, có thể kiểm tra danh sách meter và tag values:
+When using Spring Boot Actuator, you can inspect the meter list and tag values:
 
 ~~~bash
 curl -s http://localhost:8080/actuator/metrics
 curl -s http://localhost:8080/actuator/metrics/module.events.published
 ~~~
 
-Endpoint metrics có thể hiển thị các tag keys và những giá trị có sẵn cho meter. Đây là điểm bắt đầu để xác định tag nào đang có tập giá trị lớn. Kết quả phụ thuộc registry, meter đã được tạo và cấu hình endpoint.
+The metrics endpoint can display tag keys and available values for a meter. This is the starting point to spot which tag is accumulating a large value set. Results depend on the registry, created meters, and endpoint configuration.
 
-Nếu dùng Prometheus registry, kiểm tra output:
+When using the Prometheus registry, inspect output:
 
 ~~~bash
 curl -s http://localhost:8080/actuator/prometheus
 ~~~
 
-Chỉ expose endpoint cần thiết và giới hạn quyền truy cập/mạng quản trị trong production.
+Expose only necessary endpoints and restrict access/management networks in production.
 
-### 9.2. Kiểm tra số series ở Prometheus
+### 9.2. Checking Series Counts in Prometheus
 
-Prometheus có metric nội bộ prometheus_tsdb_head_series cho số series hiện có trong head block. Có thể theo dõi xu hướng tổng series và so sánh với số lần deploy hoặc thay đổi instrumentation.
+Prometheus provides the internal metric `prometheus_tsdb_head_series` for the number of series currently in the head block. You can track total series trends and compare them against deployments or instrumentation changes.
 
-Để đếm series của một nhóm metric, ví dụ:
+To count series in a metric group, for example:
 
 ~~~promql
 count({__name__=~"module_events_published.*"})
 ~~~
 
-Để xem số series theo module nếu label tồn tại:
+To view series counts by module if the label exists:
 
 ~~~promql
 count by (module_identifier) (
@@ -382,25 +382,25 @@ count by (module_identifier) (
 )
 ~~~
 
-Các query chẩn đoán cần được chạy có giới hạn và không nên đặt làm panel refresh liên tục nếu chính truy vấn đó tốn tài nguyên. Nếu nghi ngờ label high-cardinality cụ thể, kiểm tra metric/label trong Prometheus TSDB status hoặc công cụ cardinality analysis của nền tảng. Không tạo dashboard lâu dài group-by theo label xấu chỉ để giám sát nó.
+Diagnostic queries should be run selectively and should not be placed on continuously refreshing panels if the query itself is expensive. If you suspect a specific high-cardinality label, inspect metrics/labels in Prometheus TSDB status or your platform's cardinality analysis tool. Do not build a permanent dashboard grouping by the bad label just to monitor it.
 
-### 9.3. Dấu hiệu bất thường
+### 9.3. Warning Signs
 
-- Số series tăng mạnh sau khi thêm customizer hoặc instrumentation mới.
-- prometheus_tsdb_head_series tăng đều dù số module/event type không đổi.
-- Dashboard variable mất nhiều thời gian tải giá trị.
-- Panel có quá nhiều legend hoặc bảng hàng nghìn dòng.
-- Query timeout hoặc backend trả về quá nhiều samples.
-- Bộ nhớ ứng dụng tăng do registry giữ nhiều meter ID.
-- Ingest, retention hoặc chi phí lưu trữ tăng mà traffic không tăng tương ứng.
+- Series count jumps sharply after adding a new customizer or instrumentation.
+- `prometheus_tsdb_head_series` climbs steadily even though module/event type counts have not changed.
+- Dashboard variables take a long time to load values.
+- Panels display too many legend items or tables have thousands of rows.
+- Queries time out or backends return too many samples.
+- Application memory grows because the registry retains many meter IDs.
+- Ingestion, retention, or storage costs increase without corresponding traffic growth.
 
-## 10. Guardrail tại Micrometer
+## 10. Guardrails in Micrometer
 
-Thiết kế dashboard tốt cần bắt đầu từ instrumentation. Không thêm tag high-cardinality rồi hy vọng dashboard sẽ lọc nó đi.
+Good dashboard design starts at instrumentation. Do not emit high-cardinality tags and hope the dashboard will filter them out.
 
-### 10.1. Loại bỏ tag không phù hợp
+### 10.1. Dropping Unsuitable Tags
 
-Micrometer có MeterFilter.ignoreTags(...) để bỏ tag theo key trước khi meter được đăng ký:
+Micrometer provides `MeterFilter.ignoreTags(...)` to drop tags by key before meters are registered:
 
 ~~~java
 import io.micrometer.core.instrument.config.MeterFilter;
@@ -417,11 +417,11 @@ class MetricTagGuardConfiguration {
 }
 ~~~
 
-Đây là lớp bảo vệ bổ sung. Cần sửa nguồn instrumentation/customizer trước, vì filter toàn cục có thể ảnh hưởng meter khác và tên key phải khớp chính xác với tag thực tế (ví dụ user_id).
+This is an extra safety layer. Fix the instrumentation/customizer source first, because global filters can affect other meters and key names must match actual tag keys exactly (e.g., `user_id`).
 
-### 10.2. Giới hạn tập giá trị của một tag
+### 10.2. Capping Value Sets of a Tag
 
-Với tag có cardinality dự kiến nhỏ, có thể dùng MeterFilter.maximumAllowableTags(...):
+For tags expected to have small cardinality, you can use `MeterFilter.maximumAllowableTags(...)`:
 
 ~~~java
 @Bean
@@ -435,42 +435,42 @@ MeterFilter limitChannelValues() {
 }
 ~~~
 
-Ví dụ giới hạn tối đa bốn giá trị channel trên các meter có prefix tương ứng. Khi vượt giới hạn, meter mới có tag value ngoài ngưỡng có thể bị từ chối theo filter. Dữ liệu bị từ chối sẽ không được đo; vì vậy phải có log/cảnh báo và chọn ngưỡng phù hợp với allowlist nghiệp vụ.
+This example caps `channel` at four distinct values on meters matching the prefix. When the cap is exceeded, new meters with out-of-bounds tag values can be denied by the filter. Denied data will not be recorded; therefore add logging/alerts and choose caps aligned with business allowlists.
 
-Filter không thay thế việc thiết kế tag đúng. Đừng dùng giới hạn cao tùy tiện để hợp thức hóa tag user_id.
+Filters do not replace proper tag design. Do not set an arbitrarily high cap to legitimize a `user_id` tag.
 
-## 11. Quy tắc đặt tên và thiết kế panel
+## 11. Naming Conventions and Panel Design Rules
 
-| Thành phần | Nên làm | Tránh |
+| Element | Do | Avoid |
 | --- | --- | --- |
-| Metric name | Tên ổn định theo ý nghĩa đo | Nhúng user/order/request ID vào tên |
-| Label/tag | Module, event type, outcome, channel | ID duy nhất, URL thô, message động |
-| Legend | Hiển thị module hoặc route template | Hiển thị mọi user ID |
+| Metric name | Stable name reflecting what is measured | Embedding user/order/request IDs in the name |
+| Label/tag | Module, event type, outcome, channel | Unique IDs, raw URLs, dynamic messages |
+| Legend | Display module or route template | Displaying every user ID |
 | Variable | Environment, service, module, event type | User ID, trace ID, session ID |
-| Panel | Tổng hợp theo chiều nghiệp vụ có giới hạn | Một hàng/series cho mỗi giao dịch |
-| Time range | Phù hợp với mục đích dashboard | Quét dữ liệu dài hạn không cần thiết |
-| Drill-down | Link exemplar, trace hoặc log search | Thêm mọi định danh vào metric label |
-| Alert | Ngưỡng trên rate, ratio, latency hoặc error | Alert riêng cho từng user/order |
+| Panel | Aggregate along bounded business dimensions | One row/series per transaction |
+| Time range | Matched to the dashboard's purpose | Scanning unnecessary long-term data |
+| Drill-down | Exemplar, trace, or log search links | Adding every identifier into metric labels |
+| Alert | Thresholds on rate, ratio, latency, or errors | Per-user or per-order alerts |
 
-Dashboard on-call nên ít panel nhưng rõ mục tiêu. Một panel tốt có tiêu đề cho biết metric, đơn vị, nhóm chiều đo và khoảng thời gian. Legend nên giúp so sánh các module; không nên buộc người xem xử lý hàng nghìn chuỗi.
+On-call dashboards should have few panels with clear goals. A good panel has a title stating the metric, unit, grouping dimensions, and time range. Legends should aid comparing modules, not force viewers to parse thousands of series.
 
-## 12. Quy trình refactor dashboard đang dùng tag cardinality cao
+## 12. Process for Refactoring a Dashboard Using High-Cardinality Tags
 
-Nếu phát hiện dashboard có biến user_id hoặc panel group-by request_id, xử lý theo thứ tự:
+If you discover a dashboard with a `user_id` variable or a panel grouping by `request_id`, handle it in this order:
 
-1. **Tìm nguồn tag:** xác định metric nào chứa label đó và customizer/instrumentation nào tạo ra nó.
-2. **Đo tác động:** kiểm tra số series, memory, scrape samples, query latency và thời điểm bắt đầu tăng.
-3. **Sửa instrumentation:** bỏ ID động khỏi metric tag/name; thay bằng enum hoặc nhóm nghiệp vụ có giới hạn nếu có câu hỏi tổng hợp phù hợp.
-4. **Sửa query:** aggregate theo module, event type, outcome hoặc channel.
-5. **Sửa dashboard variables:** xóa biến liệt kê ID động; chỉ giữ biến có tập giá trị nhỏ.
-6. **Chuyển nhu cầu drill-down:** dùng trace/log search hoặc màn hình nghiệp vụ có phân quyền.
-7. **Xác minh dữ liệu mới:** kiểm tra /actuator/metrics, /actuator/prometheus, số series và panel sau deploy.
-8. **Xử lý dữ liệu lịch sử:** retention và xóa series cũ phụ thuộc backend; bỏ label trong code không tự xóa dữ liệu đã lưu.
-9. **Bổ sung review:** yêu cầu khai báo cardinality dự kiến cho metric tag mới và review dashboard query/variables.
+1. **Find the tag source:** identify which metric carries that label and which customizer/instrumentation produces it.
+2. **Measure impact:** check series count, memory, scrape samples, query latency, and when growth started.
+3. **Fix instrumentation:** remove dynamic IDs from metric tags/names; replace with bounded enums or business categories if a valid aggregation question exists.
+4. **Fix queries:** aggregate by module, event type, outcome, or channel.
+5. **Fix dashboard variables:** remove variables listing dynamic IDs; keep only small-value-set variables.
+6. **Redirect drill-down needs:** use trace/log search or access-controlled business screens.
+7. **Verify new data:** inspect `/actuator/metrics`, `/actuator/prometheus`, series counts, and panels after deployment.
+8. **Handle historical data:** retention and cleanup of old series depend on the backend; removing a label in code does not automatically delete stored data.
+9. **Add review gates:** require declaring expected cardinality for new metric tags and reviewing dashboard queries/variables.
 
-## 13. Ví dụ một dashboard tổng quan cho Spring Modulith
+## 13. Example Overview Dashboard for Spring Modulith
 
-Một thiết kế có thể dùng các variables giới hạn:
+A design might use bounded variables:
 
 ~~~text
 environment: dev | staging | prod
@@ -480,56 +480,56 @@ event_type: OrderPlaced | PaymentAuthorized | StockReserved
 channel: web | mobile | store
 ~~~
 
-Các panel:
+Panels:
 
-| Panel | Query/nguồn | Legend |
+| Panel | Query / Source | Legend |
 | --- | --- | --- |
-| Event publication rate | rate của counter publication | module |
-| Event type distribution | sum by (module_identifier, module_event_type) | module + event type |
-| HTTP error ratio | HTTP request metrics | route template |
-| HTTP p95 latency | HTTP timer histogram | route template |
-| Listener outcomes | Consumer metrics nếu đã instrument | module + outcome |
-| Module invocation duration | Observation timer nếu registry xuất meter tương ứng | module |
-| Trace drill-down | Exemplar/trace datasource | trace mở trong backend |
+| Event publication rate | `rate` of publication counter | `module` |
+| Event type distribution | `sum by (module_identifier, module_event_type)` | `module + event type` |
+| HTTP error ratio | HTTP request metrics | `route template` |
+| HTTP p95 latency | HTTP timer histogram | `route template` |
+| Listener outcomes | Consumer metrics if instrumented | `module + outcome` |
+| Module invocation duration | Observation timer if registry exports matching meter | `module` |
+| Trace drill-down | Exemplar / trace datasource | trace opened in backend |
 
-Bảng trên là mẫu thiết kế. Tên metric/label chính xác phải xác minh từ registry và phiên bản Spring Boot/Spring Modulith. Không giả định mọi dự án đều tự có consumer outcome metric hoặc module duration histogram; nếu cần, hãy instrument riêng bằng tag giới hạn.
+The table above is a design template. Exact metric/label names must be verified against your registry and Spring Boot/Spring Modulith version. Do not assume every project automatically includes consumer outcome metrics or module duration histograms; if needed, instrument them explicitly with bounded tags.
 
-Module graph có thể được mở ở /actuator/modulith khi endpoint và integration tương ứng được cấu hình. Dashboard có thể đặt link tới endpoint hoặc tài liệu module graph để người vận hành đối chiếu cấu trúc với các module đang xuất hiện trong metrics/traces.
+The module graph can be viewed at `/actuator/modulith` when the corresponding endpoint and integration are configured. The dashboard can link to that endpoint or module graph documentation so operators can compare static structure against modules appearing in metrics/traces.
 
-## 14. Checklist trước khi publish dashboard
+## 14. Pre-Publish Dashboard Checklist
 
-| Câu hỏi | Tiêu chí đạt |
+| Question | Passing Criterion |
 | --- | --- |
-| Panel đang trả lời câu hỏi vận hành nào? | Mỗi panel có mục tiêu rõ ràng |
-| Các label có tập giá trị giới hạn? | Có enum, allowlist hoặc giới hạn kiến trúc |
-| Có ID duy nhất trong metric tag/name? | Không có user/order/request/trace/session ID |
-| URL có được chuẩn hóa? | Dùng route template thay path động |
-| Variables có liệt kê quá nhiều giá trị? | Chỉ dùng environment/service/module/event/channel |
-| Multi-select và All có mở rộng query quá mức? | Có giới hạn và time range phù hợp |
-| Query có group-by trên high-cardinality label? | Không |
-| topk có bị hiểu nhầm là giải pháp cardinality? | Đã phân biệt giới hạn hiển thị với số series nguồn |
-| Có link drill-down? | Dùng trace/log/exemplar cho trường hợp cụ thể |
-| Có kiểm tra số series và query latency? | Đã xem xu hướng trước/sau thay đổi |
-| Có kiểm soát dữ liệu nhạy cảm? | Không lộ PII/token qua labels, logs hoặc dashboard |
-| Có kiểm tra endpoint? | Actuator/Prometheus chỉ mở cho người và mạng được phép |
+| Which operational question does each panel answer? | Every panel has a clear goal |
+| Do labels have bounded value sets? | Backed by enums, allowlists, or architectural bounds |
+| Are any unique IDs in metric tags/names? | No user/order/request/trace/session IDs |
+| Are URLs normalized? | Route templates used instead of dynamic paths |
+| Do variables list too many values? | Only `environment`/`service`/`module`/`event`/`channel` used |
+| Can multi-select and `All` over-expand queries? | Bounded with appropriate time ranges |
+| Do any queries group by high-cardinality labels? | No |
+| Is `topk` mistaken for a cardinality fix? | Display limit clearly distinguished from source series count |
+| Are drill-down links present? | Traces/logs/exemplars used for specific cases |
+| Were series counts and query latency checked? | Trends inspected before and after changes |
+| Is sensitive data controlled? | No PII/tokens leaked via labels, logs, or dashboards |
+| Were endpoints checked? | Actuator/Prometheus open only to authorized users and networks |
 
-## 15. Ghi nhớ
+## 15. Takeaway
 
-**Dashboard tốt dùng các chiều đo có cardinality thấp để tổng hợp sức khỏe hệ thống.** Trong Spring Modulith, module identifier, event type, outcome và channel là những chiều hữu ích khi tập giá trị được kiểm soát. User ID, order ID, request ID, trace ID, session ID và chuỗi động không nên trở thành metric tags hoặc dashboard variables.
+**A good dashboard uses low-cardinality dimensions to summarize system health.** In Spring Modulith, module identifier, event type, outcome, and channel are useful dimensions when their value sets are controlled. User IDs, order IDs, request IDs, trace IDs, session IDs, and dynamic strings should never become metric tags or dashboard variables.
 
-Dashboard có thể làm truy vấn nặng hơn nếu liệt kê quá nhiều giá trị hoặc group-by trên label high-cardinality, nhưng nguyên nhân gốc thường nằm ở instrumentation tạo quá nhiều series. topk chỉ giới hạn số kết quả hiển thị; nó không xóa series đã được ingest. Hãy sửa nguồn metric, giới hạn variables và tổng hợp theo module/event type.
+Dashboards can make queries heavier if they list too many values or group by high-cardinality labels, yet the root cause usually lies in instrumentation generating too many series. `topk` only caps displayed results; it does not remove ingested series. Fix the metric source, constrain variables, and aggregate by module/event type.
 
-Khi cần điều tra một request hoặc user cụ thể, chuyển từ dashboard sang trace/log search hoặc dữ liệu nghiệp vụ có phân quyền. Kết hợp event metrics, module spans, exemplars và module graph sẽ giúp vừa theo dõi được xu hướng toàn hệ thống, vừa đi sâu vào một hành trình cụ thể mà không làm metric backend phải lưu một series cho từng định danh.
+When you need to investigate a specific request or user, pivot from the dashboard to trace/log search or access-controlled business data. Combining event metrics, module spans, exemplars, and the module graph lets you track system-wide trends and zoom into a single journey without forcing the metric backend to store a series per identifier.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): event publication metrics, module observations và metadata module.
-- [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Micrometer registry, Actuator metrics và export.
-- [Micrometer — Meter Concepts](https://docs.micrometer.io/micrometer/reference/concepts/meters.html): meter ID, tags và cardinality.
-- [Micrometer — Meter Filters](https://docs.micrometer.io/micrometer/reference/concepts/meter-filters.html): ignoreTags và maximumAllowableTags.
-- [Prometheus — Data Model](https://prometheus.io/docs/concepts/data_model/): time series được xác định bằng metric name và label set.
-- [Prometheus — Querying Basics](https://prometheus.io/docs/prometheus/latest/querying/basics/): selector, aggregation và PromQL.
-- [Grafana — Prometheus template variables](https://grafana.com/docs/grafana/latest/datasources/prometheus/template-variables/): query variables và label values.
-- [Grafana — Prometheus exemplars](https://grafana.com/docs/grafana/latest/fundamentals/exemplars/): liên kết metric sample với trace.
+- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): event publication metrics, module observations, and module metadata.
+- [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Micrometer registry, Actuator metrics, and export.
+- [Micrometer — Meter Concepts](https://docs.micrometer.io/micrometer/reference/concepts/meters.html): meter ID, tags, and cardinality.
+- [Micrometer — Meter Filters](https://docs.micrometer.io/micrometer/reference/concepts/meter-filters.html): `ignoreTags` and `maximumAllowableTags`.
+- [Prometheus — Data Model](https://prometheus.io/docs/concepts/data_model/): time series identified by metric name and label set.
+- [Prometheus — Querying Basics](https://prometheus.io/docs/prometheus/latest/querying/basics/): selectors, aggregation, and PromQL.
+- [Grafana — Prometheus template variables](https://grafana.com/docs/grafana/latest/datasources/prometheus/template-variables/): query variables and label values.
+- [Grafana — Prometheus exemplars](https://grafana.com/docs/grafana/latest/fundamentals/exemplars/): linking metric samples to traces.
 
-> **Giới hạn:** Tên metric và label trong ví dụ PromQL là tên minh họa theo dạng Prometheus phổ biến; phải xác minh output thực tế của /actuator/prometheus trước khi dùng. Khả năng exemplar, variable query và endpoint Actuator phụ thuộc registry, backend và phiên bản. Bài thuộc STEP 4; đánh giá chuyên môn và refactor nội dung sẽ được thực hiện ở bước QA tiếp theo.
+> **Limitations:** Metric and label names in PromQL examples follow common Prometheus conventions for illustration; verify actual `/actuator/prometheus` output before using them. Exemplar capabilities, variable queries, and Actuator endpoints depend on the registry, backend, and version. This lesson belongs to STEP 4; technical review and content refactoring will be performed in the next QA step.

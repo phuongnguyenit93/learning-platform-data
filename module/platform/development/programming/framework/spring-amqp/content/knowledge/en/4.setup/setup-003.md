@@ -1,42 +1,42 @@
-# Cấu hình host, port, virtual host và tài khoản kết nối
+# Configuring Host, Port, Virtual Host, and Connection Credentials
 
-Trong chương **Khởi tạo** của **SPRING_AMQP**, bước đầu tiên để Spring Boot dùng được **RabbitTemplate** và **@RabbitListener** là kết nối đúng đến RabbitMQ. Các tham số **host**, **port**, **virtual host (vhost)**, **username** và **password** xác định ứng dụng kết nối tới broker nào, đi vào không gian tài nguyên nào và được phép làm gì.
+In the **Setup** chapter of **SPRING_AMQP**, the first step for Spring Boot to use **RabbitTemplate** and **@RabbitListener** is establishing a proper connection to RabbitMQ. The **host**, **port**, **virtual host (vhost)**, **username**, and **password** parameters determine which broker the application connects to, which resource space it enters, and what actions it is allowed to perform.
 
-Bài này thực hành cấu hình một kết nối hoạt động từ đầu đến cuối: chạy RabbitMQ, khai báo thuộc tính kết nối trong Spring Boot, gửi message bằng RabbitTemplate, nhận bằng @RabbitListener và xử lý các lỗi kết nối thường gặp. Đây là nền tảng để học tiếp exchange, queue, binding, xác nhận giao nhận, retry, dead-letter, giao dịch và giám sát xử lý bất đồng bộ.
+This lesson walks through configuring a working end-to-end connection: running RabbitMQ, declaring connection properties in Spring Boot, sending messages with RabbitTemplate, receiving them with @RabbitListener, and troubleshooting common connection errors. This lays the groundwork for learning exchanges, queues, bindings, delivery confirmations, retries, dead-lettering, transactions, and monitoring asynchronous processing.
 
-## 1. Năm thông tin quan trọng của kết nối
+## 1. The Five Key Connection Parameters
 
 ~~~mermaid
 flowchart LR
     A["Spring Boot<br/>RabbitTemplate / @RabbitListener"] -->|"AMQP / TCP"| C["ConnectionFactory<br/>host + port + credentials + vhost"]
-    C --> B["RabbitMQ broker<br/>cổng 5672 (AMQP)"]
+    C --> B["RabbitMQ broker<br/>port 5672 (AMQP)"]
     B --> V["Virtual host: app_dev"]
     V --> E["Exchange"]
     E --> Q["Queue"]
-    M["Browser quản trị"] -.->|"HTTP: cổng 15672"| B
+    M["Admin browser"] -.->|"HTTP: port 15672"| B
 ~~~
 
-| Thuộc tính | Ý nghĩa | Ví dụ môi trường local |
+| Property | Meaning | Local environment example |
 |---|---|---|
-| **host** | Tên DNS hoặc địa chỉ IP của máy/container chạy RabbitMQ | **localhost** |
-| **port** | Cổng nhận kết nối giao thức AMQP | **5672** |
-| **virtual-host** | Không gian logic chứa exchange, queue, binding và quyền truy cập | **app_dev** |
-| **username** | Tài khoản RabbitMQ dùng để xác thực ứng dụng | **learn_amqp** |
-| **password** | Mật khẩu của tài khoản RabbitMQ | Cung cấp qua biến môi trường |
+| **host** | DNS name or IP address of the machine/container running RabbitMQ | **localhost** |
+| **port** | Port accepting AMQP protocol connections | **5672** |
+| **virtual-host** | Logical namespace containing exchanges, queues, bindings, and access permissions | **app_dev** |
+| **username** | RabbitMQ account used to authenticate the application | **learn_amqp** |
+| **password** | Password for the RabbitMQ account | Provided via environment variable |
 
-Đừng nhầm hai cổng phổ biến:
+Do not confuse the two common ports:
 
-- **5672**: AMQP qua TCP, là cổng ứng dụng Spring AMQP thường sử dụng.
-- **15672**: HTTP của RabbitMQ Management UI, dùng mở trình duyệt quản trị khi plugin Management hoạt động.
-- **5671**: cổng AMQPS thường dùng khi broker cấu hình AMQP qua TLS. Cổng này chỉ hoạt động nếu listener TLS đã được thiết lập.
+- **5672**: AMQP over TCP, the port Spring AMQP applications typically use.
+- **15672**: HTTP for the RabbitMQ Management UI, used when opening the admin interface in a browser while the Management plugin is active.
+- **5671**: AMQPS port typically used when the broker is configured for AMQP over TLS. This port only works if a TLS listener has been configured.
 
-**Virtual host không phải hostname.** Một broker có thể có nhiều vhost độc lập, chẳng hạn **app_dev** và **app_prod**. Queue **orders.q** trong **app_dev** là tài nguyên khác queue có cùng tên trong **app_prod**. Ứng dụng không thể tự động truy cập queue của vhost khác qua cùng một kết nối.
+**A virtual host is not a hostname.** A single broker can have multiple independent vhosts, such as **app_dev** and **app_prod**. A queue **orders.q** in **app_dev** is a different resource from a queue with the same name in **app_prod**. An application cannot automatically access queues in another vhost over the same connection.
 
-RabbitMQ có vhost mặc định là **/**. Muốn sử dụng vhost này, cấu hình **virtual-host: "/"**; không tự suy luận vhost từ tên máy hoặc thư mục của dự án.
+RabbitMQ has a default vhost of **/**. To use it, configure **virtual-host: "/"**; do not infer the vhost from the machine name or project directory.
 
-## 2. Chuẩn bị RabbitMQ cho môi trường phát triển
+## 2. Preparing RabbitMQ for the Development Environment
 
-Có thể dùng một broker RabbitMQ đang tồn tại hoặc chạy broker local bằng Docker Compose. Ví dụ sau tạo tài khoản **learn_amqp**, mật khẩu thử nghiệm **dev_only_123**, và vhost **app_dev**.
+You can use an existing RabbitMQ broker or run a local broker with Docker Compose. The following example creates the account **learn_amqp**, test password **dev_only_123**, and vhost **app_dev**.
 
 ~~~yaml
 # compose.yaml
@@ -58,33 +58,33 @@ volumes:
   rabbitmq_data:
 ~~~
 
-Chạy broker trong thư mục chứa file Compose:
+Start the broker in the directory containing the Compose file:
 
 ~~~bash
 docker compose up -d
 docker compose ps
 ~~~
 
-Mở **http://localhost:15672** và đăng nhập bằng **learn_amqp / dev_only_123**. Trong trang quản trị, kiểm tra vhost **app_dev** đã có và người dùng **learn_amqp** có quyền với vhost đó.
+Open **http://localhost:15672** and log in with **learn_amqp / dev_only_123**. In the management UI, verify that the **app_dev** vhost exists and that the **learn_amqp** user has permissions on that vhost.
 
-Các giá trị mật khẩu viết trực tiếp ở đây **chỉ dành cho bài thực hành local**. Với môi trường dùng chung hoặc production, dùng secret manager hoặc cơ chế inject secret của nền tảng triển khai; tránh commit mật khẩu thật lên Git.
+Hardcoded password values shown here are **only for local practice**. For shared or production environments, use a secret manager or your deployment platform's secret injection mechanism; avoid committing real passwords to Git.
 
-**Lưu ý về volume:** biến **RABBITMQ_DEFAULT_USER**, **RABBITMQ_DEFAULT_PASS** và **RABBITMQ_DEFAULT_VHOST** dùng để thiết lập mặc định khi database của RabbitMQ được khởi tạo. Nếu volume đã chứa dữ liệu từ lần chạy trước, thay các biến này không nhất thiết cập nhật user/vhost đã tồn tại. Khi đó hãy kiểm tra hoặc điều chỉnh trực tiếp bằng công cụ quản trị, không tự ý xóa volume có dữ liệu.
+**Note on volumes:** the **RABBITMQ_DEFAULT_USER**, **RABBITMQ_DEFAULT_PASS**, and **RABBITMQ_DEFAULT_VHOST** variables set defaults when RabbitMQ's database is first initialized. If the volume already contains data from a previous run, changing these variables will not necessarily update existing users/vhosts. In that case, inspect or adjust them directly using administrative tools rather than deleting a volume that holds data.
 
-### 2.1. Host thay đổi theo nơi chạy ứng dụng
+### 2.1. Host changes depending on where the application runs
 
-| Spring Boot chạy ở đâu? | Host thường sử dụng | Vì sao? |
+| Where does Spring Boot run? | Typical host to use | Why? |
 |---|---|---|
-| Trên máy tính cá nhân, RabbitMQ publish cổng 5672 ra máy | **localhost** | Port mapping của Docker chuyển kết nối đến broker |
-| Trong một container thuộc cùng Docker Compose network với RabbitMQ | **rabbitmq** | DNS của Compose nhận diện service theo tên |
-| Trên máy chủ khác | DNS/IP của broker được phép truy cập | **localhost** sẽ trỏ về chính máy chạy ứng dụng |
-| Trong Kubernetes | DNS của Service RabbitMQ | Ứng dụng truy cập qua Service trong cluster |
+| On your personal machine, with RabbitMQ publishing port 5672 to the host | **localhost** | Docker port mapping forwards the connection to the broker |
+| Inside a container on the same Docker Compose network as RabbitMQ | **rabbitmq** | Compose DNS resolves the service by name |
+| On another server | Accessible DNS/IP of the broker | **localhost** would point to the machine running the app itself |
+| Inside Kubernetes | DNS of the RabbitMQ Service | The application accesses it via the in-cluster Service |
 
-Nếu **Spring Boot nằm trong container**, **localhost** là container Spring Boot, không phải container RabbitMQ. Đây là một trong những nguyên nhân phổ biến dẫn đến lỗi **Connection refused** dù RabbitMQ đang chạy.
+If **Spring Boot runs inside a container**, **localhost** refers to the Spring Boot container, not the RabbitMQ container. This is one of the most common causes of **Connection refused** errors even while RabbitMQ is running.
 
-## 3. Thêm Spring AMQP vào Spring Boot
+## 3. Adding Spring AMQP to Spring Boot
 
-Với dự án Maven sử dụng Spring Boot, thêm starter:
+For a Maven project using Spring Boot, add the starter:
 
 ~~~xml
 <dependency>
@@ -93,20 +93,20 @@ Với dự án Maven sử dụng Spring Boot, thêm starter:
 </dependency>
 ~~~
 
-Starter cung cấp tích hợp RabbitMQ, RabbitTemplate, container cho listener và cấu hình kết nối. Khi có starter và các thuộc tính phù hợp, Spring Boot tự cấu hình **ConnectionFactory**, **RabbitTemplate** và các thành phần listener thông dụng.
+The starter provides RabbitMQ integration, RabbitTemplate, listener containers, and connection configuration. When the starter and appropriate properties are present, Spring Boot auto-configures **ConnectionFactory**, **RabbitTemplate**, and standard listener components.
 
-Ở cấp độ triển khai:
+At the implementation level:
 
-- **ConnectionFactory** quản lý cách tạo và tái sử dụng kết nối/channel tới RabbitMQ.
-- **RabbitTemplate** dùng ConnectionFactory để gửi message hoặc thực hiện một số thao tác AMQP.
-- **@RabbitListener** nhận message thông qua listener container, cũng dùng kết nối đến broker.
-- **Exchange, queue, binding** được khai báo bên trong **vhost** mà kết nối đã chọn. Có cấu hình đúng host và tài khoản nhưng sai vhost thì ứng dụng vẫn có thể không tìm thấy queue mong đợi.
+- **ConnectionFactory** manages creating and reusing connections/channels to RabbitMQ.
+- **RabbitTemplate** uses ConnectionFactory to send messages or perform certain AMQP operations.
+- **@RabbitListener** receives messages through a listener container, which also uses a connection to the broker.
+- **Exchanges, queues, and bindings** are declared inside the **vhost** selected by the connection. Even with the right host and credentials, using the wrong vhost can still prevent the application from finding the expected queues.
 
-Thông thường chỉ cần cấu hình thuộc tính **spring.rabbitmq**. Không cần tự viết một **ConnectionFactory** khác nếu không có yêu cầu đặc biệt.
+Normally, you only need to configure **spring.rabbitmq** properties. There is no need to write a custom **ConnectionFactory** unless you have special requirements.
 
-## 4. Cấu hình application.yml
+## 4. Configuring application.yml
 
-Ví dụ file **src/main/resources/application.yml**:
+Example **src/main/resources/application.yml** file:
 
 ~~~yaml
 spring:
@@ -120,9 +120,9 @@ spring:
     requested-heartbeat: 30s
 ~~~
 
-Spring Boot phân giải cú pháp **${ENV_NAME:default}** theo thứ tự: đọc giá trị từ môi trường nếu có, nếu không thì dùng **default**. Riêng **${RABBITMQ_PASSWORD}** không có giá trị mặc định, vì vậy cần cấp mật khẩu từ môi trường hoặc nguồn cấu hình tương đương.
+Spring Boot resolves the **${ENV_NAME:default}** syntax in order: reading the value from the environment if present, otherwise falling back to **default**. In particular, **${RABBITMQ_PASSWORD}** has no default value, so you must supply the password from the environment or an equivalent configuration source.
 
-Ví dụ trên phù hợp với broker Docker Compose ở mục 2. Với ứng dụng chạy trên máy cá nhân, những biến bắt buộc chỉ cần:
+The example above matches the Docker Compose broker in section 2. For an application running on your local machine, the only required environment variable setup is:
 
 **Linux/macOS (terminal shell):**
 
@@ -136,27 +136,27 @@ export RABBITMQ_PASSWORD='dev_only_123'
 $env:RABBITMQ_PASSWORD = 'dev_only_123'
 ~~~
 
-Sau khi đặt biến môi trường, chạy ứng dụng Spring Boot từ cùng môi trường shell hoặc cấu hình biến trong phần Run/Debug của IDE. Nếu RabbitMQ và ứng dụng nằm trong cùng Docker Compose network, đặt thêm **RABBITMQ_HOST=rabbitmq**.
+After setting the environment variable, run the Spring Boot application from the same shell environment or configure the variable in your IDE's Run/Debug settings. If RabbitMQ and the application are on the same Docker Compose network, also set **RABBITMQ_HOST=rabbitmq**.
 
-### 4.1. Ý nghĩa các thuộc tính Spring Boot
+### 4.1. Meaning of Spring Boot properties
 
-| Property | Giá trị minh họa | Vai trò |
+| Property | Illustrative value | Role |
 |---|---|---|
-| **spring.rabbitmq.host** | **localhost** | Địa chỉ của broker |
-| **spring.rabbitmq.port** | **5672** | Cổng kết nối AMQP |
-| **spring.rabbitmq.virtual-host** | **app_dev** | Chọn không gian exchange/queue/binding |
-| **spring.rabbitmq.username** | **learn_amqp** | Danh tính ứng dụng |
-| **spring.rabbitmq.password** | Biến môi trường | Xác thực danh tính |
-| **spring.rabbitmq.connection-timeout** | **10s** | Giới hạn thời gian chờ mở kết nối |
-| **spring.rabbitmq.requested-heartbeat** | **30s** | Đề xuất chu kỳ heartbeat AMQP để phát hiện kết nối bị gián đoạn |
+| **spring.rabbitmq.host** | **localhost** | Broker address |
+| **spring.rabbitmq.port** | **5672** | AMQP connection port |
+| **spring.rabbitmq.virtual-host** | **app_dev** | Selects the exchange/queue/binding namespace |
+| **spring.rabbitmq.username** | **learn_amqp** | Application identity |
+| **spring.rabbitmq.password** | Environment variable | Authenticates identity |
+| **spring.rabbitmq.connection-timeout** | **10s** | Timeout limit when opening a connection |
+| **spring.rabbitmq.requested-heartbeat** | **30s** | Proposed AMQP heartbeat interval to detect interrupted connections |
 
-Tham số **requested-heartbeat** giúp các bên phát hiện một số sự cố mất kết nối; nó **không** thay thế ACK, publisher confirm hoặc cơ chế xử lý lại message.
+The **requested-heartbeat** parameter helps both sides detect certain connection drops; it does **not** replace ACKs, publisher confirms, or message retry mechanisms.
 
-Ngoài cú pháp YAML, có thể dùng biến môi trường Spring Boot trực tiếp, chẳng hạn **SPRING_RABBITMQ_HOST**, **SPRING_RABBITMQ_PORT**, **SPRING_RABBITMQ_VIRTUAL_HOST**, **SPRING_RABBITMQ_USERNAME**, **SPRING_RABBITMQ_PASSWORD**. Cần thống nhất một nguồn cấu hình để tránh nhầm giá trị đang có hiệu lực.
+Beyond YAML syntax, you can use Spring Boot environment variables directly, such as **SPRING_RABBITMQ_HOST**, **SPRING_RABBITMQ_PORT**, **SPRING_RABBITMQ_VIRTUAL_HOST**, **SPRING_RABBITMQ_USERNAME**, and **SPRING_RABBITMQ_PASSWORD**. Stick to one consistent configuration source to avoid confusion over which value takes effect.
 
-### 4.2. Cấu hình nhiều địa chỉ broker
+### 4.2. Configuring multiple broker addresses
 
-Nếu cần khai báo nhiều endpoint RabbitMQ, Spring Boot hỗ trợ thuộc tính **spring.rabbitmq.addresses**:
+If you need to declare multiple RabbitMQ endpoints, Spring Boot supports the **spring.rabbitmq.addresses** property:
 
 ~~~yaml
 spring:
@@ -167,28 +167,28 @@ spring:
     password: ${RABBITMQ_PASSWORD}
 ~~~
 
-Khi dùng **addresses**, danh sách này được ưu tiên thay cho một cặp **host/port** đơn lẻ. Các địa chỉ phải thực sự trỏ đến những node/endpoint RabbitMQ phù hợp; việc cung cấp nhiều địa chỉ **không tự động tạo một cluster** hay bảo đảm message được sao chép giữa các node.
+When **addresses** is used, this list takes precedence over a single **host/port** pair. The addresses must point to actual compatible RabbitMQ nodes/endpoints; supplying multiple addresses **does not automatically create a cluster** or guarantee message replication across nodes.
 
-Nếu sử dụng URI AMQP để khai báo kết nối, các ký tự đặc biệt trong username, password và vhost phải được mã hóa đúng theo cú pháp URI. Với cấu hình cơ bản, các property riêng lẻ thường dễ kiểm tra hơn.
+If you use an AMQP URI to declare the connection, special characters in username, password, and vhost must be properly URI-encoded. For basic setups, individual properties are usually easier to inspect.
 
-## 5. Virtual host và quyền của tài khoản
+## 5. Virtual Host and Account Permissions
 
-Một người dùng có thể đăng nhập thành công vào RabbitMQ nhưng vẫn **không được phép truy cập vhost**. RabbitMQ tách xác thực (authentication) khỏi phân quyền (authorization).
+A user may log in to RabbitMQ successfully and still **not be permitted to access a vhost**. RabbitMQ separates authentication from authorization.
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng yêu cầu kết nối"] --> B{"Host:port có kết nối được?"}
-    B -->|"Không"| C["Kiểm tra DNS, mạng, listener và firewall"]
-    B -->|"Có"| D{"Username/password hợp lệ?"}
-    D -->|"Không"| E["Lỗi xác thực"]
-    D -->|"Có"| F{"Vhost tồn tại và user có quyền?"}
-    F -->|"Không"| G["Lỗi truy cập vhost"]
-    F -->|"Có"| H["Có thể dùng exchange/queue theo quyền cụ thể"]
+    A["Application requests connection"] --> B{"Is host:port reachable?"}
+    B -->|"No"| C["Check DNS, network, listener, and firewall"]
+    B -->|"Yes"| D{"Valid username/password?"}
+    D -->|"No"| E["Authentication error"]
+    D -->|"Yes"| F{"Does vhost exist and user has permission?"}
+    F -->|"No"| G["Vhost access error"]
+    F -->|"Yes"| H["Can use exchanges/queues per specific permissions"]
 ~~~
 
-Với các user và vhost do Docker Compose ở mục 2 khởi tạo, người dùng thử nghiệm có thể truy cập vhost **app_dev**. Khi tạo tài khoản thủ công trên broker khác, quản trị viên phải cấp quyền riêng.
+With the user and vhost initialized by Docker Compose in section 2, the test user can access the **app_dev** vhost. When creating accounts manually on another broker, an administrator must grant permissions explicitly.
 
-Ví dụ lệnh chạy bằng **rabbitmqctl** trong môi trường quản trị của RabbitMQ:
+Example commands run with **rabbitmqctl** in RabbitMQ's management environment:
 
 ~~~bash
 rabbitmqctl add_vhost app_dev
@@ -196,24 +196,24 @@ rabbitmqctl add_user app_worker 'replace-with-a-secret'
 rabbitmqctl set_permissions -p app_dev app_worker '.*' '.*' '.*'
 ~~~
 
-Ba biểu thức cuối của **set_permissions** tương ứng quyền **configure**, **write** và **read**. Mẫu regex `.*` khớp với mọi tên tài nguyên phù hợp trong vhost và **chỉ phù hợp để minh họa hoặc thực hành**. Trong production cần thu hẹp quyền theo exchange/queue và vai trò cụ thể của service.
+The last three expressions of **set_permissions** correspond to **configure**, **write**, and **read** permissions. The regex pattern `.*` matches all resource names in the vhost and is **only suitable for illustration or practice**. In production, restrict permissions by exchange/queue and the service's specific role.
 
-Nếu vhost **app_dev** hoặc user **app_worker** đã có, các lệnh **add_vhost/add_user** tương ứng có thể báo tồn tại. Không chạy lại các lệnh tạo mà không kiểm tra trạng thái broker.
+If the **app_dev** vhost or **app_worker** user already exists, the corresponding **add_vhost/add_user** commands may report that they already exist. Do not re-run creation commands without checking broker state.
 
-Một số nguyên tắc tổ chức:
+Some organizational principles:
 
-- Mỗi môi trường hoặc nhóm ứng dụng có thể dùng vhost riêng để giảm nhầm lẫn tài nguyên.
-- Dùng tài khoản ứng dụng riêng, chỉ cấp quyền ở những vhost và tài nguyên cần thiết.
-- Tài khoản chỉ publish vào exchange không nhất thiết phải có cùng quyền như listener đọc queue.
-- Vhost là ranh giới quản lý tài nguyên và phân quyền; nó **không phải** một broker vật lý khác hay một cơ chế cô lập hiệu năng tuyệt đối.
+- Each environment or application group can use its own vhost to reduce resource mix-ups.
+- Use dedicated application accounts, granting permissions only on the required vhosts and resources.
+- An account that only publishes to an exchange does not necessarily need the same permissions as a listener reading from a queue.
+- A vhost is a resource-management and authorization boundary; it is **not** a separate physical broker or an absolute performance-isolation mechanism.
 
-**Tài khoản guest:** RabbitMQ thường tạo tài khoản **guest/guest** ban đầu và mặc định hạn chế tài khoản này với kết nối loopback. Vì vậy, ứng dụng từ máy/container khác có thể bị từ chối dù mật khẩu đúng. Nên tạo user riêng như **learn_amqp** thay vì nới lỏng quyền truy cập của guest.
+**The guest account:** RabbitMQ usually creates an initial **guest/guest** account and restricts it by default to loopback connections. As a result, applications from another machine or container may be rejected even with the right password. Create a dedicated user such as **learn_amqp** instead of relaxing guest access restrictions.
 
-## 6. Kiểm chứng bằng RabbitTemplate và @RabbitListener
+## 6. Verifying with RabbitTemplate and @RabbitListener
 
-Việc ứng dụng khởi động được **chưa đủ chứng minh** toàn bộ cấu hình đã hoạt động. Tùy thời điểm mở kết nối, lỗi mạng hoặc phân quyền có thể chỉ xuất hiện khi producer, listener hoặc bước khai báo queue thực sự kết nối tới broker. Hãy thử một vòng gửi và nhận message.
+An application starting up successfully is **not enough to prove** the entire configuration works. Depending on when connections are opened, network or authorization errors may only surface when a producer, listener, or queue declaration actually connects to the broker. Run a full round-trip send and receive test.
 
-### 6.1. Khai báo một queue dùng để kiểm tra
+### 6.1. Declare a queue for verification
 
 ~~~java
 import org.springframework.amqp.core.Queue;
@@ -234,9 +234,9 @@ public class RabbitSetupConfig {
 }
 ~~~
 
-Ở cấu hình Spring Boot thông dụng, **RabbitAdmin** của Spring AMQP có thể tự khai báo queue bean này trên broker khi có kết nối. Queue được tạo **bên trong vhost app_dev**, vì ConnectionFactory đã chọn vhost đó. Queue durable sẽ tồn tại sau khi RabbitMQ khởi động lại, nhưng độ bền message còn phụ thuộc loại message và chiến lược bảo đảm giao nhận.
+In a standard Spring Boot setup, Spring AMQP's **RabbitAdmin** can automatically declare this queue bean on the broker once connected. The queue is created **inside the app_dev vhost**, because ConnectionFactory selected that vhost. A durable queue survives a RabbitMQ restart, though message durability also depends on message type and delivery guarantee strategies.
 
-### 6.2. Gửi một message khi ứng dụng sẵn sàng
+### 6.2. Send a message when the application is ready
 
 ~~~java
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -257,11 +257,11 @@ public class SetupProbePublisher {
 }
 ~~~
 
-Đối số đầu tiên là **""** (tên rỗng của default exchange), đối số thứ hai là **routing key** trùng tên queue. Trong RabbitMQ, default exchange định tuyến message tới queue bằng tên queue khi queue đó tồn tại.
+The first argument is **""** (the empty name of the default exchange), and the second argument is the **routing key** matching the queue name. In RabbitMQ, the default exchange routes messages to a queue by queue name when that queue exists.
 
-Cách này dùng để thử cấu hình kết nối tối thiểu. Ở bài về exchange và binding, bạn có thể thay default exchange bằng direct/topic exchange tự khai báo.
+This approach is used to verify minimal connection configuration. In the exchanges and bindings lesson, you can replace the default exchange with self-declared direct/topic exchanges.
 
-### 6.3. Nhận message qua @RabbitListener
+### 6.3. Receive the message via @RabbitListener
 
 ~~~java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -276,32 +276,32 @@ public class SetupProbeListener {
 }
 ~~~
 
-Khởi chạy ứng dụng có ba lớp này và cấu hình ở mục 4. Nếu kết nối, vhost và quyền đều đúng, listener sẽ ghi nội dung tương tự:
+Start the application containing these three classes and the configuration from section 4. If the connection, vhost, and permissions are all correct, the listener will log output similar to:
 
 ~~~text
 RabbitMQ received: hello-from-spring-amqp
 ~~~
 
-Listener mặc định của Spring Boot thường được cấu hình theo cơ chế container tự ACK sau khi xử lý thành công (**AcknowledgeMode.AUTO**); đó không phải chế độ broker tự ACK ngay khi giao. Bài kiểm tra này chỉ xác minh luồng kết nối cơ bản, chưa kiểm thử manual ACK, retry hay xử lý mất kết nối.
+Spring Boot's default listener is typically configured so the container automatically ACKs after successful processing (**AcknowledgeMode.AUTO**); this is not broker-side auto-ACK upon delivery. This test only verifies the basic connection flow and does not test manual ACK, retries, or connection loss handling.
 
-Trong RabbitMQ Management UI, chọn đúng **vhost app_dev**, tìm queue **setup.connection.check.q** và quan sát consumer cùng các chỉ số **Ready/Unacked**. Với ví dụ đơn giản, message có thể được tiêu thụ rất nhanh nên không thấy tồn đọng.
+In the RabbitMQ Management UI, select the **app_dev** vhost, locate the **setup.connection.check.q** queue, and observe the consumer along with the **Ready/Unacked** metrics. With a simple example, the message may be consumed very quickly so no backlog is visible.
 
-**Nếu publish thất bại nhưng RabbitMQ đang chạy:** kiểm tra Spring Boot có dùng đúng username, password và vhost hay không. **Nếu publish thành công mà listener không nhận:** kiểm tra queue trong đúng vhost, listener container, quyền read và log lỗi của ứng dụng.
+**If publishing fails while RabbitMQ is running:** check whether Spring Boot is using the right username, password, and vhost. **If publishing succeeds but the listener does not receive anything:** check the queue in the right vhost, the listener container, read permissions, and application error logs.
 
-## 7. Các lỗi thường gặp và cách xác định nguyên nhân
+## 7. Common Errors and How to Identify Causes
 
-| Triệu chứng / lỗi | Khả năng thường gặp | Cách kiểm tra |
+| Symptom / error | Likely possibilities | How to check |
 |---|---|---|
-| **Connection refused** | Sai host/port; broker chưa lắng nghe; port chưa publish | Kiểm tra container, cổng 5672, firewall và địa chỉ đang dùng |
-| **UnknownHostException** | Tên host không phân giải được | Dùng DNS phù hợp môi trường; trong Compose dùng tên service **rabbitmq** |
-| **ACCESS_REFUSED - Login was refused** | Sai username/password, user bị hạn chế hoặc không tồn tại | Kiểm tra user, secret và hạn chế của **guest** |
-| **access to vhost ... refused** | Vhost không tồn tại hoặc user thiếu quyền | Kiểm tra đúng tên vhost và quyền của user trên vhost |
-| **NOT_FOUND - no queue** | Queue chưa được khai báo hoặc đang tìm trong vhost khác | Kiểm tra tên queue, quá trình declare và vhost hiện tại |
-| **access to queue/exchange refused** | User không đủ quyền read/write/configure | Kiểm tra permission pattern theo đúng tài nguyên |
-| **SSLHandshakeException** | TLS không khớp, chứng chỉ/trust không hợp lệ | Kiểm tra cổng TLS, bật TLS đúng phía client và xác minh chứng chỉ |
-| Mở **localhost:5672** trên trình duyệt không thấy UI | Dùng cổng AMQP thay vì HTTP Management | Mở **http://localhost:15672** |
+| **Connection refused** | Wrong host/port; broker not listening; port not published | Check container, port 5672, firewall, and address in use |
+| **UnknownHostException** | Hostname cannot be resolved | Use DNS appropriate for the environment; in Compose use service name **rabbitmq** |
+| **ACCESS_REFUSED - Login was refused** | Wrong username/password, restricted user, or user does not exist | Check user, secret, and restrictions on **guest** |
+| **access to vhost ... refused** | Vhost does not exist or user lacks permissions | Verify exact vhost name and user permissions on that vhost |
+| **NOT_FOUND - no queue** | Queue has not been declared or is being looked up in a different vhost | Check queue name, declaration process, and current vhost |
+| **access to queue/exchange refused** | User lacks read/write/configure permissions | Check permission patterns against the exact resource |
+| **SSLHandshakeException** | TLS mismatch, invalid certificate/trust | Check TLS port, enable TLS properly on the client, and verify certificates |
+| Opening **localhost:5672** in a browser shows no UI | Using AMQP port instead of HTTP Management port | Open **http://localhost:15672** |
 
-Khi dùng Docker Compose ở mục 2, các lệnh hỗ trợ kiểm tra là:
+When using Docker Compose from section 2, helpful inspection commands include:
 
 ~~~bash
 docker compose ps
@@ -311,19 +311,19 @@ docker compose exec rabbitmq rabbitmqctl list_vhosts
 docker compose exec rabbitmq rabbitmqctl list_permissions -p app_dev
 ~~~
 
-**Không in hoặc gửi log chứa mật khẩu thật** vào công cụ chia sẻ công khai. Nếu broker được cung cấp bởi dịch vụ managed, thực hiện các bước kiểm tra tương đương bằng console hoặc API của dịch vụ đó.
+**Do not print or share logs containing real passwords** in public channels. If the broker is provided by a managed service, perform equivalent checks via that service's console or API.
 
-### 7.1. Kết nối thành công nhưng vẫn không gửi/nhận được
+### 7.1. Connection succeeds but sending/receiving still fails
 
-Đừng kết luận chỉ từ việc đăng nhập được Management UI. Đó là kết nối HTTP, còn Spring AMQP dùng một kết nối AMQP khác. Cả hai có thể cùng được xác thực bởi RabbitMQ nhưng đi qua cổng, đường mạng và quyền thao tác khác nhau.
+Do not draw conclusions solely from being able to log into the Management UI. That is an HTTP connection, whereas Spring AMQP uses a separate AMQP connection. Both may authenticate against RabbitMQ, yet go through different ports, network paths, and operation permissions.
 
-Ngoài ra, kết nối mở thành công không chứng minh message đã được route đến queue hoặc đã xử lý xong. Các bước sau còn cần **routing key/binding**, **publisher confirm/return**, **consumer acknowledgment**, retry, DLQ và cơ chế xử lý trùng tùy mục tiêu độ tin cậy của hệ thống.
+Moreover, opening a connection successfully does not prove messages were routed to a queue or processed completely. Later steps also require **routing keys/bindings**, **publisher confirms/returns**, **consumer acknowledgements**, retries, DLQs, and deduplication depending on the system's reliability targets.
 
-## 8. Kết nối bảo mật và vận hành thực tế
+## 8. Secure Connections and Real-World Operations
 
-### 8.1. Kết nối qua TLS
+### 8.1. Connecting over TLS
 
-Khi RabbitMQ được cấu hình AMQPS, có thể bật TLS trên client và sử dụng đúng cổng mà broker cung cấp; cổng phổ biến là **5671**:
+When RabbitMQ is configured for AMQPS, you can enable TLS on the client and use the port exposed by the broker; the standard port is **5671**:
 
 ~~~yaml
 spring:
@@ -337,45 +337,45 @@ spring:
       enabled: true
 ~~~
 
-Ví dụ này giả định RabbitMQ đã có **TLS listener**, chứng chỉ máy chủ hợp lệ và ứng dụng tin cậy chuỗi chứng chỉ đó. Các môi trường dùng CA nội bộ hoặc mutual TLS cần cấu hình trust/certificate tương ứng. Không nên vô hiệu hóa xác thực chứng chỉ hoặc hostname để “sửa nhanh” lỗi kết nối.
+This example assumes RabbitMQ already has a **TLS listener**, a valid server certificate, and that the application trusts that certificate chain. Environments using internal CAs or mutual TLS must configure the corresponding truststore/certificates. Do not disable certificate or hostname verification as a "quick fix" for connection errors.
 
-### 8.2. Phân biệt kết nối lại và retry message
+### 8.2. Distinguishing reconnection from message retry
 
-- **Connection recovery:** ứng dụng và thư viện có thể thử kết nối lại khi broker/network gián đoạn; thông số host/port/TLS phải đúng trước khi cơ chế này có hiệu quả.
-- **Publisher confirm:** dùng để biết broker đã xác nhận một publish theo cơ chế được cấu hình; không đồng nghĩa consumer đã xử lý xong.
-- **Consumer ACK:** cho broker biết delivery đã được xử lý theo chính sách của listener.
-- **Message retry và DLQ:** xử lý lỗi khi logic tiêu thụ message thất bại; cần giới hạn số lần thử và tránh vòng lặp lỗi vô hạn.
-- **Idempotency:** cần thiết vì delivery chưa ACK có thể được giao lại sau một sự cố kết nối.
+- **Connection recovery:** the application and library can attempt to reconnect when the broker/network is interrupted; host/port/TLS settings must be valid for this mechanism to work.
+- **Publisher confirm:** tells you whether the broker confirmed a publish under the configured mechanism; does not mean a consumer has finished processing it.
+- **Consumer ACK:** informs the broker that a delivery has been processed according to the listener's policy.
+- **Message retry and DLQ:** handles failures when message-consumption logic fails; attempt counts must be bounded to avoid infinite failure loops.
+- **Idempotency:** necessary because un-ACKed deliveries may be redelivered after a connection failure.
 
-Việc cài host, port, vhost và tài khoản chính xác là **điều kiện cần**, chưa phải đầy đủ để đạt xử lý bất đồng bộ đáng tin cậy.
+Setting host, port, vhost, and credentials accurately is a **necessary condition**, not yet sufficient for reliable asynchronous processing.
 
-### 8.3. Quản lý cấu hình theo môi trường
+### 8.3. Managing configuration per environment
 
-Một cách triển khai thường dùng:
+A common deployment layout:
 
-| Môi trường | Host | Virtual host | Tài khoản |
+| Environment | Host | Virtual host | Account |
 |---|---|---|---|
-| Local | **localhost** hoặc **rabbitmq** | **app_dev** | User riêng dùng cho học tập |
-| Staging | DNS broker staging | **app_staging** | User của ứng dụng staging |
-| Production | DNS/service broker production | **app_prod** | User riêng, secret được quản lý tập trung |
+| Local | **localhost** or **rabbitmq** | **app_dev** | Dedicated user for learning/dev |
+| Staging | Staging broker DNS | **app_staging** | Staging application user |
+| Production | Production broker DNS/service | **app_prod** | Dedicated user, centrally managed secret |
 
-Tránh hardcode thông tin production trong mã nguồn. Có thể dùng profile Spring Boot, biến môi trường hoặc secret manager; khi đổi môi trường cần kiểm tra cả **host, port, vhost, username, password**, giao thức TLS và permission trên broker.
+Avoid hardcoding production details in source code. You can use Spring Boot profiles, environment variables, or a secret manager; when switching environments, verify **host, port, vhost, username, password**, TLS protocol, and broker permissions.
 
-## 9. Bài tập tự thực hành
+## 9. Hands-On Practice Exercises
 
-1. Chạy RabbitMQ với **app_dev** như mục 2, khởi động Spring Boot trên máy và xác nhận listener nhận **hello-from-spring-amqp**.
-2. Đổi **RABBITMQ_VHOST** sang một vhost chưa tồn tại. Ghi lại thông báo lỗi và giải thích vì sao broker vẫn chạy mà ứng dụng không vào được queue.
-3. Khôi phục vhost rồi cố ý đặt sai **RABBITMQ_PASSWORD**. So sánh lỗi xác thực với lỗi mạng khi đổi **port** sang một cổng không lắng nghe.
-4. Đưa ứng dụng vào cùng Compose network với RabbitMQ, đổi **RABBITMQ_HOST** từ **localhost** sang **rabbitmq**. Giải thích DNS của Compose.
-5. Tạo vhost mới và tài khoản riêng, chỉ cấp quyền cần thiết; thử thao tác publish và consume để thấy ranh giới permission.
-6. Trong Management UI, tìm queue ở hai vhost khác nhau (nếu đã tạo) và giải thích vì sao cùng tên queue không có nghĩa là cùng dữ liệu.
+1. Run RabbitMQ with **app_dev** as in section 2, start Spring Boot locally, and verify the listener receives **hello-from-spring-amqp**.
+2. Change **RABBITMQ_VHOST** to a non-existent vhost. Record the error message and explain why the broker is still running yet the application cannot reach any queue.
+3. Restore the vhost and intentionally set an incorrect **RABBITMQ_PASSWORD**. Compare the authentication error with the network error produced when changing **port** to a port where nothing is listening.
+4. Put the application on the same Compose network as RabbitMQ and change **RABBITMQ_HOST** from **localhost** to **rabbitmq**. Explain Compose DNS.
+5. Create a new vhost and dedicated account, granting only minimal required permissions; try publishing and consuming to observe permission boundaries.
+6. In the Management UI, look up queues across two different vhosts (if created) and explain why having the same queue name does not mean sharing the same data.
 
-**Tự kiểm tra:** nếu thấy broker ở **http://localhost:15672** nhưng Spring Boot không kết nối được **localhost:5672**, bạn cần xác minh điều gì trước? Nếu thông tin đăng nhập đúng nhưng báo không truy cập được **app_dev**, vì sao việc thay password có thể không giải quyết được?
+**Self-check:** if you can see the broker at **http://localhost:15672** but Spring Boot cannot connect to **localhost:5672**, what should you verify first? If the login credentials are correct yet access to **app_dev** is refused, why might changing the password fail to solve it?
 
-## 10. Những điều cần nhớ
+## 10. Key Takeaways
 
-- **Host + port** định vị listener AMQP của RabbitMQ; **vhost** chọn không gian tài nguyên; **username/password** xác thực ứng dụng và quyền của user quyết định thao tác được phép.
-- **localhost**, **rabbitmq** và DNS của broker từ xa chỉ đúng trong những bối cảnh mạng cụ thể; kiểm tra ứng dụng thực sự chạy ở đâu.
-- **5672** dùng cho AMQP, **15672** cho Management UI, **5671** thường dùng cho AMQPS khi đã cấu hình TLS.
-- **spring.rabbitmq** là điểm cấu hình tiêu chuẩn trong Spring Boot; cung cấp password qua môi trường/secret và dùng tài khoản riêng cho ứng dụng.
-- Kiểm chứng kết nối bằng **publish + consume thực tế**, rồi mới xây tiếp exchange/binding, xác nhận giao nhận, retry, DLQ và xử lý lỗi cho hệ thống bất đồng bộ.
+- **Host + port** locate RabbitMQ's AMQP listener; **vhost** selects the resource namespace; **username/password** authenticate the application, and user permissions decide allowed operations.
+- **localhost**, **rabbitmq**, and remote broker DNS names are only valid in specific network contexts; check where the application actually runs.
+- **5672** is for AMQP, **15672** is for the Management UI, and **5671** is typically for AMQPS when TLS is configured.
+- **spring.rabbitmq** is the standard configuration point in Spring Boot; supply passwords via environment variables/secrets and use dedicated accounts for applications.
+- Verify connectivity with an **actual publish + consume** round trip before building exchanges/bindings, delivery confirmations, retries, DLQs, and error handling for asynchronous systems.

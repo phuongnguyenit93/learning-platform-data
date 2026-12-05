@@ -1,69 +1,69 @@
 # Log event lifecycle
 
-Application event thường đi qua nhiều bước và có thể được xử lý bởi nhiều module. Khi một đơn hàng được tạo, module nguồn phát `OrderPlaced`; các listener có thể giữ hàng, tạo yêu cầu thanh toán hoặc gửi thông báo. Nếu một listener chạy chậm, thất bại hoặc được thử lại sau khi ứng dụng khởi động lại, nhóm phát triển cần lần theo cùng một event qua các bước đó.
+Application events often pass through multiple steps and can be handled by multiple modules. When an order is created, the source module publishes `OrderPlaced`; listeners may reserve inventory, create a payment request, or send a notification. If a listener runs slowly, fails, or is retried after an application restart, the development team needs to trace the same event across those steps.
 
-Log event lifecycle ghi lại những mốc quan trọng từ lúc event được phát, publication được đăng ký, listener bắt đầu xử lý, listener hoàn tất hoặc thất bại, cho tới khi công việc được phục hồi. Log cần đủ ngữ cảnh để liên kết các bước và chẩn đoán sự cố, đồng thời không biến payload nghiệp vụ thành dữ liệu log tràn lan.
+Logging the event lifecycle records key milestones from the moment an event is published, a publication is registered, a listener starts processing, the listener succeeds or fails, through to when the work is recovered. Logs need enough context to correlate steps and diagnose incidents, while avoiding turning business payloads into sprawling log data.
 
-## 1. Vì sao cần log toàn bộ vòng đời event?
+## 1. Why log the entire event lifecycle?
 
-Một dòng log như `OrderPlaced processed` không trả lời được nhiều câu hỏi vận hành:
+A log line like `OrderPlaced processed` does not answer many operational questions:
 
-- Event được phát trong transaction nào và transaction đó đã commit chưa?
-- Listener nào đã nhận event, listener nào chưa bắt đầu?
-- Listener chạy mất bao lâu và có gọi dịch vụ phụ thuộc nào bị lỗi không?
-- Event có được giao lại hay đây là lần xử lý đầu tiên?
-- Một listener đã hoàn tất nhưng listener khác còn pending hay không?
-- Một request của người dùng đã dẫn tới những event và hành động nào?
+- In which transaction was the event published, and did that transaction commit?
+- Which listeners received the event, and which ones have not started?
+- How long did the listener run, and did it call any dependency service that failed?
+- Was the event redelivered, or is this the first processing attempt?
+- Has one listener completed while another listener is still pending?
+- Which events and actions did a user request lead to?
 
-Nếu mỗi module tự ghi log theo một định dạng khác nhau, việc tìm một event qua nhiều module thường phải dựa vào chuỗi thông báo tự do. Structured logging giải quyết việc này bằng cách ghi các trường có tên và kiểu ổn định, ví dụ `eventId`, `eventType`, `listenerId`, `correlationId`, `outcome` và `durationMs`.
+If each module logs in a different format, finding an event across multiple modules often has to rely on free-form message strings. Structured logging solves this by recording fields with stable names and types, such as `eventId`, `eventType`, `listenerId`, `correlationId`, `outcome`, and `durationMs`.
 
-Log lifecycle có ba mục tiêu chính:
+Lifecycle logging has three main goals:
 
-1. **Theo dấu:** liên kết event với request, aggregate, publication và listener.
-2. **Chẩn đoán:** xác định bước nào thất bại, thời điểm xảy ra và nguyên nhân kỹ thuật.
-3. **Vận hành:** hỗ trợ phát hiện backlog, retry, phục hồi và đối chiếu trạng thái với Event Publication Registry.
+1. **Tracing:** correlate an event with the request, aggregate, publication, and listener.
+2. **Diagnostics:** identify which step failed, when it occurred, and the technical cause.
+3. **Operations:** support detecting backlogs, retries, recovery, and reconciling state with the Event Publication Registry.
 
-Log là bản ghi quan sát phục vụ con người và hệ thống phân tích. Nó không thay thế Event Publication Registry, transaction database, metric hoặc trace phân tán.
+Logs are observational records serving humans and analytics systems. They do not replace the Event Publication Registry, transactional database, metrics, or distributed tracing.
 
-## 2. Mô hình hóa các mốc trong event lifecycle
+## 2. Modeling milestones in the event lifecycle
 
-Với event được phát trong transaction và xử lý bởi transactional listener, các mốc thường cần quan sát gồm:
+For events published inside a transaction and handled by transactional listeners, the milestones that usually need observation include:
 
-| Mốc | Ý nghĩa | Thông tin nên ghi |
+| Milestone | Meaning | Information to log |
 | --- | --- | --- |
-| `event.published` | Module nguồn phát event trong luồng nghiệp vụ. | Event ID, event type, aggregate ID, correlation ID. |
-| `publication.registered` | Publication tới listener được đăng ký trong cơ chế theo dõi. | Listener ID hoặc định danh listener, thời điểm, event ID nếu có. |
-| `event.committed` | Transaction nguồn commit thành công. | Transaction outcome hoặc mốc commit được quan sát từ tầng phù hợp. |
-| `listener.started` | Listener bắt đầu thực thi. | Listener ID, event ID, attempt nếu có, thời điểm bắt đầu. |
-| `listener.succeeded` | Listener hoàn tất công việc. | Listener ID, duration, outcome và business reference. |
-| `listener.failed` | Listener kết thúc bằng lỗi. | Listener ID, exception type, lỗi phân loại, duration. |
-| `publication.resubmitted` | Publication chưa hoàn tất được yêu cầu gửi lại. | Publication reference, listener, lý do và operator/job nếu có. |
-| `listener.recovered` | Một lần xử lý lại đã hoàn tất thành công. | Event ID, listener, attempt/recovery context và outcome. |
+| `event.published` | Source module publishes an event in the business flow. | Event ID, event type, aggregate ID, correlation ID. |
+| `publication.registered` | Publication to a listener is registered in the tracking mechanism. | Listener ID or listener identifier, timestamp, event ID if available. |
+| `event.committed` | Source transaction commits successfully. | Transaction outcome or commit milestone observed from the appropriate layer. |
+| `listener.started` | Listener begins execution. | Listener ID, event ID, attempt if available, start time. |
+| `listener.succeeded` | Listener finishes its work. | Listener ID, duration, outcome, and business reference. |
+| `listener.failed` | Listener ends with an error. | Listener ID, exception type, error category, duration. |
+| `publication.resubmitted` | Incomplete publication is requested for redelivery. | Publication reference, listener, reason, and operator/job if available. |
+| `listener.recovered` | A retry attempt completes successfully. | Event ID, listener, attempt/recovery context, and outcome. |
 
-Không phải ứng dụng nào cũng có sẵn callback công khai cho mọi mốc trên. Spring Modulith cung cấp `@ApplicationModuleListener` và Event Publication Registry để thực thi, theo dõi publication tới transactional listener. Những mốc bắt đầu/kết thúc listener hoặc correlation cần thiết có thể được ghi ở code ứng dụng, decorator/interceptor hoặc instrumentation phù hợp với phiên bản đang dùng.
+Not every application has built-in public callbacks for all of the milestones above. Spring Modulith provides `@ApplicationModuleListener` and the Event Publication Registry to execute and track publications to transactional listeners. Listener start/finish milestones or required correlation details can be logged in application code, decorators/interceptors, or instrumentation suitable for the version in use.
 
-Đặc biệt, không nên ghi `publication.registered` hay `event.committed` chỉ vì code đã gọi `publishEvent`. Lệnh phát event trong transaction chưa chứng minh transaction đã commit. Hãy đặt log ở tầng có thể xác nhận chính xác mốc đó; nếu không có instrumentation thích hợp, ghi một mốc ít khẳng định hơn như `event.publish_requested`.
+In particular, do not log `publication.registered` or `event.committed` just because the code called `publishEvent`. Calling event publication inside a transaction does not prove that the transaction committed. Place logs in the layer that can accurately confirm that milestone; if appropriate instrumentation is unavailable, log a less assertive milestone such as `event.publish_requested`.
 
-## 3. Dùng định danh ổn định để liên kết log
+## 3. Using stable identifiers to correlate logs
 
-Một event nên mang định danh và metadata có thể đi xuyên qua các module:
+An event should carry identifiers and metadata that can travel across modules:
 
-| Trường | Vai trò |
+| Field | Role |
 | --- | --- |
-| `eventId` | Định danh lần phát logic; giữ ổn định khi cùng event được retry. |
-| `eventType` | Tên hợp đồng event, ví dụ `orders.order-placed`. |
-| `aggregateId` | Định danh aggregate hoặc thực thể nghiệp vụ liên quan. |
-| `aggregateVersion` | Phiên bản/sequence nghiệp vụ để phát hiện event cũ hoặc thiếu. |
-| `correlationId` | Liên kết các thao tác thuộc cùng một request hoặc luồng nghiệp vụ. |
-| `causationId` | Chỉ ra event/command trực tiếp gây ra event hiện tại. |
-| `traceId` | Liên kết trace phân tán nếu hệ thống dùng tracing. |
-| `listenerId` | Định danh listener đang xử lý publication. |
-| `publicationId` | Định danh publication cụ thể nếu framework/instrumentation cung cấp. |
-| `schemaVersion` | Phiên bản cấu trúc payload nếu event contract có version. |
+| `eventId` | Identifies the logical publication; stays stable when the same event is retried. |
+| `eventType` | Event contract name, for example `orders.order-placed`. |
+| `aggregateId` | Identifier of the related aggregate or business entity. |
+| `aggregateVersion` | Business version/sequence to detect stale or missing events. |
+| `correlationId` | Links operations belonging to the same request or business flow. |
+| `causationId` | Indicates the event/command that directly caused the current event. |
+| `traceId` | Links the distributed trace if the system uses tracing. |
+| `listenerId` | Identifier of the listener handling the publication. |
+| `publicationId` | Identifier of a specific publication if provided by the framework/instrumentation. |
+| `schemaVersion` | Payload structure version if the event contract is versioned. |
 
-Không đồng nhất các định danh này. `eventId` nhận diện event; `publicationId` nhận diện lần giao tới một listener; `correlationId` nhóm nhiều thao tác; `traceId` liên kết các span trong một trace. Một event có thể có nhiều publication ID, mỗi listener có một trạng thái riêng.
+Do not conflate these identifiers. `eventId` identifies the event; `publicationId` identifies the delivery to one listener; `correlationId` groups multiple operations; `traceId` connects spans within a trace. One event can have multiple publication IDs, with each listener having its own state.
 
-Ví dụ event DTO:
+Example event DTO:
 
 ```java
 import java.time.Instant;
@@ -78,19 +78,19 @@ public record OrderPlaced(
 }
 ```
 
-`eventId` nên được tạo một lần khi hình thành event và được giữ nguyên qua retry. Không tạo ID mới khi chỉ gửi lại cùng publication, vì log và cơ chế idempotency sẽ xem lần thử lại như một event khác.
+`eventId` should be generated once when the event is formed and kept unchanged across retries. Do not generate a new ID when merely resubmitting the same publication, because logs and idempotency mechanisms would treat the retry as a different event.
 
-Nếu correlation hoặc trace context đến từ HTTP request, hãy truyền context qua cơ chế tracing/MDC phù hợp. Không lấy một giá trị tùy ý từ payload người dùng rồi tin tưởng nó như định danh đáng tin cậy; cần xác thực định dạng và giới hạn độ dài.
+If correlation or trace context comes from an HTTP request, propagate the context through the appropriate tracing/MDC mechanism. Do not take an arbitrary value from a user payload and trust it as a reliable identifier; validate its format and enforce length limits.
 
-## 4. Structured logging thay cho thông điệp tự do
+## 4. Structured logging instead of free-form messages
 
-Log dạng chuỗi tự do khó tìm kiếm và tổng hợp. Ví dụ:
+Free-form string logs are hard to search and aggregate. For example:
 
 ```text
 Order listener failed for 8b7... because payment service timed out
 ```
 
-Log có cấu trúc biểu diễn cùng thông tin bằng các trường ổn định:
+Structured logging represents the same information with stable fields:
 
 ```json
 {
@@ -108,21 +108,21 @@ Log có cấu trúc biểu diễn cùng thông tin bằng các trường ổn đ
 }
 ```
 
-JSON trên là ví dụ hợp đồng log do ứng dụng định nghĩa, không phải output mặc định của Spring Modulith. Tên field nên thống nhất giữa module để hệ thống log có thể lọc theo `eventId`, `listenerId` hoặc `correlationId`.
+The JSON above is an example of an application-defined log contract, not Spring Modulith's default output. Field names should be consistent across modules so the logging system can filter by `eventId`, `listenerId`, or `correlationId`.
 
-Nên có một tập field chung:
+There should be a common set of fields:
 
-- Thời gian, level, service/module và environment.
-- Event ID, event type, aggregate ID và schema version.
-- Correlation ID, causation ID và trace ID nếu có.
-- Listener ID, publication ID nếu có và attempt/recovery context.
-- Outcome, duration, exception type và error category.
+- Timestamp, level, service/module, and environment.
+- Event ID, event type, aggregate ID, and schema version.
+- Correlation ID, causation ID, and trace ID if available.
+- Listener ID, publication ID if available, and attempt/recovery context.
+- Outcome, duration, exception type, and error category.
 
-Các field riêng của từng nghiệp vụ có thể bổ sung, nhưng tránh dùng tên khác nhau cho cùng một khái niệm ở mỗi module. Ví dụ, thống nhất `aggregateId` thay vì module này ghi `order`, module khác ghi `entityKey` và module khác ghi `businessRef` cho cùng một giá trị.
+Domain-specific fields can be added, but avoid using different names for the same concept across modules. For example, standardize on `aggregateId` instead of one module logging `order`, another logging `entityKey`, and another logging `businessRef` for the same value.
 
-## 5. Ghi log ở module phát event
+## 5. Logging in the publishing module
 
-Module nguồn nên ghi nhận event được tạo và phát trong transaction nghiệp vụ. Log này giúp liên kết command với event, nhưng cần phân biệt yêu cầu phát event với commit thành công.
+The source module should record that the event was created and published inside the business transaction. This log helps link the command to the event, while distinguishing the publish request from a successful commit.
 
 ```java
 import org.slf4j.Logger;
@@ -165,13 +165,13 @@ class OrderApplicationService {
 }
 ```
 
-Đây là ví dụ SLF4J fluent logging API; cần dùng phiên bản SLF4J hỗ trợ các phương thức fluent tương ứng. Nếu dự án đang dùng API logger khác, giữ nguyên các trường cấu trúc với cơ chế tương đương.
+This is an example of the SLF4J fluent logging API; use an SLF4J version that supports the corresponding fluent methods. If the project uses another logger API, keep the same structured fields using the equivalent mechanism.
 
-Log `Event publish requested` chỉ nói rằng code đã gọi publisher. Nếu transaction rollback sau đó, event không trở thành một thay đổi đã commit. Muốn ghi mốc commit, hãy dùng transaction synchronization hoặc instrumentation ở đúng tầng và tránh ghi log thành công trước khi commit thực sự xảy ra.
+The `Event publish requested` log only states that the code invoked the publisher. If the transaction rolls back afterward, the event does not become a committed change. To log the commit milestone, use transaction synchronization or instrumentation at the right layer and avoid logging success before the commit actually happens.
 
-## 6. Ghi log trong listener
+## 6. Logging inside listeners
 
-Listener là nơi biết rõ lúc xử lý bắt đầu, kết thúc và exception phát sinh. Ghi hai mốc start và outcome giúp tính duration và xác định listener gây lỗi.
+The listener is where it is clearly known when processing starts, ends, and when an exception occurs. Logging both start and outcome milestones helps compute duration and pinpoint the failing listener.
 
 ```java
 import org.slf4j.Logger;
@@ -233,13 +233,13 @@ class InventoryOnOrderPlaced {
 }
 ```
 
-Ví dụ ghi lại lỗi rồi ném exception để framework nhận biết listener thất bại. Nếu bắt exception và kết thúc bình thường, publication có thể bị xem là hoàn tất dù tác dụng phụ chưa xảy ra. Chỉ chuyển lỗi thành kết quả thành công khi ứng dụng đã xử lý lỗi theo một quy tắc nghiệp vụ rõ ràng.
+The example logs the error and rethrows the exception so the framework recognizes that the listener failed. If an exception is caught and the method returns normally, the publication can be considered complete even though side effects did not happen. Only turn an error into a successful outcome when the application has handled the error according to an explicit business rule.
 
-Trong code production, có thể giảm lặp bằng helper hoặc interceptor để chuẩn hóa field. Tuy nhiên, helper không được che giấu exception, thay đổi transaction boundary hoặc tạo log `SUCCEEDED` trước khi công việc thực sự hoàn tất.
+In production code, repetition can be reduced with a helper or interceptor to standardize fields. However, a helper must not swallow exceptions, alter transaction boundaries, or emit a `SUCCEEDED` log before the work is actually complete.
 
-## 7. Dùng MDC để gắn context vào log
+## 7. Using MDC to attach context to logs
 
-Mapped Diagnostic Context (MDC) của SLF4J cho phép gắn các giá trị như `eventId`, `correlationId` và `listenerId` vào mọi log được ghi trong cùng luồng thực thi. Đây là cách tiện lợi khi một listener gọi nhiều service và không muốn truyền lại các trường log qua từng lời gọi.
+SLF4J's Mapped Diagnostic Context (MDC) lets you attach values such as `eventId`, `correlationId`, and `listenerId` to every log emitted on the same execution thread. This is convenient when a listener calls multiple services and you do not want to pass log fields through every call.
 
 ```java
 import org.slf4j.MDC;
@@ -260,26 +260,26 @@ void reserve(OrderPlaced event) {
 }
 ```
 
-Luôn dọn MDC trong `finally`. Thread pool tái sử dụng thread; nếu không xóa context, log của event tiếp theo có thể mang nhầm ID của event trước.
+Always clean up MDC in `finally`. Thread pools reuse threads; if context is not removed, logs for the next event may carry the wrong ID from the previous event.
 
-MDC thường gắn với thread hiện tại. Khi chuyển sang `CompletableFuture`, executor hoặc reactive pipeline, context có thể không tự truyền sang thread khác. Cần dùng cơ chế context propagation phù hợp với stack của ứng dụng, chẳng hạn task decorator hoặc Micrometer Context Propagation nếu đã được cấu hình. Không giả định MDC tự động đi qua mọi ranh giới bất đồng bộ.
+MDC is typically bound to the current thread. When switching to `CompletableFuture`, an executor, or a reactive pipeline, context may not propagate automatically to another thread. Use a context propagation mechanism suited to your application stack, such as a task decorator or Micrometer Context Propagation if configured. Do not assume MDC automatically crosses every asynchronous boundary.
 
-Nếu dùng tracing, ưu tiên tích hợp trace context chuẩn thay vì tự tạo một hệ thống correlation song song. `traceId` và `spanId` có thể được đưa vào log qua logging instrumentation; `correlationId` vẫn hữu ích cho nghiệp vụ và có thể tồn tại lâu hơn một trace.
+If using tracing, prefer integrating standard trace context rather than building a parallel correlation system. `traceId` and `spanId` can be injected into logs via logging instrumentation; `correlationId` remains useful for business flows and can outlive a single trace.
 
-## 8. Log retry và recovery
+## 8. Logging retries and recovery
 
-Retry là một phần của vòng đời event, không phải một event nghiệp vụ mới. Khi publication chưa hoàn tất được gửi lại, cần giữ nguyên event ID và ghi rõ đây là lần thử tiếp theo.
+A retry is part of the event lifecycle, not a new business event. When an incomplete publication is redelivered, keep the original event ID and explicitly record that this is a subsequent attempt.
 
-Các field hữu ích:
+Useful fields:
 
-- `eventId` và `eventType` của event gốc.
-- `listenerId` đang được xử lý.
-- `attempt` hoặc `recoveryRunId` nếu ứng dụng có thể xác định chính xác.
-- `previousErrorCategory` và `retryReason`.
-- `requestedBy` hoặc tên scheduled job đối với thao tác vận hành.
-- `outcome` và `durationMs` của lần thử mới.
+- `eventId` and `eventType` of the original event.
+- `listenerId` being processed.
+- `attempt` or `recoveryRunId` if the application can determine it accurately.
+- `previousErrorCategory` and `retryReason`.
+- `requestedBy` or scheduled job name for operational actions.
+- `outcome` and `durationMs` of the new attempt.
 
-Ví dụ log retry:
+Example retry log:
 
 ```json
 {
@@ -294,81 +294,81 @@ Ví dụ log retry:
 }
 ```
 
-`attempt` chỉ nên được ghi khi ứng dụng hoặc cơ chế retry thực sự cung cấp số lần thử đáng tin cậy. Đừng tự tăng một biến trong bộ nhớ nếu nó sẽ mất sau restart hoặc không đồng bộ giữa nhiều instance. Nếu không biết số lần thử, ghi `recoveryRunId` hoặc `retryRequestedAt` thay vì tạo một con số gây hiểu nhầm.
+`attempt` should only be logged when the application or retry mechanism genuinely provides a reliable attempt count. Do not increment an in-memory counter if it will be lost after a restart or become out of sync across multiple instances. If the attempt count is unknown, log `recoveryRunId` or `retryRequestedAt` instead of fabricating a misleading number.
 
-Spring Modulith cung cấp `IncompleteEventPublications` ở các phiên bản có API tương ứng để truy vấn và resubmit publication chưa hoàn tất. Khi gọi API này từ công cụ vận hành, hãy ghi một log riêng cho yêu cầu resubmit và để listener ghi outcome khi nó thực sự chạy. Log yêu cầu resubmit không có nghĩa listener đã thành công.
+Spring Modulith provides `IncompleteEventPublications` in versions with the corresponding API to query and resubmit incomplete publications. When calling this API from an operational tool, emit a separate log for the resubmission request and let the listener log the outcome when it actually runs. Logging a resubmission request does not mean the listener succeeded.
 
-## 9. Kết hợp log với Event Publication Registry
+## 9. Combining logs with the Event Publication Registry
 
-Event Publication Registry theo dõi trạng thái giao event tới transactional listener. Với relational adapter, registry lưu publication trong database và có thể cho biết publication nào chưa được đánh dấu hoàn tất. Log bổ sung bối cảnh thời gian, lỗi và các bước bên trong listener.
+The Event Publication Registry tracks the delivery status of events to transactional listeners. With a relational adapter, the registry stores publications in the database and can show which publications have not yet been marked complete. Logs add timing context, errors, and details of steps inside the listener.
 
-Hai nguồn thông tin có vai trò khác nhau:
+These two information sources serve different roles:
 
-| Nguồn | Câu hỏi trả lời tốt |
+| Source | Questions it answers well |
 | --- | --- |
-| Event Publication Registry | Listener nào còn publication chưa hoàn tất? Publication nào đã được ghi nhận hoàn tất? |
-| Application log | Listener đã làm gì, bắt đầu lúc nào, lỗi cụ thể nào xảy ra? |
-| Metrics | Backlog, latency và error rate đang tăng hay giảm? |
-| Distributed trace | Những lời gọi nào nằm trong cùng một request/luồng xử lý và bước nào chiếm thời gian? |
+| Event Publication Registry | Which listeners still have incomplete publications? Which publications have been recorded as complete? |
+| Application logs | What did the listener do, when did it start, and what specific error occurred? |
+| Metrics | Are backlog, latency, and error rate increasing or decreasing? |
+| Distributed traces | Which calls belong to the same request/processing flow, and which step takes the most time? |
 
-Không nên dùng log làm nguồn trạng thái duy nhất. Log có thể bị sampling, rotate hoặc thất lạc khi hệ thống log gián đoạn. Cũng không nên suy ra publication đã hoàn tất chỉ vì có dòng `listener.succeeded` nếu log được ghi trước khi transaction listener commit. Hãy đặt mốc thành công ở vị trí phù hợp với semantics của công việc và đối chiếu registry khi điều tra.
+Logs should not be used as the sole source of state. Logs can be sampled, rotated, or lost during logging system disruptions. Nor should you infer that a publication is complete just because a `listener.succeeded` line exists if that log was written before the listener transaction committed. Place the success milestone where it matches the work's semantics and cross-check the registry during investigations.
 
-Không cập nhật trực tiếp bảng publication để làm cho log và registry trông đồng nhất. Nếu trạng thái cần phục hồi, dùng API công khai của registry theo phiên bản đang triển khai.
+Do not update the publication table directly to make logs and the registry appear consistent. If state needs recovery, use the registry's public API according to the deployed version.
 
-## 10. Chọn log level theo ý nghĩa vận hành
+## 10. Choosing log levels by operational meaning
 
-Log quá nhiều ở mức `INFO` khiến sự kiện bình thường che khuất lỗi. Log quá ít khiến operator không thể biết listener nào đang chậm hoặc thất bại. Nên định nghĩa quy ước nhất quán:
+Too much logging at `INFO` causes normal activity to obscure errors. Too little logging leaves operators unable to tell which listener is slow or failing. Define a consistent convention:
 
-| Level | Trường hợp phù hợp |
+| Level | Appropriate usage |
 | --- | --- |
-| `TRACE` | Chi tiết rất nhỏ khi điều tra chuyên sâu; thường tắt ở production. |
-| `DEBUG` | Payload metadata hoặc bước nội bộ ít quan trọng, chỉ bật có kiểm soát. |
-| `INFO` | Event được phát, listener hoàn tất, recovery được yêu cầu hoặc một chuyển trạng thái bình thường. |
-| `WARN` | Lỗi tạm thời, retry, backlog vượt ngưỡng hoặc dependency có dấu hiệu suy giảm. |
-| `ERROR` | Listener thất bại không được xử lý, lỗi không thể phục hồi tự động hoặc cần can thiệp. |
+| `TRACE` | Very fine-grained details for deep investigations; usually disabled in production. |
+| `DEBUG` | Payload metadata or minor internal steps, enabled in a controlled manner. |
+| `INFO` | Event published, listener completed, recovery requested, or a normal state transition. |
+| `WARN` | Transient errors, retries, backlog exceeding thresholds, or signs of dependency degradation. |
+| `ERROR` | Unhandled listener failure, error that cannot recover automatically, or requires intervention. |
 
-Không ghi cùng một exception ở nhiều tầng như thể mỗi tầng là một lỗi mới. Nếu listener ghi log lỗi rồi ném exception, framework hoặc global handler có thể cũng ghi stack trace. Hãy chọn một tầng chịu trách nhiệm ghi stack trace đầy đủ và các tầng còn lại ghi metadata bổ sung ở mức phù hợp.
+Do not log the same exception across multiple layers as if each layer were a new error. If a listener logs an error and rethrows the exception, the framework or a global handler might also log the stack trace. Pick one layer responsible for logging the full stack trace and have other layers log supplemental metadata at an appropriate level.
 
-## 11. Log an toàn: không biến payload thành dữ liệu giám sát
+## 11. Safe logging: do not turn payloads into surveillance data
 
-Event có thể chứa tên, email, địa chỉ, số tiền, thông tin thanh toán hoặc dữ liệu nội bộ. Ghi toàn bộ payload vào log làm tăng rủi ro lộ dữ liệu, tăng chi phí lưu trữ và khiến việc kiểm soát retention khó hơn.
+Events can contain names, emails, addresses, monetary amounts, payment details, or internal data. Logging entire payloads increases data exposure risk, raises storage costs, and makes retention control harder.
 
-Ưu tiên ghi metadata cần cho điều tra:
+Prefer logging metadata needed for investigation:
 
-- Event ID, event type và schema version.
-- Aggregate ID hoặc business reference đã được phép ghi.
-- Listener ID, outcome, duration và exception category.
-- Correlation ID và trace ID.
+- Event ID, event type, and schema version.
+- Aggregate ID or permitted business reference.
+- Listener ID, outcome, duration, and exception category.
+- Correlation ID and trace ID.
 
-Tránh ghi:
+Avoid logging:
 
-- Toàn bộ payload hoặc object `toString()` không kiểm soát.
-- Access token, mật khẩu, API key, cookie hoặc credential.
-- Số thẻ, dữ liệu xác thực hoặc thông tin cá nhân không cần thiết.
-- Nội dung request/response bên ngoài nếu chứa dữ liệu nhạy cảm.
+- Entire payloads or uncontrolled object `toString()` output.
+- Access tokens, passwords, API keys, cookies, or credentials.
+- Card numbers, authentication data, or unnecessary personal information.
+- External request/response bodies if they contain sensitive data.
 
-Nếu cần lưu một phần dữ liệu để điều tra, hãy dùng allowlist field, masking hoặc hashing theo chính sách dữ liệu của tổ chức. Giới hạn quyền truy cập log, thời gian lưu và khả năng tải xuống. Không dùng email hoặc số điện thoại làm correlation ID.
+If part of the data must be stored for investigation, use field allowlists, masking, or hashing in accordance with organizational data policy. Restrict log access permissions, retention periods, and download capabilities. Do not use email addresses or phone numbers as correlation IDs.
 
-## 12. Tránh log storm và kiểm soát chi phí
+## 12. Preventing log storms and controlling costs
 
-Một listener lỗi liên tục có thể ghi cùng một stack trace hàng nghìn lần. Log storm làm tăng chi phí lưu trữ, ảnh hưởng hiệu năng và che khuất các lỗi khác.
+A continuously failing listener can log the same stack trace thousands of times. Log storms drive up storage costs, hurt performance, and obscure other errors.
 
-Các biện pháp phù hợp:
+Appropriate measures:
 
-- Dùng retry có backoff và jitter thay vì retry liên tục.
-- Ghi log đầy đủ ở lần lỗi đầu hoặc khi error category thay đổi; các lần lặp có thể được tổng hợp có kiểm soát.
-- Giới hạn stack trace lặp nhưng vẫn giữ exception type, event ID, listener ID và số lần xảy ra.
-- Dùng metric để đếm lỗi thường xuyên, thay vì ghi một dòng log cho mọi lần lặp nếu tải quá lớn.
-- Cảnh báo khi error rate hoặc publication age vượt ngưỡng, không chỉ dựa vào từng dòng log.
-- Giữ log của thao tác recovery và trạng thái cuối để audit.
+- Use retries with backoff and jitter instead of continuous tight-loop retries.
+- Log full details on the first failure or when the error category changes; repeated occurrences can be aggregated in a controlled way.
+- Rate-limit repeated stack traces while preserving exception type, event ID, listener ID, and occurrence count.
+- Use metrics to count frequent errors rather than emitting a log line for every repetition under heavy load.
+- Alert when error rate or publication age crosses a threshold, rather than relying only on individual log lines.
+- Retain logs of recovery operations and final states for auditing.
 
-Sampling có thể hữu ích cho log debug lưu lượng cao, nhưng không được làm mất các bản ghi audit hoặc lỗi cần thiết để điều tra publication chưa hoàn tất. Hãy phân biệt log chẩn đoán có thể sampling với audit record cần độ tin cậy và chính sách lưu trữ riêng.
+Sampling can be useful for high-volume debug logs, but must not drop audit records or errors needed to investigate incomplete publications. Distinguish diagnostic logs that can be sampled from audit records that require reliability and dedicated retention policies.
 
-## 13. Tạo metric từ lifecycle nhưng tránh cardinality cao
+## 13. Creating metrics from the lifecycle while avoiding high cardinality
 
-Log lưu từng lần xử lý; metric tổng hợp xu hướng. Một bộ metric cơ bản có thể gồm:
+Logs record individual executions; metrics aggregate trends. A baseline set of metrics may include:
 
-| Metric | Kiểu gợi ý | Nhãn phù hợp |
+| Metric | Suggested type | Appropriate labels |
 | --- | --- | --- |
 | `application_event_published_total` | Counter | `event_type`, `module` |
 | `application_event_listener_success_total` | Counter | `event_type`, `listener_id` |
@@ -377,87 +377,87 @@ Log lưu từng lần xử lý; metric tổng hợp xu hướng. Một bộ metr
 | `application_event_publication_pending` | Gauge | `listener_id` |
 | `application_event_publication_oldest_age` | Gauge | `listener_id` |
 
-Không đưa `eventId`, `aggregateId`, `correlationId`, `traceId` hoặc exception message vào metric label. Đây là các giá trị có cardinality rất cao, làm tăng bộ nhớ và chi phí của hệ thống metric. Chúng phù hợp với log hoặc trace, nơi có thể truy vấn theo từng giá trị cụ thể.
+Do not put `eventId`, `aggregateId`, `correlationId`, `traceId`, or exception messages into metric labels. These are very high-cardinality values that increase memory usage and cost in the metrics system. They belong in logs or traces, where you can query by specific values.
 
-Metric cũng không thay thế registry. Gauge backlog cần được lấy từ nguồn trạng thái đáng tin cậy hoặc được cập nhật có kiểm soát; không nên chỉ tăng/giảm một biến trong bộ nhớ của một instance nếu ứng dụng chạy nhiều replica.
+Metrics also do not replace the registry. Backlog gauges should be derived from a reliable state source or updated in a controlled manner; do not simply increment/decrement an in-memory variable in a single instance if the application runs multiple replicas.
 
-## 14. Tích hợp log với trace phân tán
+## 14. Integrating logs with distributed traces
 
-Khi một request phát event rồi listener xử lý bất đồng bộ, trace HTTP ban đầu có thể kết thúc trước khi listener chạy. Có hai nhu cầu khác nhau:
+When a request publishes an event and a listener processes it asynchronously, the initial HTTP trace may finish before the listener runs. There are two distinct needs:
 
-- Liên kết event với request đã tạo ra nó.
-- Theo dõi thời gian xử lý riêng của listener và các lời gọi dependency.
+- Linking the event to the request that produced it.
+- Tracking the listener's own execution time and dependency calls.
 
-`correlationId` giúp tìm các log thuộc cùng luồng nghiệp vụ. `traceId` và span biểu diễn quan hệ quan sát trong distributed tracing. Tùy cấu hình OpenTelemetry/Micrometer Tracing, context có thể được truyền qua message hoặc event metadata. Nếu không có context propagation, hãy giữ correlation ID trong event và tạo span mới cho listener, đồng thời liên kết với context gốc bằng cơ chế phù hợp.
+`correlationId` helps find logs belonging to the same business flow. `traceId` and spans represent observational relationships in distributed tracing. Depending on OpenTelemetry/Micrometer Tracing configuration, context can be propagated through messages or event metadata. If context propagation is not in place, keep the correlation ID in the event and start a new span for the listener, linking it to the originating context via an appropriate mechanism.
 
-Không nên giữ một span đồng bộ mở xuyên suốt một khoảng thời gian dài chỉ để nối event với request. Với xử lý bất đồng bộ, span của listener thường là một span riêng có liên kết (link) tới context phát event hoặc mang cùng correlation metadata. Cách tổ chức cụ thể phụ thuộc tracing backend và instrumentation đang dùng.
+Do not keep a synchronous span open across a long period just to connect an event with a request. With asynchronous processing, a listener's span is usually a separate span with a link to the event-publishing context or carrying the same correlation metadata. The exact organization depends on the tracing backend and instrumentation used.
 
-Trace giúp xem thời gian từng bước và quan hệ gọi dịch vụ. Log giúp xem nội dung sự kiện và lỗi chi tiết. Kết hợp cả hai bằng trace ID và event ID giúp điều tra từ dashboard tới dòng log cụ thể.
+Traces help inspect step durations and service call relationships. Logs help inspect event contents and detailed errors. Combining both via trace ID and event ID lets you investigate from a dashboard down to a specific log line.
 
-## 15. Ví dụ truy vấn log khi điều tra
+## 15. Example log queries during investigation
 
-Với log JSON có trường ổn định, operator có thể lọc theo event ID để xem toàn bộ vòng đời:
+With JSON logs using stable fields, operators can filter by event ID to view the entire lifecycle:
 
 ```text
 eventId = "5c3e9b0d-6a74-4d3d-9a63-8f3c8a3e2f10"
 ```
 
-Tìm tất cả lỗi của một listener:
+Find all errors for a listener:
 
 ```text
 listenerId = "notification-on-order-placed"
 AND outcome = "FAILED"
 ```
 
-Tìm các listener xử lý chậm hơn ngưỡng:
+Find listeners running slower than a threshold:
 
 ```text
 eventType = "orders.order-placed"
 AND durationMs > 2000
 ```
 
-Đây là biểu thức tìm kiếm giả định, không phải cú pháp cố định của một sản phẩm log cụ thể. Hãy ánh xạ theo query language của ELK/OpenSearch, Loki, Splunk hoặc nền tảng đang dùng.
+These are illustrative search expressions, not the fixed syntax of a specific logging product. Map them to the query language of ELK/OpenSearch, Loki, Splunk, or whichever platform is in use.
 
-Khi điều tra một publication chưa hoàn tất:
+When investigating an incomplete publication:
 
-1. Tìm event ID và correlation ID từ log module nguồn.
-2. Xác định các listener đã bắt đầu và outcome cuối cùng của từng listener.
-3. Đối chiếu publication pending trong Event Publication Registry.
-4. Xem exception, trace và dependency liên quan ở listener lỗi.
-5. Sau recovery, xác nhận có log resubmit, listener outcome thành công và registry ghi nhận hoàn tất.
+1. Find the event ID and correlation ID from the source module logs.
+2. Identify which listeners started and the final outcome of each listener.
+3. Cross-check the pending publication in the Event Publication Registry.
+4. Inspect the exception, trace, and related dependencies on the failing listener.
+5. After recovery, confirm there is a resubmission log, a successful listener outcome, and that the registry records completion.
 
-## 16. Kiểm thử log lifecycle
+## 16. Testing lifecycle logging
 
-Log là một phần của khả năng vận hành. Có thể kiểm tra những field quan trọng mà không khóa test vào toàn bộ câu thông báo hoặc định dạng nội bộ của logger.
+Logs are part of operability. Important fields can be verified without locking tests to full message sentences or internal logger formatting.
 
-Các kịch bản nên có:
+Scenarios to include:
 
-- **Publish:** log có event ID, event type, aggregate ID và correlation ID.
-- **Listener success:** có mốc bắt đầu/kết thúc, listener ID, outcome và duration không âm.
-- **Listener failure:** log chứa exception type và event ID; exception vẫn được truyền ra theo semantics cần thiết.
-- **Retry:** log giữ nguyên event ID, xác định đúng listener và phân biệt yêu cầu resubmit với kết quả xử lý.
-- **MDC cleanup:** sau khi listener hoàn tất hoặc lỗi, thread không giữ context cũ cho công việc tiếp theo.
-- **Context propagation:** correlation/trace context được truyền đúng qua executor hoặc ranh giới bất đồng bộ đã cấu hình.
-- **Data safety:** log không chứa token, credential hoặc payload nhạy cảm ngoài allowlist.
-- **Metric cardinality:** metric không gắn event ID hoặc aggregate ID làm label.
+- **Publish:** logs contain event ID, event type, aggregate ID, and correlation ID.
+- **Listener success:** start/finish milestones, listener ID, outcome, and non-negative duration are present.
+- **Listener failure:** logs contain exception type and event ID; the exception is still propagated according to the required semantics.
+- **Retry:** logs keep the original event ID, identify the right listener, and distinguish a resubmission request from a processing outcome.
+- **MDC cleanup:** after a listener finishes or errors, the thread does not retain stale context for subsequent work.
+- **Context propagation:** correlation/trace context is properly propagated across configured executors or asynchronous boundaries.
+- **Data safety:** logs do not contain tokens, credentials, or sensitive payloads outside the allowlist.
+- **Metric cardinality:** metrics do not attach event IDs or aggregate IDs as labels.
 
-Không nên assert chính xác toàn bộ stack trace hoặc thứ tự tuyệt đối của các log bất đồng bộ nếu hệ thống không bảo đảm điều đó. Hãy kiểm tra sự hiện diện của các field và mối liên hệ giữa event/listener/outcome.
+Do not assert the exact full stack trace or strict ordering of asynchronous logs if the system does not guarantee it. Verify the presence of fields and the relationships between event, listener, and outcome.
 
-## 17. Checklist triển khai
+## 17. Implementation checklist
 
-- [ ] Event có `eventId` ổn định và metadata correlation cần thiết.
-- [ ] Log phân biệt publish requested với transaction commit.
-- [ ] Listener ghi được start, success hoặc failure với listener ID.
-- [ ] Exception chưa được xử lý được truyền ra để registry nhận biết lỗi.
-- [ ] Retry/resubmit được log riêng và giữ event ID gốc.
-- [ ] Log dùng structured fields nhất quán giữa các module.
-- [ ] MDC được dọn trong `finally` và context được truyền đúng qua executor.
-- [ ] Event Publication Registry được dùng để đối chiếu trạng thái publication.
-- [ ] Log level phù hợp và không ghi stack trace trùng lặp ở nhiều tầng.
-- [ ] Payload nhạy cảm, token và credential không xuất hiện trong log.
-- [ ] Log storm được kiểm soát bằng retry/backoff, tổng hợp và metric.
-- [ ] Metric không dùng ID có cardinality cao làm label.
-- [ ] Log, trace và metric có thể liên kết bằng event/correlation/trace ID.
-- [ ] Có kiểm thử cho success, failure, retry, context cleanup và data safety.
+- [ ] Events have a stable `eventId` and required correlation metadata.
+- [ ] Logs distinguish publish requested from transaction commit.
+- [ ] Listeners log start, success, or failure with listener ID.
+- [ ] Unhandled exceptions are propagated so the registry recognizes failures.
+- [ ] Retries/resubmissions are logged separately and preserve the original event ID.
+- [ ] Logs use consistent structured fields across modules.
+- [ ] MDC is cleared in `finally` and context is propagated properly across executors.
+- [ ] Event Publication Registry is used to reconcile publication state.
+- [ ] Log levels are appropriate and stack traces are not duplicated across multiple layers.
+- [ ] Sensitive payloads, tokens, and credentials do not appear in logs.
+- [ ] Log storms are controlled with retry/backoff, aggregation, and metrics.
+- [ ] Metrics do not use high-cardinality IDs as labels.
+- [ ] Logs, traces, and metrics can be correlated via event/correlation/trace IDs.
+- [ ] Tests exist for success, failure, retry, context cleanup, and data safety.
 
-Log event lifecycle giúp nhóm phát triển nhìn thấy event đã đi qua những bước nào và listener nào cần được xử lý. Khi định danh ổn định, structured logging, context propagation và Event Publication Registry được dùng đúng vai trò, việc điều tra lỗi và phục hồi giao sự kiện trong Spring Modulith trở nên rõ ràng, nhất quán và an toàn hơn.
+Logging the event lifecycle lets the development team see which steps an event went through and which listeners need attention. When stable identifiers, structured logging, context propagation, and the Event Publication Registry are each used in their proper role, diagnosing errors and recovering event delivery in Spring Modulith become clearer, more consistent, and safer.

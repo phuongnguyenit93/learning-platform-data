@@ -1,62 +1,62 @@
-# Xây dựng JdbcChatMemoryRepository bằng builder hoặc cấu hình tự động
+# Building JdbcChatMemoryRepository via Builder or Auto-Configuration
 
-## 1. Mục tiêu và tình huống áp dụng
+## 1. Objectives and Use Cases
 
-Một trợ lý học Spring Boot có thể sử dụng `InMemoryChatMemoryRepository` để nhớ các tin nhắn trong một tiến trình Java. Nhưng khi ứng dụng khởi động lại hoặc chạy nhiều instance, dữ liệu chỉ nằm trong RAM không còn đủ đáp ứng yêu cầu duy trì hội thoại. Với **JDBC**, Spring AI có thể lưu các đối tượng `Message` vào cơ sở dữ liệu quan hệ và truy xuất lại bằng `conversationId`.
+A Spring Boot study assistant can use `InMemoryChatMemoryRepository` to remember messages within a single Java process. However, when the application restarts or runs across multiple instances, storing data solely in RAM is no longer sufficient to maintain conversations. With **JDBC**, Spring AI can store `Message` objects in a relational database and retrieve them by `conversationId`.
 
-Bài học thuộc chương **Lưu trữ JDBC** trong module **SPRING_AI_MEMORY_ADVISORS**. Trọng tâm là **hai cách xây dựng `JdbcChatMemoryRepository`**:
+This lesson belongs to the **JDBC Storage** chapter in the **SPRING_AI_MEMORY_ADVISORS** module. The focus is on **two ways to build `JdbcChatMemoryRepository`**:
 
-1. **Cấu hình tự động (auto-configuration):** thêm Spring AI JDBC memory starter, cấu hình `DataSource`, để Spring tạo repository.
-2. **Tạo thủ công bằng builder:** chủ động tạo bean bằng `JdbcChatMemoryRepository.builder()`, truyền `JdbcTemplate` và dialect phù hợp.
+1. **Auto-configuration:** add the Spring AI JDBC memory starter, configure a `DataSource`, and let Spring create the repository.
+2. **Manual creation via builder:** explicitly declare a bean using `JdbcChatMemoryRepository.builder()`, passing a `JdbcTemplate` and the appropriate dialect.
 
-Sau khi học, bạn có thể thiết lập dependency, chọn cách khởi tạo schema, tạo `ChatMemory` gắn JDBC repository, tích hợp với `ChatClient` qua Advisor và kiểm tra dữ liệu sau khi khởi động lại ứng dụng. Bạn cũng sẽ hiểu giới hạn của lưu trữ bền vững đối với cửa sổ thông điệp, chi phí, quyền riêng tư và tính nhất quán.
+After completing this lesson, you will be able to set up dependencies, choose a schema initialization strategy, create a `ChatMemory` backed by the JDBC repository, integrate it with `ChatClient` via an Advisor, and verify data after an application restart. You will also understand the limits of persistent storage with respect to message windows, cost, privacy, and consistency.
 
-> **Phạm vi phiên bản:** Các ví dụ Java sử dụng nhánh API **Spring AI 1.x** với `ChatMemory`, `ChatMemoryRepository`, `MessageWindowChatMemory` và `MessageChatMemoryAdvisor`. Từ **Spring AI 2.1.0**, nhóm API này được đánh dấu *deprecated* và dự kiến loại bỏ ở 3.0.0 để chuyển sang **Session Memory**. Hãy xác định đúng phiên bản của dự án trước khi sao chép các ví dụ hoặc nâng cấp dependency.
+> **Version scope:** The Java examples use the **Spring AI 1.x** API line with `ChatMemory`, `ChatMemoryRepository`, `MessageWindowChatMemory`, and `MessageChatMemoryAdvisor`. Starting in **Spring AI 2.1.0**, this API group is marked *deprecated* and scheduled for removal in 3.0.0 in favor of **Session Memory**. Confirm your project's exact version before copying examples or upgrading dependencies.
 
-## 2. Hiểu đúng vai trò của JDBC memory
+## 2. Understanding the Role of JDBC Memory
 
-Sơ đồ dưới đây thể hiện đường đi của một tin nhắn trong ứng dụng sử dụng Advisor:
+The diagram below shows the path of a message in an application using an Advisor:
 
 ~~~mermaid
 flowchart TB
-    U["Người dùng<br/>conversationId + câu hỏi"] --> C["ChatClient"]
+    U["User<br/>conversationId + question"] --> C["ChatClient"]
     C --> A["MessageChatMemoryAdvisor"]
-    A --> M["MessageWindowChatMemory<br/>giữ tối đa maxMessages"]
+    A --> M["MessageWindowChatMemory<br/>keeps up to maxMessages"]
     M <--> R["JdbcChatMemoryRepository"]
     R <--> J["JdbcTemplate / DataSource"]
-    J <--> DB[("Cơ sở dữ liệu quan hệ<br/>SPRING_AI_CHAT_MEMORY")]
+    J <--> DB[("Relational database<br/>SPRING_AI_CHAT_MEMORY")]
     A <--> L["Chat Model"]
     L --> C
     C --> U
 ~~~
 
-Các tầng chịu trách nhiệm khác nhau:
+Different layers hold distinct responsibilities:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| `ChatClient` | Gửi yêu cầu tới mô hình và lấy kết quả |
-| `MessageChatMemoryAdvisor` | Đọc/ghi lịch sử ở thời điểm xử lý yêu cầu ChatClient |
-| `ChatMemory`, ví dụ `MessageWindowChatMemory` | Quy định chính sách thêm, đọc, loại bớt thông điệp |
-| `JdbcChatMemoryRepository` | Triển khai `ChatMemoryRepository`, lưu và đọc `Message` bằng SQL |
-| `JdbcTemplate` và `DataSource` | Kết nối và thực thi SQL trên hệ quản trị cơ sở dữ liệu |
-| `JdbcChatMemoryRepositoryDialect` | Cung cấp phần SQL phù hợp với hệ CSDL đang sử dụng |
-| `conversationId` | Khóa logic để tách lịch sử của từng cuộc trò chuyện |
+| `ChatClient` | Sends requests to the model and retrieves responses |
+| `MessageChatMemoryAdvisor` | Reads/writes history while handling a ChatClient request |
+| `ChatMemory`, e.g. `MessageWindowChatMemory` | Defines the policy for adding, reading, and evicting messages |
+| `JdbcChatMemoryRepository` | Implements `ChatMemoryRepository`, storing and reading `Message` records via SQL |
+| `JdbcTemplate` and `DataSource` | Connects to and executes SQL on the database management system |
+| `JdbcChatMemoryRepositoryDialect` | Provides the SQL syntax tailored to the database in use |
+| `conversationId` | Logical key isolating the history of each conversation |
 
-**Repository lưu thông điệp; Advisor mới quyết định thời điểm đưa thông điệp vào prompt thông qua ChatMemory.** Nếu chỉ khai báo repository mà ChatClient không dùng Memory Advisor phù hợp, mô hình sẽ không tự nhìn thấy lịch sử cũ.
+**The repository stores messages; the Advisor decides when to inject messages into the prompt through ChatMemory.** If you only declare a repository without wiring a matching Memory Advisor into ChatClient, the model will not automatically see prior history.
 
-**JDBC giúp dữ liệu tồn tại ngoài tiến trình ứng dụng.** Nó không tự đảm bảo giữ toàn bộ transcript: `MessageWindowChatMemory` có thể loại các message cũ theo `maxMessages`. Nếu nghiệp vụ yêu cầu bản ghi đầy đủ cho giao diện hay kiểm toán, nên dùng thêm một kho lịch sử chuyên biệt.
+**JDBC makes data survive beyond the application process.** It does not automatically preserve the full transcript: `MessageWindowChatMemory` can evict older messages according to `maxMessages`. If business requirements call for a complete record for UI display or auditing, use a dedicated history store alongside it.
 
-## 3. Chuẩn bị dependency và cơ sở dữ liệu
+## 3. Preparing Dependencies and Database
 
-### 3.1. Chọn hệ quản trị dữ liệu
+### 3.1. Choosing a database management system
 
-Các dialect JDBC memory được Spring AI hỗ trợ tùy phiên bản, với những lựa chọn phổ biến gồm PostgreSQL, MySQL/MariaDB, SQL Server và HSQLDB; những phiên bản mới có thêm dialect khác. Các ví dụ sau dùng **PostgreSQL** để dễ đối chiếu giữa cấu hình tự động và builder.
+Supported JDBC memory dialects in Spring AI vary by version, with common options including PostgreSQL, MySQL/MariaDB, SQL Server, and HSQLDB; newer releases add additional dialects. The following examples use **PostgreSQL** so you can easily compare auto-configuration and the manual builder.
 
-Chuẩn bị một PostgreSQL đang hoạt động, một database dành cho ứng dụng và tài khoản có đủ quyền đối với bảng lưu chat memory. Đừng ghi mật khẩu thật trực tiếp trong source code.
+Prepare a running PostgreSQL instance, a database for the application, and an account with sufficient privileges on the chat memory table. Never hardcode real passwords directly in source code.
 
-### 3.2. Dependency cho cấu hình tự động
+### 3.2. Dependencies for auto-configuration
 
-Nếu dự án Maven đã quản lý phiên bản Spring AI bằng BOM tương thích, thêm starter:
+If your Maven project already manages Spring AI versions via a compatible BOM, add the starter:
 
 ~~~xml
 <dependency>
@@ -71,7 +71,7 @@ Nếu dự án Maven đã quản lý phiên bản Spring AI bằng BOM tương t
 </dependency>
 ~~~
 
-Ví dụ tương đương với Gradle:
+Gradle equivalent:
 
 ~~~groovy
 dependencies {
@@ -80,15 +80,15 @@ dependencies {
 }
 ~~~
 
-Starter JDBC memory phục vụ **repository**. Muốn gọi Chat Model thật, dự án còn cần starter của nhà cung cấp mô hình tương ứng, chẳng hạn OpenAI, Ollama hoặc model khác đã cấu hình. **Không cần gọi LLM** khi kiểm tra riêng chức năng lưu và đọc repository.
+The JDBC memory starter serves the **repository**. To invoke a real Chat Model, the project also needs the corresponding model provider starter, such as OpenAI, Ollama, or another configured model. **You do not need to call an LLM** when testing repository persistence and retrieval on its own.
 
-Để tạo thủ công mà không dùng starter auto-configuration, có thể sử dụng artifact triển khai JDBC `org.springframework.ai:spring-ai-model-chat-memory-repository-jdbc` cùng `spring-boot-starter-jdbc` và JDBC driver. Bảo đảm các artifact cùng dòng phiên bản Spring AI; trong một ứng dụng nên chọn cách đăng ký bean nhất quán.
+To construct it manually without starter auto-configuration, you can use the JDBC implementation artifact `org.springframework.ai:spring-ai-model-chat-memory-repository-jdbc` together with `spring-boot-starter-jdbc` and the JDBC driver. Ensure all artifacts share the same Spring AI release line; within a single application, pick one consistent way of registering beans.
 
-## 4. Cách 1 — Spring Boot cấu hình tự động JdbcChatMemoryRepository
+## 4. Approach 1 — Spring Boot Auto-Configures JdbcChatMemoryRepository
 
-### 4.1. Cấu hình kết nối trong application.yml
+### 4.1. Connection settings in application.yml
 
-Ví dụ một cấu hình cho môi trường học tập có PostgreSQL:
+Example configuration for a learning environment with PostgreSQL:
 
 ~~~yaml
 spring:
@@ -101,14 +101,14 @@ spring:
       memory:
         repository:
           jdbc:
-            initialize-schema: always  # Chỉ nên dùng trong môi trường demo do bạn kiểm soát
+            initialize-schema: always  # Only use in a demo environment you control
 ~~~
 
-Trong ứng dụng thật, đặt các biến môi trường `DB_URL`, `DB_USER`, `DB_PASSWORD`; ví dụ `DB_URL=jdbc:postgresql://localhost:5432/learning_ai`. Các biến này được Spring Boot resolve khi chạy, tránh đưa mật khẩu vào source control.
+In a real application, set the environment variables `DB_URL`, `DB_USER`, and `DB_PASSWORD`; for example `DB_URL=jdbc:postgresql://localhost:5432/learning_ai`. Spring Boot resolves these at runtime, keeping passwords out of source control.
 
-Khi có starter, DataSource hợp lệ và điều kiện auto-configuration được đáp ứng, Spring có thể cung cấp bean `JdbcChatMemoryRepository` và bean `ChatMemory` dùng repository đó. Bạn không phải viết mã `new JdbcChatMemoryRepository(...)` hoặc tự đăng ký tất cả các bean.
+When the starter, a valid DataSource, and the auto-configuration conditions are met, Spring can provide a `JdbcChatMemoryRepository` bean and a `ChatMemory` bean using that repository. You do not need to write `new JdbcChatMemoryRepository(...)` or manually register all beans.
 
-### 4.2. Nhận bean do Spring tạo
+### 4.2. Receiving the Spring-managed bean
 
 ~~~java
 import org.springframework.ai.chat.memory.ChatMemoryRepository;
@@ -130,11 +130,11 @@ public class MemoryRepositoryInspector {
 }
 ~~~
 
-Bean `ChatMemoryRepository` ở ví dụ này nên là JDBC khi starter và cấu hình đúng. Nếu kết quả không đúng, kiểm tra context có nhiều bean repository hay đang dùng một bean tự khai báo thay thế. Spring AI có thể cung cấp repository trong RAM khi không có repository chuyên biệt.
+The `ChatMemoryRepository` bean in this example should be JDBC when the starter and configuration are correct. If the check returns false, inspect whether the context contains multiple repository beans or a custom bean overriding it. Spring AI can fall back to an in-memory repository when no specialized repository is present.
 
-### 4.3. Tùy chỉnh số thông điệp giữ lại
+### 4.3. Customizing the number of retained messages
 
-Muốn chủ động chọn cửa sổ, đăng ký một `ChatMemory` dùng repository đang được quản lý bởi Spring:
+To explicitly control the window size, register a `ChatMemory` bean using the Spring-managed repository:
 
 ~~~java
 import org.springframework.ai.chat.memory.ChatMemory;
@@ -156,15 +156,15 @@ public class ChatMemoryConfig {
 }
 ~~~
 
-Đoạn này **không tự tạo JdbcChatMemoryRepository**: nó nhận repository đã có từ auto-configuration và tạo chính sách bộ nhớ. Trong dự án có bean `ChatMemory` khác tự khai báo, cần giữ lại đúng một bean phù hợp hoặc sử dụng qualifier để tránh nhập nhằng.
+This snippet **does not create JdbcChatMemoryRepository itself**: it accepts the repository provided by auto-configuration and defines the memory policy. If another custom `ChatMemory` bean exists in the project, keep only one matching bean or use a qualifier to avoid ambiguity.
 
-`maxMessages(12)` là **12 đối tượng Message**, không phải 12 lượt hỏi đáp hoặc 12 token. Dù repository lưu trong PostgreSQL, chính sách cửa sổ vẫn có thể xóa các thông điệp cũ.
+`maxMessages(12)` means **12 Message objects**, not 12 Q&A turns or 12 tokens. Even though the repository persists to PostgreSQL, the window policy can still evict older messages.
 
-## 5. Cách 2 — Tự xây dựng repository bằng builder
+## 5. Approach 2 — Manually Building the Repository with the Builder
 
-Khi cần quản lý chính xác cách khởi tạo repository, chọn một dialect cố định hoặc tích hợp với hạ tầng `JdbcTemplate` hiện có, có thể khai báo bean thủ công.
+When you need exact control over how the repository is instantiated, want to pin a specific dialect, or need to integrate with an existing `JdbcTemplate` setup, you can declare the bean manually.
 
-### 5.1. Builder với JdbcTemplate và dialect PostgreSQL
+### 5.1. Builder with JdbcTemplate and PostgreSQL dialect
 
 ~~~java
 import org.springframework.ai.chat.memory.repository.jdbc.JdbcChatMemoryRepository;
@@ -186,18 +186,18 @@ public class ManualJdbcMemoryConfig {
 }
 ~~~
 
-Ở đây:
+Here:
 
-1. Spring Boot xây dựng `JdbcTemplate` dựa trên `DataSource`.
-2. Builder nhận `JdbcTemplate` để thực hiện lệnh SQL.
-3. `PostgresChatMemoryRepositoryDialect` biểu diễn cú pháp dành cho PostgreSQL.
-4. `build()` trả về một `JdbcChatMemoryRepository` có thể inject vào `ChatMemory`.
+1. Spring Boot builds `JdbcTemplate` from the `DataSource`.
+2. The builder accepts `JdbcTemplate` to execute SQL statements.
+3. `PostgresChatMemoryRepositoryDialect` provides the SQL dialect for PostgreSQL.
+4. `build()` returns a `JdbcChatMemoryRepository` that can be injected into `ChatMemory`.
 
-**Đừng khai báo đồng thời bean thủ công và một bean cùng chức năng do auto-configuration tạo ra mà không kiểm tra điều kiện đăng ký.** Trong các ví dụ này, hãy chọn **một** phương án tạo repository, rồi dùng nó thống nhất trong ứng dụng.
+**Do not declare a manual bean alongside an auto-configured bean of the same role without checking registration conditions.** In these examples, pick **one** approach to creating the repository and use it consistently throughout the application.
 
-### 5.2. Builder với DataSource
+### 5.2. Builder with DataSource
 
-Builder của Spring AI 1.x còn hỗ trợ truyền `DataSource`:
+The Spring AI 1.x builder also supports passing a `DataSource`:
 
 ~~~java
 import javax.sql.DataSource;
@@ -218,13 +218,13 @@ public class DataSourceMemoryConfig {
 }
 ~~~
 
-Với cách này, dialect có thể được xác định từ thông tin của DataSource cho những hệ CSDL Spring AI hỗ trợ. Nếu dùng một hệ CSDL đặc biệt hoặc phát hiện tự động không phù hợp, hãy truyền dialect tường minh và kiểm tra SQL thực tế.
+With this approach, the dialect can be inferred from the DataSource metadata for databases supported by Spring AI. If you use a specialized database or auto-detection is unsuitable, pass the dialect explicitly and verify the generated SQL.
 
-**Hai lớp `ManualJdbcMemoryConfig` và `DataSourceMemoryConfig` là hai phương án thay thế nhau; không đặt cả hai trong cùng component scan khi chúng đăng ký cùng loại bean.**
+**`ManualJdbcMemoryConfig` and `DataSourceMemoryConfig` are mutually exclusive alternatives; do not place both under the same component scan when they register the same bean type.**
 
-### 5.3. Kết hợp builder với ChatMemory
+### 5.3. Combining the builder with ChatMemory
 
-Khi đã có repository thủ công, `ChatMemory` sử dụng nó giống hệt repository được tạo tự động:
+Once you have a manually built repository, `ChatMemory` uses it identically to an auto-configured one:
 
 ~~~java
 import org.springframework.ai.chat.memory.ChatMemory;
@@ -232,7 +232,7 @@ import org.springframework.ai.chat.memory.repository.jdbc.JdbcChatMemoryReposito
 import org.springframework.ai.chat.memory.MessageWindowChatMemory;
 import org.springframework.context.annotation.Bean;
 
-// Thêm bean này vào lớp @Configuration đã tạo repository.
+// Add this bean to the @Configuration class that created the repository.
 @Bean
 ChatMemory chatMemory(JdbcChatMemoryRepository repository) {
     return MessageWindowChatMemory.builder()
@@ -242,29 +242,29 @@ ChatMemory chatMemory(JdbcChatMemoryRepository repository) {
 }
 ~~~
 
-Builder chỉ tạo **đối tượng repository**. Nó không tự thay thế công việc chuẩn bị bảng, index hoặc chạy migration. Schema phải sẵn sàng trước lần đọc/ghi đầu tiên; có thể sử dụng cơ chế khởi tạo schema của starter hoặc công cụ migration.
+The builder only constructs the **repository object**. It does not replace preparing tables, indexes, or running migrations. The schema must be ready before the first read or write; you can use the starter's schema initialization or a migration tool.
 
-## 6. Quản lý schema: embedded, always, never
+## 6. Schema Management: embedded, always, never
 
-Repository JDBC cần bảng để lưu các thông điệp. Tài liệu Spring AI dùng bảng tên **`SPRING_AI_CHAT_MEMORY`** và cung cấp script SQL theo từng database.
+The JDBC repository needs a table to store messages. Spring AI documentation uses the table name **`SPRING_AI_CHAT_MEMORY`** and provides SQL scripts per database.
 
-Với auto-configuration, các thuộc tính dưới đây quyết định việc chạy script:
+With auto-configuration, the properties below control script execution:
 
-| Thuộc tính | Ý nghĩa |
+| Property | Meaning |
 |---|---|
-| `spring.ai.chat.memory.repository.jdbc.initialize-schema` | Chế độ khởi tạo schema: `embedded`, `always`, `never` |
-| `spring.ai.chat.memory.repository.jdbc.schema` | Đường dẫn script SQL; có thể dùng `classpath:` và placeholder nền tảng |
-| `spring.ai.chat.memory.repository.jdbc.platform` | Giá trị platform dùng cho script theo hệ CSDL khi cần |
+| `spring.ai.chat.memory.repository.jdbc.initialize-schema` | Schema initialization mode: `embedded`, `always`, `never` |
+| `spring.ai.chat.memory.repository.jdbc.schema` | Path to the SQL script; supports `classpath:` and platform placeholders |
+| `spring.ai.chat.memory.repository.jdbc.platform` | Platform value used for database-specific scripts when needed |
 
-Mặc định **`initialize-schema: embedded`**: khởi tạo khi phát hiện cơ sở dữ liệu nhúng được hỗ trợ, không tự động tạo bảng trên PostgreSQL production.
+The default is **`initialize-schema: embedded`**: initializes only when a supported embedded database is detected, and does not automatically create tables on production PostgreSQL.
 
-**Các chế độ:**
+**Modes:**
 
-- **`embedded`**: thuận tiện khi học với database nhúng, không phải giải pháp mặc định cho PostgreSQL ngoài.
-- **`always`**: yêu cầu chạy khởi tạo khi startup; phù hợp môi trường demo có CSDL do bạn kiểm soát, cần đảm bảo script tương thích và an toàn khi chạy lại.
-- **`never`**: không để tính năng này tự chạy DDL; phù hợp khi schema được quản lý bằng Flyway/Liquibase hoặc quá trình triển khai riêng.
+- **`embedded`**: convenient when learning with an embedded database, not a default solution for external PostgreSQL.
+- **`always`**: forces schema initialization at startup; suitable for demo environments with a DB you control, provided the script is compatible and safe to re-run.
+- **`never`**: prevents this feature from running DDL automatically; appropriate when the schema is managed by Flyway/Liquibase or a dedicated deployment process.
 
-Ví dụ cấu hình PostgreSQL production dùng migration:
+Example production PostgreSQL configuration using migrations:
 
 ~~~yaml
 spring:
@@ -280,26 +280,26 @@ spring:
             initialize-schema: never
 ~~~
 
-Khi chọn `never`, hãy tạo bảng bằng script đúng **phiên bản thư viện** trước khi khởi động chức năng chat; không tự viết đại một bảng có vài cột rồi giả định repository có thể đọc/ghi. Đối với builder thủ công khi không có starter hỗ trợ SQL initialization, bạn cũng phải chủ động tạo schema hoặc cấu hình migration.
+When choosing `never`, create the table using the script for your exact **library version** before starting chat features; do not improvise a table with a few guessed columns and assume the repository can read/write it. With the manual builder when no starter provides SQL initialization, you must likewise create the schema proactively or configure migrations.
 
-Một lỗi cấu hình điển hình:
+A typical configuration error looks like:
 
 ~~~text
-Spring Boot khởi động
-  ├─ DataSource kết nối được PostgreSQL
-  ├─ JdbcChatMemoryRepository được tạo
-  └─ Khi đọc/ghi → SQL error: relation/table SPRING_AI_CHAT_MEMORY does not exist
+Spring Boot starts
+  ├─ DataSource connects to PostgreSQL
+  ├─ JdbcChatMemoryRepository is created
+  └─ On read/write → SQL error: relation/table SPRING_AI_CHAT_MEMORY does not exist
 ~~~
 
-Lỗi này cho thấy **repository bean đã được tạo, nhưng bảng cần thiết chưa có**. Kiểm tra database/schema mặc định, quyền của tài khoản kết nối và migration thay vì chỉ sửa Java.
+This error indicates **the repository bean was created, but the required table does not exist yet**. Inspect the default database/schema, connection user privileges, and migrations rather than only modifying Java code.
 
-### Lưu ý khi nâng cấp schema
+### Notes on schema upgrades
 
-Spring AI **2.0.0** bổ sung cột `sequence_id` trong schema JDBC memory để duy trì thứ tự message. Nếu nâng cấp từ 1.x sang phiên bản mới mà vẫn sử dụng JDBC memory cũ, cần kiểm tra hướng dẫn migration và cấu trúc bảng trước khi khởi động. **Không tùy tiện chạy schema khởi tạo mới trên dữ liệu production đang có** khi chưa có phương án sao lưu và migration.
+Spring AI **2.0.0** added a `sequence_id` column in the JDBC memory schema to preserve message ordering. When upgrading from 1.x to a newer version while keeping existing JDBC memory data, check the migration guide and table structure before starting the app. **Never blindly run a new initialization script against existing production data** without a backup and migration plan.
 
-## 7. Tích hợp ChatClient và Advisor
+## 7. Integrating ChatClient and Advisor
 
-Có repository JDBC mới chỉ giải quyết lưu trữ. Để mô hình lấy lại ngữ cảnh theo cuộc trò chuyện, cấu hình **MessageChatMemoryAdvisor** dựa trên `ChatMemory` đã được gắn với repository.
+Having a JDBC repository only solves storage. For the model to retrieve context per conversation, configure **MessageChatMemoryAdvisor** backed by the `ChatMemory` wired to the repository.
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -323,31 +323,31 @@ public class ChatClientMemoryConfig {
 }
 ~~~
 
-Ví dụ hai lời gọi thuộc cùng cuộc trò chuyện:
+Example of two calls belonging to the same conversation:
 
 ~~~java
 String conversationId = "java-learning-session-101";
 
 String first = memoryChatClient.prompt()
-    .user("Tôi có 40 phút để học Java mỗi tối.")
+    .user("I have 40 minutes to study Java every evening.")
     .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, conversationId))
     .call()
     .content();
 
 String second = memoryChatClient.prompt()
-    .user("Tôi đã nói có bao nhiêu phút học mỗi tối?")
+    .user("How many minutes did I say I have to study each evening?")
     .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, conversationId))
     .call()
     .content();
 ~~~
 
-Giá trị `ChatMemory.CONVERSATION_ID` là tham số gắn các yêu cầu với đúng lịch sử. Lượt sau có thể sử dụng dữ kiện từ lượt trước khi chúng vẫn còn trong bộ nhớ cửa sổ.
+`ChatMemory.CONVERSATION_ID` is the parameter binding requests to the matching history. Subsequent turns can reference facts from earlier turns as long as they remain within window memory.
 
-Trong ứng dụng nhiều người dùng, **conversationId phải đi kèm kiểm tra quyền sở hữu và giới hạn theo tenant/user**. Không để client nhập tùy ý ID của người khác rồi đọc dữ liệu. Việc có JDBC không tự bổ sung cơ chế xác thực hoặc phân quyền.
+In multi-user applications, **`conversationId` must be paired with ownership checks and tenant/user scoping**. Never let a client supply someone else's ID arbitrarily to read their data. Having JDBC does not automatically add authentication or authorization.
 
-## 8. Kiểm tra lưu bền vững bằng API repository
+## 8. Testing Persistence Using the Repository API
 
-Bạn có thể xác minh repository hoạt động **không cần gọi mô hình**. Ví dụ đơn giản dưới đây dựa trên `ChatMemoryRepository` đã cấu hình là JDBC:
+You can verify repository behavior **without invoking a model**. The simple example below uses a `ChatMemoryRepository` configured for JDBC:
 
 ~~~java
 import java.util.List;
@@ -367,8 +367,8 @@ public class MemoryReadWriteExample {
 
     public void writeSample() {
         repository.saveAll("verify-jdbc-001", List.of(
-            new UserMessage("Tôi đang học Spring AI."),
-            new AssistantMessage("Ta bắt đầu từ ChatMemory.")
+            new UserMessage("I am learning Spring AI."),
+            new AssistantMessage("Let's start with ChatMemory.")
         ));
     }
 
@@ -376,7 +376,7 @@ public class MemoryReadWriteExample {
         List<Message> messages =
             repository.findByConversationId("verify-jdbc-001");
 
-        System.out.println("Số message: " + messages.size());
+        System.out.println("Message count: " + messages.size());
         messages.forEach(message ->
             System.out.println(message.getMessageType())
         );
@@ -384,145 +384,144 @@ public class MemoryReadWriteExample {
 }
 ~~~
 
-**Quy trình kiểm chứng:**
+**Verification procedure:**
 
-1. Chạy `writeSample()` đúng một lần sau khi database và schema sẵn sàng.
-2. Chạy `readSample()`: kỳ vọng có **2 message** với vai trò **USER** rồi **ASSISTANT**.
-3. Dừng hẳn tiến trình ứng dụng, giữ nguyên database.
-4. Khởi động lại, tạo repository bean với **cùng DataSource** và chạy **chỉ `readSample()`**: vẫn kỳ vọng đọc lại được 2 message.
-5. Đổi `conversationId` sang một ID chưa lưu: danh sách kết quả phải rỗng đối với tình huống không có dữ liệu.
-6. Có thể kiểm tra bằng công cụ SQL để xác nhận các bản ghi tồn tại ở database/schema đúng, nhưng tránh in nội dung riêng tư vào log.
+1. Run `writeSample()` exactly once after the database and schema are ready.
+2. Run `readSample()`: expect **2 messages** with roles **USER** then **ASSISTANT**.
+3. Completely stop the application process while keeping the database intact.
+4. Restart, create the repository bean with the **same DataSource**, and run **only `readSample()`**: you should still read back 2 messages.
+5. Change `conversationId` to an unsaved ID: the returned list must be empty when no data exists.
+6. You can inspect with a SQL client to confirm rows exist in the right database/schema, while avoiding printing private content to logs.
 
-Nếu tạo đối tượng `InMemoryChatMemoryRepository` mới thay cho JDBC ở bước 4, dữ liệu sẽ không được khôi phục vì đối tượng RAM và PostgreSQL là hai nơi lưu khác nhau.
+If you instantiate a new `InMemoryChatMemoryRepository` instead of JDBC in step 4, the data will not be recovered because RAM and PostgreSQL are two separate stores.
 
-### Quan hệ giữa saveAll và ChatMemory.add
+### Relationship between saveAll and ChatMemory.add
 
-`ChatMemoryRepository.saveAll(id, messages)` **thay thế toàn bộ danh sách thông điệp hiện có** của conversation ID tương ứng. Nó không có hợp đồng append từng message.
+`ChatMemoryRepository.saveAll(id, messages)` **replaces the entire existing message list** for that conversation ID. It does not have a single-message append contract.
 
-Khi muốn áp dụng chính sách cửa sổ, ưu tiên:
+When you want to apply the window policy, prefer:
 
 ~~~java
 chatMemory.add(conversationId, List.of(
-    new UserMessage("Tôi muốn học thêm về Vector Store.")
+    new UserMessage("I want to learn more about Vector Store.")
 ));
 ~~~
 
-`ChatMemory` quyết định cách kết hợp thông điệp mới với lịch sử và ghi vào repository. Nếu tự gọi `repository.saveAll(id, List.of(newMessage))`, bạn có thể làm mất các message cũ.
+`ChatMemory` decides how to combine new messages with existing history and persist them to the repository. Calling `repository.saveAll(id, List.of(newMessage))` directly can wipe out older messages.
 
-| Việc cần làm | API phù hợp |
+| Task | Appropriate API |
 |---|---|
-| Đọc các message đã lưu | `repository.findByConversationId(id)` |
-| Liệt kê conversation ID đã lưu | `repository.findConversationIds()` |
-| Ghi thay thế toàn bộ danh sách | `repository.saveAll(id, messages)` |
-| Xóa lịch sử một conversation | `repository.deleteByConversationId(id)` |
-| Thêm message qua chính sách bộ nhớ | `chatMemory.add(id, messages)` |
-| Đọc bộ nhớ dùng cho prompt | `chatMemory.get(id)` |
+| Read saved messages | `repository.findByConversationId(id)` |
+| List saved conversation IDs | `repository.findConversationIds()` |
+| Overwrite the entire list | `repository.saveAll(id, messages)` |
+| Delete a conversation's history | `repository.deleteByConversationId(id)` |
+| Add messages via memory policy | `chatMemory.add(id, messages)` |
+| Read memory for a prompt | `chatMemory.get(id)` |
 
-Cần phân biệt dữ liệu repository còn lưu với toàn bộ lịch sử người dùng từng thấy: nếu `MessageWindowChatMemory` đã loại message cũ theo `maxMessages`, việc đọc JDBC repository không tự phục hồi được message đã bị xóa.
+Distinguish data still stored in the repository from the full history a user once saw: if `MessageWindowChatMemory` already evicted older messages due to `maxMessages`, reading the JDBC repository will not recover deleted messages.
 
-## 9. So sánh builder và auto-configuration
+## 9. Comparing Builder and Auto-Configuration
 
-| Tiêu chí | Cấu hình tự động | Builder thủ công |
+| Criterion | Auto-configuration | Manual builder |
 |---|---|---|
-| Nguồn tạo repository bean | Starter Spring AI và điều kiện auto-configuration | Lớp `@Configuration` của ứng dụng |
-| Kết nối DB | DataSource từ Spring Boot | Có thể dùng DataSource hoặc JdbcTemplate do ứng dụng cung cấp |
-| Chọn dialect | Thường xác định theo DataSource | Có thể truyền dialect tường minh |
-| Số dòng code | Ít | Nhiều hơn nhưng chủ động |
-| Quản lý schema | Có các thuộc tính khởi tạo schema khi dùng starter | Builder tự nó không chạy migration; cần bảo đảm schema sẵn sàng |
-| Tùy biến ChatMemory | Có thể khai báo ChatMemory riêng, ví dụ maxMessages | Tạo ChatMemory từ repository tự xây dựng |
-| Khi nào nên dùng | Ứng dụng Spring Boot chuẩn, cấu hình DB thông thường | Hệ thống cần tùy chỉnh kết nối, dialect, transaction hoặc vòng đời bean |
+| Source of repository bean | Spring AI starter and auto-configuration conditions | Application `@Configuration` class |
+| DB connection | DataSource from Spring Boot | Can use application-provided DataSource or JdbcTemplate |
+| Dialect selection | Usually inferred from DataSource | Can pass an explicit dialect |
+| Lines of code | Minimal | More code, but explicit control |
+| Schema management | Includes schema initialization properties via starter | Builder itself does not run migrations; you must ensure schema readiness |
+| ChatMemory customization | Can declare a custom ChatMemory, e.g., maxMessages | Builds ChatMemory from the manually created repository |
+| When to use | Standard Spring Boot apps with typical DB config | Systems needing custom connection, dialect, transaction, or bean lifecycle control |
 
-**Kết quả cần giống nhau:** cả hai tạo được `JdbcChatMemoryRepository` tương thích với `ChatMemoryRepository`; phần còn lại của ứng dụng nên phụ thuộc abstraction phù hợp.
+**The expected outcome is the same:** both produce a `JdbcChatMemoryRepository` compatible with `ChatMemoryRepository`; the rest of the application should depend on the appropriate abstraction.
 
-Khi dùng builder, API của các phiên bản Spring AI 1.x còn hỗ trợ truyền `transactionManager(...)` nếu ứng dụng cần kiểm soát giao dịch; không nên tự thêm cấu hình giao dịch tùy ý nếu chưa biết DataSource và PlatformTransactionManager thực tế.
+When using the builder, the Spring AI 1.x API also supports passing `transactionManager(...)` if the application needs explicit transaction control; avoid adding arbitrary transaction configurations without knowing the actual DataSource and PlatformTransactionManager.
 
-## 10. Lỗi thường gặp
+## 10. Common Errors
 
-### Lỗi 1: Repository vẫn là InMemory
+### Error 1: Repository is still InMemory
 
-**Biểu hiện:** ứng dụng trả lời đúng ở một phiên nhưng mất lịch sử sau restart.
+**Symptom:** the application answers properly during one session but loses history after a restart.
 
-**Kiểm tra:** dependency JDBC memory starter đã vào classpath chưa; có DataSource dùng được không; bean nào đang được inject; có tự tạo InMemoryChatMemoryRepository ở nơi khác không; `ChatMemory` thực tế đang tham chiếu repository nào.
+**Check:** whether the JDBC memory starter dependency is on the classpath; whether a usable DataSource exists; which bean is actually injected; whether an `InMemoryChatMemoryRepository` is manually created elsewhere; and which repository `ChatMemory` actually references.
 
-### Lỗi 2: Bảng chưa được tạo
+### Error 2: Table has not been created
 
-**Biểu hiện:** SQL báo bảng `SPRING_AI_CHAT_MEMORY` không tồn tại.
+**Symptom:** SQL reports that table `SPRING_AI_CHAT_MEMORY` does not exist.
 
-**Kiểm tra:** `initialize-schema`, môi trường PostgreSQL so với embedded, migration Flyway/Liquibase, schema mặc định, quyền DDL/DML, đường dẫn script của đúng phiên bản.
+**Check:** `initialize-schema`, PostgreSQL vs. embedded environment, Flyway/Liquibase migrations, default schema, DDL/DML privileges, and the script path for your exact version.
 
-### Lỗi 3: Dialect không khớp hệ CSDL
+### Error 3: Dialect does not match the database
 
-**Biểu hiện:** lỗi cú pháp SQL hoặc lỗi đặc thù driver.
+**Symptom:** SQL syntax errors or driver-specific errors.
 
-**Kiểm tra:** tên và phiên bản database, JDBC URL, dialect được chọn. Với builder, truyền dialect phù hợp; với auto-configuration, kiểm tra phát hiện dialect và sự hỗ trợ của phiên bản Spring AI đang chạy.
+**Check:** database name and version, JDBC URL, and selected dialect. With the builder, pass the matching dialect; with auto-configuration, verify dialect detection and support in your running Spring AI version.
 
-### Lỗi 4: Không nhớ lượt trước dù có bảng JDBC
+### Error 4: Previous turn forgotten despite JDBC table existing
 
-**Biểu hiện:** bảng có message, nhưng câu trả lời của ChatClient không dùng lịch sử.
+**Symptom:** the table contains messages, yet ChatClient responses ignore history.
 
-**Kiểm tra:** Advisor có gắn với đúng ChatClient, dùng `ChatMemory` và `JdbcChatMemoryRepository` đúng instance, conversation ID có ổn định qua các lượt, các message liên quan còn nằm trong cửa sổ hay không.
+**Check:** whether the Advisor is attached to the right ChatClient, whether the right `ChatMemory` and `JdbcChatMemoryRepository` instances are used, whether the conversation ID stays consistent across turns, and whether relevant messages are still within the window.
 
-### Lỗi 5: Mất message hoặc ghi đè trong xử lý đồng thời
+### Error 5: Lost messages or overwrites under concurrency
 
-**Biểu hiện:** hai yêu cầu gần nhau dùng cùng conversation ID nhưng một phần lịch sử không còn.
+**Symptom:** two closely spaced requests share the same conversation ID, yet part of the history disappears.
 
-**Nguyên nhân có thể:** `saveAll` thực hiện ghi thay thế; nhiều luồng cùng đọc danh sách cũ rồi ghi danh sách mới có thể tạo điều kiện mất cập nhật.
+**Possible cause:** `saveAll` performs a full replacement write; multiple threads reading the old list concurrently and then writing new lists can cause lost updates.
 
-**Hướng xử lý:** kiểm tra chính sách giao dịch, serialize thao tác theo conversation ID nếu cần và xác định chiến lược xử lý cạnh tranh phù hợp cho nhiều instance.
+**Remediation:** review transaction policies, serialize operations per conversation ID if needed, and define an appropriate concurrency strategy across multiple instances.
 
-### Lỗi 6: Lưu sai loại message
+### Error 6: Incorrectly persisted message types
 
-Ở API chat memory repository truyền thống, **tool call message không được bảo toàn đầy đủ** trong một số phiên bản/triển khai JDBC memory. Nếu ứng dụng sử dụng tool calling, phải thử round-trip của `AssistantMessage` có tool call và `ToolResponseMessage` trên đúng phiên bản thư viện. Trong Spring AI hiện đại, tài liệu khuyến nghị **Session Memory JDBC repository** để lưu đầy đủ các loại message.
+In the legacy chat memory repository API, **tool call messages are not fully preserved** in some JDBC memory versions/implementations. If your application uses tool calling, test round-tripping an `AssistantMessage` with tool calls and a `ToolResponseMessage` on your exact library version. In modern Spring AI, the documentation recommends **Session Memory JDBC repository** to persist all message types completely.
 
-## 11. Lưu ý về quyền riêng tư, chi phí và bộ nhớ ngữ nghĩa
+## 11. Notes on Privacy, Cost, and Semantic Memory
 
-**Quyền riêng tư.** Nội dung chat có thể chứa dữ liệu cá nhân hoặc nghiệp vụ. Sử dụng tài khoản database có quyền tối thiểu, bảo vệ kết nối, thiết lập chính sách backup/retention/xóa và kiểm soát ai có thể truy xuất từng conversation ID. Xóa bản ghi từ repository không đồng nghĩa tự xóa bản sao trong log, cache hoặc Vector Store.
+**Privacy.** Chat contents may include personal or business data. Use least-privilege database accounts, secure connections, define backup/retention/deletion policies, and enforce who can access each conversation ID. Deleting records from the repository does not automatically erase copies in logs, caches, or a Vector Store.
 
-**Chi phí và độ trễ.** JDBC thêm thao tác I/O nhưng lưu được qua restart. Mọi lần tái chèn nhiều message vào prompt có thể làm tăng token và thời gian xử lý. `maxMessages` chỉ giới hạn **số message**, không giới hạn token. Cần quan sát tải DB, kết nối, token và độ trễ khi tăng số lượt hội thoại.
+**Cost and latency.** JDBC adds I/O operations while enabling persistence across restarts. Re-injecting many messages into every prompt increases token usage and processing time. `maxMessages` only caps **message count**, not tokens. Monitor DB load, connections, token consumption, and latency as conversation turns grow.
 
-**Tính nhất quán.** Dữ liệu cũ có thể không còn đúng ("trước đây có 30 phút, nay có 60 phút mỗi tối"). Lưu bền vững không tự phân xử đâu là dữ kiện mới nhất. Khi xây dựng hồ sơ sở thích hoặc quyết định lâu dài, cần quy tắc cập nhật và xác định nguồn dữ kiện.
+**Consistency.** Older facts may become outdated ("used to have 30 minutes, now has 60 minutes each evening"). Persistence alone does not arbitrate which fact is latest. When building preference profiles or long-term decisions, establish update rules and a source of truth.
 
-**Bộ nhớ ngữ nghĩa.** Vector Store dùng cho truy xuất thông tin liên quan từ lịch sử dài hoặc tài liệu bên ngoài. `JdbcChatMemoryRepository` **không tự nhúng vector, tạo embedding hoặc tìm kiếm tương đồng**. Nếu tích hợp semantic memory, cần một cơ chế riêng để ghi, truy vấn, lọc theo chủ sở hữu và kiểm tra thời điểm của dữ liệu. Sau đó Advisor hoặc logic ứng dụng mới đưa kết quả truy xuất vào prompt.
+**Semantic memory.** A Vector Store handles retrieving relevant information from long histories or external documents. `JdbcChatMemoryRepository` **does not embed vectors, generate embeddings, or perform similarity search**. If integrating semantic memory, build a separate mechanism to write, query, filter by owner, and check data freshness. An Advisor or application logic then injects retrieved results into the prompt.
 
-## 12. Bài tập thực hành
+## 12. Hands-on Exercises
 
-### Bài tập A — Auto-configuration
+### Exercise A — Auto-configuration
 
-Dùng Spring Boot với PostgreSQL, Spring AI JDBC memory starter và JDBC driver. Thiết lập kết nối bằng biến môi trường. Trong môi trường thử nghiệm do bạn kiểm soát, cho Spring khởi tạo schema. Inject `ChatMemoryRepository` và xác nhận bean dùng JDBC, sau đó ghi và đọc hai message theo một conversation ID. Khởi động lại ứng dụng và đọc mà không ghi lại.
+Use Spring Boot with PostgreSQL, the Spring AI JDBC memory starter, and the JDBC driver. Configure the connection via environment variables. In a test environment you control, let Spring initialize the schema. Inject `ChatMemoryRepository` and confirm the bean uses JDBC, then write and read two messages under a conversation ID. Restart the application and read without writing again.
 
-**Tiêu chí đạt:** cùng database và conversation ID vẫn trả lại dữ liệu sau restart; đổi sang ID chưa lưu không nhận các message trước đó.
+**Passing criteria:** the same database and conversation ID still return the data after restart; switching to an unsaved ID returns none of the prior messages.
 
-### Bài tập B — Builder
+### Exercise B — Builder
 
-Thay auto-configuration bằng phương án bean thủ công dùng `JdbcTemplate` cùng `PostgresChatMemoryRepositoryDialect`. Bảo đảm bảng đã có trước khi chạy, rồi lặp lại thao tác đọc/ghi. Thử builder dùng `DataSource` để so sánh.
+Replace auto-configuration with a manual bean using `JdbcTemplate` and `PostgresChatMemoryRepositoryDialect`. Ensure the table already exists before running, then repeat the read/write checks. Try the `DataSource` builder as well to compare.
 
-**Tiêu chí đạt:** hai cách tạo repository cho cùng loại kết quả và dữ liệu được giữ bền vững.
+**Passing criteria:** both repository creation methods yield the same behavior and data persists durably.
 
-### Bài tập C — ChatClient và cửa sổ
+### Exercise C — ChatClient and windowing
 
-Tạo `MessageWindowChatMemory` với `maxMessages(6)`, gắn `MessageChatMemoryAdvisor` vào ChatClient, dùng cùng conversation ID qua bốn lượt liên tiếp. Kiểm tra số message trong `ChatMemory` và trong repository. Đổi conversation ID để xác minh các cuộc trò chuyện tách biệt.
+Create a `MessageWindowChatMemory` with `maxMessages(6)`, attach `MessageChatMemoryAdvisor` to ChatClient, and use the same conversation ID across four consecutive turns. Check the message count in `ChatMemory` and in the repository. Switch conversation IDs to verify conversations remain isolated.
 
-**Tiêu chí đạt:** các message trong cửa sổ phản ánh đúng chính sách giới hạn; không suy ra số message bằng số lượt; không lộ lịch sử giữa các ID.
+**Passing criteria:** messages in the window reflect the eviction policy accurately; message count is not assumed equal to turn count; no history leaks across IDs.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Khi nào nên dùng starter tự động, khi nào nên sử dụng `JdbcChatMemoryRepository.builder()`?
-2. Builder có tự tạo bảng `SPRING_AI_CHAT_MEMORY` khi thiếu schema không?
-3. Vì sao trên PostgreSQL, `initialize-schema: embedded` thường chưa đủ để tạo bảng?
-4. Có repository JDBC rồi, vì sao ChatClient vẫn có thể quên một lượt cũ?
-5. `saveAll(id, List.of(message))` có phải cách append thông điệp an toàn không?
-6. Cần kiểm tra gì để người dùng A không truy xuất lịch sử của người dùng B?
-7. Khi nào nên dùng kho transcript riêng hoặc Vector Store thay vì chỉ tăng `maxMessages`?
+1. When should you use the auto-configuration starter versus `JdbcChatMemoryRepository.builder()`?
+2. Does the builder automatically create the `SPRING_AI_CHAT_MEMORY` table if the schema is missing?
+3. Why is `initialize-schema: embedded` usually insufficient to create tables on PostgreSQL?
+4. Even with a JDBC repository configured, why might ChatClient still forget an earlier turn?
+5. Is `saveAll(id, List.of(message))` a safe way to append a single message?
+6. What checks are needed so user A cannot retrieve user B's history?
+7. When should you use a separate transcript store or Vector Store instead of merely increasing `maxMessages`?
 
-## 13. Tổng kết
+## 13. Summary
 
-`JdbcChatMemoryRepository` là triển khai `ChatMemoryRepository` lưu thông điệp hội thoại bằng JDBC vào hệ CSDL quan hệ. Bạn có thể để **Spring Boot cấu hình tự động bằng JDBC memory starter** hoặc **tạo bean thủ công qua builder với JdbcTemplate/DataSource và dialect**. Cả hai cách đều cần DataSource hoạt động, schema đúng phiên bản, conversation ID ổn định và cơ chế phân quyền phù hợp.
+`JdbcChatMemoryRepository` is a `ChatMemoryRepository` implementation that persists conversation messages to a relational database via JDBC. You can let **Spring Boot auto-configure it via the JDBC memory starter** or **manually create the bean using the builder with JdbcTemplate/DataSource and a dialect**. Both approaches require a working DataSource, a version-matching schema, stable conversation IDs, and proper authorization checks.
 
-Repository giải quyết lưu/truy xuất; `ChatMemory` quyết định giữ bao nhiêu message và `MessageChatMemoryAdvisor` đưa lịch sử vào ChatClient. Lưu bền vững không thay thế cho chính sách cửa sổ, quản lý token, xử lý cập nhật đồng thời hoặc bảo vệ dữ liệu nhạy cảm. Với dự án nâng cấp lên Spring AI 2.1+, cần theo dõi lộ trình chuyển API chat memory cũ sang Session Memory.
+The repository handles persistence and retrieval; `ChatMemory` decides how many messages to retain, and `MessageChatMemoryAdvisor` feeds history into ChatClient. Persistent storage does not replace window policies, token management, concurrency control, or protection of sensitive data. For projects upgrading to Spring AI 2.1+, follow the migration path from legacy chat memory APIs to Session Memory.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring AI 1.0 Reference — Chat Memory / JdbcChatMemoryRepository](https://docs.spring.io/spring-ai/reference/1.0/api/chat-memory.html): starter, ví dụ auto-configuration/builder, schema initialization và dialect.
-- [Spring AI 1.1.4 API — JdbcChatMemoryRepository.Builder](https://docs.spring.io/spring-ai/docs/1.1.4/api/org/springframework/ai/chat/memory/repository/jdbc/JdbcChatMemoryRepository.Builder.html): các phương thức `jdbcTemplate`, `dataSource`, `dialect`, `transactionManager`.
-- [Spring AI Reference — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): tài liệu phiên bản hiện hành và lộ trình chuyển sang Session Memory.
-
+- [Spring AI 1.0 Reference — Chat Memory / JdbcChatMemoryRepository](https://docs.spring.io/spring-ai/reference/1.0/api/chat-memory.html): starter, auto-configuration/builder examples, schema initialization, and dialects.
+- [Spring AI 1.1.4 API — JdbcChatMemoryRepository.Builder](https://docs.spring.io/spring-ai/docs/1.1.4/api/org/springframework/ai/chat/memory/repository/jdbc/JdbcChatMemoryRepository.Builder.html): `jdbcTemplate`, `dataSource`, `dialect`, and `transactionManager` methods.
+- [Spring AI Reference — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): current documentation and migration path to Session Memory.

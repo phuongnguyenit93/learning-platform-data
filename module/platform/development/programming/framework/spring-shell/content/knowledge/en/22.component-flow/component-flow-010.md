@@ -1,24 +1,24 @@
-# Kiểm thử các nhánh, hủy thao tác và giá trị mặc định
+# Testing Branches, Cancellation, and Default Values
 
-`ComponentFlow` trong Spring Shell 3.x ghép nhiều component nhập liệu thành một luồng tương tác. Khi flow có nhánh rẽ, xác nhận và giá trị mặc định, chỉ kiểm tra wizard hiển thị được là chưa đủ. Cần xác minh đúng component được chạy, kết quả được lưu, thao tác bị từ chối không tạo side effect và các giá trị mặc định không khiến người dùng vô tình xác nhận một hành động quan trọng.
+`ComponentFlow` in Spring Shell 3.x chains multiple input components into an interactive workflow. When a flow has branches, confirmations, and default values, merely verifying that the wizard renders is not enough. You must verify that the right component runs, results are stored, declined operations produce no side effects, and default values do not cause users to accidentally confirm an important action.
 
-Bài học sử dụng API `ComponentFlow` của Spring Shell 3.3.x. Trọng tâm gồm `next(...)`, `defaultValue(...)`, `resultValue(...)`, `ResultMode`, `ComponentFlowResult`, cùng bộ kiểm thử `@ShellTest` và `ShellTestClient`.
+This lesson uses the Spring Shell 3.3.x `ComponentFlow` API. The focus includes `next(...)`, `defaultValue(...)`, `resultValue(...)`, `ResultMode`, `ComponentFlowResult`, as well as the `@ShellTest` and `ShellTestClient` test suite.
 
-## 1. Cấu trúc một ComponentFlow
+## 1. Structure of a ComponentFlow
 
-Một flow được xây dựng bằng `ComponentFlow.Builder`. Mỗi component có một ID duy nhất; builder thêm các component theo thứ tự mặc định. Có thể thay đổi luồng đi bằng hàm `next(...)`.
+A flow is constructed using `ComponentFlow.Builder`. Each component has a unique ID; the builder adds components in their default order. You can change the execution path using `next(...)`.
 
-Các component thường dùng:
+Commonly used components:
 
-| Builder method | Loại input | Giá trị trả về |
+| Builder method | Input type | Return value |
 |---|---|---|
-| `withStringInput(id)` | Nhập văn bản | `String` |
-| `withPathInput(id)` | Nhập đường dẫn | `String` |
-| `withConfirmationInput(id)` | Xác nhận có/không | `Boolean` |
-| `withSingleItemSelector(id)` | Chọn một mục | Một mục được chọn |
-| `withMultiItemSelector(id)` | Chọn nhiều mục | Danh sách mục được chọn |
+| `withStringInput(id)` | Text input | `String` |
+| `withPathInput(id)` | Path input | `String` |
+| `withConfirmationInput(id)` | Yes/no confirmation | `Boolean` |
+| `withSingleItemSelector(id)` | Single-item selection | A single selected item |
+| `withMultiItemSelector(id)` | Multi-item selection | List of selected items |
 
-Ví dụ đơn giản:
+Simple example:
 
 ```java
 import org.springframework.shell.component.flow.ComponentFlow;
@@ -37,11 +37,11 @@ public class SetupWizard {
         ComponentFlow flow = componentFlowBuilder.clone()
             .reset()
             .withStringInput("projectName")
-                .name("Tên project")
+                .name("Project name")
                 .defaultValue("demo")
                 .and()
             .withConfirmationInput("create")
-                .name("Tạo project?")
+                .name("Create project?")
                 .defaultValue(false)
                 .and()
             .build();
@@ -51,59 +51,59 @@ public class SetupWizard {
 }
 ```
 
-`clone().reset()` tạo một cấu hình builder mới từ builder được inject và xóa các component đã cấu hình trước đó. Cách này giúp mỗi lần chạy wizard bắt đầu từ cùng một định nghĩa, tránh tích lũy component nếu builder được dùng lại.
+`clone().reset()` creates a fresh builder configuration from the injected builder and clears previously configured components. This ensures each wizard run starts from the same definition, avoiding accumulating components if the builder is reused.
 
-`build()` tạo `ComponentFlow`; `run()` thực thi flow và trả về `ComponentFlowResult`.
+`build()` creates the `ComponentFlow`; `run()` executes the flow and returns `ComponentFlowResult`.
 
-## 2. Thứ tự mặc định và điều hướng bằng next
+## 2. Default order and navigation with next
 
-Nếu không khai báo `next(...)`, các component chạy theo thứ tự được thêm vào builder.
+Without declaring `next(...)`, components run in the order they were added to the builder.
 
-Khi cần rẽ nhánh, `next(...)` nhận context của component vừa hoàn thành và trả về ID của component tiếp theo. ID này phải trùng với ID được truyền vào `withStringInput`, `withConfirmationInput` hoặc builder tương ứng.
+When branching is needed, `next(...)` receives the context of the component that just completed and returns the ID of the next component. This ID must match the ID passed into `withStringInput`, `withConfirmationInput`, or the corresponding builder method.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.LinkedHashMap;
 import java.util.Map;
 
 Map<String, String> modes = new LinkedHashMap<>();
-modes.put("Cơ bản", "basic");
-modes.put("Nâng cao", "advanced");
+modes.put("Basic", "basic");
+modes.put("Advanced", "advanced");
 
 ComponentFlow flow = componentFlowBuilder.clone()
     .reset()
     .withSingleItemSelector("mode")
-        .name("Chọn cách cấu hình")
+        .name("Select configuration mode")
         .selectItems(modes)
         .next(ctx -> ctx.getResultItem().get().getItem())
         .and()
     .withStringInput("basic")
-        .name("Tên project")
+        .name("Project name")
         .defaultValue("demo")
         .and()
     .withStringInput("advanced")
-        .name("Tên project")
+        .name("Project name")
         .defaultValue("demo")
         .and()
     .build();
 ```
 
-Trong ví dụ, selector trả về ID `basic` hoặc `advanced`, tương ứng với component có ID đó. Component không được chọn sẽ bị bỏ qua.
+In this example, the selector returns ID `basic` or `advanced`, matching the component with that ID. The unselected component is skipped.
 
-Quy tắc quan trọng của `next(...)`:
+Important rules of `next(...)`:
 
-- Trả về ID hợp lệ: flow chuyển tới component có ID đó.
-- Trả về `null`: flow dừng tại component hiện tại.
-- Trả về ID không tồn tại: flow cũng dừng.
+- Returns a valid ID: the flow jumps to the component with that ID.
+- Returns `null`: the flow stops at the current component.
+- Returns a non-existent ID: the flow also stops.
 
-Dùng `null` để biểu diễn điểm dừng có chủ đích. Không nên trả một ID giả chỉ để ép flow dừng vì cách đó làm ý định điều hướng khó đọc.
+Use `null` to represent an intentional stopping point. Do not return a fake ID just to force the flow to stop, as doing so obscures navigation intent.
 
-## 3. Tách quyết định rẽ nhánh thành hàm thuần
+## 3. Extracting branching decisions into a pure function
 
-Khi nhánh flow phụ thuộc vào một giá trị Boolean hoặc lựa chọn, hãy tách quyết định thành hàm nhỏ. Hàm này không đọc terminal, không gọi service và không thay đổi dữ liệu.
+When a flow branch depends on a Boolean value or selection, extract the decision into a small function. This function does not read the terminal, call services, or mutate data.
 
-Ví dụ quyết định sau bước xác nhận:
+Example decision after confirmation:
 
 ```java
 static String nextAfterConfirmation(Boolean approved) {
@@ -111,27 +111,27 @@ static String nextAfterConfirmation(Boolean approved) {
 }
 ```
 
-Dùng trong builder:
+Using it in the builder:
 
 ```java
 .withConfirmationInput("confirm")
-    .name("Xác nhận triển khai?")
+    .name("Confirm deployment?")
     .defaultValue(false)
     .next(ctx -> nextAfterConfirmation(ctx.getResultValue()))
     .and()
 .withStringInput("releaseVersion")
-    .name("Phiên bản phát hành")
+    .name("Release version")
     .defaultValue("latest")
     .and()
 ```
 
-Hàm dùng `Boolean.TRUE.equals(...)` để xử lý an toàn cả trường hợp giá trị là `null`. Chỉ giá trị `true` mới đi tiếp; `false` hoặc `null` đều dừng flow.
+The function uses `Boolean.TRUE.equals(...)` to safely handle `null` values as well. Only `true` proceeds; `false` or `null` both stop the flow.
 
-Việc tách hàm giúp kiểm thử nhánh mà không cần tạo terminal hoặc mô phỏng phím bấm.
+Extracting the function allows testing branches without setting up a terminal or simulating keystrokes.
 
-## 4. Dùng xác nhận để hủy thao tác an toàn
+## 4. Using confirmation to cancel operations safely
 
-Giả sử wizard thu thập môi trường và phiên bản trước khi triển khai. Người dùng phải xác nhận trước khi gọi service thực hiện thao tác.
+Suppose a wizard collects environment and version before deploying. The user must confirm before calling the service to perform the operation.
 
 ```java
 import org.springframework.shell.component.context.ComponentContext;
@@ -155,16 +155,16 @@ public class ReleaseWizard {
         ComponentFlow flow = componentFlowBuilder.clone()
             .reset()
             .withStringInput("environment")
-                .name("Môi trường")
+                .name("Environment")
                 .defaultValue("staging")
                 .and()
             .withConfirmationInput("confirm")
-                .name("Xác nhận triển khai?")
+                .name("Confirm deployment?")
                 .defaultValue(false)
                 .next(ctx -> nextAfterConfirmation(ctx.getResultValue()))
                 .and()
             .withStringInput("releaseVersion")
-                .name("Phiên bản")
+                .name("Version")
                 .defaultValue("latest")
                 .and()
             .build();
@@ -174,14 +174,14 @@ public class ReleaseWizard {
 
         Boolean approved = values.get("confirm", Boolean.class);
         if (!Boolean.TRUE.equals(approved)) {
-            return "Đã hủy thao tác triển khai.";
+            return "Deployment operation cancelled.";
         }
 
         String environment = values.get("environment", String.class);
         String version = values.get("releaseVersion", String.class);
 
         releaseService.deploy(environment, version);
-        return "Đã triển khai " + version + " lên " + environment;
+        return "Deployed " + version + " to " + environment;
     }
 
     static String nextAfterConfirmation(Boolean approved) {
@@ -190,113 +190,113 @@ public class ReleaseWizard {
 }
 ```
 
-Khi người dùng chọn `No`, `nextAfterConfirmation` trả về `null`, nên component `releaseVersion` không chạy. Sau khi `flow.run()` kết thúc, code đọc kết quả `confirm`; nếu giá trị không phải `true`, phương thức trả về ngay và không gọi `releaseService.deploy(...)`.
+When the user chooses `No`, `nextAfterConfirmation` returns `null`, so the `releaseVersion` component does not run. After `flow.run()` completes, the code reads the `confirm` result; if the value is not `true`, the method returns immediately and does not call `releaseService.deploy(...)`.
 
-Đây là cách biểu diễn hủy thao tác ở cấp nghiệp vụ:
+This is how cancellation is represented at the business level:
 
-1. Người dùng từ chối xác nhận.
-2. Flow dừng trước bước nhập phiên bản.
-3. Kết quả `confirm=false` được đọc từ context.
-4. Ứng dụng trả thông báo hủy.
-5. Service thực hiện thao tác không được gọi.
+1. The user declines confirmation.
+2. The flow stops before the version input step.
+3. The result `confirm=false` is read from the context.
+4. The application returns a cancellation message.
+5. The service performing the operation is not called.
 
-`ComponentFlowResult` cung cấp `getContext()` để lấy context cuối của flow. Các input mặc định lưu kết quả vào context theo ID của component; `storeResult` mặc định là `true`. Nếu đặt `storeResult(false)`, component sẽ không tự lưu kết quả vào context, vì vậy không thể đọc giá trị đó theo cách trên.
+`ComponentFlowResult` provides `getContext()` to obtain the final flow context. By default, inputs save their results into the context under the component's ID; `storeResult` defaults to `true`. If `storeResult(false)` is set, the component will not automatically store its result in the context, so that value cannot be read in this way.
 
-### 4.1. Dừng flow không tự hoàn tác side effect
+### 4.1. Stopping a flow does not automatically roll back side effects
 
-`next(null)` chỉ dừng các component tiếp theo. Nó không rollback những thao tác đã thực hiện trước đó.
+`next(null)` only stops subsequent components. It does not roll back operations already executed earlier.
 
-Vì vậy, không nên gửi email, ghi dữ liệu, tạo tài nguyên hoặc triển khai thật trong `preHandler`, `postHandler` hay ngay trong hàm quyết định `next(...)` nếu các bước xác nhận vẫn còn ở phía sau.
+Therefore, do not send emails, write data, create resources, or perform actual deployments inside `preHandler`, `postHandler`, or directly inside `next(...)` if confirmation steps still lie ahead.
 
-Nên để các component thu thập và xác nhận dữ liệu. Chỉ gọi service thực hiện nghiệp vụ sau khi `flow.run()` kết thúc và ứng dụng xác minh kết quả xác nhận là `true`.
+Let components collect and confirm data. Invoke the business service only after `flow.run()` finishes and the application verifies that the confirmation result is `true`.
 
-`ComponentFlowResult` có `getContext()`; API này không cung cấp một cờ `isCancelled()` riêng. Nếu ứng dụng cần phân biệt hủy, hãy lưu một lựa chọn xác nhận hoặc trạng thái nghiệp vụ rõ ràng trong flow context.
+`ComponentFlowResult` has `getContext()`; this API does not provide a separate `isCancelled()` flag. If the application needs to distinguish cancellation, store an explicit confirmation choice or business status in the flow context.
 
-Việc nhấn Ctrl+C hoặc đóng terminal là một tình huống ngắt ở tầng terminal. Không nên tự coi nó là kết quả xác nhận `false`; hãy kiểm tra và xử lý hành vi interruption riêng theo cách ứng dụng khởi chạy shell.
+Pressing Ctrl+C or closing the terminal is an interruption at the terminal layer. Do not treat it automatically as a `false` confirmation result; test and handle interruption behavior separately according to how the application launches the shell.
 
-## 5. Giá trị mặc định với defaultValue
+## 5. Default values with defaultValue
 
-`defaultValue(...)` đặt giá trị mặc định cho component input.
+`defaultValue(...)` sets the default value for an input component.
 
-Ví dụ với chuỗi:
+Example with a string:
 
 ```java
 .withStringInput("environment")
-    .name("Môi trường")
+    .name("Environment")
     .defaultValue("staging")
     .and()
 ```
 
-Nếu người dùng chấp nhận giá trị mặc định mà không thay đổi input, kết quả được lưu là `staging`.
+If the user accepts the default value without changing the input, the stored result is `staging`.
 
-Với xác nhận:
+With confirmation:
 
 ```java
 .withConfirmationInput("confirm")
-    .name("Xác nhận xóa dữ liệu?")
+    .name("Confirm data deletion?")
     .defaultValue(false)
     .and()
 ```
 
-Giá trị mặc định `false` yêu cầu người dùng chủ động chọn đồng ý nếu muốn tiếp tục. Đây là lựa chọn an toàn cho thao tác xóa, ghi đè, phát hành hoặc thay đổi môi trường.
+A default value of `false` requires the user to actively choose yes to continue. This is the safe choice for delete, overwrite, release, or environment-change operations.
 
-| Input | Giá trị mặc định gợi ý | Lý do |
+| Input | Suggested default value | Reason |
 |---|---|---|
-| Môi trường phát triển | `dev` | Giá trị thường dùng khi chạy thử |
-| Định dạng báo cáo | `json` | Hợp đồng output rõ ràng |
-| Tên project mới | `demo` | Giá trị ví dụ dễ nhận biết |
-| Xác nhận xóa | `false` | Không thực hiện khi người dùng chỉ nhấn Enter |
-| Xác nhận ghi đè | `false` | Tránh ghi đè ngoài ý muốn |
-| Xác nhận triển khai production | `false` | Yêu cầu đồng ý tường minh |
+| Development environment | `dev` | Commonly used value during trials |
+| Report format | `json` | Clear output contract |
+| New project name | `demo` | Easily recognizable example value |
+| Delete confirmation | `false` | Does not execute if user just presses Enter |
+| Overwrite confirmation | `false` | Prevents unintended overwrites |
+| Production deployment confirmation | `false` | Requires explicit agreement |
 
-Giá trị mặc định nên phản ánh lựa chọn an toàn và phổ biến. Không nên dùng `true` làm mặc định cho thao tác có tác động lớn chỉ để giảm số lần người dùng nhập.
+Default values should reflect safe, common choices. Do not use `true` as the default for high-impact operations merely to reduce user keystrokes.
 
-## 6. Phân biệt defaultValue, resultValue và ResultMode
+## 6. Distinguishing defaultValue, resultValue, and ResultMode
 
-Ba API này có vai trò liên quan nhưng khác nhau:
+These three APIs have related but distinct roles:
 
-| API | Vai trò |
+| API | Role |
 |---|---|
-| `defaultValue(value)` | Đặt giá trị mặc định cho input |
-| `resultValue(value)` | Cung cấp sẵn giá trị kết quả cho component |
-| `resultMode(mode)` | Quyết định cách component xử lý giá trị `resultValue` |
+| `defaultValue(value)` | Sets the default value for the input |
+| `resultValue(value)` | Pre-supplies a result value for the component |
+| `resultMode(mode)` | Decides how the component handles the `resultValue` |
 
-`ResultMode` có hai giá trị:
+`ResultMode` has two values:
 
-- `VERIFY`: đưa `resultValue` vào component để người dùng kiểm tra. Thông thường giá trị được đặt làm mặc định, người dùng có thể tiếp tục hoặc thay đổi.
-- `ACCEPT`: tự chấp nhận `resultValue`, bỏ qua bước chạy component và lưu giá trị làm kết quả.
+- `VERIFY`: passes `resultValue` into the component for the user to verify. Typically the value is set as the default, and the user can proceed or modify it.
+- `ACCEPT`: automatically accepts `resultValue`, skips running the component, and stores the value as the result.
 
-Ví dụ yêu cầu người dùng xác minh môi trường mặc định:
+Example asking the user to verify a default environment:
 
 ```java
 import org.springframework.shell.component.flow.ResultMode;
 
 .withStringInput("environment")
-    .name("Môi trường triển khai")
+    .name("Deployment environment")
     .resultValue("staging")
     .resultMode(ResultMode.VERIFY)
     .and()
 ```
 
-Ví dụ tự chấp nhận môi trường do hệ thống đã xác định:
+Example automatically accepting a system-determined environment:
 
 ```java
 .withStringInput("environment")
-    .name("Môi trường triển khai")
+    .name("Deployment environment")
     .resultValue("staging")
     .resultMode(ResultMode.ACCEPT)
     .and()
 ```
 
-Với `ACCEPT`, component được bỏ qua và giá trị `staging` được đưa vào kết quả. Với `VERIFY`, component vẫn chạy để người dùng kiểm tra giá trị đã được điền sẵn.
+With `ACCEPT`, the component is skipped and `staging` is placed into the result. With `VERIFY`, the component still runs so the user can inspect the pre-filled value.
 
-Không nên dùng `ACCEPT` cho bước xác nhận thao tác phá hủy nếu mục tiêu là yêu cầu người dùng đồng ý. Nếu cần người dùng xem lại, hãy dùng component xác nhận với mặc định `false` và kiểm tra kết quả trước khi thực hiện nghiệp vụ.
+Do not use `ACCEPT` on a destructive operation's confirmation step if the goal is to require user consent. When user review is needed, run the confirmation component with a `false` default and verify the result before executing business logic.
 
-## 7. Đọc và kiểm tra kết quả của flow
+## 7. Reading and checking flow results
 
-`ComponentFlow.run()` trả về `ComponentFlow.ComponentFlowResult`. Kết quả cung cấp `getContext()` để truy xuất các giá trị được lưu theo ID component.
+`ComponentFlow.run()` returns `ComponentFlow.ComponentFlowResult`. The result provides `getContext()` to retrieve values stored by component ID.
 
-Ví dụ:
+Example:
 
 ```java
 ComponentFlow.ComponentFlowResult result = flow.run();
@@ -306,27 +306,27 @@ String environment = context.get("environment", String.class);
 Boolean approved = context.get("confirm", Boolean.class);
 
 if (!Boolean.TRUE.equals(approved)) {
-    // Dừng nghiệp vụ vì người dùng không xác nhận.
+    // Stop business execution because the user did not confirm.
     return;
 }
 
-// Chỉ sử dụng các giá trị đã được xác nhận.
+// Use only confirmed values.
 releaseService.deploy(environment);
 ```
 
-Có thể đọc giá trị theo kiểu mong muốn bằng `get(key, type)`. Cách này giúp tránh ép kiểu thủ công và làm rõ kiểu dữ liệu mà ứng dụng mong đợi.
+You can read values in the desired type via `get(key, type)`. This avoids manual casting and clarifies the data type the application expects.
 
-Một số lưu ý:
+A few notes:
 
-- ID trong `get(...)` phải giống ID truyền cho builder.
-- Kết quả chỉ được tự lưu nếu `storeResult` được bật; mặc định là `true`.
-- Nếu một nhánh bị bỏ qua, không giả định component ở nhánh đó đã tạo ra giá trị.
-- Luôn kiểm tra giá trị có thể `null` trước khi dùng.
-- Không thực hiện nghiệp vụ chỉ vì flow đã kết thúc; phải kiểm tra trạng thái xác nhận và dữ liệu bắt buộc.
+- The ID in `get(...)` must match the ID passed to the builder.
+- Results are auto-stored only if `storeResult` is enabled; the default is `true`.
+- If a branch was skipped, do not assume the component in that branch produced a value.
+- Always check values that might be `null` before using them.
+- Never execute business logic simply because the flow finished; always verify confirmation status and required data.
 
-## 8. Kiểm thử hàm điều hướng bằng unit test
+## 8. Unit testing navigation functions
 
-Vì hàm `nextAfterConfirmation` không phụ thuộc terminal hay Spring context, có thể kiểm thử trực tiếp bằng JUnit.
+Because `nextAfterConfirmation` does not depend on a terminal or Spring context, it can be tested directly with JUnit.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -360,19 +360,19 @@ class ReleaseWizardTests {
 }
 ```
 
-Ba trường hợp cần có:
+Three required cases:
 
-1. `true`: đi tiếp tới component nhập phiên bản.
-2. `false`: dừng flow.
-3. `null`: dừng flow an toàn.
+1. `true`: proceeds to the version input component.
+2. `false`: stops the flow.
+3. `null`: safely stops the flow.
 
-Nếu flow có nhiều nhánh hơn, hãy tách mỗi quyết định thành hàm nhỏ và kiểm thử toàn bộ giá trị đầu vào có thể xảy ra. Không cần dựng terminal để kiểm tra một hàm điều hướng thuần.
+If a flow has more branches, extract each decision into a small function and test all possible input values. You do not need a terminal to test a pure navigation function.
 
-## 9. Kiểm thử flow tương tác bằng ShellTestClient
+## 9. Testing interactive flows with ShellTestClient
 
-Spring Shell 3.3 cung cấp `@ShellTest` và `ShellTestClient` để mô phỏng phiên terminal.
+Spring Shell 3.3 provides `@ShellTest` and `ShellTestClient` to simulate terminal sessions.
 
-Ví dụ kiểm thử một flow:
+Example testing a flow:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -414,10 +414,10 @@ class ReleaseWizardInteractiveTests {
 
         await().atMost(Duration.ofSeconds(2)).untilAsserted(() ->
             ShellAssertions.assertThat(session.screen())
-                .containsText("Môi trường")
+                .containsText("Environment")
         );
 
-        // Chấp nhận giá trị mặc định "staging".
+        // Accept the default value "staging".
         session.write(
             session.writeSequence()
                 .carriageReturn()
@@ -426,10 +426,10 @@ class ReleaseWizardInteractiveTests {
 
         await().atMost(Duration.ofSeconds(2)).untilAsserted(() ->
             ShellAssertions.assertThat(session.screen())
-                .containsText("Xác nhận triển khai?")
+                .containsText("Confirm deployment?")
         );
 
-        // Chấp nhận giá trị xác nhận mặc định false.
+        // Accept the default confirmation value false.
         session.write(
             session.writeSequence()
                 .carriageReturn()
@@ -438,7 +438,7 @@ class ReleaseWizardInteractiveTests {
 
         await().atMost(Duration.ofSeconds(2)).untilAsserted(() ->
             ShellAssertions.assertThat(session.screen())
-                .containsText("Đã hủy thao tác triển khai.")
+                .containsText("Deployment operation cancelled.")
         );
 
         verify(releaseService, never())
@@ -447,114 +447,113 @@ class ReleaseWizardInteractiveTests {
 }
 ```
 
-Ví dụ giả định `releaseService` được cung cấp dưới dạng mock trong test context và command `release wizard` gọi `ReleaseWizard.run()`.
+The example assumes `releaseService` is provided as a mock in the test context and the `release wizard` command calls `ReleaseWizard.run()`.
 
-`ShellTestClient` cung cấp phiên interactive và phương thức ghi input. `ShellWriteSequence` có thể tạo chuỗi phím bằng `text(...)`, `carriageReturn()` hoặc `command(...)`. `ShellAssertions` kiểm tra nội dung đang hiển thị trên `ShellScreen`.
+`ShellTestClient` provides an interactive session and input writing methods. `ShellWriteSequence` can construct keystroke sequences with `text(...)`, `carriageReturn()`, or `command(...)`. `ShellAssertions` checks the content displayed on `ShellScreen`.
 
-Việc tương tác terminal có thể bất đồng bộ. Với test chạy không đồng bộ, hãy đợi prompt xuất hiện trước khi gửi phím tiếp theo và dùng timeout hữu hạn thay vì đọc màn hình ngay lập tức sau lệnh ghi.
+Terminal interaction can be asynchronous. In asynchronous tests, wait for the prompt to appear before sending the next keystroke and use a finite timeout rather than reading the screen immediately after writing.
 
-### 9.1. Những trường hợp cần kiểm thử tích hợp
+### 9.1. Cases to cover in integration testing
 
-| Trường hợp | Input mô phỏng | Kết quả cần xác minh |
+| Case | Simulated input | Result to verify |
 |---|---|---|
-| Dùng mặc định môi trường | Nhấn Enter ở input môi trường | Context chứa `staging` |
-| Từ chối xác nhận | Nhấn Enter khi default là `false` | Flow dừng, service không được gọi |
-| Đồng ý xác nhận | Chọn `true` | Component nhập phiên bản xuất hiện |
-| Nhánh nâng cao | Chọn `advanced` | Chỉ component `advanced` được chạy |
-| Giá trị mặc định được xác minh | Dùng `ResultMode.VERIFY` | Component hiển thị giá trị điền sẵn |
-| Giá trị tự chấp nhận | Dùng `ResultMode.ACCEPT` | Component bị bỏ qua và giá trị được lưu |
-| Thiếu dữ liệu | Không có kết quả bắt buộc | Không gọi service với giá trị `null` |
+| Use default environment | Press Enter at environment input | Context contains `staging` |
+| Decline confirmation | Press Enter when default is `false` | Flow stops, service is not called |
+| Accept confirmation | Choose `true` | Version input component appears |
+| Advanced branch | Choose `advanced` | Only the `advanced` component runs |
+| Verified default value | Use `ResultMode.VERIFY` | Component displays pre-filled value |
+| Auto-accepted value | Use `ResultMode.ACCEPT` | Component is skipped and value is stored |
+| Missing data | Required result is absent | Service is not called with `null` values |
 
-Nên kiểm tra cả output lẫn side effect. Một thông báo “Đã hủy” không đủ chứng minh thao tác đã bị chặn; hãy xác minh service không được gọi hoặc repository không bị thay đổi.
+Verify both output and side effects. A “Cancelled” message alone is not enough to prove the operation was blocked; verify that the service was not called or that the repository was not modified.
 
-## 10. Kiểm thử từng nhánh của selector
+## 10. Testing each branch of a selector
 
-Với flow có nhiều lựa chọn, mỗi lựa chọn cần được kiểm tra riêng.
+For flows with multiple choices, each choice should be tested individually.
 
-Ví dụ selector điều hướng tới `basic` hoặc `advanced`:
+Example selector navigating to `basic` or `advanced`:
 
 ```java
 import java.util.LinkedHashMap;
 import java.util.Map;
 
 Map<String, String> modes = new LinkedHashMap<>();
-modes.put("Cơ bản", "basic");
-modes.put("Nâng cao", "advanced");
+modes.put("Basic", "basic");
+modes.put("Advanced", "advanced");
 
 ComponentFlow flow = componentFlowBuilder.clone()
     .reset()
     .withSingleItemSelector("mode")
-        .name("Chế độ cấu hình")
+        .name("Configuration mode")
         .selectItems(modes)
         .next(ctx -> ctx.getResultItem().get().getItem())
         .and()
     .withStringInput("basic")
-        .name("Tên project")
+        .name("Project name")
         .defaultValue("demo")
         .and()
     .withStringInput("advanced")
-        .name("Tên project")
+        .name("Project name")
         .defaultValue("demo")
         .and()
     .build();
 ```
 
-Có thể tách phép ánh xạ lựa chọn thành hàm thuần nếu cần kiểm thử riêng. Với kiểm thử tương tác, mô phỏng từng lựa chọn trên `ShellTestClient`, sau đó xác minh prompt của component được chọn xuất hiện và prompt của nhánh còn lại không xuất hiện.
+You can extract the selection mapping into a pure function if it needs standalone testing. For interactive tests, simulate each selection on `ShellTestClient`, then verify that the chosen component's prompt appears and the other branch's prompt does not.
 
-Không chỉ kiểm tra nhánh được chọn. Hãy xác minh nhánh còn lại thực sự bị bỏ qua, đặc biệt khi các nhánh có thể dẫn tới thao tác ghi dữ liệu khác nhau.
+Do not only test the selected branch. Verify that the other branch is genuinely skipped, especially when branches can lead to different write operations.
 
-## 11. Các lỗi thường gặp khi kiểm thử ComponentFlow
+## 11. Common pitfalls when testing ComponentFlow
 
-**Trả sai ID trong `next(...)`.** ID không khớp với ID component sẽ khiến flow dừng. Đặt tên ID ngắn, rõ nghĩa và dùng hằng số nếu nhiều nơi cùng tham chiếu.
+**Returning the wrong ID in `next(...)`.** An ID that does not match a component ID causes the flow to stop. Choose short, clear IDs and use constants if multiple places reference them.
 
-**Coi `next(null)` là rollback.** Nó chỉ dừng component tiếp theo. Mọi side effect đã thực hiện trước đó vẫn tồn tại. Chỉ gọi service sau khi xác nhận thành công.
+**Treating `next(null)` as a rollback.** It only stops subsequent components. Any side effects already executed remain. Only call services after confirmation succeeds.
 
-**Đặt `defaultValue(true)` cho xác nhận nguy hiểm.** Người dùng có thể chấp nhận mặc định mà không đọc kỹ. Dùng `false` cho xóa, ghi đè hoặc triển khai.
+**Setting `defaultValue(true)` for dangerous confirmations.** Users may accept the default without reading carefully. Use `false` for deletions, overwrites, or deployments.
 
-**Nhầm `defaultValue` với `ResultMode.ACCEPT`.** `defaultValue` đặt giá trị mặc định cho input; `ACCEPT` bỏ qua component và tự chấp nhận `resultValue`.
+**Confusing `defaultValue` with `ResultMode.ACCEPT`.** `defaultValue` sets the default input value; `ACCEPT` skips the component and automatically accepts `resultValue`.
 
-**Tắt `storeResult` nhưng vẫn đọc context.** Nếu `storeResult(false)`, kết quả không tự được lưu vào `ComponentContext`. Đừng kỳ vọng `getContext().get(id, type)` trả về giá trị đó.
+**Disabling `storeResult` while still reading context.** When `storeResult(false)` is set, the result is not automatically saved into `ComponentContext`. Do not expect `getContext().get(id, type)` to return that value.
 
-**Đọc giá trị của nhánh chưa chạy.** Component bị bỏ qua không nhất thiết có kết quả. Kiểm tra nhánh và giá trị `null` trước khi dùng.
+**Reading values from an unexecuted branch.** A skipped component does not necessarily have a result. Check the branch and `null` values before using them.
 
-**Dùng chung builder đã tích lũy component.** Nếu tạo nhiều flow từ builder được dùng lại, hãy `clone().reset()` trước khi khai báo flow mới.
+**Sharing a builder that accumulated components.** When creating multiple flows from a reused builder, call `clone().reset()` before declaring a new flow.
 
-**Chỉ test hàm điều hướng.** Unit test không phát hiện lỗi prompt, thứ tự nhập hoặc cấu hình component. Bổ sung test tương tác bằng `ShellTestClient`.
+**Testing only the navigation function.** Unit tests do not catch prompt bugs, input order issues, or component misconfiguration. Add interactive tests using `ShellTestClient`.
 
-**Không chờ terminal cập nhật.** Test shell có tính bất đồng bộ. Chờ prompt hoặc output với timeout hữu hạn trước khi gửi input tiếp theo hoặc assert.
+**Not waiting for terminal updates.** Shell tests are asynchronous. Wait for prompts or output with a finite timeout before sending the next input or asserting.
 
-**Chỉ assert thông báo.** Hãy xác minh side effect bằng mock hoặc trạng thái dữ liệu để chắc chắn thao tác đã bị hủy thật.
+**Asserting only messages.** Verify side effects with mocks or data state to be sure the operation was actually cancelled.
 
-## 12. Checklist trước khi hoàn tất flow
+## 12. Checklist before finalizing a flow
 
-- [ ] Mỗi component có ID duy nhất và dễ nhận biết.
-- [ ] Thứ tự mặc định của builder phù hợp với luồng mong muốn.
-- [ ] Mỗi `next(...)` chỉ trả về ID hợp lệ hoặc `null` có chủ đích.
-- [ ] Các nhánh có kiểm thử riêng cho từng kết quả.
-- [ ] Hàm điều hướng không gọi service và không tạo side effect.
-- [ ] Xác nhận cho thao tác nguy hiểm có `defaultValue(false)`.
-- [ ] Phân biệt `defaultValue`, `resultValue` và `ResultMode`.
-- [ ] Chỉ dùng `ResultMode.ACCEPT` khi thực sự muốn bỏ qua input.
-- [ ] `storeResult` được bật khi ứng dụng cần đọc giá trị từ flow context.
-- [ ] Kết quả `confirm` được kiểm tra trước khi gọi service.
-- [ ] Nhánh bị bỏ qua không được giả định có kết quả.
-- [ ] Có unit test cho hàm điều hướng.
-- [ ] Có interactive test bằng `@ShellTest` và `ShellTestClient`.
-- [ ] Test xác minh cả thông báo và side effect.
-- [ ] Test terminal bất đồng bộ có timeout hữu hạn.
-- [ ] Mỗi lần tạo flow mới đều bắt đầu từ builder đã reset.
+- [ ] Each component has a unique and recognizable ID.
+- [ ] Default builder order matches the intended flow.
+- [ ] Every `next(...)` returns only a valid ID or intentional `null`.
+- [ ] Branches have separate tests for each outcome.
+- [ ] Navigation functions do not call services or produce side effects.
+- [ ] Confirmations for dangerous operations have `defaultValue(false)`.
+- [ ] `defaultValue`, `resultValue`, and `ResultMode` are properly distinguished.
+- [ ] `ResultMode.ACCEPT` is used only when genuinely intending to skip input.
+- [ ] `storeResult` is enabled when the application needs to read values from the flow context.
+- [ ] The `confirm` result is checked before calling the service.
+- [ ] Skipped branches are not assumed to have results.
+- [ ] Unit tests exist for navigation functions.
+- [ ] Interactive tests exist using `@ShellTest` and `ShellTestClient`.
+- [ ] Tests verify both messages and side effects.
+- [ ] Asynchronous terminal tests use finite timeouts.
+- [ ] Every new flow starts from a reset builder.
 
-## 13. Tài liệu tham khảo chính thức
+## 13. Official references
 
-- [Spring Shell 3.3.3 — Flow](https://www.spring-doc.cn/spring-shell/3.3.3/components_flow_index.en.html): thứ tự chạy component, điều hướng bằng `next(...)` và kết quả `ComponentFlowResult`.
-- [Spring Shell 3.3 API — ComponentFlow.Builder](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/flow/ComponentFlow.Builder.html): tạo, clone, reset và thêm component vào flow.
-- [Spring Shell 3.3 API — ComponentFlowResult](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/flow/ComponentFlow.ComponentFlowResult.html): lấy context sau khi flow chạy.
-- [Spring Shell 3.3 API — StringInputSpec](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/flow/StringInputSpec.html): `defaultValue`, `resultValue`, `resultMode`, `storeResult` và `next`.
-- [Spring Shell 3.3 API — ConfirmationInputSpec](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/flow/ConfirmationInputSpec.html): giá trị mặc định, lưu kết quả và điều hướng sau xác nhận.
-- [Spring Shell 3.3 API — ResultMode](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/flow/ResultMode.html): khác biệt giữa `ACCEPT` và `VERIFY`.
-- [Spring Shell 3.3 API — ComponentContext](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/context/BaseComponentContext.html): đọc và ghi kết quả trong context.
-- [Spring Shell 3.3 API — ShellTest](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/test/autoconfigure/ShellTest.html), [ShellTestClient](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/test/ShellTestClient.html) và [ShellWriteSequence](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/test/ShellWriteSequence.html): mô phỏng phiên terminal và input trong kiểm thử.
-- [Spring Shell 3.3 API — ShellAssertions](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/test/ShellAssertions.html): kiểm tra nội dung hiển thị trên shell screen.
+- [Spring Shell 3.3.3 — Flow](https://www.spring-doc.cn/spring-shell/3.3.3/components_flow_index.en.html): component execution order, navigation with `next(...)`, and `ComponentFlowResult` results.
+- [Spring Shell 3.3 API — ComponentFlow.Builder](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/flow/ComponentFlow.Builder.html): creating, cloning, resetting, and adding components to a flow.
+- [Spring Shell 3.3 API — ComponentFlowResult](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/flow/ComponentFlow.ComponentFlowResult.html): retrieving context after a flow runs.
+- [Spring Shell 3.3 API — StringInputSpec](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/flow/StringInputSpec.html): `defaultValue`, `resultValue`, `resultMode`, `storeResult`, and `next`.
+- [Spring Shell 3.3 API — ConfirmationInputSpec](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/flow/ConfirmationInputSpec.html): default value, result storage, and post-confirmation navigation.
+- [Spring Shell 3.3 API — ResultMode](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/flow/ResultMode.html): difference between `ACCEPT` and `VERIFY`.
+- [Spring Shell 3.3 API — ComponentContext](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/context/BaseComponentContext.html): reading and writing results in context.
+- [Spring Shell 3.3 API — ShellTest](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/test/autoconfigure/ShellTest.html), [ShellTestClient](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/test/ShellTestClient.html), and [ShellWriteSequence](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/test/ShellWriteSequence.html): simulating terminal sessions and input in tests.
+- [Spring Shell 3.3 API — ShellAssertions](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/test/ShellAssertions.html): verifying content displayed on the shell screen.
 
-Khi kiểm thử `ComponentFlow`, hãy kiểm tra đồng thời đường đi, dữ liệu được lưu và tác động nghiệp vụ. `next(...)` quyết định flow tiếp tục hay dừng; `defaultValue(...)` định hình lựa chọn ban đầu; `ResultMode` quyết định giá trị có cần người dùng xác minh hay được tự chấp nhận. Một thao tác chỉ nên được thực hiện sau khi flow kết thúc với kết quả xác nhận hợp lệ.
-
+When testing `ComponentFlow`, verify path traversal, stored data, and business side effects simultaneously. `next(...)` determines whether the flow continues or stops; `defaultValue(...)` shapes initial choices; `ResultMode` decides whether a value requires user verification or is accepted automatically. An operation should execute only after the flow finishes with a valid confirmation result.

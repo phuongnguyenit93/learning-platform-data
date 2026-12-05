@@ -1,50 +1,50 @@
-# Chọn bằng chứng gồm phản hồi, console và kết quả hành vi
+# Choosing Evidence Across Responses, Console Output, and Observed Behavior
 
-Trong kiểm thử bảo mật trình duyệt, một dòng **`403 Forbidden`** không tự chứng minh CSRF đã chặn một cuộc tấn công; một dòng Console báo vi phạm **Content Security Policy (CSP)** không tự chứng minh script đã bị chặn; và một nút bấm không đổi giao diện cũng không chắc chứng minh phía máy chủ đã từ chối thay đổi dữ liệu. Mỗi dấu hiệu mô tả **một tầng khác nhau** của luồng HTTP–browser–ứng dụng.
+In browser security testing, a **`403 Forbidden`** line does not prove by itself that CSRF blocked an attack; a Console line reporting a **Content Security Policy (CSP)** violation does not prove by itself that the script was blocked; and a button whose UI does not change does not guarantee that the server rejected the data mutation. Each signal describes **a different layer** of the HTTP–browser–application flow.
 
-Bài này hướng dẫn chọn, thu thập và đối chiếu **ba nhóm bằng chứng**: **phản hồi HTTP (Response)**, **Console/vi phạm chính sách của browser (Console)** và **kết quả hành vi quan sát được (Behavior)**. Mục tiêu không phải chụp càng nhiều ảnh càng tốt, mà là đủ căn cứ để trả lời: *cơ chế bảo vệ nào được thực thi, request nào thực sự xảy ra, browser quyết định điều gì, và thao tác được phép/bị cấm có tạo side effect ở backend không?*
+This lesson explains how to select, collect, and cross-check **three categories of evidence**: **HTTP responses (Response)**, **browser Console/policy violations (Console)**, and **observable behavioral outcomes (Behavior)**. The goal is not to capture as many screenshots as possible, but to gather enough evidence to answer: *which defense was enforced, which request actually occurred, what did the browser decide, and did the allowed or forbidden action cause a backend side effect?*
 
-Đây là bài thuộc chương **Kiểm thử trình duyệt**, module **SPRING_SECURITY_HTTP_PROTECTION**: áp dụng phòng vệ HTTP và trình duyệt với Spring Security — CSRF, CORS, security headers, CSP, HSTS, HTTP firewall, session/cookies — cho **Servlet và Reactive**, thử các tình huống tấn công web trong lab, phát hiện xung đột bảo mật khi triển khai.
+This lesson belongs to the **Browser Testing** chapter of the **SPRING_SECURITY_HTTP_PROTECTION** module: applying HTTP and browser defenses with Spring Security — CSRF, CORS, security headers, CSP, HSTS, HTTP firewall, sessions/cookies — across **Servlet and Reactive** stacks, testing web attack scenarios in labs, and detecting security conflicts at deployment time.
 
-Các ví dụ sử dụng **Spring Boot 3.x, Spring Security Servlet 6.x, Java 17+, MockMvc, Playwright** và các origin loopback được kiểm soát. Phần Reactive sử dụng `ServerHttpSecurity` và `WebTestClient`. Không thử vào tài khoản, website hoặc hệ thống không được phép; toàn bộ state lab là dữ liệu giả, không có thanh toán, thông tin cá nhân hoặc tác động thực.
+Examples use **Spring Boot 3.x, Spring Security Servlet 6.x, Java 17+, MockMvc, Playwright**, and controlled loopback origins. The Reactive section uses `ServerHttpSecurity` and `WebTestClient`. Never test against unauthorized accounts, websites, or systems; all lab state uses dummy data with no payments, personal information, or real-world impact.
 
-**Sau bài học, người học có thể:**
+**After this lesson, learners will be able to:**
 
-1. Chọn đúng bằng chứng cho một giả thuyết bảo mật thay vì chỉ xem HTTP status hoặc một ảnh Console.
-2. Phân biệt **request được gửi**, **server có phản hồi**, **browser cho phép đọc/render/thực thi**, và **state ở server thực sự thay đổi**.
-3. Kiểm tra cặp đối chứng **đường hợp lệ đi qua** và **đường vi phạm bị chặn**, xác minh không có side effect.
-4. Đọc đúng preflight/actual request, redirects, `Set-Cookie`/Request Cookies, CSP, XFO, HSTS và lỗi network.
-5. Thu thập DevTools/Playwright/MockMvc/WebTestClient evidence có nguồn gốc và timestamp, không tiết lộ cookie, token hoặc dữ liệu người dùng.
-6. Viết kết luận **PASS / FAIL / INCONCLUSIVE** có thể tái lập và quy rõ tầng lỗi.
+1. Choose the right evidence for a security hypothesis instead of checking only an HTTP status or one Console screenshot.
+2. Distinguish **a sent request**, **a server response**, **what the browser allows to be read/rendered/executed**, and **whether server state actually changed**.
+3. Test paired controls — an **allowed path passing** and a **violating path blocked** — verifying zero side effects.
+4. Read preflight/actual requests, redirects, `Set-Cookie`/Request Cookies, CSP, XFO, HSTS, and network errors accurately.
+5. Collect DevTools/Playwright/MockMvc/WebTestClient evidence with provenance and timestamps without exposing cookies, tokens, or user data.
+6. Write reproducible **PASS / FAIL / INCONCLUSIVE** conclusions that accurately attribute the layer at fault.
 
-## 1. Tại sao một bằng chứng duy nhất thường gây kết luận sai?
+## 1. Why Does a Single Piece of Evidence Often Lead to Wrong Conclusions?
 
-Hãy xem bốn ví dụ:
+Consider four examples:
 
-| Dấu hiệu nhìn thấy | Kết luận dễ vội vàng | Vì sao chưa đủ |
+| Observed symptom | Premature conclusion | Why it is insufficient |
 | --- | --- | --- |
-| POST tới `/api/change` trả `403` | CSRF phòng vệ đúng | Có thể do thiếu quyền, sai route, HTTP firewall, CORS preflight hoặc server validation |
-| CSP Console báo `Refused to execute inline script` | Chắc chắn chặn mã có hại | Có thể chính sách **Report-Only** chỉ cảnh báo, script vẫn chạy |
-| `<iframe>` request trả `200` | Frame đã render | `X-Frame-Options` hoặc `frame-ancestors` có thể chặn hiển thị **sau khi nhận response** |
-| Người dùng thấy lỗi đăng nhập sau redirect | Cookie bị SameSite chặn | Có thể cookie đã gửi nhưng session hết hạn, state OIDC không khớp hoặc proxy đổi `Path`/`Domain` |
+| POST to `/api/change` returns `403` | CSRF protection works properly | May be due to missing permissions, wrong route, HTTP firewall, CORS preflight, or server validation |
+| CSP Console prints `Refused to execute inline script` | Malicious code was definitely blocked | Policy may be **Report-Only**, merely warning while the script still runs |
+| `<iframe>` request returns `200` | The frame rendered | `X-Frame-Options` or `frame-ancestors` may block rendering **after receiving the response** |
+| User sees login failure after redirect | Cookie was blocked by SameSite | Cookie may have been sent while the session expired, OIDC state mismatched, or proxy rewrote `Path`/`Domain` |
 
-Các dấu hiệu đều **có ích**, nhưng thiếu ngữ cảnh tầng còn lại. Chỉ sau khi chứng minh được đường đi thực của request và trạng thái sau thao tác, ta mới có cơ sở phân biệt cơ chế phòng vệ đã hoạt động với lỗi ứng dụng tình cờ tạo cùng kết quả.
+Each signal is **useful**, yet lacks context from the other layers. Only after proving the actual path of the request and post-operation state can you distinguish a working security mechanism from an application error that accidentally produced the same symptom.
 
-### Tư duy cần thay đổi
+### A mindset shift
 
-Không hỏi đơn lẻ:
+Do not ask in isolation:
 
-> “Có trả 403 không?”
+> "Did it return 403?"
 
-Mà hỏi:
+Ask instead:
 
-> “POST đã được gửi chưa? Ai trả 403? Browser có cho JavaScript đọc response không? Controller có bị gọi không? State có đổi không? Một POST hợp lệ với CSRF token có thành công không?”
+> "Was the POST sent? What returned 403? Did the browser allow JavaScript to read the response? Was the controller invoked? Did state change? Does a valid POST with a CSRF token succeed?"
 
-Một **test âm không có test dương** dễ xanh giả: nếu endpoint luôn `403` vì ứng dụng lỗi hoặc security chain sai, tất cả “attack tests” đều bị chặn, nhưng ứng dụng cũng không thực hiện được nghiệp vụ hợp lệ.
+A **negative test without a positive control** easily produces false greens: if the endpoint always returns `403` due to an app bug or misconfigured security chain, every "attack test" looks blocked, yet legitimate business actions fail too.
 
-## 2. Tam giác bằng chứng Response — Console — Behavior
+## 2. The Response — Console — Behavior Evidence Triangle
 
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 330" role="img" aria-label="Ba nhóm bằng chứng Response Console Behavior tạo thành phép kiểm tra chéo">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 330" role="img" aria-label="Three evidence groups Response Console Behavior forming cross-verification">
   <rect x="3" y="3" width="814" height="324" rx="18" fill="#f8fafc" stroke="#cbd5e1"/>
   <path d="M 410 58 L 180 262 L 640 262 Z" fill="#dbeafe" stroke="#2563eb" stroke-width="3"/>
   <circle cx="410" cy="70" r="55" fill="#1d4ed8"/>
@@ -56,163 +56,163 @@ Một **test âm không có test dương** dễ xanh giả: nếu endpoint luôn
   <text x="180" y="274" text-anchor="middle" font-size="12" fill="#ffffff">Browser policy</text>
   <text x="640" y="254" text-anchor="middle" font-size="17" fill="#ffffff" font-weight="bold">Behavior</text>
   <text x="640" y="274" text-anchor="middle" font-size="12" fill="#ffffff">DOM / Server state</text>
-  <text x="410" y="182" text-anchor="middle" font-size="17" fill="#1e3a8a" font-weight="bold">Đối chứng + kết luận</text>
-  <text x="410" y="205" text-anchor="middle" font-size="13" fill="#334155">Điều gì được gửi, bị chặn và thực sự thay đổi?</text>
+  <text x="410" y="182" text-anchor="middle" font-size="17" fill="#1e3a8a" font-weight="bold">Controls + conclusion</text>
+  <text x="410" y="205" text-anchor="middle" font-size="13" fill="#334155">What was sent, blocked, and actually changed?</text>
 </svg>
 
-**Response** trả lời: server/browser đã trao đổi gì trên đường mạng? Gồm URL/method/status, redirect chain, HTTP request/response headers, CSP/XFO/CORS, cookies *hiện diện hay vắng mặt*, cache/TLS. Trong DevTools, có thể có request **không nhận HTTP response** do browser chặn trước network.
+**Response** answers: what did the server and browser exchange over the wire? Includes URL/method/status, redirect chain, HTTP request/response headers, CSP/XFO/CORS, cookie *presence or absence*, caching/TLS. In DevTools, some requests **receive no HTTP response** because the browser blocks them before hitting the network.
 
-**Console** trả lời: browser đã phát hiện điều gì? Ví dụ CSP violation, `Refused to frame`, CORS error, mixed-content warning, JS exception, MIME/SRI error, cookie blocked reason. Không phải tất cả sự kiện đều được Console ghi; format không ổn định theo browser.
+**Console** answers: what did the browser detect? Examples include CSP violations, `Refused to frame`, CORS errors, mixed-content warnings, JS exceptions, MIME/SRI errors, and cookie-blocked reasons. Not every event is logged to the Console, and formatting is unstable across browsers.
 
-**Behavior** trả lời: phần mềm có **làm hoặc không làm** đúng điều kiểm thử không? Ví dụ script hợp lệ cập nhật DOM, script bị cấm không chạy; frame được phép hiển thị nhưng frame bị cấm không hiển thị; POST giả mạo **không đổi state**, POST hợp lệ đổi state; cookie/session được duy trì trong ngữ cảnh phù hợp.
+**Behavior** answers: did the software **do or refrain from doing** what the test checks? For example, a valid script updates the DOM while a forbidden script does not run; an allowed frame renders while a forbidden frame stays blank; a forged POST **leaves state unchanged** while a valid POST updates state; cookies/sessions persist in the right contexts.
 
-| Nhóm | Bằng chứng trực tiếp thường dùng | Chưa tự chứng minh |
+| Group | Commonly used direct evidence | What it does not prove alone |
 | --- | --- | --- |
-| Response | `HTTP 403`, `Content-Security-Policy`, `X-Frame-Options`, `Access-Control-Allow-Origin`, Request Cookies | Controller có side effect hay browser đã render |
-| Console | CSP violation, CORS error, `SecurityError`, `TypeError`, cookie warning | Response thực có gì và state server đã thay đổi chưa |
-| Behavior | DOM marker, API state readback, authorization result, script executed flag | Nguyên nhân chặn thuộc đúng security layer |
+| Response | `HTTP 403`, `Content-Security-Policy`, `X-Frame-Options`, `Access-Control-Allow-Origin`, Request Cookies | Whether the controller had a side effect or the browser rendered |
+| Console | CSP violation, CORS error, `SecurityError`, `TypeError`, cookie warning | What the actual response held and whether server state changed |
+| Behavior | DOM marker, API state readback, authorization outcome, script executed flag | Whether blocking happened at the intended security layer |
 
-**Không phải lúc nào cũng cần cả ba thành công**. Một request bị `frame-src 'none'` chặn **trước network** không có child HTTP response; một CSRF request gửi từ form HTML có thể không tạo Console error. Hãy chọn những bằng chứng **có khả năng tồn tại đối với cơ chế đang kiểm tra**, rồi ghi rõ giới hạn.
+**Not all three need to succeed every time**. A request blocked by `frame-src 'none'` **before the network** has no child HTTP response; a CSRF request submitted via an HTML form may produce no Console error. Choose the evidence **that can reasonably exist for the defense under test**, and document the boundaries explicitly.
 
-## 3. Bắt đầu từ giả thuyết và tiêu chí chấp nhận, không bắt đầu từ DevTools
+## 3. Start From a Hypothesis and Acceptance Criteria, Not From DevTools
 
-Với mỗi phép thử, trước khi bấm nút, xác định:
+Before clicking anything in a test, define:
 
-1. **Giả thuyết:** cơ chế nào phải cho phép hay từ chối hành động nào?
-2. **Tài nguyên:** URL, origin, method, loại browser navigation/fetch, security chain/endpoint.
-3. **Điều kiện ban đầu:** session, cookie, CSRF token, CSP header, browser context, dữ liệu giả.
-4. **Đối chứng dương:** một hành động hợp lệ **phải** thành công.
-5. **Đối chứng âm:** một hành động sai chính sách **phải** bị từ chối.
-6. **Bằng chứng cần thu:** response/console/behavior nào có thể quan sát trực tiếp.
-7. **Điều kiện PASS:** kết quả mong đợi cho cả positive và negative case; state server không bị thay đổi bởi ca âm.
-8. **Điều kiện INCONCLUSIVE:** request chưa tới backend, trang chưa tải, browser chưa đủ telemetry hoặc lỗi môi trường.
+1. **Hypothesis:** which mechanism should allow or reject which action?
+2. **Resource:** URL, origin, method, browser navigation/fetch type, security chain/endpoint.
+3. **Initial conditions:** session, cookies, CSRF token, CSP header, browser context, dummy data.
+4. **Positive control:** a valid action **must** succeed.
+5. **Negative control:** a policy-violating action **must** be rejected.
+6. **Evidence to collect:** which response/console/behavior signals are directly observable.
+7. **PASS criteria:** expected outcome for both positive and negative cases; server state untouched by the negative case.
+8. **INCONCLUSIVE criteria:** request never reached the backend, page failed to load, browser telemetry was missing, or environment error occurred.
 
-Ví dụ giả thuyết:
+Example hypothesis:
 
-> “Với CSRF bật trên Spring Security Servlet, POST sửa ghi chú không có token bị từ chối, **và** ghi chú trong session vẫn giữ nguyên; POST cùng session với token hợp lệ phải thành công.”
+> "With CSRF enabled on Spring Security Servlet, a POST modifying a note without a token is rejected, **and** the note in the session remains unchanged; a POST in the same session with a valid token must succeed."
 
-Bằng chứng mong muốn:
+Expected evidence:
 
-| Ca | Response | Console | Behavior |
+| Case | Response | Console | Behavior |
 | --- | --- | --- | --- |
-| POST thiếu CSRF | Actual POST `403` | Có thể **không có** CSP/CORS error | Ghi chú không đổi |
-| POST hợp lệ | Actual POST `200` | Không có browser policy block liên quan | Ghi chú đổi sang giá trị giả mới |
+| POST missing CSRF | Actual POST `403` | Likely **no** CSP/CORS error | Note unchanged |
+| Valid POST | Actual POST `200` | No blocking browser policy errors | Note changes to new dummy value |
 
-Chỉ dùng status `403` cho ca âm mà không thực hiện ca dương sẽ không đủ.
+Relying solely on a `403` status for the negative case without running the positive control is insufficient.
 
-## 4. Xác định đúng bốn điểm quan sát trong chuỗi browser–server
+## 4. Pinpoint Four Observation Points in the Browser–Server Chain
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng / Playwright
+    participant U as User / Playwright
     participant B as Browser
     participant S as Spring Security / Server
-    participant D as State trong ứng dụng
+    participant D as Application state
     U->>B: Click / Form submit / fetch / iframe
-    Note over B: CSP/CORS/SameSite/mixed content có thể chặn/sửa request
-    opt Request được gửi
-      B->>S: Method + URL + request headers/cookie
+    Note over B: CSP/CORS/SameSite/mixed content may block or alter request
+    opt Request is sent
+      B->>S: Method + URL + request headers/cookies
       S->>S: FilterChain / CSRF / firewall / authorization
-      opt Controller được chạy
-        S->>D: Đọc/ghi state
+      opt Controller runs
+        S->>D: Read/write state
       end
       S-->>B: Status + response headers/body
     end
-    Note over B: CSP/XFO/CORS/SOP có thể chặn render/đọc/thực thi
+    Note over B: CSP/XFO/CORS/SOP may block render/read/execute
     B-->>U: Console + DOM + UI/UX
-    U->>S: Đối chứng state qua endpoint chỉ-đọc an toàn
+    U->>S: Cross-check state via safe read-only endpoint
 ```
 
-Thứ tự trong diagram chỉ khái quát: một số browser policies được xét trước network, một số sau response. **Cần biết request thực có tới backend chưa**, backend có trả response gì, browser có cho script/iframe sử dụng nó không, và state có đổi không.
+Ordering in the diagram is conceptual: some browser policies evaluate pre-network and others post-response. **You must know whether the actual request reached the backend**, what response the backend returned, whether the browser allowed the script/iframe to use it, and whether state changed.
 
-### “Không có HTTP response” không đồng nghĩa “server trả 403”
+### "No HTTP response" does not mean "server returned 403"
 
-Khi browser chặn request trước khi gửi (ví dụ CSP `frame-src 'none'` hoặc một CORS preflight không thành công ngăn actual POST), không có actual HTTP response từ endpoint đích. DevTools có thể hiển thị `blocked:csp`, `(failed)` hoặc status trống. **Không biến những trạng thái UI ấy thành status HTTP**.
+When the browser blocks a request before sending it (for example, CSP `frame-src 'none'` or a failed CORS preflight preventing the actual POST), there is no actual HTTP response from the target endpoint. DevTools may show `blocked:csp`, `(failed)`, or an empty status. **Never turn those UI states into HTTP status codes**.
 
-### “Network 200” không đồng nghĩa “JavaScript được đọc body”
+### "Network 200" does not mean "JavaScript can read the body"
 
-Với `fetch` cross-origin, server có thể nhận request và trả HTTP `200`, nhưng browser không cho script đọc body vì CORS. Tương tự, iframe nhận HTML `200` có thể bị XFO/CSP `frame-ancestors` cấm render; script external nhận `200` có thể bị MIME/SRI hoặc CSP ngăn thực thi.
+With cross-origin `fetch`, the server may receive the request and return HTTP `200`, yet the browser forbids scripts from reading the body due to CORS. Likewise, an iframe receiving `200` HTML can still be prevented from rendering by XFO/CSP `frame-ancestors`; an external script receiving `200` can still be stopped from executing by MIME/SRI or CSP.
 
-## 5. Một kết luận bảo mật phải có đường chứng minh
+## 5. Every Security Conclusion Needs a Proof Chain
 
-Ví dụ claim yếu:
+Example of a weak claim:
 
-> “CSRF đã an toàn vì request trả 403.”
+> "CSRF is safe because the request returned 403."
 
-Claim có thể kiểm chứng:
+Verifiable claim:
 
-> “Trên Chromium version X, POST `/lab/change` không kèm CSRF token gửi tới đúng security chain, trả `403`; server-side readback sau đó xác nhận marker không thay đổi; POST cùng session có token hợp lệ trả `200` và marker đổi. Vì vậy trong kịch bản đã đo, `CsrfFilter` ngăn thao tác thiếu token mà không chặn thao tác hợp lệ.”
+> "On Chromium version X, a POST to `/lab/change` without a CSRF token reached the right security chain and returned `403`; a subsequent server-side readback confirmed the marker did not change; a POST in the same session with a valid token returned `200` and updated the marker. Therefore, in this measured scenario, `CsrfFilter` prevents tokenless mutation without blocking valid requests."
 
-Tránh kết luận rộng hơn bằng chứng: một ca POST không token ở lab **không chứng minh mọi CSRF vector trong hệ thống đều được bảo vệ**; một CSP nonce đúng ở một route **không chứng minh mọi XSS trên site đã bị chặn**.
+Avoid concluding beyond the evidence: one tokenless POST case in a lab **does not prove every CSRF vector in the system is protected**; one valid CSP nonce on one route **does not prove all XSS across the site is eliminated**.
 
-### Độ tin cậy nên ghi thế nào?
+### How should confidence levels be recorded?
 
-| Mức kết luận | Điều kiện |
+| Verdict | Criteria |
 | --- | --- |
-| **PASS** | Bằng chứng đúng đường request/policy, đối chứng dương và âm đạt, state thực phù hợp |
-| **FAIL** | Hành động trái chính sách vẫn chạy hoặc side effect xảy ra, hay hành động hợp lệ bị chặn do chính cấu hình đang test |
-| **INCONCLUSIVE** | Browser request không diễn ra, test environment lỗi, không đọc được state, proxy khác policy hoặc thiếu bằng chứng phân biệt nguyên nhân |
-| **NOT APPLICABLE** | Nhóm bằng chứng đó không tồn tại hợp lý trong ca thử (ví dụ Console CSP cho POST server-side bình thường) |
+| **PASS** | Evidence covers the exact request/policy path, positive and negative controls pass, real state matches |
+| **FAIL** | Policy-violating action executes or causes a side effect, or a valid action is blocked by the configuration under test |
+| **INCONCLUSIVE** | Browser request never occurred, test environment errored, state could not be read, proxy altered policy, or evidence cannot distinguish causes |
+| **NOT APPLICABLE** | That evidence group cannot reasonably exist in the scenario (e.g., Console CSP errors for a normal server-side POST) |
 
-**INCONCLUSIVE không phải FAIL, càng không phải PASS.** Một test không thể tạo request âm không được phép tuyên bố cơ chế phòng vệ đã chặn nó thành công.
+**INCONCLUSIVE is not FAIL, and certainly not PASS.** A test that failed to dispatch the negative request may not claim the defense successfully blocked it.
 
-## 6. Bằng chứng phản hồi: đọc đúng HTTP request, response và redirect chain
+## 6. Response Evidence: Reading HTTP Requests, Responses, and Redirect Chains Correctly
 
-Trong DevTools → **Network**, chọn **Document/Fetch/XHR/All** theo loại thao tác. Ghi đủ:
+In DevTools → **Network**, filter by **Document/Fetch/XHR/All** as appropriate. Record completely:
 
-| Trường cần ghi | Lý do |
+| Field to record | Reason |
 | --- | --- |
-| **Actual URL + HTTP method** | `OPTIONS` không phải actual `POST`; GET iframe khác GET top-level |
-| **Initiator / top-level origin** | Xác định request từ script/form/iframe/redirect nào |
-| **Request headers cần thiết** | `Origin`, `Sec-Fetch-Site`, `Sec-Fetch-Mode`, `Sec-Fetch-Dest`, Content-Type; có/không Cookie |
-| **Response status** | `200`, `204`, `302`, `400`, `401`, `403` là đầu mối, không phải kết luận |
+| **Actual URL + HTTP method** | `OPTIONS` is not an actual `POST`; iframe GET differs from top-level GET |
+| **Initiator / top-level origin** | Identifies which script/form/iframe/redirect triggered the request |
+| **Essential request headers** | `Origin`, `Sec-Fetch-Site`, `Sec-Fetch-Mode`, `Sec-Fetch-Dest`, Content-Type; Cookie present/absent |
+| **Response status** | `200`, `204`, `302`, `400`, `401`, `403` are clues, not conclusions |
 | **Response headers** | CSP, XFO, CORS, HSTS, `Set-Cookie`, cache controls |
-| **Redirect history** | Endpoint ban đầu có thể trả `302`, document cuối là trang login/error khác policy |
-| **Resource type** | Document, script, image, iframe, preflight, fetch khác ngữ nghĩa |
-| **Body/metadata không nhạy cảm** | Đối chiếu expected state hoặc mã lỗi ứng dụng khi cần |
+| **Redirect history** | Initial endpoint may `302` to a login/error page with a different policy |
+| **Resource type** | Document, script, image, iframe, preflight, and fetch carry different semantics |
+| **Non-sensitive body/metadata** | Verify expected state or app error code when needed |
 
-**Đừng đọc riêng một header `Set-Cookie` rồi khẳng định browser đã gửi cookie.** `Set-Cookie` là **yêu cầu đặt cookie từ response**; cookie có thể bị browser từ chối hoặc được lưu nhưng không được gửi trên request tiếp theo vì `Domain`, `Path`, `Secure`, `SameSite`, expiry hay chính sách third-party storage.
+**Never inspect `Set-Cookie` alone and conclude the browser sent the cookie.** `Set-Cookie` is a **server response directive to store a cookie**; the browser can reject it, or store it yet omit it on subsequent requests due to `Domain`, `Path`, `Secure`, `SameSite`, expiry, or third-party storage rules.
 
-### Tách ba câu hỏi về cookie
+### Separate three cookie questions
 
-1. **Response có `Set-Cookie`?** Server muốn trình duyệt lưu cookie nào, với thuộc tính gì?
-2. **Cookie jar đã lưu?** DevTools Application/Storage có ghi cookie và blocked reason không?
-3. **Actual request có `Cookie`?** Chính request đang xét có gửi cookie session tương ứng không?
+1. **Did the response include `Set-Cookie`?** Which cookie and attributes did the server ask the browser to store?
+2. **Did the cookie jar store it?** Does DevTools Application/Storage show the cookie or any blocked reasons?
+3. **Did the actual request include `Cookie`?** Did the specific request under inspection send that session cookie?
 
-Chỉ bước 3 mới chứng minh browser đã gửi cookie **trong request cụ thể**. Nếu server không tìm thấy session dù Request Cookie có mặt, kiểm tra session store/expiry/restart/LB, không đổ lỗi cho SameSite ngay.
+Only Step 3 proves the browser sent the cookie **on that specific request**. If the server cannot find the session despite the Request Cookie being present, check session storage/expiry/restarts/load balancers rather than immediately blaming SameSite.
 
-### Đọc đúng `401`, `403`, `400`
+### Interpreting `401`, `403`, and `400` accurately
 
-- `401 Unauthorized` thường liên quan authentication challenge / thiếu credential, nhưng nhiều ứng dụng có custom error mapping.
-- `403 Forbidden` có thể do CSRF `AccessDeniedException`, authorization, policy ứng dụng hoặc custom handler; **status không nói nguyên nhân duy nhất**.
-- `400 Bad Request` có thể do malformed request, `StrictHttpFirewall` hoặc controller validation; **không mặc định** mọi firewall violation trả 400, vì entry point/exception handling có thể được cấu hình khác.
+- `401 Unauthorized` typically relates to an authentication challenge or missing credentials, though many apps customize error mapping.
+- `403 Forbidden` may come from CSRF `AccessDeniedException`, authorization, app policy, or a custom handler; **the status alone does not name a single cause**.
+- `400 Bad Request` may come from malformed requests, `StrictHttpFirewall`, or controller validation; **never assume** every firewall violation returns 400, since entry points and exception handling can be customized.
 
-Để quy kết một lỗi CSRF, cần xác minh security chain, có/không expected/actual token, server-side test hoặc an toàn event/metric liên quan. Không dựa vào `403` là đủ.
+To attribute a failure to CSRF, verify the security chain, presence/absence of expected/actual tokens, server-side tests, or safe events/metrics. Never treat `403` alone as proof.
 
-## 7. Header bảo mật: bằng chứng server công bố, không bảo đảm browser đã thực thi
+## 7. Security Headers: Proof of Server Declaration, Not Browser Enforcement
 
-| Header / directive | Điều chứng minh ở tầng response | Điều cần thêm để chứng minh phòng vệ |
+| Header / directive | What it proves at the response layer | What else is needed to prove defense |
 | --- | --- | --- |
-| `Content-Security-Policy: script-src ...` | Document nhận policy enforce | Script trái policy thực **không chạy**, script hợp lệ **có chạy** |
-| `Content-Security-Policy-Report-Only` | Browser được yêu cầu báo vi phạm | Script **có thể vẫn chạy**; không tuyên bố enforce |
-| `X-Frame-Options: DENY` | Response yêu cầu không cho frame | Browser không render child trong iframe |
-| CSP `frame-ancestors 'none'` | Child hạn chế ancestors | Browser từ chối render child, kể cả HTTP 200 |
-| CSP `frame-src 'none'` trên parent | Parent không muốn tải iframe | Browser có thể **không gửi GET child** |
-| `Strict-Transport-Security` | HTTPS response công bố HSTS policy | Browser sau đó dùng HTTPS theo policy và môi trường |
-| `Access-Control-Allow-Origin` | Server công bố origin được đọc response | Browser có cho script đọc không? Preflight, credentials có phù hợp? |
-| `Cache-Control: no-store` | Server yêu cầu không lưu response | Thực tế cache/proxy/bfcache có tuân theo không? |
-| `Set-Cookie: ... SameSite=Lax` | Server yêu cầu cookie với SameSite | Cookie có được lưu và gửi trong context thử không? |
-| `Referrer-Policy` | Response định nghĩa cách gửi referrer | Actual `Referer` trên request đích và loại navigation |
+| `Content-Security-Policy: script-src ...` | Document received an enforced policy | Policy-violating script actually **does not run**; valid script **does run** |
+| `Content-Security-Policy-Report-Only` | Browser was asked to report violations | Script **may still run**; never claim enforcement |
+| `X-Frame-Options: DENY` | Response forbids framing | Browser does not render child inside iframe |
+| CSP `frame-ancestors 'none'` | Child restricts ancestors | Browser refuses to render child, even on HTTP 200 |
+| CSP `frame-src 'none'` on parent | Parent refuses to load iframes | Browser may **not even send child GET** |
+| `Strict-Transport-Security` | HTTPS response declares HSTS policy | Browser subsequently uses HTTPS per policy and environment |
+| `Access-Control-Allow-Origin` | Server declares which origin may read the response | Does browser let script read it? Do preflight and credentials align? |
+| `Cache-Control: no-store` | Server forbids storing the response | Do caches/proxies/bfcache actually obey it? |
+| `Set-Cookie: ... SameSite=Lax` | Server requests cookie with SameSite | Is the cookie stored and sent in the tested contexts? |
+| `Referrer-Policy` | Response defines referrer transmission rules | Actual `Referer` on target request and navigation type |
 
-### Một request có thể có nhiều policy
+### One request can carry multiple policies
 
-Nhiều CSP enforce headers có thể được áp dụng **đồng thời**, dẫn tới tập được phép **hẹp hơn** mỗi policy đơn lẻ. Nếu backend phát CSP cho nonce nhưng gateway bổ sung `script-src 'none'`, MockMvc của backend có thể PASS, trong khi browser thực không chạy script.
+Multiple enforced CSP headers can apply **simultaneously**, producing an effective allowlist **narrower** than any single policy alone. If the backend issues CSP for a nonce while a gateway injects `script-src 'none'`, backend MockMvc tests can PASS while a real browser blocks scripts.
 
-**Nguồn sự thật cuối:** response mà browser nhận qua proxy/gateway/CDN, không chỉ bean `SecurityFilterChain` hoặc header được MockMvc giả lập.
+**Final source of truth:** the response received by the browser through proxy/gateway/CDN, not merely the `SecurityFilterChain` bean or headers mocked in MockMvc.
 
-## 8. Console: dấu vết quyết định của browser nhưng không phải nhật ký kiểm toán tuyệt đối
+## 8. Console Output: Browser Decision Trail, Not an Absolute Audit Log
 
-Các thông báo thường gặp:
+Common messages:
 
 ```text
 Refused to execute inline script because it violates CSP ...
@@ -222,30 +222,30 @@ Mixed Content: ... requested an insecure resource ...
 Refused to execute script because its MIME type is not executable ...
 ```
 
-Đây là **câu mô tả minh họa**, không phải chuỗi ổn định để copy thành assertion. Browser/version có thể đổi câu chữ, gắn URL, source line, CSP effective directive hoặc stack trace khác nhau.
+These are **illustrative phrasings**, not stable strings to copy into assertions. Browser engines and versions change wording, attach URLs, source lines, effective directives, or stack traces differently.
 
-### Phân loại Console event đúng tầng
+### Categorizing Console events by layer
 
-| Console dấu hiệu | Có thể phản ánh | Không nên suy ra |
+| Console signal | Likely reflects | Do not infer |
 | --- | --- | --- |
-| CSP `Refused to execute` | Enforce CSP chặn script | Script là payload tấn công thật, tất cả script đều bị chặn |
-| CSP `[Report Only]` | Chỉ báo hành vi vi phạm policy thử nghiệm | Script đã bị chặn |
-| `Refused to frame` | XFO hoặc `frame-ancestors` chặn render | Server đã không xử lý request |
-| CORS error | Browser từ chối script đọc response hoặc preflight fails | Backend chắc chắn không bị side effect |
-| JS `TypeError: Failed to fetch` | Fetch promise bị reject, có nhiều lý do | Server trả đúng status 500 hoặc 403 |
-| `SecurityError` khi đọc iframe DOM | SOP/sandbox hạn chế truy cập DOM | Frame chắc chắn chưa render |
-| Cookie warning | Cookie bị reject/block/partition theo policy | Toàn bộ session/auth đã mất |
-| Mixed content / CSP upgrade | URL/scheme hoặc browser policy cản tài nguyên | Spring Security đã phát `403` |
+| CSP `Refused to execute` | Enforced CSP blocked a script | That the script was a real exploit, or all scripts were blocked |
+| CSP `[Report Only]` | Reporting a violation against a trial policy | That the script was blocked |
+| `Refused to frame` | XFO or `frame-ancestors` blocked rendering | That the server did not process the request |
+| CORS error | Browser denied script access to response or preflight failed | That the backend definitely avoided side effects |
+| JS `TypeError: Failed to fetch` | Fetch promise rejected for one of many reasons | That the server returned specifically 500 or 403 |
+| `SecurityError` reading iframe DOM | SOP/sandbox restricted DOM access | That the frame definitely failed to render |
+| Cookie warning | Cookie rejected/blocked/partitioned by policy | That the entire session/auth was lost |
+| Mixed content / CSP upgrade | URL/scheme or browser policy blocked a resource | That Spring Security emitted `403` |
 
-Một browser có thể **không ghi thông báo** cho một lỗi server-side như CSRF `403` xảy ra trên form POST top-level bình thường. Khi đó cột Console trong báo cáo là **“không áp dụng/không có tín hiệu trực tiếp”**, không phải “CSP hoạt động”.
+A browser may **emit no Console message at all** for a server-side error like a CSRF `403` on a normal top-level form POST. In that case, the Console column in your report is **"not applicable / no direct signal"**, not "CSP worked."
 
-### Console text có thể chứa dữ liệu nhạy cảm
+### Console text can contain sensitive data
 
-Violation messages, `blocked-uri`, stack traces hoặc fetch URL có thể kèm query parameter, access token hay thông tin định danh. Không copy nguyên Console/HAR vào ticket công khai. Khi cần gửi báo cáo, chỉ giữ **loại lỗi, effective directive, disposition, origin/route đã được làm sạch** và mô tả cách tái hiện.
+Violation messages, `blocked-uri`, stack traces, or fetch URLs can expose query parameters, access tokens, or identifying details. Never paste raw Console logs or HARs into public tickets. When reporting, keep only the **error category, effective directive, disposition, sanitized origin/route**, and reproduction steps.
 
-## 9. CSP enforce, Report-Only và sự kiện `securitypolicyviolation`
+## 9. Enforced CSP, Report-Only, and the `securitypolicyviolation` Event
 
-Hai response headers:
+Two response headers:
 
 ```http
 Content-Security-Policy: script-src 'self'
@@ -255,13 +255,13 @@ Content-Security-Policy: script-src 'self'
 Content-Security-Policy-Report-Only: script-src 'self'; report-uri /csp-reports
 ```
 
-có ý nghĩa khác nhau. Header enforce **chặn** những script trái policy. Header report-only **không tự chặn**, chỉ đề nghị browser đánh dấu/báo vi phạm. Nếu cả hai cùng được gửi thì policy enforce vẫn có thể chặn, bất kể report-only.
+mean very different things. The enforce header **blocks** scripts violating the policy. The report-only header **does not block** anything; it only asks the browser to flag/report violations. If both are sent together, the enforced policy can still block regardless of report-only.
 
-Một browser hỗ trợ `securitypolicyviolation` có thể phát event:
+A browser supporting `securitypolicyviolation` can emit an event:
 
 ```javascript
 document.addEventListener("securitypolicyviolation", event => {
-  // Ghi metadata an toàn, không ghi blockedURI/documentURI hoặc source.
+  // Record safe metadata only; do not log blockedURI/documentURI or source.
   const summary = {
     directive: event.effectiveDirective,
     disposition: event.disposition
@@ -270,84 +270,84 @@ document.addEventListener("securitypolicyviolation", event => {
 });
 ```
 
-Observer này phải được đặt trong script **đã được CSP cho phép** và cài listener đủ sớm; nếu chính observer bị policy chặn, không có event trong script dù browser vẫn chặn các script khác.
+This observer must live inside a script **already allowed by CSP** and register its listener early enough; if the observer itself is blocked by the policy, no script event fires even though the browser blocks other scripts.
 
-**Không dựa vào số lượng CSP violation reports để đo security outcome:** browser có thể batch, drop, rate-limit, privacy-block hoặc không gửi mạng. Vi phạm có thể có trong Console nhưng không có POST report; report-only có thể báo vi phạm dù script vẫn chạy. Đối chiếu **DOM/behavior** để xác nhận enforce.
+**Never rely on CSP violation report counts to measure security outcomes:** browsers can batch, drop, rate-limit, privacy-block, or skip network delivery. A violation can appear in the Console without a POST report; report-only can send violation reports while the script still executes. Always check **DOM/behavior** to confirm enforcement.
 
-## 10. Behavior: phép đo nghiệp vụ có thể quan sát độc lập với giao diện
+## 10. Behavior: Observable Functional Measurement Independent of UI Tricks
 
-Behavior có hai tầng:
+Behavior has two layers:
 
-1. **Browser-side:** thẻ có render, script có cập nhật DOM, navigation có diễn ra, lỗi có hiển thị đúng?
-2. **Server-side:** request có làm thay đổi session/order/note record hay gửi hành động ra ngoài không?
+1. **Browser-side:** did the element render, did the script update the DOM, did navigation proceed, was the error shown accurately?
+2. **Server-side:** did the request mutate a session/order/note record or trigger an outbound action?
 
-Với các hành động có side effect, tầng 2 là quan trọng. Một frontend có thể hiển thị “Lỗi 403” nhưng backend đã xử lý POST rồi response bị CORS chặn, hoặc API có retry gây ghi trùng. Vì vậy hãy tạo **endpoint read-only để kiểm tra trạng thái đã thay đổi hay chưa** trong lab, hoặc dùng metrics/audit có cấu trúc trên hệ thống được phép.
+For actions with side effects, Layer 2 is paramount. A frontend can display "Error 403" even after the backend processed the POST and CORS hid the response, or after a retry caused duplicate writes. Therefore, provide a **read-only endpoint in the lab to inspect whether state changed**, or use structured metrics/audit logs in authorized environments.
 
-### Chọn chỉ báo hành vi phù hợp
+### Choosing the right behavioral indicator
 
-| Phép thử | Đối chứng dương | Đối chứng âm |
+| Test | Positive control | Negative control |
 | --- | --- | --- |
-| CSRF | POST có token hợp lệ cập nhật state giả | POST thiếu/sai token không đổi state |
-| CSP `script-src` | Script trusted cập nhật DOM | Script inline trái policy không cập nhật DOM |
-| CSP nonce | Script có nonce hợp lệ chạy | Script nonce sai/thiếu không chạy |
-| iframe | Allowed origin render child content | Denied origin không render child content |
-| CORS | Allow-listed frontend đọc response giả | Disallowed origin không đọc response, dù request có thể tới server |
-| HSTS | Browser sau lần học policy chuyển sang HTTPS | Không có HTTP request plaintext cho host đã được cover, khi môi trường hỗ trợ |
-| SameSite | Same-site request mang session cookie | Cross-site request phù hợp policy không mang cookie; quan sát request thực |
-| HTTP firewall | URL hợp lệ được xử lý bởi route | URL bị firewall từ chối không tới controller |
-| Session | Session hợp lệ đọc được marker | Session hết hạn/không cookie không có marker |
+| CSRF | POST with valid token updates dummy state | POST with missing/invalid token leaves state unchanged |
+| CSP `script-src` | Trusted script updates DOM | Policy-violating inline script does not update DOM |
+| CSP nonce | Script with valid nonce runs | Script with wrong/missing nonce does not run |
+| iframe | Allowed origin renders child content | Denied origin does not render child content |
+| CORS | Allowlisted frontend reads dummy response | Disallowed origin cannot read response, even if request reaches server |
+| HSTS | Browser switches to HTTPS after learning policy | No plaintext HTTP request for covered host when supported by env |
+| SameSite | Same-site request carries session cookie | Policy-restricted cross-site request omits cookie; inspect actual request |
+| HTTP firewall | Valid URL is handled by route | Firewall-rejected URL never reaches controller |
+| Session | Valid session reads marker | Expired session / missing cookie sees no marker |
 
-**Đối chứng dương và âm phải dùng cùng điều kiện có thể so sánh**: cùng backend route/security chain, môi trường, user/session tương ứng; chỉ thay biến đang thử (CSRF token, source origin, CSP policy, iframe ancestor). Nếu thay nhiều yếu tố cùng lúc, kết quả khó quy nguyên nhân.
+**Positive and negative controls must share comparable conditions**: the same backend route/security chain, environment, and corresponding user/session; vary only the parameter under test (CSRF token, source origin, CSP policy, iframe ancestor). Changing multiple variables at once makes root-cause attribution impossible.
 
-## 11. Thiết kế baseline và kiểm thử vi phạm có kiểm soát
+## 11. Designing a Baseline and Controlled Violation Tests
 
-Một trình tự tái hiện tốt:
+A reproducible sequence:
 
 ```mermaid
 flowchart TD
-  A["Context/browser sạch + server lab sẵn sàng"] --> B["Khởi tạo trạng thái giả"]
-  B --> C["Đối chứng dương: yêu cầu hợp lệ"]
-  C --> D{"Hợp lệ hoạt động?"}
-  D -- "Không" --> E["INCONCLUSIVE: sửa môi trường/test setup"]
-  D -- "Có" --> F["Reset trạng thái hoặc dùng phiên test mới"]
-  F --> G["Đối chứng âm: chỉ đổi một điều kiện"]
-  G --> H["Thu actual request + response"]
-  H --> I["Thu Console khi phù hợp"]
-  I --> J["Đọc lại state/DOM"]
-  J --> K{"Kết quả khớp hợp đồng?"}
-  K -- "Có" --> L["PASS trong phạm vi đã đo"]
-  K -- "Không" --> M["FAIL hoặc INCONCLUSIVE, nêu nguyên nhân"]
+  A["Clean browser context + lab server ready"] --> B["Initialize dummy state"]
+  B --> C["Positive control: valid request"]
+  C --> D{"Does valid case work?"}
+  D -- "No" --> E["INCONCLUSIVE: fix environment/test setup"]
+  D -- "Yes" --> F["Reset state or open fresh test session"]
+  F --> G["Negative control: change only one condition"]
+  G --> H["Capture actual request + response"]
+  H --> I["Capture Console when applicable"]
+  I --> J["Read back state/DOM"]
+  J --> K{"Does outcome match contract?"}
+  K -- "Yes" --> L["PASS within measured scope"]
+  K -- "No" --> M["FAIL or INCONCLUSIVE, state root cause"]
 ```
 
-Ví dụ, khi thử `SameSite=Lax`, trước tiên chứng minh cookie **đã lưu và gửi trong same-site request**, rồi tạo cross-site request; nếu cookie vốn chưa được lưu, việc request sau không mang cookie **không chứng minh SameSite đã ngăn nó**.
+For example, when testing `SameSite=Lax`, first prove the cookie **was stored and sent on a same-site request**, then issue the cross-site request; if the cookie was never stored in the first place, seeing a later request omit it **does not prove SameSite blocked it**.
 
-Khi thử CSP, trước tiên cần một script trusted **thực sự chạy**. Nếu toàn bộ JavaScript đều hỏng vì server không phục vụ asset hoặc MIME sai, test “script trái CSP không chạy” trở nên vô nghĩa.
+When testing CSP, first confirm a trusted script **actually executes**. If all JavaScript fails because the server failed to serve assets or returned a wrong MIME type, a test showing "inline script blocked by CSP does not run" becomes meaningless.
 
-## 12. Lab tổng hợp: một ứng dụng thử nghiệm cho cả ba nhóm bằng chứng
+## 12. Comprehensive Lab: One Test Application for All Three Evidence Groups
 
-Để mọi phép đo có thể tái lập, dùng một Spring Boot Servlet application chạy trên:
+To make every measurement reproducible, run a Spring Boot Servlet application on:
 
 ```text
 http://localhost:8080
 ```
 
-Các endpoint trong **dự án lab riêng**:
+Endpoints in a **dedicated lab project**:
 
-| Endpoint | Method | Mục đích | Security expectation |
+| Endpoint | Method | Purpose | Security expectation |
 | --- | --- | --- | --- |
-| `/lab/start` | GET | Tạo `HttpSession` và marker giả | `200`; có session trong browser |
-| `/lab/state` | GET | Đọc marker, **không tạo session mới** | `200`; đo side effect |
-| `/lab/form` | GET | Render form có hidden CSRF token | `200`; template có `_csrf` |
-| `/lab/form-no-csrf` | GET | Form cùng action nhưng cố ý thiếu token trong lab | Dùng làm đối chứng âm |
-| `/lab/change` | POST | Thay note giả trong session | Token hợp lệ cho đi tiếp; thiếu token `403` |
-| `/lab/csp` | GET | Trang có external script hợp lệ và inline script không được phép | External chạy, inline bị CSP chặn |
-| `/lab/assets/probe.js` | GET | JavaScript hợp lệ cùng origin | Được `script-src 'self'` cho phép |
-| `/lab/frame` | GET | HTML child cố tình cấm nhúng | Response `200` khi trực tiếp; iframe không render |
-| `/lab/frame-parent` | GET | HTML parent cùng origin chủ động tạo iframe | Child bị chính sách **của child** chặn |
+| `/lab/start` | GET | Create `HttpSession` and dummy marker | `200`; session established in browser |
+| `/lab/state` | GET | Read marker, **without creating a new session** | `200`; measure side effects |
+| `/lab/form` | GET | Render form with hidden CSRF token | `200`; template includes `_csrf` |
+| `/lab/form-no-csrf` | GET | Form with same action intentionally missing token in lab | Used as negative control |
+| `/lab/change` | POST | Update dummy note in session | Valid token proceeds; missing token returns `403` |
+| `/lab/csp` | GET | Page with valid external script and disallowed inline script | External runs, inline blocked by CSP |
+| `/lab/assets/probe.js` | GET | Valid same-origin JavaScript | Allowed by `script-src 'self'` |
+| `/lab/frame` | GET | Child HTML intentionally forbidding embedding | Returns `200` directly; iframe stays blank |
+| `/lab/frame-parent` | GET | Same-origin parent HTML actively creating an iframe | Child blocked by **child's** policy |
 
-Lab chỉ có một chuỗi note giả như `initial` hoặc `valid-updated`. Không dùng cookie/token người thật, không tạo tác vụ tốn tiền và không ghi dữ liệu ngoài máy.
+The lab holds only a dummy note string such as `initial` or `valid-updated`. Use no real user cookies/tokens, perform no billable operations, and write no external data.
 
-**Cấu trúc file ví dụ** (chỉ là hướng dẫn để người học tự tạo lab; STEP 4 worker chỉ ghi bài Markdown hiện tại):
+**Example file structure** (guide only so learners can create their own lab; STEP 4 worker only writes the current Markdown lesson):
 
 ```text
 src/main/java/example/evidence/
@@ -368,13 +368,13 @@ browser-tests/
   evidence.spec.ts
 ```
 
-### Vì sao không dùng endpoint production?
+### Why not use production endpoints?
 
-Với CSRF và session, ta cần một request **thực sự có thể thay đổi state** khi token hợp lệ để làm đối chứng. Chọn dữ liệu giả giúp kiểm tra phản hồi/behavior mà không có nguy cơ ghi đè tài khoản, đơn hàng hoặc trạng thái hệ thống thật. Các test an ninh phải được quyền sở hữu/ủy quyền rõ ràng.
+For CSRF and session tests, we need a request that **can genuinely mutate state** when given a valid token as a positive control. Using dummy data verifies responses and behavior without risking real accounts, orders, or production state. Security tests must always have explicit ownership and authorization.
 
-## 13. Spring Security Servlet: cấu hình chỉ rõ phạm vi phép thử
+## 13. Spring Security Servlet: Configuration Scoping the Tests
 
-Giả sử dependencies:
+Assuming dependencies:
 
 ```text
 spring-boot-starter-web
@@ -384,7 +384,7 @@ spring-boot-starter-test       (test scope)
 spring-security-test          (test scope)
 ```
 
-Tạo `EvidenceSecurityConfig.java`:
+Create `EvidenceSecurityConfig.java`:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -404,7 +404,7 @@ public class EvidenceSecurityConfig {
                 .requestMatchers("/lab/**").permitAll()
                 .anyRequest().denyAll())
 
-            // Không tắt CSRF: POST /lab/change phải có token.
+            // Keep CSRF enabled: POST /lab/change requires a token.
             .csrf(csrf -> {})
 
             .headers(headers -> headers
@@ -424,23 +424,23 @@ public class EvidenceSecurityConfig {
 }
 ```
 
-**Giải thích:**
+**Explanation:**
 
-- `permitAll()` giúp GET lab và POST hợp lệ không đòi login, nhưng **không bỏ qua `CsrfFilter`**. CSRF vẫn kiểm tra unsafe requests.
-- CSP `script-src 'self'` cho script file same-origin chạy; inline script không nonce/hash **bị chặn**.
-- XFO `DENY` và CSP `frame-ancestors 'none'` của response child **cấm render iframe**. `frame-src 'self'` ở parent document cho phép tạo GET iframe cùng origin để chứng minh child policy là tầng chặn, không phải parent tự chặn trước network.
-- `object-src 'none'`, `base-uri 'none'` giảm các surface khác; form action cùng origin được cho phép.
-- Các Spring Security default headers khác vẫn hoạt động theo cấu hình/phiên bản; CSP ở đây được **chủ động thêm**, không phải mặc định mọi app có policy này.
+- `permitAll()` lets lab GETs and valid POSTs run without login, while **never bypassing `CsrfFilter`**. CSRF still checks unsafe requests.
+- CSP `script-src 'self'` allows same-origin script files to run; inline scripts without a nonce/hash **are blocked**.
+- XFO `DENY` and CSP `frame-ancestors 'none'` on the child response **forbid iframe rendering**. `frame-src 'self'` on the parent document permits issuing the same-origin iframe GET so we can prove the child's policy is what blocks rendering, rather than the parent blocking pre-network.
+- `object-src 'none'` and `base-uri 'none'` shrink other surfaces; same-origin form actions are permitted.
+- Other Spring Security default headers remain active per configuration/version; CSP here is **explicitly added**, not enabled with this policy by default across all apps.
 
-`csrf -> {}` trong DSL nghĩa là giữ cấu hình mặc định; bạn cũng có thể **bỏ hẳn** lời gọi `.csrf(...)` để dùng default behavior trên Servlet. **Không** gọi `.csrf(csrf -> csrf.disable())` cho lab vì như vậy test thiếu token `403` không còn có ý nghĩa.
+`csrf -> {}` in the DSL preserves the default configuration; you can also **omit** `.csrf(...)` altogether to use Servlet defaults. **Never** call `.csrf(csrf -> csrf.disable())` for the lab, or the tokenless `403` test loses its meaning.
 
-### Cảnh báo về nội dung trong code lab
+### Warning about lab code contents
 
-Các route `/lab/**` công khai chỉ phù hợp dữ liệu giả. Một hệ thống thật phải có authentication/authorization và CORS allow-list theo quyền cần thiết; tuyệt đối không áp dụng `permitAll()` cho endpoints nghiệp vụ chỉ để test tiện. Lab cũng không sinh endpoint tấn công hay ghi thông tin người dùng.
+Public `/lab/**` routes are safe only for dummy data. A real system requires proper authentication/authorization and an intentional CORS allowlist; never apply `permitAll()` to business endpoints merely for test convenience. Nor should labs expose attack endpoints or record real user information.
 
-## 14. Controller: đo side effect bằng trạng thái trong session
+## 14. Controller: Measuring Side Effects via Session State
 
-Tạo `EvidenceLabController.java`:
+Create `EvidenceLabController.java`:
 
 ```java
 import jakarta.servlet.http.HttpServletRequest;
@@ -483,7 +483,7 @@ public class EvidenceLabController {
     ResponseEntity<Map<String, Object>> state(
             HttpServletRequest request) {
 
-        // Quan trọng: không tạo session mới khi chỉ đo state.
+        // Important: do not create a new session when only reading state.
         HttpSession session = request.getSession(false);
         Object note = session == null
             ? null : session.getAttribute(NOTE_KEY);
@@ -515,12 +515,12 @@ public class EvidenceLabController {
         if (session == null ||
                 session.getAttribute(NOTE_KEY) == null) {
             throw new ResponseStatusException(
-                HttpStatus.UNAUTHORIZED, "Chưa khởi tạo lab");
+                HttpStatus.UNAUTHORIZED, "Lab not initialized");
         }
 
         if (note.length() > 80) {
             throw new ResponseStatusException(
-                HttpStatus.BAD_REQUEST, "Note quá dài");
+                HttpStatus.BAD_REQUEST, "Note too long");
         }
 
         session.setAttribute(NOTE_KEY, note);
@@ -545,68 +545,68 @@ public class EvidenceLabController {
     @ResponseBody
     String frame() {
         return """
-            <!doctype html><html lang="vi">
+            <!doctype html><html lang="en">
             <head><meta charset="utf-8"></head>
             <body><h2 data-testid="frame-child">
-              Tài liệu chỉ để mở trực tiếp, không nhúng
+              Document for direct opening only, do not embed
             </h2></body></html>
             """;
     }
 }
 ```
 
-### Vì sao dùng `getSession(false)` cho readback?
+### Why use `getSession(false)` for readback?
 
-Khi kiểm tra tình huống **browser không gửi cookie session** do `SameSite` hoặc session hết hạn, dùng `getSession()` mặc định có thể **tạo session mới** và làm méo bằng chứng. `getSession(false)` giúp trả `NO_STATE` nếu không có session lab đã tồn tại; không tạo marker giả.
+When testing whether **the browser omitted the session cookie** due to `SameSite` or session expiry, calling the default `getSession()` can **create a new session** and distort the evidence. `getSession(false)` ensures `NO_STATE` is returned if no lab session exists yet, without fabricating a marker.
 
-### Vẫn cần đo response ở đúng request
+### Still measure responses on the exact request
 
-GET `/lab/state` là **endpoint chỉ-đọc**. Khi POST bị từ chối, đo state sau đó chứng minh **không có thay đổi**. Nhưng đừng xem request GET này là bằng chứng cookie đã được gửi trên **POST trước đó**; cookie presence phải quan sát ở đúng actual POST trong Network.
+GET `/lab/state` is a **read-only endpoint**. After a rejected POST, checking state proves **no mutation occurred**. However, never treat this GET as proof that cookies were sent on the **preceding POST**; cookie presence must be observed on the actual POST in Network.
 
-## 15. Form cùng origin: tạo đối chứng POST CSRF hợp lệ
+## 15. Same-Origin Form: Creating a Valid CSRF POST Control
 
-Tạo template `src/main/resources/templates/evidence-form.html`:
+Create template `src/main/resources/templates/evidence-form.html`:
 
 ```html
 <!doctype html>
-<html lang="vi" xmlns:th="http://www.thymeleaf.org">
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
 <head>
   <meta charset="utf-8">
   <title>Evidence Lab — CSRF</title>
 </head>
 <body>
-  <h1>POST form hợp lệ với Spring Security CSRF</h1>
+  <h1>Valid form POST with Spring Security CSRF</h1>
 
   <form method="post" action="/lab/change">
-    <label for="note">Ghi chú thử nghiệm</label>
+    <label for="note">Test note</label>
     <input id="note" name="note"
            value="valid-updated" maxlength="80" required>
 
     <input type="hidden"
            th:name="${_csrf.parameterName}"
            th:value="${_csrf.token}">
-    <button type="submit">Gửi POST hợp lệ</button>
+    <button type="submit">Submit valid POST</button>
   </form>
 </body>
 </html>
 ```
 
-Trong cấu hình Servlet CSRF thông dụng, Spring Security công bố `_csrf` cho request/view. `th:name` và `th:value` lấy tên tham số và token theo `CsrfTokenRequestHandler`. Với handler XOR mặc định của Spring Security 6.x, token hiển thị trong view có thể là **masked token**, còn expected token server lưu theo `CsrfTokenRepository`.
+In typical Servlet CSRF setups, Spring Security exposes `_csrf` to the request/view. `th:name` and `th:value` retrieve the parameter name and token from `CsrfTokenRequestHandler`. With Spring Security 6.x's default XOR handler, the token rendered in the view may be a **masked token**, while the server stores the expected token via `CsrfTokenRepository`.
 
-**Lưu ý:** ví dụ dùng HTML `action` thông thường và hidden CSRF field chủ động, tránh vô tình thêm **hai trường cùng tên** khi template engine tự chèn CSRF ở một cách sử dụng `th:action` khác. Với ứng dụng có context path khác `/`, dùng URL generation phù hợp.
+**Note:** this example uses a plain HTML `action` and an explicit hidden CSRF field to avoid accidentally injecting **duplicate fields with the same name** when a template engine auto-inserts CSRF via `th:action`. In apps with a non-`/` context path, generate URLs accordingly.
 
-### Test hợp lệ cần làm gì?
+### What should the valid test do?
 
-1. Truy cập `/lab/start` trong browser context sạch để có marker session.
-2. Mở `/lab/form` trong **cùng browser context**, đảm bảo form được render với hidden `_csrf`.
-3. Submit form. Actual POST mang session cookie (nếu browser phù hợp) và CSRF field.
-4. Response dự kiến `200`; GET `/lab/state` trả `note=valid-updated`.
+1. Visit `/lab/start` in a clean browser context to initialize the session marker.
+2. Open `/lab/form` in **the same browser context**, ensuring the form renders with a hidden `_csrf` field.
+3. Submit the form. The actual POST carries the session cookie (if browser policy permits) and the CSRF field.
+4. Expected response is `200`; GET `/lab/state` returns `note=valid-updated`.
 
-Đây là **baseline dương**: route có khả năng thực sự thay đổi state khi yêu cầu hợp lệ. Nếu baseline này thất bại, không được kết luận ca âm CSRF `403` chứng minh bảo vệ hoạt động đúng.
+This is the **positive baseline**: the route genuinely mutates state on a valid request. If this baseline fails, never conclude that a `403` on the negative CSRF test proves protection works properly.
 
-### Đối chứng âm phải so một biến
+### Negative control must change only one variable
 
-Thử POST **cùng session** nhưng **không gửi CSRF token**:
+Attempt a POST in the **same session** **without sending a CSRF token**:
 
 ```http
 POST /lab/change HTTP/1.1
@@ -617,128 +617,128 @@ Cookie: JSESSIONID=<REDACTED>
 note=forged
 ```
 
-Đây là request minh họa; **không dùng cookie/token thật trong tài liệu hoặc log**. Expected response thường `403` từ Spring Security trước controller, và GET `/lab/state` **không** đổi thành `forged`.
+This is an illustrative request; **never record real cookies/tokens in docs or logs**. Expected response is typically `403` from Spring Security before the controller, and GET `/lab/state` does **not** change to `forged`.
 
-### Form đối chứng âm tự tạo actual POST không CSRF
+### Negative-control form sending an actual POST without CSRF
 
-Tạo `src/main/resources/templates/evidence-form-no-csrf.html` trong dự án lab:
+Create `src/main/resources/templates/evidence-form-no-csrf.html` in the lab project:
 
 ```html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head><meta charset="utf-8"><title>Negative CSRF lab</title></head>
 <body>
   <form method="post" action="/lab/change">
     <input name="note" value="forged" maxlength="80">
-    <!-- Cố ý không có hidden _csrf trong lab. -->
-    <button type="submit">Gửi POST thiếu token</button>
+    <!-- Intentionally omit hidden _csrf in lab. -->
+    <button type="submit">Submit POST without token</button>
   </form>
 </body>
 </html>
 ```
 
-Mở route `/lab/form-no-csrf` **trong cùng browser context sau `/lab/start`**, bấm submit và quan sát **actual POST**. Nếu `403`, GET `/lab/state` trong context đó phải trả note `initial` (khi chưa thực hiện POST hợp lệ trước đó). Đối chứng này không phụ thuộc vào việc browser automation tự tạo một API request có cookie jar khác browser. Tuyệt đối không dùng route giả thiếu token trên ứng dụng production.
+Open `/lab/form-no-csrf` **in the same browser context after `/lab/start`**, click submit, and observe the **actual POST**. If it returns `403`, GET `/lab/state` in that context must still return `initial` (assuming no prior valid POST ran). This control does not rely on browser automation crafting a standalone API request with a different cookie jar. Never deploy a tokenless dummy route in a production application.
 
-## 16. CSP lab: response được tải chưa nói script đã thực thi
+## 16. CSP Lab: A Loaded Response Does Not Mean Scripts Executed
 
-Tạo template `src/main/resources/templates/evidence-csp.html`:
+Create template `src/main/resources/templates/evidence-csp.html`:
 
 ```html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <title>Evidence Lab — CSP</title>
 </head>
 <body>
-  <h1>Script được phép và không được phép</h1>
-  <p>External same-origin: <output id="safe">CHƯA chạy</output></p>
-  <p>Inline script: <output id="unsafe">CHƯA chạy</output></p>
+  <h1>Allowed and disallowed scripts</h1>
+  <p>External same-origin: <output id="safe">NOT run</output></p>
+  <p>Inline script: <output id="unsafe">NOT run</output></p>
 
   <script src="/lab/assets/probe.js"></script>
 
-  <!-- Không có nonce/hash; bị script-src 'self' chặn. -->
+  <!-- No nonce/hash; blocked by script-src 'self'. -->
   <script>
-    document.querySelector("#unsafe").textContent = "ĐÃ chạy";
+    document.querySelector("#unsafe").textContent = "HAS run";
   </script>
 </body>
 </html>
 ```
 
-Tạo `src/main/resources/static/lab/assets/probe.js`:
+Create `src/main/resources/static/lab/assets/probe.js`:
 
 ```javascript
 "use strict";
-document.querySelector("#safe").textContent = "ĐÃ chạy";
+document.querySelector("#safe").textContent = "HAS run";
 ```
 
-Response Document `/lab/csp` có:
+The `/lab/csp` document response includes:
 
 ```http
 Content-Security-Policy: default-src 'none'; script-src 'self'; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'
 ```
 
-**Phản hồi:** browser nhận HTML `200` và external `probe.js` từ same-origin có thể được tải `200`.
+**Response:** the browser receives HTML `200`, and same-origin external `probe.js` loads with `200`.
 
-**Console:** có thể xuất hiện CSP violation của inline script, vì policy enforce không có nonce/hash hoặc `'unsafe-inline'`.
+**Console:** a CSP violation for the inline script may appear, because the enforced policy lacks a nonce/hash or `'unsafe-inline'`.
 
-**Hành vi:** `#safe` thành `ĐÃ chạy` còn `#unsafe` giữ `CHƯA chạy`. Cặp marker này chứng minh browser cho script hợp lệ chạy nhưng từ chối script inline trái policy.
+**Behavior:** `#safe` becomes `HAS run` while `#unsafe` stays `NOT run`. Together, these markers prove the browser executed the valid script and blocked the policy-violating inline script.
 
-Nếu `#safe` cũng không chạy, chưa được tuyên bố CSP thành công: có thể `probe.js` 404/MIME sai, JavaScript bị tắt, thêm policy thứ hai hoặc template route lỗi. Nếu `#unsafe` chạy, cần kiểm tra response có **Report-Only** hay policy khác nới inline, không chỉ nhìn Console warning.
+If `#safe` also fails to run, do not declare CSP successful: `probe.js` may have returned 404 or wrong MIME type, JavaScript may be disabled, a second policy may be present, or the template route may be broken. If `#unsafe` runs, check whether the response sent **Report-Only** or a looser policy instead of looking only at Console warnings.
 
-## 17. iframe lab: HTTP 200, Console “Refused to frame”, behavior không render
+## 17. iframe Lab: HTTP 200, Console "Refused to frame", Blank Behavior
 
-Response `/lab/frame` được security chain gắn:
+The `/lab/frame` response from the security chain carries:
 
 ```http
 X-Frame-Options: DENY
 Content-Security-Policy: default-src 'none'; script-src 'self'; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'
 ```
 
-Khi **mở trực tiếp** `http://localhost:8080/lab/frame` trong tab, tài liệu có thể hiển thị vì không có framing ancestor. Khi một document cùng origin tạo:
+When **opening** `http://localhost:8080/lab/frame` **directly** in a tab, the document renders because there is no framing ancestor. When a same-origin document embeds:
 
 ```html
 <iframe title="Denied frame"
         src="/lab/frame"></iframe>
 ```
 
-**Response:** GET child có thể trả `200` và body HTML bình thường.
+**Response:** the child GET can still return `200` with normal HTML content.
 
-**Console:** browser có thể ghi `Refused to frame...` do `X-Frame-Options: DENY`/`frame-ancestors 'none'`.
+**Console:** the browser may log `Refused to frame...` due to `X-Frame-Options: DENY`/`frame-ancestors 'none'`.
 
-**Behavior:** phần tử `<iframe>` ở parent DOM **vẫn tồn tại**, nhưng tài liệu bên trong **không render** marker `data-testid="frame-child"`.
+**Behavior:** the `<iframe>` element **remains in the parent DOM**, yet the inner document **does not render** the `data-testid="frame-child"` marker.
 
-`frame-src 'self'` trong CSP của **parent** cho phép request iframe same-origin được khởi tạo; policy **của child** ngăn render. Nếu parent có `frame-src 'none'`, GET child có thể **không gửi**; phải kết luận tầng chặn là parent, không phải child.
+`frame-src 'self'` in the **parent's** CSP allows the same-origin iframe request to be issued; the **child's** policy prevents rendering. If the parent has `frame-src 'none'`, the child GET may **never be sent**; in that case attribute blocking to the parent, not the child.
 
-### Một điểm kỹ thuật cần nhớ
+### A technical detail worth remembering
 
-`iframe.onload` không đủ để xác nhận child render thành công; browser có thể phát `load` ngay cả khi framing bị chặn vì lý do an ninh. Tương tự, một `HTTP 200` không chứng minh child đã hiển thị, và một `SecurityError` khi parent đọc DOM child cross-origin có thể chỉ phản ánh SOP chứ không phải framing failure.
+`iframe.onload` does not confirm successful child rendering; browsers can fire `load` even when framing is blocked for security reasons. Likewise, an `HTTP 200` does not prove the child rendered, and a `SecurityError` when the parent reads a cross-origin child's DOM can simply reflect SOP rather than a framing block.
 
-Tạo template `src/main/resources/templates/evidence-frame-parent.html` để browser thực hiện navigation iframe mà không cần automation tự chèn script:
+Create `src/main/resources/templates/evidence-frame-parent.html` so the browser navigates the iframe naturally without automation injecting scripts:
 
 ```html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head><meta charset="utf-8"><title>Frame evidence lab</title></head>
 <body>
-  <h1>Parent cùng origin</h1>
-  <iframe id="blocked-frame" title="Frame bị từ chối"
+  <h1>Same-origin parent</h1>
+  <iframe id="blocked-frame" title="Denied frame"
           src="/lab/frame" width="540" height="180"></iframe>
 </body>
 </html>
 ```
 
-Mở `/lab/frame-parent`; parent có `frame-src 'self'` cho phép **yêu cầu GET**, child vẫn có `frame-ancestors 'none'`/XFO `DENY` và không được render. Đây là ca đối chứng rõ ràng giữa **HTTP 200** và **browser framing decision**.
+Open `/lab/frame-parent`; the parent's `frame-src 'self'` permits the **GET request**, while the child enforces `frame-ancestors 'none'`/XFO `DENY` and refuses to render. This is a crisp control distinguishing **HTTP 200** from **the browser's framing decision**.
 
-## 18. CORS lab: có response HTTP nhưng JavaScript không đọc được
+## 18. CORS Lab: HTTP Response Exists, Yet JavaScript Cannot Read It
 
-**CORS là một phép thử điển hình cần cả Response và Behavior**. Một trang tại:
+**CORS is a classic test requiring both Response and Behavior**. A page at:
 
 ```text
 http://127.0.0.1:8081
 ```
 
-gọi `http://localhost:8080/lab/state` là **cross-origin**. Lab Spring Security ở mục 13 không bật CORS allow-list và không công bố `Access-Control-Allow-Origin` cho origin 8081.
+calling `http://localhost:8080/lab/state` is **cross-origin**. The Spring Security lab in Section 13 configures no CORS allowlist and emits no `Access-Control-Allow-Origin` for origin 8081.
 
 ```javascript
 async function tryReadCrossOrigin() {
@@ -749,23 +749,23 @@ async function tryReadCrossOrigin() {
     );
     return await response.json();
   } catch (error) {
-    // Không in URL nhạy cảm hoặc stack đầy đủ.
+    // Do not print sensitive URLs or full stack traces.
     return { readable: false, kind: "CORS_OR_NETWORK" };
   }
 }
 ```
 
-Trong trường hợp GET này không cần preflight:
+For this GET without preflight:
 
-- **Network:** browser có thể gửi actual `GET`, server trả `200` và JSON giả.
-- **Console:** browser có thể ghi lỗi CORS vì response thiếu ACAO phù hợp.
-- **Behavior:** JavaScript origin 8081 **không đọc được body**; promise `fetch` thường bị reject với lỗi như `TypeError`.
+- **Network:** the browser can send the actual `GET`, and the server returns `200` with dummy JSON.
+- **Console:** the browser logs a CORS error because the response lacks a matching ACAO header.
+- **Behavior:** JavaScript on origin 8081 **cannot read the body**; the `fetch` promise rejects, typically with `TypeError`.
 
-**Không kết luận “request chưa tới server” chỉ từ `TypeError: Failed to fetch`.** Đặc biệt với một request có side effect, browser có thể đã gửi request và server có thể đã xử lý **trước khi CORS từ chối việc JavaScript đọc response**.
+**Never conclude "the request never reached the server" solely from `TypeError: Failed to fetch`.** Especially for state-changing requests, the browser may have sent the request and the server may have executed it **before CORS prevented JavaScript from reading the response**.
 
-### Preflight làm thay đổi đường chứng minh
+### Preflight changes the proof chain
 
-Một cross-origin request có method/header không nằm trong nhóm CORS-safelisted có thể cần preflight:
+A cross-origin request with a non-CORS-safelisted method or header can trigger a preflight:
 
 ```http
 OPTIONS /lab/change HTTP/1.1
@@ -774,201 +774,201 @@ Access-Control-Request-Method: POST
 Access-Control-Request-Headers: content-type,x-csrf-token
 ```
 
-Nếu preflight không được CORS cho phép, browser thường **không gửi actual POST**. Vì vậy cần kiểm tra có **`OPTIONS` và `POST` tách biệt** hay không; một `OPTIONS` trả `403` không phải `CsrfFilter` chặn actual POST theo mặc định.
+If preflight is denied by CORS, the browser normally **never sends the actual POST**. Check whether **separate `OPTIONS` and `POST` requests** appear; an `OPTIONS` returning `403` is not `CsrfFilter` blocking an actual POST by default.
 
-| Tình huống | Response evidence | Console evidence | Behavior evidence |
+| Situation | Response evidence | Console evidence | Behavior evidence |
 | --- | --- | --- | --- |
-| Simple cross-origin GET thiếu ACAO | GET có thể `200` | CORS error | JS không đọc JSON |
-| Preflight OPTIONS thất bại | OPTIONS có response lỗi/không đáp ứng CORS | Preflight/CORS warning | **Actual POST không được gửi** |
-| Preflight pass, actual POST thiếu CSRF | OPTIONS được chấp nhận, POST `403` | CORS có thể đọc hoặc chặn body lỗi tùy headers | State server **không đổi** |
-| Actual POST hợp lệ, response CORS thiếu ACAO | POST có thể `200` | Browser báo CORS | **State có thể đã đổi**, dù JS không đọc response |
+| Simple cross-origin GET missing ACAO | GET may return `200` | CORS error | JS cannot read JSON |
+| Preflight OPTIONS fails | OPTIONS errors/lacks CORS headers | Preflight/CORS warning | **Actual POST not sent** |
+| Preflight passes, actual POST lacks CSRF | OPTIONS succeeds, POST returns `403` | CORS may allow or hide error body depending on headers | Server state **unchanged** |
+| Actual POST valid, response lacks ACAO | POST may return `200` | Browser logs CORS | **State may have changed**, even though JS cannot read response |
 
-**Lưu ý:** CORS không phải cơ chế chống CSRF thay thế. Form POST cross-origin hoặc simple request vẫn có thể tới backend; Spring Security phải kiểm tra CSRF token/authorization cho unsafe request phụ thuộc cookie.
+**Note:** CORS is not a substitute for CSRF protection. Cross-origin form POSTs or simple requests can still reach the backend; Spring Security must check CSRF tokens/authorization on cookie-authenticated unsafe requests.
 
-### `Origin` và preflight không phải dữ liệu bảo đảm xuất hiện
+### `Origin` and preflight are not guaranteed on every request
 
-Browser có thể không gửi `Origin` cho mọi navigation/GET, còn `Sec-Fetch-Site` và các Fetch Metadata headers không phải đều được mọi client hỗ trợ. Ghi những headers **thực có**, không tự điền giá trị kỳ vọng để báo cáo trông đầy đủ.
+Browsers may omit `Origin` on some navigations/GETs, and `Sec-Fetch-Site` or Fetch Metadata headers are not sent identically by every client. Record only headers **actually observed**, rather than filling in expected values to make a report look complete.
 
-## 19. SameSite/cookies: khi Response, Console và Behavior cho kết quả khác nhau
+## 19. SameSite/Cookies: When Response, Console, and Behavior Diverge
 
-Cookie session có `SameSite=Lax`, `Strict`, hoặc `None; Secure` chịu chính sách của browser theo **site-for-cookies**, top-level navigation, method và loại resource. `SameSite` khác `Same-Origin Policy` và không dùng port làm ranh giới site theo cách origin dùng port.
+Session cookies marked `SameSite=Lax`, `Strict`, or `None; Secure` obey browser policies based on **site-for-cookies**, top-level navigation, HTTP method, and resource type. `SameSite` differs from the `Same-Origin Policy` and does not use ports as site boundaries the way origins do.
 
-Ví dụ hai cặp:
+Consider two pairs:
 
 ```text
-Trang nguồn http://localhost:8081
+Source page http://localhost:8081
       -> API http://localhost:8080
-  Cross-origin nhưng thường same-site (khác port).
+  Cross-origin yet typically same-site (only ports differ).
 
-Trang nguồn http://127.0.0.1:8081
+Source page http://127.0.0.1:8081
       -> API http://localhost:8080
-  Cross-origin và thường cross-site (khác hostname).
+  Cross-origin and typically cross-site (different hostnames).
 ```
 
-| Câu hỏi | Bằng chứng tốt nhất |
+| Question | Best evidence |
 | --- | --- |
-| Server đặt cookie gì? | Actual `Set-Cookie` response, chỉ ghi attributes |
-| Browser chấp nhận cookie chưa? | Storage/Application + blocked reason |
-| Browser gửi cookie ở iframe/fetch/form cụ thể? | **Request Cookies của actual request đó** |
-| Server còn session? | Endpoint chỉ-đọc dùng `getSession(false)` |
-| Người dùng còn xác thực? | Endpoint auth/authorization thích hợp, không chỉ `JSESSIONID` |
+| Which cookie did the server set? | Actual `Set-Cookie` response, recording attributes only |
+| Did the browser accept the cookie? | Storage/Application + blocked reasons |
+| Did the browser send it on the specific iframe/fetch/form? | **Request Cookies of that exact actual request** |
+| Does the server still hold a session? | Read-only endpoint using `getSession(false)` |
+| Is the user still authenticated? | Appropriate auth/authorization endpoint, not `JSESSIONID` alone |
 
-**Ví dụ lỗi chẩn đoán:** iframe không hiện nội dung, Console có `Refused to frame` và Network có `200` kèm cookie. Đây là framing policy, không phải SameSite. Nếu iframe **render trang login** nhưng Network iframe GET không có session cookie, cần kiểm tra SameSite/third-party cookie policy hoặc session scope — không sửa XFO trước.
+**Diagnostic error example:** an iframe shows no content, Console logs `Refused to frame`, and Network shows `200` with cookies present. That is framing policy, not SameSite. Conversely, if the iframe **renders a login page** and the iframe GET lacks the session cookie in Network, investigate SameSite/third-party cookie policy or session scope — do not alter XFO first.
 
-### `SameSite=None; Secure` phải được kiểm tra với HTTPS phù hợp
+### `SameSite=None; Secure` must be tested with proper HTTPS
 
-Một số browser xử lý localhost/loopback đặc biệt và third-party cookies có thể bị chặn hoặc partition dù đã đặt `None; Secure`. Không suy kết quả production từ một bài test HTTP localhost. Với HTTPS test có hostname và chứng chỉ tin cậy, so các dạng **same-origin**, **same-site khác origin** và **cross-site iframe/fetch**, ghi browser/version/policy.
+Some browsers treat localhost/loopback specially, and third-party cookies may still be blocked or partitioned even when marked `None; Secure`. Never generalize production conclusions from a plain HTTP localhost check. Test over HTTPS with real hostnames and trusted certificates, comparing **same-origin**, **same-site cross-origin**, and **cross-site iframe/fetch**, recording browser/version/policy.
 
-### Vì sao Console không phải bằng chứng chính của SameSite?
+### Why is Console not primary evidence for SameSite?
 
-Cookie bị chặn có thể hiển thị cảnh báo trong Network/Issues/Application thay vì Console thường, hoặc không có cảnh báo dễ thấy. **Request Cookie presence + server session result** đáng tin hơn một dòng warning chung. Không đọc/lưu giá trị cookie, chỉ ghi `present=true/false`.
+Blocked cookies may appear as warnings in Network/Issues/Application rather than standard Console logs, or show no prominent warning at all. **Request Cookie presence + server session outcome** is far more reliable than a generic warning line. Never copy or log raw cookie values; record only `present=true/false`.
 
-## 20. HSTS: browser có thể nâng cấp sang HTTPS trước khi có HTTP response
+## 20. HSTS: The Browser Can Upgrade to HTTPS Before Any HTTP Response Occurs
 
-HTTP Strict Transport Security (HSTS) được công bố trên response HTTPS hợp lệ:
+HTTP Strict Transport Security (HSTS) is declared on a valid HTTPS response:
 
 ```http
 Strict-Transport-Security: max-age=31536000; includeSubDomains
 ```
 
-Sau khi browser đã học chính sách HSTS cho hostname (hoặc host có sẵn trong preload list), một navigation tới `http://...` có thể được **chuyển nội bộ sang HTTPS** trước khi tạo HTTP network request. DevTools có thể hiển thị internal redirect/upgrade; **đó không nhất thiết là HTTP 301/302 do server gửi**.
+Once a browser has learned the HSTS policy for a hostname (or the host is on the preload list), navigating to `http://...` can be **internally upgraded to HTTPS** before making any HTTP network request. DevTools may display an internal redirect/upgrade; **that is not necessarily a server-sent HTTP 301/302**.
 
-| Bằng chứng | Nó nói gì |
+| Evidence | What it indicates |
 | --- | --- |
-| HTTPS response chứa `Strict-Transport-Security` | Server công bố HSTS policy |
-| Network navigation cuối dùng HTTPS | Browser/redirect đã chuyển sang HTTPS; cần xem nguồn chuyển |
-| Không thấy plaintext HTTP request | Phù hợp với HSTS/upgrade, nhưng phải có baseline |
-| Console mixed-content/HSTS warning | Một browser policy có thể đã can thiệp |
-| Trang/asset HTTPS thực sự hoạt động | Behavior thành công sau upgrade |
+| HTTPS response contains `Strict-Transport-Security` | Server declares HSTS policy |
+| Final navigation in Network uses HTTPS | Browser/redirect switched to HTTPS; check the upgrade source |
+| No plaintext HTTP request seen | Consistent with HSTS/upgrade, given a proper baseline |
+| Console mixed-content/HSTS warning | A browser policy may have intervened |
+| HTTPS page/assets load properly | Post-upgrade behavior succeeds |
 
-### Tránh quy hết cho HSTS
+### Avoid attributing every upgrade to HSTS
 
-Một site có thể được chuyển HTTPS bởi:
+A site can switch to HTTPS because of:
 
-- HSTS cache hoặc preload list;
-- HTTP response redirect từ server;
-- chính sách HTTPS-First/HTTPS-Only của browser;
+- HSTS cache or preload list;
+- an HTTP redirect response from the server;
+- browser HTTPS-First / HTTPS-Only mode;
 - CSP `upgrade-insecure-requests`;
-- một URL đã được ứng dụng tạo trực tiếp là HTTPS.
+- a link already generated directly as `https://` by the app.
 
-Nếu chỉ thấy final URL là `https://`, chưa thể nói HSTS đã hoạt động. Cần biết **nguồn nâng cấp** và trạng thái HSTS của browser context.
+Seeing a final `https://` URL alone does not prove HSTS caused it. Identify the **source of the upgrade** and the HSTS state of the browser context.
 
-**Không xóa HSTS của một domain production hoặc dùng chứng chỉ không tin cậy để “test nhanh”.** Chỉ thử HSTS trên hostname HTTPS lab do bạn kiểm soát, với chứng chỉ hợp lệ, context/cấu hình đã xác định. HSTS có thời hạn lưu và `includeSubDomains` có thể ảnh hưởng rộng; luôn kiểm soát phạm vi.
+**Never clear HSTS for a production domain or use an untrusted certificate as a "quick test."** Only test HSTS on a lab HTTPS hostname you control, with a valid certificate and known context/configuration. HSTS has a persistent duration and `includeSubDomains` can affect broad scopes; always control the blast radius.
 
-## 21. HTTP firewall: khi request bị chặn trước controller
+## 21. HTTP Firewall: When Requests Are Rejected Before Reaching the Controller
 
-`StrictHttpFirewall` trong Spring Security Servlet giúp từ chối một số request có URL, phương thức hoặc ký tự bất thường tùy cấu hình. Một request có thể không bao giờ tới controller:
+`StrictHttpFirewall` in Spring Security Servlet rejects certain requests containing unusual URLs, HTTP methods, or characters depending on configuration. Such a request may never reach a controller:
 
 ```mermaid
 flowchart TD
-  A["Browser/client gửi URL"] --> B["Servlet container / proxy"]
+  A["Browser/client sends URL"] --> B["Servlet container / proxy"]
   B --> C["Spring Security HttpFirewall"]
-  C --> D{"Request được firewall chấp nhận?"}
-  D -- "Không" --> E["RequestRejectedException / xử lý lỗi cấu hình"]
-  D -- "Có" --> F["FilterChain / Authorization / CSRF"]
-  F --> G["Controller nếu được phép"]
+  C --> D{"Accepted by firewall?"}
+  D -- "No" --> E["RequestRejectedException / configured error handling"]
+  D -- "Yes" --> F["FilterChain / Authorization / CSRF"]
+  F --> G["Controller if permitted"]
 ```
 
-**Response:** có thể là `400` hoặc một phản hồi khác theo Servlet container, `RequestRejectedHandler`, Spring Security version và proxy; không mặc định mọi firewall reject phải trả đúng một status.
+**Response:** may be `400` or another response depending on the Servlet container, `RequestRejectedHandler`, Spring Security version, and proxy; never assume every firewall rejection returns one fixed status.
 
-**Console:** với browser navigation thông thường có thể không có lỗi bảo mật chuyên biệt. URL bất thường có thể bị browser encode/chặn **trước khi gửi**, dẫn đến không tạo được request như test muốn.
+**Console:** normal browser navigations may emit no dedicated security message. Unusual URLs may be encoded or blocked by the browser **before sending**, failing to produce the request the test intended.
 
-**Behavior:** chứng minh **controller không được gọi** cho request bị firewall từ chối, trong khi một URL hợp lệ tương đương vẫn tới controller. Có thể dùng test server-side (`MockMvc` với Spring Security filter chain) và metrics/spy ở route giả trong môi trường lab.
+**Behavior:** prove **the controller was not invoked** for the rejected request, while an equivalent valid URL reaches the controller. Use server-side tests (`MockMvc` with the Spring Security filter chain) plus metrics or a spy on a dummy route in the lab environment.
 
-### Vì sao cần giữ raw URL và processed URL khác nhau?
+### Why distinguish raw URL from processed URL?
 
-Proxy, Servlet container, browser có thể normalize/percent-decode path trước khi `StrictHttpFirewall` xử lý. Nếu chỉ chụp URL gõ vào address bar mà không xem actual request target, bạn có thể kết luận firewall chặn một dạng URL **mà thực ra chưa từng tới firewall**. Với những trường hợp HTTP malformed mà browser không tạo được, dùng test client chuyên dụng trên lab và ghi **raw request target + xử lý proxy**, không dùng Playwright như bằng chứng duy nhất.
+Proxies, Servlet containers, and browsers can normalize or percent-decode paths before `StrictHttpFirewall` evaluates them. Capturing only what was typed into the address bar without checking the actual request target can falsely suggest the firewall blocked a URL pattern **that never reached the firewall**. For malformed HTTP cases that browsers cannot emit directly, use a dedicated lab HTTP client and record **raw request target + proxy processing**, rather than relying on Playwright alone.
 
-## 22. Login/logout, session rotation và `403` sau xác thực
+## 22. Login/Logout, Session Rotation, and `403` After Authentication
 
-Một SPA đăng nhập thành công nhưng POST tiếp theo nhận `403` có thể do CSRF token cũ, session ID rotation, cookie không được gửi, authorization hoặc CORS. **Không quy nguyên nhân chỉ từ status**.
+When a SPA logs in successfully yet its next POST receives `403`, causes can include an old CSRF token, session ID rotation, omitted cookie, authorization rules, or CORS. **Never attribute the root cause from status code alone.**
 
-| Tầng | Bằng chứng |
+| Layer | Evidence |
 | --- | --- |
-| Session | Request Cookie present? Server thấy session nào (không log ID)? |
-| CSRF | Request có expected token strategy đúng không? Token cũ sau login/logout? |
-| Authorization | SecurityContext/authentication/permission hợp lệ chưa? |
+| Session | Request Cookie present? Which session did the server observe (without logging raw ID)? |
+| CSRF | Does the request follow the expected token strategy? Stale token after login/logout? |
+| Authorization | Are SecurityContext, authentication, and authorities valid? |
 | HTTP | Actual POST status, redirect/error handler, headers |
-| Browser | Console CSP/CORS/cookie issues có liên quan? |
-| Behavior | API hợp lệ có cập nhật state; request lỗi không thay đổi state? |
+| Browser | Relevant Console CSP/CORS/cookie errors? |
+| Behavior | Does a valid API call update state while a failing request leaves state untouched? |
 
-Spring Security Servlet có cơ chế **session fixation protection** và các CSRF strategies theo login/logout; token có thể bị thay đổi/hủy sau những sự kiện này. Frontend cần **lấy lại CSRF token theo quy trình ứng dụng**, không tự retry POST nhạy cảm nhiều lần khi chỉ nhìn thấy `403`.
+Spring Security Servlet includes **session fixation protection** and CSRF token strategies tied to login/logout; tokens may rotate or clear around those transitions. The frontend should **re-acquire the CSRF token per application workflow** rather than blindly retrying sensitive POSTs upon seeing `403`.
 
-### Không cho phép logout GET chỉ vì “dễ test”
+### Never make logout a GET just for "easier testing"
 
-Logout là thao tác thay đổi trạng thái; nếu ứng dụng dùng session cookie và CSRF, cần kiểm tra method và token đúng thiết kế. Không đổi logout thành GET hoặc bỏ CSRF vì một browser test từ site ngoài không chạy được.
+Logout is a state-changing operation; when using session cookies and CSRF, enforce the designed HTTP method and token checks. Do not downgrade logout to GET or disable CSRF simply because an external-site browser test cannot trigger it.
 
-## 23. Ma trận chọn bằng chứng theo cơ chế phòng vệ
+## 23. Matrix for Selecting Evidence by Security Mechanism
 
-| Phòng vệ / tình huống | Response cần xem | Console cần xem | Behavior nhất thiết phải xác minh |
+| Defense / scenario | Response to inspect | Console to inspect | Behavior that must be verified |
 | --- | --- | --- | --- |
-| CSRF Servlet POST | Actual POST `403`/`200`; có token đúng context | Thường không bắt buộc | State không đổi khi thiếu token, đổi khi token hợp lệ |
-| CSP script enforce | CSP document, script GET nếu có | Violation với directive/disposition | Script trusted chạy, script trái policy không chạy |
-| CSP report-only | Header `Content-Security-Policy-Report-Only` | Cảnh báo report-only | Script trái policy **có thể vẫn chạy** |
-| CSP nonce | Header nonce ↔ HTML mỗi response | Violation khi nonce sai | Nonced script chạy, wrong/missing nonce không chạy |
-| iframe XFO/CSP | Child `200` + XFO/`frame-ancestors` | `Refused to frame` nếu có | Child không render, allowed control render |
-| Parent `frame-src 'none'` | Có thể **không có child GET** | Parent CSP violation | Child không tải; không quy cho child header |
-| CORS simple GET | GET response/ACAO | CORS error | JS không đọc body nếu CORS fail |
-| CORS preflight fail | OPTIONS headers/status, **không có actual POST** | Preflight warning | Không có side effect từ POST chưa gửi |
-| Cross-site simple POST | Actual POST/CSRF | CORS có thể chỉ chặn đọc | **State server** quan trọng hơn UI |
-| HSTS | HTTPS STS + navigation chain | Mixed content/upgrade khi có | HTTPS thực sự được sử dụng sau policy |
-| SameSite cookie | Set-Cookie + **Request Cookie** | Cookie issue khi có | Session marker theo context |
-| Firewall request reject | Proxy/container/Spring response | Không bắt buộc | Controller không được gọi |
-| Cache-Control | Response cache headers, 200/304 | Không bắt buộc | Dữ liệu/nonce không bị reuse sai |
-| XFO/SOP DOM | Frame headers, origin | `SecurityError` nếu parent cố đọc | Frame có thể render nhưng parent không đọc DOM |
+| CSRF Servlet POST | Actual POST `403`/`200`; context-appropriate token | Usually optional | State unchanged without token, updated with valid token |
+| CSP script enforce | Document CSP, script GET if present | Violation showing directive/disposition | Trusted script runs, violating script does not run |
+| CSP report-only | `Content-Security-Policy-Report-Only` header | Report-only warning | Violating script **may still execute** |
+| CSP nonce | Header nonce ↔ HTML on each response | Violation on wrong nonce | Nonced script runs; wrong/missing nonce does not |
+| iframe XFO/CSP | Child `200` + XFO/`frame-ancestors` | `Refused to frame` if logged | Child stays unrendered; allowed control renders |
+| Parent `frame-src 'none'` | May have **no child GET** | Parent CSP violation | Child never loads; do not blame child headers |
+| CORS simple GET | GET response/ACAO | CORS error | JS cannot read body if CORS fails |
+| CORS preflight fail | OPTIONS headers/status, **no actual POST** | Preflight warning | No side effects since POST never ran |
+| Cross-site simple POST | Actual POST/CSRF | CORS may only block reading | **Server state** matters more than UI |
+| HSTS | HTTPS STS + navigation chain | Mixed content/upgrade if logged | HTTPS genuinely used post-policy |
+| SameSite cookie | Set-Cookie + **Request Cookie** | Cookie issue if logged | Session marker per browser context |
+| Firewall rejection | Proxy/container/Spring response | Optional | Controller never invoked |
+| Cache-Control | Response cache headers, 200/304 | Optional | Sensitive data/nonces not improperly reused |
+| XFO/SOP DOM | Frame headers, origin | `SecurityError` if parent reads DOM | Frame may render while parent cannot read DOM |
 
-### Thứ tự ưu tiên khi thiếu một nguồn bằng chứng
+### Priority order when an evidence source is missing
 
-Nếu Console không có event nhưng Response/Behavior rõ, bạn vẫn có thể kết luận **trong phạm vi đo được** và ghi “Console: không có tín hiệu cần thiết”. Nếu request bị browser chặn trước network, ghi “Response từ endpoint đích: không có vì request chưa gửi” thay vì dựng một response giả. Nếu không đo được server side effect, ca POST có rủi ro **INCONCLUSIVE**; không đánh dấu PASS chỉ vì frontend hiện thông báo lỗi.
+If Console logs no event while Response/Behavior are clear, you may still conclude **within the measured scope** and write "Console: no signal required." If the browser blocked a request pre-network, record "Response from target endpoint: none because request was not sent" rather than inventing a synthetic response. If server side effects cannot be measured, a POST test risks being **INCONCLUSIVE**; never mark PASS simply because the UI showed an error message.
 
-## 24. DevTools: quy trình thu bằng chứng có thể tái hiện
+## 24. DevTools: A Reproducible Evidence-Collection Workflow
 
-Trên Chrome/Edge/Firefox, tên tab và tính năng có thể thay đổi theo phiên bản, nhưng thứ tự thực hiện:
+Across Chrome, Edge, and Firefox, exact tab names vary slightly by version, but follow this sequence:
 
-1. Dùng **browser profile/context test sạch**, vô hiệu extension không cần thiết, ghi browser/version và chế độ third-party cookies.
-2. Mở DevTools **trước** hành động; Network → **All**, bật **Preserve log** nếu hành động gây navigation/redirect, bật Disable cache khi muốn response mới.
-3. Chụp **điều kiện ban đầu**: route, session marker qua endpoint read-only, origin, scheme, cookie attributes (không sao chép giá trị).
-4. Thực hiện **một thao tác duy nhất**: click/submit/fetch/iframe, tránh thao tác khác chen vào giữa.
-5. Tìm **actual request** theo URL/method/resource type. Với CORS, tách OPTIONS preflight khỏi GET/POST; với redirect, xem các hops và final document.
-6. Ghi Response: status, CSP/CORS/XFO/HSTS, security headers, Request Cookie **presence** và blocked reasons; không in `Set-Cookie`/`Cookie` raw values.
-7. Mở Console/Issues để phân loại lỗi browser policy; đọc effective directive hoặc loại lỗi, **không dùng nguyên chuỗi error làm assertion CI**.
-8. Kiểm tra **behavior**: DOM marker/frame rendered, `fetch` readable, session note readback, controller invocation nếu có, hoặc side effect an toàn.
-9. Lặp lại **đối chứng** hợp lệ và ca vi phạm trên context mới, chỉ đổi một biến.
-10. Ghi kết luận PASS/FAIL/INCONCLUSIVE và bằng chứng hỗ trợ, giới hạn áp dụng.
+1. Use a **clean browser profile/test context**, disable unneeded extensions, and record browser/version and third-party cookie settings.
+2. Open DevTools **before** acting; Network → **All**, enable **Preserve log** if the action triggers navigations/redirects, and toggle Disable cache when measuring fresh responses.
+3. Capture **initial conditions**: route, session marker via read-only endpoint, origin, scheme, cookie attributes (never copy values).
+4. Perform **one single action**: click/submit/fetch/iframe, with no unrelated requests in between.
+5. Locate the **actual request** by URL/method/resource type. For CORS, separate OPTIONS preflight from GET/POST; for redirects, inspect each hop and the final document.
+6. Record Response: status, CSP/CORS/XFO/HSTS, security headers, Request Cookie **presence**, and blocked reasons; never print raw `Set-Cookie`/`Cookie` values.
+7. Open Console/Issues to classify browser policy errors; capture effective directive or category, **never turn exact message prose into CI assertions**.
+8. Check **behavior**: DOM markers/frame rendering, `fetch` readability, session note readback, controller invocation if instrumented, or safe side effects.
+9. Repeat **positive and negative controls** in clean contexts, changing only one variable.
+10. Record PASS/FAIL/INCONCLUSIVE along with supporting evidence and applicability limits.
 
-### Network chỉ hiển thị log từ thời điểm được mở
+### Network only logs events after it is opened
 
-Nếu Console hoặc Network được bật **sau** khi navigation đã kết thúc, một phần request/violation có thể mất. Đừng dùng log trống để khẳng định browser không gửi request. Bật công cụ trước khi tái hiện và kiểm tra cả initiator, service worker, cache.
+If Console or Network is opened **after** navigation completes, requests or violations can be missing. Never cite an empty log as proof the browser sent nothing. Open tools before reproducing, and inspect initiators, service workers, and cache state.
 
-### `Preserve log` không vô hiệu tất cả caching
+### `Preserve log` does not disable all caching
 
-`Preserve log` giữ lại các entry qua navigation, **không đảm bảo** mỗi lần tải là HTTP response mới. Tắt cache ở DevTools hoặc dùng browser context độc lập, kiểm tra status/size/from cache và, với nonce, xác minh **hai HTTP 200 HTML responses**.
+`Preserve log` keeps entries across navigations; it **does not guarantee** every load triggers a fresh HTTP response. Disable cache in DevTools or use isolated browser contexts, check status/size/from cache, and for nonces verify **two separate HTTP 200 HTML responses**.
 
-### Khi screenshot và HAR có rủi ro
+### Risks with screenshots and HAR files
 
-Ảnh Network có thể hiện `Cookie`, `Authorization`, CSRF token hoặc query strings; HAR thường chứa request/response bodies, credentials, URL. Chỉ chia sẻ **bản đã được làm sạch**, hoặc báo cáo text trích xuất các fields cần thiết. Trong lab dùng dữ liệu giả để giảm rủi ro ngay từ đầu.
+Network screenshots can expose `Cookie`, `Authorization`, CSRF tokens, or query strings; HAR files routinely include request/response bodies, credentials, and URLs. Share only **sanitized copies**, or text reports extracting solely needed fields. Use dummy data in labs to reduce exposure from the start.
 
-## 25. Trang nguồn cross-origin nhỏ để thực hành CORS
+## 25. Small Cross-Origin Source Page to Practice CORS
 
-Một request CORS cần được khởi tạo từ **origin khác thật**, không chỉ tự đặt `Origin` bằng HTTP client. Tạo một static server Node.js **thuộc lab**, bind ở loopback port 8081:
+A real CORS check must originate from **another real origin**, not merely a hand-typed `Origin` header in an HTTP client. Create a **lab-only** Node.js static server bound to loopback port 8081:
 
 ```text
 evidence-source-lab/
   source-server.mjs
 ```
 
-Tạo `source-server.mjs`:
+Create `source-server.mjs`:
 
 ```javascript
 import http from "node:http";
 
 const html = `<!doctype html>
-<html lang="vi">
+<html lang="en">
 <head><meta charset="utf-8"><title>CORS evidence source</title></head>
 <body>
   <h1>Cross-origin source: 127.0.0.1:8081</h1>
-  <button id="probe">Gọi GET cross-origin</button>
-  <output id="result">Chưa gọi</output>
+  <button id="probe">Call cross-origin GET</button>
+  <output id="result">Not called</output>
   <script>
     document.querySelector("#probe").addEventListener(
       "click", async () => {
@@ -979,10 +979,10 @@ const html = `<!doctype html>
           );
           const data = await response.json();
           document.querySelector("#result").textContent =
-            data.hasLabState ? "Đọc được" : "Không có marker";
+            data.hasLabState ? "Readable" : "No marker";
         } catch {
           document.querySelector("#result").textContent =
-            "Không đọc được response";
+            "Cannot read response";
         }
       }
     );
@@ -1011,58 +1011,58 @@ http.createServer((request, response) => {
 });
 ```
 
-Chạy:
+Run it:
 
 ```bash
 node source-server.mjs
 ```
 
-Sau đó truy cập:
+Then visit:
 
 ```text
 http://127.0.0.1:8081/source.html
 ```
 
-Click nút, xem **Network → actual GET** tới `http://localhost:8080/lab/state`: server có thể trả `200` và JSON nhưng JavaScript hiển thị **“Không đọc được response”**, Console báo CORS vì lab chưa cấp ACAO. Đó là ví dụ **Response 200 + Console CORS error + Behavior unreadable**.
+Click the button and inspect **Network → actual GET** to `http://localhost:8080/lab/state`: the server can return `200` with JSON while JavaScript renders **"Cannot read response"** and Console logs CORS because the lab omits ACAO. That demonstrates **Response 200 + Console CORS error + Unreadable behavior**.
 
-**Không mở CORS bằng `Access-Control-Allow-Origin: *` chỉ để làm test âm xanh.** Nếu muốn thêm ca dương cross-origin, tạo một allow-list chính xác cho origin test và đo lại `fetch` đọc thành công; tuyệt đối không áp dụng broad CORS cho API có dữ liệu nhạy cảm.
+**Never open CORS with `Access-Control-Allow-Origin: *` just to turn a negative test green.** If you want to add a cross-origin positive control, configure a tight allowlist for the test origin and verify `fetch` reads cleanly; never apply broad CORS to APIs serving sensitive data.
 
-### Khi `localhost:8081` không truy cập được
+### When `localhost:8081` is unreachable
 
-Node server đang bind `127.0.0.1` IPv4; một số môi trường phân giải `localhost` về `::1` trước. Trong ví dụ URL nguồn đã là `127.0.0.1`, nên thông thường không gặp vấn đề. Không đổi listener thành `0.0.0.0`/mở port ra Internet chỉ để khắc phục lỗi loopback.
+The Node server binds to IPv4 `127.0.0.1`; some environments resolve `localhost` to `::1` first. The example already uses `127.0.0.1` as the source URL, avoiding that mismatch. Never change the listener to `0.0.0.0` or expose the port publicly to work around loopback issues.
 
-## 26. Trước khi tự động hóa: phân loại loại bằng chứng nào có thể thu
+## 26. Before Automating: Classify Which Evidence Can Be Captured
 
-Playwright có event cho:
+Playwright exposes events for:
 
-- **`request`**: browser bắt đầu một request mà công cụ nhìn thấy;
-- **`response`**: nhận một HTTP response (không tự chứng minh body đọc được bởi script);
-- **`requestfinished`**: request hoàn tất ở tầng network;
-- **`requestfailed`**: request thất bại theo network/browser (có thể là CORS/blocked/canceled tùy trường hợp);
-- **`console`**: message từ trang/browser;
-- **`pageerror`**: uncaught JavaScript exception trong trang;
-- **DOM/frame assertions**: marker hoặc child element có xuất hiện/render đúng hay không.
+- **`request`**: the browser initiated an observable request;
+- **`response`**: an HTTP response arrived (does not prove scripts can read its body);
+- **`requestfinished`**: the request completed at the network layer;
+- **`requestfailed`**: the request failed at network/browser level (may be CORS/blocked/canceled depending on case);
+- **`console`**: messages emitted by the page or browser;
+- **`pageerror`**: uncaught JavaScript exceptions in the page;
+- **DOM/frame assertions**: whether markers or child elements exist/render properly.
 
-**Không có một event duy nhất thay thế cả ba nhóm bằng chứng.** Ví dụ `requestfinished` không chứng minh script chạy, `pageerror` không luôn bắt CSP violation, `response` HTTP `200` không chứng minh CORS pass, còn `getByTestId()` không chứng minh state server không đổi.
+**No single event replaces all three evidence groups.** For instance, `requestfinished` does not prove a script executed, `pageerror` does not consistently catch CSP violations, `response` HTTP `200` does not prove CORS passed, and `getByTestId()` does not prove server state stayed unchanged.
 
-### Automation có quyền cao hơn script trang
+### Automation holds higher privileges than page scripts
 
-Playwright `frameLocator` có thể xem một iframe **cross-origin được render** dù JavaScript ở parent không được đọc DOM đó do SOP. Playwright `response.body()` có thể đọc HTTP response từ browser automation dù JavaScript `fetch` ở trang bị CORS chặn. Khi báo cáo phải phân biệt **công cụ thấy gì** và **script trang được phép làm gì**.
+Playwright's `frameLocator` can inspect the DOM of a **rendered cross-origin** iframe even though parent JavaScript is barred by SOP. Playwright's `response.body()` can read an HTTP response via browser automation even when page `fetch` is blocked by CORS. In reports, distinguish **what the test tool can see** from **what page scripts are permitted to do**.
 
-### API request context khác browser navigation
+### API request context differs from browser navigation
 
-`page.request`/`context.request` là HTTP API do automation cung cấp; không thay được click link, form submission hoặc `fetch` thực hiện **trong trang** khi kiểm tra SameSite/CORS/Fetch Metadata. Những phép thử cần **site-for-cookies** phải dùng browsing context thật và quan sát actual request.
+`page.request`/`context.request` is an HTTP client API inside the test runner; it cannot replace link clicks, form submissions, or in-page `fetch` calls when testing SameSite/CORS/Fetch Metadata. Tests involving **site-for-cookies** must execute inside a real browsing context and observe actual requests.
 
-## 27. Playwright recorder: lưu metadata của Response và Console theo ca test
+## 27. Playwright Recorder: Capturing Response and Console Metadata per Test Case
 
-Trong một **dự án test riêng** có Node.js:
+In a **separate Node.js test project**:
 
 ```bash
 npm install --save-dev @playwright/test
 npx playwright install chromium
 ```
 
-Ví dụ helper `browser-tests/evidence.spec.ts`:
+Example helper in `browser-tests/evidence.spec.ts`:
 
 ```typescript
 import { test, expect, Page } from "@playwright/test";
@@ -1077,7 +1077,7 @@ type EvidenceRow =
 function pathOnly(rawUrl: string): string {
   try {
     const url = new URL(rawUrl);
-    // Chỉ giữ path trong lab; không copy query/token.
+    // Keep only path in lab; never copy query strings or tokens.
     return url.pathname;
   } catch {
     return "(unavailable)";
@@ -1109,7 +1109,7 @@ function attachEvidence(page: Page): EvidenceRow[] {
 
   page.on("console", message => {
     const value = message.text().toLowerCase();
-    // Chỉ phân loại: không ghi raw message vì có thể chứa URL.
+    // Categorize only: never record raw messages that may contain URLs.
     let category = "other";
     if (value.includes("content security policy") ||
         value.includes("content-security-policy")) {
@@ -1128,22 +1128,22 @@ function attachEvidence(page: Page): EvidenceRow[] {
 }
 ```
 
-**Chỉ lưu metadata được phép**, không dùng `console.log(request.headers())`, không ghi `Cookie`, `Set-Cookie`, `Authorization`, `_csrf`, CSP nonce, URL query hoặc full HTML từ production. Với ứng dụng thật có PII nằm trong path, cũng cần **chuẩn hóa path thành route template** thay vì giữ path có user ID.
+**Store only allowed metadata**: never use `console.log(request.headers())`, never print `Cookie`, `Set-Cookie`, `Authorization`, `_csrf`, CSP nonces, query strings, or full production HTML. In real apps with PII in URL paths, **normalize paths into route templates** rather than retaining paths with user IDs.
 
-### Vì sao helper không tự khẳng định PASS?
+### Why doesn't the helper declare PASS by itself?
 
-Nó **ghi dấu vết**, không có đủ ngữ nghĩa để quyết định điều gì đúng. `response:200` có thể thuộc `/lab/csp` nhưng script inline không chạy; `console:csp` có thể là policy report-only. **PASS chỉ được đánh giá từ một kịch bản cụ thể cùng assertions behavior và baseline.**
+It only **records traces**; it lacks the semantics to decide correctness. `response:200` might come from `/lab/csp` while inline scripts failed to run; `console:csp` might come from a report-only policy. **PASS can only be determined from a specific scenario together with behavioral assertions and baselines.**
 
-### Đừng biến Console events thành một điều kiện cứng mặc định
+### Don't turn Console events into a rigid default requirement
 
-Console messages không có định dạng ổn định và có thể vắng mặt theo browser/environment. Trường `category` là best effort; ca CSP phải có assertion behavior `#safe`/`#unsafe`. Nếu muốn assert `securitypolicyviolation`, cài observer được phép chạy đủ sớm và ghi loại directive/disposition, không dựa vào nguyên câu thông báo.
+Console messages have no stable format and can be absent depending on browser/environment. The `category` field is best-effort; CSP tests must include `#safe`/`#unsafe` behavioral assertions. If you want to assert `securitypolicyviolation`, install an allowed observer early enough and inspect directive/disposition rather than exact wording.
 
-## 28. Playwright: CSRF phải kiểm tra side effect của cả POST hợp lệ và không hợp lệ
+## 28. Playwright: CSRF Tests Must Check Side Effects of Both Valid and Invalid POSTs
 
-Thêm vào file `browser-tests/evidence.spec.ts` sau helper ở mục 27:
+Append to `browser-tests/evidence.spec.ts` after the Section 27 helper:
 
 ```typescript
-test("CSRF: form hợp lệ đổi session note",
+test("CSRF: valid form updates session note",
   async ({ page }) => {
     const rows = attachEvidence(page);
 
@@ -1157,7 +1157,7 @@ test("CSRF: form hợp lệ đổi session note",
         response.url() === `${APP}/lab/change` &&
         response.request().method() === "POST"),
       page.getByRole("button", {
-        name: "Gửi POST hợp lệ"
+        name: "Submit valid POST"
       }).click()
     ]);
 
@@ -1176,7 +1176,7 @@ test("CSRF: form hợp lệ đổi session note",
   }
 );
 
-test("CSRF: thiếu token bị từ chối và note không đổi",
+test("CSRF: missing token is rejected and note remains unchanged",
   async ({ page }) => {
     const rows = attachEvidence(page);
     await page.goto(`${APP}/lab/start`);
@@ -1187,14 +1187,14 @@ test("CSRF: thiếu token bị từ chối và note không đổi",
         response.url() === `${APP}/lab/change` &&
         response.request().method() === "POST"),
       page.getByRole("button", {
-        name: "Gửi POST thiếu token"
+        name: "Submit POST without token"
       }).click()
     ]);
 
     expect(posted.status()).toBe(403);
 
-    // Response 403 là một bằng chứng, state readback là bằng chứng
-    // độc lập rằng nghiệp vụ không bị thực hiện.
+    // 403 response is one piece of evidence; state readback is independent
+    // proof that the business action did not execute.
     const state = await page.goto(`${APP}/lab/state`);
     const data = await state!.json();
     expect(data.hasLabState).toBe(true);
@@ -1208,24 +1208,24 @@ test("CSRF: thiếu token bị từ chối và note không đổi",
 );
 ```
 
-**Mỗi test dùng Playwright browser context cô lập theo fixture mặc định**, tránh ca POST hợp lệ của test trước làm note thay đổi ở ca âm. Nếu sử dụng chung browser context để tối ưu tốc độ, phải reset session note và kiểm tra baseline rõ ràng.
+**Each test receives an isolated Playwright browser context from the default fixture**, preventing an earlier valid POST from mutating the note seen by the negative test. If you intentionally share a browser context for speed, reset the session note and verify the baseline explicitly.
 
-### Ba nhóm bằng chứng ở test CSRF
+### All three evidence groups in the CSRF test
 
-| Nhóm | Dương | Âm |
+| Group | Positive | Negative |
 | --- | --- | --- |
 | Response | POST `200` | POST `403` |
-| Console | Không cần thông báo browser policy | Không cần thông báo browser policy |
-| Behavior | GET state trả `valid-updated` | GET state vẫn trả `initial` |
+| Console | No browser policy message needed | No browser policy message needed |
+| Behavior | GET state returns `valid-updated` | GET state still returns `initial` |
 
-**Không chỉ assert `403`**; một controller throw `403` sau khi đã ghi state có thể làm test giả PASS nếu thiếu readback. Nếu một actual POST chưa được gửi vì preflight/CSP, test cũng **không được gọi đó là CSRF đã chặn**.
+**Never assert `403` alone**; a controller throwing `403` after writing state would make the test falsely PASS without readback. And if an actual POST was never sent because preflight/CSP stopped it, the test **must not claim CSRF blocked it**.
 
-## 29. Playwright: CSP phải có script được phép chạy và script bị chặn
+## 29. Playwright: CSP Must Prove Allowed Script Execution and Disallowed Script Blocking
 
-Tiếp tục trong file test:
+Continue in the test file:
 
 ```typescript
-test("CSP enforce: trusted script chạy, inline script bị chặn",
+test("CSP enforce: trusted script runs, inline script is blocked",
   async ({ page }) => {
     const rows = attachEvidence(page);
     const document = await page.goto(`${APP}/lab/csp`);
@@ -1237,9 +1237,9 @@ test("CSP enforce: trusted script chạy, inline script bị chặn",
     expect(csp).toContain("script-src 'self'");
 
     await expect(page.locator("#safe"))
-      .toHaveText("ĐÃ chạy");
+      .toHaveText("HAS run");
     await expect(page.locator("#unsafe"))
-      .toHaveText("CHƯA chạy");
+      .toHaveText("NOT run");
 
     const scriptResponse = rows.find(row =>
       row.kind === "response" &&
@@ -1249,24 +1249,24 @@ test("CSP enforce: trusted script chạy, inline script bị chặn",
       kind: "response", status: 200
     });
 
-    // Console CSP violation là bằng chứng hỗ trợ,
-    // không buộc một câu lỗi hoặc số lượng cố định.
+    // Console CSP violation is supporting evidence,
+    // without forcing exact wording or a fixed message count.
   }
 );
 ```
 
-**Sự khác nhau:** Response chứng minh page nhận policy và external file có thể được tải. DOM markers chứng minh script được phép **đã chạy** còn inline trái policy **không chạy**. Console violation chỉ là tín hiệu thêm. Nếu document chỉ có `Content-Security-Policy-Report-Only` mà không có enforce policy khác, inline script có thể chạy; test phải kiểm tra tên header.
+**The distinction:** Response proves the page received the policy and the external file loaded cleanly. DOM markers prove the allowed script **ran** while the violating inline script **did not**. Console violations serve only as supporting signals. If the document only had `Content-Security-Policy-Report-Only` with no enforced policy, the inline script could execute; the test must verify the exact header name.
 
-### Tại sao không kiểm tra `pageerror` thay cho CSP Console?
+### Why not check `pageerror` instead of CSP Console?
 
-Script bị CSP chặn có thể không tạo uncaught JavaScript exception. `page.on("pageerror")` chủ yếu nhận lỗi script thực thi; CSP violation thường là Console/error security event. Hãy kiểm tra header và behavior trước, không lấy số `pageerror` bằng 0 làm bằng chứng CSP đúng.
+A script blocked by CSP may not emit an uncaught JavaScript exception. `page.on("pageerror")` mainly captures runtime exceptions from executing scripts; CSP violations typically show up as Console/security events. Verify headers and behavior first rather than treating zero `pageerror` events as proof of CSP enforcement.
 
-## 30. Playwright: iframe có response 200 nhưng không render
+## 30. Playwright: An iframe Returns 200 Yet Refuses to Render
 
-Đối chứng dương: tài liệu `/lab/frame` **mở trực tiếp được**. Đối chứng âm: tài liệu **không hiển thị khi bị nhúng** bởi `/lab/frame-parent` vì XFO/CSP.
+Positive control: document `/lab/frame` **opens directly**. Negative control: the document **does not render when embedded** by `/lab/frame-parent` due to XFO/CSP.
 
 ```typescript
-test("XFO/CSP: HTML đọc trực tiếp được nhưng không thể iframe",
+test("XFO/CSP: HTML opens directly yet cannot be iframed",
   async ({ page }) => {
     const direct = await page.goto(`${APP}/lab/frame`);
     expect(direct?.status()).toBe(200);
@@ -1286,11 +1286,11 @@ test("XFO/CSP: HTML đọc trực tiếp được nhưng không thể iframe",
     expect(headers["content-security-policy"])
       .toContain("frame-ancestors 'none'");
 
-    // Iframe element vẫn hiện trong parent DOM.
+    // Iframe element remains in the parent DOM.
     await expect(page.locator("#blocked-frame"))
       .toHaveCount(1);
 
-    // Nhưng tài liệu child không render được bên trong.
+    // Yet the child document fails to render inside it.
     await expect(page.frameLocator("#blocked-frame")
       .getByTestId("frame-child"))
       .toHaveCount(0);
@@ -1303,18 +1303,18 @@ test("XFO/CSP: HTML đọc trực tiếp được nhưng không thể iframe",
 );
 ```
 
-**Kết luận chính xác:** chính sách framing **của child** ngăn render trong kịch bản đã test; response `200` không mâu thuẫn với kết quả ấy. Với browser có Console violation, bạn có thêm bằng chứng về nguyên nhân. Khi một parent khác có `frame-src 'none'`, child GET có thể không xảy ra; trường hợp đó **phải gán nguyên nhân cho parent CSP**, không cho XFO child.
+**Accurate conclusion:** the **child's** framing policy prevented rendering in the tested scenario; the `200` response does not contradict that finding. Where the browser logs a Console violation, you gain extra confirmation of the cause. When another parent sets `frame-src 'none'`, the child GET may not happen at all; in that case **attribute the cause to the parent's CSP**, not the child's XFO.
 
-### Vì sao `frameLocator` dùng được với cross-origin?
+### Why does `frameLocator` work across origins?
 
-Playwright automation có quyền kiểm tra DOM của một iframe **đã được render** kể cả cross-origin, nhưng JavaScript trong parent vẫn chịu SOP. Trong test này iframe bị chặn render nên không có child marker. Không coi khả năng automation quan sát frame là quyền đọc DOM mà trang cha bình thường sở hữu.
+Playwright automation can inspect the DOM of a **rendered** iframe even cross-origin, whereas JavaScript inside the parent page remains bound by SOP. Here, the iframe was blocked from rendering, so no child marker exists. Never mistake test-runner visibility for DOM access possessed by the parent web page.
 
-## 31. Playwright: CORS response tồn tại nhưng browser script không đọc được
+## 31. Playwright: CORS Response Exists Yet Browser Script Cannot Read It
 
-Đảm bảo Node source server ở mục 25 đang chạy và Spring Boot không có CORS allow-list cho origin này:
+Ensure the Node source server from Section 25 is running and Spring Boot has no CORS allowlist for this origin:
 
 ```typescript
-test("CORS: GET 200 nhưng script cross-origin không đọc body",
+test("CORS: GET returns 200 yet cross-origin script cannot read body",
   async ({ page }) => {
     const rows = attachEvidence(page);
     await page.goto(
@@ -1330,10 +1330,10 @@ test("CORS: GET 200 nhưng script cross-origin không đọc body",
     const response = await actualGetReady;
     expect(response.status()).toBe(200);
 
-    // Đây là behavior của JavaScript nguồn,
-    // không phải quyền của Playwright response.body().
+    // This reflects source page JavaScript behavior,
+    // not Playwright's response.body() privilege.
     await expect(page.locator("#result"))
-      .toHaveText("Không đọc được response");
+      .toHaveText("Cannot read response");
 
     expect(rows.some(row =>
       row.kind === "response" &&
@@ -1343,21 +1343,21 @@ test("CORS: GET 200 nhưng script cross-origin không đọc body",
 );
 ```
 
-Đây là một **cross-origin simple GET** không cần preflight trong mô hình đã cho. Browser có thể gửi actual GET và nhận `200`, nhưng trang source không đọc JSON do thiếu ACAO. Cần xem Console để hỗ trợ kết luận CORS, tuy nhiên test chính không assert nguyên văn message.
+This is a **cross-origin simple GET** requiring no preflight under the current setup. The browser dispatches the actual GET and receives `200`, yet the source page cannot read JSON due to missing ACAO. Inspect the Console to corroborate CORS without asserting exact error prose.
 
-### Bẫy kiểm thử từ automation
+### Automation testing trap
 
-Nếu code test gọi `await response.json()` trên đối tượng Playwright `Response`, nó **có thể đọc body bằng quyền automation**, dù `fetch` từ JavaScript trang đã bị CORS từ chối. Vì vậy **không** dùng Playwright `Response.json()` để chứng minh script phía trang vượt CORS. Hãy assert **UI marker do script nguồn cập nhật** như ví dụ.
+If test code calls `await response.json()` on Playwright's `Response` object, it **can read the body using automation privileges** even when page `fetch` was blocked by CORS. Therefore **never** use Playwright's `Response.json()` to prove page scripts bypassed CORS. Assert the **UI marker updated by the source script**, as shown above.
 
-### Khi nào test CORS cần chỉnh?
+### When does the CORS test need adjustment?
 
-Nếu ứng dụng đã có global CORS config từ MVC, gateway hoặc Spring Security, response có thể có ACAO và script đọc được — test âm không còn cùng điều kiện. Khi đó cần dùng một origin **thực sự không được allow-list** trong môi trường do mình kiểm soát; không đổi expected result chỉ để test PASS.
+If the application already configures global CORS via MVC, a gateway, or Spring Security, the response may carry ACAO and let the script read it — invalidating the negative control's premise. Use an origin **genuinely excluded from the allowlist** in your controlled environment; never alter expected results just to make the test PASS.
 
-## 32. MockMvc: đo hợp đồng HTTP và state không đổi sau CSRF rejection
+## 32. MockMvc: Verifying HTTP Contracts and Unchanged State After CSRF Rejection
 
-MockMvc đặc biệt tốt để **quy nguyên nhân ở tầng server**, bởi bạn có thể kiểm tra SecurityFilterChain với đúng session và CSRF token mà không phụ thuộc vào browser cookie policy hoặc giao diện trang.
+MockMvc excels at **isolating server-layer causes**, letting you test the `SecurityFilterChain` with exact sessions and CSRF tokens independent of browser cookie policies or UI code.
 
-Ví dụ `EvidenceMvcTest.java` (thêm `spring-security-test` vào test dependencies):
+Example `EvidenceMvcTest.java` (add `spring-security-test` to test dependencies):
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -1422,19 +1422,19 @@ class EvidenceMvcTest {
 }
 ```
 
-**Ý nghĩa:** hai tests dùng cùng một route thay đổi trạng thái nhưng khác **CSRF token**, và xác minh response lẫn state ở server. `SecurityMockMvcRequestPostProcessors.csrf()` chuẩn bị request CSRF hợp lệ cho MockMvc, giảm rủi ro viết test sai masked/raw token trong Spring Security 6.x.
+**Significance:** both tests hit the same state-changing route, varying only the **CSRF token**, and verify both response status and server state. `SecurityMockMvcRequestPostProcessors.csrf()` prepares a valid CSRF request for MockMvc, avoiding mistakes with masked vs. raw tokens in Spring Security 6.x.
 
-### MockMvc không thể thay Playwright trong ca SameSite/CORS
+### MockMvc cannot replace Playwright for SameSite/CORS
 
-`.session(session)` gắn `MockHttpSession` trực tiếp theo ý test, **không mô phỏng browser có gửi `JSESSIONID` qua cross-site form POST hay không**. MockMvc cũng không thực thi SOP/CORS như script của browser. Vì vậy một test MockMvc `POST 200` **không** chứng minh một SPA frontend cross-origin đọc response hoặc cookie đi qua cookie policy.
+`.session(session)` binds `MockHttpSession` directly at test discretion; it **does not simulate whether a browser sends `JSESSIONID` on a cross-site form POST**. Nor does MockMvc enforce SOP/CORS like browser script execution. Thus a `POST 200` in MockMvc **does not** prove a cross-origin SPA frontend can read the response or pass browser cookie policies.
 
-### Test `403` vẫn có thể mơ hồ nếu không đủ setup
+### A `403` test remains ambiguous without proper controls
 
-Nếu endpoint bị authorization deny từ một chain khác, test thiếu token có thể cũng trả `403`. Phải có **đối chứng dương** `.with(csrf())` thành công và state thay đổi để tăng độ tin cậy rằng chính token là biến quyết định. Trong ứng dụng có nhiều chains, thêm assertions/diagnostics về chain được chọn hoặc unit tests cho filter/handler khi cần.
+If an endpoint is denied authorization by another filter chain, a tokenless test also returns `403`. You need the **positive control** with `.with(csrf())` succeeding and changing state to build confidence that the token was the deciding variable. In multi-chain apps, add assertions or diagnostics verifying which chain matched, or unit tests for filters/handlers when needed.
 
-## 33. MockMvc: xác nhận CSP/XFO headers nhưng không tuyên bố browser đã render
+## 33. MockMvc: Confirming CSP/XFO Headers Without Claiming Browser Rendering
 
-Thêm tests vào **cùng class** ở mục 32:
+Add these tests to the **same class** from Section 32:
 
 ```java
 import static org.hamcrest.Matchers.containsString;
@@ -1463,20 +1463,20 @@ void deniedFrameHasXfoAndAncestorsRestriction()
 }
 ```
 
-Đây là **các phương thức bổ sung trong class Java đã có imports/MockMvc field**, không phải một file độc lập. Chúng xác nhận **contract HTTP** của Spring Security:
+These are **additional methods inside the Java class that already has imports and the `MockMvc` field**, not a standalone file. They verify Spring Security's **HTTP contract**:
 
-- Trang `/lab/csp` có policy script enforce do server công bố.
-- `/lab/frame` có hai lớp chống nhúng.
+- `/lab/csp` serves an enforced script policy declared by the server.
+- `/lab/frame` carries two anti-framing layers.
 
-Nhưng chúng **không tự chứng minh** browser đã chặn inline script, iframe không render hoặc một proxy không thêm CSP khác. Đó là nhiệm vụ của Playwright/DevTools trong các mục 29–30.
+Yet they **do not prove by themselves** that the browser blocked the inline script, refused to render the iframe, or that a proxy did not inject another CSP. That remains the job of Playwright/DevTools in Sections 29–30.
 
-### Không ghi danh sách `Set-Cookie` vào kết quả test
+### Never print `Set-Cookie` lists into test output
 
-Server tests có thể cần assert cookie **attributes** nhưng không lưu cookie/session value trong test output. Nếu một assertion in toàn bộ response headers khi thất bại, hãy scrub trước khi chia sẻ log. Với dữ liệu người dùng thật, không đính kèm HTML body/tokens chưa làm sạch.
+Server tests may need to assert cookie **attributes**, never persisting raw cookie/session values in test output. If a failing assertion dumps all response headers, scrub logs before sharing. With real user data, never attach unsanitized HTML bodies or tokens.
 
-## 34. WebFlux/Reactive: cùng mô hình bằng chứng, đổi API phía server
+## 34. WebFlux/Reactive: Same Evidence Model, Different Server-Side APIs
 
-Với Spring Security Reactive, các quy tắc trình duyệt **không đổi**: CSP script, CORS, SameSite, HSTS và iframe vẫn do browser thực thi. Nhưng stack Java thay đổi:
+With Spring Security Reactive, browser rules **stay identical**: CSP scripts, CORS, SameSite, HSTS, and iframes are still enforced by the browser. Only the Java stack changes:
 
 | Servlet | Reactive/WebFlux |
 | --- | --- |
@@ -1489,7 +1489,7 @@ Với Spring Security Reactive, các quy tắc trình duyệt **không đổi**:
 | `MockMvc` | `WebTestClient` |
 | Servlet filter/controller error handling | Reactive filter/handler error handling |
 
-Một cấu hình **Reactive lab minh họa** cho CSP:
+An **illustrative Reactive lab** configuration for CSP:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -1518,9 +1518,9 @@ class ReactiveEvidenceSecurity {
 }
 ```
 
-Đây **chỉ là chain CSP minh họa**, không phải phiên bản WebFlux hoàn chỉnh của lab Servlet có session note/Thymeleaf. Với Reactive, muốn tạo POST có CSRF và state cần dùng cơ chế `WebSession`, `ServerCsrfTokenRequestHandler`, reactive handlers và các cấu hình phù hợp. Không copy `HttpServletRequest` hoặc `MockMvc` sang WebFlux.
+This is **only an illustrative CSP chain**, not a full WebFlux port of the Servlet lab with session notes and Thymeleaf. In Reactive apps, POSTs with CSRF and state require `WebSession`, `ServerCsrfTokenRequestHandler`, reactive handlers, and matching setup. Never copy `HttpServletRequest` or `MockMvc` into WebFlux.
 
-Trong **dự án WebFlux riêng** chỉ chứa `spring-boot-starter-webflux` và Spring Security Reactive, thêm route mẫu để test có endpoint thực:
+In a **separate WebFlux project** containing only `spring-boot-starter-webflux` and Spring Security Reactive, add a sample route so tests hit a real endpoint:
 
 ```java
 import org.springframework.http.MediaType;
@@ -1535,7 +1535,7 @@ class ReactiveEvidenceController {
                 produces = MediaType.TEXT_HTML_VALUE)
     Mono<String> csp() {
         return Mono.just("""
-            <!doctype html><html lang="vi">
+            <!doctype html><html lang="en">
             <head><meta charset="utf-8"></head>
             <body><p>Reactive CSP evidence</p></body>
             </html>
@@ -1544,11 +1544,11 @@ class ReactiveEvidenceController {
 }
 ```
 
-Nếu một ứng dụng có cả starter Servlet và WebFlux, Spring Boot có thể chọn Servlet stack; phải xác minh ứng dụng lab đang chạy **Reactive** trước khi dùng test WebFlux.
+If an application pulls in both Servlet and WebFlux starters, Spring Boot may pick the Servlet stack; verify the lab app actually runs on **Reactive** before writing WebFlux tests.
 
-### `WebTestClient` đo response, browser đo policy
+### `WebTestClient` measures responses; the browser measures enforcement
 
-Ví dụ test server:
+Example server test:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -1576,70 +1576,70 @@ class ReactiveEvidenceHeaderTest {
 }
 ```
 
-Test này dùng route Reactive mẫu và security configuration ở trên, với điều kiện cả hai được component-scan và Spring Boot chạy theo **WebFlux stack**. Để thử end-to-end, vẫn cần Playwright xác minh **script thực sự chạy/bị chặn trong browser**, không suy từ `WebTestClient.expectHeader`.
+This test uses the sample Reactive route and security config above, assuming both are component-scanned and Spring Boot runs on the **WebFlux stack**. End-to-end verification still requires Playwright to prove **scripts actually run or get blocked in the browser**, rather than inferring enforcement from `WebTestClient.expectHeader`.
 
-### WebFlux session và state readback
+### WebFlux session and state readback
 
-Trong WebFlux, `exchange.getSession()` có thể trả `WebSession` object theo cơ chế Reactive ngay cả khi session chưa được start. Không suy “có đối tượng WebSession” là browser đã gửi cookie session cũ. Nếu muốn đo marker, cần phân biệt session **đã start/tồn tại**, identifier/cookie presence (không log raw) và state thực tế trong session store. Thiết kế probe tránh tự tạo state mới chỉ để đo.
+In WebFlux, `exchange.getSession()` can return a reactive `WebSession` object even when no session has been started yet. Never conclude from "a `WebSession` object exists" that the browser sent an existing session cookie. When measuring markers, distinguish an **already started/existing** session, identifier/cookie presence (without raw logging), and actual stored state. Design read probes to avoid initializing new state just to measure.
 
-## 35. False positive và false negative trong kiểm thử HTTP/browser
+## 35. False Positives and False Negatives in HTTP/Browser Testing
 
-**False positive:** test báo cơ chế bảo vệ đã hoạt động, nhưng thực tế không chứng minh đúng điều đó.
+**False positive:** a test reports that a defense worked when it did not actually prove that claim.
 
-**False negative:** test báo lỗi bảo vệ, nhưng thực tế sai ở setup, browser compatibility hoặc một tầng khác.
+**False negative:** a test reports a security failure that actually stems from test setup, browser compatibility, or another layer.
 
-| Tình huống | Loại rủi ro | Cách sửa phép thử |
+| Scenario | Risk type | How to fix the test |
 | --- | --- | --- |
-| POST luôn trả 403 do authorization, test gọi là CSRF PASS | False positive | Thêm POST token hợp lệ + state readback |
-| CSP script không chạy vì file 404, test gọi CSP PASS | False positive | Thêm script hợp lệ chạy thực tế |
-| iframe trắng do parent `frame-src 'none'`, test gọi child XFO PASS | False positive | Kiểm tra có actual GET child và Response Headers |
-| Cookie không được lưu, test gọi SameSite chặn đúng | False positive | Xác minh cookie jar và same-site positive control |
-| CORS fetch reject, test kết luận server chưa ghi dữ liệu | False positive | Xem actual request và state server |
-| Playwright đọc JSON response, test cho rằng page JS vượt CORS | False positive | Dùng JS/DOM marker phía trang |
-| Report-only báo CSP violation, test bảo script bị chặn | False positive | Kiểm tra tên header và DOM execution |
-| HSTS browser auto-upgrade, test nghĩ có HTTP 301 từ server | False positive | Phân biệt internal upgrade/redirect chain |
-| Browser cache HTML cũ, test tưởng app phát CSP header sai | False negative | So HTTP 200 response mới, cache headers |
-| Extension chặn script, test cho là CSP từ server | False positive | Profile sạch, kiểm tra effective policy |
-| `iframe.onload` fire dù bị chặn, test cho framing PASS | False positive | Kiểm tra child DOM/frame render |
-| `SecurityError` parent đọc DOM cross-origin, test gọi iframe blocked | False positive | Tách SOP với framing |
-| Firewall request bị browser normalize trước khi gửi | Inconclusive | Raw HTTP test trên lab + server filter metrics |
-| Console không có CSP report, test bảo CSP thất bại | False negative | Response policy + browser behavior + Console nếu có |
+| POST always returns 403 due to authorization; test marks CSRF PASS | False positive | Add valid-token POST + state readback |
+| CSP script fails to run due to 404; test marks CSP PASS | False positive | Include a trusted script that genuinely runs |
+| Blank iframe caused by parent `frame-src 'none'`; test marks child XFO PASS | False positive | Check for actual child GET and Response Headers |
+| Cookie was never stored; test claims SameSite blocked it | False positive | Verify cookie jar and same-site positive control |
+| CORS fetch rejects; test concludes server never wrote data | False positive | Inspect actual request and server state |
+| Playwright reads JSON response; test claims page JS bypassed CORS | False positive | Assert page JS/DOM marker instead |
+| Report-only logs CSP violation; test says script was blocked | False positive | Inspect exact header name and DOM execution |
+| Browser auto-upgrades via HSTS; test thinks server sent HTTP 301 | False positive | Distinguish internal upgrade from redirect chain |
+| Browser serves stale cached HTML; test thinks app sent wrong CSP | False negative | Fetch fresh HTTP 200 and check cache headers |
+| Extension blocks script; test blames server CSP | False positive | Use a clean profile and inspect effective policy |
+| `iframe.onload` fires despite block; test marks framing PASS | False positive | Check child DOM/frame rendering |
+| `SecurityError` on parent reading cross-origin DOM; test calls iframe blocked | False positive | Separate SOP from framing |
+| Firewall test URL normalized by browser before sending | Inconclusive | Run raw HTTP test in lab + check server filter metrics |
+| Console lacks CSP report; test marks CSP FAIL | False negative | Rely on response policy + browser behavior + Console when present |
 
-### Quy tắc ra quyết định khi bằng chứng mâu thuẫn
+### Decision rule when evidence conflicts
 
-Khi Response/Console/Behavior không cùng hướng:
+When Response, Console, and Behavior disagree:
 
-1. Kiểm tra chúng có thuộc **cùng một request/document/navigation** không.
-2. Kiểm tra có **redirect**, service worker, cache, preflight hoặc retry xen vào không.
-3. Kiểm tra browser automation có quyền vượt SOP/CORS mà script trang không có không.
-4. Kiểm tra “behavior không xảy ra” có do một lỗi không liên quan (404/MIME/JS exception) không.
-5. Nếu chưa phân biệt được, ghi **INCONCLUSIVE** và nêu phép đo bổ sung cần làm; không sửa cấu hình bảo mật một cách đoán mò.
+1. Verify all three belong to **the same request, document, and navigation**.
+2. Check for interfering **redirects**, service workers, caches, preflights, or retries.
+3. Check whether browser automation privileges bypassed SOP/CORS unavailable to page scripts.
+4. Check whether "behavior did not happen" resulted from an unrelated error (404/MIME/JS exception).
+5. If still indistinguishable, record **INCONCLUSIVE** and specify the follow-up measurement needed; never guess-edit security configs.
 
-## 36. Viết biên bản bằng chứng ngắn gọn nhưng kiểm chứng được
+## 36. Writing Concise Yet Verifiable Evidence Reports
 
-Một báo cáo bảo mật tốt thường gồm:
+A solid security report normally includes:
 
-| Trường | Nội dung cần ghi |
+| Field | What to record |
 | --- | --- |
-| **Test ID / tên tình huống** | Ví dụ `CSRF-NEGATIVE-POST-01` |
-| **Giả thuyết** | POST thiếu token bị CSRF chặn, state giữ nguyên |
-| **Môi trường** | Browser/version, Spring Security/Spring Boot version, local/staging, proxy |
-| **Nguồn và đích** | Origin nguồn, route đích, method, kiểu request, không ghi secrets |
-| **Thiết lập ban đầu** | Session marker có thật, CSRF enabled, state `initial` |
-| **Đối chứng dương** | POST đúng token trả 200 và state đổi |
-| **Request/Response** | Actual POST 403, headers cần thiết, request có/không cookie/token |
-| **Console** | “Không áp dụng” hoặc loại violation, không copy raw URL/token |
-| **Behavior** | GET state vẫn `initial` sau POST âm |
-| **Verdict** | PASS/FAIL/INCONCLUSIVE + phạm vi kết luận |
-| **Limitations** | Chỉ browser X / chỉ Servlet / chưa test qua proxy / chưa đo multi-node |
+| **Test ID / scenario name** | e.g., `CSRF-NEGATIVE-POST-01` |
+| **Hypothesis** | POST without token is blocked by CSRF; state stays unchanged |
+| **Environment** | Browser/version, Spring Security/Spring Boot version, local/staging, proxy |
+| **Source and target** | Source origin, target route, method, request type, no secrets |
+| **Baseline setup** | Session marker verified, CSRF enabled, initial state `initial` |
+| **Positive control** | POST with valid token returns 200 and updates state |
+| **Request/Response** | Actual POST 403, relevant headers, cookie/token presence |
+| **Console** | "Not applicable" or violation category; never paste raw URLs/tokens |
+| **Behavior** | GET state stays `initial` after negative POST |
+| **Verdict** | PASS/FAIL/INCONCLUSIVE + conclusion scope |
+| **Limitations** | Browser X only / Servlet only / no proxy / single-node only |
 
-### Mẫu biên bản có thể sao chép
+### Copyable report template
 
 ```text
 TEST_ID: CSRF-NEGATIVE-POST-01
 SCOPE: Spring Security Servlet lab, endpoint /lab/change
 HYPOTHESIS: POST without CSRF token is rejected without mutation
-BROWSER: Chromium (ghi phiên bản cụ thể khi chạy)
+BROWSER: Chromium (record exact version when executed)
 SOURCE_ORIGIN: http://localhost:8080
 TARGET: POST /lab/change
 BASELINE_STATE: note=initial, session-present=true
@@ -1653,200 +1653,200 @@ LIMITS: No reverse proxy or reactive stack in this run
 SENSITIVE_DATA: No raw cookies, tokens or Authorization captured
 ```
 
-**Đây là ví dụ kết quả kỳ vọng**, không phải tuyên bố lab đã được chạy trong STEP 4. Khi thực sự chạy, phải ghi browser/version và timestamps đo được, không copy phần “PASS” nếu chưa có bằng chứng.
+**This is an expected-output template**, not a claim that the lab ran in STEP 4. When actually executed, record observed browser/versions and timestamps, and never leave "PASS" unfilled with real evidence.
 
-### Không lưu raw HAR/console logs một cách vô hạn
+### Do not retain raw HARs or console dumps indefinitely
 
-HAR có thể chứa `Authorization`, session cookies, CSRF tokens, request bodies, user IDs, response dữ liệu cá nhân. Nếu bắt buộc dùng HAR trong internal bug report, cần scrub và kiểm tra thủ công những trường nhạy cảm trước khi chia sẻ. Mọi log/test artifacts phải có phạm vi truy cập, retention và quyền sở hữu rõ ràng.
+HARs can hold `Authorization`, session cookies, CSRF tokens, request bodies, user IDs, and personal response data. If an internal bug report truly requires a HAR, scrub and manually audit sensitive fields before sharing. Every log and test artifact needs clear access scope, retention period, and ownership.
 
-### Correlation ID chỉ dùng cho mục đích đối chiếu
+### Correlation IDs are strictly for tracing
 
-Để gắn một HTTP request với server metric/log, có thể dùng một **request correlation ID không bí mật** do server tạo hoặc giao thức nội bộ cung cấp. Nó **không phải session ID**, không cho phép truy cập dữ liệu và không được biến thành token xác thực. Nếu một trace ID có khả năng chứa thông tin cá nhân, cũng phải làm sạch trước khi chia sẻ.
+To link an HTTP request to server metrics/logs, you may use a **non-secret request correlation ID** generated by the server or internal protocol. It is **not a session ID**, grants no data access, and must never act as an authentication token. If any trace ID might contain personal info, sanitize it before sharing.
 
-## 37. Bài tập thực hành có PASS criteria
+## 37. Hands-On Exercises with PASS Criteria
 
-### Bài A — Vì sao POST 403 không đủ kết luận CSRF?
+### Exercise A — Why is POST 403 insufficient to prove CSRF?
 
-Chạy hai form `/lab/form` và `/lab/form-no-csrf` trên cùng môi trường Spring Security, mỗi ca bắt đầu từ session marker `initial`.
+Run both `/lab/form` and `/lab/form-no-csrf` against the same Spring Security setup, each starting from session marker `initial`.
 
-**PASS:** ghi actual POST status, có/không hidden `_csrf` (không ghi giá trị), GET state sau POST và một đối chứng dương. Kết luận không dựa một mình vào `403`.
+**PASS:** record actual POST status, hidden `_csrf` presence/absence (never the value), post-POST GET state, and a positive control. Never conclude from `403` alone.
 
-### Bài B — Một lỗi CSRF không sinh Console violation
+### Exercise B — A CSRF failure that produces no Console violation
 
-Gửi POST thiếu token từ form top-level. Mở Console và Network.
+Submit a tokenless POST from a top-level form. Open Console and Network.
 
-**PASS:** xác minh POST đã gửi và server trả `403`, state không đổi. Nếu Console không có CSP/CORS violation, ghi “N/A” cho chứng cứ Console. Không diễn giải sự im lặng là “browser không gửi request”.
+**PASS:** verify the POST was sent, the server returned `403`, and state stayed unchanged. If Console shows no CSP/CORS violation, mark "N/A" for Console evidence. Never interpret silence as "the browser did not send the request."
 
-### Bài C — CSP báo vi phạm nhưng script trusted vẫn chạy
+### Exercise C — CSP logs a violation while the trusted script still runs
 
-Mở `/lab/csp` và xem CSP header, GET `/lab/assets/probe.js`, UI `#safe` và `#unsafe`.
+Open `/lab/csp` and inspect the CSP header, GET `/lab/assets/probe.js`, `#safe`, and `#unsafe`.
 
-**PASS:** external trusted script chạy, inline trái policy không chạy; Console có thể báo CSP violation. Phân biệt HTTP 200 của resource với quyền thực thi.
+**PASS:** the trusted external script executes and the violating inline script does not; Console may report a CSP violation. Separate the resource's HTTP 200 from execution rights.
 
-### Bài D — Report-Only không nhất thiết chặn
+### Exercise D — Report-Only does not block by itself
 
-Trong một bản sao lab được kiểm soát, thay **enforce CSP** bằng **`Content-Security-Policy-Report-Only`** với cùng `script-src`.
+In a controlled lab copy, replace the **enforced CSP** with **`Content-Security-Policy-Report-Only`** using the same `script-src`.
 
-**PASS:** phân biệt warning `disposition=report` với behavior inline script **có thể chạy**; không gọi “blocked” chỉ vì Console có vi phạm.
+**PASS:** distinguish the `disposition=report` warning from behavior where the inline script **can still run**; never label it "blocked" merely because Console logged a violation.
 
-### Bài E — Iframe bị chặn dù child HTTP 200
+### Exercise E — An iframe is blocked despite HTTP 200 on the child
 
-Mở `/lab/frame` trực tiếp rồi mở `/lab/frame-parent`.
+Open `/lab/frame` directly, then open `/lab/frame-parent`.
 
-**PASS:** direct document hiển thị; trong iframe child có thể nhận `200` và XFO/CSP deny nhưng **không render**. Ghi riêng trạng thái DOM iframe element vẫn tồn tại.
+**PASS:** the direct document renders; inside the iframe the child receives `200` and XFO/CSP deny headers yet **does not render**. Explicitly note that the iframe element itself remains in the parent DOM.
 
-### Bài F — Parent chặn trước network
+### Exercise F — Parent blocks before hitting the network
 
-Trong một bản sao parent test, thêm CSP `frame-src 'none'` và so Network trước/sau.
+In a test copy of the parent, add CSP `frame-src 'none'` and compare Network before vs. after.
 
-**PASS:** nếu GET child không được gửi, xác định nguyên nhân ở **parent CSP**; không quy kết child `frame-ancestors` khi chưa có response child.
+**PASS:** if the child GET is not sent, attribute blocking to the **parent CSP**; never blame child `frame-ancestors` when no child response occurred.
 
-### Bài G — Cross-origin GET 200 nhưng script không đọc được
+### Exercise G — Cross-origin GET returns 200 yet scripts cannot read it
 
-Chạy static Node source 8081 rồi click nút CORS GET.
+Start the static Node source server on 8081 and click the CORS GET button.
 
-**PASS:** Network có actual GET `/lab/state` và response `200` nếu server xử lý; script nguồn báo không đọc được, Console có thể ghi CORS. Giải thích vì sao `response.json()` của Playwright không phản ánh quyền script nguồn.
+**PASS:** Network captures actual GET `/lab/state` and `200` if processed by the server; source script reports unreadable response and Console logs CORS. Explain why Playwright's `response.json()` does not reflect page-script permissions.
 
-### Bài H — Preflight không phải actual POST
+### Exercise H — Preflight is not the actual POST
 
-Trong một test backend có CORS policy kiểm soát rõ, thử cross-origin POST với `Content-Type: application/json` và custom header yêu cầu preflight.
+In a test backend with controlled CORS policy, trigger a cross-origin POST with `Content-Type: application/json` and a custom header requiring preflight.
 
-**PASS:** ghi OPTIONS và actual POST riêng; khi preflight fail, không tuyên bố CSRF của actual POST đã từ chối request chưa từng được gửi.
+**PASS:** log OPTIONS and actual POST separately; when preflight fails, never claim CSRF rejected an actual POST that was never sent.
 
-### Bài I — SameSite: cookie được lưu nhưng không được gửi
+### Exercise I — SameSite: cookie stored yet not sent
 
-Với hostname HTTPS test do mình sở hữu, tạo cookie Lax/Strict đúng scope, kiểm tra same-site positive request và cross-site iframe/fetch test.
+Using a test HTTPS hostname you own, issue an appropriately scoped Lax/Strict cookie and test both a same-site positive request and a cross-site iframe/fetch.
 
-**PASS:** phân biệt `Set-Cookie`, cookie jar và actual Request Cookie; xác minh session marker server-side. Không log raw cookie hoặc kết luận từ một warning duy nhất.
+**PASS:** distinguish `Set-Cookie`, cookie jar storage, and actual Request Cookies; verify the server-side session marker. Never log raw cookies or conclude from one warning.
 
-### Bài J — HSTS và internal upgrade
+### Exercise J — HSTS and internal upgrades
 
-Trong HTTPS lab có chứng chỉ hợp lệ, dùng một host được server phát HSTS, sau đó thử navigation HTTP trong context đã học policy.
+In an HTTPS lab with a valid certificate, visit a host serving HSTS, then attempt an HTTP navigation within the policy-primed context.
 
-**PASS:** xác định bằng chứng browser nâng cấp HTTPS từ HSTS hay server redirect/HTTPS-first, và không nhầm internal upgrade với HTTP 301/302 server.
+**PASS:** prove whether the HTTPS switch came from browser HSTS or a server redirect/HTTPS-First, without confusing an internal upgrade for a server `301`/`302`.
 
-### Bài K — StrictHttpFirewall và controller invocation
+### Exercise K — StrictHttpFirewall and controller invocation
 
-Trên lab Servlet được phép, kiểm thử một URL hợp lệ và một URL mà firewall cấu hình từ chối; dùng server metrics hoặc test double để đo controller có được chạy hay không.
+In the authorized Servlet lab, test one valid URL and one URL configured to be rejected by the firewall; use server metrics or a test double to verify controller invocation.
 
-**PASS:** request bị từ chối không tới controller, route hợp lệ có thể tới; status được ghi theo cấu hình thực, không mặc định “luôn 400”.
+**PASS:** rejected requests never invoke the controller while valid routes succeed; record the actual configured status without assuming "always 400."
 
-### Bài L — Session sau login/logout
+### Exercise L — Sessions across login and logout
 
-Trên app lab có authentication giả, đo POST sau login/logout khi CSRF token có thể thay đổi.
+In a lab app with mock authentication, inspect POSTs across login/logout where the CSRF token may rotate.
 
-**PASS:** tách request cookie/session, expected/actual CSRF token, security chain và trạng thái sau POST; không tự đổi SameSite khi cookie đã được gửi đúng.
+**PASS:** separate request cookie/session, expected/actual CSRF token, security chain, and post-POST state; never blindly relax SameSite if cookies were already sent properly.
 
-### Bài M — Một chứng cứ bị thiếu
+### Exercise M — Missing evidence channel
 
-Chạy một ca có Console CSP warning nhưng không thu được HTTP report do browser privacy policy.
+Run a case producing a Console CSP warning where no HTTP violation report arrives due to browser privacy settings.
 
-**PASS:** xác định report delivery là best effort; dùng CSP header và DOM outcome để đánh giá, không gọi FAIL chỉ vì report endpoint chưa nhận POST.
+**PASS:** recognize report delivery as best-effort; evaluate using the CSP header and DOM outcome rather than marking FAIL simply because the report endpoint saw no POST.
 
-### Bài N — Kiểm thử đa browser có tính nhất quán
+### Exercise N — Multi-browser consistency
 
-Lặp lại CSRF/CSP/iframe/CORS trên Chromium, Firefox và WebKit trong môi trường hỗ trợ; ghi version và chính sách browser.
+Repeat CSRF/CSP/iframe/CORS checks across Chromium, Firefox, and WebKit where supported; record versions and browser policies.
 
-**PASS:** không assert nguyên văn Console error; giữ các assertions response/behavior thích hợp và giải thích sai khác third-party cookie/console.
+**PASS:** avoid asserting exact Console wording; keep response/behavior assertions consistent and document third-party cookie or Console differences.
 
-### Bài O — Báo cáo tái lập không rò rỉ
+### Exercise O — Reproducible, zero-leak report
 
-Viết một report theo mẫu mục 36 cho hai ca PASS và một ca INCONCLUSIVE, trong đó chỉ có source origin, route template, method, status, loại policy, marker giả.
+Write a report following Section 36 for two PASS cases and one INCONCLUSIVE case containing only source origin, route template, method, status, policy type, and dummy markers.
 
-**PASS:** report có giả thuyết/đối chứng/bằng chứng/kết luận/giới hạn, và **không** chứa cookie/CSRF token/access token/HAR raw.
+**PASS:** the report includes hypothesis, controls, evidence, verdict, and limits, with **no** cookies, CSRF tokens, access tokens, or raw HAR dumps.
 
-## 38. Câu hỏi tự kiểm tra
+## 38. Self-Check Questions
 
-1. Vì sao `403 Forbidden` chưa đủ chứng minh CSRF hoạt động?
-2. Vì sao một test âm luôn nhận `403` có thể là false positive?
-3. Ba nhóm Response, Console, Behavior trả lời những câu hỏi nào?
-4. Khi nào cột Console có thể ghi “Không áp dụng” hợp lệ?
-5. Khi nào một request có thể bị browser chặn mà không có HTTP response từ server đích?
-6. `Set-Cookie` khác Request Cookie ở bước nào?
-7. Làm sao chứng minh browser đã lưu cookie nhưng không gửi trên actual request?
-8. `401`, `403`, `400` có đủ để xác định duy nhất Spring Security filter gây lỗi không?
-9. Vì sao phải xem redirect chain và final Document response?
-10. `Content-Security-Policy-Report-Only` có chặn inline script không?
-11. Vì sao script resource HTTP 200 có thể không chạy?
-12. CSP `frame-ancestors` và `frame-src` kiểm soát hai hướng nào?
-13. Vì sao iframe element còn trong parent DOM không chứng minh child render?
-14. Vì sao `iframe.onload` không đủ làm bằng chứng framing thành công?
-15. Vì sao `SecurityError` khi parent đọc iframe DOM có thể chỉ là SOP?
-16. CORS có thể từ chối JavaScript đọc response `200` không?
-17. Tại sao CORS fail không chứng minh unsafe POST chưa tạo side effect?
-18. Preflight OPTIONS khác actual POST ở đâu?
-19. `credentials:"include"` có ép browser gửi cookie bị SameSite chặn không?
-20. Vì sao `Sec-Fetch-Site` hoặc `Origin` không xuất hiện trên mọi request?
-21. HSTS internal upgrade khác HTTP 301/302 server-side redirect như thế nào?
-22. Vì sao chỉ thấy HTTPS URL cuối chưa chứng minh HSTS là nguyên nhân?
-23. HTTP firewall từ chối URL bất thường có luôn trả 400 không?
-24. Vì sao test raw malformed URL bằng browser có thể không giống request tới firewall?
-25. `MockMvc` có thể mô phỏng CORS/SOP/third-party cookies của browser không?
-26. Vì sao Playwright đọc response body không chứng minh script của trang đã vượt CORS?
-27. `WebTestClient` dùng cho Reactive nhưng kiểm thử browser vẫn cần gì?
-28. Khi nào test nên kết luận INCONCLUSIVE thay vì PASS/FAIL?
-29. Tại sao không dùng CSP network report count như yêu cầu CI bắt buộc?
-30. Một bug report bảo mật nên giữ những metadata nào và phải loại bỏ gì?
-31. Tại sao cần browser profile sạch khi kiểm thử CSP/cookies?
-32. Nếu app trả header khác với browser thực nhận qua CDN, đâu là nguồn bằng chứng cuối?
-33. Vì sao GET state bằng `getSession(false)` tốt hơn tạo session mới khi đo SameSite?
-34. Một POST hợp lệ sau login thất bại có thể liên quan CSRF token rotation ở điểm nào?
-35. Để kết luận “CSP script-src bảo vệ đúng”, cần cả đối chứng dương và âm như thế nào?
+1. Why is `403 Forbidden` insufficient by itself to prove CSRF works?
+2. Why can a negative test that always receives `403` be a false positive?
+3. What distinct questions do Response, Console, and Behavior each answer?
+4. When is writing "Not applicable" in the Console column legitimate?
+5. When can the browser block a request without any HTTP response from the target server?
+6. At which step does `Set-Cookie` differ from Request Cookies?
+7. How do you prove the browser stored a cookie yet omitted it on the actual request?
+8. Do `401`, `403`, or `400` uniquely identify which Spring Security filter failed?
+9. Why must you inspect the redirect chain as well as the final document response?
+10. Does `Content-Security-Policy-Report-Only` block inline scripts?
+11. Why might a script resource returning HTTP 200 still fail to execute?
+12. Which two directions do CSP `frame-ancestors` and `frame-src` control?
+13. Why does the iframe element staying in the parent DOM not prove the child rendered?
+14. Why is `iframe.onload` insufficient proof that framing succeeded?
+15. Why might a `SecurityError` when a parent reads an iframe DOM simply indicate SOP?
+16. Can CORS forbid JavaScript from reading a `200` response?
+17. Why does a CORS failure not prove an unsafe POST avoided server side effects?
+18. How does a preflight `OPTIONS` differ from an actual `POST`?
+19. Does `credentials: "include"` force the browser to send a cookie blocked by SameSite?
+20. Why don't `Sec-Fetch-Site` or `Origin` appear on every request?
+21. How does an HSTS internal upgrade differ from a server-side HTTP 301/302 redirect?
+22. Why does seeing a final `https://` URL alone not prove HSTS caused it?
+23. Does an HTTP firewall rejecting an unusual URL always return 400?
+24. Why might testing raw malformed URLs from a browser differ from what reaches the firewall?
+25. Can `MockMvc` simulate a browser's CORS, SOP, or third-party cookie rules?
+26. Why does Playwright reading a response body not prove page scripts bypassed CORS?
+27. `WebTestClient` serves Reactive apps, so what still requires browser testing?
+28. When should a test conclude INCONCLUSIVE rather than PASS or FAIL?
+29. Why shouldn't CSP network report counts be mandatory CI assertions?
+30. Which metadata should a security bug report keep, and what must it strip?
+31. Why do you need a clean browser profile when testing CSP and cookies?
+32. If the app emits headers different from what the browser receives via CDN, which is the final evidence source?
+33. Why is reading GET state with `getSession(false)` better than creating a new session when measuring SameSite?
+34. How might a valid post-login POST fail due to CSRF token rotation?
+35. To conclude "CSP `script-src` enforces properly," what positive and negative controls are needed?
 
-## 39. Checklist nghiệm thu Response–Console–Behavior
+## 39. Response–Console–Behavior Acceptance Checklist
 
-| Hạng mục | Điều kiện PASS |
+| Item | PASS condition |
 | --- | --- |
-| Authorization của test | Chỉ thử hệ thống lab/staging được phép, dữ liệu giả |
-| Giả thuyết | Có phát biểu chính sách bảo vệ cụ thể |
-| Tình huống | Ghi source origin, target route, method, navigation/fetch type |
-| Baseline | Session/state và các điều kiện ban đầu được xác minh |
-| Positive control | Hành vi hợp lệ thực sự thành công |
-| Negative control | Hành vi sai chính sách bị từ chối theo đúng cơ chế |
-| HTTP actual request | Phân biệt preflight/actual request, GET/POST, iframe/navigation |
-| HTTP status | Đọc status từ response thật, không từ `(blocked)` |
-| Response headers | CSP/XFO/CORS/HSTS/cookie/cache theo cơ chế đang kiểm tra |
-| Redirect chain | Xem từng hop và final document |
-| Request Cookies | Chỉ ghi presence/absence, không giá trị |
-| Cookie storage | Đã tách Set-Cookie/cookie jar/Request Cookie |
-| Console | Ghi loại lỗi/directive/disposition có ích, không copy URL nhạy cảm |
-| Console absence | Không biến “im lặng” thành kết luận PASS |
-| CSP enforce | Script allowed chạy, script trái policy không chạy |
-| CSP report-only | Không kết luận script bị chặn chỉ từ report |
-| Frame | Có kết luận child được render hay không, không chỉ HTTP 200 |
-| CORS | Đo quyền đọc **của script trang**, không dùng quyền automation |
-| CSRF | Thiếu token bị từ chối **và** không tạo side effect |
-| HSTS | Phân biệt internal upgrade/redirect và kiểm tra HTTPS thật |
-| Session | State readback không tạo session mới tùy tiện |
-| Firewall | Chứng minh request đến/không đến controller theo setup |
-| Network failure | Không gán HTTP status khi request chưa gửi hoặc không có response |
-| Cache | Không lẫn cache/service worker/bfcache với response mới |
-| Security chain | Xác minh đúng matcher/order/filter khi quy nguyên nhân |
-| Proxy/CDN | Browser cuối nhận đúng headers, không có CSP/redirect không mong đợi |
-| Browser/version | Ghi môi trường và privacy/extension policy khi có ảnh hưởng |
-| Automation | Response/Console/DOM/state được đo độc lập |
-| Verdict | PASS / FAIL / INCONCLUSIVE dựa trên bằng chứng, có giới hạn |
-| Báo cáo | Có thể tái hiện, không lộ secret/PII/raw HAR |
+| Test authorization | Only authorized lab/staging systems tested, with dummy data |
+| Hypothesis | Explicit statement of the protective policy under test |
+| Scenario | Source origin, target route, method, and navigation/fetch type recorded |
+| Baseline | Session/state and preconditions verified |
+| Positive control | Valid action genuinely succeeds |
+| Negative control | Policy-violating action is rejected by the intended mechanism |
+| HTTP actual request | Preflight separated from actual request; GET/POST and iframe/navigation distinguished |
+| HTTP status | Status read from real response, never inferred from `(blocked)` |
+| Response headers | CSP/XFO/CORS/HSTS/cookie/cache inspected per defense |
+| Redirect chain | Every hop and the final document inspected |
+| Request Cookies | Presence/absence recorded only, never raw values |
+| Cookie storage | `Set-Cookie`, cookie jar, and Request Cookies checked separately |
+| Console | Useful error category/directive/disposition noted without copying sensitive URLs |
+| Console absence | Silence never turned into a PASS verdict |
+| CSP enforce | Allowed script runs; policy-violating script does not |
+| CSP report-only | Script never claimed blocked solely from report-only warnings |
+| Frame | Verified whether child actually rendered, not just HTTP 200 |
+| CORS | Measured **page-script** read access, not automation privileges |
+| CSRF | Missing token is rejected **and** causes zero side effects |
+| HSTS | Internal upgrades distinguished from redirects; real HTTPS verified |
+| Session | State readback avoids creating new sessions spuriously |
+| Firewall | Confirmed whether request reached the controller per setup |
+| Network failure | No HTTP status fabricated when request was unsent or got no response |
+| Cache | Cached/service-worker/bfcache responses not mistaken for fresh ones |
+| Security chain | Correct matcher/order/filter verified before assigning cause |
+| Proxy/CDN | Browser receives intended final headers with no unexpected CSP/redirects |
+| Browser/version | Environment and privacy/extension policies recorded when relevant |
+| Automation | Response, Console, DOM, and state measured independently |
+| Verdict | Evidence-backed PASS / FAIL / INCONCLUSIVE with explicit limits |
+| Report | Reproducible without leaking secrets, PII, or raw HARs |
 
-**Ghi nhớ:** **Response nói máy chủ/trình duyệt đã trao đổi gì; Console nói browser cảnh báo hay từ chối điều gì; Behavior chứng minh thao tác thực tế đã xảy ra hoặc bị ngăn.** Không một nguồn đơn lẻ đủ cho mọi kịch bản. Chọn bằng chứng theo threat model, luôn có đối chứng hợp lệ và vi phạm, đối chiếu actual request với trạng thái server hoặc DOM, rồi mới đưa ra kết luận PASS/FAIL/INCONCLUSIVE.
+**Remember:** **Response tells what server and browser exchanged; Console tells what the browser warned about or refused; Behavior proves what action actually occurred or was prevented.** No single source suffices for every scenario. Choose evidence aligned with the threat model, always include valid and violating controls, cross-check the actual request against server state or the DOM, and only then issue PASS, FAIL, or INCONCLUSIVE.
 
-## 40. Tài liệu tham khảo và phạm vi
+## 40. References and Scope
 
-- [Spring Security — Servlet CSRF](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html): request token, `CsrfFilter`, MockMvc và các trường hợp CSRF.
-- [Spring Security — Servlet HTTP Response Headers](https://docs.spring.io/spring-security/reference/servlet/exploits/headers.html): CSP, XFO, HSTS và header phòng vệ trong Servlet stack.
-- [Spring Security — Reactive HTTP Response Headers](https://docs.spring.io/spring-security/reference/reactive/exploits/headers.html): tương ứng security headers trong WebFlux.
-- [Spring Security — Servlet CORS](https://docs.spring.io/spring-security/reference/servlet/integrations/cors.html): xử lý CORS với filter chain, preflight.
-- [Spring Security — HTTP Firewall](https://docs.spring.io/spring-security/reference/servlet/exploits/firewall.html): `StrictHttpFirewall` và request validation.
-- [MDN — Cross-Origin Resource Sharing](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS): CORS response, preflight và điều kiện script đọc dữ liệu.
-- [MDN — Content-Security-Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy): enforce policies, directives, reporting.
-- [MDN — CSP `frame-ancestors`](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/frame-ancestors): bảo vệ trang con trước nhúng trái phép.
-- [MDN — `X-Frame-Options`](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/X-Frame-Options): `DENY`, `SAMEORIGIN` và giới hạn của XFO.
+- [Spring Security — Servlet CSRF](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html): request tokens, `CsrfFilter`, MockMvc, and CSRF scenarios.
+- [Spring Security — Servlet HTTP Response Headers](https://docs.spring.io/spring-security/reference/servlet/exploits/headers.html): CSP, XFO, HSTS, and defensive headers in Servlet stacks.
+- [Spring Security — Reactive HTTP Response Headers](https://docs.spring.io/spring-security/reference/reactive/exploits/headers.html): equivalent security headers in WebFlux.
+- [Spring Security — Servlet CORS](https://docs.spring.io/spring-security/reference/servlet/integrations/cors.html): CORS handling with the filter chain and preflights.
+- [Spring Security — HTTP Firewall](https://docs.spring.io/spring-security/reference/servlet/exploits/firewall.html): `StrictHttpFirewall` and request validation.
+- [MDN — Cross-Origin Resource Sharing](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS): CORS responses, preflights, and script readability rules.
+- [MDN — Content-Security-Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy): enforced policies, directives, and reporting.
+- [MDN — CSP `frame-ancestors`](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/frame-ancestors): protecting child pages against unauthorized embedding.
+- [MDN — `X-Frame-Options`](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/X-Frame-Options): `DENY`, `SAMEORIGIN`, and XFO limitations.
 - [MDN — HTTP cookies / SameSite](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie): cookie scope, `SameSite`, `Secure`, `HttpOnly`.
-- [MDN — Strict-Transport-Security](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Strict-Transport-Security): HSTS và HTTPS.
+- [MDN — Strict-Transport-Security](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Strict-Transport-Security): HSTS and HTTPS.
 - [MDN — SecurityPolicyViolationEvent](https://developer.mozilla.org/en-US/docs/Web/API/SecurityPolicyViolationEvent): CSP violation/disposition metadata.
-- [Playwright — Network](https://playwright.dev/docs/network): request/response events và network assertions.
-- [Playwright — Frames](https://playwright.dev/docs/frames): browser automation với frame locator.
-- [OWASP — CSRF Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html): defense-in-depth cho unsafe requests.
-- [OWASP — Content Security Policy Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Content_Security_Policy_Cheat_Sheet.html): policy design và anti-patterns.
+- [Playwright — Network](https://playwright.dev/docs/network): request/response events and network assertions.
+- [Playwright — Frames](https://playwright.dev/docs/frames): browser automation with frame locators.
+- [OWASP — CSRF Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html): defense-in-depth for unsafe requests.
+- [OWASP — Content Security Policy Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Content_Security_Policy_Cheat_Sheet.html): policy design and anti-patterns.
 
-**Phạm vi:** các ví dụ Servlet/Reactive, Java, HTML, JavaScript và Playwright là **lab học tập**, không phải cấu hình production sẵn dùng. Khi triển khai thực, cần kiểm tra Spring Security/Spring Boot/browser đúng phiên bản, filter chain thực tế, redirect/proxy/cache và chính sách dữ liệu. Hoàn thành STEP 4 ở đây chỉ có nghĩa bài Markdown đã được ghi và đọc lại về mặt kỹ thuật; **không đồng nghĩa đã chạy build, kiểm thử tích hợp hoặc hoàn tất Content QA chuyên sâu của các bước sau**.
+**Scope:** these Servlet/Reactive, Java, HTML, JavaScript, and Playwright examples are **educational labs**, not drop-in production configurations. For real deployments, verify exact Spring Security/Spring Boot/browser versions, actual filter chains, redirects/proxies/caches, and data policies. Completing STEP 4 here only means the Markdown lesson was written and technically reviewed; **it does not mean builds or integration tests ran, or that deeper Content QA in later steps is complete.**

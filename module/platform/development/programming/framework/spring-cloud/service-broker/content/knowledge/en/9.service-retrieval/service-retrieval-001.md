@@ -1,19 +1,19 @@
-# instances_retrievable và điều kiện hỗ trợ GET service instance
+# instances_retrievable and Conditions for Supporting GET Service Instance
 
-Open Service Broker API (OSB API) cho phép platform đọc lại thông tin của một service instance đã được tạo thông qua endpoint `GET /v2/service_instances/{instance_id}`. Broker chỉ được platform kỳ vọng gọi endpoint này khi service tương ứng công bố capability `instances_retrievable: true` trong catalog. Vì vậy, việc bật capability là một cam kết về hợp đồng: broker phải có khả năng tìm đúng instance, xác minh service và plan, rồi trả thông tin nhất quán theo schema OSB API.
+The Open Service Broker API (OSB API) allows a platform to read back information about a previously created service instance via the `GET /v2/service_instances/{instance_id}` endpoint. The platform only expects a broker to handle calls to this endpoint when the corresponding service advertises the `instances_retrievable: true` capability in its catalog. Therefore, enabling this capability is a contract commitment: the broker must be able to locate the right instance, verify the service and plan, and return consistent information conforming to the OSB API schema.
 
-Trong module `SPRING_CLOUD_SERVICE_BROKER`, capability này cần được nối từ catalog đến dữ liệu vòng đời mà broker lưu khi provision hoặc update. Endpoint retrieval là thao tác đọc; nó hỗ trợ platform và công cụ vận hành tra cứu cấu hình của instance, nhưng không thay thế endpoint `last_operation`, không tạo tài nguyên và không trả credential binding. Broker chỉ nên quảng bá khả năng này khi implementation có thể đáp ứng ổn định trong mọi replica và mọi môi trường mà catalog được cung cấp.
+In the `SPRING_CLOUD_SERVICE_BROKER` module, this capability needs to be connected from the catalog to the lifecycle data that the broker persists during provisioning or updating. The retrieval endpoint is a read operation; it helps the platform and operational tools look up an instance's configuration, but it does not replace the `last_operation` endpoint, does not create resources, and does not return binding credentials. A broker should only advertise this capability when the implementation can reliably fulfill it across every replica and every environment where the catalog is served.
 
-## 1. Ý nghĩa của instances_retrievable
+## 1. Meaning of instances_retrievable
 
-`instances_retrievable` là thuộc tính capability ở cấp service definition trong catalog. Nó cho platform biết broker có hỗ trợ truy xuất thông tin của service instance thuộc service đó hay không.
+`instances_retrievable` is a capability attribute at the service definition level in the catalog. It tells the platform whether the broker supports retrieving information about service instances belonging to that service.
 
-- `true`: broker cam kết hỗ trợ `GET /v2/service_instances/{instance_id}` cho service đó và phải xử lý request theo OSB API.
-- `false` hoặc không khai báo: platform không được giả định broker hỗ trợ endpoint retrieval cho service đó.
-- Capability được công bố theo service, không phải một cờ riêng cho từng instance. Các plan thuộc service cần có cách xử lý retrieval nhất quán.
-- Chỉ bật sau khi broker đã triển khai lưu trữ, truy vấn, phân quyền, response mapping và kiểm thử cho endpoint.
+- `true`: the broker commits to supporting `GET /v2/service_instances/{instance_id}` for that service and must process requests according to the OSB API.
+- `false` or omitted: the platform must not assume the broker supports the retrieval endpoint for that service.
+- The capability is advertised per service, not as an individual flag per instance. All plans belonging to the service must have consistent retrieval handling.
+- Enable it only after the broker has implemented storage, querying, authorization, response mapping, and testing for the endpoint.
 
-Ví dụ một phần catalog:
+Example of a catalog fragment:
 
 ```json
 {
@@ -21,7 +21,7 @@ Ví dụ một phần catalog:
     {
       "id": "postgres-service-id",
       "name": "managed-postgresql",
-      "description": "Dịch vụ PostgreSQL được quản lý",
+      "description": "Managed PostgreSQL service",
       "bindable": true,
       "instances_retrievable": true,
       "plan_updateable": true,
@@ -29,7 +29,7 @@ Ví dụ một phần catalog:
         {
           "id": "postgres-small-plan",
           "name": "small",
-          "description": "PostgreSQL cho tải nhỏ"
+          "description": "PostgreSQL for small workloads"
         }
       ]
     }
@@ -37,34 +37,34 @@ Ví dụ một phần catalog:
 }
 ```
 
-Trong ví dụ này, platform có thể dùng service ID và plan ID được công bố để gọi retrieval cho một instance. Nếu broker chỉ hỗ trợ GET trên một số service nhưng không hỗ trợ trên các service khác, capability phải phản ánh đúng từng service definition.
+In this example, the platform can use the advertised service ID and plan ID to call retrieval for an instance. If the broker supports GET on some services but not others, the capability must accurately reflect each service definition.
 
-### Phân biệt với các capability khác
+### Distinguishing from Other Capabilities
 
-| Capability | Phạm vi | Ý nghĩa |
+| Capability | Scope | Meaning |
 |---|---|---|
-| `instances_retrievable` | Service instance | Cho phép platform truy xuất thông tin service instance. |
-| `bindings_retrievable` | Service binding | Cho phép platform truy xuất thông tin binding nếu broker hỗ trợ. |
-| `plan_updateable` | Service | Cho biết service có hỗ trợ cập nhật plan hay không. |
-| `bindable` | Service | Cho biết service instance có thể được bind với ứng dụng/consumer hay không. |
+| `instances_retrievable` | Service instance | Allows the platform to retrieve service instance information. |
+| `bindings_retrievable` | Service binding | Allows the platform to retrieve binding information if supported by the broker. |
+| `plan_updateable` | Service | Indicates whether the service supports plan updates. |
+| `bindable` | Service | Indicates whether a service instance can be bound to an application/consumer. |
 
-`instances_retrievable: true` không tự động bật `bindings_retrievable`, không có nghĩa service hỗ trợ update plan và cũng không chứng minh instance đang hoạt động khỏe mạnh. Mỗi capability mô tả một hợp đồng riêng và chỉ được công bố khi endpoint hoặc hành vi tương ứng đã được triển khai.
+`instances_retrievable: true` does not automatically enable `bindings_retrievable`, does not mean the service supports plan updates, and does not prove that the instance is healthy. Each capability describes a separate contract and should only be advertised when the corresponding endpoint or behavior has been implemented.
 
-## 2. Khi nào platform cần GET service instance?
+## 2. When Does the Platform Need GET Service Instance?
 
-Platform có thể cần đọc lại thông tin instance trong các tình huống như:
+The platform may need to read back instance information in situations such as:
 
-- Đồng bộ thông tin service instance với broker sau khi platform khôi phục dữ liệu hoặc tái lập kết nối.
-- Hiển thị thông tin cấu hình của instance trong giao diện quản trị hoặc công cụ hỗ trợ.
-- Đối chiếu service ID, plan ID và các tham số cấu hình mà broker đã lưu.
-- Hỗ trợ quy trình vận hành cần đọc trạng thái cấu hình đã được broker ghi nhận.
-- Thực hiện các thao tác quản lý tiếp theo dựa trên thông tin đã truy xuất.
+- Synchronizing service instance information with the broker after platform data recovery or re-establishing connectivity.
+- Displaying an instance's configuration details in an admin UI or support tool.
+- Cross-checking the service ID, plan ID, and configuration parameters stored by the broker.
+- Supporting operational workflows that need to read the configuration state recorded by the broker.
+- Performing subsequent management operations based on the retrieved information.
 
-Endpoint này không phải API health check cho database hay provider. Nếu cần biết tài nguyên bên ngoài có thể kết nối hay không, broker phải có cơ chế health check hoặc reconciliation riêng. GET service instance trả thông tin theo hợp đồng retrieval, không nhất thiết thực hiện truy vấn sâu tới mọi thành phần hạ tầng mỗi lần được gọi.
+This endpoint is not a health check API for a database or provider. If it is necessary to know whether an external resource is reachable, the broker must have a separate health check or reconciliation mechanism. GET service instance returns information under the retrieval contract and does not necessarily perform deep queries to every infrastructure component on each call.
 
-## 3. Hợp đồng HTTP của GET service instance
+## 3. HTTP Contract of GET Service Instance
 
-Endpoint có dạng:
+The endpoint has the form:
 
 ```http
 GET /v2/service_instances/{instance_id}?service_id={service_id}&plan_id={plan_id} HTTP/1.1
@@ -74,19 +74,19 @@ Authorization: Basic <broker-credentials>
 Accept: application/json
 ```
 
-Trong đó:
+Where:
 
-- `{instance_id}` là định danh service instance do platform cấp khi provision.
-- `service_id` là ID service đã được platform dùng để tạo instance.
-- `plan_id` là ID plan được dùng cho instance theo thông tin mà platform gửi trong request retrieval.
-- `X-Broker-API-Version` xác định phiên bản OSB API mà platform đang sử dụng.
-- Thông tin xác thực broker được gửi theo cơ chế đã cấu hình khi đăng ký broker.
+- `{instance_id}` is the service instance identifier assigned by the platform during provisioning.
+- `service_id` is the service ID the platform used to create the instance.
+- `plan_id` is the plan ID used for the instance according to the information sent by the platform in the retrieval request.
+- `X-Broker-API-Version` specifies the OSB API version the platform is using.
+- Broker credentials are sent using the authentication mechanism configured when registering the broker.
 
-Broker phải xác thực caller và kiểm tra các định danh trong request với bản ghi instance. Không được chỉ dựa vào `instance_id` rồi bỏ qua `service_id` hoặc `plan_id`; cũng không được tin các query parameter là bằng chứng rằng caller có quyền truy cập instance.
+The broker must authenticate the caller and verify the identifiers in the request against the instance record. It must not rely solely on `instance_id` and ignore `service_id` or `plan_id`; nor should it trust query parameters as proof that the caller has permission to access the instance.
 
-### Phản hồi thành công
+### Successful Response
 
-Khi tìm thấy instance và xác minh request hợp lệ, broker trả `200 OK` với JSON mô tả service instance theo hợp đồng OSB API. Ví dụ:
+When the instance is found and the request is verified as valid, the broker returns `200 OK` with JSON describing the service instance according to the OSB API contract. Example:
 
 ```http
 HTTP/1.1 200 OK
@@ -103,78 +103,78 @@ Content-Type: application/json
 }
 ```
 
-`service_id` và `plan_id` xác định service và plan của instance. `parameters` có thể được trả về để mô tả cấu hình đã dùng khi tạo instance, trong phạm vi schema và dữ liệu mà broker có thể cung cấp an toàn. `dashboard_url` có thể được trả về nếu broker có trang quản lý instance phù hợp. Chỉ trả các trường được định nghĩa bởi phiên bản OSB API đang hỗ trợ; không tự thêm trường trạng thái nội bộ hoặc dữ liệu provider không thuộc hợp đồng.
+`service_id` and `plan_id` identify the instance's service and plan. `parameters` may be returned to describe the configuration used when creating the instance, within the scope of the schema and data that the broker can safely provide. `dashboard_url` may be returned if the broker has an appropriate management page for the instance. Only return fields defined by the supported OSB API version; do not invent internal status fields or provider data outside the contract.
 
-Broker cần bảo đảm dữ liệu trả về có nguồn gốc rõ ràng từ bản ghi instance đã lưu. Nếu broker không lưu một tham số từ lúc provision và không thể khôi phục nó một cách đáng tin cậy, không nên bịa giá trị dựa trên cấu hình hiện tại của plan.
+The broker must ensure the returned data has a clear origin from the persisted instance record. If the broker did not store a parameter from provisioning time and cannot reliably reconstruct it, it should not fabricate a value based on the current plan configuration.
 
-## 4. Điều kiện trước khi bật capability
+## 4. Prerequisites Before Enabling the Capability
 
-Trước khi công bố `instances_retrievable: true`, cần đáp ứng tối thiểu các điều kiện sau:
+Before advertising `instances_retrievable: true`, at least the following conditions must be met:
 
-1. **Định danh bền vững:** broker lưu `service_instance_id`, `service_id`, `plan_id` và khóa tài nguyên ngoài khi provision thành công.
-2. **Dữ liệu retrieval:** broker lưu hoặc có thể tái dựng an toàn các thuộc tính được phép trả về, chẳng hạn parameters không nhạy cảm và dashboard URL.
-3. **Truy vấn chính xác:** có thể tìm instance theo ID và xác minh service/plan trong request.
-4. **Tính nhất quán:** mọi replica của broker đọc cùng nguồn dữ liệu hoặc cùng snapshot nhất quán.
-5. **Bảo mật:** chỉ platform được ủy quyền mới gọi được endpoint; response không làm lộ credential, token hoặc dữ liệu tenant khác.
-6. **Xử lý lỗi:** instance không tồn tại, request sai định danh hoặc dependency gặp lỗi được ánh xạ sang phản hồi phù hợp OSB API.
-7. **Tương thích:** ID service/plan cũ vẫn được nhận diện cho instance đã tạo trước khi catalog được cập nhật.
-8. **Kiểm thử:** có test cho cả trường hợp thành công, không tìm thấy, sai service/plan, dữ liệu nhạy cảm và truy cập đồng thời.
+1. **Durable identifiers:** the broker persists `service_instance_id`, `service_id`, `plan_id`, and external resource keys upon successful provisioning.
+2. **Retrieval data:** the broker persists or can safely reconstruct allowed attributes, such as non-sensitive parameters and dashboard URL.
+3. **Accurate lookup:** the broker can look up the instance by ID and verify the service/plan in the request.
+4. **Consistency:** every broker replica reads from the same data source or a consistent snapshot.
+5. **Security:** only authorized platforms can call the endpoint; responses do not expose credentials, tokens, or other tenants' data.
+6. **Error handling:** nonexistent instances, mismatched request identifiers, or dependency failures are mapped to appropriate OSB API responses.
+7. **Compatibility:** legacy service/plan IDs remain recognized for instances created before catalog updates.
+8. **Testing:** tests exist for success, not-found, wrong service/plan, sensitive data exclusion, and concurrent access scenarios.
 
-Nếu thiếu một trong các điều kiện cốt lõi, nên giữ capability ở trạng thái không hỗ trợ cho đến khi endpoint hoàn thiện. Công bố `true` nhưng endpoint trả `404` cho mọi instance hoặc chỉ hoạt động trên một replica là vi phạm cam kết với platform.
+If any core prerequisite is missing, keep the capability disabled until the endpoint is complete. Advertising `true` while the endpoint returns `404` for every instance or only works on one replica violates the commitment to the platform.
 
-## 5. Dữ liệu nào nên được lưu để retrieval?
+## 5. What Data Should Be Stored for Retrieval?
 
-Broker không thể trả lại thông tin mà nó chưa từng lưu hoặc không thể tái dựng một cách an toàn. Vì vậy, thiết kế persistence ngay từ bước provision rất quan trọng.
+A broker cannot return information it never stored or cannot safely reconstruct. Therefore, designing persistence right from the provisioning step is critical.
 
-Một bản ghi instance có thể chứa các trường nội bộ sau:
+An instance record may contain the following internal fields:
 
-| Trường nội bộ | Mục đích |
+| Internal Field | Purpose |
 |---|---|
-| `instance_id` | Khóa service instance do platform cấp. |
-| `service_id` | Định danh service đã được provision. |
-| `plan_id` | Định danh plan đã được chọn. |
-| `tenant_context` | Tổ chức/space hoặc context đã được xác thực và chuẩn hóa. |
-| `parameters_json` | Các tham số không nhạy cảm đã được chuẩn hóa, nếu cần trả lại. |
-| `secret_reference` | Tham chiếu secret store nếu worker còn cần secret; không lưu secret thô tại đây. |
-| `external_resource_id` | ID database, queue hoặc tài nguyên do provider tạo. |
-| `dashboard_url` | Địa chỉ dashboard đã được broker tạo hoặc kiểm tra. |
-| `lifecycle_state` | Trạng thái nghiệp vụ nội bộ của instance. |
-| `created_at`, `updated_at` | Thời điểm tạo và cập nhật. |
+| `instance_id` | Service instance key assigned by the platform. |
+| `service_id` | Identifier of the provisioned service. |
+| `plan_id` | Identifier of the selected plan. |
+| `tenant_context` | Authenticated and normalized organization/space or context. |
+| `parameters_json` | Normalized non-sensitive parameters, if they need to be returned. |
+| `secret_reference` | Secret store reference if workers still need a secret; never store raw secrets here. |
+| `external_resource_id` | Database, queue, or resource ID created by the provider. |
+| `dashboard_url` | Dashboard address created or verified by the broker. |
+| `lifecycle_state` | Internal business state of the instance. |
+| `created_at`, `updated_at` | Creation and update timestamps. |
 
-Không phải tất cả trường nội bộ đều được trả trong GET response. `external_resource_id`, tenant context, trạng thái worker, secret reference và dữ liệu provider thường chỉ phục vụ nội bộ. Response chỉ nên chứa các trường mà OSB API cho phép và platform cần.
+Not all internal fields are returned in the GET response. `external_resource_id`, tenant context, worker state, secret references, and provider data are typically internal-only. The response should only contain fields permitted by the OSB API and needed by the platform.
 
-### Lưu snapshot thay vì suy diễn từ catalog hiện tại
+### Storing a Snapshot Instead of Inferring from the Current Catalog
 
-Giả sử instance được tạo với plan `postgres-small-v1`, dung lượng 20 GB. Sau đó catalog đổi tên plan thành `starter` và cấu hình plan mặc định chuyển sang 30 GB. Nếu retrieval chỉ đọc cấu hình plan hiện tại, broker có thể trả về 30 GB cho một instance thực tế vẫn có 20 GB.
+Suppose an instance was created with plan `postgres-small-v1` and 20 GB of storage. Later, the catalog renames the plan to `starter` and changes the default plan configuration to 30 GB. If retrieval simply reads the current plan configuration, the broker might return 30 GB for an instance that actually still has 20 GB.
 
-Do đó, broker nên lưu snapshot tham số hoặc cấu hình đã áp dụng khi provision. Catalog mô tả lựa chọn hiện tại; bản ghi instance mô tả lựa chọn thực tế mà instance đó đã dùng. Hai dữ liệu có liên quan nhưng không thể thay thế nhau.
+Therefore, the broker should store a snapshot of the parameters or configuration applied during provisioning. The catalog describes current offerings; the instance record describes the actual choices used for that instance. The two datasets are related but cannot substitute for one another.
 
-## 6. Phân biệt retrieval với last_operation và binding retrieval
+## 6. Distinguishing Retrieval from last_operation and Binding Retrieval
 
-Các endpoint này phục vụ mục đích khác nhau:
+These endpoints serve different purposes:
 
-| Endpoint | Câu hỏi được trả lời | Dữ liệu chính |
+| Endpoint | Question Answered | Primary Data |
 |---|---|---|
-| `GET /v2/service_instances/{id}` | Instance được provision với service/plan và cấu hình nào? | Service ID, plan ID và thông tin instance được phép trả về. |
-| `GET /v2/service_instances/{id}/last_operation` | Thao tác provision/update/deprovision gần nhất đang ở trạng thái nào? | `in progress`, `succeeded`, `failed` và mô tả an toàn. |
-| `GET /v2/service_instances/{id}/service_bindings/{binding_id}` | Binding được tạo với thông tin nào? | Thông tin binding theo capability và hợp đồng tương ứng. |
+| `GET /v2/service_instances/{id}` | With what service/plan and configuration was the instance provisioned? | Service ID, plan ID, and instance information allowed to be returned. |
+| `GET /v2/service_instances/{id}/last_operation` | What state is the latest provision/update/deprovision operation in? | `in progress`, `succeeded`, `failed`, and a safe description. |
+| `GET /v2/service_instances/{id}/service_bindings/{binding_id}` | With what information was the binding created? | Binding information according to the corresponding capability and contract. |
 
-Không dùng `last_operation` để thay thế GET instance. Một instance có thể đã provision thành công từ lâu và không còn operation đang chạy, nhưng platform vẫn có thể cần đọc lại thông tin instance. Ngược lại, GET instance không phải nơi trả tiến trình của một operation đang chạy.
+Do not use `last_operation` to replace GET instance. An instance may have been provisioned long ago and no longer have a running operation, yet the platform may still need to read back the instance details. Conversely, GET instance is not the place to return the progress of an ongoing operation.
 
-Tương tự, retrieval service instance không trả credential của từng binding. Credential thuộc ranh giới binding và có chính sách bảo mật riêng. Nếu broker hỗ trợ binding retrieval, phải công bố và triển khai capability tương ứng; không mở rộng response instance để chứa password hoặc token của mọi consumer.
+Similarly, service instance retrieval does not return credentials for individual bindings. Credentials belong to the binding boundary and have their own security policies. If the broker supports binding retrieval, it must advertise and implement the corresponding capability; do not extend the instance response to include passwords or tokens of every consumer.
 
-## 7. Luồng xử lý trong broker
+## 7. Processing Flow in the Broker
 
-Một luồng GET an toàn và dễ kiểm soát có thể gồm:
+A safe and controllable GET flow can consist of:
 
-1. Spring Cloud Open Service Broker nhận request OSB và chuyển thành request object.
-2. Broker xác thực platform, kiểm tra phiên bản API và lấy `instance_id`, `service_id`, `plan_id`.
-3. Service nghiệp vụ tìm bản ghi instance trong repository.
-4. Kiểm tra instance tồn tại và ID service/plan trong request khớp với bản ghi.
-5. Chuyển dữ liệu đã lưu sang response model, loại bỏ trường nội bộ và secret.
-6. Trả response đồng bộ `200 OK`; nếu có lỗi, ánh xạ theo hợp đồng OSB API.
+1. Spring Cloud Open Service Broker receives the OSB request and converts it into a request object.
+2. The broker authenticates the platform, validates the API version, and extracts `instance_id`, `service_id`, and `plan_id`.
+3. The business service looks up the instance record in the repository.
+4. It verifies that the instance exists and that the service/plan IDs in the request match the record.
+5. It maps the stored data to the response model, stripping internal fields and secrets.
+6. It returns a synchronous `200 OK` response; if an error occurs, it maps it according to the OSB API contract.
 
-Sơ đồ tuần tự:
+Sequence diagram:
 
 ```mermaid
 sequenceDiagram
@@ -195,13 +195,13 @@ sequenceDiagram
     OSB-->>Platform: 200 OK + instance details
 ```
 
-GET là thao tác đọc nên không được tạo operation nền, thay đổi plan, cấp credential hoặc provision lại tài nguyên. Nếu cần đối chiếu trạng thái provider, hãy thực hiện qua tác vụ reconcile riêng và cập nhật bản ghi theo quy trình có kiểm soát; không biến một request retrieval thành thao tác thay đổi trạng thái bất ngờ.
+Because GET is a read operation, it must not spawn background operations, change plans, issue credentials, or re-provision resources. If provider state reconciliation is needed, perform it via a separate reconciliation task and update the record through a controlled process; do not turn a retrieval request into an unexpected state-mutating operation.
 
-## 8. Tích hợp với Spring Cloud Open Service Broker
+## 8. Integration with Spring Cloud Open Service Broker
 
-Spring Cloud Open Service Broker cung cấp abstraction cho các thao tác service instance. Trong các phiên bản có reactive service API, implementation có thể cung cấp phương thức retrieval tương ứng với `GetServiceInstanceRequest` và trả về `Mono<GetServiceInstanceResponse>`. Tên method, package và builder có thể khác theo phiên bản thư viện; cần dùng đúng API mà dự án đang khai báo.
+Spring Cloud Open Service Broker provides abstractions for service instance operations. In versions with a reactive service API, the implementation can provide a retrieval method corresponding to `GetServiceInstanceRequest` and return `Mono<GetServiceInstanceResponse>`. Method names, packages, and builders may vary depending on the library version; use the exact API declared by the project.
 
-Ví dụ minh họa cho service layer reactive:
+Illustrative example for a reactive service layer:
 
 ```java
 import reactor.core.publisher.Mono;
@@ -239,17 +239,17 @@ public class BrokerServiceInstanceService implements ServiceInstanceService {
 }
 ```
 
-Đây là ví dụ về cấu trúc xử lý; tên repository, exception, getter và builder cần được điều chỉnh theo model của ứng dụng và phiên bản Spring Cloud Open Service Broker. Không đưa `secret_reference`, password, token hoặc external provider credentials vào `getPublicParameters()`.
+This is an example of processing structure; repository names, exceptions, getters, and builders must be adapted to the application's model and Spring Cloud Open Service Broker version. Do not put `secret_reference`, passwords, tokens, or external provider credentials into `getPublicParameters()`.
 
-### Công bố capability trong catalog
+### Advertising the Capability in the Catalog
 
-Khi tạo service definition, cần bật capability retrieval bằng API builder của phiên bản thư viện đang dùng. Ví dụ minh họa:
+When building a service definition, enable the retrieval capability using the builder API of the library version in use. Illustrative example:
 
 ```java
 ServiceDefinition service = ServiceDefinition.builder()
         .id(CatalogIds.POSTGRES_SERVICE)
         .name("managed-postgresql")
-        .description("Dịch vụ PostgreSQL được quản lý")
+        .description("Managed PostgreSQL service")
         .bindable(true)
         .instancesRetrievable(true)
         .planUpdateable(true)
@@ -257,34 +257,34 @@ ServiceDefinition service = ServiceDefinition.builder()
         .build();
 ```
 
-Tên builder `instancesRetrievable` thể hiện capability trong model service definition; cần xác nhận API chính xác theo dependency version. Chỉ cấu hình `true` khi service retrieval implementation đã được đăng ký và hoạt động. Nếu catalog builder công bố capability nhưng không có service handler tương ứng, platform có thể gửi request mà broker không xử lý được.
+The builder method `instancesRetrievable` represents the capability in the service definition model; verify the exact API for your dependency version. Only configure `true` when the service retrieval implementation is registered and operational. If the catalog builder advertises the capability without a corresponding service handler, the platform may send requests that the broker cannot process.
 
-## 9. Xác minh định danh và quyền truy cập
+## 9. Verifying Identifiers and Access Permissions
 
-Request GET chứa nhiều định danh nhưng chỉ một số giá trị là khóa tra cứu. Broker phải xác minh mối quan hệ giữa chúng:
+A GET request contains multiple identifiers, but only some serve as the lookup key. The broker must verify the relationship between them:
 
-- `instance_id` phải tồn tại trong kho trạng thái của broker.
-- `service_id` trong query phải khớp service ID đã lưu.
-- `plan_id` trong query phải khớp plan ID gắn với instance theo quy tắc OSB API.
-- Caller phải là platform hoặc client được ủy quyền theo cấu hình broker.
-- Nếu hệ thống hỗ trợ nhiều tenant, bản ghi instance phải được ràng buộc với tenant context đã xác thực; không lấy tenant từ query tùy ý.
+- `instance_id` must exist in the broker's state store.
+- `service_id` in the query must match the stored service ID.
+- `plan_id` in the query must match the plan ID associated with the instance under OSB API rules.
+- The caller must be an authorized platform or client according to the broker configuration.
+- If the system supports multi-tenancy, the instance record must be bound to the authenticated tenant context; do not take the tenant from arbitrary query parameters.
 
-Ví dụ, request có `instance_id=instance-123` nhưng `service_id=redis-service-id` trong khi bản ghi là PostgreSQL phải bị xử lý như request không hợp lệ theo mapping lỗi của OSB API. Không được trả thông tin PostgreSQL chỉ vì instance ID tồn tại; điều đó có thể làm lộ thông tin giữa các service hoặc tenant.
+For example, a request with `instance_id=instance-123` and `service_id=redis-service-id` when the stored record is PostgreSQL must be treated as an invalid request according to OSB API error mapping. Never return PostgreSQL details simply because the instance ID exists; doing so can leak information across services or tenants.
 
-Không nên phân biệt quá chi tiết trong thông báo công khai giữa “instance không tồn tại” và “caller không có quyền” nếu điều đó giúp dò tìm ID. Phản hồi vẫn phải tuân thủ status/schema OSB API, nhưng description nên tránh tiết lộ thông tin nội bộ.
+Avoid overly specific distinctions in public error messages between "instance does not exist" and "caller lacks permission" if that facilitates ID enumeration. Responses must still conform to OSB API status codes and schemas, while descriptions should avoid exposing internal information.
 
-## 10. Bảo vệ dữ liệu nhạy cảm trong response
+## 10. Protecting Sensitive Data in the Response
 
-Service instance retrieval là một endpoint đọc dữ liệu, nhưng không có nghĩa broker được phép trả mọi thứ đã lưu. Đặc biệt, các tham số provision có thể chứa password, token hoặc private key.
+Service instance retrieval is a read endpoint, but that does not mean the broker is allowed to return everything it persisted. In particular, provisioning parameters may contain passwords, tokens, or private keys.
 
-- Không trả credential binding, password database, API token, private key hoặc secret reference nội bộ.
-- Chỉ trả parameters được phép công bố và cần thiết để mô tả cấu hình instance.
-- Nếu cần lưu secret để worker bất đồng bộ sử dụng, lưu ở secret manager và chỉ giữ reference nội bộ.
-- Không trả raw provider response, stack trace, internal resource ID nếu đó là thông tin nhạy cảm hoặc không thuộc hợp đồng.
-- Không ghi toàn bộ response vào log nếu response có thể chứa dữ liệu tenant hoặc thông tin nhạy cảm.
-- Nếu có dashboard URL chứa token truy cập, không trả URL đó dưới dạng bearer secret; hãy dùng URL an toàn, có cơ chế xác thực phù hợp hoặc không cung cấp trường này.
+- Do not return binding credentials, database passwords, API tokens, private keys, or internal secret references.
+- Only return parameters that are safe to disclose and necessary to describe the instance configuration.
+- If secrets must be retained for asynchronous workers, store them in a secret manager and keep only an internal reference.
+- Do not return raw provider responses, stack traces, or internal resource IDs if they are sensitive or outside the contract.
+- Do not log the entire response if it could contain tenant data or sensitive information.
+- If a dashboard URL contains an access token, do not return that URL as a bearer secret; use a secure URL with proper authentication or omit the field.
 
-Ví dụ bản ghi nội bộ:
+Example internal record:
 
 ```json
 {
@@ -301,58 +301,58 @@ Ví dụ bản ghi nội bộ:
 }
 ```
 
-Response retrieval chỉ nên dùng phần `service_id`, `plan_id` và các trường public được OSB API cho phép. `secret_reference`, `external_resource_id` và `lifecycle_state` là dữ liệu nội bộ trong ví dụ này; không sao chép toàn bộ bản ghi persistence sang response DTO.
+The retrieval response should only use `service_id`, `plan_id`, and public fields permitted by the OSB API. `secret_reference`, `external_resource_id`, and `lifecycle_state` are internal data in this example; do not copy the entire persistence record into the response DTO.
 
-## 11. Tính nhất quán và hiệu năng
+## 11. Consistency and Performance
 
-Platform có thể gọi retrieval nhiều lần hoặc gọi qua các replica khác nhau. Endpoint cần có hành vi đọc ổn định:
+The platform may call retrieval multiple times or across different replicas. The endpoint needs predictable read behavior:
 
-- Dùng repository hoặc read model bền vững; không lưu instance chỉ trong memory của một JVM.
-- Đảm bảo replica đọc cùng nguồn dữ liệu hoặc dữ liệu được đồng bộ theo cơ chế rõ ràng.
-- Tạo index cho `instance_id` nếu kho dữ liệu có quy mô lớn.
-- Trả nhanh từ snapshot instance đã lưu; không gọi tuần tự nhiều provider API nếu không cần.
-- Không cập nhật `updated_at`, trạng thái hoặc operation chỉ vì có GET.
-- Không dùng cache không có invalidation rõ ràng khiến platform đọc plan/parameters cũ sau khi update thành công.
-- Nếu có read replica với độ trễ, cân nhắc đọc từ nguồn nhất quán cho các request ngay sau provision/update.
+- Use a durable repository or read model; do not store instances only in the memory of a single JVM.
+- Ensure replicas read from the same data source or clearly synchronized data.
+- Create an index on `instance_id` if the data store scales to a large size.
+- Respond quickly from the stored instance snapshot; avoid sequentially calling multiple provider APIs unnecessarily.
+- Do not update `updated_at`, status, or operations merely because a GET occurred.
+- Do not use caching without clear invalidation that could cause the platform to read stale plans/parameters after a successful update.
+- If read replicas with replication lag exist, consider reading from a consistent source for requests immediately following provisioning or updating.
 
-GET retrieval thường là request đồng bộ. Nếu truy vấn cần một thao tác dài để khôi phục dữ liệu, cần thiết kế lại read model hoặc quy trình vận hành; không trả `202` và tự tạo operation retrieval nếu hợp đồng endpoint không quy định cơ chế đó.
+GET retrieval is typically a synchronous request. If a query requires a long-running operation to recover data, redesign the read model or operational workflow; do not return `202` and invent a retrieval operation if the endpoint contract does not define that mechanism.
 
-## 12. Xử lý lỗi và trạng thái không tìm thấy
+## 12. Error Handling and Not-Found States
 
-Broker cần phân loại lỗi thay vì trả cùng một response cho mọi tình huống:
+The broker needs to classify errors rather than returning the same response for every situation:
 
-| Tình huống | Xử lý mong muốn |
+| Situation | Expected Handling |
 |---|---|
-| Instance tồn tại, service/plan khớp | Trả `200 OK` với response hợp lệ. |
-| Instance không tồn tại | Trả mã lỗi resource không tồn tại theo quy định OSB API và mapping của framework. |
-| `service_id` hoặc `plan_id` không khớp | Trả lỗi hợp đồng phù hợp; không trả dữ liệu của instance khác. |
-| Caller không xác thực hoặc không được phép | Từ chối theo cơ chế bảo mật của broker. |
-| Database trạng thái tạm thời không truy cập được | Trả lỗi hệ thống phù hợp, không giả vờ instance không tồn tại. |
-| Bản ghi thiếu dữ liệu bắt buộc hoặc hỏng | Ghi nhận lỗi nội bộ an toàn và trả thông báo tổng quát có correlation ID. |
+| Instance exists, service/plan match | Return `200 OK` with a valid response. |
+| Instance does not exist | Return the resource-not-found error code specified by the OSB API and framework mapping. |
+| `service_id` or `plan_id` does not match | Return an appropriate contract error; do not return another instance's data. |
+| Unauthenticated or unauthorized caller | Reject according to the broker's security mechanism. |
+| Database temporarily unreachable | Return an appropriate system error; do not pretend the instance does not exist. |
+| Record missing required data or corrupted | Log the internal error safely and return a generic message with a correlation ID. |
 
-Không ánh xạ lỗi database timeout thành “instance không tồn tại”; làm vậy khiến platform có thể hiểu nhầm rằng tài nguyên đã mất. Cũng không trả stack trace hoặc exception message của driver trong `description`.
+Do not map a database timeout error to "instance not found"; doing so could lead the platform to mistakenly assume the resource was lost. Likewise, do not expose stack traces or driver exception messages in `description`.
 
-Khi instance đã deprovision thành công và bản ghi được giữ dưới dạng tombstone, broker cần áp dụng chính sách nhất quán: endpoint không được trả một instance đang hoạt động nếu tài nguyên đã bị thu hồi. Có thể giữ tombstone để audit, idempotency và hỗ trợ xử lý retry, nhưng response retrieval phải tuân thủ ngữ nghĩa vòng đời của OSB API.
+When an instance has been successfully deprovisioned and the record is kept as a tombstone, the broker must apply a consistent policy: the endpoint must not return an active instance if the resource has been reclaimed. Tombstones can be retained for auditing, idempotency, and retry handling, but retrieval responses must adhere to OSB API lifecycle semantics.
 
-## 13. Kiểm thử capability và endpoint retrieval
+## 13. Testing Capability and Retrieval Endpoint
 
-Kiểm thử cần bao phủ cả catalog và endpoint. Một test endpoint thành công riêng lẻ chưa đủ nếu catalog không công bố capability; ngược lại, catalog trả `true` mà handler không hoạt động cũng không đạt.
+Testing must cover both the catalog and the endpoint. A passing endpoint test alone is insufficient if the catalog does not advertise the capability; conversely, a catalog returning `true` without a working handler also fails.
 
-Các ca kiểm thử quan trọng:
+Key test cases:
 
-1. Catalog trả `instances_retrievable: true` cho service đã triển khai retrieval.
-2. Service không hỗ trợ retrieval không quảng bá capability này.
-3. GET với instance ID hợp lệ và service/plan đúng trả `200` cùng dữ liệu đã lưu.
-4. GET với instance ID không tồn tại trả mã lỗi đúng theo hợp đồng.
-5. GET với service ID hoặc plan ID sai không trả dữ liệu instance.
-6. Parameters nhạy cảm và secret reference không xuất hiện trong response.
-7. GET không gọi provisioner tạo tài nguyên, không tạo operation và không thay đổi lifecycle state.
-8. Sau update thành công, retrieval phản ánh snapshot/cấu hình mới theo chính sách.
-9. Sau deprovision, retrieval không trả instance như một tài nguyên đang hoạt động.
-10. Nhiều replica cùng xử lý GET cho cùng instance trả dữ liệu nhất quán.
-11. Lỗi repository hoặc provider không làm lộ exception message, SQL, URL hoặc credential.
+1. Catalog returns `instances_retrievable: true` for services with retrieval implemented.
+2. Services that do not support retrieval do not advertise this capability.
+3. GET with a valid instance ID and matching service/plan returns `200` with persisted data.
+4. GET with a nonexistent instance ID returns the correct contract error code.
+5. GET with a mismatched service ID or plan ID does not return instance data.
+6. Sensitive parameters and secret references do not appear in the response.
+7. GET does not invoke the provisioner to create resources, create operations, or mutate lifecycle state.
+8. After a successful update, retrieval reflects the new snapshot/configuration per policy.
+9. After deprovisioning, retrieval does not return the instance as an active resource.
+10. Multiple replicas handling GET for the same instance return consistent data.
+11. Repository or provider failures do not leak exception messages, SQL, URLs, or credentials.
 
-Ví dụ kiểm tra mapping response bằng JUnit ở tầng service:
+Example response mapping test using JUnit at the service layer:
 
 ```java
 @Test
@@ -381,29 +381,29 @@ void retrievesStoredInstanceWithoutSecrets() {
 }
 ```
 
-Đoạn test minh họa; constructor, builder, getter và cách tạo request cần điều chỉnh theo model thực tế. Trong test bảo mật, nên dùng một chuỗi sentinel giả làm secret và xác minh nó không xuất hiện trong JSON response, log và trace. Không dùng secret production trong fixture.
+This test snippet is illustrative; constructors, builders, getters, and request creation must be adjusted to the actual model. In security tests, use a dummy sentinel string as a secret and verify it does not appear in JSON responses, logs, or traces. Never use production secrets in fixtures.
 
-## 14. Triển khai theo môi trường và tích hợp platform
+## 14. Environment Deployment and Platform Integration
 
-Trước khi bật `instances_retrievable`, cần xác nhận phiên bản OSB API và client platform mục tiêu hỗ trợ capability. Catalog có thể được cache; vì vậy thay đổi capability cần được triển khai đồng bộ và có kế hoạch refresh catalog.
+Before enabling `instances_retrievable`, confirm that the target OSB API version and platform client support the capability. Catalogs may be cached; therefore, capability changes should be deployed synchronously with a catalog refresh plan.
 
-Với Cloud Foundry, platform có thể đọc catalog từ broker đã đăng ký và dùng capability để quyết định có gọi GET instance hay không. Broker cần bảo đảm endpoint có thể truy cập từ platform, xác thực đúng credential và trả thông tin tương ứng với instance mà platform quản lý.
+With Cloud Foundry, the platform can read the catalog from a registered broker and use the capability to decide whether to call GET instance. The broker must ensure the endpoint is reachable from the platform, properly authenticates credentials, and returns details corresponding to the instance managed by the platform.
 
-Với Kubernetes, thành phần tích hợp OSB API (service catalog/controller hoặc controller riêng) cần hỗ trợ capability retrieval mới gọi endpoint này. Kubernetes không mặc định tự biến mọi service broker thành một API truy vấn instance; hành vi phụ thuộc controller hoặc thành phần tích hợp được cài đặt. Broker vẫn phải tuân thủ OSB API và cung cấp response ổn định.
+With Kubernetes, the OSB API integration component (service catalog/controller or a custom controller) must support the retrieval capability in order to call this endpoint. Kubernetes does not automatically turn every service broker into an instance query API by default; behavior depends on the installed controller or integration component. The broker must still comply with the OSB API and provide consistent responses.
 
-Trong triển khai nhiều replica, tất cả replica phải dùng chung persistence hoặc read model nhất quán. Không để replica A có catalog bật retrieval nhưng replica B không có handler hoặc không đọc được dữ liệu instance. Việc bật capability và rollout handler nên được điều phối cùng một phiên bản phát hành.
+In multi-replica deployments, all replicas must share consistent persistence or a consistent read model. Do not let replica A serve a catalog with retrieval enabled while replica B lacks the handler or cannot read instance data. Enabling the capability and rolling out the handler should be coordinated in the same release version.
 
-## 15. Checklist trước khi công bố instances_retrievable=true
+## 15. Checklist Before Advertising instances_retrievable=true
 
-- Endpoint `GET /v2/service_instances/{instance_id}` đã được triển khai theo phiên bản OSB API đang hỗ trợ.
-- Request đọc và xác minh `instance_id`, `service_id`, `plan_id`.
-- Dữ liệu service/plan và parameters được lưu bền vững từ provision/update.
-- Response chỉ chứa trường được phép, không chứa credential hoặc dữ liệu nội bộ.
-- Endpoint là thao tác đọc, không provision, update hoặc tạo operation mới.
-- Lỗi not found, mismatch, unauthorized và dependency failure được ánh xạ phù hợp.
-- Các replica có thể truy xuất cùng bản ghi và trả kết quả nhất quán.
-- Catalog công bố capability đúng với service đã được triển khai.
-- Test catalog, happy path, lỗi, bảo mật, update và deprovision đều đạt.
-- Platform mục tiêu đã được xác nhận hỗ trợ hành vi retrieval này.
+- The `GET /v2/service_instances/{instance_id}` endpoint is implemented according to the supported OSB API version.
+- The request reads and verifies `instance_id`, `service_id`, and `plan_id`.
+- Service/plan data and parameters are durably persisted from provision/update.
+- The response contains only allowed fields and no credentials or internal data.
+- The endpoint is a read operation and does not provision, update, or create new operations.
+- Not found, mismatch, unauthorized, and dependency failure errors are properly mapped.
+- All replicas can access the same record and return consistent results.
+- The catalog advertises the capability accurately for implemented services.
+- Catalog, happy path, error, security, update, and deprovision tests all pass.
+- The target platform has been confirmed to support this retrieval behavior.
 
-`instances_retrievable` là một cam kết cụ thể giữa broker và platform. Khi công bố `true`, broker phải cung cấp GET service instance thực sự hữu ích, nhất quán và an toàn. Việc lưu snapshot cấu hình cùng định danh service/plan, kiểm tra query parameters, tách response công khai khỏi dữ liệu nội bộ và triển khai đồng bộ trên mọi replica giúp Spring Cloud Service Broker đáp ứng capability này trong suốt vòng đời tài nguyên.
+`instances_retrievable` is a concrete commitment between the broker and the platform. When advertising `true`, the broker must provide a genuinely useful, consistent, and secure GET service instance implementation. Persisting configuration snapshots alongside service/plan identifiers, validating query parameters, separating public responses from internal data, and deploying consistently across all replicas enable Spring Cloud Service Broker to fulfill this capability throughout the resource lifecycle.

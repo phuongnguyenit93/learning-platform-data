@@ -1,125 +1,125 @@
-# Timeout kết nối, timeout đọc và hành vi khi API server gián đoạn
+# Connect Timeouts, Read Timeouts, and Behavior When the API Server Is Unavailable
 
-## 1. Vì sao timeout Kubernetes API cần được thiết kế riêng?
+## 1. Why Must Kubernetes API Timeouts Be Designed Separately?
 
-Ứng dụng Spring Cloud Kubernetes có thể gọi Kubernetes API để discovery, đọc ConfigMap hoặc Secret, và theo dõi thay đổi bằng watch. Đường gọi này khác với đường HTTP nghiệp vụ giữa checkout và orders. Khi kube-apiserver chậm hoặc tạm thời không truy cập được, ứng dụng cần phân biệt đúng loại timeout để chọn hành vi phù hợp.
+A Spring Cloud Kubernetes application may call the Kubernetes API for discovery, reading ConfigMaps or Secrets, and watching changes via watches. This call path differs from business HTTP traffic between `checkout` and `orders`. When `kube-apiserver` is slow or temporarily unreachable, the application must distinguish between timeout types to choose the right behavior.
 
-Ba khái niệm thường bị trộn lẫn:
+Three concepts are frequently conflated:
 
-- **Connect timeout**: thời gian tối đa để thiết lập kết nối đến endpoint API.
-- **Read timeout**: thời gian chờ dữ liệu hoặc response sau khi kết nối đã thiết lập.
-- **Request timeout hoặc deadline**: giới hạn tổng thời gian cho một thao tác từ lúc bắt đầu đến lúc hoàn tất.
+- **Connect timeout**: maximum time to establish a connection to the API endpoint.
+- **Read timeout**: time spent waiting for data or a response after the connection is established.
+- **Request timeout or deadline**: limit on total elapsed time for an operation from start to finish.
 
-Một watch còn có vòng đời khác: connection có thể giữ lâu để chờ sự kiện, bị đóng định kỳ hoặc bị ngắt khi API server, proxy và load balancer đặt giới hạn. Client phải reconnect với backoff và giữ trạng thái nhất quán.
+A watch also has a different lifecycle: the connection may stay open long-term waiting for events, close periodically, or be severed when the API server, proxy, or load balancer enforces limits. The client must reconnect with backoff and maintain consistent state.
 
-Timeout không làm API server nhanh hơn. Timeout chỉ giới hạn thời gian ứng dụng chờ và bảo vệ thread, connection pool cùng startup. Giá trị quá ngắn gây false failure; giá trị quá dài làm request treo, cạn tài nguyên và che giấu sự cố.
+Timeouts do not make the API server faster. Timeouts only bound how long the application waits and protect threads, connection pools, and startup. Values that are too short cause false failures; values that are too long leave requests hanging, exhaust resources, and mask outages.
 
-## 2. Bốn đường gọi cần tách
+## 2. Four Call Paths to Separate
 
 ~~~text
 Spring application
    |
    +--> Kubernetes API: discovery, ConfigMap, Secret, watch
    |
-   +--> API nghiệp vụ: orders, catalog, payment
+   +--> Business APIs: orders, catalog, payment
    |
    +--> DNS resolver
    |
    +--> Metrics/logging backend
 ~~~
 
-Mỗi đường có thể có endpoint, certificate, authentication, timeout và retry riêng. Không lấy timeout của API nghiệp vụ để áp dụng mù quáng cho Kubernetes API.
+Each path may have its own endpoint, certificate, authentication, timeouts, and retries. Never blindly apply business API timeouts to the Kubernetes API.
 
-Ví dụ:
+For example:
 
-| Đường gọi | Mục tiêu | Hậu quả khi timeout |
+| Call Path | Purpose | Consequence on Timeout |
 | --- | --- | --- |
-| Kubernetes API get ConfigMap | Đọc cấu hình | Dùng cache, giữ giá trị cũ hoặc fail startup |
-| Kubernetes API list Service | Khởi tạo discovery | Không có danh sách instance mới |
-| Kubernetes API watch | Nhận thay đổi | Reconnect và resync |
-| orders HTTP request | Xử lý nghiệp vụ | Trả lỗi, retry có điều kiện |
-| DNS lookup | Tìm địa chỉ | Không tạo được kết nối mới |
-| Health probe | Cho cluster biết trạng thái | Pod có thể NotReady hoặc restart tùy probe |
+| Kubernetes API `get` ConfigMap | Read configuration | Use cache, retain old values, or fail startup |
+| Kubernetes API `list` Service | Initialize discovery | No fresh instance list available |
+| Kubernetes API `watch` | Receive changes | Reconnect and resync |
+| `orders` HTTP request | Process business logic | Return error, conditional retry |
+| DNS lookup | Resolve address | Cannot open new connections |
+| Health probe | Report status to cluster | Pod may become NotReady or restart depending on probe |
 
-Một API server gián đoạn không nhất thiết làm API nghiệp vụ orders gián đoạn. Ngược lại, orders có thể hoạt động trong khi Configuration Watcher không nhận được thay đổi mới. Metric và log cần tách nhãn theo endpoint hoặc client.
+A Kubernetes API server outage does not necessarily disrupt the `orders` business API. Conversely, `orders` may continue running smoothly while Configuration Watcher misses new updates. Metrics and logs should label by endpoint or client separately.
 
-## 3. Connect timeout
+## 3. Connect Timeout
 
-### 3.1. Connect timeout là gì?
+### 3.1. What Is Connect Timeout?
 
-Connect timeout giới hạn giai đoạn client cố thiết lập kết nối đến Kubernetes API. Các nguyên nhân có thể gồm:
+Connect timeout bounds the phase where the client attempts to establish a connection to the Kubernetes API. Causes may include:
 
-- DNS endpoint API không phân giải được;
-- route hoặc NetworkPolicy chặn;
-- API server không lắng nghe;
-- proxy hoặc load balancer không phản hồi;
-- TLS handshake không hoàn tất trong thời gian cho phép;
-- connection pool không có kết nối sẵn và việc mở connection bị chậm.
+- API endpoint DNS fails to resolve;
+- routing or NetworkPolicy drops traffic;
+- API server is not listening;
+- proxy or load balancer does not respond;
+- TLS handshake does not complete within the allowed time;
+- connection pool has no idle connection and opening a new connection is slow.
 
-Khi connect timeout xảy ra, client chưa có response API. Không nên suy ra resource không tồn tại hoặc RBAC bị từ chối. Cần phân biệt lỗi mạng, lỗi TLS và lỗi HTTP status.
+When a connect timeout occurs, the client has received no API response. Do not infer that a resource does not exist or that RBAC denied access. Distinguish network errors, TLS errors, and HTTP status errors.
 
-### 3.2. Connect timeout quá ngắn
+### 3.2. Connect Timeout Too Short
 
-Nếu timeout thấp hơn độ trễ bình thường của cluster, ứng dụng có thể:
+If the timeout is below normal cluster latency, the application may:
 
-- fail startup dù API server khỏe;
-- reconnect watch quá nhanh;
-- tạo log dày;
-- tăng số lần retry;
-- làm API server chịu thêm tải;
-- đánh dấu cấu hình cũ là lỗi dù chỉ là mạng chậm.
+- fail startup even when the API server is healthy;
+- reconnect watches too aggressively;
+- generate noisy logs;
+- increase retry volume;
+- add extra load to the API server;
+- mark valid config as failed simply due to slow networking.
 
-Connect timeout nên phản ánh mạng thực tế, nhưng vẫn phải có giới hạn để thread không chờ vô hạn.
+Connect timeout should reflect realistic network latency while still remaining bounded so threads never block indefinitely.
 
-### 3.3. Connect timeout quá dài
+### 3.3. Connect Timeout Too Long
 
-Nếu endpoint bị blackhole, mỗi request có thể chiếm connection và thread trong thời gian dài. Khi discovery, config và watcher cùng chờ, connection pool có thể cạn. Request nghiệp vụ không dùng Kubernetes API cũng có thể bị ảnh hưởng nếu chúng dùng chung executor hoặc pool.
+If an endpoint blackholes packets, each request can tie up a connection and thread for a long time. When discovery, config, and watchers all wait simultaneously, the connection pool can drain. Business requests that do not even touch the Kubernetes API can suffer too if they share an executor or pool.
 
-Thiết kế cần giới hạn cả connect timeout lẫn pool acquisition timeout nếu HTTP client hỗ trợ. Không chỉ đặt một timeout ở tầng business rồi giả định mọi lớp bên dưới được bảo vệ.
+Design must bound both connect timeout and pool acquisition timeout if the HTTP client supports them. Never set a single timeout at the business layer and assume every lower layer is protected.
 
-## 4. Read timeout
+## 4. Read Timeout
 
-### 4.1. Read timeout là gì?
+### 4.1. What Is Read Timeout?
 
-Read timeout giới hạn thời gian client chờ dữ liệu sau khi kết nối đã được thiết lập. API server có thể nhận request nhưng xử lý chậm, proxy giữ connection, hoặc response bị gián đoạn giữa chừng.
+Read timeout limits how long the client waits for data after a connection is established. The API server may accept the request yet process slowly, a proxy may hold the connection, or the response may stall mid-stream.
 
-Read timeout khác connect timeout:
+Read timeout differs from connect timeout:
 
-- connect timeout xảy ra trước khi có connection;
-- read timeout xảy ra sau khi connection tồn tại;
-- lỗi HTTP 403 hoặc 404 là response hợp lệ, không phải read timeout;
-- response rỗng hoặc stream bị đóng có thể là lỗi khác tùy client.
+- connect timeout occurs before a connection exists;
+- read timeout occurs after a connection exists;
+- HTTP 403 or 404 is a valid response, not a read timeout;
+- an empty response or closed stream may surface as a different error depending on the client.
 
-Một request list ConfigMap có thể cần response nhanh. Một watch có thể cố ý chờ lâu để nhận event, nên không thể áp dụng read timeout ngắn như request get thông thường mà không hiểu cơ chế reconnect.
+A `list` ConfigMap request may need a fast response. A `watch` intentionally waits long periods for events, so you cannot apply the same short read timeout used for a normal `get` without understanding the reconnect mechanism.
 
-### 4.2. Read timeout với API thông thường
+### 4.2. Read Timeout on Normal API Calls
 
-Với get hoặc list resource, read timeout bảo vệ client khỏi API server xử lý quá lâu. Khi timeout, ứng dụng nên coi kết quả là chưa xác định:
+For `get` or `list` resources, read timeout protects the client from an unresponsive API server. On timeout, treat the result as indeterminate:
 
-- không kết luận resource đã thay đổi;
-- không ghi trạng thái mới một cách mù quáng;
-- dùng cache còn hợp lệ hoặc retry;
-- đặt giới hạn tổng thời gian;
-- phát metric để người vận hành thấy độ trễ.
+- do not conclude the resource changed or vanished;
+- do not blindly overwrite state;
+- use a valid cache or retry;
+- enforce a total duration limit;
+- emit latency metrics so operators see the slowdown.
 
-Nếu request là thao tác đọc, retry thường an toàn hơn ghi. Tuy vậy, retry vẫn cần backoff và jitter; retry liên tục có thể làm sự cố nặng hơn.
+If the request is a read operation, retrying is usually safer than for writes. Even so, retries still need backoff and jitter; tight retry loops make incidents worse.
 
-### 4.3. Read timeout với watch
+### 4.3. Read Timeout on Watches
 
-Watch không giống một request trả response ngay. Server giữ connection để gửi event. Một client có thể đặt read timeout đủ dài hoặc dùng cơ chế heartbeat, socket timeout và reconnect theo library.
+A watch is not like a request that returns an immediate response. The server holds the connection open to stream events. A client may configure a sufficiently long read timeout or use heartbeats, socket timeouts, and library-managed reconnects.
 
-Không nên:
+Avoid:
 
-- coi việc watch không có event trong vài giây là lỗi dữ liệu;
-- restart toàn bộ ứng dụng chỉ vì watch connection bị đóng;
-- retry không backoff;
-- bỏ qua resource version khi tạo watch mới.
+- treating several silent seconds on a watch with no events as a data error;
+- restarting the entire application simply because a watch connection closed;
+- retrying without backoff;
+- dropping `resourceVersion` when establishing a new watch.
 
-Khi watch bị ngắt, client thường cần list hoặc resync rồi tạo watch từ resource version phù hợp. Cách xử lý cụ thể phụ thuộc Kubernetes client library.
+When a watch disconnects, the client typically needs to re-list or resync and then start a new watch from the appropriate `resourceVersion`. Exact handling depends on the Kubernetes client library.
 
-## 5. Request deadline và timeout tầng trên
+## 5. Request Deadline and Upper-Layer Timeouts
 
-Một request có thể đi qua nhiều lớp:
+A single operation can span multiple layers:
 
 ~~~text
 Application deadline
@@ -135,156 +135,156 @@ Application deadline
                                    +-- read timeout
 ~~~
 
-Nếu mỗi lớp tự đặt timeout mà không có ngân sách tổng, tổng thời gian có thể vượt quá thời gian caller chấp nhận. Ví dụ ba lần retry, mỗi lần read 10 giây, có thể biến một thao tác tưởng là timeout 10 giây thành hơn 30 giây.
+If each layer sets its own timeout without an overall budget, total elapsed time can exceed what the caller tolerates. For instance, three retries with a 10-second read timeout each can turn what looks like a 10-second operation into more than 30 seconds.
 
-Nên định nghĩa:
+Define:
 
-- deadline của thao tác startup;
-- deadline của một lần gọi API;
-- tổng retry budget;
-- timeout connect;
-- timeout read;
-- thời gian backoff;
-- thời gian cache được phép cũ.
+- startup operation deadline;
+- single API call deadline;
+- total retry budget;
+- connect timeout;
+- read timeout;
+- backoff schedule;
+- maximum allowed cache staleness.
 
-Khi deadline tầng trên hết hạn, dừng retry dù từng attempt vẫn còn timeout riêng.
+When the upper-layer deadline expires, stop retrying even if individual attempts still have timeout budget remaining.
 
-## 6. API server gián đoạn theo từng kiểu
+## 6. Types of API Server Disruption
 
-### 6.1. DNS hoặc route API hỏng
+### 6.1. Broken API DNS or Route
 
-Client không thể tìm hoặc kết nối endpoint. Thường thấy UnknownHost, connection refused hoặc connect timeout. Kiểm tra DNS của Pod, biến endpoint, route và NetworkPolicy.
+The client cannot resolve or reach the endpoint. Typically manifests as `UnknownHost`, connection refused, or connect timeout. Check Pod DNS, endpoint variables, routes, and NetworkPolicies.
 
-### 6.2. TLS hoặc CA lỗi
+### 6.2. TLS or CA Failures
 
-Connection có thể được mở nhưng handshake thất bại. Thấy lỗi certificate, trust anchor hoặc hostname verification. Không tắt kiểm tra TLS để chữa lỗi tạm thời trong production. Kiểm tra CA bundle, endpoint và cách client được cấu hình.
+The TCP connection may open, yet the handshake fails. Errors report certificate, trust anchor, or hostname verification failures. Never disable TLS checks as a temporary fix in production. Check the CA bundle, endpoint, and client configuration.
 
-### 6.3. API server trả 401
+### 6.3. API Server Returns 401
 
-Token thiếu, hết hạn, sai audience hoặc identity không được authentication. Retry ngay với cùng token thường không sửa được. Cần refresh credential hoặc sửa cấu hình identity.
+The token is missing, expired, has the wrong audience, or the identity failed authentication. Retrying immediately with the same token usually will not help. Refresh credentials or fix identity configuration.
 
-### 6.4. API server trả 403
+### 6.4. API Server Returns 403
 
-Request đã đến API server và identity đã được nhận diện, nhưng RBAC không cho phép verb, resource hoặc namespace. Retry không thay đổi policy. Cần kiểm tra Role, ClusterRole, Binding và ServiceAccount.
+The request reached the API server and the identity was recognized, but RBAC denies the verb, resource, or namespace. Retrying does not alter policy. Inspect Roles, ClusterRoles, Bindings, and ServiceAccount.
 
-### 6.5. API server trả 429 hoặc 5xx
+### 6.5. API Server Returns 429 or 5xx
 
-Có thể API server throttling, quá tải hoặc lỗi tạm thời. Retry cần backoff, jitter và giới hạn. Đồng thời phải giảm polling, giữ watch đúng cách và tránh tạo nhiều client hoặc reconnect đồng thời.
+The API server may be throttling, overloaded, or experiencing transient errors. Retries require backoff, jitter, and caps. At the same time, curb polling, keep watches healthy, and avoid creating multiple clients or reconnecting simultaneously.
 
-### 6.6. Connection bị đóng giữa watch
+### 6.6. Connection Closed Mid-Watch
 
-Đây là sự kiện có thể xảy ra bình thường trong vòng đời watch. Client cần reconnect và resync theo library. Ứng dụng nên duy trì giá trị hoặc danh sách gần nhất trong thời gian ngắn thay vì coi mọi lần đóng connection là fatal.
+This is a normal event in a watch's lifecycle. The client must reconnect and resync per library behavior. The application should retain the most recent values or list briefly rather than treating every connection close as fatal.
 
-## 7. Hành vi startup và runtime
+## 7. Startup and Runtime Behavior
 
-### 7.1. Startup bắt buộc phải có Kubernetes API
+### 7.1. Startup Requiring the Kubernetes API
 
-Nếu ứng dụng cần ConfigMap bắt buộc để tạo bean cốt lõi, có thể chọn fail startup khi không đọc được. Ưu điểm là Pod không chạy với cấu hình không xác định. Nhược điểm là API gián đoạn làm rollout thất bại.
+If an application needs a mandatory ConfigMap to build core beans, you can choose to fail startup when it cannot be read. The advantage is avoiding running a Pod with undefined configuration. The drawback is that an API outage breaks rollouts.
 
-Cần tránh vòng lặp:
+Avoid this loop:
 
-1. Pod khởi động.
-2. API timeout.
-3. Container exit.
-4. Controller tạo Pod mới.
-5. Tất cả Pod lặp lại request cùng lúc.
+1. Pod starts.
+2. API times out.
+3. Container exits.
+4. Controller spawns a replacement Pod.
+5. All Pods hammer the API simultaneously.
 
-Giảm rủi ro bằng startup timeout có giới hạn, backoff, jitter và rollout strategy phù hợp. Readiness có thể giữ Pod ngoài traffic trong thời gian chờ nếu process vẫn an toàn để chạy.
+Mitigate risk with bounded startup timeouts, backoff, jitter, and an appropriate rollout strategy. Readiness can keep the Pod out of traffic while waiting if the process is otherwise safe to keep alive.
 
-### 7.2. Runtime discovery
+### 7.2. Runtime Discovery
 
-Nếu API server tạm thời gián đoạn sau khi discovery đã có danh sách, có thể giữ cache trong một khoảng thời gian. Nhưng cache phải có tuổi tối đa. Instance đã bị xóa hoặc NotReady không nên được dùng vô hạn.
+If the API server suffers a temporary disruption after discovery already populated a list, the cache can be retained for a bounded window. However, the cache must have a maximum age. Deleted or NotReady instances should not be served forever.
 
-Một policy cần ghi rõ:
+A policy should state explicitly:
 
 ~~~text
-API lỗi dưới 30 giây:
-  dùng danh sách discovery gần nhất, phát cảnh báo.
-API lỗi lâu hơn:
-  hạn chế request mới hoặc dùng Service fallback.
-Không có danh sách ban đầu:
-  không khởi tạo client hoặc trả lỗi rõ ràng.
+API outage under 30 seconds:
+  serve last known discovery list, emit warning.
+API outage longer:
+  shed new requests or fall back to Service DNS.
+No initial list available:
+  fail client initialization or return explicit error.
 ~~~
 
-Con số chỉ là ví dụ. Giá trị thực tế phụ thuộc tính an toàn của API và độ nhạy của dữ liệu.
+Numbers above are only examples. Actual thresholds depend on API safety requirements and data sensitivity.
 
-### 7.3. Runtime configuration
+### 7.3. Runtime Configuration
 
-Nếu ConfigMap thay đổi mà watcher mất kết nối, ứng dụng có thể giữ giá trị cũ. Đây là behavior cần thiết kế, không phải lỗi nếu giá trị cũ vẫn an toàn.
+If a ConfigMap changes while the watcher loses connectivity, the application can retain existing values. This is intended design behavior, not a bug, provided existing values remain safe.
 
-Cần xác định:
+Define:
 
-- giá trị cũ được giữ tối đa bao lâu;
-- cấu hình hết hạn có làm readiness fail không;
-- cấu hình mới sai có bị từ chối không;
-- API trở lại thì có resync không;
-- metric nào cho biết config đang cũ.
+- maximum duration old values may be kept;
+- whether expired config fails readiness;
+- whether invalid incoming config is rejected;
+- whether resync occurs when the API returns;
+- which metrics indicate stale config.
 
-Không dùng liveness để báo mọi lỗi cấu hình. Restart chỉ phù hợp khi process không thể tự phục hồi hoặc policy yêu cầu khởi động lại.
+Never use liveness probes to signal every config error. Restarting is only appropriate when the process cannot recover on its own or policy mandates a restart.
 
-## 8. Retry, backoff và jitter
+## 8. Retries, Backoff, and Jitter
 
-Retry không phải câu trả lời cho mọi timeout. Trước khi retry, phân loại lỗi:
+Retrying is not the answer to every timeout. Before retrying, classify the error:
 
-| Lỗi | Retry tự động? | Ghi chú |
+| Error | Auto-Retry? | Notes |
 | --- | --- | --- |
-| Connect timeout tạm thời | Có thể | Backoff, jitter và giới hạn |
-| Read timeout khi list/get | Có thể | Kiểm tra request đọc và deadline |
-| Watch bị đóng | Có | Reconnect và resync |
-| 401 | Không lặp mù | Refresh identity hoặc sửa token |
-| 403 | Không | Sửa RBAC, retry không đổi policy |
-| 404 resource không tồn tại | Thường không | Xác minh tên, namespace và lifecycle |
-| 429 | Có kiểm soát | Tôn trọng throttling và backoff |
-| 5xx | Có thể | Giới hạn tải và quan sát API server |
-| TLS certificate lỗi | Không lặp mù | Sửa CA hoặc endpoint |
+| Temporary connect timeout | Possible | Backoff, jitter, and limit |
+| Read timeout on list/get | Possible | Verify read-only request and deadline |
+| Watch closed | Yes | Reconnect and resync |
+| 401 | No blind loops | Refresh identity or fix token |
+| 403 | No | Fix RBAC; retries do not change policy |
+| 404 resource missing | Usually no | Verify name, namespace, and lifecycle |
+| 429 | Controlled | Respect throttling and backoff |
+| 5xx | Possible | Cap load and monitor API server |
+| TLS certificate error | No blind loops | Fix CA or endpoint |
 
-Backoff tăng dần giúp client không dồn request vào API server đang lỗi. Jitter tránh việc nhiều Pod cùng retry tại một thời điểm sau rollout hoặc outage.
+Exponential backoff stops clients from hammering a struggling API server. Jitter prevents all Pods from retrying in lockstep after a rollout or outage.
 
-Không tạo một vòng retry bên trong client, một vòng ở integration và một vòng ở business service mà không tính tổng ngân sách. Nhiều lớp retry có thể nhân số request.
+Do not stack one retry loop inside the client, another in the integration, and a third in the business service without calculating the combined budget. Layered retries multiply request counts.
 
-## 9. Watch và reconnect
+## 9. Watches and Reconnection
 
-Một watcher thường có chuỗi:
+A watcher typically follows this sequence:
 
 ~~~text
-List trạng thái ban đầu
+List initial state
         |
         v
-Tạo watch từ resource version
+Open watch from resourceVersion
         |
         v
-Nhận event hoặc bị đóng connection
+Receive events or connection close
         |
-        +--> event hợp lệ: cập nhật cache
+        +--> valid event: update cache
         |
-        +--> đóng bình thường: reconnect
+        +--> clean close: reconnect
         |
-        +--> resource version không còn hợp lệ: resync list
+        +--> stale resourceVersion: resync list
 ~~~
 
-Khi resync, cần xử lý khoảng thời gian giữa list và watch theo behavior của client library. Không tự viết watcher đơn giản bằng một vòng GET liên tục nếu thư viện đã có watch và backoff.
+During resync, handle the gap between `list` and `watch` per client library semantics. Do not write a naive watcher by polling `GET` in a tight loop when the library already provides watch and backoff.
 
-Watcher cần có:
+Watchers need:
 
-- metric số lần reconnect;
-- thời gian từ event đến lúc ứng dụng áp dụng;
-- trạng thái cache hiện tại;
-- tuổi của dữ liệu cuối;
-- log không chứa Secret;
-- giới hạn số client và connection.
+- a metric tracking reconnect counts;
+- latency from event receipt to application adoption;
+- current cache status;
+- age of the latest data;
+- logs free of Secrets;
+- limits on client and connection counts.
 
-Nếu chỉ cần cấu hình lúc startup, không cần mở watch liên tục. Rollout có thể là cách giảm trạng thái và đơn giản hóa failure mode.
+If configuration is only needed at startup, avoid maintaining a continuous watch. Rollouts can reduce statefulness and simplify failure modes.
 
-## 10. Thiết kế timeout trong Spring integration
+## 10. Timeout Design in Spring Integration
 
-Tên property phụ thuộc starter, HTTP client và version dependency. Vì vậy, không nên chép một key cấu hình không kiểm chứng rồi coi là áp dụng. Hãy xác định client nào thực sự gửi request đến Kubernetes API:
+Property names depend on the starter, HTTP client, and dependency version. Never copy an unverified configuration key assuming it takes effect. Identify which client actually sends requests to the Kubernetes API:
 
 - Java Kubernetes client;
 - Spring Cloud Kubernetes integration;
-- WebClient hoặc RestClient tùy chỉnh;
-- HTTP client được framework bọc phía dưới.
+- custom `WebClient` or `RestClient`;
+- underlying wrapped HTTP client.
 
-Sau đó cấu hình timeout ở đúng lớp. Một mô hình cấu hình khái niệm:
+Then configure timeouts at the right layer. Conceptual configuration model:
 
 ~~~yaml
 kubernetes:
@@ -298,126 +298,126 @@ kubernetes:
       max-backoff: 5s
 ~~~
 
-Các key trên chỉ minh họa cấu trúc, không phải tên property bảo đảm cho mọi starter. Trong dự án thật, đọc tài liệu của dependency đang dùng và kiểm tra log client đã nhận cấu hình.
+The keys above illustrate structure only, not guaranteed property names across every starter. In real projects, consult the exact dependency documentation and verify via logs that the client picked up the settings.
 
-Nếu Spring application dùng RestClient để gọi API nghiệp vụ, timeout đó không tự điều khiển Kubernetes API client bên trong Spring Cloud Kubernetes. Có thể cần cấu hình hai client riêng.
+If a Spring application uses `RestClient` for business APIs, that timeout does not automatically govern the Kubernetes API client inside Spring Cloud Kubernetes. Both clients may need independent configuration.
 
-## 11. Pool, thread và request đồng thời
+## 11. Pools, Threads, and Concurrent Requests
 
-Timeout chỉ hiệu quả khi client còn tài nguyên để tạo request. Cần quan sát:
+Timeouts only work if the client still has resources to initiate requests. Monitor:
 
-- số connection đang dùng;
-- số request chờ connection pool;
-- số thread chờ response;
-- số watcher connection;
-- thời gian DNS và TLS;
-- số retry đang chạy.
+- active connections in use;
+- requests queued waiting on the connection pool;
+- threads blocked waiting for responses;
+- active watcher connections;
+- DNS and TLS timings;
+- in-flight retries.
 
-Nếu API server gián đoạn, mọi Pod cùng reconnect có thể tạo thundering herd. Giới hạn số connection, dùng singleton client, backoff và jitter. Không tạo client Kubernetes mới cho mỗi request discovery hoặc config.
+During an API server outage, all Pods reconnecting together can trigger a thundering herd. Limit connection counts, share a singleton client, and apply backoff and jitter. Never instantiate a new Kubernetes client per discovery or config request.
 
-Một watcher nên dùng connection dài hạn có kiểm soát, còn get/list nên dùng client pool phù hợp. Tách executor của watcher khỏi executor xử lý HTTP nghiệp vụ nếu failure của API server không được phép chặn traffic chính.
+A watcher should use a controlled long-lived connection, while `get`/`list` calls should use an appropriate client pool. Isolate the watcher executor from the business HTTP executor if API server failures must not block primary traffic.
 
-## 12. Readiness, liveness và API timeout
+## 12. Readiness, Liveness, and API Timeouts
 
-Có thể dùng readiness để báo ứng dụng chưa có cấu hình bắt buộc hoặc discovery chưa sẵn sàng, nhưng cần thận trọng:
+Readiness can signal that mandatory configuration is missing or discovery is not yet ready, but use caution:
 
-- readiness fail làm Pod rời endpoint;
-- liveness fail có thể restart container;
-- startup fail có thể làm container restart;
-- timeout API ngắn không nhất thiết là process hỏng.
+- failing readiness removes the Pod from Service endpoints;
+- failing liveness can restart the container;
+- failing startup probes can restart the container;
+- a brief API timeout does not necessarily mean the process is broken.
 
-Nếu kube-apiserver tạm thời lỗi nhưng checkout vẫn có thể phục vụ từ cache an toàn, không nên làm liveness fail. Nếu ứng dụng không thể xử lý request nào khi thiếu config, readiness có thể phù hợp hơn. Nếu cấu hình bắt buộc chỉ được đọc lúc startup, fail startup có thể là policy rõ ràng.
+If `kube-apiserver` is temporarily degraded while `checkout` can safely serve from cache, do not fail liveness. If the application cannot serve any requests without config, readiness may be more appropriate. If mandatory config is only read at startup, failing startup may be a clear policy.
 
-Health endpoint nên phân biệt “API Kubernetes đang chậm” với “process deadlock”. Không gộp mọi dependency vào liveness.
+Health endpoints should distinguish "Kubernetes API is slow" from "process deadlocked." Never bundle every external dependency into liveness.
 
-## 13. Quan sát và chẩn đoán
+## 13. Observability and Diagnostics
 
-Metric nên tách ít nhất:
+Metrics should separate at least:
 
-- request count đến Kubernetes API;
+- request count to the Kubernetes API;
 - connect latency;
 - TLS latency;
 - time to first byte;
 - read timeout count;
-- 401, 403, 404, 429 và 5xx;
+- `401`, `403`, `404`, `429`, and `5xx` counts;
 - watch reconnect count;
 - cache age;
 - retry count;
-- số request đang chờ pool.
+- requests waiting on the pool.
 
-Log nên có:
+Logs should capture:
 
-- operation: get, list hoặc watch;
-- resource và namespace, không ghi token;
-- attempt và tổng deadline;
-- loại lỗi;
-- cache fallback;
-- resource version nếu không chứa dữ liệu nhạy cảm;
-- thời điểm reconnect.
+- operation: `get`, `list`, or `watch`;
+- resource and namespace, without tokens;
+- attempt count and total deadline;
+- error category;
+- cache fallback activation;
+- `resourceVersion` if non-sensitive;
+- reconnect timestamps.
 
-Bảng chẩn đoán:
+Diagnostic table:
 
-| Triệu chứng | Kiểm tra đầu tiên |
+| Symptom | First Check |
 | --- | --- |
-| Startup timeout | Endpoint, CA, ServiceAccount, API availability và deadline |
-| 403 ngay lập tức | Role, Binding, resource, verb và namespace |
-| Watch ngắt liên tục | Proxy, API load, timeout, resource version và reconnect |
-| Retry tăng mạnh | Backoff, jitter, nhiều client hoặc thundering herd |
-| Cache quá cũ | Watcher state, resync và policy hết hạn |
-| HTTP nghiệp vụ chậm theo API | Dùng chung pool hoặc executor, integration chặn thread |
-| Pod bị restart khi API tạm lỗi | Liveness/readiness mapping và failure policy |
+| Startup timeout | Endpoint, CA, ServiceAccount, API availability, and deadline |
+| Immediate 403 | Role, Binding, resource, verb, and namespace |
+| Repeated watch drops | Proxy, API load, timeouts, `resourceVersion`, and reconnect |
+| Surging retries | Backoff, jitter, duplicate clients, or thundering herd |
+| Excessively stale cache | Watcher state, resync, and expiration policy |
+| Business HTTP slows down alongside API | Shared pool or executor, integration blocking threads |
+| Pod restarts during brief API blip | Liveness/readiness mapping and failure policy |
 
-Không dùng tăng timeout làm bước đầu tiên cho 403 hoặc sai CA. Không cấp ClusterRole để chữa connect timeout. Không restart ứng dụng chỉ để chữa một watch connection đã có cơ chế reconnect.
+Never reach for higher timeouts as a first step for `403` or wrong CA errors. Never grant a ClusterRole to cure a connect timeout. Never restart an application just to fix a watch connection that already has reconnect logic.
 
-## 14. Ví dụ policy cho các chế độ
+## 14. Example Policies by Mode
 
-### Config bắt buộc lúc startup
+### Mandatory Startup Config
 
-- connect timeout ngắn nhưng đủ;
-- tổng startup deadline hữu hạn;
-- retry có backoff;
-- fail startup nếu không có config hợp lệ;
-- log nguyên nhân không lộ Secret;
-- rollout không tạo quá nhiều Pod đồng thời.
+- short yet sufficient connect timeout;
+- finite overall startup deadline;
+- retries with backoff;
+- fail startup if valid config is unavailable;
+- log root cause without leaking Secrets;
+- limit concurrent Pod rollouts.
 
-### Discovery tùy chọn lúc runtime
+### Optional Runtime Discovery
 
-- khởi tạo bằng danh sách Service hoặc fallback DNS;
-- cache có tuổi tối đa;
-- watcher reconnect;
-- không dùng instance quá cũ vô hạn;
-- readiness phản ánh mức độ phục vụ thật, không phản ánh mọi warning API.
+- initialize from Service list or DNS fallback;
+- cache with maximum age limit;
+- reconnecting watcher;
+- never serve overly stale instances indefinitely;
+- readiness reflects actual serving capability rather than every API warning.
 
-### Watcher cấu hình runtime
+### Runtime Configuration Watcher
 
-- giá trị cũ được giữ khi API tạm lỗi;
-- giá trị mới được validate trước khi áp dụng;
-- metric cache age;
-- resync sau reconnect;
-- rollback hoặc giữ giá trị cũ khi validation thất bại.
+- retain existing values during brief API disruptions;
+- validate incoming values before applying;
+- emit cache age metrics;
+- resync after reconnect;
+- roll back or preserve old values if validation fails.
 
-## 15. Checklist triển khai
+## 15. Implementation Checklist
 
-- Xác định request nào gọi Kubernetes API.
-- Tách connect timeout, read timeout và tổng deadline.
-- Đặt retry budget thay vì retry vô hạn.
-- Dùng backoff và jitter.
-- Tách watch connection khỏi request get/list.
-- Dùng một client được quản lý thay vì tạo client mỗi request.
-- Xác định fallback khi API server gián đoạn.
-- Quyết định cache tối đa bao lâu.
-- Không dùng liveness để restart vì mọi lỗi dependency.
-- Tách metric Kubernetes API khỏi metric API nghiệp vụ.
-- Kiểm tra 401 và 403 bằng identity/RBAC, không bằng retry.
-- Không ghi token hoặc Secret vào log.
-- Kiểm tra behavior khi rollout nhiều Pod cùng lúc.
+- Identify which requests call the Kubernetes API.
+- Separate connect timeout, read timeout, and overall deadline.
+- Set a retry budget instead of infinite retries.
+- Apply backoff and jitter.
+- Separate watch connections from `get`/`list` requests.
+- Use a single managed client instead of creating one per request.
+- Define fallback behavior during API server outages.
+- Decide the maximum allowed cache age.
+- Do not wire liveness restarts to every dependency error.
+- Separate Kubernetes API metrics from business API metrics.
+- Diagnose `401` and `403` via identity/RBAC, not retries.
+- Never log tokens or Secrets.
+- Test behavior when many Pods roll out simultaneously.
 
-Các giá trị timeout cần được đo và điều chỉnh theo cluster thật. Không chạy thử bằng cách tắt API server trong production; dùng môi trường kiểm thử hoặc mô phỏng lỗi theo quy trình an toàn.
+Timeout values should be measured and tuned against a real cluster. Never test by shutting down the production API server; use a test environment or safe failure injection procedures.
 
-## 16. Kết luận
+## 16. Conclusion
 
-Connect timeout giới hạn thời gian mở kết nối đến Kubernetes API. Read timeout giới hạn thời gian chờ dữ liệu sau khi kết nối đã có. Request deadline giới hạn toàn bộ thao tác và retry budget. Watch cần cơ chế reconnect, resync, backoff và theo dõi tuổi cache riêng.
+Connect timeout bounds establishing a connection to the Kubernetes API. Read timeout bounds waiting for data once connected. Request deadlines bound the entire operation and retry budget. Watches need dedicated reconnect, resync, backoff, and cache-age tracking.
 
-Khi API server gián đoạn, ứng dụng Spring Cloud Kubernetes cần behavior rõ: fail startup nếu cấu hình bắt buộc, dùng cache trong thời gian giới hạn cho discovery, giữ cấu hình cũ khi watcher mất kết nối hoặc tạm ngừng traffic khi không thể phục vụ an toàn. Không dùng một timeout hoặc một chiến lược retry cho mọi đường gọi.
+When the API server is unavailable, a Spring Cloud Kubernetes application needs explicit behavior: fail startup when config is mandatory, serve bounded cached discovery lists, retain existing config when a watcher disconnects, or shed traffic when safe serving is impossible. Never apply one timeout or one retry strategy to every call path.
 
-Thiết kế timeout cùng RBAC, ServiceAccount, readiness và observability giúp ứng dụng chịu được gián đoạn ngắn mà không tạo retry storm, restart loop hoặc dùng dữ liệu stale vô hạn.
+Designing timeouts alongside RBAC, ServiceAccount, readiness, and observability allows applications to survive brief outages without triggering retry storms, restart loops, or serving stale data forever.

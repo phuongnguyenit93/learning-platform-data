@@ -1,32 +1,32 @@
-# Không trộn entity đã tải từ các database hoặc tenant khác nhau
+# Do Not Mix Entities Loaded from Different Databases or Tenants
 
-Spring Data Neo4j (SDN) có thể làm việc với nhiều database trên cùng Neo4j DBMS và hỗ trợ chọn database theo tenant. Nhưng một object Java không tự mang theo database mà nó được đọc từ đó. `@Id` chỉ định danh entity trong phạm vi graph mà SDN đang truy cập; cùng một giá trị ID có thể tồn tại ở nhiều database hoặc nhiều tenant.
+Spring Data Neo4j (SDN) can work with multiple databases on the same Neo4j DBMS and supports selecting a database per tenant. However, a Java object does not carry the identity of the database it was read from. `@Id` only identifies an entity within the scope of the graph SDN is currently accessing; the same ID value can exist in multiple databases or across multiple tenants.
 
-Vì vậy, entity đã tải từ tenant A không được dùng như entity của tenant B. Khi ngữ cảnh tenant thay đổi giữa hai lần gọi repository, SDN có thể gửi thao tác tiếp theo tới database khác. Nếu tiếp tục lưu object cũ, ứng dụng có thể tạo node sai nơi, cập nhật nhầm node trùng ID hoặc tạo quan hệ tới dữ liệu không thuộc tenant dự kiến.
+Therefore, an entity loaded from tenant A must not be used as an entity of tenant B. When the tenant context changes between two repository calls, SDN may route the subsequent operation to a different database. If you continue saving the old object, the application might create a node in the wrong place, update the wrong node that happens to share the same ID, or create relationships to data outside the intended tenant.
 
-Bài học này giải thích ranh giới giữa database và tenant, cách SDN chọn database, vì sao transaction phải giữ nguyên tenant context, cách thiết kế tham chiếu entity và cache an toàn, cùng các biện pháp kiểm thử để phát hiện việc trộn dữ liệu.
+This lesson explains the boundary between databases and tenants, how SDN selects databases, why transactions must preserve the tenant context, how to design safe entity references and caches, and how to write tests that detect cross-database data mixing.
 
-## Database, graph và tenant là những phạm vi khác nhau
+## Databases, Graphs, and Tenants Are Distinct Scopes
 
-Một Neo4j DBMS có thể quản lý nhiều database. Mỗi standard database là một miền dữ liệu và transaction riêng. Trong ứng dụng, cần phân biệt:
+A Neo4j DBMS can manage multiple databases. Each standard database is an independent data and transaction domain. In an application, distinguish between:
 
-- **DBMS:** máy Neo4j hoặc cụm máy chủ quản lý các database.
-- **Database:** miền graph được chọn cho session hoặc transaction.
-- **Tenant:** khách hàng, tổ chức hoặc không gian dữ liệu mà ứng dụng đang phục vụ.
-- **Entity:** object Java ánh xạ tới node hoặc graph được đọc từ một database trong một ngữ cảnh cụ thể.
+- **DBMS:** the Neo4j server or cluster managing the databases.
+- **Database:** the graph domain selected for a session or transaction.
+- **Tenant:** the customer, organization, or data space the application is serving.
+- **Entity:** a Java object mapped to a node or graph read from a database within a specific context.
 
-Có hai cách phổ biến để phân vùng tenant:
+There are two common ways to partition tenants:
 
-| Chiến lược | Cách tổ chức | Ranh giới dữ liệu |
+| Strategy | Organization | Data Boundary |
 |---|---|---|
-| Database-per-tenant | Mỗi tenant dùng một database riêng | Database name xác định tenant |
-| Shared database | Nhiều tenant cùng dùng một database | Property như `tenantId` phân biệt dữ liệu |
+| Database-per-tenant | Each tenant uses a dedicated database | Database name identifies the tenant |
+| Shared database | Multiple tenants share one database | A property such as `tenantId` distinguishes data |
 
-Trong mô hình database-per-tenant, hai database có thể cùng chứa `Person` với `employeeCode = "E-01"`. Hai node đó là hai entity khác nhau dù ID có cùng giá trị.
+In the database-per-tenant model, two databases can both contain a `Person` with `employeeCode = "E-01"`. Those two nodes are two distinct entities even though their IDs have the same value.
 
-Trong mô hình shared database, các node nằm chung một graph. Mọi truy vấn cần giới hạn theo `tenantId`; chỉ chọn database không thể thay thế điều kiện tenant trong query.
+In the shared database model, nodes live in one shared graph. Every query must restrict by `tenantId`; selecting the database alone cannot replace tenant predicates in queries.
 
-Sơ đồ hai chiến lược:
+Diagram of the two strategies:
 
 ~~~text
 Database-per-tenant
@@ -53,11 +53,11 @@ Neo4j DBMS
         +-- Department {tenantId: "zen", code: "D-01"}
 ~~~
 
-Không được coi hai object có cùng `@Id` là cùng một entity nếu chúng đến từ hai database khác nhau. Khi cần truyền một tham chiếu giữa các tầng hoặc qua message queue, phải mang theo cả phạm vi dữ liệu và ID.
+Never treat two objects with the same `@Id` as the same entity if they come from two different databases. When passing a reference between layers or across a message queue, carry both the data scope and the ID.
 
-## Vì sao entity đã tải không tự nhận biết database nguồn?
+## Why Loaded Entities Do Not Know Their Source Database
 
-Giả sử hai database có dữ liệu:
+Suppose two databases contain data:
 
 ~~~text
 tenant_acme:
@@ -67,7 +67,7 @@ tenant_zen:
   Person { employeeCode: "E-01", fullName: "Minh Tran" }
 ~~~
 
-Cả hai node đều có thể được ánh xạ thành cùng kiểu Java:
+Both nodes can be mapped to the same Java type:
 
 ~~~java
 import org.springframework.data.neo4j.core.schema.Id;
@@ -98,35 +98,35 @@ public class Person {
 }
 ~~~
 
-Object `Person` chỉ chứa `employeeCode` và `fullName`. Nó không tự giữ `tenant_acme` hay `tenant_zen` như một phần của identity. Nếu object được tải khi tenant hiện tại là `acme`, sau đó ngữ cảnh đổi sang `zen`, một lời gọi repository mới có thể dùng database `tenant_zen`.
+The `Person` object holds only `employeeCode` and `fullName`. It does not hold `tenant_acme` or `tenant_zen` as part of its identity. If the object is loaded while the current tenant is `acme`, and the context later switches to `zen`, a new repository call can target the `tenant_zen` database.
 
-Ví dụ luồng nguy hiểm:
+Example of a dangerous flow:
 
 ~~~text
 1. Tenant context = acme
 2. people.findById("E-01")
-   -> đọc Lan từ tenant_acme
+   -> reads Lan from tenant_acme
 
-3. Tenant context đổi thành zen
+3. Tenant context changes to zen
 
 4. people.save(personAcme)
-   -> database selection được lấy lại cho transaction mới
-   -> thao tác có thể chạy trên tenant_zen
+   -> database selection is re-evaluated for the new transaction
+   -> operation may run against tenant_zen
 ~~~
 
-Khi đó object được tạo từ graph A nhưng lại được dùng trong graph B. Nếu B đã có node cùng ID, thao tác ghi có thể tác động tới node của B theo mapping và trạng thái object; nếu chưa có, nó có thể tạo node không đúng nghiệp vụ. Nếu object còn chứa relationship, việc ghi có thể tạo liên kết với node cùng ID trong database B thay vì node mà object ban đầu tham chiếu ở database A.
+In that case, an object originating from graph A is used against graph B. If B already has a node with the same ID, the write operation can mutate B's node based on the object's mapping and state; if it does not exist yet, it can create an invalid node. If the object also holds relationships, saving may create links to a node with the same ID in database B instead of the node the object originally referenced in database A.
 
-Tài liệu SDN cảnh báo rằng database name được yêu cầu cho mỗi transaction mới. Khi đổi database giữa các lời gọi, ứng dụng có thể nhận thiếu hoặc thừa entity, hoặc lưu entity vào database sai. Do đó, database/tenant context phải ổn định trong toàn bộ use case.
+The SDN documentation warns that the database name is requested for each new transaction. Switching databases between calls can cause the application to retrieve fewer or more entities than expected, or save entities into the wrong database. Consequently, the database/tenant context must remain stable throughout the entire use case.
 
-## Chọn database tĩnh và động trong SDN
+## Static and Dynamic Database Selection in SDN
 
-SDN hỗ trợ chọn database tĩnh hoặc động thông qua `DatabaseSelectionProvider`. Provider được hỏi trước khi repository hoặc template tương tác với Neo4j.
+SDN supports static or dynamic database selection via `DatabaseSelectionProvider`. The provider is consulted before repositories or templates interact with Neo4j.
 
-### Chọn một database cố định
+### Selecting a fixed database
 
-Nếu ứng dụng luôn dùng một database, có thể tạo provider tĩnh:
+If the application always uses one database, you can create a static provider:
 
-~~~java
+```java
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.data.neo4j.core.DatabaseSelectionProvider;
@@ -140,15 +140,15 @@ public class Neo4jDatabaseConfig {
             .createStaticDatabaseSelectionProvider("application");
     }
 }
-~~~
+```
 
-Tất cả repository và `Neo4jTemplate` dùng provider này sẽ làm việc với database `application`. Trong Spring Boot, SDN cũng có cấu hình database tĩnh; tên property và cách bind cần được đối chiếu theo phiên bản Spring Boot/SDN đang dùng.
+All repositories and `Neo4jTemplate` using this provider will operate against the `application` database. In Spring Boot, SDN also offers static database configuration; verify the property name and binding behavior against the Spring Boot/SDN version in use.
 
-SDN không tự tạo database. Database và quyền truy cập phải được provision trước bằng công cụ quản trị hoặc migration phù hợp.
+SDN does not auto-create databases. Databases and access permissions must be provisioned beforehand using administration tools or appropriate migrations.
 
-### Chọn database theo tenant đã xác thực
+### Selecting a database by authenticated tenant
 
-Với database-per-tenant, provider có thể tra database từ tenant context do ứng dụng quản lý:
+With database-per-tenant, the provider can look up the database from an application-managed tenant context:
 
 ~~~java
 import java.util.Optional;
@@ -181,13 +181,13 @@ public class TenantNeo4jConfig {
 }
 ~~~
 
-`TenantDatabaseResolver` là thành phần của ứng dụng. Nó phải lấy tenant từ danh tính đã xác thực và ánh xạ tenant sang database name trong registry được kiểm soát. Không lấy trực tiếp database name từ request body, query string hoặc header do client tự đặt rồi dùng làm tên database.
+`TenantDatabaseResolver` is an application component. It must obtain the tenant from an authenticated identity and map the tenant to a database name inside a controlled registry. Never take a database name directly from a request body, query string, or client-controlled header and use it as the database name.
 
-Nếu tenant bắt buộc phải có, hãy fail closed khi không tìm được tenant. Trả về `DatabaseSelection.undecided()` trong tình huống thiếu tenant có thể khiến truy vấn chạy vào database mặc định và làm rò rỉ dữ liệu.
+If a tenant is mandatory, fail closed when no tenant can be found. Returning `DatabaseSelection.undecided()` when a tenant is missing can cause queries to run against the default database and leak data.
 
-### Database scope của Neo4j Driver Session
+### Database scope of a Neo4j Driver Session
 
-Một Driver có thể dùng chung cho nhiều database trên cùng DBMS, nhưng mỗi Session được gắn với một database cụ thể. Khi dùng Java Driver trực tiếp, hãy chọn database ngay lúc tạo session:
+One Driver can be shared across multiple databases on the same DBMS, but each Session is bound to a specific database. When using the Java Driver directly, select the database when creating the session:
 
 ~~~java
 import org.neo4j.driver.Driver;
@@ -208,13 +208,13 @@ try (Session session = driver.session(
 }
 ~~~
 
-Session và transaction của ví dụ này hoạt động trong `tenant_acme`. Tạo session riêng cho từng database/work unit và đóng sau khi dùng. Nếu bỏ qua database, Driver dùng database mặc định của server; điều này có thể làm một query chạy vào nơi không mong muốn. Với SDN, `DatabaseSelectionProvider` thực hiện việc chọn database cho repository/template thay cho việc tự tạo session thủ công.
+The session and transaction in this example operate within `tenant_acme`. Create a separate session per database/unit of work and close it after use. If the database is omitted, the Driver uses the server's default database, which can cause a query to run in an unintended place. With SDN, `DatabaseSelectionProvider` handles database selection for repositories/templates instead of opening sessions manually.
 
-### Dùng cùng provider cho client và transaction manager
+### Using the same provider for client and transaction manager
 
-Khi tự cấu hình hạ tầng SDN, `Neo4jClient` và `Neo4jTransactionManager` phải dùng cùng một `DatabaseSelectionProvider` instance. SDN kiểm tra database được chọn trong lời gọi client có khớp database của managed transaction hay không.
+When configuring SDN infrastructure manually, `Neo4jClient` and `Neo4jTransactionManager` must share the same `DatabaseSelectionProvider` instance. SDN verifies whether the database selected in a client call matches the database of the managed transaction.
 
-Ví dụ cấu hình client:
+Example client configuration:
 
 ~~~java
 import org.neo4j.driver.Driver;
@@ -233,7 +233,7 @@ Neo4jClient neo4jClient(
 }
 ~~~
 
-Nếu ứng dụng cần tự khai báo transaction manager, dùng cùng provider:
+If the application needs to declare the transaction manager manually, use the same provider:
 
 ~~~java
 import org.neo4j.driver.Driver;
@@ -251,11 +251,11 @@ PlatformTransactionManager transactionManager(
 }
 ~~~
 
-Đây là ví dụ cho cấu hình hạ tầng tự quản lý. Nếu Spring Boot đã auto-configure repository, client và transaction manager, hãy cung cấp provider bean theo hướng dẫn của phiên bản đó và để auto-configuration sử dụng nó; không tạo thêm một manager/client riêng không đồng bộ với hạ tầng đang chạy.
+This example is for manually managed infrastructure. If Spring Boot already auto-configures repositories, clients, and the transaction manager, provide the provider bean according to that version's conventions and let auto-configuration use it; do not create an extra manager/client that is out of sync with the running infrastructure.
 
-## Giữ nguyên tenant context trong một transaction
+## Keeping the Tenant Context Unchanged Within a Transaction
 
-Một transaction nghiệp vụ nên làm việc với một database/tenant duy nhất. Hãy đọc, kiểm tra và lưu entity trong cùng ranh giới transaction:
+A business transaction should operate on a single database/tenant. Read, validate, and save entities within the same transaction boundary:
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -291,15 +291,15 @@ public class PersonService {
 }
 ~~~
 
-Ví dụ minh họa việc cố định và kiểm tra tenant context trong use case. Trong database-per-tenant, repository đã được định tuyến tới database của tenant. Nếu ứng dụng dùng shared database, repository query vẫn cần điều kiện `tenantId`; không thể chỉ dựa vào `DatabaseSelectionProvider`.
+This example illustrates pinning and verifying the tenant context during a use case. In database-per-tenant, the repository is already routed to the tenant's database. If the application uses a shared database, repository queries still need the `tenantId` condition; you cannot rely solely on `DatabaseSelectionProvider`.
 
-Không đổi tenant context ở giữa một transaction. Cũng không mở transaction cho tenant A rồi gọi một client có provider trả về tenant B. SDN có thể phát hiện việc database selection không khớp trong managed transaction và báo lỗi; hãy coi đây là lỗi ranh giới dữ liệu cần sửa, không phải lỗi để bỏ qua.
+Never change the tenant context in the middle of a transaction. Nor should you open a transaction for tenant A and then call a client whose provider returns tenant B. SDN can detect database selection mismatches inside a managed transaction and raise an error; treat this as a data-boundary bug to fix, not an error to suppress.
 
-Tránh giữ entity đã tải qua ranh giới request hoặc đưa entity vào cache dùng chung rồi dùng lại dưới tenant context khác. Nếu cần xử lý sau, hãy truyền một tham chiếu rõ ràng và tải lại entity trong ngữ cảnh tenant đích.
+Avoid holding loaded entities across request boundaries or putting entities into a shared cache and reusing them under a different tenant context. If deferred processing is needed, pass an explicit reference and reload the entity within the target tenant context.
 
-## Truyền tham chiếu thay vì truyền entity qua tenant boundary
+## Passing References Instead of Entities Across Tenant Boundaries
 
-Một entity không phải là một định danh toàn cục. Khi cần gửi công việc qua message queue, lưu reference trong cache hoặc gọi một service khác, hãy tạo value object có chứa scope:
+An entity is not a global identifier. When sending work through a message queue, storing a reference in a cache, or calling another service, create a value object that includes the scope:
 
 ~~~java
 public record PersonReference(
@@ -309,9 +309,9 @@ public record PersonReference(
 }
 ~~~
 
-Trong nhiều hệ thống, chỉ cần `tenantId` là đủ vì ứng dụng có registry để ánh xạ tenant sang database. Nếu một tác vụ nội bộ thực sự cần mang database name, giá trị đó phải do resolver đáng tin cậy tạo ra; không chấp nhận tên database do client bên ngoài tự cung cấp.
+In many systems, `tenantId` alone is enough because the application has a registry mapping tenants to databases. If an internal task genuinely needs to carry a database name, that value must be produced by a trusted resolver; never accept a database name supplied directly by an external client.
 
-Consumer nhận reference sẽ xác thực tenant, thiết lập context phù hợp rồi tải entity lại. Pseudocode:
+The consumer receiving the reference authenticates/authorizes the tenant, establishes the appropriate context, and reloads the entity. Pseudocode:
 
 ~~~java
 public Person loadForProcessing(PersonReference reference) {
@@ -327,23 +327,23 @@ public Person loadForProcessing(PersonReference reference) {
 }
 ~~~
 
-`tenantContext.callAs` là API minh họa của ứng dụng; implementation phải giữ context xuyên suốt lời gọi repository và transaction. Với reactive pipeline, context cần tồn tại tới khi publisher hoàn tất hoặc bị hủy.
+`tenantContext.callAs` is an illustrative application API; the implementation must keep the context active throughout repository calls and transactions. With reactive pipelines, the context must remain active until the publisher completes or is cancelled.
 
-Không dùng cách này:
+Avoid doing this:
 
 ~~~java
-// Không an toàn: object không chứa database provenance.
+// Unsafe: the object carries no database provenance.
 Person person = event.getPerson();
 people.save(person);
 ~~~
 
-Dùng reference giúp service đích tải đúng entity từ đúng database và áp dụng authorization tại nơi dữ liệu được truy cập.
+Using a reference ensures the target service loads the right entity from the right database and enforces authorization where the data is accessed.
 
-## Relationship không thể nối node thuộc hai database khác nhau
+## Relationships Cannot Connect Nodes in Two Different Databases
 
-Một relationship Neo4j luôn nối hai node trong cùng graph. Không thể tạo relationship `WORKS_IN` từ `Person` trong database `tenant_acme` tới `Department` trong database `tenant_zen`.
+A Neo4j relationship always connects two nodes within the same graph. You cannot create a `WORKS_IN` relationship from a `Person` in database `tenant_acme` to a `Department` in database `tenant_zen`.
 
-Ví dụ mô hình trong một database:
+Example model within one database:
 
 ~~~text
 tenant_acme
@@ -351,9 +351,9 @@ tenant_acme
 (Person E-01) -[:WORKS_IN]-> (Department D-01)
 ~~~
 
-Nếu `Person` và `Department` được tải từ hai database khác nhau, property `@Relationship` không biến chúng thành một quan hệ liên database. Việc lưu graph có thể tạo node/relationship sai trong database đang được chọn hoặc thất bại do mapping và dữ liệu không phù hợp.
+If `Person` and `Department` were loaded from two different databases, a `@Relationship` property does not turn them into a cross-database relationship. Saving the graph may create wrong nodes/relationships in the currently selected database or fail due to mismatched mapping and data.
 
-Nếu nghiệp vụ cần tham chiếu sang tenant khác, lưu một tham chiếu nghiệp vụ có scope thay vì khai báo relationship SDN trực tiếp:
+If business logic needs to reference another tenant, store a scoped business reference instead of declaring a direct SDN relationship:
 
 ~~~java
 public record DepartmentReference(
@@ -363,15 +363,15 @@ public record DepartmentReference(
 }
 ~~~
 
-Service nhận tham chiếu sẽ xác thực quyền truy cập tenant đích và đọc Department trong database tương ứng. Nếu cần hiển thị dữ liệu từ hai tenant, ứng dụng tổng hợp hai kết quả thành DTO ở tầng service.
+The service receiving the reference verifies permission to access the target tenant and reads `Department` from the corresponding database. If data from two tenants must be displayed together, the application aggregates both results into a DTO at the service layer.
 
-Không dùng `@Relationship` như một cơ chế nối graph giữa các database. Cũng không dùng Neo4j `elementId` như khóa toàn cục để tra node trong database khác; ID nội bộ không thay thế cặp định danh gồm scope và business ID.
+Do not use `@Relationship` as a mechanism for linking graphs across databases. Nor should you use Neo4j `elementId` as a global key to look up nodes in another database; internal IDs do not replace an identifier pair consisting of scope and business ID.
 
-## Shared database: tenantId phải có mặt trong truy vấn
+## Shared Database: tenantId Must Be Present in Queries
 
-Nếu nhiều tenant dùng chung một database, `DatabaseSelectionProvider` không phân biệt được các dòng dữ liệu. Nó chỉ chọn database; nó không tự thêm bộ lọc `tenantId` vào mọi query.
+If multiple tenants share one database, `DatabaseSelectionProvider` cannot distinguish rows/nodes of data. It only selects the database; it does not automatically add a `tenantId` filter to every query.
 
-Entity có thể chứa tenant key:
+Entities can carry a tenant key:
 
 ~~~java
 import org.springframework.data.neo4j.core.schema.Id;
@@ -411,9 +411,9 @@ public class Person {
 }
 ~~~
 
-Trong shared database, property được đánh dấu `@Id` phải phân biệt được các node trong chính database đó. Nếu `employeeCode` chỉ duy nhất trong từng tenant, đừng dùng riêng giá trị này làm ID chung cho mọi tenant. Hãy dùng ID toàn cục như UUID hoặc ID có namespace tenant (ví dụ `acme:E-01`), đồng thời giữ `tenantId` để lọc và kiểm tra quyền. Composite uniqueness trên `(tenantId, employeeCode)` bảo vệ business key; nó không biến `@Id` thành khóa ghép.
+In a shared database, the property annotated with `@Id` must distinguish nodes within that database. If `employeeCode` is only unique per tenant, do not use that value alone as a shared ID across all tenants. Use a global ID such as a UUID or a tenant-namespaced ID (for example `acme:E-01`), while keeping `tenantId` for filtering and authorization checks. Composite uniqueness on `(tenantId, employeeCode)` protects the business key; it does not turn `@Id` into a composite key.
 
-Repository cần method có tenant scope:
+Repositories need tenant-scoped methods:
 
 ~~~java
 import java.util.Optional;
@@ -430,7 +430,7 @@ public interface PersonRepository extends Neo4jRepository<Person, String> {
 }
 ~~~
 
-Service lấy tenant từ context đã xác thực:
+The service gets the tenant from the authenticated context:
 
 ~~~java
 public Person findPerson(String id) {
@@ -441,9 +441,9 @@ public Person findPerson(String id) {
 }
 ~~~
 
-Không cung cấp method chỉ tìm theo ID cho đường truy cập tenant nếu ID không được bảo đảm là global và authorization chưa được áp dụng ở lớp khác. Các custom `@Query`, `Neo4jClient` và query dùng trong batch cũng phải chứa điều kiện tenant.
+Do not expose a lookup-by-ID-only method on tenant access paths unless the ID is guaranteed global and authorization is enforced at another layer. Custom `@Query`, `Neo4jClient`, and batch queries must also include the tenant predicate.
 
-Ví dụ Cypher có tenant predicate:
+Example Cypher with a tenant predicate:
 
 ~~~cypher
 MATCH (p:Person {
@@ -453,7 +453,7 @@ MATCH (p:Person {
 RETURN p;
 ~~~
 
-Với business key chỉ duy nhất trong tenant, có thể tạo composite uniqueness constraint:
+For business keys that are unique only within a tenant, you can create a composite uniqueness constraint:
 
 ~~~cypher
 CREATE CONSTRAINT person_tenant_employee_unique
@@ -462,38 +462,38 @@ FOR (p:Person)
 REQUIRE (p.tenantId, p.employeeCode) IS UNIQUE;
 ~~~
 
-Nếu quy tắc yêu cầu hai property luôn phải có, cần thêm constraint tồn tại phù hợp hoặc node key constraint trên phiên bản/edition hỗ trợ. Composite uniqueness không tự bắt buộc các property phải xuất hiện.
+If rules require both properties to always be present, add an appropriate existence constraint or node key constraint on editions/versions that support it. Composite uniqueness alone does not require the properties to exist.
 
-## Cache, batch và background job cũng phải có tenant scope
+## Caches, Batches, and Background Jobs Must Also Be Tenant-Scoped
 
-Lỗi trộn entity không chỉ xảy ra trong repository. Bất kỳ nơi nào lưu object hoặc ID đều phải giữ đúng phạm vi:
+Entity-mixing bugs do not happen only in repositories. Anywhere objects or IDs are stored must preserve the right scope:
 
-| Thành phần | Khóa hoặc payload an toàn |
+| Component | Safe Key or Payload |
 |---|---|
-| Cache database-per-tenant | `(databaseName, entityId)` hoặc `(tenantId, entityId)` |
-| Cache shared database | `(tenantId, entityId)` |
-| Message queue | `tenantId` + business ID; database name được resolver xác định |
-| Batch import/export | Một tenant/database cho mỗi batch hoặc partition |
-| Pagination/cursor | Ràng buộc với tenant và query filter ban đầu |
-| Bookmark | Chỉ dùng trong cùng database scope |
-| Audit log | Ghi rõ tenant/database đã xử lý |
-| In-memory map | Dùng key gồm scope và ID, không chỉ ID |
+| Database-per-tenant cache | `(databaseName, entityId)` or `(tenantId, entityId)` |
+| Shared database cache | `(tenantId, entityId)` |
+| Message queue | `tenantId` + business ID; database name determined by resolver |
+| Batch import/export | One tenant/database per batch or partition |
+| Pagination/cursor | Bound to the initial tenant and query filter |
+| Bookmark | Used only within the same database scope |
+| Audit log | Explicitly records the processed tenant/database |
+| In-memory map | Keyed by scope and ID, not ID alone |
 
-Ví dụ cache chỉ dùng `employeeCode` có thể trả dữ liệu của tenant A cho tenant B nếu cả hai tenant có cùng mã. Key nên chứa scope:
+For example, a cache keyed only by `employeeCode` could return tenant A's data to tenant B if both tenants share the same code. Keys should include scope:
 
 ~~~java
 String cacheKey = tenantId + ":" + employeeCode;
 ~~~
 
-Với database-per-tenant, cache key có thể dùng database name đã được resolver xác thực. Với shared database, phải dùng tenant ID vì mọi entity cùng nằm trong một database.
+With database-per-tenant, cache keys can use the resolver-validated database name. With a shared database, you must use the tenant ID because all entities reside in the same database.
 
-Batch nên gom các công việc cùng tenant/database. Nếu một batch chứa entity từ nhiều database, chia thành từng nhóm và chạy transaction riêng cho từng nhóm. Không thay tenant context liên tục trong khi một transaction hoặc một lần lưu graph còn đang thực thi.
+Batches should group work by tenant/database. If a batch contains entities from multiple databases, split it into groups and run a separate transaction per group. Never toggle the tenant context repeatedly while a transaction or graph save is still executing.
 
-## Reactive application: tenant context nằm trong Reactor Context
+## Reactive Applications: Tenant Context Lives in Reactor Context
 
-Trong ứng dụng reactive, không dựa vào `ThreadLocal` hoặc `SecurityContextHolder` imperative để chọn tenant. Một pipeline có thể đổi thread giữa các operator; tenant context cần được truyền trong Reactor Context hoặc thông qua cơ chế reactive security context.
+In reactive applications, do not rely on `ThreadLocal` or imperative `SecurityContextHolder` to select the tenant. A pipeline can switch threads between operators; the tenant context must be propagated in the Reactor Context or via reactive security context mechanisms.
 
-SDN cung cấp `ReactiveDatabaseSelectionProvider` trả về `Mono<DatabaseSelection>`:
+SDN provides `ReactiveDatabaseSelectionProvider` returning `Mono<DatabaseSelection>`:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -521,7 +521,7 @@ public class ReactiveTenantNeo4jConfig {
 }
 ~~~
 
-Tầng web hoặc security thiết lập context sau khi xác thực tenant:
+The web or security layer sets the context after authenticating the tenant:
 
 ~~~java
 public Mono<Person> findPersonForTenant(
@@ -538,50 +538,50 @@ public Mono<Person> findPersonForTenant(
 }
 ~~~
 
-Ví dụ dùng `tenantDatabase` đã được server resolver ánh xạ từ danh tính đã xác thực. Không lấy trực tiếp giá trị này từ payload của client. Trong ứng dụng thực tế, provider và các thành phần reactive security nên cùng đọc một nguồn tenant context đáng tin cậy.
+This example uses a `tenantDatabase` mapped by a server resolver from an authenticated identity. Never take this value directly from a client payload. In real applications, the provider and reactive security components should read from the same trusted tenant context source.
 
-`ReactiveDatabaseSelectionProvider` phải được dùng nhất quán với `ReactiveNeo4jTransactionManager` và `ReactiveNeo4jClient`. Khi một transaction reactive đang chạy, các thao tác trong pipeline phải tiếp tục dùng cùng database selection. Không chuyển sang tenant khác giữa pipeline bằng cách ghi đè Reactor Context ở một đoạn con.
+`ReactiveDatabaseSelectionProvider` must be used consistently with `ReactiveNeo4jTransactionManager` and `ReactiveNeo4jClient`. While a reactive transaction is active, operations in the pipeline must continue using the same database selection. Do not switch to another tenant mid-pipeline by overriding the Reactor Context in a sub-segment.
 
-## Bookmark và transaction không được dùng lẫn giữa database
+## Bookmarks and Transactions Must Not Be Mixed Across Databases
 
-Bookmark biểu diễn trạng thái đã commit trong một database để transaction sau có thể chờ dữ liệu được đồng bộ trong cluster. Bookmark không phải ID entity và không phải token có thể dùng chung cho mọi tenant.
+Bookmarks represent a committed state in one database so subsequent transactions can wait for data synchronization across a cluster. A bookmark is not an entity ID and not a token shareable across all tenants.
 
-Trong môi trường nhiều database:
+In a multi-database environment:
 
-- Dùng bookmark với session của cùng database.
-- Không lấy bookmark từ `tenant_acme` rồi gắn vào session của `tenant_zen`.
-- Bookmark của database `system` có vai trò đặc biệt trong một số thao tác quản trị tạo database; ngoại lệ đó không áp dụng cho luồng dữ liệu entity giữa các tenant.
-- Giữ các thao tác cần causal consistency trong cùng session hoặc dùng bookmark manager đúng scope.
-- Không dùng bookmark để cố nối hai transaction của hai database thành một transaction.
-- Khi một thao tác nghiệp vụ cần ghi hai database, thiết kế điều phối ở tầng ứng dụng.
+- Use bookmarks with sessions targeting the same database.
+- Never take a bookmark from `tenant_acme` and attach it to a session for `tenant_zen`.
+- Bookmarks from the `system` database have a special role in certain database-creation administration operations; that exception does not apply to entity data flows between tenants.
+- Keep operations requiring causal consistency in the same session or use a properly scoped bookmark manager.
+- Never try to use bookmarks to join transactions of two databases into a single transaction.
+- When a business operation must write to two databases, design coordination at the application layer.
 
-Neo4j định nghĩa mỗi standard database là một transaction domain; một transaction không thể span qua nhiều database. Vì vậy, không thể mong đợi một `@Transactional` SDN duy nhất bảo đảm atomicity cho hai database tenant độc lập.
+Neo4j defines each standard database as a transaction domain; a single transaction cannot span multiple databases. Therefore, you cannot expect a single SDN `@Transactional` to guarantee atomicity across two independent tenant databases.
 
-Nếu cần cập nhật nhiều database, hãy xác định rõ thứ tự, khả năng retry và cách bù trừ. Có thể dùng saga/outbox hoặc workflow điều phối: mỗi database commit trong transaction riêng, còn trạng thái toàn cục được quản lý bởi ứng dụng. Đừng giả định rollback của database thứ nhất sẽ tự rollback một transaction đã commit ở database thứ hai.
+If multiple databases must be updated, explicitly define ordering, retry behavior, and compensation. You can use a saga/outbox or an orchestration workflow: each database commits in its own transaction, while overall state is managed by the application. Never assume rolling back the first database will automatically roll back an already committed transaction in the second database.
 
-## Kiểm thử để phát hiện trộn entity
+## Testing to Detect Entity Mixing
 
-Một bộ integration test cho database-per-tenant nên tạo hai database hoặc hai graph cô lập có cùng business ID:
+An integration test suite for database-per-tenant should create two databases or two isolated graphs containing the same business ID:
 
 ~~~text
 tenant_acme: Person E-01, fullName = "Lan"
 tenant_zen:  Person E-01, fullName = "Minh"
 ~~~
 
-Các tình huống cần kiểm tra:
+Scenarios to verify:
 
-1. Đọc `E-01` trong tenant A trả về Lan.
-2. Đọc `E-01` trong tenant B trả về Minh.
-3. Entity tải từ A không được chuyển thẳng sang service ghi của B.
-4. Transaction đang chạy trong A không được gọi client được cấu hình sang B.
-5. Relationship của entity A chỉ được ghi trong graph A.
-6. Cache không trả entity A khi truy cập bằng tenant B.
-7. Background job tải lại entity từ reference chứa tenant scope.
-8. Bookmark của A không được dùng cho session B.
-9. Khi thiếu tenant context, provider từ chối truy cập thay vì chọn database mặc định.
-10. Với shared database, query thiếu tenant predicate phải được phát hiện qua test hoặc kiểm tra code.
+1. Reading `E-01` in tenant A returns Lan.
+2. Reading `E-01` in tenant B returns Minh.
+3. An entity loaded from A is never passed directly to B's write service.
+4. A transaction running in A cannot call a client configured for B.
+5. Relationships of entity A are written only in graph A.
+6. The cache never returns entity A when accessed under tenant B.
+7. Background jobs reload entities from references carrying tenant scope.
+8. Bookmarks from A are never applied to session B.
+9. When tenant context is missing, the provider denies access instead of selecting the default database.
+10. With a shared database, queries missing a tenant predicate are caught by tests or code inspection.
 
-Ví dụ kiểm tra cùng một ID trả dữ liệu khác nhau theo tenant context:
+Example test verifying the same ID returns different data depending on tenant context:
 
 ~~~java
 @Test
@@ -598,60 +598,60 @@ void sameBusinessIdIsResolvedWithinCurrentTenant() {
 }
 ~~~
 
-Đây là pseudocode minh họa `tenantContext.runAs`. Implementation thật phải giữ context xuyên suốt cả transaction và subscription. Nếu dùng reactive, dùng `StepVerifier` với `contextWrite` và test hai subscription có tenant context riêng.
+This is pseudocode illustrating `tenantContext.runAs`. A real implementation must preserve the context across the entire transaction and subscription. If reactive, use `StepVerifier` with `contextWrite` and test two subscriptions with separate tenant contexts.
 
-Một test quan trọng khác là bảo đảm provider không đổi database giữa transaction:
+Another crucial test ensures the provider does not switch databases mid-transaction:
 
 ~~~java
 @Transactional
 public void updatePersonAndDepartment(String employeeCode) {
     Person person = people.findById(employeeCode).orElseThrow();
 
-    // Mọi thao tác trong method phải tiếp tục dùng cùng tenant/database.
+    // All operations in the method must continue using the same tenant/database.
     departmentRepository.findByCode(person.getDepartmentCode());
     people.save(person);
 }
 ~~~
 
-Trong test, thử làm thay đổi tenant context ở giữa method và xác nhận ứng dụng từ chối hoặc SDN phát hiện database selection không khớp. Không bắt lỗi này rồi tiếp tục lưu.
+In tests, attempt to alter the tenant context midway through the method and verify that the application rejects it or SDN detects the database selection mismatch. Do not catch this error and proceed with saving.
 
-## Những lỗi thường gặp
+## Common Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Coi `@Id` là định danh toàn cục | ID giống nhau ở hai database bị nhầm thành một entity | Ghép database/tenant scope với entity ID |
-| Lưu entity đã tải từ tenant A trong context B | Ghi nhầm node hoặc tạo relationship sai graph | Tải lại entity bằng reference trong tenant đích |
-| Thay tenant giữa các lời gọi trong một use case | Các lần đọc/ghi đi tới database khác nhau | Giữ tenant context cố định trong transaction |
-| Dùng provider riêng cho Neo4jClient và transaction manager | Query có thể chọn database khác transaction | Dùng cùng provider instance |
-| Thiếu tenant context rồi fallback về default database | Có thể đọc/ghi nhầm tenant | Fail closed khi không xác định được tenant |
-| Lấy database name từ request không tin cậy | Người gọi có thể chọn database ngoài quyền của mình | Resolve tenant từ authentication và allowlist |
-| Cho rằng provider tự lọc tenant trong shared database | Query có thể đọc dữ liệu của tenant khác | Bổ sung `tenantId` vào mọi query |
-| Cache chỉ bằng entity ID | Cache hit có thể trả object của tenant khác | Thêm tenant/database vào cache key |
-| Tạo `@Relationship` giữa entity của hai database | Không có quan hệ graph liên database hợp lệ | Dùng reference DTO và resolve riêng |
-| Dùng bookmark giữa hai database | Causal context không hợp lệ hoặc không được bảo đảm | Giữ bookmark trong cùng database |
-| Mong một transaction commit nhiều database | Atomicity không được bảo đảm | Dùng transaction riêng và workflow điều phối |
-| Truyền entity qua queue/background job | Consumer có thể xử lý object dưới tenant context khác | Truyền tenant scope và business ID, rồi tải lại |
+| Treating `@Id` as a global identifier | Identical IDs in two databases are confused as one entity | Pair database/tenant scope with the entity ID |
+| Saving an entity loaded from tenant A under context B | Writes wrong node or creates relationships in the wrong graph | Reload the entity using a reference inside the target tenant |
+| Changing tenant between calls in one use case | Reads/writes go to different databases | Keep tenant context fixed within the transaction |
+| Using separate providers for `Neo4jClient` and transaction manager | Queries may choose a different database than the transaction | Use the same provider instance |
+| Falling back to the default database when tenant context is missing | Can read/write the wrong tenant | Fail closed when tenant cannot be determined |
+| Taking database name from an untrusted request | Callers can select databases outside their authorization | Resolve tenant from authentication and an allowlist |
+| Assuming the provider filters tenants in a shared database | Queries can read other tenants' data | Add `tenantId` predicates to every query |
+| Keying cache only by entity ID | Cache hits can return another tenant's object | Include tenant/database in cache keys |
+| Creating `@Relationship` between entities from two databases | No valid cross-database graph relationship exists | Use a reference DTO and resolve separately |
+| Sharing bookmarks across two databases | Causal context is invalid or unguaranteed | Keep bookmarks within the same database |
+| Expecting one transaction to commit multiple databases | Atomicity is not guaranteed | Use separate transactions and an orchestration workflow |
+| Passing entities through queues/background jobs | Consumers may process objects under another tenant context | Pass tenant scope and business ID, then reload |
 
-## Bài tập thực hành
+## Hands-On Exercise
 
-Với ứng dụng quản lý `Person`, `Department` và relationship `WORKS_IN`, hãy thực hiện:
+Using an application managing `Person`, `Department`, and the `WORKS_IN` relationship:
 
-1. Tạo hai database `tenant_acme` và `tenant_zen`, mỗi database có Person cùng `employeeCode = "E-01"` nhưng tên khác nhau.
-2. Viết `DatabaseSelectionProvider` chọn database từ tenant context đã xác thực.
-3. Kiểm tra repository trả đúng Person khi tenant context là Acme và Zen.
-4. Tải entity ở Acme, chuyển sang Zen rồi thử lưu; xác định rủi ro và sửa thiết kế để tải lại bằng reference.
-5. Tạo relationship `WORKS_IN` trong từng database và xác minh endpoint thuộc cùng graph.
-6. Thử tham chiếu Department từ database khác; thay bằng `DepartmentReference` và resolve qua service.
-7. Viết test provider từ chối khi không có tenant context.
-8. Cấu hình `Neo4jClient` và `Neo4jTransactionManager` dùng cùng provider.
-9. Với ứng dụng reactive, dùng `ReactiveDatabaseSelectionProvider` và Reactor Context để chọn database.
-10. Với shared database, thêm `tenantId` vào Person và viết repository method có tenant predicate.
-11. Tạo cache key gồm tenant/database scope và kiểm tra hai tenant có cùng ID không bị trộn.
-12. Thiết kế workflow ghi hai database bằng hai transaction riêng và mô tả cách retry/compensation khi một bước thất bại.
+1. Create two databases `tenant_acme` and `tenant_zen`, each having a `Person` with `employeeCode = "E-01"` but different names.
+2. Write a `DatabaseSelectionProvider` selecting the database from an authenticated tenant context.
+3. Verify the repository returns the right `Person` when the tenant context is Acme and Zen.
+4. Load an entity in Acme, switch to Zen, and try saving; identify the risk and refactor the design to reload via a reference.
+5. Create `WORKS_IN` relationships within each database and verify endpoints belong to the same graph.
+6. Try referencing a `Department` from another database; replace it with `DepartmentReference` and resolve through a service.
+7. Write a test verifying the provider rejects access when no tenant context is present.
+8. Configure `Neo4jClient` and `Neo4jTransactionManager` to use the same provider.
+9. For a reactive application, use `ReactiveDatabaseSelectionProvider` and Reactor Context to select the database.
+10. For a shared database, add `tenantId` to `Person` and write repository methods with tenant predicates.
+11. Create cache keys containing tenant/database scope and verify two tenants with identical IDs are never mixed.
+12. Design a workflow that writes to two databases using two separate transactions and describe how retries/compensation handle a failure in one step.
 
-Khi làm việc với nhiều database hoặc tenant trong SDN, hãy xem database/tenant là một phần của identity và ranh giới transaction. Giữ tenant context ổn định, dùng provider thống nhất, truyền reference có scope thay vì entity đã tải từ nơi khác, lọc `tenantId` trong shared database và không dùng chung cache/bookmark giữa các database. Cách này ngăn việc đọc, ghi hoặc nối graph của tenant này sang tenant khác.
+When working with multiple databases or tenants in SDN, treat the database/tenant as part of identity and transaction boundaries. Keep the tenant context stable, use unified providers, pass scoped references instead of entities loaded elsewhere, filter by `tenantId` in shared databases, and never share caches or bookmarks across databases. This prevents reading, writing, or linking one tenant's graph into another tenant's graph.
 
-Tài liệu tham khảo chính thức:
+Official references:
 
 - [Spring Data Neo4j FAQ - Multiple databases and tenant selection](https://docs.spring.io/spring-data/neo4j/reference/faq.html)
 - [DatabaseSelectionProvider API](https://docs.spring.io/spring-data/neo4j/reference/api/java/org/springframework/data/neo4j/core/DatabaseSelectionProvider.html)
@@ -659,4 +659,3 @@ Tài liệu tham khảo chính thức:
 - [Neo4j Operations Manual - Database administration and transaction domains](https://neo4j.com/docs/operations-manual/current/database-administration/)
 - [Neo4j Java Driver Manual - Session and database selection](https://neo4j.com/docs/java-manual/current/transactions/)
 - [Neo4j Java Driver Manual - Bookmarks](https://neo4j.com/docs/java-manual/current/bookmarks/)
-

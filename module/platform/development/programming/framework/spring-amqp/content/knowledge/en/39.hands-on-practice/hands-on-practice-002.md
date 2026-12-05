@@ -1,25 +1,25 @@
-# So sánh direct, topic, fanout và headers exchange
+# Comparing Direct, Topic, Fanout, and Headers Exchanges
 
-> **Chương:** Thực hành tổng hợp  
-> **Nền tảng:** Spring AMQP, RabbitMQ AMQP 0-9-1, Spring Boot, `RabbitTemplate`, `@RabbitListener`, exchange, queue và binding.  
-> **Hình thức:** Phòng lab có ví dụ Java chạy với broker, dự đoán routing trước khi publish, viết integration test và chẩn đoán các tình huống không có queue nhận.
+> **Chapter:** Hands-On Practice  
+> **Stack:** Spring AMQP, RabbitMQ AMQP 0-9-1, Spring Boot, `RabbitTemplate`, `@RabbitListener`, exchanges, queues, and bindings.  
+> **Format:** A hands-on lab with runnable Java examples against a broker, routing predictions before publishing, integration tests, and diagnostics for unrouted messages.
 
-## 1. Bài toán và kết quả cần đạt
+## 1. Problem Statement and Expected Outcomes
 
-Bạn đang phát triển dịch vụ xử lý đơn hàng, thông báo và tài liệu. Một producer sử dụng `RabbitTemplate` để phát message vào RabbitMQ; nhiều ứng dụng khác dùng `@RabbitListener` để xử lý. Cùng một lời gọi `convertAndSend(exchange, routingKey, payload)` có thể tạo **không bản sao nào, một bản sao hoặc nhiều bản sao nằm ở các queue khác nhau**. Điều này do **loại exchange và các binding** quyết định, không phải tên method Java của producer.
+You are building services for order processing, notifications, and documents. A producer uses `RabbitTemplate` to publish messages to RabbitMQ; multiple other applications use `@RabbitListener` to handle them. The exact same `convertAndSend(exchange, routingKey, payload)` call can produce **zero copies, one copy, or multiple copies in different queues**. This is determined by the **exchange type and bindings**, not by the producer's Java method name.
 
-Trong bài, ta tự cấu hình và so sánh bốn loại exchange:
+In this lesson, we configure and compare four exchange types:
 
-| Loại exchange | Điều kiện khớp để đưa message vào queue | Ứng dụng minh họa |
+| Exchange Type | Matching Condition to Route a Message to a Queue | Example Use Case |
 | --- | --- | --- |
-| **Direct** | Routing key **bằng chính xác** binding key | `order.created`, `payment.failed` |
-| **Topic** | Routing key khớp pattern nhiều phân đoạn (`*` / `#`) | `orders.eu.created`, `orders.critical` |
-| **Fanout** | Bất kỳ queue nào bind vào exchange đều nhận copy; routing key bị bỏ qua | Audit + email notification cùng nhận một event |
-| **Headers** | Headers của message thỏa điều kiện `x-match=all` hoặc `x-match=any` | `docType=invoice` và `format=pdf` |
+| **Direct** | Routing key **equals** the binding key | `order.created`, `payment.failed` |
+| **Topic** | Routing key matches a multi-segment pattern (`*` / `#`) | `orders.eu.created`, `orders.critical` |
+| **Fanout** | Any queue bound to the exchange receives a copy; routing key is ignored | Audit + email notification both receiving the same event |
+| **Headers** | Message headers satisfy `x-match=all` or `x-match=any` | `docType=invoice` and `format=pdf` |
 
-**Sau bài này, bạn cần tự làm được:** vẽ đường đi của message, khai báo đủ `Exchange`/`Queue`/`Binding`, viết producer cho từng loại, dự đoán danh sách queue nhận, chạy test bằng RabbitMQ thật, xử lý `mandatory` return/confirm và phân biệt unroutable với consumer retry/DLQ.
+**After this lesson, you should be able to:** trace a message's path, declare complete `Exchange`/`Queue`/`Binding` definitions, write producers for each exchange type, predict the receiving queues, run tests against a real RabbitMQ broker, handle `mandatory` returns/confirms, and distinguish unroutable messages from consumer retries/DLQs.
 
-### 1.1. Quy tắc nền tảng
+### 1.1. Core Rules
 
 ```mermaid
 flowchart LR
@@ -31,25 +31,25 @@ flowchart LR
     Q2 --> C2["@RabbitListener B"]
 ```
 
-- **Exchange** nhận publish và quyết định tuyến dựa vào loại của nó.
-- **Binding** nối exchange với queue cùng một quy tắc lọc. Một exchange có thể bind với nhiều queue; một queue có thể bind nhiều exchange hoặc nhiều routing keys.
-- **Queue** giữ delivery cho consumer. **Nhiều consumer của cùng queue** thường là competing consumers: không có broadcast tới từng consumer.
-- **Fanout tới hai queue** cho hai bản sao trong hai queue. Nếu **một queue có nhiều binding cùng khớp**, RabbitMQ vẫn chỉ route **một bản sao của mỗi publish tới queue đó**.
-- **Publisher confirm**, **consumer acknowledgement** và **database commit** là những ranh giới khác nhau; exchange type không tự tạo exactly-once.
+- **Exchange** receives publishes and makes routing decisions based on its type.
+- **Binding** connects an exchange to a queue with a filtering rule. One exchange can bind to many queues; one queue can bind to many exchanges or multiple routing keys.
+- **Queue** holds deliveries for consumers. **Multiple consumers on the same queue** normally act as competing consumers: there is no broadcast to each consumer.
+- **Fanout to two queues** produces two copies in two queues. If **one queue has multiple matching bindings**, RabbitMQ still routes only **one copy of each publish to that queue**.
+- **Publisher confirm**, **consumer acknowledgement**, and **database commit** are distinct boundaries; exchange types do not provide exactly-once delivery on their own.
 
-## 2. Chuẩn bị môi trường
+## 2. Preparing the Environment
 
-### 2.1. Phạm vi phiên bản và dependency
+### 2.1. Version Scope and Dependencies
 
-Ví dụ dùng **Java 21, Spring Boot 4.x, Spring AMQP trên giao thức AMQP 0-9-1**. Với Spring Boot 4.x, dependency cho RabbitMQ 0-9-1 là `spring-boot-starter-rabbitmq`. Nếu dự án đang dùng Spring Boot 3.x, chọn `spring-boot-starter-amqp`; không nhầm starter `spring-boot-starter-amqp` của Boot 4.x (generic AMQP 1.0) với các API trong bài.
+Examples use **Java 21, Spring Boot 4.x, and Spring AMQP over AMQP 0-9-1**. In Spring Boot 4.x, the starter for RabbitMQ 0-9-1 is `spring-boot-starter-rabbitmq`. If your project uses Spring Boot 3.x, choose `spring-boot-starter-amqp`; do not confuse Boot 4.x's `spring-boot-starter-amqp` (generic AMQP 1.0) with the APIs in this lesson.
 
-Trong project Gradle đã cấu hình plugin/BOM Spring Boot 4.x:
+In a Gradle project already configured with the Spring Boot 4.x plugin/BOM:
 
 ```groovy
 dependencies {
     implementation 'org.springframework.boot:spring-boot-starter-rabbitmq'
     testImplementation 'org.springframework.boot:spring-boot-starter-test'
-    // Với Testcontainers 2.x do BOM quản lý.
+    // With Testcontainers 2.x managed by the BOM.
     testImplementation 'org.testcontainers:testcontainers-junit-jupiter'
     testImplementation 'org.testcontainers:testcontainers-rabbitmq'
 }
@@ -59,9 +59,9 @@ tasks.named('test') {
 }
 ```
 
-Nếu project Boot 3.x sử dụng Testcontainers 1.x theo BOM, dùng đúng artifacts và imports của Testcontainers 1.x thay vì trộn với ví dụ 2.x dưới đây. Không cần tạo mọi dependency từ đầu nếu Spring Initializr đã cấu hình build.
+If a Boot 3.x project uses Testcontainers 1.x via its BOM, use the matching Testcontainers 1.x artifacts and imports instead of mixing them with the 2.x examples below. You do not need to write every dependency from scratch if Spring Initializr already generated the build.
 
-### 2.2. RabbitMQ local (chỉ trong lab)
+### 2.2. Local RabbitMQ (Lab Only)
 
 ```bash
 docker run --rm --name rabbit-routing-lab \
@@ -71,9 +71,9 @@ docker run --rm --name rabbit-routing-lab \
   rabbitmq:4.1-management
 ```
 
-Đăng nhập Management UI tại `http://localhost:15672` với tài khoản `lab` / `lab-only`. Port `5672` cho AMQP 0-9-1; port `15672` cho HTTP management. Mật khẩu này **chỉ dành cho lab**: không mở cổng management ra Internet, không dùng user admin chung trong production. Với Kubernetes/cloud, sử dụng vhost, secret, TLS/mTLS và ACL thích hợp.
+Log in to the Management UI at `http://localhost:15672` with `lab` / `lab-only`. Port `5672` is for AMQP 0-9-1; port `15672` is for HTTP management. These credentials are **for lab use only**: never expose the management port to the Internet or share a default admin user in production. For Kubernetes/cloud, use proper vhosts, secrets, TLS/mTLS, and ACLs.
 
-`application.yml` cho chạy local:
+`application.yml` for local runs:
 
 ```yaml
 spring:
@@ -87,11 +87,11 @@ spring:
     web-application-type: none
 ```
 
-`web-application-type: none` không tắt RabbitMQ listener; ứng dụng trong lab không cần HTTP server. Testcontainers sẽ ghi đè `spring.rabbitmq.host/port` bằng host và mapped port.
+`web-application-type: none` does not disable RabbitMQ listeners; the lab application simply does not need an HTTP server. Testcontainers will override `spring.rabbitmq.host/port` with the container host and mapped port.
 
-### 2.3. Lớp main
+### 2.3. Main Class
 
-Đặt các lớp ví dụ trong cùng package hoặc package con của lớp `RoutingLabApplication` để Spring component scan tìm thấy:
+Place the example classes in the same package or a subpackage of `RoutingLabApplication` so Spring component scanning discovers them:
 
 ```java
 import org.springframework.boot.SpringApplication;
@@ -105,11 +105,11 @@ public class RoutingLabApplication {
 }
 ```
 
-## 3. Định nghĩa một topology đo được cả bốn exchange
+## 3. Defining One Topology to Test All Four Exchanges
 
-Để test deterministic, bài này tách **queue thăm dò** do test dùng `RabbitTemplate.receiveAndConvert()` khỏi **queue listener demo** (do `@RabbitListener` nhận). Không dùng một queue vừa có listener chạy liên tục vừa bị test polling tranh message.
+To keep tests deterministic, this lesson separates **probe queues** read by tests via `RabbitTemplate.receiveAndConvert()` from **demo listener queues** (consumed by `@RabbitListener`). Never let a continuously running listener and test polling compete on the same queue.
 
-### 3.1. Sơ đồ topology
+### 3.1. Topology Diagram
 
 ```mermaid
 flowchart TB
@@ -133,9 +133,9 @@ flowchart TB
     end
 ```
 
-### 3.2. Khai báo Java với `Declarables`
+### 3.2. Java Declaration with `Declarables`
 
-`Declarables` chứa exchanges, queues và bindings. Khi có `RabbitAdmin`, Spring AMQP sẽ khai báo topology vào broker khi kết nối nếu runtime user có quyền. Các queue/exchange lab sử dụng tên cố định và durable để thuận tiện xem bằng UI; không dùng chung namespace với ứng dụng thật.
+`Declarables` holds exchanges, queues, and bindings. When `RabbitAdmin` is present, Spring AMQP declares the topology on the broker upon connecting if the runtime user has permission. Lab queues/exchanges use fixed durable names for easy inspection in the UI; never share namespaces with real applications.
 
 ```java
 import java.util.Map;
@@ -192,23 +192,23 @@ public class RoutingLabTopology {
                 tShort, tFamily, tCritical,
                 fAudit, fNotify, hInvoicePdf, hMedia,
 
-                // DIRECT: exact routing key; một queue có thể nhiều keys.
+                // DIRECT: exact routing key; one queue can have multiple keys.
                 BindingBuilder.bind(dOrders).to(direct).with("order.created"),
                 BindingBuilder.bind(dListener).to(direct).with("order.created"),
                 BindingBuilder.bind(dAlerts).to(direct).with("order.failed"),
                 BindingBuilder.bind(dAlerts).to(direct).with("payment.failed"),
 
-                // TOPIC: '*' một segment; '#' không hoặc nhiều segments.
+                // TOPIC: '*' matches one segment; '#' matches zero or more segments.
                 BindingBuilder.bind(tShort).to(topic).with("orders.*"),
                 BindingBuilder.bind(tFamily).to(topic).with("orders.#"),
                 BindingBuilder.bind(tFamily).to(topic).with("orders.created"),
                 BindingBuilder.bind(tCritical).to(topic).with("#.critical"),
 
-                // FANOUT: không cần binding key.
+                // FANOUT: no binding key required.
                 BindingBuilder.bind(fAudit).to(fanout),
                 BindingBuilder.bind(fNotify).to(fanout),
 
-                // HEADERS: x-match=all và x-match=any.
+                // HEADERS: x-match=all and x-match=any.
                 BindingBuilder.bind(hInvoicePdf).to(headers)
                         .whereAll(Map.of(
                                 "docType", "invoice",
@@ -222,18 +222,18 @@ public class RoutingLabTopology {
 }
 ```
 
-**Các khái niệm đáng quan sát:**
+**Key Observations:**
 
-- `DirectExchange`, `TopicExchange`, `FanoutExchange` và `HeadersExchange` chỉ đổi **quy tắc định tuyến**, không đổi cách gửi bằng `RabbitTemplate`.
-- Queue `lab.topic.family` có **hai binding** khớp message `orders.created`: `orders.#` và `orders.created`. RabbitMQ **không nhân đôi message trong cùng queue** chỉ vì hai binding khớp.
-- `whereAll(Map...).match()` và `whereAny(Map...).match()` tạo **binding arguments** có `x-match=all|any`; không yêu cầu publisher tự thêm header `x-match`.
-- Khi chạy thật với `RabbitAdmin`, cần quyền `configure` hoặc để đội platform **pre-provision topology**. Queue/exchange đã tồn tại với type/arguments khác có thể gây `PRECONDITION_FAILED`; không tự redeclare để đổi loại trong production.
+- `DirectExchange`, `TopicExchange`, `FanoutExchange`, and `HeadersExchange` only change the **routing rule**, not how messages are sent with `RabbitTemplate`.
+- Queue `lab.topic.family` has **two bindings** matching `orders.created`: `orders.#` and `orders.created`. RabbitMQ **does not duplicate messages in the same queue** just because two bindings match.
+- `whereAll(Map...).match()` and `whereAny(Map...).match()` create **binding arguments** with `x-match=all|any`; the publisher does not need to add an `x-match` header.
+- In real deployments using `RabbitAdmin`, the app needs `configure` permission or the platform team must **pre-provision the topology**. Existing queues/exchanges with differing types/arguments cause `PRECONDITION_FAILED`; never redeclare to change types in production.
 
-### 3.3. Xác minh trên Management UI
+### 3.3. Verifying in the Management UI
 
-Mở **Exchanges**, tìm `lab.direct`, `lab.topic`, `lab.fanout`, `lab.headers`; mở từng exchange và xem danh sách bindings. Trong **Queues and Streams**, tìm `lab.*` và quan sát `Ready`/`Unacked`. Nếu không có resource, kiểm tra đúng broker, vhost, user, quyền `configure` và RabbitAdmin declaration trước khi gửi message.
+Open **Exchanges**, find `lab.direct`, `lab.topic`, `lab.fanout`, `lab.headers`, open each exchange, and inspect its bindings list. In **Queues and Streams**, filter for `lab.*` and observe `Ready`/`Unacked`. If resources are missing, verify the broker host, vhost, user, `configure` permissions, and `RabbitAdmin` declaration before sending messages.
 
-## 4. Viết một producer cho bốn exchange
+## 4. Writing One Producer for All Four Exchanges
 
 ```java
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -277,11 +277,11 @@ public class RoutingLabPublisher {
 }
 ```
 
-Với `headers(...)`, `docType` và `format` là **message headers thực**. Việc gắn hai chuỗi này vào payload nhưng không dùng `MessagePostProcessor` sẽ **không** làm headers exchange route đúng.
+With `headers(...)`, `docType` and `format` are **actual message headers**. Putting those two strings into the payload without a `MessagePostProcessor` will **not** make a headers exchange route properly.
 
-### 4.1. Phát một lượt để quan sát thủ công
+### 4.1. Publishing a Batch for Manual Observation
 
-Chỉ cho runner chạy khi bật profile `demo`, tránh mỗi lần chạy test tự phát thêm message:
+Run the runner only when the `demo` profile is active so test runs do not emit extra messages automatically:
 
 ```java
 import org.springframework.boot.ApplicationArguments;
@@ -311,50 +311,50 @@ public class RoutingScenarioRunner implements ApplicationRunner {
 }
 ```
 
-Chạy ứng dụng bằng profile `demo` (ví dụ `./gradlew bootRun --args='--spring.profiles.active=demo'` trên shell hỗ trợ) và xem message counts trên RabbitMQ UI. Mỗi lần khởi chạy sẽ **thêm** message vào queue durable, nên phải phân biệt dữ liệu cũ và mới; không purge queue ngoài phạm vi lab.
+Run the app with the `demo` profile (e.g., `./gradlew bootRun --args='--spring.profiles.active=demo'` on a supporting shell) and inspect message counts in the RabbitMQ UI. Each run **appends** messages to durable queues, so distinguish old and new messages; never purge queues outside the lab scope.
 
-## 5. Direct exchange — khớp đúng từng ký tự
+## 5. Direct Exchange — Exact Character-for-Character Match
 
-Trong `lab.direct`, binding keys:
+In `lab.direct`, binding keys are:
 
 - `lab.direct.orders` → `order.created`.
 - `lab.direct.listener` → `order.created`.
-- `lab.direct.alerts` → `order.failed` **hoặc** `payment.failed`.
+- `lab.direct.alerts` → `order.failed` **or** `payment.failed`.
 
-| Publish routing key | Payload | Queue nhận |
+| Publish Routing Key | Payload | Receiving Queues |
 | --- | --- | --- |
 | `order.created` | D1 | `lab.direct.orders`, `lab.direct.listener` |
 | `order.failed` | D2 | `lab.direct.alerts` |
 | `payment.failed` | D3 | `lab.direct.alerts` |
-| `order.paid` | D4 | **Không queue nào**, vì chưa có binding |
-| `ORDER.CREATED` | D5 | **Không queue nào**, khác chữ hoa/thường |
+| `order.paid` | D4 | **No queue**, because no binding exists |
+| `ORDER.CREATED` | D5 | **No queue**, case mismatch |
 
 ```java
 publisher.direct("order.created", "D1");
 publisher.direct("order.failed", "D2");
 publisher.direct("payment.failed", "D3");
-publisher.direct("order.paid", "D4"); // Unroutable trong topology này.
+publisher.direct("order.paid", "D4"); // Unroutable in this topology.
 ```
 
-**Direct không đồng nghĩa một queue duy nhất.** Nếu hai queue cùng có binding key `order.created`, cả hai đều nhận một bản sao. Nếu một queue có nhiều bindings (`order.failed` và `payment.failed`), mỗi key khớp đều có thể route vào **cùng một queue**. Dấu chấm trong `order.created` ở direct **không** biểu diễn wildcard hoặc hierarchy; đó là một chuỗi so khớp chính xác.
+**Direct does not mean a single queue.** If two queues share binding key `order.created`, both receive a copy. If one queue has multiple bindings (`order.failed` and `payment.failed`), each matching key routes into **that same queue**. Dots in `order.created` on a direct exchange do **not** signify wildcards or hierarchy; it is an exact-match string.
 
-**Default exchange:** RabbitMQ có exchange direct đặc biệt tên `""` (chuỗi rỗng). Mỗi queue mới được broker bind tự động vào default exchange với routing key là **tên queue**. Lệnh `rabbitTemplate.convertAndSend("", "lab.direct.orders", "message")` có thể gửi tới queue đó mà **không đi qua** exchange `lab.direct` và không kiểm tra binding do ta tự tạo. Không dùng default exchange để thay các bài test routing trong lab.
+**Default exchange:** RabbitMQ has a special direct exchange named `""` (empty string). Every new queue is automatically bound by the broker to the default exchange with a routing key equal to the **queue name**. Calling `rabbitTemplate.convertAndSend("", "lab.direct.orders", "message")` sends straight to that queue **bypassing** `lab.direct` and without testing your custom bindings. Do not use the default exchange as a substitute for lab routing tests.
 
-## 6. Topic exchange — phân biệt `*` và `#`
+## 6. Topic Exchange — Distinguishing `*` and `#`
 
-Routing key topic gồm các phân đoạn tách bởi dấu `.`:
+Topic routing keys consist of segments separated by `.`:
 
-- `*` khớp **đúng một phân đoạn**. `orders.*` khớp `orders.created` nhưng không khớp `orders.eu.created`.
-- `#` khớp **không hoặc nhiều phân đoạn**. `orders.#` khớp `orders`, `orders.created`, `orders.eu.created`.
-- Các phần chữ như `orders`, `created`, `critical` phải khớp chính xác, phân biệt hoa/thường.
+- `*` matches **exactly one segment**. `orders.*` matches `orders.created` but not `orders.eu.created`.
+- `#` matches **zero or more segments**. `orders.#` matches `orders`, `orders.created`, `orders.eu.created`.
+- Literal segments such as `orders`, `created`, `critical` must match exactly and are case-sensitive.
 
-Binding:
+Bindings:
 
 - `lab.topic.short` ← `orders.*`.
-- `lab.topic.family` ← `orders.#` **và** `orders.created`.
+- `lab.topic.family` ← `orders.#` **and** `orders.created`.
 - `lab.topic.critical` ← `#.critical`.
 
-| Routing key | `orders.*` | `orders.#` | `#.critical` | Queue nhận |
+| Routing Key | `orders.*` | `orders.#` | `#.critical` | Receiving Queues |
 | --- | :---: | :---: | :---: | --- |
 | `orders.created` | ✓ | ✓ | ✗ | short, family |
 | `orders.eu.created` | ✗ | ✓ | ✗ | family |
@@ -362,9 +362,9 @@ Binding:
 | `orders.eu.critical` | ✗ | ✓ | ✓ | family, critical |
 | `orders` | ✗ | ✓ | ✗ | family |
 | `orders.critical` | ✓ | ✓ | ✓ | short, family, critical |
-| `created` | ✗ | ✗ | ✗ | Không queue nào |
+| `created` | ✗ | ✗ | ✗ | No queue |
 
-Các tên `short/family/critical` viết tắt cho queue có tiền tố `lab.topic.`. Message `orders.created` khớp **hai bindings của family** nhưng queue `lab.topic.family` vẫn nhận **một copy**. Điều này khác với ba queue khác nhau cùng khớp `orders.critical`: trong trường hợp đó cả ba queue nhận copy.
+`short/family/critical` are shorthand for the queues prefixed with `lab.topic.`. Message `orders.created` matches **two bindings of family**, yet `lab.topic.family` still receives **one copy**. This differs from three distinct queues matching `orders.critical`: in that case all three queues receive a copy.
 
 ```mermaid
 flowchart LR
@@ -374,14 +374,14 @@ flowchart LR
     E -->|"#.critical"| C["topic.critical"]
 ```
 
-### 6.1. Các key thường gây nhầm
+### 6.1. Commonly Confused Keys
 
-1. **`orders.*` có khớp `orders.eu.created`?** Không, vì sau `orders.` có **hai** phân đoạn.
-2. **`orders.#` có khớp `orders`?** Có, vì `#` cho phép **0 phân đoạn**.
-3. **`#.critical` có khớp `critical`?** Có, vì `#` có thể khớp **0 phân đoạn** ở đầu.
-4. **`orders*` có thay được `orders.#`?** Không; `*` trong topic là wildcard cho một **từ nguyên vẹn**, không phải regex/glob trên phần ký tự của từ `orders`.
+1. **Does `orders.*` match `orders.eu.created`?** No, because after `orders.` there are **two** segments.
+2. **Does `orders.#` match `orders`?** Yes, because `#` allows **0 segments**.
+3. **Does `#.critical` match `critical`?** Yes, because `#` can match **0 leading segments**.
+4. **Can `orders*` replace `orders.#`?** No; `*` in topic routing is a wildcard for an **entire word/segment**, not a character-level regex/glob on `orders`.
 
-### 6.2. Publish để đối chiếu bảng
+### 6.2. Publishing to Verify the Table
 
 ```java
 publisher.topic("orders.created", "T1");
@@ -392,29 +392,29 @@ publisher.topic("orders", "T5");
 publisher.topic("orders.critical", "T6");
 ```
 
-Khi bắt đầu với các queue rỗng và chưa có consumer:
+Starting with empty queues and no consumers:
 
-- `lab.topic.short`: **T1, T6** (2 message).
-- `lab.topic.family`: **T1, T2, T4, T5, T6** (5 message).
-- `lab.topic.critical`: **T3, T4, T6** (3 message).
+- `lab.topic.short`: **T1, T6** (2 messages).
+- `lab.topic.family`: **T1, T2, T4, T5, T6** (5 messages).
+- `lab.topic.critical`: **T3, T4, T6** (3 messages).
 
-Nếu muốn mọi routing key từ topic exchange đều match, dùng binding `#`; tuy nhiên fanout thường diễn đạt mục đích **broadcast** rõ ràng và đơn giản hơn.
+If you want a topic exchange to match every routing key, use binding `#`; however, a fanout exchange usually expresses **broadcast** intent more clearly and simply.
 
-## 7. Fanout exchange — broadcast không dùng routing key
+## 7. Fanout Exchange — Broadcast Ignoring Routing Keys
 
-`lab.fanout` bind với **hai queue độc lập** là `lab.fanout.audit` và `lab.fanout.notify`:
+`lab.fanout` is bound to **two independent queues**, `lab.fanout.audit` and `lab.fanout.notify`:
 
 ```java
 publisher.fanout("", "F1");
 publisher.fanout("routing.key.is.ignored", "F2");
 ```
 
-| Queue | Message sẽ có |
+| Queue | Messages Received |
 | --- | --- |
 | `lab.fanout.audit` | F1, F2 |
 | `lab.fanout.notify` | F1, F2 |
 
-Trong cả hai lần publish, routing key thay đổi nhưng **không thay kết quả routing**. Nếu thêm queue thứ ba với binding fanout, queue đó nhận message **từ thời điểm binding có hiệu lực trở đi**; fanout không tự replay các message đã phát trước khi queue được bind.
+In both publishes, changing the routing key **does not change routing results**. If a third queue is added later with a fanout binding, it receives messages **from the moment the binding takes effect onward**; fanout does not replay messages published before the queue was bound.
 
 ```text
                            +--> queue audit  --> consumer audit
@@ -422,29 +422,29 @@ fanout exchange -- copies -|
                            +--> queue notify --> consumer notify
 ```
 
-**Fanout không phải round-robin.** Nếu bạn có hai `@RabbitListener` cùng consume **một queue audit**, hai listener là competing consumers; broker không gửi một message audit cho **cả hai**. Nếu cần hai nghiệp vụ nhận độc lập, hãy tạo **hai queue**, mỗi queue bind vào fanout.
+**Fanout is not round-robin.** If you have two `@RabbitListener`s consuming **the same audit queue**, those two listeners are competing consumers; the broker does not deliver one audit message to **both**. If two independent capabilities need the event, create **two queues** and bind each to the fanout exchange.
 
-Fanout phù hợp cho audit, notifications, cache invalidation hoặc event broadcast. Không phù hợp nếu chỉ cần một worker trong một pool nhận job (một queue + competing consumers sẽ hợp lý hơn).
+Fanout fits audit logs, notifications, cache invalidation, or event broadcasts. It is not suitable when you just want one worker in a pool to pick up a job (a single queue + competing consumers fits better).
 
-## 8. Headers exchange — khớp điều kiện `all` và `any`
+## 8. Headers Exchange — Matching `all` and `any` Conditions
 
-Headers exchange **bỏ qua routing key**. RabbitMQ đánh giá các thuộc tính trong `MessageProperties.headers` so với **binding arguments**:
+A headers exchange **ignores the routing key**. RabbitMQ evaluates attributes in `MessageProperties.headers` against **binding arguments**:
 
-| Queue | Cấu hình binding |
+| Queue | Binding Configuration |
 | --- | --- |
 | `lab.headers.invoicePdf` | `x-match=all`, `docType=invoice`, `format=pdf` |
 | `lab.headers.media` | `x-match=any`, `docType=image`, `format=png` |
 
-`all` nghĩa là **mọi cặp** phải khớp (AND); `any` nghĩa là **ít nhất một cặp** phải khớp (OR). Đây là tham số trên **binding** (do `whereAll(...).match()`/`whereAny(...).match()` tạo), **không phải** header mà publisher tự gắn cho từng message để chọn chế độ.
+`all` means **every pair** must match (AND); `any` means **at least one pair** must match (OR). This parameter lives on the **binding** (created by `whereAll(...).match()`/`whereAny(...).match()`), **not** as a header added by the publisher per message to choose the mode.
 
-| Headers publish | Routing key | Invoice PDF (`all`) | Media (`any`) |
+| Published Headers | Routing Key | Invoice PDF (`all`) | Media (`any`) |
 | --- | --- | :---: | :---: |
 | `invoice`, `pdf` | `ignored` | ✓ | ✗ |
 | `image`, `pdf` | `anything` | ✗ | ✓ |
 | `invoice`, `png` | `ignored.again` | ✗ | ✓ |
 | `image`, `png` | `whatever` | ✗ | ✓ |
 | `invoice`, `PDF` | `ignored` | ✗ | ✗ |
-| `invoice`, thiếu `format` | `ignored` | ✗ | ✗ |
+| `invoice`, missing `format` | `ignored` | ✗ | ✗ |
 
 ```java
 publisher.headers("ignored", "H1", "invoice", "pdf");
@@ -454,28 +454,28 @@ publisher.headers("whatever", "H4", "image", "png");
 publisher.headers("ignored", "H5", "invoice", "PDF");
 ```
 
-Dự kiến `lab.headers.invoicePdf` chứa **H1**; `lab.headers.media` chứa **H2, H3, H4**; H5 không vào queue nào. H4 khớp **hai điều kiện** `any` của **cùng queue** nhưng vẫn chỉ có **một copy**.
+Expected: `lab.headers.invoicePdf` holds **H1**; `lab.headers.media` holds **H2, H3, H4**; H5 enters no queue. H4 matches **both** `any` conditions on **the same queue** yet still produces only **one copy**.
 
-### 8.1. Sai lầm thường gặp
+### 8.1. Common Mistakes
 
-- **Đổi routing key nhưng không đổi headers**: sẽ không thay đổi tuyến trên headers exchange.
-- **Header bị đưa vào payload JSON thay vì message properties**: exchange không tự đọc JSON body để tìm `docType`.
-- **Sai chữ hoa/thường**: `PDF` khác `pdf`; `doctype` khác `docType`.
-- **Sai kiểu giá trị**: header kiểu integer `1` không nhất thiết tương đương String `"1"` trong AMQP field table.
-- **Bỏ một header trong `all`**: thiếu bất kỳ điều kiện nào cũng không match.
-- **Tưởng `x-match` phải có trong message headers**: thực tế đó là **binding argument**, không phải property điều khiển trên message.
+- **Changing the routing key without changing headers**: will not affect routing on a headers exchange.
+- **Putting headers inside the JSON payload instead of message properties**: the exchange does not parse the JSON body to look up `docType`.
+- **Case sensitivity**: `PDF` differs from `pdf`; `doctype` differs from `docType`.
+- **Value type mismatch**: an integer header `1` is not equivalent to String `"1"` in an AMQP field table.
+- **Omitting a header in `all`**: missing any required condition fails the match.
+- **Assuming `x-match` must be in message headers**: it is a **binding argument**, not a control property on the message.
 
-Với RabbitMQ, chế độ `x-match=all|any` không dùng các header đặc biệt bắt đầu bằng `x-` để đánh giá điều kiện; biến thể `all-with-x`/`any-with-x` có thể xét cả chúng. Trong lab này chỉ dùng keys nghiệp vụ `docType` và `format`, không dùng các header `x-...` làm điều kiện.
+In RabbitMQ, `x-match=all|any` ignores special headers prefixed with `x-` when evaluating conditions; `all-with-x`/`any-with-x` variants include them. This lab only uses business keys `docType` and `format` and does not match on `x-...` headers.
 
-### 8.2. Có nên dùng headers thay topic?
+### 8.2. Should You Use Headers Instead of Topic?
 
-**Topic** phù hợp phân cấp như `orders.eu.created` và subscription theo `orders.#`. **Headers** phù hợp trường hợp phải kết hợp **nhiều chiều metadata độc lập** (ví dụ `docType=invoice AND format=pdf`). Đừng chọn headers chỉ vì muốn “linh hoạt”: binding arguments, kiểu dữ liệu và phân quyền/validation trở nên khó kiểm soát hơn. Message headers do publisher đưa vào **không thể thay thế authentication/authorization**.
+**Topic** fits hierarchical keys like `orders.eu.created` and subscriptions like `orders.#`. **Headers** fits scenarios requiring combinations of **independent metadata dimensions** (e.g., `docType=invoice AND format=pdf`). Do not pick headers just for "flexibility": binding arguments, value types, and authorization/validation become harder to control. Message headers supplied by a publisher **cannot substitute for authentication/authorization**.
 
-## 9. Dùng `@RabbitListener` sau khi broker đã route
+## 9. Using `@RabbitListener` After Broker Routing
 
-Một điểm dễ nhầm ở Spring AMQP: `@RabbitListener` thường đăng ký một consumer trên **queue**, nó không tự trở thành “direct listener”, “topic listener” hay “headers listener”. Exchange đã route message **vào queue** trước khi listener xử lý.
+A common misconception in Spring AMQP: `@RabbitListener` normally registers a consumer on a **queue**—it does not become a "direct listener", "topic listener", or "headers listener". The exchange has already routed the message **into a queue** before the listener handles it.
 
-Ta tạo listener chỉ consume `lab.direct.listener` — queue **khác** `lab.direct.orders` nhưng có cùng binding key `order.created`. Để tránh làm lệch test polling ở mục 10, bean chỉ bật trong profile `demo-listener`:
+We create a listener that only consumes `lab.direct.listener` — a **different queue** from `lab.direct.orders` sharing the `order.created` binding key. To avoid interfering with polling tests in Section 10, the bean is enabled only in profile `demo-listener`:
 
 ```java
 import org.slf4j.Logger;
@@ -498,30 +498,30 @@ public class OrderCreatedDemoListener {
 }
 ```
 
-Khi chạy cả hai profiles `demo,demo-listener`, runner phát `D-demo-created`; listener in ra dòng log và RabbitMQ có thể xóa delivery khỏi **queue listener** sau khi container ACK. **Queue `lab.direct.orders` vẫn giữ bản sao riêng** nếu không có consumer nào lấy nó. Điều này cho thấy:
+When running both profiles `demo,demo-listener`, the runner publishes `D-demo-created`; the listener logs it and RabbitMQ removes the delivery from the **listener queue** after the container ACKs. **Queue `lab.direct.orders` keeps its own copy** if no consumer reads it. This demonstrates:
 
-1. Exchange route đến nhiều queue; mỗi queue có lifecycle riêng.
-2. Listener ACK chỉ ảnh hưởng delivery của queue đang consume.
-3. Nếu một `@RabbitListener` khác cùng consume **chính `lab.direct.listener`**, hai listener là **competing consumers**; họ không cùng nhận mọi message.
-4. Listener ném exception có thể tạo redelivery/requeue theo container retry policy; **redelivery** không có nghĩa exchange định tuyến lại một publish mới.
+1. An exchange routes to multiple queues; each queue has an independent lifecycle.
+2. A listener ACK affects only the delivery on the queue it consumes from.
+3. If another `@RabbitListener` consumes **the same `lab.direct.listener` queue**, the two listeners are **competing consumers**; they do not both receive every message.
+4. A listener throwing an exception can trigger redelivery/requeue per the container retry policy; **redelivery** does not mean the exchange re-routes a fresh publish.
 
-Đừng log toàn bộ message body/headers nhạy cảm trong production. Ở lab payload chỉ là chuỗi giả lập.
+Never log full sensitive message bodies or headers in production. In the lab, payloads are just dummy strings.
 
-## 10. Integration test: chứng minh routing trên RabbitMQ thật
+## 10. Integration Tests: Proving Routing on Real RabbitMQ
 
-**Mock `RabbitTemplate` không đủ** cho bài này: nó chỉ xác nhận Java đã gọi đúng exchange/key, không chạy thuật toán routing của broker. `TestRabbitTemplate` trong `spring-rabbit-test` cũng giúp kiểm tra listener **không cần broker**, nên không thể thay thế phép thử direct/topic/fanout/headers **trên một RabbitMQ thật**.
+**Mocking `RabbitTemplate` is insufficient** here: it only verifies that Java called the right exchange/key without running the broker's routing algorithm. `TestRabbitTemplate` in `spring-rabbit-test` also tests listeners **without a broker**, so it cannot replace testing direct/topic/fanout/headers **on a real RabbitMQ broker**.
 
-Ta dùng JUnit 5 và Testcontainers 2.x. Bài test tạo RabbitMQ cô lập, Spring Boot tự khai báo topology từ `Declarables`, rồi test dùng `RabbitTemplate.receiveAndConvert(queueName, timeoutMillis)` để kiểm tra message trong **mỗi queue thăm dò**.
+We use JUnit 5 and Testcontainers 2.x. The test starts an isolated RabbitMQ container, Spring Boot declares the topology from `Declarables`, and the test uses `RabbitTemplate.receiveAndConvert(queueName, timeoutMillis)` to check messages in **each probe queue**.
 
-### 10.1. Tính cô lập và điều kiện chạy
+### 10.1. Isolation and Execution Conditions
 
-- Các test giả định **không bật** profile `demo` hoặc `demo-listener`: runner không tự phát message và listener không tranh queue.
-- Tất cả queue `lab.*` chỉ nằm trong **broker Testcontainers riêng cho suite**. Trước mỗi test, purge các queue lab để xóa backlog test trước. **Không purge queue dùng chung/production**.
-- Trong test class này, dùng một publisher, không bật competing consumers, không có priority hoặc retry để assertion thứ tự payload trong **từng queue** trở nên ổn định.
-- Trong CI, Testcontainers cần Docker/Podman runtime; nếu không có runtime, test phải báo **environment failure**, không đánh dấu test messaging pass vì bị skip.
-- Khi chuyển Testcontainers 1.x sang 2.x, package `RabbitMQContainer` thay đổi. Đoạn dưới dùng `org.testcontainers.rabbitmq.RabbitMQContainer` của **2.x**.
+- Tests assume profiles `demo` and `demo-listener` are **disabled**: the runner does not auto-publish and the listener does not drain queues.
+- All `lab.*` queues live strictly inside the **dedicated Testcontainers broker for the suite**. Before each test, purge the lab queues to clear prior test residue. **Never purge shared or production queues.**
+- In this test class, there is a single publisher, no competing consumers, no priority queues, and no retries, making payload order assertions per **individual queue** deterministic.
+- In CI, Testcontainers requires a Docker/Podman runtime; if unavailable, the test must fail as an **environment failure** rather than marking messaging tests as passed via skipping.
+- Moving from Testcontainers 1.x to 2.x changes the `RabbitMQContainer` package. The snippet below uses `org.testcontainers.rabbitmq.RabbitMQContainer` from **2.x**.
 
-### 10.2. Lớp integration test hoàn chỉnh
+### 10.2. Complete Integration Test Class
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -570,7 +570,7 @@ class FourExchangeRoutingIT {
 
     @BeforeEach
     void resetLabQueues() {
-        // CHỈ an toàn vì broker là container test cô lập.
+        // ONLY safe because the broker is an isolated test container.
         for (String queue : List.of(
                 RoutingLabTopology.D_ORDERS,
                 RoutingLabTopology.D_ALERTS,
@@ -595,8 +595,8 @@ class FourExchangeRoutingIT {
                     .isNotNull();
             received.add(value.toString());
         }
-        // Trong lab có một producer và không có consumer cạnh tranh,
-        // phép kiểm tra này đủ quan sát queue rỗng sau số message kỳ vọng.
+        // In this lab with one publisher and no competing consumers,
+        // this check suffices to observe the queue is empty after expected messages.
         assertThat(template.receiveAndConvert(queueName, 200L))
                 .as("Unexpected extra message on %s", queueName)
                 .isNull();
@@ -608,13 +608,13 @@ class FourExchangeRoutingIT {
         publisher.direct("order.created", "D1");
         publisher.direct("order.failed", "D2");
         publisher.direct("payment.failed", "D3");
-        publisher.direct("order.paid", "D4");  // Không có binding.
+        publisher.direct("order.paid", "D4");  // No matching binding.
 
         assertThat(receiveExactly(RoutingLabTopology.D_ORDERS, 1))
                 .containsExactly("D1");
         assertThat(receiveExactly(RoutingLabTopology.D_ALERTS, 2))
                 .containsExactly("D2", "D3");
-        // Hai queue khác nhau cùng bind order.created.
+        // Two different queues both bound to order.created.
         assertThat(receiveExactly(RoutingLabTopology.D_LISTENER, 1))
                 .containsExactly("D1");
     }
@@ -630,7 +630,7 @@ class FourExchangeRoutingIT {
 
         assertThat(receiveExactly(RoutingLabTopology.T_SHORT, 2))
                 .containsExactly("T1", "T6");
-        // T1 match 2 bindings của family, nhưng chỉ 1 copy.
+        // T1 matches 2 bindings of family, yet only 1 copy arrives.
         assertThat(receiveExactly(RoutingLabTopology.T_FAMILY, 5))
                 .containsExactly("T1", "T2", "T4", "T5", "T6");
         assertThat(receiveExactly(RoutingLabTopology.T_CRITICAL, 3))
@@ -660,50 +660,50 @@ class FourExchangeRoutingIT {
                 .containsExactly("H1");
         assertThat(receiveExactly(RoutingLabTopology.H_MEDIA, 3))
                 .containsExactly("H2", "H3", "H4");
-        // H5 không match do format=PDF khác format=pdf và png.
+        // H5 does not match because format=PDF differs from format=pdf and png.
     }
 }
 ```
 
-**Đọc kết quả:** với `direct`, một publish D1 dẫn đến hai queues; với `topic`, `orders.critical` tới ba queues; với `fanout`, hai queues luôn nhận; với `headers`, H4 thỏa cả hai điều kiện của `any` nhưng queue media chỉ có **một** copy.
+**Reading the Results:** with `direct`, one publish D1 reaches two queues; with `topic`, `orders.critical` reaches three queues; with `fanout`, both queues always receive; with `headers`, H4 satisfies both `any` conditions yet the media queue holds only **one** copy.
 
-| Phép thử | Dữ liệu nhận mong đợi |
+| Test Case | Expected Received Data |
 | --- | --- |
-| Direct | orders: D1; alerts: D2,D3; listener: D1; D4 không match |
+| Direct | orders: D1; alerts: D2,D3; listener: D1; D4 unmatched |
 | Topic | short: T1,T6; family: T1,T2,T4,T5,T6; critical: T3,T4,T6 |
 | Fanout | audit: F1,F2; notify: F1,F2 |
-| Headers | invoicePdf: H1; media: H2,H3,H4; H5 không match |
+| Headers | invoicePdf: H1; media: H2,H3,H4; H5 unmatched |
 
-Các test trên không khẳng định **publisher confirm** đã về hoặc **DB transaction** đã commit; chúng chỉ xác nhận route vào queue broker. Khi test âm tính (không có message), nên có deadline hữu hạn và có thể thêm confirm barrier để tránh false positive nếu publish chưa được broker xử lý. Không chữa flaky test bằng `Thread.sleep(100)` hoặc bỏ assertion queue phải rỗng.
+These tests do not prove **publisher confirms** arrived or **DB transactions** committed; they solely verify routing into broker queues. When testing negative cases (no message), use a bounded deadline and consider a confirm barrier to avoid false positives before the broker processes the publish. Never paper over flaky tests with `Thread.sleep(100)` or remove the empty-queue assertion.
 
-### 10.3. Thử thủ công không dùng Testcontainers
+### 10.3. Manual Testing Without Testcontainers
 
-Trong broker local chỉ dành cho lab, bật profile `demo`, quan sát `Messages ready` trong Management UI và so sánh với bảng ở mục 5–8. Nếu dùng nút **Get messages** để kiểm tra body, biết rằng thao tác đó có thể thay đổi queue state tùy ACK mode được chọn; không thực hiện trên hàng đợi production.
+On a local lab-only broker, enable profile `demo`, observe `Messages ready` in the Management UI, and compare against the tables in Sections 5–8. If using **Get messages** to inspect bodies, note that it may mutate queue state depending on the selected ACK mode; never do this on production queues.
 
-Bạn cũng có thể viết test nhỏ bằng `AmqpAdmin.declareExchange`, `declareQueue`, `declareBinding`, rồi publish và dùng `RabbitTemplate.receiveAndConvert(...)` để kiểm chứng. Bằng chứng quan trọng là **broker thật đã định tuyến**, không phải method Java được mock đúng.
+You can also write a small test using `AmqpAdmin.declareExchange`, `declareQueue`, `declareBinding`, then publish and call `RabbitTemplate.receiveAndConvert(...)` to verify. The real proof is **the actual broker performing the routing**, not mocked Java methods.
 
-## 11. Message không đến queue: phân biệt publisher returns và confirms
+## 11. Message Never Reaches a Queue: Distinguishing Publisher Returns and Confirms
 
-Trường hợp `D4` ở direct hoặc `H5` ở headers **không có queue khớp**. `RabbitTemplate.convertAndSend()` vẫn có thể trả về bình thường vì gửi thành công đến exchange **không đồng nghĩa có destination queue**.
+Cases like `D4` in direct or `H5` in headers **have no matching queue**. `RabbitTemplate.convertAndSend()` can still return normally because reaching an exchange **does not guarantee a destination queue exists**.
 
 ```mermaid
 flowchart TD
-    P["RabbitTemplate publish"] --> E{"Exchange tồn tại?"}
-    E -->|"Không"| ERR["Channel exception / NOT_FOUND"]
-    E -->|"Có"| B{"Có binding/queue khớp?"}
-    B -->|"Có"| Q["Route vào queue"]
-    B -->|"Không, mandatory=false"| DROP["Unroutable (có thể bị discard)"]
-    B -->|"Không, mandatory=true"| RET["basic.return / ReturnsCallback"]
-    Q --> CF["Publisher confirm ACK nếu bật"]
+    P["RabbitTemplate publish"] --> E{"Exchange exists?"}
+    E -->|"No"| ERR["Channel exception / NOT_FOUND"]
+    E -->|"Yes"| B{"Matching binding/queue?"}
+    B -->|"Yes"| Q["Routed to queue"]
+    B -->|"No, mandatory=false"| DROP["Unroutable (may be discarded)"]
+    B -->|"No, mandatory=true"| RET["basic.return / ReturnsCallback"]
+    Q --> CF["Publisher confirm ACK if enabled"]
     RET --> CF
     DROP --> CF
 ```
 
-Nếu exchange có **alternate exchange**, message không route được có thể đi sang exchange dự phòng thay vì bị discard hoặc return theo đường đơn giản trên. Đừng suy mọi publish unroutable luôn bị mất: xem topology thực tế.
+If an exchange has an **alternate exchange**, unroutable messages may be forwarded to the fallback exchange instead of being discarded or returned along the simple path above. Do not assume every unroutable publish is always lost: inspect the actual topology.
 
-### 11.1. Bật publisher returns và confirms
+### 11.1. Enabling Publisher Returns and Confirms
 
-Thêm vào cấu hình RabbitMQ của lab:
+Add to the lab's RabbitMQ configuration:
 
 ```yaml
 spring:
@@ -714,7 +714,7 @@ spring:
       mandatory: true
 ```
 
-Cấu hình này **bổ sung** vào `application.yml` ở mục 2. Để quan sát message không route được, có thể gắn một `ReturnsCallback` cho template lab:
+This configuration **augments** `application.yml` in Section 2. To observe unroutable messages, attach a `ReturnsCallback` to the lab template:
 
 ```java
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -735,16 +735,16 @@ public class RoutingReturnDiagnostics {
 }
 ```
 
-**Chỉ dùng một callback được điều phối trên một `RabbitTemplate`.** Trong ứng dụng thật, nếu thư viện khác đã cài returns callback, không ghi đè tùy tiện; có thể tạo dedicated template hoặc cấu hình return/error pipeline tập trung. Không log toàn bộ message body/headers chứa dữ liệu nhạy cảm.
+**Use only one coordinated callback per `RabbitTemplate`.** In a real application, if another library already installs a returns callback, do not overwrite it arbitrarily; create a dedicated template or configure a centralized return/error pipeline. Avoid logging full message bodies or headers containing sensitive data.
 
-### 11.2. Correlated confirm và returned message
+### 11.2. Correlated Confirm and Returned Message
 
 ```java
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import org.springframework.amqp.rabbit.connection.CorrelationData;
 
-// Đoạn trong một method đã được inject RabbitTemplate template.
+// Snippet inside a method with an injected RabbitTemplate template.
 CorrelationData correlation =
         new CorrelationData(UUID.randomUUID().toString());
 template.convertAndSend(
@@ -761,133 +761,132 @@ if (!confirm.isAck() || correlation.getReturned() != null) {
 }
 ```
 
-Điều kiện: connection factory cần bật **correlated publisher confirms**, `mandatory` và `publisher-returns` như trên; `RabbitTemplate` phải hỗ trợ callback/correlation đúng phiên bản Spring AMQP. Ví dụ này **không phải một Java class độc lập** mà là đoạn code chèn vào service/test.
+Requirements: the connection factory must enable **correlated publisher confirms**, `mandatory`, and `publisher-returns` as above; `RabbitTemplate` must support callbacks/correlation for your Spring AMQP version. This example is **not a standalone Java class**, but a snippet placed inside a service or test.
 
-**Quan trọng:** publisher **confirm ACK** và publisher **return** trả lời hai câu hỏi khác nhau:
+**Important:** publisher **confirm ACK** and publisher **return** answer two different questions:
 
-- Confirm ACK: broker đã chấp nhận/xử lý publish theo semantics confirm.
-- Return: message `mandatory` không tìm thấy queue phù hợp sau exchange routing.
+- Confirm ACK: the broker accepted/handled the publish per confirm semantics.
+- Return: a `mandatory` message found no matching queue after exchange routing.
 
-Một publish không route được **vẫn có thể nhận confirm ACK**. Vì vậy muốn biết publish có đến queue phù hợp không, không được chỉ kiểm tra `confirm.isAck()`. Nếu mạng đứt trước confirm, kết quả publish có thể **UNKNOWN**, và retry có thể tạo duplicate; dùng `eventId`/outbox/idempotency thay vì hứa exactly-once.
+An unroutable publish **can still receive a confirm ACK**. Therefore, to know whether a publish reached a matching queue, checking `confirm.isAck()` alone is insufficient. If the network drops before the confirm arrives, the publish outcome may be **UNKNOWN**, and retrying can create duplicates; use `eventId`/outbox/idempotency rather than promising exactly-once delivery.
 
-### 11.3. Alternate exchange, DLX và retry không thay thế nhau
+### 11.3. Alternate Exchange, DLX, and Retry Do Not Replace Each Other
 
-| Cơ chế | Khi nào được áp dụng? | Kết quả mong đợi |
+| Mechanism | When Is It Applied? | Expected Outcome |
 | --- | --- | --- |
-| **Alternate exchange** | Exchange gốc không route được message | Broker có thể chuyển tiếp sang exchange/queue fallback |
-| **Mandatory return** | Publish không có queue route phù hợp (không bị alternate routing xử lý) | Producer có thể quan sát và quyết định sửa/retry |
-| **Dead-letter exchange (DLX)** | Message **đã ở queue** nhưng bị reject không requeue, TTL hết, delivery limit hoặc tình huống dead-letter khác | Message có thể được route sang queue lỗi |
-| **Consumer retry/requeue** | Listener đã nhận delivery nhưng xử lý lỗi | Delivery được thử lại hoặc chuyển sang DLX theo chính sách |
+| **Alternate exchange** | Original exchange cannot route the message | Broker may forward to a fallback exchange/queue |
+| **Mandatory return** | Publish has no matching queue route (and no alternate routing handles it) | Producer can observe and decide to fix/retry |
+| **Dead-letter exchange (DLX)** | Message **is already in a queue** and is rejected without requeue, TTL expires, delivery limit is hit, or another dead-letter trigger occurs | Message can be routed to an error queue |
+| **Consumer retry/requeue** | Listener received delivery but processing failed | Delivery is retried or moved to DLX per policy |
 
-Không kỳ vọng `D4` hay `H5` tự động xuất hiện trong DLQ nếu chúng **chưa từng vào queue nguồn**. Đây là lỗi topology/unroutable, không phải consumer đã reject.
+Do not expect `D4` or `H5` to automatically appear in a DLQ if they **never entered the source queue**. That is a topology/unroutable issue, not a consumer rejection.
 
-## 12. Những lỗi chẩn đoán dễ nhầm
+## 12. Commonly Misdiagnosed Errors
 
-| Triệu chứng | Khả năng cao | Cách xác minh/sửa |
+| Symptom | Most Likely Cause | How to Verify / Fix |
 | --- | --- | --- |
-| Direct `order.paid` không vào queue | Binding key không khớp | Kiểm tra exchange `lab.direct`, thêm đúng binding hoặc sửa publisher |
-| Topic `orders.eu.created` không vào `orders.*` | `*` chỉ một segment | Dùng `orders.#` hoặc `orders.*.*` |
-| Topic `orders` vào `orders.#` | `#` cho phép 0 segment | Đây là hành vi đúng; sửa pattern nếu không muốn |
-| Fanout chỉ thấy log một listener | Queue thứ hai không có consumer, hoặc consumer đã ACK | Kiểm tra **queue counts + bindings** trước khi nhìn log |
-| Headers key đúng nhưng không route | Headers exchange bỏ qua key | Kiểm tra message properties headers và binding args |
-| Headers `PDF` không khớp `pdf` | Khác chữ hoa/thường hoặc kiểu AMQP | Chuẩn hóa metadata, kiểm tra header thực |
-| Publish trả bình thường nhưng queue rỗng | Unroutable, wrong vhost hoặc consumer đã nhận | Bật returns/confirms, xem queue Ready/Unacked, vhost |
-| `PRECONDITION_FAILED` khi startup | Exchange/queue cùng tên khác type/durability/arguments | Kiểm tra resource hiện hữu, dùng migration thay vì redeclare |
-| Một publish tạo nhiều copy ở các queue | Nhiều queue khớp binding | Đây là fanout-like routing hợp lệ, không phải lỗi |
-| Một queue chỉ có một copy dù hai bindings cùng match | Broker deduplicate route theo queue | Không cần sửa; muốn hai nhánh hãy tạo hai queues |
-| Message đã thấy rồi lại mất | Listener đã ACK, polling đã lấy hoặc TTL hết | Kiểm tra ACK/consumer/broker policy, không kết luận routing sai |
-| Message xử lý hai lần | Producer duplicate, ACK thất bại, redelivery | Business idempotency theo `operationId`/`eventId` |
-| Test không ổn định khi chạy lại | Queue durable còn dữ liệu hoặc test cạnh tranh | Tách vhost/queue test, dọn dữ liệu thuộc quyền sở hữu |
+| Direct `order.paid` does not enter queue | Binding key does not match | Check `lab.direct` exchange, add binding or fix publisher |
+| Topic `orders.eu.created` misses `orders.*` | `*` matches only one segment | Use `orders.#` or `orders.*.*` |
+| Topic `orders` enters `orders.#` | `#` allows 0 segments | Expected behavior; change pattern if unwanted |
+| Fanout only shows logs from one listener | Second queue lacks a consumer, or consumer already ACKed | Check **queue counts + bindings** before reading logs |
+| Headers key is right but does not route | Headers exchange ignores routing key | Check message property headers and binding args |
+| Headers `PDF` fails to match `pdf` | Case mismatch or AMQP value type mismatch | Normalize metadata, inspect actual headers |
+| Publish returns normally yet queue is empty | Unroutable, wrong vhost, or consumer already consumed | Enable returns/confirms, check Ready/Unacked, vhost |
+| `PRECONDITION_FAILED` on startup | Existing exchange/queue differs in type/durability/arguments | Inspect existing resource; use migration instead of redeclaring |
+| One publish creates copies across queues | Multiple queues matched bindings | Valid fanout-like routing, not a bug |
+| One queue gets one copy despite two matching bindings | Broker deduplicates routing per queue | No fix needed; create two queues if two branches are wanted |
+| Message appeared then vanished | Listener ACKed, polling consumed, or TTL expired | Check ACK/consumer/broker policies before blaming routing |
+| Message processed twice | Producer duplicate, failed ACK, redelivery | Business idempotency via `operationId`/`eventId` |
+| Flaky test on reruns | Durable queue still holds messages or tests compete | Isolate test vhost/queues and clean owned test data |
 
-### 12.1. Runbook 6 bước khi message “mất”
+### 12.1. 6-Step Runbook When a Message Is "Missing"
 
-1. Xác định **exchange name, type và vhost** mà producer thực sự gửi. Đừng suy từ tên queue của listener.
-2. Đối chiếu **routing key và message headers thật**, gồm chữ hoa/thường và kiểu dữ liệu.
-3. Mở **Bindings** trong RabbitMQ UI và so theo direct/topic/fanout/headers. Kiểm tra queue có tồn tại không.
-4. Nếu queue có `Ready`/`Unacked`, xét consumer đang nhận, prefetch, ACK và retry; đừng sửa exchange khi vấn đề xảy ra **sau routing**.
-5. Nếu exchange tồn tại nhưng queue không tăng, bật `mandatory` returns và correlated confirms để phân biệt no-route với các lỗi publish khác.
-6. Nếu listener nhận nhưng business DB không cập nhật, kiểm tra message conversion, transaction, ACK/requeue/DLX và idempotency của `@RabbitListener`.
+1. Identify the **exchange name, type, and vhost** the producer actually sends to. Do not guess from the listener's queue name.
+2. Compare the **actual routing key and message headers**, including case and data types.
+3. Open **Bindings** in the RabbitMQ UI and evaluate direct/topic/fanout/headers rules. Verify the queue exists.
+4. If the queue shows `Ready`/`Unacked`, inspect active consumers, prefetch, ACKs, and retries; do not change the exchange when the issue occurs **after routing**.
+5. If the exchange exists yet queue depth does not grow, enable `mandatory` returns and correlated confirms to separate no-route from other publish failures.
+6. If the listener receives messages but the business DB does not update, check message conversion, transactions, ACK/requeue/DLX, and `@RabbitListener` idempotency.
 
-Trong production, **không purge/delete** queue và không dùng nút Get message với chế độ ACK khi chưa được phép. Dùng queue test, audit hoặc trace/log có phân quyền để bảo toàn dữ liệu.
+In production, **never purge/delete** queues or use Get messages with ACK mode without authorization. Use test queues, audits, or authorized traces/logs to preserve data.
 
-## 13. Mở rộng độ tin cậy: routing chỉ là một bước
+## 13. Extending Reliability: Routing Is Only One Step
 
-### 13.1. Durable queue khác persistent message
+### 13.1. Durable Queue vs. Persistent Message
 
-Exchange durable và queue durable là **topology bền vững** qua restart broker, nhưng không có nghĩa mọi message publish chắc chắn được lưu an toàn. Cần xem message delivery mode, queue type/policy và publisher confirms; sau khi route vào queue, consumer cần ACK sau khi business transaction **thật sự bền vững**.
+Durable exchanges and durable queues form **persistent topology** across broker restarts, yet that alone does not guarantee every published message survives safely. Check message delivery mode, queue type/policies, and publisher confirms; after routing into a queue, the consumer must ACK only after its business transaction is **truly persisted**.
 
-### 13.2. Một event có thể đến nhiều lần
+### 13.2. One Event Can Arrive Multiple Times
 
-Nếu DB commit rồi connection mất trước ACK, RabbitMQ có thể redeliver. Nếu producer mất confirm rồi retry, RabbitMQ có thể nhận hai publish có cùng ý nghĩa nghiệp vụ. Với `OrderCreated`, dùng `eventId`/`operationId` và bảng dedupe/unique constraint để business effect chỉ thực hiện một lần. Khi DB commit và event publish phải đi cùng nhau, cân nhắc **transactional outbox**. Exchange type **không** giải quyết distributed transaction.
+If the DB commits and the connection drops before ACK, RabbitMQ may redeliver. If a producer loses a confirm and retries, RabbitMQ may receive two publishes with the same business meaning. For `OrderCreated`, use `eventId`/`operationId` and a dedup table/unique constraint so the business effect executes once. When DB commit and event publish must stay consistent, consider a **transactional outbox**. Exchange types **do not** solve distributed transactions.
 
-### 13.3. Thứ tự không được bảo đảm chỉ nhờ exchange
+### 13.3. Ordering Is Not Guaranteed by Exchanges Alone
 
-Một publish vào một queue rồi được hai `@RabbitListener` trên hai pod consume vẫn có thể **commit ngoài thứ tự**, dù broker enqueue theo FIFO. Nếu cần `OrderCreated` trước `OrderPaid` theo `orderId`, phải kiểm soát concurrency/prefetch, phân vùng theo khóa, Single Active Consumer hoặc sequence/version guard. Direct/topic/fanout/headers chỉ quyết định **queue đích**.
+Publishing into one queue consumed by two `@RabbitListener` instances across two pods can still **commit out of order**, even though the broker enqueues FIFO. If `OrderCreated` must precede `OrderPaid` per `orderId`, control concurrency/prefetch, partition by key, use Single Active Consumer, or enforce sequence/version guards. Direct/topic/fanout/headers only determine **the target queues**.
 
-### 13.4. Quan sát và bảo mật
+### 13.4. Observability and Security
 
-Đo publish/confirm/return rate, queue Ready/Unacked, consumer count, redelivery, DLQ và handler latency. Metric labels nên hữu hạn như `exchange_type`, `queue_class`, `outcome`; tránh đặt `customerId`, `orderId`, `messageId` vào tag vô hạn. Headers không phải quyền truy cập: một publisher không đáng tin có thể tự gửi `docType=image` nếu app không validate. Dùng authentication, ACL/vhost, TLS và business authorization phù hợp.
+Track publish/confirm/return rates, queue Ready/Unacked, consumer count, redeliveries, DLQ depth, and handler latency. Metric labels should remain bounded (e.g., `exchange_type`, `queue_class`, `outcome`); avoid unbounded tags like `customerId`, `orderId`, or `messageId`. Headers are not authorization: an untrusted publisher can send `docType=image` if the app fails to validate. Apply authentication, ACLs/vhosts, TLS, and proper business authorization.
 
-## 14. Bài tập tự làm
+## 14. Hands-On Exercises
 
-### A. Direct: nhiều binding cùng key
+### A. Direct: Multiple Bindings with the Same Key
 
-Thêm queue `lab.direct.audit` bind `order.created` vào `lab.direct`, sau đó publish D10. **Kỳ vọng:** `lab.direct.orders`, `lab.direct.listener` và `lab.direct.audit` mỗi queue nhận một copy. Tạo thêm một binding giống hệt đến cùng `lab.direct.audit`: queue đó **không** có hai copy chỉ do duplicate binding.
+Add queue `lab.direct.audit` bound to `order.created` on `lab.direct`, then publish D10. **Expected:** `lab.direct.orders`, `lab.direct.listener`, and `lab.direct.audit` each receive one copy. Add another identical binding to the same `lab.direct.audit`: that queue **does not** get two copies from duplicate bindings.
 
-### B. Topic: vùng địa lý
+### B. Topic: Geographic Regions
 
-Tạo queue `lab.topic.eu` với binding `orders.eu.*`. Gửi `orders.eu.created`, `orders.eu.critical`, `orders.apac.created`, `orders.eu.fr.created`. **Kỳ vọng:** hai key đầu match, hai key sau không. Đổi pattern sang `orders.eu.#` trong bài lab và giải thích vì sao pattern mới còn khớp `orders.eu`.
+Create queue `lab.topic.eu` bound with `orders.eu.*`. Send `orders.eu.created`, `orders.eu.critical`, `orders.apac.created`, `orders.eu.fr.created`. **Expected:** the first two match, the latter two do not. Change the pattern to `orders.eu.#` in the lab and explain why the new pattern also matches `orders.eu`.
 
-### C. Fanout: broadcast so với competing consumers
+### C. Fanout: Broadcast vs. Competing Consumers
 
-Cho hai listeners cùng đọc queue `lab.fanout.audit` và một listener đọc `lab.fanout.notify`. Gửi 10 messages. **Kỳ vọng:** mỗi queue nhận 10 deliveries; các audit listeners chia nhau xử lý, không phải mỗi listener đều nhận đủ 10; số lần chia không nhất thiết 5–5.
+Point two listeners at `lab.fanout.audit` and one listener at `lab.fanout.notify`. Send 10 messages. **Expected:** each queue gets 10 deliveries; the audit listeners split the work rather than each receiving all 10; the split is not guaranteed to be 5–5.
 
-### D. Headers: thay đổi `all`/`any`
+### D. Headers: Changing `all`/`any`
 
-Thử `docType=image` nhưng thiếu `format`, và `docType=invoice`, `format=png`. **Kỳ vọng:** `lab.headers.media` nhận cả hai vì `any`, còn `invoicePdf` không nhận. Thử khai báo **queue lab mới** với `all` cho media để thấy sự khác biệt. Không tự redeclare cùng queue với arguments khác gây `PRECONDITION_FAILED`.
+Try `docType=image` without `format`, and `docType=invoice`, `format=png`. **Expected:** `lab.headers.media` receives both because of `any`, while `invoicePdf` receives neither. Declare a **new lab queue** with `all` for media to see the difference. Never redeclare an existing queue with different arguments and trigger `PRECONDITION_FAILED`.
 
-### E. Không có binding: returns
+### E. Missing Binding: Returns
 
-Bật `mandatory=true`, correlated confirms và returns. Gửi `order.unknown` tới direct exchange, quan sát `basic.return`. Sau đó thêm một binding phù hợp và gửi lại. **Kỳ vọng:** lần sau queue nhận message; **confirm ACK có thể xuất hiện ở cả lần unroutable** lẫn lần routed.
+Enable `mandatory=true`, correlated confirms, and returns. Send `order.unknown` to the direct exchange and observe `basic.return`. Then add a matching binding and resend. **Expected:** the second publish enters the queue; **confirm ACK may arrive for both the unroutable attempt** and the routed attempt.
 
-### F. Consumer reject và DLQ
+### F. Consumer Reject and DLQ
 
-Tạo một queue lỗi riêng được bind vào exchange, có DLX và `@RabbitListener` cố tình ném exception. Xác nhận message **đã route vào queue** rồi mới bị reject và có thể dead-letter. So với trường hợp `D4` không có binding: D4 chưa được enqueue nên không phải một rejected delivery.
+Create a dedicated error queue bound to an exchange with a DLX and a `@RabbitListener` that intentionally throws an exception. Confirm the message **routed into the queue** first before being rejected and potentially dead-lettered. Compare with `D4` having no binding: D4 was never enqueued and thus is not a rejected delivery.
 
-### 14.1. Thang tự đánh giá
+### 14.1. Self-Assessment Rubric
 
-| Mức độ | Chứng cứ đạt |
+| Level | Evidence of Mastery |
 | --- | --- |
-| **Cơ bản** | Dự đoán đúng direct, fanout, vẽ được đường đi exchange → queue → consumer |
-| **Khá** | Giải thích và test đúng `*`, `#`, `x-match=all|any`, nhiều binding cùng queue |
-| **Tốt** | Tự viết integration test broker thật và cô lập probe queues với listener queues |
-| **Nâng cao** | Phân biệt mandatory returns, confirms, DLX, ACK và xử lý duplicate business effect |
+| **Basic** | Correctly predicts direct and fanout routing and diagrams exchange → queue → consumer |
+| **Intermediate** | Explains and tests `*`, `#`, `x-match=all|any`, and multiple bindings on the same queue |
+| **Proficient** | Writes real-broker integration tests isolating probe queues from listener queues |
+| **Advanced** | Distinguishes mandatory returns, confirms, DLX, and ACKs, and handles duplicate business effects |
 
-## 15. Checklist trước khi áp dụng vào dự án thật
+## 15. Pre-Production Checklist
 
-1. **Đã chọn đúng exchange?** Direct exact key, topic theo pattern, fanout broadcast, headers dựa trên metadata.
-2. **Biết rõ số queue nhận?** Nhiều queues match → nhiều copies; nhiều bindings của **cùng queue** → một copy cho mỗi publish.
-3. **Có tách routing và consumption?** `@RabbitListener` không phải nơi quyết định exchange routes.
-4. **Đã khai báo topology nhất quán?** Tên/type/durability/queue arguments, vhost và quyền không bị xung đột khi deploy.
-5. **Đã xét unroutable?** `mandatory` returns hoặc alternate exchange; không nhầm no-route với DLX sau enqueue.
-6. **Có publisher confirm?** Không đồng nhất broker confirm ACK với consumer ACK hoặc DB commit.
-7. **Có retry/DLQ/idempotency?** Có `eventId` và xử lý redelivery an toàn cho nghiệp vụ.
-8. **Có bảo mật headers?** Không coi header do client tự gắn là quyền hạn; giới hạn dữ liệu nhạy cảm trong log.
-9. **Đã test broker thật?** Có Testcontainers, assertion theo queue, timeout hữu hạn và môi trường cô lập.
-10. **Có quan sát vận hành?** Backlog, unacked, returns, confirms, dead-letter và error budget phù hợp.
+1. **Right exchange chosen?** Direct for exact keys, topic for patterns, fanout for broadcast, headers for metadata matching.
+2. **Receiving queue count known?** Multiple matching queues → multiple copies; multiple bindings on the **same queue** → one copy per publish.
+3. **Routing separated from consumption?** `@RabbitListener` is not where exchange routing rules are decided.
+4. **Topology declared consistently?** Names/types/durability/queue arguments, vhosts, and permissions do not conflict on deploy.
+5. **Unroutable messages accounted for?** `mandatory` returns or alternate exchange; do not confuse no-route with post-enqueue DLX.
+6. **Publisher confirms enabled?** Never equate broker confirm ACK with consumer ACK or DB commit.
+7. **Retry/DLQ/idempotency in place?** Use `eventId` and handle redelivery safely for business logic.
+8. **Headers secured?** Never treat client-supplied headers as permissions; keep sensitive data out of logs.
+9. **Tested against a real broker?** Use Testcontainers, per-queue assertions, bounded timeouts, and isolated environments.
+10. **Operational observability ready?** Track backlog, unacked, returns, confirms, dead-letters, and suitable error budgets.
 
-**Kết luận:** Khi dùng Spring AMQP, API publish có thể giống hệt nhau nhưng loại exchange quyết định routing: **direct = exact key**, **topic = wildcard theo từng phân đoạn**, **fanout = mọi queue đã bind**, **headers = thuộc tính message với `all/any`**. Hãy dự đoán đường đi trước, tạo exchange/queue/binding rõ ràng, kiểm tra trên broker thật, rồi mới bổ sung publisher confirms/returns, consumer ACK, retry, DLX và idempotency để bảo đảm kết quả nghiệp vụ.
+**Conclusion:** With Spring AMQP, the publish API call can look identical while the exchange type determines routing: **direct = exact key**, **topic = segment-based wildcards**, **fanout = all bound queues**, **headers = message attributes with `all/any`**. Predict the path first, define exchanges/queues/bindings explicitly, verify against a real broker, and then layer in publisher confirms/returns, consumer ACKs, retries, DLXs, and idempotency to safeguard business outcomes.
 
-### Tài liệu tham khảo
+### References
 
-- [RabbitMQ — Exchanges](https://www.rabbitmq.com/docs/exchanges): direct/topic/fanout/headers, default exchange, bindings và alternate exchange.
-- [RabbitMQ — AMQP 0-9-1 Model Explained](https://www.rabbitmq.com/tutorials/amqp-concepts): routing, `x-match=all|any` và header types.
-- [RabbitMQ — Routing tutorial (Spring AMQP)](https://www.rabbitmq.com/tutorials/tutorial-four-spring-amqp): direct routing, binding keys và multiple queues.
-- [RabbitMQ — Topics tutorial (Spring AMQP)](https://www.rabbitmq.com/tutorials/tutorial-five-spring-amqp): `*`, `#` và topic routing.
-- [Spring AMQP — Configuring the Broker](https://docs.spring.io/spring-amqp/reference/amqp/broker-configuration.html): `DirectExchange`, `TopicExchange`, `FanoutExchange`, `HeadersExchange` và `BindingBuilder`.
+- [RabbitMQ — Exchanges](https://www.rabbitmq.com/docs/exchanges): direct/topic/fanout/headers, default exchange, bindings, and alternate exchanges.
+- [RabbitMQ — AMQP 0-9-1 Model Explained](https://www.rabbitmq.com/tutorials/amqp-concepts): routing, `x-match=all|any`, and header types.
+- [RabbitMQ — Routing tutorial (Spring AMQP)](https://www.rabbitmq.com/tutorials/tutorial-four-spring-amqp): direct routing, binding keys, and multiple queues.
+- [RabbitMQ — Topics tutorial (Spring AMQP)](https://www.rabbitmq.com/tutorials/tutorial-five-spring-amqp): `*`, `#`, and topic routing.
+- [Spring AMQP — Configuring the Broker](https://docs.spring.io/spring-amqp/reference/amqp/broker-configuration.html): `DirectExchange`, `TopicExchange`, `FanoutExchange`, `HeadersExchange`, and `BindingBuilder`.
 - [Spring AMQP — Polling Consumer](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/polling-consumer.html): `RabbitTemplate.receiveAndConvert(queueName, timeoutMillis)`.
-- [Spring Boot — AMQP](https://docs.spring.io/spring-boot/reference/messaging/amqp.html): Boot 3/4 starters, `RabbitTemplate` và `RabbitAdmin`.
-- [Testcontainers Java — RabbitMQ](https://java.testcontainers.org/modules/rabbitmq/): broker riêng cho integration test.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): publisher confirms, consumer ACK và reliability boundaries.
-- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): message vào queue rồi mới bị dead-letter.
-
+- [Spring Boot — AMQP](https://docs.spring.io/spring-boot/reference/messaging/amqp.html): Boot 3/4 starters, `RabbitTemplate`, and `RabbitAdmin`.
+- [Testcontainers Java — RabbitMQ](https://java.testcontainers.org/modules/rabbitmq/): dedicated broker for integration tests.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): publisher confirms, consumer ACKs, and reliability boundaries.
+- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): messages dead-lettered after entering a queue.

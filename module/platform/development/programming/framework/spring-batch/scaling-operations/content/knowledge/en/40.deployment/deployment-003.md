@@ -1,29 +1,29 @@
-# Scale worker theo replica trong Spring Batch
+# Scaling Workers by Replicas in Spring Batch
 
-> **Chương:** Triển khai
+> **Chapter:** Deployment
 >
-> **Module:** SPRING_BATCH_SCALING_OPERATIONS — Mở rộng Spring Batch cho workload dữ liệu lớn qua multi-threaded step, parallel steps, partitioning và các mô hình xử lý phân tán phù hợp. Học đo nút thắt, bảo đảm thread safety, retry/restart, vận hành job và lựa chọn kiến trúc theo tài nguyên thực tế.
+> **Module:** SPRING_BATCH_SCALING_OPERATIONS — Scaling Spring Batch for large data workloads through multi-threaded steps, parallel steps, partitioning, and appropriate distributed processing models. Learn to measure bottlenecks, ensure thread safety, handle retry/restart, operate jobs, and choose architectures based on real resource limits.
 
-Khi Spring Batch đã được tách thành **manager** và nhiều **remote worker**, cách tăng năng lực dễ thấy nhất là nâng số replicas của worker Deployment từ 4 lên 12, hoặc để HPA/KEDA điều chỉnh tự động. Nhưng **12 replicas không đồng nghĩa 12 partitions**, không đảm bảo 12 requests được xử lý đồng thời và càng không bảo đảm throughput tăng gấp ba.
+Once Spring Batch has been split into a **manager** and multiple **remote workers**, the most obvious way to boost capacity is raising the worker Deployment's replicas from 4 to 12, or letting HPA/KEDA adjust it automatically. However, **12 replicas does not mean 12 partitions**, does not guarantee 12 requests run concurrently, and certainly does not guarantee triple throughput.
 
-**Scale worker theo replica** là thay đổi số tiến trình/pod có thể tiêu thụ công việc. Để việc này đúng và có ích, phải hiểu **work ownership**, số partitions hoặc chunks cần xử lý, cơ chế request/reply/ACK của broker, `JobRepository`, trạng thái không chắc chắn khi worker bị kill, connection pools, resource quotas và cách làm sạch dữ liệu sau retry/restart.
+**Scaling workers by replicas** means changing the number of processes/pods available to consume work. To do this correctly and effectively, you must understand **work ownership**, the number of partitions or chunks to process, broker request/reply/ACK mechanics, `JobRepository`, uncertain states when a worker is killed, connection pools, resource quotas, and data cleanup after retry/restart.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **replica count**, worker concurrency, partitions, `gridSize`, chunk size và số JobInstances.
-2. Giải thích khi nào tăng số remote workers làm throughput tăng, khi nào chỉ làm tăng contention, queue depth, DB sessions hoặc retry.
-3. Triển khai worker dưới Kubernetes Deployment, cấu hình resource requests/limits, probes, graceful termination và bảo mật.
-4. Chọn mô hình **remote partitioning** hoặc **remote chunking**, xác định metadata/transport cần chia sẻ và quyền sở hữu nhiệm vụ.
-5. Thiết kế HPA/KEDA theo CPU/queue lag với minimum/maximum replicas, admission/backpressure và giới hạn kết nối downstream.
-6. Scale down không mất/cấp trùng dữ liệu, đối soát work còn in-flight và xử lý late replies, ACK loss, old worker vẫn chạy.
-7. Kiểm thử scale up/down, crash, pod eviction, broker redelivery, job restart và business idempotency trong môi trường nhiều JVM.
-8. Đo hiệu quả scaling bằng **unique successful business operations**, latency, worker utilization, backlog age và SLA.
+1. Distinguish **replica count**, worker concurrency, partitions, `gridSize`, chunk size, and JobInstance count.
+2. Explain when adding remote workers increases throughput versus when it only increases contention, queue depth, DB sessions, or retries.
+3. Deploy workers as a Kubernetes Deployment, configuring resource requests/limits, probes, graceful termination, and security.
+4. Choose between **remote partitioning** and **remote chunking**, identifying shared metadata/transport and task ownership.
+5. Design HPA/KEDA around CPU/queue lag with minimum/maximum replicas, admission/backpressure, and downstream connection limits.
+6. Scale down without losing or duplicating data, reconcile in-flight work, and handle late replies, ACK loss, and lingering old workers.
+7. Test scale up/down, crashes, pod eviction, broker redelivery, job restarts, and business idempotency in a multi-JVM environment.
+8. Measure scaling effectiveness using **unique successful business operations**, latency, worker utilization, backlog age, and SLA.
 
-## 1. Từ một JVM đến nhiều worker pods
+## 1. From one JVM to multiple worker pods
 
-Ở mô hình đơn giản:
+In the simple model:
 
 ~~~text
 Spring Batch JVM
@@ -33,7 +33,7 @@ Spring Batch JVM
     ItemReader -> ItemProcessor -> ItemWriter
 ~~~
 
-Khi một node không đủ tài nguyên, có thể chuyển sang remote partitioning:
+When one node runs out of resources, you can move to remote partitioning:
 
 ~~~mermaid
 flowchart TB
@@ -52,22 +52,22 @@ flowchart TB
     JR --> M
 ~~~
 
-Mỗi worker pod là **một tiến trình ứng dụng có khả năng xử lý worker step**. Khi thêm replicas, Kubernetes tạo thêm pods với cùng image/configuration; Spring Batch **không tự lấy một StepExecution rồi chia nhỏ chỉ vì có thêm pods**.
+Each worker pod is **an application process capable of executing the worker step**. When adding replicas, Kubernetes spins up more pods with the same image/configuration; Spring Batch **does not automatically split a single `StepExecution` into smaller pieces just because more pods exist**.
 
-### Phân biệt các khái niệm
+### Distinguishing key concepts
 
-| Khái niệm | Nó quyết định điều gì? | Không đồng nghĩa với |
+| Concept | What does it determine? | Not synonymous with |
 | --- | --- | --- |
-| **Worker replica** | Số JVM/pod worker được triển khai | JobInstance hoặc partition |
-| **Consumer concurrency/pod** | Số message deliveries một pod có thể xử lý đồng thời | Một thread luôn có JDBC connection riêng |
-| **Active workers** | Số workers đang thực sự bận | Số replicas ở trạng thái Ready |
-| **Logical partitions** | Số phần nguồn do `Partitioner` xác định | `gridSize` trong mọi implementation |
-| **`gridSize`** | Tham số cho partitioner/handler khi tạo hoặc điều phối việc | Số pods đang có mặt |
-| **Chunk size** | Số items mục tiêu trong một transaction chunk | Số chunk requests outstanding |
-| **JobInstance** | Một job name + identifying parameters | Một worker pod hoặc một lần broker delivery |
-| **JobExecution / StepExecution** | Những lần thực thi được JobRepository ghi nhận | Business operation ID bất biến |
+| **Worker replica** | Number of deployed worker JVMs/pods | JobInstance or partition |
+| **Consumer concurrency/pod** | Number of message deliveries one pod can process concurrently | Every thread having its own dedicated JDBC connection |
+| **Active workers** | Number of workers actually busy | Number of replicas in Ready state |
+| **Logical partitions** | Number of source slices defined by `Partitioner` | `gridSize` in every implementation |
+| **`gridSize`** | Parameter passed to partitioner/handler when creating or coordinating work | Number of pods currently running |
+| **Chunk size** | Target items per chunk transaction | Number of outstanding chunk requests |
+| **JobInstance** | A job name + identifying parameters | A worker pod or a broker delivery |
+| **JobExecution / StepExecution** | Execution attempts recorded by JobRepository | Immutable business operation ID |
 
-Ví dụ, 80 partitions và 8 replicas, mỗi pod có một consumer:
+For example, with 80 partitions and 8 replicas, each pod having one consumer:
 
 ~~~text
 logical partitions       = 80
@@ -75,46 +75,46 @@ worker replicas          = 8
 consumer concurrency/pod = 1
 max nominal consumers    = 8
 
-Không phải cùng lúc chạy 80 partitions.
+80 partitions are not running simultaneously.
 ~~~
 
-Nếu scale lên 16 replicas, số consumer tối đa danh nghĩa tăng, **nhưng 80 logical partitions vẫn là 80** khi đã tạo từ một input manifest cố định. Mức chạy thực còn phụ thuộc message broker, handler, CPU, DB pool và work ownership.
+If scaled up to 16 replicas, nominal maximum consumers increase, **but 80 logical partitions remain 80** once created from a fixed input manifest. Actual concurrency also depends on the message broker, handler, CPU, DB pool, and work ownership.
 
-## 2. Chọn đúng mô hình trước khi scale replicas
+## 2. Choose the right model before scaling replicas
 
-Spring Batch có nhiều kiểu song song, nhưng chỉ một số kiểu thật sự tận dụng pod replicas tự nhiên:
+Spring Batch offers several parallelization patterns, but only some naturally leverage pod replicas:
 
-| Kiến trúc | Phần việc | Nơi chạy | Tăng replicas có tác dụng gì? |
+| Architecture | Unit of work | Where it runs | Does adding replicas help? |
 | --- | --- | --- | --- |
-| **Multi-threaded Step** | Chunk tasks | Nhiều threads trong **cùng JVM** | Không tăng throughput trực tiếp nếu chỉ thêm pods không tham gia step |
-| **Parallel Steps** | Các steps/flows | Thường trong một JobExecution/JVM | Không tự phân phối sang pods |
-| **Local partitioning** | Worker StepExecutions | Local `TaskExecutor` | Tăng replicas deployment không tự mở rộng handler local |
-| **Remote partitioning** | Partition/worker StepExecution requests | Remote worker JVMs qua middleware | Thêm consumers/pods có thể xử lý nhiều partitions đồng thời |
-| **Remote chunking** | Chunk requests chứa items | Manager đọc, worker xử lý/ghi | Thêm consumers/pods có thể tăng chunk throughput |
-| **Custom work queue** | Work IDs do ứng dụng quản lý | Claim/lease trên workers | Thêm pods tăng claimers nếu state machine và fencing đúng |
+| **Multi-threaded Step** | Chunk tasks | Multiple threads in the **same JVM** | Does not directly increase throughput if extra pods don't join the step |
+| **Parallel Steps** | Steps/flows | Usually in one JobExecution/JVM | Does not auto-distribute across pods |
+| **Local partitioning** | Worker StepExecutions | Local `TaskExecutor` | Scaling deployment replicas does not scale the local handler |
+| **Remote partitioning** | Partition/worker StepExecution requests | Remote worker JVMs via middleware | More consumers/pods can process more partitions concurrently |
+| **Remote chunking** | Chunk requests containing items | Manager reads; workers process/write | More consumers/pods can increase chunk throughput |
+| **Custom work queue** | Application-managed Work IDs | Claim/lease on workers | More pods add claimers if state machine and fencing are sound |
 
-**Không dùng chung cấu hình Kubernetes rồi giả định tất cả kiến trúc scale giống nhau.** Chọn worker app đúng vai trò:
+**Do not reuse a Kubernetes config assuming every architecture scales the same way.** Pick the worker app matching the role:
 
-- Với **remote partitioning**, mỗi worker chạy worker step dựa trên `StepExecution`/`ExecutionContext` được manager giao.
-- Với **remote chunking**, worker tiếp nhận `ChunkRequest` theo Spring Batch Integration adapter, xử lý/ghi chunk và phản hồi; manager thường giữ reader.
-- Với **custom queue**, worker tự claim một work ID đã có; việc quản lý idempotency, lease và checkpoint phải do kiến trúc ứng dụng xác định.
+- With **remote partitioning**, each worker runs the worker step using the `StepExecution`/`ExecutionContext` assigned by the manager.
+- With **remote chunking**, workers receive `ChunkRequest` via Spring Batch Integration adapters, process/write chunks, and reply; the manager typically keeps the reader.
+- With a **custom queue**, workers claim an existing work ID; idempotency, leasing, and checkpoint management must be defined by the application architecture.
 
-### Remote partitioning hay remote chunking?
+### Remote partitioning or remote chunking?
 
-| Câu hỏi | Remote partitioning | Remote chunking |
+| Question | Remote partitioning | Remote chunking |
 | --- | --- | --- |
-| Worker cần đọc file/object/range trực tiếp? | Thường phù hợp | Manager thường đọc input |
-| Broker có vận chuyển mọi items? | Chủ yếu metadata partition request | Có thể vận chuyển payload cả chunk |
-| Worker có `StepExecution`/checkpoint riêng? | Có, theo partition model | Mô hình state/request-reply khác |
-| Cần per-partition restart? | Hợp lý theo `StepExecution` và `ExecutionContext` | Phải hiểu checkpoint/request durability của manager |
-| Manager có thể thành bottleneck reader? | Thường giảm nếu input được chia ở worker | Có thể |
-| Backlog unit quan trọng | Partition requests/active StepExecutions | Chunk requests/ready/unacked/replies |
+| Do workers need to read files/objects/ranges directly? | Usually fits well | Manager typically reads input |
+| Does the broker transport every item? | Mostly partition request metadata | Can transport full chunk payloads |
+| Does each worker have its own `StepExecution`/checkpoint? | Yes, per partition model | Different state/request-reply model |
+| Need per-partition restart? | Clean fit via `StepExecution` and `ExecutionContext` | Must account for manager checkpoint/request durability |
+| Can the manager become a reader bottleneck? | Usually reduced if input splits across workers | Yes, possible |
+| Key backlog unit | Partition requests/active StepExecutions | Chunk requests/ready/unacked/replies |
 
-**Kết luận có điều kiện:** Dữ liệu đã shard theo nhiều files/ranges thường phù hợp remote partitioning; một reader tập trung nhưng phần process/write nặng có thể phù hợp remote chunking. Nên benchmark và thử nghiệm fault thay vì chọn kiến trúc chỉ dựa trên khả năng tăng pod count.
+**Conditional conclusion:** Data already sharded into multiple files/ranges usually suits remote partitioning; a centralized reader with heavy processing/writing can suit remote chunking. Benchmark and run fault tests instead of picking an architecture solely on pod count scalability.
 
-## 3. Từ manager StepExecution đến worker replica
+## 3. From manager StepExecution to worker replica
 
-Mỗi logical partition nên có **identity ổn định**:
+Each logical partition should have a **stable identity**:
 
 ~~~text
 jobName       = settleOrders
@@ -125,7 +125,7 @@ partitionName = tenant-001-range-0007
 sourceRange   = [000700000, 000799999]
 ~~~
 
-Manager tạo `ExecutionContext` cho partition với source range/object metadata, chuyển sang worker theo cơ chế framework/adapter, và workers thực thi bằng bean worker step phù hợp. Nếu một pod mất mạng và worker StepExecution phải restart, **partitionName phải vẫn ánh xạ đến cùng input**.
+The manager builds an `ExecutionContext` for the partition with source range/object metadata, dispatches it to workers via the framework/adapter mechanism, and workers execute using the matching worker step bean. If a pod loses network connectivity and the worker `StepExecution` must restart, **`partitionName` must still map to the exact same input**.
 
 ~~~mermaid
 sequenceDiagram
@@ -146,14 +146,14 @@ sequenceDiagram
     B->>R: Resume eligible execution safely
 ~~~
 
-Đây là sơ đồ **logic**, không phải cam kết Spring Batch adapter sẽ tự redispatch và restart như một transaction atomic. Cách xử lý requests/replies, correlation, timeout, status và broker redelivery phụ thuộc **Spring Batch Integration, Spring Integration transport và cấu hình cụ thể**.
+This is a **logical diagram**, not a guarantee that Spring Batch adapters automatically redispatch and restart as an atomic transaction. Request/reply handling, correlation, timeouts, status, and broker redelivery depend on **Spring Batch Integration, Spring Integration transport, and concrete configuration**.
 
-### Vì sao không để mỗi worker tự launch job?
+### Why shouldn't every worker launch the job?
 
 Anti-pattern:
 
 ~~~java
-// Không đặt trên tất cả worker pods:
+// Do not place on all worker pods:
 @Scheduled(cron = "0 0 1 * * *")
 void runJob() {
     jobLauncher.run(job, new JobParametersBuilder()
@@ -162,31 +162,31 @@ void runJob() {
 }
 ~~~
 
-Nếu 12 replicas cùng thực thi đoạn này, mỗi pod có thể tạo **JobInstance riêng** trên cùng dữ liệu. Thay vì worker xử lý partition của một manager, bạn có 12 manager jobs cạnh tranh dữ liệu và side effects.
+If 12 replicas execute this simultaneously, each pod can create **its own `JobInstance`** over the same data. Instead of workers processing partitions for one manager, you get 12 manager jobs competing over data and side effects.
 
-**Manager launcher/scheduler và worker consumer là hai vai trò khác nhau.** Có thể dùng cùng image với profile/entrypoint khác nhau, nhưng chỉ manager nhận quyền launch job theo schedule; workers không tự tạo identifying parameters.
+**Manager launcher/scheduler and worker consumer are two distinct roles.** You can use the same image with different profiles/entrypoints, but only the manager gets permission to launch scheduled jobs; workers must never generate identifying parameters on their own.
 
-## 4. Kiến trúc triển khai tách manager và worker
+## 4. Deployment architecture separating manager and worker
 
 ~~~text
 Kubernetes namespace: batch-prod
 
-CronJob/Job hoặc coordinator Deployment:
+CronJob/Job or coordinator Deployment:
   profile = manager
-  trách nhiệm:
-    - nhận trigger theo businessDate/manifestId
+  responsibilities:
+    - receive trigger by businessDate/manifestId
     - JobLauncher.run(...)
     - JobRepository/Partitioner/manager step
-    - theo dõi JobExecution và worker StepExecutions
+    - track JobExecution and worker StepExecutions
 
 Worker Deployment:
   profile = worker
   replicas = 4..N
-  trách nhiệm:
-    - kết nối broker request channel
-    - chạy worker step hoặc chunk handler
-    - ghi business output idempotent
-    - ACK/reply theo transport contract
+  responsibilities:
+    - connect to broker request channel
+    - execute worker step or chunk handler
+    - write idempotent business output
+    - ACK/reply per transport contract
 
 Shared services:
   JobRepository JDBC database
@@ -195,24 +195,24 @@ Shared services:
   metrics/log/tracing
 ~~~
 
-### Phân lập cấu hình theo role
+### Isolating configuration by role
 
-- Dùng `spring.profiles.active=manager` và `worker`, hoặc entrypoints riêng.
-- Worker không cần chạy `ApplicationRunner` gọi `JobLauncher`.
-- Manager không cần bật worker consumers nếu không cố ý chạy hybrid.
-- Nếu app Spring Boot tự launch jobs lúc startup, cấu hình để **không auto-run trong worker** (ví dụ `spring.batch.job.enabled=false` với Boot version phù hợp).
-- Đặt broker destinations, serializers, correlation ID, repository database và worker step name khớp chính xác.
-- Worker phải có access đến business input (DB/object storage), không phụ thuộc local path của manager.
+- Use `spring.profiles.active=manager` and `worker`, or separate entrypoints.
+- Workers should not run an `ApplicationRunner` that calls `JobLauncher`.
+- The manager does not need worker consumers enabled unless intentionally running hybrid.
+- If Spring Boot auto-launches jobs at startup, configure **no auto-run in workers** (e.g., `spring.batch.job.enabled=false` on supported Boot versions).
+- Ensure broker destinations, serializers, correlation IDs, repository database, and worker step names match exactly.
+- Workers must have direct access to business inputs (DB/object storage), without relying on a local path on the manager.
 
-### Shared JobRepository không phải shared JVM state
+### A shared JobRepository is not shared JVM state
 
-`JobRepository` là metadata store để Spring Batch quản lý JobInstance/JobExecution/StepExecution; nó **không** vận chuyển contents của mỗi file hay tự đồng bộ `ThreadLocal`/MDC giữa pods. Remote partitioning cần worker lấy đúng execution/context từ metadata theo adapter.
+`JobRepository` is a metadata store for Spring Batch to manage `JobInstance`/`JobExecution`/`StepExecution`; it **does not** transfer file contents or sync `ThreadLocal`/MDC state across pods. Remote partitioning requires workers to pull the matching execution/context from metadata via the adapter.
 
-Không dùng H2 in-memory độc lập trên từng pod rồi gọi đó là remote partitioning restartable. Repository/transaction semantics phải được kiểm chứng trên database dùng chung phù hợp phiên bản.
+Never put an isolated in-memory H2 DB on each pod and call it restartable remote partitioning. Repository/transaction semantics must be verified against the shared database for your version.
 
-## 5. Kubernetes Deployment cho remote worker
+## 5. Kubernetes Deployment for remote workers
 
-Một manifest **minh họa**, cố ý dùng image và môi trường giả:
+An **illustrative** manifest intentionally using a placeholder image and environment:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -284,75 +284,75 @@ spec:
                 command: ["/bin/sh", "-c", "sleep 10"]
 ~~~
 
-**Điều kiện triển khai thực:**
+**Real deployment requirements:**
 
-1. Image chứa Spring Batch worker service cùng Spring Integration/broker adapter phù hợp; tên image trên chỉ là placeholder.
-2. Spring Boot Actuator health endpoints phải được bật/cấu hình. Nếu sử dụng actuator trên management port khác, chỉnh probes đúng port/path.
-3. `SPRING_BATCH_JOB_ENABLED=false` là cấu hình Spring Boot ngăn auto-launch job lúc startup theo môi trường hỗ trợ; **không** tắt các worker message listeners. Kiểm chứng version và profile.
-4. `serviceAccountName` cần cấu hình quyền tối thiểu tới object storage/broker secrets theo nền tảng. Không nhúng password vào manifest plain text.
-5. `preStop: sleep 10` **chỉ là thời gian đệm**, không tự dừng nhận messages hay hoàn tất chunk. Production cần **drain** listener/consumer thực tế trước khi hết `terminationGracePeriodSeconds`.
-6. CPU/memory requests/limits và 120 giây grace period chỉ minh họa; benchmark theo P95/P99 work-unit duration và thời gian transaction commit.
-7. `maxUnavailable: 0` giúp rolling update cố duy trì pod count nhưng **không** bảo vệ transaction in-flight hay chứng minh không duplicate business effects.
+1. The image must package the Spring Batch worker service with the appropriate Spring Integration/broker adapters; the image name above is only a placeholder.
+2. Spring Boot Actuator health endpoints must be enabled/configured. If actuator runs on a separate management port, point probes to the right port/path.
+3. `SPRING_BATCH_JOB_ENABLED=false` prevents Spring Boot from auto-launching jobs at startup where supported; it does **not** disable worker message listeners. Verify your version and profile.
+4. `serviceAccountName` should grant least-privilege access to object storage/broker secrets per platform. Never embed plain-text passwords in manifests.
+5. `preStop: sleep 10` **is only a buffer delay**—it does not stop message consumption or finish chunks. Production must actively **drain** listeners/consumers before `terminationGracePeriodSeconds` expires.
+6. CPU/memory requests/limits and the 120-second grace period are illustrative; benchmark against P95/P99 work-unit duration and transaction commit times.
+7. `maxUnavailable: 0` helps rolling updates preserve pod count, but **does not** protect in-flight transactions or guarantee no duplicate business effects.
 
-### Một pod Ready chưa chắc còn capacity
+### A Ready pod may still lack capacity
 
-Một worker có thể báo readiness thành công nhưng:
+A worker may pass readiness checks while:
 
-- Đang xử lý một chunk dài.
-- Hikari pool cạn.
-- CPU đang throttled.
-- Broker đã giao nhiều messages theo prefetch.
-- Thao tác idempotency/lock làm work phải chờ.
+- Processing a long chunk.
+- Exhausting its Hikari pool.
+- Experiencing CPU throttling.
+- Holding many prefetched broker messages.
+- Waiting on idempotency/lock operations.
 
-**Ready** chỉ phản ánh phép kiểm readiness đã triển khai. Muốn auto-scale hoặc điều phối chính xác, phải đo **active consumers, inflight requests, worker busy và downstream headroom**.
+**Ready** only reflects the implemented readiness check. For accurate autoscaling or coordination, measure **active consumers, in-flight requests, worker busyness, and downstream headroom**.
 
-## 6. Worker pod nên stateless ở ranh giới restart
+## 6. Worker pods should be stateless across restart boundaries
 
-Kubernetes có thể xóa/tạo lại pod bất cứ lúc nào khi rollout, lỗi node, eviction, OOM hoặc autoscaling. Worker phải có khả năng thay node mà không làm mất logical work.
+Kubernetes can delete/recreate pods at any time during rollouts, node failures, evictions, OOMs, or autoscaling. Workers must survive node replacement without losing logical work.
 
-### State nào cần bền vững?
+### Which state must be durable?
 
-| State | Vị trí nên đặt | Vì sao |
+| State | Where to store it | Why |
 | --- | --- | --- |
-| Job/StepExecution/checkpoint | Shared JobRepository | Restart được khi worker pod khác nhận việc |
-| Input file identity, version/checksum | Immutable manifest / `ExecutionContext` | Không đọc nhầm bytes sau restart |
-| Broker request và reply correlation | Durable middleware + state đúng adapter | Giải quyết redelivery, reply lost |
-| Unique business operation ID | Business ledger/DB | Chống duplicate external effects |
-| Output stage artifact | Object storage/shared durable output | Không mất report do ephemeral disk bị xóa |
-| Local staged file/cache | Pod ephemeral storage | Có thể tải/tạo lại, không làm nguồn checkpoint duy nhất |
-| Structured trace/span context | Log/trace backend | Điều tra xuyên processes |
+| Job/StepExecution/checkpoint | Shared JobRepository | Restartable when another worker pod picks up the work |
+| Input file identity, version/checksum | Immutable manifest / `ExecutionContext` | Prevents reading wrong bytes after restart |
+| Broker request and reply correlation | Durable middleware + adapter-managed state | Resolves redeliveries and lost replies |
+| Unique business operation ID | Business ledger/DB | Prevents duplicate external side effects |
+| Output stage artifact | Object storage/shared durable output | Prevents losing reports when ephemeral disk is wiped |
+| Local staged file/cache | Pod ephemeral storage | Re-downloadable/recreatable; never the sole checkpoint source |
+| Structured trace/span context | Log/trace backend | Cross-process investigation |
 
-### Anti-pattern về local disk
+### Local disk anti-pattern
 
 ~~~text
 Manager path: /data/input.csv
 Worker pod A: /tmp/import-123.csv
-Worker pod B: không có file đó
+Worker pod B: file does not exist
 ~~~
 
-Với input object storage, worker nhận bucket/key/version/checksum rồi đọc qua SDK hoặc stage local, và restart tải lại **đúng version**. Không lưu `/tmp/import-123.csv` thành durable source pointer trong `ExecutionContext`.
+With object storage inputs, workers receive bucket/key/version/checksum, read via SDK or stage locally, and re-fetch **the exact version** on restart. Never store `/tmp/import-123.csv` as a durable source pointer in `ExecutionContext`.
 
-### Không dùng biến mutable toàn cục cho partition identity
+### Do not use global mutable variables for partition identity
 
 ~~~java
-// Sai nếu nhiều worker StepExecutions chia một JVM:
+// Wrong if multiple worker StepExecutions share one JVM:
 static String currentPartitionName;
 ~~~
 
-Trong Spring Batch, reader/processor/writer stateful nên nhận partition-specific metadata bằng `@StepScope`/late binding phù hợp, không cập nhật singleton state giữa các executions. `@StepScope` **không tự làm** mọi stateful component thread-safe trong một multi-threaded step.
+In Spring Batch, stateful readers/processors/writers should receive partition-specific metadata via `@StepScope`/late binding rather than mutating singleton state across executions. `@StepScope` **does not automatically make** every stateful component thread-safe inside a multi-threaded step.
 
-## 7. Mối quan hệ replica, consumer concurrency và pool
+## 7. Relationship between replicas, consumer concurrency, and pools
 
-Một mô hình sizing sơ bộ:
+A preliminary sizing model:
 
 ~~~text
-R = số worker replicas Ready
-C = số consumers xử lý đồng thời / pod
+R = number of Ready worker replicas
+C = concurrent consumers / pod
 
-Danh nghĩa concurrent handlers ≈ R × C
+Nominal concurrent handlers ≈ R × C
 ~~~
 
-Giả sử:
+Suppose:
 
 ~~~text
 R = 12 replicas
@@ -361,11 +361,11 @@ Nominal handlers = 24
 Hikari maxPoolSize = 8 / pod
 ~~~
 
-Không thể kết luận 24 SQL statements luôn chạy đồng thời, hoặc DB sử dụng đúng 96 connections. Một handler có thể giữ connection, có thể xử lý CPU trước khi cần DB, có thể gọi nhiều datasources, và pool 8 là **giới hạn tối đa mỗi pod**, không phải active connections chắc chắn.
+You cannot conclude that 24 SQL statements always run concurrently, or that the DB uses exactly 96 connections. A handler may hold a connection, do CPU work before touching the DB, call multiple datasources, and a pool size of 8 is **a per-pod ceiling**, not guaranteed active connections.
 
-### Tổng connection budget toàn cụm
+### Cluster-wide connection budget
 
-Nếu:
+If:
 
 ~~~text
 Business DB available connection budget for Batch = 160
@@ -374,24 +374,24 @@ Per-replica Hikari maxPoolSize = 8
 Nominal max business DB connections = 128
 ~~~
 
-thì còn 32 connections làm headroom **trong giả định** chưa tính manager, `JobRepository`, health checks, metrics, admin operations và workload khác. Nếu đặt `maxReplicas=40` cùng pool 8, potential peak là 320 — dễ vượt ngân sách.
+then 32 connections remain as headroom **under the assumption** that manager, `JobRepository`, health checks, metrics, admin operations, and other workloads are not yet counted. Setting `maxReplicas=40` with pool 8 gives a potential peak of 320—easily blowing the budget.
 
-**Tăng replicas kéo theo tăng tổng số connection pools**, metrics exporters, broker consumers và JVM heaps. Phải tính capacity **toàn cluster**, không chỉ của một pod.
+**Scaling replicas multiplies total connection pools**, metrics exporters, broker consumers, and JVM heaps. Calculate capacity **cluster-wide**, not per single pod.
 
-### Khi nào thêm replica phản tác dụng?
+### When does adding replicas backfire?
 
-- Database writers tranh cùng hot row/index.
-- Pool wait/DB locks tăng, throughput plateau.
-- Nhiều DB connections làm tăng context switches/IO contention.
-- Broker prefetch lớn khiến nhiều messages đang in-flight khó drain.
-- Tăng concurrency làm downstream API trả 429/503.
-- JobRepository chịu hàng nghìn StepExecution updates.
+- Database writers contend on the same hot row/index.
+- Pool waits/DB locks climb and throughput plateaus.
+- Too many DB connections increase context switches/I/O contention.
+- Large broker prefetch leaves thousands of in-flight messages hard to drain.
+- Higher concurrency triggers HTTP 429/503 from downstream APIs.
+- `JobRepository` suffers thousands of concurrent `StepExecution` updates.
 
-Worker autoscaling cần xem các điều kiện này trước khi nâng từ 8 lên 32 pods.
+Worker autoscaling must check these constraints before scaling from 8 to 32 pods.
 
-## 8. Hạn chế số partitions và skew
+## 8. Partition count limits and skew
 
-Giả sử `Partitioner` tạo 16 partitions cho một JobInstance và hiện có 20 worker replicas. Dù cluster có 20 pods, **tối đa 16 logical partitions riêng biệt** có thể được thực thi đồng thời (và thực tế có thể ít hơn do handler/broker).
+Suppose `Partitioner` creates 16 partitions for a `JobInstance` and 20 worker replicas exist. Even with 20 pods in the cluster, **at most 16 distinct logical partitions** can execute concurrently (and possibly fewer depending on handler/broker).
 
 ~~~text
 partition count = 16
@@ -399,28 +399,28 @@ worker replicas = 20
 consumer/pod = 1
 
 At most 16 useful active partition executions.
-4 pods có thể idle.
+4 pods may sit idle.
 ~~~
 
-Mặt khác, 4 partitions mỗi cái 50 triệu rows và 100 partitions mỗi cái 1.000 rows là một workload skew nặng. Scale replicas không chia nhỏ một partition lớn đã giao.
+Conversely, 4 partitions with 50 million rows each and 100 partitions with 1,000 rows each represent severe workload skew. Scaling replicas does not split an already-assigned large partition.
 
-### Thiết kế partition plan trước khi tăng pods
+### Design the partition plan before scaling pods
 
-1. Định nghĩa source ranges/files/object versions bất biến.
-2. Ước lượng cost theo bytes, expected items hoặc hot keys.
-3. Chọn số partitions **đủ để phân phối đều** nhưng không tạo quá nhiều `StepExecution` metadata.
-4. Giữ `partitionName → input range` ổn định qua restart.
-5. Khi đổi partitioning strategy, làm ở một **logical input/job instance mới được quản lý**, không remap ngầm các partitions đang checkpoint.
+1. Define immutable source ranges/files/object versions.
+2. Estimate cost by bytes, expected item count, or hot keys.
+3. Pick a partition count **large enough to distribute evenly** without flooding `StepExecution` metadata.
+4. Keep `partitionName → input range` stable across restarts.
+5. When changing the partitioning strategy, do so on a **new managed logical input/job instance**, never silently remapping checkpointed partitions.
 
-### gridSize có ý nghĩa gì?
+### What does gridSize mean?
 
-Trong Spring Batch, `partitioner.partition(gridSize)` nhận một tham số sizing; implementation có thể sử dụng hoặc bỏ qua. `gridSize` cũng ảnh hưởng cách partition handler thực hiện theo builder/adapter cụ thể, nhưng **không phải lệnh Kubernetes scale replicas**.
+In Spring Batch, `partitioner.partition(gridSize)` receives a sizing hint; implementations may use or ignore it. `gridSize` also shapes how partition handlers operate per builder/adapter, but **it is not a Kubernetes replica-scaling directive**.
 
-Nếu remote manager tạo đúng 8 partitions, tăng HPA từ 8 lên 40 pods không tự tạo thêm 32 partitions.
+If a remote manager creates exactly 8 partitions, scaling HPA from 8 to 40 pods will not invent 32 extra partitions.
 
-## 9. Remote partition worker không cần JobLauncher mới
+## 9. Remote partition workers do not need a new JobLauncher
 
-Ở remote partitioning, manager quản lý JobExecution, partition requests và worker StepExecutions. Worker cần nhận một request gắn với StepExecution có trong repository theo contract của integration adapter.
+In remote partitioning, the manager owns the `JobExecution`, partition requests, and worker `StepExecution` records. A worker must receive a request tied to an existing repository `StepExecution` per the integration adapter's contract.
 
 ~~~text
 Manager:
@@ -437,9 +437,9 @@ Worker:
     report result/correlation
 ~~~
 
-**Không** tạo `JobInstance` mới trên mỗi worker replica hoặc tự gọi `jobLauncher.run(job, randomParameters)` cho mỗi partition. Việc phân công partition thuộc manager/handler; transport request/reply phải tương thích với Spring Batch Integration.
+**Do not** create a new `JobInstance` per worker replica or call `jobLauncher.run(job, randomParameters)` per partition. Partition assignment belongs to the manager/handler; request/reply transport must match Spring Batch Integration.
 
-### Local partitioning minh họa, không phải remote
+### Illustrative local partitioning, not remote
 
 ~~~java
 import org.springframework.batch.core.Step;
@@ -463,9 +463,9 @@ Step localPartitionManager(
 }
 ~~~
 
-Đây là **local partitioning** chỉ để phân biệt các tham số. Nó không tạo remote worker consumers. Khi chuyển sang remote partitioning, dùng các components/channels/`PartitionHandler` của Spring Batch Integration phù hợp phiên bản, broker serialization và manager/worker configurations rõ ràng.
+This is **local partitioning**, shown only to contrast parameters. It does not spawn remote worker consumers. When moving to remote partitioning, use version-appropriate Spring Batch Integration components/channels/`PartitionHandler`, broker serialization, and explicit manager/worker configs.
 
-## 10. Remote chunking: scale consumer pods có thể gây backlog khác
+## 10. Remote chunking: scaling consumer pods can shift bottlenecks
 
 ~~~mermaid
 flowchart LR
@@ -483,31 +483,31 @@ flowchart LR
     REP --> M
 ~~~
 
-Tăng replicas có thể làm **worker processing capacity** tăng, nhưng manager reader, message serialization, broker throughput hoặc reply aggregation có thể trở thành bottleneck.
+Adding replicas increases **worker processing capacity**, yet the manager reader, message serialization, broker throughput, or reply aggregation can become the new bottleneck.
 
-### Tách các metrics
+### Separate the metrics
 
-| Tín hiệu | Vì sao quan trọng |
+| Signal | Why it matters |
 | --- | --- |
-| Ready chunk requests | Còn requests chưa giao cho workers |
-| Unacked/in-flight requests | Đã giao nhưng chưa được ACK/commit theo contract |
-| Chunk completion throughput | Workers đang hoàn tất nhanh không |
-| Reply latency/correlation | Manager đang nhận kết quả kịp không |
-| Outstanding unresolved requests | Một work có thể commit rồi reply mất |
-| DB active connections/lock wait | Tăng pods có gây nghẽn DB không |
-| Business unique operation count | Actual throughput không bị duplicate |
+| Ready chunk requests | Requests still waiting for workers |
+| Unacked/in-flight requests | Delivered but not yet ACKed/committed per contract |
+| Chunk completion throughput | Whether workers are actually finishing faster |
+| Reply latency/correlation | Whether the manager receives results on time |
+| Outstanding unresolved requests | Work may have committed while reply was lost |
+| DB active connections/lock waits | Whether more pods are congesting the DB |
+| Business unique operation count | True non-duplicated throughput |
 
-**Broker queue depth = 0 không chứng minh job đã hoàn tất.** Có thể toàn bộ chunks đang in-flight, một số workers đã commit nhưng reply chưa đến, hoặc output đang ở tầng reconciliation.
+**Broker queue depth = 0 does not prove the job finished.** All chunks might be in flight, some workers may have committed without replies arriving yet, or outputs may still sit in reconciliation.
 
-### Prefetch và consumer concurrency
+### Prefetch and consumer concurrency
 
-Nếu mỗi worker nhận trước 100 messages nhưng chỉ xử lý 1 mỗi lần, scale down có thể để hàng nghìn messages đang **reserved/unacked**, làm worker mới không nhận được ngay. Cấu hình prefetch cần phù hợp concurrency thực, chunk duration và broker semantics.
+If each worker prefetches 100 messages while processing 1 at a time, scaling down can leave thousands of messages **reserved/unacked**, delaying delivery to new workers. Tune prefetch to match real concurrency, chunk duration, and broker semantics.
 
-Không dùng `prefetch=1` như bảo đảm total ordering hoặc exactly-once effects khi có nhiều replicas; việc commit và retry vẫn có thể lệch và trùng.
+Do not rely on `prefetch=1` to guarantee total ordering or exactly-once effects across multiple replicas; commits and retries can still reorder and overlap.
 
-## 11. Scale thủ công trước khi bật autoscaling
+## 11. Scale manually before enabling autoscaling
 
-Trước khi để HPA/KEDA ra quyết định, cần kiểm tra một lần scale thủ công có đúng không:
+Before letting HPA/KEDA make decisions, verify a manual scale step works cleanly:
 
 ~~~text
 Initial:
@@ -519,7 +519,7 @@ Scale to:
   worker replicas = 8
 
 Expected:
-  new pods become Ready and subscribe đúng request destination;
+  new pods become Ready and subscribe to the right request destination;
   more pending partitions can run concurrently;
   no new JobInstance is created;
   no change to partitionName -> source mapping;
@@ -527,7 +527,7 @@ Expected:
   DB pool/lock latency still within budget.
 ~~~
 
-Ví dụ lệnh của Kubernetes CLI:
+Example Kubernetes CLI commands:
 
 ~~~bash
 kubectl -n batch-prod scale deployment/batch-partition-worker \
@@ -537,20 +537,20 @@ kubectl -n batch-prod rollout status \
   deployment/batch-partition-worker
 ~~~
 
-Đây là **lệnh minh họa**, không chạy trong quá trình viết bài. Trước khi áp dụng trên hệ thống thật, người vận hành phải có quyền cluster và change plan. `rollout status` cho thấy deployment rollout/readiness, **không xác nhận Batch job hoàn tất hoặc business output đúng**.
+These are **illustrative commands**, not executed while authoring this lesson. Before running against a real system, operators need cluster permissions and a change plan. `rollout status` reflects deployment rollout/readiness; **it does not confirm the Batch job finished or business output is accurate**.
 
-### Kiểm tra sau scale up
+### Checks after scaling up
 
-1. Replicas desired/current/ready của worker Deployment.
-2. Số broker consumers và active/idle consumers.
-3. Số `StepExecution` đang xử lý hoặc unresolved chunk requests.
-4. Pending/backlog age, completion throughput và request/reply latency.
+1. Desired/current/ready replicas of the worker Deployment.
+2. Broker consumer count and active/idle consumers.
+3. Active `StepExecution` count or unresolved chunk requests.
+4. Pending/backlog age, completion throughput, and request/reply latency.
 5. Hikari active/pending connections, SQL latency/lock waits.
-6. Unique committed business operations và reconciliation.
+6. Unique committed business operations and reconciliation.
 
-Nếu pod count tăng mà broker consumer count không tăng, vấn đề có thể nằm ở **profile/config listener/broker credentials**, không phải thiếu replica.
+If pod count rises without broker consumer count rising, check **profiles/listener config/broker credentials** rather than assuming insufficient replicas.
 
-### Sự khác biệt giữa Ready pods và active handlers
+### Difference between Ready pods and active handlers
 
 ~~~text
 replicas Ready   = 8
@@ -558,10 +558,10 @@ broker consumers = 8
 active handlers  = 3
 pending work     = 0
 
-Thêm replicas không làm tăng throughput, vì không còn việc.
+Adding replicas won't raise throughput because no work remains.
 ~~~
 
-Ngược lại:
+Conversely:
 
 ~~~text
 replicas Ready    = 8
@@ -569,13 +569,13 @@ active handlers   = 8
 pending work      = 1.000
 DB lock wait P95  = 900ms
 
-Thêm replicas có thể khiến DB tệ hơn;
-cần phân tích nút thắt trước.
+Adding replicas may worsen DB contention;
+analyze the bottleneck first.
 ~~~
 
-## 12. Horizontal Pod Autoscaler theo CPU
+## 12. CPU-based Horizontal Pod Autoscaler
 
-Kubernetes HPA có thể điều chỉnh replicas dựa trên tài nguyên, ví dụ CPU utilization. Manifest mẫu:
+Kubernetes HPA can adjust replicas from resource utilization such as CPU. Sample manifest:
 
 ~~~yaml
 apiVersion: autoscaling/v2
@@ -612,23 +612,23 @@ spec:
           periodSeconds: 60
 ~~~
 
-### HPA cần những điều kiện nào?
+### Prerequisites for HPA
 
-- Metrics Server/resource metrics hoạt động và có quyền truy cập phù hợp.
-- CPU `requests` trong worker container được cấu hình; utilization thường tính tương đối với CPU requests.
-- Resource limits đủ thực tế; nếu CPU throttling quá mạnh, tăng replicas có thể chưa giải quyết đúng bottleneck.
-- Cấu hình HPA behavior phải phù hợp thời gian xử lý work unit, tránh scale dao động.
-- Controller hoạt động trong cluster hỗ trợ `autoscaling/v2` và schema đang dùng.
+- Metrics Server/resource metrics are running with proper permissions.
+- CPU `requests` are set on the worker container; utilization is usually computed relative to CPU requests.
+- Resource limits are realistic; heavy CPU throttling means adding replicas may not fix the true bottleneck.
+- HPA scaling behavior matches work-unit duration to prevent thrashing.
+- Cluster controllers support `autoscaling/v2` and the manifest schema.
 
-**CPU HPA có thể không phù hợp khi workers chủ yếu chờ database.** CPU pods thấp trong khi backlog cao và DB pool bị bão hòa: HPA có thể không scale dù backlog tăng. Ngược lại, nếu CPU tăng vì retry/serialization không tạo thêm business success, scale CPU có thể làm tình hình tệ hơn.
+**CPU HPA can misfire when workers spend most of their time waiting on the database.** Pod CPU stays low while backlog grows and the DB pool is saturated: HPA may fail to scale despite rising lag. Conversely, if CPU spikes due to useless retries/serialization without business progress, CPU scaling makes things worse.
 
-### Không tạo hai controllers cùng quản lý replicas
+### Never attach two controllers managing the same replicas
 
-Nếu vừa tạo HPA theo CPU ở trên, vừa dùng KEDA ScaledObject tạo HPA riêng cho **cùng Deployment**, hai controllers có thể tranh quyền cập nhật `replicas`. Cần chọn một **chủ sở hữu autoscaling** hoặc cách tích hợp nhiều metrics được hỗ trợ, không gắn hai cơ chế độc lập cùng target mà không có thiết kế rõ.
+If you create both the CPU HPA above and a KEDA ScaledObject generating its own HPA for **the same Deployment**, both controllers will fight over `replicas`. Pick a single **autoscaling owner** or a supported multi-metric setup—never attach two independent controllers to the same target without explicit design.
 
-## 13. KEDA scale theo queue backlog
+## 13. KEDA scaling on queue backlog
 
-Với worker Deployment tiêu thụ từ broker, KEDA có thể dùng queue/lag metric để scale theo lượng work chưa xử lý. Ví dụ minh họa ScaledObject cho RabbitMQ:
+For worker Deployments consuming from a broker, KEDA can scale on queue/lag metrics representing unprocessed work. Illustrative `ScaledObject` for RabbitMQ:
 
 ~~~yaml
 apiVersion: keda.sh/v1alpha1
@@ -652,91 +652,91 @@ spec:
         value: "20"
 ~~~
 
-Đây là **cấu hình học tập**; cần cài KEDA version tương thích, cung cấp `RABBITMQ_HOST` bằng cách được hỗ trợ, thiết lập authentication (`TriggerAuthentication`/secret/workload identity khi phù hợp), network permission và chính xác queue request của adapter. Kiểm tra schema KEDA scaler/version đang dùng trước khi triển khai; tên queue ở đây là ví dụ, không phải tên mặc định của Spring Batch.
+This is an **educational configuration**; install a compatible KEDA version, supply `RABBITMQ_HOST` properly, configure authentication (`TriggerAuthentication`/secrets/workload identity as appropriate), network access, and the exact adapter request queue. Verify the KEDA scaler schema/version before deploying; the queue name here is an example, not a Spring Batch default.
 
-### Ý nghĩa value không phải replica count
+### Value does not mean replica count
 
-`value: "20"` mô tả target queue length theo semantics của scaler KEDA cụ thể, **không** yêu cầu tạo đúng 20 worker pods. KEDA/HPA tính desired replicas từ metric, min/max, polling và policy. Khi queue ready=800, không được kết luận mỗi consumer nhận chính xác 20 partitions hoặc desired replicas luôn là 40 vì còn max replicas, lag in-flight và controller behavior.
+`value: "20"` sets a target queue length per the specific KEDA scaler's semantics—it does **not** instruct KEDA to create 20 worker pods. KEDA/HPA computes desired replicas from the metric, min/max bounds, polling, and policies. When queue ready=800, do not assume every consumer gets 20 partitions or desired replicas is always 40, because max replicas, in-flight lag, and controller behavior all apply.
 
-### Khi queue metric không phản ánh số work thật
+### When queue metrics misrepresent real work
 
-- **Remote partitioning:** manager có thể dispatch một số partition requests hữu hạn; broker ready nhỏ dù còn nhiều partitions chưa lên queue hoặc những StepExecutions đang chạy lâu.
-- **Remote chunking:** request queue có thể rỗng trong khi **unacked chunks** hoặc replies pending nhiều.
-- **Custom work queue:** database ready rows có thể cao nhưng KEDA đang scale theo một queue broker khác.
-- **Kafka lag:** offset lag phụ thuộc committed offsets, không tự bằng số unique business operations chưa áp dụng.
+- **Remote partitioning:** the manager may dispatch a bounded batch of partition requests; broker ready count stays small even while queued/unscheduled partitions or long-running `StepExecution` tasks remain.
+- **Remote chunking:** the request queue can look empty while **unacked chunks** or pending replies pile up.
+- **Custom work queue:** database ready rows may be high while KEDA scales on an unrelated broker queue.
+- **Kafka lag:** offset lag tracks committed offsets, which do not automatically equal unapplied unique business operations.
 
-Do đó, cần kết hợp queue backlog với **active workers, inflight age, DB health, deadline**. KEDA là **công cụ capacity control**, không phải business correctness engine.
+Combine queue backlog with **active workers, in-flight age, DB health, and deadlines**. KEDA is a **capacity control tool**, not a business correctness engine.
 
-## 14. Tính maxReplicas theo tài nguyên dùng chung
+## 14. Computing maxReplicas from shared resources
 
-Một phép sizing hữu ích:
+A useful sizing formula:
 
 ~~~text
-Wmax = giới hạn replicas do cluster/DB/API cho phép
-Cpod = consumers đồng thời / pod
+Wmax = max replicas permitted by cluster/DB/API
+Cpod = concurrent consumers / pod
 Ppod = max JDBC connections / pod
 
 Nominal handlers = Wmax × Cpod
 Potential DB connections = Wmax × Ppod
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
-Database dành cho Batch tối đa: 100 connections
-Manager/metadata dự phòng:    12
-Safety headroom:              16
-Ngân sách workers:            72
+Max Database connections allocated to Batch: 100 connections
+Manager/metadata reserve:                     12
+Safety headroom:                              16
+Worker budget:                                72
 
-Worker pool tối đa/pod:         6
-maxReplicas lý thuyết:        12
+Max worker pool/pod:                           6
+Theoretical maxReplicas:                      12
 ~~~
 
-**12 replicas chỉ là cận theo connection budget**, không có nghĩa DB CPU/locks/IO xử lý tốt 72 connections hoặc cluster đủ CPU, memory và network. Nếu có **hai Batch jobs** cùng dùng deployment/pool, phải tính **tổng concurrency across jobs**.
+**12 replicas is only a connection-budget ceiling**; it does not prove DB CPU/locks/I/O can handle 72 active connections or that the cluster has enough CPU, memory, and network. If **two Batch jobs** share the deployment/pool, compute **total concurrency across jobs**.
 
-### Cơ chế giới hạn nhiều tầng
+### Multi-layer throttling
 
-| Tầng | Giới hạn | Rủi ro nếu quên |
+| Layer | Limit | Risk if overlooked |
 | --- | --- | --- |
-| Scheduler/launcher | Số JobExecutions active | Nhiều jobs cùng tranh DB |
-| Partition manager | Partitions in flight | Broker/repository bị quá tải |
-| Worker Deployment | Max replicas | Quá nhiều JVMs/resources |
-| Worker consumer | Concurrency/prefetch | Quá nhiều messages unacked |
-| JDBC pool | Connections/pod | Bùng số sessions toàn cluster |
-| HTTP client | Calls in flight/rate limit | API 429/timeout |
-| Broker | Queue/partition quotas | Latency/reject/broker overload |
-| Business DB | CPU/IO/locks/connection budget | Throughput plateau/giảm |
+| Scheduler/launcher | Active JobExecutions | Multiple jobs compete for the DB |
+| Partition manager | In-flight partitions | Broker/repository overloaded |
+| Worker Deployment | Max replicas | Excessive JVMs/resource usage |
+| Worker consumer | Concurrency/prefetch | Too many unacked messages |
+| JDBC pool | Connections/pod | Cluster-wide session explosion |
+| HTTP client | In-flight calls/rate limit | API 429/timeouts |
+| Broker | Queue/partition quotas | Latency/rejections/broker overload |
+| Business DB | CPU/I/O/locks/connection budget | Throughput plateaus or drops |
 
-Nếu điều chỉnh một tầng mà không đo tầng còn lại, khả năng cao không tìm được bottleneck thật.
+Tuning one layer without measuring the others usually misses the real bottleneck.
 
-## 15. Benchmark scaling curve trước production
+## 15. Benchmarking the scaling curve before production
 
-Một ma trận thử nghiệm cơ bản:
+A baseline test matrix:
 
-| Scenario | Replicas | Consumer/pod | Chunk/partition plan | Mục tiêu |
+| Scenario | Replicas | Consumer/pod | Chunk/partition plan | Goal |
 | --- | ---: | ---: | --- | --- |
-| R1 | 1 | 1 | Cố định | Baseline |
-| R2 | 2 | 1 | Cố định | Scaling ban đầu |
-| R4 | 4 | 1 | Cố định | Phân phối work |
-| R8 | 8 | 1 | Cố định | Tìm plateau |
-| R16 | 16 | 1 | Cố định | Kiểm tra DB/pool contention |
-| C2 | 4 | 2 | Cố định | So replica vs consumer concurrency |
-| C4 | 4 | 4 | Cố định | Kiểm tra per-pod resource saturation |
-| S1 | 8 → 2 | 1 | Cố định | Graceful scale-down |
-| S2 | 2 → 8 | 1 | Cố định | Catch-up backlog |
-| F1 | 8, kill 1 | 1 | Cố định | Restart/redelivery correctness |
+| R1 | 1 | 1 | Fixed | Baseline |
+| R2 | 2 | 1 | Fixed | Initial scaling |
+| R4 | 4 | 1 | Fixed | Work distribution |
+| R8 | 8 | 1 | Fixed | Find plateau |
+| R16 | 16 | 1 | Fixed | Check DB/pool contention |
+| C2 | 4 | 2 | Fixed | Compare replicas vs consumer concurrency |
+| C4 | 4 | 4 | Fixed | Check per-pod resource saturation |
+| S1 | 8 → 2 | 1 | Fixed | Graceful scale-down |
+| S2 | 2 → 8 | 1 | Fixed | Backlog catch-up |
+| F1 | 8, kill 1 | 1 | Fixed | Restart/redelivery correctness |
 
-**Thay một biến mỗi lượt:** cố định input manifest, schema, index, DB instance, chunk size, worker image và mức tải OLTP. Số replicas/pods tăng cũng tăng **tổng CPU/RAM budget**, cần ghi rõ để so sánh đúng.
+**Change one variable at a time:** keep input manifest, schema, indexes, DB instance, chunk size, worker image, and OLTP load fixed. Increasing replicas/pods also increases **total CPU/RAM budget**—record that explicitly for fair comparison.
 
-### Throughput đo thế nào?
+### How is throughput measured?
 
 ~~~text
 uniqueBusinessItemsPerSecond =
-  số business operation IDs mới được commit hợp lệ
-  / thời gian đo
+  newly committed valid business operation IDs
+  / measurement window
 ~~~
 
-Không dùng số callbacks `ItemWriter.write(...)`, `readCount` hay số broker ACKs làm business throughput. Chúng có thể tăng vì retries, rollback hoặc redelivery.
+Never treat `ItemWriter.write(...)` callback counts, `readCount`, or broker ACKs as business throughput. Those inflate on retries, rollbacks, or redeliveries.
 
 ### Scaling efficiency
 
@@ -745,85 +745,85 @@ Speedup(R) = Throughput(R) / Throughput(1)
 Efficiency(R) = Speedup(R) / R
 ~~~
 
-Ví dụ giả định:
+Hypothetical example:
 
 | Replicas | Unique items/s | Speedup vs 1 | Efficiency |
 | ---: | ---: | ---: | ---: |
-| 1 | 1.500 | 1,00× | 100% |
-| 2 | 2.900 | 1,93× | 97% |
-| 4 | 5.100 | 3,40× | 85% |
-| 8 | 6.300 | 4,20× | 53% |
-| 16 | 5.800 | 3,87× | 24% |
+| 1 | 1,500 | 1.00× | 100% |
+| 2 | 2,900 | 1.93× | 97% |
+| 4 | 5,100 | 3.40× | 85% |
+| 8 | 6,300 | 4.20× | 53% |
+| 16 | 5,800 | 3.87× | 24% |
 
-Đây là **synthetic data minh họa**, không phải benchmark thật. Kết quả cho thấy lợi ích có thể giảm dần và throughput suy giảm khi replicas quá nhiều. Nếu concurrency bị giới hạn bởi 10 partitions hoặc DB, thêm 16 pods chưa chắc cần thiết.
+This is **illustrative synthetic data**, not a real benchmark. It shows diminishing returns and throughput degradation once replicas exceed optimal limits. If concurrency is capped by 10 partitions or the DB, 16 pods are rarely justified.
 
-### Đừng bỏ qua tail latency
+### Don't ignore tail latency
 
-Một job có 80 partitions, 79 partitions hoàn tất sau 20 phút nhưng một partition nặng mất 3 giờ; peak throughput 10.000 items/s không đảm bảo deadline. Đo:
+If a job has 80 partitions where 79 finish in 20 minutes and one heavy partition takes 3 hours, a 10,000 items/s peak throughput will still miss the deadline. Measure:
 
-- Whole-run time và P95/P99 partition duration.
-- Per-worker utilization và idle time.
-- DB lock/pool wait P95.
-- Backlog ready vs in-flight vs failed/unknown.
-- Business output reconciliation và publish time.
+- End-to-end runtime and P95/P99 partition duration.
+- Per-worker utilization and idle time.
+- P95 DB lock/pool wait times.
+- Ready vs. in-flight vs. failed/unknown backlog.
+- Business output reconciliation and publish duration.
 
-## 16. Scale-down an toàn: không chỉ sleep trước SIGTERM
+## 16. Safe scale-down: more than sleeping before SIGTERM
 
-Kubernetes scale-down/rollout có thể chọn pod đang xử lý chunk hoặc partition. Nếu pod bị dừng giữa transaction:
+Kubernetes scale-down/rollouts can select a pod actively processing a chunk or partition. If a pod is killed mid-transaction:
 
 ~~~text
 Worker:
-  nhận work W
-  ghi business DB COMMIT
-  mất kết nối trước ACK/reply
-  pod bị terminate
+  receives work W
+  commits business DB write
+  loses connection before ACK/reply
+  pod terminated
 
 Manager/broker:
-  chưa thấy reply
-  có thể gửi lại W hoặc timeout
+  has not seen reply
+  may redeliver W or time out
 ~~~
 
-**Không có transaction atomic tự động giữa business DB, broker và JobRepository** chỉ vì worker đang trong một `@Transactional` method.
+**There is no automatic atomic transaction spanning the business DB, broker, and `JobRepository`** merely because a worker executes inside a `@Transactional` method.
 
-### Quy trình drain có kiểm soát
+### Controlled drain workflow
 
-1. Pod nhận tín hiệu shutdown/được đánh dấu **không tiếp tục nhận việc mới**.
-2. Dừng consumer listener/disable new claims theo API của adapter.
-3. Giữ các requests **đã nhận** đến khi transaction/chunk boundary an toàn, hoặc rollback nếu bắt buộc.
-4. ACK/reply/update StepExecution theo transport/framework contract khi outcome đã xác nhận.
-5. Đóng reader, flush/dọn local temp resources có kiểm soát.
-6. Sau khi active handlers về 0 hoặc hết bounded grace period, kết thúc process.
-7. Nếu hết hạn và bị SIGKILL, coi work còn in-flight là **chưa chắc chắn**, kiểm tra old ownership/DB output trước replay.
+1. Pod receives shutdown signal and is marked **not accepting new work**.
+2. Stop consumer listeners/disable new claims via the adapter's API.
+3. Keep **already-received** requests until a safe transaction/chunk boundary, or roll back if forced.
+4. ACK/reply/update `StepExecution` per transport/framework contract once outcome is confirmed.
+5. Close readers and cleanly flush/clean local temp resources.
+6. Once active handlers reach 0 or a bounded grace period ends, exit the process.
+7. If the grace period expires and `SIGKILL` lands, treat in-flight work as **uncertain**; inspect prior ownership/DB output before replaying.
 
 ~~~mermaid
 flowchart TD
     SIG["SIGTERM / scale-down signal"] --> PAUSE["Stop receiving new work"]
     PAUSE --> DRAIN["Drain in-flight tasks within grace"]
     DRAIN --> DONE{"All tasks settled?"}
-    DONE -- "Có" --> ACK["Persist status + ACK/reply safely"]
+    DONE -- "Yes" --> ACK["Persist status + ACK/reply safely"]
     ACK --> EXIT["Close resources & exit"]
-    DONE -- "Không" --> UNC["Unresolved / timed out"]
+    DONE -- "No" --> UNC["Unresolved / timed out"]
     UNC --> REC["Manager reconciliation, idempotent retry/restart"]
 ~~~
 
-**Phải dùng API/lifecycle thực** của message listener container hoặc custom queue dispatcher. `preStop: sleep 10` và readiness false **không tự đóng broker consumers**; worker vẫn có thể nhận messages trong lúc Kubernetes bắt đầu dừng.
+**Use real API/lifecycle hooks** of the message listener container or custom queue dispatcher. `preStop: sleep 10` and `readiness=false` **do not automatically close broker consumers**; workers can still receive messages while Kubernetes begins termination.
 
-### Vì sao terminationGracePeriodSeconds phải đo?
+### Why terminationGracePeriodSeconds must be measured
 
-Giả sử một partition xử lý trong 20 phút. Grace period 120 giây không thể cho partition hoàn tất nếu nó không có checkpoint/stop boundary trong thời gian đó. Lựa chọn:
+Suppose a partition takes 20 minutes. A 120-second grace period cannot let that partition finish without checkpoints/stop boundaries within that window. Options:
 
-- Thiết kế worker chunk/partition có các **safe checkpoints** và stop hợp tác.
-- Dùng work units nhỏ hơn khi phù hợp.
-- Cho thời gian grace hợp lý nếu cluster và SLO cho phép.
-- Giữ idempotent recovery sau hard termination; không hứa mỗi pod luôn drain xong.
+- Design worker chunks/partitions with **safe checkpoints** and cooperative stopping.
+- Use smaller work units where appropriate.
+- Set a reasonable grace period if the cluster and SLO allow it.
+- Maintain idempotent recovery after hard termination; never promise every pod always drains cleanly.
 
-### RollingUpdate khác scale-to-zero
+### RollingUpdate differs from scale-to-zero
 
-RollingUpdate với `maxUnavailable: 0` cố duy trì số pods khả dụng khi đổi image, nhưng **không** ngăn pod cũ đang giữ message bị kill khi grace hết. Scale to zero cố ý dừng toàn bộ consumers và có thể làm manager remote chunking chờ replies; không áp dụng nếu không có durable requests và một quy trình restart đã kiểm chứng.
+RollingUpdate with `maxUnavailable: 0` tries to preserve available pod count during image updates, but **does not** prevent an old pod holding a message from being killed when grace expires. Scale-to-zero intentionally stops all consumers and can leave a remote chunking manager waiting for replies; never enable it without durable requests and a tested restart procedure.
 
-## 17. Kubernetes PodDisruptionBudget có thể giúp gì?
+## 17. What can Kubernetes PodDisruptionBudget help with?
 
-Ví dụ:
+Example:
 
 ~~~yaml
 apiVersion: policy/v1
@@ -838,13 +838,13 @@ spec:
       app: batch-partition-worker
 ~~~
 
-PDB giúp kiểm soát **một số voluntary evictions qua Eviction API**, chẳng hạn trong quy trình drain node có tôn trọng PDB. Nó **không** bảo vệ khỏi mọi loại failure/termination (node chết, OOM, xóa cưỡng bức, app crash), và **không thay thế** graceful shutdown hay idempotent writer.
+A PDB helps regulate **certain voluntary evictions via the Eviction API**, such as PDB-respecting node drains. It **does not** protect against all failures/terminations (node loss, OOM, forced deletion, app crashes), and **does not replace** graceful shutdown or idempotent writers.
 
-PDB không phải cơ chế ngăn HPA/KEDA hợp lệ giảm replicas xuống mức thấp theo policy; kiểm tra cách controller/cluster xử lý eviction và scale-down thực tế. Đừng thiết kế PDB như một transaction coordinator.
+A PDB does not prevent legitimate HPA/KEDA scale-downs per policy; verify how your controllers/cluster handle evictions and scale-downs in practice. Never treat a PDB as a transaction coordinator.
 
-## 18. Crash window, redelivery và idempotency
+## 18. Crash windows, redelivery, and idempotency
 
-Một work unit có thể bị thực thi lại trong cả hai mô hình remote.
+A work unit can be executed more than once under either remote model.
 
 ~~~mermaid
 sequenceDiagram
@@ -864,23 +864,23 @@ sequenceDiagram
     W-->>M: Correlated reply
 ~~~
 
-Sơ đồ **chỉ minh họa một recovery path**: broker redelivery không tự động đúng trong mọi middleware/adapter, và timeout không chứng minh chưa commit. Cần test transport thực tế.
+This diagram **illustrates just one recovery path**: broker redelivery is not automatically safe across every middleware/adapter, and timeouts do not prove a rollback occurred. Test with real transport.
 
-### Business operation ID khác attempt ID
+### Business operation ID vs. attempt ID
 
-| ID | Ví dụ | Có ổn định qua retry? |
+| ID | Example | Stable across retries? |
 | --- | --- | --- |
-| JobInstance identity | `settleOrders + businessDate + manifestId` | Có |
-| Logical partition | `tenant-001-range-0007` | Có |
-| Business operation | `(tenantId, transactionId)` | **Phải có** |
-| JobExecutionId | `501` rồi `502` | Không nhất thiết |
-| StepExecutionId | `701` rồi `743` | Không nhất thiết |
-| Pod name | `worker-7d6bf...` | Không |
-| Broker delivery tag/message attempt | Tùy transport | Không |
+| JobInstance identity | `settleOrders + businessDate + manifestId` | Yes |
+| Logical partition | `tenant-001-range-0007` | Yes |
+| Business operation | `(tenantId, transactionId)` | **Must be** |
+| JobExecutionId | `501` then `502` | Not necessarily |
+| StepExecutionId | `701` then `743` | Not necessarily |
+| Pod name | `worker-7d6bf...` | No |
+| Broker delivery tag/message attempt | Transport-dependent | No |
 
-Nếu sinh `UUID.randomUUID()` khi retry thanh toán, cùng giao dịch nguồn có thể tạo tác dụng kép. **Stable business ID + unique constraint/recipient idempotency** mới là lớp bảo vệ.
+If you generate `UUID.randomUUID()` when retrying a payment, the same source transaction can trigger duplicate side effects. **Stable business IDs + unique constraints/recipient idempotency** form the real protection.
 
-### PostgreSQL uniqueness làm hàng rào
+### PostgreSQL uniqueness as a guardrail
 
 ~~~sql
 CREATE TABLE settled_operation (
@@ -893,43 +893,43 @@ CREATE TABLE settled_operation (
 );
 ~~~
 
-Khi replay:
+On replay:
 
-1. Cùng key + cùng business payload → no-op hoặc đọc kết quả đã lưu.
-2. Cùng key + payload khác → **conflict**, không âm thầm ghi đè.
-3. Chưa commit → retry trong transaction đúng.
-4. Provider API outcome chưa rõ → query/reconcile trước khi gửi lại, giữ **cùng idempotency key** khi provider hỗ trợ.
+1. Same key + same business payload → no-op or return stored outcome.
+2. Same key + different payload → **conflict**; never silently overwrite.
+3. Not yet committed → retry within a proper transaction.
+4. Unknown provider API outcome → query/reconcile before resending, reusing the **same idempotency key** when supported.
 
 ### Outbox
 
-Nếu worker cần vừa ghi database vừa publish message/gọi API:
+If a worker must write to a database and publish a message/call an API:
 
-- Ghi business state và **outbox intent** trong **cùng DB transaction** khi có thể.
-- Dispatcher gửi idempotently theo stable operation ID.
-- Consumer nhận có thể dedupe; outbox vẫn có thể phát lại sau crash.
-- Không coi một `@Transactional` tại worker bảo đảm atomic commit với object storage, Kafka hoặc HTTP bên ngoài.
+- Write business state and the **outbox intent** in the **same DB transaction** whenever possible.
+- The dispatcher sends idempotently using the stable operation ID.
+- Consumers can deduplicate; the outbox may still redeliver after crashes.
+- Never assume `@Transactional` in a worker gives atomic commits across object storage, Kafka, or external HTTP.
 
-## 19. Worker replica mới có thể trùng worker cũ
+## 19. A new worker replica can overlap with an old worker
 
-Một worker cũ không nhất thiết đã chết khi manager timeout hoặc lease hết hạn.
+An old worker is not guaranteed to be dead when the manager times out or a lease expires.
 
 ~~~text
-02:00 Worker A nhận partition P-7
-02:05 A bị network partition, không báo heartbeat/reply
-02:06 Worker B được cấp lại P-7
-02:07 A kết nối lại và tiếp tục ghi
+02:00 Worker A receives partition P-7
+02:05 A hits a network partition, stops sending heartbeats/replies
+02:06 Worker B is reassigned P-7
+02:07 A reconnects and resumes writing
 ~~~
 
-Nếu cả A và B cùng xử lý source range, unique operation constraint có thể chống tác dụng kép ở DB, nhưng:
+If both A and B process the same source range, unique operation constraints may guard DB writes, yet:
 
-- Cả hai có thể ghi output object key giống nhau.
-- API bên ngoài không dedupe có thể bị gọi hai lần.
-- StepExecution metadata có thể bị race nếu ownership không được adapter/queue kiểm soát.
-- Một kết quả sai có thể được publish nếu không reconcile output.
+- Both may overwrite the same output object key.
+- Non-deduplicating external APIs may be called twice.
+- `StepExecution` metadata may race if ownership isn't controlled by the adapter/queue.
+- Stale results may be published if outputs aren't reconciled.
 
-### Fencing khi dùng custom work queue
+### Fencing when using a custom work queue
 
-Nếu ứng dụng tự quản lý queue/lease, có thể lưu `claim_generation` tăng mỗi lần ownership đổi:
+If the application manages its own queue/leases, store a `claim_generation` incremented on every ownership transfer:
 
 ~~~sql
 UPDATE batch_work_queue
@@ -940,13 +940,13 @@ WHERE work_id = :workId
   AND state = 'RETRYABLE';
 ~~~
 
-Worker phải mang đúng generation và **đích ghi** kiểm tra generation/ownership ở transaction boundary. Nếu chỉ kiểm tra trước khi gọi external API rồi lease hết giữa lúc call, fencing **không tự ngăn** request đã gửi; vẫn cần provider-side idempotency/outbox.
+Workers must carry the current generation, and **the write target** checks generation/ownership at the transaction boundary. Checking only before calling an external API before the lease expires mid-call does **not prevent** an in-flight request; provider-side idempotency/outbox is still needed.
 
-**Cảnh báo:** `batch_work_queue` là ví dụ cho **custom queue**, không phải bảng `BATCH_*` của Spring Batch. Không thêm lease riêng chồng lên `StepExecution` remote partitioning mà không định nghĩa rõ cơ chế ownership giữa manager, handler, broker và repository.
+**Warning:** `batch_work_queue` is an example for a **custom queue**, not Spring Batch's `BATCH_*` tables. Do not layer a custom lease over remote partitioning `StepExecution` records without clearly defining ownership across manager, handler, broker, and repository.
 
-## 20. Restart phải giữ logical input cố định
+## 20. Restarts must keep logical inputs fixed
 
-Giả sử scale-down làm một số StepExecutions fail giữa chunk. Khi restart:
+Suppose scale-down causes several `StepExecution` instances to fail mid-chunk. On restart:
 
 ~~~text
 JobInstance:
@@ -960,54 +960,54 @@ Run 1:
 
 Restart:
   JobExecutionId = 502
-  P-007 StepExecutionId = 743 (có thể)
-  P-007 input range/checksum vẫn giống ban đầu
+  P-007 StepExecutionId = 743 (possibly)
+  P-007 input range/checksum stays identical
 ~~~
 
-- Không đổi identifying `run.id` chỉ để được launch lại cùng dữ liệu.
-- Không đổi `partitionName` → source mapping vì số replicas thay đổi.
-- `@StepScope` reader cần checkpoint keys/name ổn định.
-- Mỗi partition source/worker state cần restart contract rõ, không dùng local pod path làm durable checkpoint.
-- Writer idempotent để replay phần việc quanh rollback/ACK loss.
-- Nếu source object đã bị xóa hoặc version mismatch, **fail rõ** hoặc phục hồi source đúng bytes; không lấy latest version thay thế.
+- Do not change identifying `run.id` just to relaunch over the same data.
+- Do not change `partitionName` → source mapping when replica counts change.
+- `@StepScope` readers need stable checkpoint keys/names.
+- Each partition source/worker state needs an explicit restart contract—never use local pod paths as durable checkpoints.
+- Writers must be idempotent to replay work around rollbacks/ACK loss.
+- If a source object was deleted or mismatched in version, **fail explicitly** or restore exact bytes; never substitute `latest`.
 
-### Kubernetes pod restart không bằng Spring Batch job restart
+### Kubernetes pod restart is not a Spring Batch job restart
 
-Kubernetes có thể thay pod nhưng **không tự tạo một JobExecution restart hợp lệ**. Việc Spring Batch restart cần JobRepository state và orchestration của manager/JobOperator theo điều kiện framework. Không coi Deployment có `restartPolicy: Always` là tất cả failed worker StepExecutions sẽ tự trở lại đúng checkpoint.
+Kubernetes can replace a pod, but **does not automatically initiate a valid Spring Batch `JobExecution` restart**. Spring Batch restarts require `JobRepository` state and manager/`JobOperator` orchestration under framework rules. Do not assume a Deployment with `restartPolicy: Always` automatically returns failed worker `StepExecution` instances to their exact checkpoints.
 
-## 21. Rolling deployment worker: tương thích request và checkpoint
+## 21. Rolling deployment of workers: request and checkpoint compatibility
 
-Một Deployment rollout không đơn giản là thay image và tăng replica count. Trong lúc chuyển từ `worker:1.0.0` sang `worker:1.1.0`, **cả hai phiên bản có thể chạy đồng thời**, nhận requests từ cùng queue.
+A Deployment rollout is not just swapping an image and raising replica count. While transitioning from `worker:1.0.0` to `worker:1.1.0`, **both versions may run simultaneously**, consuming from the same queue.
 
-### Những hợp đồng phải tương thích
+### Contracts that must remain compatible
 
-| Hợp đồng | Ví dụ lỗi nếu thay không tương thích |
+| Contract | Example failure on incompatible change |
 | --- | --- |
-| **Message serialization** | Worker mới không deserialize được request cũ |
-| **Worker step name** | Request chỉ tới step tên đã bị đổi |
-| **ExecutionContext keys** | Reader mới tìm `rangeStart` nhưng context cũ chỉ có `startId` |
-| **Input schema** | Writer mới parse format nhưng manager vẫn phát payload cũ |
-| **Business DB schema** | Worker mới ghi column chưa tồn tại, worker cũ đọc sai |
-| **Checkpoint structure** | ItemStream mới không thể khôi phục state đã ghi |
-| **Reply/correlation protocol** | Manager không ghép được reply từ worker version khác |
-| **Idempotency semantics** | Hai versions sinh operation ID khác nhau cho cùng event |
+| **Message serialization** | New worker fails to deserialize old requests |
+| **Worker step name** | Request targets a renamed step |
+| **ExecutionContext keys** | New reader looks for `rangeStart` while old context only has `startId` |
+| **Input schema** | New writer parses a new format while manager still emits old payloads |
+| **Business DB schema** | New worker writes a missing column; old worker misreads data |
+| **Checkpoint structure** | New `ItemStream` cannot restore previously saved state |
+| **Reply/correlation protocol** | Manager cannot correlate replies from another worker version |
+| **Idempotency semantics** | Two versions generate different operation IDs for the same event |
 
-### Quy tắc expand → deploy → contract
+### Expand → deploy → contract rule
 
-1. **Expand schema** theo cách worker cũ và mới cùng chạy được.
-2. Deploy worker version mới **canary** với concurrency thấp và quan sát lỗi.
-3. Khi tất cả manager/worker paths tương thích, mới tăng rollout.
-4. Chỉ sau khi không còn requests/checkpoints dùng schema cũ mới **contract** columns/fields không còn cần.
+1. **Expand schema** so both old and new workers can run side by side.
+2. Deploy the new worker version as a **canary** with low concurrency and monitor errors.
+3. Once all manager/worker paths are compatible, widen the rollout.
+4. Only after no requests/checkpoints use the old schema should you **contract** obsolete columns/fields.
 
-Nếu thay đổi không backward compatible, cần **ngừng nhận work mới có kiểm soát, drain những requests cũ, hoàn tất/reconcile**, rồi mới cập nhật đồng bộ; không giả định rolling update luôn an toàn.
+If a change is not backward-compatible, **halt new work intake cleanly, drain old requests, complete/reconcile**, and then upgrade in lockstep; never assume rolling updates are always safe.
 
-### Canary khác production replica tăng đồng loạt
+### Canary vs. simultaneous production scaling
 
-Một canary worker có thể kết nối **cùng broker queue** với workers cũ. Không đảm bảo nó nhận đúng 5% requests trừ khi có routing/weighting cụ thể. Muốn canary có tỷ lệ xác định có thể dùng **routing key/destination riêng**, một tập partitions được phép, hoặc cơ chế broker/test queue chủ động; phải tránh double processing cùng work ID.
+A canary worker may connect to **the same broker queue** as old workers. Nothing guarantees it gets exactly 5% of requests without explicit routing/weighting. To enforce a deterministic canary share, use **dedicated routing keys/destinations**, an allowlisted partition subset, or broker/test queues; always prevent double-processing the same work ID.
 
-## 22. Deploy manager theo lịch, scale workers theo tải
+## 22. Scheduling managers and scaling workers by load
 
-Một manager job thường có thể chạy bằng Kubernetes CronJob/Job, còn workers là Deployment luôn sẵn sàng hoặc autoscaled:
+A manager job typically runs as a Kubernetes CronJob/Job, while workers run as an always-ready or autoscaled Deployment:
 
 ~~~yaml
 apiVersion: batch/v1
@@ -1034,9 +1034,9 @@ spec:
                 - "--app.batch.run-once=true"
 ~~~
 
-**Điều kiện:** `app.batch.run-once` là argument **do ứng dụng tự định nghĩa**, cần runner đọc businessDate/manifest rồi gọi JobLauncher và theo dõi execution đến trạng thái terminal, đồng thời trả exit code phù hợp. `spec.timeZone` yêu cầu Kubernetes version/controller hỗ trợ. `concurrencyPolicy: Forbid` chỉ tác động các Jobs thuộc **cùng CronJob resource**, không khóa mọi manual/external triggers của cùng Spring Batch JobInstance.
+**Conditions:** `app.batch.run-once` is an **application-defined argument** requiring a runner that reads `businessDate`/manifest, calls `JobLauncher`, monitors the execution to a terminal state, and sets the exit code. `spec.timeZone` requires Kubernetes version/controller support. `concurrencyPolicy: Forbid` only governs Jobs under **the same CronJob resource**; it does not lock manual or external triggers of the same Spring Batch `JobInstance`.
 
-### Tránh trùng launch khi CronJob retry
+### Avoiding duplicate launches on CronJob retries
 
 ~~~text
 JobInstance:
@@ -1045,92 +1045,92 @@ JobInstance:
   manifestId = settle-orders-v1 (identifying)
 
 CronJob retry / manager pod restart:
-  vẫn phải dùng cùng identifying parameters.
+  must still pass the same identifying parameters.
 ~~~
 
-Không tạo `run.id=System.currentTimeMillis()` identifying khi Kubernetes thử lại manager container, vì điều đó sinh một **JobInstance mới** trên cùng input. Cần JobRepository, business run registry/lock và idempotency.
+Never generate an identifying `run.id=System.currentTimeMillis()` when Kubernetes retries a manager container, as that creates a **new `JobInstance`** over the same input. Rely on `JobRepository`, a business run registry/lock, and idempotency.
 
-### Đừng tắt tất cả workers theo cron một cách thô bạo
+### Don't abruptly shut down all workers on a cron
 
-Nếu manager đang xử lý partitions kéo dài qua giờ cao điểm, scale workers về 0 ngay có thể làm job stuck hoặc tạo many unresolved requests. Tầng orchestration cần **admission window**, lịch giảm concurrency theo từng bước và drain/restart policy, chứ không chỉ một cron patch Deployment.
+If a manager is still running partitions past peak hours, scaling workers to 0 immediately can stall the job or leave many unresolved requests. Orchestration needs an **admission window**, stepped concurrency wind-down, and drain/restart policies—not just a cron patching the Deployment.
 
-## 23. Worker health checks không nên tạo retry storm
+## 23. Worker health checks must not trigger retry storms
 
-Kubernetes có ba kiểu health probe thường gặp:
+Kubernetes has three common probe types:
 
-- **Startup:** cho app đủ thời gian khởi tạo trước khi liveness/readiness giám sát.
-- **Liveness:** quyết định khi nào restart container vì app không còn hoạt động.
-- **Readiness:** quyết định pod có sẵn sàng cho các cơ chế routing/traffic phù hợp; với broker consumer, cần ứng dụng chủ động điều khiển listener nếu muốn readiness đồng nghĩa không claim work.
+- **Startup:** gives the app time to initialize before liveness/readiness checks start.
+- **Liveness:** decides when to restart a container because the app is no longer functioning.
+- **Readiness:** decides whether a pod is ready for routing/traffic; for broker consumers, the app must actively pause/stop listeners if readiness should stop claiming work.
 
-### Tránh liveness check nặng
+### Avoid heavy liveness checks
 
-Anti-pattern: liveness query business DB bằng SQL có lock/latency cao. Khi DB outage, tất cả workers cùng fail liveness rồi restart liên tục, làm broker redelivery, connection churn và JobRepository pressure nặng hơn.
+Anti-pattern: a liveness probe querying the business DB with high-lock/high-latency SQL. During a DB outage, all workers fail liveness simultaneously and restart in a loop, worsening broker redeliveries, connection churn, and `JobRepository` pressure.
 
-Nên phân biệt:
+Distinguish clearly:
 
 ~~~text
 Liveness:
-  JVM/event loop/application process còn vận hành?
+  Is the JVM/event loop/application process still running?
 
 Readiness:
-  app đã khởi tạo và đủ điều kiện nhận work mới?
+  Has the app initialized and is it eligible for new work?
 
 Dependency health:
-  broker, DB, object storage, provider API có đang healthy?
+  Are broker, DB, object storage, and provider APIs healthy?
 
 Worker admission:
-  đang trong safe window và có capacity nhận request?
+  Is it within a safe window with available capacity?
 ~~~
 
-Readiness và liveness phải được định nghĩa rõ ở cấp ứng dụng. Một node đã mất DB connection có thể vẫn **sống** để ghi log, chờ recover/backoff và drain. Quyết định terminate/restart cần dựa trên khả năng phục hồi và failure mode, không coi mọi external dependency lỗi là JVM lỗi.
+Readiness and liveness must be cleanly separated at the application level. A node that lost its DB connection may still be **alive** to log, back off/recover, and drain. Terminate/restart decisions should reflect recoverability and failure mode, not treat every external dependency blip as a dead JVM.
 
-### Readiness chưa chắc có nghĩa broker dừng giao việc
+### Readiness false does not automatically stop broker deliveries
 
-Kubernetes không tự deregister một RabbitMQ consumer chỉ vì HTTP readiness endpoint trả 503. Khi pod dùng direct broker connections, ứng dụng cần **stop/pause listener container** theo API Spring Integration/Spring AMQP/Kafka được dùng. Kiểm thử này trong môi trường đa pod, không chỉ đơn JVM.
+Kubernetes does not automatically deregister a RabbitMQ consumer just because an HTTP readiness endpoint returns 503. When pods hold direct broker connections, the application must **stop/pause listener containers** using the Spring Integration/Spring AMQP/Kafka APIs. Test this in a multi-pod setup, not just one JVM.
 
-## 24. Bảo mật khi scale số workers
+## 24. Security when scaling workers
 
-Tăng replicas làm tăng số workload identities, connections, secrets mounts và nơi dữ liệu có thể được truy cập. Nguyên tắc:
+Adding replicas multiplies workload identities, connections, secret mounts, and data access points. Principles:
 
-1. Worker dùng **ServiceAccount/Workload Identity** phù hợp môi trường, không hardcode broker/DB passwords.
-2. Chỉ cho worker quyền **read** input snapshot/object và **write** output prefix/DB tables cần thiết.
-3. Manager chỉ có quyền launch/metadata cần thiết; không nhất thiết được phép ghi business output trực tiếp.
-4. NetworkPolicy giới hạn worker tới broker, JobRepository, target DB/object store và observability backend cần thiết.
-5. Áp dụng TLS và secret rotation, biết worker connection/session xử lý thay đổi credentials ra sao.
-6. Không đưa access token/presigned URL vào `ExecutionContext`/logs lâu dài.
-7. Log correlation ID/partitionName được sanitize; không log raw business payload hay personal identifiers.
-8. Mỗi environment (dev/staging/prod) nên tách namespace, data, queues và permissions.
+1. Workers use environment-appropriate **ServiceAccount/Workload Identity**, never hardcoded broker/DB passwords.
+2. Grant workers only **read** access to input snapshots/objects and **write** access to required output prefixes/DB tables.
+3. Grant the manager only required launch/metadata permissions; it does not necessarily need direct write access to business output.
+4. NetworkPolicy restricts workers solely to the broker, `JobRepository`, target DB/object store, and observability backends.
+5. Enforce TLS and secret rotation, knowing how worker connections/sessions handle credential updates.
+6. Never place access tokens/presigned URLs in long-lived `ExecutionContext`/logs.
+7. Sanitize logged correlation IDs/`partitionName`; never log raw business payloads or personal identifiers.
+8. Separate namespaces, data, queues, and permissions across environments (dev/staging/prod).
 
-### Secret rotation có thể gây restart
+### Secret rotation can cause restarts
 
-Một số app không reload secrets tự động; rotation có thể yêu cầu rollout. Vì vậy **secret rotation cũng là một kịch bản worker drain/recovery**, không chỉ một thao tác bảo mật. Test rotation khi nhiều chunks/partitions đang chạy và đảm bảo worker cũ/new không cùng gây double side effect.
+Some apps do not reload secrets dynamically; rotation may require a rollout. Treat **secret rotation as a worker drain/recovery scenario**, not merely a security step. Test rotation while chunks/partitions are active and verify old/new workers never cause duplicate side effects.
 
-## 25. Observability khi tăng/giảm replicas
+## 25. Observability when scaling replicas up or down
 
-Dashboard phải cho thấy cả **desired capacity** và **actual business progress**.
+Dashboards must display both **desired capacity** and **actual business progress**.
 
-| Metric/tín hiệu | Câu hỏi cần trả lời |
+| Metric/signal | Question to answer |
 | --- | --- |
-| `kube_deployment_spec_replicas` | Muốn có bao nhiêu pods? |
-| `kube_deployment_status_replicas_available` | Bao nhiêu pods sẵn sàng theo Deployment? |
-| Broker consumer count | Bao nhiêu workers thực sự đang nhận work? |
-| Active/inflight worker requests | Bao nhiêu work units đang xử lý? |
-| Pending ready backlog + age | Có thêm throughput thật không? |
-| `StepExecution` completed/failed/restarted | Partition đang đi tới terminal state? |
-| Unique business commits/s | Thành quả nghiệp vụ, không phải attempts |
-| Hikari active/pending/acquire latency | DB pool có bị nghẽn khi tăng pods? |
-| DB lock waits/deadlocks/SQL P95 | Shared DB có chịu được concurrency? |
-| JVM CPU/GC/heap/CPU throttling | Pod resources có đủ không? |
-| Broker redelivery/reply timeouts | Scale-down có làm tăng work không rõ? |
-| Reconciliation mismatch/UNKNOWN | Có thể publish an toàn không? |
+| `kube_deployment_spec_replicas` | How many pods are desired? |
+| `kube_deployment_status_replicas_available` | How many pods are available per Deployment? |
+| Broker consumer count | How many workers are actually consuming work? |
+| Active/in-flight worker requests | How many work units are currently executing? |
+| Pending ready backlog + age | Is real throughput keeping up? |
+| `StepExecution` completed/failed/restarted | Are partitions reaching terminal states? |
+| Unique business commits/s | True business progress, not retry attempts |
+| Hikari active/pending/acquire latency | Is the DB pool bottlenecking as pods grow? |
+| DB lock waits/deadlocks/SQL P95 | Can the shared DB sustain this concurrency? |
+| JVM CPU/GC/heap/CPU throttling | Are pod resources adequate? |
+| Broker redelivery/reply timeouts | Did scale-down create unresolved work? |
+| Reconciliation mismatch/UNKNOWN | Is it safe to publish? |
 
-`kube_*` metrics thường đến từ **kube-state-metrics** theo version/exporter tương ứng, không phải Spring Batch tự sinh. Tên metrics, labels và availability phải kiểm tra thực tế trên cluster.
+`kube_*` metrics generally come from **kube-state-metrics** per cluster exporter/version, not Spring Batch itself. Verify metric names, labels, and availability on your actual cluster.
 
-### Không dùng worker replica name làm metric labels không giới hạn
+### Do not use unbounded worker replica names as metric labels
 
-Nếu một job có hàng nghìn StepExecutions, không gắn `StepExecutionId`, `operationId`, full `objectKey` hoặc mỗi pod UUID làm labels cho **business metrics lâu dài**. Dùng structured logs/audit/tracing để tra từng partition; metrics tổng hợp theo environment, pipeline, status, dependency và worker role.
+If a job has thousands of `StepExecution` records, never attach `StepExecutionId`, `operationId`, full `objectKey`, or per-pod UUIDs as labels on **long-lived business metrics**. Use structured logs/audits/tracing for per-partition lookup; aggregate metrics by environment, pipeline, status, dependency, and worker role.
 
-### Ví dụ structured log
+### Structured log example
 
 ~~~json
 {
@@ -1149,56 +1149,56 @@ Nếu một job có hàng nghìn StepExecutions, không gắn `StepExecutionId`,
 }
 ~~~
 
-Đây là **log do ứng dụng thiết kế**, không phải event mặc định Spring Batch. `writeCount` không đồng nghĩa số business rows mới khi writer idempotent; đối soát unique business IDs riêng.
+This is an **application-designed log**, not a built-in Spring Batch event. `writeCount` does not equal net-new business rows when the writer is idempotent; reconcile unique business IDs separately.
 
-## 26. Cảnh báo scaling sai hoặc workers không nhận việc
+## 26. Alerting on bad scaling or idle workers
 
-Các alert hữu ích:
+Useful alerts:
 
-- Desired replicas > available replicas quá ngưỡng và quá `for`.
-- Worker pods Ready nhưng broker consumer count bằng 0 trong cửa sổ active.
-- Ready backlog tăng liên tục trong khi unique commit throughput giảm.
-- In-flight/unacked request age vượt safe limit.
-- Reply timeouts/redelivery tăng sau scale-down hoặc rollout.
-- DB pool wait và lock contention tăng khi replicas tăng.
-- StepExecution FAILED/UNKNOWN không có recovery.
-- Publisher bị chặn do missing/duplicate operations.
+- Desired replicas > available replicas beyond threshold and `for` window.
+- Worker pods Ready while broker consumer count is 0 during an active window.
+- Ready backlog growing steadily while unique commit throughput drops.
+- In-flight/unacked request age exceeds safe limit.
+- Reply timeouts/redeliveries spike after scale-down or rollout.
+- DB pool waits and lock contention rise alongside replica count.
+- `StepExecution` `FAILED`/`UNKNOWN` without recovery.
+- Publisher blocked by missing/duplicate operations.
 
-### Không tự điều chỉnh theo queue depth một chiều
+### Do not react one-dimensionally to queue depth
 
 ~~~text
-Backlog tăng
+Backlog rising
     ↘
      Check completion rate, DB health, HTTP 429, worker idle
        ↘
-        nếu workers bão hòa và DB còn headroom: scale up dần
-        nếu DB bão hòa: giảm dispatch/concurrency
-        nếu consumer chết: sửa connectivity/deployment
-        nếu UNKNOWN: reconcile, không requeue mù
+        if workers saturated and DB has headroom: scale up gradually
+        if DB saturated: reduce dispatch/concurrency
+        if consumers dead: fix connectivity/deployment
+        if UNKNOWN: reconcile, never blindly requeue
 ~~~
 
-Khi backlog tăng vì publisher/ordered projector phía sau worker, thêm worker ingestion có thể làm downstream backlog lớn hơn. Cần đo **full pipeline đến business outcome**, không chỉ queue ngay sau manager.
+When backlog builds because a downstream publisher/ordered projector behind workers is slow, adding ingestion workers only inflates downstream backlog. Measure **the full pipeline through business outcome**, not just the queue right behind the manager.
 
-### Worker utilization có thể đánh lừa
+### Worker utilization can be misleading
 
-Một pod CPU chỉ 10% có thể:
+A pod at just 10% CPU could be:
 
-- Đợi database lock.
-- Đợi HTTP response.
-- Đợi một slow partition.
-- Đợi broker request vì đang dư capacity.
+- Waiting on a database lock.
+- Waiting on an HTTP response.
+- Waiting on a slow partition.
+- Waiting for broker requests due to excess capacity.
 
-Chỉ khi đo thêm **pending/active work, connection wait, DB/HTTP latency** mới biết CPU thấp nghĩa là thiếu work hay đang bị block.
+Only by also measuring **pending/active work, connection waits, and DB/HTTP latency** can you tell whether low CPU means idle capacity or blocked threads.
 
-## 27. Test tăng replicas theo từng mốc
+## 27. Testing replica scaling step by step
 
-### 27.1. Test baseline
+### 27.1. Baseline test
 
 Fixture:
 
 ~~~text
 Input manifest: 64 immutable partitions
-Expected unique business operations: 6.400.000
+Expected unique business operations: 6,400,000
 Worker replicas: 1
 Consumer concurrency: 1
 DB resources: fixed
@@ -1206,27 +1206,27 @@ Broker config: fixed
 Chunk size: 200
 ~~~
 
-Chạy job, đo:
+Run the job and measure:
 
 - Unique committed operations/s.
-- End-to-end duration, P95/P99 partition times.
-- Active JDBC connections và pool acquisition waits.
-- Input-output reconciliation.
-- Job/StepExecution statuses và restartability.
+- End-to-end duration, P95/P99 partition durations.
+- Active JDBC connections and pool acquisition waits.
+- Input–output reconciliation.
+- `Job`/`StepExecution` statuses and restartability.
 
-### 27.2. Scale 1 → 4 → 8 → 16
+### 27.2. Scaling 1 → 4 → 8 → 16
 
-Với cùng input fixture/DB budget, đo cùng metric window và áp dụng warm-up/repetition protocol. Không đổi partition plan trong lúc restart cùng JobInstance. Nếu test run mới với cùng data, dùng **datasetId/namespace output riêng** hoặc restore DB state để tránh idempotent no-op làm throughput giả cao/thấp.
+With the same input fixture/DB budget, measure over the same metric window using a warm-up/repetition protocol. Never alter the partition plan while restarting the same `JobInstance`. When running fresh tests against the same data, use **a separate `datasetId`/output namespace** or restore DB state so idempotent no-ops do not artificially skew throughput.
 
-Kỳ vọng:
+Expectations:
 
-1. Số ready pods/consumers tăng theo Deployment.
-2. Active work tăng nếu còn pending và DB có headroom.
-3. Throughput tăng tới một plateau rồi có thể giảm.
-4. Không mất/trùng operation IDs.
-5. Tail latency, DB locks/connection pool và broker retry vẫn trong guardrails.
+1. Ready pods/consumers scale with Deployment.
+2. Active work rises while pending tasks exist and DB has headroom.
+3. Throughput rises to a plateau and may then decline.
+4. Zero lost or duplicated operation IDs.
+5. Tail latency, DB locks/connection pool, and broker retries stay within guardrails.
 
-### 27.3. Test scale down khi đang commit
+### 27.3. Testing scale-down mid-commit
 
 ~~~text
 Given:
@@ -1237,56 +1237,56 @@ When:
 
 Then:
   new work admission stopped on terminating pods
-  in-flight work drains/rolls back/reconciles by policy
+  in-flight work drains/rolls back/reconciles per policy
   no unique business operation applied twice
   no partition silently marked COMPLETED without output
   manager can resume/restart appropriately
   output manifest not published while unresolved
 ~~~
 
-Không chỉ assert `Deployment.status.availableReplicas==2`. Điều này nói về **pod availability**, không chứng minh correctness của Spring Batch.
+Do not assert only `Deployment.status.availableReplicas==2`. That only confirms **pod availability**, not Spring Batch correctness.
 
-## 28. Fault-injection matrix: những cửa sổ cần test
+## 28. Fault-injection matrix: windows you must test
 
-| Kịch bản | Kết quả cần chứng minh |
+| Scenario | Outcome to prove |
 | --- | --- |
-| Tăng replicas khi không có pending work | Pods có thể idle, không tạo JobInstances mới |
-| Tăng replicas vượt partition count | Không tạo thêm logical partitions ngoài plan |
-| Scale CPU HPA khi worker chủ yếu chờ DB | Không suy scale success từ CPU; đo throughput |
-| Scale queue KEDA khi broker lag cao | Replica tăng trong max, DB còn headroom |
-| Scale down khi worker có active chunk | Drain/rollback và work được recovery |
-| Pod bị SIGKILL không kịp drain | Recovery theo metadata/replay, không double effect |
-| Worker COMMIT DB rồi reply mất | Reconcile output trước redelivery |
-| Broker redelivery cùng message | Stable operation ID tạo idempotent effect |
-| Worker cũ chạy sau timeout/lease | Fencing/ownership và business idempotency |
-| Rollout 1.0.0 → 1.1.0 với pending requests | Message/context schema compatible |
-| Rollout đổi Step name không tương thích | Fail/hold có cảnh báo; không âm thầm mất work |
-| Source object thay đổi version | Worker đọc đúng pinned version hoặc fail rõ |
-| Worker pod mất local cache | Restart stage lại source, checkpoint vẫn đúng |
-| DB connection pool saturated | Scale thêm không làm job bể dữ liệu/retry vô hạn |
-| HTTP 429/503 | Bounded backoff, không scale mù |
-| Manager crash khi worker còn chạy | Reconcile JobRepository/outcomes, không launch trùng |
-| CronJob trigger lặp | Cùng identifying parameters và JobInstance |
-| HPA scale xuống 0 qua policy khác | Không mất pending, có cơ chế wake/restart |
-| Metrics exporter chết | Alert stale/missing; không báo backlog=0 giả |
-| Job COMPLETED nhưng output thiếu | Business reconciliation làm test FAIL |
-| Worker quay lại sau node outage | Không ghi lại business side effects hai lần |
+| Scale replicas up with no pending work | Pods sit idle without creating new `JobInstance`s |
+| Scale replicas past partition count | No extra logical partitions created beyond plan |
+| CPU HPA scales when workers wait on DB | Do not equate scaling with success from CPU; measure throughput |
+| KEDA queue scales on high broker lag | Replicas grow within max while DB retains headroom |
+| Scale down while worker holds active chunk | Drains/rolls back and work recovers cleanly |
+| Pod receives SIGKILL before draining | Recovery via metadata/replay with no double effects |
+| Worker commits DB then loses reply | Reconcile output before redelivery |
+| Broker redelivers same message | Stable operation ID guarantees idempotent outcome |
+| Old worker runs past timeout/lease | Fencing/ownership and business idempotency hold |
+| Rollout 1.0.0 → 1.1.0 with pending requests | Message/context schemas stay compatible |
+| Incompatible step rename during rollout | Fails/halts with alerts; never silently drops work |
+| Source object changes version | Worker reads pinned version or fails explicitly |
+| Worker pod loses local cache | Restart re-stages source; checkpoint stays valid |
+| DB connection pool saturated | Scaling further does not corrupt data or loop infinitely |
+| HTTP 429/503 | Bounded backoff; no blind scale-up |
+| Manager crashes while workers run | Reconcile `JobRepository`/outcomes without duplicate launches |
+| Duplicate CronJob trigger | Reuses identifying parameters and `JobInstance` |
+| HPA scales to 0 via external policy | Pending work not lost; wake/restart mechanism exists |
+| Metrics exporter dies | Alerts on stale/missing metrics; never reports false backlog=0 |
+| Job COMPLETED but output incomplete | Business reconciliation fails the test |
+| Worker returns after node outage | Does not apply business side effects twice |
 
-### Test thật với nhiều JVM/container
+### Real multi-JVM/container testing
 
-Unit tests trong cùng JVM có thể bỏ sót:
+Single-JVM unit tests can miss:
 
-- Broker redelivery/ACK và request/reply correlation.
-- JVMs có clocks/MDC/thread state khác nhau.
-- Pod termination grace hết trước transaction hoàn tất.
-- Network partition giữa broker/JobRepository/business DB.
-- Secret rotation, service account và network policies.
+- Broker redelivery/ACKs and request/reply correlation.
+- JVMs with independent clocks/MDC/thread state.
+- Pod termination grace expiring before transactions finish.
+- Network partitions between broker/`JobRepository`/business DB.
+- Secret rotation, service accounts, and network policies.
 
-Tối thiểu một bộ integration test cần **manager process và nhiều worker processes độc lập**, broker thực loại tương ứng, shared JobRepository và business DB có unique constraints thật. Có thể dùng container orchestration test/lab được cấp phép; dùng resource quotas để không ảnh hưởng cluster dùng chung.
+At minimum, one integration test suite needs **an independent manager process and multiple worker processes**, a matching real broker, a shared `JobRepository`, and a business DB enforcing real unique constraints. Run in an authorized test/lab cluster with resource quotas so shared environments stay protected.
 
-## 29. Kiểm thử restart theo business identity
+## 29. Testing restart by business identity
 
-Giả sử worker A đã ghi 200 items đầu của partition P-7, rồi bị kill sau commit:
+Suppose worker A writes the first 200 items of partition P-7 and gets killed right after commit:
 
 ~~~text
 Run 501:
@@ -1294,149 +1294,149 @@ Run 501:
   pod A killed before reply
 
 Run 502 (restart same JobInstance):
-  P-7 stepExecution=743 (có thể)
-  worker B tiếp tục/replay theo checkpoint
+  P-7 stepExecution=743 (possibly)
+  worker B resumes/replays from checkpoint
 ~~~
 
-Phải xác minh:
+Verify:
 
-1. Identifying `businessDate`/`manifestId` không đổi.
-2. `partitionName` vẫn trỏ cùng source range/object version.
-3. Reader checkpoint hợp lệ khi worker chuyển sang pod mới.
-4. Writer dùng stable business key để replay không double effect.
-5. Broker deliveries/manager replies được correlate đúng.
-6. Business output đủ đúng tập expected IDs sau reconciliation.
-7. Không có UNKNOWN chưa được giải quyết khi publish.
+1. Identifying `businessDate`/`manifestId` remain unchanged.
+2. `partitionName` still points to the same source range/object version.
+3. Reader checkpoints remain valid when moving to a new worker pod.
+4. Writers use stable business keys so replays cause no double effects.
+5. Broker deliveries/manager replies correlate properly.
+6. Business output matches the exact expected ID set after reconciliation.
+7. Zero unresolved `UNKNOWN` states exist at publish time.
 
-Không dùng `JobExecutionId` mới làm idempotency key, vì nó sẽ biến replay thành operation khác.
+Never use the new `JobExecutionId` as an idempotency key, as that turns a replay into a distinct operation.
 
-## 30. Runbook khi scale worker không tăng throughput
+## 30. Runbook when scaling workers fails to increase throughput
 
-Operator thấy 8 → 24 replicas nhưng throughput giảm từ 11.000 xuống 8.000 items/s:
+Operators scale 8 → 24 replicas, yet throughput drops from 11,000 to 8,000 items/s:
 
-1. **Chốt JobInstance/manifest:** cùng dữ liệu, source version, output dataset và metric semantics?
-2. **Kiểm tra Deployment:** desired/ready pods, failures, OOM, CPU throttling, crash loop.
-3. **Kiểm tra broker:** consumer count, ready/unacked, lag, redelivery, reply timeouts.
-4. **Kiểm tra active work:** số partitions/chunks in-flight có đủ để tận dụng 24 workers không?
-5. **Xem pool toàn cụm:** Hikari maxPoolSize × replicas, pending/active connections và timeout.
-6. **Xem DB:** lock waits, slow SQL, WAL/IO, CPU và OLTP SLO.
-7. **Xem JobRepository:** StepExecution update latency, contention, failed/restarted executions.
-8. **Xem worker JVM:** heap/GC/CPU, processor duration, local disk/object GET.
-9. **Đo business throughput:** unique committed operations/s; tách attempted writes và retries.
-10. **Tìm plateau:** thử hạ concurrency/prefetch/pool/replicas từng bước, giữ các biến khác ổn định.
-11. **Kiểm tra worker cũ:** Có pods vẫn in-flight sau scale-down, requests UNKNOWN hoặc double claims?
-12. **Bảo vệ correctness:** Không tăng skipLimit để làm backlog giảm giả, không xóa messages đang chờ.
-13. **Đối soát output:** expected IDs, duplicate/conflict, unknown/reconciliation và publish gate.
-14. **Ghi nhận cấu hình mới:** throughput, latency, resource budget, retry rate, deadline margin.
+1. **Lock JobInstance/manifest:** same data, source version, output dataset, and metric semantics?
+2. **Inspect Deployment:** desired/ready pods, failures, OOMs, CPU throttling, crash loops.
+3. **Inspect broker:** consumer count, ready/unacked counts, lag, redeliveries, reply timeouts.
+4. **Inspect active work:** are enough partitions/chunks in flight to utilize 24 workers?
+5. **Inspect cluster-wide pool:** Hikari `maxPoolSize` × replicas, pending/active connections, timeouts.
+6. **Inspect DB:** lock waits, slow SQL, WAL/I/O, CPU, and OLTP SLOs.
+7. **Inspect JobRepository:** `StepExecution` update latency, contention, failed/restarted executions.
+8. **Inspect worker JVM:** heap/GC/CPU, processor duration, local disk/object GETs.
+9. **Measure business throughput:** unique committed operations/s; separate attempted writes from retries.
+10. **Locate plateau:** step down concurrency/prefetch/pool/replicas one notch at a time, holding other variables fixed.
+11. **Check lingering workers:** any pods still in-flight after scale-down, `UNKNOWN` requests, or double claims?
+12. **Protect correctness:** never raise `skipLimit` to falsely clear backlog, and never purge queued messages.
+13. **Reconcile output:** expected IDs, duplicates/conflicts, unknowns/reconciliation, and publish gate.
+14. **Record tuned config:** throughput, latency, resource budget, retry rate, deadline margin.
 
-### Khi cần rollback rollout
+### When a rollout rollback is required
 
-Nếu worker version mới lỗi deserialize request, reader schema hoặc SQL:
+If a new worker version fails request deserialization, reader schemas, or SQL:
 
-- Ngừng dispatch requests mới vào phiên bản lỗi.
-- Giữ durable queue, không xóa messages cũ để trống dashboard.
-- Drain/reconcile inflight và xác nhận old version còn tương thích input/context.
-- Roll back image **theo kế hoạch** rồi resume consumption.
-- Không ép `JobRepository` status thành COMPLETED hoặc tạo JobInstance identifying mới để né lỗi.
+- Stop dispatching new requests to the faulty version.
+- Preserve the durable queue; never purge old messages just to clear dashboards.
+- Drain/reconcile in-flight tasks and verify the old version remains compatible with inputs/contexts.
+- Roll back the image **per plan** and resume consumption.
+- Never force `JobRepository` status to `COMPLETED` or invent a new identifying `JobInstance` to dodge errors.
 
-### Khi DB quá tải
+### When the DB is overloaded
 
-Nếu P95 pool wait, lock contention và rollback tăng sau scale up:
+If P95 pool waits, lock contention, and rollbacks climb after scaling up:
 
-- Giảm consumer concurrency/replicas và kiểm tra kết quả.
-- Áp rate limit/admission để bảo vệ OLTP.
-- Tối ưu SQL/index/partitioning theo hot keys khi có bằng chứng.
-- Điều chỉnh chunk size có kiểm soát; transaction lớn không luôn tốt hơn.
-- Chỉ tăng pool/DB capacity nếu connection/CPU/IO budget đã được đánh giá.
+- Reduce consumer concurrency/replicas and measure impact.
+- Apply rate limiting/admission controls to protect OLTP.
+- Optimize SQL/indexes/partitioning around hot keys based on evidence.
+- Tune chunk size carefully; larger transactions are not always better.
+- Only raise pool/DB capacity after evaluating connection/CPU/I/O budgets.
 
-## 31. Bài tập tình huống: 40 worker replicas trên 16 partitions
+## 31. Case study: 40 worker replicas on 16 partitions
 
-Một hệ thống xử lý 20 triệu giao dịch mỗi đêm bằng remote partitioning. Manager tạo **16 logical partitions**, mỗi partition từ file object storage riêng. Kubernetes Deployment ban đầu có 8 worker replicas, mỗi pod dùng 1 consumer và Hikari pool tối đa 16 connections.
+A system processes 20 million transactions nightly with remote partitioning. The manager creates **16 logical partitions**, each backed by a separate object-storage file. The Kubernetes Deployment starts with 8 worker replicas, each pod running 1 consumer and a Hikari pool capped at 16 connections.
 
-Để tăng throughput, đội vận hành:
+To boost throughput, operations makes these changes:
 
-1. Bật KEDA với `maxReplicaCount=40` theo request queue depth.
-2. Đồng thời bật thêm HPA CPU trực tiếp trên cùng Deployment.
-3. Tăng `gridSize` lên 64 trong khi restart lại cùng JobInstance.
-4. Đặt `terminationGracePeriodSeconds=10` dù một chunk thường mất 45 giây.
-5. Cho manager thêm identifying `run.id=now()` mỗi lần thấy reply timeout.
-6. Cho worker mới dùng `source latest` thay vì pinned object version.
-7. Worker gọi payment API với `UUID.randomUUID()` mỗi attempt.
-8. Đánh dấu báo cáo hoàn tất khi broker queue ready về 0.
+1. Enables KEDA with `maxReplicaCount=40` based on request queue depth.
+2. Simultaneously enables a CPU HPA on the exact same Deployment.
+3. Increases `gridSize` to 64 while restarting the same `JobInstance`.
+4. Sets `terminationGracePeriodSeconds=10` even though chunks typically take 45 seconds.
+5. Has the manager inject an identifying `run.id=now()` whenever a reply times out.
+6. Points new workers to `source latest` instead of a pinned object version.
+7. Has workers call the payment API with `UUID.randomUUID()` per attempt.
+8. Marks the report complete as soon as the broker ready queue hits 0.
 
-Sau thay đổi:
+After the changes:
 
 ~~~text
 Ready worker replicas    = 40
-Active partition workers = 16 (tối đa theo current logical work)
-Unique business rows/s   = không tăng
-DB connection count      = tăng mạnh
-API 429                  = tăng
-Broker unacked           = tăng
-Worker restarts          = tăng
-Một số business operations bị duplicate
+Active partition workers = 16 (capped by current logical work)
+Unique business rows/s   = unchanged
+DB connection count      = surged
+API 429                  = surged
+Broker unacked           = surged
+Worker restarts          = surged
+Several business operations duplicated
 ~~~
 
-**Câu hỏi:**
+**Questions:**
 
-1. Vì sao 40 replicas không thể làm 16 logical partitions chạy thành 40 độc lập?
-2. `gridSize` có bảo đảm tạo đúng 64 partitions không? Vì sao không nên remap input của partition cũ khi restart?
-3. Hai autoscalers quản lý cùng Deployment có rủi ro gì?
-4. Tính sơ bộ budget JDBC nếu 40 pods × pool 16, và vì sao potential peak không bằng active connections thực?
-5. `terminationGracePeriodSeconds=10` có đủ cho chunk dài 45 giây? Cần drain/correctness policy nào?
-6. Mất reply có chứng minh worker chưa commit DB/API không?
-7. Vì sao `run.id` và `UUID.randomUUID()` làm cùng input có thể bị áp dụng hai lần?
-8. Nên giữ input identity/checkpoint gì khi worker chuyển pod?
-9. Cần metric nào để phân biệt thiếu worker với DB/API đã bão hòa?
-10. Thiết kế test scale 8 → 16 → 40, worker crash và rollback image sao cho kết quả vẫn đúng.
+1. Why can't 40 replicas turn 16 logical partitions into 40 independent parallel workers?
+2. Does `gridSize` guarantee 64 partitions are created? Why shouldn't old partition inputs be remapped on restart?
+3. What risks arise from two autoscalers managing the same Deployment?
+4. Estimate the rough JDBC budget for 40 pods × pool 16, and explain why potential peak differs from active connections.
+5. Is `terminationGracePeriodSeconds=10` sufficient for 45-second chunks? What drain/correctness policy is needed?
+6. Does a lost reply prove the worker never committed to the DB or API?
+7. Why can `run.id` and `UUID.randomUUID()` apply the same input twice?
+8. What input identity/checkpoint data must be preserved when a worker moves pods?
+9. Which metrics distinguish insufficient workers from a saturated DB or API?
+10. Design tests for scaling 8 → 16 → 40, worker crashes, and image rollbacks while preserving correctness.
 
-**Định hướng trả lời:** Chỉ có 16 logical partitions được manager tạo nên thêm 40 pods có thể sinh idle workers; `gridSize` không tương đương replicas hay partition count mặc định. Một controller nên sở hữu autoscaling. Max DB potential connections là 40 × 16 = **640**, nhưng usage thực tùy đồng thời; cần cluster-wide budget. Khi scale-down phải ngừng nhận request mới và drain/rollback ở safe boundary; 10 giây có thể không đủ. JobInstance và partition input manifest/versions phải ổn định, business operation ID phải bền vững. Mất reply phải reconcile; không tạo identifying timestamp mới. Queue ready=0 chưa chứng minh business commit/publish hoàn tất. Test cần xác minh unique operations, StepExecution/restart, ACK/redelivery, pool/locks/429 và quality gate.
+**Answer guide:** Because the manager created only 16 logical partitions, adding 40 pods leaves workers idle; `gridSize` is neither replica count nor a guaranteed partition count. One controller must own autoscaling. Max potential DB connections are 40 × 16 = **640**, though actual usage depends on concurrency; a cluster-wide budget is required. On scale-down, stop admitting new requests and drain/roll back at safe boundaries; 10 seconds is likely too short. `JobInstance` and partition input manifests/versions must stay fixed, and business operation IDs must be durable. Lost replies require reconciliation rather than generating new identifying timestamps. Queue ready=0 does not prove business commits/publishes finished. Tests must verify unique operations, `StepExecution`/restart behavior, ACK/redelivery, pool/locks/429s, and quality gates.
 
-## 32. Checklist triển khai worker replicas
+## 32. Worker replica deployment checklist
 
-| Hạng mục | Tiêu chí đạt |
+| Item | Pass criteria |
 | --- | --- |
-| **Kiến trúc** | Rõ remote partitioning, remote chunking hay custom queue |
-| **Role** | Manager launch job; worker không auto-launch JobInstance |
-| **Identity** | JobParameters/manifest, partition key và business operation ID ổn định |
-| **Repository** | Shared JobRepository và transaction managers đúng |
-| **Transport** | Broker request/reply/ACK/correlation được kiểm chứng |
-| **Worker image** | Version tương thích message/StepExecutionContext/schema |
-| **Replica control** | Một controller autoscaling sở hữu Deployment |
-| **Concurrency** | Replicas, consumers/pod, partitions, gridSize được phân biệt |
-| **DB budget** | Pool connections toàn cụm, OLTP headroom, lock/IO |
-| **Resources** | CPU/memory/ephemeral disk requests/limits được benchmark |
-| **Health** | Startup/liveness/readiness đúng, broker listener có drain |
-| **Scaling** | HPA/KEDA trigger, min/max, cooldown và stabilization hợp lý |
-| **Shutdown** | Graceful drain, ACK/reply, bounded grace và hard-stop recovery |
-| **Restart** | Worker pod restart khác Spring Batch JobInstance restart |
-| **Idempotency** | Stable business key, unique constraint/provider dedupe |
-| **Fencing** | Custom queue có ownership/lease token khi cần |
-| **Security** | ServiceAccount, secrets, TLS, least privilege, network policy |
-| **Observability** | Worker/pod/broker/DB/JobRepository/business throughput |
-| **Testing** | Scale up/down, rollout, crash, reply loss, restart, fault injection |
-| **Reconciliation** | Source-output expected set, UNKNOWN và publish gate |
-| **Runbook** | Có hướng xử lý worker stuck, DB overload, schema mismatch |
+| **Architecture** | Clear choice among remote partitioning, remote chunking, or custom queue |
+| **Roles** | Manager launches jobs; workers never auto-launch `JobInstance`s |
+| **Identity** | `JobParameters`/manifest, partition keys, and business operation IDs stay stable |
+| **Repository** | Shared `JobRepository` and transaction managers properly configured |
+| **Transport** | Broker request/reply/ACK/correlation verified |
+| **Worker image** | Compatible message/`StepExecutionContext`/schema versions |
+| **Replica control** | Single autoscaling controller owns the Deployment |
+| **Concurrency** | Replicas, consumers/pod, partitions, and `gridSize` clearly distinguished |
+| **DB budget** | Cluster-wide connection pools, OLTP headroom, lock/IO accounted for |
+| **Resources** | CPU/memory/ephemeral disk requests/limits benchmarked |
+| **Health** | Startup/liveness/readiness properly wired; broker listeners drain cleanly |
+| **Scaling** | Reasonable HPA/KEDA triggers, min/max, cooldown, and stabilization |
+| **Shutdown** | Graceful drain, ACK/reply, bounded grace, and hard-stop recovery |
+| **Restart** | Kubernetes pod restart distinguished from Spring Batch `JobInstance` restart |
+| **Idempotency** | Stable business keys, unique constraints/provider deduplication |
+| **Fencing** | Custom queues enforce ownership/lease tokens where needed |
+| **Security** | ServiceAccount, secrets, TLS, least privilege, network policies |
+| **Observability** | Worker/pod/broker/DB/`JobRepository`/business throughput tracked |
+| **Testing** | Scale up/down, rollouts, crashes, reply loss, restarts, fault injection |
+| **Reconciliation** | Source–output expected set, `UNKNOWN` handling, and publish gate |
+| **Runbook** | Procedures exist for stuck workers, DB overload, and schema mismatches |
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): phân biệt multi-threaded step, parallel steps và partitioning.
-- [Spring Batch Reference — Spring Batch Integration](https://docs.spring.io/spring-batch/reference/spring-batch-integration.html): remote chunking và remote partitioning.
-- [Spring Batch Reference — Configuring a Step for Restart](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/restart.html): `ItemStream`, ExecutionContext và checkpoint.
-- [Spring Batch Reference — JobRepository](https://docs.spring.io/spring-batch/reference/job/configuring-repository.html): JobInstance, JobExecution và metadata.
-- [Spring Batch Reference — Metadata Schema](https://docs.spring.io/spring-batch/reference/schema-appendix.html): trạng thái và counters của `StepExecution`.
-- [Spring Batch Reference — Step Scope](https://docs.spring.io/spring-batch/reference/step/late-binding.html): late binding metadata theo partition.
-- [Kubernetes — Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/): replicas, rollout strategy và availability.
-- [Kubernetes — Horizontal Pod Autoscaling](https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale/): HPA metrics và behavior.
-- [Kubernetes — Pod Lifecycle](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/): SIGTERM, graceful termination và readiness.
-- [Kubernetes — Pod Disruptions](https://kubernetes.io/docs/concepts/workloads/pods/disruptions/): voluntary evictions và PodDisruptionBudget.
-- [Kubernetes — CronJob](https://kubernetes.io/docs/concepts/workloads/controllers/cron-jobs/): lịch manager jobs và missed schedules.
-- [Kubernetes — Resource Management](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/): CPU/memory requests/limits.
-- [Kubernetes — Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/): cô lập kết nối giữa workloads.
+- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): distinguishing multi-threaded steps, parallel steps, and partitioning.
+- [Spring Batch Reference — Spring Batch Integration](https://docs.spring.io/spring-batch/reference/spring-batch-integration.html): remote chunking and remote partitioning.
+- [Spring Batch Reference — Configuring a Step for Restart](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/restart.html): `ItemStream`, `ExecutionContext`, and checkpoints.
+- [Spring Batch Reference — JobRepository](https://docs.spring.io/spring-batch/reference/job/configuring-repository.html): `JobInstance`, `JobExecution`, and metadata.
+- [Spring Batch Reference — Metadata Schema](https://docs.spring.io/spring-batch/reference/schema-appendix.html): `StepExecution` statuses and counters.
+- [Spring Batch Reference — Step Scope](https://docs.spring.io/spring-batch/reference/step/late-binding.html): late binding partition metadata.
+- [Kubernetes — Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/): replicas, rollout strategies, and availability.
+- [Kubernetes — Horizontal Pod Autoscaling](https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale/): HPA metrics and behavior.
+- [Kubernetes — Pod Lifecycle](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/): SIGTERM, graceful termination, and readiness.
+- [Kubernetes — Pod Disruptions](https://kubernetes.io/docs/concepts/workloads/pods/disruptions/): voluntary evictions and `PodDisruptionBudget`.
+- [Kubernetes — CronJob](https://kubernetes.io/docs/concepts/workloads/controllers/cron-jobs/): scheduling manager jobs and missed schedules.
+- [Kubernetes — Resource Management](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/): CPU/memory requests and limits.
+- [Kubernetes — Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/): isolating workload connectivity.
 - [KEDA — Scalers](https://keda.sh/docs/latest/scalers/): event-driven scaling.
-- [KEDA — RabbitMQ Queue Scaler](https://keda.sh/docs/latest/scalers/rabbitmq-queue/): scale theo queue length.
-- [Spring Boot — Actuator Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Micrometer/JVM metrics và exporters.
-- [Spring Integration Reference](https://docs.spring.io/spring-integration/reference/): message channels và adapters.
-- [PostgreSQL — Explicit Locking](https://www.postgresql.org/docs/current/explicit-locking.html): transaction/row locks trong concurrent writers.
+- [KEDA — RabbitMQ Queue Scaler](https://keda.sh/docs/latest/scalers/rabbitmq-queue/): scaling by queue length.
+- [Spring Boot — Actuator Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Micrometer/JVM metrics and exporters.
+- [Spring Integration Reference](https://docs.spring.io/spring-integration/reference/): message channels and adapters.
+- [PostgreSQL — Explicit Locking](https://www.postgresql.org/docs/current/explicit-locking.html): transaction/row locks in concurrent writers.
 
-> **Ghi nhớ:** **Replica là năng lực chạy worker, không phải JobInstance, partition hay commit guarantee.** Scale up chỉ giúp khi còn parallel work **và** downstream còn khả năng xử lý. Scale down/rollout an toàn cần **dừng nhận việc mới, drain/reconcile in-flight, giữ checkpoint và business idempotency**; Kubernetes pod restart không tự giải quyết Spring Batch restart. Hãy quyết định replicas dựa trên **business throughput, backlog age, DB/broker saturation, SLA và tính đúng dữ liệu** — không chỉ số pods Ready.
+> **Remember:** **Replicas represent worker execution capacity—not `JobInstance`s, partitions, or commit guarantees.** Scaling up only helps when parallel work remains **and** downstream systems have capacity. Safe scale-down/rollouts require **halting new intake, draining/reconciling in-flight tasks, preserving checkpoints, and ensuring business idempotency**; a Kubernetes pod restart does not automatically perform a Spring Batch restart. Base replica decisions on **business throughput, backlog age, DB/broker saturation, SLA, and data correctness**—not solely on Ready pod counts.

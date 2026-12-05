@@ -1,101 +1,101 @@
-# Khoanh vùng lỗi ở dữ liệu, truy xuất, prompt hay bước sinh trong RAG
+# Isolating Failures Across Data, Retrieval, Prompt, or Generation in RAG
 
-> **Chương:** Đánh giá RAG  
-> **Module:** `SPRING_AI_EVALUATION_OBSERVABILITY` — đánh giá chất lượng ứng dụng Spring AI bằng tập dữ liệu kiểm thử, relevance, fact checking và kiểm thử luồng RAG hoặc gọi công cụ; đồng thời đo metrics, traces, token, chi phí và độ trễ để tìm nguyên nhân chất lượng suy giảm qua phiên bản prompt, model và pipeline.
+> **Chapter:** RAG Evaluation  
+> **Module:** `SPRING_AI_EVALUATION_OBSERVABILITY` — evaluating Spring AI application quality using test datasets, relevance, fact checking, and RAG or tool-calling tests; while measuring metrics, traces, tokens, cost, and latency to pinpoint root causes of quality regressions across prompt, model, and pipeline versions.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Tách pipeline RAG thành các ranh giới quan sát để xác định **bằng chứng biến mất hoặc bị diễn giải sai ở bước nào**.
-2. Nhận biết dấu hiệu của lỗi **dữ liệu nguồn**, **truy xuất/xếp hạng**, **tạo prompt/ngữ cảnh** và **sinh câu trả lời**, cùng lỗi tool/đo lường dễ bị nhầm sang bốn nhóm này.
-3. Thiết kế phép thử có kiểm soát với **oracle source**, **oracle context**, **prompt cố định**, **context cố định** và **model cố định** để kiểm định giả thuyết thay vì suy đoán.
-4. Thu thập golden dataset, evidence provenance, metrics, traces, token/latency/cost, kết quả đánh giá relevance, groundedness và factual correctness để phân tích regression.
-5. Viết bộ phân loại **giả thuyết lỗi** bằng Java và áp dụng vào một luồng Spring AI mà không coi việc có ID tài liệu là bằng chứng model đã nhận nội dung đầy đủ.
+1. Partition a RAG pipeline into observable boundaries to identify **at which step evidence vanished or was misinterpreted**.
+2. Recognize symptoms of **source data**, **retrieval/ranking**, **prompt/context assembly**, and **generation** failures, alongside tool/measurement errors easily mistaken for those four categories.
+3. Design controlled experiments using **oracle source**, **oracle context**, **fixed prompt**, **fixed context**, and **fixed model** to test hypotheses rather than guessing.
+4. Collect golden datasets, evidence provenance, metrics, traces, tokens/latency/cost, relevance scores, groundedness, and factual correctness for regression analysis.
+5. Write a **failure-hypothesis** classifier in Java and apply it to a Spring AI flow without mistaking a document ID for proof that the model received full content.
 
-## 1. Một câu trả lời sai có thể bắt nguồn từ nhiều nơi
+## 1. A Wrong Answer Can Originate in Many Places
 
-Trong Retrieval-Augmented Generation (RAG), câu hỏi không đi thẳng tới mô hình. Một đường đi đơn giản có thể gồm: chọn corpus, chia tài liệu thành chunks, tạo embeddings/index, tìm ứng viên, lọc quyền và phiên bản, rerank, lắp context vào prompt, gọi `ChatModel`, phân tích câu trả lời và hiển thị citations.
+In Retrieval-Augmented Generation (RAG), a question does not go straight to the model. A simple path may include: selecting the corpus, splitting documents into chunks, generating embeddings/index, retrieving candidates, filtering permissions and versions, reranking, assembling context into the prompt, calling `ChatModel`, parsing the answer, and rendering citations.
 
-Giả sử người dùng hỏi: **“Đơn công tác phải nộp trước bao lâu, ai phê duyệt và khi nào cần tài chính duyệt thêm?”**. Ứng dụng trả: “Nộp trước 2 ngày; phòng nhân sự duyệt; không cần tài chính”. Có ít nhất bốn khả năng:
+Suppose a user asks: **“How far in advance must a travel request be submitted, who approves it, and when is additional finance approval needed?”**. The application replies: “Submit 2 days ahead; HR approves; no finance approval needed.” There are at least four possibilities:
 
-- **Dữ liệu sai hoặc thiếu:** Corpus chỉ chứa chính sách cũ, thiếu tài liệu nói về người duyệt hoặc có bản nháp chưa bị loại.
-- **Truy xuất sai:** Corpus có nguồn chuẩn, nhưng retriever không tìm được hoặc xếp chúng ngoài phạm vi được chọn.
-- **Prompt/ngữ cảnh sai:** Retriever đã tìm đúng, nhưng filter/rerank/truncation bỏ mất ngoại lệ, hoặc prompt không phân biệt nguồn đang hiệu lực với bản cũ.
-- **Sinh sai:** Model đã nhận đủ nguồn và hướng dẫn rõ, nhưng suy diễn sai, trộn hai nguồn hoặc tạo citation không hỗ trợ claim.
+- **Wrong or missing data:** The corpus holds only an outdated policy, lacks a document specifying the approver, or contains unexcluded drafts.
+- **Wrong retrieval:** The corpus holds the authoritative source, yet the retriever fails to find it or ranks it outside the selected range.
+- **Wrong prompt / context:** The retriever found the right source, yet filtering/reranking/truncation dropped the exception, or the prompt fails to distinguish active sources from expired versions.
+- **Wrong generation:** The model received complete sources and clear instructions, yet reasoned wrongly, blended two sources, or generated citations that do not support the claims.
 
-Đôi khi còn có **lỗi hệ thống** (timeout, tool trả dữ liệu lỗi, index chưa cập nhật) hoặc **lỗi đo lường** (golden label không tương ứng corpus, judge thay đổi, log thiếu). Những vấn đề này cần được tách ra, không tự động quy hết cho “LLM hallucination”.
+Sometimes there are also **system failures** (timeouts, tool returning errors, stale index) or **measurement errors** (golden labels misaligned with the corpus, judge version changes, missing logs). These issues must be separated rather than blaming everything on “LLM hallucination.”
 
 ```mermaid
 flowchart TD
-    Q["Question + quyền + thời điểm"] --> DATA["Corpus/ingestion/index"]
+    Q["Question + permissions + timestamp"] --> DATA["Corpus/ingestion/index"]
     DATA --> RET["Retrieval candidates"]
     RET --> FILTER["Filter / rerank / selection"]
     FILTER --> PROMPT["Final prompt / messages"]
     PROMPT --> MODEL["ChatModel / tools / generation"]
     MODEL --> ANS["Answer + citations"]
-    DATA --> L1["Evidence về dữ liệu"]
-    RET --> L2["Candidate ranking và recall"]
-    PROMPT --> L3["Manifest context cuối"]
-    ANS --> L4["Claim, correctness, groundedness"]
-    L1 --> DIAG["Đối chiếu golden case"]
+    DATA --> L1["Data evidence"]
+    RET --> L2["Candidate ranking and recall"]
+    PROMPT --> L3["Final context manifest"]
+    ANS --> L4["Claims, correctness, groundedness"]
+    L1 --> DIAG["Compare with golden case"]
     L2 --> DIAG
     L3 --> DIAG
     L4 --> DIAG
-    DIAG --> TEST["Thử nghiệm thay một yếu tố"]
+    DIAG --> TEST["Single-factor experiment"]
 ```
 
-**Nguyên tắc chẩn đoán:** Một điểm số thấp chỉ cho biết **có triệu chứng**. Để xác định **nguyên nhân**, phải có bằng chứng ở nhiều ranh giới và thử nghiệm thay đổi được kiểm soát.
+**Diagnostic principle:** A low score only tells you **there is a symptom**. Determining the **root cause** requires evidence across multiple boundaries and controlled single-change experiments.
 
-## 2. Bốn nhóm lỗi và dấu hiệu quan sát
+## 2. Four Failure Layers and Observable Signals
 
-| Tầng | Ví dụ nguyên nhân | Tín hiệu quan sát được | Phép thử xác nhận |
+| Layer | Example Root Causes | Observable Signals | Confirmation Test |
 | --- | --- | --- | --- |
-| **Dữ liệu nguồn** | Thiếu chính sách, nguồn sai hiệu lực, chunk mất phủ định, parser làm rơi bảng | Không có bằng chứng đúng trong corpus/index được phép hoặc nội dung index khác bản gốc | Kiểm tra bản gốc, revision, chunking/index, ACL và oracle source |
-| **Truy xuất/xếp hạng** | Query rewrite lệch ý, embedding bỏ sót thuật ngữ, `topK` quá nhỏ, filter quá chặt, reranker đưa nguồn xuống cuối | Nguồn chuẩn tồn tại nhưng không có trong candidates hoặc không vào top K downstream | Chạy retrieval trực tiếp trên corpus cố định, xét ranking và Recall@K theo từng stage |
-| **Prompt/ngữ cảnh** | Template bỏ nguồn, marker sai, context trimming cắt ngoại lệ, system instruction mơ hồ, thứ tự dữ liệu gây nhầm | Candidate đúng nhưng nội dung cuối không có; hoặc có nhưng thiếu quy tắc yêu cầu dẫn chứng | Capture messages tại ranh giới model; chạy lại với oracle context hoặc prompt biến thể |
-| **Sinh/model** | Model tính sai, tổng hợp sai multi-hop, lẫn đơn vị, tạo citation giả, không tuân thủ prompt rõ | Context cuối đủ và chuẩn nhưng answer có claim không được hỗ trợ hoặc thiếu required facts | Giữ context và prompt cố định, lặp generation/đổi model/đo claim-level |
+| **Source data** | Missing policy, expired source, chunk lost negation, parser dropped table | No valid evidence in authorized corpus/index, or indexed text differs from original | Inspect raw source, revision, chunking/index, ACL, and oracle source |
+| **Retrieval / ranking** | Query rewrite drifted, embedding missed terms, `topK` too small, filter too strict, reranker pushed source down | Gold source exists yet absent from candidates or downstream top K | Run retrieval directly against fixed corpus; inspect per-stage ranking and Recall@K |
+| **Prompt / context** | Template omitted source, wrong markers, token trimming cut exception, vague system instruction, misleading ordering | Candidates had source yet final text lacked it; or text existed without citation rules | Capture messages at model boundary; rerun with oracle context or prompt variants |
+| **Generation / model** | Arithmetic error, wrong multi-hop synthesis, mixed units, fabricated citations, disobeyed clear prompt | Final context is complete and valid, yet answer has unsupported claims or misses required facts | Hold context and prompt fixed; repeat generation / swap model / score claim-level |
 
-### Lỗi context assembly nằm ở đâu?
+### Where Do Context Assembly Errors Belong?
 
-Để phân tích chi tiết, nên chia “prompt” thành hai phần:
+For fine-grained analysis, split “prompt” into two parts:
 
-1. **Context assembly:** Lọc, dedup, nén, cắt, gắn marker và nối chứng cứ vào messages.
-2. **Instruction design:** System/user template, quy tắc trả lời, abstention, ưu tiên nguồn và yêu cầu citation.
+1. **Context assembly:** Filtering, deduplication, compression, truncation, attaching markers, and assembling evidence into messages.
+2. **Instruction design:** System/user templates, answering rules, abstention behavior, source precedence, and citation requirements.
 
-Hai phần đều liên quan đầu vào model nhưng cách sửa khác nhau. Nếu mất một câu vì giới hạn token, sửa “hãy đọc kỹ” trong prompt không khôi phục được câu đã mất. Nếu chứng cứ đủ mà prompt cho phép dùng kiến thức bên ngoài, cần thay chỉ dẫn và kiểm tra generation.
+Both shape the model input, yet require different fixes. If a sentence was lost due to a token limit, adding “read carefully” to the prompt will not restore the missing sentence. If evidence is complete yet the prompt allows outside knowledge, revise instructions and retest generation.
 
-### Chú ý nhiều nguyên nhân cùng tồn tại
+### Watch Out for Multiple Simultaneous Causes
 
-Corpus có thể thiếu nguồn mới, retriever còn lọc nhầm appendix, và model đồng thời trích dẫn sai. Một phép thử sửa lỗi retrieval rồi thấy đáp án cải thiện **không chứng minh** các tầng khác hoàn toàn đúng. Báo cáo nên ghi cả **primary suspected stage**, **contributing factors** và **unresolved hypotheses**.
+The corpus may lack a new source, the retriever may also misfilter appendices, and the model may simultaneously cite wrongly. Fixing retrieval and seeing answers improve **does not prove** every other layer is healthy. Reports should record **primary suspected stage**, **contributing factors**, and **unresolved hypotheses**.
 
-## 3. Golden case để chẩn đoán chứ không chỉ chấm điểm
+## 3. Golden Cases for Diagnosis, Not Just Scoring
 
-Một bộ test có thể lưu câu hỏi và đáp án mong đợi; để chẩn đoán cần thêm **provenance** và **facts bắt buộc**.
+A test suite can store questions and expected answers; diagnosis also requires **provenance** and **mandatory facts**.
 
-Ví dụ chính sách công tác **giả định**:
+**Hypothetical** business travel policy example:
 
-| Nguồn | Bằng chứng | Revision |
+| Source | Evidence | Revision |
 | --- | --- | --- |
-| `D01` | Phải nộp đơn trước **ít nhất 3 ngày làm việc**, trừ trường hợp khẩn cấp được xác nhận | `policy-v3` |
-| `D02` | **Trưởng bộ phận** phê duyệt đơn | `policy-v3` |
-| `D03` | **Vượt hạn mức chi phí** cần tài chính phê duyệt bổ sung | `appendix-v3` |
-| `D07` | Quy định phụ cấp tiền ăn | `guide-v3` |
-| `D08` | Bản cũ yêu cầu nộp trước 5 ngày làm việc | `policy-v2`, đã hết hiệu lực |
+| `D01` | Must submit **at least 3 business days** ahead, except in confirmed emergencies | `policy-v3` |
+| `D02` | **Department head** approves requests | `policy-v3` |
+| `D03` | **Exceeding expense cap** requires additional finance approval | `appendix-v3` |
+| `D07` | Meal allowance policy | `guide-v3` |
+| `D08` | Old policy requiring 5 business days ahead | `policy-v2`, expired |
 
 Golden facts:
 
-- `F1`: Thông thường nộp trước ít nhất **3 ngày làm việc**.
-- `F2`: **Trưởng bộ phận** phê duyệt.
-- `F3`: Khi vượt hạn mức, **tài chính** phê duyệt bổ sung.
-- `F4`: Có **ngoại lệ** cho trường hợp khẩn cấp được xác nhận.
+- `F1`: Normally submit at least **3 business days** in advance.
+- `F2`: **Department head** approves.
+- `F3`: When over cap, **finance** provides additional approval.
+- `F4`: An **exception** applies for confirmed emergencies.
 
-Một case đánh giá có cấu trúc:
+A structured evaluation case:
 
 ```json
 {
   "case_id": "travel-approval-001",
-  "question": "Nộp đơn công tác trước bao lâu, ai duyệt, khi nào cần duyệt thêm?",
+  "question": "How far ahead to submit travel, who approves, when is extra approval needed?",
   "query_time": "2026-11-27",
   "access_scope": "employee-demo",
   "answerable": true,
@@ -117,197 +117,197 @@ Một case đánh giá có cấu trúc:
 }
 ```
 
-`support_sets` mô tả những tập nguồn có thể chứng minh một fact: các ID trong cùng một tập phải có đủ, còn các tập khác nhau là phương án thay thế. Trong thực tế cần kiểm tra **nội dung đoạn evidence**, không chỉ đánh dấu covered khi thấy ID. Một nguồn có thể bị cắt mất chính câu cần để chứng minh fact.
+`support_sets` describes sets of sources capable of proving a fact: IDs within one set must all be present, while different sets are alternatives. In practice, verify the **actual evidence passage text**, not merely ID presence. A source can be truncated right on the sentence needed to prove the fact.
 
-### Dữ liệu chuẩn nên có thêm gì?
+### What Else Should Ground-Truth Data Capture?
 
-- **Bản gốc:** nguồn tài liệu, phiên bản, ngày hiệu lực, chủ thể áp dụng, checksum và quyền truy cập.
-- **Bản index:** chunk ID, source ID, offset/section, revision, text sau parse, embedding/index version.
-- **Nhãn truy xuất:** relevant source IDs hoặc chunk IDs, graded relevance khi có, quy tắc xử lý nguồn thay thế và tài liệu chưa gán nhãn.
-- **Nhãn câu trả lời:** required facts, claim chuẩn, điều kiện/ngoại lệ, câu hỏi có thể trả lời hay không.
-- **Quan sát từng run:** candidates theo rank, kết quả sau filter/rerank, **prompt cuối** và answer thật.
+- **Raw source:** document origin, version, effective date, applicability subject, checksum, and access permissions.
+- **Indexed version:** chunk ID, source ID, offset/section, revision, post-parse text, embedding/index version.
+- **Retrieval labels:** relevant source IDs or chunk IDs, graded relevance where available, policies for alternative sources and unjudged documents.
+- **Answer labels:** required facts, golden claims, conditions/exceptions, whether the question is answerable.
+- **Per-run observations:** ranked candidates, post-filter/post-rerank results, **final prompt**, and actual answer.
 
-Nếu qrels được dựng từ bản v2 nhưng corpus đã chuyển sang v3, điểm evaluation có thể báo “sai” cho một lời đáp đúng. Luôn kiểm tra **label/version drift** trước khi quy lỗi cho pipeline.
+If qrels were built against v2 while the corpus moved to v3, evaluation scores can report “wrong” for a correct answer. Always check **label/version drift** before blaming the pipeline.
 
-## 4. Gắn dấu vết tại các ranh giới quan trọng
+## 4. Leaving Traces at Key Boundaries
 
-### 4.1. Dữ liệu và chỉ mục
+### 4.1. Data and Index
 
-Ghi `corpus_version`, `source_revision`, `chunking_version`, `index_version`, thời điểm ingest và mapping `chunk_id → source_id`. Khi parser làm rơi một cột bảng hoặc cắt mất từ “không”, vector search vẫn có thể trả chunk với ID hợp lệ nhưng nội dung sai.
+Record `corpus_version`, `source_revision`, `chunking_version`, `index_version`, ingestion timestamp, and `chunk_id → source_id` mapping. When a parser drops a table column or strips the word “not,” vector search can still return a valid chunk ID with corrupted content.
 
-Một test dữ liệu cần đối chiếu:
+A data test should compare:
 
-1. Nguyên bản nguồn chuẩn.
-2. Text sau extraction/cleanup.
-3. Chunks được đưa vào index.
-4. Bản snapshot ngữ cảnh model thực sự nhận.
+1. Authoritative original source.
+2. Text after extraction/cleanup.
+3. Chunks ingested into the index.
+4. Context snapshot actually received by the model.
 
-Nếu nội dung bị hỏng ở bước 2 thì lỗi thuộc **ingestion/data quality**; nếu bước 2 đúng nhưng chunk 3 mất điều kiện thiết yếu do cách chia thì thuộc **chunking/index preparation**; nếu chunk đúng có trong index nhưng search không lấy ra thì thuộc **retrieval**.
+If text degrades at step 2, the fault is **ingestion/data quality**; if step 2 is clean yet chunk 3 loses an essential condition from splitting, the fault is **chunking/index preparation**; if the right chunk sits in the index yet search misses it, the fault is **retrieval**.
 
-### 4.2. Retriever và reranker
+### 4.2. Retriever and Reranker
 
-Log danh sách có thứ tự sau mỗi stage: `retrieval_candidates`, `post_filter`, `post_rerank`. Nên lưu count, ID, rank, score nếu thang đo được định nghĩa, filter policy và status của tool. Một kết quả `similarityScore=0.9` **không phải** xác suất nội dung chính xác 90%.
+Log ordered lists after each stage: `retrieval_candidates`, `post_filter`, `post_rerank`. Store counts, IDs, ranks, scores if the scale is defined, filter policies, and tool statuses. A `similarityScore=0.9` **is not** a 90% probability of content accuracy.
 
-**Không đặt tên “Recall@K”** cho danh sách chưa có gold labels đáng tin. Khi có qrels, cần thống nhất cấp source/chunk và phạm vi ACL, không coi tài liệu chưa gán nhãn là không liên quan một cách mặc định.
+**Do not label a list “Recall@K”** without reliable gold labels. When qrels exist, align source/chunk granularity and ACL scope, never defaulting unjudged documents to irrelevant.
 
-### 4.3. Context cuối và prompt
+### 4.3. Final Context and Prompt
 
-Đây là ranh giới phân biệt **truy xuất đúng** với **model có thực sự được cấp dữ liệu**. Manifest nên có:
+This is the boundary separating **accurate retrieval** from **whether the model actually received the data**. The manifest should include:
 
-| Trường | Tại sao cần? |
+| Field | Why It Matters |
 | --- | --- |
-| `request_id`, `trace_id`, `call_id` | Phân biệt nhiều lần gọi model trong cùng request |
-| `prompt_version`, `model_version` | So sánh prompt/model có kiểm soát |
-| `final_context_blocks` | Evidence thực được chèn sau lọc/nén/cắt |
-| `marker → source_id/chunk_id/revision` | Kiểm chứng citation và phạm vi áp dụng |
-| `final_block_digest`, `truncated`, `position` | Phát hiện nội dung bị thay/cắt/đổi thứ tự |
-| `recording_boundary` | Nêu rõ ghi tại input `ChatModel` hay payload adapter |
+| `request_id`, `trace_id`, `call_id` | Separates multiple model calls within one request |
+| `prompt_version`, `model_version` | Controlled prompt/model comparison |
+| `final_context_blocks` | Actual evidence inserted after filtering/compression/truncation |
+| `marker → source_id/chunk_id/revision` | Verifies citations and applicability scope |
+| `final_block_digest`, `truncated`, `position` | Detects altered, truncated, or reordered content |
+| `recording_boundary` | States explicitly whether recorded at `ChatModel` input or adapter payload |
 
-**Không nên** chỉ log `Document.getId()` từ `VectorStore` rồi kết luận toàn bộ `Document.getText()` đã có trong prompt: advisor có thể lọc hoặc cắt sau đó. Nếu cần đọc chính xác nội dung để chấm groundedness, phải có snapshot được bảo vệ hoặc cơ chế tái lập đoạn cuối đáng tin.
+**Avoid** logging only `Document.getId()` from `VectorStore` and assuming the full `Document.getText()` reached the prompt: advisors may filter or truncate afterward. If exact text inspection is needed for groundedness scoring, maintain protected snapshots or a reliable mechanism to reconstruct final segments.
 
-### 4.4. Generation và kết quả đánh giá
+### 4.4. Generation and Evaluation Results
 
-Tách câu trả lời thành **atomic claims**. Ghi status cho từng claim:
+Decompose answers into **atomic claims**. Record a status per claim:
 
-- `SUPPORTED`: được final context hỗ trợ.
-- `CONTRADICTED`: final context có thông tin trái claim.
-- `NOT_ENOUGH_INFO`: không đủ căn cứ trong final context.
-- `PARTIALLY_SUPPORTED`: thiếu điều kiện/ngoại lệ hoặc một vế.
-- `UNJUDGED`: thiếu snapshot/metadata, judge lỗi hoặc chưa được duyệt.
+- `SUPPORTED`: supported by the final context.
+- `CONTRADICTED`: final context contains information opposing the claim.
+- `NOT_ENOUGH_INFO`: insufficient basis in the final context.
+- `PARTIALLY_SUPPORTED`: misses a condition/exception or one clause.
+- `UNJUDGED`: missing snapshot/metadata, judge failure, or not yet reviewed.
 
-Chấm **factual correctness** với nguồn chuẩn phù hợp thời điểm riêng với **groundedness**. Model có thể bám chính sách cũ nên grounded nhưng sai hiện hành; hoặc đoán đúng thực tế nhưng không có căn cứ trong prompt. Với citations, kiểm tra marker có đích hợp lệ **và** đoạn trích có chứng minh đúng claim không.
+Score **factual correctness** against time-appropriate authoritative sources separately from **groundedness**. A model can follow an old policy—grounded yet outdated; or guess reality accurately—factually right yet ungrounded in the prompt. For citations, verify both valid marker targets **and** that the cited passage actually proves the claim.
 
-## 5. Một ví dụ chẩn đoán từng bước
+## 5. Step-by-Step Diagnostic Example
 
-Với câu hỏi công tác, quan sát một run giả định:
+For the business travel question, observe a hypothetical run:
 
 ```text
 gold:              D01, D02, D03
-corpus v3:         có đủ D01, D02, D03
+corpus v3:         has complete D01, D02, D03
 retrieval top 6:   D01, D07, D02, D08, D03, D10
 post-rerank top 3: D01, D02, D03
 selected context:  D01, D02, D03
 final prompt:      D01(full), D02(full), D03(truncated)
-answer:            "Nộp trước 3 ngày [1];
-                    nhân sự duyệt [2];
-                    không cần tài chính duyệt thêm [3]."
+answer:            "Submit 3 days ahead [1];
+                    HR approves [2];
+                    no extra finance approval needed [3]."
 ```
 
-Hãy kiểm tra lần lượt:
+Inspect step by step:
 
-| Câu hỏi | Dữ liệu đối chiếu | Kết luận tạm thời |
+| Question | Reference Data | Tentative Conclusion |
 | --- | --- | --- |
-| Corpus có đúng nguồn hiện hành? | `D01/D02/D03@v3` | Chưa thấy thiếu dữ liệu |
-| Retriever có tìm đủ nguồn gold? | `Recall@6 = 3/3` | Retrieval candidates đạt yêu cầu về nguồn |
-| Reranker có đưa nguồn vào top 3? | `[D01,D02,D03]` | Ranking downstream chứa đủ IDs |
-| Model có nhận đủ **văn bản** chứng minh 3 facts? | `D03` bị cắt | Có dấu hiệu **lỗi context assembly** |
-| Claim “nhân sự duyệt” có được `D02` hỗ trợ? | `D02` ghi “trưởng bộ phận” | **Lỗi trả lời/generation hoặc instruction** |
-| Claim “không cần tài chính” có căn cứ? | Đoạn `D03` còn lại thiếu điều kiện | **Chưa có căn cứ trong final prompt** |
+| Does the corpus hold current sources? | `D01/D02/D03@v3` | No data gap observed |
+| Did the retriever find all gold sources? | `Recall@6 = 3/3` | Retrieval candidates meet source requirements |
+| Did the reranker promote sources into top 3? | `[D01,D02,D03]` | Downstream ranking contains all IDs |
+| Did the model receive full **text** proving all 3 facts? | `D03` was truncated | Sign of a **context assembly bug** |
+| Is “HR approves” supported by `D02`? | `D02` says “department head” | **Generation or instruction error** |
+| Is “no finance approval needed” grounded? | Remaining `D03` text lacked the condition | **Ungrounded in the final prompt** |
 
-Không nên báo đơn giản “retrieval thất bại” vì nguồn `D03` đã được tìm. Cũng không nên khẳng định “tất cả do model” vì một phần quan trọng đã bị cắt trước lời gọi model. Đây là trường hợp **nhiều tầng cùng đóng góp lỗi**.
+Do not simply report “retrieval failed,” since `D03` was found. Nor claim “all the model's fault,” since a critical portion was truncated before the model call. This is a case of **multiple layers contributing to failure**.
 
-### Dấu hiệu giả gây chẩn đoán sai
+### False Signals That Cause Misdiagnosis
 
-- Đếm `retrieved_count=3` rồi coi `context_coverage=100%`: không kiểm tra text sau trimming.
-- Gán nhãn “hallucination” cho câu “phòng nhân sự duyệt” mà không biết tài liệu nguồn đã lỗi thời hay chưa.
-- Kết luận prompt kém vì model không tuân thủ khi **tool call thất bại** và không trả chứng cứ.
-- Dùng output của một judge khác phiên bản để so baseline và release, tạo sai lệch điểm do **thước đo** chứ không do pipeline.
+- Counting `retrieved_count=3` and assuming `context_coverage=100%` without checking post-trimming text.
+- Labeling “HR approves” a “hallucination” without checking whether the source document was outdated.
+- Concluding the prompt is weak because the model failed to comply when a **tool call failed** and returned no evidence.
+- Comparing baseline and release using outputs from a different judge version, creating score shifts due to the **ruler** rather than the pipeline.
 
-## 6. Cây quyết định khoanh vùng lỗi
+## 6. Fault-Isolation Decision Tree
 
-Thay vì đoán nguyên nhân ngay từ answer, dùng trình tự:
+Instead of guessing root causes straight from the answer, follow this sequence:
 
 ```mermaid
 flowchart TD
-    START["Câu trả lời sai / thiếu / không grounded"] --> I{"Log, gold và version đáng tin?"}
-    I -->|Không| OBS["Khắc phục instrumentation hoặc nhãn"]
-    I -->|Có| D{"Nguồn đúng tồn tại và được phép?"}
-    D -->|Không| DATA["Dữ liệu/corpus/ACL hoặc case không có đáp án"]
-    D -->|Có| R{"Candidates chứa chứng cứ?"}
-    R -->|Không| RET["Retriever, filter, query rewrite, index"]
-    R -->|Có| P{"Prompt cuối chứa đủ văn bản?"}
-    P -->|Không| ASM["Context selection, truncation, template"]
-    P -->|Có| O{"Câu trả lời có đúng và grounded?"}
-    O -->|Có| OTHER["Kiểm tra hiển thị, citation, evaluator"]
-    O -->|Không| GEN["Thử prompt cố định, model cố định/đổi model"]
+    START["Answer wrong / incomplete / ungrounded"] --> I{"Are logs, gold set, and versions reliable?"}
+    I -->|No| OBS["Fix instrumentation or labels"]
+    I -->|Yes| D{"Does valid, authorized source exist?"}
+    D -->|No| DATA["Data/corpus/ACL issue or unanswerable case"]
+    D -->|Yes| R{"Do candidates contain evidence?"}
+    R -->|No| RET["Retriever, filter, query rewrite, index"]
+    R -->|Yes| P{"Does final prompt contain complete text?"}
+    P -->|No| ASM["Context selection, truncation, template"]
+    P -->|Yes| O{"Is the answer correct and grounded?"}
+    O -->|Yes| OTHER["Check rendering, citations, evaluator"]
+    O -->|No| GEN["Test fixed prompt, fixed/swapped model"]
 ```
 
-Đây là **cây triage**, không phải mô hình nhân quả tuyệt đối. Một nguồn “được phép” nhưng không có quyền truy cập do sai ACL là lỗi config/authorization; một câu không có đáp án thật sự có thể là case kỳ vọng abstain chứ không phải lỗi dữ liệu. Cần giữ trạng thái riêng cho `SOURCE_ERROR`, `ACCESS_DENIED` và `UNANSWERABLE`.
+This is a **triage tree**, not an absolute causal model. An “eligible” source blocked by a misconfigured ACL is a config/authorization bug; a genuinely unanswerable question may expect abstention rather than being a data bug. Keep distinct statuses for `SOURCE_ERROR`, `ACCESS_DENIED`, and `UNANSWERABLE`.
 
-### Ba câu hỏi bắt buộc trước khi sửa mã
+### Three Mandatory Questions Before Editing Code
 
-1. **Điểm biến mất đầu tiên của bằng chứng ở đâu?** Trong corpus, candidates, sau filter hay prompt cuối?
-2. **Nếu đưa chứng cứ chuẩn vào nhưng giữ model/prompt cũ, lỗi có còn không?**
-3. **Nếu giữ chứng cứ chuẩn và model, thay chỉ dẫn prompt, lỗi có giảm không?**
+1. **Where did the evidence first disappear?** In the corpus, candidates, post-filter, or final prompt?
+2. **If verified evidence is supplied while keeping the same model/prompt, does the error persist?**
+3. **If verified evidence and model are held fixed while changing prompt instructions, does the error drop?**
 
-Ba câu hỏi này biến “RAG trả lời sai” thành những giả thuyết có thể thử nghiệm, tránh thay đổi đồng thời toàn bộ pipeline.
+These three questions turn “RAG gave a wrong answer” into testable hypotheses instead of changing the whole pipeline at once.
 
-## 7. Thí nghiệm đối chứng (counterfactual) để xác nhận giả thuyết
+## 7. Counterfactual Experiments to Confirm Hypotheses
 
-Mục tiêu là thay **một thành phần** trong khi giữ những yếu tố còn lại càng giống càng tốt. Một ma trận gợi ý:
+The goal is changing **one component** while keeping everything else as identical as possible. Suggested matrix:
 
-| Run | Dữ liệu/ngữ cảnh | Prompt | Model | Điều đang kiểm tra |
+| Run | Data / Context | Prompt | Model | What Is Being Tested |
 | --- | --- | --- | --- | --- |
-| **A — baseline** | Context do pipeline thực tạo | `P0` | `M0` | Triệu chứng thực tế |
-| **B — oracle context** | Các đoạn gold được chuyên gia duyệt | `P0` | `M0` | Nếu cung cấp đúng và đủ nguồn thì generation có cải thiện không? |
-| **C — prompt variant** | **Cùng oracle context B** | `P1` | `M0` | Tác động riêng của hướng dẫn/định dạng/citation |
-| **D — model variant** | **Cùng oracle context B** | `P0` | `M1` | Tác động riêng của model |
-| **E — retrieval change** | Context tạo bởi retriever mới | `P0` | `M0` | Tác động của retrieval + context assembly downstream |
-| **F — fixed-context replay** | Cùng snapshot final context của A | `P0` | `M0` | Độ biến thiên generation/nhà cung cấp |
+| **A — baseline** | Context produced by live pipeline | `P0` | `M0` | Actual symptom |
+| **B — oracle context** | Gold passages verified by experts | `P0` | `M0` | Does supplying accurate, complete sources fix generation? |
+| **C — prompt variant** | **Same oracle context B** | `P1` | `M0` | Isolated effect of instructions/formatting/citations |
+| **D — model variant** | **Same oracle context B** | `P0` | `M1` | Isolated effect of model |
+| **E — retrieval change** | Context from new retriever | `P0` | `M0` | Combined effect of retrieval + downstream context assembly |
+| **F — fixed-context replay** | Same final context snapshot as A | `P0` | `M0` | Generation / provider variance |
 
-**Oracle context** là các đoạn mà người hiểu nghiệp vụ xác nhận đủ chứng cứ để trả lời, đúng phiên bản/quyền. Không nhất thiết là toàn bộ corpus; nhồi quá nhiều tài liệu chuẩn cũng có thể làm model khó xử lý, khiến so sánh kém công bằng.
+**Oracle context** consists of passages verified by domain experts as sufficient to answer, with proper version/permissions. It does not mean dumping the entire corpus; stuffing too many gold documents can also overwhelm the model and make comparisons unfair.
 
-### Diễn giải kết quả thường gặp
+### Interpreting Common Outcomes
 
-| Kết quả quan sát | Giả thuyết được củng cố | Còn cần kiểm tra |
+| Observed Outcome | Strengthened Hypothesis | Still Needs Verification |
 | --- | --- | --- |
-| A sai, B đúng | Retrieval hoặc context assembly làm mất/sai evidence | Trong A nguồn chuẩn có nằm ở candidates hay bị cắt không? |
-| B sai, C đúng | Prompt/instructions/format có ảnh hưởng đáng kể | `P1` có vô tình thay đổi các biến khác không? |
-| B sai, D đúng | Model có khác biệt khả năng làm tác vụ | Cùng tokenizer, truncation, system constraints và định dạng? |
-| A và F cho kết quả không ổn định | Generation có biến thiên hoặc dependency không cố định | Sampling, external tools, provider/model drift |
-| A đúng nhưng citation lỗi | Rendering/mapping citation hoặc chỉ dẫn trích dẫn | Marker có còn ánh xạ đến đúng source revision? |
-| Tất cả run sai cùng một fact | Gold/source có thể sai hoặc task khó ngoài năng lực | Xác nhận label, nguồn chuẩn, điều kiện, đáp án kỳ vọng |
+| A fails, B succeeds | Retrieval or context assembly lost/corrupted evidence | In A, was the gold source in candidates or truncated? |
+| B fails, C succeeds | Prompt/instructions/format had significant impact | Did `P1` inadvertently alter other variables? |
+| B fails, D succeeds | Model capability on the task differs | Same tokenizer, truncation, system constraints, and formatting? |
+| A and F give unstable results | Generation variance or unpinned dependencies | Sampling, external tools, provider/model drift |
+| A succeeds but citations fail | Citation rendering/mapping or citation instructions | Do markers still map to the right source revisions? |
+| All runs fail the same fact | Gold/source may be wrong or task exceeds capability | Verify labels, authoritative source, conditions, expected answer |
 
-**Không kết luận nhân quả từ một lần chạy** khi model và tool có tính không xác định. Với case quan trọng, lặp lại nhiều lần và báo tỷ lệ thành công, phân phối latency/chi phí; khóa seeds và sampling settings khi API hỗ trợ nhưng đừng giả định chúng bảo đảm tái lập hoàn toàn.
+**Never infer causality from a single run** when models and tools are non-deterministic. For critical cases, run multiple trials and report success rates plus latency/cost distributions; pin seeds and sampling settings when APIs allow, without assuming complete determinism.
 
-### Cẩn thận với so sánh không công bằng
+### Beware of Unfair Comparisons
 
-- Nếu `M1` có cửa sổ context khác `M0`, cùng “một danh sách source IDs” chưa chắc có nghĩa cùng **văn bản** được truyền vào model.
-- Nếu thay prompt làm đổi thứ tự context hoặc số tokens, hiệu quả có thể đến từ **khác input**, không chỉ khác câu lệnh.
-- Nếu corpus hoặc ACL đổi giữa A và E, không thể coi đây là phép thử chỉ thay retriever.
-- Nếu judge biết câu trả lời oracle và chấm ưu ái chính văn bản đó, kết quả có thể bị **data leakage**. Dùng holdout cases và rubric độc lập.
+- If `M1` has a different context window from `M0`, the same “list of source IDs” does not guarantee the same **text** reached the model.
+- If a prompt change alters context ordering or token counts, gains may come from **different inputs**, not just wording.
+- If the corpus or ACLs changed between A and E, it cannot count as a retriever-only experiment.
+- If the judge sees the oracle answer and favors that phrasing, results can suffer from **data leakage**. Use holdout cases and independent rubrics.
 
-## 8. Đo gì ở từng tầng để không sửa nhầm chỗ
+## 8. What to Measure at Each Layer to Avoid Fixing the Wrong Place
 
-| Tầng | Metric hoặc kiểm tra | Nguồn dữ liệu | Diễn giải |
+| Layer | Metrics or Checks | Data Source | Interpretation |
 | --- | --- | --- | --- |
-| Data | `source_freshness`, parse loss, revision mismatch, chunk coverage | Bản gốc và index | Có đủ và đúng nguồn trước search? |
-| Retrieval | `Recall@K`, `Precision@K`, `MRR@K`, `nDCG@K`, filter-drop | Qrels và ranking | Có tìm đúng nguồn, xếp đủ sớm? |
-| Context | `final_prompt_fact_coverage`, `truncated_count`, citation map accuracy | Messages cuối và gold facts | Bằng chứng còn nguyên trong request gửi model? |
-| Generation | Grounded claim rate, factual correctness, answer completeness, citation support | Answer, final context, nguồn chuẩn | Model có sinh đúng và có căn cứ? |
-| Operation | p50/p95 latency, tool error, retry, timeout, tokens, cost/request | Trace/span, usage | Lỗi có do thời gian/chặn nguồn/chi phí? |
-| Evaluator | `unjudged_rate`, judge disagreement, qrels version drift | Rubric và audit | Số liệu có đáng tin để kết luận không? |
+| Data | `source_freshness`, parse loss, revision mismatch, chunk coverage | Raw docs and index | Are right and complete sources available before search? |
+| Retrieval | `Recall@K`, `Precision@K`, `MRR@K`, `nDCG@K`, filter drops | Qrels and ranking | Were the right sources found and ranked early enough? |
+| Context | `final_prompt_fact_coverage`, `truncated_count`, citation map accuracy | Final messages and gold facts | Did evidence remain intact in the model request? |
+| Generation | Grounded claim rate, factual correctness, answer completeness, citation support | Answer, final context, gold sources | Did the model generate accurately and stay grounded? |
+| Operations | p50/p95 latency, tool errors, retries, timeouts, tokens, cost/request | Traces/spans, usage | Were failures caused by latency, blocked sources, or cost? |
+| Evaluator | `unjudged_rate`, judge disagreement, qrels version drift | Rubric and audit | Are metrics trustworthy enough to draw conclusions? |
 
-### Dữ liệu không có đáp án
+### Unanswerable Data
 
-Với `R = ∅`, `Recall@K` có mẫu số bằng 0, không tính theo công thức thông thường. Đánh giá **abstention correctness** và khả năng không đưa claim không căn cứ. Nếu retriever tìm nhiều tài liệu cùng chủ đề nhưng không có bằng chứng, không xem số hit cao là thành công.
+With `R = ∅`, `Recall@K` has denominator 0 and is undefined under standard formulas. Evaluate **abstention correctness** and resistance to unsupported claims. If the retriever returns many topical documents lacking real evidence, never treat high hit counts as success.
 
-### Truy vấn đa nguồn
+### Multi-Source Queries
 
-Một câu hỏi có thể cần đồng thời `D01` và `D02`, hoặc một tài liệu `D09` khác chứa đủ cả hai. Khi đo coverage theo fact, cần khai báo support sets **AND/OR**. `Recall@K` ở cấp document không thay thế hoàn toàn việc có đủ facts, đặc biệt nếu chunk bị cắt mất nửa câu.
+A question may require `D01` and `D02` together, or another document `D09` containing both. When measuring fact-level coverage, declare **AND/OR** support sets. Document-level `Recall@K` does not fully substitute for having all facts, especially if a chunk was split mid-sentence.
 
-### Khi retrieval ổn nhưng factual correctness thấp
+### When Retrieval Looks Stable Yet Factual Correctness Is Low
 
-Kiểm tra nhanh:
+Quick checks:
 
-1. Corpus có nguồn cũ/trái nhau mà gold chỉ nhận bản đang hiệu lực?
-2. Context selection có ưu tiên bản sai dù candidate recall cao?
-3. Model có bỏ điều kiện “ít nhất”, “ngày làm việc”, “trừ khẩn cấp”?
-4. Chấm groundedness theo **final prompt** có đúng, hay judge dùng **retrieved candidates** làm reference?
+1. Does the corpus contain stale/conflicting sources while the gold set expects only the active version?
+2. Did context selection prioritize a wrong version despite high candidate recall?
+3. Did the model drop conditions like “at least,” “business days,” or “except emergencies”?
+4. Was groundedness scored properly against the **final prompt**, or did the judge use **retrieved candidates** as reference?
 
-## 9. Java 17: bộ triage tạo giả thuyết lỗi từ bằng chứng
+## 9. Java 17: A Failure-Hypothesis Triage Helper Built from Evidence
 
-Lớp Java độc lập với Spring AI sau nhận những trạng thái đã được **kiểm chứng bởi test/telemetry**, rồi đưa ra một **nghi vấn ưu tiên**. Mỗi kết quả là gợi ý khoanh vùng, không phải bằng chứng nguyên nhân duy nhất.
+The Spring-AI-independent Java class below takes states **already verified by tests/telemetry** and produces a **priority suspect stage**. Each output narrows the investigation rather than proving a single exclusive cause.
 
 ```java
 import java.util.List;
@@ -345,72 +345,72 @@ public final class RagFailureTriage {
         if (!s.referenceValidated()) {
             return new Diagnosis(
                     Stage.OBSERVABILITY_OR_LABELS,
-                    List.of("Qrels, source revisions, logs hoặc rubric "
-                            + "chưa được xác nhận; chưa thể quy lỗi pipeline"),
+                    List.of("Qrels, source revisions, logs, or rubric "
+                            + "are unvalidated; cannot blame the pipeline yet"),
                     true);
         }
         if (!s.retrievalSucceeded()) {
             return new Diagnosis(
                     Stage.RETRIEVAL_OR_RANKING,
-                    List.of("Công cụ truy xuất lỗi; kiểm tra timeout, "
-                            + "ACL, index, network trước khi chấm recall"),
+                    List.of("Retrieval tool failed; inspect timeouts, "
+                            + "ACL, index, and network before scoring recall"),
                     true);
         }
         if (!s.authoritativeEvidenceExists()) {
             return new Diagnosis(
                     Stage.SOURCE_DATA,
-                    List.of("Không tìm thấy bằng chứng chuẩn trong corpus "
-                            + "được phép: xác minh ingestion và phạm vi dữ liệu",
-                            "Nếu case được nhãn unanswerable, "
-                            + "đánh giá hành vi abstain thay vì gọi là lỗi"),
+                    List.of("No authoritative evidence found in authorized "
+                            + "corpus: verify ingestion and data scope",
+                            "If the case is labeled unanswerable, "
+                            + "evaluate abstention behavior instead of treating as failure"),
                     true);
         }
         if (!s.retrievedCandidatesContainEvidence()) {
             return new Diagnosis(
                     Stage.RETRIEVAL_OR_RANKING,
-                    List.of("Nguồn chuẩn tồn tại nhưng không trong candidates",
-                            "Kiểm tra query rewrite, index, "
-                            + "metadata filter và candidateK"),
+                    List.of("Authoritative source exists but is absent from candidates",
+                            "Check query rewrite, index, "
+                            + "metadata filters, and candidateK"),
                     true);
         }
         if (!s.finalPromptContainsSufficientEvidence()) {
             return new Diagnosis(
                     Stage.PROMPT_OR_CONTEXT_ASSEMBLY,
-                    List.of("Candidate có bằng chứng, prompt cuối thiếu",
-                            "Kiểm tra rerank, dedup, compression, "
-                            + "token trimming, advisor/template"),
+                    List.of("Candidates had evidence, final prompt lacked it",
+                            "Check rerank, dedup, compression, "
+                            + "token trimming, and advisors/templates"),
                     true);
         }
         if (!s.answerMatchesGold()
                 || !s.answerGroundedInFinalPrompt()) {
             return new Diagnosis(
                     Stage.PROMPT_OR_GENERATION,
-                    List.of("Context cuối đủ nhưng answer sai/chưa grounded",
-                            "Thử prompt biến thể và model biến thể "
-                            + "trên cùng oracle context"),
+                    List.of("Final context was sufficient yet answer is wrong/ungrounded",
+                            "Test prompt variants and model variants "
+                            + "on the same oracle context"),
                     true);
         }
         return new Diagnosis(
                 Stage.NO_DETECTED_FAILURE,
-                List.of("Không thấy lỗi ở các tín hiệu đã cung cấp; "
-                        + "vẫn cần kiểm tra citation, output rendering "
-                        + "và các facts chưa được nhãn"),
+                List.of("No failure detected from provided signals; "
+                        + "still verify citations, output rendering, "
+                        + "and unlabeled facts"),
                 false);
     }
 }
 ```
 
-### Minh họa kết quả
+### Example Output
 
 ```java
 var signals = new RagFailureTriage.Signals(
-        true,  // golden labels/trace đã kiểm tra
-        true,  // retrieval thành công
-        true,  // corpus có nguồn chuẩn
-        true,  // candidates có nguồn chuẩn
-        false, // prompt cuối thiếu một fact bắt buộc
-        false, // answer không đúng toàn bộ gold
-        false  // một số claim không grounded
+        true,  // golden labels/trace validated
+        true,  // retrieval succeeded
+        true,  // corpus contains authoritative source
+        true,  // candidates contain authoritative source
+        false, // final prompt missed a mandatory fact
+        false, // answer did not match full gold
+        false  // some claims were ungrounded
 );
 
 var diagnosis = RagFailureTriage.diagnose(signals);
@@ -418,17 +418,17 @@ System.out.println(diagnosis.firstStageToInvestigate());
 // PROMPT_OR_CONTEXT_ASSEMBLY
 ```
 
-**Giới hạn:** Các booleans không tự có. `authoritativeEvidenceExists` cần xác minh corpus và ACL; `retrievedCandidatesContainEvidence` cần qrels; `finalPromptContainsSufficientEvidence` cần so **văn bản** cuối với facts, không chỉ ID; `answerMatchesGold` và `answerGroundedInFinalPrompt` cần rubric/nguồn chuẩn. Triage có thể ưu tiên nơi **bằng chứng mất lần đầu**, nhưng không loại trừ lỗi generation đồng thời.
+**Limitations:** Booleans do not populate themselves. `authoritativeEvidenceExists` requires verifying the corpus and ACLs; `retrievedCandidatesContainEvidence` requires qrels; `finalPromptContainsSufficientEvidence` requires matching the **final text** against facts, not just IDs; `answerMatchesGold` and `answerGroundedInFinalPrompt` require rubrics/gold sources. Triage prioritizes where **evidence was first lost**, without ruling out concurrent generation issues.
 
-Lỗi retrieval có thể là **hệ thống không khả dụng** chứ không phải chất lượng ranking; trong production nên tách `retrievalStatus` thành các giá trị `SUCCESS/EMPTY/ERROR/ACCESS_DENIED` để báo đúng nguyên nhân, thay vì chỉ một boolean.
+A retrieval failure may reflect an **unavailable system** rather than ranking quality; in production, separate `retrievalStatus` into `SUCCESS/EMPTY/ERROR/ACCESS_DENIED` to report exact causes instead of a single boolean.
 
-## 10. Spring AI: chỗ instrument và cách tái hiện
+## 10. Spring AI: Where to Instrument and How to Reproduce
 
-Ứng dụng có thể dùng `VectorStore`, `ChatClient`, các advisor (ví dụ advisor thêm dữ liệu từ vector store) hoặc tools. Không có một vị trí log hoàn hảo cho mọi phiên bản Spring AI, nên cần xác định **contract của pipeline đang chạy**.
+Applications may use `VectorStore`, `ChatClient`, advisors (such as an advisor injecting vector-store data), or tools. There is no single perfect log point for every Spring AI version, so identify the **contract of the running pipeline**.
 
-### 10.1. Ví dụ gọi retriever và ghi nhận candidates
+### 10.1. Example: Calling the Retriever and Recording Candidates
 
-Với những bản Spring AI có `VectorStore` và `SearchRequest.builder()`:
+In Spring AI versions with `VectorStore` and `SearchRequest.builder()`:
 
 ```java
 import java.util.List;
@@ -436,24 +436,24 @@ import org.springframework.ai.document.Document;
 import org.springframework.ai.vectorstore.SearchRequest;
 import org.springframework.ai.vectorstore.VectorStore;
 
-// Đoạn minh họa bên trong service có VectorStore đã cấu hình:
-String question = "Ai duyệt đơn công tác và thời hạn nộp là gì?";
+// Illustrative snippet inside a service with a configured VectorStore:
+String question = "Who approves travel requests and what is the deadline?";
 List<Document> candidates = vectorStore.similaritySearch(
         SearchRequest.builder()
                 .query(question)
                 .topK(8)
                 .build());
 
-// Ở đây chỉ chứng minh retrieval trả những candidate Documents.
-// Log IDs, rank, revision và mapping chunk->source ở tầng này.
-// Không suy ra tài liệu đã vào outgoing prompt.
+// Here this only proves retrieval returned those candidate Documents.
+// Log IDs, ranks, revisions, and chunk->source mappings at this layer.
+// Do not infer those documents entered the outgoing prompt.
 ```
 
-Tùy phiên bản và vector store, metadata filter có thể đi cùng `SearchRequest`. Để đảm bảo an toàn, tenant/ACL phải được thực thi ở tầng bảo mật đáng tin, không đợi LLM xử lý. Nếu retrieval nằm bên trong advisor, gọi search độc lập bên ngoài có thể không phản ánh query rewrite/filter/rerank của advisor: cần instrument **chính advisor được dùng trong request thật**.
+Depending on version and vector store, metadata filters can accompany `SearchRequest`. For safety, enforce tenant/ACL controls at a trusted security layer without waiting for the LLM. If retrieval lives inside an advisor, an external standalone search call may not reflect the advisor's query rewrite/filter/rerank: instrument **the actual advisor used in live requests**.
 
-### 10.2. Replay với context và prompt cố định
+### 10.2. Replaying with Fixed Context and Prompt
 
-Một phép kiểm tra riêng generation nên cấp cùng context được xác minh qua `Prompt` và so với response:
+An isolated generation test should pass the exact verified context through `Prompt` and compare the response:
 
 ```java
 import java.util.List;
@@ -462,70 +462,70 @@ import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.prompt.Prompt;
 
-// Đoạn minh họa trong method đã có ChatModel và test fixture.
-String system = "Chỉ trả lời bằng chứng trong ngữ cảnh. "
-        + "Thiếu bằng chứng thì nói chưa đủ căn cứ. "
-        + "Trích dẫn [1], [2] khi nêu dữ kiện.";
+// Illustrative snippet inside a method with ChatModel and test fixtures.
+String system = "Answer only using evidence in the context. "
+        + "If evidence is missing, state insufficient basis. "
+        + "Cite [1], [2] when stating facts.";
 
 String frozenContext = """
-        [1] Đơn công tác nộp trước ít nhất 3 ngày làm việc.
-        [2] Trưởng bộ phận phê duyệt đơn.
+        [1] Travel requests must be submitted at least 3 business days ahead.
+        [2] The department head approves requests.
         """;
-String question = "Nộp đơn trước bao lâu và ai duyệt?";
-String user = "Ngữ cảnh:\n" + frozenContext
-        + "\nCâu hỏi:\n" + question;
+String question = "How far ahead to submit and who approves?";
+String user = "Context:\n" + frozenContext
+        + "\nQuestion:\n" + question;
 
 Prompt prompt = new Prompt(List.of(
         new SystemMessage(system), new UserMessage(user)));
 String answer = chatModel.call(prompt)
         .getResult().getOutput().getText();
 
-// Lưu answer, prompt_version, model_id, usage và latency nếu có.
-// Chấm groundedness bằng đúng frozenContext và rubric của test.
+// Save answer, prompt_version, model_id, usage, and latency if available.
+// Score groundedness strictly against frozenContext and the test rubric.
 ```
 
-Đây là ví dụ **gọi trực tiếp `ChatModel` không qua advisor**, để cô lập hành vi generation. API/constructor cần đối chiếu phiên bản Spring AI của dự án. Khi replay qua `ChatClient` có advisor/memory, chuỗi messages có thể tiếp tục biến đổi nên phải xác minh prompt thực chuyển tới model. Nếu muốn so sánh câu trả lời theo cùng context, không để advisor tự truy xuất lần hai trong phép thử.
+This example calls **`ChatModel` directly without advisors** to isolate generation behavior. Verify APIs/constructors against your project's Spring AI version. When replaying through `ChatClient` with advisors/memory, messages can still be transformed, so verify the actual prompt passed to the model. To compare answers on identical context, do not let an advisor run retrieval a second time during the experiment.
 
-### 10.3. Các điểm instrument cần có
+### 10.3. Essential Instrumentation Points
 
-| Điểm | Dữ liệu ghi | Dùng để |
+| Point | Data Recorded | Used To |
 | --- | --- | --- |
-| Ingestion/index | Bản gốc, revision, chunk mapping, index version | Chẩn đoán data quality |
-| Search callback | Query cuối, filters, candidates, scores/rank, latency | Chẩn đoán retrieval |
-| Reranker/selector | IDs vào/ra, lý do loại, vị trí | Chẩn đoán rerank/selection |
-| Input `ChatModel` | Ordered messages, final evidence, prompt digest | Chẩn đoán context assembly |
-| Response model | Answer, usage, model status, tool calls | Chẩn đoán generation và vận hành |
-| Evaluator | Claim-level groundedness, correctness, citation link, judge version | Chẩn đoán chất lượng |
+| Ingestion/index | Raw doc, revision, chunk mapping, index version | Diagnose data quality |
+| Search callback | Final query, filters, candidates, scores/rank, latency | Diagnose retrieval |
+| Reranker/selector | Input/output IDs, drop reasons, positions | Diagnose rerank/selection |
+| `ChatModel` input | Ordered messages, final evidence, prompt digest | Diagnose context assembly |
+| Model response | Answer, usage, model status, tool calls | Diagnose generation and operations |
+| Evaluator | Claim-level groundedness, correctness, citation links, judge version | Diagnose quality |
 
-Spring AI có tích hợp observability theo phiên bản và cấu hình, nhưng một span mặc định **không nhất thiết** chứa toàn bộ candidate IDs hoặc prompt text. Hãy dùng instrumentation có chủ đích hoặc manifest tham chiếu trong kho audit riêng; tên advisor và cách đọc context có thể thay đổi theo version.
+Spring AI offers observability integrations depending on version and configuration, yet a default span **does not necessarily** include full candidate IDs or prompt text. Add deliberate instrumentation or manifest references in a separate audit store; advisor names and context accessors can change across versions.
 
-## 11. Chẩn đoán khi có tool calling và nhiều lượt gọi model
+## 11. Diagnosing Tool Calling and Multi-Turn Model Calls
 
-Với agent, chuỗi xử lý có thể là:
+In an agent, the execution trace might look like:
 
 ```text
-call-1  model quyết định gọi searchPolicies
-tool-1  searchPolicies trả D01, D02
-call-2  model nhận tool message, yêu cầu fetchPolicyRevision
-tool-2  fetchPolicyRevision trả D03@v3
-call-3  model nhận D01, D02, D03 -> sinh final answer
+call-1  model decides to call searchPolicies
+tool-1  searchPolicies returns D01, D02
+call-2  model receives tool message, requests fetchPolicyRevision
+tool-2  fetchPolicyRevision returns D03@v3
+call-3  model receives D01, D02, D03 -> generates final answer
 ```
 
-Đừng gộp evidence của cả request rồi gán chúng cho mọi lượt gọi. `D03` **không thể** là căn cứ model đã có trong `call-1` nếu chỉ xuất hiện sau `tool-2`. Mỗi `call_id` phải có manifest cuối riêng.
+Do not merge evidence across the entire request and attribute it to every call. `D03` **could not** have been available to the model in `call-1` if it only appeared after `tool-2`. Each `call_id` needs its own final manifest.
 
-Các loại lỗi tool cần tách:
+Tool failure modes to separate:
 
-- **Tool-selection error:** Model chọn sai công cụ hoặc bỏ qua công cụ bắt buộc.
-- **Tool-argument error:** Chọn đúng công cụ nhưng truyền sai key, tenant, ngày hoặc query.
-- **Tool execution failure:** Timeout, lỗi xác thực, trả dữ liệu rỗng hoặc payload sai kiểu.
-- **Tool output processing error:** Tool trả đúng, nhưng code chuẩn hóa/sắp xếp/cắt làm mất field quan trọng.
-- **Generation error:** Model nhận đúng tool result nhưng diễn giải hoặc trích dẫn sai.
+- **Tool-selection error:** Model chooses the wrong tool or omits a required tool.
+- **Tool-argument error:** Right tool chosen, but wrong key, tenant, date, or query passed.
+- **Tool execution failure:** Timeout, auth failure, empty data, or malformed payload.
+- **Tool output processing error:** Tool returned valid data, yet normalization/sorting/truncation dropped a critical field.
+- **Generation error:** Model received accurate tool results yet misinterpreted or miscited them.
 
-Một lần tool trả rỗng không chứng minh corpus không có nguồn. Nếu tool có lỗi, không chấm retrieval recall bằng cách coi mọi hit bằng 0; cần ghi `retrieval_status`, retry/attempt và đánh giá reliability riêng.
+A single empty tool response does not prove the corpus lacks sources. When a tool fails, never score retrieval recall by counting all hits as zero; record `retrieval_status`, retries/attempts, and evaluate reliability separately.
 
-## 12. Kết hợp metrics, traces, chi phí và độ trễ
+## 12. Combining Metrics, Traces, Cost, and Latency
 
-Trong Spring AI có thể tích hợp Micrometer Observation/Tracing theo cấu hình. Tên spans và field dưới đây là **thiết kế minh họa**, không phải tên được Spring AI bảo đảm ở mọi phiên bản.
+Micrometer Observation/Tracing can be integrated in Spring AI depending on configuration. Span and field names below are **illustrative designs**, not names guaranteed across all Spring AI versions.
 
 ```text
 trace_id = tr-rag-009
@@ -544,108 +544,108 @@ request_id = req-009
                          grounded_claim_rate=0.50
 ```
 
-Những chỉ số hữu ích để điều tra:
+Useful telemetry for investigations:
 
-| Nhóm | Ví dụ số liệu | Ý nghĩa chẩn đoán |
+| Group | Example Metrics | Diagnostic Meaning |
 | --- | --- | --- |
-| Data | `index_lag`, parse failures, stale revision rate | Dữ liệu mới có vào index đúng không? |
-| Retrieval | `Recall@K`, rank delta, empty rate, filtered count | Tìm đúng nguồn, bỏ nguồn ở đâu? |
-| Context | `final_fact_coverage`, truncated count, context token estimate | Prompt có giữ đủ chứng cứ không? |
-| Generation | Groundedness, factual correctness, citation accuracy | Answer sai dù được cấp nguồn hay không? |
-| Reliability | Tool error/timeout/retry rate, response errors | Có vấn đề hạ tầng hoặc tool? |
-| Cost/latency | p50/p95 latency, input/output tokens, cost per answered case | Đánh đổi chất lượng với chi phí vận hành |
-| Evaluation | `unjudged_rate`, judge disagreement, label version | Có lỗi thước đo hoặc thiếu dữ liệu chấm? |
+| Data | `index_lag`, parse failures, stale revision rate | Is fresh data reaching the index properly? |
+| Retrieval | `Recall@K`, rank deltas, empty rate, filtered count | Are right sources found, and where are they dropped? |
+| Context | `final_fact_coverage`, truncated count, context token estimate | Did the prompt retain sufficient evidence? |
+| Generation | Groundedness, factual correctness, citation accuracy | Is the answer wrong despite having sources? |
+| Reliability | Tool error/timeout/retry rate, response errors | Are there infrastructure or tool issues? |
+| Cost/latency | p50/p95 latency, input/output tokens, cost per answered case | Quality vs. operational cost trade-offs |
+| Evaluation | `unjudged_rate`, judge disagreement, label version | Are measurement errors or missing labels present? |
 
-### Không tự quy lỗi prompt khi chi phí tăng
+### Do Not Blame the Prompt Automatically When Cost Rises
 
-Ví dụ, p95 latency tăng có thể do reranker chạy trên 40 candidates thay vì 10, network chậm hoặc model trả output dài hơn. Cần xem **latency theo stage** và số lần gọi model/tool, không chỉ tổng thời gian. Chi phí cũng có thể tăng vì retry hoặc dùng judge/reranker có trả phí dù câu trả lời cuối ngắn.
+For example, rising p95 latency may stem from a reranker processing 40 candidates instead of 10, slower networking, or longer model outputs. Inspect **per-stage latency** and model/tool call counts, not just total duration. Cost can also rise from retries or paid judges/rerankers even when the final answer is short.
 
-### Bảo mật dữ liệu quan sát
+### Securing Observability Data
 
-Không đặt raw prompt, câu hỏi nhạy cảm, nội dung tài liệu nội bộ, API key hoặc ID người dùng vào metric labels. Traces thường chỉ giữ `trace_id`, `call_id`, phiên bản, số đếm, digest và tham chiếu `manifest_ref`; snapshot evidence chi tiết, nếu được phép lưu, nên ở kho audit phân quyền, mã hóa và retention phù hợp. Hash của đoạn ngắn có thể bị dò từ điển; cân nhắc HMAC hoặc chiến lược bảo vệ theo rủi ro.
+Never place raw prompts, sensitive questions, internal document content, API keys, or user IDs into metric labels. Traces typically retain only `trace_id`, `call_id`, versions, counts, digests, and `manifest_ref` pointers; detailed evidence snapshots, when authorized, belong in an access-controlled, encrypted audit store with appropriate retention. Short-text hashes can be dictionary-attacked; consider HMAC or risk-appropriate protections.
 
-## 13. So sánh regression giữa các phiên bản
+## 13. Comparing Regressions Across Versions
 
-Giả sử cùng tập test cố định, ba phiên bản cho kết quả **minh họa**:
+On the same fixed test set, three versions yield **illustrative** results:
 
-| Chỉ số | A — baseline | B — retriever mới | C — retriever mới + prompt sửa |
+| Metric | A — baseline | B — new retriever | C — new retriever + revised prompt |
 | --- | ---: | ---: | ---: |
-| `Retrieval Recall@5` | 0,81 | 0,92 | 0,92 |
-| `Final-prompt fact coverage` | 0,75 | 0,71 | 0,83 |
-| `Grounded answer rate` | 0,86 | 0,80 | 0,90 |
-| `Citation support precision` | 0,88 | 0,76 | 0,91 |
-| p95 latency (giây) | 2,0 | 2,5 | 2,7 |
-| Input tokens trung bình | 1.100 | 1.650 | 1.700 |
+| `Retrieval Recall@5` | 0.81 | 0.92 | 0.92 |
+| `Final-prompt fact coverage` | 0.75 | 0.71 | 0.83 |
+| `Grounded answer rate` | 0.86 | 0.80 | 0.90 |
+| `Citation support precision` | 0.88 | 0.76 | 0.91 |
+| p95 latency (seconds) | 2.0 | 2.5 | 2.7 |
+| Average input tokens | 1,100 | 1,650 | 1,700 |
 
-Đọc báo cáo thận trọng:
+Read reports carefully:
 
-- B tìm được nhiều nguồn hơn A, nhưng fact coverage ở prompt **giảm**: nghi vấn có nguồn nhiễu, cắt token hoặc cách chọn context chưa phù hợp.
-- C giữ retriever của B nhưng đổi prompt, fact coverage **lại tăng**: nếu chỉ thay câu chữ instruction mà context assembly không đổi, điều này cần điều tra vì **coverage của prompt là thuộc tính đầu vào**. Có thể bản C thực tế đã thay template/chọn context hoặc cách đo, chứ không chỉ hướng dẫn sinh.
-- C có groundedness cao hơn B, nhưng chưa chứng minh nguyên nhân nếu prompt thay cách format, token budget và số nguồn được chèn cùng lúc.
+- B retrieved more sources than A, yet prompt fact coverage **dropped**: suspect noisy sources, token truncation, or suboptimal context selection.
+- C kept B's retriever yet changed the prompt, and fact coverage **rose**: if only instruction wording changed while context assembly stayed identical, investigate immediately because **prompt coverage is an input property**. Version C may actually have altered the template, context selection, or measurement logic—not merely generation instructions.
+- C shows higher groundedness than B, yet causality is unproven if formatting, token budget, and inserted source counts all changed together.
 
-**Bài học:** Khi một metric ở tầng upstream thay đổi dù được cho là “chỉ sửa model/prompt instruction”, cần xem lại danh sách những gì đã thay và instrumentation. Không dùng một biểu đồ đẹp để bỏ qua mâu thuẫn giữa định nghĩa metric và cấu hình thử nghiệm.
+**Lesson:** When an upstream metric shifts during what was supposedly a “model/prompt-instruction-only change,” audit every changed component and instrumentation path. Never let a pretty chart hide contradictions between metric definitions and experiment configs.
 
-### Quy trình regression được khuyến nghị
+### Recommended Regression Workflow
 
-1. **Khóa bộ test:** câu hỏi, qrels, required facts, corpus snapshot, quyền truy cập và ngày hiệu lực.
-2. **Khóa công thức:** K, cấp chunk/source, xử lý duplicate, unlabeled docs, cách chấm groundedness, judge/rubric version.
-3. **Ghi từng stage:** candidate ranking, filter/rerank, final prompt evidence, model output và tool attempts.
-4. **Chạy ablation:** thay một yếu tố; khi cần thay nhiều yếu tố thì ghi rõ ma trận thử nghiệm.
-5. **So sánh theo case:** tìm câu nào đổi kết quả, đối chiếu log, xác định điểm bằng chứng bị thay/mất đầu tiên.
-6. **Giải thích bằng thử nghiệm:** chạy oracle context, frozen prompt/context và model variant.
-7. **Báo số lượng và độ bất định:** macro metrics theo case, các nhóm lỗi, tỷ lệ unjudged và lặp lại những case biến thiên cao.
-8. **Đặt ngưỡng triển khai theo nghiệp vụ:** chất lượng, độ trễ, chi phí, quyền truy cập và rủi ro chấp nhận được.
+1. **Lock the test suite:** questions, qrels, required facts, corpus snapshot, access permissions, and effective date.
+2. **Lock formulas:** K, chunk/source granularity, duplicate handling, unlabeled docs, groundedness scoring, judge/rubric versions.
+3. **Record every stage:** candidate ranking, filter/rerank, final prompt evidence, model outputs, and tool attempts.
+4. **Run ablations:** vary one factor; when multiple factors must change, document the full experiment matrix.
+5. **Compare per case:** find which questions changed outcomes, inspect logs, and identify where evidence was first altered or lost.
+6. **Confirm via experiments:** run oracle context, frozen prompt/context, and model variants.
+7. **Report counts and uncertainty:** macro metrics per case, error cohorts, unjudged rate, and repeat runs on high-variance cases.
+8. **Set business-aligned release gates:** quality, latency, cost, access controls, and acceptable risk.
 
-## 14. Checklist xử lý một sự cố production
+## 14. Production Incident Triage Checklist
 
-| Câu hỏi | Bằng chứng cần kiểm tra |
+| Question | Evidence to Inspect |
 | --- | --- |
-| Đáp án chuẩn có hợp lệ theo ngày và quyền người hỏi? | Gold revision, `as_of`, tenant, source authority |
-| Truy xuất thành công hay tool timeout? | `retrieval_status`, latency, attempts, errors |
-| Có tài liệu chuẩn trong index? | Ingestion/index version, source-chunk mapping |
-| Nó có trong candidates trước filter? | Search ranking, `candidateK`, query rewrite |
-| Nó có bị lọc/rerank khỏi top K? | Filter policy, kept/dropped IDs, rank delta |
-| Nội dung chứng minh fact còn trong messages cuối? | Prompt manifest, digest, đoạn bị cắt |
-| Prompt có hướng dẫn xử lý thiếu nguồn/mâu thuẫn/citation? | `prompt_version`, test instructions |
-| Answer đã sai ở claim nào? | Claim-level groundedness, correctness và citation support |
-| Có prompt/model/judge version drift? | Config snapshot, provider/model ID, rubric |
-| Thử nghiệm nào chứng minh một thay đổi giải quyết được lỗi? | Oracle-context/frozen-context A/B, replay và holdout |
+| Is the gold answer valid for the caller's date and permissions? | Gold revision, `as_of`, tenant, source authority |
+| Did retrieval succeed or did a tool time out? | `retrieval_status`, latency, attempts, errors |
+| Does the authoritative document exist in the index? | Ingestion/index version, source-chunk mapping |
+| Was it in candidates before filtering? | Search ranking, `candidateK`, query rewrite |
+| Was it filtered/reranked out of top K? | Filter policy, kept/dropped IDs, rank deltas |
+| Did the fact-proving text survive into final messages? | Prompt manifest, digest, truncated passages |
+| Did the prompt specify missing-source/conflict/citation rules? | `prompt_version`, test instructions |
+| On which claim did the answer fail? | Claim-level groundedness, correctness, and citation support |
+| Was there prompt/model/judge version drift? | Config snapshot, provider/model ID, rubric |
+| Which experiment proves a fix resolves the bug? | Oracle-context/frozen-context A/B, replay, and holdout |
 
-Trước khi sửa prompt để “ngăn hallucination”, nên xác định **đường đi của bằng chứng**. Nếu điều khoản chưa từng vào context, không thể yêu cầu model dẫn lại chính xác điều khoản đó; nếu context đầy đủ nhưng model vẫn sai, cần kiểm thử prompt/generation thay vì chỉ tăng `topK`.
+Before editing the prompt to “prevent hallucinations,” trace **the path of the evidence**. If a clause never entered the context, you cannot ask the model to cite it accurately; if the context was complete yet the model still erred, test prompt/generation rather than merely raising `topK`.
 
-## 15. Bài thực hành: xác định lỗi bằng chứng ở tầng nào
+## 15. Practice Exercise: Identifying Which Layer Lost Evidence
 
-Cho corpus giả định có nguồn chuẩn `D01` (thời hạn 3 ngày làm việc), `D02` (trưởng bộ phận duyệt), `D03` (chi phí vượt hạn mức cần tài chính duyệt thêm).
+Given a hypothetical corpus with gold sources `D01` (3-business-day deadline), `D02` (department head approves), and `D03` (over-cap expenses require additional finance approval).
 
-Đội đánh giá ghi nhận bốn tình huống:
+The evaluation team records four scenarios:
 
-| Case | Corpus/index | Retrieval | Prompt cuối | Câu trả lời |
+| Case | Corpus / Index | Retrieval | Final Prompt | Answer |
 | --- | --- | --- | --- | --- |
-| **A** | Index chỉ có D01 và D02; D03 thiếu do parser lỗi | Chỉ tìm D01,D02 | Chỉ D01,D02 | Bỏ qua phê duyệt tài chính |
-| **B** | Có đủ ba nguồn | Top 3: D01,D07,D08; D02,D03 xếp ngoài K | Chỉ D01,D07,D08 | Nói nhân sự duyệt |
-| **C** | Có đủ ba nguồn | Top 5 có D01,D02,D03 | D03 bị cắt mất phần duyệt bổ sung | Nói không cần tài chính |
-| **D** | Có đủ ba nguồn | Top 3 có D01,D02,D03 | Đủ văn bản chuẩn và prompt yêu cầu bám nguồn | Trả “2 ngày, HR duyệt” |
+| **A** | Index has only D01 and D02; D03 missing due to parser bug | Finds only D01, D02 | Only D01, D02 | Omits finance approval |
+| **B** | Has all three sources | Top 3: D01, D07, D08; D02, D03 outside K | Only D01, D07, D08 | Says HR approves |
+| **C** | Has all three sources | Top 5 includes D01, D02, D03 | D03 truncated, losing extra-approval part | Says no finance approval needed |
+| **D** | Has all three sources | Top 3 has D01, D02, D03 | Full gold text and prompt requires sticking to sources | Answers “2 days, HR approves” |
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Đề xuất **tầng cần kiểm tra đầu tiên** cho mỗi case; nêu một dữ liệu xác minh và một cách sửa thử nghiệm.
-2. Vì sao case C không được báo “retrieval sai” dù câu trả lời vẫn thiếu căn cứ?
-3. Với case D, thử nghiệm nào giúp tách vấn đề prompt instruction với khả năng sinh của model?
-4. Nếu case A vẫn trả đúng thông tin phê duyệt tài chính nhờ kiến thức sẵn có của model, có đạt groundedness vào context hiện tại không?
-5. Nêu tối thiểu ba trường trong log giúp tránh kết luận sai do khác phiên bản nguồn hoặc khác model call.
+1. Propose **the first layer to inspect** for each case; state one verification datum and one trial fix.
+2. Why should case C not be reported as “retrieval failed” even though the answer lacks evidence?
+3. For case D, what experiment separates prompt instruction issues from model generation capability?
+4. If case A still outputs accurate finance approval info using the model's pretrained knowledge, does it pass groundedness against the current context?
+5. List at least three log fields that prevent false conclusions caused by source version changes or different model calls.
 
-### Đáp án gợi ý
+### Suggested Answers
 
-1. **A — dữ liệu/ingestion:** so bản gốc và chunks/index của D03, sửa parser rồi reindex; **B — retrieval/ranking:** xem `Recall@K` và rank của D02/D03, thử tăng candidates kết hợp rerank; **C — context assembly:** xem đoạn D03 bị cắt trong manifest, thử budget/chọn evidence tốt hơn; **D — prompt/generation:** so claim với context chuẩn, chạy replay cùng context với prompt biến thể và model khác.
-2. D03 **đã được tìm thấy**; dữ kiện bị mất **sau** retrieval. Cần đánh giá final-context fact coverage và điều tra token trimming/selection.
-3. Giữ cùng oracle context và cùng model, thay chỉ dẫn prompt `P0/P1`; sau đó giữ prompt và context cố định, thử model `M0/M1`. Lặp lại để tránh nhầm khác biệt do sampling.
-4. **Không.** Một nhận định có thể đúng tình cờ nhưng không được context hỗ trợ, nên không đạt groundedness theo rubric chỉ dựa trên chứng cứ đã cung cấp.
-5. Ví dụ `corpus_version`, `source_revision`, `index_version`, `call_id`, `trace_id`, `prompt_version`, `model_version`, `final_context_digest` và `retrieval_status`.
+1. **A — data/ingestion:** compare raw D03 vs. indexed chunks, fix parser, and reindex; **B — retrieval/ranking:** inspect `Recall@K` and ranks of D02/D03, try raising candidates with reranking; **C — context assembly:** inspect truncated D03 text in the manifest, tune budget/evidence selection; **D — prompt/generation:** compare claims against gold context, replay the same context with prompt variants and a different model.
+2. D03 **was found**; the fact was lost **after** retrieval. Evaluate final-context fact coverage and investigate token trimming/selection.
+3. Keep the same oracle context and same model while varying prompt instructions `P0/P1`; then hold prompt and context fixed while testing models `M0/M1`. Repeat runs to avoid mistaking sampling noise for real differences.
+4. **No.** A claim can be coincidentally true yet unsupported by context, failing groundedness under a rubric requiring provided evidence.
+5. For example: `corpus_version`, `source_revision`, `index_version`, `call_id`, `trace_id`, `prompt_version`, `model_version`, `final_context_digest`, and `retrieval_status`.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Chẩn đoán theo ranh giới:** dữ liệu nguồn → candidates → filter/rerank → prompt cuối → answer, không quy mọi lỗi về model.
-- **Điểm biến mất đầu tiên của bằng chứng** là tín hiệu quan trọng, nhưng nhiều tầng có thể cùng gây lỗi.
-- **Đánh giá đúng đối tượng:** `Recall@K` dùng ranking + gold; groundedness dùng **context cuối**; factual correctness dùng nguồn chuẩn cùng phiên bản và thời điểm.
-- **Thử nghiệm có kiểm soát:** oracle context, frozen prompt/context, prompt variant, model variant và ablation giúp xác minh giả thuyết thay vì đoán.
-- **Gắn evaluation với observability:** trace, version, evidence manifest, retries, latency, token và cost để phân biệt lỗi dữ liệu, truy xuất, prompt, generation và đo lường.
+- **Diagnose by boundaries:** source data → candidates → filter/rerank → final prompt → answer; never blame every error on the model.
+- **Where evidence first disappears** is a key signal, though multiple layers can fail together.
+- **Evaluate the right target:** `Recall@K` uses rankings + gold set; groundedness uses **final context**; factual correctness uses version- and time-matched authoritative sources.
+- **Controlled experiments:** oracle context, frozen prompt/context, prompt variants, model variants, and ablation verify hypotheses instead of guessing.
+- **Link evaluation with observability:** traces, versions, evidence manifests, retries, latency, tokens, and cost separate data, retrieval, prompt, generation, and measurement failures.

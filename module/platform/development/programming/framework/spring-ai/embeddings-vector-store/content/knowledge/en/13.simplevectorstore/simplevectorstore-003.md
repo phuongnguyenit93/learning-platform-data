@@ -1,26 +1,26 @@
-# Thực hiện thêm, tìm kiếm, lọc và xóa trên tập dữ liệu nhỏ
+# Performing Add, Search, Filter, and Delete on a Small Dataset
 
-Spring AI cung cấp SimpleVectorStore như một triển khai VectorStore gọn nhẹ, lưu các Document và vector embedding trong bộ nhớ của tiến trình. Thành phần này phù hợp để học cách làm việc với vector, xây dựng demo, kiểm thử pipeline hoặc thử nghiệm retrieval trên một tập dữ liệu nhỏ.
+Spring AI provides SimpleVectorStore as a lightweight VectorStore implementation that stores Documents and embedding vectors in the process's memory. This component is well suited for learning how to work with vectors, building demos, testing pipelines, or experimenting with retrieval on a small dataset.
 
-Với SimpleVectorStore, ứng dụng có thể thêm Document, tìm kiếm theo mức tương đồng, lọc theo metadata và xóa bản ghi theo ID thông qua abstraction VectorStore. Các thao tác này là nền tảng của luồng truy xuất: dữ liệu được chuẩn bị thành Document, vector được tạo bằng EmbeddingModel, rồi VectorStore tìm những nội dung phù hợp với câu truy vấn.
+With SimpleVectorStore, an application can add Documents, search by similarity, filter by metadata, and delete records by ID through the VectorStore abstraction. These operations form the foundation of the retrieval flow: data is prepared as Documents, vectors are generated using EmbeddingModel, and VectorStore finds the content matching a query.
 
-Bài viết hướng dẫn khởi tạo SimpleVectorStore, thêm dữ liệu, thực hiện similarity search, kết hợp top-k và similarity threshold, lọc metadata, xóa dữ liệu, kiểm tra kết quả và xử lý các giới hạn khi dùng một vector store trong bộ nhớ.
+This article walks through initializing SimpleVectorStore, adding data, running similarity search, combining top-k and similarity threshold, filtering metadata, deleting data, verifying results, and handling the limitations of an in-memory vector store.
 
-## 1. SimpleVectorStore là gì?
+## 1. What is SimpleVectorStore?
 
-SimpleVectorStore là một triển khai đơn giản của interface VectorStore trong Spring AI. Nó lưu các Document cùng embedding vector trong bộ nhớ ứng dụng và cung cấp các thao tác cơ bản:
+SimpleVectorStore is a simple implementation of the VectorStore interface in Spring AI. It stores Documents together with embedding vectors in application memory and provides basic operations:
 
-- Thêm một hoặc nhiều Document.
-- Tạo embedding cho nội dung thông qua EmbeddingModel được cấu hình.
-- Tìm các Document gần với truy vấn theo vector similarity.
-- Lọc kết quả theo metadata.
-- Xóa Document theo ID.
+- Adding one or more Documents.
+- Generating embeddings for content via the configured EmbeddingModel.
+- Finding Documents close to a query by vector similarity.
+- Filtering results by metadata.
+- Deleting Documents by ID.
 
-Luồng dữ liệu cơ bản:
+Basic data flow:
 
 ~~~text
                  Document
-          nội dung + metadata + ID
+          content + metadata + ID
                      |
                      v
                EmbeddingModel
@@ -46,43 +46,43 @@ Luồng dữ liệu cơ bản:
                 Top-k results
 ~~~
 
-SimpleVectorStore giúp tập trung vào cách sử dụng API và hiểu các khái niệm retrieval mà không cần dựng database vector riêng. Nó thường phù hợp với:
+SimpleVectorStore lets you focus on using the API and understanding retrieval concepts without spinning up a separate vector database. It is typically suited for:
 
-- Demo hoặc prototype có ít Document.
-- Unit test và integration test cho tầng retrieval.
-- Ví dụ giảng dạy về EmbeddingModel và VectorStore.
-- Kiểm tra nhanh metadata filter và cách xếp hạng.
-- Ứng dụng thử nghiệm chạy trong một tiến trình.
+- Demos or prototypes with a small number of Documents.
+- Unit tests and integration tests for the retrieval layer.
+- Teaching examples for EmbeddingModel and VectorStore.
+- Quickly testing metadata filters and ranking behavior.
+- Experimental applications running in a single process.
 
-Khi dữ liệu tăng, cần nhiều instance ứng dụng cùng truy cập, hoặc yêu cầu lưu trữ bền vững, khả năng mở rộng và vận hành production, nên đánh giá một VectorStore dựa trên database hoặc dịch vụ chuyên dụng như PGvector.
+When data grows, multiple application instances need concurrent access, or you require durable storage, scalability, and production operations, evaluate a database-backed VectorStore or a dedicated service such as PGvector.
 
-## 2. SimpleVectorStore hoạt động cùng EmbeddingModel
+## 2. SimpleVectorStore Works Together with EmbeddingModel
 
-EmbeddingModel chuyển văn bản thành một vector số. VectorStore dùng vector đó để so sánh nội dung tài liệu với câu truy vấn.
+EmbeddingModel converts text into a numeric vector. VectorStore uses that vector to compare document content against a query.
 
-Ví dụ, người dùng hỏi:
+For example, a user asks:
 
 ~~~text
-Làm thế nào để tìm tài liệu bằng ý nghĩa của câu hỏi?
+How can I find documents by the meaning of the question?
 ~~~
 
-Ứng dụng tạo query embedding cho câu hỏi, sau đó so sánh với vector của các Document đã lưu. Tài liệu nói về semantic search có thể được tìm thấy dù không lặp lại nguyên văn câu hỏi.
+The application creates a query embedding for the question, then compares it against the vectors of stored Documents. A document discussing semantic search can be found even if it does not repeat the exact wording of the question.
 
-SimpleVectorStore không tự định nghĩa ngữ nghĩa của văn bản. Chất lượng kết quả phụ thuộc vào:
+SimpleVectorStore does not define text semantics by itself. Result quality depends on:
 
-- EmbeddingModel và phiên bản model.
-- Ngôn ngữ, miền dữ liệu và nội dung được đưa vào embedding.
-- Cách chia chunk và chuẩn hóa tài liệu.
-- Metadata và filter được sử dụng.
-- Metric và cấu hình tìm kiếm của implementation.
+- The EmbeddingModel and model version.
+- The language, domain, and content included in the embedding.
+- How documents are chunked and normalized.
+- The metadata and filters used.
+- The implementation's search metric and configuration.
 
-Document embedding và query embedding phải được tạo trong cùng một không gian vector tương thích. Không được thêm vector từ một model rồi tìm kiếm bằng vector của model khác chỉ vì cả hai có cùng số chiều.
+Document embeddings and query embeddings must be generated in the same compatible vector space. Do not add vectors from one model and search with vectors from another model simply because both have the same dimensions.
 
-## 3. Khởi tạo SimpleVectorStore
+## 3. Initializing SimpleVectorStore
 
-Trong ứng dụng Spring AI, có thể khởi tạo SimpleVectorStore từ một EmbeddingModel.
+In a Spring AI application, you can initialize SimpleVectorStore from an EmbeddingModel.
 
-Ví dụ cấu hình bean:
+Example bean configuration:
 
 ~~~java
 import org.springframework.ai.embedding.EmbeddingModel;
@@ -100,9 +100,9 @@ public class VectorStoreConfiguration {
 }
 ~~~
 
-Spring quản lý EmbeddingModel thông qua provider integration đã được cấu hình. SimpleVectorStore nhận model này để tạo vector khi thêm tài liệu và xử lý vector truy vấn khi tìm kiếm.
+Spring manages EmbeddingModel through the configured provider integration. SimpleVectorStore receives this model to generate vectors when adding documents and process query vectors when searching.
 
-Trong tầng nghiệp vụ, có thể inject abstraction VectorStore để giảm phụ thuộc vào implementation cụ thể:
+In the business layer, you can inject the VectorStore abstraction to reduce coupling to a concrete implementation:
 
 ~~~java
 @Service
@@ -116,26 +116,26 @@ public class KnowledgeSearchService {
 }
 ~~~
 
-Nếu ứng dụng khai báo nhiều bean VectorStore, cần dùng qualifier hoặc cấu hình bean phù hợp để Spring biết implementation nào cần inject.
+If the application declares multiple VectorStore beans, use qualifiers or appropriate bean configuration so Spring knows which implementation to inject.
 
-Tên package, builder và cách cấu hình provider cần đối chiếu với phiên bản Spring AI mà dự án đang quản lý. Các ví dụ trong bài thể hiện API phổ biến; một số chi tiết có thể thay đổi giữa các release.
+Verify package names, builders, and provider configuration against the Spring AI version managed by your project. Examples in this article reflect common APIs; some details may vary across releases.
 
-## 4. Chuẩn bị Document trước khi thêm
+## 4. Preparing Documents Before Adding
 
-VectorStore làm việc với Document. Một Document thường chứa:
+VectorStore operates on Documents. A Document typically contains:
 
-- Nội dung văn bản để tạo embedding.
-- Metadata mô tả nguồn, loại tài liệu hoặc ngữ cảnh.
-- ID để tham chiếu và xóa bản ghi.
+- Text content for generating embeddings.
+- Metadata describing the source, document type, or context.
+- An ID for referencing and deleting records.
 
-Ví dụ tạo Document:
+Example of creating a Document:
 
 ~~~java
 import java.util.Map;
 import org.springframework.ai.document.Document;
 
 Document guide = new Document(
-    "Spring AI cung cấp EmbeddingModel để chuyển văn bản thành vector.",
+    "Spring AI provides EmbeddingModel to convert text into vectors.",
     Map.of(
         "source", "spring-ai-guide.md",
         "category", "embedding",
@@ -144,43 +144,43 @@ Document guide = new Document(
 );
 ~~~
 
-Document có thể được tạo từ TextReader, MarkdownDocumentReader, PDF reader hoặc một nguồn dữ liệu khác. Trong ví dụ này, nội dung được tạo trực tiếp để tập trung vào thao tác của SimpleVectorStore.
+Documents can be created from TextReader, MarkdownDocumentReader, a PDF reader, or another data source. In this example, content is constructed inline to focus on SimpleVectorStore operations.
 
-### 4.1. Metadata có vai trò gì?
+### 4.1. What Role Does Metadata Play?
 
-Metadata không phải nội dung chính được embedding trong mọi trường hợp. Nó mô tả Document và có thể được dùng để lọc kết quả.
+Metadata is not necessarily the primary content embedded in every case. It describes the Document and can be used to filter results.
 
-Ví dụ:
+Examples:
 
-| Metadata | Giá trị | Mục đích |
+| Metadata | Value | Purpose |
 |---|---|---|
-| source | spring-ai-guide.md | Truy vết file nguồn |
-| category | embedding | Phân loại nội dung |
-| language | vi | Lọc theo ngôn ngữ |
-| version | 1.x | Chọn phiên bản tài liệu |
-| tenantId | tenant-01 | Phạm vi dữ liệu |
-| status | active | Loại tài liệu không còn hiệu lực |
+| source | spring-ai-guide.md | Trace source file |
+| category | embedding | Categorize content |
+| language | vi | Filter by language |
+| version | 1.x | Select document version |
+| tenantId | tenant-01 | Scope data |
+| status | active | Exclude obsolete documents |
 
-Chỉ đưa metadata cần thiết vào Document. Các trường dùng cho filter cần có kiểu dữ liệu và cách đặt tên nhất quán.
+Include only necessary metadata in a Document. Fields used for filtering must have consistent data types and naming conventions.
 
-Nếu metadata ảnh hưởng đến phân quyền, không được tin giá trị do người dùng tự gửi. Ứng dụng phải gán hoặc xác minh thuộc tính quyền truy cập từ nguồn đáng tin cậy và áp dụng kiểm tra authorization ở tầng truy vấn.
+If metadata affects access control, never trust values supplied directly by users. The application must assign or verify access control attributes from a trusted source and enforce authorization checks at the query layer.
 
-## 5. Thêm Document vào SimpleVectorStore
+## 5. Adding Documents to SimpleVectorStore
 
-Thao tác thêm thường dùng phương thức add với một danh sách Document:
+Adding data typically uses the add method with a list of Documents:
 
 ~~~java
 List<Document> documents = List.of(
     new Document(
-        "EmbeddingModel chuyển văn bản thành vector số.",
+        "EmbeddingModel converts text into numeric vectors.",
         Map.of("category", "embedding", "language", "vi")
     ),
     new Document(
-        "VectorStore lưu Document và hỗ trợ tìm kiếm tương đồng.",
+        "VectorStore stores Documents and supports similarity search.",
         Map.of("category", "vector-store", "language", "vi")
     ),
     new Document(
-        "PGvector lưu embedding trong PostgreSQL và hỗ trợ truy vấn vector.",
+        "PGvector stores embeddings in PostgreSQL and supports vector queries.",
         Map.of("category", "database", "language", "vi")
     )
 );
@@ -188,23 +188,23 @@ List<Document> documents = List.of(
 vectorStore.add(documents);
 ~~~
 
-Trong quá trình add, VectorStore sử dụng EmbeddingModel đã cấu hình để tạo embedding cho các Document rồi lưu chúng cùng metadata và ID.
+During add, VectorStore uses the configured EmbeddingModel to create embeddings for the Documents and stores them along with metadata and IDs.
 
-Một số lưu ý:
+A few notes:
 
-- Truyền một danh sách có kích thước vừa phải thay vì nạp corpus rất lớn trong một lần.
-- Nội dung rỗng hoặc chỉ có ký tự không hữu ích nên được kiểm tra trước khi thêm.
-- Đảm bảo Document giữ metadata nguồn cần thiết cho citation và quản lý.
-- Không trộn Document được tạo bởi các model embedding không tương thích vào cùng một không gian tìm kiếm.
-- Xử lý exception từ provider hoặc storage layer để biết thao tác nào thất bại.
+- Pass moderately sized lists instead of loading a huge corpus in a single call.
+- Empty content or content containing only useless characters should be checked before adding.
+- Ensure Documents retain the source metadata required for citation and management.
+- Do not mix Documents generated by incompatible embedding models into the same search space.
+- Handle exceptions from the provider or storage layer to identify which operation failed.
 
-### 5.1. Thêm một Document
+### 5.1. Adding a Single Document
 
-Nếu chỉ có một Document, có thể dùng danh sách một phần tử:
+If you only have one Document, you can pass a single-element list:
 
 ~~~java
 Document document = new Document(
-    "SimpleVectorStore phù hợp với tập dữ liệu nhỏ và demo.",
+    "SimpleVectorStore is suitable for small datasets and demos.",
     Map.of(
         "category", "simple-vector-store",
         "language", "vi"
@@ -214,17 +214,17 @@ Document document = new Document(
 vectorStore.add(List.of(document));
 ~~~
 
-API VectorStore nhận danh sách Document để dùng chung cho các implementation. Dù chỉ thêm một tài liệu, vẫn có thể gọi add với List chứa một phần tử.
+The VectorStore API accepts a list of Documents to stay uniform across implementations. Even when adding a single document, you can call add with a List containing one element.
 
-### 5.2. Ghi nhận ID sau khi thêm
+### 5.2. Recording the ID After Adding
 
-Mỗi Document có một ID. Nếu ứng dụng cần xóa một bản ghi sau này, hãy giữ ID của Document hoặc lưu ID đó vào bảng quản lý nguồn.
+Every Document has an ID. If the application needs to delete a record later, keep the Document's ID or store that ID in a source management table.
 
-Ví dụ:
+Example:
 
 ~~~java
 Document document = new Document(
-    "Hướng dẫn tìm kiếm bằng vector similarity.",
+    "Guide to searching with vector similarity.",
     Map.of("category", "search")
 );
 
@@ -232,14 +232,14 @@ String documentId = document.getId();
 
 vectorStore.add(List.of(document));
 
-// Lưu documentId cùng sourceId vào hệ thống quản lý ingestion.
+// Save documentId along with sourceId in the ingestion management system.
 ~~~
 
-Cần kiểm tra API ID của phiên bản đang dùng. Nếu ứng dụng tự gán ID, hãy sử dụng ID ổn định theo source/version/chunk để hỗ trợ retry và đồng bộ. Không giả định rằng mỗi lần gọi add với nội dung giống nhau sẽ tự động ghi đè bản cũ.
+Check the ID API of the version you are using. If the application assigns IDs itself, use stable IDs based on source/version/chunk to support retries and synchronization. Do not assume that calling add again with identical content automatically overwrites the old entry.
 
-### 5.3. Thêm dữ liệu theo lô nhỏ
+### 5.3. Adding Data in Small Batches
 
-Dù SimpleVectorStore dành cho tập dữ liệu nhỏ, nên tổ chức dữ liệu thành các nhóm vừa phải:
+Even though SimpleVectorStore is intended for small datasets, organize data into moderate groups:
 
 ~~~java
 for (List<Document> batch : batches) {
@@ -247,52 +247,52 @@ for (List<Document> batch : batches) {
 }
 ~~~
 
-Cách chia batch giúp kiểm soát bộ nhớ và dễ xử lý lỗi hơn. Tuy nhiên, SimpleVectorStore vẫn giữ dữ liệu trong bộ nhớ tiến trình; chia batch không biến nó thành một kho lưu trữ có khả năng mở rộng vô hạn.
+Batching helps control memory usage and simplifies error handling. However, SimpleVectorStore still keeps data in process memory; batching does not turn it into an infinitely scalable store.
 
-## 6. Tìm kiếm tương đồng bằng similaritySearch
+## 6. Similarity Search with similaritySearch
 
-Sau khi thêm Document, có thể tìm nội dung liên quan bằng similarity search.
+After adding Documents, you can find relevant content using similarity search.
 
-Ví dụ đơn giản:
+Simple example:
 
 ~~~java
 List<Document> results =
-    vectorStore.similaritySearch("Làm thế nào để tạo embedding?");
+    vectorStore.similaritySearch("How do I create embeddings?");
 ~~~
 
-VectorStore tạo query embedding bằng EmbeddingModel, so sánh với các vector đã lưu và trả về các Document phù hợp theo thứ tự xếp hạng của implementation.
+VectorStore creates a query embedding using EmbeddingModel, compares it against stored vectors, and returns matching Documents in the implementation's ranking order.
 
-Kết quả là danh sách Document, trong đó nội dung và metadata giúp ứng dụng hiển thị hoặc đưa vào context của RAG.
+The result is a list of Documents whose content and metadata help the application display results or feed RAG context.
 
-### 6.1. Tìm kiếm với SearchRequest
+### 6.1. Searching with SearchRequest
 
-Để kiểm soát số lượng kết quả và điều kiện tìm kiếm, dùng SearchRequest:
+To control result count and search conditions, use SearchRequest:
 
 ~~~java
 import org.springframework.ai.vectorstore.SearchRequest;
 
 SearchRequest request = SearchRequest.builder()
-    .query("Cách tìm tài liệu bằng ý nghĩa của câu hỏi")
+    .query("How to find documents by question meaning")
     .topK(5)
     .build();
 
 List<Document> results = vectorStore.similaritySearch(request);
 ~~~
 
-Các tùy chọn thường dùng:
+Common options:
 
-| Tùy chọn | Ý nghĩa |
+| Option | Meaning |
 |---|---|
-| query | Câu truy vấn văn bản |
-| topK | Số kết quả tối đa muốn lấy |
-| similarityThreshold | Ngưỡng similarity tối thiểu |
-| filterExpression | Điều kiện lọc theo metadata |
+| query | Query text string |
+| topK | Maximum number of results to retrieve |
+| similarityThreshold | Minimum similarity threshold |
+| filterExpression | Metadata filter condition |
 
-Cấu hình chính xác phụ thuộc API của phiên bản Spring AI và implementation VectorStore.
+Exact configuration depends on the Spring AI version's API and VectorStore implementation.
 
-### 6.2. Hiển thị kết quả
+### 6.2. Displaying Results
 
-Có thể duyệt kết quả và đọc nội dung cùng metadata:
+You can iterate over results and read both content and metadata:
 
 ~~~java
 for (Document result : results) {
@@ -302,66 +302,66 @@ for (Document result : results) {
 }
 ~~~
 
-Trong ứng dụng thực tế, nên chuyển kết quả thành DTO của tầng API thay vì trả trực tiếp toàn bộ object nội bộ. Có thể hiển thị tiêu đề, trích đoạn, source, page hoặc section tùy dữ liệu đã lưu.
+In a real application, map results to an API-layer DTO instead of returning raw internal objects directly. You can display title, snippet, source, page, or section depending on stored data.
 
-Không nên ghi toàn bộ nội dung nhạy cảm vào log khi debug kết quả tìm kiếm.
+Avoid logging full sensitive content when debugging search results.
 
-## 7. Điều chỉnh top-k
+## 7. Tuning top-k
 
-Top-k xác định số lượng kết quả tối đa được trả về. Ví dụ:
+Top-k determines the maximum number of results returned. Example:
 
 ~~~java
 SearchRequest request = SearchRequest.builder()
-    .query("Cấu hình VectorStore trong Spring AI")
+    .query("Configuring VectorStore in Spring AI")
     .topK(3)
     .build();
 
 List<Document> results = vectorStore.similaritySearch(request);
 ~~~
 
-Nếu top-k bằng 3, hệ thống lấy tối đa ba kết quả. Số kết quả thực tế có thể ít hơn nếu không có đủ bản ghi phù hợp hoặc filter/threshold loại bỏ phần còn lại.
+If top-k is 3, the system retrieves at most three results. The actual count may be fewer if there are not enough matching records or if filters/thresholds exclude the rest.
 
-### 7.1. Top-k nhỏ
+### 7.1. Small Top-k
 
-Ưu điểm:
+Advantages:
 
-- Context ngắn hơn.
-- Ít nội dung thừa.
-- Giảm lượng dữ liệu phải xử lý ở bước sau.
-- Phù hợp với câu hỏi hẹp hoặc giao diện chỉ hiển thị một vài kết quả.
+- Shorter context.
+- Less redundant content.
+- Less data to process in downstream steps.
+- Suitable for narrow questions or UIs showing only a few results.
 
-Rủi ro:
+Risks:
 
-- Có thể bỏ sót bằng chứng bổ sung.
-- Câu hỏi nhiều khía cạnh có thể cần nhiều tài liệu.
-- Một kết quả sai ở vị trí đầu có thể ảnh hưởng mạnh đến câu trả lời.
+- May miss supporting evidence.
+- Multi-faceted questions may require multiple documents.
+- An incorrect result at the top position can strongly skew the answer.
 
-### 7.2. Top-k lớn
+### 7.2. Large Top-k
 
-Ưu điểm:
+Advantages:
 
-- Tăng khả năng lấy được nhiều đoạn liên quan.
-- Có thêm ngữ cảnh cho câu hỏi phức tạp.
-- Hữu ích khi kết hợp reranking hoặc lọc ở tầng ứng dụng.
+- Higher chance of capturing multiple relevant passages.
+- More context for complex questions.
+- Useful when paired with reranking or application-level filtering.
 
-Rủi ro:
+Risks:
 
-- Nhiều kết quả có thể không liên quan.
-- Context RAG dài hơn và tốn token.
-- Có thể có các đoạn gần trùng hoặc cùng tài liệu.
-- Tăng thời gian xử lý hậu truy xuất.
+- Many results may be irrelevant.
+- Longer RAG context and higher token cost.
+- May include near-duplicate chunks or chunks from the same document.
+- Increased post-retrieval processing time.
 
-Không nên chọn top-k theo một giá trị cố định cho mọi câu hỏi. Hãy đo Recall@k, Precision@k và chất lượng câu trả lời trên tập query đại diện.
+Do not pick a single fixed top-k for every query. Measure Recall@k, Precision@k, and answer quality on a representative query set.
 
-## 8. Sử dụng similarity threshold
+## 8. Using Similarity Threshold
 
-Top-k giới hạn số lượng kết quả; similarity threshold giới hạn mức độ phù hợp tối thiểu.
+Top-k caps the number of results; similarity threshold sets a minimum relevance floor.
 
-Ví dụ:
+Example:
 
 ~~~java
 SearchRequest request = SearchRequest.builder()
-    .query("Tài liệu về tạo embedding")
+    .query("Documents about creating embeddings")
     .topK(10)
     .similarityThreshold(0.75)
     .build();
@@ -369,53 +369,53 @@ SearchRequest request = SearchRequest.builder()
 List<Document> results = vectorStore.similaritySearch(request);
 ~~~
 
-Ngưỡng 0.75 chỉ là giá trị minh họa. Không có một threshold phù hợp cho mọi embedding model, metric, corpus hoặc VectorStore.
+The threshold 0.75 is purely illustrative. No single threshold fits every embedding model, metric, corpus, or VectorStore.
 
-Nếu threshold quá cao:
+If the threshold is too high:
 
-- Có thể không trả về kết quả dù vẫn có tài liệu hữu ích.
-- Recall giảm.
-- Các câu hỏi diễn đạt khác với tài liệu dễ bị bỏ sót.
+- It may return no results even when useful documents exist.
+- Recall drops.
+- Queries phrased differently from the documents are easily missed.
 
-Nếu threshold quá thấp:
+If the threshold is too low:
 
-- Có thể trả về nhiều kết quả nhiễu.
-- Precision giảm.
-- Context chứa nhiều nội dung không cần thiết.
+- It may return many noisy results.
+- Precision drops.
+- Context becomes filled with irrelevant content.
 
-### 8.1. Phân biệt top-k và threshold
+### 8.1. Distinguishing top-k and Threshold
 
-| Cấu hình | Tác dụng |
+| Configuration | Effect |
 |---|---|
-| topK = 5, không đặt threshold | Lấy tối đa năm kết quả theo thứ hạng |
-| topK = 10, threshold cao | Chỉ lấy kết quả đạt ngưỡng, tối đa mười |
-| topK = 3, threshold thấp | Lấy tối đa ba kết quả, kể cả kết quả có mức tương đồng thấp hơn |
-| topK = 10, threshold phù hợp | Cân bằng số lượng và mức liên quan theo dữ liệu đánh giá |
+| topK = 5, no threshold set | Retrieves up to five results by rank |
+| topK = 10, high threshold | Retrieves only results meeting the threshold, up to ten |
+| topK = 3, low threshold | Retrieves up to three results, including lower-similarity matches |
+| topK = 10, tuned threshold | Balances count and relevance based on evaluation data |
 
-Similarity score hoặc distance có thể được biểu diễn khác nhau tùy backend. Không nên so sánh trực tiếp threshold của hai VectorStore hoặc mang threshold cũ sang model embedding mới mà chưa hiệu chỉnh.
+Similarity scores or distances may be represented differently depending on the backend. Do not compare thresholds directly across two VectorStores or carry an old threshold over to a new embedding model without recalibration.
 
-### 8.2. Hiệu chỉnh threshold
+### 8.2. Calibrating the Threshold
 
-Có thể thực hiện:
+You can follow these steps:
 
-1. Chuẩn bị tập query có tài liệu liên quan đã gán nhãn.
-2. Chạy tìm kiếm với nhiều ngưỡng.
-3. Tính Precision@k và Recall@k.
-4. Kiểm tra các query bị trả về rỗng.
-5. Đọc thủ công các trường hợp false positive và false negative.
-6. Chọn ngưỡng phù hợp với mục tiêu ứng dụng.
+1. Prepare a query set with labeled relevant documents.
+2. Run searches across multiple threshold values.
+3. Compute Precision@k and Recall@k.
+4. Inspect queries that return empty results.
+5. Manually review false positives and false negatives.
+6. Choose a threshold aligned with your application goals.
 
-Với câu hỏi cần tránh bỏ sót bằng chứng, có thể ưu tiên Recall. Với giao diện hiển thị kết quả ngắn hoặc context có ngân sách thấp, có thể ưu tiên Precision cao hơn.
+For questions where missing evidence must be avoided, you can prioritize Recall. For compact UI results or low-budget contexts, you can prioritize higher Precision.
 
-## 9. Lọc kết quả theo metadata
+## 9. Filtering Results by Metadata
 
-Metadata filter giúp giới hạn tìm kiếm trong một tập con của Document. Điều này hữu ích khi ứng dụng có nhiều loại tài liệu, ngôn ngữ, phiên bản hoặc nhóm dữ liệu.
+Metadata filters restrict search to a subset of Documents. This is useful when an application has multiple document types, languages, versions, or data groups.
 
-Ví dụ, chỉ tìm trong tài liệu tiếng Việt thuộc nhóm embedding:
+For example, searching only Vietnamese documents in the embedding category:
 
 ~~~java
 SearchRequest request = SearchRequest.builder()
-    .query("Cách tạo vector từ văn bản")
+    .query("How to create vectors from text")
     .topK(5)
     .filterExpression("category == 'embedding' && language == 'vi'")
     .build();
@@ -423,37 +423,37 @@ SearchRequest request = SearchRequest.builder()
 List<Document> results = vectorStore.similaritySearch(request);
 ~~~
 
-Filter expression thường hỗ trợ các phép so sánh và kết hợp điều kiện, nhưng cú pháp và khả năng hỗ trợ toán tử phụ thuộc Spring AI cùng VectorStore implementation.
+Filter expressions typically support comparisons and compound conditions, though syntax and operator support depend on Spring AI and the VectorStore implementation.
 
-### 9.1. Các kiểu filter thường gặp
+### 9.1. Common Filter Patterns
 
-| Nhu cầu | Ví dụ biểu thức |
+| Need | Example Expression |
 |---|---|
-| Bằng một giá trị | category == 'embedding' |
-| Kết hợp điều kiện | category == 'guide' && language == 'vi' |
-| Khác giá trị | status != 'archived' |
-| So sánh số | year >= 2024 |
-| Kết hợp nhiều nhóm | language == 'vi' || language == 'en' |
+| Equal to a value | category == 'embedding' |
+| Combine conditions | category == 'guide' && language == 'vi' |
+| Not equal to value | status != 'archived' |
+| Numeric comparison | year >= 2024 |
+| Combine multiple groups | language == 'vi' || language == 'en' |
 
-Hãy đối chiếu cú pháp filter với phiên bản Spring AI đang dùng. Kiểu dữ liệu trong metadata cần tương thích với toán tử: số nên được lưu dưới dạng số, ngày nên được chuẩn hóa theo một định dạng thống nhất và giá trị chuỗi cần thống nhất cách viết.
+Check the filter syntax against the Spring AI version you are using. Data types in metadata must match the operators: numbers should be stored as numeric types, dates normalized to a consistent format, and string values spelled consistently.
 
-### 9.2. Filter theo phiên bản
+### 9.2. Filtering by Version
 
-Trong kho tài liệu kỹ thuật, cùng một chủ đề có thể có nhiều phiên bản:
+In a technical documentation repository, the same topic may span multiple versions:
 
 ~~~java
 SearchRequest request = SearchRequest.builder()
-    .query("Cấu hình SimpleVectorStore")
+    .query("Configuring SimpleVectorStore")
     .topK(5)
     .filterExpression("version == '1.x' && status == 'active'")
     .build();
 ~~~
 
-Filter giúp giới hạn kết quả theo phiên bản và trạng thái. Nếu tài liệu có thời gian hiệu lực, nên lưu các trường ngày bắt đầu/kết thúc và xác định điều kiện phù hợp với thời điểm truy vấn.
+Filters constrain results by version and status. If documents have validity windows, store start/end date fields and define conditions matching the query timestamp.
 
-### 9.3. Filter theo tenant và quyền truy cập
+### 9.3. Filtering by Tenant and Access Permissions
 
-Ví dụ về phạm vi tenant:
+Example of tenant scoping:
 
 ~~~java
 SearchRequest request = SearchRequest.builder()
@@ -463,33 +463,33 @@ SearchRequest request = SearchRequest.builder()
     .build();
 ~~~
 
-Giá trị tenant phải được lấy từ security context hoặc danh tính đã xác thực. Không dùng tenantId do client tự gửi mà không kiểm tra.
+The tenant value must come from the security context or an authenticated identity. Never trust a client-supplied tenantId without verification.
 
-Metadata filter là một phần của retrieval. Nó không thay thế authorization. Ứng dụng cần bảo đảm người dùng chỉ có thể truy cập tài liệu trong phạm vi được phép, kể cả khi gọi API search trực tiếp.
+Metadata filtering is part of retrieval. It does not replace authorization. The application must ensure users can only access documents within their permitted scope, even when calling the search API directly.
 
-### 9.4. Filter trước hay sau similarity?
+### 9.4. Filtering Before or After Similarity?
 
-Về mặt chức năng, ứng dụng muốn nhận những kết quả vừa phù hợp ngữ nghĩa vừa thỏa điều kiện metadata. Cách implementation thực hiện filter trước, trong hoặc sau bước tìm kiếm có thể khác nhau.
+Functionally, the application wants results that are both semantically relevant and satisfy metadata conditions. How an implementation applies filtering before, during, or after the search step can vary.
 
-Với tập dữ liệu nhỏ, khác biệt hiệu năng có thể không đáng kể. Tuy nhiên, vẫn cần kiểm tra:
+For small datasets, performance differences may be negligible. Still, verify:
 
-- Filter có được hỗ trợ đầy đủ không?
-- Trường metadata có đúng kiểu dữ liệu không?
-- Kết quả sau filter có đủ top-k không?
-- Filter có giữ đúng ranh giới tenant và version không?
-- Cú pháp expression có được validate trước khi chạy không?
+- Is the filter fully supported?
+- Do metadata fields have the right data types?
+- Are there enough results to satisfy top-k after filtering?
+- Does the filter preserve tenant and version boundaries?
+- Is expression syntax validated before execution?
 
-Không nên nối trực tiếp chuỗi filter do người dùng gửi vào SearchRequest. Hãy xây dựng expression từ các trường cho phép và giá trị đã được kiểm tra.
+Do not concatenate raw user-submitted filter strings into SearchRequest. Construct expressions from allowlisted fields and validated values.
 
-## 10. Xóa Document khỏi SimpleVectorStore
+## 10. Deleting Documents from SimpleVectorStore
 
-Khi tài liệu bị xóa, hết hiệu lực hoặc cần thay thế, ứng dụng có thể xóa theo ID:
+When a document is removed, expired, or needs replacement, the application can delete by ID:
 
 ~~~java
 vectorStore.delete(List.of(documentId));
 ~~~
 
-Phương thức delete nhận danh sách ID. Có thể xóa một hoặc nhiều Document:
+The delete method takes a list of IDs. You can delete one or multiple Documents:
 
 ~~~java
 List<String> idsToDelete = List.of(
@@ -500,61 +500,61 @@ List<String> idsToDelete = List.of(
 vectorStore.delete(idsToDelete);
 ~~~
 
-ID phải là ID của Document đã được lưu. Vì vậy, khi ingest cần lưu quan hệ giữa source ID, chunk ID và Document ID.
+The IDs must be the IDs of stored Documents. Therefore, during ingestion, persist the mapping between source ID, chunk ID, and Document ID.
 
-### 10.1. Xóa theo nguồn tài liệu
+### 10.1. Deleting by Document Source
 
-Một tài liệu gốc có thể được chia thành nhiều chunk. Khi xóa nguồn, cần tìm tất cả ID chunk thuộc tài liệu đó rồi gửi danh sách ID cần xóa.
+An original document may be split into multiple chunks. When deleting a source, look up all chunk IDs belonging to that document and pass the list of IDs to delete.
 
-Ví dụ luồng xử lý:
+Example workflow:
 
 ~~~text
 sourceId
    |
    v
-Tra cứu danh sách chunk ID
+Look up chunk ID list
    |
    v
-Kiểm tra phạm vi và phiên bản
+Verify scope and version
    |
    v
 vectorStore.delete(chunkIds)
    |
    v
-Cập nhật trạng thái nguồn
+Update source status
 ~~~
 
-VectorStore không nhất thiết biết quan hệ giữa một file nguồn và các chunk của file đó. Ứng dụng cần giữ metadata hoặc bảng mapping để xóa đúng toàn bộ dữ liệu liên quan.
+VectorStore does not necessarily know the relationship between a source file and its chunks. The application must maintain metadata or a mapping table to delete all related records accurately.
 
-### 10.2. Xóa rồi thêm lại khi tài liệu thay đổi
+### 10.2. Delete and Re-add When a Document Changes
 
-Nếu nội dung tài liệu thay đổi, không nên chỉ thêm các chunk mới rồi để các chunk cũ tồn tại. Retrieval có thể trả cả nội dung cũ và mới.
+If document content changes, do not just add new chunks and leave old chunks behind. Retrieval could return both old and new content.
 
-Một quy trình thay thế:
+An alternative workflow:
 
-1. Đọc phiên bản nguồn mới.
-2. Tạo chunk và ID cho phiên bản mới.
-3. Ghi dữ liệu mới vào vùng hoặc collection mới nếu cần chuyển đổi an toàn.
-4. Xác minh dữ liệu mới có thể truy xuất.
-5. Xóa các chunk thuộc phiên bản cũ.
-6. Cập nhật trạng thái tài liệu.
+1. Read the new source version.
+2. Create chunks and IDs for the new version.
+3. Write new data to a new staging area or collection if safe cutover is required.
+4. Verify the new data is retrievable.
+5. Delete chunks belonging to the old version.
+6. Update document status.
 
-Với SimpleVectorStore dùng trong demo, có thể thực hiện xóa ID cũ rồi thêm lại. Với ứng dụng cần tính nhất quán cao, nên thiết kế versioning và quy trình chuyển đổi có thể rollback.
+With SimpleVectorStore used in demos, you can delete the old IDs and re-add. For applications requiring high consistency, design versioning and cutover workflows that support rollback.
 
-### 10.3. Xóa không đồng nghĩa với xóa nguồn gốc
+### 10.3. Deleting Does Not Mean Deleting the Original Source
 
-Xóa vector khỏi SimpleVectorStore không tự động xóa file gốc hoặc bản ghi trong hệ thống quản lý tài liệu. Cần xác định rõ thao tác xóa đang áp dụng cho:
+Deleting vectors from SimpleVectorStore does not automatically delete the original file or records in a document management system. Clearly distinguish whether deletion applies to:
 
-- Document/vector trong VectorStore.
-- Bản ghi metadata quản lý ingestion.
-- File nguồn trong object storage hoặc filesystem.
-- Cache hoặc bản sao ở hệ thống khác.
+- Documents/vectors in VectorStore.
+- Ingestion management metadata records.
+- Source files in object storage or the filesystem.
+- Caches or replicas in other systems.
 
-Các thao tác này có thể có vòng đời và quyền hạn khác nhau.
+These operations may have different lifecycles and permissions.
 
-## 11. Ví dụ hoàn chỉnh: thêm, tìm, lọc và xóa
+## 11. Complete Example: Add, Search, Filter, and Delete
 
-Ví dụ dưới đây minh họa service sử dụng VectorStore abstraction. Document được tạo với metadata để có thể lọc và ID được giữ lại để xóa.
+The example below illustrates a service using the VectorStore abstraction. Documents are created with metadata for filtering, and IDs are retained for deletion.
 
 ~~~java
 import java.util.List;
@@ -576,8 +576,8 @@ public class SimpleKnowledgeService {
 
     public String addGuide() {
         Document document = new Document(
-            "SimpleVectorStore hỗ trợ thêm Document và tìm kiếm "
-                + "theo mức tương đồng vector.",
+            "SimpleVectorStore supports adding Documents and searching "
+                + "by vector similarity.",
             Map.of(
                 "category", "simple-vector-store",
                 "language", "vi",
@@ -610,181 +610,180 @@ public class SimpleKnowledgeService {
 }
 ~~~
 
-Trình tự sử dụng:
+Usage sequence:
 
-1. Gọi addGuide để tạo Document và thêm vào VectorStore.
-2. Giữ lại ID được trả về.
-3. Gọi search với câu hỏi và filter metadata.
-4. Đọc nội dung và metadata của các kết quả.
-5. Gọi delete với ID đã lưu khi cần loại bỏ Document.
+1. Call addGuide to create a Document and add it to VectorStore.
+2. Keep the returned ID.
+3. Call search with a question and metadata filter.
+4. Read the content and metadata of the returned results.
+5. Call delete with the saved ID when the Document needs to be removed.
 
-Threshold trong ví dụ là giá trị minh họa. Cần điều chỉnh theo model, dữ liệu và kết quả benchmark.
+The threshold in the example is illustrative. Adjust it based on the model, data, and benchmark results.
 
-Trong hệ thống có nhiều Document, nên tách service quản lý nguồn và service tìm kiếm. Không nên chỉ lưu ID trong bộ nhớ của controller vì ID cần tồn tại đủ lâu để xóa hoặc cập nhật sau khi ứng dụng khởi động lại.
+In systems with many Documents, separate the source management service from the search service. Do not store IDs only in controller memory, since IDs need to persist long enough for deletion or updates after application restarts.
 
-## 12. Kiểm tra kết quả sau mỗi thao tác
+## 12. Verifying Results After Each Operation
 
-Một demo tốt nên kiểm tra hành vi thay vì chỉ xác nhận phương thức không ném exception.
+A good demo should verify behavior rather than just confirming that methods do not throw exceptions.
 
-### 12.1. Sau khi thêm
+### 12.1. After Adding
 
-- Số Document dự kiến đã được thêm.
-- Metadata có đúng giá trị.
-- ID đã được lưu vào nơi quản lý.
-- Embedding model tạo vector thành công.
-- Không có lỗi hoặc batch bị bỏ sót.
+- The expected number of Documents was added.
+- Metadata has the expected values.
+- IDs were saved in the management store.
+- The Embedding model generated vectors successfully.
+- No errors or skipped batches occurred.
 
-### 12.2. Sau khi tìm kiếm
+### 12.2. After Searching
 
-- Query đúng ngôn ngữ và nội dung thử nghiệm.
-- Kết quả đầu có liên quan.
-- Top-k không vượt giới hạn.
-- Threshold loại các kết quả quá thấp theo cấu hình.
-- Filter chỉ trả về Document đúng điều kiện.
-- Metadata nguồn đủ để hiển thị hoặc trích dẫn.
+- The query matches the test language and content.
+- Top results are relevant.
+- Top-k does not exceed the limit.
+- Threshold excludes results below the configured floor.
+- Filter returns only Documents matching the criteria.
+- Source metadata is sufficient for display or citation.
 
-### 12.3. Sau khi xóa
+### 12.3. After Deleting
 
-- ID được yêu cầu xóa đã được gửi đến VectorStore.
-- Tìm lại bằng truy vấn liên quan không còn trả về bản ghi đã xóa.
-- Các Document khác vẫn có thể tìm thấy.
-- Mapping nguồn và trạng thái ingestion được cập nhật nhất quán.
+- The IDs requested for deletion were sent to VectorStore.
+- Re-running a related query no longer returns the deleted record.
+- Other Documents remain searchable.
+- Source mappings and ingestion state are updated consistently.
 
-Không nên kiểm tra xóa chỉ bằng cách tìm lại cùng câu truy vấn rồi kết luận ngay. Kết quả có thể vẫn chứa một Document khác có nội dung tương tự. Nếu cần xác minh chính xác, hãy kiểm tra theo ID hoặc trạng thái trong lớp quản lý dữ liệu phù hợp.
+Do not verify deletion solely by running the same query and jumping to conclusions. Results might still contain another Document with similar content. To verify accurately, check by ID or state in the appropriate data management layer.
 
-## 13. Vòng đời và giới hạn của SimpleVectorStore
+## 13. Lifecycle and Limitations of SimpleVectorStore
 
-SimpleVectorStore lưu dữ liệu trong bộ nhớ của tiến trình. Điều này làm cho việc bắt đầu sử dụng đơn giản, nhưng có những giới hạn rõ ràng:
+SimpleVectorStore stores data in process memory. This makes getting started easy, but comes with clear limitations:
 
-- Dữ liệu trong bộ nhớ không tự chia sẻ giữa nhiều instance ứng dụng.
-- Khởi động lại tiến trình có thể làm mất dữ liệu nếu không có cơ chế snapshot/persistence được cấu hình và quản lý.
-- Heap bị giới hạn bởi tài nguyên của JVM.
-- Khi số vector tăng, thời gian tìm kiếm và bộ nhớ có thể không còn phù hợp.
-- Không cung cấp đầy đủ các đặc tính vận hành của database chuyên dụng như backup, replication, transaction và quản trị chỉ mục.
-- Khó phối hợp cập nhật đồng thời từ nhiều tiến trình độc lập.
+- In-memory data is not automatically shared across multiple application instances.
+- Process restarts can wipe data unless a snapshot/persistence mechanism is configured and managed.
+- Heap size is bounded by JVM resources.
+- As vector count grows, search time and memory usage may become unsuitable.
+- It lacks operational features of a dedicated database such as backups, replication, transactions, and index administration.
+- Coordinating concurrent updates across independent processes is difficult.
 
-Một số phiên bản hoặc cách cấu hình có thể cung cấp cơ chế lưu/khôi phục snapshot ra file. Nếu sử dụng, cần kiểm tra API và giới hạn của phiên bản đang chạy. Snapshot file không tự tạo ra khả năng truy cập đa instance, transaction phân tán, backup nhất quán hoặc cơ chế HA.
+Some versions or configurations may provide mechanisms to save/restore snapshots to a file. If used, verify the API and limitations of your running version. A snapshot file does not automatically provide multi-instance access, distributed transactions, consistent backups, or HA.
 
-### 13.1. Khi nào nên dùng SimpleVectorStore?
+### 13.1. When Should You Use SimpleVectorStore?
 
-Phù hợp khi:
+Suitable when:
 
-- Tập dữ liệu nhỏ và có giới hạn rõ ràng.
-- Dữ liệu chỉ cần tồn tại trong vòng đời một tiến trình thử nghiệm.
-- Cần kiểm thử thao tác add/search/filter/delete.
-- Muốn minh họa pipeline Spring AI trước khi tích hợp database.
-- Không yêu cầu nhiều instance cùng chia sẻ một kho vector.
+- The dataset is small and clearly bounded.
+- Data only needs to live for the lifetime of a single experimental process.
+- You need to test add/search/filter/delete operations.
+- You want to demonstrate a Spring AI pipeline before integrating a database.
+- Multiple instances do not need to share one vector store.
 
-### 13.2. Khi nào nên chuyển sang VectorStore khác?
+### 13.2. When Should You Switch to Another VectorStore?
 
-Cân nhắc chuyển khi:
+Consider migrating when:
 
-- Corpus tăng nhanh hoặc vượt ngân sách heap.
-- Ứng dụng cần lưu dữ liệu bền vững.
-- Nhiều instance cần truy cập cùng một index.
-- Cần backup, replication, monitoring và quản trị dữ liệu.
-- Cần metadata filter hoặc ANN index tối ưu ở quy mô lớn.
-- Cần cập nhật và xóa dữ liệu với yêu cầu nhất quán cao.
+- The corpus grows rapidly or exceeds the heap budget.
+- The application requires durable storage.
+- Multiple instances need to access the same index.
+- Backups, replication, monitoring, and data governance are needed.
+- Metadata filtering or ANN indexing must perform optimally at scale.
+- Data updates and deletions have strict consistency requirements.
 
-Spring AI cung cấp abstraction VectorStore để ứng dụng có thể thay implementation. Tuy nhiên, việc đổi backend vẫn cần kiểm tra dimension, metric, filter expression, semantics delete/upsert, cấu hình index và chất lượng retrieval. Không nên giả định mọi VectorStore có hành vi giống nhau hoàn toàn.
+Spring AI provides the VectorStore abstraction so applications can swap implementations. However, changing backends still requires checking dimensions, metrics, filter expressions, delete/upsert semantics, index configuration, and retrieval quality. Do not assume all VectorStores behave identically.
 
-## 14. Những lỗi thường gặp
+## 14. Common Pitfalls
 
-### 14.1. Chưa cấu hình EmbeddingModel
+### 14.1. EmbeddingModel Not Configured
 
-SimpleVectorStore cần EmbeddingModel để tạo vector. Nếu provider chưa được cấu hình hoặc bean không được tạo, thao tác add/search có thể thất bại.
+SimpleVectorStore needs an EmbeddingModel to generate vectors. If the provider is not configured or the bean is not created, add/search operations may fail.
 
-Hãy kiểm tra provider starter, API key, endpoint và cấu hình model của phiên bản Spring AI đang sử dụng.
+Verify the provider starter, API key, endpoint, and model configuration for the Spring AI version in use.
 
-### 14.2. Vector dimension không tương thích
+### 14.2. Incompatible Vector Dimensions
 
-Nếu Document embedding và query embedding được tạo bởi các model hoặc cấu hình khác nhau, kết quả so sánh không đáng tin cậy. Với vector store có schema cố định, dimension không khớp còn có thể gây lỗi ghi hoặc tìm kiếm.
+If Document embeddings and query embeddings are generated by different models or configurations, comparison results are unreliable. In vector stores with a fixed schema, dimension mismatches can also cause write or query errors.
 
-Giữ cùng model ID/version và cấu hình embedding cho cả quá trình tạo chỉ mục lẫn query.
+Keep the same model ID/version and embedding configuration for both indexing and querying.
 
-### 14.3. Filter expression sai cú pháp
+### 14.3. Invalid Filter Expression Syntax
 
-Filter có thể không chạy nếu:
+Filters may fail to match if:
 
-- Tên metadata không tồn tại.
-- Chuỗi không được đặt trong dấu nháy phù hợp.
-- Giá trị số bị lưu thành chuỗi.
-- Dùng toán tử không được implementation hỗ trợ.
-- Tên field khác nhau giữa các Document.
+- The metadata key does not exist.
+- Strings are not wrapped in the appropriate quotes.
+- Numeric values are stored as strings.
+- An operator unsupported by the implementation is used.
+- Field names differ across Documents.
 
-Hãy thử filter đơn giản trước, sau đó thêm từng điều kiện và kiểm tra kết quả.
+Start with a simple filter, then add conditions incrementally and verify results.
 
-### 14.4. Threshold quá cao
+### 14.4. Threshold Too High
 
-Nếu không có kết quả, chưa chắc VectorStore không chứa tài liệu liên quan. Threshold có thể quá nghiêm ngặt hoặc cách diễn đạt truy vấn khác với dữ liệu.
+If no results are returned, it does not necessarily mean VectorStore lacks relevant documents. The threshold may be too strict or the query phrasing may differ from the data.
 
-Hãy xem score/ranking theo khả năng API cung cấp, thử ngưỡng thấp hơn trong môi trường đánh giá và kiểm tra lại tập query.
+Inspect scores/rankings as supported by the API, test lower thresholds in an evaluation environment, and review the query set.
 
-### 14.5. Xóa sai ID
+### 14.5. Deleting the Wrong ID
 
-Nếu ứng dụng không lưu Document ID sau khi add, có thể không biết cần xóa bản ghi nào. Hãy duy trì mapping source ID, version, chunk index và vector ID.
+If the application does not store Document IDs after adding, it may not know which records to delete. Maintain a mapping of source ID, version, chunk index, and vector ID.
 
-### 14.6. Dữ liệu bị mất sau khi khởi động lại
+### 14.6. Data Lost After Restart
 
-Đây là giới hạn cần dự kiến khi dùng store trong bộ nhớ. Nếu dữ liệu phải tồn tại lâu dài, cần chọn cơ chế persistence được hỗ trợ hoặc chuyển sang database vector phù hợp.
+This is an expected limitation of an in-memory store. If data must persist long-term, choose a supported persistence mechanism or migrate to a suitable vector database.
 
-### 14.7. Dùng SimpleVectorStore cho corpus quá lớn
+### 14.7. Using SimpleVectorStore for Too Large a Corpus
 
-Khi số vector tăng, chi phí bộ nhớ và tìm kiếm có thể vượt nhu cầu ban đầu. Hãy đo số Document, heap, latency và throughput thay vì chỉ dựa vào việc demo chạy thành công với vài chục bản ghi.
+As vector count grows, memory and search costs can exceed initial expectations. Measure Document count, heap usage, latency, and throughput rather than relying on a demo succeeding with a few dozen records.
 
-## 15. Bài thực hành
+## 15. Hands-On Exercise
 
-Có thể tự kiểm tra bằng một tập tài liệu nhỏ gồm năm Document:
+You can test yourself with a small dataset of five Documents:
 
-| ID logic | Nội dung | Metadata |
+| Logical ID | Content | Metadata |
 |---|---|---|
-| A | Giới thiệu EmbeddingModel | category=embedding, language=vi |
-| B | Cách tạo vector từ văn bản | category=embedding, language=vi |
-| C | Giới thiệu VectorStore | category=vector-store, language=vi |
-| D | Hướng dẫn PGvector | category=database, language=vi |
+| A | Introduction to EmbeddingModel | category=embedding, language=vi |
+| B | How to generate vectors from text | category=embedding, language=vi |
+| C | Introduction to VectorStore | category=vector-store, language=vi |
+| D | PGvector guide | category=database, language=vi |
 | E | Embedding model overview | category=embedding, language=en |
 
-Thực hiện các thao tác:
+Perform the following operations:
 
-1. Thêm cả năm Document vào SimpleVectorStore.
-2. Tìm kiếm với câu hỏi “Làm thế nào để tạo embedding?” và top-k bằng 3.
-3. Thêm filter chỉ lấy category=embedding.
-4. Thêm điều kiện language=vi.
-5. Thử một threshold cao hơn và quan sát số kết quả.
-6. Lưu ID của Document B rồi xóa Document đó.
-7. Chạy lại truy vấn và xác minh Document B không còn trong store.
-8. Kiểm tra các Document A, C, D và E vẫn có thể được tìm thấy khi điều kiện phù hợp.
+1. Add all five Documents to SimpleVectorStore.
+2. Search with the question "How to create embeddings?" and top-k set to 3.
+3. Add a filter selecting only category=embedding.
+4. Add the condition language=vi.
+5. Try a higher threshold and observe the result count.
+6. Save the ID of Document B and delete that Document.
+7. Re-run the query and verify Document B is no longer in the store.
+8. Verify Documents A, C, D, and E can still be found when conditions match.
 
-Khi làm bài thực hành, nên ghi lại query, top-k, threshold, filter và danh sách ID trả về. Điều này giúp so sánh các lần thay đổi cấu hình và hiểu vì sao kết quả khác nhau.
+During the exercise, record the query, top-k, threshold, filter, and list of returned IDs. This helps compare configuration changes and understand why results differ.
 
-## 16. Checklist sử dụng SimpleVectorStore
+## 16. Checklist for Using SimpleVectorStore
 
-- [ ] Đã cấu hình EmbeddingModel và provider cần thiết.
-- [ ] SimpleVectorStore được tạo với EmbeddingModel tương thích.
-- [ ] Document có nội dung hợp lệ và metadata nhất quán.
-- [ ] ID của Document được lưu nếu cần cập nhật hoặc xóa.
-- [ ] Đã thêm Document bằng VectorStore.add().
-- [ ] Đã thử similarity search với câu truy vấn đại diện.
-- [ ] Đã chọn top-k theo mục tiêu retrieval.
-- [ ] Đã hiệu chỉnh similarity threshold bằng tập query.
-- [ ] Metadata filter dùng đúng tên field và kiểu dữ liệu.
-- [ ] Filter tenant/ACL lấy từ ngữ cảnh xác thực đáng tin cậy.
-- [ ] Đã xóa Document bằng đúng ID.
-- [ ] Đã xác minh kết quả sau khi xóa.
-- [ ] Đã tính đến việc dữ liệu trong bộ nhớ có thể mất khi tiến trình dừng.
-- [ ] Đã xác định giới hạn số vector và heap.
-- [ ] Đã có tiêu chí chuyển sang VectorStore bền vững khi dữ liệu tăng.
+- [ ] Configured EmbeddingModel and required provider.
+- [ ] Created SimpleVectorStore with a compatible EmbeddingModel.
+- [ ] Documents have valid content and consistent metadata.
+- [ ] Document IDs are saved if updates or deletions are needed.
+- [ ] Added Documents via VectorStore.add().
+- [ ] Tested similarity search with representative queries.
+- [ ] Selected top-k aligned with retrieval goals.
+- [ ] Calibrated similarity threshold using a query set.
+- [ ] Metadata filters use exact field names and data types.
+- [ ] Tenant/ACL filters originate from a trusted authentication context.
+- [ ] Deleted Documents using exact IDs.
+- [ ] Verified results after deletion.
+- [ ] Accounted for in-memory data loss when the process stops.
+- [ ] Defined limits for vector count and heap usage.
+- [ ] Established criteria to migrate to a persistent VectorStore as data grows.
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-- SimpleVectorStore là triển khai VectorStore gọn nhẹ, lưu Document và vector trong bộ nhớ, phù hợp với demo, thử nghiệm và tập dữ liệu nhỏ.
-- EmbeddingModel tạo vector cho Document và truy vấn; hai phía phải dùng cùng không gian embedding tương thích.
-- Dùng VectorStore.add() để thêm một danh sách Document; lưu ID để quản lý vòng đời bản ghi.
-- Dùng similaritySearch() và SearchRequest để tìm kiếm, giới hạn top-k và đặt similarity threshold.
-- Top-k quyết định số kết quả tối đa; threshold loại các kết quả không đạt mức phù hợp đã chọn.
-- Metadata filter giới hạn kết quả theo category, language, version hoặc tenant; cú pháp và khả năng hỗ trợ phụ thuộc phiên bản/implementation.
-- Dùng VectorStore.delete() với danh sách ID để xóa Document; ứng dụng cần quản lý quan hệ giữa nguồn và các chunk.
-- Không dùng metadata filter như sự thay thế cho authorization.
-- Dữ liệu trong SimpleVectorStore gắn với vòng đời tiến trình; snapshot nếu có cần được quản lý riêng và không thay thế database production.
-- Khi cần lưu trữ bền vững, chia sẻ nhiều instance, backup hoặc mở rộng corpus, hãy đánh giá một VectorStore dựa trên database như PGvector.
-
+- SimpleVectorStore is a lightweight VectorStore implementation storing Documents and vectors in memory, suitable for demos, testing, and small datasets.
+- EmbeddingModel creates vectors for Documents and queries; both sides must use the same compatible embedding space.
+- Use VectorStore.add() to add a list of Documents; store IDs to manage record lifecycles.
+- Use similaritySearch() and SearchRequest to search, limit top-k, and set a similarity threshold.
+- Top-k controls the maximum number of results; threshold filters out results below the chosen relevance floor.
+- Metadata filters restrict results by category, language, version, or tenant; syntax and operator support depend on version/implementation.
+- Use VectorStore.delete() with a list of IDs to remove Documents; the application must manage relationships between sources and chunks.
+- Never use metadata filters as a substitute for authorization.
+- Data in SimpleVectorStore is tied to the process lifecycle; any snapshots must be managed separately and do not replace a production database.
+- When durable storage, multi-instance sharing, backups, or corpus scaling are needed, evaluate a database-backed VectorStore such as PGvector.

@@ -1,44 +1,44 @@
-# Dọn token và credential sau test
+# Cleaning Up Tokens and Credentials After Tests
 
-Trong module `SPRING_MODULITH_VERIFICATION_TESTING`, một bài kiểm thử có thể tạo tài khoản tạm, OAuth client, access token, refresh token hoặc session để kiểm chứng chức năng của module `identity`, `orders` và các tích hợp. Nếu kết thúc test mà những credential này còn dùng được, bài kiểm thử sau có thể bị nhiễm trạng thái; nghiêm trọng hơn, token còn hiệu lực ở IdP, Redis hoặc cơ sở dữ liệu có thể bị tái sử dụng ngoài ý muốn.
+In the `SPRING_MODULITH_VERIFICATION_TESTING` module, a test may create a temporary account, OAuth client, access token, refresh token, or session to verify functionality in `identity`, `orders`, and related integrations. If those credentials remain usable after the test ends, subsequent tests can suffer state pollution; worse, active tokens in an IdP, Redis, or database can be unintentionally reused.
 
-Bài này hướng dẫn thiết kế vòng đời **tạo → sử dụng → thu hồi → xác minh → xóa dấu vết** với JUnit 5 và Spring Modulith. Trọng tâm là bảo đảm dữ liệu xác thực do test tạo ra được xử lý cả khi assertion thất bại, sự kiện chạy bất đồng bộ hoặc tiến trình CI bị gián đoạn.
+This lesson shows how to design a **create → use → revoke → verify → erase traces** lifecycle with JUnit 5 and Spring Modulith. The focus is ensuring test-created authentication data is handled properly even when assertions fail, events run asynchronously, or CI processes are interrupted.
 
-## 1. Định nghĩa “dọn sạch” bằng hậu điều kiện có thể kiểm chứng
+## 1. Define "clean" using verifiable postconditions
 
-Dọn sạch token không đơn thuần là gọi `SecurityContextHolder.clearContext()` hay xóa biến Java. Cần trả lời ba câu hỏi riêng:
+Cleaning up tokens does not simply mean calling `SecurityContextHolder.clearContext()` or clearing Java variables. Three distinct questions must be answered:
 
-1. **Credential còn dùng được không?** Refresh token, opaque token hoặc client secret phải bị thu hồi hoặc vô hiệu hóa theo cơ chế thực tế của sản phẩm.
-2. **Trạng thái được lưu còn tồn tại không?** Các bản ghi test trong DB, key Redis, session và tài nguyên sandbox IdP phải được xóa hoặc hết hạn theo chính sách đã xác định.
-3. **Thông tin nhạy cảm có bị lộ không?** Không còn raw token/client secret trong log, báo cáo test, snapshot, artifact CI hoặc file tạm.
+1. **Are credentials still usable?** Refresh tokens, opaque tokens, or client secrets must be revoked or disabled through the product's actual mechanism.
+2. **Does stored state still exist?** Test records in the DB, Redis keys, sessions, and sandbox IdP resources must be deleted or expired per defined policy.
+3. **Was sensitive information exposed?** No raw tokens or client secrets remain in logs, test reports, snapshots, CI artifacts, or temporary files.
 
-Ví dụ: test tạo OAuth client `it-client-a1` và refresh token `rt-a1`. Hậu điều kiện đạt khi không thể đổi `rt-a1` lấy access token mới, client đã bị vô hiệu hóa, tài nguyên của lượt chạy `a1` không còn hoạt động và hệ thống không ghi raw secret vào log. Xóa một row trong bảng token nhưng không thu hồi token phía identity provider (IdP) **chưa đủ**, vì hai bên có thể quản lý trạng thái độc lập.
+For example, a test creates OAuth client `it-client-a1` and refresh token `rt-a1`. The postcondition is met when `rt-a1` can no longer be exchanged for a new access token, the client is disabled, resources from run `a1` are inactive, and the system logged no raw secrets. Deleting a row in a token table without revoking the token on the identity provider (IdP) **is insufficient**, because the two sides may manage state independently.
 
-Cần phân biệt:
+Distinguish three operations:
 
-- **Revoke (thu hồi):** thay đổi trạng thái để token hoặc client không thể tiếp tục được dùng; có thể giữ dấu vết kiểm toán.
-- **Purge (xóa fixture):** dọn dữ liệu thử nghiệm sau khi đã xác minh việc thu hồi; thường chỉ làm trong môi trường test cô lập.
-- **Expire (hết hạn):** cơ chế an toàn dự phòng theo TTL, đặc biệt quan trọng nếu worker CI bị kill trước khi teardown chạy.
+- **Revoke:** alter state so the token or client can no longer be used; may retain an audit trail.
+- **Purge:** remove test fixture data after verifying revocation; generally done only in isolated test environments.
+- **Expire:** a TTL-based safety net, especially important if a CI worker is killed before teardown runs.
 
-## 2. Chọn cách dọn phù hợp với loại credential
+## 2. Choose cleanup matching the credential type
 
-Không phải mọi “token” trong JUnit đều tương ứng với một credential đang hoạt động trên server.
+Not every "token" in JUnit corresponds to an active credential on a server.
 
-| Đối tượng được tạo trong test | Nơi giữ trạng thái | Cần dọn thế nào? |
+| Object created in test | Where state lives | How to clean up |
 | --- | --- | --- |
-| `@WithMockUser`, `with(user(...))` hoặc `with(jwt())` trong Spring Security Test | Ngữ cảnh xác thực mô phỏng của test | Xóa security context nếu tự quản lý; **không có token thật để revoke** |
-| Opaque access token, refresh token có lưu trữ | DB, Redis hoặc token store | Revoke qua application service; xóa key/row test đúng chủ sở hữu khi được phép |
-| Access token dạng JWT tự chứa | Token đã ký, thường được xác minh không cần tra DB | Không thể “xóa” JWT đã phát; giới hạn TTL, kiểm tra denylist/token version nếu hệ thống hỗ trợ |
-| OAuth client credential hoặc API key | IdP, secret store, bảng credential | Disable/revoke key, xóa client tạm ở sandbox và kiểm tra key không còn hiệu lực |
-| Session cookie | Server session hoặc Spring Session store | Invalidate session và xóa session do test tạo; không xóa session của người khác |
-| File chứa key, certificate hoặc token | Thư mục tạm, CI artifact, volume | Sử dụng tài nguyên tạm có vòng đời rõ, xóa file và hạn chế ghi dữ liệu nhạy cảm |
-| Testcontainers DB/Redis dùng chung giữa các test | Container tồn tại suốt test suite | Dọn dữ liệu theo test ID; **không giả định** container bị hủy sau từng test |
+| `@WithMockUser`, `with(user(...))`, or `with(jwt())` in Spring Security Test | Simulated test authentication context | Clear security context if manually managed; **no real token to revoke** |
+| Stored opaque access tokens, refresh tokens | DB, Redis, or token store | Revoke via application service; delete test-owned keys/rows when permitted |
+| Self-contained JWT access tokens | Signed token, usually verified without DB lookup | Cannot "delete" issued JWTs; bound TTL, check denylist/token version if supported |
+| OAuth client credentials or API keys | IdP, secret store, credential table | Disable/revoke keys, delete temp sandbox client, verify key no longer works |
+| Session cookies | Server session or Spring Session store | Invalidate and remove test-created sessions; never wipe other users' sessions |
+| Files holding keys, certificates, or tokens | Temp dirs, CI artifacts, volumes | Use lifecycle-managed temp resources, delete files, minimize sensitive writes |
+| Shared Testcontainers DB/Redis across tests | Container lives across the suite | Clean up data by test ID; **never assume** container is destroyed after each test |
 
-JWT cần được hiểu chính xác: nếu API chỉ kiểm tra chữ ký và `exp`, thao tác xóa refresh token **không lập tức vô hiệu** access token JWT đã phát. Với yêu cầu thu hồi ngay, ứng dụng phải có cơ chế bổ sung (denylist theo `jti`, token version, introspection hoặc phiên sống ngắn phù hợp). Tài liệu test phải nói rõ bảo đảm nào thực sự tồn tại, tránh assertion khẳng định “đã revoke” khi access token vẫn hợp lệ.
+Understand JWTs accurately: if an API validates only signatures and `exp`, deleting a refresh token **does not immediately invalidate** already-issued JWT access tokens. If immediate revocation is required, the app needs extra mechanisms (`jti` denylist, token versioning, introspection, or appropriately short-lived sessions). Test docs must state which guarantee actually exists rather than asserting "revoked" while access tokens remain valid.
 
-## 3. Tạo fixture có chủ sở hữu và chạy trong sandbox
+## 3. Create owned fixtures and run in a sandbox
 
-Mỗi test nên tạo một `runTag` duy nhất, ví dụ `cred-it-<UUID>`, gắn tag đó vào client hoặc metadata token nếu miền dữ liệu cho phép. Dùng tag để tìm đúng tài nguyên thuộc lần chạy hiện tại, nhất là khi CI chạy song song. Không sử dụng client sản xuất, tài khoản cá nhân hay cùng một credential cố định cho nhiều test.
+Each test should generate a unique `runTag`, such as `cred-it-<UUID>`, and attach it to the client or token metadata where the domain allows. Use the tag to locate resources belonging strictly to the current run, especially when CI executes in parallel. Never use production clients, personal accounts, or one fixed credential shared across multiple tests.
 
 ```java
 package example.shop.identity;
@@ -54,15 +54,15 @@ final class TestRunIds {
 }
 ```
 
-Quy tắc sử dụng secret trong fixture:
+Rules for using secrets in fixtures:
 
-- Chỉ đọc client secret từ kho bí mật của CI hoặc biến môi trường của **sandbox** khi test cần tích hợp thật; không commit password, refresh token hoặc private key vào repository, YAML hay Markdown.
-- Nếu tạo secret tạm, dùng nguồn ngẫu nhiên bảo mật như `SecureRandom`; tránh password cố định `"test123"` trong test đánh giá chính sách credential.
-- Không log giá trị trả về từ endpoint cấp token; che `Authorization`, `Cookie`, `Set-Cookie`, `client_secret` và body chứa `access_token`/`refresh_token` khi bật log HTTP.
-- Dùng cấu hình allowlist cho URL/tenant sandbox và fail fast nếu trỏ tới endpoint không được phép. Không dùng tên môi trường chứa chữ “test” như bằng chứng duy nhất để xác định đây là sandbox.
-- Với secret dạng `String`, Java không bảo đảm xóa sạch mọi bản sao khỏi bộ nhớ; vì vậy giảm thời gian giữ, tránh cache và tuyệt đối không ghi ra log/artifact.
+- Read client secrets only from CI secret stores or **sandbox** environment variables when tests require live integration; never commit passwords, refresh tokens, or private keys to the repository, YAML, or Markdown.
+- When generating temporary secrets, use a cryptographically secure source like `SecureRandom`; avoid fixed passwords like `"test123"` in tests evaluating credential policies.
+- Never log responses from token-issuing endpoints; mask `Authorization`, `Cookie`, `Set-Cookie`, `client_secret`, and bodies containing `access_token`/`refresh_token` when HTTP logging is enabled.
+- Maintain an allow-list for sandbox URLs/tenants and fail fast if pointing to an unpermitted endpoint. Never rely on an environment name containing the word "test" as the sole proof that it is a sandbox.
+- For `String` secrets, Java does not guarantee wiping every copy from memory; minimize retention time, avoid caching, and never write them to logs or artifacts.
 
-Ví dụ kiểm tra biến cấu hình quan trọng mà không in secret vào thông báo lỗi:
+Example checking an essential environment variable without printing the secret in error messages:
 
 ```java
 static String requiredSandboxSecret() {
@@ -76,13 +76,13 @@ static String requiredSandboxSecret() {
 }
 ```
 
-Biến môi trường trên dùng cho test cần kết nối IdP thật. Test trong một module với fake hoặc token store riêng có thể tự tạo credential tạm; đừng bắt mọi test đơn vị phụ thuộc vào secret CI.
+The environment variable above is for tests needing a real IdP connection. In-module tests with fakes or local token stores can generate temporary credentials themselves; do not force every unit test to depend on CI secrets.
 
-## 4. Đăng ký cleanup ngay khi tạo tài nguyên
+## 4. Register cleanup immediately upon resource creation
 
-Chỉ dựa vào một lệnh xóa ở cuối thân `@Test` là dễ bỏ sót: một assertion có thể ném exception trước khi chương trình tới lệnh xóa. JUnit 5 gọi `@AfterEach` sau mỗi phương thức test trong điều kiện thực thi thông thường, nhưng cleanup cần xử lý **nhiều bước**: revoke token trước, xóa client sau và vẫn tiếp tục chạy nếu một bước báo lỗi.
+Relying only on a delete call at the end of a `@Test` body is error-prone: an assertion can throw before execution reaches the delete line. JUnit 5 invokes `@AfterEach` after each test method under normal execution, yet cleanup must handle **multiple steps**: revoke tokens first, delete the client second, and keep running remaining steps if one throws.
 
-Một helper trong source set kiểm thử có thể thực hiện các hành động theo thứ tự ngược với thứ tự đăng ký (LIFO):
+A test-source-set helper can execute actions in reverse registration order (LIFO):
 
 ```java
 package example.shop.identity;
@@ -122,7 +122,7 @@ final class CleanupActions implements AutoCloseable {
 }
 ```
 
-Cách dùng quan trọng nhất là **tạo xong tài nguyên nào thì đăng ký dọn tài nguyên đó ngay**:
+The most important usage pattern is **registering cleanup immediately after creating each resource**:
 
 ```java
 UUID clientId = credentials.registerEphemeralClient(runTag);
@@ -132,13 +132,13 @@ var refreshToken = credentials.issueRefreshToken(clientId);
 cleanup.defer(() -> credentials.revokeRefreshToken(refreshToken.id()));
 ```
 
-Khi `close()` chạy, refresh token được revoke **trước** khi client bị xóa. Các lệnh `revoke`/`delete` của tầng ứng dụng nên có tính **idempotent**: gọi lần hai với token đã revoke hoặc client đã xóa không tạo lỗi giả. Helper cố gắng chạy mọi `Runnable` ngay cả khi một bước ném `RuntimeException`, đồng thời vẫn báo lỗi cho JUnit để CI không đánh dấu thành công sai.
+When `close()` runs, the refresh token is revoked **before** the client is removed. Application-layer `revoke`/`delete` commands should be **idempotent**: calling them a second time on an already-revoked token or deleted client must not throw spurious errors. The helper tries every `Runnable` even if one throws a `RuntimeException`, while still propagating the failure to JUnit so CI does not report a false pass.
 
-`@AfterEach` không được bảo đảm chạy khi JVM bị kill, máy hết điện hoặc process bị terminate cưỡng bức; các trường hợp này cần TTL và cleanup dự phòng ở môi trường sandbox, được trình bày ở mục 8 và 10.
+`@AfterEach` is not guaranteed to run if the JVM is killed, power fails, or the process is forcibly terminated; those cases require TTLs and backup orphan cleanup in the sandbox, covered in sections 8 and 10.
 
-## 5. Kiểm thử JUnit với `@ApplicationModuleTest`
+## 5. JUnit testing with `@ApplicationModuleTest`
 
-Giả sử module `identity` cung cấp một application port quản lý credential, trong đó các phương thức tạo/xóa client tạm chỉ được dùng ở môi trường test cô lập. Đây là **hợp đồng minh họa**; khi áp dụng vào dự án, dùng service/repository thật của module và giữ các quy tắc phân quyền/ghi nhận audit của sản phẩm.
+Suppose the `identity` module exposes an application port managing credentials, where temporary client creation/removal methods are restricted to isolated test environments. This is an **illustrative contract**; in real projects, use the module's real service/repository and preserve production authorization and audit rules.
 
 ```java
 package example.shop.identity;
@@ -162,7 +162,7 @@ public interface CredentialLifecycle {
 }
 ```
 
-JUnit chạy trong package module `identity` nên `@ApplicationModuleTest` bootstrap module chứa test. Test tạo credential, kiểm tra đường sử dụng trước/sau revoke và bảo đảm cleanup kể cả khi phép kiểm tra giữa chừng thất bại:
+JUnit runs inside the `identity` module package so `@ApplicationModuleTest` bootstraps the containing module. The test creates credentials, checks usability before and after revocation, and guarantees cleanup even if mid-test assertions fail:
 
 ```java
 package example.shop.identity;
@@ -223,19 +223,19 @@ class CredentialCleanupIT {
 }
 ```
 
-Các điểm cần đọc đúng trong ví dụ:
+Key points to read accurately in this example:
 
-- `CredentialLifecycle` cần **implementation thật** được bootstrap trong test context; việc định nghĩa interface không tự tạo bean. `canExchangeRefreshToken(...)` phải kiểm tra điều kiện sử dụng qua cơ chế xác thực/token store thực tế, không trả một kết quả giả được hardcode.
-- Hàm `removeEphemeralClient` phải xóa đúng client có tag test và xử lý các row token liên quan theo chính sách test; hàm đếm token cần có thể truy vấn cả khi client đã xóa. Nếu không, tách bước xác minh trước khi purge.
-- Đăng ký lệnh xóa client ngay sau khi tạo, đăng ký revoke ngay sau khi phát token. Khi assertion `isTrue()` hoặc `isFalse()` thất bại, JUnit vẫn gọi `@AfterEach` theo vòng đời bình thường.
-- Lệnh revoke trong thân test chứng minh **hành vi nghiệp vụ**; lệnh revoke trong `@AfterEach` là **bảo hiểm cleanup**. Vì thế service cần xử lý việc revoke lặp lại.
-- Nếu cần kiểm chứng HTTP/token thật qua gateway, dùng `@SpringBootTest` và gửi request qua filter chain. `@ApplicationModuleTest` phù hợp với vòng đời credential trong module, nhưng không mặc nhiên nạp mọi cấu hình security hay IdP của toàn ứng dụng.
+- `CredentialLifecycle` needs a **real implementation** bootstrapped in the test context; defining the interface does not create a bean. `canExchangeRefreshToken(...)` must verify usability against the real auth/token store mechanism, not return hardcoded fake results.
+- `removeEphemeralClient` must delete only the client with the test tag and handle associated token rows per test policy; the token count query must still work after client deletion. Otherwise, run the verification check before purging.
+- Register client removal immediately after client creation, and revocation immediately after token issuance. If `isTrue()` or `isFalse()` fails, JUnit still invokes `@AfterEach` per its normal lifecycle.
+- Calling revoke in the test body proves **business behavior**; calling revoke in `@AfterEach` is **cleanup insurance**. Thus the service must handle repeated revocation gracefully.
+- To verify real HTTP/token flows through a gateway, use `@SpringBootTest` and send requests through the filter chain. `@ApplicationModuleTest` suits credential lifecycles inside a module, but does not automatically load application-wide security or IdP configuration.
 
-Để test độc lập, dùng fixture data ở DB test và tách các credential được cấp cho từng case. Không dùng cùng một client “integration-test” cố định giữa các phương thức kiểm thử song song.
+To keep tests independent, use isolated test DB fixtures and separate credentials per case. Never share one fixed `"integration-test"` client across concurrent test methods.
 
-## 6. Kiểm tra chính cơ chế cleanup khi một bước thất bại
+## 6. Test the cleanup mechanism itself when a step fails
 
-Một cleanup đáng tin phải tiếp tục xóa client ngay cả khi thao tác revoke ở token store gặp lỗi. Có thể kiểm tra helper độc lập bằng JUnit mà không tạo token thật. Đặt phép thử dưới đây trong test source set cùng package `CleanupActions`:
+Reliable cleanup must still delete the client even if revoking in the token store throws an error. You can test the standalone helper with JUnit without creating real tokens. Place this test in the test source set under the same package as `CleanupActions`:
 
 ```java
 package example.shop.identity;
@@ -269,18 +269,18 @@ class CleanupActionsTest {
 }
 ```
 
-Kết quả đúng là **cả hai hành động chạy, nhưng test vẫn báo lỗi**. Nếu lệnh thu hồi bị lỗi mà cơ chế cleanup nuốt ngoại lệ, CI sẽ báo xanh trong khi token có thể còn hoạt động.
+The right outcome is that **both actions run, yet the test still fails**. If revocation fails and cleanup swallows the exception, CI reports green while the token might remain active.
 
-Trong integration test, có thể xác minh thêm hậu điều kiện `activeRefreshTokensForClient(clientId) == 0` sau teardown. Nếu IdP hoặc DB cập nhật bất đồng bộ, thay assertion tức thời bằng kiểm tra chờ có thời hạn. Không thêm một test cố ý `fail()` vĩnh viễn vào CI; dùng mutation check trên nhánh tạm hoặc phép thử helper như trên để kiểm tra đường lỗi.
+In integration tests, you can also assert the postcondition `activeRefreshTokensForClient(clientId) == 0` after teardown. If the IdP or DB updates asynchronously, replace immediate assertions with a bounded wait check. Never commit a permanently failing `fail()` test to CI; use a mutation check on a temporary branch or helper unit tests like the one above to verify error paths.
 
-Một failure mode nữa là test tạo client thành công nhưng trả lỗi **trước khi nhận lại ID**. `@AfterEach` không biết tài nguyên nào phải xóa. Cần tag theo run ID ở phía server, TTL cho client test và tác vụ thu gom orphan trong sandbox để xử lý kiểu lỗi này.
+Another failure mode occurs when a test creates a client on the server successfully but fails **before receiving the ID back**. `@AfterEach` does not know which resource to delete. Server-side tagging by run ID, TTLs on test clients, and a sandbox orphan-sweeper job are needed to handle that failure mode.
 
-## 7. Dọn đúng phạm vi ở database, Redis và session store
+## 7. Scoped cleanup in databases, Redis, and session stores
 
-Với database test được quản lý riêng, xóa các row phụ thuộc trước rồi xóa client. Nếu schema hỗ trợ `client_id` và `test_run_tag`, thao tác bằng parameter binding có thể như sau:
+In a dedicated test database, delete dependent rows first and then the client. If the schema supports `client_id` and `test_run_tag`, parameterized deletion looks like:
 
 ```sql
--- Ví dụ schema fixture; tên bảng/cột cần điều chỉnh theo dự án.
+-- Illustrative fixture schema; adapt table/column names to your project.
 DELETE FROM issued_refresh_token
 WHERE client_id = :clientId
   AND test_run_tag = :runTag;
@@ -290,48 +290,48 @@ WHERE id = :clientId
   AND test_run_tag = :runTag;
 ```
 
-Các placeholder `:clientId` và `:runTag` tương ứng với `NamedParameterJdbcTemplate` hoặc cơ chế bind của driver, **không** ghép raw string tạo SQL. Cần bọc hai thao tác trong transaction phù hợp để tránh tình trạng xóa một nửa. Nếu sản phẩm yêu cầu sự kiện revoke/audit trước khi xóa, gọi application service thu hồi **trước** khi chạy bước purge test fixture. Chỉ dùng SQL trực tiếp khi DB thật sự là DB kiểm thử cô lập hoặc schema fixture do test sở hữu.
+Placeholders `:clientId` and `:runTag` correspond to `NamedParameterJdbcTemplate` or driver parameter binding—**never** raw string concatenation. Wrap both operations in an appropriate transaction to avoid half-deleted state. If the product requires revoke/audit events prior to deletion, call the revocation application service **before** running the test-fixture purge step. Use direct SQL only when the DB is truly an isolated test database or test-owned fixture schema.
 
-Với Redis, đặt namespace theo run tag (ví dụ `it:credential:<runTag>:<tokenId>`), dùng TTL và xóa đúng danh sách key do test tạo. Tránh `FLUSHALL`, xóa toàn bộ prefix chung hoặc thao tác quét không kiểm soát trên Redis dùng chung. Nếu hệ thống dùng Spring Session, invalidate chính session đã tạo; không vô hiệu hóa mọi session để làm test sạch.
+For Redis, namespace by run tag (e.g., `it:credential:<runTag>:<tokenId>`), set TTLs, and delete only the exact key list created by the test. Avoid `FLUSHALL`, deleting broad shared prefixes, or uncontrolled scans on shared Redis instances. With Spring Session, invalidate only the specific session created; never invalidate all sessions to make a test look clean.
 
-Lưu ý về transaction:
+Notes on transactions:
 
-- `@Transactional` trên một test thường cho rollback những thay đổi trong **test-managed transaction**. Nó không hủy tài nguyên ở IdP, Redis hay HTTP server độc lập.
-- `@SpringBootTest(webEnvironment = RANDOM_PORT)` gửi request tới server ở thread khác; transaction của thread JUnit **không tự bao trùm** transaction do HTTP request đó tạo.
-- Message listener, scheduled job hoặc event async có thể ghi DB trong transaction khác. Phải chờ công việc liên quan hoàn tất và cleanup bằng đúng owner ID.
-- `@DirtiesContext` dựng lại hoặc đóng Spring context, **không đồng nghĩa** đã revoke token hay dọn dữ liệu bên ngoài context.
+- `@Transactional` on a test typically rolls back only changes within the **test-managed transaction**. It does not delete resources in an IdP, Redis, or a standalone HTTP server.
+- `@SpringBootTest(webEnvironment = RANDOM_PORT)` sends requests to the server on a separate thread; the JUnit thread's transaction **does not automatically wrap** transactions created by those HTTP requests.
+- Message listeners, scheduled jobs, or async events may write to the DB in separate transactions. Wait for related work to finish and clean up using the exact owner ID.
+- `@DirtiesContext` rebuilds or closes the Spring context, which **does not mean** tokens were revoked or external data was cleaned up.
 
-Nếu test đã bật rollback nhưng cần một bước cleanup xác nhận dữ liệu commit từ xử lý async, thực hiện bước này ngoài transaction kiểm thử bị rollback và chỉ nhắm tới tài nguyên thuộc run tag hiện tại.
+If a test has rollback enabled yet needs a cleanup step to verify or remove data committed by async processing, run that step outside the rolled-back test transaction and target only resources tagged with the current run tag.
 
-## 8. Token phát qua event, xử lý async và IdP bên ngoài
+## 8. Tokens issued via events, async processing, and external IdPs
 
-Trong Spring Modulith, sự kiện `TokenIssued`, `ClientRotated` hoặc `RefreshTokenRevoked` có thể được listener xử lý sau giao dịch. Nếu xóa client ngay khi publisher trả về, listener còn đang chạy có thể tạo lại token hoặc ghi một row mồ côi. Trình tự kiểm thử nên là:
+In Spring Modulith, events like `TokenIssued`, `ClientRotated`, or `RefreshTokenRevoked` may be handled by listeners after the transaction. If you delete the client the moment the publisher returns, an in-flight listener might recreate a token or write an orphaned row. The test sequence should be:
 
-1. Kích hoạt thao tác trong module và chờ kết quả/sự kiện cần thiết bằng `Scenario` của `@ApplicationModuleTest` hoặc cơ chế chờ có thời hạn ở integration test.
-2. Thu hồi token hoặc disable client bằng application service/IdP API.
-3. Chờ trạng thái thu hồi được hệ thống xác nhận, nhất là khi cập nhật DB, cache hay IdP có độ trễ.
-4. Xóa fixture và kiểm tra không còn token hoạt động thuộc client hoặc run tag.
+1. Trigger the module operation and wait for expected outcomes/events via `@ApplicationModuleTest`'s `Scenario` or a bounded wait in integration tests.
+2. Revoke tokens or disable the client via the application service or IdP API.
+3. Wait until the revoked state is confirmed by the system, especially when DB, cache, or IdP updates have latency.
+4. Purge fixtures and assert zero active tokens remain for the client or run tag.
 
-Nếu ứng dụng dùng Awaitility (dependency test bổ sung), có thể kiểm tra kết quả bất đồng bộ bằng một assertion có timeout thay vì `Thread.sleep(...)` tùy ý:
+If the project uses Awaitility (an additional test dependency), verify async results with a bounded assertion rather than arbitrary `Thread.sleep(...)`:
 
 ```java
 import static org.awaitility.Awaitility.await;
 import static org.assertj.core.api.Assertions.assertThat;
 import java.time.Duration;
 
-// Sau khi đã gửi yêu cầu revoke cho clientId:
+// After sending the revoke request for clientId:
 await().atMost(Duration.ofSeconds(5)).untilAsserted(() ->
     assertThat(credentials.activeRefreshTokensForClient(clientId)).isZero()
 );
 ```
 
-Timeout phải tương ứng SLA môi trường test và cho phép test **thất bại rõ ràng** nếu revoke không hoàn tất. Không lặp lại vô hạn, không tự đổi timeout thành một giá trị lớn chỉ để che lỗi đồng bộ.
+Timeouts must align with the test environment's SLA and allow tests to **fail clearly** if revocation never completes. Never retry infinitely, and never inflate timeouts just to mask synchronization bugs.
 
-Với sandbox IdP ngoài tiến trình, lưu ID của client/token ngay sau khi tạo, gọi endpoint revoke/delete có xác thực phù hợp, xử lý `404` do đã xóa như một kết quả idempotent nếu hợp đồng API cho phép. Khi IdP từ chối hoặc quá thời gian, lưu **ID không nhạy cảm** và mã lỗi để CI báo, tuyệt đối không ghi client secret/refresh token vào báo cáo. Việc revoke refresh token phía IdP thường **không cam kết** vô hiệu mọi access token JWT đã phát trước đó; kiểm tra riêng semantics của provider.
+For out-of-process sandbox IdPs, record client/token IDs right after creation, call authenticated revoke/delete endpoints, and treat `404` from prior deletion as an idempotent success if the API contract permits. When the IdP rejects or times out, log only **non-sensitive IDs** and error codes for CI reporting—never write client secrets or refresh tokens to reports. Revoking a refresh token on an IdP generally **does not guarantee** invalidating previously issued JWT access tokens; verify your provider's exact semantics.
 
-## 9. Dọn ngữ cảnh bảo mật, file tạm và log test
+## 9. Clean up security contexts, temporary files, and test logs
 
-Cùng với credential phía server, một luồng kiểm thử có thể giữ principal trong `SecurityContextHolder` (ThreadLocal) hoặc `TestSecurityContextHolder`. Spring Security Test thường tự quản lý lifecycle cho `@WithMockUser`, nhưng khi test chủ động thiết lập context, nên xóa trong `finally`:
+Alongside server-side credentials, a test thread may hold a principal in `SecurityContextHolder` (ThreadLocal) or `TestSecurityContextHolder`. Spring Security Test manages lifecycles automatically for `@WithMockUser`, yet whenever tests set context manually, clear it in a `finally` block:
 
 ```java
 import org.junit.jupiter.api.AfterEach;
@@ -345,43 +345,43 @@ void clearThreadLocalState() {
         TestSecurityContextHolder.clearContext();
         SecurityContextHolder.clearContext();
     } finally {
-        MDC.clear(); // Chỉ cần nếu test có ghi dữ liệu vào MDC.
+        MDC.clear(); // Needed only if the test writes data into MDC.
     }
 }
 ```
 
-Thao tác này chỉ dọn ngữ cảnh của **thread hiện tại**. Nếu có executor, task async hoặc thread do test tự tạo, phải dọn ngữ cảnh bên trong chính task bằng `try/finally`; xóa context ở thread JUnit không thay thế được việc đó. Không dùng `SecurityContextHolder.clearContext()` như bằng chứng rằng refresh token trên IdP đã bị thu hồi.
+This clears context only for the **current thread**. If tests spawn executors, async tasks, or custom threads, clear context inside each task via `try/finally`; clearing on the JUnit thread is no substitute. Never use `SecurityContextHolder.clearContext()` as proof that a refresh token on an IdP was revoked.
 
-Các nguồn rò rỉ cần rà soát khi chạy JUnit/CI:
+Leakage sources to audit during JUnit/CI runs:
 
-- Tránh `andDo(print())` hoặc request/response logging thô ở các test trao đổi token; cấu hình redaction trước khi xuất log/artifact.
-- Dùng `@TempDir` cho file test dùng một lần; hạn chế ghi private key hoặc raw token xuống disk. Với tài nguyên ngoài thư mục `@TempDir`, tự xóa trong teardown và quản lý quyền truy cập file.
-- Không ghi token vào assertion message, snapshot, test report hay exception log. Có thể kiểm tra việc token bị từ chối thông qua trạng thái/response mà không in giá trị token.
-- Nếu test sửa system property, static cache hoặc MDC, khôi phục trạng thái cũ; những đối tượng này có thể sống qua nhiều test và gây nhiễm lẫn nhau.
-- Khi JUnit chạy song song, không chia sẻ một biến mutable chứa token/client ID giữa nhiều test; dùng run tag độc lập và cleanup riêng mỗi test.
+- Avoid `andDo(print())` or raw request/response logging in token-exchange tests; configure redaction before emitting logs or artifacts.
+- Use `@TempDir` for single-use test files; avoid writing private keys or raw tokens to disk. For resources outside `@TempDir`, delete them in teardown and restrict file permissions.
+- Never include tokens in assertion messages, snapshots, test reports, or exception logs. Verify rejection via statuses/responses without printing the token value.
+- If a test modifies system properties, static caches, or MDC, restore prior state; those objects can outlive tests and cause cross-test contamination.
+- Under parallel JUnit execution, never share mutable token or client ID fields across tests; use independent run tags and per-test cleanup.
 
-## 10. Quality gate CI và bài thực hành kiểm chứng cleanup
+## 10. CI quality gates and hands-on cleanup verification
 
-Chạy test vòng đời credential cùng kiểm thử module và integration trong pipeline. `ApplicationModules.of(...).verify()` vẫn cần để chặn phụ thuộc module sai, nhưng nó **không kiểm tra** việc revoke token, dọn session hay xóa client ở IdP. Quality gate cần bằng chứng ở đúng tầng trạng thái.
+Run credential lifecycle tests alongside module and integration suites in the pipeline. `ApplicationModules.of(...).verify()` remains essential to block forbidden module dependencies, yet it **does not check** token revocation, session cleanup, or IdP client deletion. Quality gates need evidence at the right state layer.
 
-| Tình huống cần thử | Hậu điều kiện bắt buộc |
+| Scenario to test | Mandatory postcondition |
 | --- | --- |
-| Test thành công sau khi cấp refresh token | Token không đổi được credential mới; client test không còn hoạt động |
-| Assertion ném exception giữa lúc test | `@AfterEach` vẫn thực hiện revoke/delete theo vòng đời JUnit |
-| Revoke ném exception | Các bước cleanup tiếp theo vẫn chạy, nhưng test/job **báo lỗi** |
-| Hai job CI chạy đồng thời | Cleanup job A không xóa credential của job B |
-| Listener event hoàn tất muộn | Không còn token active/row mồ côi sau khi đợi sự kiện và teardown |
-| JVM bị terminate trước `@AfterEach` | TTL và sandbox janitor thu gom credential orphan theo run tag/độ tuổi |
-| Test ghi log và artifact | Không chứa raw token, mật khẩu, client secret hay cookie xác thực |
+| Test succeeds after issuing a refresh token | Token can no longer exchange for new credentials; test client is inactive |
+| Assertion throws mid-test | `@AfterEach` still executes revoke/delete per JUnit lifecycle |
+| Revocation throws an exception | Subsequent cleanup steps still run, yet the test/job **fails** |
+| Two CI jobs run concurrently | Job A's cleanup never deletes Job B's credentials |
+| Event listener completes late | Zero active tokens or orphaned rows remain after awaiting events and teardown |
+| JVM is terminated before `@AfterEach` | TTLs and sandbox janitor sweep orphan credentials by run tag/age |
+| Tests write logs and artifacts | Contain no raw tokens, passwords, client secrets, or auth cookies |
 
-**Bài thực hành có tiêu chí đạt rõ ràng:**
+**Hands-on exercise with clear pass criteria:**
 
-1. Trong module `identity`, tạo port hoặc dùng application service thật để cấp client tạm, cấp refresh token, revoke và xóa client; tạo ít nhất hai test case với hai run tag khác nhau.
-2. Áp dụng `CleanupActions` trong `@AfterEach`. Thêm assertion token dùng được trước revoke, không còn dùng được sau revoke; sau cleanup, truy vấn số token active của client bằng `0`.
-3. Chạy `CleanupActionsTest` ở mục 6 để xác nhận khi revoke lỗi, thao tác xóa client vẫn được thử và JUnit vẫn báo fail.
-4. Bổ sung một test tích hợp với DB/Redis hoặc sandbox IdP thật nếu hệ thống có thành phần đó; kiểm tra rằng tài nguyên được xóa đúng theo run tag. Không dùng database hoặc tenant production.
-5. Trong CI, yêu cầu mọi cleanup exception khiến job thất bại, kiểm tra không còn fixture active theo run ID sau suite và cấu hình tác vụ dọn orphan theo TTL cho trường hợp tiến trình bị kill.
+1. In the `identity` module, provide a port or use the real application service to register an ephemeral client, issue a refresh token, revoke it, and delete the client; create at least two test cases with two distinct run tags.
+2. Apply `CleanupActions` in `@AfterEach`. Add assertions that the token works before revocation and fails afterward; after cleanup, query active token count for the client and verify it equals `0`.
+3. Run `CleanupActionsTest` from section 6 to confirm that when revocation fails, client deletion is still attempted and JUnit still reports failure.
+4. Add an integration test against a real DB/Redis or sandbox IdP if your system uses them; verify resources are removed by run tag. Never use production databases or tenants.
+5. In CI, require every cleanup exception to fail the job, confirm zero active fixtures remain for the run ID post-suite, and configure TTL-based orphan cleanup for killed processes.
 
-Một phép thử phản chứng hữu ích là tạm bỏ lệnh revoke trong một nhánh kiểm tra: assertion về khả năng sử dụng refresh token phải thất bại. Sau đó khôi phục revoke. Nếu test vẫn xanh, nó có thể chỉ đang kiểm tra sự hiện diện của bean hoặc đã xóa nhầm dữ liệu, chưa thực sự kiểm chứng lifecycle bảo mật.
+A useful counter-check is temporarily removing the revoke call on a test branch: assertions on refresh token usability must fail. Then restore revoke. If the test stays green, it may only be checking bean presence or deleting the wrong data rather than verifying the security lifecycle.
 
-**Tài liệu tham khảo:** [Spring Modulith – Integration Testing](https://docs.spring.io/spring-modulith/reference/testing.html), [Spring Security – Test support](https://docs.spring.io/spring-security/reference/servlet/test/index.html), [JUnit 5 – Test lifecycle](https://junit.org/junit5/docs/current/user-guide/#writing-tests-annotations).
+**References:** [Spring Modulith – Integration Testing](https://docs.spring.io/spring-modulith/reference/testing.html), [Spring Security – Test support](https://docs.spring.io/spring-security/reference/servlet/test/index.html), [JUnit 5 – Test lifecycle](https://junit.org/junit5/docs/current/user-guide/#writing-tests-annotations).

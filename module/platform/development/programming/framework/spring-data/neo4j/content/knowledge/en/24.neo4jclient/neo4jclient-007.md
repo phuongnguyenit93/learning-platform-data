@@ -1,23 +1,23 @@
-# run, ResultSummary và số node/relationship bị thay đổi
+# run, ResultSummary, and Modified Node/Relationship Counts
 
-Khi dùng `Neo4jClient` để chạy câu lệnh Cypher chỉ ghi dữ liệu, ứng dụng thường không cần nhận danh sách record. Thay vào đó, gọi `run()` để thực thi câu lệnh và nhận `ResultSummary`. Summary này cho biết truy vấn đã tạo hoặc xóa bao nhiêu node, tạo hoặc xóa bao nhiêu relationship, đặt bao nhiêu property và thay đổi schema ra sao.
+When using `Neo4jClient` to execute write-only Cypher statements, the application usually does not need a list of records. Instead, call `run()` to execute the statement and obtain a `ResultSummary`. This summary reports how many nodes were created or deleted, how many relationships were created or deleted, how many properties were set, and what schema changes occurred.
 
-Trong module `SPRING_DATA_NEO4J`, các số liệu này hữu ích để trả kết quả cho thao tác ghi, ghi log vận hành, kiểm tra tác động của câu lệnh bảo trì và phân biệt số entity được match với số phần tử graph thực sự thay đổi. `ResultSummary` thuộc Neo4j Java Driver và được `Neo4jClient` trả về sau khi câu lệnh hoàn tất; nó không phải một entity hay một kết quả truy vấn để ánh xạ bằng `@Node`.
+In the `SPRING_DATA_NEO4J` module, these metrics are useful for returning write operation results, logging operational telemetry, verifying the impact of maintenance scripts, and distinguishing the number of matched entities from the number of graph elements actually modified. `ResultSummary` belongs to the Neo4j Java Driver and is returned by `Neo4jClient` after the statement finishes; it is neither an entity nor a query result to be mapped with `@Node`.
 
-## 1. Khi nào dùng run()?
+## 1. When to Use run()?
 
-API imperative `Neo4jClient` kết thúc một truy vấn bằng một trong hai hướng:
+The imperative `Neo4jClient` API terminates a query in one of two ways:
 
-- Dùng `fetch()` khi cần đọc record, ví dụ `.one()`, `.first()` hoặc `.all()`.
-- Dùng `run()` khi không mong đợi record và chỉ cần thực thi câu lệnh cùng summary.
+- Use `fetch()` when you need to read records, such as `.one()`, `.first()`, or `.all()`.
+- Use `run()` when no records are expected and you only need to execute the statement and inspect its summary.
 
-Ví dụ, câu lệnh `CREATE`, `SET`, `DELETE` không có `RETURN` phù hợp với `run()`:
+For example, `CREATE`, `SET`, and `DELETE` statements without `RETURN` fit `run()`:
 
 ```java
 import org.neo4j.driver.summary.ResultSummary;
 import org.springframework.data.neo4j.core.Neo4jClient;
 
-// neo4jClient được inject qua constructor của service.
+// neo4jClient is injected via the service constructor.
 ResultSummary summary = neo4jClient.query("""
         CREATE (:Person {id: $id, name: $name})
         """)
@@ -26,9 +26,9 @@ ResultSummary summary = neo4jClient.query("""
     .run();
 ```
 
-`run()` thực thi truy vấn imperative ngay tại lời gọi và trả về `ResultSummary`. Nếu truy vấn cần trả về node, relationship hoặc scalar để ứng dụng xử lý, hãy dùng `fetch()` thay vì `run()`.
+`run()` executes the imperative query immediately on invocation and returns a `ResultSummary`. If the query needs to return nodes, relationships, or scalars for the application to process, use `fetch()` instead of `run()`.
 
-Một câu lệnh có `RETURN` thường được viết theo dạng:
+A statement with `RETURN` is typically written as:
 
 ```java
 import java.util.List;
@@ -43,65 +43,65 @@ List<String> names = neo4jClient.query("""
     .all();
 ```
 
-Truy vấn trên cần dữ liệu từ record, do đó kết thúc bằng `.all()`. Không nên chọn `run()` chỉ vì câu lệnh có `MATCH`; hãy căn cứ vào việc use case có cần đọc các record được trả về hay không.
+That query needs data from records, so it terminates with `.all()`. Do not choose `run()` simply because a statement contains `MATCH`; base the choice on whether the use case needs to read returned records.
 
-## 2. ResultSummary là gì?
+## 2. What Is ResultSummary?
 
-`ResultSummary` nằm trong package `org.neo4j.driver.summary`. Đây là metadata do Neo4j trả về sau khi thực thi và tiêu thụ kết quả của một query. Nó cung cấp thông tin về câu truy vấn, database/server, loại query, thời gian xử lý, counters và query plan/profile nếu có.
+`ResultSummary` resides in the `org.neo4j.driver.summary` package. It is metadata returned by Neo4j after executing and consuming the results of a query. It provides details about the query, database/server, query type, processing times, counters, and query plan/profile if available.
 
-Các thông tin thường dùng:
+Commonly used information:
 
-| API | Ý nghĩa |
+| API | Meaning |
 |---|---|
-| `summary.counters()` | Lấy các bộ đếm thay đổi do query tạo ra |
-| `summary.query()` | Câu query đã thực thi |
-| `summary.queryType()` | Loại query được server phân loại |
-| `summary.database()` | Thông tin database thực thi query |
-| `summary.server()` | Thông tin server xử lý query |
-| `summary.resultAvailableAfter(unit)` | Thời gian server cần để kết quả sẵn sàng |
-| `summary.resultConsumedAfter(unit)` | Thời gian server cần để tiêu thụ hết kết quả |
-| `summary.queryPlan()` | Plan nếu query được chạy với `EXPLAIN` và plan có sẵn |
-| `summary.queryProfile()` | Profile nếu query được chạy với `PROFILE` và profile có sẵn |
+| `summary.counters()` | Retrieves change counters produced by the query |
+| `summary.query()` | The executed query |
+| `summary.queryType()` | Query type classified by the server |
+| `summary.database()` | Information about the database that executed the query |
+| `summary.server()` | Information about the server that processed the query |
+| `summary.resultAvailableAfter(unit)` | Time taken by the server until results became available |
+| `summary.resultConsumedAfter(unit)` | Time taken by the server to consume all results |
+| `summary.queryPlan()` | Plan if the query was run with `EXPLAIN` and a plan is available |
+| `summary.queryProfile()` | Profile if the query was run with `PROFILE` and a profile is available |
 
-Đối với câu lệnh ghi không trả record, `run()` là cách trực tiếp để lấy summary. Với API driver mức thấp, `ResultSummary` chỉ có sau khi result đã được consume; khi dùng `Neo4jClient.run()`, framework thực hiện phần tiêu thụ cần thiết và trả summary cho ứng dụng.
+For write statements that return no records, `run()` is the direct way to retrieve the summary. With low-level driver APIs, `ResultSummary` is only available once the result has been consumed; when using `Neo4jClient.run()`, the framework handles the necessary consumption and returns the summary to the application.
 
-`resultAvailableAfter` và `resultConsumedAfter` là thời gian phía server, không phải tổng thời gian end-to-end của request HTTP. Độ trễ ở ứng dụng còn có thể bao gồm mạng, connection pool, mapping, transaction và xử lý nghiệp vụ.
+`resultAvailableAfter` and `resultConsumedAfter` measure server-side times, not total end-to-end HTTP request latency. Application latency can also include networking, connection pooling, mapping, transactions, and business processing.
 
-## 3. Các counter quan trọng
+## 3. Important Counters
 
-`summary.counters()` trả về `SummaryCounters`. Những counter quan trọng nhất khi theo dõi thay đổi graph:
+`summary.counters()` returns a `SummaryCounters` instance. The most important counters for tracking graph modifications are:
 
-| Phương thức | Số lượng được đếm |
+| Method | What is counted |
 |---|---|
-| `nodesCreated()` | Node được tạo |
-| `nodesDeleted()` | Node bị xóa |
-| `relationshipsCreated()` | Relationship được tạo |
-| `relationshipsDeleted()` | Relationship bị xóa |
-| `propertiesSet()` | Property được đặt trên node hoặc relationship |
-| `labelsAdded()` | Label được thêm vào node |
-| `labelsRemoved()` | Label bị gỡ khỏi node |
-| `indexesAdded()` / `indexesRemoved()` | Index được thêm hoặc gỡ |
-| `constraintsAdded()` / `constraintsRemoved()` | Constraint được thêm hoặc gỡ |
-| `containsUpdates()` | Query có thực hiện thay đổi dữ liệu/schema hay không |
-| `containsSystemUpdates()` | Query có thay đổi system graph hay không |
+| `nodesCreated()` | Nodes created |
+| `nodesDeleted()` | Nodes deleted |
+| `relationshipsCreated()` | Relationships created |
+| `relationshipsDeleted()` | Relationships deleted |
+| `propertiesSet()` | Properties set on nodes or relationships |
+| `labelsAdded()` | Labels added to nodes |
+| `labelsRemoved()` | Labels removed from nodes |
+| `indexesAdded()` / `indexesRemoved()` | Indexes added or removed |
+| `constraintsAdded()` / `constraintsRemoved()` | Constraints added or removed |
+| `containsUpdates()` | Whether the query made any data/schema changes |
+| `containsSystemUpdates()` | Whether the query modified the system graph |
 
-Các phương thức đếm trả về số nguyên. `containsUpdates()` và `containsSystemUpdates()` là các cờ tổng quát, hữu ích khi không cần kiểm tra từng counter.
+The count methods return integers. `containsUpdates()` and `containsSystemUpdates()` are general flags useful when you do not need to inspect individual counters.
 
-Ví dụ lấy số node và relationship được tạo:
+Example retrieving created node and relationship counts:
 
 ```java
 import org.neo4j.driver.summary.ResultSummary;
 import org.neo4j.driver.summary.SummaryCounters;
 import org.springframework.data.neo4j.core.Neo4jClient;
 
-// neo4jClient được inject qua constructor của service.
+// neo4jClient is injected via the service constructor.
 ResultSummary summary = neo4jClient.query("""
         CREATE (a:Person {name: $name})
         CREATE (b:Person {name: $friendName})
         CREATE (a)-[:KNOWS]->(b)
         """)
     .bind("An").to("name")
-    .bind("Bình").to("friendName")
+    .bind("Binh").to("friendName")
     .run();
 
 SummaryCounters counters = summary.counters();
@@ -110,11 +110,11 @@ int nodesCreated = counters.nodesCreated();
 int relationshipsCreated = counters.relationshipsCreated();
 ```
 
-Nếu dữ liệu ban đầu chưa có, ví dụ trên tạo hai node và một relationship. Số liệu thực tế phụ thuộc câu lệnh và dữ liệu đang có trong database.
+If no initial data exists, the example above creates two nodes and one relationship. Actual numbers depend on the statement and existing database state.
 
-## 4. Đóng gói summary thành kết quả nghiệp vụ
+## 4. Wrapping Summary into a Business Result
 
-Không nhất thiết trả toàn bộ đối tượng `ResultSummary` ra controller. Service có thể chuyển những counter cần thiết thành DTO ổn định của ứng dụng:
+You do not have to expose the entire `ResultSummary` object to a controller. A service can convert the needed counters into a stable application DTO:
 
 ```java
 public record GraphWriteReport(
@@ -128,7 +128,7 @@ public record GraphWriteReport(
 }
 ```
 
-Service sử dụng `Neo4jClient`:
+Service using `Neo4jClient`:
 
 ```java
 import org.neo4j.driver.summary.ResultSummary;
@@ -175,20 +175,20 @@ public class PersonGraphCommandService {
 }
 ```
 
-DTO chỉ giữ những dữ liệu mà tầng ứng dụng cần. Nếu muốn ghi log hoặc đo lường, có thể lấy thêm `resultAvailableAfter()` và `resultConsumedAfter()` với đơn vị thời gian phù hợp.
+The DTO retains only the data needed by the application layer. If you want logging or metrics, you can also read `resultAvailableAfter()` and `resultConsumedAfter()` with an appropriate time unit.
 
-## 5. Đọc counter khi tạo và cập nhật graph
+## 5. Reading Counters When Creating and Updating the Graph
 
-### CREATE và MERGE
+### CREATE and MERGE
 
-`CREATE` tạo phần tử mới mỗi lần pattern được thực thi. `MERGE` tìm phần tử phù hợp và chỉ tạo phần tử khi chưa tồn tại. Vì vậy, counter của `MERGE` phụ thuộc trạng thái dữ liệu:
+`CREATE` creates new elements every time the pattern executes. `MERGE` looks for a matching element and only creates it if it does not already exist. Therefore, `MERGE` counters depend on current data state:
 
 ```java
 import org.neo4j.driver.summary.ResultSummary;
 import org.neo4j.driver.summary.SummaryCounters;
 import org.springframework.data.neo4j.core.Neo4jClient;
 
-// neo4jClient được inject qua constructor của service.
+// neo4jClient is injected via the service constructor.
 ResultSummary summary = neo4jClient.query("""
         MERGE (p:Person {id: $id})
         ON CREATE SET p.name = $name
@@ -201,16 +201,16 @@ ResultSummary summary = neo4jClient.query("""
 SummaryCounters counters = summary.counters();
 ```
 
-Nếu node chưa tồn tại, `nodesCreated()` có thể tăng. Nếu node đã tồn tại, không có node mới được tạo; `propertiesSet()` có thể tăng do `lastSeen` được cập nhật. Đừng suy ra số lần query match từ `nodesCreated()`.
+If the node did not exist, `nodesCreated()` can increase. If the node already existed, no new node is created; `propertiesSet()` can increase because `lastSeen` was updated. Do not infer the number of matched rows from `nodesCreated()`.
 
-### SET property và label
+### SET Properties and Labels
 
 ```java
 import org.neo4j.driver.summary.ResultSummary;
 import org.neo4j.driver.summary.SummaryCounters;
 import org.springframework.data.neo4j.core.Neo4jClient;
 
-// neo4jClient được inject qua constructor của service.
+// neo4jClient is injected via the service constructor.
 ResultSummary summary = neo4jClient.query("""
         MATCH (p:Person {id: $id})
         SET p.name = $name,
@@ -226,19 +226,19 @@ int propertiesSet = counters.propertiesSet();
 int labelsAdded = counters.labelsAdded();
 ```
 
-`propertiesSet()` phản ánh số thao tác đặt property trên cả node và relationship. `labelsAdded()` đếm label được thêm vào node. Nếu node không tồn tại nên `MATCH` không tạo dòng nào, các counter thay đổi tương ứng sẽ là `0`.
+`propertiesSet()` reflects the number of property assignments across both nodes and relationships. `labelsAdded()` counts labels added to nodes. If the node does not exist so `MATCH` produces zero rows, the corresponding change counters will be `0`.
 
-## 6. Đọc counter khi xóa relationship và node
+## 6. Reading Counters When Deleting Relationships and Nodes
 
-### Chỉ xóa relationship
+### Deleting Only a Relationship
 
-Nếu mục tiêu là gỡ cạnh `KNOWS` nhưng giữ hai node:
+If the goal is to remove the `KNOWS` edge while keeping both nodes:
 
 ```java
 import org.neo4j.driver.summary.ResultSummary;
 import org.springframework.data.neo4j.core.Neo4jClient;
 
-// neo4jClient được inject qua constructor của service.
+// neo4jClient is injected via the service constructor.
 ResultSummary summary = neo4jClient.query("""
         MATCH (p:Person {id: $personId})-[r:KNOWS]->(f:Person {id: $friendId})
         DELETE r
@@ -250,16 +250,16 @@ ResultSummary summary = neo4jClient.query("""
 int relationshipsDeleted = summary.counters().relationshipsDeleted();
 ```
 
-Nếu có một relationship phù hợp, counter `relationshipsDeleted()` tăng tương ứng. `nodesDeleted()` vẫn là `0` vì câu lệnh chỉ xóa cạnh.
+If a matching relationship exists, `relationshipsDeleted()` increases accordingly. `nodesDeleted()` stays `0` because the statement only deletes the edge.
 
-### Xóa node cùng các relationship kề
+### Deleting a Node Along with Its Adjacent Relationships
 
 ```java
 import org.neo4j.driver.summary.ResultSummary;
 import org.neo4j.driver.summary.SummaryCounters;
 import org.springframework.data.neo4j.core.Neo4jClient;
 
-// neo4jClient được inject qua constructor của service.
+// neo4jClient is injected via the service constructor.
 ResultSummary summary = neo4jClient.query("""
         MATCH (p:Person {id: $personId})
         DETACH DELETE p
@@ -272,37 +272,37 @@ int nodesDeleted = counters.nodesDeleted();
 int relationshipsDeleted = counters.relationshipsDeleted();
 ```
 
-`DETACH DELETE` xóa node được match cùng các relationship kề với node đó. Vì vậy, một thao tác xóa node có thể đồng thời làm tăng cả `nodesDeleted()` và `relationshipsDeleted()`. Nếu dùng `DELETE p` trong khi node vẫn còn relationship, Neo4j từ chối xóa; hãy chỉ dùng `DETACH DELETE` khi nghiệp vụ thực sự cho phép gỡ mọi cạnh kề.
+`DETACH DELETE` deletes the matched node together with all relationships connected to it. Thus, deleting one node can simultaneously increment both `nodesDeleted()` and `relationshipsDeleted()`. Using `DELETE p` while the node still has relationships causes Neo4j to reject the deletion; use `DETACH DELETE` only when the business logic genuinely permits removing all adjacent edges.
 
-## 7. Counter không phải số record hoặc số entity được match
+## 7. Counters Are Not the Number of Returned Records or Matched Entities
 
-Một truy vấn có thể match nhiều record nhưng không tạo node mới. Ngược lại, một record có thể tạo nhiều node hoặc relationship qua `UNWIND` hay pattern nhiều phần tử.
+A query may match many records without creating any new nodes. Conversely, a single query execution can create multiple nodes or relationships via `UNWIND` or multi-element patterns.
 
-Ví dụ:
+Example:
 
 ```cypher
 UNWIND $names AS name
 CREATE (:Person {name: name})
 ```
 
-Nếu `$names` có bốn phần tử, một câu query có thể tạo bốn node. `nodesCreated()` trả số node được tạo, không phải số record trả về cho client.
+If `$names` has four elements, one query execution can create four nodes. `nodesCreated()` returns the number of created nodes, not the number of records returned to the client.
 
-Phân biệt các loại số liệu:
+Distinguish the different metrics:
 
-| Số liệu | Trả lời câu hỏi |
+| Metric | Question answered |
 |---|---|
-| `records.size()` | Query trả về bao nhiêu record? |
-| `nodesCreated()` | Query tạo bao nhiêu node? |
-| `nodesDeleted()` | Query xóa bao nhiêu node? |
-| `relationshipsCreated()` | Query tạo bao nhiêu relationship? |
-| `relationshipsDeleted()` | Query xóa bao nhiêu relationship? |
-| `propertiesSet()` | Query đặt bao nhiêu property? |
+| `records.size()` | How many records did the query return? |
+| `nodesCreated()` | How many nodes did the query create? |
+| `nodesDeleted()` | How many nodes did the query delete? |
+| `relationshipsCreated()` | How many relationships did the query create? |
+| `relationshipsDeleted()` | How many relationships did the query delete? |
+| `propertiesSet()` | How many properties did the query set? |
 
-Không dùng số record trả về để báo số node hoặc relationship đã thay đổi. Khi cần cả hai, hãy dùng truy vấn trả record qua `fetch()` và chọn cách thống kê phù hợp, hoặc chạy một query ghi không trả record và đọc counters từ `ResultSummary`.
+Do not use returned record counts to report how many nodes or relationships were modified. When you need both, either use a query returning records via `fetch()` with appropriate aggregations, or run a write query without returning records and inspect counters from `ResultSummary`.
 
-## 8. Transaction và ý nghĩa của summary
+## 8. Transactions and What the Summary Means
 
-`ResultSummary` mô tả kết quả thực thi của câu lệnh. Trong một service có transaction bao ngoài, query có thể chạy thành công và trả counters trước khi transaction của service được commit:
+`ResultSummary` describes the execution result of the statement. Inside a service with an enclosing transaction, a query can succeed and return counters before the service transaction commits:
 
 ```java
 import org.neo4j.driver.summary.ResultSummary;
@@ -342,20 +342,20 @@ public class PersonImportService {
 }
 ```
 
-Nếu một thao tác sau đó làm transaction rollback, các thay đổi trong transaction không được commit dù câu lệnh trước đó đã trả summary. Vì vậy, counters là bằng chứng về tác động của query trong transaction tại thời điểm thực thi, không phải biên nhận commit cuối cùng. Khi cần thông báo trạng thái đã lưu bền vững, chỉ phát sự kiện hoặc trả xác nhận sau khi ranh giới transaction hoàn tất thành công.
+If a subsequent operation causes the transaction to roll back, changes inside the transaction are not committed even though the earlier statement returned a summary. Therefore, counters reflect the query's effect inside the transaction at execution time, not a final commit receipt. When you need to announce durable persistence, publish events or emit confirmation only after the transaction boundary completes successfully.
 
-Không bắt exception rồi vẫn trả report như thể query đã thành công. Nếu query lỗi, `run()` ném exception và không có `ResultSummary` hợp lệ để đọc. Hãy để exception đi qua transaction boundary hoặc chuyển thành lỗi nghiệp vụ theo chính sách của ứng dụng.
+Do not catch an exception and return a report as if the query succeeded. If the query fails, `run()` throws an exception and there is no valid `ResultSummary` to inspect. Let exceptions propagate across the transaction boundary or translate them into business errors according to application policy.
 
 ## 9. Reactive Neo4jClient
 
-Với reactive client, chữ ký `run()` khác imperative client:
+With the reactive client, the signature of `run()` differs from the imperative client:
 
 ```java
 import reactor.core.publisher.Mono;
 import org.neo4j.driver.summary.ResultSummary;
 import org.springframework.data.neo4j.core.ReactiveNeo4jClient;
 
-// reactiveNeo4jClient được inject qua constructor của service.
+// reactiveNeo4jClient is injected via the service constructor.
 Mono<ResultSummary> summaryPublisher = reactiveNeo4jClient
     .query("CREATE (:Person {id: $id, name: $name})")
     .bind(personId).to("id")
@@ -363,7 +363,7 @@ Mono<ResultSummary> summaryPublisher = reactiveNeo4jClient
     .run();
 ```
 
-`run()` trả `Mono<ResultSummary>`. Query chỉ thực sự được thực thi khi publisher được subscribe hoặc được compose vào một pipeline có subscriber. Không gọi `block()` trong luồng xử lý reactive để chờ kết quả; hãy chuyển summary thành DTO ngay trong pipeline:
+`run()` returns `Mono<ResultSummary>`. The query executes only when the publisher is subscribed to or composed into a subscribed pipeline. Do not call `block()` inside a reactive flow to wait for the result; transform the summary into a DTO directly within the pipeline:
 
 ```java
 Mono<GraphWriteReport> report = reactiveNeo4jClient
@@ -382,11 +382,11 @@ Mono<GraphWriteReport> report = reactiveNeo4jClient
     ));
 ```
 
-Reactive API thực thi khi subscribe; chỉ tạo `Mono` rồi bỏ đó sẽ không chạy query. Giữ pipeline non-blocking để transaction reactive và backpressure hoạt động đúng.
+The reactive API executes on subscription; merely creating a `Mono` and discarding it will not run the query. Keep the pipeline non-blocking so reactive transactions and backpressure work properly.
 
-## 10. Timing, plan và profile trong ResultSummary
+## 10. Timing, Plan, and Profile in ResultSummary
 
-Ngoài counters, summary còn cung cấp thông tin phục vụ chẩn đoán:
+Beyond counters, the summary provides diagnostic details:
 
 ```java
 import java.util.concurrent.TimeUnit;
@@ -395,40 +395,40 @@ long availableMs = summary.resultAvailableAfter(TimeUnit.MILLISECONDS);
 long consumedMs = summary.resultConsumedAfter(TimeUnit.MILLISECONDS);
 ```
 
-`resultAvailableAfter` đo thời gian phía server đến khi kết quả sẵn sàng; `resultConsumedAfter` đo thời gian phía server để tiêu thụ hết kết quả. Với query ghi không trả record, hai giá trị giúp quan sát thời gian xử lý phía server nhưng không thay thế metrics tổng thể của ứng dụng.
+`resultAvailableAfter` measures server-side time until results are ready; `resultConsumedAfter` measures server-side time to consume all results. For write queries returning no records, these two metrics help observe server processing time, though they do not replace overall application metrics.
 
-Để xem kế hoạch mà Neo4j dự kiến dùng, chạy `EXPLAIN` và kiểm tra `summary.queryPlan()`. Để xem thông tin profile thực tế, chạy `PROFILE` trong môi trường phù hợp và kiểm tra `summary.queryProfile()`. Hai API trả `Optional`, vì vậy không phải summary nào cũng có plan hoặc profile.
+To inspect the plan Neo4j intends to use, run `EXPLAIN` and check `summary.queryPlan()`. To inspect actual execution profile metrics, run `PROFILE` in an appropriate environment and check `summary.queryProfile()`. Both APIs return `Optional`, so not every summary includes a plan or profile.
 
-Không nên chạy `PROFILE` một cách tùy tiện cho thao tác ghi trên production: `PROFILE` thực thi query thật. Với thao tác ghi, chỉ profile trên dữ liệu và môi trường có thể kiểm soát.
+Avoid running `PROFILE` indiscriminately on production write operations: `PROFILE` actually executes the query. For write statements, profile only against controlled data and environments.
 
-## 11. Những lỗi thường gặp
+## 11. Common Mistakes
 
-| Biểu hiện | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 |---|---|---|
-| Không lấy được record sau `run()` | `run()` dành cho query không mong đợi kết quả record | Dùng `fetch().one()`, `first()` hoặc `all()` khi cần đọc |
-| Không có `ResultSummary` | Query ném lỗi trước khi hoàn tất | Xử lý exception và kiểm tra Cypher, parameter, constraint |
-| `nodesCreated()` bằng 0 dù query chạy | Query chỉ cập nhật property, match không có node hoặc `MERGE` tìm thấy node cũ | Kiểm tra tất cả counters và dữ liệu trước khi chạy |
-| `relationshipsDeleted()` tăng khi xóa node | `DETACH DELETE` xóa cả các cạnh kề | Diễn giải đồng thời `nodesDeleted()` và `relationshipsDeleted()` |
-| `nodesDeleted()` bằng 0 nhưng query không lỗi | Không có node nào khớp pattern `MATCH` | Kiểm tra điều kiện và ID truyền vào |
-| `propertiesSet()` lớn hơn số node | Mỗi node hoặc relationship có thể đặt nhiều property | Đọc counter theo đúng loại thay đổi, không xem đây là số node |
-| `containsUpdates()` là false | Query không làm thay đổi dữ liệu/schema | Kiểm tra query có thực sự ghi hoặc có match được dữ liệu không |
-| Reactive query không chạy | `Mono<ResultSummary>` chưa được subscribe/compose | Trả publisher cho tầng gọi hoặc ghép vào pipeline reactive |
-| Report báo thành công nhưng dữ liệu không còn | Transaction bao ngoài đã rollback sau khi summary được tạo | Chỉ xác nhận commit sau khi transaction boundary hoàn tất |
+| Cannot retrieve records after `run()` | `run()` is intended for queries not expecting record results | Use `fetch().one()`, `first()`, or `all()` when reading records |
+| No `ResultSummary` available | Query threw an exception before completing | Handle exceptions and inspect Cypher, parameters, and constraints |
+| `nodesCreated()` is 0 even though query ran | Query only updates properties, `MATCH` found no nodes, or `MERGE` matched an existing node | Inspect all counters and pre-existing data |
+| `relationshipsDeleted()` increases when deleting a node | `DETACH DELETE` also deletes adjacent edges | Interpret `nodesDeleted()` and `relationshipsDeleted()` together |
+| `nodesDeleted()` is 0 without an error | No node matched the `MATCH` pattern | Check conditions and supplied IDs |
+| `propertiesSet()` is larger than the node count | Each node or relationship can have multiple properties set | Interpret each counter by change type rather than assuming it counts nodes |
+| `containsUpdates()` is false | Query made no data or schema changes | Verify the query actually writes or matches target data |
+| Reactive query does not run | `Mono<ResultSummary>` was not subscribed to or composed | Return the publisher to the caller or wire it into a reactive pipeline |
+| Report claims success yet data is missing | Enclosing transaction rolled back after the summary was produced | Confirm durable writes only after the transaction boundary commits |
 
-## 12. Tự kiểm tra
+## 12. Self-Check
 
-1. Khi nào nên kết thúc truy vấn `Neo4jClient` bằng `run()` thay vì `fetch()`?
-2. `ResultSummary` nằm trong package nào và được trả về khi nào?
-3. Phân biệt `nodesCreated()` với số record query trả về.
-4. Khi xóa một relationship mà giữ nguyên hai node, counter nào cần kiểm tra?
-5. Vì sao `DETACH DELETE` có thể làm tăng cả `nodesDeleted()` và `relationshipsDeleted()`?
-6. `propertiesSet()` có phải số node được cập nhật không? Vì sao?
-7. Reactive `run()` trả về kiểu gì và khi nào query được thực thi?
-8. Vì sao counters không phải bằng chứng transaction bao ngoài đã commit?
+1. When should you terminate a `Neo4jClient` query with `run()` instead of `fetch()`?
+2. Which package does `ResultSummary` belong to, and when is it returned?
+3. Distinguish `nodesCreated()` from the number of records returned by a query.
+4. When deleting a relationship while keeping both nodes, which counter should you check?
+5. Why can `DETACH DELETE` increment both `nodesDeleted()` and `relationshipsDeleted()`?
+6. Does `propertiesSet()` represent the number of updated nodes? Why or why not?
+7. What type does reactive `run()` return, and when does the query execute?
+8. Why are counters not proof that an enclosing transaction has committed?
 
-`run()` là lựa chọn dành cho câu lệnh không cần record và trả `ResultSummary` để kiểm tra tác động của query. Dùng `SummaryCounters` để đọc số node, relationship, property và thay đổi schema; phân biệt rõ counters với số record hoặc số entity được match. Với reactive client, xử lý `Mono<ResultSummary>` trong pipeline; với transaction bao ngoài, chỉ xác nhận dữ liệu đã commit sau khi transaction hoàn tất.
+`run()` is the choice for statements that do not need records and returns `ResultSummary` to inspect query effects. Use `SummaryCounters` to read created/deleted nodes, relationships, properties, and schema changes; clearly distinguish counters from record counts or matched entity counts. With the reactive client, process `Mono<ResultSummary>` in the pipeline; with enclosing transactions, confirm committed data only after the transaction completes.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j — Neo4jClient: retrieving result summaries](https://docs.spring.io/spring-data/neo4j/reference/appendix/neo4j-client.html)
 - [Neo4j Java Driver — ResultSummary API](https://neo4j.com/docs/api/java-driver/current/org.neo4j.driver/org/neo4j/driver/summary/ResultSummary.html)

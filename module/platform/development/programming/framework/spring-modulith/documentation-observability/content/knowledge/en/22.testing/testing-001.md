@@ -1,52 +1,52 @@
-# Kiểm thử endpoint module actuator
+# Testing the Module Actuator Endpoint
 
-Trong ứng dụng Spring Boot dùng Spring Modulith, endpoint Actuator `modulith` công bố cấu trúc application module đang được ứng dụng nhận diện. Sau khi triển khai, người vận hành có thể gọi `GET /actuator/modulith` để xem module names, base packages và dependency. Nhưng endpoint chỉ hữu ích khi được đăng ký, expose và bảo vệ đúng cách; cấu trúc JSON cũng cần ổn định đủ để công cụ vận hành có thể đọc.
+In a Spring Boot application using Spring Modulith, the `modulith` Actuator endpoint exposes the application module structure recognized by the application. After deployment, operators can call `GET /actuator/modulith` to inspect module names, base packages, and dependencies. However, the endpoint is only useful when it is properly registered, exposed, and secured; its JSON structure must also be stable enough for operational tooling to read.
 
-Bài này hướng dẫn kiểm thử endpoint module actuator ở cấp HTTP integration test. Ta sẽ khởi động Spring ApplicationContext thật, gửi request bằng MockMvc hoặc WebTestClient, kiểm tra JSON module structure, xác nhận dependency direction, thử trường hợp endpoint không được expose và kiểm tra authorization. Cuối bài phân biệt kiểm thử endpoint với kiểm thử quy tắc kiến trúc và kiểm thử nghiệp vụ từng module.
+This lesson guides you through testing the module actuator endpoint at the HTTP integration test level. We will start a real Spring ApplicationContext, send requests using MockMvc or WebTestClient, inspect the module structure JSON, verify dependency directions, test the case where the endpoint is not exposed, and test authorization. At the end of the lesson, we distinguish endpoint testing from architectural rule verification and per-module business logic testing.
 
-Bài thuộc chương **Kiểm thử** của học phần `SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY`. Học phần dùng Spring Modulith để sinh tài liệu ranh giới application module và quan sát tương tác giữa các phần trong ứng dụng Spring Boot thông qua module graph, Actuator, event metrics, tracing và context propagation. Mục tiêu ở đây là bảo đảm operator endpoint phản ánh module model của bản ứng dụng đang chạy, đồng thời không vô tình mở endpoint cho người không có quyền.
+This lesson belongs to the **Testing** chapter of the `SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY` course. The course uses Spring Modulith to generate documentation of application module boundaries and observe interactions between parts of a Spring Boot application through the module graph, Actuator, event metrics, tracing, and context propagation. The goal here is to ensure the operator endpoint reflects the module model of the running application build while not accidentally exposing the endpoint to unauthorized users.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Chuẩn bị dependency và cấu hình để test endpoint `modulith`.
-- Dùng `@SpringBootTest` và MockMvc để kiểm tra HTTP contract.
-- Kiểm tra module names, `basePackage`, dependency `target` và dependency types trong JSON.
-- Xác nhận Actuator root công bố link `modulith`.
-- Kiểm tra hành vi khi endpoint không được expose hoặc bị chặn bởi security.
-- Chọn MockMvc, WebTestClient hoặc real server test theo loại ứng dụng.
-- Phân biệt endpoint test với `ApplicationModules.verify()` và `@ApplicationModuleTest`.
-- Đưa các kiểm tra cần thiết vào CI mà không khóa test vào toàn bộ JSON implementation detail.
+- Prepare dependencies and configuration to test the `modulith` endpoint.
+- Use `@SpringBootTest` and MockMvc to verify the HTTP contract.
+- Verify module names, `basePackage`, dependency `target`, and dependency types in JSON.
+- Confirm that the Actuator root advertises the `modulith` link.
+- Test behavior when the endpoint is not exposed or is blocked by security.
+- Choose MockMvc, WebTestClient, or a real server test based on the application type.
+- Distinguish endpoint testing from `ApplicationModules.verify()` and `@ApplicationModuleTest`.
+- Add the necessary checks to CI without locking tests to every JSON implementation detail.
 
-> **Phạm vi ví dụ:** Spring Boot 3.5.x và Spring Modulith 1.4.x, JUnit 5, Spring Boot Test, MockMvc và Spring Security Test khi cần. Endpoint ID là `modulith`, URL mặc định là `/actuator/modulith`. Nếu ứng dụng đổi management base path, context path hoặc management port, hãy cập nhật URL trong test theo cấu hình thật.
+> **Example scope:** Spring Boot 3.5.x and Spring Modulith 1.4.x, JUnit 5, Spring Boot Test, MockMvc, and Spring Security Test when needed. The endpoint ID is `modulith`, and the default URL is `/actuator/modulith`. If the application changes the management base path, context path, or management port, update the URL in your tests according to the actual configuration.
 
-## 1. Kiểm thử endpoint để xác nhận điều gì?
+## 1. What Does Endpoint Testing Verify?
 
-Endpoint module actuator có nhiệm vụ công bố `ApplicationModules` metadata dưới dạng JSON. Kiểm thử endpoint cần xác nhận ít nhất bốn lớp:
+The module actuator endpoint is responsible for exposing `ApplicationModules` metadata as JSON. Endpoint testing should verify at least four layers:
 
-1. **Registration:** Spring Modulith actuator support có trên runtime classpath và endpoint được đăng ký.
-2. **Exposure:** endpoint được expose qua HTTP theo cấu hình Actuator.
-3. **Contract:** response có module và dependency mà ứng dụng mong đợi.
-4. **Access control:** chỉ identity được phép mới đọc được cấu trúc module.
+1. **Registration:** Spring Modulith actuator support is on the runtime classpath and the endpoint is registered.
+2. **Exposure:** the endpoint is exposed over HTTP according to Actuator configuration.
+3. **Contract:** the response contains the modules and dependencies expected by the application.
+4. **Access control:** only authorized identities can read the module structure.
 
-Ví dụ một ứng dụng có các module `order`, `inventory`, `payment` và `notification`. Endpoint test có thể xác nhận `order` tồn tại, package gốc đúng và dependency của `order` trỏ tới `inventory`.
+For example, consider an application with `order`, `inventory`, `payment`, and `notification` modules. An endpoint test can confirm that `order` exists, its root package is correct, and `order`'s dependency points to `inventory`.
 
 ```mermaid
 flowchart TD
-    A["Khởi động Spring ApplicationContext"] --> B["Đăng ký Modulith actuator endpoint"]
-    B --> C["Expose qua Actuator web"]
-    C --> D["Gửi GET /actuator/modulith"]
+    A["Start Spring ApplicationContext"] --> B["Register Modulith actuator endpoint"]
+    B --> C["Expose via Actuator web"]
+    C --> D["Send GET /actuator/modulith"]
     D --> E{"HTTP status"}
-    E -->|200| F["Kiểm tra JSON module contract"]
-    E -->|401/403| G["Kiểm tra authentication/authorization"]
-    E -->|404| H["Kiểm tra dependency, exposure và URL"]
-    F --> I["So sánh module/dependency với kỳ vọng"]
+    E -->|200| F["Verify JSON module contract"]
+    E -->|401/403| G["Verify authentication/authorization"]
+    E -->|404| H["Check dependency, exposure, and URL"]
+    F --> I["Compare modules/dependencies with expectations"]
 ```
 
-Một test endpoint tốt không cần assert toàn bộ JSON response. Hãy kiểm tra những phần contract mà operator hoặc automation thực sự sử dụng: module key, base package và một số dependency quan trọng. Những field không liên quan có thể được Spring Modulith mở rộng trong phiên bản sau.
+A good endpoint test does not need to assert the entire JSON response. Check the parts of the contract that operators or automation actually rely on: module keys, base packages, and key dependencies. Unrelated fields may be extended by Spring Modulith in future versions.
 
-## 2. Chuẩn bị dependency và cấu hình test
+## 2. Preparing Dependencies and Test Configuration
 
-Nếu ứng dụng chỉ cần module actuator, dependency runtime thường gồm:
+If the application only needs the module actuator, the runtime dependencies typically include:
 
 ```xml
 <dependencies>
@@ -69,9 +69,9 @@ Nếu ứng dụng chỉ cần module actuator, dependency runtime thường g�
 </dependencies>
 ```
 
-Nếu ứng dụng đã dùng `spring-modulith-starter-insight`, starter này cung cấp actuator integration cùng các thành phần observability của Spring Modulith; không cần thêm `spring-modulith-actuator` lần nữa chỉ để đăng ký cùng endpoint.
+If the application already uses `spring-modulith-starter-insight`, this starter provides actuator integration along with Spring Modulith observability components; you do not need to add `spring-modulith-actuator` again just to register the same endpoint.
 
-Nếu cần kiểm tra security bằng `@WithMockUser` hoặc `user(...)`, bổ sung:
+If you need to test security using `@WithMockUser` or `user(...)`, add:
 
 ```xml
 <dependency>
@@ -81,11 +81,11 @@ Nếu cần kiểm tra security bằng `@WithMockUser` hoặc `user(...)`, bổ 
 </dependency>
 ```
 
-Các version nên được quản lý bằng Spring Boot và Spring Modulith BOM tương thích. Đừng ép riêng version của actuator module khác dòng với các artifact Spring Modulith còn lại.
+Versions should be managed by compatible Spring Boot and Spring Modulith BOMs. Do not force a separate version of the actuator module from a different release line than the rest of the Spring Modulith artifacts.
 
-### Cấu hình expose cho test
+### Exposure Configuration for Tests
 
-Trong production, chỉ expose endpoint cần thiết. Với test, có thể đặt property trực tiếp trên test class:
+In production, expose only the necessary endpoints. For tests, you can set properties directly on the test class:
 
 ```java
 @SpringBootTest(properties = {
@@ -93,13 +93,13 @@ Trong production, chỉ expose endpoint cần thiết. Với test, có thể đ�
 })
 ```
 
-Cấu hình này làm endpoint có mặt trong context của test. Nếu ứng dụng có `management.endpoints.web.base-path` tùy chỉnh, test phải gọi đúng base path đó. Không cần sửa `application.yml` production chỉ để phục vụ một test.
+This configuration makes the endpoint available in the test context. If the application has a custom `management.endpoints.web.base-path`, the test must call that exact base path. There is no need to modify production `application.yml` just to serve a test.
 
-## 3. Hiểu JSON contract cần kiểm tra
+## 3. Understanding the JSON Contract to Verify
 
-Endpoint trả về một JSON object, trong đó key cấp cao nhất là technical name của application module. Một entry có thể chứa `displayName`, `basePackage`, `parent`, `nested` và `dependencies`.
+The endpoint returns a JSON object whose top-level keys are the technical names of the application modules. An entry may contain `displayName`, `basePackage`, `parent`, `nested`, and `dependencies`.
 
-Ví dụ response rút gọn:
+Abbreviated example response:
 
 ```json
 {
@@ -130,26 +130,26 @@ Ví dụ response rút gọn:
 }
 ```
 
-Một số assertion phù hợp:
+Suitable assertions include:
 
-| JSON path | Điều cần xác nhận |
+| JSON path | What to verify |
 | --- | --- |
-| `$.order` | Module `order` có được phát hiện |
-| `$.order.basePackage` | Package gốc đúng với layout đã thiết kế |
-| `$.order.displayName` | Tên hiển thị đúng nếu được dùng trong operator tooling |
-| `$.order.dependencies[*].target` | Các module mà `order` phụ thuộc |
-| `$.order.dependencies[*].types` | Kiểu dependency được công bố |
-| `$._links.modulith.href` | Actuator root có công bố endpoint |
+| `$.order` | Whether the `order` module is detected |
+| `$.order.basePackage` | Whether the root package matches the designed layout |
+| `$.order.displayName` | Whether the display name is correct if used in operator tooling |
+| `$.order.dependencies[*].target` | Modules that `order` depends on |
+| `$.order.dependencies[*].types` | Exposed dependency types |
+| `$._links.modulith.href` | Whether the Actuator root advertises the endpoint |
 
-**Hướng dependency cần được hiểu đúng:** `dependencies` nằm trong entry của module hiện tại; `target` là module mà entry đó phụ thuộc. Ví dụ `order.dependencies` có target `inventory` nghĩa là `order` phụ thuộc `inventory`.
+**Dependency direction must be understood correctly:** `dependencies` lives inside the entry of the current module; `target` is the module that this entry depends on. For example, `order.dependencies` having target `inventory` means `order` depends on `inventory`.
 
-Không nên kiểm tra bằng cách so sánh cả response với một JSON string dài. Cách đó dễ làm test hỏng khi thứ tự key, field bổ sung hoặc formatting thay đổi mà contract quan trọng vẫn đúng.
+Do not test by comparing the entire response against a long JSON string. That approach easily breaks tests when key ordering, additional fields, or formatting change while the core contract remains valid.
 
-## 4. Integration test cơ bản bằng MockMvc
+## 4. Basic Integration Testing with MockMvc
 
-Với ứng dụng Spring MVC/Servlet, `@SpringBootTest` kết hợp `@AutoConfigureMockMvc` khởi động ApplicationContext và cung cấp MockMvc mà không cần mở cổng HTTP thật.
+For Spring MVC/Servlet applications, `@SpringBootTest` combined with `@AutoConfigureMockMvc` starts the ApplicationContext and provides MockMvc without opening a real HTTP port.
 
-Đặt test trong source set `src/test/java`, ở package có thể tìm thấy class `@SpringBootApplication` của dự án.
+Place the test in the `src/test/java` source set, in a package where the project's `@SpringBootApplication` class can be discovered.
 
 ```java
 package com.example.shop;
@@ -194,13 +194,13 @@ class ModulithEndpointIntegrationTest {
 }
 ```
 
-Test này xác nhận endpoint trả HTTP 200, JSON có module `order` và `inventory`, package gốc của `order` đúng, và dependency target `inventory` được công bố.
+This test confirms that the endpoint returns HTTP 200, the JSON contains the `order` and `inventory` modules, the root package of `order` is correct, and the dependency target `inventory` is exposed.
 
-Thay `com.example.shop.order` cùng tên module theo cấu trúc package thật. Nếu ứng dụng không có dependency trực tiếp từ `order` tới `inventory`, hãy kiểm tra một dependency đã được thiết kế và có trong module model của dự án; không thêm dependency giả chỉ để làm test pass.
+Replace `com.example.shop.order` and the module names according to your actual package structure. If the application does not have a direct dependency from `order` to `inventory`, verify a dependency that was designed and exists in your project's module model; do not add a fake dependency just to make the test pass.
 
-### Với ứng dụng WebFlux
+### For WebFlux Applications
 
-Nếu ứng dụng dùng WebFlux, có thể dùng `WebTestClient` thay cho MockMvc. Với mock web environment, Spring Boot có thể cấu hình client để gọi endpoint mà không cần mở cổng thật:
+If the application uses WebFlux, you can use `WebTestClient` instead of MockMvc. With a mock web environment, Spring Boot can configure the client to call the endpoint without opening a real port:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -232,15 +232,15 @@ class ModulithEndpointWebFluxTest {
 }
 ```
 
-Chọn client theo web stack thực tế. MockMvc dành cho Servlet/Spring MVC; WebTestClient phù hợp với WebFlux và cũng có thể dùng với server thật. Nếu classpath có cả MVC lẫn WebFlux, Spring Boot có thể chọn MVC theo mặc định; hãy cấu hình `spring.main.web-application-type=reactive` trong test nếu ứng dụng cần kiểm tra reactive stack.
+Choose the client according to your actual web stack. MockMvc is for Servlet/Spring MVC; WebTestClient suits WebFlux and can also be used against a real server. If both MVC and WebFlux are on the classpath, Spring Boot may choose MVC by default; configure `spring.main.web-application-type=reactive` in the test if the application needs to test the reactive stack.
 
-### Có cần assert Content-Type?
+### Should You Assert Content-Type?
 
-Có thể kiểm tra response có media type JSON tương ứng với phiên bản Spring Boot/Actuator đang dùng. Actuator có thể dùng vendor media type như `application/vnd.spring-boot.actuator.v3+json`, vì vậy tránh giả định mọi phiên bản đều trả đúng chuỗi `application/json`. Các assertion `jsonPath` ở trên đã kiểm tra response có thể được parse như JSON.
+You can check that the response has a JSON media type matching the Spring Boot/Actuator version in use. Actuator may use a vendor media type such as `application/vnd.spring-boot.actuator.v3+json`, so avoid assuming every version returns the exact string `application/json`. The `jsonPath` assertions above already verify that the response can be parsed as JSON.
 
-## 5. Kiểm tra Actuator root discovery link
+## 5. Checking the Actuator Root Discovery Link
 
-Ngoài gọi endpoint trực tiếp, có thể kiểm tra root Actuator công bố link `modulith`. Điều này hữu ích khi operator tool khám phá endpoint từ root thay vì hard-code path.
+In addition to calling the endpoint directly, you can verify that the Actuator root advertises the `modulith` link. This is useful when operator tools discover endpoints from the root instead of hard-coding paths.
 
 ```java
 @Test
@@ -252,13 +252,13 @@ void actuatorRootAdvertisesModulithEndpoint() throws Exception {
 }
 ```
 
-Link thực tế phụ thuộc `management.endpoints.web.base-path`, context path, management port, reverse proxy và cấu hình discovery. Nếu dự án có base path riêng, assertion nên dùng URL tương ứng hoặc kiểm tra phần path cần thiết thay vì cố định toàn bộ host.
+The actual link depends on `management.endpoints.web.base-path`, context path, management port, reverse proxy, and discovery configuration. If the project uses a custom base path, the assertion should use the corresponding URL or check the required path suffix rather than hard-coding the entire host.
 
-Nếu Actuator root discovery bị tắt hoặc bị giới hạn, test link có thể không phù hợp dù endpoint trực tiếp vẫn hoạt động. Khi đó, test trực tiếp `GET /actuator/modulith` là contract chính.
+If Actuator root discovery is disabled or restricted, testing the link may not be appropriate even though the direct endpoint still works. In that case, testing `GET /actuator/modulith` directly is the primary contract.
 
-## 6. Kiểm tra endpoint không được expose
+## 6. Testing When the Endpoint Is Not Exposed
 
-Một test âm tính giúp bảo đảm endpoint không xuất hiện khi cấu hình không cho phép. Hãy dùng một test class/context riêng để tránh property của test expose endpoint làm ảnh hưởng kết quả.
+A negative test ensures the endpoint does not appear when configuration disallows it. Use a separate test class/context so properties from the test that exposes the endpoint do not interfere with the result.
 
 ```java
 package com.example.shop;
@@ -289,20 +289,20 @@ class ModulithEndpointNotExposedTest {
 }
 ```
 
-Test này giả định endpoint actuator đã được đăng ký nhưng không được expose qua web, và security không biến request thành 401/403 trước khi kiểm tra mapping. Nếu ứng dụng có custom security hoặc management base path, hãy điều chỉnh expected status và URL theo hành vi thực tế.
+This test assumes the actuator endpoint is registered but not exposed over the web, and that security does not turn the request into a 401/403 before checking mappings. If the application has custom security or a custom management base path, adjust the expected status and URL to match actual behavior.
 
-**Không nhầm hai tình huống:**
+**Do not confuse these two situations:**
 
-- Thiếu `spring-modulith-actuator` hoặc Insight starter: endpoint có thể không được đăng ký.
-- Có dependency nhưng không có `modulith` trong `management.endpoints.web.exposure.include`: endpoint không được công bố qua HTTP.
+- Missing `spring-modulith-actuator` or Insight starter: the endpoint may not be registered at all.
+- Having the dependency but omitting `modulith` from `management.endpoints.web.exposure.include`: the endpoint is not published over HTTP.
 
-Cả hai đều có thể khiến request trả 404, nhưng nguyên nhân và cách khắc phục khác nhau.
+Both can cause the request to return 404, but the cause and fix are different.
 
-## 7. Kiểm tra authorization với Spring Security
+## 7. Testing Authorization with Spring Security
 
-Exposure không thay thế authorization. Nếu ứng dụng dùng Spring Security, endpoint module structure có thể chỉ dành cho role vận hành.
+Exposure does not replace authorization. If the application uses Spring Security, the module structure endpoint may be restricted to operations roles only.
 
-Ví dụ security configuration minh họa cho endpoint actuator:
+Example security configuration illustrating protection for the actuator endpoint:
 
 ```java
 import static org.springframework.security.config.Customizer.withDefaults;
@@ -340,9 +340,9 @@ class ActuatorSecurityConfiguration {
 }
 ```
 
-Đây là ví dụ về hai filter chain: chain đầu dành riêng cho endpoint `modulith`, chain thứ hai xử lý phần ứng dụng còn lại. Nếu dự án đã có security chains, hãy tích hợp matcher và role vào cấu hình hiện hữu thay vì thêm một chain trùng hoặc làm thay đổi quy tắc truy cập của ứng dụng.
+This is an example of two filter chains: the first dedicated to the `modulith` endpoint, and the second handling the rest of the application. If the project already has security chains, integrate the matcher and role into the existing configuration rather than adding a duplicate chain or altering the application's access rules.
 
-Kiểm tra bằng Spring Security Test:
+Testing with Spring Security Test:
 
 ```java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -380,15 +380,15 @@ class ModulithEndpointSecurityTest {
 }
 ```
 
-Nếu không có authentication, response thường là 401; user đã đăng nhập nhưng thiếu role thường là 403. Nếu test dùng HTTP Basic thay vì `@WithMockUser`, có thể dùng `httpBasic("ops", "password")` với user test được cấu hình. Không đưa credential production vào test.
+Without authentication, the response is typically 401; an authenticated user lacking the required role typically receives 403. If the test uses HTTP Basic instead of `@WithMockUser`, you can use `httpBasic("ops", "password")` with a configured test user. Do not put production credentials in tests.
 
-Spring Boot security auto-configuration có hành vi riêng khi Spring Security hiện diện và không có `SecurityFilterChain` tùy chỉnh. Khi ứng dụng định nghĩa chain riêng, Boot không tự áp dụng toàn bộ cấu hình bảo vệ actuator nữa; test phải chạy với security configuration thật để phát hiện endpoint vô tình bị mở.
+Spring Boot security auto-configuration behaves specifically when Spring Security is present and there is no custom `SecurityFilterChain`. Once an application defines its own chain, Boot no longer applies all default actuator protection automatically; tests must run against the real security configuration to catch an accidentally opened endpoint.
 
-## 8. Khi management port hoặc base path riêng
+## 8. When Management Port or Base Path Is Separate
 
-Nếu ứng dụng dùng cùng server port, MockMvc thường đủ để kiểm tra HTTP contract. Nếu management server chạy trên port riêng (`management.server.port`), MockMvc không kiểm tra được đường mạng và listener riêng của management server.
+If the application uses the same server port, MockMvc is usually sufficient to verify the HTTP contract. If the management server runs on a separate port (`management.server.port`), MockMvc does not test the separate network path and listener of the management server.
 
-Với trường hợp đó, dùng real server test:
+In that case, use a real server test:
 
 ```java
 package com.example.shop;
@@ -430,15 +430,15 @@ class ModulithManagementPortTest {
 }
 ```
 
-Đoạn test minh họa có thể cần cấu hình authentication nếu endpoint được bảo vệ. Với ứng dụng production dùng management port tách biệt, hãy kiểm tra cả network policy/firewall hoặc ingress quản trị bằng một bài kiểm thử triển khai phù hợp.
+This illustrative test may need authentication configuration if the endpoint is secured. For production applications using a dedicated management port, also verify network policies/firewalls or admin ingress with an appropriate deployment test.
 
-Nếu chỉ đổi `management.endpoints.web.base-path`, cập nhật URI trong MockMvc/HTTP client theo base path mới. Nếu có `server.servlet.context-path`, thêm context path vào URI của endpoint trên application server; management server riêng có thể có cách định tuyến khác tùy cấu hình.
+If only `management.endpoints.web.base-path` is changed, update the URI in MockMvc/HTTP clients to the new base path. If `server.servlet.context-path` is set, prepend the context path to the endpoint URI on the application server; a separate management server may route differently depending on configuration.
 
-## 9. Kiểm thử endpoint khác với kiểm thử kiến trúc module
+## 9. Endpoint Testing Differs from Module Architecture Testing
 
-Endpoint test xác nhận endpoint được đăng ký, expose và trả module metadata mong đợi. Nó **không chứng minh** mọi dependency đều hợp lệ theo quy tắc kiến trúc.
+An endpoint test confirms that the endpoint is registered, exposed, and returns the expected module metadata. It **does not prove** that all dependencies are valid according to architectural rules.
 
-Để kiểm tra cấu trúc module, dùng `ApplicationModules.verify()`:
+To verify module structure, use `ApplicationModules.verify()`:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -453,22 +453,22 @@ class ModularityVerificationTest {
 }
 ```
 
-Đặt test này trong test suite kiến trúc/CI. Nó kiểm tra các quy tắc dependency và cấu trúc mà Spring Modulith hỗ trợ. Endpoint test và architecture verification có mục tiêu khác nhau:
+Place this test in the architecture/CI test suite. It checks the dependency and structural rules supported by Spring Modulith. Endpoint testing and architecture verification serve different goals:
 
-| Loại test | Điều được kiểm tra | Nên chạy ở đâu |
+| Test type | What is verified | Where it should run |
 | --- | --- | --- |
-| Endpoint integration test | HTTP status, endpoint exposure, JSON contract | Test integration của ứng dụng |
+| Endpoint integration test | HTTP status, endpoint exposure, JSON contract | Application integration tests |
 | Architecture verification | Dependency/module rules | CI/build |
-| Module integration test | Hành vi một module trong isolation hoặc cùng dependencies | Test package của module |
-| Deployment smoke test | Endpoint thực sự truy cập được sau deployment | Pipeline triển khai/staging |
+| Module integration test | Behavior of a module in isolation or with dependencies | Module test package |
+| Deployment smoke test | Endpoint is actually reachable after deployment | Deployment/staging pipeline |
 
-Không dùng endpoint JSON snapshot thay cho `ApplicationModules.verify()`. Một dependency mới có thể xuất hiện trong JSON và endpoint vẫn trả 200; chỉ architecture verification mới xác định dependency đó có vi phạm quy tắc đã cấu hình hay không.
+Do not use an endpoint JSON snapshot in place of `ApplicationModules.verify()`. A new dependency can appear in the JSON while the endpoint still returns 200; only architecture verification determines whether that dependency violates configured rules.
 
-## 10. Khi nào dùng @ApplicationModuleTest?
+## 10. When to Use @ApplicationModuleTest
 
-Spring Modulith cung cấp `@ApplicationModuleTest` để bootstrap một application module độc lập hoặc cùng các module phụ thuộc trực tiếp/toàn bộ. Annotation này phù hợp để test service và hành vi của module.
+Spring Modulith provides `@ApplicationModuleTest` to bootstrap an application module standalone or alongside its direct/all dependent modules. This annotation is suited for testing a module's services and behavior.
 
-Ví dụ:
+Example:
 
 ```java
 package com.example.shop.order;
@@ -481,20 +481,20 @@ class OrderModuleIntegrationTest {
 
     @Test
     void startsOrderModuleInIsolation() {
-        // Kiểm tra component và hành vi thuộc module order.
+        // Verify components and behavior belonging to the order module.
     }
 }
 ```
 
-Các bootstrap mode thường dùng:
+Common bootstrap modes:
 
-- `STANDALONE`: chỉ bootstrap module hiện tại.
-- `DIRECT_DEPENDENCIES`: bootstrap module hiện tại cùng dependency trực tiếp.
-- `ALL_DEPENDENCIES`: bootstrap cả cây dependency.
+- `STANDALONE`: bootstraps only the current module.
+- `DIRECT_DEPENDENCIES`: bootstraps the current module along with direct dependencies.
+- `ALL_DEPENDENCIES`: bootstraps the entire dependency tree.
 
-`@ApplicationModuleTest` không phải lựa chọn mặc định để kiểm tra `GET /actuator/modulith`, vì endpoint cần actuator auto-configuration và module model của ứng dụng. Dùng `@SpringBootTest` cho endpoint contract; dùng `@ApplicationModuleTest` cho hành vi bên trong từng module.
+`@ApplicationModuleTest` is not the default choice for testing `GET /actuator/modulith`, because the endpoint requires actuator auto-configuration and the application's full module model. Use `@SpringBootTest` for the endpoint contract; use `@ApplicationModuleTest` for behavior inside each module.
 
-Để dùng annotation này, thêm `spring-modulith-starter-test` với scope `test` và quản lý version bằng Spring Modulith BOM:
+To use this annotation, add `spring-modulith-starter-test` with `test` scope and manage its version via the Spring Modulith BOM:
 
 ```xml
 <dependency>
@@ -504,92 +504,92 @@ Các bootstrap mode thường dùng:
 </dependency>
 ```
 
-Nếu một module test cần Spring bean từ module khác, có thể chọn bootstrap mode phù hợp hoặc mock dependency bằng `@MockitoBean`. Không mở rộng context lên toàn bộ ứng dụng chỉ vì một test module thiếu bean mà chưa xem xét mức độ coupling.
+If a module test needs a Spring bean from another module, you can select an appropriate bootstrap mode or mock the dependency with `@MockitoBean`. Do not widen the context to the entire application just because a module test is missing a bean without considering the level of coupling.
 
-## 11. Các assertion nên có và những điều không nên khóa cứng
+## 11. Assertions to Include and Details Not to Hard-Code
 
-Một endpoint test thực dụng nên xác nhận:
+A pragmatic endpoint test should verify:
 
-- HTTP status thành công.
-- Module quan trọng có trong response.
-- `basePackage` của module không bị đổi ngoài dự kiến.
-- Dependency target quan trọng có mặt.
-- Dependency type quan trọng có mặt nếu tooling dựa vào type đó.
-- Actuator root công bố link nếu operator dùng discovery.
-- Role đúng được phép, role không đúng bị từ chối.
+- Successful HTTP status.
+- Important modules are present in the response.
+- Module `basePackage` has not changed unexpectedly.
+- Key dependency targets are present.
+- Key dependency types are present if tooling relies on those types.
+- Actuator root advertises the link if operators use discovery.
+- Authorized roles are permitted, unauthorized roles are denied.
 
-Tránh các assertion dễ gây test brittle:
+Avoid assertions that make tests brittle:
 
-- So sánh nguyên văn toàn bộ JSON.
-- Giả định thứ tự module keys hoặc dependency array không đổi nếu thứ tự không phải contract.
-- Kiểm tra mọi module trong một test endpoint duy nhất nếu module model lớn và thay đổi thường xuyên.
-- Assert chính xác toàn bộ URL tuyệt đối chứa hostname/port ngẫu nhiên.
-- Assert `application/json` cứng nếu Actuator trả vendor JSON media type.
-- Dùng mock `ApplicationModules` trong test chính nếu mục tiêu là kiểm tra endpoint phản ánh application model thật.
+- Verbatim comparison of the entire JSON payload.
+- Assuming module key order or dependency array order never changes if order is not part of the contract.
+- Checking every module in a single endpoint test if the module model is large and changes frequently.
+- Asserting exact absolute URLs containing random hostnames/ports.
+- Hard-coding `application/json` assertions if Actuator returns a vendor JSON media type.
+- Mocking `ApplicationModules` in the main test if the goal is to verify that the endpoint reflects the real application model.
 
-Có thể chia test theo trách nhiệm: một test kiểm tra endpoint và JSON cơ bản, một test kiểm tra các dependency quan trọng, một test security, và một test negative exposure. Cách chia này giúp failure message chỉ rõ lớp cấu hình bị lỗi.
+You can split tests by responsibility: one test checking the endpoint and basic JSON, one checking key dependencies, one testing security, and one negative exposure test. This separation helps failure messages pinpoint the misconfigured layer.
 
-## 12. Troubleshooting khi endpoint test thất bại
+## 12. Troubleshooting Failing Endpoint Tests
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng kiểm tra |
+| Symptom | Common cause | What to check |
 | --- | --- | --- |
-| `404 Not Found` | Thiếu actuator dependency, endpoint không đăng ký hoặc không expose | Kiểm tra runtime classpath và `management.endpoints.web.exposure.include` |
-| `401 Unauthorized` | Endpoint yêu cầu authentication | Cấu hình test user hoặc HTTP Basic test credentials |
-| `403 Forbidden` | User không có role cần thiết hoặc CSRF/security matcher cấu hình sai | Kiểm tra role, filter chain và request matcher |
-| `200 OK` nhưng JSON không có module | Main application/package detection hoặc artifact test không đúng | Kiểm tra package root và module detection |
-| Module tồn tại nhưng `basePackage` khác | Package được refactor hoặc test đang chạy app config khác | Xác nhận expected package và primary application class |
-| Dependency target thiếu | Dependency không được Spring Modulith phát hiện hoặc kỳ vọng test sai | Kiểm tra module model, bean references và event listener |
-| MockMvc không thấy management endpoint | Management server chạy trên port riêng | Dùng `RANDOM_PORT` và `@LocalManagementPort` |
-| Test chạy local nhưng CI trả 404 | Profile, dependency scope hoặc config CI khác | Kiểm tra test runtime classpath và active profiles |
-| Actuator root thiếu link | Endpoint không expose hoặc discovery bị giới hạn | Kiểm tra root response và endpoint exposure |
-| JSONPath assertion sai | Sai module key, path hoặc JSON schema của version | In response body khi test fail, kiểm tra JSON thực tế |
-| Test security luôn 401 | Test user không được áp dụng hoặc security chain khác match trước | Kiểm tra `@WithMockUser`, `@Order` và matcher |
-| Test security luôn 200 | Endpoint không nằm trong filter chain dự kiến | Kiểm tra `EndpointRequest.to("modulith")` và thứ tự chain |
+| `404 Not Found` | Missing actuator dependency, endpoint not registered, or not exposed | Check runtime classpath and `management.endpoints.web.exposure.include` |
+| `401 Unauthorized` | Endpoint requires authentication | Configure test user or HTTP Basic test credentials |
+| `403 Forbidden` | User lacks required role or CSRF/security matcher misconfigured | Check roles, filter chain, and request matcher |
+| `200 OK` but JSON has no modules | Main application/package detection or wrong test artifact | Check package root and module detection |
+| Module exists but `basePackage` differs | Package was refactored or test runs a different app config | Confirm expected package and primary application class |
+| Dependency target missing | Dependency not detected by Spring Modulith or wrong test expectation | Check module model, bean references, and event listeners |
+| MockMvc does not see management endpoint | Management server runs on a separate port | Use `RANDOM_PORT` and `@LocalManagementPort` |
+| Test passes locally but CI returns 404 | Different profile, dependency scope, or CI config | Check test runtime classpath and active profiles |
+| Actuator root missing link | Endpoint not exposed or discovery restricted | Check root response and endpoint exposure |
+| JSONPath assertion fails | Wrong module key, path, or version JSON schema | Print response body on failure and inspect actual JSON |
+| Security test always returns 401 | Test user not applied or another security chain matches first | Check `@WithMockUser`, `@Order`, and matchers |
+| Security test always returns 200 | Endpoint is not covered by the intended filter chain | Check `EndpointRequest.to("modulith")` and chain ordering |
 
-### Quy trình kiểm tra nhanh
+### Quick Diagnostic Flow
 
 ```mermaid
 flowchart TD
-    A["Endpoint test thất bại"] --> B{"HTTP status là gì?"}
-    B -->|404| C["Kiểm tra dependency, endpoint ID, exposure và URL"]
-    B -->|401/403| D["Kiểm tra authentication, role và SecurityFilterChain"]
-    B -->|200| E{"JSON có module mong đợi?"}
-    E -->|Không| F["Kiểm tra package root, module detection và test config"]
-    E -->|Có| G{"Dependency đúng?"}
-    G -->|Không| H["Kiểm tra target, dependency type và architecture expectation"]
-    G -->|Có| I["Endpoint contract test đạt"]
+    A["Endpoint test fails"] --> B{"What is the HTTP status?"}
+    B -->|404| C["Check dependency, endpoint ID, exposure, and URL"]
+    B -->|401/403| D["Check authentication, roles, and SecurityFilterChain"]
+    B -->|200| E{"Does JSON contain expected modules?"}
+    E -->|No| F["Check package root, module detection, and test config"]
+    E -->|Yes| G{"Are dependencies correct?"}
+    G -->|No| H["Check target, dependency type, and architecture expectations"]
+    G -->|Yes| I["Endpoint contract test passes"]
 ```
 
-Khi test thất bại, hãy xem status và response body trước. Không đổi endpoint ID hoặc sửa expected JSON chỉ để làm test xanh khi chưa xác nhận module model thực tế.
+When a test fails, inspect the status and response body first. Do not change the endpoint ID or alter expected JSON just to make the test green before verifying the actual module model.
 
-## 13. Bài thực hành: kiểm thử module actuator trong CI
+## 13. Lab: Testing the Module Actuator in CI
 
-**Bối cảnh:** ứng dụng Spring Modulith có `order`, `inventory`, `payment` và `notification`. Operator cần đọc endpoint `/actuator/modulith` sau deployment để so sánh module structure giữa các release.
+**Scenario:** A Spring Modulith application has `order`, `inventory`, `payment`, and `notification`. Operators need to read `/actuator/modulith` after deployment to compare module structure across releases.
 
-Thực hiện:
+Steps:
 
-1. Thêm `spring-boot-starter-actuator`, `spring-modulith-actuator` và `spring-boot-starter-test`; nếu dùng Insight starter, không thêm actuator artifact trùng.
-2. Cấu hình test property expose `health,modulith`.
-3. Viết `@SpringBootTest` + `@AutoConfigureMockMvc` kiểm tra `GET /actuator/modulith` trả 200.
-4. Dùng JSONPath kiểm tra module `order`, `inventory` và `basePackage` của `order`.
-5. Kiểm tra `order.dependencies[*].target` có `inventory` nếu đây là dependency trong kiến trúc dự kiến.
-6. Kiểm tra `GET /actuator` công bố `_links.modulith.href` nếu operator tooling dùng discovery.
-7. Viết test riêng để xác nhận endpoint không được expose khi chỉ cho phép `health`.
-8. Nếu endpoint có security, kiểm tra role `OPS` được phép và role `USER` bị từ chối.
-9. Nếu management server dùng port riêng, viết real server test bằng random port và `@LocalManagementPort`.
-10. Chạy `ApplicationModules.verify()` riêng trong CI để kiểm tra quy tắc dependency.
-11. Dùng `@ApplicationModuleTest` để test hành vi nghiệp vụ trong module `order` hoặc `notification`.
-12. Đưa các test endpoint và architecture vào pipeline; sau deployment staging, chạy smoke test gọi endpoint với identity vận hành được cấp quyền.
+1. Add `spring-boot-starter-actuator`, `spring-modulith-actuator`, and `spring-boot-starter-test`; if using the Insight starter, do not add a duplicate actuator artifact.
+2. Configure test properties to expose `health,modulith`.
+3. Write a `@SpringBootTest` + `@AutoConfigureMockMvc` test verifying `GET /actuator/modulith` returns 200.
+4. Use JSONPath to check the `order` and `inventory` modules and the `basePackage` of `order`.
+5. Check that `order.dependencies[*].target` includes `inventory` if that is a dependency in the intended architecture.
+6. Verify that `GET /actuator` advertises `_links.modulith.href` if operator tooling uses discovery.
+7. Write a separate test to confirm the endpoint is not exposed when only `health` is included.
+8. If the endpoint has security, verify that the `OPS` role is permitted and the `USER` role is denied.
+9. If the management server uses a separate port, write a real server test with a random port and `@LocalManagementPort`.
+10. Run `ApplicationModules.verify()` separately in CI to verify dependency rules.
+11. Use `@ApplicationModuleTest` to test business behavior inside the `order` or `notification` module.
+12. Add both the endpoint and architecture tests to the pipeline; after staging deployment, run a smoke test calling the endpoint with an authorized operations identity.
 
-**Tiêu chí hoàn thành:** test xác nhận endpoint đã đăng ký và expose đúng, JSON phản ánh các module/dependency quan trọng, security hoạt động theo policy, và CI có kiểm tra kiến trúc độc lập với HTTP endpoint test.
+**Completion criteria:** Tests verify that the endpoint is registered and properly exposed, the JSON reflects key modules and dependencies, security behaves according to policy, and CI runs architecture verification independently of the HTTP endpoint tests.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Modulith 1.4 — Application Module Actuator](https://docs.spring.io/spring-modulith/reference/1.4/production-ready.html): actuator endpoint công bố module structure.
-- [Spring Modulith — ApplicationModulesEndpoint API](https://docs.spring.io/spring-modulith/docs/1.4.x/api/org/springframework/modulith/actuator/ApplicationModulesEndpoint.html): endpoint ID `modulith` và JSON metadata.
-- [Spring Modulith 1.4 — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/1.4/testing.html): `@ApplicationModuleTest`, bootstrap modes và `Scenario`.
-- [Spring Boot 3.5 — Testing Spring Boot Applications](https://docs.spring.io/spring-boot/3.5/reference/testing/spring-boot-applications.html): `@SpringBootTest`, MockMvc, WebTestClient và real server test.
-- [Spring Boot 3.5 — Actuator Endpoints](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html): exposure, endpoint discovery và security.
-- [Spring Security — Testing](https://docs.spring.io/spring-security/reference/servlet/test/index.html): `@WithMockUser` và test support cho servlet security.
+- [Spring Modulith 1.4 — Application Module Actuator](https://docs.spring.io/spring-modulith/reference/1.4/production-ready.html): actuator endpoint exposing module structure.
+- [Spring Modulith — ApplicationModulesEndpoint API](https://docs.spring.io/spring-modulith/docs/1.4.x/api/org/springframework/modulith/actuator/ApplicationModulesEndpoint.html): endpoint ID `modulith` and JSON metadata.
+- [Spring Modulith 1.4 — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/1.4/testing.html): `@ApplicationModuleTest`, bootstrap modes, and `Scenario`.
+- [Spring Boot 3.5 — Testing Spring Boot Applications](https://docs.spring.io/spring-boot/3.5/reference/testing/spring-boot-applications.html): `@SpringBootTest`, MockMvc, WebTestClient, and real server tests.
+- [Spring Boot 3.5 — Actuator Endpoints](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html): exposure, endpoint discovery, and security.
+- [Spring Security — Testing](https://docs.spring.io/spring-security/reference/servlet/test/index.html): `@WithMockUser` and test support for servlet security.
 
-**Ghi nhớ:** hãy dùng `@SpringBootTest` với MockMvc để kiểm tra endpoint `modulith` và JSON contract của nó; dùng test riêng cho exposure và security; dùng `ApplicationModules.verify()` cho quy tắc kiến trúc và `@ApplicationModuleTest` cho hành vi từng module.
+**Takeaway:** Use `@SpringBootTest` with MockMvc to test the `modulith` endpoint and its JSON contract; use separate tests for exposure and security; use `ApplicationModules.verify()` for architectural rules and `@ApplicationModuleTest` for per-module behavior.

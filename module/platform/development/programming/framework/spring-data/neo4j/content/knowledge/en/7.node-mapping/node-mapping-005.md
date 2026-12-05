@@ -1,14 +1,14 @@
-# Loại bỏ dữ liệu không lưu bằng @Transient
+# Excluding Non-Persisted Data with @Transient
 
-Một entity Spring Data Neo4j có thể chứa cả dữ liệu được lưu trong graph và dữ liệu chỉ phục vụ xử lý trong ứng dụng. Ví dụ, một `Product` có mã, tên và giá cần lưu trên node, nhưng cũng có thể có nhãn hiển thị đã ghép, chuỗi tìm kiếm tạm hoặc giá trị cache được tính trong lúc chạy. Annotation `@Transient` cho Spring Data biết một thuộc tính không thuộc dữ liệu cần ánh xạ xuống Neo4j.
+A Spring Data Neo4j entity can hold both data stored in the graph and data used only for in-application processing. For example, a `Product` has a code, name, and price that must be stored on the node, yet it may also have a concatenated display label, a temporary search string, or a cached value computed at runtime. The `@Transient` annotation tells Spring Data that a property does not belong to the data mapped to Neo4j.
 
-Hiểu đúng `@Transient` giúp entity giữ được các tiện ích cần cho Java mà không tạo property thừa trong graph. Đồng thời, ta cần nhận diện những dữ liệu thực sự phải truy vấn, lập chỉ mục hoặc bảo toàn qua các lần khởi động để không vô tình loại chúng khỏi mô hình lưu trữ.
+Understanding `@Transient` properly lets an entity retain helpful Java utilities without creating unnecessary properties in the graph. At the same time, you must recognize which data genuinely needs to be queried, indexed, or preserved across restarts so you do not accidentally exclude it from the persistence model.
 
-## 1. `@Transient` dùng để làm gì?
+## 1. What Is `@Transient` Used For?
 
-`@Transient` là annotation của Spring Data, nằm trong package `org.springframework.data.annotation`. Khi đặt annotation lên một thuộc tính của entity, thuộc tính đó được loại khỏi metadata ánh xạ persistence của Spring Data Neo4j.
+`@Transient` is a Spring Data annotation located in the `org.springframework.data.annotation` package. When placed on an entity property, that property is excluded from Spring Data Neo4j's persistence mapping metadata.
 
-Ví dụ, node `Product` cần lưu `productId`, `name` và `priceMinor`. Thuộc tính `displayLabel` chỉ là dữ liệu phụ trợ để hiển thị trong ứng dụng:
+For example, a `Product` node needs to store `productId`, `name`, and `priceMinor`. The `displayLabel` property is only auxiliary data for display in the application:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -44,46 +44,46 @@ public class Product {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `productId`, `name` và `priceMinor` là dữ liệu được SDN ánh xạ vào node `Product`.
-- `displayLabel` là thuộc tính Java được đánh dấu `@Transient`, không được SDN đọc hoặc ghi như một property của node.
-- `getDisplayLabel()` tính giá trị khi ứng dụng cần hiển thị. Giá trị cache được đặt lại khi tên sản phẩm thay đổi.
+- `productId`, `name`, and `priceMinor` are data mapped by SDN onto the `Product` node.
+- `displayLabel` is a Java property annotated with `@Transient`, and is neither read nor written by SDN as a node property.
+- `getDisplayLabel()` computes the value when the application needs to display it. The cached value is reset whenever the product name changes.
 
-`@Transient` không làm cho cả entity trở thành transient. Entity vẫn được lưu như bình thường; chỉ thuộc tính được đánh dấu bị loại khỏi mapping.
+`@Transient` does not make the entire entity transient. The entity is still persisted normally; only the annotated property is excluded from mapping.
 
-## 2. Import đúng annotation
+## 2. Importing the Right Annotation
 
-Với Spring Data Neo4j, dùng annotation:
+For Spring Data Neo4j, use the annotation:
 
 ```java
 import org.springframework.data.annotation.Transient;
 ```
 
-Đây là annotation của Spring Data Commons, được sử dụng trong hệ thống mapping của Spring Data. Đừng nhầm nó với `transient` trong Java. Từ khóa `transient` của Java liên quan đến cơ chế Java Serialization; annotation Spring Data thể hiện rõ ý định loại một thuộc tính khỏi persistence mapping.
+This is a Spring Data Commons annotation used within Spring Data's mapping system. Do not confuse it with Java's `transient` keyword. Java's `transient` keyword relates to Java Serialization; the Spring Data annotation explicitly expresses the intent to exclude a property from persistence mapping.
 
-Ví dụ dùng trên field:
+Example usage on a field:
 
 ```java
 @Transient
 private String calculatedSummary;
 ```
 
-Hãy giữ import rõ ràng và nhất quán trong entity. Đặc biệt, nếu dự án có nhiều thư viện persistence, kiểm tra package của annotation để chắc chắn đang dùng annotation Spring Data mà SDN nhận diện.
+Keep imports clear and consistent across entities. In particular, if the project includes multiple persistence libraries, verify the annotation's package to be sure you are using the Spring Data annotation recognized by SDN.
 
-## 3. Khi nào nên đánh dấu thuộc tính là transient?
+## 3. When Should a Property Be Marked Transient?
 
-Một thuộc tính phù hợp với `@Transient` khi giá trị của nó chỉ phục vụ vòng đời xử lý trong ứng dụng và không cần tồn tại như dữ liệu graph.
+A property is a good fit for `@Transient` when its value only serves the in-application processing lifecycle and does not need to exist as graph data.
 
-Các trường hợp thường gặp:
+Common cases include:
 
-1. **Giá trị tính toán:** chuỗi hiển thị ghép từ tên và giá, tổng tạm tính được tính từ dữ liệu đã nạp.
-2. **Cache trong bộ nhớ entity:** kết quả tính toán có chi phí cao và có thể tính lại từ các property đã lưu.
-3. **Dữ liệu phục vụ giao diện:** nhãn, trạng thái trình bày hoặc nội dung đã định dạng theo locale hiện tại.
-4. **Dữ liệu tạm của một quy trình:** cờ hoặc giá trị trung gian chỉ cần trong thời gian xử lý một request.
-5. **Thông tin phụ trợ không thuộc miền lưu trữ:** một giá trị được tạo từ cấu hình ứng dụng hoặc từ service khác sau khi entity được nạp.
+1. **Computed values:** concatenated display strings from name and price, or subtotals calculated from loaded data.
+2. **In-memory entity caches:** expensive calculation results that can be recomputed from stored properties.
+3. **UI presentation data:** labels, presentation states, or content formatted for the current locale.
+4. **Temporary workflow data:** flags or intermediate values needed only while handling a single request.
+5. **Auxiliary information outside the storage domain:** values derived from application configuration or another service after the entity is loaded.
 
-Ví dụ, tổng tiền của đơn hàng có thể được tính từ các dòng hàng đã nạp:
+For example, the total amount of an order can be calculated from its loaded line items:
 
 ```java
 @Node("PurchaseOrder")
@@ -109,13 +109,13 @@ public class PurchaseOrder {
 }
 ```
 
-Đây là ví dụ rút gọn; cần có import, constructor và accessor phù hợp với entity thực tế. Khi thêm, xóa hoặc thay đổi một dòng hàng, phải vô hiệu hóa `cachedTotalMinor` để tránh dùng tổng cũ. Nếu tổng tiền là dữ liệu chốt theo nghiệp vụ, cần lưu nó như property có chủ đích thay vì coi nó là cache tạm.
+This is a concise example; an actual entity requires appropriate imports, constructors, and accessors. When adding, removing, or modifying an order line, `cachedTotalMinor` must be invalidated to avoid returning a stale total. If the total amount is finalized business data, persist it intentionally as a property rather than treating it as a temporary cache.
 
-## 4. Dữ liệu transient không được lưu và nạp lại
+## 4. Transient Data Is Neither Saved Nor Reloaded
 
-Khi lưu entity, SDN chỉ ánh xạ các thuộc tính persistent. Giá trị của field `displayLabel` trong ví dụ không được ghi thành property trên node. Khi đọc entity từ Neo4j, SDN cũng không lấy một property cùng tên để gán vào field transient.
+When saving an entity, SDN maps only persistent properties. The value of `displayLabel` in the example is not written as a property on the node. When reading an entity from Neo4j, SDN also does not take a property with the same name to populate the transient field.
 
-Ví dụ, sau khi lưu một sản phẩm, node có thể có dạng:
+For example, after saving a product, the node may look like:
 
 ```cypher
 (:Product {
@@ -125,22 +125,22 @@ Ví dụ, sau khi lưu một sản phẩm, node có thể có dạng:
 })
 ```
 
-Node không cần property `displayLabel`. Nếu entity được tải lại, `displayLabel` bắt đầu ở trạng thái chưa có giá trị và getter có thể tính lại từ `name` cùng `priceMinor`.
+The node does not need a `displayLabel` property. If the entity is reloaded, `displayLabel` starts uninitialized, and the getter can recompute it from `name` and `priceMinor`.
 
-Có thể kiểm tra các property thực sự có trên node bằng Cypher:
+You can inspect the properties actually stored on the node with Cypher:
 
 ```cypher
 MATCH (p:Product {productId: 'PRD-01'})
 RETURN properties(p) AS storedProperties;
 ```
 
-Kết quả cho biết dữ liệu đang được lưu trong graph. Việc một field có trong class Java không đồng nghĩa nó sẽ trở thành property; metadata mapping mới quyết định điều đó.
+The result shows the data currently stored in the graph. Having a field in a Java class does not mean it becomes a property; mapping metadata decides that.
 
-## 5. `@Transient` không phải là cách đổi tên property
+## 5. `@Transient` Is Not a Way to Rename Properties
 
-`@Transient` loại thuộc tính khỏi persistence mapping. Nếu thuộc tính cần được lưu nhưng tên trong graph khác tên field Java, dùng `@Property` để ánh xạ tên property.
+`@Transient` excludes a property from persistence mapping. If a property must be persisted but its name in the graph differs from the Java field name, use `@Property` to map the property name.
 
-Ví dụ:
+For example:
 
 ```java
 import org.springframework.data.neo4j.core.schema.Property;
@@ -149,40 +149,40 @@ import org.springframework.data.neo4j.core.schema.Property;
 private String displayName;
 ```
 
-Trong ví dụ này, `displayName` vẫn được lưu, nhưng tên property trong Neo4j là `display_name`. Nếu đánh dấu cùng field bằng `@Transient`, mục tiêu lưu dữ liệu sẽ bị triệt tiêu. Hãy chọn annotation theo ý nghĩa thực tế của dữ liệu:
+In this example, `displayName` is still persisted, but the property name in Neo4j is `display_name`. If you annotate the same field with `@Transient`, the goal of persisting the data is defeated. Choose the annotation according to the actual semantics of the data:
 
-| Nhu cầu | Cách ánh xạ |
+| Requirement | Mapping Approach |
 |---|---|
-| Không lưu thuộc tính trong graph | `@Transient` |
-| Lưu thuộc tính với tên khác | `@Property("db_property_name")` |
-| Lưu node entity | `@Node` |
-| Ánh xạ relationship có property | `@RelationshipProperties` |
+| Do not persist the property in the graph | `@Transient` |
+| Persist the property under a different name | `@Property("db_property_name")` |
+| Persist a node entity | `@Node` |
+| Map a relationship with properties | `@RelationshipProperties` |
 
-Không dùng `@Transient` chỉ để né một lỗi mapping hoặc để ẩn một field đang chứa dữ liệu nghiệp vụ cần lưu.
+Do not use `@Transient` merely to bypass a mapping error or to hide a field that holds business data that needs to be saved.
 
-## 6. Không dùng transient cho dữ liệu cần truy vấn
+## 6. Do Not Use Transient for Data That Needs to Be Queried
 
-Một thuộc tính nên được lưu trong Neo4j nếu nghiệp vụ cần tìm kiếm, lọc, sắp xếp, tạo constraint, lập index hoặc bảo toàn giá trị qua các lần tải entity. Thuộc tính transient không tồn tại như property của node nên Cypher không thể đọc nó như dữ liệu đã lưu.
+A property should be stored in Neo4j if the business logic needs to search, filter, sort, enforce constraints, build indexes, or preserve its value across entity loads. A transient property does not exist as a node property, so Cypher cannot read it as stored data.
 
-Ví dụ, nếu `normalizedName` cần được dùng để tìm sản phẩm theo tên không phân biệt dấu hoặc chữ hoa chữ thường, có hai hướng thiết kế:
+For example, if `normalizedName` needs to be used to search products case-insensitively or without accents, there are two design options:
 
-- Tính giá trị trong ứng dụng khi cần và so sánh trong bộ nhớ nếu tập dữ liệu nhỏ, phạm vi rõ ràng.
-- Lưu một property chuẩn hóa trong graph nếu cần truy vấn hiệu quả, lập index hoặc dùng giá trị đó trong nhiều use case.
+- Compute the value in the application when needed and compare in memory if the dataset is small and well-bounded.
+- Store a normalized property in the graph if efficient querying, indexing, or reuse across multiple use cases is required.
 
-Nếu chọn lưu, không đánh dấu property đó là `@Transient`. Hãy xác định rõ quy tắc đồng bộ giá trị chuẩn hóa mỗi khi tên gốc thay đổi.
+If you choose to store it, do not annotate that property with `@Transient`. Clearly define the rule for keeping the normalized value in sync whenever the original name changes.
 
-Tương tự, không nên đánh dấu các dữ liệu sau là transient nếu chúng là dữ liệu nghiệp vụ cần tồn tại lâu dài:
+Similarly, do not mark the following data as transient if it is business data that needs long-term persistence:
 
-- Mã định danh, trạng thái nghiệp vụ hoặc ngày hiệu lực.
-- Giá bán đã chốt, số lượng tồn hoặc số dư cần kiểm soát.
-- Giá trị cần dùng trong `MATCH`, `WHERE`, `ORDER BY` hoặc constraint.
-- Dữ liệu cần được chia sẻ giữa nhiều service hoặc nhiều phiên làm việc.
+- Identifiers, business statuses, or effective dates.
+- Finalized selling prices, inventory quantities, or balances requiring control.
+- Values needed in `MATCH`, `WHERE`, `ORDER BY`, or constraints.
+- Data that must be shared across multiple services or sessions.
 
-## 7. `@Transient` và repository query
+## 7. `@Transient` and Repository Queries
 
-Repository query chạy trên dữ liệu của Neo4j. Vì field transient không được ánh xạ thành property, không thể dựa vào nó để tạo derived query method hoặc điều kiện Cypher như thể nó tồn tại trên node.
+Repository queries execute against data in Neo4j. Because a transient field is not mapped to a property, you cannot rely on it to create derived query methods or Cypher conditions as if it existed on the node.
 
-Ví dụ, nếu `displayLabel` được đánh dấu transient, một truy vấn kiểu:
+For example, if `displayLabel` is marked transient, a query such as:
 
 ```cypher
 MATCH (p:Product)
@@ -190,9 +190,9 @@ WHERE p.displayLabel CONTAINS $keyword
 RETURN p;
 ```
 
-sẽ không tìm được dữ liệu dựa trên giá trị do getter Java tính ra, bởi Cypher chỉ nhìn thấy property thực sự có trên node. Hãy lọc theo các property persistent, hoặc tính giá trị ngay trong Cypher nếu biểu thức đó có thể được thực hiện từ dữ liệu lưu trữ.
+will not find data based on the value computed by the Java getter, because Cypher only sees properties actually present on the node. Filter using persistent properties, or compute the expression directly in Cypher if it can be evaluated from stored data.
 
-Nếu một truy vấn cần trả về giá trị tính toán chỉ dành cho màn hình, hãy dùng projection hoặc DTO thay vì cố gán giá trị đó vào field transient của entity:
+If a query needs to return a computed value solely for display, use a projection or DTO instead of trying to populate a transient field on the entity:
 
 ```java
 public interface ProductView {
@@ -221,45 +221,45 @@ public interface ProductRepository extends Neo4jRepository<Product, String> {
 }
 ```
 
-Projection biểu diễn dữ liệu kết quả của use case đọc. Nó không làm cho `displayLabel` trở thành property được lưu trên node.
+A projection represents the output of a read use case. It does not turn `displayLabel` into a property stored on the node.
 
-## 8. Nếu graph đã có property cũ cùng tên
+## 8. When the Graph Already Has an Old Property with the Same Name
 
-Thêm `@Transient` vào entity chỉ thay đổi cách Spring Data ánh xạ thuộc tính. Annotation không phải một lệnh migration để chủ động xóa property cũ đã được ghi trước đó bằng Cypher hoặc bởi phiên bản ứng dụng trước.
+Adding `@Transient` to an entity only changes how Spring Data maps the property. The annotation is not a migration command to actively delete old properties previously written by Cypher or an earlier application version.
 
-Nếu cần dọn dữ liệu cũ, hãy thực hiện migration có kiểm soát. Ví dụ, sau khi xác nhận `displayLabel` không còn được ứng dụng nào sử dụng:
+If you need to clean up legacy data, perform a controlled migration. For example, after confirming `displayLabel` is no longer used by any application:
 
 ```cypher
 MATCH (p:Product)
 REMOVE p.displayLabel;
 ```
 
-Lệnh trên xóa property khỏi các node `Product` đã khớp. Trước khi chạy trên môi trường có dữ liệu thật, cần xác định phạm vi node, sao lưu hoặc có phương án khôi phục phù hợp và kiểm tra các phiên bản ứng dụng còn đang đọc property đó.
+The command above removes the property from matched `Product` nodes. Before running it in an environment with real data, determine the affected node scope, back up data or prepare a rollback plan, and check whether any running application versions still read that property.
 
-## 9. Những lỗi thường gặp
+## 9. Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | How to Fix |
 |---|---|---|
-| Dùng `@Transient` cho thuộc tính cần lưu | Giá trị không được SDN ghi vào node | Bỏ annotation hoặc chuyển sang property persistent |
-| Mong field transient được khôi phục khi tải entity | Giá trị runtime không được nạp từ graph | Tính lại sau khi tải hoặc dùng projection phù hợp |
-| Dùng field transient trong Cypher `WHERE` | Cypher không thấy giá trị do Java getter tạo ra | Lọc bằng property đã lưu hoặc tính biểu thức trong truy vấn |
-| Quên xóa cache transient khi dữ liệu nguồn thay đổi | Getter có thể trả về giá trị cũ | Vô hiệu hóa cache trong các phương thức cập nhật hoặc tính trực tiếp |
-| Nhầm `@Transient` với `@Property` | Thuộc tính bị loại khỏi mapping thay vì đổi tên | Dùng `@Property` nếu cần lưu dưới tên khác |
-| Nghĩ rằng annotation tự xóa property cũ trong graph | Dữ liệu legacy có thể vẫn còn | Viết migration Cypher riêng sau khi đánh giá ảnh hưởng |
-| Dùng transient cho trạng thái nghiệp vụ | Trạng thái mất sau khi entity được tải lại | Lưu trạng thái thành property persistent |
+| Using `@Transient` on a property that needs to be saved | SDN does not write the value to the node | Remove the annotation or make it a persistent property |
+| Expecting a transient field to be restored on load | Runtime values are not loaded from the graph | Recompute after loading or use an appropriate projection |
+| Using a transient field in a Cypher `WHERE` clause | Cypher cannot see values produced by Java getters | Filter by stored properties or evaluate the expression in the query |
+| Forgetting to clear a transient cache when source data changes | The getter can return stale values | Invalidate the cache in update methods or compute directly |
+| Confusing `@Transient` with `@Property` | The property is excluded from mapping instead of renamed | Use `@Property` if it needs to be stored under a different name |
+| Assuming the annotation deletes old properties in the graph | Legacy data may remain on nodes | Write a separate Cypher migration after assessing impact |
+| Using transient for business state | State is lost after the entity is reloaded | Store business state as a persistent property |
 
-## 10. Quy trình quyết định một field có nên transient
+## 10. Decision Process for Marking a Field Transient
 
-Trước khi thêm `@Transient`, hãy trả lời các câu hỏi sau:
+Before adding `@Transient`, answer the following questions:
 
-1. Giá trị có cần tồn tại sau khi ứng dụng khởi động lại hoặc entity được tải lại không?
-2. Có use case nào cần tìm, lọc, sắp xếp hoặc lập index theo giá trị này trong Neo4j không?
-3. Giá trị có thể được tính lại đầy đủ từ các property persistent không?
-4. Nếu lưu cache trong entity, có thể xác định và vô hiệu hóa cache mỗi khi dữ liệu nguồn đổi không?
-5. Có dữ liệu cũ cùng tên trong graph cần migration không?
+1. Does the value need to survive application restarts or entity reloads?
+2. Is there any use case that needs to search, filter, sort, or index by this value in Neo4j?
+3. Can the value be fully recomputed from persistent properties?
+4. If caching inside the entity, can you reliably identify and invalidate the cache whenever source data changes?
+5. Is there legacy data with the same name in the graph that needs migration?
 
-Nếu giá trị chỉ phục vụ tính toán hoặc hiển thị trong bộ nhớ và có thể tạo lại từ dữ liệu persistent, `@Transient` là lựa chọn phù hợp. Nếu giá trị là một phần của trạng thái nghiệp vụ hoặc cần truy vấn trong graph, hãy mô hình hóa nó thành property persistent.
+If the value only serves in-memory computation or display and can be regenerated from persistent data, `@Transient` is an appropriate choice. If the value is part of business state or needs to be queried in the graph, model it as a persistent property.
 
-## Kết luận
+## Conclusion
 
-`@Transient` của Spring Data (`org.springframework.data.annotation.Transient`) đánh dấu một thuộc tính Java không tham gia ánh xạ persistence của Spring Data Neo4j. Annotation phù hợp với cache, giá trị dẫn xuất và dữ liệu phụ trợ chỉ tồn tại trong lúc ứng dụng chạy. Những thuộc tính cần truy vấn, lập index hoặc bảo toàn qua các lần tải entity phải tiếp tục được lưu thành property của node. Hãy phân biệt rõ dữ liệu runtime với dữ liệu miền nghiệp vụ để entity vừa tiện cho Java vừa phản ánh chính xác graph được lưu trữ.
+Spring Data's `@Transient` (`org.springframework.data.annotation.Transient`) marks a Java property as excluded from Spring Data Neo4j's persistence mapping. The annotation fits caches, derived values, and auxiliary data that exist only while the application runs. Properties that need to be queried, indexed, or preserved across entity loads must continue to be stored as node properties. Clearly distinguish runtime data from business domain data so your entities stay convenient in Java while accurately reflecting the stored graph.

@@ -1,16 +1,16 @@
-# Phân phối credentials bằng Secret và ánh xạ cho workload
+# Distributing Credentials via Secrets and Mapping to Workloads
 
-Khi tích hợp Open Service Broker API (OSB API) với Kubernetes, broker có thể cấp credentials cho một service binding, chẳng hạn username/password của PostgreSQL, token truy cập Redis hoặc thông tin kết nối tới một dịch vụ nội bộ. Ứng dụng chạy trong Pod cần nhận được những credentials này để kết nối tới backing service. Kubernetes Secret là một cơ chế phổ biến để lưu và phân phối dữ liệu nhạy cảm cho workload.
+When integrating the Open Service Broker API (OSB API) with Kubernetes, a broker can issue credentials for a service binding, such as a PostgreSQL username/password, a Redis access token, or connection details to an internal service. Applications running inside Pods need to receive these credentials to connect to the backing service. Kubernetes Secrets are a common mechanism for storing and distributing sensitive data to workloads.
 
-Luồng tích hợp thường gồm ba phần: platform hoặc controller gửi yêu cầu bind tới broker; broker tạo credentials và trả binding response theo OSB API; lớp tích hợp Kubernetes chuyển credentials thành Secret trong đúng namespace rồi ánh xạ Secret vào Pod hoặc workload. Khi binding bị thu hồi hoặc credentials được xoay vòng, controller phải đồng bộ lại Secret và cấu hình workload theo vòng đời tương ứng.
+The integration flow typically has three parts: a platform or controller sends a bind request to the broker; the broker creates credentials and returns a binding response per the OSB API; the Kubernetes integration layer converts those credentials into a Secret in the right namespace and maps the Secret into the Pod or workload. When a binding is revoked or credentials are rotated, the controller must resynchronize the Secret and workload configuration according to the corresponding lifecycle.
 
-Secret giúp tách dữ liệu nhạy cảm khỏi image và manifest ứng dụng, nhưng bản thân Secret không tự bảo đảm mọi dữ liệu đã được mã hóa, phân quyền đúng hoặc tự động xoay vòng. Một triển khai an toàn cần kết hợp namespace isolation, RBAC, mã hóa etcd, kiểm soát quyền đọc Secret, quy trình rotation/revocation và cơ chế tích hợp phù hợp.
+Secrets separate sensitive data from application images and manifests, but a Secret by itself does not guarantee that all data is encrypted, properly authorized, or automatically rotated. A secure deployment must combine namespace isolation, RBAC, etcd encryption, strict Secret read permissions, rotation/revocation procedures, and an appropriate integration mechanism.
 
-Bài học này trình bày cách chuyển credentials từ OSB binding sang Kubernetes Secret, cách đặt tên và quản lý Secret, cách ánh xạ Secret vào Deployment/StatefulSet, cách xoay vòng và thu hồi credentials, cùng những lựa chọn như External Secrets Operator và Secrets Store CSI Driver.
+This lesson covers how to convert OSB binding credentials into Kubernetes Secrets, how to name and manage Secrets, how to map Secrets into Deployments/StatefulSets, how to rotate and revoke credentials, and options such as External Secrets Operator and Secrets Store CSI Driver.
 
-## 1. Vai trò của Secret trong mô hình OSB trên Kubernetes
+## 1. Role of Secrets in the OSB Model on Kubernetes
 
-OSB API định nghĩa service binding để broker trả thông tin cho consumer. Với binding database thông thường, response có thể chứa credentials:
+The OSB API defines service binding so the broker returns connection details to the consumer. For a typical database binding, the response may contain credentials:
 
 ~~~json
 {
@@ -24,17 +24,17 @@ OSB API định nghĩa service binding để broker trả thông tin cho consume
 }
 ~~~
 
-Trong mô hình Cloud Foundry, platform có thể cung cấp binding credentials cho ứng dụng dưới dạng environment variables hoặc file. Với Kubernetes, một integration controller có thể nhận binding response rồi tạo Kubernetes Secret trong namespace chứa workload.
+In the Cloud Foundry model, the platform can provide binding credentials to applications as environment variables or files. On Kubernetes, an integration controller can receive the binding response and create a Kubernetes Secret in the namespace containing the workload.
 
-Kubernetes Secret là object namespaced lưu các key/value nhạy cảm. Pod có thể tiêu thụ Secret thông qua:
+A Kubernetes Secret is a namespaced object storing sensitive key/value pairs. A Pod can consume a Secret through:
 
 - Environment variables.
-- Volume mount.
-- Projected volume.
-- Một controller hoặc sidecar đọc Secret từ Kubernetes API.
-- External secret provider hoặc CSI driver, tùy kiến trúc.
+- Volume mounts.
+- Projected volumes.
+- A controller or sidecar reading the Secret from the Kubernetes API.
+- An external secret provider or CSI driver, depending on architecture.
 
-Luồng khái quát:
+High-level flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -43,45 +43,45 @@ sequenceDiagram
     participant B as OSB Service Broker
     participant K as Kubernetes API
     participant P as Pod
-    W->>C: Yêu cầu tạo ServiceBinding
+    W->>C: Request ServiceBinding creation
     C->>B: OSB PUT service_bindings
     B-->>C: Binding response + credentials
-    C->>K: Tạo Secret trong namespace
+    C->>K: Create Secret in namespace
     K-->>C: Secret reference
-    C->>K: Cập nhật Deployment/StatefulSet
-    K-->>P: Cung cấp Secret qua env hoặc volume
-    P->>B: Kết nối backing service bằng credentials
+    C->>K: Update Deployment/StatefulSet
+    K-->>P: Deliver Secret via env or volume
+    P->>B: Connect to backing service using credentials
 ~~~
 
-Controller có thể được triển khai dưới dạng operator, controller riêng hoặc thành phần platform. OSB API không tự định nghĩa một Kubernetes Secret object; việc chuyển đổi binding response thành Secret là trách nhiệm của lớp tích hợp.
+The controller can be deployed as an operator, a standalone controller, or a platform component. The OSB API does not define a Kubernetes Secret object itself; translating the binding response into a Secret is the integration layer's responsibility.
 
-## 2. Ranh giới trách nhiệm giữa broker, controller và workload
+## 2. Responsibility Boundaries Between Broker, Controller, and Workload
 
-Nên tách rõ ai sở hữu từng phần của luồng:
+Clearly separate who owns each part of the flow:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| OSB service broker | Tạo, quản lý và thu hồi binding credentials; trả binding response |
-| Kubernetes integration controller | Gọi broker, quản lý binding state, tạo/cập nhật/xóa Secret và tham chiếu workload |
-| Kubernetes API server | Xác thực request, áp dụng RBAC/admission và lưu object |
-| etcd | Lưu trạng thái cluster, bao gồm Secret theo cấu hình cluster |
-| Kubelet | Cung cấp Secret cho Pod theo cơ chế volume hoặc environment |
-| Workload | Đọc credentials và sử dụng để kết nối backing service |
-| External secret manager | Lưu hoặc phát hành secret bên ngoài Kubernetes nếu kiến trúc sử dụng |
+| OSB service broker | Creates, manages, and revokes binding credentials; returns the binding response |
+| Kubernetes integration controller | Calls the broker, manages binding state, creates/updates/deletes Secrets and workload references |
+| Kubernetes API server | Authenticates requests, enforces RBAC/admission, and persists objects |
+| etcd | Stores cluster state, including Secrets per cluster configuration |
+| Kubelet | Delivers Secrets to Pods via volume or environment mechanisms |
+| Workload | Reads credentials and uses them to connect to the backing service |
+| External secret manager | Stores or issues secrets outside Kubernetes if used by the architecture |
 
-Broker không nhất thiết cần quyền truy cập trực tiếp vào Kubernetes API. Trong nhiều kiến trúc, controller là client OSB và Kubernetes API cùng lúc. Cách này giúp credential của broker/provider không phải kiêm thêm quyền quản trị toàn cluster.
+The broker does not necessarily need direct access to the Kubernetes API. In many architectures, the controller acts as both the OSB client and the Kubernetes API client. This keeps broker/provider credentials from doubling as cluster-wide administrative credentials.
 
-Nếu broker trực tiếp tạo Secret, phải giới hạn quyền tới namespace và loại object cần thiết. Không cấp cluster-admin chỉ để tạo một Secret.
+If the broker creates Secrets directly, restrict its permissions strictly to the required namespaces and object types. Never grant `cluster-admin` merely to create a Secret.
 
-## 3. Kubernetes Secret lưu dữ liệu như thế nào?
+## 3. How Does a Kubernetes Secret Store Data?
 
-Một Secret cơ bản có thể dùng trường data hoặc stringData.
+A basic Secret can use the `data` or `stringData` field.
 
-- data chứa giá trị dạng Base64 trong biểu diễn YAML/JSON.
-- stringData cho phép khai báo chuỗi rõ trong request; API server chuyển chúng thành data khi lưu.
-- type mô tả loại Secret, ví dụ Opaque hoặc một type chuyên biệt.
+- `data` contains Base64-encoded values in the YAML/JSON representation.
+- `stringData` allows declaring plaintext strings in requests; the API server converts them to `data` upon storage.
+- `type` describes the Secret type, such as `Opaque` or a specialized type.
 
-Ví dụ Secret Opaque:
+Example `Opaque` Secret:
 
 ~~~yaml
 apiVersion: v1
@@ -98,51 +98,51 @@ stringData:
   password: example-secret
 ~~~
 
-Ví dụ trên chỉ minh họa cấu trúc. Không commit password thật vào Git hoặc manifest được lưu trong repository. Nếu tạo Secret bằng kubectl hoặc controller, dữ liệu nên đến từ binding response qua một kênh bảo vệ và chỉ tồn tại trong bộ nhớ trong thời gian cần thiết.
+The example above only illustrates structure. Never commit real passwords to Git or manifests stored in a repository. When creating a Secret via `kubectl` or a controller, data should come from the binding response over a protected channel and remain in memory only as long as needed.
 
-Base64 không phải mã hóa. Người có quyền đọc Secret có thể decode giá trị data. Do đó, không coi việc chuyển password thành Base64 là biện pháp bảo vệ.
+Base64 is not encryption. Anyone authorized to read the Secret can decode `data` values. Therefore, do not treat Base64 encoding of passwords as a security protection.
 
-Secret Opaque phù hợp cho tập key/value do ứng dụng định nghĩa. Không nên chọn các type như kubernetes.io/tls hoặc kubernetes.io/dockerconfigjson nếu dữ liệu binding không tuân theo schema tương ứng.
+An `Opaque` Secret is suited for application-defined key/value sets. Do not choose types like `kubernetes.io/tls` or `kubernetes.io/dockerconfigjson` unless the binding data conforms to their respective schemas.
 
-## 4. Chuyển binding credentials thành Secret
+## 4. Converting Binding Credentials into a Secret
 
-Controller cần chuyển đổi binding response thành các key có tên ổn định, phù hợp với ứng dụng. Ví dụ mapping:
+The controller must map the binding response to stable key names suitable for applications. Example mapping:
 
-| Binding response key | Secret key | Mục đích |
+| Binding response key | Secret key | Purpose |
 |---|---|---|
-| hostname | host | Host của database |
-| port | port | Cổng kết nối |
-| database | database | Tên database |
-| username | username | Tài khoản |
-| password | password | Mật khẩu |
-| uri | connection-uri | URI kết nối nếu broker cung cấp |
+| hostname | host | Database host |
+| port | port | Connection port |
+| database | database | Database name |
+| username | username | Account username |
+| password | password | Password |
+| uri | connection-uri | Connection URI if provided by the broker |
 
-Không nên sao chép mọi field trong binding response một cách mù quáng. Controller cần schema mapping theo service hoặc plan, loại bỏ metadata không cần thiết và không đưa dữ liệu nhạy cảm vào annotation hoặc label.
+Do not blindly copy every field from the binding response. The controller needs a schema mapping per service or plan, stripping unnecessary metadata and keeping sensitive data out of annotations or labels.
 
-Một Secret có thể lưu từng field riêng để workload tự ghép connection string. Cách khác là lưu một key connection-uri. Chọn cách nào phụ thuộc vào framework ứng dụng và khả năng xử lý secret. Nếu URI chứa password, nó vẫn là dữ liệu nhạy cảm và cần cùng mức bảo vệ.
+A Secret can store individual fields so the workload assembles the connection string itself. Another approach is storing a single `connection-uri` key. Which approach to choose depends on the application framework and secret-handling capabilities. If the URI contains a password, it is still sensitive data and requires the same level of protection.
 
-Nên thống nhất key names và encoding giữa các phiên bản chart/operator để ứng dụng không bị hỏng khi controller nâng cấp.
+Standardize key names and encoding across chart/operator versions so applications do not break when the controller is upgraded.
 
-## 5. Đặt tên và định danh Secret theo binding
+## 5. Naming and Identifying Secrets by Binding
 
-Một service instance có thể có nhiều binding cho nhiều workload. Vì vậy, không nên chỉ dùng service instance ID làm tên Secret nếu mỗi binding có credentials riêng.
+A single service instance can have multiple bindings for multiple workloads. Therefore, do not use only the service instance ID as the Secret name if each binding has distinct credentials.
 
-Một quy tắc tên có thể dựa trên binding ID:
+A naming convention can be based on the binding ID:
 
 ~~~text
 <service-name>-<binding-id-suffix>
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
 orders-db-bind-7f2a
 orders-db-bind-a91c
 ~~~
 
-Tên object cần tuân thủ quy tắc DNS label của Kubernetes. Nếu binding ID chứa ký tự không hợp lệ hoặc quá dài, controller nên tạo suffix ổn định bằng cách chuẩn hóa hoặc hash một phần ID. Không dùng secret value để tạo tên.
+Object names must comply with Kubernetes DNS label rules. If a binding ID contains invalid characters or is too long, the controller should generate a deterministic suffix by normalizing or hashing part of the ID. Never use secret values to construct names.
 
-Metadata có thể chứa các tham chiếu không nhạy cảm:
+Metadata may include non-sensitive references:
 
 ~~~yaml
 metadata:
@@ -154,13 +154,13 @@ metadata:
     broker.example.com/credential-version: "3"
 ~~~
 
-Không đặt username/password/token vào label hoặc annotation. Metadata thường được trả trong list/watch và có thể được nhiều thành phần đọc hơn data của Secret. Nếu ID nội bộ được xem là nhạy cảm, hãy dùng reference đã rút gọn hoặc mã hóa phù hợp với chính sách.
+Do not place usernames/passwords/tokens in labels or annotations. Metadata is commonly returned in list/watch calls and may be readable by more components than Secret `data`. If internal IDs are considered sensitive, use truncated or encrypted references per policy.
 
-## 6. Namespace isolation và phạm vi Secret
+## 6. Namespace Isolation and Secret Scope
 
-Secret là tài nguyên namespaced. Pod chỉ có thể tham chiếu Secret trong cùng namespace. Một Secret trong namespace orders không thể được Pod ở namespace payments tham chiếu trực tiếp.
+Secrets are namespaced resources. A Pod can only reference Secrets in the same namespace. A Secret in namespace `orders` cannot be directly referenced by a Pod in namespace `payments`.
 
-Đây là ranh giới hữu ích để tách workload theo tenant hoặc môi trường:
+This is a useful boundary for separating workloads by tenant or environment:
 
 ~~~text
 Namespace orders
@@ -172,24 +172,24 @@ Namespace payments
   - Secret payments-db-binding
 ~~~
 
-Controller cần xác định namespace đích từ workload hoặc Kubernetes object đã được xác thực. Không tin một namespace tùy ý trong request nếu caller không có quyền trên namespace đó.
+The controller must determine the target namespace from the workload or an authenticated Kubernetes object. Do not trust an arbitrary namespace in a request if the caller lacks permissions in that namespace.
 
-Các câu hỏi cần trả lời:
+Questions to answer:
 
-- Namespace do ai tạo và quản lý?
-- Một tenant có thể có nhiều namespace không?
-- Một binding có được dùng bởi nhiều workload trong cùng namespace không?
-- Có cho phép chia sẻ Secret giữa các ứng dụng không?
-- Ai được đọc Secret: Pod service account, controller hay operator?
-- Khi namespace bị xóa, controller xử lý binding OSB ra sao?
+- Who creates and manages namespaces?
+- Can one tenant have multiple namespaces?
+- Can one binding be shared by multiple workloads in the same namespace?
+- Is sharing Secrets across applications allowed?
+- Who is allowed to read the Secret: the Pod service account, the controller, or operators?
+- When a namespace is deleted, how does the controller handle OSB bindings?
 
-Không nên gom credentials của nhiều tenant vào một namespace dùng chung nếu không có ranh giới RBAC rõ ràng. Namespace isolation là một lớp phân tách, nhưng không tự thay thế authorization, network policy hoặc chính sách quản trị cluster.
+Do not pool multiple tenants' credentials into a shared namespace without clear RBAC boundaries. Namespace isolation is one layer of separation, but does not by itself replace authorization, network policies, or cluster governance policies.
 
-## 7. Ánh xạ Secret vào Deployment bằng environment variables
+## 7. Mapping Secrets into Deployments via Environment Variables
 
-Một cách phổ biến là tham chiếu key của Secret trong env hoặc envFrom.
+A common approach is referencing Secret keys in `env` or `envFrom`.
 
-Ví dụ dùng env:
+Example using `env`:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -228,15 +228,15 @@ spec:
                   key: password
 ~~~
 
-Kubernetes đưa giá trị Secret vào environment của container khi container được tạo. Một thay đổi Secret không tự cập nhật environment của container đang chạy. Workload thường cần được restart hoặc rollout để nhận giá trị mới.
+Kubernetes injects Secret values into the container environment when the container is created. Updating a Secret does not automatically update the environment of a running container. Workloads generally must be restarted or rolled out to pick up new values.
 
-Cách env phù hợp với ứng dụng đọc cấu hình lúc khởi động. Nếu ứng dụng cần rotation mà không restart, environment variables thường không phải lựa chọn tốt.
+The `env` approach works well for applications that read configuration at startup. If an application requires zero-restart rotation, environment variables are usually not the best option.
 
-Không nên dùng envFrom một cách rộng nếu Secret có nhiều key không liên quan. Khai báo từng key giúp kiểm soát chính xác biến nào được đưa vào container.
+Avoid broad use of `envFrom` if a Secret contains unrelated keys. Declaring individual keys gives exact control over which variables enter the container.
 
-## 8. Ánh xạ Secret vào Pod bằng volume mount
+## 8. Mapping Secrets into Pods via Volume Mounts
 
-Secret có thể được mount thành file trong container:
+Secrets can be mounted as files inside a container:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -275,22 +275,22 @@ spec:
                 path: host
 ~~~
 
-Ứng dụng có thể đọc các file trong thư mục mount thay vì nhận secret qua environment. Volume mount phù hợp với ứng dụng hỗ trợ reload file hoặc đọc credential từ filesystem.
+Applications can read files from the mount directory instead of receiving secrets via environment variables. Volume mounts suit applications that support file reloading or reading credentials from the filesystem.
 
-Kubernetes cập nhật nội dung Secret volume theo cơ chế eventual consistency. Tuy nhiên:
+Kubernetes updates Secret volume contents with eventual consistency. However:
 
-- Ứng dụng phải đọc lại file để nhận giá trị mới.
-- Mount bằng subPath không nhận cập nhật Secret tự động.
-- Ứng dụng có thể cần reload connection pool hoặc khởi tạo lại client.
-- Nếu dùng immutable Secret, cần tạo Secret mới và cập nhật Pod template.
+- The application must re-read the files to pick up new values.
+- Mounting with `subPath` does not receive automatic Secret updates.
+- The application may need to reload its connection pool or reinitialize its client.
+- If using immutable Secrets, a new Secret must be created and the Pod template updated.
 
-Không giả định volume update đồng nghĩa ứng dụng đã sử dụng credentials mới. Cần có readiness/health check và quy trình rotation xác minh kết nối sau thay đổi.
+Do not assume a volume update means the application is already using the new credentials. Readiness/health checks and a rotation procedure that verifies connectivity after changes are required.
 
-## 9. Ánh xạ Secret cho StatefulSet và các workload khác
+## 9. Mapping Secrets for StatefulSets and Other Workloads
 
-Không chỉ Deployment mới dùng Secret. StatefulSet, DaemonSet, Job và CronJob cũng có thể tham chiếu Secret trong Pod template.
+Deployments are not the only workloads that consume Secrets. StatefulSets, DaemonSets, Jobs, and CronJobs can also reference Secrets in their Pod templates.
 
-Ví dụ StatefulSet cho database client:
+Example StatefulSet for a database client:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -320,15 +320,15 @@ spec:
                   key: password
 ~~~
 
-Với Job hoặc CronJob, cần đảm bảo Secret tồn tại trước khi Pod được tạo. Nếu binding bị unbind trong khi Job vẫn đang chạy, controller cần xác định có thu hồi credential ngay hay đợi workload kết thúc theo chính sách.
+For Jobs or CronJobs, ensure the Secret exists before Pods are created. If a binding is unbound while a Job is still running, the controller must decide whether to revoke credentials immediately or wait for the workload to finish per policy.
 
-Với nhiều workload dùng cùng binding, controller cần quản lý tập tham chiếu để không xóa Secret khi một workload vẫn còn sử dụng. Ngược lại, nếu mỗi workload có binding riêng, mỗi Secret cần được thu hồi theo đúng binding tương ứng.
+When multiple workloads share the same binding, the controller must track references so it does not delete the Secret while another workload still uses it. Conversely, if each workload has its own binding, each Secret must be revoked along with its corresponding binding.
 
-## 10. Tích hợp ServiceBinding controller hoặc operator
+## 10. Integrating a ServiceBinding Controller or Operator
 
-Kubernetes không tự động chuyển OSB binding response thành Secret chỉ vì broker tuân thủ OSB API. Cần một thành phần điều phối. Một lựa chọn là controller/operator quản lý custom resource mô tả mong muốn binding.
+Kubernetes does not automatically convert an OSB binding response into a Secret simply because a broker complies with the OSB API. An orchestration component is required. One option is a controller/operator managing a custom resource that expresses binding intent.
 
-Ví dụ custom resource minh họa:
+Illustrative custom resource example:
 
 ~~~yaml
 apiVersion: servicebinding.example.com/v1alpha1
@@ -346,47 +346,47 @@ spec:
   secretName: orders-db-binding
 ~~~
 
-Đây là CRD minh họa của một integration layer, không phải resource chuẩn mặc định của Kubernetes hoặc OSB API. Controller reconcile resource này theo các bước:
+This is an illustrative CRD of an integration layer, not a built-in Kubernetes or OSB API resource. The controller reconciles this resource through these steps:
 
-1. Đọc ServiceBinding và xác minh namespace/workload.
-2. Tra cứu service instance reference.
-3. Gọi OSB bind nếu chưa có binding hợp lệ.
-4. Lưu binding ID và operation state.
-5. Tạo hoặc cập nhật Secret.
-6. Cập nhật Pod template hoặc workload reference.
-7. Theo dõi trạng thái và điều kiện Ready.
-8. Khi resource bị xóa, gọi unbind và xử lý Secret theo finalizer.
+1. Read the `ServiceBinding` and verify namespace/workload.
+2. Look up the service instance reference.
+3. Call OSB bind if no valid binding exists yet.
+4. Persist the binding ID and operation state.
+5. Create or update the Secret.
+6. Update the Pod template or workload reference.
+7. Monitor status and the `Ready` condition.
+8. When the resource is deleted, call unbind and clean up the Secret via finalizer.
 
-Controller nên idempotent. Reconcile có thể chạy nhiều lần do watch event, restart hoặc resync. Mỗi lần chạy phải kiểm tra trạng thái broker và Kubernetes trước khi tạo mới, tránh tạo binding hoặc Secret trùng.
+The controller should be idempotent. Reconcile may run many times due to watch events, restarts, or resyncs. Each execution must check broker and Kubernetes state before creating new resources, avoiding duplicate bindings or Secrets.
 
-## 11. Vòng đời binding và Secret
+## 11. Binding and Secret Lifecycle
 
-Secret là bản sao credentials ở phía Kubernetes. Nó có vòng đời liên quan đến binding nhưng không nhất thiết đồng nhất hoàn toàn với binding.
+A Secret is the Kubernetes-side copy of credentials. It has a lifecycle coupled to the binding, though not necessarily identical in every state.
 
-| Sự kiện | Broker | Kubernetes controller |
+| Event | Broker | Kubernetes controller |
 |---|---|---|
-| Bind mới | Tạo credentials và binding record | Tạo Secret và tham chiếu workload |
-| Reconcile lại | Trả binding hiện có hoặc trạng thái tương ứng | Kiểm tra Secret và workload, sửa drift |
-| Rotation | Phát hành credential mới hoặc cập nhật credential | Cập nhật Secret, rollout/reload workload |
-| Unbind | Thu hồi binding/credential | Xóa hoặc vô hiệu hóa Secret và gỡ tham chiếu |
-| Deprovision | Xóa service instance theo policy | Xử lý binding còn lại và Secret liên quan |
-| Namespace deletion | Không tự động biết nếu không có integration | Controller phát hiện và thực hiện cleanup/finalizer |
+| New bind | Creates credentials and binding record | Creates Secret and workload reference |
+| Re-reconcile | Returns existing binding or current state | Checks Secret and workload, fixes drift |
+| Rotation | Issues new credential or updates credential | Updates Secret, rolls out/reloads workload |
+| Unbind | Revokes binding/credentials | Deletes or invalidates Secret and removes references |
+| Deprovision | Deletes service instance per policy | Handles remaining bindings and associated Secrets |
+| Namespace deletion | Not automatically aware without integration | Controller detects deletion and executes cleanup/finalizer |
 
-Không nên xóa Secret trước khi xác định broker đã thu hồi hoặc thay thế credentials theo đúng thứ tự. Nếu xóa Secret quá sớm, workload có thể mất khả năng khởi động lại trong khi binding vẫn còn hiệu lực.
+Do not delete the Secret before confirming the broker has revoked or replaced credentials in the proper order. Deleting a Secret too early can prevent workloads from restarting while the binding is still active.
 
-Ngược lại, giữ Secret sau unbind có thể để lại credential không còn cần thiết trong cluster. Controller cần có cleanup policy và retry nếu Kubernetes API hoặc broker tạm thời không sẵn sàng.
+Conversely, keeping a Secret after unbind leaves unneeded credentials in the cluster. The controller needs a cleanup policy and retries if the Kubernetes API or broker is temporarily unavailable.
 
-## 12. Rotation credentials
+## 12. Credential Rotation
 
-Credentials có thể cần xoay vòng do chính sách bảo mật, nghi ngờ lộ secret hoặc thời hạn credential. Rotation thường gồm hai phía:
+Credentials may need rotation due to security policy, suspected secret exposure, or credential expiration. Rotation typically involves both sides:
 
-1. Broker hoặc provider phát hành credential mới.
-2. Kubernetes Secret được cập nhật.
-3. Workload nhận credential mới.
-4. Broker/provider xác minh credential mới hoạt động.
-5. Credential cũ được thu hồi.
+1. The broker or provider issues new credentials.
+2. The Kubernetes Secret is updated.
+3. The workload receives the new credentials.
+4. The broker/provider verifies the new credentials work.
+5. The old credentials are revoked.
 
-Nếu provider hỗ trợ hai credential đồng thời, có thể dùng quy trình overlap:
+If the provider supports two concurrent credentials, an overlap procedure can be used:
 
 ~~~mermaid
 sequenceDiagram
@@ -394,25 +394,25 @@ sequenceDiagram
     participant C as Binding Controller
     participant S as Kubernetes Secret
     participant W as Workload
-    B->>B: Tạo credential mới
-    C->>B: Lấy binding credentials mới
+    B->>B: Create new credential
+    C->>B: Fetch new binding credentials
     B-->>C: Credential version N+1
-    C->>S: Cập nhật Secret
-    C->>W: Rollout hoặc trigger reload
-    W->>B: Kết nối bằng credential mới
-    B-->>W: Xác thực thành công
-    C->>B: Thu hồi credential cũ
+    C->>S: Update Secret
+    C->>W: Rollout or trigger reload
+    W->>B: Connect with new credential
+    B-->>W: Authentication succeeded
+    C->>B: Revoke old credential
 ~~~
 
-Nếu provider chỉ cho phép một password tại một thời điểm, rotation có thể gây gián đoạn nếu đổi password trước khi workload cập nhật. Cần thiết kế thứ tự hoặc maintenance window phù hợp.
+If the provider allows only one password at a time, rotation can cause disruption if the password changes before the workload updates. Design an appropriate sequencing or maintenance window.
 
-Không nên chỉ cập nhật Secret rồi coi rotation đã hoàn tất. Cần xác minh workload đã nhận và dùng credential mới; có thể theo dõi rollout status, readiness và kết quả kết nối.
+Do not simply update the Secret and assume rotation is complete. Verify the workload has received and is using the new credentials; monitor rollout status, readiness, and connection outcomes.
 
-## 13. Secret immutable và chiến lược versioned Secret
+## 13. Immutable Secrets and Versioned Secret Strategies
 
-Kubernetes cho phép Secret có trường immutable. Khi đặt immutable: true, data không thể được sửa sau khi tạo. Điều này giảm một số thao tác thay đổi ngoài ý muốn nhưng cần chiến lược rotation khác.
+Kubernetes allows Secrets to set the `immutable` field. When `immutable: true`, `data` cannot be modified after creation. This reduces accidental mutations but requires a different rotation strategy.
 
-Có thể tạo Secret version mới:
+New Secret versions can be created:
 
 ~~~text
 orders-db-binding-v1
@@ -420,17 +420,17 @@ orders-db-binding-v2
 orders-db-binding-v3
 ~~~
 
-Controller cập nhật Pod template để tham chiếu Secret mới, sau đó đợi rollout thành công rồi mới xóa Secret cũ theo retention policy.
+The controller updates the Pod template to reference the new Secret, waits for a successful rollout, and then deletes the old Secret per retention policy.
 
-Có thể dùng annotation version hoặc hash của dữ liệu đã được bảo vệ để kích hoạt rollout. Không đưa giá trị secret vào annotation để tạo checksum; nếu cần checksum, phải dùng cách không làm lộ secret và đánh giá khả năng dò đoán. Một phương án là tăng version number do controller quản lý.
+A version annotation or a protected data hash can be used to trigger rollouts. Do not place raw secret values into annotations to compute checksums; if a checksum is needed, use an approach that does not leak secrets and evaluate guessing risks. One option is incrementing a controller-managed version number.
 
-Versioned Secret giúp rollback workload trong thời gian ngắn nếu credential cũ còn hiệu lực. Tuy nhiên, không giữ credential cũ lâu hơn chính sách cho phép. Sau khi xác minh workload mới hoạt động, broker/provider nên thu hồi credential cũ và controller dọn Secret version cũ.
+Versioned Secrets allow quick workload rollbacks over a short window while old credentials remain valid. However, do not keep old credentials valid longer than policy permits. Once the new workload is verified working, the broker/provider should revoke old credentials and the controller should clean up old Secret versions.
 
-## 14. RBAC: ai được đọc Secret?
+## 14. RBAC: Who Can Read Secrets?
 
-Kubernetes RBAC kiểm soát ai có thể get, list, watch, create, update, patch hoặc delete Secret. Quyền list/watch có thể cho phép đọc nhiều Secret trong namespace, do đó cần hạn chế chặt.
+Kubernetes RBAC controls who can `get`, `list`, `watch`, `create`, `update`, `patch`, or `delete` Secrets. `list`/`watch` permissions can allow reading many Secrets in a namespace, so they must be tightly restricted.
 
-Ví dụ Role chỉ cho phép controller quản lý một số Secret trong namespace:
+Example Role allowing the controller to manage specific Secrets in a namespace:
 
 ~~~yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -448,51 +448,51 @@ rules:
     verbs: ["create"]
 ~~~
 
-Lưu ý: Kubernetes RBAC có hạn chế khi dùng resourceNames cho thao tác create vì request tạo object chưa có tên resource được authorize theo cách tương tự get/update. Cần thiết kế quyền create theo namespace và admission policy hoặc controller policy để giới hạn tên/label nếu cần. Không cấp quyền list/watch toàn bộ Secret chỉ để controller kiểm tra một binding.
+Note: Kubernetes RBAC has limitations when applying `resourceNames` to `create` operations because a creation request for a not-yet-existing resource is not authorized the same way as `get`/`update`. Design `create` permissions per namespace alongside admission policies or controller policies to restrict names/labels if needed. Never grant `list`/`watch` on all Secrets just so a controller can inspect a single binding.
 
-Một số nguyên tắc:
+Principles:
 
-- Dùng ServiceAccount riêng cho controller.
-- Chỉ cấp quyền trên namespace được quản lý.
-- Tách quyền tạo Secret khỏi quyền đọc tất cả Secret.
-- Không cấp quyền đọc Secret cho mọi workload service account.
-- Pod không cần Kubernetes API access thì tắt automount service account token khi phù hợp.
-- Kiểm tra RoleBinding/ClusterRoleBinding và quyền kế thừa.
-- Audit các thao tác get/list/watch Secret.
+- Use a dedicated ServiceAccount for the controller.
+- Grant permissions only on managed namespaces.
+- Separate Secret creation permissions from permissions to read all Secrets.
+- Do not grant Secret read access to every workload service account.
+- Disable automounting service account tokens on Pods that do not need Kubernetes API access, where appropriate.
+- Audit RoleBindings/ClusterRoleBindings and inherited permissions.
+- Audit `get`/`list`/`watch` operations on Secrets.
 
-RBAC bảo vệ API access, nhưng Pod được mount Secret vẫn có thể đọc dữ liệu trong container. Vì vậy, quyền truy cập filesystem và quyền điều khiển workload cũng là một phần của mô hình bảo mật.
+RBAC protects API access, while a Pod with a mounted Secret can still read the data inside its containers. Consequently, filesystem permissions and workload control permissions are also part of the security model.
 
-## 15. Mã hóa Secret khi lưu trong etcd
+## 15. Encrypting Secrets at Rest in etcd
 
-Mặc định, nội dung Secret được Base64 encode trong API representation. Nếu cluster không cấu hình encryption at rest, dữ liệu Secret có thể được lưu trong etcd mà không được mã hóa ở tầng storage.
+By default, Secret contents are Base64-encoded in the API representation. If a cluster does not configure encryption at rest, Secret data may be stored in etcd unencrypted at the storage layer.
 
-Nên bật encryption at rest cho Kubernetes Secrets bằng EncryptionConfiguration phù hợp với phiên bản cluster. Có thể dùng provider mã hóa như aescbc hoặc tích hợp KMS tùy cấu hình và phiên bản Kubernetes. Quản lý key mã hóa cần có quy trình backup, rotation và kiểm soát quyền.
+Enable encryption at rest for Kubernetes Secrets using an `EncryptionConfiguration` appropriate for your cluster version. Encryption providers such as `aescbc` or KMS integrations can be used depending on cluster configuration and Kubernetes version. Encryption key management requires backup, rotation, and access-control procedures.
 
-Các điểm cần kiểm tra:
+Items to verify:
 
-- Encryption provider đã áp dụng cho resource secrets.
-- Key encryption được lưu và bảo vệ ngoài etcd.
-- Có quy trình rotate key và re-encrypt dữ liệu hiện có.
-- Backup etcd được mã hóa và quyền truy cập bị giới hạn.
-- KMS availability không làm mất khả năng đọc Secret trong quá trình vận hành.
-- Test restore trên môi trường kiểm soát.
+- The encryption provider is applied to the `secrets` resource.
+- Encryption keys are stored and protected outside etcd.
+- Key rotation and re-encryption procedures exist for existing data.
+- etcd backups are encrypted and access is restricted.
+- KMS availability does not break Secret reads during operations.
+- Test restores in a controlled environment.
 
-Encryption at rest không bảo vệ Secret khỏi principal có quyền đọc qua Kubernetes API hoặc Pod đã được cấp mount. Cần kết hợp RBAC, namespace isolation, node security và runtime controls.
+Encryption at rest does not protect Secrets from principals authorized to read via the Kubernetes API or Pods granted mounts. Combine it with RBAC, namespace isolation, node security, and runtime controls.
 
 ## 16. External Secrets Operator
 
-Thay vì để controller OSB ghi credentials trực tiếp vào Kubernetes Secret, có thể lưu credentials trong external secret manager và dùng External Secrets Operator (ESO) đồng bộ vào Kubernetes.
+Instead of having the OSB controller write credentials directly to a Kubernetes Secret, credentials can be stored in an external secret manager and synced into Kubernetes using External Secrets Operator (ESO).
 
-Luồng:
+Flow:
 
-1. Broker hoặc integration controller tạo/nhận credential.
-2. Credential được lưu vào secret manager bên ngoài.
-3. Controller lưu external secret reference.
-4. ESO đọc secret store theo quyền được cấp.
-5. ESO tạo hoặc cập nhật Kubernetes Secret.
-6. Workload tham chiếu Secret như bình thường.
+1. The broker or integration controller creates/receives credentials.
+2. Credentials are stored in an external secret manager.
+3. The controller stores an external secret reference.
+4. ESO reads the secret store under granted permissions.
+5. ESO creates or updates the Kubernetes Secret.
+6. The workload references the Secret as usual.
 
-Ví dụ ExternalSecret minh họa:
+Illustrative `ExternalSecret` example:
 
 ~~~yaml
 apiVersion: external-secrets.io/v1beta1
@@ -519,19 +519,19 @@ spec:
         property: password
 ~~~
 
-Ví dụ phụ thuộc phiên bản CRD của ESO và loại secret store được cài đặt. Cần kiểm tra API version và field schema thực tế của release đang dùng.
+This example depends on the ESO CRD version and the installed secret store type. Verify the actual API version and field schema of the release in use.
 
-Ưu điểm của cách này là secret manager bên ngoài có thể cung cấp audit, rotation, policy và quyền truy cập tập trung. Tuy nhiên, controller vẫn phải bảo đảm mapping giữa binding ID và external secret reference; ESO không tự hiểu vòng đời OSB nếu không có integration.
+An advantage of this approach is that the external secret manager can provide centralized auditing, rotation, policies, and access control. However, the controller must still maintain the mapping between the binding ID and the external secret reference; ESO does not understand the OSB lifecycle natively without integration.
 
-Không đưa credential trực tiếp vào ExternalSecret manifest. Manifest chỉ chứa tham chiếu tới secret store.
+Do not put raw credentials directly into `ExternalSecret` manifests. Manifests should contain only references to the secret store.
 
 ## 17. Secrets Store CSI Driver
 
-Một lựa chọn khác là Secrets Store CSI Driver. Driver mount secret từ external provider vào Pod dưới dạng file, có thể tùy cấu hình đồng bộ thành Kubernetes Secret.
+Another option is the Secrets Store CSI Driver. The driver mounts secrets from an external provider into Pods as files, with optional configuration to sync them into a Kubernetes Secret.
 
-Mô hình này phù hợp khi workload có thể đọc credentials từ file và tổ chức muốn tránh lưu bản sao lâu dài trong Kubernetes Secret object.
+This model fits when workloads can read credentials from files and the organization wants to avoid keeping long-lived copies in Kubernetes Secret objects.
 
-Ví dụ cấu trúc SecretProviderClass minh họa:
+Illustrative `SecretProviderClass` structure:
 
 ~~~yaml
 apiVersion: secrets-store.csi.x-k8s.io/v1
@@ -547,9 +547,9 @@ spec:
         objectType: "secret"
 ~~~
 
-Provider parameters và schema cụ thể phụ thuộc provider plugin. Cần tham khảo tài liệu của driver và provider được cài đặt.
+Specific provider parameters and schemas depend on the provider plugin. Consult the documentation for your installed driver and provider.
 
-Pod mount CSI volume:
+Pod mounting the CSI volume:
 
 ~~~yaml
 spec:
@@ -569,169 +569,168 @@ spec:
           secretProviderClass: orders-db-secrets
 ~~~
 
-CSI driver có thể hỗ trợ rotation tùy cấu hình và provider. Ứng dụng vẫn cần đọc lại file hoặc reload kết nối. Nếu đồng bộ secret thành Kubernetes Secret, dữ liệu lại có bản sao trong etcd và cần chính sách mã hóa/RBAC tương ứng.
+The CSI driver may support rotation depending on configuration and provider. Applications still need to re-read files or reload connections. If synced into a Kubernetes Secret, the data has a copy in etcd again and requires matching encryption/RBAC policies.
 
-## 18. Chọn Kubernetes Secret, ESO hay CSI
+## 18. Choosing Kubernetes Secret, ESO, or CSI
 
-| Tiêu chí | Kubernetes Secret trực tiếp | External Secrets Operator | Secrets Store CSI Driver |
+| Criterion | Direct Kubernetes Secret | External Secrets Operator | Secrets Store CSI Driver |
 |---|---|---|---|
-| Nơi lưu chính | Kubernetes API/etcd | External secret manager | External secret manager |
-| Cách workload nhận | env hoặc volume | Kubernetes Secret được đồng bộ | File qua CSI volume |
-| Có bản sao trong etcd | Có | Có nếu target là Secret | Không bắt buộc; có nếu bật sync |
-| Rotation | Controller cập nhật Secret | ESO refresh theo policy | Driver/provider rotation tùy hỗ trợ |
-| Yêu cầu thành phần | Kubernetes API | ESO và secret store | CSI driver và provider plugin |
-| Phù hợp | Hệ thống nhỏ hoặc tích hợp đơn giản | Tổ chức có secret manager tập trung | Workload đọc secret dạng file, muốn giảm bản sao Secret |
+| Primary store | Kubernetes API/etcd | External secret manager | External secret manager |
+| How workload receives | env or volume | Synced Kubernetes Secret | File via CSI volume |
+| Copy in etcd | Yes | Yes if target is a Secret | Not required; yes if sync is enabled |
+| Rotation | Controller updates Secret | ESO refreshes per policy | Driver/provider rotation if supported |
+| Required components | Kubernetes API | ESO and secret store | CSI driver and provider plugin |
+| Best fit | Small systems or simple integrations | Organizations with a centralized secret manager | Workloads reading file secrets, wanting fewer Secret copies |
 
-Không có lựa chọn nào tự động giải quyết toàn bộ vòng đời binding. Cần xác định ai tạo secret, ai rotate, ai revoke và ai xử lý drift khi một thành phần bị xóa ngoài ý muốn.
+No option solves the entire binding lifecycle automatically. You must define who creates secrets, who rotates them, who revokes them, and who handles drift when a component is deleted accidentally.
 
-## 19. Xử lý unbind và thu hồi Secret
+## 19. Handling Unbind and Revoking Secrets
 
-Khi platform hoặc controller yêu cầu unbind, broker thu hồi quyền truy cập hoặc credential theo contract. Kubernetes controller cần gỡ secret khỏi workload và dọn object tương ứng.
+When a platform or controller requests unbind, the broker revokes access or credentials per contract. The Kubernetes controller must detach the secret from the workload and clean up corresponding objects.
 
-Một quy trình có thể là:
+A possible workflow:
 
-1. Đánh dấu binding đang được thu hồi.
-2. Gọi broker unbind và chờ kết quả theo cơ chế OSB.
-3. Khi broker xác nhận hoặc policy cho phép, cập nhật workload để bỏ tham chiếu Secret.
-4. Xóa Kubernetes Secret hoặc ExternalSecret/SecretProviderClass binding-specific.
-5. Xác nhận Pod rollout hoặc workload không còn dùng credential cũ.
-6. Lưu trạng thái binding UNBOUND và audit event.
-7. Retry cleanup nếu Kubernetes API tạm thời lỗi.
+1. Mark the binding as being revoked.
+2. Call broker unbind and wait for the result per OSB mechanics.
+3. Once the broker confirms or policy permits, update the workload to remove the Secret reference.
+4. Delete the Kubernetes Secret or binding-specific `ExternalSecret`/`SecretProviderClass`.
+5. Confirm Pods have rolled out or the workload no longer uses old credentials.
+6. Record the binding status `UNBOUND` and an audit event.
+7. Retry cleanup if the Kubernetes API temporarily errors.
 
-Thứ tự có thể khác tùy yêu cầu an toàn. Nếu xóa Secret trước khi broker revoke, một Pod cũ có thể vẫn giữ credentials trong memory; xóa object không làm password cũ mất hiệu lực ở provider. Nếu revoke trước, workload có thể gặp lỗi kết nối ngay cả khi Secret còn tồn tại. Controller cần phối hợp hai phía và không nhầm cleanup object với thu hồi credential thật.
+The order may vary depending on safety requirements. If the Secret is deleted before the broker revokes access, an old Pod may still hold credentials in memory; deleting the object does not invalidate the old password at the provider. If revoked first, the workload may see connection errors even while the Secret still exists. The controller must coordinate both sides and not confuse object cleanup with actual credential revocation.
 
-Khi binding được chia sẻ bởi nhiều workload, chỉ xóa Secret sau khi tất cả reference đã được gỡ. Có thể dùng owner reference, label selector hoặc một registry mapping rõ ràng; không dựa vào tên object để suy luận quan hệ.
+When a binding is shared by multiple workloads, delete the Secret only after all references are removed. Owner references, label selectors, or an explicit mapping registry can be used; do not infer relationships solely from object names.
 
-## 20. Reconcile và xử lý drift
+## 20. Reconcile and Drift Handling
 
-Kubernetes controller hoạt động theo mô hình reconcile: đọc trạng thái mong muốn và trạng thái thực tế, sau đó đưa hệ thống về trạng thái mong muốn. Secret có thể bị xóa thủ công, workload đổi tham chiếu hoặc binding bị thu hồi ngoài luồng.
+Kubernetes controllers operate by reconciliation: reading desired state and actual state, then converging the system toward desired state. A Secret might be deleted manually, a workload might change references, or a binding might be revoked out-of-band.
 
-Controller nên kiểm tra:
+The controller should verify:
 
-- Binding record còn ACTIVE không?
-- Secret có tồn tại đúng namespace và đúng binding reference không?
-- Secret version có khớp với credential version mong muốn không?
-- Workload có tham chiếu Secret đúng không?
-- Pod đã rollout để nhận version mới chưa?
-- External secret reference còn hợp lệ không?
-- Binding đã bị unbind nhưng Secret vẫn còn không?
+- Is the binding record still `ACTIVE`?
+- Does the Secret exist in the expected namespace with the right binding reference?
+- Does the Secret version match the expected credential version?
+- Does the workload reference the right Secret?
+- Have Pods rolled out to receive the new version?
+- Is the external secret reference still valid?
+- Has the binding been unbound while the Secret still remains?
 
-Reconcile phải idempotent. Nếu Secret đã đúng, không cần ghi lại liên tục. Tránh tạo rollout mới ở mỗi lần reconcile vì sẽ gây restart không cần thiết.
+Reconciliation must be idempotent. If the Secret is already correct, do not rewrite it continuously. Avoid triggering a new rollout on every reconcile, as that causes unnecessary restarts.
 
-Khi phát hiện drift có thể tự sửa, controller thực hiện cập nhật và ghi condition. Nếu trạng thái broker/provider không rõ, nên dừng hành động phá hủy và chuyển sang trạng thái cần điều tra.
+When drift is detected and safely fixable, the controller performs updates and records conditions. If broker/provider state is unknown, halt destructive actions and transition to a state requiring investigation.
 
-## 21. Bảo vệ dữ liệu trong controller
+## 21. Protecting Data Inside the Controller
 
-Controller xử lý binding response thường nhìn thấy credentials dạng rõ. Cần giảm thời gian và phạm vi dữ liệu nhạy cảm tồn tại trong process.
+Controllers processing binding responses typically see plaintext credentials. Minimize the duration and scope for which sensitive data exists in the process.
 
-Các nguyên tắc:
+Principles:
 
-- Không log request/response body của OSB bind.
-- Không log Kubernetes Secret object hoặc data field.
-- Không đưa credential vào event message hoặc annotation.
-- Hạn chế cache credentials trong memory.
-- Không ghi credentials vào status field của custom resource.
-- Không expose debug endpoint có thể dump object hoặc heap.
-- Dùng TLS khi gọi broker, Kubernetes API và external secret manager.
-- Tách service account và quyền của controller.
-- Redact exception message nếu provider/client có thể phản chiếu credential.
-- Xóa buffer hoặc tham chiếu không cần thiết ở mức phù hợp với ngôn ngữ/runtime.
+- Do not log OSB bind request/response bodies.
+- Do not log Kubernetes Secret objects or `data` fields.
+- Do not place credentials into event messages or annotations.
+- Minimize caching credentials in memory.
+- Do not write credentials into custom resource `status` fields.
+- Do not expose debug endpoints capable of dumping objects or heap.
+- Use TLS when calling the broker, Kubernetes API, and external secret manager.
+- Isolate the controller's service account and permissions.
+- Redact exception messages if providers/clients might echo credentials.
+- Clear buffers or unnecessary references appropriately for the language/runtime.
 
-Java String là immutable và garbage collection không bảo đảm xóa nội dung ngay lập tức. Do đó, thiết kế tốt nhất là giảm việc copy secret qua nhiều object và không lưu chúng vào log, cache hoặc persistent event payload.
+Java `String` is immutable and garbage collection does not guarantee immediate erasure. Therefore, the best design minimizes copying secrets across objects and never stores them in logs, caches, or persistent event payloads.
 
-## 22. Multi-tenancy và chia sẻ Secret
+## 22. Multi-Tenancy and Secret Sharing
 
-Nếu một Kubernetes cluster phục vụ nhiều tenant, cần xác định ranh giới tenant rõ ràng.
+If a Kubernetes cluster serves multiple tenants, define clear tenant boundaries.
 
-Một số mô hình:
+Common patterns:
 
-- Namespace riêng cho mỗi tenant.
-- Namespace riêng cho mỗi ứng dụng hoặc nhóm workload.
-- Secret riêng theo binding trong namespace.
-- External secret path riêng theo tenant và binding.
-- Service account riêng cho controller hoặc workload.
+- Dedicated namespace per tenant.
+- Dedicated namespace per application or workload group.
+- Separate Secret per binding within a namespace.
+- Separate external secret paths per tenant and binding.
+- Dedicated service accounts for controllers or workloads.
 
-Không dùng một Secret chứa credentials của nhiều tenant. Không cho workload có quyền list toàn bộ Secret trong namespace nếu chỉ cần đọc một Secret cụ thể. Nếu nhiều ứng dụng cùng dùng một binding, cần đánh giá liệu việc chia sẻ credential có làm mất khả năng revoke độc lập hay không.
+Do not put credentials for multiple tenants in one Secret. Do not grant workloads permission to `list` all Secrets in a namespace if they only need to read one specific Secret. If multiple applications share a single binding, evaluate whether sharing credentials undermines independent revocation.
 
-Tenant context trong OSB request phải được xác minh và ánh xạ sang Kubernetes namespace theo policy. Không cho client tự chọn namespace khác để đọc hoặc ghi Secret. Controller cần kiểm tra owner reference và workload namespace để tránh confused deputy, tức controller bị lợi dụng quyền cao hơn để thao tác tài nguyên tenant khác.
+Tenant context in OSB requests must be verified and mapped to Kubernetes namespaces per policy. Do not let clients arbitrarily choose another namespace to read or write Secrets. The controller must verify owner references and workload namespaces to prevent a confused deputy attack—where the controller is tricked into using its elevated privileges to manipulate another tenant's resources.
 
-## 23. Các lỗi thường gặp
+## 23. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân | Hướng xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Pod không khởi động vì Secret không tồn tại | Controller tạo workload trước Secret hoặc reconcile chưa hoàn tất | Tạo Secret trước và thể hiện trạng thái binding |
-| Ứng dụng nhận password cũ sau rotation | Environment variables chỉ được nạp lúc container khởi động | Rollout/restart hoặc dùng file mount có reload |
-| Secret bị lộ trong Git | Commit manifest chứa stringData thật | Dùng secret manager và tham chiếu |
-| Nghĩ Base64 là mã hóa | Hiểu sai trường data của Secret | Bật encryption at rest và RBAC |
-| Controller đọc được mọi Secret | ClusterRole có quyền list/watch rộng | Thu hẹp Role theo namespace và verb |
-| Unbind nhưng credential vẫn dùng được | Chỉ xóa Kubernetes Secret mà chưa revoke ở provider | Gọi broker/provider revoke và xác minh |
-| Rotation gây downtime | Thu hồi credential cũ trước khi workload dùng credential mới | Dùng overlap hoặc maintenance window |
-| Secret mount không cập nhật | Dùng subPath hoặc ứng dụng không reload file | Tránh subPath, triển khai reload/rollout |
-| Kubernetes Secret bị tạo trùng | Reconcile không idempotent | Dùng binding ID và deterministic name |
-| Secret của tenant khác bị tham chiếu | Không xác minh namespace và ownership | Tenant scoping và namespace validation |
-| ESO không cập nhật Secret | External reference, IAM hoặc refresh policy sai | Kiểm tra controller condition và secret store |
-| CSI volume mount thất bại | Provider plugin hoặc SecretProviderClass sai | Kiểm tra driver, node plugin và provider logs |
+| Pod fails to start because Secret is missing | Controller created workload before Secret or reconcile not complete | Create Secret first and reflect binding status |
+| Application keeps old password after rotation | Environment variables are loaded only at container start | Rollout/restart or use file mounts with reload |
+| Secret exposed in Git | Manifest containing real `stringData` was committed | Use a secret manager and references |
+| Assuming Base64 is encryption | Misunderstanding the Secret `data` field | Enable encryption at rest and RBAC |
+| Controller can read all Secrets | ClusterRole grants broad `list`/`watch` permissions | Narrow Role by namespace and verb |
+| Credentials still work after unbind | Only Kubernetes Secret was deleted without provider revocation | Call broker/provider revoke and verify |
+| Rotation causes downtime | Old credential revoked before workload uses new credential | Use overlap or a maintenance window |
+| Secret mount does not update | Using `subPath` or application does not reload files | Avoid `subPath`, implement reload/rollout |
+| Duplicate Kubernetes Secrets created | Non-idempotent reconciliation | Use binding ID and deterministic names |
+| Another tenant's Secret is referenced | Missing namespace and ownership verification | Enforce tenant scoping and namespace validation |
+| ESO fails to update Secret | Wrong external reference, IAM, or refresh policy | Inspect controller conditions and secret store |
+| CSI volume mount fails | Misconfigured provider plugin or `SecretProviderClass` | Check driver, node plugin, and provider logs |
 
-## 24. Kiểm thử tích hợp end-to-end
+## 24. End-to-End Integration Testing
 
-Một luồng binding cần được kiểm thử từ OSB tới Pod, không chỉ kiểm tra broker trả JSON.
+A binding flow should be tested from OSB all the way to the Pod, not just checking that the broker returns JSON.
 
-Các trường hợp nên kiểm thử:
+Cases to test:
 
-1. Tạo binding thành công và xác nhận Secret được tạo đúng namespace.
-2. Kiểm tra chỉ các key cho phép được đưa vào Secret.
-3. Tạo Deployment tham chiếu Secret và xác nhận container nhận đúng giá trị.
-4. Xác nhận credentials không xuất hiện trong application log, controller log, audit hoặc event.
-5. Xoay vòng credential và kiểm tra Pod nhận version mới.
-6. Kiểm tra workload kết nối được sau rotation.
-7. Unbind và xác nhận broker revoke credential cùng controller cleanup Secret.
-8. Xóa Secret thủ công để kiểm tra reconcile.
-9. Restart controller trong lúc binding đang xử lý.
-10. Kiểm tra namespace khác không thể đọc Secret.
-11. Kiểm tra service account không có quyền list Secret ngoài phạm vi.
-12. Thử phục hồi từ backup etcd hoặc secret manager theo quy trình được quản trị.
+1. Successful binding creation and verifying the Secret is created in the right namespace.
+2. Verifying only allowed keys are written to the Secret.
+3. Creating a Deployment referencing the Secret and confirming containers receive expected values.
+4. Confirming credentials never appear in application logs, controller logs, audits, or events.
+5. Rotating credentials and checking that Pods receive the new version.
+6. Verifying workload connectivity after rotation.
+7. Unbinding and confirming the broker revokes credentials while the controller cleans up the Secret.
+8. Manually deleting the Secret to verify reconciliation.
+9. Restarting the controller while a binding is in progress.
+10. Verifying other namespaces cannot read the Secret.
+11. Verifying service accounts lack permission to list out-of-scope Secrets.
+12. Testing recovery from etcd backups or the secret manager following governed procedures.
 
-Nên dùng credential giả trong test và marker duy nhất để tìm trong log output. Không dùng password production trong fixture hoặc CI.
+Use fake credentials in tests and a unique marker to search log output. Never use production passwords in fixtures or CI.
 
-## 25. Checklist triển khai production
+## 25. Production Deployment Checklist
 
-**Binding và Secret mapping**
+**Binding and Secret mapping**
 
-- [ ] Binding response được validate trước khi tạo Secret.
-- [ ] Secret key mapping ổn định và chỉ chứa field cần thiết.
-- [ ] Secret name gắn với binding ID, không dùng secret value.
-- [ ] Secret được tạo trong namespace đã xác minh.
-- [ ] Workload tham chiếu đúng Secret và key.
-- [ ] Controller reconcile idempotent và lưu binding state bền vững.
+- [ ] Binding responses are validated before creating Secrets.
+- [ ] Secret key mappings are stable and include only required fields.
+- [ ] Secret names are tied to binding IDs, never secret values.
+- [ ] Secrets are created in verified namespaces.
+- [ ] Workloads reference the exact Secret and keys.
+- [ ] Controller reconciliation is idempotent and persists binding state durably.
 
-**Bảo vệ Secret**
+**Secret protection**
 
-- [ ] Không coi Base64 là mã hóa.
-- [ ] Encryption at rest cho Secret trong etcd đã được cấu hình.
-- [ ] RBAC giới hạn quyền get/list/watch/create/update/delete.
-- [ ] Controller dùng ServiceAccount riêng và least privilege.
-- [ ] Workload không có quyền đọc Secret khác nếu không cần.
-- [ ] Secret không xuất hiện trong log, event, annotation hoặc status.
-- [ ] External secret manager/ESO/CSI được cấu hình và kiểm thử nếu sử dụng.
+- [ ] Base64 is not treated as encryption.
+- [ ] Encryption at rest for Secrets in etcd is configured.
+- [ ] RBAC restricts `get`/`list`/`watch`/`create`/`update`/`delete`.
+- [ ] Controller uses a dedicated ServiceAccount with least privilege.
+- [ ] Workloads lack permission to read unrelated Secrets unless required.
+- [ ] Secrets do not appear in logs, events, annotations, or status.
+- [ ] External secret manager/ESO/CSI is configured and tested if used.
 
-**Rotation và lifecycle**
+**Rotation and lifecycle**
 
-- [ ] Có credential version và quy trình rotation.
-- [ ] Workload được reload hoặc rollout để nhận credential mới.
-- [ ] Credential cũ chỉ bị revoke sau khi xác minh chuyển đổi thành công, nếu provider hỗ trợ overlap.
-- [ ] Unbind gọi broker/provider revoke, không chỉ xóa Secret.
-- [ ] Secret và workload reference được cleanup theo binding.
-- [ ] Reconcile xử lý drift và restart controller.
-- [ ] Có audit cho bind, rotation, unbind và cleanup.
+- [ ] Credential versioning and rotation procedures exist.
+- [ ] Workloads reload or roll out to receive new credentials.
+- [ ] Old credentials are revoked only after verifying successful switchover, if overlap is supported by the provider.
+- [ ] Unbind calls broker/provider revocation, not just Secret deletion.
+- [ ] Secrets and workload references are cleaned up per binding.
+- [ ] Reconciliation handles drift and controller restarts.
+- [ ] Auditing covers bind, rotation, unbind, and cleanup.
 
-**Kiểm thử và vận hành**
+**Testing and operations**
 
-- [ ] Đã kiểm thử namespace isolation và RBAC.
-- [ ] Đã kiểm thử Pod mount Secret và nhận giá trị.
-- [ ] Đã kiểm thử rotation, restart và unbind.
-- [ ] Có cảnh báo cho Secret sync failure và binding cleanup bị kẹt.
-- [ ] Có quy trình backup/restore và quản lý key mã hóa.
-- [ ] Không dùng credentials thật trong CI hoặc tài liệu.
+- [ ] Namespace isolation and RBAC have been tested.
+- [ ] Pod Secret mounting and value retrieval have been tested.
+- [ ] Rotation, restarts, and unbind have been tested.
+- [ ] Alerts exist for Secret sync failures and stuck binding cleanups.
+- [ ] Backup/restore and encryption key management procedures exist.
+- [ ] No real credentials are used in CI or documentation.
 
-Kubernetes Secret là cầu nối phổ biến để đưa credentials của OSB binding vào workload, nhưng an toàn phụ thuộc vào toàn bộ chuỗi: broker cấp và thu hồi credential, controller chuyển đổi và reconcile, Kubernetes API kiểm soát quyền và lưu trữ, còn Pod chỉ nhận đúng dữ liệu cần thiết. Khi thiết kế rõ namespace, RBAC, encryption at rest, rotation, revocation và external secret integration, service broker có thể phân phối credentials cho workload Kubernetes một cách có kiểm soát và truy vết được.
-
+Kubernetes Secrets are a common bridge for delivering OSB binding credentials to workloads, yet security depends on the entire chain: the broker issues and revokes credentials, the controller converts and reconciles, the Kubernetes API enforces authorization and storage, and the Pod receives only what it needs. When namespaces, RBAC, encryption at rest, rotation, revocation, and external secret integrations are properly designed, a service broker can distribute credentials to Kubernetes workloads in a controlled and auditable manner.

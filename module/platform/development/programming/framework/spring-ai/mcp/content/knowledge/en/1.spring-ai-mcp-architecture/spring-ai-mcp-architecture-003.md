@@ -1,51 +1,51 @@
-# Phân biệt MCP với REST API, tool calling và tích hợp trực tiếp
+# Distinguishing MCP from REST APIs, Tool Calling, and Direct Integration
 
-> **Chương:** Tổng quan và kiến trúc Spring AI MCP  
-> **Phạm vi:** Cách Spring AI triển khai Model Context Protocol (MCP) để ứng dụng AI khám phá và sử dụng công cụ, tài nguyên, prompt qua một hợp đồng chung; phân biệt MCP với những kỹ thuật tích hợp vốn đã có trong hệ thống.
+> **Chapter:** Spring AI MCP Overview and Architecture  
+> **Scope:** How Spring AI implements Model Context Protocol (MCP) so AI applications can discover and use tools, resources, and prompts through a shared contract; distinguishing MCP from existing integration techniques in a system.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích **MCP**, **REST API**, **tool calling** và **tích hợp trực tiếp** đang giải quyết những vấn đề khác nhau ở tầng nào.
-- Mô tả đường đi của một lời gọi công cụ từ người dùng qua `ChatClient`, mô hình, MCP Client, MCP Server đến hệ thống nghiệp vụ.
-- Quyết định khi nào nên dùng adapter trực tiếp, khi nào nên đóng gói khả năng thành MCP Server và khi nào cần phối hợp cả REST API lẫn MCP.
-- Nhận diện tác động của transport, phân quyền, kiểm soát tham số, lỗi mạng và độ trễ đối với một ứng dụng Spring AI sử dụng MCP.
-- Tránh các nhầm lẫn như “MCP thay thế REST”, “mô hình tự gọi MCP Server” hoặc “khai báo `@Tool` tức là đã có một MCP Server”.
+- Explain at which layer **MCP**, **REST APIs**, **tool calling**, and **direct integration** solve different problems.
+- Describe the path of a tool call from the user through `ChatClient`, the model, the MCP Client, and the MCP Server to the business system.
+- Decide when to use a direct adapter, when to package capabilities as an MCP Server, and when to combine both REST APIs and MCP.
+- Identify the impact of transport, authorization, parameter validation, network errors, and latency on a Spring AI application using MCP.
+- Avoid misconceptions such as "MCP replaces REST," "the model calls the MCP Server directly," or "declaring `@Tool` automatically gives you an MCP Server."
 
-## 1. Bài toán: ứng dụng AI cần thao tác với dữ liệu và chức năng bên ngoài
+## 1. The Problem: An AI Application Needs to Interact with External Data and Functions
 
-Giả sử người dùng hỏi trợ lý bán hàng:
+Suppose a user asks a sales assistant:
 
-> “Mã SP-42 còn bao nhiêu sản phẩm trong kho? Nếu còn hàng thì cho biết ngày dự kiến giao.”
+> "How many units of SKU SP-42 are left in stock? If it is in stock, tell me the estimated delivery date."
 
-Mô hình ngôn ngữ có thể hiểu câu hỏi, nhưng bản thân nó không biết tồn kho mới nhất hay lịch giao từ hệ thống nội bộ. Ứng dụng cần truy cập một hoặc nhiều dịch vụ nghiệp vụ: kho, đơn hàng, vận chuyển. Có nhiều cách nối các thành phần này:
+The language model can understand the question, but it does not inherently know the latest inventory or delivery schedule from internal systems. The application needs to access one or more business services: inventory, orders, shipping. There are several ways to wire these components together:
 
-1. Ứng dụng Spring Boot gọi thẳng service hoặc SDK đang có.
-2. Ứng dụng gọi REST API của hệ thống kho.
-3. Ứng dụng khai báo một `tool` cho mô hình; khi mô hình yêu cầu dùng tool, ứng dụng thực thi logic tương ứng.
-4. Ứng dụng kết nối MCP Server đã công bố công cụ tra cứu kho; MCP Client thực hiện việc khám phá và gọi công cụ theo giao thức MCP.
+1. The Spring Boot application calls an existing service or SDK directly.
+2. The application calls the inventory system's REST API.
+3. The application declares a `tool` for the model; when the model requests the tool, the application executes the corresponding logic.
+4. The application connects to an MCP Server that exposes an inventory lookup tool; the MCP Client performs discovery and invocation over the MCP protocol.
 
-Bốn mô tả trên **không cùng một tầng trừu tượng**, cũng không loại trừ nhau. Ví dụ, một lần tool calling có thể được thực thi qua MCP; MCP Server lại có thể dùng REST API để truy vấn kho.
+These four descriptions **do not live at the same abstraction layer**, nor are they mutually exclusive. For instance, a tool calling turn can be executed through MCP; and an MCP Server can in turn use a REST API to query inventory.
 
-## 2. Bốn khái niệm, bốn vai trò
+## 2. Four Concepts, Four Roles
 
-### 2.1. Tích hợp trực tiếp: ứng dụng biết chính xác đối tác cần gọi
+### 2.1. Direct Integration: The Application Knows Exactly Which Partner to Call
 
-Tích hợp trực tiếp nghĩa là mã ứng dụng phụ thuộc vào một service, thư viện, SDK, DAO hoặc adapter cụ thể:
+Direct integration means application code depends on a specific service, library, SDK, DAO, or adapter:
 
 ```java
-// Ví dụ giản lược: ứng dụng tự quyết định lúc nào gọi service.
+// Abridged example: the application decides when to call the service.
 InventoryResult result = inventoryService.lookup("SP-42");
 ```
 
-Điểm mạnh là đường thực thi ngắn, kiểu dữ liệu rõ ràng, dễ debug và dùng lại logic nghiệp vụ hiện có. Đổi lại, nếu ứng dụng phải truy cập nhiều hệ thống của nhiều nhóm phát triển, nó thường cần những adapter và cách cấu hình riêng. Việc chuyển công cụ sang một ứng dụng AI khác cũng đòi hỏi tích hợp lại.
+The strength is a short execution path, explicit data types, easy debugging, and reuse of existing business logic. On the flip side, if an application must access many systems owned by different teams, it often needs separate adapters and configurations. Moving the tool to another AI application also requires re-integrating it.
 
-“Tích hợp trực tiếp” nói về **mức độ gắn kết trong mã ứng dụng**; nó không tự quy định HTTP, JSON-RPC hay cơ chế mà mô hình yêu cầu công cụ.
+"Direct integration" describes the **level of coupling in application code**; by itself it does not dictate HTTP, JSON-RPC, or how the model requests tools.
 
-### 2.2. REST API: hợp đồng HTTP cho hệ thống tiêu thụ dữ liệu và chức năng
+### 2.2. REST API: An HTTP Contract for Systems Consuming Data and Functions
 
-REST API thường công bố tài nguyên hoặc thao tác qua HTTP, sử dụng các phương thức như `GET`, `POST`, `PATCH`, `DELETE`, mã trạng thái HTTP và payload JSON.
+A REST API typically exposes resources or operations over HTTP using methods such as `GET`, `POST`, `PATCH`, `DELETE`, HTTP status codes, and JSON payloads.
 
 ```http
 GET /api/inventory/SP-42 HTTP/1.1
@@ -53,19 +53,19 @@ Host: inventory.internal
 Authorization: Bearer <access-token>
 ```
 
-Một REST API dùng tốt cho frontend, mobile, dịch vụ nội bộ lẫn MCP Server. Nó không mặc định diễn đạt “đây là một tool phù hợp để mô hình gọi”, không có quy trình chung ở cấp MCP để liệt kê `tools`, `resources`, `prompts`, và không tự biến mô hình ngôn ngữ thành tác nhân gọi API.
+A REST API works well for frontends, mobile apps, internal services, and MCP Servers alike. By default it does not express "this is a tool suitable for a model to call," has no MCP-level standard flow for listing `tools`, `resources`, and `prompts`, and does not turn a language model into an API-calling agent on its own.
 
-OpenAPI có thể mô tả REST endpoint, tham số và schema; từ đó có thể xây adapter tool calling hoặc MCP. Tuy nhiên, **OpenAPI/REST và MCP là các hợp đồng khác nhau**. Chúng có thể bổ trợ, không bắt buộc thay thế nhau.
+OpenAPI can describe REST endpoints, parameters, and schemas; from there, tool-calling or MCP adapters can be built. However, **OpenAPI/REST and MCP are different contracts**. They can complement each other rather than having to replace one another.
 
-### 2.3. Tool calling: mô hình đề nghị một thao tác có cấu trúc
+### 2.3. Tool Calling: The Model Proposes a Structured Operation
 
-Tool calling (thường còn gọi function calling) là cơ chế ở tầng **mô hình và bộ điều phối ứng dụng**:
+Tool calling (often also called function calling) is a mechanism at the **model and application orchestrator** layer:
 
-1. Ứng dụng cung cấp cho mô hình tên tool, mô tả và schema của tham số.
-2. Mô hình, tùy ngữ cảnh, trả về một yêu cầu gọi tool cùng đối số.
-3. **Ứng dụng thực thi** tool được chọn, nhận kết quả và thường gửi kết quả trở lại mô hình để mô hình soạn câu trả lời.
+1. The application provides the model with tool names, descriptions, and parameter schemas.
+2. Depending on context, the model returns a tool call request with arguments.
+3. **The application executes** the chosen tool, receives the result, and typically sends the result back to the model so it can compose the answer.
 
-Ví dụ payload mang ý nghĩa yêu cầu gọi công cụ (cú pháp thực tế phụ thuộc nhà cung cấp mô hình):
+Example payload representing a tool call request (exact syntax depends on the model provider):
 
 ```json
 {
@@ -76,120 +76,120 @@ Ví dụ payload mang ý nghĩa yêu cầu gọi công cụ (cú pháp thực t�
 }
 ```
 
-Tool calling **không định nghĩa cách kết nối với hệ thống nghiệp vụ**. Phần thực thi có thể là một phương thức Java, REST client, truy vấn cơ sở dữ liệu, hàng đợi thông điệp hoặc MCP Client. Mô hình đưa ra yêu cầu; mã ứng dụng cùng chính sách của ứng dụng mới quyết định có thực hiện hay không.
+Tool calling **does not define how to connect to the business system**. The execution logic can be a Java method, a REST client, a database query, a message queue, or an MCP Client. The model issues a request; application code and application policies decide whether to execute it.
 
-Trong Spring AI, `ChatClient` và các `ToolCallback` / `ToolCallbackProvider` giúp mô tả, đăng ký và thực thi tool trong vòng tương tác với mô hình.
+In Spring AI, `ChatClient` and `ToolCallback` / `ToolCallbackProvider` help describe, register, and execute tools within the model interaction loop.
 
-### 2.4. MCP: giao thức chung giữa ứng dụng AI và nhà cung cấp khả năng
+### 2.4. MCP: A Shared Protocol Between AI Applications and Capability Providers
 
-**Model Context Protocol (MCP)** chuẩn hóa cách một ứng dụng có MCP Client tương tác với MCP Server. Các đối tượng quan trọng gồm:
+**Model Context Protocol (MCP)** standardizes how an application with an MCP Client interacts with an MCP Server. Key elements include:
 
-| Đối tượng MCP | Vai trò chính | Ví dụ trong hệ thống kho |
+| MCP Element | Primary Role | Example in an Inventory System |
 |---|---|---|
-| **Tool** | Một thao tác có tên, mô tả, schema đầu vào để client có thể gọi | `check_stock(sku)`, `estimate_delivery(zipCode)` |
-| **Resource** | Dữ liệu hoặc nội dung được công bố để client đọc theo URI | `inventory://policy/reservation` |
-| **Prompt** | Mẫu prompt có tên và có thể có tham số, cho client lấy và sử dụng | `explain_low_stock(sku)` |
-| **MCP Server** | Công bố và thực thi các khả năng MCP | Tiến trình hoặc dịch vụ bọc hệ thống kho |
-| **MCP Client** | Thiết lập phiên, khám phá và yêu cầu khả năng từ một server | Thành phần trong ứng dụng Spring AI |
-| **Host** | Ứng dụng quản lý trải nghiệm AI và một hay nhiều MCP Client | Trợ lý nội bộ sử dụng Spring AI |
+| **Tool** | A named operation with a description and input schema that a client can invoke | `check_stock(sku)`, `estimate_delivery(zipCode)` |
+| **Resource** | Data or content published for a client to read by URI | `inventory://policy/reservation` |
+| **Prompt** | A named prompt template, optionally parameterized, for a client to fetch and use | `explain_low_stock(sku)` |
+| **MCP Server** | Publishes and executes MCP capabilities | A process or service wrapping the inventory system |
+| **MCP Client** | Establishes a session, discovers, and requests capabilities from a server | A component inside a Spring AI application |
+| **Host** | The application managing the AI experience and one or more MCP Clients | An internal assistant built with Spring AI |
 
-Các thông điệp MCP dùng mô hình yêu cầu/phản hồi dựa trên **JSON-RPC 2.0**, cùng quá trình khởi tạo, thương lượng khả năng và những thao tác như `tools/list`, `tools/call`. MCP cũng quy định các cơ chế thông báo/thay đổi tùy khả năng hai phía công bố.
+MCP messages use a **JSON-RPC 2.0** request/response model, along with initialization, capability negotiation, and operations like `tools/list` and `tools/call`. MCP also specifies notification/change mechanisms depending on capabilities advertised by both sides.
 
-MCP chuẩn hóa **hợp đồng giữa client và server**, trong khi REST chuẩn hóa cách một dịch vụ HTTP bộc lộ giao diện tài nguyên; còn tool calling mô tả **quyết định gọi công cụ ở phía mô hình**.
+MCP standardizes the **contract between client and server**, whereas REST standardizes how an HTTP service exposes a resource interface, and tool calling describes the **model-side decision to invoke a tool**.
 
-Không phải server nào cũng hỗ trợ cả tools, resources và prompts. Việc MCP Client kết nối thành công không có nghĩa mọi loại khả năng đều tồn tại hoặc được tự động đưa vào `ChatClient`.
+Not every server supports all three of tools, resources, and prompts. A successful MCP Client connection does not mean every capability type exists or is automatically wired into `ChatClient`.
 
-## 3. Bảng so sánh theo góc nhìn kiến trúc
+## 3. Architectural Comparison Table
 
-| Tiêu chí | Tích hợp trực tiếp | REST API | Tool calling | MCP |
+| Criterion | Direct Integration | REST API | Tool Calling | MCP |
 |---|---|---|---|---|
-| Câu hỏi chính | “Ứng dụng gọi mã nào?” | “Client HTTP gọi endpoint nào?” | “Mô hình đề nghị gọi thao tác nào?” | “Ứng dụng AI khám phá và sử dụng khả năng bên ngoài theo hợp đồng nào?” |
-| Tầng chính | Mã ứng dụng/adapter | Giao diện dịch vụ | Tương tác mô hình–ứng dụng | Giao thức client–server cho ngữ cảnh và công cụ AI |
-| Đơn vị giao diện | Phương thức, SDK, lớp | URI, HTTP method, request/response | Tên tool, mô tả, schema tham số | Tools, resources, prompts và các khả năng đã thương lượng |
-| Khám phá | Theo mã/config của ứng dụng | Có thể dùng tài liệu hoặc OpenAPI | Ứng dụng khai báo công cụ cho mô hình | Client có thể gọi các phương thức liệt kê khả năng |
-| Thực thi | Ứng dụng gọi trực tiếp | HTTP server xử lý request | Runtime của ứng dụng chạy tool | MCP Client yêu cầu MCP Server chạy tool |
-| Phụ thuộc | Cao vào API/thư viện cụ thể | Vào hợp đồng HTTP | Vào API tool calling của mô hình và runtime | Vào phiên bản giao thức, khả năng và transport của MCP |
-| Tình huống nổi bật | Một hệ thống, ít điểm tích hợp | Dịch vụ phục vụ nhiều loại consumer | Cần mô hình lựa chọn thao tác theo ngữ cảnh | Muốn nhiều ứng dụng AI tái sử dụng bộ công cụ nhất quán |
-| Bảo mật | Theo service/account trong ứng dụng | HTTP auth, authorization, API gateway | Kiểm soát việc mô hình được phép yêu cầu tool nào | Xác thực/kênh kết nối, phân quyền từng công cụ, bảo vệ dữ liệu và downstream |
-| Chi phí tích hợp | Thấp ban đầu, tăng theo số đối tác | Cần client HTTP và mapping | Cần schema, bộ điều phối và handler | Cần server/client MCP, lifecycle và quản trị khả năng |
+| Key Question | "Which code does the app call?" | "Which endpoint does the HTTP client call?" | "Which operation does the model propose calling?" | "Under what contract does the AI app discover and use external capabilities?" |
+| Primary Layer | Application/adapter code | Service interface | Model–application interaction | Client–server protocol for AI context and tools |
+| Interface Unit | Methods, SDKs, classes | URI, HTTP method, request/response | Tool name, description, parameter schema | Tools, resources, prompts, and negotiated capabilities |
+| Discovery | In app code/config | Documentation or OpenAPI | App declares tools to the model | Client can call capability-listing methods |
+| Execution | App calls directly | HTTP server handles request | App runtime executes tool | MCP Client asks MCP Server to run tool |
+| Coupling | Tight coupling to a specific API/library | To HTTP contract | To model tool-calling API and runtime | To MCP protocol version, capabilities, and transport |
+| Notable Fit | Single system, few integration points | Service serving diverse consumers | Model needs to choose actions from context | Multiple AI apps reusing a consistent toolset |
+| Security | Per service/account inside app | HTTP auth, authorization, API gateway | Control which tools the model may request | Connection/transport auth, per-tool authorization, data and downstream protection |
+| Integration Cost | Low initially, grows with partners | Needs HTTP client and mapping | Needs schemas, orchestrator, and handlers | Needs MCP server/client, lifecycle, and capability governance |
 
-Cột “tool calling” là lớp **có thể đặt bên trên** ba cơ chế còn lại. Trong thực tế, một ứng dụng AI thường dùng **tool calling + MCP + REST** trong cùng một yêu cầu.
+The "Tool Calling" column is a layer **that can sit on top of** the other three mechanisms. In practice, an AI application often uses **tool calling + MCP + REST** within a single request.
 
-## 4. Một luồng yêu cầu, nhiều lớp phối hợp
+## 4. One Request Flow, Multiple Cooperating Layers
 
 ```mermaid
 flowchart LR
-    U["Người dùng"] --> A["Ứng dụng Spring AI<br/>ChatClient + chính sách"]
-    A -->|"Prompt + khai báo tool"| M["Mô hình ngôn ngữ"]
-    M -->|"Đề nghị tool call"| A
-    A -->|"Gọi ToolCallback"| C["MCP Client"]
+    U["User"] --> A["Spring AI Application<br/>ChatClient + policies"]
+    A -->|"Prompt + tool declarations"| M["Language Model"]
+    M -->|"Tool call proposal"| A
+    A -->|"Invoke ToolCallback"| C["MCP Client"]
     C <-->|"JSON-RPC<br/>stdio / Streamable HTTP"| S["MCP Server"]
-    S -->|"SDK hoặc HTTP REST"| B["Hệ thống kho"]
+    S -->|"SDK or HTTP REST"| B["Inventory System"]
     B --> S
     S --> C
     C --> A
-    A -->|"Kết quả tool"| M
-    M -->|"Câu trả lời"| A
+    A -->|"Tool result"| M
+    M -->|"Answer"| A
     A --> U
 ```
 
-Với câu hỏi “SP-42 còn hàng không?”, diễn tiến cụ thể có thể là:
+For the question "Is SP-42 in stock?", the concrete progression can be:
 
-1. MCP Client kết nối MCP Server, hoàn thành khởi tạo và khám phá tool `check_stock`. Trong ứng dụng Spring AI, một adapter `ToolCallbackProvider` khiến tool được mô hình nhìn thấy qua `ChatClient`.
-2. Mô hình nhận câu hỏi, tên tool, mô tả và schema, rồi đề nghị `check_stock({"sku":"SP-42"})`.
-3. Runtime của `ChatClient` xác định tool tương ứng; chính sách ứng dụng kiểm tra quyền và tính hợp lệ của tham số; `ToolCallback` chuyển yêu cầu sang MCP Client.
-4. MCP Client gửi yêu cầu `tools/call`; MCP Server kiểm tra, thực thi nghiệp vụ thông qua service/REST API và trả kết quả.
-5. Kết quả trở lại runtime và có thể được gửi vào ngữ cảnh mô hình; mô hình diễn đạt câu trả lời bằng ngôn ngữ tự nhiên.
+1. The MCP Client connects to the MCP Server, completes initialization, and discovers the `check_stock` tool. In the Spring AI application, a `ToolCallbackProvider` adapter makes the tool visible to the model through `ChatClient`.
+2. The model receives the question, tool name, description, and schema, then proposes `check_stock({"sku":"SP-42"})`.
+3. The `ChatClient` runtime locates the matching tool; application policy checks permissions and parameter validity; `ToolCallback` forwards the request to the MCP Client.
+4. The MCP Client sends a `tools/call` request; the MCP Server validates it, executes business logic via a service/REST API, and returns the result.
+5. The result returns to the runtime and can be fed into the model context; the model phrases the answer in natural language.
 
-**Ba ranh giới cần nhớ:**
+**Three boundaries to remember:**
 
-- **Mô hình → ứng dụng:** tool calling là một *đề xuất thao tác có cấu trúc*; không trao quyền cho mô hình tự nối vào cơ sở dữ liệu.
-- **Ứng dụng → MCP Server:** MCP Client giao tiếp theo giao thức MCP qua transport đã cấu hình.
-- **MCP Server → hệ thống nghiệp vụ:** server có thể dùng REST, JDBC, SDK hoặc logic Java; phần này không bị MCP bắt buộc phải theo công nghệ nào.
+- **Model → application:** tool calling is a *structured action proposal*; it does not grant the model direct access to the database.
+- **Application → MCP Server:** the MCP Client communicates via the MCP protocol over the configured transport.
+- **MCP Server → business system:** the server may use REST, JDBC, an SDK, or Java logic; MCP imposes no technology choice here.
 
-Với ứng dụng chỉ gọi một service nội bộ ổn định, bạn có thể bỏ MCP Client/MCP Server và đăng ký `@Tool` trực tiếp trên service adapter. Khi nhiều host AI cùng dùng bộ công cụ, MCP giúp đặt giao diện công cụ tại một nơi.
+For an application calling only one stable internal service, you can skip MCP Client/MCP Server and register `@Tool` directly on a service adapter. When multiple AI hosts share a toolset, MCP centralizes the tool interface in one place.
 
-## 5. MCP có thay REST API hay tool calling không?
+## 5. Does MCP Replace REST APIs or Tool Calling?
 
-### MCP và REST có thể cùng tồn tại
+### MCP and REST Can Coexist
 
-Giả sử hệ thống kho đã có `GET /api/inventory/{sku}`. MCP Server có thể giữ nguyên REST API ấy và công bố tool `check_stock`. Client gọi tool ở mức ngữ nghĩa phù hợp cho AI, còn MCP Server dịch request thành lời gọi REST và xử lý response.
+Suppose the inventory system already has `GET /api/inventory/{sku}`. An MCP Server can leave that REST API intact and expose a `check_stock` tool. Clients call the tool at a semantic level suited for AI, while the MCP Server translates the request into a REST call and handles the response.
 
 ```mermaid
 flowchart LR
-    H["Trợ lý AI A"] --> C1["MCP Client A"]
-    J["Trợ lý AI B"] --> C2["MCP Client B"]
+    H["AI Assistant A"] --> C1["MCP Client A"]
+    J["AI Assistant B"] --> C2["MCP Client B"]
     C1 --> S["MCP Server: inventory"]
     C2 --> S
-    S --> R["REST API kho hiện hữu"]
+    S --> R["Existing Inventory REST API"]
     W["Web / mobile / ERP"] --> R
 ```
 
-Lợi ích: ứng dụng AI A và B có thể dùng cùng schema tool và mô tả; frontend/ERP vẫn sử dụng REST như trước. MCP cũng có thể expose resource/prompt mà REST API trước đó chưa cấu trúc theo cách tiện cho AI.
+Benefit: AI applications A and B can share the same tool schemas and descriptions; web/ERP frontends continue using REST as before. MCP can also expose resources/prompts that the prior REST API did not structure conveniently for AI.
 
-Chi phí: phát sinh một lớp triển khai, kết nối và quản trị. Nếu chỉ có một ứng dụng nhỏ, cách tích hợp trực tiếp có thể đơn giản và phù hợp hơn.
+Cost: introduces an extra deployment, connection, and governance layer. If there is only a single small application, direct integration can be simpler and more appropriate.
 
-### MCP và tool calling làm hai việc nối tiếp
+### MCP and Tool Calling Do Two Sequential Jobs
 
-Một MCP Server có thể công bố `check_stock`, nhưng **MCP không buộc mô hình phải gọi tool ấy**. Runtime quyết định công bố những tool nào cho mô hình, mô hình chọn hoặc không chọn và ứng dụng quyết định yêu cầu có hợp lệ để thực thi không.
+An MCP Server can publish `check_stock`, but **MCP does not force the model to call that tool**. The runtime decides which tools to expose to the model, the model chooses whether to request one, and the application decides whether the request is valid to execute.
 
-Tương tự, `@Tool` trong Spring AI có thể phục vụ tool calling trực tiếp trong cùng JVM. Khi cung cấp tool đó qua MCP Server, ứng dụng khác mới khám phá/gọi nó bằng MCP. **Có `@Tool` không đồng nghĩa đã triển khai MCP transport và server**.
+Similarly, `@Tool` in Spring AI can serve in-process tool calling within the same JVM. Only when that tool is exposed through an MCP Server can other applications discover/call it via MCP. **Having `@Tool` does not mean you have deployed an MCP transport and server**.
 
-### “MCP là REST dành cho AI” chỉ là cách nói gần đúng
+### "MCP Is REST for AI" Is Only a Rough Analogy
 
-MCP thường dùng schema đầu vào có cấu trúc và có thể chạy qua HTTP, nhưng không được đồng nhất với tập endpoint REST. Các phương thức khám phá, vòng đời phiên, capabilities, resources/prompts và transport như `stdio` khiến cách vận hành khác một REST API thông thường.
+MCP uses structured input schemas and can run over HTTP, yet it should not be equated with a set of REST endpoints. Its discovery methods, session lifecycle, capabilities, resources/prompts, and transports like `stdio` make its operational model different from a typical REST API.
 
-## 6. Khi xây bằng Spring AI, đặt trách nhiệm đúng chỗ
+## 6. Putting Responsibilities in the Right Place with Spring AI
 
-Spring AI cung cấp hai nhóm hỗ trợ liên quan:
+Spring AI provides two related areas of support:
 
-- **Spring AI tool calling:** cho phép đăng ký các callback và để `ChatClient` điều phối yêu cầu tool của mô hình. Tool có thể chạy trong cùng ứng dụng.
-- **Spring AI MCP:** hỗ trợ triển khai MCP Server và MCP Client, đưa các công cụ MCP được khám phá vào cơ chế tool calling của Spring AI thông qua adapter tương thích.
+- **Spring AI tool calling:** allows registering callbacks and having `ChatClient` orchestrate the model's tool requests. Tools can run inside the same application.
+- **Spring AI MCP:** supports implementing MCP Servers and MCP Clients, bringing discovered MCP tools into Spring AI's tool-calling mechanism through compatible adapters.
 
-Một ví dụ công cụ Java được tái sử dụng tại MCP Server:
+An example of a Java tool reused inside an MCP Server:
 
 ```java
-// Đoạn mã minh họa; các import và InventoryService là thành phần dự án.
+// Illustrative snippet; imports and InventoryService are project components.
 record StockResult(String sku, int available) {}
 
 public class InventoryTools {
@@ -199,10 +199,10 @@ public class InventoryTools {
         this.inventory = inventory;
     }
 
-    @Tool(description = "Tra cứu số lượng tồn kho khả dụng theo mã SKU; chỉ đọc.")
+    @Tool(description = "Look up available stock quantity by SKU; read-only.")
     public StockResult checkStock(String sku) {
         if (sku == null || !sku.matches("[A-Z0-9-]{2,32}")) {
-            throw new IllegalArgumentException("SKU không hợp lệ");
+            throw new IllegalArgumentException("Invalid SKU");
         }
         return inventory.findStock(sku);
     }
@@ -219,9 +219,9 @@ class ToolConfiguration {
 }
 ```
 
-Trong ứng dụng thông thường, provider trên có thể được truyền thẳng cho `ChatClient`; khi chạy cùng starter MCP Server phù hợp, Spring AI có thể công bố các callback đó thành MCP tools. Chọn starter server theo cách triển khai, ví dụ `spring-ai-starter-mcp-server` cho stdio hoặc dòng starter `spring-ai-starter-mcp-server-webmvc` cho tích hợp web. Tên artifact, thuộc tính transport và API adapter cụ thể cần đối chiếu **phiên bản Spring AI/MCP SDK đang khóa trong dự án**.
+In an ordinary application, the provider above can be passed directly to `ChatClient`; when paired with the appropriate MCP Server starter, Spring AI can publish those callbacks as MCP tools. Choose the server starter according to deployment mode, such as `spring-ai-starter-mcp-server` for stdio or the `spring-ai-starter-mcp-server-webmvc` family for web integration. Exact artifact names, transport properties, and adapter APIs must be checked against the **Spring AI/MCP SDK version pinned in your project**.
 
-Ví dụ cấu hình danh tính server (mang tính minh họa):
+Illustrative server identity configuration:
 
 ```yaml
 spring:
@@ -232,11 +232,11 @@ spring:
         version: 1.0.0
 ```
 
-Phía ứng dụng tiêu thụ, MCP Client được cấu hình tới server, thực hiện discovery và tạo `ToolCallbackProvider`/adapter tương ứng. `ChatClient` vẫn sử dụng giao diện tool calling thông thường:
+On the consuming application side, the MCP Client is configured to point to the server, performs discovery, and builds the corresponding `ToolCallbackProvider`/adapter. `ChatClient` still uses the usual tool-calling interface:
 
 ```java
-// mcpToolCallbacks: provider được tạo từ các MCP Client đã kết nối.
-// Cách tạo/wiring provider phụ thuộc phiên bản Spring AI và starter.
+// mcpToolCallbacks: provider created from connected MCP Clients.
+// How the provider is created/wired depends on the Spring AI version and starter.
 @Bean
 ChatClient inventoryAssistant(ChatClient.Builder builder,
                               ToolCallbackProvider mcpToolCallbacks) {
@@ -246,110 +246,110 @@ ChatClient inventoryAssistant(ChatClient.Builder builder,
 }
 ```
 
-Mẫu trên cho thấy vai trò của adapter, **không phải dự án Spring Boot hoàn chỉnh để copy chạy ngay**: còn phải khai báo dependency, kết nối model, cấu hình MCP client, xác thực và định nghĩa `InventoryService`. Một MCP Client có thể gom tool từ nhiều server; cần tránh trùng tên tool hoặc công bố tool không phù hợp với quyền của người dùng.
+The pattern above shows the role of the adapter, **not a complete copy-and-run Spring Boot project**: you still need to declare dependencies, configure the model connection, configure the MCP client, set up authentication, and define `InventoryService`. An MCP Client can aggregate tools from multiple servers; avoid tool name collisions or exposing tools unsuitable for the user's permissions.
 
-### Bài thực hành đối chiếu trực tiếp và MCP
+### Exercise: Comparing Direct vs. MCP Integration
 
-Dùng cùng nghiệp vụ “tra cứu tồn kho” để so sánh hai cấu hình:
+Use the same "inventory lookup" business capability to compare two configurations:
 
-| Cách A: tool tại chỗ | Cách B: tool qua MCP |
+| Option A: In-Process Tool | Option B: Tool via MCP |
 |---|---|
-| Đăng ký `InventoryTools` thành `ToolCallbackProvider` ngay trong ứng dụng có `ChatClient` | Chạy `InventoryTools` trong MCP Server; cấu hình MCP Client tại ứng dụng có `ChatClient` |
-| Khi mô hình yêu cầu `checkStock`, callback gọi `InventoryService` tại chỗ | Khi mô hình yêu cầu tool đã khám phá, callback adapter chuyển sang `tools/call` |
-| Không cần kết nối MCP hay transport | Phải xử lý khởi tạo kết nối, danh sách tool, kết quả và lỗi giao thức |
-| Phù hợp logic nội bộ, triển khai đơn giản | Phù hợp tái sử dụng tool cho nhiều host AI, có ranh giới triển khai riêng |
+| Register `InventoryTools` as a `ToolCallbackProvider` inside the application hosting `ChatClient` | Run `InventoryTools` in an MCP Server; configure an MCP Client in the application hosting `ChatClient` |
+| When the model requests `checkStock`, the callback calls `InventoryService` in-process | When the model requests a discovered tool, the callback adapter translates it to `tools/call` |
+| No MCP connection or transport needed | Must handle connection initialization, tool listing, results, and protocol errors |
+| Suits internal logic and simple deployments | Suits reusing tools across multiple AI hosts with an independent deployment boundary |
 
-Để so sánh công bằng, giữ **cùng câu hỏi, schema và dữ liệu kho**, rồi quan sát log số lần gọi và kết quả. Với cách B, lần lượt kiểm chứng server công bố tool, client liệt kê được tool và `ChatClient` thực sự gọi nó. Đừng suy ra MCP đã chạy chỉ vì mô hình trả lời có vẻ hợp lý.
+To compare fairly, keep **the same prompt, schema, and inventory data**, then observe call counts and results in logs. For Option B, verify sequentially that the server exposes the tool, the client lists the tool, and `ChatClient` actually invokes it. Never infer that MCP worked just because the model's reply sounds plausible.
 
-## 7. Chọn transport là quyết định triển khai, không phải quyết định của mô hình
+## 7. Choosing a Transport Is a Deployment Decision, Not a Model Decision
 
-MCP định nghĩa giao tiếp client–server; transport quyết định thông điệp đi qua môi trường nào.
+MCP defines client–server communication; the transport decides which medium carries the messages.
 
-| Transport | Đặc điểm | Dùng khi | Lưu ý vận hành |
+| Transport | Characteristics | Use When | Operational Notes |
 |---|---|---|---|
-| **stdio** | MCP Client chạy/kết nối một tiến trình và trao đổi thông điệp qua stdin/stdout | Tool cục bộ, developer tool, tác vụ trong cùng máy hoặc môi trường kiểm soát | Phải quản lý tiến trình, môi trường và phân quyền hệ điều hành; không in log tùy ý lên stdout của protocol |
-| **Streamable HTTP** | Client và server giao tiếp qua HTTP theo đặc tả MCP hiện đại, có thể dùng luồng khi cần | MCP Server chạy độc lập, cần triển khai mạng, cân bằng tải, bảo vệ bằng gateway | Cần cấu hình endpoint, auth, timeout, session/cơ chế kết nối đúng phiên bản |
-| **HTTP + SSE kiểu cũ** | Cơ chế transport xuất hiện trong các triển khai MCP đời trước | Tương thích với hệ thống/SDK chưa chuyển đổi | Không giả định các endpoint cũ tương đương Streamable HTTP; kiểm tra độ tương thích client/server |
+| **stdio** | The MCP Client launches/connects to a process and exchanges messages over stdin/stdout | Local tools, developer tools, tasks on the same host or controlled environment | Must manage process lifecycle, environment, and OS permissions; never print arbitrary logs to protocol stdout |
+| **Streamable HTTP** | Client and server communicate over HTTP per modern MCP specification, using streaming when needed | Standalone MCP Server requiring network deployment, load balancing, gateway protection | Must configure endpoints, auth, timeouts, and version-appropriate session/connection handling |
+| **Legacy HTTP + SSE** | Transport mechanism found in earlier MCP implementations | Compatibility with unmigrated systems/SDKs | Do not assume legacy endpoints are equivalent to Streamable HTTP; verify client/server compatibility |
 
-MCP **không mặc định là WebSocket**, cũng không bắt buộc một MCP Server phải chạy qua Internet. Khi triển khai với Spring AI, lựa chọn starter (cục bộ/web), cấu hình protocol/transport và phiên bản SDK phải tương thích ở hai đầu.
+MCP **is not WebSocket by default**, nor does it require an MCP Server to be exposed over the public Internet. When building with Spring AI, the chosen starter (local/web), protocol/transport configuration, and SDK versions must be compatible on both ends.
 
-Đừng nhầm transport với tool calling: một mô hình có thể yêu cầu `check_stock` theo cùng schema dù callback tại chỗ, truyền qua stdio hay gửi tới MCP Server ở xa.
+Do not confuse transport with tool calling: a model can request `check_stock` using the exact same schema whether the callback runs in-process, over stdio, or against a remote MCP Server.
 
-## 8. Phân quyền, dữ liệu và độ tin cậy: phần MCP không tự làm thay
+## 8. Authorization, Data, and Reliability: What MCP Does Not Do Automatically
 
-Một hợp đồng giao thức chung tạo khả năng tương tác, nhưng **không tự cấp quyền an toàn**. Một triển khai thực tế cần bảo vệ ít nhất bốn ranh giới:
+A shared protocol contract enables interoperability, but **does not automatically grant safety**. A production deployment needs to protect at least four boundaries:
 
-1. **Ứng dụng ↔ mô hình:** chỉ đăng ký tool được phép theo người dùng/ngữ cảnh; mô tả tool không phải cơ chế phân quyền. Với thao tác ghi/xóa/gửi, cân nhắc bước xác nhận và giới hạn tác vụ.
-2. **MCP Client ↔ MCP Server:** xác thực kết nối phù hợp transport, giới hạn server được tin cậy, bảo vệ token/bí mật và kiểm tra chứng chỉ khi kết nối HTTP. Với HTTP remote, áp dụng cơ chế xác thực/ủy quyền mà phiên bản MCP và hạ tầng hỗ trợ.
-3. **MCP Server ↔ backend:** xác thực người gọi, kiểm tra phạm vi quyền đối với từng tool và từng bản ghi; tuyệt đối không dựa vào việc mô hình đã “chọn đúng tool” để cho phép truy cập dữ liệu.
-4. **Kết quả tool/resource ↔ prompt mô hình:** coi nội dung từ hệ thống ngoài là dữ liệu **không đáng tin cậy về mặt chỉ thị**; tránh để câu chữ trong nội dung đó trở thành lệnh vượt chính sách (prompt injection).
+1. **Application ↔ model:** register only tools permitted for the current user/context; tool descriptions are not an authorization mechanism. For write/delete/send actions, consider confirmation steps and task limits.
+2. **MCP Client ↔ MCP Server:** authenticate connections appropriately for the transport, restrict trusted servers, protect tokens/secrets, and verify certificates for HTTP connections. For remote HTTP, apply authentication/authorization mechanisms supported by your MCP version and infrastructure.
+3. **MCP Server ↔ backend:** authenticate the caller, enforce scope permissions per tool and per record; never rely on the model having "picked the right tool" to authorize data access.
+4. **Tool/resource output ↔ model prompt:** treat external content as **instruction-untrusted data**; prevent wording inside that content from acting as policy-bypassing commands (prompt injection).
 
-Ví dụ: một tool `getOrder(orderId)` không được trả đơn hàng của người khác chỉ vì AI gửi đúng mã đơn. MCP Server hoặc backend phải xác thực danh tính người dùng và kiểm tra quyền trên đơn hàng đó. Nếu một MCP Server chỉ có quyền của tài khoản service chung, ứng dụng cần quy tắc rõ ràng để truyền và áp dụng danh tính/quyền của người dùng cuối, hoặc chỉ công bố công cụ trong phạm vi dữ liệu cho phép.
+For example: a `getOrder(orderId)` tool must not return someone else's order simply because the AI sent a valid order ID. The MCP Server or backend must authenticate the user's identity and verify access to that order. If an MCP Server only holds a shared service-account credential, the application needs explicit rules to propagate and enforce end-user identity/permissions, or restrict exposed tools to permitted data scopes.
 
-Ngoài ra, giới hạn kích thước kết quả, làm sạch dữ liệu nhạy cảm trước khi đưa vào mô hình, kiểm soát số lần gọi, ghi audit log với mã tương quan và ẩn token/PII trong log.
+In addition, cap output sizes, sanitize sensitive data before feeding it to the model, bound call counts, write audit logs with correlation IDs, and redact tokens/PII from logs.
 
-## 9. Lựa chọn phương án theo bài toán
+## 9. Choosing an Approach by Problem
 
-| Bối cảnh | Phương án phù hợp | Lý do |
+| Context | Appropriate Approach | Reason |
 |---|---|---|
-| Một ứng dụng Spring AI, vài thao tác Java nội bộ, không cần chia sẻ | `@Tool` / `ToolCallback` trực tiếp | Ít thành phần, dễ theo dõi và kiểm thử |
-| Nhiều dịch vụ truyền thống cần gọi nhau qua HTTP | REST API và client/SDK | Đáp ứng các consumer ngoài AI và tận dụng hợp đồng HTTP |
-| Ứng dụng muốn mô hình tự quyết định lúc nào tra cứu kho | Tool calling, handler có thể gọi Java/REST/MCP | Đây là năng lực điều phối mô hình, độc lập cách gọi backend |
-| Nhiều host AI cùng cần bộ công cụ kho, tài liệu và prompt | MCP Server + MCP Client | Chia sẻ giao diện, khám phá khả năng và giảm số adapter riêng theo từng host |
-| Đã có REST API ổn định, muốn thêm kênh dành cho AI | MCP Server bọc REST API | Tận dụng hệ thống cũ và thêm hợp đồng công cụ dành cho AI |
-| Tool chạy trên máy người dùng/CI được cô lập | MCP stdio | Không cần chạy dịch vụ HTTP riêng |
-| Tool chia sẻ giữa nhiều ứng dụng từ các máy khác nhau | MCP qua HTTP tương thích | Thuận tiện vận hành mạng, phân quyền và quan sát tập trung |
+| Single Spring AI app, a few internal Java operations, no sharing needed | Direct `@Tool` / `ToolCallback` | Fewer moving parts, easy to trace and test |
+| Multiple traditional services calling one another over HTTP | REST API and client/SDK | Serves non-AI consumers and leverages HTTP contracts |
+| App wants the model to decide when to check inventory | Tool calling; handler can invoke Java/REST/MCP | This is model orchestration capability, independent of backend transport |
+| Multiple AI hosts all need inventory tools, docs, and prompts | MCP Server + MCP Client | Shares interface, capability discovery, and reduces per-host custom adapters |
+| Stable REST API already exists; want to add an AI channel | MCP Server wrapping the REST API | Leverages existing system and adds an AI-friendly tool contract |
+| Tool runs on user workstation / isolated CI | MCP stdio | No separate HTTP service required |
+| Tool shared across multiple apps on different machines | MCP over compatible HTTP | Convenient networking, authorization, and centralized observability |
 
-Các quyết định cần cân nhắc thêm: thời gian phản hồi, mức chịu lỗi, quyền của người gọi, vòng đời triển khai, ngôn ngữ/kỹ thuật đã dùng, khả năng tái sử dụng, và chi phí quản trị server/client. “Dùng MCP ở mọi chỗ” không phải mục tiêu thiết kế.
+Additional factors to weigh: response latency, fault tolerance, caller permissions, deployment lifecycle, existing tech stack, reusability, and server/client operational overhead. "Use MCP everywhere" is not a design goal.
 
-## 10. Kiểm thử và xử lý lỗi theo đúng tầng
+## 10. Testing and Troubleshooting at the Right Layer
 
-Một chatbot có thể thất bại dù mỗi thành phần riêng lẻ vẫn chạy. Phân loại triệu chứng giúp tránh debug nhầm chỗ:
+A chatbot can fail even when every individual component runs fine in isolation. Classifying symptoms helps avoid debugging in the wrong place:
 
-| Triệu chứng | Tầng cần kiểm tra trước | Kiểm chứng đề xuất |
+| Symptom | Layer to Check First | Suggested Verification |
 |---|---|---|
-| MCP Client không kết nối | Transport, tiến trình/HTTP, auth, tương thích phiên bản | Kiểm tra khởi tạo phiên, endpoint, log server, timeout, chứng chỉ |
-| MCP Client kết nối nhưng không thấy `check_stock` | MCP discovery và cấu hình server | Kiểm tra server khai báo tools, gọi `tools/list`; xem adapter đã export provider chưa |
-| Tool xuất hiện nhưng mô hình không chọn | Tool calling, mô tả/schema, prompt và chính sách ứng dụng | Ghi nhận tool definitions gửi tới model; thử yêu cầu rõ ràng; không coi câu trả lời tự suy đoán là bằng chứng gọi tool |
-| Model đề nghị tool nhưng không thực thi | Runtime callback, allowlist, validation, mapping tên | Theo dõi việc runtime nhận tool call và ánh xạ sang callback |
-| `tools/call` lỗi tham số | Schema, validation, chuyển kiểu dữ liệu | Thử input hợp lệ, thiếu trường, sai kiểu, giá trị biên |
-| Tool trả `403` hoặc lỗi quyền | MCP Server/backend authorization | Kiểm tra quyền người dùng, quyền service account, phạm vi tài nguyên |
-| Chậm hoặc timeout | Mạng/transport, số lần gọi tool, downstream | Đo thời gian theo từng chặng; đặt timeout, retry có kiểm soát và circuit breaker khi thích hợp |
-| Mô hình diễn đạt sai kết quả tool | Dữ liệu đầu ra, cách đưa kết quả lại vào prompt | So sánh kết quả `tools/call` với câu trả lời; hiển thị nguồn hoặc dữ liệu gốc khi cần |
+| MCP Client fails to connect | Transport, process/HTTP, auth, version compatibility | Check session initialization, endpoint, server logs, timeouts, certificates |
+| MCP Client connects but `check_stock` is missing | MCP discovery and server configuration | Verify server declares tools, call `tools/list`; check whether adapter exported the provider |
+| Tool appears but model does not pick it | Tool calling, description/schema, prompt, and app policy | Inspect tool definitions sent to model; test explicit request; do not treat guessed answers as tool calls |
+| Model proposes tool but it never runs | Callback runtime, allowlist, validation, name mapping | Trace runtime receiving tool call and mapping to callback |
+| `tools/call` parameter errors | Schema, validation, type conversion | Test valid inputs, missing fields, wrong types, boundary values |
+| Tool returns `403` or permission error | MCP Server/backend authorization | Check user permissions, service account permissions, resource scope |
+| Slow or timed out | Network/transport, tool call count, downstream | Measure time per hop; set timeouts, controlled retries, and circuit breakers where appropriate |
+| Model misrepresents tool output | Output payload, how results are fed back into prompt | Compare `tools/call` result against answer; display sources or raw data when needed |
 
-### Bộ ca thử tối thiểu cho `check_stock`
+### Minimum Test Suite for `check_stock`
 
-- **Happy path:** SKU tồn tại, người dùng có quyền; kết quả số lượng đúng với backend.
-- **Validation:** SKU rỗng, định dạng lạ, tham số thiếu hoặc sai kiểu; tool từ chối có thông báo rõ.
-- **Authorization:** tài khoản không có quyền kho/chi nhánh không lấy được dữ liệu thuộc phạm vi khác.
-- **Không khả dụng:** MCP Server ngắt kết nối hoặc REST backend trả lỗi; `ChatClient` thông báo không tra cứu được, không bịa số lượng.
-- **Timeout và retry:** giả lập dịch vụ phản hồi chậm; với thao tác có tác dụng phụ, chỉ retry khi đã thiết kế chống thực thi lặp (ví dụ idempotency key).
-- **An toàn nội dung:** dữ liệu kho chứa nội dung giả mạo chỉ dẫn cho AI; bộ điều phối không xem chỉ dẫn ấy là yêu cầu hợp lệ.
-- **Không gọi nhầm:** câu hỏi thuần giải thích không cần lấy tồn kho thì tool không bị gọi vô ích.
+- **Happy path:** SKU exists and user is authorized; quantity matches backend.
+- **Validation:** empty SKU, malformed format, missing or mistyped parameter; tool rejects with a clear message.
+- **Authorization:** account lacking warehouse/branch permissions cannot retrieve out-of-scope data.
+- **Unavailability:** MCP Server disconnects or REST backend errors; `ChatClient` states it cannot check stock and does not fabricate numbers.
+- **Timeout and retry:** simulate slow backend; for side-effecting operations, retry only when duplicate-execution protection (e.g., idempotency key) is in place.
+- **Content safety:** inventory data contains spoofed instructions targeting the AI; the orchestrator does not treat those instructions as valid directives.
+- **No spurious calls:** purely explanatory questions that do not need stock levels should not trigger needless tool calls.
 
-Đo riêng thời gian mô hình suy luận, thời gian MCP Client/Server và thời gian backend; tổng độ trễ sẽ tăng theo số lần mô hình gọi công cụ. Với dữ liệu thay đổi thường xuyên, tránh cache mù quáng kết quả tool nếu chưa có quy tắc hết hạn.
+Measure model inference time, MCP Client/Server time, and backend time separately; total latency increases with the number of tool rounds the model makes. For frequently changing data, avoid blindly caching tool results without expiration rules.
 
-## 11. Các ngộ nhận thường gặp
+## 11. Common Misconceptions
 
-**“MCP thay được REST API của hệ thống nghiệp vụ.”** Không nhất thiết. MCP cung cấp giao diện AI có cấu trúc; REST vẫn có thể là nền tảng phục vụ web/mobile/backend và chính MCP Server.
+**"MCP can replace business-system REST APIs."** Not necessarily. MCP provides a structured AI interface; REST can remain the foundation serving web/mobile/backends and the MCP Server itself.
 
-**“Tool calling chính là MCP.”** Tool calling là quá trình mô hình đề nghị thao tác và ứng dụng xử lý. MCP là một trong các cách mà ứng dụng thực thi hoặc truy cập thao tác đó.
+**"Tool calling is MCP."** Tool calling is the process where the model proposes an operation and the application handles it. MCP is one way the application executes or accesses that operation.
 
-**“Đã khai báo `@Tool` thì client bất kỳ sẽ thấy.”** Với tool tại chỗ, chỉ ứng dụng đã đăng ký callback sử dụng được. Muốn client khác khám phá qua MCP, cần MCP Server hoạt động và công bố tool qua transport tương thích.
+**"Once `@Tool` is declared, any client will see it."** For in-process tools, only the application that registered the callback can use them. For other clients to discover them via MCP, you need a running MCP Server publishing the tools over a compatible transport.
 
-**“Mô hình gọi thẳng MCP Server.”** Thông thường mô hình chỉ tạo yêu cầu tool; ứng dụng host/runtime phối hợp với MCP Client thực hiện lời gọi thực tế.
+**"The model calls the MCP Server directly."** Typically the model only produces a tool request; the host application/runtime works with the MCP Client to perform the actual call.
 
-**“MCP đã chuẩn hóa nên không cần kiểm tra quyền.”** Giao thức không thay thế kiểm soát truy cập tại server và backend. Khám phá được tool không có nghĩa người dùng được phép gọi mọi tham số hay đọc mọi dữ liệu.
+**"Because MCP is standardized, permission checks are unnecessary."** The protocol does not replace access control at the server and backend. Discovering a tool does not mean a user is allowed to pass any argument or read any data.
 
-**“Resource và prompt của MCP tự động là tool gọi được.”** Chúng là các loại khả năng riêng. Cách host tải và sử dụng resources/prompts tùy thiết kế ứng dụng; không mặc định xuất hiện dưới dạng `ToolCallback`.
+**"MCP resources and prompts automatically become callable tools."** They are distinct capability types. How the host loads and uses resources/prompts depends on application design; they do not appear as `ToolCallback` instances by default.
 
-## 12. Ghi nhớ bằng một tình huống
+## 12. Remembering via a Scenario
 
-Người dùng yêu cầu: “Kiểm tra tồn kho SP-42.”
+The user asks: "Check stock for SP-42."
 
-- **Tool calling** trả lời: *Khi nào mô hình đề nghị kiểm tra và gửi những tham số gì?*
-- **MCP** trả lời: *Ứng dụng AI tìm thấy tool ở đâu và gọi nó qua hợp đồng chung thế nào?*
-- **REST API** trả lời: *Dịch vụ kho hiện hữu nhận và xử lý yêu cầu HTTP theo giao diện nào?*
-- **Tích hợp trực tiếp** trả lời: *Nếu ứng dụng không dùng MCP, mã Java sẽ gọi service/SDK nào?*
+- **Tool calling** answers: *When does the model propose checking, and what arguments does it send?*
+- **MCP** answers: *Where does the AI app find the tool, and how does it invoke it over a shared contract?*
+- **REST API** answers: *Under what HTTP interface does the existing inventory service receive and process requests?*
+- **Direct integration** answers: *If the app does not use MCP, which Java service/SDK does the code call?*
 
-Trong Spring AI, `ChatClient` đứng ở phía điều phối tương tác với mô hình; `ToolCallback` là điểm thực thi công cụ; MCP Client có thể chuyển lời gọi ấy sang MCP Server; còn MCP Server tự quyết cách kết nối hệ thống nghiệp vụ. Chọn các lớp cần thiết dựa trên phạm vi tái sử dụng, yêu cầu phân quyền, transport và khả năng vận hành của hệ thống.
+In Spring AI, `ChatClient` sits at the side orchestrating model interaction; `ToolCallback` is the tool execution point; the MCP Client can forward that call to an MCP Server; and the MCP Server decides how to connect to the business system. Choose only the layers you need based on reuse scope, authorization requirements, transport, and operational capability.

@@ -1,33 +1,33 @@
-# JobLaunchingGateway và integration flow trong Spring Batch
+# JobLaunchingGateway and integration flows in Spring Batch
 
-> **Chương:** Spring Batch Integration  
-> **Mục tiêu:** Dùng Spring Integration để tiếp nhận sự kiện, chuyển thành `JobLaunchRequest`, khởi chạy Spring Batch bằng `JobLaunchingGateway`, phân biệt kết quả khởi chạy với trạng thái hoàn thành và thiết kế luồng điều phối an toàn cho workload lớn. Ví dụ sử dụng **Spring Batch 5.2.x**, Spring Integration Java DSL và Java 17.
+> **Chapter:** Spring Batch Integration  
+> **Objective:** Use Spring Integration to receive events, convert them into `JobLaunchRequest`, launch Spring Batch via `JobLaunchingGateway`, distinguish launch responses from completion status, and design safe orchestration flows for high-volume workloads. Examples use **Spring Batch 5.2.x**, Spring Integration Java DSL, and Java 17.
 
-## 1. Bài toán: Có file mới thì tự động chạy batch job
+## 1. Problem statement: Automatically running a batch job when a new file arrives
 
-Một dịch vụ xử lý dữ liệu nhận file CSV từ đối tác qua SFTP, một thư mục đồng bộ hoặc object storage. Mỗi file cần kích hoạt một job nhập hóa đơn. Hệ thống còn phải xử lý những yêu cầu khó hơn việc gọi `jobLauncher.run(...)` trực tiếp:
+A data processing service receives CSV files from partners over SFTP, a synced directory, or object storage. Each file must trigger an invoice import job. The system also has to handle requirements harder than calling `jobLauncher.run(...)` directly:
 
-- File có thể xuất hiện liên tục, trong khi job mất hàng chục phút mới chạy xong.
-- Một thông báo có thể được gửi lại hoặc file có thể được phát hiện nhiều lần.
-- Job có thể chưa khởi động được, khởi động thành công nhưng **chạy thất bại**, hoặc đang chạy khi client cần phản hồi.
-- Khi dữ liệu lớn, nhiều job đồng thời có thể làm cạn connection pool hoặc tăng lock wait tại database.
-- Vận hành cần tìm được `JobExecution` từ sự kiện đầu vào, theo dõi tiến độ và restart đúng `JobInstance`.
+- Files may arrive continuously while a single job takes tens of minutes to finish.
+- A notification may be redelivered or a file may be detected multiple times.
+- A job may fail to launch, launch successfully yet **fail during execution**, or still be running when the caller needs a response.
+- With large data volumes, multiple concurrent jobs can exhaust connection pools or increase database lock waits.
+- Operations need to trace from an input event to its `JobExecution`, track progress, and restart the right `JobInstance`.
 
-Spring Batch Integration kết hợp hai trách nhiệm:
+Spring Batch Integration combines two responsibilities:
 
-1. **Spring Integration** tạo *integration flow* tiếp nhận thông điệp, lọc, chuyển đổi, định tuyến và xử lý lỗi.
-2. **Spring Batch** thực hiện job/step, quản lý `JobInstance`, `JobExecution`, checkpoint, transaction, retry và restart bằng `JobRepository`.
+1. **Spring Integration** builds an *integration flow* to ingest messages, filter, transform, route, and handle errors.
+2. **Spring Batch** executes jobs/steps and manages `JobInstance`, `JobExecution`, checkpoints, transactions, retries, and restarts via `JobRepository`.
 
-`JobLaunchingGateway` nằm ở **ranh giới giữa hai thế giới**. Nó giúp một message mang `JobLaunchRequest` trở thành lời gọi khởi chạy job, rồi đưa `JobExecution` vào phần tiếp theo của flow.
+`JobLaunchingGateway` sits at **the boundary between the two worlds**. It turns a message carrying a `JobLaunchRequest` into a job launch invocation, then passes the resulting `JobExecution` downstream in the flow.
 
-Đây là cơ chế **điều phối khởi chạy job**; nó không tự biến các step thành parallel steps, multi-threaded chunks hay remote workers. Việc scale bên trong job vẫn phải được cấu hình riêng.
+This is a **job-launching orchestration** mechanism; it does not automatically turn steps into parallel steps, multi-threaded chunks, or remote workers. Scaling inside the job still has to be configured separately.
 
-## 2. Luồng chuẩn: Message → JobLaunchRequest → JobExecution
+## 2. Standard flow: Message → JobLaunchRequest → JobExecution
 
 ```mermaid
 flowchart TD
     A["File / SFTP / HTTP / message broker"] --> B["Inbound adapter"]
-    B --> F["Filter + kiểm tra file đã sẵn sàng"]
+    B --> F["Filter + check file readiness"]
     F --> T["Transformer"]
     T --> R["JobLaunchRequest<br/>Job + JobParameters"]
     R --> G["JobLaunchingGateway"]
@@ -37,27 +37,27 @@ flowchart TD
     G --> E["JobExecution reply"]
     E --> H["Log / response handler"]
     JOB --> JR
-    JR --> MON["JobExplorer + dashboard<br/>trạng thái mới nhất"]
+    JR --> MON["JobExplorer + dashboard<br/>latest status"]
     H --> MON
 ```
 
-Ý nghĩa từng điểm:
+Role of each point:
 
-| Thành phần | Vai trò | Không nên nhầm với |
+| Component | Role | Do not confuse with |
 | --- | --- | --- |
-| **Inbound adapter** | Nhận `File`, sự kiện SFTP/JMS hoặc payload từ nguồn ngoài | Bản thân nó không chạy Spring Batch |
-| **Filter/validator** | Loại đầu vào không phù hợp, yêu cầu file sẵn sàng | Filter theo đuôi `.csv` không xác minh file hoàn chỉnh |
-| **Transformer** | Tạo `JobLaunchRequest` | Không nên thực thi logic nhập hàng triệu item tại đây |
-| **JobLaunchingGateway** | Nhận request, gọi `JobLauncher` và tạo reply | Không phải remote chunking gateway |
-| **JobLauncher** | Tạo/khởi chạy `JobExecution` bằng `JobRepository` | Không quyết định mọi thread bên trong step |
-| **JobRepository** | Lưu trạng thái execution và hỗ trợ restart | Không thay thế kho dữ liệu nghiệp vụ |
-| **JobExplorer** | Đọc lại metadata hiện tại | Không tự sửa kết quả JobExecution đã hoàn tất |
+| **Inbound adapter** | Receives `File`, SFTP/JMS events, or payloads from an external source | It does not run Spring Batch by itself |
+| **Filter/validator** | Rejects unsuitable inputs and requires file readiness | Filtering by `.csv` suffix does not verify upload completion |
+| **Transformer** | Creates `JobLaunchRequest` | Should not execute logic importing millions of items here |
+| **JobLaunchingGateway** | Receives request, invokes `JobLauncher`, and produces reply | Not a remote chunking gateway |
+| **JobLauncher** | Creates/launches `JobExecution` using `JobRepository` | Does not dictate all threading inside steps |
+| **JobRepository** | Persists execution state and supports restarts | Does not replace the business data store |
+| **JobExplorer** | Reads back current metadata | Does not modify completed JobExecution outcomes |
 
-Spring Batch 5.2 cung cấp `org.springframework.batch.integration.launch.JobLaunchingGateway`, bên trong ủy quyền cho `JobLaunchingMessageHandler`. Payload đầu vào cần là `JobLaunchRequest`; payload phản hồi thông thường là `JobExecution`.
+Spring Batch 5.2 provides `org.springframework.batch.integration.launch.JobLaunchingGateway`, which internally delegates to `JobLaunchingMessageHandler`. The input payload must be `JobLaunchRequest`; the typical reply payload is `JobExecution`.
 
-## 3. JobLaunchRequest chứa gì?
+## 3. What does JobLaunchRequest contain?
 
-`JobLaunchRequest` là một object bao gồm **`Job`** sẽ chạy và **`JobParameters`** của lần chạy ấy:
+`JobLaunchRequest` is an object bundling the **`Job`** to run and the **`JobParameters`** for that run:
 
 ```java
 import org.springframework.batch.core.Job;
@@ -72,21 +72,21 @@ JobParameters params = new JobParametersBuilder()
 JobLaunchRequest request = new JobLaunchRequest(invoiceImportJob, params);
 ```
 
-`invoiceImportJob` là bean `Job` mà ứng dụng đã định nghĩa. `JobLaunchRequest` **không chứa** logic execute của step và không tự chạy job khi được tạo.
+`invoiceImportJob` is the `Job` bean defined by the application. `JobLaunchRequest` **does not contain** step execution logic and does not start the job simply by being constructed.
 
-### Vai trò của JobParameters
+### Role of JobParameters
 
-Spring Batch nhận diện `JobInstance` từ **tên Job và tập `JobParameters` mang tính identifying**. Do đó thiết kế tham số không chỉ là việc truyền đường dẫn:
+Spring Batch identifies a `JobInstance` from **the Job name and the set of identifying `JobParameters`**. Designing parameters is therefore more than passing a path:
 
-| Tham số | Ví dụ | Có nên identifying? |
+| Parameter | Example | Should it be identifying? |
 | --- | --- | --- |
-| `input.file.path` | `/data/batch/ready/invoice-20261126.csv` | Có, khi path bất biến theo lần nhập |
-| `source.snapshot.id` | `snapshot-20261126-01` | Có, khi dữ liệu có version |
-| `business.date` | `2026-11-26` | Tùy hợp đồng nghiệp vụ |
-| `operator.note` | `scheduled-import` | Có thể không identifying |
-| `launch.timestamp` ngẫu nhiên | Thời gian hệ thống mỗi lần poll | **Không thêm mặc định** nếu muốn chống trùng/restart cùng instance |
+| `input.file.path` | `/data/batch/ready/invoice-20261126.csv` | Yes, when the path is immutable per import |
+| `source.snapshot.id` | `snapshot-20261126-01` | Yes, when data is versioned |
+| `business.date` | `2026-11-26` | Depends on business contract |
+| `operator.note` | `scheduled-import` | Can be non-identifying |
+| Random `launch.timestamp` | System clock on every poll | **Do not add by default** if you want deduplication/restarting the same instance |
 
-Ví dụ phân biệt identifying bằng overload có flag:
+Example distinguishing identifying parameters using the boolean-flag overload:
 
 ```java
 JobParameters params = new JobParametersBuilder()
@@ -95,19 +95,19 @@ JobParameters params = new JobParametersBuilder()
         .toJobParameters();
 ```
 
-Đoạn trên chỉ đúng khi `snapshot.id` đủ định danh chính xác một phiên bản **bất biến** của file. Nếu file ở cùng path bị thay nội dung mà snapshot ID không đổi, restart có thể đọc sai dữ liệu. Không dùng tham số không identifying để che giấu input có thể thay đổi.
+The snippet above is valid only when `snapshot.id` uniquely identifies an **immutable** version of the file. If a file at the same path has its contents overwritten without changing the snapshot ID, restarts may read stale or inconsistent data. Never use a non-identifying parameter to hide mutable input.
 
-**Quy tắc:** Cùng job và cùng bộ identifying parameters → cùng `JobInstance`. Một instance đã `COMPLETED` thường không được khởi chạy lại như một lần mới; một instance `FAILED` có thể restart nếu job cho phép và metadata/reader phù hợp.
+**Rule:** Same job and same set of identifying parameters → same `JobInstance`. An already `COMPLETED` instance normally cannot be launched again as a new run; a `FAILED` instance can be restarted if the job permits and metadata/readers support it.
 
-## 4. Đồng bộ và bất đồng bộ do JobLauncher quyết định
+## 4. Synchronous vs. asynchronous behavior is decided by JobLauncher
 
-`JobLaunchingGateway` gọi `JobLauncher`. Với Spring Batch 5.2, `TaskExecutorJobLauncher` dùng `TaskExecutor` để quyết định công việc chạy trên thread hiện tại hay thread khác.
+`JobLaunchingGateway` calls `JobLauncher`. In Spring Batch 5.2, `TaskExecutorJobLauncher` uses a `TaskExecutor` to determine whether work runs on the calling thread or another thread.
 
-| Cấu hình launcher | Thời điểm gateway trả `JobExecution` | Ý nghĩa trạng thái khi nhận reply |
+| Launcher configuration | When the gateway returns `JobExecution` | Meaning of status in the reply |
 | --- | --- | --- |
-| `SyncTaskExecutor` | Thường sau khi job đã kết thúc | Có thể xem trạng thái terminal của execution |
-| `ThreadPoolTaskExecutor` | Thường ngay sau khi việc khởi chạy được chấp nhận/đưa sang thread khác | Có thể chỉ là `STARTING`/`STARTED`; **không chứng minh job thành công** |
-| Launch bị từ chối trước khi tạo execution | Không có reply bình thường | Flow nhận lỗi khởi chạy (ví dụ exception qua messaging) |
+| `SyncTaskExecutor` | Usually after the job has finished | Reflects the execution's terminal status |
+| `ThreadPoolTaskExecutor` | Usually right after launch acceptance/handoff to another thread | May only be `STARTING`/`STARTED`; **does not prove the job succeeded** |
+| Launch rejected before execution creation | No normal reply | Flow receives a launch error (e.g., messaging exception) |
 
 ```mermaid
 sequenceDiagram
@@ -118,56 +118,56 @@ sequenceDiagram
     participant R as JobRepository
     S->>G: JobLaunchRequest
     G->>L: run(Job, JobParameters)
-    L->>R: Tạo JobExecution
-    alt Launcher đồng bộ
-        L->>J: Chạy trong calling thread
-        J->>R: COMPLETED hoặc FAILED
-        J-->>L: Kết thúc
-        L-->>G: JobExecution cuối
-    else Launcher bất đồng bộ
-        L->>J: Schedule sang executor
-        L-->>G: JobExecution ban đầu
-        J->>R: Cập nhật trạng thái sau đó
+    L->>R: Create JobExecution
+    alt Synchronous launcher
+        L->>J: Run on calling thread
+        J->>R: COMPLETED or FAILED
+        J-->>L: Finish
+        L-->>G: Final JobExecution
+    else Asynchronous launcher
+        L->>J: Schedule on executor
+        L-->>G: Initial JobExecution
+        J->>R: Update status later
     end
     G-->>S: Reply JobExecution
 ```
 
-**Đặc biệt:** Job chạy `FAILED` **không nhất thiết làm gateway ném exception**. Khi `JobExecution` đã được tạo, launcher có thể trả về một `JobExecution` mang `BatchStatus.FAILED`. Ngược lại, lỗi **không thể khởi chạy** (trùng instance đang chạy, tham số sai, thiếu cấu hình...) có thể tạo `MessageHandlingException` với nguyên nhân gốc là lỗi của `JobLauncher`.
+**Important note:** A job ending `FAILED` **does not necessarily make the gateway throw an exception**. Once a `JobExecution` is created, the launcher can return a `JobExecution` carrying `BatchStatus.FAILED`. Conversely, **unable-to-launch** errors (instance already running, invalid parameters, missing config, etc.) can raise `MessageHandlingException` wrapping the `JobLauncher` root cause.
 
-Vì vậy tách hai câu hỏi:
+Therefore, separate two questions:
 
-- **Launch accepted?** Có tạo được `JobExecution` không?
-- **Job finished successfully?** Khi nào `JobRepository` xác nhận trạng thái cuối và điều kiện nghiệp vụ thành công?
+- **Launch accepted?** Was a `JobExecution` created?
+- **Job finished successfully?** When did `JobRepository` confirm terminal status and business completion criteria?
 
-Không dùng `reply-timeout` của gateway như timeout cho **thời lượng toàn job**. Nó liên quan việc **gửi reply** vào channel có thể block; khác với thời gian execution của Spring Batch.
+Do not treat the gateway's `reply-timeout` as a timeout for **the entire job duration**. It governs **sending the reply** into a potentially blocking channel—distinct from Spring Batch execution runtime.
 
-## 5. Dependency và điều kiện tối thiểu
+## 5. Dependencies and minimum prerequisites
 
-Một ứng dụng Spring Boot phù hợp cần các thành phần có phiên bản **tương thích**:
+A matching Spring Boot application needs **compatible** component versions:
 
 ```text
 org.springframework.boot:spring-boot-starter-batch
 org.springframework.integration:spring-integration-core
 org.springframework.integration:spring-integration-file
 org.springframework.batch:spring-batch-integration
-spring-boot-starter-jdbc + JDBC driver của DB đang dùng
+spring-boot-starter-jdbc + JDBC driver for your DB
 ```
 
-Các dòng trên là **tọa độ dependency tham khảo**, không phải một file build hoàn chỉnh. Khi dùng Spring Boot BOM, nên để BOM quản lý phiên bản Spring Batch/Integration; không trộn API Spring Batch 5.2 với artifact Spring Batch 6.
+The lines above are **reference dependency coordinates**, not a complete build file. When using the Spring Boot BOM, let the BOM manage Spring Batch/Integration versions; never mix Spring Batch 5.2 APIs with Spring Batch 6 artifacts.
 
-Các bean hạ tầng phải có:
+Required infrastructure beans:
 
-- `JobRepository` trên cơ sở dữ liệu đủ bền vững; không dựa vào trạng thái JVM để restart.
-- `Job` và các `Step` đã khai báo.
-- `JobLauncher` cho cách chạy đồng bộ hoặc bất đồng bộ mà ứng dụng chọn.
-- `JobLaunchingGateway` nhận launcher ấy.
-- `IntegrationFlow` có nguồn message, transformer và bước xử lý reply.
-- `JobExplorer` hoặc listener để quan sát kết quả cuối.
-- Với file inbound: thư mục input, quyền đọc, chính sách staging và chiến lược chống duplicate.
+- A durable database-backed `JobRepository`; do not rely on in-JVM state for restarts.
+- Declared `Job` and `Step` beans.
+- A `JobLauncher` configured for the synchronous or asynchronous mode the application chooses.
+- A `JobLaunchingGateway` taking that launcher.
+- An `IntegrationFlow` with message source, transformer, and reply handling.
+- A `JobExplorer` or listener to observe final outcomes.
+- For file inbound flows: input directory, read permissions, staging policy, and duplicate prevention strategy.
 
-## 6. Ví dụ Job thực tế: Đọc CSV theo JobParameters
+## 6. Realistic job example: Reading CSV via JobParameters
 
-Ví dụ này nhập file `invoiceId,amount` vào PostgreSQL. Bảng demo:
+This example imports an `invoiceId,amount` file into PostgreSQL. Demo table:
 
 ```sql
 CREATE TABLE invoice_import (
@@ -176,7 +176,7 @@ CREATE TABLE invoice_import (
 );
 ```
 
-Mẫu Java 17 / Spring Batch 5.2:
+Java 17 / Spring Batch 5.2 sample:
 
 ```java
 package com.example.batch.integration;
@@ -259,18 +259,18 @@ public class InvoiceBatchConfig {
 }
 ```
 
-**Các giới hạn rõ ràng:**
+**Explicit limitations:**
 
-1. `@StepScope` bảo đảm reader được tạo khi có ngữ cảnh `StepExecution` và late-binding `input.file.path`; không mở file tại thời điểm ứng dụng khởi tạo bean.
-2. `ON CONFLICT DO UPDATE` khiến việc ghi lại **cùng input** có thể lặp an toàn cho bảng demo. Nhưng nếu ID trùng giữa hai file và có amount khác nhau, nó có thể ghi đè dữ liệu ngoài ý muốn. Production cần source version, checksum, unique business key và chính sách conflict.
-3. Các chunk được quản lý bằng `PlatformTransactionManager`; không bảo đảm transaction JDBC bao trùm cả việc polling file hoặc message broker.
-4. Khi job dài, file nguồn phải **bất biến** trong suốt lần chạy và restart; không để producer tiếp tục append vào file đã được reader mở.
-5. Job và step trên chưa có custom fault-tolerance, validation/quarantine hoặc tracing. Bài tập sẽ bổ sung chúng sau khi nắm được luồng launching.
-6. Nếu Spring Boot tự động khởi chạy Job lúc startup, hãy kiểm soát cơ chế đó theo cấu hình ứng dụng để tránh Job chạy **hai lần**: một lần khi khởi động và một lần do integration flow phát sự kiện.
+1. `@StepScope` ensures the reader is instantiated with a `StepExecution` context and late-binds `input.file.path`; it does not open the file at application startup.
+2. `ON CONFLICT DO UPDATE` makes re-writing **the exact same input** safely repeatable for the demo table. However, if two different files share an ID with different amounts, it could overwrite data unintentionally. Production requires source versions, checksums, unique business keys, and a conflict policy.
+3. Chunks are managed by `PlatformTransactionManager`; JDBC transactions do not wrap file polling or the message broker.
+4. For long-running jobs, source files must remain **immutable** throughout the run and any restarts; never let producers keep appending to a file already opened by the reader.
+5. The job and step above do not yet include custom fault tolerance, validation/quarantine, or tracing. Exercises add these once the launching flow is clear.
+6. If Spring Boot auto-launches Jobs at startup, control that setting in application config so the Job does not run **twice**: once at startup and once from the integration flow event.
 
-## 7. Cấu hình JobLaunchingGateway đồng bộ
+## 7. Synchronous JobLaunchingGateway configuration
 
-Để dễ quan sát trong môi trường học, trước tiên cấu hình launcher **đồng bộ**. Với `SyncTaskExecutor`, lời gọi từ flow bị block cho đến khi job kết thúc.
+To observe behavior easily while learning, first configure a **synchronous** launcher. With `SyncTaskExecutor`, the call from the flow blocks until the job finishes.
 
 ```java
 package com.example.batch.integration;
@@ -302,13 +302,13 @@ public class SynchronousJobLaunchConfig {
 }
 ```
 
-Spring quản lý vòng đời `JobLauncher` khi nó là bean, gồm kiểm tra dependency theo lifecycle. Với `SyncTaskExecutor`, nếu một job chạy 20 phút, thread của inbound poller có thể bị chiếm tương ứng. Cách này đơn giản để diễn giải nhưng thường không thích hợp khi đầu vào đến liên tục.
+Spring manages the `JobLauncher` lifecycle when declared as a bean, including lifecycle dependency checks. With `SyncTaskExecutor`, if a job runs for 20 minutes, the inbound poller thread can stay occupied for that duration. This is simple to reason about but usually unsuitable when inputs arrive continuously.
 
-**Phân biệt quan trọng:** “Gateway” ở đây là class `JobLaunchingGateway` trong Spring Batch Integration. Nó là một message handler tạo reply; không phải HTTP gateway và cũng không phải bộ xử lý remote chunking.
+**Crucial distinction:** “Gateway” here refers to `JobLaunchingGateway` in Spring Batch Integration. It is a reply-producing message handler—not an HTTP gateway and not a remote chunking processor.
 
 ## 8. IntegrationFlow: File → Transformer → Gateway → Reply
 
-Mẫu dưới đây dựa trên **Spring Integration Java DSL**. Inbound file adapter cung cấp payload `java.io.File`. Transformer biến file thành `JobLaunchRequest` rồi gateway trả `JobExecution`.
+The pattern below uses **Spring Integration Java DSL**. The inbound file adapter emits a `java.io.File` payload. The transformer converts the file into a `JobLaunchRequest`, and the gateway returns `JobExecution`.
 
 ```java
 package com.example.batch.integration;
@@ -372,34 +372,34 @@ public class InvoiceFileLaunchFlowConfig {
 }
 ```
 
-Các class `InvoiceBatchConfig`, `SynchronousJobLaunchConfig` và `InvoiceFileLaunchFlowConfig` thuộc cùng ví dụ, với các bean hạ tầng Spring Boot/DB được cấu hình bên ngoài. Đường dẫn và bảng PostgreSQL phải tồn tại; ví dụ chưa cung cấp file nguồn thật.
+`InvoiceBatchConfig`, `SynchronousJobLaunchConfig`, and `InvoiceFileLaunchFlowConfig` belong to the same example, with Spring Boot/DB infrastructure beans configured externally. The directory path and PostgreSQL table must exist; the example does not bundle real source files.
 
-**Luồng thực thi:**
+**Execution flow:**
 
-1. Poller kiểm tra thư mục sẵn sàng theo chu kỳ 5 giây. `maxMessagesPerPoll(1)` hạn chế số file message được lấy trong mỗi chu kỳ polling.
-2. `SimplePatternFileListFilter("*.csv")` chọn tên file theo pattern; **không xác minh** file đã upload xong và không phải cơ chế idempotency bền vững.
-3. Transformer tạo `JobParameters` với path là tham số identifying và bao nó cùng `Job` thành `JobLaunchRequest`.
-4. `.handle(gateway)` khởi chạy job. Trong cấu hình đồng bộ ở phần 7, lời gọi chỉ trả lại sau khi job chạy xong.
-5. Handler cuối log `JobExecution` và kết thúc luồng message bằng `return null`. Để báo kết quả tới một dịch vụ khác, thay bằng channel/adapter hoặc listener phù hợp.
-6. Nếu JobLaunchingGateway không thể khởi chạy job, lỗi đi theo quy tắc propagation/error channel của Spring Integration, **không chạy đến handler phản hồi như một execution thành công**.
+1. The poller checks the ready directory every 5 seconds. `maxMessagesPerPoll(1)` limits how many file messages are picked up per polling cycle.
+2. `SimplePatternFileListFilter("*.csv")` selects filenames matching the pattern; it **does not verify** that an upload has finished and is not a durable idempotency mechanism.
+3. The transformer builds `JobParameters` with the path as an identifying parameter and wraps it with `Job` into a `JobLaunchRequest`.
+4. `.handle(gateway)` launches the job. With the synchronous config in Section 7, the call returns only after the job completes.
+5. The final handler logs `JobExecution` and terminates the message flow with `return null`. To notify another service of the outcome, replace this with an appropriate channel/adapter or listener.
+6. If `JobLaunchingGateway` fails to launch the job, the error follows Spring Integration's exception propagation/error-channel rules and **does not proceed to the reply handler as a successful execution**.
 
-### Khi nào không nên dùng File inbound adapter đơn giản?
+### When should you avoid a simple File inbound adapter?
 
-Khi file đến qua SFTP hoặc từ object storage, tốt hơn dùng flow đặc thù:
+When files arrive via SFTP or object storage, a dedicated ingestion flow is better:
 
-- SFTP synchronizer/inbound adapter kéo/nhận file vào **thư mục staging**.
-- Xác thực kích thước/checksum, chờ upstream đóng file hoặc nhận marker `.ready`.
-- Chuyển file đã ổn định đến thư mục `ready` bằng thao tác publish phù hợp hạ tầng.
-- Chỉ khi đó mới tạo `JobLaunchRequest`.
-- Sau job thành công, chuyển hoặc đánh dấu nguồn `processed` theo workflow. Không di chuyển/xóa file khi reader đang chạy.
+- An SFTP synchronizer/inbound adapter pulls/receives files into a **staging directory**.
+- Validate size/checksum and wait for upstream file closure or a `.ready` marker.
+- Move stabilized files to the `ready` directory using an atomic/infrastructure-safe publish operation.
+- Only then construct `JobLaunchRequest`.
+- After job success, archive or mark sources `processed` per workflow. Never move/delete files while the reader is actively reading.
 
-Với event từ Kafka/JMS/AMQP, transformer có thể nhận một DTO chứa **snapshot ID hoặc URI** thay vì `File`. Không truyền object `Job` qua broker; tại tiến trình launch, resolve job từ whitelist các bean được phép chạy.
+For events from Kafka/JMS/AMQP, the transformer can receive a DTO carrying a **snapshot ID or URI** rather than a `File`. Never send `Job` objects over a broker; on the launching process, resolve the job from an allowlist of permitted beans.
 
-## 9. Khi cần trả reply ngay: Dùng launcher bất đồng bộ
+## 9. When you need an immediate reply: Using an asynchronous launcher
 
-Trong production, job có thể kéo dài hàng giờ. Muốn poller hoặc HTTP caller nhận `JobExecution ID` sớm, dùng một `TaskExecutorJobLauncher` với executor được giới hạn.
+In production, jobs may run for hours. When a poller or HTTP caller needs the `JobExecution ID` promptly, use `TaskExecutorJobLauncher` backed by a bounded executor.
 
-**Thay** cấu hình launcher phần 7 bằng:
+**Replace** the Section 7 launcher config with:
 
 ```java
 import org.springframework.batch.core.launch.JobLauncher;
@@ -429,28 +429,28 @@ public JobLauncher filePollingJobLauncher(
 }
 ```
 
-Hai bean này là **phương án thay thế**, không đăng ký trùng tên với bean đồng bộ trong cùng ApplicationContext.
+These two beans are **an alternative**, not registered alongside identically named synchronous beans in the same `ApplicationContext`.
 
-Với async launcher:
+With an async launcher:
 
-- Gateway có thể trả `JobExecution` trước khi job xử lý item đầu tiên.
-- `execution.getStatus()` trong handler cuối có thể là `STARTING`, `STARTED` hoặc trạng thái khác theo thời điểm quan sát; không sử dụng nó làm tín hiệu publish output thành công.
-- `ThreadPoolTaskExecutor` giới hạn concurrency launch, nhưng queue `8` chỉ giữ task trên JVM, **không phải queue bền vững**. Khi process chết, task đang chờ trong RAM có thể mất; JobRepository vẫn cần được kiểm tra để phát hiện execution chưa hoàn tất.
-- Việc tăng số job chạy đồng thời khác hoàn toàn việc tăng `TaskExecutor` của chunk step hoặc partition handler bên trong job; các giới hạn tài nguyên cần được tính **cộng dồn**.
+- The gateway may return `JobExecution` before the job processes its first item.
+- `execution.getStatus()` in the reply handler can be `STARTING`, `STARTED`, or another status depending on timing; never treat it as a signal that output succeeded.
+- `ThreadPoolTaskExecutor` caps launch concurrency, yet its queue capacity of `8` only holds tasks in JVM memory—it is **not a durable queue**. If the process dies, queued in-RAM tasks can be lost; `JobRepository` still needs inspection to catch incomplete executions.
+- Increasing concurrent jobs is completely different from increasing the `TaskExecutor` of a chunk step or partition handler inside a job; resource limits must be calculated **cumulatively**.
 
-### Bảng trạng thái nên áp dụng
+### Status interpretation table
 
-| Trạng thái lúc gateway reply | Cách hiểu | Nên làm gì? |
+| Status at gateway reply | How to interpret | What should you do? |
 | --- | --- | --- |
-| `STARTING` / `STARTED` | Job chưa xác nhận hoàn tất | Lưu execution ID và tiếp tục theo dõi |
-| `COMPLETED` | Job đã hoàn thành theo metadata | Kiểm tra thêm quality gate trước khi publish |
-| `FAILED` | Job được tạo nhưng xử lý lỗi | Điều tra và quyết định restart |
-| `STOPPED` | Job dừng theo cơ chế Batch | Kiểm tra điều kiện restart |
-| Không có reply, gateway ném lỗi | Có vấn đề khi launch hoặc trên message flow | Kiểm tra nguyên nhân; không mặc định có execution ID |
+| `STARTING` / `STARTED` | Job not yet confirmed finished | Store execution ID and continue tracking |
+| `COMPLETED` | Job completed per metadata | Run any additional quality gates before publishing |
+| `FAILED` | Job was created but processing failed | Investigate and decide on restart |
+| `STOPPED` | Job stopped via Batch mechanism | Inspect restart conditions |
+| No reply; gateway threw error | Problem during launch or on message flow | Inspect cause; do not assume an execution ID exists |
 
-## 10. Lấy trạng thái cuối qua JobExplorer hoặc listener
+## 10. Retrieving final status via JobExplorer or listeners
 
-Đối với launcher bất đồng bộ, object `JobExecution` trả về là **ảnh chụp ban đầu**; muốn biết trạng thái mới nhất, hãy truy vấn `JobExplorer` bằng `JobExecution ID`.
+For an asynchronous launcher, the returned `JobExecution` is an **initial snapshot**; to get the latest status, query `JobExplorer` by `JobExecution ID`.
 
 ```java
 package com.example.batch.integration;
@@ -477,9 +477,9 @@ public final class JobExecutionStatusReader {
 }
 ```
 
-Từ `current`, có thể xem `getStatus()`, `getExitStatus()`, `getStartTime()`, `getEndTime()`, danh sách `StepExecution` và counts. **Phân biệt:** `JobExecution.getId()` là ID của lượt thực thi, còn `JobExecution.getJobId()` trả ID của **JobInstance** mà execution thuộc về (không dùng hai giá trị thay cho nhau).
+From `current`, inspect `getStatus()`, `getExitStatus()`, `getStartTime()`, `getEndTime()`, the `StepExecution` collection, and counters. **Distinguish:** `JobExecution.getId()` is the run execution ID, whereas `JobExecution.getJobId()` returns the ID of the **JobInstance** it belongs to (do not swap them).
 
-Một cách khác là `JobExecutionListener.afterJob`:
+Another option is `JobExecutionListener.afterJob`:
 
 ```java
 import org.slf4j.Logger;
@@ -503,9 +503,9 @@ public final class JobCompletionLogListener
 }
 ```
 
-Đăng ký listener vào `JobBuilder` bằng `.listener(listenerBean)`. Listener thích hợp để log, gửi metric hoặc kích hoạt quy trình bổ sung, nhưng nếu phát message ngoài DB transaction từ listener thì **không mặc định có bảo đảm delivery**. Với yêu cầu thông báo kết quả chắc chắn, cân nhắc outbox, durable event bus hoặc poll/reconcile JobRepository.
+Register the listener on `JobBuilder` via `.listener(listenerBean)`. Listeners work well for logging, metrics, or kicking off follow-up workflows, though emitting messages outside the DB transaction from a listener **does not carry built-in delivery guarantees**. When reliable outcome notifications are required, consider an outbox, durable event bus, or `JobRepository` polling/reconciliation.
 
-### Nhận dạng một execution để theo dõi
+### Identifying an execution for tracking
 
 ```text
 jobName        = invoiceImportJob
@@ -515,145 +515,145 @@ status(reply)  = STARTING
 status(later)  = COMPLETED
 ```
 
-Đây chỉ là ví dụ. Khi restart cùng JobInstance, sẽ có **JobExecution ID mới**; hệ thống điều phối nên lưu cả `jobInstanceId` để xem lịch sử tất cả lần thử.
+This is just an illustration. When restarting the same `JobInstance`, a **new `JobExecution ID`** is created; the orchestrator should also store `jobInstanceId` to view the history of all attempts.
 
-## 11. Ba nhóm lỗi không được đánh đồng
+## 11. Three error categories that must not be conflated
 
-### Nhóm A — Lỗi trước khi tạo JobExecution
+### Group A — Failures before creating JobExecution
 
-Ví dụ:
+Examples:
 
-- `JobParametersInvalidException`: tham số không hợp lệ theo validator.
-- `JobExecutionAlreadyRunningException`: một execution của cùng JobInstance vẫn chạy.
-- `JobInstanceAlreadyCompleteException`: JobInstance đã hoàn thành, không được chạy lại như instance mới.
-- `JobRestartException`: trạng thái/thiết kế job không cho restart.
+- `JobParametersInvalidException`: parameters fail validator checks.
+- `JobExecutionAlreadyRunningException`: another execution of the same `JobInstance` is still running.
+- `JobInstanceAlreadyCompleteException`: `JobInstance` already completed and cannot run again as a new instance.
+- `JobRestartException`: job state or configuration disallows restart.
 
-Những lỗi này có thể được `JobLaunchingGateway` bọc thành `MessageHandlingException`. Cần phân loại **root cause**, không bật retry vô hạn cho mọi message error.
+`JobLaunchingGateway` can wrap these into `MessageHandlingException`. Classify the **root cause** rather than turning on infinite retries for every messaging error.
 
-### Nhóm B — Job đã tạo, nhưng bước nghiệp vụ FAILED
+### Group B — Job created, but business step FAILED
 
-Gateway **có thể vẫn trả `JobExecution` bình thường**. Nếu launcher async, thất bại xảy ra sau khi reply đã gửi. Xem `JobRepository`, failure exceptions, `ExitStatus` và logs theo `jobExecutionId`; không chỉ dựa vào việc integration handler không ném exception.
+The gateway **may still have returned `JobExecution` normally**. With an async launcher, the failure occurs after the reply was already sent. Inspect `JobRepository`, failure exceptions, `ExitStatus`, and logs by `jobExecutionId`—do not assume success just because the integration handler threw no exception.
 
-### Nhóm C — Lỗi trong integration flow hoặc hạ tầng messaging
+### Group C — Failures in the integration flow or messaging infrastructure
 
-Ví dụ:
+Examples:
 
-- Adapter không đọc được file, payload không đúng kiểu.
-- Transformer bị lỗi khi tạo parameters.
-- Channel không thể gửi do queue đầy.
-- Lỗi kết nối SFTP/Kafka/JMS hoặc reply channel thất bại.
+- Adapter fails to read file; payload has wrong type.
+- Transformer fails while building parameters.
+- Channel cannot send because a queue is full.
+- SFTP/Kafka/JMS connection failure or reply channel failure.
 
-Một `errorChannel` có thể thu thập lỗi của message endpoints theo mô hình Spring Integration. Với poller, cần gắn **error handler/error channel** và quyết định retry/requeue có giới hạn; lỗi của message trước khi launch khác với job FAILED **sau khi launch**.
+An `errorChannel` can collect message-endpoint errors under Spring Integration's model. For pollers, attach an **error handler/error channel** and enforce bounded retries/requeues; pre-launch message failures differ fundamentally from a job becoming `FAILED` **after launch**.
 
-**Bảng điều tra nhanh:**
+**Quick triage table:**
 
-| Hiện tượng | Nhóm lỗi | Hành động đúng |
+| Symptom | Error group | Right action |
 | --- | --- | --- |
-| Gateway báo instance đã COMPLETED | A | Đánh dấu file đã xử lý hoặc cấp snapshot ID mới nếu thực sự có input mới |
-| Gateway báo instance đang RUNNING | A | Không khởi chạy job trùng; theo dõi execution hiện tại |
-| Reply `STARTING`, sau đó DB báo `FAILED` | B | Điều tra job step, retry/restart đúng JobInstance |
-| Gateway không có reply, poller log exception | A/C | Xem exception chain và kiểm tra JobRepository trước khi phát lại |
-| Message đầu vào được giao lại | C/nguồn | Dùng identifying parameters ổn định, tránh job trùng |
-| Job chạy tốt nhưng không ai biết đã xong | B/observability | Dùng listener hoặc truy vấn `JobExplorer`, lưu correlation |
+| Gateway reports instance already `COMPLETED` | A | Mark file processed or issue a new snapshot ID if genuinely new input arrived |
+| Gateway reports instance `RUNNING` | A | Do not launch a duplicate job; monitor the active execution |
+| Reply was `STARTING`, later DB shows `FAILED` | B | Investigate the failed step and retry/restart the right `JobInstance` |
+| Gateway produces no reply; poller logs exception | A/C | Inspect exception chain and check `JobRepository` before replaying |
+| Input message is redelivered | C/source | Use stable identifying parameters to prevent duplicate jobs |
+| Job finishes cleanly yet nobody knows | B/observability | Use a listener or query `JobExplorer` and store correlation IDs |
 
-## 12. Chống khởi chạy trùng và thiết kế restart
+## 12. Preventing duplicate launches and designing restarts
 
-**Không thêm timestamp ngẫu nhiên vào mọi request** để “sửa” `JobInstanceAlreadyCompleteException`. Việc đó làm mỗi sự kiện redelivery thành **JobInstance mới**, khiến dữ liệu có thể bị xử lý lặp mà checkpoint cũ không còn giúp ích.
+**Never append a random timestamp to every request** to “fix” `JobInstanceAlreadyCompleteException`. Doing so turns every redelivered event into a **new `JobInstance`**, causing data to be reprocessed repeatedly while old checkpoints no longer help.
 
-Một thiết kế có thể sử dụng:
+A solid identity design:
 
 ```text
 event identity       = sourceSystem + sourceFileId + sourceVersion
-JobInstance identity = jobName + identifying JobParameters tương ứng
-JobExecution identity = mỗi lượt chạy/restart do JobRepository tạo
+JobInstance identity = jobName + matching identifying JobParameters
+JobExecution identity = each run/restart created by JobRepository
 ```
 
-Khi cùng event bị giao lại:
+When the same event is redelivered:
 
-1. Kiểm tra mapping event → `JobInstance` trong hệ thống điều phối hoặc dùng `JobExplorer`.
-2. Nếu đang `STARTING/STARTED`, không chạy job khác cho cùng input.
-3. Nếu `COMPLETED`, coi event đã được xử lý theo chính sách nghiệp vụ.
-4. Nếu `FAILED/STOPPED`, quyết định restart **cùng identifying parameters** sau khi sửa nguyên nhân.
-5. Nếu input có version mới thật, tạo một **JobInstance mới** với version mới.
+1. Check the event → `JobInstance` mapping in the orchestrator or via `JobExplorer`.
+2. If `STARTING/STARTED`, do not launch another job for the same input.
+3. If `COMPLETED`, treat the event as already processed per business policy.
+4. If `FAILED/STOPPED`, decide to restart with **the same identifying parameters** after fixing the root cause.
+5. If input genuinely has a new version, create a **new `JobInstance`** with the new version.
 
-Cần kiểm thử những trường hợp sau:
+Test the following scenarios:
 
-| Kịch bản | Kỳ vọng |
+| Scenario | Expected behavior |
 | --- | --- |
-| Poll cùng file hai lần rất nhanh | Tối đa một JobExecution chạy đồng thời cho cùng JobInstance |
-| File đã xử lý thành công được phát hiện lại | Không nhập trùng dưới JobInstance mới ngẫu nhiên |
-| Job FAILED giữa file và restart | Reader tiếp tục theo metadata hợp lệ, writer không tạo side effect trùng |
-| File đổi nội dung nhưng giữ tên | Có snapshot/version mới và chính sách rõ ràng, không restart bằng checkpoint cũ |
-| Hai instance ứng dụng cùng nhận sự kiện | Dùng JobRepository và cơ chế claim/lease phù hợp để ngăn xử lý đôi |
-| Producer gửi hai message khác ID cho một file | Business identity ổn định, không dựa chỉ vào message ID |
+| Same file polled twice very quickly | At most one `JobExecution` runs concurrently for the same `JobInstance` |
+| Already-completed file detected again | No duplicate import under a random new `JobInstance` |
+| Job `FAILED` mid-file and restarted | Reader resumes from valid metadata; writer produces no duplicate side effects |
+| File content changes under the same name | Explicit new snapshot/version and policy; never restart using old checkpoints |
+| Two app instances receive the same event | `JobRepository` and proper claim/lease mechanisms prevent double processing |
+| Producer sends two messages with different IDs for one file | Stable business identity, not relying solely on message ID |
 
-JobRepository có cơ chế ràng buộc execution dựa trên JobInstance, nhưng **không thay thế** việc quản lý idempotency ở target DB, file archive, email, API và các side effect khác.
+`JobRepository` enforces execution constraints per `JobInstance`, yet it **does not replace** idempotency management in target DBs, file archives, emails, APIs, and other side effects.
 
-## 13. File readiness và trạng thái nguồn đầu vào
+## 13. File readiness and input source state
 
-`Files.inboundAdapter(...).filter("*.csv")` trong ví dụ chỉ minh họa cách nhận file. Một file `.csv` chưa chắc đã được upload xong. File producer có thể đang append, ghi lại hoặc đổi tên.
+`Files.inboundAdapter(...).filter("*.csv")` in the example only illustrates picking up files. A `.csv` file is not guaranteed to be finished uploading. The producer might still be appending, rewriting, or renaming it.
 
-Một quy trình nhập an toàn hơn:
+A safer ingestion workflow:
 
 ```mermaid
 flowchart LR
-    UP["Upload tới staging"] --> VERIFY["Kiểm tra size/checksum/schema"]
-    VERIFY --> SEAL["Publish file bất biến vào ready"]
-    SEAL --> EVENT["Tạo event/manifest ID ổn định"]
+    UP["Upload to staging"] --> VERIFY["Verify size/checksum/schema"]
+    VERIFY --> SEAL["Publish immutable file to ready"]
+    SEAL --> EVENT["Create stable event/manifest ID"]
     EVENT --> FLOW["IntegrationFlow + JobLaunchingGateway"]
     FLOW --> JOB["Spring Batch Job"]
     JOB --> CHECK{"BatchStatus + quality gate"}
-    CHECK -->|PASS| DONE["Đánh dấu processed/publish output"]
-    CHECK -->|FAIL| QUAR["Giữ nguồn để restart/quarantine"]
+    CHECK -->|PASS| DONE["Mark processed/publish output"]
+    CHECK -->|FAIL| QUAR["Keep source for restart/quarantine"]
 ```
 
-Các yêu cầu bổ sung khi triển khai:
+Additional deployment requirements:
 
-- Dùng **atomic rename** trên cùng filesystem khi được hạ tầng hỗ trợ hoặc marker/manifest phát hành sau upload ở object storage.
-- Không xóa/di chuyển file đang được `FlatFileItemReader` sử dụng, kể cả khi gateway async đã trả `JobExecution ID`.
-- Nếu nhiều pod nhận file, filesystem local trên một pod không nhất thiết được pod khác nhìn thấy. Dùng shared storage/object storage và URI có khả năng truy cập từ worker phù hợp.
-- Lưu snapshot ID, path/URI, size, checksum, thời gian nhận và trạng thái ingest ở nơi bền vững.
-- Nếu event mất trong khi file vẫn còn, cần cơ chế **reconciliation** liệt kê nguồn chưa được xử lý.
-- Spring Integration file filter có thể chống lặp trong một số cấu hình, nhưng **không coi filter trong RAM là dedup bền vững qua restart**.
+- Use **atomic rename** on the same filesystem where supported, or post-upload marker/manifest publishing on object storage.
+- Never delete or move a file actively in use by `FlatFileItemReader`, even after an async gateway returns `JobExecution ID`.
+- If multiple pods ingest files, a local filesystem on one pod is not automatically visible to other pods. Use shared storage/object storage and worker-accessible URIs.
+- Persist snapshot ID, path/URI, size, checksum, received timestamp, and ingest status in durable storage.
+- If an event is lost while a file remains, provide a **reconciliation** mechanism listing unprocessed inputs.
+- Spring Integration file filters can prevent repeats in certain setups, yet **never treat an in-memory filter as durable deduplication across restarts**.
 
-## 14. Backpressure và mở rộng theo tài nguyên thực tế
+## 14. Backpressure and scaling based on real resources
 
-Tạo JobExecution nhanh không đồng nghĩa tổng workload được xử lý nhanh hơn. Nếu nguồn gửi 500 file/phút trong khi một job mất 30 phút, việc khởi chạy không kiểm soát có thể bão hòa tài nguyên.
+Creating `JobExecution` records quickly does not mean the total workload finishes faster. If a source emits 500 files/minute while each job takes 30 minutes, uncontrolled launching can saturate resources.
 
-Có ba tầng song song độc lập:
+There are three independent concurrency layers:
 
-| Tầng | Cách tăng concurrency | Tài nguyên chính |
+| Layer | How concurrency increases | Primary resources |
 | --- | --- | --- |
-| **Inbound flow** | Poller, executor channel, số consumer | CPU nhận event, buffer/queue, broker |
-| **Job launching** | `TaskExecutor` của `TaskExecutorJobLauncher`, số instance được phép chạy | JobRepository, memory, connection pools |
-| **Bên trong job** | Multi-threaded step, parallel steps, partitioning, remote workers | Reader, CPU, disk, DB locks, downstream APIs |
+| **Inbound flow** | Pollers, executor channels, consumer counts | Event-intake CPU, buffers/queues, broker |
+| **Job launching** | `TaskExecutor` on `TaskExecutorJobLauncher`, max active instances | `JobRepository`, memory, connection pools |
+| **Inside the job** | Multi-threaded steps, parallel steps, partitioning, remote workers | Readers, CPU, disk, DB locks, downstream APIs |
 
-Ví dụ: hai job được khởi chạy đồng thời, mỗi job dùng bốn partition và mỗi partition cần một connection JDBC. Hệ thống có thể tạo nhu cầu gần tám connection **chưa tính metadata, cursor reader và các service khác**. Nếu DB pool chỉ có sáu connection, việc tăng launcher pool có thể làm toàn bộ job chậm đi.
+For example: two jobs launch concurrently, each with four partitions, and each partition needs a JDBC connection. That can demand nearly eight connections **before counting metadata, cursor readers, and other services**. If the DB pool only has six connections, raising launcher pool size can slow every job down.
 
-Một chiến lược điều tiết thực tế:
+A practical throttling strategy:
 
-1. Đo baseline khi chạy một job, ghi duration/throughput và DB/pool utilization.
-2. Giới hạn concurrent jobs trước khi tăng số thread/worker bên trong.
-3. Sử dụng hàng đợi **bền vững** cho sự kiện nguồn khi cần chờ lâu; queue executor trong JVM không thay thế broker.
-4. Tách quota của JobRepository khỏi workload nặng nếu hạ tầng cho phép.
-5. Thiết kế chính sách backlog: max pending jobs, oldest pending age, dead-letter/retry, ngưỡng cảnh báo.
-6. Giảm concurrency khi DB lock wait hoặc rollback tăng, dù CPU batch còn rảnh.
-7. Chỉ tăng scale nếu tính idempotency, restart và chất lượng dữ liệu đã được kiểm chứng.
+1. Measure a single-job baseline, recording duration/throughput and DB/pool utilization.
+2. Cap concurrent jobs before increasing internal step threads or workers.
+3. Use a **durable** queue for source events when waits may be long; an in-JVM executor queue does not replace a broker.
+4. Separate `JobRepository` quotas from heavy business workloads if infrastructure permits.
+5. Define backlog policies: max pending jobs, oldest pending age, dead-letter/retry, and alert thresholds.
+6. Reduce concurrency when DB lock waits or rollbacks climb, even if batch CPU looks idle.
+7. Scale further only after idempotency, restarts, and data quality are verified.
 
 ```text
-Successful throughput = số item hợp lệ đã ghi / thời gian thực tế
+Successful throughput = valid items written / elapsed wall-clock time
 
-End-to-end latency = chờ file ready
-                   + chờ integration/launch
-                   + thời gian thực thi batch job
+End-to-end latency = waiting for file readiness
+                   + waiting for integration/launch
+                   + batch job execution time
                    + validation/publish
 ```
 
-Không dùng riêng thời gian trả reply của gateway async để đánh giá hiệu năng toàn job: nó thường chỉ phản ánh **thời gian khởi chạy**.
+Never evaluate overall job performance solely from async gateway reply latency: that usually reflects only **launch latency**.
 
-## 15. Observability: Theo dõi từ event đến StepExecution
+## 15. Observability: Tracing from event to StepExecution
 
-Một hành trình điều tra hiệu quả nối được các ID:
+An effective investigation trail links all IDs:
 
 ```text
 sourceEventId    = file-20261126-001
@@ -665,78 +665,78 @@ stepExecutionId  = 9015
 messageId        = inbound-message-...
 ```
 
-Trong structured logging, lưu:
+In structured logging, record:
 
-| Trường | Lấy từ đâu | Mục đích |
+| Field | Where it comes from | Purpose |
 | --- | --- | --- |
-| `sourceEventId`, `sourceSnapshotId` | Event/manifest | Chống trùng và truy ngược file |
-| `messageId`, `correlationId` | Spring Integration headers | Truy vết trước khi tạo execution |
-| `jobName`, `jobInstanceId` | JobParameters, JobExecution metadata | Liên kết vòng đời logic |
-| `jobExecutionId` | `JobExecution.getId()` | Phân biệt lượt chạy và restart |
-| `stepExecutionId` | StepExecution trong worker | Chẩn đoán chunk/partition lỗi |
-| `status`, `exitCode` | JobRepository | Xác minh trạng thái cuối |
-| `readCount/writeCount/skipCount` | StepExecution | Đối chiếu chất lượng/throughput |
+| `sourceEventId`, `sourceSnapshotId` | Event/manifest | Deduplication and tracing back to source file |
+| `messageId`, `correlationId` | Spring Integration headers | Tracing before execution creation |
+| `jobName`, `jobInstanceId` | `JobParameters`, `JobExecution` metadata | Linking logical lifecycle |
+| `jobExecutionId` | `JobExecution.getId()` | Distinguishing runs and restarts |
+| `stepExecutionId` | `StepExecution` in worker | Diagnosing failed chunks/partitions |
+| `status`, `exitCode` | `JobRepository` | Verifying terminal state |
+| `readCount/writeCount/skipCount` | `StepExecution` | Auditing data quality and throughput |
 
-Dùng metric để theo dõi:
+Use metrics to monitor:
 
-- Số file event nhận mỗi phút, số job launch accepted/rejected và backlog.
-- Số JobExecution đang chạy, thành công, thất bại; thời gian job p50/p95.
-- DB connection pool pending, worker threads active, executor queue depth.
-- Step read/write/skip/rollback, thời gian chunk và tỷ lệ retry.
-- Độ tuổi file chưa được xử lý, số lần reconciliation/replay.
+- File events received per minute, job launches accepted/rejected, and backlog.
+- Active, succeeded, and failed `JobExecution`s; p50/p95 job duration.
+- Pending DB connections, active worker threads, executor queue depth.
+- Step read/write/skip/rollback counts, chunk duration, and retry rates.
+- Age of unprocessed files and reconciliation/replay counts.
 
-Không đưa `messageId`, `jobExecutionId` hay path từng file làm **Prometheus metric tag**; cardinality cao làm tăng chi phí. Giữ chúng trong logs/traces, còn metric dùng tag ổn định như jobName, stepName và status.
+Never use `messageId`, `jobExecutionId`, or individual file paths as **Prometheus metric tags**; high cardinality drives up cost. Keep them in logs/traces and use low-cardinality tags such as `jobName`, `stepName`, and `status`.
 
-## 16. Những lỗi cấu hình thường gặp
+## 16. Common configuration mistakes
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Remediation |
 | --- | --- | --- |
-| Gateway báo payload sai kiểu | Flow gửi `File` trực tiếp, chưa chuyển thành `JobLaunchRequest` | Thêm transformer và xác minh payload sau bước chuyển |
-| Đã có JobLaunchingGateway nhưng không chạy | Chưa có endpoint/flow subscribe hoặc inbound poller chưa hoạt động | Kiểm tra flow wiring, auto-startup và source |
-| Job chạy một lần lúc startup ngoài ý muốn | Spring Boot tự chạy Job bean | Kiểm soát startup auto-launch, chỉ để integration flow quyết định |
-| Cùng file tạo nhiều lần chạy | Tham số identifying thay đổi ngẫu nhiên hoặc không có dedup | Dùng source snapshot ID ổn định, JobRepository và event store |
-| `JobInstanceAlreadyCompleteException` lặp liên tục | File được poll lại, job đã COMPLETED | Quản lý trạng thái nguồn/processed và filter bền vững |
-| Gateway trả `STARTING` dù job chạy lâu | Launcher async là hành vi dự kiến | Theo dõi bằng JobExplorer/listener, không coi reply là hoàn thành |
-| Job FAILED nhưng flow không ném lỗi | Gateway trả `JobExecution` có status FAILED | Xử lý status terminal, quality gate và alert riêng |
-| File bị `FileNotFoundException` khi step đọc | Input di chuyển/xóa sau khi gateway async reply | Giữ file bất biến đến khi job kết thúc |
-| Tăng launcher pool nhưng job chậm | DB/CPU/I/O/pool cạn hoặc lock contention | Đo toàn hệ thống, giảm concurrent jobs |
-| Trùng dữ liệu khi retry/restart | Writer thiếu unique key/idempotency | Thiết kế business key và kiểm thử restart |
-| Không nhận được reply qua channel có giới hạn | Reply channel đầy, send timeout | Cấu hình consumer/capacity; phân biệt send timeout với job timeout |
-| Poller im lặng khi lỗi | Chưa quan sát errorChannel/error handler | Log/alert message exceptions, phân loại lỗi trước/sau launch |
-| Nâng cấp lên Batch 6, code gateway lỗi compile | Constructor/API launcher đã thay đổi | Kiểm tra Javadoc phiên bản đúng, không copy thẳng cấu hình 5.2 |
+| Gateway reports wrong payload type | Flow passes `File` directly without transforming to `JobLaunchRequest` | Add transformer and verify payload after transformation |
+| `JobLaunchingGateway` exists but never runs | No endpoint/flow subscribes or inbound poller is inactive | Check flow wiring, auto-startup, and source |
+| Job runs unexpectedly once at startup | Spring Boot auto-launches `Job` beans | Disable/control startup auto-launch so only integration flow triggers it |
+| Same file spawns multiple runs | Random identifying parameter or missing dedup | Use stable source snapshot ID, `JobRepository`, and event store |
+| `JobInstanceAlreadyCompleteException` repeats | File keeps getting re-polled after job is `COMPLETED` | Manage source/processed state and durable filters |
+| Gateway returns `STARTING` even on long jobs | Expected behavior for async launcher | Track via `JobExplorer`/listeners; do not treat reply as completion |
+| Job `FAILED` yet flow throws no error | Gateway returned a `JobExecution` with status `FAILED` | Handle terminal status, quality gates, and alerts separately |
+| Step fails with `FileNotFoundException` | Input moved/deleted right after async gateway replied | Keep file immutable until job finishes |
+| Increasing launcher pool makes jobs slower | DB/CPU/I/O/pool exhausted or lock contention | Measure end-to-end and lower concurrent jobs |
+| Duplicate data on retry/restart | Writer lacks unique key/idempotency | Design business keys and test restarts |
+| No reply received over bounded channel | Reply channel full, send timeout | Tune consumer/capacity; distinguish send timeout from job timeout |
+| Poller stays silent on failures | `errorChannel`/error handler not observed | Log/alert message exceptions; classify pre- vs. post-launch errors |
+| Upgrade to Batch 6 fails to compile gateway | Launcher constructor/API changed | Check Javadoc for exact version; do not blindly copy 5.2 config |
 
-## 17. Thực hành và bài kiểm chứng
+## 17. Practice and verification exercises
 
-**Bài A — Flow đồng bộ.** Tạo file `invoiceId,amount` 1.000 dòng, chạy `IntegrationFlow` dùng `SyncTaskExecutor`. Ghi thời điểm poll, thời điểm handler reply và `BatchStatus`. Giải thích vì sao poller bị block đến khi job kết thúc.
+**Exercise A — Synchronous flow.** Create a 1,000-line `invoiceId,amount` file and run `IntegrationFlow` with `SyncTaskExecutor`. Record poll time, handler reply time, and `BatchStatus`. Explain why the poller stays blocked until the job completes.
 
-**Bài B — Flow bất đồng bộ.** Đổi launcher sang `ThreadPoolTaskExecutor` pool 2 và queue 8. Tạo processor có độ trễ nhỏ để job kéo dài; quan sát reply `JobExecution` xuất hiện sớm rồi dùng `JobExplorer.getJobExecution(id)` để thấy trạng thái cuối.
+**Exercise B — Asynchronous flow.** Switch the launcher to `ThreadPoolTaskExecutor` with pool size 2 and queue capacity 8. Add a small delay in a processor so the job takes longer; observe the early `JobExecution` reply and use `JobExplorer.getJobExecution(id)` to see the final status.
 
-**Bài C — Duplicate event.** Gửi cùng sự kiện file hai lần với identifying parameters giống nhau. Kiểm tra job không chạy song song hai execution cho cùng JobInstance; sau `COMPLETED`, chạy lại sẽ bị từ chối theo hợp đồng Spring Batch.
+**Exercise C — Duplicate events.** Send the same file event twice with identical identifying parameters. Verify the job does not run two concurrent executions for the same `JobInstance`; after `COMPLETED`, re-launching is rejected per Spring Batch's contract.
 
-**Bài D — Job FAILED khác launch failure.** Cho writer ném exception sau một số chunk. Xác nhận gateway có thể đã trả một `JobExecution`, nhưng trạng thái cuối của job là `FAILED`. Đối chiếu exception, log và StepExecution counters.
+**Exercise D — Job FAILED vs. launch failure.** Make the writer throw an exception after several chunks. Confirm the gateway may still have returned a `JobExecution`, yet the job's final status is `FAILED`. Cross-check exceptions, logs, and `StepExecution` counters.
 
-**Bài E — Restart.** Cho job thất bại sau khi đã commit một số chunk. Chạy lại cùng identifying parameters, kiểm tra `JobExecution ID` mới trong cùng `JobInstance`. Đối chiếu tập business key nguồn/đích và side effect ngoài DB.
+**Exercise E — Restart.** Fail the job after committing several chunks. Re-run with the exact same identifying parameters and verify a new `JobExecution ID` under the same `JobInstance`. Reconcile source/target business keys and non-DB side effects.
 
-**Bài F — Input readiness.** Mô phỏng upstream còn đang ghi file khi poller phát hiện `*.csv`. Thiết kế lại bằng staging và marker/atomic publish; chứng minh không đọc file chưa hoàn chỉnh.
+**Exercise F — Input readiness.** Simulate an upstream writer still writing a file when the poller spots `*.csv`. Redesign with staging and marker/atomic publish; prove incomplete files are never read.
 
-**Bài G — Backpressure.** Sinh 20 file cùng lúc, mỗi job tốn thời gian xử lý. Giới hạn launcher pool, đo queue, DB pending connections, throughput và tổng end-to-end latency; kiểm tra cơ chế event bền vững khi ứng dụng restart.
+**Exercise G — Backpressure.** Generate 20 files at once, each requiring noticeable processing time. Cap the launcher pool and measure queue depth, pending DB connections, throughput, and total end-to-end latency; verify durable event handling across app restarts.
 
-**Bài H — Error channel và notification.** Tạo một event với tham số sai để gây lỗi launch, một job nhận launch thành công nhưng xử lý FAILED. Thiết kế hai nhánh alert khác nhau, không đánh đồng lỗi message với lỗi nghiệp vụ.
+**Exercise H — Error channel and notifications.** Trigger one event with invalid parameters (causing a launch error) and one valid launch whose job finishes `FAILED`. Build two distinct alert branches without conflating messaging failures with business job failures.
 
-### Checklist trước production
+### Pre-production checklist
 
-- [ ] `JobLaunchRequest` chứa đúng Job được phép chạy và identifying parameters ổn định.
-- [ ] Biết launcher đang đồng bộ hay bất đồng bộ; reply được diễn giải đúng.
-- [ ] Có cơ chế theo dõi trạng thái cuối qua `JobExplorer`/listener và quality gate.
-- [ ] File sẵn sàng, bất biến, có snapshot/manifest để restart.
-- [ ] Dedup event/JobInstance hoạt động khi nguồn gửi trùng hoặc ứng dụng restart.
-- [ ] Lỗi launch, lỗi job và lỗi message transport được phân loại riêng.
-- [ ] Có giới hạn concurrent jobs và giám sát connection pool, CPU, I/O, backlog.
-- [ ] Writer idempotent; dữ liệu và side effect được đối soát sau failure/restart.
-- [ ] Log gắn correlation event → JobExecution → StepExecution.
-- [ ] Đã kiểm thử stop, restart, job failure, input change và nhiều instance ứng dụng.
+- [ ] `JobLaunchRequest` specifies an authorized `Job` and stable identifying parameters.
+- [ ] Launcher sync vs. async mode is explicit; replies are interpreted accurately.
+- [ ] Final status tracking via `JobExplorer`/listeners and quality gates is in place.
+- [ ] Input files are ready, immutable, and backed by snapshots/manifests for restarts.
+- [ ] Event/`JobInstance` deduplication works across duplicate deliveries and app restarts.
+- [ ] Launch errors, job execution errors, and message transport errors are classified separately.
+- [ ] Concurrent jobs are bounded; connection pools, CPU, I/O, and backlogs are monitored.
+- [ ] Writers are idempotent; data and side effects are reconciled after failures/restarts.
+- [ ] Logs correlate event → `JobExecution` → `StepExecution`.
+- [ ] Stop, restart, job failure, input changes, and multi-instance runs have been tested.
 
-## 18. Tài liệu chính thức
+## 18. Official documentation
 
 - [Spring Batch 5.2 — Launching Batch Jobs through Messages](https://docs.spring.io/spring-batch/reference/5.2/spring-batch-integration/launching-jobs-through-messages.html)
 - [Spring Batch 5.2 — Available Attributes of the Job-Launching Gateway](https://docs.spring.io/spring-batch/reference/5.2/spring-batch-integration/available-attributes-of-the-job-launching-gateway.html)
@@ -749,6 +749,6 @@ Không đưa `messageId`, `jobExecutionId` hay path từng file làm **Prometheu
 - [Spring Integration — File Support](https://docs.spring.io/spring-integration/reference/file.html)
 - [Spring Batch 5.2 — Late Binding of Job and Step Attributes](https://docs.spring.io/spring-batch/reference/5.2/step/late-binding.html)
 
-> **Lưu ý phiên bản:** Mã Java nhắm **Spring Batch 5.2.x**. Ở Spring Batch 6, constructor `JobLaunchingGateway` nhận `JobOperator` thay vì `JobLauncher` như ví dụ 5.2; API và cách wiring liên quan cũng có thể đổi. Luôn xem reference/Javadoc đúng phiên bản đang vận hành. Các đoạn mã cấu hình giả định database, datasource và file source đã có, không thay thế ứng dụng đầy đủ hoặc quy trình kiểm thử của dự án.
+> **Version note:** Java code targets **Spring Batch 5.2.x**. In Spring Batch 6, `JobLaunchingGateway`'s constructor accepts `JobOperator` instead of `JobLauncher` as in 5.2; related APIs and wiring may also differ. Always consult the reference/Javadoc for your exact operating version. Configuration snippets assume an existing database, datasource, and file source, and do not replace a complete application or project test suite.
 
-**Ghi nhớ:** `JobLaunchingGateway` là điểm nối giữa **Spring Integration message flow** và **Spring Batch JobLauncher**. Transformer tạo `JobLaunchRequest`, gateway trả `JobExecution`, nhưng **reply khởi chạy không tự bảo đảm job đã COMPLETED**—đặc biệt với launcher bất đồng bộ. Vận hành đáng tin cậy cần identifying parameters ổn định, xử lý duplicate, nguồn input bất biến, backpressure, quan sát trạng thái cuối và restart/idempotency được kiểm chứng.
+**Takeaway:** `JobLaunchingGateway` is the bridge between a **Spring Integration message flow** and **Spring Batch `JobLauncher`**. A transformer constructs `JobLaunchRequest`, and the gateway returns `JobExecution`, yet **a launch reply never guarantees the job is `COMPLETED`**—especially with an asynchronous launcher. Reliable operation requires stable identifying parameters, duplicate handling, immutable input sources, backpressure, terminal status observation, and verified restart/idempotency behavior.

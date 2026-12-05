@@ -1,22 +1,22 @@
-# Tối ưu chỉ mục, kết nối và truy vấn theo mã hội thoại
+# Optimizing Indexes, Connections, and Queries by Conversation ID
 
-## 1. Mục tiêu bài học
+## 1. Learning Objectives
 
-Một chatbot nhiều người dùng có thể trả lời chậm dù mô hình ngôn ngữ vẫn hoạt động bình thường. Trước mỗi lượt, ứng dụng cần nạp lịch sử thuộc đúng `conversationId`; sau khi có phản hồi, ứng dụng ghi lại message. Khi số conversation tăng, việc **tìm theo mã hội thoại**, **giữ đúng thứ tự message** và **quản lý kết nối backend** có thể trở thành nút thắt về độ trễ, chi phí và tính nhất quán.
+A multi-user chatbot can respond slowly even when the language model itself is operating normally. Before each turn, the application must load history for the right `conversationId`; after receiving a reply, it must persist the messages. As conversations grow, **looking up by conversation ID**, **preserving message order**, and **managing backend connections** can become bottlenecks for latency, cost, and consistency.
 
-Trong module **SPRING_AI_MEMORY_ADVISORS**, chương **Hiệu năng và giám sát**, bài này tập trung vào tối ưu ba lớp: **chỉ mục**, **kết nối** và **truy vấn theo mã hội thoại**. Bạn sẽ học:
+In the **SPRING_AI_MEMORY_ADVISORS** module, **Performance and Monitoring** chapter, this lesson focuses on optimizing three layers: **indexes**, **connections**, and **queries by conversation ID**. You will learn to:
 
-1. Phân tách latency của `ChatMemoryRepository` khỏi latency của LLM, RAG, tool và HTTP.
-2. Hiểu chỉ mục JDBC `(conversation_id, sequence_id)`, đọc `EXPLAIN` và tránh tạo index trùng.
-3. Cấu hình HikariCP cho workload nhiều pod; phân biệt pool wait với query execution time.
-4. Chọn chiến lược truy vấn và kích thước cửa sổ không làm sai role, thứ tự hoặc ranh giới lượt.
-5. So sánh index/TTL của Redis, MongoDB, Neo4j, Cassandra và bộ lọc metadata của Vector Store.
-6. Dùng Micrometer để quan sát read/write latency mà không ghi nội dung nhạy cảm hoặc tạo metric có cardinality quá cao.
-7. Lập benchmark, xác định SLO, phát hiện lost update và đánh giá hướng nâng cấp Session Memory.
+1. Separate `ChatMemoryRepository` latency from LLM, RAG, tool, and HTTP latencies.
+2. Understand the JDBC composite index `(conversation_id, sequence_id)`, read `EXPLAIN` output, and avoid duplicate indexes.
+3. Size HikariCP for multi-pod workloads; distinguish pool wait from query execution time.
+4. Choose query strategies and window sizes that never corrupt roles, ordering, or turn boundaries.
+5. Compare indexing/TTL in Redis, MongoDB, Neo4j, Cassandra, and Vector Store metadata filters.
+6. Use Micrometer to observe read/write latency without logging sensitive content or creating high-cardinality metrics.
+7. Design benchmarks, define SLOs, detect lost updates, and evaluate an upgrade path to Session Memory.
 
-**Lưu ý phiên bản:** `ChatMemory`, `ChatMemoryRepository`, `MessageWindowChatMemory` và `MessageChatMemoryAdvisor` áp dụng cho nhánh Spring AI 1.1.x/2.0.x; từ **Spring AI 2.1.0** chúng bị đánh dấu *deprecated*, dự kiến bỏ ở 3.0.0. Dự án mới nên ưu tiên **Session Memory 2.1.0+**. Bài vẫn trình bày JDBC Chat Memory vì nhiều hệ thống đang dùng nó, đồng thời phân biệt rõ schema của Session JDBC ở phần cuối.
+**Version note:** `ChatMemory`, `ChatMemoryRepository`, `MessageWindowChatMemory`, and `MessageChatMemoryAdvisor` apply to the Spring AI 1.1.x/2.0.x line; starting in **Spring AI 2.1.0** they are marked *deprecated* and slated for removal in 3.0.0. New projects should prefer **Session Memory 2.1.0+**. This lesson still covers JDBC Chat Memory because many systems currently run it, while clearly distinguishing the Session JDBC schema near the end.
 
-## 2. Truy vấn memory nằm ở đâu trong một lượt ChatClient?
+## 2. Where Do Memory Queries Sit in a ChatClient Turn?
 
 ```mermaid
 sequenceDiagram
@@ -25,35 +25,35 @@ sequenceDiagram
     participant A as Memory Advisor
     participant R as ChatMemoryRepository
     participant M as ChatModel
-    U->>C: Question + conversationId hợp lệ
+    U->>C: Question + valid conversationId
     C->>A: Request
     A->>R: findByConversationId(id)
-    R-->>A: Messages theo thứ tự
+    R-->>A: Ordered messages
     A->>M: Prompt + history
     M-->>A: Assistant response
-    A->>R: saveAll(id, snapshot mới)
-    R-->>A: Commit hoặc lỗi
+    A->>R: saveAll(id, new snapshot)
+    R-->>A: Commit or error
     A-->>C: Response
     C-->>U: Answer
 ```
 
-Đây là **mô hình khái niệm**, không ấn định mọi bước ghi ở cùng thời điểm cho mọi phiên bản, tool loop hay streaming. `MessageWindowChatMemory` cũ có thể thực hiện thêm một lần đọc khi xử lý `add`, vì nó cần lấy snapshot hiện có trước khi cắt cửa sổ và ghi lại.
+This is a **conceptual model** and does not dictate identical write timing across every version, tool loop, or streaming path. Legacy `MessageWindowChatMemory` can perform an extra read during `add`, because it must load the existing snapshot before trimming the window and saving it back.
 
-| Công đoạn | Triệu chứng chậm | Cách đo phù hợp |
+| Stage | Slowness Symptom | Appropriate Measurement |
 | --- | --- | --- |
-| Kiểm tra quyền conversation | Query mapping user–conversation bị scan | DB plan của bảng mapping, timer authorization |
-| Đọc history | Thiếu index, nhiều row, deserialize text lớn | Repository read P50/P95/P99, rows/bytes |
-| Chờ kết nối | Pool hết connection, có request pending | Hikari pending/acquire/timeout |
-| Dựng prompt | Nhiều message, token quá lớn | Message count, token estimator, CPU |
-| ChatModel | Provider/model chậm, nhiều model rounds | Model latency, token usage, tool-call count |
-| Ghi history | Snapshot lớn, delete/insert nhiều row hoặc lock contention | Repository write P95, transaction/lock wait |
-| Vector/RAG | Embedding, ANN, filter metadata không phù hợp | Vector search latency và retrieval recall |
+| Conversation authorization check | User–conversation mapping query does table scan | Mapping table DB query plan, authorization timer |
+| Reading history | Missing index, many rows, deserializing large text | Repository read P50/P95/P99, rows/bytes |
+| Waiting for connection | Pool exhausted, pending requests queued | Hikari pending/acquire/timeout |
+| Prompt assembly | Many messages, excessive tokens | Message count, token estimator, CPU |
+| ChatModel | Slow provider/model, many model rounds | Model latency, token usage, tool-call count |
+| Writing history | Large snapshot, multi-row delete/insert, or lock contention | Repository write P95, transaction/lock wait |
+| Vector/RAG | Unsuitable embeddings, ANN, or metadata filters | Vector search latency and retrieval recall |
 
-**Không tối ưu theo HTTP latency tổng rồi đoán database chậm.** Nếu mô hình mất 2 giây và repository đọc 5 ms, thay backend lưu trữ có thể không cải thiện trải nghiệm. Ngược lại, nếu Hikari chờ connection 800 ms trước khi đọc history, việc nâng model có thể không giúp gì.
+**Do not optimize off total HTTP latency and guess that the database is slow.** If the model takes 2 seconds and repository reads take 5 ms, changing the storage backend will not noticeably improve UX. Conversely, if Hikari waits 800 ms for a connection before reading history, upgrading the model will not help.
 
-## 3. Hợp đồng truy vấn theo `conversationId`
+## 3. Query Contract by `conversationId`
 
-`ChatMemoryRepository` của API cũ có bốn thao tác:
+The legacy `ChatMemoryRepository` API has four operations:
 
 ```java
 List<Message> history =
@@ -65,9 +65,9 @@ repository.deleteByConversationId(conversationId);
 List<String> ids = repository.findConversationIds();
 ```
 
-`saveAll` **thay toàn bộ snapshot message của conversation**, không phải append một message. `findByConversationId` cần trả các message thuộc **đúng ID**, theo đúng thứ tự hội thoại. Không nên gọi `findConversationIds()` rồi lọc thủ công từng ID chỉ để nạp lịch sử một conversation: thao tác liệt kê có thể đắt khi dữ liệu lớn.
+`saveAll` **replaces the entire message snapshot of the conversation**, rather than appending a single message. `findByConversationId` must return messages belonging to the **exact ID**, in proper conversational order. Never call `findConversationIds()` and manually filter IDs just to load one conversation's history: listing all IDs becomes expensive as data grows.
 
-Mẫu SQL biểu diễn một lần đọc của JDBC Chat Memory (SQL thực tùy database dialect):
+Sample SQL representing a JDBC Chat Memory read (exact SQL depends on database dialect):
 
 ```sql
 SELECT *
@@ -76,30 +76,30 @@ WHERE conversation_id = :conversation_id
 ORDER BY sequence_id ASC;
 ```
 
-Dùng **bind parameter** từ `JdbcTemplate`/prepared statement thay vì nối chuỗi trực tiếp từ HTTP request. Không cần quét toàn bộ bảng để tìm một ID; và không nên dùng similarity search nếu yêu cầu chỉ là **khôi phục lịch sử chính xác**.
+Use **bind parameters** via `JdbcTemplate`/prepared statements instead of string concatenation from HTTP requests. Never scan the whole table to find one ID, and never use similarity search when the requirement is **exact history restoration**.
 
-### Tại sao khóa chỉ mục phải chứa cả ID và thứ tự?
+### Why Must the Index Key Include Both ID and Order?
 
-Một B-tree index ghép `(conversation_id, sequence_id)` phù hợp với:
+A composite B-tree index `(conversation_id, sequence_id)` matches:
 
 ```text
 WHERE conversation_id = 'C42'
 ORDER BY sequence_id ASC
 
-Định vị các bản ghi của C42
-   -> duyệt theo sequence_id tăng
-   -> trả message từ cũ đến mới
+Locate C42 records
+   -> scan in ascending sequence_id order
+   -> return messages oldest to newest
 ```
 
-Chỉ index `sequence_id` thường không giúp định vị một conversation cụ thể trong hàng triệu message. Chỉ index `conversation_id` có thể vẫn cần sort kết quả. Tính hiệu quả thực tế phụ thuộc độ chọn lọc của ID, số row, thống kê database và kích thước trang dữ liệu.
+Indexing only `sequence_id` usually cannot isolate a specific conversation among millions of messages. Indexing only `conversation_id` may still force a sort step. Actual effectiveness depends on ID selectivity, row count, database statistics, and data page sizes.
 
-**Spring AI JDBC Chat Memory từ 2.0 đã có index ghép** tên `SPRING_AI_CHAT_MEMORY_CONVERSATION_ID_SEQUENCE_ID_IDX`. Đừng thêm index trùng trên cùng cặp cột chỉ vì thấy truy vấn trên. Index mới làm tăng disk, write amplification và thời gian bảo trì.
+**Spring AI JDBC Chat Memory from 2.0 onward already includes a composite index** named `SPRING_AI_CHAT_MEMORY_CONVERSATION_ID_SEQUENCE_ID_IDX`. Do not add a duplicate index on the same column pair just because you see that query. Extra indexes increase disk usage, write amplification, and maintenance overhead.
 
-## 4. JDBC: xác minh schema và index thay vì đoán
+## 4. JDBC: Verify Schema and Indexes Instead of Guessing
 
-`JdbcChatMemoryRepository` hỗ trợ nhiều database bằng dialect riêng. Kể từ Spring AI **2.0**, cột `sequence_id` được thêm vào bảng `SPRING_AI_CHAT_MEMORY` để sắp message ổn định; cột `timestamp` vẫn được giữ để biết thời điểm tạo message. Trước đó một số database không có độ phân giải timestamp đủ nhỏ để xác định thứ tự nhiều message cùng giây.
+`JdbcChatMemoryRepository` supports multiple databases via dedicated dialects. Starting in Spring AI **2.0**, the `sequence_id` column was added to `SPRING_AI_CHAT_MEMORY` for deterministic message ordering; the `timestamp` column remains to record creation time. Previously, some databases lacked sub-second timestamp resolution sufficient to order multiple messages within the same second.
 
-Trên **PostgreSQL trong môi trường thử**, kiểm tra index hiện có:
+On **PostgreSQL in a test environment**, inspect existing indexes:
 
 ```sql
 SELECT indexname, indexdef
@@ -109,12 +109,12 @@ WHERE schemaname = current_schema()
 ORDER BY indexname;
 ```
 
-Nếu bảng thuộc schema khác, thay `current_schema()` bằng schema thực tế. Kết quả kỳ vọng có index theo `conversation_id` và `sequence_id`. Với schema cũ tạo từ Spring AI 1.x, cần migration cột/index trước khi chạy phiên bản mới; không cho rằng application starter sẽ tự nâng bảng production.
+If the table resides in another schema, replace `current_schema()` with the actual schema name. Expected output includes an index on `conversation_id` and `sequence_id`. For legacy schemas created under Spring AI 1.x, column/index migrations must run before starting the new version; never assume the application starter will automatically upgrade production tables.
 
-### Ví dụ migration PostgreSQL theo upgrade notes Spring AI 2.0
+### Example PostgreSQL Migration from Spring AI 2.0 Upgrade Notes
 
 ```sql
--- Chỉ dùng cho schema CŨ đã được kiểm kê, backup và phê duyệt.
+-- Only for LEGACY schemas that have been inventoried, backed up, and approved.
 ALTER TABLE SPRING_AI_CHAT_MEMORY ADD COLUMN sequence_id BIGINT;
 
 WITH ordered AS (
@@ -137,9 +137,9 @@ CREATE INDEX SPRING_AI_CHAT_MEMORY_CONVERSATION_ID_SEQUENCE_ID_IDX
     ON SPRING_AI_CHAT_MEMORY (conversation_id, sequence_id);
 ```
 
-**Đây không phải script chạy lặp lại hoặc áp dụng nguyên xi cho mọi database.** Phải kiểm tra cột/index đã tồn tại chưa, tình trạng timestamp trùng nhau, khối lượng DDL/backfill và yêu cầu rollback. Với bảng rất lớn, kế hoạch tạo index online/concurrently phải được lựa chọn theo DB và tải thực tế.
+**This is not an idempotent script to run blindly across every database.** Verify whether the column/index already exists, check for duplicate timestamps, assess DDL/backfill volume, and prepare rollback steps. On very large tables, plan online/concurrent index creation based on your DB and live load.
 
-Nếu tổ chức dùng Flyway/Liquibase, ví dụ cấu hình:
+If your organization uses Flyway/Liquibase, example configuration:
 
 ```yaml
 spring:
@@ -151,11 +151,11 @@ spring:
             initialize-schema: never
 ```
 
-`initialize-schema: never` có nghĩa Spring AI **không tự tạo schema**; migration phải chạy trước. Mặc định `embedded` chỉ tự khởi tạo trên loại database nhúng phù hợp.
+`initialize-schema: never` tells Spring AI **not to auto-create the schema**; migrations must run beforehand. The default `embedded` mode initializes only on supported embedded database types.
 
-## 5. Đọc `EXPLAIN` và kiểm tra truy vấn thực
+## 5. Reading `EXPLAIN` and Checking Real Queries
 
-Với dữ liệu thử đại diện, dùng PostgreSQL:
+Using representative test data on PostgreSQL:
 
 ```sql
 EXPLAIN (ANALYZE, BUFFERS)
@@ -165,21 +165,21 @@ WHERE conversation_id = 'lab-conversation-042'
 ORDER BY sequence_id ASC;
 ```
 
-Đọc những tín hiệu chính:
+Watch these key signals:
 
-- `Index Scan`/`Bitmap Scan`/`Seq Scan`: planner thực sự đã chọn cách truy cập nào?
-- `actual rows` so với estimated rows: dữ liệu và thống kê có đúng phân bố không?
-- `Buffers: shared hit/read`: bao nhiêu dữ liệu có trong cache và phải đọc từ storage?
-- `Sort` và thời gian sort: index có giúp giữ thứ tự hay không?
-- `actual time`: có khác biệt giữa conversation ít message và một conversation “hot” rất lớn không?
+- `Index Scan`/`Bitmap Scan`/`Seq Scan`: which access path did the planner actually choose?
+- `actual rows` vs. estimated rows: do table statistics reflect actual data distribution?
+- `Buffers: shared hit/read`: how much data came from cache versus storage reads?
+- `Sort` and sort duration: is the index avoiding an extra sort?
+- `actual time`: is there a major gap between small conversations and very large "hot" conversations?
 
-**Không coi mọi `Seq Scan` là lỗi**: với bảng nhỏ, sequential scan có thể tối ưu. Cần đo trên tập dữ liệu có đủ số conversation/row và xem query plan trước–sau thay đổi, không ép `Index Scan` bằng mọi giá.
+**Do not treat every `Seq Scan` as a bug**: on tiny tables, sequential scans can be optimal. Measure on datasets with realistic conversation/row counts and compare plans before and after changes rather than forcing `Index Scan` at all costs.
 
-`EXPLAIN ANALYZE` **thực thi truy vấn**; chỉ chạy ở môi trường được phép đo. Không lấy dữ liệu người dùng thật để trình diễn, và không chạy thử `DELETE/UPDATE` trên production bằng `EXPLAIN ANALYZE` khi chưa có quy trình kiểm soát.
+`EXPLAIN ANALYZE` **actually executes the query**; run it only in authorized measurement environments. Never use real user data for demos, and never test `DELETE/UPDATE` in production via `EXPLAIN ANALYZE` without strict change controls.
 
-### Lỗi `LIMIT` rất dễ làm mất ngữ cảnh
+### The `LIMIT` Mistake That Silently Loses Context
 
-Ví dụ **sai về ngữ nghĩa khi muốn recent window**:
+**Semantically wrong example when wanting a recent window**:
 
 ```sql
 SELECT *
@@ -189,11 +189,11 @@ ORDER BY sequence_id ASC
 LIMIT 10;
 ```
 
-Query này trả **10 message cũ nhất**, không phải 10 message mới nhất. Nếu tự xây repository read-only tối ưu recent, có thể chọn `ORDER BY sequence_id DESC LIMIT n` rồi sắp lại ascending **trước khi dựng prompt**. Nhưng còn phải giữ `SystemMessage`, ranh giới lượt và tool-call/tool-result; không thay SQL của repository tích hợp mà bỏ qua contract.
+This query returns the **10 oldest messages**, not the 10 newest. If building a custom read-only repository optimized for recent history, you might use `ORDER BY sequence_id DESC LIMIT n` and re-sort ascending **before assembling the prompt**. However, you must still preserve `SystemMessage`, turn boundaries, and tool-call/tool-result pairs; never alter built-in repository SQL while ignoring its contract.
 
-## 6. Chỉ mục không giải quyết chi phí ghi snapshot
+## 6. Indexes Do Not Eliminate Snapshot Write Costs
 
-`MessageWindowChatMemory` không chỉ đọc rồi append một row. Nó quản lý cửa sổ bằng logic:
+`MessageWindowChatMemory` does not simply read and append a single row. It manages the window via this logic:
 
 ```text
 old = repository.findByConversationId(id)
@@ -201,24 +201,24 @@ next = addAndTrimByWindow(old, newMessages)
 repository.saveAll(id, next)
 ```
 
-`addAndTrimByWindow` là **pseudocode**. Vì `saveAll` thay snapshot, việc ghi có thể serialize và lưu lại nhiều message cũ. Với một số JDBC dialect, việc thay snapshot gây thêm delete/insert, transaction log và index updates.
+`addAndTrimByWindow` is **pseudocode**. Because `saveAll` replaces the snapshot, writes can re-serialize and re-save many older messages. Under some JDBC dialects, snapshot replacement triggers extra deletes/inserts, transaction logs, and index updates.
 
-| Thiết kế | Rủi ro hiệu năng | Biện pháp |
+| Design | Performance Risk | Mitigation |
 | --- | --- | --- |
-| `maxMessages` quá lớn | Nhiều row/bytes đọc và ghi lặp, prompt tokens tăng | Dùng cửa sổ phù hợp; tách transcript đầy đủ |
-| Message chứa tool JSON rất dài | I/O, serialize/deserialize và token tăng | Giới hạn payload, lưu nguồn nghiệp vụ riêng |
-| Cùng conversation có quá nhiều ghi song song | Lock contention, last-writer-wins | Tuần tự hóa theo conversation hoặc version/CAS |
-| Một controller đọc history, advisor cũng đọc | I/O nhân đôi, có thể hai snapshot khác nhau | Đo trực tiếp tại SPI; tránh đọc lặp không cần thiết |
-| Tự sửa `saveAll` thành append | Snapshot trùng message sau mỗi lượt | Giữ đúng contract hoặc chuyển sang Session event log |
-| Chỉ nhớ vài message nhưng muốn audit đầy đủ | Memory window đã loại message gốc | Lưu audit/transcript riêng hoặc Session Memory |
+| `maxMessages` too large | Repeated reading/writing of many rows/bytes, growing prompt tokens | Pick an appropriate window; separate full transcripts |
+| Messages with huge tool JSON | High I/O, serialize/deserialize cost, and tokens | Cap payloads; store full artifacts in a business store |
+| Heavy concurrent writes to same ID | Lock contention, last-writer-wins | Serialize per conversation or use versioning/CAS |
+| Controller reads history, advisor reads again | Double I/O, potentially inconsistent snapshots | Measure at SPI; eliminate redundant reads |
+| Hacking `saveAll` into an append | Duplicate messages accumulate in snapshot every turn | Honor the contract or migrate to Session event log |
+| Small window needed alongside full audit | Window evicts older messages | Store audit/transcript separately or use Session Memory |
 
-**`maxMessages(10)` không phải giới hạn 10 lượt hoặc 10.000 token.** Một message dài cũng có thể vượt ngân sách model. Tối ưu database phải đi cùng kiểm soát token và số lượng dữ liệu đưa vào prompt.
+**`maxMessages(10)` is not a 10-turn or 10,000-token limit.** Even one giant message can blow the model budget. Database optimization must go hand in hand with controlling tokens and prompt payload sizes.
 
-## 7. Connection pool cho JDBC: đừng tăng vô hạn
+## 7. JDBC Connection Pools: Do Not Raise Sizes Blindly
 
-Với Spring Boot, HikariCP thường được lựa chọn khi có dependency tương ứng. `JdbcChatMemoryRepository` dùng `DataSource`; pool cấp connection cho các thao tác I/O database.
+In Spring Boot, HikariCP is typically selected when the corresponding starter is present. `JdbcChatMemoryRepository` uses `DataSource`; the pool supplies connections for database I/O.
 
-Ví dụ cấu hình **minh họa, không phải giá trị tối ưu sẵn cho mọi môi trường**:
+**Illustrative configuration, not pre-tuned defaults for every environment**:
 
 ```yaml
 spring:
@@ -237,9 +237,9 @@ spring:
             initialize-schema: never
 ```
 
-`connection-timeout` và `max-lifetime` của Hikari tính bằng **mili giây**. Tài khoản, password, JDBC URL nên được cấp từ cấu hình bảo mật bên ngoài; không hard-code credentials trong tài liệu, source hoặc log.
+Hikari's `connection-timeout` and `max-lifetime` are in **milliseconds**. Usernames, passwords, and JDBC URLs must come from external secure configuration; never hardcode credentials in docs, source code, or logs.
 
-### Tính tổng connection của toàn bộ cluster
+### Calculating Total Cluster Connections
 
 ```text
 potentialAppConnections
@@ -252,28 +252,28 @@ databaseConnectionBudget
        + admin/backup reserves
 ```
 
-Ví dụ 4 pod, mỗi pod có `maximum-pool-size=12`, ứng dụng có thể mở tối đa **48 connection**. Nếu DB có 60 connection trống sau dự phòng, tăng lên 50/pod sẽ đẩy nhu cầu lên 200 và làm tình trạng chậm/timeout tệ hơn.
+For example, with 4 pods and `maximum-pool-size=12` per pod, the app can open up to **48 connections**. If the DB only has 60 spare connections after reserves, raising the pool to 50/pod pushes demand to 200 and worsens slowness/timeouts.
 
-**Không giữ một DB transaction hoặc row lock xuyên thời gian chờ LLM nhiều giây** chỉ để quản lý memory. Kết nối nên được trả về pool sau thao tác database ngắn; tránh phương án chống race khiến connection bị giữ khi đang chờ model/provider.
+**Never hold a DB transaction or row lock across a multi-second LLM call** just to manage memory. Return connections to the pool right after short database operations; avoid race-prevention designs that pin connections while waiting on model providers.
 
-### Đo đúng triệu chứng
+### Measuring the Right Symptom
 
-Spring Boot Actuator/Micrometer có các nhóm metric `jdbc.connections.*` và `hikaricp.*` khi `DataSource`/pool được hỗ trợ:
+Spring Boot Actuator/Micrometer provides `jdbc.connections.*` and `hikaricp.*` metrics when the `DataSource`/pool is supported:
 
-| Metric | Câu hỏi trả lời |
+| Metric | Question Answered |
 | --- | --- |
-| `jdbc.connections.active` | Bao nhiêu connection đang được mượn? |
-| `jdbc.connections.idle` | Bao nhiêu connection còn rảnh? |
-| `jdbc.connections.max` | Pool tối đa bao nhiêu? |
-| `hikaricp.connections.pending` | Có bao nhiêu thread/request đang chờ connection? |
-| `hikaricp.connections.acquire` | Lấy connection mất bao lâu? |
-| `hikaricp.connections.timeout` | Có bao nhiêu lần chờ pool quá hạn? |
+| `jdbc.connections.active` | How many connections are currently leased? |
+| `jdbc.connections.idle` | How many connections are free? |
+| `jdbc.connections.max` | What is the pool maximum? |
+| `hikaricp.connections.pending` | How many threads/requests are waiting for a connection? |
+| `hikaricp.connections.acquire` | How long does acquiring a connection take? |
+| `hikaricp.connections.timeout` | How many pool wait timeouts occurred? |
 
-Tên, tag và đơn vị có thể khác theo Spring Boot/Hikari/Micrometer; kiểm tra thực tế ở `/actuator/metrics` trước khi đặt dashboard. Nếu pending tăng nhưng DB CPU cao và truy vấn scan chậm, **tối ưu SQL/index trước**, rồi mới cân nhắc kích thước pool. Nếu connection idle nhiều nhưng ChatClient tổng chậm, rất có thể nút thắt là ChatModel hoặc tool.
+Names, tags, and units may vary by Spring Boot/Hikari/Micrometer version; inspect `/actuator/metrics` directly before building dashboards. If pending requests rise alongside high DB CPU and slow scans, **optimize SQL/indexes first** before resizing the pool. If many connections sit idle while overall `ChatClient` latency is high, the bottleneck is likely the ChatModel or tools.
 
-## 8. Gắn Micrometer vào ChatMemoryRepository
+## 8. Adding Micrometer to ChatMemoryRepository
 
-Để có số liệu độc lập với LLM, có thể bọc `ChatMemoryRepository` bằng một decorator ghi thời gian từng thao tác, **không ghi nội dung hoặc mã hội thoại làm metric tag**.
+To obtain metrics independent of the LLM, wrap `ChatMemoryRepository` with a decorator timing each operation, **without recording message content or conversation IDs as metric tags**.
 
 ```groovy
 dependencies {
@@ -281,7 +281,7 @@ dependencies {
 }
 ```
 
-### Ví dụ Java: đo read/save/delete/list
+### Java Example: Timing read/save/delete/list
 
 ```java
 package com.example.memorymonitoring;
@@ -359,11 +359,11 @@ public final class TimedChatMemoryRepository
 }
 ```
 
-`storeType` chỉ chứa giá trị hữu hạn như `jdbc`, `redis`, `neo4j` hoặc `inmemory`. **Không gắn `conversationId`, user ID, raw SQL, prompt hoặc message text thành metric tag**: vừa lộ dữ liệu, vừa làm tăng cardinality rất lớn.
+`storeType` holds only bounded values like `jdbc`, `redis`, `neo4j`, or `inmemory`. **Never attach `conversationId`, user IDs, raw SQL, prompts, or message text as metric tags**: doing so leaks data and causes cardinality explosion.
 
-Đây là **decorator ứng dụng**; khi cấu hình Spring Boot cần tạo đúng một bean `ChatMemoryRepository` được `MessageWindowChatMemory` sử dụng, không khai báo đồng thời một repository auto-configured và một wrapper không có qualifier rồi gây ambiguous bean hoặc vòng phụ thuộc. Nếu runtime đã có instrumentation phù hợp thì có thể dùng nó thay vì bọc thêm.
+This is an **application decorator**; when configuring Spring Boot, expose a single `ChatMemoryRepository` bean consumed by `MessageWindowChatMemory` rather than declaring both an auto-configured repository and an unqualified wrapper that cause ambiguous beans or circular dependencies. If your runtime already provides adequate instrumentation, use it instead of double-wrapping.
 
-Để đo số message một lần đọc (không log text):
+To record message counts per read (without logging text):
 
 ```java
 List<Message> loaded = repository.findByConversationId(memoryKey);
@@ -375,22 +375,22 @@ io.micrometer.core.instrument.DistributionSummary
         .record(loaded.size());
 ```
 
-`Timer` quanh repository đo cả chờ pool, query và deserialize. Cần phối hợp với SQL metrics/query plan để biết yếu tố nào gây chậm; một timer tổng không tự chỉ ra root cause.
+A `Timer` around the repository captures pool wait, query execution, and deserialization together. Pair it with SQL metrics/query plans to pinpoint which factor caused slowness; one aggregate timer alone does not isolate root cause.
 
-## 9. Truy vấn an toàn theo mã hội thoại: khóa dữ liệu và quyền
+## 9. Secure Querying by Conversation ID: Data Scoping and Authorization
 
-`conversationId` là **khóa phân vùng**, không phải một access token. Tối ưu truy vấn không được bỏ bước kiểm tra người gọi có quyền đọc conversation đó.
+`conversationId` is a **partition key**, not an access token. Query optimization must never bypass verifying that the caller is authorized to read that conversation.
 
 ```mermaid
 flowchart TD
-    R["Request + publicConversationId"] --> A["Xác thực tenant và subject"]
-    A --> O["Kiểm tra owner trong bảng nghiệp vụ"]
-    O --> K["memoryKey nội bộ"]
+    R["Request + publicConversationId"] --> A["Authenticate tenant and subject"]
+    A --> O["Verify owner in business table"]
+    O --> K["Internal memoryKey"]
     K --> M["ChatMemory.get(memoryKey)"]
     M --> C["ChatClient + Memory Advisor"]
 ```
 
-Bảng mapping sau là **thiết kế của ứng dụng**, không phải bảng có sẵn trong Spring AI:
+The mapping table below is an **application design**, not a built-in Spring AI table:
 
 ```sql
 CREATE TABLE app_conversation_registry (
@@ -402,7 +402,7 @@ CREATE TABLE app_conversation_registry (
 );
 ```
 
-Truy vấn server-side có thể dùng primary key:
+Server-side lookups can use the primary key:
 
 ```sql
 SELECT memory_key
@@ -412,30 +412,30 @@ WHERE tenant_id = :trusted_tenant
   AND public_id = :requested_id;
 ```
 
-`trusted_tenant`/`trusted_subject` lấy từ authentication trên server; `requested_id` do client gửi **không tự chứng minh quyền sở hữu**. Khi có memory key duy nhất, repository stock chỉ cần query `conversation_id = memoryKey`. Không thêm điều kiện `tenant_id` trực tiếp vào `SPRING_AI_CHAT_MEMORY` nếu schema gốc **không có cột đó**.
+`trusted_tenant`/`trusted_subject` come from server-side authentication; `requested_id` sent by the client **never proves ownership by itself**. Given a unique `memoryKey`, the stock repository only needs to query `conversation_id = memoryKey`. Do not add a `tenant_id` predicate directly onto `SPRING_AI_CHAT_MEMORY` if the stock schema **lacks that column**.
 
-Đối với các thao tác list/export/delete/reset, vẫn phải tra quyền riêng. Không truy vấn toàn bộ `findConversationIds()` rồi lọc quyền ở client.
+For list/export/delete/reset actions, still enforce authorization independently. Never fetch all `findConversationIds()` and filter permissions on the client.
 
-## 10. Cache: tối ưu sai dễ gây stale context hoặc lẫn người dùng
+## 10. Caching: Bad Optimizations Cause Stale Context or Cross-User Leaks
 
-Một cache có thể giảm query latency nhưng phá correctness nếu không đồng bộ với `saveAll` và `deleteByConversationId`.
+A cache can cut query latency yet break correctness if not synchronized with `saveAll` and `deleteByConversationId`.
 
-| “Tối ưu” dễ gây lỗi | Hậu quả | Cách đúng |
+| Error-Prone "Optimization" | Consequence | Right Approach |
 | --- | --- | --- |
-| Cache theo `"default"` dùng chung | Rò rỉ lịch sử giữa người dùng | Key tách tenant/owner/conversation và đã xác thực |
-| Cache lịch sử rất lâu | Lượt sau không thấy lượt vừa commit | Invalidate/update sau mỗi save/clear, hoặc không cache |
-| Mỗi pod cache local không đồng bộ | Hai pod nhìn thấy hai snapshot khác nhau | Distributed invalidation hoặc không cache |
-| Controller tự đọc history, advisor lại đọc | Hai lần I/O, có thể hai phiên bản history | Giảm đọc thừa, quan sát tại repository |
-| `LIMIT 10` sau `ORDER BY ASC` | Nhận message cũ nhất, không phải mới nhất | Nếu custom read, chọn recent đúng và sắp lại role/turn |
-| Thêm index trùng index có sẵn | Tăng chi phí ghi và disk | Xem catalog index, đo query plan trước |
+| Caching under shared `"default"` key | Cross-user history leakage | Key by verified tenant/owner/conversation |
+| Long-TTL history caching | Next turn misses just-committed turn | Invalidate/update on every save/clear, or skip cache |
+| Unsynchronized per-pod local cache | Two pods see different snapshots | Distributed invalidation or no local cache |
+| Controller reads history, advisor reads again | Double I/O, potentially two versions | Eliminate redundant reads; measure at repository |
+| `LIMIT 10` after `ORDER BY ASC` | Retrieves oldest messages instead of newest | If custom-reading, fetch newest and re-sort by role/turn |
+| Adding duplicate of existing index | Higher write cost and disk usage | Inspect index catalog and query plans first |
 
-Với một chatbot mà câu hỏi hiện tại thường phụ thuộc lời nhắn liền trước, **đọc chính xác từ repository có index tốt** đôi khi đơn giản và đáng tin hơn caching toàn bộ conversation. Nếu buộc phải cache, cần version và invalidation liên pod phù hợp.
+For a chatbot where each question tightly depends on the immediately preceding message, **reading accurately from a well-indexed repository** is often simpler and safer than caching entire conversations. If caching is mandatory, enforce versioning and cross-pod invalidation.
 
-## 11. Redis: index, TTL và giới hạn truy vấn
+## 11. Redis: Indexes, TTL, and Query Limits
 
-`RedisChatMemoryRepository` của Spring AI 2.x dùng **Redis Stack** (RedisJSON và Redis Query Engine), lưu message JSON và duy trì search index; không chỉ là một map `GET/SET`.
+Spring AI 2.x's `RedisChatMemoryRepository` uses **Redis Stack** (RedisJSON and Redis Query Engine), storing JSON messages and maintaining a search index—not merely a simple `GET/SET` map.
 
-Ví dụ property:
+Example properties:
 
 ```yaml
 spring:
@@ -451,26 +451,26 @@ spring:
             max-messages-per-conversation: 1000
 ```
 
-Những điểm cần kiểm tra:
+Items to verify:
 
-- Index có được tạo thành công, đúng prefix và metadata fields cần tìm không?
-- Query theo `conversationId` có dùng index hiệu quả khi số message tăng?
-- `max-messages-per-conversation` là **giới hạn đọc của repository**, không đồng nghĩa `MessageWindowChatMemory.maxMessages`.
-- `time-to-live` làm dữ liệu hết hạn **theo thời gian**, khác cắt cửa sổ theo số message; không đặt TTL ngắn chỉ để giảm latency nếu sản phẩm yêu cầu giữ lịch sử.
-- Redis eviction/persistence/HA và connection của Redis client phải được benchmark thật; latency thấp không tự bảo đảm durability.
+- Was the index created successfully with the right prefix and searchable metadata fields?
+- Does querying by `conversationId` still use the index efficiently as message volume grows?
+- `max-messages-per-conversation` is a **repository read limit**, not equivalent to `MessageWindowChatMemory.maxMessages`.
+- `time-to-live` expires data **by elapsed time**, unlike message-count window trimming; do not set a short TTL just to lower latency if the product requires retaining history.
+- Benchmark Redis eviction, persistence, HA, and client connections in practice; low latency does not guarantee durability.
 
-`RedisChatMemoryRepository` và auto-config đã deprecated từ Spring AI 2.1.0. Trước khi đầu tư nhiều vào index của API cũ, cần đánh giá lộ trình Session Memory.
+`RedisChatMemoryRepository` and its auto-configuration are deprecated as of Spring AI 2.1.0. Before investing heavily in tuning legacy Redis indexes, evaluate the Session Memory migration path.
 
-## 12. MongoDB, Neo4j và Cassandra: tối ưu theo backend
+## 12. MongoDB, Neo4j, and Cassandra: Backend-Specific Optimization
 
-| Backend | Cơ chế / index liên quan | Điều cần chú ý |
+| Backend | Related Mechanism / Index | What to Watch |
 | --- | --- | --- |
-| **MongoDB** | Collection `ai_chat_memory`; `create-indices=true` tạo index cho `conversationId`/`timestamp` và TTL index khi cấu hình | Mặc định `create-indices=false`, chỉ đặt `ttl` không đủ nếu TTL index chưa tồn tại |
-| **Neo4j** | Repository tự bảo đảm index theo conversation ID và message index; custom labels hợp lệ cũng được tạo index | Kiểm tra query plan với công cụ Neo4j, không tạo graph index trùng tùy tiện |
-| **Cassandra** | Time-series schema; đọc message theo conversation và thứ tự thời gian; TTL | Thiết kế partition phù hợp, tránh scan toàn cluster, kiểm tra hot partitions/tombstones |
-| **JDBC** | `(conversation_id, sequence_id)` và datasource pool | Thiếu schema migration, pool chờ hoặc snapshot lớn |
+| **MongoDB** | Collection `ai_chat_memory`; `create-indices=true` creates indexes on `conversationId`/`timestamp` and TTL when configured | Defaults to `create-indices=false`; setting `ttl` alone is insufficient without an existing TTL index |
+| **Neo4j** | Repository ensures indexes on conversation ID and message index; valid custom labels also get indexed | Inspect query plans with Neo4j tools; avoid arbitrary duplicate graph indexes |
+| **Cassandra** | Time-series schema; reads messages by conversation in chronological order; TTL | Design partitions carefully, avoid cluster-wide scans, watch hot partitions/tombstones |
+| **JDBC** | `(conversation_id, sequence_id)` and datasource pool | Missing schema migrations, pool contention, or huge snapshots |
 
-MongoDB ví dụ:
+MongoDB example:
 
 ```yaml
 spring:
@@ -483,22 +483,22 @@ spring:
             ttl: 30d
 ```
 
-`create-indices=true` có thể thay đổi index/TTL khi startup; cần xem quy trình migration và ảnh hưởng production. Với MongoDB/Cassandra ở API Chat Memory cũ, **tool-call messages và ToolResponseMessage có thể bị lọc khi save**, vì vậy một benchmark chỉ báo “truy vấn nhanh” là chưa đủ.
+`create-indices=true` can alter indexes/TTL at startup; review migration procedures and production impact. In legacy MongoDB/Cassandra Chat Memory implementations, **tool-call messages and `ToolResponseMessage` may be filtered out on save**, so a benchmark showing "fast queries" alone is insufficient.
 
-Không dùng câu SQL `EXPLAIN (ANALYZE, BUFFERS)` của PostgreSQL cho Neo4j, MongoDB hay Cassandra; dùng profiler tương ứng và kiểm chứng cùng bộ dữ liệu giả.
+Do not use PostgreSQL's `EXPLAIN (ANALYZE, BUFFERS)` SQL syntax for Neo4j, MongoDB, or Cassandra; use each backend's native profiler and validate against the same synthetic dataset.
 
-## 13. Vector Store theo conversationId: metadata filter không phải B-tree Chat Memory
+## 13. Vector Store by conversationId: Metadata Filters Are Not Chat Memory B-Trees
 
-`VectorStoreChatMemoryAdvisor` truy xuất các `Document` gần nghĩa theo `conversationId` thay vì nạp danh sách `Message` theo thứ tự. Nó thường yêu cầu backend vector hỗ trợ filter metadata `conversationId`; một số hệ thống chỉ có thể filter field được khai báo hoặc index.
+`VectorStoreChatMemoryAdvisor` retrieves semantically similar `Document`s by `conversationId` rather than loading an ordered `Message` list. It generally requires the vector backend to support filtering on `conversationId` metadata; some engines only filter declared or indexed fields.
 
-| Nhu cầu | Cơ chế thích hợp | Chú ý hiệu năng và bảo mật |
+| Need | Appropriate Mechanism | Performance & Security Notes |
 | --- | --- | --- |
-| “Đọc lại câu vừa nói trong conversation X” | Chat Memory / Session Memory | Exact key và role/order |
-| “Tìm sở thích đã nói từ lâu” | Semantic Vector Store | Embedding + metadata filter tenant/owner/conversation |
-| “Tìm tài liệu hướng dẫn kỹ thuật” | RAG + Vector Store | Source/version/ACL + nearest-neighbor |
-| “Lấy tiến độ học hiện tại” | API/DB nghiệp vụ | Query theo người dùng đã xác thực |
+| "Re-read the previous sentence in conversation X" | Chat Memory / Session Memory | Exact key and role/order |
+| "Recall preferences mentioned long ago" | Semantic Vector Store | Embeddings + tenant/owner/conversation metadata filter |
+| "Find technical guide documentation" | RAG + Vector Store | Source/version/ACL + nearest-neighbor |
+| "Fetch current learning progress" | Business API/DB | Query by authenticated user |
 
-Ví dụ một pipeline semantic memory **do ứng dụng tự index**, có metadata tenant/owner:
+Example **application-indexed** semantic memory retrieval with tenant/owner metadata:
 
 ```java
 import java.util.List;
@@ -532,83 +532,83 @@ public List<Document> retrieveMyMemories(
 }
 ```
 
-`tenantId` và `ownerSubject` ở ví dụ này là **metadata ứng dụng tự gắn cho Document**, không mặc nhiên tồn tại trong những Document do `VectorStoreChatMemoryAdvisor` tích hợp tạo ra. Đừng bỏ filter rồi hy vọng mô hình không tiết lộ nội dung tenant khác. Đánh giá hiệu năng truy hồi phải đi kèm **recall, phân quyền và tính đúng nguồn**, không chỉ đo P95.
+`tenantId` and `ownerSubject` in this example are **application-attached Document metadata**, not automatically present in Documents generated by the built-in `VectorStoreChatMemoryAdvisor`. Never drop the filter and hope the model avoids leaking another tenant's content. Retrieval evaluation must cover **recall, authorization, and provenance**, not merely P95 latency.
 
-`topK(4)` giới hạn số Document trả về, **không** giới hạn token hoặc chi phí embedding. Mỗi Document vẫn có thể rất dài. Với mô hình lớn, chi phí và latency thường bị tác động bởi prompt tokens, kích thước index và bộ lọc metadata.
+`topK(4)` limits returned Documents, **not** tokens or embedding cost. Individual Documents can still be very long. With large models, cost and latency are frequently driven by prompt tokens, index size, and metadata filter efficiency.
 
-## 14. Benchmark đúng: số liệu, tải và tiêu chí chấp nhận
+## 14. Proper Benchmarking: Metrics, Load, and Acceptance Criteria
 
-Một benchmark phải có dataset giả và quy tắc đo rõ ràng. Gợi ý tạo 10.000 conversation với các nhóm:
+A benchmark requires a synthetic dataset and clear measurement rules. Consider generating 10,000 conversations across these profiles:
 
-- Phần lớn có 4–20 message; một số conversation “hot” chứa 100–500 message.
-- Payload ngắn 100–300 byte, vừa 2–4 KiB, dài 32–64 KiB.
-- Hai tenant giả, nhiều conversation per user để kiểm thử isolation.
-- Các request read-heavy, write-heavy, concurrent cùng ID và concurrent khác ID.
-- Có thời gian warm-up; giữ cùng CPU/DB/pool/index khi so sánh.
+- Most have 4–20 messages; a few "hot" conversations hold 100–500 messages.
+- Short payloads 100–300 bytes, medium 2–4 KiB, large 32–64 KiB.
+- Two synthetic tenants with multiple conversations per user to test isolation.
+- Read-heavy, write-heavy, concurrent same-ID, and concurrent different-ID workloads.
+- Warm-up phase; keep identical CPU/DB/pool/index settings when comparing.
 
-| Workload thử | Tỷ lệ minh họa | Chỉ số cần ghi |
+| Test Workload | Illustrative Share | Metrics to Capture |
 | --- | ---: | --- |
-| Read by existing ID | 60% | P50/P95/P99, rows/bytes, plan |
+| Read by existing ID | 60% | P50/P95/P99, rows/bytes, query plan |
 | `saveAll` snapshot | 25% | Write P95, lock wait, I/O |
 | Cold/new ID | 10% | First read, insert, cache |
-| Delete/reset | 5% | Delete latency và tác động index |
+| Delete/reset | 5% | Delete latency and index impact |
 
-**Tỷ lệ trên chỉ là ví dụ**, không phải phân bố thực tế của mọi chatbot. Tăng concurrency có kiểm soát (1, 10, 50, 100…), đo throughput thành công, error rate, pool wait và DB CPU/IOPS. Nếu tổng throughput khác nhau lớn, so p95 trực tiếp có thể gây hiểu lầm.
+**Percentages above are examples**, not universal chatbot distributions. Ramp concurrency under control (1, 10, 50, 100…), tracking successful throughput, error rate, pool wait, and DB CPU/IOPS. If overall throughput differs significantly, comparing P95 directly can be misleading.
 
-### Báo cáo giả định để luyện đọc, không phải benchmark thật
+### Hypothetical Report for Reading Practice, Not a Real Benchmark
 
-| Metric | Baseline giả định | Sau tối ưu giả định |
+| Metric | Hypothetical Baseline | Hypothetical Post-Optimization |
 | --- | ---: | ---: |
 | Repository read P95 | 85 ms | 19 ms |
 | Repository write P95 | 115 ms | 79 ms |
 | Hikari acquire P95 | 35 ms | 5 ms |
 | DB CPU | 76% | 51% |
-| Sai conversation/thiếu message | Không được phép | Không được phép |
+| Wrong conversation/lost messages | Zero allowed | Zero allowed |
 
-Không tuyên bố “đã tăng tốc 4 lần” nếu không chứng minh truy vấn/số row/connection plan trên cùng tải, cùng dữ liệu và cùng môi trường. Việc tối ưu **không được đánh đổi phân quyền hoặc tính nhất quán**.
+Never claim a "4× speedup" without proving queries/row counts/connection plans under identical load, data, and environment. Optimization **must never compromise authorization or consistency**.
 
-Một SLO thử như “repository read P95 dưới 30 ms” chỉ có ý nghĩa nếu đó là mục tiêu do tổ chức đặt cho workload/hạ tầng cụ thể. Theo dõi P99, write failure và số message mất/đảo thứ tự bên cạnh p95.
+A sample SLO such as "repository read P95 under 30 ms" only makes sense as an organizational target for a specific workload/infrastructure. Monitor P99, write failures, and lost/reordered messages alongside P95.
 
-## 15. Concurrency: index nhanh không ngăn lost update
+## 15. Concurrency: Fast Indexes Do Not Prevent Lost Updates
 
-`MessageWindowChatMemory` trên API cũ thường thực hiện `findByConversationId → process → saveAll`. Hai request cùng ID có thể đọc snapshot cũ rồi ghi đè:
+Legacy `MessageWindowChatMemory` typically executes `findByConversationId → process → saveAll`. Two concurrent requests for the same ID can read the same stale snapshot and overwrite each other:
 
 ```text
 S0 = [U0,A0]
-Request R1 đọc S0        Request R2 đọc S0
-R1 ghi S0+[U1,A1]        R2 ghi S0+[U2,A2]
-=> Repository cuối có thể chỉ còn U2/A2.
+Request R1 reads S0      Request R2 reads S0
+R1 writes S0+[U1,A1]     R2 writes S0+[U2,A2]
+=> Final repository may only retain U2/A2.
 ```
 
-Đây là **lost update**, không phải vấn đề thiếu index. Một transaction trong một `saveAll` không bao phủ cả quá trình đọc–gọi LLM–ghi. Pool lớn cũng không làm các lượt cùng conversation được tuần tự hóa.
+This is a **lost update**, not a missing index problem. A transaction wrapping one `saveAll` does not span the full read–LLM call–write cycle. Larger connection pools do not serialize turns within the same conversation either.
 
-Những hướng xử lý:
+Mitigation approaches:
 
-1. **Single-flight theo memory key**: một conversation chỉ có một turn xử lý, conversation khác có thể song song.
-2. **Queue phân vùng theo key** cho nhiều pod; cần idempotency và xử lý retry.
-3. **CAS/version ở tầng dữ liệu tùy chỉnh**: phát hiện snapshot lỗi thời, từ chối hoặc sinh lại trên lịch sử mới.
-4. **Session Memory** theo event log, không ghi đè toàn snapshot, nhưng vẫn phải điều phối thứ tự turn nếu R2 phải biết R1.
+1. **Single-flight per memory key**: only one active turn per conversation while other conversations run in parallel.
+2. **Key-partitioned queues** across multiple pods; requires idempotency and retry handling.
+3. **Custom data-layer CAS/versioning**: detect stale snapshots, reject, or regenerate against updated history.
+4. **Session Memory** using an append-only event log avoids overwriting whole snapshots, though turn coordination is still needed if R2 depends on R1.
 
-Tránh giữ row lock/connection xuyên toàn bộ cuộc gọi LLM nhiều giây. Nếu dùng streaming, khóa quanh thao tác tạo `Flux` không đủ vì publisher bắt đầu xử lý khi subscriber đến.
+Avoid holding row locks/connections across multi-second LLM calls. When streaming, locking only around `Flux` creation is insufficient because the publisher executes when a subscriber attaches.
 
-## 16. Spring AI 2.1.0+: tối ưu truy vấn Session Memory
+## 16. Spring AI 2.1.0+: Optimizing Session Memory Queries
 
-**Session Memory** lưu sự kiện trong event log **append-only**, dựng `active view` theo nhu cầu và dùng `SessionRepository`. JDBC Session Repository có schema khác Chat Memory cũ:
+**Session Memory** stores events in an **append-only** event log, builds an `active view` on demand, and uses `SessionRepository`. The JDBC Session Repository schema differs from legacy Chat Memory:
 
-| Bảng | Mục đích |
+| Table | Purpose |
 | --- | --- |
-| `AI_SESSION` | Session ID, thời gian tạo/hết hạn, metadata JSON và `event_version` |
-| `AI_SESSION_EVENT` | Các event có `seq` do DB gán, kiểu event/message, nội dung và payload |
-| `AI_SESSION_INDEX` | Metadata attributes được index, gồm principal name mặc định |
+| `AI_SESSION` | Session ID, creation/expiration timestamps, JSON metadata, and `event_version` |
+| `AI_SESSION_EVENT` | Events with DB-assigned `seq`, event/message type, content, and payload |
+| `AI_SESSION_INDEX` | Indexed metadata attributes, including principal name by default |
 
-Chỉ mục quan trọng:
+Key indexes:
 
-- `(session_id, seq)` phục vụ đọc event theo thứ tự và recent `lastN`.
-- `(session_id, event_type, seq)` giúp tìm compaction boundary.
-- `AI_SESSION_INDEX` hỗ trợ `findByMetadata` cho những thuộc tính đã khai báo index; không phải scan toàn bộ JSON.
-- `event_version` được dùng khi `appendEvents(..., expectedVersion)`, tránh hai batch update boundary cùng trên một version.
+- `(session_id, seq)` supports ordered event reads and recent `lastN` slices.
+- `(session_id, event_type, seq)` speeds up locating compaction boundaries.
+- `AI_SESSION_INDEX` backs `findByMetadata` for declared indexed attributes without full JSON scans.
+- `event_version` supports `appendEvents(..., expectedVersion)`, preventing two compaction/boundary updates against the same version.
 
-Ví dụ cấu hình Session JDBC (đã có schema do migration quản lý):
+Example Session JDBC configuration (with schema managed by migrations):
 
 ```yaml
 spring:
@@ -622,7 +622,7 @@ spring:
             - app.courseId
 ```
 
-`app.courseId` là metadata **tự định nghĩa của ứng dụng**, chỉ cần index nếu thực sự có truy vấn theo field này và dữ liệu được phép. Spring AI tự index `SessionAttributes.PRINCIPAL_NAME`. Không khai báo index tất cả metadata khi không có nhu cầu.
+`app.courseId` is **application-defined metadata**; index it only if you genuinely query by that field and the data is safe to index. Spring AI indexes `SessionAttributes.PRINCIPAL_NAME` automatically. Do not blindly index every metadata key when unneeded.
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -641,70 +641,70 @@ String response = client.prompt()
         .content();
 ```
 
-`chatModel`, `sessionService` và `authorizedSessionId` phải được ứng dụng cấu hình và phân quyền. JDBC Session Repository có thể lấy window với `ORDER BY seq DESC LIMIT` và khôi phục trọn ranh giới lượt theo index, thay vì ghi đè snapshot như Chat Memory cũ.
+`chatModel`, `sessionService`, and `authorizedSessionId` must be configured and authorized by the application. JDBC Session Repository can retrieve windows using `ORDER BY seq DESC LIMIT` and restore full turn boundaries via indexes instead of rewriting snapshots like legacy Chat Memory.
 
-**Không tự di chuyển dữ liệu bằng cách đổi tên `SPRING_AI_CHAT_MEMORY` thành `AI_SESSION_EVENT`.** Schema và semantics khác nhau; migration cần xuất dữ liệu, chuyển thành SessionEvents phù hợp, kiểm chứng và có rollback. Session Memory không tự bảo đảm authentication, không loại bỏ nhu cầu đo DB/pool latency.
+**Do not migrate data simply by renaming `SPRING_AI_CHAT_MEMORY` to `AI_SESSION_EVENT`.** Schemas and semantics differ; migration requires exporting data, converting it into proper `SessionEvent`s, validating, and preparing rollback. Session Memory does not automatically enforce authentication nor eliminate the need to monitor DB/pool latency.
 
-## 17. Các lỗi thường gặp, test và bài tập
+## 17. Common Pitfalls, Tests, and Exercises
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| Read chậm khi nhiều conversation | Index thiếu/sai, thống kê planner cũ | `pg_indexes`, `EXPLAIN`, row estimates |
-| Message đảo thứ tự | Thiếu `sequence_id` hoặc truy vấn ORDER BY sai | Test thứ tự sau restart/migration |
-| Hikari pending cao | Pool nhỏ, query chậm, transaction giữ connection | JDBC/DB metrics, lock duration |
-| Tăng pool rồi DB CPU vọt | Quá nhiều query chạy song song | Tính pod × pool; tối ưu SQL trước |
-| Mongo TTL không hoạt động | Chưa có TTL index | `create-indices` và index catalog |
-| Redis trả thiếu message | TTL hoặc max-messages-per-conversation | Kiểm tra policy và số row thực |
-| Neo4j scan chậm | Index/label khác query | Graph profiler và schema |
-| Vector search chậm hoặc sai scope | Metadata filter/index không đúng | Kiểm tra filter ở backend trước LLM |
-| Hai request thành công nhưng mất một lượt | Lost update `saveAll` | Test concurrent same ID, queue/CAS |
-| Một user thấy history người khác | Dùng ID chung, cache sai, thiếu ACL | Test cross-tenant trước memory retrieval |
+| Slow reads as conversations grow | Missing/wrong index, stale planner stats | `pg_indexes`, `EXPLAIN`, row estimates |
+| Messages out of order | Missing `sequence_id` or wrong `ORDER BY` | Test ordering across restarts/migrations |
+| High Hikari pending count | Small pool, slow queries, transactions holding connections | JDBC/DB metrics, lock duration |
+| Raising pool spikes DB CPU | Too many concurrent queries | Calculate `pods × pool`; optimize SQL first |
+| Mongo TTL not expiring records | Missing TTL index | `create-indices` and index catalog |
+| Redis returns fewer messages | TTL or `max-messages-per-conversation` | Check policy and actual stored rows |
+| Slow Neo4j scans | Index/label mismatch with query | Graph profiler and schema |
+| Slow or mis-scoped vector search | Incorrect metadata filter/index | Verify backend filters before LLM call |
+| Two requests succeed but one turn disappears | `saveAll` lost update | Test concurrent same-ID calls, queues/CAS |
+| One user sees another's history | Shared ID, broken cache, missing ACL | Run cross-tenant tests before memory retrieval |
 
-### Bài tập 1 — Kiểm tra index và query plan
+### Exercise 1 — Inspecting Indexes and Query Plans
 
-Tạo bảng/test data từ đúng Spring AI BOM, kiểm tra index `(conversation_id, sequence_id)`. Chạy `EXPLAIN (ANALYZE, BUFFERS)` cho một ID ít message và một ID “hot”, ghi actual rows, buffers và thời gian. Giải thích vì sao `Seq Scan` đôi khi là quyết định hợp lý trên bảng nhỏ.
+Create tables/test data using the exact Spring AI BOM and verify the `(conversation_id, sequence_id)` index. Run `EXPLAIN (ANALYZE, BUFFERS)` for a low-message ID and a "hot" ID, recording actual rows, buffers, and execution time. Explain why `Seq Scan` is sometimes a reasonable choice on small tables.
 
-### Bài tập 2 — Tính connection pool nhiều pod
+### Exercise 2 — Sizing Multi-Pod Connection Pools
 
-Có 5 pod, mỗi pod `maximum-pool-size=16`. Tính nhu cầu kết nối tối đa từ ứng dụng (80), thêm batch jobs và admin reserve. Đề xuất cách giảm pool wait bằng tối ưu query/index trước khi tăng pool.
+Given 5 pods each with `maximum-pool-size=16`, compute peak app connection demand (80), plus batch jobs and admin reserves. Propose how to reduce pool wait by optimizing queries/indexes before enlarging the pool.
 
-### Bài tập 3 — Gắn metrics không có dữ liệu nhạy cảm
+### Exercise 3 — Adding Metrics Without Sensitive Data
 
-Bọc repository test bằng `TimedChatMemoryRepository`, gọi read/save/delete và giả lập một lỗi. Kiểm tra `operation`, `store`, `outcome` nhưng không có `conversationId`/user IDs trong metrics.
+Wrap a test repository with `TimedChatMemoryRepository`, invoke read/save/delete, and simulate an error. Verify `operation`, `store`, and `outcome` tags appear with zero `conversationId`/user IDs in metrics.
 
-### Bài tập 4 — Thử bảo mật khi tối ưu cache
+### Exercise 4 — Testing Security While Optimizing Caches
 
-Tạo hai tenant có cùng public ID giả nhưng memory key nội bộ khác nhau. Cache/bộ lọc quyền phải không lẫn message; kiểm tra trực tiếp dữ liệu trước khi gọi LLM.
+Create two tenants sharing the same synthetic public ID but distinct internal memory keys. Cache/authorization filters must never mix messages; inspect retrieved records directly before calling the LLM.
 
-### Bài tập 5 — So sánh Chat Memory và Session Memory
+### Exercise 5 — Comparing Chat Memory and Session Memory
 
-Trên môi trường test, so `MessageWindowChatMemory.maxMessages(12)` với Session JDBC window/active view. Đo P95 truy vấn, số message/event đọc, dữ liệu sau restart, tool transcript và hành vi concurrent same ID. Đừng chỉ chọn giải pháp theo tốc độ mà bỏ qua correctness.
+In a test environment, compare `MessageWindowChatMemory.maxMessages(12)` against Session JDBC window/active views. Measure query P95, messages/events read, post-restart durability, tool transcripts, and concurrent same-ID behavior. Never pick an option purely on speed at the expense of correctness.
 
-### Checklist go/no-go
+### Go/No-Go Checklist
 
-- [ ] Schema và index đúng **phiên bản/dialect** đang chạy, không tạo index trùng.
-- [ ] Truy vấn theo ID giữ đúng role/thứ tự và không quét toàn bộ conversation khác.
-- [ ] Đã quan sát query plans trên dataset thử phù hợp, có số liệu P50/P95/P99.
-- [ ] Pool được tính theo **tổng số pod**, có ngân sách kết nối DB dự phòng.
-- [ ] Metrics tách repository, pool, model, RAG và tool.
-- [ ] Không có metric labels chứa conversation ID, user ID hoặc nội dung nhạy cảm.
-- [ ] Quyền sở hữu conversation được kiểm tra trước khi đọc/write/delete memory.
-- [ ] TTL và metadata index của Redis/Mongo/Neo4j/Vector Store đã được kiểm chứng.
-- [ ] Có test concurrency, restart, multi-pod và các message types cần thiết.
-- [ ] Cửa sổ message/token không làm mất mạch hội thoại hoặc tăng chi phí vô hạn.
-- [ ] Đã xem xét Session Memory và migration riêng nếu dùng Spring AI 2.1.0+.
+- [ ] Schema and indexes match the running **version/dialect**, with no duplicate indexes.
+- [ ] Queries by ID preserve roles/ordering and never scan across unrelated conversations.
+- [ ] Query plans inspected on representative datasets, with P50/P95/P99 baselines recorded.
+- [ ] Pool sized across **total pod count**, leaving DB connection headroom.
+- [ ] Metrics separate repository, pool, model, RAG, and tools.
+- [ ] Zero metric labels contain conversation IDs, user IDs, or sensitive content.
+- [ ] Conversation ownership verified before reading/writing/deleting memory.
+- [ ] TTL and metadata indexes verified for Redis/Mongo/Neo4j/Vector Store.
+- [ ] Tested for concurrency, restarts, multi-pod setups, and required message types.
+- [ ] Message/token windows preserve conversational continuity without unbounded cost growth.
+- [ ] Evaluated Session Memory and dedicated migration if running Spring AI 2.1.0+.
 
-## 18. Kết luận và tài liệu tham khảo
+## 18. Conclusion and References
 
-**Tối ưu bộ nhớ hội thoại không phải chỉ thêm index hoặc tăng kết nối.** Hiệu quả đến từ việc truy vấn theo **conversation ID đã phân quyền**, tận dụng **chỉ mục đúng cột lọc và thứ tự**, chọn pool theo **tổng tải của các instance**, đo rõ thời gian read/write và tránh các thay đổi làm mất lịch sử hoặc trộn dữ liệu người dùng. Với Spring AI 2.1.0+, Session Memory đưa ra event log và các index riêng; việc đo đạc, quản lý quyền và tính nhất quán vẫn là yêu cầu bắt buộc.
+**Optimizing conversation memory is not just adding indexes or cranking up connections.** Real efficiency comes from querying by an **authorized conversation ID**, leveraging **indexes aligned with filter and sort columns**, sizing pools for **aggregate cluster load**, measuring read/write latency explicitly, and avoiding shortcuts that drop history or leak user data. With Spring AI 2.1.0+, Session Memory introduces an append-only event log and dedicated indexes; measurement, access control, and consistency remain mandatory.
 
-Tài liệu tham khảo chính thức:
+Official references:
 
-- [Spring AI — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): `ChatMemory`, `MessageWindowChatMemory`, repository, conversation ID và deprecation.
-- [Spring AI — Chat Memory Repositories](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/integrations/stores/chat-memory-repositories.html): JDBC, Redis, MongoDB, Neo4j và Cassandra; schema/index/TTL.
-- [Spring AI — Upgrading to 2.0](https://docs.spring.io/spring-ai/reference/2.0/upgrade-notes.html): `sequence_id`, index theo `conversation_id` và migration.
-- [Spring AI — JDBC Session Repository](https://docs.spring.io/spring-ai/reference/api/session/jdbc.html): `AI_SESSION_EVENT`, `AI_SESSION_INDEX`, index theo `session_id` và `seq`.
+- [Spring AI — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): `ChatMemory`, `MessageWindowChatMemory`, repositories, conversation IDs, and deprecation.
+- [Spring AI — Chat Memory Repositories](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/integrations/stores/chat-memory-repositories.html): JDBC, Redis, MongoDB, Neo4j, and Cassandra; schemas/indexes/TTL.
+- [Spring AI — Upgrading to 2.0](https://docs.spring.io/spring-ai/reference/2.0/upgrade-notes.html): `sequence_id`, `conversation_id` indexing, and migration.
+- [Spring AI — JDBC Session Repository](https://docs.spring.io/spring-ai/reference/api/session/jdbc.html): `AI_SESSION_EVENT`, `AI_SESSION_INDEX`, indexes on `session_id` and `seq`.
 - [Spring AI — Session Memory](https://docs.spring.io/spring-ai/reference/api/session.html): event log, active view, Session Advisors.
-- [Spring Boot — SQL Databases](https://docs.spring.io/spring-boot/reference/data/sql.html): `DataSource`, connection pools và HikariCP.
-- [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): `jdbc.connections` và `hikaricp`.
-- [Spring AI — Vector Stores](https://docs.spring.io/spring-ai/reference/api/vectordbs.html): metadata filter, embedding và `similaritySearch`.
+- [Spring Boot — SQL Databases](https://docs.spring.io/spring-boot/reference/data/sql.html): `DataSource`, connection pools, and HikariCP.
+- [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): `jdbc.connections` and `hikaricp`.
+- [Spring AI — Vector Stores](https://docs.spring.io/spring-ai/reference/api/vectordbs.html): metadata filters, embeddings, and `similaritySearch`.

@@ -1,12 +1,12 @@
-# Backward compatibility
+# Backward Compatibility
 
-Backward compatibility (tương thích ngược) là khả năng một phiên bản API mới tiếp tục phục vụ các client đã được xây dựng theo hợp đồng cũ. Khi server thay đổi, ứng dụng mobile chưa cập nhật, service đối tác hoặc một bản frontend cũ vẫn có thể gọi API và hiểu response như trước. Với REST API có hypermedia, tính tương thích không chỉ nằm ở JSON field mà còn ở HTTP status, media type, link relation, URI template và affordance.
+Backward compatibility is the ability of a newer API version to keep serving clients built against an older contract. When the server changes, an un-updated mobile app, partner service, or legacy frontend should still be able to call the API and understand responses as before. For a hypermedia REST API, compatibility applies not only to JSON fields, but also to HTTP statuses, media types, link relations, URI templates, and affordances.
 
-Spring HATEOAS giúp giảm phụ thuộc của client vào cấu trúc URL bằng cách để client khám phá và theo link do server công bố. Tuy nhiên, hypermedia không tự làm mọi thay đổi trở nên tương thích. Xóa một relation, đổi ý nghĩa của link, thay kiểu dữ liệu hoặc ngừng công bố một affordance mà client đang dùng vẫn có thể phá vỡ tích hợp.
+Spring HATEOAS reduces client coupling to URL structures by letting clients discover and follow server-advertised links. However, hypermedia does not automatically make every change compatible. Removing a relation, changing a link's meaning, changing a data type, or stopping advertisement of an affordance clients rely on can still break integrations.
 
-## Tương thích ngược nghĩa là gì?
+## What Does Backward Compatibility Mean?
 
-Giả sử client phiên bản 1 đang đọc response đơn hàng:
+Suppose a version 1 client reads an order response:
 
 ```json
 {
@@ -21,7 +21,7 @@ Giả sử client phiên bản 1 đang đọc response đơn hàng:
 }
 ```
 
-Server muốn bổ sung tên khách hàng và link đến hóa đơn. Nếu các phần tử cũ vẫn giữ nguyên ý nghĩa, client cũ vẫn đọc được `id`, `status`, `total` và theo `self`, trong khi client mới có thể sử dụng thêm thông tin:
+The server wants to add the customer's name and a link to the invoice. If existing elements keep their original semantics, older clients still read `id`, `status`, and `total` and follow `self`, while newer clients can use the additional information:
 
 ```json
 {
@@ -40,42 +40,42 @@ Server muốn bổ sung tên khách hàng và link đến hóa đơn. Nếu các
 }
 ```
 
-Việc thêm field và link thường là thay đổi additive (bổ sung). Nhưng nếu client cũ dùng JSON parser từ chối field không biết, hoặc coi mọi link là một tập cố định, thay đổi additive vẫn có thể gây lỗi. Vì vậy, tương thích phải được đánh giá từ góc nhìn của client thực tế, không chỉ dựa trên cấu trúc response của server.
+Adding fields and links is typically an additive change. Yet if an older client uses a JSON parser that rejects unknown properties, or treats links as a fixed set, even an additive change can cause failures. Therefore, compatibility must be evaluated from the perspective of actual clients, not solely from the server's response structure.
 
-## Phân biệt tương thích phía client và phía server
+## Distinguishing Client-Side and Server-Side Compatibility
 
-Có hai chiều cần xem xét:
+There are two directions to consider:
 
-| Chiều tương thích | Câu hỏi | Ví dụ |
+| Compatibility direction | Question | Example |
 | --- | --- | --- |
-| Client cũ với server mới | Client đã phát hành có tiếp tục dùng server mới được không? | Client không bị lỗi khi response thêm `customerName`. |
-| Client mới với server cũ | Client mới có thể hoạt động với server chưa nâng cấp không? | Client không bắt buộc dùng link `invoice` nếu server cũ chưa công bố. |
+| Old client with new server | Can already-released clients keep using the new server? | Client does not fail when response adds `customerName`. |
+| New client with old server | Can a new client operate against a not-yet-upgraded server? | Client does not require the `invoice` link if an older server does not advertise it yet. |
 
-Trong hệ thống triển khai độc lập, hai chiều đều quan trọng. Mobile client có thể cập nhật chậm hơn server; các service nội bộ cũng có thể được rollout theo từng đợt. Thiết kế tốt cần cho phép khoảng thời gian mà nhiều phiên bản client và server cùng tồn tại.
+In independently deployed systems, both directions matter. Mobile clients may update more slowly than servers; internal services may also roll out in waves. Good design allows a transition window where multiple client and server versions coexist.
 
-## Phân loại thay đổi API
+## Classifying API Changes
 
-Một thay đổi được xem là tương thích hay phá vỡ phụ thuộc vào hợp đồng hiện tại và cách client sử dụng nó. Bảng sau là quy tắc thực hành phổ biến:
+Whether a change is compatible or breaking depends on the current contract and how clients consume it. The table below summarizes common practical guidelines:
 
-| Thay đổi | Đánh giá thường gặp | Lý do |
+| Change | Typical assessment | Reason |
 | --- | --- | --- |
-| Thêm response field tùy chọn | Thường tương thích | Client cũ có thể bỏ qua field mới nếu parser hỗ trợ unknown field. |
-| Thêm link relation mới | Thường tương thích | Client cũ có thể bỏ qua link chưa biết. |
-| Thêm affordance tùy chọn | Thường tương thích | Client cũ không cần dùng hành động mới. |
-| Thêm request parameter tùy chọn | Thường tương thích | Client cũ tiếp tục gửi request như trước. |
-| Thêm giá trị enum trong response | Có thể phá vỡ | Client cũ có thể dùng exhaustive switch hoặc enum parser nghiêm ngặt. |
-| Xóa hoặc đổi tên response field | Phá vỡ | Client cũ không còn nhận được dữ liệu mà nó phụ thuộc. |
-| Đổi kiểu field hoặc đơn vị đo | Phá vỡ | Client có thể parse sai hoặc tính toán sai. |
-| Đổi relation hoặc ý nghĩa của link | Phá vỡ | Client không còn tìm thấy hoặc hiểu sai khả năng. |
-| Xóa query parameter hoặc đổi default | Có thể phá vỡ | Kết quả truy vấn thay đổi dù client không đổi request. |
-| Thay đổi HTTP status hoặc media type | Có thể phá vỡ | Client có thể không chọn đúng parser hoặc nhánh xử lý. |
-| Làm request field trước đây tùy chọn thành bắt buộc | Phá vỡ | Client cũ không gửi field mới và request bị từ chối. |
+| Adding an optional response field | Usually compatible | Older clients can ignore new fields if parsers tolerate unknown fields. |
+| Adding a new link relation | Usually compatible | Older clients can ignore unrecognized links. |
+| Adding an optional affordance | Usually compatible | Older clients do not need to invoke the new action. |
+| Adding an optional request parameter | Usually compatible | Older clients continue sending requests as before. |
+| Adding an enum value in a response | Potentially breaking | Older clients may use exhaustive switches or strict enum parsers. |
+| Removing or renaming a response field | Breaking | Older clients no longer receive data they depend on. |
+| Changing a field type or unit of measure | Breaking | Clients may fail parsing or miscalculate values. |
+| Changing a link's relation or meaning | Breaking | Clients can no longer find the link or misinterpret the capability. |
+| Removing a query parameter or changing its default | Potentially breaking | Query results change even though the client request did not. |
+| Changing HTTP status or media type | Potentially breaking | Clients may fail to pick the right parser or handling branch. |
+| Making a previously optional request field required | Breaking | Older clients omit the field and requests get rejected. |
 
-Không có quy tắc “chỉ cần thêm field là luôn an toàn”. Hãy xác định client cũ có thể gặp thay đổi đó ở đâu: parser, validation, logic nghiệp vụ, cache, điều hướng hoặc xử lý lỗi.
+There is no rule that "merely adding a field is always safe." Identify where older clients might encounter the change: parsing, validation, business logic, caching, navigation, or error handling.
 
-## Thay đổi response representation theo hướng additive
+## Making Additive Changes to Response Representations
 
-Khi bổ sung dữ liệu, giữ nguyên tên, kiểu, ý nghĩa và đơn vị của field đã công bố. Ví dụ, thêm `currency` có thể hữu ích nếu API trước đây trả `total` nhưng hợp đồng đã quy định đơn vị tiền tệ. Nếu chưa quy định, thêm field mới không sửa được sự mơ hồ cũ; cần làm rõ semantics theo cách không làm thay đổi cách client cũ diễn giải `total`.
+When adding data, preserve the name, type, meaning, and unit of already-published fields. For instance, adding `currency` can be useful if the API previously returned `total` with a contractually defined currency unit. If no unit was defined, adding a new field does not fix the old ambiguity; clarify semantics without altering how older clients interpret `total`.
 
 ```java
 import java.math.BigDecimal;
@@ -90,17 +90,17 @@ public record OrderRepresentation(
 }
 ```
 
-Nếu các field mới có thể chưa có giá trị, hãy xác định rõ chúng có thể vắng mặt hay `null`. Client nên phân biệt:
+If new fields may lack values, clarify whether they can be absent or `null`. Clients should distinguish:
 
-- Field vắng mặt: server không công bố thông tin đó trong representation này.
-- Field có giá trị `null`: server công bố field nhưng hiện không có giá trị.
-- Field có giá trị: server công bố dữ liệu cụ thể.
+- Absent field: the server does not advertise that information in this representation.
+- Field with `null` value: the server advertises the field, which currently has no value.
+- Field with a value: the server advertises concrete data.
 
-Đừng thay một field số bằng chuỗi chỉ để thêm đơn vị, ví dụ từ `125000` thành `"125.000 VND"`. Cách đó phá kiểu dữ liệu và khiến client cũ không parse được. Thêm field `currency` hoặc tạo representation mới nếu cần thay đổi định dạng.
+Never replace a numeric field with a string just to include units—for example changing `125000` to `"125.000 VND"`. That breaks the data type and prevents older clients from parsing it. Add a `currency` field or create a new representation if formatting changes are needed.
 
-## Tolerant reader ở phía client
+## Tolerant Reader on the Client Side
 
-Client nên đọc những field cần thiết và bỏ qua field mở rộng mà nó không hiểu, khi việc bỏ qua đó an toàn. Với Jackson, có thể cấu hình DTO của client bỏ qua unknown property:
+Clients should read the fields they need and ignore extension fields they do not understand when ignoring them is safe. With Jackson, a client DTO can be configured to ignore unknown properties:
 
 ```java
 import java.math.BigDecimal;
@@ -116,34 +116,34 @@ public record OrderResponse(
 }
 ```
 
-Annotation này minh họa DTO ở phía consumer. Trong ứng dụng server, không nên tự động bỏ qua mọi request field không biết nếu điều đó có thể che giấu lỗi client hoặc mở đường cho mass assignment. Request DTO nên chỉ nhận các field được cho phép và validation phải rõ ràng.
+This annotation illustrates a consumer-side DTO. In a server application, avoid blindly ignoring all unknown request fields if doing so could mask client errors or expose mass-assignment risks. Request DTOs should accept only allowed fields and perform explicit validation.
 
-Tolerant reader không có nghĩa là chấp nhận mọi dữ liệu. Client vẫn cần kiểm tra field bắt buộc, kiểu dữ liệu, miền giá trị và invariants. Nếu một field lạ có thể làm thay đổi nghiệp vụ hoặc quyền truy cập, không được bỏ qua một cách mù quáng.
+Being a tolerant reader does not mean accepting arbitrary data. Clients must still verify required fields, types, value ranges, and invariants. If an unknown field could alter business behavior or access control, do not ignore it blindly.
 
-## Giữ ổn định enum và trạng thái
+## Keeping Enums and States Stable
 
-Enum thường gây lỗi tương thích khi server thêm trạng thái mới. Ví dụ client cũ chỉ biết `PENDING`, `PAID`, `SHIPPED`, nhưng server bổ sung `REFUNDED`. Một client dùng switch exhaustive có thể lỗi hoặc hiển thị sai.
+Enums frequently cause compatibility issues when the server adds a new state. For instance, an older client knows only `PENDING`, `PAID`, and `SHIPPED`, while the server adds `REFUNDED`. A client using an exhaustive switch may fail or render incorrectly.
 
 ```java
 String labelForStatus(String status) {
     return switch (status) {
-        case "PENDING" -> "Đang chờ";
-        case "PAID" -> "Đã thanh toán";
-        case "SHIPPED" -> "Đã giao vận";
-        default -> "Trạng thái khác";
+        case "PENDING" -> "Pending";
+        case "PAID" -> "Paid";
+        case "SHIPPED" -> "Shipped";
+        default -> "Other status";
     };
 }
 ```
 
-Với client, nên có nhánh fallback cho giá trị enum chưa biết. Với server, thêm giá trị enum vào response có thể là thay đổi cần thông báo, đặc biệt khi client được sinh từ OpenAPI hoặc dùng enum đóng. Nếu API cần mở rộng trạng thái thường xuyên, cân nhắc mô hình hóa trạng thái thành string có semantics được tài liệu hóa thay vì giả định danh sách enum không đổi.
+On the client side, provide a fallback branch for unknown enum values. On the server side, adding an enum value to a response may need advance notice, especially when clients are generated from OpenAPI or use closed enums. If the API needs to extend states frequently, consider modeling status as a string with documented semantics rather than assuming an immutable enum list.
 
-Không đổi tên một giá trị enum đã công bố. Nếu cần ngừng dùng giá trị cũ, có thể duy trì nó trong thời gian chuyển tiếp và đánh dấu deprecated trong schema/tài liệu trước khi loại bỏ theo phiên bản breaking.
+Never rename a published enum value. If an old value must be retired, keep it during a transition period and mark it deprecated in schemas/docs before removing it in a breaking version.
 
-## Hypermedia giúp client ít phụ thuộc URL
+## Hypermedia Reduces Client Dependence on URLs
 
-Client REST có hypermedia nên bắt đầu từ entry point đã biết, đọc link relation và theo `href`. Nếu server đổi route từ `/api/orders/{id}` sang `/commerce/orders/{id}`, client vẫn có thể hoạt động nếu server tiếp tục công bố cùng relation `self` và relation nghiệp vụ với semantics không đổi.
+A hypermedia REST client should start from a known entry point, inspect link relations, and follow `href`. If the server moves a route from `/api/orders/{id}` to `/commerce/orders/{id}`, clients keep working as long as the server continues advertising the same `self` and domain relations with unchanged semantics.
 
-Spring HATEOAS hỗ trợ cách xây link theo controller mapping:
+Spring HATEOAS supports building links from controller mappings:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -163,13 +163,13 @@ EntityModel<OrderRepresentation> toModel(Order order) {
 }
 ```
 
-`methodOn(...)` và `linkTo(...)` giúp URI được tạo theo mapping hiện tại. Client không cần biết controller hoặc route đó. Điều kiện quan trọng là relation phải giữ đúng semantics và server vẫn công bố nó.
+`methodOn(...)` and `linkTo(...)` generate URIs from current mappings. Clients do not need to know the controller or route. The key requirement is that the relation keeps its exact semantics and the server still advertises it.
 
-Hypermedia không cứu được client đã hard-code URL, tự nối `/orders/{id}` từ ID hoặc giả định relation luôn có một `href` cố định. Client cần thực sự theo link được cung cấp.
+Hypermedia cannot save clients that hardcoded URLs, concatenated `/orders/{id}` from IDs, or assumed a relation always resolves to a fixed `href`. Clients must genuinely follow provided links.
 
-## Thêm link relation mới thường an toàn hơn đổi relation cũ
+## Adding New Link Relations Is Safer Than Changing Existing Ones
 
-Giả sử order trước đây có `self` và `collection`. Server muốn bổ sung link `invoice`:
+Suppose an order previously had `self` and `collection`. The server wants to add an `invoice` link:
 
 ```java
 import org.springframework.hateoas.LinkRelation;
@@ -180,13 +180,13 @@ model.add(linkTo(methodOn(InvoiceController.class)
                 "https://api.example.com/rels/invoice")));
 ```
 
-Client cũ có thể bỏ qua relation mới; client mới có thể dùng nó. Khi thêm relation, cần định nghĩa semantics, điều kiện xuất hiện và response target. Nếu relation là extension, dùng URI relation ổn định và tài liệu hóa nó.
+Older clients can ignore the new relation; newer clients can use it. When adding a relation, define its semantics, presence conditions, and target response. For extension relations, use a stable relation URI and document it.
 
-Đổi tên relation cũ hoặc tái sử dụng cùng relation với ý nghĩa khác thường là breaking change. Ví dụ, nếu client tìm `https://api.example.com/rels/cancel` để hủy order, không được đổi relation đó thành “yêu cầu hoàn tiền”. Hãy tạo relation mới cho hành động mới và duy trì relation cũ trong giai đoạn chuyển tiếp.
+Renaming an existing relation or reusing the same relation with a different meaning is usually a breaking change. For instance, if clients look up `https://api.example.com/rels/cancel` to cancel an order, never repurpose that relation to mean "request refund." Create a new relation for the new action and keep the old relation during a transition period.
 
-## Giữ ổn định affordance và hành vi thao tác
+## Keeping Affordances and Operation Behavior Stable
 
-Affordance mô tả thao tác khả dụng, chẳng hạn HTTP method, input type và metadata. Client có thể dùng affordance để dựng form hoặc chọn request đúng cách. Thêm một affordance mới thường là additive:
+Affordances describe available operations, such as HTTP method, input type, and metadata. Clients can use affordances to render forms or construct requests accurately. Adding a new affordance is usually additive:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.afford;
@@ -207,56 +207,56 @@ Link link = Affordances.of(self)
         .toLink();
 ```
 
-Khi serialize theo HAL-FORMS, affordance có thể được thể hiện thành template trong `_templates`. Việc bổ sung template `cancel` không ảnh hưởng client cũ nếu client bỏ qua template chưa biết. Tuy nhiên, đổi method từ `POST` sang `DELETE`, đổi request property, hoặc thay semantics của template đã có có thể phá vỡ client đang sử dụng nó.
+When serialized as HAL-FORMS, an affordance can appear as a template in `_templates`. Adding a `cancel` template does not disrupt older clients if they ignore unrecognized templates. However, changing the method from `POST` to `DELETE`, altering request properties, or changing the semantics of an existing template can break clients relying on it.
 
-Affordance có thể xuất hiện hoặc biến mất theo trạng thái resource và quyền người dùng. Client cần hiểu đây là tập khả năng hiện tại, không phải danh sách cố định cho mọi trạng thái. Endpoint vẫn phải kiểm tra authorization và business rule khi nhận request.
+Affordances can appear or disappear depending on resource state and user permissions. Clients must treat them as the currently available capabilities rather than a static list valid in every state. Endpoints must still verify authorization and business rules upon receiving requests.
 
-## Thay đổi pagination, filter và sort
+## Changing Pagination, Filtering, and Sorting
 
-Phân trang là một phần của hợp đồng API. Các thay đổi sau có thể phá vỡ client:
+Pagination is part of the API contract. The following changes can break clients:
 
-- Đổi tên `page`, `size`, `sort` mà không duy trì alias hoặc phiên bản cũ.
-- Đổi page index từ zero-based sang one-based.
-- Đổi default sort làm kết quả xuất hiện theo thứ tự khác.
-- Xóa một filter hoặc đổi semantics từ AND sang OR.
-- Bỏ các filter hiện tại khỏi link `next`.
-- Thay page response bằng một mảng JSON thuần và xóa metadata.
+- Renaming `page`, `size`, or `sort` without maintaining aliases or a prior version.
+- Changing page indexing from zero-based to one-based.
+- Changing the default sort so results appear in a different order.
+- Removing a filter or changing semantics from AND to OR.
+- Dropping active filters from the `next` link.
+- Replacing a paged response with a plain JSON array and removing metadata.
 
-Khi bổ sung filter mới, giữ nó ở dạng tùy chọn. Khi thay đổi cấu trúc pagination, hãy duy trì link relation và metadata cũ trong thời gian chuyển tiếp hoặc phát hành representation version mới. Client nên theo `next`/`prev` do server tạo thay vì tự tính URL.
+When adding a new filter, keep it optional. When changing pagination structure, preserve legacy link relations and metadata during a transition window or release a new representation version. Clients should follow server-generated `next`/`prev` links instead of calculating URLs themselves.
 
-## Giữ ổn định media type và error contract
+## Keeping Media Types and Error Contracts Stable
 
-Client chọn parser qua `Accept` và hiểu body theo `Content-Type`. Nếu endpoint đang trả `application/hal+json`, việc đổi sang một media type khác có thể làm client cũ không nhận response. Nếu thay đổi representation, có thể cung cấp song song media type mới và cho client chọn qua content negotiation.
+Clients select parsers via `Accept` and interpret bodies via `Content-Type`. If an endpoint currently returns `application/hal+json`, switching to another media type can cause older clients to reject responses. If changing representations, offer the new media type alongside the old one and let clients choose via content negotiation.
 
-Error response cũng cần được duy trì. Đổi `404` thành `200` với body báo lỗi, đổi `application/problem+json` thành HTML hoặc xóa extension `code` mà client đang dùng đều có thể phá vỡ tích hợp. Hãy giữ HTTP status và error type ổn định; có thể thêm extension field tùy chọn nếu consumer xử lý unknown field an toàn.
+Error responses must also remain consistent. Changing `404` to `200` with an error body, changing `application/problem+json` to HTML, or removing a `code` extension that clients inspect can break integrations. Keep HTTP statuses and error types stable; you can add optional extension fields if consumers handle unknown fields safely.
 
-Ví dụ Problem Details với extension mới:
+Example Problem Details with a new extension:
 
 ```json
 {
   "type": "https://api.example.com/problems/order-state-conflict",
   "title": "Order state conflict",
   "status": 409,
-  "detail": "Đơn hàng không thể hủy ở trạng thái hiện tại.",
+  "detail": "The order cannot be cancelled in its current state.",
   "code": "ORDER_STATE_CONFLICT",
   "traceId": "4bf92f3577b34da6a3ce929d0e0e4736"
 }
 ```
 
-Thêm `traceId` là additive nếu client cũ bỏ qua extension. Thay đổi `code` hoặc `type` có thể làm hỏng logic phân nhánh của client.
+Adding `traceId` is additive if older clients ignore extensions. Changing `code` or `type` can break client branching logic.
 
-## Deprecation và Sunset
+## Deprecation and Sunset
 
-Khi một endpoint, field, relation hoặc media type cần ngừng hỗ trợ, không nên xóa ngay khi đã có phương án thay thế. Một quy trình chuyển đổi thường gồm:
+When an endpoint, field, relation, or media type needs to be retired, do not remove it immediately once a replacement exists. A typical transition process includes:
 
-1. Công bố phương án thay thế và tài liệu migration.
-2. Bổ sung API mới song song với API cũ.
-3. Đánh dấu thành phần cũ là deprecated và thông báo thời điểm dự kiến ngừng hỗ trợ.
-4. Theo dõi traffic để biết client nào còn sử dụng.
-5. Gửi nhắc nhở trước ngày sunset và hỗ trợ client chuyển đổi.
-6. Chỉ loại bỏ khi hết thời gian hỗ trợ và đáp ứng chính sách tương thích đã cam kết.
+1. Publish the replacement and migration documentation.
+2. Introduce the new API alongside the old API.
+3. Mark the old component as deprecated and announce the planned retirement date.
+4. Monitor traffic to see which clients still use it.
+5. Send reminders before the sunset date and assist clients with migration.
+6. Remove it only after the support window expires and committed compatibility policies are met.
 
-RFC 9745 định nghĩa HTTP `Deprecation` response header để thông báo resource đã bị deprecated. RFC 8594 định nghĩa `Sunset` header để thông báo thời điểm resource dự kiến không còn khả dụng. Ví dụ minh họa:
+RFC 9745 defines the HTTP `Deprecation` response header to indicate a resource has been deprecated. RFC 8594 defines the `Sunset` header to communicate when a resource is expected to become unavailable. Illustrative example:
 
 ```http
 HTTP/1.1 200 OK
@@ -266,50 +266,50 @@ Link: <https://api.example.com/deprecations/orders-v1>; rel="deprecation"
 Content-Type: application/hal+json
 ```
 
-Giá trị `Deprecation` dùng cú pháp Structured Fields Date; `Sunset` dùng HTTP-date. Link relation `deprecation` dẫn đến tài liệu giải thích lý do, ảnh hưởng và cách chuyển đổi. Chỉ gửi `Sunset` khi đã có ngày dự kiến cụ thể và có thể thực hiện; header này không tự động xóa endpoint vào ngày đó.
+The `Deprecation` value uses Structured Fields Date syntax; `Sunset` uses HTTP-date. The `deprecation` link relation points to documentation explaining the reason, impact, and migration path. Send `Sunset` only when a concrete, actionable target date exists; the header does not automatically disable the endpoint on that date.
 
-Trong hypermedia, có thể tiếp tục công bố link cũ trong giai đoạn deprecation và bổ sung link mới hoặc relation `successor-version` khi semantics phù hợp. Client nên được hướng dẫn qua tài liệu và link thay thế, không phải tự đoán endpoint mới.
+In hypermedia, you can keep advertising the old link during deprecation while adding the new link or a `successor-version` relation where semantically appropriate. Clients should be guided through docs and replacement links rather than guessing new endpoints.
 
-## Khi nào cần version API?
+## When Do You Need to Version an API?
 
-Không cần tạo version mới cho mọi thay đổi. Nếu có thể bổ sung field, link hoặc affordance tùy chọn mà giữ nguyên semantics cũ, hãy tiến hóa hợp đồng hiện tại. Version mới phù hợp khi cần thay đổi không tương thích, ví dụ:
+You do not need a new version for every change. If you can add optional fields, links, or affordances while preserving existing semantics, evolve the current contract. A new version is warranted for incompatible changes, such as:
 
-- Xóa/đổi tên field bắt buộc hoặc đổi kiểu dữ liệu.
-- Thay đổi semantics của relation hoặc thao tác.
-- Đổi cấu trúc representation khiến parser cũ không thể tiếp tục.
-- Thay đổi quy tắc xác thực hoặc request contract theo cách client cũ không đáp ứng được.
-- Thay đổi pagination/query semantics không thể duy trì song song.
+- Removing or renaming required fields, or changing data types.
+- Changing the semantics of a relation or operation.
+- Changing representation structure in a way older parsers cannot handle.
+- Changing authentication rules or request contracts in a way older clients cannot satisfy.
+- Changing pagination/query semantics that cannot coexist alongside the old behavior.
 
-Một số cách versioning phổ biến:
+Common versioning approaches:
 
-| Cách | Ví dụ | Đặc điểm |
+| Approach | Example | Characteristics |
 | --- | --- | --- |
-| URI path | `/api/v2/orders` | Dễ quan sát và routing; version xuất hiện trong URL. |
-| Media type | `application/vnd.example.order-v2+json` | Chọn representation qua `Accept`/`Content-Type`. |
-| Custom header | `API-Version: 2` | Tách version khỏi URI nhưng cần tài liệu và hỗ trợ tooling. |
+| URI path | `/api/v2/orders` | Easy to observe and route; version appears in the URL. |
+| Media type | `application/vnd.example.order-v2+json` | Representation selected via `Accept`/`Content-Type`. |
+| Custom header | `API-Version: 2` | Decouples version from URI but requires documentation and tooling support. |
 
-Không có một cách versioning phù hợp cho mọi hệ thống. Chọn một chiến lược nhất quán, hỗ trợ nhiều phiên bản trong thời gian migration và tránh duy trì vô hạn những phiên bản không còn consumer.
+No single versioning approach fits every system. Choose one consistent strategy, support multiple versions during migration windows, and avoid maintaining versions indefinitely once no consumers remain.
 
-## Hypermedia và versioning
+## Hypermedia and Versioning
 
-Một API có hypermedia nên giúp client tìm entry point và theo link thay vì tự tạo URL theo version. Ví dụ, client nhận được link relation `orders` từ API root và theo `href` của server. Khi server chuyển route từ `/api/v1/orders` sang `/api/v2/orders`, client có thể không cần đổi nếu relation và representation mà nó sử dụng vẫn tương thích.
+A hypermedia API should help clients start from an entry point and follow links instead of building versioned URLs themselves. For example, a client gets the `orders` link relation from the API root and follows the server's `href`. When the server moves the route from `/api/v1/orders` to `/api/v2/orders`, clients may require no changes if the relation and representation they consume stay compatible.
 
-Tuy nhiên, nếu media type v2 thay đổi semantics hoặc field bắt buộc, client vẫn cần chọn representation phù hợp. Link discovery giải quyết coupling về URI; content negotiation/versioning giải quyết khác biệt representation. Hai cơ chế bổ sung nhau.
+However, if the v2 media type alters semantics or required fields, clients still need to select the appropriate representation. Link discovery solves URI coupling; content negotiation/versioning solves representation differences. Both mechanisms complement each other.
 
-Đừng nhúng version vào mọi custom relation nếu semantics không thay đổi. Một relation URI nên mô tả ý nghĩa ổn định; version có thể nằm trong `href` hoặc media type. Nếu semantics relation thực sự thay đổi, hãy định nghĩa relation mới thay vì âm thầm tái sử dụng tên cũ.
+Do not bake versions into every custom relation if semantics have not changed. A relation URI should express stable meaning; versions can live in `href` or the media type. If a relation's semantics genuinely change, define a new relation instead of silently reusing the old name.
 
-## Consumer-driven contract testing
+## Consumer-Driven Contract Testing
 
-Contract test xác nhận những gì consumer thực sự phụ thuộc vẫn được server đáp ứng. Thay vì snapshot toàn bộ JSON và khóa test vào mọi field, hãy kiểm tra các phần quan trọng của hợp đồng:
+Contract tests confirm that what consumers actually depend on continues to be satisfied by the server. Instead of snapshotting the entire JSON payload and locking tests to every field, assert the key parts of the contract:
 
-- Status code và media type.
-- Field bắt buộc, kiểu dữ liệu và semantics.
-- Link relation mà client cần, cùng khả năng theo href.
-- Affordance/template mà client sử dụng, gồm method và input.
-- Pagination/filter behavior mà client dựa vào.
-- Error type và extension code đã công bố.
+- Status codes and media types.
+- Required fields, data types, and semantics.
+- Link relations needed by clients, plus the ability to follow their hrefs.
+- Affordances/templates used by clients, including methods and inputs.
+- Pagination/filter behavior clients rely on.
+- Published error types and extension codes.
 
-Ví dụ MockMvc kiểm tra hợp đồng cũ vẫn có mặt sau khi server bổ sung field và link mới:
+MockMvc example verifying the legacy contract remains intact after the server adds a new field and link:
 
 ```java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -345,48 +345,48 @@ class OrderCompatibilityTest {
 }
 ```
 
-Test trên cố ý không yêu cầu client cũ phải biết `customerName` hoặc link `invoice`. Có thể viết thêm một consumer test dùng DTO cũ để deserialize response mới và xác nhận field cũ vẫn đọc đúng.
+This test intentionally does not require old clients to know about `customerName` or the `invoice` link. You can also write a consumer test using the legacy DTO to deserialize the new response and verify old fields still read properly.
 
-Với hệ thống nhiều service, công cụ consumer-driven contract như Spring Cloud Contract hoặc Pact có thể ghi lại kỳ vọng của consumer và xác minh provider đáp ứng. Chọn công cụ theo stack hiện tại; điều quan trọng là contract test phải phản ánh hành vi mà consumer cần, không phải toàn bộ chi tiết triển khai.
+In multi-service systems, consumer-driven contract tools like Spring Cloud Contract or Pact can capture consumer expectations and verify provider compliance. Pick tools suited to your stack; what matters is that contract tests reflect the behavior consumers depend on, not every implementation detail.
 
-## Quy trình thay đổi an toàn
+## Safe Change Workflow
 
-Trước khi thay đổi API đã được sử dụng, thực hiện quy trình review:
+Before modifying a live API, follow a review workflow:
 
-1. Xác định consumer và phiên bản client đang dùng endpoint/field/relation bị thay đổi.
-2. Phân loại thay đổi là additive, behavior-changing hay breaking.
-3. Kiểm tra cả request, response, status, media type, link relation, affordance và pagination.
-4. Nếu tương thích, bổ sung theo hướng optional và giữ nguyên semantics cũ.
-5. Nếu breaking, thiết kế version hoặc giai đoạn chuyển tiếp; công bố deprecation/sunset khi cần.
-6. Viết contract test cho consumer quan trọng và chạy trong pipeline trước khi phát hành.
-7. Theo dõi log, metric và traffic theo client/version sau rollout.
+1. Identify consumers and client versions using the affected endpoint, field, or relation.
+2. Classify the change as additive, behavior-changing, or breaking.
+3. Inspect requests, responses, statuses, media types, link relations, affordances, and pagination.
+4. If compatible, make additions optional and preserve old semantics.
+5. If breaking, design a version or transition period and publish deprecation/sunset notices as needed.
+6. Write contract tests for key consumers and run them in the pipeline prior to release.
+7. Monitor logs, metrics, and traffic by client/version after rollout.
 
-Không dựa hoàn toàn vào việc code server compile thành công. Một thay đổi có thể không làm server lỗi build nhưng vẫn khiến client cũ parse sai, không tìm thấy link hoặc gửi request không hợp lệ.
+Never rely solely on the server code compiling successfully. A change can build cleanly on the server while causing older clients to fail parsing, miss links, or submit invalid requests.
 
-## Lỗi thường gặp
+## Common Mistakes
 
-| Vấn đề | Hệ quả | Cách xử lý |
+| Issue | Consequence | Fix |
 | --- | --- | --- |
-| Xóa field vì server không còn dùng nội bộ | Client cũ vẫn có thể phụ thuộc field đó. | Giữ field trong giai đoạn chuyển tiếp hoặc phát hành version breaking. |
-| Đổi tên relation | Client không tìm thấy link đã dùng. | Bổ sung relation mới và duy trì relation cũ có thời hạn. |
-| Thay đổi semantics nhưng giữ nguyên tên relation | Client thực hiện hành động sai. | Định nghĩa relation mới khi semantics thay đổi. |
-| Thêm enum mà không có fallback phía client | Client cũ có thể lỗi khi gặp trạng thái mới. | Tolerant enum handling và contract test. |
-| Bỏ qua unknown request field một cách vô điều kiện | Che giấu lỗi client hoặc tăng nguy cơ mass assignment. | Dùng request DTO allow-list và validation rõ ràng. |
-| Đổi media type mà không thông báo | Client không chọn được parser. | Content negotiation hoặc version representation rõ ràng. |
-| Xóa endpoint ngay khi công bố endpoint thay thế | Client cũ chưa kịp migration bị gián đoạn. | Deprecation, theo dõi traffic và sunset có kế hoạch. |
-| Snapshot toàn bộ JSON quá cứng | Test hỏng vì thay đổi additive vô hại. | Assert các contract element mà consumer thực sự phụ thuộc. |
+| Removing a field because the server no longer uses it internally | Older clients may still depend on that field. | Keep the field during transition or release a breaking version. |
+| Renaming a relation | Clients cannot find the link they used. | Add the new relation and maintain the old one for a defined window. |
+| Changing semantics while keeping the relation name | Clients invoke the wrong action. | Define a new relation when semantics change. |
+| Adding enum values without client fallback | Older clients fail on encountering the new state. | Use tolerant enum handling and contract tests. |
+| Blindly ignoring unknown request fields | Hides client errors or raises mass-assignment risk. | Use allow-listed request DTOs and explicit validation. |
+| Changing media type without notice | Clients cannot select a parser. | Use clear content negotiation or versioned representations. |
+| Removing an endpoint as soon as its replacement is published | Unmigrated clients suffer outages. | Use deprecation, traffic monitoring, and planned sunsetting. |
+| Overly rigid full-JSON snapshots | Tests break on harmless additive changes. | Assert only the contract elements consumers actually rely on. |
 
-## Nguyên tắc thiết kế
+## Design Principles
 
-- Giữ ổn định semantics của field, relation, method, status và media type đã công bố.
-- Ưu tiên thay đổi additive: thêm field tùy chọn, link mới và affordance mới.
-- Thiết kế client theo tolerant reader nhưng vẫn validate dữ liệu quan trọng.
-- Có fallback cho enum và relation chưa biết; không giả định danh sách đóng nếu hợp đồng cho phép mở rộng.
-- Dùng hypermedia link thay vì hard-code URL và query string.
-- Không đổi nghĩa relation cũ; tạo relation mới khi khả năng nghiệp vụ thay đổi.
-- Duy trì pagination, filter và error contract trong giai đoạn chuyển tiếp.
-- Dùng deprecation và sunset để thông báo việc ngừng hỗ trợ.
-- Chỉ version hóa khi thay đổi không thể duy trì tương thích.
-- Kiểm thử contract từ góc nhìn consumer trước và sau rollout.
+- Keep the semantics of published fields, relations, methods, statuses, and media types stable.
+- Prefer additive changes: optional fields, new links, and new affordances.
+- Design clients as tolerant readers while still validating critical data.
+- Provide fallbacks for unknown enums and relations; do not assume closed lists if the contract allows extension.
+- Use hypermedia links rather than hardcoded URLs and query strings.
+- Never alter the meaning of an existing relation; introduce a new relation when business capabilities change.
+- Preserve pagination, filtering, and error contracts during transition periods.
+- Use deprecation and sunset signals to announce end-of-support.
+- Version only when changes cannot remain compatible.
+- Test contracts from the consumer perspective before and after rollout.
 
-Backward compatibility là kỷ luật tiến hóa hợp đồng API qua thời gian. Với Spring HATEOAS, link và affordance giúp client khám phá khả năng hiện tại mà không phụ thuộc vào route, nhưng server vẫn phải giữ semantics ổn định và quản lý thay đổi có kế hoạch. Khi ưu tiên bổ sung tương thích, công bố deprecation rõ ràng, version hóa những thay đổi thực sự breaking và kiểm thử theo nhu cầu consumer, nhiều phiên bản client có thể cùng hoạt động trong khi API tiếp tục phát triển.
+Backward compatibility is the discipline of evolving an API contract over time. With Spring HATEOAS, links and affordances let clients discover current capabilities without coupling to routes, yet the server must still keep semantics stable and manage changes deliberately. By favoring compatible additions, communicating deprecations clearly, versioning truly breaking changes, and testing against consumer needs, multiple client versions can continue operating smoothly as the API grows.

@@ -1,24 +1,24 @@
-# Shared mutable state trong Job: nhận diện và xử lý an toàn
+# Shared Mutable State in Jobs: Identification and Safe Handling
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong module **SPRING_BATCH_SCALING_OPERATIONS**, mục tiêu là mở rộng Spring Batch cho workload dữ liệu lớn bằng **multi-threaded step, parallel steps, partitioning và các mô hình phân tán**, đồng thời bảo đảm thread safety, retry/restart và vận hành theo tài nguyên thực tế. Bài thuộc chương **An toàn luồng**, tập trung vào **shared mutable state trong Job**: trạng thái có thể bị nhiều luồng hoặc nhiều lần chạy job truy cập và thay đổi.
+In the **SPRING_BATCH_SCALING_OPERATIONS** module, the goal is to scale Spring Batch for large data workloads using **multi-threaded steps, parallel steps, partitioning, and distributed models**, while ensuring thread safety, retry/restart reliability, and operations matched to real resource capacity. This lesson belongs to the **Thread Safety** chapter and focuses on **shared mutable state in a Job**: state that can be accessed and modified concurrently by multiple threads or multiple job executions.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện nơi xuất hiện shared mutable state trong Spring Batch: singleton bean, reader/writer, processor, listener, cache, bộ đếm, `ExecutionContext` và tài nguyên ngoại vi.
-- Phân biệt **thread safety**, **job isolation**, **transaction safety** và **restartability**; một thuộc tính đúng không tự kéo theo các thuộc tính còn lại.
-- Phân tích data race, lost update, visibility, stale state và nhiễm dữ liệu giữa hai `JobExecution` đồng thời.
-- Chọn cách khắc phục phù hợp: dữ liệu bất biến, stateless component, `@StepScope`, phân vùng theo business key, ghi staging có khóa duy nhất hoặc đồng bộ ở phạm vi thích hợp.
-- Kiểm thử multi-threaded step, parallel steps, partitioning và restart dưới concurrency thực tế thay vì chỉ dựa vào unit test tuần tự.
+- Identify where shared mutable state appears in Spring Batch: singleton beans, readers/writers, processors, listeners, caches, counters, `ExecutionContext`, and external resources.
+- Distinguish **thread safety**, **job isolation**, **transaction safety**, and **restartability**; satisfying one property does not automatically guarantee the others.
+- Analyze data races, lost updates, visibility issues, stale state, and cross-contamination between two concurrent `JobExecution`s.
+- Choose the appropriate fix: immutable data, stateless components, `@StepScope`, partitioning by business key, staging tables with unique keys, or synchronization at the right scope.
+- Test multi-threaded steps, parallel steps, partitioning, and restarts under realistic concurrency rather than relying solely on sequential unit tests.
 
-> **Phạm vi:** Ví dụ Java hướng tới **Spring Batch 5.2.x**, Spring Framework 6.x. Các điểm liên quan tới `@JobScope` và `@StepScope` được diễn giải theo tài liệu chính thức của dòng 5.2. Với Spring Batch 6.x hoặc các mô hình concurrency mới, kiểm tra tài liệu đúng phiên bản trước khi áp dụng cấu hình.
+> **Scope:** Java examples target **Spring Batch 5.2.x** and Spring Framework 6.x. Points concerning `@JobScope` and `@StepScope` follow the official documentation for the 5.2 line. For Spring Batch 6.x or newer concurrency models, check the documentation for your exact version before applying configuration.
 
-## 1. Shared mutable state là gì?
+## 1. What Is Shared Mutable State?
 
-Một đối tượng có **mutable state** nếu giá trị bên trong nó có thể thay đổi sau khi khởi tạo. State trở thành **shared** khi từ hai execution context độc lập trở lên có thể truy cập cùng đối tượng hoặc cùng dữ liệu có thể thay đổi.
+An object has **mutable state** if its internal values can change after initialization. State becomes **shared** when two or more independent execution contexts can access the same object or mutable data.
 
-Ví dụ: một `@Component` singleton có field `long totalProcessed`, được hai step song song cùng gọi `totalProcessed++`. Cả hai luồng có thể đọc cùng một giá trị, cùng tính giá trị mới rồi cùng ghi đè; kết quả cuối có thể nhỏ hơn số item thực tế.
+For example: a singleton `@Component` with field `long totalProcessed` where two parallel steps concurrently execute `totalProcessed++`. Both threads may read the same value, compute the same new value, and overwrite each other; the final count ends up smaller than the actual number of items.
 
 ```java
 @Component
@@ -32,7 +32,7 @@ public class UnsafeJobStats {
     }
 
     public void record() {
-        processedCount++; // Read-modify-write không nguyên tử.
+        processedCount++; // Non-atomic read-modify-write.
     }
 
     public long getProcessedCount() {
@@ -45,48 +45,48 @@ public class UnsafeJobStats {
 }
 ```
 
-Tình huống lỗi:
+Failure scenario:
 
-1. Job A gọi `begin("run-A")`, sau đó xử lý được 5.000 bản ghi.
-2. Job B được khởi chạy cùng ứng dụng, gọi `begin("run-B")` và reset bộ đếm chung về 0.
-3. Các worker của A và B lần lượt gọi `record()`, cập nhật xen kẽ vào cùng field.
-4. Kết quả bộ đếm vừa có thể **mất cập nhật** do race, vừa **trộn hai lần chạy** vì service singleton không phân biệt JobExecution.
+1. Job A calls `begin("run-A")` and processes 5,000 records.
+2. Job B launches in the same application, calls `begin("run-B")`, and resets the shared counter to 0.
+3. Workers from A and B interleave calls to `record()`, updating the exact same field.
+4. The counter suffers both **lost updates** from races and **cross-run mixing** because the singleton service does not distinguish `JobExecution`s.
 
-Ngay cả khi chỉ chạy một job tại một thời điểm, việc reuse singleton qua nhiều lần launch mà quên reset hoặc reset sai thời điểm vẫn tạo dữ liệu cũ còn sót. Thêm concurrency khiến lỗi khó tái hiện hơn.
+Even when running only one job at a time, reusing a singleton across multiple launches while forgetting to reset—or resetting at the wrong point—still leaves stale state behind. Adding concurrency makes the bug harder to reproduce.
 
-### Hai chiều chia sẻ dễ bị bỏ sót
+### Two Easily Overlooked Dimensions of Sharing
 
-| Chiều chia sẻ | Ví dụ | Loại lỗi |
+| Sharing dimension | Example | Failure mode |
 | --- | --- | --- |
-| **Giữa nhiều thread của cùng step** | Multi-threaded chunk step dùng một reader/counter singleton | Race, duplicate/skip, checkpoint sai |
-| **Giữa các step/flow của cùng JobExecution** | Hai parallel flows cùng cập nhật bean `JobStats` | Lost update, đọc kết quả chưa hoàn chỉnh |
-| **Giữa các StepExecution của partition** | Nhiều partition dùng một processor có cache mutable | Trộn state các phân vùng, kết quả sai |
-| **Giữa các JobExecution của cùng ứng dụng** | Bean singleton giữ `currentRunKey` hoặc `businessDate` | Nhiễm dữ liệu giữa lần chạy |
-| **Giữa nhiều JVM** | Worker chia sẻ cùng bảng trạng thái hoặc object store | Race/duplicate ở DB hoặc hệ thống ngoài, khóa Java không giải quyết |
+| **Across threads in the same step** | Multi-threaded chunk step using a singleton reader/counter | Races, duplicates/skips, corrupted checkpoints |
+| **Across steps/flows in the same `JobExecution`** | Two parallel flows updating a `JobStats` bean | Lost updates, reading incomplete results |
+| **Across partition `StepExecution`s** | Multiple partitions sharing a processor with a mutable cache | Cross-partition state mixing, wrong results |
+| **Across `JobExecution`s in the same app** | Singleton bean holding `currentRunKey` or `businessDate` | Cross-run data contamination |
+| **Across multiple JVMs** | Workers sharing the same status table or object store | Races/duplicates in DB or external systems; Java locks do not solve this |
 
-Một field `static` mutable thường làm phạm vi chia sẻ còn rộng hơn. Những đối tượng như `SimpleDateFormat`, `StringBuilder`, `HashMap` mutable, cursor reader, iterator, buffer, tập khóa “đã xử lý”, token cache hoặc holder của user context cũng cần được đánh giá.
+Mutable `static` fields widen the sharing boundary even further. Objects like `SimpleDateFormat`, `StringBuilder`, mutable `HashMap`s, cursor readers, iterators, buffers, sets of "already processed" keys, token caches, or user context holders must also be evaluated.
 
-## 2. Định nghĩa bốn loại tính đúng khác nhau
+## 2. Defining Four Distinct Correctness Properties
 
-| Thuộc tính | Câu hỏi | Cơ chế phù hợp |
+| Property | Core question | Appropriate mechanism |
 | --- | --- | --- |
-| **Thread safety** | Hai thread gọi đồng thời có làm hỏng state hoặc đọc sai giá trị không? | Immutable objects, scope phù hợp, atomic/synchronization, concurrent collections đúng cách |
-| **Job isolation** | Job A có thể thấy/sửa state của Job B không? | JobParameters, run key, tách staging/khóa dữ liệu, không giữ state per-job trong singleton |
-| **Transaction safety** | DB và side effect có commit/rollback nhất quán không? | Transaction boundary, isolation/locking, unique constraint, outbox nếu cần |
-| **Restartability** | Job chết rồi chạy lại có tiếp tục đúng mà không bỏ sót/trùng nghiệp vụ không? | JobRepository, ExecutionContext checkpoint, snapshot ổn định, idempotency |
+| **Thread safety** | Can two concurrent calls corrupt state or read torn/stale values? | Immutable objects, proper scope, atomics/synchronization, proper concurrent collections |
+| **Job isolation** | Can Job A observe or mutate Job B's state? | `JobParameters`, run keys, isolated staging/keying, no per-job state in singletons |
+| **Transaction safety** | Do DB writes and side effects commit/roll back consistently? | Transaction boundaries, isolation/locking, unique constraints, outbox if needed |
+| **Restartability** | If the job crashes and restarts, does it resume cleanly without drops or duplicates? | `JobRepository`, `ExecutionContext` checkpoints, stable snapshots, idempotency |
 
-Ví dụ thay `long` bằng `AtomicLong` có thể khắc phục **lost update trong một JVM**, nhưng chưa giải quyết:
+For example, replacing `long` with `AtomicLong` fixes **lost updates within a single JVM**, yet fails to solve:
 
-- Job A và Job B vẫn dùng chung một counter.
-- Counter reset khi JVM khởi động lại, mất kết quả không lưu bền vững.
-- Counter tăng trước khi transaction rollback, tạo số đếm khác số bản ghi đã commit.
-- Hai JVM có hai instance `AtomicLong` khác nhau, không chia sẻ tổng chính xác.
+- Job A and Job B still share the same counter.
+- The counter resets when the JVM restarts, losing unpersisted counts.
+- The counter increments before a transaction rolls back, diverging from committed record counts.
+- Two JVMs hold two distinct `AtomicLong` instances and do not share an accurate total.
 
-**Không đồng nhất “thread-safe” với “restart-safe” hoặc “exactly-once”.** Tính đúng khi xử lý phân tán còn đòi ràng buộc ở nơi lưu dữ liệu và cơ chế chống phát lại.
+**Do not equate "thread-safe" with "restart-safe" or "exactly-once."** Correctness under concurrent/distributed processing also demands storage-layer constraints and replay-protection mechanisms.
 
-## 3. Mô hình scope và vòng đời trong Spring Batch
+## 3. Scope and Lifecycle Model in Spring Batch
 
-Để kiểm soát mutable state, cần xác định **ai đang sở hữu trạng thái** và vòng đời của trạng thái đó.
+To control mutable state, you must determine **who owns the state** and its lifecycle.
 
 ```mermaid
 flowchart TD
@@ -98,54 +98,54 @@ flowchart TD
     SA --> P0["Partition A.1 / scoped reader"]
     SA --> P1["Partition A.2 / scoped reader"]
     SB --> P2["Parallel step A.2"]
-    App -. "Singleton mutable state có thể bị chia sẻ" .-> SA
-    App -. "Singleton mutable state có thể bị chia sẻ" .-> SC
+    App -. "Singleton mutable state may be shared" .-> SA
+    App -. "Singleton mutable state may be shared" .-> SC
 ```
 
-| Phạm vi | Số instance thông dụng | Rủi ro cần nhớ |
+| Scope | Typical instance count | Risk to remember |
 | --- | --- | --- |
-| `@Component` / `@Bean` mặc định (singleton) | Một bean instance trong một ApplicationContext | Nhiều job/step/thread cùng gọi vào một đối tượng |
-| `@JobScope` | Một bean instance cho phạm vi job đang thực thi khi scope được bind | Có thể bị nhiều bước dùng chung; **không được khuyến nghị trong multi-threaded/partitioned steps** |
-| `@StepScope` | Một bean target instance theo `StepExecution` khi scope được bind đúng | Phù hợp phân vùng vì mỗi partition có StepExecution riêng; **không phải instance riêng cho mỗi thread trong cùng StepExecution** |
-| Immutable `JobParameters` | Bộ tham số xác định JobInstance/được truyền cho job | Phù hợp làm input cấu hình; không phải nơi lưu counter mutable |
-| `JobExecution.ExecutionContext` | Context cho một JobExecution | Keyspace chung ở phạm vi job; không có hợp đồng atomic counter concurrent |
-| `StepExecution.ExecutionContext` | Context cho một StepExecution | Phù hợp checkpoint per-step; vẫn cần xử lý truy cập đồng thời nếu *cùng* StepExecution có nhiều thread |
+| Default `@Component` / `@Bean` (singleton) | One bean instance per `ApplicationContext` | Multiple jobs/steps/threads invoke the same object |
+| `@JobScope` | One bean instance per executing job when bound | Can be shared by multiple steps; **not recommended in multi-threaded/partitioned steps** |
+| `@StepScope` | One target bean instance per `StepExecution` when properly bound | Fits partitioning because each partition has its own `StepExecution`; **not one instance per thread inside the same `StepExecution`** |
+| Immutable `JobParameters` | Parameter set identifying `JobInstance` / passed to job | Good for configuration input; not a place to store mutable counters |
+| `JobExecution.ExecutionContext` | Context for one `JobExecution` | Job-wide shared keyspace; has no concurrent atomic counter contract |
+| `StepExecution.ExecutionContext` | Context for one `StepExecution` | Good for per-step checkpoints; still requires handling concurrent access if the *same* `StepExecution` has multiple threads |
 
-### 3.1. `@StepScope` không phải `@ThreadScope`
+### 3.1. `@StepScope` Is Not `@ThreadScope`
 
-Trong **local partitioning**, mỗi partition có `StepExecution` riêng nên bean `@StepScope` thường cho reader của từng partition một instance riêng cùng `ExecutionContext` tương ứng. Đó là cách giảm nguy cơ chia sẻ cursor.
+In **local partitioning**, each partition gets its own `StepExecution`, so a `@StepScope` bean generally gives each partition's reader a separate instance paired with its own `ExecutionContext`. That reduces the risk of sharing a cursor.
 
-Trong **multi-threaded step**, nhiều chunk có thể chạy trên nhiều thread nhưng vẫn thuộc **cùng một StepExecution**. Bean `@StepScope` gắn với StepExecution này vẫn có thể được các chunk truy cập đồng thời. Nếu bean là một reader có mutable cursor, thêm `@StepScope` **không tự làm reader thread-safe**.
+In a **multi-threaded step**, multiple chunks can run across multiple threads while belonging to **the exact same `StepExecution`**. A `@StepScope` bean bound to this `StepExecution` can still be accessed concurrently by those chunks. If the bean is a reader holding a mutable cursor, adding `@StepScope` **does not make the reader thread-safe**.
 
-### 3.2. Lưu ý với `@JobScope`
+### 3.2. Caution with `@JobScope`
 
-Theo tài liệu Spring Batch 5.2, bean `@JobScope` **không được khuyến nghị trong multi-threaded hoặc partitioned steps** vì Spring Batch không kiểm soát mọi thread được tạo trong các mô hình này để thiết lập job context đúng cách. Không coi `@JobScope` là giải pháp mặc định nhằm chia tách bean cho các worker thread.
+Per Spring Batch 5.2 documentation, `@JobScope` beans are **not recommended in multi-threaded or partitioned steps** because Spring Batch does not control every thread spawned in those models to establish the job context properly. Do not treat `@JobScope` as a default way to isolate beans across worker threads.
 
-Nếu một worker cần dữ liệu theo lần chạy, thường an toàn hơn khi **truyền giá trị bất biến qua JobParameters** và bind vào bean `@StepScope`, hoặc dùng `StepExecutionContext` của partition cho thông số riêng. Đừng nhét một mutable object lớn vào JobExecutionContext rồi chia sẻ reference cho mọi worker.
+When a worker needs per-run inputs, it is usually safer to **pass immutable values via `JobParameters`** and bind them into `@StepScope` beans, or use a partition's `StepExecutionContext` for partition-specific settings. Do not stuff a large mutable object into `JobExecutionContext` and share its reference across all workers.
 
-### 3.3. Không gắn scope lên Step bean
+### 3.3. Do Not Scope the `Step` Bean Itself
 
-`Step` là định nghĩa công việc và được Spring Batch quản lý vòng đời thực thi. Khi cần late binding, đặt `@StepScope` lên **tasklet, reader, processor, writer hoặc thành phần của step**, không tùy tiện đặt lên `Step` bean. Với bean cần thực hiện hợp đồng `ItemStream`, nên khai báo return type đủ cụ thể để proxy thực hiện `open/update/close` đúng.
+A `Step` is a job definition whose execution lifecycle is managed by Spring Batch. When late binding is needed, place `@StepScope` on the **tasklet, reader, processor, writer, or step component**, not arbitrarily on the `Step` bean itself. For beans implementing `ItemStream`, declare a sufficiently specific return type so the proxy invokes `open/update/close` properly.
 
-## 4. Các lỗi data race thường gặp
+## 4. Common Data Race Bugs
 
-### 4.1. Lost update trên counter
+### 4.1. Lost Updates on Counters
 
 ```java
 class BadCounter {
     long value;
 
     void increment() {
-        value++; // Gồm read -> +1 -> write.
+        value++; // Involves read -> +1 -> write.
     }
 }
 ```
 
-Nếu hai thread cùng đọc `value=40`, cả hai có thể ghi `41`; kết quả mong đợi `42` bị mất. `volatile long` giúp một số vấn đề visibility nhưng **không biến `value++` thành phép tăng nguyên tử**.
+If two threads both read `value=40`, both may write `41`; the expected `42` is lost. `volatile long` helps with visibility guarantees but **does not make `value++` atomic**.
 
-`AtomicLong.incrementAndGet()` hoặc `LongAdder.increment()` giải quyết đếm concurrent **trong cùng JVM**, nhưng nên dùng chúng cho telemetry tạm thời, không dùng làm số bản ghi đã commit hoặc checkpoint bền vững nếu chưa có transaction/snapshot xử lý.
+`AtomicLong.incrementAndGet()` or `LongAdder.increment()` solves concurrent counting **within a single JVM**, yet should be restricted to transient telemetry—not committed record counts or durable checkpoints without transaction/snapshot handling.
 
-### 4.2. Check-then-act trên Set/Map
+### 4.2. Check-Then-Act on a `Set`/`Map`
 
 ```java
 if (!processedIds.contains(id)) {
@@ -154,16 +154,16 @@ if (!processedIds.contains(id)) {
 }
 ```
 
-Hai thread có thể cùng thấy ID chưa tồn tại, cùng gọi `sendPayment(id)` rồi mới thêm ID vào set. `ConcurrentHashMap.newKeySet()` cùng `add(id)` nguyên tử có thể ngăn hai thread trong **cùng một JVM** cùng vào một đoạn mã, nhưng còn hàng loạt vấn đề:
+Two threads can both see the ID as absent, both call `sendPayment(id)`, and only then add the ID to the set. `ConcurrentHashMap.newKeySet()` with atomic `add(id)` prevents two threads in **the same JVM** from entering the block simultaneously, yet leaves several gaps:
 
-- Mất set khi process restart.
-- Một thread đã thêm ID nhưng side effect thất bại, lần sau lại bị chặn sai.
-- Nhiều worker JVM có các set riêng, vẫn xử lý trùng.
-- Transaction bên ngoài không được gắn nguyên tử với set in-memory.
+- The set disappears on process restart.
+- If a thread adds the ID first and the side effect fails, the next attempt is wrongly blocked.
+- Multiple worker JVMs hold separate sets and still process duplicates.
+- External transactions are not atomically bound to an in-memory set.
 
-Với nghiệp vụ thanh toán, cần **idempotency key ở hệ thống đích** hoặc ghi transactionally vào bảng inbox/outbox/unique key; không dùng set trong RAM làm nguồn chân lý.
+For payment or critical business operations, use an **idempotency key on the target system** or write transactionally to an inbox/outbox/unique-key table; never use an in-memory set as the source of truth.
 
-### 4.3. Shared cursor/iterator
+### 4.3. Shared Cursor/Iterator
 
 ```java
 @Component
@@ -176,15 +176,15 @@ class BadReaderState {
 }
 ```
 
-Khi nhiều worker chia sẻ một iterator không thread-safe, `hasNext` và `next` có thể xen kẽ; dữ liệu bị đọc trùng/bỏ sót hoặc ném exception. Việc đồng bộ mọi lời gọi có thể giảm race nhưng tuần tự hóa phần đọc, đồng thời checkpoint và restart vẫn cần được thiết kế riêng.
+When multiple workers share a non-thread-safe iterator, `hasNext` and `next` can interleave; records get duplicated, skipped, or throw exceptions. Synchronizing every call reduces races but serializes reading, while checkpoints and restarts still require separate design.
 
-### 4.4. Shared mutable configuration
+### 4.4. Shared Mutable Configuration
 
-Một singleton giữ `currentBusinessDate`, `runKey`, `tenantId` hoặc `maxRecordId` rồi thay đổi theo JobParameters sẽ làm hai job chạy đồng thời thấy cấu hình của nhau. Với các giá trị đầu vào theo job, ưu tiên **immutable value injection** thay vì set lại field của singleton.
+A singleton holding `currentBusinessDate`, `runKey`, `tenantId`, or `maxRecordId` and mutating it per `JobParameters` causes two concurrent jobs to see each other's settings. For per-job inputs, prefer **immutable value injection** over mutating singleton fields.
 
-## 5. Thiết kế tốt: immutable input và stateless service
+## 5. Good Design: Immutable Inputs and Stateless Services
 
-### Anti-pattern: ghi cấu hình job vào singleton
+### Anti-Pattern: Writing Job Config into a Singleton
 
 ```java
 @Component
@@ -196,13 +196,13 @@ class UnsafeImportService {
     }
 
     InvoiceSummary convert(Invoice invoice) {
-        // Job khác có thể vừa thay businessDate.
+        // Another job may have just changed businessDate.
         return InvoiceSummary.of(invoice, businessDate);
     }
 }
 ```
 
-Đối với input theo job, truyền dữ liệu như **tham số không thay đổi** của hàm:
+For per-job inputs, pass data as **immutable parameters** to methods:
 
 ```java
 @Service
@@ -223,26 +223,26 @@ ItemProcessor<Invoice, InvoiceSummary> invoiceProcessor(
 }
 ```
 
-Bean processor ở đây đóng trên một `LocalDate` bất biến, còn service singleton không lưu trạng thái riêng của job. Hai job với businessDate khác nhau không cần tranh nhau cập nhật field `businessDate`.
+Here, the processor bean closes over an immutable `LocalDate`, while the singleton service stores no per-job state. Two jobs with different `businessDate` values never fight over a `businessDate` field.
 
-**Giới hạn:** Nếu bước trên là multi-threaded step, cùng processor instance có thể được nhiều thread gọi; ví dụ an toàn vì không sửa dữ liệu nội bộ. Nếu chuyển sang cache mutable hoặc gọi API side effect, phải đánh giá lại concurrency và idempotency.
+**Limitation:** If the step above is a multi-threaded step, the same processor instance can be invoked by multiple threads; this example is safe because it mutates no internal data. If you introduce a mutable cache or external side-effect API calls, re-evaluate concurrency and idempotency.
 
-### Giữ tên/tham số ổn định
+### Keeping Names and Parameters Stable
 
-Các giá trị như `businessDate`, `snapshotId`, `runKey` và phân vùng dữ liệu nên được xác định nhất quán trong một lần xử lý logic. Với restart, phải dùng đúng identifying JobParameters để tiếp tục JobInstance mong muốn, không tự tạo run key mới trong singleton hoặc mỗi lần JVM khởi động.
+Values such as `businessDate`, `snapshotId`, `runKey`, and data partitions should stay consistent throughout a logical processing run. For restarts, supply the exact identifying `JobParameters` to resume the intended `JobInstance`, rather than generating a fresh run key inside a singleton or on each JVM startup.
 
-## 6. Thiết kế tốt: tách mutable state theo partition
+## 6. Good Design: Isolating Mutable State per Partition
 
-Giả sử job xử lý 1.000.000 giao dịch theo ID, chia thành bốn dải. Chúng ta dùng `Partitioner` để tạo ngữ cảnh không chồng lấn, và reader scoped riêng cho từng `StepExecution`.
+Suppose a job processes 1,000,000 trades by ID, split into four ranges. We use a `Partitioner` to create non-overlapping contexts and a reader scoped to each `StepExecution`.
 
-### 6.1. Tạo `ExecutionContext` cho từng partition
+### 6.1. Creating an `ExecutionContext` per Partition
 
 ```java
 @Bean
 Partitioner tradePartitioner() {
     return gridSize -> {
         long firstId = 1L;
-        long lastId = 1_000_000L; // Demo: production dùng snapshot xác định.
+        long lastId = 1_000_000L; // Demo: in production use a deterministic snapshot.
         int count = Math.max(1, gridSize);
         long width = (lastId - firstId + count) / count;
 
@@ -264,9 +264,9 @@ Partitioner tradePartitioner() {
 }
 ```
 
-Khóa `partition-N` và dải dữ liệu cần ổn định khi restart cùng JobInstance. Một snapshot/watermark giúp worker không đọc một tập dữ liệu đã thay đổi giữa các lần chạy. `LinkedHashMap` trong ví dụ không bảo đảm thứ tự hoàn thành partition.
+Keys like `partition-N` and data ranges must stay stable when restarting the same `JobInstance`. A snapshot/watermark prevents workers from reading a dataset that mutated between runs. `LinkedHashMap` in the example does not guarantee partition completion order.
 
-### 6.2. Reader theo phạm vi của StepExecution
+### 6.2. Reader Scoped to `StepExecution`
 
 ```java
 @Bean
@@ -290,17 +290,17 @@ JdbcPagingItemReader<Long> tradeIdReader(
 }
 ```
 
-Mỗi partition có `StepExecutionContext` riêng, reader nhận đúng `fromId/toId` của mình; không cần singleton `currentPartitionRange`. Khi có trạng thái paging cần lưu, reader cũng có thể tham gia lifecycle `ItemStream` để ghi checkpoint theo StepExecution.
+Each partition gets its own `StepExecutionContext`, so the reader receives its exact `fromId/toId`; there is no need for a singleton `currentPartitionRange`. When paging state must be persisted, the reader also participates in the `ItemStream` lifecycle to checkpoint per `StepExecution`.
 
-Lưu ý phạm vi bảo đảm:
+Notice the guarantee boundaries:
 
-- **Local partitioning:** Mỗi partition có một `StepExecution`; step-scoped reader giúp cô lập instance reader giữa các partition.
-- **Multi-threaded step:** Cùng một `StepExecution` có thể có nhiều thread. Reader step-scoped vẫn có thể bị dùng đồng thời; cần reader thread-safe hoặc chuyển sang partitioning nếu truy cập state là nút thắt.
-- **Remote partitioning:** Mỗi worker ở process riêng có bean instance riêng; tác động ghi lên **DB, queue, file chia sẻ** vẫn cần ràng buộc idempotency/transaction.
+- **Local partitioning:** Each partition has a separate `StepExecution`; a step-scoped reader isolates reader instances across partitions.
+- **Multi-threaded step:** The same `StepExecution` can still have multiple threads. A step-scoped reader can still be accessed concurrently; you need a thread-safe reader or partitioning if state access is a bottleneck.
+- **Remote partitioning:** Each worker in a separate process has its own bean instance; writes to **shared DBs, queues, or files** still require idempotency/transaction constraints.
 
-### 6.3. Ghi bền vững theo khóa nghiệp vụ
+### 6.3. Durable Writes Keyed by Business Key
 
-Giả sử có bảng `processed_trade` với unique key `(run_key, trade_id)`. Writer có thể dựa trên SQL idempotent:
+Suppose there is a `processed_trade` table with unique key `(run_key, trade_id)`. The writer can rely on idempotent SQL:
 
 ```sql
 INSERT INTO processed_trade (run_key, trade_id, processed_at)
@@ -308,20 +308,20 @@ VALUES (:runKey, :tradeId, CURRENT_TIMESTAMP)
 ON CONFLICT (run_key, trade_id) DO NOTHING;
 ```
 
-Hai partition vô tình gặp cùng `trade_id` hoặc worker phải chạy lại sẽ không tạo hai hàng trùng. Tuy nhiên unique key **không thay thế** kiểm chứng độ phủ dữ liệu, và `DO NOTHING` có phù hợp hay không phụ thuộc nghiệp vụ: nếu bản ghi phải được cập nhật theo phiên bản, cần UPSERT có điều kiện hoặc optimistic lock phù hợp.
+Two partitions accidentally encountering the same `trade_id`, or a worker re-running, will not create two duplicate rows. Still, a unique key **does not replace** data coverage verification, and whether `DO NOTHING` is right depends on business rules: if records must update by version, use a conditional UPSERT or optimistic locking instead.
 
-Một cách đo số lượng hoàn thành thực sự là truy vấn bảng đích theo `run_key` hoặc dùng metadata `StepExecution` sau khi commit. Đừng dùng một singleton `processedCount` được tăng trong processor làm số liệu kế toán.
+A reliable way to measure actual completion count is querying the target table by `run_key` or reading `StepExecution` metadata after commit. Never treat a singleton `processedCount` incremented in the processor as accounting truth.
 
-## 7. JobExecutionContext: dùng cho handoff, không làm counter dùng chung
+## 7. `JobExecutionContext`: Use for Handoff, Not as a Shared Counter
 
-Spring Batch có hai loại `ExecutionContext`:
+Spring Batch has two kinds of `ExecutionContext`:
 
-- **StepExecutionContext:** gắn với một `StepExecution`; trong chunk-oriented step, thường được persist ở các commit point để hỗ trợ checkpoint/restart.
-- **JobExecutionContext:** gắn với một `JobExecution`; framework lưu ở ranh giới giữa các step theo quy trình điều phối job.
+- **`StepExecutionContext`:** bound to one `StepExecution`; in a chunk-oriented step, typically persisted at commit points to support checkpoint/restart.
+- **`JobExecutionContext`:** bound to one `JobExecution`; persisted by the framework at step boundaries according to job orchestration.
 
-Cả hai đều là vùng lưu key/value để framework có thể serialize/persist state; **không được thiết kế làm distributed shared memory hoặc counter atomic xuyên các luồng**.
+Both are key/value stores for the framework to serialize/persist state; **neither is designed as distributed shared memory or an atomic cross-thread counter**.
 
-### Anti-pattern: hai parallel steps cùng sửa một key
+### Anti-Pattern: Two Parallel Steps Updating the Same Key
 
 ```java
 void updateTotal(StepExecution stepExecution, long delta) {
@@ -334,21 +334,21 @@ void updateTotal(StepExecution stepExecution, long delta) {
 }
 ```
 
-Nếu hai flow gọi hàm này đồng thời, cả hai có thể đọc cùng giá trị `old` rồi một lần cập nhật bị ghi đè. Việc framework persist context ở một thời điểm sau đó không thể khôi phục dữ liệu đã mất.
+If two flows call this method concurrently, both can read the same `old` value and one update is overwritten. Framework persistence at a later boundary cannot recover the lost update.
 
-Ngoài ra, khi gọi `putLong`, **giá trị chưa mặc nhiên được commit cùng với transaction nghiệp vụ hiện tại**. Nếu một thread tăng total trước khi chunk rollback, counter có thể khác tổng đã ghi thành công.
+Furthermore, calling `putLong` **does not automatically commit the value inside the current business transaction**. If a thread increments the total before a chunk rolls back, the counter can diverge from successfully committed records.
 
-### Chiến lược an toàn hơn: per-step state rồi tổng hợp sau barrier
+### Safer Strategy: Per-Step State, Then Aggregate After the Barrier
 
 ```mermaid
 flowchart LR
-    A["Flow A: xử lý A, lưu kết quả riêng"] --> J["Join: hai flow kết thúc"]
-    B["Flow B: xử lý B, lưu kết quả riêng"] --> J
-    J --> M["Merge/summary step: tổng hợp theo run_key"]
-    M --> O["Publish báo cáo"]
+    A["Flow A: process A, save isolated output"] --> J["Join: both flows finish"]
+    B["Flow B: process B, save isolated output"] --> J
+    J --> M["Merge/summary step: aggregate by run_key"]
+    M --> O["Publish report"]
 ```
 
-Ví dụ mỗi step ghi vào staging riêng hoặc có key `(run_key, source_name, record_id)`. Một step cuối chạy **sau join** đọc và tính tổng:
+For example, each step writes to isolated staging or with key `(run_key, source_name, record_id)`. A final step running **after the join** reads and aggregates:
 
 ```sql
 SELECT source_name, COUNT(*) AS completed_items
@@ -357,65 +357,65 @@ WHERE run_key = :runKey
 GROUP BY source_name;
 ```
 
-Mỗi flow không cần đụng đến một Java object đếm chung. Nếu tổng hợp trạng thái từ metadata, dùng `JobExplorer`/các `StepExecution` sau khi các worker hoàn tất và phân biệt từng lần chạy, thay vì cộng trừ trên một field singleton.
+Neither flow touches a shared Java counter object. If aggregating status from metadata, use `JobExplorer`/the `StepExecution`s after workers finish and distinguish each run, rather than adding/subtracting on a singleton field.
 
-### Dùng `ExecutionContextPromotionListener` có đủ không?
+### Is `ExecutionContextPromotionListener` Sufficient?
 
-`ExecutionContextPromotionListener` hữu ích để chuyển **các key đã xác định từ StepExecutionContext lên JobExecutionContext** tại ranh giới step theo trạng thái phù hợp. Nó phù hợp cho việc truyền dữ liệu nhỏ từ bước trước sang bước sau trong flow có thứ tự.
+`ExecutionContextPromotionListener` is useful for promoting **designated keys from `StepExecutionContext` to `JobExecutionContext`** at step boundaries upon matching exit status. It fits passing small values from an earlier step to a subsequent step in a sequential flow.
 
-Tuy nhiên, **nó không phải một bộ giảm tổng (atomic reducer) cho hai parallel flows cùng ghi một key**. Khi nhiều nhánh cùng promote `total` hoặc nhiều luồng sửa chung job context, vẫn có vấn đề thứ tự, lost update và persist. Với parallel steps, nên dùng key độc lập và điểm hội tụ có xác minh hoặc staging/transaction rõ ràng.
+However, **it is not an atomic reducer for two parallel flows writing the same key**. When multiple branches promote `total` or multiple threads mutate shared job context, ordering, lost-update, and persistence issues still occur. For parallel steps, use independent keys and a verified join point or explicit staging/transactions.
 
-### Không đưa tài nguyên sống vào ExecutionContext
+### Do Not Put Live Resources in `ExecutionContext`
 
-Tránh lưu `DataSource`, `Connection`, socket, stream, bean proxy phức tạp, cache lớn hoặc đối tượng mutable liên kết với hệ thống ngoài vào `ExecutionContext`. Những giá trị cần persist phải tương thích cơ chế serialization của Spring Batch và schema metadata; context lớn gây chi phí I/O và rủi ro khôi phục. Chỉ lưu những scalar hoặc trạng thái checkpoint cần thiết, như cursor, range, watermark và run key.
+Avoid placing `DataSource`, `Connection`, sockets, streams, complex bean proxies, large caches, or external-bound mutable objects into `ExecutionContext`. Persisted values must work with Spring Batch serialization and metadata schemas; oversized contexts add I/O overhead and recovery risks. Store only compact scalars or essential checkpoint state such as cursors, ranges, watermarks, and run keys.
 
-## 8. Đồng bộ hóa: khi nào có tác dụng, khi nào không?
+## 8. Synchronization: When It Helps and When It Doesn't
 
-Nếu thật sự cần state chia sẻ trong một JVM, Java concurrency cung cấp các công cụ sau:
+When shared state within a single JVM is genuinely necessary, Java concurrency offers these tools:
 
-| Cơ chế | Có ích cho | Không giải quyết |
+| Mechanism | Helpful for | Does not solve |
 | --- | --- | --- |
-| `final` + immutable value | Cấu hình/dữ liệu không đổi, thread-safe by design | DB/external side effect hoặc object mutable được tham chiếu bên trong |
-| `AtomicLong`, `LongAdder` | Số đếm in-memory từ nhiều thread | Job isolation, transaction rollback, bền vững sau restart |
-| `ConcurrentHashMap` | Access/update theo key với phép toán concurrent đúng | Phối hợp nhiều thao tác compound và tính đúng ngoài JVM |
-| `synchronized`, `ReentrantLock` | Critical section trên cùng JVM/instance | Điều phối giữa JVM/máy, distributed transaction, metadata restart |
-| `ThreadLocal` | State tạm theo thread trong một request/task đã quản lý vòng đời | Job scope, sự an toàn của thread pool reuse, propagation async, restart |
-| DB unique key/locking | Phối hợp ghi trên tài nguyên dùng chung giữa JVM | Phân vùng dữ liệu đúng hoặc xử lý không có tác dụng phụ |
-| Outbox/inbox + idempotency key | Chống side effect trùng khi retry/redelivery | Tự động bảo đảm mọi quy tắc ordering nghiệp vụ |
+| `final` + immutable values | Unchanging configuration/data, thread-safe by design | DB/external side effects or mutable objects referenced inside |
+| `AtomicLong`, `LongAdder` | In-memory counts across multiple threads | Job isolation, transaction rollback, durability across restarts |
+| `ConcurrentHashMap` | Per-key access/updates with proper concurrent operations | Coordinating multi-step compound operations or external correctness |
+| `synchronized`, `ReentrantLock` | Critical sections within the same JVM/instance | Coordination across JVMs/hosts, distributed transactions, restart metadata |
+| `ThreadLocal` | Temporary per-thread state within a lifecycle-managed request/task | Job scope, thread-pool reuse safety, async propagation, restarts |
+| DB unique keys/locking | Coordinating writes to shared resources across JVMs | Proper data partitioning or side-effect-free processing |
+| Outbox/inbox + idempotency keys | Preventing duplicate side effects on retry/redelivery | Automatically enforcing all business ordering rules |
 
-### Cẩn thận với `ThreadLocal`
+### Be Careful with `ThreadLocal`
 
-Thread pool thường **tái sử dụng thread**. Nếu task A đặt `ThreadLocal<RunContext>` nhưng không gọi `remove()` trong `finally`, task của Job B được xếp trên cùng thread có thể đọc nhầm state cũ. ThreadLocal cũng **không tự truyền** giá trị sang thread được executor/broker tạo và không phải nơi lưu trạng thái restart.
+Thread pools routinely **reuse threads**. If task A sets a `ThreadLocal<RunContext>` and fails to call `remove()` in `finally`, a task from Job B scheduled on the same thread may read stale state. `ThreadLocal` also **does not automatically propagate** across executor/broker threads and is not a place for restart state.
 
-Đối với Spring Batch, ưu tiên `JobParameters`, `StepExecutionContext` và dữ liệu nghiệp vụ có khóa định danh hơn việc tự tạo một “current job” toàn cục.
+In Spring Batch, prefer `JobParameters`, `StepExecutionContext`, and keyed business data over inventing a global "current job" holder.
 
-### Synchronized reader chưa chắc làm checkpoint đúng
+### A Synchronized Reader Does Not Guarantee Accurate Checkpoints
 
-Spring Batch có wrapper như `SynchronizedItemStreamReader` để đồng bộ việc đọc của delegate trong những tình huống nhất định. Cách này giúp tránh gọi đồng thời reader không thread-safe, nhưng **không thể suy ra restart an toàn trong mọi multi-threaded step**: chunk có thể hoàn tất khác thứ tự, state của reader và side effect có thể không tương ứng đơn giản với một con trỏ tuần tự.
+Spring Batch offers wrappers such as `SynchronizedItemStreamReader` to synchronize delegate reads in certain scenarios. This prevents concurrent calls to a non-thread-safe reader, yet **cannot imply safe restartability in every multi-threaded step**: chunks can finish out of order, so reader state and side effects may no longer map cleanly to a single sequential pointer.
 
-Nếu correctness và restart khó chứng minh, hãy dùng **partitioning theo dải dữ liệu** để mỗi `StepExecution` quản lý một reader độc lập, hoặc chọn mô hình concurrency khác phù hợp.
+When correctness and restartability are hard to prove, use **range-based partitioning** so each `StepExecution` owns an independent reader, or select another suitable concurrency model.
 
-## 9. Tình huống production: hai job chốt sổ chạy song song
+## 9. Production Scenario: Two Settlement Jobs Running Concurrently
 
-Giả sử job `dailySettlement` xử lý ngày D và D+1 trên cùng Spring Boot process. Mỗi job có 4 partition, mỗi partition 2.000.000 giao dịch. Ứng dụng sử dụng singleton `CurrentRunState` để giữ `businessDate`, `totalAmount` và `processedCount`.
+Suppose job `dailySettlement` processes dates D and D+1 in the same Spring Boot process. Each job has 4 partitions of 2,000,000 trades each. The application uses a singleton `CurrentRunState` holding `businessDate`, `totalAmount`, and `processedCount`.
 
-Khi hai job chạy đồng thời:
+When the two jobs run concurrently:
 
-- `CurrentRunState.businessDate` đổi từ D sang D+1 trong lúc worker của D còn chạy.
-- `processedCount++` bị mất cập nhật.
-- `totalAmount` được cộng ngay cả khi chunk rollback, lệch với DB.
-- Nếu JVM chết, các số đếm trong RAM biến mất.
-- Nếu triển khai worker sang JVM khác, mỗi JVM giữ counter riêng nên “tổng toàn job” càng sai.
+- `CurrentRunState.businessDate` flips from D to D+1 while workers for D are still running.
+- `processedCount++` loses updates.
+- `totalAmount` gets incremented even when a chunk rolls back, drifting from the DB.
+- If the JVM crashes, in-memory counters vanish.
+- If workers scale onto another JVM, each JVM keeps its own counter, making the "job total" even more inaccurate.
 
-### Thiết kế thay thế
+### Alternative Design
 
-1. `businessDate` và `snapshotId` là input bất biến theo identifying JobParameters; mọi partition của một JobInstance dùng cùng snapshot.
-2. `Partitioner` cấp `fromId/toId` vào từng StepExecutionContext, với mapping ổn định qua restart.
-3. `ItemReader` có trạng thái được tạo theo `@StepScope` cho từng partition.
-4. `ItemProcessor` stateless, nhận giá trị cần thiết qua tham số; không cập nhật trường `currentRun` của singleton.
-5. `ItemWriter` dùng transaction và unique key/UPSERT theo `(run_key, trade_id)`; side effect ngoài DB dùng idempotency/outbox tương ứng.
-6. Sau khi manager partition step thành công, step tổng hợp đọc dữ liệu đã commit hoặc metadata đã hoàn tất để tạo báo cáo.
-7. Dashboard theo dõi throughput, độ lệch partition, pool tài nguyên, rollback/retry và độ trễ toàn job.
+1. `businessDate` and `snapshotId` are immutable inputs via identifying `JobParameters`; all partitions of one `JobInstance` share the same snapshot.
+2. `Partitioner` places `fromId/toId` into each `StepExecutionContext`, with stable mappings across restarts.
+3. Stateful `ItemReader`s are created with `@StepScope` per partition.
+4. `ItemProcessor` is stateless, taking required values via parameters; it never updates a singleton `currentRun` field.
+5. `ItemWriter` uses transactions and unique key/UPSERT on `(run_key, trade_id)`; non-DB side effects use idempotency/outbox accordingly.
+6. After the manager partition step succeeds, a summary step reads committed data or completed metadata to produce reports.
+7. Dashboards track throughput, partition skew, resource pools, rollbacks/retries, and end-to-end latency.
 
 ```mermaid
 flowchart TD
@@ -429,27 +429,27 @@ flowchart TD
     W0 --> D[("DB staging, unique (runKey, tradeId)")]
     W1 --> D
     W2 --> D
-    D --> A["Summary step sau barrier"]
+    D --> A["Summary step after barrier"]
     A --> P["Publish"]
 ```
 
-Mô hình này tách rõ **scope của dữ liệu**, **transaction của side effect** và **điểm hội tụ**; không cần một singleton in-memory để đếm hoặc nhớ “job hiện tại”.
+This model cleanly separates **data scope**, **side-effect transactions**, and **the join barrier**; there is no need for an in-memory singleton to count or remember "the current job."
 
-## 10. Kiểm thử để bắt race và nhiễm state giữa JobExecution
+## 10. Testing to Catch Races and Cross-`JobExecution` Contamination
 
-Unit test một luồng có thể luôn pass dù production lỗi. Bài kiểm thử cần cố ý kích hoạt interleaving:
+Single-threaded unit tests can pass consistently while production fails. Tests should deliberately trigger interleavings:
 
-1. **Hai JobExecution đồng thời:** launch cùng job với `businessDate/runKey` khác nhau; xác nhận output không trộn, bean singleton không giữ current run.
-2. **Tăng concurrency:** so sánh đầu ra khi `gridSize=1, 2, 4, 8` hoặc multi-threaded step 1/4/8 thread; tập kết quả nghiệp vụ không đổi.
-3. **Ép luồng xen kẽ:** dùng `CountDownLatch`/`CyclicBarrier` trong test để hai thread cùng đọc giá trị trước khi ghi; xác nhận ví dụ counter sai có thể tái hiện, sau đó thay thiết kế và kiểm lại.
-4. **Restart sau commit:** cố ý fail một partition sau vài chunk đã commit; restart cùng JobInstance, đối chiếu DB theo khóa và checkpoint.
-5. **Rollback và retry:** gây lỗi transient và rollback một chunk; tổng kết phải phản ánh dữ liệu đã commit, không phải số lần processor được gọi.
-6. **Trùng message/re-delivery:** với remote partitioning, mô phỏng cùng ID được xử lý lại; unique/idempotency key ngăn side effect trùng.
-7. **Resource stress:** theo dõi connection pool, DB lock wait, CPU, GC, throughput và timeouts khi nhiều job cùng chạy.
+1. **Two concurrent `JobExecution`s:** launch the same job with different `businessDate/runKey` values; verify outputs never mix and singleton beans retain no current run state.
+2. **Scaling concurrency:** compare outputs at `gridSize=1, 2, 4, 8` or multi-threaded step with 1/4/8 threads; business output sets must stay identical.
+3. **Force thread interleaving:** use `CountDownLatch`/`CyclicBarrier` in tests so two threads read the same value before writing; confirm buggy counter behavior is reproducible, then swap in the fixed design and retest.
+4. **Restart after commit:** deliberately fail one partition after several chunks commit; restart the same `JobInstance` and reconcile DB records by key and checkpoint.
+5. **Rollback and retry:** inject transient errors and roll back a chunk; final totals must reflect committed data, not processor invocation counts.
+6. **Duplicate messages/redelivery:** for remote partitioning, simulate reprocessing the same ID; unique/idempotency keys prevent duplicate side effects.
+7. **Resource stress:** monitor connection pools, DB lock waits, CPU, GC, throughput, and timeouts when multiple jobs run simultaneously.
 
-### Ví dụ kiểm tra lost update bằng `CountDownLatch`
+### Example: Testing Lost Updates with `CountDownLatch`
 
-Đoạn test sau minh họa cách ép hai thread đọc cùng giá trị ban đầu; nó không liên quan riêng tới Spring Batch và chỉ dùng để làm rõ data race:
+The test snippet below illustrates forcing two threads to read the same initial value; it is not Spring Batch-specific and serves solely to demonstrate a data race:
 
 ```java
 class UnsafeCounter {
@@ -482,54 +482,54 @@ first.get();
 second.get();
 pool.shutdown();
 
-// Hai thread đều ghi lại 1 dù ta mong 2.
+// Both threads write back 1 even though we expect 2.
 assertEquals(1L, counter.value);
 ```
 
-Trong code production, không “sửa” bằng cách làm phép đếm nguyên tử rồi tin đó là số commit. Nếu là chỉ số telemetry, atomic counter/metric API có thể hợp lý. Nếu là số liệu nghiệp vụ, lấy từ DB đã commit hoặc metadata đáng tin cậy sau khi các partition hoàn tất.
+In production code, do not "fix" this merely by making the counter atomic and treating it as the committed count. For telemetry, atomic counters/metrics APIs can be suitable. For business figures, derive totals from committed DB rows or reliable metadata after partitions finish.
 
-### Ma trận kiểm tra nhanh
+### Quick Verification Matrix
 
-| Thay đổi | Câu hỏi kiểm thử |
+| Change | Test question |
 | --- | --- |
-| Singleton → stateless bean | Hai JobExecution có thể chạy khác tham số mà không ảnh hưởng nhau? |
-| Reader → `@StepScope` | Có một target reader riêng cho mỗi StepExecution partition? |
-| Multi-threaded step | Component stateful có bị các chunk thread cùng truy cập? |
-| Sử dụng `ExecutionContext` | Key có bị hai thread ghi cùng lúc? Value có serializable và persist đúng ranh giới? |
-| Writer idempotent | Retry/restart/redelivery có tạo side effect trùng không? |
-| Dùng `ThreadLocal` | Context có được dọn ở cuối task và không lọt sang job khác? |
-| Partitioning → remote | Phối hợp giữa JVM có dựa vào DB/broker transaction và key nghiệp vụ thay vì lock Java? |
+| Singleton → stateless bean | Can two `JobExecution`s run with different parameters without affecting each other? |
+| Reader → `@StepScope` | Does each partition `StepExecution` get its own target reader instance? |
+| Multi-threaded step | Can any stateful component be accessed concurrently by chunk threads? |
+| Using `ExecutionContext` | Can two threads write the same key concurrently? Are values serializable and persisted at proper boundaries? |
+| Idempotent writer | Do retries/restarts/redeliveries produce duplicate side effects? |
+| Using `ThreadLocal` | Is context cleared at task end without leaking to another job? |
+| Partitioning → remote | Does cross-JVM coordination rely on DB/broker transactions and business keys instead of Java locks? |
 
-## 11. Lựa chọn kiến trúc theo mức chia sẻ state
+## 11. Choosing an Architecture Based on State Sharing
 
-| Nhu cầu | Hướng triển khai | Chú ý |
+| Requirement | Implementation direction | Notes |
 | --- | --- | --- |
-| Một step có processor thuần hàm, item độc lập | Multi-threaded step nếu reader/writer và checkpoint phù hợp | Scope không tự tách theo thread; kiểm tra Javadoc từng component |
-| Reader giữ cursor, dataset chia dải ID | Local partitioning + `@StepScope` | Mỗi partition có StepExecution riêng, naming/bounds ổn định |
-| Hai bước nghiệp vụ độc lập dùng cùng snapshot | Parallel steps, output riêng rồi join | Không dùng shared in-memory accumulator; chú ý JobExecutionContext |
-| Nhiều JVM/host cần xử lý cùng logic | Remote partitioning | Idempotency, metadata dùng chung, transport/retry, không dùng JVM lock |
-| Phải cập nhật sự kiện theo business key có thứ tự | Affinity partition theo key + sequence guard | Không chia cùng key sang hai worker độc lập |
-| Một DB/API đã bão hòa | Tối ưu SQL/index/pool và giảm concurrency | Tăng thread thường không giải quyết shared resource contention |
+| Single step with pure-function processor, independent items | Multi-threaded step if reader/writer and checkpoints fit | Scope does not split per thread; check each component's Javadoc |
+| Reader holds a cursor, dataset splits by ID range | Local partitioning + `@StepScope` | Each partition has its own `StepExecution`, stable naming/bounds |
+| Two independent business steps sharing one snapshot | Parallel steps, isolated outputs then join | Avoid shared in-memory accumulators; watch `JobExecutionContext` |
+| Multiple JVMs/hosts needed for the same logic | Remote partitioning | Idempotency, shared metadata, transport/retries, no JVM locks |
+| Ordered event updates per business key | Key-affinity partitioning + sequence guard | Never route the same key to two independent workers |
+| DB/API already saturated | Tune SQL/indexes/pools and lower concurrency | Adding threads rarely fixes shared resource contention |
 
-### Checklist đưa vào production
+### Production Readiness Checklist
 
-- [ ] Không có singleton mutable `currentJob`, `currentRunKey`, `currentPartition` hoặc counter nghiệp vụ dùng chung giữa job executions.
-- [ ] Mỗi shared component có chính sách thread safety rõ ràng: immutable, stateless, scoped hoặc synchronized đúng mức.
-- [ ] Không hiểu `@StepScope` là “mỗi thread một bean” trong multi-threaded step.
-- [ ] Không dựa vào `@JobScope` trong multi-threaded/partitioned steps khi tài liệu phiên bản cảnh báo không hỗ trợ binding đúng context.
-- [ ] Không dùng JobExecutionContext như concurrent distributed cache hoặc atomic total counter.
-- [ ] `ExecutionContext` lưu trạng thái nhỏ, serializable, đủ cho restart theo ranh giới commit/step.
-- [ ] Partition key, bounds, snapshot và identifying JobParameters ổn định qua restart.
-- [ ] Writer bảo đảm idempotency; kết quả sau retry/rollback khớp dữ liệu đã commit.
-- [ ] Có thử nghiệm hai JobExecution đồng thời, race interleaving, retry, restart và load trên tài nguyên thật.
-- [ ] Theo dõi read/write/commit/rollback/skip count, p95 partition time, pool pending và lệch kết quả nghiệp vụ.
+- [ ] No mutable singleton `currentJob`, `currentRunKey`, `currentPartition`, or business counters shared across job executions.
+- [ ] Every shared component has an explicit thread-safety policy: immutable, stateless, properly scoped, or appropriately synchronized.
+- [ ] `@StepScope` is not mistaken for "one bean per thread" in a multi-threaded step.
+- [ ] `@JobScope` is not relied upon in multi-threaded/partitioned steps where version docs warn against context-binding issues.
+- [ ] `JobExecutionContext` is never used as a concurrent distributed cache or atomic total counter.
+- [ ] `ExecutionContext` stores small, serializable state sufficient for restarts along commit/step boundaries.
+- [ ] Partition keys, bounds, snapshots, and identifying `JobParameters` stay stable across restarts.
+- [ ] Writers enforce idempotency; post-retry/rollback results match committed data.
+- [ ] Tested two concurrent `JobExecution`s, race interleavings, retries, restarts, and load against real resources.
+- [ ] Monitor read/write/commit/rollback/skip counts, p95 partition duration, pool pending waits, and business reconciliation discrepancies.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Batch 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html): giới hạn thread safety của reader/writer trong multi-threaded step và các mô hình partitioning/parallel steps.
-- [Spring Batch 5.2 — Late Binding of Job and Step Attributes](https://docs.spring.io/spring-batch/reference/5.2/step/late-binding.html): `@StepScope`, `@JobScope` và cảnh báo với multi-threaded hoặc partitioned steps.
-- [Spring Batch 5.2 — The Domain Language of Batch](https://docs.spring.io/spring-batch/reference/5.2/domain.html): JobExecution, StepExecution, ExecutionContext, vòng đời persist và restart.
-- [Spring Batch 5.2 — Preventing State Persistence](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing/restart.html): checkpoint và điều kiện restart của step.
-- [Java Concurrency — AtomicLong](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/atomic/AtomicLong.html): các thao tác cập nhật atomic cho counter trong một JVM.
+- [Spring Batch 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html): reader/writer thread-safety limits in multi-threaded steps and partitioning/parallel step models.
+- [Spring Batch 5.2 — Late Binding of Job and Step Attributes](https://docs.spring.io/spring-batch/reference/5.2/step/late-binding.html): `@StepScope`, `@JobScope`, and warnings for multi-threaded or partitioned steps.
+- [Spring Batch 5.2 — The Domain Language of Batch](https://docs.spring.io/spring-batch/reference/5.2/domain.html): `JobExecution`, `StepExecution`, `ExecutionContext`, persistence lifecycle, and restarts.
+- [Spring Batch 5.2 — Preventing State Persistence](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing/restart.html): step checkpoints and restart conditions.
+- [Java Concurrency — AtomicLong](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/atomic/AtomicLong.html): atomic update operations for counters within a single JVM.
 
-**Điều cần nhớ:** Shared mutable state trong Spring Batch nguy hiểm vì nó có thể được chia sẻ đồng thời **giữa thread, step, partition và nhiều JobExecution**. Cách bền vững nhất thường là **giảm state chia sẻ**: input bất biến, worker stateless, reader có state theo StepExecution, dữ liệu nghiệp vụ commit với khóa duy nhất và tổng hợp sau barrier. Đồng bộ Java chỉ xử lý một phần race trong một JVM; thread safety, transaction và restart phải được thiết kế, đo và kiểm chứng riêng.
+**Key takeaway:** Shared mutable state in Spring Batch is dangerous because it can be shared concurrently **across threads, steps, partitions, and multiple `JobExecution`s**. The most durable strategy is **minimizing shared state**: immutable inputs, stateless workers, `StepExecution`-scoped stateful readers, business data committed with unique keys, and post-barrier aggregation. Java synchronization addresses only part of in-JVM races; thread safety, transactions, and restartability must each be designed, measured, and verified independently.

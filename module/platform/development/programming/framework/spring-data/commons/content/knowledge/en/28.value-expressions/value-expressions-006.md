@@ -1,117 +1,117 @@
-# EvaluationContextExtension và dữ liệu mở rộng cho biểu thức
+# EvaluationContextExtension and extended data for expressions
 
-## 1. Bài toán: biểu thức cần dữ liệu ngoài tham số phương thức
+## 1. Problem: an expression needs data beyond method parameters
 
-Trong chương **Biểu thức giá trị** của **SPRING_DATA_COMMONS**, `EvaluationContextExtension` là điểm mở rộng giúp bổ sung dữ liệu và hành vi vào ngữ cảnh đánh giá biểu thức của hạ tầng có hỗ trợ nó.
+In the **Value Expressions** chapter of **SPRING_DATA_COMMONS**, `EvaluationContextExtension` is an extension point for adding data and behavior to the expression evaluation context in supporting infrastructure.
 
-Giả sử ứng dụng quản lý đơn hàng theo tenant. Phương thức repository nhận mã đơn hàng, còn tenant hiện tại được xác định ở tầng ứng dụng. Một truy vấn cần cả hai giá trị:
+Suppose an application manages orders per tenant. A repository method receives an order code, while the current tenant is determined at the application layer. A query needs both values:
 
 ```text
-Mã đơn hàng: đến từ tham số phương thức
-Tenant: đến từ ngữ cảnh đã được ứng dụng xác thực
+Order ID: comes from the method parameter
+Tenant: comes from the application-authenticated context
 ```
 
-Khi module hỗ trợ biểu thức tại vị trí query tương ứng, ứng dụng có thể cung cấp tenant qua một extension thay vì lặp lại thao tác lấy tenant trong nhiều biểu thức khác nhau.
+When the module supports expressions at the corresponding query position, the application can supply the tenant via an extension instead of repeating tenant retrieval across many different expressions.
 
-Bài này giải thích:
+This lesson explains:
 
-- Extension đóng góp gì vào evaluation context.
-- Cách sử dụng extension ID, properties, root object và functions.
-- Cách đăng ký extension và sử dụng trong một ví dụ truy vấn cụ thể.
-- Ranh giới giữa dữ liệu biểu thức, tham số query và khả năng thực thi của store.
-- Cách xử lý vòng đời, cache, luồng reactive và kiểm chứng cấu hình.
+- What an extension contributes to the evaluation context.
+- How to use extension IDs, properties, root objects, and functions.
+- How to register an extension and use it in a concrete query example.
+- Boundaries between expression data, query parameters, and store execution capabilities.
+- How to handle lifecycles, caching, reactive flows, and configuration verification.
 
-Các abstraction repository và query được chia sẻ trong Spring Data không làm cho mọi store có cùng ngôn ngữ query hoặc cùng điểm tích hợp biểu thức. Ví dụ phải được áp dụng trong đúng module và tập phiên bản đang dùng.
+Shared repository and query abstractions in Spring Data do not give every store the same query language or the same expression integration points. Examples must be applied within the exact module and version set in use.
 
-## 2. Phân biệt expression, context và extension
+## 2. Distinguishing expression, context, and extension
 
-Một biểu thức không tự có mọi thông tin của ứng dụng. Nó được đánh giá trong một context cụ thể.
+An expression does not inherently have access to all application information. It is evaluated within a specific context.
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 | --- | --- | --- |
-| Expression | Mô tả giá trị cần tính | `appTenant.tenantId` |
-| Evaluation context | Cung cấp root, biến, accessor và resolver cho biểu thức | Ngữ cảnh chứa dữ liệu tham số và extension |
-| Extension | Đóng góp thêm properties, root object hoặc functions | Tenant hiện tại, thông tin người dùng, helper thuần túy |
-| Store query mapping | Đưa giá trị tính được vào truy vấn theo hợp đồng của module | Bind tenant vào tham số query |
+| Expression | Describes the value to compute | `appTenant.tenantId` |
+| Evaluation context | Provides root, variables, accessors, and resolvers for the expression | Context containing parameter data and extensions |
+| Extension | Contributes additional properties, a root object, or functions | Current tenant, user info, pure helpers |
+| Store query mapping | Places computed values into the query per the module's contract | Binding tenant into a query parameter |
 
-Một extension không tự gọi repository và không tự thực thi query. Nó cung cấp các thành phần mà provider nhận biết extensions có thể đưa vào evaluation context.
+An extension does not call repositories or execute queries itself. It supplies components that an extension-aware provider can place into the evaluation context.
 
-Luồng khái niệm:
+Conceptual flow:
 
 ```mermaid
 flowchart TD
-    A[Phương thức repository và tham số] --> B[Hạ tầng query của module]
-    C[Extension được đăng ký] --> D[Provider tạo evaluation context]
+    A[Repository method and parameters] --> B[Module query infrastructure]
+    C[Registered extension] --> D[Provider creates evaluation context]
     A --> D
-    D --> E[Đánh giá biểu thức]
+    D --> E[Evaluate expression]
     B --> E
-    E --> F[Giá trị biểu thức]
-    F --> G[Binding và query mapping của module]
-    G --> H[Thực thi tại store]
+    E --> F[Expression value]
+    F --> G[Module binding and query mapping]
+    G --> H[Execute at store]
 ```
 
-Sơ đồ mô tả trách nhiệm, không khẳng định mọi module đều dùng cùng thứ tự gọi nội bộ hoặc cùng số lần đánh giá.
+The diagram illustrates responsibilities; it does not claim every module uses the same internal call order or the same number of evaluations.
 
-## 3. Hợp đồng của `EvaluationContextExtension`
+## 3. Contract of `EvaluationContextExtension`
 
-Interface nằm trong package:
+The interface resides in package:
 
 ```java
 import org.springframework.data.spel.spi.EvaluationContextExtension;
 ```
 
-Những điểm mở rộng quan trọng gồm:
+Key extension points include:
 
-| Phương thức | Mục đích |
+| Method | Purpose |
 | --- | --- |
-| `getExtensionId()` | Cung cấp tên định danh ổn định cho extension |
-| `getProperties()` | Cung cấp các giá trị mở rộng theo tên |
-| `getRootObject()` | Cung cấp object để hạ tầng khám phá properties và methods |
-| `getFunctions()` | Cung cấp các hàm qua abstraction `Function` của Spring Data |
+| `getExtensionId()` | Provides a stable identifier name for the extension |
+| `getProperties()` | Provides named extension values |
+| `getRootObject()` | Provides an object for the infrastructure to inspect properties and methods |
+| `getFunctions()` | Provides functions via Spring Data's `Function` abstraction |
 
-Một extension có thể chỉ dùng phần cần thiết. Không bắt buộc tạo cả property map, root object và function map cho cùng một dữ liệu.
+An extension can implement only what it needs. You are not required to create a property map, a root object, and a function map for the same data.
 
-### 3.1. Extension ID là tên không gian mở rộng
+### 3.1. Extension ID is the extension namespace
 
-Ví dụ chọn ID `appTenant`. Trong context do provider hỗ trợ extensions tạo ra, ý định truy cập có thể được biểu diễn bằng:
-
-```text
-appTenant.tenantId
-```
-
-Tên này diễn đạt rõ dữ liệu đến từ extension nào. Nó đặc biệt hữu ích khi nhiều extension có property tên giống nhau, chẳng hạn `id`, `name` hoặc `language`.
-
-ID nên ổn định giữa các lần đánh giá. Không dùng tenant ID động làm extension ID: `appTenant` là tên chức năng, còn tenant hiện tại là một giá trị bên trong extension.
-
-### 3.2. Không đồng nhất extension ID với biến SpEL
-
-Trong SpEL, một biến thường được tham chiếu bằng `#variableName`. Extension ID được provider hỗ trợ extensions đưa vào cơ chế phân giải của context; nó không tự có nghĩa là một biến được đăng ký bằng `setVariable`.
-
-Vì vậy, không tự thay:
+Suppose we choose the ID `appTenant`. In a context created by an extension-aware provider, the access intent can be expressed as:
 
 ```text
 appTenant.tenantId
 ```
 
-bằng:
+This name makes clear which extension the data comes from. It is especially helpful when multiple extensions expose properties with similar names, such as `id`, `name`, or `language`.
+
+The ID should remain stable across evaluations. Do not use a dynamic tenant ID as the extension ID: `appTenant` is the functional name, whereas the current tenant is a value inside the extension.
+
+### 3.2. Do not equate an extension ID with a SpEL variable
+
+In SpEL, a variable is typically referenced with `#variableName`. An extension ID is wired into the context's resolution mechanism by an extension-aware provider; it does not automatically mean a variable registered with `setVariable`.
+
+Therefore, do not arbitrarily replace:
+
+```text
+appTenant.tenantId
+```
+
+with:
 
 ```text
 #appTenant.tenantId
 ```
 
-và cho rằng chúng luôn tương đương. Nếu ứng dụng tự đăng ký một biến tên `appTenant`, đó là một cấu hình khác cần được xác định rõ.
+and assume they are always equivalent. If the application explicitly registers a variable named `appTenant`, that is a separate setup that must be clearly identified.
 
-### 3.3. Tránh phụ thuộc tên không được định danh đầy đủ
+### 3.3. Avoid relying on unqualified names
 
-Một số thành viên mở rộng có thể được phân giải theo tên trực tiếp trong context hỗ trợ. Tuy nhiên, dùng một tên chung như `tenantId` khiến nguồn dữ liệu kém rõ ràng và dễ xung đột.
+Some extension members may be resolvable directly by name in a supporting context. However, using a generic name like `tenantId` obscures the data source and invites collisions.
 
-Trong ví dụ, ưu tiên `appTenant.tenantId`. Không dựa vào thứ tự đăng ký để giải quyết việc hai extension cùng cung cấp một tên.
+In the example, prefer `appTenant.tenantId`. Do not rely on registration order to resolve conflicts when two extensions expose the same name.
 
-## 4. Ví dụ cung cấp tenant bằng properties
+## 4. Example: supplying tenant via properties
 
-### 4.1. Hợp đồng lấy tenant của ứng dụng
+### 4.1. Application tenant retrieval contract
 
-Định nghĩa một abstraction nhỏ ở tầng ứng dụng:
+Define a small abstraction at the application layer:
 
 ```java
 public interface CurrentTenantProvider {
@@ -120,11 +120,11 @@ public interface CurrentTenantProvider {
 }
 ```
 
-Implementation của interface này lấy tenant từ cơ chế mà ứng dụng đã chọn. Ví dụ không giả định tenant đến từ một header tùy ý, một biến static hay một framework bảo mật cụ thể.
+Implementations of this interface obtain the tenant from the mechanism chosen by the application. The example does not assume the tenant comes from an arbitrary header, a static field, or a specific security framework.
 
-Hợp đồng của `requireTenantId()` là trả về tenant hợp lệ cho thao tác hiện tại hoặc từ chối khi không có ngữ cảnh phù hợp. Việc xác định và xác thực tenant diễn ra trước khi extension cung cấp giá trị cho biểu thức.
+The contract of `requireTenantId()` is to return a valid tenant for the current operation or reject execution when no suitable context exists. Determining and authenticating the tenant occurs before the extension supplies the value to the expression.
 
-### 4.2. Extension dùng `getProperties()`
+### 4.2. Extension using `getProperties()`
 
 ```java
 import java.util.Map;
@@ -161,19 +161,19 @@ public final class TenantEvaluationContextExtension
 }
 ```
 
-Các lớp `public` trong những đoạn ví dụ cần đặt trong file Java riêng khi triển khai. Cú pháp `Map.of` và `String.isBlank` yêu cầu phiên bản Java phù hợp với project.
+`public` classes in these snippets should be placed in separate Java files when implemented. `Map.of` and `String.isBlank` require a compatible Java version for the project.
 
-Ba quyết định đáng chú ý:
+Three notable design choices:
 
-1. Extension giữ một provider, không giữ tenant của một người dùng cụ thể trong field.
-2. Giá trị tenant được lấy khi hạ tầng yêu cầu properties, thay vì bị chụp lại khi khởi tạo singleton.
-3. Map trả về là dữ liệu của lần cung cấp đó, không phải một map mutable dùng chung được sửa theo từng request.
+1. The extension holds a provider, not a specific user's tenant in a field.
+2. The tenant value is read when the infrastructure requests properties, rather than captured at singleton initialization.
+3. The returned map holds data for that invocation, not a shared mutable map modified per request.
 
-Nếu không có tenant hợp lệ, ví dụ từ chối thao tác. Nó không tự thay bằng một tenant mặc định có phạm vi dữ liệu rộng hơn.
+If no valid tenant exists, the example rejects the operation. It does not silently substitute a default tenant with broader data access.
 
-### 4.3. Đăng ký bean
+### 4.3. Registering the bean
 
-Trong một cấu hình hỗ trợ việc phát hiện extension beans:
+In a configuration supporting extension bean discovery:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -192,15 +192,15 @@ class ExpressionConfiguration {
 }
 ```
 
-Ứng dụng vẫn phải cung cấp implementation của `CurrentTenantProvider`. Đoạn cấu hình này không tự xác định tenant.
+The application must still supply an implementation of `CurrentTenantProvider`. This configuration snippet does not determine the tenant on its own.
 
-Việc có bean là điều kiện đăng ký trong mô hình tích hợp này. Mapper hoặc query infrastructure của module còn phải sử dụng provider nhận biết extensions. Một `StandardEvaluationContext` do ứng dụng tạo riêng không tự có extension chỉ vì bean tồn tại trong container.
+Having the bean is the registration prerequisite in this integration model. The module's mapper or query infrastructure must also use an extension-aware provider. A manually created `StandardEvaluationContext` does not automatically receive extensions merely because the bean exists in the container.
 
-## 5. Sử dụng trong query: ví dụ riêng cho Spring Data JPA
+## 5. Using in a query: Spring Data JPA-specific example
 
-Ví dụ sau sử dụng annotation query của **Spring Data JPA**. Nó minh họa điểm tích hợp tại biểu thức tham số trong JPQL; không phải cú pháp dùng chung cho MongoDB, JDBC, R2DBC hay mọi module khác.
+The following example uses **Spring Data JPA**'s query annotation. It illustrates the integration point at parameter expressions in JPQL; it is not universal syntax for MongoDB, JDBC, R2DBC, or every other module.
 
-Giả sử entity `PurchaseOrder` có các thuộc tính `tenantId` và `externalCode`:
+Suppose entity `PurchaseOrder` has properties `tenantId` and `externalCode`:
 
 ```java
 import java.util.Optional;
@@ -220,39 +220,39 @@ interface PurchaseOrderRepository
 }
 ```
 
-`PurchaseOrder` ở đây là entity của ứng dụng; ví dụ lược bỏ định nghĩa entity và cấu hình persistence để tập trung vào biểu thức. Kết quả `Optional` giả định mô hình dữ liệu bảo đảm có nhiều nhất một kết quả phù hợp, chẳng hạn qua ràng buộc duy nhất tương ứng.
+`PurchaseOrder` here is an application entity; the example omits the entity definition and persistence setup to focus on the expression. The `Optional` return type assumes the data model guarantees at most one matching result, such as via a corresponding unique constraint.
 
-### 5.1. Đọc từng thành phần của query
+### 5.1. Reading each part of the query
 
-| Thành phần | Ý nghĩa |
+| Part | Meaning |
 | --- | --- |
-| `o.tenantId` | Thuộc tính entity trong JPQL |
-| `:#{appTenant.tenantId}` | Vị trí biểu thức giá trị theo cú pháp query của module |
-| `appTenant` | Extension ID được context hỗ trợ phân giải |
-| `tenantId` phía sau extension | Property mà extension cung cấp |
-| `:code` | Tham số query thông thường |
+| `o.tenantId` | Entity property in JPQL |
+| `:#{appTenant.tenantId}` | Value expression position per the module's query syntax |
+| `appTenant` | Extension ID resolved by the supporting context |
+| `tenantId` after the extension | Property supplied by the extension |
+| `:code` | Regular query parameter |
 
-Nếu tenant hiện tại là `tenant-a` và tham số `code` là `ORD-42`, ý nghĩa truy vấn là tìm đơn có cả hai giá trị tương ứng.
+If the current tenant is `tenant-a` and the `code` parameter is `ORD-42`, the query means finding the order matching both values.
 
-Extension được dùng để tính **giá trị** tại vị trí tham số. Nó không tự đổi toàn bộ query string, tên entity hoặc tên thuộc tính thành dữ liệu do người dùng cung cấp.
+The extension is used to compute the **value** at the parameter position. It does not turn the entire query string, entity name, or property name into user-supplied data.
 
-### 5.2. Dữ liệu biểu thức không tự mở rộng phạm vi áp dụng của query
+### 5.2. Expression data does not automatically widen query enforcement scope
 
-Điều kiện tenant chỉ ràng buộc những query thực sự có điều kiện phù hợp. Extension không tự thêm điều kiện vào tất cả phương thức repository.
+The tenant predicate only constrains queries that actually include the matching condition. An extension does not automatically add predicates to every repository method.
 
-Các đường như query khác, cập nhật trực tiếp, thao tác driver, tác vụ batch hoặc phương thức đọc theo ID vẫn cần được thiết kế theo hợp đồng truy cập dữ liệu của ứng dụng. Việc một query mẫu hoạt động không chứng minh mọi thao tác đã có cùng giới hạn tenant.
+Other paths such as other queries, direct updates, driver operations, batch jobs, or find-by-ID methods still must be designed according to the application's data-access contract. One sample query working does not prove all operations enforce the same tenant boundary.
 
-### 5.3. Giá trị tham số khác thành phần cấu trúc query
+### 5.3. Parameter values differ from structural query elements
 
-Một giá trị bind như tenant ID có vai trò khác tên bảng, tên collection, tên cột hoặc đoạn mệnh đề query. Khả năng dùng biểu thức ở các vị trí cấu trúc phụ thuộc module và API cụ thể.
+A bound value such as a tenant ID plays a different role from a table name, collection name, column name, or query clause. Whether expressions can be used in structural positions depends on the specific module and API.
 
-Không lấy một ví dụ `:#{...}` rồi suy ra có thể thay mọi phần của SQL/JPQL bằng cùng cơ chế. Khi cần chọn cấu trúc query, nên sử dụng điểm mở rộng được module hỗ trợ với tập lựa chọn do ứng dụng kiểm soát.
+Do not take one `:#{...}` example and assume every part of SQL/JPQL can be replaced via the same mechanism. When query structure must vary, use a module-supported extension point with an application-controlled set of choices.
 
-## 6. Dùng root object khi cần một mô hình ngữ cảnh có kiểu
+## 6. Using a root object when a typed context model is needed
 
-Property map phù hợp với vài giá trị đơn giản. Root object hữu ích khi muốn gom các getters và helper liên quan thành một API rõ ràng.
+A property map works well for a few simple values. A root object is useful when you want to group related getters and helpers into a clear API.
 
-Ví dụ root bất biến:
+Immutable root example:
 
 ```java
 import java.util.Objects;
@@ -282,7 +282,7 @@ public final class TenantExpressionRoot {
 }
 ```
 
-Một extension thay thế có thể cung cấp root đó:
+An alternative extension can provide that root:
 
 ```java
 import java.util.Objects;
@@ -310,257 +310,257 @@ public final class RootBasedTenantExtension
 }
 ```
 
-Đây là **phương án thay thế** cho extension dùng properties, không phải bean thứ hai cần đăng ký đồng thời với cùng ID `appTenant`.
+This is an **alternative** to the property-based extension, not a second bean to register simultaneously with the same `appTenant` ID.
 
-### 6.1. Khai báo kiểu trả về cụ thể
+### 6.1. Declare a concrete return type
 
-`getRootObject()` trong ví dụ khai báo kiểu trả về `TenantExpressionRoot`. Điều này giúp hạ tầng nhận diện metadata getters và methods của root thay vì chỉ nhìn thấy kiểu `Object` chung chung.
+`getRootObject()` in the example declares the return type `TenantExpressionRoot`. This helps the infrastructure discover getter and method metadata on the root rather than only seeing a generic `Object` type.
 
-Khi root có interface, proxy hoặc cách khởi tạo đặc biệt, cần kiểm tra cơ chế khám phá metadata của phiên bản đang dùng. Các members muốn đưa vào biểu thức nên có hợp đồng public rõ ràng và dễ kiểm chứng.
+When a root involves interfaces, proxies, or special instantiation, check metadata discovery in the version you are using. Members exposed to expressions should have a clear, testable public contract.
 
-### 6.2. Truy cập property và method
+### 6.2. Accessing properties and methods
 
-Trong context hỗ trợ extension tương ứng:
+In a context supporting that extension:
 
 ```text
 appTenant.tenantId
 appTenant.scopedCode('ORD-42')
 ```
 
-Biểu thức đầu sử dụng getter của root. Biểu thức sau gọi một helper thuần túy để tạo khóa có tenant, ví dụ `tenant-a:ORD-42`.
+The first expression uses the root's getter. The second invokes a pure helper to construct a tenant-scoped key, such as `tenant-a:ORD-42`.
 
-Nếu thay literal bằng tham số phương thức repository, cú pháp tham chiếu tham số phải theo cơ chế mà module cung cấp. Không mặc định tên biến, root arguments và biểu thức query của tất cả store giống nhau.
+If replacing the literal with a repository method parameter, parameter reference syntax must follow the mechanism provided by the module. Do not assume variable names, argument roots, and query expressions are identical across all stores.
 
-Helper `scopedCode` chỉ tạo một chuỗi theo quy ước ví dụ. Nó không tự chứng minh chuỗi đó duy nhất, không tự tạo index và không thay thế thiết kế khóa của ứng dụng.
+The `scopedCode` helper only builds a string according to the example convention. It does not guarantee uniqueness, create indexes, or replace application key design.
 
-### 6.3. Root object không phải bean chứa mọi service
+### 6.3. A root object is not a bean holding every service
 
-Nên cung cấp dữ liệu và helper cần thiết cho biểu thức bằng một API hẹp. Việc đưa một service lớn hoặc toàn bộ request vào root làm biểu thức phụ thuộc nhiều trạng thái, dễ gây truy cập dữ liệu ngoài ý định và khó kiểm thử.
+Provide the data and helpers needed by expressions through a narrow API. Placing a large service or an entire request into the root couples expressions to broad state, risks unintended data access, and makes testing harder.
 
-Với ví dụ tenant, root chỉ chứa một snapshot tenant và phép tạo mã thuần túy. Nó không có method gọi repository, cập nhật dữ liệu hoặc thay đổi tenant hiện tại.
+In the tenant example, the root contains only a tenant snapshot and a pure key-formatting method. It has no methods that call repositories, mutate data, or alter the current tenant.
 
-## 7. Khi nào sử dụng `getFunctions()`?
+## 7. When to use `getFunctions()`?
 
-`getFunctions()` cung cấp các hàm thông qua `org.springframework.data.spel.spi.Function`. Cơ chế này thích hợp khi extension muốn xuất bản một tập helper có chủ đích thay vì để hạ tầng khám phá toàn bộ public API của một root object.
+`getFunctions()` exposes functions via `org.springframework.data.spel.spi.Function`. This mechanism fits when an extension wants to publish an intentional set of helpers rather than letting the infrastructure expose the entire public API of a root object.
 
-Ví dụ về ý định:
+Example of intent:
 
 ```text
 Extension: appText
-Function được công bố: normalizeCode
-Đầu vào: một mã dạng chuỗi
-Đầu ra: mã được chuẩn hóa theo quy ước ứng dụng
+Exposed function: normalizeCode
+Input: a string code
+Output: code normalized per application convention
 ```
 
-Cách dựng `Function`, chọn method và đăng ký map phải theo API của phiên bản đang dùng. Một lambda Java đặt vào `Map<String, Object>` không tự trở thành một function của extension theo cùng hợp đồng.
+Constructing `Function`, selecting methods, and registering the map must follow the API of the version in use. Placing a Java lambda in a `Map<String, Object>` does not automatically turn it into an extension function under the same contract.
 
-Cũng cần phân biệt function do extension công bố với function được ứng dụng đăng ký trực tiếp trên một SpEL context. Cú pháp `#functionName(...)` của một function được đăng ký như biến không tự chứng minh function của extension đã có cùng tên và cùng cách phân giải.
+Also distinguish functions published by an extension from functions registered directly on a SpEL context by the application. The `#functionName(...)` syntax for a variable-registered function does not prove an extension function has the same name and resolution path.
 
-| Cách cung cấp | Phù hợp khi |
+| Supply mechanism | Appropriate when |
 | --- | --- |
-| `getProperties()` | Có một số giá trị theo tên như tenant ID hoặc locale |
-| `getRootObject()` | Muốn có getters và methods được mô hình hóa bằng một lớp có kiểu |
-| `getFunctions()` | Muốn công bố có chọn lọc các helper qua abstraction function |
+| `getProperties()` | You have a few named values such as tenant ID or locale |
+| `getRootObject()` | You want getters and methods modeled by a typed class |
+| `getFunctions()` | You want to selectively expose helpers via the function abstraction |
 
-Không nên công bố cùng một tên qua nhiều cơ chế rồi phụ thuộc vào ưu tiên phân giải ngầm. Chọn một hợp đồng tên rõ ràng cho mỗi dữ liệu hoặc thao tác.
+Do not publish the same name through multiple mechanisms and rely on implicit resolution precedence. Choose one clear naming contract for each piece of data or operation.
 
-## 8. Phân biệt SpEL với placeholder cấu hình
+## 8. Distinguishing SpEL from configuration placeholders
 
-Biểu thức giá trị có thể liên quan đến cả SpEL và placeholder, nhưng chúng lấy dữ liệu qua các cơ chế khác nhau.
+Value expressions can involve both SpEL and placeholders, but they retrieve data through different mechanisms.
 
 ```text
-#{...}  : biểu thức SpEL trong ngữ cảnh có hỗ trợ
-${...}  : placeholder cấu hình trong ngữ cảnh có hỗ trợ
+#{...}  : SpEL expression in a supporting context
+${...}  : configuration placeholder in a supporting context
 ```
 
-Ví dụ `appTenant.tenantId` thuộc logic phân giải SpEL của extension. Nó không tự tạo ra một property cấu hình để `${appTenant.tenantId}` có thể đọc được.
+For example, `appTenant.tenantId` belongs to extension SpEL resolution. It does not automatically create a configuration property readable by `${appTenant.tenantId}`.
 
-| Nhu cầu | Nguồn dữ liệu phù hợp |
+| Need | Appropriate data source |
 | --- | --- |
-| Một tên cấu hình ổn định của ứng dụng | Environment hoặc property source được cấu hình |
-| Tenant của thao tác hiện tại | Context ứng dụng được extension cung cấp |
-| Tham số phương thức repository | Binding tham số và context query của module |
-| Metadata entity hoặc thông tin query đặc thù | Biến/điểm mở rộng mà module công bố |
+| A stable application configuration name | Environment or configured property sources |
+| Tenant of the current operation | Application context supplied by an extension |
+| Repository method parameters | Parameter binding and the module's query context |
+| Entity metadata or query-specific info | Variables/extension points published by the module |
 
-Cú pháp bao quanh biểu thức cũng phụ thuộc vị trí sử dụng. Ví dụ JPA dùng `:#{...}` để tạo biểu thức tham số; không thể lấy nguyên chuỗi đó đưa vào mọi annotation hoặc API parser.
+The syntax wrapping the expression also depends on where it is used. For instance, JPA uses `:#{...}` for parameter expressions; you cannot paste that exact string into every annotation or parser API.
 
-## 9. Vòng đời extension, snapshot và cache
+## 9. Extension lifecycle, snapshots, and caching
 
-Một extension bean có thể sống lâu hơn một request. Dữ liệu mà nó cung cấp có thể thay đổi theo người dùng, tenant hoặc thao tác.
+An extension bean can outlive a single request. The data it supplies may vary by user, tenant, or operation.
 
-### 9.1. Lỗi chụp tenant trong constructor
+### 9.1. Mistake: capturing the tenant in the constructor
 
-Một thiết kế dễ sai là:
+An error-prone design is:
 
 ```text
-Khởi tạo singleton extension
-  -> đọc tenant hiện tại
-  -> lưu tenant vào field
-  -> dùng field đó cho mọi lần đánh giá sau
+Initialize singleton extension
+  -> read current tenant
+  -> store tenant in a field
+  -> use that field for all subsequent evaluations
 ```
 
-Tại thời điểm khởi tạo có thể chưa có request, hoặc tenant chỉ thuộc một thao tác đã kết thúc. Ví dụ trong bài lưu provider trong field và lấy giá trị khi context yêu cầu dữ liệu.
+At initialization time there may be no request yet, or the tenant may belong to an operation that has already ended. The example in this lesson stores the provider in a field and reads the value when the context requests data.
 
-Tuy vậy, cách làm này vẫn cần provider và hạ tầng tạo context có vòng đời đúng. Không thể sửa một context bị tái sử dụng sai phạm vi chỉ bằng việc thêm getter động vào extension.
+Even so, this approach still requires the provider and context-building infrastructure to have the right lifecycle. Adding a dynamic getter to an extension cannot fix a context that is reused beyond its valid scope.
 
-### 9.2. Phân biệt cache cấu trúc với cache dữ liệu
+### 9.2. Distinguishing structural caching from data caching
 
-| Đối tượng có thể được cache | Điều cần xem xét |
+| Item that might be cached | What to consider |
 | --- | --- |
-| Kết quả parse biểu thức | Có thể dùng lại cấu trúc khi API hỗ trợ và không gắn dữ liệu lần gọi |
-| Metadata của root và extension | Có thể dùng lại nếu kiểu và hợp đồng tên ổn định |
-| Evaluation context | Có thể chứa trạng thái của lần đánh giá; cần quản lý đúng phạm vi |
-| Map properties hoặc root snapshot | Có thể chứa tenant/user cụ thể; tránh dùng nhầm cho thao tác khác |
-| Giá trị cuối cùng của biểu thức | Chỉ được dùng lại nếu khóa cache mô tả đầy đủ nguồn dữ liệu liên quan |
+| Parsed expression result | Structure can be reused when supported by the API and free of per-call data |
+| Root and extension metadata | Can be reused if types and naming contracts are stable |
+| Evaluation context | May hold per-evaluation state; must be scoped appropriately |
+| Properties map or root snapshot | May hold tenant/user-specific data; avoid leaking to other operations |
+| Final expression value | Can only be reused if the cache key covers all relevant data sources |
 
-Không cache kết quả `appTenant.tenantId` chỉ theo chuỗi biểu thức. Cùng một biểu thức có thể tạo giá trị khác nhau trong hai thao tác của hai tenant.
+Do not cache the result of `appTenant.tenantId` keyed only by the expression string. The same expression can yield different values across operations for two tenants.
 
-### 9.3. Không dựa vào số lần getter được gọi
+### 9.3. Do not rely on how many times a getter is called
 
-Hạ tầng có thể dùng cơ chế lazy, metadata cache hoặc chọn extension dựa trên dependencies của biểu thức. Không nên coi `getProperties()` hoặc `getRootObject()` là callback chắc chắn chạy đúng một lần cho mỗi query.
+The infrastructure may use lazy evaluation, metadata caching, or select extensions based on expression dependencies. Do not treat `getProperties()` or `getRootObject()` as callbacks guaranteed to run exactly once per query.
 
-Các phương thức đó nên có hành vi ổn định khi bị gọi lại, không làm phát sinh cập nhật nghiệp vụ và không dựa vào thứ tự gọi giữa các extensions.
+Those methods should behave deterministically if invoked multiple times, produce no business state mutations, and not depend on call ordering across extensions.
 
-### 9.4. Snapshot cần nhất quán trong một thao tác
+### 9.4. Snapshots must remain consistent within an operation
 
-Nếu biểu thức cần nhiều giá trị liên quan như tenant ID và vùng dữ liệu, việc lấy từng giá trị từ nguồn có thể thay đổi giữa chừng gây ra một tổ hợp không nhất quán.
+If an expression needs multiple related values such as tenant ID and data region, reading each value from a source that can change mid-operation produces an inconsistent combination.
 
-Một root bất biến được tạo từ cùng một snapshot có thể giúp diễn đạt hợp đồng đó. Cần bảo đảm nguồn snapshot cũng phù hợp với phạm vi thực thi của ứng dụng.
+An immutable root built from a single snapshot can help express that contract. Ensure the snapshot source itself matches the application's execution scope.
 
-## 10. Reactive context và tác vụ nền
+## 10. Reactive contexts and background jobs
 
-### 10.1. Không giả định `ThreadLocal` luôn đi cùng thao tác reactive
+### 10.1. Do not assume `ThreadLocal` follows reactive operations
 
-Trong một luồng reactive, công việc có thể tiếp tục trên thread khác. Provider đọc một `ThreadLocal` có thể không thấy tenant hoặc thấy trạng thái không thuộc thao tác đó.
+In a reactive flow, work can resume on another thread. A provider reading a `ThreadLocal` may see no tenant or see state belonging to a different operation.
 
-Spring Data có abstraction `ReactiveEvaluationContextExtension` cho tích hợp reactive ở những module/phiên bản hỗ trợ. Khi sử dụng, cần xác định cách lấy dữ liệu từ reactive context và cách module đưa extension vào quá trình đánh giá.
+Spring Data provides the `ReactiveEvaluationContextExtension` abstraction for reactive integration in supporting modules/versions. When using it, determine how data is read from the reactive context and how the module incorporates the extension into evaluation.
 
-Không chuyển một nguồn dữ liệu reactive thành blocking call trong getter đồng bộ chỉ để khớp một ví dụ. Chọn đúng cơ chế tích hợp theo pipeline thực tế và kiểm tra việc lan truyền context.
+Do not turn a reactive data source into a blocking call inside a synchronous getter just to match an example. Choose the integration mechanism matching your actual pipeline and verify context propagation.
 
-### 10.2. Tác vụ nền cần tenant tường minh
+### 10.2. Background jobs need an explicit tenant
 
-Một job chạy ngoài request có thể không có tenant hiện tại. Cần thiết lập phạm vi tenant theo hợp đồng của job hoặc dùng phương thức repository nhận tenant tường minh khi thích hợp.
+A job running outside a request may have no current tenant. Establish the tenant scope per the job's contract or use repository methods taking an explicit tenant when appropriate.
 
-Extension không tự suy ra tenant từ entity sắp đọc hay từ một tham số không liên quan. Một lỗi thiếu ngữ cảnh rõ ràng dễ xử lý hơn việc âm thầm chạy với dữ liệu tenant khác.
+An extension does not infer the tenant from the entity about to be read or from an unrelated parameter. A clear missing-context error is easier to handle than silently running against another tenant's data.
 
-## 11. Dữ liệu biểu thức và phạm vi tin cậy
+## 11. Expression data and trust boundaries
 
-Expression text và expression input có vai trò khác nhau. Trong ví dụ, query chứa biểu thức do ứng dụng viết, còn tenant ID là một giá trị được cung cấp cho biểu thức.
+Expression text and expression input serve different roles. In the example, the query contains an application-written expression, while the tenant ID is a value supplied to that expression.
 
-Giữ phần expression text trong cấu hình hoặc code do ứng dụng kiểm soát. Nếu cần tìm theo chuỗi người dùng nhập, đưa chuỗi đó vào một giá trị tham số theo API của module, không parse nó thành một biểu thức có khả năng truy cập root methods.
+Keep expression text in application-controlled configuration or code. When searching by a user-entered string, pass that string as a parameter value per the module's API rather than parsing it into an expression capable of invoking root methods.
 
-Việc root có nhiều method hoặc dùng context có khả năng phân giải rộng làm hợp đồng biểu thức lớn hơn. Chỉ công bố những dữ liệu và helper mà query cần dùng.
+Giving the root many methods or using a context with broad resolution capabilities widens the expression contract. Expose only the data and helpers the query needs.
 
-Một helper biểu thức nên dễ dự đoán:
+An expression helper should be predictable:
 
-- Không thay đổi dữ liệu hoặc trạng thái người dùng.
-- Không thực hiện truy vấn phụ cho mỗi lần đánh giá nếu có thể chuẩn bị dữ liệu trước.
-- Không đưa payload request hoặc giá trị nhạy cảm vào thông báo lỗi không cần thiết.
-- Có quy tắc rõ khi dữ liệu bắt buộc không tồn tại.
+- Do not mutate data or user state.
+- Do not run extra queries per evaluation if data can be prepared beforehand.
+- Do not include request payloads or sensitive values unnecessarily in error messages.
+- Have clear rules when required data is missing.
 
-Đây là các lựa chọn trực tiếp liên quan đến ví dụ context động, giúp biểu thức có hành vi dễ kiểm chứng.
+These choices relate directly to the dynamic context example and make expression behavior easier to verify.
 
-## 12. Kiểm chứng từ extension đến query thật
+## 12. Verifying from the extension to real queries
 
-Các tình huống dưới đây hướng dẫn triển khai; bài học không báo cáo kết quả đã chạy trên một module hay database cụ thể.
+The scenarios below guide implementation; this lesson does not report results from having run against a specific module or database.
 
-### 12.1. Kiểm tra dữ liệu extension cung cấp
+### 12.1. Verifying data provided by the extension
 
-Với một provider giả lập, xác nhận:
+With a mock provider, verify:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 | --- | --- |
-| Provider trả `tenant-a` | Properties có `tenantId = tenant-a` |
-| Provider trả `tenant-b` trong thao tác khác | Kết quả mới thuộc `tenant-b` |
-| Provider báo thiếu tenant | Thao tác bị từ chối theo hợp đồng |
-| Provider trả null hoặc chuỗi trắng | Extension trong ví dụ từ chối |
-| Root nhận `tenant-a` | Getter trả `tenant-a` và helper dùng cùng snapshot |
+| Provider returns `tenant-a` | Properties contain `tenantId = tenant-a` |
+| Provider returns `tenant-b` in another operation | New result belongs to `tenant-b` |
+| Provider reports missing tenant | Operation is rejected per contract |
+| Provider returns null or whitespace | Example extension rejects it |
+| Root receives `tenant-a` | Getter returns `tenant-a` and helper uses the same snapshot |
 
-Chỉ kiểm tra `getProperties()` đúng chưa đủ để xác nhận query infrastructure đã dùng extension.
+Testing `getProperties()` alone is not enough to confirm that the query infrastructure uses the extension.
 
-### 12.2. Kiểm tra phân giải biểu thức với provider thực tế
+### 12.2. Verifying expression resolution with the real provider
 
-Sử dụng đúng provider/context mà cấu hình của project hỗ trợ, xác nhận:
+Using the exact provider/context supported by your project's configuration, verify:
 
-- `appTenant.tenantId` được phân giải qua extension đã đăng ký.
-- Tên ID và tên property khớp giữa cấu hình và biểu thức.
-- Root getter và helper public được phát hiện nếu dùng phương án root.
-- Các extensions có cùng tên property vẫn được phân biệt qua ID.
-- Hai lần đánh giá ở hai phạm vi tenant không dùng lại dữ liệu sai phạm vi.
+- `appTenant.tenantId` resolves through the registered extension.
+- The ID and property name match between configuration and expression.
+- Root getters and public helpers are discovered if using the root approach.
+- Extensions sharing the same property name remain distinguishable via their IDs.
+- Two evaluations in two tenant scopes do not reuse out-of-scope data.
 
-Một test chỉ tạo `StandardEvaluationContext` rồi tự thêm property có thể kiểm tra SpEL thuần túy nhưng bỏ qua hoàn toàn cơ chế extension mà ứng dụng cần dùng.
+A test that merely instantiates `StandardEvaluationContext` and adds properties manually may test plain SpEL while completely bypassing the extension mechanism the application relies on.
 
-### 12.3. Kiểm tra repository tích hợp
+### 12.3. Verifying repository integration
 
-Tạo dữ liệu có cùng mã `ORD-42` ở `tenant-a` và `tenant-b`. Sau đó thực hiện phương thức query ở hai phạm vi tenant:
+Create data with the same code `ORD-42` in `tenant-a` and `tenant-b`. Then invoke the query method in both tenant scopes:
 
-| Ngữ cảnh | Kỳ vọng |
+| Context | Expectation |
 | --- | --- |
-| Tenant A | Trả đơn của A |
-| Tenant B | Trả đơn của B |
-| Không có tenant | Từ chối thao tác theo thiết kế |
+| Tenant A | Returns A's order |
+| Tenant B | Returns B's order |
+| No tenant | Rejects operation per design |
 
-Kiểm tra này có ý nghĩa hơn việc chỉ quan sát chuỗi query, vì nó xác nhận extension, context, binding và query thực thi cùng hoạt động.
+This test is more meaningful than merely inspecting the query string, because it confirms the extension, context, binding, and executed query work together.
 
-Nếu ứng dụng dùng count query cho phân trang, projection, update, native query hoặc đường truy cập khác, cần xác nhận hành vi của chính các đường đó. Không suy ra một query thành công sẽ chứng minh toàn bộ repository có cùng cách đánh giá biểu thức.
+If the application uses count queries for paging, projections, updates, native queries, or other access paths, verify the behavior of those paths as well. Do not assume one successful query proves the entire repository evaluates expressions the same way.
 
-### 12.4. Kiểm tra các đặc điểm vận hành thực sự sử dụng
+### 12.4. Verifying operational characteristics actually used
 
-Nếu có thực thi bất đồng bộ hoặc reactive, kiểm tra context qua đúng điểm chuyển luồng. Nếu có tác vụ nền, kiểm tra cách job thiết lập tenant. Nếu có cache kết quả query, kiểm tra khóa cache có phân biệt các phạm vi dữ liệu cần thiết.
+If asynchronous or reactive execution is present, test context across actual thread switches. If background jobs exist, check how jobs establish the tenant. If query results are cached, check that cache keys distinguish all required data scopes.
 
-Chỉ mở rộng kiểm tra theo những đường ứng dụng sử dụng; không cần tạo một tập giả định cho mọi store.
+Extend verification only along paths the application actually uses; there is no need to invent assumptions across every store.
 
-## 13. Lỗi thường gặp và cách khoanh vùng
+## 13. Common errors and how to isolate them
 
-| Hiện tượng | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Causes to check | How to handle |
 | --- | --- | --- |
-| Không tìm thấy `appTenant` | Bean chưa được phát hiện; ID sai; provider không hỗ trợ extension | Xác định context thực tế và cách đăng ký |
-| Đổi thành `#appTenant` rồi nhận null | Đang dùng cú pháp biến nhưng không đăng ký biến tương ứng | Kiểm tra hợp đồng phân giải extension và biến |
-| Có extension bean nhưng parser riêng không nhìn thấy | Context được tạo ngoài hạ tầng hỗ trợ extensions | Cấu hình provider phù hợp cho đường parse đó |
-| Root có getter nhưng không truy cập được | Metadata kiểu root hoặc public API không được khám phá đúng | Kiểm tra kiểu trả về, proxy và phiên bản API |
-| Tenant bị giữ nguyên giữa nhiều request | Snapshot/cache hoặc field singleton có phạm vi sai | Kiểm tra toàn bộ đường tạo context và lấy dữ liệu |
-| Query reactive không có tenant | Nguồn ngữ cảnh phụ thuộc thread cũ | Dùng cơ chế lan truyền context phù hợp |
-| Query lỗi binding hoặc sai cú pháp | Dùng cú pháp expression của module khác hoặc sai vị trí | Đối chiếu điểm tích hợp query của module hiện tại |
-| `${appTenant.tenantId}` không hoạt động | Nhầm placeholder với SpEL extension | Chọn đúng nguồn dữ liệu và cú pháp |
-| Helper bị gọi nhiều lần ngoài dự kiến | Phụ thuộc vào số lần đánh giá hoặc có side effect | Làm helper thuần túy và bỏ phụ thuộc số lần gọi |
-| Một query có tenant nhưng đường khác vẫn thấy dữ liệu rộng hơn | Giới hạn tenant chỉ có trong query đã viết | Kiểm tra các phương thức và phạm vi truy cập thực tế |
+| `appTenant` not found | Bean not discovered; wrong ID; provider does not support extensions | Identify the actual context and registration mechanism |
+| Switching to `#appTenant` yields null | Using variable syntax without registering a matching variable | Check extension vs. variable resolution contracts |
+| Extension bean exists but custom parser misses it | Context created outside extension-aware infrastructure | Configure an appropriate provider for that parse path |
+| Root has getter but cannot be accessed | Root type metadata or public API not discovered properly | Check return type, proxies, and API version |
+| Tenant stays sticky across requests | Improperly scoped snapshot/cache or singleton field | Trace the entire context creation and data retrieval path |
+| Reactive query has no tenant | Context source tied to old thread | Use an appropriate context propagation mechanism |
+| Query bind error or syntax error | Using another module's expression syntax or wrong position | Check the current module's query integration point |
+| `${appTenant.tenantId}` does not work | Confusing placeholders with SpEL extensions | Use the right data source and syntax |
+| Helper called more times than expected | Relying on evaluation count or having side effects | Make helpers pure and remove call-count assumptions |
+| One query filters by tenant while another sees broader data | Tenant restriction only exists in the written query | Audit all methods and actual access paths |
 
-Khi gặp lỗi, cần xác định trước lỗi nằm ở phát hiện extension, tạo context, phân giải thành viên, tính giá trị hay binding query. Các lớp lỗi này có nguyên nhân và cách sửa khác nhau.
+When an error occurs, first pinpoint whether the failure lies in extension discovery, context creation, member resolution, value computation, or query binding. These failure layers have different causes and fixes.
 
-## 14. Tự kiểm tra mức hiểu
+## 14. Self-check understanding
 
-**Extension ID có nên thay đổi theo tenant hiện tại không?**
+**Should the extension ID change with the current tenant?**
 
-Không. ID nhận diện extension như `appTenant`; tenant hiện tại là dữ liệu bên trong extension.
+No. The ID identifies the extension such as `appTenant`; the current tenant is data inside the extension.
 
-**Có extension bean thì mọi SpEL expression trong ứng dụng đều truy cập được nó chưa?**
+**Does having an extension bean mean every SpEL expression in the application can access it?**
 
-Chưa. Context dùng để đánh giá phải được cấu hình qua hạ tầng nhận biết extension đó.
+Not yet. The context used for evaluation must be configured through infrastructure that recognizes that extension.
 
-**`appTenant.tenantId` và `#appTenant.tenantId` có tự tương đương không?**
+**Are `appTenant.tenantId` and `#appTenant.tenantId` automatically equivalent?**
 
-Không. Một tên được phân giải qua extension khác với một biến SpEL. Cách đăng ký và cú pháp phải khớp nhau.
+No. An extension-resolved name differs from a SpEL variable. Registration and syntax must match.
 
-**Khi nào dùng properties, khi nào dùng root object?**
+**When should you use properties vs. a root object?**
 
-Properties phù hợp với vài giá trị theo tên. Root object phù hợp với một API có kiểu, getters và helper liên quan. Tránh công bố trùng cùng một tên qua nhiều cơ chế.
+Properties fit a few named values. A root object fits a typed API with related getters and helpers. Avoid publishing the same name through multiple mechanisms.
 
-**Vì sao không lưu tenant hiện tại trong constructor singleton?**
+**Why shouldn't you store the current tenant in a singleton constructor?**
 
-Vì tenant thuộc phạm vi thao tác, còn singleton có vòng đời dài hơn. Giá trị chụp lúc khởi tạo có thể thiếu hoặc thuộc một thao tác khác.
+Because the tenant is operation-scoped, while a singleton has a longer lifecycle. A value captured at initialization may be missing or belong to another operation.
 
-**Một query dùng tenant extension có tự làm toàn bộ repository giới hạn theo tenant không?**
+**Does one query using a tenant extension automatically scope the entire repository by tenant?**
 
-Không. Phải thiết kế và xác nhận từng đường truy cập dữ liệu cần cùng ràng buộc.
+No. You must design and verify every data-access path that requires the same constraint.
 
-**Có thể dùng `${...}` để đọc property do extension cung cấp không?**
+**Can `${...}` be used to read a property provided by an extension?**
 
-Không tự động. Placeholder cấu hình và phân giải SpEL qua extension là hai cơ chế khác nhau.
+Not automatically. Configuration placeholders and SpEL resolution via extensions are two separate mechanisms.
 
-## 15. Nguyên tắc áp dụng
+## 15. Application principles
 
-`EvaluationContextExtension` giúp mở rộng dữ liệu và hành vi mà biểu thức có thể sử dụng trong context hỗ trợ của Spring Data. Hãy chọn ID ổn định, công bố API nhỏ và xác định rõ nguồn dữ liệu theo phạm vi thực thi.
+`EvaluationContextExtension` helps extend the data and behavior available to expressions in supporting Spring Data contexts. Choose stable IDs, expose small APIs, and clearly define data sources per execution scope.
 
-Khi đưa extension vào repository query, kiểm tra riêng cơ chế đăng ký, cách phân giải biểu thức, binding tham số và hành vi của module store. Với dữ liệu động như tenant, tính đúng đắn còn phụ thuộc vòng đời context, cache và cách lan truyền ngữ cảnh qua các đường thực thi.
+When bringing extensions into repository queries, separately verify bean discovery, expression resolution, parameter binding, and store module behavior. For dynamic data such as tenants, correctness also depends on context lifecycles, caching, and context propagation across execution paths.
 
-Một tích hợp hoàn chỉnh cần thống nhất **extension được phát hiện, giá trị đúng phạm vi, biểu thức đúng cú pháp và query được thực thi theo hợp đồng đã chọn**.
+A complete integration aligns **discovered extensions, properly scoped values, valid expression syntax, and queries executed under the chosen contract**.

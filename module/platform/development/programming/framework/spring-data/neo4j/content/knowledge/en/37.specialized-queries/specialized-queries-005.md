@@ -1,92 +1,92 @@
-# Vector search theo phiên bản Neo4j và tách biệt với khả năng mapping SDN
+# Vector Search by Neo4j Version and Separation from SDN Mapping Capabilities
 
-Vector search (tìm kiếm vector) giúp tìm các node hoặc relationship có embedding gần với một vector truy vấn trong không gian nhiều chiều. Ứng dụng thường dùng kỹ thuật này để tìm nội dung có ý nghĩa tương tự, gợi ý sản phẩm, tìm tài liệu liên quan hoặc kết hợp tìm kiếm ngữ nghĩa với tìm kiếm từ khóa.
+Vector search finds nodes or relationships whose embeddings are close to a query vector in a high-dimensional space. Applications commonly use this technique to find semantically similar content, recommend products, locate related documents, or combine semantic search with keyword search.
 
-Trong Spring Data Neo4j (SDN), cần phân biệt ba trách nhiệm:
+In Spring Data Neo4j (SDN), three responsibilities must be distinguished:
 
-1. **Tạo embedding**: gọi mô hình embedding hoặc thuật toán khác để biến nội dung thành dãy số. Đây là trách nhiệm của ứng dụng hoặc dịch vụ AI.
-2. **Lưu và mapping vector**: ghi vector vào property của node/relationship. SDN có thể ánh xạ kiểu vector được hỗ trợ sang Neo4j.
-3. **Tìm kiếm vector**: tạo vector index và truy vấn các láng giềng gần nhất bằng Cypher hoặc repository vector search của SDN.
+1. **Generating embeddings**: calling an embedding model or another algorithm to convert content into a sequence of numbers. This is the responsibility of the application or an AI service.
+2. **Storing and mapping vectors**: writing vectors to node/relationship properties. SDN can map supported vector types to Neo4j.
+3. **Vector searching**: creating vector indexes and querying nearest neighbors using Cypher or SDN's repository vector search.
 
-SDN không tự sinh embedding chỉ vì entity có field vector, và việc mapping một property vector không tự tạo vector index. Database phải có index tương thích trước khi truy vấn tìm kiếm.
+SDN does not automatically generate embeddings just because an entity has a vector field, and mapping a vector property does not automatically create a vector index. The database must have a compatible index before running search queries.
 
-## 1. Embedding và vector search giải quyết vấn đề gì?
+## 1. What Problem Do Embeddings and Vector Search Solve?
 
-Giả sử ứng dụng lưu nội dung mô tả phim. Tìm theo từ khóa có thể tìm được phim chứa chính xác từ “không gian”, nhưng bỏ lỡ phim diễn tả cùng chủ đề bằng các cụm từ khác. Một mô hình embedding có thể biến mô tả thành vector sao cho những nội dung gần nghĩa nằm gần nhau trong không gian vector.
+Suppose an application stores movie descriptions. Keyword search can find movies containing the exact word "space," but miss movies expressing the same theme with different phrasing. An embedding model can transform descriptions into vectors such that semantically similar content sits close together in vector space.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
-Mô tả phim A  ──> [0.12, -0.31, 0.88, ...]
-Mô tả phim B  ──> [0.10, -0.29, 0.84, ...]
-Mô tả phim C  ──> [-0.71, 0.22, 0.03, ...]
+Movie A description ──> [0.12, -0.31, 0.88, ...]
+Movie B description ──> [0.10, -0.29, 0.84, ...]
+Movie C description ──> [-0.71, 0.22, 0.03, ...]
 
-Vector truy vấn ──> [0.11, -0.30, 0.86, ...]
+Query vector        ──> [0.11, -0.30, 0.86, ...]
 
-Khoảng cách giữa vector truy vấn và A/B nhỏ hơn so với C.
+The distance between the query vector and A/B is smaller than to C.
 ```
 
-Vector index giúp Neo4j tìm nhanh một tập ứng viên gần nhất thay vì tính khoảng cách với mọi vector trong graph. Đây thường là **approximate nearest neighbor (ANN)**: kết quả gần với top K chính xác nhưng không được bảo đảm luôn là K vector gần nhất tuyệt đối.
+A vector index lets Neo4j quickly find a set of nearest candidates instead of computing distances against every vector in the graph. This is typically **approximate nearest neighbor (ANN)** search: results are close to the exact top K, though not guaranteed to always be the absolute closest K vectors.
 
-Vector search không hiểu nội dung văn bản theo cách con người hiểu. Chất lượng kết quả phụ thuộc vào mô hình tạo embedding, cách chuẩn hóa dữ liệu, ngôn ngữ, miền nghiệp vụ và việc dùng cùng một mô hình cho vector lưu trữ lẫn vector truy vấn.
+Vector search does not understand text the way humans do. Result quality depends on the embedding model, data normalization, language, business domain, and using the same model for both stored vectors and query vectors.
 
-## 2. Ba lớp cần tách biệt trong ứng dụng SDN
+## 2. Three Layers to Separate in an SDN Application
 
-| Lớp | Trách nhiệm | Công cụ hoặc thành phần |
+| Layer | Responsibility | Tool or Component |
 |---|---|---|
-| Sinh embedding | Chuyển text/image/dữ liệu graph thành vector | Embedding model, dịch vụ AI hoặc thuật toán GDS |
-| Mapping và lưu trữ | Chuyển Java value thành property Neo4j | SDN entity mapping, converter, Neo4j Driver |
-| Tìm kiếm | Lập chỉ mục vector và truy xuất láng giềng gần nhất | Neo4j vector index, Cypher, SDN repository hoặc Neo4jClient |
+| Embedding generation | Convert text/image/graph data into vectors | Embedding model, AI service, or GDS algorithm |
+| Mapping and storage | Convert Java values to Neo4j properties | SDN entity mapping, converters, Neo4j Driver |
+| Searching | Index vectors and retrieve nearest neighbors | Neo4j vector index, Cypher, SDN repository, or Neo4jClient |
 
-Ví dụ luồng xử lý:
+Example processing flow:
 
 ```mermaid
 flowchart TD
-    A["Nội dung phim"] --> B["Embedding service"]
-    B --> C["Vector embedding"]
-    C --> D["SDN lưu property embedding"]
+    A["Movie content"] --> B["Embedding service"]
+    B --> C["Embedding vector"]
+    C --> D["SDN saves embedding property"]
     D --> E["Neo4j vector index"]
-    Q["Nội dung truy vấn"] --> R["Embedding service cùng model"]
+    Q["Query text"] --> R["Embedding service with same model"]
     R --> S["Query vector"]
     S --> T["Vector search"]
     E --> T
-    T --> U["Node gần nhất + similarity score"]
-    U --> V["SDN mapping thành entity/DTO"]
+    T --> U["Nearest nodes + similarity score"]
+    U --> V["SDN maps to entity/DTO"]
 ```
 
-Điểm quan trọng: vector index thuộc schema và query engine của Neo4j. SDN có thể ánh xạ entity hoặc cung cấp API repository tiện lợi để gọi vector index, nhưng không thay thế bước tạo index trong database.
+Key point: a vector index belongs to Neo4j's schema and query engine. SDN can map entities or provide convenient repository APIs to invoke vector indexes, but it does not replace creating the index in the database.
 
-## 3. Lịch sử hỗ trợ vector index theo phiên bản Neo4j
+## 3. History of Vector Index Support by Neo4j Version
 
-Vector search phát triển qua nhiều bản Neo4j. Không nên sao chép một câu truy vấn từ tài liệu phiên bản mới rồi mặc định server 5.x cũ có thể chạy:
+Vector search evolved across multiple Neo4j releases. Do not copy a query from newer documentation and assume an older 5.x server can run it:
 
-| Phiên bản Neo4j | Thay đổi chính | Cách làm việc phù hợp |
+| Neo4j Version | Key Changes | Appropriate Approach |
 |---|---|---|
-| 5.13 | Vector index đạt GA cho node; dữ liệu là LIST số | Vector index và procedure queryNodes |
-| 5.15 | Có cú pháp Cypher CREATE VECTOR INDEX; trước đó việc tạo index dùng procedure legacy | Dùng CREATE VECTOR INDEX nếu server hỗ trợ |
-| 5.18 | Bổ sung vector index cho relationship và procedure queryRelationships | Có thể tìm node hoặc relationship |
-| 5.23 | Có thể bỏ một số cấu hình index bắt buộc trước đây; vẫn nên khai báo dimension và similarity rõ ràng | Giữ cấu hình index tường minh để kiểm tra dữ liệu |
-| 2025.10 | Bổ sung giá trị native VECTOR trong Cypher 25 | Có thể lưu LIST hoặc VECTOR tùy edition và storage format |
-| 2026.01 | Bổ sung SEARCH clause cho vector index; hỗ trợ nhiều label/type và property phụ để lọc trong index | Ưu tiên SEARCH trên Cypher 25 |
-| 2026.04 | Procedure queryNodes/queryRelationships bị deprecated | Chuyển truy vấn mới sang SEARCH |
-| 2026.06 | Bổ sung predicate IN trong WHERE filter của SEARCH | Có thể lọc theo danh sách giá trị trong index |
-| 2026.07 | Bổ sung High Fidelity Quantized (HFQ) vector search | Có thêm lựa chọn tối ưu dung lượng/độ chính xác theo provider |
+| 5.13 | Vector index reaches GA for nodes; data stored as numeric LIST | Vector index and queryNodes procedure |
+| 5.15 | Cypher `CREATE VECTOR INDEX` syntax added; earlier index creation used legacy procedures | Use `CREATE VECTOR INDEX` if the server supports it |
+| 5.18 | Added vector indexes for relationships and `queryRelationships` procedure | Can search nodes or relationships |
+| 5.23 | Some previously mandatory index settings may be omitted; still recommended to declare dimension and similarity explicitly | Keep index configuration explicit for data validation |
+| 2025.10 | Added native `VECTOR` value type in Cypher 25 | Can store `LIST` or `VECTOR` depending on edition and storage format |
+| 2026.01 | Added `SEARCH` clause for vector indexes; supports multiple labels/types and secondary properties for in-index filtering | Prefer `SEARCH` on Cypher 25 |
+| 2026.04 | `queryNodes`/`queryRelationships` procedures deprecated | Migrate new queries to `SEARCH` |
+| 2026.06 | Added `IN` predicate in `SEARCH` `WHERE` filters | Can filter by lists of values inside the index |
+| 2026.07 | Added High Fidelity Quantized (HFQ) vector search | Adds options to optimize storage/accuracy depending on provider |
 
-Vector index đạt GA từ Neo4j 5.13, nhưng cú pháp Cypher CREATE VECTOR INDEX cho node xuất hiện từ 5.15; trước đó node index được tạo bằng procedure legacy. Relationship vector index và procedure queryRelationships xuất hiện từ 5.18. Đây là các mốc khác nhau. Nếu đang nâng cấp từ bản 5.13 hoặc 5.14, hãy kiểm tra đúng API tạo index của server thay vì chỉ dựa vào mốc GA.
+Vector indexes reached GA in Neo4j 5.13, while the Cypher `CREATE VECTOR INDEX` syntax for nodes arrived in 5.15; before that, node indexes were created via legacy procedures. Relationship vector indexes and the `queryRelationships` procedure arrived in 5.18. These are distinct milestones. If upgrading from 5.13 or 5.14, check the exact server index-creation API rather than relying solely on the GA milestone.
 
-### VECTOR native và LIST khác nhau thế nào?
+### How Do Native VECTOR and LIST Differ?
 
-- Trên các phiên bản hỗ trợ trước Neo4j 2025.10, embedding thường được lưu thành property dạng LIST số nguyên hoặc số thực.
-- Từ Neo4j 2025.10, Cypher 25 có thêm kiểu giá trị VECTOR chuyên biệt, được kiểm tra dimension và similarity theo index.
-- Vector index dùng được trong Community Edition và Enterprise Edition. Community Edition có thể lập chỉ mục các property dạng LIST số; lưu property native VECTOR yêu cầu block format, hiện có trên Enterprise Edition và Aura.
+- On supported versions prior to Neo4j 2025.10, embeddings are typically stored as numeric `LIST` properties (integers or floats).
+- Starting in Neo4j 2025.10, Cypher 25 adds a dedicated `VECTOR` value type, validated for dimension and similarity according to the index.
+- Vector indexes work in both Community Edition and Enterprise Edition. Community Edition can index numeric `LIST` properties; storing native `VECTOR` properties requires the block format, currently available on Enterprise Edition and Aura.
 
-Nếu ứng dụng cần chạy trên nhiều edition hoặc nhiều phiên bản server, LIST là dạng tương thích rộng hơn. Không dùng kiểu VECTOR native trước khi xác nhận edition, storage format và phiên bản Cypher của môi trường đích.
+If the application must run across multiple editions or server versions, `LIST` has broader compatibility. Do not use the native `VECTOR` type before confirming the edition, storage format, and Cypher version of your target environment.
 
-## 4. Chọn dimension và similarity function
+## 4. Choosing Dimension and Similarity Function
 
-Mỗi embedding model tạo vector với số chiều xác định, chẳng hạn 384, 768, 1536 hoặc 3072. Dimension trong index phải khớp với vector lưu và vector truy vấn.
+Each embedding model produces vectors with a fixed dimension, such as 384, 768, 1536, or 3072. The dimension in the index must match both stored vectors and query vectors.
 
-Tạo vector index cho phim:
+Creating a vector index for movies:
 
 ```cypher
 CREATE VECTOR INDEX movie_embedding_idx IF NOT EXISTS
@@ -99,24 +99,24 @@ OPTIONS {
 };
 ```
 
-Ví dụ dùng 1536 chiều chỉ đúng nếu embedding model thực sự trả về vector 1536 chiều. Không chọn dimension theo ví dụ trên mạng hoặc theo số phần tử của một vector mẫu ngẫu nhiên.
+An example using 1536 dimensions is only valid if your embedding model actually returns 1536-dimensional vectors. Do not pick a dimension from an online example or from the length of an arbitrary sample vector.
 
-Hai similarity function chính:
+Two main similarity functions:
 
-| Hàm | Đặc điểm | Khi nào cân nhắc |
+| Function | Characteristics | When to Consider |
 |---|---|---|
-| Cosine | So sánh góc giữa hai vector, ít phụ thuộc độ lớn vector | Thường dùng cho text embedding khi mô hình khuyến nghị cosine |
-| Euclidean | So sánh khoảng cách hình học giữa hai vector | Khi mô hình hoặc bài toán được thiết kế theo khoảng cách Euclidean |
+| Cosine | Compares the angle between two vectors, largely independent of vector magnitude | Commonly used for text embeddings when recommended by the model |
+| Euclidean | Compares the geometric distance between two vectors | When the model or problem is designed for Euclidean distance |
 
-Không mặc định cosine luôn đúng cho mọi mô hình. Hãy xem tài liệu của embedding model để chọn metric tương ứng. Với vector đã L2-normalize, cosine và Euclidean có thể cho cùng thứ tự xếp hạng.
+Do not assume cosine is always right for every model. Check the embedding model's documentation to choose the corresponding metric. For L2-normalized vectors, cosine and Euclidean can yield the same ranking order.
 
-Index nên khai báo dimension và similarity function rõ ràng. Điều này giúp phát hiện sớm vector sai chiều hoặc không phù hợp metric thay vì để dữ liệu nhiều loại dimension cùng tồn tại trong một index.
+Indexes should explicitly declare dimension and similarity function. This helps catch wrong-dimension vectors or metric mismatches early rather than allowing data with mixed dimensions into a single index.
 
-## 5. Lưu embedding vào entity bằng Spring Data Neo4j
+## 5. Storing Embeddings in Entities with Spring Data Neo4j
 
-Spring Data cung cấp kiểu vector dùng chung là org.springframework.data.domain.Vector. SDN hiện hỗ trợ mapping kiểu này thành property vector của Neo4j thông qua cơ chế ghi vector chuyên dụng.
+Spring Data provides the shared vector type `org.springframework.data.domain.Vector`. SDN currently supports mapping this type to a Neo4j vector property via a dedicated vector writing mechanism.
 
-Ví dụ entity:
+Example entity:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -153,7 +153,7 @@ public class Movie {
 }
 ```
 
-Tạo giá trị vector:
+Creating a vector value:
 
 ```java
 Vector embedding = Vector.of(
@@ -166,20 +166,20 @@ movie.setEmbedding(embedding);
 movieRepository.save(movie);
 ```
 
-Ví dụ chỉ có ba phần tử để minh họa API. Nếu index được cấu hình 1536 chiều, vector thực tế phải có đúng 1536 phần tử.
+This example has only three elements to illustrate the API. If the index is configured for 1536 dimensions, the actual vector must have exactly 1536 elements.
 
-Một số điểm cần nhớ về mapping:
+Several mapping notes to remember:
 
-- Vector là kiểu dữ liệu biểu diễn một mảng số có độ dài cố định; không nên xem nó như một danh sách thuộc tính nghiệp vụ để sửa từng phần tử tùy ý.
-- SDN hỗ trợ mapping kiểu Vector sang property vector của node. Tài liệu mapping hiện hành giới hạn một property kiểu Vector trong một entity definition.
-- Neo4j lưu các giá trị số dưới dạng Cypher FLOAT 64-bit khi SDN ghi vector theo cơ chế hiện tại.
-- Entity không bắt buộc phải có property kiểu Vector mới có thể dùng repository @VectorSearch; repository search có thể hoạt động trực tiếp trên index.
+- `Vector` is a data type representing a fixed-length numeric array; do not treat it as a list of business attributes to mutate element-by-element arbitrarily.
+- SDN supports mapping `Vector` to a node vector property. Current mapping documentation limits this to one `Vector` property per entity definition.
+- Neo4j stores numeric values as 64-bit Cypher `FLOAT`s when SDN writes vectors under the current mechanism.
+- An entity does not strictly need a `Vector` property to use repository `@VectorSearch`; repository search can operate directly against the index.
 
-Nếu cần lưu nhiều embedding cho cùng một node, chẳng hạn embedding tiêu đề và embedding nội dung, hãy thiết kế cấu trúc dữ liệu rõ ràng như node con hoặc relationship riêng, mỗi vector index trỏ đến đúng property. Không khai báo nhiều field Vector trong cùng một entity rồi kỳ vọng SDN mapping hỗ trợ tất cả.
+If you need to store multiple embeddings for the same node—such as a title embedding and a content embedding—design an explicit data structure such as child nodes or separate relationships, with each vector index pointing to its respective property. Do not declare multiple `Vector` fields on the same entity expecting SDN mapping to support all of them.
 
-## 6. Tạo và kiểm tra vector index
+## 6. Creating and Checking a Vector Index
 
-Tạo index là thao tác quản lý schema Neo4j, thường được đặt trong migration Cypher:
+Index creation is a Neo4j schema operation, usually placed in a Cypher migration:
 
 ```cypher
 CREATE VECTOR INDEX movie_embedding_idx IF NOT EXISTS
@@ -192,7 +192,7 @@ OPTIONS {
 };
 ```
 
-Index được population ở background. Ngay sau khi chạy lệnh tạo, index có thể chưa dùng được. Kiểm tra trạng thái:
+Indexes are populated in the background. Immediately after running the create command, the index may not yet be usable. Check its state:
 
 ```cypher
 SHOW VECTOR INDEXES
@@ -203,15 +203,15 @@ RETURN name, state, populationPercent, entityType,
 ORDER BY name;
 ```
 
-Chỉ truy vấn sau khi index ở trạng thái ONLINE. Nếu index đang POPULATING, chờ quá trình tạo hoàn tất. Nếu FAILED, xem failure message và sửa dữ liệu hoặc cấu hình trước khi tiếp tục.
+Only query after the index is in the `ONLINE` state. If the index is `POPULATING`, wait for population to finish. If it is `FAILED`, inspect the failure message and fix the data or configuration before continuing.
 
-Neo4j chỉ cho một vector index trên cùng schema vector property. Không tạo hai index khác similarity function trên cùng label/property rồi kỳ vọng planner chọn giữa chúng. Nếu cần đổi metric hoặc model, cần kế hoạch migration và tái lập chỉ mục phù hợp.
+Neo4j allows only one vector index on the same schema vector property. Do not create two indexes with different similarity functions on the same label/property expecting the planner to pick between them. If you need to change metrics or models, plan an appropriate migration and re-indexing strategy.
 
-## 7. Tạo vector index cho relationship
+## 7. Creating a Vector Index for Relationships
 
-Từ Neo4j 5.18, vector index có thể lập chỉ mục property trên relationship. Trường hợp này hữu ích khi embedding mô tả chính mối quan hệ hoặc một sự kiện liên kết, ví dụ nội dung của một lượt đánh giá, một tương tác hoặc một quan hệ được trích xuất.
+Since Neo4j 5.18, vector indexes can index properties on relationships. This is useful when the embedding describes the relationship itself or a linked event, such as the content of a review, an interaction, or an extracted relation.
 
-Ví dụ:
+Example:
 
 ```cypher
 CREATE VECTOR INDEX review_embedding_idx IF NOT EXISTS
@@ -224,13 +224,13 @@ OPTIONS {
 };
 ```
 
-Relationship vector index có thể được truy vấn bằng procedure db.index.vector.queryRelationships() trên các phiên bản hỗ trợ procedure, hoặc bằng SEARCH clause từ Neo4j 2026.01. Trong SEARCH, biến được tìm kiếm phải là relationship variable nằm trong pattern của MATCH tương ứng.
+A relationship vector index can be queried using the `db.index.vector.queryRelationships()` procedure on versions supporting the procedure, or with the `SEARCH` clause starting in Neo4j 2026.01. In `SEARCH`, the searched variable must be a relationship variable in the corresponding `MATCH` pattern.
 
-Không chọn relationship index chỉ vì graph có nhiều relationship. Chỉ dùng khi embedding thực sự mô tả relationship và truy vấn cần tìm các quan hệ tương tự.
+Do not choose a relationship index simply because the graph has many relationships. Use it only when the embedding truly describes the relationship and queries need to find similar relationships.
 
-## 8. Truy vấn vector index trên Neo4j 5.x bằng procedure
+## 8. Querying a Vector Index on Neo4j 5.x with Procedures
 
-Trên Neo4j 5.x trước khi SEARCH clause được hỗ trợ, có thể truy vấn node vector index bằng procedure:
+On Neo4j 5.x before the `SEARCH` clause was supported, you can query a node vector index using a procedure:
 
 ```cypher
 CALL db.index.vector.queryNodes(
@@ -245,14 +245,14 @@ RETURN node.id AS id,
 ORDER BY score DESC;
 ```
 
-Các tham số:
+Parameters:
 
-- movie_embedding_idx: tên vector index đã tạo.
-- $topK: số láng giềng gần nhất muốn nhận.
-- $queryEmbedding: vector truy vấn có cùng dimension với index.
-- score: điểm similarity do vector index trả về.
+- `movie_embedding_idx`: name of the created vector index.
+- `$topK`: number of nearest neighbors to retrieve.
+- `$queryEmbedding`: query vector with the same dimension as the index.
+- `score`: similarity score returned by the vector index.
 
-Ví dụ tìm relationship:
+Example searching relationships:
 
 ```cypher
 CALL db.index.vector.queryRelationships(
@@ -265,11 +265,11 @@ RETURN relationship, score
 ORDER BY score DESC;
 ```
 
-Các procedure này hữu ích khi cần tương thích Neo4j 5.x. Từ Neo4j 2026.04, chúng được đánh dấu deprecated; code mới trên phiên bản hỗ trợ nên chuyển sang SEARCH clause.
+These procedures are useful when Neo4j 5.x compatibility is required. As of Neo4j 2026.04, they are marked deprecated; new code on supported versions should migrate to the `SEARCH` clause.
 
-## 9. Truy vấn vector index bằng SEARCH từ Neo4j 2026.01
+## 9. Querying a Vector Index with SEARCH Starting in Neo4j 2026.01
 
-Từ Neo4j 2026.01, Cypher 25 bổ sung SEARCH subclause trong MATCH hoặc OPTIONAL MATCH. Đây là cách ưu tiên để truy vấn vector index ở các phiên bản mới:
+Starting in Neo4j 2026.01, Cypher 25 adds the `SEARCH` subclause inside `MATCH` or `OPTIONAL MATCH`. This is the preferred way to query vector indexes on newer versions:
 
 ```cypher
 CYPHER 25
@@ -285,23 +285,23 @@ RETURN m.id AS id,
 ORDER BY similarity DESC;
 ```
 
-SEARCH có các thành phần:
+`SEARCH` has these components:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 |---|---|
-| m | Biến node hoặc relationship nằm trong pattern MATCH |
-| VECTOR INDEX movie_embedding_idx | Tên index đã tạo |
-| FOR $queryEmbedding | Vector dùng để tìm láng giềng |
-| LIMIT $topK | Số ứng viên ANN muốn lấy |
-| SCORE AS similarity | Yêu cầu trả thêm điểm similarity |
+| `m` | Node or relationship variable in the `MATCH` pattern |
+| `VECTOR INDEX movie_embedding_idx` | Name of the created index |
+| `FOR $queryEmbedding` | Vector used to find neighbors |
+| `LIMIT $topK` | Number of ANN candidates to retrieve |
+| `SCORE AS similarity` | Requests returning the similarity score |
 
-SEARCH chỉ là subclause của MATCH hoặc OPTIONAL MATCH, không phải một câu lệnh độc lập. Biến được tìm phải được khai báo trong pattern cùng MATCH đó.
+`SEARCH` is only a subclause of `MATCH` or `OPTIONAL MATCH`, not a standalone statement. The searched variable must be declared in the pattern of that same `MATCH`.
 
-Ví dụ trên yêu cầu Cypher 25. Nếu server hỗ trợ Neo4j 2026.01 nhưng database hoặc query đang dùng Cypher 5, SEARCH có thể không hợp lệ. Hãy xác nhận phiên bản ngôn ngữ truy vấn và cấu hình tương ứng.
+The example above requires Cypher 25. If the server supports Neo4j 2026.01 but the database or query is using Cypher 5, `SEARCH` may not be valid. Verify the query language version and configure it accordingly.
 
-### Tìm vector gần một node nguồn
+### Finding Vectors Near a Source Node
 
-Có thể lấy embedding từ một node nguồn ở MATCH trước rồi dùng làm vector truy vấn cho MATCH tìm kiếm:
+You can retrieve an embedding from a source node in an earlier `MATCH` and use it as the query vector for the search `MATCH`:
 
 ```cypher
 CYPHER 25
@@ -317,13 +317,13 @@ RETURN candidate.title AS title,
 ORDER BY similarity DESC;
 ```
 
-Không tham chiếu property của chính biến candidate bên trong biểu thức FOR của SEARCH candidate. Vector truy vấn phải đến từ tham số hoặc một biến nguồn khác, không phải biến đang được vector index tìm kiếm.
+Do not reference a property of the `candidate` variable itself inside the `FOR` expression of `SEARCH candidate`. The query vector must come from a parameter or another source variable, not the variable currently being searched by the vector index.
 
-## 10. Lọc metadata ngay trong vector index
+## 10. Filtering Metadata Directly Inside the Vector Index
 
-Một truy vấn có thể cần vừa tìm nội dung gần nghĩa, vừa giới hạn theo thể loại, trạng thái hoặc năm phát hành. Từ Neo4j 2026.01, vector index hỗ trợ thêm các property phụ để dùng trong bộ lọc của SEARCH.
+A query may need to find semantically similar content while also restricting by genre, status, or release year. Starting in Neo4j 2026.01, vector indexes support additional secondary properties for use in `SEARCH` filters.
 
-Khi tạo index, khai báo property vector và các property lọc riêng:
+When creating the index, declare the vector property and filter properties separately:
 
 ```cypher
 CREATE VECTOR INDEX movie_embedding_filtered_idx IF NOT EXISTS
@@ -337,9 +337,9 @@ OPTIONS {
 };
 ```
 
-WITH chỉ thêm metadata phục vụ filter. Index vẫn chỉ có một vector property là embedding; không phải composite vector index chứa nhiều embedding.
+`WITH` only adds metadata for filtering. The index still has only one vector property (`embedding`); it is not a composite vector index holding multiple embeddings.
 
-Truy vấn có filter trong SEARCH:
+Query with a filter inside `SEARCH`:
 
 ```cypher
 CYPHER 25
@@ -358,9 +358,9 @@ RETURN m.title AS title,
 ORDER BY similarity DESC;
 ```
 
-Đây là in-index filtering: điều kiện lọc được áp dụng trong quá trình tìm vector, giúp index tiếp tục tìm cho đến khi có đủ số kết quả thỏa điều kiện nếu dữ liệu đáp ứng.
+This is in-index filtering: filter predicates are applied during vector search, allowing the index to keep searching until enough matching results are found (assuming sufficient matching data exists).
 
-Nếu dùng WHERE ở ngoài SEARCH:
+If you put `WHERE` outside `SEARCH`:
 
 ```cypher
 CYPHER 25
@@ -374,13 +374,13 @@ WHERE m.genre = $genre
 RETURN m.title AS title;
 ```
 
-WHERE ngoài SEARCH là post-filtering. Neo4j lấy top K trước rồi mới loại kết quả không thỏa điều kiện; kết quả cuối cùng có thể ít hơn K. Nếu cần lọc theo thuộc tính ngay trong index, cần index được tạo với property phụ và cú pháp SEARCH WHERE tương ứng.
+A `WHERE` outside `SEARCH` is post-filtering. Neo4j retrieves the top K candidates first and then discards those not matching the condition; the final result count may be fewer than K. When attribute filtering inside the index is needed, the index must be created with secondary properties and queried using the corresponding `SEARCH WHERE` syntax.
 
-Predicate IN trong filter SEARCH chỉ được hỗ trợ từ Neo4j 2026.06. Với các phiên bản 2026.01 đến 2026.05, dùng các predicate property được hỗ trợ như equality hoặc range kết hợp AND; không giả định IN đã dùng được.
+The `IN` predicate inside `SEARCH` filters is only supported starting in Neo4j 2026.06. For versions 2026.01 through 2026.05, use supported property predicates such as equality or range combined with `AND`; do not assume `IN` is already available.
 
-## 11. Tìm kiếm bằng repository annotation của SDN 8+
+## 11. Searching with the SDN 8+ Repository Annotation
 
-SDN cung cấp annotation @VectorSearch ở repository level từ SDN 8.0.0. Annotation yêu cầu tên index và số node gần nhất cần lấy:
+SDN provides the `@VectorSearch` annotation at the repository level starting in SDN 8.0.0. The annotation requires the index name and the number of nearest nodes to retrieve:
 
 ```java
 import java.util.List;
@@ -399,7 +399,7 @@ public interface MovieVectorRepository
 }
 ```
 
-Gọi repository:
+Calling the repository:
 
 ```java
 Vector queryVector = Vector.of(
@@ -412,17 +412,17 @@ List<Movie> similarMovies =
         movieVectorRepository.findBy(queryVector);
 ```
 
-Ví dụ vector chỉ có ba chiều để minh họa; trong ứng dụng thật nó phải khớp dimension của index.
+The three-dimensional vector example is for illustration; in a real application it must match the index dimension.
 
-Một số đặc điểm quan trọng của @VectorSearch:
+Important characteristics of `@VectorSearch`:
 
-- Vector index phải tồn tại trong Neo4j trước khi method được gọi.
-- Không bắt buộc entity phải có field kiểu Vector để thực hiện repository search, vì thao tác tìm kiếm dựa trên index.
-- Tham số tìm kiếm dùng kiểu org.springframework.data.domain.Vector.
-- numberOfNodes là số láng giềng gần nhất được yêu cầu.
-- Repository có thể kết hợp vector search với finder dựa trên property.
+- The vector index must already exist in Neo4j before the method is called.
+- The entity does not strictly need a `Vector` field to execute repository search, since the search operation runs against the index.
+- The search parameter uses `org.springframework.data.domain.Vector`.
+- `numberOfNodes` is the requested number of nearest neighbors.
+- Repositories can combine vector search with property-based finders.
 
-Ví dụ kết hợp tìm kiếm vector và điều kiện property:
+Example combining vector search with a property predicate:
 
 ```java
 public interface MovieVectorRepository
@@ -437,21 +437,21 @@ public interface MovieVectorRepository
 }
 ```
 
-Lưu ý về thứ tự: theo tài liệu SDN, vector search được thực hiện trước, sau đó property search mới lọc kết quả. Nếu top 20 vector gần nhất không có phim thuộc genre yêu cầu, kết quả có thể rỗng dù trong toàn bộ graph vẫn có phim thuộc genre đó. Khi cần lọc metadata ngay trong index, hãy dùng Cypher SEARCH với filter nếu Neo4j version và index schema hỗ trợ.
+Ordering note: according to SDN documentation, vector search executes first, and then property search filters the results. If the top 20 nearest vectors contain no movies of the requested genre, the result can be empty even if movies of that genre exist elsewhere in the graph. When metadata filtering inside the index is needed, use Cypher `SEARCH` with a filter if your Neo4j version and index schema support it.
 
-@VectorSearch là abstraction ở repository layer. Nó không tự tạo index, không tự sinh embedding và không đồng nghĩa với việc SDN entity mapper tự hiểu semantic similarity.
+`@VectorSearch` is a repository-layer abstraction. It does not create indexes automatically, does not generate embeddings automatically, and does not imply that SDN's entity mapper understands semantic similarity.
 
-### Phạm vi phiên bản Spring Data Neo4j
+### Spring Data Neo4j Version Scope
 
-Annotation @VectorSearch được giới thiệu từ SDN 8.0.0. Tài liệu SDN hiện hành có hướng dẫn cho nhánh 8.x; các nhánh SDN 7.x trở về trước không có annotation này. Nếu dự án đang dùng SDN cũ, vẫn có thể gọi vector procedure hoặc Cypher SEARCH qua Neo4jClient/@Query khi phiên bản Neo4j hỗ trợ, nhưng phải tự quản lý câu truy vấn và mapping kết quả.
+The `@VectorSearch` annotation was introduced in SDN 8.0.0. Current SDN documentation covers the 8.x branch; SDN 7.x and earlier branches do not include this annotation. If a project uses an older SDN version, it can still invoke vector procedures or Cypher `SEARCH` via `Neo4jClient`/`@Query` when supported by the Neo4j server version, though it must manage the query and result mapping manually.
 
-API repository và cú pháp server là hai lớp version độc lập. Việc SDN có @VectorSearch không làm Neo4j 5.x hiểu SEARCH; ngược lại, Neo4j mới có SEARCH không có nghĩa một phiên bản SDN cũ tự sinh cú pháp đó. Khi cần chọn rõ SEARCH, in-index filtering hoặc score projection, Neo4jClient với Cypher tường minh giúp kiểm soát query theo khả năng server.
+Repository APIs and server syntax are two independent version layers. SDN having `@VectorSearch` does not make Neo4j 5.x understand `SEARCH`; conversely, a newer Neo4j having `SEARCH` does not mean an older SDN version generates that syntax automatically. When you need explicit control over `SEARCH`, in-index filtering, or score projection, `Neo4jClient` with explicit Cypher lets you match the query to server capabilities.
 
-## 12. Khi cần score hoặc filter nâng cao, dùng Neo4jClient
+## 12. Using Neo4jClient When Scores or Advanced Filters Are Needed
 
-Repository annotation tiện cho truy vấn top K cơ bản và mapping kết quả thành entity. Nếu cần trả similarity score, dùng SEARCH clause cụ thể, áp dụng in-index filter, hoặc trả DTO riêng, có thể dùng Neo4jClient.
+The repository annotation is convenient for basic top-K queries and mapping results to entities. When you need to return similarity scores, use a specific `SEARCH` clause, apply in-index filters, or return a custom DTO, use `Neo4jClient`.
 
-Ví dụ DTO:
+Example DTO:
 
 ```java
 public record MovieHit(
@@ -461,7 +461,7 @@ public record MovieHit(
 }
 ```
 
-Truy vấn imperative bằng Neo4jClient:
+Imperative query with `Neo4jClient`:
 
 ```java
 public List<MovieHit> findSimilar(
@@ -492,23 +492,23 @@ public List<MovieHit> findSimilar(
 }
 ```
 
-Ở đây, Neo4jClient chỉ nhận query vector đã được tạo ở bước trước. Client bind parameter an toàn, chạy Cypher và ánh xạ record thành DTO. Nó không gọi embedding model thay ứng dụng.
+Here, `Neo4jClient` simply accepts a query vector generated in an earlier step. The client binds parameters safely, runs Cypher, and maps records into DTOs. It does not call an embedding model on the application's behalf.
 
-Nếu dùng reactive application, chọn ReactiveNeo4jClient và trả publisher từ method; không gọi blocking client hoặc block() trong reactive pipeline.
+In a reactive application, choose `ReactiveNeo4jClient` and return publishers from methods; do not call a blocking client or `.block()` inside a reactive pipeline.
 
-Neo4jClient tích hợp với Spring transaction management của SDN khi dùng cùng Driver và transaction manager. Vì vậy, custom vector query có thể tham gia transaction Spring như các query Cypher khác.
+`Neo4jClient` integrates with SDN's Spring transaction management when sharing the same Driver and transaction manager. Consequently, custom vector queries can participate in Spring transactions just like any other Cypher query.
 
-## 13. Mapping vector khác với mapping kết quả tìm kiếm
+## 13. Vector Mapping vs. Search Result Mapping
 
-Hai chiều mapping cần được hiểu riêng:
+Two mapping directions must be understood separately:
 
-**Chiều ghi**: SDN chuyển một giá trị Vector trong entity thành property vector trên node. Index Neo4j sau đó lập chỉ mục property theo schema đã tạo.
+**Write direction**: SDN converts a `Vector` value on an entity into a vector property on the node. Neo4j's index then indexes the property according to the created schema.
 
-**Chiều đọc**: query vector search trả về node hoặc relationship phù hợp. Nếu query trả entity/node theo mapping mà SDN hỗ trợ, SDN chuyển kết quả thành entity; nếu query trả id, title, score, ứng dụng có thể ánh xạ thành DTO.
+**Read direction**: a vector search query returns matching nodes or relationships. If the query returns entities/nodes in a mapping form supported by SDN, SDN converts results into entities; if the query returns id, title, and score, the application can map them into DTOs.
 
-Không phải mọi query vector đều cần đưa embedding về Java. Với nhiều use case, chỉ cần trả title, id, metadata và score; tải toàn bộ vector có thể tăng lượng dữ liệu truyền không cần thiết.
+Not every vector query needs to bring the embedding back to Java. For many use cases, only title, id, metadata, and score are needed; loading full vectors can unnecessarily inflate data transfer.
 
-Ví dụ entity có thể giữ vector để cập nhật hoặc kiểm tra:
+Example entity holding a vector for updates or inspection:
 
 ```java
 @Node("Movie")
@@ -523,7 +523,7 @@ public class Movie {
 }
 ```
 
-Ví dụ DTO kết quả chỉ chứa dữ liệu hiển thị:
+Example result DTO containing only display fields:
 
 ```java
 public record MovieSearchResult(
@@ -533,21 +533,21 @@ public record MovieSearchResult(
 }
 ```
 
-Chọn kiểu kết quả theo use case. Không bắt buộc mọi truy vấn tìm kiếm phải tải field embedding.
+Choose the return type based on the use case. Search queries do not have to load the embedding field.
 
-## 14. Sinh, cập nhật và quản lý vòng đời embedding
+## 14. Generating, Updating, and Managing Embedding Lifecycles
 
-Vector index chỉ có ích khi embedding được sinh và duy trì nhất quán. Một quy trình cơ bản:
+A vector index is only useful when embeddings are generated and maintained consistently. A basic workflow:
 
-1. Chọn embedding model và ghi lại model/version.
-2. Chuẩn hóa nội dung đầu vào theo cách nhất quán.
-3. Sinh embedding từ dịch vụ hoặc thư viện chuyên dụng.
-4. Kiểm tra số chiều, giá trị null, NaN hoặc vô cực.
-5. Ghi embedding vào entity và lưu bằng SDN.
-6. Để Neo4j index cập nhật, sau đó kiểm tra trạng thái index và truy vấn.
-7. Khi nội dung thay đổi, tạo embedding mới và cập nhật property.
+1. Select an embedding model and record its model/version.
+2. Normalize input content consistently.
+3. Generate embeddings using a dedicated service or library.
+4. Validate dimension count, nulls, NaN, or infinity values.
+5. Write the embedding to the entity and save with SDN.
+6. Let Neo4j update the index, then check index state and query.
+7. When content changes, generate a new embedding and update the property.
 
-Ví dụ service:
+Example service:
 
 ```java
 public Movie updateEmbedding(Movie movie) {
@@ -565,51 +565,51 @@ public Movie updateEmbedding(Movie movie) {
 }
 ```
 
-EmbeddingService trong ví dụ là thành phần ứng dụng gọi mô hình embedding. SDN không cung cấp model AI mặc định và cũng không tự suy ra vector từ title hoặc plot.
+`EmbeddingService` in the example is an application component calling an embedding model. SDN does not supply a default AI model and cannot infer vectors from `title` or `plot`.
 
-### Không trộn nhiều embedding model trong cùng index
+### Do Not Mix Different Embedding Models in the Same Index
 
-Hai mô hình có thể cùng trả 1536 chiều nhưng không gian ngữ nghĩa vẫn khác nhau. Không trộn embedding từ nhiều model/version vào một index rồi so sánh cosine như thể chúng cùng hệ tọa độ.
+Two models can both return 1536 dimensions while having completely different semantic spaces. Do not mix embeddings from different models or versions into one index and compare cosine similarity as if they shared the same coordinate space.
 
-Nên lưu metadata như:
+Store metadata such as:
 
-- embeddingModel: tên model.
-- embeddingVersion: phiên bản model hoặc cấu hình.
-- embeddingContentHash: hash của nội dung đã embed.
-- embeddingUpdatedAt: thời điểm cập nhật.
+- `embeddingModel`: model name.
+- `embeddingVersion`: model version or configuration.
+- `embeddingContentHash`: hash of the embedded content.
+- `embeddingUpdatedAt`: update timestamp.
 
-Khi đổi model, có thể tạo property/index phiên bản mới, chạy backfill, kiểm tra chất lượng rồi chuyển query sang index mới. Không ghi đè đồng loạt trước khi xác nhận pipeline mới hoạt động.
+When changing models, create a new versioned property/index, run a backfill, validate quality, and then switch queries to the new index. Do not overwrite in place before verifying the new pipeline works.
 
-### Lưu ý transaction và khả năng nhìn thấy trong index
+### Transaction Visibility Note for Vector Indexes
 
-Neo4j vector index có giới hạn: thay đổi vector được thực hiện trong cùng transaction chưa được nhìn thấy ngay trong kết quả vector index của chính transaction đó. Vì vậy, không nên ghi embedding rồi kỳ vọng truy vấn vector index ngay trong cùng transaction sẽ trả về node vừa ghi.
+Neo4j vector indexes have a limitation: vector changes made within a transaction are not immediately visible in vector index results within that same transaction. Therefore, do not write an embedding and expect a vector index query in the exact same transaction to return the newly written node.
 
-Hãy commit thao tác ghi, sau đó thực hiện truy vấn vector ở transaction phù hợp. Nếu index mới tạo còn đang POPULATING, đợi ONLINE trước khi chạy tìm kiếm.
+Commit the write operation first, then run the vector query in an appropriate subsequent transaction. If the index was just created and is still `POPULATING`, wait until it is `ONLINE` before running searches.
 
-## 15. Độ chính xác, score và giới hạn ANN
+## 15. Accuracy, Scores, and ANN Limitations
 
-Vector index thường sử dụng cấu trúc ANN như HNSW để tìm nhanh trong tập vector lớn. Điều này đánh đổi một phần độ chính xác lấy tốc độ:
+Vector indexes typically use ANN structures such as HNSW for fast lookup in large vector collections. This trades some accuracy for speed:
 
-- Kết quả top K là gần đúng, không bảo đảm trùng với phép tính exhaustive trên toàn bộ vector.
-- Với K rất lớn so với số vector trong index, truy vấn có thể trả ít hơn số yêu cầu.
-- Filter có thể làm số kết quả giảm, nhất là khi filter được áp dụng sau bước vector search.
-- Thay đổi vector trong cùng transaction chưa được index phản ánh ngay.
+- Top-K results are approximate, not guaranteed to match an exhaustive computation across all vectors.
+- When K is very large relative to the number of vectors in the index, the query may return fewer than the requested count.
+- Filters can reduce the number of results, especially when applied after the vector search step.
+- Vector changes in the same transaction are not immediately reflected in the index.
 
-Similarity score nên được diễn giải trong phạm vi một kết quả tìm kiếm và cùng cấu hình index. Không coi score là xác suất đúng hoặc một thước đo chất lượng phổ quát giữa nhiều model.
+Similarity scores should be interpreted within the scope of a single search result and the same index configuration. Do not treat scores as probabilities of correctness or as a universal quality metric across models.
 
-Với vector index hiện hành, score được trả trong khoảng 0.0 đến 1.0; giá trị gần 1.0 biểu thị vector gần nhau hơn theo similarity function đã cấu hình. Không dùng một ngưỡng score cố định cho mọi embedding model nếu chưa hiệu chỉnh bằng dữ liệu đánh giá của ứng dụng.
+With current vector indexes, scores are returned in the range 0.0 to 1.0; values closer to 1.0 indicate closer vectors under the configured similarity function. Do not use a single fixed score threshold across all embedding models without calibrating against your application's evaluation dataset.
 
-Khi kết hợp vector search với full-text search:
+When combining vector search with full-text search:
 
-- Full-text score đo mức độ khớp từ khóa.
-- Vector score đo độ gần trong không gian embedding.
-- Hai score không nhất thiết cùng thang đo hoặc cùng ý nghĩa.
+- Full-text scores measure keyword match strength.
+- Vector scores measure proximity in embedding space.
+- The two scores do not necessarily share the same scale or semantics.
 
-Không cộng trực tiếp hai score thô nếu chưa có chiến lược chuẩn hóa/ranking. Có thể xếp hạng từng nguồn riêng rồi kết hợp bằng một thuật toán fusion phù hợp.
+Do not directly add the two raw scores together without a normalization/ranking strategy. You can rank each source independently and combine them with an appropriate fusion algorithm.
 
-## 16. Theo dõi và tối ưu vector index
+## 16. Monitoring and Tuning Vector Indexes
 
-Kiểm tra index:
+Inspecting indexes:
 
 ```cypher
 SHOW VECTOR INDEXES
@@ -620,43 +620,43 @@ RETURN name, state, populationPercent, lastRead, readCount,
 ORDER BY name;
 ```
 
-Các thông tin quan trọng:
+Important details:
 
-- state: index đã ONLINE hay còn POPULATING.
-- populationPercent: tiến độ population.
-- indexProvider: provider đang phục vụ index.
-- lastRead và readCount: tín hiệu sử dụng index.
-- options: dimension, similarity function và các tham số cấu hình.
+- `state`: whether the index is `ONLINE` or still `POPULATING`.
+- `populationPercent`: population progress.
+- `indexProvider`: provider serving the index.
+- `lastRead` and `readCount`: signals of index usage.
+- `options`: dimension, similarity function, and configuration parameters.
 
-Neo4j hỗ trợ các cấu hình HNSW như vector.hnsw.m và vector.hnsw.ef_construction. Tăng tham số có thể cải thiện chất lượng láng giềng nhưng cũng làm tăng chi phí population, cập nhật hoặc dung lượng. Chỉ điều chỉnh sau khi đo trên dữ liệu đại diện.
+Neo4j supports HNSW settings such as `vector.hnsw.m` and `vector.hnsw.ef_construction`. Increasing parameters can improve neighbor quality, but also increases population time, update cost, or storage footprint. Adjust only after measuring on representative data.
 
-Quantization có thể giảm chi phí lưu trữ và tăng tốc nhưng có thể ảnh hưởng độ chính xác. Các provider mới bổ sung các tùy chọn quantization, bao gồm HFQ từ Neo4j 2026.07. Không copy cấu hình quantization mới sang server cũ; kiểm tra capability của index provider và version trước.
+Quantization can reduce storage costs and speed up search, though it may affect accuracy. Newer providers add quantization options, including HFQ starting in Neo4j 2026.07. Do not copy newer quantization configs to older servers; check index provider and version capabilities first.
 
-Đánh giá hệ thống bằng cả:
+Evaluate the system across:
 
-- Recall@K hoặc chất lượng kết quả trên tập truy vấn chuẩn.
-- Latency p50/p95/p99.
-- Số kết quả thực nhận so với K yêu cầu.
-- Thời gian tạo index và cập nhật embedding.
-- Dung lượng index và tác động lên chi phí ghi.
+- Recall@K or result quality on a benchmark query set.
+- p50/p95/p99 latency.
+- Actual number of results returned compared to requested K.
+- Index build time and embedding update time.
+- Index storage size and impact on write cost.
 
-Không tối ưu chỉ theo latency nếu kết quả gần nhất không còn đáp ứng yêu cầu nghiệp vụ.
+Do not optimize purely for latency if the nearest neighbors no longer meet business requirements.
 
-## 17. Kiểm thử vector search trong ứng dụng SDN
+## 17. Testing Vector Search in an SDN Application
 
-Nên có integration test với Neo4j phiên bản tương ứng môi trường triển khai. Test cần xác minh cả schema, mapping và truy vấn:
+Include integration tests against a Neo4j version matching your deployment environment. Tests should verify schema, mapping, and queries:
 
-1. Tạo vector index đúng dimension và similarity function.
-2. Lưu một số node có embedding được kiểm soát.
-3. Chờ index ở trạng thái ONLINE.
-4. Tạo query vector và gọi repository hoặc Neo4jClient.
-5. Xác minh node gần nhất được trả về.
-6. Xác minh score nằm trong phạm vi hợp lệ theo provider và thứ tự kết quả.
-7. Xác minh filter metadata hoạt động theo đúng phiên bản.
-8. Kiểm tra lỗi khi dimension không khớp.
-9. Kiểm tra behavior sau khi cập nhật embedding.
+1. Create the vector index with the exact dimension and similarity function.
+2. Save several nodes with controlled embeddings.
+3. Wait for the index to reach `ONLINE` state.
+4. Build a query vector and call the repository or `Neo4jClient`.
+5. Verify the nearest node is returned.
+6. Verify scores fall within the provider's valid range and follow the expected ordering.
+7. Verify metadata filters behave according to the server version.
+8. Test error behavior when dimensions mismatch.
+9. Test behavior after updating an embedding.
 
-Ví dụ kiểm thử logic repository với dữ liệu fixture:
+Example repository test using fixture data:
 
 ```java
 @Test
@@ -671,62 +671,62 @@ void findsTheNearestMovie() {
 }
 ```
 
-Ví dụ này giả định fixture và vector index đã được tạo với dimension ba để test. Trong production, dimension có thể lớn hơn nhiều.
+This example assumes fixtures and a vector index created with dimension three for testing. In production, dimensions are typically much larger.
 
-Đừng chỉ mock repository rồi kết luận vector index hoạt động. Mapping Vector, query procedure/SEARCH, dimension validation và trạng thái index đều cần integration test trên server Neo4j thật.
+Do not mock the repository alone and conclude that vector search works. `Vector` mapping, procedure/`SEARCH` queries, dimension validation, and index state all require integration tests against a real Neo4j server.
 
-## 18. Những lỗi thường gặp
+## 18. Common Pitfalls
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 |---|---|---|
-| Nghĩ SDN tự sinh embedding | Property vector không được tạo hoặc cập nhật | Gọi embedding service ở tầng ứng dụng |
-| Nghĩ khai báo field Vector tự tạo vector index | Query không tìm thấy index | Tạo index bằng migration Cypher |
-| Dùng vector có dimension khác index | Query hoặc ghi dữ liệu thất bại | Đồng bộ dimension model, property và index |
-| Dùng embedding của các model khác nhau chung index | Similarity score không còn ý nghĩa | Version hóa model và tách index khi đổi không gian vector |
-| Dùng SEARCH trên Neo4j 5.x | Syntax error vì SEARCH chưa được hỗ trợ | Dùng procedure vector phù hợp phiên bản |
-| Dùng procedure queryNodes trên Neo4j mới mà không xem deprecation | Dùng API cũ, khó nâng cấp | Chuyển sang SEARCH từ Neo4j 2026.01 |
-| Dùng IN trong SEARCH filter trước Neo4j 2026.06 | Query không hợp lệ | Dùng predicate được hỗ trợ hoặc nâng cấp |
-| Nghĩ WHERE ngoài SEARCH là in-index filter | Kết quả top K có thể ít hơn K sau lọc | Dùng SEARCH WHERE và khai báo WITH metadata khi có hỗ trợ |
-| Ghi embedding rồi tìm ngay trong cùng transaction | Vector index chưa thấy thay đổi đó | Commit rồi truy vấn ở transaction tiếp theo |
-| Query khi index còn POPULATING | Không thể dùng index | Chờ state ONLINE |
-| So sánh score giữa full-text và vector trực tiếp | Ranking sai lệch | Chuẩn hóa hoặc hợp nhất ranking riêng |
-| Coi ANN là top K chính xác tuyệt đối | Bỏ qua trade-off recall/latency | Đo Recall@K và chọn tham số phù hợp |
-| Khai báo nhiều field Vector trong một entity | Không phù hợp giới hạn mapping SDN hiện hành | Tách cấu trúc dữ liệu hoặc quản lý property riêng |
-| Nghĩ @VectorSearch trả score và filter y hệt SEARCH | Thiếu quyền kiểm soát kết quả nâng cao | Dùng Neo4jClient với SEARCH khi cần score/filter chi tiết |
+| Assuming SDN generates embeddings automatically | Vector property is never created or updated | Call an embedding service at the application layer |
+| Assuming declaring a `Vector` field creates a vector index | Queries cannot find the index | Create the index via Cypher migrations |
+| Using a vector whose dimension differs from the index | Queries or writes fail | Align model, property, and index dimensions |
+| Mixing embeddings from different models in one index | Similarity scores become meaningless | Version models and separate indexes when switching vector spaces |
+| Using `SEARCH` on Neo4j 5.x | Syntax error because `SEARCH` is unsupported | Use the version-appropriate vector procedure |
+| Using `queryNodes` on newer Neo4j without checking deprecation | Uses legacy API, harder to upgrade | Migrate to `SEARCH` starting in Neo4j 2026.01 |
+| Using `IN` in a `SEARCH` filter before Neo4j 2026.06 | Invalid query | Use supported predicates or upgrade |
+| Thinking `WHERE` outside `SEARCH` is an in-index filter | Top-K results may have fewer than K items after filtering | Use `SEARCH WHERE` and declare `WITH` metadata when supported |
+| Writing an embedding and searching in the same transaction | Vector index does not yet see the change | Commit first, then query in a subsequent transaction |
+| Querying while index is still `POPULATING` | Index cannot be used | Wait for `ONLINE` state |
+| Comparing full-text scores directly with vector scores | Skewed ranking | Normalize or fuse rankings separately |
+| Treating ANN as exact top-K | Overlooking recall/latency trade-offs | Measure Recall@K and tune parameters accordingly |
+| Declaring multiple `Vector` fields on one entity | Incompatible with current SDN mapping limitations | Split data structures or manage properties separately |
+| Assuming `@VectorSearch` returns scores and filters identically to `SEARCH` | Lack of fine-grained result control | Use `Neo4jClient` with `SEARCH` when detailed scores/filters are needed |
 
-## 19. Checklist triển khai
+## 19. Implementation Checklist
 
-1. Embedding được sinh bởi model nào và model version có được lưu lại không?
-2. Dimension của embedding model có khớp với vector index không?
-3. Chọn cosine hay euclidean theo khuyến nghị của model?
-4. Phiên bản Neo4j có hỗ trợ cú pháp tạo index và query đang dùng không?
-5. Index đã được tạo và ở trạng thái ONLINE chưa?
-6. Dữ liệu được lưu dưới dạng LIST hay native VECTOR, và edition/storage format có hỗ trợ không?
-7. Use case có phù hợp với @VectorSearch của SDN 8+ hay cần SEARCH tùy chỉnh qua Neo4jClient?
-8. Có cần score, in-index filtering hoặc lọc metadata theo phiên bản Neo4j mới không?
-9. Filter property đã được khai báo trong WITH khi cần in-index filtering chưa?
-10. Query vector và vector lưu trữ có cùng model, dimension và preprocessing không?
-11. Test có bao phủ dimension mismatch, index population và cập nhật vector không?
-12. Đã đo Recall@K, latency và chi phí lưu trữ trên dữ liệu đại diện chưa?
+1. Which model generates embeddings, and is the model version recorded?
+2. Does the embedding model's dimension match the vector index?
+3. Was cosine or euclidean chosen according to the model's recommendation?
+4. Does the Neo4j version support the index creation and query syntax being used?
+5. Has the index been created and reached `ONLINE` state?
+6. Is data stored as `LIST` or native `VECTOR`, and do the edition/storage format support it?
+7. Does the use case fit SDN 8+'s `@VectorSearch`, or does it need custom `SEARCH` via `Neo4jClient`?
+8. Are scores, in-index filtering, or metadata filters per newer Neo4j versions required?
+9. Are filter properties declared in `WITH` when in-index filtering is needed?
+10. Do query vectors and stored vectors share the same model, dimension, and preprocessing?
+11. Do tests cover dimension mismatches, index population, and vector updates?
+12. Have Recall@K, latency, and storage costs been measured on representative data?
 
-## 20. Tự kiểm tra
+## 20. Self-Check
 
-1. Embedding là gì và vector search khác tìm kiếm từ khóa như thế nào?
-2. Vì sao việc sinh embedding, mapping vector và truy vấn vector index là ba trách nhiệm khác nhau?
-3. Neo4j 5.13, 5.15 và 5.18 lần lượt bổ sung các mốc hỗ trợ nào?
-4. Từ Neo4j 2025.10 có thêm kiểu dữ liệu gì và điều kiện edition/storage nào cần lưu ý?
-5. SEARCH clause xuất hiện từ phiên bản Neo4j nào và yêu cầu Cypher version nào?
-6. Vì sao procedure queryNodes/queryRelationships cần được thay thế trên các bản Neo4j mới?
-7. SDN @VectorSearch có từ phiên bản nào và có bắt buộc entity phải chứa Vector property không?
-8. org.springframework.data.domain.Vector được dùng để làm gì trong entity mapping và repository method?
-9. Khi nào nên dùng @VectorSearch và khi nào nên dùng Neo4jClient với SEARCH?
-10. Khác biệt giữa filter bên trong SEARCH và WHERE sau SEARCH là gì?
-11. Vì sao vector index chưa phản ánh thay đổi embedding trong cùng transaction?
-12. Vì sao không nên trộn embedding của hai model khác nhau dù dimension giống nhau?
+1. What is an embedding, and how does vector search differ from keyword search?
+2. Why are embedding generation, vector mapping, and vector index querying three distinct responsibilities?
+3. What support milestones did Neo4j 5.13, 5.15, and 5.18 introduce respectively?
+4. What data type was added in Neo4j 2025.10, and what edition/storage conditions apply?
+5. From which Neo4j version did the `SEARCH` clause appear, and which Cypher version does it require?
+6. Why should `queryNodes`/`queryRelationships` procedures be replaced on newer Neo4j versions?
+7. From which version is SDN `@VectorSearch` available, and must the entity contain a `Vector` property?
+8. What is `org.springframework.data.domain.Vector` used for in entity mapping and repository methods?
+9. When should you use `@VectorSearch` vs. `Neo4jClient` with `SEARCH`?
+10. What is the difference between a filter inside `SEARCH` and a `WHERE` after `SEARCH`?
+11. Why does a vector index not reflect embedding changes made in the same transaction?
+12. Why should you not mix embeddings from two different models even if they share the same dimension?
 
-Khi nắm rõ lịch sử hỗ trợ theo phiên bản Neo4j và ranh giới giữa sinh embedding, lưu vector, mapping entity và tìm kiếm, người học có thể chọn đúng API cho từng môi trường, thiết kế vector index phù hợp và tích hợp vector search vào ứng dụng Spring Data Neo4j mà không nhầm khả năng mapping với khả năng tìm kiếm ngữ nghĩa.
+By understanding version-by-version Neo4j support and the boundary between embedding generation, vector storage, entity mapping, and searching, learners can choose the right API for each environment, design appropriate vector indexes, and integrate vector search into Spring Data Neo4j applications without confusing mapping capabilities with semantic search capabilities.
 
-## Tài liệu tham khảo
+## References
 
 - [Neo4j Cypher Manual — Vector indexes](https://neo4j.com/docs/cypher-manual/current/indexes/search-indexes/vector-indexes/)
 - [Neo4j Cypher Manual — SEARCH clause](https://neo4j.com/docs/cypher-manual/current/clauses/search/)

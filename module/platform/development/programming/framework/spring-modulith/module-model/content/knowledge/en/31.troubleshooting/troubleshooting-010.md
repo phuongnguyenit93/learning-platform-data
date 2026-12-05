@@ -1,90 +1,90 @@
-# Thu thập package tree, config và version để tái hiện
+# Collecting the Package Tree, Configuration, and Versions for Reproduction
 
-Khi một vấn đề Spring Modulith chỉ xuất hiện trong một dự án cụ thể, mô tả như “module không được nhận diện”, “verify báo dependency sai” hoặc “Named Interface không hoạt động” thường chưa đủ để tái hiện. Người hỗ trợ cần biết package nào đang tồn tại, metadata module được khai báo ra sao, dependency thực tế đang dùng phiên bản nào và lỗi xuất hiện trong môi trường nào.
+When a Spring Modulith issue appears only in a specific project, descriptions such as "module is not recognized," "verify reports wrong dependency," or "Named Interface is not working" are usually not enough to reproduce it. A maintainer or helper needs to know which packages exist, how module metadata is declared, which dependency versions are actually resolved, and in what environment the error occurs.
 
-Một bộ dữ liệu tái hiện tốt gồm ba nhóm chính:
+A good reproduction bundle consists of three main groups:
 
-1. **Package tree và metadata:** cho biết phạm vi module, package API, package nội bộ, named interface và vị trí các class liên quan.
-2. **Build/config:** cho biết Spring Boot, Spring Modulith, plugin, BOM, cấu hình phát hiện module và các thiết lập ảnh hưởng đến hành vi.
-3. **Version và môi trường:** cho biết phiên bản thực tế được resolve cùng JDK, build tool, hệ điều hành và lệnh đã chạy.
+1. **Package tree and metadata:** shows module scope, API packages, internal packages, named interfaces, and where relevant classes live.
+2. **Build/config:** shows Spring Boot, Spring Modulith, plugins, BOMs, module detection configuration, and settings affecting behavior.
+3. **Versions and environment:** shows actual resolved versions along with the JDK, build tool, operating system, and command executed.
 
-Mục tiêu là cung cấp đủ bằng chứng để người khác chạy lại cùng tình huống, đồng thời giữ bộ dữ liệu nhỏ và không làm lộ thông tin bí mật của dự án.
+The goal is to provide enough evidence for someone else to re-run the exact same scenario while keeping the bundle small and avoiding leaking project secrets.
 
-## 1. Bắt đầu từ triệu chứng có thể kiểm chứng
+## 1. Start from a verifiable symptom
 
-Trước khi thu thập file, hãy viết lại vấn đề thành một kết quả cụ thể. Ví dụ:
+Before collecting files, rewrite the issue as a concrete observed outcome. For example:
 
-- `ApplicationModules.of(ShopApplication.class)` không phát hiện module `inventory`.
-- `ApplicationModules.verify()` báo dependency từ `order` đến package nội bộ của `inventory`.
-- `@NamedInterface("events")` không được nhận diện trong dependency `inventory::events`.
-- Một listener hoặc Spring bean không được tạo trong application context.
-- Cùng một commit chạy thành công trên máy này nhưng thất bại trong CI.
+- `ApplicationModules.of(ShopApplication.class)` does not detect the `inventory` module.
+- `ApplicationModules.verify()` reports a dependency from `order` to an internal package of `inventory`.
+- `@NamedInterface("events")` is not recognized in the `inventory::events` dependency.
+- A listener or Spring bean is not created in the application context.
+- The same commit passes on this machine yet fails in CI.
 
-Ghi rõ hành vi mong đợi và hành vi thực tế. “Không hoạt động” chưa cho biết bước nào thất bại; hãy chỉ ra API, test, lệnh hoặc thao tác tạo ra lỗi.
+State both the expected behavior and the actual behavior. "It doesn't work" does not indicate which step failed; point out the API call, test, command, or action that produced the error.
 
-Một mô tả tốt có dạng:
+A clear description looks like this:
 
-> Mong đợi `ApplicationModules.of(ShopApplication.class)` nhận diện `inventory` và `order` là hai module. Thực tế, test `verifiesModuleStructure` thất bại với thông báo về dependency đến `com.acme.shop.inventory.internal`. Lỗi xuất hiện trên commit `abc1234` khi chạy bằng JDK 21 và Gradle Wrapper của dự án.
+> Expected `ApplicationModules.of(ShopApplication.class)` to recognize `inventory` and `order` as two modules. Actually, the `verifiesModuleStructure` test fails with a message about a dependency on `com.acme.shop.inventory.internal`. The error occurs on commit `abc1234` when running with JDK 21 and the project's Gradle Wrapper.
 
-## 2. Thu thập package tree của source code
+## 2. Collect the source code package tree
 
-Package tree giúp xác định package gốc, module con và vị trí class liên quan. Chỉ thu thập các source set có liên quan đến lỗi, thường là `src/main/java`, `src/main/kotlin` và `src/test/java`.
+The package tree helps determine the root package, child modules, and locations of relevant classes. Collect only the source sets relevant to the error, typically `src/main/java`, `src/main/kotlin`, and `src/test/java`.
 
-Trên Windows PowerShell, có thể xuất cây thư mục:
+On Windows PowerShell, you can export the directory tree:
 
 ~~~powershell
 tree /F src\main\java\com\acme\shop
 tree /F src\test\java\com\acme\shop
 ~~~
 
-Nếu dự án dùng Kotlin hoặc có nhiều source set, lấy thêm đúng thư mục liên quan:
+If the project uses Kotlin or has multiple source sets, include the right directories as well:
 
 ~~~powershell
 tree /F src\main\kotlin\com\acme\shop
 ~~~
 
-Trên macOS hoặc Linux:
+On macOS or Linux:
 
 ~~~bash
 find src/main/java/com/acme/shop -type f | sort
 find src/test/java/com/acme/shop -type f | sort
 ~~~
 
-Nếu `tree` hoặc `find` tạo ra danh sách quá dài, giới hạn ở package gốc liên quan đến lỗi. Không cần gửi toàn bộ `build`, `target`, `.gradle`, `.git`, thư viện đã tải hoặc thư mục IDE.
+If `tree` or `find` produces too long a list, restrict it to the root package relevant to the error. There is no need to include all of `build`, `target`, `.gradle`, `.git`, downloaded libraries, or IDE directories.
 
-Ngoài đường dẫn, hãy cung cấp package declaration và metadata. Có thể tìm các dòng quan trọng bằng `rg`:
+Beyond file paths, provide package declarations and metadata. You can locate key lines using `rg`:
 
 ~~~bash
 rg -n "^(package |.*@ApplicationModule|.*@NamedInterface|.*@Modulithic)" src/main/java src/main/kotlin
 ~~~
 
-Lệnh tìm kiếm có thể trả về nhiều kết quả. Chỉ đưa vào báo cáo những file thuộc phạm vi tái hiện, đặc biệt:
+Search commands may return many matches. Include in the report only files within the reproduction scope, especially:
 
-- Lớp ứng dụng có `@SpringBootApplication` hoặc lớp được truyền vào `ApplicationModules.of(...)`.
-- `package-info.java` của base package module.
-- `package-info.java` khai báo `@NamedInterface`.
-- Class API và class implementation liên quan.
-- Class import hoặc inject kiểu từ module khác.
-- Publisher, event type và listener nếu lỗi liên quan đến application event.
-- Architecture test hoặc context test tái hiện lỗi.
+- The application class with `@SpringBootApplication` or the class passed to `ApplicationModules.of(...)`.
+- `package-info.java` of module base packages.
+- `package-info.java` declaring `@NamedInterface`.
+- Relevant API classes and implementation classes.
+- Classes importing or injecting types from other modules.
+- Publishers, event types, and listeners if the error involves application events.
+- Architecture tests or context tests reproducing the error.
 
-Package declaration trong source là căn cứ xác định tên package. Đường dẫn folder thường phản ánh package nhưng có thể khác trong source set hoặc cấu hình build tùy chỉnh.
+The `package` declaration in source code is the authoritative source for package names. Directory paths normally mirror packages, yet may differ in custom source sets or build configurations.
 
-## 3. Thu thập metadata module và ranh giới package
+## 3. Collect module metadata and package boundaries
 
-Với mỗi module liên quan, ghi lại các thông tin sau:
+For each relevant module, record the following information:
 
-| Thông tin | Ví dụ | Vì sao cần |
+| Field | Example | Why it is needed |
 | --- | --- | --- |
-| Base package | `com.acme.shop.inventory` | Xác định module được phát hiện từ package nào |
-| Module identifier | `inventory` | Đối chiếu dependency và `allowedDependencies` |
-| Display name | `Inventory` | Phân biệt tên hiển thị với identifier |
-| Public API | `InventoryManagement` | Xác định hợp đồng module công bố |
-| Named interface | `inventory::events` | Xác định API bổ sung được công bố |
-| Internal package | `inventory.internal` | Phân tích truy cập implementation |
-| Allowed dependencies | `catalog::api` | Xác định allowlist mà module tiêu thụ khai báo |
+| Base package | `com.acme.shop.inventory` | Identifies which package the module is detected from |
+| Module identifier | `inventory` | Cross-checks dependencies and `allowedDependencies` |
+| Display name | `Inventory` | Distinguishes display names from identifiers |
+| Public API | `InventoryManagement` | Identifies the contract exposed by the module |
+| Named interface | `inventory::events` | Identifies exposed additional APIs |
+| Internal package | `inventory.internal` | Analyzes access to implementations |
+| Allowed dependencies | `catalog::api` | Identifies the allowlist declared by the consuming module |
 
-Ví dụ metadata tại base package:
+Example metadata at the base package:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -95,38 +95,38 @@ Ví dụ metadata tại base package:
 package com.acme.shop.inventory;
 ~~~
 
-Ví dụ metadata tại package con:
+Example metadata in a subpackage:
 
 ~~~java
 @org.springframework.modulith.NamedInterface("events")
 package com.acme.shop.inventory.events;
 ~~~
 
-Hãy gửi nguyên vẹn các file `package-info.java` liên quan, bao gồm cả Javadoc cấp package nếu nó giúp giải thích thiết kế. Đừng chỉ chép tên annotation ra khỏi ngữ cảnh vì vị trí package của annotation có ý nghĩa đối với mô hình.
+Include the relevant `package-info.java` files intact, including package-level Javadoc if it helps explain the design. Do not copy only the annotation name out of context, because the annotation's package location matters to the model.
 
-Nếu ứng dụng dùng `@Modulithic`, hãy cung cấp phần khai báo trên lớp ứng dụng, nhất là các thuộc tính như `additionalPackages`, `sharedModules` hoặc `useFullyQualifiedModuleNames`. Những thuộc tính này có thể ảnh hưởng phạm vi phát hiện module hoặc cách đặt tên trong mô hình.
+If the application uses `@Modulithic`, provide the declaration on the application class, especially attributes such as `additionalPackages`, `sharedModules`, or `useFullyQualifiedModuleNames`. These attributes can affect module detection scope or naming in the model.
 
-## 4. Thu thập cấu hình build có liên quan
+## 4. Collect relevant build configuration
 
-Người tái hiện cần biết dự án quản lý dependency và plugin như thế nào. Với Gradle, các file thường cần xem gồm:
+Anyone reproducing the issue needs to know how the project manages dependencies and plugins. With Gradle, files commonly needed include:
 
-- `settings.gradle` hoặc `settings.gradle.kts` để biết module/project được include.
-- `build.gradle` hoặc `build.gradle.kts` của application module.
-- `gradle/libs.versions.toml` nếu dùng version catalog.
-- `gradle/wrapper/gradle-wrapper.properties` để biết Gradle Wrapper.
-- Các đoạn cấu hình `dependencyManagement`, platform/BOM và Java toolchain nếu được khai báo ở file khác.
+- `settings.gradle` or `settings.gradle.kts` to see included modules/projects.
+- `build.gradle` or `build.gradle.kts` of the application module.
+- `gradle/libs.versions.toml` if a version catalog is used.
+- `gradle/wrapper/gradle-wrapper.properties` to identify the Gradle Wrapper.
+- `dependencyManagement`, platform/BOM, and Java toolchain configuration blocks if declared in other files.
 
-Với Maven, thường cần:
+With Maven, commonly needed files include:
 
-- `pom.xml` của module ứng dụng.
-- Parent POM hoặc phần `dependencyManagement` liên quan.
-- Import BOM Spring Boot và Spring Modulith.
-- Cấu hình compiler/plugin có ảnh hưởng đến Java version hoặc test.
-- `mvnw` và `.mvn/wrapper/maven-wrapper.properties` nếu dự án dùng Maven Wrapper.
+- `pom.xml` of the application module.
+- Parent POM or relevant `dependencyManagement` sections.
+- Spring Boot and Spring Modulith BOM imports.
+- Compiler/plugin configuration affecting Java version or tests.
+- `mvnw` and `.mvn/wrapper/maven-wrapper.properties` if the project uses Maven Wrapper.
 
-Không cần gửi mọi file cấu hình trong repository. Chọn phần có tác động đến dependency, plugin, source set, component scan hoặc test tái hiện lỗi.
+There is no need to send every configuration file in the repository. Pick the parts that affect dependencies, plugins, source sets, component scanning, or tests reproducing the issue.
 
-Ví dụ Gradle:
+Gradle example:
 
 ~~~kotlin
 plugins {
@@ -142,9 +142,9 @@ dependencies {
 }
 ~~~
 
-Đây chỉ là ví dụ cấu trúc. Khi báo lỗi, hãy gửi giá trị thật từ dự án thay vì thay bằng version minh họa.
+This is only a structural example. When reporting an issue, supply actual project values rather than substituting placeholder example versions.
 
-Ví dụ Maven:
+Maven example:
 
 ~~~xml
 <dependencyManagement>
@@ -160,22 +160,22 @@ Ví dụ Maven:
 </dependencyManagement>
 ~~~
 
-Nếu dùng Spring Boot parent hoặc BOM, hãy gửi phần khai báo đó. Không chỉ gửi một dependency đơn lẻ nếu version được quản lý ở parent hoặc platform khác.
+If using a Spring Boot parent or BOM, include that declaration as well. Do not share only a single dependency if versions are managed by another parent or platform.
 
-## 5. Xác định version thực tế được resolve
+## 5. Identify the actual resolved versions
 
-Version ghi trong build file không phải lúc nào cũng là version cuối cùng được sử dụng. BOM, constraint, dependency substitution, plugin hoặc dependency bắc cầu có thể quyết định version thực tế.
+The version written in a build file is not always the final version used. BOMs, constraints, dependency substitutions, plugins, or transitive dependencies can determine the effective version.
 
 ### Gradle
 
-Trước hết, ghi version của Java và Gradle:
+First, record the Java and Gradle versions:
 
 ~~~bash
 java -version
 ./gradlew --version
 ~~~
 
-Sau đó xem dependency cụ thể:
+Then inspect specific dependencies:
 
 ~~~bash
 ./gradlew dependencyInsight --dependency spring-modulith-core --configuration runtimeClasspath
@@ -183,59 +183,59 @@ Sau đó xem dependency cụ thể:
 ./gradlew dependencyInsight --dependency spring-boot --configuration runtimeClasspath
 ~~~
 
-Nếu lỗi chỉ xảy ra trong test, kiểm tra thêm test runtime:
+If the error occurs only in tests, check test runtime as well:
 
 ~~~bash
 ./gradlew dependencyInsight --dependency spring-modulith-core --configuration testRuntimeClasspath
 ~~~
 
-Trong multi-project build, chạy task ở đúng project ứng dụng, ví dụ `./gradlew :shop-app:dependencyInsight ...`. Tên project phải lấy từ `settings.gradle` của chính dự án.
+In a multi-project build, run the task against the right application subproject, such as `./gradlew :shop-app:dependencyInsight ...`. Take the project name directly from the project's `settings.gradle`.
 
 ### Maven
 
-Ghi version Maven và JDK:
+Record the Maven and JDK versions:
 
 ~~~bash
 java -version
 ./mvnw -version
 ~~~
 
-Xem dependency Spring Modulith và Spring Boot đã resolve:
+Inspect resolved Spring Modulith and Spring Boot dependencies:
 
 ~~~bash
 ./mvnw dependency:tree -Dincludes=org.springframework.modulith:*
 ./mvnw dependency:tree -Dincludes=org.springframework.boot:*
 ~~~
 
-Nếu cần xác minh version được kế thừa hoặc quản lý qua parent/BOM, xem phần tương ứng trong effective POM. Không cần gửi toàn bộ effective POM nếu chỉ một nhóm dependency liên quan đến sự cố.
+If you need to verify versions inherited or managed through a parent/BOM, inspect the corresponding section of the effective POM. There is no need to send the entire effective POM when only one dependency group is involved in the incident.
 
-Khi báo cáo, phân biệt rõ:
+When reporting, clearly distinguish:
 
-- Version được khai báo trực tiếp trong build file.
-- Version được quản lý bởi BOM hoặc version catalog.
-- Version thực tế được resolve trong `compileClasspath`, `runtimeClasspath` hoặc test classpath.
-- Version của plugin build, chẳng hạn Spring Boot Gradle plugin.
+- Versions declared directly in build files.
+- Versions managed by a BOM or version catalog.
+- Actual resolved versions on `compileClasspath`, `runtimeClasspath`, or test classpaths.
+- Build plugin versions, such as the Spring Boot Gradle plugin.
 
-Không giả định version plugin Spring Boot luôn bằng version của mọi thư viện Spring Boot trong classpath.
+Do not assume the Spring Boot plugin version always matches the version of every Spring Boot library on the classpath.
 
-## 6. Thu thập cấu hình Spring ảnh hưởng đến lỗi
+## 6. Collect Spring configuration affecting the error
 
-Nếu sự cố liên quan đến module discovery, bean registration, event hoặc verification, hãy cung cấp đúng phần cấu hình liên quan:
+If the issue relates to module discovery, bean registration, events, or verification, provide the exact relevant configuration:
 
-| Nhóm | Nội dung cần thu thập |
+| Group | What to collect |
 | --- | --- |
 | Application class | `@SpringBootApplication`, `@Modulithic`, package declaration |
 | Module metadata | `@ApplicationModule`, `allowedDependencies`, `id`, `displayName` |
-| Named interface | `@NamedInterface` và package declaration |
-| Component scan | `scanBasePackages`, `@ComponentScan`, include/exclude filter |
-| Bean registration | `@Bean`, `@Import`, configuration class liên quan |
-| Event | Event type, publisher, `@ApplicationModuleListener`, transaction listener nếu có |
-| Verification | Test gọi `verify()`, `detectViolations()` hoặc cấu hình `VerificationOptions` |
-| Runtime profile | Profile đang active và các property liên quan đến hành vi lỗi |
+| Named interface | `@NamedInterface` and package declaration |
+| Component scan | `scanBasePackages`, `@ComponentScan`, include/exclude filters |
+| Bean registration | `@Bean`, `@Import`, relevant configuration classes |
+| Event | Event type, publisher, `@ApplicationModuleListener`, transaction listener if any |
+| Verification | Test calling `verify()`, `detectViolations()`, or `VerificationOptions` configuration |
+| Runtime profile | Active profiles and properties related to the failing behavior |
 
-Nếu lỗi phụ thuộc vào `application.yml`, `application.properties` hoặc profile cụ thể, chỉ gửi các key liên quan. Giữ nguyên tên property và cấu trúc, nhưng thay giá trị bí mật bằng placeholder rõ nghĩa.
+If the error depends on `application.yml`, `application.properties`, or a specific profile, share only the relevant keys. Keep property names and structure intact, while replacing sensitive values with clear placeholders.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 spring:
@@ -247,64 +247,64 @@ spring:
     active: <profile-name>
 ~~~
 
-Không gửi password, token, API key, private key, certificate, cookie, connection string có credential hoặc giá trị bí mật từ biến môi trường. Không gửi nguyên file `.env`, secret manifest hay toàn bộ cấu hình production.
+Never share passwords, tokens, API keys, private keys, certificates, cookies, connection strings containing credentials, or secret environment variable values. Do not share entire `.env` files, secret manifests, or full production configurations.
 
-## 7. Ghi lại môi trường chạy
+## 7. Record the runtime environment
 
-Hai máy dùng cùng source code vẫn có thể cho kết quả khác nhau do JDK, build tool, profile hoặc hệ điều hành.
+Two machines running the same source code can still produce different results due to JDK, build tool, profile, or operating system differences.
 
-Tối thiểu hãy ghi:
+At a minimum, record:
 
-| Trường | Ví dụ |
+| Field | Example |
 | --- | --- |
 | OS | Windows 11, Ubuntu 24.04, macOS |
 | JDK vendor/version | Eclipse Temurin 21.0.x |
-| Java runtime | Kết quả `java -version` |
-| Build tool | Gradle Wrapper 8.x hoặc Maven Wrapper 3.x |
-| Spring Boot | Version thực tế được resolve |
-| Spring Modulith | Version thực tế được resolve |
-| Build profile | Gradle project/task hoặc Maven profile đang dùng |
-| Active Spring profile | `local`, `test`, `ci` hoặc tên tương ứng |
-| Git revision | Commit hash của source đang tái hiện |
+| Java runtime | Output of `java -version` |
+| Build tool | Gradle Wrapper 8.x or Maven Wrapper 3.x |
+| Spring Boot | Actual resolved version |
+| Spring Modulith | Actual resolved version |
+| Build profile | Gradle project/task or Maven profile in use |
+| Active Spring profile | `local`, `test`, `ci`, or corresponding name |
+| Git revision | Commit hash of the source being reproduced |
 
-Có thể lấy revision:
+You can capture the revision with:
 
 ~~~bash
 git rev-parse --short HEAD
 git status --short
 ~~~
 
-Nếu working tree có thay đổi chưa commit, hãy nói rõ file nào đã được sửa và có liên quan đến lỗi hay không. Không cần gửi diff chứa dữ liệu nhạy cảm; chỉ gửi phần tối thiểu cần để tái hiện.
+If the working tree has uncommitted changes, state clearly which files were modified and whether they relate to the error. Do not share diffs containing sensitive data; include only the minimum needed to reproduce.
 
-## 8. Thu thập lệnh chạy và lỗi nguyên vẹn
+## 8. Collect the exact command and error output
 
-Ghi chính xác lệnh tạo ra lỗi, gồm task, test selector, profile và các flag quan trọng.
+Record the exact command that triggers the error, including tasks, test selectors, profiles, and key flags.
 
-Ví dụ Gradle:
+Gradle example:
 
 ~~~bash
 ./gradlew test --tests "com.acme.shop.ModularityTests" --stacktrace
 ~~~
 
-Ví dụ Maven:
+Maven example:
 
 ~~~bash
 ./mvnw -Dtest=ModularityTests test
 ~~~
 
-Khi gửi log:
+When sharing logs:
 
-- Giữ nguyên thông báo lỗi đầu tiên và exception gốc (`Caused by`) có liên quan.
-- Gửi đủ phần stack trace cần thiết để thấy class và package liên quan.
-- Không chỉ gửi ảnh chụp một dòng lỗi nếu có thể cung cấp text.
-- Ghi rõ lệnh kết thúc với exit code nào và lỗi xuất hiện ở compile, test discovery, application context hay verification.
-- Nếu lỗi không ổn định, ghi số lần chạy thành công/thất bại và điều kiện làm lỗi xuất hiện.
+- Preserve the first error message and relevant root exceptions (`Caused by`).
+- Include enough of the stack trace to show the involved classes and packages.
+- Do not share only a screenshot of a single error line when text can be provided.
+- Note the exit code the command finished with and whether the failure occurred at compile, test discovery, application context, or verification.
+- If the error is intermittent, record pass/fail counts across runs and conditions triggering the failure.
 
-Nếu log quá dài, cắt phần không liên quan nhưng giữ nguyên exception đầu tiên, toàn bộ chuỗi `Caused by` liên quan và các frame trỏ về source của dự án. Thay token hoặc dữ liệu cá nhân bằng placeholder, không xóa mất cấu trúc exception.
+If the log is too long, trim unrelated sections while preserving the first exception, the relevant `Caused by` chain, and frames pointing to project source code. Replace tokens or personal data with placeholders without stripping exception structure.
 
-## 9. Tạo một reproduction tối thiểu
+## 9. Build a minimal reproduction
 
-Sau khi thu thập package tree và version, rút gọn tình huống thành các file cần thiết để thể hiện lỗi. Một reproduction cho lỗi module verification thường chỉ cần:
+After gathering the package tree and versions, reduce the scenario to the files necessary to demonstrate the error. A reproduction for a module verification error typically needs only:
 
 ~~~text
 src/main/java/com/acme/shop
@@ -321,59 +321,59 @@ src/test/java/com/acme/shop
 └── ModularityTests.java
 ~~~
 
-Giữ lại:
+Keep:
 
-1. Lớp ứng dụng để tạo `ApplicationModules`.
-2. `package-info.java` của các module liên quan.
-3. Các kiểu API và implementation cần thiết để tạo dependency.
-4. Test nhỏ nhất tái hiện lỗi.
-5. Phần build config đủ để resolve đúng version.
+1. The application class used to build `ApplicationModules`.
+2. `package-info.java` files of the relevant modules.
+3. API and implementation types needed to establish the dependency.
+4. The smallest test reproducing the failure.
+5. Enough build config to resolve the right versions.
 
-Loại bỏ logic nghiệp vụ không ảnh hưởng đến lỗi, dữ liệu thật, tích hợp bên ngoài và các module không liên quan. Nếu không thể tạo project tối thiểu, cung cấp một patch hoặc danh sách file đã lược bỏ để người khác có thể tái tạo trong checkout riêng.
+Strip out business logic unrelated to the error, real data, external integrations, and unrelated modules. If you cannot create a standalone minimal project, provide a patch or list of trimmed files so someone else can recreate it on a clean checkout.
 
-Một reproduction hữu ích cần có cả hai điều kiện:
+A useful reproduction satisfies both conditions:
 
-- Có thể chạy bằng một lệnh rõ ràng.
-- Cho ra cùng lỗi hoặc kết quả quan sát được như báo cáo ban đầu.
+- It can be executed with a single clear command.
+- It produces the same error or observable outcome as the original report.
 
-Nếu đã lược bỏ một phần code và lỗi biến mất, ghi rõ phần nào đã bị bỏ. Điều đó có thể là manh mối về dependency hoặc cấu hình bị thiếu.
+If removing a piece of code makes the error vanish, note which part was removed. That can be a clue about a missing dependency or configuration.
 
-## 10. Chọn dữ liệu theo loại sự cố
+## 10. Select evidence by incident type
 
-Không phải lỗi nào cũng cần toàn bộ bộ dữ liệu. Dùng bảng sau để chọn đúng phần:
+Not every error requires the entire dataset. Use the following table to pick the right pieces:
 
-| Triệu chứng | Bằng chứng ưu tiên |
+| Symptom | Priority evidence |
 | --- | --- |
-| Không phát hiện application module | Application class, base package, package tree, `additionalPackages`, module metadata |
-| Không nhận diện named interface | Package tree, `package-info.java`, `@NamedInterface`, `allowedDependencies`, version Modulith |
-| `verify()` báo dependency sai | Hai module liên quan, class tạo dependency, package metadata, thông điệp đầy đủ |
-| Phát hiện cycle | Dependency liên quan ở cả hai chiều, event listener, API call, graph/verification output |
-| Spring không tạo bean | Component scan, stereotype, `@Bean`/`@Import`, active profile, context exception |
-| Chỉ lỗi trên CI | Git revision, JDK, build tool, resolved dependency, OS, profile và command |
-| Kết quả khác giữa hai version | Dependency tree của cả hai môi trường, BOM/plugin, Java version và test tái hiện |
-| Event listener không xử lý | Event class, publisher, listener annotation, transaction semantics, event publication configuration và integration test |
+| Application module not detected | Application class, base package, package tree, `additionalPackages`, module metadata |
+| Named interface not recognized | Package tree, `package-info.java`, `@NamedInterface`, `allowedDependencies`, Modulith version |
+| `verify()` reports wrong dependency | Both involved modules, class creating the dependency, package metadata, full message |
+| Cycle detected | Dependencies in both directions, event listeners, API calls, graph/verification output |
+| Spring fails to create bean | Component scan, stereotypes, `@Bean`/`@Import`, active profile, context exception |
+| Fails only on CI | Git revision, JDK, build tool, resolved dependencies, OS, profile, and command |
+| Results differ between two versions | Dependency trees from both environments, BOM/plugins, Java version, and reproduction test |
+| Event listener does not run | Event class, publisher, listener annotation, transaction semantics, event publication config, and integration test |
 
-Thu thập dữ liệu theo triệu chứng giúp báo cáo gọn hơn và làm rõ giả thuyết cần kiểm tra.
+Collecting data based on the symptom keeps reports concise and sharpens the hypothesis to test.
 
-## 11. Kiểm tra tính an toàn và khả năng tái lập của bộ dữ liệu
+## 11. Check the safety and reproducibility of the bundle
 
-Trước khi chia sẻ, kiểm tra:
+Before sharing, verify:
 
-- Đã loại bỏ credential, token, key, cookie và thông tin kết nối nhạy cảm.
-- Package tree không chứa tên khách hàng, tên dự án nội bộ hoặc đường dẫn máy cá nhân nếu không cần thiết.
-- Log không chứa payload nghiệp vụ hoặc dữ liệu cá nhân thật.
-- Build file không chứa repository credential hoặc secret được nhúng.
-- Version được ghi là version thực tế, không chỉ version dự định.
-- Commit hash và working tree state được ghi rõ.
-- Lệnh chạy có thể thực hiện lại từ thư mục gốc dự án.
-- Reproduction giữ nguyên package declaration và `package-info.java` liên quan.
-- Không đính kèm thư mục cache, build output hoặc toàn bộ thư mục home.
+- Credentials, tokens, keys, cookies, and sensitive connection details have been removed.
+- The package tree does not expose customer names, internal project names, or personal machine paths unnecessarily.
+- Logs contain no business payloads or real personal data.
+- Build files contain no embedded repository credentials or secrets.
+- Recorded versions are actual resolved versions, not just intended ones.
+- Commit hash and working tree state are clearly recorded.
+- Commands can be re-run from the project root directory.
+- The reproduction retains relevant `package` declarations and `package-info.java` files.
+- Cache directories, build outputs, or entire home directories are not attached.
 
-Nếu cần chia sẻ qua issue công khai, hãy tạo reproduction đã khử nhạy cảm. Không tải source nội bộ hoặc cấu hình production lên dịch vụ công khai khi chưa được phép.
+If sharing in a public issue, build a sanitized reproduction. Do not upload proprietary source code or production configuration to public services without authorization.
 
-## 12. Mẫu báo cáo sự cố có thể sao chép
+## 12. Copyable incident report template
 
-Có thể dùng mẫu sau để gửi cho người hỗ trợ:
+You can use the following template when sending details to a maintainer or helper:
 
 ~~~markdown
 # Spring Modulith reproduction report
@@ -425,50 +425,50 @@ Paste the relevant complete exception and stack trace.
 - Other omissions:
 ~~~
 
-Điền thông tin bằng giá trị thực của dự án. Nếu một mục không áp dụng, ghi `N/A`; nếu chưa xác định được, ghi `Unknown` thay vì đoán.
+Fill in each section with real project values. If an item does not apply, write `N/A`; if unknown, write `Unknown` instead of guessing.
 
-## 13. Những lỗi thường gặp khi thu thập reproduction
+## 13. Common mistakes when collecting a reproduction
 
-**Chỉ gửi package tree mà không gửi package metadata.** Hai package có cùng tên nhưng annotation `@ApplicationModule` hoặc `@NamedInterface` khác nhau có thể tạo mô hình khác nhau. Gửi các `package-info.java` liên quan.
+**Sending only the package tree without package metadata.** Two packages with identical names yet different `@ApplicationModule` or `@NamedInterface` annotations can produce different models. Include the relevant `package-info.java` files.
 
-**Chỉ gửi version trong build file.** Version thực tế có thể bị BOM hoặc dependency constraint điều chỉnh. Gửi kết quả dependency resolution của đúng classpath.
+**Sending only versions from build files.** Actual versions may be adjusted by a BOM or dependency constraint. Include dependency resolution output from the exact classpath.
 
-**Gộp version plugin và thư viện thành một giá trị.** Plugin Spring Boot, Spring Boot runtime và Spring Modulith là các thành phần riêng. Ghi từng version.
+**Merging plugin and library versions into one value.** The Spring Boot plugin, Spring Boot runtime, and Spring Modulith are separate components. Record each version individually.
 
-**Gửi toàn bộ `application.yml`.** File có thể chứa credential hoặc cấu hình production. Chỉ trích đoạn liên quan và khử bí mật.
+**Sending the entire `application.yml`.** The file may contain credentials or production configuration. Extract only relevant snippets and redact secrets.
 
-**Chỉ gửi ảnh chụp log.** Text log giúp tìm exception gốc, package và class dễ hơn. Gửi thông điệp cùng stack trace dưới dạng text đã khử nhạy cảm.
+**Sending only a screenshot of logs.** Text logs make searching for root exceptions, packages, and classes far easier. Send sanitized text messages and stack traces.
 
-**Không ghi lệnh chạy.** Cùng một test có thể cho kết quả khác khi chạy bằng task, profile hoặc classpath khác. Ghi nguyên lệnh đã tạo lỗi.
+**Omitting the command that ran.** The same test can produce different results under different tasks, profiles, or classpaths. Record the exact command that caused the failure.
 
-**Thu thập quá nhiều file.** Một reproduction lớn khiến người hỗ trợ khó tìm phần tạo lỗi. Bắt đầu từ module và class liên quan rồi chỉ mở rộng khi cần.
+**Collecting too many files.** A bloated reproduction makes it harder to locate the offending piece. Start from the involved modules and classes, and expand only when needed.
 
-**Lược bỏ file metadata để làm reproduction nhỏ hơn.** Nếu lỗi liên quan module boundary, bỏ `package-info.java` có thể làm mất chính điều kiện gây lỗi.
+**Removing metadata files to shrink the reproduction.** If the bug involves module boundaries, deleting `package-info.java` can eliminate the very condition causing the failure.
 
-**Không phân biệt lỗi kiến trúc và lỗi Spring context.** `ApplicationModules.verify()` kiểm tra mô hình module; `@SpringBootTest` kiểm tra khả năng khởi tạo context. Ghi rõ bước nào thất bại.
+**Not distinguishing architecture errors from Spring context errors.** `ApplicationModules.verify()` checks the module model; `@SpringBootTest` checks context initialization. State clearly which step failed.
 
-## 14. Checklist trước khi gửi báo cáo
+## 14. Checklist before submitting a report
 
-- [ ] Mô tả expected và actual behavior bằng kết quả cụ thể.
-- [ ] Cung cấp package tree của source set liên quan.
-- [ ] Gửi application class và `package-info.java` của module liên quan.
-- [ ] Cung cấp public API, named interface và class tạo dependency.
-- [ ] Gửi phần build config, BOM và version catalog liên quan.
-- [ ] Ghi JDK, build tool, Spring Boot và Spring Modulith version thực tế.
-- [ ] Gửi dependency insight/tree của đúng classpath.
-- [ ] Ghi OS, profile, commit hash và working tree state.
-- [ ] Ghi lệnh tái hiện và exit code.
-- [ ] Gửi exception cùng stack trace đã khử nhạy cảm.
-- [ ] Tạo reproduction nhỏ nhất có thể chạy lại.
-- [ ] Kiểm tra không còn secret hoặc dữ liệu production trong artifact.
+- [ ] Described expected and actual behavior with concrete outcomes.
+- [ ] Provided the package tree of relevant source sets.
+- [ ] Included the application class and `package-info.java` of relevant modules.
+- [ ] Provided public APIs, named interfaces, and classes creating dependencies.
+- [ ] Included relevant build configuration, BOMs, and version catalogs.
+- [ ] Recorded JDK, build tool, Spring Boot, and Spring Modulith actual versions.
+- [ ] Included dependency insight/tree for the exact classpath.
+- [ ] Recorded OS, profile, commit hash, and working tree state.
+- [ ] Recorded the reproduction command and exit code.
+- [ ] Included sanitized exceptions and stack traces.
+- [ ] Built the smallest runnable reproduction possible.
+- [ ] Verified no secrets or production data remain in the artifacts.
 
-## 15. Kết luận
+## 15. Conclusion
 
-Một báo cáo Spring Modulith có thể tái hiện cần mô tả được cấu trúc package, metadata module, cấu hình build, version thực tế và lệnh tạo lỗi. Package tree cho thấy module và class ở đâu; `package-info.java` giải thích ranh giới và API; dependency report cho biết thư viện nào thực sự được resolve; log cùng môi trường giúp người khác chạy lại cùng tình huống.
+A reproducible Spring Modulith report must describe the package structure, module metadata, build configuration, actual resolved versions, and the command triggering the error. The package tree shows where modules and classes sit; `package-info.java` explains boundaries and APIs; dependency reports show which libraries are actually resolved; logs and environment details let someone else re-run the exact same situation.
 
-Hãy thu thập theo triệu chứng, giữ lại đúng những file tạo ra lỗi và khử mọi thông tin nhạy cảm trước khi chia sẻ. Khi bộ dữ liệu có thể chạy lại bằng một lệnh rõ ràng và cho cùng kết quả, người hỗ trợ có thể tập trung phân tích nguyên nhân thay vì phải đoán cấu trúc dự án hoặc version đang sử dụng.
+Collect evidence according to the symptom, retain the exact files that trigger the failure, and sanitize sensitive data before sharing. When a bundle can be re-run with one clear command and yields the same outcome, helpers can focus on analyzing the root cause instead of guessing the project layout or versions in use.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith — Fundamentals: Application Modules](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)

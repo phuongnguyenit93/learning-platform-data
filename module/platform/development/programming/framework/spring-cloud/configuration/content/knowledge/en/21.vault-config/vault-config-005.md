@@ -1,23 +1,23 @@
-# Xác thực bằng token hoặc danh tính workload phù hợp môi trường
+# Authenticating with Environment-Appropriate Tokens or Workload Identities
 
-HashiCorp Vault có thể lưu secret và cung cấp chúng cho ứng dụng Spring Boot thông qua Spring Cloud Vault hoặc cho Spring Cloud Config Server thông qua Vault backend. Trước khi đọc secret, thành phần kết nối đến Vault phải chứng minh danh tính của nó bằng một phương thức xác thực. Hai lựa chọn thường gặp là **Vault token** và **workload identity** được cấp từ môi trường chạy như Kubernetes hoặc cloud IAM.
+HashiCorp Vault can store secrets and deliver them to Spring Boot applications via Spring Cloud Vault or to Spring Cloud Config Server via its Vault backend. Before reading secrets, the component connecting to Vault must prove its identity using an authentication method. Two common choices are **Vault tokens** and **workload identities** issued by the runtime environment such as Kubernetes or cloud IAM.
 
-Chọn đúng phương thức xác thực giúp tránh nhúng credential dài hạn vào image hoặc Git, giới hạn quyền đọc theo ứng dụng và môi trường, đồng thời hỗ trợ thu hồi hoặc xoay vòng danh tính khi workload thay đổi. Cần phân biệt danh tính của Config Server khi nó đọc Vault với danh tính của Config Client khi client kết nối trực tiếp đến Vault: đây là hai kết nối và hai quyết định phân quyền riêng.
+Choosing the right authentication method avoids embedding long-lived credentials in images or Git, restricts read permissions by application and environment, and supports revoking or rotating identities when workloads change. You must distinguish Config Server's identity when it reads Vault from a Config Client's identity when the client connects directly to Vault: these are two separate connections and two separate authorization decisions.
 
-## 1. Xác thực và phân quyền trong Vault
+## 1. Authentication and Authorization in Vault
 
-Vault xác thực caller bằng một auth method. Khi xác thực thành công, Vault phát hành token gắn với policy và thời hạn nhất định. Token đó được dùng để gọi các API đọc secret hoặc thao tác được policy cho phép.
+Vault authenticates callers through an auth method. Upon successful authentication, Vault issues a token bound to policies and a defined lifetime. That token is used to call APIs that read secrets or perform actions allowed by the policy.
 
-Luồng cơ bản:
+Basic flow:
 
-1. Workload hoặc người vận hành cung cấp credential/identity proof cho Vault.
-2. Vault kiểm tra credential theo auth method đã bật.
-3. Vault ánh xạ danh tính vào role và policy tương ứng.
-4. Vault phát hành token có TTL và quyền đã được cấp.
-5. Ứng dụng dùng token để đọc secret trong phạm vi policy.
-6. Token được gia hạn hoặc đăng nhập lại theo vòng đời đã cấu hình.
+1. A workload or operator presents credentials/identity proof to Vault.
+2. Vault verifies the credentials against the enabled auth method.
+3. Vault maps the identity to a corresponding role and policies.
+4. Vault issues a token with a TTL and granted permissions.
+5. The application uses the token to read secrets within the policy's scope.
+6. The token is renewed or re-logged in according to the configured lifecycle.
 
-**Authentication** xác định caller là ai. **Authorization** quyết định caller được đọc path nào, ví dụ secret của `orders-service` trong môi trường `prod`. Một token hợp lệ không có nghĩa token đó được đọc mọi secret trong Vault.
+**Authentication** establishes who the caller is. **Authorization** determines which paths the caller may read, such as `orders-service` secrets in the `prod` environment. Holding a valid token does not mean that token can read every secret in Vault.
 
 ```mermaid
 sequenceDiagram
@@ -31,23 +31,23 @@ sequenceDiagram
     Vault-->>App: Secret data
 ```
 
-## 2. Chọn token hay workload identity
+## 2. Choosing Between Tokens and Workload Identities
 
-Hai cách tiếp cận có đặc điểm khác nhau:
+The two approaches have different characteristics:
 
-| Tiêu chí | Token authentication | Workload identity |
+| Criterion | Token authentication | Workload identity |
 |---|---|---|
-| Bằng chứng danh tính | Token Vault được cấp trước hoặc do hệ thống bootstrap cung cấp. | Identity proof từ runtime, ví dụ Kubernetes service account JWT hoặc cloud IAM identity. |
-| Credential lưu trữ | Cần bảo vệ token và vòng đời token. | Thường tránh phải nhúng Vault token dài hạn vào image; runtime cung cấp bằng chứng để login. |
-| Phù hợp | Phát triển cục bộ, môi trường đơn giản, tích hợp đã có quy trình cấp token an toàn. | Kubernetes, VM hoặc cloud có workload identity/IAM được quản lý. |
-| Vận hành | Cần cấp, phân phối, gia hạn và thu hồi token. | Cần cấu hình role binding, trust relationship và quyền của workload. |
-| Rủi ro chính | Token bị lộ hoặc có TTL/quyền quá rộng. | Role binding quá rộng hoặc runtime identity bị giả mạo/sử dụng sai. |
+| Identity proof | Pre-issued Vault token or token supplied by a bootstrap system. | Identity proof from runtime, such as a Kubernetes service account JWT or cloud IAM identity. |
+| Credential storage | Requires protecting the token and its lifecycle. | Usually avoids baking long-lived Vault tokens into images; the runtime provides proof to log in. |
+| Best suited for | Local development, simple setups, integrations with an existing secure token issuance flow. | Kubernetes, VMs, or clouds with managed workload identity/IAM. |
+| Operations | Requires issuing, distributing, renewing, and revoking tokens. | Requires configuring role bindings, trust relationships, and workload permissions. |
+| Primary risk | Token leaked or granted overly broad TTL/permissions. | Overly broad role bindings or spoofed/misused runtime identities. |
 
-Workload identity không tự động an toàn nếu role của Vault cho phép mọi service account hoặc mọi workload trong một namespace đọc cùng một tập secret. Cần ràng buộc identity với đúng namespace, service account, audience, cloud role hoặc thuộc tính workload, rồi gắn policy tối thiểu.
+Workload identity is not automatically secure if a Vault role lets any service account or any workload in a namespace read the same set of secrets. You must bind the identity to the exact namespace, service account, audience, cloud role, or workload attributes, and attach least-privilege policies.
 
-## 3. Token authentication trong Spring Cloud Vault
+## 3. Token Authentication in Spring Cloud Vault
 
-Token authentication phù hợp khi một hệ thống cấp token Vault cho ứng dụng thông qua secret manager, Vault Agent hoặc quy trình bootstrap được kiểm soát. Với Spring Cloud Vault và Config Data API, cấu hình cơ bản có thể như sau:
+Token authentication is appropriate when an external system provisions a Vault token to the application via a secret manager, Vault Agent, or controlled bootstrap workflow. With Spring Cloud Vault and the Config Data API, a basic configuration can look like:
 
 ```yaml
 spring:
@@ -65,23 +65,23 @@ spring:
         default-context: application
 ```
 
-Trong ví dụ:
+In this example:
 
-- `spring.config.import: "vault://"` yêu cầu Spring Cloud Vault nạp cấu hình từ Vault.
-- `spring.cloud.vault.uri` chỉ định Vault endpoint.
-- `authentication: TOKEN` chọn token auth method.
-- `token` nhận token từ biến môi trường được runtime cung cấp.
-- `kv.backend` chỉ định mount của KV secrets engine.
+- `spring.config.import: "vault://"` tells Spring Cloud Vault to load configuration from Vault.
+- `spring.cloud.vault.uri` specifies the Vault endpoint.
+- `authentication: TOKEN` selects the token auth method.
+- `token` receives the token from an environment variable provided by the runtime.
+- `kv.backend` specifies the mount of the KV secrets engine.
 
-Tên property và hành vi cụ thể có thể khác theo phiên bản Spring Cloud Vault. Hãy dùng dependency/release train tương thích với Spring Boot và kiểm tra reference documentation của phiên bản dự án khi cấu hình thêm namespace, auth mount hoặc TLS.
+Exact property names and behaviors may vary across Spring Cloud Vault versions. Use a dependency/release train compatible with Spring Boot and consult your project version's reference documentation when additionally configuring namespaces, auth mounts, or TLS.
 
-Không đặt token thật trực tiếp trong `application.yml`, source code, Dockerfile, image hoặc tham số dòng lệnh dễ bị lộ qua process listing. Biến môi trường chỉ là một cách truyền giá trị; trong production, nên lấy token từ secret mount hoặc Vault Agent sink được bảo vệ theo chính sách nền tảng.
+Never place real tokens directly in `application.yml`, source code, Dockerfiles, container images, or command-line flags exposed in process listings. Environment variables are just one delivery mechanism; in production, prefer reading tokens from a protected secret mount or Vault Agent sink governed by platform policy.
 
-## 4. Cấp token với quyền tối thiểu
+## 4. Issuing Least-Privilege Tokens
 
-Token dùng cho ứng dụng nên có policy chỉ cho phép đọc các path cần thiết. Không dùng root token cho Config Server hoặc Config Client. Root token dành cho thao tác quản trị khẩn cấp và cần được bảo vệ, kiểm soát sử dụng riêng.
+Tokens used by applications should carry policies that only allow reading the required paths. Never use a root token for Config Server or Config Clients. Root tokens are reserved for emergency administrative actions and must be tightly protected and audited separately.
 
-Ví dụ policy cho `orders-service` chỉ đọc secret KV v2 của môi trường production:
+Example policy allowing `orders-service` to read only KV v2 secrets in production:
 
 ```hcl
 path "secret/data/orders/prod/*" {
@@ -89,42 +89,42 @@ path "secret/data/orders/prod/*" {
 }
 ```
 
-Nếu ứng dụng cần liệt kê metadata path, có thể cấp quyền metadata thật sự cần thiết ở path tương ứng; không cấp `list` rộng cho toàn bộ mount chỉ vì một thư viện cần truy vấn secret.
+If an application needs to list metadata paths, grant only the genuinely necessary metadata permissions on the exact path; do not grant broad `list` across the entire mount simply because a library queries secrets.
 
-Token nên được cấp với:
+Tokens should be issued with:
 
-- Policy gắn đúng application và environment.
-- TTL ngắn phù hợp thời gian hoạt động và khả năng renew.
-- Quyền renew/self-lookup tối thiểu nếu ứng dụng cần quản lý vòng đời token.
-- Không có quyền tạo policy, tạo token tùy ý hoặc đọc secret của ứng dụng khác.
-- Audit device được bật để truy vết các lần xác thực và đọc secret.
+- Policies scoped to the exact application and environment.
+- Short TTLs matching operational lifetime and renewal capabilities.
+- Minimal renew/self-lookup permissions if the application manages token lifecycles.
+- No permissions to create policies, mint arbitrary tokens, or read other applications' secrets.
+- Audit devices enabled to trace authentication events and secret reads.
 
-Vault token có thể là service token hoặc loại token khác tùy kiến trúc. Cần hiểu TTL, renewable, orphaning và accessor theo cách tổ chức đang sử dụng; không giả định mọi token đều tự gia hạn hoặc tồn tại vô thời hạn.
+Vault tokens may be service tokens or other token types depending on architecture. Understand TTL, renewable, orphaning, and accessor semantics as used in your organization; do not assume every token auto-renews or lasts indefinitely.
 
-## 5. Vòng đời token, renewal và thu hồi
+## 5. Token Lifecycle, Renewal, and Revocation
 
-Token có thời hạn giúp giới hạn tác động nếu credential bị lộ. Ứng dụng hoặc thành phần quản lý token phải xử lý trường hợp token sắp hết hạn, hết hạn hoặc bị thu hồi.
+Time-limited tokens limit blast radius if a credential is compromised. The application or token management layer must handle tokens nearing expiration, expired tokens, and revoked tokens.
 
-Một vòng đời thường gặp:
+A typical lifecycle:
 
-1. Nhận token qua quy trình bootstrap an toàn.
-2. Sử dụng token để đọc secret được policy cho phép.
-3. Renew token nếu token renewable và policy cho phép.
-4. Nếu token không thể renew hoặc đã hết hạn, thực hiện login lại qua auth method được cấu hình.
-5. Khi workload bị xóa hoặc nghi ngờ bị xâm nhập, thu hồi token/credential và cấp danh tính mới.
+1. Obtain the token via a secure bootstrap flow.
+2. Use the token to read secrets permitted by policy.
+3. Renew the token if it is renewable and policy allows it.
+4. If the token cannot be renewed or has expired, re-authenticate via the configured auth method.
+5. When a workload is deleted or suspected of compromise, revoke its tokens/credentials and issue a new identity.
 
-Spring Cloud Vault có cơ chế quản lý session/token theo auth method và phiên bản. Nếu tự cung cấp một token tĩnh qua `spring.cloud.vault.token`, cần có quy trình bên ngoài để cập nhật token cho ứng dụng khi token bị thay thế; đổi secret ở hệ thống quản lý bí mật không nhất thiết làm tiến trình đang chạy tự đọc lại giá trị mới.
+Spring Cloud Vault has session/token management mechanisms depending on auth method and version. If supplying a static token via `spring.cloud.vault.token`, you need an external process to update the token when replaced; rotating the secret in a secret store does not automatically cause a running process to re-read the new value.
 
-Vault Agent có thể đảm nhiệm Auto-Auth, renewal và ghi token vào sink được bảo vệ. Mô hình này tách việc đăng nhập khỏi ứng dụng, nhưng cần cấu hình quyền file, quyền truy cập sink và cách ứng dụng nhận token rõ ràng. Không để token sink có quyền đọc rộng cho các tiến trình không liên quan.
+Vault Agent can handle Auto-Auth, renewal, and writing tokens to a protected sink. This pattern separates login from the application, but requires clear configuration of file permissions, sink access, and how the application reads the token. Do not give unrelated processes read access to the token sink.
 
-## 6. AppRole khi không có workload identity sẵn có
+## 6. AppRole When Native Workload Identity Is Unavailable
 
-AppRole là phương thức xác thực cho máy hoặc ứng dụng không có identity provider phù hợp. AppRole thường dùng hai thành phần:
+AppRole is an authentication method for machines or applications lacking a suitable identity provider. AppRole typically uses two components:
 
-- `role_id`: định danh role.
-- `secret_id`: credential bí mật chứng minh workload có quyền đăng nhập bằng role đó.
+- `role_id`: identifier of the role.
+- `secret_id`: secret credential proving the workload is authorized to log in with that role.
 
-Ví dụ cấu hình Spring Cloud Vault:
+Example Spring Cloud Vault configuration:
 
 ```yaml
 spring:
@@ -139,23 +139,23 @@ spring:
         secret-id: ${VAULT_SECRET_ID}
 ```
 
-`role_id` không nhất thiết là bí mật, nhưng `secret_id` phải được bảo vệ như credential. Nên giới hạn TTL, số lần sử dụng và phạm vi CIDR của SecretID nếu phù hợp; cân nhắc response wrapping để chuyển SecretID một lần qua kênh an toàn.
+`role_id` is not necessarily secret, whereas `secret_id` must be protected as a credential. Restrict SecretID TTL, usage limits, and CIDR bounds where appropriate; consider response wrapping to deliver SecretID once over a secure channel.
 
-Không đóng gói `secret_id` trong image hoặc commit vào Git. Nếu dùng AppRole, phải có quy trình cấp, phân phối, thu hồi và xoay vòng SecretID. Với môi trường có Kubernetes hoặc cloud workload identity, nên cân nhắc auth method gắn trực tiếp với danh tính runtime để giảm việc phân phối secret tĩnh.
+Never bake `secret_id` into container images or commit it to Git. When using AppRole, maintain procedures for issuing, distributing, revoking, and rotating SecretIDs. In environments with Kubernetes or cloud workload identity, prefer auth methods tied directly to runtime identity to reduce static secret distribution.
 
-## 7. Kubernetes workload identity
+## 7. Kubernetes Workload Identity
 
-Trong Kubernetes, Vault có thể xác thực workload bằng JWT của service account. Pod gửi service account token đến Vault; Vault xác minh JWT theo cấu hình Kubernetes auth method và kiểm tra role binding.
+In Kubernetes, Vault can authenticate workloads using service account JWTs. Pods send their service account token to Vault; Vault verifies the JWT via the configured Kubernetes auth method and checks role bindings.
 
-Một role nên ràng buộc tối thiểu:
+A role should bind at minimum:
 
-- Tên service account được phép, ví dụ `orders-service`.
-- Namespace cụ thể, ví dụ `production`.
-- Audience phù hợp với Vault nếu cluster và cấu hình auth sử dụng audience binding.
-- Policy chỉ đọc secret của ứng dụng và môi trường tương ứng.
-- TTL token hợp lý.
+- Allowed service account names, such as `orders-service`.
+- Specific namespaces, such as `production`.
+- Audience matching Vault if the cluster and auth configuration enforce audience binding.
+- Policies granting read access only to that application and environment's secrets.
+- Reasonable token TTL.
 
-Ví dụ cấu hình role trên Vault:
+Example role configuration on Vault:
 
 ```bash
 vault write auth/kubernetes/role/orders-prod \
@@ -165,9 +165,9 @@ vault write auth/kubernetes/role/orders-prod \
   ttl=1h
 ```
 
-Đây là lệnh minh họa cho Kubernetes auth mount mặc định có tên `kubernetes`. Nếu auth method được mount ở path khác, cần thay path tương ứng. Vault administrator cũng phải cấu hình Kubernetes auth method để Vault có thể xác minh service account JWT của cluster.
+This is an illustrative command for the default Kubernetes auth mount named `kubernetes`. If the auth method is mounted at another path, adjust the path accordingly. The Vault administrator must also configure the Kubernetes auth method so Vault can verify cluster service account JWTs.
 
-Ví dụ cấu hình client:
+Example client configuration:
 
 ```yaml
 spring:
@@ -183,44 +183,44 @@ spring:
         role: orders-prod
 ```
 
-Spring Cloud Vault thường đọc service account token từ vị trí mặc định trong pod; nếu cluster dùng đường dẫn token riêng, cấu hình thuộc tính token file theo phiên bản thư viện. Không mount một service account token có quyền rộng cho nhiều ứng dụng. Mỗi workload nên có service account riêng, và role Vault phải ràng buộc đúng namespace/service account.
+Spring Cloud Vault normally reads the service account token from the default pod location; if the cluster uses a custom token path, configure the token file property according to your library version. Do not mount a single broad-privilege service account token across multiple applications. Each workload should have its own service account, and Vault roles must bind the exact namespace/service account.
 
-## 8. Danh tính workload trên cloud
+## 8. Cloud Workload Identities
 
-Trên cloud, ứng dụng có thể xác thực Vault bằng danh tính do nền tảng quản lý thay vì lưu một Vault token dài hạn trong cấu hình.
+In the cloud, applications can authenticate to Vault using platform-managed identities instead of storing a long-lived Vault token in configuration.
 
-| Nền tảng | Cơ chế identity thường dùng | Điều cần ràng buộc |
+| Platform | Typical Identity Mechanism | Attributes to Bind |
 |---|---|---|
-| AWS | IAM auth, workload role hoặc instance profile | IAM role ARN, account, region và điều kiện role binding trong Vault. |
-| Azure | Azure auth dựa trên managed identity/service principal | Tenant, subscription, resource và identity được phép. |
-| Google Cloud | GCP IAM auth hoặc identity từ workload/compute service account | Project, service account, instance/workload attributes và audience phù hợp. |
-| Kubernetes | Kubernetes auth với service account JWT | Namespace, service account name và audience. |
+| AWS | IAM auth, workload role, or instance profile | IAM role ARN, account, region, and role binding conditions in Vault. |
+| Azure | Azure auth based on managed identity/service principal | Tenant, subscription, resource, and allowed identity. |
+| Google Cloud | GCP IAM auth or identity from workload/compute service account | Project, service account, instance/workload attributes, and matching audience. |
+| Kubernetes | Kubernetes auth with service account JWT | Namespace, service account name, and audience. |
 
-Các auth method cloud cần được bật và cấu hình trên Vault trước. Workload phải có đúng cloud role/managed identity; Vault role cần ánh xạ identity đó vào policy hẹp. Việc chạy trên AWS, Azure hoặc GCP không tự cấp quyền đọc secret nếu Vault chưa tin cậy identity và chưa gắn policy.
+Cloud auth methods must first be enabled and configured on Vault. The workload must possess the right cloud role/managed identity; the Vault role must map that identity to a narrow policy. Simply running on AWS, Azure, or GCP does not grant secret read access unless Vault trusts the identity and attaches a policy.
 
-Tên authentication mode và các property cụ thể trong Spring Cloud Vault phụ thuộc phiên bản. Hãy kiểm tra enum auth method và cấu hình provider của release train đang dùng; không sao chép cấu hình AWS IAM sang Azure hoặc GCP vì mỗi provider có cách ký request và xác minh identity khác nhau.
+Authentication mode names and exact properties in Spring Cloud Vault depend on version. Check the auth method enum and provider configuration for your release train; do not copy AWS IAM settings to Azure or GCP because each provider signs requests and verifies identities differently.
 
-## 9. Phân biệt danh tính của Config Server và Config Client
+## 9. Distinguishing Config Server Identity from Config Client Identity
 
-Có hai kiến trúc phổ biến khi kết hợp Vault với Spring Cloud Config:
+There are two common architectures when combining Vault with Spring Cloud Config:
 
-**Config Server đọc Vault:** Config Server dùng Vault backend để lấy secret rồi trả cấu hình cho client. Trong mô hình này, Config Server là workload cần xác thực với Vault. Config Client xác thực riêng với Config Server bằng HTTP Basic, OAuth2, mTLS hoặc cơ chế phù hợp. Không phải client nào cũng cần credential Vault.
+**Config Server reads Vault:** Config Server uses the Vault backend to fetch secrets and return configuration to clients. In this model, Config Server is the workload authenticating to Vault. Config Clients authenticate separately to Config Server using HTTP Basic, OAuth2, mTLS, or another suitable mechanism. Not every client needs Vault credentials.
 
-**Config Client đọc Vault trực tiếp:** mỗi ứng dụng tích hợp Spring Cloud Vault và tự xác thực với Vault để lấy secret của chính nó. Trong mô hình này, mỗi client cần workload identity hoặc token riêng và Vault policy riêng.
+**Config Clients read Vault directly:** each application integrates Spring Cloud Vault and authenticates to Vault itself to read its own secrets. In this model, each client needs its own workload identity or token and its own Vault policy.
 
-| Câu hỏi | Config Server đọc Vault | Config Client đọc Vault trực tiếp |
+| Question | Config Server Reads Vault | Config Client Reads Vault Directly |
 |---|---|---|
-| Ai xác thực với Vault? | Config Server. | Từng Config Client. |
-| Policy Vault gắn với | Workload Config Server hoặc identity của server. | Identity riêng của từng ứng dụng. |
-| Ai kiểm soát quyền đọc theo app? | Config Server cần policy nội bộ để không trả secret sai ứng dụng; Vault có thể chỉ thấy identity chung của server. | Vault có thể áp dụng policy trực tiếp theo workload identity từng client. |
-| Credential Vault nằm ở đâu? | Runtime của Config Server hoặc Vault Agent cạnh server. | Runtime của từng client hoặc agent tương ứng. |
-| Phù hợp | Muốn tập trung truy cập secret và kiểm soát qua Config Server. | Muốn mỗi workload đọc secret trực tiếp với policy riêng. |
+| Who authenticates to Vault? | Config Server. | Each Config Client. |
+| Vault policies attach to | Config Server's workload or server identity. | Each application's individual identity. |
+| Who enforces per-app read permissions? | Config Server needs internal policies so it doesn't return another app's secrets; Vault may only see the server's shared identity. | Vault can enforce policies directly per client workload identity. |
+| Where do Vault credentials live? | Config Server runtime or a Vault Agent beside the server. | Each client's runtime or corresponding agent. |
+| Best suited when | You want centralized secret access and control via Config Server. | You want each workload to read secrets directly with its own policy. |
 
-Nếu Config Server dùng một identity Vault chung có quyền đọc mọi secret, cần phân quyền chặt tại Config Server theo application/profile và bảo vệ endpoint. Nếu yêu cầu Vault tự xác minh danh tính riêng của từng workload, direct client access hoặc mô hình token exchange/identity propagation được thiết kế rõ ràng sẽ phù hợp hơn.
+If Config Server uses a single shared Vault identity permitted to read all secrets, enforce strict authorization at Config Server by application/profile and secure its endpoints. If Vault itself must verify each workload's distinct identity, direct client access or a well-designed token exchange/identity propagation model is more appropriate.
 
-## 10. TLS, namespace và auth mount path
+## 10. TLS, Namespaces, and Auth Mount Paths
 
-Xác thực workload không thay thế việc xác minh Vault server. Kết nối đến Vault production nên dùng HTTPS và truststore/certificate phù hợp:
+Workload authentication does not replace verifying the Vault server. Connections to production Vault should use HTTPS and proper truststores/certificates:
 
 ```yaml
 spring:
@@ -232,15 +232,15 @@ spring:
         trust-store-password: ${VAULT_TRUSTSTORE_PASSWORD}
 ```
 
-Các thuộc tính TLS chi tiết phụ thuộc phiên bản Spring Cloud Vault và HTTP client. Chỉ tắt xác minh certificate trong môi trường thử nghiệm cô lập; không vô hiệu hóa kiểm tra TLS để né lỗi certificate trong production.
+Detailed TLS properties depend on the Spring Cloud Vault version and HTTP client. Only disable certificate verification in isolated test environments; never disable TLS checks to bypass certificate errors in production.
 
-Một số môi trường Vault Enterprise sử dụng namespace. Client phải gửi đúng namespace mà auth mount, role và secret engine được cấu hình. Sai namespace có thể dẫn đến lỗi không tìm thấy auth mount, role hoặc secret path dù token/identity hợp lệ ở namespace khác.
+Some Vault Enterprise environments use namespaces. Clients must send the exact namespace where the auth mount, role, and secret engine are configured. A wrong namespace can cause errors stating the auth mount, role, or secret path was not found even when the token/identity is valid in another namespace.
 
-Auth method có thể được mount tại path mặc định như `auth/kubernetes` hoặc path tùy chỉnh. Khi thay đổi mount path, phải cập nhật cấu hình client tương ứng. Cần quản lý riêng ba khái niệm: Vault server URI, namespace và auth mount path; chúng giải quyết các phần khác nhau của quá trình định tuyến và xác thực.
+Auth methods can be mounted at default paths like `auth/kubernetes` or custom paths. When changing the mount path, update the client configuration accordingly. Manage these three concepts separately: Vault server URI, namespace, and auth mount path; they solve different parts of routing and authentication.
 
-## 11. Gắn policy theo application và environment
+## 11. Attaching Policies by Application and Environment
 
-Một quy ước path rõ ràng giúp giới hạn quyền đọc. Ví dụ KV v2 mount tên `secret` với dữ liệu:
+A clear path convention helps restrict read access. Example KV v2 mount named `secret` containing:
 
 ```text
 secret/
@@ -252,7 +252,7 @@ secret/
     └── prod/
 ```
 
-Policy cho workload orders production:
+Policy for the orders production workload:
 
 ```hcl
 path "secret/data/orders/prod/*" {
@@ -260,7 +260,7 @@ path "secret/data/orders/prod/*" {
 }
 ```
 
-Policy cho orders development:
+Policy for orders development:
 
 ```hcl
 path "secret/data/orders/dev/*" {
@@ -268,15 +268,15 @@ path "secret/data/orders/dev/*" {
 }
 ```
 
-Không gắn cả hai policy vào một identity nếu workload chỉ cần một môi trường. Tương tự, không cấp quyền `secret/data/*` cho mọi service chỉ để đơn giản hóa cấu hình.
+Do not attach both policies to one identity if the workload only needs one environment. Likewise, do not grant `secret/data/*` to every service just to simplify configuration.
 
-Với KV v2, đường dẫn API có segment `data` cho nội dung secret và `metadata` cho metadata/listing. Cấu hình policy phải khớp version của secrets engine. Nếu ứng dụng chỉ đọc một path đã biết, ưu tiên cấp `read` trên đúng data path; chỉ thêm quyền metadata khi thao tác thực tế yêu cầu.
+With KV v2, the API path uses a `data` segment for secret contents and `metadata` for metadata/listing. Policies must match the secrets engine version. If an application only reads a known path, prefer granting `read` on the exact data path; add metadata permissions only when actually required by operations.
 
-## 12. Fail-fast, optional import và xử lý lỗi xác thực
+## 12. Fail-Fast, Optional Imports, and Authentication Error Handling
 
-Với Spring Cloud Vault Config Data, `spring.config.import: "vault://"` yêu cầu lấy cấu hình từ Vault trong quá trình nạp config. Nếu Vault là nguồn bắt buộc, để import không có `optional:` để ứng dụng phát hiện lỗi xác thực hoặc truy cập ngay khi khởi động.
+With Spring Cloud Vault Config Data, `spring.config.import: "vault://"` requires loading configuration from Vault during config loading. If Vault is a mandatory source, leave the import without `optional:` so the application catches authentication or access errors immediately at startup.
 
-Chỉ dùng:
+Only use:
 
 ```yaml
 spring:
@@ -284,47 +284,47 @@ spring:
     import: "optional:vault://"
 ```
 
-khi ứng dụng có thể hoạt động an toàn mà không có secret từ Vault. Nếu thiếu secret khiến kết nối database hoặc quyền truy cập bị sai, cho phép khởi động tiếp có thể che giấu lỗi cấu hình và làm dịch vụ hoạt động trong trạng thái không an toàn.
+when the application can operate safely without secrets from Vault. If missing secrets cause wrong database connections or broken access controls, allowing startup to continue can mask configuration errors and leave the service running in an unsafe state.
 
-Các lỗi thường gặp:
+Common errors:
 
-| Lỗi | Nguyên nhân cần kiểm tra |
+| Error | Causes to Check |
 |---|---|
-| `permission denied` | Token đã xác thực nhưng policy không cho phép đọc path. |
-| `invalid token` hoặc `token expired` | Token sai, hết hạn, bị revoke hoặc không được renew. |
-| Kubernetes login bị từ chối | Sai role, namespace, service account, JWT hoặc audience. |
-| AppRole login thất bại | RoleID/SecretID sai, hết hạn, hết số lần sử dụng hoặc không khớp role. |
-| Cloud IAM login thất bại | Workload thiếu IAM role, claim/metadata không khớp hoặc request signing sai. |
-| Không tìm thấy secret | Sai Vault namespace, KV mount, KV version hoặc secret path. |
-| TLS handshake thất bại | Truststore, CA chain, hostname hoặc certificate chưa đúng. |
-| Hoạt động ở một instance nhưng lỗi ở instance khác | Credential, namespace, truststore, auth mount hoặc policy không đồng nhất. |
+| `permission denied` | Token authenticated, but policy denies reading the path. |
+| `invalid token` or `token expired` | Wrong token, expired, revoked, or not renewed. |
+| Kubernetes login rejected | Wrong role, namespace, service account, JWT, or audience. |
+| AppRole login failed | Wrong RoleID/SecretID, expired, usage limit exhausted, or mismatched role. |
+| Cloud IAM login failed | Workload lacks IAM role, mismatched claim/metadata, or wrong request signing. |
+| Secret not found | Wrong Vault namespace, KV mount, KV version, or secret path. |
+| TLS handshake failed | Incorrect truststore, CA chain, hostname, or certificate. |
+| Works on one instance but fails on another | Inconsistent credentials, namespace, truststore, auth mount, or policy. |
 
-Phân biệt lỗi xác thực với lỗi phân quyền: lỗi xác thực xảy ra khi Vault không chấp nhận bằng chứng danh tính; lỗi phân quyền thường xuất hiện sau khi đã có token nhưng token không có capability trên path được yêu cầu.
+Distinguish authentication errors from authorization errors: authentication errors occur when Vault rejects the identity proof; authorization errors typically happen after obtaining a token when that token lacks capabilities on the requested path.
 
-## 13. Quy trình kiểm tra và vận hành
+## 13. Verification and Operations Workflow
 
-Trước khi đưa một ứng dụng vào production, xác minh theo trình tự:
+Before promoting an application to production, verify in sequence:
 
-1. Xác định thành phần nào kết nối trực tiếp tới Vault: Config Server hay từng Config Client.
-2. Chọn auth method phù hợp với môi trường: token, AppRole, Kubernetes hoặc cloud IAM.
-3. Bật auth method và tạo role trên đúng Vault namespace/mount path.
-4. Ràng buộc role với identity cụ thể và gắn policy chỉ đọc application/environment cần thiết.
-5. Cấu hình HTTPS, truststore, Vault URI và namespace cho workload.
-6. Cấp credential theo cách an toàn; không nhúng token hoặc SecretID vào image/Git.
-7. Kiểm tra login, token TTL/renewal và quyền đọc path cần thiết.
-8. Kiểm tra client chỉ nhận đúng secret; xác minh log không chứa token hoặc plaintext.
-9. Thử thu hồi credential hoặc làm mới workload để xác nhận quy trình recovery hoạt động.
-10. Ghi nhận role, policy version, auth method, owner và lịch xoay vòng để audit.
+1. Determine which component connects directly to Vault: Config Server or each Config Client.
+2. Choose the auth method matching the environment: token, AppRole, Kubernetes, or cloud IAM.
+3. Enable the auth method and create roles on the right Vault namespace/mount path.
+4. Bind roles to specific identities and attach read-only policies for the required application/environment.
+5. Configure HTTPS, truststores, Vault URI, and namespace for the workload.
+6. Provision credentials securely; never bake tokens or SecretIDs into images/Git.
+7. Test login, token TTL/renewal, and read permissions on required paths.
+8. Verify clients receive only the right secrets; confirm logs contain no tokens or plaintext.
+9. Test revoking credentials or restarting workloads to verify recovery procedures work.
+10. Record roles, policy versions, auth methods, owners, and rotation schedules for auditing.
 
-Khi điều tra sự cố, ghi nhận auth method, role, namespace, mount path, workload identity và path bị từ chối. Không đưa token, SecretID, JWT đầy đủ hoặc nội dung secret vào ticket/log hỗ trợ.
+When investigating incidents, record the auth method, role, namespace, mount path, workload identity, and denied path. Do not place tokens, SecretIDs, full JWTs, or secret contents into support tickets or logs.
 
-## 14. Tổng kết
+## 14. Summary
 
-- Vault xác thực caller qua token hoặc auth method dựa trên workload identity, sau đó cấp token gắn policy và TTL.
-- Token authentication đơn giản nhưng cần quy trình phân phối, renew, thu hồi và bảo vệ token.
-- Workload identity như Kubernetes service account hoặc cloud IAM giúp giảm credential tĩnh; Vault role vẫn phải ràng buộc identity chính xác.
-- Spring Cloud Vault có thể dùng `authentication: TOKEN`, `APPROLE` hoặc `KUBERNETES` theo môi trường và phiên bản.
-- Không dùng root token cho ứng dụng; cấp policy chỉ đọc path của đúng application và environment.
-- Phân biệt Config Server đọc Vault với Config Client đọc Vault trực tiếp; hai kiến trúc có danh tính và ranh giới phân quyền khác nhau.
-- Bảo vệ HTTPS, namespace, auth mount path, secret mount và token renewal; không ghi credential hoặc plaintext vào log.
-- Kiểm tra riêng authentication, authorization, TLS và secret path để xác định đúng nguyên nhân khi Vault từ chối request.
+- Vault authenticates callers via tokens or workload-identity auth methods, then issues tokens bound to policies and TTLs.
+- Token authentication is simple but requires processes to distribute, renew, revoke, and protect tokens.
+- Workload identities like Kubernetes service accounts or cloud IAM reduce static credentials; Vault roles must still bind identities accurately.
+- Spring Cloud Vault can use `authentication: TOKEN`, `APPROLE`, or `KUBERNETES` depending on environment and version.
+- Never use a root token for applications; issue policies allowing reads only on paths of the exact application and environment.
+- Distinguish Config Server reading Vault from Config Clients reading Vault directly; the two architectures have different identities and authorization boundaries.
+- Protect HTTPS, namespaces, auth mount paths, secret mounts, and token renewal; never write credentials or plaintext into logs.
+- Check authentication, authorization, TLS, and secret paths separately to pinpoint the exact cause when Vault rejects a request.

@@ -1,246 +1,246 @@
-# Phân rã độ trễ theo chuẩn bị dữ liệu, kết nối và suy luận
+# Latency Breakdown by Data Preparation, Connection, and Inference
 
-Khi một tính năng Spring AI phản hồi chậm, chỉ đo tổng thời gian từ lúc nhận HTTP request tới lúc trả response thường chưa đủ để tìm nguyên nhân. Độ trễ có thể đến từ việc tải lịch sử hội thoại, truy xuất RAG, tạo prompt, chờ connection pool, thiết lập kết nối mạng, provider xếp hàng request, model xử lý prompt, sinh token hoặc ứng dụng chuyển đổi và phân phối kết quả.
+When a Spring AI feature responds slowly, measuring only the total time from receiving the HTTP request to returning the response is usually not enough to find the root cause. Latency can come from loading conversation history, RAG retrieval, prompt construction, waiting for the connection pool, establishing network connections, provider request queueing, model prompt processing, token generation, or application response transformation and delivery.
 
-Muốn tối ưu đúng chỗ, cần chia request thành các giai đoạn có thể đo riêng, xác định giai đoạn nào chiếm phần lớn latency và đối chiếu với chất lượng đầu ra. Với streaming, cần đo thêm thời gian tới chunk đầu tiên và khoảng cách giữa các chunk; với workflow song song, thời gian hoàn thành phụ thuộc nhánh chậm nhất trên critical path chứ không phải tổng thời gian của mọi nhánh.
+To optimize in the right place, you need to split a request into independently measurable stages, identify which stage accounts for most of the latency, and evaluate it alongside output quality. For streaming, you must also measure the time to the first chunk and the intervals between chunks; for parallel workflows, completion time depends on the slowest branch on the critical path rather than the sum of all branches.
 
-Bài học này trình bày cách phân rã end-to-end latency trong ứng dụng Spring AI theo ba vùng lớn: chuẩn bị dữ liệu, kết nối tới provider và suy luận/generation. Bài cũng hướng dẫn xây latency budget, instrument từng stage, đọc metrics/traces và chọn cách tối ưu dựa trên bottleneck thực tế.
+This lesson explains how to break down end-to-end latency in a Spring AI application across three major areas: data preparation, provider connection, and inference/generation. It also guides you through building a latency budget, instrumenting each stage, reading metrics/traces, and choosing optimizations based on actual bottlenecks.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Mô tả các giai đoạn tạo nên latency của một request Spring AI.
-- Tách thời gian chuẩn bị dữ liệu, retrieval, prompt assembly và moderation.
-- Phân biệt thời gian chờ connection pool với DNS, TCP, TLS và network round-trip.
-- Giải thích giới hạn khi suy ra provider queue time và model inference time từ phía client.
-- Đo time to first token/chunk, inter-token latency và generation throughput.
-- Thiết kế latency budget theo endpoint và loại tác vụ.
-- Dùng Micrometer/Tracing để đo stage và liên kết span theo request.
-- Phân tích p50, p95, p99 và tìm bottleneck bằng trace.
-- Tối ưu đúng giai đoạn mà không làm giảm chất lượng hoặc vi phạm giới hạn tài nguyên.
+- Describe the stages that make up the latency of a Spring AI request.
+- Separate data preparation, retrieval, prompt assembly, and moderation time.
+- Distinguish connection pool wait time from DNS, TCP, TLS, and network round-trip.
+- Explain the limitations of inferring provider queue time and model inference time from the client side.
+- Measure time to first token/chunk, inter-token latency, and generation throughput.
+- Design a latency budget by endpoint and task type.
+- Use Micrometer/Tracing to measure stages and correlate spans per request.
+- Analyze p50, p95, and p99 and locate bottlenecks using traces.
+- Optimize the right stage without degrading quality or violating resource limits.
 
-## 1. Nhìn tổng thể latency end-to-end
+## 1. End-to-End Latency Overview
 
-Một request hỏi đáp bằng Spring AI có thể trải qua các giai đoạn sau:
+A Q&A request using Spring AI can go through the following stages:
 
 ```mermaid
 flowchart TD
-    A[HTTP request vào ứng dụng] --> B[Queue / admission control]
-    B --> C[Authentication và policy]
-    C --> D[Chuẩn bị dữ liệu]
+    A[HTTP request enters application] --> B[Queue / admission control]
+    B --> C[Authentication and policy]
+    C --> D[Data preparation]
     D --> E[Prompt assembly]
     E --> F[Connection pool / DNS / TCP / TLS]
-    F --> G[Gửi request tới provider]
-    G --> H[Provider queue và prompt prefill]
+    F --> G[Send request to provider]
+    G --> H[Provider queue and prompt prefill]
     H --> I[Model generation]
-    I --> J[Nhận và parse response]
+    I --> J[Receive and parse response]
     J --> K[Validation / post-processing]
-    K --> L[HTTP response tới client]
+    K --> L[HTTP response to client]
 ```
 
-Với một pipeline tuần tự, có thể hình dung:
+For a sequential pipeline, this can be modeled as:
 
 \[
 T_{total} = T_{queue} + T_{prepare} + T_{prompt} + T_{connect}
              + T_{provider} + T_{receive} + T_{post}
 \]
 
-Đây là mô hình phân rã khái niệm. Trong thực tế, một số hoạt động có thể chồng lấp, ví dụ streaming nhận chunk trong khi ứng dụng đang ghi log hoặc chuyển dữ liệu cho client. Với workflow song song, không cộng thời gian của mọi nhánh; thời gian hoàn thành bị chi phối bởi critical path và các bước nối tiếp sau khi các nhánh kết thúc.
+This is a conceptual breakdown model. In practice, some operations may overlap—for example, streaming receives chunks while the application logs or forwards data to the client. For parallel workflows, do not add up the times of every branch; completion time is governed by the critical path and the sequential steps following branch completion.
 
-### Ba vùng lớn cần đo
+### Three Major Areas to Measure
 
-| Vùng | Thành phần | Câu hỏi chẩn đoán |
+| Area | Components | Diagnostic Question |
 |---|---|---|
-| Chuẩn bị dữ liệu | Auth/policy, history, RAG, embedding query, retrieval, reranking, prompt assembly, moderation | Ứng dụng mất bao lâu trước khi gửi request model? |
-| Kết nối | Queue/pool wait, DNS, TCP, TLS, network transfer, retry ở transport | Request mất bao lâu để được gửi và nhận dữ liệu qua mạng? |
-| Suy luận và trả kết quả | Provider queue, prefill, generation, response transfer, parse, validation | Model bắt đầu trả kết quả khi nào và sinh nhanh tới mức nào? |
+| Data preparation | Auth/policy, history, RAG, query embedding, retrieval, reranking, prompt assembly, moderation | How long does the application spend before sending the model request? |
+| Connection | Queue/pool wait, DNS, TCP, TLS, network transfer, transport retries | How long does it take to send the request and receive data over the network? |
+| Inference and response delivery | Provider queue, prefill, generation, response transfer, parse, validation | When does the model start returning results and how fast does it generate? |
 
-Không gán toàn bộ thời gian từ lúc gọi `ChatClient.call()` tới khi trả về cho “model inference”. Khoảng đo đó có thể bao gồm kết nối, queue, truyền dữ liệu và các bước adapter.
+Do not attribute the entire duration from calling `ChatClient.call()` to its return to "model inference". That measurement can include connection, queueing, data transfer, and adapter steps.
 
-## 2. Xác định latency budget
+## 2. Defining a Latency Budget
 
-Latency budget là phần thời gian tối đa được phân bổ cho từng giai đoạn để đáp ứng mục tiêu end-to-end. Budget cần được thiết kế theo loại tác vụ, không dùng cùng một con số cho mọi endpoint.
+A latency budget is the maximum amount of time allocated to each stage to meet the end-to-end target. The budget must be designed per task type rather than using the same number for every endpoint.
 
-Ví dụ minh họa cho một request hỏi đáp không streaming có SLA 4 giây:
+Illustrative example for a non-streaming Q&A request with a 4-second SLA:
 
-| Giai đoạn | Budget ví dụ |
+| Stage | Example Budget |
 |---|---:|
-| Queue và xác thực | 100 ms |
-| History, RAG và prompt preparation | 500 ms |
+| Queue and authentication | 100 ms |
+| History, RAG, and prompt preparation | 500 ms |
 | Connection/network overhead | 300 ms |
-| Provider response/generation | 2.700 ms |
-| Parse, validation và response | 200 ms |
-| Phần dự phòng | 200 ms |
-| **Tổng** | **4.000 ms** |
+| Provider response/generation | 2,700 ms |
+| Parse, validation, and response | 200 ms |
+| Buffer | 200 ms |
+| **Total** | **4,000 ms** |
 
-Các con số trên chỉ minh họa cách phân bổ. Cần đo baseline từ production hoặc load test để chọn budget thực tế. Một request phân tích tài liệu dài có thể cần SLA khác; một request phân loại ngắn có thể đặt budget thấp hơn.
+The numbers above only illustrate how to allocate a budget. You need to measure a baseline from production or load testing to choose a realistic budget. A long-document analysis request may need a different SLA; a short classification request can set a lower budget.
 
-### Phân biệt timeout với latency budget
+### Distinguishing Timeouts from Latency Budgets
 
-- **Latency target/SLA** mô tả trải nghiệm hoặc cam kết mong muốn.
-- **Budget từng stage** giúp xác định phần thời gian được phép tiêu thụ.
-- **Timeout** là giới hạn cưỡng chế khiến thao tác dừng hoặc thất bại.
-- **Deadline** là thời điểm cuối cùng mà toàn bộ request còn được phép chạy.
+- **Latency target/SLA** describes the desired experience or commitment.
+- **Per-stage budget** helps define the portion of time allowed to be consumed.
+- **Timeout** is an enforced limit that causes an operation to stop or fail.
+- **Deadline** is the final point in time by which the entire request is still allowed to run.
 
-Không đặt timeout từng stage bằng toàn bộ SLA. Nếu RAG đã dùng gần hết thời gian, request model vẫn cần thời gian để hoàn thành. Các stage sau nên nhận phần thời gian còn lại thay vì bắt đầu một timeout mới không liên quan.
+Do not set each stage's timeout equal to the entire SLA. If RAG has already consumed nearly all the time, the model request still needs time to finish. Subsequent stages should receive the remaining time rather than starting an unrelated fresh timeout.
 
-### Dùng percentile thay vì chỉ dùng average
+### Using Percentiles Instead of Averages Alone
 
-Latency có phân phối lệch: phần lớn request có thể nhanh nhưng một số ít request rất chậm. Theo dõi:
+Latency has a skewed distribution: most requests may be fast, while a small number are very slow. Track:
 
-- **p50**: latency của request ở trung vị.
-- **p90/p95**: latency ở vùng chậm mà nhiều người dùng vẫn có thể gặp.
-- **p99**: vùng đuôi chậm, hữu ích để phát hiện pool exhaustion, retry hoặc provider queue bất thường.
+- **p50**: latency of the median request.
+- **p90/p95**: latency in the slow range that many users still experience.
+- **p99**: the slow tail, useful for detecting pool exhaustion, retries, or abnormal provider queueing.
 
-Average có thể che khuất tail latency. Đặt SLO theo percentile phù hợp với sản phẩm và theo dõi cả tỷ lệ timeout/cancel.
+Averages can hide tail latency. Set SLOs by percentiles appropriate for the product and also track timeout/cancellation rates.
 
-## 3. Đo thời gian chuẩn bị dữ liệu
+## 3. Measuring Data Preparation Time
 
-Chuẩn bị dữ liệu là mọi việc ứng dụng làm trước khi gửi prompt tới model. Trong ứng dụng Spring AI, vùng này có thể chiếm phần lớn thời gian nếu request cần nhiều nguồn dữ liệu hoặc nhiều bước xử lý.
+Data preparation is everything the application does before sending the prompt to the model. In a Spring AI application, this area can account for most of the latency if a request requires multiple data sources or multiple processing steps.
 
-### Các bước thường gặp
+### Common Steps
 
-1. Xác thực, phân quyền và xác định tenant.
-2. Đọc lịch sử hội thoại hoặc trạng thái phiên.
-3. Chuẩn hóa input và kiểm tra kích thước.
-4. Chạy moderation đầu vào nếu policy yêu cầu.
-5. Viết lại query hoặc mở rộng câu hỏi.
-6. Tạo query embedding.
-7. Truy vấn `VectorStore` hoặc search backend.
-8. Rerank, deduplicate và lọc tài liệu.
-9. Đọc thêm metadata hoặc nội dung gốc.
-10. Ghép context, lịch sử và system/user prompt.
-11. Ước lượng token và kiểm tra context budget.
+1. Authentication, authorization, and tenant identification.
+2. Reading conversation history or session state.
+3. Input normalization and size validation.
+4. Running input moderation if required by policy.
+5. Query rewriting or question expansion.
+6. Generating the query embedding.
+7. Querying the `VectorStore` or search backend.
+8. Reranking, deduplicating, and filtering documents.
+9. Loading additional metadata or full source content.
+10. Assembling context, history, and system/user prompts.
+11. Estimating tokens and checking the context budget.
 
-### Đo RAG theo từng stage
+### Measuring RAG by Stage
 
-Đừng chỉ ghi một metric `rag.duration`. Nên tách:
+Do not record only a single `rag.duration` metric. Split it into:
 
-| Stage | Nội dung đo |
+| Stage | What It Measures |
 |---|---|
-| `query_transform` | Thời gian viết lại hoặc mở rộng câu hỏi |
-| `query_embedding` | Thời gian tạo vector cho câu hỏi |
-| `vector_search` | Thời gian truy vấn vector store |
-| `keyword_search` | Thời gian truy vấn full-text nếu có |
-| `rerank` | Thời gian xếp hạng lại ứng viên |
-| `document_load` | Thời gian tải nội dung đầy đủ/metadata |
-| `context_build` | Thời gian deduplicate, cắt đoạn và ghép prompt |
+| `query_transform` | Time to rewrite or expand the question |
+| `query_embedding` | Time to generate the vector for the question |
+| `vector_search` | Time to query the vector store |
+| `keyword_search` | Time to query full-text search, if any |
+| `rerank` | Time to rerank candidates |
+| `document_load` | Time to load full content/metadata |
+| `context_build` | Time to deduplicate, truncate chunks, and assemble the prompt |
 
-Nếu `vector_search` nhanh nhưng `document_load` chậm, đổi vector database có thể không giúp. Nếu `query_embedding` chiếm nhiều thời gian, cần xem model embedding, connection pool và cache. Nếu `context_build` chậm do xử lý file hoặc serialization, tối ưu phần đó ở ứng dụng.
+If `vector_search` is fast but `document_load` is slow, switching vector databases may not help. If `query_embedding` takes significant time, examine the embedding model, connection pool, and cache. If `context_build` is slow due to file processing or serialization, optimize that part in the application.
 
-### Prompt preparation và token count
+### Prompt Preparation and Token Count
 
-Thời gian tạo prompt thường gồm ghép system instruction, user content, lịch sử, retrieved documents, tool definitions và format instructions. Độ dài prompt ảnh hưởng cả thời gian truyền dữ liệu lẫn thời gian prefill ở provider.
+Prompt preparation time usually includes combining system instructions, user content, history, retrieved documents, tool definitions, and format instructions. Prompt length affects both data transfer time and prefill time at the provider.
 
-Đếm ký tự không thay thế được token count. Tokenizer khác nhau theo model và provider; cùng một đoạn text có thể tạo số token khác nhau. Nếu cần ước lượng trước request, dùng tokenizer tương thích với model hoặc usage metadata provider trả về sau request.
+Character count is not a substitute for token count. Tokenizers differ by model and provider; the same piece of text can produce different token counts. If you need to estimate before the request, use a tokenizer compatible with the model or the usage metadata returned by the provider after the request.
 
-Theo dõi các trường:
+Track the following fields:
 
-- Số message và số byte prompt.
-- Input token estimate và input token thực tế nếu có.
-- Số retrieved chunks và tổng token context.
-- Số tool definitions và độ dài schema.
-- Số lượng ảnh/media và kích thước payload.
-- Số lần moderation hoặc query transformation.
+- Number of messages and prompt byte size.
+- Estimated input tokens and actual input tokens if available.
+- Number of retrieved chunks and total context tokens.
+- Number of tool definitions and schema length.
+- Number of images/media items and payload size.
+- Number of moderation or query transformation calls.
 
-Không log raw prompt chỉ để biết kích thước. Có thể log byte/token count, template version và các metadata đã được lọc.
+Do not log raw prompts just to know their size. You can log byte/token counts, template version, and filtered metadata.
 
-### Các cách giảm latency chuẩn bị dữ liệu
+### Ways to Reduce Data Preparation Latency
 
-- Cache history hoặc metadata có thể tái sử dụng theo session/tenant và quyền.
-- Chạy retrieval độc lập song song nếu không có dependency.
-- Giới hạn `topK`, deduplicate và rerank trước khi ghép context.
-- Dùng chunk size và metadata filter phù hợp để giảm dữ liệu phải tải.
-- Không đọc toàn bộ tài liệu gốc nếu chunk đã có đủ nội dung.
-- Chuẩn hóa prompt một lần và tránh serialization lặp.
-- Đặt timeout riêng cho search/embedding và deadline tổng.
-- Giới hạn concurrency để queue không tăng ngoài kiểm soát.
+- Cache reusable history or metadata partitioned by session/tenant and permissions.
+- Run independent retrievals in parallel when there are no dependencies.
+- Limit `topK`, deduplicate, and rerank before assembling context.
+- Use appropriate chunk sizes and metadata filters to reduce the data that must be loaded.
+- Avoid reading entire source documents if chunks already contain enough content.
+- Normalize prompts once and avoid repeated serialization.
+- Set dedicated timeouts for search/embedding and an overall deadline.
+- Limit concurrency so queues do not grow out of control.
 
-Cache phải được phân vùng theo tenant, ACL và version dữ liệu. Không dùng kết quả retrieval của người dùng này cho người dùng khác nếu phạm vi quyền khác nhau.
+Caches must be partitioned by tenant, ACL, and data version. Do not serve one user's retrieval results to another user if permission scopes differ.
 
-## 4. Đo connection và network overhead
+## 4. Measuring Connection and Network Overhead
 
-Sau khi prompt sẵn sàng, ứng dụng cần gửi request tới provider. Thời gian trước khi nhận response có thể bao gồm:
+Once the prompt is ready, the application needs to send the request to the provider. The time before receiving a response can include:
 
-- Chờ slot trong connection pool.
+- Waiting for a slot in the connection pool.
 - DNS resolution.
 - TCP connection establishment.
 - TLS handshake.
 - Proxy/gateway routing.
-- Request upload và network round-trip.
-- HTTP response headers và transfer.
+- Request upload and network round-trip.
+- HTTP response headers and transfer.
 
-Nếu connection được tái sử dụng, DNS/TCP/TLS có thể không diễn ra ở mọi request. Vì vậy, không thể chia đều tổng request duration thành các thành phần kết nối bằng một phép trừ đơn giản nếu client không cung cấp telemetry tương ứng.
+If a connection is reused, DNS/TCP/TLS may not occur on every request. Therefore, you cannot evenly divide total request duration into connection components via simple subtraction if the client does not provide corresponding telemetry.
 
-### Connection pool wait
+### Connection Pool Wait
 
-Khi số request đồng thời vượt số connection khả dụng hoặc connection đang bị giữ lâu, request có thể phải chờ pool. Đây là latency phía client trước khi request được gửi.
+When concurrent requests exceed available connections or connections are held for a long time, requests may have to wait in the pool. This is client-side latency before the request is sent.
 
-Theo dõi:
+Track:
 
-- Số connection active/idle.
-- Số request đang chờ acquire connection.
-- Thời gian acquire pool.
-- Connection creation và reuse.
-- Pending acquire timeout và pool rejection.
+- Active/idle connection counts.
+- Number of requests waiting to acquire a connection.
+- Pool acquisition time.
+- Connection creation and reuse.
+- Pending acquire timeouts and pool rejections.
 
-Nếu pool wait cao, tăng số connection không phải lúc nào cũng là giải pháp. Cần kiểm tra provider quota, giới hạn socket, HTTP/2 multiplexing, concurrency và thời gian giữ connection.
+If pool wait is high, increasing the number of connections is not always the solution. You need to check provider quotas, socket limits, HTTP/2 multiplexing, concurrency, and connection hold duration.
 
-### DNS, TCP và TLS
+### DNS, TCP, and TLS
 
-DNS lookup chậm có thể đến từ resolver, cache hoặc mạng. TCP connect và TLS handshake thường xuất hiện khi tạo connection mới; connection reuse giúp giảm chi phí thiết lập lặp lại.
+Slow DNS lookups can stem from the resolver, cache, or network. TCP connect and TLS handshake typically occur when creating a new connection; connection reuse helps reduce repeated setup cost.
 
-Các hướng kiểm tra:
+Checks to perform:
 
-- Dùng HTTP client được tái sử dụng, không tạo client mới cho mỗi request.
-- Kiểm tra keep-alive và connection pool.
-- Kiểm tra DNS resolver và thời gian lookup.
-- Đo thời gian connect/TLS bằng telemetry của HTTP client hoặc tracing phù hợp.
-- Xác minh proxy và network route từ đúng môi trường deployment.
+- Use a reused HTTP client; do not create a new client per request.
+- Check keep-alive and connection pool settings.
+- Inspect the DNS resolver and lookup time.
+- Measure connect/TLS time using HTTP client telemetry or appropriate tracing.
+- Verify proxies and network routes from the actual deployment environment.
 
-Không tắt TLS verification để giảm latency. Bảo mật transport là điều kiện bắt buộc; tối ưu bằng connection reuse và cấu hình đúng.
+Do not disable TLS verification to reduce latency. Transport security is mandatory; optimize via connection reuse and proper configuration.
 
-### Network transfer
+### Network Transfer
 
-Prompt lớn, ảnh hoặc file đính kèm làm tăng request upload. Response dài làm tăng thời gian tải về. Theo dõi request/response byte size cùng latency giúp phân biệt truyền dữ liệu chậm với suy luận chậm.
+Large prompts, images, or file attachments increase request upload time. Long responses increase download time. Tracking request/response byte size alongside latency helps distinguish slow data transfer from slow inference.
 
-Với streaming, thời gian truyền chunk và buffering ở proxy/browser có thể ảnh hưởng trải nghiệm. Một provider có thể sinh token đều nhưng gateway buffer response khiến client chỉ nhận dữ liệu theo từng đợt.
+With streaming, chunk transfer time and proxy/browser buffering can affect user experience. A provider may generate tokens steadily, yet a gateway buffers the response so the client only receives data in bursts.
 
-## 5. Phân biệt thời gian provider và thời gian model
+## 5. Distinguishing Provider Time from Model Time
 
-Từ phía ứng dụng, thời gian đo quanh `ChatClient.call()` thường là thời gian end-to-end của lời gọi qua adapter. Nó không nhất thiết bằng thời gian model thực sự suy luận.
+From the application's perspective, the time measured around `ChatClient.call()` is usually the end-to-end duration of the call through the adapter. It is not necessarily equal to the time the model actually spends on inference.
 
-Provider có thể thực hiện:
+The provider may perform:
 
-1. Nhận và xác thực request.
-2. Xếp request vào hàng đợi hoặc điều phối capacity.
-3. Parse request và chuẩn bị prompt.
-4. Prefill prompt/context vào model.
-5. Sinh token đầu tiên.
-6. Tiếp tục sinh token cho tới khi kết thúc.
-7. Đóng gói usage/metadata và trả response.
+1. Receiving and authenticating the request.
+2. Queueing the request or dispatching capacity.
+3. Parsing the request and preparing the prompt.
+4. Prefilling the prompt/context into the model.
+5. Generating the first token.
+6. Continuing token generation until completion.
+7. Packaging usage/metadata and returning the response.
 
-Một số provider cung cấp timing/usage metadata hoặc server-side trace; một số chỉ trả response và usage token. Nếu không có telemetry server-side, ứng dụng chỉ có thể đo tổng thời gian client và các mốc quan sát được, không thể xác định chính xác provider queue time hay riêng thời gian prefill.
+Some providers supply timing/usage metadata or server-side traces; others only return the response and token usage. Without server-side telemetry, the application can only measure total client time and observable milestones, and cannot precisely determine provider queue time or prefill time alone.
 
-### Prompt prefill và generation
+### Prompt Prefill and Generation
 
-Model thường phải xử lý prompt trước khi sinh token đầu tiên. Prompt dài có thể làm tăng prefill latency. Sau đó, model sinh output token tuần tự hoặc theo cơ chế nội bộ của model/provider.
+Models typically must process the prompt before generating the first token. Long prompts can increase prefill latency. Afterward, the model generates output tokens sequentially or according to the model/provider's internal mechanism.
 
-Điều này tạo ra hai loại tối ưu khác nhau:
+This leads to two different kinds of optimizations:
 
-- Giảm prompt/context có thể cải thiện time-to-first-token.
-- Giảm output length hoặc chọn model có throughput cao có thể cải thiện thời gian hoàn tất.
+- Reducing prompt/context size can improve time-to-first-token.
+- Reducing output length or choosing a higher-throughput model can improve completion time.
 
-Không nên rút context một cách mù quáng. Cần giữ đủ bằng chứng, lịch sử và instruction để chất lượng không giảm.
+Do not trim context blindly. You must retain enough evidence, history, and instructions so that quality does not degrade.
 
-## 6. Đo latency cho request-response và streaming
+## 6. Measuring Latency for Request-Response and Streaming
 
-### Request-response
+### Request-Response
 
-Với `ChatClient.call()`, ứng dụng thường nhận toàn bộ response sau khi model hoàn tất. Một timer quanh lời gọi đo tổng thời gian của đoạn call đó, gồm những phần adapter/provider mà client quan sát được.
+With `ChatClient.call()`, the application usually receives the full response after the model finishes. A timer around the call measures the total duration of that call segment, including the adapter/provider parts observable by the client.
 
-Ví dụ:
+Example:
 
 ```java
 Timer.Sample sample = Timer.start(meterRegistry);
@@ -255,32 +255,32 @@ try {
 }
 ```
 
-`chatCallTimer` nên được đăng ký trước với tag có cardinality thấp như task type và model profile. Đoạn code đo wall-clock duration của lời gọi đồng bộ, không tách riêng network và provider inference.
+`chatCallTimer` should be pre-registered with low-cardinality tags such as task type and model profile. This code measures the wall-clock duration of the synchronous call and does not separate network time from provider inference.
 
-### Streaming: time to first token/chunk
+### Streaming: Time to First Token/Chunk
 
-Với streaming, người dùng thường cảm nhận độ trễ qua thời gian từ lúc gửi request đến lúc thấy chunk đầu tiên. Gọi là time to first token (TTFT) hoặc time to first chunk tùy API.
+With streaming, users typically perceive latency through the time from sending the request until the first chunk appears. This is called time to first token (TTFT) or time to first chunk depending on the API.
 
-Các mốc cần ghi:
+Milestones to record:
 
 - Request accepted.
 - Prompt preparation completed.
 - Provider request started.
 - First chunk received.
-- Các chunk tiếp theo.
+- Subsequent chunks.
 - Stream completed/error/cancelled.
 
-TTFT client-side bao gồm thời gian chuẩn bị, kết nối, provider queue, prefill và đường truyền chunk đầu tiên. Nếu provider không cung cấp timing nội bộ, không thể khẳng định TTFT chính là prefill time.
+Client-side TTFT includes preparation, connection, provider queue, prefill, and transfer of the first chunk. If the provider does not expose internal timing, you cannot claim TTFT equals prefill time.
 
-### Inter-token latency và generation throughput
+### Inter-Token Latency and Generation Throughput
 
-- **Inter-token latency**: khoảng thời gian giữa các token/chunk liên tiếp theo cách adapter phát dữ liệu.
-- **Generation throughput**: số output token trên giây trong khoảng model đang sinh, nếu token usage/timing có thể đo đáng tin cậy.
-- **End-to-end completion time**: từ lúc nhận request tới khi stream kết thúc.
+- **Inter-token latency**: the time interval between consecutive tokens/chunks as emitted by the adapter.
+- **Generation throughput**: output tokens per second while the model is generating, if token usage/timing can be measured reliably.
+- **End-to-end completion time**: from receiving the request until the stream ends.
 
-Chunk do adapter phát không nhất thiết tương ứng đúng một token. Một chunk có thể chứa nhiều token, hoặc một token có thể bị buffer trước khi tới client. Vì vậy, nếu chỉ có chunk timestamps, hãy gọi metric là chunk interval/stream throughput thay vì khẳng định token throughput.
+Chunks emitted by an adapter do not necessarily correspond to exactly one token. A single chunk can contain multiple tokens, or a token may be buffered before reaching the client. Therefore, if you only have chunk timestamps, name the metric chunk interval/stream throughput rather than claiming token throughput.
 
-### Ví dụ đo first chunk và thời gian stream
+### Example: Measuring First Chunk and Stream Duration
 
 ```java
 public Flux<String> streamAnswer(String question) {
@@ -307,15 +307,15 @@ public Flux<String> streamAnswer(String question) {
 }
 ```
 
-Ví dụ đo từ lúc subscription bắt đầu tới chunk đầu tiên mà service nhận được, không bao gồm thời gian HTTP request ở controller trước khi subscribe nếu timer được đặt tại đây. Để đo end-to-end từ ingress, tạo trace/timer ở boundary HTTP và liên kết stage spans. Các timer được giả định đã được cấu hình/inject sẵn.
+This example measures from when subscription starts to the first chunk received by the service, excluding HTTP request handling in the controller prior to subscription if the timer is placed here. To measure end-to-end from ingress, create a trace/timer at the HTTP boundary and link stage spans. The timers are assumed to be pre-configured/injected.
 
-## 7. Đo stage bằng Micrometer và tracing
+## 7. Measuring Stages with Micrometer and Tracing
 
-Spring Boot thường tích hợp Micrometer để ghi metrics và có thể xuất traces qua hệ thống observability đã cấu hình. Spring AI cũng cung cấp observability cho một số hoạt động model/vector store tùy phiên bản và integration. Hãy kiểm tra dependency, observation conventions và mức dữ liệu được phép ghi của phiên bản đang dùng.
+Spring Boot typically integrates Micrometer to record metrics and can export traces through the configured observability system. Spring AI also provides observability for certain model/vector store operations depending on the version and integration. Check the dependencies, observation conventions, and allowed data capture level for the version you use.
 
-### Timer cho một stage
+### Timer for a Single Stage
 
-Có thể dùng `Timer.Sample` để đo một đoạn đồng bộ:
+You can use `Timer.Sample` to measure a synchronous segment:
 
 ```java
 public <T> T measureStage(String stage, Supplier<T> action) {
@@ -328,11 +328,11 @@ public <T> T measureStage(String stage, Supplier<T> action) {
 }
 ```
 
-`stageTimers` nên là map các `Timer` đã đăng ký từ trước với tên stage cố định. Không tạo tag từ prompt, user ID, conversation ID hoặc URL tùy ý vì sẽ làm tăng metric cardinality.
+`stageTimers` should be a map of pre-registered `Timer` instances with fixed stage names. Do not create tags from arbitrary prompts, user IDs, conversation IDs, or URLs because that will increase metric cardinality.
 
-### Đo reactive stage
+### Measuring a Reactive Stage
 
-Với `Mono`/`Flux`, bắt đầu timer khi có subscription bằng `defer` và dừng timer khi publisher kết thúc bằng `doFinally`:
+With `Mono`/`Flux`, start the timer upon subscription using `defer` and stop the timer when the publisher terminates using `doFinally`:
 
 ```java
 public <T> Mono<T> measureMono(String stage, Mono<T> source) {
@@ -346,11 +346,11 @@ public <T> Mono<T> measureMono(String stage, Mono<T> source) {
 }
 ```
 
-Nếu `source` được tạo trước đó, cần bảo đảm nó là publisher có semantics phù hợp khi subscribe nhiều lần. Với một model call, thường nên tạo request trong `defer` để mỗi subscription có vòng đời rõ ràng.
+If `source` was created beforehand, make sure it is a publisher with appropriate semantics for multiple subscriptions. For a model call, you should typically create the request inside `defer` so each subscription has a clear lifecycle.
 
-### Trace theo stage
+### Per-Stage Tracing
 
-Trace giúp liên kết các giai đoạn của một request:
+Tracing links the stages of a request together:
 
 ```mermaid
 flowchart TD
@@ -363,193 +363,193 @@ flowchart TD
     B --> H[Validation and response span]
 ```
 
-Với workflow song song, retrieval và moderation có thể là child spans chạy đồng thời. Trace cho thấy stage nào nằm trên critical path và stage nào hoàn tất sớm hơn nhưng phải chờ nhánh khác.
+In a parallel workflow, retrieval and moderation can be child spans running concurrently. Traces show which stage is on the critical path and which stage finishes earlier but has to wait for another branch.
 
-### Không ghi dữ liệu nhạy cảm vào telemetry
+### Do Not Record Sensitive Data in Telemetry
 
-Prompt, completion, tài liệu RAG và tool arguments có thể chứa dữ liệu cá nhân hoặc bí mật. Metrics/traces nên ưu tiên thời lượng, token count, byte size, provider/model profile, task type và outcome. Chỉ bật capture nội dung khi có cơ sở rõ ràng, quyền truy cập và chính sách retention phù hợp.
+Prompts, completions, RAG documents, and tool arguments may contain personal or confidential data. Metrics/traces should prioritize duration, token count, byte size, provider/model profile, task type, and outcome. Enable content capture only when there is a clear justification, access control, and an appropriate retention policy.
 
-## 8. Đọc token usage và model metadata
+## 8. Reading Token Usage and Model Metadata
 
-Sau response, provider adapter có thể cung cấp usage metadata như input/prompt tokens, output/generation tokens và total tokens. Tên field/API phụ thuộc phiên bản và provider.
+After receiving a response, the provider adapter may supply usage metadata such as input/prompt tokens, output/generation tokens, and total tokens. Field/API names depend on the version and provider.
 
-Usage giúp giải thích latency:
+Usage helps explain latency:
 
-- Input token tăng thường liên quan prompt/context lớn và có thể làm prefill lâu hơn.
-- Output token tăng thường kéo dài generation time.
-- Cùng token count nhưng model/provider khác nhau có thể có throughput khác nhau.
-- Usage không có không đồng nghĩa request không dùng token; có thể adapter/provider không trả metadata.
+- Higher input tokens usually correlate with larger prompts/context and can lengthen prefill time.
+- Higher output tokens usually prolong generation time.
+- With the same token count, different models/providers can have different throughput.
+- Missing usage does not mean the request used zero tokens; the adapter or provider may simply not return metadata.
 
-Khi có thể, lưu usage theo logical request và provider attempt. Phân biệt token estimate trước request với usage do provider báo sau response. Không dùng số ký tự để giả định token count chính xác.
+When possible, record usage by logical request and provider attempt. Distinguish pre-request token estimates from usage reported by the provider after the response. Do not use character count to assume an accurate token count.
 
-## 9. Phân tích bottleneck bằng triệu chứng
+## 9. Analyzing Bottlenecks by Symptom
 
-| Triệu chứng | Giai đoạn nên kiểm tra trước | Hướng điều tra |
+| Symptom | Stage to Check First | Investigation Direction |
 |---|---|---|
-| Chậm trước khi gọi provider | Chuẩn bị dữ liệu | RAG, database, moderation, prompt build, queue |
-| Chậm không ổn định khi mở kết nối mới | Connection | DNS, TCP, TLS, proxy, connection reuse |
-| Chậm khi concurrency tăng | Pool/admission/provider queue | Pending pool acquire, bulkhead, rate limit, provider capacity |
-| TTFT cao nhưng sinh phần còn lại nhanh | Prompt prefill/queue | Input tokens, RAG context, provider queue, model profile |
-| TTFT thấp nhưng hoàn tất lâu | Generation/output | Output tokens, model throughput, max output, network streaming |
-| Model nhanh nhưng client nhận chunk theo đợt | Response path | Proxy buffering, server flush, client processing |
-| p50 tốt nhưng p99 cao | Tail latency | Retry, queue, pool exhaustion, provider overload, GC |
-| Chỉ request có ảnh chậm | Media preparation/transfer | Kích thước ảnh, encode, upload, vision processing |
-| RAG request chậm hơn chat thường | Retrieval path | Query embedding, vector search, rerank, document fetch |
+| Slow before calling provider | Data preparation | RAG, database, moderation, prompt build, queue |
+| Unstable slowness when opening new connections | Connection | DNS, TCP, TLS, proxy, connection reuse |
+| Slow as concurrency increases | Pool/admission/provider queue | Pending pool acquire, bulkhead, rate limit, provider capacity |
+| High TTFT but fast remaining generation | Prompt prefill/queue | Input tokens, RAG context, provider queue, model profile |
+| Low TTFT but slow completion | Generation/output | Output tokens, model throughput, max output, network streaming |
+| Model is fast but client receives chunks in bursts | Response path | Proxy buffering, server flush, client processing |
+| Good p50 but high p99 | Tail latency | Retry, queue, pool exhaustion, provider overload, GC |
+| Only requests with images are slow | Media preparation/transfer | Image size, encoding, upload, vision processing |
+| RAG requests slower than regular chat | Retrieval path | Query embedding, vector search, rerank, document fetch |
 
-Đây là giả thuyết điều tra, không phải kết luận tự động. Dùng trace và metrics của request cụ thể để xác nhận.
+These are investigation hypotheses, not automatic conclusions. Use traces and metrics from specific requests to confirm.
 
-## 10. Tối ưu theo từng vùng
+## 10. Optimizing by Area
 
-### Tối ưu chuẩn bị dữ liệu
+### Optimizing Data Preparation
 
-- Đo riêng query embedding, retrieval, reranking và context build.
-- Giảm số chunk không liên quan bằng filter, topK và reranking có đánh giá.
-- Giới hạn lịch sử hội thoại theo token budget.
-- Cache dữ liệu có thể tái sử dụng, có phân vùng theo quyền và version.
-- Chạy song song các bước độc lập, nhưng giới hạn concurrency.
-- Dùng async/batch ingestion thay vì parse tài liệu trong request hỏi đáp.
+- Measure query embedding, retrieval, reranking, and context build separately.
+- Reduce irrelevant chunks using filters, `topK`, and evaluated reranking.
+- Limit conversation history by token budget.
+- Cache reusable data partitioned by permissions and version.
+- Run independent steps in parallel, while limiting concurrency.
+- Use async/batch ingestion instead of parsing documents inside Q&A requests.
 
-### Tối ưu kết nối
+### Optimizing Connections
 
-- Tái sử dụng HTTP client và connection pool.
-- Theo dõi pending acquire và pool saturation.
-- Cấu hình connect/read/response timeout phù hợp.
-- Dùng keep-alive và HTTP protocol phù hợp với provider.
-- Tránh tạo TLS connection mới cho từng request nếu có thể reuse an toàn.
-- Kiểm tra proxy/gateway có buffering hoặc retry ẩn không.
+- Reuse the HTTP client and connection pool.
+- Monitor pending acquire counts and pool saturation.
+- Configure appropriate connect/read/response timeouts.
+- Use keep-alive and an HTTP protocol suitable for the provider.
+- Avoid creating new TLS connections per request when safe reuse is possible.
+- Check whether proxies/gateways perform buffering or hidden retries.
 
-### Tối ưu suy luận
+### Optimizing Inference
 
-- Chọn model phù hợp với task, không dùng model lớn nhất cho mọi request.
-- Giảm input tokens không cần thiết nhưng giữ đủ context.
-- Đặt output token limit theo hợp đồng tính năng.
-- Dùng streaming nếu trải nghiệm cần phản hồi sớm.
-- Theo dõi TTFT và generation throughput riêng.
-- Tránh gọi model nhiều vòng không cần thiết; cache hoặc tái sử dụng kết quả hợp lệ khi policy cho phép.
+- Choose a model suited to the task rather than using the largest model for every request.
+- Reduce unnecessary input tokens while keeping sufficient context.
+- Set an output token limit matching the feature contract.
+- Use streaming when the user experience requires early feedback.
+- Monitor TTFT and generation throughput separately.
+- Avoid unnecessary multi-round model calls; cache or reuse valid results when policy permits.
 
-### Tối ưu post-processing
+### Optimizing Post-Processing
 
-- Tránh parse/serialize lặp lại.
-- Dùng DTO gọn và validate đúng trường cần thiết.
-- Không thực hiện I/O blocking trên event loop.
-- Đẩy tác vụ hậu xử lý nặng sang worker có giới hạn.
-- Đặt rõ response compression và cache policy nếu phù hợp.
+- Avoid repeated parsing/serialization.
+- Use lean DTOs and validate only the necessary fields.
+- Do not perform blocking I/O on the event loop.
+- Offload heavy post-processing tasks to bounded workers.
+- Define response compression and cache policies clearly where appropriate.
 
-## 11. Latency trong workflow nhiều lời gọi
+## 11. Latency in Multi-Call Workflows
 
-Một workflow có thể gọi moderation, embedding, retrieval và nhiều chat model. Tổng latency không đơn giản là số lần gọi nhân với latency trung bình.
+A workflow may call moderation, embedding, retrieval, and multiple chat models. Total latency is not simply the number of calls multiplied by average latency.
 
-Với các bước tuần tự:
+For sequential steps:
 
 \[
 T_{workflow} \approx T_1 + T_2 + \cdots + T_n
 \]
 
-Với các nhánh song song độc lập rồi join:
+For independent parallel branches that then join:
 
 \[
 T_{join} \approx \max(T_1, T_2, \ldots, T_n)
 \]
 
-Sau đó cộng các bước tuần tự phía sau join. Các công thức này giả định thời gian đo không chồng lấp ngoài cấu trúc pipeline và không tính queue contention do các nhánh cùng tranh tài nguyên.
+Then add the sequential steps after the join. These formulas assume measured durations do not overlap outside the pipeline structure and do not account for queue contention caused by branches competing for shared resources.
 
-### Ví dụ
+### Example
 
-Giả sử một workflow chạy sentiment analysis mất 800 ms và entity extraction mất 1.200 ms. Nếu chạy tuần tự, phần hai nhánh mất khoảng 2.000 ms. Nếu chạy song song, thời gian join gần 1.200 ms, chưa tính overhead và contention. Nếu cả hai gọi cùng một provider có rate limit hoặc cùng connection pool nhỏ, thời gian thực tế có thể cao hơn dự đoán.
+Suppose a workflow runs sentiment analysis taking 800 ms and entity extraction taking 1,200 ms. If run sequentially, the two-branch segment takes about 2,000 ms. If run in parallel, the join time is close to 1,200 ms, excluding overhead and contention. If both call the same rate-limited provider or share a small connection pool, actual duration can be higher than predicted.
 
-### Đo critical path
+### Measuring the Critical Path
 
-Trace cần ghi thời gian bắt đầu/kết thúc của từng nhánh. Khi một nhánh hoàn tất sớm, nó có thể phải chờ nhánh khác. Tối ưu nhánh không nằm trên critical path có thể không cải thiện end-to-end latency.
+Traces need to record the start/end times of each branch. When a branch finishes early, it may have to wait for another branch. Optimizing a branch that is not on the critical path may not improve end-to-end latency.
 
-## 12. Retry làm thay đổi latency distribution
+## 12. How Retries Change Latency Distribution
 
-Retry thêm thời gian backoff và attempt bổ sung. Một request thành công cuối cùng vẫn có thể có latency cao do lần thử đầu thất bại.
+Retries add backoff time and extra attempts. A request that eventually succeeds can still have high latency because the first attempt failed.
 
-Hãy ghi:
+Record:
 
-- Latency của từng attempt.
+- Latency of each attempt.
 - Backoff duration.
-- Tổng logical request duration.
-- Số lần retry và loại lỗi.
-- Provider/model của từng attempt nếu fallback.
+- Total logical request duration.
+- Retry count and error type.
+- Provider/model of each attempt if fallback is used.
 
-Không chỉ đo thời gian attempt thành công cuối cùng; điều đó làm p95/p99 trông tốt hơn thực tế. Retry nên được giới hạn bởi deadline tổng và không được tạo request bão khi provider đang quá tải.
+Do not measure only the duration of the final successful attempt; that makes p95/p99 look better than reality. Retries should be bounded by an overall deadline and must not cause request storms when a provider is overloaded.
 
-## 13. Kiểm thử và benchmark latency
+## 13. Latency Testing and Benchmarking
 
-### Microbenchmark và integration benchmark khác nhau
+### Microbenchmarks vs. Integration Benchmarks
 
-- Microbenchmark phù hợp đo code cục bộ như serialization, chunking hoặc token counting.
-- Integration benchmark đo cả HTTP client, provider adapter, network và model.
-- Load test đo hành vi khi concurrency, queue và quota thay đổi.
-- Production telemetry cho biết phân phối latency trong điều kiện sử dụng thực tế.
+- Microbenchmarks are suitable for measuring local code such as serialization, chunking, or token counting.
+- Integration benchmarks measure the full HTTP client, provider adapter, network, and model.
+- Load tests measure behavior as concurrency, queueing, and quotas change.
+- Production telemetry reveals latency distributions under real-world usage conditions.
 
-Không dùng một benchmark local để kết luận provider inference nhanh hay chậm.
+Do not use a local benchmark to conclude whether provider inference is fast or slow.
 
-### Thiết kế benchmark có kiểm soát
+### Designing a Controlled Benchmark
 
-1. Chọn tập input đại diện cho độ dài và loại tác vụ thực tế.
-2. Cố định model/provider, options và prompt version trong một lượt so sánh.
-3. Ghi rõ concurrency, warm-up, connection reuse và cache state.
-4. Đo p50/p95/p99, TTFT, completion time và error rate.
-5. Ghi input/output token usage và kích thước payload.
-6. Tách cold connection khỏi warm connection khi cần.
-7. Lặp đủ số lượng request để giảm nhiễu.
-8. Kiểm tra chất lượng output song song với latency.
+1. Choose an input set representative of realistic lengths and task types.
+2. Fix the model/provider, options, and prompt version within a comparison run.
+3. Explicitly record concurrency, warm-up, connection reuse, and cache state.
+4. Measure p50/p95/p99, TTFT, completion time, and error rate.
+5. Record input/output token usage and payload size.
+6. Separate cold connections from warm connections when necessary.
+7. Repeat enough requests to reduce noise.
+8. Evaluate output quality alongside latency.
 
-### Không so sánh khi điều kiện khác nhau
+### Do Not Compare Under Different Conditions
 
-So sánh hai model với prompt khác nhau, output token khác nhau hoặc concurrency khác nhau sẽ không cho kết luận công bằng. Nếu provider thay model version hoặc region trong quá trình benchmark, cần ghi nhận thay đổi đó.
+Comparing two models with different prompts, different output tokens, or different concurrency will not yield a fair conclusion. If a provider changes model version or region during a benchmark, record that change.
 
-## 14. Dashboard và cảnh báo
+## 14. Dashboards and Alerting
 
-Dashboard hiệu năng nên hiển thị theo task type, provider/model profile và stage:
+Performance dashboards should display metrics by task type, provider/model profile, and stage:
 
 - End-to-end latency p50/p95/p99.
-- Preparation latency và từng substage của RAG.
-- Connection pool pending/active và timeout.
-- Connect/TLS timing nếu HTTP client expose.
+- Preparation latency and each RAG substage.
+- Connection pool pending/active counts and timeouts.
+- Connect/TLS timing if exposed by the HTTP client.
 - Provider call duration.
-- TTFT, chunk interval và stream completion duration.
-- Input/output tokens và byte size.
-- Retry count, timeout, cancellation và error rate.
-- Queue depth, concurrency và bulkhead rejection.
+- TTFT, chunk intervals, and stream completion duration.
+- Input/output tokens and byte sizes.
+- Retry count, timeout, cancellation, and error rate.
+- Queue depth, concurrency, and bulkhead rejections.
 
-Đặt cảnh báo khi p95/p99 vượt SLO liên tục, connection pool pending tăng, timeout hoặc retry tăng, hay latency chuẩn bị dữ liệu vượt budget. Dùng metric labels có cardinality thấp; không đưa prompt, user ID, session ID hoặc request ID vào labels.
+Set alerts when p95/p99 continuously exceeds the SLO, pending connection pool acquisitions rise, timeouts or retries increase, or data preparation latency exceeds its budget. Use low-cardinality metric labels; do not put prompts, user IDs, session IDs, or request IDs into labels.
 
-## 15. Những lỗi thường gặp
+## 15. Common Mistakes
 
-| Lỗi | Hậu quả | Cách điều chỉnh |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ đo tổng `ChatClient.call()` | Không biết chậm ở preparation, network hay provider | Đo stage và trace riêng |
-| Gọi toàn bộ call duration là model inference | Kết luận sai bottleneck | Tách client wall time và provider timing nếu có |
-| Chỉ xem average latency | Bỏ sót tail latency | Theo dõi p50/p95/p99 và timeout rate |
-| Đếm ký tự thay cho token | Ước lượng prefill/cost sai | Dùng tokenizer phù hợp hoặc provider usage |
-| Tạo HTTP client cho mỗi request | Mất connection reuse, tăng TLS overhead | Reuse client và pool |
-| Tăng connection pool khi provider đã rate limit | Tăng tải và lỗi 429 | Điều chỉnh concurrency/rate theo quota |
-| Giảm context quá mức để tăng tốc | Mất bằng chứng và giảm chất lượng | Đánh giá retrieval/context trước khi cắt |
-| Gọi chunk interval là token latency | Diễn giải sai do adapter/proxy buffering | Đặt tên metric theo dữ liệu thực sự đo |
-| Tối ưu nhánh không nằm trên critical path | Không cải thiện end-to-end time | Dùng trace xác định critical path |
-| Benchmark ở concurrency khác nhau | So sánh không công bằng | Cố định điều kiện benchmark |
+| Measuring only total `ChatClient.call()` | Cannot tell whether preparation, network, or provider is slow | Measure stages and trace separately |
+| Calling the entire call duration "model inference" | Wrong bottleneck conclusion | Separate client wall time and provider timing if available |
+| Looking only at average latency | Missing tail latency | Track p50/p95/p99 and timeout rate |
+| Counting characters instead of tokens | Wrong prefill/cost estimates | Use an appropriate tokenizer or provider usage |
+| Creating an HTTP client per request | Loses connection reuse, increases TLS overhead | Reuse the client and pool |
+| Increasing connection pool when provider is rate-limiting | Increases load and 429 errors | Tune concurrency/rate to match quota |
+| Over-trimming context to speed up | Loses evidence and degrades quality | Evaluate retrieval/context before trimming |
+| Calling chunk interval "token latency" | Misinterpretation due to adapter/proxy buffering | Name metrics after what is actually measured |
+| Optimizing a branch off the critical path | Does not improve end-to-end time | Use traces to identify the critical path |
+| Benchmarking at different concurrency levels | Unfair comparison | Keep benchmark conditions fixed |
 
-## 16. Quy trình phân rã latency cho một tính năng Spring AI
+## 16. Latency Breakdown Workflow for a Spring AI Feature
 
-Khi một endpoint AI chậm, có thể điều tra theo thứ tự:
+When an AI endpoint is slow, you can investigate in this order:
 
-1. Đo end-to-end latency tại HTTP boundary và lấy p50/p95/p99.
-2. Tạo trace cho từng request với stage spans.
-3. Đo riêng queue, auth/policy, history, moderation và RAG.
-4. Đo prompt size/token estimate trước khi gọi model.
-5. Kiểm tra pool wait, connection reuse, DNS/TCP/TLS và network nếu có telemetry.
-6. Đo provider call wall time; lấy server timing/usage metadata nếu provider cung cấp.
-7. Với streaming, đo TTFT, chunk intervals và completion time.
-8. Đo parse, validation và post-processing.
-9. Xác định stage nằm trên critical path hoặc chiếm phần lớn latency.
-10. Thay đổi một yếu tố, benchmark lại dưới cùng điều kiện và kiểm tra chất lượng output.
-11. Theo dõi production sau khi triển khai để xác nhận cải thiện ở p95/p99.
+1. Measure end-to-end latency at the HTTP boundary and obtain p50/p95/p99.
+2. Create traces for each request with stage spans.
+3. Measure queue, auth/policy, history, moderation, and RAG separately.
+4. Measure prompt size/token estimate before calling the model.
+5. Inspect pool wait, connection reuse, DNS/TCP/TLS, and network if telemetry is available.
+6. Measure provider call wall time; collect server timing/usage metadata if provided.
+7. For streaming, measure TTFT, chunk intervals, and completion time.
+8. Measure parsing, validation, and post-processing.
+9. Identify the stage on the critical path or accounting for most of the latency.
+10. Change one factor, re-benchmark under the same conditions, and check output quality.
+11. Monitor production after deployment to confirm improvements in p95/p99.
 
-## Kết luận
+## Conclusion
 
-Độ trễ của ứng dụng Spring AI là tổng hợp của nhiều giai đoạn: chuẩn bị dữ liệu, kết nối tới provider, xử lý ở provider/model và hậu xử lý. Đo một con số tổng quanh `ChatClient` chỉ cho biết wall-clock duration của lời gọi, không tách được chính xác provider queue, prefill hay network nếu thiếu telemetry tương ứng.
+Latency in a Spring AI application is the sum of multiple stages: data preparation, provider connection, provider/model processing, and post-processing. Measuring a single total number around `ChatClient` only gives the wall-clock duration of the call and cannot precisely isolate provider queue, prefill, or network time without corresponding telemetry.
 
-Hãy xây latency budget, instrument từng stage bằng metrics/tracing, theo dõi percentile và token usage, rồi tối ưu bottleneck nằm trên critical path. Với streaming, đo TTFT và chunk interval riêng; với RAG, tách embedding/search/rerank/context build; với kết nối, quan sát pool wait và connection reuse. Mỗi tối ưu cần được kiểm tra cùng chất lượng đầu ra, concurrency và chi phí để bảo đảm tốc độ cải thiện thực sự có ích cho sản phẩm.
+Build a latency budget, instrument each stage with metrics/tracing, monitor percentiles and token usage, and optimize the bottleneck on the critical path. For streaming, measure TTFT and chunk intervals separately; for RAG, split embedding/search/rerank/context build; for connections, watch pool wait and connection reuse. Every optimization should be verified alongside output quality, concurrency, and cost so speed improvements genuinely benefit the product.

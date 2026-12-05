@@ -1,23 +1,23 @@
-# Thuộc tính hreflang của Link trong Spring HATEOAS
+# The hreflang Attribute of Link in Spring HATEOAS
 
-Một API có thể cung cấp cùng một tài nguyên bằng nhiều ngôn ngữ. Ví dụ, bài viết có phiên bản tiếng Việt và tiếng Anh; client cần biết liên kết nào dẫn tới phiên bản ngôn ngữ mà người dùng muốn đọc. Spring HATEOAS cho phép gắn metadata `hreflang` vào một `Link` để mô tả ngôn ngữ của tài nguyên ở URI đích.
+An API can provide the same resource in multiple languages. For example, an article has Vietnamese and English versions; the client needs to know which link leads to the language version the user wants to read. Spring HATEOAS allows attaching `hreflang` metadata to a `Link` to describe the language of the resource at the target URI.
 
-`hreflang` là một thuộc tính mô tả ngôn ngữ của tài nguyên được liên kết. Nó giúp client nhận biết một liên kết thay thế dẫn tới nội dung bằng ngôn ngữ nào. Thuộc tính này không tự dịch nội dung, không thay thế cơ chế chọn ngôn ngữ của server và cũng không bảo đảm tài nguyên đích thực sự được trả về bằng ngôn ngữ đã khai báo. Server cần tạo URI và representation nhất quán với metadata mà nó công bố.
+`hreflang` is an attribute describing the language of the linked resource. It helps clients recognize which language an alternate link points to. This attribute does not translate content automatically, does not replace the server's language selection mechanism, and does not guarantee that the target resource is actually returned in the declared language. The server must construct URIs and representations consistent with the metadata it advertises.
 
-## 1. hreflang mô tả điều gì?
+## 1. What does hreflang describe?
 
-Trong một hypermedia link, các thuộc tính mô tả những khía cạnh khác nhau của đích liên kết:
+In a hypermedia link, attributes describe different aspects of the link target:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 | --- | --- |
-| `href` | URI của tài nguyên đích. |
-| `rel` | Quan hệ giữa tài nguyên hiện tại và tài nguyên đích. |
-| `hreflang` | Ngôn ngữ của tài nguyên đích. |
-| `type` | Gợi ý media type của tài nguyên đích, ví dụ `application/hal+json`. |
-| `title` | Nhãn mô tả liên kết dành cho người dùng hoặc client. |
-| `profile` | URI mô tả ngữ nghĩa hoặc cấu trúc bổ sung của tài nguyên đích. |
+| `href` | URI of the target resource. |
+| `rel` | Relationship between the current resource and the target resource. |
+| `hreflang` | Language of the target resource. |
+| `type` | Media type hint for the target resource, e.g., `application/hal+json`. |
+| `title` | Descriptive label for the link intended for users or clients. |
+| `profile` | URI describing additional semantics or structure of the target resource. |
 
-Ví dụ, một bài viết hiện tại có liên kết `alternate` tới bản tiếng Anh:
+For example, a current article has an `alternate` link to the English version:
 
 ```json
 {
@@ -34,44 +34,44 @@ Ví dụ, một bài viết hiện tại có liên kết `alternate` tới bản
 }
 ```
 
-Ở đây, `rel="alternate"` cho biết đây là một biểu diễn thay thế của tài nguyên; `hreflang="en"` cho biết phiên bản đích dùng tiếng Anh. Hai thuộc tính bổ sung cho nhau: relation diễn tả mối quan hệ, còn `hreflang` mô tả ngôn ngữ của đích.
+Here, `rel="alternate"` indicates this is an alternative representation of the resource; `hreflang="en"` indicates the target version uses English. Both attributes complement each other: the relation expresses the relationship, while `hreflang` describes the target's language.
 
-## 2. Giá trị hreflang và mã ngôn ngữ BCP 47
+## 2. hreflang values and BCP 47 language tags
 
-Giá trị `hreflang` thường dùng language tag theo BCP 47. Một số ví dụ phổ biến:
+`hreflang` values typically use BCP 47 language tags. Some common examples:
 
-| Language tag | Ngôn ngữ hoặc biến thể |
+| Language tag | Language or variant |
 | --- | --- |
-| `vi` | Tiếng Việt. |
-| `en` | Tiếng Anh. |
-| `en-GB` | Tiếng Anh theo quy ước vùng Vương quốc Anh. |
-| `en-US` | Tiếng Anh theo quy ước vùng Hoa Kỳ. |
-| `fr-CA` | Tiếng Pháp theo quy ước vùng Canada. |
-| `zh-Hant` | Tiếng Trung dùng chữ Phồn thể. |
+| `vi` | Vietnamese. |
+| `en` | English. |
+| `en-GB` | English per United Kingdom regional conventions. |
+| `en-US` | English per United States regional conventions. |
+| `fr-CA` | French per Canadian regional conventions. |
+| `zh-Hant` | Chinese using Traditional script. |
 
-Language tag có thể bao gồm mã ngôn ngữ, vùng, script hoặc các thành phần phụ khác theo quy tắc BCP 47. Cách viết thường gặp là chữ thường cho language subtag, chữ hoa cho region subtag và dạng viết hoa đầu cho script subtag, ví dụ `en-GB` hoặc `zh-Hant`. Việc so khớp language tag không nên dựa vào khác biệt chữ hoa/chữ thường.
+A language tag can include a language subtag, region, script, or other subtags according to BCP 47 rules. Common casing conventions use lowercase for the language subtag, uppercase for the region subtag, and title case for the script subtag, such as `en-GB` or `zh-Hant`. Language tag matching should not depend on case differences.
 
-Trong Java, `Locale` có thể chuyển thành language tag bằng `toLanguageTag()`:
+In Java, a `Locale` can be converted to a language tag using `toLanguageTag()`:
 
 ```java
 Locale locale = Locale.forLanguageTag("fr-CA");
 String languageTag = locale.toLanguageTag();
 ```
 
-Không nên dùng tên ngôn ngữ hiển thị như `English`, `Tiếng Việt` hoặc `Français` làm giá trị `hreflang`. Hãy dùng language tag phù hợp, chẳng hạn `en`, `vi` hoặc `fr`.
+Do not use display language names such as `English`, `Tiếng Việt`, or `Français` as `hreflang` values. Use an appropriate language tag, such as `en`, `vi`, or `fr`.
 
-Ứng dụng nên xác thực language tag từ cấu hình hoặc dữ liệu đầu vào theo quy ước mà hệ thống hỗ trợ. Không nên mặc định mọi chuỗi do người dùng gửi lên đều là một language tag hợp lệ chỉ vì API `Link` nhận được chuỗi đó.
+The application should validate language tags from configuration or input according to the conventions supported by the system. Do not assume every user-supplied string is a valid language tag just because the `Link` API accepts that string.
 
-## 3. Gắn hreflang bằng Link.withHreflang
+## 3. Attaching hreflang with Link.withHreflang
 
-Spring HATEOAS biểu diễn một liên kết bằng lớp `Link`. Có thể tạo liên kết với `Link.of(...)`, sau đó gọi `withHreflang(...)` để thêm ngôn ngữ của tài nguyên đích:
+Spring HATEOAS represents a link with the `Link` class. You can create a link with `Link.of(...)`, then call `withHreflang(...)` to add the language of the target resource:
 
 ```java
 Link english = Link.of("/articles/42?lang=en", "alternate")
         .withHreflang("en");
 ```
 
-Để thêm liên kết vào một representation model:
+To add links to a representation model:
 
 ```java
 ArticleModel model = new ArticleModel(article.getId(), article.getTitle());
@@ -84,19 +84,19 @@ model.add(Link.of("/articles/" + article.getId() + "?lang=en", "alternate")
         .withHreflang("en"));
 ```
 
-Ví dụ minh họa model bài viết hiện tại bằng tiếng Việt và một liên kết thay thế bằng tiếng Anh. Trong ứng dụng thực tế, URI nên được tạo từ mapping controller hoặc một link builder phù hợp để tránh ghép chuỗi đường dẫn thủ công. Quan trọng là URI đích phải thực sự chọn đúng phiên bản tiếng Anh.
+The example illustrates a current article model in Vietnamese and an alternate link in English. In real applications, URIs should be built from controller mappings or an appropriate link builder to avoid manually concatenating path strings. Importantly, the target URI must actually select the English version.
 
-`withHreflang` tạo một `Link` mang metadata ngôn ngữ. Có thể kiểm tra giá trị này qua `getHreflang()`, thường được trả về dưới dạng `Optional<String>`:
+`withHreflang` creates a `Link` carrying language metadata. You can check this value via `getHreflang()`, which is typically returned as an `Optional<String>`:
 
 ```java
 assertThat(english.getHreflang()).contains("en");
 ```
 
-Nếu link không có `hreflang`, `getHreflang()` không có giá trị. Client và server nên xử lý trường hợp thiếu metadata mà không tự suy luận ngôn ngữ chỉ từ tên relation.
+If a link has no `hreflang`, `getHreflang()` has no value. Clients and servers should handle missing metadata without inferring the language from the relation name alone.
 
-## 4. Nhiều liên kết alternate cho nhiều ngôn ngữ
+## 4. Multiple alternate links for multiple languages
 
-Một tài nguyên có thể có nhiều phiên bản ngôn ngữ. Khi đó, representation có thể công bố nhiều link cùng relation `alternate`, mỗi link có một `href` và `hreflang` riêng.
+A resource can have multiple language versions. In that case, the representation can publish multiple links with the `alternate` relation, each with its own `href` and `hreflang`.
 
 ```java
 model.add(Link.of("/articles/42?lang=vi", "alternate")
@@ -112,7 +112,7 @@ model.add(Link.of("/articles/42?lang=fr", "alternate")
         .withTitle("Français"));
 ```
 
-Trong HAL, nhiều liên kết cùng relation thường được biểu diễn thành một mảng:
+In HAL, multiple links with the same relation are typically represented as an array:
 
 ```json
 {
@@ -138,13 +138,13 @@ Trong HAL, nhiều liên kết cùng relation thường được biểu diễn t
 }
 ```
 
-Client có thể duyệt các liên kết `alternate`, so sánh `hreflang` với ngôn ngữ ưu tiên của người dùng rồi chọn URI phù hợp. `title` có thể cung cấp nhãn hiển thị; client không nên dựa vào `title` để xác định language tag vì `hreflang` mới là metadata ngôn ngữ.
+Clients can iterate over the `alternate` links, compare `hreflang` against the user's preferred language, and select the matching URI. `title` can provide a display label; clients should not rely on `title` to determine the language tag because `hreflang` is the language metadata.
 
-Không nên công bố một liên kết thay thế nếu phiên bản tương ứng không tồn tại hoặc người dùng không được phép truy cập. Nếu tài nguyên chỉ có tiếng Việt và tiếng Anh, đừng tạo link `fr` chỉ để danh sách ngôn ngữ trông đầy đủ.
+Do not publish an alternate link if the corresponding version does not exist or the user is not authorized to access it. If the resource only has Vietnamese and English versions, do not generate a `fr` link just to make the language list look complete.
 
-## 5. Kết hợp hreflang với URI do controller tạo
+## 5. Combining hreflang with controller-generated URIs
 
-Trong Spring MVC, `WebMvcLinkBuilder` giúp tạo URI dựa trên mapping của controller. Ví dụ controller nhận mã bài viết và tham số ngôn ngữ:
+In Spring MVC, `WebMvcLinkBuilder` helps build URIs based on controller mappings. Example controller accepting an article ID and a language parameter:
 
 ```java
 @RestController
@@ -155,12 +155,12 @@ class ArticleController {
     ArticleModel show(
             @PathVariable UUID id,
             @RequestParam(defaultValue = "vi") String lang) {
-        // Tải nội dung theo id và lang, sau đó tạo model.
+        // Load content by id and lang, then create the model.
     }
 }
 ```
 
-Có thể tạo link cho một ngôn ngữ cụ thể bằng cách truyền tham số tương ứng vào `methodOn`:
+You can create a link for a specific language by passing the corresponding argument to `methodOn`:
 
 ```java
 Link english = linkTo(methodOn(ArticleController.class)
@@ -169,21 +169,21 @@ Link english = linkTo(methodOn(ArticleController.class)
         .withHreflang("en");
 ```
 
-`methodOn` cho phép Spring HATEOAS phân tích mapping và các tham số request để dựng URI. Nó không thực thi method controller hay tải nội dung. Khi thay đổi tên query parameter hoặc mapping, link được tạo theo mapping mới.
+`methodOn` allows Spring HATEOAS to inspect the mapping and request parameters to construct the URI. It does not execute the controller method or load content. When the query parameter name or mapping changes, the generated link updates to the new mapping.
 
-Hãy bảo đảm cách chọn ngôn ngữ trong controller khớp với link. Nếu `show(id, lang)` bỏ qua tham số `lang` và chỉ dựa vào `Accept-Language`, thì URI có `?lang=en` sẽ không có ý nghĩa nếu server không đọc query parameter đó. Ngược lại, nếu endpoint chọn ngôn ngữ bằng header, hãy thiết kế hợp đồng link và content negotiation phù hợp thay vì công bố một URI gây hiểu nhầm.
+Make sure the language selection logic in the controller matches the link. If `show(id, lang)` ignores the `lang` parameter and relies solely on `Accept-Language`, then a URI with `?lang=en` will be meaningless if the server never reads that query parameter. Conversely, if the endpoint selects language via a header, design the link and content negotiation contract accordingly instead of publishing a misleading URI.
 
-## 6. Phân biệt hreflang với Accept-Language và Content-Language
+## 6. Distinguishing hreflang from Accept-Language and Content-Language
 
-Ba khái niệm này liên quan đến ngôn ngữ nhưng có vai trò khác nhau:
+These three concepts relate to language but serve different roles:
 
-| Thành phần | Nơi xuất hiện | Vai trò |
+| Component | Where it appears | Role |
 | --- | --- | --- |
-| `hreflang` | Metadata của hypermedia link. | Mô tả ngôn ngữ của tài nguyên tại URI đích. |
-| `Accept-Language` | HTTP request header. | Client gửi sở thích ngôn ngữ để server cân nhắc chọn representation. |
-| `Content-Language` | HTTP response header. | Server mô tả ngôn ngữ của representation trong response hiện tại. |
+| `hreflang` | Hypermedia link metadata. | Describes the language of the resource at the target URI. |
+| `Accept-Language` | HTTP request header. | Client sends language preferences for the server to consider when selecting a representation. |
+| `Content-Language` | HTTP response header. | Server describes the language of the representation in the current response. |
 
-Ví dụ client muốn nội dung tiếng Anh có thể gửi:
+For example, a client wanting English content can send:
 
 ```http
 GET /articles/42 HTTP/1.1
@@ -191,19 +191,19 @@ Accept: application/hal+json
 Accept-Language: en-GB,en;q=0.9
 ```
 
-Server có thể trả representation tiếng Anh và header:
+The server can return the English representation and header:
 
 ```http
 Content-Language: en-GB
 ```
 
-Trong body HAL, một liên kết `alternate` có thể có `hreflang="vi"` để chỉ tới phiên bản tiếng Việt. Như vậy, header `Content-Language` mô tả response hiện tại, còn `hreflang` mô tả đích của một liên kết.
+In the HAL body, an `alternate` link might have `hreflang="vi"` pointing to the Vietnamese version. Thus, the `Content-Language` header describes the current response, while `hreflang` describes a link's target.
 
-`hreflang` không khiến server tự động chọn ngôn ngữ. Nó cũng không thay thế `Accept-Language`, không thay thế `Content-Language` và không phải cơ chế dịch nội dung. Nếu server thay đổi response theo `Accept-Language`, cần xem xét chính sách cache và header `Vary: Accept-Language` khi phù hợp.
+`hreflang` does not cause the server to automatically select a language. It also does not replace `Accept-Language`, does not replace `Content-Language`, and is not a content translation mechanism. If the server varies responses by `Accept-Language`, consider caching policies and the `Vary: Accept-Language` header where appropriate.
 
-## 7. hreflang trong HAL và khả năng tương thích client
+## 7. hreflang in HAL and client compatibility
 
-HAL cho phép metadata của link được biểu diễn cùng `href`. Một client hiểu HAL có thể đọc trường `hreflang` trong từng link. Ví dụ link đơn:
+HAL allows link metadata to be represented alongside `href`. A HAL-aware client can read the `hreflang` field on each link. Single link example:
 
 ```json
 {
@@ -216,15 +216,15 @@ HAL cho phép metadata của link được biểu diễn cùng `href`. Một cli
 }
 ```
 
-Nếu relation có nhiều link, client cần xử lý cả trường hợp HAL trả một object và trường hợp trả một mảng object. Đừng giả định `alternate` luôn là một object duy nhất khi API có thể công bố nhiều phiên bản ngôn ngữ.
+If a relation has multiple links, the client needs to handle both the case where HAL returns an object and the case where it returns an array of objects. Do not assume `alternate` is always a single object when the API can publish multiple language versions.
 
-Không phải client nào cũng sử dụng `hreflang`. Client đơn giản có thể chỉ đọc `href`; client đa ngôn ngữ có thể dùng language tag để lựa chọn. Vì vậy, server cần công bố URI hoạt động độc lập và duy trì ý nghĩa relation ổn định. Metadata giúp client thông minh hơn nhưng không thay thế khả năng truy cập trực tiếp vào tài nguyên đích.
+Not every client uses `hreflang`. Simple clients may only read `href`; multilingual clients may use language tags to choose. Therefore, the server must publish independently working URIs and keep relation semantics stable. Metadata makes clients smarter but does not replace direct accessibility of the target resource.
 
-Nếu API hỗ trợ media type khác nhau ngoài HAL, hãy kiểm tra cách serializer biểu diễn metadata link cho từng media type. Không suy luận rằng mọi định dạng hypermedia đều có cấu trúc JSON giống HAL.
+If the API supports media types other than HAL, check how the serializer represents link metadata for each media type. Do not assume all hypermedia formats share HAL's JSON structure.
 
-## 8. Kiểm tra hreflang trong unit test
+## 8. Testing hreflang in unit tests
 
-Có thể kiểm tra metadata trực tiếp trên `Link` mà không cần gọi HTTP:
+You can test metadata directly on `Link` without making HTTP calls:
 
 ```java
 @Test
@@ -238,7 +238,7 @@ void createsAlternateLinkWithLanguage() {
 }
 ```
 
-Nếu model có nhiều link `alternate`, kiểm tra đủ các language tag và URI tương ứng:
+If the model has multiple `alternate` links, verify all language tags and their corresponding URIs:
 
 ```java
 List<Link> alternates = model.getLinks().stream()
@@ -250,11 +250,11 @@ assertThat(alternates)
         .containsExactlyInAnyOrder("vi", "en", "fr");
 ```
 
-Ví dụ dùng `Stream.toList()`, có sẵn từ Java 16. Với phiên bản Java cũ hơn, có thể dùng `collect(Collectors.toList())`. Test cũng nên kiểm tra `href` của từng ngôn ngữ để tránh trường hợp metadata đúng nhưng URI lại trỏ đến cùng một phiên bản.
+The example uses `Stream.toList()`, available since Java 16. On older Java versions, you can use `collect(Collectors.toList())`. Tests should also check each language's `href` to avoid cases where metadata is right but the URI points to the same version.
 
-## 9. Kiểm tra serialization HAL bằng MockMvc
+## 9. Testing HAL serialization with MockMvc
 
-Unit test xác nhận `Link` có metadata trong bộ nhớ. Kiểm thử HTTP xác nhận metadata đó được xuất ra trong HAL. Ví dụ:
+Unit tests confirm that `Link` has metadata in memory. HTTP tests confirm that metadata is emitted in HAL. Example:
 
 ```java
 mockMvc.perform(get("/articles/{id}", articleId)
@@ -266,49 +266,49 @@ mockMvc.perform(get("/articles/{id}", articleId)
     .andExpect(jsonPath("$._links.alternate.hreflang").value("en"));
 ```
 
-Nếu có nhiều link `alternate`, JSONPath cần truy cập đúng phần tử trong mảng hoặc dùng matcher để tìm phần tử theo `hreflang`. Không phụ thuộc thứ tự link nếu thứ tự không thuộc hợp đồng API.
+If there are multiple `alternate` links, JSONPath must access the right array element or use a matcher to find the element by `hreflang`. Do not depend on link ordering if ordering is not part of the API contract.
 
-Ngoài metadata, hãy kiểm tra URI đích thực sự trả nội dung theo ngôn ngữ đã khai báo. Ví dụ gọi link tiếng Anh và xác nhận response có `Content-Language: en` hoặc nội dung tiếng Anh theo hợp đồng của ứng dụng. Đây là kiểm thử quan trọng để tránh khai báo `hreflang` không đúng với tài nguyên thực tế.
+Beyond metadata, verify that the target URI actually returns content in the declared language. For example, call the English link and assert that the response has `Content-Language: en` or English content according to the application's contract. This is an important test to avoid advertising an `hreflang` that does not match the actual resource.
 
-## 10. Những lỗi thường gặp khi sử dụng hreflang
+## 10. Common mistakes when using hreflang
 
-**Dùng tên ngôn ngữ thay cho language tag.** Giá trị `English` hoặc `Tiếng Việt` không phải cách khai báo phù hợp. Dùng `en` hoặc `vi`.
+**Using language names instead of language tags.** Values like `English` or `Tiếng Việt` are not proper declarations. Use `en` or `vi`.
 
-**Gắn hreflang cho ngôn ngữ của response hiện tại.** `hreflang` mô tả ngôn ngữ của tài nguyên đích trong link. Ngôn ngữ của response hiện tại có thể được mô tả bằng `Content-Language`.
+**Attaching hreflang for the current response's language.** `hreflang` describes the language of the target resource in the link. The language of the current response can be described using `Content-Language`.
 
-**Nghĩ rằng hreflang tự chọn ngôn ngữ.** Thuộc tính này chỉ cung cấp metadata. URI hoặc cơ chế content negotiation vẫn phải xác định cách server trả đúng phiên bản.
+**Thinking hreflang automatically selects the language.** This attribute only provides metadata. The URI or content negotiation mechanism still determines how the server returns the right version.
 
-**Khai báo sai ngôn ngữ của đích.** Nếu link ghi `en` nhưng endpoint trả tiếng Việt, client có thể lựa chọn sai phiên bản. Hãy kiểm thử đích link.
+**Declaring the wrong target language.** If the link states `en` while the endpoint returns Vietnamese, clients may pick the wrong version. Test link targets.
 
-**Dùng cùng một URI cho mọi phiên bản mà không có quy tắc lựa chọn.** Nếu URI không phân biệt ngôn ngữ và server không dùng header để chọn representation, các link alternate không giúp client đến đúng phiên bản.
+**Using the same URI for all versions without a selection rule.** If the URI does not distinguish languages and the server does not use headers to choose representations, alternate links do not help clients reach the right version.
 
-**Giả định chỉ có một link alternate.** Một tài nguyên có thể có nhiều phiên bản. Client cần xử lý cả object đơn và mảng link theo cấu trúc HAL.
+**Assuming there is only one alternate link.** A resource can have multiple versions. Clients need to handle both single objects and link arrays according to HAL structure.
 
-**Không xác thực language tag.** Dữ liệu cấu hình sai hoặc tag không được hệ thống hỗ trợ có thể làm client hiểu sai. Hãy giới hạn ngôn ngữ được công bố theo những phiên bản thực sự có.
+**Not validating language tags.** Misconfigured data or unsupported tags can mislead clients. Restrict published languages to versions that actually exist.
 
-## 11. Hướng dẫn thiết kế API đa ngôn ngữ
+## 11. Guidelines for designing multilingual APIs
 
-Khi công bố nhiều phiên bản ngôn ngữ, nên thống nhất một quy tắc chọn ngôn ngữ cho toàn API. Một số lựa chọn thường gặp:
+When publishing multiple language versions, standardize on one language selection convention across the API. Common options include:
 
-- Dùng query parameter như `?lang=vi` hoặc `?lang=en` khi muốn URI thể hiện rõ phiên bản.
-- Dùng path segment như `/vi/articles/42` hoặc `/en/articles/42` khi ngôn ngữ là một phần ổn định của định danh URI.
-- Dùng `Accept-Language` khi server chọn representation theo sở thích của client và URI không cần thay đổi.
+- Using a query parameter such as `?lang=vi` or `?lang=en` when you want the URI to clearly show the version.
+- Using a path segment such as `/vi/articles/42` or `/en/articles/42` when language is a stable part of the URI identifier.
+- Using `Accept-Language` when the server selects the representation based on client preferences and the URI does not need to change.
 
-Mỗi cách có tác động khác nhau đến cache và khả năng chia sẻ URI. Nếu cùng một URI trả nhiều representation theo header, cần cấu hình cache đúng với tiêu chí lựa chọn. Nếu ngôn ngữ nằm trong URI, các phiên bản có URI riêng và dễ liên kết trực tiếp hơn.
+Each approach has different implications for caching and URI sharing. If the same URI returns different representations by header, configure caching properly with the selection criteria. If the language is in the URI, versions have distinct URIs and are easier to link to directly.
 
-Chỉ công bố relation `alternate` cùng `hreflang` cho các phiên bản mà API thực sự hỗ trợ. Giữ relation ổn định, dùng language tag chuẩn và đảm bảo URI đích tuân theo chính sách ngôn ngữ đã mô tả.
+Only publish the `alternate` relation with `hreflang` for versions the API actually supports. Keep relations stable, use standard language tags, and ensure target URIs follow the documented language policy.
 
-## 12. Bài tập thực hành và tiêu chí hoàn thành
+## 12. Practice exercise and completion criteria
 
-Hãy mở rộng API bài viết để hỗ trợ tiếng Việt và tiếng Anh:
+Extend the article API to support Vietnamese and English:
 
-1. Tạo model bài viết có liên kết `self` tới phiên bản hiện tại.
-2. Thêm hai link `alternate`, một link có `hreflang="vi"`, một link có `hreflang="en"`.
-3. Tạo URI đích sao cho mỗi link thực sự trả đúng phiên bản ngôn ngữ.
-4. Thêm `title` cho từng link để giao diện có thể hiển thị nhãn ngôn ngữ.
-5. Kiểm tra `Link.getHreflang()` trong unit test.
-6. Kiểm tra HAL JSON chứa đúng `href`, `rel` và `hreflang`.
-7. Gọi từng URI đích và xác nhận nội dung hoặc `Content-Language` khớp với tag đã công bố.
-8. Thử gửi `Accept-Language` khác với ngôn ngữ trong URI và xác định quy tắc ưu tiên của API.
+1. Create an article model with a `self` link to the current version.
+2. Add two `alternate` links, one with `hreflang="vi"` and one with `hreflang="en"`.
+3. Construct target URIs so each link actually returns the matching language version.
+4. Add `title` to each link so the UI can display a language label.
+5. Check `Link.getHreflang()` in unit tests.
+6. Verify that HAL JSON contains the proper `href`, `rel`, and `hreflang`.
+7. Call each target URI and confirm the content or `Content-Language` matches the advertised tag.
+8. Try sending an `Accept-Language` differing from the language in the URI and determine the API's precedence rule.
 
-Bạn đã hiểu `hreflang` khi có thể giải thích ngôn ngữ của tài nguyên đích, tạo `Link` bằng `withHreflang`, công bố nhiều liên kết `alternate`, phân biệt metadata link với header HTTP và kiểm thử cả metadata lẫn nội dung thực tế tại URI đích. Điều đó giúp client khám phá đúng phiên bản ngôn ngữ trong một API hypermedia đa ngôn ngữ.
+You understand `hreflang` when you can explain the target resource's language, create a `Link` using `withHreflang`, publish multiple `alternate` links, distinguish link metadata from HTTP headers, and test both metadata and actual content at the target URI. This helps clients discover the right language version in a multilingual hypermedia API.

@@ -1,26 +1,26 @@
-# Lỗi unknown delivery tag và channel bị đóng
+# Unknown Delivery Tag Errors and Channel Closures
 
-> **Chương:** Chẩn đoán sự cố  
-> **Module:** SPRING_AMQP — học tích hợp RabbitMQ bằng `RabbitTemplate`, `@RabbitListener`, exchange, queue và binding; thực hành xác nhận giao nhận, retry, dead-letter, giao dịch và quan sát hệ thống để xây dựng luồng xử lý bất đồng bộ đáng tin cậy.
+> **Chapter:** Troubleshooting  
+> **Module:** SPRING_AMQP — learn RabbitMQ integration with `RabbitTemplate`, `@RabbitListener`, exchanges, queues, and bindings; practice delivery confirmations, retries, dead-lettering, transactions, and system observability to build reliable asynchronous processing flows.
 >
-> **Trọng tâm:** Lỗi AMQP 0-9-1 `PRECONDITION_FAILED - unknown delivery tag`, nguyên nhân channel bị broker đóng, cách chẩn đoán trong Spring AMQP, và kiểm thử/khắc phục mà không tạo xử lý trùng hoặc làm thất lạc message. Ví dụ dùng **Spring Boot 3.x, Spring AMQP 3.x, RabbitMQ AMQP 0-9-1 và Java 17+**. Với thư viện mới hơn, cần đối chiếu tài liệu/API tương ứng.
+> **Focus:** AMQP 0-9-1 error `PRECONDITION_FAILED - unknown delivery tag`, why the broker closes the channel, how to diagnose it in Spring AMQP, and how to test and fix it without creating duplicate processing or losing messages. Examples use **Spring Boot 3.x, Spring AMQP 3.x, RabbitMQ AMQP 0-9-1, and Java 17+**. For newer library versions, consult the matching documentation/APIs.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích chính xác `deliveryTag`, phạm vi **theo channel**, ACK/NACK/REJECT và cơ chế channel-close của RabbitMQ.
-2. Phân biệt `406 PRECONDITION_FAILED - unknown delivery tag` với những lỗi channel khác như `404 NOT_FOUND`, `403 ACCESS_REFUSED`, `405 RESOURCE_LOCKED` và `406 inequivalent arg`.
-3. Tìm các nguyên nhân điển hình: **ACK hai lần**, ACK trên channel khác, ACK trễ sau reconnect, `multiple=true` sai, trộn `AUTO` và `MANUAL`, hoặc gọi ACK trong `NONE` mode.
-4. Sửa listener Spring AMQP: để container ACK bằng `AUTO` hoặc tự settle **đúng một lần** bằng `MANUAL` và đúng channel.
-5. Xử lý listener bất đồng bộ (`CompletableFuture`, reactive, Kotlin `suspend`), transaction, concurrency và batching mà không tranh quyền ACK.
-6. Chẩn đoán shutdown reason, log/metric ở producer, broker và listener container; hiểu redelivery của unacked deliveries khi channel đóng.
-7. Tái hiện 406 trong RabbitMQ thử nghiệm, viết các integration tests để phát hiện lỗi trước production.
-8. Lập runbook phản ứng với channel-close storm, phân tích hậu quả nghiệp vụ và ngăn lỗi lặp lại.
+1. Accurately explain `deliveryTag`, **per-channel** scoping, ACK/NACK/REJECT, and RabbitMQ's channel-close mechanism.
+2. Distinguish `406 PRECONDITION_FAILED - unknown delivery tag` from other channel errors such as `404 NOT_FOUND`, `403 ACCESS_REFUSED`, `405 RESOURCE_LOCKED`, and `406 inequivalent arg`.
+3. Locate typical root causes: **double ACKing**, ACKing on a different channel, late ACK after reconnect, misuse of `multiple=true`, mixing `AUTO` and `MANUAL`, or sending ACKs in `NONE` mode.
+4. Fix Spring AMQP listeners: either let the container ACK via `AUTO` or settle **exactly once** via `MANUAL` on the right channel.
+5. Handle asynchronous listeners (`CompletableFuture`, reactive, Kotlin `suspend`), transactions, concurrency, and batching without ACK ownership conflicts.
+6. Diagnose shutdown reasons, logs/metrics across producer, broker, and listener containers; understand redelivery of unacked deliveries on channel closure.
+7. Reproduce 406 in a test RabbitMQ instance and write integration tests to catch the bug before production.
+8. Build a runbook to respond to channel-close storms, analyze business impact, and prevent recurrence.
 
-### Một tình huống thực tế
+### A Real-World Scenario
 
-Ứng dụng dùng `@RabbitListener` nhận `PaymentConfirmed`, ghi PostgreSQL rồi gọi `channel.basicAck(tag, false)`. Log thỉnh thoảng xuất hiện:
+An application uses `@RabbitListener` to receive `PaymentConfirmed`, writes to PostgreSQL, and calls `channel.basicAck(tag, false)`. Occasionally the logs show:
 
 ```text
 ShutdownSignalException: channel error;
@@ -32,13 +32,13 @@ protocol method: #method<channel.close>(
 )
 ```
 
-Channel đó bị broker đóng; Spring listener container mở channel khác hoặc khởi động lại consumer. Sau đó cùng event có thể được giao lại và database bị cập nhật hai lần nếu consumer không idempotent.
+The broker closes that channel; the Spring listener container opens a new channel or restarts the consumer. Afterward, the same event may be redelivered and update the database twice if the consumer is not idempotent.
 
-Chỉ tăng số lần retry hoặc khởi động lại pod không xử lý được lỗi gốc. Trước tiên cần xác định **ai đã ACK/NACK deliveryTag=17, trên channel nào, bao nhiêu lần và trong ACK mode nào**.
+Simply increasing retries or restarting pods does not fix the underlying defect. First you must determine **who ACKed/NACKed deliveryTag=17, on which channel, how many times, and under which ACK mode**.
 
-## 2. Cơ chế AMQP: delivery tag thuộc channel, không thuộc message
+## 2. AMQP Mechanics: Delivery Tags Belong to the Channel, Not the Message
 
-Khi broker giao message tới consumer có manual acknowledgments, mỗi delivery mang một **delivery tag** — số nguyên dương tăng dần **trong phạm vi AMQP channel** mà message được giao.
+When the broker delivers messages to a consumer using manual acknowledgements, each delivery carries a **delivery tag**—a monotonically increasing positive integer **scoped to the AMQP channel** over which the message was delivered.
 
 ```mermaid
 flowchart TD
@@ -53,21 +53,21 @@ flowchart TD
     C --> B --> L2
 ```
 
-Hai channel **có thể đồng thời sử dụng cùng giá trị số** như `deliveryTag=1` mà vẫn là **hai delivery hoàn toàn khác nhau**. Delivery tag không phải:
+Two channels **can simultaneously use the same numeric value** such as `deliveryTag=1` while representing **two completely different deliveries**. A delivery tag is NOT:
 
-- `MessageProperties.messageId` hay business `eventId`;
-- ID duy nhất toàn RabbitMQ cluster;
-- định danh cố định qua reconnect hoặc redelivery;
-- publisher-confirm sequence number có thể thay cho consumer delivery tag;
-- consumer tag (tên subscription);
-- offset của native RabbitMQ Streams.
+- `MessageProperties.messageId` or a business `eventId`;
+- A cluster-wide unique RabbitMQ identifier;
+- A stable identifier across reconnects or redeliveries;
+- A publisher-confirm sequence number interchangeable with a consumer delivery tag;
+- A consumer tag (subscription identifier);
+- A native RabbitMQ Streams offset.
 
-### 2.1. Bốn quy tắc bắt buộc
+### 2.1. Four Mandatory Rules
 
-1. **ACK/NACK/REJECT trên đúng channel đã nhận delivery.** Không mượn channel mới từ `RabbitTemplate` hoặc `CachingConnectionFactory` để ACK tag cũ.
-2. **Mỗi delivery chỉ được settle một lần.** Sau khi ACK, NACK hoặc REJECT thành công, tag không còn outstanding; gửi tiếp settlement cho cùng tag có thể gây `unknown delivery tag`.
-3. **DeliveryTag chỉ sống trong vòng đời channel.** Sau channel.close/reconnect, một channel mới có dãy tag mới, dù cùng queue, messageId hoặc listenerId.
-4. **`multiple=true` thay đổi phạm vi settlement.** Nó có thể ACK/NACK nhiều delivery còn outstanding trên **cùng channel**, không phải chỉ một tag.
+1. **ACK/NACK/REJECT on the exact channel that received the delivery.** Never borrow a new channel from `RabbitTemplate` or `CachingConnectionFactory` to ACK an old tag.
+2. **Settle each delivery exactly once.** Once ACK, NACK, or REJECT succeeds, the tag is no longer outstanding; sending another settlement for the same tag can trigger `unknown delivery tag`.
+3. **A `deliveryTag` lives only as long as its channel.** After `channel.close`/reconnect, a new channel starts a fresh tag sequence, even for the same queue, `messageId`, or `listenerId`.
+4. **`multiple=true` changes settlement scope.** It can ACK/NACK multiple outstanding deliveries on the **same channel**, not just one tag.
 
 ```mermaid
 sequenceDiagram
@@ -75,125 +75,125 @@ sequenceDiagram
     participant A as Channel A
     participant B as Channel B
     R->>A: basic.deliver tag=5
-    Note over A: Application giữ tag=5
-    A->>B: Đưa long tag=5 sang code xử lý dùng B
+    Note over A: Application holds tag=5
+    A->>B: Pass long tag=5 to code using channel B
     B->>R: basic.ack(tag=5)
     R-->>B: channel.close(406 unknown delivery tag 5)
-    Note over B: B bị đóng, A vẫn có thể còn hoạt động
-    A->>R: basic.ack(tag=5) (đúng channel)
+    Note over B: B closes, A may still stay alive
+    A->>R: basic.ack(tag=5) (right channel)
 ```
 
-**Không dùng tag như một khóa database** để deduplicate. Nếu broker redeliver message do channel lỗi, giá trị tag trên channel mới có thể là `1` dù message trước đó có tag `137`; hãy dùng `eventId` ổn định và transaction nghiệp vụ.
+**Never use the tag as a database deduplication key.** If the broker redelivers a message after a channel error, its tag on the new channel might be `1` even though it previously had tag `137`; use a stable `eventId` and business transactions.
 
-### 2.2. ACK, NACK, REJECT và số tham số
+### 2.2. ACK, NACK, REJECT, and Parameter Counts
 
-| AMQP method trong Java client | Tham số | Hiệu ứng |
+| AMQP method in Java client | Parameters | Effect |
 |---|---|---|
-| `Channel.basicAck(tag, false)` | `multiple=false` | ACK **một** delivery tag trên chính channel |
-| `Channel.basicAck(tag, true)` | `multiple=true` | ACK những delivery còn outstanding có tag **nhỏ hơn hoặc bằng** tag đã cho trên channel |
-| `Channel.basicNack(tag, false, true)` | `multiple=false, requeue=true` | NACK một delivery và yêu cầu requeue |
-| `Channel.basicNack(tag, false, false)` | `requeue=false` | NACK một delivery; broker dead-letter nếu có DLX phù hợp, nếu không có thể discard |
-| `Channel.basicReject(tag, false)` | `requeue=false` | REJECT một delivery; không có tham số `multiple` |
+| `Channel.basicAck(tag, false)` | `multiple=false` | ACKs **one** delivery tag on that channel |
+| `Channel.basicAck(tag, true)` | `multiple=true` | ACKs all outstanding deliveries with tags **less than or equal to** the given tag on that channel |
+| `Channel.basicNack(tag, false, true)` | `multiple=false, requeue=true` | NACKs one delivery and requests requeue |
+| `Channel.basicNack(tag, false, false)` | `requeue=false` | NACKs one delivery; broker dead-letters if a matching DLX exists, otherwise may discard |
+| `Channel.basicReject(tag, false)` | `requeue=false` | REJECTs one delivery; has no `multiple` parameter |
 
-**Publisher confirms sử dụng tên method `basic.ack/basic.nack` tương tự nhưng đi theo chiều ngược** (broker → producer). Publisher-confirm sequence number có scope riêng ở publisher channel; không đem nó làm consumer ACK tag.
+**Publisher confirms use similar `basic.ack/basic.nack` method names in the opposite direction** (broker -> producer). Publisher-confirm sequence numbers are scoped to the publisher channel; never treat them as consumer ACK tags.
 
-### 2.3. Lỗi chính xác là gì?
+### 2.3. What Is the Exact Error?
 
-RabbitMQ thực thi một yêu cầu settlement nhưng không thấy delivery tag hợp lệ trong danh sách còn outstanding theo channel đó. Broker trả **`channel.close` với reply code `406 PRECONDITION_FAILED`**, thường kèm:
+RabbitMQ executes a settlement request and cannot find a valid outstanding delivery tag on that channel. The broker sends **`channel.close` with reply code `406 PRECONDITION_FAILED`**, typically accompanied by:
 
 ```text
 PRECONDITION_FAILED - unknown delivery tag 17
 ```
 
-Đây là **AMQP protocol exception trên channel**, không nhất thiết là lỗi TCP socket, chứng chỉ TLS hay RabbitMQ node crash. Connection cha thường vẫn còn, còn channel đã lỗi không sử dụng tiếp được.
+This is a **channel-level AMQP protocol exception**, not necessarily a TCP socket failure, TLS certificate error, or RabbitMQ node crash. The parent connection usually stays alive while the failed channel cannot be used again.
 
-RabbitMQ gửi `channel.close` **bất đồng bộ**. Vì vậy dòng code gửi ACK lỗi đôi khi **không ném exception ngay**; exception có thể xuất hiện vài mili-giây sau khi broker trả shutdown frame, hoặc ở thao tác channel kế tiếp. Phải tìm **thao tác ACK/NACK xảy ra trước** log channel close, không mặc nhiên cho rằng dòng log sau cùng là nguyên nhân.
+RabbitMQ sends `channel.close` **asynchronously**. Consequently, the line of code sending the bad ACK sometimes **does not throw immediately**; the exception may surface a few milliseconds later when the shutdown frame arrives, or on the next channel operation. Always search for the **ACK/NACK operation preceding** the channel-close log rather than assuming the last stack frame is the cause.
 
-## 3. Phân biệt channel.close với connection.close
+## 3. Distinguish `channel.close` from `connection.close`
 
 ```mermaid
 flowchart LR
-    C["Connection TCP/TLS"]
+    C["TCP/TLS Connection"]
     A["Channel A"]
     B["Channel B"]
     D["Channel C"]
     C --> A
     C --> B
     C --> D
-    A --> X["406 unknown delivery tag -> A đóng"]
-    B --> Y["Vẫn hoạt động nếu connection sống"]
-    D --> Z["Vẫn hoạt động nếu connection sống"]
+    A --> X["406 unknown delivery tag -> A closes"]
+    B --> Y["Keeps working if connection lives"]
+    D --> Z["Keeps working if connection lives"]
 ```
 
-| Phạm vi | Hiện tượng | Message outstanding | Hướng điều tra |
+| Scope | Symptom | Outstanding messages | Investigation path |
 |---|---|---|---|
-| **Channel.close** do tag không hợp lệ | Một channel lỗi, các channel khác trên connection có thể hoạt động | Unacked deliveries trên channel bị đóng có thể được requeue | ACK ownership, channel ID, ackMode, `multiple` |
-| **Connection.close** hoặc TCP loss | Tất cả channel trên connection đó mất | Unacked deliveries trên các channel thuộc connection bị ảnh hưởng có thể requeue | Network, TLS, heartbeat, broker restart, connection blocked |
-| **Consumer cancel** | Subscription ngừng, không đồng nghĩa connection đóng | Tùy lifecycle/channel; phải xem consumer có unacked không | Queue deletion, exclusive access, cancellation logic |
-| **Application restart** | JVM/container đóng, connection/channels không còn | Những delivery broker chưa nhận ACK có thể redeliver | Graceful shutdown, DB commit, restart events |
+| **`Channel.close`** due to invalid tag | One channel fails; sibling channels on the connection can keep working | Unacked deliveries on the closed channel may be requeued | ACK ownership, channel ID, ackMode, `multiple` |
+| **`Connection.close`** or TCP drop | All channels on that connection drop | Unacked deliveries across affected channels may be requeued | Network, TLS, heartbeats, broker restart, blocked connection |
+| **Consumer cancel** | Subscription stops; does not mean connection closed | Depends on lifecycle/channel; check if consumer held unacked | Queue deletion, exclusive access, cancellation logic |
+| **Application restart** | JVM/container shuts down; connection/channels gone | Deliveries not yet ACKed by the broker may redeliver | Graceful shutdown, DB commits, restart events |
 
-Trong Spring AMQP, `CachingConnectionFactory` có thể cache/reuse channel; listener container quản lý channel cho consumer, còn `RabbitTemplate` quản lý publish channel. **Đừng tự tạo một channel để ACK message mà container đã nhận trên channel khác.**
+In Spring AMQP, `CachingConnectionFactory` caches/reuses channels; listener containers manage consumer channels, while `RabbitTemplate` manages publish channels. **Never open or borrow another channel to ACK a message the container received on a different channel.**
 
-### 3.1. Bảng mã lỗi thường bị gộp chung là “channel closed”
+### 3.1. Error Codes Commonly Lumped Under "Channel Closed"
 
-| Reply code / thông báo | Nguyên nhân điển hình | Có phải unknown delivery tag? |
+| Reply code / message | Typical cause | Is it unknown delivery tag? |
 |---|---|---|
-| `406 PRECONDITION_FAILED - unknown delivery tag N` | Double ACK/NACK, ACK trên channel khác, tag cũ | **Có** |
-| `406 PRECONDITION_FAILED - inequivalent arg ...` | Khai báo lại queue/exchange với thuộc tính/arguments không tương thích | **Không** |
-| `406 PRECONDITION_FAILED - delivery acknowledgement ... timed out` | Consumer không ACK kịp timeout của broker | **Không**; nguyên nhân ban đầu là ACK quá lâu |
-| `404 NOT_FOUND - no queue/exchange ...` | Sai vhost/tên resource, chưa declare | **Không** |
-| `403 ACCESS_REFUSED` | User thiếu quyền `read/write/configure` hoặc operation bị cấm | **Không** |
-| `405 RESOURCE_LOCKED` | Truy cập exclusive resource từ connection không sở hữu | **Không** |
-| `AlreadyClosedException` | Client tiếp tục gọi thao tác trên channel/connection đã bị đóng | **Triệu chứng thứ cấp**, cần xem nguyên nhân close trước |
-| `AmqpIOException` / `ShutdownSignalException` | Spring/Java client bao bọc hoặc phát tín hiệu shutdown | **Chỉ biết loại sau khi xem reply code, shutdown reason** |
+| `406 PRECONDITION_FAILED - unknown delivery tag N` | Double ACK/NACK, ACK on wrong channel, stale tag | **Yes** |
+| `406 PRECONDITION_FAILED - inequivalent arg ...` | Redeclaring queue/exchange with incompatible properties/arguments | **No** |
+| `406 PRECONDITION_FAILED - delivery acknowledgement ... timed out` | Consumer failed to ACK within broker timeout | **No**; root cause is slow ACK |
+| `404 NOT_FOUND - no queue/exchange ...` | Wrong vhost/resource name, undeclared resource | **No** |
+| `403 ACCESS_REFUSED` | User lacks `read/write/configure` or operation forbidden | **No** |
+| `405 RESOURCE_LOCKED` | Accessing an exclusive resource from a non-owning connection | **No** |
+| `AlreadyClosedException` | Client attempted an operation on an already-closed channel/connection | **Secondary symptom**; inspect the earlier close reason |
+| `AmqpIOException` / `ShutdownSignalException` | Spring/Java client wrapper or shutdown signal | **Identify type only by checking reply code and shutdown reason** |
 
-Lưu ý: Không phải mọi `406` đều do double ACK. Trong postmortem, luôn ghi lại **reply-text và channel ID** để phân loại chính xác.
+Note: Not every `406` is caused by double ACKs. In postmortems, always record **reply-text and channel ID** to classify accurately.
 
-## 4. Nguyên nhân phổ biến số 1: ACK hai lần
+## 4. Common Cause #1: Double ACKing
 
-Một handler có thể ACK hai lần khi cùng delivery đi qua hai nhánh:
+A handler can ACK twice when the same delivery passes through two settlement branches:
 
 ```java
-// PHẢN VÍ DỤ: chỉ đặt trong test, KHÔNG triển khai.
+// ANTI-PATTERN: test demonstration only, DO NOT deploy.
 @RabbitListener(queues = "payments.confirmed.q", ackMode = "MANUAL")
 public void broken(Message message, Channel channel) throws IOException {
     long tag = message.getMessageProperties().getDeliveryTag();
     updateDatabase(message);
-    channel.basicAck(tag, false); // ACK thứ nhất.
+    channel.basicAck(tag, false); // First ACK.
     audit(message);
-    channel.basicAck(tag, false); // ACK thứ hai -> 406.
+    channel.basicAck(tag, false); // Second ACK -> 406.
 }
 ```
 
-### 4.1. Double ACK không nhất thiết viết hai dòng sát nhau
+### 4.1. Double ACKs Do Not Have to Sit on Adjacent Lines
 
-| Mẫu lỗi | Dòng chảy | Vì sao hỏng |
+| Failure pattern | Flow | Why it breaks |
 |---|---|---|
-| ACK ở service và ở listener | `service.processAndAck()` gọi ACK; listener ACK khi return | Hai nơi cùng sở hữu delivery settlement |
-| ACK trong `try` rồi ACK trong `finally` | Nhánh thành công ACK trước, finally chạy tiếp | ACK trùng tag |
-| ACK thành công rồi `catch` NACK khi audit/log lỗi | Business logic sau ACK ném lỗi, catch xử lý như chưa ACK | NACK một delivery đã được ACK |
-| ACK ở callback và ở retry recoverer | Hai đường kết thúc cùng delivery | Không có quy tắc settlement duy nhất |
-| Container `AUTO` và code gọi `basicAck` | App ACK trước, container ACK khi listener return | Tranh quyền ACK giữa container và app |
-| Batch ACK nhóm rồi ACK riêng một tag cũ | `basicAck(50,true)`, sau đó `basicAck(48,false)` | Tag 48 đã được settle bằng ACK nhóm |
+| ACK in service and in listener | `service.processAndAck()` calls ACK; listener ACKs on return | Two places own delivery settlement |
+| ACK in `try` and ACK in `finally` | Success path ACKs first, `finally` runs too | Duplicate ACK for the same tag |
+| ACK succeeds then `catch` NACKs on audit/log error | Post-ACK logic throws; catch behaves as if unacked | NACKs an already-ACKed delivery |
+| ACK in callback and in retry recoverer | Two completion paths for one delivery | No single settlement rule |
+| Container `AUTO` while code calls `basicAck` | App ACKs first, container ACKs on listener return | Container and app fight over ACK ownership |
+| Group batch ACK then individual ACK of an older tag | `basicAck(50,true)` followed by `basicAck(48,false)` | Tag 48 was already settled by the batch ACK |
 
-Một dấu hiệu mạnh là broker log có `unknown delivery tag N` ngay sau khi handler đã trả về **thành công**, đặc biệt khi `@RabbitListener` đang ở `AUTO` mode.
+A strong telltale sign is broker logs showing `unknown delivery tag N` right after a handler returned **normally**, especially when `@RabbitListener` is in `AUTO` mode.
 
-### 4.2. Cách sửa: một owner cho mỗi delivery
+### 4.2. Fix: One Owner Per Delivery
 
-Chọn **một trong hai mô hình**:
+Choose **one of the two models**:
 
-- **`AUTO`:** Ứng dụng xử lý logic và trả về/throw. **Container** quyết định ACK hoặc reject/nack theo error policy. Không gọi `Channel.basicAck/basicNack/basicReject` trong listener.
-- **`MANUAL`:** Ứng dụng được giao channel và tag của delivery và tự settle **đúng một lần**; container không ACK hộ theo luồng thành công thông thường. Cần đảm bảo mọi nhánh lỗi đều có quyết định rõ ràng.
+- **`AUTO`:** The application runs business logic and returns/throws. The **container** decides to ACK or reject/nack per error policy. Never call `Channel.basicAck/basicNack/basicReject` inside the listener.
+- **`MANUAL`:** The application receives the delivery's channel and tag and settles it **exactly once**; the container will not ACK on normal return. Ensure every error branch makes an explicit settlement decision.
 
-Không dùng `NONE` như một biến thể của MANUAL; ở `NONE` broker xem delivery như đã được auto-ack ngay khi giao, nên ACK thủ công sẽ không có outstanding tag tương ứng.
+Never treat `NONE` as a variant of MANUAL; under `NONE`, the broker considers the delivery auto-acked upon dispatch, so any manual ACK has no matching outstanding tag.
 
-## 5. Nguyên nhân phổ biến số 2: sai channel và tag cũ sau reconnect
+## 5. Common Cause #2: Wrong Channel and Stale Tags After Reconnect
 
-### 5.1. Không ACK bằng RabbitTemplate.execute()
+### 5.1. Never ACK via `RabbitTemplate.execute()`
 
 ```java
-// PHẢN VÍ DỤ: message đi vào listener channel A,
-// nhưng RabbitTemplate có thể cấp channel B riêng.
+// ANTI-PATTERN: message arrived on listener channel A,
+// while RabbitTemplate may provide a separate channel B.
 @RabbitListener(queues = "payments.confirmed.q", ackMode = "MANUAL")
 public void brokenCrossChannel(
     Message message,
@@ -201,33 +201,33 @@ public void brokenCrossChannel(
 ) {
     long tag = message.getMessageProperties().getDeliveryTag();
     rabbitTemplate.execute(channelB -> {
-        channelB.basicAck(tag, false); // SAI: tag thuộc inboundChannel.
+        channelB.basicAck(tag, false); // WRONG: tag belongs to inboundChannel.
         return null;
     });
 }
 ```
 
-Đoạn trên minh họa anti-pattern: `rabbitTemplate` giả định đã được inject. Việc channel B cũng có tag cùng giá trị **không làm phép ACK trở nên hợp lệ**. Nếu B có một outstanding delivery trùng tag, nguy cơ còn nghiêm trọng hơn: ACK nhầm một delivery khác. Vì vậy không dùng mỗi số tag để chứng minh thao tác thuộc đúng message.
+This illustrates an anti-pattern assuming `rabbitTemplate` is injected. Channel B happening to hold a delivery with the same tag number **does not make the ACK valid**. Worse, if B happens to have an outstanding delivery with that tag number, you accidentally ACK the wrong message. Never rely on tag number alone to identify a message.
 
-### 5.2. Không giữ tag rồi ACK sau khi container đã chuyển channel
+### 5.2. Never Persist a Tag and ACK After the Container Switches Channels
 
 ```text
-T0: Consumer dùng channel A, nhận E100/tag=81
-T1: App lưu tag=81 vào một job/CompletableFuture chạy lâu
-T2: Connection lost; A bị đóng, E100 chưa được ACK
-T3: Container reconnect -> channel A' (một instance mới)
-T4: Old callback dùng tag=81 lên A' hoặc một channel khác
-T5: Broker trả 406 unknown delivery tag (hoặc tag vô tình trùng)
-T6: E100 có thể được redeliver với tag mới
+T0: Consumer uses channel A, receives E100/tag=81
+T1: App stores tag=81 in a long-running job/CompletableFuture
+T2: Connection lost; A closes, E100 still unacked
+T3: Container reconnects -> channel A' (a new instance)
+T4: Old callback sends tag=81 on A' or another channel
+T5: Broker returns 406 unknown delivery tag (or tag collides accidentally)
+T6: E100 may be redelivered with a brand-new tag
 ```
 
-**Tag cũ không có giá trị trên channel mới.** Đừng xây Redis job `{deliveryTag: 81}` và gọi lại ACK sau restart. Hệ thống phải lưu **business event ID** và dữ liệu ứng dụng; delivery settlement chỉ thực hiện trong lifecycle hợp lệ của chính delivery đó.
+**An old tag is worthless on a new channel.** Never put `{deliveryTag: 81}` in a Redis job to ACK later after a restart. Persist **business event IDs** and domain data; delivery settlement must stay strictly within that delivery's live lifecycle.
 
-### 5.3. Trường hợp chuyển công việc sang @Async/Executor
+### 5.3. Offloading Work to `@Async`/Executor
 
 ```java
-// PHẢN VÍ DỤ: listener return trước khi task hoàn thành,
-// trong khi container có thể AUTO-ACK ngay khi method return.
+// ANTI-PATTERN: listener returns before task finishes,
+// while container may AUTO-ACK as soon as method returns.
 @RabbitListener(queues = "payments.confirmed.q")
 public void brokenFireAndForget(Message msg, Channel channel) {
     executor.execute(() -> {
@@ -240,15 +240,15 @@ public void brokenFireAndForget(Message msg, Channel channel) {
 }
 ```
 
-Trong `AUTO` mode, container có thể ACK khi listener return; task nền lại gửi ACK cho cùng delivery hoặc dùng channel đã đóng. Tệ hơn, broker đã nhận ACK trước khi `process(msg)` hoàn tất nên nếu task lỗi thì không có cơ chế redelivery bảo đảm.
+In `AUTO` mode, the container ACKs when the listener returns; the background task then ACKs the same delivery again or hits a closed channel. Worse, the broker already received an ACK before `process(msg)` finished, leaving no guaranteed redelivery if the task crashes.
 
-Muốn xử lý bất đồng bộ thật, cần **lifecycle async return type được Spring AMQP hỗ trợ**, hoặc thiết kế MANUAL ack có quản lý channel thread/exception/lifecycle cẩn thận. Không chỉ gắn `@Async` hoặc `executor.execute` rồi giữ `Channel` như một session bất biến.
+For real async processing, use **async return-type lifecycles supported by Spring AMQP**, or carefully manage channel threads, exceptions, and lifecycles under `MANUAL`. Never simply slap on `@Async` or `executor.execute` while treating `Channel` as an eternal session.
 
-## 6. Nguyên nhân phổ biến số 3: sai `multiple=true`
+## 6. Common Cause #3: Misusing `multiple=true`
 
-`multiple` trong `Channel.basicAck(tag, multiple)` là tùy chọn **ACK nhóm**, không phải “ACK an toàn hơn”.
+`multiple` in `Channel.basicAck(tag, multiple)` is a **cumulative batch-ACK** flag, not "ACK more safely."
 
-Giả sử cùng channel có các tag chưa ACK: `11, 12, 13, 14`.
+Suppose the same channel holds unacked tags `11, 12, 13, 14`.
 
 ```mermaid
 sequenceDiagram
@@ -259,24 +259,24 @@ sequenceDiagram
     R->>C: deliver tag=13
     R->>C: deliver tag=14
     C->>R: basic.ack(tag=13, multiple=true)
-    Note over R: ACK mọi outstanding <=13: 11,12,13
+    Note over R: ACKs all outstanding <=13: 11,12,13
     C->>R: basic.ack(tag=12, multiple=false)
     R-->>C: channel.close(406 unknown delivery tag 12)
 ```
 
-| Tình huống | Đánh giá |
+| Scenario | Assessment |
 |---|---|
-| Tag 11, 12, 13 đều xử lý xong và một **owner** ACK `13,true` | Có thể đúng nếu đảm bảo thứ tự/ownership |
-| Tag 13 xử lý xong nhưng 11, 12 còn chạy | **Nguy hiểm:** ACK cả delivery chưa xử lý |
-| Thread A ACK `13,true`, thread B ACK `12,false` sau đó | **Có thể 406** vì tag 12 đã được settle |
-| Listener xử lý độc lập từng message, `prefetch>1` | Dùng `multiple=false` đơn giản và an toàn hơn |
-| Batch có toàn bộ delivered tags đã hoàn tất, một nơi chịu trách nhiệm ACK | Có thể dùng multiple theo quy tắc tính highest contiguous completed tag |
+| Tags 11, 12, 13 all finished and a single **owner** ACKs `13,true` | Valid if ordering/ownership is guaranteed |
+| Tag 13 finished while 11 and 12 are still running | **Dangerous:** prematurely ACKs unfinished deliveries |
+| Thread A ACKs `13,true`, then Thread B ACKs `12,false` | **Can trigger 406** because tag 12 was already settled |
+| Listener handles messages independently, `prefetch > 1` | Use `multiple=false`; simpler and safer |
+| Batch has all delivered tags completed, one coordinator ACKs | `multiple=true` can be used for the highest contiguous completed tag |
 
-Trong phần lớn `@RabbitListener` xử lý từng message, **dùng `basicAck(tag, false)`**. Nếu muốn tối ưu ACK batches, hãy dùng khả năng batching/ack của **container** hoặc một thiết kế quản lý pending tags tập trung; không tùy tiện bật `multiple=true`.
+In most `@RabbitListener` message-by-message handlers, **use `basicAck(tag, false)`**. To optimize ACK batching, prefer **container-level batching/ack features** or a centralized pending-tag tracker rather than toggling `multiple=true` ad hoc.
 
-### 6.1. Tại sao concurrency làm lỗi này khó tìm?
+### 6.1. Why Concurrency Makes This Hard to Spot
 
-Với nhiều consumer/channel, tags chỉ tăng **trong mỗi channel**, nhưng log có thể xen kẽ:
+With multiple consumers/channels, tags increment **per channel**, yet logs interleave:
 
 ```text
 consumer-1 / channel-A / tag=21 / E100
@@ -284,19 +284,19 @@ consumer-2 / channel-B / tag=21 / E101
 consumer-1 / channel-A / tag=22 / E102
 ```
 
-Chỉ log `tag=21` mà không log channel identity và listener/container ID thì không phân biệt được hai delivery khác nhau. Đừng cho các threads dùng chung một `Channel` để gọi ACK tùy thời điểm; RabbitMQ Java client channels không được coi là đối tượng thread-safe cho concurrent protocol operations. Dùng channel đúng lifecycle và gom settlement có chủ sở hữu.
+Logging `tag=21` without channel identity and listener/container ID makes two distinct deliveries indistinguishable. Never let multiple threads share a single `Channel` to send ACKs arbitrarily; RabbitMQ Java client channels are not thread-safe for concurrent protocol operations. Keep channels scoped to their lifecycle and centralize settlement ownership.
 
-## 7. Ba ACK mode của Spring AMQP
+## 7. Spring AMQP's Three ACK Modes
 
-| Spring `AcknowledgeMode` | Ai ACK delivery? | Nếu handler ném exception | Thói quen đúng |
+| Spring `AcknowledgeMode` | Who ACKs the delivery? | If handler throws | Right habit |
 |---|---|---|---|
-| `AUTO` (**mặc định**) | Spring listener container ACK khi xử lý thành công | Container reject/nack theo error handler, retry và `defaultRequeueRejected` | **Không tự gọi** `Channel.basicAck/basicNack` |
-| `MANUAL` | Ứng dụng chịu trách nhiệm ACK/NACK/REJECT, hoặc framework async completion khi dùng async return types | Nếu ứng dụng không settle, delivery có thể nằm unacked cho tới khi channel đóng/được xử lý bằng cơ chế khác | Xác định owner và xử lý tất cả nhánh |
-| `NONE` | RabbitMQ auto-ack khi giao; không dùng manual acknowledgement | Broker không thể redeliver theo cơ chế unacked cho delivery đó | **Không gửi ACK/NACK thủ công**, không dùng với `channelTransacted=true` |
+| `AUTO` (**default**) | Spring listener container ACKs on normal completion | Container rejects/nacks per error handler, retry, and `defaultRequeueRejected` | **Never manually call** `Channel.basicAck/basicNack` |
+| `MANUAL` | Application is responsible for ACK/NACK/REJECT, or framework async completion for async return types | If app fails to settle, delivery remains unacked until channel close/other handling | Define one owner and settle every branch |
+| `NONE` | RabbitMQ auto-acks on dispatch; no manual acknowledgement | Broker cannot redeliver via unacked mechanics for that delivery | **Never send manual ACK/NACK**; incompatible with `channelTransacted=true` |
 
-**Chú ý thuật ngữ:** Spring `AUTO` là **container-managed acknowledgement**, khác với RabbitMQ `autoAck=true` (Spring `NONE`). Một người đọc log thấy “auto” rồi tự gọi `basicAck` để “chắc chắn” thường tạo ra 406.
+**Terminology warning:** Spring `AUTO` is **container-managed acknowledgement**, distinct from RabbitMQ `autoAck=true` (Spring `NONE`). Developers reading "auto" and calling `basicAck` "just to be sure" frequently cause 406.
 
-### 7.1. Cấu hình Spring Boot 3.x cho AUTO
+### 7.1. Spring Boot 3.x Configuration for `AUTO`
 
 ```yaml
 spring:
@@ -311,7 +311,7 @@ spring:
         default-requeue-rejected: false
 ```
 
-Listener tương ứng:
+Matching listener:
 
 ```java
 import org.springframework.amqp.core.Message;
@@ -331,17 +331,17 @@ public class AutoAckPaymentListener {
         queues = "payments.confirmed.q"
     )
     public void handle(Message raw) {
-        // DB service riêng có @Transactional và idempotency.
-        // Khi method thành công, container quyết định ACK.
+        // Dedicated DB service with @Transactional and idempotency.
+        // Upon normal method return, the container handles ACK.
         projection.applyIdempotently(raw);
-        // TUYỆT ĐỐI không channel.basicAck ở đây.
+        // NEVER call channel.basicAck here.
     }
 }
 ```
 
-`PaymentProjectionService` là service nghiệp vụ của dự án. Khi transaction database commit thành công rồi listener return, container có thể ACK. Nếu process crash sau DB commit nhưng trước ACK, RabbitMQ có thể redeliver, vì vậy service vẫn phải dùng `eventId` để chống side effect trùng.
+`PaymentProjectionService` is the project's business service. Once the database transaction commits and the listener returns, the container sends the ACK. If the process crashes after DB commit yet before ACK, RabbitMQ may redeliver, so the service still relies on `eventId` to prevent duplicate side effects.
 
-### 7.2. Cấu hình MANUAL cho một listener riêng
+### 7.2. Configuring `MANUAL` for a Dedicated Listener
 
 ```java
 import org.springframework.amqp.core.AcknowledgeMode;
@@ -367,9 +367,9 @@ class ManualAckConfiguration {
 }
 ```
 
-Một consumer/prefetch=1 giúp bài thực hành dễ kiểm soát; production cần benchmark riêng. `defaultRequeueRejected=false` **không** là lệnh auto-ACK trong MANUAL mode và **không thay thế** việc code tự chọn settlement cho từng delivery.
+Single consumer / `prefetch=1` keeps lab exercises predictable; benchmark separately for production. `defaultRequeueRejected=false` does **not** auto-ACK in `MANUAL` mode and **does not replace** explicit settlement logic for each delivery.
 
-### 7.3. MANUAL đúng: quyết định settlement đúng một lần
+### 7.3. Proper `MANUAL`: Settle Exactly Once
 
 ```java
 import com.rabbitmq.client.Channel;
@@ -401,12 +401,12 @@ public class ManualAckPaymentListener {
         } catch (UnprocessablePaymentException permanent) {
             decision = Decision.REJECT;
         } catch (RuntimeException transientFailure) {
-            // Với hệ thống thật, giới hạn retry + backoff/parking;
-            // không requeue nóng vô hạn.
+            // In real systems, use bounded retry + backoff/parking;
+            // avoid tight infinite requeue loops.
             decision = Decision.REQUEUE;
         }
 
-        // Chỉ MỘT đường settlement, trên channel nhận delivery.
+        // Exactly ONE settlement path, on the delivery's receiving channel.
         switch (decision) {
             case ACK -> channel.basicAck(tag, false);
             case REJECT -> channel.basicNack(tag, false, false);
@@ -418,19 +418,19 @@ public class ManualAckPaymentListener {
 }
 ```
 
-`UnprocessablePaymentException` là exception nghiệp vụ dự án tự khai báo, dùng để phân loại lỗi vĩnh viễn. Trong ví dụ, tất cả lần settlement đều dùng `multiple=false` và **không dùng thêm `basicAck` trong `finally`**.
+`UnprocessablePaymentException` is a project-defined business exception classifying permanent failures. All settlements here use `multiple=false` and **never add another `basicAck` inside `finally`**.
 
-**Hạn chế cần hiểu:**
+**Limitations to understand:**
 
-- `IOException` khi gửi ACK/NACK **không khẳng định broker chưa nhận frame**. Không bắt exception này rồi tự động gửi `basicNack(tag, ...)` trên channel khác.
-- Code `REQUEUE` ở đây minh họa API. Với lỗi DB kéo dài, `requeue=true` có thể tạo vòng giao lại nóng; hãy dùng bounded retry, DLQ/retry queue/quarantine và backoff theo thiết kế production.
-- `PaymentProjectionService.applyIdempotently` phải commit DB transaction trước khi được coi là xử lý xong. Inbox marker cùng transaction với side effect.
-- Nếu một event cần gọi API ngoài database, cần idempotency/outbox ở hệ thống đích chứ không chỉ ACK đúng.
-- Listener AUTO và MANUAL minh họa **hai lựa chọn thay thế**; đừng để cả hai cùng subscribe một work queue trong cùng fixture rồi cho rằng chỉ một nhận tất cả.
+- An `IOException` while sending ACK/NACK **does not guarantee the broker never received the frame**. Never catch it and send `basicNack(tag, ...)` on another channel.
+- `REQUEUE` here demonstrates the API. For prolonged DB outages, `requeue=true` can spin a hot redelivery loop; use bounded retries, DLQ/retry queues/quarantine, and backoff in production.
+- `PaymentProjectionService.applyIdempotently` must commit its DB transaction before being treated as done. Inbox markers belong in the same transaction as side effects.
+- If an event triggers external APIs outside the DB, an inbox marker alone is not enough: use a transactional outbox/downstream idempotency key or reconciliation.
+- The AUTO and MANUAL listeners represent **two mutually exclusive alternatives**; do not subscribe both to the same work queue in one fixture assuming only one receives everything.
 
-### 7.4. Override mode bằng annotation
+### 7.4. Overriding Mode via Annotation
 
-Spring AMQP hỗ trợ thuộc tính `ackMode` trên `@RabbitListener`, ví dụ:
+Spring AMQP supports the `ackMode` attribute on `@RabbitListener`, e.g.:
 
 ```java
 @RabbitListener(
@@ -448,15 +448,15 @@ public void manualOne(
 }
 ```
 
-Đây là **fragment**, cần import `com.rabbitmq.client.Channel`, `org.springframework.messaging.handler.annotation.Header` và `org.springframework.amqp.support.AmqpHeaders` cùng dependency/service thật. Thuộc tính listener có thể **override ACK mode của factory**. Khi debug, kiểm tra cả factory và annotation — đừng chỉ nhìn `application.yml` rồi kết luận đang ở `AUTO`.
+This is a **fragment** requiring imports for `com.rabbitmq.client.Channel`, `org.springframework.messaging.handler.annotation.Header`, and `org.springframework.amqp.support.AmqpHeaders` alongside real beans/services. The listener attribute can **override the factory's ACK mode**. When debugging, check both the factory and the annotation—never assume `AUTO` just from reading `application.yml`.
 
-## 8. Async listener, CompletableFuture, Mono và Kotlin suspend
+## 8. Async Listeners, `CompletableFuture`, `Mono`, and Kotlin `suspend`
 
-Với `@RabbitListener` trả về `CompletableFuture<?>`, `Mono<?>` hoặc Kotlin `suspend` (Spring AMQP 3.0.5+), listener có thể hoàn tất **sau khi method đã return**. Spring AMQP có cơ chế ACK/NACK khi async result hoàn tất, nhưng cần dùng đúng mode và phiên bản.
+With `@RabbitListener` returning `CompletableFuture<?>`, `Mono<?>`, or Kotlin `suspend` (Spring AMQP 3.0.5+), a listener can finish **after the method returns**. Spring AMQP handles ACK/NACK upon async result completion, provided the right mode and version are used.
 
-Theo tài liệu, container cần `AcknowledgeMode.MANUAL` để **không ACK sớm**; từ các phiên bản Spring AMQP 2.2.21/2.3.13/2.4.1 trở lên, mode có thể được tự điều chỉnh sang MANUAL khi phát hiện async return type. Dù vậy, nên **cấu hình rõ ràng và kiểm thử** thay vì phụ thuộc vào suy đoán về listener adapter.
+Per documentation, the container requires `AcknowledgeMode.MANUAL` so it **does not ACK prematurely**; starting in Spring AMQP 2.2.21/2.3.13/2.4.1+, the mode may switch to MANUAL automatically when an async return type is detected. Even so, **configure explicitly and test** rather than guessing adapter behavior.
 
-### 8.1. Mẫu async return mà Spring quản lý ACK
+### 8.1. Async Return Pattern Where Spring Manages ACK
 
 ```java
 import java.util.concurrent.CompletableFuture;
@@ -476,61 +476,61 @@ class AsyncPaymentListener {
         ackMode = "MANUAL"
     )
     public CompletableFuture<Void> handle(String eventJson) {
-        // Future chỉ complete SUCCESS sau khi nghiệp vụ đã thành công.
+        // Future completes SUCCESS only after business work succeeds.
         return processor.processAsyncAndCommit(eventJson);
     }
 }
 ```
 
-Trong mẫu này, `AsyncPaymentProcessor` là service do dự án triển khai. Khi sử dụng **async return contract**, Spring adapter/container quản lý ACK/NACK theo completion; **không** gọi `basicAck` thủ công lần nữa trong continuation.
+Here, `AsyncPaymentProcessor` is a project-implemented service. Under this **async return contract**, the Spring adapter/container performs ACK/NACK on completion; **do not** also call `basicAck` manually in a continuation.
 
-**Phản ví dụ:** Trả `CompletableFuture.completedFuture(null)` ngay sau khi enqueue một background task mới chạy; container thấy future thành công và ACK quá sớm dù side effect chưa hoàn tất. Future phải đại diện cho **kết quả thực** của transaction/xử lý.
+**Anti-pattern:** Returning `CompletableFuture.completedFuture(null)` immediately after enqueuing a background task; the container sees a completed future and ACKs early before side effects finish. The future must represent the **actual outcome** of the transaction/processing.
 
-### 8.2. Lỗi phát sinh trước khi tạo Future
+### 8.2. Errors Thrown Before Returning the Future
 
-Nếu listener ném exception trước khi có async result object, cần tuân thủ xử lý lỗi của Spring AMQP đối với async return type, và ở các phiên bản liên quan phải trả một future hoàn tất lỗi thay vì để listener thoát theo cách không được framework quản lý đúng. Cấu hình error handler/requeue policy phù hợp, kiểm thử failure trước và sau thời điểm tạo Future. Khi hoàn tất lỗi, kết quả requeue hoặc reject phụ thuộc loại exception và `defaultRequeueRejected`.
+If the listener throws before creating an async result object, follow Spring AMQP's error handling for async return types, and on affected versions return an exceptionally completed future rather than exiting in a way not managed by the adapter. Configure error handlers/requeue policies explicitly and test failures both before and after future creation. On failed completion, requeue vs reject depends on exception type and `defaultRequeueRejected`.
 
-### 8.3. Vì sao không dùng raw Channel ở callback chạy lâu?
+### 8.3. Why Not Hold a Raw `Channel` in Long-Running Callbacks?
 
-Nếu giữ `Channel` và `deliveryTag` trong một callback chạy sau timeout/reconnect, channel có thể đã đóng; callback cũ không còn quyền settlement cho delivery mới. Channel Java client cũng không nên bị nhiều thread cùng thao tác giao thức khi không có kiểm soát concurrency. Khi cần async, để **listener adapter** hoàn tất ACK theo completion mà nó quản lý; nếu chủ động tự quản lý, thiết kế ownership/lifecycle rất chặt chẽ và thử network failure.
+If you capture `Channel` and `deliveryTag` in a callback executing after a timeout/reconnect, that channel may already be closed; the stale callback no longer owns settlement for any redelivery. Java client channels also must not undergo concurrent protocol calls from multiple threads without synchronization. For async work, let the **listener adapter** settle on future completion; if managing manually, enforce strict ownership/lifecycle and test network drops.
 
-### 8.4. Spring Retry có thể làm câu chuyện phức tạp hơn
+### 8.4. Spring Retry Complicates Ownership
 
-Với retry **stateless** tại listener container, cùng một broker delivery có thể chạy handler nhiều lần. Chỉ **một lần settlement cuối** mới nên gửi ACK/NACK/REJECT. Không viết recovery handler và listener cùng ACK; không đưa ACK vào mỗi lần thử của retry interceptor nếu interceptor còn quyền gọi lại listener.
+With **stateless** retry on listener containers, a single broker delivery can invoke the handler multiple times. Only **one final settlement** should send ACK/NACK/REJECT. Never let both a recovery handler and the listener ACK, and never send ACKs inside each retry attempt while the retry interceptor may still re-invoke the listener.
 
-## 9. Transactions, batching, prefetch và timeout
+## 9. Transactions, Batching, Prefetch, and Timeouts
 
-### 9.1. `channelTransacted` không sửa unknown tag
+### 9.1. `channelTransacted` Does Not Fix Unknown Tags
 
-Khi Spring AMQP dùng transactional channel (`channelTransacted=true`), broker còn cần `tx.commit` bên cạnh acknowledgment để xác nhận giao dịch AMQP. Tuy nhiên, **delivery tag phải hợp lệ ngay tại thời điểm gửi ACK/NACK**; RabbitMQ có thể đóng channel vì unknown tag trước khi transaction commit.
+When Spring AMQP uses transactional channels (`channelTransacted=true`), the broker requires `tx.commit` alongside acknowledgements to commit the AMQP transaction. However, **the delivery tag must still be valid when ACK/NACK is sent**; RabbitMQ can close the channel for an unknown tag before `tx.commit`.
 
-Đừng bật `channelTransacted=true` để “cho ACK chắc chắn hơn” mà không hiểu DB transaction synchronization, commit order và performance. Đây là cơ chế khác publisher confirms. Nếu dùng Spring `RabbitTransactionManager` hoặc best-efforts one phase commit, nó **không tạo XA atomic transaction** giữa RabbitMQ và PostgreSQL.
+Never enable `channelTransacted=true` hoping to "make ACKs safer" without understanding DB transaction synchronization, commit ordering, and throughput costs. It is different from publisher confirms. Spring's `RabbitTransactionManager` or best-efforts 1PC **does not create a distributed XA atomic transaction** between RabbitMQ and PostgreSQL.
 
-### 9.2. Batching làm tăng phạm vi lỗi nếu dùng nhầm
+### 9.2. Batching Widens Failure Scope If Misused
 
-- `SimpleMessageListenerContainer.batchSize` có thể ảnh hưởng số message xử lý/ACK trong một batch hoặc transaction ở chế độ phù hợp.
-- `DirectMessageListenerContainer.messagesPerAck` gom ACK theo số message/thời gian ở chế độ hỗ trợ.
-- Manual `basicAck(tag, true)` do app gọi **không giống** việc để container batching quản lý.
-- Batch ACK có thể giảm số protocol frames nhưng mở rộng cửa sổ **redelivery khi channel đóng**, và dễ tạo ACK sớm nếu app không đảm bảo mọi delivery trong nhóm đã hoàn tất.
+- `SimpleMessageListenerContainer.batchSize` affects how many messages are processed/ACKed per batch or transaction in supported modes.
+- `DirectMessageListenerContainer.messagesPerAck` batches ACKs by count or time window where supported.
+- Manual `basicAck(tag, true)` in app code is **not the same** as container-managed batching.
+- Batch ACKs reduce protocol frames but widen the **redelivery window on channel closure**, and risk premature ACKs if your app has not verified every delivery in the range completed.
 
-Khi đang điều tra unknown tag, nên tạm chọn một queue thử nghiệm với `prefetch=1`, không batching và `multiple=false` để cô lập nguyên nhân. Đây là cấu hình để debug, không nhất thiết là cấu hình throughput tốt nhất cho production.
+While diagnosing unknown tags, temporarily isolate a test queue with `prefetch=1`, no batching, and `multiple=false`. This is a debugging configuration, not necessarily optimal production throughput tuning.
 
-### 9.3. Consumer ack timeout là lỗi 406 khác
+### 9.3. Consumer Ack Timeout Is a Different 406 Error
 
-RabbitMQ có **consumer delivery acknowledgement timeout**: nếu consumer giữ delivery unacked quá lâu, broker có thể đóng channel với `PRECONDITION_FAILED` mô tả thời gian chờ ACK. Lỗi này có thể requeue các outstanding deliveries, nhưng **reply-text không phải `unknown delivery tag`**.
+RabbitMQ enforces a **consumer delivery acknowledgement timeout**: if a consumer holds a delivery unacked too long, the broker can close the channel with `PRECONDITION_FAILED` citing acknowledgement timeout. That may requeue outstanding deliveries, yet the **reply-text is not `unknown delivery tag`**.
 
-Nếu timeout xuất hiện:
+If timeouts occur:
 
-1. Đo handler p95/p99, DB lock, HTTP downstream latency và thread starvation.
-2. Xem `prefetch`, batch duration, transaction timeouts, consumer scheduling.
-3. Giảm thời gian giữ delivery hoặc thiết kế tác vụ dài theo checkpoint/outbox.
-4. Chỉ điều chỉnh broker acknowledgment timeout theo SLA sau khi đo thực tế.
+1. Measure handler p95/p99, DB locks, downstream HTTP latency, and thread starvation.
+2. Inspect `prefetch`, batch durations, transaction timeouts, and consumer scheduling.
+3. Shorten delivery hold times or split long jobs using checkpoints/outboxes.
+4. Adjust broker acknowledgement timeouts only per SLA after real measurements.
 
-Tăng timeout không sửa **double ACK**; ngược lại, chỉnh ACK mode không tự sửa consumer bị treo lâu không ACK.
+Raising timeouts never fixes **double ACKs**; conversely, changing ACK modes never fixes a consumer hung too long without ACKing.
 
-## 10. Hậu quả dữ liệu khi channel đóng
+## 10. Data Consequences When a Channel Closes
 
-Khi channel có outstanding unacked deliveries bị đóng, RabbitMQ **có thể tự động requeue** những delivery ấy để giao lại. Đây là cơ chế khôi phục, không phải bằng chứng message đã chuyển DLQ. Còn delivery **đã ACK được broker xử lý** sẽ không vì cùng channel đóng mà tự được đưa lại theo cơ chế unacked.
+When a channel with outstanding unacked deliveries closes, RabbitMQ **can automatically requeue** those deliveries for redelivery. That is a recovery mechanism, not proof messages moved to a DLQ. Deliveries **already ACKed by the broker** will not be requeued as unacked by that same channel closure.
 
 ```mermaid
 sequenceDiagram
@@ -540,24 +540,24 @@ sequenceDiagram
     MQ->>C: Deliver E200 tag=9
     C->>DB: COMMIT E200
     DB-->>C: Success
-    Note over C,MQ: ACK chưa tới broker
-    C--xMQ: Channel A bị đóng (406 / network)
+    Note over C,MQ: ACK has not reached broker yet
+    C--xMQ: Channel A closes (406 / network)
     MQ-->>MQ: Requeue outstanding E200
-    MQ->>C: Redeliver E200 trên Channel B tag=1
-    C->>DB: Kiểm tra inbox(eventId=E200)
+    MQ->>C: Redeliver E200 on Channel B tag=1
+    C->>DB: Check inbox(eventId=E200)
     DB-->>C: Already processed; skip side effect
-    C->>MQ: ACK tag=1 trên Channel B
+    C->>MQ: ACK tag=1 on Channel B
 ```
 
-Trong trường hợp **double ACK**, có thể ACK đầu đã được broker ghi nhận trước khi ACK thứ hai gây 406. Delivery đó không cần redeliver; những **delivery khác** còn unacked trên cùng channel mới có thể requeue. Vì vậy:
+In a **double ACK**, the first ACK may already have been processed by the broker before the second ACK triggered 406. That delivery need not redeliver; **other** unacked deliveries remaining on the same channel are the ones requeued. Therefore:
 
-- Không nói “unknown delivery tag chắc chắn làm message vừa xử lý bị giao lại”.
-- Không nói “channel đóng chắc chắn mất message”.
-- Phải kiểm tra thứ tự ACK/close và số outstanding/unacked thực tế.
+- Do not claim "unknown delivery tag definitely causes the just-processed message to redeliver."
+- Do not claim "channel close definitely loses messages."
+- Inspect ACK/close ordering and actual outstanding unacked counts.
 
-### 10.1. Idempotent consumer là điều kiện bắt buộc
+### 10.1. Idempotent Consumers Are Mandatory
 
-Ví dụ xử lý database:
+Database handling example:
 
 ```sql
 CREATE TABLE consumer_inbox (
@@ -598,7 +598,7 @@ public class PaymentProjectionService {
             "payment-projection", eventId
         );
         if (inserted == 0) {
-            return; // Một delivery/retry khác đã commit cùng event.
+            return; // Another delivery/retry already committed this event.
         }
 
         jdbc.update(
@@ -615,13 +615,13 @@ public class PaymentProjectionService {
 }
 ```
 
-Marker inbox và side effect **cùng DB transaction**. Nếu commit DB thành công nhưng channel đóng trước ACK, redelivery dùng **eventId** để bỏ qua effect; sau đó consumer ACK delivery mới. Không dùng deliveryTag làm khóa dedupe vì thay đổi theo channel.
+The inbox marker and business mutation share the **same DB transaction**. If the DB commits and the channel closes before ACK, redelivery checks **eventId**, skips the mutation, and ACKs the new delivery. Never use `deliveryTag` as a deduplication key since it changes across channels.
 
-Nếu còn gửi email/HTTP/payment call ngoài DB, unique inbox marker **chưa đủ**: cần transactional outbox/idempotency key ở downstream hoặc reconciliation. ACK đúng chỉ giải quyết settlement với broker, không biến distributed side effects thành exactly-once.
+If processing also sends emails, HTTP calls, or external payments, a unique DB inbox row **is not enough**: use a transactional outbox, downstream idempotency keys, or reconciliation. Proper ACKing settles broker delivery—it does not make distributed side effects exactly-once.
 
-## 11. Cách đọc log và xác định thủ phạm
+## 11. Reading Logs and Identifying the Culprit
 
-### 11.1. Mẫu log cần đối chiếu
+### 11.1. Log Patterns to Correlate
 
 ```text
 RabbitMQ server log:
@@ -637,27 +637,27 @@ Spring listener:
   Listener container consumer restarted
 ```
 
-**Ghi nhớ:** Server-side log cho biết **protocol operation** gây lỗi và reply text; Spring stack trace đôi khi chỉ là chỗ code phát hiện shutdown. Hãy nối chúng bằng mốc thời gian, connection name, channel number, queue, listener ID và tag trong một khoảng ngắn trước sự cố.
+**Remember:** Server logs reveal the exact **protocol operation** that failed and the reply text; Spring stack traces sometimes show only where code noticed the shutdown. Correlate them by timestamp, connection name, channel number, queue, listener ID, and tag over a brief window before the error.
 
-### 11.2. Nên log những trường nào?
+### 11.2. Which Fields Should You Log?
 
-| Trường | Tại sao cần? | Lưu ý |
+| Field | Why needed? | Notes |
 |---|---|---|
-| `listenerId` / container type | Xác định SMLC/DMLC nào sở hữu channel | Đặt ID cố định cho `@RabbitListener` |
-| `queue` / `consumerTag` | Xác định subscription và nguồn delivery | Consumer tag **khác** delivery tag |
-| `connectionName` / host/vhost | Ghép broker logs với app instance | Spring `ConnectionNameStrategy` giúp phân biệt pod |
-| `channelNumber` / channel identity | Phân biệt channel A tag=17 với B tag=17 | Dãy tag **không** duy nhất toàn application |
-| `deliveryTag` / `redelivered` | Theo dõi lifecycle của một delivery | Không dùng làm idempotency key |
-| `eventId` / `messageId` | Nối các deliveries của cùng event | Không dùng trực tiếp làm Prometheus label |
-| `ackMode` / `multiple` / `settlementType` | Phát hiện double ACK hoặc ACK nhóm sai | Log trước khi gọi ACK/NACK |
-| `shutdown.replyCode` / `replyText` | Phân biệt 406 unknown tag, inequivalent arg, timeout, 404/403 | Redact dữ liệu nhạy cảm |
+| `listenerId` / container type | Identifies which SMLC/DMLC owns the channel | Assign stable IDs to `@RabbitListener` |
+| `queue` / `consumerTag` | Identifies subscription and delivery source | Consumer tag is **not** delivery tag |
+| `connectionName` / host/vhost | Matches broker logs to app instances | Spring `ConnectionNameStrategy` distinguishes pods |
+| `channelNumber` / channel identity | Separates Channel A tag=17 from B tag=17 | Tag sequences are **not** app-wide unique |
+| `deliveryTag` / `redelivered` | Tracks one delivery's lifecycle | Never use as an idempotency key |
+| `eventId` / `messageId` | Links deliveries of the same event | Never use directly as a Prometheus label |
+| `ackMode` / `multiple` / `settlementType` | Catches double ACKs or bad batch ACKs | Log right before calling ACK/NACK |
+| `shutdown.replyCode` / `replyText` | Separates 406 unknown tag, inequivalent arg, timeout, 404/403 | Redact sensitive data |
 
-Không log raw body chứa PII, mật khẩu, token, dữ liệu thanh toán. Nên ghi `eventId` trong structured logs/traces và giữ cardinality metric nhỏ.
+Never log raw bodies with PII, passwords, tokens, or payment details. Put `eventId` in structured logs/traces while keeping metric label cardinality low.
 
-### 11.3. Ví dụ log trước settlement
+### 11.3. Pre-Settlement Logging Example
 
 ```java
-// Fragment bên trong MANUAL listener; ch là CHÍNH channel nhận message.
+// Fragment inside a MANUAL listener; ch is the EXACT channel that received the message.
 long tag = raw.getMessageProperties().getDeliveryTag();
 log.debug(
     "rabbit.delivery.settle action=ACK eventId={} channel={} tag={} " +
@@ -670,11 +670,11 @@ log.debug(
 ch.basicAck(tag, false);
 ```
 
-Đây là fragment phụ thuộc biến `raw`, `ch`, `eventId`, `log` đã được khai báo. **Không chuyển việc ACK sang logging filter/interceptor khác** sau khi thêm log; chỉ bổ sung quan sát tại một chỗ có quyền settlement duy nhất.
+This fragment assumes `raw`, `ch`, `eventId`, and `log` are already in scope. **Do not move ACKing into a separate logging filter/interceptor** when adding logs; keep observability alongside the single settlement owner.
 
-### 11.4. Spring container consumer failure events
+### 11.4. Spring Container Consumer Failure Events
 
-Spring AMQP phát `ListenerContainerConsumerFailedEvent` khi consumer gặp lỗi. Có thể ghi nhận:
+Spring AMQP publishes `ListenerContainerConsumerFailedEvent` when a consumer fails. You can capture it:
 
 ```java
 import org.slf4j.Logger;
@@ -698,95 +698,95 @@ class ConsumerFailureObserver {
 }
 ```
 
-Một event có thể được phát cho **nhiều consumers** khi có sự cố connection dùng chung; không mặc định mỗi event là một **message** lỗi. Muốn alert chính xác, kết hợp reply code/channel shutdown reason và broker metrics, tránh tạo alert storm khi node restart.
+One event may fire for **multiple consumers** during a shared connection outage; do not assume every event maps to one failed **message**. For accurate alerting, combine reply codes/channel shutdown reasons with broker metrics and suppress alert storms during planned node restarts.
 
-## 12. Lệnh kiểm tra RabbitMQ từ phía broker
+## 12. Broker-Side RabbitMQ Diagnostic Commands
 
-Thực hiện trên môi trường có quyền quản trị phù hợp, ưu tiên broker/test vhost riêng:
+Run in an appropriately authorized admin environment, preferring an isolated broker/test vhost:
 
 ```bash
-# Kiểm tra connection, user, vhost và số channel đang có.
+# Inspect connections, users, vhosts, and active channel counts.
 rabbitmqctl list_connections name user vhost channels
 
-# Kiểm tra những channel còn hoạt động (channel lỗi thường đã biến mất).
+# Inspect currently open channels (a 406 channel is usually already gone).
 rabbitmqctl list_channels
 
-# Kiểm tra số message ready/unacked theo queue trong một vhost.
+# Inspect ready/unacked counts per queue in a vhost.
 rabbitmqctl list_queues -p /orders \
   name messages_ready messages_unacknowledged consumers
 
-# Kiểm tra consumers/consumer tags.
+# Inspect consumers and consumer tags.
 rabbitmqctl list_consumers -p /orders
 ```
 
-RabbitMQ Management UI/HTTP API và Prometheus plugin có thể hiển thị connection/channel count, unacked, redeliveries và consumer registrations. Cú pháp/trường `rabbitmqctl` phụ thuộc phiên bản broker; chạy `rabbitmqctl help list_channels` hoặc tham khảo tài liệu đúng version để biết các cột có thể truy vấn.
+RabbitMQ Management UI/HTTP API and the Prometheus plugin show connection/channel counts, unacked counts, redeliveries, and consumer registrations. Exact `rabbitmqctl` syntax/columns depend on broker version; run `rabbitmqctl help list_channels` or consult version docs for supported fields.
 
-**Hạn chế dữ liệu snapshot:** Một channel đã bị 406 thường biến mất trước khi bạn kịp gọi `list_channels`. Việc channel không còn trong danh sách **không chứng minh nó chưa từng tồn tại**. Muốn truy lịch sử phải có broker logs, client shutdown listener, tracing và thời gian xảy ra lỗi.
+**Snapshot limitation:** A channel closed by 406 usually disappears before you run `list_channels`. Its absence **does not prove it never existed**. To reconstruct history, rely on broker logs, client shutdown listeners, traces, and error timestamps.
 
-### 12.1. Không nhầm counts với nguyên nhân
+### 12.1. Do Not Confuse Counts with Causes
 
-- `messages_unacknowledged` giảm sau channel close có thể vì message bị **requeue** trở thành `ready`.
-- `messages_ready` tăng không chứng minh mọi message là duplicate; có thể chỉ là backlog.
-- `redelivered` tăng là bằng chứng broker có giao lại delivery, **không** là bằng chứng DB đã từng commit.
-- Consumer count bình thường sau vài giây không chứng minh không có channel-close storm: container có thể mở channel mới liên tục.
-- DLQ tăng có thể do reject/requeue policy hoặc quorum delivery limit; channel close không mặc nhiên dead-letter.
+- `messages_unacknowledged` dropping after channel closure may simply mean messages were **requeued** back to `ready`.
+- `messages_ready` climbing does not prove every message is a duplicate; it may simply be backlog.
+- `redelivered` rising proves the broker redelivered; it is **not** proof the DB previously committed.
+- Consumer counts looking normal seconds later does not rule out a channel-close storm: containers may be continuously reopening channels.
+- DLQ growth can result from reject/requeue policies or quorum delivery limits; channel closures do not automatically dead-letter messages.
 
-## 13. Runbook chẩn đoán theo từng bước
+## 13. Step-by-Step Diagnostic Runbook
 
 ```mermaid
 flowchart TD
     A["Log: Channel closed / 406"]
-    B{"reply-text có 'unknown delivery tag'?"}
-    C["Không: phân loại 404/403/405/406 khác, timeout..."]
-    D["Có: xác định listenerId + channel number + deliveryTag"]
+    B{"Does reply-text say 'unknown delivery tag'?"}
+    C["No: classify 404/403/405/other 406, timeout..."]
+    D["Yes: identify listenerId + channel number + deliveryTag"]
     E{"ACK mode?"}
-    F["AUTO: tìm basicAck/basicNack thủ công và @Async fire-and-forget"]
-    G["MANUAL: tìm double settlement, channel mismatch, multiple flag"]
-    H["NONE: không được gửi consumer ACK thủ công"]
-    I["Đối chiếu broker/client timeline, shutdown reason"]
-    J["Kiểm tra unacked redelivery, DB idempotency, DLQ"]
-    K["Sửa ownership, test lỗi tái hiện và verify recovery"]
+    F["AUTO: look for manual basicAck/basicNack and @Async fire-and-forget"]
+    G["MANUAL: look for double settlement, channel mismatch, multiple flag"]
+    H["NONE: manual consumer ACK is forbidden"]
+    I["Correlate broker/client timeline and shutdown reason"]
+    J["Check unacked redelivery, DB idempotency, DLQ"]
+    K["Fix ownership, test repro, and verify recovery"]
     A --> B
-    B -->|Không| C
-    B -->|Có| D --> E
+    B -->|No| C
+    B -->|Yes| D --> E
     E -->|AUTO| F --> I
     E -->|MANUAL| G --> I
     E -->|NONE| H --> I
     I --> J --> K
 ```
 
-### Bước 1 — Cô lập blast radius
+### Step 1 — Isolate the Blast Radius
 
-Xác nhận đây là **một channel** hay cả connection/broker node. Kiểm tra consumer count, redelivery rate, queue ready/unacked, DB transaction errors. Nếu channel-close storm ảnh hưởng hệ thống, có thể giảm traffic, dừng phiên bản mới bằng rollout có kiểm soát hoặc rollback sau khi đảm bảo event compatibility; **không xóa queue** chỉ để xóa lỗi.
+Confirm whether this affects **one channel** or an entire connection/broker node. Check consumer count, redelivery rate, queue ready/unacked, and DB transaction errors. If a channel-close storm impacts stability, throttle traffic or perform a controlled rollout/rollback once event compatibility is verified; **never delete queues** just to clear errors.
 
-### Bước 2 — Lấy nguyên văn shutdown reason
+### Step 2 — Capture the Exact Shutdown Reason
 
-Tìm dòng server/client `reply-code=406` và `reply-text`. Ghi chính xác channel number, connection name, timestamp; phân biệt unknown tag với delivery ack timeout và inequivalent queue argument. Không phân loại dựa vào một dòng `AlreadyClosedException` trơ trọi.
+Find the server/client `reply-code=406` and `reply-text`. Record exact channel number, connection name, and timestamp; distinguish unknown tag from delivery ack timeout and inequivalent queue arguments. Never classify solely from a bare `AlreadyClosedException` line.
 
-### Bước 3 — Xác định owner ACK
+### Step 3 — Identify ACK Ownership
 
-Đọc cấu hình `spring.rabbitmq.listener.simple.acknowledge-mode` / `direct.acknowledge-mode`, bean `SimpleRabbitListenerContainerFactory` / `DirectRabbitListenerContainerFactory`, và `@RabbitListener(ackMode=...)`. Tìm mọi chỗ gọi `basicAck`, `basicNack`, `basicReject`; đặc biệt các callback, `finally`, retry advice, async completion.
+Check `spring.rabbitmq.listener.simple.acknowledge-mode` / `direct.acknowledge-mode`, `SimpleRabbitListenerContainerFactory` / `DirectRabbitListenerContainerFactory` beans, and `@RabbitListener(ackMode=...)`. Search for every call to `basicAck`, `basicNack`, and `basicReject`, especially inside callbacks, `finally` blocks, retry advice, and async continuations.
 
-### Bước 4 — Tìm double settlement hoặc sai channel
+### Step 4 — Locate Double Settlement or Wrong Channel
 
-So sánh log trước ACK/NACK theo `channelNumber + tag + eventId`. Kiểm tra `multiple=true` có settle tag cũ mà task khác vẫn chờ ACK không. Xem ứng dụng có giữ `Channel` qua reconnect hoặc dùng channel từ `RabbitTemplate.execute()` để ACK không.
+Compare pre-ACK/NACK logs by `channelNumber + tag + eventId`. Check whether `multiple=true` settled older tags still awaiting settlement elsewhere. Verify whether code holds `Channel` across reconnects or calls `RabbitTemplate.execute()` to ACK.
 
-### Bước 5 — Kiểm tra hậu quả dữ liệu
+### Step 5 — Assess Data Impact
 
-Xác định message nào đã commit DB nhưng chưa được broker ACK, có bị redeliver không, có duplicate side effects hay không. Kiểm tra DLQ nếu policy có khả năng dead-letter. Chỉ replay khi nguồn sự thật và idempotency được xác định.
+Identify which messages committed to the DB without broker ACK, whether they redelivered, and whether duplicate side effects occurred. Inspect DLQs if policy may have dead-lettered messages. Replay only after verifying the source of truth and idempotency.
 
-### Bước 6 — Sửa, thử nghiệm và triển khai có kiểm soát
+### Step 6 — Fix, Test, and Deploy Safely
 
-Đặt một owner settlement: Spring AUTO hoặc app MANUAL. Thêm unit/integration tests cho double ACK/cross-channel/multiple, kết nối bị mất và DB commit trước ACK; theo dõi channel close rate, redelivery và business effect sau deploy.
+Enforce one settlement owner: Spring `AUTO` or app `MANUAL`. Add unit/integration tests for double ACK, cross-channel, `multiple`, connection drops, and DB-commit-before-ACK; monitor channel close rates, redeliveries, and business outcomes after deployment.
 
-## 14. Tái hiện lỗi trên broker thử nghiệm
+## 14. Reproducing the Error on a Test Broker
 
-**Không thực hiện các kịch bản phá ACK này trên queue production.** Dùng RabbitMQ Testcontainers hoặc vhost/queue disposable, payload giả và chỉ một consumer chủ động.
+**Never run ACK-breaking scenarios against production queues.** Use RabbitMQ Testcontainers or a disposable vhost/queue, dummy payloads, and a single controlled consumer.
 
-### 14.1. Dependencies JUnit/Testcontainers
+### 14.1. JUnit/Testcontainers Dependencies
 
 ```xml
-<!-- Spring Boot 3.x BOM quản lý versions tương thích. -->
+<!-- Spring Boot 3.x BOM manages compatible versions. -->
 <dependencies>
     <dependency>
         <groupId>org.springframework.boot</groupId>
@@ -815,11 +815,11 @@ Xác định message nào đã commit DB nhưng chưa được broker ACK, có b
 </dependencies>
 ```
 
-Với Testcontainers 2.x, artifact group/module có thể đổi; các dependency trên biểu diễn cách cấu hình phổ biến với Boot 3.x/Testcontainers 1.x. Dùng BOM và API của version thật, không trộn major versions tùy ý.
+With Testcontainers 2.x, artifact group/module names may change; the dependencies above reflect common Boot 3.x / Testcontainers 1.x usage. Stick to your BOM and actual API versions without mixing major versions.
 
-### 14.2. JUnit 5: double ACK thật dẫn tới 406
+### 14.2. JUnit 5: Real Double ACK Causing 406
 
-Test sau dùng **RabbitMQ Java client trực tiếp** để mô phỏng chính xác protocol. Không cần khởi động một Spring listener để gây lỗi; mục đích là xác nhận broker behavior.
+The test below uses the **RabbitMQ Java client directly** to reproduce the exact protocol behavior. No Spring listener is needed to trigger the error; the goal is to verify broker behavior.
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -851,7 +851,7 @@ class UnknownTagProtocolTest {
         ConnectionFactory client = new ConnectionFactory();
         client.setHost(BROKER.getHost());
         client.setPort(BROKER.getAmqpPort());
-        // Container test mặc định chỉ dành cho môi trường cô lập.
+        // Default test container credentials are for isolated test environments only.
 
         try (Connection connection = client.newConnection()) {
             String queue = "ack-test-" + UUID.randomUUID();
@@ -865,10 +865,10 @@ class UnknownTagProtocolTest {
             assertThat(delivery).isNotNull();
             long tag = delivery.getEnvelope().getDeliveryTag();
 
-            channel.basicAck(tag, false); // Hợp lệ.
-            channel.basicAck(tag, false); // Cùng tag đã ACK -> 406.
+            channel.basicAck(tag, false); // Valid.
+            channel.basicAck(tag, false); // Same tag already ACKed -> 406.
 
-            // channel.close là frame bất đồng bộ từ broker.
+            // channel.close arrives asynchronously from the broker.
             await().atMost(Duration.ofSeconds(10))
                 .until(() -> !channel.isOpen());
 
@@ -882,7 +882,7 @@ class UnknownTagProtocolTest {
             assertThat(reason.getReplyText())
                 .contains("unknown delivery tag");
 
-            // Connection cha vẫn có thể hoạt động; dùng channel mới.
+            // Parent connection remains usable; open a fresh channel.
             assertThat(connection.isOpen()).isTrue();
             try (Channel cleanup = connection.createChannel()) {
                 cleanup.queueDelete(queue);
@@ -892,22 +892,22 @@ class UnknownTagProtocolTest {
 }
 ```
 
-**Những gì test chứng minh:** Hai lần `basicAck` cùng tag trên cùng channel có thể khiến broker gửi `406 channel.close`; connection có thể vẫn sống. Nó **không** chứng minh tất cả unacked messages của channel luôn redeliver, vì message đã ACK lần đầu có thể đã được broker settle.
+**What this test proves:** Calling `basicAck` twice on the same tag and channel causes the broker to send `406 channel.close` while the parent connection can remain open. It **does not** prove all unacked messages on the channel always redeliver, since the first-ACKed message was already settled by the broker.
 
-Tùy network/scheduling, lời gọi ACK thứ hai có thể bị client từ chối sớm vì channel đã đóng; khi đó vẫn phải kiểm tra shutdown reason thay vì dựa vào exception phát ngay. Nếu muốn assert mạnh về thứ tự frames, thiết kế thêm synchronization/trace ở test fixture; tránh phụ thuộc vào khoảng `Thread.sleep`.
+Depending on network/scheduling, the second ACK call may fail client-side because the channel already closed; always inspect the shutdown reason rather than relying on which line threw immediately. For deterministic frame ordering assertions, add explicit synchronization/tracing in the test fixture instead of `Thread.sleep`.
 
-### 14.3. Reproduce sai channel
+### 14.3. Reproduce Wrong Channel
 
-Trong **test riêng**, giữ một outstanding delivery ở channel A, dùng một channel B mới chưa từng nhận delivery và gửi ACK cùng số tag:
+In an **isolated test**, keep one outstanding delivery on channel A, create a fresh channel B that never received deliveries, and send an ACK with the same tag number:
 
 ```java
-// Fragment trong test có Connection, queue đã được tạo.
+// Fragment in a test with Connection and pre-created queue.
 Channel inbound = connection.createChannel();
 Channel wrong = connection.createChannel();
 GetResponse msg = inbound.basicGet(queue, false);
 long tagFromA = msg.getEnvelope().getDeliveryTag();
 
-wrong.basicAck(tagFromA, false); // SAI: tag thuộc inbound.
+wrong.basicAck(tagFromA, false); // WRONG: tag belongs to inbound.
 await().atMost(Duration.ofSeconds(10))
     .until(() -> !wrong.isOpen());
 
@@ -915,18 +915,18 @@ AMQP.Channel.Close reason =
     (AMQP.Channel.Close) wrong.getCloseReason().getReason();
 assertThat(reason.getReplyCode()).isEqualTo(406);
 
-// Chỉ kênh inbound, nếu vẫn mở, mới có thể settle tagFromA.
+// Only inbound, if still open, can settle tagFromA.
 inbound.basicAck(tagFromA, false);
 ```
 
-Đây là fragment, không phải test class đầy đủ; setup/cleanup tạo queue và connection từ `UnknownTagProtocolTest`. Đừng dùng channel B đã nhận deliveries trước đó để test: nếu tag vô tình tồn tại ở B, ACK có thể settle một message khác và làm phép thử nguy hiểm/khó giải thích.
+This is a fragment, not a complete test class; reuse connection and queue setup from `UnknownTagProtocolTest`. Never use a channel B that previously received deliveries for this test: if that tag number happens to exist on B, the ACK could settle a completely different message and skew results.
 
-### 14.4. Reproduce trộn AUTO và MANUAL
+### 14.4. Reproduce Mixing `AUTO` and `MANUAL`
 
-Tạo listener thử nghiệm với `ackMode="AUTO"` nhưng gọi `channel.basicAck` trước khi return:
+Create a test listener with `ackMode="AUTO"` that calls `channel.basicAck` before returning:
 
 ```java
-// PHẢN VÍ DỤ cho integration test vhost/queue riêng.
+// ANTI-PATTERN for an isolated vhost/queue integration test.
 @RabbitListener(
     id = "bad-auto-listener",
     queues = "ack.auto.test.q",
@@ -937,59 +937,59 @@ public void mixedAckMode(
 ) throws IOException {
     long tag = message.getMessageProperties().getDeliveryTag();
     channel.basicAck(tag, false); // Application ACK.
-    // Return normally -> container AUTO có thể ACK lần nữa.
+    // Normal return -> AUTO container may ACK a second time.
 }
 ```
 
-Integration test nên assert broker/client log `unknown delivery tag` và khả năng container phục hồi, không dựa trên việc `mixedAckMode()` ném exception ngay. Sau khi tái hiện, **thay bằng AUTO listener không gọi basicAck** hoặc đổi sang MANUAL factory và chỉ một settlement owner; không giữ anti-pattern ở production.
+Integration tests should assert `unknown delivery tag` in broker/client logs and container recovery, not that `mixedAckMode()` itself throws synchronously. After reproducing, **replace with an AUTO listener that never calls `basicAck`** or switch to a MANUAL factory with one settlement owner; never keep this anti-pattern in production.
 
-### 14.5. Reproduce `multiple=true` sai thứ tự
+### 14.5. Reproduce Out-of-Order `multiple=true`
 
-Với channel thử nghiệm có ít nhất hai outstanding tags:
+On a test channel holding at least two outstanding tags:
 
 ```java
-// Chỉ dành cho test; a và b đều được nhận trên cùng channel.
+// Test only; both a and b were received on the same channel.
 long tagA = first.getEnvelope().getDeliveryTag();
 long tagB = second.getEnvelope().getDeliveryTag();
-channel.basicAck(tagB, true);   // Đã ACK cả A và B.
-channel.basicAck(tagA, false); // SAI: tagA đã được ACK.
+channel.basicAck(tagB, true);   // Already ACKed both A and B.
+channel.basicAck(tagA, false); // WRONG: tagA was already ACKed.
 ```
 
-Kỳ vọng channel đóng với `406 unknown delivery tag tagA`. Khi chạy test, kiểm tra replyText thay vì chỉ tìm class `ShutdownSignalException`, vì `406` có nhiều nguyên nhân khác nhau.
+Expect the channel to close with `406 unknown delivery tag tagA`. Assert `replyText` rather than merely catching `ShutdownSignalException`, because `406` has multiple distinct causes.
 
-## 15. Bộ test bảo vệ code đã sửa
+## 15. Regression Test Suite Protecting Fixed Code
 
-### 15.1. Những test tối thiểu
+### 15.1. Minimum Test Matrix
 
-| Test | Cách tạo điều kiện | Assertion quan trọng |
+| Test | Setup | Key assertion |
 |---|---|---|
-| **T1 — AUTO success** | Listener AUTO xử lý một event | Container ACK, channel không 406 |
-| **T2 — AUTO exception** | Handler throw, đã cấu hình DLX/DLQ | Container reject/retry đúng policy, không self-ACK |
-| **T3 — MANUAL success** | Handler MANUAL gọi `basicAck(tag,false)` một lần | Message được settle, channel còn mở |
-| **T4 — MANUAL reject** | Validation lỗi, `basicNack(tag,false,false)` | Message tới DLQ nếu route hợp lệ, không hot requeue |
-| **T5 — Double ACK** | ACK cùng tag hai lần trên channel test | Broker `406 unknown delivery tag` |
-| **T6 — Wrong channel** | ACK tag của channel A trên B | Chỉ B bị `406`; A xử lý tag đúng nếu còn mở |
-| **T7 — Multiple ACK overlap** | ACK nhóm rồi ACK lại một tag đã settle | `406`; sửa phải bỏ double settlement |
-| **T8 — NONE mode** | Consumer autoAck và cố gửi manual ACK trong test | Không có outstanding tag; xảy ra protocol error |
-| **T9 — Async success** | CompletableFuture thành công sau DB commit | Container async ACK một lần; không manual ACK |
-| **T10 — Async failure** | Future completeExceptionally | NACK/requeue/reject đúng policy và version |
-| **T11 — Connection loss** | Cắt channel/connection khi unacked | Redelivery có thể xảy ra trên tag mới, không dùng tag cũ |
-| **T12 — Post-commit/pre-ACK** | DB commit rồi cắt connection | Inbox chặn side effect trùng, consumer phục hồi |
-| **T13 — Prefetch/concurrency** | Nhiều deliveries trên nhiều channels | Không cross-ack, không phụ thuộc tag global |
-| **T14 — Consumer ack timeout** | Handler giữ unacked quá ngưỡng broker test | Có `406` nhưng **không phải unknown delivery tag** |
-| **T15 — Queue mismatch** | Redeclare queue khác args | `406 inequivalent arg`, không nhầm với ACK |
-| **T16 — Broker restart** | Restart broker test giữ endpoint/queue durable | Client reconnect, eventId idempotent, no ack stale tag |
+| **T1 — AUTO success** | AUTO listener processes one event | Container ACKs; no 406 on channel |
+| **T2 — AUTO exception** | Handler throws with DLX/DLQ configured | Container rejects/retries per policy; no self-ACK |
+| **T3 — MANUAL success** | MANUAL handler calls `basicAck(tag,false)` once | Message settled; channel stays open |
+| **T4 — MANUAL reject** | Validation error, `basicNack(tag,false,false)` | Message goes to DLQ if routed; no hot requeue |
+| **T5 — Double ACK** | ACK same tag twice on test channel | Broker `406 unknown delivery tag` |
+| **T6 — Wrong channel** | ACK channel A's tag on channel B | Only B hits `406`; A settles tag cleanly if open |
+| **T7 — Multiple ACK overlap** | Group ACK then re-ACK an already settled tag | `406`; fix removes double settlement |
+| **T8 — NONE mode** | Consumer uses autoAck and attempts manual ACK in test | No outstanding tag; protocol error occurs |
+| **T9 — Async success** | `CompletableFuture` succeeds after DB commit | Container async-ACKs once; no manual ACK |
+| **T10 — Async failure** | Future completes exceptionally | NACK/requeue/reject matches policy and version |
+| **T11 — Connection loss** | Drop channel/connection while unacked | Redelivery uses new tag; never reuse old tag |
+| **T12 — Post-commit/pre-ACK** | Commit DB then drop connection | Inbox blocks duplicate side effect; consumer recovers |
+| **T13 — Prefetch/concurrency** | Multiple deliveries across multiple channels | No cross-channel ACKs; no global tag assumptions |
+| **T14 — Consumer ack timeout** | Handler holds unacked past test broker limit | `406` occurs, yet **not unknown delivery tag** |
+| **T15 — Queue mismatch** | Redeclare queue with mismatched args | `406 inequivalent arg`, distinct from ACK errors |
+| **T16 — Broker restart** | Restart test broker preserving durable queue | Client reconnects, `eventId` idempotent, no stale-tag ACK |
 
-**Không chạy fault tests trên production**; chúng có thể đóng channel, requeue hàng loạt message và gây side effect nếu không có idempotency. Dùng Testcontainers với queue/vhost disposable hoặc staging đã được chuẩn bị.
+**Never run fault tests in production**; they close channels, trigger mass requeues, and risk duplicate side effects without idempotency. Use Testcontainers with disposable queues/vhosts or prepared staging environments.
 
-### 15.2. Chờ kết quả bất đồng bộ bằng Awaitility
+### 15.2. Waiting for Async Outcomes with Awaitility
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 import java.time.Duration;
 
-// Ví dụ trong JUnit Test: không assert ngay sau gửi frame ACK lỗi.
+// Example in a JUnit test: do not assert immediately after sending the bad ACK frame.
 await().atMost(Duration.ofSeconds(10))
     .untilAsserted(() ->
         assertThat(channel.isOpen()).isFalse()
@@ -997,112 +997,112 @@ await().atMost(Duration.ofSeconds(10))
 assertThat(channel.getCloseReason()).isNotNull();
 ```
 
-Tránh `Thread.sleep(100)` và giả định channel.close được phát đồng bộ. Để tránh test pass sai, cần assert **reply code + reply text**, không chỉ `isOpen=false` vì channel có thể đóng do lỗi khác.
+Avoid `Thread.sleep(100)` or assuming `channel.close` arrives synchronously. To avoid false passes, assert **reply code + reply text**, not just `isOpen=false`, since a channel can close for other reasons.
 
-### 15.3. Test idempotency sau redelivery
+### 15.3. Testing Idempotency After Redelivery
 
-Để có phép thử end-to-end:
+For an end-to-end check:
 
-1. Producer gửi event `E500` có `eventId` cố định.
-2. Consumer MANUAL (hoặc AUTO có fault hook) cập nhật DB với inbox marker; commit.
-3. Cắt channel **trước khi broker nhận ACK** bằng fault hook trong môi trường test.
-4. Spring container phục hồi và RabbitMQ có thể redeliver E500 với **deliveryTag mới**.
-5. Consumer kiểm tra `consumer_inbox(E500)`, không áp side effect lần thứ hai, ACK delivery mới.
-6. Assert database effect đúng một lần, consumer còn xử lý được `E501`.
+1. Producer sends event `E500` with a fixed `eventId`.
+2. MANUAL consumer (or AUTO with a fault hook) writes DB state + inbox marker and commits.
+3. Drop the channel **before the broker receives the ACK** via a test-environment fault hook.
+4. Spring container recovers and RabbitMQ redelivers E500 with a **new `deliveryTag`**.
+5. Consumer checks `consumer_inbox(E500)`, skips repeating the side effect, and ACKs the new delivery.
+6. Assert the database mutation occurred exactly once and the consumer continues processing `E501`.
 
-Phải đặt fault hook **sau khi DB transaction return/commit**, trước container ACK. Nếu chỉ throw exception từ listener khi `defaultRequeueRejected=false`, message có thể bị reject vào DLQ thay vì redeliver do mất ACK: đó là **kịch bản khác**.
+Place the fault hook **after the DB transaction commits/returns**, before container ACK. Simply throwing an exception from the listener when `defaultRequeueRejected=false` sends the message to the DLQ instead of redelivering due to a lost ACK—that is a **different scenario**.
 
-## 16. Sửa lỗi một cách có hệ thống
+## 16. Fixing the Bug Systematically
 
-### 16.1. Checklist review code
+### 16.1. Code Review Checklist
 
-- [ ] Xác định mode thật: `AUTO`, `MANUAL`, `NONE`, override annotation, factory và container type.
-- [ ] Với AUTO: listener **không** gọi `basicAck/basicNack/basicReject` thủ công.
-- [ ] Với MANUAL: mỗi delivery có một owner, một settlement decision, không ACK lại trong `finally`.
-- [ ] `Channel` dùng để ACK chính là channel được cung cấp cho **delivery đó**.
-- [ ] `deliveryTag` không được lưu để dùng sau reconnect hoặc chuyển sang channel khác.
-- [ ] Dùng `multiple=false` nếu xử lý từng message độc lập.
-- [ ] Batching/async completion không đồng thời ACK cùng delivery từ hai lớp.
-- [ ] Không để callback ngoài luồng giữ channel sau container shutdown.
-- [ ] DB transaction commit trước ACK, xử lý duplicate bằng eventId/inbox.
-- [ ] Lỗi schema/DB/network được phân loại, retry hữu hạn và DLQ route đã test.
-- [ ] Log có channel ID + tag + listener ID + eventId, không ghi bí mật vào metrics.
-- [ ] Có integration test mô phỏng double ACK, wrong channel, reconnect và redelivery.
+- [ ] Verified real mode: `AUTO`, `MANUAL`, `NONE`, annotation overrides, factory, and container type.
+- [ ] For `AUTO`: listener **never** calls `basicAck/basicNack/basicReject` manually.
+- [ ] For `MANUAL`: each delivery has one owner, one settlement decision, no fallback ACK in `finally`.
+- [ ] The `Channel` used to ACK is the exact channel provided for **that delivery**.
+- [ ] `deliveryTag` is never persisted across reconnects or passed to another channel.
+- [ ] Using `multiple=false` when processing messages independently.
+- [ ] Batching/async completion never ACKs the same delivery from two layers.
+- [ ] No background callbacks retain channels past container shutdown.
+- [ ] DB transaction commits before ACK; duplicates handled via `eventId`/inbox.
+- [ ] Schema/DB/network errors classified with bounded retries and tested DLQ routing.
+- [ ] Logs capture channel ID + tag + listener ID + `eventId`, without secrets in metrics.
+- [ ] Integration tests cover double ACK, wrong channel, reconnect, and redelivery.
 
-### 16.2. Không sửa bằng các thủ thuật sai
+### 16.2. Do Not Apply Bad Workarounds
 
-| “Cách sửa nhanh” | Vì sao không nên |
+| "Quick fix" | Why you must avoid it |
 |---|---|
-| Tăng `prefetch` hoặc `concurrency` vô hạn | Không chữa settlement ownership; có thể tăng unacked/requeue |
-| Tắt broker error logging | Che triệu chứng, vẫn đóng channel |
-| Bắt `AlreadyClosedException` rồi bỏ qua mọi lỗi | Có thể che business outcome chưa chắc chắn |
-| Thêm một `basicAck` dự phòng trong `finally` | Tạo double ACK |
-| Khi ACK lỗi, mượn channel mới và ACK tag cũ | Tag chỉ hợp lệ trên channel gốc |
-| Luôn dùng `multiple=true` để giảm số ACK frames | Có thể ACK nhầm delivery khác hoặc settle trước khi hoàn tất |
-| Dùng `NONE` để tránh phải xử lý ACK | Broker coi message đã giao xong trước khi business xử lý; giảm an toàn |
-| Xóa queue có unacked/ready để “reset” | Có nguy cơ mất dữ liệu nghiệp vụ |
-| Gọi `basicNack(requeue=true)` liên tục | Hot requeue, CPU/network cao, phá thứ tự, không sửa 406 |
-| Khẳng định “RabbitMQ bug” chỉ vì thấy `406` | Protocol exception thường chỉ ra thao tác client chưa đúng |
+| Increasing `prefetch` or `concurrency` indefinitely | Does not fix settlement ownership; may increase unacked/requeues |
+| Disabling broker error logging | Hides symptoms while channels keep closing |
+| Catching `AlreadyClosedException` and ignoring all errors | Masks uncertain business outcomes |
+| Adding a fallback `basicAck` in `finally` | Causes double ACKs |
+| Opening a new channel on ACK failure to ACK the old tag | Tags are valid only on the original channel |
+| Always using `multiple=true` to save ACK frames | Can ACK other deliveries prematurely or cause 406 |
+| Switching to `NONE` to avoid handling ACKs | Broker settles before business logic completes; weakens safety |
+| Deleting queues with unacked/ready to "reset" | Risks losing business data |
+| Calling `basicNack(requeue=true)` in a loop | Causes hot requeue storms, high CPU/network, breaks ordering, doesn't fix 406 |
+| Blaming a "RabbitMQ bug" just because you see `406` | Protocol exceptions normally indicate invalid client operations |
 
-## 17. Case study: AUTO listener có manual ACK ẩn trong helper
+## 17. Case Study: `AUTO` Listener with Hidden Manual ACK in a Helper
 
-### 17.1. Triệu chứng
+### 17.1. Symptom
 
-Một release thêm `AcknowledgementHelper.ack(message, channel)` vào service để “chắc chắn message không bị mất”. Listener vẫn chạy với mặc định `AUTO`:
+A release adds `AcknowledgementHelper.ack(message, channel)` inside a service "to make sure messages aren't lost." The listener still runs with default `AUTO`:
 
 ```java
 @RabbitListener(id = "payments-v2", queues = "payments.confirmed.q")
 public void consume(Message msg, Channel channel) throws IOException {
     projection.applyIdempotently(msg);
     acknowledgementHelper.ack(msg, channel);
-    // Return -> Spring AUTO tiếp tục ACK cùng delivery.
+    // Return -> Spring AUTO ACKs the exact same delivery again.
 }
 ```
 
-Trong test nhanh, handler log “processed” rồi consumer thỉnh thoảng restart. Broker ghi:
+In quick tests, the handler logs "processed" while consumers occasionally restart. The broker logs:
 
 ```text
 channel.close reply-code=406
 PRECONDITION_FAILED - unknown delivery tag 72
 ```
 
-### 17.2. Phân tích
+### 17.2. Analysis
 
-1. `@RabbitListener` không có `ackMode` override; factory dùng `AUTO`.
-2. Helper gọi `basicAck(72,false)` nên broker loại delivery khỏi outstanding list.
-3. Handler return bình thường; container `AUTO` gửi ACK cho tag 72 lần nữa.
-4. RabbitMQ trả `406 unknown delivery tag 72` và đóng **channel**.
-5. Các delivery khác còn unacked trên channel (nếu có) có thể được requeue; sau recovery, cùng business event có thể được xử lý lại.
+1. `@RabbitListener` has no `ackMode` override; the factory defaults to `AUTO`.
+2. The helper calls `basicAck(72,false)`, so the broker removes the delivery from its outstanding list.
+3. The handler returns normally; the `AUTO` container sends an ACK for tag 72 a second time.
+4. RabbitMQ returns `406 unknown delivery tag 72` and closes the **channel**.
+5. Any other unacked deliveries on that channel (if present) may be requeued; after recovery, the same business event may be processed again.
 
-**Cách sửa ít thay đổi nhất:** Bỏ helper ACK; để container AUTO quản lý settlement. Giữ transaction của projection và inbox idempotency. Nếu có yêu cầu MANUAL thực sự (chủ động ack sau pipeline dài, reject theo nhóm), chuyển listener/factory sang MANUAL và đảm bảo không còn container/async layer khác ACK cùng delivery.
+**Least-invasive fix:** Remove the helper ACK and let the `AUTO` container manage settlement. Keep the projection transaction and inbox idempotency. If `MANUAL` is genuinely required (explicit ACK after a long pipeline, group rejections), switch the listener/factory to `MANUAL` and ensure no container/async layer also ACKs the same delivery.
 
-### 17.3. Bằng chứng cần thu trước khi đóng incident
+### 17.3. Evidence Required Before Closing the Incident
 
-- Broker/client log không còn `406 unknown delivery tag` sau release.
-- Channel create/close rate giảm về baseline; listener registry ổn định.
-- Queue ready/unacked và redelivery rate không còn tăng bất thường.
-- Consumer DB không có side effect trùng nhờ inbox/eventId.
-- Publisher confirms/returns tiếp tục bình thường (khác với consumer ACK).
-- Integration tests xác nhận AUTO, MANUAL và lost-ACK window.
+- Broker/client logs show zero `406 unknown delivery tag` after deployment.
+- Channel create/close rates drop back to baseline; listener registry stays stable.
+- Queue ready/unacked and redelivery rates stop spiking abnormally.
+- Consumer DB shows zero duplicate side effects thanks to inbox/`eventId`.
+- Publisher confirms/returns remain healthy (separate from consumer ACK).
+- Integration tests verify `AUTO`, `MANUAL`, and the lost-ACK window.
 
-### 17.4. Câu hỏi tự kiểm tra
+### 17.4. Self-Check Questions
 
-1. Vì sao delivery tag 72 không còn hợp lệ sau khi helper đã ACK?
-2. Broker đóng channel hay toàn connection trong lỗi này?
-3. Vì sao handler có thể return bình thường nhưng log channel-close xuất hiện sau?
-4. Những message nào có thể redeliver khi channel đóng: message đã ACK hay unacked?
-5. `multiple=true` ở ACK helper có làm an toàn hơn không?
-6. Thay `ackMode="NONE"` để tránh lỗi có đánh đổi gì?
-7. Nếu DB commit nhưng ACK chưa tới broker, cần cơ chế gì để bảo vệ side effect?
-8. Nếu hai consumers có tag=72 ở hai channel, có được dùng tag làm eventId không?
+1. Why is delivery tag 72 no longer valid after the helper ACKed it?
+2. Does the broker close just the channel or the entire connection on this error?
+3. Why can the handler return normally while the channel-close log appears afterward?
+4. Which messages can redeliver when the channel closes: already-ACKed ones or unacked ones?
+5. Does setting `multiple=true` in the ACK helper make it safer?
+6. What trade-off comes with switching to `ackMode="NONE"` to avoid the error?
+7. If the DB commits yet the ACK fails to reach the broker, what mechanism protects against duplicate side effects?
+8. If two consumers receive tag=72 on two channels, can the tag serve as `eventId`?
 
-## 18. Tổng kết và tài liệu tham khảo
+## 18. Summary and References
 
-`PRECONDITION_FAILED - unknown delivery tag` là **lỗi settlement protocol**: RabbitMQ không tìm thấy tag outstanding hợp lệ trên **channel nhận thao tác ACK/NACK/REJECT**, nên đóng channel đó. Nguyên nhân thường là double ACK, ACK bằng channel khác, dùng tag sau reconnect, `multiple=true` sai hoặc trộn Spring `AUTO` và `MANUAL`. Nó **khác** những lỗi `406` do timeout hoặc khai báo queue không tương thích.
+`PRECONDITION_FAILED - unknown delivery tag` is a **settlement protocol error**: RabbitMQ cannot find a valid outstanding tag on the **channel receiving the ACK/NACK/REJECT**, so it closes that channel. Common causes are double ACKs, ACKing on another channel, reusing tags after reconnect, misusing `multiple=true`, or mixing Spring `AUTO` and `MANUAL`. It is **distinct** from `406` errors caused by timeouts or incompatible queue declarations.
 
-Quy tắc phòng ngừa đơn giản nhưng quan trọng: **một delivery → một ACK owner → một settlement decision → đúng channel → đúng lifecycle**. Với `AUTO`, để container làm; với `MANUAL`, tự settle đúng một lần và dùng `multiple=false` khi xử lý từng message. Vì channel-close có thể requeue những delivery chưa ACK, hãy thiết kế consumer idempotent, giữ eventId ổn định, theo dõi redelivery và kiểm thử cửa sổ **DB commit trước ACK**. Chẩn đoán phải dựa trên **reply code/reply text + channel identity + timeline ACK**, không dựa vào một exception tên chung.
+One simple yet vital prevention rule: **one delivery -> one ACK owner -> one settlement decision -> right channel -> right lifecycle**. With `AUTO`, let the container handle it; with `MANUAL`, settle exactly once and use `multiple=false` for per-message processing. Because channel closures can requeue unacked deliveries, build idempotent consumers, keep `eventId` stable, monitor redeliveries, and test the **DB-commit-before-ACK** window. Diagnose from **reply code/reply text + channel identity + ACK timeline**, never from a generic exception class name alone.
 
-**Nguồn tài liệu chính thức:**
+**Official Documentation Sources:**
 
 - RabbitMQ — Consumer Acknowledgements, Double Acking, Unknown Tags: https://www.rabbitmq.com/docs/confirms
 - RabbitMQ — Channels, Protocol Exceptions and Error Handling: https://www.rabbitmq.com/docs/channels

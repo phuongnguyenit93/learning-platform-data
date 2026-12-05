@@ -1,156 +1,156 @@
-# Đánh đổi giữa chất lượng, độ trễ, chi phí và quyền riêng tư
+# Trade-offs Between Quality, Latency, Cost, and Privacy
 
-Khi tích hợp mô hình ngôn ngữ lớn (LLM) vào ứng dụng Spring Boot bằng Spring AI, chọn model không chỉ là tìm model trả lời hay nhất. Một model có thể cho kết quả tốt nhưng phản hồi chậm, tiêu tốn nhiều token hoặc yêu cầu gửi dữ liệu ra một dịch vụ bên ngoài. Một model nhỏ hơn có thể rẻ và nhanh hơn nhưng cần prompt rõ ràng, giới hạn phạm vi nhiệm vụ hoặc có bước kiểm tra bổ sung.
+When integrating a large language model (LLM) into a Spring Boot application using Spring AI, selecting a model is not just about finding the one with the highest-quality answers. A model may yield great results yet respond slowly, consume many tokens, or require sending data to an external service. A smaller model may be cheaper and faster, yet require clearer prompts, narrower task scopes, or extra validation steps.
 
-Quyết định phù hợp phụ thuộc vào loại công việc, mức độ quan trọng của kết quả, thời gian người dùng có thể chờ, ngân sách vận hành và chính sách dữ liệu của tổ chức. Spring AI cung cấp các API như `ChatModel`, `ChatClient`, `Prompt` và `ChatResponse` để ứng dụng làm việc với model; việc chọn provider và cấu hình vận hành vẫn cần được đánh giá theo từng hệ thống.
+The right decision depends on the task type, how consequential the output is, how long users can wait, the operating budget, and the organization's data policies. Spring AI provides APIs such as `ChatModel`, `ChatClient`, `Prompt`, and `ChatResponse` so the application can interact with models; provider selection and operational settings still must be evaluated per system.
 
-## 1. Bốn yếu tố cần cân nhắc
+## 1. Four Factors to Consider
 
-### 1.1. Chất lượng câu trả lời
+### 1.1. Answer Quality
 
-Chất lượng không chỉ là câu trả lời nghe tự nhiên. Cần xác định tiêu chí theo nhiệm vụ cụ thể, chẳng hạn:
+Quality is not merely an answer that sounds natural. Define criteria around the specific task, such as:
 
-- **Độ đúng:** thông tin có chính xác và phù hợp với nguồn dữ liệu được phép sử dụng không?
-- **Tuân thủ chỉ dẫn:** model có làm đúng yêu cầu, phạm vi và các ràng buộc trong prompt không?
-- **Độ đầy đủ:** câu trả lời có bỏ sót bước, trường dữ liệu hoặc trường hợp biên quan trọng không?
-- **Định dạng:** JSON, cấu trúc dữ liệu hoặc nội dung theo schema có hợp lệ không?
-- **Ngôn ngữ và ngữ cảnh:** model có hiểu tiếng Việt, thuật ngữ chuyên ngành và ngữ cảnh của ứng dụng không?
-- **An toàn:** model có từ chối phù hợp khi cần, tránh tiết lộ dữ liệu và xử lý nội dung không đáng tin cậy đúng cách không?
+- **Accuracy:** is the information accurate and consistent with authorized data sources?
+- **Instruction following:** does the model obey the prompt's requirements, scope, and constraints?
+- **Completeness:** does the answer omit critical steps, data fields, or edge cases?
+- **Formatting:** is the JSON, data structure, or schema-bound content valid?
+- **Language and context:** does the model understand Vietnamese, domain terminology, and the application's context?
+- **Safety:** does the model refuse appropriately when needed, avoid leaking data, and handle untrusted content properly?
 
-Model lớn hơn thường có lợi thế với nhiệm vụ phức tạp, nhưng kích thước không bảo đảm chất lượng cho mọi trường hợp. Model chuyên biệt hoặc model nhỏ được cung cấp ngữ cảnh phù hợp có thể làm tốt một tác vụ hẹp. Cần đo bằng dữ liệu đại diện cho ứng dụng thay vì dựa vào bảng xếp hạng tổng quát.
+Larger models often hold an advantage on complex tasks, yet size does not guarantee quality in every scenario. A specialized model or a smaller model supplied with well-targeted context can perform well on a narrow task. Measure on data representative of your application rather than relying on general leaderboards.
 
-### 1.2. Độ trễ
+### 1.2. Latency
 
-Độ trễ là thời gian người dùng phải chờ để nhận được kết quả. Với ứng dụng chat, nên phân biệt:
+Latency is how long the user must wait to receive the result. For chat applications, distinguish:
 
-- **Time to first token (TTFT):** thời gian từ lúc gửi yêu cầu đến khi nhận được phần nội dung đầu tiên.
-- **Thời gian sinh:** thời gian model tiếp tục tạo các token sau token đầu tiên.
-- **Tổng thời gian phản hồi:** thời gian từ lúc ứng dụng bắt đầu xử lý đến khi có kết quả hoàn chỉnh.
-- **Độ trễ đầu cuối:** bao gồm cả xác thực, xử lý nghiệp vụ, truy xuất dữ liệu, gọi công cụ, mạng, hàng đợi provider và các lần thử lại.
+- **Time to first token (TTFT):** the time from sending a request until the first piece of content arrives.
+- **Generation time:** the time the model spends generating subsequent tokens after the first token.
+- **Total response time:** the time from when the application begins processing until the complete output is available.
+- **End-to-end latency:** includes authentication, business processing, data retrieval, tool calls, network, provider queues, and retries.
 
-Độ trễ thực tế không chỉ phụ thuộc model. Prompt dài, lịch sử chat lớn, tài liệu RAG, số lượng công cụ, tải hệ thống, vị trí địa lý của provider và mạng đều có thể làm yêu cầu chậm hơn. Vì thế, đo thời gian trong một lần gọi đơn lẻ chưa đủ để kết luận hiệu năng trong giờ cao điểm.
+Actual latency does not depend on the model alone. Long prompts, large chat histories, RAG documents, tool counts, system load, provider region, and networking can all slow requests down. Measuring a single isolated call is therefore insufficient to infer peak-hour performance.
 
-Streaming có thể cải thiện cảm nhận của người dùng vì nội dung bắt đầu xuất hiện sớm, dù tổng thời gian sinh có thể không giảm. Nếu ứng dụng cần kiểm tra toàn bộ kết quả trước khi hiển thị hoặc thực hiện một giao dịch, streaming cần được thiết kế cùng cơ chế xác nhận và xử lý lỗi.
+Streaming can improve perceived responsiveness because content begins appearing early, even though total generation time may not decrease. If the application must validate the entire result before displaying it or executing a transaction, streaming must be designed alongside confirmation and error-handling mechanisms.
 
-### 1.3. Chi phí
+### 1.3. Cost
 
-Chi phí sử dụng model có thể bao gồm:
+Model usage costs can include:
 
-- Token đầu vào: system prompt, câu hỏi, lịch sử hội thoại, tài liệu truy xuất và mô tả công cụ.
-- Token đầu ra: nội dung model sinh ra.
-- Chi phí riêng của dữ liệu đa phương thức, prompt cache hoặc tính năng theo provider.
-- Chi phí gọi embedding, reranking, tìm kiếm, công cụ bên ngoài và các dịch vụ phụ trợ trong một luồng RAG.
-- Hạ tầng tự vận hành: máy chủ, GPU, lưu trữ, mạng, giám sát, cập nhật và nhân lực vận hành.
+- Input tokens: system prompt, question, conversation history, retrieved documents, and tool descriptions.
+- Output tokens: content generated by the model.
+- Separate charges for multimodal inputs, prompt caching, or provider-specific features.
+- Costs for embedding calls, reranking, search, external tools, and auxiliary services in a RAG pipeline.
+- Self-hosted infrastructure: servers, GPUs, storage, networking, monitoring, updates, and operational staffing.
 
-Đơn giá, cách làm tròn và cách tính token có thể khác theo model và provider. Không nên lấy số token của một model để suy ra chính xác chi phí ở model khác. Khi đánh giá một luồng hoàn chỉnh, hãy tính chi phí trên mỗi tác vụ thành công thay vì chỉ nhìn giá của một lần gọi model.
+Unit prices, rounding, and token accounting can differ by model and provider. Never take one model's token count to directly infer exact cost on another model. When evaluating a full workflow, compute cost per successful task rather than looking only at the price of a single model call.
 
-### 1.4. Quyền riêng tư và quản trị dữ liệu
+### 1.4. Privacy and Data Governance
 
-Quyền riêng tư liên quan đến dữ liệu mà ứng dụng gửi đến model, cách provider xử lý dữ liệu đó và những người hoặc hệ thống có thể truy cập. Trước khi chọn dịch vụ, cần làm rõ:
+Privacy concerns what data the application sends to the model, how the provider processes that data, and which people or systems can access it. Before choosing a service, clarify:
 
-- Dữ liệu có được dùng để huấn luyện hoặc cải thiện dịch vụ hay không, và có tùy chọn loại trừ nào?
-- Provider lưu prompt, câu trả lời và metadata trong bao lâu?
-- Dữ liệu được xử lý ở khu vực địa lý nào? Có yêu cầu về nơi lưu trữ hoặc chuyển dữ liệu xuyên biên giới không?
-- Ai có thể truy cập dữ liệu, và có nhật ký kiểm toán phù hợp không?
-- Dữ liệu có được mã hóa khi truyền và khi lưu trữ không?
-- Có cơ chế xóa dữ liệu, kiểm soát quyền truy cập và xử lý sự cố phù hợp không?
-- Hợp đồng, điều khoản dịch vụ và cấu hình tài khoản có đáp ứng yêu cầu của tổ chức không?
+- Is submitted data used to train or improve the service, and what opt-out options exist?
+- How long does the provider retain prompts, responses, and metadata?
+- In which geographic region is data processed? Are there data residency or cross-border transfer restrictions?
+- Who can access the data, and are suitable audit logs available?
+- Is data encrypted in transit and at rest?
+- Are adequate data deletion mechanisms, access controls, and incident-response processes in place?
+- Do contracts, terms of service, and account settings satisfy organizational requirements?
 
-Không được suy ra chính sách lưu trữ hoặc sử dụng dữ liệu chỉ từ tên provider hay từ việc API có vẻ tương tự nhau. Cần kiểm tra điều khoản và cấu hình thực tế của dịch vụ đang dùng. Với dữ liệu nhạy cảm, quyền riêng tư là điều kiện bắt buộc phải đạt trước khi so sánh giá hoặc tốc độ.
+Never infer retention or data-usage policies merely from a provider's brand name or because two APIs look similar. Check the actual terms and configuration of the active service. For sensitive data, privacy is a mandatory prerequisite to satisfy before comparing price or speed.
 
-## 2. Các đánh đổi thường gặp
+## 2. Common Trade-offs
 
-Bốn yếu tố có liên hệ với nhau. Thay đổi prompt, model, provider hoặc kiến trúc có thể cải thiện một mặt nhưng làm tăng chi phí ở mặt khác.
+The four factors interact with one another. Changing a prompt, model, provider, or architecture can improve one dimension while raising costs along another.
 
-| Quyết định | Lợi ích có thể có | Chi phí hoặc rủi ro cần xem xét |
+| Decision | Potential benefit | Cost or risk to weigh |
 |---|---|---|
-| Dùng model lớn hơn | Xử lý tốt hơn một số tác vụ phức tạp, lập luận nhiều bước hoặc ngữ cảnh khó | Giá, độ trễ và lượng tài nguyên có thể cao hơn |
-| Dùng model nhỏ hơn | Phản hồi nhanh và chi phí thấp hơn trong tác vụ hẹp | Có thể cần prompt, kiểm tra hoặc chuyển cấp sang model mạnh hơn |
-| Tăng độ dài prompt | Cung cấp thêm chỉ dẫn và ngữ cảnh cần thiết | Tăng token đầu vào, thời gian xử lý và lượng dữ liệu được gửi đi |
-| Thêm RAG | Đưa dữ liệu chuyên môn hoặc dữ liệu cập nhật vào ngữ cảnh | Tăng độ trễ, chi phí truy xuất và rủi ro đưa dữ liệu không liên quan vào prompt |
-| Bật streaming | Người dùng nhận được phần đầu của câu trả lời sớm | Khó kiểm tra toàn bộ nội dung trước khi hiển thị; cần xử lý hủy và lỗi giữa luồng |
-| Dùng provider bên ngoài | Có thể tiếp cận model được quản lý và mở rộng theo nhu cầu | Phụ thuộc mạng, điều khoản dữ liệu, vùng xử lý và tình trạng dịch vụ |
-| Tự vận hành model | Kiểm soát tốt hơn hạ tầng và đường đi của dữ liệu | Cần GPU, nhân lực, bảo trì, cập nhật bảo mật và năng lực mở rộng |
-| Thêm bước kiểm tra đầu ra | Giảm lỗi định dạng hoặc lỗi nghiệp vụ trước khi sử dụng | Tăng độ trễ và có thể phát sinh thêm lần gọi model hoặc dịch vụ |
+| Use a larger model | Better handling of certain complex tasks, multi-step reasoning, or difficult context | Higher price, latency, and resource consumption |
+| Use a smaller model | Faster response and lower cost on narrow tasks | May require tighter prompts, extra checks, or escalation to a stronger model |
+| Increase prompt length | Supplies more needed instructions and context | Increases input tokens, processing time, and data exposure |
+| Add RAG | Brings domain-specific or up-to-date data into context | Increases latency, retrieval cost, and risk of injecting irrelevant data |
+| Enable streaming | Users see the beginning of the answer sooner | Harder to validate full content before display; must handle mid-stream cancellations and errors |
+| Use an external provider | Access to managed models and elastic scaling | Depends on network, data terms, processing region, and service availability |
+| Self-host models | Greater control over infrastructure and data paths | Requires GPUs, staffing, maintenance, security patching, and scaling capacity |
+| Add output verification steps | Catches formatting or business errors before use | Increases latency and may incur extra model or service calls |
 
-Không có lựa chọn tối ưu cho mọi ứng dụng. Mục tiêu là tìm phương án đáp ứng ngưỡng chất lượng và quyền riêng tư, đồng thời giữ độ trễ và chi phí trong giới hạn vận hành.
+No single option is optimal for every application. The goal is finding an approach that satisfies quality and privacy thresholds while keeping latency and cost within operational limits.
 
-## 3. Chọn model và provider theo nhiệm vụ
+## 3. Selecting Models and Providers by Task
 
-### 3.1. Phân loại yêu cầu
+### 3.1. Categorizing Requests
 
-Trước khi chọn model, hãy chia yêu cầu thành các nhóm có đặc điểm tương tự:
+Before picking a model, group requests by shared characteristics:
 
-| Nhóm tác vụ | Đặc điểm | Hướng đánh giá |
+| Task group | Characteristics | Evaluation focus |
 |---|---|---|
-| Phân loại, gắn nhãn, trích xuất trường đơn giản | Đầu ra ngắn, quy tắc rõ, số lượng lớn | Ưu tiên độ ổn định, schema hợp lệ, chi phí trên mỗi bản ghi |
-| Hỏi đáp theo tài liệu | Phụ thuộc chất lượng truy xuất và độ chính xác theo nguồn | Đo độ liên quan của tài liệu, mức hỗ trợ của câu trả lời và khả năng nêu nguồn |
-| Trợ lý hội thoại | Có lịch sử, nhiều lượt và yêu cầu ngôn ngữ tự nhiên | Đo chất lượng tiếng Việt, khả năng giữ ngữ cảnh, TTFT và tổng thời gian |
-| Lập luận hoặc tổng hợp phức tạp | Nhiều ràng buộc, nhiều bước và hậu quả sai sót cao | Đo độ đúng theo rubric, độ ổn định qua nhiều lần chạy và chi phí tác vụ thành công |
-| Xử lý ảnh, âm thanh hoặc nội dung đa phương thức | Đầu vào có thể lớn và cách tính usage riêng | Kiểm tra hỗ trợ modality, chất lượng trên dữ liệu thật, giới hạn và giá của provider |
+| Classification, labeling, simple field extraction | Short output, clear rules, high volume | Prioritize stability, schema validity, cost per record |
+| Document Q&A | Depends on retrieval quality and faithfulness to sources | Measure document relevance, answer groundedness, and citation ability |
+| Conversational assistant | Has history, multiple turns, and natural language needs | Measure Vietnamese quality, context retention, TTFT, and total duration |
+| Complex reasoning or synthesis | Many constraints, multiple steps, high error consequence | Measure rubric accuracy, multi-run stability, and cost per successful task |
+| Image, audio, or multimodal processing | Inputs can be large with separate usage accounting | Verify modality support, quality on real data, provider limits, and pricing |
 
-Một hệ thống có thể dùng nhiều model theo từng nhóm tác vụ. Ví dụ, model nhỏ xử lý phân loại ban đầu; yêu cầu khó hoặc không đủ tin cậy mới được chuyển đến model mạnh hơn hoặc nhân viên phụ trách.
+One system can route different task groups to different models. For example, a smaller model handles initial classification; hard cases or low-confidence items escalate to a stronger model or a human operator.
 
-### 3.2. Đặt điều kiện bắt buộc trước khi chấm điểm
+### 3.2. Set Mandatory Gates Before Scoring
 
-Một số yêu cầu nên được xem là cổng kiểm soát:
+Certain requirements should act as hard gates:
 
-1. Provider và vị trí xử lý dữ liệu được phép theo chính sách tổ chức.
-2. Điều khoản lưu trữ, sử dụng dữ liệu và quyền truy cập đáp ứng yêu cầu.
-3. Model hỗ trợ ngôn ngữ, định dạng, công cụ và phương thức đầu vào mà ứng dụng cần.
-4. Có cơ chế xác thực, quản lý khóa, giám sát và xử lý lỗi phù hợp.
+1. Provider and data-processing region are permitted under organizational policy.
+2. Data retention, usage terms, and access controls meet requirements.
+3. The model supports the languages, formats, tools, and input modalities the application needs.
+4. Appropriate authentication, key management, monitoring, and error-handling mechanisms exist.
 
-Chỉ các phương án qua được các điều kiện này mới nên được đưa vào vòng so sánh chất lượng, độ trễ và chi phí. Một phương án rẻ hoặc nhanh không thể bù cho việc vi phạm chính sách dữ liệu.
+Only candidates passing these gates should advance to quality, latency, and cost comparisons. A cheap or fast option cannot compensate for violating data policy.
 
-### 3.3. So sánh theo Pareto
+### 3.3. Pareto Comparison
 
-Giả sử phương án A có chất lượng cao hơn nhưng chậm và đắt hơn phương án B. Nếu B đáp ứng ngưỡng chất lượng cho tác vụ, B có thể là lựa chọn phù hợp. Nếu tác vụ có hậu quả sai sót cao, phần cải thiện chất lượng của A có thể đáng với chi phí bổ sung.
+Suppose option A offers higher quality but is slower and more expensive than option B. If B meets the task's quality threshold, B may be the right choice. If errors carry high consequences, A's quality gain may justify the added cost.
 
-Một phương án bị trội hoàn toàn khi có phương án khác đạt chất lượng bằng hoặc cao hơn, độ trễ bằng hoặc thấp hơn và chi phí bằng hoặc thấp hơn, trong khi cùng đáp ứng điều kiện quyền riêng tư. Những phương án còn lại tạo thành tập lựa chọn Pareto; nhóm sản phẩm chọn điểm phù hợp với mục tiêu và giới hạn của mình.
+An option is strictly dominated when another option achieves equal or higher quality, equal or lower latency, and equal or lower cost while meeting the same privacy requirements. The remaining candidates form a Pareto frontier; the product team picks the point aligned with its goals and constraints.
 
-Không nên gộp mọi thứ thành một điểm số duy nhất ngay từ đầu. Trước tiên hãy áp dụng ngưỡng bắt buộc, sau đó mới dùng trọng số cho các tiêu chí có thể đánh đổi. Cách này giúp không che khuất một rủi ro nghiêm trọng bằng điểm số tốt ở tiêu chí khác.
+Avoid collapsing everything into one weighted score right from the start. Apply mandatory thresholds first, and only then weigh trade-offs among remaining criteria. This prevents strong scores in one area from masking severe risks in another.
 
-## 4. Đo lường bằng dữ liệu thực tế
+## 4. Measuring with Real Data
 
-### 4.1. Xây dựng bộ kiểm thử đại diện
+### 4.1. Building a Representative Test Suite
 
-Tạo một tập yêu cầu phản ánh cách người dùng thực sự sử dụng ứng dụng. Với sản phẩm tiếng Việt, nên có câu có dấu, cách viết không chuẩn, thuật ngữ ngành, nội dung trộn ngôn ngữ, câu hỏi thiếu thông tin và trường hợp cần từ chối. Với RAG, bao gồm tài liệu đúng, tài liệu mâu thuẫn, tài liệu cũ và câu hỏi không có câu trả lời trong nguồn.
+Build a request set reflecting how users actually use the application. For a Vietnamese product, include accented sentences, informal spellings, domain terminology, mixed-language content, underspecified questions, and cases requiring refusal. For RAG, include accurate documents, conflicting documents, outdated documents, and questions with no answer in the sources.
 
-Mỗi trường hợp cần có tiêu chí chấm rõ ràng. Có thể chấm độ đúng, mức đầy đủ, tuân thủ định dạng, khả năng dẫn nguồn và hành vi an toàn. Với tác vụ quan trọng, nên có người đánh giá các mẫu đầu ra thay vì chỉ dùng một phép so khớp chuỗi chính xác.
+Each test case needs clear grading criteria. You can score accuracy, completeness, format compliance, source attribution, and safe behavior. For high-stakes tasks, involve human reviewers on sample outputs rather than relying solely on exact string matching.
 
-### 4.2. Đo chất lượng và tính không tất định
+### 4.2. Measuring Quality and Non-Determinism
 
-LLM có thể trả lời khác nhau giữa các lần chạy, kể cả khi prompt giống nhau. Một lần chạy tốt không chứng minh model luôn đạt chất lượng đó. Hãy chạy lặp lại một số trường hợp, đo tỷ lệ thành công và xem các lỗi thường gặp. Khi so sánh, giữ nguyên bộ dữ liệu, prompt, giới hạn đầu ra và điều kiện gọi; ghi lại model cùng cấu hình sinh.
+LLMs can answer differently across runs even with identical prompts. One good run does not prove the model always achieves that quality. Run selected cases repeatedly, measure success rates, and inspect common failure modes. When comparing candidates, keep the dataset, prompt, output limits, and call conditions fixed; record both the model and generation settings.
 
-Các tham số như temperature hoặc top-p có thể ảnh hưởng mức đa dạng đầu ra. Thiết lập ít ngẫu nhiên hơn có thể giúp kết quả ổn định trong một số tác vụ, nhưng không bảo đảm câu trả lời luôn giống hệt nhau giữa các lần gọi hoặc giữa các phiên bản model. Không dùng kiểm thử exact-match làm tiêu chí duy nhất cho câu trả lời tự nhiên.
+Parameters such as temperature or top-p can influence output diversity. Less random settings can stabilize results on some tasks, yet do not guarantee identical answers across calls or model versions. Never use exact-match tests as the sole criterion for natural-language answers.
 
-### 4.3. Đo độ trễ và chi phí
+### 4.3. Measuring Latency and Cost
 
-Đo trên nhiều yêu cầu ở các thời điểm khác nhau và báo cáo ít nhất p50 cùng p95. Với trải nghiệm streaming, đo thêm TTFT; với API trả kết quả hoàn chỉnh, đo tổng thời gian phản hồi. Ghi nhận timeout, lỗi provider, số lần thử lại và tỷ lệ yêu cầu bị hủy.
+Measure across many requests at different times of day and report at least p50 and p95. For streaming experiences, also measure TTFT; for non-streaming APIs, measure total response time. Track timeouts, provider errors, retry counts, and client cancellation rates.
 
-Với chi phí, thu thập usage đầu vào và đầu ra khi provider cung cấp, sau đó áp dụng bảng giá đúng model và thời điểm. Nếu có cache, công cụ, ảnh hoặc âm thanh, phải tính theo quy tắc riêng của provider. Một chỉ số hữu ích là:
+For cost, collect input and output usage when supplied by the provider, then apply pricing for the exact model and effective period. If caching, tools, images, or audio are involved, apply the provider's specific pricing rules. A useful metric is:
 
 ```text
-Chi phí trên mỗi tác vụ thành công
-  = tổng chi phí của các lần gọi và dịch vụ phụ trợ
-    / số tác vụ đạt tiêu chí thành công
+Cost per successful task
+  = total cost of model calls and auxiliary services
+    / number of tasks meeting success criteria
 ```
 
-Chỉ số này phản ánh cả trường hợp phải thử lại, chuyển model hoặc dùng bước xác minh bổ sung. Một model có giá mỗi token thấp nhưng thường xuyên tạo câu trả lời sai có thể có tổng chi phí cao hơn.
+This metric captures retries, model fallbacks, and extra verification steps. A model with a low per-token price that frequently produces invalid answers can end up costing more overall.
 
-### 4.4. Đánh giá quyền riêng tư
+### 4.4. Evaluating Privacy
 
-Lập danh mục dữ liệu đi qua từng thành phần: ứng dụng, bộ truy xuất, log, provider và công cụ bên ngoài. Ghi rõ loại dữ liệu, mục đích, nơi xử lý, thời gian lưu và quyền truy cập. Dùng dữ liệu đã được phép cho kiểm thử; che hoặc thay thế thông tin cá nhân khi không cần dữ liệu thật.
+Inventory the data flowing through each component: application, retriever, logs, provider, and external tools. Document data types, purpose, processing location, retention duration, and access rights. Use authorized data for testing; mask or replace personal information whenever real data is unnecessary.
 
-Không đưa API key, mật khẩu, token truy cập hoặc bí mật hệ thống vào prompt. Tránh ghi toàn bộ prompt và câu trả lời vào log nếu chúng có thể chứa dữ liệu cá nhân hoặc thông tin kinh doanh. Log các chỉ số cần thiết như mã yêu cầu, model, thời gian, usage và mã lỗi; bảo vệ quyền truy cập và thời hạn lưu log.
+Never put API keys, passwords, access tokens, or system secrets into prompts. Avoid logging full prompts and responses when they may contain personal data or business secrets. Log essential operational metrics such as request ID, model, duration, usage, and error codes; protect log access and enforce retention limits.
 
-## 5. Áp dụng trong ứng dụng Spring AI
+## 5. Applying This in a Spring AI Application
 
-### 5.1. Giữ lớp gọi model tách khỏi nghiệp vụ
+### 5.1. Keeping Model Calls Separate from Business Logic
 
-`ChatClient` phù hợp để xây dựng prompt và thực hiện lời gọi theo API fluent. `ChatModel` là lớp trừu tượng thấp hơn cho tương tác chat với model. Có thể đặt việc chọn model, ghi nhận số liệu, timeout và xử lý lỗi sau một service riêng để nghiệp vụ không phụ thuộc trực tiếp vào chi tiết của từng provider.
+`ChatClient` works well for building prompts and making calls with a fluent API. `ChatModel` is the lower-level abstraction for chat interactions with a model. Placing model selection, telemetry recording, timeouts, and error handling behind a dedicated service keeps business logic decoupled from provider-specific details.
 
-Ví dụ dưới đây đo thời gian và đọc usage metadata sau một lời gọi đồng bộ:
+The example below measures duration and reads usage metadata after a synchronous call:
 
 ```java
 import org.slf4j.Logger;
@@ -193,13 +193,13 @@ public class AssistantService {
 }
 ```
 
-Đoạn mã giả định ứng dụng đã cấu hình provider và `ChatClient.Builder` theo phiên bản Spring AI đang dùng. Tên và khả năng của metadata phụ thuộc phiên bản cùng provider; `usage` có thể không có. Trong ứng dụng thực tế, nên bổ sung mã model, loại tác vụ, mã tương quan và trạng thái thành công vào số liệu quan sát. Không ghi `question` hoặc nội dung phản hồi vào log nếu chưa có lý do nghiệp vụ và biện pháp bảo vệ phù hợp.
+This snippet assumes the application has configured a provider and `ChatClient.Builder` for the Spring AI version in use. Metadata field names and availability depend on the version and provider; `usage` may be absent. In a real application, also attach the model identifier, task type, correlation ID, and success status to observability metrics. Do not log `question` or response content without a valid business justification and proper safeguards.
 
-Đoạn đo trên thể hiện thời gian của lời gọi trong ứng dụng, không tách riêng thời gian mạng, thời gian hàng đợi hay thời gian sinh tại provider. Muốn phân tích sâu hơn, cần thêm tracing ở các bước truy xuất, tiền xử lý, gọi model và xử lý đầu ra.
+The measurement above captures total call duration inside the application without separating network time, queue time, or provider generation time. Deeper analysis requires tracing across retrieval, preprocessing, model calls, and post-processing steps.
 
-### 5.2. Streaming và trải nghiệm người dùng
+### 5.2. Streaming and User Experience
 
-Với giao diện hội thoại, có thể dùng streaming để phát nội dung theo từng phần:
+For conversational UIs, streaming can emit content incrementally:
 
 ```java
 import reactor.core.publisher.Flux;
@@ -221,67 +221,67 @@ public class StreamingAssistant {
 }
 ```
 
-Streaming giúp giao diện hiển thị phần trả lời sớm, nhưng ứng dụng cần xử lý người dùng ngắt kết nối, luồng phát lỗi giữa chừng và việc hoàn tất nội dung. Không nên thực hiện hành động có hậu quả như thanh toán, thay đổi quyền hoặc cập nhật dữ liệu chỉ vì một đoạn văn bản trung gian vừa được phát ra. Với tác vụ cần xác minh, hãy chờ kết quả hoàn chỉnh và kiểm tra trước khi thực hiện hành động.
+Streaming lets the UI render early parts of an answer, yet the application must handle user disconnects, mid-stream errors, and stream completion. Never trigger consequential actions such as payments, permission changes, or data mutations merely because an intermediate text chunk arrived. For tasks requiring verification, wait for the complete output and validate it before acting.
 
-### 5.3. Quản lý nhiều model hoặc provider
+### 5.3. Managing Multiple Models or Providers
 
-Có thể cấu hình nhiều client hoặc service tương ứng với các model khác nhau, rồi định tuyến theo loại tác vụ. Quy tắc định tuyến nên minh bạch và có thể quan sát, ví dụ:
+You can configure multiple clients or services corresponding to different models and route requests by task type. Routing rules should be transparent and observable, for example:
 
-- Tác vụ phân loại ngắn, rủi ro thấp dùng model tiết kiệm.
-- Tác vụ tổng hợp phức tạp dùng model có chất lượng đã được kiểm chứng tốt hơn.
-- Yêu cầu chứa dữ liệu nhạy cảm chỉ đi qua model/provider đã được phê duyệt.
-- Khi kết quả không đạt schema hoặc mức tin cậy nghiệp vụ, chuyển sang bước xác minh hoặc hàng đợi nhân viên.
+- Short, low-risk classification tasks go to a cost-efficient model.
+- Complex synthesis tasks go to a model with stronger verified quality.
+- Requests containing sensitive data travel only to approved models/providers.
+- Outputs failing schema checks or business confidence thresholds escalate to verification or a staff queue.
 
-Khi chuyển provider, cần kiểm tra lại tokenizer, giới hạn ngữ cảnh, định dạng structured output, tool calling, hỗ trợ streaming, cách tính usage, timeout và chính sách dữ liệu. API trừu tượng của Spring AI giúp thay đổi tích hợp thuận tiện hơn, nhưng không bảo đảm các model có hành vi hoặc tính năng giống nhau.
+When switching providers, re-verify the tokenizer, context limits, structured output format, tool calling, streaming support, usage calculation, timeouts, and data policies. Spring AI's abstraction makes swapping integrations easier, but it does not guarantee models share identical behavior or capabilities.
 
-Fallback cũng cần tuân thủ chính sách dữ liệu. Không tự động gửi lại prompt chứa thông tin nhạy cảm đến một provider dự phòng chưa được phê duyệt chỉ vì provider chính đang lỗi. Nếu không có phương án dự phòng phù hợp, ứng dụng nên trả lỗi có kiểm soát hoặc chuyển yêu cầu sang người phụ trách.
+Fallbacks must also obey data policies. Never automatically resend a prompt containing sensitive data to an unapproved fallback provider just because the primary provider is down. If no compliant fallback is available, return a controlled error or route the request to a human operator.
 
-## 6. Giảm chi phí và độ trễ mà vẫn giữ chất lượng
+## 6. Reducing Cost and Latency While Preserving Quality
 
-Các biện pháp sau thường có thể cải thiện hiệu quả mà không cần đổi model ngay:
+The following measures often improve efficiency without immediately changing models:
 
-1. **Rút gọn prompt:** bỏ chỉ dẫn trùng lặp, ví dụ không cần thiết và trường dữ liệu không dùng. Giữ lại các ràng buộc ảnh hưởng trực tiếp đến kết quả.
-2. **Quản lý lịch sử:** chỉ giữ các lượt còn liên quan, tóm tắt phần cũ và đặt giới hạn theo ngân sách token.
-3. **Tối ưu RAG:** truy xuất đoạn liên quan, loại bỏ bản sao, giới hạn số đoạn và chỉ đưa phần cần thiết vào prompt.
-4. **Giới hạn đầu ra:** yêu cầu cấu trúc và độ dài phù hợp với nhiệm vụ; tránh sinh giải thích dài khi ứng dụng chỉ cần một nhãn hoặc vài trường.
-5. **Dùng cache có chọn lọc:** chỉ cache kết quả khi dữ liệu đầu vào, quyền truy cập và thời hạn hiệu lực cho phép. Không dùng chung cache giữa người dùng nếu có nguy cơ lộ dữ liệu.
-6. **Giảm gọi lại:** kiểm tra đầu vào, schema và điều kiện nghiệp vụ trước khi gọi model; thiết kế retry có giới hạn và chỉ thử lại lỗi tạm thời phù hợp.
-7. **Định tuyến theo độ khó:** dùng model tiết kiệm cho tác vụ đơn giản, chuyển cấp khi có dấu hiệu không đạt tiêu chí. Theo dõi tỷ lệ chuyển cấp để tránh tiết kiệm giả tạo.
-8. **Theo dõi theo nhóm tác vụ:** so sánh p95 latency, chi phí trên tác vụ thành công và tỷ lệ lỗi riêng cho từng nhóm thay vì gộp tất cả.
+1. **Trim prompts:** remove duplicate instructions, unnecessary examples, and unused data fields. Keep constraints that directly shape output quality.
+2. **Manage history:** retain only relevant turns, summarize older context, and enforce token-budget caps.
+3. **Optimize RAG:** retrieve targeted chunks, deduplicate, cap chunk counts, and inject only essential content into the prompt.
+4. **Constrain output:** request structure and length suited to the task; avoid long explanations when the application only needs a label or a few fields.
+5. **Use caching selectively:** cache outputs only when input data, access permissions, and freshness allow. Never share caches across users if data leakage is possible.
+6. **Avoid redundant calls:** validate inputs, schemas, and business preconditions before calling the model; cap retries and retry only appropriate transient errors.
+7. **Route by difficulty:** use an economical model for simple tasks and escalate when checks fail. Monitor escalation rates to avoid illusory savings.
+8. **Track by task group:** compare p95 latency, cost per successful task, and error rates separately per group rather than averaging everything together.
 
-Mọi tối ưu cần được kiểm thử lại trên bộ dữ liệu đại diện. Một prompt ngắn hơn có thể làm mất ràng buộc quan trọng; cache có thể trả dữ liệu cũ; giới hạn đầu ra quá thấp có thể cắt mất thông tin cần thiết.
+Every optimization must be re-tested against a representative dataset. A shorter prompt may drop critical constraints; caching may serve stale data; an overly tight output limit may truncate required information.
 
-## 7. Ví dụ quyết định cho một trợ lý hỗ trợ khách hàng
+## 7. Example Decision for a Customer Support Assistant
 
-Giả sử một ứng dụng Spring Boot hỗ trợ nhân viên tra cứu chính sách và soạn câu trả lời cho khách hàng. Hệ thống có ba loại yêu cầu:
+Suppose a Spring Boot application helps staff look up policies and draft customer replies. The system handles three request categories:
 
-- Tra cứu câu hỏi thường gặp từ tài liệu đã được duyệt.
-- Tổng hợp nhiều điều khoản hoặc xử lý trường hợp ngoại lệ.
-- Xử lý yêu cầu có thông tin cá nhân hoặc dữ liệu giao dịch.
+- Looking up FAQs from approved documents.
+- Synthesizing multiple clauses or handling exception cases.
+- Handling requests involving personal data or transaction records.
 
-Nhóm phát triển có thể đánh giá các phương án như sau:
+The team can evaluate options as follows:
 
-| Loại yêu cầu | Phương án cần thử nghiệm | Tiêu chí quyết định |
+| Request type | Option to test | Decision criteria |
 |---|---|---|
-| Câu hỏi thường gặp | Model tiết kiệm kết hợp RAG từ tài liệu đã duyệt | Trả lời có căn cứ, đúng nguồn, TTFT thấp và chi phí phù hợp |
-| Trường hợp nhiều điều khoản | Model mạnh hơn kết hợp RAG và bước kiểm tra | Độ đúng, khả năng nêu điểm chưa chắc chắn và tỷ lệ cần nhân viên xác nhận |
-| Dữ liệu cá nhân hoặc giao dịch | Chỉ dùng provider hoặc hạ tầng đã được phê duyệt cho loại dữ liệu đó | Đạt yêu cầu quyền riêng tư, phân quyền, lưu trữ và kiểm toán trước khi xét các tiêu chí khác |
+| Frequently asked questions | Cost-efficient model combined with RAG over approved docs | Grounded answers, accurate sources, low TTFT, and reasonable cost |
+| Multi-clause cases | Stronger model combined with RAG and verification step | Accuracy, ability to flag uncertainties, and staff confirmation rate |
+| Personal or transaction data | Only use providers or infrastructure approved for that data class | Satisfies privacy, access control, retention, and audit requirements before weighing other metrics |
 
-Không thể kết luận model nào thắng nếu chưa có dữ liệu kiểm thử và chính sách của tổ chức. Hãy chạy cùng một tập yêu cầu qua các phương án đủ điều kiện, đánh giá đầu ra theo rubric, đo p50/p95 và tính chi phí trên tác vụ thành công. Với các trường hợp liên quan đến tiền, quyền lợi hoặc cam kết với khách hàng, nên có bước xác nhận của nhân viên trước khi gửi câu trả lời hoặc thực hiện thay đổi.
+You cannot declare a winning model without test data and organizational policies. Run the exact same request set across eligible options, grade outputs with a rubric, measure p50/p95, and compute cost per successful task. For cases involving money, entitlements, or customer commitments, include staff confirmation before sending replies or applying changes.
 
-## 8. Danh sách kiểm tra trước khi đưa vào vận hành
+## 8. Pre-Production Checklist
 
-- [ ] Đã xác định các nhóm tác vụ và tiêu chí chất lượng tương ứng.
-- [ ] Đã kiểm thử với dữ liệu tiếng Việt và tình huống thực tế, gồm cả trường hợp model cần từ chối.
-- [ ] Đã đo chất lượng qua nhiều lần chạy, không dựa vào một câu trả lời mẫu.
-- [ ] Đã đo TTFT, tổng thời gian, p50, p95, timeout và tỷ lệ lỗi.
-- [ ] Đã tính token, chi phí model và chi phí dịch vụ phụ trợ trên mỗi tác vụ thành công.
-- [ ] Đã xác minh điều khoản dữ liệu, vùng xử lý, thời gian lưu và quyền truy cập của provider.
-- [ ] Đã phân loại dữ liệu, giảm thiểu dữ liệu gửi đi và bảo vệ log.
-- [ ] Đã kiểm tra giới hạn, streaming, structured output và khả năng của công cụ trên đúng model/provider.
-- [ ] Đã đặt giới hạn retry, timeout, định tuyến và fallback phù hợp với chính sách dữ liệu.
-- [ ] Đã có giám sát sau triển khai và quy trình đánh giá lại khi model hoặc provider thay đổi.
+- [ ] Defined task groups and corresponding quality criteria.
+- [ ] Tested with Vietnamese data and realistic scenarios, including cases where the model should decline.
+- [ ] Measured quality across multiple runs rather than relying on a single sample answer.
+- [ ] Measured TTFT, total latency, p50, p95, timeouts, and error rates.
+- [ ] Calculated tokens, model costs, and auxiliary service costs per successful task.
+- [ ] Verified provider data terms, processing region, retention period, and access controls.
+- [ ] Classified data, minimized outbound payloads, and protected logs.
+- [ ] Verified limits, streaming, structured output, and tool capabilities on the exact target model/provider.
+- [ ] Configured retries, timeouts, routing, and fallbacks in compliance with data policies.
+- [ ] Established post-deployment monitoring and re-evaluation workflows when models or providers change.
 
-## Kết luận
+## Conclusion
 
-Chọn model cho Spring AI là bài toán cân bằng giữa chất lượng, độ trễ, chi phí và quyền riêng tư theo từng loại tác vụ. Hãy đặt yêu cầu dữ liệu và bảo mật làm điều kiện bắt buộc, sau đó đo chất lượng trên bộ kiểm thử đại diện, theo dõi TTFT cùng p95 latency và tính chi phí trên tác vụ thành công. Spring AI giúp tổ chức lời gọi qua `ChatModel` và `ChatClient`, nhưng mỗi model/provider vẫn có giới hạn, cách tính usage, hành vi và chính sách dữ liệu riêng cần được xác minh trước khi vận hành.
+Choosing a model for Spring AI is an exercise in balancing quality, latency, cost, and privacy for each task type. Treat data and security requirements as mandatory gates, then measure quality on a representative test suite, monitor TTFT alongside p95 latency, and compute cost per successful task. Spring AI helps structure invocations through `ChatModel` and `ChatClient`, yet each model and provider still carries distinct limits, usage accounting, behaviors, and data policies that must be verified before production operation.

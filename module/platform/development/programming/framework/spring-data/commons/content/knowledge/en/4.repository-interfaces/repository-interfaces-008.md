@@ -1,16 +1,16 @@
-# Kết hợp CRUD với sorting sau thay đổi hệ phân cấp từ Spring Data 3.0
+# Combining CRUD with Sorting After the Hierarchy Change in Spring Data 3.0
 
-Từ Spring Data 3.0, `PagingAndSortingRepository` không còn kế thừa `CrudRepository`. Một repository chỉ mở rộng interface sorting sẽ không tự có `save`, `findById`, `deleteById` hoặc `findAll()` không tham số.
+Since Spring Data 3.0, `PagingAndSortingRepository` no longer extends `CrudRepository`. A repository extending only the sorting interface will no longer automatically have `save`, `findById`, `deleteById`, or the no-arg `findAll()`.
 
-Để dùng đồng thời CRUD và sorting/paging trong các interface Commons, hãy kết hợp rõ các hợp đồng cần thiết. Nếu muốn những kết quả nhiều phần tử thông thường có kiểu `List`, có thể kết hợp `ListCrudRepository` với `ListPagingAndSortingRepository`.
+To use both CRUD and sorting/paging in Commons interfaces, explicitly combine the required contracts. If you want typical multi-element results to have type `List`, combine `ListCrudRepository` with `ListPagingAndSortingRepository`.
 
-Bài thuộc chương **Giao diện repository** của module `SPRING_DATA_COMMONS`. Mục tiêu là đọc đúng hệ phân cấp, chọn interface theo nhu cầu và chuyển mã cũ sang cấu trúc từ 3.0 mà vẫn giữ đúng domain type, kiểu ID và kiểu kết quả.
+This lesson belongs to the **Repository Interfaces** chapter of the `SPRING_DATA_COMMONS` module. The goal is to read the hierarchy accurately, choose interfaces based on needs, and migrate older code to the 3.0+ structure while preserving the right domain type, ID type, and return types.
 
-## 1. Điều gì đã thay đổi?
+## 1. What Changed?
 
-### 1.1. Trước Spring Data 3.0
+### 1.1. Before Spring Data 3.0
 
-Trong hệ phân cấp trước 3.0, nhánh sorting đồng bộ đi qua CRUD:
+In the pre-3.0 hierarchy, the synchronous sorting branch went through CRUD:
 
 ```text
 Repository<T, ID>
@@ -18,7 +18,7 @@ Repository<T, ID>
     └── PagingAndSortingRepository<T, ID>
 ```
 
-Do đó, một interface như sau có thể sử dụng cả CRUD lẫn paging/sorting nhờ kế thừa:
+Consequently, an interface like the following could use both CRUD and paging/sorting through inheritance:
 
 ```java
 public interface ProductRepository
@@ -26,11 +26,11 @@ public interface ProductRepository
 }
 ```
 
-Khai báo này trong mã cũ có thể đã được dùng cho cả `save(product)` và `findAll(pageable)`.
+In older code, this declaration may have been used for both `save(product)` and `findAll(pageable)`.
 
-### 1.2. Từ Spring Data 3.0
+### 1.2. From Spring Data 3.0 Onward
 
-CRUD và paging/sorting trở thành hai nhánh riêng:
+CRUD and paging/sorting became two separate branches:
 
 ```text
 Repository<T, ID>
@@ -40,15 +40,15 @@ Repository<T, ID>
     └── ListPagingAndSortingRepository<T, ID>
 ```
 
-Có thể thấy trực tiếp khác biệt trong mã nguồn: ở 2.7.0, `PagingAndSortingRepository` mở rộng `CrudRepository`; ở 3.0.0, nó mở rộng `Repository`. [Mã nguồn 2.7.0](https://github.com/spring-projects/spring-data-commons/blob/2.7.0/src/main/java/org/springframework/data/repository/PagingAndSortingRepository.java), [Mã nguồn 3.0.0](https://github.com/spring-projects/spring-data-commons/blob/3.0.0/src/main/java/org/springframework/data/repository/PagingAndSortingRepository.java)
+You can see the difference directly in source code: in 2.7.0, `PagingAndSortingRepository` extended `CrudRepository`; in 3.0.0, it extends `Repository`. [Source 2.7.0](https://github.com/spring-projects/spring-data-commons/blob/2.7.0/src/main/java/org/springframework/data/repository/PagingAndSortingRepository.java), [Source 3.0.0](https://github.com/spring-projects/spring-data-commons/blob/3.0.0/src/main/java/org/springframework/data/repository/PagingAndSortingRepository.java)
 
-Việc thêm `Sort` hoặc `Pageable` vào lời gọi không bổ sung CRUD vào hệ phân cấp. Muốn công bố cả hai nhóm method, repository phải kế thừa hoặc khai báo các hợp đồng phù hợp.
+Adding `Sort` or `Pageable` to calls does not add CRUD to the hierarchy. To expose both groups of methods, the repository must extend or declare the appropriate contracts.
 
-Tài liệu Commons cũng nêu thay đổi này cho các nhánh sorting tương ứng của reactive, RxJava và coroutine. [Spring Data Commons — Defining Repository Interfaces](https://docs.spring.io/spring-data/commons/reference/repositories/definition.html)
+Commons documentation also notes this change for the corresponding reactive, RxJava, and coroutine sorting branches. [Spring Data Commons — Defining Repository Interfaces](https://docs.spring.io/spring-data/commons/reference/repositories/definition.html)
 
-### 1.3. Sơ đồ đọc nhanh
+### 1.3. Quick Reference Diagram
 
-Trong sơ đồ sau, mũi tên kế thừa hướng về interface cha; các tham số generic được lược bỏ để dễ nhìn.
+In the following diagram, inheritance arrows point toward the parent interface; generic parameters are omitted for readability.
 
 ```mermaid
 classDiagram
@@ -60,24 +60,24 @@ classDiagram
     ListPagingAndSortingRepository <|-- ProductRepository
 ```
 
-`ProductRepository` cuối sơ đồ kết hợp hai nhánh. Nó không cần hai domain type khác nhau hoặc hai bean riêng để thực hiện hai nhóm thao tác.
+`ProductRepository` at the bottom combines both branches. It does not need two different domain types or two separate beans to perform both groups of operations.
 
-## 2. Mỗi interface công bố những method nào?
+## 2. Which Methods Does Each Interface Expose?
 
-Bảng dưới xét các method được kế thừa, trước khi ứng dụng tự khai báo thêm query method.
+The table below examines inherited methods, before the application declares additional query methods.
 
-| Method | Chỉ `CrudRepository` | Chỉ `PagingAndSortingRepository` | Kết hợp cả hai |
+| Method | Only `CrudRepository` | Only `PagingAndSortingRepository` | Combining both |
 | --- | --- | --- | --- |
-| `save(entity)` | Có | Không | Có |
-| `findById(id)` | Có | Không | Có |
-| `existsById(id)` | Có | Không | Có |
-| `deleteById(id)` | Có | Không | Có |
-| `count()` | Có | Không | Có |
-| `findAll()` | Có, trả `Iterable<T>` | Không | Có |
-| `findAll(Sort)` | Không | Có, trả `Iterable<T>` | Có |
-| `findAll(Pageable)` | Không | Có, trả `Page<T>` | Có |
+| `save(entity)` | Yes | No | Yes |
+| `findById(id)` | Yes | No | Yes |
+| `existsById(id)` | Yes | No | Yes |
+| `deleteById(id)` | Yes | No | Yes |
+| `count()` | Yes | No | Yes |
+| `findAll()` | Yes, returns `Iterable<T>` | No | Yes |
+| `findAll(Sort)` | No | Yes, returns `Iterable<T>` | Yes |
+| `findAll(Pageable)` | No | Yes, returns `Page<T>` | Yes |
 
-Hai method chính của `PagingAndSortingRepository` là:
+The two primary methods of `PagingAndSortingRepository` are:
 
 ```java
 Iterable<T> findAll(org.springframework.data.domain.Sort sort);
@@ -86,13 +86,13 @@ org.springframework.data.domain.Page<T> findAll(
         org.springframework.data.domain.Pageable pageable);
 ```
 
-Điểm cần nhớ là `findAll()` và `findAll(Sort)` là hai overload khác nhau. Có method nhận `Sort` không tự tạo ra method không tham số.
+The key point to remember is that `findAll()` and `findAll(Sort)` are two distinct overloads. Having the method taking `Sort` does not automatically create the no-arg method.
 
-Một repository có thể tự khai báo các query method nhận `Sort` hoặc `Pageable` theo hỗ trợ của module. Vì vậy, bảng không có nghĩa mọi query phân trang đều bắt buộc phải mở rộng `PagingAndSortingRepository`; bảng mô tả những method cơ sở được kế thừa.
+A repository can declare its own query methods taking `Sort` or `Pageable` as supported by the module. Therefore, the table does not mean every paginated query must extend `PagingAndSortingRepository`; the table describes the inherited base methods.
 
-## 3. Cách kết hợp cơ bản: CRUD và paging/sorting
+## 3. Basic Combination: CRUD and Paging/Sorting
 
-Với Spring Data Commons từ 3.0, khai báo rõ hai interface:
+With Spring Data Commons 3.0+, explicitly declare both interfaces:
 
 ```java
 import org.springframework.data.repository.CrudRepository;
@@ -104,7 +104,7 @@ public interface ProductRepository
 }
 ```
 
-Các lời gọi sau đều có trong hợp đồng:
+All of the following calls are in the contract:
 
 ```java
 Product saved = products.save(product);
@@ -122,25 +122,25 @@ org.springframework.data.domain.Page<Product> firstPage =
                 org.springframework.data.domain.PageRequest.of(0, 20));
 ```
 
-Ví dụ giả định `products` là bean `ProductRepository`, `product` là domain object hợp lệ và module lưu trữ đã được cấu hình. `Product` có các thuộc tính `id` và `name` theo mô hình ở phần 5.
+The example assumes `products` is a `ProductRepository` bean, `product` is a valid domain object, and the storage module is configured. `Product` has properties `id` and `name` per the model in Section 5.
 
-Hai nhánh phải cùng chốt `Product` và `Long`. Không kết hợp một nhánh quản lý `Product` với nhánh khác quản lý một domain type hoặc kiểu ID khác trong cùng interface.
+Both branches must bind the same `Product` and `Long`. Do not combine a branch managing `Product` with another branch managing a different domain type or ID type in the same interface.
 
-Khai báo nhiều interface là cách ghép hợp đồng. Nó không yêu cầu bạn tự viết lại thân `save` hay tự triển khai `findAll(Sort)` nếu module đã cung cấp các thao tác đó.
+Declaring multiple interfaces is contract composition. It does not require you to manually write the body of `save` or implement `findAll(Sort)` when the module already supplies those operations.
 
-### Khi nào chọn cách này?
+### When to Choose This Approach?
 
-Phù hợp khi mã nguồn muốn giữ các kiểu trả về dựa trên `Iterable` của hợp đồng CRUD/sorting truyền thống, đồng thời bổ sung rõ khả năng đã được tách ra.
+Suitable when existing code wants to preserve the `Iterable`-based return types of the traditional CRUD/sorting contracts while explicitly restoring the separated capability.
 
-Nếu mã gọi thường xuyên cần `List`, có thể chọn các biến thể ở phần tiếp theo thay vì ép kiểu kết quả.
+If callers routinely need `List`, choose the variants in the next section instead of casting results.
 
-## 4. Kết hợp hai biến thể trả `List`
+## 4. Combining the Two `List`-Returning Variants
 
-Từ 3.0, `ListCrudRepository` cung cấp biến thể CRUD trả `List` ở những method nhiều phần tử tương ứng. Interface này vẫn mở rộng `CrudRepository`. [ListCrudRepository API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/ListCrudRepository.html)
+Since 3.0, `ListCrudRepository` provides a CRUD variant returning `List` on the corresponding multi-element methods. This interface still extends `CrudRepository`. [ListCrudRepository API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/ListCrudRepository.html)
 
-`ListPagingAndSortingRepository` mở rộng `PagingAndSortingRepository` và thu hẹp kiểu kết quả của `findAll(Sort)` thành `List<T>`. [ListPagingAndSortingRepository API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/ListPagingAndSortingRepository.html)
+`ListPagingAndSortingRepository` extends `PagingAndSortingRepository` and narrows the result type of `findAll(Sort)` to `List<T>`. [ListPagingAndSortingRepository API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/ListPagingAndSortingRepository.html)
 
-Kết hợp:
+Combine them:
 
 ```java
 import org.springframework.data.repository.ListCrudRepository;
@@ -152,21 +152,21 @@ public interface ProductRepository
 }
 ```
 
-Các khai báo `ProductRepository` trong bài là những phương án thay thế. Trong một package, chỉ dùng một khai báo tương ứng với phương án đã chọn.
+The `ProductRepository` declarations in this lesson are alternative options. Within one package, use only one declaration matching your chosen option.
 
-### 4.1. Kiểu kết quả sau khi kết hợp
+### 4.1. Result Types After Combining
 
-| Method | Kiểu kết quả |
+| Method | Result type |
 | --- | --- |
-| `save(product)` | Kiểu entity theo chữ ký generic của `save` |
+| `save(product)` | Entity type per the generic signature of `save` |
 | `findById(id)` | `Optional<Product>` |
 | `findAll()` | `List<Product>` |
 | `findAllById(ids)` | `List<Product>` |
-| `saveAll(entities)` | `List<S>` với `S extends Product` |
+| `saveAll(entities)` | `List<S>` with `S extends Product` |
 | `findAll(sort)` | `List<Product>` |
 | `findAll(pageable)` | `Page<Product>` |
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.List;
@@ -187,36 +187,36 @@ Page<Product> page = products.findAll(
 List<Product> content = page.getContent();
 ```
 
-`findAll(Pageable)` vẫn trả `Page`. Nếu chỉ cần danh sách nội dung của trang, lấy `getContent()` từ kết quả; không đổi kiểu trả về method kế thừa thành `List` một cách tùy ý.
+`findAll(Pageable)` still returns `Page`. If you only need the page's list of items, call `getContent()` on the result; do not arbitrarily change the inherited method's return type to `List`.
 
-### 4.2. `List` không đồng nghĩa với đã sorting
+### 4.2. `List` Does Not Mean Already Sorted
 
-`ListCrudRepository.findAll()` trả một danh sách, nhưng chữ ký đó không chỉ định thứ tự theo thuộc tính nào.
+`ListCrudRepository.findAll()` returns a list, yet that signature specifies no ordering by any property.
 
-Muốn một thứ tự cụ thể, hãy dùng method nhận `Sort` hoặc `Pageable` chứa sort. Không dựa vào thứ tự quan sát được trong một lần chạy database.
+To guarantee a specific order, use the method taking `Sort` or a `Pageable` carrying a sort. Do not rely on the order observed in a single database run.
 
-`ListCrudRepository` cũng không tự bổ sung method `findAll(Sort)`. Khả năng đó đến từ nhánh sorting đã kết hợp.
+`ListCrudRepository` also does not automatically add `findAll(Sort)`. That capability comes from the combined sorting branch.
 
-### 4.3. Có thể kết hợp chéo, nhưng cần đọc đúng kết quả
+### 4.3. Cross-Combining Is Possible, but Read Results Carefully
 
-| Khai báo kết hợp | `findAll()` | `findAll(Sort)` |
+| Combined declaration | `findAll()` | `findAll(Sort)` |
 | --- | --- | --- |
 | `CrudRepository` + `PagingAndSortingRepository` | `Iterable<T>` | `Iterable<T>` |
 | `ListCrudRepository` + `PagingAndSortingRepository` | `List<T>` | `Iterable<T>` |
 | `CrudRepository` + `ListPagingAndSortingRepository` | `Iterable<T>` | `List<T>` |
 | `ListCrudRepository` + `ListPagingAndSortingRepository` | `List<T>` | `List<T>` |
 
-Mỗi nhánh điều khiển nhóm chữ ký của nó. Nếu mục tiêu là nhận `List` ở cả hai overload tương ứng, chọn cả hai biến thể `List` sẽ dễ đọc hơn.
+Each branch controls its own group of signatures. If the goal is to receive `List` from both corresponding overloads, choosing both `List` variants is easier to read.
 
-Không cần viết thêm `CrudRepository` khi đã mở rộng `ListCrudRepository` chỉ để lấy lại CRUD, vì quan hệ kế thừa đó vẫn tồn tại.
+There is no need to also write `CrudRepository` when already extending `ListCrudRepository` just to regain CRUD, because that inheritance relationship remains intact.
 
-## 5. Ví dụ thực hành với domain và service
+## 5. Hands-on Example with Domain and Service
 
-Để có ví dụ cụ thể, phần này dùng một entity JPA. Các interface Commons không bắt buộc mọi kho dữ liệu dùng annotation JPA; phần triển khai cần được điều chỉnh theo module.
+To provide a concrete example, this section uses a JPA entity. Commons interfaces do not require every data store to use JPA annotations; implementation details must be adapted to your module.
 
-Giả định dự án đã có Spring Data Commons từ 3.0, Spring Data JPA tương thích, repository scanning, datasource và transaction manager. Không cần tự ép riêng một version Commons nếu nền tảng đã quản lý tập phiên bản.
+Assume the project already includes Spring Data Commons 3.0+, a compatible Spring Data JPA, repository scanning, a datasource, and a transaction manager. Do not manually pin a separate Commons version if your platform BOM already manages the dependency versions.
 
-### 5.1. Domain `Product`
+### 5.1. `Product` Domain
 
 ```java
 import java.math.BigDecimal;
@@ -266,9 +266,9 @@ public class Product {
 }
 ```
 
-Trong ví dụ, repository chọn `<Product, Long>`. Các tên `name`, `price` và `id` trong sort là thuộc tính của mô hình Java; không lấy tên cột SQL tùy ý thay vào.
+In the example, the repository chooses `<Product, Long>`. The names `name`, `price`, and `id` in sorts are properties of the Java model; do not substitute arbitrary SQL column names.
 
-### 5.2. Repository cho bài thực hành
+### 5.2. Repository for the Hands-on Example
 
 ```java
 import org.springframework.data.repository.ListCrudRepository;
@@ -280,9 +280,9 @@ public interface ProductRepository
 }
 ```
 
-Hợp đồng này công bố cả khả năng ghi, đọc theo ID, đọc toàn bộ, sorting và paging.
+This contract exposes write operations, lookup by ID, reading all, sorting, and paging.
 
-### 5.3. Service dùng cả hai nhóm thao tác
+### 5.3. Service Using Both Groups of Operations
 
 ```java
 import java.math.BigDecimal;
@@ -320,11 +320,11 @@ public class ProductService {
     public Page<Product> pageByPrice(int pageNumber, int pageSize) {
         if (pageNumber < 0) {
             throw new IllegalArgumentException(
-                    "pageNumber phải lớn hơn hoặc bằng 0");
+                    "pageNumber must be greater than or equal to 0");
         }
         if (pageSize < 1 || pageSize > 100) {
             throw new IllegalArgumentException(
-                    "pageSize phải nằm trong khoảng 1 đến 100");
+                    "pageSize must be between 1 and 100");
         }
 
         Sort sort = Sort.by("price").ascending()
@@ -336,17 +336,17 @@ public class ProductService {
 }
 ```
 
-Giới hạn page size trong ví dụ là quy tắc của service, không phải một mức cố định của Commons. `PageRequest` đánh số trang từ 0, nên `pageNumber = 0` là trang đầu tiên.
+The page size limit in the example is a service rule, not a fixed Commons limit. `PageRequest` indexes pages from 0, so `pageNumber = 0` is the first page.
 
-Tiêu chí `id` được thêm để xác định thứ tự khi nhiều sản phẩm có cùng name hoặc price. Dù có thứ tự rõ ràng, phân trang theo offset vẫn có thể dịch chuyển khi dữ liệu thay đổi giữa các lượt đọc.
+The `id` criterion is added to keep ordering deterministic when multiple products share the same name or price. Even with explicit ordering, offset-based pagination can still shift when data changes between reads.
 
-`listByName()` trả toàn bộ dữ liệu theo hợp đồng `findAll(Sort)`. Sorting không tự đặt giới hạn số hàng. Với màn hình danh sách lớn, method phân trang phù hợp hơn với yêu cầu chỉ lấy một phần kết quả.
+`listByName()` returns all data per the `findAll(Sort)` contract. Sorting does not automatically cap row count. For large listing screens, a paginated method better matches the need to fetch only a portion of results.
 
-Các annotation giao dịch ở đây thuộc tích hợp Spring/JPA của ví dụ. Chúng không phải hệ quả tự động của việc viết thêm một interface sorting.
+The transaction annotations here belong to the example's Spring/JPA integration. They are not an automatic consequence of adding a sorting interface.
 
-## 6. Hiểu đúng `Sort`, `Pageable` và overload
+## 6. Understanding `Sort`, `Pageable`, and Overloads Correctly
 
-### 6.1. Sorting toàn bộ kết quả
+### 6.1. Sorting the Entire Result Set
 
 ```java
 Sort sort = Sort.by("price").descending()
@@ -355,11 +355,11 @@ Sort sort = Sort.by("price").descending()
 List<Product> result = products.findAll(sort);
 ```
 
-Lời gọi diễn đạt thứ tự trên tập kết quả của method. Module lưu trữ chuyển yêu cầu này thành cơ chế tương ứng; trong JPA, provider và database tham gia thực thi.
+The call expresses ordering over the method's result set. The storage module translates this request into the corresponding mechanism; in JPA, the provider and database participate in execution.
 
-Nó không có nghĩa ứng dụng phải tải toàn bộ rồi tự gọi `List.sort(...)`. Cũng không có nghĩa mọi biểu thức hoặc đường dẫn thuộc tính đều được mọi module hỗ trợ.
+It does not mean the application must load everything and call `List.sort(...)` itself. Nor does it mean every expression or property path is supported by every module.
 
-### 6.2. Paging đã có thể chứa sorting
+### 6.2. Paging Can Already Carry Sorting
 
 ```java
 PageRequest request = PageRequest.of(
@@ -371,13 +371,13 @@ PageRequest request = PageRequest.of(
 Page<Product> result = products.findAll(request);
 ```
 
-`Pageable` chứa thông tin trang, kích thước và sort. Với overload cơ sở này, không cần tạo một lời gọi `findAll(pageable, sort)`; method đó không được hai interface trong ví dụ cung cấp.
+`Pageable` carries page number, page size, and sort. With this base overload, there is no need to invent a `findAll(pageable, sort)` call; that method is not provided by the two interfaces in the example.
 
-`Page` có nội dung trang và metadata tổng. Việc tạo metadata có thể cần count query; không mặc định một lời gọi repository chỉ phát sinh một truy vấn database. Một số trường hợp có thể suy ra tổng từ kết quả và bỏ qua count.
+`Page` carries page content and total metadata. Producing total metadata may require a count query; do not assume a single repository call generates only one database query. Some cases can infer the total from the results and skip the count query.
 
-### 6.3. Không truyền `null` để diễn đạt “không sorting”
+### 6.3. Do Not Pass `null` to Express "Unsorted"
 
-Dùng giá trị biểu đạt ý định:
+Use values that express intent:
 
 ```java
 List<Product> withoutRequestedOrder =
@@ -388,23 +388,23 @@ Page<Product> withoutPaging =
                 org.springframework.data.domain.Pageable.unpaged());
 ```
 
-`Sort.unsorted()` nghĩa là không yêu cầu thứ tự cụ thể. Nó không bảo đảm kết quả luôn giữ nguyên thứ tự qua các lần gọi.
+`Sort.unsorted()` means no specific ordering is requested. It does not guarantee results preserve a fixed order across calls.
 
-`Pageable.unpaged()` không giới hạn theo trang. Cần phân biệt nó với yêu cầu lấy trang đầu tiên có kích thước nhỏ.
+`Pageable.unpaged()` does not bound results by page. Distinguish it from requesting a small first page.
 
-Một lời gọi `findAll(null)` còn có thể mơ hồ ngay ở biên dịch vì `Sort` và `Pageable` là hai kiểu tham số khác nhau cho các overload.
+A call like `findAll(null)` can also be ambiguous at compile time because `Sort` and `Pageable` are two distinct parameter types for the overloads.
 
-### 6.4. Không ép `Iterable` thành `List` dựa trên một lần chạy
+### 6.4. Do Not Cast `Iterable` to `List` Based on One Run
 
-Nếu hợp đồng chỉ trả `Iterable<Product>`, mã gọi không nên ép trực tiếp thành `List<Product>` vì từng quan sát thấy implementation trả list.
+If the contract only returns `Iterable<Product>`, caller code should not cast directly to `List<Product>` simply because an implementation was once observed returning a list.
 
-Chọn biến thể `List` khi đó là hợp đồng mong muốn, hoặc chuyển đổi kết quả có chủ đích. Kiểu trả về được khai báo mới là cơ sở để viết mã ổn định.
+Choose the `List` variant when that is the desired contract, or convert the result deliberately. The declared return type is the reliable basis for stable code.
 
-## 7. Kiểu tham chiếu tại service cũng phải phản ánh nhu cầu
+## 7. Reference Types in Services Must Also Reflect Needs
 
-Một bean có thể thực hiện đầy đủ `ProductRepository`, nhưng mã Java chỉ nhìn thấy các method qua kiểu tĩnh của biến.
+A bean may implement the full `ProductRepository`, yet Java code only sees methods through the static type of the variable.
 
-Ví dụ:
+Example:
 
 ```java
 org.springframework.data.repository
@@ -412,21 +412,21 @@ org.springframework.data.repository
 
 browseView.findAll(Sort.by("id"));
 
-// Không có trong kiểu browseView từ Spring Data 3.0:
+// Not present on type browseView since Spring Data 3.0:
 // browseView.save(product);
 ```
 
-Lỗi `save` trong trường hợp này không được sửa chỉ bằng việc repository cụ thể đã kết hợp CRUD. Biến `browseView` vẫn có kiểu chỉ công bố nhánh sorting.
+A `save` error in this situation is not resolved merely because the concrete repository already combines CRUD. The `browseView` variable still has a type that exposes only the sorting branch.
 
-Nếu service thực sự cần ghi và đọc có sorting, constructor nên nhận hợp đồng kết hợp phù hợp, chẳng hạn `ProductRepository`.
+If the service genuinely needs writes and sorted reads, the constructor should accept the combined contract, such as `ProductRepository`.
 
-Nếu service chỉ cần duyệt dữ liệu, kiểu hẹp có thể là một lựa chọn thiết kế. Không cần ép kiểu ngược lại chỉ để gọi thêm method ngoài vai trò đã chọn.
+If the service only needs to browse data, a narrow type can be an intentional design choice. Do not cast back just to call additional methods outside the chosen role.
 
-Tương tự, một biến có kiểu `CrudRepository<Product, Long>` không nhìn thấy `findAll(Sort)` chỉ vì bean thực tế còn thực hiện interface sorting.
+Similarly, a variable typed as `CrudRepository<Product, Long>` does not see `findAll(Sort)` simply because the underlying bean also implements the sorting interface.
 
-## 8. Tạo base repository để tái sử dụng cách kết hợp
+## 8. Creating a Base Repository to Reuse the Combination
 
-Khi nhiều domain cùng cần CRUD và paging/sorting, có thể tạo interface trung gian:
+When multiple domains need both CRUD and paging/sorting, you can create an intermediate interface:
 
 ```java
 import org.springframework.data.repository.ListCrudRepository;
@@ -440,7 +440,7 @@ public interface CrudAndSortingRepository<T, ID>
 }
 ```
 
-Repository cụ thể chốt kiểu:
+Concrete repository binds the types:
 
 ```java
 public interface ProductRepository
@@ -448,15 +448,15 @@ public interface ProductRepository
 }
 ```
 
-`@NoRepositoryBean` đặt trên interface trung gian để hạ tầng không cố tạo repository cho các tham số generic chưa được chốt ở đó. Không cần viết một lớp implementation riêng chỉ vì đã tạo base interface.
+`@NoRepositoryBean` is placed on the intermediate interface so the infrastructure does not try to create a repository bean for the unbound generics there. You do not need to write a custom implementation class just because you created a base interface.
 
-Giữ `ID` như một tham số nếu hệ thống có domain dùng `Long`, `UUID` hoặc khóa ghép. Chỉ cố định `Long` ở base repository khi đó thực sự là một quy ước của toàn bộ nhóm domain.
+Keep `ID` as a type parameter if the system has domains using `Long`, `UUID`, or composite keys. Only fix `Long` on the base repository when that is genuinely a convention across the entire domain group.
 
-Một base interface công bố đầy đủ CRUD cũng công bố các thao tác ghi và xóa cho repository con. Nếu một nhóm repository chỉ cần đọc theo những truy vấn cụ thể, hãy cân nhắc hợp đồng hẹp hơn thay vì mở rộng toàn bộ chỉ để có một method phân trang.
+A base interface exposing full CRUD also exposes write and delete operations to child repositories. If a group of repositories only needs reads via specific queries, consider a narrower contract instead of extending everything just to get a pagination method.
 
-## 9. Interface chuyên biệt như `JpaRepository` đã kết hợp sẵn
+## 9. Specialized Interfaces Like `JpaRepository` Already Combine Both
 
-Ứng dụng JPA có thể dùng:
+JPA applications can use:
 
 ```java
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -466,25 +466,25 @@ public interface ProductRepository
 }
 ```
 
-Trong hệ phân cấp JPA từ mốc 3.0, `JpaRepository` đã kết hợp các nhánh `ListCrudRepository` và `ListPagingAndSortingRepository`, đồng thời cung cấp các khả năng khác của JPA. Vì vậy, không cần thêm lại hai interface đó chỉ để có CRUD cùng sorting. [Mã nguồn JpaRepository 3.0.0](https://github.com/spring-projects/spring-data-jpa/blob/3.0.0/spring-data-jpa/src/main/java/org/springframework/data/jpa/repository/JpaRepository.java)
+In the JPA hierarchy from 3.0 onward, `JpaRepository` already combines `ListCrudRepository` and `ListPagingAndSortingRepository` while also providing other JPA capabilities. Thus, there is no need to re-add those two interfaces just to get CRUD alongside sorting. [JpaRepository 3.0.0 source](https://github.com/spring-projects/spring-data-jpa/blob/3.0.0/spring-data-jpa/src/main/java/org/springframework/data/jpa/repository/JpaRepository.java)
 
-Lựa chọn phụ thuộc vào hợp đồng muốn công bố:
+The choice depends on the contract you want to expose:
 
-| Nhu cầu | Hướng khai báo |
+| Need | Declaration approach |
 | --- | --- |
-| CRUD cơ bản theo Commons | `CrudRepository` hoặc `ListCrudRepository` |
-| Chỉ các method cơ sở paging/sorting | Nhánh `PagingAndSortingRepository` phù hợp |
-| CRUD và paging/sorting theo Commons | Kết hợp hai nhánh |
-| Dùng các khả năng JPA cùng CRUD/paging/sorting | `JpaRepository` |
-| Chỉ một vài query nghiệp vụ | Hợp đồng hẹp với các method cần thiết |
+| Basic CRUD per Commons | `CrudRepository` or `ListCrudRepository` |
+| Only base paging/sorting methods | Appropriate `PagingAndSortingRepository` branch |
+| CRUD and paging/sorting per Commons | Combine both branches |
+| Using JPA capabilities along with CRUD/paging/sorting | `JpaRepository` |
+| Only a few business queries | Narrow contract with only needed methods |
 
-Không đổi sang `JpaRepository` nếu ứng dụng đang sử dụng một kho dữ liệu khác chỉ để giải quyết lỗi thiếu `save`. Khi đó, hãy chọn các interface và module đúng công nghệ.
+Do not switch to `JpaRepository` if the application uses a different data store just to fix a missing `save` error. In that case, choose interfaces and modules appropriate to the technology.
 
-Việc kết hợp interface Commons cũng chưa tự xác định repository thuộc JPA, MongoDB hay module nào. Khi có nhiều module Spring Data, cấu hình scan, domain mapping và dấu hiệu nhận diện module vẫn cần rõ ràng.
+Combining Commons interfaces also does not automatically determine whether a repository belongs to JPA, MongoDB, or another module. When multiple Spring Data modules are present, scanning configuration, domain mapping, and module-detection signals must remain unambiguous.
 
-## 10. Query có `Pageable` không đồng nghĩa phải dùng toàn bộ nhánh sorting
+## 10. A Query Taking `Pageable` Does Not Require Extending the Entire Sorting Branch
 
-Giả sử một tính năng chỉ muốn tìm sản phẩm đang hoạt động theo trang. Có thể công bố một hợp đồng hẹp:
+Suppose a feature only needs to fetch active products by page. You can expose a narrow contract:
 
 ```java
 import org.springframework.data.domain.Page;
@@ -498,30 +498,30 @@ public interface ProductBrowseRepository
 }
 ```
 
-Ví dụ giả định module hỗ trợ derived query và kết quả phân trang này. Thuộc tính `active` có trong `Product` ở phần thực hành.
+This example assumes the module supports the derived query and paginated return type. The `active` property comes from `Product` in the hands-on section.
 
-Method nhận `Pageable` vì chính chữ ký query yêu cầu nó, không phải vì repository đã kế thừa `findAll(Pageable)`. Hợp đồng này không tự công bố `save` hoặc `findAll(Sort)`.
+The method takes `Pageable` because the query signature itself asks for it, not because the repository inherited `findAll(Pageable)`. This contract does not automatically expose `save` or `findAll(Sort)`.
 
-Cần phân biệt hai câu hỏi:
+Distinguish two questions:
 
-- Muốn kế thừa các method cơ sở CRUD/paging/sorting nào?
-- Muốn tự khai báo những query method có tham số và kết quả nào?
+- Which base CRUD/paging/sorting methods do you want to inherit?
+- Which query methods with their own parameters and return types do you want to declare?
 
-Sự tách nhánh từ 3.0 liên quan trực tiếp đến câu hỏi thứ nhất. Nó không loại bỏ khả năng các query method nhận tham số đặc biệt theo cơ chế của module.
+The 3.0 branch split directly concerns the first question. It does not remove the ability of query methods to accept special parameters supported by the module's mechanism.
 
-Không công bố một method ghi giúp thể hiện vai trò của API repository. Quyền truy cập dữ liệu của ứng dụng vẫn cần được thiết kế ở các tầng phù hợp.
+Omitting write methods helps express the repository API's role. Application data access permissions still must be designed in the appropriate layers.
 
-## 11. Với reactive và các mô hình khác
+## 11. Reactive and Other Models
 
-Nguyên tắc kết hợp rõ cũng áp dụng cho các cặp tương ứng:
+The explicit combination principle also applies to the corresponding pairs:
 
-| Mô hình | Nhánh CRUD | Nhánh sorting |
+| Model | CRUD branch | Sorting branch |
 | --- | --- | --- |
 | Reactor | `ReactiveCrudRepository` | `ReactiveSortingRepository` |
 | RxJava 3 | `RxJava3CrudRepository` | `RxJava3SortingRepository` |
 | Kotlin coroutine | `CoroutineCrudRepository` | `CoroutineSortingRepository` |
 
-Ví dụ base interface Reactor:
+Example Reactor base interface:
 
 ```java
 import org.springframework.data.repository.NoRepositoryBean;
@@ -535,99 +535,99 @@ public interface ReactiveCrudAndSortingRepository<T, ID>
 }
 ```
 
-Repository cụ thể phải chốt domain, ID và sử dụng module reactive tương ứng. Đổi tên interface của repository JPA không tự biến đường truy cập thành reactive.
+Concrete repositories must bind the domain, ID, and use the corresponding reactive module. Renaming a JPA repository interface does not make its access path reactive.
 
-`ReactiveSortingRepository` cung cấp `Flux<T> findAll(Sort)`. Nó không cung cấp một overload cơ sở `findAll(Pageable)` trả `Page<T>` như nhánh đồng bộ. Thiết kế phân trang reactive phải xét query và khả năng của module cụ thể. [ReactiveSortingRepository API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/reactive/ReactiveSortingRepository.html)
+`ReactiveSortingRepository` provides `Flux<T> findAll(Sort)`. It does not provide a base `findAll(Pageable)` overload returning `Page<T>` like the synchronous branch. Reactive pagination design must account for the specific query and module capabilities. [ReactiveSortingRepository API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/reactive/ReactiveSortingRepository.html)
 
-Không kết hợp nhánh CRUD đồng bộ với nhánh sorting reactive chỉ để gom đủ tên method. Cần một mô hình thực thi và các kiểu kết quả nhất quán.
+Do not combine a synchronous CRUD branch with a reactive sorting branch just to gather method names. You need a consistent execution model and return types.
 
-## 12. Chuyển mã cũ sang cấu trúc từ 3.0
+## 12. Migrating Legacy Code to the 3.0+ Structure
 
-### Bước 1: xác định hợp đồng đang được dùng
+### Step 1: Identify the Contracts Currently Used
 
-Đọc khai báo repository và các base interface. Tìm cả kiểu mà service, helper hoặc cấu hình injection sử dụng.
+Inspect repository declarations and base interfaces. Also inspect the types used by services, helpers, or injection configurations.
 
-Một repository con có thể đã được sửa, trong khi một base interface hoặc tham số service vẫn chỉ mang kiểu nhánh sorting.
+A child repository may already have been updated while a base interface or service parameter still carries only the sorting branch type.
 
-### Bước 2: liệt kê nhu cầu thực tế
+### Step 2: List Actual Needs
 
-| Mã gọi cần gì? | Khả năng cần công bố |
+| What caller code needs | Capability to expose |
 | --- | --- |
 | `save`, `deleteById` | CRUD |
-| `findById` | CRUD hoặc method đọc theo ID được công bố riêng |
+| `findById` | CRUD or an explicitly declared lookup-by-ID method |
 | `findAll()` | CRUD |
 | `findAll(Sort)` | Sorting |
-| `findAll(Pageable)` | Paging/sorting đồng bộ |
-| `findByActiveTrue(Pageable)` | Query method được khai báo và module hỗ trợ |
+| `findAll(Pageable)` | Synchronous paging/sorting |
+| `findByActiveTrue(Pageable)` | Declared query method supported by the module |
 
-Nếu mã cũ sử dụng cả hai nhóm, kết hợp cả hai nhánh là cách sửa trực tiếp.
+If legacy code used both groups, combining both branches is the direct fix.
 
-### Bước 3: chọn kiểu kết quả mong muốn
+### Step 3: Choose Desired Result Types
 
-Giữ `CrudRepository` + `PagingAndSortingRepository` nếu muốn tiếp tục hợp đồng `Iterable`. Chọn các biến thể `List` nếu muốn công bố kiểu danh sách tương ứng.
+Keep `CrudRepository` + `PagingAndSortingRepository` if you want to continue with `Iterable` contracts. Choose the `List` variants if you want to expose corresponding list types.
 
-Không coi việc chuyển sang `List` là một tối ưu hóa truy vấn tự động. Nó thay đổi kiểu kết quả công bố, chưa tự thay đổi yêu cầu lọc, sorting hoặc giới hạn dữ liệu.
+Do not treat switching to `List` as an automatic query optimization. It changes the exposed result type without changing filtering, sorting, or data bounds.
 
-### Bước 4: sửa các kiểu tham chiếu có liên quan
+### Step 4: Update Related Reference Types
 
-Kiểm tra constructor, field và tham số method ở tầng gọi. Một biến chỉ có kiểu `PagingAndSortingRepository` vẫn không thấy CRUD.
+Check constructors, fields, and method parameters in the calling layer. A variable typed solely as `PagingAndSortingRepository` still cannot see CRUD methods.
 
-Không thêm cast hoặc raw type để che lỗi method thiếu; điều chỉnh hợp đồng theo vai trò thực tế.
+Do not add casts or raw types to mask missing-method errors; adjust the contract to match its actual role.
 
-### Bước 5: xác nhận trong dự án thực hành
+### Step 5: Verify in a Hands-on Project
 
-Các điểm cần kiểm tra khi áp dụng vào một dự án đã cấu hình:
+Checklist when applying to a configured project:
 
-- Mã gọi CRUD và sorting biên dịch qua đúng kiểu repository.
-- Repository bean được tạo bởi module lưu trữ dự kiến.
-- Một thao tác lưu và đọc theo ID hoạt động với domain/ID đã chọn.
-- Kết quả sorting khớp các thuộc tính được yêu cầu.
-- Kết quả trang có đúng nội dung, kích thước và metadata theo dữ liệu thử.
-- Dữ liệu có giá trị sort trùng nhau được xét với tiêu chí phụ thích hợp.
+- Caller code for CRUD and sorting compiles against the intended repository type.
+- The repository bean is created by the expected storage module.
+- A save and lookup-by-ID operation works with the chosen domain/ID.
+- Sorting results match the requested properties.
+- Page results have the expected content, size, and metadata for the test data.
+- Data with duplicate sort values is covered with an appropriate secondary sort criterion.
 
-Đây là hướng kiểm tra khi người học áp dụng bài, không phải báo cáo rằng các ví dụ đã được chạy trên một dự án cụ thể.
+This is a verification guide for learners applying the lesson, not a report that the examples were executed against a specific project.
 
-## 13. Các nhầm lẫn thường gặp
+## 13. Common Misconceptions
 
-| Nhận định hoặc lỗi | Cách hiểu đúng |
+| Claim or error | Accurate understanding |
 | --- | --- |
-| “Có PagingAndSortingRepository thì luôn có save” | Từ 3.0 phải có thêm hợp đồng CRUD phù hợp |
-| “ListPagingAndSortingRepository đã bao gồm ListCrudRepository” | Hai nhánh này riêng nhau |
-| “Có ListCrudRepository thì findAll(Sort) dùng được” | Cần nhánh sorting hoặc một method phù hợp được công bố riêng |
-| “findAll() và findAll(Sort) cùng một hợp đồng” | Đây là hai overload; mỗi nhánh công bố nhóm method của nó |
-| “Biến service có kiểu sorting vẫn gọi được save vì bean đủ khả năng” | Trình biên dịch kiểm tra theo kiểu tĩnh của biến |
-| “Pageable đã có sort nhưng phải truyền thêm Sort cho findAll” | Overload cơ sở chỉ nhận Pageable đã chứa sort |
-| “Trả List nghĩa là đã có thứ tự” | Cần yêu cầu sort cụ thể nếu muốn một thứ tự xác định |
-| “Sorting nghĩa là chỉ lấy một trang” | Sorting không tự giới hạn số phần tử |
-| “Đổi sang JpaRepository là cách sửa cho mọi kho dữ liệu” | Interface chuyên biệt phải phù hợp module lưu trữ |
-| “Kết hợp interface tự kích hoạt auditing hoặc projection” | Các khả năng đó còn cần hợp đồng, mapping và tích hợp riêng |
+| "Having PagingAndSortingRepository always gives save" | From 3.0 onward, a matching CRUD contract must be added |
+| "ListPagingAndSortingRepository already includes ListCrudRepository" | These two branches are separate |
+| "Having ListCrudRepository makes findAll(Sort) available" | Requires the sorting branch or a separate declared method |
+| "findAll() and findAll(Sort) belong to the same contract" | These are two overloads; each branch exposes its own group of methods |
+| "A service variable with sorting type can still call save because the bean has it" | The compiler checks against the variable's static type |
+| "Pageable already has a sort, yet Sort must also be passed to findAll" | The base overload takes only Pageable, which already holds sort |
+| "Returning List means results are already sorted" | Specify an explicit sort request if deterministic order is needed |
+| "Sorting means fetching only one page" | Sorting does not automatically limit element count |
+| "Switching to JpaRepository fixes every data store" | Specialized interfaces must match the storage module |
+| "Combining interfaces automatically enables auditing or projections" | Those features still require their own contracts, mappings, and integration |
 
-Nếu gặp lỗi kiểu `Pageable` hoặc `Sort` không khớp tham số, kiểm tra import có thuộc `org.springframework.data.domain` không. Những lớp có tên giống nhau ở thư viện khác không thay thế các abstraction của Commons.
+If you encounter parameter mismatch errors with `Pageable` or `Sort`, check that imports belong to `org.springframework.data.domain`. Similarly named classes from other libraries do not replace Commons abstractions.
 
-## 14. Bài tập củng cố
+## 14. Reinforcement Exercises
 
-### Tình huống A: mất `save` sau nâng cấp
+### Scenario A: Losing `save` After an Upgrade
 
-Một repository chỉ mở rộng `PagingAndSortingRepository<Product, Long>`. Mã service gọi cả `save` và `findAll(PageRequest.of(0, 20))`.
+A repository extends only `PagingAndSortingRepository<Product, Long>`. Service code calls both `save` and `findAll(PageRequest.of(0, 20))`.
 
-**Cách sửa:** bổ sung nhánh CRUD phù hợp hoặc dùng interface chuyên biệt đã kết hợp đủ. Nếu service đang nhận kiểu sorting thuần, cần điều chỉnh kiểu đó theo nhu cầu ghi.
+**How to fix:** add the matching CRUD branch or use a specialized interface that already combines both. If the service currently accepts the pure sorting type, adjust that type to reflect the write requirement.
 
-### Tình huống B: muốn cả hai overload trả `List`
+### Scenario B: Wanting Both Overloads to Return `List`
 
-Nhóm phát triển muốn `findAll()` và `findAll(Sort)` đều trả `List<Product>`.
+The development team wants both `findAll()` and `findAll(Sort)` to return `List<Product>`.
 
-**Cách chọn:** kết hợp `ListCrudRepository` với `ListPagingAndSortingRepository`. `findAll(Pageable)` vẫn trả `Page<Product>`.
+**How to choose:** combine `ListCrudRepository` with `ListPagingAndSortingRepository`. `findAll(Pageable)` still returns `Page<Product>`.
 
-### Tình huống C: repository chỉ đọc một query
+### Scenario C: Repository Reading Only One Query
 
-Một màn hình chỉ cần `findByActiveTrue(Pageable)`, không cần ghi hay đọc toàn bộ dữ liệu.
+A screen only needs `findByActiveTrue(Pageable)` and does not need writes or full reads.
 
-**Cách chọn:** công bố query method cần thiết trong hợp đồng hẹp, với module hỗ trợ. Không bắt buộc mở rộng toàn bộ CRUD để dùng tham số Pageable trong query này.
+**How to choose:** declare the needed query method in a narrow contract with module support. You do not have to extend full CRUD just to use `Pageable` in this query.
 
-### Tình huống D: reactive sorting cần lưu dữ liệu
+### Scenario D: Reactive Sorting Needing Data Saves
 
-Một repository reactive chỉ mở rộng `ReactiveSortingRepository` nhưng mã gọi cần `save`.
+A reactive repository extends only `ReactiveSortingRepository`, yet caller code needs `save`.
 
-**Cách chọn:** kết hợp `ReactiveCrudRepository` cùng mô hình reactive và đúng module. Không đưa `CrudRepository` đồng bộ vào để lấy method lưu.
+**How to choose:** combine `ReactiveCrudRepository` within the reactive model and proper module. Do not introduce synchronous `CrudRepository` just to get a save method.
 
-Khi chọn interface từ Spring Data 3.0, hãy đọc riêng từng nhánh khả năng, kiểu kết quả và kiểu tham chiếu ở tầng gọi. Khai báo đúng phần CRUD cùng phần sorting/paging giúp repository công bố rõ những thao tác mà ứng dụng thực sự cần.
+When choosing interfaces from Spring Data 3.0 onward, examine each capability branch, result type, and caller reference type separately. Declaring the right CRUD part together with the sorting/paging part ensures the repository clearly exposes the operations your application genuinely needs.

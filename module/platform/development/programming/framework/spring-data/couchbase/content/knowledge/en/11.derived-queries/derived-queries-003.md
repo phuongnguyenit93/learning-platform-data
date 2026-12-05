@@ -1,24 +1,24 @@
-# Toán tử so sánh, khoảng giá trị và tập giá trị
+# Comparison, Range, and Value-Set Operators
 
-Trong **SPRING_DATA_COUCHBASE**, truy vấn dẫn xuất (*derived query*) cho phép thể hiện điều kiện lọc bằng tên phương thức của Spring Data repository. Ngoài so khớp bằng nhau, ứng dụng thường cần tìm document có điểm tích lũy **lớn hơn ngưỡng**, giá trị **nằm trong khoảng**, hoặc thuộc **một tập giá trị**. Các điều kiện này được khai báo bằng những hậu tố như `GreaterThan`, `Between` và `In`.
+In **SPRING_DATA_COUCHBASE**, derived queries allow you to express filter conditions using Spring Data repository method names. Beyond equality matching, applications often need to find documents whose loyalty points are **above a threshold**, whose values **fall within a range**, or that belong to **a set of values**. These conditions are declared with suffixes such as `GreaterThan`, `Between`, and `In`.
 
-Bài thuộc chương **Truy vấn dẫn xuất** và tập trung vào **toán tử so sánh, khoảng giá trị và tập giá trị**. Trong Couchbase, Spring Data diễn giải thuộc tính Java, ánh xạ sang trường JSON rồi tạo truy vấn **SQL++**. Để sử dụng đúng các toán tử, phải quan tâm đến kiểu dữ liệu, ranh giới bao gồm/không bao gồm, `NULL`/`MISSING`, index và độ mới của chỉ mục sau khi ghi. Đây là một mắt xích trong việc xây dựng tầng truy cập Couchbase với document mapping, repository, `CouchbaseTemplate`; thiết kế bucket/scope/collection, TTL, CAS, giao dịch và reactive vẫn ảnh hưởng đến hành vi vận hành toàn hệ thống.
+This lesson belongs to the **Derived Queries** chapter and focuses on **comparison, range, and value-set operators**. In Couchbase, Spring Data interprets Java properties, maps them to JSON fields, and builds a **SQL++** query. To use these operators properly, you must pay attention to data types, inclusive vs. exclusive bounds, `NULL`/`MISSING`, indexes, and index freshness after writes. This is one link in building a Couchbase data access layer with document mapping, repositories, and `CouchbaseTemplate`; bucket/scope/collection design, TTL, CAS, transactions, and reactive APIs still influence system-wide operational behavior.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Viết và giải thích các phương thức `findBy...GreaterThan`, `GreaterThanEqual`, `LessThan`, `LessThanEqual`, `Between` và `In`.
-2. Phân biệt `>` với `>=`, `<` với `<=`, cũng như xác định hai biên của `BETWEEN`.
-3. Sử dụng tham số tập giá trị đúng cách, kể cả khi input rỗng hoặc chứa giá trị trùng lặp.
-4. Kết hợp các toán tử với `And`/`Or` mà không làm sai thứ tự tham số hoặc nhóm điều kiện.
-5. Giải thích những tình huống bất ngờ do kiểu JSON, `NULL`/`MISSING` và query consistency.
-6. Thiết kế index tương ứng với truy vấn equality + range, đồng thời kiểm thử các giá trị biên.
-7. Biết khi nào nên viết SQL++ tường minh qua `@Query` hoặc `CouchbaseTemplate`.
+1. Write and explain `findBy...GreaterThan`, `GreaterThanEqual`, `LessThan`, `LessThanEqual`, `Between`, and `In` methods.
+2. Distinguish `>` from `>=`, `<` from `<=`, as well as identify the two bounds of `BETWEEN`.
+3. Use value-set parameters properly, including when input is empty or contains duplicate values.
+4. Combine operators with `And`/`Or` without breaking parameter order or condition grouping.
+5. Explain unexpected situations caused by JSON types, `NULL`/`MISSING`, and query consistency.
+6. Design indexes suited to equality + range queries while testing boundary values.
+7. Recognize when to write explicit SQL++ via `@Query` or `CouchbaseTemplate`.
 
-## 2. Bối cảnh ví dụ: phân nhóm khách hàng
+## 2. Example Context: Customer Segmentation
 
-Giả sử hệ thống CRM sử dụng bucket `app`, scope `crm` và collection `customers`. Mỗi document có thông tin trạng thái, thành phố, điểm tích lũy và tổng chi tiêu (đơn vị nhỏ nhất của tiền tệ để tránh lưu số thực làm tiền):
+Suppose a CRM system uses bucket `app`, scope `crm`, and collection `customers`. Each document holds status, city, loyalty points, and total spending (stored in the smallest currency unit to avoid floating-point numbers for money):
 
 ```json
 {
@@ -29,7 +29,7 @@ Giả sử hệ thống CRM sử dụng bucket `app`, scope `crm` và collection
 }
 ```
 
-Một entity Java có thể viết như sau:
+A Java entity can be written as follows:
 
 ```java
 package example.crm;
@@ -61,16 +61,16 @@ public class Customer {
     private Long totalSpentMinor;
 
     protected Customer() {
-        // Cho Spring Data mapping.
+        // For Spring Data mapping.
     }
 
-    // Constructor nghiệp vụ, getters/setters được lược bỏ.
+    // Business constructors and getters/setters omitted.
 }
 ```
 
-Đặt tên phương thức theo **thuộc tính Java**, không theo tên field lưu trong JSON: `LoyaltyPoints` là phần tên tương ứng với `loyaltyPoints`, còn `loyalty_points` được giải quyết qua `@Field`.
+Name methods after **Java properties**, not JSON field names: `LoyaltyPoints` corresponds to `loyaltyPoints`, while `loyalty_points` is resolved via `@Field`.
 
-Mẫu repository:
+Sample repository:
 
 ```java
 package example.crm;
@@ -104,31 +104,31 @@ public interface CustomerRepository
 }
 ```
 
-**Lưu ý phiên bản:** Bộ từ khóa có thể khác nhau giữa các Spring Data module và các phiên bản Spring Data Couchbase. Các ví dụ dùng cú pháp dẫn xuất phổ biến; trước khi triển khai trên phiên bản cụ thể, xác minh các từ khóa được Couchbase repository hỗ trợ và kiểm tra câu SQL++ được sinh ra. Không suy diễn rằng mọi từ khóa của Spring Data JPA hoạt động giống hệt trên Couchbase.
+**Version note:** Supported keyword sets can vary across Spring Data modules and Spring Data Couchbase versions. These examples use common derived query syntax; before deploying on a specific version, verify the keywords supported by Couchbase repositories and inspect the generated SQL++. Do not assume every Spring Data JPA keyword works identically in Couchbase.
 
-## 3. Các toán tử so sánh lớn hơn và nhỏ hơn
+## 3. Greater-Than and Less-Than Comparison Operators
 
-### 3.1. Bảng đối chiếu chính xác về ranh giới
+### 3.1. Exact Boundary Comparison Table
 
-| Hậu tố phương thức | Ý nghĩa toán học | SQL++ minh họa | Có lấy giá trị đúng bằng ngưỡng? |
+| Method suffix | Mathematical meaning | Illustrative SQL++ | Includes exact threshold value? |
 | --- | --- | --- | --- |
-| `GreaterThan` | `x > p` | `x > $p` | Không |
-| `GreaterThanEqual` | `x >= p` | `x >= $p` | Có |
-| `LessThan` | `x < p` | `x < $p` | Không |
-| `LessThanEqual` | `x <= p` | `x <= $p` | Có |
+| `GreaterThan` | `x > p` | `x > $p` | No |
+| `GreaterThanEqual` | `x >= p` | `x >= $p` | Yes |
+| `LessThan` | `x < p` | `x < $p` | No |
+| `LessThanEqual` | `x <= p` | `x <= $p` | Yes |
 
-Giả sử có các mức điểm `99`, `100`, `101`. Khi truyền tham số `100`, kết quả như sau:
+Suppose point values are `99`, `100`, `101`. When passing argument `100`, the results are:
 
-| Điều kiện | 99 | 100 | 101 |
+| Condition | 99 | 100 | 101 |
 | --- | :---: | :---: | :---: |
 | `GreaterThan(100)` | ✗ | ✗ | ✓ |
 | `GreaterThanEqual(100)` | ✗ | ✓ | ✓ |
 | `LessThan(100)` | ✓ | ✗ | ✗ |
 | `LessThanEqual(100)` | ✓ | ✓ | ✗ |
 
-Đây là điểm dễ sai nhất trong yêu cầu nghiệp vụ. Câu “hơn 100 điểm” tương ứng với `> 100`; câu “từ 100 điểm trở lên” tương ứng với `>= 100`.
+This is one of the easiest mistakes to make in business requirements. The phrase "more than 100 points" corresponds to `> 100`; "100 points or more" corresponds to `>= 100`.
 
-### 3.2. Ví dụ gọi repository
+### 3.2. Repository Call Examples
 
 ```java
 List<Customer> above100 =
@@ -144,49 +144,49 @@ List<Customer> atMost100 =
     repository.findByLoyaltyPointsLessThanEqual(100);
 ```
 
-Ví dụ SQL++ biểu đạt logic của `findByLoyaltyPointsGreaterThan(100)`:
+Illustrative SQL++ expressing the logic of `findByLoyaltyPointsGreaterThan(100)`:
 
 ```sql
--- Chỉ minh họa điều kiện, không phải SQL++ nguyên văn Spring Data sinh ra.
+-- Illustrates the condition only, not the verbatim SQL++ generated by Spring Data.
 SELECT c.*
 FROM `app`.`crm`.`customers` AS c
 WHERE c.`loyalty_points` > $minPoints;
 ```
 
-Spring Data có thể thêm điều kiện phân biệt loại entity, field metadata của document và các binding tham số khác. Khi tối ưu index, dùng truy vấn thực sự xuất hiện trong log hoặc cấu hình truy vấn của phiên bản đang triển khai.
+Spring Data may add an entity-type discriminator condition, document metadata fields, and different parameter bindings. When tuning indexes, use the actual query that appears in logs or query configuration for your deployed version.
 
-### 3.3. Kết hợp điều kiện bằng nhau với điều kiện khoảng
+### 3.3. Combining Equality with a Range Condition
 
 ```java
 List<Customer> activeAbove100 =
     repository.findByStatusAndLoyaltyPointsGreaterThan("ACTIVE", 100);
 ```
 
-Ý nghĩa:
+Meaning:
 
 ```sql
 WHERE c.`status` = "ACTIVE"
   AND c.`loyalty_points` > 100
 ```
 
-Chỉ thay `GreaterThan` bằng `GreaterThanEqual` khi thật sự muốn đưa giá trị biên vào tập kết quả. Không chọn hậu tố theo cảm giác: thay đổi này ảnh hưởng trực tiếp đến tập khách hàng được gắn nhãn, tính điểm hoặc cấp quyền.
+Only replace `GreaterThan` with `GreaterThanEqual` when you truly want the boundary value included in the result set. Do not pick suffixes by guesswork: this change directly alters which customers are tagged, scored, or granted permissions.
 
-### 3.4. So sánh số, chuỗi và thời gian
+### 3.4. Comparing Numbers, Strings, and Timestamps
 
-Toán tử quan hệ có thể có ý nghĩa khác nhau theo kiểu JSON:
+Relational operators can behave differently depending on the JSON type:
 
-- Với số, `100 > 99` diễn đạt thứ tự số học.
-- Với chuỗi, kết quả sắp xếp/so sánh theo quy tắc của SQL++ và collation tương ứng, không nên giả định giống thứ tự ngôn ngữ tự nhiên.
-- Với thời gian, phải thống nhất kiểu lưu trữ và định dạng. Nếu lưu chuỗi ISO 8601, cần chuẩn hóa múi giờ và định dạng; không dựa vào so sánh chuỗi khi dữ liệu thời gian có nhiều kiểu trình bày khác nhau.
-- Với tiền, ưu tiên một biểu diễn số nguyên đơn vị nhỏ nhất phù hợp hoặc một quy ước biểu diễn đáng tin cậy; tránh dùng `double` cho logic chính xác về tiền.
+- For numbers, `100 > 99` expresses numeric order.
+- For strings, comparison/sorting follows SQL++ rules and the corresponding collation; do not assume it matches natural-language order.
+- For timestamps, keep storage type and format consistent. If storing ISO 8601 strings, normalize timezone and format; do not rely on string comparisons when timestamp data has mixed representations.
+- For money, prefer an appropriate integer representation in the smallest currency unit or a reliable representation convention; avoid `double` for exact monetary logic.
 
-Không mặc định rằng property Java kiểu `Instant` có thể so sánh giống nhau trên mọi cách cấu hình converter Couchbase. Kiểm tra **giá trị JSON thực tế** trong collection trước khi xây dựng bộ lọc thời gian.
+Do not assume a Java `Instant` property compares identically across all Couchbase converter configurations. Inspect the **actual JSON values** in the collection before building time-based filters.
 
-## 4. Khoảng giá trị với `Between`
+## 4. Value Ranges with `Between`
 
-### 4.1. Hai ranh giới của khoảng
+### 4.1. Both Bounds of the Range
 
-Phương thức:
+Method:
 
 ```java
 List<Customer> findByLoyaltyPointsBetween(
@@ -195,30 +195,30 @@ List<Customer> findByLoyaltyPointsBetween(
 );
 ```
 
-Lời gọi:
+Call:
 
 ```java
 List<Customer> group =
     repository.findByLoyaltyPointsBetween(100, 150);
 ```
 
-thể hiện khoảng đóng trong cú pháp SQL++ thông thường:
+represents a closed interval in standard SQL++ syntax:
 
 ```sql
 WHERE c.`loyalty_points` BETWEEN 100 AND 150
 ```
 
-Với SQL++ `BETWEEN a AND b`, hai cận được **bao gồm** khi áp dụng đúng ngữ nghĩa khoảng này. Vì vậy giá trị `100`, `125` và `150` đều thỏa; `99` và `151` thì không.
+With SQL++ `BETWEEN a AND b`, both bounds are **inclusive** when this range semantics applies. Therefore `100`, `125`, and `150` all match; `99` and `151` do not.
 
-| Điểm | `Between(100, 150)` | Giải thích |
+| Points | `Between(100, 150)` | Explanation |
 | ---: | :---: | --- |
-| 99 | ✗ | Nhỏ hơn cận dưới |
-| 100 | ✓ | Đúng cận dưới |
-| 125 | ✓ | Bên trong |
-| 150 | ✓ | Đúng cận trên |
-| 151 | ✗ | Vượt cận trên |
+| 99 | ✗ | Below lower bound |
+| 100 | ✓ | Equals lower bound |
+| 125 | ✓ | Inside range |
+| 150 | ✓ | Equals upper bound |
+| 151 | ✗ | Above upper bound |
 
-Nếu yêu cầu là **100 ≤ điểm < 150**, `Between(100, 150)` sẽ không diễn đạt đúng vì lấy cả 150. Khi đó cân nhắc kết hợp `GreaterThanEqual` với `LessThan`:
+If the requirement is **100 ≤ points < 150**, `Between(100, 150)` will not express it accurately because it includes 150. In that case, consider combining `GreaterThanEqual` and `LessThan`:
 
 ```java
 List<Customer>
@@ -228,11 +228,11 @@ findByLoyaltyPointsGreaterThanEqualAndLoyaltyPointsLessThan(
 );
 ```
 
-Lời gọi `(100, 150)` nhằm diễn đạt `100 <= loyalty_points AND loyalty_points < 150`. Ví dụ này còn cho thấy cùng một property có thể xuất hiện hai lần trong tên phương thức với hai toán tử khác nhau.
+Calling `(100, 150)` expresses `100 <= loyalty_points AND loyalty_points < 150`. This example also demonstrates that the same property can appear twice in a method name with two different operators.
 
-### 4.2. Cận dưới lớn hơn cận trên
+### 4.2. Lower Bound Greater Than Upper Bound
 
-Đầu vào `Between(150, 100)` không có ý nghĩa khoảng tăng dần như mong đợi. Không nên trông chờ Spring Data tự đổi thứ tự cận. Xử lý trước khi gọi repository:
+An input like `Between(150, 100)` does not form an ascending range as expected. Do not rely on Spring Data to swap bounds automatically. Validate before calling the repository:
 
 ```java
 public List<Customer> findCustomersByPointRange(
@@ -241,22 +241,22 @@ public List<Customer> findCustomersByPointRange(
     CustomerRepository repository
 ) {
     if (lower == null || upper == null) {
-        throw new IllegalArgumentException("Phải nhập đủ hai cận");
+        throw new IllegalArgumentException("Both bounds must be provided");
     }
     if (lower > upper) {
         throw new IllegalArgumentException(
-            "Cận dưới không được lớn hơn cận trên"
+            "Lower bound must not be greater than upper bound"
         );
     }
     return repository.findByLoyaltyPointsBetween(lower, upper);
 }
 ```
 
-Nếu ứng dụng chấp nhận khoảng một điểm duy nhất, `Between(100, 100)` có thể lấy các document có điểm đúng 100. Nếu nghiệp vụ không cho phép khoảng có hai cận bằng nhau, điều kiện validation phải rõ ràng tại service.
+If the application permits a single-point range, `Between(100, 100)` can match documents with points equal to 100. If business rules disallow equal bounds, validation in the service layer must be explicit.
 
-### 4.3. Khoảng ngày giờ: nửa mở thường phù hợp hơn
+### 4.3. Date-Time Ranges: Half-Open Intervals Are Usually Safer
 
-Một màn hình thống kê yêu cầu đơn hàng trong **ngày 25/11 theo giờ Việt Nam**. Cách diễn đạt khoảng ngày giờ thường dễ an toàn hơn với dạng:
+A reporting screen asks for orders on **November 25 in Vietnam time**. Date-time ranges are generally safer when expressed as:
 
 ```text
 createdAt >= startOfDay
@@ -264,13 +264,13 @@ AND
 createdAt < startOfNextDay
 ```
 
-Khoảng `[start, nextStart)` tránh phải tạo “thời điểm cuối ngày” theo độ chính xác mili giây/nano giây. Tuy nhiên, cần:
+The interval `[start, nextStart)` avoids constructing an "end-of-day instant" at millisecond or nanosecond precision. However, you need to:
 
-1. Xác định múi giờ nghiệp vụ và chuyển hai thời điểm cận về biểu diễn được lưu trong Couchbase.
-2. Áp dụng converter/kiểu dữ liệu nhất quán giữa document JSON và tham số truy vấn.
-3. Kiểm tra cách phiên bản Spring Data Couchbase hỗ trợ derived query trên trường thời gian.
+1. Determine the business timezone and convert both boundary instants into the representation stored in Couchbase.
+2. Apply consistent converters/data types between JSON documents and query parameters.
+3. Verify how your Spring Data Couchbase version supports derived queries on temporal fields.
 
-Ví dụ chữ ký thể hiện ý định nếu entity có property `createdAt`:
+Example signature showing the intent if an entity has a `createdAt` property:
 
 ```java
 List<Order> findByCreatedAtGreaterThanEqualAndCreatedAtLessThan(
@@ -279,19 +279,19 @@ List<Order> findByCreatedAtGreaterThanEqualAndCreatedAtLessThan(
 );
 ```
 
-`Order` chỉ là entity minh họa cho bài toán thời gian; ví dụ không yêu cầu tạo entity hoặc collection ngoài phạm vi tài liệu. Nếu converter và kiểu lưu trữ ngày giờ của ứng dụng khác dự kiến, có thể dùng `@Query` với biểu thức SQL++ tương thích.
+`Order` is only an illustrative entity for the temporal use case; the example does not require creating an entity or collection outside the scope of this guide. If your application's converters and date-time storage format differ from expectations, use `@Query` with a compatible SQL++ expression.
 
-## 5. Tập giá trị với `In`
+## 5. Value Sets with `In`
 
-### 5.1. Một property khớp với nhiều giá trị
+### 5.1. One Property Matching Multiple Values
 
-Giả sử cần tìm khách hàng ở một trong ba thành phố:
+Suppose you need to find customers in one of three cities:
 
 ```java
 List<Customer> findByCityIn(java.util.Collection<String> cities);
 ```
 
-Gọi:
+Call:
 
 ```java
 List<Customer> customers = repository.findByCityIn(
@@ -299,17 +299,17 @@ List<Customer> customers = repository.findByCityIn(
 );
 ```
 
-Điều kiện ý tưởng:
+Conceptual condition:
 
 ```sql
 WHERE c.`city` IN ["HANOI", "DANANG", "HCM"]
 ```
 
-Đây là biểu thức kiểm tra **một trường** thuộc một tập giá trị. Nó khác với `city = "HANOI" AND city = "DANANG"`, điều kiện mà một giá trị đơn thường không thể đồng thời thỏa.
+This expression checks whether **one field** belongs to a set of values. It differs from `city = "HANOI" AND city = "DANANG"`, a condition that a single scalar value normally cannot satisfy simultaneously.
 
-Với tập giá trị cho trước, `In` giúp tránh nối chuỗi tên phương thức `findByCityOrCityOrCity...`. Số lượng phần tử nằm trong tham số của phương thức, không bị cố định bởi tên method.
+Given a set of values, `In` avoids chaining `findByCityOrCityOrCity...` in the method name. The number of elements lives in the method argument rather than being fixed by the method name.
 
-### 5.2. Kết hợp tập giá trị với điều kiện khác
+### 5.2. Combining a Value Set with Other Conditions
 
 ```java
 List<Customer> activeInSelectedCities =
@@ -319,14 +319,14 @@ List<Customer> activeInSelectedCities =
     );
 ```
 
-Ý nghĩa:
+Meaning:
 
 ```sql
 WHERE c.`status` = "ACTIVE"
   AND c.`city` IN ["HANOI", "DANANG"]
 ```
 
-Nếu thêm khoảng điểm:
+If you also add a point range:
 
 ```java
 List<Customer> findByStatusAndCityInAndLoyaltyPointsBetween(
@@ -337,23 +337,23 @@ List<Customer> findByStatusAndCityInAndLoyaltyPointsBetween(
 );
 ```
 
-thì thứ tự tham số phải là **status → cities → lower → upper**. Không cần làm phức tạp tên phương thức khi chỉ có hai hoặc ba điều kiện rõ ràng; nhưng nếu tập bộ lọc thay đổi động theo request thì dùng API truy vấn tường minh sẽ dễ bảo trì hơn.
+then the parameter order must be **status → cities → lower → upper**. There is no need to overcomplicate method names when there are only two or three clear conditions; however, if the filter set changes dynamically per request, an explicit query API is easier to maintain.
 
-### 5.3. Trường hợp tập rỗng, null và trùng lặp
+### 5.3. Empty Sets, Nulls, and Duplicates
 
-Những trường hợp không nên bỏ qua:
+Cases that should not be overlooked:
 
-| Đầu vào | Vấn đề | Quy tắc tầng service nên xác định |
+| Input | Issue | Rule the service layer should define |
 | --- | --- | --- |
-| `[]` | Không có giá trị nào được chọn. | Có thể trả tập rỗng trước truy vấn nếu đó là ý định nghiệp vụ. |
-| `null` | Không có danh sách được cung cấp. | Phân biệt “không áp dụng filter” với “input không hợp lệ”. |
-| `["HANOI", "HANOI"]` | Trùng giá trị. | Có thể loại trùng trước khi gọi repository. |
-| Danh sách quá dài | Tăng kích thước tham số/truy vấn và chi phí thực thi. | Đặt giới hạn hợp lý; cân nhắc mô hình truy vấn khác nếu cần. |
-| Tập chứa `null` | Ngữ nghĩa SQL++ có thể không giống giá trị thường. | Tách xử lý null/missing một cách có chủ đích. |
+| `[]` | No values selected. | Can return an empty result before querying if that is the business intent. |
+| `null` | No list provided. | Distinguish "filter not applied" from "invalid input". |
+| `["HANOI", "HANOI"]` | Duplicate values. | Can deduplicate before calling the repository. |
+| Overly long list | Increases parameter/query size and execution cost. | Enforce reasonable limits; consider another query model if needed. |
+| Set containing `null` | SQL++ semantics may differ from regular values. | Handle null/missing intentionally in separate logic. |
 
-Đừng dựa vào hành vi ngầm khi truyền collection rỗng hoặc null cho repository, vì có thể phụ thuộc phiên bản. Tầng service nên đưa ra hợp đồng đầu vào rõ ràng.
+Do not rely on implicit behavior when passing an empty or null collection to a repository, as it can vary by version. The service layer should enforce a clear input contract.
 
-Ví dụ tách trạng thái rỗng theo quy tắc “không chọn thành phố nào ⇒ không có kết quả”:
+Example handling an empty state under the rule "no city selected ⇒ no results":
 
 ```java
 public List<Customer> findInCities(
@@ -361,7 +361,7 @@ public List<Customer> findInCities(
     CustomerRepository repository
 ) {
     if (cities == null) {
-        throw new IllegalArgumentException("cities không được null");
+        throw new IllegalArgumentException("cities must not be null");
     }
     if (cities.isEmpty()) {
         return java.util.List.of();
@@ -370,22 +370,22 @@ public List<Customer> findInCities(
 }
 ```
 
-### 5.4. Phủ định tập giá trị: `NotIn`
+### 5.4. Negating a Value Set: `NotIn`
 
-Trong Spring Data, `NotIn` thường biểu đạt “giá trị không nằm trong tập”:
+In Spring Data, `NotIn` typically expresses "value is not in the set":
 
 ```java
-// Chỉ dùng khi phiên bản Spring Data Couchbase thực tế hỗ trợ.
+// Use only when your actual Spring Data Couchbase version supports it.
 List<Customer> findByStatusNotIn(
     java.util.Collection<String> excludedStatuses
 );
 ```
 
-Trong SQL++ cần đặc biệt chú ý đến `NULL`/`MISSING` và ngữ nghĩa ba trị. `NOT IN` không đồng nghĩa “mọi document ngoài tập đều được lấy”, nhất là khi trường bị thiếu hoặc mảng đầu vào chứa null. Hãy kiểm thử các trường hợp này; nếu cần logic loại trừ chính xác, dùng `@Query` và diễn đạt điều kiện tường minh.
+In SQL++, pay special attention to `NULL`/`MISSING` and three-valued logic. `NOT IN` does not mean "every document outside the set is returned," especially when a field is missing or the input array contains null. Test these cases; if exact exclusion logic is required, use `@Query` and write the condition explicitly.
 
-## 6. Ví dụ dữ liệu kiểm tra ranh giới
+## 6. Sample Data for Boundary Testing
 
-Giả sử `customers` có các bản ghi:
+Suppose `customers` contains the following records:
 
 | ID | `status` | `city` | `loyalty_points` |
 | --- | --- | --- | ---: |
@@ -396,9 +396,9 @@ Giả sử `customers` có các bản ghi:
 | `c05` | ACTIVE | HCM | 151 |
 | `c06` | ACTIVE | DANANG | 200 |
 
-Đối chiếu **tập ID** cần trả về:
+Verify the **set of IDs** that should be returned:
 
-| Gọi repository | Tập ID mong đợi |
+| Repository call | Expected ID set |
 | --- | --- |
 | `findByLoyaltyPointsGreaterThan(100)` | `{c03, c04, c05, c06}` |
 | `findByLoyaltyPointsGreaterThanEqual(100)` | `{c02, c03, c04, c05, c06}` |
@@ -409,19 +409,19 @@ Giả sử `customers` có các bản ghi:
 | `findByStatusAndLoyaltyPointsBetween("ACTIVE", 100, 150)` | `{c02, c03}` |
 | `findByStatusAndCityIn("ACTIVE", List.of("HANOI", "DANANG"))` | `{c01, c02, c03, c06}` |
 
-Các tập ID được viết không theo thứ tự: nếu không khai báo `Sort`/`OrderBy` thì SQL++ không đảm bảo thứ tự ổn định.
+ID sets are written unordered: without `Sort`/`OrderBy`, SQL++ does not guarantee a stable order.
 
-### 6.1. `Between` và `In` không thay thế hoàn toàn cho nhau
+### 6.1. `Between` and `In` Are Not Interchangeable
 
-- `Between(100, 150)` chấp nhận **mọi điểm trong khoảng**: 100, 101, 102, ..., 150.
-- `In([100, 150])` chỉ chấp nhận **hai giá trị cụ thể** là 100 và 150.
-- `In([100, 150, 200])` bao gồm 200, dù nằm ngoài khoảng 100–150.
+- `Between(100, 150)` accepts **every value in the interval**: 100, 101, 102, ..., 150.
+- `In([100, 150])` accepts **only two specific values**: 100 and 150.
+- `In([100, 150, 200])` includes 200, even though it lies outside 100–150.
 
-Một lỗi dễ mắc là dùng `In` khi sản phẩm yêu cầu dải liên tục, hoặc dùng `Between` khi chỉ có vài mã/nhãn rời rạc.
+A common mistake is using `In` when the product requires a continuous range, or using `Between` when there are only a few discrete codes/labels.
 
-### 6.2. Nhiều điều kiện cùng property
+### 6.2. Multiple Conditions on the Same Property
 
-Muốn khoảng nửa mở `100 ≤ points < 150`, ý định có thể đặt tên:
+To represent the half-open interval `100 ≤ points < 150`, the intent can be named:
 
 ```java
 List<Customer>
@@ -431,11 +431,11 @@ findByLoyaltyPointsGreaterThanEqualAndLoyaltyPointsLessThan(
 );
 ```
 
-Tập kết quả mẫu sẽ là `{c02, c03}`, không bao gồm `c04` ở đúng cận trên 150.
+The sample result set will be `{c02, c03}`, excluding `c04` at the upper bound of 150.
 
-## 7. `And` và `Or` kết hợp toán tử so sánh
+## 7. `And` and `Or` Combined with Comparison Operators
 
-Các toán tử quan hệ áp dụng cho **property ngay trước hậu tố**:
+Relational operators apply to the **property immediately preceding the suffix**:
 
 ```java
 List<Customer> findByStatusAndLoyaltyPointsGreaterThan(
@@ -443,9 +443,9 @@ List<Customer> findByStatusAndLoyaltyPointsGreaterThan(
 );
 ```
 
-nghĩa là `status = ? AND loyalty_points > ?`.
+meaning `status = ? AND loyalty_points > ?`.
 
-Nếu thêm `Or`:
+If you add `Or`:
 
 ```java
 List<Customer> findByStatusAndLoyaltyPointsGreaterThanOrCity(
@@ -453,7 +453,7 @@ List<Customer> findByStatusAndLoyaltyPointsGreaterThanOrCity(
 );
 ```
 
-cách đọc hợp lý của parser Spring Data là:
+Spring Data's parser reasonably interprets this as:
 
 ```text
 (status = ? AND loyalty_points > ?)
@@ -461,7 +461,7 @@ OR
 (city = ?)
 ```
 
-Đây **khác** với:
+This is **different** from:
 
 ```text
 status = ?
@@ -469,13 +469,13 @@ AND
 (loyalty_points > ? OR city = ?)
 ```
 
-Trong bài toán lọc phân khúc, hai biểu thức có thể trả về tập khách hàng khác nhau đáng kể. Nếu cần dấu ngoặc tùy ý, điều kiện động hoặc nhóm `OR` lớn, ưu tiên `@Query` có SQL++ tường minh để người đọc xác minh logic dễ dàng.
+In segmentation filtering, the two expressions can return substantially different customer sets. If you need arbitrary parentheses, dynamic conditions, or large `OR` groups, prefer `@Query` with explicit SQL++ so readers can easily verify the logic.
 
-## 8. Kiểu dữ liệu, `NULL` và `MISSING`
+## 8. Data Types, `NULL`, and `MISSING`
 
-Couchbase lưu dữ liệu dạng JSON nên cùng một field có thể bị thiếu, có `null`, hoặc tồn tại với kiểu khác dự kiến.
+Couchbase stores data as JSON, so the same field can be absent, `null`, or present with an unexpected type.
 
-Giả sử hai document:
+Consider two documents:
 
 ```json
 {"status": "ACTIVE", "loyalty_points": null}
@@ -485,28 +485,28 @@ Giả sử hai document:
 {"status": "ACTIVE"}
 ```
 
-Trong SQL++:
+In SQL++:
 
-- `NULL` là giá trị null được lưu rõ ràng.
-- `MISSING` biểu thị field không tồn tại.
-- So sánh số học như `loyalty_points > 100` trên `NULL`/`MISSING` không được hiểu là một phép so sánh bình thường trả `true`; các document này thường không vượt qua điều kiện `WHERE`.
-- Một field dạng `"loyalty_points": "120"` là **chuỗi**; không nên giả định nó được xử lý như số 120 trong mọi biểu thức so sánh.
+- `NULL` is an explicitly stored null value.
+- `MISSING` indicates the field does not exist.
+- Numeric comparisons like `loyalty_points > 100` against `NULL`/`MISSING` do not evaluate to `true` like normal comparisons; these documents generally fail the `WHERE` filter.
+- A field like `"loyalty_points": "120"` is a **string**; do not assume it is treated like the number 120 in every comparison expression.
 
-Vì vậy, không dùng `findByLoyaltyPointsLessThan(100)` như một cách kiểm tra “khách hàng chưa đủ điểm” nếu nghiệp vụ còn xem **chưa có điểm** là trường hợp riêng. Hãy thiết kế quy tắc cụ thể để tách giá trị số, null và thiếu field.
+Therefore, do not use `findByLoyaltyPointsLessThan(100)` as a check for "customers without enough points" if business rules treat **no points recorded yet** as a distinct case. Design explicit rules to separate numeric values, nulls, and missing fields.
 
-Nếu cần tìm document thiếu trường, cần kiểm tra khả năng hỗ trợ của từ khóa `IsNull` và SQL++ thực tế. SQL++ phân biệt `IS NULL` với `IS MISSING`; một số trường hợp nên dùng `@Query` thay vì hy vọng derived query tự gộp hai khái niệm.
+If you need to find documents missing a field, check the support of the `IsNull` keyword and the actual generated SQL++. SQL++ distinguishes `IS NULL` from `IS MISSING`; in some cases `@Query` is preferable to hoping a derived query merges the two concepts.
 
-### 8.1. Vì sao kiểu dữ liệu lẫn lộn nguy hiểm?
+### 8.1. Why Mixed Data Types Are Dangerous
 
-Với các giá trị `99`, `"100"`, `101`, giả định tất cả đều là số khi chạy `Between(100, 150)` có thể dẫn đến kết quả khác mong đợi. Thực tế, SQL++ thực thi trên JSON của Couchbase **trước khi** ánh xạ kết quả thành entity Java. Mapper không thể sửa ý nghĩa điều kiện phía server khi field được lưu sai kiểu.
+With values `99`, `"100"`, `101`, assuming all are numbers when running `Between(100, 150)` can yield unexpected results. In reality, SQL++ executes against Couchbase JSON **before** mapping results into Java entities. The mapper cannot fix server-side condition semantics when a field was stored with the wrong type.
 
-Hướng xử lý là chuẩn hóa dữ liệu ngay tại bước ghi, migration dữ liệu không đồng nhất, validation và xây dựng test trên document JSON đại diện.
+The solution is normalizing data at write time, migrating inconsistent data, validating inputs, and writing tests on representative JSON documents.
 
-## 9. Index cho equality, range và `IN`
+## 9. Indexes for Equality, Range, and `IN`
 
-Truy vấn derived query theo trường nội dung thường dùng SQL++ và cần index phù hợp để thực thi hiệu quả. Phần này không nhằm tạo ra một index cho mọi phương thức, mà giải thích cách ánh xạ **mẫu điều kiện** sang **thứ tự khóa index**.
+Derived queries on content fields usually execute via SQL++ and require appropriate indexes to run efficiently. This section does not prescribe creating an index for every method, but explains how to map **condition patterns** to **index key order**.
 
-Giả sử câu SQL++ được Spring Data sinh ra có điều kiện phân biệt loại entity qua field `_class`. Một index minh họa:
+Suppose Spring Data generates SQL++ with an entity-type discriminator condition on `_class`. An illustrative index:
 
 ```sql
 CREATE INDEX ix_customers_type_status_points
@@ -517,7 +517,7 @@ ON `app`.`crm`.`customers`(
 );
 ```
 
-Index này có thể phục vụ bộ lọc:
+This index can serve the filter:
 
 ```sql
 WHERE c.`_class` = "example.crm.Customer"
@@ -525,17 +525,17 @@ WHERE c.`_class` = "example.crm.Customer"
   AND c.`loyalty_points` BETWEEN 100 AND 150
 ```
 
-**Các tên, giá trị và discriminator ở đây chỉ minh họa.** Spring Data Couchbase có thể sinh điều kiện type khác hoặc không dùng giả định `_class` như trên. Dùng SQL++ thực tế và tài liệu cấu hình entity của ứng dụng để quyết định index phù hợp.
+**Names, values, and the discriminator here are illustrative only.** Spring Data Couchbase may generate a different type condition or not follow the `_class` assumption above. Use the actual SQL++ and your application's entity configuration to decide on suitable indexes.
 
-Một số nguyên tắc thực hành:
+Practical guidelines:
 
-1. **Equality trước, range sau:** Với điều kiện `status = ? AND loyalty_points > ?`, index trên các trường bình đẳng rồi trường range thường là điểm khởi đầu hợp lý.
-2. **Tiền tố của index:** Nếu index theo `(_class, status, loyalty_points)`, điều kiện chỉ theo `loyalty_points` có thể không tận dụng được index một cách hiệu quả vì thiếu bộ lọc theo các khóa đứng trước.
-3. **`IN` cũng có chi phí:** Số giá trị tăng có thể thay đổi số lượng phần index được quét. Không mặc định `IN` với hàng chục nghìn giá trị là lựa chọn tốt.
-4. **Sắp xếp và phân trang:** `ORDER BY` có thể làm tăng chi phí nếu index không hỗ trợ. Trước khi thêm khóa sort vào index, kiểm tra kế hoạch thực thi.
-5. **Chi phí bảo trì:** Index ảnh hưởng đến ghi, tài nguyên và thời gian xây dựng; nên tái sử dụng index khi phù hợp.
+1. **Equality first, range second:** For `status = ? AND loyalty_points > ?`, an index starting with equality fields followed by the range field is usually a sound starting point.
+2. **Index prefixes:** With an index on `(_class, status, loyalty_points)`, a filter on `loyalty_points` alone may not use the index effectively because leading keys are missing.
+3. **`IN` also has a cost:** Increasing the number of values changes how much of the index is scanned. Do not assume `IN` with tens of thousands of values is a good choice.
+4. **Sorting and pagination:** `ORDER BY` can add overhead if the index does not support it. Inspect the execution plan before adding sort keys to an index.
+5. **Maintenance cost:** Indexes affect writes, resources, and build time; reuse indexes where appropriate.
 
-### 9.1. Kiểm tra kế hoạch với `EXPLAIN`
+### 9.1. Inspecting Plans with `EXPLAIN`
 
 ```sql
 EXPLAIN
@@ -545,15 +545,15 @@ WHERE c.`status` = "ACTIVE"
   AND c.`loyalty_points` BETWEEN 100 AND 150;
 ```
 
-Câu trên mô tả mục đích. Khi kiểm tra thật, phải bổ sung các predicate mà framework tự sinh và xem projection/index thực tế; sau đó đánh giá index được chọn, chi phí scan, có bước sort hay fetch hay không. Không chỉ dựa vào việc truy vấn chạy thành công để kết luận index phù hợp.
+The statement above illustrates the goal. When testing for real, include the predicates generated automatically by the framework and inspect actual projections/indexes; then evaluate the chosen index, scan cost, and whether a sort or fetch stage is present. Do not conclude an index is suitable merely because the query runs without error.
 
-## 10. Kết quả trả về, giới hạn và nhất quán
+## 10. Return Values, Limits, and Consistency
 
-### 10.1. Đừng tải toàn bộ tập kết quả không cần thiết
+### 10.1. Avoid Loading Entire Result Sets Unnecessarily
 
-Một điều kiện `GreaterThanEqual(0)` có thể khớp phần lớn collection. Nếu `List<Customer>` chứa hàng trăm nghìn document, bộ nhớ của ứng dụng và thời gian truyền dữ liệu đều bị ảnh hưởng.
+A `GreaterThanEqual(0)` condition can match most of a collection. If `List<Customer>` holds hundreds of thousands of documents, both application memory and network transfer time suffer.
 
-Có thể thêm phân trang:
+You can add pagination:
 
 ```java
 import org.springframework.data.domain.Page;
@@ -567,9 +567,9 @@ Page<Customer> findByStatusAndLoyaltyPointsBetween(
 );
 ```
 
-Phương thức trên có cùng tên lõi với bản trả về `List` nhưng thêm `Pageable`, vì vậy cần chú ý vị trí tham số (ở cuối) và khả năng overload của Java.
+This method shares the core name of the `List`-returning variant while adding `Pageable`, so mind the parameter position (at the end) and Java method overloading.
 
-Ví dụ gọi:
+Example call:
 
 ```java
 var page = repository.findByStatusAndLoyaltyPointsBetween(
@@ -580,29 +580,29 @@ var page = repository.findByStatusAndLoyaltyPointsBetween(
 );
 ```
 
-`Page` có thể dẫn đến thêm truy vấn đếm để tính tổng số; phải kiểm tra hiệu năng, đặc biệt với trang sâu. Nếu giao diện chỉ cần biết có trang tiếp theo, cân nhắc kiểu trả về có ngữ nghĩa phù hợp hơn khi phiên bản hỗ trợ.
+`Page` can trigger an extra count query to calculate the total; check its performance, especially on deep pages. If the UI only needs to know whether a next page exists, consider a return type with lighter semantics when supported by your version.
 
-### 10.2. Vừa ghi xong nhưng tìm theo khoảng không thấy
+### 10.2. Document Written Just Now Not Visible to Range Query
 
-Giữa thao tác ghi bằng key-value và hệ thống index/truy vấn có thể có độ trễ cập nhật:
+There can be an update delay between a key-value write and the indexing/query subsystem:
 
 ```text
-save(customer)                         -> ghi document thành công
-findById(customer.id)                  -> đọc theo ID có thể thấy ngay
-findByLoyaltyPointsBetween(100, 150)   -> SQL++ có thể chưa thấy ngay
+save(customer)                         -> document write succeeds
+findById(customer.id)                  -> reading by ID may see it immediately
+findByLoyaltyPointsBetween(100, 150)   -> SQL++ may not see it immediately
 ```
 
-Nếu nghiệp vụ bắt buộc thấy document vừa ghi khi truy vấn theo khoảng, xem xét query scan consistency thích hợp, ví dụ mức như `REQUEST_PLUS` khi thư viện đang dùng hỗ trợ, hoặc thiết kế chuỗi xử lý đọc lại bằng ID. Tính nhất quán mạnh hơn có thể tăng độ trễ, nên chỉ áp dụng khi yêu cầu nghiệp vụ thực sự cần.
+If business logic requires seeing a newly written document in a range query, consider an appropriate query scan consistency level—such as `REQUEST_PLUS` when supported by your library—or redesign the flow to read by ID. Stronger consistency can increase latency, so apply it only when business requirements genuinely demand it.
 
-### 10.3. TTL, CAS và transaction
+### 10.3. TTL, CAS, and Transactions
 
-- **TTL:** Document hết hạn sẽ không còn tồn tại để đáp ứng truy vấn khoảng/tập; tập kết quả có thể thay đổi theo thời gian.
-- **CAS/optimistic locking:** Truy vấn lọc chỉ tìm document. Nếu sau đó cập nhật điểm hoặc trạng thái, cần xử lý xung đột ghi theo cơ chế concurrency phù hợp, không giả định lần đọc giúp khóa document.
-- **Giao dịch:** Chuỗi `findBy...` rồi `save(...)` không tự là một giao dịch nguyên tử. Khi nghiệp vụ đòi hỏi tính nguyên tử qua nhiều thao tác, sử dụng giải pháp transaction phù hợp với phiên bản SDK/Spring Data Couchbase.
+- **TTL:** Expired documents are no longer present to match range/set queries; result sets can change over time.
+- **CAS/optimistic locking:** Filter queries only locate documents. If you subsequently update points or status, handle write conflicts with an appropriate concurrency mechanism rather than assuming the read locks the document.
+- **Transactions:** A `findBy...` followed by `save(...)` sequence does not automatically become an atomic transaction. When business rules require atomicity across multiple operations, use the transaction solution appropriate for your SDK/Spring Data Couchbase version.
 
-## 11. Repository reactive vẫn dùng cùng điều kiện
+## 11. Reactive Repositories Still Use the Same Conditions
 
-Khi ứng dụng sử dụng API reactive, cùng tên phương thức có thể trả về `Flux`:
+When an application uses the reactive API, the same method names can return `Flux`:
 
 ```java
 import org.springframework.data.couchbase.repository.ReactiveCouchbaseRepository;
@@ -621,19 +621,19 @@ public interface ReactiveCustomerRepository
 }
 ```
 
-Reactive thay đổi **cách tiêu thụ kết quả**, không thay đổi ý nghĩa `Between`/`In`, cấu trúc index hay cơ chế cập nhật chỉ mục. Nếu luồng web đã sử dụng reactive end-to-end, tránh gọi `block()` trong đường xử lý yêu cầu vì có thể làm mất lợi ích không chặn.
+Reactive programming changes **how results are consumed**, not the semantics of `Between`/`In`, index structure, or index update mechanics. If a web flow is already reactive end-to-end, avoid calling `block()` inside the request-processing path, as it negates non-blocking benefits.
 
-## 12. Khi nào cần SQL++ tường minh?
+## 12. When Is Explicit SQL++ Needed?
 
-Tên phương thức rất tốt với một vài điều kiện xác định. Nên cân nhắc `@Query` hoặc `CouchbaseTemplate` khi:
+Method names work well for a few fixed conditions. Consider `@Query` or `CouchbaseTemplate` when:
 
-- Khoảng giá trị có cận tùy chọn: chỉ min, chỉ max, cả hai, hoặc không cận nào.
-- Cần nhóm logic như `status = "ACTIVE" AND (points BETWEEN 100 AND 150 OR city IN [...])`.
-- Cần xử lý riêng `NULL`, `MISSING`, phép chuyển kiểu, biểu thức số học hoặc điều kiện trên mảng JSON.
-- Truy vấn dùng `JOIN`/`UNNEST`/`GROUP BY`, projection đặc thù hoặc cần kiểm soát SQL++ và query options chi tiết.
-- Muốn điều kiện lọc, sort và pagination thay đổi theo nhiều tổ hợp runtime.
+- Ranges have optional bounds: only min, only max, both, or neither.
+- Logical grouping such as `status = "ACTIVE" AND (points BETWEEN 100 AND 150 OR city IN [...])` is needed.
+- Custom handling for `NULL`, `MISSING`, type casting, arithmetic expressions, or JSON array conditions is needed.
+- Queries use `JOIN`/`UNNEST`/`GROUP BY`, custom projections, or require fine-grained control over SQL++ and query options.
+- Filter conditions, sorting, and pagination vary across many runtime combinations.
 
-Ví dụ SQL++ diễn đạt rõ điều kiện:
+Illustrative SQL++ expressing the condition clearly:
 
 ```sql
 SELECT c.*
@@ -645,21 +645,21 @@ WHERE c.`status` = $status
   );
 ```
 
-Đây là SQL++ minh họa, không phải câu `@Query` đầy đủ có thể chép nguyên vào mọi phiên bản Spring Data Couchbase: binding tham số, projection để ánh xạ entity và discriminator phải theo quy ước của thư viện/cấu hình thực tế.
+This is illustrative SQL++, not a complete `@Query` statement you can copy into every Spring Data Couchbase version: parameter binding, projections for entity mapping, and discriminators must follow your actual library and configuration conventions.
 
-## 13. Bài tập ứng dụng và đáp án
+## 13. Practice Exercises and Answers
 
-Dùng dữ liệu `c01`–`c06` trong mục 6.
+Using the `c01`–`c06` dataset from Section 6:
 
-**Bài A.** Tìm khách hàng có **ít nhất 150 điểm**.
+**Exercise A.** Find customers with **at least 150 points**.
 
 ```java
 List<Customer> findByLoyaltyPointsGreaterThanEqual(Integer min);
 ```
 
-Gọi `findByLoyaltyPointsGreaterThanEqual(150)` → mong đợi `{c04, c05, c06}`.
+Calling `findByLoyaltyPointsGreaterThanEqual(150)` → expect `{c04, c05, c06}`.
 
-**Bài B.** Chọn khách hàng ACTIVE có điểm **từ 100 đến 150**, bao gồm hai cận.
+**Exercise B.** Select ACTIVE customers with points **from 100 to 150**, inclusive on both ends.
 
 ```java
 List<Customer> findByStatusAndLoyaltyPointsBetween(
@@ -669,9 +669,9 @@ List<Customer> findByStatusAndLoyaltyPointsBetween(
 );
 ```
 
-Gọi `findByStatusAndLoyaltyPointsBetween("ACTIVE", 100, 150)` → mong đợi `{c02, c03}`.
+Calling `findByStatusAndLoyaltyPointsBetween("ACTIVE", 100, 150)` → expect `{c02, c03}`.
 
-**Bài C.** Chọn khách hàng ACTIVE ở HANOI hoặc DANANG.
+**Exercise C.** Select ACTIVE customers in HANOI or DANANG.
 
 ```java
 List<Customer> findByStatusAndCityIn(
@@ -680,27 +680,27 @@ List<Customer> findByStatusAndCityIn(
 );
 ```
 
-Gọi `findByStatusAndCityIn("ACTIVE", List.of("HANOI", "DANANG"))` → mong đợi `{c01, c02, c03, c06}`.
+Calling `findByStatusAndCityIn("ACTIVE", List.of("HANOI", "DANANG"))` → expect `{c01, c02, c03, c06}`.
 
-**Bài D.** Yêu cầu điểm `100 ≤ points < 150`. Có thể dùng `Between(100, 150)` không? **Không**, vì sẽ lấy cả giá trị 150. Hãy dùng hai điều kiện cận tương ứng như ở mục 4.1; với dữ liệu mẫu mong đợi `{c02, c03}`.
+**Exercise D.** Requirement: `100 ≤ points < 150`. Can you use `Between(100, 150)`? **No**, because it will include 150 as well. Use the two corresponding boundary conditions as in Section 4.1; on the sample dataset, expect `{c02, c03}`.
 
-**Bài E.** Bổ sung document `c07` với `status = "ACTIVE"` và `loyalty_points = null`, `c08` có status nhưng không có trường `loyalty_points`. Giải thích vì sao chúng không nên được coi là thỏa điều kiện số học `loyalty_points BETWEEN 100 AND 150`. Sau đó kiểm tra riêng biểu thức SQL++ cho `NULL` và `MISSING` theo yêu cầu nghiệp vụ.
+**Exercise E.** Add document `c07` with `status = "ACTIVE"` and `loyalty_points = null`, and `c08` with `status` but without the `loyalty_points` field. Explain why they should not be considered to satisfy the numeric condition `loyalty_points BETWEEN 100 AND 150`. Then test separate SQL++ expressions for `NULL` and `MISSING` according to business requirements.
 
-### Bảng kiểm trước khi triển khai
+### Pre-Deployment Checklist
 
-| Câu hỏi kiểm tra | Vì sao quan trọng |
+| Check question | Why it matters |
 | --- | --- |
-| Điều kiện có bao gồm đúng giá trị biên không? | Phân biệt `>` với `>=`, `BETWEEN` với khoảng nửa mở. |
-| Hai cận đã được sắp đúng thứ tự chưa? | Cận đảo có thể trả kết quả rỗng hoặc bất ngờ. |
-| `In` biểu diễn tập rời rạc hay một dải liên tục? | Đây là hai loại bộ lọc khác nhau. |
-| Danh sách giá trị có rỗng, null hoặc quá dài không? | Cần hợp đồng đầu vào và giới hạn tài nguyên. |
-| Dữ liệu JSON thật có đúng kiểu số/chuỗi/thời gian không? | Query Service lọc trên JSON trước khi mapping thành Java. |
-| Có document `NULL` hoặc `MISSING` không? | Không được đồng nhất với giá trị 0 hay chuỗi rỗng. |
-| Index đã phù hợp equality + range chưa? | Thứ tự khóa index và selectivity ảnh hưởng hiệu năng. |
-| Có cần phân trang và scan consistency không? | Hạn chế tải lớn; đáp ứng yêu cầu dữ liệu vừa ghi. |
+| Does the condition include the right boundary values? | Distinguishes `>` from `>=`, and `BETWEEN` from half-open intervals. |
+| Are the two bounds ordered properly? | Inverted bounds can return empty or unexpected results. |
+| Does `In` represent a discrete set or a continuous range? | These are two different kinds of filters. |
+| Could the value list be empty, null, or overly long? | Requires an input contract and resource limits. |
+| Does real JSON data have the right numeric/string/time type? | The Query Service filters on JSON before mapping to Java. |
+| Are there `NULL` or `MISSING` documents? | They must not be conflated with 0 or an empty string. |
+| Is the index suited to equality + range? | Index key order and selectivity affect performance. |
+| Are pagination and scan consistency needed? | Controls large payloads and satisfies recently written data requirements. |
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-**`GreaterThan`, `GreaterThanEqual`, `LessThan` và `LessThanEqual`** xác định phép so sánh và ranh giới có được lấy hay không. **`Between`** biểu diễn khoảng có hai cận và trong ngữ nghĩa SQL++ thông thường bao gồm cả hai biên; **`In`** biểu diễn một tập giá trị rời rạc. Khi kết hợp với `And`/`Or`, cần giữ đúng thứ tự tham số và nhóm điều kiện.
+**`GreaterThan`, `GreaterThanEqual`, `LessThan`, and `LessThanEqual`** specify comparison operators and whether boundaries are included. **`Between`** represents a bounded range and under standard SQL++ semantics includes both bounds; **`In`** represents a discrete set of values. When combining with `And`/`Or`, keep parameter order and condition grouping accurate.
 
-Trong Spring Data Couchbase, một derived query đúng về tên vẫn cần **mapping đúng**, **kiểu JSON nhất quán**, **index phù hợp**, **kiểu trả về có giới hạn hợp lý** và **query consistency** đáp ứng nghiệp vụ. Với điều kiện động, xử lý `NULL`/`MISSING` đặc biệt hoặc biểu thức phức tạp, dùng `@Query`/`CouchbaseTemplate` để viết SQL++ rõ ràng và có thể kiểm chứng.
+In Spring Data Couchbase, a properly named derived query still requires **correct mapping**, **consistent JSON types**, **suitable indexes**, **reasonably bounded return types**, and **query consistency** aligned with business needs. For dynamic conditions, special `NULL`/`MISSING` handling, or complex expressions, use `@Query`/`CouchbaseTemplate` to write clear, verifiable SQL++.

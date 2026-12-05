@@ -1,36 +1,36 @@
-# Đảm bảo atomic write
+# Ensuring Atomic Writes
 
-## Vì sao cần atomic write khi phát application event?
+## Why Are Atomic Writes Needed When Publishing Application Events?
 
-Một nghiệp vụ thường phải thay đổi dữ liệu và thông báo cho phần còn lại của hệ thống. Ví dụ, khi đơn hàng được xác nhận, module Orders lưu trạng thái đơn hàng rồi phát OrderConfirmed để module Fulfillment chuẩn bị giao hàng và module Notification gửi thông báo.
+A business operation often must update data and notify the rest of the system. For example, when an order is confirmed, the Orders module saves the order status and emits OrderConfirmed so the Fulfillment module prepares shipment and the Notification module sends a notice.
 
-Nếu hai thao tác này được thực hiện độc lập, hệ thống gặp bài toán **dual write**: ghi dữ liệu nghiệp vụ vào database và gửi sự kiện ra một nơi lưu trữ hoặc broker khác. Hai thao tác có thể thành công hoặc thất bại riêng rẽ.
+If these two operations are executed independently, the system faces the **dual write** problem: writing business data to a database and sending an event to another store or broker. The two operations can succeed or fail separately.
 
-| Tình huống | Hậu quả |
+| Scenario | Consequence |
 |---|---|
-| Ghi đơn hàng thành công, gửi event thất bại | Dữ liệu đã đổi nhưng module nhận không biết |
-| Gửi event thành công, transaction lưu đơn hàng rollback | Module nhận xử lý một nghiệp vụ chưa từng được commit |
-| Ứng dụng dừng giữa hai thao tác | Kết quả phụ thuộc thao tác nào đã hoàn tất |
-| Listener lỗi sau khi transaction nghiệp vụ commit | Nghiệp vụ đã được lưu nhưng công việc tiếp theo chưa hoàn tất |
+| Order write succeeds, event send fails | Data changed, but the receiving module does not know |
+| Event send succeeds, order save transaction rolls back | Receiving module processes an operation that was never committed |
+| Application stops between the two operations | Outcome depends on which operation finished |
+| Listener fails after the business transaction commits | Business change was saved, but downstream work remains incomplete |
 
-Atomic write giải quyết phần ghi bằng cách đặt thay đổi nghiệp vụ và **bản ghi đại diện cho việc cần phát event** trong cùng một transaction. Database chỉ commit cả hai cùng nhau hoặc rollback cả hai cùng nhau.
+Atomic writes solve the write part by placing the business change and **the record representing the intent to publish an event** inside the same transaction. The database commits both together or rolls both back together.
 
-Trong Spring Modulith, Event Publication Registry cung cấp cơ chế theo dõi publication dành cho transactional event listener. Khi event được phát trong transaction nghiệp vụ, registry ghi nhận publication cho từng listener tương ứng. Với persistent registry được cấu hình đúng, bản ghi publication tham gia cùng transaction với dữ liệu nghiệp vụ. Đây là nền tảng để ứng dụng khôi phục các publication chưa hoàn tất sau lỗi hoặc khởi động lại.
+In Spring Modulith, the Event Publication Registry provides publication tracking for transactional event listeners. When an event is published inside a business transaction, the registry records a publication for each matching listener. With a properly configured persistent registry, the publication record joins the same transaction as the business data. This is the foundation allowing the application to recover incomplete publications after failures or restarts.
 
-## Phân biệt atomic write với việc listener chạy sau commit
+## Distinguishing Atomic Writes from Post-Commit Listener Execution
 
-Hai khái niệm này liên quan nhưng đảm nhiệm hai việc khác nhau:
+These concepts are related but handle different concerns:
 
-- **Atomic write** bảo đảm dữ liệu nghiệp vụ và bản ghi publication được commit hoặc rollback cùng nhau.
-- **After commit** xác định thời điểm listener bắt đầu xử lý: chỉ sau khi transaction phát event đã commit thành công.
-- **Persistent publication registry** lưu trạng thái publication đủ lâu để ứng dụng nhận biết và xử lý lại publication còn dang dở.
-- **Retry và idempotency** giúp xử lý lỗi trong lúc listener thực thi mà không tạo tác động nghiệp vụ trùng lặp.
+- **Atomic write** guarantees that business data and publication records commit or roll back together.
+- **After commit** determines when the listener starts processing: only after the event-publishing transaction commits successfully.
+- **Persistent publication registry** stores publication state long enough for the application to recognize and reprocess unfinished publications.
+- **Retries and idempotency** handle errors during listener execution without producing duplicate business side effects.
 
-Chỉ dùng @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT) không tự tạo ra một hàng đợi bền vững. Annotation này điều khiển thời điểm gọi listener. Nếu tiến trình dừng sau commit nhưng trước khi listener hoàn tất, một listener không có cơ chế lưu publication bền vững có thể không được gọi lại. Registry bền vững bổ sung phần ghi nhận và phục hồi đó.
+Using `@TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)` alone does not create a durable queue. This annotation controls when the listener is invoked. If the process stops after commit but before the listener completes, a listener without durable publication persistence may never be invoked again. A persistent registry adds that durability and recovery capability.
 
-## Luồng ghi nguyên tử với Spring Modulith
+## Atomic Write Flow with Spring Modulith
 
-Giả sử module Orders cập nhật đơn hàng và phát OrderConfirmed. Module Fulfillment đăng ký listener để tạo yêu cầu giao hàng.
+Suppose the Orders module updates an order and publishes OrderConfirmed. The Fulfillment module registers a listener to create a shipment request.
 
 ~~~mermaid
 sequenceDiagram
@@ -46,30 +46,30 @@ sequenceDiagram
     Orders->>Registry: publish OrderConfirmed
     Registry->>DB: INSERT publication record
     Orders->>DB: COMMIT
-    Note over DB,Registry: Dữ liệu nghiệp vụ và publication cùng commit
-    Orders-->>Fulfillment: Giao event sau commit
-    Fulfillment->>Fulfillment: Xử lý event trong transaction listener
-    Fulfillment-->>Registry: Báo xử lý thành công
-    Registry->>DB: Đánh dấu publication hoàn tất
+    Note over DB,Registry: Business data and publication commit together
+    Orders-->>Fulfillment: Deliver event after commit
+    Fulfillment->>Fulfillment: Process event in listener transaction
+    Fulfillment-->>Registry: Report processing success
+    Registry->>DB: Mark publication completed
 ~~~
 
-Điểm quan trọng nằm ở ranh giới transaction:
+The key lies in the transaction boundary:
 
-1. Transaction nghiệp vụ bắt đầu.
-2. Module Orders lưu thay đổi của đơn hàng.
-3. Module Orders phát application event.
-4. Registry ghi publication tương ứng với transactional listener.
-5. Transaction commit. Dữ liệu đơn hàng và publication record cùng trở nên bền vững.
-6. Listener được gọi theo cấu hình của nó, thường là sau commit. Với @ApplicationModuleListener, Spring Modulith hỗ trợ cách xử lý bất đồng bộ và transaction riêng cho listener.
-7. Khi listener xử lý thành công, registry cập nhật publication thành hoàn tất theo cơ chế lưu trữ đang dùng.
+1. The business transaction begins.
+2. The Orders module persists the order update.
+3. The Orders module publishes the application event.
+4. The registry records the publication corresponding to transactional listeners.
+5. The transaction commits. Order data and the publication record become durable together.
+6. The listener is invoked per its configuration, usually after commit. With @ApplicationModuleListener, Spring Modulith supports asynchronous execution and a separate transaction for the listener.
+7. When the listener succeeds, the registry updates the publication to completed according to the active storage mechanism.
 
-Nếu transaction ở bước 5 rollback, cả thay đổi đơn hàng và publication record đều rollback. Listener không được xử lý một event đại diện cho thay đổi chưa commit.
+If the transaction at step 5 rolls back, both the order update and the publication record roll back. The listener will not process an event representing an uncommitted change.
 
-## Viết publisher trong transaction nghiệp vụ
+## Writing the Publisher Inside the Business Transaction
 
-Publisher nên phát event ngay trong transaction chứa thay đổi nghiệp vụ. Event mô tả một sự kiện đã xảy ra hoặc một sự thật nghiệp vụ vừa được ghi nhận; nó không nên buộc module phát event phải biết listener nào sẽ nhận.
+The publisher should emit the event directly inside the transaction containing the business change. An event describes something that occurred or a business fact just recorded; it should not force the publishing module to know which listeners will receive it.
 
-Ví dụ:
+Example:
 
 ~~~java
 public record OrderConfirmed(
@@ -94,7 +94,7 @@ public class OrderConfirmationService {
 
         order.confirm();
 
-        // Event được phát trong cùng transaction với thay đổi đơn hàng.
+        // Event is published in the same transaction as the order update.
         events.publishEvent(
             new OrderConfirmed(UUID.randomUUID(), order.getId(), Instant.now())
         );
@@ -102,13 +102,13 @@ public class OrderConfirmationService {
 }
 ~~~
 
-Ở ví dụ này, @Transactional tạo ranh giới transaction cho thao tác xác nhận. Khi event được phát, Spring Modulith có thể ghi publication cho các transactional listener đã đăng ký. Điều kiện quan trọng là publisher và persistent registry phải tham gia cùng transaction manager và cùng tài nguyên transaction phù hợp.
+In this example, @Transactional establishes the transaction boundary for the confirmation operation. When the event is published, Spring Modulith can record publications for registered transactional listeners. The critical requirement is that the publisher and persistent registry participate in the same transaction manager and matching transactional resource.
 
-Không nên chuyển việc phát event sang một luồng độc lập trước khi transaction nghiệp vụ commit. Nếu event được gửi đi trước commit, consumer có thể nhìn thấy một thay đổi chưa được xác nhận. Cũng không nên phát event sau khi transaction đã kết thúc bằng một lời gọi thủ công tách rời; cách đó tạo lại khoảng trống giữa ghi dữ liệu và ghi nhận event.
+Do not offload event publishing to an independent thread before the business transaction commits. If an event is dispatched before commit, consumers could observe an unconfirmed change. Likewise, do not publish the event after the transaction finishes via a separate manual call; doing so reintroduces the gap between writing data and recording the event.
 
-## Đăng ký listener và theo dõi publication
+## Registering Listeners and Tracking Publications
 
-Một listener trong module nhận có thể dùng @ApplicationModuleListener:
+A listener in a receiving module can use @ApplicationModuleListener:
 
 ~~~java
 @Component
@@ -124,60 +124,60 @@ public class OrderConfirmedListener {
 }
 ~~~
 
-Annotation này là lựa chọn tiện dụng của Spring Modulith cho listener cần được xử lý sau transaction phát event, bất đồng bộ và trong transaction riêng. Transaction listener là một transaction khác với transaction của publisher. Vì vậy:
+This annotation is Spring Modulith's convenient choice for listeners that should run after the publishing transaction, asynchronously, and in their own transaction. The listener's transaction is distinct from the publisher's transaction. Consequently:
 
-- Lỗi trong listener không thể rollback transaction đơn hàng đã commit.
-- Publication chưa hoàn tất có thể được registry giữ lại để phục hồi.
-- Listener phải chịu được việc cùng một event được giao lại.
-- Nếu listener gọi một dịch vụ bên ngoài, kết quả của lời gọi đó vẫn có thể không đồng bộ với trạng thái lưu trong database của listener.
+- Errors inside the listener cannot roll back the already-committed order transaction.
+- Incomplete publications can be retained by the registry for recovery.
+- Listeners must tolerate receiving the same event again.
+- If the listener calls an external service, the outcome of that call can still get out of sync with the state saved in the listener's database.
 
-Registry cần một implementation lưu trữ bền vững phù hợp với kiến trúc ứng dụng, chẳng hạn implementation tích hợp với relational database hoặc MongoDB mà hệ thống đang dùng. Chỉ bật listener bất đồng bộ hoặc thêm annotation không đủ để khẳng định publication được lưu bền vững. Hãy xác nhận implementation registry thực tế đã được cấu hình và tham gia đúng transaction.
+The registry requires a durable storage implementation suited to the application's architecture, such as the integration for the relational database or MongoDB used by the system. Enabling async listeners or adding the annotation alone is not enough to claim publications are durably stored. Verify that the actual registry implementation is configured and joins the right transaction.
 
-## Minh họa dữ liệu publication
+## Illustrating Publication Data
 
-Về mặt khái niệm, registry cần lưu được thông tin tương tự:
+Conceptually, the registry must store information along these lines:
 
-| Thông tin | Mục đích |
+| Information | Purpose |
 |---|---|
-| Event hoặc payload đã serialize | Dữ liệu để listener có thể nhận lại |
-| Event type | Xác định loại sự kiện |
-| Listener identifier | Xác định consumer cần xử lý |
-| Publication time | Biết publication được tạo lúc nào |
-| Completion state/time | Biết listener đã hoàn tất hay còn dang dở |
+| Serialized event or payload | Data needed so the listener can receive it again |
+| Event type | Identifies the event kind |
+| Listener identifier | Identifies the target consumer |
+| Publication time | Shows when the publication was created |
+| Completion state/time | Shows whether the listener completed or remains unfinished |
 
-Đây là mô hình khái niệm để giải thích vòng đời publication, không phải cam kết về tên bảng hoặc cấu trúc schema nội bộ của từng persistence implementation. Khi vận hành, dùng schema và migration do implementation Spring Modulith đang sử dụng cung cấp; không tự tạo một bảng có tên giả định rồi cho rằng registry sẽ tự nhận diện.
+This is a conceptual model explaining the publication lifecycle, not a guarantee of table names or internal schema layout for specific persistence implementations. In production, use the schema and migrations provided by your Spring Modulith implementation; do not manually create a table with a guessed name assuming the registry will recognize it.
 
-Event payload được lưu bền vững có thể tồn tại qua nhiều lần triển khai. Vì vậy, nên ưu tiên payload nhỏ, có cấu trúc ổn định và chứa định danh nghiệp vụ cần thiết. Tránh đưa thông tin bí mật, dữ liệu nhạy cảm hoặc toàn bộ object persistence vào event. Nếu thay đổi cấu trúc event, cần cân nhắc khả năng đọc các publication cũ còn tồn đọng.
+Durably stored event payloads can persist across multiple deployments. Therefore, prefer small, structurally stable payloads carrying essential business identifiers. Avoid putting secrets, sensitive data, or full persistence objects into events. When changing event structure, consider backward compatibility for reading lingering older publications.
 
-## Khi nào atomic write thực sự được bảo đảm?
+## When Are Atomic Writes Truly Guaranteed?
 
-Atomic write chỉ đúng khi các điều kiện transaction được đáp ứng đồng thời.
+Atomic writes hold only when all transaction conditions are satisfied simultaneously.
 
-| Điều kiện | Ý nghĩa |
+| Condition | Meaning |
 |---|---|
-| Có transaction nghiệp vụ đang hoạt động | Thay đổi dữ liệu và việc phát event diễn ra trong cùng ranh giới transaction |
-| Registry là persistent | Publication record được lưu bền vững, không chỉ nằm trong bộ nhớ |
-| Registry tham gia cùng transaction | Ghi dữ liệu nghiệp vụ và publication record commit/rollback cùng nhau |
-| Transaction manager được cấu hình đúng | Các repository và registry dùng chung transaction resource hoặc một cơ chế phối hợp transaction có bảo đảm tương đương |
-| Listener là transactional listener được registry theo dõi | Registry biết publication nào cần hoàn tất |
+| An active business transaction exists | Data changes and event publishing occur inside the same transaction boundary |
+| The registry is persistent | Publication records are stored durably, not merely in memory |
+| The registry joins the same transaction | Business data writes and publication records commit/roll back together |
+| Transaction manager is configured properly | Repositories and registry share a transaction resource or an equivalent coordinated transaction guarantee |
+| Listener is a registry-tracked transactional listener | The registry knows which publications must reach completion |
 
-Nếu dữ liệu nghiệp vụ nằm trong database A còn registry ghi vào database B bằng một transaction độc lập, một @Transactional thông thường không thể tự bảo đảm atomicity giữa hai database. Cần chọn kiến trúc transaction phân tán phù hợp hoặc chuyển sang transactional outbox đặt cùng database với dữ liệu nghiệp vụ.
+If business data resides in database A while the registry writes to database B in an independent transaction, a plain @Transactional annotation cannot guarantee atomicity across the two databases. Choose an appropriate distributed transaction architecture or switch to a transactional outbox located in the same database as the business data.
 
-Tương tự, nếu publisher không chạy trong transaction, hoặc registry chỉ dùng implementation in-memory, không thể dựa vào cơ chế này để bảo đảm phục hồi sau khi tiến trình dừng.
+Similarly, if the publisher does not run inside a transaction, or the registry uses only an in-memory implementation, you cannot rely on this mechanism to recover after process stops.
 
-## Khi cần gửi event ra message broker
+## When Events Must Go to a Message Broker
 
-Application event trong Spring Modulith chủ yếu biểu diễn giao tiếp trong ứng dụng. Nếu nghiệp vụ cần gửi thông điệp đến Kafka, RabbitMQ hoặc một hệ thống bên ngoài, hãy xác định rõ nơi lưu bản ghi outbox và nơi thực hiện việc gửi.
+Application events in Spring Modulith primarily express in-application communication. When business logic requires sending messages to Kafka, RabbitMQ, or an external system, clearly define where outbox records are stored and where sending occurs.
 
-Mẫu transactional outbox thường có luồng:
+The transactional outbox pattern typically follows this flow:
 
-1. Transaction nghiệp vụ cập nhật dữ liệu và thêm một outbox record vào cùng database transaction.
-2. Một relay đọc các record chưa gửi.
-3. Relay gửi message đến broker.
-4. Sau khi broker xác nhận, relay đánh dấu record đã gửi.
-5. Nếu relay dừng sau khi broker nhận message nhưng trước khi đánh dấu record, message có thể được gửi lại.
+1. The business transaction updates data and inserts an outbox record in the same database transaction.
+2. A relay reads unsent records.
+3. The relay sends messages to the broker.
+4. After broker acknowledgement, the relay marks the record as sent.
+5. If the relay stops after the broker receives the message but before marking the record, the message may be sent again.
 
-Ví dụ rút gọn về phần ghi outbox:
+Condensed example of the outbox write part:
 
 ~~~java
 @Transactional
@@ -197,25 +197,25 @@ public void confirmOrder(UUID orderId) {
 }
 ~~~
 
-Đoạn code trên chỉ minh họa ranh giới ghi. Relay, xác nhận từ broker, retry, khóa khi đọc theo lô và chính sách dọn dữ liệu cần được thiết kế theo broker và tải thực tế. Không nên đánh dấu message đã gửi trước khi có xác nhận phù hợp từ broker.
+The snippet above only illustrates the write boundary. The relay, broker acknowledgements, retries, batched claim locking, and cleanup policies must be designed for your actual broker and load. Do not mark a message as sent before receiving an appropriate acknowledgement from the broker.
 
-Có thể dùng Event Publication Registry cho vòng đời transactional listener trong ứng dụng. Khi cần tích hợp broker, hãy xác nhận rõ khả năng externalization và persistence của cấu hình Spring Modulith đang dùng, hoặc triển khai outbox relay riêng. Không nên mặc định rằng một application event đã được lưu trong registry đồng nghĩa message đã được broker nhận.
+You can use the Event Publication Registry for transactional listener lifecycles inside the application. When broker integration is needed, explicitly verify the externalization and persistence capabilities of your Spring Modulith configuration, or implement a dedicated outbox relay. Never assume that storing an application event in the registry automatically means the message was received by the broker.
 
-## Retry không đồng nghĩa exactly-once
+## Retries Do Not Mean Exactly-Once
 
-Một publication chưa hoàn tất có thể được gửi lại sau lỗi hoặc khi ứng dụng phục hồi. Điều này ưu tiên độ tin cậy của giao sự kiện, nhưng đồng nghĩa listener có thể nhận cùng một event nhiều lần.
+An incomplete publication may be redelivered after a failure or during application recovery. This prioritizes reliable event delivery, but means a listener can receive the same event multiple times.
 
-Ví dụ, listener gọi dịch vụ giao hàng thành công nhưng tiến trình dừng trước khi registry kịp ghi nhận listener đã hoàn tất. Khi phục hồi, publication có thể được xử lý lại và tạo yêu cầu giao hàng thứ hai nếu listener không có cơ chế chống trùng.
+For example, a listener may call a shipping service successfully, then stop before the registry records listener completion. During recovery, the publication may be reprocessed and create a second shipping request if the listener lacks deduplication safeguards.
 
-Một listener nên có chiến lược idempotency:
+A listener should adopt an idempotency strategy:
 
-- Dùng event ID ổn định để nhận diện một lần phát event.
-- Lưu dấu đã xử lý trong cùng transaction với thay đổi nghiệp vụ của consumer.
-- Đặt unique constraint trên khóa idempotency nếu phù hợp.
-- Với lời gọi ra hệ thống ngoài, truyền idempotency key nếu API đích hỗ trợ.
-- Chỉ đánh dấu hoàn tất sau khi các thay đổi cần thiết của listener đã commit.
+- Use a stable event ID to identify a single event emission.
+- Persist a processed marker in the same transaction as the consumer's business changes.
+- Place a unique constraint on the idempotency key where appropriate.
+- For calls to external systems, pass an idempotency key if the target API supports one.
+- Mark completion only after the listener's required changes have committed.
 
-Ví dụ về ý tưởng lưu dấu xử lý:
+Illustrative example of persisting a processed marker:
 
 ~~~java
 @Transactional
@@ -231,61 +231,61 @@ public void handle(OrderConfirmed event) {
 }
 ~~~
 
-Ví dụ giả định event có eventId ổn định và việc kiểm tra, ghi dấu, cập nhật dữ liệu consumer cùng tham gia một transaction. Nếu shipmentService gọi hệ thống ngoài, transaction database không thể tự rollback tác động bên ngoài; cần idempotency ở hệ thống đích hoặc một quy trình bù trừ phù hợp.
+The example assumes the event carries a stable eventId and that checking, recording the marker, and updating consumer data participate in one transaction. If shipmentService calls an external system, a database transaction cannot roll back external side effects; idempotency at the target system or an appropriate compensation workflow is required.
 
-## Kiểm thử atomic write
+## Testing Atomic Writes
 
-Kiểm thử cần xác nhận hành vi transaction, thay vì chỉ kiểm tra publisher đã gọi publishEvent.
+Tests must verify transaction behavior rather than merely checking that the publisher called publishEvent.
 
-Các tình huống nên có:
+Scenarios to include:
 
-| Tình huống | Điều cần xác nhận |
+| Scenario | What to verify |
 |---|---|
-| Publisher thành công | Dữ liệu nghiệp vụ và publication record đều được commit |
-| Publisher ném exception trước commit | Dữ liệu nghiệp vụ và publication record đều không tồn tại sau rollback |
-| Listener chạy sau commit | Listener không xử lý event của transaction rollback |
-| Listener xử lý thành công | Publication được registry ghi nhận hoàn tất |
-| Listener lỗi | Publication còn trạng thái có thể phục hồi theo cấu hình registry |
-| Listener nhận lại cùng event | Idempotency ngăn tác động nghiệp vụ bị lặp |
+| Publisher succeeds | Both business data and the publication record are committed |
+| Publisher throws exception before commit | Neither business data nor the publication record exists after rollback |
+| Listener runs after commit | Listener does not process events from rolled-back transactions |
+| Listener succeeds | Publication is recorded as completed by the registry |
+| Listener fails | Publication remains recoverable according to registry configuration |
+| Listener receives the same event again | Idempotency prevents duplicate business side effects |
 
-Với kiểm thử rollback, tạo một luồng nghiệp vụ ghi entity, phát event rồi chủ động ném exception trong cùng transaction. Sau khi lời gọi kết thúc, kiểm tra dữ liệu nghiệp vụ đã rollback và registry không còn publication đã commit cho event đó. Cách kiểm tra publication cụ thể phụ thuộc persistence implementation của ứng dụng.
+For rollback tests, build a business flow that writes an entity, publishes an event, and deliberately throws an exception inside the same transaction. After the call finishes, verify business data rolled back and no committed publication exists in the registry for that event. Exact publication inspection depends on your application's persistence implementation.
 
-Với listener bất đồng bộ, kiểm tra điều kiện cuối cùng bằng cơ chế chờ có giới hạn hoặc công cụ đồng bộ dành cho test. Tránh dùng thời gian ngủ cố định vì test sẽ chậm và dễ chập chờn. Cũng cần phân biệt transaction của test với transaction của service: transaction test chưa commit có thể khiến listener after-commit không được kích hoạt như mong đợi.
+For asynchronous listeners, verify eventual conditions using bounded waiting mechanisms or synchronization utilities designed for tests. Avoid fixed sleeps because tests become slow and flaky. Also distinguish the test's transaction from the service's transaction: an uncommitted test transaction can prevent after-commit listeners from firing as expected.
 
-## Quan sát và vận hành publication chưa hoàn tất
+## Observability and Operations for Incomplete Publications
 
-Persistent registry tạo khả năng phục hồi, nhưng đội vận hành vẫn cần biết publication nào đang chờ hoặc lỗi lâu bất thường. Nên theo dõi tối thiểu:
+A persistent registry enables recovery, yet operations teams still need visibility into publications that are waiting or failing abnormally long. Monitor at a minimum:
 
-- Số publication chưa hoàn tất.
-- Tuổi của publication cũ nhất.
-- Tỷ lệ listener xử lý lỗi và số lần thử lại nếu implementation cung cấp.
-- Thời gian xử lý từ lúc phát event đến lúc hoàn tất.
-- Nhóm event type và listener thường xuyên phát sinh lỗi.
+- Number of incomplete publications.
+- Age of the oldest publication.
+- Listener failure rates and retry counts if provided by the implementation.
+- Processing latency from event emission to completion.
+- Event types and listeners frequently producing errors.
 
-Khi số publication chưa hoàn tất tăng, hãy kiểm tra lỗi listener, trạng thái database, thay đổi schema hoặc event payload, và các dịch vụ mà listener phụ thuộc. Tránh xóa hàng loạt publication chưa hoàn tất để làm sạch dashboard; thao tác đó có thể loại bỏ công việc nghiệp vụ chưa được xử lý. Chính sách dọn publication đã hoàn tất cần cân bằng giữa dung lượng lưu trữ, khả năng điều tra và yêu cầu lưu vết.
+When incomplete publications rise, inspect listener errors, database health, schema or event payload changes, and services that listeners depend on. Avoid bulk-deleting incomplete publications just to clean up dashboards; doing so can erase unprocessed business work. Retention policies for completed publications should balance storage capacity, investigation windows, and audit requirements.
 
-Việc retry cần có giới hạn hoặc cơ chế backoff phù hợp để một listener lỗi liên tục không tiêu thụ toàn bộ tài nguyên. Với lỗi dữ liệu không thể tự phục hồi, cần có quy trình xử lý thủ công và lưu lại nguyên nhân. Khi triển khai phiên bản mới, cần giữ khả năng đọc event cũ còn tồn đọng hoặc có chiến lược chuyển đổi rõ ràng.
+Retries need caps or appropriate backoff so a continuously failing listener does not exhaust system resources. For unrecoverable data errors, establish manual handling procedures and preserve the root cause. When deploying new versions, retain the ability to read lingering old events or have a clear migration strategy.
 
-## Những lỗi thiết kế thường gặp
+## Common Design Mistakes
 
-- **Cho rằng after-commit tự bảo đảm durable delivery:** after-commit chỉ quyết định thời điểm listener chạy; cần persistent registry hoặc outbox để theo dõi công việc qua lần dừng tiến trình.
-- **Dùng registry không cùng transaction với dữ liệu nghiệp vụ:** hai bản ghi có thể lệch nhau khi một phía commit còn phía kia rollback.
-- **Gửi broker message trực tiếp trước commit:** consumer có thể xử lý một thay đổi nghiệp vụ cuối cùng bị rollback.
-- **Cho rằng retry là exactly-once:** retry có thể tạo lần giao trùng; listener phải idempotent.
-- **Đánh dấu hoàn tất quá sớm:** nếu ghi nhận hoàn tất trước khi thay đổi của listener commit, lỗi có thể làm mất công việc.
-- **Đổi event payload mà không tính đến publication tồn đọng:** dữ liệu cũ có thể không còn deserialize hoặc không còn phù hợp với listener mới.
-- **Xóa publication chưa hoàn tất để giảm số liệu:** thao tác này có thể làm mất dấu công việc chưa xử lý.
+- **Assuming after-commit alone guarantees durable delivery:** after-commit only decides when a listener runs; a persistent registry or outbox is needed to track work across process stops.
+- **Using a registry outside the business data transaction:** the two records can diverge when one side commits and the other rolls back.
+- **Sending broker messages directly before commit:** consumers may act on a business change that ultimately rolls back.
+- **Treating retries as exactly-once:** retries can create duplicate deliveries; listeners must be idempotent.
+- **Marking completion too early:** if completion is recorded before listener changes commit, failures can lose work.
+- **Changing event payloads without accounting for pending publications:** old data may fail to deserialize or become incompatible with new listeners.
+- **Deleting incomplete publications to lower metrics:** doing so can lose track of unfinished work.
 
-## Quy trình thiết kế đề xuất
+## Recommended Design Workflow
 
-Khi thêm một event vào module Spring Modulith, hãy lần lượt xác định:
+When adding an event to a Spring Modulith module, work through these questions in order:
 
-1. Thay đổi nghiệp vụ nào phải được commit cùng event?
-2. Publisher có transaction bao quanh cả thao tác ghi và phát event không?
-3. Listener nào cần được registry theo dõi?
-4. Persistent Event Publication Registry nào đang được cấu hình và nó có tham gia cùng transaction không?
-5. Listener có thể chạy lại an toàn không?
-6. Nếu event phải ra broker, outbox hoặc cơ chế externalization nào bảo đảm việc chuyển tiếp?
-7. Đội vận hành sẽ phát hiện, điều tra và xử lý publication bị treo như thế nào?
+1. Which business changes must commit together with the event?
+2. Does the publisher have a transaction enclosing both the write and event publication?
+3. Which listeners need to be tracked by the registry?
+4. Which persistent Event Publication Registry is configured, and does it join the same transaction?
+5. Can listeners be re-executed safely?
+6. If the event must go to a broker, which outbox or externalization mechanism guarantees forwarding?
+7. How will the operations team detect, investigate, and resolve stuck publications?
 
-Khi các câu hỏi này có câu trả lời rõ ràng, ranh giới giữa dữ liệu nghiệp vụ, event publication và công việc của listener sẽ dễ kiểm soát hơn. Khi persistent registry tham gia cùng transaction, atomic write bảo đảm một thay đổi nghiệp vụ đã commit đi kèm dấu vết publication cần thiết; retry và idempotency hoàn thiện phần xử lý đáng tin cậy sau commit.
+When these questions have clear answers, boundaries between business data, event publications, and listener work become much easier to manage. When a persistent registry joins the same transaction, atomic writes ensure committed business changes carry the required publication trail; retries and idempotency complete reliable post-commit processing.

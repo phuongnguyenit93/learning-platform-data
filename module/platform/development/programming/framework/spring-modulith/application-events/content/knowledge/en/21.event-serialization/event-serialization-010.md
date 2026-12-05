@@ -1,69 +1,69 @@
-# Xử lý lỗi deserialize application event
+# Handling application event deserialization errors
 
-Deserialize là bước chuyển dữ liệu sự kiện đã được serialize thành object mà ứng dụng có thể xử lý. Trong một ứng dụng Spring Modulith, bước này có thể xuất hiện khi Event Publication Registry đọc lại publication đã lưu, khi một listener nhận event, hoặc khi adapter giải mã message từ broker. Nếu dữ liệu cũ không còn tương thích với code hiện tại, event có thể không được khôi phục thành object dù bản ghi publication vẫn tồn tại.
+Deserialization is the step of converting serialized event data back into an object the application can process. In a Spring Modulith application, this step can occur when the Event Publication Registry reads back a stored publication, when a listener receives an event, or when an adapter decodes a message from a broker. If old data is no longer compatible with current code, the event may fail to reconstruct into an object even though the publication record still exists.
 
-Lỗi deserialize cần được xử lý theo nguyên nhân. Lỗi do broker tạm thời không sẵn sàng có thể retry; lỗi do payload sai schema hoặc class đã bị đổi tên thường không tự hết khi retry. Nếu coi mọi lỗi là lỗi tạm thời, một event không thể đọc có thể bị thử vô hạn, làm publication tồn đọng và che khuất sự cố thực sự.
+Deserialization errors must be handled according to their root cause. Errors caused by a temporarily unavailable broker can be retried; errors caused by a schema mismatch or renamed class will not resolve themselves through retries. Treating every error as transient can cause an unreadable event to retry indefinitely, piling up pending publications and masking the real incident.
 
-## 1. Xác định deserialize đang xảy ra ở đâu
+## 1. Identifying where deserialization is occurring
 
-Trong luồng application events, có hai ranh giới dễ bị nhầm:
+In the application events flow, two boundaries are easily confused:
 
-1. **Lưu trữ publication trong ứng dụng:** Event Publication Registry ghi nhận publication và persistence implementation có thể lưu nội dung event dưới dạng dữ liệu đã serialize. Khi cần phục hồi publication chưa hoàn tất, ứng dụng phải deserialize dữ liệu đã lưu để tái tạo event.
-2. **Vận chuyển qua hệ thống ngoài:** Producer serialize event thành message; consumer nhận bytes hoặc text rồi deserialize thành DTO của consumer. Lỗi tại đây thuộc hợp đồng message và serializer của integration.
+1. **In-application publication storage:** The Event Publication Registry records publications, and the persistence implementation may store event content as serialized data. When recovering an incomplete publication, the application must deserialize the stored data to reconstruct the event.
+2. **Transport across external systems:** The producer serializes the event into a message; the consumer receives bytes or text and deserializes them into the consumer's DTO. Errors here belong to the message contract and integration serializer.
 
-Hai ranh giới có thể dùng chung một DTO nhưng không nhất thiết dùng cùng serializer, cấu hình hay vòng đời. Hãy xác định stack trace xuất hiện ở lúc đọc publication, lúc gọi listener hay lúc consumer nhận message trước khi sửa cấu hình.
+The two boundaries may share a DTO, yet do not necessarily share the same serializer, configuration, or lifecycle. Determine whether the stack trace originates while reading a publication, invoking a listener, or receiving a message in a consumer before changing configuration.
 
 ```mermaid
 flowchart TD
-    A[Application event được phát] --> B[Event Publication Registry]
-    B --> C[Lưu publication và dữ liệu event]
-    C --> D[Phục hồi publication]
+    A[Application event published] --> B[Event Publication Registry]
+    B --> C[Store publication and event data]
+    C --> D[Recover publication]
     D --> E[Deserialize event]
-    E --> F[Listener xử lý]
-    F --> G[Hoàn tất publication]
+    E --> F[Listener processes]
+    F --> G[Complete publication]
     A --> H[Externalization adapter]
     H --> I[Serialize message]
     I --> J[Broker]
-    J --> K[Consumer deserialize]
+    J --> K[Consumer deserializes]
 ```
 
-Nếu lỗi nằm ở bước E, hãy điều tra serializer và payload được persistence lưu. Nếu lỗi nằm ở bước K, hãy điều tra schema message, content type, encoding và cấu hình serializer của consumer. Thay đổi cấu hình Kafka hoặc JSON của consumer sẽ không sửa được một payload cũ mà Event Publication Registry không thể đọc.
+If the failure occurs at step E, investigate the serializer and payload stored by persistence. If the failure occurs at step K, investigate the message schema, content type, encoding, and the consumer's serializer configuration. Changing a consumer's Kafka or JSON configuration will not fix an old payload that the Event Publication Registry cannot read.
 
-## 2. Dấu hiệu thường gặp
+## 2. Common symptoms
 
-Một số lỗi phổ biến có thể xuất hiện dưới nhiều dạng exception:
+Common failures can surface under various exception types:
 
-| Dấu hiệu | Nguyên nhân có thể gặp |
+| Symptom | Likely cause |
 |---|---|
-| `ClassNotFoundException` hoặc `NoClassDefFoundError` | Class event đã đổi package, bị xóa hoặc module chứa class không còn trên classpath |
-| `InvalidTypeIdException` | Type metadata trong JSON trỏ tới subtype không còn được nhận diện hoặc không nằm trong allowlist |
-| `MismatchedInputException` | Cấu trúc JSON không khớp constructor, record component hoặc kiểu dữ liệu hiện tại |
-| `UnrecognizedPropertyException` | Payload cũ/mới có field mà DTO hoặc cấu hình mapper không chấp nhận |
-| `InvalidDefinitionException` | Jackson không biết cách tạo hoặc serialize/deserialize kiểu dữ liệu |
-| `DateTimeParseException` | Định dạng ngày giờ, timezone hoặc kiểu thời gian không đúng hợp đồng |
-| `InvalidClassException` | Java native serialization gặp khác biệt class descriptor hoặc `serialVersionUID` |
-| Lỗi parse JSON | Payload bị cắt, sai encoding, không phải JSON hoặc hỏng dữ liệu |
-| Enum value không hợp lệ | Payload chứa tên enum đã bị xóa hoặc đổi tên |
+| `ClassNotFoundException` or `NoClassDefFoundError` | Event class changed package, was deleted, or its module is no longer on the classpath |
+| `InvalidTypeIdException` | Type metadata in JSON points to an unrecognized subtype or one outside the allowlist |
+| `MismatchedInputException` | JSON structure does not match current constructor, record components, or data types |
+| `UnrecognizedPropertyException` | Old/new payload has a field rejected by the DTO or mapper configuration |
+| `InvalidDefinitionException` | Jackson does not know how to instantiate or serialize/deserialize the data type |
+| `DateTimeParseException` | Date/time format, timezone, or temporal type violates the contract |
+| `InvalidClassException` | Java native serialization hit a class descriptor or `serialVersionUID` mismatch |
+| JSON parse error | Truncated payload, wrong encoding, non-JSON content, or corrupted data |
+| Invalid enum value | Payload contains an enum name that was deleted or renamed |
 
-Không kết luận chỉ dựa trên exception ngoài cùng. Hãy đọc chuỗi `cause` để tìm class, field, token hoặc byte offset gây lỗi. Ví dụ `MessageConversionException` có thể chỉ là lớp bọc cho một lỗi Jackson sâu hơn.
+Do not draw conclusions solely from the outermost exception. Inspect the `cause` chain to locate the exact failing class, field, token, or byte offset. For example, `MessageConversionException` may simply wrap a deeper Jackson error.
 
-## 3. Phân biệt lỗi dữ liệu và lỗi hạ tầng
+## 3. Distinguishing data errors from infrastructure errors
 
-Trước khi retry, phân loại lỗi theo khả năng tự phục hồi:
+Before retrying, classify errors by whether they can self-recover:
 
-| Nhóm lỗi | Ví dụ | Hành động phù hợp |
+| Error category | Example | Appropriate action |
 |---|---|---|
-| Hạ tầng tạm thời | Database timeout khi đọc payload, broker unavailable | Retry có backoff và giới hạn |
-| Thiếu cấu hình có thể khắc phục | Module serializer chưa được đăng ký, schema registry tạm mất kết nối | Sửa cấu hình/dịch vụ rồi retry có kiểm soát |
-| Không tương thích schema | Field đổi kiểu, enum bị xóa, class bị đổi package | Dùng compatibility mapping hoặc migration |
-| Payload không hợp lệ | JSON bị cắt, bytes bị hỏng, content type sai | Cách ly và điều tra nguồn dữ liệu |
-| Payload không an toàn | Type metadata yêu cầu class ngoài allowlist | Từ chối giải mã, kiểm tra nguồn và chính sách type |
+| Transient infrastructure | Database timeout reading payload, broker unavailable | Retry with backoff and limits |
+| Fixable missing configuration | Serializer module unregistered, schema registry temporarily unreachable | Fix config/service then retry cleanly |
+| Schema incompatibility | Field type changed, enum deleted, class moved to another package | Use compatibility mapping or migration |
+| Invalid payload | Truncated JSON, corrupted bytes, wrong content type | Quarantine and investigate data source |
+| Unsafe payload | Type metadata requests a class outside the allowlist | Reject decoding; audit source and type policy |
 
-Một lỗi deserialize lặp lại với cùng event ID và cùng payload thường là lỗi xác định (deterministic). Tăng số lần retry không thay đổi kết quả. Chỉ retry tự động khi có bằng chứng rằng nguyên nhân có thể biến mất mà payload không cần thay đổi.
+A deserialization error repeating with the exact same event ID and payload is usually deterministic. Increasing retry counts will not change the outcome. Only retry automatically when there is evidence the underlying cause can disappear without changing the payload.
 
-## 4. Nguyên nhân do thay đổi class event
+## 4. Failures caused by changing event classes
 
-Một nguyên nhân thường gặp là dùng class Java nội bộ làm hợp đồng lưu trữ lâu dài. Ví dụ, ứng dụng từng lưu event với tên class:
+A common cause is using an internal Java class as a long-term storage contract. For instance, an application previously stored events with the class name:
 
 ```java
 package com.acme.orders.events;
@@ -74,23 +74,23 @@ public record OrderCompleted(
 ) {}
 ```
 
-Sau một đợt refactor, class được chuyển sang package khác hoặc đổi tên thành `OrderFinished`. Publication cũ vẫn chứa type metadata hoặc tên class cũ. Khi ứng dụng mới đọc publication, serializer có thể không tìm thấy class cũ để khởi tạo object.
+After a refactoring, the class is moved to another package or renamed to `OrderFinished`. Old publications still contain the old type metadata or class name. When the new application reads the publication, the serializer cannot find the old class to instantiate the object.
 
-Đổi tên field hoặc kiểu field cũng có thể gây lỗi. Ví dụ `total` từ `BigDecimal` đổi thành một object `Money`, hoặc `occurredAt` từ chuỗi ISO-8601 đổi thành một kiểu custom. Payload được lưu trước thay đổi không tự biến thành cấu trúc mới.
+Renaming fields or changing field types can also fail. For example, `total` changes from `BigDecimal` to a `Money` object, or `occurredAt` changes from an ISO-8601 string to a custom type. Payloads stored before the change do not automatically transform into the new structure.
 
-Các lựa chọn xử lý:
+Options for handling this:
 
-- Giữ class event cũ trong thời gian cần đọc các publication tồn đọng.
-- Dùng DTO lưu trữ ổn định, tách khỏi entity và model nội bộ.
-- Thêm bộ chuyển đổi từ schema cũ sang model hiện tại.
-- Chạy migration dữ liệu có kiểm soát nếu payload đã lưu cần được chuyển đổi.
-- Chỉ xóa class cũ sau khi xác nhận không còn publication hoặc message cần đọc bằng class đó.
+- Keep the old event class around for as long as pending publications must be read.
+- Use stable storage DTOs decoupled from internal entities and models.
+- Add a converter from the old schema to the current model.
+- Run a controlled data migration if stored payloads must be transformed.
+- Remove the old class only after confirming no publications or messages remain that depend on it.
 
-Không đổi package hoặc tên class event đã lưu bền vững mà không có kế hoạch tương thích dữ liệu cũ.
+Never change the package or name of a persistently stored event class without a backward compatibility plan for old data.
 
-## 5. Thiết kế event contract ổn định
+## 5. Designing stable event contracts
 
-Event lưu trữ hoặc message tích hợp nên có cấu trúc rõ ràng, có phiên bản và ít phụ thuộc vào chi tiết triển khai Java. Một envelope minh họa:
+Stored events or integration messages should have a clear, versioned structure with minimal dependence on Java implementation details. An illustrative envelope:
 
 ```json
 {
@@ -106,23 +106,23 @@ Event lưu trữ hoặc message tích hợp nên có cấu trúc rõ ràng, có 
 }
 ```
 
-Đây là ví dụ hợp đồng do ứng dụng định nghĩa, không phải định dạng envelope bắt buộc của Spring Modulith. Các trường `eventType` và `schemaVersion` cho phép chọn đúng DTO và mapper mà không cần suy luận từ tên class Java.
+This is an application-defined contract example, not a mandatory Spring Modulith envelope format. The `eventType` and `schemaVersion` fields allow selecting the right DTO and mapper without inferring from Java class names.
 
-Một event contract bền vững nên:
+A durable event contract should:
 
-- Dùng tên event ổn định theo ngôn ngữ nghiệp vụ.
-- Có `eventId` không đổi qua retry và replay.
-- Có schema version khi cần phân biệt cấu trúc.
-- Dùng kiểu dữ liệu có biểu diễn rõ ràng giữa các phiên bản.
-- Quy định format ngày giờ, timezone, số thập phân, enum và null.
-- Tránh serialize JPA entity, proxy, lazy relation hoặc object chứa resource runtime.
-- Không chứa credential hoặc dữ liệu nhạy cảm vượt quá mục đích xử lý.
+- Use stable event names grounded in business terminology.
+- Have an `eventId` unchanged across retries and replays.
+- Include a schema version when structures need to be distinguished.
+- Use data types with unambiguous representations across versions.
+- Specify formats for date/time, timezone, decimals, enums, and nulls.
+- Avoid serializing JPA entities, proxies, lazy relations, or objects holding runtime resources.
+- Contain no credentials or sensitive data beyond processing needs.
 
-Đối với tiền tệ, có thể dùng chuỗi decimal cùng currency code để tránh phụ thuộc cách biểu diễn số của từng nền tảng. Với thời gian, nên thống nhất ISO-8601 và UTC nếu nghiệp vụ không cần lưu timezone địa phương ban đầu.
+For money, decimal strings paired with a currency code avoid platform-specific numeric representation issues. For timestamps, standardize on ISO-8601 and UTC unless business rules specifically require preserving the original local timezone.
 
-## 6. Quản lý schema version và chuyển đổi payload
+## 6. Managing schema versions and transforming payloads
 
-Khi cấu trúc event thay đổi, consumer hoặc serializer cần biết cách đọc phiên bản cũ. Ví dụ, phiên bản 1 lưu tổng tiền dưới dạng chuỗi `total`, trong khi phiên bản 2 tách `amount` và `currency`:
+When event structures change, consumers or serializers must know how to read old versions. For example, version 1 stored the order total as a `total` string, while version 2 separates `amount` and `currency`:
 
 ```json
 {
@@ -136,7 +136,7 @@ Khi cấu trúc event thay đổi, consumer hoặc serializer cần biết cách
 }
 ```
 
-Có thể dùng các DTO riêng cho từng version và chuyển về một model nội bộ:
+You can define separate DTOs per version and map them into one internal model:
 
 ```java
 sealed interface OrderCompletedPayload {
@@ -161,9 +161,9 @@ record OrderCompletedCommand(
 ) {}
 ```
 
-Mapper phiên bản cũ có thể chuyển `total` thành amount và áp dụng currency theo quy ước đã được xác nhận của schema cũ. Không tự suy ra currency nếu payload cũ không chứa thông tin và hệ thống không có một quy tắc nghiệp vụ đáng tin cậy.
+The legacy mapper can convert `total` into amount and apply the currency agreed upon in the old schema's specification. Never guess a currency if old payloads lack that information and the system has no reliable business rule for it.
 
-Một bộ giải mã theo version có thể được tổ chức như sau:
+A version-based decoder can be structured like this:
 
 ```java
 OrderCompletedCommand decode(EventEnvelope envelope) {
@@ -177,11 +177,11 @@ OrderCompletedCommand decode(EventEnvelope envelope) {
 }
 ```
 
-Đây là pseudocode mô tả cách phân nhánh theo version; `EventEnvelope`, `readPayload` và exception là kiểu do ứng dụng định nghĩa. Cần kiểm tra schema version trước khi chuyển đổi, đồng thời từ chối rõ phiên bản chưa được hỗ trợ thay vì cố deserialize bằng DTO gần giống.
+This is pseudocode illustrating version-based branching; `EventEnvelope`, `readPayload`, and the exception are application-defined types. Validate the schema version before conversion, and explicitly reject unsupported versions instead of trying to deserialize with a "close enough" DTO.
 
-## 7. Cấu hình Jackson một cách tường minh
+## 7. Configuring Jackson explicitly
 
-Nếu ứng dụng dùng Jackson cho JSON event, cấu hình mapper phải nhất quán giữa lúc serialize và deserialize. Những kiểu như `Instant`, `LocalDate` hoặc `OffsetDateTime` cần module phù hợp. Ví dụ một mapper được cấu hình tường minh:
+If the application uses Jackson for JSON events, the mapper configuration must be consistent between serialization and deserialization. Types such as `Instant`, `LocalDate`, or `OffsetDateTime` need the proper modules. Example of an explicitly configured mapper:
 
 ```java
 ObjectMapper eventObjectMapper = JsonMapper.builder()
@@ -189,168 +189,168 @@ ObjectMapper eventObjectMapper = JsonMapper.builder()
     .build();
 ```
 
-Đoạn code chỉ minh họa việc đăng ký hỗ trợ Java Time. Cách cung cấp mapper cho Spring Modulith hoặc transport adapter cần tuân theo extension point của phiên bản và integration đang sử dụng. Không tạo mapper mới tùy tiện ở từng listener vì các mapper khác nhau có thể tạo ra hành vi không nhất quán.
+This snippet only illustrates registering Java Time support. Supplying a mapper to Spring Modulith or a transport adapter must follow the extension point of the exact version and integration in use. Do not create new mappers ad hoc per listener, as differing mappers produce inconsistent behavior.
 
-Một số nguyên tắc cấu hình:
+Configuration principles:
 
-- Đăng ký module cho các kiểu dữ liệu được sử dụng trong payload.
-- Dùng constructor/record creator rõ ràng để DTO có thể được khởi tạo.
-- Quy định chính sách field lạ và field bắt buộc theo từng schema version.
-- Không bật polymorphic default typing rộng cho dữ liệu đến từ nguồn không tin cậy.
-- Nếu dùng type metadata, giới hạn subtype được phép và kiểm soát nguồn payload.
-- Giữ cấu hình serialize/deserialize tương thích trong thời gian chuyển phiên bản.
+- Register modules for all data types used in payloads.
+- Use explicit constructors/record creators so DTOs can be instantiated.
+- Define unknown-field and required-field policies per schema version.
+- Never enable broad polymorphic default typing for data from untrusted sources.
+- When using type metadata, restrict permitted subtypes and validate payload origin.
+- Keep serialize/deserialize configurations compatible during version transitions.
 
-Không nên bật `FAIL_ON_UNKNOWN_PROPERTIES` thành false một cách toàn cục chỉ để che lỗi. Với một schema version có quy định cho phép field mở rộng, có thể chọn chính sách bỏ qua field lạ ở DTO hoặc mapper dành riêng cho schema đó. Field bắt buộc sai kiểu hoặc thiếu vẫn cần được phát hiện.
+Do not set `FAIL_ON_UNKNOWN_PROPERTIES` to false globally just to hide errors. For a schema version whose contract allows extensible fields, apply the ignore-unknown policy specifically on that schema's DTO or dedicated mapper. Wrongly typed or missing required fields must still be caught.
 
-## 8. Spring Modulith và EventSerializer
+## 8. Spring Modulith and EventSerializer
 
-Spring Modulith có abstraction `EventSerializer` để tách việc serialize/deserialize event khỏi logic theo dõi publication. Persistence implementation của Event Publication Registry sử dụng cơ chế serializer tương ứng để lưu và khôi phục event. Chi tiết implementation, cấu hình mặc định và cách đăng ký serializer có thể thay đổi theo phiên bản Spring Modulith và module persistence được dùng.
+Spring Modulith provides the `EventSerializer` abstraction to decouple event serialization/deserialization from publication tracking logic. The Event Publication Registry's persistence implementation uses the configured serializer mechanism to store and restore events. Implementation details, defaults, and serializer registration vary depending on the Spring Modulith version and persistence module in use.
 
-Khi gặp lỗi deserialize publication đã lưu:
+When encountering a deserialization error on a stored publication:
 
-1. Xác định phiên bản Spring Modulith và persistence module đang chạy.
-2. Kiểm tra serializer thực tế đang được cấu hình và format payload đã lưu.
-3. Lấy event ID, publication metadata và nguyên nhân sâu nhất của exception.
-4. Xác định payload được tạo bởi phiên bản ứng dụng nào.
-5. Kiểm tra class event cũ còn tồn tại và serializer có thể đọc đúng type hay không.
-6. Chọn compatibility mapping, giữ class cũ hoặc migration trước khi thử phục hồi lại.
+1. Identify the running Spring Modulith version and persistence module.
+2. Inspect the actually configured serializer and the stored payload format.
+3. Capture the event ID, publication metadata, and deepest exception cause.
+4. Identify which application version created the payload.
+5. Check whether the old event class still exists and whether the serializer can read the exact type.
+6. Apply compatibility mapping, restore the old class, or run a migration before attempting recovery.
 
-Nếu cần custom `EventSerializer`, hãy triển khai theo interface và contract của đúng phiên bản đang dùng. Kiểm tra cả chiều serialize lẫn deserialize, bảo đảm payload đã lưu từ phiên bản trước vẫn đọc được. Không thay serializer giữa các phiên bản rồi giả định mọi publication cũ sẽ tự chuyển đổi.
+If a custom `EventSerializer` is required, implement it per the interface and contract of your exact version. Verify both serialization and deserialization directions, ensuring payloads stored by previous versions remain readable. Do not swap serializers across versions and assume all old publications will convert automatically.
 
-Event Publication Registry theo dõi trạng thái publication; nó không thể tự sửa một payload hỏng hoặc tự suy ra cách đổi schema. Nếu deserialize thất bại, publication có thể tiếp tục ở trạng thái chưa hoàn tất để điều tra/phục hồi theo cơ chế của persistence implementation. Không cập nhật trực tiếp bảng registry hoặc đánh dấu publication hoàn tất chỉ để loại bỏ lỗi nếu chưa xác định được event có thể bị mất hay không.
+The Event Publication Registry tracks publication state; it cannot fix corrupted payloads or infer schema changes on its own. If deserialization fails, the publication may remain incomplete for investigation/recovery per the persistence implementation's mechanism. Never update registry tables directly or mark publications completed via manual SQL just to clear errors unless an approved migration procedure is followed with full understanding of the consequences.
 
-## 9. Phân biệt lỗi deserialize với lỗi listener
+## 9. Distinguishing deserialization errors from listener errors
 
-Một event có thể deserialize thành công nhưng listener vẫn ném exception khi xử lý. Hai trường hợp cần cách điều tra khác nhau:
+An event can deserialize cleanly yet still throw an exception during listener processing. The two cases require different investigation paths:
 
-| Giai đoạn | Ví dụ | Hướng điều tra |
+| Stage | Example | Investigation direction |
 |---|---|---|
-| Đọc bytes/text | JSON hỏng, encoding sai | Kiểm tra payload và content type |
-| Khôi phục kiểu event | Class không tồn tại, type metadata sai | Kiểm tra classpath, type mapping và serializer |
-| Map schema | Version chưa hỗ trợ, field không tương thích | Kiểm tra schema và version mapper |
-| Gọi listener | Business validation hoặc database constraint lỗi | Điều tra logic nghiệp vụ và dữ liệu |
-| Gửi ra broker | Authentication, timeout hoặc destination lỗi | Điều tra transport và adapter |
+| Reading bytes/text | Malformed JSON, wrong encoding | Inspect payload and content type |
+| Restoring event type | Missing class, bad type metadata | Inspect classpath, type mapping, and serializer |
+| Schema mapping | Unsupported version, incompatible fields | Inspect schema and version mapper |
+| Invoking listener | Business validation or database constraint error | Investigate business logic and data |
+| Sending to broker | Authentication, timeout, or destination error | Investigate transport and adapter |
 
-Không dùng retry listener để xử lý lỗi parse payload nếu listener chưa từng được gọi. Tương tự, không thay DTO chỉ vì listener gặp lỗi nghiệp vụ sau khi event đã được deserialize đúng.
+Do not use listener retries to resolve payload parsing errors if the listener was never even invoked. Likewise, do not alter the DTO simply because the listener hit a business error after the event already deserialized cleanly.
 
-## 10. Quy trình điều tra một publication lỗi
+## 10. Investigation workflow for a failed publication
 
-Khi một publication không thể deserialize, nên thu thập bằng chứng trước khi thay đổi dữ liệu:
+When a publication fails to deserialize, collect evidence before mutating any data:
 
-1. Ghi nhận event/publication ID và listener hoặc externalization target liên quan.
-2. Ghi nhận thời điểm tạo publication, thời điểm lỗi và phiên bản ứng dụng.
-3. Lấy exception đầy đủ cùng chuỗi cause, class/field/token bị lỗi.
-4. Xác định serializer, content type, schema version và encoding thực tế.
-5. So sánh payload với DTO/schema của phiên bản đã tạo ra nó và phiên bản hiện tại.
-6. Kiểm tra payload có bị cắt, thay đổi hoặc hỏng khi lưu trữ/vận chuyển không.
-7. Chọn một phương án phục hồi có thể kiểm chứng và giữ lại bản gốc để đối chiếu.
+1. Record the event/publication ID and the associated listener or externalization target.
+2. Record publication creation time, failure time, and application version.
+3. Capture the full exception with its cause chain and failing class/field/token.
+4. Identify the actual serializer, content type, schema version, and encoding.
+5. Compare the payload against the DTO/schema of the version that produced it and the current version.
+6. Check whether the payload was truncated, altered, or corrupted during storage/transport.
+7. Choose a verifiable recovery plan and retain the original copy for comparison.
 
-Metadata chẩn đoán hữu ích gồm:
+Useful diagnostic metadata includes:
 
-- `eventId` hoặc publication identifier.
-- Event type và schema version.
-- Tên serializer và phiên bản serializer nếu có thể ghi nhận.
-- Phiên bản ứng dụng tạo event và phiên bản ứng dụng đang đọc.
-- Payload size, content type, encoding và checksum.
-- Thời điểm tạo, số lần thử và giai đoạn thất bại.
+- `eventId` or publication identifier.
+- Event type and schema version.
+- Serializer name and serializer version if available.
+- Application version that created the event and application version reading it.
+- Payload size, content type, encoding, and checksum.
+- Creation timestamp, attempt count, and failing stage.
 
-Tránh ghi toàn bộ payload vào log nếu có dữ liệu cá nhân hoặc thông tin nhạy cảm. Có thể lưu payload gốc trong vùng lưu trữ được kiểm soát và log checksum cùng vị trí tham chiếu có phân quyền.
+Avoid writing full payloads to logs if they contain personal data or sensitive information. Store the original payload in a controlled storage area and log the checksum alongside an access-controlled reference location.
 
-## 11. Retry, quarantine và phục hồi
+## 11. Retries, quarantine, and recovery
 
-Retry phù hợp với lỗi tạm thời. Với lỗi schema xác định, cần ngăn retry vô hạn:
+Retries suit transient failures. For deterministic schema errors, prevent infinite retries:
 
-| Loại lỗi | Retry tự động? | Cách phục hồi |
+| Error type | Automatic retry? | Recovery approach |
 |---|---|---|
-| Database tạm thời không đọc được | Có, có backoff | Retry sau khi database ổn định |
-| Schema registry tạm thời không truy cập được | Có, có giới hạn | Khôi phục dịch vụ rồi thử lại |
-| Class event đã bị xóa | Không lặp vô hạn | Khôi phục class cũ hoặc dùng compatibility mapper |
-| Schema version không hỗ trợ | Không lặp vô hạn | Bổ sung mapper hoặc nâng cấp consumer |
-| Payload bị cắt/hỏng | Không | Quarantine và điều tra nguồn hỏng |
-| Type metadata không được phép | Không | Kiểm tra nguồn và allowlist, không nới lỏng bảo mật tùy tiện |
+| Database temporarily unreadable | Yes, with backoff | Retry once the database stabilizes |
+| Schema registry temporarily unreachable | Yes, bounded | Restore service then retry |
+| Event class deleted | Do not loop infinitely | Restore old class or use compatibility mapper |
+| Unsupported schema version | Do not loop infinitely | Add mapper or upgrade consumer |
+| Truncated/corrupted payload | No | Quarantine and investigate corruption source |
+| Disallowed type metadata | No | Audit source and allowlist; never relax security arbitrarily |
 
-Quarantine là nơi lưu giữ event lỗi cùng metadata đủ để điều tra và phát lại sau khi nguyên nhân được xử lý. Bản gốc nên được bảo toàn, có checksum, event ID và lịch sử thao tác. Quy trình replay cần xác nhận schema/mapper mới đọc được event và consumer có idempotency để tránh tác động nghiệp vụ lặp.
+Quarantine is a place to hold failed events with enough metadata to investigate and replay after resolving the root cause. Preserve the original copy with its checksum, event ID, and action history. Replay workflows must verify the new schema/mapper can read the event and that consumers are idempotent to prevent duplicate business effects.
 
-Nếu publication được quản lý bởi Event Publication Registry, hãy dùng API phục hồi hoặc xử lý incomplete publication mà phiên bản cung cấp sau khi sửa nguyên nhân. Không xóa bản ghi registry, chỉnh payload trực tiếp hoặc đánh dấu hoàn tất bằng SQL thủ công nếu chưa có quy trình migration được phê duyệt và hiểu rõ hậu quả.
+If the publication is managed by the Event Publication Registry, use the version's supported recovery or incomplete-publication handling APIs after fixing the root cause. Never delete registry records, edit payloads directly, or mark them completed via manual SQL without an approved migration procedure and clear understanding of the impact.
 
-## 12. Migration payload đã lưu
+## 12. Migrating stored payloads
 
-Khi schema cũ không còn được ứng dụng mới hỗ trợ, có thể cần migration. Một quy trình an toàn thường gồm:
+When old schemas can no longer be supported by the new application, migration may be necessary. A safe process typically includes:
 
-1. Xác định chính xác tập publication/message cũ còn tồn tại.
-2. Sao lưu payload gốc và metadata, giữ checksum để đối chiếu.
-3. Viết converter từ schema cũ sang schema đích, có version rõ ràng.
-4. Chạy thử converter trên bản sao và kiểm tra số lượng, giá trị quan trọng, event ID.
-5. Triển khai reader tương thích trước khi ngừng writer cũ nếu có giai đoạn rolling.
-6. Migration theo batch có checkpoint, log lỗi và khả năng tiếp tục.
-7. Readback dữ liệu đã chuyển và xác nhận consumer xử lý đúng.
-8. Chỉ loại bỏ reader/class cũ khi không còn payload nào cần đến chúng.
+1. Identify the exact set of remaining old publications/messages.
+2. Back up original payloads and metadata, keeping checksums for verification.
+3. Write a versioned converter from the old schema to the target schema.
+4. Dry-run the converter on a copy and verify counts, critical values, and event IDs.
+5. Deploy compatible readers before retiring old writers if there is a rolling phase.
+6. Migrate in batches with checkpoints, error logging, and resumability.
+7. Read back migrated data and verify consumers process it accurately.
+8. Remove old readers/classes only when no payloads remain that require them.
 
-Migration phải bảo toàn ý nghĩa nghiệp vụ. Nếu trường cũ không có dữ liệu tương đương trong schema mới, đừng tự gán giá trị mặc định làm thay đổi ý nghĩa event. Hãy xác định chính sách với event thiếu dữ liệu: bổ sung từ nguồn lịch sử đáng tin cậy, chuyển sang trạng thái cần can thiệp hoặc giữ nguyên schema cũ cho consumer tương thích.
+Migrations must preserve business meaning. If an old field has no equivalent data in the new schema, never invent default values that alter event semantics. Define a policy for events missing data: enrich from a trusted historical source, transition to a manual-intervention state, or keep the old schema for compatible consumers.
 
-## 13. Bảo mật khi deserialize
+## 13. Security during deserialization
 
-Deserialize dữ liệu không tin cậy có thể tạo rủi ro bảo mật, đặc biệt khi serializer cho phép khởi tạo class tùy ý từ type metadata. Không bật polymorphic typing toàn cục cho payload đến từ broker hoặc nguồn bên ngoài nếu không có allowlist chặt chẽ.
+Deserializing untrusted data can introduce security vulnerabilities, especially when a serializer allows instantiating arbitrary classes from type metadata. Never enable global polymorphic typing for payloads arriving from a broker or external source without a strict allowlist.
 
-Các nguyên tắc nên áp dụng:
+Principles to apply:
 
-- Dùng DTO cụ thể cho từng event type thay vì deserialize vào `Object` tùy ý.
-- Kiểm tra `eventType` và `schemaVersion` trước khi chọn DTO.
-- Chỉ cho phép các subtype đã được xác định rõ nếu polymorphism thực sự cần thiết.
-- Giới hạn kích thước message, độ sâu object và số phần tử collection.
-- Từ chối payload sai encoding hoặc cấu trúc vượt giới hạn.
-- Xác thực producer và bảo vệ broker bằng TLS/ACL.
-- Không đưa secret vào exception message hoặc log payload.
+- Use concrete DTOs per event type rather than deserializing into an arbitrary `Object`.
+- Check `eventType` and `schemaVersion` before choosing a DTO.
+- Permit only explicitly defined subtypes if polymorphism is genuinely required.
+- Limit message size, object nesting depth, and collection element counts.
+- Reject payloads with invalid encoding or structures exceeding limits.
+- Authenticate producers and protect brokers with TLS/ACLs.
+- Never leak secrets in exception messages or payload logs.
 
-Không giải quyết lỗi `InvalidTypeIdException` bằng cách cho phép mọi class. Hãy xác minh payload đến từ producer nào, type nào thuộc hợp đồng và mapping nào cần được đăng ký.
+Never fix an `InvalidTypeIdException` by allowing all classes. Verify which producer sent the payload, which types belong to the contract, and which mappings need registration.
 
-## 14. Kiểm thử tương thích deserialize
+## 14. Testing deserialization compatibility
 
-Kiểm thử không chỉ xác nhận payload mới đọc được. Hệ thống còn phải đọc được các payload cũ còn nằm trong registry hoặc broker trong thời gian retention/retry.
+Tests must verify more than just reading new payloads. The system must also read old payloads still sitting in the registry or broker during the retention/retry window.
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to verify |
 |---|---|
-| Serialize rồi deserialize cùng version | Khôi phục đúng các field và giá trị |
-| Payload version cũ | Compatibility mapper tạo model nội bộ chính xác |
-| Payload version mới chưa hỗ trợ | Từ chối rõ ràng, không xử lý như event hợp lệ |
-| Field optional bị thiếu | Áp dụng default theo schema đã công bố |
-| Field bắt buộc sai kiểu | Phát hiện lỗi và ghi nhận nguyên nhân |
-| Enum value không còn tồn tại | Có chính sách compatibility hoặc quarantine |
-| Ngày giờ và timezone | Đọc đúng instant/offset theo hợp đồng |
-| Class event đổi package | Payload cũ vẫn đọc được qua class cũ hoặc migration |
-| Payload bị cắt/hỏng | Không đánh dấu publication hoàn tất |
-| Type metadata không được phép | Từ chối deserialize an toàn |
-| Retry sau khi sửa lỗi | Event được đọc lại và consumer không xử lý trùng |
+| Serialize then deserialize same version | Restores all fields and values accurately |
+| Old version payload | Compatibility mapper produces accurate internal model |
+| Unsupported new version payload | Cleanly rejected; never processed as a valid event |
+| Missing optional field | Applies default per published schema |
+| Wrongly typed required field | Error is detected and cause is recorded |
+| Removed enum value | Handled by compatibility policy or quarantine |
+| Dates, times, and timezones | Reads exact instant/offset per contract |
+| Event class moved to another package | Old payload remains readable via old class or migration |
+| Truncated/corrupted payload | Publication is not marked as completed |
+| Disallowed type metadata | Deserialization rejected safely |
+| Retry after fix | Event is read back and consumer avoids duplicate processing |
 
-Nên lưu một tập payload mẫu đại diện cho các schema version đã phát hành. Khi thay serializer, DTO hoặc dependency Jackson, chạy compatibility test trên toàn bộ fixture còn được hỗ trợ. Với Event Publication Registry, bổ sung integration test sử dụng persistence tương ứng để xác nhận publication có thể được đọc lại sau khi ứng dụng khởi động lại.
+Maintain a representative set of sample payloads for published schema versions. Whenever changing serializers, DTOs, or Jackson dependencies, run compatibility tests across all supported fixtures. For the Event Publication Registry, add integration tests with the corresponding persistence backend to verify publications can be read back after an application restart.
 
-## 15. Observability cho lỗi deserialize
+## 15. Observability for deserialization errors
 
-Theo dõi riêng lỗi deserialize để không bị gộp chung với lỗi listener hoặc broker:
+Track deserialization errors separately so they do not get lumped together with listener or broker errors:
 
-- Số lỗi deserialize theo event type, schema version và serializer.
-- Số publication chưa hoàn tất do không khôi phục được event.
-- Tuổi của publication lỗi lâu nhất.
-- Số payload bị quarantine và số lần replay thành công.
-- Tỷ lệ lỗi theo phiên bản ứng dụng sau mỗi lần deploy.
-- Thời gian từ lúc phát hiện đến lúc phục hồi publication.
+- Deserialization failure counts by event type, schema version, and serializer.
+- Incomplete publications caused by inability to reconstruct the event.
+- Age of the oldest failing publication.
+- Quarantined payload counts and successful replay counts.
+- Error rates by application version after every deployment.
+- Time from detection to publication recovery.
 
-Log và trace nên có event ID, publication ID, event type, schema version, serializer, giai đoạn thất bại và correlation ID. Tránh dùng event ID hoặc tenant ID làm metric label không giới hạn vì cardinality cao. Với payload nhạy cảm, log checksum và metadata thay vì nội dung.
+Logs and traces should include event ID, publication ID, event type, schema version, serializer, failing stage, and correlation ID. Avoid using event ID or tenant ID as unbounded metric labels due to high cardinality. For sensitive payloads, log checksums and metadata instead of content.
 
-Đặt cảnh báo khi xuất hiện lỗi deserialize mới sau deploy, một schema version cũ bắt đầu thất bại hàng loạt hoặc publication tồn đọng vượt ngưỡng. Lỗi tập trung ở một event type thường gợi ý vấn đề tương thích schema; lỗi đồng loạt ở nhiều type có thể chỉ ra cấu hình mapper hoặc dependency serializer.
+Set alerts when new deserialization errors appear after a deployment, an old schema version starts failing en masse, or pending publications exceed thresholds. Errors concentrated on a single event type usually suggest a schema compatibility issue; widespread errors across many types may indicate mapper configuration or serializer dependency issues.
 
-## 16. Checklist trước khi phát hành thay đổi event
+## 16. Pre-release checklist for event changes
 
-- [ ] Xác định rõ ranh giới deserialize: registry, listener hay transport consumer.
-- [ ] Event contract không phụ thuộc không cần thiết vào entity và package nội bộ.
-- [ ] Có event ID, event type và schema version theo quy ước ổn định.
-- [ ] Serializer được cấu hình tường minh và có test cho các kiểu dữ liệu.
-- [ ] Các payload cũ còn tồn tại vẫn có thể được đọc hoặc có migration.
-- [ ] Không bật polymorphic typing rộng cho dữ liệu không tin cậy.
-- [ ] Lỗi schema xác định không bị retry vô hạn.
-- [ ] Có quarantine và quy trình replay được kiểm soát.
-- [ ] Event Publication Registry chỉ được cập nhật qua cơ chế/API được hỗ trợ.
-- [ ] Có fixture compatibility cho mọi schema version còn hiệu lực.
-- [ ] Có metric, log và cảnh báo riêng cho deserialize failure.
+- [ ] Deserialization boundary clearly identified: registry, listener, or transport consumer.
+- [ ] Event contract has no unnecessary dependencies on internal entities or packages.
+- [ ] Event ID, event type, and schema version follow stable conventions.
+- [ ] Serializer is configured explicitly and tested across all data types.
+- [ ] Existing old payloads remain readable or have a migration path.
+- [ ] Broad polymorphic typing is not enabled for untrusted data.
+- [ ] Deterministic schema errors are not retried infinitely.
+- [ ] Quarantine and controlled replay procedures are in place.
+- [ ] Event Publication Registry is updated only through supported mechanisms/APIs.
+- [ ] Compatibility fixtures exist for every active schema version.
+- [ ] Dedicated metrics, logs, and alerts exist for deserialization failures.
 
-Lỗi deserialize thường phản ánh sự không tương thích giữa dữ liệu đã lưu và code đang chạy. Xác định đúng ranh giới lỗi, giữ event contract ổn định, quản lý schema version và kiểm thử payload cũ giúp hệ thống phục hồi publication đáng tin cậy. Retry chỉ nên dùng cho lỗi có khả năng tự hết; payload sai schema cần compatibility mapping, migration hoặc quarantine để không biến một lỗi xác định thành hàng đợi bị kẹt.
+Deserialization errors usually reflect an incompatibility between stored data and running code. Pinpointing the exact failure boundary, keeping event contracts stable, managing schema versions, and testing old payloads enable reliable publication recovery. Retries should only be used for errors likely to resolve on their own; schema mismatches require compatibility mapping, migration, or quarantine so a deterministic error never turns into a stuck queue.

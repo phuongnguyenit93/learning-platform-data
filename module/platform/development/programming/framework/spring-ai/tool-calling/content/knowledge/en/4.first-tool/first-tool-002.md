@@ -1,32 +1,32 @@
-# Khai báo phương thức bằng @Tool
+# Declaring a Method with @Tool
 
-Trong Spring AI, cách trực tiếp để tạo một công cụ cho mô hình ngôn ngữ là đánh dấu một phương thức Java bằng annotation `@Tool`. Annotation giúp Spring AI mô tả phương thức thành một công cụ có tên, mô tả và schema đầu vào. Khi mô hình chọn công cụ đó và sinh đối số, Spring AI chuyển yêu cầu tới phương thức Java đã đăng ký để ứng dụng thực thi.
+In Spring AI, the most direct way to create a tool for a language model is to annotate a Java method with `@Tool`. The annotation lets Spring AI describe the method as a tool with a name, description, and input schema. When the model selects that tool and generates arguments, Spring AI routes the request to the registered Java method for the application to execute.
 
-Mô hình chỉ đề xuất công cụ cùng các đối số. Phương thức Java mới là nơi gọi service, đọc dữ liệu hoặc thực hiện hành động. Vì vậy, khi tạo công cụ đầu tiên, hãy chọn một thao tác nghiệp vụ nhỏ, dễ kiểm tra và ít tác động phụ, chẳng hạn tìm kiếm sản phẩm hoặc tra cứu trạng thái đơn hàng.
+The model only proposes the tool along with its arguments. The Java method is where you call a service, read data, or perform an action. Therefore, when creating your first tool, pick a small, easily testable business operation with minimal side effects, such as searching for products or looking up an order status.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Viết một phương thức Java có `@Tool` và mô tả rõ chức năng của nó.
-- Dùng `@ToolParam` để giải thích tham số và hình thành schema đầu vào.
-- Đăng ký đối tượng công cụ với `ChatClient` hoặc chuyển nó thành `ToolCallback`.
-- Giải thích cách Spring AI thực thi phương thức và gửi kết quả về mô hình.
-- Truyền dữ liệu ứng dụng qua `ToolContext`, đồng thời giữ xác thực và phân quyền ở phía máy chủ.
+- Write a Java method with `@Tool` and clearly describe its functionality.
+- Use `@ToolParam` to explain parameters and shape the input schema.
+- Register a tool object with `ChatClient` or convert it into a `ToolCallback`.
+- Explain how Spring AI executes the method and sends the result back to the model.
+- Pass application data via `ToolContext`, while keeping authentication and authorization on the server side.
 
-## 1. `@Tool` biến phương thức Java thành một công cụ có thể được lựa chọn
+## 1. `@Tool` Turns a Java Method into a Selectable Tool
 
-Một phương thức Java thông thường chỉ được gọi khi mã ứng dụng gọi nó. Khi phương thức được đánh dấu `@Tool` và được đăng ký vào một lượt hội thoại, Spring AI có thể cung cấp định nghĩa của phương thức cho mô hình. Định nghĩa này cho mô hình biết:
+A normal Java method is only invoked when application code calls it. When a method is annotated with `@Tool` and registered for a conversation turn, Spring AI can supply the method's definition to the model. This definition tells the model:
 
-- **Tên công cụ:** định danh ổn định mà mô hình có thể yêu cầu.
-- **Mô tả công cụ:** giải thích công cụ làm gì, khi nào nên dùng và giới hạn của nó.
-- **Schema đầu vào:** mô tả các tham số mà mô hình cần tạo, bao gồm tên, kiểu dữ liệu, mô tả và trường bắt buộc.
+- **Tool name:** a stable identifier that the model can request.
+- **Tool description:** explains what the tool does, when it should be used, and its limitations.
+- **Input schema:** describes the parameters the model needs to produce, including names, data types, descriptions, and required fields.
 
-Ví dụ, nếu ứng dụng cung cấp công cụ `search_products`, mô hình có thể chọn công cụ đó khi người dùng hỏi “Tìm giúp tôi một bàn phím cơ không dây”. Nó sẽ tạo đối số tương ứng với từ khóa tìm kiếm. Mô hình không tự truy cập kho sản phẩm; ứng dụng nhận yêu cầu rồi gọi phương thức Java.
+For example, if the application provides a `search_products` tool, the model can select it when a user asks “Help me find a wireless mechanical keyboard”. It will generate arguments corresponding to the search keyword. The model does not access the product catalog itself; the application receives the request and invokes the Java method.
 
-`@Tool` không phải annotation tạo REST endpoint và cũng không làm cho phương thức tự động được công khai với mọi hội thoại. Nó khai báo một khả năng mà ứng dụng có thể lựa chọn cung cấp cho mô hình ở từng lượt gọi.
+`@Tool` is not an annotation that creates a REST endpoint, nor does it automatically expose the method to every conversation. It declares a capability that the application can choose to provide to the model on a per-call basis.
 
-## 2. Viết công cụ đầu tiên
+## 2. Writing the First Tool
 
-Giả sử ứng dụng có `ProductCatalogService` phụ trách tìm kiếm sản phẩm. Ta tạo một lớp adapter chứa phương thức công cụ. Phương thức này chỉ đọc dữ liệu và trả về một danh sách kết quả giới hạn.
+Suppose the application has a `ProductCatalogService` responsible for searching products. We create an adapter class containing the tool method. This method only reads data and returns a bounded list of results.
 
 ```java
 import java.util.List;
@@ -46,21 +46,21 @@ public class ProductCatalogTools {
 
     @Tool(
         name = "search_products",
-        description = "Tìm sản phẩm trong danh mục theo từ khóa. "
-            + "Chỉ đọc thông tin sản phẩm và trả về tối đa 5 kết quả. "
-            + "Dùng công cụ này khi người dùng muốn tìm hoặc so sánh sản phẩm."
+        description = "Search for products in the catalog by keyword. "
+            + "Read-only product information, returning up to 5 results. "
+            + "Use this tool when the user wants to search for or compare products."
     )
     public List<ProductSummary> searchProducts(
-            @ToolParam(description = "Từ khóa hoặc tên sản phẩm cần tìm")
+            @ToolParam(description = "Keyword or product name to search for")
             String keyword) {
 
         if (keyword == null || keyword.isBlank()) {
-            throw new IllegalArgumentException("Từ khóa tìm kiếm không được để trống");
+            throw new IllegalArgumentException("Search keyword must not be blank");
         }
 
         String normalizedKeyword = keyword.strip();
         if (normalizedKeyword.length() > 80) {
-            throw new IllegalArgumentException("Từ khóa tìm kiếm quá dài");
+            throw new IllegalArgumentException("Search keyword is too long");
         }
 
         return catalogService.search(normalizedKeyword, 5);
@@ -68,7 +68,7 @@ public class ProductCatalogTools {
 }
 ```
 
-`ProductCatalogService` là service nghiệp vụ đã có trong ứng dụng. Hợp đồng tối thiểu của nó trong ví dụ là `search(String keyword, int limit)`, trả về danh sách `ProductSummary`. Kiểu trả về chỉ chứa những trường cần thiết cho câu trả lời:
+`ProductCatalogService` is an existing business service in the application. Its minimal contract in this example is `search(String keyword, int limit)`, returning a list of `ProductSummary`. The return type contains only the fields needed for the answer:
 
 ```java
 import java.math.BigDecimal;
@@ -82,34 +82,34 @@ public record ProductSummary(
 ) {}
 ```
 
-Đây là cách tổ chức nên dùng: lớp có `@Tool` nhận yêu cầu từ Spring AI, kiểm tra đầu vào ở mức phù hợp rồi gọi service. Service tiếp tục chịu trách nhiệm truy vấn dữ liệu và thực thi quy tắc nghiệp vụ. Không nên đưa toàn bộ logic truy cập dữ liệu, tính giá hoặc phân quyền vào phần mô tả công cụ.
+This is the recommended organization: the class with `@Tool` receives the request from Spring AI, performs appropriate input validation, and calls the service. The service remains responsible for querying data and enforcing business rules. Do not put full data access logic, pricing calculations, or authorization logic inside the tool description.
 
-## 3. Viết tên và mô tả công cụ rõ ràng
+## 3. Writing Clear Tool Names and Descriptions
 
-Trong ví dụ, `name = "search_products"` đặt tên công cụ rõ ràng và ổn định. Nếu không khai báo tên riêng, Spring AI có thể suy ra tên từ phương thức theo quy tắc của framework; khai báo tường minh giúp tránh phụ thuộc vào cách đổi tên phương thức Java sau này.
+In the example, `name = "search_products"` sets an explicit, stable tool name. If a custom name is not declared, Spring AI can derive the name from the method according to framework rules; declaring it explicitly avoids coupling to future Java method renames.
 
-Mô tả trong `@Tool` là thông tin quan trọng để mô hình chọn đúng công cụ. Mô tả nên trả lời được ba câu hỏi:
+The description in `@Tool` is critical information for the model to select the right tool. A description should answer three questions:
 
-1. Công cụ thực hiện việc gì?
-2. Trường hợp nào nên sử dụng công cụ?
-3. Công cụ có giới hạn hoặc tác động nào cần biết?
+1. What does the tool do?
+2. When should the tool be used?
+3. What limitations or side effects should be known?
 
-So sánh hai mô tả sau:
+Compare these two descriptions:
 
-| Mô tả yếu | Mô tả tốt hơn |
+| Weak Description | Better Description |
 |---|---|
-| `Tìm sản phẩm` | `Tìm sản phẩm trong danh mục theo từ khóa; chỉ đọc dữ liệu và trả về tối đa 5 kết quả. Dùng khi người dùng muốn tìm hoặc so sánh sản phẩm.` |
-| `Xử lý đơn hàng` | `Tra cứu trạng thái của một đơn hàng theo mã; không thay đổi trạng thái đơn hàng.` |
+| `Search products` | `Search for products in the catalog by keyword; read-only and returns up to 5 results. Use when the user wants to search for or compare products.` |
+| `Handle order` | `Look up the status of an order by ID; does not change order status.` |
 
-Mô tả quá ngắn khiến nhiều công cụ có chức năng gần nhau trở nên khó phân biệt. Mô tả cũng không nên chứa chỉ thị mâu thuẫn với quyền thực tế của ứng dụng. Dù mô hình đọc mô tả và chọn công cụ, ứng dụng vẫn phải kiểm soát việc thực thi.
+An overly brief description makes similar tools hard to distinguish. Nor should a description contain directives that contradict the application's actual permissions. Even though the model reads the description and selects the tool, the application must still control execution.
 
-Tên công cụ nên duy nhất trong tập công cụ được cung cấp ở một lượt gọi. Tránh đổi tên liên tục hoặc dùng những tên chung như `run`, `process` hay `execute` khi có thể mô tả đúng nghiệp vụ cụ thể.
+Tool names should be unique within the set of tools provided in a single call. Avoid renaming them frequently or using generic names like `run`, `process`, or `execute` when you can accurately describe the specific business action.
 
-## 4. Dùng `@ToolParam` để mô tả đầu vào
+## 4. Using `@ToolParam` to Describe Inputs
 
-Các tham số của phương thức tạo nên schema mà mô hình dùng để sinh đối số. Trong ví dụ, phương thức chỉ nhận `keyword`, còn `@ToolParam` giải thích ý nghĩa của trường đó.
+Method parameters form the schema that the model uses to generate arguments. In the example, the method only takes `keyword`, and `@ToolParam` explains the meaning of that field.
 
-Schema được framework tạo ra có cấu trúc tương đương với ví dụ rút gọn sau:
+The schema generated by the framework has a structure equivalent to the following simplified example:
 
 ```json
 {
@@ -117,40 +117,40 @@ Schema được framework tạo ra có cấu trúc tương đương với ví d�
   "properties": {
     "keyword": {
       "type": "string",
-      "description": "Từ khóa hoặc tên sản phẩm cần tìm"
+      "description": "Keyword or product name to search for"
     }
   },
   "required": ["keyword"]
 }
 ```
 
-Schema cho mô hình biết cần gửi một chuỗi `keyword`. Nó giúp định dạng yêu cầu có cấu trúc và giảm sự mơ hồ. Schema không xác nhận từ khóa hợp lệ theo nghiệp vụ, không bảo đảm dữ liệu tồn tại và cũng không cấp quyền truy cập.
+The schema tells the model to send a `keyword` string. It helps structure the request and reduces ambiguity. The schema does not validate that the keyword is valid per business rules, guarantee that data exists, or grant access permissions.
 
-Với một phương thức có nhiều tham số, hãy mô tả từng tham số bằng `@ToolParam`:
+For a method with multiple parameters, describe each parameter with `@ToolParam`:
 
 ```java
 @Tool(
     name = "find_orders",
-    description = "Tìm các đơn hàng theo trạng thái và khoảng thời gian."
+    description = "Find orders by status and time range."
 )
 public List<OrderSummary> findOrders(
-        @ToolParam(description = "Trạng thái đơn hàng cần tìm, ví dụ PAID hoặc SHIPPED")
+        @ToolParam(description = "Order status to filter by, for example PAID or SHIPPED")
         OrderStatus status,
-        @ToolParam(description = "Số ngày tính ngược từ hiện tại, tối đa 30")
+        @ToolParam(description = "Number of days looking back from now, maximum 30")
         int withinDays) {
 
     if (withinDays < 1 || withinDays > 30) {
-        throw new IllegalArgumentException("withinDays phải nằm trong khoảng 1 đến 30");
+        throw new IllegalArgumentException("withinDays must be between 1 and 30");
     }
     return orderService.findOrders(status, withinDays);
 }
 ```
 
-Ví dụ trên minh họa cách khai báo nhiều đối số, enum và giới hạn miền giá trị. `OrderStatus` là kiểu enum của ứng dụng và `OrderSummary` là DTO kết quả. Service vẫn cần kiểm tra các quy tắc nghiệp vụ liên quan.
+The example above illustrates declaring multiple arguments, an enum, and value range limits. `OrderStatus` is an application enum type and `OrderSummary` is the result DTO. The service must still validate the relevant business rules.
 
-Tên thuộc tính trong schema thường được lấy từ tên tham số Java. Hãy bật lưu tên tham số khi biên dịch để framework có thể đọc đúng tên thay vì những tên tổng quát như `arg0`.
+Property names in the schema are usually derived from Java parameter names. Enable parameter name retention during compilation so the framework can read the real names instead of generic placeholders like `arg0`.
 
-Với Maven, có thể cấu hình `maven-compiler-plugin` như sau:
+With Maven, you can configure `maven-compiler-plugin` as follows:
 
 ```xml
 <plugin>
@@ -162,7 +162,7 @@ Với Maven, có thể cấu hình `maven-compiler-plugin` như sau:
 </plugin>
 ```
 
-Với Gradle:
+With Gradle:
 
 ```groovy
 tasks.withType(JavaCompile).configureEach {
@@ -170,11 +170,11 @@ tasks.withType(JavaCompile).configureEach {
 }
 ```
 
-`@ToolParam` nên có mô tả ngắn, cụ thể và hướng tới người tạo đối số. Tránh dùng mô tả như “giá trị đầu vào” hoặc lặp lại tên trường mà không giải thích ý nghĩa.
+`@ToolParam` should have a concise, specific description aimed at whoever generates the arguments. Avoid descriptions like “input value” or simply repeating the field name without explaining its meaning.
 
-## 5. Đăng ký công cụ với `ChatClient`
+## 5. Registering Tools with `ChatClient`
 
-Một đối tượng có phương thức `@Tool` chỉ trở thành công cụ khả dụng khi ứng dụng đưa đối tượng đó vào lượt gọi. Với `ChatClient`, có thể truyền đối tượng qua `.tools(...)`:
+An object containing `@Tool` methods only becomes an available tool when the application passes that object into the call. With `ChatClient`, you can pass the object via `.tools(...)`:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -203,15 +203,15 @@ public class ProductAssistant {
 }
 ```
 
-Ví dụ giả định ứng dụng đã cấu hình và cung cấp bean `ChatClient`. Khi người dùng hỏi về sản phẩm, `.tools(productCatalogTools)` đưa các phương thức `@Tool` trong đối tượng này vào tập công cụ của lượt gọi. Mô hình có thể chọn `search_products` nếu cần tra cứu.
+The example assumes the application has configured and provided a `ChatClient` bean. When the user asks about a product, `.tools(productCatalogTools)` adds the `@Tool` methods in this object to the call's tool set. The model can choose `search_products` if a lookup is needed.
 
-Việc đăng ký theo từng yêu cầu giúp ứng dụng giới hạn công cụ theo ngữ cảnh. Một luồng hỏi đáp về danh mục có thể nhận `ProductCatalogTools`; một luồng hỗ trợ đơn hàng có thể nhận các công cụ tra cứu đơn hàng. Chỉ cung cấp những khả năng thật sự cần cho tác vụ đó.
+Per-request registration lets the application scope tools by context. A catalog Q&A flow can receive `ProductCatalogTools`; an order support flow can receive order lookup tools. Only expose the capabilities actually needed for that task.
 
-Không nên hiểu `@Component` là tự động công khai mọi phương thức của bean với mô hình. `@Component` giúp Spring quản lý đối tượng và dependency; `.tools(...)` mới là thao tác đưa đối tượng vào lượt hội thoại trong ví dụ này.
+Do not assume `@Component` automatically exposes all methods of a bean to the model. `@Component` lets Spring manage the object and its dependencies; `.tools(...)` is what supplies the object to the conversation turn in this example.
 
-## 6. Từ phương thức `@Tool` đến `ToolCallback`
+## 6. From `@Tool` Methods to `ToolCallback`
 
-Ở lớp thực thi, Spring AI dùng abstraction `ToolCallback` để biểu diễn một công cụ có định nghĩa và hành vi gọi. Nếu muốn đăng ký callback một cách tường minh, có thể chuyển đối tượng chứa các phương thức `@Tool` bằng `ToolCallbacks.from(...)`:
+At the execution layer, Spring AI uses the `ToolCallback` abstraction to represent a tool with a definition and invocation behavior. If you want to register callbacks explicitly, you can convert an object containing `@Tool` methods using `ToolCallbacks.from(...)`:
 
 ```java
 import org.springframework.ai.tool.ToolCallback;
@@ -220,61 +220,61 @@ import org.springframework.ai.tool.ToolCallbacks;
 ToolCallback[] callbacks = ToolCallbacks.from(productCatalogTools);
 
 String answer = chatClient.prompt()
-    .user("Tìm bàn phím cơ không dây")
+    .user("Find a wireless mechanical keyboard")
     .toolCallbacks(callbacks)
     .call()
     .content();
 ```
 
-`ToolCallbacks.from(...)` đọc các phương thức được đánh dấu `@Tool` và tạo callback tương ứng. `.toolCallbacks(...)` đăng ký những callback đó cho lượt gọi. Đây là cách truyền cùng một nhóm công cụ ở dạng abstraction mà Spring AI dùng trong quá trình điều phối.
+`ToolCallbacks.from(...)` inspects methods annotated with `@Tool` and creates corresponding callbacks. `.toolCallbacks(...)` registers those callbacks for the turn. This passes the same group of tools in the abstraction form that Spring AI uses during orchestration.
 
-Hai cách `.tools(productCatalogTools)` và `.toolCallbacks(callbacks)` đều có thể dùng để cung cấp công cụ. Hãy chọn cách phù hợp với cách tổ chức ứng dụng; không cần đăng ký lặp cùng một công cụ theo cả hai cách trong một lượt.
+Both `.tools(productCatalogTools)` and `.toolCallbacks(callbacks)` can be used to supply tools. Choose the approach that fits your application's structure; do not register the same tool twice via both methods in a single turn.
 
-## 7. Điều gì xảy ra khi mô hình gọi công cụ?
+## 7. What Happens When the Model Calls a Tool?
 
-Khi thực hiện một lượt gọi có công cụ, luồng xử lý khái quát như sau:
+When executing a call with tools, the general processing flow is as follows:
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor U as Người dùng
+    actor U as User
     participant C as ChatClient
-    participant M as Mô hình
+    participant M as Model
     participant T as ToolCallback
-    participant J as Phương thức @Tool
+    participant J as Java @Tool Method
     participant S as ProductCatalogService
 
-    U->>C: Tìm bàn phím cơ không dây
-    C->>M: Prompt + định nghĩa search_products và schema
+    U->>C: Find a wireless mechanical keyboard
+    C->>M: Prompt + search_products definition and schema
     M-->>C: ToolCall(search_products, keyword)
-    C->>T: Chuyển yêu cầu tới callback
-    T->>J: Gọi phương thức với keyword
-    J->>J: Kiểm tra và chuẩn hóa đầu vào
+    C->>T: Forward request to callback
+    T->>J: Invoke method with keyword
+    J->>J: Validate and normalize input
     J->>S: search(keyword, 5)
-    S-->>J: Danh sách ProductSummary
-    J-->>T: Kết quả công cụ
+    S-->>J: List of ProductSummary
+    J-->>T: Tool output
     T-->>C: Tool result
-    C->>M: Gửi kết quả công cụ vào hội thoại
-    M-->>C: Câu trả lời cuối cùng
-    C-->>U: Hiển thị kết quả tìm kiếm
+    C->>M: Send tool result to conversation
+    M-->>C: Final answer
+    C-->>U: Display search results
 ```
 
-Các bước chính:
+Key steps:
 
-1. `ChatClient` gửi nội dung người dùng cùng định nghĩa các công cụ được đăng ký cho mô hình.
-2. Mô hình quyết định có cần công cụ hay không. Nếu cần, nó tạo tool call gồm tên công cụ và đối số theo schema.
-3. Spring AI phân giải tên công cụ tới callback tương ứng và chuyển đối số cho callback.
-4. Callback gọi phương thức Java. Phương thức kiểm tra đầu vào rồi gọi service nghiệp vụ.
-5. Kết quả được chuyển lại thành tool response trong lịch sử hội thoại.
-6. Mô hình đọc kết quả và tạo câu trả lời cuối cùng hoặc yêu cầu một công cụ khác.
+1. `ChatClient` sends the user message along with the definitions of the registered tools to the model.
+2. The model decides whether a tool is needed. If so, it creates a tool call containing the tool name and arguments matching the schema.
+3. Spring AI resolves the tool name to the corresponding callback and passes the arguments to the callback.
+4. The callback invokes the Java method. The method validates the input and calls the business service.
+5. The result is converted back into a tool response in the conversation history.
+6. The model reads the result and produces the final answer or requests another tool.
 
-Vì vậy, phản hồi đầu tiên chứa tool call chưa phải lúc nào cũng là nội dung để hiển thị cho người dùng. Với cách gọi tiêu chuẩn qua `ChatClient`, Spring AI điều phối việc thực thi công cụ và tiếp tục trao đổi với mô hình trước khi trả nội dung cuối cùng từ `.content()`.
+Therefore, the first response containing a tool call is not always content to display to the user. In the standard `ChatClient` flow, Spring AI orchestrates tool execution and continues exchanging with the model before returning the final content from `.content()`.
 
-## 8. Truyền dữ liệu ứng dụng qua `ToolContext`
+## 8. Passing Application Data via `ToolContext`
 
-Có những thông tin phương thức cần dùng nhưng mô hình không nên tự tạo, ví dụ mã tenant lấy từ phiên đăng nhập, principal đã xác thực hoặc correlation ID. Không thêm những giá trị này thành tham số công khai trong schema chỉ để mô hình gửi lại.
+There is information a method needs that the model should not generate itself, such as a tenant ID from the login session, an authenticated principal, or a correlation ID. Do not add these values as public parameters in the schema just to have the model echo them back.
 
-Spring AI cung cấp `ToolContext` để chuyển dữ liệu do ứng dụng cung cấp tới phương thức công cụ. Ví dụ, công cụ tra cứu đơn hàng có thể nhận `orderId` từ mô hình và `tenantId` từ context:
+Spring AI provides `ToolContext` to pass application-supplied data to a tool method. For example, an order lookup tool can receive `orderId` from the model and `tenantId` from the context:
 
 ```java
 import org.springframework.ai.chat.model.ToolContext;
@@ -293,16 +293,16 @@ public class OrderTools {
 
     @Tool(
         name = "get_order_status",
-        description = "Tra cứu trạng thái một đơn hàng theo mã trong tenant hiện tại. "
-            + "Chỉ đọc thông tin đơn hàng, không thay đổi trạng thái."
+        description = "Look up the status of an order by ID within the current tenant. "
+            + "Read-only order information; does not modify order status."
     )
     public OrderStatusView getOrderStatus(
-            @ToolParam(description = "Mã đơn hàng cần tra cứu") String orderId,
+            @ToolParam(description = "Order ID to look up") String orderId,
             ToolContext toolContext) {
 
         String tenantId = (String) toolContext.getContext().get("tenantId");
         if (tenantId == null || tenantId.isBlank()) {
-            throw new IllegalStateException("Thiếu tenant context");
+            throw new IllegalStateException("Missing tenant context");
         }
 
         return orderQueryService.findStatus(orderId, tenantId);
@@ -310,112 +310,112 @@ public class OrderTools {
 }
 ```
 
-Ứng dụng lấy tenant từ principal hoặc phiên đã xác thực rồi truyền vào lượt gọi:
+The application obtains the tenant from the authenticated principal or session and passes it into the call:
 
 ```java
 String answer = chatClient.prompt()
-    .user("Đơn hàng ORD-2026-001 đang ở trạng thái nào?")
+    .user("What is the current status of order ORD-2026-001?")
     .toolContext(Map.of("tenantId", authenticatedTenantId))
     .tools(orderTools)
     .call()
     .content();
 ```
 
-Trong schema gửi cho mô hình, `orderId` là đối số công khai. `tenantId` được truyền trong `ToolContext` do ứng dụng tạo nên không phải trường mà mô hình cần sinh. Service vẫn phải xác minh quyền xem đơn hàng cụ thể; biết tenant không đồng nghĩa người dùng được phép đọc mọi tài nguyên trong tenant đó.
+In the schema sent to the model, `orderId` is a public argument. `tenantId` is passed in `ToolContext` created by the application, so it is not a field the model needs to generate. The service must still verify permission to view the specific order; knowing the tenant does not mean the user is allowed to read every resource in that tenant.
 
-Không đưa mật khẩu, access token hoặc bí mật không cần thiết vào context. Chỉ truyền dữ liệu tối thiểu cần cho lần gọi và tạo context riêng theo yêu cầu, tránh dùng nhầm context giữa các phiên hoặc tenant.
+Do not put passwords, access tokens, or unnecessary secrets into the context. Pass only the minimum data needed for the call and create a separate context per request to avoid mixing contexts across sessions or tenants.
 
-## 9. Chọn kiểu tham số và kiểu trả về phù hợp
+## 9. Choosing Appropriate Parameter and Return Types
 
-Schema là giao diện giữa mô hình và phương thức. Hãy ưu tiên kiểu đơn giản và có ý nghĩa nghiệp vụ:
+The schema is the interface between the model and the method. Prefer simple types with clear business meaning:
 
-| Kiểu | Cách dùng phù hợp | Lưu ý |
+| Type | Suitable Use Case | Notes |
 |---|---|---|
-| `String` | Từ khóa, mã định danh, tên thành phố | Kiểm tra rỗng, độ dài và định dạng |
-| Số nguyên/số thực | Số lượng, giới hạn, khoảng giá | Kiểm tra min/max và giá trị biên |
-| `boolean` | Bật/tắt một tùy chọn rõ nghĩa | Mô tả chính xác ý nghĩa của `true` và `false` |
-| `enum` | Trạng thái hoặc loại lựa chọn có tập giá trị hữu hạn | Kiểm tra các trạng thái có hợp lệ với nghiệp vụ hiện tại |
-| DTO/record | Nhóm nhiều trường có cấu trúc | Chỉ công bố trường cần thiết, mô tả từng trường |
+| `String` | Keywords, identifiers, city names | Check for blank values, length, and format |
+| Integer/Decimal | Quantities, limits, price ranges | Check min/max and boundary values |
+| `boolean` | Enable/disable a clear option | Describe the exact meaning of `true` and `false` |
+| `enum` | Status or option type with a finite value set | Verify states are valid for current business rules |
+| DTO/record | Group multiple structured fields | Expose only needed fields, describe each field |
 
-Kiểu trả về cũng cần được thiết kế cho mô hình đọc. Nên trả DTO hoặc record nhỏ, có tên trường dễ hiểu. Tránh trả trực tiếp entity JPA, đối tượng chứa quan hệ lazy, dữ liệu nội bộ, thông tin cá nhân không liên quan hoặc toàn bộ kết quả truy vấn không giới hạn.
+Return types also need to be designed for the model to read. Return a small DTO or record with clear field names. Avoid directly returning JPA entities, objects with lazy relationships, internal data, unrelated personal information, or unbounded query results.
 
-Nếu kết quả lớn, hãy giới hạn số bản ghi hoặc chỉ trả các trường tóm tắt. Mô hình không cần toàn bộ bản ghi sản phẩm nếu người dùng chỉ hỏi vài lựa chọn phù hợp.
+If the result is large, limit the number of records or return only summary fields. The model does not need entire product records if the user only asked for a few suitable options.
 
-## 10. Kiểm tra đầu vào, quyền và tác động của công cụ
+## 10. Validating Inputs, Permissions, and Tool Side Effects
 
-Mô hình có thể sinh đối số sai, thiếu hoặc không phù hợp. `@ToolParam` và schema giúp tạo đúng hình dạng dữ liệu, nhưng phương thức và service vẫn phải kiểm tra đầu vào thật.
+The model can generate incorrect, missing, or inappropriate arguments. `@ToolParam` and the schema help produce the right data shape, but the method and service must still perform real input validation.
 
-Với công cụ tìm kiếm sản phẩm, cần giới hạn độ dài từ khóa và số kết quả. Với công cụ tra cứu đơn hàng, cần xác thực mã đơn, tenant và quyền đọc. Với công cụ thay đổi dữ liệu, cần kiểm tra trạng thái hiện tại, quyền thực hiện, điều kiện phê duyệt và khả năng chống lặp.
+For a product search tool, limit keyword length and result count. For an order lookup tool, validate the order ID, tenant, and read permission. For a data-modifying tool, verify the current state, execution permission, approval conditions, and duplicate prevention.
 
-Một số nguyên tắc thiết kế:
+Some design principles:
 
-- Chỉ đăng ký công cụ cần thiết cho tác vụ hiện tại.
-- Bắt đầu với công cụ chỉ đọc để kiểm chứng schema và luồng thực thi.
-- Đặt kiểm tra quyền trong lớp service hoặc lớp bảo vệ phía máy chủ; không dựa vào lời nhắc hoặc quyết định của mô hình.
-- Không ghép trực tiếp chuỗi do mô hình tạo vào SQL, shell command, đường dẫn filesystem hoặc URL nội bộ.
-- Với thao tác ghi, xóa, thanh toán hay gửi thông báo, cần quy trình xác nhận/phê duyệt phù hợp và cơ chế idempotency.
-- Giới hạn timeout, số kết quả, kích thước dữ liệu trả về và số vòng gọi công cụ.
+- Register only the tools needed for the current task.
+- Start with read-only tools to verify the schema and execution flow.
+- Place permission checks in the service layer or server-side guard; do not rely on prompts or model decisions.
+- Do not directly concatenate model-generated strings into SQL, shell commands, filesystem paths, or internal URLs.
+- For write, delete, payment, or notification operations, require proper confirmation/approval workflows and idempotency mechanisms.
+- Limit timeouts, result counts, returned payload size, and tool-calling rounds.
 
-Mô tả công cụ có thể giúp mô hình hiểu phạm vi, nhưng không phải ranh giới bảo mật. Mã Java và service phải thực thi các quy tắc đó mỗi lần callback được gọi.
+A tool description can help the model understand scope, but it is not a security boundary. Java code and services must enforce those rules every time a callback is invoked.
 
-## 11. Xử lý lỗi trong phương thức công cụ
+## 11. Handling Errors in Tool Methods
 
-Các lỗi thường gặp gồm tham số không hợp lệ, không tìm thấy dữ liệu, không đủ quyền và service phụ trợ bị gián đoạn. Hãy phân biệt các loại lỗi để ứng dụng có thể phản hồi đúng:
+Common errors include invalid parameters, data not found, insufficient permissions, and downstream service outages. Distinguish between error types so the application can respond appropriately:
 
-| Tình huống | Xử lý đề xuất |
+| Situation | Recommended Handling |
 |---|---|
-| Đối số rỗng hoặc sai định dạng | Từ chối trước khi gọi service và ghi nhận lỗi đầu vào |
-| Không tìm thấy dữ liệu | Trả kết quả rỗng hoặc lỗi nghiệp vụ theo hợp đồng của công cụ |
-| Không đủ quyền | Dừng thao tác; không tiết lộ dữ liệu hoặc chi tiết nội bộ |
-| Service timeout | Áp dụng timeout và retry có giới hạn nếu thao tác an toàn để lặp |
-| Lỗi không mong đợi | Ghi chi tiết kỹ thuật trong log có kiểm soát; không đưa stack trace hoặc bí mật vào kết quả công cụ |
+| Empty or malformed argument | Reject before calling the service and record an input error |
+| Data not found | Return an empty result or business error per the tool's contract |
+| Insufficient permissions | Stop the operation; do not disclose data or internal details |
+| Service timeout | Apply timeouts and bounded retries if the operation is safe to repeat |
+| Unexpected error | Log technical details in controlled logs; do not put stack traces or secrets into the tool result |
 
-Không bắt mọi exception rồi trả về chuỗi “Thành công”. Nếu phương thức không thực hiện được, kết quả phải phản ánh thất bại để mô hình không trình bày sai rằng thao tác đã hoàn tất. Với dữ liệu giao dịch quan trọng, ứng dụng nên xác nhận trạng thái từ service hoặc hệ thống nguồn trước khi khẳng định kết quả.
+Do not catch every exception and return a “Success” string. If the method failed to execute, the result must reflect failure so the model does not falsely claim the operation succeeded. For critical transactional data, the application should confirm state from the service or source system before asserting the outcome.
 
-## 12. Kiểm thử công cụ đầu tiên
+## 12. Testing the First Tool
 
-Hãy kiểm thử từng lớp để biết lỗi nằm ở schema, phương thức hay service.
+Test each layer to pinpoint whether an issue lies in the schema, the method, or the service.
 
-**Kiểm thử đơn vị phương thức `@Tool`:** gọi trực tiếp phương thức với từ khóa hợp lệ, chuỗi rỗng, chuỗi quá dài và dữ liệu biên. Xác nhận service nhận đúng từ khóa đã chuẩn hóa và giới hạn kết quả.
+**Unit testing the `@Tool` method:** call the method directly with valid keywords, empty strings, overly long strings, and boundary inputs. Confirm the service receives the properly normalized keyword and result limit.
 
-**Kiểm thử service:** xác nhận truy vấn đúng, tenant được giới hạn, người dùng không có quyền bị từ chối và dữ liệu trả về không chứa trường nhạy cảm.
+**Service testing:** confirm queries are accurate, tenant scoping is enforced, unauthorized users are rejected, and returned data contains no sensitive fields.
 
-**Kiểm thử hợp đồng công cụ:** kiểm tra tên công cụ, mô tả, tên trường, kiểu dữ liệu và trường bắt buộc mà Spring AI tạo ra. Đặc biệt chú ý tên tham số khi biên dịch Java.
+**Tool contract testing:** inspect the tool name, description, field names, data types, and required fields generated by Spring AI. Pay particular attention to parameter names during Java compilation.
 
-**Kiểm thử tích hợp với `ChatClient`:** dùng mô hình giả hoặc phản hồi mẫu để xác nhận mô hình có thể yêu cầu đúng công cụ, callback gọi đúng phương thức, kết quả được gửi trở lại hội thoại và câu trả lời cuối phản ánh dữ liệu trả về.
+**Integration testing with `ChatClient`:** use a mock model or sample responses to verify that the model can request the right tool, the callback invokes the right method, the result is sent back to the conversation, and the final answer reflects the returned data.
 
-Một ma trận kiểm thử cơ bản:
+A basic test matrix:
 
-| Ca kiểm thử | Kết quả mong đợi |
+| Test Case | Expected Result |
 |---|---|
-| Câu hỏi cần tìm sản phẩm | Mô hình yêu cầu `search_products` với `keyword` hợp lệ |
-| Câu hỏi không liên quan danh mục | Công cụ không bị gọi nếu không cần thiết |
-| Từ khóa rỗng hoặc quá dài | Phương thức từ chối đầu vào |
-| Service không có kết quả | Mô hình nhận được kết quả rỗng và diễn giải phù hợp |
-| Callback gặp lỗi | Không tạo câu trả lời giả rằng tìm kiếm thành công |
-| Người dùng khác tenant | Service không trả dữ liệu ngoài phạm vi được phép |
+| Question requiring product search | Model requests `search_products` with a valid `keyword` |
+| Question unrelated to catalog | Tool is not called if unnecessary |
+| Empty or overly long keyword | Method rejects the input |
+| Service returns no results | Model receives an empty result and explains appropriately |
+| Callback encounters an error | Does not generate a fake answer claiming search succeeded |
+| User from another tenant | Service returns no out-of-scope data |
 
-Không chỉ kiểm tra trường hợp mô hình chọn đúng công cụ. Cần kiểm tra cả trường hợp mô hình không cần công cụ, chọn sai đối số hoặc yêu cầu thao tác mà người dùng không có quyền.
+Do not test only the case where the model picks the right tool. Also test cases where the model does not need a tool, picks wrong arguments, or requests an operation the user is not authorized to perform.
 
-## 13. Các lỗi thường gặp khi khai báo `@Tool`
+## 13. Common Mistakes When Declaring `@Tool`
 
-| Lỗi | Nguyên nhân và cách khắc phục |
+| Mistake | Cause and Fix |
 |---|---|
-| Mô hình không nhìn thấy công cụ | Đối tượng chưa được truyền vào `.tools(...)` hoặc callback chưa được đăng ký cho lượt gọi |
-| Mô hình chọn nhầm công cụ | Tên hoặc mô tả quá chung; viết mô tả nêu rõ mục đích, điều kiện sử dụng và giới hạn |
-| Schema có tên tham số như `arg0` | Tên tham số Java không được giữ khi biên dịch; bật tùy chọn `-parameters` |
-| Đối số sai định dạng | Mô tả tham số chưa đủ rõ hoặc kiểu dữ liệu quá rộng; dùng kiểu cụ thể và xác thực phía máy chủ |
-| Công cụ trả quá nhiều dữ liệu | Trả entity hoặc danh sách không giới hạn; dùng DTO tóm tắt và giới hạn kết quả |
-| Người dùng đọc được dữ liệu của tenant khác | Quyền chỉ dựa vào đối số mô hình; lấy context từ phiên đã xác thực và kiểm tra quyền trong service |
-| Phương thức có tác động phụ bị gọi lặp | Thiếu phê duyệt và idempotency; thiết kế kiểm soát trước khi thực thi thao tác ghi |
+| Model does not see the tool | Object was not passed to `.tools(...)` or callbacks were not registered for the turn |
+| Model picks the wrong tool | Name or description is too generic; write descriptions stating purpose, usage conditions, and limits |
+| Schema has parameter names like `arg0` | Java parameter names were not preserved at compile time; enable the `-parameters` option |
+| Malformed arguments | Parameter description is unclear or data type is too broad; use specific types and server-side validation |
+| Tool returns too much data | Returning entities or unbounded lists; use summary DTOs and limit results |
+| User reads another tenant's data | Authorization relied only on model arguments; take context from the authenticated session and enforce permissions in the service |
+| Method with side effects called repeatedly | Missing approval and idempotency; design controls before executing write operations |
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-- `@Tool` đánh dấu phương thức Java có thể được Spring AI công bố cho mô hình khi ứng dụng đăng ký đối tượng chứa phương thức đó.
-- Tên và mô tả trong `@Tool` giúp mô hình nhận diện đúng khả năng; mô tả phải cụ thể và phản ánh đúng giới hạn thực tế.
-- `@ToolParam` mô tả các đối số. Schema giúp định dạng yêu cầu nhưng không thay thế xác thực và phân quyền.
-- `.tools(...)` truyền đối tượng chứa phương thức `@Tool`; `ToolCallbacks.from(...)` có thể chuyển các phương thức đó thành `ToolCallback` để đăng ký bằng `.toolCallbacks(...)`.
-- `ToolContext` mang dữ liệu do ứng dụng cung cấp, chẳng hạn tenant đã xác thực, tách biệt với đối số mô hình sinh.
-- Phương thức công cụ gọi service nghiệp vụ; service chịu trách nhiệm về quyền, quy tắc và tính toàn vẹn dữ liệu.
+- `@Tool` marks a Java method that Spring AI can expose to the model when the application registers the object containing that method.
+- The name and description in `@Tool` help the model recognize the capability; descriptions must be specific and reflect real limitations.
+- `@ToolParam` describes arguments. The schema helps structure requests but does not replace validation and authorization.
+- `.tools(...)` passes an object containing `@Tool` methods; `ToolCallbacks.from(...)` can convert those methods into `ToolCallback` instances to register via `.toolCallbacks(...)`.
+- `ToolContext` carries application-supplied data, such as an authenticated tenant, separate from model-generated arguments.
+- Tool methods call business services; services are responsible for permissions, rules, and data integrity.
 
-Khi tạo công cụ tiếp theo, hãy bắt đầu bằng một thao tác nhỏ và xác định rõ đầu vào, đầu ra, quyền cần có cùng tác động phụ. Sau đó viết `@Tool`, mô tả tham số bằng `@ToolParam`, đăng ký công cụ đúng lượt gọi và kiểm thử cả trường hợp thành công lẫn trường hợp bị từ chối.
+When creating your next tool, start with a small operation and clearly define its inputs, outputs, required permissions, and side effects. Then write `@Tool`, describe parameters with `@ToolParam`, register the tool on the right calls, and test both success and rejection cases.

@@ -1,13 +1,13 @@
-# Package được phép truy cập
+# Accessible Packages
 
-> **Chương:** Ranh giới module  
-> **Phạm vi module học:** `SPRING_MODULITH_APPLICATION_EVENTS` — tổ chức giao tiếp giữa các module Spring Modulith bằng application events để giảm phụ thuộc trực tiếp và bảo vệ ranh giới nghiệp vụ. Nội dung tập trung vào việc xác định **package và kiểu dữ liệu nào được phép dùng từ module khác**, từ đó công bố event contract đúng chỗ, viết listener hợp lệ và kiểm tra phụ thuộc ở mức kiến trúc.
+> **Chapter:** Module boundaries  
+> **Learning module scope:** `SPRING_MODULITH_APPLICATION_EVENTS` — organizing communication between Spring Modulith modules using application events to reduce direct coupling and protect business boundaries. The content focuses on determining **which packages and data types are allowed to be used from other modules**, so that event contracts are exposed in the right place, listeners are written validly, and dependencies are verified at the architectural level.
 
-## 1. Tại sao phải xác định package được phép truy cập?
+## 1. Why must accessible packages be defined?
 
-Giả sử ứng dụng bán hàng có ba application module: `orders`, `billing` và `notifications`. Module `orders` sở hữu nghiệp vụ xác nhận đơn; `billing` tạo hóa đơn sau xác nhận; `notifications` gửi thông báo.
+Suppose an e-commerce application has three application modules: `orders`, `billing`, and `notifications`. The `orders` module owns order confirmation logic; `billing` creates invoices after confirmation; `notifications` sends notifications.
 
-Một cách làm có vẻ tiện là cho Billing sử dụng trực tiếp repository của Orders:
+An apparently convenient approach is letting Billing use Orders's repository directly:
 
 ```java
 package com.acme.shop.billing.internal;
@@ -22,42 +22,42 @@ class InvoiceService {
         this.orderRepository = orderRepository;
     }
 
-    // Billing đọc trực tiếp mô hình lưu trữ của Orders.
+    // Billing directly reads Orders's persistence model.
 }
 ```
 
-Ngay cả khi `OrderRepository` là một `public interface` và Java cho phép import, đây vẫn là **phụ thuộc vào chi tiết triển khai nội bộ** của Orders. Chỉ một thay đổi schema, tên entity hoặc cách lưu trữ ở Orders có thể buộc Billing sửa theo.
+Even if `OrderRepository` is a `public interface` and Java allows the import, this is still a **dependency on internal implementation details** of Orders. A single schema, entity name, or storage change in Orders can force Billing to change along with it.
 
-Spring Modulith giúp xác định và kiểm chứng một hợp đồng kiến trúc rõ ràng:
+Spring Modulith helps define and verify a clear architectural contract:
 
-- Module khác được dùng **API công khai** mà chủ sở hữu module chủ động công bố.
-- Các lớp nằm trong **package nội bộ** được dùng để triển khai module đó; module bên ngoài không được phụ thuộc trực tiếp.
-- Khi có nhu cầu công khai thêm một package con, module sở hữu có thể định nghĩa **named interface**.
-- Module tiêu thụ có thể giới hạn tiếp **những module hoặc named interface cụ thể mà nó được phép phụ thuộc**.
+- Other modules may use the **public API** that the module owner intentionally exposes.
+- Classes located in **internal packages** are used to implement that module; external modules must not depend on them directly.
+- When an additional sub-package needs to be exposed, the owning module can define a **named interface**.
+- Consuming modules can further restrict **which specific modules or named interfaces they are allowed to depend on**.
 
-Trong học phần Application Events, quy tắc này đặc biệt quan trọng: `OrderConfirmed` là **hợp đồng giao tiếp liên module**, còn `OrderRepository`, entity nội bộ hay service triển khai không phải hợp đồng mà consumer được tự ý sử dụng.
+In the Application Events module, this rule is especially important: `OrderConfirmed` is an **inter-module communication contract**, whereas `OrderRepository`, internal entities, and implementation services are not contracts consumers may arbitrarily use.
 
-## 2. Ba lớp cần phân biệt: Java, ranh giới module và danh sách phụ thuộc
+## 2. Three layers to distinguish: Java, module boundaries, and dependency allowlists
 
-“Có thể import” và “được phép phụ thuộc” không đồng nghĩa.
+"Can import" and "is allowed to depend on" are not synonymous.
 
-| Lớp kiểm soát | Cơ chế | Câu hỏi được trả lời |
+| Control layer | Mechanism | Question answered |
 |---|---|---|
-| **Ngôn ngữ Java** | `public`, `protected`, package-private, `private` | Trình biên dịch có cho phép một kiểu/phương thức được tham chiếu không? |
-| **Spring Modulith module API** | Base package công khai, named interfaces, internal subpackages | Theo ranh giới ứng dụng, một module khác có được tham chiếu kiểu đó không? |
-| **Explicit allowed dependencies** | `@ApplicationModule(allowedDependencies = ...)` | Module tiêu thụ có được phụ thuộc **module/named interface đích đó** không? |
+| **Java language** | `public`, `protected`, package-private, `private` | Does the compiler allow referencing a type/method? |
+| **Spring Modulith module API** | Public base package, named interfaces, internal subpackages | Under application boundaries, may another module reference that type? |
+| **Explicit allowed dependencies** | `@ApplicationModule(allowedDependencies = ...)` | Is the consuming module permitted to depend on **that target module/named interface**? |
 
-Ví dụ: `com.acme.shop.orders.internal.OrderRepository` có thể là `public` để các package con bên trong Orders cùng sử dụng. Java không nhất thiết cấm Billing import. Tuy nhiên, nếu Orders là **closed application module** và package `internal` không được xuất qua named interface, `ApplicationModules.verify()` sẽ báo vi phạm ranh giới module.
+For example: `com.acme.shop.orders.internal.OrderRepository` might be `public` so sub-packages within Orders can use it together. Java does not necessarily forbid Billing from importing it. However, if Orders is a **closed application module** and the `internal` package is not exported via a named interface, `ApplicationModules.verify()` will report a module boundary violation.
 
-Mặt khác, ngay cả khi `OrderConfirmed` đã được công khai đúng cách, một module có `allowedDependencies` hạn chế cũng phải **cho phép phụ thuộc đến API chứa kiểu đó**. Cả hai điều kiện đều cần được thỏa mãn.
+On the other hand, even when `OrderConfirmed` has been properly exposed, a module with a restricted `allowedDependencies` list must also **permit a dependency on the API containing that type**. Both conditions must be satisfied.
 
-Đây là các quy tắc về **phụ thuộc mã nguồn**. Chúng không thay thế các quy tắc bảo mật, phân quyền người dùng hay bảo vệ dữ liệu trong runtime.
+These are rules about **source code dependencies**. They do not replace security rules, user authorization, or runtime data protection.
 
-## 3. Spring Modulith nhận diện application module bằng package thế nào?
+## 3. How does Spring Modulith recognize application modules by package?
 
-Ở cấu hình mặc định, Spring Modulith coi **các subpackage trực tiếp** bên dưới package chứa lớp ứng dụng Spring Boot là những application module.
+In the default configuration, Spring Modulith treats **direct sub-packages** under the package containing the Spring Boot application class as application modules.
 
-Ví dụ lớp khởi động:
+Example bootstrap class:
 
 ```java
 package com.acme.shop;
@@ -68,14 +68,14 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 public class ShopApplication {}
 ```
 
-Một cấu trúc thư mục minh họa:
+An illustrative directory structure:
 
 ```text
 src/main/java/
 └── com/acme/shop/
     ├── ShopApplication.java
     ├── orders/                        <-- Application module: orders
-    │   ├── OrderManagement.java       <-- API tại base package
+    │   ├── OrderManagement.java       <-- API at base package
     │   ├── internal/
     │   │   ├── OrderService.java
     │   │   └── OrderRepository.java
@@ -91,18 +91,18 @@ src/main/java/
             └── ConfirmationListener.java
 ```
 
-Với cách sắp xếp trên:
+With the layout above:
 
-- `com.acme.shop.orders` là **base package** của module Orders.
-- `com.acme.shop.orders.internal` và `com.acme.shop.orders.events` là **subpackage** của module Orders, chưa tự động trở thành application module độc lập.
-- `com.acme.shop.billing` và `com.acme.shop.notifications` là hai module ngang hàng, có ranh giới riêng.
-- `com.acme.shop` chứa lớp khởi động; mặc định nó không phải là module `orders`, `billing` hay `notifications`.
+- `com.acme.shop.orders` is the **base package** of the Orders module.
+- `com.acme.shop.orders.internal` and `com.acme.shop.orders.events` are **sub-packages** of the Orders module, not automatically independent application modules.
+- `com.acme.shop.billing` and `com.acme.shop.notifications` are two sibling modules with separate boundaries.
+- `com.acme.shop` holds the bootstrap class; by default it is not the `orders`, `billing`, or `notifications` module.
 
-Chú ý: đây là **chiến lược phát hiện mặc định**. Dự án có thể tùy biến phát hiện module, sử dụng module lồng nhau hoặc quy ước khác; khi đó kết luận phải dựa trên mô hình `ApplicationModules` thực tế, không chỉ nhìn cây thư mục.
+Note: this is the **default detection strategy**. Projects may customize module detection, use nested modules, or apply other conventions; in such cases, conclusions must rely on the actual `ApplicationModules` model rather than just looking at the directory tree.
 
-### 3.1. Base package là API mặc định
+### 3.1. The base package is the default API
 
-Đối với **closed application module** thông thường, các **public types** nằm trực tiếp trong base package được coi là API để module khác sử dụng. Ví dụ:
+For a typical **closed application module**, **public types** located directly in the base package are considered APIs for other modules to use. For example:
 
 ```java
 package com.acme.shop.orders;
@@ -115,7 +115,7 @@ public interface OrderManagement {
 }
 ```
 
-Module Billing có thể gọi API này nếu hợp đồng phụ thuộc cho phép:
+The Billing module can call this API if the dependency contract allows it:
 
 ```java
 package com.acme.shop.billing.internal;
@@ -136,48 +136,48 @@ class BillingPolicy {
 }
 ```
 
-Việc `OrderManagement` được công bố tại base package là một **quyết định kiến trúc**. Không nên đặt mọi bean vào base package cho tiện: các public classes vô tình xuất hiện ở đây có thể trở thành phần API được Spring Modulith xem là công khai.
+Exposing `OrderManagement` in the base package is an **architectural decision**. Do not place every bean in the base package out of convenience: public classes that accidentally appear there become part of the API that Spring Modulith treats as exposed.
 
-### 3.2. Subpackage là nội bộ, kể cả khi class khai báo `public`
+### 3.2. Sub-packages are internal, even when classes are declared `public`
 
-Mặc định, kiểu nằm trong `orders.internal`, `orders.persistence`, `orders.service` hoặc **bất kỳ subpackage nào khác** không được coi là API chỉ vì tên package nghe có vẻ công khai.
+By default, types located in `orders.internal`, `orders.persistence`, `orders.service`, or **any other sub-package** are not considered part of the API merely because the package name sounds public.
 
 ```java
 package com.acme.shop.orders.internal;
 
 public interface OrderRepository {
-    // Repository chỉ phục vụ triển khai của Orders.
+    // Repository serving only Orders's implementation.
 }
 ```
 
-Code khác trong module Orders có thể cần thấy `OrderRepository` nên kiểu này phải `public`. Điều đó không trao quyền cho Billing phụ thuộc trực tiếp vào repository. Spring Modulith sẽ phát hiện sự vi phạm qua bước kiểm chứng kiến trúc.
+Other code inside the Orders module may need to see `OrderRepository`, so this type has to be `public`. That does not grant Billing permission to depend directly on the repository. Spring Modulith will detect the violation during architectural verification.
 
-Tên package `internal` là quy ước dễ hiểu, nhưng **không phải từ khóa đặc biệt của Java**; một package `orders.data` cũng nội bộ theo mặc định nếu chưa được công khai qua cơ chế phù hợp.
+The package name `internal` is an easy-to-understand convention, yet **not a special Java keyword**; an `orders.data` package is also internal by default unless exposed via an appropriate mechanism.
 
-## 4. Named interface: chủ động công khai một package con
+## 4. Named interface: intentionally exposing a sub-package
 
-Base package API phù hợp khi chỉ có ít kiểu dữ liệu công khai. Với hệ thống lớn, có thể muốn tách các hợp đồng sự kiện sang `orders.events` và API đồng bộ sang `orders`.
+Base package APIs work well when there are only a few public types. In larger systems, you may want to place event contracts in `orders.events` and synchronous APIs in `orders`.
 
-Khi đó cần khai báo **named interface** để Spring Modulith biết `orders.events` là package được phép truy cập từ module khác.
+In that case, declare a **named interface** so Spring Modulith knows `orders.events` is a package accessible from other modules.
 
-### 4.1. Khai báo `@NamedInterface` bằng `package-info.java`
+### 4.1. Declaring `@NamedInterface` using `package-info.java`
 
-Tạo file:
+Create the file:
 
 ```text
 src/main/java/com/acme/shop/orders/events/package-info.java
 ```
 
-Nội dung:
+Contents:
 
 ```java
 @org.springframework.modulith.NamedInterface("events")
 package com.acme.shop.orders.events;
 ```
 
-Nhờ đó các public types được công bố trong package `orders.events` thuộc named interface có tên logic `events` của module `orders`.
+As a result, public types exposed in the `orders.events` package belong to the named interface with logical name `events` of the `orders` module.
 
-Ví dụ event contract:
+Example event contract:
 
 ```java
 package com.acme.shop.orders.events;
@@ -192,28 +192,28 @@ public record OrderConfirmed(
 ) {}
 ```
 
-Module Billing giờ có thể import `com.acme.shop.orders.events.OrderConfirmed` **qua hợp đồng được công khai**, trong khi vẫn không có quyền truy cập `orders.internal.OrderRepository` theo quy tắc module thông thường.
+The Billing module can now import `com.acme.shop.orders.events.OrderConfirmed` **through the exposed contract**, while still having no access to `orders.internal.OrderRepository` under normal module rules.
 
-### 4.2. Sự khác biệt giữa package tên `api` và API thực sự
+### 4.2. The difference between a package named `api` and an actual API
 
-Đặt tên một subpackage là `orders.api` **không đủ để tự động cho phép module khác truy cập** trong chiến lược mặc định. Nếu muốn dùng `orders.api`, hãy khai báo named interface:
+Naming a sub-package `orders.api` **is not enough to automatically allow other modules to access it** under the default strategy. If you want to use `orders.api`, declare a named interface:
 
 ```java
 @org.springframework.modulith.NamedInterface("api")
 package com.acme.shop.orders.api;
 ```
 
-Tương tự, `orders.events` không tự trở thành public chỉ vì chứa `OrderConfirmed`. Quy tắc cần nhớ là **base package công khai mặc định; package con phải được xuất rõ ràng khi muốn chia sẻ**.
+Similarly, `orders.events` does not automatically become public just because it contains `OrderConfirmed`. The rule to remember is: **the base package is public by default; sub-packages must be explicitly exported when you want to share them**.
 
-> Lưu ý: Spring Modulith cũng hỗ trợ một số cách tùy biến nhận diện named interface, chẳng hạn annotation trên một kiểu metadata có `@PackageInfo` hoặc chiến lược phát hiện tùy chỉnh. Ví dụ trong bài dùng `package-info.java` vì gần với quy ước Java, dễ kiểm tra và áp dụng.
+> Note: Spring Modulith also supports additional ways to recognize named interfaces, such as annotating a metadata type with `@PackageInfo` or using a custom detection strategy. Examples in this lesson use `package-info.java` because it aligns closely with Java conventions and is easy to check and apply.
 
-### 4.3. Khi nào nên tạo nhiều named interface?
+### 4.3. When should multiple named interfaces be created?
 
-Có thể tách hợp đồng theo mục đích:
+Contracts can be separated by purpose:
 
 ```text
 orders/
-├── OrderManagement.java           # API đồng bộ tại base package
+├── OrderManagement.java           # Synchronous API at base package
 ├── events/
 │   ├── package-info.java          # @NamedInterface("events")
 │   ├── OrderConfirmed.java
@@ -226,15 +226,15 @@ orders/
     └── OrderRepository.java
 ```
 
-Trong thiết kế này, một module có thể được phép chỉ nhận **events** mà không có quyền gọi API hoặc SPI khác. Điều đó đặc biệt hữu ích khi muốn consumer của event có sự phụ thuộc tối thiểu.
+In this design, a module can be permitted to receive only **events** without having permission to call other APIs or SPIs. That is especially useful when you want event consumers to have minimal dependencies.
 
-Không cần tạo named interface cho mọi package nhỏ. Chỉ xuất một nhóm loại mà module thực sự cam kết là **hợp đồng ổn định** cho các module còn lại.
+There is no need to create a named interface for every small package. Only export a group of types that the module genuinely commits to as a **stable contract** for the rest of the modules.
 
-## 5. `allowedDependencies`: giới hạn module tiêu thụ được phụ thuộc vào đâu
+## 5. `allowedDependencies`: restricting what a consuming module may depend on
 
-Việc Orders công bố `orders.events` có nghĩa package đó **có thể** được dùng qua ranh giới module. Nhưng Billing có thể chủ động áp dụng chính sách chặt hơn: **Billing chỉ được phụ thuộc vào hợp đồng event của Orders**.
+Orders exposing `orders.events` means that package **can** be used across module boundaries. However, Billing can proactively apply a stricter policy: **Billing is only allowed to depend on Orders's event contract**.
 
-Đặt metadata trong `billing/package-info.java`:
+Place metadata in `billing/package-info.java`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -243,14 +243,14 @@ Việc Orders công bố `orders.events` có nghĩa package đó **có thể** �
 package com.acme.shop.billing;
 ```
 
-Ở đây:
+Here:
 
-- `orders` là **tên logic** của application module đích trong mô hình mặc định.
-- `events` là tên named interface khai báo ở `orders.events`.
-- `::` kết hợp **module ID** và **named interface**.
-- Quy tắc được khai báo **trên module tiêu thụ Billing**, không phải trên publisher Orders.
+- `orders` is the **logical name** of the target application module in the default model.
+- `events` is the named interface name declared on `orders.events`.
+- `::` combines **module ID** and **named interface**.
+- The rule is declared **on the consuming module Billing**, not on the publisher Orders.
 
-Điều đó cho phép Billing tham chiếu `orders.events.OrderConfirmed`, nhưng không cho phép Billing tham chiếu `orders.OrderManagement` chỉ vì nó nằm trong API mặc định của Orders. Nếu Billing cần cả API base package lẫn events, phải cho phép cả hai:
+This allows Billing to reference `orders.events.OrderConfirmed`, while disallowing Billing from referencing `orders.OrderManagement` even though it sits in Orders's default API. If Billing needs both the base package API and events, both must be allowed:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -259,25 +259,25 @@ package com.acme.shop.billing;
 package com.acme.shop.billing;
 ```
 
-### 5.1. Các cú pháp thường gặp
+### 5.1. Common syntax patterns
 
-| Khai báo trong module tiêu thụ | Quyền được phép đối với module `orders` |
+| Declaration in the consuming module | Permitted access to module `orders` |
 |---|---|
-| Không cấu hình `allowedDependencies` | Không giới hạn **module đích** bằng allowlist; vẫn phải tuân thủ ranh giới API/named interface |
-| `"orders"` | Chỉ API mặc định ở base package của Orders |
-| `"orders::events"` | Chỉ named interface `events` của Orders |
-| `{ "orders", "orders::events" }` | API base package và named interface `events` |
-| `"orders::*"` | Các named interface được khai báo rõ của Orders; **không bao gồm** API base package |
-| `"orders::**"` | API base package và tất cả named interface được khai báo của Orders |
-| `allowedDependencies = {}` | Không cho phép phụ thuộc đến application module khác theo allowlist này; vẫn có thể dùng code ngoài phạm vi module theo quy tắc chung |
+| `allowedDependencies` not configured | Does not restrict **target modules** via an allowlist; must still obey API/named interface boundaries |
+| `"orders"` | Only the default API in Orders's base package |
+| `"orders::events"` | Only the `events` named interface of Orders |
+| `{ "orders", "orders::events" }` | Base package API and `events` named interface |
+| `"orders::*"` | Explicitly declared named interfaces of Orders; **excludes** the base package API |
+| `"orders::**"` | Base package API and all declared named interfaces of Orders |
+| `allowedDependencies = {}` | Disallows dependencies on other application modules via this allowlist; code outside module scope may still be used under general rules |
 
-**Cẩn thận với wildcard:** `*` và `**` có ngữ nghĩa khác nhau; chúng không biến các package nội bộ chưa xuất thành API trong closed module.
+**Be careful with wildcards:** `*` and `**` have different semantics; neither turns unexported internal packages into APIs in a closed module.
 
-Nếu tên logic của module được tùy biến (chẳng hạn `@ApplicationModule(id = "...")` hoặc chiến lược đặt tên khác), chuỗi `allowedDependencies` cần tham chiếu **đúng tên trong mô hình module**, không suy đoán theo tên thư mục.
+If a module's logical name is customized (such as via `@ApplicationModule(id = "...")` or a custom naming strategy), `allowedDependencies` strings must reference **the exact name in the module model**, rather than guessing from folder names.
 
-### 5.2. `allowedDependencies` không thể cấp quyền truy cập internal package
+### 5.2. `allowedDependencies` cannot grant access to internal packages
 
-Đoạn sau **không hợp lệ** theo ranh giới closed module:
+The following is **invalid** under closed-module boundaries:
 
 ```java
 // billing/package-info.java
@@ -291,16 +291,16 @@ package com.acme.shop.billing;
 // billing/internal/WrongBillingService.java
 package com.acme.shop.billing.internal;
 
-import com.acme.shop.orders.internal.OrderRepository; // Sai ranh giới.
+import com.acme.shop.orders.internal.OrderRepository; // Boundary violation.
 ```
 
-`"orders"` chỉ cho phép Billing phụ thuộc **API mặc định** của Orders. Nó không phải “thẻ thông hành” để gọi mọi class trong module Orders.
+`"orders"` only permits Billing to depend on Orders's **default API**. It is not a "free pass" to call every class inside the Orders module.
 
-## 6. Ví dụ hoàn chỉnh: Orders phát event, Billing lắng nghe hợp đồng công khai
+## 6. Complete example: Orders publishes an event, Billing listens to the public contract
 
-Mục tiêu là tổ chức giao tiếp bằng application events để Billing phản ứng sau khi đơn được xác nhận, không phụ thuộc trực tiếp vào service/repository nội bộ của Orders.
+The goal is organizing communication via application events so Billing reacts after an order is confirmed, without directly depending on Orders's internal services or repositories.
 
-### 6.1. Cấu trúc và quan hệ mong muốn
+### 6.1. Desired structure and relationships
 
 ```mermaid
 flowchart LR
@@ -319,9 +319,9 @@ flowchart LR
     E -->|"allowedDependencies: orders::events"| L
 ```
 
-Các mũi tên thể hiện **quan hệ phụ thuộc qua code/hợp đồng**, không khẳng định listener chạy đồng bộ hay rằng event đã được ghi bền vững.
+The arrows show **code/contract dependency relationships**; they do not assert that the listener runs synchronously or that the event has been persisted durably.
 
-### 6.2. Publisher ở phần triển khai Orders
+### 6.2. Publisher in Orders's implementation
 
 ```java
 package com.acme.shop.orders.internal;
@@ -354,7 +354,7 @@ public class OrderService {
     @Transactional
     public void confirm(UUID orderId) {
         Order order = orders.findById(orderId).orElseThrow();
-        order.confirm(); // Kiểm tra bất biến và chuyển trạng thái hợp lệ.
+        order.confirm(); // Check invariants and transition to valid state.
 
         publisher.publishEvent(new OrderConfirmed(
                 UUID.randomUUID(),
@@ -365,11 +365,11 @@ public class OrderService {
 }
 ```
 
-Giả định `Order` là entity được quản lý và `Order.confirm()` chỉ cho phép chuyển trạng thái hợp lệ. Trong ứng dụng thực, cần làm rõ trường hợp xác nhận lặp lại: nếu không có sự kiện nghiệp vụ mới, không nên tạo một `OrderConfirmed` mới tùy tiện.
+Assume `Order` is a managed entity and `Order.confirm()` only permits valid state transitions. In a real application, clarify repeated confirmations: if no new business event occurred, do not arbitrarily emit a new `OrderConfirmed`.
 
-Orders được phép dùng cả `orders.internal` và `orders.events` vì **cùng một module**. Hạn chế công khai giữa module không cấm code nội bộ trong cùng module hợp tác với nhau.
+Orders is allowed to use both `orders.internal` and `orders.events` because they are **within the same module**. Public exposure restrictions between modules do not prevent internal code inside the same module from collaborating.
 
-### 6.3. Billing chỉ được tham chiếu event contract
+### 6.3. Billing may reference only the event contract
 
 ```java
 // src/main/java/com/acme/shop/billing/package-info.java
@@ -402,35 +402,35 @@ class OrderConfirmedListener {
 }
 ```
 
-Code này chỉ cần biết `OrderConfirmed`. Billing tự quản lý repository, transaction và quy tắc lập hóa đơn của mình; Orders không inject `InvoiceService` của Billing.
+This code only needs to know `OrderConfirmed`. Billing manages its own repository, transactions, and invoicing rules; Orders does not inject Billing's `InvoiceService`.
 
-`@ApplicationModuleListener` là tiện ích của Spring Modulith kết hợp listener gắn với transaction, thực thi bất đồng bộ và transaction mới cho listener. Cần cấu hình xử lý async phù hợp, chẳng hạn `@EnableAsync` với executor giới hạn tài nguyên. Đây là **lựa chọn xử lý thời điểm và transaction**, tách biệt với quy tắc “được phép import package nào”.
+`@ApplicationModuleListener` is a Spring Modulith convenience combining a transaction-bound listener, asynchronous execution, and a fresh transaction for the listener. Proper async configuration is needed, such as `@EnableAsync` with a resource-bounded executor. This is a **choice about execution timing and transactions**, separate from the rule of "which packages are allowed to be imported".
 
-### 6.4. Kết quả xử lý sau commit và độ tin cậy
+### 6.4. Post-commit processing outcome and reliability
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant O as Orders
-    participant T as Transaction nguồn
+    participant T as Source transaction
     participant B as Billing listener
     participant DB as Billing DB
     C->>O: confirm(orderId)
-    O->>T: Đổi trạng thái Order và publish OrderConfirmed
-    T-->>O: Commit thành công
-    O-->>B: Event qua hợp đồng orders::events
-    B->>DB: Tạo hóa đơn (transaction riêng)
-    DB-->>B: Commit hóa đơn
-    O-->>C: Kết quả request
+    O->>T: Update Order state and publish OrderConfirmed
+    T-->>O: Commit succeeded
+    O-->>B: Event via orders::events contract
+    B->>DB: Create invoice (separate transaction)
+    DB-->>B: Commit invoice
+    O-->>C: Request result
 ```
 
-Sơ đồ thể hiện quan hệ logic; thời điểm phản hồi và việc listener async thực sự hoàn tất có thể khác tùy cấu hình.
+The diagram shows the logical relationship; response timing and when the async listener actually completes may vary by configuration.
 
-Việc export package giúp **consumer được phép nhìn thấy loại event**, nhưng **không đảm bảo** event được giao lại khi lỗi. Nếu yêu cầu độ bền, ứng dụng cần cấu hình **Event Publication Registry** với publication store phù hợp và chính sách recovery/retry. Listener phải **idempotent**, ví dụ có unique constraint theo `orderId` khi mỗi đơn chỉ được lập một hóa đơn. Mọi cơ chế giao nhận, sau commit và quan sát cần được kiểm thử riêng.
+Exporting the package allows **consumers to see the event type**, yet **does not guarantee** the event is redelivered on failure. If durability is required, the application must configure the **Event Publication Registry** with an appropriate publication store and recovery/retry policy. Listeners must be **idempotent**, for example having a unique constraint on `orderId` when each order may have at most one invoice. All delivery, post-commit, and observability mechanisms must be tested separately.
 
-## 7. Kiểm tra ranh giới bằng `ApplicationModules.verify()`
+## 7. Verifying boundaries with `ApplicationModules.verify()`
 
-Spring Modulith cung cấp một mô hình application modules trích từ code. Việc kiểm tra ranh giới không đòi hỏi chạy toàn bộ ứng dụng với đầy đủ nghiệp vụ; có thể viết một kiểm thử kiến trúc:
+Spring Modulith provides an application module model extracted from source code. Boundary verification does not require running the full application with all business setups; you can write an architectural test:
 
 ```java
 package com.acme.shop;
@@ -447,13 +447,13 @@ class ModuleBoundaryTests {
 }
 ```
 
-Trong cấu hình mặc định, phép kiểm tra này phát hiện các loại vấn đề quan trọng:
+In the default configuration, this check detects key categories of issues:
 
-1. **Vòng phụ thuộc giữa các application module**, ví dụ Orders phụ thuộc Billing, Billing lại phụ thuộc Orders.
-2. **Truy cập trái phép vào package nội bộ** của một closed module, ngay cả khi class được khai báo `public`.
-3. **Phụ thuộc ngoài danh sách `allowedDependencies`** khi module đã khai báo danh sách cho phép.
+1. **Cyclic dependencies between application modules**, such as Orders depending on Billing while Billing also depends on Orders.
+2. **Unauthorized access to an internal package** of a closed module, even when the class is declared `public`.
+3. **Dependencies outside the `allowedDependencies` list** when a module has declared an allowlist.
 
-Ví dụ một thay đổi sai:
+Example of an invalid change:
 
 ```java
 package com.acme.shop.billing.internal;
@@ -470,28 +470,28 @@ class BadInvoiceService {
 }
 ```
 
-Lớp `BadInvoiceService` dùng Java hợp lệ nếu `OrderRepository` là public, nhưng **vi phạm luật của Spring Modulith**. Một test kiến trúc như trên sẽ nêu vi phạm; không cần chờ đến lúc một nghiệp vụ gặp lỗi runtime.
+The `BadInvoiceService` class is valid Java if `OrderRepository` is public, yet **violates Spring Modulith rules**. An architectural test like the one above will report the violation; there is no need to wait until a business flow hits a runtime failure.
 
-### 7.1. Cần kiểm tra cả phía publisher lẫn consumer
+### 7.1. Verify both publisher and consumer sides
 
-Với ví dụ Orders/Billing, kiểm tra theo hai chiều:
+With the Orders/Billing example, verify in both directions:
 
-| Nơi kiểm tra | Điều cần xác minh |
+| Place to check | What to verify |
 |---|---|
-| Orders | `OrderConfirmed` nằm trong package được công khai qua `@NamedInterface("events")` |
-| Billing | `allowedDependencies` cho phép chính xác `orders::events` |
-| Billing | Không import `orders.internal.*`, entity/repository/service triển khai của Orders |
-| Orders | Không gọi trực tiếp `billing.internal.InvoiceService` chỉ để kích hoạt phản ứng |
-| Toàn ứng dụng | Không có vòng phụ thuộc module do các thay đổi mới |
-| Listener | Nhận đúng loại event và làm đúng nghiệp vụ trong module mình |
+| Orders | `OrderConfirmed` sits in a package exposed via `@NamedInterface("events")` |
+| Billing | `allowedDependencies` permits exactly `orders::events` |
+| Billing | Does not import `orders.internal.*`, or internal entities/repositories/services of Orders |
+| Orders | Does not directly call `billing.internal.InvoiceService` just to trigger a reaction |
+| Whole application | No module dependency cycles introduced by new changes |
+| Listener | Receives the right event type and executes correct business logic within its own module |
 
-**Giới hạn:** `verify()` kiểm tra phụ thuộc kiến trúc theo code mà công cụ nhận diện; nó không thay thế kiểm thử transaction, event delivery, cơ sở dữ liệu hay tracing. Những truy cập động bằng reflection, tên class ở dạng chuỗi hoặc SQL đi thẳng tới bảng của module khác cũng cần quy tắc kiểm soát riêng.
+**Limitations:** `verify()` checks architectural dependencies in code recognized by the tool; it does not replace testing transactions, event delivery, databases, or tracing. Dynamic access via reflection, string-based class names, or SQL hitting another module's tables directly also require separate governance rules.
 
-## 8. Module mở (Open module) và ảnh hưởng tới các package được phép
+## 8. Open modules and their impact on accessible packages
 
-Mặc định một application module là **closed**: chỉ những kiểu được công bố từ base package và named interfaces mới được module ngoài tham chiếu.
+By default, an application module is **closed**: only types exposed from the base package and named interfaces may be referenced by external modules.
 
-Spring Modulith hỗ trợ **open application module** cho trường hợp chuyển đổi hệ thống cũ, khi nhiều package nội bộ đã bị các module khác phụ thuộc sâu:
+Spring Modulith supports **open application modules** for legacy migration scenarios, where many internal packages are already deeply depended upon by other modules:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -500,36 +500,36 @@ Spring Modulith hỗ trợ **open application module** cho trường hợp chuy�
 package com.acme.shop.orders;
 ```
 
-Theo semantics của open module, việc tham chiếu các kiểu nội bộ từ module khác về cơ bản được cho phép trong quá trình kiểm chứng; nhiều kiểu trong các subpackage trở thành phần của unnamed named interface, trừ những kiểu đã thuộc named interface được khai báo tường minh.
+Under open module semantics, referencing internal types from other modules is essentially allowed during verification; many types in sub-packages become part of the unnamed interface, except types already belonging to explicitly declared named interfaces.
 
-Đây là công cụ hỗ trợ **chuyển đổi dần** một kiến trúc cũ, không phải cách mặc định để thiết kế ranh giới tốt:
+This is an aid for **gradual migration** of legacy architecture, not a default way to design good boundaries:
 
 | Closed module | Open module |
 |---|---|
-| Phân biệt API và internal rõ ràng | Nới lỏng giới hạn truy cập tới internal |
-| Bắt lỗi module ngoài import kiểu nội bộ | Cho phép nhiều phụ thuộc chưa được tách |
-| Tốt cho mô hình module đã ổn định | Thích hợp khi đang di trú hệ thống cũ |
-| Giảm rủi ro phụ thuộc lan rộng | Có nguy cơ kéo dài coupling nếu không có kế hoạch thu hẹp |
+| Clearly separates API from internals | Relaxes access restrictions to internals |
+| Catches external modules importing internal types | Permits many unseparated dependencies |
+| Good for stabilized module models | Suitable while migrating legacy systems |
+| Reduces risk of sprawling dependencies | Risks prolonging coupling without a narrowing plan |
 
-Trong một hệ thống event-driven mới, hãy ưu tiên **closed module + API nhỏ + named interfaces**. Nếu phải dùng open module, ghi rõ những phụ thuộc cần được thay thế và dần đưa module trở lại trạng thái closed.
+In a new event-driven system, prefer **closed modules + small APIs + named interfaces**. If you must use an open module, document which dependencies need replacement and gradually return the module to closed status.
 
-## 9. Event contract là API: lựa chọn payload cần tôn trọng ranh giới
+## 9. Event contracts are APIs: payload choices must respect boundaries
 
-Khi một sự kiện được chia sẻ qua named interface, **mọi kiểu xuất hiện trong chữ ký công khai của nó** cũng cần được consumer sử dụng hợp lệ và không làm lộ chi tiết nội bộ.
+When an event is shared via a named interface, **every type appearing in its public signature** must also be valid for consumers to use and must not leak internal details.
 
-### 9.1. Ví dụ vi phạm do lộ entity
+### 9.1. Violation example from leaking entities
 
-Giả sử Orders có entity nội bộ:
+Suppose Orders has an internal entity:
 
 ```java
 package com.acme.shop.orders.internal;
 
 public class OrderEntity {
-    // Mapping JPA nội bộ của Orders.
+    // Internal JPA mapping of Orders.
 }
 ```
 
-Không nên thiết kế hợp đồng public như sau:
+Do not design the public contract like this:
 
 ```java
 package com.acme.shop.orders.events;
@@ -539,9 +539,9 @@ import com.acme.shop.orders.internal.OrderEntity;
 public record OrderConfirmed(OrderEntity order) {}
 ```
 
-Mặc dù `OrderConfirmed` nằm trong named interface, payload vẫn chứa `OrderEntity` nội bộ. Consumer buộc biết tới chi tiết không được công khai, tạo coupling tới JPA mapping, lazy loading, serialization và khả năng thay đổi dữ liệu của module nguồn.
+Even though `OrderConfirmed` sits in a named interface, its payload contains an internal `OrderEntity`. Consumers are forced to know unexposed details, creating coupling to JPA mappings, lazy loading, serialization, and mutations in the source module.
 
-Một hợp đồng thích hợp hơn:
+A more appropriate contract:
 
 ```java
 package com.acme.shop.orders.events;
@@ -556,60 +556,60 @@ public record OrderConfirmed(
 ) {}
 ```
 
-Nếu Billing cần thêm dữ liệu tại thời điểm đơn xác nhận, có thể công bố một **value object hoặc snapshot bất biến** nằm trong API được phép dùng. Cân nhắc tính nhạy cảm của dữ liệu, dung lượng sự kiện, versioning và yêu cầu xử lý các publication cũ.
+If Billing needs more data at the time an order is confirmed, you can expose an **immutable value object or snapshot** within the allowed API. Weigh data sensitivity, event size, versioning, and handling of older persisted publications.
 
-### 9.2. Không dùng event để đi vòng quy tắc ownership
+### 9.2. Do not use events to bypass ownership rules
 
-Việc Billing chỉ nhận `OrderConfirmed` **không trao quyền** cho nó cập nhật trực tiếp bảng Orders. Billing có thể ghi invoice thuộc quyền quản lý của Billing, gọi API được công khai của Orders nếu được cho phép, hoặc phát sự kiện riêng như `InvoiceIssued`.
+Billing merely receiving `OrderConfirmed` **does not grant it authority** to update the Orders table directly. Billing can write invoices under Billing's ownership, call an exposed Orders API if allowed, or publish its own event such as `InvoiceIssued`.
 
-Mỗi module vẫn chịu trách nhiệm **bất biến dữ liệu và trạng thái** của nó. Event chỉ giúp giảm sự phụ thuộc vào các service đích và truyền tải thông tin nghiệp vụ rõ ràng.
+Each module remains responsible for its own **data and state invariants**. Events only reduce direct coupling to target services and convey explicit business facts.
 
-## 10. Tách quyền import khỏi quyền thực hiện hành vi
+## 10. Separating import permissions from execution permissions
 
-Một package được phép truy cập không đồng nghĩa:
+An accessible package does not mean:
 
-- Ai cũng có quyền gọi một API dưới góc độ **bảo mật người dùng**.
-- Gọi API ở bất kỳ thời điểm nào cũng hợp lệ dưới góc độ **quy tắc nghiệp vụ**.
-- Listener có thể tự ý mở transaction, gửi email hay ghi dữ liệu mà không xét **độ tin cậy**.
-- Event được phân phối sang tiến trình khác; `ApplicationEventPublisher` trước hết là cơ chế sự kiện **trong cùng ứng dụng Spring**.
-- Phụ thuộc của một module tiêu thụ tới phần API đã công khai sẽ tự động phù hợp với tất cả các mô hình kiến trúc.
+- Anyone has permission to call an API from a **user security** perspective.
+- Calling the API at any time is valid under **business rules**.
+- A listener can open transactions, send emails, or write data without considering **reliability**.
+- Events are distributed to another process; `ApplicationEventPublisher` is primarily an event mechanism **within the same Spring application**.
+- A consuming module's dependency on an exposed API automatically fits every architectural pattern.
 
-Ví dụ: Billing được phép import `OrderConfirmed` nghĩa là Billing nhận đúng **hợp đồng sự kiện**. Nó vẫn phải xử lý lỗi, rollback, retry và idempotency theo trách nhiệm của Billing. Với `@ApplicationModuleListener`, phản ứng thường diễn ra sau commit của publisher, trong transaction riêng và có thể đến trễ; cần mô hình hóa **eventual consistency**.
+For example: Billing being allowed to import `OrderConfirmed` means Billing receives the right **event contract**. It still must handle errors, rollbacks, retries, and idempotency under Billing's responsibility. With `@ApplicationModuleListener`, reactions typically run after the publisher commits, in a separate transaction, and may arrive with delay; **eventual consistency** must be modeled.
 
-## 11. Những hiểu lầm thường gặp
+## 11. Common misconceptions
 
-| Hiểu lầm | Cách hiểu đúng |
+| Misconception | Correct understanding |
 |---|---|
-| “Class là `public` thì module khác được dùng” | Java có thể cho phép import, nhưng Spring Modulith có thể coi đó là tham chiếu vào package nội bộ |
-| “Chỉ package tên `internal` mới bị cấm” | Mọi subpackage không được export đều là nội bộ theo quy ước closed module |
-| “Đặt tên `orders.api` là tự public” | Named interface phải được khai báo hoặc phát hiện qua cấu hình tương ứng |
-| “`@NamedInterface` mở toàn bộ module” | Nó công khai phần giao diện đã chọn; các package nội bộ khác vẫn bị giới hạn |
-| “`allowedDependencies = "orders"` cho phép gọi repository nội bộ” | Chỉ cho phép phụ thuộc API mặc định của Orders |
-| “`orders::events` cũng ngầm cho phép `orders.OrderManagement`” | Named interface cụ thể không tự bao gồm API base package |
-| “`orders::*` cho phép cả API mặc định” | `*` chỉ là các named interfaces được khai báo; `**` mới bao gồm cả API mặc định |
-| “`ApplicationModules.verify()` làm cho Java compiler từ chối mọi import sai” | Kiểm tra kiến trúc được thực thi khi chạy bước verify/test; Java vẫn có thể compile |
-| “Dùng event rồi không cần quản trị dependency” | Consumer vẫn phụ thuộc vào loại event và ý nghĩa payload |
-| “Đã export event thì giao sự kiện đáng tin cậy” | Độ tin cậy cần transaction, registry/retry, idempotency và kiểm thử riêng |
-| “Open module là cách đơn giản nhất để khỏi phải quan tâm ranh giới” | Mở module làm yếu kiểm soát và nên có mục tiêu thu hẹp khi di trú |
+| "If a class is `public`, other modules can use it" | Java may allow the import, yet Spring Modulith can flag it as referencing an internal package |
+| "Only packages named `internal` are restricted" | Every unexported sub-package is internal under closed-module conventions |
+| "Naming it `orders.api` makes it public automatically" | A named interface must be declared or detected via corresponding configuration |
+| "`@NamedInterface` opens the entire module" | It exposes only the selected interface slice; other internal packages remain restricted |
+| "`allowedDependencies = "orders"` permits calling internal repositories" | Only permits depending on Orders's default API |
+| "`orders::events` implicitly permits `orders.OrderManagement`" | A specific named interface does not automatically include the base package API |
+| "`orders::*` includes the default API" | `*` covers only declared named interfaces; `**` includes the default API as well |
+| "`ApplicationModules.verify()` makes the Java compiler reject bad imports" | Architectural checks execute during verify/test runs; Java may still compile |
+| "Once using events, dependency governance is unnecessary" | Consumers still depend on event types and payload semantics |
+| "Exporting an event guarantees reliable delivery" | Reliability requires transactions, registry/retries, idempotency, and dedicated tests |
+| "Open modules are the easiest way to ignore boundaries" | Opening a module weakens control and should have a plan to narrow back during migration |
 
-## 12. Quy trình thiết kế package công khai cho một module
+## 12. Workflow for designing accessible packages for a module
 
-Khi thêm một tương tác giữa Orders và Billing, có thể dùng quy trình sau:
+When adding an interaction between Orders and Billing, you can follow this workflow:
 
-1. **Xác định quyền sở hữu nghiệp vụ:** Orders quyết định khi nào đơn được xác nhận, Billing quyết định cách lập hóa đơn.
-2. **Xác định loại giao tiếp:** Nếu Billing cần biết một sự việc đã xảy ra, dùng `OrderConfirmed`; nếu cần câu trả lời tức thì, cân nhắc API đồng bộ được công khai.
-3. **Thiết kế hợp đồng:** Chọn kiểu dữ liệu, ngữ nghĩa, các ID và snapshot cần thiết; tránh entity/repository nội bộ.
-4. **Chọn vị trí public:** Đặt hợp đồng nhỏ ở base package hoặc một package con xuất bằng `@NamedInterface`.
-5. **Khai báo quyền phía consumer:** Dùng `allowedDependencies` nếu muốn giới hạn module tiêu thụ tới API cụ thể.
-6. **Viết publisher/listener:** Publisher chịu trách nhiệm sự kiện nguồn; listener sở hữu hành động và dữ liệu module nhận.
-7. **Kiểm chứng:** Chạy `ApplicationModules.verify()`, thêm test publisher, listener sau commit, retry/idempotency tùy mức độ quan trọng.
-8. **Ghi lại hợp đồng:** Tài liệu hóa module nào phát, ai nhận, dữ liệu nào được chia sẻ và chính sách xử lý lỗi.
+1. **Determine business ownership:** Orders decides when an order is confirmed; Billing decides how invoices are created.
+2. **Determine communication type:** if Billing needs to know a fact occurred, use `OrderConfirmed`; if an immediate answer is needed, consider an exposed synchronous API.
+3. **Design the contract:** choose data types, semantics, IDs, and required snapshots; avoid internal entities/repositories.
+4. **Choose public placement:** put small contracts in the base package or in a sub-package exported via `@NamedInterface`.
+5. **Declare consumer permissions:** use `allowedDependencies` if you want to restrict the consuming module to specific APIs.
+6. **Write publisher/listener:** the publisher owns the source event; the listener owns the receiving module's actions and data.
+7. **Verify:** run `ApplicationModules.verify()`, and add tests for the publisher, post-commit listener, and retries/idempotency based on criticality.
+8. **Document the contract:** document which module publishes, who receives, what data is shared, and the error-handling policy.
 
-Quy trình này giúp các module có thể phát triển độc lập hơn và làm giảm nguy cơ vô tình phụ thuộc vào implementation của nhau.
+This workflow helps modules evolve more independently and reduces the risk of accidentally coupling to each other's implementations.
 
-## 13. Bài thực hành: sửa một phụ thuộc vi phạm ranh giới
+## 13. Hands-on exercise: fixing a boundary-violating dependency
 
-**Bối cảnh:** dự án Spring Boot + Spring Modulith có ba module:
+**Context:** a Spring Boot + Spring Modulith project has three modules:
 
 ```text
 com.acme.shop
@@ -629,51 +629,51 @@ com.acme.shop
         └── NotificationService.java
 ```
 
-Hiện tại `BillingService` inject `orders.internal.OrderRepository` để tự lấy đơn đã xác nhận; `Notifications` cũng đọc trực tiếp `OrderEntity`.
+Currently `BillingService` injects `orders.internal.OrderRepository` to fetch confirmed orders itself; `Notifications` also reads `OrderEntity` directly.
 
-**Yêu cầu thực hiện:**
+**Implementation requirements:**
 
-1. Viết `orders.events/package-info.java` với `@NamedInterface("events")`.
-2. Định nghĩa `OrderConfirmed(eventId, orderId, occurredAt)` là `public record` trong package `orders.events`.
-3. Cho Orders phát event sau khi chuyển trạng thái xác nhận hợp lệ trong transaction.
-4. Chỉ cho Billing phụ thuộc `orders::events` bằng `@ApplicationModule(allowedDependencies = "orders::events")`.
-5. Tạo listener của Billing nhận `OrderConfirmed`, không import repository/entity của Orders.
-6. Chuyển Notifications sang nhận event contract được công khai và bỏ import entity nội bộ.
-7. Viết kiểm thử `ApplicationModules.of(ShopApplication.class).verify()`.
-8. Viết integration test xác minh listener không phản ứng với transaction Orders rollback; khi commit thành công, Billing tạo hóa đơn và xử lý lại event không tạo trùng.
+1. Write `orders.events/package-info.java` with `@NamedInterface("events")`.
+2. Define `OrderConfirmed(eventId, orderId, occurredAt)` as a `public record` in the `orders.events` package.
+3. Have Orders publish the event after transitioning to a valid confirmed state inside a transaction.
+4. Restrict Billing to depend only on `orders::events` using `@ApplicationModule(allowedDependencies = "orders::events")`.
+5. Create a Billing listener receiving `OrderConfirmed` without importing Orders's repository/entity.
+6. Switch Notifications to receive the exposed event contract and remove internal entity imports.
+7. Write a test calling `ApplicationModules.of(ShopApplication.class).verify()`.
+8. Write integration tests verifying the listener does not react when the Orders transaction rolls back; when commit succeeds, Billing creates an invoice and reprocessing the event does not create duplicates.
 
-**Tiêu chí nghiệm thu:**
+**Acceptance criteria:**
 
-| Tiêu chí | Cách xác minh |
+| Criterion | How to verify |
 |---|---|
-| `orders.internal` không bị module ngoài import | Kiểm tra code và `ApplicationModules.verify()` |
-| Event nằm trong named interface được công khai | Kiểm tra `orders.events/package-info.java` và mô hình module |
-| Billing chỉ phụ thuộc `orders::events` | Kiểm tra metadata module và test kiến trúc |
-| Orders không gọi trực tiếp implementation Billing | Kiểm tra import/injection của Orders |
-| Listener phản ứng đúng sau commit | Integration test với transaction commit/rollback thật |
-| Retry không tạo hóa đơn trùng | Test idempotency và unique constraint |
+| `orders.internal` is not imported by external modules | Code inspection and `ApplicationModules.verify()` |
+| Event lives inside an exposed named interface | Check `orders.events/package-info.java` and the module model |
+| Billing depends only on `orders::events` | Check module metadata and architecture test |
+| Orders does not directly call Billing implementations | Check Orders imports/injections |
+| Listener reacts properly after commit | Integration test with real transaction commit/rollback |
+| Retries do not create duplicate invoices | Idempotency test and unique constraint |
 
-**Thử nghiệm lỗi có chủ đích:** Sau khi test xanh, thêm một import `com.acme.shop.orders.internal.OrderRepository` vào module Billing và chạy lại `ModuleBoundaryTests`. Test kiến trúc cần phát hiện vi phạm. Xóa import sai, chạy lại và xác nhận kết quả hợp lệ.
+**Deliberate failure test:** After tests pass, add an `import com.acme.shop.orders.internal.OrderRepository;` in the Billing module and re-run `ModuleBoundaryTests`. The architecture test must detect the violation. Remove the invalid import, re-run, and confirm a valid pass.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Vì sao một `public class` vẫn có thể bị Spring Modulith coi là internal?
-2. Base package và subpackage của một closed application module được xử lý khác nhau như thế nào?
-3. Vì sao package `orders.events` cần `@NamedInterface` dù kiểu `OrderConfirmed` là public?
-4. `allowedDependencies = "orders::events"` khác `allowedDependencies = "orders"` ở điểm nào?
-5. `orders::*` và `orders::**` khác nhau ra sao?
-6. Vì sao đưa `OrderEntity` nội bộ vào payload của event public làm suy yếu ranh giới module?
-7. `ApplicationModules.verify()` kiểm tra được những điều gì và không thay thế những kiểm thử nào?
-8. Một team đang di trú hệ thống cũ dùng open module nên lập kế hoạch ra sao để đóng ranh giới?
+1. Why can a `public class` still be treated as internal by Spring Modulith?
+2. How are the base package and sub-packages of a closed application module treated differently?
+3. Why does the `orders.events` package need `@NamedInterface` even though `OrderConfirmed` is `public`?
+4. How does `allowedDependencies = "orders::events"` differ from `allowedDependencies = "orders"`?
+5. How do `orders::*` and `orders::**` differ?
+6. Why does putting an internal `OrderEntity` into a public event's payload weaken module boundaries?
+7. What can `ApplicationModules.verify()` verify, and which tests does it not replace?
+8. How should a team migrating a legacy system with open modules plan to close boundaries?
 
-## 14. Ghi nhớ
+## 14. Takeaways
 
-Trong **Spring Modulith**, một application module thông thường công bố API ở **base package**. Những **subpackage** của closed module là chi tiết nội bộ nếu chưa được xuất bằng **`@NamedInterface`**. Module tiêu thụ có thể dùng **`@ApplicationModule(allowedDependencies = ...)`** để giới hạn thêm những hợp đồng mà nó được phép tham chiếu, còn **`ApplicationModules.verify()`** giúp kiểm tra các quy tắc đó ở mức kiến trúc.
+In **Spring Modulith**, a standard application module exposes its API in its **base package**. **Sub-packages** of a closed module are internal details unless exported using **`@NamedInterface`**. Consuming modules can use **`@ApplicationModule(allowedDependencies = ...)`** to further restrict which contracts they may reference, and **`ApplicationModules.verify()`** verifies those rules at the architectural level.
 
-Với **application events**, hãy đặt event contract tại package được công khai, giữ repository/entity triển khai ở bên trong, để mỗi module tự xử lý dữ liệu của mình. Quy tắc package giải quyết **ranh giới phụ thuộc**; xử lý sau commit, Event Publication Registry, retry, idempotency và observability giải quyết những khía cạnh **thời điểm và độ tin cậy** của giao tiếp giữa module.
+With **application events**, place event contracts in an exposed package, keep implementation repositories/entities internal, and let each module manage its own data. Package rules solve **dependency boundaries**; post-commit processing, the Event Publication Registry, retries, idempotency, and observability solve the **timing and reliability** aspects of inter-module communication.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Modulith — Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html): default module base package, internal subpackages, named interfaces, explicit dependencies và open modules.
-- [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): kiểm tra vòng phụ thuộc, truy cập internal package và `allowedDependencies` qua `ApplicationModules.verify()`.
-- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): application events, transactional listeners, `@ApplicationModuleListener` và event publication registry.
+- [Spring Modulith — Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html): default module base package, internal subpackages, named interfaces, explicit dependencies, and open modules.
+- [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): checking cyclic dependencies, internal package access, and `allowedDependencies` via `ApplicationModules.verify()`.
+- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): application events, transactional listeners, `@ApplicationModuleListener`, and the event publication registry.

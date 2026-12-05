@@ -1,89 +1,89 @@
-# Sao lưu, khôi phục và xác minh kết quả chuyển đổi dữ liệu
+# Backing Up, Restoring, and Verifying Data Migration Outcomes
 
-Khi chuyển đổi dữ liệu trong một ứng dụng Spring Data Neo4j (SDN), nhóm phát triển cần bảo đảm có thể quay lại trạng thái an toàn nếu migration lỗi, đồng thời chứng minh graph sau chuyển đổi vẫn đáp ứng các quy tắc nghiệp vụ. Một file backup tạo thành công chưa đủ để kết luận có thể khôi phục; một database khởi động bình thường cũng chưa chứng minh dữ liệu đã được chuyển đổi đúng.
+When migrating data in a Spring Data Neo4j (SDN) application, the team must ensure it can return to a safe state if the migration fails, while also proving the post-migration graph satisfies business rules. A backup file created without errors is not enough to conclude recovery is possible; a database starting up cleanly also does not prove the data was migrated correctly.
 
-Quy trình đáng tin cậy gồm ba lớp kiểm soát:
+A reliable workflow has three layers of control:
 
-1. **Sao lưu có thể khôi phục:** tạo bản backup nhất quán, lưu tách khỏi môi trường production và thử restore.
-2. **Chuyển đổi có thể kiểm soát:** chạy migration theo phiên bản, có checkpoint, có thể tiếp tục hoặc chạy lại an toàn.
-3. **Xác minh nhiều tầng:** kiểm tra tính nhất quán vật lý của database, các bất biến dữ liệu graph và hành vi của ứng dụng SDN.
+1. **Recoverable backups:** create a consistent backup, store it separately from the production environment, and test restoring it.
+2. **Controlled transformations:** run versioned migrations with checkpoints that can resume or re-run safely.
+3. **Multi-layer verification:** check physical database consistency, graph data invariants, and SDN application behavior.
 
-Bài học này tập trung vào cách thiết kế backup, restore và validation trước, trong và sau một đợt chuyển đổi dữ liệu Neo4j.
+This lesson focuses on designing backups, restores, and validation before, during, and after a Neo4j data migration.
 
-## 1. Phân biệt backup, restore và migration
+## 1. Distinguishing Backup, Restore, and Migration
 
-Ba hoạt động liên quan nhưng không thay thế nhau:
+Three related activities that do not substitute for one another:
 
-| Hoạt động | Mục tiêu | Ví dụ |
+| Activity | Goal | Example |
 | --- | --- | --- |
-| Backup | Chụp một trạng thái database để có thể phục hồi | Tạo dump hoặc backup artifact trước migration |
-| Restore | Tạo lại database từ artifact đã sao lưu | Nạp dump vào database staging |
-| Data migration | Thay đổi cấu trúc hoặc giá trị dữ liệu theo quy tắc mới | Đổi property, chuẩn hóa email, tạo relationship mới |
+| Backup | Capture a database state for potential recovery | Create a dump or backup artifact before migrating |
+| Restore | Recreate a database from a backed-up artifact | Load a dump into a staging database |
+| Data migration | Change data structures or values according to new rules | Rename properties, normalize emails, create new relationships |
 
-Backup giữ lại trạng thái dữ liệu tại thời điểm sao lưu. Restore đưa trạng thái đó trở lại một database. Migration áp dụng logic chuyển đổi để tạo ra trạng thái đích. Không nên xem thao tác restore là migration; cũng không nên xem việc export một vài node thành CSV là bản backup đầy đủ của database.
+A backup preserves the data state at the time of backup. A restore brings that state back into a database. A migration applies transformation logic to produce the target state. Do not treat a restore operation as a migration; nor should you treat exporting a few nodes to CSV as a full database backup.
 
-Một đợt migration có thể dùng backup làm điểm phục hồi, chạy chuyển đổi trên bản sao staging, kiểm tra kết quả rồi mới cutover sang hệ thống đích.
+A migration run can use a backup as a recovery point, run the transformation on a staging copy, verify results, and only then cut over to the target system.
 
 ~~~mermaid
 flowchart TD
-    A["Neo4j source"] --> B["Backup nhất quán"]
-    B --> C["Restore vào staging"]
-    C --> D["Chạy data migration"]
-    D --> E["Kiểm tra consistency"]
-    E --> F["Kiểm tra invariants nghiệp vụ"]
-    F --> G{"Tất cả kiểm tra đạt?"}
-    G -->|Không| H["Sửa migration hoặc restore lại"]
+    A["Neo4j source"] --> B["Consistent backup"]
+    B --> C["Restore to staging"]
+    C --> D["Run data migration"]
+    D --> E["Consistency check"]
+    E --> F["Verify business invariants"]
+    F --> G{"All checks pass?"}
+    G -->|No| H["Fix migration or restore again"]
     H --> C
-    G -->|Có| I["Cutover sang database đích"]
-    I --> J["Smoke test và theo dõi"]
+    G -->|Yes| I["Cut over to target database"]
+    I --> J["Smoke tests and monitoring"]
 ~~~
 
-## 2. Lập kế hoạch phục hồi trước khi chạy migration
+## 2. Recovery Planning Before Running Migrations
 
-Trước khi tạo backup, cần thống nhất hai mục tiêu phục hồi:
+Before taking a backup, agree on two recovery objectives:
 
-- **RPO (Recovery Point Objective):** lượng dữ liệu tối đa có thể chấp nhận mất, thường được biểu diễn bằng thời gian.
-- **RTO (Recovery Time Objective):** thời gian tối đa chấp nhận để khôi phục dịch vụ.
+- **RPO (Recovery Point Objective):** the maximum acceptable amount of data loss, typically expressed in time.
+- **RTO (Recovery Time Objective):** the maximum acceptable time to restore service.
 
-Ví dụ, RPO 15 phút nghĩa là tổ chức chấp nhận khôi phục về một điểm có thể mất tối đa khoảng 15 phút dữ liệu gần nhất. RTO 60 phút nghĩa là mục tiêu đưa dịch vụ trở lại trong vòng một giờ. Đây là mục tiêu vận hành, không phải cam kết mà lệnh backup tự động bảo đảm.
+For example, an RPO of 15 minutes means the organization accepts recovering to a point that may lose up to roughly 15 minutes of the most recent data. An RTO of 60 minutes means the target is to restore service within one hour. These are operational targets, not guarantees that a backup command automatically ensures.
 
-Kế hoạch cần xác định:
+The plan must specify:
 
-- Database nào được migration và database nào cần backup cùng.
-- Phiên bản Neo4j nguồn và phiên bản Neo4j đích.
-- Neo4j Community hay Enterprise, triển khai standalone, cluster hay Aura.
-- Dung lượng database và thời gian downtime cho phép.
-- Tần suất ghi dữ liệu trong thời gian migration.
-- Điểm dừng nhận ghi trước cutover hoặc cách đồng bộ phần thay đổi cuối.
-- Nơi lưu backup, thời gian lưu giữ và quyền truy cập.
-- Ai có trách nhiệm thực hiện restore và xác nhận kết quả.
+- Which databases are migrated and which need to be backed up together.
+- Source Neo4j version and target Neo4j version.
+- Neo4j Community or Enterprise, standalone, cluster, or Aura deployment.
+- Database size and allowable downtime window.
+- Write frequency during the migration window.
+- Write freeze point before cutover or how final delta changes will be synchronized.
+- Backup storage location, retention period, and access permissions.
+- Who is responsible for performing the restore and signing off on results.
 
-Không chạy migration production trước khi biết chính xác cách khôi phục, thời gian cần thiết và người chịu trách nhiệm thực hiện.
+Do not run a production migration before knowing exactly how to recover, how long it will take, and who is responsible for executing it.
 
-## 3. Chọn phương thức backup phù hợp
+## 3. Choosing the Right Backup Method
 
-Neo4j có hai nhóm lệnh quản trị thường dùng cho backup và restore:
+Neo4j has two commonly used groups of administrative commands for backup and restore:
 
-| Phương thức | Edition / trạng thái | Đặc điểm |
+| Method | Edition / State | Characteristics |
 | --- | --- | --- |
-| Online backup và restore | Enterprise; backup không được hỗ trợ trên Aura | Có thể backup database đang chạy; hỗ trợ full và differential backup |
-| Offline dump và load | Community và Enterprise, với điều kiện database offline theo yêu cầu của lệnh | Tạo archive dump để chuyển hoặc khôi phục database |
+| Online backup and restore | Enterprise; backups are not supported this way on Aura | Can back up a running database; supports full and differential backups |
+| Offline dump and load | Community and Enterprise, provided the database is offline as required by the command | Creates an archive dump to move or restore a database |
 
-Online backup phù hợp khi cần giảm downtime và có hạ tầng Enterprise đã cấu hình backup service. Offline dump phù hợp với môi trường có thể dừng database trong thời gian bảo trì.
+Online backup fits when downtime must be minimized and Enterprise infrastructure has the backup service configured. Offline dump fits environments where the database can be stopped during a maintenance window.
 
-Không sao chép trực tiếp thư mục database đang chạy bằng thao tác file copy thông thường. Việc copy file store không theo quy trình Neo4j có thể tạo ra database không nhất quán. Hãy dùng công cụ quản trị được hỗ trợ.
+Do not directly copy a running database directory using ordinary file copy operations. Copying store files outside Neo4j's supported workflow can produce an inconsistent database. Use supported administrative tools.
 
-### 3.1. Offline dump bằng neo4j-admin database dump
+### 3.1. Offline Dump with neo4j-admin database dump
 
-Lệnh dump tạo một archive của database offline:
+The dump command creates an archive of an offline database:
 
 ~~~bash
 bin/neo4j-admin database dump neo4j --to-path=/secure/backups
 ~~~
 
-Thư mục đích phải tồn tại và có quyền truy cập phù hợp. Database không được mount trong một Neo4j server đang chạy. Trên Community Edition, DBMS phải ở trạng thái offline khi chạy lệnh. Trên Enterprise Edition, lệnh vẫn phải làm việc với database không được mount trong server đang chạy.
+The target directory must exist and have appropriate permissions. The database must not be mounted in a running Neo4j server. On Community Edition, the DBMS must be offline when running the command. On Enterprise Edition, the command still must operate on a database not mounted in a running server.
 
-Ví dụ quy trình bảo trì:
+Example maintenance workflow:
 
 ~~~bash
 bin/neo4j stop
@@ -92,159 +92,159 @@ bin/neo4j-admin database dump system --to-path=/secure/backups
 bin/neo4j start
 ~~~
 
-Các lệnh trên là ví dụ cho cài đặt dùng script trong thư mục bin; tên script và cách khởi động có thể khác theo hệ điều hành hoặc cách cài Neo4j. Với Windows, dùng các file batch tương ứng trong thư mục bin.
+The commands above illustrate installations using scripts in the bin directory; script names and startup commands may differ by operating system or Neo4j installation method. On Windows, use the corresponding batch files in the bin directory.
 
-Dump chỉ lưu database contents. Lệnh dump không hỗ trợ sao lưu metadata users và roles. Vì vậy, cần lập kế hoạch riêng cho tài khoản, role và cấu hình bảo mật nếu môi trường yêu cầu phục hồi đầy đủ danh tính và quyền truy cập.
+Dumps store only database contents. The dump command does not back up users and roles metadata. Therefore, plan separately for accounts, roles, and security configuration if the environment requires full identity and access recovery.
 
-### 3.2. Online backup bằng Neo4j Enterprise
+### 3.2. Online Backup with Neo4j Enterprise
 
-Với Enterprise Edition, có thể backup database đang chạy:
+With Enterprise Edition, you can back up a running database:
 
 ~~~bash
 bin/neo4j-admin database backup --to-path=/secure/backups/neo4j neo4j
 ~~~
 
-Backup service của Neo4j phải được cấu hình trước. Lệnh tạo một artifact cho database; lần đầu thường tạo full backup, các lần sau có thể tạo differential backup dựa trên artifact trước đó và transaction log sẵn có.
+Neo4j's backup service must be configured beforehand. The command creates an artifact for the database; the first run usually produces a full backup, while subsequent runs can create differential backups based on the previous artifact and available transaction logs.
 
-Một backup chain gồm full backup và các differential backup liên tục. Khi restore, cần giữ đủ các artifact trong chain. Không xóa một differential artifact cũ nếu artifact mới hơn còn phụ thuộc vào nó.
+A backup chain consists of a full backup and consecutive differential backups. When restoring, keep all artifacts in the chain intact. Never delete an older differential artifact while newer artifacts still depend on it.
 
-Có thể yêu cầu full backup:
+You can explicitly request a full backup:
 
 ~~~bash
 bin/neo4j-admin database backup --type=full --to-path=/secure/backups/neo4j neo4j
 ~~~
 
-Online backup sử dụng tài nguyên CPU, memory và I/O. Nên theo dõi tải database và cân nhắc chạy backup client trên máy chuyên dụng. Online backup của lệnh này không được hỗ trợ trên Neo4j Aura; với Aura cần dùng cơ chế backup/restore do dịch vụ Aura cung cấp.
+Online backups consume CPU, memory, and I/O resources. Monitor database load and consider running the backup client on a dedicated machine. Online backup via this command is not supported on Neo4j Aura; for Aura, use the backup/restore mechanisms provided by the Aura service.
 
-### 3.3. Backup database system và các file cấu hình
+### 3.3. Backing Up the System Database and Configuration Files
 
-Một DBMS có thể chứa nhiều database. Database system giữ thông tin quản trị như catalog và trạng thái database, cấu hình bảo mật, thông tin đăng nhập và role. Schema graph như node constraint và index thuộc database nghiệp vụ tương ứng; hãy đưa system database cùng tất cả database nghiệp vụ cần phục hồi vào kế hoạch backup.
+A DBMS can contain multiple databases. The system database holds administrative metadata such as the database catalog and states, security configuration, credentials, and roles. Graph schema such as node constraints and indexes belong to each business database; include the system database along with all business databases requiring recovery in the backup plan.
 
-Ngoài database artifacts, cần sao lưu riêng những tài nguyên cần để dựng lại môi trường:
+Beyond database artifacts, separately back up resources needed to rebuild the environment:
 
-- File neo4j.conf và cấu hình riêng cho từng cluster member nếu có.
-- Private key, certificate và các thư mục trust/revoked dùng cho TLS.
-- Plugin tùy chỉnh và đúng phiên bản plugin tương thích.
-- License key của các sản phẩm bổ sung nếu môi trường sử dụng.
-- Tài liệu cấu hình database, alias, topology và quyền truy cập cần thiết.
+- `neo4j.conf` and per-cluster-member configurations if applicable.
+- Private keys, certificates, and trust/revoked directories used for TLS.
+- Custom plugins and their exact compatible plugin versions.
+- License keys for add-on products if used in the environment.
+- Documentation of database configuration, aliases, topology, and required access permissions.
 
-Online backup Enterprise mặc định có thể bao gồm metadata users và roles; tùy chọn include-metadata cho phép chọn metadata cần đưa vào. Offline dump không sao lưu metadata users và roles. Không suy luận rằng có một file dump của database nghiệp vụ là đã có đủ mọi thành phần để dựng lại DBMS.
+Enterprise online backup can include users and roles metadata by default; the include-metadata option lets you choose which metadata to include. Offline dumps do not back up users and roles metadata. Do not assume having a dump file of the business database gives you everything needed to rebuild the DBMS.
 
-## 4. Bảo vệ và kiểm tra artifact backup
+## 4. Securing and Verifying Backup Artifacts
 
-Backup thường chứa dữ liệu nhạy cảm. Cần bảo vệ nó như dữ liệu production:
+Backups often contain sensitive data. Protect them like production data:
 
-- Lưu trên storage tách biệt khỏi máy hoặc volume production.
-- Hạn chế quyền đọc và thực thi thư mục backup; không để thư mục có quyền truy cập công khai.
-- Mã hóa khi truyền và khi lưu theo chính sách của tổ chức.
-- Không đặt mật khẩu hoặc token trực tiếp trong script, shell history hay log.
-- Ghi lại database name, thời điểm backup, phiên bản Neo4j, loại artifact và vị trí lưu.
-- Giữ đủ các thành phần của differential backup chain.
-- Kiểm tra dung lượng, checksum và khả năng đọc artifact.
+- Store on storage separated from the production host or volumes.
+- Restrict read and execute permissions on the backup directory; never leave the directory publicly accessible.
+- Encrypt in transit and at rest per organizational policy.
+- Never place passwords or tokens directly inside scripts, shell history, or logs.
+- Record the database name, backup timestamp, Neo4j version, artifact type, and storage location.
+- Retain all members of a differential backup chain.
+- Verify artifact size, checksum, and readability.
 
-Trên Linux có thể tạo SHA-256 checksum:
+On Linux, you can compute a SHA-256 checksum:
 
 ~~~bash
 sha256sum /secure/backups/neo4j.dump
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 Get-FileHash -Algorithm SHA256 .\neo4j.dump
 ~~~
 
-Checksum giúp phát hiện file bị thay đổi hoặc hỏng trong quá trình sao chép. Nó không chứng minh database bên trong artifact có tính nhất quán hoặc có thể khởi động thành công.
+Checksums help detect files altered or corrupted during copying. They do not prove the database inside the artifact is consistent or able to start cleanly.
 
-Nên có một manifest backup lưu cùng artifact hoặc trong hệ thống quản lý backup, gồm:
+Maintain a backup manifest stored alongside the artifact or in a backup management system, containing:
 
-| Trường | Ví dụ |
+| Field | Example |
 | --- | --- |
 | Database | neo4j |
 | Backup time | 2026-11-26T02:00:00Z |
-| Neo4j version | Phiên bản thực tế của server |
-| Artifact type | DUMP, FULL hoặc DIFFERENTIAL |
-| Parent artifact | Artifact cha nếu là differential |
-| SHA-256 | Hash của file artifact |
+| Neo4j version | Actual server version |
+| Artifact type | DUMP, FULL, or DIFFERENTIAL |
+| Parent artifact | Parent artifact if differential |
+| SHA-256 | Hash of the artifact file |
 | Source environment | production-eu-1 |
-| Owner | Nhóm vận hành chịu trách nhiệm |
+| Owner | Responsible operations team |
 
-## 5. Restore vào staging trước khi thay thế production
+## 5. Restoring to Staging Before Replacing Production
 
-Một quy trình an toàn là restore backup vào một database hoặc DBMS thử nghiệm riêng. Việc này cho phép kiểm tra artifact và chạy migration mà không tác động trực tiếp đến nguồn production.
+A safe practice is restoring the backup into a separate test database or DBMS. This lets you verify the artifact and run migrations without directly impacting the production source.
 
-### 5.1. Load offline dump
+### 5.1. Loading an Offline Dump
 
-Có thể load dump vào database đích:
+You can load a dump into a target database:
 
 ~~~bash
 bin/neo4j-admin database load --from-path=/secure/backups neo4j --overwrite-destination=true
 ~~~
 
-Nếu thay thế database đang tồn tại, database phải được dừng trước khi chạy lệnh và cần dùng tùy chọn overwrite. Không thể thay thế một database đang được mount trong Neo4j server đang chạy.
+If replacing an existing database, the database must be stopped before running the command and the overwrite option must be used. You cannot replace a database currently mounted in a running Neo4j server.
 
-Nếu load thành một database mới trên Enterprise Edition thay vì thay thế database hiện có, cần tạo database bằng Cypher trên database system sau khi load hoàn tất:
+If loading into a new database on Enterprise Edition rather than replacing an existing one, create the database via Cypher on the system database after loading completes:
 
 ~~~cypher
 CREATE DATABASE migration_staging
 ~~~
 
-Trên Community Edition, lệnh load chỉ chạy khi DBMS offline. Trên Enterprise Edition, load có thể chạy với DBMS online hoặc offline, nhưng không thể thay thế database đang mount trong server đang chạy.
+On Community Edition, the load command only runs while the DBMS is offline. On Enterprise Edition, load can run with the DBMS online or offline, though it cannot replace a database currently mounted in a running server.
 
-### 5.2. Restore online backup artifact
+### 5.2. Restoring an Online Backup Artifact
 
-Với Enterprise Edition, có thể restore từ backup artifact:
+With Enterprise Edition, you can restore from a backup artifact:
 
 ~~~bash
 bin/neo4j-admin database restore --from-path=/secure/backups/neo4j/neo4j-last.backup migration_staging
 ~~~
 
-Nếu restore một differential artifact, phải có backup chain cần thiết để Neo4j tìm được full backup và các differential artifact liên quan. Thường chọn artifact cuối cùng của chain để phục hồi đến điểm dữ liệu mong muốn.
+If restoring a differential artifact, the necessary backup chain must be present so Neo4j can locate the full backup and related differential artifacts. Typically you pick the final artifact in the chain to restore to the desired point in time.
 
-Sau khi restore thành database mới, tạo database trên system database nếu quy trình triển khai yêu cầu:
+After restoring into a new database, create the database on the system database if your deployment workflow requires it:
 
 ~~~cypher
 CREATE DATABASE migration_staging
 ~~~
 
-Không dùng tùy chọn overwrite để thay thế database trong cluster như thể đó là một standalone database. Cluster có thêm trạng thái topology và allocation; hãy dùng quy trình restore/seed được Neo4j hỗ trợ cho cluster. Restore backup artifact cũng không hỗ trợ hạ database xuống một phiên bản Neo4j cũ hơn; cần xác nhận tương thích phiên bản trước khi thực hiện.
+Do not use the overwrite option to replace a database inside a cluster as though it were a standalone database. Clusters carry additional topology and allocation state; use the Neo4j-supported restore/seed procedure for clusters. Restoring backup artifacts also does not support downgrading a database to an older Neo4j version; confirm version compatibility before proceeding.
 
-## 6. Kiểm tra consistency của database hoặc backup
+## 6. Checking Consistency of a Database or Backup
 
-Sau khi có artifact, có thể dùng Neo4j Admin consistency checker:
+Once you have an artifact, you can run the Neo4j Admin consistency checker:
 
 ~~~bash
 bin/neo4j-admin database check --from-path=/secure/backups/neo4j.dump neo4j
 ~~~
 
-Đối với database đã restore và đang offline:
+For a restored database that is currently offline:
 
 ~~~bash
 bin/neo4j-admin database check neo4j
 ~~~
 
-Lệnh check có thể kiểm tra consistency của database, dump hoặc full recovered backup. Nó không chạy trên database đang được sử dụng. Một số kiểm tra có thể tốn tài nguyên, đặc biệt trên graph lớn.
+The check command can verify consistency of a database, a dump, or a full recovered backup. It cannot run on a database currently in use. Some checks can be resource-intensive, especially on large graphs.
 
-Với online backup chain có differential artifact, cần tạo full recovered backup artifact phù hợp trước khi consistency check; differential backup riêng lẻ hoặc full backup chưa được recovery không phải đầu vào hợp lệ cho consistency checker.
+For online backup chains with differential artifacts, produce an appropriate full recovered backup artifact before running consistency checks; an individual differential backup or an unrecovered full backup is not valid input for the consistency checker.
 
-Consistency checker có thể kiểm tra cấu trúc graph, node, relationship, property, token, counts và index. Nếu phát hiện lỗi, lệnh trả exit code khác 0 và tạo consistency report. Nếu không phát hiện lỗi, lệnh kết thúc thành công và không cần tạo report.
+The consistency checker can inspect graph structure, nodes, relationships, properties, tokens, counts, and indexes. If errors are found, the command returns a non-zero exit code and generates a consistency report. If no errors are found, the command succeeds without needing to generate a report.
 
-**Consistency check không chứng minh migration đúng về mặt nghiệp vụ.** Database có thể hoàn toàn nhất quán về cấu trúc nhưng email bị chuẩn hóa sai, relationship trỏ nhầm customer hoặc số lượng đơn hàng bị thiếu. Cần thêm các bước kiểm chứng dữ liệu nghiệp vụ.
+**A consistency check does not prove the migration is business-correct.** A database can be structurally completely consistent while emails were normalized wrongly, relationships point to the wrong customers, or order counts are missing. Additional business data verification steps are required.
 
-## 7. Chuẩn bị baseline trước khi chuyển đổi
+## 7. Preparing a Baseline Before Migrating
 
-Trước migration, hãy chụp các số liệu nguồn trên cùng một snapshot logic. Nếu source vẫn tiếp tục nhận ghi trong khi migration chạy, số liệu source và target ở hai thời điểm khác nhau sẽ không thể so sánh trực tiếp.
+Before migrating, capture source metrics from the same logical snapshot. If the source continues receiving writes while the migration runs, source and target metrics taken at different points in time cannot be compared directly.
 
-Một cách đơn giản là tạm dừng ghi trong khoảng cutover. Với hệ thống cần giảm downtime, có thể chạy initial migration từ snapshot, sau đó đồng bộ delta cuối bằng cơ chế CDC hoặc quy trình change capture phù hợp trước khi chuyển ứng dụng sang database đích.
+One straightforward approach is pausing writes during the cutover window. For systems requiring minimal downtime, you can run an initial migration from a snapshot and then sync the final delta using CDC or an appropriate change-capture workflow before switching the application to the target database.
 
-Ví dụ lấy số lượng node theo label:
+Example capturing node count by label:
 
 ~~~cypher
 MATCH (person:Person)
 RETURN count(person) AS personCount
 ~~~
 
-Đếm relationship theo type:
+Count relationships by type:
 
 ~~~cypher
 MATCH ()-[relationship]->()
@@ -253,7 +253,7 @@ RETURN type(relationship) AS relationshipType,
 ORDER BY relationshipType
 ~~~
 
-Đếm một nhóm node nghiệp vụ:
+Count a business node group:
 
 ~~~cypher
 MATCH (order:Order)
@@ -261,23 +261,23 @@ RETURN count(order) AS orderCount,
        count(order.totalCents) AS ordersWithTotal
 ~~~
 
-Không chỉ ghi lại tổng số node. Baseline nên có các số liệu liên quan đến quy tắc chuyển đổi:
+Do not record only total node counts. The baseline should capture metrics tied to transformation rules:
 
-- Số node theo từng label.
-- Số relationship theo từng type và chiều.
-- Số property bắt buộc bị thiếu.
-- Số khóa nghiệp vụ duy nhất.
-- Phân bố trạng thái hoặc loại dữ liệu.
-- Các quan hệ bắt buộc giữa aggregate.
-- Tổng giá trị nghiệp vụ có thể đối chiếu, chẳng hạn tổng số tiền đơn hàng.
+- Node counts per label.
+- Relationship counts per type and direction.
+- Missing mandatory property counts.
+- Unique business key counts.
+- Distribution of statuses or data categories.
+- Mandatory relationships between aggregates.
+- Reconcilable business totals, such as total order monetary amounts.
 
-Nếu migration thay đổi mô hình, số lượng node/relationship đích có thể khác nguồn. Hãy định nghĩa trước mapping dự kiến thay vì yêu cầu mọi con số phải bằng nhau.
+If the migration changes the model, target node/relationship counts may differ from the source. Define expected mapping expectations upfront instead of demanding every number match identically.
 
-## 8. Chạy migration có checkpoint và có thể lặp lại
+## 8. Running Migrations with Checkpoints and Re-Runnability
 
-Migration nên có version hoặc ID duy nhất để biết script nào đã chạy, chạy đến đâu và kết quả cuối cùng là gì.
+Migrations should have a unique version or ID so you know which script ran, how far it progressed, and what the final outcome was.
 
-Ví dụ một node theo dõi migration:
+Example migration tracking node:
 
 ~~~cypher
 CREATE CONSTRAINT data_migration_id_unique IF NOT EXISTS
@@ -285,7 +285,7 @@ FOR (migration:DataMigration)
 REQUIRE migration.id IS UNIQUE
 ~~~
 
-Sau đó tạo hoặc đọc trạng thái migration:
+Then create or read migration state:
 
 ~~~cypher
 MERGE (migration:DataMigration {id: $migrationId})
@@ -296,7 +296,7 @@ ON CREATE SET
 RETURN migration
 ~~~
 
-Sau khi một batch hoàn thành, cập nhật checkpoint trong cùng transaction với batch nếu có thể:
+After a batch completes, update the checkpoint in the same transaction as the batch whenever possible:
 
 ~~~cypher
 MATCH (migration:DataMigration {id: $migrationId})
@@ -305,22 +305,22 @@ SET migration.lastProcessedId = $lastProcessedId,
     migration.updatedAt = datetime()
 ~~~
 
-Thiết kế migration để có thể tiếp tục sau lỗi:
+Design migrations to resume after errors:
 
-- Chọn khóa ổn định để chia batch.
-- Dùng MERGE hoặc khóa idempotency cho thao tác tạo node/relationship.
-- Chỉ đánh dấu batch hoàn tất sau khi dữ liệu batch đã commit.
-- Không lưu checkpoint trước khi thay đổi dữ liệu tương ứng được commit.
-- Ghi lại số record đọc, chuyển đổi, ghi thành công và bị từ chối.
-- Lưu riêng lỗi dữ liệu cần xử lý thủ công.
+- Choose a stable key for batching.
+- Use `MERGE` or idempotency keys when creating nodes/relationships.
+- Mark a batch completed only after the batch data commits.
+- Never persist a checkpoint before the corresponding data changes have committed.
+- Record counts of records read, transformed, written successfully, and rejected.
+- Store data errors requiring manual intervention separately.
 
-Không cập nhật checkpoint theo số dòng đã đọc nếu transaction ghi batch chưa commit. Nếu process dừng giữa chừng, checkpoint phải phản ánh đúng phần dữ liệu đã được lưu bền vững.
+Do not update checkpoints based on rows read if the batch write transaction has not committed yet. If the process stops partway, the checkpoint must accurately reflect what was durably saved.
 
-## 9. Xác minh kết quả chuyển đổi bằng Cypher
+## 9. Verifying Migration Results with Cypher
 
-Sau migration, chạy lại các truy vấn baseline trên target và so sánh theo mapping đã xác định. Các ví dụ dưới đây minh họa một mô hình có Person, Customer, Order và relationship PLACED_BY.
+After migration, re-run baseline queries on the target and compare according to the defined mapping. The examples below illustrate a model with Person, Customer, Order, and `PLACED_BY` relationships.
 
-### 9.1. Kiểm tra property bắt buộc
+### 9.1. Checking Mandatory Properties
 
 ~~~cypher
 MATCH (person:Person)
@@ -328,9 +328,9 @@ WHERE person.email IS NULL OR trim(person.email) = ""
 RETURN count(person) AS invalidEmailCount
 ~~~
 
-Nếu email bắt buộc và migration chuẩn hóa email, kết quả kỳ vọng có thể là 0. Nếu dữ liệu cũ cho phép email trống, cần ghi rõ chính sách xử lý các trường hợp đó thay vì mặc định mọi record phải có email.
+If email is mandatory and the migration normalizes emails, the expected result may be 0. If legacy data permitted blank emails, explicitly document the handling policy for those cases instead of assuming every record must have an email.
 
-### 9.2. Kiểm tra khóa nghiệp vụ bị trùng
+### 9.2. Checking for Duplicate Business Keys
 
 ~~~cypher
 MATCH (person:Person)
@@ -344,9 +344,9 @@ RETURN tenantId, email, occurrences
 ORDER BY occurrences DESC
 ~~~
 
-Truy vấn trả về các cặp tenantId và email bị trùng. Nếu migration phải bảo đảm cặp này duy nhất, kết quả cần rỗng trước khi tạo uniqueness constraint tương ứng.
+The query returns duplicated `(tenantId, email)` pairs. If the migration must guarantee uniqueness for this pair, the result must be empty before creating the corresponding uniqueness constraint.
 
-### 9.3. Kiểm tra relationship bắt buộc
+### 9.3. Checking Mandatory Relationships
 
 ~~~cypher
 MATCH (order:Order)
@@ -356,11 +356,11 @@ WHERE customerLinks <> 1
 RETURN count(order) AS ordersWithInvalidCustomerLink
 ~~~
 
-Nếu mỗi Order phải thuộc đúng một Customer, kết quả cần bằng 0. Truy vấn này kiểm tra số relationship thực tế, không chỉ property customerId trên node Order.
+If every Order must belong to exactly one Customer, the result must equal 0. This query checks actual relationship counts, not just a `customerId` property on the Order node.
 
-### 9.4. Kiểm tra reference property không có node đích
+### 9.4. Checking Reference Properties Without Target Nodes
 
-Nếu mô hình lưu customerId như property trên Order thay vì relationship, có thể kiểm tra reference không khớp:
+If the model stores `customerId` as a property on Order instead of a relationship, you can check for dangling references:
 
 ~~~cypher
 MATCH (order:Order)
@@ -371,9 +371,9 @@ WHERE matchedCustomers = 0
 RETURN count(order) AS ordersWithMissingCustomer
 ~~~
 
-Kết quả cần được đánh giá theo quy tắc domain. Một số record có thể hợp lệ nếu Customer đã bị archive hoặc được chuyển sang hệ thống khác.
+Interpret results according to domain rules. Some records may be valid if the Customer was archived or moved to another system.
 
-### 9.5. Đối chiếu tổng hợp nghiệp vụ
+### 9.5. Reconciling Business Totals
 
 ~~~cypher
 MATCH (order:Order)
@@ -382,46 +382,46 @@ RETURN count(order) AS orderCount,
        count(order.totalCents) AS ordersWithAmount
 ~~~
 
-So sánh orderCount, totalOrderValue và ordersWithAmount với baseline hoặc giá trị kỳ vọng sau mapping. Nếu migration chuyển đổi tiền tệ, loại bỏ đơn bị hủy hoặc gộp đơn, cần tính kết quả đích theo đúng quy tắc thay đổi đó.
+Compare `orderCount`, `totalOrderValue`, and `ordersWithAmount` against the baseline or expected post-mapping values. If the migration converted currencies, excluded canceled orders, or merged orders, compute expected target totals according to those exact transformation rules.
 
-## 10. So sánh source và target theo khóa ổn định
+## 10. Comparing Source and Target by Stable Keys
 
-Tổng số record bằng nhau không chứng minh từng record đã chuyển đổi đúng. Cần chọn các khóa nghiệp vụ ổn định để so sánh.
+Equal total record counts do not prove every individual record migrated accurately. Choose stable business keys for comparison.
 
-Ví dụ:
+Examples:
 
-| Dữ liệu | Cách đối chiếu |
+| Data | Comparison Method |
 | --- | --- |
-| Person | So sánh theo tenantId + email hoặc externalId |
-| Order | So sánh theo orderNumber hoặc sourceOrderId |
-| Relationship | So sánh cặp khóa hai đầu và relationship type |
-| Amount | So sánh giá trị sau quy tắc làm tròn/chuyển đơn vị |
-| Timestamp | So sánh sau khi chuẩn hóa timezone và precision |
-| Enum/status | So sánh theo bảng mapping trạng thái cũ → mới |
+| Person | Compare by `tenantId + email` or `externalId` |
+| Order | Compare by `orderNumber` or `sourceOrderId` |
+| Relationship | Compare by both endpoint keys and relationship type |
+| Amount | Compare values after rounding/unit-conversion rules |
+| Timestamp | Compare after normalizing timezone and precision |
+| Enum/status | Compare against the old → new status mapping table |
 
-Với graph lớn, không cần tải toàn bộ dữ liệu về ứng dụng chỉ để so sánh. Có thể tính count, min/max, tổng, nhóm theo trạng thái và phân vùng theo khóa. Với các thuộc tính quan trọng, có thể tạo checksum xác định từ các field đã canonicalize trong từng batch.
+For large graphs, there is no need to pull all data into the application just to compare. You can compute counts, min/max, sums, status groupings, and key-partitioned aggregates. For critical attributes, you can compute deterministic checksums from canonicalized fields within each batch.
 
-Khi tạo checksum, cần thống nhất:
-- Thứ tự property.
-- Chuẩn hóa null.
-- Định dạng số và timestamp.
-- Encoding ký tự.
-- Cách biểu diễn relationship.
-- Quy tắc bỏ qua hoặc biến đổi field.
+When computing checksums, standardize:
+- Property ordering.
+- Null normalization.
+- Number and timestamp formatting.
+- Character encoding.
+- Relationship representation.
+- Rules for skipping or transforming fields.
 
-Checksum chỉ có ý nghĩa khi source và target dùng cùng một quy tắc canonicalization hoặc quy tắc đối chiếu đã định nghĩa. Với dữ liệu được biến đổi, checksum toàn bộ raw property thường không thể bằng nhau; hãy tính checksum từ biểu diễn nghiệp vụ sau mapping.
+Checksums are meaningful only when source and target share the exact same canonicalization or defined reconciliation rules. For transformed data, raw property checksums usually cannot match; compute checksums from the post-mapping business representation.
 
-## 11. Xác minh constraint và index sau migration
+## 11. Verifying Constraints and Indexes After Migration
 
-Migration có thể tạo dữ liệu mới khiến uniqueness constraint hoặc property rule không còn thỏa mãn. Trước khi cutover, hãy xác nhận schema đích.
+A migration may produce new data that causes uniqueness constraints or property rules to fail. Before cutover, verify the target schema.
 
-Liệt kê constraint:
+List constraints:
 
 ~~~cypher
 SHOW CONSTRAINTS
 ~~~
 
-Liệt kê index và trạng thái:
+List indexes and their states:
 
 ~~~cypher
 SHOW INDEXES
@@ -430,102 +430,102 @@ RETURN name, type, entityType, labelsOrTypes, properties, state
 ORDER BY name
 ~~~
 
-Chỉ xem index đã sẵn sàng khi trạng thái phù hợp, thường là ONLINE. Nếu index đang POPULATING, không nên đánh giá hiệu năng truy vấn cuối cùng hoặc mở traffic dựa trên giả định index đã sẵn sàng.
+Consider an index ready only when its state is appropriate, typically `ONLINE`. If an index is `POPULATING`, do not evaluate final query performance or open traffic assuming the index is ready.
 
-Tạo constraint sau khi dữ liệu đã được làm sạch giúp phát hiện duplicate còn sót. Nếu constraint được tạo trước migration, migration phải tuân thủ constraint trong suốt quá trình ghi. Chọn thứ tự dựa trên yêu cầu nhất quán và khả năng xử lý dữ liệu hiện có.
+Creating constraints after data cleanup helps catch lingering duplicates. If constraints are created before the migration, the migration must satisfy constraints throughout all writes. Choose the order based on consistency requirements and how existing data is handled.
 
-## 12. Kiểm thử ứng dụng Spring Data Neo4j trên target
+## 12. Testing the Spring Data Neo4j Application Against the Target
 
-Sau khi kiểm tra database, cần chạy ứng dụng với cấu hình trỏ vào target staging và xác nhận mapping SDN vẫn đúng.
+After checking the database, run the application pointed at the staging target and confirm SDN mappings remain accurate.
 
-Các smoke test nên bao gồm:
+Smoke tests should include:
 
-1. Đọc entity bằng repository theo ID và khóa nghiệp vụ.
-2. Đọc relationship cần thiết và xác nhận đúng chiều.
-3. Lưu một entity thử nghiệm trong transaction rồi rollback để xác nhận transaction manager hoạt động.
-4. Chạy các custom Cypher query, projection và repository fragment quan trọng.
-5. Kiểm tra converter tùy chỉnh với dữ liệu đã migrate.
-6. Kiểm tra enum, temporal type, null và property đã đổi format.
-7. Kiểm tra optimistic locking nếu entity dùng @Version.
-8. Xác nhận các index quan trọng đã ONLINE và query plan đạt yêu cầu.
+1. Reading entities via repositories by ID and business keys.
+2. Reading required relationships and confirming edge directions.
+3. Saving a test entity in a transaction and rolling back to verify the transaction manager works.
+4. Running critical custom Cypher queries, projections, and repository fragments.
+5. Testing custom converters against migrated data.
+6. Testing enums, temporal types, nulls, and reformatted properties.
+7. Testing optimistic locking if entities use `@Version`.
+8. Confirming critical indexes are `ONLINE` and query plans meet expectations.
 
-Không chỉ kiểm tra một method findById. Thay đổi mô hình entity hoặc property có thể ảnh hưởng đến mapping relationship, projection, converter và custom query dù thao tác đọc đơn giản vẫn thành công.
+Do not test only a single `findById` method. Entity or property model changes can affect relationship mappings, projections, converters, and custom queries even when simple reads succeed.
 
-## 13. Cutover và phương án rollback
+## 13. Cutover and Rollback Plan
 
-Một cutover có kiểm soát thường gồm các bước:
+A controlled cutover typically includes these steps:
 
-1. Thông báo cửa sổ migration và xác định thời điểm ngừng ghi.
-2. Tạo backup cuối hoặc ghi nhận transaction position cuối của nguồn.
-3. Đồng bộ phần delta cuối nếu đã chạy migration từ snapshot trước đó.
-4. Chạy validation trên target và lưu kết quả.
-5. Cập nhật cấu hình ứng dụng sang database đích.
-6. Chạy smoke test và kiểm tra các luồng đọc/ghi chính.
-7. Mở traffic theo từng giai đoạn nếu kiến trúc cho phép.
-8. Theo dõi error rate, latency, số record và các invariant nghiệp vụ.
-9. Giữ nguồn và backup theo thời gian rollback đã thống nhất.
+1. Announce the migration window and establish the write-freeze time.
+2. Take a final backup or record the source's last transaction position.
+3. Sync the final delta if the migration ran from an earlier snapshot.
+4. Run validation on the target and archive results.
+5. Update application configuration to point to the target database.
+6. Run smoke tests and verify core read/write flows.
+7. Shift traffic gradually if architecture permits.
+8. Monitor error rates, latency, record counts, and business invariants.
+9. Retain source and backups for the agreed rollback period.
 
-Rollback sau cutover cần được thiết kế trước. Nếu target đã nhận write mới, restore backup nguồn cũ có thể làm mất các thay đổi sau cutover. Khi đó cần một trong các cách:
+Post-cutover rollback must be designed in advance. If the target has already accepted new writes, restoring an old source backup can lose post-cutover changes. In that case, you need one of these options:
 
-- Chặn ghi mới và chấp nhận quay về snapshot cũ theo RPO đã thống nhất.
-- Đồng bộ ngược các thay đổi phát sinh sau cutover.
-- Dùng dual-write hoặc change capture được thiết kế và kiểm soát từ đầu.
-- Chạy một migration bù để đưa dữ liệu target về mô hình nguồn.
+- Halt new writes and accept reverting to the old snapshot within the agreed RPO.
+- Reverse-sync changes that occurred after cutover.
+- Use dual-write or change capture designed and controlled from the start.
+- Run a compensating migration to convert target data back to the source model.
 
-Không tuyên bố rollback an toàn chỉ vì vẫn còn backup. Phải biết dữ liệu phát sinh sau thời điểm backup sẽ được xử lý như thế nào.
+Do not declare rollback safe merely because a backup still exists. You must know how data generated after the backup timestamp will be handled.
 
-## 14. Các lỗi thường gặp
+## 14. Common Mistakes
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| Backup command thành công nhưng không thể restore | Chưa từng thử restore, thiếu artifact trong chain hoặc sai phiên bản | Thực hiện restore drill và lưu manifest |
-| Dump thiếu user/role | Offline dump không lưu metadata users/roles | Chuẩn bị quy trình khôi phục security metadata riêng |
-| Database restore được nhưng ứng dụng không đăng nhập được | Thiếu system/security metadata hoặc cấu hình TLS | Kiểm tra system database, account, role và certificate |
-| Count source và target khác nhau | Migration có mapping, filter hoặc batch bị bỏ sót | So sánh theo quy tắc mapping và khóa ổn định |
-| Consistency check pass nhưng dữ liệu nghiệp vụ sai | Consistency checker không kiểm tra business invariant | Chạy Cypher validation và application smoke tests |
-| Relationship bị thiếu hoặc trùng | Migration tạo node nhưng không bảo đảm quan hệ idempotent | Kiểm tra cardinality, dùng khóa ổn định và MERGE phù hợp |
-| Migration chạy lại tạo dữ liệu trùng | Script không idempotent hoặc checkpoint sai | Dùng migration ID, unique key và checkpoint cùng transaction |
-| Restore target không tạo database online | Chưa tạo database sau khi load/restore theo yêu cầu edition | Tạo database trên system database và kiểm tra trạng thái |
-| Cutover rollback làm mất write mới | Backup rollback cũ hơn các thay đổi sau cutover | Xác định delta recovery hoặc quy trình bù trừ |
+| Backup command succeeds yet cannot restore | Restore was never tested, chain artifact missing, or version mismatch | Perform restore drills and keep a manifest |
+| Dump lacks users/roles | Offline dump does not store users/roles metadata | Prepare a separate security metadata recovery procedure |
+| Database restores yet application cannot log in | Missing system/security metadata or TLS configuration | Check system database, accounts, roles, and certificates |
+| Source and target counts differ | Migration had missed mappings, filters, or batches | Compare using mapping rules and stable keys |
+| Consistency check passes yet business data is wrong | Consistency checker does not validate business invariants | Run Cypher validation and application smoke tests |
+| Missing or duplicated relationships | Migration created nodes without ensuring idempotent relationships | Check cardinality, use stable keys, and appropriate MERGE |
+| Re-running migration creates duplicate data | Non-idempotent script or wrong checkpointing | Use migration IDs, unique keys, and transactional checkpoints |
+| Restored target fails to bring database online | Database not created after load/restore as required by edition | Create the database on the system database and check status |
+| Cutover rollback loses new writes | Rollback backup predates post-cutover changes | Define delta recovery or compensating workflows |
 
-## 15. Quy trình hoàn chỉnh trước khi xác nhận migration
+## 15. Complete Checklist Before Signing Off on a Migration
 
-Hãy dùng checklist này cho mỗi lần chuyển đổi:
+Use this checklist for every migration:
 
-- [ ] Ghi rõ nguồn, đích, phiên bản Neo4j và loại deployment.
-- [ ] Xác định RPO, RTO, thời gian dừng ghi và người phụ trách.
-- [ ] Backup các database cần thiết, bao gồm system database.
-- [ ] Lưu cấu hình, certificate, plugin và license cần thiết.
-- [ ] Kiểm tra quyền truy cập và checksum của artifact.
-- [ ] Restore thử vào staging hoặc môi trường phục hồi riêng.
-- [ ] Chạy consistency checker trên dump/full recovered backup phù hợp.
-- [ ] Chụp baseline source và định nghĩa mapping kỳ vọng.
-- [ ] Chạy migration có version, checkpoint và idempotency.
-- [ ] Đồng bộ delta cuối hoặc đóng băng ghi trước cutover.
-- [ ] Kiểm tra count, uniqueness, required property và relationship cardinality.
-- [ ] Đối chiếu dữ liệu theo khóa nghiệp vụ và checksum phù hợp.
-- [ ] Kiểm tra constraint, index state và application smoke tests.
-- [ ] Lưu báo cáo validation, thời điểm cutover và kế hoạch rollback.
-- [ ] Thử restore định kỳ để bảo đảm quy trình phục hồi vẫn hoạt động.
+- [ ] Document source, target, Neo4j versions, and deployment type.
+- [ ] Define RPO, RTO, write-freeze window, and owners.
+- [ ] Back up required databases, including the system database.
+- [ ] Back up necessary configs, certificates, plugins, and licenses.
+- [ ] Verify access permissions and artifact checksums.
+- [ ] Test restore into staging or a dedicated recovery environment.
+- [ ] Run consistency checker on the appropriate dump/full recovered backup.
+- [ ] Capture source baseline and define expected mappings.
+- [ ] Run versioned, checkpointed, and idempotent migrations.
+- [ ] Sync final delta or freeze writes before cutover.
+- [ ] Check counts, uniqueness, mandatory properties, and relationship cardinality.
+- [ ] Reconcile data by business keys and appropriate checksums.
+- [ ] Verify constraints, index states, and application smoke tests.
+- [ ] Archive validation reports, cutover timestamp, and rollback plan.
+- [ ] Run periodic restore drills to ensure recovery procedures keep working.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercises
 
-1. Backup, restore và data migration khác nhau ở mục tiêu nào?
-2. Khi nào nên dùng offline dump/load và khi nào cần online backup/restore?
-3. Vì sao cần backup system database cùng các database nghiệp vụ?
-4. Offline dump có lưu metadata users và roles hay không?
-5. Vì sao checksum của file backup không chứng minh database có thể khôi phục?
-6. Consistency checker kiểm tra điều gì và không kiểm tra điều gì?
-7. Vì sao cần so sánh dữ liệu theo khóa nghiệp vụ thay vì chỉ so sánh tổng số node?
-8. Checkpoint cần được cập nhật ở thời điểm nào để migration có thể tiếp tục an toàn?
-9. Vì sao migration phải idempotent khi có thể chạy lại sau lỗi?
-10. Tại sao cần xử lý các write phát sinh giữa snapshot ban đầu và thời điểm cutover?
-11. Vì sao restore backup cũ sau cutover có thể làm mất dữ liệu mới?
-12. Những kiểm thử SDN nào cần chạy sau khi dữ liệu đã được chuyển đổi?
+1. How do backup, restore, and data migration differ in objective?
+2. When should offline dump/load be used and when is online backup/restore needed?
+3. Why must the system database be backed up alongside business databases?
+4. Does offline dump store users and roles metadata?
+5. Why does a backup file checksum not prove a database is recoverable?
+6. What does the consistency checker verify, and what does it not verify?
+7. Why compare data by business keys rather than only comparing total node counts?
+8. At what point should checkpoints be updated so a migration can resume safely?
+9. Why must a migration be idempotent when it may re-run after failures?
+10. Why must writes occurring between the initial snapshot and cutover be handled?
+11. Why can restoring an old backup after cutover lose new data?
+12. Which SDN tests should run after data has been migrated?
 
-Khi hoàn thành bài học, bạn cần lập được kế hoạch backup có thể phục hồi, khôi phục database vào môi trường kiểm thử, chạy consistency check và xác minh các bất biến dữ liệu graph. Bạn cũng cần tổ chức migration có checkpoint, idempotency, cutover và rollback rõ ràng để thay đổi mô hình dữ liệu trong ứng dụng Spring Data Neo4j một cách có kiểm soát.
+Upon completing this lesson, you should be able to design a recoverable backup plan, restore a database into a test environment, run consistency checks, and verify graph data invariants. You should also be able to structure migrations with clear checkpoints, idempotency, cutover, and rollback to evolve data models in a Spring Data Neo4j application under control.
 
-## Tài liệu tham khảo
+## References
 
 - [Neo4j Operations Manual – Backup and restore planning](https://neo4j.com/docs/operations-manual/current/backup-restore/planning/)
 - [Neo4j Operations Manual – Back up an offline database](https://neo4j.com/docs/operations-manual/current/backup-restore/offline-backup/)
@@ -534,4 +534,3 @@ Khi hoàn thành bài học, bạn cần lập được kế hoạch backup có 
 - [Neo4j Operations Manual – Restore a database backup](https://neo4j.com/docs/operations-manual/current/backup-restore/restore-backup/)
 - [Neo4j Operations Manual – Check database consistency](https://neo4j.com/docs/operations-manual/current/backup-restore/consistency-checker/)
 - [Spring Data Neo4j – Reference Documentation](https://docs.spring.io/spring-data/neo4j/reference/)
-

@@ -1,43 +1,43 @@
-# Đồng bộ các bản sao dữ liệu ở nhiều bảng
+# Synchronizing Data Copies Across Multiple Tables
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao một thực thể nghiệp vụ thường được lưu ở nhiều bảng Cassandra khác nhau và phân biệt **bản sao phục vụ truy vấn** với **replica của cụm Cassandra**.
-- Thiết kế đường ghi khi cùng dữ liệu xuất hiện trong nhiều bảng, xác định bảng nguồn sự thật và mức trễ đồng bộ có thể chấp nhận.
-- Phân tích thất bại từng phần, ghi trùng, sự kiện đến sai thứ tự và cập nhật cạnh tranh; áp dụng **idempotency**, **revision** và ghi có điều kiện đúng phạm vi.
-- Chọn giữa ghi đồng bộ, CQL batch và cập nhật bất đồng bộ bằng sự kiện; hiểu giới hạn của consistency level, lightweight transaction (LWT) và materialized view.
-- Xây dựng cách đối soát, khôi phục, quan sát độ trễ đồng bộ và kiểm chứng dữ liệu khi thay đổi schema.
+- Explain why a business entity is often stored across multiple Cassandra tables and distinguish **query-serving copies** from **Cassandra cluster replicas**.
+- Design write paths when the same data appears in multiple tables, identifying the source-of-truth table and acceptable synchronization lag.
+- Analyze partial failures, duplicate writes, out-of-order events, and concurrent updates; apply **idempotency**, **revisions**, and properly scoped conditional writes.
+- Choose between synchronous writes, CQL batches, and asynchronous event-driven updates; understand the limits of consistency levels, lightweight transactions (LWT), and materialized views.
+- Build reconciliation, recovery, sync-lag observability, and data verification during schema evolution.
 
-Bài học thuộc **SPRING_DATA_CASSANDRA**: sử dụng Spring Data Cassandra để truy cập Apache Cassandra qua entity mapping, repository, `CassandraTemplate` và CQL. Vì Cassandra là cơ sở dữ liệu phân tán được thiết kế theo đường truy vấn, việc duy trì nhiều biểu diễn của cùng một dữ liệu là trách nhiệm quan trọng ở tầng ứng dụng.
+This lesson belongs to **SPRING_DATA_CASSANDRA**: using Spring Data Cassandra to access Apache Cassandra via entity mappings, repositories, `CassandraTemplate`, and CQL. Because Cassandra is a distributed database designed around query paths, maintaining multiple representations of the same data is a core responsibility at the application layer.
 
-## 1. Vì sao có nhiều bản sao dữ liệu?
+## 1. Why are there multiple copies of data?
 
-Giả sử ứng dụng bán hàng cần hai màn hình:
+Suppose a sales application needs two screens:
 
-1. Xem chi tiết đơn hàng khi biết `order_id`.
-2. Xem 20 đơn gần nhất của một khách hàng trong một tháng.
+1. View order details given `order_id`.
+2. View the 20 most recent orders of a customer in a month.
 
-Trong cơ sở dữ liệu quan hệ, một bảng `orders` có thể hỗ trợ nhiều truy vấn thông qua chỉ mục và phép kết hợp bảng. Với Cassandra, một bảng nên được thiết kế cho một số **access pattern đã xác định**, đặc biệt là cách chọn partition key và thứ tự clustering. Hai yêu cầu trên thường dẫn đến hai bảng:
+In a relational database, a single `orders` table can support many queries via indexes and table joins. With Cassandra, a table should be designed for a specific set of **defined access patterns**, particularly partition key choice and clustering order. The two requirements above typically lead to two tables:
 
-- `orders_by_id`: định vị một đơn bằng `order_id`.
-- `orders_by_customer_month`: đọc danh sách theo `(customer_id, month_bucket)` và thứ tự tạo đơn.
+- `orders_by_id`: locates a single order by `order_id`.
+- `orders_by_customer_month`: reads a list by `(customer_id, month_bucket)` and creation order.
 
-Hai bảng chứa các trường như trạng thái và tổng tiền của **cùng một đơn hàng**. Khi trạng thái đơn thay đổi từ `NEW` thành `PAID`, cả hai đường đọc phải được cập nhật theo chính sách nghiệp vụ đã chọn.
+Both tables contain fields such as status and total amount for **the same order**. When order status changes from `NEW` to `PAID`, both read paths must be updated according to the chosen business policy.
 
-### 1.1. Hai khái niệm rất dễ nhầm
+### 1.1. Two concepts very easily confused
 
-| Khái niệm | Ai tạo và duy trì? | Mục đích | Ý nghĩa của consistency |
+| Concept | Who creates and maintains it? | Purpose | Meaning of consistency |
 | --- | --- | --- | --- |
-| **Replica của Cassandra** | Cassandra phân bố và sao chép dữ liệu theo replication factor | Chịu lỗi, phân tán lưu trữ, phục vụ đọc/ghi | Consistency level quy định số replica phải phản hồi cho một thao tác |
-| **Bản sao logic ở nhiều bảng** | Người thiết kế schema và ứng dụng | Phục vụ các truy vấn khác nhau, thường bằng dữ liệu phi chuẩn hóa | Không tự nhất quán chỉ vì dùng `QUORUM` hay `LOCAL_QUORUM` |
+| **Cassandra replica** | Cassandra distributes and replicates data per replication factor | Fault tolerance, distributed storage, serving reads/writes | Consistency level governs how many replicas must respond to one operation |
+| **Logical copies across tables** | Schema designer and application | Serve different queries, usually with denormalized data | Not automatically consistent merely by using `QUORUM` or `LOCAL_QUORUM` |
 
-Các cơ chế repair hoặc read repair trong Cassandra hướng đến tính nhất quán giữa replica của dữ liệu lưu trữ. Chúng **không** tự so khớp trường `status` giữa `orders_by_id` và `orders_by_customer_month`.
+Repair or read-repair mechanisms in Cassandra target consistency across replicas of stored data. They **do not** reconcile the `status` field between `orders_by_id` and `orders_by_customer_month`.
 
-## 2. Thiết kế ví dụ: hai bảng và một nguồn sự thật
+## 2. Example design: two tables and one source of truth
 
-### 2.1. Schema CQL
+### 2.1. CQL schema
 
 ~~~sql
 CREATE TABLE orders_by_id (
@@ -62,9 +62,9 @@ CREATE TABLE orders_by_customer_month (
 ) WITH CLUSTERING ORDER BY (created_at DESC, order_id ASC);
 ~~~
 
-`orders_by_id` có partition key là `order_id`. Ở bảng thứ hai, partition key gồm `customer_id` và `month_bucket`; `created_at` cùng `order_id` là clustering columns. `month_bucket` có thể là chuỗi `2026-11` được tính thống nhất từ thời điểm tạo đơn theo UTC; tên và độ rộng bucket cần xác định bằng tải thực tế.
+`orders_by_id` uses `order_id` as its partition key. In the second table, the partition key comprises `customer_id` and `month_bucket`; `created_at` and `order_id` are clustering columns. `month_bucket` can be a string like `2026-11` derived consistently from order creation time in UTC; bucket naming and width must be determined from real traffic.
 
-Truy vấn tương ứng:
+Corresponding queries:
 
 ~~~sql
 SELECT order_id, customer_id, status, amount, revision
@@ -77,70 +77,70 @@ WHERE customer_id = ? AND month_bucket = ?
 LIMIT 20;
 ~~~
 
-Thiết kế này giúp đọc đúng partition mà không cần `ALLOW FILTERING`. Nếu một khách có lượng đơn rất lớn trong một tháng, có thể cần bucket nhỏ hơn hoặc chia shard có kiểm soát. Danh sách vượt nhiều bucket phải được ứng dụng điều phối việc đọc và sắp xếp kết quả.
+This design reads the right partition without `ALLOW FILTERING`. If a customer places a huge number of orders in one month, smaller buckets or controlled sharding may be needed. Lists spanning multiple buckets must have their reads and sorting orchestrated by the application.
 
-### 2.2. Xác định bất biến trước khi ghi
+### 2.2. Defining invariants before writing
 
-Trong ví dụ, chọn `orders_by_id` làm **nguồn sự thật (source of truth)** cho trạng thái đơn; `orders_by_customer_month` là **read model** được dựng từ dữ liệu đó.
+In this example, choose `orders_by_id` as the **source of truth** for order state; `orders_by_customer_month` is a **read model** built from that data.
 
-| Quyết định | Quy ước của ví dụ |
+| Decision | Example convention |
 | --- | --- |
-| Định danh duy nhất | `order_id` không đổi sau khi tạo |
-| Khóa của read model | `customer_id`, `month_bucket`, `created_at`, `order_id` không đổi trong vòng đời đơn |
-| Dữ liệu có thể cập nhật | `status`, `amount`, `revision` |
-| Nguồn sự thật | `orders_by_id` |
-| Chính sách đọc danh sách | Có thể chấp nhận trễ ngắn và hiển thị `revision` để chẩn đoán khi cần |
-| Thứ tự thay đổi | Mỗi đơn có `revision` tăng dần; sự kiện mới cần mang giá trị này |
+| Unique identifier | `order_id` is immutable after creation |
+| Read model key | `customer_id`, `month_bucket`, `created_at`, `order_id` remain immutable during the order lifecycle |
+| Updatable fields | `status`, `amount`, `revision` |
+| Source of truth | `orders_by_id` |
+| List read policy | Tolerates brief lag and exposes `revision` for diagnostics when needed |
+| Change ordering | Each order carries a monotonically increasing `revision`; new events must carry this value |
 
-Đây là **quy ước ứng dụng**, không phải tính năng đồng bộ bảng mặc định của Cassandra. Nếu nghiệp vụ bắt buộc hai màn hình phản ánh cùng trạng thái ngay lập tức, cần đánh giá lại hợp đồng nhất quán, đường đọc hoặc nền tảng lưu trữ; tăng consistency level không thể tự tạo giao dịch đa bảng.
+These are **application conventions**, not built-in cross-table synchronization features of Cassandra. If business rules mandate that both screens reflect the exact same state instantaneously, re-evaluate the consistency contract, read path, or storage engine; raising consistency levels cannot fabricate multi-table transactions.
 
-## 3. Điều gì xảy ra khi ghi vào hai bảng?
+## 3. What happens when writing to two tables?
 
-Một cách triển khai ban đầu là gọi hai thao tác ghi liên tiếp:
+An initial implementation might issue two sequential writes:
 
 ~~~text
-Nhận yêu cầu tạo/sửa đơn
-  -> ghi orders_by_id
-  -> ghi orders_by_customer_month
-  -> trả kết quả
+Receive order create/update request
+  -> write orders_by_id
+  -> write orders_by_customer_month
+  -> return response
 ~~~
 
-Thao tác này có thể hoạt động khi mọi thứ ổn định, nhưng hai lệnh ghi không mặc nhiên thuộc một giao dịch có rollback.
+This can work when everything is healthy, but two write statements do not implicitly form a rollback-capable transaction.
 
-| Tình huống | Trạng thái có thể quan sát | Hành động cần thiết |
+| Scenario | Observable state | Required action |
 | --- | --- | --- |
-| Cả hai lệnh thành công | Hai đường đọc đã được cập nhật | Ghi nhận kết quả và theo dõi độ trễ |
-| Ghi bảng nguồn thành công, ghi read model thất bại | Chi tiết đơn mới, danh sách còn cũ | Có cơ chế retry bền vững và đối soát |
-| Lệnh ghi timeout | Không chắc server đã áp dụng mutation hay chưa | Xem kết quả là **không xác định**, retry theo cách idempotent hoặc xác minh trạng thái |
-| Client đã ghi xong nhưng mất phản hồi | Client có thể gửi lại cùng yêu cầu | Chống xử lý trùng bằng ID yêu cầu/revision |
-| Sự kiện trạng thái cũ đến sau trạng thái mới | Read model có nguy cơ bị lùi trạng thái | So sánh revision trước khi chấp nhận cập nhật |
-| Xóa/đổi khóa ở một bảng nhưng quên bảng kia | Dữ liệu cũ còn xuất hiện ở đường đọc khác | Xóa/di chuyển theo kế hoạch và đối soát |
+| Both commands succeed | Both read paths updated | Log result and monitor latency |
+| Source table write succeeds, read model write fails | Order detail is fresh, list is stale | Have durable retry and reconciliation mechanisms |
+| Write command times out | Uncertain whether server applied the mutation | Treat outcome as **unknown**, retry idempotently or verify state |
+| Client write succeeded but response was lost | Client may resend the same request | Deduplicate via request ID/revision |
+| Older status event arrives after newer status | Read model risks regressing state | Compare revision before accepting updates |
+| Deleted/changed key in one table, forgotten in the other | Stale data lingers on the other read path | Plan deletes/moves carefully and reconcile |
 
-Một retry đơn giản kiểu “ghi lại giá trị cũ sau vài giây” còn có thể **ghi đè dữ liệu mới hơn**. Cassandra giải quyết xung đột của cell dựa trên timestamp ghi, chứ không hiểu `status=PAID` phải mới hơn `status=NEW` theo nghiệp vụ. Vì vậy sự an toàn của retry cần được thiết kế rõ ràng.
+A naive retry like "rewrite the old value after a few seconds" can even **overwrite newer data**. Cassandra resolves cell conflicts by write timestamp rather than understanding that `status=PAID` is business-newer than `status=NEW`. Therefore, retry safety must be explicitly designed.
 
-## 4. Ba chiến lược đồng bộ thường gặp
+## 4. Three common synchronization strategies
 
-### 4.1. Ghi đồng bộ cả hai bảng trong luồng yêu cầu
+### 4.1. Synchronous dual writes in the request flow
 
-Ứng dụng thực thi các lệnh ghi trước khi trả kết quả cho người gọi:
+The application executes the write statements before returning a response to the caller:
 
 ~~~mermaid
 flowchart TD
-    A["API: tạo/cập nhật đơn"] --> B["Ghi orders_by_id"]
-    B --> C["Ghi orders_by_customer_month"]
-    C --> D["Trả kết quả"]
-    B --> E["Lỗi hoặc timeout: ghi nhận và xử lý bất định"]
+    A["API: create/update order"] --> B["Write orders_by_id"]
+    B --> C["Write orders_by_customer_month"]
+    C --> D["Return response"]
+    B --> E["Error or timeout: record and handle uncertainty"]
     C --> E
-    E --> F["Retry idempotent và đối soát"]
+    E --> F["Idempotent retry and reconciliation"]
 ~~~
 
-**Ưu điểm:** đơn giản, dễ quan sát ở mức yêu cầu, không cần thêm hàng đợi khi quy mô nhỏ. **Giới hạn:** độ trễ API tăng theo số bảng, thất bại từng phần vẫn có thể xảy ra và process có thể chết trước khi lưu việc cần retry. Chỉ trả thành công khi cả hai lệnh có phản hồi thành công **không** giải quyết khoảng trống do sự cố trước đó hoặc timeout có kết quả không xác định.
+**Pros:** simple, easy to observe at request scope, no extra queue needed at small scale. **Limits:** API latency increases with table count, partial failures can still occur, and the process can crash before recording pending retry work. Returning success only when both commands respond OK **does not** close gaps left by prior crashes or ambiguous timeouts.
 
-Nếu chọn cách này, cần có **bản ghi công việc chờ đồng bộ được lưu bền vững** hoặc một lần quét đối soát đủ tin cậy. Retry bằng bộ nhớ trong tiến trình không bảo vệ được khi tiến trình bị khởi động lại.
+If choosing this approach, maintain a **durably persisted pending-sync record** or a reliable reconciliation scan. In-memory retries do not survive process restarts.
 
-### 4.2. CQL batch khi thật sự cần nhóm mutation
+### 4.2. CQL batch when mutations truly must be grouped
 
-Ví dụ một logged batch ghi hai biểu diễn của đơn:
+Example of a logged batch writing both order representations:
 
 ~~~sql
 BEGIN LOGGED BATCH
@@ -156,54 +156,54 @@ BEGIN LOGGED BATCH
 APPLY BATCH;
 ~~~
 
-**Logged batch** sử dụng batchlog để giúp các mutation của batch được áp dụng cuối cùng dù có lỗi nút trong quá trình thực hiện. Tuy nhiên, các mutation ở nhiều partition/bảng **không được bảo đảm hiển thị đồng thời** cho mọi truy vấn. Batch không có rollback và isolation tổng quát như transaction ACID của RDBMS; timeout vẫn cần xử lý cẩn thận.
+A **logged batch** uses a batchlog to help ensure batch mutations are eventually applied even if nodes fail mid-execution. However, mutations across multiple partitions/tables **are not guaranteed to become visible simultaneously** to all queries. Batches lack general RDBMS ACID rollback and isolation; timeouts still require careful handling.
 
-Không dùng batch như cách mặc định tăng tốc ghi số lượng lớn. Batch nhiều partition có overhead và có thể tạo tải tập trung ở coordinator. **Unlogged batch** cũng không phải giải pháp bảo đảm toàn bộ mutation đa partition; nó chủ yếu thích hợp khi các thao tác có cùng phạm vi partition phù hợp. Khi cần đồng bộ nghiệp vụ liên tục qua nhiều read model, batch không thay thế cho kiểm soát thứ tự, retry và đối soát.
+Do not use batches as a default trick to speed up bulk writes. Multi-partition batches incur overhead and can concentrate load on the coordinator. **Unlogged batches** do not guarantee completion across multiple partitions either; they mainly fit operations targeting the same appropriate partition scope. For ongoing business synchronization across multiple read models, batches do not replace ordering control, retries, and reconciliation.
 
-### 4.3. Đồng bộ bất đồng bộ qua sự kiện
+### 4.3. Asynchronous synchronization via events
 
-Với nhiều read model, có thể tách lệnh cập nhật nghiệp vụ và luồng dựng read model:
+With multiple read models, you can decouple business update commands from read-model projection pipelines:
 
 ~~~mermaid
 flowchart TD
-    A["API / lệnh nghiệp vụ"] --> B["Ghi trạng thái chuẩn vào orders_by_id"]
-    B --> C["Nguồn thay đổi bền vững: CDC / event log có bảo đảm"]
-    C --> D["Consumer nhóm theo order_id"]
-    D --> E{"Revision đã áp dụng?"}
-    E -->|"Mới hơn"| F["Cập nhật read model có điều kiện"]
-    E -->|"Đã có hoặc cũ"| G["Bỏ qua an toàn"]
-    F --> H["Ghi nhận tiến độ"]
-    F --> I["Lỗi: retry, DLQ, đối soát"]
+    A["API / business command"] --> B["Write authoritative state to orders_by_id"]
+    B --> C["Durable change source: reliable CDC / event log"]
+    C --> D["Consumer partitioned by order_id"]
+    D --> E{"Revision already applied?"}
+    E -->|"Newer"| F["Conditionally update read model"]
+    E -->|"Already applied or older"| G["Safely skip"]
+    F --> H["Record progress"]
+    F --> I["Error: retry, DLQ, reconciliation"]
     I --> D
 ~~~
 
-Read model có thể trễ hơn nguồn sự thật trong một khoảng thời gian. Đổi lại, hệ thống có thể chủ động retry, xây dựng thêm bảng mới và mở rộng bộ xử lý theo khóa nghiệp vụ.
+Read models may trail the source of truth briefly. In return, the system can actively retry, build additional tables, and scale workers by business key.
 
-Điểm khó nhất là **đảm bảo không làm mất sự kiện giữa bước ghi nguồn và bước phát sự kiện**. Ghi Cassandra xong rồi gọi `publish()` trực tiếp tạo khoảng trống: process có thể chết trước khi publish. Cần chọn một nguồn thay đổi có khả năng phục hồi, ví dụ cơ chế CDC được triển khai và vận hành đúng, một event log bền vững làm nguồn sự thật, hoặc cơ chế ghi nhận công việc kèm đối soát. Mẫu *transactional outbox* cần xem xét bảo đảm thực tế của nơi lưu outbox: chỉ thêm một bảng `outbox` và gọi hai lần `save()` **không** tự có atomic commit giữa hai bảng Cassandra.
+The hardest part is **ensuring no events are lost between writing the source and emitting the event**. Writing to Cassandra and then calling `publish()` directly leaves a gap: the process can crash before publishing. Choose a recoverable change source, such as properly deployed and operated CDC, a durable event log acting as source of truth, or persistent job tracking paired with reconciliation. An *outbox* pattern must examine actual guarantees of the outbox store: simply adding an `outbox` table and calling `save()` twice does **not** magically create an atomic commit between two Cassandra tables.
 
-Consumer thường cần chịu được **at-least-once delivery**: cùng sự kiện có thể phát lại nhiều lần. Hàng đợi phân vùng theo `order_id` giúp giữ thứ tự đối với một khóa, nhưng vẫn phải xử lý retry, rebalance và sự kiện cũ đến trễ.
+Consumers usually must tolerate **at-least-once delivery**: the same event can be redelivered multiple times. Queues partitioned by `order_id` help preserve per-key order, yet you still must handle retries, rebalances, and late older events.
 
-### 4.4. So sánh lựa chọn
+### 4.4. Comparing options
 
-| Phương án | Hợp với trường hợp | Đánh đổi chính |
+| Approach | Best suited when | Main trade-off |
 | --- | --- | --- |
-| Ghi trực tiếp hai bảng | Ít bảng, tải vừa, yêu cầu đọc gần tức thời và có đối soát | API phụ thuộc nhiều lệnh ghi; phải xử lý thất bại từng phần |
-| Logged batch | Nhóm một số mutation có quan hệ logic và hiểu rõ chi phí | Có atomicity cuối cùng cho batch nhưng không có isolation/rollback kiểu SQL |
-| Sự kiện/CDC và projector | Nhiều read model, cần khôi phục và mở rộng độc lập | Chấp nhận eventual consistency; vận hành event log, consumer, retry |
-| Chỉ giữ nguồn sự thật, dựng dữ liệu khi đọc | Truy vấn hiếm, tránh duy trì thêm bảng | Phải trả chi phí nhiều lần đọc/ghép ở ứng dụng; không phải mọi truy vấn đều khả thi |
+| Direct dual writes to both tables | Few tables, moderate load, near-immediate read expectations with reconciliation | API depends on multiple writes; must handle partial failures |
+| Logged batch | Grouping a small set of logically related mutations with understood overhead | Eventual atomicity for the batch, but no SQL-style isolation/rollback |
+| Events/CDC and projectors | Multiple read models, need independent recovery and scaling | Accepts eventual consistency; requires operating event log, consumers, retries |
+| Keep only source of truth, assemble on read | Rare queries, avoiding extra table maintenance | Pays multiple reads/joins in app; not all queries are feasible |
 
-Quyết định nên dựa trên yêu cầu thực tế về độ trễ hiển thị, lưu lượng ghi, số read model, chi phí vận hành và cách giải quyết dữ liệu sai lệch.
+Base the decision on concrete display-lag requirements, write throughput, number of read models, operational overhead, and drift-resolution strategy.
 
-## 5. Idempotency: ghi lại bao nhiêu lần vẫn có kết quả đúng
+## 5. Idempotency: reapplying any number of times yields the right result
 
-**Idempotency** nghĩa là xử lý lại cùng một thao tác không làm phát sinh hiệu ứng nghiệp vụ ngoài ý muốn. Điều này quan trọng khi client retry sau timeout hoặc consumer nhận lại sự kiện.
+**Idempotency** means reprocessing the same operation introduces no unintended business side effects. This is critical when clients retry after timeouts or consumers redeliver events.
 
-### 5.1. Dùng khóa và giá trị ổn định
+### 5.1. Using stable keys and values
 
-Việc ghi lại một snapshot `(order_id, status, amount, revision)` với cùng khóa thường dễ làm idempotent hơn việc cập nhật cộng dồn. Ví dụ:
+Rewriting a full snapshot `(order_id, status, amount, revision)` at the exact same key is usually much easier to make idempotent than incremental additive updates. Example:
 
 ~~~sql
--- Mutation gán giá trị; phải bổ sung kiểm soát revision/thứ tự nếu có tranh chấp.
+-- Value-setting mutation; must add revision/order checks under contention.
 UPDATE orders_by_customer_month
 SET status = ?, amount = ?, revision = ?
 WHERE customer_id = ?
@@ -212,11 +212,11 @@ WHERE customer_id = ?
   AND order_id = ?;
 ~~~
 
-Ngược lại, các hành động như “cộng điểm thêm 10”, “gửi email” hoặc “trừ tồn kho” có thể gây tác dụng lặp lại. Chúng cần khóa idempotency riêng ở lớp nghiệp vụ và cơ chế deduplicate cho từng hiệu ứng. Không suy ra rằng một câu `UPDATE` bình thường tự chống được sự kiện đến sai thứ tự.
+Conversely, actions like "add 10 points," "send email," or "deduct inventory" can trigger duplicate effects. They need dedicated business-level idempotency keys and deduplication per side effect. Never assume a plain `UPDATE` prevents out-of-order events on its own.
 
-### 5.2. Ghi có điều kiện trên bảng nguồn
+### 5.2. Conditional writes on the source table
 
-Nếu đơn chỉ được tạo một lần, LWT có thể ngăn hai request cùng chiếm một `order_id`:
+If an order may only be created once, LWT can stop two requests from claiming the same `order_id`:
 
 ~~~sql
 INSERT INTO orders_by_id
@@ -226,7 +226,7 @@ VALUES (?, ?, ?, ?, 'NEW', ?, 1)
 IF NOT EXISTS;
 ~~~
 
-Khi chuyển trạng thái từ revision 1 sang 2:
+When transitioning status from revision 1 to 2:
 
 ~~~sql
 UPDATE orders_by_id
@@ -235,20 +235,20 @@ WHERE order_id = ?
 IF revision = 1;
 ~~~
 
-Ứng dụng phải đọc cờ `[applied]` của kết quả CQL. Nếu `false`, thao tác có thể đã được xử lý trước đó hoặc đã thua một cập nhật cạnh tranh; cần đọc trạng thái hiện tại và quyết định phản hồi theo nghiệp vụ. LWT dùng đồng thuận, có chi phí cao hơn ghi thông thường và **chỉ bảo vệ điều kiện trên dữ liệu mà lệnh đó tác động**. LWT trên `orders_by_id` không tạo một transaction nguyên tử với read model.
+The application must inspect the `[applied]` flag in the CQL result. If `false`, the operation may have already succeeded earlier or lost to a concurrent update; read current state and decide the response per business logic. LWT uses consensus, costs more than standard writes, and **protects conditions only on the data touched by that statement**. An LWT on `orders_by_id` does not create an atomic transaction with the read model.
 
-Với hệ thống tạo `revision` theo mỗi biến động, cần đảm bảo việc tăng revision và cập nhật trạng thái ở nguồn được điều phối an toàn. Không thể dùng `revision = revision + 1` như một phép tăng nguyên tử chung cho cột thông thường trong mọi lệnh ghi; dùng CAS, điều phối tuần tự hoặc nguồn sự kiện có thứ tự.
+In systems generating a `revision` per mutation, ensure revision increments and source status updates are coordinated safely. You cannot use `revision = revision + 1` as a generic atomic increment on regular columns across arbitrary writes; use CAS, serialized coordination, or an ordered event source.
 
-### 5.3. Projector chống sự kiện trùng và sai thứ tự
+### 5.3. Projector guarding against duplicate and out-of-order events
 
-Giả sử view đang ở `revision=4`:
+Suppose a view is currently at `revision=4`:
 
-- Nhận lại sự kiện `revision=4`: bỏ qua vì đã áp dụng.
-- Nhận sự kiện `revision=3`: bỏ qua vì là trạng thái cũ.
-- Nhận snapshot đầy đủ `revision=5`: áp dụng nếu điều kiện cập nhật vẫn khớp revision trước đó.
-- Nhận sự kiện chỉ chứa thay đổi tăng dần của `revision=6` trước `revision=5`: **không** áp dụng ngay nếu thiếu biến đổi của revision 5; phải đợi hoặc phát lại đúng thứ tự.
+- Receives event `revision=4` again: skip, already applied.
+- Receives event `revision=3`: skip, stale state.
+- Receives full snapshot `revision=5`: apply if the conditional update still matches the prior revision.
+- Receives an incremental delta event for `revision=6` before `revision=5`: do **not** apply immediately if revision 5's changes are missing; wait or replay in order.
 
-Với snapshot đầy đủ, projector có thể dùng lần so sánh và ghi có điều kiện tại **một row của read model**:
+With full snapshots, the projector can perform a compare-and-set conditional write on **one row of the read model**:
 
 ~~~sql
 UPDATE orders_by_customer_month
@@ -260,9 +260,9 @@ WHERE customer_id = ?
 IF revision = ?;
 ~~~
 
-Tham số cuối là revision mà projector vừa quan sát được. Nếu điều kiện không được áp dụng, đọc lại row, so sánh revision rồi quyết định bỏ qua hoặc thử lại. Với row view **chưa tồn tại**, cần đường khởi tạo riêng bằng `INSERT ... IF NOT EXISTS` và xử lý kết quả tranh chấp. Không được giả định `UPDATE ... IF revision = ?` tự tạo row khi row chưa có.
+The final parameter is the revision the projector just observed. If not applied, re-read the row, compare revisions, and decide whether to skip or retry. When the view row **does not exist yet**, use a dedicated initialization path with `INSERT ... IF NOT EXISTS` and handle contention outcomes. Never assume `UPDATE ... IF revision = ?` creates a missing row.
 
-Ví dụ dùng Java Driver cùng một ứng dụng Spring Data Cassandra, lược bỏ import và xử lý lỗi vận hành:
+Example using the Java Driver inside a Spring Data Cassandra app, omitting imports and operational error handling:
 
 ~~~java
 @Component
@@ -302,15 +302,15 @@ public class OrderViewProjector {
 }
 ~~~
 
-Phương thức này minh họa **CAS cho một row đã tồn tại**. Một projector hoàn chỉnh còn phải phân biệt view chưa có, giá trị cũ hơn, timeout không rõ kết quả và retry có giới hạn. Nếu chọn xử lý một stream theo khóa để bảo toàn thứ tự, vẫn cần kiểm tra revision để đề phòng phát lại và thay đổi trong topology consumer.
+This method illustrates **CAS for an existing row**. A complete projector must also distinguish missing views, older values, ambiguous timeouts, and bounded retries. Even when processing one stream per key to preserve ordering, still check revisions to guard against replays and consumer topology shifts.
 
-> **Lưu ý:** Cassandra giải quyết xung đột ghi bằng timestamp ở mức cell. Chỉ lưu thêm cột `revision` nhưng vẫn dùng `save()` vô điều kiện không thể ngăn một retry cũ ghi đè dữ liệu mới. Bảo vệ bằng LWT, thiết kế writer đơn theo khóa có bảo đảm phù hợp hoặc cơ chế điều phối tương đương.
+> **Note:** Cassandra resolves write conflicts via cell-level timestamps. Merely storing a `revision` column while still calling unconditional `save()` cannot prevent an older retry from overwriting newer data. Guard with LWT, a guaranteed single-writer-per-key design, or an equivalent coordination mechanism.
 
-## 6. Entity mapping, repository và CassandraTemplate đóng vai trò gì?
+## 6. What roles do entity mapping, repositories, and CassandraTemplate play?
 
-Spring Data Cassandra làm việc với **từng biểu diễn vật lý** của dữ liệu. Nó không tự quản lý quan hệ giữa hai bảng như ORM có cascade của JPA.
+Spring Data Cassandra operates on **each physical representation** of data. It does not automatically manage relationships between two tables like JPA cascading in an ORM.
 
-### 6.1. Một entity cho một bảng
+### 6.1. One entity per table
 
 ~~~java
 @Table("orders_by_id")
@@ -327,7 +327,7 @@ public class OrderById {
     @Column("revision")
     private Long revision;
 
-    // Các field còn lại, constructor, getter, setter...
+    // Remaining fields, constructors, getters, setters...
 }
 
 @PrimaryKeyClass
@@ -348,7 +348,7 @@ public class OrderByCustomerMonthKey implements Serializable {
         type = PrimaryKeyType.CLUSTERED, ordering = Ordering.ASCENDING)
     private UUID orderId;
 
-    // Constructor, getter, setter, equals(), hashCode()...
+    // Constructors, getters, setters, equals(), hashCode()...
 }
 
 @Table("orders_by_customer_month")
@@ -365,13 +365,13 @@ public class OrderByCustomerMonth {
     @Column("revision")
     private Long revision;
 
-    // Constructor, getter, setter...
+    // Constructors, getters, setters...
 }
 ~~~
 
-Các class rút gọn để tập trung vào mô hình; class khóa ghép phải có `equals()`/`hashCode()` đúng với các thành phần khóa. Entity và CQL schema cần được kiểm tra khớp nhau khi triển khai.
+These classes are condensed to focus on the model; composite key classes must implement `equals()`/`hashCode()` covering all key components. Entities and CQL schemas must be verified to match upon deployment.
 
-Repository cho từng bảng có thể khai báo:
+Repositories for each table can be declared as:
 
 ~~~java
 public interface OrderByIdRepository
@@ -384,7 +384,7 @@ public interface OrderByCustomerMonthRepository
 }
 ~~~
 
-Ví dụ chọn read model bằng `CassandraTemplate`:
+Example selecting from the read model with `CassandraTemplate`:
 
 ~~~java
 Query query = Query.query(Criteria.where("customer_id").is(customerId))
@@ -395,33 +395,33 @@ List<OrderByCustomerMonth> recentOrders =
     cassandraTemplate.select(query, OrderByCustomerMonth.class);
 ~~~
 
-Repository và template chịu trách nhiệm tạo/thực thi câu lệnh cho bảng được ánh xạ. Một lời gọi `orderByIdRepository.save(order)` **không** tự cập nhật `orders_by_customer_month`. Với logic CAS cần đọc `[applied]` như phần trên, có thể dùng Java Driver/CQL tường minh hoặc API phù hợp của Spring Data Cassandra, tùy phiên bản đang dùng.
+Repositories and templates construct and execute statements against their mapped table. Calling `orderByIdRepository.save(order)` does **not** automatically update `orders_by_customer_month`. For CAS logic needing `[applied]` as shown above, use the Java Driver / explicit CQL or the appropriate Spring Data Cassandra API depending on your version.
 
-## 7. Nhất quán của replica khác với đồng bộ read model
+## 7. Replica consistency differs from read-model synchronization
 
-Trong một cụm có replication factor phù hợp, `LOCAL_QUORUM` cho phép một thao tác đọc/ghi yêu cầu phản hồi từ đa số replica trong data center. Điều này ảnh hưởng tính sẵn sàng, độ trễ và mức bảo đảm khi đọc **cùng một dữ liệu logic**, nhưng không buộc hai bảng ứng dụng được cập nhật cùng một thời điểm.
+In a cluster with an appropriate replication factor, `LOCAL_QUORUM` requires reads/writes to obtain responses from a majority of replicas in the local datacenter. This impacts availability, latency, and guarantees when reading **the same logical data**, yet does not force two application tables to update at the exact same instant.
 
-Ví dụ:
+Example:
 
-1. Ghi `status=PAID` vào `orders_by_id` tại `LOCAL_QUORUM`, nhận thành công.
-2. Consumer chưa xử lý sự kiện chuyển trạng thái.
-3. Đọc `orders_by_customer_month` tại `LOCAL_QUORUM`, vẫn thấy `NEW`.
+1. Write `status=PAID` to `orders_by_id` at `LOCAL_QUORUM`, receive success.
+2. Consumer has not yet processed the status-change event.
+3. Read `orders_by_customer_month` at `LOCAL_QUORUM`, still sees `NEW`.
 
-Đây không nhất thiết là lỗi replica hay lỗi consistency level. View chưa nhận mutation tương ứng. Cần phân biệt:
+This is not necessarily a replica bug or consistency-level error. The view simply has not received the corresponding mutation yet. Distinguish:
 
-- **Replica consistency:** các replica của cùng một bảng/partition được đọc/ghi với mức bảo đảm nào?
-- **Projection consistency:** read model đã phản ánh sự kiện nghiệp vụ đến revision nào?
-- **Business consistency:** hệ thống có cho phép đọc hai biểu diễn khác nhau trong một khoảng trễ nhất định không?
+- **Replica consistency:** with what quorum guarantee are replicas of the same table/partition read or written?
+- **Projection consistency:** up to which business revision has the read model reflected events?
+- **Business consistency:** does the system allow reading two divergent representations within a bounded delay?
 
-Nếu API cần “đọc ngay sau ghi” cho một thao tác quan trọng, có thể đọc trực tiếp từ bảng nguồn, trả snapshot mới từ command response, hoặc đặt một cơ chế chờ projection đạt revision yêu cầu với timeout rõ ràng. Chờ projection chỉ mang lại bảo đảm khi biết nó đã áp dụng revision và có cách xác minh kết quả; không nên giả định chỉ cần `Thread.sleep()` là đủ.
+If an API requires "read-your-writes" for a critical action, read directly from the source table, return the fresh snapshot from the command response, or wait until the projection reaches the required revision with an explicit timeout. Waiting on a projection only gives guarantees when you verify the revision applied and validate outcomes; never assume `Thread.sleep()` suffices.
 
-Materialized view của Cassandra (nếu được sử dụng trong phiên bản và môi trường cụ thể) cũng không phải phương án mặc định thay thế toàn bộ logic đồng bộ ứng dụng: cần xét điều kiện thiết kế khóa, giới hạn truy vấn, tính nhất quán, chi phí vận hành và hỗ trợ của hệ thống. Không mặc định rằng một materialized view giải quyết được mọi đường đọc hoặc bất biến nghiệp vụ.
+Cassandra materialized views (when supported and enabled in a given version/environment) are also not a default drop-in replacement for application synchronization logic: consider key-design restrictions, query limits, consistency, operational costs, and platform support. Never assume a materialized view solves every read path or business invariant.
 
-## 8. Xóa, đổi khóa và hiệu ứng phát lại
+## 8. Deletes, key changes, and replay effects
 
-### 8.1. Xóa phải có mặt trong hợp đồng đồng bộ
+### 8.1. Deletes must be part of the synchronization contract
 
-Ví dụ xóa đơn vật lý đòi hỏi xử lý cả hai địa chỉ:
+For instance, physically deleting an order requires acting on both addresses:
 
 ~~~sql
 DELETE FROM orders_by_id
@@ -434,127 +434,127 @@ WHERE customer_id = ?
   AND order_id = ?;
 ~~~
 
-Nếu chỉ xóa bảng nguồn, dòng cũ còn trong danh sách. Nếu sự kiện tạo đơn cũ được phát lại sau khi xóa, projector có thể **tạo lại** view. Một chiến lược là dùng trạng thái logic `DELETED` với revision tăng dần và chỉ dọn vật lý sau khi đủ thời gian/điều kiện; consumer phải biết cách bỏ qua sự kiện revision cũ.
+If only the source table is deleted, the stale row remains in the list. If an older order-creation event is replayed after deletion, the projector might **recreate** the view row. One strategy uses a logical `DELETED` state with increasing revisions and performs physical cleanup only after sufficient time/conditions; consumers must skip older-revision events.
 
-Trong Cassandra, xóa và TTL tạo tombstone. Xóa nhiều, TTL không đồng đều hoặc partition quá lớn có thể làm tăng chi phí đọc, compaction. Không nên coi “xóa rồi insert lại” là thao tác miễn phí; cần có chính sách lưu trữ, dọn dữ liệu và theo dõi tombstone.
+In Cassandra, deletes and TTLs create tombstones. Heavy deletions, uneven TTLs, or oversized partitions increase read and compaction overhead. Never treat "delete then re-insert" as a free operation; establish retention policies, cleanup rules, and tombstone monitoring.
 
-### 8.2. Trường khóa cần ổn định
+### 8.2. Key fields must remain stable
 
-Nếu `customer_id`, `month_bucket` hoặc `created_at` thay đổi, row trong bảng read model sẽ nằm ở một **primary key khác**. Ghi row mới không tự xóa row cũ. Vì vậy:
+If `customer_id`, `month_bucket`, or `created_at` changes, the row in the read-model table belongs under a **different primary key**. Writing the new row does not automatically delete the old row. Therefore:
 
-1. Ưu tiên giữ các trường dùng trong khóa ổn định.
-2. Nếu nghiệp vụ buộc di chuyển, phải biết **khóa cũ** để xóa/mức đánh dấu hết hiệu lực và **khóa mới** để ghi.
-3. Thiết kế sự kiện di chuyển mang cả khóa cũ, khóa mới và revision.
-4. Xử lý retry để không lặp lại tác dụng phụ và đối soát các row mồ côi.
+1. Prefer keeping fields used in keys immutable.
+2. If business rules require moving them, know **the old key** to delete/invalidate and **the new key** to insert.
+3. Design migration events carrying old key, new key, and revision.
+4. Handle retries to avoid duplicate side effects and reconcile orphaned rows.
 
-## 9. Đối soát là một phần của thiết kế, không phải công việc chữa cháy
+## 9. Reconciliation is part of the design, not firefighting
 
-Dù đã có event log và retry, vẫn cần cơ chế phát hiện read model lệch với nguồn sự thật: lỗi phần mềm, sự kiện bị bỏ sót, khôi phục dữ liệu, backfill hoặc thao tác vận hành có thể tạo sai lệch.
+Even with an event log and retries, you still need a mechanism to catch read models drifting from the source of truth: software bugs, dropped events, data restores, backfills, or manual ops can introduce discrepancies.
 
-### 9.1. Đối soát có phạm vi và giới hạn tải
+### 9.1. Scoped, rate-limited reconciliation
 
-Một quy trình có thể thực hiện:
+A reconciliation workflow can:
 
-1. Xác định tập `order_id` theo khoảng thời gian, bucket hoặc log sự kiện cần kiểm tra. Tránh quét toàn bảng trong giờ cao điểm.
-2. Đọc snapshot nguồn và row read model bằng **khóa đầy đủ**; so sánh sự tồn tại, `revision`, `status`, `amount` và khóa phân vùng dự kiến.
-3. Nếu view thiếu hoặc revision thấp hơn, tạo công việc rebuild từ snapshot nguồn mới nhất.
-4. Nếu view chứa row không còn hợp lệ, áp dụng quy tắc xóa logic/dọn dữ liệu an toàn; không xóa mù khi nguồn đang chuyển trạng thái.
-5. Ghi nhận số lượng lệch, số sửa thành công, số retry và các ngoại lệ cần điều tra.
+1. Identify a set of `order_id`s by time window, bucket, or event log to verify. Avoid full-table scans during peak hours.
+2. Read the source snapshot and read-model row by **full key**; compare existence, `revision`, `status`, `amount`, and expected partition keys.
+3. If the view is missing or holds a lower revision, enqueue a rebuild task from the latest source snapshot.
+4. If the view contains an invalid row, apply safe logical-delete/cleanup rules; never blindly delete while the source is mid-transition.
+5. Record mismatch counts, repaired counts, retries, and exceptions needing investigation.
 
-Không dùng `COUNT(*)` toàn bảng như cách đối chiếu thường trực ở quy mô lớn. Cassandra không tối ưu cho quét/count phân tán tùy ý; tốt hơn là tổ chức checkpoint, danh sách khóa có thể quét theo phạm vi xác định và công việc nền được giới hạn tốc độ.
+Do not rely on table-wide `COUNT(*)` as a standing reconciliation method at scale. Cassandra is not optimized for arbitrary distributed scans/counts; use checkpoints, range-scannable key lists, and rate-limited background jobs instead.
 
-### 9.2. Những chỉ số nên quan sát
+### 9.2. Metrics to observe
 
-| Chỉ số | Ý nghĩa vận hành |
+| Metric | Operational meaning |
 | --- | --- |
-| Projection lag p95/p99 | Thời gian từ khi nguồn thay đổi đến khi read model áp dụng revision |
-| Số sự kiện đang chờ và tuổi sự kiện cũ nhất | Xác định consumer bị kẹt, tích tụ hoặc mất khả năng bắt kịp |
-| Retry, timeout và DLQ | Phân biệt lỗi tạm thời với lỗi dữ liệu/code cần xử lý |
-| Revision mismatch, missing/orphan view | Mức sai lệch thực tế giữa các biểu diễn |
-| LWT contention, latency | Chi phí và mức tranh chấp của cập nhật có điều kiện |
-| Partition size, tombstone, read latency | Rủi ro hiệu năng của bảng theo truy vấn |
+| Projection lag p95/p99 | Time from source change until the read model applies the revision |
+| Queued event count and oldest event age | Identifies stuck consumers, backlogs, or loss of catch-up capacity |
+| Retries, timeouts, and DLQ | Separates transient failures from data/code bugs needing action |
+| Revision mismatches, missing/orphan views | Actual divergence rate across representations |
+| LWT contention, latency | Cost and contention level of conditional updates |
+| Partition size, tombstones, read latency | Performance risks on query-serving tables |
 
-Nên đặt mục tiêu rõ ràng, chẳng hạn “99% read model cập nhật trong giới hạn trễ mà sản phẩm chấp nhận”, rồi cảnh báo theo mục tiêu đó thay vì chỉ đếm số lệnh ghi thành công.
+Set clear targets, such as "99% of read models update within the product-approved lag bound," and alert against those targets rather than counting successful writes alone.
 
-## 10. Thay đổi schema và bổ sung read model mới
+## 10. Schema changes and adding a new read model
 
-Giả sử muốn thêm màn hình “đơn theo trạng thái trong từng cửa hàng” và bảng `orders_by_store_status_day`. Không thể chỉ tạo bảng rồi chờ dữ liệu cũ tự xuất hiện.
+Suppose you want to add an "orders by status per store" screen backed by `orders_by_store_status_day`. You cannot simply create the table and expect historical data to appear on its own.
 
-Một quy trình triển khai an toàn gồm:
+A safe rollout process includes:
 
-1. **Định nghĩa truy vấn và khóa** của bảng mới; ước tính số dòng mỗi partition và mức phân phối tải.
-2. **Tạo schema** mới nhưng chưa đổi đường đọc chính.
-3. **Thiết lập nguồn thay đổi cho dữ liệu mới**: projector hoặc đường ghi chịu trách nhiệm cập nhật bảng mới, có cơ chế replay và checkpoint.
-4. **Backfill dữ liệu lịch sử** từ nguồn sự thật bằng luồng có giới hạn tốc độ. Phân biệt snapshot cũ và thay đổi đến trong khi backfill.
-5. **Đối soát và bắt kịp revision**; không cho snapshot cũ ghi đè sự kiện mới.
-6. **Chuyển dần đường đọc** khi đã đo được độ đầy đủ, độ trễ và tỷ lệ lỗi.
-7. **Theo dõi và dọn đường cũ** sau thời gian chuyển đổi phù hợp.
+1. **Define queries and keys** of the new table; estimate rows per partition and load distribution.
+2. **Create the new schema** without switching primary read traffic yet.
+3. **Establish the change stream for new data**: projector or write path responsible for updating the new table, with replay and checkpointing.
+4. **Backfill historical data** from the source of truth via a rate-limited pipeline. Distinguish older snapshots from live changes arriving during backfill.
+5. **Reconcile and catch up revisions**; prevent stale snapshots from overwriting newer events.
+6. **Gradually shift read traffic** once completeness, latency, and error rates are measured.
+7. **Monitor and retire legacy paths** after an appropriate transition window.
 
-Khi nhiều bảng cùng lặp trường `status`, thêm một giá trị enum hoặc thay quy tắc trạng thái cũng phải xét tất cả projector và client đọc chúng. Data contract và versioning của event là một phần của thay đổi schema.
+When multiple tables duplicate `status`, adding an enum value or changing state-transition rules also affects every projector and client reading them. Event data contracts and versioning are part of schema changes.
 
-## 11. Tình huống thực hành: lỗi ở giữa hai thao tác
+## 11. Practice scenario: failure between two operations
 
-Giả sử đơn `O-123` có snapshot ở cả hai bảng tại `revision=7, trạng thái `NEW`. Dịch vụ nhận lệnh chuyển `PAID` và cập nhật bảng nguồn lên `revision=8`, nhưng projector gặp timeout.
+Suppose order `O-123` has snapshots in both tables at `revision=7`, status `NEW`. The service receives a transition command to `PAID` and updates the source table to `revision=8`, but the projector times out.
 
-**Yêu cầu thiết kế:** màn hình chi tiết phải trả `PAID`; màn hình danh sách được phép hiển thị `NEW` trong một khoảng trễ có giới hạn, nhưng cuối cùng phải hiển thị `PAID` ở revision 8.
+**Design requirement:** the detail screen must return `PAID`; the list screen is allowed to show `NEW` within a bounded delay, yet must eventually show `PAID` at revision 8.
 
-Luồng xử lý đề xuất:
+Recommended flow:
 
-1. Đường cập nhật nguồn đảm bảo lệnh chuyển trạng thái được chấp nhận đúng một lần về mặt nghiệp vụ; gắn `revision=8`.
-2. Cơ chế thay đổi bền vững lưu hoặc tái dựng được snapshot revision 8. Nếu publish thất bại, nó vẫn có đường phát lại hoặc đối soát.
-3. Consumer nhận snapshot revision 8. Nếu view hiện là revision 7, cập nhật có điều kiện lên 8; nếu timeout, kiểm tra lại trạng thái trước khi thử.
-4. Khi cùng sự kiện revision 8 được gửi lại, consumer nhận thấy view đã ở revision 8 nên bỏ qua.
-5. Nếu một sự kiện revision 6 đến muộn, consumer bỏ qua vì không được đưa trạng thái view lùi về 6.
-6. Job đối soát phát hiện các đơn có view thiếu/lạc hậu và sửa từ snapshot nguồn nếu luồng sự kiện bỏ sót.
+1. The source update path ensures the transition command is accepted at most once in business terms, assigning `revision=8`.
+2. The durable change mechanism persists or can reconstruct the revision 8 snapshot. If publishing fails, replay or reconciliation covers the gap.
+3. The consumer receives snapshot revision 8. If the view is at revision 7, conditionally update to 8; on timeout, re-check current state before retrying.
+4. When the same revision 8 event arrives again, the consumer sees the view is already at revision 8 and skips it.
+5. If a delayed revision 6 event arrives, the consumer skips it so view state never regresses to 6.
+6. A reconciliation job detects orders with missing/stale views and repairs them from source snapshots if the event stream dropped an update.
 
-### Kiểm thử nên thực hiện
+### Tests worth running
 
-| Ca kiểm thử | Kết quả mong đợi |
+| Test case | Expected result |
 | --- | --- |
-| Cùng lệnh được gửi hai lần | Không phát sinh hai lần hiệu ứng nghiệp vụ; revision cuối đúng |
-| Ghi nguồn thành công, projector tạm ngừng | View trễ có kiểm soát, rồi bắt kịp khi projector hoạt động lại |
-| Consumer nhận `8, 8, 7` | View vẫn ở revision 8 |
-| Hai consumer cùng xử lý một revision | CAS hoặc điều phối theo khóa ngăn ghi sai; có cơ chế xử lý CAS thất bại |
-| Timeout sau khi server đã áp dụng | Retry không đưa dữ liệu lùi và không tạo tác dụng phụ trùng |
-| Xóa logic ở revision 9, rồi phát lại revision 8 | View không hồi sinh đơn |
-| Backfill revision 5 trong khi view đã ở revision 9 | Snapshot lịch sử không ghi đè phiên bản mới |
+| Same command sent twice | No duplicate business side effect; final revision is accurate |
+| Source write succeeds, projector paused | View lags within bounds, then catches up once projector resumes |
+| Consumer receives `8, 8, 7` | View stays at revision 8 |
+| Two consumers process same revision concurrently | CAS or key-based coordination prevents bad writes; CAS failure handled cleanly |
+| Timeout after server already applied write | Retry neither regresses data nor causes duplicate side effects |
+| Logical delete at revision 9, then replay revision 8 | View does not resurrect the order |
+| Backfill revision 5 while view is already at revision 9 | Historical snapshot does not overwrite newer version |
 
-## 12. Những sai lầm cần tránh
+## 12. Mistakes to avoid
 
-| Nhận định sai | Cách hiểu đúng |
+| Misconception | Correct understanding |
 | --- | --- |
-| “Cassandra đã có replication nên hai bảng sẽ tự đồng bộ.” | Replication giữa node khác với duy trì hai read model. |
-| “`LOCAL_QUORUM` đảm bảo đọc mọi bảng đều cùng trạng thái.” | Nó áp dụng cho replica của từng dữ liệu được đọc/ghi; không bảo đảm đồng bộ liên bảng. |
-| “Hai lần `repository.save()` trong `@Transactional` sẽ rollback cùng nhau.” | Spring Data Cassandra không biến chúng thành transaction ACID đa bảng kiểu JPA. |
-| “Logged batch khiến mọi bảng đổi trạng thái cùng lúc.” | Logged batch giúp eventual atomic application nhưng không cấp isolation/rollback tổng quát. |
-| “Retry đến khi thành công là đủ.” | Retry cũ có thể ghi đè mới; phải xét revision, idempotency và thứ tự. |
-| “Thêm cột revision là tự hết race condition.” | Cần bảo đảm việc so sánh và ghi thực sự có điều kiện hoặc xử lý tuần tự đúng. |
-| “Publish event sau khi save thì chắc chắn không mất event.” | Có khoảng trống khi process dừng giữa hai thao tác; cần cơ chế bền vững, replay và đối soát. |
-| “`ALLOW FILTERING` thay được bảng theo truy vấn.” | Phải tối ưu đường truy cập bằng partition/clustering và đo hiệu năng. |
-| “Xóa nguồn là các bản sao khác biến mất.” | Mỗi read model cần quy tắc xóa và chống phát lại dữ liệu cũ. |
+| "Cassandra has replication, so two tables sync automatically." | Inter-node replication differs from maintaining two read models. |
+| "`LOCAL_QUORUM` guarantees reading every table shows the same state." | It applies per replica set of the data read/written; it does not synchronize across tables. |
+| "Two `repository.save()` calls inside `@Transactional` roll back together." | Spring Data Cassandra does not turn them into JPA-style multi-table ACID transactions. |
+| "Logged batches update all tables at the exact same instant." | Logged batches help eventual atomic application but provide no general isolation/rollback. |
+| "Retrying until success is enough." | Stale retries can overwrite newer state; account for revisions, idempotency, and ordering. |
+| "Adding a revision column removes race conditions automatically." | Must enforce conditional compare-and-set or proper serialized processing. |
+| "Publishing an event right after save guarantees no lost events." | A crash gap exists between the two steps; need durability, replay, and reconciliation. |
+| "`ALLOW FILTERING` substitutes for query-driven tables." | Optimize access paths via partitioning/clustering and measure performance. |
+| "Deleting the source makes other copies vanish." | Each read model needs explicit delete rules and replay protection against stale events. |
 
-## 13. Tự kiểm tra kiến thức
+## 13. Knowledge self-check
 
-**Câu 1.** Vì sao `orders_by_customer_month` vẫn có thể hiển thị `NEW` sau khi `orders_by_id` đã ghi `PAID` tại `LOCAL_QUORUM`?
+**Question 1.** Why can `orders_by_customer_month` still show `NEW` after `orders_by_id` wrote `PAID` at `LOCAL_QUORUM`?
 
-*Gợi ý:* Hai bảng là hai biểu diễn logic khác nhau. Consistency level không vận hành projector thay ứng dụng.
+*Hint:* The two tables are two separate logical representations. Consistency levels do not run projectors for the application.
 
-**Câu 2.** Một client timeout sau lệnh tạo đơn. Khi retry, hệ thống có nguy cơ nào và phải bảo vệ bằng gì?
+**Question 2.** A client times out after an order-creation command. On retry, what risk does the system face and how should it defend against it?
 
-*Gợi ý:* Server có thể đã ghi xong. Dùng định danh yêu cầu, ghi có điều kiện và thao tác có thể phát lại an toàn.
+*Hint:* The server may have already completed the write. Use request identifiers, conditional writes, and safely replayable operations.
 
-**Câu 3.** Vì sao lưu `revision` mà luôn dùng `save()` vô điều kiện vẫn nguy hiểm?
+**Question 3.** Why is storing `revision` while always calling unconditional `save()` still dangerous?
 
-*Gợi ý:* Cassandra không tự so sánh revision nghiệp vụ; mutation đến muộn có timestamp mới có thể ghi đè trạng thái mới hơn.
+*Hint:* Cassandra does not compare business revisions on its own; a late mutation with a newer timestamp can overwrite newer state.
 
-**Câu 4.** Có thể dùng `BEGIN LOGGED BATCH` để thay hoàn toàn event log và đối soát trong hệ thống nhiều read model không?
+**Question 4.** Can `BEGIN LOGGED BATCH` completely replace event logs and reconciliation in a multi-read-model system?
 
-*Gợi ý:* Batch có phạm vi bảo đảm và chi phí riêng; không mang lại isolation đa bảng, thứ tự sự kiện hay quy trình phục hồi read model theo thời gian.
+*Hint:* Batches have specific guarantees and costs; they do not provide multi-table isolation, event ordering, or long-term read-model recovery workflows.
 
-**Câu 5.** Khi đổi `month_bucket` của một đơn, tại sao chỉ lưu một row mới là sai?
+**Question 5.** When an order's `month_bucket` changes, why is simply saving a new row wrong?
 
-*Gợi ý:* Đây là một thành phần primary key. Row cũ còn tồn tại tại khóa cũ, nên cần xử lý di chuyển/xóa hợp lệ và retry.
+*Hint:* It is part of the primary key. The old row remains at the old key, so valid move/delete handling and retries are needed.
 
-## Kết luận
+## Conclusion
 
-Nhân bản dữ liệu giữa nhiều bảng là hệ quả trực tiếp của thiết kế Cassandra theo truy vấn. Spring Data Cassandra giúp ánh xạ entity, thực thi repository, `CassandraTemplate` và CQL, nhưng **ứng dụng vẫn phải thiết kế hợp đồng nhất quán giữa các read model**. Một giải pháp đáng tin cậy cần biết nguồn sự thật ở đâu, dùng khóa truy vấn ổn định, có cách phát hiện và phát lại thay đổi, bảo vệ trước retry/sai thứ tự bằng revision và thao tác có điều kiện, đồng thời liên tục đo độ trễ và đối soát dữ liệu. Những lựa chọn này quan trọng hơn việc chỉ cố gắng ghi vào tất cả các bảng trong cùng một phương thức Java.
+Replicating data across multiple tables is a direct consequence of query-driven Cassandra design. Spring Data Cassandra assists with entity mapping, repositories, `CassandraTemplate`, and CQL execution, yet **the application must still design the consistency contract across read models**. A reliable solution knows where the source of truth lives, uses stable query keys, detects and replays changes, guards against retries and out-of-order updates via revisions and conditional operations, and continuously monitors lag and reconciles data. Those choices matter far more than trying to cram writes for every table into a single Java method.

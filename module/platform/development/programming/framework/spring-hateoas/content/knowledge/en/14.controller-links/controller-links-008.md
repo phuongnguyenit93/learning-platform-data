@@ -1,22 +1,22 @@
-# Link và request mapping
+# Links and Request Mappings
 
-## Mục tiêu
+## Objectives
 
-Spring MVC dùng request mapping để quyết định controller method nào xử lý một HTTP request. Spring HATEOAS có thể đọc mapping đó để tạo URI cho Link, nhờ vậy các liên kết trong representation bám sát endpoint mà ứng dụng thực sự công bố. Hiểu mối quan hệ giữa mapping và link giúp tránh ghép URL thủ công, xử lý đúng path variable và query parameter, đồng thời biết khi nào cần affordance để mô tả HTTP method.
+Spring MVC uses request mappings to decide which controller method handles an HTTP request. Spring HATEOAS can read those mappings to construct URIs for Links, so links in representations closely track the endpoints the application actually exposes. Understanding the relationship between mappings and links helps you avoid manual URL concatenation, handle path variables and query parameters properly, and know when affordances are needed to describe the HTTP method.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích cách mapping cấp controller và cấp method tạo thành đường dẫn endpoint.
-- Dùng WebMvcLinkBuilder và methodOn để tạo link từ handler method.
-- Truyền path variable và query parameter đúng với chữ ký method.
-- Phân biệt URI trong Link với HTTP method và các điều kiện request mapping.
-- Kết hợp affordance để mô tả thao tác và kiểm thử link trong response HAL.
+- Explain how controller-level and method-level mappings form an endpoint path.
+- Use WebMvcLinkBuilder and methodOn to build links from handler methods.
+- Pass path variables and query parameters matching the method signature.
+- Distinguish the URI in a Link from the HTTP method and request mapping conditions.
+- Combine affordances to describe operations and test links in HAL responses.
 
-## Request mapping quyết định endpoint
+## Request Mapping Defines the Endpoint
 
-Trong Spring MVC, @RequestMapping và các annotation rút gọn như @GetMapping, @PostMapping, @PutMapping, @PatchMapping và @DeleteMapping xác định cách request được ánh xạ tới handler method.
+In Spring MVC, @RequestMapping and composed annotations such as @GetMapping, @PostMapping, @PutMapping, @PatchMapping, and @DeleteMapping define how requests are mapped to handler methods.
 
-Mapping có thể được khai báo ở hai cấp:
+Mappings can be declared at two levels:
 
 ~~~java
 @RestController
@@ -30,24 +30,24 @@ class OrderController {
 }
 ~~~
 
-Mapping cấp class cung cấp prefix /api/orders. Mapping cấp method thêm /{orderId} và giới hạn HTTP method là GET. Endpoint kết hợp là GET /api/orders/{orderId}.
+The class-level mapping supplies the /api/orders prefix. The method-level mapping adds /{orderId} and restricts the HTTP method to GET. The combined endpoint is GET /api/orders/{orderId}.
 
-Request mapping có thể chứa nhiều điều kiện:
+A request mapping can include multiple conditions:
 
-| Thuộc tính mapping | Vai trò |
+| Mapping Attribute | Role |
 |---|---|
-| path hoặc value | Đường dẫn mà request phải khớp. |
-| method | HTTP method như GET, POST hoặc PATCH. |
-| params | Điều kiện dựa trên query parameter, ví dụ params = "view=full". |
-| headers | Điều kiện dựa trên request header. |
-| consumes | Media type của request body mà handler chấp nhận. |
-| produces | Media type mà handler có thể trả về. |
+| path or value | Path that the request must match. |
+| method | HTTP method such as GET, POST, or PATCH. |
+| params | Condition based on query parameters, e.g., params = "view=full". |
+| headers | Condition based on request headers. |
+| consumes | Request body media type accepted by the handler. |
+| produces | Media type that the handler can return. |
 
-Các điều kiện này giúp Spring chọn handler phù hợp. Ví dụ, hai method có thể dùng cùng path nhưng khác HTTP method hoặc khác params. Khi tạo hypermedia link, cần nhớ rằng URI là một phần của mapping; các điều kiện như HTTP method và media type có ý nghĩa riêng trong việc chọn handler.
+These conditions help Spring choose the right handler. For example, two methods can share the same path while differing in HTTP method or params. When building hypermedia links, remember that the URI is only one part of the mapping; conditions such as HTTP method and media type have their own role in handler selection.
 
-## Spring HATEOAS đọc mapping để tạo link
+## Spring HATEOAS Reads Mappings to Build Links
 
-Với Spring MVC, WebMvcLinkBuilder cung cấp linkTo(...) và methodOn(...). methodOn tạo proxy để tham chiếu controller method và ghi nhận các đối số. linkTo sử dụng thông tin method cùng mapping Spring MVC để tạo URI.
+For Spring MVC, WebMvcLinkBuilder provides linkTo(...) and methodOn(...). methodOn creates a proxy to reference the controller method and capture arguments. linkTo uses the method metadata and Spring MVC mappings to build the URI.
 
 ~~~java
 import java.util.UUID;
@@ -64,15 +64,15 @@ Link self = linkTo(methodOn(OrderController.class)
         .withSelfRel();
 ~~~
 
-methodOn không thực thi phần thân findById, không gọi service và không truy vấn cơ sở dữ liệu. Nó chỉ tạo lời gọi proxy để Spring HATEOAS biết method nào được tham chiếu và các giá trị tham số tương ứng. linkTo sau đó kết hợp mapping cấp class, mapping cấp method và giá trị path variable để tạo href.
+methodOn does not execute the findById body, does not call services, and does not query the database. It merely creates a proxy call so Spring HATEOAS knows which method is referenced and its argument values. linkTo then combines the class-level mapping, method-level mapping, and path variable values to produce the href.
 
-Nếu mapping được đổi từ /api/orders thành /api/v2/orders, link được tạo từ method vẫn theo mapping mới sau khi ứng dụng cập nhật. Đây là lợi ích quan trọng so với việc tự ghép chuỗi URL trong assembler.
+If the mapping changes from /api/orders to /api/v2/orders, links generated from the method still follow the new mapping once the application updates. This is a major advantage over concatenating URL strings manually in an assembler.
 
-Khi chỉ cần link tới controller mapping cấp class, có thể dùng linkTo(OrderController.class). Khi cần URI của một handler cụ thể, đặc biệt là handler có path variable hoặc query parameter, hãy tham chiếu method bằng methodOn(...).
+When you only need a link to the controller's class-level mapping, you can use linkTo(OrderController.class). When you need the URI of a specific handler, especially one with path variables or query parameters, reference the method using methodOn(...).
 
-## Path variable và query parameter
+## Path Variables and Query Parameters
 
-Các tham số trong chữ ký method có thể tham gia vào URI theo annotation gắn trên chúng.
+Parameters in a method signature can participate in the URI according to the annotations placed on them.
 
 ~~~java
 @RestController
@@ -95,7 +95,7 @@ class OrderController {
 }
 ~~~
 
-Với path variable, truyền giá trị thực khi tham chiếu method:
+For path variables, pass the actual value when referencing the method:
 
 ~~~java
 Link self = linkTo(methodOn(OrderController.class)
@@ -103,7 +103,7 @@ Link self = linkTo(methodOn(OrderController.class)
         .withSelfRel();
 ~~~
 
-Giá trị orderId được đưa vào vị trí {orderId}. Với query parameter, các giá trị truyền vào method có thể được đưa vào query string:
+The orderId value is placed into the {orderId} placeholder. For query parameters, values passed into the method can be placed into the query string:
 
 ~~~java
 Link pendingPage = linkTo(methodOn(OrderController.class)
@@ -111,9 +111,9 @@ Link pendingPage = linkTo(methodOn(OrderController.class)
         .withRel("orders");
 ~~~
 
-Link này đại diện cho một truy vấn cụ thể, tương đương đường dẫn collection với các tham số status, page và size. Hãy kiểm tra cách tham số tùy chọn hoặc null được xử lý trong phiên bản Spring HATEOAS đang dùng và trong chữ ký endpoint của ứng dụng.
+This link represents a concrete query, equivalent to the collection path with the status, page, and size parameters. Check how optional or null parameters are handled in the Spring HATEOAS version you are using and in the application's endpoint signature.
 
-Nếu client cần tự chọn các giá trị thay vì nhận một truy vấn đã cố định, công bố URI template:
+If the client needs to choose values itself rather than receiving a fixed query, publish a URI template:
 
 ~~~java
 Link search = Link.of(
@@ -121,11 +121,11 @@ Link search = Link.of(
         "search");
 ~~~
 
-Template cho biết các biến truy vấn mà client có thể cung cấp. Các biến phải tương ứng với tham số thực tế của endpoint; không công bố sort hoặc filter nếu handler không hỗ trợ chúng. Khi ứng dụng có context path hoặc chạy sau reverse proxy, hãy tạo template từ mapping và ngữ cảnh URI phù hợp thay vì cố định một path có thể sai ở môi trường khác.
+The template indicates the query variables the client may supply. Variables must correspond to actual endpoint parameters; do not advertise sort or filter if the handler does not support them. When the application uses a context path or runs behind a reverse proxy, derive the template from mappings and appropriate URI context instead of hardcoding a path that may be wrong in another environment.
 
-## Những tham số không trở thành URI
+## Parameters That Do Not Become Part of the URI
 
-Không phải mọi tham số của handler đều được đưa vào href:
+Not every handler parameter is placed into the href:
 
 ~~~java
 @PostMapping(
@@ -140,12 +140,12 @@ ResponseEntity<Void> cancel(
 }
 ~~~
 
-- orderId được dùng để tạo path.
-- CancelOrderRequest là request body, không được serialize vào URI.
-- X-Request-Id là request header, không phải path hay query parameter.
-- consumes quy định media type của body mà endpoint chấp nhận; nó không phải một phần của href.
+- orderId is used to build the path.
+- CancelOrderRequest is the request body and is not serialized into the URI.
+- X-Request-Id is a request header, not a path or query parameter.
+- consumes specifies the body media type accepted by the endpoint; it is not part of the href.
 
-Khi tham chiếu method có request body để tạo link, có thể truyền null ở vị trí body:
+When referencing a method that has a request body to build a link, you can pass null in the body position:
 
 ~~~java
 Link cancel = linkTo(methodOn(OrderController.class)
@@ -153,11 +153,11 @@ Link cancel = linkTo(methodOn(OrderController.class)
         .withRel("cancel");
 ~~~
 
-Các giá trị null ở đây chỉ để tham chiếu method mapping. methodOn không gửi request body hoặc request header. Client sẽ cung cấp body và header cần thiết khi thực hiện request thực tế. Không truyền dữ liệu bí mật hoặc payload vào URI.
+The null values here only serve to reference the method mapping. methodOn does not send a request body or request headers. The client will supply the necessary body and headers when making the actual request. Never pass secrets or payloads in the URI.
 
-## Một URI có thể phục vụ nhiều HTTP method
+## One URI Can Serve Multiple HTTP Methods
 
-Request mapping có thể định nghĩa nhiều handler cùng một đường dẫn nhưng khác HTTP method:
+Request mappings can define multiple handlers with the same path but different HTTP methods:
 
 ~~~java
 @GetMapping("/{orderId}")
@@ -173,9 +173,9 @@ OrderResponse update(
 }
 ~~~
 
-Cả hai handler đều dùng path /api/orders/{orderId}. Một URI đơn lẻ không nói cho client biết nên gửi GET hay PATCH. Trong HAL, Link thông thường chủ yếu công bố href và relation; relation như self hoặc edit không tự mang ý nghĩa HTTP method bắt buộc.
+Both handlers use the /api/orders/{orderId} path. A single URI does not tell the client whether to send GET or PATCH. In HAL, a standard Link mainly exposes href and relation; relations such as self or edit do not by themselves enforce an HTTP method.
 
-Nếu client cần biết method và dữ liệu đầu vào, dùng affordance. Spring HATEOAS cho phép gắn affordance được suy ra từ method mapping:
+If the client needs to know the method and input data, use affordances. Spring HATEOAS lets you attach affordances derived from method mappings:
 
 ~~~java
 import org.springframework.hateoas.Link;
@@ -191,28 +191,28 @@ Link self = linkTo(methodOn(OrderController.class)
                 .update(orderId, null)));
 ~~~
 
-Affordance mô tả thao tác PATCH dựa trên mapping và chữ ký method update. Khi được serialize bằng định dạng hỗ trợ affordance như HAL-FORMS, response có thể cung cấp thông tin về method và các thuộc tính đầu vào. HAL JSON cơ bản không tự biểu diễn đầy đủ form hoặc request schema chỉ vì link được tạo từ một method.
+The affordance describes the PATCH operation based on the mapping and signature of the update method. When serialized using an affordance-capable format like HAL-FORMS, the response can provide information about the method and input properties. Basic HAL JSON does not automatically represent full forms or request schemas just because a link was built from a method.
 
-Đối với thao tác POST như hủy đơn hàng, có thể tạo link riêng và gắn affordance tương tự. Hãy chọn relation có ý nghĩa, ví dụ cancel, và công bố link khi trạng thái nghiệp vụ hiện tại cho phép. Server vẫn phải xác thực, phân quyền và kiểm tra trạng thái mới nhất khi nhận request.
+For POST operations such as order cancellation, you can create a separate link and attach an affordance similarly. Choose a meaningful relation, such as cancel, and publish the link when the current business state permits it. The server must still authenticate, authorize, and verify the latest state when receiving the request.
 
-## Mapping conditions và giới hạn của Link
+## Mapping Conditions and Limitations of Links
 
-Một request mapping có thể giới hạn theo params, headers, consumes hoặc produces. Những điều kiện này giúp Spring MVC chọn đúng handler nhưng không phải tất cả đều được biểu diễn trong URI:
+A request mapping can constrain by params, headers, consumes, or produces. These conditions help Spring MVC select the right handler, though not all of them are represented in the URI:
 
-- Điều kiện path được thể hiện trực tiếp trong href.
-- Path variable được thay bằng giá trị khi tạo link cụ thể.
-- Query parameter có thể được đưa vào href hoặc công bố dưới dạng URI template.
-- HTTP method được xác định bởi handler và có thể được mô tả thêm qua affordance.
-- consumes và produces liên quan đến media type của request/response; chúng không trở thành path segment.
-- Điều kiện header có thể yêu cầu client gửi header phù hợp; href đơn thuần không mô tả đầy đủ yêu cầu này.
+- Path conditions appear directly in the href.
+- Path variables are substituted with values when building a concrete link.
+- Query parameters can be included in the href or published as a URI template.
+- The HTTP method is defined by the handler and can be further described via affordances.
+- consumes and produces relate to request/response media types; they do not become path segments.
+- Header conditions may require clients to send matching headers; a bare href does not fully describe this requirement.
 
-Ví dụ, nếu handler chỉ nhận request có header X-API-Version: 2, một link thông thường không tự bảo đảm client biết header đó. Hãy công bố yêu cầu qua tài liệu hoặc cơ chế affordance/profile thích hợp, đồng thời kiểm thử endpoint với header bắt buộc.
+For example, if a handler only accepts requests with header X-API-Version: 2, a plain link does not by itself ensure clients know about that header. Document the requirement or expose it via appropriate affordance/profile mechanisms, and test the endpoint with the required header.
 
-Không nên coi việc tạo được href là bằng chứng request chắc chắn được chấp nhận. Handler có thể từ chối request do sai HTTP method, media type, header, quyền truy cập hoặc trạng thái nghiệp vụ.
+Do not treat successfully generating an href as proof that a request will be accepted. The handler can reject requests due to wrong HTTP method, media type, headers, access permissions, or business state.
 
-## Tổ chức controller links trong assembler
+## Organizing Controller Links in an Assembler
 
-Assembler chuyển domain object thành representation và dùng method mapping để tạo các links nhất quán:
+An assembler converts a domain object into a representation and uses method mappings to create consistent links:
 
 ~~~java
 import org.springframework.hateoas.EntityModel;
@@ -248,13 +248,13 @@ class OrderModelAssembler {
 }
 ~~~
 
-Assembler dùng cùng mapping với controller để tạo self và collection links. Link cancel chỉ được thêm khi trạng thái đơn hàng cho phép; affordance bổ sung thông tin về thao tác POST. Nếu chữ ký controller thay đổi, các lời gọi methodOn trong assembler cần được cập nhật tương ứng, và compiler/test có thể giúp phát hiện sai lệch.
+The assembler uses the same mappings as the controller to create self and collection links. The cancel link is added only when the order state permits it; the affordance adds information about the POST operation. If the controller signature changes, methodOn calls in the assembler must be updated accordingly, and the compiler/tests help detect discrepancies.
 
-Không đặt quy tắc nghiệp vụ trong link builder. Service/domain quyết định đơn hàng có thể hủy hay không; assembler phản ánh quyết định đó bằng việc công bố hoặc ẩn link; controller tiếp nhận request và gọi use case để kiểm tra lại.
+Do not place business rules inside link builders. The service/domain decides whether an order can be cancelled; the assembler reflects that decision by exposing or omitting the link; the controller receives the request and invokes the use case to re-validate.
 
-## Kiểm thử mapping và link
+## Testing Mappings and Links
 
-MockMvc có thể kiểm tra href trong response HAL để xác nhận link được tạo theo mapping:
+MockMvc can assert on href values in HAL responses to confirm links are generated from mappings:
 
 ~~~java
 import static org.hamcrest.Matchers.endsWith;
@@ -273,34 +273,34 @@ mockMvc.perform(get("/api/orders/{orderId}", orderId)
                 .value(endsWith("/api/orders/" + orderId + "/cancellation")));
 ~~~
 
-Nên bổ sung các trường hợp:
+Add test cases for:
 
-- Đổi path ở cấp class hoặc method và xác nhận href phản ánh mapping mới.
-- Xác minh path variable và query parameter được đưa vào đúng vị trí.
-- Xác minh link action không xuất hiện khi trạng thái không cho phép.
-- Xác minh affordance hoặc HAL-FORMS mô tả đúng method và input nếu client dựa vào chúng.
-- Xác minh request thực tế vẫn bị từ chối khi sai header, media type, quyền hoặc trạng thái.
+- Changing the class-level or method-level path and confirming the href reflects the new mapping.
+- Verifying path variables and query parameters are placed in the right positions.
+- Verifying action links do not appear when state does not permit them.
+- Verifying affordances or HAL-FORMS describe the right method and inputs if clients rely on them.
+- Verifying actual requests are still rejected when headers, media type, permissions, or state are invalid.
 
-Nếu test chạy dưới context path hoặc reverse proxy, tránh phụ thuộc vào host tuyệt đối cố định. Có thể kiểm tra phần path hoặc cấu hình request context và forwarded headers để assertion khớp với môi trường.
+If tests run under a context path or reverse proxy, avoid depending on a fixed absolute host. You can assert on path segments or configure the request context and forwarded headers so assertions match the environment.
 
-## Những lỗi thường gặp
+## Common Mistakes
 
-- **Ghép URL từ chuỗi:** mapping đổi có thể khiến link trong assembler lỗi thời. Dùng linkTo(methodOn(...)).
-- **Nghĩ rằng methodOn gọi controller:** methodOn tạo proxy để ghi nhận method và đối số; nó không thực thi nghiệp vụ.
-- **Cho rằng href chứa HTTP method:** URI xác định đích; method là một phần khác của request. Dùng affordance khi cần mô tả thao tác.
-- **Đưa request body vào href:** body không thuộc URI. Truyền null khi tham chiếu mapping có @RequestBody.
-- **Bỏ qua query parameter:** link có thể trỏ tới collection nhưng làm mất bộ lọc hoặc trang hiện tại. Truyền tham số hoặc công bố template đúng hợp đồng.
-- **Coi consumes/produces là path:** đây là điều kiện media type, không phải thành phần đường dẫn.
-- **Công bố action mà không kiểm tra trạng thái:** assembler lọc link theo trạng thái, nhưng endpoint vẫn phải xác minh lại khi request đến.
-- **Bỏ qua điều kiện header hoặc proxy:** href có thể đúng nhưng request vẫn thất bại nếu client thiếu header hoặc absolute URI được tạo từ host nội bộ.
+- **Concatenating URLs from strings:** mapping changes can leave links in assemblers outdated. Use linkTo(methodOn(...)).
+- **Thinking methodOn calls the controller:** methodOn creates a proxy to record the method and arguments; it does not execute business logic.
+- **Assuming href contains the HTTP method:** the URI identifies the destination; the method is a separate part of the request. Use affordances when operations need to be described.
+- **Putting the request body in the href:** the body does not belong in the URI. Pass null when referencing a mapping with @RequestBody.
+- **Ignoring query parameters:** a link may point to the collection while dropping active filters or pages. Pass parameters or publish a template matching the contract.
+- **Treating consumes/produces as paths:** these are media type conditions, not path segments.
+- **Publishing actions without checking state:** assemblers filter links by state, yet endpoints must still re-verify when requests arrive.
+- **Ignoring header or proxy conditions:** the href may look right while requests still fail if clients omit required headers or absolute URIs are built from an internal host.
 
-## Quy trình xây controller links
+## Workflow for Building Controller Links
 
-1. Xác định handler method và các điều kiện mapping của endpoint.
-2. Dùng methodOn để tham chiếu method với đúng kiểu, thứ tự và giá trị tham số.
-3. Dùng linkTo để tạo URI từ mapping; chọn relation phù hợp cho tài nguyên hoặc hành động.
-4. Công bố query parameter cụ thể hoặc URI template tùy khả năng client cần khám phá.
-5. Dùng affordance khi client cần biết HTTP method hoặc dữ liệu đầu vào; chọn media type hypermedia hỗ trợ affordance.
-6. Kiểm thử href, relation, affordance và hành vi request với các điều kiện mapping thực tế.
+1. Identify the handler method and the endpoint's mapping conditions.
+2. Use methodOn to reference the method with the right parameter types, order, and values.
+3. Use linkTo to generate the URI from the mapping; pick an appropriate relation for the resource or action.
+4. Publish concrete query parameters or a URI template depending on what clients need to discover.
+5. Use affordances when clients need to know the HTTP method or input data; select a hypermedia media type supporting affordances.
+6. Test hrefs, relations, affordances, and request behavior against actual mapping conditions.
 
-Request mapping là nguồn định nghĩa endpoint trong Spring MVC; controller links là cách đưa các endpoint đó vào representation hypermedia. Khi tạo links từ method mapping và bổ sung affordance đúng chỗ, Spring HATEOAS giúp client khám phá URI và thao tác khả dụng theo hợp đồng API mà server công bố.
+Request mappings are the source of endpoint definitions in Spring MVC; controller links are how those endpoints are surfaced in hypermedia representations. By building links from method mappings and adding affordances in the right places, Spring HATEOAS helps clients discover URIs and available operations in line with the server's published API contract.

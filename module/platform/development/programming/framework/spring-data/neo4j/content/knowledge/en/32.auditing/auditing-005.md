@@ -1,27 +1,27 @@
-# Kích hoạt @EnableReactiveNeo4jAuditing và ReactiveAuditorAware
+# Enabling @EnableReactiveNeo4jAuditing and ReactiveAuditorAware
 
-Spring Data Neo4j (SDN) hỗ trợ auditing để tự động ghi nhận ai đã tạo hoặc sửa entity và thời điểm thao tác diễn ra. Trong ứng dụng reactive, auditing cần được kích hoạt bằng `@EnableReactiveNeo4jAuditing`; thông tin người thực hiện được cung cấp qua `ReactiveAuditorAware<T>`. Interface này trả về `Mono<T>`, cho phép SDN lấy auditor từ reactive context mà không chặn thread.
+Spring Data Neo4j (SDN) supports auditing to automatically record who created or modified an entity and when the operation occurred. In reactive applications, auditing must be enabled with `@EnableReactiveNeo4jAuditing`; the actor information is provided via `ReactiveAuditorAware<T>`. This interface returns a `Mono<T>`, allowing SDN to retrieve the auditor from the reactive context without blocking threads.
 
-Auditing giúp entity có metadata về nguồn gốc và lần cập nhật gần nhất. Ví dụ, một node `Person` có thể lưu `createdBy`, `createdDate`, `lastModifiedBy` và `lastModifiedDate`. Các giá trị được điền khi entity đi qua reactive persistence của SDN. Cơ chế này phù hợp để theo dõi metadata hiện tại của entity; nếu cần lịch sử mọi thay đổi, ứng dụng vẫn cần một audit log hoặc event store riêng.
+Auditing gives entities metadata about their origin and most recent update. For example, a `Person` node can store `createdBy`, `createdDate`, `lastModifiedBy`, and `lastModifiedDate`. Values are populated when the entity passes through SDN's reactive persistence. This mechanism is suitable for tracking an entity's current metadata; if you need a history of all changes, the application still needs a separate audit log or event store.
 
-## 1. Auditing ghi nhận những thông tin nào?
+## 1. What Information Does Auditing Record?
 
-Spring Data cung cấp bốn annotation chính:
+Spring Data provides four main annotations:
 
-| Annotation | Ý nghĩa | Thời điểm cập nhật |
+| Annotation | Meaning | When Updated |
 |---|---|---|
-| `@CreatedBy` | Principal tạo entity | Khi entity được tạo |
-| `@CreatedDate` | Thời điểm tạo entity | Khi entity được tạo |
-| `@LastModifiedBy` | Principal sửa entity gần nhất | Khi tạo hoặc cập nhật tùy cấu hình |
-| `@LastModifiedDate` | Thời điểm sửa entity gần nhất | Khi tạo hoặc cập nhật tùy cấu hình |
+| `@CreatedBy` | Principal who created the entity | When the entity is created |
+| `@CreatedDate` | Timestamp when the entity was created | When the entity is created |
+| `@LastModifiedBy` | Principal who last modified the entity | On creation or update depending on configuration |
+| `@LastModifiedDate` | Timestamp when the entity was last modified | On creation or update depending on configuration |
 
-Các annotation nằm trong package `org.springframework.data.annotation`. Có thể dùng riêng từng annotation tùy nhu cầu. Nếu ứng dụng chỉ cần thời gian tạo và sửa, không cần triển khai `AuditorAware` hoặc `ReactiveAuditorAware`; hai interface này chỉ cần khi muốn điền principal cho `@CreatedBy` hoặc `@LastModifiedBy`.
+The annotations reside in the `org.springframework.data.annotation` package. Each annotation can be used independently as needed. If the application only needs creation and modification timestamps, there is no need to implement `AuditorAware` or `ReactiveAuditorAware`; these two interfaces are only required when you want to populate the principal for `@CreatedBy` or `@LastModifiedBy`.
 
-Auditing metadata thường là các property scalar như username, user ID và `Instant`. Generic type của auditor phải tương thích với kiểu của property được đánh dấu `@CreatedBy` và `@LastModifiedBy`. Dùng một định danh ổn định như user ID hoặc username thường đơn giản hơn việc lưu trực tiếp đối tượng `Authentication`.
+Auditing metadata typically consists of scalar properties such as username, user ID, and `Instant`. The auditor's generic type must be compatible with the type of properties annotated with `@CreatedBy` and `@LastModifiedBy`. Using a stable identifier such as a user ID or username is usually simpler than storing the `Authentication` object directly.
 
-## 2. Kích hoạt reactive auditing
+## 2. Enabling Reactive Auditing
 
-Đặt `@EnableReactiveNeo4jAuditing` trên một lớp cấu hình được Spring scan:
+Place `@EnableReactiveNeo4jAuditing` on a configuration class scanned by Spring:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -33,9 +33,9 @@ public class Neo4jReactiveAuditingConfiguration {
 }
 ~~~
 
-Annotation thuộc package `org.springframework.data.neo4j.config` và được cung cấp từ Spring Data Neo4j 6.0. Nó đăng ký hạ tầng auditing dùng reactive infrastructure cho entity SDN.
+This annotation belongs to the `org.springframework.data.neo4j.config` package and has been available since Spring Data Neo4j 6.0. It registers the auditing infrastructure using reactive infrastructure for SDN entities.
 
-Khi cần ghi nhận người tạo hoặc người sửa, hãy khai báo thêm bean `ReactiveAuditorAware<T>` và trỏ tới bean đó bằng thuộc tính `auditorAwareRef`. Ví dụ:
+When you need to record the creator or modifier, also declare a `ReactiveAuditorAware<T>` bean and point to it using the `auditorAwareRef` attribute. Example:
 
 ~~~java
 @Configuration
@@ -46,13 +46,13 @@ public class Neo4jReactiveAuditingConfiguration {
 }
 ~~~
 
-Tên `reactiveAuditorAware` phải trùng tên bean được đăng ký trong application context. Nếu chỉ cần date metadata, có thể bật auditing mà không cần cung cấp auditor bean.
+The name `reactiveAuditorAware` must match the bean name registered in the application context. If only date metadata is needed, auditing can be enabled without providing an auditor bean.
 
-Không dùng `@EnableNeo4jAuditing` cho reactive persistence path. Annotation đó bật auditing imperative và sử dụng `AuditorAware<T>` trả về `Optional<T>`. Với reactive repository, hãy dùng `@EnableReactiveNeo4jAuditing` cùng `ReactiveAuditorAware<T>`.
+Do not use `@EnableNeo4jAuditing` for the reactive persistence path. That annotation enables imperative auditing and uses `AuditorAware<T>` returning `Optional<T>`. For reactive repositories, use `@EnableReactiveNeo4jAuditing` along with `ReactiveAuditorAware<T>`.
 
-## 3. Khai báo auditing metadata trên entity
+## 3. Declaring Auditing Metadata on Entities
 
-Ví dụ một entity `Person` lưu thông tin người tạo, người sửa và thời gian:
+Example of a `Person` entity storing creator, modifier, and timestamp information:
 
 ~~~java
 import java.time.Instant;
@@ -123,11 +123,11 @@ public class Person {
 }
 ~~~
 
-SDN auditing sẽ điền các property được đánh dấu khi entity được lưu qua reactive repository hoặc reactive template. Không tự đặt `createdDate` hoặc `lastModifiedDate` trong service nếu muốn auditing quản lý nhất quán. Với domain model bất biến, hãy bảo đảm mapping model hỗ trợ việc tạo instance mới với các giá trị auditing được áp dụng.
+SDN auditing populates the annotated properties when the entity is saved via a reactive repository or reactive template. Do not manually set `createdDate` or `lastModifiedDate` in services if you want auditing to manage them consistently. For immutable domain models, ensure the mapping model supports creating new instances with auditing values applied.
 
-## 4. Triển khai ReactiveAuditorAware<T>
+## 4. Implementing ReactiveAuditorAware<T>
 
-`ReactiveAuditorAware<T>` thuộc package `org.springframework.data.domain`. Interface có một phương thức `getCurrentAuditor()` trả về `Mono<T>`:
+`ReactiveAuditorAware<T>` belongs to the `org.springframework.data.domain` package. The interface has a single method `getCurrentAuditor()` returning `Mono<T>`:
 
 ~~~java
 import org.springframework.data.domain.ReactiveAuditorAware;
@@ -143,13 +143,13 @@ public class CurrentUserAuditorAware
 }
 ~~~
 
-Ví dụ trên dùng một auditor cố định để minh họa hợp đồng interface. Trong ứng dụng thật, giá trị thường đến từ người dùng đã xác thực hoặc một định danh hệ thống của tác vụ nền. Generic `String` có nghĩa các property `@CreatedBy` và `@LastModifiedBy` trong entity cũng nên nhận giá trị kiểu `String`.
+The example above uses a fixed auditor to illustrate the interface contract. In real applications, the value typically comes from the authenticated user or a system identifier for a background task. The `String` generic means `@CreatedBy` and `@LastModifiedBy` properties in the entity should also accept `String` values.
 
-`Mono.just("system")` không phải cách triển khai phù hợp cho mọi request. Nếu dùng một giá trị cố định cho toàn ứng dụng, mọi entity sẽ có cùng auditor và mất thông tin người thực hiện. Hãy lấy principal từ ngữ cảnh xác thực của request hoặc một định danh hệ thống riêng cho tác vụ nền.
+`Mono.just("system")` is not an appropriate implementation for all requests. Using a single fixed value across the application gives every entity the same auditor and loses information about who performed the action. Retrieve the principal from the request's authentication context or a dedicated system identifier for background tasks.
 
-## 5. Lấy auditor từ Spring Security reactive context
+## 5. Retrieving the Auditor from the Spring Security Reactive Context
 
-Trong ứng dụng WebFlux dùng Spring Security reactive, thông tin xác thực được lưu trong Reactor Context. Dùng `ReactiveSecurityContextHolder` để lấy `Authentication`; không đọc `SecurityContextHolder` imperative hoặc `ThreadLocal` trong reactive flow.
+In a WebFlux application using reactive Spring Security, authentication info is stored in the Reactor Context. Use `ReactiveSecurityContextHolder` to obtain `Authentication`; do not read the imperative `SecurityContextHolder` or `ThreadLocal` in a reactive flow.
 
 ~~~java
 import org.springframework.data.domain.ReactiveAuditorAware;
@@ -176,20 +176,20 @@ public class SecurityReactiveAuditorAware
 }
 ~~~
 
-Luồng xử lý:
+Processing flow:
 
-1. `ReactiveSecurityContextHolder.getContext()` lấy security context từ Reactor Context.
-2. `map(SecurityContext::getAuthentication)` lấy principal đã xác thực.
-3. `filter(Authentication::isAuthenticated)` loại authentication chưa được xác thực.
-4. Bộ lọc `AnonymousAuthenticationToken` loại principal anonymous nếu ứng dụng bật anonymous authentication.
-5. `getName()` lấy tên principal; `Mono.justOrEmpty` xử lý trường hợp không có tên.
-6. `filter` cuối loại chuỗi rỗng.
+1. `ReactiveSecurityContextHolder.getContext()` retrieves the security context from the Reactor Context.
+2. `map(SecurityContext::getAuthentication)` retrieves the authenticated principal.
+3. `filter(Authentication::isAuthenticated)` filters out unauthenticated instances.
+4. The `AnonymousAuthenticationToken` filter excludes anonymous principals if the application enables anonymous authentication.
+5. `getName()` extracts the principal name; `Mono.justOrEmpty` handles missing names.
+6. The final `filter` excludes blank strings.
 
-Nếu không có security context hoặc không có principal hợp lệ, publisher kết thúc rỗng. Đây là tín hiệu auditor chưa xác định. Không tự biến anonymous thành người dùng đã đăng nhập.
+If there is no security context or no valid principal, the publisher completes empty. This signals an undetermined auditor. Do not automatically treat anonymous users as logged-in users.
 
-## 6. Đăng ký auditor bean và bật annotation
+## 6. Registering the Auditor Bean and Enabling the Annotation
 
-Kết hợp auditor với cấu hình reactive auditing:
+Combining the auditor with reactive auditing configuration:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -211,29 +211,29 @@ public class Neo4jReactiveAuditingConfiguration {
 }
 ~~~
 
-Tên bean mặc định được suy ra từ tên method `reactiveAuditorAware`; giá trị `auditorAwareRef` phải khớp chính xác. Có thể dùng `@Component` cho implementation thay vì `@Bean`, miễn là bean được phát hiện và tên tham chiếu chính xác.
+The default bean name is derived from the `reactiveAuditorAware` method name; the `auditorAwareRef` value must match exactly. You can use `@Component` on the implementation instead of `@Bean`, as long as the bean is discovered and the referenced name matches.
 
-Các thuộc tính đáng chú ý của `@EnableReactiveNeo4jAuditing`:
+Notable attributes of `@EnableReactiveNeo4jAuditing`:
 
-| Thuộc tính | Mặc định | Tác dụng |
+| Attribute | Default | Effect |
 |---|---:|---|
-| `auditorAwareRef` | Chuỗi rỗng | Tên bean cung cấp auditor hiện tại |
-| `modifyOnCreate` | `true` | Điền metadata sửa đổi ngay khi tạo entity |
-| `setDates` | `true` | Bật cập nhật các property ngày tạo và ngày sửa |
-| `dateTimeProviderRef` | Chuỗi rỗng | Tên bean `DateTimeProvider` tùy chỉnh nguồn thời gian |
+| `auditorAwareRef` | Empty string | Name of the bean providing the current auditor |
+| `modifyOnCreate` | `true` | Populate modification metadata upon entity creation |
+| `setDates` | `true` | Enable updating creation and modification date properties |
+| `dateTimeProviderRef` | Empty string | Name of a `DateTimeProvider` bean customizing the time source |
 
-Nếu muốn `lastModifiedBy` và `lastModifiedDate` có giá trị ngay từ lần tạo đầu tiên, giữ `modifyOnCreate = true`. Nếu chỉ muốn điền các trường modified sau lần cập nhật tiếp theo, đặt thuộc tính này thành `false`.
+If you want `lastModifiedBy` and `lastModifiedDate` populated from initial creation, keep `modifyOnCreate = true`. If you only want modified fields populated after subsequent updates, set this attribute to `false`.
 
-## 7. Phân biệt auditor và date time provider
+## 7. Distinguishing Auditor and DateTimeProvider
 
-Auditor trả lời câu hỏi “ai thực hiện thao tác?”. Date time provider trả lời câu hỏi “thời điểm hiện tại là khi nào?”. Đây là hai nguồn dữ liệu riêng:
+The auditor answers "who performed the operation?". The date-time provider answers "what time is it now?". These are two separate data sources:
 
-- `ReactiveAuditorAware<T>` cung cấp giá trị cho `@CreatedBy` và `@LastModifiedBy`.
-- `DateTimeProvider` cung cấp thời gian cho `@CreatedDate` và `@LastModifiedDate`.
+- `ReactiveAuditorAware<T>` provides values for `@CreatedBy` and `@LastModifiedBy`.
+- `DateTimeProvider` provides timestamps for `@CreatedDate` and `@LastModifiedDate`.
 
-Ứng dụng chỉ theo dõi thời gian có thể bật auditing mà không cần `ReactiveAuditorAware`. Nếu muốn kiểm soát clock để kiểm thử hoặc dùng một nguồn thời gian riêng, khai báo `DateTimeProvider` và chỉ định `dateTimeProviderRef`.
+Applications tracking only timestamps can enable auditing without needing a `ReactiveAuditorAware`. If you want to control the clock for testing or use a custom time source, declare a `DateTimeProvider` and specify `dateTimeProviderRef`.
 
-Ví dụ cấu hình provider dùng clock của Java:
+Example configuration for a provider using Java's clock:
 
 ~~~java
 import java.time.Clock;
@@ -259,47 +259,47 @@ public class AuditTimeConfiguration {
 }
 ~~~
 
-Khi dùng provider này, thêm `dateTimeProviderRef = "auditDateTimeProvider"` vào `@EnableReactiveNeo4jAuditing`. `DateTimeProvider` là SPI cung cấp thời gian; nó không thay thế `ReactiveAuditorAware` và không lấy principal từ security context.
+When using this provider, add `dateTimeProviderRef = "auditDateTimeProvider"` to `@EnableReactiveNeo4jAuditing`. `DateTimeProvider` is an SPI for supplying timestamps; it does not replace `ReactiveAuditorAware` and does not retrieve principals from the security context.
 
-## 8. Xử lý khi không có auditor
+## 8. Handling When There Is No Auditor
 
-`ReactiveAuditorAware` có thể trả về `Mono.empty()` khi không xác định được người thực hiện. Ví dụ:
+`ReactiveAuditorAware` can return `Mono.empty()` when the actor cannot be determined. For example:
 
-- Request không có người dùng đăng nhập.
-- Một tác vụ nền chạy theo lịch không gắn với user session.
-- Security context không được truyền tới publisher đang lưu entity.
-- Principal không đáp ứng điều kiện hợp lệ của ứng dụng.
+- A request without a logged-in user.
+- A scheduled background task not tied to a user session.
+- A security context not propagated to the publisher saving the entity.
+- A principal not meeting the application's validity criteria.
 
-Hãy xác định chính sách theo use case:
+Define the policy by use case:
 
-| Ngữ cảnh | Chính sách gợi ý |
+| Context | Suggested Policy |
 |---|---|
-| Request người dùng bắt buộc đăng nhập | Từ chối request ở tầng security/service nếu thiếu principal |
-| Tác vụ nền có định danh rõ | Cung cấp auditor hệ thống như `batch-import` |
-| Chỉ theo dõi ngày tạo/sửa | Không cần auditor bean |
-| Principal có thể không xác định | Cho phép `Mono.empty()` và chấp nhận trường auditor không được điền |
+| User request requiring login | Reject the request at the security/service layer if principal is missing |
+| Background task with clear identity | Supply a system auditor such as `batch-import` |
+| Tracking only creation/update dates | No auditor bean required |
+| Principal may be unknown | Allow `Mono.empty()` and accept that auditor fields remain unpopulated |
 
-Không dùng fallback `system` cho mọi trường hợp thiếu security context nếu việc đó che giấu lỗi cấu hình bảo mật. Nếu có tác vụ nền, hãy phân biệt rõ nó với request người dùng và cung cấp định danh hệ thống có chủ đích.
+Do not use a `system` fallback for every missing security context case if doing so masks security misconfigurations. If you have background tasks, distinguish them clearly from user requests and provide an intentional system identifier.
 
-## 9. Reactive Context và giới hạn của ThreadLocal
+## 9. Reactive Context and ThreadLocal Limitations
 
-Reactive pipeline không bảo đảm một tác vụ luôn chạy trên cùng thread. Vì vậy, không nên lấy auditor bằng `SecurityContextHolder.getContext()` trong một reactive service rồi giả định ThreadLocal luôn chứa đúng principal.
+A reactive pipeline does not guarantee that a task always runs on the same thread. Therefore, do not retrieve the auditor using `SecurityContextHolder.getContext()` in a reactive service assuming `ThreadLocal` always holds the right principal.
 
-`ReactiveSecurityContextHolder` đọc thông tin được gắn vào Reactor Context. Để auditor hoạt động:
+`ReactiveSecurityContextHolder` reads information attached to the Reactor Context. For the auditor to work:
 
-- Các thành phần bảo mật phải đưa authentication vào reactive context.
-- Không tự tách publisher bằng `subscribe()` rồi mong context của caller được truyền sang publisher độc lập.
-- Không gọi `block()` để lấy auditor đồng bộ.
-- Giữ thao tác lưu entity trong cùng reactive pipeline để SDN có thể truy xuất context.
-- Với tác vụ nền, chủ động xác định auditor hệ thống thay vì dựa vào security context của request.
+- Security components must place the authentication into the reactive context.
+- Do not split off publishers with standalone `subscribe()` calls expecting the caller's context to propagate to an independent publisher.
+- Do not call `block()` to synchronously retrieve the auditor.
+- Keep the entity save operation within the same reactive pipeline so SDN can access the context.
+- For background tasks, explicitly determine a system auditor rather than relying on a request's security context.
 
-Việc chuyển scheduler bằng `publishOn` hoặc `subscribeOn` không đồng nghĩa Reactor Context bị mất; context được truyền theo subscriber chain, không gắn trực tiếp với thread như ThreadLocal.
+Switching schedulers via `publishOn` or `subscribeOn` does not mean the Reactor Context is lost; context propagates along the subscriber chain rather than being bound directly to a thread like `ThreadLocal`.
 
-## 10. Auditing chạy khi nào và áp dụng cho đường ghi nào?
+## 10. When Does Auditing Run and Which Write Paths Does It Cover?
 
-Auditing được áp dụng trong quá trình SDN xử lý entity trước khi persistence hoàn tất. Khi dùng reactive repository hoặc reactive template, SDN gọi reactive auditing infrastructure và chờ publisher cung cấp auditor trước khi hoàn tất việc cập nhật metadata.
+Auditing is applied while SDN processes an entity before persistence completes. When using a reactive repository or reactive template, SDN invokes the reactive auditing infrastructure and awaits the publisher supplying the auditor before completing metadata updates.
 
-Một ví dụ repository:
+Example repository:
 
 ~~~java
 import org.springframework.data.neo4j.repository.ReactiveNeo4jRepository;
@@ -309,7 +309,7 @@ public interface PersonRepository
 }
 ~~~
 
-Lưu entity qua repository:
+Saving an entity via the repository:
 
 ~~~java
 import reactor.core.publisher.Mono;
@@ -319,26 +319,26 @@ public Mono<Person> createPerson(Person person) {
 }
 ~~~
 
-Khi publisher hoàn tất, entity đã được lưu cùng các trường auditing tương ứng. Hãy tiêu thụ publisher theo cách reactive ở tầng gọi; không gọi `subscribe()` bên trong service để tự khởi chạy việc lưu.
+When the publisher completes, the entity has been saved with the corresponding auditing fields. Consume the publisher reactively at the caller layer; do not call `subscribe()` inside the service to trigger saving on its own.
 
-Nếu dùng Cypher thô qua `Neo4jClient` để `CREATE` hoặc `SET` node trực tiếp, không giả định auditing metadata tự được điền. Raw Cypher không đi qua quy trình mapping entity nơi auditing được áp dụng. Khi cần metadata trong custom Cypher, hãy truyền và cập nhật các property đó rõ ràng hoặc dùng mapping-aware persistence API.
+If using raw Cypher via `Neo4jClient` to `CREATE` or `SET` nodes directly, do not assume auditing metadata is populated automatically. Raw Cypher does not pass through the entity mapping pipeline where auditing is applied. When metadata is needed in custom Cypher, explicitly pass and update those properties or use a mapping-aware persistence API.
 
-## 11. Auditing không phải lịch sử thay đổi đầy đủ
+## 11. Auditing Is Not a Complete Change History
 
-`@CreatedBy` và `@CreatedDate` lưu thông tin tạo ban đầu. `@LastModifiedBy` và `@LastModifiedDate` lưu lần sửa gần nhất. Các trường modified sẽ được cập nhật ở những lần lưu tiếp theo; chúng không giữ lại mọi giá trị trước đó.
+`@CreatedBy` and `@CreatedDate` store initial creation information. `@LastModifiedBy` and `@LastModifiedDate` store the most recent modification. Modified fields are overwritten on subsequent saves; they do not retain all previous values.
 
-Nếu nghiệp vụ cần biết mọi lần thay đổi, ví dụ ai đã đổi tên từ giá trị nào sang giá trị nào, hãy thiết kế lịch sử riêng:
+If business requirements need to know every change—for example, who changed a name from which old value to which new value—design a dedicated history mechanism:
 
-- Tạo node audit/event cho từng thay đổi.
-- Ghi event cùng transaction nếu cần bảo đảm thay đổi graph và event cùng commit.
-- Dùng outbox nếu event phải được gửi đáng tin cậy sang hệ thống khác.
-- Xác định retention, quyền đọc và bảo vệ dữ liệu audit.
+- Create an audit/event node for each change.
+- Write the event in the same transaction if graph changes and events must commit together.
+- Use an outbox if events must be reliably published to another system.
+- Define retention, read permissions, and protection for audit data.
 
-Không dùng bốn trường auditing làm event log. Chúng chỉ cung cấp metadata hiện tại của entity.
+Do not use the four auditing fields as an event log. They only provide current entity metadata.
 
-## 12. Kiểm thử reactive auditing
+## 12. Testing Reactive Auditing
 
-Có thể kiểm thử `ReactiveAuditorAware` riêng bằng Reactor Test. Ví dụ kiểm thử trường hợp lấy auditor từ reactive security context:
+You can unit test `ReactiveAuditorAware` independently with Reactor Test. Example testing retrieving the auditor from the reactive security context:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -375,59 +375,59 @@ class SecurityReactiveAuditorAwareTest {
 }
 ~~~
 
-Đây là kiểm thử cho auditor provider; cần thêm integration test với reactive Neo4j repository để xác nhận các property `@CreatedBy`, `@LastModifiedBy`, `@CreatedDate` và `@LastModifiedDate` được lưu đúng.
+This tests the auditor provider; you also need integration tests with a reactive Neo4j repository to verify that `@CreatedBy`, `@LastModifiedBy`, `@CreatedDate`, and `@LastModifiedDate` properties are persisted properly.
 
-Các trường hợp nên kiểm thử:
+Cases to test:
 
-1. Tạo entity với principal đã xác thực: `createdBy` và `createdDate` được điền.
-2. Cập nhật entity: `lastModifiedBy` và `lastModifiedDate` phản ánh lần sửa mới nhất.
-3. Tạo entity khi `modifyOnCreate = false`: metadata modified không được điền lúc tạo.
-4. Không có security context: `ReactiveAuditorAware` phát rỗng theo chính sách.
-5. Anonymous authentication: không gán nhầm `anonymousUser` thành auditor thật.
-6. Tác vụ nền: auditor hệ thống được sử dụng đúng nếu ứng dụng cấu hình chính sách đó.
-7. Raw Cypher: xác nhận auditing không tự áp dụng nếu không qua entity mapping.
+1. Creating an entity with an authenticated principal: `createdBy` and `createdDate` are populated.
+2. Updating an entity: `lastModifiedBy` and `lastModifiedDate` reflect the most recent edit.
+3. Creating an entity when `modifyOnCreate = false`: modified metadata is not populated on creation.
+4. Missing security context: `ReactiveAuditorAware` emits empty according to policy.
+5. Anonymous authentication: `anonymousUser` is not mistakenly assigned as a real auditor.
+6. Background task: system auditor is used properly if configured by that policy.
+7. Raw Cypher: verify auditing is not automatically applied without entity mapping.
 
-## 13. Những lỗi thường gặp
+## 13. Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 |---|---|---|
-| Dùng `@EnableNeo4jAuditing` trong reactive persistence path | Cấu hình dùng auditing imperative | Dùng `@EnableReactiveNeo4jAuditing` |
-| Dùng `AuditorAware<T>` thay cho `ReactiveAuditorAware<T>` | Lấy auditor theo kiểu đồng bộ, không theo reactive context | Triển khai `ReactiveAuditorAware<T>` |
-| Sai tên `auditorAwareRef` | Không tìm thấy bean cung cấp auditor | Đối chiếu với tên bean trong application context |
-| Đọc `SecurityContextHolder` trong WebFlux | Có thể không lấy đúng principal do thread thay đổi | Dùng `ReactiveSecurityContextHolder` |
-| Trả auditor cố định cho mọi request | Mọi bản ghi có cùng người thực hiện | Lấy principal hiện tại hoặc định danh system theo use case |
-| Không xử lý `Mono.empty()` | Trường auditor có thể không được điền như mong đợi | Xác định chính sách thiếu principal |
-| Dùng `block()` trong `getCurrentAuditor()` | Chặn reactive pipeline | Trả publisher từ nguồn xác thực |
-| Kỳ vọng auditing tự chạy với raw Cypher | Metadata không được tự cập nhật qua entity mapping | Tự quản lý property hoặc dùng repository/template |
-| Dùng `@LastModifiedBy` như lịch sử đầy đủ | Chỉ còn principal sửa gần nhất | Tạo audit log/event riêng |
+| Using `@EnableNeo4jAuditing` in a reactive persistence path | Configuration uses imperative auditing | Use `@EnableReactiveNeo4jAuditing` |
+| Using `AuditorAware<T>` instead of `ReactiveAuditorAware<T>` | Retrieves auditor synchronously, ignoring reactive context | Implement `ReactiveAuditorAware<T>` |
+| Wrong `auditorAwareRef` name | Auditor provider bean cannot be found | Match against the bean name in the application context |
+| Reading `SecurityContextHolder` in WebFlux | May fail to retrieve the right principal across thread switches | Use `ReactiveSecurityContextHolder` |
+| Returning a fixed auditor for every request | All records have the same actor | Retrieve the current principal or use a system identifier per use case |
+| Not handling `Mono.empty()` | Auditor fields may remain unpopulated unexpectedly | Define a policy for missing principals |
+| Calling `block()` inside `getCurrentAuditor()` | Blocks the reactive pipeline | Return a publisher from the authentication source |
+| Expecting auditing to run automatically with raw Cypher | Metadata is not updated automatically through entity mapping | Manage properties manually or use repository/template |
+| Using `@LastModifiedBy` as full history | Only retains the most recent modifier | Create a separate audit log/event |
 
-## 14. Quy trình bật reactive auditing
+## 14. Procedure to Enable Reactive Auditing
 
-1. Đảm bảo ứng dụng dùng reactive SDN repository hoặc reactive template.
-2. Đánh dấu các property cần theo dõi bằng `@CreatedBy`, `@LastModifiedBy`, `@CreatedDate` và `@LastModifiedDate`.
-3. Thêm `@EnableReactiveNeo4jAuditing` vào lớp cấu hình được Spring scan.
-4. Nếu cần principal, tạo bean `ReactiveAuditorAware<T>` và đặt tên rõ ràng.
-5. Khai báo `auditorAwareRef` trùng tên bean.
-6. Lấy principal từ Reactor Context, thường qua `ReactiveSecurityContextHolder` trong WebFlux.
-7. Quy định hành vi khi không có auditor và cách nhận diện tác vụ nền.
-8. Dùng reactive repository/template để lưu entity và kiểm thử metadata sau khi publisher hoàn tất.
-9. Dùng audit event riêng nếu cần lịch sử đầy đủ của mọi thay đổi.
+1. Ensure the application uses reactive SDN repositories or a reactive template.
+2. Annotate tracked properties with `@CreatedBy`, `@LastModifiedBy`, `@CreatedDate`, and `@LastModifiedDate`.
+3. Add `@EnableReactiveNeo4jAuditing` to a configuration class scanned by Spring.
+4. If principal tracking is needed, create a `ReactiveAuditorAware<T>` bean with a clear name.
+5. Set `auditorAwareRef` to match the bean name.
+6. Retrieve the principal from Reactor Context, typically via `ReactiveSecurityContextHolder` in WebFlux.
+7. Define behavior when no auditor is present and how background tasks are identified.
+8. Use a reactive repository/template to save entities and verify metadata after the publisher completes.
+9. Use separate audit events if a full history of all changes is required.
 
-## 15. Tự kiểm tra
+## 15. Self-Check
 
-1. `@EnableReactiveNeo4jAuditing` có vai trò gì trong ứng dụng SDN reactive?
-2. `ReactiveAuditorAware<T>` khác `AuditorAware<T>` ở kiểu trả về và ngữ cảnh thực thi nào?
-3. Khi nào ứng dụng không cần khai báo `ReactiveAuditorAware`?
-4. Vì sao nên dùng `ReactiveSecurityContextHolder` thay cho `SecurityContextHolder` trong WebFlux?
-5. `auditorAwareRef` phải khớp với thông tin nào trong Spring context?
-6. `modifyOnCreate` ảnh hưởng ra sao đến `@LastModifiedBy` và `@LastModifiedDate`?
-7. Điều gì xảy ra khi `getCurrentAuditor()` trả `Mono.empty()`?
-8. Vì sao raw Cypher qua `Neo4jClient` không tự nhận auditing metadata?
-9. Khi nào cần audit log riêng thay vì chỉ dùng `@LastModifiedBy`?
+1. What is the role of `@EnableReactiveNeo4jAuditing` in a reactive SDN application?
+2. How does `ReactiveAuditorAware<T>` differ from `AuditorAware<T>` in return type and execution context?
+3. When does an application not need to declare a `ReactiveAuditorAware`?
+4. Why should you use `ReactiveSecurityContextHolder` instead of `SecurityContextHolder` in WebFlux?
+5. What in the Spring context must `auditorAwareRef` match?
+6. How does `modifyOnCreate` affect `@LastModifiedBy` and `@LastModifiedDate`?
+7. What happens when `getCurrentAuditor()` returns `Mono.empty()`?
+8. Why does raw Cypher via `Neo4jClient` not automatically receive auditing metadata?
+9. When is a separate audit log needed instead of relying solely on `@LastModifiedBy`?
 
-`@EnableReactiveNeo4jAuditing` kích hoạt hạ tầng auditing cho reactive SDN, còn `ReactiveAuditorAware<T>` cung cấp principal qua `Mono<T>`. Hãy lấy người thực hiện từ Reactor Context, cấu hình đúng bean reference và xác định rõ hành vi khi không có principal. Bốn trường auditing giúp biết ai tạo, ai sửa và thời điểm gần nhất; nếu cần lịch sử đầy đủ, hãy bổ sung event hoặc audit log riêng.
+`@EnableReactiveNeo4jAuditing` enables auditing infrastructure for reactive SDN, while `ReactiveAuditorAware<T>` provides the principal via `Mono<T>`. Retrieve the actor from the Reactor Context, configure the exact bean reference, and define clear behavior when no principal is available. The four auditing fields show who created, who modified, and the most recent timestamps; if a full history is required, add dedicated events or an audit log.
 
-Tài liệu tham khảo:
+References:
 
 - [Spring Data Neo4j – Auditing](https://docs.spring.io/spring-data/neo4j/reference/faq.html)
 - [EnableReactiveNeo4jAuditing API](https://docs.spring.io/spring-data/neo4j/reference/api/java/org/springframework/data/neo4j/config/EnableReactiveNeo4jAuditing.html)

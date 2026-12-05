@@ -1,20 +1,20 @@
-# `exp`, `nbf` và khoảng lệch thời gian cho phép khi kiểm thử JWT
+# `exp`, `nbf`, and Allowed Clock Skew When Testing JWTs
 
-Trong chương **JWT và token thực** của module **SPRING_SECURITY_TESTING**, người học không chỉ cần kiểm tra một request có được phép truy cập hay không, mà còn phải chứng minh ứng dụng **thực sự từ chối JWT chưa đến thời điểm sử dụng hoặc đã quá hạn**. Bài này tập trung vào ba yếu tố liên quan trực tiếp đến kiểm tra thời gian của token: claim `exp`, claim `nbf` và **clock skew/leeway** (khoảng sai lệch thời gian được chấp nhận).
+In the **JWT and Real Tokens** chapter of the **SPRING_SECURITY_TESTING** module, learners need not only to check whether a request is allowed access, but also to prove that the application **actually rejects JWTs that are not yet valid or have already expired**. This lesson focuses on three factors directly tied to token time validation: the `exp` claim, the `nbf` claim, and **clock skew/leeway** (the tolerated time drift window).
 
-Module sử dụng `spring-security-test` trên cả **Servlet** và **Reactive**, với `MockMvc`, `WebTestClient`, `SecurityContext`, `@WithMockUser` và JWT/OAuth2/OIDC giả lập. Tuy nhiên, mục tiêu kiểm chứng `exp`/`nbf` đòi hỏi phân biệt rõ **test phân quyền với danh tính giả lập** và **test đường đi xác thực một bearer token đã ký**. Chỉ cách thứ hai, hoặc kiểm thử trực tiếp validator thật, mới chứng minh được chính sách thời gian của JWT.
+The module uses `spring-security-test` on both **Servlet** and **Reactive**, with `MockMvc`, `WebTestClient`, `SecurityContext`, `@WithMockUser`, and mocked JWT/OAuth2/OIDC identities. However, verifying `exp`/`nbf` requires clearly distinguishing **authorization tests with a mocked identity** from **tests of the authentication path for a signed bearer token**. Only the second approach—or testing the real validator directly—proves the JWT timing policy.
 
-## 1. `exp`, `nbf`, `iat` mang ý nghĩa gì?
+## 1. What Do `exp`, `nbf`, and `iat` Mean?
 
-Theo mô hình JWT (RFC 7519), các claim thời gian thường được biểu diễn dưới dạng **NumericDate**: số giây kể từ `1970-01-01T00:00:00Z` (UTC), không phải chuỗi giờ địa phương. Một số thư viện hỗ trợ phần giây thập phân; trong test Java, dùng `Instant` và chỉ định rõ múi giờ UTC để tránh phụ thuộc máy chạy.
+According to the JWT model (RFC 7519), time claims are typically represented as a **NumericDate**: the number of seconds since `1970-01-01T00:00:00Z` (UTC), not local-time strings. Some libraries support fractional seconds; in Java tests, use `Instant` and explicitly specify UTC to avoid depending on the host machine's timezone.
 
-| Claim | Ý nghĩa | Chính sách điển hình |
+| Claim | Meaning | Typical Policy |
 | --- | --- | --- |
-| `exp` (*expiration time*) | Thời điểm sau đó JWT không còn được chấp nhận | Chỉ chấp nhận trước mốc hết hạn, có thể dung sai một khoảng leeway có chủ đích |
-| `nbf` (*not before*) | Thời điểm sớm nhất JWT được chấp nhận | Không chấp nhận JWT trước mốc này, có thể dung sai leeway có chủ đích |
-| `iat` (*issued at*) | Thời điểm phát hành JWT | Phục vụ kiểm toán, tính tuổi token và các chính sách bổ sung; **không đồng nghĩa `nbf`** |
+| `exp` (*expiration time*) | Time after which the JWT is no longer accepted | Accept only before expiration, optionally tolerating an intentional leeway window |
+| `nbf` (*not before*) | Earliest time at which the JWT is accepted | Do not accept the JWT before this timestamp, optionally tolerating an intentional leeway window |
+| `iat` (*issued at*) | Time at which the JWT was issued | Used for auditing, token age calculation, and additional policies; **not synonymous with `nbf`** |
 
-Ví dụ payload minh họa (không phải một token đã ký):
+Illustrative payload example (not a signed token):
 
 ```json
 {
@@ -28,71 +28,71 @@ Ví dụ payload minh họa (không phải một token đã ký):
 }
 ```
 
-Ở đây, `exp - nbf = 300` giây, tức khoảng năm phút theo đồng hồ UTC. Tên `sub`, `iss`, `aud` và `scope` là dữ liệu kiểm thử, không định danh người dùng thực. Khi soạn test, nên tạo giá trị thời gian bằng `Instant`, rồi để thư viện JWT chuyển thành NumericDate; tránh tự gõ epoch seconds mà không đối chiếu.
+Here, `exp - nbf = 300` seconds, or roughly five minutes on the UTC clock. The values `sub`, `iss`, `aud`, and `scope` are test data, not real user identities. When writing tests, construct timestamps with `Instant` and let the JWT library convert them into NumericDate values; avoid typing raw epoch seconds by hand without cross-checking.
 
-**Phân biệt quan trọng:** `exp` và `nbf` không xác nhận token được ký bởi ai. JWT có thời gian hợp lệ nhưng chữ ký sai, `iss` không đáng tin hoặc `aud` sai vẫn phải bị từ chối theo chính sách của ứng dụng. Ngược lại, JWT có chữ ký hợp lệ nhưng `exp` đã quá hạn cũng không được cho phép chỉ vì signer được tin cậy.
+**Important distinction:** `exp` and `nbf` do not establish who signed the token. A JWT with valid timestamps but a bad signature, untrusted `iss`, or wrong `aud` must still be rejected according to application policy. Conversely, a JWT with a valid signature whose `exp` has passed must not be allowed simply because the signer is trusted.
 
-## 2. Clock skew/leeway là gì và nó thay đổi khoảng hợp lệ như thế nào?
+## 2. What Is Clock Skew/Leeway and How Does It Shift the Validity Window?
 
-Giả sử issuer và resource server sử dụng hai đồng hồ lệch nhau vài giây. Nếu issuer phát hành token với `nbf` là thời điểm hiện tại của nó, server có đồng hồ chậm hơn có thể xem token là “chưa có hiệu lực”. Nếu server chạy nhanh hơn, nó có thể xem token là “hết hạn” sớm hơn issuer dự kiến.
+Suppose the issuer and resource server run on clocks that differ by a few seconds. If the issuer mints a token with `nbf` set to its current time, a server with a slower clock might consider the token "not yet valid." If the server's clock runs fast, it might treat the token as "expired" earlier than the issuer intended.
 
-**Leeway** là độ dung sai được cấu hình để giảm lỗi do lệch đồng hồ. Với thời điểm kiểm tra là `now` và khoảng dung sai `L`, có thể hiểu ý nghĩa chính sách theo cách sau:
+**Leeway** is the configured tolerance added to reduce failures from clock drift. Given an evaluation instant `now` and a tolerance `L`, the policy semantics can be understood as:
 
 ```text
-Kiểm tra nbf:  now + L >= nbf       (có thể chấp nhận sớm tối đa L)
-Kiểm tra exp:  now - L <  exp       (có thể chấp nhận muộn tối đa L)
+Check nbf:     now + L >= nbf       (accepted up to L early)
+Check exp:     now - L <  exp       (accepted up to L late)
 
-          quá sớm                     trong thời gian            quá hạn
+          too early                   valid window               expired
   --------|----------------------------|--------------------------|--------> UTC
        nbf - L                       nbf                        exp + L
 ```
 
-Sơ đồ giả định `nbf` xảy ra trước `exp` và bỏ qua các điều kiện xác thực khác. Việc dùng dấu nghiêm ngặt tại thời điểm bằng đúng ranh giới có thể khác theo validator; bài test cần xác minh hành vi của **phiên bản và cấu hình thư viện đang chạy**, không suy luận chỉ từ sơ đồ. Một token vẫn phải thỏa **cả hai điều kiện** thời gian cùng lúc.
+This diagram assumes `nbf` precedes `exp` and omits other authentication checks. Strict inequality versus equality right on the exact boundary may vary by validator; tests should verify the behavior of **the library version and configuration actually running**, rather than inferring solely from a diagram. A token must satisfy **both** time conditions simultaneously.
 
-Leeway **không phải thời gian sống mới của token**. Nếu cấu hình dung sai 30 giây, ứng dụng có thể tiếp tục chấp nhận một token đã qua `exp` vài giây; điều này là đánh đổi bảo mật thực sự, không chỉ tối ưu hiệu năng. Không nên chọn dung sai tùy tiện rất lớn để làm test xanh.
+Leeway is **not extra token lifetime**. If you configure a 30-second tolerance, the application may continue accepting a token several seconds past `exp`; this is a real security trade-off, not merely a performance tweak. Do not pick an arbitrarily large tolerance just to make tests pass.
 
-### Ma trận ví dụ với đồng hồ cố định
+### Example Matrix with a Fixed Clock
 
-Đặt `now = 2026-01-01T12:00:00Z` và `L = 30 giây`. Bảng dưới chỉ nói tới `exp`/`nbf`, giả định chữ ký, issuer, audience và mọi rule khác đều đúng. Các trường hợp cố tình cách ranh giới 1 giây để tránh phụ thuộc so sánh bằng đúng mốc:
+Set `now = 2026-01-01T12:00:00Z` and `L = 30 seconds`. The table below covers only `exp`/`nbf`, assuming signature, issuer, audience, and all other rules are valid. Cases are intentionally offset by 1 second from the boundary to avoid depending on exact-boundary equality:
 
-| `nbf` | `exp` | Dự kiến | Giải thích |
+| `nbf` | `exp` | Expected | Explanation |
 | --- | --- | --- | --- |
-| `now - 5 phút` | `now + 5 phút` | Hợp lệ | Token nằm trong cửa sổ thời gian |
-| `now - 5 phút` | `now - 29 giây` | Có thể chấp nhận | Vừa quá `exp` nhưng còn trong leeway 30 giây |
-| `now - 5 phút` | `now - 31 giây` | Bị từ chối | Quá `exp` xa hơn leeway |
-| `now + 29 giây` | `now + 5 phút` | Có thể chấp nhận | Chưa tới `nbf` nhưng còn trong leeway |
-| `now + 31 giây` | `now + 5 phút` | Bị từ chối | Còn quá sớm so với `nbf` |
-| `now + 31 giây` | `now - 31 giây` | Bị từ chối | Vi phạm cả hai điều kiện |
+| `now - 5 minutes` | `now + 5 minutes` | Valid | Token lies inside the time window |
+| `now - 5 minutes` | `now - 29 seconds` | Acceptable | Just past `exp` but still within the 30-second leeway |
+| `now - 5 minutes` | `now - 31 seconds` | Rejected | Past `exp` beyond the leeway |
+| `now + 29 seconds` | `now + 5 minutes` | Acceptable | Before `nbf` but still within the leeway |
+| `now + 31 seconds` | `now + 5 minutes` | Rejected | Too early relative to `nbf` |
+| `now + 31 seconds` | `now - 31 seconds` | Rejected | Violates both conditions |
 
-Trong các hệ thống có yêu cầu bảo mật cao, có thể chọn `L = 0` nếu đồng hồ được đồng bộ và hợp đồng chấp nhận token cho phép. Với hệ thống phân tán, dung sai thường nhỏ, được định nghĩa bằng cấu hình và kiểm thử như một phần của chính sách bảo mật. Giá trị mặc định phụ thuộc thư viện, phiên bản và cách tạo validator; **đừng giả định tất cả ứng dụng Spring Security đều dùng chung một giá trị**.
+In high-security systems, `L = 0` may be chosen if clocks are synchronized and the token acceptance contract permits it. In distributed systems, tolerance is usually small, configured explicitly, and tested as part of security policy. Default values depend on the library, version, and how the validator is constructed; **never assume every Spring Security application uses the same default**.
 
-## 3. Spring Security kiểm tra thời gian JWT ở đâu?
+## 3. Where Does Spring Security Check JWT Timestamps?
 
-Với ứng dụng resource server nhận `Authorization: Bearer <JWT>`, đường đi kiểm tra tổng quát là:
+For a resource server receiving `Authorization: Bearer <JWT>`, the overall verification path is:
 
 ```mermaid
 flowchart TD
-  A[HTTP request với Bearer JWT] --> B[Security filter / web filter]
+  A[HTTP request with Bearer JWT] --> B[Security filter / web filter]
   B --> C[JwtDecoder / ReactiveJwtDecoder]
-  C --> D{Định dạng và chữ ký hợp lệ?}
-  D -- Không --> R401[401 Unauthorized]
-  D -- Có --> E{Validator: exp, nbf, iss, aud...?}
-  E -- Không --> R401
-  E -- Có --> F[Authentication với authority]
-  F --> G{Đủ quyền cho endpoint?}
-  G -- Không --> R403[403 Forbidden]
-  G -- Có --> R2XX[Cho phép request đi tiếp]
+  C --> D{Format and signature valid?}
+  D -- No --> R401[401 Unauthorized]
+  D -- Yes --> E{Validators: exp, nbf, iss, aud...?}
+  E -- No --> R401
+  E -- Yes --> F[Authentication with authorities]
+  F --> G{Sufficient permission for endpoint?}
+  G -- No --> R403[403 Forbidden]
+  G -- Yes --> R2XX[Allow request to proceed]
 ```
 
-Trên Servlet, ứng dụng thường cấu hình `SecurityFilterChain` với `oauth2ResourceServer(...jwt...)` và một `JwtDecoder`. Trên Reactive, cơ chế tương đương dùng `SecurityWebFilterChain` và `ReactiveJwtDecoder`. Phần thời gian có thể được xử lý bởi `JwtTimestampValidator`, thường kết hợp với validator issuer/audience và các quy tắc riêng.
+On Servlet, the application typically configures a `SecurityFilterChain` with `oauth2ResourceServer(...jwt...)` and a `JwtDecoder`. On Reactive, the equivalent mechanism uses `SecurityWebFilterChain` and `ReactiveJwtDecoder`. Timestamp checks can be handled by `JwtTimestampValidator`, usually combined with issuer/audience validators and custom rules.
 
-**401** là kết quả mong đợi điển hình khi bearer token bị decoder/validator từ chối, chẳng hạn quá `exp` hoặc chưa đến `nbf`. **403** xuất hiện khi token đã được xác thực nhưng principal thiếu authority phù hợp. Hành vi thực tế còn phụ thuộc exception handling và entry point của ứng dụng; trong test phải gắn khẳng định status với cấu hình HTTP security thật.
+**401** is the typical expected outcome when a bearer token is rejected by the decoder/validator, such as past `exp` or before `nbf`. **403** occurs when the token authenticated successfully but the principal lacks the required authority. Actual behavior also depends on the application's exception handling and entry point; tests should assert statuses against the real HTTP security configuration.
 
-Các công cụ `@WithMockUser`, `user(...)`, `jwt()`, `mockJwt()`, `oauth2Login()` và `oidcLogin()` rất hữu ích để kiểm thử phân quyền/logic sau xác thực. Tuy nhiên, khi sử dụng các cách này, bạn đang **cung cấp một danh tính đã được giả lập là xác thực thành công**. Việc đặt claim `exp` đã quá hạn vào `jwt()` không đồng nghĩa request sẽ đi qua `JwtDecoder` và bị từ chối.
+Tools like `@WithMockUser`, `user(...)`, `jwt()`, `mockJwt()`, `oauth2Login()`, and `oidcLogin()` are great for testing post-authentication authorization/logic. However, when using them, you are **supplying an identity already presumed to be authenticated**. Putting an expired `exp` claim into `jwt()` does not cause the request to go through `JwtDecoder` and be rejected.
 
-## 4. Kiểm thử trực tiếp `JwtTimestampValidator` với đồng hồ cố định
+## 4. Testing `JwtTimestampValidator` Directly with a Fixed Clock
 
-Để kiểm chứng chính xác giới hạn leeway mà không phụ thuộc thời gian chạy test, hãy dùng `Clock.fixed(...)`. Đây là bài kiểm thử **validator**: nó xác nhận hành vi của `JwtTimestampValidator`, không xác minh chữ ký JWS hoặc chứng minh HTTP filter chain đã được kích hoạt.
+To verify exact leeway boundaries without depending on test execution time, use `Clock.fixed(...)`. This is a **validator** test: it verifies the behavior of `JwtTimestampValidator`, not JWS signature verification or activation of the HTTP filter chain.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -168,17 +168,17 @@ class JwtTimeWindowTest {
 }
 ```
 
-Ở đây giá trị `synthetic-unsigned-fixture` chỉ là dữ liệu để xây một đối tượng `Jwt` trong bộ nhớ. Nó **không phải bearer token có thể gửi qua mạng**. Trường header `alg` chỉ hoàn thiện dữ liệu của đối tượng test; test này không thực hiện kiểm tra thuật toán hay chữ ký. Phải dùng decoder thực nếu muốn xác minh phần đó.
+Here `synthetic-unsigned-fixture` is merely data used to construct an in-memory `Jwt` object. It is **not a bearer token that can be sent over the wire**. The `alg` header only completes the test object's fields; this test performs no algorithm or signature verification. You must use a real decoder to verify that part.
 
-### Vì sao không dùng `Thread.sleep()`?
+### Why Avoid `Thread.sleep()`?
 
-Nếu tạo token hết hạn sau hai giây rồi cho test ngủ ba giây, kết quả phụ thuộc lập lịch CPU, độ trễ CI và đồng hồ hệ thống. Test dễ chập chờn và chạy chậm. Với `Clock.fixed`, thời điểm kiểm tra không đổi qua các lần chạy; chỉ cần thay `nbf`, `exp` theo các offset cần thử.
+If you create a token expiring in two seconds and make the test sleep for three seconds, the outcome depends on CPU scheduling, CI latency, and the system clock. Tests become flaky and slow. With `Clock.fixed`, the evaluation instant stays constant across runs; you only adjust `nbf` and `exp` to the offsets you want to test.
 
-Để kiểm tra **đúng ranh giới** `exp = now ± L` hay `nbf = now ± L`, bổ sung test riêng sau khi xác nhận toán tử so sánh của phiên bản `JwtTimestampValidator` đang sử dụng. Không trộn kiểm tra ranh giới thư viện với kiểm tra business rule để tránh khó chẩn đoán lỗi.
+To test the **exact boundary** `exp = now ± L` or `nbf = now ± L`, add separate tests after confirming the comparison operators used by your version of `JwtTimestampValidator`. Do not mix library boundary tests with business rule tests to avoid making failures hard to diagnose.
 
-## 5. Cấu hình leeway có chủ đích trên `NimbusJwtDecoder`
+## 5. Configuring Explicit Leeway on `NimbusJwtDecoder`
 
-Trong Servlet resource server, một cách kiểm soát chính sách thời gian là tạo `JwtTimestampValidator` với `Duration` tường minh rồi gắn vào `NimbusJwtDecoder` cùng các validator khác. Ví dụ sau sử dụng **RSA public key chỉ dành cho test** và issuer giả định; nó minh họa cách nối các validator, không phải cấu hình production hoàn chỉnh:
+In a Servlet resource server, one way to control the timing policy is to construct `JwtTimestampValidator` with an explicit `Duration` and attach it to `NimbusJwtDecoder` alongside other validators. The following example uses a **test-only RSA public key** and a fictional issuer; it illustrates how validators are wired together, not a complete production configuration:
 
 ```java
 @Bean
@@ -205,15 +205,15 @@ JwtDecoder testJwtDecoder(RSAPublicKey fixturePublicKey) {
 }
 ```
 
-Cần cung cấp bean/fixture `RSAPublicKey` tương ứng với private key test dùng để ký token, import các kiểu Spring Security OAuth2 và `java.time`, `java.security.interfaces`, `java.util`. Khi gọi `setJwtValidator(...)`, bạn **đặt lại chuỗi validator** cho decoder; hãy đưa vào đầy đủ kiểm tra mà ứng dụng yêu cầu (`exp`, `nbf`, `iss`, `aud`, claim đặc thù). Đừng vô tình bỏ một validator mặc định quan trọng chỉ để thay đổi skew. Cấu hình mẫu sử dụng thời gian cố định **chỉ trong test**; hệ thống chạy thực tế cần đồng hồ thời gian thực có đồng bộ và cấu hình leeway phù hợp chính sách.
+You need to supply an `RSAPublicKey` bean/fixture matching the test private key used to sign tokens, and import the Spring Security OAuth2 types along with `java.time`, `java.security.interfaces`, and `java.util`. When calling `setJwtValidator(...)`, you **replace the decoder's validator chain**; include all checks required by the application (`exp`, `nbf`, `iss`, `aud`, custom claims). Do not accidentally drop an essential default validator just to change the clock skew. The sample configuration uses a fixed clock **only in tests**; a live system requires synchronized real-time clocks and a leeway setting matching policy.
 
-Với Reactive, cùng ý tưởng áp dụng ở `ReactiveJwtDecoder`/`NimbusReactiveJwtDecoder` và tập validator tương ứng, sau đó đưa decoder vào cấu hình `SecurityWebFilterChain`. API tạo decoder và cấu hình issuer/JWK có thể khác theo cách sử dụng và phiên bản Spring Security; điều quan trọng là **kiểm tra validator thật được gắn vào decoder thực sự phục vụ request HTTP**.
+In Reactive, the same idea applies to `ReactiveJwtDecoder`/`NimbusReactiveJwtDecoder` and its corresponding validators, then passing that decoder into the `SecurityWebFilterChain` configuration. The exact builder APIs for decoders and issuer/JWK configuration can vary by usage and Spring Security version; what matters is **testing the real validator attached to the decoder actually serving HTTP requests**.
 
-## 6. HTTP integration test phải gửi JWT đã ký, không dùng JWT mock
+## 6. HTTP Integration Tests Must Send Signed JWTs, Not Mock JWTs
 
-Test `JwtTimestampValidator` ở mục 4 nhanh và chính xác, nhưng chưa chứng minh endpoint HTTP thật sự áp dụng decoder đó. Để kiểm tra trọn đường đi HTTP, hãy tạo **khóa RSA test** và **JWT ký thật bằng khóa test**, sau đó gửi chuỗi compact JWT trong header `Authorization`.
+The `JwtTimestampValidator` test in section 4 is fast and precise, but it does not prove that the HTTP endpoint actually invokes that decoder. To test the complete HTTP path, create a **test RSA key** and a **real JWT signed with that test key**, then send the compact JWT string in the `Authorization` header.
 
-Một fixture ký JWT bằng Nimbus JOSE + JWT có thể xây dựng như sau (ví dụ tập trung vào phần tạo token):
+A JWT signing fixture using Nimbus JOSE + JWT can be written as follows (focusing on token generation):
 
 ```java
 static String signFixture(
@@ -241,9 +241,9 @@ static String signFixture(
 }
 ```
 
-Sinh khóa với `KeyPairGenerator.getInstance("RSA")`, khởi tạo `2048` bit (hoặc mức phù hợp với cấu hình test) và lấy `RSAPrivateKey`/`RSAPublicKey` từ cặp khóa đó. Có thể tạo khóa riêng cho mỗi lớp hoặc lần chạy test. Không dùng private key, certificate, JWK hay token copy từ môi trường triển khai. API sử dụng ở ví dụ là `com.nimbusds.jose.*` và `com.nimbusds.jwt.*`; Nimbus thường đi cùng Spring Security OAuth2 JOSE, nhưng dependency cụ thể cần được cấu hình cho dự án.
+Generate the keys with `KeyPairGenerator.getInstance("RSA")`, initialize to `2048` bits (or a size appropriate to your test setup), and extract `RSAPrivateKey`/`RSAPublicKey` from that pair. You can generate a fresh key per test class or test run. Never use private keys, certificates, JWKs, or tokens copied from deployed environments. The APIs used in the example are `com.nimbusds.jose.*` and `com.nimbusds.jwt.*`; Nimbus typically comes alongside Spring Security OAuth2 JOSE, though the exact dependency must be configured in your project.
 
-Trong một Spring MVC test có `MockMvc`, `SecurityFilterChain` bật `oauth2ResourceServer(oauth -> oauth.jwt(...))`, `JwtDecoder` cấu hình như mục 5 và endpoint cần xác thực, các khẳng định tiêu biểu là:
+In a Spring MVC test with `MockMvc`, a `SecurityFilterChain` enabling `oauth2ResourceServer(oauth -> oauth.jwt(...))`, `JwtDecoder` configured as in section 5, and a secured endpoint, typical assertions look like:
 
 ```java
 Instant now = Instant.parse("2026-01-01T12:00:00Z");
@@ -270,26 +270,26 @@ mockMvc.perform(get("/api/reports")
     .andExpect(status().isOk());
 ```
 
-Đây là **đoạn mã của một test fixture có sẵn** các biến `mockMvc`, `fixturePrivateKey`, decoder với public key tương ứng, và endpoint `GET /api/reports`; không phải một lớp test đầy đủ để dán trực tiếp. Ngoài thời gian, test chỉ có thể đạt `200` nếu cấu hình `SecurityFilterChain`, issuer, audience, scope và quyền truy cập endpoint đều tương thích. Hãy thêm các import của JUnit, Spring MVC Test, `java.time`, Nimbus và các lớp Java dùng trong fixture tương ứng.
+This is a **snippet from a test fixture that already has** `mockMvc`, `fixturePrivateKey`, a decoder with the matching public key, and the `GET /api/reports` endpoint; it is not a standalone test class to paste verbatim. Beyond timestamps, the test will return `200` only if the `SecurityFilterChain`, issuer, audience, scope, and endpoint access rules all align. Add the imports for JUnit, Spring MVC Test, `java.time`, Nimbus, and the relevant Java types in your fixture.
 
-Thêm hai ca gần ranh giới với `exp = now - 29 giây` và `nbf = now + 29 giây`; cả hai cần được chấp nhận về mặt thời gian nếu policy là 30 giây. Để chứng minh 401 đến từ **hết hạn** chứ không phải lỗi khác, phải có ít nhất một token ký cùng khóa, cùng issuer/audience và scope nhưng thời gian hợp lệ được chấp nhận trong **cùng cấu hình test**. Sau đó mới thay đổi độc lập từng claim cần kiểm tra.
+Add two near-boundary cases with `exp = now - 29 seconds` and `nbf = now + 29 seconds`; both should be accepted time-wise if the policy is 30 seconds. To prove that 401 came from **expiration** rather than another error, you must have at least one token signed with the same key, same issuer/audience, and same scope—but valid timestamps—accepted under **the exact same test configuration**. Only then vary each claim under test independently.
 
-### Phân biệt `jwt()`/`mockJwt()` với bearer token thật
+### Distinguishing `jwt()`/`mockJwt()` from Real Bearer Tokens
 
-Ví dụ sau tạo authentication giả trong MockMvc:
+The following example creates a mock authentication in MockMvc:
 
 ```java
 mockMvc.perform(get("/api/reports")
         .with(jwt().jwt(claims -> claims
             .expiresAt(Instant.parse("2000-01-01T00:00:00Z")))))
-    .andExpect(status().isOk()); // Có thể vẫn 200 nếu rule phân quyền cho phép
+    .andExpect(status().isOk()); // May still return 200 if authorization rules allow
 ```
 
-`SecurityMockMvcRequestPostProcessors.jwt()` không khiến JWT đi qua bộ xác minh chữ ký và timestamp của bearer decoder. Tương tự, `SecurityMockServerConfigurers.mockJwt()` trên `WebTestClient` mô phỏng một danh tính JWT đã xác thực. Chúng rất phù hợp để kiểm tra **sau xác thực**, chẳng hạn `SCOPE_reports.read`, mapping claim, `@PreAuthorize`, kiểm tra tenant, nhưng không phù hợp để khẳng định `exp`/`nbf` được bảo vệ ở đầu vào HTTP.
+`SecurityMockMvcRequestPostProcessors.jwt()` does not route the JWT through the bearer decoder's signature and timestamp verification. Likewise, `SecurityMockServerConfigurers.mockJwt()` on `WebTestClient` simulates an already-authenticated JWT identity. They are great for testing **post-authentication** behavior such as `SCOPE_reports.read`, claim mapping, `@PreAuthorize`, and tenant checks, but unsuitable for proving `exp`/`nbf` enforcement at the HTTP boundary.
 
-## 7. Reactive: kiểm chứng cùng chính sách qua `WebTestClient`
+## 7. Reactive: Verifying the Same Policy via `WebTestClient`
 
-Với ứng dụng WebFlux, điều kiện cốt lõi là `WebTestClient` gửi **header Bearer thật** vào một ứng dụng có `SecurityWebFilterChain` và `ReactiveJwtDecoder` thật. Không dùng `.mutateWith(mockJwt())` ở test xác minh `exp`/`nbf`:
+For a WebFlux application, the core requirement is that `WebTestClient` sends a **real Bearer header** to an application with a real `SecurityWebFilterChain` and `ReactiveJwtDecoder`. Do not use `.mutateWith(mockJwt())` in tests verifying `exp`/`nbf`:
 
 ```java
 String tooEarly = signFixture(
@@ -311,24 +311,24 @@ webTestClient.get()
     .expectStatus().isOk();
 ```
 
-Các biến và fixture áp dụng như mục 6. Với `WebTestClient` tự bind vào application context, phải bật Spring Security test configurer tương ứng (`springSecurity()`), để tránh test chạy thiếu filter. Đối với kiểm thử thời gian ổn định, decoder cần dùng chính sách/skew xác định, còn dữ liệu test phải tạo theo cùng đồng hồ tham chiếu. Trên Reactive, có thể kiểm thử riêng `ReactiveJwtDecoder.decode(...)` và kiểm tra tín hiệu lỗi với `StepVerifier`, rồi bổ sung integration test HTTP để xác minh 401.
+Variables and fixtures follow section 6. For a `WebTestClient` bound directly to the application context, enable the corresponding Spring Security test configurer (`springSecurity()`) so the test does not run without security filters. For deterministic time testing, the decoder must use a defined policy/skew, and test tokens must be built against the same reference clock. On Reactive, you can also test `ReactiveJwtDecoder.decode(...)` directly and assert error signals with `StepVerifier`, then add HTTP integration tests to verify 401.
 
-## 8. Trường hợp biên và lỗi cấu hình cần phát hiện
+## 8. Edge Cases and Configuration Bugs to Catch
 
-| Trường hợp | Điều cần kiểm tra |
+| Case | What to Check |
 | --- | --- |
-| Không có `exp` | RFC coi `exp` là claim tùy chọn; nếu hệ thống **bắt buộc token có hạn**, thêm validator yêu cầu hiện diện `exp`, không mặc định thư viện luôn từ chối |
-| Không có `nbf` | Có thể chấp nhận theo chính sách mặc định; nếu contract issuer yêu cầu `nbf`, thêm rule hiện diện claim |
-| `exp <= nbf` | Token có thể không có cửa sổ sử dụng bình thường; nếu chính sách yêu cầu, kiểm tra tính hợp lý của hai mốc, không chỉ từng claim độc lập |
-| `iat` ở tương lai | `iat` không phải `nbf`; nếu cần giới hạn thời gian phát hành tương lai hoặc tuổi tối đa, thêm validator riêng |
-| Issuer ở UTC, application ở UTC+7 | So sánh bằng `Instant`/epoch giây, không chuyển epoch sang giờ địa phương rồi so kiểu chuỗi |
-| Token đúng thời gian, sai chữ ký | Decoder phải từ chối; test leeway không được bỏ qua bước ký/xác minh |
-| Token đúng thời gian, sai `iss`/`aud` | Validator issuer/audience phải từ chối; không mặc định thời gian hợp lệ đồng nghĩa được tin cậy |
-| `L` được đặt quá rộng | Token có thể được nhận nhiều giây/phút sau hạn hoặc trước `nbf`; đánh giá như một thay đổi chính sách bảo mật |
-| Thời gian chạy test lấy từ `Instant.now()` | Kết quả sát ngưỡng có thể dao động theo độ trễ; dùng `Clock.fixed` trong unit test validator, offset đủ xa ngưỡng trong integration test |
-| Overwrite validator mặc định | Khi cấu hình `decoder.setJwtValidator(...)`, kiểm tra rằng mọi validator bắt buộc vẫn hiện diện |
+| Missing `exp` | RFC treats `exp` as optional; if the system **requires tokens to expire**, add a validator requiring `exp` presence rather than assuming the library always rejects it |
+| Missing `nbf` | Often accepted by default policy; if the issuer contract requires `nbf`, add a claim presence rule |
+| `exp <= nbf` | Token may lack a normal validity window; if policy requires, validate the consistency of both bounds, not just each claim independently |
+| `iat` in the future | `iat` is not `nbf`; if you need to restrict future issuance timestamps or maximum token age, add a dedicated validator |
+| Issuer in UTC, app in UTC+7 | Compare using `Instant`/epoch seconds rather than converting epochs to local time and comparing strings |
+| Valid timestamps, bad signature | Decoder must reject; leeway tests must never bypass signing/verification |
+| Valid timestamps, wrong `iss`/`aud` | Issuer/audience validators must reject; never assume valid timestamps imply trust |
+| `L` configured too wide | Tokens may be accepted seconds or minutes past expiry or before `nbf`; review as a security policy change |
+| Test time derived from `Instant.now()` | Near-threshold results can flake due to execution latency; use `Clock.fixed` in validator unit tests and sufficient offsets in integration tests |
+| Overwriting default validators | When calling `decoder.setJwtValidator(...)`, verify that all mandatory validators remain present |
 
-Khi chính sách bắt buộc có `exp`, có thể thêm một validator như sau:
+When policy requires `exp`, you can add a validator like this:
 
 ```java
 OAuth2TokenValidator<Jwt> requireExp = jwt -> {
@@ -341,25 +341,25 @@ OAuth2TokenValidator<Jwt> requireExp = jwt -> {
 };
 ```
 
-Validator `requireExp` cần được **kết hợp** với timestamp, issuer và audience validator, không dùng một mình. Tương tự, muốn bắt buộc `nbf` thì kiểm tra `jwt.getNotBefore() != null`. Việc bắt buộc claim nào phải đến từ hợp đồng xác thực của API/IdP, không phải từ suy đoán dựa trên ví dụ.
+The `requireExp` validator must be **composed** with timestamp, issuer, and audience validators, never used alone. Similarly, to require `nbf`, check `jwt.getNotBefore() != null`. Requirements on mandatory claims must come from your API/IdP authentication contract, not guesswork from examples.
 
-## 9. Bài thực hành: xác minh cửa sổ thời gian cho REST API
+## 9. Hands-On Exercise: Verifying the Time Window for a REST API
 
-Giả sử API `GET /api/reports` chỉ chấp nhận JWT ký bằng RSA test, có `iss = https://issuer.test.invalid`, `aud = reports-api` và authority `SCOPE_reports.read`. Cấu hình policy `leeway = 30 giây` trong một profile test riêng.
+Suppose `GET /api/reports` accepts only JWTs signed with a test RSA key, with `iss = https://issuer.test.invalid`, `aud = reports-api`, and authority `SCOPE_reports.read`. Configure `leeway = 30 seconds` in a dedicated test profile.
 
-1. Tạo `JwtTimestampValidator` với `Clock.fixed` và viết các test unit cho `exp` quá hạn 29/31 giây, `nbf` sớm 29/31 giây, và token hợp lệ trong cửa sổ.
-2. Tạo cặp khóa RSA test và ký một bearer JWT hợp lệ. Dùng `MockMvc` gửi request, xác minh API trả `200` khi thời gian, chữ ký, issuer, audience và quyền đều đúng.
-3. Chỉ đổi `exp` thành quá hạn 31 giây, giữ nguyên các điều kiện còn lại. Xác minh `401`. Lặp lại với `nbf` ở tương lai 31 giây.
-4. Với WebFlux, làm tương tự bằng `WebTestClient`, `SecurityWebFilterChain` và `ReactiveJwtDecoder`. Dùng signed bearer token, không dùng `mockJwt()` trong các test timestamp.
-5. Thử một request dùng `jwt()`/`mockJwt()` có `exp` quá hạn, giải thích vì sao kết quả không chứng minh tính đúng đắn của decoder và giữ test này riêng cho hành vi phân quyền.
-6. Bổ sung các ca thiếu `exp`, thiếu `nbf`, sai issuer, sai audience, sai chữ ký theo chính sách ứng dụng. Không dùng khóa hoặc token lấy từ môi trường triển khai.
+1. Instantiate `JwtTimestampValidator` with `Clock.fixed` and write unit tests for `exp` expired by 29/31 seconds, `nbf` early by 29/31 seconds, and a valid token inside the window.
+2. Generate a test RSA key pair and sign a valid bearer JWT. Send the request via `MockMvc` and verify the API returns `200` when timestamps, signature, issuer, audience, and permissions are all valid.
+3. Change only `exp` to 31 seconds in the past, keeping everything else intact. Verify `401`. Repeat with `nbf` 31 seconds in the future.
+4. For WebFlux, do the same with `WebTestClient`, `SecurityWebFilterChain`, and `ReactiveJwtDecoder`. Use signed bearer tokens—do not use `mockJwt()` in timestamp tests.
+5. Try a request using `jwt()`/`mockJwt()` with an expired `exp`, explain why the result does not prove decoder correctness, and keep that test scoped solely to authorization behavior.
+6. Add cases for missing `exp`, missing `nbf`, wrong issuer, wrong audience, and bad signature per application policy. Never use keys or tokens taken from deployed environments.
 
-Đầu ra mong đợi là một bộ test tái lập được trên máy cá nhân và CI, phân biệt rõ **401 do xác thực token thất bại**, **403 do thiếu quyền** và **200 khi token hợp lệ, đủ quyền**. Với mọi ca âm tính, ghi rõ thành phần nào đã từ chối request: parser/chữ ký, validator thời gian, validator issuer/audience hay authorization. Đây là bằng chứng thực tế cho chính sách bảo vệ HTTP, thay vì chỉ kiểm tra sự tồn tại của claim trong JSON.
+The expected outcome is a test suite reproducible locally and in CI that clearly separates **401 from token authentication failure**, **403 from insufficient permissions**, and **200 when the token is valid and authorized**. For every negative case, record which component rejected the request: parser/signature, timestamp validator, issuer/audience validator, or authorization. This provides concrete evidence of HTTP protection policy rather than merely checking JSON claim presence.
 
-## Ghi nhớ
+## Takeaways
 
-- `exp` quy định mốc hết hạn; `nbf` quy định mốc bắt đầu được chấp nhận; `iat` là thời điểm phát hành và cần chính sách riêng nếu muốn kiểm soát.
-- Clock skew/leeway cho phép một sai lệch thời gian nhỏ ở **cả đầu `nbf` và đầu `exp`**; phải được chọn theo chính sách và kiểm thử rõ ràng.
-- `JwtTimestampValidator` với `Clock.fixed` giúp xác minh chính xác cửa sổ thời gian mà không phụ thuộc tốc độ CI.
-- `jwt()` và `mockJwt()` hữu ích cho test phân quyền, nhưng **không kiểm chứng chữ ký và quá trình decoder bác bỏ JWT hết hạn/chưa có hiệu lực**.
-- Muốn kiểm chứng xác thực HTTP thực sự, hãy gửi JWT **đã ký bằng khóa test** qua `Authorization: Bearer ...` và bảo đảm decoder/validator thực sự được dùng trong Servlet hoặc Reactive filter chain.
+- `exp` sets the expiration cutoff; `nbf` sets when acceptance begins; `iat` is the issuance timestamp and requires a separate policy if enforced.
+- Clock skew/leeway permits a small time tolerance at **both the `nbf` boundary and the `exp` boundary**; it must be chosen by policy and explicitly tested.
+- `JwtTimestampValidator` with `Clock.fixed` verifies exact time windows without depending on CI speed.
+- `jwt()` and `mockJwt()` are useful for authorization tests, but **do not verify signatures or the decoder's rejection of expired/not-yet-valid JWTs**.
+- To verify real HTTP authentication, send a JWT **signed with a test key** via `Authorization: Bearer ...` and ensure the real decoder/validators execute inside the Servlet or Reactive filter chain.

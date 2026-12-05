@@ -1,41 +1,41 @@
-# Lưu và nạp dữ liệu JSON bằng save và load
+# Saving and Loading JSON Data with save and load
 
-SimpleVectorStore là vector store đơn giản của Spring AI, lưu các document và embedding trong bộ nhớ của tiến trình ứng dụng. Nó phù hợp để học API, chạy thử semantic search hoặc làm dữ liệu mẫu cho một ứng dụng nhỏ. Để giữ dữ liệu sau khi ứng dụng khởi động lại, có thể ghi snapshot ra file JSON bằng phương thức save(File) và khôi phục bằng load(File).
+SimpleVectorStore is Spring AI's simple vector store that keeps documents and embeddings in the application process's memory. It is well suited for learning the API, prototyping semantic search, or serving sample data for a small application. To preserve data across application restarts, you can write a snapshot to a JSON file using the save(File) method and restore it using load(File).
 
-Hai thao tác này tạo một cơ chế lưu/khôi phục ở mức file. Chúng không biến SimpleVectorStore thành database nhiều người dùng hoặc một dịch vụ lưu trữ phân tán. Ứng dụng vẫn giữ dữ liệu trong RAM khi chạy; file JSON là snapshot được ghi và nạp theo quy trình của ứng dụng.
+These two operations create a file-level save/restore mechanism. They do not turn SimpleVectorStore into a multi-user database or a distributed storage service. The application still keeps data in RAM at runtime; the JSON file is a snapshot written and loaded according to the application's lifecycle.
 
-## 1. Luồng hoạt động
+## 1. Workflow
 
 ```mermaid
 flowchart TD
-    A[Khởi động ứng dụng] --> B{Snapshot JSON tồn tại?}
-    B -- Có --> C[SimpleVectorStore.load]
-    B -- Không --> D[Khởi tạo store rỗng]
-    C --> E[Store sẵn sàng tìm kiếm]
+    A[Application startup] --> B{JSON snapshot exists?}
+    B -- Yes --> C[SimpleVectorStore.load]
+    B -- No --> D[Initialize empty store]
+    C --> E[Store ready for search]
     D --> E
-    E --> F[Nhận Document mới]
-    F --> G[EmbeddingModel tạo vector]
-    G --> H[SimpleVectorStore lưu trong RAM]
+    E --> F[Receive new Documents]
+    F --> G[EmbeddingModel generates vectors]
+    G --> H[SimpleVectorStore stores in RAM]
     H --> I[SimpleVectorStore.save]
-    I --> J[(Snapshot JSON)]
+    I --> J[(JSON snapshot)]
     E --> K[similaritySearch]
-    K --> L[EmbeddingModel tạo vector câu hỏi]
-    L --> M[So sánh với vector trong RAM]
-    M --> N[Document phù hợp]
+    K --> L[EmbeddingModel generates query vector]
+    L --> M[Compare against vectors in RAM]
+    M --> N[Matching Documents]
 ```
 
-Luồng nạp và lưu có thể tóm tắt như sau:
+The load and save flow can be summarized as follows:
 
-- **Nạp:** ứng dụng tạo SimpleVectorStore với EmbeddingModel, sau đó gọi load(file) nếu snapshot tồn tại.
-- **Thêm:** gọi add(documents). Store sử dụng embedding model để tạo vector cho các document rồi giữ chúng trong bộ nhớ.
-- **Tìm kiếm:** gọi similaritySearch(request). Store tạo embedding cho câu hỏi và tìm các document gần nhất.
-- **Lưu:** gọi save(file) để ghi trạng thái hiện tại của store ra JSON.
+- **Load:** the application creates SimpleVectorStore with an EmbeddingModel, then calls load(file) if the snapshot exists.
+- **Add:** call add(documents). The store uses the embedding model to generate vectors for the documents and holds them in memory.
+- **Search:** call similaritySearch(request). The store generates an embedding for the query and finds the nearest documents.
+- **Save:** call save(file) to write the current state of the store out to JSON.
 
-Cần nạp snapshot trước khi nhận truy vấn của người dùng. Nếu ứng dụng mở endpoint tìm kiếm trước khi load hoàn tất, request đầu tiên có thể thấy store rỗng hoặc dữ liệu chưa đầy đủ.
+Load the snapshot before serving user queries. If the application exposes search endpoints before loading finishes, early requests may see an empty store or incomplete data.
 
-## 2. Tạo SimpleVectorStore với EmbeddingModel
+## 2. Creating SimpleVectorStore with EmbeddingModel
 
-SimpleVectorStore cần một EmbeddingModel để chuyển văn bản thành vector. Trong ứng dụng Spring Boot, có thể khai báo bean như sau:
+SimpleVectorStore needs an EmbeddingModel to convert text into vectors. In a Spring Boot application, you can declare the bean as follows:
 
 ```java
 import org.springframework.ai.embedding.EmbeddingModel;
@@ -53,9 +53,9 @@ public class VectorStoreConfig {
 }
 ```
 
-Spring AI cung cấp EmbeddingModel thông qua starter/provider mà ứng dụng đã cấu hình. Model cần hoạt động trước khi nạp tài liệu mới hoặc tìm kiếm câu hỏi. Nếu dùng provider từ xa, các thao tác thêm và tìm kiếm có thể phát sinh lời gọi mạng và chi phí embedding.
+Spring AI supplies the EmbeddingModel via the starter/provider your application configured. The model must be operational before ingesting new documents or searching queries. If using a remote provider, add and search operations can incur network calls and embedding costs.
 
-Một cấu hình ứng dụng có thể khai báo đường dẫn snapshot:
+An application configuration can declare the snapshot path:
 
 ```yaml
 app:
@@ -63,11 +63,11 @@ app:
     file: ./data/simple-vector-store.json
 ```
 
-Đường dẫn tương đối được tính từ working directory của tiến trình Java. Với môi trường triển khai, nên dùng cấu hình bên ngoài để chỉ định vị trí lưu trữ rõ ràng; không giả định working directory luôn là thư mục dự án.
+Relative paths are resolved from the Java process's working directory. For deployed environments, use externalized configuration to specify an explicit storage location; do not assume the working directory is always the project directory.
 
-## 3. Thêm Document và lưu JSON
+## 3. Adding Documents and Saving JSON
 
-Ví dụ sau tạo hai document có metadata, thêm vào store rồi ghi snapshot:
+The following example creates two documents with metadata, adds them to the store, and writes a snapshot:
 
 ```java
 import java.io.File;
@@ -94,7 +94,7 @@ public class KnowledgeStoreService {
     public void addSampleDocuments() {
         List<Document> documents = List.of(
             new Document(
-                "Spring AI cung cấp EmbeddingModel để biến văn bản thành vector.",
+                "Spring AI provides EmbeddingModel to turn text into vectors.",
                 Map.of(
                     "sourceId", "spring-ai-intro",
                     "category", "framework",
@@ -102,7 +102,7 @@ public class KnowledgeStoreService {
                 )
             ),
             new Document(
-                "VectorStore lưu document và hỗ trợ tìm kiếm theo độ tương đồng.",
+                "VectorStore stores documents and supports similarity search.",
                 Map.of(
                     "sourceId", "vector-store-guide",
                     "category", "vector-search",
@@ -117,21 +117,21 @@ public class KnowledgeStoreService {
 }
 ```
 
-VectorStoreProperties là class cấu hình do ứng dụng định nghĩa để đọc app.vector-store.file; ví dụ không phụ thuộc vào một class properties có sẵn của Spring AI. Có thể thay bằng @Value hoặc inject Path theo cách dự án đang tổ chức cấu hình.
+VectorStoreProperties is an application-defined configuration class for reading app.vector-store.file; the example does not rely on a built-in Spring AI properties class. You can replace it with @Value or inject a Path depending on how your project organizes configuration.
 
-Trình tự trong phương thức rất quan trọng:
+The sequence inside the method is critical:
 
-1. Tạo Document với nội dung và metadata.
-2. Gọi vectorStore.add(documents) để tạo embedding và lưu các document vào store.
-3. Gọi vectorStore.save(snapshotFile) để ghi snapshot sau khi thêm thành công.
+1. Create Documents with content and metadata.
+2. Call vectorStore.add(documents) to generate embeddings and save the documents into the store.
+3. Call vectorStore.save(snapshotFile) to write the snapshot after adding succeeds.
 
-Nếu chỉ gọi add mà không gọi save, dữ liệu mới chỉ tồn tại trong bộ nhớ của tiến trình. Khi ứng dụng dừng, những thay đổi chưa được snapshot sẽ mất.
+If you only call add without calling save, the new data exists only in the process's memory. When the application stops, unsaved changes are lost.
 
-Trong ứng dụng thực tế, không nhất thiết phải lưu sau mỗi request. Có thể lưu sau một batch ingestion, theo lịch snapshot hoặc sau một thao tác quản trị. Chính sách lưu cần cân bằng độ mới của snapshot với chi phí ghi file.
+In a real application, you do not necessarily need to save after every request. You can save after an ingestion batch, on a snapshot schedule, or after an administrative action. The save policy should balance snapshot freshness against file I/O overhead.
 
-## 4. Tạo thư mục trước khi lưu
+## 4. Creating Directories Before Saving
 
-SimpleVectorStore.save(File) nhận một file đích. Thư mục cha cần tồn tại và tiến trình Java phải có quyền ghi. Có thể tạo thư mục trước khi gọi save:
+SimpleVectorStore.save(File) takes a target file. Its parent directory must exist and the Java process must have write permission. You can create directories before calling save:
 
 ```java
 import java.io.File;
@@ -152,13 +152,13 @@ public void saveSnapshot(SimpleVectorStore vectorStore, Path snapshotPath)
 }
 ```
 
-Nếu đường dẫn là ./data/simple-vector-store.json, ví dụ sẽ tạo thư mục data khi chưa tồn tại. Không tạo thư mục từ một đường dẫn do client gửi trực tiếp; đường dẫn snapshot nên đến từ cấu hình server đã được kiểm soát.
+If the path is ./data/simple-vector-store.json, this example creates the data directory if it does not yet exist. Never create directories from a path supplied directly by a client; the snapshot path should come from controlled server configuration.
 
-save có thể báo lỗi runtime tùy phiên bản implementation nếu không thể ghi file. Hãy ghi log mã lỗi và đường dẫn đã cấu hình ở mức phù hợp, nhưng không log nội dung document hoặc metadata nhạy cảm.
+save may throw a runtime exception depending on the implementation version if it cannot write the file. Log the error code and configured path at an appropriate level, without logging sensitive document content or metadata.
 
-## 5. Nạp snapshot khi ứng dụng khởi động
+## 5. Loading the Snapshot on Application Startup
 
-Để khôi phục dữ liệu trước khi ứng dụng nhận request, có thể dùng ApplicationRunner:
+To restore data before the application accepts requests, you can use an ApplicationRunner:
 
 ```java
 import java.nio.file.Files;
@@ -192,15 +192,15 @@ public class VectorStoreStartupLoader implements ApplicationRunner {
 }
 ```
 
-ApplicationRunner chạy trong giai đoạn khởi động Spring Boot. Nếu file tồn tại, load đọc snapshot vào store đã được tạo. Nếu file chưa tồn tại, ví dụ để store ở trạng thái rỗng để ứng dụng có thể nạp dữ liệu ban đầu.
+ApplicationRunner runs during Spring Boot startup. If the file exists, load reads the snapshot into the already-created store. If the file does not exist yet, this example leaves the store empty so the application can ingest initial data.
 
-Cách xử lý khi thiếu file là quyết định nghiệp vụ. Với demo hoặc môi trường mới, khởi tạo store rỗng có thể phù hợp. Với hệ thống mà snapshot là bắt buộc, nên fail startup hoặc đánh dấu ứng dụng chưa sẵn sàng thay vì âm thầm phục vụ tìm kiếm trên dữ liệu rỗng.
+How to handle a missing file is a business decision. For demos or fresh environments, initializing an empty store may be appropriate. For systems where the snapshot is mandatory, fail startup or mark the application unready rather than silently serving searches over empty data.
 
-Chỉ gọi load một lần trong quá trình khởi tạo store. Không gọi lặp lại trên mỗi request. Việc nạp nhiều lần vào một store đang hoạt động có thể tạo trạng thái khó dự đoán tùy cách implementation xử lý ID trùng và dữ liệu hiện có.
+Call load only once during store initialization. Do not call it repeatedly on every request. Loading repeatedly into a live store can produce unpredictable state depending on how the implementation handles duplicate IDs and existing data.
 
-## 6. Tìm kiếm sau khi load
+## 6. Searching After Load
 
-Sau khi nạp snapshot, có thể dùng cùng API semantic search:
+After loading the snapshot, you can use the same semantic search API:
 
 ```java
 import java.util.List;
@@ -222,20 +222,20 @@ public List<Document> search(
 }
 ```
 
-Ví dụ câu hỏi có thể là “Thành phần nào chuyển văn bản thành vector trong Spring AI?”. Store tạo embedding cho câu hỏi rồi so sánh với các vector đã được nạp. Kết quả là các Document phù hợp, bao gồm nội dung và metadata đã lưu.
+For example, a query could be "Which component converts text into vectors in Spring AI?". The store generates an embedding for the query and compares it against the loaded vectors. The result is the matching Documents, including their saved content and metadata.
 
-load khôi phục các vector đã được snapshot; thông thường không cần tạo lại embedding cho toàn bộ document chỉ để nạp file. Tuy vậy, câu hỏi vẫn cần embedding mới khi thực hiện semantic search. Vì thế EmbeddingModel phải sẵn sàng sau khi khôi phục snapshot.
+load restores the snapshotted vectors; normally you do not need to re-embed all documents just to load the file. However, queries still need fresh embeddings when running semantic search. Therefore, EmbeddingModel must be available after restoring the snapshot.
 
-## 7. JSON snapshot lưu những gì?
+## 7. What Does the JSON Snapshot Store?
 
-Snapshot là biểu diễn dữ liệu nội bộ mà SimpleVectorStore dùng để khôi phục trạng thái. Tùy phiên bản implementation, nội dung thường bao gồm thông tin định danh document, văn bản, metadata và vector embedding tương ứng.
+The snapshot is an internal data representation used by SimpleVectorStore to restore state. Depending on the implementation version, its contents typically include document identifiers, text, metadata, and the corresponding embedding vectors.
 
-Có thể hình dung dữ liệu logic của một bản ghi như sau:
+You can visualize the logical structure of a single record as follows:
 
 ```json
 {
   "id": "chunk-001",
-  "content": "Spring AI cung cấp EmbeddingModel để biến văn bản thành vector.",
+  "content": "Spring AI provides EmbeddingModel to turn text into vectors.",
   "metadata": {
     "sourceId": "spring-ai-intro",
     "category": "framework",
@@ -245,13 +245,13 @@ Có thể hình dung dữ liệu logic của một bản ghi như sau:
 }
 ```
 
-Đây là JSON minh họa cấu trúc logic, không phải cam kết về schema file của mọi phiên bản Spring AI. Không nên tự chỉnh sửa snapshot bằng tay hoặc coi nó là định dạng trao đổi dữ liệu ổn định giữa các hệ thống. Hãy dùng save và load của cùng implementation để ghi và khôi phục.
+This JSON illustrates the logical structure, not a guarantee of the exact file schema across all Spring AI versions. Do not manually edit the snapshot or treat it as a stable cross-system interchange format. Use save and load from the same implementation to write and restore.
 
-File JSON có thể lớn vì vector embedding chứa nhiều số thực cho mỗi document. Dung lượng phụ thuộc số chunk, số chiều vector, độ dài nội dung và metadata. Khi số lượng document tăng, việc serialize, ghi file, đọc file và giữ toàn bộ vector trong RAM sẽ tốn thời gian và bộ nhớ.
+The JSON file can become large because embedding vectors store many floating-point numbers per document. File size depends on the chunk count, vector dimensions, content length, and metadata. As document counts grow, serializing, writing, reading, and holding all vectors in RAM will consume significant time and memory.
 
-## 8. Lưu snapshot an toàn hơn bằng file tạm
+## 8. Safer Snapshot Saving via a Temporary File
 
-Nếu tiến trình bị dừng giữa lúc ghi trực tiếp vào file snapshot, file có thể bị ghi dở hoặc hỏng. Một cách giảm rủi ro là ghi ra file tạm trong cùng thư mục, sau đó đổi tên file tạm thành file chính khi ghi hoàn tất:
+If the process terminates while writing directly to the snapshot file, the file can be left partial or corrupted. One way to reduce this risk is to write to a temporary file in the same directory, then rename the temporary file to the target file once writing completes:
 
 ```java
 import java.io.IOException;
@@ -295,145 +295,145 @@ public void saveSnapshotSafely(
 }
 ```
 
-Cách làm này giúp file đích tiếp tục giữ snapshot cũ cho đến khi file tạm được ghi xong và thay thế. ATOMIC_MOVE phụ thuộc filesystem; nếu không hỗ trợ, ví dụ dùng thao tác replace thông thường. Nên đặt file tạm cùng filesystem với file đích để tăng khả năng đổi tên nguyên tử.
+This approach keeps the previous snapshot intact in the target file until the temporary file has finished writing and replaces it. ATOMIC_MOVE depends on the filesystem; if unsupported, the example falls back to a standard replace move. Place the temporary file on the same filesystem as the target file to improve the likelihood of atomic renaming.
 
-File tạm còn sót lại sau sự cố không nên được tự động xem là snapshot hợp lệ. Khi khởi động, chỉ nạp file chính đã được công bố; có thể ghi log hoặc dọn file tạm theo chính sách vận hành.
+Any leftover temporary file after a crash should not automatically be treated as a valid snapshot. On startup, load only the published primary file; you can log or clean up leftover temporary files according to operational policy.
 
-Đổi tên nguyên tử không giải quyết việc nhiều luồng cùng sửa store trong lúc snapshot. Nếu ứng dụng có ingestion đồng thời, cần phối hợp thao tác add/update/delete và save bằng cùng cơ chế đồng bộ hoặc tạo snapshot ở một thời điểm nhất quán. Không giả định save tự khóa toàn bộ thay đổi của ứng dụng.
+Atomic rename does not solve concurrent threads mutating the store during a snapshot. If the application performs concurrent ingestion, coordinate add/update/delete and save using the same synchronization mechanism or create snapshots at a consistent point in time. Do not assume save automatically locks all application mutations.
 
-## 9. Khi nào nên gọi save?
+## 9. When Should You Call save?
 
-Có nhiều chiến lược snapshot:
+Several snapshot strategies exist:
 
-| Chiến lược | Cách hoạt động | Đánh đổi |
+| Strategy | How It Works | Trade-off |
 |---|---|---|
-| Sau mỗi lần add | Ghi snapshot ngay sau mỗi thao tác thêm | Dữ liệu ít bị mất nhưng ghi file thường xuyên |
-| Sau mỗi batch ingestion | Ghi một lần khi hoàn tất batch | Cân bằng giữa độ mới và overhead |
-| Theo lịch | Snapshot sau một khoảng thời gian | Có thể mất các thay đổi sau snapshot gần nhất |
-| Theo sự kiện quản trị | Lưu khi người vận hành yêu cầu | Dễ kiểm soát nhưng phụ thuộc thao tác thủ công |
-| Khi shutdown | Ghi snapshot khi ứng dụng dừng có trật tự | Không bảo vệ được khi máy hoặc tiến trình bị crash đột ngột |
+| After every add | Writes snapshot immediately after each add operation | Minimal data loss, but frequent file writes |
+| After each ingestion batch | Writes once when a batch completes | Balances freshness and overhead |
+| Scheduled | Snapshots at fixed intervals | May lose changes since the latest snapshot |
+| Administrative trigger | Saves when requested by an operator | Easy to control, but relies on manual action |
+| On shutdown | Writes snapshot during graceful application shutdown | Does not protect against sudden machine or process crashes |
 
-Với demo, lưu sau khi thêm một nhóm document là đủ. Với ứng dụng có thay đổi thường xuyên, nên xác định rõ mức mất dữ liệu chấp nhận được và có cơ chế snapshot định kỳ cùng backup. Không dựa duy nhất vào hook shutdown vì quá trình dừng có thể bị kill hoặc mất điện.
+For demos, saving after adding a group of documents is sufficient. For applications with frequent changes, define an acceptable data-loss window and implement periodic snapshots with backups. Do not rely solely on shutdown hooks, since a process may be killed or lose power.
 
-## 10. Tương thích giữa snapshot và EmbeddingModel
+## 10. Compatibility Between Snapshots and EmbeddingModel
 
-File snapshot lưu vector đã tạo. Khi khôi phục, ứng dụng vẫn cần một EmbeddingModel để tạo vector cho câu hỏi mới. Model dùng lúc truy vấn phải tương thích với model đã tạo vector trong snapshot.
+The snapshot file stores pre-generated vectors. Upon restoration, the application still needs an EmbeddingModel to generate vectors for new queries. The model used at query time must be compatible with the model that produced the vectors in the snapshot.
 
-Nếu thay model, thay số chiều embedding hoặc thay cách tiền xử lý văn bản, vector câu hỏi mới có thể không còn nằm trong cùng không gian với vector đã lưu. Khi đó semantic search có thể lỗi do sai số chiều hoặc trả kết quả kém chính xác dù load thành công.
+If you change the model, embedding dimensions, or text preprocessing logic, new query vectors may no longer lie in the same space as the stored vectors. Semantic search may then fail due to dimension mismatches or return inaccurate results even though load succeeded.
 
-Nên quản lý một manifest riêng bên cạnh snapshot, ghi nhận tối thiểu:
+Maintain a separate manifest alongside the snapshot, recording at minimum:
 
-- Tên provider và model embedding.
-- Phiên bản hoặc cấu hình model liên quan.
-- Số chiều vector.
-- Phiên bản schema metadata.
-- Phiên bản quy tắc chunking và tiền xử lý.
-- Thời điểm snapshot và phiên bản nguồn dữ liệu.
+- Embedding provider and model name.
+- Relevant model version or configuration.
+- Vector dimensions.
+- Metadata schema version.
+- Chunking and preprocessing rule version.
+- Snapshot timestamp and data source version.
 
-Manifest là metadata vận hành do ứng dụng quản lý; không giả định SimpleVectorStore tự lưu đầy đủ các cấu hình này trong JSON. Trước khi load, có thể đối chiếu manifest với cấu hình hiện tại. Nếu không tương thích, yêu cầu tái tạo embedding hoặc nạp snapshot phù hợp.
+The manifest is operational metadata managed by the application; do not assume SimpleVectorStore automatically stores all these settings in JSON. Before loading, compare the manifest against the current configuration. If incompatible, require re-embedding or load a matching snapshot.
 
-## 11. Xử lý file thiếu, rỗng hoặc hỏng
+## 11. Handling Missing, Empty, or Corrupted Files
 
-Các trường hợp cần được phân biệt:
+Distinguish the following cases:
 
-| Trường hợp | Cách xử lý |
+| Case | How to Handle |
 |---|---|
-| Snapshot chưa tồn tại | Khởi tạo store rỗng nếu môi trường cho phép; nếu dữ liệu bắt buộc, fail startup |
-| File tồn tại nhưng rỗng | Báo lỗi snapshot và không đánh dấu store đã khôi phục |
-| JSON bị cắt hoặc sai cấu trúc | Cách ly file, khôi phục backup hoặc tạo lại snapshot |
-| Không có quyền đọc | Kiểm tra owner, permission và mount của volume |
-| Không có quyền ghi | Kiểm tra thư mục cha, quota và filesystem |
-| Snapshot quá lớn | Đánh giá lại việc dùng SimpleVectorStore; cân nhắc vector database |
-| Model không tương thích | Kiểm tra manifest, model và dimensions; tái embedding nếu cần |
+| Snapshot does not exist yet | Initialize an empty store if the environment permits; if data is required, fail startup |
+| File exists but is empty | Report a snapshot error and do not mark the store as restored |
+| Truncated or malformed JSON | Quarantine the file, restore from backup, or rebuild the snapshot |
+| No read permission | Check file ownership, permissions, and volume mounts |
+| No write permission | Check parent directory, disk quota, and filesystem |
+| Snapshot too large | Re-evaluate using SimpleVectorStore; consider a vector database |
+| Incompatible model | Check manifest, model, and dimensions; re-embed if needed |
 
-Không nên bắt mọi exception rồi bỏ qua để ứng dụng tiếp tục như thể đã khôi phục thành công. Nếu snapshot bắt buộc, trạng thái sẵn sàng của ứng dụng phải phản ánh lỗi load. Nếu snapshot tùy chọn, ghi nhận rõ store đang chạy ở chế độ rỗng để tránh nhầm lẫn khi tìm kiếm không có kết quả.
+Do not catch and ignore all exceptions so the application continues as if restoration succeeded. If the snapshot is mandatory, the application's readiness state must reflect the load failure. If optional, explicitly record that the store is running in empty mode to avoid confusion when searches return no results.
 
-Khi file JSON bị hỏng, không chỉnh sửa thủ công các vector hoặc metadata để “vá” file nếu chưa hiểu schema. Ưu tiên bản backup hợp lệ hoặc tái tạo từ tài liệu nguồn.
+When a JSON file is corrupted, do not manually edit vectors or metadata to "patch" the file unless you fully understand the schema. Prefer restoring a valid backup or regenerating from source documents.
 
-## 12. Bảo mật và quyền truy cập file
+## 12. Security and File Access Permissions
 
-Snapshot JSON có thể chứa nội dung tài liệu, metadata, ID và vector. Người có quyền đọc file có thể tiếp cận dữ liệu đã nạp vào ứng dụng. Vì vậy:
+JSON snapshots can contain document content, metadata, IDs, and vectors. Anyone with read access to the file can access the data ingested into the application. Therefore:
 
-- Lưu snapshot trong thư mục dữ liệu riêng, không đặt trong thư mục public của web server.
-- Giới hạn quyền đọc/ghi cho tài khoản chạy ứng dụng.
-- Không commit snapshot chứa dữ liệu thật vào Git.
-- Mã hóa volume hoặc file nếu dữ liệu và chính sách bảo mật yêu cầu.
-- Không ghi nội dung JSON hoặc metadata nhạy cảm vào log.
-- Backup và xóa snapshot theo cùng chính sách lưu giữ dữ liệu nguồn.
-- Khi xóa một tài liệu khỏi hệ thống, cập nhật store và tạo snapshot mới; file backup cũ cũng phải tuân theo thời hạn lưu giữ.
+- Store snapshots in a dedicated data directory, never inside a web server's public directory.
+- Restrict read/write permissions to the service account running the application.
+- Never commit snapshots containing real data into Git.
+- Encrypt the volume or file if required by data sensitivity and security policy.
+- Do not log JSON contents or sensitive metadata.
+- Back up and purge snapshots under the same retention policy as the source data.
+- When deleting a document from the system, update the store and create a new snapshot; older backup files must also adhere to retention limits.
 
-Nếu snapshot được chia sẻ giữa các môi trường, cần kiểm tra tenant, quyền truy cập và model tương thích trước khi nạp. Không dùng file snapshot của môi trường production trong môi trường dev nếu chưa có phê duyệt và biện pháp bảo vệ dữ liệu phù hợp.
+If snapshots are shared across environments, verify tenant boundaries, access controls, and model compatibility before loading. Never use a production snapshot in a dev environment without approval and proper data protection measures.
 
-## 13. Giới hạn của SimpleVectorStore
+## 13. Limitations of SimpleVectorStore
 
-SimpleVectorStore rất hữu ích để học và chạy thử, nhưng cần hiểu giới hạn trước khi dùng lâu dài:
+SimpleVectorStore is great for learning and prototyping, but understand its limitations before long-term use:
 
-- Dữ liệu hoạt động trong bộ nhớ của một tiến trình; mỗi instance ứng dụng có thể có trạng thái riêng.
-- JSON snapshot là cơ chế lưu/khôi phục, không phải database có transaction và truy cập đồng thời nhiều instance.
-- Toàn bộ vector phải được nạp vào RAM; bộ nhớ tăng theo số chunk và số chiều embedding.
-- Không có đầy đủ năng lực quản trị, phân vùng, replication, backup và index chuyên dụng như vector database.
-- Nhiều tiến trình cùng ghi một file snapshot có thể ghi đè hoặc tạo trạng thái không nhất quán nếu không có cơ chế điều phối.
-- Không nên xem JSON nội bộ là định dạng export/import ổn định giữa phiên bản hoặc giữa các loại vector store.
+- Data operates inside a single process's memory; each application instance may hold divergent state.
+- JSON snapshots are a save/restore mechanism, not a database with transactions and concurrent multi-instance access.
+- All vectors must be loaded into RAM; memory usage scales with chunk count and embedding dimensions.
+- It lacks full administration, partitioning, replication, backup, and dedicated indexing capabilities of a vector database.
+- Multiple processes writing to the same snapshot file can overwrite each other or leave inconsistent state without coordination.
+- Do not treat internal JSON as a stable export/import format across versions or across different vector store types.
 
-Khi dữ liệu tăng, nhiều người dùng hoặc nhiều instance cần chia sẻ trạng thái, nên chuyển sang vector database như PGvector. Khi đó database quản lý dữ liệu bền vững và truy cập đồng thời; ứng dụng không cần tự điều phối một file JSON snapshot chung.
+When data grows or multiple users or instances need shared state, migrate to a vector database such as PGvector. The database then handles durable storage and concurrent access; the application no longer needs to coordinate a shared JSON snapshot file.
 
-## 14. Quy trình thực hành hoàn chỉnh
+## 14. Complete Hands-On Workflow
 
-Một trình tự thử nghiệm đơn giản:
+A simple testing sequence:
 
-1. Cấu hình EmbeddingModel và tạo bean SimpleVectorStore.
-2. Chọn một đường dẫn file snapshot trong thư mục dữ liệu của ứng dụng.
-3. Khi khởi động, nếu file tồn tại thì gọi load; nếu chưa tồn tại thì tạo store rỗng theo chính sách môi trường.
-4. Tạo một vài Document với nội dung và metadata.
-5. Gọi add(documents).
-6. Gọi save(file) để ghi snapshot.
-7. Dừng và khởi động lại ứng dụng.
-8. Xác nhận startup loader gọi load(file) thành công.
-9. Thực hiện similaritySearch với câu hỏi có cách diễn đạt khác văn bản nguồn.
-10. Xác nhận kết quả có nội dung và metadata mong đợi.
+1. Configure EmbeddingModel and create a SimpleVectorStore bean.
+2. Choose a snapshot file path inside the application's data directory.
+3. On startup, call load if the file exists; if not, initialize an empty store per environment policy.
+4. Create several Documents with content and metadata.
+5. Call add(documents).
+6. Call save(file) to write the snapshot.
+7. Stop and restart the application.
+8. Verify that the startup loader invokes load(file) successfully.
+9. Run similaritySearch with a query phrased differently from the source text.
+10. Verify that results include the expected content and metadata.
 
-Có thể kiểm tra thêm bằng cách lưu snapshot sau lần nạp đầu, sau đó chạy tìm kiếm trước và sau khi restart. Kết quả semantic có thể khác thứ tự đôi chút nếu cấu hình model hoặc dữ liệu thay đổi; mục tiêu của bài thực hành là xác nhận document đã được khôi phục và có thể truy xuất.
+You can further verify by saving a snapshot after the initial load, then running searches before and after a restart. Semantic ranking might shift slightly if model settings or data change; the goal of the exercise is confirming that documents were restored and remain retrievable.
 
-## 15. Kiểm thử save/load
+## 15. Testing save and load
 
-Một số trường hợp kiểm thử hữu ích:
+Useful test cases:
 
-| Trường hợp | Kết quả mong đợi |
+| Test Case | Expected Result |
 |---|---|
-| Store rỗng được lưu | Có snapshot hợp lệ theo implementation |
-| Thêm document rồi save | Snapshot chứa trạng thái mới |
-| Tạo store mới rồi load | Có thể tìm lại document đã lưu |
-| Metadata có nhiều kiểu scalar | Giá trị được khôi phục theo khả năng serialize của adapter |
-| File không tồn tại | Ứng dụng xử lý theo chính sách empty store hoặc fail startup |
-| File JSON hỏng | Load thất bại rõ ràng và không báo khôi phục thành công |
-| Ghi file khi thư mục cha chưa có | Ứng dụng tạo thư mục trước khi save |
-| Model/dimensions thay đổi | Kiểm tra manifest và chặn truy vấn không tương thích |
-| Hai tác vụ cùng snapshot | Cơ chế đồng bộ ngăn ghi đè hoặc snapshot không nhất quán |
+| Saving an empty store | Produces a valid snapshot per the implementation |
+| Adding documents then calling save | Snapshot reflects the updated state |
+| Creating a new store then calling load | Previously saved documents can be retrieved |
+| Metadata with multiple scalar types | Values are restored according to the adapter's serialization support |
+| File does not exist | Application handles it according to empty-store or fail-startup policy |
+| Corrupted JSON file | Load fails explicitly without reporting successful restoration |
+| Writing file when parent directory is missing | Application creates directories before calling save |
+| Model/dimensions changed | Manifest check detects mismatch and blocks incompatible queries |
+| Two tasks accessing the same snapshot | Synchronization prevents overwrites or inconsistent snapshots |
 
-Kiểm thử integration nên dùng một thư mục tạm và embedding model giả lập hoặc cấu hình test phù hợp để tránh gọi provider bên ngoài không cần thiết. Sau khi load, kiểm tra cả nội dung, metadata và khả năng semantic search.
+Integration tests should use a temporary directory and a mock/stub embedding model or appropriate test configuration to avoid unnecessary external provider calls. After loading, verify content, metadata, and semantic search behavior.
 
-## 16. Lỗi thường gặp
+## 16. Common Errors
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Khởi động lại thì mất document mới | Đã gọi add nhưng chưa save | Lưu snapshot sau batch hoặc theo chính sách đã chọn |
-| load không tìm thấy file | Sai working directory hoặc mount path | Dùng đường dẫn cấu hình rõ ràng và kiểm tra file tồn tại |
-| Không ghi được JSON | Thư mục cha chưa có hoặc thiếu quyền | Tạo thư mục và cấp quyền phù hợp |
-| JSON bị hỏng sau khi ứng dụng dừng | Tiến trình bị dừng trong lúc ghi file | Ghi file tạm, thay thế snapshot sau khi ghi xong và giữ backup |
-| Search trả kết quả kém sau khi đổi model | Vector cũ và query vector thuộc không gian khác nhau | Tái embedding toàn bộ dữ liệu với model tương thích |
-| Load thành công nhưng search lỗi chiều vector | Dimensions trong snapshot và model hiện tại không khớp | Đối chiếu manifest và tái tạo snapshot |
-| Nhiều instance có dữ liệu khác nhau | Mỗi tiến trình có SimpleVectorStore trong RAM riêng | Dùng vector database dùng chung |
-| Snapshot ghi đè thay đổi mới | Nhiều writer cùng lưu file hoặc snapshot từ state cũ | Điều phối một writer và đồng bộ các thao tác thay đổi |
+| New documents disappear after restart | Called add without calling save | Save snapshot after batch or per configured policy |
+| load cannot find the file | Wrong working directory or mount path | Use an explicit configured path and verify file existence |
+| Cannot write JSON | Missing parent directory or insufficient permissions | Create directories and grant proper permissions |
+| Corrupted JSON after application stops | Process terminated mid-write | Write to a temporary file, atomically replace snapshot after completion, and keep backups |
+| Poor search results after changing model | Old vectors and query vectors belong to different spaces | Re-embed all data using a compatible model |
+| Load succeeds but search fails on vector dimensions | Dimensions in snapshot do not match current model | Check manifest and rebuild snapshot |
+| Different instances have different data | Each process has its own in-memory SimpleVectorStore | Use a shared vector database |
+| Snapshot overwrites newer changes | Multiple writers saving simultaneously or snapshotting stale state | Coordinate a single writer and synchronize mutating operations |
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-- SimpleVectorStore lưu dữ liệu trong RAM; save(File) ghi snapshot JSON và load(File) khôi phục snapshot.
-- Tạo store với EmbeddingModel tương thích trước khi nạp và truy vấn.
-- Gọi save sau khi thêm hoặc thay đổi dữ liệu nếu muốn giữ thay đổi qua lần restart.
-- Nạp snapshot một lần trong giai đoạn khởi động, trước khi nhận truy vấn.
-- Tạo thư mục, kiểm tra quyền file và cân nhắc ghi file tạm trước khi thay thế snapshot chính.
-- Quản lý model, dimensions, chunking và metadata schema cùng snapshot bằng manifest của ứng dụng.
-- Bảo vệ JSON như dữ liệu tài liệu thật vì file có thể chứa nội dung và metadata nhạy cảm.
-- Chuyển sang vector database khi cần lưu trữ bền vững, chia sẻ nhiều instance, truy cập đồng thời và mở rộng dữ liệu.
+- SimpleVectorStore stores data in RAM; save(File) writes a JSON snapshot and load(File) restores it.
+- Create the store with a compatible EmbeddingModel before ingesting and querying.
+- Call save after adding or modifying data if changes must survive restarts.
+- Load the snapshot once during startup, before accepting queries.
+- Create parent directories, check file permissions, and consider writing to a temporary file before replacing the main snapshot.
+- Track model, dimensions, chunking, and metadata schema alongside the snapshot using an application manifest.
+- Protect JSON snapshots like real document data, since files can contain sensitive content and metadata.
+- Move to a vector database when you need durable storage, multi-instance sharing, concurrent access, and data scalability.
 
-Khi hiểu đúng save và load, bạn có thể dùng SimpleVectorStore để thử nghiệm trọn luồng thêm, lưu, khôi phục và tìm kiếm ngữ nghĩa trong Spring AI, đồng thời biết khi nào cần chuyển sang một vector database chuyên dụng.
+When you understand save and load properly, you can use SimpleVectorStore to test the full flow of adding, persisting, restoring, and semantic searching in Spring AI, while knowing when it is time to migrate to a dedicated vector database.

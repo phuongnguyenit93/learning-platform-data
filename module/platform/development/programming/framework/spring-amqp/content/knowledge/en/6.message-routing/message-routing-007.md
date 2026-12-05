@@ -1,28 +1,28 @@
-# Exchange-to-exchange binding trong RabbitMQ
+# Exchange-to-Exchange Binding in RabbitMQ
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong **SPRING_AMQP**, khi dùng `RabbitTemplate` phát message và `@RabbitListener` nhận message, ta thường nối một **exchange** trực tiếp với một hoặc nhiều **queue**. Tuy nhiên, RabbitMQ còn hỗ trợ nối **exchange nguồn** với **exchange đích**. Kỹ thuật này gọi là **exchange-to-exchange binding** (viết tắt **E2E binding**) và giúp ghép các quy tắc định tuyến thành một topology nhiều tầng.
+In **SPRING_AMQP**, when using `RabbitTemplate` to publish messages and `@RabbitListener` to receive them, we normally connect an **exchange** directly to one or more **queues**. However, RabbitMQ also supports connecting a **source exchange** to a **destination exchange**. This technique is called **exchange-to-exchange binding** (abbreviated **E2E binding**) and allows composing routing rules into a multi-layer topology.
 
-Bài học thuộc chương **Định tuyến thông điệp**, tập trung vào:
+This lesson belongs to the **Message Routing** chapter, focusing on:
 
-- Giải thích chính xác chiều **source exchange → destination exchange** và sự khác biệt với binding từ exchange đến queue.
-- Hiểu cách loại exchange và binding key ở **mỗi tầng** quyết định queue cuối cùng nhận message.
-- Khai báo E2E binding trong RabbitMQ và trong Spring AMQP bằng `BindingBuilder` / `RabbitAdmin`.
-- Thiết kế bài thực hành với `RabbitTemplate`, `@RabbitListener`, `TopicExchange`, `DirectExchange` và `FanoutExchange`.
-- Phân tích routing trùng đường, vòng lặp, message không định tuyến được và những giới hạn của E2E khi xây ứng dụng bất đồng bộ đáng tin cậy.
+- Explaining the exact direction **source exchange → destination exchange** and how it differs from exchange-to-queue bindings.
+- Understanding how the exchange type and binding key at **each layer** determine the final queue receiving a message.
+- Declaring E2E bindings in RabbitMQ and in Spring AMQP using `BindingBuilder` / `RabbitAdmin`.
+- Designing a hands-on lab with `RabbitTemplate`, `@RabbitListener`, `TopicExchange`, `DirectExchange`, and `FanoutExchange`.
+- Analyzing overlapping paths, loops, unroutable messages, and the boundaries of E2E when building reliable asynchronous applications.
 
-> **Phạm vi giao thức:** E2E binding là **phần mở rộng AMQP 0-9-1 của RabbitMQ**, sử dụng lệnh `exchange.bind`. Không xem đây là khả năng bắt buộc của mọi broker triển khai AMQP 0-9-1, cũng không đồng nhất với mô hình AMQP 1.0.
+> **Protocol scope:** E2E binding is a **RabbitMQ extension to AMQP 0-9-1**, using the `exchange.bind` command. Do not treat it as a mandatory capability across every AMQP 0-9-1 broker implementation, nor equate it with the AMQP 1.0 model.
 
-## 1. Vì sao phải nối exchange với exchange?
+## 1. Why bind an exchange to an exchange?
 
-Giả sử một hệ thống thương mại điện tử có **Order Service** phát sự kiện `order.created`, `order.shipped` và `order.cancelled`. Các dịch vụ phía sau có nhu cầu khác nhau:
+Suppose an e-commerce system has an **Order Service** emitting `order.created`, `order.shipped`, and `order.cancelled` events. Downstream services have different needs:
 
-- Billing chỉ xử lý `order.created`.
-- Audit ghi nhận **mọi** sự kiện bắt đầu bằng `order.`.
-- Một nhóm vận hành mới có thể muốn lấy toàn bộ sự kiện của nhiều domain vào cùng một exchange để áp dụng chính sách định tuyến chung.
+- Billing only processes `order.created`.
+- Audit records **every** event starting with `order.`.
+- A new operations team might want to collect all events from multiple domains into one exchange to apply a shared routing policy.
 
-Với cách đơn giản, publisher gửi vào exchange `app.events` rồi binding trực tiếp các queue vào exchange đó:
+With a simple layout, the producer sends to `app.events` and queues bind directly to that exchange:
 
 ```mermaid
 flowchart LR
@@ -31,7 +31,7 @@ flowchart LR
     S -->|"order.#"| A[("audit.orders")]
 ```
 
-Khi số nhóm nhận thông điệp tăng lên, một exchange đầu vào có thể phải chứa nhiều binding gắn chặt với chi tiết queue của từng dịch vụ. E2E binding cho phép **ủy quyền một phần việc định tuyến sang exchange khác**:
+As the number of receiving groups grows, a single ingress exchange can accumulate many bindings tightly coupled to each service's queue details. E2E binding lets you **delegate part of the routing to another exchange**:
 
 ```mermaid
 flowchart LR
@@ -42,13 +42,13 @@ flowchart LR
     E2 -->|"fanout binding"| A[("audit.orders")]
 ```
 
-Publisher **vẫn gửi một lần tới `app.events`**. Exchange `app.events` quyết định message có thể đi đến exchange con nào, sau đó quy tắc của exchange con quyết định queue nhận được. Khi thêm một queue audit mới, ta có thể gắn queue vào `audit.events` mà không phải sửa publisher hay binding nguồn.
+The producer **still sends once to `app.events`**. `app.events` decides which downstream exchanges the message can reach, and then each downstream exchange's rules decide which queues receive it. When adding a new audit queue, you can attach it to `audit.events` without modifying the publisher or the source bindings.
 
-E2E phù hợp với tổ chức topology theo miền nghiệp vụ, phân phối nhiều nhóm consumer, hoặc tạo các tầng lọc và phân phối. Nó không tự giải quyết mọi vấn đề về độ tin cậy; các cơ chế publisher confirm, consumer acknowledgement, retry, dead-letter và giám sát vẫn cần được thiết kế riêng.
+E2E fits organizing topologies by business domain, fanning out across consumer groups, or building layered filtering and distribution. It does not solve reliability concerns by itself; publisher confirms, consumer acknowledgements, retries, dead-lettering, and monitoring must still be designed separately.
 
-## 2. Cấu trúc một E2E binding
+## 2. Structure of an E2E binding
 
-Trong RabbitMQ, binding có hướng. Với E2E:
+In RabbitMQ, bindings are directional. With E2E:
 
 ```text
           exchange.bind
@@ -60,33 +60,33 @@ Trong RabbitMQ, binding có hướng. Với E2E:
                      order.created
 ```
 
-Các thông số chính:
+Key properties:
 
-| Thuộc tính | Ý nghĩa |
+| Property | Meaning |
 |---|---|
-| **Source exchange** | Exchange được publisher chọn làm điểm đầu vào, nơi điều kiện của E2E binding được đánh giá. |
-| **Destination exchange** | Exchange nhận luồng định tuyến từ source và tiếp tục áp dụng các binding của **chính nó**. |
-| **Binding key / arguments** | Điều kiện để source chuyển message tới destination; cách khớp phụ thuộc vào **loại source exchange**. |
-| **Routing key của message** | Giá trị publisher đặt khi publish; được dùng tiếp trong các phép định tuyến theo key, không bị binding tự động thay bằng binding key. |
+| **Source exchange** | Exchange chosen by the publisher as the entry point, where the E2E binding condition is evaluated. |
+| **Destination exchange** | Exchange receiving the routed flow from the source and continuing to apply **its own** bindings. |
+| **Binding key / arguments** | Condition for the source to forward the message to the destination; matching semantics depend on the **source exchange type**. |
+| **Message routing key** | Value set by the publisher when sending; carried forward for subsequent key-based routing checks and not automatically replaced by the binding key. |
 
-Lưu ý chiều dữ liệu: **source → destination**, không phải ngược lại. Với cùng hai exchange A và B, binding **A → B** khác binding **B → A**.
+Note the data flow direction: **source → destination**, not the reverse. For the same two exchanges A and B, binding **A → B** differs from **B → A**.
 
-### So sánh exchange-to-queue và exchange-to-exchange
+### Comparing exchange-to-queue and exchange-to-exchange
 
-| Đặc điểm | Exchange → Queue | Exchange → Exchange |
+| Characteristic | Exchange → Queue | Exchange → Exchange |
 |---|---|---|
-| Nguồn | Exchange | Exchange |
-| Đích | Queue | Exchange |
-| Lệnh RabbitMQ | `queue.bind` | `exchange.bind` (RabbitMQ extension) |
-| Sau khi source khớp binding | Message được định tuyến vào queue để consumer nhận | Message tiếp tục đi qua quy tắc của destination exchange |
-| Điều kiện routing key | Phụ thuộc loại source exchange | Cũng phụ thuộc loại source exchange |
-| Consumer có thể đọc trực tiếp từ đích? | Có, vì đích là queue | Không; consumer vẫn đọc từ **queue** ở cuối đường định tuyến |
+| Source | Exchange | Exchange |
+| Destination | Queue | Exchange |
+| RabbitMQ command | `queue.bind` | `exchange.bind` (RabbitMQ extension) |
+| After source matches binding | Message is routed into the queue for consumers | Message continues through the destination exchange's rules |
+| Routing key condition | Depends on source exchange type | Also depends on source exchange type |
+| Can a consumer read directly from destination? | Yes, because the destination is a queue | No; consumers still read from a **queue** at the end of the routing path |
 
-**Điểm then chốt:** exchange không phải queue. Nối exchange A sang exchange B không khiến `@RabbitListener` có thể lắng nghe trực tiếp exchange B. Bạn vẫn phải khai báo queue và binding từ exchange B (hoặc exchange khác trên đường đi) đến queue đó.
+**Key point:** an exchange is not a queue. Binding exchange A to exchange B does not allow `@RabbitListener` to listen directly to exchange B. You must still declare a queue and bind it from exchange B (or another exchange along the path) to that queue.
 
-## 3. Quy tắc định tuyến khi message đi qua hai exchange
+## 3. Routing rules when a message traverses two exchanges
 
-Lấy chuỗi topology:
+Consider this topology chain:
 
 ```text
 order-service
@@ -104,41 +104,41 @@ billing.orders              [queue]
 @RabbitListener
 ```
 
-Message đi tới `billing.orders` nếu **cả hai điều kiện** đều thỏa mãn:
+A message reaches `billing.orders` only if **both conditions** hold:
 
-1. `app.events` là **topic exchange**; pattern của E2E binding `order.#` khớp routing key `order.created`.
-2. `billing.events` là **direct exchange**; binding từ đó đến queue có key `order.created` và khớp chính xác routing key gốc.
+1. `app.events` is a **topic exchange**; the E2E binding pattern `order.#` matches routing key `order.created`.
+2. `billing.events` is a **direct exchange**; its binding to the queue has key `order.created` and matches the original routing key exactly.
 
-Nếu publisher gửi `order.shipped`, điều kiện ở source vẫn khớp `order.#`, nhưng binding của direct exchange đích không khớp. Kết quả: **`billing.orders` không nhận message**.
+If the publisher sends `order.shipped`, the source condition still matches `order.#`, but the destination direct exchange binding does not match. Result: **`billing.orders` does not receive the message**.
 
-### Loại của source và destination đều có tác dụng
+### Both source and destination types matter
 
-| Source exchange → destination exchange | Điều kiện để đi qua E2E | Điều kiện để tới queue sau đó |
+| Source exchange → destination exchange | Condition to cross E2E | Condition to reach queue afterward |
 |---|---|---|
-| **Topic → Direct** | Pattern topic ở source, ví dụ `order.#` | Routing key khớp chính xác binding của direct đích |
-| **Direct → Topic** | Key chính xác ở source, ví dụ `order.created` | Pattern topic ở destination, ví dụ `order.*` |
-| **Topic → Fanout** | Pattern topic ở source | Fanout đích đưa message đến mọi queue bind với nó |
-| **Fanout → Topic** | Source fanout bỏ qua binding key | Topic đích lọc message theo routing key |
-| **Headers → Direct** | Source xét headers và các binding arguments | Destination direct xét routing key |
+| **Topic → Direct** | Topic pattern at source, e.g., `order.#` | Routing key matches destination direct binding exactly |
+| **Direct → Topic** | Exact key at source, e.g., `order.created` | Topic pattern at destination, e.g., `order.*` |
+| **Topic → Fanout** | Topic pattern at source | Destination fanout delivers to every queue bound to it |
+| **Fanout → Topic** | Source fanout ignores binding key | Destination topic filters by routing key |
+| **Headers → Direct** | Source evaluates headers and binding arguments | Destination direct evaluates routing key |
 
-Đây là **hai lần áp dụng quy tắc định tuyến trong cùng topology**, không phải hai lần publisher thực hiện `basic.publish`. Theo cơ chế triển khai RabbitMQ, E2E là một phần của quá trình tính toán định tuyến; broker **không republish** message như một publisher thứ hai.
+This is **two routing evaluations within the same topology**, not two `basic.publish` calls by a publisher. In RabbitMQ's implementation, E2E is part of routing resolution; the broker **does not republish** the message as a second publisher.
 
-### Binding key của tầng dưới không thay routing key gốc
+### Downstream binding keys do not alter the original routing key
 
-Ví dụ source topic có E2E binding `order.#`, còn destination direct có queue binding `order.created`. Message được publish với routing key `order.shipped` **không** bị đổi thành `order.#` khi đến destination. Phép khớp thứ hai vẫn xử lý `order.shipped`.
+Suppose the source topic has E2E binding `order.#` and the destination direct exchange has queue binding `order.created`. A message published with routing key `order.shipped` is **not** rewritten to `order.#` upon reaching the destination. The second match still evaluates `order.shipped`.
 
-Đây là nhầm lẫn dễ mắc khi nhìn E2E như một chuỗi chuyển tiếp thủ công. **Binding key là bộ lọc, không phải một lệnh sửa routing key.**
+This is a common confusion when viewing E2E as manual forwarding. **A binding key is a filter, not a routing-key rewrite rule.**
 
-## 4. RabbitMQ dùng E2E để định tuyến, không tạo message trung gian
+## 4. RabbitMQ uses E2E for routing, without creating intermediate messages
 
-Mô hình nhiều tầng có thể khiến người học tưởng mỗi exchange sẽ lưu một bản message rồi gửi tiếp sang exchange sau. Thực tế:
+A multi-layer diagram can mislead learners into thinking each exchange stores a copy of the message and forwards it to the next exchange. In reality:
 
-1. **Exchange không phải nơi lưu message như queue.** Exchange cung cấp quy tắc định tuyến.
-2. **Publisher chỉ publish đến source exchange**. RabbitMQ áp dụng các binding có liên quan để tìm những queue đích hợp lệ.
-3. **Mỗi queue được định tuyến nhận một bản sao của message**, dù topology có nhiều đường đi đến queue đó.
-4. E2E **không thay thế queue**, không tạo một đợt giao nhận với acknowledgement riêng giữa hai exchange.
+1. **An exchange does not store messages like a queue.** Exchanges provide routing rules.
+2. **The publisher only publishes to the source exchange.** RabbitMQ evaluates relevant bindings to find valid destination queues.
+3. **Each routed queue receives one copy of the message**, even if the topology has multiple paths reaching that queue.
+4. E2E **does not replace queues** and does not create a separate acknowledged delivery step between two exchanges.
 
-Ví dụ cùng queue có hai đường đi:
+Example where the same queue has two paths:
 
 ```mermaid
 flowchart LR
@@ -149,31 +149,31 @@ flowchart LR
     Y --> Q
 ```
 
-Với routing key `order.created`, hai nhánh X và Y đều phù hợp. RabbitMQ phát hiện các đường hội tụ và bảo đảm **một queue chỉ nhận một bản sao cho một lần định tuyến message**, thay vì hai bản sao do có hai đường đi.
+With routing key `order.created`, both branches X and Y match. RabbitMQ detects converging paths and guarantees **a queue receives only one copy per message routing pass**, rather than two copies due to two paths.
 
-RabbitMQ cũng **phát hiện và loại bỏ chu trình khi định tuyến**. Nếu các exchange có binding tạo thành A → B → C → A, broker không chuyển message vô hạn theo chu trình đó. Tuy nhiên, vẫn **không nên cố ý thiết kế topology vòng**: sơ đồ khó kiểm tra, người vận hành khó dự đoán đường đi, và thay đổi binding về sau có thể gây hiệu ứng ngoài ý muốn.
+RabbitMQ also **detects and breaks cycles during routing**. If exchanges have bindings forming A → B → C → A, the broker will not loop infinitely around that cycle. Even so, you should **never intentionally design cyclic topologies**: they are hard to audit, operators struggle to trace paths, and future binding edits can cause unintended effects.
 
-> **Phạm vi bảo đảm “một bản sao”:** Quy tắc trên áp dụng cho **một lần publish và một queue đích** trong quá trình định tuyến. Nó **không** loại bỏ các bản sao do publisher gửi lặp, consumer bị redelivery sau lỗi, retry nghiệp vụ hoặc các luồng publish riêng. Ứng dụng xử lý thanh toán vẫn cần idempotency phù hợp.
+> **Scope of the "one copy" guarantee:** That rule applies to **one publish and one destination queue** during routing resolution. It does **not** eliminate duplicates caused by publisher retries, consumer redeliveries after errors, business retries, or separate publish calls. Payment-processing applications still need proper idempotency.
 
-### Ý nghĩa đối với số liệu giám sát
+### Implications for monitoring metrics
 
-Vì E2E không republish, số liệu **incoming / publish-in của destination exchange** không nhất thiết tăng khi một message đi từ source qua E2E. RabbitMQ ghi nhận hoạt động định tuyến tới các queue/stream đích; đừng dựa chỉ vào biểu đồ incoming của destination exchange để kết luận E2E không hoạt động. Hãy xem binding, tốc độ vào queue và consumer logs.
+Because E2E does not republish, **incoming / publish-in metrics on the destination exchange** do not necessarily increase when a message traverses from the source via E2E. RabbitMQ records routing activity into destination queues/streams; do not rely solely on the destination exchange's incoming chart to conclude E2E is broken. Inspect bindings, queue ingress rates, and consumer logs instead.
 
-## 5. Khai báo trực tiếp bằng RabbitMQ Java Client
+## 5. Declaring directly with the RabbitMQ Java Client
 
-RabbitMQ cung cấp lệnh extension `exchange.bind`. Trong RabbitMQ Java Client, thao tác tương ứng là:
+RabbitMQ provides the `exchange.bind` extension command. In the RabbitMQ Java Client, the corresponding call is:
 
 ```java
 channel.exchangeBind(
         "billing.events",  // destination exchange
         "app.events",      // source exchange
-        "order.created"    // binding key tại source
+        "order.created"    // binding key at source
 );
 ```
 
-**Thứ tự tham số là `destination, source, routingKey`**, dễ bị đọc nhầm thành `source, destination`.
+**The parameter order is `destination, source, routingKey`**, which is easy to misread as `source, destination`.
 
-Trước khi bind, source và destination exchange phải **đã tồn tại**. Ví dụ khung minh họa với cả khai báo exchange, queue và binding:
+Before binding, both source and destination exchanges must **already exist**. Illustrative skeleton declaring exchanges, queue, and bindings:
 
 ```java
 import com.rabbitmq.client.Channel;
@@ -201,13 +201,13 @@ public class RawRabbitE2eExample {
 }
 ```
 
-Ứng dụng Spring Boot sử dụng Spring AMQP thường **không cần** thao tác trực tiếp trên `Channel` như trên. Đoạn code chỉ giúp làm rõ giao thức và chiều source/destination. Phần tiếp theo khai báo tương đương bằng Spring.
+Spring Boot applications using Spring AMQP normally **do not need** to invoke `Channel` directly like this. This snippet simply clarifies the protocol and source/destination direction. The next section declares the equivalent using Spring.
 
-## 6. Khai báo E2E binding bằng Spring AMQP
+## 6. Declaring E2E bindings with Spring AMQP
 
-### 6.1. Chuẩn bị dependency và broker
+### 6.1. Preparing dependencies and broker
 
-Dự án Spring Boot cần starter:
+A Spring Boot project needs the starter:
 
 ```groovy
 dependencies {
@@ -215,7 +215,7 @@ dependencies {
 }
 ```
 
-Với Maven:
+With Maven:
 
 ```xml
 <dependency>
@@ -224,7 +224,7 @@ Với Maven:
 </dependency>
 ```
 
-Để Spring Boot BOM/plugin quản lý phiên bản starter phù hợp với phiên bản ứng dụng. Bạn cần một RabbitMQ broker đang hoạt động; để thử nghiệm local có thể dùng image quản trị:
+Let the Spring Boot BOM/plugin manage the starter version compatible with your application version. You need a running RabbitMQ broker; for local testing, you can use the management image:
 
 ```bash
 docker run -d --name rabbitmq-e2e-lab \
@@ -232,7 +232,7 @@ docker run -d --name rabbitmq-e2e-lab \
   rabbitmq:4-management
 ```
 
-Ví dụ `src/main/resources/application.yml` cho môi trường local:
+Sample `src/main/resources/application.yml` for local environments:
 
 ```yaml
 spring:
@@ -244,17 +244,17 @@ spring:
     virtual-host: /
 ```
 
-Tài khoản `guest` thường giới hạn kết nối từ loopback; chỉ dùng cấu hình minh họa cho môi trường phát triển. Nếu đã có broker thì sử dụng kết nối của môi trường đó.
+The `guest` account is usually restricted to loopback connections; use this sample configuration only for development. If you already have a broker, use your environment's connection details.
 
-### 6.2. Topology minh họa: topic đầu vào, direct và fanout ở phía sau
+### 6.2. Sample topology: topic ingress, direct and fanout downstream
 
-Thiết kế:
+Design:
 
-- Publisher gửi vào **source topic exchange** `demo.events.ingress`.
-- E2E binding `order.created` chuyển sự kiện tạo đơn hàng đến **destination direct exchange** `demo.billing.events`.
-- E2E binding `order.#` chuyển mọi sự kiện đơn hàng đến **destination fanout exchange** `demo.audit.events`.
-- Queue billing chỉ nhận `order.created` từ exchange billing.
-- Queue audit nhận tất cả message đã đến exchange audit.
+- Publisher sends to **source topic exchange** `demo.events.ingress`.
+- E2E binding `order.created` forwards order creation events to **destination direct exchange** `demo.billing.events`.
+- E2E binding `order.#` forwards all order events to **destination fanout exchange** `demo.audit.events`.
+- The billing queue receives only `order.created` from the billing exchange.
+- The audit queue receives all messages reaching the audit exchange.
 
 ```mermaid
 flowchart LR
@@ -267,9 +267,9 @@ flowchart LR
     AQ --> AC["@RabbitListener Audit"]
 ```
 
-### 6.3. Tạo exchange, queue và hai loại binding
+### 6.3. Creating exchanges, queues, and both binding types
 
-Đặt class trong một package được Spring Boot component-scan. Ví dụ file `MessagingTopology.java`:
+Place the class in a package component-scanned by Spring Boot. Example `MessagingTopology.java`:
 
 ```java
 package com.example.routing;
@@ -294,13 +294,13 @@ public class MessagingTopology {
     public static final String BILLING_QUEUE = "demo.billing.created";
     public static final String AUDIT_QUEUE = "demo.audit.orders";
 
-    // 1. Exchange nguồn
+    // 1. Source exchange
     @Bean
     TopicExchange ingressExchange() {
         return new TopicExchange(INGRESS, true, false);
     }
 
-    // 2. Hai exchange đích
+    // 2. Two destination exchanges
     @Bean
     DirectExchange billingExchange() {
         return new DirectExchange(BILLING_EXCHANGE, true, false);
@@ -311,7 +311,7 @@ public class MessagingTopology {
         return new FanoutExchange(AUDIT_EXCHANGE, true, false);
     }
 
-    // 3. Queue ở cuối đường định tuyến
+    // 3. Final destination queues
     @Bean
     Queue billingQueue() {
         return QueueBuilder.durable(BILLING_QUEUE).build();
@@ -342,7 +342,7 @@ public class MessagingTopology {
                 .with("order.#");
     }
 
-    // 6. Exchange đích -> queue cuối
+    // 6. Destination exchange -> final queue
     @Bean
     Binding billingToQueue(
             @Qualifier("billingQueue") Queue destination,
@@ -361,7 +361,7 @@ public class MessagingTopology {
 }
 ```
 
-Quan sát cú pháp **rất quan trọng**:
+Observe this **crucial syntax**:
 
 ```java
 // Exchange-to-exchange:
@@ -371,13 +371,13 @@ BindingBuilder.bind(destinationExchange).to(sourceExchange).with("key");
 BindingBuilder.bind(destinationQueue).to(sourceExchange).with("key");
 ```
 
-`BindingBuilder.bind(...)` **chọn đích** (queue hoặc exchange); `to(...)` **chọn exchange nguồn**. Trong ví dụ thực, kiểu `TopicExchange` của source cho phép `with("order.#")`; kiểu `DirectExchange` dùng exact match khi nối đến queue; kiểu `FanoutExchange` không cần binding key.
+`BindingBuilder.bind(...)` **selects the destination** (queue or exchange); `to(...)` **selects the source exchange**. In the live example, the source's `TopicExchange` type allows `with("order.#")`; the `DirectExchange` uses exact matching to its queue; the `FanoutExchange` needs no binding key.
 
-Spring AMQP tạo các đối tượng `Binding` có `DestinationType.EXCHANGE` cho E2E, còn binding tới queue có `DestinationType.QUEUE`. Trong ứng dụng Spring Boot với `RabbitAdmin` được auto-configure và bật auto-declaration, các bean `Exchange`, `Queue` và `Binding` đủ điều kiện sẽ được khai báo lên broker khi có kết nối. Không cần gọi `exchangeBind` của Java Client thủ công.
+Spring AMQP builds `Binding` objects with `DestinationType.EXCHANGE` for E2E, while queue bindings have `DestinationType.QUEUE`. In a Spring Boot app with auto-configured `RabbitAdmin` and auto-declaration enabled, eligible `Exchange`, `Queue`, and `Binding` beans are declared on the broker once connected. There is no need to call Java Client's `exchangeBind` manually.
 
-### 6.4. Publisher và consumer dùng đúng exchange/queue
+### 6.4. Publisher and consumers using the right exchanges/queues
 
-File `OrderEventPublisher.java`:
+`OrderEventPublisher.java`:
 
 ```java
 package com.example.routing;
@@ -404,7 +404,7 @@ public class OrderEventPublisher {
 }
 ```
 
-File `OrderEventListeners.java`:
+`OrderEventListeners.java`:
 
 ```java
 package com.example.routing;
@@ -427,7 +427,7 @@ public class OrderEventListeners {
 }
 ```
 
-File `RoutingApplication.java` (đặt cùng package):
+`RoutingApplication.java` (placed in the same package):
 
 ```java
 package com.example.routing;
@@ -455,15 +455,15 @@ public class RoutingApplication {
 }
 ```
 
-Khi ứng dụng khởi động và tự khai báo thành công, kết quả dự kiến:
+When the app starts and auto-declaration succeeds, the expected outcomes are:
 
-| Routing key publish tới `demo.events.ingress` | E2E đến billing | E2E đến audit | Queue cuối nhận |
+| Routing key published to `demo.events.ingress` | E2E to billing | E2E to audit | Final receiving queues |
 |---|:---:|:---:|---|
-| `order.created` | Có | Có | `demo.billing.created` và `demo.audit.orders` |
-| `order.shipped` | Không | Có | `demo.audit.orders` |
-| `payment.failed` | Không | Không | Không queue nào trong topology ví dụ |
+| `order.created` | Yes | Yes | `demo.billing.created` and `demo.audit.orders` |
+| `order.shipped` | No | Yes | `demo.audit.orders` |
+| `payment.failed` | No | No | No queue in the sample topology |
 
-Log có thể xuất hiện như sau, với **thứ tự không được bảo đảm**:
+Logs may appear as follows, with **no guaranteed order**:
 
 ```text
 Billing: orderId=1001
@@ -471,13 +471,13 @@ Audit: orderId=1001
 Audit: orderId=1002
 ```
 
-Đừng mong `payment.failed` xuất hiện trên audit queue, vì `order.#` không khớp routing key đó. Nếu consumer đã có sẵn trên queue, log và số lượng `Ready` phụ thuộc thời điểm xử lý.
+Do not expect `payment.failed` to appear on the audit queue, because `order.#` does not match that routing key. When consumers are already listening on queues, log timing and `Ready` counts depend on processing timing.
 
-## 7. Khai báo bằng `AmqpAdmin` và `Declarables`
+## 7. Declaring with `AmqpAdmin` and `Declarables`
 
 ### 7.1. `AmqpAdmin.declareBinding(...)`
 
-Khi cần chủ động tạo binding tại thời điểm chạy thay vì đăng ký `@Bean`, Spring AMQP có thể gọi:
+When you need to create bindings dynamically at runtime instead of registering `@Bean`s, Spring AMQP can call:
 
 ```java
 import org.springframework.amqp.core.AmqpAdmin;
@@ -510,11 +510,11 @@ public class DynamicExchangeBinder {
 }
 ```
 
-Lưu ý `declareExchange` trước `declareBinding`: cả source và destination phải tồn tại trên broker khi tạo binding. Đoạn code minh họa này chỉ tạo **E2E binding**, chưa khai báo queue/consumer; nếu muốn message đến consumer thì phải tạo một queue và binding phía sau destination.
+Note `declareExchange` before `declareBinding`: both source and destination must exist on the broker when creating the binding. This illustrative snippet only creates the **E2E binding**, without declaring queues/consumers; for messages to reach consumers, you must declare a queue and a binding downstream from the destination.
 
-### 7.2. Gom topology với `Declarables`
+### 7.2. Grouping topology with `Declarables`
 
-`Declarables` phù hợp nếu một tính năng sở hữu trọn nhóm tài nguyên. Một bean có thể trả về toàn bộ cấu hình:
+`Declarables` fits nicely when a feature owns a cohesive set of resources. One bean can return the entire setup:
 
 ```java
 @Bean
@@ -535,118 +535,118 @@ org.springframework.amqp.core.Declarables reportingTopology() {
 }
 ```
 
-Ví dụ trên giả sử lớp được đặt bên trong một class `@Configuration` và đã import các kiểu `TopicExchange`, `DirectExchange`, `Queue`, `QueueBuilder`, `Binding` và `BindingBuilder`. `RabbitAdmin` đọc các `Declarable` từ `Declarables` để khai báo. E2E và exchange-to-queue binding vẫn là **hai tài nguyên khác nhau**; không nên khai báo chúng trùng nhau qua nhiều bean nếu không có chủ đích.
+This snippet assumes the method sits inside a `@Configuration` class with `TopicExchange`, `DirectExchange`, `Queue`, `QueueBuilder`, `Binding`, and `BindingBuilder` imported. `RabbitAdmin` reads each `Declarable` inside `Declarables` to declare them. E2E and exchange-to-queue bindings remain **two distinct resources**; avoid declaring duplicates across multiple beans unintentionally.
 
-Tương tự các khai báo tài nguyên khác, `Declarables` **không tạo một giao dịch nguyên tử** cho toàn bộ topology: nếu một binding thất bại, những exchange và queue khai báo trước đó có thể đã tồn tại.
+As with other resource declarations, `Declarables` **does not form an atomic transaction** for the whole topology: if one binding fails, exchanges and queues declared earlier may already exist on the broker.
 
-## 8. Cách quan sát E2E binding trên RabbitMQ
+## 8. Observing E2E bindings in RabbitMQ
 
-Nếu chạy broker bằng Docker image `rabbitmq:4-management` và đã map cổng, mở `http://localhost:15672` để kiểm tra qua giao diện RabbitMQ Management:
+If running the broker with Docker image `rabbitmq:4-management` and ports mapped, open `http://localhost:15672` to inspect via the RabbitMQ Management UI:
 
-1. Mở **Exchanges**, xác nhận có ba exchange `demo.events.ingress` (topic), `demo.billing.events` (direct), `demo.audit.events` (fanout).
-2. Ở exchange **nguồn** `demo.events.ingress`, xem phần **Bindings**; các đích phải là **exchange**, với khóa `order.created` và `order.#`.
-3. Ở mỗi **exchange đích**, xem binding tới queue tương ứng: billing với key `order.created`, audit với fanout binding.
-4. Mở **Queues and Streams** để kiểm tra queue tồn tại, tốc độ vào queue và lượng message `Ready`/`Unacked`.
-5. Dùng chức năng publish thử trên **source exchange**, lần lượt nhập `order.created` và `order.shipped` để xem consumer logs hoặc các chỉ số của queue đích.
+1. Open **Exchanges**, and confirm the three exchanges exist: `demo.events.ingress` (topic), `demo.billing.events` (direct), `demo.audit.events` (fanout).
+2. On the **source** exchange `demo.events.ingress`, inspect **Bindings**; destinations should be **exchanges**, with keys `order.created` and `order.#`.
+3. On each **destination exchange**, inspect bindings to its queue: billing with key `order.created`, audit with a fanout binding.
+4. Open **Queues and Streams** to check queue existence, ingress rate, and `Ready`/`Unacked` message counts.
+5. Use the test publish action on the **source exchange**, entering `order.created` and `order.shipped` in turn to observe consumer logs or target queue metrics.
 
-Nếu có quyền dòng lệnh trên node RabbitMQ, `rabbitmqctl list_bindings` cũng giúp xem nguồn, đích, loại đích và routing key. Ví dụ:
+If you have CLI access on the RabbitMQ node, `rabbitmqctl list_bindings` also displays source, destination, destination kind, and routing key. For example:
 
 ```bash
 rabbitmqctl list_bindings -p / source_name destination_name destination_kind routing_key
 ```
 
-Tên virtual host và quyền quản trị cần phù hợp với môi trường; `/` chỉ là virtual host mặc định trong ví dụ.
+The virtual host name and admin permissions must match your environment; `/` is just the default virtual host in the example.
 
-### Cảnh báo về thống kê exchange
+### Warning about exchange statistics
 
-Khi publish vào source và định tuyến qua E2E, **destination exchange không được republish** nên chỉ số inbound của destination có thể không tăng như khi publisher gửi trực tiếp vào đó. Dựa vào:
+When publishing to the source and routing via E2E, **the destination exchange is not republished to**, so inbound rates on the destination exchange may not climb as they would if a publisher sent directly to it. Rely on:
 
-- Thông tin **binding đúng chiều** trên broker.
-- Số message được định tuyến vào **queue cuối**.
-- Log consumer và các metrics queue (publish/deliver/ack, tùy công cụ).
+- **Properly oriented binding** details on the broker.
+- Message counts routed into the **final queues**.
+- Consumer logs and queue metrics (publish/deliver/ack, depending on tooling).
 
-Đây là cách kiểm tra đáng tin cậy hơn việc chỉ nhìn incoming rate của exchange đích.
+This is a far more reliable check than watching the destination exchange's incoming rate alone.
 
-## 9. Phân biệt E2E với các cơ chế khác
+## 9. Distinguishing E2E from other mechanisms
 
-| Cơ chế | Mục đích | Điểm khác với E2E |
+| Mechanism | Purpose | Difference from E2E |
 |---|---|---|
-| **Exchange → Queue binding** | Định tuyến message trực tiếp vào queue | Không có tầng exchange tiếp theo. |
-| **E2E binding** | Nối topology định tuyến giữa các exchange | Áp dụng định tuyến qua nhiều exchange; không tạo một lần publish mới. |
-| **Alternate exchange (AE)** | Xử lý message không định tuyến được bởi exchange chính, theo cấu hình của broker | Được dùng khi cơ chế định tuyến thông thường không đưa message đến queue hợp lệ; không phải liên kết nhận mọi message như E2E. |
-| **Dead-letter exchange (DLX)** | Định tuyến lại message khi bị dead-letter (ví dụ reject không requeue, TTL hết hạn, vượt giới hạn theo chính sách) | Được kích hoạt bởi sự kiện vòng đời message trong queue, không phải việc định tuyến bình thường qua E2E. |
-| **Publisher gửi tới hai exchange** | Publisher phát hai lần hoặc chủ động phân phối sự kiện | Có hai lần publish độc lập; cần xem xét idempotency và trạng thái gửi riêng của từng lần. |
-| **Một queue có nhiều consumer** | Chia tải xử lý các message trong một queue | Các consumer thường cạnh tranh đọc message, không tự nhận mỗi người một bản sao. |
+| **Exchange → Queue binding** | Routes messages directly into a queue | No intermediate exchange layer. |
+| **E2E binding** | Links routing topology between exchanges | Evaluates routing across multiple exchanges; does not create a new publish. |
+| **Alternate exchange (AE)** | Handles messages unroutable by the primary exchange, per broker configuration | Triggered only when normal routing fails to place the message in any valid queue; not a regular forwarding link like E2E. |
+| **Dead-letter exchange (DLX)** | Re-routes messages when dead-lettered (e.g., rejected without requeue, TTL expired, policy limit exceeded) | Triggered by queue message lifecycle events, not normal routing through E2E. |
+| **Publisher sends to two exchanges** | Publisher emits twice or manually fans out events | Two independent publishes; requires tracking idempotency and send status separately. |
+| **One queue with multiple consumers** | Load-balances processing of messages in one queue | Consumers compete for messages rather than each receiving a copy. |
 
-Đặc biệt, **E2E không phải retry**: nếu consumer xử lý thất bại, việc requeue, retry hoặc dead-letter phải được cấu hình ở listener/broker. E2E cũng không bảo đảm atomicity giữa việc cập nhật database và việc publish message; đó là bài toán giao dịch và kiến trúc ứng dụng riêng.
+In particular, **E2E is not a retry mechanism**: if a consumer fails, requeuing, retries, or dead-lettering must be configured on the listener/broker. E2E also does not guarantee atomicity between database updates and message publishing; that is a separate transactional and application-architecture problem.
 
-## 10. Những lỗi thiết kế và triển khai thường gặp
+## 10. Common design and implementation pitfalls
 
-### 10.1. Đảo chiều source và destination
+### 10.1. Reversing source and destination
 
-Sai:
+Wrong:
 
 ```java
-// Ý định: từ source -> destination, nhưng code đảo ngược!
+// Intent: from source -> destination, but code is reversed!
 BindingBuilder.bind(source).to(destination).with("order.created");
 ```
 
-Đúng:
+Correct:
 
 ```java
 BindingBuilder.bind(destination).to(source).with("order.created");
 ```
 
-Vì `bind(...)` là **đích**, code sai sẽ định tuyến theo chiều ngược với kỳ vọng. Khi phân tích lỗi, xem cả tên source/destination trên RabbitMQ Management; không chỉ đọc tên biến trong Java.
+Because `bind(...)` specifies the **destination**, reversed code routes in the opposite direction of what you intended. When troubleshooting, verify both source and destination names in RabbitMQ Management rather than reading Java variable names alone.
 
-### 10.2. Nhầm filter ở source với filter ở destination
+### 10.2. Confusing source filters with destination filters
 
-Với `source(topic) --"order.#"--> destination(direct) --"order.created"--> queue`, chỉ các message khớp **cả hai tầng** mới đến queue.
+With `source(topic) --"order.#"--> destination(direct) --"order.created"--> queue`, only messages matching **both layers** reach the queue.
 
-Nếu message `order.cancelled` không vào queue, chưa chắc E2E bị lỗi: nó có thể **đã đi qua E2E**, nhưng **không khớp** binding direct đích. Hãy kiểm tra từng tầng theo thứ tự.
+If `order.cancelled` does not arrive in the queue, E2E is not necessarily broken: it may have **crossed E2E** and then **failed to match** the destination direct binding. Check each layer in order.
 
-### 10.3. Tạo E2E nhưng không có queue sau exchange đích
+### 10.3. Creating E2E with no queue behind the destination exchange
 
-Mọi binding đều tồn tại nhưng không có queue cuối phù hợp thì consumer không thể nhận message. Một exchange đích đơn lẻ **không lưu message để tiêu thụ sau**.
+If all bindings exist yet no matching downstream queue exists, consumers cannot receive messages. A lone destination exchange **does not store messages for later consumption**.
 
-### 10.4. Broker từ chối khai báo
+### 10.4. Broker rejects declarations
 
-Các tình huống thường gặp:
+Common cases:
 
-- Source hoặc destination exchange chưa được declare, dẫn đến lỗi như `NOT_FOUND` khi tạo binding.
-- Exchange đã tồn tại nhưng type hoặc thuộc tính không khớp với bean mới, dẫn đến `PRECONDITION_FAILED`.
-- Người dùng AMQP thiếu quyền cấu hình phù hợp trên source/destination trong virtual host.
-- Ứng dụng kết nối nhầm broker hoặc virtual host.
-- `RabbitAdmin` chưa được khởi tạo, đã tắt auto-declaration, hoặc các bean topology không thuộc application context đang được admin quản lý.
+- Source or destination exchange has not been declared yet, causing errors like `NOT_FOUND` when creating the binding.
+- An exchange already exists with a type or attributes mismatching the new bean, causing `PRECONDITION_FAILED`.
+- The AMQP user lacks configure permissions on source/destination in the virtual host.
+- The application connected to the wrong broker or virtual host.
+- `RabbitAdmin` was not initialized, auto-declaration is disabled, or topology beans live outside the application context managed by that admin.
 
-Tránh xóa exchange/queue production để “sửa nhanh” lỗi khai báo. Thay đổi topology cần xem xét consumer đang chạy, message tồn đọng và yêu cầu vận hành.
+Avoid deleting production exchanges/queues as a "quick fix" for declaration errors. Changing topology must account for active consumers, queued messages, and operational requirements.
 
-### 10.5. Vòng lặp hoặc nhiều đường dẫn khó kiểm soát
+### 10.5. Loops or hard-to-trace multi-path graphs
 
-RabbitMQ loại bỏ vòng lặp và ngăn một queue nhận nhiều bản sao từ nhiều đường trong **một lần định tuyến**. Tuy nhiên, topology vòng hoặc quá nhiều tầng khiến người phát triển khó hiểu nguyên nhân một message đi tới queue. Nên:
+RabbitMQ eliminates loops and prevents one queue from receiving duplicate copies across multiple paths during **a single routing pass**. Still, cyclic or overly deep topologies make it hard for developers to understand why a message reached a queue. Prefer:
 
-- Ưu tiên **đồ thị có hướng không vòng** và ít tầng nếu nghiệp vụ cho phép.
-- Thống nhất tên source/destination, quy ước routing key và chủ sở hữu binding.
-- Ghi rõ “exchange nào lọc theo điều kiện nào” trong sơ đồ.
-- Theo dõi message đi tới queue cuối bằng metrics và consumer log.
+- **Directed acyclic graphs** with minimal layers whenever business needs permit.
+- Consistent naming for sources/destinations, routing key conventions, and binding ownership.
+- Explicit documentation of "which exchange filters by which rule" in diagrams.
+- Tracking messages arriving in final queues via metrics and consumer logs.
 
-### 10.6. Coi E2E là bảo đảm giao nhận
+### 10.6. Treating E2E as a delivery guarantee
 
-E2E giải quyết **đường đi** của message. Độ tin cậy cần phân tích riêng:
+E2E addresses message **routing paths**. Reliability must be analyzed separately:
 
-| Câu hỏi | Cơ chế cần xem xét |
+| Question | Mechanism to evaluate |
 |---|---|
-| Broker đã xác nhận publish chưa? | **Publisher confirms**. |
-| Message có được định tuyến vào queue không? | Binding đúng, `mandatory` / publisher returns khi cần phát hiện unroutable, alternate exchange nếu được cấu hình. |
-| Message có tồn tại sau sự cố broker không? | Durable topology, message persistence, loại queue, chính sách replication và publisher confirms. |
-| Consumer đã xử lý xong chưa? | Consumer acknowledgement, error handling, retry/requeue, dead-letter. |
-| Message được giao lại thì có gây xử lý trùng không? | Idempotency key, kiểm soát trạng thái nghiệp vụ. |
+| Did the broker confirm the publish? | **Publisher confirms**. |
+| Was the message routed to a queue? | Proper bindings, `mandatory` / publisher returns to catch unroutable messages, alternate exchange if configured. |
+| Does the message survive broker crashes? | Durable topology, message persistence, queue type, replication policy, and publisher confirms. |
+| Did the consumer finish processing? | Consumer acknowledgements, error handling, retry/requeue, dead-lettering. |
+| Will redelivery cause duplicate side effects? | Idempotency keys, business state checks. |
 
-Ví dụ `RabbitTemplate.convertAndSend(...)` trả về bình thường không tự chứng minh queue cuối đã nhận và consumer đã xử lý thành công. Publisher returns và confirms có cấu hình riêng; một số trường hợp không định tuyến vẫn có thể được broker chấp nhận.
+For instance, `RabbitTemplate.convertAndSend(...)` returning normally does not by itself prove the final queue received the message or that the consumer succeeded. Publisher returns and confirms have separate configuration; unrouted cases can still be accepted by the broker.
 
-## 11. Bài tập tự kiểm tra định tuyến E2E
+## 11. E2E routing self-check exercise
 
-Cho topology:
+Given the topology:
 
 ```text
                  source: platform.events (topic)
@@ -660,50 +660,50 @@ Cho topology:
           users.audit                  ops.alerts
 ```
 
-Giả sử publisher luôn gửi vào `platform.events`. Dự đoán queue đích:
+Assume the publisher always sends to `platform.events`. Predict the destination queues:
 
-| Routing key | `users.audit` | `ops.alerts` | Lý do |
+| Routing key | `users.audit` | `ops.alerts` | Reason |
 |---|:---:|:---:|---|
-| `user.created` | Nhận | — | Khớp `user.#` ở source và `user.*` ở destination. |
-| `user.login.failed` | — | — | Khớp `user.#` nhưng **không** khớp `user.*`; đồng thời không khớp `*.failed`. |
-| `payment.failed` | — | Nhận | Khớp `*.failed` ở source; fanout đích chuyển tới queue alerts. |
-| `user.failed` | Nhận | Nhận | Đồng thời khớp cả hai E2E binding; các queue nhận riêng. |
-| `order.created` | — | — | Không khớp binding E2E nào. |
+| `user.created` | Receive | — | Matches `user.#` at source and `user.*` at destination. |
+| `user.login.failed` | — | — | Matches `user.#` yet **not** `user.*`; also does not match `*.failed`. |
+| `payment.failed` | — | Receive | Matches `*.failed` at source; destination fanout forwards to alerts queue. |
+| `user.failed` | Receive | Receive | Matches both E2E bindings; each queue receives independently. |
+| `order.created` | — | — | Matches neither E2E binding. |
 
-### Thử thay đổi
+### Try modifying it
 
-1. Đổi binding từ `users.events` đến `users.audit` thành `user.#`. Khi đó `user.login.failed` bắt đầu tới `users.audit`.
-2. Thêm một binding trực tiếp từ `platform.events` tới `ops.alerts` với pattern `user.failed`. Với routing key `user.failed`, message tới queue theo **hai đường**, nhưng RabbitMQ vẫn đưa một bản sao cho queue đó trong một lần publish.
-3. Thêm E2E từ `alerts.events` về `platform.events`, tạo chu trình. RabbitMQ không lặp vô hạn; tuy vậy hãy ghi lại vì sao cách nối này gây khó khăn cho bảo trì và chọn topology không vòng nếu không có lý do đặc biệt.
+1. Change the binding from `users.events` to `users.audit` to `user.#`. Then `user.login.failed` begins arriving in `users.audit`.
+2. Add a direct binding from `platform.events` to `ops.alerts` with pattern `user.failed`. For routing key `user.failed`, the message reaches the queue along **two paths**, yet RabbitMQ still places only one copy in that queue per publish.
+3. Add an E2E binding from `alerts.events` back to `platform.events`, forming a cycle. RabbitMQ will not loop infinitely; nonetheless, note why such links complicate maintenance and stick to acyclic topologies unless there is a compelling reason.
 
-### Câu hỏi kiểm tra hiểu biết
+### Comprehension questions
 
-**Câu 1.** Trong `channel.exchangeBind("B", "A", "x")`, message đi theo chiều nào?
+**Question 1.** In `channel.exchangeBind("B", "A", "x")`, which way do messages flow?
 
-**Đáp án:** Từ **exchange A** đến **exchange B** khi điều kiện key `x` khớp theo quy tắc của A.
+**Answer:** From **exchange A** to **exchange B** when key `x` matches according to A's exchange type rules.
 
-**Câu 2.** Exchange A là `fanout` và B là `topic`. Binding A → B có key `order.#`. Có phải chỉ message thuộc `order` mới đi tới B?
+**Question 2.** Exchange A is `fanout` and B is `topic`. Binding A → B has key `order.#`. Do only `order` messages reach B?
 
-**Đáp án:** **Không.** Fanout A không lọc routing key; B sẽ tiếp tục áp dụng các **topic binding của B** tới những queue/exchange tiếp theo.
+**Answer:** **No.** Fanout A does not filter routing keys; B will then apply **B's topic bindings** to downstream queues/exchanges.
 
-**Câu 3.** Hai đường E2E cùng dẫn một message vào một queue. Queue sẽ có hai bản sao từ một lần publish?
+**Question 3.** Two E2E paths both lead a message to the same queue. Will the queue hold two copies from one publish?
 
-**Đáp án:** **Không.** RabbitMQ loại trùng tại queue trong một lần định tuyến. Quy tắc này không thay thế idempotency khi publisher gửi lặp hoặc consumer được redelivery.
+**Answer:** **No.** RabbitMQ deduplicates at the destination queue within a single routing pass. This rule does not replace idempotency for publisher retries or consumer redeliveries.
 
-**Câu 4.** Có thể đặt `@RabbitListener(queues = "demo.audit.events")` để lắng nghe fanout exchange đích không?
+**Question 4.** Can you put `@RabbitListener(queues = "demo.audit.events")` to listen directly to the destination fanout exchange?
 
-**Đáp án:** **Không** nếu `demo.audit.events` chỉ là exchange. Listener cần tên **queue** đã bind phía sau exchange. Chỉ khi tình cờ có một queue mang đúng chuỗi tên ấy (tài nguyên khác) thì nó mới là tên queue hợp lệ.
+**Answer:** **No**, if `demo.audit.events` is only an exchange. A listener needs the name of a **queue** bound behind the exchange. Only if there happens to be a separate queue with that exact string name would it be a valid queue name.
 
-## 12. Nguồn tham khảo
+## 12. References
 
-- [RabbitMQ — Exchange to Exchange Bindings](https://www.rabbitmq.com/docs/e2e): khái niệm `exchange.bind`, chiều source/destination, xử lý vòng lặp và nhiều đường dẫn.
-- [RabbitMQ — Exchanges](https://www.rabbitmq.com/docs/exchanges): loại exchange, quy tắc định tuyến và lưu ý số liệu đối với E2E.
-- [Spring AMQP — BindingBuilder API](https://docs.spring.io/spring-amqp/docs/3.2.x/api/org/springframework/amqp/core/BindingBuilder.html): cách `bind(Exchange)` và `to(Exchange)` tạo binding.
+- [RabbitMQ — Exchange to Exchange Bindings](https://www.rabbitmq.com/docs/e2e): `exchange.bind` concepts, source/destination direction, cycle handling, and multi-path deduplication.
+- [RabbitMQ — Exchanges](https://www.rabbitmq.com/docs/exchanges): exchange types, routing rules, and metrics notes for E2E.
+- [Spring AMQP — BindingBuilder API](https://docs.spring.io/spring-amqp/docs/3.2.x/api/org/springframework/amqp/core/BindingBuilder.html): how `bind(Exchange)` and `to(Exchange)` construct bindings.
 
-## Ghi nhớ
+## Takeaways
 
-- **E2E binding** nối **source exchange → destination exchange** và là phần mở rộng AMQP 0-9-1 của **RabbitMQ**.
-- Điều kiện E2E được đánh giá theo **loại source exchange**; destination exchange tiếp tục áp dụng quy tắc của **loại destination**. Routing key gốc vẫn được dùng cho những bước định tuyến theo key.
-- Trong Spring AMQP, viết `BindingBuilder.bind(destinationExchange).to(sourceExchange).with("key")` cho source loại direct/topic. **Đích đứng ở `bind(...)`, nguồn đứng ở `to(...)`.**
-- E2E không republish hay lưu message tại exchange; consumer luôn nhận từ queue. RabbitMQ loại trùng đường đến cùng queue trong một lần định tuyến và ngăn vòng lặp vô hạn.
-- E2E giúp tổ chức topology định tuyến phức tạp, nhưng xác nhận publish, xử lý consumer, retry, dead-letter, giao dịch và khả năng quan sát vẫn cần được cấu hình và kiểm chứng độc lập.
+- **E2E binding** connects **source exchange → destination exchange** and is a **RabbitMQ** extension to AMQP 0-9-1.
+- The E2E condition is evaluated according to the **source exchange type**; the destination exchange then applies the rules of the **destination type**. The original routing key continues to be used for key-based routing steps.
+- In Spring AMQP, write `BindingBuilder.bind(destinationExchange).to(sourceExchange).with("key")` for direct/topic sources. **The destination goes in `bind(...)`, and the source goes in `to(...)`.**
+- E2E neither republishes nor stores messages at exchanges; consumers always read from queues. RabbitMQ deduplicates paths to the same queue within a single routing pass and prevents infinite cycles.
+- E2E helps structure complex routing topologies, while publish confirmations, consumer handling, retries, dead-lettering, transactions, and observability must still be configured and verified independently.

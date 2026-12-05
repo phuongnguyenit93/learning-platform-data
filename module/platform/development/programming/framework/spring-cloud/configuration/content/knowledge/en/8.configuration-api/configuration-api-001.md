@@ -1,50 +1,50 @@
-# Truy vấn Environment theo /{application}/{profile}/{label}
+# Querying the Environment via /{application}/{profile}/{label}
 
-Spring Cloud Config Server cung cấp cấu hình qua một REST API. Khi cần kiểm tra bộ cấu hình mà một dịch vụ sẽ nhận, ta có thể gửi yêu cầu theo ba thông tin: tên ứng dụng, profile và label. Endpoint chính có dạng `/{application}/{profile}[/{label}]` và trả về một đối tượng Environment chứa danh sách `propertySources` đã được Config Server tổng hợp từ backend cấu hình, thường là Git.
+Spring Cloud Config Server exposes configuration over a REST API. When you need to inspect the configuration set that a service will receive, you can send a request specifying three pieces of information: the application name, profile, and label. The main endpoint has the form `/{application}/{profile}[/{label}]` and returns an Environment object containing the list of `propertySources` aggregated by the Config Server from the configuration backend, typically Git.
 
-Ví dụ, dịch vụ `catalog-service` chạy với profile `prod` và sử dụng revision `release-2026-11` có thể được truy vấn bằng `/catalog-service/prod/release-2026-11`. Phản hồi cho biết Config Server đã tìm thấy những nguồn nào, nguồn nào chứa thuộc tính cần dùng và revision nào được backend trả về. Đây là cách hữu ích để kiểm tra cấu hình trước khi khởi động client hoặc điều tra sai lệch giữa các môi trường.
+For example, the `catalog-service` service running with the `prod` profile and using the `release-2026-11` revision can be queried at `/catalog-service/prod/release-2026-11`. The response indicates which sources the Config Server found, which source contains the required property, and which revision was returned by the backend. This is a useful way to verify configuration before starting the client or to investigate discrepancies between environments.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích cấu trúc endpoint `/{application}/{profile}/{label}`.
-- Gửi yêu cầu Environment API cho một ứng dụng, một profile hoặc nhiều profile.
-- Đọc các trường `name`, `profiles`, `label`, `version`, `state` và `propertySources` trong phản hồi.
-- Phân biệt Environment do Config Server trả về với Environment cuối cùng trong Config Client.
-- Truy vấn cấu hình theo label và định dạng JSON, YAML hoặc properties.
-- Chẩn đoán cấu hình thiếu, sai profile, sai label và lỗi truy cập API.
-- Bảo vệ endpoint vì phản hồi có thể chứa thông tin cấu hình nhạy cảm.
+- Explain the structure of the `/{application}/{profile}/{label}` endpoint.
+- Send Environment API requests for an application with a single profile or multiple profiles.
+- Read the `name`, `profiles`, `label`, `version`, `state`, and `propertySources` fields in the response.
+- Distinguish between the Environment returned by the Config Server and the final Environment inside the Config Client.
+- Query configuration by label and in JSON, YAML, or properties formats.
+- Diagnose missing configuration, wrong profiles, wrong labels, and API access errors.
+- Secure the endpoint because the response can contain sensitive configuration information.
 
-## 1. Cấu trúc endpoint Environment
+## 1. Environment Endpoint Structure
 
-Endpoint chính của Spring Cloud Config Server có dạng:
+The main endpoint of Spring Cloud Config Server has the form:
 
 ```text
 /{application}/{profile}[/{label}]
 ```
 
-Ba phần có ý nghĩa như sau:
+The three parts have the following meanings:
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 |---|---|---|
-| `application` | Tên ứng dụng cần lấy cấu hình | `catalog-service` |
-| `profile` | Một hoặc nhiều profile cần áp dụng | `prod` hoặc `prod,observability` |
-| `label` | Nhánh, tag hoặc revision của backend cấu hình | `release-2026-11` |
+| `application` | Name of the application whose configuration to retrieve | `catalog-service` |
+| `profile` | One or more profiles to apply | `prod` or `prod,observability` |
+| `label` | Branch, tag, or revision of the configuration backend | `release-2026-11` |
 
-Ví dụ với Config Server chạy tại `localhost:8888`:
+For example, with Config Server running at `localhost:8888`:
 
 ```text
 GET http://localhost:8888/catalog-service/prod/release-2026-11
 ```
 
-Nếu bỏ label, Config Server dùng label mặc định được cấu hình ở server. Giá trị mặc định phụ thuộc backend và cấu hình triển khai; không nên giả định mọi server đều dùng `main` hoặc `master`.
+If the label is omitted, Config Server uses the default label configured on the server. The default value depends on the backend and deployment configuration; do not assume every server uses `main` or `master`.
 
-`application` thường tương ứng với `spring.application.name` của Config Client. `profile` thường được lấy từ active profiles của Spring Boot. `label` chọn phiên bản của repository cấu hình. Khi ba giá trị này khớp với cấu trúc repository, Config Server có thể tổng hợp cấu hình chung và cấu hình riêng cho ứng dụng.
+`application` typically corresponds to the Config Client's `spring.application.name`. `profile` is typically taken from Spring Boot's active profiles. `label` selects the version of the configuration repository. When these three values match the repository structure, Config Server can aggregate shared configuration and application-specific configuration.
 
-## 2. Truy vấn một ứng dụng với một profile
+## 2. Querying an Application with a Single Profile
 
-Giả sử Git repository cấu hình có các tệp:
+Suppose the configuration Git repository contains the following files:
 
 ```text
 config-repo/
@@ -54,25 +54,25 @@ config-repo/
 └── catalog-service-prod.yml
 ```
 
-Ta muốn xem cấu hình của `catalog-service` ở production trên label `release-2026-11`:
+We want to view the production configuration of `catalog-service` on the `release-2026-11` label:
 
 ```bash
 curl -H "Accept: application/json" \
   http://localhost:8888/catalog-service/prod/release-2026-11
 ```
 
-Yêu cầu này chỉ định rõ cả application, profile và label. Config Server sử dụng chúng để tìm các nguồn phù hợp trong backend, rồi trả về một Environment. Nếu không chỉ định label:
+This request explicitly specifies the application, profile, and label. Config Server uses them to locate matching sources in the backend, then returns an Environment. If no label is specified:
 
 ```bash
 curl -H "Accept: application/json" \
   http://localhost:8888/catalog-service/prod
 ```
 
-server sẽ chọn label mặc định. Khi cần tái tạo chính xác một lần phát hành, nên truyền label bất biến như tag hoặc commit thay vì phụ thuộc vào nhánh mặc định có thể thay đổi theo thời gian.
+the server selects the default label. When you need to reproduce a release accurately, pass an immutable label such as a tag or commit rather than relying on a default branch that can change over time.
 
-## 3. Đọc cấu trúc phản hồi Environment
+## 3. Reading the Environment Response Structure
 
-Phản hồi JSON thường có cấu trúc tổng quát như sau:
+A JSON response typically has the following general structure:
 
 ```json
 {
@@ -100,42 +100,42 @@ Phản hồi JSON thường có cấu trúc tổng quát như sau:
 }
 ```
 
-Đây là ví dụ minh họa; tên nguồn, giá trị, thứ tự và các trường tùy chọn trong phản hồi thực tế phụ thuộc backend, phiên bản và cấu hình server.
+This is an illustrative example; the source names, values, order, and optional fields in an actual response depend on the backend, version, and server configuration.
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `name` | Application name mà Config Server đã xử lý. |
-| `profiles` | Danh sách profile được dùng để tạo Environment. |
-| `label` | Label được dùng để truy vấn backend; có thể rỗng hoặc `null` tùy cấu hình. |
-| `version` | Thông tin phiên bản từ backend, thường là commit ID với Git backend. |
-| `state` | Thông tin trạng thái do backend cung cấp; có thể là `null`. |
-| `propertySources` | Danh sách các nguồn cấu hình được tổng hợp. |
+| `name` | Application name processed by the Config Server. |
+| `profiles` | List of profiles used to build the Environment. |
+| `label` | Label used to query the backend; may be empty or `null` depending on configuration. |
+| `version` | Version information from the backend, typically the commit ID with a Git backend. |
+| `state` | State information provided by the backend; may be `null`. |
+| `propertySources` | List of aggregated configuration sources. |
 
-Mỗi phần tử `propertySources` thường có:
+Each element of `propertySources` typically has:
 
-- `name`: tên hoặc vị trí nguồn, hữu ích để biết giá trị đến từ tệp hay backend nào.
-- `source`: map các khóa và giá trị cấu hình mà nguồn cung cấp.
+- `name`: the source name or location, useful for knowing which file or backend the value came from.
+- `source`: a map of configuration keys and values provided by the source.
 
-Ví dụ, khóa `catalog.search.base-url` nằm trong `source` của `catalog-service-prod.yml`. Các nguồn được sắp xếp theo độ ưu tiên: nguồn đứng đầu danh sách có ưu tiên cao nhất. Khi một khóa xuất hiện ở nhiều nguồn, hãy đọc thứ tự thực tế của phản hồi thay vì chỉ tìm thấy khóa ở đâu đó trong JSON.
+For example, the key `catalog.search.base-url` is inside `source` of `catalog-service-prod.yml`. The sources are ordered by precedence: the source at the top of the list has the highest priority. When a key appears in multiple sources, read the actual order in the response instead of merely finding the key somewhere in the JSON.
 
-## 4. Truy vấn nhiều profile
+## 4. Querying Multiple Profiles
 
-Phần `profile` có thể chứa nhiều profile, phân tách bằng dấu phẩy:
+The `profile` segment can contain multiple profiles, separated by commas:
 
 ```bash
 curl -H "Accept: application/json" \
   http://localhost:8888/catalog-service/prod,observability/release-2026-11
 ```
 
-Config Server sẽ tổng hợp cấu hình cho `prod` và `observability` cùng cấu hình chung, nếu các nguồn tương ứng tồn tại. Trong phản hồi, trường `profiles` cho biết danh sách profile đã được xử lý.
+Config Server aggregates configuration for `prod` and `observability` along with shared configuration, if the corresponding sources exist. In the response, the `profiles` field indicates the list of profiles that were processed.
 
-Điều này hữu ích khi ứng dụng cần nhiều lớp cấu hình, chẳng hạn `prod` cho endpoint và tài nguyên production, `observability` cho logging, metrics hoặc tracing. Tuy nhiên, nếu nhiều profile cùng định nghĩa một khóa, thứ tự tổng hợp có thể làm thay đổi giá trị cuối cùng. Hãy kiểm tra `propertySources` để biết nguồn nào đứng trước và nguồn nào đứng sau.
+This is useful when an application needs multiple layers of configuration, such as `prod` for production endpoints and resources, and `observability` for logging, metrics, or tracing. However, if multiple profiles define the same key, the aggregation order can change the final value. Inspect `propertySources` to see which source comes first and which comes later.
 
-Profile group là khái niệm phía Spring Boot Client. Khi client kích hoạt group, các profile thành viên được phân giải theo cấu hình ứng dụng. Nếu cần kiểm tra yêu cầu thực tế, hãy xem danh sách profile trong phản hồi và log của Config Client. Không suy luận từ tên group rằng Config Server đã nhận chính xác mọi thành viên nếu chưa kiểm tra.
+Profile groups are a Spring Boot Client concept. When the client activates a group, its member profiles are resolved according to the application configuration. When you need to verify the actual request, check the profile list in the response and the Config Client logs. Do not infer from a group name that Config Server received every member accurately without checking.
 
-## 5. Label chọn revision cấu hình
+## 5. Labels Select the Configuration Revision
 
-Label thường đại diện cho nhánh, tag hoặc commit trong Git backend. Ví dụ:
+A label typically represents a branch, tag, or commit in a Git backend. For example:
 
 ```text
 /catalog-service/prod/main
@@ -143,9 +143,9 @@ Label thường đại diện cho nhánh, tag hoặc commit trong Git backend. V
 /catalog-service/prod/a1b2c3d4e5f6
 ```
 
-Các label trên có thể trả về các giá trị khác nhau dù application và profile giống nhau. Nhánh `main` thường thay đổi theo commit mới; tag phát hành hoặc commit ID giúp xác định bộ cấu hình ổn định hơn.
+The labels above can return different values even when the application and profile are identical. The `main` branch typically changes with new commits; release tags or commit IDs help identify a more stable configuration set.
 
-Config Server có thể được cấu hình label mặc định bằng thuộc tính phía server, ví dụ `spring.cloud.config.server.git.default-label`. Client có thể chọn label bằng `spring.cloud.config.label`:
+Config Server can be configured with a default label using a server-side property, such as `spring.cloud.config.server.git.default-label`. The client can select a label using `spring.cloud.config.label`:
 
 ```yaml
 spring:
@@ -158,63 +158,63 @@ spring:
       label: release-2026-11
 ```
 
-Với REST API, label nằm ở phần cuối của endpoint. Nếu tên nhánh có dấu `/`, cần xử lý URL encoding và cấu hình đường dẫn phù hợp với proxy/server để slash không bị hiểu nhầm thành một segment khác. Khi có thể, tag phát hành với tên đơn giản giúp URL dễ đọc và dễ truy vết hơn.
+With the REST API, the label is at the end of the endpoint. If a branch name contains `/`, URL encoding and appropriate path configuration for the proxy/server are required so that the slash is not misinterpreted as another segment. Whenever possible, release tags with simple names make URLs easier to read and trace.
 
-## 6. Truy vấn bằng các định dạng khác
+## 6. Querying in Other Formats
 
-Environment endpoint có thể được truy cập dưới dạng JSON, YAML hoặc properties thông qua các URL theo quy ước của Config Server. Các dạng phổ biến gồm:
+The Environment endpoint can be accessed as JSON, YAML, or properties through URLs following Config Server conventions. Common forms include:
 
-| Định dạng | Endpoint minh họa |
+| Format | Example Endpoint |
 |---|---|
 | Environment JSON | `/catalog-service/prod/release-2026-11` |
-| YAML dùng label mặc định | `/catalog-service-prod.yml` |
-| YAML với label cụ thể | `/release-2026-11/catalog-service-prod.yml` |
-| Properties dùng label mặc định | `/catalog-service-prod.properties` |
-| Properties với label cụ thể | `/release-2026-11/catalog-service-prod.properties` |
-| JSON theo tên file | `/catalog-service-prod.json` |
+| YAML using the default label | `/catalog-service-prod.yml` |
+| YAML with a specific label | `/release-2026-11/catalog-service-prod.yml` |
+| Properties using the default label | `/catalog-service-prod.properties` |
+| Properties with a specific label | `/release-2026-11/catalog-service-prod.properties` |
+| JSON by file name | `/catalog-service-prod.json` |
 
-Với YAML:
+With YAML:
 
 ```bash
 curl http://localhost:8888/catalog-service-prod.yml
 ```
 
-Với properties:
+With properties:
 
 ```bash
 curl http://localhost:8888/catalog-service-prod.properties
 ```
 
-Các endpoint theo định dạng file là cách thuận tiện để đọc cấu hình đã được chuyển đổi sang một representation cụ thể. Khi cần kiểm tra đầy đủ metadata như `profiles`, `label`, `version` và từng `propertySources`, hãy dùng Environment endpoint JSON.
+File-format endpoints are a convenient way to read configuration already converted into a specific representation. When you need to inspect full metadata such as `profiles`, `label`, `version`, and individual `propertySources`, use the Environment JSON endpoint.
 
-Một endpoint khác có dạng `/{application}/{profile}/{label}/{path}` cho phép truy xuất tài nguyên trong repository cấu hình, chẳng hạn một tệp được lưu cùng repository. Đây là thao tác lấy resource theo đường dẫn; nó khác với việc đọc map thuộc tính đã được tổng hợp trong Environment.
+Another endpoint of the form `/{application}/{profile}/{label}/{path}` allows retrieving a resource in the configuration repository, such as a file stored alongside the repository. This is a path-based resource retrieval operation; it differs from reading the property map aggregated in the Environment.
 
-## 7. Phân biệt Environment phía Server và Environment phía Client
+## 7. Distinguishing Server-Side Environment and Client-Side Environment
 
-REST response của Config Server là kết quả tổng hợp các nguồn mà server tìm được cho application, profile và label. Sau khi Config Client nhận response, các property source từ xa được đưa vào `Environment` của ứng dụng.
+The Config Server REST response is the aggregated result of the sources the server found for the application, profile, and label. After the Config Client receives the response, the remote property sources are placed into the application's `Environment`.
 
-Environment cuối cùng tại client còn có thể chứa nguồn cục bộ như:
+The final Environment on the client can also contain local sources such as:
 
-- Biến môi trường của tiến trình.
-- Thuộc tính hệ thống JVM.
-- Tham số dòng lệnh.
-- `application.yml` và các tệp profile-specific được nạp tại client.
-- Nguồn thuộc tính được đăng ký bởi framework, test hoặc thành phần hạ tầng.
+- Process environment variables.
+- JVM system properties.
+- Command-line arguments.
+- `application.yml` and profile-specific files loaded on the client.
+- Property sources registered by the framework, tests, or infrastructure components.
 
-Vì vậy, giá trị trả về từ Config Server chưa chắc là giá trị cuối cùng mà bean đọc được. Cách kết hợp và ghi đè phụ thuộc thứ tự nguồn, cơ chế Config Data hay bootstrap được dùng, phiên bản Spring Cloud và các tùy chọn override.
+Therefore, the value returned by the Config Server is not necessarily the final value that beans read. How sources are combined and overridden depends on source order, whether Config Data or bootstrap is used, the Spring Cloud version, and override options.
 
-Khi cần xác định giá trị ứng dụng thật sự sử dụng, hãy kiểm tra cả hai phía:
+When you need to determine the value the application actually uses, check both sides:
 
-1. Gọi Environment endpoint để biết Config Server trả về gì.
-2. Kiểm tra active profiles và các property source của client.
-3. Đọc giá trị cuối cùng bằng `Environment.getProperty("catalog.search.base-url")`.
-4. Xác định nguồn có độ ưu tiên cao nhất đang cung cấp khóa đó.
+1. Call the Environment endpoint to see what the Config Server returns.
+2. Check the active profiles and property sources of the client.
+3. Read the final value using `Environment.getProperty("catalog.search.base-url")`.
+4. Identify the highest-precedence source providing that key.
 
-Không kết luận Config Server sai chỉ vì giá trị cuối cùng của client khác JSON server trả về; trước hết hãy kiểm tra các nguồn cục bộ và chính sách ghi đè.
+Do not conclude that the Config Server is wrong simply because the client's final value differs from the JSON returned by the server; check local sources and override policies first.
 
-## 8. Cấu hình Config Client tương ứng
+## 8. Corresponding Config Client Configuration
 
-Với cơ chế Config Data hiện đại, client cần dependency `spring-cloud-starter-config` tương thích với release train của dự án và khai báo import:
+With the modern Config Data mechanism, the client requires the `spring-cloud-starter-config` dependency compatible with the project's release train and an import declaration:
 
 ```yaml
 spring:
@@ -227,67 +227,67 @@ spring:
       label: release-2026-11
 ```
 
-Profile được chọn từ môi trường chạy, ví dụ:
+Profiles are selected from the runtime environment, for example:
 
 ```bash
 SPRING_PROFILES_ACTIVE=prod,observability java -jar catalog-service.jar
 ```
 
-Các thuộc tính chính phía client:
+Key client-side properties:
 
-| Thuộc tính | Công dụng |
+| Property | Purpose |
 |---|---|
-| `spring.application.name` | Tên application dùng để yêu cầu cấu hình; có thể được thay bằng `spring.cloud.config.name` khi cần. |
-| `spring.profiles.active` | Chọn profile của ứng dụng và thường là profile được gửi đến Config Server. |
-| `spring.cloud.config.profile` | Cho phép chỉ định profile dùng cho yêu cầu Config Server trong trường hợp cần tách biệt; phải kiểm thử cẩn thận với active profiles phía client. |
-| `spring.cloud.config.label` | Chọn label/revision của backend. |
-| `spring.config.import` | Khai báo địa chỉ Config Server trong Config Data integration. |
+| `spring.application.name` | Application name used to request configuration; can be replaced by `spring.cloud.config.name` when needed. |
+| `spring.profiles.active` | Selects the application's profiles and is typically the profiles sent to the Config Server. |
+| `spring.cloud.config.profile` | Allows specifying the profile used for the Config Server request when separation is needed; must be tested carefully with client-side active profiles. |
+| `spring.cloud.config.label` | Selects the backend label/revision. |
+| `spring.config.import` | Declares the Config Server address in Config Data integration. |
 
-Trong các hệ thống cũ dùng bootstrap context, các thuộc tính và thời điểm tải có thể khác. Cần xác định phiên bản Spring Boot/Spring Cloud trước khi áp dụng cấu hình. Không trộn hướng dẫn `bootstrap.yml` cũ với Config Data import mà không hiểu rõ cơ chế đang bật.
+In legacy systems using the bootstrap context, properties and loading timing may differ. Determine the Spring Boot/Spring Cloud version before applying configuration. Do not mix legacy `bootstrap.yml` instructions with Config Data import without understanding which mechanism is enabled.
 
-## 9. Chẩn đoán khi truy vấn trả về dữ liệu không mong đợi
+## 9. Diagnosing Unexpected Query Responses
 
-Khi Environment response thiếu khóa hoặc trả về sai giá trị, kiểm tra theo trình tự:
+When the Environment response is missing keys or returns wrong values, check in the following order:
 
-1. **Application:** xác nhận đúng `spring.application.name` hoặc tên được client override. Tên này phải khớp với quy ước tệp trong repository.
-2. **Profile:** xác nhận profile được gửi, kể cả danh sách nhiều profile và profile phụ.
-3. **Label:** xác nhận nhánh, tag hoặc commit tồn tại trong backend Git và Config Server có quyền đọc.
-4. **File naming:** kiểm tra `application.yml`, `application-{profile}.yml`, `{application}.yml` và `{application}-{profile}.yml` được đặt đúng tên.
-5. **Search locations:** xác nhận Config Server đang tìm đúng thư mục hoặc search path.
-6. **Property sources:** xem `name` và `source` của từng phần tử, đặc biệt thứ tự các nguồn chứa cùng một khóa.
-7. **Client overrides:** nếu JSON đúng nhưng ứng dụng sai, kiểm tra nguồn cục bộ và thứ tự ưu tiên phía client.
+1. **Application:** verify the correct `spring.application.name` or the name overridden by the client. This name must match the file naming convention in the repository.
+2. **Profile:** verify the profiles sent, including multi-profile lists and secondary profiles.
+3. **Label:** verify that the branch, tag, or commit exists in the Git backend and that Config Server has read permission.
+4. **File naming:** verify that `application.yml`, `application-{profile}.yml`, `{application}.yml`, and `{application}-{profile}.yml` are named properly.
+5. **Search locations:** verify that Config Server is searching the right directory or search path.
+6. **Property sources:** inspect `name` and `source` of each element, especially the order of sources containing the same key.
+7. **Client overrides:** if the JSON is right but the application is wrong, inspect local sources and client-side precedence order.
 
-Ví dụ gọi endpoint:
+Example endpoint call:
 
 ```bash
 curl -i \
   http://localhost:8888/catalog-service/prod/release-2026-11
 ```
 
-Tùy cấu hình server, khi không tìm thấy application hoặc nguồn cấu hình, API có thể trả về Environment rỗng hoặc lỗi HTTP. Thuộc tính server `spring.cloud.config.server.accept-empty` điều khiển việc có chấp nhận kết quả rỗng hay trả lỗi khi không tìm thấy cấu hình. Hãy xem cả status code lẫn nội dung response; đừng chỉ dựa vào việc `curl` nhận được một JSON.
+Depending on server configuration, when no application or configuration source is found, the API may return an empty Environment or an HTTP error. The server property `spring.cloud.config.server.accept-empty` controls whether empty results are accepted or an error is returned when no configuration is found. Inspect both the status code and the response body; do not rely solely on `curl` receiving JSON.
 
-Các lỗi thường gặp:
+Common errors:
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| HTTP 404 | Server không chấp nhận Environment rỗng, sai application/profile/label hoặc route không tồn tại | Kiểm tra URL, tên file, label và `accept-empty`. |
-| Environment rỗng | Không có tệp phù hợp hoặc search path không trỏ đến thư mục chứa cấu hình | Kiểm tra backend Git, search locations và tên tệp. |
-| Sai giá trị | Khóa trùng ở nhiều nguồn hoặc nhầm label/profile | So sánh `propertySources` và revision. |
-| Không truy cập được | DNS, port, TLS, proxy hoặc Config Server chưa sẵn sàng | Kiểm tra kết nối và log server. |
-| 401/403 | Thiếu thông tin xác thực hoặc không đủ quyền | Kiểm tra danh tính client và chính sách bảo mật. |
+| HTTP 404 | Server does not accept empty Environment, wrong application/profile/label, or route does not exist | Check URL, file names, label, and `accept-empty`. |
+| Empty Environment | No matching files or search path does not point to the configuration directory | Check Git backend, search locations, and file names. |
+| Wrong value | Duplicate key across multiple sources or wrong label/profile | Compare `propertySources` and revision. |
+| Unreachable | DNS, port, TLS, proxy, or Config Server not ready | Check network connectivity and server logs. |
+| 401/403 | Missing credentials or insufficient permissions | Check client identity and security policy. |
 
-## 10. Bảo vệ Environment API
+## 10. Securing the Environment API
 
-Environment response có thể chứa toàn bộ giá trị cấu hình mà client được phép đọc, bao gồm endpoint nội bộ và thông tin xác thực nếu repository được tổ chức không an toàn. Vì vậy, REST API phải được bảo vệ như một giao diện quản trị cấu hình.
+The Environment response can contain all configuration values a client is permitted to read, including internal endpoints and credentials if the repository is not organized securely. Therefore, the REST API must be protected like a configuration administration interface.
 
-- Bật HTTPS/TLS giữa Config Client, công cụ vận hành và Config Server.
-- Bật xác thực và phân quyền; cấp quyền đọc theo workload hoặc nhóm ứng dụng.
-- Không công khai endpoint cấu hình ra Internet nếu không có nhu cầu và biện pháp bảo vệ tương ứng.
-- Không commit secret vào Git; dùng secret store hoặc cơ chế mã hóa có quản lý khóa phù hợp.
-- Tránh đưa response đầy đủ vào log, ticket hoặc hệ thống giám sát công khai.
-- Giới hạn quyền truy cập endpoint tài nguyên và endpoint Actuator liên quan.
+- Enable HTTPS/TLS between Config Clients, operational tools, and the Config Server.
+- Enable authentication and authorization; grant read permissions per workload or application group.
+- Do not expose the configuration endpoint to the public Internet unless needed and properly protected.
+- Do not commit secrets to Git; use a secret store or an encryption mechanism with proper key management.
+- Avoid putting full responses into logs, tickets, or public monitoring systems.
+- Restrict access to resource endpoints and related Actuator endpoints.
 
-Ví dụ gọi API có bearer token được cấp từ môi trường shell:
+Example API call with a bearer token supplied from the shell environment:
 
 ```bash
 curl -H "Authorization: Bearer ${CONFIG_SERVER_TOKEN}" \
@@ -295,50 +295,50 @@ curl -H "Authorization: Bearer ${CONFIG_SERVER_TOKEN}" \
   https://config.example.internal/catalog-service/prod/release-2026-11
 ```
 
-Không ghi token thật trực tiếp vào script được commit hoặc lệnh có thể lưu trong lịch sử dùng chung. Với Basic Authentication, cũng cần tránh đặt mật khẩu thật trong tài liệu hoặc log lệnh.
+Do not hardcode real tokens directly into committed scripts or commands that may be saved in shared history. With Basic Authentication, also avoid putting real passwords in documentation or command logs.
 
-## 11. Quy trình kiểm tra cấu hình trước phát hành
+## 11. Pre-Release Configuration Verification Workflow
 
-Environment API có thể được đưa vào bước xác minh trước khi triển khai:
+The Environment API can be integrated into a pre-deployment verification step:
 
-1. Chọn đúng application name, profile và label của release.
-2. Gọi endpoint JSON từ môi trường có quyền truy cập Config Server.
-3. Xác nhận status HTTP thành công và `name`, `profiles`, `label` đúng kỳ vọng.
-4. Kiểm tra các khóa bắt buộc có mặt trong `propertySources`.
-5. Xác nhận các nguồn có khóa trùng nhau được sắp xếp theo quy tắc mong muốn.
-6. Kiểm tra response không chứa secret được đưa vào repository nhầm.
-7. Lưu application, profile, label và version/revision để truy vết lần triển khai.
+1. Select the release's exact application name, profile, and label.
+2. Call the JSON endpoint from an environment that has access to the Config Server.
+3. Confirm a successful HTTP status and that `name`, `profiles`, and `label` match expectations.
+4. Check that required keys are present in `propertySources`.
+5. Confirm that sources with duplicate keys are ordered according to the expected rules.
+6. Verify that the response does not contain secrets accidentally placed in the repository.
+7. Record the application, profile, label, and version/revision for deployment traceability.
 
-Việc kiểm tra có thể dùng script CI hoặc smoke test có quyền đọc cấu hình. Script nên kiểm tra tên khóa và điều kiện cần thiết, tránh in toàn bộ giá trị nhạy cảm ra log pipeline.
+The check can use a CI script or a smoke test with configuration read permissions. The script should check key names and required conditions while avoiding printing full sensitive values to pipeline logs.
 
-## 12. Ví dụ tổng hợp
+## 12. Comprehensive Example
 
-Giả sử `catalog-service` cần cấu hình production và observability từ Git tag `release-2026-11`. Gọi:
+Suppose `catalog-service` needs production and observability configuration from the Git tag `release-2026-11`. Call:
 
 ```bash
 curl -H "Accept: application/json" \
   https://config.example.internal/catalog-service/prod,observability/release-2026-11
 ```
 
-Kết quả cần xác nhận:
+Results to verify:
 
-- `name` là `catalog-service`.
-- `profiles` bao gồm `prod` và `observability`.
-- `label` là `release-2026-11`.
-- `version` phản ánh revision backend nếu backend cung cấp thông tin này.
-- `propertySources` có cấu hình chung và cấu hình riêng phù hợp với application/profile.
-- Các khóa như `catalog.search.base-url` có giá trị mong đợi và không bị một nguồn ưu tiên khác ghi đè ngoài ý muốn.
+- `name` is `catalog-service`.
+- `profiles` includes `prod` and `observability`.
+- `label` is `release-2026-11`.
+- `version` reflects the backend revision if the backend provides this information.
+- `propertySources` contains shared configuration and specific configuration matching the application/profile.
+- Keys such as `catalog.search.base-url` have expected values and are not unintentionally overridden by another higher-precedence source.
 
-Sau khi xác nhận server response, khởi động Config Client với cùng application name, active profiles và label. Nếu giá trị cuối cùng trong ứng dụng vẫn khác response, kiểm tra các nguồn cấu hình cục bộ và chính sách override trước khi thay đổi repository Git.
+After confirming the server response, start the Config Client with the same application name, active profiles, and label. If the final value inside the application still differs from the response, check local configuration sources and override policies before modifying the Git repository.
 
-## 13. Những điểm cần ghi nhớ
+## 13. Key Takeaways
 
-- Endpoint Environment chính có dạng `/{application}/{profile}[/{label}]`.
-- Application name chọn dịch vụ; profile chọn nhóm cấu hình; label chọn revision của backend.
-- Nhiều profile được phân tách bằng dấu phẩy và có thể ảnh hưởng đến thứ tự kết hợp nguồn.
-- JSON Environment mô tả `name`, `profiles`, `label`, `version`, `state` và danh sách `propertySources`.
-- Thứ tự `propertySources` quan trọng khi cùng một khóa xuất hiện ở nhiều nguồn.
-- Environment từ Config Server khác với Environment cuối cùng phía client vì client còn có nguồn cấu hình cục bộ.
-- Bảo vệ API, kiểm tra HTTP status và không để lộ secret khi truy vấn hoặc ghi log.
+- The main Environment endpoint has the form `/{application}/{profile}[/{label}]`.
+- Application name selects the service; profile selects the configuration group; label selects the backend revision.
+- Multiple profiles are comma-separated and can affect the source combination order.
+- The Environment JSON describes `name`, `profiles`, `label`, `version`, `state`, and the list of `propertySources`.
+- The order of `propertySources` matters when the same key appears in multiple sources.
+- The Environment from the Config Server differs from the final client-side Environment because the client also has local configuration sources.
+- Secure the API, check the HTTP status, and avoid leaking secrets when querying or logging.
 
-Khi đọc được Environment response, bạn có thể lần theo nguồn gốc của từng giá trị và xác nhận Config Server đang phân phối cấu hình nào cho một ứng dụng, profile và revision cụ thể. Đây là bước quan trọng để kiểm soát thay đổi cấu hình tập trung và điều tra sự cố giữa các môi trường.
+Once you can read the Environment response, you can trace the origin of each value and confirm which configuration the Config Server is distributing for a specific application, profile, and revision. This is an important step in controlling centralized configuration changes and troubleshooting incidents across environments.

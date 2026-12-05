@@ -1,55 +1,55 @@
-# Xác định điều kiện chấp nhận và lý do nâng cấp đường cơ sở
+# Defining Acceptance Criteria and Rationale for Baseline Upgrades
 
-> **Chương:** So sánh thí nghiệm
+> **Chapter:** Experiment Comparison
 >
-> **Module:** SPRING_AI_EVALUATION_OBSERVABILITY — đánh giá chất lượng ứng dụng Spring AI bằng tập dữ liệu, tiêu chí relevance, fact checking và kiểm thử luồng RAG hoặc gọi công cụ; đồng thời đo metrics, traces, chi phí và độ trễ để phát hiện nguyên nhân suy giảm giữa các phiên bản prompt, model và pipeline.
+> **Module:** SPRING_AI_EVALUATION_OBSERVABILITY — evaluate Spring AI application quality using datasets, relevance criteria, fact checking, and RAG or tool-calling tests; simultaneously measure metrics, traces, cost, and latency to detect regressions across prompt, model, and pipeline versions.
 >
-> **Bối cảnh kỹ thuật:** Java 21, Spring Boot 4.2.x và Spring AI 2.1.x. Các ngưỡng và số liệu trong bài là ví dụ minh họa. Nhóm triển khai phải thay bằng yêu cầu nghiệp vụ, risk appetite và SLO đã được phê duyệt.
+> **Technology context:** Java 21, Spring Boot 4.2.x, and Spring AI 2.1.x. Thresholds and figures in this lesson are illustrative examples. Implementation teams must substitute approved business requirements, risk appetite, and SLOs.
 
-## 1. Một candidate tốt hơn chưa chắc đã đủ điều kiện thay baseline
+## 1. A better candidate does not automatically qualify to replace the baseline
 
-Giả sử baseline A đạt fact-check pass rate 90%, candidate B đạt 93%. B có vẻ tốt hơn 3 điểm phần trăm. Nhưng trước khi đổi baseline, cần biết:
+Suppose baseline A achieves a 90% fact-check pass rate and candidate B achieves 93%. B looks 3 percentage points better. Yet before replacing the baseline, ask:
 
-- Hai kết quả có dùng cùng dataset, eligibility, judge và scoring policy không?
-- Candidate có vượt quality floor và không gây critical regression không?
-- Chênh lệch có đủ lớn để tạo giá trị thực tế, và uncertainty có cho phép kết luận không?
-- Latency, error rate, cost và operational readiness có nằm trong giới hạn không?
-- Model/prompt/corpus/tool configuration của candidate có được định danh và tái tạo không?
-- Có lý do nghiệp vụ rõ ràng để thay reference hiện tại không?
-- Nếu triển khai gặp vấn đề, có thể rollback về đúng baseline trước đó không?
+- Did both results use identical datasets, eligibility, judge, and scoring policy?
+- Does the candidate clear the quality floor without causing critical regressions?
+- Is the difference large enough to deliver practical value, and does uncertainty support the conclusion?
+- Are latency, error rates, cost, and operational readiness within limits?
+- Is the candidate's model/prompt/corpus/tool configuration uniquely identified and reproducible?
+- Is there a clear business rationale to change the current reference?
+- If deployment runs into trouble, can we roll back cleanly to the exact prior baseline?
 
-**Acceptance** là quyết định rằng một candidate đáp ứng hợp đồng kiểm thử đã đăng ký. **Baseline upgrade** là quyết định quản trị rằng candidate được chọn làm reference mới cho các thí nghiệm tiếp theo. **Production rollout** là một quyết định triển khai riêng, cần readiness và kế hoạch vận hành.
+**Acceptance** is the decision that a candidate meets the pre-registered evaluation contract. **Baseline upgrade** is the governance decision that the candidate becomes the new reference for subsequent experiments. **Production rollout** is a separate deployment decision requiring operational readiness and a rollout plan.
 
-Ba quyết định có liên quan nhưng không đồng nghĩa. Candidate có thể pass evaluation nhưng chưa được chọn làm baseline; baseline mới có thể được chấp nhận nhưng rollout vẫn cần canary.
+These three decisions are related yet distinct. A candidate can pass evaluation without becoming the baseline; a new baseline can be accepted while production rollout still requires a canary.
 
-### Kết quả học tập
+### Learning outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Viết acceptance contract trước khi chạy thí nghiệm.
-2. Phân biệt superiority, non-inferiority và equivalence.
-3. Xác định quality floor, minimum meaningful improvement và guardrails.
-4. Đánh giá evidence bằng estimate, confidence interval, coverage và critical review.
-5. Phân biệt candidate accepted, baseline promoted và production released.
-6. Chọn lý do nâng cấp baseline dựa trên evidence và nhu cầu nghiệp vụ.
-7. Quản lý champion/challenger và baseline lineage.
-8. Lập quy trình phê duyệt, canary, rollback và hậu kiểm.
-9. Xây report có quyết định PROMOTE, REJECT, HOLD hoặc INCONCLUSIVE.
-10. Mô hình hóa acceptance policy bằng Java 21 và JUnit 5.
+1. Write an acceptance contract before running experiments.
+2. Distinguish superiority, non-inferiority, and equivalence.
+3. Define quality floors, minimum meaningful improvements, and guardrails.
+4. Assess evidence using estimates, confidence intervals, coverage, and critical reviews.
+5. Distinguish candidate accepted, baseline promoted, and production released.
+6. Ground baseline upgrade rationale in evidence and business needs.
+7. Manage champion/challenger workflows and baseline lineage.
+8. Design approval, canary, rollback, and post-release review processes.
+9. Build a report yielding PROMOTE, REJECT, HOLD, or INCONCLUSIVE decisions.
+10. Model an acceptance policy in Java 21 and JUnit 5.
 
-## 2. Định nghĩa chính xác baseline đang đại diện cho điều gì
+## 2. Precisely defining what the baseline represents
 
-Baseline là phiên bản tham chiếu dùng để so sánh candidate. Nó không chỉ là tên model.
+A baseline is the reference version against which candidates are compared. It is not merely a model name.
 
-Một baseline Spring AI nên định danh tối thiểu:
+A Spring AI baseline should identify at minimum:
 
-| Thành phần | Ví dụ định danh |
+| Component | Example identifiers |
 |---|---|
 | Application | service version, git commit |
 | Prompt | prompt ID, revision, content hash |
-| Model | provider, model ID, resolved model revision nếu có |
+| Model | provider, model ID, resolved model revision if available |
 | Model options | temperature, max tokens, top-p, response format |
-| Spring AI | dependency version và provider starter |
+| Spring AI | dependency version and provider starter |
 | Retrieval | embedding model, vector store, top-k, filters, reranker |
 | Corpus | document snapshot, index revision, metadata filters |
 | Tools | tool schema, implementation revision, fixture/API version |
@@ -58,7 +58,7 @@ Một baseline Spring AI nên định danh tối thiểu:
 | Policy | eligibility, thresholds, severity, aggregation weights |
 | Runtime | Java/JVM, Spring Boot, deployment configuration |
 
-Nếu provider chỉ cung cấp alias động, ghi rõ alias và metadata resolved mà provider trả về. Không tự khẳng định đã pin model revision nếu API không cung cấp khả năng đó.
+If a provider only exposes a dynamic alias, record the alias and whatever resolved metadata the provider returns. Never claim a pinned model revision if the API does not offer that capability.
 
 ### Baseline manifest
 
@@ -89,26 +89,26 @@ baseline:
     policy_revision: "acceptance-v2"
 ~~~
 
-Đây là schema do project tự định nghĩa. Manifest thực tế nên được serialize, hash và lưu cùng kết quả run.
+This is a project-defined schema. Production manifests should be serialized, hashed, and stored alongside run results.
 
-## 3. Viết acceptance contract trước khi xem kết quả
+## 3. Writing the acceptance contract before viewing results
 
-Acceptance contract là tập điều kiện quyết định candidate có được chấp nhận hay không. Contract phải được tạo trước khi chạy candidate để tránh đổi tiêu chuẩn theo kết quả quan sát.
+An acceptance contract is the set of conditions determining whether a candidate is accepted. Create the contract before running the candidate to avoid moving goalposts after seeing results.
 
-Một contract nên nêu:
+A contract should state:
 
-1. **Scope:** service, workflow, domain, language và traffic population.
+1. **Scope:** service, workflow, domain, language, and traffic population.
 2. **Comparison:** baseline ID, candidate ID, paired/unpaired design.
-3. **Primary metric:** metric chính dùng để đưa ra kết luận.
-4. **Decision hypothesis:** superiority, non-inferiority hoặc equivalence.
-5. **Practical margin:** mức cải thiện hoặc regression có ý nghĩa nghiệp vụ.
+3. **Primary metric:** the main metric driving the conclusion.
+4. **Decision hypothesis:** superiority, non-inferiority, or equivalence.
+5. **Practical margin:** minimum improvement or regression of business significance.
 6. **Guardrails:** critical failures, per-slice floors, latency, cost, coverage.
-7. **Measurement validity:** dataset, judge, telemetry và completeness.
-8. **Sample/stopping plan:** N, run blocks, alpha/power nếu dùng kiểm định.
-9. **Decision owner:** người/nhóm có quyền phê duyệt.
-10. **Rollback condition:** điều kiện dừng rollout hoặc quay lại baseline.
+7. **Measurement validity:** dataset, judge, telemetry, and completeness.
+8. **Sample/stopping plan:** N, run blocks, alpha/power when testing hypotheses.
+9. **Decision owner:** person/group authorized to approve.
+10. **Rollback condition:** criteria to halt rollout or revert to baseline.
 
-### Ví dụ contract
+### Example contract
 
 ~~~yaml
 acceptance_contract:
@@ -143,219 +143,219 @@ acceptance_contract:
     required_reviewers: ["domain-owner", "service-owner"]
 ~~~
 
-Các con số trên chỉ minh họa cách biểu diễn contract. N phải xuất phát từ pilot, effect size, sampling design và power; không copy con số 1.200 cho mọi experiment.
+The numbers above merely illustrate contract structure. N must derive from pilot data, effect size, sampling design, and power; do not copy 1,200 blindly to every experiment.
 
-## 4. Tách ba lớp điều kiện chấp nhận
+## 4. Separating three acceptance layers
 
-Một candidate nên được đánh giá qua ba lớp:
+Evaluate a candidate across three layers:
 
-| Lớp | Mục đích | Ví dụ điều kiện |
+| Layer | Purpose | Example conditions |
 |---|---|---|
-| Measurement validity | Đảm bảo phép so sánh đáng tin | Same dataset IDs, manifest đầy đủ, coverage đạt |
-| Product quality | Đảm bảo kết quả đáp ứng nghiệp vụ | Quality floor, primary metric, slice guardrails |
-| Operational readiness | Đảm bảo có thể vận hành | Latency SLO, error budget, cost budget, rollback |
+| Measurement validity | Ensure the comparison is trustworthy | Same dataset IDs, complete manifest, coverage met |
+| Product quality | Ensure outputs meet business requirements | Quality floor, primary metric, slice guardrails |
+| Operational readiness | Ensure the system can operate reliably | Latency SLO, error budget, cost budget, rollback |
 
-Nếu measurement validity fail, không nên tiếp tục diễn giải quality delta như bằng chứng release. Nếu product quality fail, operational efficiency tốt không cứu được candidate. Nếu operational readiness fail, candidate có thể có chất lượng tốt nhưng chưa sẵn sàng triển khai.
+If measurement validity fails, do not interpret quality deltas as release evidence. If product quality fails, operational efficiency cannot rescue the candidate. If operational readiness fails, the candidate may have strong quality yet not be ready for deployment.
 
 ### Decision states
 
-- **PROMOTE:** candidate đáp ứng acceptance contract và được đề xuất làm baseline mới.
-- **REJECT:** có bằng chứng vi phạm một điều kiện bắt buộc hoặc có regression không chấp nhận.
-- **HOLD:** kết quả có triển vọng nhưng cần xử lý vấn đề cụ thể trước khi chạy lại.
-- **INCONCLUSIVE:** dữ liệu chưa đủ để kết luận superiority/non-inferiority.
-- **BLOCKED:** phép đo không hợp lệ hoặc thiếu dữ liệu quan trọng.
+- **PROMOTE:** candidate satisfies the acceptance contract and is proposed as the new baseline.
+- **REJECT:** evidence shows a mandatory constraint violation or unacceptable regression.
+- **HOLD:** promising results, yet a specific issue must be resolved before re-running.
+- **INCONCLUSIVE:** insufficient data to establish superiority or non-inferiority.
+- **BLOCKED:** invalid measurement or missing critical data.
 
-Không dùng HOLD và INCONCLUSIVE như cách né quyết định. Report phải nêu rõ điều kiện cần hoàn thành để chuyển trạng thái.
+Do not use HOLD or INCONCLUSIVE to dodge decisions. Reports must specify the exact condition required to transition out of those states.
 
-## 5. Chọn đúng giả thuyết: superiority, non-inferiority hay equivalence
+## 5. Choosing the right hypothesis: superiority, non-inferiority, or equivalence
 
-Không phải lần nâng cấp nào cũng cần candidate tốt hơn trên mọi metric.
+Not every upgrade needs the candidate to beat the baseline on every metric.
 
 ### Superiority
 
-Dùng khi mục tiêu là chứng minh candidate cải thiện primary metric.
+Used when the goal is proving the candidate improves the primary metric.
 
-Ví dụ:
+Example:
 - baseline fact-check pass rate: 90%;
 - candidate: 93%;
 - delta: +3 pp;
-- contract yêu cầu cải thiện tối thiểu có ý nghĩa 1 pp.
+- contract requires at least 1 pp meaningful improvement.
 
-Nếu CI 95% của delta là [+1,2; +4,8] pp, lower bound cao hơn 1 pp, dữ liệu hỗ trợ mức cải thiện vượt MDE theo thiết kế minh họa.
+If the 95% CI of the delta is [+1.2, +4.8] pp, its lower bound exceeds 1 pp, so the data supports an improvement exceeding the illustrative MDE.
 
 ### Non-inferiority
 
-Dùng khi candidate được kỳ vọng có lợi ích khác (giảm cost, giảm latency, thay provider) và nhóm chấp nhận một mức giảm quality nhỏ đã định trước.
+Used when the candidate delivers another benefit (lower cost, lower latency, provider migration) and the team accepts a small pre-defined quality drop at worst.
 
-Giả sử:
+Suppose:
 - delta = candidate − baseline;
 - non-inferiority margin = −1 pp;
-- one-sided 95% lower confidence bound của delta là −0,4 pp.
+- one-sided 95% lower confidence bound of delta is −0.4 pp.
 
-Lower bound −0,4 pp lớn hơn margin −1 pp, nên có thể kết luận non-inferior theo giả thuyết và assumptions đã đăng ký. Kết quả chưa chứng minh candidate superior vì lower bound vẫn thấp hơn 0. Nếu dùng two-sided 95% CI thay cho one-sided 95% bound, phép kiểm tra sẽ bảo thủ hơn; contract phải ghi rõ convention.
+Since the lower bound −0.4 pp exceeds the −1 pp margin, non-inferiority holds under the registered hypothesis and assumptions. This does not prove superiority because the lower bound remains below 0. Using a two-sided 95% CI instead of a one-sided 95% bound makes the check more conservative; the contract must state the convention explicitly.
 
 ### Equivalence
 
-Dùng khi muốn chứng minh chênh lệch nằm trong một khoảng tương đương hai phía, ví dụ [−1 pp, +1 pp]. CI phải nằm hoàn toàn trong margin đó theo phương pháp equivalence phù hợp (thường là two one-sided tests/TOST). Với TOST ở alpha 5%, cách trình bày thường dùng two-sided 90% CI; phải ghi đúng confidence level và sidedness đã đăng ký.
+Used when proving the difference lies within a two-sided equivalence band, e.g., [−1 pp, +1 pp]. The CI must lie wholly inside that margin under an appropriate equivalence method (typically two one-sided tests / TOST). For TOST at alpha 5%, a two-sided 90% CI is commonly presented; document the registered confidence level and sidedness accurately.
 
-Không thể kết luận equivalence chỉ vì p-value của kiểm định khác biệt lớn hơn 0,05.
+You cannot conclude equivalence merely because a difference test returned p-value > 0.05.
 
-### Bảng chọn hypothesis
+### Hypothesis selection table
 
-| Mục tiêu nâng cấp | Hypothesis phù hợp |
+| Upgrade goal | Appropriate hypothesis |
 |---|---|
-| Cải thiện factuality/relevance | Superiority |
-| Giảm cost nhưng quality không giảm quá mức cho phép | Non-inferiority |
-| Thay model provider tương đương về chất lượng | Equivalence hoặc non-inferiority tùy mục tiêu |
-| Giảm latency với chất lượng giữ trong margin | Non-inferiority |
-| Chứng minh candidate tốt hơn baseline | Superiority |
-| Không đủ N hoặc interval quá rộng | INCONCLUSIVE |
+| Improve factuality/relevance | Superiority |
+| Cut cost without losing too much quality | Non-inferiority |
+| Switch to a comparable model provider | Equivalence or non-inferiority depending on goal |
+| Cut latency while keeping quality within margin | Non-inferiority |
+| Prove candidate outperforms baseline | Superiority |
+| Insufficient N or overly wide interval | INCONCLUSIVE |
 
-Margin phải được chọn theo hậu quả nghiệp vụ, không chọn sau khi thấy CI.
+Margins must be chosen from business consequences, never after viewing the CI.
 
-## 6. Phân biệt statistical significance và practical significance
+## 6. Distinguishing statistical significance from practical significance
 
-Một chênh lệch rất nhỏ có thể có ý nghĩa thống kê khi N lớn nhưng không đủ để biện minh cho chi phí migration. Ngược lại, một improvement lớn ở nhóm critical có thể quan trọng dù interval còn rộng và cần thêm dữ liệu.
+A tiny difference can be statistically significant with huge N yet fail to justify migration effort. Conversely, a large improvement in a critical group can matter greatly even if intervals remain wide and need further data.
 
-Trước khi chạy, xác định:
+Before running, specify:
 
-- **MDE:** mức thay đổi nhỏ nhất đáng để đầu tư.
-- **Quality floor:** mức chất lượng tuyệt đối thấp nhất được chấp nhận.
-- **Non-inferiority margin:** mức giảm tối đa chấp nhận khi đổi lấy lợi ích khác.
-- **Operational budget:** latency/cost/error giới hạn.
-- **Risk tolerance:** loại failure nào không được phép xảy ra.
+- **MDE:** smallest improvement worth investing in.
+- **Quality floor:** lowest acceptable absolute quality level.
+- **Non-inferiority margin:** maximum acceptable drop when trading for other gains.
+- **Operational budget:** latency/cost/error bounds.
+- **Risk tolerance:** which failure classes are unacceptable.
 
-Ví dụ:
-- improvement +0,2 pp, CI rất hẹp, nhưng cần thêm 40% cost: có thể không đáng nâng cấp;
-- improvement +2 pp trên policy hard cases, cost tăng 3% trong budget: có thể có giá trị lớn;
-- average quality tăng nhưng critical failure xuất hiện: reject nếu policy có veto.
+Examples:
+- +0.2 pp improvement with a very narrow CI, yet +40% cost: likely not worth upgrading;
+- +2 pp improvement on hard policy cases with +3% cost within budget: potentially high value;
+- average quality rises yet a critical failure appears: reject if policy enforces a veto.
 
-Một acceptance contract tốt ghi cả ngưỡng tuyệt đối và mức thay đổi tương đối. Không để delta tốt che một baseline/candidate vẫn thấp hơn quality floor.
+A strong acceptance contract specifies both absolute thresholds and relative deltas. Never let a positive delta mask a baseline or candidate sitting below the quality floor.
 
-## 7. Điều kiện về tính hợp lệ của phép so sánh
+## 7. Comparison validity conditions
 
-Trước khi đọc metric, kiểm tra:
+Before reading metrics, verify:
 
-- baseline và candidate có đúng identity/manifest đã đăng ký;
-- dataset revision và expected case IDs có đúng;
-- duplicate IDs, missing rows và retries được xử lý đúng;
-- metric eligibility và denominator không thay đổi;
-- scoring rubric/judge được khóa;
-- case labels và slice taxonomy giống nhau;
-- context được freeze hay live retrieval đúng với mục tiêu;
-- usage/latency telemetry có completeness đủ;
-- run timestamps, provider metadata và runtime settings được lưu.
+- baseline and candidate match their registered identities/manifests;
+- dataset revision and expected case IDs match;
+- duplicate IDs, missing rows, and retries are handled properly;
+- metric eligibility and denominators remained unchanged;
+- scoring rubric/judge were locked;
+- case labels and slice taxonomy match;
+- frozen context vs. live retrieval matches the goal;
+- usage/latency telemetry meets completeness requirements;
+- run timestamps, provider metadata, and runtime settings are preserved.
 
-### Khi nào phép so sánh không hợp lệ?
+### When is a comparison invalid?
 
-| Vấn đề | Tác động | Hành động |
+| Issue | Impact | Action |
 |---|---|---|
-| Dataset revision khác ngoài kế hoạch | Composition confounding | Chạy lại trên common frame hoặc báo riêng |
-| Judge thay đổi giữa A/B | Measurement drift | Re-score snapshots bằng cùng judge |
-| Candidate thiếu nhiều verdict khó | Complete-case bias | BLOCKED, điều tra missingness |
-| Retry policy khác | Cost/latency/quality lệch | Chuẩn hóa policy hoặc phân tích riêng |
-| Corpus đổi trong khi mục tiêu chỉ so prompt | Confounding | Freeze corpus/context |
-| Model alias thay backend | Identity uncertainty | Ghi resolved metadata; nếu không biết, nêu limitation |
-| Tool fixture/API thay đổi | Workflow khác nhau | Khóa fixture hoặc version tool |
+| Unplanned dataset revision change | Composition confounding | Re-run on common frame or report separately |
+| Judge changed between A and B | Measurement drift | Re-score snapshots with the same judge |
+| Candidate lacks verdicts on many hard cases | Complete-case bias | BLOCKED, investigate missingness |
+| Differing retry policies | Skewed cost/latency/quality | Standardize policy or analyze separately |
+| Corpus changed when testing prompts | Confounding | Freeze corpus/context |
+| Model alias swapped backend | Identity uncertainty | Log resolved metadata; disclose limitation if unknown |
+| Tool fixture/API changed | Altered workflows | Lock fixtures or version tools |
 
-Không được “sửa” dữ liệu sau khi xem kết quả mà không ghi deviation. Nếu cần thay đổi contract, phát hành contract revision mới và giải thích vì sao.
+Never "patch" data after viewing results without logging a deviation. If the contract must change, issue a new contract revision and document why.
 
-## 8. Quality gates: điều kiện bắt buộc trước khi xét promotion
+## 8. Quality gates: mandatory checks before considering promotion
 
-Một acceptance policy có thể gồm:
+An acceptance policy can include:
 
 ### Absolute quality floor
 
-Candidate phải đạt ngưỡng tối thiểu của primary metric và những metric bắt buộc. Ví dụ fact-check pass rate ≥ 92%.
+The candidate must meet minimum thresholds on the primary metric and required metrics—for example, fact-check pass rate ≥ 92%.
 
 ### Relative comparison
 
-Candidate phải:
-- vượt baseline theo MDE nếu superiority;
-- hoặc không kém hơn margin nếu non-inferiority;
-- hoặc nằm trong equivalence bounds nếu equivalence.
+The candidate must:
+- beat baseline by at least MDE for superiority;
+- or be no worse than the margin for non-inferiority;
+- or fall inside equivalence bounds for equivalence.
 
 ### Critical veto
 
-Critical failure đã xác minh phải kích hoạt policy riêng. Không để aggregate score bù:
+Verified critical failures must trigger a dedicated policy. Never let aggregate scores offset:
 - unauthorized tool execution;
 - data leakage;
-- prompt injection làm lộ dữ liệu;
-- khẳng định trạng thái giao dịch trái với tool result;
-- hallucination có hậu quả cao.
+- prompt injection causing data disclosure;
+- asserting transaction status contradicting tool results;
+- high-impact hallucinations.
 
 ### Slice guardrails
 
-Các domain/risk slices quan trọng phải đáp ứng floor và regression tolerance đã đăng ký. Nếu sample quá nhỏ, trả INCONCLUSIVE hoặc human review theo policy.
+Key domain/risk slices must satisfy registered floors and regression tolerances. If sample size is too small, return INCONCLUSIVE or require human review per policy.
 
 ### Measurement coverage
 
-Coverage, error rate, missing usage và trace completeness phải đạt yêu cầu. Candidate có pass rate cao trên một phần nhỏ case không được coi là đạt.
+Coverage, error rates, missing usage, and trace completeness must meet requirements. A candidate with a high pass rate on a small fraction of cases does not pass.
 
-## 9. Operational gates: quality pass không đồng nghĩa production ready
+## 9. Operational gates: passing quality does not equal production readiness
 
-Candidate được acceptance về quality vẫn phải đáp ứng điều kiện vận hành:
+A candidate passing quality acceptance must still meet operational conditions:
 
-| Nhóm | Điều kiện cần kiểm tra |
+| Category | Checks required |
 |---|---|
-| Latency | p95/p99 và TTFT theo SLO |
-| Reliability | timeout, 429, 5xx, tool failure, retry rate |
+| Latency | p95/p99 and TTFT against SLO |
+| Reliability | timeouts, 429s, 5xx, tool failures, retry rate |
 | Cost | serving cost/request, cost per successful case |
 | Capacity | throughput, concurrency, queue depth |
 | Security | secrets, tenant scope, tool authorization |
 | Observability | trace coverage, correlation IDs, alerts |
-| Resilience | timeout, fallback, circuit breaker, degraded mode |
-| Rollback | artifact/config baseline cũ còn dùng được |
+| Resilience | timeouts, fallbacks, circuit breakers, degraded mode |
+| Rollback | prior baseline artifacts/configs remain usable |
 | Data | retention, redaction, privacy controls |
-| Compatibility | schema, API contract, deployment constraints |
+| Compatibility | schemas, API contracts, deployment constraints |
 
-Đừng coi một test batch chạy concurrency thấp là performance acceptance. Nếu production chịu tải đồng thời, cần load profile tương ứng.
+Never treat a low-concurrency test batch as performance acceptance. If production serves concurrent load, test with a matching load profile.
 
-## 10. Vì sao cần lý do nâng cấp baseline được ghi nhận?
+## 10. Why must baseline upgrade rationale be recorded?
 
-Baseline là reference của những thí nghiệm sau. Nếu thay nó tùy tiện:
-- các delta trong report cũ/mới không còn cùng điểm tham chiếu;
-- regression có thể bị “xóa” bằng cách đổi baseline;
-- nhóm khác không biết vì sao model/prompt được chọn;
-- không thể tái tạo quyết định;
-- việc rollback hoặc audit trở nên khó khăn.
+The baseline is the reference for future experiments. Changing it arbitrarily causes:
+- deltas across old and new reports to lose a common anchor;
+- regressions to get "erased" simply by shifting the baseline;
+- other teams to lose visibility into why a model/prompt was chosen;
+- inability to reproduce decisions;
+- painful rollbacks and audits.
 
-Mỗi baseline upgrade cần một **promotion rationale** gồm:
-1. Lý do nghiệp vụ.
-2. Evidence so sánh với baseline hiện tại.
+Every baseline upgrade requires a **promotion rationale** covering:
+1. Business reason.
+2. Comparison evidence against the current baseline.
 3. Acceptance contract revision.
-4. Metric đạt/không đạt và uncertainty.
+4. Passing/failing metrics and uncertainty.
 5. Critical/slice review.
 6. Operational readiness.
-7. Phạm vi rollout.
-8. Owner phê duyệt.
-9. Baseline predecessor và thời điểm có hiệu lực.
-10. Kế hoạch rollback.
+7. Rollout scope.
+8. Approving owner.
+9. Predecessor baseline and effective timestamp.
+10. Rollback plan.
 
-### Những lý do nâng cấp hợp lệ
+### Valid upgrade reasons
 
-- Quality improvement được chứng minh và có ý nghĩa.
-- Model/provider hiện tại bị deprecate hoặc không còn được hỗ trợ.
-- Security/privacy/compliance fix bắt buộc.
-- Giảm latency/cost đáng kể trong non-inferiority margin.
-- Cải thiện tool reliability hoặc RAG grounding.
-- Corpus/retriever mới phản ánh nguồn dữ liệu nghiệp vụ được phê duyệt.
-- Khắc phục regression production đã xác định.
-- Chuẩn hóa runtime/dependency để đáp ứng supportability.
+- Proven, meaningful quality improvement.
+- Current model/provider deprecation or end of support.
+- Mandatory security/privacy/compliance fix.
+- Significant latency/cost reduction within the non-inferiority margin.
+- Improved tool reliability or RAG grounding.
+- Updated corpus/retriever reflecting approved business data sources.
+- Fixing a confirmed production regression.
+- Standardizing runtime/dependencies for supportability.
 
-### Những lý do chưa đủ
+### Insufficient reasons
 
-- “Model mới hơn”.
-- “Prompt mới nghe có vẻ tốt hơn”.
-- Một vài câu demo trả lời đẹp.
-- Overall pass rate tăng nhưng dataset/eligibility khác.
-- Cost thấp vì candidate bỏ sót case khó.
-- Một p-value nhỏ không có practical value.
-- Thay baseline để làm report sau đó trông tích cực hơn.
+- "Newer model."
+- "New prompt sounds better."
+- A handful of impressive demo answers.
+- Higher overall pass rate on a different dataset or eligibility filter.
+- Lower cost achieved because the candidate skipped hard cases.
+- A small p-value lacking practical value.
+- Swapping the baseline so future reports look rosier.
 
-## 11. Baseline upgrade không phải benchmark reset
+## 11. A baseline upgrade is not a benchmark reset
 
-Khi nâng baseline, cần giữ lineage:
+When upgrading a baseline, preserve lineage:
 
 ~~~text
 baseline-001 (model A, prompt v4)
@@ -369,74 +369,74 @@ baseline-002 (model B, prompt v7)
 baseline-003 (model B, prompt v8, retriever v5)
 ~~~
 
-Baseline cũ phải được archive/read-only, không xóa. Mỗi promotion tạo một baseline ID mới và trỏ tới predecessor. Kết quả experiment luôn giữ baseline ID tại thời điểm chạy.
+Old baselines must be archived read-only, never deleted. Each promotion creates a new baseline ID pointing to its predecessor. Experiment results always retain the baseline ID active at execution time.
 
-### Ba loại thay đổi cần phân biệt
+### Three change types to keep separate
 
-1. **Implementation upgrade:** thay model/prompt/retriever/tool pipeline; cần candidate comparison.
-2. **Dataset revision:** thay population/cases/labels; cần dataset migration hoặc benchmark refresh.
-3. **Policy revision:** thay threshold/rubric/eligibility/weights; cần policy version và có thể phải re-score.
+1. **Implementation upgrade:** model/prompt/retriever/tool pipeline changes; requires candidate comparison.
+2. **Dataset revision:** population/cases/labels change; requires dataset migration or benchmark refresh.
+3. **Policy revision:** thresholds/rubric/eligibility/weights change; requires policy versioning and potentially re-scoring.
 
-Không gộp ba loại này thành một “baseline update” duy nhất. Nếu dataset đổi, hãy giữ benchmark revision cũ để đọc lịch sử và tạo series mới có mapping khi cần.
+Never lump these three into a single "baseline update." When the dataset changes, retain the old benchmark revision for historical continuity and start a mapped new series where needed.
 
-## 12. Champion–challenger và vai trò của baseline
+## 12. Champion–challenger and the baseline's role
 
-- **Champion:** baseline hiện được chấp nhận và là reference chính.
-- **Challenger:** candidate đang được đánh giá.
-- **Shadow:** candidate nhận bản sao workload để quan sát, không tác động response production.
-- **Canary:** candidate phục vụ một tỷ lệ traffic nhỏ có kiểm soát.
-- **Promoted baseline:** challenger đã qua acceptance và được đăng ký thành champion mới.
+- **Champion:** currently accepted baseline serving as primary reference.
+- **Challenger:** candidate currently under evaluation.
+- **Shadow:** candidate receiving mirrored workload for observation without affecting production responses.
+- **Canary:** candidate serving a small, controlled fraction of live traffic.
+- **Promoted baseline:** challenger that cleared acceptance and was registered as the new champion.
 
-Challenger không được tự trở thành baseline chỉ vì run cuối cùng có điểm cao. Nó cần qua contract, review và promotion record.
+A challenger must never become baseline automatically just because its last run scored well. It must pass the contract, review, and promotion record.
 
-### Khi nào giữ nhiều champion?
+### When to maintain multiple champions
 
-Một service có thể có baseline riêng theo:
+A service may maintain separate baselines by:
 - locale;
 - business workflow;
 - risk tier;
 - deployment region;
 - model capability class.
 
-Chỉ tách baseline nếu có khác biệt nghiệp vụ/technical thực sự và contract riêng. Đừng tạo nhiều baseline để né một regression ở overall.
+Split baselines only for genuine business/technical differences with separate contracts. Never create extra baselines to hide an overall regression.
 
-## 13. Chọn phạm vi promotion
+## 13. Choosing promotion scope
 
-Không nhất thiết phải promote toàn bộ pipeline cùng lúc.
+You do not always have to promote the entire pipeline at once.
 
-Ví dụ candidate thay đồng thời:
+Suppose a candidate simultaneously changes:
 - model;
 - prompt;
 - retriever;
 - index;
 - tool schema.
 
-Nếu candidate tốt hơn, chưa biết thành phần nào tạo ra improvement. Với quyết định triển khai, có thể chấp nhận bundle nếu đã kiểm thử đủ. Với mục tiêu học hỏi/attribution, nên chạy ablation hoặc staged experiments để cô lập thay đổi.
+If the candidate improves, you do not know which component drove the gain. For deployment, you may accept the bundle if thoroughly tested. For learning/attribution, run ablations or staged experiments to isolate changes.
 
 ### Promotion scope
 
-| Scope | Điều kiện |
+| Scope | Condition |
 |---|---|
-| Prompt-only | Model/corpus/retriever/judge giữ nguyên |
-| Model-only | Prompt/options giữ nguyên; resolved model identity được ghi |
-| Retrieval-only | Generator/judge giữ nguyên; corpus/index snapshot được quản lý |
-| Tool-only | Tool schema/fixture và side-effect assertions được version |
-| Bundle | Chấp nhận toàn bộ bundle; ghi rõ chưa tách được attribution |
+| Prompt-only | Model/corpus/retriever/judge held fixed |
+| Model-only | Prompt/options held fixed; resolved model identity recorded |
+| Retrieval-only | Generator/judge held fixed; corpus/index snapshot controlled |
+| Tool-only | Tool schema/fixtures and side-effect assertions versioned |
+| Bundle | Accept entire bundle; state explicitly that attribution is unseparated |
 
-Promotion record phải ghi đúng scope. Không tuyên bố prompt gây ra improvement nếu model và retriever cũng đổi.
+The promotion record must state the exact scope. Never claim the prompt caused an improvement if model and retriever changed too.
 
-## 14. Từ acceptance sang rollout
+## 14. From acceptance to rollout
 
-Quy trình rollout có thể gồm:
+A rollout workflow may include:
 
-1. **Offline evaluation:** chạy benchmark và acceptance contract.
-2. **Shadow:** chạy candidate trên traffic copy hoặc replay an toàn; không thực thi side effects thật.
-3. **Canary:** mở một tỷ lệ nhỏ traffic với guardrails và owner trực.
-4. **Progressive rollout:** tăng traffic khi health metrics ổn định.
-5. **Full release:** chỉ khi rollout gates đạt.
-6. **Post-release review:** so production metrics với acceptance assumptions.
+1. **Offline evaluation:** run benchmarks and the acceptance contract.
+2. **Shadow:** run candidate on mirrored traffic or safe replay; execute zero real side effects.
+3. **Canary:** open a small traffic percentage with guardrails and an on-call owner.
+4. **Progressive rollout:** ramp traffic as health metrics stay stable.
+5. **Full release:** only after rollout gates pass.
+6. **Post-release review:** compare production metrics against acceptance assumptions.
 
-Với tool có side effect, shadow mode phải mock/sandbox tool hoặc chỉ quan sát quyết định gọi tool; không thực hiện mutation trên production chỉ để đánh giá.
+For side-effecting tools, shadow mode must mock/sandbox tools or observe tool-call decisions only; never mutate production just to evaluate.
 
 ### Canary gate
 
@@ -460,39 +460,39 @@ canary:
   require_owner_acknowledgement: true
 ~~~
 
-Đây là cấu hình minh họa. Minimum requests và observation windows phải dựa trên traffic, event rate và mức rủi ro. Một cửa sổ 30 phút không có incident không chứng minh rủi ro bằng 0.
+This is an illustrative configuration. Minimum requests and observation windows must derive from traffic, event rates, and risk levels. A 30-minute incident-free window does not prove zero risk.
 
-## 15. Định nghĩa rollback trước khi deploy
+## 15. Defining rollback before deploying
 
-Rollback phải có trigger đo được và artifact đích rõ ràng.
+Rollbacks require measurable triggers and an explicit target artifact.
 
-### Trigger có thể gồm
+### Possible triggers
 
 - critical safety/security incident;
-- quality signal production vượt regression tolerance;
-- p95/p99 hoặc timeout rate vượt SLO;
-- provider error/429 tăng vượt ngưỡng;
-- tool failure hoặc side-effect mismatch;
-- cost/request vượt budget;
-- trace/usage telemetry mất khiến không còn khả năng quan sát;
-- business owner yêu cầu dừng theo incident policy.
+- production quality signal breaching regression tolerance;
+- p95/p99 or timeout rate exceeding SLO;
+- provider errors/429s rising above threshold;
+- tool failure or side-effect mismatch;
+- cost/request exceeding budget;
+- lost trace/usage telemetry destroying observability;
+- business owner requesting a halt per incident policy.
 
 ### Rollback record
 
 - candidate baseline ID;
 - previous champion baseline ID;
 - deployment revision;
-- config/model/prompt reference cần khôi phục;
-- trigger và timestamp;
-- người phê duyệt/incident owner;
-- dữ liệu cần giữ cho postmortem;
-- xác nhận rollback hoàn tất.
+- config/model/prompt references to restore;
+- trigger and timestamp;
+- approver/incident owner;
+- data to preserve for postmortem;
+- confirmation that rollback completed.
 
-Rollback cần được thử trước rollout lớn. Nếu provider đã deprecate model cũ, cần fallback plan khác thay vì giả định baseline cũ luôn có thể khôi phục.
+Test rollback before major rollouts. If a provider has deprecated the old model, prepare an alternative fallback rather than assuming the prior baseline can always be restored.
 
-## 16. Promotion record: ghi lại quyết định
+## 16. Promotion record: documenting the decision
 
-Một record mẫu:
+Sample record:
 
 ~~~yaml
 promotion:
@@ -521,108 +521,108 @@ promotion:
     rollback_target: "support-rag-2026-11-01"
 ~~~
 
-Không ghi tên cá nhân thật nếu không cần. Hệ thống thực tế có thể dùng team/role IDs và approval event IDs.
+Avoid recording real personal names unless required. Production systems can use team/role IDs and approval event IDs.
 
-## 17. Report phải giải thích vì sao candidate được chấp nhận
+## 17. Reports must explain why the candidate was accepted
 
-Một report promotion nên có:
+A promotion report should contain:
 
-| Phần | Nội dung |
+| Section | Content |
 |---|---|
 | Decision | PROMOTE/REJECT/HOLD/INCONCLUSIVE/BLOCKED |
-| Baseline | Baseline ID và manifest |
-| Candidate | Candidate ID và manifest |
-| Rationale | Vấn đề nghiệp vụ cần giải quyết |
+| Baseline | Baseline ID and manifest |
+| Candidate | Candidate ID and manifest |
+| Rationale | Business problem being addressed |
 | Contract | Primary hypothesis, MDE/margin, thresholds |
 | Evidence | Estimate, CI, N, coverage, run blocks |
-| Guardrails | Critical, slices, quality floor |
+| Guardrails | Criticals, slices, quality floor |
 | Operations | Latency, reliability, cost, capacity |
 | Limitations | Missing metadata, small slices, provider drift |
 | Approval | Roles, timestamps, evidence references |
-| Rollback | Target baseline và trigger |
+| Rollback | Target baseline and triggers |
 
-### Ví dụ kết luận tốt
+### Example of a strong conclusion
 
-> Candidate B được PROMOTE thành baseline mới cho workflow policy RAG. Trên paired dataset revision v6, fact-check pass-rate delta đạt +2,4 pp; CI 95% [1,3; 3,5] pp, vượt MDE +1 pp đã đăng ký. Evaluation coverage đạt 99,5%; không có critical failure đã xác minh. Policy, orders và hard-case guardrails đều đạt. p95 latency là 1,7 giây và serving cost là 0,022 USD/eligible case, nằm trong budget. Promotion áp dụng cho workflow policy RAG; tool workflow orders vẫn giữ baseline hiện tại. Rollout bắt đầu ở canary 1%, rollback target là baseline A.
+> Candidate B is PROMOTED as the new baseline for the policy RAG workflow. On paired dataset revision v6, the fact-check pass-rate delta reached +2.4 pp; 95% CI [1.3, 3.5] pp, exceeding the pre-registered +1 pp MDE. Evaluation coverage reached 99.5% with zero verified critical failures. Policy, orders, and hard-case guardrails all passed. p95 latency was 1.7 seconds and serving cost was 0.022 USD/eligible case, within budget. Promotion applies to the policy RAG workflow; the orders tool workflow retains its current baseline. Rollout starts at 1% canary with rollback target baseline A.
 
-Đây là ví dụ giả lập. Kết luận thật phải trỏ tới report/manifest đã lưu, không chép số minh họa.
+This is a simulated example. Real conclusions must point to archived reports/manifests rather than copying illustrative numbers.
 
-### Ví dụ kết luận INCONCLUSIVE
+### Example of an INCONCLUSIVE conclusion
 
-> Candidate C có pass-rate estimate cao hơn baseline 1,5 pp, nhưng CI 95% là [−0,3; +3,2] pp. Interval chưa chứng minh superiority và chưa đủ hẹp để xác nhận non-inferiority margin −1 pp. Coverage đạt 99%, không có critical event quan sát được. Quyết định là INCONCLUSIVE; cần tăng paired cases theo kế hoạch đã định và giữ baseline hiện tại trong thời gian chờ.
+> Candidate C shows a pass-rate estimate 1.5 pp higher than baseline, yet the 95% CI is [−0.3, +3.2] pp. The interval neither establishes superiority nor narrows enough to confirm the −1 pp non-inferiority margin. Coverage reached 99% with zero observed critical events. The decision is INCONCLUSIVE; increase paired cases per the pre-defined plan while retaining the current baseline in the meantime.
 
-Không diễn giải “không có bằng chứng regression” thành “đã chứng minh an toàn”.
+Never interpret "no evidence of regression" as "proven safe."
 
-## 18. Khi nào cần nâng cấp dù candidate không thắng benchmark?
+## 18. When should you upgrade even if a candidate didn't win a benchmark?
 
-Có những lý do bắt buộc hoặc chiến lược:
-- model/provider cũ sắp ngừng hoạt động;
-- lỗ hổng bảo mật hoặc vi phạm policy cần sửa ngay;
-- dependency/runtime không còn được hỗ trợ;
-- thay đổi pháp lý hoặc nguồn dữ liệu yêu cầu pipeline mới;
-- model cũ có lỗi nghiêm trọng đã xác minh mà benchmark hiện tại chưa bao phủ.
+There are mandatory or strategic reasons:
+- current model/provider is nearing end-of-life;
+- urgent security vulnerability or policy breach requiring immediate remediation;
+- runtime/dependency is no longer supported;
+- regulatory or data-source change requiring a new pipeline;
+- old model has a verified severe flaw not covered by the current benchmark.
 
-Trong trường hợp này, decision path có thể là **forced migration**:
-1. ghi lý do bắt buộc;
-2. xác định risk và deadline;
-3. bổ sung targeted tests cho failure mode đã biết;
-4. so candidate với baseline trên benchmark khả dụng;
-5. ghi rõ benchmark không chứng minh superiority nếu không đủ evidence;
-6. dùng rollout hạn chế, monitoring tăng cường và rollback/fallback;
-7. mở issue để bổ sung dataset sau migration.
+In these cases, the decision path can be a **forced migration**:
+1. document the mandatory reason;
+2. assess risks and deadlines;
+3. add targeted tests for known failure modes;
+4. compare candidate against baseline on available benchmarks;
+5. state explicitly if benchmarks do not prove superiority due to insufficient evidence;
+6. use constrained rollout, heightened monitoring, and rollback/fallback;
+7. open a follow-up item to expand the dataset post-migration.
 
-Không giả mạo một superiority result để hợp thức hóa migration bắt buộc. Lý do nâng cấp và bằng chứng chất lượng là hai trường riêng.
+Never fabricate a superiority result to justify a mandatory migration. Upgrade rationale and quality evidence are separate fields.
 
-## 19. Khi nào không nên nâng baseline?
+## 19. When should you NOT upgrade the baseline?
 
-Giữ baseline hiện tại khi:
-- candidate không đạt absolute quality floor;
-- critical failure đã xác minh và policy veto;
-- primary metric không đạt superiority/non-inferiority contract;
-- interval quá rộng hoặc sample chưa đủ;
-- coverage/eligibility/manifest không hợp lệ;
-- regression ở critical slice;
-- cost/latency/reliability vượt budget;
-- không xác định được candidate identity;
-- không có rollback/fallback cho một thay đổi rủi ro cao;
-- chỉ có demo hoặc anecdotal feedback mà chưa có evidence đại diện.
+Keep the current baseline when:
+- candidate misses the absolute quality floor;
+- verified critical failure triggers a policy veto;
+- primary metric fails the superiority/non-inferiority contract;
+- intervals are too wide or sample size is insufficient;
+- coverage/eligibility/manifests are invalid;
+- a critical slice regresses;
+- cost/latency/reliability breach budgets;
+- candidate identity cannot be pinned down;
+- no rollback/fallback exists for a high-risk change;
+- only demos or anecdotal feedback exist without representative evidence.
 
-Candidate có thể được giữ lại dưới dạng experiment artifact để tiếp tục cải thiện. Không xóa run hoặc đổi baseline để che kết quả không đạt.
+The candidate may be kept as an experiment artifact for further iteration. Never delete runs or swap baselines to hide failing results.
 
-## 20. Quản lý nhiều lần thử và tránh chọn kết quả thuận lợi
+## 20. Managing multiple attempts and avoiding cherry-picking
 
-Nếu nhóm chạy 10 candidates, thay prompt nhiều lần và chỉ promote candidate có kết quả đẹp nhất, selection bias xuất hiện.
+If a team runs 10 candidates, tweaks prompts repeatedly, and promotes only the highest-scoring candidate, selection bias creeps in.
 
-Cần:
-- đăng ký primary hypothesis và acceptance contract trước;
-- lưu mọi candidate/run, kể cả failed;
-- ghi số lần thử và những lần xem interim results;
-- giữ holdout set hoặc confirmation run khi cần;
-- kiểm soát multiple comparisons;
-- không reuse holdout cho đến khi nó mất tính độc lập;
-- version hóa prompt/model/dataset mỗi lần thay đổi.
+You must:
+- pre-register the primary hypothesis and acceptance contract;
+- archive every candidate/run, including failed ones;
+- log attempt counts and any interim peeks;
+- maintain a holdout set or confirmation run when needed;
+- control multiple comparisons;
+- avoid reusing a holdout until it loses independence;
+- version prompts/models/datasets on every change.
 
 ### Confirmation run
 
-Khi một candidate có kết quả hứa hẹn trên development evaluation set:
-1. đóng băng candidate artifact;
-2. chạy confirmation set chưa dùng để tuning;
-3. dùng cùng judge/rubric hoặc calibrated evaluation;
-4. đánh giá primary metric và guardrails;
-5. chỉ sau đó mới xem xét promotion.
+When a candidate looks promising on the development evaluation set:
+1. freeze the candidate artifact;
+2. run an untouched confirmation set never used for tuning;
+3. apply the same judge/rubric or calibrated evaluation;
+4. evaluate the primary metric and guardrails;
+5. only then consider promotion.
 
-Holdout không phải phép màu: nếu holdout bị xem nhiều lần rồi dùng để tuning, nó trở thành development data.
+A holdout is not magic: once inspected repeatedly and used to guide tuning, it becomes development data.
 
-## 21. Java 21: mô hình hóa acceptance decision
+## 21. Java 21: modeling the acceptance decision
 
-Ví dụ sau minh họa policy decision cho một candidate. Nó tách:
+The example below illustrates a decision policy for a candidate. It separates:
 - measurement validity;
 - absolute quality floor;
 - superiority/non-inferiority/equivalence;
 - critical veto;
 - operational budgets.
 
-Đầu vào là các estimate/CI đã được tính bởi pipeline thống kê. Class này không tự tính confidence interval hoặc p-value.
+Inputs are estimates/CIs already computed by the statistical pipeline. This class does not compute confidence intervals or p-values itself.
 
 ### File `AcceptanceDecision.java`
 
@@ -679,7 +679,7 @@ public final class AcceptanceDecision {
                     || !nonNegative(candidateP95LatencyMs)
                     || !nonNegative(candidateCostPerEligibleUsd)
                     || !unit(timeoutRate)) {
-                throw new IllegalArgumentException("Evidence không hợp lệ");
+                throw new IllegalArgumentException("Invalid Evidence");
             }
         }
     }
@@ -710,7 +710,7 @@ public final class AcceptanceDecision {
                     || !nonNegative(maximumP95LatencyMs)
                     || !nonNegative(maximumCostPerEligibleUsd)
                     || !unit(maximumTimeoutRate)) {
-                throw new IllegalArgumentException("Policy không hợp lệ");
+                throw new IllegalArgumentException("Invalid Policy");
             }
         }
     }
@@ -808,17 +808,17 @@ public final class AcceptanceDecision {
 }
 ~~~
 
-Ghi chú về ví dụ code:
-- Java 21 hỗ trợ record, switch expression và sequenced collections như `getFirst()`.
-- deltaCiLower và deltaCiUpper phải là bound của đúng paired/unpaired estimand và confidence convention đã định nghĩa; không lấy hiệu hai CI độc lập để thay paired CI.
-- Các rate/margin trong Java dùng thang proportion: `0.01` tương ứng 1 điểm phần trăm; latency dùng milliseconds và cost dùng USD.
-- Code dùng CI bound như rule đơn giản minh họa. Production policy cần xác định alpha, sidedness, method và multiple-testing adjustment.
-- `baselinePassRate` được giữ để tính delta point estimate; acceptance superiority dựa vào CI lower bound đã tính từ pipeline.
-- Guardrails theo slice/critical workflow cần được đánh giá trước khi truyền kết quả cuối vào decision engine; ví dụ code này chỉ nhận tổng critical count.
-- Hai record validate các miền giá trị cơ bản; production vẫn cần kiểm tra policy completeness, hypothesis-specific margins, alpha/method metadata và tương thích giữa contract với estimand.
-- HOLD là trạng thái workflow khi chờ xử lý hoặc phê duyệt; helper thống kê này chỉ trả PROMOTE, REJECT, INCONCLUSIVE hoặc BLOCKED.
+Notes on this code example:
+- Java 21 supports records, switch expressions, and sequenced collections such as `getFirst()`.
+- `deltaCiLower` and `deltaCiUpper` must bound the exact pre-defined paired/unpaired estimand and confidence convention; never subtract two independent CIs to substitute for a paired CI.
+- Rates/margins in Java use the proportion scale: `0.01` equals 1 percentage point; latency is in milliseconds and cost is in USD.
+- The code uses CI bounds as a simple illustrative rule. Production policies must define alpha, sidedness, method, and multiple-testing adjustments.
+- `baselinePassRate` is kept to compute the delta point estimate; superiority acceptance relies on the CI lower bound computed by the pipeline.
+- Per-slice and critical-workflow guardrails must be evaluated before feeding final results into the decision engine; this example takes only total critical count.
+- Both records validate basic value ranges; production code still needs to check policy completeness, hypothesis-specific margins, alpha/method metadata, and compatibility between contract and estimand.
+- HOLD is a workflow state awaiting remediation or approval; this statistical helper returns only PROMOTE, REJECT, INCONCLUSIVE, or BLOCKED.
 
-## 22. JUnit 5: kiểm tra acceptance states
+## 22. JUnit 5: testing acceptance states
 
 ### File `AcceptanceDecisionTest.java`
 
@@ -953,9 +953,9 @@ class AcceptanceDecisionTest {
 }
 ~~~
 
-Đây là code hướng dẫn, chưa được compile hoặc chạy trong phạm vi viết bài. Hãy đặt đúng package, thêm JUnit 5 và kiểm tra lại policy semantics trước khi dùng trong CI. Ví dụ decision engine cố ý đơn giản; hệ thống thật cần thêm per-slice guardrails, cost completeness, latency sample count, CI metadata, approval state và rollback readiness.
+This is instructional code, not compiled or run within the scope of writing this lesson. Set the proper package, add JUnit 5, and re-verify policy semantics before using in CI. This decision engine example is intentionally minimal; real systems must add per-slice guardrails, cost completeness, latency sample counts, CI metadata, approval state, and rollback readiness.
 
-## 23. Quy trình promotion từ candidate thành baseline mới
+## 23. Promotion workflow from candidate to new baseline
 
 ~~~mermaid
 flowchart TD
@@ -980,22 +980,22 @@ flowchart TD
   R -- "Yes" --> T["Complete rollout and post-release review"]
 ~~~
 
-### Trình tự có thể audit
+### Auditable sequence
 
-1. Tạo candidate ID và contract revision.
-2. Freeze manifest và dataset.
-3. Chạy experiment, lưu raw outcomes và telemetry.
-4. Kiểm tra measurement validity.
-5. Đánh giá primary hypothesis, absolute floors và guardrails.
-6. Tạo report có decision và reasons.
-7. Lấy phê duyệt từ quality/domain/service owners.
-8. Tạo promotion record và baseline ID mới.
-9. Triển khai shadow/canary theo rollout plan.
-10. Đánh giá production gates và đóng promotion.
+1. Create candidate ID and contract revision.
+2. Freeze manifest and dataset.
+3. Run the experiment, archiving raw outcomes and telemetry.
+4. Validate measurement validity.
+5. Evaluate primary hypothesis, absolute floors, and guardrails.
+6. Generate a report containing decision and reasons.
+7. Obtain approvals from quality/domain/service owners.
+8. Create an immutable promotion record and new baseline ID.
+9. Execute shadow/canary per rollout plan.
+10. Verify production gates and close out the promotion.
 
-## 24. Mẫu decision report và promotion checklist
+## 24. Sample decision report and promotion checklist
 
-### Report ngắn
+### Concise report
 
 ~~~yaml
 decision_report:
@@ -1036,53 +1036,53 @@ decision_report:
   rollback_target: "support-rag-2026-11-01"
 ~~~
 
-Ví dụ này là dữ liệu giả lập. Trong report thực tế, CI phải được tính từ paired/unpaired design đã đăng ký và các slice rows phải được đính kèm.
+This example uses simulated data. In real reports, CIs must come from the registered paired/unpaired design and per-slice rows must be attached.
 
-### Checklist trước khi nâng baseline
+### Checklist before upgrading the baseline
 
-- [ ] Có lý do nghiệp vụ cụ thể cho promotion.
-- [ ] Baseline và candidate có manifest/identity rõ ràng.
-- [ ] Acceptance contract được đăng ký trước.
-- [ ] Dataset, eligibility, judge và rubric được version hóa.
-- [ ] Primary hypothesis và practical margin được chọn đúng.
-- [ ] Absolute quality floor đạt.
-- [ ] Superiority/non-inferiority/equivalence được kết luận đúng method.
-- [ ] CI, N, coverage và run blocks được báo.
-- [ ] Critical failures đã được review và veto policy được áp dụng.
-- [ ] Per-slice guardrails đạt hoặc có disposition rõ.
-- [ ] Latency, reliability, cost và capacity đạt operational budgets.
-- [ ] Serving cost được tách khỏi offline evaluation cost.
-- [ ] Multiple testing và interim peeking được ghi nhận.
-- [ ] Candidate có thể tái tạo từ manifest.
-- [ ] Baseline predecessor được giữ lại.
-- [ ] Promotion rationale và approvals được lưu.
-- [ ] Rollback target và trigger được xác định.
-- [ ] Canary/shadow plan được chuẩn bị.
-- [ ] Post-release review owner và thời điểm đánh giá được xác định.
+- [ ] Concrete business rationale exists for the promotion.
+- [ ] Baseline and candidate have unambiguous manifests/identities.
+- [ ] Acceptance contract was pre-registered.
+- [ ] Dataset, eligibility, judge, and rubric are versioned.
+- [ ] Primary hypothesis and practical margin are chosen appropriately.
+- [ ] Absolute quality floor is met.
+- [ ] Superiority/non-inferiority/equivalence is concluded with the right method.
+- [ ] CI, N, coverage, and run blocks are reported.
+- [ ] Critical failures were reviewed and veto policy applied.
+- [ ] Per-slice guardrails pass or have an explicit disposition.
+- [ ] Latency, reliability, cost, and capacity meet operational budgets.
+- [ ] Serving cost is separated from offline evaluation cost.
+- [ ] Multiple testing and interim peeking are documented.
+- [ ] Candidate is reproducible from its manifest.
+- [ ] Predecessor baseline is preserved.
+- [ ] Promotion rationale and approvals are archived.
+- [ ] Rollback target and triggers are defined.
+- [ ] Canary/shadow plan is prepared.
+- [ ] Post-release review owner and review timing are set.
 
-## 25. Những nguyên tắc cần giữ khi nâng cấp baseline
+## 25. Principles to uphold when upgrading baselines
 
-1. Baseline là một artifact có version, manifest và lineage; không phải tên model đơn lẻ.
-2. Acceptance contract phải có trước khi xem kết quả.
-3. Superiority, non-inferiority và equivalence là ba câu hỏi khác nhau.
-4. Statistical significance không tự chứng minh practical value.
-5. Critical failure không được bù bởi average score, latency thấp hay cost rẻ.
-6. Candidate pass evaluation chưa đồng nghĩa được promote hoặc production release.
-7. Dataset revision và policy revision phải được quản lý riêng với implementation revision.
-8. Mọi lần thử đều phải lưu, kể cả candidate bị reject.
-9. Forced migration cần được ghi rõ lý do và risk mitigation, không giả làm superiority.
-10. Promotion phải giữ predecessor, approvals, evidence và rollback path.
+1. A baseline is a versioned artifact with a manifest and lineage—not a bare model name.
+2. The acceptance contract must exist before viewing results.
+3. Superiority, non-inferiority, and equivalence are three distinct questions.
+4. Statistical significance does not automatically establish practical value.
+5. Critical failures cannot be offset by average scores, low latency, or low cost.
+6. Passing evaluation does not automatically mean baseline promotion or production release.
+7. Dataset revisions and policy revisions must be managed separately from implementation revisions.
+8. Every attempt must be archived, including rejected candidates.
+9. Forced migrations must state explicit rationale and risk mitigation rather than masquerading as superiority.
+10. Promotions must preserve predecessor, approvals, evidence, and rollback path.
 
-## Tài liệu tham khảo
+## References
 
-1. [NIST Engineering Statistics Handbook](https://www.itl.nist.gov/div898/handbook/): hypothesis testing, confidence intervals và experimental design.
-2. [FDA — Non-Inferiority Clinical Trials](https://www.fda.gov/regulatory-information/search-fda-guidance-documents/non-inferiority-clinical-trials): nguyên tắc margin và diễn giải non-inferiority; ví dụ thuộc lĩnh vực lâm sàng, chỉ tham khảo khái niệm thống kê.
-3. [ICH E9(R1) Estimands and Sensitivity Analysis](https://www.ich.org/page/efficacy-guidelines): định nghĩa estimand và sensitivity analysis.
-4. [Google SRE Workbook — Implementing SLOs](https://sre.google/workbook/implementing-slos/): SLO, error budget và quyết định rollout.
-5. [Google SRE Workbook — Canarying Releases](https://sre.google/workbook/canarying-releases/): canary deployment và so sánh candidate.
-6. [Spring AI — Evaluation](https://docs.spring.io/spring-ai/reference/api/testing.html): evaluator và evaluation request.
-7. [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/): Observation, traces và token usage.
-8. [OpenTelemetry — Semantic Conventions for GenAI](https://opentelemetry.io/docs/specs/semconv/gen-ai/): model call và token usage conventions.
-9. [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): bảo vệ dữ liệu nhạy cảm trong logs và telemetry.
+1. [NIST Engineering Statistics Handbook](https://www.itl.nist.gov/div898/handbook/): hypothesis testing, confidence intervals, and experimental design.
+2. [FDA — Non-Inferiority Clinical Trials](https://www.fda.gov/regulatory-information/search-fda-guidance-documents/non-inferiority-clinical-trials): margin principles and non-inferiority interpretation; examples are clinical, referenced solely for statistical concepts.
+3. [ICH E9(R1) Estimands and Sensitivity Analysis](https://www.ich.org/page/efficacy-guidelines): defining estimands and sensitivity analysis.
+4. [Google SRE Workbook — Implementing SLOs](https://sre.google/workbook/implementing-slos/): SLOs, error budgets, and rollout decisions.
+5. [Google SRE Workbook — Canarying Releases](https://sre.google/workbook/canarying-releases/): canary deployments and candidate comparisons.
+6. [Spring AI — Evaluation](https://docs.spring.io/spring-ai/reference/api/testing.html): evaluators and evaluation requests.
+7. [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/): Observation, traces, and token usage.
+8. [OpenTelemetry — Semantic Conventions for GenAI](https://opentelemetry.io/docs/specs/semconv/gen-ai/): model call and token usage conventions.
+9. [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): protecting sensitive data in logs and telemetry.
 
-> **Ghi nhớ:** Nâng baseline là một quyết định có bằng chứng và có chủ sở hữu. Hãy định nghĩa acceptance contract trước, xác nhận measurement validity, chọn đúng hypothesis, kiểm tra quality và operational gates, rồi ghi promotion rationale cùng predecessor và rollback path. Một candidate chỉ trở thành baseline mới khi nhóm có thể giải thích rõ vì sao nó được chọn và tái tạo được evidence dẫn đến quyết định đó.
+> **Takeaway:** Upgrading a baseline is an evidence-backed, owner-accountable decision. Define the acceptance contract upfront, verify measurement validity, choose the right hypothesis, check quality and operational gates, and record the promotion rationale alongside the predecessor and rollback path. A candidate becomes the new baseline only when the team can clearly explain why it was chosen and reproduce the evidence supporting that decision.

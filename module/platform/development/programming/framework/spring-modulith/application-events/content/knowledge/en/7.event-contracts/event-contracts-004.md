@@ -1,102 +1,102 @@
-# Schema của event trong Spring Modulith
+# Event Schema in Spring Modulith
 
-## 1. Schema của event là hợp đồng giữa các module
+## 1. An Event Schema Is a Contract Between Modules
 
-Trong module học **SPRING_MODULITH_APPLICATION_EVENTS**, các module Spring Modulith giao tiếp bằng application events để giảm phụ thuộc trực tiếp và giữ ranh giới nghiệp vụ. Khi module `orders` công bố `OrderPlaced`, các module `notifications`, `loyalty`, `reporting` có thể nghe cùng sự kiện. Để các module hiểu thông tin một cách nhất quán, event cần một **schema rõ ràng**.
+In the **SPRING_MODULITH_APPLICATION_EVENTS** learning module, Spring Modulith modules communicate via application events to reduce direct coupling and preserve business boundaries. When the `orders` module publishes `OrderPlaced`, the `notifications`, `loyalty`, and `reporting` modules may listen to the same event. For modules to interpret the information consistently, the event needs a **clear schema**.
 
-**Schema của event** là tập quy tắc xác định **một sự kiện có nghĩa gì và dữ liệu hợp lệ trông như thế nào**. Schema không chỉ là danh sách field trong lớp Java; nó còn bao gồm tên sự kiện, ý nghĩa nghiệp vụ, kiểu dữ liệu, tính bắt buộc, đơn vị đo, giá trị hợp lệ, cách nhận dạng sự kiện và quy tắc thay đổi theo phiên bản.
+An **event schema** is the set of rules defining **what an event means and what valid data looks like**. A schema is not merely a list of fields in a Java class; it also encompasses the event name, business semantics, data types, requiredness, units of measurement, valid values, event identification, and version evolution rules.
 
-Ví dụ, nếu `OrderPlaced` có field `total`, consumer cần biết:
+For example, if `OrderPlaced` has a `total` field, consumers need to know:
 
-- `total` là tổng trước thuế hay số tiền khách thực tế phải thanh toán?
-- Giá trị `350000` được tính bằng VND, USD hay loại tiền nào khác?
-- Có thể là `null` hoặc âm không?
-- Giá trị là ảnh chụp lúc đặt hàng hay tổng tiền hiện tại?
-- Khi `OrderPlaced` được phát lại, giá trị có giữ nguyên không?
+- Is `total` the pre-tax subtotal or the final amount the customer actually pays?
+- Is `350000` denominated in VND, USD, or another currency?
+- Can it be `null` or negative?
+- Is the value a snapshot at placement time or the current order total?
+- When `OrderPlaced` is replayed, does the value remain unchanged?
 
-Nếu những câu hỏi này không được giải đáp, hai module có thể **biên dịch và chạy thành công nhưng hiểu sai cùng một event**.
+If these questions go unanswered, two modules can **compile and run successfully yet misinterpret the same event**.
 
 ~~~mermaid
 flowchart LR
     O["orders<br/>Publisher"] -->|"OrderPlacedV1"| C["Event contract<br/>Schema + semantics"]
     C --> N["notifications<br/>Email"]
-    C --> L["loyalty<br/>Điểm thưởng"]
-    C --> R["reporting<br/>Báo cáo"]
+    C --> L["loyalty<br/>Reward points"]
+    C --> R["reporting<br/>Reports"]
 ~~~
 
-Schema làm cho ranh giới giữa module trở nên tường minh: publisher sở hữu sự kiện; consumer dựa vào hợp đồng sự kiện, thay vì đọc trực tiếp entity, repository hoặc service nội bộ của publisher.
+A schema makes module boundaries explicit: the publisher owns the event; consumers rely on the event contract rather than reading the publisher's internal entities, repositories, or services directly.
 
-### Mục tiêu của bài học
+### Lesson Objectives
 
-Sau khi học, người đọc có thể thiết kế một schema event bằng Java record, giải thích các quy tắc nullability và invariant, nhận biết thay đổi phá vỡ tương thích, tổ chức API module bằng named interface, kiểm tra schema khi publish/replay và xác định yêu cầu vận hành với Event Publication Registry, retry và idempotency.
+After completing this lesson, you can design an event schema using Java records, explain nullability and invariant rules, recognize breaking compatibility changes, organize module APIs using named interfaces, test schemas during publishing and replay, and specify operational requirements for the Event Publication Registry, retries, and idempotency.
 
-## 2. Các thành phần của một schema event
+## 2. Components of an Event Schema
 
-Có thể chia schema thành hai nhóm: **thông tin nhận dạng** và **dữ liệu nghiệp vụ**.
+A schema can be divided into two groups: **identification metadata** and **business data**.
 
-| Thành phần | Ví dụ | Vai trò |
+| Component | Example | Role |
 | --- | --- | --- |
-| Tên loại event | `OrderPlacedV1` | Nêu sự thật nghiệp vụ đã xảy ra. |
-| Chủ sở hữu | Module `orders` | Xác định nơi phát và quản lý hợp đồng. |
-| Định danh sự kiện | `eventId` dạng UUID | Phân biệt các lần xảy ra, hỗ trợ trace/idempotency. |
-| Định danh đối tượng | `orderId` dạng UUID | Liên kết đến đơn hàng; một đơn có thể phát nhiều event. |
-| Thời điểm xảy ra | `occurredAt` dạng `Instant` | Ghi thời điểm nghiệp vụ, khác lúc listener xử lý. |
-| Payload | `payableTotal`, `items` | Các dữ kiện mà consumer cần khi phản ứng. |
-| Quy tắc hợp lệ | `payableTotal >= 0`; `items` không rỗng | Ngăn xuất bản dữ liệu tự mâu thuẫn. |
-| Quy tắc tương thích | Version/field evolution | Cho phép consumer và publication cũ tiếp tục hoạt động khi nâng cấp. |
+| Event type name | `OrderPlacedV1` | States the business fact that occurred. |
+| Owner | Module `orders` | Identifies who publishes and governs the contract. |
+| Event identifier | `eventId` as UUID | Distinguishes occurrences; supports tracing/idempotency. |
+| Subject identifier | `orderId` as UUID | Links to the order; one order may emit multiple events. |
+| Occurrence timestamp | `occurredAt` as `Instant` | Records business time, distinct from listener processing time. |
+| Payload | `payableTotal`, `items` | Facts that consumers need when reacting. |
+| Validation rules | `payableTotal >= 0`; non-empty `items` | Prevents publishing self-contradictory data. |
+| Compatibility rules | Version/field evolution | Allows legacy consumers and old publications to keep working across upgrades. |
 
-`eventId` và `occurredAt` là quy ước thiết kế hữu ích, **không phải field mà Spring bắt buộc mọi event Java phải có**. Event tối giản như `record OrderPlaced(UUID orderId) {}` cũng là một Spring application event hợp lệ.
+`eventId` and `occurredAt` are helpful design conventions, **not fields Spring requires on every Java event**. A minimal event such as `record OrderPlaced(UUID orderId) {}` is also a valid Spring application event.
 
-Cần phân biệt **metadata của ứng dụng** với metadata của transport/broker. Spring `ApplicationEventPublisher` có thể công bố một đối tượng Java thuần túy; Spring không tự bọc mọi object thành envelope JSON gồm `eventId`, `schemaVersion` và `payload`. Nếu hệ thống cần envelope đó, nhóm phát triển phải định nghĩa rõ.
+Distinguish **application metadata** from transport/broker metadata. Spring's `ApplicationEventPublisher` can publish a plain Java object; Spring does not automatically wrap every object in a JSON envelope containing `eventId`, `schemaVersion`, and `payload`. If the system needs such an envelope, the development team must define it explicitly.
 
-## 3. Chọn tên sự kiện theo sự thật đã xảy ra
+## 3. Naming Events After Facts That Happened
 
-Tên event là một phần của schema vì nó quyết định consumer hiểu hành động nào đã hoàn tất.
+The event name is part of the schema because it determines which completed action consumers understand to have occurred.
 
-| Tên | Ý nghĩa | Nhận xét |
+| Name | Meaning | Notes |
 | --- | --- | --- |
-| `OrderPlaced` | Đơn hàng đã được tạo theo quy tắc của orders. | Phù hợp domain event. |
-| `PaymentCaptured` | Tiền thanh toán đã được thu theo nghiệp vụ payments. | Rõ hơn một tên chung `PaymentUpdated`. |
-| `ShipmentDispatched` | Kiện hàng đã được bàn giao để vận chuyển. | Nêu sự thật cụ thể. |
-| `SendOrderEmail` | Yêu cầu gửi email. | Mang ngữ nghĩa command. |
-| `UpdateReport` | Yêu cầu cập nhật báo cáo. | Phụ thuộc vào cách consumer hoạt động. |
+| `OrderPlaced` | An order was created according to `orders` rules. | Good domain event name. |
+| `PaymentCaptured` | Payment funds were captured per `payments` workflow. | Clearer than a generic `PaymentUpdated`. |
+| `ShipmentDispatched` | A package was handed over for shipping. | States a specific fact. |
+| `SendOrderEmail` | Request to send an email. | Carries command semantics. |
+| `UpdateReport` | Request to update a report. | Coupled to how a consumer works. |
 
-Event không nên chứa các cờ điều khiển consumer như `shouldSendEmail` hoặc `shouldAwardPoints`. Module `orders` chỉ cần nói **đơn hàng đã được đặt**, còn mỗi consumer quyết định chính sách phản ứng theo trách nhiệm riêng.
+Events should not contain consumer-control flags such as `shouldSendEmail` or `shouldAwardPoints`. The `orders` module only needs to state **the order was placed**, while each consumer decides its own reaction policy according to its responsibilities.
 
-Tương tự, không dùng cùng tên `OrderCompleted` để chỉ lúc khách nhấn đặt hàng trong phiên bản này, rồi đổi thành lúc thanh toán hoàn tất ở phiên bản sau. Đó là thay đổi **ngữ nghĩa nghiệp vụ**, có thể nghiêm trọng hơn việc đổi kiểu dữ liệu.
+Likewise, do not use the same name `OrderCompleted` to mean "customer clicked place order" in this version, and then change it to mean "payment completed" in the next version. That is a change in **business semantics**, which can be more severe than changing a data type.
 
-## 4. Schema minh họa: OrderPlacedV1
+## 4. Illustrative Schema: OrderPlacedV1
 
-Giả sử hệ thống cần gửi email xác nhận chứa các mặt hàng đã mua, đồng thời tạo thống kê giá trị đơn hàng. Schema dùng **ảnh chụp dữ liệu tại thời điểm đặt hàng**.
+Suppose the system needs to send a confirmation email listing purchased items while also compiling order-value statistics. The schema uses a **snapshot of data at placement time**.
 
 ~~~text
 OrderPlacedV1
-  eventId          : UUID              (bắt buộc)
-  orderId          : UUID              (bắt buộc)
-  occurredAt       : Instant           (bắt buộc, UTC instant)
-  currencyCode     : String            (bắt buộc, mã tiền tệ 3 chữ)
-  payableTotal     : BigDecimal        (bắt buộc, >= 0)
-  items            : List<OrderLine>   (bắt buộc, không rỗng)
+  eventId          : UUID              (required)
+  orderId          : UUID              (required)
+  occurredAt       : Instant           (required, UTC instant)
+  currencyCode     : String            (required, 3-letter currency code)
+  payableTotal     : BigDecimal        (required, >= 0)
+  items            : List<OrderLine>   (required, non-empty)
 
 OrderLine
-  sku              : String            (bắt buộc, không trống)
-  nameAtPurchase   : String            (bắt buộc, không trống)
-  quantity         : int               (bắt buộc, > 0)
-  unitPrice        : BigDecimal        (bắt buộc, >= 0)
+  sku              : String            (required, non-blank)
+  nameAtPurchase   : String            (required, non-blank)
+  quantity         : int               (required, > 0)
+  unitPrice        : BigDecimal        (required, >= 0)
 ~~~
 
-**Hợp đồng nghiệp vụ của ví dụ:**
+**Business contract of the example:**
 
-- `payableTotal` là **số tiền khách phải trả đã được chốt** cho đơn hàng, sau các khoản giảm giá, thuế hoặc phí theo quy tắc tính tiền của ứng dụng.
-- `unitPrice` là đơn giá đã chốt của mặt hàng tại thời điểm đặt đơn.
-- `items` chứa snapshot bất biến, không chứa các entity JPA.
-- `occurredAt` là thời điểm nghiệp vụ tạo đơn được ghi nhận, không phải thời điểm email được gửi.
-- `eventId` giữ nguyên qua những lần giao lại **cùng một sự kiện**.
-- Sự kiện chỉ được công bố khi module orders đã chấp nhận thao tác tạo đơn theo quy tắc nghiệp vụ. Với listener sau commit, tác dụng phụ được kích hoạt sau khi transaction tạo đơn commit.
+- `payableTotal` is the **locked-in amount payable by the customer** for the order, after discounts, taxes, or fees per the application's pricing rules.
+- `unitPrice` is the locked-in unit price of the item at order placement time.
+- `items` holds immutable snapshots, not JPA entities.
+- `occurredAt` is the business timestamp when order creation was recorded, not when the email was sent.
+- `eventId` remains unchanged across redeliveries of **the same event**.
+- The event is published only when the `orders` module has accepted the order-creation action under business rules. For after-commit listeners, side effects trigger after the order-creation transaction commits.
 
-Không thể kiểm tra một cách máy móc rằng `payableTotal` bằng tổng `quantity * unitPrice` nếu đơn hàng còn có chiết khấu, thuế, phí vận chuyển hoặc các khoản làm tròn. Công thức đầy đủ phải nằm trong mô hình nghiệp vụ và được kiểm thử riêng.
+You cannot mechanically assert that `payableTotal` equals the sum of `quantity * unitPrice` if orders also include discounts, taxes, shipping fees, or rounding adjustments. The full formula belongs in the domain model and must be tested separately.
 
-### 4.1. Java record cho phần tử snapshot
+### 4.1. Java Record for the Snapshot Item
 
 File `orders/events/OrderLine.java`:
 
@@ -130,9 +130,9 @@ public record OrderLine(
 }
 ~~~
 
-`OrderLine` không phụ thuộc `ProductEntity` hay `OrderItemEntity`. Việc tách record giúp consumer sử dụng thông tin công khai mà không bị ràng buộc bởi cách module orders lưu dữ liệu.
+`OrderLine` does not depend on `ProductEntity` or `OrderItemEntity`. Separating this record lets consumers use public information without being tied to how the `orders` module stores data.
 
-### 4.2. Java record cho event
+### 4.2. Java Record for the Event
 
 File `orders/events/OrderPlacedV1.java`:
 
@@ -175,13 +175,13 @@ public record OrderPlacedV1(
 }
 ~~~
 
-`[A-Z]{3}` chỉ kiểm tra **hình dạng** mã tiền tệ; nếu ứng dụng yêu cầu mã theo ISO 4217 đang được hỗ trợ, cần kiểm tra thêm bằng chính sách hoặc danh mục tiền tệ phù hợp.
+`[A-Z]{3}` only checks the **shape** of the currency code; if the application requires supported ISO 4217 codes, validate further against an appropriate policy or currency catalog.
 
-`List.copyOf(items)` tạo một danh sách không sửa được bằng accessor và tách khỏi danh sách đầu vào. Vì `OrderLine` là record chứa các kiểu bất biến, consumer không thể sửa phần tử để ảnh hưởng tới listener khác.
+`List.copyOf(items)` creates an unmodifiable list through the accessor and detaches it from the caller's list. Because `OrderLine` is a record containing immutable types, a consumer cannot mutate elements and affect other listeners.
 
-**Record chỉ bảo đảm bất biến nông theo cấu trúc của Java.** Nếu một component là `List<MutableObject>`, `List.copyOf` không biến các `MutableObject` thành bất biến. Với nested field là `byte[]`, `Date` hoặc object mutable, phải phòng vệ bằng copy/đóng gói thích hợp hoặc thay đổi thiết kế.
+**Records only guarantee shallow immutability by Java's structure.** If a component is `List<MutableObject>`, `List.copyOf` does not make those `MutableObject` instances immutable. For nested fields like `byte[]`, `Date`, or mutable objects, defend with appropriate copying/encapsulation or redesign.
 
-### 4.3. Ví dụ dữ liệu ở dạng JSON để thảo luận schema
+### 4.3. Example Data in JSON for Schema Discussion
 
 ~~~json
 {
@@ -193,13 +193,13 @@ public record OrderPlacedV1(
   "items": [
     {
       "sku": "SKU-A",
-      "nameAtPurchase": "Bút máy",
+      "nameAtPurchase": "Fountain pen",
       "quantity": 2,
       "unitPrice": 150000
     },
     {
       "sku": "SKU-B",
-      "nameAtPurchase": "Sổ tay",
+      "nameAtPurchase": "Notebook",
       "quantity": 1,
       "unitPrice": 250000
     }
@@ -207,67 +207,67 @@ public record OrderPlacedV1(
 }
 ~~~
 
-Đoạn JSON là **biểu diễn minh họa của dữ liệu**, không phải định dạng mà `ApplicationEventPublisher` bắt buộc tạo ra. Khi có cơ chế lưu publication hoặc gửi ra broker, hình thức lưu/serialize phụ thuộc công nghệ và cấu hình thực tế; cần kiểm tra kiểu số, thời gian, tên field và cách dựng lại Java record.
+The JSON snippet is an **illustrative representation of the data**, not a format that `ApplicationEventPublisher` is required to produce. When using a publication store or sending to a broker, persistence/serialization format depends on actual technology and configuration; verify numeric types, timestamps, field names, and reconstruction of the Java record.
 
-## 5. Các quy tắc kiểu dữ liệu không nên bỏ qua
+## 5. Data Type Rules You Should Not Overlook
 
-### 5.1. Định danh: UUID hay chuỗi?
+### 5.1. Identifiers: UUID or String?
 
-Dùng `UUID` trong record nếu hệ thống định danh bằng UUID. Nếu ID nghiệp vụ là chuỗi (`ORD-2026-001`), nên dùng `String` với quy tắc định dạng và ý nghĩa rõ ràng, tránh ép giả sang UUID.
+Use `UUID` in the record if the system identifies records by UUID. If the business ID is a string (`ORD-2026-001`), use `String` with clear formatting and semantic rules rather than forcing a synthetic UUID.
 
-`eventId` và `orderId` **khác nhau**: một đơn có thể trải qua nhiều sự kiện; một publication lỗi rồi được giao lại vẫn mang **cùng eventId**. Tạo một `eventId` mới trên mỗi lần retry sẽ phá cơ chế chống trùng dựa trên event identity.
+`eventId` and `orderId` are **different**: one order can go through many events; a failed publication that gets redelivered still carries **the same `eventId`**. Generating a new `eventId` on each retry breaks deduplication based on event identity.
 
-### 5.2. Tiền: giá trị và đơn vị là một cặp
+### 5.2. Money: Value and Currency Are a Pair
 
-Không dùng `double` để lưu số tiền nghiệp vụ vì sai số nhị phân có thể ảnh hưởng so sánh và tính toán. `BigDecimal` hoặc mô hình Money riêng là lựa chọn dễ kiểm soát hơn.
+Do not use `double` for monetary values because binary floating-point rounding can affect comparisons and calculations. `BigDecimal` or a dedicated `Money` type is much easier to control.
 
-`payableTotal = 550000` không đủ nếu thiếu `currencyCode = "VND"`. Nếu có nhiều đơn vị tiền tệ, consumer không được cộng các số tiền khác đơn vị rồi xem như một tổng chung.
+`payableTotal = 550000` is insufficient without `currencyCode = "VND"`. When multiple currencies exist, consumers must never add amounts across different currencies into a single sum.
 
-Không tự giả định số chữ số thập phân hay quy tắc làm tròn từ một tên field; phải mô tả và kiểm thử quy tắc tính tiền của nghiệp vụ.
+Do not assume decimal scale or rounding rules from a field name alone; document and test the business calculation rules.
 
-### 5.3. Thời gian: Instant và ngữ nghĩa
+### 5.3. Time: Instant and Semantics
 
-`Instant` biểu diễn một thời điểm tuyệt đối. Nên phân biệt:
+`Instant` represents an absolute point in time. Distinguish:
 
-- `occurredAt`: khi sự kiện nghiệp vụ xảy ra.
-- `publishedAt`: khi ứng dụng công bố event, nếu hệ thống chủ động ghi nhận.
-- `processedAt`: khi một listener hoàn tất xử lý.
-- `scheduledFor`: thời điểm nghiệp vụ dự kiến trong tương lai, có ngữ nghĩa khác.
+- `occurredAt`: when the business event occurred.
+- `publishedAt`: when the application published the event, if explicitly recorded.
+- `processedAt`: when a listener completed processing.
+- `scheduledFor`: a future planned business timestamp, which carries different semantics.
 
-Khi consumer cần tính ngày theo múi giờ, phải có quy tắc chọn zone tương ứng; không suy ra ngày kinh doanh từ một `Instant` mà bỏ qua múi giờ.
+When a consumer needs a calendar date in a time zone, apply an explicit zone-selection rule; do not derive a business date from an `Instant` while ignoring time zones.
 
-### 5.4. Null, Optional và collection
+### 5.4. Null, Optional, and Collections
 
-Quy ước nên nêu rõ field nào **bắt buộc**, field nào có thể **vắng mặt** và sự vắng mặt có ý nghĩa gì.
+Conventions should state clearly which fields are **required**, which may be **absent**, and what absence means.
 
-Một số quy tắc thực dụng:
+Practical rules:
 
-- Field cốt lõi như `eventId`, `orderId`, `occurredAt` thường không cho null.
-- `items = []` và `items = null` không có cùng ý nghĩa. Với `OrderPlacedV1` ở ví dụ, đơn hàng phải có ít nhất một dòng.
-- Không mặc định dùng `Optional<T>` làm field của persisted event; cách serializer xử lý `Optional` phụ thuộc thư viện.
-- Nếu một field có thể vắng, cần định nghĩa cách consumer xử lý và kiểm thử trường hợp thiếu đó.
+- Core fields such as `eventId`, `orderId`, and `occurredAt` are normally non-null.
+- `items = []` and `items = null` do not mean the same thing. In the `OrderPlacedV1` example, an order must contain at least one line item.
+- Avoid using `Optional<T>` as a field on persisted events by default; how serializers handle `Optional` depends on the library.
+- If a field can be absent, define how consumers handle it and test the missing-value case.
 
-### 5.5. Enum và mã giá trị
+### 5.5. Enums and Value Codes
 
-Enum Java thuận tiện cho mã trạng thái nội bộ, nhưng thêm/đổi giá trị enum có thể ảnh hưởng payload đã lưu và các consumer. Khi giá trị mở rộng thường xuyên hoặc được trao đổi giữa hệ thống, cân nhắc mã chuỗi với danh sách giá trị hỗ trợ, chính sách unknown và quy ước tương thích.
+Java enums are convenient for internal status codes, yet adding or renaming enum values can break persisted payloads and consumers. When values expand frequently or cross system boundaries, consider string codes with a supported-values list, an unknown-value policy, and compatibility rules.
 
-## 6. Schema phải mô tả trạng thái tại một thời điểm
+## 6. A Schema Must Describe State at a Point in Time
 
-Giả sử khi khách đặt hàng, sản phẩm có tên “Bút máy” và giá 150.000 VND. Hôm sau catalog đổi tên thành “Bút ký cao cấp” và tăng giá. Listener gửi email bị lỗi, sau đó được replay.
+Suppose when a customer places an order, a product is named "Fountain pen" and priced at 150,000 VND. The next day, the catalog renames it to "Premium Signature Pen" and raises the price. The email listener fails initially and is later replayed.
 
-Nếu event chỉ mang `orderId` và listener đọc catalog **hiện tại**, email có thể không thể hiện đúng giao dịch lịch sử. Khi email xác nhận cần dữ liệu đã chốt, schema nên chứa `nameAtPurchase`, `unitPrice` và các số tiền theo hợp đồng đặt hàng.
+If the event carried only `orderId` and the listener read the **current** catalog, the email might misrepresent the historical transaction. When confirmation emails require locked-in values, the schema should include `nameAtPurchase`, `unitPrice`, and amounts per the placement contract.
 
-Tuy nhiên, snapshot không luôn bắt buộc. Nếu listener chỉ cần cập nhật trạng thái giao hàng mới nhất, truy vấn API công khai có thể phù hợp hơn. Cần chọn dựa trên ba câu hỏi:
+However, snapshots are not always mandatory. If a listener only needs to update the latest shipping status, querying a public API may be more appropriate. Decide using three questions:
 
-1. Consumer cần **dữ liệu của thời điểm sự kiện** hay **trạng thái mới nhất**?
-2. Có thể truy vấn qua API công khai mà không phá ranh giới module không?
-3. Khi consumer chạy trễ hoặc replay sau nhiều giờ, kết quả có vẫn đúng nghiệp vụ không?
+1. Does the consumer need **data as of event time** or **the latest state**?
+2. Can it query a public API without violating module boundaries?
+3. When the consumer runs late or replays hours later, will the result still be business-correct?
 
-Thiết kế “rich event” là một lựa chọn cho schema có snapshot, không phải quy tắc rằng mọi event phải sao chép toàn bộ aggregate.
+A "rich event" design is an option for snapshot-oriented schemas, not a rule that every event must copy the entire aggregate.
 
-## 7. Vị trí schema trong kiến trúc Spring Modulith
+## 7. Schema Placement in Spring Modulith Architecture
 
-Một cấu trúc thư mục rõ quyền sở hữu:
+A directory structure with clear ownership:
 
 ~~~text
 com/acme/shop/
@@ -290,9 +290,9 @@ com/acme/shop/
         └── RevenueProjectionListener.java
 ~~~
 
-Trong cấu hình phát hiện module mặc định, `orders`, `notifications` và `reporting` là các application module. Các lớp bên trong `orders.internal` thuộc implementation của orders và không nên bị consumer import trực tiếp.
+Under default module detection, `orders`, `notifications`, and `reporting` are application modules. Classes inside `orders.internal` belong to `orders`' implementation and must not be imported directly by consumers.
 
-Nếu event ở package con `orders.events`, có thể công khai package như named interface:
+When events live in a subpackage `orders.events`, expose that package as a named interface:
 
 ~~~java
 // orders/events/package-info.java
@@ -300,7 +300,7 @@ Nếu event ở package con `orders.events`, có thể công khai package như n
 package com.acme.shop.orders.events;
 ~~~
 
-Ở module notifications:
+In the `notifications` module:
 
 ~~~java
 // notifications/package-info.java
@@ -310,13 +310,13 @@ package com.acme.shop.orders.events;
 package com.acme.shop.notifications;
 ~~~
 
-Cách này làm rõ rằng module notifications được tham chiếu **hợp đồng event** do orders công bố. Nó không có lý do để sử dụng `orders.internal.OrderRepository`. Spring Modulith có `ApplicationModules.verify()` để kiểm tra các ranh giới và phụ thuộc đã khai báo.
+This makes it explicit that `notifications` references the **event contract** published by `orders`. It has no reason to use `orders.internal.OrderRepository`. Spring Modulith provides `ApplicationModules.verify()` to check declared boundaries and dependencies.
 
-Nếu hợp đồng event ít và nhỏ, có thể đặt event trực tiếp trong package gốc `orders`, thuộc API mặc định của module; `@NamedInterface` không bắt buộc cho mọi event.
+If event contracts are few and small, you may place events directly in the root `orders` package, which belongs to the module's default API; `@NamedInterface` is not mandatory for every event.
 
-## 8. Publisher phải phát đúng dữ liệu đã được xác nhận
+## 8. The Publisher Must Emit Verified Data
 
-Ví dụ giản lược của module orders:
+A simplified example of the `orders` module:
 
 ~~~java
 package com.acme.shop.orders.internal;
@@ -373,15 +373,15 @@ public class OrderService {
 }
 ~~~
 
-`OrderRepository`, `Order` và `PlaceOrderCommand` là các kiểu nghiệp vụ minh họa, phải được định nghĩa trong ứng dụng thực tế; cần có `Clock` bean và quy tắc cấp ID phù hợp. Mục đích của code là thể hiện **điểm tạo snapshot trong transaction**.
+`OrderRepository`, `Order`, and `PlaceOrderCommand` are illustrative domain types that must be defined in a real application; a `Clock` bean and appropriate ID-generation rules are required. The goal of the code is to show **where the snapshot is created within the transaction**.
 
-Publisher nên dựng event từ giá trị đã được nghiệp vụ tính và xác nhận. Không nên để listener tự tính lại tổng tiền bằng bảng giá hiện tại nếu tổng tiền đã được chốt ở orders.
+The publisher should construct the event from business-calculated and verified values. Do not let listeners recalculate totals from current price tables when the total was already locked in by `orders`.
 
-**Ranh giới transaction:** `publishEvent` chạy trong `@Transactional` không có nghĩa **mọi** listener đều chờ đến commit. `@EventListener` thông thường có thể chạy đồng bộ ngay trong lệnh publish. Muốn xử lý hậu nghiệp vụ chỉ sau khi commit thành công, cần chọn transactional listener phù hợp.
+**Transaction boundary:** calling `publishEvent` inside `@Transactional` does not mean **every** listener waits for commit. A plain `@EventListener` may execute synchronously during the publish call. To run post-business processing only after a successful commit, choose an appropriate transactional listener.
 
-## 9. Listener tiêu thụ schema công khai
+## 9. Listeners Consume the Public Schema
 
-Một consumer của notifications:
+A `notifications` consumer:
 
 ~~~java
 package com.acme.shop.notifications.internal;
@@ -412,23 +412,23 @@ class OrderPlacedListener {
 }
 ~~~
 
-`ConfirmationSender` là component ví dụ do notifications sở hữu. Listener chỉ cần schema `OrderPlacedV1`; nó không biết cách orders lưu và tính tổng tiền trong entity.
+`ConfirmationSender` is an example component owned by `notifications`. The listener needs only the `OrderPlacedV1` schema; it does not know how `orders` stores or calculates totals on its entities.
 
-`@ApplicationModuleListener` hỗ trợ xử lý **bất đồng bộ sau commit** với transaction riêng cho listener trong Spring Modulith. Phần gửi email qua hệ thống ngoài cần chính sách idempotency và xử lý lỗi riêng; transaction của listener không tự làm giao dịch gửi email trở nên nguyên tử với database.
+`@ApplicationModuleListener` supports **asynchronous after-commit** processing with a dedicated transaction for the listener in Spring Modulith. Sending emails via an external system still needs its own idempotency and error-handling policy; the listener's database transaction does not make email delivery atomic with the database.
 
-Có thể có nhiều listener với cùng loại event; schema phải đủ ổn định để tất cả consumer hiểu đúng, nhưng không vì thế mà chứa dữ liệu của mọi module một cách thiếu kiểm soát.
+Multiple listeners can subscribe to the same event type; the schema must be stable enough for every consumer to interpret correctly, without dumping every module's data into it indiscriminately.
 
-## 10. Phân biệt schema event, phiên bản schema và serialization
+## 10. Distinguishing Event Schema, Schema Version, and Serialization
 
-Ba khái niệm liên quan nhưng không đồng nhất:
+Three related but non-identical concepts:
 
-- **Schema event:** hợp đồng về loại event, field, kiểu dữ liệu và ý nghĩa.
-- **Version:** cách nhận diện những thay đổi của hợp đồng qua thời gian.
-- **Serialization:** cách chuyển đổi event Java sang dữ liệu lưu trữ hoặc truyền tải rồi đọc trở lại.
+- **Event schema:** the contract covering event type, fields, data types, and meaning.
+- **Version:** how changes to the contract are identified over time.
+- **Serialization:** how a Java event is converted into storage or transport data and read back.
 
-Spring application event thuần trong cùng tiến trình có thể được xử lý như một Java object, **không cần JSON**. Khi dùng persistent Event Publication Registry hoặc xuất event ra hạ tầng messaging, cách ghi và phục hồi dữ liệu phụ thuộc persistence integration/serializer được sử dụng.
+A plain in-process Spring application event can be handled as a Java object **without JSON**. When using a persistent Event Publication Registry or exporting events to messaging infrastructure, how data is written and restored depends on the persistence integration/serializer in use.
 
-Ví dụ một hệ thống dùng JSON có thể viết biểu diễn envelope riêng:
+For example, a system using JSON might design its own envelope representation:
 
 ~~~json
 {
@@ -443,13 +443,13 @@ Ví dụ một hệ thống dùng JSON có thể viết biểu diễn envelope r
     "items": [
       {
         "sku": "SKU-A",
-        "nameAtPurchase": "Bút máy",
+        "nameAtPurchase": "Fountain pen",
         "quantity": 2,
         "unitPrice": 150000
       },
       {
         "sku": "SKU-B",
-        "nameAtPurchase": "Sổ tay",
+        "nameAtPurchase": "Notebook",
         "quantity": 1,
         "unitPrice": 250000
       }
@@ -458,46 +458,46 @@ Ví dụ một hệ thống dùng JSON có thể viết biểu diễn envelope r
 }
 ~~~
 
-Đây chỉ là **một cấu trúc minh họa khi tự thiết kế envelope**; không phải định dạng mặc định của Spring Modulith. Dữ liệu ví dụ tuân theo invariant của `OrderPlacedV1`. Nếu dữ liệu nhận từ biên tích hợp thiếu field bắt buộc hoặc vi phạm invariant (chẳng hạn `items=[]`), hệ thống phải từ chối hoặc áp dụng chính sách xử lý dữ liệu lỗi rõ ràng.
+This is only **an illustrative structure when designing a custom envelope**; it is not Spring Modulith's default format. The sample data satisfies `OrderPlacedV1`'s invariants. If data arriving across an integration boundary is missing required fields or violates invariants (such as `items=[]`), the system must reject it or apply an explicit invalid-data policy.
 
-**Lưu ý:** đặt `V1` trong tên lớp Java và thêm `schemaVersion: 1` vào envelope đều là những lựa chọn versioning; không phải hai thành phần Spring Modulith bắt buộc cung cấp.
+**Note:** putting `V1` in the Java class name and adding `schemaVersion: 1` to an envelope are both versioning choices; neither is something Spring Modulith requires you to provide.
 
-### Nên version ở đâu?
+### Where Should You Version?
 
-Có ba cách thường gặp:
+There are three common approaches:
 
-| Cách | Ví dụ | Điểm cần chú ý |
+| Approach | Example | Considerations |
 | --- | --- | --- |
-| Đổi tên kiểu khi breaking change | `OrderPlacedV1` → `OrderPlacedV2` | Consumer cũ phải còn listener cho V1 trong giai đoạn chuyển tiếp nếu cần. |
-| Thêm version vào envelope | `eventType=OrderPlaced`, `schemaVersion=2` | Cần serializer/router xác định được version và mapping. |
-| Giữ một kiểu với thay đổi tương thích | Thêm field tùy chọn có default | Phải xác minh compatibility cả ở Java lẫn dữ liệu đã lưu. |
+| Rename type on breaking changes | `OrderPlacedV1` → `OrderPlacedV2` | Legacy consumers must retain a V1 listener during transition if needed. |
+| Put version in an envelope | `eventType=OrderPlaced`, `schemaVersion=2` | Requires serializer/router to identify version and map appropriately. |
+| Keep one type with compatible changes | Add an optional field with a default | Must verify compatibility in both Java and persisted data. |
 
-Không có một lựa chọn universal cho mọi dự án. Nếu chỉ có Java modules triển khai cùng một binary, thay đổi source có thể diễn ra đồng bộ; nhưng **publication còn lưu** từ phiên bản trước và các tích hợp ngoài tiến trình vẫn có thể tạo ra yêu cầu tương thích qua các bản triển khai.
+There is no single universal choice for every project. If only Java modules deploy in a single binary, source changes can happen together; however, **persisted publications** from earlier versions and out-of-process integrations can still impose cross-deployment compatibility requirements.
 
-## 11. Schema evolution: thay đổi nào an toàn?
+## 11. Schema Evolution: Which Changes Are Safe?
 
-Một thay đổi được coi là tương thích khi **consumer và dữ liệu đã lưu liên quan thực sự vẫn được hiểu đúng**. Kết luận phụ thuộc vào API Java, serializer, cấu hình persistence và cách consumer sử dụng event.
+A change is compatible when **consumers and related persisted data actually continue to be interpreted accurately**. That depends on Java APIs, serializers, persistence configuration, and how consumers use the event.
 
-| Thay đổi | Nguy cơ | Hướng xử lý |
+| Change | Risk | How to Handle |
 | --- | --- | --- |
-| Đổi tên `payableTotal` thành `amount` | Consumer source code và dữ liệu đã serialize có thể không còn đọc được. | Xem như breaking change nếu không có mapping chuyển tiếp. |
-| Đổi `BigDecimal` thành `String` | Thay kiểu, parser và phép tính của consumer. | Tạo hợp đồng mới hoặc migration rõ ràng. |
-| Thêm `couponCode` tùy chọn | Record constructor thay đổi; serializer cũ/mới có thể khác. | Kiểm tra source compatibility, default và deserialization dữ liệu cũ. |
-| Bỏ `currencyCode` | Consumer không biết đơn vị của tiền. | Breaking change; tránh bỏ nếu số tiền vẫn tồn tại. |
-| Thêm một giá trị enum | Consumer có switch exhaustive hoặc deserializer chưa hỗ trợ. | Quy định xử lý unknown và kiểm thử thực tế. |
-| Đổi ý nghĩa `occurredAt` | Lỗi logic dù kiểu `Instant` không đổi. | Không tái sử dụng field cho ngữ nghĩa khác. |
-| Thêm field bắt buộc không có default | Publication cũ không có dữ liệu tương ứng. | Cần chuyển đổi schema hoặc phiên bản event mới. |
-| Thêm field chỉ dùng nội bộ publisher | Mở rộng API công khai không cần thiết. | Tránh nếu không phục vụ consumer. |
+| Renaming `payableTotal` to `amount` | Consumer source code and serialized data may fail to read. | Treat as a breaking change unless transitional mapping exists. |
+| Changing `BigDecimal` to `String` | Breaks consumer types, parsers, and arithmetic. | Create a new contract or an explicit migration. |
+| Adding optional `couponCode` | Record constructor changes; old/new serializers may differ. | Verify source compatibility, defaults, and deserialization of legacy data. |
+| Removing `currencyCode` | Consumers lose the unit of money. | Breaking change; avoid removing while monetary amounts remain. |
+| Adding an enum value | Consumers with exhaustive switches or older deserializers may fail. | Define unknown-value handling and run real tests. |
+| Changing the meaning of `occurredAt` | Logic bugs even though `Instant` type is unchanged. | Never reuse a field for different semantics. |
+| Adding a required field with no default | Old publications lack that data. | Requires schema conversion or a new event version. |
+| Adding a field used only internally by the publisher | Unnecessarily expands the public API. | Avoid if it does not serve consumers. |
 
-### 11.1. Thay đổi record có thể làm hỏng source compatibility
+### 11.1. Changing a Record Can Break Source Compatibility
 
-Ban đầu:
+Initially:
 
 ~~~java
 public record OrderPlacedV1(UUID eventId, UUID orderId) {}
 ~~~
 
-Sau đó thay thành:
+Later changed to:
 
 ~~~java
 public record OrderPlacedV1(
@@ -507,42 +507,42 @@ public record OrderPlacedV1(
 ) {}
 ~~~
 
-Các lệnh `new OrderPlacedV1(eventId, orderId)` cũ không còn biên dịch nếu không cung cấp thêm constructor tương thích. Kể cả khi sửa toàn bộ Java source, publication được serialize trước khi deploy có thể không chứa `currencyCode`. Serializer thực tế phải có cách đọc giá trị vắng, hoặc cần chiến lược migration/version khác.
+Existing `new OrderPlacedV1(eventId, orderId)` calls no longer compile unless a compatibility constructor is also provided. Even after updating all Java call sites, publications serialized before deployment may omit `currencyCode`. Your actual serializer must handle missing values, or another migration/versioning strategy is required.
 
-Thêm field “tùy chọn” **không tự động tương thích** chỉ vì ứng dụng định dùng null. Tính tương thích phải được chứng minh bằng kiểm thử.
+Adding an "optional" field is **not automatically compatible** merely because the application intends to use `null`. Compatibility must be proven by tests.
 
-### 11.2. Version event khi thay đổi nghiệp vụ
+### 11.2. Version Events When Business Semantics Change
 
-Giả sử `OrderPlacedV1` biểu thị đơn hàng được tạo, còn thiết kế mới đòi hỏi trạng thái “đã thanh toán” mới được xem là đặt hàng thành công. Thay đổi này ảnh hưởng nghiệp vụ và consumer; cân nhắc tạo event mới như `OrderPaymentConfirmed` nếu đó là sự thật khác, thay vì lén thay định nghĩa của `OrderPlacedV1`.
+Suppose `OrderPlacedV1` means an order was created, while a new design requires "paid" status before treating placement as successful. This change affects business rules and consumers; consider introducing a new event like `OrderPaymentConfirmed` when it represents a different fact, instead of silently altering `OrderPlacedV1`'s definition.
 
-Đổi version không thay thế được việc định nghĩa lại đúng tên và sự thật nghiệp vụ.
+Changing a version does not substitute for accurately defining the event name and business fact.
 
-## 12. Chiến lược triển khai thay đổi schema
+## 12. Strategy for Rolling Out Schema Changes
 
-Một quy trình an toàn cho event đang được nhiều module sử dụng:
+A safe workflow for an event used by multiple modules:
 
-1. **Thống kê consumer:** liệt kê listener nào nhận `OrderPlacedV1`, field nào đang được sử dụng.
-2. **Xác định breaking/non-breaking:** xét cả kiểu Java, ngữ nghĩa, persisted payload và các tích hợp ngoài.
-3. **Thiết kế đường chuyển tiếp:** giữ V1 trong thời gian cần thiết, cho phép V2 song hành hoặc chuyển đổi payload khi đọc.
-4. **Tạo fixture dữ liệu cũ:** lưu biểu diễn event đã serialize của phiên bản trước và kiểm thử ứng dụng mới có thể đọc.
-5. **Kiểm thử publisher và consumer:** kiểm tra dữ liệu đầy đủ, rollback và idempotency với từng version.
-6. **Kiểm tra Event Publication Registry:** biết còn publication cũ chưa hoàn tất không trước khi bỏ khả năng xử lý V1.
-7. **Triển khai và theo dõi:** quan sát lỗi deserialize, publication tồn đọng và hành vi khác kỳ vọng.
-8. **Loại bỏ tương thích cũ khi an toàn:** chỉ khi các consumer và publication liên quan không còn cần V1.
+1. **Inventory consumers:** list which listeners receive `OrderPlacedV1` and which fields they use.
+2. **Classify breaking vs. non-breaking:** evaluate Java types, semantics, persisted payloads, and external integrations.
+3. **Design a transition path:** keep V1 as long as needed, support V2 in parallel, or transform payloads on read.
+4. **Create legacy data fixtures:** store serialized event representations from the previous version and verify the new application can read them.
+5. **Test publisher and consumers:** verify complete payloads, rollback, and idempotency for each version.
+6. **Inspect the Event Publication Registry:** check whether old incomplete publications remain before dropping V1 support.
+7. **Deploy and monitor:** watch for deserialization errors, publication backlogs, and unexpected behavior.
+8. **Remove legacy compatibility when safe:** only once affected consumers and publications no longer need V1.
 
-Với thay đổi nhỏ chỉ chạy trong cùng một ứng dụng và không lưu event, quy trình có thể gọn hơn. Tuy nhiên cần kiểm tra **môi trường thực tế** thay vì chỉ nhìn source.
+For small changes within a single application that does not persist events, the workflow can be lighter. Even then, verify against **the real runtime environment** rather than just reading source code.
 
-### Không tự suy ra thứ tự từ schema
+### Do Not Infer Ordering from the Schema
 
-`eventId` duy nhất giúp nhận dạng, **không bảo đảm thứ tự**. `occurredAt` cũng không đủ để bảo đảm delivery order, nhất là khi đồng hồ khác nhau hoặc listener bất đồng bộ.
+A unique `eventId` provides identity, **not ordering guarantees**. `occurredAt` is also insufficient to guarantee delivery order, especially with clock differences or asynchronous listeners.
 
-Nếu consumer phải áp dụng các sự kiện cập nhật của cùng một aggregate theo thứ tự, có thể cần `aggregateVersion` tăng đơn điệu, cơ chế đồng bộ theo khóa hoặc mô hình xử lý tuần tự. Schema có thể mang version nhưng **cơ chế giao và consumer vẫn phải thực thi quy tắc thứ tự**.
+If consumers must apply update events for the same aggregate in order, you may need a monotonically increasing `aggregateVersion`, keyed synchronization, or sequential processing. The schema can carry a version, yet **the delivery mechanism and consumer still have to enforce ordering rules**.
 
-## 13. Event Publication Registry và khả năng đọc lại schema
+## 13. Event Publication Registry and Schema Re-readability
 
-Spring Modulith có **Event Publication Registry** để theo dõi việc giao event tới các transactional event listener. Khi cấu hình backend lưu trữ phù hợp, hệ thống có thể lưu publication chưa hoàn tất và xử lý khôi phục/phát lại theo cơ chế đã thiết lập.
+Spring Modulith includes an **Event Publication Registry** to track event delivery to transactional event listeners. When configured with a suitable storage backend, the system can persist incomplete publications and handle recovery/replay per configured policies.
 
-Lưu publication đồng nghĩa với yêu cầu quan trọng: **consumer ở phiên bản hiện tại phải hiểu được event đã được ghi từ phiên bản trước**, nếu những publication ấy vẫn cần được replay.
+Persisting publications introduces an important requirement: **consumers in the current version must understand events written by previous versions**, if those publications still need to be replayed.
 
 ~~~mermaid
 sequenceDiagram
@@ -551,37 +551,37 @@ sequenceDiagram
     participant N as notifications
     participant S as Data Store
 
-    O->>R: Ghi nhận publication V1 (khi đã cấu hình)
-    O->>S: Commit đơn hàng
-    R-->>N: Giao OrderPlacedV1 sau commit
-    N->>N: Xử lý lỗi tạm thời
-    Note over R,N: Publication vẫn chưa hoàn tất
-    Note over O,N: Ứng dụng được triển khai phiên bản mới
-    R-->>N: Đọc và giao lại V1 theo recovery
-    N-->>R: Đánh dấu hoàn tất sau khi xử lý thành công
+    O->>R: Record V1 publication (when configured)
+    O->>S: Commit order
+    R-->>N: Deliver OrderPlacedV1 after commit
+    N->>N: Transient processing failure
+    Note over R,N: Publication remains incomplete
+    Note over O,N: New application version is deployed
+    R-->>N: Re-read and redeliver V1 during recovery
+    N-->>R: Mark complete after successful processing
 ~~~
 
-Đây là **sơ đồ logic**. Registry không phải message broker, và cơ chế lưu event, deserialize hoặc tự động replay phụ thuộc Spring Modulith integration và cấu hình thực tế. Không thể suy ra độ bền hay chính sách retry chỉ từ việc gọi `publishEvent`.
+This is a **logical diagram**. The registry is not a message broker, and event persistence, deserialization, or automatic replay depends on the Spring Modulith integration and actual configuration. You cannot infer durability or retry policies solely from calling `publishEvent`.
 
-Khi thiết kế schema cần dự liệu:
+When designing schemas, anticipate:
 
-- Có thể deserialize event cũ vào đúng kiểu Java hiện tại không?
-- Nếu có nhiều phiên bản event, listener nào xử lý từng phiên bản?
-- Khi publication còn tồn, liệu có được xóa lớp V1 hoặc rename package?
-- Consumer có xử lý lặp an toàn khi registry phát lại không?
-- Có công cụ quan sát publication chưa hoàn tất theo loại event/schema version không?
+- Can legacy events still deserialize into the current Java types?
+- If multiple event versions exist, which listener handles each version?
+- While legacy publications remain, is it safe to delete the V1 class or rename its package?
+- Do consumers handle duplicates safely when the registry replays events?
+- Is there tooling to observe incomplete publications by event type/schema version?
 
-## 14. Schema phục vụ retry và idempotency như thế nào?
+## 14. How Schemas Support Retries and Idempotency
 
-Một kịch bản phổ biến:
+A common scenario:
 
-1. `OrderPlacedV1` được ghi nhận, orders commit thành công.
-2. Listener notifications gửi email xác nhận thành công.
-3. Ứng dụng dừng trước khi việc xử lý được đánh dấu hoàn tất.
-4. Publication được replay.
-5. Listener có nguy cơ gửi email hai lần.
+1. `OrderPlacedV1` is recorded; `orders` commits successfully.
+2. The `notifications` listener sends the confirmation email successfully.
+3. The application stops before processing is marked complete.
+4. The publication is replayed.
+5. The listener risks sending the email twice.
 
-Schema có `eventId` ổn định giúp listener đặt khóa chống trùng, ví dụ `(consumerName, eventId)`. Một bảng minh họa:
+A schema with a stable `eventId` lets listeners establish a deduplication key, such as `(consumerName, eventId)`. An illustrative table:
 
 ~~~sql
 CREATE TABLE consumed_events (
@@ -592,31 +592,31 @@ CREATE TABLE consumed_events (
 );
 ~~~
 
-Consumer có thể áp dụng unique constraint và ghi kết quả xử lý trong cùng transaction nếu tác dụng phụ là cập nhật dữ liệu **cùng một cơ sở dữ liệu/transaction manager**. Không dùng cách kiểm tra `exists` rồi `insert` tách rời nếu có khả năng xử lý đồng thời, vì hai luồng có thể cùng thấy “chưa tồn tại”.
+A consumer can enforce a unique constraint and record the processing result in the same transaction when its side effect updates data in **the same database/transaction manager**. Do not use separate `exists` then `insert` checks under concurrency, because two threads can both observe "not yet present."
 
-Với tác dụng phụ bên ngoài như gửi email, không có giao dịch nguyên tử mặc định giữa database và dịch vụ email. Cần sử dụng idempotency key của downstream (nếu hỗ trợ) hoặc thiết kế cơ chế gửi/đối soát riêng. Đánh dấu “đã xử lý” trước khi gửi thật rồi bỏ qua mọi lần retry có thể gây **mất email** nếu gửi thất bại.
+For external side effects like sending emails, there is no default atomic transaction spanning the database and the email provider. Use a downstream idempotency key (if supported) or design a dedicated delivery/reconciliation mechanism. Marking "processed" before actually sending and skipping all retries can **lose emails** if sending fails.
 
-**Schema tốt giúp nhận diện giao trùng; nó không tự mang lại exactly-once delivery hay exactly-once side effects.**
+**A good schema helps identify duplicate deliveries; it does not by itself provide exactly-once delivery or exactly-once side effects.**
 
-## 15. Quyền riêng tư là một ràng buộc của schema
+## 15. Privacy Is a Schema Constraint
 
-Event có thể được nhiều listener nhận và có thể được lưu lại để recovery. Vì vậy, thêm một field nhạy cảm vào schema không chỉ ảnh hưởng compiler mà còn ảnh hưởng **phạm vi truy cập và thời gian tồn tại của dữ liệu**.
+Events can be received by multiple listeners and persisted for recovery. Therefore, adding a sensitive field to a schema affects not only the compiler, but also **data access scope and retention lifetime**.
 
-Các field nên cân nhắc cẩn thận:
+Fields requiring careful consideration:
 
-| Field | Rủi ro | Thiết kế gợi ý |
+| Field | Risk | Suggested Design |
 | --- | --- | --- |
-| `customerEmail` | Có thể bị các consumer không cần email nhìn thấy hoặc bị log. | Chỉ đưa vào khi cần snapshot người nhận và được kiểm soát; nếu không dùng API thích hợp. |
-| `shippingAddress` | Dữ liệu cá nhân và có thể thay đổi. | Chỉ đưa phần thực sự cần, kiểm soát lưu/truy cập. |
-| `paymentCardNumber` | Dữ liệu thanh toán rất nhạy cảm. | Không đưa vào application event dùng chung. |
-| `accessToken` | Có thể bị lộ qua log/registry. | Không đưa secret vào event. |
-| `items` | Có thể tiết lộ hành vi mua sắm. | Hạn chế log toàn bộ và kiểm soát consumer nhận. |
+| `customerEmail` | May be visible to consumers that do not need email, or leaked in logs. | Include only when a recipient snapshot is needed and controlled; otherwise use an appropriate API. |
+| `shippingAddress` | Personal data that may change. | Include only what is truly necessary; control storage/access. |
+| `paymentCardNumber` | Highly sensitive payment data. | Never place in shared application events. |
+| `accessToken` | May leak via logs/registry. | Never put secrets in events. |
+| `items` | May reveal purchasing behavior. | Limit full logging and restrict receiving consumers. |
 
-Cần phân biệt **consumer được phép import event contract** và **consumer có lý do nghiệp vụ để nhận dữ liệu cụ thể**. Một event dùng chung với payload quá giàu có thể mở rộng bề mặt dữ liệu vượt nhu cầu. Khi các consumer cần dữ liệu khác nhau đáng kể, cân nhắc tách các hợp đồng/sự kiện có nghĩa nghiệp vụ rõ ràng hoặc dùng API truy vấn có kiểm soát.
+Distinguish between **a consumer allowed to import the event contract** and **a consumer with a business justification to receive specific data**. A shared event with an overly rich payload expands data exposure beyond necessity. When consumers need substantially different data, consider splitting contracts/events with distinct business meanings or using controlled query APIs.
 
-## 16. Kiểm thử schema: nhiều lớp bảo vệ
+## 16. Testing Schemas: Multiple Layers of Defense
 
-### 16.1. Test invariant và bất biến của record
+### 16.1. Testing Record Invariants and Immutability
 
 ~~~java
 package com.acme.shop.orders.events;
@@ -634,7 +634,7 @@ class OrderPlacedV1ContractTest {
     void copiesInputItemsAndRejectsMutation() {
         var input = new ArrayList<OrderLine>();
         input.add(new OrderLine(
-                "SKU-A", "But may", 2, new BigDecimal("150000")
+                "SKU-A", "Fountain pen", 2, new BigDecimal("150000")
         ));
 
         var event = new OrderPlacedV1(
@@ -660,38 +660,38 @@ class OrderPlacedV1ContractTest {
         assertThrows(
                 IllegalArgumentException.class,
                 () -> new OrderLine(
-                        "SKU-A", "But may", 0, BigDecimal.TEN
+                        "SKU-A", "Fountain pen", 0, BigDecimal.TEN
                 )
         );
     }
 }
 ~~~
 
-Những test này kiểm tra invariant của **hợp đồng**. Chúng chưa chứng minh event đã được publish sau nghiệp vụ hay listener xử lý đúng.
+These tests verify **contract** invariants. They do not yet prove that the event is published after business logic or handled properly by listeners.
 
-### 16.2. Test publisher và consumer theo module
+### 16.2. Testing Publishers and Consumers by Module
 
-Spring Modulith có `@ApplicationModuleTest` và `PublishedEvents` để kiểm tra application event được công bố. Với hành vi tạo đơn, cần xác minh `OrderPlacedV1` có đúng `orderId`, `currencyCode`, `payableTotal` và `items` của đơn đã chốt.
+Spring Modulith provides `@ApplicationModuleTest` and `PublishedEvents` to verify published application events. For order creation, verify that `OrderPlacedV1` carries the expected `orderId`, `currencyCode`, `payableTotal`, and `items` of the finalized order.
 
-Phía consumer cần test các trường hợp:
+On the consumer side, test:
 
-- Đúng schema cho ra nội dung email hoặc projection đúng.
-- Khi transaction tạo đơn rollback, listener **sau commit** không chạy.
-- Khi cùng event được xử lý nhiều lần, không tạo tác dụng phụ trùng.
-- Listener không cần import repository/entity nội bộ của module orders.
+- A valid schema produces the expected email content or projection.
+- When the order-creation transaction rolls back, **after-commit** listeners do not run.
+- Reprocessing the same event multiple times causes no duplicate side effects.
+- Listeners do not need to import internal repositories/entities from `orders`.
 
-### 16.3. Test serialization và replay
+### 16.3. Testing Serialization and Replay
 
-Nếu sử dụng persisted publication, cần dùng **chính serializer và storage integration của hệ thống** để kiểm tra:
+When using persisted publications, test with **the system's actual serializer and storage integration** to verify:
 
-1. Serialize rồi deserialize một event có nhiều line item vẫn cho dữ liệu tương đương.
-2. Một fixture serialized từ phiên bản trước vẫn đọc được sau nâng cấp, nếu đó là cam kết tương thích.
-3. Event có field thiếu, null trái quy tắc hoặc enum lạ được xử lý theo chính sách rõ ràng.
-4. Publication tồn đọng có thể được recovery và consumer không gây side effect trùng.
+1. Serializing and deserializing a multi-line-item event yields equivalent data.
+2. A serialized fixture from the previous version remains readable after an upgrade, if compatibility is promised.
+3. Events with missing fields, invalid nulls, or unknown enums are handled under a clear policy.
+4. Backlogged publications can be recovered without causing duplicate consumer side effects.
 
-Test chỉ so sánh JSON viết tay **không đủ** nếu registry thực tế sử dụng định dạng hoặc mapping khác.
+Tests comparing only hand-written JSON are **insufficient** if the real registry uses a different format or mapping.
 
-### 16.4. Test ranh giới module
+### 16.4. Testing Module Boundaries
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -706,111 +706,110 @@ class ModuleBoundaryTest {
 }
 ~~~
 
-Kiểm tra này giúp phát hiện phụ thuộc sai ranh giới, ví dụ `notifications` import `orders.internal.OrderRepository`. Các kiểu trong schema nên được công bố qua API module hoặc named interface thích hợp.
+This check catches boundary violations, such as `notifications` importing `orders.internal.OrderRepository`. Schema types should be exposed via the module's public API or an appropriate named interface.
 
-## 17. Quan sát và chẩn đoán lỗi hợp đồng
+## 17. Observing and Diagnosing Contract Errors
 
-Khi một publication thất bại hoặc deserialize không được sau deploy, log nên đủ để xác định nguồn gốc mà không ghi lộ toàn bộ payload:
+When a publication fails or fails to deserialize after deployment, logs should be informative enough to identify the source without leaking full payloads:
 
-| Trường quan sát | Mục đích |
+| Observable Field | Purpose |
 | --- | --- |
-| `eventType`, `schemaVersion` nếu có | Xác định hợp đồng cần đọc. |
-| `eventId`, `orderId` | Truy vết sự kiện và đối tượng nghiệp vụ. |
-| `publisherModule`, `listenerName` | Tìm nơi phát và consumer gặp lỗi. |
-| `occurredAt`, `processedAt` | Tính độ trễ xử lý. |
-| `attempt`, `errorCode` | Chẩn đoán retry và lỗi lặp. |
-| `publicationStatus` | Xác định publication chưa hoàn tất. |
-| `payloadSize` | Cảnh báo schema trở nên quá lớn. |
+| `eventType`, `schemaVersion` (if any) | Identifies the contract being read. |
+| `eventId`, `orderId` | Traces the event and business entity. |
+| `publisherModule`, `listenerName` | Pinpoints the emitter and failing consumer. |
+| `occurredAt`, `processedAt` | Measures processing latency. |
+| `attempt`, `errorCode` | Diagnoses retries and recurring failures. |
+| `publicationStatus` | Identifies incomplete publications. |
+| `payloadSize` | Warns if schemas grow excessively large. |
 
-Ví dụ định dạng log **do ứng dụng tự quy ước**, không phải output mặc định của Spring Modulith:
+Example **application-defined** log format, not default Spring Modulith output:
 
 ~~~text
 event=OrderPlacedV1 eventId=f3fd... listener=notifications status=FAILED attempt=1 reason=SMTP_TIMEOUT
 event=OrderPlacedV1 eventId=f3fd... listener=notifications status=COMPLETED attempt=2
 ~~~
 
-Không log địa chỉ, token hoặc toàn bộ line item khi không cần. Nên theo dõi tỷ lệ lỗi deserialize, publication tồn đọng, thời gian xử lý và những event không có listener hỗ trợ phiên bản tương ứng.
+Do not log addresses, tokens, or entire line items unnecessarily. Monitor deserialization error rates, incomplete publication backlogs, processing latency, and events lacking listeners supporting their version.
 
-## 18. Các lỗi thiết kế schema thường gặp
+## 18. Common Schema Design Mistakes
 
-### 18.1. Field mơ hồ
+### 18.1. Ambiguous Fields
 
 ~~~java
 public record OrderPlaced(UUID orderId, double amount) {}
 ~~~
 
-`amount` không có loại tiền, không nói có gồm thuế hay chưa và `double` không phù hợp cho tiền nghiệp vụ. Nên dùng tên chính xác, `BigDecimal`, currency và tài liệu ngữ nghĩa.
+`amount` lacks a currency, does not state whether tax is included, and `double` is unsuitable for business money. Use precise names, `BigDecimal`, a currency code, and documented semantics.
 
-### 18.2. Truyền entity thay vì hợp đồng dữ liệu
+### 18.2. Passing Entities Instead of Data Contracts
 
 ~~~java
 public record OrderPlaced(OrderEntity order) {}
 ~~~
 
-Schema kéo theo persistence implementation, mutable state và lazy loading. Consumer có thể lỗi sau commit hoặc phụ thuộc vào nội bộ của orders. Thay bằng record snapshot bất biến, tối thiểu và công khai.
+The schema drags in persistence implementation, mutable state, and lazy loading. Consumers may fail after commit or become coupled to `orders` internals. Replace with an immutable, minimal, public snapshot record.
 
-### 18.3. Tự ý đổi ý nghĩa field cũ
+### 18.3. Silently Changing the Meaning of Existing Fields
 
-Tên `occurredAt` giữ nguyên nhưng chuyển từ thời điểm tạo đơn sang thời điểm xử lý xong email. Consumer báo cáo theo ngày sẽ âm thầm sai. Cần field/loại sự kiện đúng nghĩa hoặc schema version có lộ trình.
+The field name `occurredAt` remains unchanged, yet shifts from order creation time to email completion time. Daily reporting consumers will silently go wrong. Use an accurately named field/event type or a planned schema version.
 
-### 18.4. Dùng một event cho mọi sự thật
+### 18.4. Using One Event for Every Fact
 
-`OrderChanged` với hàng chục field optional có thể khiến consumer khó biết thay đổi nào đã xảy ra. Khi nghiệp vụ có các sự thật rõ ràng, cân nhắc các event `OrderPlaced`, `OrderCancelled`, `OrderShipped` có schema riêng.
+`OrderChanged` with dozens of optional fields makes it hard for consumers to tell what actually changed. When the domain has distinct facts, consider separate schemas such as `OrderPlaced`, `OrderCancelled`, and `OrderShipped`.
 
-### 18.5. Giả định thêm field là không phá vỡ tương thích
+### 18.5. Assuming Adding a Field Is Non-Breaking
 
-Java record đổi canonical constructor, payload cũ thiếu field và serializer có thể không dùng default như mong đợi. Phải kiểm thử cả source và persisted dữ liệu liên quan.
+A Java record changes its canonical constructor, legacy payloads lack the field, and serializers may not apply expected defaults. Test both source code and relevant persisted data.
 
-### 18.6. Dùng `orderId` làm khóa chống trùng cho mọi event
+### 18.6. Using `orderId` as the Deduplication Key for All Events
 
-Một đơn có thể có nhiều event. Consumer cần định danh đúng **lần xảy ra sự kiện** hoặc khóa nghiệp vụ tương ứng, không mặc định mọi `orderId` chỉ được xử lý đúng một lần.
+One order can emit many events. Consumers must identify the specific **event occurrence** or corresponding business key rather than assuming every `orderId` is processed at most once.
 
-### 18.7. Coi schema hoàn chỉnh là giao sự kiện đáng tin cậy
+### 18.7. Mistaking a Complete Schema for Reliable Delivery
 
-Schema tốt không ngăn tiến trình dừng giữa lúc consumer đã gửi email và lúc registry đánh dấu hoàn tất. Cần chiến lược transaction, publication registry/recovery, idempotency, kiểm thử và observability.
+A well-crafted schema does not stop a process from crashing between sending an email and the registry marking completion. You still need transaction strategies, publication registry/recovery, idempotency, testing, and observability.
 
-## 19. Checklist khi công bố một event mới
+## 19. Checklist Before Publishing a New Event
 
-| Câu hỏi | Điều cần xác nhận |
+| Question | What to Confirm |
 | --- | --- |
-| Sự kiện mô tả sự thật nào? | Tên rõ nghĩa và điều kiện phát nhất quán. |
-| Module nào sở hữu? | Contract được export bởi publisher module. |
-| Ai là consumer? | Các module nhận biết field cần thiết, không truy cập implementation. |
-| Có ID riêng cho event? | Dùng ID ổn định cho trace/replay khi nghiệp vụ cần. |
-| Field bắt buộc hay tùy chọn? | Nullability, rỗng, định dạng và invariant rõ ràng. |
-| Có đơn vị và ngữ nghĩa thời gian? | Currency, amount semantics, timezone/Instant thống nhất. |
-| Payload có bất biến? | Copy collection, không truyền entity mutable. |
-| Có dữ liệu nhạy cảm hoặc quá lớn? | Chỉ chứa dữ liệu có mục đích; giới hạn và chính sách lưu. |
-| Có thể đọc lại sau nâng cấp? | Fixture schema cũ, serializer, listener tương thích. |
-| Khi event được giao trùng? | Consumer có idempotency đúng tác dụng phụ. |
-| Khi transaction rollback? | Listener dùng phase phù hợp với nghiệp vụ. |
-| Khi listener thất bại? | Cấu hình registry/retry/recovery và giám sát khi cần. |
-| Có kiểm thử module? | Publisher, consumer, ranh giới, schema, rollback, replay. |
+| Which fact does the event describe? | Clear name and consistent emission conditions. |
+| Which module owns it? | Contract is exported by the publishing module. |
+| Who are the consumers? | Receiving modules know required fields without accessing internals. |
+| Is there a distinct event ID? | Use a stable ID for tracing/replay when required by the domain. |
+| Which fields are required vs. optional? | Clear nullability, emptiness, formatting, and invariants. |
+| Are units and time semantics specified? | Consistent currency, amount semantics, and timezone/`Instant`. |
+| Is the payload immutable? | Copy collections; never pass mutable entities. |
+| Is any data sensitive or oversized? | Include only purposeful data; enforce limits and retention rules. |
+| Can it be re-read after an upgrade? | Legacy schema fixtures, serializer, and listener compatibility. |
+| What if the event is redelivered? | Consumers implement idempotency suited to their side effects. |
+| What if the transaction rolls back? | Listeners use the phase matching business requirements. |
+| What if a listener fails? | Registry/retry/recovery and monitoring configured as needed. |
+| Are module tests in place? | Publisher, consumer, boundaries, schema, rollback, and replay tests. |
 
-## 20. Bài tập thực hành: tiến hóa schema theo ba phiên bản
+## 20. Hands-On Exercise: Evolving a Schema Across Versions
 
-Hãy bắt đầu với `OrderPlacedV1` có `eventId`, `orderId`, `occurredAt`, `currencyCode`, `payableTotal` và `items`.
+Start with `OrderPlacedV1` containing `eventId`, `orderId`, `occurredAt`, `currencyCode`, `payableTotal`, and `items`.
 
-**Phần A — Xây dựng hợp đồng**
+**Part A — Build the Contract**
 
-1. Viết record và invariant như ví dụ; kiểm tra `items` không rỗng, `quantity > 0` và `payableTotal >= 0`.
-2. Tạo một đơn gồm 2 mặt hàng, tổng tiền chốt là 550.000 VND, và publish event từ module orders.
-3. Viết listener notifications dùng snapshot để tạo nội dung xác nhận mà không truy cập `OrderRepository`.
-4. Kiểm thử event không thay đổi khi danh sách item đầu vào bị sửa sau khi tạo record.
+1. Write the record and invariants as shown; verify non-empty `items`, `quantity > 0`, and `payableTotal >= 0`.
+2. Create an order with 2 line items totaling 550,000 VND, and publish the event from the `orders` module.
+3. Write a `notifications` listener that uses the snapshot to build confirmation content without accessing `OrderRepository`.
+4. Test that the event remains unchanged when the caller mutates the input item list after constructing the record.
 
-**Phần B — Thay đổi schema**
+**Part B — Change the Schema**
 
-Nhóm sản phẩm yêu cầu bổ sung mã giảm giá, có thể vắng mặt. Hãy phân tích việc thêm `couponCode` vào record: consumer nào dùng, giá trị vắng mặt biểu diễn ra sao, constructor cũ có còn biên dịch không, và publication cũ có đọc lại được không? Chọn giữ V1 với chiến lược tương thích được kiểm chứng hoặc tạo V2 với kế hoạch chuyển tiếp, rồi giải thích quyết định.
+The product team requests adding an optional discount code. Analyze adding `couponCode` to the record: which consumers use it, how absence is represented, whether old constructors still compile, and whether old publications can still be read back. Choose between keeping V1 with a verified compatibility strategy or creating V2 with a transition plan, and justify your decision.
 
-**Phần C — Kiểm tra độ tin cậy**
+**Part C — Verify Reliability**
 
-1. Cố tình cho listener notifications lỗi ở lần đầu.
-2. Sử dụng cơ chế recovery của Event Publication Registry đã được cấu hình để phát lại publication.
-3. Xác minh `eventId` không đổi qua replay và consumer không gửi hai email nếu lần xử lý trước đã thành công.
-4. Giả lập payload phiên bản cũ và kiểm tra serializer của hệ thống có thể đọc dưới ứng dụng mới.
-5. Ghi log có `eventType`, `eventId`, `listener`, trạng thái và lỗi mà không lộ dữ liệu nhạy cảm.
+1. Intentionally cause the `notifications` listener to fail on the first attempt.
+2. Use the configured Event Publication Registry recovery mechanism to replay the publication.
+3. Verify `eventId` stays unchanged across replay and the consumer does not send two emails if the prior attempt already succeeded.
+4. Simulate a legacy-version payload and verify the system's serializer can read it under the new application version.
+5. Log `eventType`, `eventId`, `listener`, status, and error without exposing sensitive data.
 
-**Câu hỏi tự kiểm tra:** Vì sao một event có đủ field Java vẫn có thể là hợp đồng tồi? Khi nào thêm field optional trở thành breaking change? Sự khác nhau giữa `eventId` và `orderId` khi retry là gì? Tại sao schema version và publication registry cần được thiết kế cùng nhau?
+**Self-Check Questions:** Why can an event with plenty of Java fields still be a bad contract? When does adding an optional field become a breaking change? What is the difference between `eventId` and `orderId` during retries? Why must schema versions and the publication registry be designed together?
 
-**Ghi nhớ:** Schema của event là **hợp đồng nghiệp vụ công khai và có vòng đời dài hơn một lời gọi phương thức**. Trong Spring Modulith, schema rõ ràng giúp publisher và listener giao tiếp qua ranh giới module, còn tính bất biến, ngữ nghĩa field, versioning, serializer compatibility, retry và idempotency quyết định hợp đồng có thể vận hành đáng tin cậy khi xử lý sau commit và phát lại hay không.
-
+**Remember:** An event schema is a **public business contract with a lifecycle longer than a single method call**. In Spring Modulith, a clear schema enables publishers and listeners to communicate across module boundaries, while immutability, field semantics, versioning, serializer compatibility, retries, and idempotency determine whether the contract can operate reliably across after-commit processing and replay.

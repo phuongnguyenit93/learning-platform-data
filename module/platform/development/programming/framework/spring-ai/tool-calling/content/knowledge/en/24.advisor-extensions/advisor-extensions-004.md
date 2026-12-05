@@ -1,48 +1,48 @@
-# Xử lý cả đường gọi đồng bộ và đường streaming
+# Handling Both Synchronous Call and Streaming Paths
 
-Khi mở rộng advisor trong Spring AI, một tính năng chạy đúng với `ChatClient.call()` chưa chắc đã hoạt động với `ChatClient.stream()`. Đường đồng bộ làm việc với một phản hồi hoàn chỉnh; đường streaming phát ra nhiều phần dữ liệu theo thời gian. Nếu advisor chỉ chặn đường đồng bộ, nó có thể bỏ qua luồng streaming. Nếu áp dụng cách xử lý đồng bộ vào `Flux`, nó có thể làm mất khả năng phát từng phần, tăng độ trễ, gây lỗi luồng hoặc làm sai vòng tool calling.
+When extending advisors in Spring AI, a feature that works with `ChatClient.call()` is not guaranteed to work with `ChatClient.stream()`. The synchronous path operates on a single complete response; the streaming path emits multiple data chunks over time. If an advisor intercepts only the synchronous path, it may skip streaming flows. If you apply synchronous handling to a `Flux`, it may break incremental emission, increase latency, cause stream errors, or corrupt the tool calling loop.
 
-Trong module **SPRING_AI_TOOL_CALLING**, vấn đề càng quan trọng: mô hình có thể yêu cầu công cụ bằng `@Tool` hoặc `ToolCallback`, ứng dụng thực thi công cụ qua `ToolCallingManager`, rồi gửi kết quả trở lại mô hình. Một advisor tùy chỉnh dùng để ghi nhận sự kiện, giới hạn chính sách, điều chỉnh request hoặc quan sát kết quả phải xử lý đúng cả hai chế độ và tôn trọng quyền thực thi từ ứng dụng.
+In the **SPRING_AI_TOOL_CALLING** module, this matters even more: the model can request tools via `@Tool` or `ToolCallback`, the application executes tools through `ToolCallingManager`, and then returns results to the model. A custom advisor used for event recording, policy limits, request adjustment, or result observation must handle both modes properly and respect execution authority controlled by the application.
 
-Bài viết sử dụng API **Spring AI 2.1.0**: `CallAdvisor`, `StreamAdvisor`, `BaseAdvisor`, `ToolCallingAdvisor`, `ChatClientRequest` và `ChatClientResponse`. Các ví dụ tập trung vào luồng điều phối của `ChatClient`. Chi tiết ở các nhánh Spring AI 1.x có thể khác, đặc biệt vì Spring AI 2.x chuyển vòng tool calling từ `ChatModel` sang `ToolCallingAdvisor`.
+This article uses the **Spring AI 2.1.0** API: `CallAdvisor`, `StreamAdvisor`, `BaseAdvisor`, `ToolCallingAdvisor`, `ChatClientRequest`, and `ChatClientResponse`. Examples focus on `ChatClient` orchestration. Details in Spring AI 1.x branches may differ, especially because Spring AI 2.x moved the tool calling loop from `ChatModel` into `ToolCallingAdvisor`.
 
-## 1. Phân biệt đường đồng bộ và streaming
+## 1. Distinguishing Synchronous and Streaming Paths
 
-Hai cách gọi thông thường:
+Two typical invocation styles:
 
 ~~~java
-// Đồng bộ: nhận câu trả lời sau khi hoàn thành.
+// Synchronous: receives the answer after completion.
 String answer = chatClient.prompt()
-    .user("Đơn ORD-8F31A2 đang ở đâu?")
+    .user("Where is order ORD-8F31A2?")
     .tools(orderTools)
     .call()
     .content();
 
-// Streaming: nhận các phần nội dung khi được phát ra.
+// Streaming: receives content chunks as they are emitted.
 Flux<String> contentStream = chatClient.prompt()
-    .user("Đơn ORD-8F31A2 đang ở đâu?")
+    .user("Where is order ORD-8F31A2?")
     .tools(orderTools)
     .stream()
     .content();
 ~~~
 
-Trong đường đồng bộ, `.call()` chờ phản hồi, và `.content()` trả nội dung được trích ra từ phản hồi. Trong đường streaming, `.stream().content()` trả `Flux<String>`; luồng được xử lý khi có subscriber. Hai đoạn trên có thể cho ra cùng một nội dung cuối nhưng **không cùng lifecycle**.
+On the synchronous path, `.call()` waits for the response, and `.content()` returns the content extracted from it. On the streaming path, `.stream().content()` returns a `Flux<String>`; the stream executes when subscribed. These two snippets can yield the same final content but **do not share the same lifecycle**.
 
-| Khía cạnh | Đồng bộ `call()` | Streaming `stream()` |
+| Aspect | Synchronous `call()` | Streaming `stream()` |
 |---|---|---|
-| API advisor | `CallAdvisor` | `StreamAdvisor` |
+| Advisor API | `CallAdvisor` | `StreamAdvisor` |
 | Method | `adviseCall(...)` | `adviseStream(...)` |
 | Chain | `CallAdvisorChain.nextCall(...)` | `StreamAdvisorChain.nextStream(...)` |
-| Kiểu kết quả tại advisor | `ChatClientResponse` | `Flux<ChatClientResponse>` |
-| Thời điểm quan sát | Khi nhận được phản hồi đầy đủ | Khi từng chunk được phát; có complete/error/cancel |
-| Cách xử lý điển hình | Validate request, gọi chain, quan sát response | Biến đổi/thăm dò Flux mà không làm mất streaming |
-| Rủi ro | Timeout, exception, gọi lặp | Blocking event-loop, subscribe nhiều lần, bỏ sót cancellation, gom cả stream |
+| Result type at advisor | `ChatClientResponse` | `Flux<ChatClientResponse>` |
+| Observation timing | When the full response arrives | As each chunk emits; plus complete/error/cancel |
+| Typical handling | Validate request, invoke chain, observe response | Transform/tap Flux without breaking streaming |
+| Risks | Timeout, exceptions, repeated calls | Blocking event-loop, multiple subscriptions, missed cancellation, collecting entire stream |
 
-**Lưu ý:** streaming nội dung trả lời không có nghĩa callback Java được khai báo bằng `@Tool` tự biến thành công cụ reactive. Nhiều tool có phương thức đồng bộ gọi REST/SDK; vòng tool calling có thể thực thi tool rồi tiếp tục stream câu trả lời. Cần phân biệt streaming ở kết nối model–client với kiểu thực thi của dịch vụ nghiệp vụ.
+**Note:** streaming answer content does not mean a Java callback declared with `@Tool` automatically becomes a reactive tool. Many tools have synchronous methods calling REST/SDKs; the tool calling loop can execute the tool and then continue streaming the answer. Distinguish streaming on the model–client connection from the execution model of business services.
 
-## 2. Giao diện advisor trong Spring AI
+## 2. Advisor Interfaces in Spring AI
 
-Spring AI 2.1.0 đặt các giao diện trong package `org.springframework.ai.chat.client.advisor.api`.
+Spring AI 2.1.0 places these interfaces in package `org.springframework.ai.chat.client.advisor.api`.
 
 ~~~java
 public interface CallAdvisor extends Advisor {
@@ -60,87 +60,87 @@ public interface StreamAdvisor extends Advisor {
 }
 ~~~
 
-Khi cần tiếp tục xử lý bởi advisor kế tiếp hoặc chat model, gọi:
+To pass execution to the next advisor or chat model, call:
 
 ~~~java
-// Đường đồng bộ
+// Synchronous path
 ChatClientResponse result = callChain.nextCall(request);
 
-// Đường streaming
+// Streaming path
 Flux<ChatClientResponse> chunks = streamChain.nextStream(request);
 ~~~
 
-`ChatClientRequest` chứa `Prompt` cùng `context` dành cho advisor chain. `ChatClientResponse` bọc phản hồi model và context của chain. `getOrder()` trên `Advisor` quy định thứ tự các advisor; `getName()` cung cấp tên phục vụ logs/observability.
+`ChatClientRequest` holds the `Prompt` along with `context` for the advisor chain. `ChatClientResponse` wraps the model response and chain context. `getOrder()` on `Advisor` governs advisor ordering; `getName()` provides a name for logs/observability.
 
-Một advisor có thể chỉ implement `CallAdvisor` hoặc chỉ `StreamAdvisor` nếu chức năng của nó thực sự chỉ áp dụng cho một chế độ. Tuy nhiên, nếu cùng `ChatClient` phục vụ cả REST đồng bộ lẫn SSE streaming, những chính sách chung như kiểm soát truy cập, giới hạn nghiệp vụ và audit nên được triển khai cho cả hai đường.
+An advisor may implement only `CallAdvisor` or only `StreamAdvisor` if its behavior genuinely applies to only one mode. However, if the same `ChatClient` serves both synchronous REST and SSE streaming, shared policies such as access control, business limits, and auditing should be implemented for both paths.
 
-## 3. Mô hình thực thi của advisor chain
+## 3. Execution Model of the Advisor Chain
 
-Mỗi advisor có thể kiểm tra/biến đổi request, gọi advisor kế tiếp, rồi xử lý response. Chain vận hành như một ngăn xếp:
+Each advisor can inspect/transform the request, call the next advisor, and then process the response. The chain operates like a stack:
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Ứng dụng
-    participant A as Advisor A (order nhỏ)
-    participant B as Advisor B (order lớn)
+    participant U as Application
+    participant A as Advisor A (lower order)
+    participant B as Advisor B (higher order)
     participant M as ChatModel
     U->>A: Request
     A->>B: nextCall / nextStream
     B->>M: nextCall / nextStream
-    M-->>B: Response hoặc Flux chunks
-    B-->>A: Response hoặc Flux chunks
-    A-->>U: Kết quả
+    M-->>B: Response or Flux chunks
+    B-->>A: Response or Flux chunks
+    A-->>U: Result
 ~~~
 
-Giá trị order **nhỏ hơn chạy trước** ở chiều request và chạy sau ở chiều response. Nếu hai advisor có cùng order, không nên phụ thuộc vào thứ tự của chúng.
+**Lower order values run first** on the request path and last on the response path. If two advisors share the same order, do not rely on their relative ordering.
 
-Với streaming, chiều phản hồi là một publisher, không phải một giá trị đã có sẵn. Advisor A chỉ nhận được một `Flux` từ B; các chunks đến sau khi có subscription. Vì vậy, các thao tác cần làm ở thời điểm nhận từng chunk phải nằm trong reactive pipeline.
+With streaming, the response direction is a publisher, not an already materialized value. Advisor A only receives a `Flux` from B; chunks arrive after subscription. Therefore, operations that must occur as each chunk arrives must live inside the reactive pipeline.
 
-Ví dụ khác nhau:
+Contrasting example:
 
 ~~~java
-// Đồng bộ: lệnh sau nextCall chạy khi đã có phản hồi.
+// Synchronous: statement after nextCall runs once response is available.
 ChatClientResponse response = chain.nextCall(request);
 audit.recordCompletion();
 return response;
 
-// Streaming: lệnh sau nextStream chạy khi Flux được tạo,
-// có thể trước khi có chunk đầu tiên hoặc chưa có subscription.
+// Streaming: statement after nextStream runs when the Flux is assembled,
+// potentially before the first chunk or before any subscription.
 Flux<ChatClientResponse> flux = chain.nextStream(request);
-audit.recordCompletion(); // SAI nếu muốn ghi lúc stream hoàn tất.
+audit.recordCompletion(); // WRONG if intending to record when stream completes.
 return flux;
 ~~~
 
-Trên đường streaming, dùng `doOnComplete` khi stream thành công hoặc `doFinally` khi cần xử lý cả complete, error và cancel.
+On the streaming path, use `doOnComplete` when the stream succeeds or `doFinally` when handling complete, error, and cancel together.
 
-## 4. Vai trò của ToolCallingAdvisor trên cả hai đường
+## 4. Role of ToolCallingAdvisor on Both Paths
 
-Trong Spring AI 2.1.0, `DefaultChatClient` tự đăng ký một `ToolCallingAdvisor`, trừ khi được cấu hình tắt. Advisor này triển khai cả `CallAdvisor` và `StreamAdvisor`, đồng thời đánh dấu `ToolAdvisor` để framework bảo đảm chỉ có một advisor phụ trách vòng tool calling trong chain.
+In Spring AI 2.1.0, `DefaultChatClient` automatically registers a `ToolCallingAdvisor` unless explicitly disabled. This advisor implements both `CallAdvisor` and `StreamAdvisor`, and also carries the `ToolAdvisor` marker so the framework ensures only one advisor owns the tool calling loop in the chain.
 
-Vòng xử lý khái quát:
+High-level processing loop:
 
 ~~~mermaid
 flowchart TD
-    A["ChatClient.call() hoặc .stream()"] --> B[ToolCallingAdvisor]
-    B --> C[Gửi definitions đến model]
-    C --> D{Model yêu cầu tool?}
-    D -- Không --> E[Trả phản hồi/stream cuối]
-    D -- Có --> F[ToolCallingManager chọn và chạy ToolCallback]
-    F --> G[Ghép ToolResponseMessage vào history]
+    A["ChatClient.call() or .stream()"] --> B[ToolCallingAdvisor]
+    B --> C[Send definitions to model]
+    C --> D{Model requests tool?}
+    D -- No --> E[Return final response/stream]
+    D -- Yes --> F[ToolCallingManager selects and runs ToolCallback]
+    F --> G[Append ToolResponseMessage to history]
     G --> C
 ~~~
 
-Đường đồng bộ và đường streaming có **cùng trách nhiệm nghiệp vụ**: giữ ID lời gọi công cụ, thực thi callback theo quyền đã xác thực, nối kết quả vào lịch sử và tiếp tục cho đến khi model không còn yêu cầu công cụ. Khác biệt ở cách nhận các response chunks và lúc xác định được một tool call hoàn chỉnh.
+The synchronous and streaming paths share the **same business responsibilities**: preserving tool call IDs, executing callbacks under authenticated permissions, appending results into history, and continuing until the model stops requesting tools. They differ in how response chunks are received and when a complete tool call is identified.
 
-### Quan hệ với advisor tùy chỉnh
+### Relationship with Custom Advisors
 
-Một advisor quan sát thông thường chỉ implement `CallAdvisor`/`StreamAdvisor` và để `ToolCallingAdvisor` quản lý tool loop. Không đánh dấu advisor quan sát bằng `ToolAdvisor`, vì marker này dành cho advisor thực sự thay thế việc điều phối công cụ.
+A standard observing advisor implements only `CallAdvisor`/`StreamAdvisor` and lets `ToolCallingAdvisor` manage the tool loop. Do not mark an observing advisor with `ToolAdvisor`, because that marker is reserved for an advisor that actually replaces tool orchestration.
 
-Nếu ứng dụng thêm **hai** implementation của `ToolAdvisor`, framework từ chối xây dựng chain nhằm ngăn tool được thực thi hai lần.
+If the application adds **two** `ToolAdvisor` implementations, the framework refuses to build the chain to prevent tools from being executed twice.
 
-## 5. Ví dụ: một advisor quan sát cả call và stream
+## 5. Example: An Advisor Observing Both Call and Stream
 
-Giả sử ứng dụng muốn ghi thời gian xử lý và số chunk để theo dõi chất lượng phục vụ mà không ghi nội dung người dùng, arguments hay kết quả tool. Advisor sau hoạt động trong cả hai chế độ.
+Suppose the application wants to record processing duration and chunk counts to track service quality without logging user content, arguments, or tool results. The following advisor works in both modes.
 
 ~~~java
 import java.util.concurrent.TimeUnit;
@@ -230,20 +230,20 @@ public final class ToolLifecycleAdvisor
 }
 ~~~
 
-Giải thích các quyết định trong ví dụ:
+Explanation of decisions in the example:
 
-- `adviseCall` gọi `chain.nextCall(request)` đúng một lần, trả nguyên `ChatClientResponse`, và ném lại exception.
-- `adviseStream` trả `Flux<ChatClientResponse>`, không `block()`, không `collectList()` và không tự `subscribe()`.
-- `Flux.defer` khởi tạo bộ đếm và thời điểm bắt đầu cho **mỗi subscription**, tránh dùng chung trạng thái đếm giữa các request.
-- `doOnNext` chỉ đếm chunk, không sửa output và không log dữ liệu nhạy cảm.
-- `doOnError` nhận thông tin lỗi; `doFinally` chạy khi complete, error **hoặc cancel**.
-- `Ordered.HIGHEST_PRECEDENCE + 400` đặt advisor ở **bên trong** `ToolCallingAdvisor` mặc định (order +300), nên có thể quan sát từng vòng model call của tool loop.
+- `adviseCall` calls `chain.nextCall(request)` exactly once, returns the original `ChatClientResponse`, and rethrows exceptions.
+- `adviseStream` returns `Flux<ChatClientResponse>`, does not `block()`, does not `collectList()`, and does not `subscribe()` itself.
+- `Flux.defer` initializes the counter and start timestamp **per subscription**, avoiding shared counter state across requests.
+- `doOnNext` only counts chunks without mutating output or logging sensitive data.
+- `doOnError` receives error details; `doFinally` runs on complete, error, **or cancel**.
+- `Ordered.HIGHEST_PRECEDENCE + 400` places the advisor **inside** the default `ToolCallingAdvisor` (order +300), allowing it to observe every model-call round of the tool loop.
 
-Đây là advisor quan sát, không phải bộ thực thi tool. Phần xác thực quyền, validation và xử lý lỗi nghiệp vụ vẫn đặt trong callback hoặc application service.
+This is an observing advisor, not a tool executor. Permission checks, validation, and business error handling still live in callbacks or application services.
 
-## 6. Đăng ký advisor và gọi hai chế độ
+## 6. Registering the Advisor and Invoking Both Modes
 
-Dùng một `ChatClient` với advisor vừa tạo:
+Use a `ChatClient` with the newly created advisor:
 
 ~~~java
 ChatClient chatClient = ChatClient.builder(chatModel)
@@ -251,7 +251,7 @@ ChatClient chatClient = ChatClient.builder(chatModel)
     .build();
 ~~~
 
-Tool có thể là đối tượng chứa method `@Tool`:
+Tools can be an object containing `@Tool` methods:
 
 ~~~java
 public final class OrderTools {
@@ -263,10 +263,10 @@ public final class OrderTools {
     }
 
     @Tool(
-        description = "Tra cứu trạng thái đơn hàng mà người dùng được phép xem"
+        description = "Look up order status that the user is authorized to view"
     )
     public OrderStatusResult getOrderStatus(
-            @ToolParam(description = "Mã đơn hàng")
+            @ToolParam(description = "Order number")
             String orderNumber,
             ToolContext toolContext) {
 
@@ -278,33 +278,33 @@ public final class OrderTools {
 }
 ~~~
 
-`OrderService`, `Actor` và `verifiedActor(...)` là thành phần nghiệp vụ minh họa. `Actor` phải được tạo từ thông tin xác thực phía server; không yêu cầu model cung cấp vai trò hay tenant trong JSON arguments.
+`OrderService`, `Actor`, and `verifiedActor(...)` are illustrative business components. `Actor` must be constructed from server-side authentication data; never ask the model to supply roles or tenants inside JSON arguments.
 
 ~~~java
-// Gọi đồng bộ
+// Synchronous call
 String answer = chatClient.prompt()
-    .user("Tra cứu trạng thái đơn ORD-8F31A2")
+    .user("Check status of order ORD-8F31A2")
     .tools(orderTools)
     .toolContext(Map.of("actor", authenticatedActor))
     .call()
     .content();
 
-// Gọi streaming
+// Streaming call
 Flux<String> answerFlux = chatClient.prompt()
-    .user("Tra cứu trạng thái đơn ORD-8F31A2")
+    .user("Check status of order ORD-8F31A2")
     .tools(orderTools)
     .toolContext(Map.of("actor", authenticatedActor))
     .stream()
     .content();
 ~~~
 
-Cùng một tool và advisor được dùng trong cả hai lời gọi. Trong một controller WebFlux, có thể trả `answerFlux` cho client dưới dạng SSE và để framework quản lý subscription, hủy luồng và kết nối.
+The same tool and advisor are used across both calls. In a WebFlux controller, you can return `answerFlux` to the client as SSE and let the framework manage subscription, cancellation, and connection lifecycle.
 
-Chú ý: `.tools(...)` bổ sung tool của request vào `.defaultTools(...)` đã cấu hình trên client, không thay thế chúng. Với tool có side effect hoặc quyền hạn đặc biệt, chỉ công bố theo phạm vi request phù hợp.
+Note: `.tools(...)` adds per-request tools to `.defaultTools(...)` configured on the client rather than replacing them. For tools with side effects or special privileges, expose them only within the appropriate request scope.
 
-## 7. Khi nào dùng BaseAdvisor thay vì hai interface?
+## 7. When to Use BaseAdvisor Instead of Both Interfaces?
 
-`BaseAdvisor` mở rộng cả `CallAdvisor` và `StreamAdvisor`. Nó cung cấp phương thức `before(...)` và `after(...)` dùng chung cho các thao tác sửa request hoặc xem phản hồi tổng hợp, giảm số lượng code trùng.
+`BaseAdvisor` extends both `CallAdvisor` and `StreamAdvisor`. It provides shared `before(...)` and `after(...)` methods for modifying requests or inspecting aggregated responses, reducing duplicated code.
 
 ~~~java
 public final class PromptTagAdvisor implements BaseAdvisor {
@@ -320,7 +320,7 @@ public final class PromptTagAdvisor implements BaseAdvisor {
             AdvisorChain chain) {
 
         Prompt updated = request.prompt().augmentUserMessage(
-            "Hãy trình bày trạng thái đơn hàng ngắn gọn, rõ ràng."
+            "Present the order status concisely and clearly."
         );
 
         return request.mutate()
@@ -338,25 +338,25 @@ public final class PromptTagAdvisor implements BaseAdvisor {
 }
 ~~~
 
-`BaseAdvisor` phù hợp khi logic chỉ là biến đổi request và xử lý response tổng hợp, không cần điều khiển từng chunk. Mặc định của nó triển khai cả hai đường, dùng scheduler phù hợp cho xử lý streaming.
+`BaseAdvisor` fits when logic only transforms requests and processes the aggregated response without needing per-chunk control. Its default implementation covers both paths using an appropriate scheduler for streaming.
 
-Khi cần kiểm soát việc stream, quan sát từng chunk, thay đổi cách xử lý complete/error/cancel, hoặc cần retry có chủ đích, nên triển khai trực tiếp cả `CallAdvisor` và `StreamAdvisor` như `ToolLifecycleAdvisor`.
+When you need stream control, per-chunk observation, custom complete/error/cancel handling, or deliberate retries, implement both `CallAdvisor` and `StreamAdvisor` directly as in `ToolLifecycleAdvisor`.
 
-**Đừng nhầm:** `BaseAdvisor.after(...)` trong chế độ streaming xử lý một phản hồi đã tổng hợp; nó không tự động chạy một lần cho từng chunk. Nếu cần quan sát từng fragment để đẩy trạng thái lên UI, hãy dùng `StreamAdvisor.adviseStream(...)`.
+**Do not confuse:** `BaseAdvisor.after(...)` in streaming mode processes an aggregated response; it does not automatically run once per chunk. If you need to observe individual fragments to push status updates to a UI, use `StreamAdvisor.adviseStream(...)`.
 
-## 8. Chọn vị trí bên trong hay bên ngoài tool loop
+## 8. Choosing Inside vs. Outside the Tool Loop
 
-Thứ tự advisor không chỉ ảnh hưởng trước/sau, mà còn quyết định việc advisor quan sát **một yêu cầu người dùng** hay **từng vòng gọi model** trong tool calling.
+Advisor ordering affects not only before/after order, but also whether the advisor observes **a single user request** or **each model-call round** inside tool calling.
 
-Spring AI 2.1.0 đặt `ToolCallingAdvisor.DEFAULT_ORDER` ở `Ordered.HIGHEST_PRECEDENCE + 300`.
+Spring AI 2.1.0 sets `ToolCallingAdvisor.DEFAULT_ORDER` at `Ordered.HIGHEST_PRECEDENCE + 300`.
 
-| Order của advisor tùy chỉnh | Vị trí so với tool loop | Hành vi |
+| Custom advisor order | Position relative to tool loop | Behavior |
 |---|---|---|
-| Nhỏ hơn +300, ví dụ +100 | Bên ngoài | Có xu hướng thấy đầu request và kết quả cuối sau toàn bộ vòng tool |
-| Lớn hơn +300, ví dụ +400 | Bên trong | Chạy mỗi lần `ToolCallingAdvisor` gọi xuống model trong vòng tool |
-| Bằng +300 | Không bảo đảm thứ tự | Nên tránh |
+| Less than +300, e.g., +100 | Outside | Tends to see initial request and final result after the whole tool loop |
+| Greater than +300, e.g., +400 | Inside | Runs every time `ToolCallingAdvisor` calls down to the model in the tool loop |
+| Equal to +300 | Order not guaranteed | Avoid |
 
-Ví dụ người dùng hỏi: “Kiểm tra tồn kho rồi tính phí vận chuyển”. Model có thể gọi `lookupInventory` ở vòng một, `calculateShipping` ở vòng hai, rồi trả lời ở vòng ba.
+Example user query: "Check inventory then calculate shipping". The model may call `lookupInventory` in round one, `calculateShipping` in round two, and answer in round three.
 
 ~~~text
 Outer Advisor (+100)
@@ -366,47 +366,47 @@ Outer Advisor (+100)
     Inner Advisor (+400): model iteration #2 -> calculateShipping
     Tool execution -> ToolResponseMessage
     Inner Advisor (+400): model iteration #3 -> final answer
-Outer Advisor nhận kết quả cuối
+Outer Advisor receives final result
 ~~~
 
-Vì vậy:
+Therefore:
 
-- Đếm số **request của người dùng**: đặt advisor ở ngoài tool loop.
-- Đếm số **lần gọi model / quan sát tool-call intent**: đặt advisor ở trong tool loop.
-- Đo **thời gian toàn tác vụ**: đo bên ngoài.
-- Đo **thời gian từng vòng model**: đo bên trong.
-- Kiểm soát **thực thi tool**: đưa authorization vào tool/application service, không phụ thuộc vào logging advisor.
+- Count **user requests**: place the advisor outside the tool loop.
+- Count **model calls / observe tool-call intent**: place the advisor inside the tool loop.
+- Measure **total task duration**: measure outside.
+- Measure **per-model-round duration**: measure inside.
+- Control **tool execution**: place authorization in the tool/application service, not relying on a logging advisor.
 
-Lưu ý rằng advisor ở ngoài loop có thể không thấy các tool call message trung gian trong response cuối. Không thể dùng dữ liệu cuối rồi suy ra chính xác mọi vòng nếu chưa có instrument bên trong.
+Note that an advisor outside the loop may not see intermediate tool call messages in the final response. You cannot accurately infer all intermediate rounds from the final response without inner instrumentation.
 
-## 9. Streaming là dữ liệu tăng dần, không phải phản hồi đã hoàn chỉnh
+## 9. Streaming Is Incremental Data, Not a Complete Response
 
-Khi model stream text, các `ChatClientResponse` nhận được có thể chứa phần nội dung ngắn, metadata hoặc delta của tool call. Không nên giả định mỗi chunk là một câu đầy đủ hoặc một JSON object đầy đủ.
+When the model streams text, received `ChatClientResponse` objects may contain short text fragments, metadata, or tool-call deltas. Never assume each chunk is a complete sentence or a complete JSON object.
 
-Ví dụ nội dung:
+Example content:
 
 ~~~text
-chunk 1: "Đơn "
+chunk 1: "Order "
 chunk 2: "ORD-8F31A2 "
-chunk 3: "đang được "
-chunk 4: "vận chuyển."
+chunk 3: "is currently "
+chunk 4: "shipping."
 ~~~
 
-Nếu advisor muốn kiểm tra chuỗi đầu ra để nhận diện dữ liệu nhạy cảm hoặc cấu trúc JSON, không thể xử lý mỗi chunk độc lập theo giả định một chunk chứa toàn bộ từ, câu hoặc document. Dữ liệu có thể bị chia ở bất kỳ ranh giới nào.
+If an advisor wants to inspect output strings to detect sensitive data or JSON structure, it cannot evaluate each chunk independently assuming a chunk holds a whole word, sentence, or document. Data can be split across any boundary.
 
-Có ba kiểu xử lý:
+There are three processing patterns:
 
-1. **Quan sát từng chunk**: đếm, ghi metric, đẩy sự kiện theo tiến độ, giữ nguyên luồng.
-2. **Tổng hợp để đọc kết quả**: dùng aggregator nếu cần báo cáo cuối cùng mà vẫn trả stream.
-3. **Biến đổi theo trạng thái**: cần parser incremental hoặc bộ đệm có giới hạn, đặc biệt nếu yêu cầu kiểm tra định dạng/PII.
+1. **Observe per chunk**: count, record metrics, emit progress events, pass stream through unchanged.
+2. **Aggregate to read the result**: use an aggregator if a final report is needed while still returning a stream.
+3. **Stateful transformation**: requires an incremental parser or bounded buffer, especially if format/PII checking is required.
 
-Nếu tác vụ yêu cầu phải thẩm định toàn bộ nội dung trước khi phát cho người dùng, streaming raw text từng phần có thể không đáp ứng yêu cầu. Hãy chọn luồng kiểm duyệt thích hợp hoặc trì hoãn phát cho đến khi đủ dữ liệu để quyết định.
+If a task requires reviewing the entire content before sending it to the user, raw token-by-token streaming may not meet that requirement. Choose an appropriate moderation flow or defer emission until enough data is available to decide.
 
-## 10. Quan sát kết quả cuối mà không chặn streaming
+## 10. Observing the Final Result Without Blocking Streaming
 
-Spring AI cung cấp `ChatClientMessageAggregator` để tổng hợp các `ChatClientResponse` thành một phản hồi phục vụ đọc/ghi nhận cuối vòng mà không bắt ứng dụng tự `collectList()`.
+Spring AI provides `ChatClientMessageAggregator` to aggregate `ChatClientResponse` chunks into a single response for end-of-round reading/recording without forcing the application to call `collectList()`.
 
-Ví dụ bên trong một `StreamAdvisor`:
+Example inside a `StreamAdvisor`:
 
 ~~~java
 @Override
@@ -424,17 +424,17 @@ public Flux<ChatClientResponse> adviseStream(
 }
 ~~~
 
-`audit.recordSafeSummary(...)` là API minh họa của ứng dụng; nó chỉ nên trích xuất thông tin an toàn như response finish reason hoặc cờ có/không tool call, không ghi raw prompts/arguments/results tùy tiện.
+`audit.recordSafeSummary(...)` is an illustrative application API; it should only extract safe metadata such as response finish reason or whether tool calls were present, never arbitrarily logging raw prompts/arguments/results.
 
-Aggregator hữu ích khi muốn quan sát **response đã tổng hợp**. Nó không phải nơi tự thực thi tool call. Trong vòng streaming của `ToolCallingAdvisor`, framework chịu trách nhiệm tổng hợp các chunks cần thiết để phát hiện **tool call hoàn chỉnh** rồi chạy `ToolCallingManager`.
+The aggregator is useful when you want to observe the **aggregated response**. It is not where you execute tool calls yourself. In `ToolCallingAdvisor`'s streaming loop, the framework is responsible for aggregating the chunks needed to detect **complete tool calls** and then running `ToolCallingManager`.
 
-Nếu chỉ cần metrics số chunk và thời gian, dùng `doOnNext` / `doFinally` là nhẹ hơn. Nếu callback tổng hợp tốn CPU hoặc bộ nhớ, cần xem xét kích thước output và giới hạn tài nguyên.
+If you only need chunk counts and duration metrics, `doOnNext` / `doFinally` are lighter. If the aggregation callback is CPU- or memory-intensive, account for output size and resource limits.
 
-## 11. Tool call arguments dạng streaming: xử lý partial và complete
+## 11. Streaming Tool Call Arguments: Handling Partial and Complete
 
-Một số model/provider hỗ trợ phát từng fragment của tool-call arguments. Spring AI 2.1.0 đưa fragment đó vào `ToolCallPart` được đánh dấu `StreamingParts.isPartial(part)`.
+Some models/providers support emitting fragments of tool-call arguments. Spring AI 2.1.0 puts such fragments in `ToolCallPart` marked with `StreamingParts.isPartial(part)`.
 
-Ví dụ model đang tạo arguments:
+Example while the model is generating arguments:
 
 ~~~text
 partial 1: {"order
@@ -443,13 +443,13 @@ partial 3: -8F31A2"}
 complete: {"orderNumber":"ORD-8F31A2"}
 ~~~
 
-Các mảnh partial **không phải một tool call hoàn chỉnh**. Chúng có thể không tạo thành JSON hợp lệ, và không được thực thi qua `ToolCallingManager`. Spring AI chỉ xử lý lời gọi đầy đủ theo hợp đồng tool calling.
+Partial fragments are **not a complete tool call**. They may not form valid JSON, and must not be executed via `ToolCallingManager`. Spring AI only processes complete calls according to the tool calling contract.
 
-Ví dụ theo dõi tiến trình ở UI:
+Example tracking progress in a UI:
 
 ~~~java
 chatClient.prompt()
-    .user("Kiểm tra đơn ORD-8F31A2")
+    .user("Check order ORD-8F31A2")
     .tools(orderTools)
     .stream()
     .chatResponse()
@@ -471,25 +471,25 @@ chatClient.prompt()
     );
 ~~~
 
-Các class `MessagePart`, `ToolCallPart` và `StreamingParts` theo API streaming của Spring AI; `progressSink` là callback ứng dụng nhận sự kiện. Ví dụ chỉ đẩy **ID và tên tool**, tránh hiển thị fragments arguments vì chúng có thể chứa dữ liệu cá nhân hoặc thông tin nhạy cảm. Trong REST controller thực tế, để reactive runtime quản lý subscription; không subscribe trực tiếp để biến một request WebFlux thành tác vụ chạy ngoài lifecycle kết nối.
+`MessagePart`, `ToolCallPart`, and `StreamingParts` follow the Spring AI streaming API; `progressSink` is an application callback receiving events. The example emits only **ID and tool name**, avoiding exposing argument fragments since they may contain personal data or sensitive information. In a real REST controller, let the reactive runtime manage subscription; do not call `subscribe` directly and turn a WebFlux request into work running outside the connection lifecycle.
 
-`AssistantMessage.getToolCalls()` và `ChatResponse.hasToolCalls()` bỏ qua partial tool-call parts. Framework chỉ thực thi sau khi có thông tin đầy đủ; nếu advisor tự xử lý partial như yêu cầu thật, có thể gọi tool quá sớm hoặc gọi nhiều lần khi stream ra từng fragment.
+`AssistantMessage.getToolCalls()` and `ChatResponse.hasToolCalls()` ignore partial tool-call parts. The framework executes only once complete information is available; if an advisor treats partials as real requests, it may invoke tools prematurely or repeatedly as fragments stream in.
 
-`stream().content()` chỉ tập trung vào text, nên không thể dùng nó để quan sát phần tool-call argument delta vốn không có text. Khi cần sự kiện tool call, đọc `chatResponse()` hoặc quan sát ở advisor/observability layer thích hợp.
+`stream().content()` focuses only on text, so it cannot be used to observe tool-call argument deltas that contain no text. When tool-call events are needed, read `chatResponse()` or observe at the appropriate advisor/observability layer.
 
-## 12. Mở rộng hook của ToolCallingAdvisor phải làm đủ hai phía
+## 12. Extending ToolCallingAdvisor Hooks Must Cover Both Sides
 
-Nếu cần can thiệp **bên trong vòng điều phối tool** thay vì chỉ quan sát trước/sau, Spring AI 2.1.0 cho phép subclass `ToolCallingAdvisor` và override các hook đồng bộ, streaming tương ứng.
+If you need to intervene **inside the tool orchestration loop** rather than just observing before/after, Spring AI 2.1.0 allows subclassing `ToolCallingAdvisor` and overriding the corresponding synchronous and streaming hooks.
 
-| Giai đoạn vòng tool | Đường đồng bộ | Đường streaming | Mục đích |
+| Tool loop stage | Synchronous path | Streaming path | Purpose |
 |---|---|---|---|
-| Khởi tạo vòng | `doInitializeLoop` | `doInitializeLoopStream` | Chuẩn bị index, session, context |
-| Trước mỗi vòng model | `doBeforeCall` | `doBeforeStream` | Bổ sung/lọc tool definitions, cập nhật request |
-| Sau mỗi vòng model | `doAfterCall` | `doAfterStream` | Audit, kiểm tra response đã tổng hợp |
-| Kết thúc vòng | `doFinalizeLoop` | `doFinalizeLoopStream` | Tổng kết metrics, làm sạch tài nguyên |
-| Chuẩn bị lịch sử vòng kế | `doGetNextInstructionsForToolCall` | `doGetNextInstructionsForToolCallStream` | Giữ message và tool response đúng thứ tự |
+| Loop initialization | `doInitializeLoop` | `doInitializeLoopStream` | Prepare index, session, context |
+| Before each model round | `doBeforeCall` | `doBeforeStream` | Add/filter tool definitions, update request |
+| After each model round | `doAfterCall` | `doAfterStream` | Audit, inspect aggregated response |
+| Loop completion | `doFinalizeLoop` | `doFinalizeLoopStream` | Summarize metrics, clean up resources |
+| Prepare next-round history | `doGetNextInstructionsForToolCall` | `doGetNextInstructionsForToolCallStream` | Keep messages and tool responses in proper order |
 
-Ví dụ khung ở mức method:
+Method-level skeleton example:
 
 ~~~java
 @Override
@@ -509,21 +509,21 @@ protected ChatClientRequest doBeforeStream(
 }
 ~~~
 
-`restrictToolsToAuthorizedSet(...)` là helper minh họa, cần trả `ChatClientRequest` mới với options/tool definitions được lọc hợp lệ. Cùng một policy phải áp dụng cho cả hai đường. Helper **không thay thế** authorization khi tool thực thi, bởi bản thân callback vẫn phải kiểm tra quyền trên tài nguyên cụ thể.
+`restrictToolsToAuthorizedSet(...)` is an illustrative helper that must return a new `ChatClientRequest` with validly filtered options/tool definitions. The same policy must apply to both paths. The helper **does not replace** authorization when the tool executes, as the callback itself must still verify permissions on specific resources.
 
-Một số lưu ý:
+A few notes:
 
-- `doAfterStream` nhận phản hồi đã được tổng hợp cho một iteration; nó không chạy một lần mỗi chunk.
-- `doFinalizeLoopStream` trả `Flux<ChatClientResponse>`, nên cần giữ nguyên hành vi reactive nếu chỉ muốn quan sát.
-- Không override hook chỉ ở đồng bộ rồi giả định streaming tự làm tương đương.
-- Nếu thay thế advisor quản lý tool loop, bản thay thế phải được nhận diện là `ToolAdvisor`; đừng đăng ký thêm một `ToolAdvisor` thứ hai.
-- `ToolSearchToolCallingAdvisor` là ví dụ thực tế: nó dùng hook của cả hai đường để tìm và công bố dần các tool, còn vòng thực thi kế thừa từ `ToolCallingAdvisor`.
+- `doAfterStream` receives the aggregated response for one iteration; it does not run once per chunk.
+- `doFinalizeLoopStream` returns `Flux<ChatClientResponse>`, so preserve reactive behavior if only observing.
+- Never override only the synchronous hook and assume streaming handles the equivalent automatically.
+- If replacing the advisor that manages the tool loop, the replacement must be recognized as a `ToolAdvisor`; do not register a second `ToolAdvisor`.
+- `ToolSearchToolCallingAdvisor` is a real-world example: it uses hooks on both paths to search and progressively disclose tools while inheriting the execution loop from `ToolCallingAdvisor`.
 
-Đối với yêu cầu chỉ thêm logging/tracing, một advisor bình thường nằm bên trong loop ít rủi ro hơn subclass bộ điều phối tool.
+For requirements that only add logging/tracing, a standard advisor placed inside the loop is less risky than subclassing the tool orchestrator.
 
-## 13. Không block trong đường reactive
+## 13. Do Not Block on the Reactive Path
 
-Ví dụ sai:
+Incorrect example:
 
 ~~~java
 @Override
@@ -538,9 +538,9 @@ public Flux<ChatClientResponse> adviseStream(
 }
 ~~~
 
-Lỗi thiết kế ở đây là **gom toàn bộ luồng và block**. Kết quả có thể mất streaming, chiếm bộ nhớ theo kích thước output, làm chậm time-to-first-token và gây lỗi khi gọi trên thread không cho phép blocking.
+The design flaw here is **collecting the entire stream and blocking**. This can destroy streaming, consume memory proportional to output size, slow down time-to-first-token, and fail when invoked on threads that forbid blocking.
 
-Nếu advisor phải dùng một dịch vụ **đồng bộ/blocking** để lấy policy hoặc metadata trước khi tiếp tục stream, hãy đặt việc đó trên scheduler phù hợp và trả Flux cho caller:
+If an advisor must call a **synchronous/blocking** service to fetch policy or metadata before continuing the stream, schedule that work on an appropriate scheduler and return a `Flux` to the caller:
 
 ~~~java
 @Override
@@ -561,15 +561,15 @@ public Flux<ChatClientResponse> adviseStream(
 }
 ~~~
 
-`loadForRequest(...)` và `applyPolicy(...)` là helpers của ứng dụng. Dùng `boundedElastic` cho đoạn blocking là một lựa chọn thực tiễn, nhưng cần giới hạn timeout, queue và thread pool. Không nên gọi hàng loạt API blocking không giới hạn trong advisor hoặc trên event-loop.
+`loadForRequest(...)` and `applyPolicy(...)` are application helpers. Using `boundedElastic` for the blocking segment is a pragmatic choice, but configure timeouts, queue bounds, and thread pool limits. Avoid making unbounded blocking API calls inside an advisor or on the event-loop.
 
-Reactive pipeline có thể chuyển thread giữa các operator. Không dùng `ThreadLocal` như nguồn duy nhất cho danh tính hoặc tenant; hãy truyền ngữ cảnh xác thực phù hợp qua `ChatClientRequest.context()`, `ToolContext` server-derived và/hoặc Reactor Context theo thiết kế ứng dụng.
+Reactive pipelines can switch threads across operators. Never use `ThreadLocal` as the sole source of identity or tenant; propagate authenticated context properly via `ChatClientRequest.context()`, server-derived `ToolContext`, and/or Reactor Context per application design.
 
-## 14. Error, timeout, retry và cancel trong streaming
+## 14. Errors, Timeouts, Retries, and Cancellation in Streaming
 
-Đường đồng bộ thường kết thúc bằng phản hồi hoặc exception. Streaming có thêm trạng thái **cancel** khi client rời trang, ngắt SSE hoặc hủy subscription.
+The synchronous path typically ends with a response or an exception. Streaming adds a **cancel** state when a client navigates away, closes SSE, or cancels the subscription.
 
-### Xử lý lỗi
+### Error Handling
 
 ~~~java
 return chain.nextStream(request)
@@ -581,81 +581,81 @@ return chain.nextStream(request)
     ));
 ~~~
 
-Đây là ví dụ callback trong `adviseStream`. `metrics` là thành phần ứng dụng; tránh ghi exception message thô vì có thể chứa thông tin nội bộ.
+This is an example callback inside `adviseStream`. `metrics` is an application component; avoid recording raw exception messages because they may contain internal details.
 
-**Không** dùng `onErrorResume(error -> Flux.empty())` như quy tắc chung. Cách đó biến lỗi thành một luồng trống và có thể khiến client hiểu nhầm request đã thành công. Với UI/SSE, nên có chính sách hiển thị trạng thái lỗi rõ ràng và kết thúc response phù hợp.
+**Do not** use `onErrorResume(error -> Flux.empty())` as a general rule. That turns errors into an empty stream and can mislead clients into thinking the request succeeded. For UI/SSE, define a clear policy to surface error state and close the response appropriately.
 
 ### Timeout
 
-Có thể đặt giới hạn thời gian với Reactor `timeout(...)`, nhưng phải quyết định timeout cho:
+You can set time limits with Reactor `timeout(...)`, but must decide timeouts for:
 
-- **Time-to-first-token**: thời gian chờ phần đầu tiên.
-- **Khoảng lặng giữa các chunks**: khoảng lâu nhất không có dữ liệu.
-- **Thời gian toàn tác vụ**: có thể gồm nhiều model calls và tool calls.
+- **Time-to-first-token**: wait time for the first element.
+- **Idle gap between chunks**: longest interval without data.
+- **Total task duration**: may include multiple model calls and tool calls.
 
-`Flux.timeout(Duration)` thường kiểm soát khoảng chờ giữa các phần tử; nó không tự đảm bảo giới hạn tổng thời gian tuyệt đối nếu stream liên tục phát dữ liệu. Để đặt total deadline, cần deadline chung hoặc cơ chế cancel ngoài phù hợp với ứng dụng. Thời gian chờ của HTTP/SDK callback cũng phải nằm trong ngân sách.
+`Flux.timeout(Duration)` typically guards the interval between elements; it does not enforce an absolute overall deadline if the stream keeps emitting data. To enforce a total deadline, use an overall deadline or external cancellation mechanism suited to the application. HTTP/SDK callback timeouts must also fit within the budget.
 
 ### Retry
 
 ~~~java
 return chain.nextStream(request)
-    .retry(1); // Nguy hiểm nếu request/tool có side effect.
+    .retry(1); // Dangerous if the request/tool has side effects.
 ~~~
 
-`retry` hoạt động bằng cách **đăng ký lại publisher**, có thể khiến model call và các tool calls được thực thi lại. Với tool hủy đơn, chuyển tiền, tạo giao dịch hoặc gửi email, retry mù có thể gây hành động trùng.
+`retry` works by **re-subscribing to the publisher**, which can re-execute the model call and tool calls. For tools that cancel orders, transfer funds, create transactions, or send emails, blind retries can cause duplicate actions.
 
-Chỉ retry khi đã phân loại lỗi, định nghĩa điều kiện an toàn và áp dụng idempotency key/transaction cho callback có side effect. Thông thường xử lý retry ở boundary cụ thể của HTTP/SDK và đưa trạng thái lỗi rõ ràng cho caller an toàn hơn retry toàn bộ advisor chain.
+Only retry after classifying errors, defining safe conditions, and applying idempotency keys/transactions on callbacks with side effects. Usually, handling retries at a specific HTTP/SDK boundary and surfacing clear error status to the caller is safer than retrying the whole advisor chain.
 
 ### Cancellation
 
-Khi subscriber hủy stream:
+When a subscriber cancels the stream:
 
-- `doOnComplete` có thể **không** chạy.
-- `doFinally(CANCEL)` vẫn được gọi cho subscription đã hoạt động.
-- Cancellation không đảm bảo một tool có side effect đã chạy sẽ tự rollback.
-- Không tiếp tục đẩy sự kiện vào connection đã đóng; nên dùng resource lifecycle phù hợp.
-- Không ghi response thành “thành công hoàn tất” chỉ vì đã phát một vài token.
+- `doOnComplete` may **not** run.
+- `doFinally(CANCEL)` still runs for an active subscription.
+- Cancellation does not guarantee a tool with side effects that already ran will roll back automatically.
+- Do not keep pushing events onto a closed connection; use proper resource lifecycle handling.
+- Do not record a response as "completed successfully" just because a few tokens were emitted.
 
-## 15. Backpressure và giới hạn tài nguyên
+## 15. Backpressure and Resource Limits
 
-Reactor `Flux` cung cấp cơ chế demand/backpressure, nhưng hiệu quả thực tế phụ thuộc provider/model adapter và cách truyền dữ liệu qua HTTP, SSE hoặc WebSocket. Không nên giả định rằng giảm tốc độ subscriber có thể dừng mô hình hoặc callback nghiệp vụ ngay lập tức.
+Reactor `Flux` provides demand/backpressure mechanics, yet actual effectiveness depends on the provider/model adapter and how data travels over HTTP, SSE, or WebSocket. Do not assume slowing down a subscriber immediately halts the model or business callbacks.
 
-Những vấn đề thường gặp:
+Common issues:
 
-| Tình huống | Rủi ro | Cách xử lý |
+| Situation | Risk | Mitigation |
 |---|---|---|
-| Client đọc chậm | Buffer tăng hoặc latency cao | Backpressure/buffer được giới hạn; cân nhắc drop chỉ cho telemetry không quan trọng |
-| Advisor dùng `collectList()` | Gom toàn bộ phản hồi vào RAM | Giữ streaming hoặc dùng aggregator khi thực sự cần |
-| Log từng chunk với I/O blocking | Chặn pipeline, tăng overhead | Ghi metrics nhẹ hoặc dùng async sink có giới hạn |
-| Tool synchronous tốn nhiều thời gian | Không có nội dung mới trong lúc tool chạy | Timeout tại tool, sự kiện tiến độ riêng, UI phản ánh trạng thái |
-| Client cancel nhưng tool đang chạy | Side effect có thể vẫn hoàn thành | Idempotency và cancellation policy rõ ràng |
-| Subscriber trùng | Có thể tạo model/tool call lần nữa | Không tự `subscribe()` nhiều lần vào publisher cold |
+| Slow reading client | Growing buffers or high latency | Bounded backpressure/buffers; consider dropping only non-critical telemetry |
+| Advisor uses `collectList()` | Buffers entire response in RAM | Keep streaming or use an aggregator only when truly needed |
+| Logging every chunk with blocking I/O | Blocks pipeline, adds overhead | Record lightweight metrics or use a bounded async sink |
+| Long-running synchronous tool | No new content while tool runs | Tool timeouts, separate progress events, UI reflecting status |
+| Client cancels while tool is running | Side effects may still complete | Clear idempotency and cancellation policies |
+| Duplicate subscriber | May trigger model/tool calls again | Do not `subscribe()` multiple times to a cold publisher |
 
-Có thể dùng `limitRate`, `onBackpressureBuffer` với giới hạn hoặc cơ chế điều tiết tại gateway, nhưng cần hiểu tác động tới dữ liệu và không áp dụng “drop” lên nội dung trả lời nếu làm mất ý nghĩa câu nói. Các sự kiện telemetry có thể chịu mất mát; nội dung tool result và message giao thức thường không thể bị bỏ.
+You can use `limitRate`, bounded `onBackpressureBuffer`, or gateway throttling, but understand the data impact and never drop answer text if it corrupts sentence meaning. Telemetry events can tolerate loss; tool result contents and protocol messages generally cannot be dropped.
 
-## 16. Phân biệt ba loại ngữ cảnh trong ứng dụng
+## 16. Distinguishing Three Context Types in the Application
 
-Việc triển khai advisor streaming dễ gặp lỗi bảo mật nếu nhầm lẫn giữa ngữ cảnh model, ngữ cảnh advisor và ngữ cảnh thực thi tool.
+Implementing streaming advisors is prone to security bugs if model context, advisor context, and tool execution context are conflated.
 
-| Ngữ cảnh | Mục đích | Ví dụ | Có gửi cho mô hình? |
+| Context | Purpose | Examples | Sent to model? |
 |---|---|---|---|
-| Prompt / tool input schema | Dữ liệu và arguments model cần | Mã đơn hàng, loại truy vấn | Có |
-| `ChatClientRequest.context()` | Chia sẻ metadata giữa các advisors | Trace ID, policy ID, session key | Không tự động trở thành prompt |
-| `ToolContext` | Dữ liệu server truyền cho callback lúc thực thi | Actor đã xác thực, tenant ID được xác nhận | Không đưa vào tool arguments gửi model |
+| Prompt / tool input schema | Data and arguments the model needs | Order number, query type | Yes |
+| `ChatClientRequest.context()` | Share metadata among advisors | Trace ID, policy ID, session key | Not automatically part of prompt |
+| `ToolContext` | Server data passed to callback at execution | Authenticated actor, verified tenant ID | Not placed in tool arguments sent to model |
 
-Với cùng một `ChatClient` xử lý nhiều request đồng thời, không lưu `currentUser`, `lastPrompt`, `sessionId` hoặc `chunkCount` vào field mutable của singleton advisor. Thông tin theo request nên nằm trong request context hoặc biến local của mỗi subscription.
+With a shared `ChatClient` handling concurrent requests, never store `currentUser`, `lastPrompt`, `sessionId`, or `chunkCount` in mutable fields of a singleton advisor. Per-request data should live in request context or variables local to each subscription.
 
-Ví dụ lựa chọn không an toàn:
+Unsafe example:
 
 ~~~java
 @Component
 class UnsafeStreamingAdvisor {
-    private String currentTenant; // Bị chia sẻ giữa các request
-    private long chunkCount;      // Race condition khi stream song song
+    private String currentTenant; // Shared across requests
+    private long chunkCount;      // Race condition under parallel streams
 }
 ~~~
 
-Thay bằng giá trị context được server thiết lập và bộ đếm local:
+Replace with server-populated context values and a local counter:
 
 ~~~java
 return Flux.defer(() -> {
@@ -668,13 +668,13 @@ return Flux.defer(() -> {
 });
 ~~~
 
-Authorization cần được kiểm tra khi callback thực thi; việc advisor xác định một tool có thể xuất hiện trong request không đủ để cho phép truy cập mọi tài nguyên.
+Authorization must be verified when the callback executes; an advisor allowing a tool to appear in a request is not sufficient to grant access to all resources.
 
-## 17. Kiểm thử cả hai đường và nhiều vòng tool calling
+## 17. Testing Both Paths and Multi-Round Tool Calling
 
-Có thể kiểm thử behavior của advisor độc lập với LLM thật bằng mock chain và response. Không cần xây dựng ứng dụng mới chỉ để kiểm tra tính chất này.
+Advisor behavior can be tested independently of a real LLM by mocking the chain and responses. There is no need to stand up a full application just to verify these properties.
 
-### Kiểm thử đồng bộ không làm thay đổi phản hồi
+### Testing Synchronous Pass-Through Without Altering Response
 
 ~~~java
 @Test
@@ -693,7 +693,7 @@ void callPassesResponseThrough() {
 }
 ~~~
 
-### Kiểm thử streaming phát nguyên chunks và hoàn tất
+### Testing Streaming Emits All Chunks and Completes
 
 ~~~java
 @Test
@@ -717,68 +717,67 @@ void streamPassesChunksThroughWithoutCollecting() {
 }
 ~~~
 
-### Kiểm thử lỗi và cancel
+### Testing Errors and Cancellation
 
-Test streaming cần có case `Flux.error(...)` và hủy trước khi hoàn tất. Với `StepVerifier`, có thể xác minh advisor truyền lỗi xuống subscriber và xử lý tín hiệu cancel qua `doFinally`. Nếu advisor có side effects như audit hoặc metrics, mock recorder để xác minh outcome `ON_ERROR` / `CANCEL`. Đối với test của example `ToolLifecycleAdvisor` chỉ dùng logger, nên cần test behavior stream hoặc thay logger bằng recorder có thể spy.
+Streaming tests need `Flux.error(...)` cases and cancellation before completion. With `StepVerifier`, you can verify the advisor propagates errors downstream to the subscriber and handles cancel signals in `doFinally`. If an advisor has side effects such as audit or metrics, mock the recorder to verify `ON_ERROR` / `CANCEL` outcomes. For testing the `ToolLifecycleAdvisor` example which only uses a logger, test stream behavior or replace the logger with a spyable recorder.
 
-### Ma trận test nên có
+### Recommended Test Matrix
 
-| Tình huống | Đồng bộ | Streaming |
+| Scenario | Synchronous | Streaming |
 |---|---|---|
-| Không có tool call | Trả response thường | Phát chunks thường, complete |
-| Một tool call | Tool chạy một lần, câu trả lời đúng | Tool chạy một lần, stream kết quả cuối |
-| Nhiều lượt tool call | Giữ ID và lịch sử, không nhân đôi kết quả | Không thực thi partial arguments, chỉ tool call hoàn chỉnh |
-| Tool callback lỗi | Không lộ stack trace, xử lý exception theo policy | Luồng báo lỗi đúng, không phát “thành công giả” |
-| User không có quyền | Không gọi API nghiệp vụ | Không gọi API nghiệp vụ dù đã nhận partial |
-| Client hủy giữa chừng | Không áp dụng | Nhận cancel, dọn resource, không tự rollback side effect |
-| Retry hoặc resubscribe | Không gọi tool hai lần ngoài ý muốn | Kiểm tra idempotency khi publisher chạy lại |
-| Observability advisor bên trong tool loop | Đếm đúng số vòng | Đếm đúng số chunks/vòng, cleanup mỗi subscription |
-| Observability advisor bên ngoài tool loop | Đếm request người dùng | Đếm stream toàn tác vụ |
-| Thao tác ghi dữ liệu | Xác nhận/authorization | Tương tự, không coi chunk là sự chấp thuận |
+| No tool calls | Returns normal response | Emits normal chunks, completes |
+| One tool call | Tool runs once, correct answer | Tool runs once, streams final result |
+| Multiple tool call rounds | Preserves IDs and history, no duplicated results | Does not execute partial arguments, only complete tool calls |
+| Tool callback error | No stack trace leaked, handles exception per policy | Stream reports error properly, no "false success" |
+| Unauthorized user | Does not call business API | Does not call business API even if partials received |
+| Client cancels mid-stream | Not applicable | Receives cancel, cleans up resources, does not auto-rollback side effects |
+| Retry or resubscribe | Does not unintentionally invoke tool twice | Verifies idempotency when publisher re-runs |
+| Observability advisor inside tool loop | Counts exact number of rounds | Counts exact chunks/rounds, cleans up per subscription |
+| Observability advisor outside tool loop | Counts user requests | Counts full task stream |
+| Data mutation operations | Confirmation/authorization | Same, never treat a chunk as approval |
 
-Nên có integration test dùng `ChatModel` giả lập để tạo một response có tool call, một tool result và một response cuối. Chạy cùng scenario qua `.call()` và `.stream()`, rồi xác minh cùng một kết quả nghiệp vụ, số lần gọi callback và thứ tự message. Test streaming nên dùng `StepVerifier` và không phụ thuộc vào tốc độ mạng thật.
+Add integration tests using a fake `ChatModel` producing one response with a tool call, one tool result, and one final response. Run the same scenario through `.call()` and `.stream()`, and verify identical business outcomes, callback invocation counts, and message ordering. Streaming tests should use `StepVerifier` and not depend on real network timing.
 
-## 18. Lỗi thường gặp khi mở rộng advisor
+## 18. Common Mistakes When Extending Advisors
 
-| Sai lầm | Biểu hiện | Cách xử lý |
+| Mistake | Symptom | Fix |
 |---|---|---|
-| Chỉ implement `CallAdvisor` | `.stream()` không được quan sát hoặc áp dụng cùng policy | Implement `StreamAdvisor` hoặc dùng `BaseAdvisor` đúng trường hợp |
-| Gọi `nextStream` rồi ghi “complete” ngay | Metrics hoàn tất trước khi có dữ liệu | Dùng `doOnComplete` / `doFinally` |
-| `block()` hoặc `collectList()` | Mất streaming, tốn bộ nhớ | Để `Flux` đi qua không chặn |
-| Log nguyên `ChatClientRequest` hoặc tool result | Lộ prompt, PII, token, arguments | Chỉ ghi metadata đã kiểm soát |
-| Coi mỗi partial tool argument là lời gọi | Callback có thể chạy sớm hoặc lặp | Chỉ framework xử lý complete tool calls |
-| Dùng mutable singleton field cho request state | Rò dữ liệu chéo session, race condition | Dùng request/context hoặc subscription local |
-| Dùng `ThreadLocal` xuyên reactive boundary | Mất hoặc nhầm actor/tenant | Truyền context tường minh, dùng security context chuẩn |
-| Đặt advisor sai order | Không quan sát được từng vòng tool | Chọn trong/ngoài `ToolCallingAdvisor` có chủ đích |
-| Đăng ký hai `ToolAdvisor` | Chain khởi tạo thất bại | Chỉ một tool loop advisor |
-| `retry()` toàn chuỗi | Tool có side effect có thể chạy lại | Retry có điều kiện và idempotency |
-| Hủy stream rồi giả định mọi việc rollback | Dữ liệu có thể đã được ghi | Chính sách giao dịch và reconciliation độc lập |
-| Che lỗi bằng `Flux.empty()` | Client tưởng tác vụ đã hoàn thành | Phân loại và truyền lỗi an toàn |
+| Implementing only `CallAdvisor` | `.stream()` is not observed or misses the same policy | Implement `StreamAdvisor` or use `BaseAdvisor` where appropriate |
+| Calling `nextStream` then immediately logging "complete" | Completion metrics fire before data arrives | Use `doOnComplete` / `doFinally` |
+| `block()` or `collectList()` | Loses streaming, consumes memory | Let `Flux` flow without blocking |
+| Logging raw `ChatClientRequest` or tool results | Leaks prompts, PII, tokens, arguments | Log only controlled metadata |
+| Treating each partial tool argument as an invocation | Callback may run prematurely or repeatedly | Let framework process only complete tool calls |
+| Using mutable singleton fields for request state | Cross-session data leaks, race conditions | Use request/context or subscription-local state |
+| Using `ThreadLocal` across reactive boundaries | Lost or mismatched actor/tenant | Pass context explicitly, use proper security context |
+| Wrong advisor order | Cannot observe individual tool rounds | Choose inside/outside `ToolCallingAdvisor` intentionally |
+| Registering two `ToolAdvisor`s | Chain initialization fails | Exactly one tool loop advisor |
+| `retry()` over the whole chain | Tools with side effects may re-run | Conditional retries and idempotency |
+| Cancelling stream and assuming full rollback | Data may already be written | Independent transaction policies and reconciliation |
+| Masking errors with `Flux.empty()` | Client assumes task completed | Classify and propagate errors safely |
 
-## 19. Checklist trước khi đưa vào production
+## 19. Production Readiness Checklist
 
-- [ ] Advisor được thiết kế rõ dùng `BaseAdvisor` hay cả `CallAdvisor` và `StreamAdvisor`.
-- [ ] Logic cần thiết hiện diện ở cả `adviseCall` và `adviseStream`.
-- [ ] Thứ tự `getOrder()` phù hợp với mục tiêu quan sát ngoài hay trong tool loop.
-- [ ] Không thêm hai `ToolAdvisor` cùng một chain.
-- [ ] Đường streaming không `block()`, không gom toàn bộ chunks khi không cần.
-- [ ] Metrics phân biệt success, error và cancel; không log raw sensitive payload.
-- [ ] Partial tool-call arguments không bị thực thi.
-- [ ] Tool callback nhận `ToolContext` đáng tin cậy và kiểm tra quyền khi thực thi.
-- [ ] Không giữ mutable request/session state trong singleton advisor.
-- [ ] Có giới hạn timeout, retry và idempotency rõ ràng cho tool có side effect.
-- [ ] Backpressure, client disconnect, buffering và latency được xem xét.
-- [ ] Có unit tests cho sync, stream, error, cancel và resubscription.
-- [ ] Có integration tests cho nhiều lượt tool call và kết quả cuối ở cả hai đường.
-- [ ] Đã kiểm tra API và hành vi theo đúng Spring AI version mà ứng dụng dùng.
+- [ ] Advisor explicitly designed to use `BaseAdvisor` or both `CallAdvisor` and `StreamAdvisor`.
+- [ ] Required logic is present in both `adviseCall` and `adviseStream`.
+- [ ] `getOrder()` aligns with observing outside or inside the tool loop.
+- [ ] Never adds two `ToolAdvisor`s in the same chain.
+- [ ] Streaming path does not `block()` and does not collect all chunks unnecessarily.
+- [ ] Metrics distinguish success, error, and cancel; never log raw sensitive payloads.
+- [ ] Partial tool-call arguments are never executed.
+- [ ] Tool callbacks receive trusted `ToolContext` and check permissions on execution.
+- [ ] Mutable request/session state is not stored in singleton advisors.
+- [ ] Clear timeout, retry, and idempotency limits exist for tools with side effects.
+- [ ] Backpressure, client disconnects, buffering, and latency are accounted for.
+- [ ] Unit tests exist for sync, stream, error, cancel, and resubscription.
+- [ ] Integration tests cover multi-round tool calls and final results across both paths.
+- [ ] APIs and behavior verified against the exact Spring AI version used by the application.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI 2.1.0 — Advisors API](https://docs.spring.io/spring-ai/reference/api/advisors.html): `CallAdvisor`, `StreamAdvisor`, chain, order, `BaseAdvisor`, streaming patterns.
-- [Spring AI 2.1.0 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): vòng `ToolCallingAdvisor`, streaming tool-call arguments, `ToolContext`, giới hạn tool calls và bảo mật.
-- [Spring AI 2.1.0 — ToolCallingAdvisor](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html): hook tương ứng giữa sync và streaming, vị trí advisor trong vòng tool, quan sát và user-controlled streaming.
-- [Spring AI 2.1.0 — ChatClient API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): cách gọi `.call()`, `.stream()`, đăng ký advisors và tools.
-- [Reactor 3 — Flux Reference](https://projectreactor.io/docs/core/release/reference/): semantics subscription, backpressure, error, cancellation và scheduling.
+- [Spring AI 2.1.0 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): `ToolCallingAdvisor` loop, streaming tool-call arguments, `ToolContext`, tool call limits, and security.
+- [Spring AI 2.1.0 — ToolCallingAdvisor](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html): corresponding sync and streaming hooks, advisor position in the tool loop, observation, and user-controlled streaming.
+- [Spring AI 2.1.0 — ChatClient API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): calling `.call()`, `.stream()`, registering advisors and tools.
+- [Reactor 3 — Flux Reference](https://projectreactor.io/docs/core/release/reference/): subscription semantics, backpressure, errors, cancellation, and scheduling.
 
-**Điểm cần nhớ:** advisor mở rộng tốt phải giữ nguyên ngữ nghĩa của cả hai đường gọi. Với sync, xử lý một response hoàn chỉnh; với streaming, xử lý một `Flux` có lifecycle riêng và có thể bị hủy. Khi có tool calling, hãy đặt advisor đúng vị trí trong/ngoài vòng `ToolCallingAdvisor`, chỉ chạy tool call hoàn chỉnh và luôn kiểm soát quyền thực thi tại ứng dụng.
-
+**Key takeaway:** a well-extended advisor preserves the semantics of both invocation paths. For sync, process a single complete response; for streaming, handle a `Flux` with its own lifecycle that can be cancelled. With tool calling, place advisors intentionally inside or outside the `ToolCallingAdvisor` loop, execute only complete tool calls, and always enforce execution authority in the application.

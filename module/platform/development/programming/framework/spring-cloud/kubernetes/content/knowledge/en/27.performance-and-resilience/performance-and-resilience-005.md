@@ -1,45 +1,45 @@
-# Khôi phục watch sau mất kết nối hoặc phiên bản tài nguyên hết hiệu lực
+# Recovering a Watch After Disconnection or ResourceVersion Expiry
 
-Trong chương **Hiệu năng và độ bền** của **SPRING_CLOUD_KUBERNETES**, bài học này giải quyết tình huống ứng dụng Spring hoặc Configuration Watcher mất luồng cập nhật từ Kubernetes API server. Đích đến là khôi phục trạng thái đúng, giữ tải khôi phục trong giới hạn và xác minh rằng thay đổi đã đi tới nơi sử dụng.
+In the **Performance and Resilience** chapter of **SPRING_CLOUD_KUBERNETES**, this lesson addresses the scenario where a Spring application or Configuration Watcher loses its update stream from the Kubernetes API server. The goal is restoring correct state, keeping recovery load bounded, and verifying that changes actually reach where they are used.
 
-Một socket đã kết nối lại chưa đủ để kết luận ứng dụng đã nhận cấu hình mới. Tương tự, một Pod vẫn `Running` chưa đủ để kết luận danh sách instance mà Spring Cloud LoadBalancer đang dùng còn phù hợp.
+A reconnected socket is not enough to conclude the application has received new configuration. Likewise, a Pod still in `Running` is not enough to conclude the instance list used by Spring Cloud LoadBalancer is still valid.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt lỗi kết nối tạm thời với `410 Gone` do mốc theo dõi không còn được phục vụ.
-- Mô tả chu trình LIST–WATCH và cách dựng lại cache sau một khoảng trống không thể phát lại.
-- Thiết kế retry, RBAC, quan sát và chính sách readiness cho thành phần theo dõi.
-- Thực hành ngắt luồng, nối lại và kiểm tra hội tụ mà không phụ thuộc một giá trị `resourceVersion` đoán trước.
+- Distinguish transient connection errors from `410 Gone` caused by an expired watch checkpoint.
+- Describe the LIST–WATCH cycle and how to rebuild the cache after an unreplayable gap.
+- Design retries, RBAC, observability, and readiness policies for the watching component.
+- Practice interrupting a stream, reconnecting, and verifying convergence without relying on a guessed `resourceVersion`.
 
-## 1. Xác định thành phần nào đang theo dõi Kubernetes
+## 1. Identify Which Component Is Watching Kubernetes
 
-Trong một hệ thống Spring Cloud Kubernetes, có thể tồn tại nhiều lớp liên quan đến cập nhật:
+In a Spring Cloud Kubernetes system, multiple layers can participate in updates:
 
-| Thành phần | Trách nhiệm cần xác định khi điều tra |
+| Component | Responsibility to identify when investigating |
 | --- | --- |
-| Kubernetes client hoặc informer | Nhận dữ liệu API, duy trì cache và quản lý vòng đời luồng theo dõi |
-| DiscoveryClient | Cung cấp thông tin instance cho mã ứng dụng hoặc thành phần khác |
-| Configuration Watcher | Quan sát nguồn cấu hình và phát thông báo refresh theo cách triển khai đã chọn |
-| Spring Cloud LoadBalancer | Chọn instance từ nguồn dữ liệu được cấu hình; có thể có cache riêng |
-| Ứng dụng Spring nhận refresh | Nạp lại nguồn cấu hình và cập nhật những bean hỗ trợ thay đổi |
+| Kubernetes client or informer | Receives API data, maintains cache, and manages watch stream lifecycle |
+| DiscoveryClient | Provides instance info to application code or other components |
+| Configuration Watcher | Watches config sources and emits refresh notifications per chosen deployment mode |
+| Spring Cloud LoadBalancer | Selects instances from the configured data source; may have its own cache |
+| Spring application receiving refresh | Reloads config sources and updates beans supporting live changes |
 
-Tên có chữ “watch” không bảo đảm đó là một kết nối Kubernetes WATCH. Chẳng hạn, tài liệu DiscoveryClient mô tả catalog watch phát heartbeat theo lịch. Chu kỳ heartbeat này không phải tham số nối lại socket của Kubernetes client. Vì vậy, hãy xác định implementation Fabric8, Kubernetes Java Client hay HTTP DiscoveryClient trước khi chỉnh cấu hình. Với HTTP DiscoveryClient, thành phần nói chuyện trực tiếp với Kubernetes có thể nằm ở DiscoveryServer. [Tài liệu DiscoveryClient](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
+A name containing "watch" does not guarantee a Kubernetes WATCH connection. For example, DiscoveryClient docs describe catalog watch emitting scheduled heartbeats. That heartbeat interval is not the Kubernetes client's socket reconnect parameter. Therefore, identify whether the implementation is Fabric8, Kubernetes Java Client, or HTTP DiscoveryClient before tuning settings. With HTTP DiscoveryClient, the component talking directly to Kubernetes may reside in DiscoveryServer. [DiscoveryClient Documentation](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
 
-Ví dụ xuyên suốt bài: ứng dụng `orders` cần ConfigMap cùng tên; một thành phần theo dõi phải giữ bản sao cấu hình hiện tại. Những quyết định về cache, hàng đợi và thời gian retry dưới đây là thiết kế minh họa cho ví dụ, không phải cam kết mặc định của mọi phiên bản Spring Cloud Kubernetes.
+Running example throughout the lesson: the `orders` application needs a ConfigMap of the same name; a watching component must keep a current copy of that configuration. Decisions below about caches, queues, and retry timings are illustrative designs for this example, not guaranteed defaults across every Spring Cloud Kubernetes version.
 
-## 2. LIST tạo nền, WATCH theo dõi phần thay đổi
+## 2. LIST Builds the Baseline, WATCH Tracks Changes
 
-Chu trình cơ bản:
+Basic cycle:
 
-1. LIST tập tài nguyên trong phạm vi đã chọn.
-2. Dựng cache từ kết quả đầy đủ và lấy `metadata.resourceVersion` của **kết quả LIST**.
-3. WATCH cùng phạm vi từ mốc đó.
-4. Khi luồng bị gián đoạn, thử tiếp tục từ mốc đã tiếp nhận an toàn.
-5. Nếu server trả `410 Gone`, bỏ tính hợp lệ của cache cũ, LIST lại và khởi tạo vòng theo dõi mới.
+1. LIST the resource set within the chosen scope.
+2. Build the cache from the full result and capture `metadata.resourceVersion` of the **LIST response**.
+3. WATCH the same scope starting from that checkpoint.
+4. When the stream is interrupted, attempt to resume from the last safely accepted checkpoint.
+5. If the server returns `410 Gone`, invalidate the old cache, LIST again, and start a new watch cycle.
 
-Đây là hợp đồng LIST–WATCH của Kubernetes. Lịch sử thay đổi được giữ hữu hạn; bài học không giả định một thời lượng lưu giữ cố định. [Kubernetes API: phát hiện thay đổi](https://kubernetes.io/docs/reference/using-api/api-concepts/#efficient-detection-of-changes).
+This is Kubernetes' LIST–WATCH contract. Change history is retained for a finite window; this lesson does not assume a fixed retention duration. [Kubernetes API: efficient detection of changes](https://kubernetes.io/docs/reference/using-api/api-concepts/#efficient-detection-of-changes).
 
-Ví dụ rút gọn cho một lần LIST:
+Abbreviated example of a LIST response:
 
 ```json
 {
@@ -63,11 +63,11 @@ Ví dụ rút gọn cho một lần LIST:
 }
 ```
 
-Mốc khởi tạo watch trong ví dụ là `7421`, không phải mốc `7398` của phần tử. Các giá trị này chỉ minh họa vị trí trường dữ liệu.
+The watch starting checkpoint in this example is `7421`, not the item's `7398`. These values only illustrate field placement.
 
-`resourceVersion` phải được coi là chuỗi opaque: giữ nguyên và chuyển lại server. Không cộng thêm một, không chuyển thành thời gian, không chọn mốc bằng phép so sánh số. Một checkpoint còn gắn với tập tài nguyên mà nó đại diện. Khi thay cluster, loại tài nguyên, namespace hoặc selector, cách an toàn của thiết kế này là dựng lại nền thay vì tái sử dụng checkpoint cũ. [Định nghĩa ObjectMeta và ListMeta](https://github.com/kubernetes/apimachinery/blob/master/pkg/apis/meta/v1/types.go).
+`resourceVersion` must be treated as an opaque string: preserve it verbatim and pass it back to the server. Never increment it by one, convert it into a timestamp, or choose checkpoints using numeric comparisons. A checkpoint is also bound to the resource set it represents. When changing clusters, resource types, namespaces, or selectors, the safe approach in this design is rebuilding the baseline rather than reusing an old checkpoint. [ObjectMeta and ListMeta definitions](https://github.com/kubernetes/apimachinery/blob/master/pkg/apis/meta/v1/types.go).
 
-Quy ước phạm vi trong ví dụ:
+Scope convention in this example:
 
 ```text
 scope = {
@@ -81,79 +81,79 @@ scope = {
 }
 ```
 
-Nếu ứng dụng có các luồng ConfigMap, Secret và EndpointSlice riêng, hãy giữ trạng thái đồng bộ riêng cho từng luồng. Thiết kế ứng dụng cũng phải xác định cách xử lý lúc một nguồn đã cập nhật còn nguồn khác chưa cập nhật; việc gộp dữ liệu của chúng cần một chính sách nghiệp vụ rõ ràng.
+If an application maintains separate streams for ConfigMaps, Secrets, and EndpointSlices, keep separate sync state per stream. Application design must also define how to handle the period when one source has updated while another has not; merging their data requires a clear business policy.
 
-## 3. Hai kịch bản khôi phục khác nhau
+## 3. Two Different Recovery Scenarios
 
-### 3.1. Mất kết nối nhưng mốc vẫn dùng được
+### 3.1. Disconnection While the Checkpoint Is Still Usable
 
-Giả sử cache của `orders` đã được cập nhật an toàn tới mốc `R-a`. Sau đó TCP bị reset.
+Suppose `orders`'s cache has been safely updated up to checkpoint `R-a`. Then the TCP connection resets.
 
-Thành phần theo dõi đóng stream cũ, chờ theo chính sách retry và mở stream mới từ `R-a`. Nếu yêu cầu được chấp nhận, cache tiếp tục nhận các thay đổi tiếp theo. Không cần chủ động bỏ cache sau mọi lỗi mạng.
+The watching component closes the old stream, waits per its retry policy, and opens a new stream from `R-a`. If the request is accepted, the cache continues receiving subsequent changes. There is no need to proactively discard the cache on every network error.
 
-Trong thiết kế của bài, “an toàn” nghĩa là thay đổi đã được áp dụng vào cache và công việc đối soát tương ứng đã được ghi nhận trong hàng đợi nội bộ. Việc nhận xong byte từ socket chưa đạt điều kiện này.
+In this lesson's design, "safely" means the change has been applied to the cache and corresponding reconciliation work has been recorded in an internal queue. Merely finishing reading bytes from a socket does not meet that condition.
 
-### 3.2. Server không còn phục vụ lịch sử cần thiết
+### 3.2. Server No Longer Serves Required History
 
-Giả sử khoảng gián đoạn kéo dài và lần mở watch từ `R-a` nhận `410 Gone`. Retry liên tục cùng mốc sẽ không giúp cache bắt kịp.
+Suppose the outage lasts longer and opening a watch from `R-a` returns `410 Gone`. Retrying repeatedly with the same checkpoint will not help the cache catch up.
 
-Kế hoạch khôi phục của ví dụ là:
+The recovery plan in this example is:
 
-- Chuyển trạng thái cache sang cần dựng lại.
-- Ngừng nhận callback từ phiên watch cũ.
-- Lấy snapshot mới, không ép LIST quay về mốc đã hết hiệu lực.
-- Thay tập dữ liệu có thẩm quyền của cache và nhận diện phần tử đã biến mất.
-- Mở watch từ mốc của snapshot mới.
+- Transition cache state to requiring rebuild.
+- Stop accepting callbacks from the old watch session.
+- Fetch a fresh snapshot without forcing LIST back to the expired checkpoint.
+- Replace the cache's authoritative dataset and detect disappeared items.
+- Open a watch from the new snapshot's checkpoint.
 
-Một LIST mới có thể cho biết cấu hình hiện tại là `v3`; nó không tái tạo đầy đủ các lần chuyển `v1 → v2 → v3` trong thời gian mất kết nối. Nếu hệ thống phải ghi nhận từng thay đổi để tính tiền hay kiểm toán, cần một cơ chế lưu sự kiện phù hợp ngoài cache theo dõi này.
+A fresh LIST can show that current config is `v3`; it does not replay every intermediate transition `v1 → v2 → v3` that occurred during the disconnect. If the system must record every transition for billing or auditing, use a proper event store beyond this watch cache.
 
-Trong Kubernetes Java Client, mã reflector cũng phân biệt watch hết hiệu lực, cập nhật resource version sau khi đưa dữ liệu vào store và dùng thao tác thay thế store khi đồng bộ lại. Đây là điểm tham khảo để hiểu implementation, không phải mã ứng dụng cần sao chép. [ReflectorRunnable của Kubernetes Java Client](https://github.com/kubernetes-client/java/blob/master/util/src/main/java/io/kubernetes/client/informer/cache/ReflectorRunnable.java).
+In Kubernetes Java Client, reflector code also distinguishes expired watches, updates the resource version after placing items into the store, and replaces the store upon resynchronization. This is a reference for understanding implementation, not application code to copy. [Kubernetes Java Client ReflectorRunnable](https://github.com/kubernetes-client/java/blob/master/util/src/main/java/io/kubernetes/client/informer/cache/ReflectorRunnable.java).
 
-## 4. Mô hình trạng thái để tránh khôi phục chồng chéo
+## 4. State Model to Avoid Overlapping Recovery
 
 ```mermaid
 stateDiagram-v2
     [*] --> Listing
-    Listing --> Watching: Snapshot được cài đặt
-    Listing --> Backoff: Lỗi tạm thời
-    Watching --> Backoff: Mất kết nối hoặc stream lỗi sớm
-    Watching --> Watching: Hết thời lượng stream bình thường
-    Watching --> Listing: HTTP hoặc Status code 410
-    Backoff --> Watching: Còn nền và checkpoint hợp lệ
-    Backoff --> Listing: Cần dựng lại nền
-    Listing --> Blocked: Quyền hoặc cấu hình sai
-    Watching --> Blocked: Quyền hoặc cấu hình sai
-    Blocked --> Listing: Đã sửa và yêu cầu khởi động lại vòng theo dõi
-    Listing --> Stopped: Dừng ứng dụng
-    Watching --> Stopped: Dừng ứng dụng
-    Backoff --> Stopped: Dừng ứng dụng
+    Listing --> Watching: Snapshot installed
+    Listing --> Backoff: Transient error
+    Watching --> Backoff: Disconnect or premature stream error
+    Watching --> Watching: Normal stream duration ended
+    Watching --> Listing: HTTP or Status code 410
+    Backoff --> Watching: Baseline and checkpoint still valid
+    Backoff --> Listing: Baseline rebuild needed
+    Listing --> Blocked: Permission or config error
+    Watching --> Blocked: Permission or config error
+    Blocked --> Listing: Fixed and watch restart requested
+    Listing --> Stopped: Application shutdown
+    Watching --> Stopped: Application shutdown
+    Backoff --> Stopped: Application shutdown
 ```
 
-`Blocked` ở đây là trạng thái vận hành của vòng theo dõi, nghĩa là cần sửa nguyên nhân hoặc chờ kiểm tra lại có kiểm soát. Nó không yêu cầu JVM phải dừng.
+`Blocked` here is an operational state of the watch loop, meaning root cause intervention or controlled recheck is required. It does not require stopping the JVM.
 
-Quản lý mỗi scope bằng một chủ sở hữu vòng đời. Khi thay phiên, tăng `generation` và bỏ qua callback thuộc generation cũ. Cách này tránh tình huống stream mới đã nạp dữ liệu, nhưng callback đến muộn từ stream cũ lại sửa cache.
+Manage each scope with a single lifecycle owner. When switching sessions, increment `generation` and ignore callbacks belonging to old generations. This prevents a stale callback from an old stream arriving late and overwriting a newly loaded snapshot.
 
-Chủ sở hữu phải đóng stream, hủy lịch retry và dừng worker khi ứng dụng shutdown. Nếu mọi đường lỗi đều tự tạo thêm một watcher mà không đóng watcher trước, số kết nối và số thông báo có thể tăng sau mỗi sự cố.
+The owner must close streams, cancel scheduled retries, and stop workers on application shutdown. If every error path spawns a new watcher without closing the previous one, connections and notifications can multiply after each incident.
 
-## 5. Phân loại lỗi trước khi retry
+## 5. Classify Errors Before Retrying
 
-Bảng sau là chính sách xử lý đề xuất cho ứng dụng minh họa. Cần ánh xạ lỗi thực tế của HTTP client về các nhóm này.
+The table below shows the proposed handling policy for the illustrative application. Map actual HTTP client exceptions to these categories.
 
-| Dấu hiệu | Cách xử lý |
+| Symptom | Handling |
 | --- | --- |
-| Stream kết thúc sau thời lượng đã yêu cầu, không có lỗi | Mở lượt tiếp theo từ checkpoint; không coi mỗi lần kết thúc là sự cố |
-| EOF rất sớm, connection reset, lỗi DNS hoặc timeout mạng | Giữ checkpoint hợp lệ; retry có backoff và jitter |
-| HTTP `410` hoặc sự kiện `ERROR` có `Status.code=410` | Chuyển sang dựng lại nền; không lặp vô hạn mốc cũ |
-| `429 Too Many Requests` | Tôn trọng chỉ dẫn chờ của server nếu có; giảm tốc thử lại |
-| `5xx` tạm thời | Retry có giới hạn tốc độ; chưa xóa checkpoint chỉ vì mã lỗi |
-| `401 Unauthorized` | Kiểm tra luồng làm mới credential của client và nguồn token; tránh retry dồn dập cùng credential lỗi |
-| `403 Forbidden` | Kiểm tra ServiceAccount, verb, resource, namespace và RoleBinding; đưa vòng lặp vào trạng thái cần can thiệp |
-| `400`, selector không hợp lệ hoặc endpoint API không tồn tại | Sửa request hoặc tương thích API trước khi tiếp tục |
-| Giải mã event lỗi hoặc hàng đợi cục bộ không nhận thêm được | Không tiến checkpoint qua dữ liệu chưa tiếp nhận an toàn; phát hiện lỗi cục bộ và thực hiện kế hoạch phục hồi |
+| Stream ends after requested duration without error | Open next watch from checkpoint; do not treat every normal close as a failure |
+| Premature EOF, connection reset, DNS error, or network timeout | Keep valid checkpoint; retry with backoff and jitter |
+| HTTP `410` or `ERROR` event with `Status.code=410` | Switch to baseline rebuild; do not loop indefinitely on expired checkpoint |
+| `429 Too Many Requests` | Respect server wait guidance if present; slow down retries |
+| Transient `5xx` | Rate-limited retry; do not wipe checkpoint solely from status code |
+| `401 Unauthorized` | Inspect client credential refresh flow and token source; avoid tight retry loops with bad credentials |
+| `403 Forbidden` | Inspect ServiceAccount, verbs, resources, namespace, and RoleBinding; move loop to intervention state |
+| `400`, invalid selector, or nonexistent API endpoint | Fix request or API compatibility before continuing |
+| Event decode failure or full local queue | Do not advance checkpoint past safely accepted data; surface local failure and execute recovery plan |
 
-Một lỗi có thể xuất hiện ngay khi mở request, hoặc dưới dạng bản tin `ERROR` trong stream đã mở. Bộ phân loại phải đọc trạng thái có cấu trúc; tìm chữ “expired” trong log là chưa đủ.
+An error can appear immediately when opening the request, or as an `ERROR` message inside an already-open stream. The classifier must parse structured status; searching logs for the word "expired" is insufficient.
 
-Ví dụ lỗi để đưa vào transport giả lập:
+Example error payload for a simulated transport:
 
 ```json
 {
@@ -169,34 +169,34 @@ Ví dụ lỗi để đưa vào transport giả lập:
 }
 ```
 
-## 6. Thay cache đúng và giữ handler có thể chạy lại
+## 6. Replacing the Cache Correctly and Keeping Handlers Idempotent
 
-### 6.1. LIST lại phải loại được dữ liệu đã biến mất
+### 6.1. A Fresh LIST Must Evict Disappeared Data
 
-Xét tình huống riêng cho cache discovery:
+Consider this discovery cache case:
 
 ```text
-Trước gián đoạn: cache chứa instance A và B
-Trong gián đoạn: A bị xóa, C được tạo
-Sau LIST mới: snapshot chứa B và C
-Kết quả yêu cầu: cache chứa đúng B và C
+Before outage: cache holds instances A and B
+During outage: A is deleted, C is created
+After fresh LIST: snapshot holds B and C
+Required result: cache holds exactly B and C
 ```
 
-Nếu chỉ thêm B và C vào cache cũ, A sẽ còn sót lại. Trong ứng dụng minh họa, hãy dựng snapshot ứng viên rồi thay toàn bộ tập dữ liệu có thẩm quyền. Bản cũ có thể được giữ riêng làm dữ liệu fallback nếu chính sách cho phép, nhưng phải được đánh dấu stale và không được trộn âm thầm vào snapshot mới.
+Simply adding B and C into the old cache leaves A behind. In the illustrative application, build a candidate snapshot and swap the entire authoritative dataset. The old copy may be kept separately as fallback data if policy permits, but it must be marked stale and never silently merged into the new snapshot.
 
-Nếu LIST có nhiều trang, chỉ công bố snapshot sau khi đã nhận trọn tập dữ liệu nhất quán. Khi một chuỗi phân trang không thể hoàn thành hợp lệ, bỏ snapshot ứng viên và bắt đầu lại. Không cài trang đầu làm toàn bộ trạng thái hiện tại.
+If a LIST spans multiple pages, publish the snapshot only after receiving the complete consistent set. When a pagination chain cannot complete validly, discard the candidate snapshot and start over. Never install page one as the entire current state.
 
-### 6.2. Phân biệt tên và danh tính
+### 6.2. Distinguish Name from Identity
 
-Với ví dụ ConfigMap `orders`, dùng `namespace/name` để tìm đối tượng hiện tại và giữ thêm `uid` để phân biệt đối tượng bị xóa rồi tạo lại cùng tên. Khi xử lý thông báo xóa đến muộn, kiểm tra UID trước khi xóa khỏi cache.
+In the `orders` ConfigMap example, use `namespace/name` to locate the current object and also track `uid` to distinguish an object deleted and recreated with the same name. When handling a late deletion event, verify the UID before removing from cache.
 
-Handler phải chịu được việc được gọi lại: cùng dữ liệu đầu vào không được gây thêm tác dụng phụ nghiệp vụ. Đối soát dựa trên trạng thái hiện tại thường dễ kiểm soát hơn việc coi mỗi callback là một lệnh bắt buộc thực thi đúng một lần.
+Handlers must tolerate repeated invocation: identical input data must not cause duplicate business side effects. Reconciling from current state is usually easier to control than treating every callback as an imperative execute-exactly-once command.
 
-Ví dụ: callback chỉ đánh dấu `orders` cần đối soát. Worker đọc bản cấu hình mới nhất từ cache, kiểm tra hợp lệ rồi áp dụng. Mười thay đổi dồn lại có thể được gom thành một lần áp dụng trạng thái mới nhất nếu nghiệp vụ cho phép.
+Example: the callback only marks `orders` as needing reconciliation. A worker reads the latest config from cache, validates it, and applies it. Ten rapid changes can coalesce into a single application of the latest state if business rules allow.
 
-### 6.3. Pseudocode cho thành phần tự quản lý
+### 6.3. Pseudocode for a Self-Managed Component
 
-Đoạn sau mô tả thuật toán của bài, **không phải API Java hoặc cấu hình Spring Cloud Kubernetes**. Nếu informer của thư viện đang sở hữu luồng, không đặt thêm vòng lặp này bên ngoài nó.
+The snippet below describes the lesson's algorithm, **not a Java API or Spring Cloud Kubernetes configuration**. If a library informer already owns the stream, do not wrap another loop like this outside it.
 
 ```text
 needList = true
@@ -268,23 +268,23 @@ finally:
     cancelRetryScheduling()
 ```
 
-Các hàm cài snapshot, nhận event và ghi nhận công việc cần có hợp đồng rõ ràng. Trong thiết kế dùng bộ nhớ, tiến trình khởi động lại sẽ LIST lại từ đầu. Nếu muốn lưu checkpoint bền vững, phải thiết kế việc lưu cache hoặc công việc cùng checkpoint; chỉ lưu riêng mốc rồi bỏ qua phần chưa xử lý có thể tạo khoảng trống.
+Functions that install snapshots, accept events, and enqueue work need crisp contracts. In an in-memory design, restarting the process LISTs from scratch. If checkpoints are persisted durably, cache or pending work must be persisted alongside the checkpoint; persisting only the checkpoint while dropping unprocessed items creates gaps.
 
-Thuật toán minh họa cũng không chờ một lời gọi HTTP refresh chậm ngay trong vòng đọc stream. Việc phát thông báo và áp dụng cấu hình thuộc worker đối soát, có theo dõi thành công và retry riêng.
+This illustrative algorithm also avoids blocking on slow HTTP refresh calls directly inside the stream-reading loop. Emitting notifications and applying configuration belong to a reconciliation worker with its own success tracking and retries.
 
-## 7. BOOKMARK hỗ trợ tiến độ, không thay thế kiểm tra sức khỏe
+## 7. BOOKMARK Assists Progress, Not Health Checks
 
-Khi yêu cầu `allowWatchBookmarks=true`, server có thể gửi `BOOKMARK` với mốc tiến độ. Chỉ cập nhật checkpoint qua bookmark sau khi các event đứng trước đã được tiếp nhận theo hợp đồng của cache hoặc hàng đợi.
+When requesting `allowWatchBookmarks=true`, the server may send `BOOKMARK` events carrying a progress marker. Advance the checkpoint via a bookmark only after preceding events have been safely accepted according to the cache or queue contract.
 
-Bookmark không phải bản cấu hình đầy đủ để ghi vào cache. Server cũng không cam kết gửi bookmark theo chu kỳ, thậm chí không cam kết có bookmark trong mỗi phiên. Vì vậy, im lặng trên stream không đủ để kết luận stream đã chết. `timeoutSeconds` giới hạn thời lượng request, không phải thời gian không có event. [Các trường ListOptions](https://github.com/kubernetes/apimachinery/blob/master/pkg/apis/meta/v1/types.go).
+A bookmark is not a full config snapshot to write into the cache. Nor does the server guarantee sending bookmarks periodically, or even sending one in every session. Therefore, silence on a stream is not proof the stream is dead. `timeoutSeconds` bounds request duration, not event-inactivity duration. [ListOptions fields](https://github.com/kubernetes/apimachinery/blob/master/pkg/apis/meta/v1/types.go).
 
-Trong thiết kế của bài, timeout hữu hạn giúp thay phiên kết nối có kiểm soát. Phải phối hợp nó với read timeout của HTTP client và idle timeout của proxy. Một stream khỏe nhưng không có thay đổi không nên bị coi là lỗi chỉ vì `lastEventTime` đã lâu.
+In this lesson's design, finite timeouts rotate connections in a controlled manner. Coordinate this with HTTP client read timeouts and proxy idle timeouts. A healthy stream with no changes should not be treated as failed just because `lastEventTime` is old.
 
-## 8. Backoff, jitter và tải khôi phục
+## 8. Backoff, Jitter, and Recovery Load
 
-Một trăm replica cùng reconnect ngay sau khi API server trở lại có thể tạo tải đột biến. Với thiết kế minh họa, chọn backoff tăng dần, giới hạn trần, thêm jitter và chỉ reset sau một khoảng hoạt động ổn định.
+A hundred replicas reconnecting immediately when the API server returns can trigger a load spike. In the illustrative design, use increasing backoff, cap it, add jitter, and reset only after a sustained period of healthy operation.
 
-Ví dụ hàm Java độc lập để tính thời gian chờ:
+Standalone Java helper example for computing wait durations:
 
 ```java
 import java.time.Duration;
@@ -309,47 +309,47 @@ final class ReconnectDelay {
 }
 ```
 
-Các con số 1 giây và 30 giây là lựa chọn của ví dụ. `retryAfter` là chỉ dẫn chờ đã được lớp HTTP giải mã nếu server cung cấp; hàm không tự đọc header. Khoảng chờ cần có khả năng hủy khi shutdown. Với luồng reactive, dùng scheduler phù hợp thay vì chặn event loop.
+The 1-second and 30-second numbers are choices for this example. `retryAfter` is the wait hint already parsed by the HTTP layer if provided by the server; this helper does not parse headers itself. Wait intervals must be cancelable on shutdown. On reactive threads, use an appropriate scheduler instead of blocking the event loop.
 
-Những lựa chọn giúp giới hạn chi phí trong ví dụ:
+Choices that help bound cost in this example:
 
-- Theo dõi đúng namespace và tập nguồn cần dùng.
-- Chia sẻ informer có cùng scope trong một tiến trình khi thư viện hỗ trợ.
-- Đưa công việc chậm ra hàng đợi có giới hạn và có kế hoạch khi đầy.
-- Gom các yêu cầu refresh trùng theo ứng dụng hoặc nguồn cấu hình.
-- Theo dõi số lần và kích thước LIST lại để nhận ra vòng phục hồi quá tốn kém.
+- Watch only the required namespaces and resource sets.
+- Share informers with the same scope within a process when the library supports it.
+- Offload slow work to a bounded queue with an explicit full-queue policy.
+- Coalesce duplicate refresh requests per application or configuration source.
+- Track relist counts and sizes to spot overly expensive recovery loops.
 
-Ước lượng sơ bộ do bài đặt ra: nếu `P` tiến trình độc lập mỗi lần LIST phải lấy `N` đối tượng, một đợt dựng lại đồng loạt có quy mô truyền dữ liệu tỷ lệ với `P × N`. Selector làm giảm dữ liệu quan tâm; nó không biến quyền đọc thành quyền theo từng nhãn.
+Rough estimate used in this lesson: if `P` independent processes each fetch `N` objects per LIST, a simultaneous rebuild transfers data proportional to `P × N`. Selectors reduce objects of interest; they do not turn read permissions into per-label authorization.
 
-Mã Fabric8 reflector có xử lý vòng LIST–WATCH, đồng bộ tập khóa trong store và cơ chế thử lại riêng. Vì vậy, hành vi thực tế cần được kiểm tra ở đúng phiên bản client mà dependency của ứng dụng đang dùng. Không giả định mọi đường lỗi mạng đều dẫn tới cùng một số lượng LIST. [Reflector của Fabric8](https://github.com/fabric8io/kubernetes-client/blob/main/kubernetes-client/src/main/java/io/fabric8/kubernetes/client/informers/impl/cache/Reflector.java).
+Fabric8 reflector code handles the LIST–WATCH loop, store key synchronization, and its own retry mechanism. Therefore, verify actual behavior in the exact client version pulled by your application's dependencies. Do not assume every network error leads to the exact same number of LIST calls. [Fabric8 Reflector](https://github.com/fabric8io/kubernetes-client/blob/main/kubernetes-client/src/main/java/io/fabric8/kubernetes/client/informers/impl/cache/Reflector.java).
 
-## 9. Gắn với Configuration Watcher và Spring Cloud LoadBalancer
+## 9. Connecting to Configuration Watcher and Spring Cloud LoadBalancer
 
-Đối với Configuration Watcher, cần kiểm tra cả đường quan sát nguồn và đường gửi thông báo. Tài liệu Spring mô tả các cách thông báo qua HTTP refresh hoặc Spring Cloud Bus. Quy tắc chọn nguồn, bật theo dõi Secret và các thuộc tính cấu hình phải theo tài liệu đúng release đang triển khai. [Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
+For Configuration Watcher, verify both the source-watching path and the notification-sending path. Spring docs describe notification mechanisms via HTTP refresh or Spring Cloud Bus. Source selection rules, enabling Secret watching, and configuration properties must match the documentation of the exact deployed release. [Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
 
-Trong ứng dụng minh họa, hãy kiểm tra tuần tự:
+In the illustrative application, verify sequentially:
 
 ```text
-Nguồn Kubernetes đã đổi
-    → cache của watcher đã đối soát
-    → công việc thông báo đã được ghi nhận
-    → replica đích nhận thông báo
-    → nguồn cấu hình được đọc lại
-    → bean hỗ trợ refresh sử dụng giá trị mới
-    → hành vi nghiệp vụ phản ánh giá trị đó
+Kubernetes source changed
+    → watcher cache reconciled
+    → notification task recorded
+    → target replica receives notification
+    → config source re-read
+    → refresh-capable beans use new value
+    → business behavior reflects that value
 ```
 
-Một lỗi gửi thông báo không nên bị nhầm thành lỗi Kubernetes watch. Sau khi khôi phục khoảng trống, cần xác minh trạng thái đích; không suy ra rằng mọi thông báo trung gian đã được phát lại chỉ vì informer đã có snapshot mới.
+A notification delivery failure should not be mistaken for a Kubernetes watch failure. After recovering from a gap, verify target state; do not assume every intermediate notification was replayed merely because the informer obtained a new snapshot.
 
-Cách ứng dụng nhận ConfigMap cũng ảnh hưởng kết quả. Biến môi trường lấy từ ConfigMap không tự cập nhật cho container đang chạy. Volume được cập nhật theo cơ chế lan truyền của Kubernetes, còn mount bằng `subPath` không nhận cập nhật ConfigMap theo cách đó. Nếu ứng dụng đọc file, cần tính cả thời gian file được thay đổi trước khi đối soát giá trị trong Spring. [Cập nhật ConfigMap trong Pod](https://kubernetes.io/docs/concepts/configuration/configmap/#mounted-configmaps-are-updated-automatically).
+How the application consumes ConfigMaps also affects the outcome. Environment variables populated from ConfigMaps do not auto-update inside running containers. Volumes update via Kubernetes propagation, whereas `subPath` mounts do not receive ConfigMap updates that way. If the application reads files, account for file propagation time before checking values in Spring. [ConfigMap updates in Pods](https://kubernetes.io/docs/concepts/configuration/configmap/#mounted-configmaps-are-updated-automatically).
 
-Đối với discovery, bài đặt tiêu chí kiểm tra đầu cuối là: instance bị loại khỏi nguồn dữ liệu có còn được chọn bởi LoadBalancer hay không. Cần xem cả cấu hình cache của supplier và thời gian làm mới, thay vì chỉ nhìn log reconnect.
+For discovery, this lesson sets the end-to-end verification criterion as: is an instance removed from the data source still selected by LoadBalancer? Inspect supplier cache settings and refresh intervals instead of checking only reconnect logs.
 
-Theo dõi trực tiếp Pod cũng cần mục đích rõ ràng. Pod còn tồn tại không đồng nghĩa endpoint của nó nên nhận request. Nếu mục tiêu là gọi một Service qua DNS với cấu hình chỉ nạp lúc khởi động, hãy đánh giá xem ứng dụng có cần một watcher riêng hay không. Mỗi watcher được thêm vào đều tạo thêm một vòng đời phải vận hành.
+Watching Pods directly also needs a clear purpose. A Pod existing does not mean its endpoint should receive requests. If the goal is calling a Service via DNS with startup-only config, evaluate whether the application needs a separate watcher at all. Every added watcher introduces another lifecycle to operate.
 
-## 10. RBAC phải cho phép cả khởi tạo và khôi phục
+## 10. RBAC Must Permit Both Initialization and Recovery
 
-Ví dụ sau dành cho thành phần chỉ đọc ConfigMap trong namespace `watch-lab`, không phải manifest đầy đủ cho Configuration Watcher có discovery và gửi HTTP refresh.
+The following example is for a component reading only ConfigMaps in the `watch-lab` namespace, not a complete manifest for a Configuration Watcher performing discovery and HTTP refreshes.
 
 ```yaml
 apiVersion: v1
@@ -383,24 +383,24 @@ roleRef:
   name: config-observer
 ```
 
-`get`, `list` và `watch` là các quyền riêng. Kiểm tra quyền trên namespace và resource thực tế. Nhãn chọn nguồn không giới hạn quyền RBAC theo nhãn; quyền Secret cần được cấp riêng nếu thực sự dùng. [Kubernetes RBAC](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
+`get`, `list`, and `watch` are separate permissions. Verify permissions on the actual namespace and resource. Labels selecting sources do not restrict RBAC by label; Secret permissions must be granted separately if genuinely needed. [Kubernetes RBAC](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
 
-Có thể kiểm tra bằng tài khoản quản trị được phép impersonate:
+You can check from an admin account permitted to impersonate:
 
 ```powershell
 kubectl auth can-i list configmaps -n watch-lab --as=system:serviceaccount:watch-lab:config-observer
 kubectl auth can-i watch configmaps -n watch-lab --as=system:serviceaccount:watch-lab:config-observer
 ```
 
-Nếu dùng discovery qua EndpointSlice, hãy kiểm tra quyền trên `endpointslices` của API group `discovery.k8s.io` cùng các resource khác implementation cần. Không mở rộng Role thành quyền toàn cluster chỉ để thử xóa lỗi.
+If using EndpointSlice discovery, verify permissions on `endpointslices` in the `discovery.k8s.io` API group along with any other resources required by the implementation. Do not widen a Role to cluster-wide permissions just to make errors go away.
 
-Với Secret, giữ nội dung ra khỏi log và dữ liệu quan sát. Để chẩn đoán reconnect thường chỉ cần loại tài nguyên, scope, mã lỗi và trạng thái vòng theo dõi; không cần ghi payload.
+For Secrets, keep contents out of logs and telemetry. Diagnosing reconnects normally requires only resource type, scope, error code, and watch loop state; payload logging is unnecessary.
 
-## 11. Thực hành LIST–WATCH và nối lại bằng PowerShell
+## 11. Practicing LIST–WATCH and Reconnect with PowerShell
 
-Bài thực hành này dùng Kubernetes API trực tiếp để quan sát cơ chế. Nó không tự triển khai ứng dụng Spring hay tự chứng minh bean đã refresh. Các lệnh dành cho cluster thực hành, namespace mới `watch-lab`, và người thực hiện có quyền tạo tài nguyên tại đó.
+This lab uses the Kubernetes API directly to observe the mechanism. It does not automatically deploy a Spring app or prove beans refreshed. Commands target a lab cluster, a new `watch-lab` namespace, and an operator permitted to create resources there.
 
-### 11.1. Tạo nguồn dữ liệu
+### 11.1. Create the Data Source
 
 ```powershell
 kubectl create namespace watch-lab
@@ -410,9 +410,9 @@ kubectl -n watch-lab create configmap orders --from-literal=demo.version=v1 --fr
 kubectl -n watch-lab label configmap orders lesson=watch-recovery spring.cloud.kubernetes.config=true
 ```
 
-Ở bước quan sát API, selector dùng nhãn `lesson=watch-recovery`. Nhãn Spring chỉ phục vụ phần tích hợp tiếp theo nếu release và cấu hình watcher của bạn chọn nguồn theo nhãn đó.
+In the API observation step, the selector uses `lesson=watch-recovery`. The Spring label only supports subsequent integration if your watcher release and config select sources by that label.
 
-### 11.2. Lấy snapshot và mốc của tập dữ liệu
+### 11.2. Capture a Snapshot and Dataset Checkpoint
 
 ```powershell
 $apiPath = '/api/v1/namespaces/watch-lab/configmaps'
@@ -421,25 +421,25 @@ $listUrl = $apiPath + '?labelSelector=' + $selector
 
 $listJson = kubectl get --raw $listUrl
 if ($LASTEXITCODE -ne 0) {
-    throw 'LIST không thành công'
+    throw 'LIST failed'
 }
 
 $snapshot = $listJson | ConvertFrom-Json
 $rv = [string]$snapshot.metadata.resourceVersion
 
 if ([string]::IsNullOrWhiteSpace($rv)) {
-    throw 'Kết quả LIST thiếu resourceVersion'
+    throw 'LIST result is missing resourceVersion'
 }
 
 $snapshot.items | Select-Object -ExpandProperty metadata
 $rv
 ```
 
-Đây là tập dữ liệu rất nhỏ; ví dụ không yêu cầu phân trang. Nếu áp dụng cho tập lớn, phải xử lý đầy đủ `continue` trước khi công bố snapshot.
+This dataset is tiny; pagination is not needed in this example. For large datasets, handle `continue` completely before publishing the snapshot.
 
-### 11.3. Mở stream và thay dữ liệu ở cửa sổ khác
+### 11.3. Open the Stream and Modify Data in Another Window
 
-Giữ các biến của bước trước trong cùng cửa sổ PowerShell:
+Keep the variables from the previous step in the same PowerShell window:
 
 ```powershell
 $watchUrl = $apiPath + '?watch=true&allowWatchBookmarks=true&timeoutSeconds=60'
@@ -449,42 +449,42 @@ $watchUrl += '&resourceVersion=' + [Uri]::EscapeDataString($rv)
 kubectl --request-timeout=75s get --raw $watchUrl
 ```
 
-Trong cửa sổ thứ hai:
+In a second window:
 
 ```powershell
 kubectl -n watch-lab create configmap orders --from-literal=demo.version=v2 --from-literal=demo.message=updated --dry-run=client -o yaml | kubectl apply -f -
 ```
 
-Quan sát event có đối tượng mới. Nếu stream kết thúc sau thời lượng yêu cầu, đó là một lần kết thúc dự kiến. Lệnh raw này không phải vòng phục hồi tự động của informer.
+Observe the event carrying the new object. If the stream ends after the requested duration, that is an expected completion. This raw command is not an informer's automatic recovery loop.
 
-### 11.4. Mô phỏng gián đoạn ở phía client
+### 11.4. Simulate a Client-Side Disconnect
 
-Dùng `Ctrl+C` trong cửa sổ watch. Trong lúc không có stream, thay cấu hình ở cửa sổ thứ hai:
+Press `Ctrl+C` in the watch window. While the stream is closed, modify the config in the second window:
 
 ```powershell
 kubectl -n watch-lab create configmap orders --from-literal=demo.version=v3 --from-literal=demo.message=recovered --dry-run=client -o yaml | kubectl apply -f -
 ```
 
-Mở lại lệnh watch với `$watchUrl` cũ. Nếu lịch sử còn được phục vụ, có thể quan sát các cập nhật kể từ snapshot ban đầu.
+Re-run the watch command with the old `$watchUrl`. If history is still served, you can observe updates since the initial snapshot.
 
-Lưu ý riêng của thực hành: `$rv` trong script vẫn là mốc của LIST ban đầu; script không tự cập nhật biến này theo event. Vì thế, lần mở lại có thể phát lại event bạn đã thấy. Client thực cần quản lý checkpoint như phần thuật toán đã mô tả.
+Lab-specific note: `$rv` in the script is still the initial LIST checkpoint; the script does not update this variable as events arrive. Therefore, reopening may replay events you already saw. Real clients must manage checkpoints as described in the algorithm section.
 
-### 11.5. Kiểm tra nhánh hết hiệu lực mà không đoán mốc
+### 11.5. Test the Expiry Branch Without Guessing Checkpoints
 
-Không coi một giá trị tự đặt như `resourceVersion=1` là phép thử đáng tin cậy. Nó có thể không tương ứng với lịch sử đang có trên cluster.
+Do not treat a fabricated value like `resourceVersion=1` as a reliable test. It may not correspond to actual history retained on the cluster.
 
-Có hai cách thực hành:
+There are two ways to practice:
 
-- Với cluster thử nghiệm có thể kiểm soát thời gian giữ lịch sử, lưu một mốc thực và quan sát phản hồi khi mốc đó không còn được phục vụ.
-- Với transport giả lập của vòng phục hồi, đưa vào phản hồi HTTP 410 hoặc bản tin `ERROR` ở phần 5 để kích hoạt nhánh dựng lại nền một cách xác định.
+- On a test cluster where history retention can be controlled, save a real checkpoint and observe the response once that checkpoint is no longer served.
+- With a simulated transport for your recovery loop, inject the HTTP 410 response or `ERROR` message from Section 5 to deterministically trigger the baseline rebuild branch.
 
-Khi nhánh này chạy, yêu cầu tiếp theo phải lấy snapshot mới; không được chỉ gửi lại watch vô hạn với mốc cũ. Chạy lại bước LIST, nhận mốc mới rồi mở watch từ mốc mới để quan sát thủ công kết quả tương đương.
+When that branch runs, the next request must fetch a fresh snapshot; it must not keep sending watch infinitely with the old checkpoint. Re-run the LIST step, capture the new checkpoint, and open a watch from the new checkpoint to observe the equivalent outcome manually.
 
-Kiểm tra thêm trường hợp xóa rồi tạo lại ConfigMap `orders` trong lúc client gián đoạn. Dữ liệu sau khôi phục phải mang UID của đối tượng mới; đối tượng cũ không được tồn tại trong cache có thẩm quyền.
+Also test deleting and recreating the `orders` ConfigMap while the client is disconnected. Post-recovery data must carry the new object's UID; the old object must no longer exist in the authoritative cache.
 
-### 11.6. Xác minh giá trị đích
+### 11.6. Verify Target Values
 
-Đọc trạng thái hiện tại của Kubernetes:
+Read the current Kubernetes state:
 
 ```powershell
 $current = kubectl -n watch-lab get configmap orders -o json | ConvertFrom-Json
@@ -492,54 +492,54 @@ $current.data.'demo.version'
 $current.metadata.uid
 ```
 
-Để kiểm tra phần Spring, cần một ứng dụng `orders` đã cấu hình đọc nguồn này, đường refresh phù hợp và bean hỗ trợ cập nhật. Có thể tự xây endpoint nội bộ trả về `demo.version` đã áp dụng; đây là endpoint của ứng dụng thử nghiệm, không phải endpoint mặc định của Spring.
+To verify the Spring side, you need an `orders` application configured to read this source, an active refresh path, and refresh-capable beans. You can build an internal endpoint returning the applied `demo.version`; this is a test application endpoint, not a built-in Spring endpoint.
 
-Kết quả kỳ vọng là mọi replica cần nhận thay đổi cuối cùng đều sử dụng `v3`, hoặc có lỗi áp dụng được báo rõ. Việc chỉ đọc được `v3` bằng `kubectl` mới xác minh nguồn Kubernetes.
+The expected outcome is that every replica supposed to receive the final change uses `v3`, or reports an explicit apply error. Reading `v3` via `kubectl` alone only verifies the Kubernetes source.
 
-## 12. Quan sát độ bền và chính sách readiness
+## 12. Resilience Observability and Readiness Policies
 
-Các tên metric sau là gợi ý tự triển khai, không phải metric có sẵn được bảo đảm bởi Spring Cloud Kubernetes.
+The following metric names are self-implementation suggestions, not built-in metrics guaranteed by Spring Cloud Kubernetes.
 
-| Metric hoặc trạng thái | Mục đích |
+| Metric or state | Purpose |
 | --- | --- |
-| `app_k8s_watch_reconnect_total` | Đếm lần mở lại, phân loại nguyên nhân có số lượng giá trị giới hạn |
-| `app_k8s_watch_expired_total` | Nhận ra nhánh dựng lại nền do hết hiệu lực |
-| `app_k8s_relist_duration_seconds` | Đo thời gian lấy và cài snapshot |
-| `app_k8s_watch_connected` | Biết stream có đang mở; không dùng riêng nó để khẳng định hội tụ |
-| `app_k8s_cache_baseline_installed` | Biết cache đã có nền và chưa biết có khoảng trống chưa sửa |
-| `app_config_reconcile_pending` | Biết còn công việc cấu hình chưa hoàn tất |
-| Phiên bản cấu hình nghiệp vụ đã áp dụng | Đối chiếu nguồn hiện tại với hành vi thực tế |
+| `app_k8s_watch_reconnect_total` | Count reopens, categorized by bounded-cardinality reason |
+| `app_k8s_watch_expired_total` | Detect baseline rebuild branch due to expiry |
+| `app_k8s_relist_duration_seconds` | Measure time to fetch and install snapshot |
+| `app_k8s_watch_connected` | Track whether stream is open; do not use alone to assert convergence |
+| `app_k8s_cache_baseline_installed` | Track whether cache has a baseline with no known unresolved gaps |
+| `app_config_reconcile_pending` | Track pending config reconciliation work |
+| Applied business config version | Compare current source against actual behavior |
 
-Không đưa từng `resourceVersion`, UID hoặc nội dung Secret thành nhãn metric. Ghi lỗi theo nhóm và giới hạn tần suất log khi nhiều replica cùng phục hồi.
+Never put individual `resourceVersion`s, UIDs, or Secret contents into metric labels. Log errors by category and rate-limit logs when many replicas recover simultaneously.
 
-Spring Boot khuyến cáo liveness không phụ thuộc hệ thống bên ngoài vì có thể gây restart dây chuyền; readiness cần được lựa chọn theo khả năng phục vụ của ứng dụng. [Spring Boot: kiểm tra trạng thái bên ngoài với probe](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes.external-state).
+Spring Boot advises against tying liveness to external systems because it can cause cascading restarts; readiness should be chosen based on the application's ability to serve. [Spring Boot: probing external state](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes.external-state).
 
-Áp dụng vào ví dụ:
+Applied to our example:
 
-- **Chưa có cấu hình bắt buộc lúc khởi động:** chưa nhận lưu lượng cho tới khi có một bản hợp lệ.
-- **Đang dùng cấu hình hợp lệ rồi watch mất kết nối:** có thể tiếp tục phục vụ trong ngân sách stale do nhóm vận hành đặt ra.
-- **Dữ liệu quá cũ hoặc cấu hình không còn đáp ứng yêu cầu nghiệp vụ:** hạ readiness theo chính sách, đồng thời giữ thông tin chẩn đoán.
-- **Vòng theo dõi gặp lỗi tạm thời:** không biến mỗi lần reconnect thành một lần liveness thất bại.
+- **Missing required configuration at startup:** do not accept traffic until a valid copy exists.
+- **Using valid configuration when watch disconnects:** may continue serving within the staleness budget set by operations.
+- **Data too stale or config no longer meets business requirements:** drop readiness per policy while preserving diagnostics.
+- **Watch loop encounters transient errors:** do not turn every reconnect into a liveness failure.
 
-Thời gian từ event cuối cùng không phải thước đo độ cũ đáng tin cậy: có thể nguồn không đổi. Nếu cần giới hạn stale chặt chẽ, thiết kế thêm cách xác nhận tiến độ hoặc snapshot định kỳ có giới hạn tải, cùng ngưỡng áp dụng cho từng nguồn.
+Time since the last event is not a reliable measure of staleness: the source may simply not have changed. If strict staleness bounds are required, design progress confirmation or rate-limited periodic snapshots with per-source thresholds.
 
-Với bài thử, có thể đặt mục tiêu nội bộ như “áp dụng cấu hình cuối trong vòng 30 giây sau khi API server phục vụ bình thường trở lại”. Đây là tiêu chí của bài thử, cần đo gồm backoff, lấy snapshot, chờ hàng đợi, thông báo và áp dụng; không phải SLA mặc định của Kubernetes.
+For testing, you can set an internal target such as "apply final configuration within 30 seconds after the API server returns to normal." This is a test criterion, which must include backoff, snapshot fetch, queue wait, notification, and application; it is not a default Kubernetes SLA.
 
-## 13. Tự kiểm tra kết quả thực hành
+## 13. Self-Check of Lab Outcomes
 
-Một vòng phục hồi đáp ứng mục tiêu của bài khi chứng minh được các tình huống sau:
+A recovery loop meets this lesson's goals when it demonstrates these cases:
 
-1. Ngắt kết nối ngắn: nối lại có giới hạn tốc độ và cuối cùng hội tụ về dữ liệu hiện tại.
-2. Mốc hết hiệu lực: lấy nền mới thay vì lặp vô hạn mốc cũ.
-3. Xóa trong thời gian gián đoạn: tài nguyên đã biến mất không còn sót trong cache có thẩm quyền.
-4. Tạo lại cùng tên: danh tính mới được phản ánh đúng.
-5. Mất quyền: báo rõ nguyên nhân và không tạo vòng retry nóng.
-6. Tác dụng phụ chậm hoặc thất bại: vòng đọc không bị nghẽn vô hạn và công việc chưa hoàn tất vẫn được theo dõi.
-7. Khôi phục đầu cuối: cấu hình đã áp dụng hoặc danh sách instance được sử dụng thực sự khớp trạng thái mong muốn.
+1. Short disconnect: rate-limited reconnect that eventually converges on current data.
+2. Expired checkpoint: fetches a fresh baseline instead of looping endlessly on the stale checkpoint.
+3. Deleted during disconnect: vanished resources do not linger in the authoritative cache.
+4. Recreated with same name: new identity is reflected accurately.
+5. Lost permissions: reports the cause clearly without creating a hot retry loop.
+6. Slow or failing side effects: read loop does not block indefinitely and pending work remains tracked.
+7. End-to-end recovery: applied config or active instance list actually matches desired state.
 
-Câu hỏi tự giải thích:
+Self-explanation questions:
 
-- Vì sao checkpoint của LIST phải lấy từ metadata của tập dữ liệu?
-- Vì sao kết nối lại thành công vẫn có thể để lại một instance đã bị xóa trong LoadBalancer?
-- Nếu cache đã nhận event nhưng HTTP refresh thất bại, trách nhiệm retry nằm ở đâu trong thiết kế của bạn?
-- Khi nào nhóm vận hành cho phép tiếp tục dùng bản cấu hình hợp lệ trước đó, và điều kiện nào chấm dứt quyền dùng bản stale?
+- Why must the LIST checkpoint come from the collection's metadata?
+- Why can a successful reconnect still leave a deleted instance inside LoadBalancer?
+- If the cache received an event but HTTP refresh failed, where does retry responsibility sit in your design?
+- When does operations allow continuing with the prior valid config, and what condition terminates permission to use the stale copy?

@@ -1,57 +1,57 @@
-# Kiểm chứng hành vi insert/update/merge ở mô-đun đang dùng
+# Verifying insert/update/merge Behavior in the Active Module
 
-Một phương thức có tên `save` không bảo đảm cùng một hành vi ở mọi repository Spring Data. Tùy module, trạng thái entity và cấu hình mapping, nó có thể đi qua một nhánh insert, update, merge hoặc một thao tác có ngữ nghĩa upsert.
+A method named `save` does not guarantee identical behavior across all Spring Data repositories. Depending on the module, entity state, and mapping configuration, it may go through an insert, update, merge branch, or an operation with upsert semantics.
 
-Spring Data Commons cung cấp abstraction repository và hạ tầng nhận diện trạng thái dùng chung. Module tích hợp mới quyết định cách chuyển các abstraction đó thành thao tác persistence. Khi có ORM bên dưới, ORM còn quyết định cách đồng bộ trạng thái và phát sinh SQL.
+Spring Data Commons supplies shared repository abstractions and state detection infrastructure. The integration module decides how to turn those abstractions into persistence operations. When an ORM sits underneath, the ORM also decides how to synchronize state and emit SQL.
 
-Vì vậy, kiểm chứng đúng cần nối được ba loại bằng chứng: repository nhận diện trạng thái thế nào, nó chọn thao tác gì, và store thực sự có dữ liệu gì sau ranh giới thực thi phù hợp.
+Therefore, proper verification must connect three kinds of evidence: how the repository detects state, which operation it chooses, and what data actually exists in the store after the appropriate execution boundary.
 
-## 1. Phân biệt bốn thuật ngữ trước khi quan sát
+## 1. Distinguish Four Terms Before Observing
 
-| Thuật ngữ | Ý nghĩa cần xác định | Không nên mặc định |
+| Term | Meaning to Identify | What Not to Assume |
 | --- | --- | --- |
-| Insert | Tạo bản ghi hoặc document mới theo hợp đồng thao tác | Luôn thành công nếu ứng dụng nghĩ entity là mới |
-| Update | Thay đổi dữ liệu đã tồn tại; có thể có điều kiện ID/version | Mọi update đều tự tạo dữ liệu khi không tìm thấy |
-| Merge trong JPA | Hợp nhất trạng thái vào một instance managed và trả về instance đó | Một câu SQL UPDATE trực tiếp |
-| Upsert | Cập nhật khi khớp điều kiện, tạo mới khi không khớp theo hợp đồng cụ thể | Đồng nghĩa với JPA merge hoặc mọi phương thức `save` |
+| Insert | Creates a new record or document per the operation's contract | Always succeeds if the application thinks the entity is new |
+| Update | Modifies existing data; may include ID/version conditions | Every update creates data when not found |
+| Merge in JPA | Merges state into a managed instance and returns that instance | A direct SQL UPDATE statement |
+| Upsert | Updates when a condition matches, creates when it does not per a specific contract | Synonymous with JPA merge or every `save` method |
 
-Đặc biệt, JPA `merge` là thao tác trên trạng thái entity. ORM có thể cần đọc dữ liệu trước, phát hiện thay đổi hoặc báo lỗi do version. Hành vi khi bản ghi đã bị xóa còn phụ thuộc khả năng nhận diện detached entity và hợp đồng của provider.
+In particular, JPA `merge` is an operation on entity state. The ORM may need to read data first, detect changes, or raise an error due to version. Behavior when the record has already been deleted also depends on detached entity detection and the provider's contract.
 
-Không dùng “merge” làm tên chung cho mọi thao tác cập nhật ở JDBC hoặc MongoDB. Một câu lệnh `MERGE` của cơ sở dữ liệu cũng là khái niệm khác với `EntityManager.merge`.
+Do not use "merge" as a generic name for all update operations in JDBC or MongoDB. A database `MERGE` statement is also a different concept from `EntityManager.merge`.
 
-## 2. Ba lớp bằng chứng cần thu thập
+## 2. Three Layers of Evidence to Collect
 
 ```mermaid
 flowchart TD
-    A[Entity trước khi lưu] --> B[Chiến lược nhận diện trạng thái]
-    B --> C[Thao tác module chọn]
-    C --> D[API persistence hoặc ORM]
-    D --> E[Lệnh gửi đến store]
-    E --> F[Flush hoặc thực thi]
+    A[Entity before save] --> B[State detection strategy]
+    B --> C[Operation chosen by module]
+    C --> D[Persistence API or ORM]
+    D --> E[Command sent to store]
+    E --> F[Flush or execution]
     F --> G[Commit]
-    G --> H[Đọc lại bằng ngữ cảnh mới]
+    G --> H[Reload in a fresh context]
 ```
 
-Các store không có cùng mô hình flush. Sơ đồ thể hiện những ranh giới cần tìm, không bắt mọi module tuân theo lifecycle JPA.
+Stores do not share the same flush model. The diagram shows boundaries to look for, rather than forcing every module to follow the JPA lifecycle.
 
-### Lớp 1: quyết định nhận diện trạng thái
+### Layer 1: State Detection Decision
 
-Ghi lại ít nhất:
+Record at minimum:
 
-- Module repository thực sự dùng.
-- ID: kiểu khai báo và giá trị.
-- Version: kiểu khai báo và giá trị nếu có.
-- Entity có triển khai `Persistable` không.
-- Có custom repository, callback hoặc chiến lược nhận diện nào thay đổi hành vi không.
+- The repository module actually in use.
+- ID: declared type and value.
+- Version: declared type and value, if present.
+- Whether the entity implements `Persistable`.
+- Whether any custom repository, callback, or detection strategy alters behavior.
 
-Kết quả “mới” hoặc “không mới” thường được tính từ object và metadata. Nó chưa phải kết quả truy vấn sự tồn tại trong store.
+The "new" or "not new" result is usually computed from the object and metadata. It is not yet the result of querying existence in the store.
 
-### Lớp 2: nhánh persistence
+### Layer 2: Persistence Branch
 
-Xác định module gọi API nào. Với repository JPA tiêu chuẩn, mô hình giản lược là:
+Identify which API the module calls. For a standard JPA repository, the simplified model is:
 
 ```java
-// Mã khái niệm; lược bỏ chi tiết implementation và transaction.
+// Conceptual code; implementation and transaction details omitted.
 if (entityInformation.isNew(entity)) {
     entityManager.persist(entity);
     return entity;
@@ -60,55 +60,55 @@ if (entityInformation.isNew(entity)) {
 return entityManager.merge(entity);
 ```
 
-Không áp dụng đoạn mã này cho mọi module chỉ vì repository cùng kế thừa `CrudRepository`.
+Do not apply this snippet to every module just because repositories all extend `CrudRepository`.
 
-### Lớp 3: dữ liệu và transaction
+### Layer 3: Data and Transactions
 
-Quan sát lệnh thực tế, buộc những thao tác trì hoãn được thực thi khi cần, rồi đọc lại dữ liệu qua một ngữ cảnh không còn dựa vào instance cũ.
+Observe actual commands, force deferred operations to execute when needed, and reload data through a context that no longer relies on the old instance.
 
-Nếu chỉ thấy `save` trả về mà chưa flush hoặc commit, phép kiểm chứng có thể chưa đi qua thời điểm phát hiện lỗi.
+If you only observe `save` returning without flushing or committing, the check may not have crossed the point where errors surface.
 
-## 3. Chuẩn bị một phép kiểm chứng có thể diễn giải
+## 3. Preparing an Interpretable Verification
 
-Trước khi viết assertion, cần mô tả môi trường:
+Before writing assertions, describe the environment:
 
-| Thông tin | Vì sao ảnh hưởng kết quả |
+| Information | Why It Affects the Outcome |
 | --- | --- |
-| Module và implementation repository | Quyết định cách chuyển `save` thành thao tác store |
-| Provider hoặc driver | Có thể ảnh hưởng merge, batching, version và lỗi được trả về |
-| Loại store và cấu hình schema | Ràng buộc, kiểu ID và câu lệnh thực tế có thể khác |
-| Transaction manager | Quyết định ranh giới và loại tài nguyên được quản lý |
-| Mapping ID/version | Ảnh hưởng nhận diện entity mới và optimistic locking |
-| Callback, auditing, listener | Có thể thay đổi state trong quá trình lưu |
-| Cấu hình flush, write concern hoặc acknowledgement tương ứng | Ảnh hưởng thời điểm và mức xác nhận kết quả |
+| Module and repository implementation | Determines how `save` translates into store operations |
+| Provider or driver | Can affect merging, batching, versioning, and returned errors |
+| Store type and schema config | Constraints, ID types, and actual statements may differ |
+| Transaction manager | Determines boundaries and which resource types are managed |
+| ID/version mapping | Affects new-entity detection and optimistic locking |
+| Callbacks, auditing, listeners | Can mutate state during the save process |
+| Flush config, write concern, or corresponding acknowledgment | Affects timing and level of result confirmation |
 
-Dùng một store kiểm thử tách biệt và cấu hình đại diện cho môi trường cần xác nhận. Nếu chạy bằng một database khác loại, cần ghi rõ kết quả chỉ chứng minh hành vi trong môi trường đó.
+Use an isolated test store and configuration representative of the environment you need to confirm. If running against a different kind of database, explicitly note that the results prove behavior only in that environment.
 
-Không coi một repository mock là bằng chứng insert/update đã diễn ra. Mock có thể kiểm tra logic gọi collaborator, nhưng không thực thi mapping, constraint, transaction hay concurrency của store.
+Do not treat a mock repository as proof that insert/update occurred. Mocks can test collaborator call logic, but they do not execute mapping, constraints, transactions, or store concurrency.
 
-## 4. Ma trận tình huống tối thiểu
+## 4. Minimum Scenario Matrix
 
-Một ma trận nên tách dữ liệu trong bộ nhớ khỏi dữ liệu thực tế:
+A matrix should separate in-memory data from actual stored data:
 
-| Tình huống | Dữ liệu trong object | Dữ liệu trong store | Điều cần quan sát |
+| Scenario | Data in Object | Data in Store | What to Observe |
 | --- | --- | --- | --- |
-| Tạo mới thông thường | ID/version mang dấu hiệu mới | Chưa có bản ghi | Nhánh tạo mới, ID/version sau lưu |
-| ID được gán trước | ID khác null, version tùy thiết kế | Chưa có bản ghi | Chiến lược có nhận diện đúng ý định tạo mới không |
-| Cập nhật entity đã tải | ID/version hợp lệ | Có bản ghi | Đường update và dữ liệu thay đổi |
-| Lưu detached entity JPA | ID/version từ lần tải trước | Có bản ghi | Merge, instance trả về và version |
-| Version cũ | ID đúng, version lạc hậu | Bản ghi có version mới hơn | Optimistic locking khi thực thi |
-| Trùng ID ở đường insert | Entity được coi là mới | Đã có bản ghi cùng ID | Constraint hoặc lỗi tương ứng |
-| ID có giá trị nhưng bản ghi không còn | Entity được coi là không mới | Không có bản ghi | Lỗi, insert hoặc hành vi khác theo hợp đồng cụ thể |
-| Transaction rollback | Object có thể đã đổi ID/version | Không có thay đổi đã commit | Trạng thái store khác trạng thái trong bộ nhớ |
-| Lưu lần hai | Dùng kết quả lần lưu trước | Có bản ghi | Cờ new-state, version và hành vi tiếp theo |
+| Normal creation | ID/version carry newness signal | No record yet | Creation branch, ID/version after save |
+| Pre-assigned ID | Non-null ID, version per design | No record yet | Does the strategy detect creation intent properly? |
+| Updating a loaded entity | Valid ID/version | Record exists | Update path and modified data |
+| Saving a JPA detached entity | ID/version from prior load | Record exists | Merge, returned instance, and version |
+| Stale version | Right ID, outdated version | Record has newer version | Optimistic locking at execution |
+| Duplicate ID on insert path | Entity treated as new | Record with same ID already exists | Constraint or corresponding error |
+| ID has value yet record is gone | Entity treated as not new | No record | Error, insert, or other behavior per specific contract |
+| Transaction rollback | Object may have changed ID/version | No committed changes | Store state differs from in-memory state |
+| Second save | Uses result of previous save | Record exists | New-state flag, version, and subsequent behavior |
 
-Không điền sẵn “mọi hàng save đều thành công”. Một lỗi đúng hợp đồng cũng là kết quả kiểm chứng có giá trị.
+Do not pre-fill "every save row succeeds." A failure matching the contract is also a valuable verification result.
 
-## 5. Ví dụ JPA: mô hình dùng cho phép kiểm chứng
+## 5. JPA Example: Model Used for Verification
 
-Các đoạn sau dành cho ứng dụng Spring Boot đã cấu hình Spring Data JPA, entity scanning và repository scanning. Profile `repository-test` phải trỏ đến database kiểm thử riêng và chuẩn bị schema phù hợp. Ví dụ dùng JUnit Jupiter, Spring Test và namespace `jakarta.persistence`.
+The following snippets are for a Spring Boot application with Spring Data JPA, entity scanning, and repository scanning configured. The `repository-test` profile must point to a dedicated test database and prepare the appropriate schema. The example uses JUnit Jupiter, Spring Test, and the `jakarta.persistence` namespace.
 
-Mỗi kiểu public đặt trong file Java cùng tên, cùng package `com.example.stateprobe`.
+Each public type is placed in a Java file of the same name under package `com.example.stateprobe`.
 
 ### Entity
 
@@ -177,11 +177,11 @@ public interface ProbeItemRepository
 }
 ```
 
-ID và version đều dùng wrapper để biểu diễn trạng thái chưa được cấp giá trị. Với nhận diện mặc định của Spring Data JPA, nullable version có thể đóng vai trò quyết định entity mới.
+Both ID and version use wrappers to represent an unassigned state. With Spring Data JPA's default detection, the nullable version can serve to decide new entities.
 
-Ví dụ giả định repository dùng implementation JPA tiêu chuẩn, không ghi đè `save` bằng một fragment hoặc custom base class.
+The example assumes the repository uses the standard JPA implementation, without overriding `save` via a fragment or custom base class.
 
-## 6. Kiểm chứng tạo mới: lưu, flush, clear, đọc lại
+## 6. Verifying Creation: Save, Flush, Clear, Reload
 
 ```java
 package com.example.stateprobe;
@@ -216,7 +216,7 @@ class ProbeItemPersistenceIT {
 
         ProbeItem saved = repository.save(input);
 
-        // Hành vi mong đợi của nhánh persist trong repository JPA tiêu chuẩn.
+        // Expected behavior of the persist branch in a standard JPA repository.
         assertSame(input, saved);
         assertTrue(entityManager.contains(saved));
 
@@ -236,23 +236,23 @@ class ProbeItemPersistenceIT {
 }
 ```
 
-Ý nghĩa các bước:
+Meaning of the steps:
 
-1. Kiểm tra trạng thái đầu vào để tránh mapper hoặc constructor đã gán ID/version ngoài ý định.
-2. Lưu qua repository thật.
-3. `flush` buộc ORM đồng bộ những thay đổi đang trì hoãn trong persistence context.
-4. `clear` loại instance managed cũ khỏi first-level cache.
-5. Đọc lại để xác nhận dữ liệu không chỉ tồn tại trong object ban đầu.
+1. Check input state to ensure mappers or constructors did not unintentionally assign ID/version.
+2. Save through the real repository.
+3. `flush` forces the ORM to synchronize deferred changes in the persistence context.
+4. `clear` evicts old managed instances from the first-level cache.
+5. Reload to confirm data does not exist solely in the original object.
 
-`clear` không tự xóa second-level cache của provider. Nếu phép kiểm chứng cần chứng minh có một câu SELECT mới tới database, phải quan sát lệnh hoặc kiểm soát cache tương ứng.
+`clear` does not automatically clear the provider's second-level cache. If the test needs to prove a fresh SELECT hits the database, observe the statements or control the cache accordingly.
 
-Kiểm thử có `@Transactional` của Spring Test thường rollback khi kết thúc. Vì vậy, ví dụ xác nhận khả năng đồng bộ và đọc lại trong transaction; nó chưa phải bằng chứng dữ liệu đã tồn tại sau commit.
+Spring Test `@Transactional` tests normally roll back upon completion. Thus, the example verifies synchronization and reloading within the transaction; it is not yet proof that data persists after commit.
 
-Không assert ID phải là `1L` hoặc version đầu tiên phải là một con số cố định nếu hợp đồng cần kiểm tra không yêu cầu điều đó. Sequence, dữ liệu fixture và provider có thể làm các giả định ấy không còn đúng.
+Do not assert that the ID must be `1L` or that the first version must be a fixed number if the contract under test does not require it. Sequences, fixture data, and providers can invalidate those assumptions.
 
-## 7. Kiểm chứng update của managed entity
+## 7. Verifying Update of a Managed Entity
 
-Thêm phương thức sau vào lớp kiểm thử transactional ở phần trước:
+Add the following method to the transactional test class in the previous section:
 
 ```java
 @Test
@@ -271,7 +271,7 @@ void updatesManagedItemAndAdvancesVersion() {
 
     managed.rename("after");
 
-    // Không gọi save ở đây: đang kiểm chứng dirty checking của JPA.
+    // Do not call save here: testing JPA dirty checking.
     entityManager.flush();
 
     Long newVersion = managed.getVersion();
@@ -287,22 +287,22 @@ void updatesManagedItemAndAdvancesVersion() {
 }
 ```
 
-Phép kiểm chứng này cho thấy:
+This verification demonstrates:
 
-- Entity được tải trong transaction vẫn managed.
-- ORM có thể nhận ra thay đổi mà không cần gọi lại repository `save`.
-- Version số tăng khi cập nhật có thay đổi trong ví dụ.
-- Dữ liệu đọc lại khớp với trạng thái đã được flush.
+- An entity loaded in a transaction remains managed.
+- The ORM can detect changes without needing to call repository `save` again.
+- The numeric version advances on an update with changes in the example.
+- Reloaded data matches the flushed state.
 
-Dirty checking là khả năng của ORM trong ngữ cảnh JPA này. Không chuyển nguyên assertion “không gọi save vẫn lưu” sang aggregate Spring Data JDBC hoặc document thông thường.
+Dirty checking is a capability of the ORM in this JPA context. Do not transfer the assertion "saves without calling save" verbatim to Spring Data JDBC aggregates or ordinary documents.
 
-Nếu muốn kiểm chứng riêng `repository.save(managed)`, hãy viết một tình huống có tên và mục tiêu khác. Đừng trộn việc chứng minh dirty checking với việc chứng minh nhánh `save` chọn `merge`.
+If you want to verify `repository.save(managed)` separately, write a test case with a different name and goal. Do not mix proving dirty checking with proving which branch `save` selects for `merge`.
 
-## 8. Kiểm chứng merge của detached entity
+## 8. Verifying Merge of a Detached Entity
 
-Detached entity đã từng được quản lý nhưng hiện không còn thuộc persistence context đang dùng.
+A detached entity was previously managed, yet no longer belongs to the active persistence context.
 
-Thêm phương thức sau vào cùng lớp kiểm thử:
+Add the following method to the same test class:
 
 ```java
 @Test
@@ -340,30 +340,30 @@ void mergesDetachedStateIntoAnotherManagedInstance() {
 }
 ```
 
-Đối với nhánh merge JPA, đối tượng đầu vào detached không tự trở thành managed. Trạng thái của nó được hợp nhất vào một instance managed khác được trả về.
+For the JPA merge branch, the detached input object does not itself become managed. Its state is merged into another managed instance that gets returned.
 
-Do đó, sau:
+Therefore, after:
 
 ```java
 ProbeItem merged = repository.save(detached);
 ```
 
-hãy tiếp tục làm việc với `merged` nếu cần thay đổi trong persistence context đó. Không giả định các thay đổi tiếp theo lên `detached` sẽ tự được dirty checking theo dõi.
+continue working with `merged` if further changes are needed in that persistence context. Do not assume subsequent changes to `detached` will be tracked automatically by dirty checking.
 
-Assertion về instance kết hợp với trạng thái managed và dữ liệu đọc lại là bằng chứng mạnh hơn việc chỉ nhìn tên `save`. Tuy nhiên, nếu cần xác nhận chính xác API nào được gọi, vẫn phải quan sát tại điểm gọi `EntityManager` hoặc kiểm tra dispatch của implementation đang dùng.
+Assertions on instances combined with managed state and reloaded data are stronger evidence than merely checking the name `save`. However, if you need to confirm exactly which API is called, you must still observe at the `EntityManager` call site or inspect the active implementation's dispatch.
 
-## 9. Khi nào cần kiểm chứng commit thật?
+## 9. When Do You Need to Verify a Real Commit?
 
-Flush và commit khác nhau:
+Flush and commit differ:
 
-| Ranh giới | Điều đã xảy ra | Điều chưa được bảo đảm |
+| Boundary | What Has Happened | What Is Not Yet Guaranteed |
 | --- | --- | --- |
-| `save` trả về | Repository đã thực hiện phần công việc đồng bộ của lời gọi | Mọi SQL đã chạy và transaction đã commit |
-| `flush` hoàn tất | Các thay đổi cần đồng bộ đã được gửi theo cơ chế ORM | Transaction không thể rollback nữa |
-| Commit hoàn tất | Transaction đã kết thúc thành công theo tài nguyên đang dùng | Mọi hệ thống bên ngoài đều đã nhận hiệu ứng |
-| Đọc bằng transaction mới | Quan sát dữ liệu ngoài persistence context ban đầu | Tự loại bỏ mọi ảnh hưởng cache hoặc replica nếu có |
+| `save` returns | Repository completed the synchronous portion of the call | All SQL has run and the transaction has committed |
+| `flush` finishes | Changes needing synchronization were sent per ORM mechanism | Transaction can no longer roll back |
+| Commit finishes | Transaction completed successfully across active resources | Every external system has already received the effects |
+| Read in a new transaction | Observes data outside the original persistence context | Automatically eliminates all cache or replica effects if present |
 
-Để kiểm chứng sau commit, có thể dùng một lớp kiểm thử riêng không có transaction bao ngoài và điều khiển từng transaction bằng `TransactionTemplate`.
+To verify after commit, use a separate test class without an enclosing transaction and control each transaction with `TransactionTemplate`.
 
 ```java
 package com.example.stateprobe;
@@ -411,160 +411,160 @@ class ProbeItemCommitIT {
 }
 ```
 
-Ví dụ giả định `transactionManager` là manager JPA phù hợp. Nếu ứng dụng có nhiều manager, phải chọn rõ bean bằng cấu hình hoặc qualifier tương ứng.
+The example assumes `transactionManager` is the appropriate JPA manager. If the application has multiple managers, explicitly select the bean via configuration or the appropriate qualifier.
 
-Lớp này không có `@Transactional` bao ngoài. Vì thế, hai lời gọi `TransactionTemplate` tạo các ranh giới độc lập trong điều kiện thông thường của ví dụ.
+This class has no enclosing `@Transactional`. Thus, the two `TransactionTemplate` calls create independent boundaries under the example's normal conditions.
 
-Nếu thêm một transaction bao ngoài rồi để propagation mặc định, các khối có thể tham gia cùng transaction và làm mất mục tiêu kiểm chứng sau commit.
+If you add an enclosing transaction and leave default propagation, the blocks may join the same transaction and defeat the goal of post-commit verification.
 
-Dọn dữ liệu bằng ID vừa tạo giúp giữ phép kiểm chứng độc lập. Database và profile phải dành cho kiểm thử vì dữ liệu ở đây được commit thật.
+Cleaning up data by the newly created ID keeps the test isolated. The database and profile must be dedicated to testing because data here is actually committed.
 
-## 10. Kiểm chứng optimistic locking bằng hai phiên bản trạng thái
+## 10. Verifying Optimistic Locking with Two State Versions
 
-Một phép kiểm chứng version có ý nghĩa cần tạo ra hai trạng thái không cùng được tự động đồng bộ bởi một persistence context.
+A meaningful version test needs to produce two states that are not automatically synchronized together by one persistence context.
 
-Lịch thực thi:
+Execution schedule:
 
 ```text
-Transaction A: tạo bản ghi và commit, version = v
+Transaction A: creates record and commits, version = v
 
-Transaction B: tải bản ghi thành snapshot S, kết thúc transaction
-               S lúc này detached, vẫn mang version v
+Transaction B: loads record as snapshot S, ends transaction
+               S is now detached, still carrying version v
 
-Transaction C: tải bản ghi, sửa và commit, version tăng thành v'
+Transaction C: loads record, edits and commits, version increments to v'
 
-Transaction D: lưu S với version v
-               → kỳ vọng optimistic locking từ chối trạng thái cũ
+Transaction D: saves S with version v
+               → expects optimistic locking to reject the stale state
 ```
 
-Không dùng hai biến trỏ đến cùng một managed instance rồi gọi đó là “hai người dùng cập nhật đồng thời”. Chúng có thể chỉ là một object trong first-level cache.
+Do not use two variables pointing to the same managed instance and call that "two users updating concurrently." They may just be the same object in the first-level cache.
 
-Khi viết assertion:
+When writing assertions:
 
-- Buộc thao tác đi tới thời điểm provider/store kiểm tra version.
-- Xác định lỗi được bộc lộ tại merge, flush hay commit.
-- Với repository Spring đã dịch ngoại lệ, có thể kiểm tra nhóm `OptimisticLockingFailureException` thay vì khóa vào một lỗi SQL của vendor.
-- Sau transaction lỗi, đọc lại bằng transaction mới và xác nhận dữ liệu của lần cập nhật thành công vẫn được giữ.
-- Không tái sử dụng persistence context đã lỗi để thực hiện các assertion tiếp theo.
+- Drive the operation to the point where the provider/store checks version.
+- Identify whether the error surfaces at merge, flush, or commit.
+- With Spring repositories that translate exceptions, you can check the `OptimisticLockingFailureException` family instead of locking onto a vendor SQL error.
+- After the failed transaction, reload in a new transaction and confirm the successful update's data is still intact.
+- Do not reuse the failed persistence context for subsequent assertions.
 
-Không “sửa” bài kiểm chứng bằng cách xóa version của snapshot cũ. Việc đó có thể thay đổi nhận diện trạng thái hoặc phá mất thông tin cần để phát hiện xung đột.
+Do not "fix" the test by clearing the old snapshot's version. Doing so can alter state detection or destroy the information needed to detect conflicts.
 
-## 11. Quan sát đúng điểm: log SQL chưa đủ để phân biệt persist và merge
+## 11. Observe at the Right Point: SQL Logs Alone Cannot Distinguish persist from merge
 
-Các loại quan sát cung cấp bằng chứng khác nhau:
+Different observation tools provide different evidence:
 
-| Công cụ hoặc điểm quan sát | Có thể cho biết | Không tự chứng minh |
+| Tool or Observation Point | Can Show | Does Not Prove on Its Own |
 | --- | --- | --- |
-| Log ứng dụng trước `save` | ID, version, cờ trạng thái đầu vào | Repository thực sự gọi thao tác nào |
-| Trace hoặc instrumentation tại `EntityManager` | Có lời gọi `persist` hay `merge` | Transaction chắc chắn đã commit |
-| SQL logging hoặc datasource instrumentation | SQL được gửi và parameter phù hợp | SQL đó bắt nguồn từ API JPA nào |
-| ORM statistics | Một số số liệu entity/statement theo provider | Mọi chi tiết nghiệp vụ và tính đúng của dữ liệu |
-| Đọc lại bằng ngữ cảnh mới | Kết quả persistence quan sát được | Không có thao tác thừa hoặc nhánh sai đã bị che khuất |
-| Assertion sau commit | Trạng thái đã commit trong phạm vi kiểm chứng | Toàn bộ hệ phân tán cùng nhất quán |
+| Application log before `save` | Input ID, version, state flag | Which operation the repository actually calls |
+| Trace or instrumentation at `EntityManager` | Whether `persist` or `merge` was called | That the transaction definitely committed |
+| SQL logging or datasource instrumentation | SQL sent and matching parameters | Which JPA API originated that SQL |
+| ORM statistics | Some entity/statement counts per provider | All business details and data correctness |
+| Reloading in a fresh context | Observable persistence result | That no extra operations or wrong branches were masked |
+| Post-commit assertion | Committed state within test scope | That the entire distributed system is consistent |
 
-Một câu INSERT không chứng minh repository đã gọi `persist`: một đường merge trong một số tình huống cũng có thể dẫn đến tạo mới. Một câu SELECT trước UPDATE cũng không đủ để kết luận chính xác mọi quyết định nội bộ.
+An INSERT statement does not prove the repository called `persist`: a merge path in some situations can also lead to creating a new row. A SELECT statement before an UPDATE is also not enough to deduce every internal decision accurately.
 
-Nếu dùng spy hoặc interceptor, nó phải nằm đúng trên đối tượng mà repository thật sử dụng. Spy một `EntityManager` khác hoặc một instance repository tự tạo ngoài context có thể cho kết quả không liên quan đến đường thực thi thực tế.
+If using a spy or interceptor, it must wrap the exact object used by the real repository. Spying on a different `EntityManager` or a manually created repository instance outside the context can yield results unrelated to the real execution path.
 
-Khi chỉ cần bảo đảm hành vi nghiệp vụ, ưu tiên assertion về dữ liệu và lỗi mong đợi. Chỉ khóa vào chính xác số câu SQL khi số lượng đó là yêu cầu hiệu năng cần kiểm soát, đã xét đến provider và cấu hình.
+When you only need to guarantee business behavior, prefer assertions on data and expected errors. Only lock onto exact SQL statement counts when that count is a performance requirement you need to control, taking provider and configuration into account.
 
-## 12. Điều chỉnh phép kiểm chứng theo module
+## 12. Adapting Verification per Module
 
 ### 12.1. Spring Data JDBC
 
-Spring Data JDBC quản lý aggregate theo mô hình của module, không dựa vào persistence context và dirty checking kiểu JPA.
+Spring Data JDBC manages aggregates according to the module's model, without relying on a JPA-style persistence context and dirty checking.
 
-Các điểm cần kiểm chứng:
+Points to verify:
 
-- ID/version quyết định aggregate được xem là mới ra sao.
-- `save` của aggregate dẫn đến thao tác nào trên root và các thành phần.
-- Trường hợp update không khớp bản ghi được module xử lý thế nào.
-- Version có tham gia điều kiện cập nhật và phát hiện xung đột không.
-- Toàn bộ thay đổi aggregate có nằm trong transaction phù hợp không.
+- How ID/version determines whether an aggregate is considered new.
+- Which operations on the root and components result from saving the aggregate.
+- How the module handles an update matching no record.
+- Whether version participates in update conditions and conflict detection.
+- Whether all aggregate changes sit inside an appropriate transaction.
 
-Không chỉ quan sát một câu UPDATE của bảng root rồi kết luận không có thao tác khác. Một aggregate có collection hoặc thành phần phụ có thể dẫn đến nhiều lệnh theo chiến lược persistence của module.
+Do not look only at one UPDATE statement on the root table and conclude no other operations happened. An aggregate with collections or child components may issue multiple commands per the module's persistence strategy.
 
-Nếu dùng API insert/update tường minh của template hoặc aggregate operations, hãy kiểm chứng hợp đồng của API đó riêng với repository `save`.
+If using explicit insert/update APIs on template or aggregate operations, verify that API's contract separately from repository `save`.
 
 ### 12.2. Spring Data MongoDB
 
-Trong MongoDB, cần xem xét document ID, version, replacement/update và khả năng upsert của đúng đường thao tác.
+In MongoDB, examine the document ID, version, replacement/update, and upsert capability of the exact operation path.
 
-Một số đường `save` có thể dùng hành vi upsert; khi có version, đường ghi và kiểm tra xung đột có thể khác. Không suy ra “ID đã có nên chỉ update” từ quy tắc JPA.
+Some `save` paths may use upsert behavior; when version is present, the write path and conflict checks may differ. Do not infer "ID already present so update only" from JPA rules.
 
-Các bằng chứng nên gồm:
+Evidence should include:
 
-- Document trong collection trước và sau thao tác.
-- Command thực tế nếu cần phân biệt insert, replace hoặc update.
-- Có bật upsert cho command đó không.
-- Điều kiện version có trong thao tác ghi không.
-- Mức acknowledgement/write concern đủ để quan sát lỗi mà bài kiểm chứng kỳ vọng không.
+- The document in the collection before and after the operation.
+- The actual command if you need to distinguish insert, replace, or update.
+- Whether upsert is enabled on that command.
+- Whether the version condition is included in the write operation.
+- Whether the acknowledgment/write concern level is sufficient to observe errors the test expects.
 
-Đọc được object trả về từ repository chưa chắc chứng minh server đã xác nhận theo mức mà ứng dụng cần. Hợp đồng xác nhận của driver/store là một phần của phép kiểm chứng.
+Receiving an object back from the repository does not necessarily prove the server acknowledged at the level the application needs. Driver/store acknowledgment contracts are part of verification.
 
-### 12.3. Module reactive
+### 12.3. Reactive Modules
 
-Publisher chưa được subscribe thì thao tác reactive có thể chưa chạy.
+If a publisher has not been subscribed to, the reactive operation may not have executed yet.
 
 ```java
-// Chỉ tạo pipeline chưa phải bằng chứng đã ghi dữ liệu.
+// Creating the pipeline alone is not proof that data was written.
 Mono<ProbeDocument> result = reactiveRepository.save(document);
 ```
 
-Trong kiểm thử reactive, phải subscribe và xác nhận tín hiệu kết thúc bằng công cụ phù hợp, chẳng hạn `StepVerifier`. Lỗi có thể đến dưới dạng error signal khi thực thi.
+In reactive tests, you must subscribe and assert completion signals with an appropriate tool, such as `StepVerifier`. Errors may arrive as error signals at execution time.
 
-Transaction reactive gắn với execution context của pipeline. Không đặt một transaction imperative bên ngoài rồi mặc định nó bao phủ cùng tài nguyên reactive.
+Reactive transactions tie to the pipeline's execution context. Do not place an imperative transaction outside and assume it covers the same reactive resource.
 
-Không thêm `.block()` vào code nghiệp vụ chỉ để làm phép kiểm chứng giống imperative. Hãy kiểm chứng theo mô hình thực thi thật của ứng dụng.
+Do not add `.block()` to business code just to make verification look imperative. Verify according to the application's actual execution model.
 
-## 13. Những sai lầm làm kết quả kiểm chứng thiếu giá trị
+## 13. Mistakes That Devalue Verification Results
 
-| Sai lầm | Vì sao gây hiểu nhầm | Điều chỉnh |
+| Mistake | Why It Misleads | Correction |
 | --- | --- | --- |
-| Chỉ assert `save` trả về khác null | Có thể chưa thực thi thao tác bị trì hoãn | Kiểm tra dữ liệu, flush hoặc hoàn tất pipeline phù hợp |
-| Đọc lại trong cùng persistence context mà không xét cache | Có thể nhận lại object cũ | Clear hoặc dùng ngữ cảnh mới và quan sát phù hợp |
-| Thấy UPDATE rồi gọi đó là merge | Trộn API entity với lệnh store | Tách quan sát API và SQL |
-| Dùng mock repository để kết luận insert thành công | Không có mapping hoặc store thật | Dùng integration test cho persistence |
-| Dùng database thay thế rồi khái quát cho môi trường khác | Cú pháp, constraint và provider có thể khác | Ghi rõ phạm vi và kiểm chứng trên cấu hình đại diện |
-| Assert lỗi chỉ tại dòng `save` | Lỗi có thể xảy ra lúc flush/commit | Đặt assertion quanh ranh giới thực thi cần thiết |
-| Dùng lại object sau rollback mà không đánh giá trạng thái | ID/version/cờ trong bộ nhớ có thể đã đổi | Tạo hoặc tải lại trạng thái theo thiết kế retry |
-| Kiểm tra existence rồi cho rằng hết race condition | Dữ liệu có thể đổi giữa hai thao tác | Dùng constraint và cơ chế concurrency của store |
-| Khởi tạo entity với wrapper version bằng zero ngoài ý định | Có thể thay đổi nhận diện entity mới | Giữ đúng ngữ nghĩa null/zero và fixture |
+| Only asserting `save` returns non-null | Deferred operations may not have executed yet | Check data, flush, or complete the pipeline appropriately |
+| Reloading in the same persistence context without considering cache | May return the old object back | Clear or use a fresh context and observe properly |
+| Seeing UPDATE and calling it merge | Mixes entity API with store command | Separate API observation from SQL observation |
+| Using a mock repository to conclude insert succeeded | No real mapping or store involved | Use integration tests for persistence |
+| Using a substitute database and generalizing to another environment | Syntax, constraints, and providers may differ | State scope clearly and test on representative config |
+| Asserting error only at the `save` line | Error may occur at flush/commit | Place assertions around the required execution boundary |
+| Reusing an object after rollback without evaluating state | In-memory ID/version/flag may have changed | Reconstruct or reload state per retry design |
+| Checking existence and assuming race conditions are gone | Data can change between two operations | Use store constraints and concurrency mechanisms |
+| Unintentionally initializing entity with wrapper version equal to zero | Can alter new-entity detection | Preserve proper null/zero semantics and fixtures |
 
-Một bài kiểm chứng tốt phải thất bại khi hành vi cần bảo đảm bị thay đổi. Nếu thay nhánh persistence hoặc bỏ version mà các assertion vẫn luôn xanh, cần xem lại bằng chứng đang thu thập.
+A good verification test must fail when the guaranteed behavior is altered. If changing the persistence branch or removing version still leaves assertions green, re-examine the evidence being collected.
 
-## 14. Bài thực hành và cách ghi kết quả
+## 14. Hands-On Exercise and How to Record Results
 
-Chọn một repository thật trong module đang dùng và thực hiện ba tình huống:
+Pick a real repository in the active module and run three scenarios:
 
-1. Tạo mới với ID/version mang dấu hiệu mới.
-2. Cập nhật một đối tượng đã được lưu và tải lại.
-3. Ghi bằng một trạng thái cũ sau khi dữ liệu đã được cập nhật bởi một transaction khác.
+1. Create new with ID/version carrying the newness signal.
+2. Update an object that has been persisted and reloaded.
+3. Write using a stale state after data was updated by another transaction.
 
-Với JPA, bổ sung tình huống detached merge và phân biệt instance đầu vào với instance trả về. Với JDBC hoặc MongoDB, chọn thao tác tương ứng theo mô hình của module thay vì gọi nó là merge.
+With JPA, add a detached merge scenario and distinguish the input instance from the returned instance. With JDBC or MongoDB, choose the corresponding operation per the module's model rather than calling it merge.
 
-Có thể ghi kết quả theo mẫu:
+You can record results using a template:
 
 ```text
 Module:
-Provider/driver và store:
+Provider/driver and store:
 Repository implementation:
-Entity và mapping ID/version:
+Entity and ID/version mapping:
 
-Trạng thái đầu vào:
-Dữ liệu store trước thao tác:
-Chiến lược nhận diện:
-API/thao tác được quan sát:
+Input state:
+Store data before operation:
+Detection strategy:
+Observed API/operation:
 
-Ranh giới thực thi: flush / hoàn tất publisher / commit
-Dữ liệu đọc lại:
-ID/version sau thao tác:
-Ngoại lệ hoặc tín hiệu lỗi nếu có:
+Execution boundary: flush / publisher completion / commit
+Reloaded data:
+ID/version after operation:
+Exception or error signal if any:
 
-Kết luận:
-Phạm vi chưa được kiểm chứng:
+Conclusion:
+Scope not yet verified:
 ```
 
-Kết luận nên cụ thể, chẳng hạn: “Với repository JPA tiêu chuẩn và mapping này, nullable version dẫn entity mới vào nhánh persist; dữ liệu được flush và đọc lại đúng; kiểm thử transactional vẫn rollback ở cuối.” Không mở rộng thành “mọi `save` đều insert khi ID null”.
+The conclusion should be specific, for example: "With the standard JPA repository and this mapping, the nullable version routes a new entity into the persist branch; data is flushed and reloaded accurately; transactional test still rolls back at the end." Do not generalize to "every `save` inserts when ID is null."
 
-Kiểm chứng insert/update/merge có giá trị khi nối được metadata, quyết định của module và kết quả store. Nhờ đó, các abstraction chung của Spring Data có thể được sử dụng đúng mà không che mất khả năng và giới hạn của công nghệ persistence bên dưới.
+Verifying insert/update/merge is valuable when it connects metadata, module decisions, and store outcomes. That way, Spring Data's shared abstractions can be used properly without obscuring the capabilities and limits of the underlying persistence technology.

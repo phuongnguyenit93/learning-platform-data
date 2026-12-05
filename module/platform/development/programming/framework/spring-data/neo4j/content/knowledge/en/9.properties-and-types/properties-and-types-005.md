@@ -1,22 +1,22 @@
-# Enum, UUID, BigDecimal và lựa chọn biểu diễn phù hợp
+# Enum, UUID, BigDecimal, and Choosing the Right Representation
 
-## Mục tiêu
+## Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao Enum, UUID và BigDecimal cần được cân nhắc khi lưu thành property trong Neo4j.
-- Chọn cách biểu diễn ổn định cho enum thay vì phụ thuộc vào thứ tự hằng số.
-- Lưu UUID dưới dạng chuỗi và chuyển đổi qua lại với kiểu UUID trong Java.
-- Lưu BigDecimal chính xác bằng chuỗi thập phân hoặc số nguyên đã nhân theo scale.
-- Đăng ký custom converter trong Spring Data Neo4j và chọn biểu diễn phù hợp với truy vấn, index và yêu cầu nghiệp vụ.
+- Explain why Enum, UUID, and BigDecimal require careful consideration when stored as properties in Neo4j.
+- Choose a stable representation for enums instead of relying on constant ordinals.
+- Store UUIDs as strings and convert back and forth with the Java UUID type.
+- Store BigDecimal accurately using decimal strings or scaled integers.
+- Register custom converters in Spring Data Neo4j and choose representations suited to queries, indexes, and business requirements.
 
-## 1. Neo4j property và kiểu dữ liệu Java
+## 1. Neo4j Properties and Java Data Types
 
-Java có nhiều kiểu dữ liệu phong phú, nhưng Neo4j property model chỉ hỗ trợ một tập kiểu giá trị nhất định. Những kiểu thường gặp gồm chuỗi, boolean, các kiểu số nguyên và số thực, một số kiểu ngày giờ, duration, point và các mảng tương ứng. Một property không thể lưu tùy ý mọi object Java.
+Java has many rich data types, whereas the Neo4j property model only supports a specific set of value types. Common types include strings, booleans, integer and floating-point numbers, several date/time types, durations, points, and corresponding arrays. A property cannot arbitrarily store any Java object.
 
-Vì vậy, khi domain model sử dụng Enum, UUID hoặc BigDecimal, cần xác định kiểu giá trị thực sự được ghi vào node. Spring Data Neo4j (SDN) sử dụng hệ thống conversion để chuyển đổi giữa kiểu Java và kiểu property mà Neo4j Driver hỗ trợ.
+Therefore, when a domain model uses Enum, UUID, or BigDecimal, you must decide the actual value type written to the node. Spring Data Neo4j (SDN) uses a conversion system to convert between Java types and property types supported by the Neo4j Driver.
 
-Ví dụ, một hóa đơn có thể chứa:
+For example, an invoice might contain:
 
 ~~~java
 public class Invoice {
@@ -26,17 +26,17 @@ public class Invoice {
 }
 ~~~
 
-Các kiểu trên có ý nghĩa tốt trong Java:
+The types above have strong semantics in Java:
 
-- OrderStatus giới hạn trạng thái vào một tập giá trị hợp lệ.
-- UUID cung cấp định danh có xác suất trùng lặp cực thấp.
-- BigDecimal biểu diễn số thập phân chính xác, phù hợp với tiền và phép tính decimal.
+- OrderStatus restricts status to a valid set of values.
+- UUID provides an identifier with an extremely low collision probability.
+- BigDecimal represents exact decimal numbers, suitable for money and decimal calculations.
 
-Nhưng chúng không phải ba kiểu property native giống như String, Long hay Boolean. Cần có cách chuyển đổi rõ ràng để dữ liệu được lưu ổn định và đọc lại đúng nghĩa.
+However, they are not native property types like String, Long, or Boolean. Explicit conversion is required so data is stored stably and read back with its intended meaning.
 
-## 2. Enum: lưu mã nghiệp vụ ổn định
+## 2. Enum: Storing Stable Business Codes
 
-Enum thường biểu diễn một tập lựa chọn hữu hạn, chẳng hạn trạng thái đơn hàng, loại tài khoản hoặc mức độ ưu tiên.
+Enums typically represent a finite set of choices, such as order status, account type, or priority level.
 
 ~~~java
 public enum OrderStatus {
@@ -46,7 +46,7 @@ public enum OrderStatus {
 }
 ~~~
 
-Một cách lưu phổ biến là chuyển enum thành chuỗi. Ví dụ:
+A common storage approach is converting the enum to a string. Example:
 
 ~~~text
 (:Order {
@@ -55,11 +55,11 @@ Một cách lưu phổ biến là chuyển enum thành chuỗi. Ví dụ:
 })
 ~~~
 
-Chuỗi dễ đọc khi kiểm tra dữ liệu trực tiếp bằng Cypher. Tuy nhiên, nếu lưu bằng tên hằng số Java, việc đổi tên hằng số có thể ảnh hưởng dữ liệu đã lưu. Nếu lưu bằng ordinal (vị trí 0, 1, 2), việc thêm hoặc sắp xếp lại hằng số có thể làm các bản ghi cũ mang ý nghĩa khác.
+Strings are easy to read when inspecting data directly with Cypher. However, if stored by Java constant name, renaming a constant can affect stored data. If stored by ordinal (positions 0, 1, 2), adding or reordering constants can give old records a different meaning.
 
-### Dùng mã ổn định thay cho ordinal
+### Using Stable Codes Instead of Ordinals
 
-Có thể gắn mã nghiệp vụ riêng cho mỗi hằng số:
+You can attach a dedicated business code to each constant:
 
 ~~~java
 public enum OrderStatus {
@@ -88,11 +88,11 @@ public enum OrderStatus {
 }
 ~~~
 
-Mã pending, paid và cancelled được xem như một phần của schema dữ liệu. Có thể đổi tên hằng số Java mà vẫn giữ mã đã lưu. Nếu cần đổi mã, hãy xem đó là một thay đổi dữ liệu và có kế hoạch chuyển đổi các node hiện có.
+The codes pending, paid, and cancelled are treated as part of the data schema. Java constant names can be refactored while keeping stored codes intact. If a code itself must change, treat it as a data change and plan a migration for existing nodes.
 
-### Đăng ký converter cho Enum
+### Registering Converters for Enum
 
-SDN hỗ trợ custom conversion thông qua Neo4jConversions. Có thể viết converter chiều ghi và chiều đọc:
+SDN supports custom conversions via Neo4jConversions. You can write writing and reading converters:
 
 ~~~java
 @WritingConverter
@@ -118,15 +118,15 @@ public class OrderStatusReadConverter
 }
 ~~~
 
-Converter ghi biến enum thành chuỗi mã. Converter đọc nhận chuỗi từ Neo4j và khôi phục enum tương ứng. Việc tách hai chiều giúp ý nghĩa chuyển đổi rõ ràng, đặc biệt khi có nhiều kiểu Java cùng được chuyển thành chuỗi.
+The writing converter turns the enum into a code string. The reading converter receives the string from Neo4j and restores the corresponding enum. Separating both directions keeps conversion semantics explicit, especially when multiple Java types are converted to strings.
 
-Nếu dữ liệu có thể chứa mã trạng thái mới hơn phiên bản ứng dụng hiện tại, fromCode có thể cần chiến lược tương thích như giá trị UNKNOWN, hoặc ứng dụng phải từ chối đọc để phát hiện dữ liệu chưa được hỗ trợ. Chọn hành vi theo yêu cầu nghiệp vụ; không âm thầm đổi mã không nhận diện thành một trạng thái hợp lệ khác.
+If data may contain status codes newer than the current application version, fromCode may need a compatibility strategy such as an UNKNOWN value, or the application must reject reading it to detect unsupported data. Choose the behavior according to business requirements; do not silently map an unrecognized code to another valid status.
 
-## 3. UUID: lưu chuỗi định danh chuẩn
+## 3. UUID: Storing Standard Identifier Strings
 
-UUID là kiểu định danh 128 bit được Java cung cấp qua java.util.UUID. Neo4j không có property scalar riêng mang kiểu UUID. Cách biểu diễn dễ tương tác nhất là lưu UUID thành chuỗi chuẩn.
+UUID is a 128-bit identifier type provided in Java by java.util.UUID. Neo4j has no separate scalar property of type UUID. The most interoperable representation is storing UUID as a standard string.
 
-Ví dụ:
+Example:
 
 ~~~text
 (:Customer {
@@ -135,9 +135,9 @@ Ví dụ:
 })
 ~~~
 
-Chuỗi do UUID.toString() tạo ra có dạng chuẩn gồm các nhóm ký tự hex phân tách bằng dấu gạch ngang. Khi đọc, UUID.fromString() chuyển chuỗi trở lại kiểu UUID.
+The string produced by UUID.toString() has the standard format of hex character groups separated by hyphens. When reading, UUID.fromString() converts the string back to the UUID type.
 
-Converter chiều ghi:
+Writing converter:
 
 ~~~java
 @WritingConverter
@@ -151,7 +151,7 @@ public class UuidWriteConverter
 }
 ~~~
 
-Converter chiều đọc:
+Reading converter:
 
 ~~~java
 @ReadingConverter
@@ -165,7 +165,7 @@ public class UuidReadConverter
 }
 ~~~
 
-Trong domain entity, thuộc tính vẫn có thể dùng UUID:
+In the domain entity, the property can still use UUID:
 
 ~~~java
 @Node("Customer")
@@ -180,36 +180,36 @@ public class Customer {
 }
 ~~~
 
-Ở đây customerId là định danh node do ứng dụng quản lý, còn externalId là một UUID được lưu dưới dạng chuỗi thông qua converter. Phân biệt hai vai trò này giúp tránh nhầm UUID của hệ thống bên ngoài với định danh kỹ thuật của node.
+Here customerId is the application-managed node identifier, while externalId is a UUID stored as a string through a converter. Distinguishing these two roles prevents confusing an external system's UUID with the technical identifier of the node.
 
-### Khi nào nên dùng chuỗi UUID?
+### When Should UUID Strings Be Used?
 
-Chuỗi UUID phù hợp khi:
+UUID strings are suitable when:
 
-- Cần truyền ID qua REST API, message hoặc log.
-- Cần tìm kiếm bằng phép so sánh bằng.
-- Muốn đọc và kiểm tra dữ liệu trực tiếp bằng Cypher.
-- Cần chia sẻ định danh giữa nhiều dịch vụ hoặc hệ thống.
+- IDs need to be passed across REST APIs, messages, or logs.
+- Lookups are performed using equality comparisons.
+- You want to read and inspect data directly in Cypher.
+- Identifiers need to be shared across multiple services or systems.
 
-Có thể tạo index hoặc uniqueness constraint cho property UUID nếu nghiệp vụ yêu cầu tra cứu nhanh và không cho phép trùng lặp. Hãy bảo đảm dữ liệu được chuẩn hóa cùng một định dạng; không trộn chuỗi UUID chuẩn với chuỗi viết tùy ý.
+You can create an index or uniqueness constraint on the UUID property if business rules require fast lookups and disallow duplicates. Ensure data is normalized to a single format; do not mix standard UUID strings with arbitrarily formatted strings.
 
-Không nên dùng chuỗi UUID như một giá trị số để sắp xếp theo thời gian. UUID thông thường không đảm bảo thứ tự thời gian có ý nghĩa nghiệp vụ; nếu cần thời điểm tạo, hãy lưu thêm property thời gian riêng.
+Do not use UUID strings as numeric values for chronological sorting. Standard UUIDs do not guarantee business-meaningful time ordering; if creation timestamps are needed, store a separate temporal property.
 
-## 4. BigDecimal: giữ độ chính xác thập phân
+## 4. BigDecimal: Preserving Decimal Precision
 
-BigDecimal thường được dùng cho tiền, thuế, tỷ lệ và các đại lượng cần kiểm soát độ chính xác thập phân.
+BigDecimal is commonly used for money, taxes, rates, and quantities requiring exact decimal precision control.
 
 ~~~java
 BigDecimal total = new BigDecimal("1250.75");
 ~~~
 
-Nên tạo giá trị từ chuỗi thập phân hoặc từ một nguồn decimal chính xác. Tránh khởi tạo từ double khi cần giữ chính xác, vì sai số nhị phân của double có thể đã xuất hiện trước khi giá trị được đưa vào BigDecimal.
+Construct values from decimal strings or from an exact decimal source. Avoid constructing from double when precision must be preserved, because double's binary approximation error may already exist before the value enters BigDecimal.
 
-Neo4j có kiểu số nguyên và số thực, nhưng không có property native mang ngữ nghĩa decimal với precision và scale tùy ý như BigDecimal. Nếu chuyển sang double, có thể mất độ chính xác ở một số phép tính. Vì vậy cần chọn cách biểu diễn theo yêu cầu của dữ liệu.
+Neo4j has integer and floating-point types, but no native property with arbitrary-precision and arbitrary-scale decimal semantics like BigDecimal. Converting to double can lose precision in certain calculations. Therefore, choose the representation based on data requirements.
 
-### Cách 1: lưu BigDecimal thành chuỗi
+### Approach 1: Storing BigDecimal as a String
 
-Converter ghi:
+Writing converter:
 
 ~~~java
 @WritingConverter
@@ -223,7 +223,7 @@ public class BigDecimalWriteConverter
 }
 ~~~
 
-Converter đọc:
+Reading converter:
 
 ~~~java
 @ReadingConverter
@@ -237,7 +237,7 @@ public class BigDecimalReadConverter
 }
 ~~~
 
-Ví dụ node:
+Node example:
 
 ~~~text
 (:Invoice {
@@ -246,27 +246,27 @@ Ví dụ node:
 })
 ~~~
 
-toPlainString() giữ biểu diễn thập phân mà không dùng ký pháp số mũ. Khi đọc lại bằng constructor BigDecimal(String), giá trị decimal được khôi phục mà không chuyển qua double.
+toPlainString() preserves the decimal representation without scientific notation. When read back via the BigDecimal(String) constructor, the decimal value is restored without going through double.
 
-Ưu điểm:
+Advantages:
 
-- Giữ chính xác giá trị thập phân và scale thể hiện trong chuỗi.
-- Phù hợp với số decimal có precision lớn hoặc scale thay đổi.
-- Dễ kiểm tra trực tiếp trong Neo4j.
+- Preserves exact decimal value and the scale represented in the string.
+- Suitable for decimal numbers with large precision or varying scale.
+- Easy to inspect directly in Neo4j.
 
-Hạn chế:
+Limitations:
 
-- Property là chuỗi, nên phép so sánh, sắp xếp và lọc khoảng theo giá trị số không có ngữ nghĩa số.
-- Không thể cộng hoặc tính tổng trực tiếp như một property số mà không chuyển đổi.
-- Cần thống nhất định dạng chuỗi và cách chuẩn hóa dữ liệu.
+- The property is a string, so comparisons, sorting, and range filtering lack numeric semantics.
+- Cannot be added or summed directly as a numeric property without conversion.
+- Requires standardizing string formatting and data normalization.
 
-Nếu truy vấn thường cần lọc theo khoảng giá trị hoặc tính tổng, chuỗi có thể không phải biểu diễn thuận tiện nhất.
+If queries frequently filter by value ranges or compute sums, strings may not be the most convenient representation.
 
-### Cách 2: lưu số nguyên đã nhân theo scale
+### Approach 2: Storing a Scaled Integer
 
-Nếu nghiệp vụ có scale cố định, chẳng hạn tiền luôn dùng hai chữ số thập phân, có thể chuyển giá trị thành số nguyên theo đơn vị nhỏ nhất.
+If business rules have a fixed scale, such as currency always using two decimal places, you can convert the value to an integer in minor units.
 
-Ví dụ:
+Example:
 
 ~~~java
 BigDecimal amount = new BigDecimal("1250.75");
@@ -276,7 +276,7 @@ long amountMinor = amount
     .longValueExact();
 ~~~
 
-Kết quả là 125075 đơn vị cent. Có thể lưu node như sau:
+The result is 125075 cents. The node can be stored as:
 
 ~~~text
 (:Invoice {
@@ -287,36 +287,36 @@ Kết quả là 125075 đơn vị cent. Có thể lưu node như sau:
 })
 ~~~
 
-Khi đọc lại:
+When reading back:
 
 ~~~java
 BigDecimal amount = BigDecimal.valueOf(amountMinor, 2);
 ~~~
 
-longValueExact() sẽ báo lỗi nếu giá trị sau khi dịch dấu thập phân không thể biểu diễn chính xác thành số nguyên 64 bit. Điều này giúp phát hiện dữ liệu vượt giới hạn hoặc có nhiều chữ số thập phân hơn scale đã quy định thay vì âm thầm làm tròn.
+longValueExact() throws an error if the value after shifting the decimal point cannot be represented exactly as a 64-bit integer. This helps detect values that exceed bounds or have more decimal digits than the specified scale instead of silently rounding.
 
-Cách này có lợi khi cần:
+This approach is beneficial when you need:
 
-- So sánh số tiền theo thứ tự số học.
-- Lọc theo khoảng.
-- Sắp xếp hoặc tổng hợp bằng các phép toán số.
-- Tạo index trên property số nguyên.
+- Comparing monetary amounts in arithmetic order.
+- Range filtering.
+- Sorting or aggregating using numeric operations.
+- Creating an index on the integer property.
 
-Cần lưu scale và đơn vị tiền tệ theo quy tắc nghiệp vụ. Không mặc định mọi loại tiền đều có hai chữ số thập phân. Với dữ liệu có scale thay đổi, hãy lưu scale cùng giá trị hoặc dùng một mô hình số tiền có quy ước rõ ràng. Cũng cần kiểm tra giới hạn của long; số rất lớn có thể vượt phạm vi 64 bit.
+Scale and currency units must be tracked according to business rules. Do not assume all currencies have two decimal places. For data with variable scale, store the scale alongside the value or use a clearly defined monetary model. Also check long limits; very large numbers can exceed the 64-bit range.
 
-### Cách 3: lưu double khi chấp nhận xấp xỉ
+### Approach 3: Storing double When Approximation Is Acceptable
 
-Nếu giá trị chỉ phục vụ tính toán gần đúng, chẳng hạn một số điểm xếp hạng hoặc phép đo khoa học không yêu cầu decimal chính xác, có thể dùng double.
+If a value is only for approximate calculations, such as certain ranking scores or scientific measurements not requiring exact decimals, double can be used.
 
 ~~~java
 double score = bigDecimal.doubleValue();
 ~~~
 
-Đây không phải lựa chọn phù hợp cho số dư, giá tiền, thuế hoặc các phép tính phải đối soát chính xác. Khi chuyển BigDecimal thành double, một số giá trị thập phân không thể được biểu diễn chính xác trong dạng nhị phân.
+This is not an appropriate choice for balances, prices, taxes, or calculations requiring exact reconciliation. When converting BigDecimal to double, some decimal values cannot be represented exactly in binary form.
 
-## 5. Đăng ký custom conversions trong Spring Data Neo4j
+## 5. Registering Custom Conversions in Spring Data Neo4j
 
-Các converter có thể được đăng ký tập trung thông qua bean Neo4jConversions. Ví dụ:
+Converters can be registered centrally via a Neo4jConversions bean. Example:
 
 ~~~java
 @Configuration
@@ -336,18 +336,18 @@ public class Neo4jConversionConfiguration {
 }
 ~~~
 
-Các converter phải được đặt trong package được ứng dụng biên dịch và import đúng kiểu:
+Converters must reside in a compiled application package and import the right types:
 
-- Converter từ org.springframework.core.convert.converter.
-- @ReadingConverter và @WritingConverter từ org.springframework.data.convert.
-- Neo4jConversions từ org.springframework.data.neo4j.core.convert.
-- List từ java.util.
+- Converter from org.springframework.core.convert.converter.
+- @ReadingConverter and @WritingConverter from org.springframework.data.convert.
+- Neo4jConversions from org.springframework.data.neo4j.core.convert.
+- List from java.util.
 
-Cấu hình này minh họa cách đăng ký các converter hai chiều. Kiểm tra API và cách cấu hình custom conversions theo phiên bản SDN đang dùng; nếu ứng dụng đã có bean Neo4jConversions, hãy bổ sung converter vào cấu hình hiện hữu thay vì tạo các bean xung đột.
+This configuration illustrates how to register bidirectional converters. Check the API and custom conversion configuration mechanism for your SDN version; if the application already has a Neo4jConversions bean, add converters to the existing configuration instead of creating conflicting beans.
 
-### Áp dụng converter vào entity
+### Applying Converters to Entities
 
-Khi converter đã được đăng ký, entity có thể dùng kiểu Java giàu ý nghĩa:
+Once converters are registered, entities can use expressive Java types:
 
 ~~~java
 @Node("Invoice")
@@ -364,7 +364,7 @@ public class Invoice {
 }
 ~~~
 
-Khi ghi, SDN chuyển từng property theo converter đã đăng ký. Khi đọc, converter tương ứng chuyển giá trị property về kiểu Java. Ví dụ một node có thể chứa:
+When writing, SDN converts each property using the registered converter. When reading, the corresponding converter turns the property value back into the Java type. For example, a node might contain:
 
 ~~~text
 (:Invoice {
@@ -375,43 +375,43 @@ Khi ghi, SDN chuyển từng property theo converter đã đăng ký. Khi đọc
 })
 ~~~
 
-Điều cần nhớ là converter quyết định kiểu lưu thực tế. Nếu total được chuyển thành chuỗi, Cypher sẽ nhìn thấy một string; nếu được lưu thành số nguyên minor units, Cypher sẽ nhìn thấy một integer.
+Remember that the converter determines the actual stored type. If total is converted to a string, Cypher sees a string; if stored as an integer in minor units, Cypher sees an integer.
 
-## 6. Chọn biểu diễn theo yêu cầu truy vấn
+## 6. Choosing a Representation Based on Query Requirements
 
-Không có một cách lưu duy nhất tốt cho mọi loại dữ liệu. Hãy xét cách ứng dụng đọc và cập nhật property.
+There is no single best storage approach for all data types. Consider how the application reads and updates properties.
 
-| Kiểu Java | Biểu diễn gợi ý | Khi phù hợp | Điểm cần lưu ý |
+| Java Type | Suggested Representation | When Suitable | Things to Note |
 |---|---|---|---|
-| Enum | String code ổn định | Trạng thái, loại, phân nhóm hữu hạn | Không dùng ordinal; quản lý thay đổi code |
-| UUID | String chuẩn | ID bên ngoài, tham chiếu liên dịch vụ | Không có native UUID property; thống nhất format |
-| BigDecimal | String | Precision/scale tùy ý, ưu tiên chính xác khi lưu và đọc | Truy vấn số học không thuận tiện |
-| BigDecimal | Long đã scale | Tiền có scale xác định, cần lọc/sắp xếp/tổng hợp | Quản lý scale, currency và giới hạn số nguyên |
-| BigDecimal | Double | Đại lượng chấp nhận xấp xỉ | Có sai số biểu diễn nhị phân |
+| Enum | Stable string code | Finite statuses, types, categories | Do not use ordinal; manage code changes |
+| UUID | Standard string | External IDs, cross-service references | No native UUID property; standardize format |
+| BigDecimal | String | Arbitrary precision/scale, prioritizing exact storage and reading | Arithmetic queries are inconvenient |
+| BigDecimal | Scaled Long | Money with fixed scale, needing filtering/sorting/aggregation | Manage scale, currency, and integer limits |
+| BigDecimal | Double | Quantities accepting approximation | Subject to binary representation errors |
 
-Một số câu hỏi nên đặt ra trước khi chọn:
+Some questions to ask before choosing:
 
-1. Dữ liệu có cần giữ nguyên từng chữ số thập phân không?
-2. Truy vấn có cần so sánh lớn hơn, nhỏ hơn hoặc tính tổng không?
-3. Giá trị có scale cố định hay thay đổi theo từng bản ghi?
-4. Mã enum có thể được đổi tên hoặc bổ sung theo thời gian không?
-5. UUID có được chia sẻ với hệ thống khác không?
-6. Property có cần index hoặc uniqueness constraint không?
+1. Does the data need to preserve every decimal digit?
+2. Do queries need greater-than, less-than comparisons, or summation?
+3. Does the value have a fixed scale or vary per record?
+4. Might enum codes be renamed or added over time?
+5. Is the UUID shared with other systems?
+6. Does the property need an index or uniqueness constraint?
 
-Ví dụ, trạng thái đơn hàng thường được lọc theo giá trị bằng nhau, vì vậy string code phù hợp. UUID thường được tra cứu theo equality, nên chuỗi chuẩn dễ dùng. Tổng tiền hóa đơn thường cần tính tổng và lọc khoảng; nếu tất cả hóa đơn dùng cùng scale, số nguyên đã scale thường thuận tiện hơn chuỗi.
+For example, order statuses are typically filtered by equality, so string codes fit well. UUIDs are usually looked up by equality, making standard strings easy to use. Invoice totals often require summation and range filtering; if all invoices share the same scale, scaled integers are usually more convenient than strings.
 
-## 7. Truy vấn Cypher theo kiểu property đã lưu
+## 7. Cypher Queries Based on Stored Property Type
 
-Cách lưu ảnh hưởng trực tiếp đến câu truy vấn.
+The storage approach directly affects query syntax.
 
-Với enum được lưu bằng chuỗi:
+With enums stored as strings:
 
 ~~~cypher
 MATCH (o:Order {status: "paid"})
 RETURN o.orderId, o.status
 ~~~
 
-Với UUID lưu thành chuỗi:
+With UUIDs stored as strings:
 
 ~~~cypher
 MATCH (c:Customer {
@@ -420,14 +420,14 @@ MATCH (c:Customer {
 RETURN c
 ~~~
 
-Với BigDecimal lưu dưới dạng chuỗi, truy vấn equality có thể dùng được:
+With BigDecimal stored as strings, equality queries work:
 
 ~~~cypher
 MATCH (i:Invoice {total: "1250.75"})
 RETURN i
 ~~~
 
-Nhưng so sánh chuỗi không tương đương so sánh số. Ví dụ, thứ tự từ điển của "100" và "20" không phản ánh thứ tự số học. Nếu cần lọc tổng tiền lớn hơn một ngưỡng, biểu diễn bằng integer đã scale thuận tiện hơn:
+However, string comparison is not equivalent to numeric comparison. For example, lexicographical order of "100" and "20" does not reflect arithmetic order. If you need to filter totals above a threshold, a scaled integer representation is more convenient:
 
 ~~~cypher
 MATCH (i:Invoice)
@@ -436,31 +436,31 @@ RETURN i.invoiceId, i.amountMinor
 ORDER BY i.amountMinor DESC
 ~~~
 
-Đối với số nguyên minor units, ứng dụng cần biết scale để hiển thị lại số tiền. Nếu các node có scale khác nhau, không thể so sánh trực tiếp amountMinor giữa chúng mà chưa chuẩn hóa về cùng đơn vị.
+For integers in minor units, the application needs to know the scale to display the monetary amount properly. If nodes have different scales, you cannot compare amountMinor directly across them without normalizing to the same unit.
 
-## 8. Các lỗi thường gặp khi chuyển đổi
+## 8. Common Conversion Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Đọc enum thất bại | Chuỗi trong graph không còn tương ứng với hằng số hoặc code hiện tại | Dùng code ổn định, xử lý mã cũ và mã chưa biết |
-| Enum thay đổi ý nghĩa sau khi thêm hằng số | Đã lưu ordinal | Chuyển sang string code và migration dữ liệu |
-| UUID không chuyển đổi được | Property không phải chuỗi UUID hợp lệ hoặc converter chưa đăng ký | Kiểm tra dữ liệu và converter đọc |
-| BigDecimal mất độ chính xác | Đã chuyển qua double | Dùng chuỗi hoặc integer đã scale |
-| So sánh số tiền cho kết quả sai | BigDecimal đang lưu dưới dạng chuỗi nhưng truy vấn như số | Chuyển sang integer đã scale hoặc chuẩn hóa ở tầng ứng dụng |
-| Converter không được gọi | Bean conversions chưa được cấu hình hoặc source/target type không khớp | Kiểm tra Neo4jConversions, annotation và kiểu converter |
-| Dữ liệu cũ không đọc được sau khi đổi converter | Định dạng property đã thay đổi nhưng dữ liệu chưa migration | Triển khai converter tương thích tạm thời hoặc migration có kiểm soát |
+| Reading enum fails | String in the graph no longer matches current constants or codes | Use stable codes, handle legacy and unknown codes |
+| Enum changes meaning after adding a constant | Stored by ordinal | Switch to string codes and migrate data |
+| UUID fails to convert | Property is not a valid UUID string or converter is unregistered | Inspect data and reading converter |
+| BigDecimal loses precision | Converted through double | Use string or scaled integer |
+| Comparing monetary amounts gives wrong results | BigDecimal stored as string but queried as number | Switch to scaled integer or normalize in application layer |
+| Converter is not invoked | Conversions bean not configured or source/target types mismatch | Check Neo4jConversions, annotations, and converter types |
+| Legacy data cannot be read after changing converter | Property format changed without migrating data | Deploy temporary backward-compatible converter or planned migration |
 
-Khi thay đổi cách biểu diễn property đã có trong database, cần lập kế hoạch migration. Ví dụ, nếu trước đây enum được lưu bằng "PAID" và nay đổi sang "paid", converter mới có thể không đọc được bản ghi cũ nếu không hỗ trợ cả hai định dạng trong giai đoạn chuyển tiếp.
+When changing the representation of an existing property in the database, plan a migration. For example, if an enum was previously stored as "PAID" and is now changed to "paid", the new converter may fail to read old records unless both formats are supported during the transition period.
 
-## 9. Thực hành: lưu hóa đơn với enum, UUID và BigDecimal
+## 9. Hands-On: Storing Invoices with Enum, UUID, and BigDecimal
 
-Giả sử hệ thống quản lý hóa đơn có các yêu cầu:
+Suppose an invoice management system has the following requirements:
 
-- Trạng thái hóa đơn chỉ nhận PENDING, PAID, CANCELLED.
-- Mỗi hóa đơn có một UUID dùng để trao đổi với hệ thống thanh toán.
-- Tổng tiền cần giữ chính xác hai chữ số thập phân và được lọc theo khoảng.
+- Invoice status only accepts PENDING, PAID, CANCELLED.
+- Each invoice has a UUID used to exchange data with the payment system.
+- Total amount must keep exact two decimal digits and support range filtering.
 
-Có thể thiết kế như sau:
+It can be designed as follows:
 
 ~~~java
 @Node("Invoice")
@@ -497,14 +497,14 @@ public class Invoice {
 }
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- status được chuyển thành mã string ổn định.
-- paymentReference được chuyển thành chuỗi UUID chuẩn.
-- totalMinor lưu số nguyên đã nhân 100.
-- currency xác định đơn vị tiền tệ.
+- status is converted to a stable string code.
+- paymentReference is converted to a standard UUID string.
+- totalMinor stores the integer multiplied by 100.
+- currency specifies the monetary unit.
 
-Một node minh họa:
+An illustrative node:
 
 ~~~text
 (:Invoice {
@@ -516,7 +516,7 @@ Một node minh họa:
 })
 ~~~
 
-Truy vấn tìm hóa đơn đã thanh toán có tổng tiền trên 1.000 đơn vị tiền tệ:
+Query to find paid invoices with total over 1,000 currency units:
 
 ~~~cypher
 MATCH (i:Invoice)
@@ -527,18 +527,18 @@ RETURN i.invoiceId, i.totalMinor, i.currency
 ORDER BY i.totalMinor DESC
 ~~~
 
-Trong ứng dụng thực tế, hãy bảo đảm mọi hóa đơn cùng được quy đổi theo scale phù hợp với currency trước khi so sánh. Ví dụ này dùng scale 2 để minh họa; không áp dụng máy móc cho mọi loại tiền hoặc mọi nghiệp vụ.
+In real applications, ensure all invoices are normalized to the appropriate scale for their currency before comparing. This example uses scale 2 for illustration; do not apply it mechanically to every currency or every business case.
 
-Tự kiểm tra:
+Self-check:
 
-1. Vì sao không nên lưu enum bằng ordinal?
-2. Vì sao UUID thường được lưu dưới dạng chuỗi?
-3. Nếu cần so sánh và tổng hợp số tiền, vì sao integer đã scale thường thuận tiện hơn chuỗi?
-4. longValueExact() giúp phát hiện vấn đề gì?
-5. Converter đọc và converter ghi có nhiệm vụ gì khác nhau?
+1. Why should enums not be stored using ordinals?
+2. Why are UUIDs usually stored as strings?
+3. If you need to compare and sum monetary amounts, why is a scaled integer usually more convenient than a string?
+4. What issue does longValueExact() help detect?
+5. What are the different responsibilities of a reading converter and a writing converter?
 
-## Kết luận
+## Conclusion
 
-Enum, UUID và BigDecimal là các kiểu Java hữu ích, nhưng cần được chuyển thành kiểu property Neo4j có thể lưu. Enum nên dùng mã chuỗi ổn định thay vì ordinal; UUID có thể lưu thành chuỗi chuẩn; BigDecimal nên được biểu diễn bằng chuỗi khi cần giữ decimal tùy ý hoặc bằng integer đã scale khi cần truy vấn số học với scale được kiểm soát.
+Enum, UUID, and BigDecimal are useful Java types, but they must be converted into property types Neo4j can store. Enums should use stable string codes instead of ordinals; UUIDs can be stored as standard strings; BigDecimal should be represented as strings when arbitrary decimals must be preserved, or as scaled integers when arithmetic queries with a controlled scale are needed.
 
-Spring Data Neo4j cho phép đăng ký converter hai chiều thông qua Neo4jConversions. Hãy chọn biểu diễn theo yêu cầu chính xác dữ liệu, truy vấn, index và khả năng thay đổi schema; khi thay đổi định dạng đã lưu, cần bảo đảm dữ liệu cũ vẫn đọc được hoặc được migration có kế hoạch.
+Spring Data Neo4j allows registering bidirectional converters through Neo4jConversions. Choose representations based on data accuracy, queries, indexes, and schema evolution requirements; when changing stored formats, ensure old data remains readable or goes through a planned migration.

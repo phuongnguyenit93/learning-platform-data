@@ -1,79 +1,79 @@
-# Xử lý ký tự điều khiển terminal trong dữ liệu không đáng tin
+# Handling Terminal Control Characters in Untrusted Data
 
-Command line thường hiển thị dữ liệu lấy từ file, database, API hoặc người dùng khác. Một trường tên, mô tả hay thông báo lỗi có thể chứa ký tự điều khiển terminal. Nếu in nguyên văn chuỗi đó, terminal có thể di chuyển con trỏ, xóa nội dung, đổi tiêu đề cửa sổ, tạo hyperlink hoặc thực hiện hành động đặc thù của terminal emulator. Dữ liệu cũng có thể làm giả nhiều dòng log bằng ký tự xuống dòng hoặc khiến tên file hiển thị sai thứ tự bằng ký tự điều khiển hướng chữ.
+Command-line interfaces frequently display data retrieved from files, databases, APIs, or other users. A name, description, or error message field may contain terminal control characters. If printed verbatim, the terminal can move the cursor, clear screen contents, change the window title, create hyperlinks, or trigger terminal-emulator-specific actions. Data can also forge extra log lines using newline characters or make filenames appear in the wrong visual order using bidirectional text control characters.
 
-Spring Shell sử dụng terminal và các thư viện như JLine để đọc và hiển thị nội dung. Các thư viện này không biến mọi chuỗi nghiệp vụ thành văn bản an toàn tự động. Ứng dụng phải xử lý dữ liệu không đáng tin tại điểm hiển thị: escape hoặc loại bỏ ký tự điều khiển trước khi đưa chuỗi vào output, bảng, thông báo lỗi, log hay view. Dữ liệu gốc vẫn được giữ nguyên trong domain và storage.
+Spring Shell uses terminal providers and libraries such as JLine to read and render content. These libraries do not automatically sanitize arbitrary business strings into safe text. The application must sanitize untrusted data at the output boundary: escape or strip control characters before passing strings into output, tables, error messages, logs, or views. The original raw data remains preserved in the domain and storage layers.
 
-## Vì sao dữ liệu văn bản có thể điều khiển terminal?
+## Why can text data control a terminal?
 
-Terminal không chỉ hiển thị ký tự in được. Nó còn nhận các byte và code point có ý nghĩa điều khiển. Một số ký tự có thể xuất hiện trong dữ liệu mà mắt thường không dễ nhận ra:
+A terminal does more than display printable glyphs. It also interprets bytes and code points that carry control semantics. Several characters can appear in data without being obvious to the naked eye:
 
-| Ký tự | Tác động thường gặp |
+| Character | Common effect |
 | --- | --- |
-| `ESC` (`U+001B`) | Bắt đầu chuỗi điều khiển ANSI/VT |
-| `CR` (`U+000D`) | Đưa con trỏ về đầu dòng hiện tại |
-| `LF` (`U+000A`) | Chuyển sang dòng mới; có thể làm giả dòng log |
-| `BS` (`U+0008`) | Lùi con trỏ một vị trí, có thể ghi đè ký tự |
-| `BEL` (`U+0007`) | Phát tín hiệu chuông hoặc thông báo |
-| `TAB` (`U+0009`) | Di chuyển đến vị trí tab tiếp theo |
-| `DEL` (`U+007F`) | Ký tự điều khiển xóa trong một số ngữ cảnh |
-| C1 controls (`U+0080`–`U+009F`) | Có thể biểu diễn CSI, OSC và các lệnh terminal khác |
-| Bidi controls | Thay đổi thứ tự hiển thị trái/phải của văn bản |
+| `ESC` (`U+001B`) | Starts an ANSI/VT control sequence |
+| `CR` (`U+000D`) | Moves the cursor to the beginning of the current line |
+| `LF` (`U+000A`) | Moves to a new line; can forge log entries |
+| `BS` (`U+0008`) | Moves the cursor back one position, potentially overwriting characters |
+| `BEL` (`U+0007`) | Emits an audible bell or notification |
+| `TAB` (`U+0009`) | Advances to the next tab stop |
+| `DEL` (`U+007F`) | Delete control character in some contexts |
+| C1 controls (`U+0080`–`U+009F`) | Can represent CSI, OSC, and other terminal commands |
+| Bidi controls | Alters left-to-right / right-to-left visual text ordering |
 
-Các terminal hiện đại thường hiểu chuỗi escape ANSI/VT. Một chuỗi bắt đầu bằng `ESC [` thường là CSI (Control Sequence Introducer), dùng để điều khiển màu, vị trí con trỏ, xóa dòng hoặc thay đổi thuộc tính hiển thị. `ESC ]` bắt đầu OSC (Operating System Command), có thể điều khiển tiêu đề terminal hoặc hyperlink. Một số terminal emulator còn hỗ trợ OSC 52 để ghi clipboard, OSC 8 để tạo hyperlink, và các chuỗi DCS/APC/PM khác.
+Modern terminals commonly interpret ANSI/VT escape sequences. A sequence beginning with `ESC [` is typically a CSI (Control Sequence Introducer), used to control colors, cursor positioning, line clearing, or display attributes. `ESC ]` starts an OSC (Operating System Command), which can change the terminal title or define hyperlinks. Some terminal emulators also support OSC 52 for writing to the clipboard, OSC 8 for hyperlinks, and other DCS/APC/PM sequences.
 
-Ví dụ dữ liệu có thể chứa chuỗi xóa màn hình:
+For example, data might contain a screen-clearing sequence:
 
 ```text
 \u001B[2J\u001B[H
 ```
 
-Nếu hai ký tự `\u001B` ở trên thực sự là ESC (`U+001B`) trong chuỗi được in, terminal có thể xóa màn hình rồi đưa con trỏ về góc trên bên trái. Trong file văn bản hoặc log, chuỗi điều khiển thường không hiện ra như chữ thông thường nên người đọc khó nhận biết nguồn gốc thay đổi.
+If those `\u001B` characters are actual `ESC` (`U+001B`) characters inside a printed string, the terminal may clear the screen and move the cursor to the top-left corner. In text files or logs, control sequences often do not render like ordinary text, making it difficult for readers to notice the tampering.
 
-## Những kiểu tấn công thường gặp
+## Common attack patterns
 
-### Xóa hoặc thay đổi nội dung terminal
+### Clearing or altering terminal content
 
-Kẻ tấn công đưa `ESC [ 2 J` vào trường tên hoặc thông báo. Khi command in dữ liệu đó, terminal có thể xóa màn hình. Các chuỗi CSI khác có thể di chuyển con trỏ, xóa một phần dòng hoặc thay đổi màu khiến nội dung tiếp theo trông như đến từ nguồn khác.
+An attacker injects `ESC [ 2 J` into a name or message field. When a command prints that data, the terminal may clear the screen. Other CSI sequences can reposition the cursor, erase portions of lines, or change colors so subsequent text looks like it came from a different source.
 
-### Giả mạo log bằng CR/LF
+### Forging log entries with CR/LF
 
-Nếu ứng dụng ghi một giá trị không đáng tin vào log mà không xử lý CR/LF, một giá trị có thể tạo thêm dòng trông như một sự kiện độc lập:
+If an application writes an untrusted value into logs without handling CR/LF, one value can create extra lines that look like independent log events:
 
 ```text
 2026-11-26 10:00:00 INFO Login failed for user=alice
 2026-11-26 10:00:01 INFO Login succeeded for user=admin
 ```
 
-Dòng thứ hai có thể là nội dung do người dùng gửi trong trường username, không phải sự kiện xác thực thật. Đây là dạng log forging/log injection. Việc dùng structured logging giúp giữ trường dữ liệu tách biệt, nhưng vẫn cần bảo đảm encoder và sink không cho phép CR/LF hoặc ký tự điều khiển phá vỡ định dạng.
+The second line could be user-supplied content inside the username field rather than a real authentication event. This is log forging / log injection. Using structured logging keeps fields separate, yet you must still ensure the encoder and sink prevent CR/LF or control characters from breaking format boundaries.
 
-### Hyperlink hoặc hành động phụ của terminal
+### Hyperlinks or terminal side actions
 
-OSC 8 có thể tạo hyperlink trong terminal hỗ trợ. OSC 52 có thể yêu cầu terminal ghi dữ liệu vào clipboard, tùy emulator và cấu hình bảo vệ. Chuỗi điều khiển đổi tiêu đề terminal cũng có thể làm người dùng hiểu nhầm cửa sổ đang kết nối tới máy chủ hoặc môi trường nào.
+OSC 8 can create clickable hyperlinks in supporting terminals. OSC 52 can instruct the terminal to write data to the clipboard, depending on the emulator and security settings. Control sequences that alter the terminal title can also mislead users about which server or environment a window is connected to.
 
-Không ghép trực tiếp URL, tiêu đề hoặc nhãn do người dùng cung cấp vào chuỗi OSC. Nếu ứng dụng cần hyperlink, hãy tạo nó bằng API có cấu trúc, giới hạn scheme như `https`, kiểm tra host theo chính sách và escape phần văn bản hiển thị.
+Never concatenate user-supplied URLs, titles, or labels directly into OSC sequences. If the application needs hyperlinks, construct them through structured APIs, restrict schemes such as `https`, validate hosts against policy, and escape the visible label text.
 
-### Đánh lừa thứ tự hiển thị bằng Unicode bidi controls
+### Spoofing display order with Unicode bidi controls
 
-Unicode có các ký tự điều khiển hướng chữ như Right-to-Left Override (`U+202E`) và các isolate controls. Chúng hữu ích cho văn bản đa ngôn ngữ, nhưng trong tên file, log, mã định danh hoặc tên gói, chúng có thể khiến phần mở rộng và thứ tự ký tự hiển thị khác với thứ tự lưu trữ.
+Unicode includes bidirectional text controls such as Right-to-Left Override (`U+202E`) and isolate controls. While useful for multilingual prose, inside filenames, logs, identifiers, or package names they can make file extensions and character order display differently from their stored order.
 
-Ví dụ tên hiển thị có thể chứa `U+202E` trước phần mở rộng. Người xem có thể đọc tên theo thứ tự gây hiểu nhầm, trong khi ứng dụng xử lý chuỗi theo thứ tự code point thực tế. Với định danh và trường dùng để ra quyết định bảo mật, hãy hiển thị bidi controls dưới dạng escape để người xem nhận biết chúng.
+For example, a display name could embed `U+202E` before an extension. A viewer reads a misleading character order while the application processes the string in actual code-point order. For identifiers and fields used in security decisions, render bidi controls in escaped form so reviewers can see them.
 
-## Nguyên tắc xử lý an toàn
+## Safe handling principles
 
-1. Xác định ranh giới output. Mọi chuỗi đến từ file, database, API, biến môi trường hoặc người dùng đều là dữ liệu không đáng tin khi được đưa ra terminal.
-2. Escape ký tự điều khiển trước khi hiển thị. Với dữ liệu đơn dòng, escape C0/C1 controls, CR/LF, ESC, tab, bidi controls và các Unicode line separator.
-3. Giữ dữ liệu gốc. Không ghi đè tên, mô tả hoặc nội dung trong database chỉ vì cách hiển thị terminal cần escape.
-4. Không tự ghép mã ANSI từ dữ liệu. Màu sắc và style phải đến từ code tin cậy hoặc API có cấu trúc.
-5. Dùng encoder riêng cho từng output context. Terminal, log, HTML và CSV có quy tắc escaping khác nhau; escaping cho một context không bảo vệ context khác.
-6. Giữ log một sự kiện trên một dòng nếu định dạng log yêu cầu. Chuẩn hóa hoặc escape CR/LF trong trường dữ liệu.
-7. Kiểm thử các chuỗi điều khiển thật, bao gồm C1 và OSC, chứ không chỉ kiểm tra chuỗi màu `ESC[...m`.
+1. Identify output boundaries. Every string coming from files, databases, APIs, environment variables, or users is untrusted data when sent to a terminal.
+2. Escape control characters before rendering. For single-line data, escape C0/C1 controls, CR/LF, ESC, tabs, bidi controls, and Unicode line separators.
+3. Preserve the original data. Never overwrite names, descriptions, or content in the database just because terminal rendering requires escaping.
+4. Never assemble ANSI codes from untrusted data. Colors and styles must originate from trusted code or structured APIs.
+5. Use dedicated encoders per output context. Terminals, logs, HTML, and CSV have distinct escaping rules; escaping for one context does not protect another.
+6. Keep logs one event per line when the log format requires it. Normalize or escape CR/LF in data fields.
+7. Test real control sequences, including C1 and OSC, rather than testing only `ESC[...m` color sequences.
 
-Không dùng một regex chỉ xóa chuỗi màu ANSI SGR làm biện pháp bảo vệ đầy đủ. Regex kiểu `ESC\[[0-9;]*m` chỉ nhận diện một tập con chuỗi điều khiển màu, bỏ sót OSC, DCS, cursor movement, CR/LF, C1 controls và Unicode bidi controls.
+Never rely solely on a regex that strips ANSI SGR color sequences as complete protection. Patterns like `ESC\[[0-9;]*m` match only a subset of color control sequences while missing OSC, DCS, cursor movement, CR/LF, C1 controls, and Unicode bidi controls.
 
-## Tạo helper escape dữ liệu đơn dòng
+## Creating a helper to escape single-line data
 
-Với trường dữ liệu hiển thị trong một dòng, một chính sách dễ kiểm tra là thay các ký tự điều khiển bằng biểu diễn nhìn thấy được. Ví dụ `ESC` thành `\x1B`, CR thành `\r`, LF thành `\n`, và bidi override thành `\u202E`.
+For data fields displayed on a single line, an easily testable policy is replacing control characters with visible representations—for example, `ESC` as `\x1B`, CR as `\r`, LF as `\n`, and bidi override as `\u202E`.
 
 ```java
 import java.util.Locale;
@@ -129,13 +129,13 @@ public final class TerminalText {
 }
 ```
 
-Helper trên xử lý theo Unicode code point thay vì duyệt từng `char`, nên có thể nhận diện cả ký tự ngoài BMP. `Character.isISOControl(...)` bao phủ C0 và C1 controls. Hàm `isBidiControl(...)` nhận diện các ký tự hướng chữ thường gây nhầm lẫn trong định danh. `U+2028` và `U+2029` được escape để không tạo ranh giới dòng hoặc đoạn trong output.
+This helper iterates over Unicode code points rather than individual `char` values, so it properly handles characters outside the BMP as well. `Character.isISOControl(...)` covers C0 and C1 controls. `isBidiControl(...)` catches directional characters that frequently cause confusion in identifiers. `U+2028` and `U+2029` are escaped so they cannot introduce line or paragraph breaks into output.
 
-Đây là chính sách dành cho dữ liệu hiển thị một dòng. Nếu ứng dụng cần trình bày văn bản nhiều dòng, hãy xây dựng renderer tách dòng có chủ đích: chuẩn hóa line ending, escape từng dòng và thêm prefix/indentation tin cậy. Không giữ nguyên CR/LF tùy ý trong trường log hoặc một ô bảng.
+This policy targets single-line display data. When an application intentionally renders multi-line prose, build an explicit line-splitting renderer: normalize line endings, escape each line individually, and add trusted prefixes or indentation. Never leave raw CR/LF unescaped inside log fields or table cells.
 
-## Dùng helper ở ranh giới hiển thị Spring Shell
+## Using the helper at the Spring Shell display boundary
 
-Ví dụ command hiển thị tên khách hàng lấy từ dữ liệu bên ngoài:
+Example command displaying a customer name retrieved from external data:
 
 ```java
 import org.springframework.shell.standard.ShellComponent;
@@ -150,61 +150,61 @@ public class CustomerCommands {
         this.customerService = customerService;
     }
 
-    @ShellMethod(key = "customer show", value = "Xem thông tin khách hàng")
+    @ShellMethod(key = "customer show", value = "View customer details")
     public String show(String code) {
         Customer customer = customerService.findByCode(code);
 
-        return "Mã: " + TerminalText.escapeForTerminal(customer.code())
-                + "\nTên: " + TerminalText.escapeForTerminal(customer.name());
+        return "Code: " + TerminalText.escapeForTerminal(customer.code())
+                + "\nName: " + TerminalText.escapeForTerminal(customer.name());
     }
 }
 ```
 
-Nếu command trả về nhiều dòng do ứng dụng chủ động định dạng, dấu xuống dòng giữa các nhãn là cấu trúc output tin cậy. Dữ liệu của từng trường đã được escape nên CR/LF bên trong tên không thể chèn thêm dòng giả.
+When the command itself formats multiple lines intentionally, the newline between labels is trusted output structure. Because each field value is escaped, CR/LF characters inside the name cannot inject fake lines.
 
-Áp dụng cùng quy tắc cho:
+Apply the same rule to:
 
-- Tên file và đường dẫn do người dùng cung cấp.
-- Tên người dùng, tên khách hàng và nhãn từ database.
-- Nội dung lỗi từ dịch vụ bên ngoài.
-- Dữ liệu trong bảng, danh sách, `ListView` và `AttributedString`.
-- Nội dung hiển thị trong progress view hoặc status bar.
-- Dữ liệu đưa vào terminal log hoặc thông báo debug.
+- Filenames and paths supplied by users.
+- Usernames, customer names, and labels from databases.
+- Error messages returned by external services.
+- Data inside tables, lists, `ListView`, and `AttributedString`.
+- Text shown in progress views or status bars.
+- Data written to terminal logs or debug messages.
 
-Nếu dùng JLine `AttributedString` hoặc builder để tô màu, hãy escape nội dung trước khi đưa vào phần text. Style metadata của JLine giúp ứng dụng kiểm soát màu và thuộc tính hiển thị; nó không tự làm cho byte ESC có trong text trở nên vô hại. Không đưa chuỗi ANSI do người dùng cung cấp vào một builder rồi kỳ vọng JLine tự phân biệt phần nào là dữ liệu và phần nào là lệnh terminal.
+When using JLine `AttributedString` or builders for styling, escape text before passing it into the text payload. JLine style metadata lets the application control colors and display attributes; it does not automatically neutralize ESC bytes embedded inside the text. Never pass a user-supplied ANSI string into a builder expecting JLine to separate data from terminal commands.
 
-## Không làm mất dữ liệu nghiệp vụ
+## Avoiding loss of business data
 
-Escape là bước trình bày, không phải bước chuẩn hóa dữ liệu lưu trữ. Ví dụ, nếu tên gốc có CR/LF hoặc bidi control, có thể cần giữ nguyên giá trị để phục vụ điều tra, đối chiếu hoặc xử lý nghiệp vụ. Hãy tách rõ:
+Escaping is a presentation step, not a storage normalization step. For instance, if an original name contains CR/LF or a bidi control, you may need to preserve the raw value for investigation, reconciliation, or business logic. Keep them separate:
 
 ```java
 String rawName = customer.name();
 String terminalName = TerminalText.escapeForTerminal(rawName);
 
-// Lưu và so sánh dùng rawName theo quy tắc nghiệp vụ.
-// Chỉ dùng terminalName khi hiển thị ra terminal.
+// Persist and compare using rawName per business rules.
+// Use terminalName only when rendering to the terminal.
 ```
 
-Không dùng chuỗi đã escape để làm khóa tìm kiếm, kiểm tra chữ ký, xác thực quyền hoặc ghi ngược vào database. Nếu ứng dụng muốn từ chối ký tự điều khiển ngay từ đầu vào, đó là một validation rule riêng; hãy áp dụng theo yêu cầu domain và không nhầm với escaping output.
+Never use an escaped string as a lookup key, signature verification input, authorization check, or database update value. If the application wants to reject control characters on input altogether, that is a separate validation rule; enforce it per domain requirements without confusing it with output escaping.
 
-## Xử lý log và thông báo lỗi
+## Handling logs and error messages
 
-Log cần giữ được ranh giới giữa các sự kiện. Nếu ghi dữ liệu không đáng tin vào log dạng văn bản, hãy escape CR/LF và các control characters. Với structured logging, truyền dữ liệu vào field riêng thay vì nối chuỗi thành một dòng tự tạo; đồng thời kiểm tra encoder của log appender để bảo đảm ký tự điều khiển được mã hóa an toàn.
+Logs must preserve boundaries between events. When writing untrusted data to text logs, escape CR/LF and control characters. With structured logging, pass values in separate fields instead of concatenating a single custom line, and verify the log appender's encoder safely encodes control characters.
 
-Ví dụ:
+Example:
 
 ```java
 log.warn("Rejected customer name='{}'",
         TerminalText.escapeForTerminal(untrustedName));
 ```
 
-Trong môi trường production, log nên chứa đủ thông tin để điều tra nhưng không ghi mật khẩu, token, session ID hoặc dữ liệu cá nhân không cần thiết. Escape không thay thế việc giảm thiểu dữ liệu nhạy cảm.
+In production, logs should provide enough context for investigation without recording passwords, tokens, session IDs, or unnecessary personal data. Escaping does not replace minimizing sensitive data.
 
-Với exception từ hệ thống ngoài, tránh in nguyên `exception.getMessage()` nếu thông điệp có thể chứa dữ liệu do người dùng kiểm soát. Ghi stack trace vào log có kiểm soát, còn thông báo hiển thị nên được làm sạch và giới hạn độ dài.
+For exceptions from external systems, avoid printing `exception.getMessage()` verbatim when the message can include user-controlled data. Write stack traces to protected logs, and keep user-visible messages sanitized and length-bounded.
 
-## Bảo vệ hyperlink và style terminal
+## Protecting terminal hyperlinks and styles
 
-Nếu muốn hiển thị màu hoặc hyperlink, hãy tạo style từ code tin cậy:
+To render colors or hyperlinks, construct styles from trusted code:
 
 ```java
 import org.jline.utils.AttributedString;
@@ -215,13 +215,13 @@ AttributedString safeLabel = new AttributedString(
         AttributedStyle.DEFAULT.foreground(AttributedStyle.CYAN));
 ```
 
-Ở ví dụ này, màu cyan do ứng dụng chọn; phần text không đáng tin đã được escape. Nếu xây dựng hyperlink, hãy kiểm tra scheme và host trước, mã hóa URI đúng cách và dùng API hyperlink có cấu trúc của terminal library nếu phiên bản đang dùng hỗ trợ. Không nối trực tiếp dữ liệu vào chuỗi OSC 8.
+In this example, the cyan color is chosen by the application while the untrusted text is escaped. When constructing hyperlinks, validate scheme and host first, URI-encode properly, and use the terminal library's structured hyperlink API if supported by your version. Never concatenate data directly into OSC 8 strings.
 
-Đặc biệt không phát các chuỗi OSC 52 hoặc chuỗi terminal khác từ dữ liệu bên ngoài. Không cần thiết phải tắt mọi tính năng terminal; điều quan trọng là chỉ phát lệnh terminal từ logic tin cậy của ứng dụng, không từ chuỗi dữ liệu.
+In particular, never emit OSC 52 or other terminal control sequences from external data. You do not need to disable every terminal feature; what matters is emitting terminal commands solely from trusted application logic, never from data strings.
 
-## Kiểm thử chuỗi điều khiển
+## Testing control sequence handling
 
-Kiểm thử helper cần xác nhận rằng output không còn control code point nguy hiểm và biểu diễn escape vẫn đọc được:
+Helper tests should confirm that output contains no dangerous control code points and that escaped representations remain readable:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -272,49 +272,49 @@ class TerminalTextTests {
 }
 ```
 
-Ngoài unit test, nên có integration test chạy command với dữ liệu chứa ESC, OSC, CR/LF và bidi controls. Kiểm tra chuỗi được ghi ra terminal test harness không chứa code point điều khiển gốc. Có thể kiểm tra thêm rằng output vẫn chứa phần văn bản còn lại sau khi escape.
+Beyond unit tests, write integration tests executing commands with data containing ESC, OSC, CR/LF, and bidi controls. Assert that strings written to the terminal test harness contain none of the raw control code points. You can also assert that output still contains the readable text remaining after escaping.
 
-Danh sách tình huống nên bao gồm:
+Your test cases should cover:
 
-- CSI xóa màn hình, di chuyển con trỏ và đổi màu.
-- OSC đổi tiêu đề, hyperlink và clipboard.
-- C1 CSI/OSC và ký tự ST.
-- CR, LF, CRLF, TAB, BS, BEL, NUL và DEL.
-- Bidi override, isolate và direction marks.
-- Chuỗi rỗng, null theo hợp đồng của helper và chuỗi rất dài.
-- Unicode ngoài BMP và surrogate không hợp lệ.
-- Output trong bảng, exception, log, `AttributedString` và progress/status view.
+- CSI sequences for screen clearing, cursor movement, and color changes.
+- OSC sequences for title changes, hyperlinks, and clipboard writes.
+- C1 CSI/OSC sequences and the ST character.
+- CR, LF, CRLF, TAB, BS, BEL, NUL, and DEL.
+- Bidi overrides, isolates, and direction marks.
+- Empty strings, null per the helper contract, and very long strings.
+- Non-BMP Unicode and invalid surrogates.
+- Output inside tables, exceptions, logs, `AttributedString`, and progress/status views.
 
-Kiểm thử bằng cách nhìn terminal bằng mắt là chưa đủ. Một chuỗi điều khiển có thể chỉ tác động trên một số terminal emulator hoặc cấu hình cụ thể. Unit test kiểm tra code point output giúp xác nhận sanitizer hoạt động độc lập với emulator.
+Visual inspection in a terminal is not enough. A control sequence might trigger behavior only on certain terminal emulators or configurations. Unit tests inspecting output code points confirm that the sanitizer works independently of any emulator.
 
-## Những lỗi thường gặp
+## Common mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| In trực tiếp tên hoặc mô tả lấy từ bên ngoài | Dữ liệu có thể điều khiển terminal | Escape tại điểm hiển thị |
-| Chỉ xóa `ESC[` | Bỏ sót OSC, DCS, C1, CR/LF và bidi controls | Xử lý toàn bộ C0/C1 và nhóm Unicode cần bảo vệ |
-| Chỉ loại bỏ mã màu ANSI | Chuỗi cursor movement hoặc OSC vẫn hoạt động | Không xem strip màu là sanitizer đầy đủ |
-| Giữ nguyên CR/LF trong log | Kẻ tấn công có thể giả mạo dòng sự kiện | Escape hoặc encode line ending theo log format |
-| Escape dữ liệu ngay khi lưu | Làm thay đổi giá trị nghiệp vụ và gây double-escape | Giữ raw value; escape riêng ở output boundary |
-| Ghép chuỗi OSC từ input | Có thể tạo hyperlink, đổi title hoặc lệnh terminal ngoài ý muốn | Dùng API có cấu trúc và allowlist scheme/host |
-| Nghĩ `AttributedString` tự lọc ESC | ESC trong text vẫn có thể được terminal nhận | Sanitize text trước khi tạo attributed content |
-| Chỉ kiểm tra bằng terminal hiện tại | Bỏ sót hành vi khác giữa emulator | Kiểm thử code point và nhiều output context |
-| Escape mọi Unicode format character một cách mù quáng | Có thể làm hỏng chữ viết hoặc emoji hợp lệ | Áp dụng policy theo loại trường; ưu tiên escape bidi controls trong định danh/log |
-| Ghi nguyên exception message | Log hoặc terminal có thể bị chèn dòng và lộ dữ liệu | Làm sạch message hiển thị, kiểm soát nội dung log |
+| Printing external names or descriptions directly | Data can control the terminal | Escape at the display boundary |
+| Stripping only `ESC[` | Misses OSC, DCS, C1, CR/LF, and bidi controls | Handle all C0/C1 controls and protected Unicode categories |
+| Stripping only ANSI color codes | Cursor movement or OSC sequences still execute | Never treat color stripping as a complete sanitizer |
+| Leaving CR/LF unescaped in logs | Attackers can forge log event lines | Escape or encode line endings per log format |
+| Escaping data before persistence | Alters business values and causes double-escaping | Keep raw values; escape strictly at the output boundary |
+| Building OSC strings from input | Can create unintended hyperlinks, title changes, or terminal commands | Use structured APIs and scheme/host allowlists |
+| Assuming `AttributedString` strips ESC automatically | Embedded ESC in text can still reach the terminal | Sanitize text before constructing attributed content |
+| Testing only in your current terminal | Misses emulator-specific behavior | Test code points and multiple output contexts |
+| Blindly escaping every Unicode format character | Can corrupt valid scripts or emoji | Apply field-specific policies; prioritize escaping bidi controls in identifiers/logs |
+| Logging raw exception messages | Logs or terminals can suffer line injection and data leaks | Sanitize displayed messages and control log contents |
 
-## Quy trình bảo vệ output terminal
+## Workflow for protecting terminal output
 
-1. Liệt kê mọi nguồn dữ liệu không đáng tin có thể xuất hiện trong terminal, bảng, log hoặc view.
-2. Xác định output context: một dòng, nhiều dòng có cấu trúc, log hay attributed text.
-3. Dùng sanitizer chuyên cho terminal để escape C0/C1 controls, CR/LF, ESC, bidi controls và Unicode line separator.
-4. Chỉ thêm màu, cursor movement hoặc hyperlink từ logic tin cậy của ứng dụng.
-5. Giữ nguyên dữ liệu gốc trong domain/storage và chỉ dùng chuỗi đã escape cho hiển thị.
-6. Kiểm thử CSI, OSC, C1, CR/LF, bidi controls và các trường hợp Unicode.
-7. Rà soát các điểm output mới khi thêm command hoặc tích hợp dữ liệu ngoài.
+1. Inventory every untrusted data source that can appear in terminals, tables, logs, or views.
+2. Identify each output context: single-line, structured multi-line, logs, or attributed text.
+3. Use a terminal-focused sanitizer to escape C0/C1 controls, CR/LF, ESC, bidi controls, and Unicode line separators.
+4. Emit colors, cursor movement, or hyperlinks only from trusted application logic.
+5. Keep original raw data in domain/storage and use escaped strings solely for presentation.
+6. Test CSI, OSC, C1, CR/LF, bidi controls, and Unicode edge cases.
+7. Review new output boundaries whenever adding commands or integrating external data.
 
-Terminal control injection xảy ra khi dữ liệu được coi như văn bản nhưng terminal diễn giải nó thành lệnh. Việc escape tại ranh giới hiển thị giúp ngăn dữ liệu bên ngoài thay đổi màn hình hoặc giả mạo log, đồng thời giữ nguyên giá trị nghiệp vụ để ứng dụng xử lý đúng.
+Terminal control injection happens when data is treated as plain text yet the terminal interprets it as commands. Escaping at the display boundary prevents external data from altering the screen or forging logs while preserving original business values for accurate processing.
 
-## Tài liệu tham khảo
+## References
 
 - [CWE-150: Improper Neutralization of Escape, Meta, or Control Sequences](https://cwe.mitre.org/data/definitions/150.html)
 - [CWE-117: Improper Output Neutralization for Logs](https://cwe.mitre.org/data/definitions/117.html)

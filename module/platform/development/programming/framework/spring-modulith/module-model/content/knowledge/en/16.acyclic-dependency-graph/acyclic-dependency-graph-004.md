@@ -1,12 +1,12 @@
-# Chu kỳ do event listener tạo ra
+# Cycles Created by Event Listeners
 
-Event là cách quan trọng để các application module giao tiếp mà không cần gọi trực tiếp Spring bean của nhau. Tuy nhiên, **event listener vẫn tạo ra một quan hệ phụ thuộc ở cấp module**: module khai báo listener phụ thuộc vào module sở hữu type event. Vì vậy, dùng event không tự động bảo đảm đồ thị module không có chu kỳ.
+Events are an important way for application modules to communicate without directly calling each other's Spring beans. However, **an event listener still introduces a module-level dependency**: the module declaring the listener depends on the module that owns the event type. Therefore, using events does not automatically guarantee an acyclic module graph.
 
-Một listener theo một chiều thường tạo ra một cạnh phụ thuộc. Chu kỳ xuất hiện khi có thêm một quan hệ ngược chiều, chẳng hạn hai module lắng nghe event của nhau hoặc một module vừa lắng nghe event của module khác vừa gọi trực tiếp component của module đó theo chiều ngược lại.
+A one-way listener normally creates a single dependency edge. A cycle occurs when an opposite relationship also exists—for example, two modules listen to each other's events, or one module both listens to another module's event and directly calls that module's components in the reverse direction.
 
-## 1. Event listener tạo dependency theo hướng nào?
+## 1. Which Direction Does an Event Listener Dependency Point?
 
-Giả sử module `orders` công bố event `OrderCompleted`, còn module `inventory` lắng nghe event đó để cập nhật tồn kho:
+Suppose the `orders` module publishes the `OrderCompleted` event, while the `inventory` module listens to that event to update stock:
 
 ```text
 com.example.shop
@@ -18,7 +18,7 @@ com.example.shop
     └── InventoryEventHandler.java
 ```
 
-Event được sở hữu bởi module phát hành:
+The event is owned by the publishing module:
 
 ```java
 package com.example.shop.orders;
@@ -29,7 +29,7 @@ public record OrderCompleted(UUID orderId) {
 }
 ```
 
-Module `orders` phát hành event bằng `ApplicationEventPublisher`:
+The `orders` module publishes the event using `ApplicationEventPublisher`:
 
 ```java
 package com.example.shop.orders;
@@ -49,13 +49,13 @@ public class OrderManagement {
     }
 
     public void complete(UUID orderId) {
-        // Hoàn tất trạng thái đơn hàng trước khi công bố sự kiện.
+        // Finalize the order state before publishing the event.
         events.publishEvent(new OrderCompleted(orderId));
     }
 }
 ```
 
-Module `inventory` lắng nghe event:
+The `inventory` module listens to the event:
 
 ```java
 package com.example.shop.inventory;
@@ -69,32 +69,32 @@ class InventoryEventHandler {
 
     @ApplicationModuleListener
     void on(OrderCompleted event) {
-        // Cập nhật tồn kho dựa trên đơn hàng đã hoàn tất.
+        // Update inventory based on the completed order.
     }
 }
 ```
 
-Trong mô hình Spring Modulith, quan hệ được biểu diễn theo hướng **module lắng nghe → module phát hành event**:
+In the Spring Modulith model, the relationship is represented in the direction **listening module → event-publishing module**:
 
 ```text
 inventory ──[EVENT_LISTENER]──> orders
 ```
 
-Lý do là `inventory` cần biết type `OrderCompleted` để khai báo listener. Ngược lại, `orders` chỉ gọi `ApplicationEventPublisher` của Spring và không cần biết module nào sẽ nhận event. Publisher không cần inject bean của listener.
+The reason is that `inventory` needs to know the `OrderCompleted` type to declare the listener. Conversely, `orders` only calls Spring's `ApplicationEventPublisher` and does not need to know which module will receive the event. The publisher does not need to inject the listener bean.
 
-Spring Modulith phân loại quan hệ này bằng `DependencyType.EVENT_LISTENER`. Javadoc mô tả đây là dependency do module khai báo listener cho event được module khác công bố; module đích không cần được bootstrap chỉ để chạy module nguồn. Điều đó làm dependency này khác với `USES_COMPONENT`, nhưng nó vẫn là một quan hệ module cần được đưa vào phân tích kiến trúc.
+Spring Modulith classifies this relationship as `DependencyType.EVENT_LISTENER`. Its Javadoc describes it as a dependency caused by a module declaring a listener for an event published by another module; the target module does not need to be bootstrapped just to run the source module. That makes this dependency different from `USES_COMPONENT`, yet it is still a module relationship that must be included in architectural analysis.
 
-## 2. Một event listener không tự tạo thành chu kỳ
+## 2. A Single Event Listener Does Not Form a Cycle on Its Own
 
-Trong ví dụ trên chỉ có một cạnh `inventory → orders`. Không có cạnh ngược `orders → inventory`, vì `orders` không gọi component của `inventory` và không import type thuộc module đó.
+In the example above, there is only a single edge `inventory → orders`. There is no reverse edge `orders → inventory`, because `orders` does not call components of `inventory` and does not import types from that module.
 
-Đây là một đồ thị không chu kỳ:
+This is an acyclic graph:
 
 ```text
 inventory ──[EVENT_LISTENER]──> orders
 ```
 
-Nhiều module có thể cùng lắng nghe event của `orders`:
+Multiple modules can listen to events from `orders` at the same time:
 
 ```text
 inventory ──[EVENT_LISTENER]──> orders
@@ -102,11 +102,11 @@ shipping  ──[EVENT_LISTENER]──> orders
 loyalty   ──[EVENT_LISTENER]──> orders
 ```
 
-Đây vẫn là các cạnh cùng hướng về module công bố event. `orders` không cần biết có bao nhiêu listener và không cần thay đổi khi thêm một module tiêu thụ event mới. Cách tích hợp này giảm sự phụ thuộc trực tiếp từ module phát hành tới các module nhận.
+These are still edges all pointing toward the event-publishing module. `orders` does not need to know how many listeners exist and does not need to change when a new event-consuming module is added. This integration style reduces direct coupling from the publishing module to receiving modules.
 
-## 3. Chu kỳ xuất hiện khi có quan hệ ngược chiều
+## 3. A Cycle Appears When a Reverse Relationship Exists
 
-Giả sử `orders` vẫn inject `InventoryManagement` để gọi trực tiếp một thao tác, trong khi `inventory` lắng nghe `OrderCompleted`:
+Suppose `orders` still injects `InventoryManagement` to invoke an operation directly, while `inventory` listens to `OrderCompleted`:
 
 ```java
 package com.example.shop.orders;
@@ -126,31 +126,31 @@ class OrderManagement {
     }
 
     void complete(Order order) {
-        // Hoàn tất đơn hàng...
+        // Complete the order...
         inventory.updateStockFor(order);
     }
 }
 ```
 
-Giả sử `InventoryEventHandler` vẫn lắng nghe event do `orders` công bố. Khi đó, mô hình có hai cạnh:
+Suppose `InventoryEventHandler` still listens to the event published by `orders`. Then the model has two edges:
 
 ```text
 orders    ──[USES_COMPONENT]──> inventory
 inventory ──[EVENT_LISTENER]─> orders
 ```
 
-Hai cạnh tạo thành chu kỳ `orders ↔ inventory`. Việc một cạnh là event listener không làm biến mất cạnh phụ thuộc trong mô hình. `ApplicationModules.verify()` kiểm tra đồ thị phụ thuộc cấp application module và có thể báo vi phạm chu kỳ.
+The two edges form the cycle `orders ↔ inventory`. The fact that one edge is an event listener does not eliminate the dependency edge in the model. `ApplicationModules.verify()` inspects the application-module-level dependency graph and can report a cycle violation.
 
-Để phá chu kỳ, hãy xác định chức năng nào cần được gọi đồng bộ và chức năng nào có thể được kích hoạt bằng event. Nếu việc cập nhật tồn kho là phản ứng sau khi đơn hàng hoàn tất, `orders` có thể chỉ phát hành `OrderCompleted`; bỏ lời gọi trực tiếp tới `InventoryManagement`. Khi đó chỉ còn cạnh `inventory → orders`.
+To break the cycle, determine which functionality must be called synchronously and which can be triggered via an event. If updating stock is a reaction after an order completes, `orders` can simply publish `OrderCompleted` and drop the direct call to `InventoryManagement`. Then only the `inventory → orders` edge remains.
 
-## 4. Hai module cùng lắng nghe event của nhau
+## 4. Two Modules Listening to Each Other's Events
 
-Chu kỳ cũng có thể hình thành dù không có lời gọi Spring bean trực tiếp. Ví dụ:
+A cycle can also form even without any direct Spring bean calls. For example:
 
-- `inventory` lắng nghe `OrderCompleted` do `orders` công bố.
-- `orders` lắng nghe `StockReserved` do `inventory` công bố.
+- `inventory` listens to `OrderCompleted` published by `orders`.
+- `orders` listens to `StockReserved` published by `inventory`.
 
-Hai event được đặt trong package API của module sở hữu:
+Both events are placed in the API package of their owning module:
 
 ```java
 package com.example.shop.inventory;
@@ -170,35 +170,35 @@ public record OrderCompleted(UUID orderId) {
 }
 ```
 
-Các listener tạo ra hai cạnh:
+The listeners create two edges:
 
 ```text
 inventory ──[EVENT_LISTENER: OrderCompleted]──> orders
 orders    ──[EVENT_LISTENER: StockReserved]────> inventory
 ```
 
-Đây là chu kỳ ở cấp module dù cả hai bên chỉ dùng event. Vì vậy, event-driven không đồng nghĩa với dependency-free. Mỗi module tiêu thụ event vẫn phụ thuộc vào hợp đồng event của module phát hành.
+This is a module-level cycle even though both sides only use events. Thus, event-driven does not mean dependency-free. Every event-consuming module still depends on the publishing module's event contract.
 
-Nếu nghiệp vụ thật sự cần trao đổi hai chiều, hãy xem lại quyền sở hữu use case và luồng trạng thái. Có thể một module nên điều phối quy trình, hoặc cần một module điều phối riêng để nhận các sự kiện và quyết định bước tiếp theo. Không nên để hai module liên tục phản ứng lẫn nhau mà không có một hướng điều phối rõ ràng.
+If the business domain truly requires bidirectional exchange, review use-case ownership and state flow. Perhaps one module should orchestrate the process, or a dedicated orchestrating module is needed to receive events and decide the next step. Avoid letting two modules continuously react to each other without a clear orchestration direction.
 
-## 5. Phân biệt chu kỳ kiến trúc với vòng lặp event lúc runtime
+## 5. Distinguishing Architectural Cycles from Runtime Event Loops
 
-Hai khái niệm có liên quan nhưng không giống nhau:
+The two concepts are related but not identical:
 
-| Hiện tượng | Ý nghĩa | Ví dụ |
+| Phenomenon | Meaning | Example |
 |---|---|---|
-| Chu kỳ dependency graph | Có đường phụ thuộc đi từ module A qua module B rồi quay lại A | `orders → inventory → orders` |
-| Vòng lặp event runtime | Các listener phát hành event mới khiến chuỗi listener kích hoạt lặp lại | `OrderCompleted` → `StockReserved` → `OrderCompleted` → ... |
+| Dependency graph cycle | A dependency path goes from module A through module B and back to A | `orders → inventory → orders` |
+| Runtime event loop | Listeners publish new events causing the listener chain to trigger repeatedly | `OrderCompleted` → `StockReserved` → `OrderCompleted` → ... |
 
-Một chu kỳ trong graph không nhất thiết gây vòng lặp vô hạn. Hai module có thể lắng nghe event của nhau nhưng mỗi listener chỉ thực hiện một lần và không phát hành event kích hoạt lại chuỗi.
+A cycle in the graph does not necessarily cause an infinite loop. Two modules may listen to each other's events while each listener runs once and does not emit an event that re-triggers the chain.
 
-Ngược lại, vòng lặp event thường là dấu hiệu của một quan hệ phụ thuộc hai chiều, nhưng nguyên nhân trực tiếp là logic handler phát hành event mới không có điều kiện dừng hoặc kiểm soát trạng thái. Chỉ chuyển listener sang xử lý bất đồng bộ không tự giải quyết vòng lặp nghiệp vụ.
+Conversely, an event loop is often a symptom of a bidirectional dependency relationship, yet its immediate cause is handler logic publishing new events without a termination condition or state guard. Merely switching listeners to asynchronous execution does not resolve a business loop.
 
-Khi thiết kế event, hãy dùng tên thể hiện sự kiện nghiệp vụ đã xảy ra, ví dụ `OrderCompleted`, `StockReserved`, thay vì dùng event như một lời gọi command vòng quanh giữa hai module. Listener nên kiểm tra trạng thái hiện tại, xử lý idempotent và tránh phát hành lại chính sự kiện hoặc sự kiện tương đương nếu không có chuyển trạng thái mới.
+When designing events, use names representing business facts that have occurred, such as `OrderCompleted` or `StockReserved`, rather than using events like circular commands bouncing between two modules. Listeners should check current state, handle events idempotently, and avoid re-publishing the same or equivalent event unless a new state transition occurred.
 
-## 6. Cách đọc dependency event listener trong model
+## 6. Inspecting Event Listener Dependencies in the Model
 
-Ta có thể lọc riêng dependency do event listener tạo ra bằng `getDirectDependencies(...)`:
+You can filter specifically for dependencies created by event listeners using `getDirectDependencies(...)`:
 
 ```java
 package com.example.shop;
@@ -225,18 +225,18 @@ class EventDependencyReport {
 }
 ```
 
-Trong kết quả:
+In the output:
 
-- `module.getIdentifier()` là định danh của module khai báo listener, tức phía tạo dependency.
-- `dependency.getTargetModule()` là module sở hữu type event.
-- `dependency.getTargetType()` là type được tham chiếu, thường là event type.
-- `DependencyType.EVENT_LISTENER` lọc riêng các dependency được phát hiện từ listener.
+- `module.getIdentifier()` is the identifier of the module declaring the listener, i.e., the side creating the dependency.
+- `dependency.getTargetModule()` is the module owning the event type.
+- `dependency.getTargetType()` is the referenced type, typically the event type.
+- `DependencyType.EVENT_LISTENER` filters specifically for dependencies detected from listeners.
 
-Khi thấy hai module xuất hiện ở cả hai chiều, hãy kiểm tra từng event type và listener method để xác định hợp đồng nào đang tạo cạnh ngược.
+When you see two modules appearing in both directions, inspect each event type and listener method to pinpoint which contract creates the reverse edge.
 
-## 7. Kiểm tra chu kỳ bằng ApplicationModules.verify()
+## 7. Checking Cycles with ApplicationModules.verify()
 
-Spring Modulith cung cấp kiểm tra kiến trúc ở cấp application module. Bài test thường được viết như sau:
+Spring Modulith provides architectural verification at the application module level. The test is typically written as follows:
 
 ```java
 package com.example.shop;
@@ -253,11 +253,11 @@ class ModularityTests {
 }
 ```
 
-Verification bao gồm quy tắc đồ thị module phải không có chu kỳ, truy cập module khác qua API package và các dependency phải nằm trong allow-list nếu module đã khai báo `allowedDependencies`.
+Verification covers the rule that the module graph must be acyclic, that other modules are accessed through API packages, and that dependencies lie within the allow-list if the module declares `allowedDependencies`.
 
-Nếu `inventory` lắng nghe event của `orders`, module `inventory` cần được phép phụ thuộc vào module `orders` khi `allowedDependencies` được cấu hình. Event listener không bỏ qua quy tắc cho phép dependency chỉ vì không cần bootstrap module phát hành event.
+If `inventory` listens to events from `orders`, the `inventory` module must be allowed to depend on `orders` when `allowedDependencies` is configured. Event listeners do not bypass the dependency allow-list rule just because the event-publishing module does not need to be bootstrapped.
 
-Ví dụ khai báo ở `inventory/package-info.java`:
+Example declaration in `inventory/package-info.java`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -266,33 +266,33 @@ Ví dụ khai báo ở `inventory/package-info.java`:
 package com.example.shop.inventory;
 ```
 
-Nếu module `orders` cũng phụ thuộc ngược vào `inventory`, allow-list không thể làm chu kỳ biến mất. Allow-list trả lời câu hỏi dependency có được phép hay không; kiểm tra DAG trả lời câu hỏi các quan hệ có tạo thành chu kỳ hay không.
+If the `orders` module also depends back on `inventory`, the allow-list cannot make the cycle vanish. The allow-list answers whether a dependency is permitted; the DAG check answers whether the relationships form a cycle.
 
-## 8. Cách phá chu kỳ do event listener tạo ra
+## 8. How to Break a Cycle Created by Event Listeners
 
-Khi `verify()` báo chu kỳ có chứa `EVENT_LISTENER`, hãy xử lý theo trình tự:
+When `verify()` reports a cycle containing `EVENT_LISTENER`, follow this sequence:
 
-1. Liệt kê các cạnh trực tiếp của từng module và đánh dấu cạnh `EVENT_LISTENER`, `USES_COMPONENT`, `ENTITY` hoặc `DEFAULT`.
-2. Với mỗi cạnh listener, xác định module phát hành event và module tiêu thụ event.
-3. Tìm đường đi ngược từ module phát hành về module tiêu thụ. Đường ngược có thể đến từ listener thứ hai, lời gọi component, tham chiếu entity hoặc type API.
-4. Xác định module nào nên sở hữu use case và trạng thái nghiệp vụ. Tránh để hai module cùng điều phối một quy trình theo hai chiều.
-5. Thay lời gọi trực tiếp không cần thiết bằng event một chiều, hoặc chuyển phần điều phối sang module có trách nhiệm phù hợp.
-6. Cập nhật `allowedDependencies` theo hợp đồng còn lại và chạy lại `ApplicationModules.verify()`.
-7. Kiểm tra riêng khả năng phát sinh vòng lặp event lúc runtime bằng test cho chuỗi publish/listen và điều kiện dừng.
+1. List the direct edges of each module and label them as `EVENT_LISTENER`, `USES_COMPONENT`, `ENTITY`, or `DEFAULT`.
+2. For each listener edge, identify the event-publishing module and the event-consuming module.
+3. Find the reverse path from the publishing module back to the consuming module. The reverse path may come from a second listener, a component call, an entity reference, or an API type.
+4. Decide which module should own the use case and business state. Avoid having two modules orchestrate a single workflow bidirectionally.
+5. Replace unnecessary direct calls with one-way events, or move the orchestration to an appropriately responsible module.
+6. Update `allowedDependencies` according to the remaining contracts and re-run `ApplicationModules.verify()`.
+7. Separately test for the risk of runtime event loops using tests for publish/listen chains and termination conditions.
 
-Một bảng phân tích nhỏ giúp nhìn rõ đường đi tạo chu kỳ:
+A small analysis table helps clarify the path forming the cycle:
 
-| Module nguồn | Module đích | Loại dependency | Câu hỏi cần trả lời |
+| Source module | Target module | Dependency type | Question to answer |
 |---|---|---|---|
-| `inventory` | `orders` | `EVENT_LISTENER` | Inventory có thực sự cần tiêu thụ event này không? |
-| `orders` | `inventory` | `USES_COMPONENT` | Có thể thay lời gọi trực tiếp bằng một event nghiệp vụ không? |
-| `orders` | `inventory` | `EVENT_LISTENER` | Orders có đang phản ứng ngược với event của inventory không? |
+| `inventory` | `orders` | `EVENT_LISTENER` | Does inventory genuinely need to consume this event? |
+| `orders` | `inventory` | `USES_COMPONENT` | Can the direct call be replaced with a business event? |
+| `orders` | `inventory` | `EVENT_LISTENER` | Is orders reacting back to an inventory event? |
 
-Không phải mọi dependency hai chiều đều cần được loại bỏ bằng cách chuyển tất cả sang event. Đôi khi ranh giới module đang đặt sai hoặc một use case cần được chuyển về đúng module sở hữu. Hãy sửa hướng phụ thuộc theo trách nhiệm nghiệp vụ thay vì chỉ làm cho kiểm thử qua.
+Not every bidirectional dependency should be resolved by converting everything into events. Sometimes module boundaries are misplaced, or a use case belongs in a different owning module. Fix dependency directions based on business responsibilities rather than merely making the test pass.
 
-## 9. Thiết kế event một chiều có chủ đích
+## 9. Designing Intentional One-Way Events
 
-Một luồng thường dễ duy trì là module sở hữu sự kiện phát hành fact sau khi hoàn tất chuyển trạng thái; các module quan tâm tự đăng ký listener:
+A maintainable flow is one where the module owning the event publishes a fact after completing a state transition, and interested modules register listeners on their own:
 
 ```text
                   OrderCompleted
@@ -304,23 +304,23 @@ orders ────────────────────────�
                (listener)              (listener)             (listener)
 ```
 
-Module `orders` không cần biết danh sách listener. Mỗi module nhận event xử lý phần việc thuộc trách nhiệm của mình. Nếu một listener cần yêu cầu module khác thực hiện một hành động, hãy cân nhắc một command API có chủ sở hữu rõ ràng hoặc một quy trình điều phối riêng thay vì tạo chuỗi event phản hồi qua lại.
+The `orders` module does not need to know the list of listeners. Each receiving module handles the work belonging to its responsibility. If a listener needs to ask another module to perform an action, consider a command API with a clear owner or a dedicated orchestration flow rather than creating a chain of back-and-forth reactive events.
 
-Event publication mặc định của Spring diễn ra đồng bộ; listener bất đồng bộ hoặc transactional có thể thay đổi thời điểm và ranh giới transaction. Các lựa chọn đó ảnh hưởng đến consistency, lỗi và khả năng retry, nhưng không thay đổi hướng dependency kiến trúc mà Spring Modulith suy ra từ event type và listener.
+Spring's default event publication runs synchronously; asynchronous or transactional listeners can alter execution timing and transaction boundaries. Those choices affect consistency, error handling, and retryability, but do not alter the architectural dependency direction that Spring Modulith infers from event types and listeners.
 
-Với listener cần xử lý bền vững, Spring Modulith cung cấp Event Publication Registry cho transactional event listeners để ghi nhận publication và hỗ trợ xử lý các publication chưa hoàn tất. Cơ chế này hỗ trợ độ tin cậy khi xử lý event; nó không thay thế việc thiết kế đồ thị module không chu kỳ.
+For listeners requiring durable processing, Spring Modulith provides the Event Publication Registry for transactional event listeners to record publications and support handling incomplete publications. This mechanism supports reliability in event processing; it does not replace designing an acyclic module graph.
 
-## 10. Những nhầm lẫn thường gặp
+## 10. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Correct understanding |
 |---|---|
-| Dùng event thì module không còn dependency | Module listener vẫn phụ thuộc vào module sở hữu event type |
-| `EVENT_LISTENER` giống `USES_COMPONENT` | Listener dependency không yêu cầu target module được bootstrap để chạy source module; component dependency thì có |
-| Một listener đơn lẻ luôn tạo chu kỳ | Một listener một chiều chỉ tạo một cạnh; cần đường phụ thuộc quay ngược mới có chu kỳ |
-| Hai module nghe event của nhau luôn tạo vòng lặp vô hạn | Chúng tạo dependency cycle; runtime loop chỉ xảy ra nếu handler phát hành event kích hoạt chuỗi lặp lại |
-| Chuyển listener sang async sẽ xóa dependency cycle | Async thay đổi cách thực thi, không xóa quan hệ module listener |
-| Cho phép dependency trong `allowedDependencies` sẽ giải quyết chu kỳ | Allow-list không thay đổi cấu trúc đồ thị và không phá được chu kỳ |
+| Using events leaves modules with no dependencies | The listener module still depends on the module owning the event type |
+| `EVENT_LISTENER` is identical to `USES_COMPONENT` | A listener dependency does not require bootstrapping the target module to run the source module; a component dependency does |
+| A single listener always creates a cycle | A one-way listener creates only one edge; a reverse dependency path is required for a cycle |
+| Two modules listening to each other's events always cause an infinite loop | They create a dependency cycle; a runtime loop only happens if handlers emit events triggering a repeated chain |
+| Making listeners async removes the dependency cycle | Async changes execution mode, not the module listener relationship |
+| Allowing the dependency in `allowedDependencies` resolves the cycle | An allow-list does not change graph structure and cannot break a cycle |
 
-Hãy dùng event để tách module phát hành khỏi danh sách module tiêu thụ, nhưng vẫn kiểm soát hướng phụ thuộc của các listener. Một event listener là một cạnh kiến trúc có chủ đích; khi các cạnh đó quay trở lại module ban đầu, cần xem lại quyền sở hữu use case, hướng event và trách nhiệm điều phối.
+Use events to decouple the publishing module from the list of consuming modules, while still governing the dependency direction of listeners. An event listener is an intentional architectural edge; when those edges lead back to the starting module, re-examine use-case ownership, event direction, and orchestration responsibilities.
 
-Tài liệu tham khảo: [Spring Modulith – Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html), [Spring Modulith – Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html), [DependencyType Javadoc](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/DependencyType.html), [ApplicationModule Javadoc](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModule.html).
+References: [Spring Modulith – Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html), [Spring Modulith – Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html), [DependencyType Javadoc](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/DependencyType.html), [ApplicationModule Javadoc](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModule.html).

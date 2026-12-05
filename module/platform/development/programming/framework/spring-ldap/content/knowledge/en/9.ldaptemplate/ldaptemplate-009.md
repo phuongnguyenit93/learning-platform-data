@@ -1,24 +1,24 @@
-# Callback API khi cần quyền kiểm soát thấp hơn
+# Callback APIs When Lower-Level Control Is Needed
 
-**`LdapTemplate`** là thành phần trung tâm của **Spring LDAP** để làm việc với LDAP directory mà không phải tự lặp lại các bước lấy `DirContext`, xử lý ngoại lệ JNDI và đóng tài nguyên. Những thao tác thường gặp như `search`, `lookup`, `bind`, `modifyAttributes` hoặc `unbind` đã có API mức cao. Tuy nhiên, một số trường hợp cần sử dụng trực tiếp tính năng JNDI, quản lý chi tiết kết quả tìm kiếm hoặc thực hiện nhiều bước trên **cùng một context**. Khi đó, các **callback API** của `LdapTemplate` cho phép mã ứng dụng đi xuống tầng thấp hơn mà vẫn tận dụng cơ chế quản lý context của template.
+**`LdapTemplate`** is the central component of **Spring LDAP** for working with an LDAP directory without repeating the boilerplate of acquiring a `DirContext`, handling JNDI exceptions, and closing resources. Common operations such as `search`, `lookup`, `bind`, `modifyAttributes`, or `unbind` already have high-level APIs. However, certain scenarios require using JNDI features directly, managing search result iteration in detail, or performing multiple steps on the **same context**. In those cases, `LdapTemplate`'s **callback APIs** let application code drop to a lower level while still leveraging the template's context management.
 
-Bài thuộc chương **LdapTemplate** trong module **SPRING_LDAP**. Người học sẽ phân biệt callback dùng để **ánh xạ dữ liệu** với callback dùng để **thực thi JNDI**, thực hành `executeReadOnly` và `executeReadWrite`, quản lý `NamingEnumeration`, hiểu những giới hạn về giao dịch, quyền truy cập và vòng đời kết nối, sau đó kiểm thử trên LDAP server thử nghiệm. Các nguyên tắc này cũng hữu ích khi quyết định dùng `LdapClient` hoặc LDAP ODM thay vì tự viết lệnh JNDI.
+This lesson belongs to the **LdapTemplate** chapter in the **SPRING_LDAP** module. Learners will distinguish callbacks used for **mapping data** from callbacks used for **executing JNDI operations**, practice `executeReadOnly` and `executeReadWrite`, manage `NamingEnumeration`, understand limitations regarding transactions, access permissions, and connection lifecycles, and test on a test LDAP server. These principles also help when deciding whether to use `LdapClient` or LDAP ODM instead of writing raw JNDI calls.
 
-> **Ý tưởng chính:** Chỉ xuống tầng callback mức thấp khi API mức cao chưa đáp ứng yêu cầu. Trong callback, mã ứng dụng có thêm quyền kiểm soát đối với thao tác JNDI, nhưng phải tự chịu trách nhiệm về dữ liệu, phạm vi, giải phóng tài nguyên phụ và cách diễn giải kết quả.
+> **Key idea:** Drop to low-level callback APIs only when high-level APIs do not meet your requirements. Inside a callback, application code gains more control over JNDI operations, yet assumes responsibility for data, scope, closing secondary resources, and interpreting results.
 
-## 1. Vì sao Spring LDAP có `LdapTemplate`?
+## 1. Why Does Spring LDAP Provide `LdapTemplate`?
 
-Một đoạn JNDI trực tiếp thường phải thực hiện nhiều công việc:
+A direct JNDI snippet usually has to perform many steps:
 
-1. Lấy `DirContext` hoặc `LdapContext` với URL, base DN và danh tính phù hợp.
-2. Gọi `search`, `lookup`, `modifyAttributes` hoặc thao tác khác.
-3. Đọc `Attributes` và chuyển thành đối tượng nghiệp vụ.
-4. Xử lý `NamingException` từ JNDI.
-5. Đóng `NamingEnumeration`, `DirContext` và tránh rò rỉ kết nối.
+1. Acquire a `DirContext` or `LdapContext` with the right URL, base DN, and identity.
+2. Call `search`, `lookup`, `modifyAttributes`, or another operation.
+3. Read `Attributes` and convert them into business objects.
+4. Handle `NamingException` from JNDI.
+5. Close `NamingEnumeration` and `DirContext` to avoid connection leaks.
 
-Nếu tự lặp những bước này trong nhiều lớp DAO, code dễ bị thiếu `finally`, lẫn DN tương đối/tuyệt đối, xử lý lỗi không nhất quán hoặc rò rỉ tài nguyên.
+Repeating these steps across multiple DAO classes makes code prone to missing `finally` blocks, mixing relative/absolute DNs, inconsistent error handling, or resource leaks.
 
-`LdapTemplate` gom phần quản lý tài nguyên và chuyển đổi các lỗi JNDI sang hệ ngoại lệ truy cập LDAP của Spring. Lập trình viên tập trung vào thao tác và dữ liệu cần đọc. Một yêu cầu tìm kiếm thông thường có thể biểu diễn như sau:
+`LdapTemplate` centralizes resource management and translates JNDI errors into Spring's LDAP data access exception hierarchy. Developers focus on the operation and data to read. A typical search request can be expressed as:
 
 ~~~java
 import java.util.List;
@@ -51,30 +51,30 @@ public final class EmployeeSearch {
 }
 ~~~
 
-Ví dụ giả định `ContextSource` đã có base `dc=example,dc=org`, nên `ou=people` là **tên tương đối**. Phần filter được dựng bằng query builder để escape giá trị `uid` thay vì nối trực tiếp dữ liệu người dùng vào chuỗi LDAP. Trong sản phẩm thật cần kiểm tra đầu vào rỗng, thuộc tính thiếu, tính duy nhất, quyền đọc và ngoại lệ.
+This example assumes `ContextSource` already sets base `dc=example,dc=org`, so `ou=people` is a **relative name**. The filter is built with the query builder to escape the `uid` value instead of concatenating user data directly into an LDAP string. In production code, validate empty inputs, missing attributes, uniqueness, read permissions, and exceptions.
 
-Ở trường hợp này, **không cần** `DirContext` thủ công. Đi xuống tầng thấp chỉ làm code dài hơn nếu API mức cao đã giải quyết được yêu cầu.
+In this case, manual `DirContext` handling is **unnecessary**. Dropping to a lower level only makes code longer when high-level APIs already solve the problem.
 
-## 2. Ba tầng làm việc với `LdapTemplate`
+## 2. Three Levels of Working with `LdapTemplate`
 
-Từ mức trừu tượng cao đến mức thấp hơn:
+From higher abstraction down to lower levels:
 
-| Tầng | API tiêu biểu | Mức kiểm soát | Trách nhiệm của code ứng dụng |
+| Level | Typical APIs | Level of Control | Application Code Responsibility |
 | --- | --- | --- | --- |
-| **Thao tác có sẵn** | `lookup`, `search`, `bind`, `modifyAttributes`, `unbind` | Chọn DN, filter, scope và dữ liệu | Xác thực/phân quyền, mapper, validation |
-| **Callback ánh xạ / xử lý kết quả** | `AttributesMapper`, `ContextMapper`, handler kết quả tìm kiếm | Quyết định cách đọc từng entry | Xử lý thuộc tính, kiểu dữ liệu, kết quả thiếu |
-| **Callback thực thi context** | `ContextExecutor` thông qua `executeReadOnly` / `executeReadWrite` | Truy cập trực tiếp `DirContext` và API JNDI | Quản lý enumeration, thao tác chi tiết, trạng thái và lỗi |
+| **Built-in operations** | `lookup`, `search`, `bind`, `modifyAttributes`, `unbind` | Choose DN, filter, scope, and data | Authentication/authorization, mappers, validation |
+| **Mapping / result-processing callbacks** | `AttributesMapper`, `ContextMapper`, search result handlers | Decide how to read each entry | Handling attributes, data types, missing values |
+| **Context execution callbacks** | `ContextExecutor` via `executeReadOnly` / `executeReadWrite` | Direct access to `DirContext` and JNDI APIs | Managing enumerations, detailed operations, state, and errors |
 
-**Chữ “callback” không có nghĩa mọi callback đều cấp toàn quyền truy cập JNDI.** Một `AttributesMapper` chỉ được gọi để biến `Attributes` thành kết quả Java. Muốn thao tác trực tiếp trên `DirContext`, dùng nhóm thực thi context ở mức thấp.
+**The word "callback" does not mean every callback grants full JNDI access.** An `AttributesMapper` is only invoked to turn `Attributes` into a Java result. To operate directly on `DirContext`, use the low-level context-execution group.
 
-### 2.1. `AttributesMapper` và `ContextMapper`
+### 2.1. `AttributesMapper` and `ContextMapper`
 
-Hai kiểu mapper thường dùng:
+Two commonly used mappers:
 
-- **`AttributesMapper<T>`:** nhận `Attributes` của một entry và trả về đối tượng kiểu `T`. Phù hợp khi chỉ cần đọc các thuộc tính.
-- **`ContextMapper<T>`:** nhận đối tượng context do API mapping cung cấp (thường có thể làm việc với `DirContextOperations`) và trả về `T`. Phù hợp khi cần thông tin tên/context ngoài các thuộc tính cơ bản.
+- **`AttributesMapper<T>`:** receives an entry's `Attributes` and returns an object of type `T`. Best when you only need to read attributes.
+- **`ContextMapper<T>`:** receives the context object supplied by the mapping API (typically usable as `DirContextOperations`) and returns `T`. Best when you need name/context details beyond basic attributes.
 
-Ví dụ mapper an toàn khi thuộc tính `mail` không bắt buộc:
+Example of a safe mapper when the `mail` attribute is optional:
 
 ~~~java
 import javax.naming.directory.Attribute;
@@ -87,49 +87,49 @@ public final class EmployeeMailMapper implements AttributesMapper<String> {
             throws javax.naming.NamingException {
         Attribute mail = attrs.get("mail");
         if (mail == null || mail.size() == 0) {
-            return null; // Tầng service cần định nghĩa chính sách cho trường hợp này.
+            return null; // The service layer must define a policy for this case.
         }
         return String.valueOf(mail.get());
     }
 }
 ~~~
 
-Mapper không nên tự gọi thêm các phép search nặng trong mỗi lần ánh xạ, vì dễ tạo vấn đề **N+1 LDAP queries** và tăng độ trễ. Nếu một phép truy vấn đã trả đủ dữ liệu, hãy ánh xạ ngay những thuộc tính cần thiết.
+A mapper should not issue additional heavy searches during each mapping invocation, as that easily creates an **N+1 LDAP queries** problem and increases latency. When a single query already returns sufficient data, map the needed attributes right away.
 
-### 2.2. Khi nào dùng callback mức thấp?
+### 2.2. When to Use Low-Level Callbacks?
 
-Một số nhu cầu phù hợp:
+Appropriate scenarios include:
 
-- Cần gọi một overload của `DirContext.search` hoặc `DirContext.getAttributes` mà API có sẵn khó biểu đạt.
-- Cần kiểm soát việc đọc một `NamingEnumeration`, xử lý metadata và bảo đảm đóng enumeration đúng nơi.
-- Cần thực hiện nhiều thao tác JNDI **trên một context** thay vì lấy context cho mỗi lời gọi.
-- Cần tương tác với JNDI controls hoặc tính năng đặc thù của LDAP provider; nếu sử dụng các LDAP request/response controls, có thể cần `LdapContext` và phải kiểm tra provider hỗ trợ.
-- Cần triển khai một adapter cục bộ cho API cũ vốn nhận `DirContext`.
+- Needing to invoke a `DirContext.search` or `DirContext.getAttributes` overload that built-in APIs cannot easily express.
+- Needing fine-grained control over reading a `NamingEnumeration`, processing metadata, and ensuring the enumeration closes properly.
+- Performing multiple JNDI operations **on the same context** instead of acquiring a context per call.
+- Interacting with JNDI controls or LDAP provider-specific features; when using LDAP request/response controls, `LdapContext` may be required and provider support must be verified.
+- Writing a local adapter for legacy APIs that already accept a `DirContext`.
 
-Trước khi dùng callback mức thấp, hãy kiểm tra liệu overload của `LdapTemplate`, `LdapQueryBuilder`, `LdapClient` hoặc `DirContextProcessor` đã giải quyết bài toán an toàn và ngắn gọn hơn chưa. **API mức thấp là lựa chọn có chủ đích, không phải mặc định cho mọi DAO.**
+Before using a low-level callback, check whether an overload on `LdapTemplate`, `LdapQueryBuilder`, `LdapClient`, or `DirContextProcessor` already solves the task more safely and concisely. **Low-level APIs are an intentional choice, not the default for every DAO.**
 
-## 3. `ContextExecutor`: điểm vào của callback mức thấp
+## 3. `ContextExecutor`: Entry Point for Low-Level Callbacks
 
-`ContextExecutor<T>` đại diện cho công việc được thực hiện khi `LdapTemplate` cung cấp một `DirContext`. Hai phương thức thường sử dụng:
+`ContextExecutor<T>` represents work executed when `LdapTemplate` supplies a `DirContext`. Two commonly used methods are:
 
-- **`executeReadOnly(...)`:** chạy callback với context được lấy theo đường dành cho thao tác đọc.
-- **`executeReadWrite(...)`:** chạy callback với context được lấy theo đường dành cho thao tác có thể ghi.
+- **`executeReadOnly(...)`:** runs the callback with a context acquired via the read-only operation path.
+- **`executeReadWrite(...)`:** runs the callback with a context acquired via the read-write operation path.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~java
 String result = ldapTemplate.executeReadOnly(ctx -> {
-    // ctx là DirContext do LdapTemplate cấp cho callback.
-    // Thao tác JNDI cụ thể có thể ném NamingException.
+    // ctx is the DirContext supplied to the callback by LdapTemplate.
+    // Specific JNDI operations may throw NamingException.
     return ctx.getNameInNamespace();
 });
 ~~~
 
-Trong callback, code có thể gọi các phương thức JNDI và trả về giá trị Java. `LdapTemplate` chịu trách nhiệm lấy và đóng context theo vòng đời lời gọi, đồng thời xử lý nhiều ngoại lệ JNDI theo quy ước của Spring LDAP.
+Inside the callback, code can invoke JNDI methods and return a Java value. `LdapTemplate` handles acquiring and closing the context over the call's lifecycle, and translates many JNDI exceptions per Spring LDAP conventions.
 
-**Không gọi `ctx.close()` trong callback** khi context do `LdapTemplate` quản lý. Nếu tự đóng context, bạn có thể làm hỏng bước kế tiếp trong callback hoặc ảnh hưởng cách template quản lý tài nguyên. Nhưng **các tài nguyên phụ** mà chính callback mở ra, như `NamingEnumeration`, vẫn cần được đóng bởi callback.
+**Do not call `ctx.close()` inside the callback** when the context is managed by `LdapTemplate`. Closing the context yourself can break subsequent steps inside the callback or interfere with how the template manages resources. However, **secondary resources** opened by the callback itself, such as `NamingEnumeration`, must still be closed by the callback.
 
-### 3.1. Vòng đời context
+### 3.1. Context Lifecycle
 
 ~~~mermaid
 sequenceDiagram
@@ -138,28 +138,28 @@ sequenceDiagram
     participant C as DirContext
     participant L as LDAP server
     S->>T: executeReadOnly(callback)
-    T->>C: Lấy context từ ContextSource
-    T->>S: Kích hoạt callback với ctx
+    T->>C: Acquire context from ContextSource
+    T->>S: Invoke callback with ctx
     S->>C: ctx.getAttributes(...)
-    C->>L: LDAP request trên kết nối phù hợp
-    L-->>C: Attributes hoặc lỗi LDAP
-    C-->>S: Kết quả JNDI
-    S-->>T: Giá trị callback trả về
-    T->>C: Giải phóng context do template quản lý
-    T-->>S: Giá trị hoặc ngoại lệ được chuyển đổi
+    C->>L: LDAP request over appropriate connection
+    L-->>C: Attributes or LDAP error
+    C-->>S: JNDI result
+    S-->>T: Value returned by callback
+    T->>C: Release context managed by template
+    T-->>S: Value or translated exception
 ~~~
 
-Sơ đồ mô tả **luồng thực thi đồng bộ ở mức khái niệm**; nó không khẳng định mọi provider đều mở TCP socket mới cho mỗi callback. Khi pooling được bật, một context có thể mượn kết nối đã tồn tại.
+This diagram illustrates the **conceptual synchronous execution flow**; it does not imply every provider opens a new TCP socket per callback. When pooling is enabled, a context may borrow an existing connection.
 
-**Ba giới hạn phải nhớ:**
+**Three limits to remember:**
 
-1. Context được cấp có vòng đời gắn với lời gọi callback. Không cất nó vào field, trả về từ callback để sử dụng sau, hoặc gửi cho thread khác.
-2. Cùng một context không đồng nghĩa các thao tác ở đó được **gói thành transaction LDAP**. LDAP thông thường không bảo đảm rollback toàn bộ nhiều thao tác khi bước sau thất bại.
-3. Quyền đọc/ghi thực tế do **danh tính bind và ACL trên server** quyết định. Tên `executeReadOnly` không phải một lớp bảo mật thay thế ACL.
+1. The supplied context's lifecycle is scoped to the callback invocation. Never store it in a field, return it from the callback for later use, or pass it to another thread.
+2. Sharing the same context does not mean operations inside it are **wrapped in an LDAP transaction**. Standard LDAP does not guarantee rolling back multiple operations when a later step fails.
+3. Actual read/write permissions are governed by the **bind identity and server ACLs**. The name `executeReadOnly` is not a security boundary replacing ACLs.
 
-## 4. Ví dụ đọc thuộc tính bằng `executeReadOnly`
+## 4. Example Reading Attributes with `executeReadOnly`
 
-Giả sử ứng dụng có `LdapContextSource` đặt base `dc=example,dc=org` và cần đọc `mail` của một người dùng đã biết `uid`. Ta xây DN bằng `LdapNameBuilder` rồi đọc trực tiếp `Attributes`:
+Suppose the application has an `LdapContextSource` with base `dc=example,dc=org` and needs to read `mail` for a user with a known `uid`. We build the DN using `LdapNameBuilder` and read `Attributes` directly:
 
 ~~~java
 import java.util.Optional;
@@ -180,7 +180,7 @@ public final class EmployeeMailReader {
 
     public Optional<String> findMail(String uid) {
         if (uid == null || !uid.matches("[a-z0-9._-]{1,64}")) {
-            throw new IllegalArgumentException("uid không hợp lệ");
+            throw new IllegalArgumentException("Invalid uid");
         }
 
         Name dn = LdapNameBuilder.newInstance("ou=people")
@@ -204,25 +204,25 @@ public final class EmployeeMailReader {
 }
 ~~~
 
-Đoạn code thực hiện những việc quan trọng:
+This code does several important things:
 
-- **Xây DN bằng thành phần:** tránh nối `"uid=" + uid` thành DN dễ lỗi escaping.
-- **Dùng tên tương đối:** với base hiện tại, `uid=linh,ou=people` mới là DN thích hợp, không lặp `dc=example,dc=org`.
-- **Chỉ yêu cầu `mail`:** giảm dữ liệu trả về, đặc biệt tránh vô tình tải những thuộc tính không dùng.
-- **Phân biệt không tồn tại với hạ tầng:** chỉ bắt `javax.naming.NameNotFoundException`; lỗi mạng, TLS và lỗi quyền không nên biến thành `Optional.empty()`.
-- **Không đóng `ctx`:** template quản lý lifecycle context.
+- **Builds the DN from components:** avoids concatenating `"uid=" + uid` into a DN prone to escaping bugs.
+- **Uses a relative name:** with the current base, `uid=linh,ou=people` is the right DN, without repeating `dc=example,dc=org`.
+- **Requests only `mail`:** reduces returned data and specifically avoids accidentally fetching unused attributes.
+- **Distinguishes non-existence from infrastructure errors:** catches only `javax.naming.NameNotFoundException`; network, TLS, and permission errors must not become `Optional.empty()`.
+- **Does not close `ctx`:** the template manages context lifecycle.
 
-Regex trong ví dụ là **quy tắc nghiệp vụ minh họa**, không phải giới hạn cú pháp LDAP. Một danh bạ có Unicode hoặc định dạng `uid` khác sẽ cần validation riêng. Nếu `mail` là thuộc tính đa trị, cần thiết kế DTO và quy tắc chọn giá trị thay vì mặc định chỉ dùng `mail.get()` đầu tiên.
+The regex in the example is an **illustrative business rule**, not an LDAP syntax limit. A directory with Unicode or different `uid` formats will require dedicated validation. If `mail` is a multivalued attribute, design a DTO and selection rule rather than blindly using only the first `mail.get()`.
 
-### 4.1. Tại sao không dùng `ldapTemplate.lookup` thông thường?
+### 4.1. Why Not Use Regular `ldapTemplate.lookup`?
 
-Với ví dụ đọc `mail` đơn giản, `ldapTemplate.lookup(dn, mapper)` hoặc một overload cho phép chọn thuộc tính thường sẽ **ngắn gọn hơn**. Đoạn callback ở đây được dùng để hiểu cơ chế; nó có ích khi ứng dụng phải dùng overload JNDI cụ thể hoặc ghép nhiều thao tác trên một context. Đừng thay tất cả mapper bằng `executeReadOnly` chỉ vì callback “trông linh hoạt”.
+For the simple `mail` lookup example, `ldapTemplate.lookup(dn, mapper)` or an overload allowing attribute selection is usually **more concise**. The callback snippet here serves to illustrate the mechanism; it becomes valuable when the application must use a specific JNDI overload or combine multiple operations on one context. Do not replace all mappers with `executeReadOnly` just because callbacks "look flexible".
 
-## 5. Dùng `DirContext.search` khi cần tự xử lý enumeration
+## 5. Using `DirContext.search` When Manual Enumeration Handling Is Needed
 
-Một phép tìm kiếm JNDI thường trả **`NamingEnumeration<SearchResult>`**. Callback mức thấp có thể tự đọc từng phần tử, nhưng điều đó đi kèm trách nhiệm **đóng enumeration**, xử lý giới hạn và ngoại lệ phát sinh trong lúc lặp.
+A JNDI search typically returns **`NamingEnumeration<SearchResult>`**. A low-level callback can read each element itself, yet that brings responsibility for **closing the enumeration**, enforcing limits, and handling exceptions thrown during iteration.
 
-Ví dụ tìm tối đa 20 entry theo `uid` chính xác:
+Example finding up to 20 entries by exact `uid`:
 
 ~~~java
 import java.util.ArrayList;
@@ -247,7 +247,7 @@ public final class JndiEmployeeSearch {
 
     public List<String> findUids(String uid) {
         if (uid == null || uid.isBlank() || uid.length() > 64) {
-            throw new IllegalArgumentException("uid không hợp lệ");
+            throw new IllegalArgumentException("Invalid uid");
         }
 
         AndFilter filter = new AndFilter();
@@ -259,7 +259,7 @@ public final class JndiEmployeeSearch {
             controls.setSearchScope(SearchControls.ONELEVEL_SCOPE);
             controls.setReturningAttributes(new String[] {"uid"});
             controls.setCountLimit(20L);
-            controls.setTimeLimit(2000); // JNDI: mili giây.
+            controls.setTimeLimit(2000); // JNDI: milliseconds.
 
             NamingEnumeration<SearchResult> results =
                     ctx.search("ou=people", filter.encode(), controls);
@@ -282,32 +282,32 @@ public final class JndiEmployeeSearch {
 }
 ~~~
 
-Trong đoạn mã này:
+In this code:
 
-1. `EqualsFilter` mã hóa `uid` làm **giá trị literal**, không cho phép đầu vào chứa `*` hoặc dấu ngoặc thay đổi filter.
-2. `SearchControls.ONELEVEL_SCOPE` chỉ tìm các entry con trực tiếp của `ou=people`.
-3. `setReturningAttributes` hạn chế thuộc tính yêu cầu.
-4. `setCountLimit(20)` yêu cầu server giới hạn số entry trả về; nó **khác** với việc cắt `List` sau khi tìm.
-5. `setTimeLimit(2000)` dùng đơn vị **mili giây ở API JNDI**, khác trường `timeLimit` cấp giao thức LDAP tính bằng giây.
-6. `results.close()` nằm trong `finally` để đóng enumeration ngay cả khi `hasMore` hay mapping phát sinh lỗi.
+1. `EqualsFilter` encodes `uid` as a **literal value**, preventing input containing `*` or parentheses from altering the filter.
+2. `SearchControls.ONELEVEL_SCOPE` searches only direct children of `ou=people`.
+3. `setReturningAttributes` restricts requested attributes.
+4. `setCountLimit(20)` asks the server to cap returned entries; it is **different** from slicing a `List` after searching.
+5. `setTimeLimit(2000)` uses **milliseconds in the JNDI API**, unlike the LDAP protocol-level `timeLimit` field measured in seconds.
+6. `results.close()` sits in `finally` to close the enumeration even if `hasMore` or mapping throws an error.
 
-Nếu `ctx.search(...)` ném ngoại lệ trước khi trả enumeration, block `finally` của enumeration chưa chạy, vì không có enumeration nào được cấp. Context vẫn do template xử lý theo vòng đời của callback.
+If `ctx.search(...)` throws an exception before returning an enumeration, the enumeration's `finally` block does not run because no enumeration was created. The context is still cleaned up by the template over the callback's lifecycle.
 
-**Không trả `NamingEnumeration` ra khỏi callback.** Sau khi callback kết thúc, `LdapTemplate` có thể giải phóng context mà enumeration đang dựa vào. Hãy duyệt và ánh xạ kết quả **ngay trong callback**, rồi trả về DTO hoặc dữ liệu Java độc lập.
+**Never return `NamingEnumeration` out of the callback.** Once the callback finishes, `LdapTemplate` may release the underlying context that the enumeration depends on. Iterate and map results **inside the callback**, then return DTOs or standalone Java data.
 
-### 5.1. Những điều ví dụ không bảo đảm
+### 5.1. What the Example Does Not Guarantee
 
-- Kết quả bị giới hạn bởi server hoặc timeout có thể **không đầy đủ**, đôi khi đã trả một số entry trước khi phát ngoại lệ.
-- LDAP search không mặc định trả kết quả theo thứ tự ổn định. Nếu ứng dụng cần sort hoặc paging, phải tìm hiểu LDAP controls và mức hỗ trợ của server.
-- Server có thể áp giới hạn chặt hơn `setCountLimit`; đừng coi đúng 20 entry là kết luận về toàn bộ tập dữ liệu.
-- `SearchControls` và filter không thay được LDAP ACL; tài khoản kết nối vẫn cần quyền đọc thực tế.
-- Một số sản phẩm LDAP có alias/referral và matching rule khác nhau; cần kiểm thử với hệ server dự kiến triển khai.
+- Results truncated by server limits or timeouts may be **incomplete**, sometimes returning a few entries before throwing an exception.
+- LDAP searches do not guarantee a stable result ordering by default. If the application needs sorting or paging, inspect LDAP controls and server support levels.
+- The server may enforce stricter limits than `setCountLimit`; do not treat exactly 20 entries as proof of the entire dataset size.
+- `SearchControls` and filters do not replace LDAP ACLs; the connection account still needs actual read permissions.
+- Different LDAP products have varying alias/referral behaviors and matching rules; test against the target server you plan to deploy.
 
-Trong hầu hết trường hợp tìm kiếm, `LdapTemplate.search(query, mapper)` đã hỗ trợ scope, filter và count/time limit thuận tiện hơn. Chỉ giữ phiên bản JNDI trực tiếp khi cần quyền xử lý chi tiết.
+In most search scenarios, `LdapTemplate.search(query, mapper)` already supports scope, filters, and count/time limits more conveniently. Retain the direct JNDI version only when granular control is genuinely required.
 
-## 6. `executeReadWrite` và thao tác sửa thuộc tính
+## 6. `executeReadWrite` and Attribute Modification Operations
 
-Khi cần trực tiếp dùng `DirContext.modifyAttributes`, callback có thể được chạy qua `executeReadWrite`. Ví dụ sửa thuộc tính `telephoneNumber`:
+When you need to call `DirContext.modifyAttributes` directly, a callback can run via `executeReadWrite`. Example updating `telephoneNumber`:
 
 ~~~java
 import javax.naming.Name;
@@ -327,17 +327,17 @@ public final class EmployeePhoneUpdater {
 
     public void updatePhone(String uid, String phone) {
         if (uid == null || !uid.matches("[a-z0-9._-]{1,64}")) {
-            throw new IllegalArgumentException("uid không hợp lệ");
+            throw new IllegalArgumentException("Invalid uid");
         }
         if (phone == null || phone.isBlank()) {
-            throw new IllegalArgumentException("phone không hợp lệ");
+            throw new IllegalArgumentException("Invalid phone");
         }
 
         Name dn = LdapNameBuilder.newInstance("ou=people")
                 .add("uid", uid)
                 .build();
 
-        // Tầng service phải kiểm tra quyền người gọi trước khi cập nhật.
+        // The service layer must verify caller permissions before updating.
         template.executeReadWrite(ctx -> {
             ModificationItem replace = new ModificationItem(
                     DirContext.REPLACE_ATTRIBUTE,
@@ -350,13 +350,13 @@ public final class EmployeePhoneUpdater {
 }
 ~~~
 
-Ở đây `executeReadWrite` làm rõ rằng callback cần quyền thực hiện thao tác ghi. Nhưng quyền này không tự động được cấp bởi tên phương thức: **danh tính tài khoản LDAP và ACL của server mới quyết định** thao tác có được phép hay không.
+Here `executeReadWrite` makes explicit that the callback requires write-capable context access. However, that permission is not granted automatically by the method name: the **LDAP account identity and server ACLs decide** whether the operation is allowed.
 
-**Cần cân nhắc dùng API mức cao thay thế:** với một thao tác sửa `modifyAttributes` đơn giản, code `ldapTemplate.modifyAttributes(dn, modifications)` thường dễ đọc và ít trách nhiệm hơn. Callback trực tiếp hợp lý khi phải tích hợp thêm thao tác JNDI mà overload mức cao không đáp ứng.
+**Consider using the high-level API instead:** for a simple `modifyAttributes` operation, `ldapTemplate.modifyAttributes(dn, modifications)` is usually easier to read and carries less responsibility. Direct callbacks make sense when integrating extra JNDI calls not covered by high-level overloads.
 
-### 6.1. Nhiều thao tác trên một context không đồng nghĩa transaction
+### 6.1. Multiple Operations on One Context Do Not Equal a Transaction
 
-Xét quy trình gồm hai bước:
+Consider a two-step workflow:
 
 ~~~java
 template.executeReadWrite(ctx -> {
@@ -366,78 +366,78 @@ template.executeReadWrite(ctx -> {
 });
 ~~~
 
-Dù dùng **cùng `DirContext`**, đây vẫn là **hai yêu cầu LDAP riêng**. Nếu cập nhật nhân viên thành công nhưng cập nhật nhóm thất bại, thao tác đầu **không tự rollback**. Nhiều LDAP server có các extension cho transaction hoặc kiểm soát đồng thời ở mức riêng, nhưng không phải đặc tính mặc định của `LdapTemplate` callback và không được tự giả định.
+Even though they use the **same `DirContext`**, these are still **two separate LDAP requests**. If updating the employee succeeds while updating the group fails, the first operation **does not roll back automatically**. Some LDAP servers offer extensions for transactions or concurrency control at their own layer, yet that is not a default property of `LdapTemplate` callbacks and must never be assumed.
 
-Nếu nghiệp vụ đòi hỏi tính nhất quán, cần giải pháp phù hợp như thiết kế không phụ thuộc vào cập nhật nhiều entry, xử lý bù trừ được quản lý rõ ràng, thao tác một entry duy nhất, hoặc cơ chế đặc thù có hỗ trợ và được kiểm thử của server.
+If business logic demands consistency, adopt appropriate solutions such as designs independent of multi-entry updates, explicitly managed compensating actions, single-entry operations, or server-specific extensions that are supported and tested.
 
-### 6.2. Tránh các lỗi nguy hiểm trong callback ghi
+### 6.2. Avoiding Dangerous Mistakes in Write Callbacks
 
-- **Không nhận DN tùy ý từ HTTP request** rồi gọi `unbind` hoặc `modifyAttributes`. Hãy dựng DN từ định danh nghiệp vụ và giới hạn đúng OU.
-- **Không dùng một tài khoản bind đặc quyền** chỉ để callback ghi “chạy được”. Phân quyền tối thiểu ở LDAP server.
-- **Không tự chuyển sang kết nối không TLS** khi server trả lỗi chứng chỉ.
-- **Không coi `lookup` trước `modify` là khóa dữ liệu**; entry có thể thay đổi giữa hai thao tác.
-- **Không thực hiện thao tác I/O ngoài LDAP kéo dài trong callback**, vì có thể giữ context/kết nối quá lâu.
-- **Không dùng lại context giữa các thread** hoặc lưu vào cache.
-- **Không log credential hoặc toàn bộ thuộc tính nhạy cảm** khi xử lý exception.
+- **Never accept arbitrary DNs from HTTP requests** and pass them into `unbind` or `modifyAttributes`. Construct DNs from business identifiers and restrict them to the intended OU.
+- **Never use an overly privileged bind account** just to "make the write callback work". Enforce least privilege in server ACLs.
+- **Never fall back to a non-TLS connection** when the server returns a certificate error.
+- **Never treat `lookup` before `modify` as a data lock**; the entry can change between the two calls.
+- **Never perform long-running non-LDAP I/O inside a callback**, as that can hold the context/connection for too long.
+- **Never share a context across threads** or store it in a cache.
+- **Never log credentials or full sensitive attributes** when handling exceptions.
 
-## 7. Kiểm soát lỗi: JNDI và Spring LDAP
+## 7. Error Handling: JNDI and Spring LDAP
 
-Ở tầng JNDI, các thao tác thường ném `javax.naming.NamingException` hoặc các kiểu con như `NameNotFoundException`, `AuthenticationException`, `CommunicationException`, `NoPermissionException`. Khi callback chạy dưới `LdapTemplate`, nhiều lỗi được chuyển sang hệ ngoại lệ truy cập LDAP của Spring.
+At the JNDI layer, operations typically throw `javax.naming.NamingException` or subclasses such as `NameNotFoundException`, `AuthenticationException`, `CommunicationException`, and `NoPermissionException`. When a callback runs under `LdapTemplate`, many errors are translated into Spring's LDAP data access exception hierarchy.
 
-Một số định hướng:
+Guidelines:
 
-| Tình huống | Phản ứng phù hợp |
+| Situation | Appropriate Response |
 | --- | --- |
-| DN không tồn tại trong một thao tác đọc tùy chọn | Có thể trả `Optional.empty()` nếu xác định đúng loại lỗi |
-| Quyền đọc không đủ | Trả lỗi quyền; không giả là “không tìm thấy” trong hệ thống nội bộ |
-| Tài khoản dịch vụ bind thất bại | Báo lỗi cấu hình/xác thực phụ thuộc; giám sát |
-| Mất kết nối hoặc TLS thất bại | Phân loại lỗi hạ tầng, có timeout và chính sách retry phù hợp |
-| `sizeLimitExceeded` / `timeLimitExceeded` | Không coi kết quả từng phần là dữ liệu đầy đủ |
-| Alias/referral chưa được xử lý | Phân biệt kết quả chưa đầy đủ với một danh sách khớp rỗng |
-| Schema hoặc kiểu thuộc tính sai | Báo lỗi dữ liệu hoặc tương thích schema; không tự ép kiểu tùy tiện |
+| DN does not exist in an optional read | May return `Optional.empty()` if that specific error type is verified |
+| Insufficient read permissions | Return permission error; never pretend "not found" in internal systems |
+| Service account bind failed | Report dependency configuration/auth error; monitor |
+| Connection loss or TLS failure | Classify as infrastructure error, with appropriate timeouts and retry policy |
+| `sizeLimitExceeded` / `timeLimitExceeded` | Do not treat partial results as complete data |
+| Unhandled alias/referral | Distinguish incomplete results from a valid empty match list |
+| Schema or attribute type mismatch | Report data or schema compatibility error; never cast arbitrarily |
 
-**Đừng bắt mọi `RuntimeException` trong DAO rồi trả `List.of()`.** Điều đó khiến ứng dụng không thể biết vì sao không tìm thấy nhân viên: thật sự không có dữ liệu, thiếu quyền, hay LDAP đang ngừng hoạt động.
+**Never catch every `RuntimeException` in a DAO and return `List.of()`.** Doing so prevents the application from knowing why an employee was not found: genuinely missing data, insufficient permissions, or an LDAP outage.
 
-Trong callback đọc, có thể bắt một lỗi JNDI chuyên biệt **chỉ khi nghiệp vụ có cách xử lý hợp lệ**. Những lỗi không xử lý được nên để template chuyển đổi, rồi phân loại ở ranh giới service/controller. Khi cần audit hoặc metric, chỉ ghi loại lỗi và thông tin không nhạy cảm, không đưa password hay dữ liệu cá nhân vào log công khai.
+Inside a read callback, catch a specific JNDI exception **only when business logic has a valid handling path for it**. Let unhandled exceptions propagate for template translation, then classify them at the service/controller boundary. For audits or metrics, record only error categories and non-sensitive details, keeping passwords and personal data out of public logs.
 
-## 8. Callback và LDAP controls: đi thấp tới đâu là đủ?
+## 8. Callbacks and LDAP Controls: How Low Should You Go?
 
-Một số chức năng LDAP nâng cao dùng **request/response controls**, chẳng hạn phân trang đơn giản (*Simple Paged Results Control*), server-side sorting hoặc những extension được sản phẩm LDAP hỗ trợ. Để thực hiện chúng ở tầng JNDI có thể cần `LdapContext` thay vì chỉ `DirContext`, đồng thời phải kiểm soát vòng đời controls và cookie giữa các trang.
+Certain advanced LDAP features use **request/response controls**, such as paging (*Simple Paged Results Control*), server-side sorting, or LDAP vendor extensions. Implementing these at the JNDI layer may require `LdapContext` rather than plain `DirContext`, as well as managing control lifecycles and cookies across pages.
 
-Tuy nhiên, trước khi viết callback và cast context:
+However, before writing a callback and casting the context:
 
-- Kiểm tra phiên bản Spring LDAP có hỗ trợ `DirContextProcessor`, bộ xử lý phân trang hoặc API tiện ích phù hợp không.
-- Kiểm tra server có hỗ trợ control mong muốn hay không; các server và proxy LDAP có thể khác nhau.
-- Xác định cơ chế pooling, cách mượn context và giới hạn thời gian/số trang.
-- Nếu cần cookie phân trang, đảm bảo mỗi lượt tìm kiếm dùng cookie đúng và có điều kiện dừng; không tự tổng hợp hàng triệu entry vô hạn.
-- Đối với referral, không tự động chuyển tiếp credential tới endpoint ngoài vùng tin cậy.
+- Check whether your Spring LDAP version already provides `DirContextProcessor`, paging processors, or convenience APIs.
+- Verify the server supports the desired control; different LDAP servers and proxies vary.
+- Account for pooling behavior, context borrowing, and page/time limits.
+- When handling paging cookies, ensure each iteration supplies the right cookie and terminates cleanly; never accumulate millions of entries unboundedly.
+- For referrals, never automatically forward credentials to untrusted external endpoints.
 
-**Không cast `DirContext` sang `LdapContext` chỉ vì một ví dụ trên mạng**, vì điều đó có thể thất bại nếu context wrapper/provider không hỗ trợ kiểu mong đợi. Ưu tiên API Spring LDAP đã được thiết kế cho controls; nếu thật sự cần JNDI mức thấp, kiểm thử tích hợp với đúng provider.
+**Never cast `DirContext` to `LdapContext` just because an online snippet does**, as that can fail if the context wrapper or provider does not support the expected type. Prefer Spring LDAP APIs designed for controls; if low-level JNDI is truly necessary, run integration tests against the exact provider.
 
-### 8.1. Chọn lớp API bằng một quy tắc quyết định
+### 8.1. Choosing the API Layer with a Decision Rule
 
 ~~~mermaid
 flowchart TD
-    A["Nhu cầu truy cập LDAP"] --> B{"API mức cao đủ đáp ứng?"}
-    B -- "Có" --> C["LdapTemplate lookup/search/modify hoặc LdapClient"]
-    B -- "Không" --> D{"Chỉ cần ánh xạ entry?"}
-    D -- "Có" --> E["AttributesMapper / ContextMapper"]
-    D -- "Không" --> F{"Spring có overload hoặc processor phù hợp?"}
-    F -- "Có" --> G["Dùng API Spring chuyên biệt"]
-    F -- "Không" --> H["ContextExecutor + JNDI"]
-    H --> I["Giải phóng enumeration, xử lý lỗi, kiểm thử tích hợp"]
+    A["LDAP access requirement"] --> B{"Do high-level APIs meet the need?"}
+    B -- "Yes" --> C["LdapTemplate lookup/search/modify or LdapClient"]
+    B -- "No" --> D{"Only need entry mapping?"}
+    D -- "Yes" --> E["AttributesMapper / ContextMapper"]
+    D -- "No" --> F{"Does Spring provide a suitable overload or processor?"}
+    F -- "Yes" --> G["Use specialized Spring API"]
+    F -- "No" --> H["ContextExecutor + JNDI"]
+    H --> I["Release enumerations, handle errors, run integration tests"]
 ~~~
 
-Chọn API thấp nhất **đủ để thực hiện tính năng cần thiết**, không phải API thấp nhất có thể truy cập.
+Choose the lowest-level API **sufficient to implement the needed feature**, not the lowest-level API accessible.
 
-## 9. Kiểm thử callback và kết nối thật
+## 9. Testing Callbacks and Real Connections
 
-Đối với callback, unit test và integration test có giá trị khác nhau:
+For callbacks, unit tests and integration tests verify different things:
 
-- **Unit test:** kiểm tra validation, cách dựng DN/filter, cách mapper xử lý thuộc tính thiếu và việc phân nhánh ngoại lệ.
-- **Integration test:** xác minh `DirContext` được cấp có base phù hợp, LDAP server trả schema/matching rule như mong đợi, ACL được thực thi, TLS được xác minh, tài nguyên đóng đúng khi lỗi, và giới hạn tìm kiếm được áp dụng.
+- **Unit tests:** verify validation, DN/filter construction, mapper handling of missing attributes, and exception branching.
+- **Integration tests:** confirm the supplied `DirContext` has the right base, the LDAP server applies expected schemas/matching rules, ACLs are enforced, TLS is verified, resources close cleanly on errors, and search limits take effect.
 
-Ví dụ dữ liệu LDAP thử nghiệm (giả định entry `dc=example,dc=org` và `ou=people` đã tồn tại):
+Example test LDAP data (assuming `dc=example,dc=org` and `ou=people` entries already exist):
 
 ~~~ldif
 dn: uid=linh,ou=people,dc=example,dc=org
@@ -461,76 +461,76 @@ cn: Mai Tran
 sn: Tran
 ~~~
 
-| Ca | Thao tác / điều kiện | Kỳ vọng |
+| Case | Operation / Condition | Expected |
 | --- | --- | --- |
-| 1 | `executeReadOnly` đọc mail Linh | Trả đúng địa chỉ email |
-| 2 | `executeReadOnly` đọc mail Mai | Trả `Optional.empty()` theo chính sách vì thuộc tính vắng |
-| 3 | Lookup UID không tồn tại | Chỉ chuyển đúng lỗi không tồn tại thành kết quả rỗng |
-| 4 | Tài khoản thiếu quyền đọc OU | Trả lỗi quyền, không giả là rỗng |
-| 5 | `executeReadOnly` dùng `DirContext.search` | Kết quả đúng filter, scope và base |
-| 6 | Enumeration bị lỗi trong lúc lặp | `finally` vẫn đóng enumeration |
-| 7 | `executeReadWrite` đổi số điện thoại | Sửa đúng entry nếu ACL cho phép |
-| 8 | `executeReadWrite` không có quyền ghi | Server từ chối, không đánh dấu thành công |
-| 9 | Hai lệnh modify liên tiếp, lệnh thứ hai lỗi | Không mặc định rollback lệnh đầu |
-| 10 | Sai base DN hoặc DN bị lặp suffix | Truy vấn thất bại có lý do rõ |
-| 11 | Input chứa `*`, `(`, `)` | Filter builder vẫn giữ input là literal, không mở rộng truy vấn |
-| 12 | TLS hoặc LDAP server không kết nối được | Phân loại lỗi mạng, không coi “không có entry” |
+| 1 | `executeReadOnly` reads Linh's mail | Returns exact email address |
+| 2 | `executeReadOnly` reads Mai's mail | Returns `Optional.empty()` per policy because attribute is absent |
+| 3 | Lookup non-existent UID | Translates only not-found error into empty result |
+| 4 | Account lacks OU read permission | Returns permission error, not false empty result |
+| 5 | `executeReadOnly` uses `DirContext.search` | Results match filter, scope, and base |
+| 6 | Enumeration fails during iteration | `finally` still closes enumeration |
+| 7 | `executeReadWrite` updates phone number | Updates target entry if ACLs allow |
+| 8 | `executeReadWrite` lacks write permission | Server rejects, does not mark success |
+| 9 | Two sequential modify calls, second fails | Does not assume automatic rollback of first call |
+| 10 | Wrong base DN or duplicated base suffix | Query fails with clear reason |
+| 11 | Input contains `*`, `(`, `)` | Filter builder keeps input literal, no query expansion |
+| 12 | TLS or LDAP server unreachable | Classified as network error, not "no entry" |
 
-Khi unit test callback, có thể mô phỏng `DirContext` và kiểm tra lời gọi `getAttributes`, `search` hoặc `modifyAttributes`, cùng việc đóng `NamingEnumeration`. Nhưng **mock không chứng minh ACL, TLS, schema hay provider JNDI đúng**; những yếu tố đó cần được kiểm thử trên server thật hoặc môi trường tích hợp có hành vi phù hợp.
+When unit testing callbacks, you can mock `DirContext` to verify calls to `getAttributes`, `search`, or `modifyAttributes`, along with closing `NamingEnumeration`. Yet **mocks do not prove ACLs, TLS, schemas, or JNDI provider behavior are right**; those factors must be tested against a real server or a faithfully configured integration environment.
 
-### 9.1. Bài tập thực hành
+### 9.1. Practice Exercise
 
-**Đề bài:** Tạo một service tìm hai thông tin của nhân viên theo `uid`: `mail` và `telephoneNumber`. Nếu entry không có `telephoneNumber` thì trả trạng thái “chưa khai báo”, không thay thế bằng chuỗi rỗng. Chỉ tra cứu trong `ou=people`, giới hạn tối đa một số lượng kết quả phù hợp và đặt timeout.
+**Problem:** Build a service that retrieves two details for an employee by `uid`: `mail` and `telephoneNumber`. If the entry lacks `telephoneNumber`, return a "not declared" state rather than substituting an empty string. Search only under `ou=people`, cap results at a sensible count limit, and set a timeout.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Viết giải pháp A với `LdapTemplate.lookup` và mapper.
-2. Viết giải pháp B với `executeReadOnly`, dùng `ctx.getAttributes(dn, attributeIds)`.
-3. So sánh hai giải pháp theo tiêu chí: số dòng code, quản lý vòng đời context, tính rõ ràng của ngoại lệ và khả năng mở rộng.
-4. Tạo một phép tìm kiếm JNDI với `SearchControls`, đóng `NamingEnumeration` trong `finally` và thử đầu vào chứa ký tự filter đặc biệt.
-5. Thử cập nhật `telephoneNumber` trên LDAP test qua `executeReadWrite`, sau đó thử với tài khoản không có quyền ghi.
+1. Write Solution A using `LdapTemplate.lookup` and a mapper.
+2. Write Solution B using `executeReadOnly` and `ctx.getAttributes(dn, attributeIds)`.
+3. Compare both solutions on: lines of code, context lifecycle management, exception clarity, and extensibility.
+4. Build a JNDI search with `SearchControls`, close `NamingEnumeration` in `finally`, and test inputs containing special filter characters.
+5. Try updating `telephoneNumber` on the test LDAP server via `executeReadWrite`, then test with an account lacking write permissions.
 
-**Kết luận mong đợi:** Với việc đọc hai thuộc tính ở một DN cụ thể, `lookup` thông thường có thể là lựa chọn tốt hơn. `executeReadOnly` chỉ đáng dùng khi cần trực tiếp điều khiển thao tác JNDI hoặc tương tác với khả năng mà API mức cao chưa bao phủ.
+**Expected Conclusion:** For reading two attributes at a specific DN, standard `lookup` is usually the better choice. `executeReadOnly` is worth using only when you need direct control over JNDI operations or capabilities not covered by high-level APIs.
 
-## 10. Những sai lầm cần tránh
+## 10. Mistakes to Avoid
 
-1. **“Callback giúp bỏ qua ACL.”** Không. Danh tính bind và LDAP server vẫn quyết định quyền đọc/ghi.
-2. **“`executeReadOnly` luôn ngăn mọi lệnh ghi.”** Không dùng tên API như rào chắn an ninh; cần ACL thực.
-3. **“Cùng một context thì mọi sửa đổi có transaction.”** Không. LDAP thông thường không tự rollback các lệnh độc lập.
-4. **“Không cần đóng `NamingEnumeration` vì template sẽ đóng context.”** Sai; callback nên đóng tài nguyên do chính nó tạo trong `finally`.
-5. **“Có thể trả `DirContext` từ callback để dùng sau.”** Không. Context được template quản lý theo vòng đời lời gọi.
-6. **“Tự nối filter với input rồi gọi `ctx.search` vẫn an toàn nhờ Spring.”** Không. Khi tự dựng filter raw, ứng dụng phải dùng builder/escaping phù hợp.
-7. **“Có kết quả trước khi ngoại lệ nghĩa là search hoàn chỉnh.”** Không. Các giới hạn/timeouts/referral có thể làm dữ liệu chưa đầy đủ.
-8. **“Callback càng thấp tầng càng tốt.”** Không. Mức thấp hơn tăng mã và trách nhiệm; chỉ dùng khi có nhu cầu cụ thể.
+1. **"Callbacks let you bypass ACLs."** No. The bind identity and LDAP server still enforce read/write permissions.
+2. **"`executeReadOnly` always blocks every write command."** Do not treat API method names as security walls; enforce real ACLs.
+3. **"Sharing one context makes all modifications transactional."** No. Standard LDAP does not automatically roll back independent operations.
+4. **"No need to close `NamingEnumeration` because the template closes the context."** Wrong; callbacks should close resources they open themselves inside `finally`.
+5. **"You can return `DirContext` from a callback for later use."** No. The context is managed by the template for the duration of the call.
+6. **"Concatenating input into a filter before calling `ctx.search` is safe thanks to Spring."** No. When constructing raw filters yourself, use builders or proper escaping.
+7. **"Receiving results before an exception means the search is complete."** No. Limits, timeouts, or referrals can yield incomplete data.
+8. **"Lower-level callbacks are always better."** No. Lower levels add code and responsibility; use them only for concrete needs.
 
-## 11. Câu hỏi tự đánh giá
+## 11. Self-Assessment Questions
 
-**Câu 1.** Khi chỉ cần lấy `cn` và `mail` từ một DN đã biết, nên dùng `lookup` với mapper hay `executeReadOnly`?
+**Question 1.** When you only need `cn` and `mail` from a known DN, should you use `lookup` with a mapper or `executeReadOnly`?
 
-**Đáp án:** Thường ưu tiên `lookup` với mapper vì ngắn gọn, rõ ràng và template đã quản lý context. Callback mức thấp phù hợp khi có yêu cầu JNDI đặc biệt.
+**Answer:** Usually prefer `lookup` with a mapper because it is concise, clear, and the template already manages the context. Low-level callbacks fit when special JNDI capabilities are required.
 
-**Câu 2.** `ContextExecutor` giúp làm gì?
+**Question 2.** What does `ContextExecutor` enable?
 
-**Đáp án:** Thực thi logic JNDI với `DirContext` do `LdapTemplate` cấp và quản lý, qua các phương thức như `executeReadOnly` / `executeReadWrite`.
+**Answer:** Executing JNDI logic using a `DirContext` supplied and managed by `LdapTemplate` through methods such as `executeReadOnly` / `executeReadWrite`.
 
-**Câu 3.** Callback có nên gọi `ctx.close()` không?
+**Question 3.** Should a callback call `ctx.close()`?
 
-**Đáp án:** Không khi context do `LdapTemplate` quản lý. Nhưng callback phải đóng `NamingEnumeration` do nó mở bằng `finally`.
+**Answer:** No, when the context is managed by `LdapTemplate`. However, the callback must close any `NamingEnumeration` it opens using `finally`.
 
-**Câu 4.** Dùng `executeReadWrite` và chạy hai lệnh `modifyAttributes` liên tiếp có bảo đảm cả hai cùng thành công hoặc cùng rollback không?
+**Question 4.** Does running two sequential `modifyAttributes` calls inside `executeReadWrite` guarantee both succeed or both roll back together?
 
-**Đáp án:** Không. Chúng vẫn là những thao tác LDAP riêng; phải có chính sách nhất quán và xử lý lỗi ở tầng nghiệp vụ.
+**Answer:** No. They remain separate LDAP operations; consistency policies and error handling must be designed at the business layer.
 
-**Câu 5.** Có thể sử dụng `executeReadOnly` để tránh phải escape giá trị filter từ HTTP request không?
+**Question 5.** Can you use `executeReadOnly` to skip escaping filter values from HTTP requests?
 
-**Đáp án:** Không. JNDI vẫn diễn giải biểu thức filter theo cú pháp LDAP. Dùng `EqualsFilter`, `LdapQueryBuilder` hoặc cơ chế escape an toàn để giữ dữ liệu là literal.
+**Answer:** No. JNDI still parses filter expressions according to LDAP syntax. Use `EqualsFilter`, `LdapQueryBuilder`, or safe escaping to keep inputs literal.
 
-**Câu 6.** Tại sao `ctx.search("ou=people", ...)` thường không nên đưa kèm `dc=example,dc=org` trong cấu hình minh họa?
+**Question 6.** Why shouldn't `ctx.search("ou=people", ...)` include `dc=example,dc=org` in the sample configuration?
 
-**Đáp án:** Vì `ContextSource` đã có base `dc=example,dc=org`; tên dùng trong context phải được diễn giải tương đối với base phù hợp, tránh lặp suffix.
+**Answer:** Because `ContextSource` already sets base `dc=example,dc=org`; names used within the context are resolved relative to that base to avoid duplicating suffixes.
 
-**Câu 7.** Callback có thể chứng minh ứng dụng đã xác thực người dùng thành công chỉ bằng việc tìm thấy entry không?
+**Question 7.** Can a callback prove the application successfully authenticated a user merely by finding their entry?
 
-**Đáp án:** Không. Search/lookup là tra cứu; authentication cần cơ chế bind hoặc IdP riêng, sau đó mới thực hiện authorization.
+**Answer:** No. Search/lookup only queries data; authentication requires bind or a dedicated IdP, followed by authorization.
 
-**Ghi nhớ:** Hãy tận dụng `LdapTemplate` để quản lý vòng đời context, chọn mapper hoặc API mức cao khi có thể, và chỉ dùng `ContextExecutor` cho nhu cầu JNDI mức thấp có lý do cụ thể. Trong callback, không giữ context sau lời gọi, đóng enumeration, xây DN/filter an toàn, phân loại lỗi và luôn duy trì TLS, ACL cùng kiểm thử tích hợp.
+**Summary:** Leverage `LdapTemplate` to manage context lifecycles, choose mappers or high-level APIs whenever possible, and reserve `ContextExecutor` for low-level JNDI requirements with clear justification. Inside callbacks, never retain contexts beyond the call, close enumerations, construct DNs/filters safely, classify errors, and always maintain TLS, ACLs, and integration tests.

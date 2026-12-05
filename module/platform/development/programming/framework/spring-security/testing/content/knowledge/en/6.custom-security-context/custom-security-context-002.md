@@ -1,24 +1,24 @@
-# Tạo principal có trường miền như `userId` hoặc `tenantId`
+# Creating a Principal with Domain Fields Like `userId` or `tenantId`
 
-## 1. Khi tên đăng nhập và role không đủ để kiểm thử bảo mật
+## 1. When Username and Roles Are Not Enough for Security Testing
 
-Một ứng dụng thường cần biết **người gọi là ai** và **người đó được phép thao tác trên dữ liệu nào**. Ví dụ, hệ thống quản lý tài liệu đa khách hàng (*multi-tenant*) nhận yêu cầu `GET /api/tenants/tenant-a/documents`. Người dùng phải có quyền `document:read`, nhưng như vậy vẫn chưa đủ: một người có quyền đọc tài liệu của `tenant-b` không được đọc tài liệu của `tenant-a`.
+An application often needs to know **who the caller is** and **which data that caller is permitted to operate on**. For example, a multi-tenant document management system receives `GET /api/tenants/tenant-a/documents`. The user must have the `document:read` permission, yet that alone is still not enough: someone with permission to read `tenant-b`'s documents must not be able to read `tenant-a`'s documents.
 
-`@WithMockUser(username = "alice", roles = "USER")` rất hữu ích khi chỉ kiểm tra username/authority. Tuy nhiên, nếu mã ứng dụng yêu cầu `userId`, `tenantId`, `organizationId` hay `accountType` được lấy trực tiếp từ người dùng đã xác thực, principal mặc định của `@WithMockUser` không thể hiện những trường đó. Cách giải quyết là định nghĩa **principal miền** (*domain principal*) có cấu trúc ổn định và tạo `Authentication` chứa principal này trong các kịch bản kiểm thử.
+`@WithMockUser(username = "alice", roles = "USER")` is very helpful when you only check usernames and authorities. However, if application code requires `userId`, `tenantId`, `organizationId`, or `accountType` directly from the authenticated user, the default principal of `@WithMockUser` does not represent those fields. The solution is to define a **domain principal** with a stable structure and construct an `Authentication` containing that principal in your test scenarios.
 
-Trong phạm vi **Spring Security Testing**, bài học tập trung vào mô hình danh tính tùy biến, cách đọc nó từ `SecurityContext` và cách chứng minh phân quyền đúng/sai qua `MockMvc` hoặc `WebTestClient`. Các ví dụ mô phỏng danh tính đã xác thực nhằm kiểm tra hành vi bảo mật; phần xác minh mật khẩu, chữ ký JWT và đăng nhập OIDC cần các bài kiểm thử xác thực riêng.
+Within the scope of **Spring Security Testing**, this lesson focuses on modeling a custom identity, reading it from `SecurityContext`, and proving allowed/denied authorization via `MockMvc` or `WebTestClient`. The examples simulate an authenticated identity in order to test security behavior; password verification, JWT signature validation, and OIDC login require separate authentication tests.
 
-Sau bài này, người học có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `principal`, `Authentication`, `SecurityContext` và dữ liệu tenant xuất hiện trong URL.
-2. Thiết kế một principal bất biến có `userId`, `tenantId`, tránh nhầm username với mã định danh nghiệp vụ.
-3. Gắn principal vào authentication giả lập và truy cập an toàn qua `@AuthenticationPrincipal` hoặc `SecurityContextHolder`.
-4. Kiểm tra quyền đọc và giới hạn tenant bằng các ca được phép/bị từ chối, gồm trường hợp principal không đúng kiểu.
-5. Nhận biết khác biệt giữa test Servlet/`MockMvc`, Reactive/`WebTestClient` và test JWT/OAuth2/OIDC.
+1. Distinguish `principal`, `Authentication`, `SecurityContext`, and tenant data appearing in the URL.
+2. Design an immutable principal with `userId` and `tenantId`, avoiding confusing usernames with domain identifiers.
+3. Attach the principal to a simulated authentication and access it safely via `@AuthenticationPrincipal` or `SecurityContextHolder`.
+4. Test read permissions and tenant boundaries with allowed/denied cases, including the case where the principal has the wrong type.
+5. Recognize the differences between Servlet/`MockMvc`, Reactive/`WebTestClient`, and JWT/OAuth2/OIDC tests.
 
-## 2. Principal nằm ở đâu trong mô hình Spring Security?
+## 2. Where Does the Principal Live in the Spring Security Model?
 
-`SecurityContext` nắm giữ `Authentication`; `Authentication` mang danh tính (`principal`), thông tin xác thực (`credentials`, tùy loại) và các quyền (`GrantedAuthority`). **Principal** biểu diễn chủ thể đã đăng nhập; nó không đồng nghĩa với tập quyền và cũng không đồng nghĩa với một bản ghi người dùng đầy đủ trong cơ sở dữ liệu.
+`SecurityContext` holds `Authentication`; `Authentication` carries the identity (`principal`), credentials (`credentials`, depending on type), and permissions (`GrantedAuthority`). The **principal** represents the logged-in subject; it is not synonymous with the permission set nor with a full database user record.
 
 ```mermaid
 flowchart TD
@@ -28,32 +28,32 @@ flowchart TD
     B --> E[authenticated: true]
     C --> F[userId = u-42]
     C --> G[tenantId = tenant-a]
-    H[GET /api/tenants/tenant-a/documents] --> I[Kiểm tra authority và tenant]
+    H[GET /api/tenants/tenant-a/documents] --> I[Check authority and tenant]
     F --> I
     G --> I
     D --> I
 ```
 
-| Thành phần | Có ý nghĩa gì? | Ví dụ |
+| Component | What does it mean? | Example |
 | --- | --- | --- |
-| `principal` | Danh tính của người gọi trong ứng dụng | `TenantPrincipal("u-42", "tenant-a")` |
-| `Authentication#getAuthorities()` | Những quyền đã được cấp sau xác thực | `document:read`, `document:write` |
-| `Authentication#isAuthenticated()` | Đối tượng authentication được xem là đã xác thực hay chưa | `true` ở kịch bản mock đã đăng nhập |
-| `SecurityContext` | Vật chứa authentication trong ngữ cảnh thực thi hiện tại | Context của test hoặc request |
-| `tenantId` trên URL | Đối tượng/phạm vi dữ liệu mà client đang yêu cầu | `tenant-a` |
+| `principal` | The caller's identity in the application | `TenantPrincipal("u-42", "tenant-a")` |
+| `Authentication#getAuthorities()` | Permissions granted after authentication | `document:read`, `document:write` |
+| `Authentication#isAuthenticated()` | Whether the authentication object is considered authenticated | `true` in a logged-in mock scenario |
+| `SecurityContext` | Container holding the authentication in the current execution context | Test or request context |
+| `tenantId` in URL | The target/data scope the client is requesting | `tenant-a` |
 
-Điểm cốt lõi: `tenantId` trên URL là **đầu vào từ client**. Nó chỉ xác định tài nguyên được yêu cầu, không chứng minh người gọi thuộc tenant đó. Việc cho phép truy cập phải dựa vào danh tính đã được xác thực và chính sách của máy chủ.
+Key point: `tenantId` in the URL is **client input**. It only identifies the requested resource; it does not prove the caller belongs to that tenant. Access decisions must rely on the verified identity and server-side policy.
 
-### `username`, `userId` và `tenantId` khác nhau
+### `username`, `userId`, and `tenantId` Are Different
 
-- `username` hoặc email là tên dùng để đăng nhập/hiển thị, có thể thay đổi theo chính sách sản phẩm.
-- `userId` thường là định danh nội bộ ổn định của chủ thể, thích hợp cho audit và liên kết dữ liệu.
-- `tenantId` là phạm vi tổ chức/khách hàng mà request được phép hoạt động; nó không phải quyền `ROLE_USER` hay `ROLE_ADMIN`.
-- Một người có thể là thành viên của **nhiều tenant**. Trong trường hợp đó, `tenantId` của principal có thể biểu diễn **tenant đang hoạt động**; ứng dụng vẫn phải xác minh người dùng là thành viên hợp lệ của tenant đã chọn. Không tự coi một tenant ID do client gửi là bằng chứng thành viên.
+- `username` or email is a login/display name that can change with product policy.
+- `userId` is typically the subject's stable internal identifier, suited for auditing and linking data.
+- `tenantId` is the organization/customer scope within which the request is allowed to operate; it is not a `ROLE_USER` or `ROLE_ADMIN` permission.
+- A person may belong to **multiple tenants**. In that case, the principal's `tenantId` can represent the **active tenant**; the application still must verify that the user is a valid member of the selected tenant. Never treat a client-supplied tenant ID as proof of membership.
 
-## 3. Thiết kế principal miền bất biến
+## 3. Designing an Immutable Domain Principal
 
-Giả sử ứng dụng dùng Java 17 trở lên và cần hai trường `userId`, `tenantId`. Tạo kiểu sau ở mã ứng dụng, chẳng hạn `src/main/java/com/example/security/TenantPrincipal.java`:
+Suppose the application uses Java 17 or later and needs two fields: `userId` and `tenantId`. Create the following type in application code, for example `src/main/java/com/example/security/TenantPrincipal.java`:
 
 ```java
 package com.example.security;
@@ -65,10 +65,10 @@ public record TenantPrincipal(String userId, String tenantId)
 
     public TenantPrincipal {
         if (userId == null || userId.isBlank()) {
-            throw new IllegalArgumentException("userId phải có giá trị");
+            throw new IllegalArgumentException("userId must have a value");
         }
         if (tenantId == null || tenantId.isBlank()) {
-            throw new IllegalArgumentException("tenantId phải có giá trị");
+            throw new IllegalArgumentException("tenantId must have a value");
         }
     }
 
@@ -79,20 +79,20 @@ public record TenantPrincipal(String userId, String tenantId)
 }
 ```
 
-`record` giúp trường dữ liệu không bị thay đổi sau khi tạo; constructor kiểm tra giá trị bắt buộc, nhờ vậy test không vô tình tạo ra người dùng có tenant rỗng. `Principal#getName()` trả về `userId`, giúp các nơi đọc `authentication.getName()` có giá trị ổn định. Nếu chỉ dùng record không thực hiện `Principal`, tên authentication có thể được lấy qua quy tắc fallback của kiểu `Authentication` đang dùng, chẳng hạn `toString()` của object.
+A `record` keeps fields immutable after creation; the compact constructor validates required values so tests cannot accidentally create a user with an empty tenant. `Principal#getName()` returns `userId`, giving places that read `authentication.getName()` a consistent value. If you use a plain record that does not implement `Principal`, the authentication name may be derived via the fallback rule of the `Authentication` type in use, such as the object's `toString()`.
 
-Đây là một mô hình tối giản để học. Ở hệ thống thực, có thể dùng kiểu định danh mạnh như `UUID`, thiết kế đối tượng `TenantMembership`, hoặc thêm thông tin thực sự cần cho quyết định phân quyền. Tránh đưa password, access token, refresh token, dữ liệu bí mật hay toàn bộ entity JPA vào principal. Dữ liệu trong principal nên nhỏ, dễ hiểu và có vòng đời phù hợp với phiên xác thực.
+This is a minimal learning model. In a real system, you might use a stronger identifier type like `UUID`, design a `TenantMembership` object, or include additional information genuinely needed for authorization decisions. Avoid putting passwords, access tokens, refresh tokens, secrets, or entire JPA entities into the principal. Data in the principal should be small, clear, and scoped to the authentication session lifecycle.
 
-**Không đưa authorities vào principal chỉ để tiện truy cập.** Trong thiết kế này, principal giữ thuộc tính danh tính; các quyền nằm tại `Authentication#getAuthorities()`. Điều đó giúp kiểm thử rõ ràng hai trục khác nhau: *đúng tenant nhưng thiếu quyền* và *đủ quyền nhưng sai tenant*.
+**Do not place authorities inside the principal merely for convenience.** In this design, the principal holds identity attributes while permissions live in `Authentication#getAuthorities()`. That makes it easy to test two distinct axes clearly: *right tenant but missing permission* and *sufficient permission but wrong tenant*.
 
-### Điều gì xảy ra khi đăng nhập thật?
+### What Happens During Real Login?
 
-Spring Security không tự động biết cách xây `TenantPrincipal`. Sau khi thông tin xác thực đã được kiểm chứng bằng cơ chế tương ứng (password, session, JWT, OIDC...), tầng authentication của ứng dụng cần tạo hoặc ánh xạ danh tính hợp lệ thành object được sử dụng trong authorization.
+Spring Security does not automatically know how to construct a `TenantPrincipal`. Once credentials have been verified by the appropriate mechanism (password, session, JWT, OIDC, etc.), the application's authentication layer must create or map the verified identity into the object used for authorization.
 
-Ví dụ dưới đây chỉ là **hàm chuyển đổi sau xác thực**, không phải một cơ chế đăng nhập:
+The example below is only a **post-authentication conversion helper**, not a login mechanism:
 
 ```java
-// Chỉ gọi sau khi userId, tenantId và authorities đã được xác minh.
+// Only call after userId, tenantId, and authorities have been verified.
 Authentication authenticatedUser(
         String verifiedUserId,
         String verifiedTenantId,
@@ -106,11 +106,11 @@ Authentication authenticatedUser(
 }
 ```
 
-Trong production, các tham số `verified*` phải đến từ nguồn đã được máy chủ xác thực/ủy quyền, chẳng hạn `AuthenticationProvider`, dịch vụ kiểm tra thành viên tenant, hoặc claims của JWT đã qua xác minh và ánh xạ phù hợp. Không gọi hàm với `tenantId` lấy tùy ý từ query parameter hoặc header do client cung cấp.
+In production, the `verified*` parameters must come from a server-verified/trusted source, such as an `AuthenticationProvider`, a tenant membership verification service, or validated and appropriately mapped JWT claims. Never call this function with an arbitrary `tenantId` taken from a client-supplied query parameter or header.
 
-## 4. Tạo `SecurityContext` chứa principal cho test
+## 4. Creating a `SecurityContext` Containing the Principal for Tests
 
-Trong một unit test nhỏ, ta có thể tự tạo authentication để hiểu cấu trúc:
+In a small unit test, you can construct an authentication directly to understand the structure:
 
 ```java
 import java.util.List;
@@ -133,13 +133,13 @@ SecurityContext context = SecurityContextHolder.createEmptyContext();
 context.setAuthentication(authentication);
 ```
 
-Ở đây, `authentication.getPrincipal()` là `TenantPrincipal`; `authentication.getName()` là `u-42`; `authentication.getAuthorities()` chứa `document:read`. Dùng `hasAuthority('document:read')` khi kiểm tra quyền này. Ngược lại, `hasRole('ADMIN')` thông thường sẽ tìm authority `ROLE_ADMIN`, nên đừng nhầm role prefix với quyền tùy biến.
+Here, `authentication.getPrincipal()` is `TenantPrincipal`; `authentication.getName()` is `u-42`; `authentication.getAuthorities()` contains `document:read`. Use `hasAuthority('document:read')` when checking this permission. By contrast, `hasRole('ADMIN')` typically looks for the `ROLE_ADMIN` authority, so do not confuse a role prefix with a custom permission.
 
-Trong test sử dụng Spring Test, nên để `@WithSecurityContext` và listener chịu trách nhiệm cài đặt/dọn context thay vì tự gọi `SecurityContextHolder.setContext(...)` trong nhiều test. Cách trực tiếp chỉ thích hợp cho test cô lập có setup/cleanup rõ ràng; nếu tự set context, hãy `SecurityContextHolder.clearContext()` sau test để tránh rò rỉ danh tính giữa các ca kiểm thử.
+In tests using Spring Test, let `@WithSecurityContext` and its listener handle setting up and clearing the context instead of calling `SecurityContextHolder.setContext(...)` across many tests. The direct approach is only suitable for isolated tests with explicit setup/cleanup; if you set the context manually, call `SecurityContextHolder.clearContext()` after the test to prevent identity leakage between test cases.
 
-### Annotation riêng `@WithTenantPrincipal`
+### Custom Annotation `@WithTenantPrincipal`
 
-Đặt annotation dưới `src/test/java/com/example/security/WithTenantPrincipal.java`:
+Place the annotation under `src/test/java/com/example/security/WithTenantPrincipal.java`:
 
 ```java
 package com.example.security;
@@ -164,9 +164,9 @@ public @interface WithTenantPrincipal {
 }
 ```
 
-Annotation mô tả dữ liệu cho mỗi kịch bản. Có thể thay đổi user, tenant và quyền ngay tại tên test mà không viết lại code tạo principal.
+The annotation describes the data for each scenario. You can vary the user, tenant, and permissions right at the test method without rewriting principal creation code.
 
-Tạo factory tương ứng trong `src/test/java/com/example/security/WithTenantPrincipalFactory.java`:
+Create the corresponding factory in `src/test/java/com/example/security/WithTenantPrincipalFactory.java`:
 
 ```java
 package com.example.security;
@@ -203,13 +203,13 @@ public final class WithTenantPrincipalFactory
 }
 ```
 
-Mỗi lần gọi, factory dựng một `SecurityContext` mới. `WithSecurityContextFactory<WithTenantPrincipal>` được Spring Security Test gọi thông qua `WithSecurityContextTestExecutionListener`; factory **trả về** context và không tự cài nó vào `SecurityContextHolder`. Listener thiết lập và dọn bối cảnh tại các mốc của vòng đời test.
+On every call, the factory constructs a fresh `SecurityContext`. `WithSecurityContextFactory<WithTenantPrincipal>` is invoked by Spring Security Test through `WithSecurityContextTestExecutionListener`; the factory **returns** the context and does not install it into `SecurityContextHolder` itself. The listener sets up and cleans up the context at test lifecycle boundaries.
 
-> `UsernamePasswordAuthenticationToken.authenticated(...)` ở đây chỉ biểu diễn người dùng **đã được mock xác thực**. Không có thao tác kiểm tra mật khẩu, xác minh JWT, đánh giá `issuer` hay gọi nhà cung cấp OIDC trong factory.
+> `UsernamePasswordAuthenticationToken.authenticated(...)` here only represents a **mock-authenticated** user. No password check, JWT verification, `issuer` evaluation, or OIDC provider call occurs inside the factory.
 
-## 5. Kiểm tra principal bằng một ca test trực tiếp
+## 5. Verifying the Principal with a Direct Test Case
 
-Khi chạy với Spring Test (`@SpringBootTest` hoặc `@ExtendWith(SpringExtension.class)` cùng cấu hình thích hợp), có thể kiểm chứng annotation tạo đúng object và quyền:
+When running with Spring Test (`@SpringBootTest` or `@ExtendWith(SpringExtension.class)` with appropriate configuration), you can verify that the annotation produces the right object and authorities:
 
 ```java
 package com.example.security;
@@ -248,11 +248,11 @@ class TenantPrincipalContextTest {
 }
 ```
 
-Test này xác minh **hợp đồng dữ liệu** của principal, không kết luận endpoint sẽ trả `200`. Để kiểm chứng bảo vệ HTTP thực tế cần chạy request qua security filter chain và kiểm tra cả quyền lẫn ranh giới tenant.
+This test verifies the **data contract** of the principal; it does not prove an endpoint will return `200`. To verify real HTTP protection, you need to run requests through the security filter chain and test both permissions and tenant boundaries.
 
-## 6. Phân quyền theo principal miền trong Servlet
+## 6. Authorizing by Domain Principal in Servlet
 
-Tạo một bean chuyên kiểm tra tenant, đặt trong `src/main/java`:
+Create a bean dedicated to tenant checks in `src/main/java`:
 
 ```java
 package com.example.security;
@@ -272,9 +272,9 @@ public class TenantAccess {
 }
 ```
 
-Việc kiểm tra `instanceof` rất quan trọng: không phải loại authentication nào cũng mang `TenantPrincipal`. Với `@WithMockUser`, principal thường là một `UserDetails` mặc định; với JWT Resource Server, principal mặc định thường là `Jwt`. Trong những trường hợp này, guard trả `false` thay vì ép kiểu gây lỗi.
+The `instanceof` check is critical: not every authentication type carries a `TenantPrincipal`. With `@WithMockUser`, the principal is typically a default `UserDetails`; with a JWT Resource Server, the default principal is typically a `Jwt`. In those cases, the guard returns `false` instead of failing with a cast error.
 
-Một controller sử dụng guard và kiểm tra authority:
+A controller using the guard and checking the authority:
 
 ```java
 package com.example.security;
@@ -306,9 +306,9 @@ public class TenantDocumentController {
 }
 ```
 
-`@P("tenantId")` giúp Spring Security nhận biết `#tenantId` trong SpEL ngay cả khi lớp Java không được biên dịch với `-parameters`. `@AuthenticationPrincipal` yêu cầu principal thuộc đúng kiểu; `errorOnInvalidType = true` làm sai khác kiểu nổi rõ khi phương thức thực sự được gọi. Quy tắc kiểm tra cả `document:read` **và** tenant khớp danh tính đã xác thực. Nếu ứng dụng dùng các điều kiện nghiệp vụ phức tạp hơn, đặt chúng vào service/authorization component để test độc lập.
+`@P("tenantId")` enables Spring Security to resolve `#tenantId` in SpEL even when the Java class is not compiled with `-parameters`. `@AuthenticationPrincipal` requires a principal of the expected type; `errorOnInvalidType = true` surfaces type mismatches clearly when the method is actually invoked. The rule checks both `document:read` **and** that the tenant matches the authenticated identity. If the application uses more complex domain rules, place them in a service or authorization component so they can be tested independently.
 
-Để phương thức trên được bảo vệ, ứng dụng cần bật method security và có `SecurityFilterChain`. Cấu hình tối giản có thể là:
+For the method above to be protected, the application needs method security enabled and a `SecurityFilterChain`. A minimal configuration can look like:
 
 ```java
 package com.example.security;
@@ -335,11 +335,11 @@ public class SecurityConfig {
 }
 ```
 
-Đây là cấu hình dành cho ví dụ kiểm thử GET. Với HTTP Basic mặc định, request chưa đăng nhập được xử lý qua authentication entry point và thường nhận `401`; request có authentication nhưng không đạt `@PreAuthorize` nhận `403`. Cấu hình đăng nhập thật của ứng dụng vẫn cần tạo đúng `TenantPrincipal` sau khi xác thực; chỉ khai báo `httpBasic()` **không tự chuyển** người dùng Basic mặc định thành principal miền.
+This configuration is tailored for the GET testing example. With default HTTP Basic, an unauthenticated request is handled by the authentication entry point and typically receives `401`; an authenticated request that fails `@PreAuthorize` receives `403`. The application's real login setup still needs to create a proper `TenantPrincipal` after authentication; simply declaring `httpBasic()` **does not automatically convert** a default Basic user into a domain principal.
 
-### Kiểm thử endpoint bằng `MockMvc`
+### Testing the Endpoint with `MockMvc`
 
-Trong dự án Spring Boot, khai báo `spring-security-test` và bộ thư viện test phù hợp, ví dụ Gradle:
+In a Spring Boot project, declare `spring-security-test` and the appropriate test libraries, for example in Gradle:
 
 ```gradle
 dependencies {
@@ -348,7 +348,7 @@ dependencies {
 }
 ```
 
-Các test sau giả định ứng dụng đã chứa `TenantPrincipal`, `TenantAccess`, `TenantDocumentController`, `SecurityConfig`, và `MockMvc` tích hợp security filters:
+The following tests assume the application already includes `TenantPrincipal`, `TenantAccess`, `TenantDocumentController`, `SecurityConfig`, and a `MockMvc` integrated with security filters:
 
 ```java
 package com.example.security;
@@ -403,22 +403,22 @@ class TenantDocumentHttpTest {
 }
 ```
 
-Ma trận kiểm chứng:
+Verification matrix:
 
-| Principal | Quyền `document:read` | Tenant trên URL | Kỳ vọng với cấu hình trên |
+| Principal | `document:read` permission | Tenant in URL | Expected with config above |
 | --- | --- | --- | --- |
-| `TenantPrincipal("u-42", "tenant-a")` | Có | `tenant-a` | `200 OK` |
-| `TenantPrincipal("u-42", "tenant-a")` | Không | `tenant-a` | `403 Forbidden` |
-| `TenantPrincipal("u-42", "tenant-b")` | Có | `tenant-a` | `403 Forbidden` |
-| Chưa đăng nhập | Không có | `tenant-a` | `401 Unauthorized` với HTTP Basic |
+| `TenantPrincipal("u-42", "tenant-a")` | Yes | `tenant-a` | `200 OK` |
+| `TenantPrincipal("u-42", "tenant-a")` | No | `tenant-a` | `403 Forbidden` |
+| `TenantPrincipal("u-42", "tenant-b")` | Yes | `tenant-a` | `403 Forbidden` |
+| Unauthenticated | None | `tenant-a` | `401 Unauthorized` with HTTP Basic |
 
-Nên kiểm tra thêm một ca `@WithMockUser(authorities = "document:read")` để xác nhận bean `TenantAccess` từ chối principal không phải `TenantPrincipal` (`403`). Điều này giúp phát hiện ứng dụng vô tình chỉ kiểm tra quyền mà bỏ qua giới hạn tenant.
+You should also add a test case with `@WithMockUser(authorities = "document:read")` to confirm that the `TenantAccess` bean rejects a principal that is not a `TenantPrincipal` (`403`). This helps catch bugs where an application accidentally checks only the permission while bypassing the tenant boundary.
 
-`@AutoConfigureMockMvc` trong Spring Boot thường cấu hình security filters cho `MockMvc`. Nếu dựng thủ công bằng `MockMvcBuilders.webAppContextSetup(context)`, cần `.apply(springSecurity())` của Spring Security Test; nếu không, kết quả có thể không phản ánh security filter chain. Các test trên không gửi HTTP thật qua cổng mạng mà chạy request giả lập trong ngữ cảnh Spring Test.
+`@AutoConfigureMockMvc` in Spring Boot normally configures security filters for `MockMvc`. If you construct it manually via `MockMvcBuilders.webAppContextSetup(context)`, you need `.apply(springSecurity())` from Spring Security Test; otherwise, results may not reflect the security filter chain. The tests above do not send real HTTP traffic over a network port; they execute simulated requests within the Spring Test context.
 
-## 7. Đọc principal an toàn ở các tầng ứng dụng
+## 7. Reading the Principal Safely Across Application Layers
 
-Trong MVC controller, `@AuthenticationPrincipal TenantPrincipal principal` là cách ngắn gọn. Ở service hoặc code cấp thấp, có thể đọc:
+In an MVC controller, `@AuthenticationPrincipal TenantPrincipal principal` is concise. In a service or lower-level code, you can read it as follows:
 
 ```java
 Authentication authentication =
@@ -426,27 +426,27 @@ Authentication authentication =
 
 if (authentication == null
         || !(authentication.getPrincipal() instanceof TenantPrincipal principal)) {
-    throw new IllegalStateException("Không có TenantPrincipal hợp lệ");
+    throw new IllegalStateException("No valid TenantPrincipal present");
 }
 
 String userId = principal.userId();
 String tenantId = principal.tenantId();
 ```
 
-Đoạn kiểm tra `instanceof` bảo vệ khỏi trường hợp authentication chưa tồn tại hoặc principal có kiểu khác. Tuy nhiên, nếu code này là logic phân quyền production, cần xử lý ngoại lệ phù hợp với chính sách security và kiến trúc ứng dụng; `IllegalStateException` ở trên chỉ minh họa cách lấy dữ liệu, không phải quy ước trả HTTP `401/403`.
+The `instanceof` check guards against cases where authentication is missing or the principal has another type. However, if this code is production authorization logic, handle exceptions in a way that matches your security policy and application architecture; `IllegalStateException` above only illustrates retrieving the data, not a convention for returning HTTP `401/403`.
 
-| Cách truy cập | Dùng khi | Lưu ý |
+| Access method | When to use | Notes |
 | --- | --- | --- |
-| `@AuthenticationPrincipal TenantPrincipal` | Controller Servlet | Có thể trả `null` khi type không khớp nếu không bật `errorOnInvalidType` |
-| `Authentication` truyền vào method | Dùng các thuộc tính danh tính lẫn authorities | Có thể kiểm tra `getPrincipal()`, `getAuthorities()` trực tiếp |
-| `SecurityContextHolder` | Mã Servlet đồng bộ cần truy cập context hiện hành | Context thường gắn với thread, cần xử lý khi thực thi bất đồng bộ |
-| `ReactiveSecurityContextHolder` | Luồng Reactive/WebFlux | SecurityContext theo Reactor Context, không giả định giữ nguyên thread |
+| `@AuthenticationPrincipal TenantPrincipal` | Servlet controller | Can return `null` on type mismatch unless `errorOnInvalidType` is enabled |
+| `Authentication` passed into method | Need both identity attributes and authorities | Allows inspecting `getPrincipal()` and `getAuthorities()` directly |
+| `SecurityContextHolder` | Synchronous Servlet code needing current context | Context is usually thread-bound and requires special handling for async execution |
+| `ReactiveSecurityContextHolder` | Reactive/WebFlux flows | SecurityContext follows Reactor Context; do not assume the same thread |
 
-Hạn chế truyền `TenantPrincipal` sâu khắp mọi lớp chỉ để đọc `tenantId`. Ứng dụng lớn có thể định nghĩa `CurrentUser`/`CurrentTenant` abstraction ở boundary để policy rõ ràng, dễ mock và giảm phụ thuộc trực tiếp vào Spring Security trong domain layer.
+Avoid passing `TenantPrincipal` deep through every layer just to read `tenantId`. Larger applications can define a `CurrentUser`/`CurrentTenant` abstraction at the boundary so policies stay clear, easy to mock, and less tightly coupled to Spring Security in the domain layer.
 
-## 8. Kiểm thử principal trong ứng dụng Reactive/WebFlux
+## 8. Testing Principals in Reactive/WebFlux Applications
 
-Ở WebFlux, authentication lan truyền theo **Reactor Context**, không dựa vào ThreadLocal như cách sử dụng `SecurityContextHolder` thông thường trong Servlet. Để mô phỏng một request đã xác thực, `spring-security-test` cung cấp mutator `mockAuthentication(...)` cho `WebTestClient`:
+In WebFlux, authentication propagates via the **Reactor Context**, rather than relying on ThreadLocal like typical `SecurityContextHolder` usage in Servlet. To simulate an authenticated request, `spring-security-test` provides the `mockAuthentication(...)` mutator for `WebTestClient`:
 
 ```java
 import java.util.List;
@@ -469,66 +469,66 @@ webTestClient.mutateWith(mockAuthentication(authentication))
         .expectStatus().isOk();
 ```
 
-Ví dụ giả định có **endpoint WebFlux tương ứng** và đã cấu hình `WebTestClient` cùng Spring Security. Với client tạo từ application context, cần áp dụng `SecurityMockServerConfigurers.springSecurity()` trong quá trình dựng client. Phải kiểm chứng thêm kịch bản `tenant-b` truy cập URL của `tenant-a` trả `403` và trường hợp thiếu authority trả `403`; trong ứng dụng Reactive, policy dùng `@EnableReactiveMethodSecurity` hoặc cơ chế authorization reactive phù hợp.
+This example assumes there is a **corresponding WebFlux endpoint** and `WebTestClient` is configured with Spring Security. For a client built from an application context, apply `SecurityMockServerConfigurers.springSecurity()` while building the client. You must also verify scenarios where `tenant-b` accesses `tenant-a`'s URL and returns `403`, as well as missing authority returning `403`; in a Reactive application, policies use `@EnableReactiveMethodSecurity` or the appropriate reactive authorization mechanism.
 
-Nếu kiểm thử **reactive method security** bằng annotation `@WithSecurityContext`, cần tích hợp listener `ReactorContextTestExecutionListener` của Spring Security Test để chuẩn bị danh tính trong Reactor Context. Đừng coi một lần gọi `SecurityContextHolder.setContext(...)` ở thread của test là đủ cho toàn bộ reactive pipeline.
+If testing **reactive method security** with the `@WithSecurityContext` annotation, integrate Spring Security Test's `ReactorContextTestExecutionListener` to populate the identity in the Reactor Context. Do not assume a single `SecurityContextHolder.setContext(...)` call on the test thread suffices for the entire reactive pipeline.
 
-## 9. Principal tùy biến trong bài toán JWT/OAuth2/OIDC
+## 9. Custom Principals in JWT/OAuth2/OIDC Scenarios
 
-Không phải cơ chế xác thực nào cũng tạo cùng một loại principal:
+Not every authentication mechanism produces the same principal type:
 
-| Cơ chế | Principal thường gặp | Hướng kiểm thử phù hợp |
+| Mechanism | Typical principal | Suitable testing approach |
 | --- | --- | --- |
-| Username/password qua `UserDetailsService` | `UserDetails` của ứng dụng hoặc Spring Security | `@WithUserDetails` nếu cần nạp người dùng test thực, hoặc custom factory nếu cần trường miền |
-| Custom `AuthenticationProvider` | Loại principal mà provider tự tạo | `@WithSecurityContext` hoặc `authentication()` với đúng kiểu |
-| JWT Resource Server mặc định | `Jwt` trong `JwtAuthenticationToken` | `MockMvc` `jwt()` hoặc WebFlux `mockJwt()` để thử claims và authorities |
+| Username/password via `UserDetailsService` | Application's or Spring Security's `UserDetails` | `@WithUserDetails` if loading a real test user, or custom factory if domain fields are needed |
+| Custom `AuthenticationProvider` | Whatever principal type the provider creates | `@WithSecurityContext` or `authentication()` with the matching type |
+| Default JWT Resource Server | `Jwt` inside `JwtAuthenticationToken` | `MockMvc` `jwt()` or WebFlux `mockJwt()` to test claims and authorities |
 | OAuth2 login | `OAuth2User` | `oauth2Login()` / `mockOAuth2Login()` |
 | OIDC login | `OidcUser` | `oidcLogin()` / `mockOidcLogin()` |
 
-Ví dụ, nếu policy production đọc `tenant_id` từ **JWT đã xác minh**, một test dùng `@WithTenantPrincipal` có thể không kiểm tra đúng đường đi của claim. Khi đó dùng `jwt()`/`mockJwt()` với claim `tenant_id` và scopes phù hợp, rồi kiểm tra logic chuyển claim thành quyền/tenant. Ngược lại, nếu authentication converter của ứng dụng chủ động trả về `TenantPrincipal` làm principal, test cần kiểm chứng converter đó và sau đó có thể dùng custom factory để cô lập các quy tắc phân quyền.
+For example, if production policy reads `tenant_id` from a **verified JWT**, a test using `@WithTenantPrincipal` might not exercise the actual claim path. In that situation, use `jwt()`/`mockJwt()` with the `tenant_id` claim and appropriate scopes, then test the logic that converts claims into authorities/tenant. Conversely, if your application's authentication converter intentionally returns `TenantPrincipal` as the principal, test that converter and then you can use a custom factory to isolate authorization rules.
 
-Các helper test JWT/OAuth2/OIDC thường **giả lập** một người dùng/token hợp lệ. Chúng hữu ích để kiểm tra controller, security rules và ánh xạ danh tính; chúng không tự xác minh signature JWT, issuer, audience, thời hạn token hoặc toàn bộ luồng đăng nhập. Những điều đó cần kiểm thử ở tầng decoder, validator, filter hoặc integration test riêng.
+JWT/OAuth2/OIDC test helpers typically **simulate** an already-valid user/token. They are useful for testing controllers, security rules, and identity mapping; they do not by themselves verify JWT signatures, issuer, audience, token expiration, or the full login flow. Those require separate decoder, validator, filter, or integration tests.
 
-## 10. Những lỗi phổ biến và cách xử lý
+## 10. Common Errors and How to Handle Them
 
-| Hiện tượng | Nguyên nhân có thể xảy ra | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 | --- | --- | --- |
-| Ép kiểu `authentication.getPrincipal()` bị lỗi | Authentication thực tế mang `UserDetails`, `Jwt` hoặc chuỗi anonymous | Assert type; dùng `instanceof`, mapping đúng kiểu hoặc test helper phù hợp |
-| `@AuthenticationPrincipal` nhận `null` | Principal không khớp kiểu; chưa xác thực | Kiểm tra filter, type thực tế, cân nhắc `errorOnInvalidType = true` |
-| Có quyền nhưng request sai tenant vẫn trả `200` | Policy chỉ kiểm tra `hasAuthority` | Thêm kiểm tra principal tenant so với tenant tài nguyên |
-| Sai tenant bị `500` | Policy ép principal hoặc gọi accessor không tồn tại | Dùng guard kiểm tra type và null trước khi đọc thuộc tính |
-| `@WithTenantPrincipal` không hoạt động | Thiếu Spring Test listener hoặc annotation chưa có runtime retention | Kiểm tra `@WithSecurityContext`, `@Retention(RUNTIME)`, tích hợp Spring Test |
-| Test `MockMvc` không thực thi filter | Dựng `MockMvc` mà không gắn Spring Security | Dùng `@AutoConfigureMockMvc` hoặc `.apply(springSecurity())` |
-| `@PreAuthorize` không có tác dụng | Chưa bật method security | Kiểm tra `@EnableMethodSecurity` / `@EnableReactiveMethodSecurity` |
-| Request thật đến server không có principal từ annotation | Annotation chỉ thiết lập context test, không truyền qua mạng | Gửi credential/token thật trong HTTP request; kiểm thử xác thực ở server |
-| WebFlux mất context sau operator bất đồng bộ | Dùng ThreadLocal thay cho Reactor Context | Sử dụng reactive security context và `WebTestClient.mutateWith(...)` |
-| Test mock JWT thành công nhưng production báo token không hợp lệ | Mock bỏ qua xác minh token | Kiểm thử decoder/validator, issuer, audience và chữ ký riêng |
+| Casting `authentication.getPrincipal()` fails | Actual authentication holds `UserDetails`, `Jwt`, or an anonymous string | Assert the type; use `instanceof`, proper type mapping, or the right test helper |
+| `@AuthenticationPrincipal` receives `null` | Principal type mismatch; unauthenticated | Inspect filters, actual type, and consider `errorOnInvalidType = true` |
+| Has permission but wrong-tenant request still returns `200` | Policy only checks `hasAuthority` | Add a check comparing the principal's tenant against the resource tenant |
+| Wrong tenant returns `500` | Policy casts principal or invokes a nonexistent accessor | Guard with type and null checks before reading properties |
+| `@WithTenantPrincipal` does not work | Missing Spring Test listener or annotation lacks runtime retention | Check `@WithSecurityContext`, `@Retention(RUNTIME)`, and Spring Test integration |
+| `MockMvc` test does not execute filters | `MockMvc` built without attaching Spring Security | Use `@AutoConfigureMockMvc` or `.apply(springSecurity())` |
+| `@PreAuthorize` has no effect | Method security not enabled | Check `@EnableMethodSecurity` / `@EnableReactiveMethodSecurity` |
+| Real HTTP request to server lacks annotation principal | Annotations only set up test context and are not sent over the network | Send real credentials/tokens in the HTTP request; test server-side authentication |
+| WebFlux loses context after async operators | Using ThreadLocal instead of Reactor Context | Use reactive security context and `WebTestClient.mutateWith(...)` |
+| Mock JWT test passes but production reports invalid token | Mocking skipped token verification | Test decoder/validator, issuer, audience, and signature separately |
 
-Một rủi ro đặc biệt ở mô hình đa tenant là **IDOR/cross-tenant access**: có thể đọc hoặc sửa tài nguyên của tenant khác chỉ bằng cách thay ID trên URL. Kiểm soát `hasRole('USER')` hay `isAuthenticated()` không đủ để ngăn tình huống này. Hãy kiểm tra quyền sở hữu/phạm vi dữ liệu tại điểm truy cập; khi truy vấn cơ sở dữ liệu, nên ràng buộc truy vấn bằng tenant đã được xác minh để giảm nguy cơ lộ dữ liệu.
+A particular risk in multi-tenant systems is **IDOR / cross-tenant access**: being able to read or modify another tenant's resources simply by changing an ID in the URL. Checking `hasRole('USER')` or `isAuthenticated()` is not enough to prevent this. Check ownership/data scope at the access boundary; when querying the database, scope queries by the verified tenant to reduce the risk of data exposure.
 
-## 11. Bài thực hành: thay đổi tenant và quyền
+## 11. Practice Exercise: Varying Tenant and Permissions
 
-Mở rộng ví dụ với endpoint `POST /api/tenants/{tenantId}/documents` và authority `document:write`. Thử viết các ca sau:
+Extend the example with a `POST /api/tenants/{tenantId}/documents` endpoint and the `document:write` authority. Try writing these cases:
 
-1. Principal `u-42`, tenant `tenant-a`, có `document:write` → tạo tài liệu thành công khi request hợp lệ.
-2. Cùng tenant nhưng chỉ có `document:read` → `403` vì thiếu quyền ghi.
-3. Có `document:write` nhưng principal mang tenant `tenant-b` → `403` khi ghi vào `tenant-a`.
-4. Người chưa đăng nhập → bị từ chối theo authentication entry point của ứng dụng.
-5. Test POST Servlet có quyền nhưng thiếu CSRF token khi CSRF đang bật → `403` do bảo vệ CSRF; thêm `.with(csrf())` để cô lập phép kiểm tra authorization.
-6. Nếu một người thuộc hai tenant, hãy định nghĩa rõ cơ chế **chuyển tenant hoạt động** và kiểm thử trường hợp tenant yêu cầu không thuộc danh sách được xác minh.
+1. Principal `u-42`, tenant `tenant-a`, with `document:write` → document creation succeeds when the request is valid.
+2. Same tenant but only `document:read` → `403` due to missing write permission.
+3. Has `document:write` but principal carries tenant `tenant-b` → `403` when writing to `tenant-a`.
+4. Unauthenticated user → rejected according to the application's authentication entry point.
+5. Servlet POST test with permission but missing CSRF token when CSRF is enabled → `403` due to CSRF protection; add `.with(csrf())` to isolate the authorization check.
+6. If a user belongs to two tenants, clearly define the **active tenant switching** mechanism and test the case where the requested tenant is not in their verified list.
 
-Trong `MockMvc`, có thể thêm `.with(csrf())` từ `SecurityMockMvcRequestPostProcessors` cho request thay đổi trạng thái. Ở WebFlux, dùng `mockAuthentication` cho danh tính theo request và các tiện ích CSRF tương ứng khi ứng dụng bật bảo vệ CSRF.
+In `MockMvc`, you can add `.with(csrf())` from `SecurityMockMvcRequestPostProcessors` for state-changing requests. In WebFlux, use `mockAuthentication` for per-request identity and the corresponding CSRF utilities when CSRF protection is enabled.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-- Vì sao `tenantId` trên URL không thể dùng làm nguồn duy nhất để xác định tenant của principal?
-- `authentication.getName()` lấy từ đâu khi principal là record thực hiện `java.security.Principal`?
-- Tại sao cần cả `document:read` và kiểm tra tenant trong cùng một policy?
-- `@WithMockUser` khác gì `@WithTenantPrincipal` khi controller dùng `@AuthenticationPrincipal TenantPrincipal`?
-- Vì sao mock principal trong `@WithSecurityContext` không đủ để kiểm tra chữ ký JWT hoặc xác thực qua một server HTTP thật?
-- Khi chuyển từ Servlet sang Reactive, cần thay đổi cách lấy và truyền security context như thế nào?
+- Why can `tenantId` in the URL not be used as the sole source to determine the principal's tenant?
+- Where does `authentication.getName()` come from when the principal is a record implementing `java.security.Principal`?
+- Why are both `document:read` and a tenant check needed in the same policy?
+- How does `@WithMockUser` differ from `@WithTenantPrincipal` when a controller uses `@AuthenticationPrincipal TenantPrincipal`?
+- Why is a mock principal in `@WithSecurityContext` not sufficient to verify JWT signatures or authentication through a real HTTP server?
+- When moving from Servlet to Reactive, how must you change the way security context is retrieved and propagated?
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Security — Testing Method Security](https://docs.spring.io/spring-security/reference/servlet/test/method.html)
 - [Spring Security — Servlet Authentication Architecture](https://docs.spring.io/spring-security/reference/servlet/authentication/architecture.html)
@@ -536,4 +536,4 @@ Trong `MockMvc`, có thể thêm `.with(csrf())` từ `SecurityMockMvcRequestPos
 - [Spring Security — Reactive Web Security Testing](https://docs.spring.io/spring-security/reference/reactive/test/web/index.html)
 - [Spring Security — Testing OAuth 2.0 in Servlet Applications](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/oauth2.html)
 
-Một principal miền đúng đắn thể hiện danh tính đã được xác minh bằng những trường ứng dụng cần, như `userId` và `tenantId`, đồng thời để `Authentication` nắm giữ các authorities. Khi kiểm thử với `@WithSecurityContext`, `MockMvc` và `WebTestClient`, hãy luôn kết hợp ca **được phép** với những ca **thiếu quyền, sai tenant và chưa xác thực**. Chính các ca từ chối này xác nhận ứng dụng không vô tình biến một ID do client gửi thành quyền truy cập dữ liệu.
+A well-designed domain principal represents a verified identity using the fields the application requires, such as `userId` and `tenantId`, while letting `Authentication` hold the authorities. When testing with `@WithSecurityContext`, `MockMvc`, and `WebTestClient`, always pair **allowed** cases with **insufficient-permission, wrong-tenant, and unauthenticated** cases. Those denial tests are what confirm the application does not inadvertently turn a client-supplied ID into data access permission.

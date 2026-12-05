@@ -1,83 +1,83 @@
-# Thiết kế giới hạn kích thước, phân trang và định dạng lỗi nghiệp vụ
+# Designing Size Limits, Pagination, and Business Error Formats
 
-Một MCP Server có thể công bố công cụ tra cứu đơn hàng, tìm kiếm khách hàng hoặc tạo phiếu hỗ trợ; Spring AI `ChatClient` có thể đưa các công cụ đó vào quá trình trả lời của mô hình. Tuy nhiên, nếu `list_orders` trả về hàng nghìn bản ghi, hoặc một đầu vào chứa chuỗi dài bất thường, ứng dụng có thể tốn nhiều bộ nhớ, làm đầy ngữ cảnh mô hình, chậm phản hồi, hoặc vô tình tiết lộ dữ liệu. Khi tool lỗi, câu trả lời “Tool failed” cũng không đủ cho Client quyết định sửa dữ liệu, thử lại hay chuyển cho nhân viên hỗ trợ.
+An MCP Server can expose tools to look up orders, search customers, or create support tickets; Spring AI `ChatClient` can weave those tools into the model's response loop. However, if `list_orders` returns thousands of records or an input contains an unusually long string, the application can exhaust memory, overflow the model's context window, slow down responses, or accidentally leak data. When a tool fails, a bare `"Tool failed"` message also gives the Client no basis to decide whether to fix inputs, retry, or escalate to a human agent.
 
-Bài học thuộc chương **Thiết kế hợp đồng công cụ và JSON Schema** trong module **SPRING_AI_MCP**. Trọng tâm là thiết kế ba phần của một hợp đồng MCP tool có thể vận hành được: **giới hạn kích thước**, **phân trang**, và **định dạng lỗi nghiệp vụ nhất quán**. Ta sẽ xây dựng hợp đồng cho công cụ `list_orders`, minh họa cách kiểm soát ở MCP Server, cách Spring AI/MCP Java SDK tiêu thụ kết quả và cách kiểm thử đường thành công lẫn lỗi qua STDIO hoặc HTTP.
+This lesson belongs to the **Tool Contracts and JSON Schema Design** chapter in the **SPRING_AI_MCP** module. The focus is designing three operational pillars of an MCP tool contract: **size limits**, **pagination**, and **consistent business error formatting**. We will build a contract for `list_orders`, illustrate enforcement on the MCP Server, show how Spring AI / MCP Java SDK consumes results, and cover testing both success and failure paths over STDIO or HTTP.
 
-Các con số trong bài như 50 bản ghi/trang, 16 KiB đầu ra hay thời hạn cursor 15 phút là **giá trị mẫu do ứng dụng chọn**. Chúng **không phải** giới hạn mặc định được MCP, Spring AI hay MCP Java SDK áp đặt.
+Numbers used in this lesson—such as 50 records per page, 16 KiB output, or a 15-minute cursor TTL—are **sample values chosen by the application**. They are **not** built-in defaults imposed by MCP, Spring AI, or the MCP Java SDK.
 
-## 1. Đầu ra mong đợi của bài học
+## 1. Expected Learning Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Viết `inputSchema` cho một tool với ràng buộc kiểu dữ liệu, độ dài chuỗi, giá trị enum, số lượng tối đa và trường bắt buộc.
-2. Phân biệt **giới hạn schema**, **giới hạn xử lý trong Server**, **giới hạn byte qua transport**, và **ngân sách token/ngữ cảnh mô hình**.
-3. Thiết kế phân trang có `nextCursor` và thứ tự ổn định, không để Client vượt quyền tenant hay lặp/trôi dữ liệu một cách khó kiểm soát.
-4. Công bố kết quả nghiệp vụ gọn, nhất quán; có cách xử lý khi một trang vượt ngưỡng dung lượng.
-5. Phân biệt **JSON-RPC error**, **tool result với `isError: true`**, **trạng thái nghiệp vụ bình thường**, và **lỗi transport**.
-6. Kiểm tra những trường hợp biên: `pageSize=0`, `pageSize=51`, cursor sai/chết hạn, dữ liệu chứa Unicode, backend timeout, response quá lớn và retry công cụ ghi.
-7. Đánh giá khả năng tương thích giữa Client, Server, Spring AI Starter, MCP Java SDK và phiên bản giao thức đang sử dụng.
+1. Write a tool `inputSchema` enforcing data types, string lengths, enum values, numeric bounds, and required fields.
+2. Distinguish **schema bounds**, **server processing bounds**, **transport byte limits**, and **model token/context budgets**.
+3. Design pagination with `nextCursor` and stable ordering, preventing Clients from bypassing tenant permissions or suffering uncontrolled skips/duplicates.
+4. Publish compact, consistent business results with a strategy for handling pages that exceed size budgets.
+5. Distinguish **JSON-RPC errors**, **tool results with `isError: true`**, **normal business states**, and **transport failures**.
+6. Test boundary cases: `pageSize=0`, `pageSize=51`, malformed/expired cursors, Unicode payloads, backend timeouts, oversized responses, and write-tool retries.
+7. Assess compatibility across the Client, Server, Spring AI Starter, MCP Java SDK, and protocol version in use.
 
-Ví dụ xuyên suốt là công cụ tra cứu đơn hàng thuộc hệ thống giả lập có hai tenant `alpha` và `beta`. Người dùng chỉ được xem đơn của tenant đã xác thực; Client không được tự khai báo tenant trong arguments để vượt kiểm tra quyền.
+The running example is an order lookup tool in a mock system with two tenants, `alpha` and `beta`. Users may only view orders belonging to their authenticated tenant; Clients must never self-declare a tenant in arguments to bypass access control.
 
-## 2. Nơi đặt giới hạn: nhiều tầng cùng tham gia
+## 2. Where to Place Limits: Multiple Layers Participate
 
 ```mermaid
 flowchart LR
-    U["Người dùng"] --> H["Spring AI ChatClient<br/>giới hạn tool và ngữ cảnh"]
-    H --> C["MCP Client<br/>deadline, quản lý response"]
-    C <-->|"STDIO hoặc HTTP"| T["Transport<br/>kích thước, kết nối"]
+    U["User"] --> H["Spring AI ChatClient<br/>tool and context limits"]
+    H --> C["MCP Client<br/>deadlines, response handling"]
+    C <-->|"STDIO or HTTP"| T["Transport<br/>size, connections"]
     T --> S["MCP Server<br/>schema + validation + quota"]
-    S --> D["OrderService<br/>tenant + truy vấn có limit"]
-    D --> DB[("Kho dữ liệu")]
-    S --> O["Serialize kết quả<br/>giới hạn byte"]
+    S --> D["OrderService<br/>tenant + bounded queries"]
+    D --> DB[("Data Store")]
+    S --> O["Serialize result<br/>byte cap"]
     O --> T
 ```
 
-Một giải pháp đầy đủ cần ít nhất bốn lớp kiểm soát:
+A complete solution requires at least four control layers:
 
-| Lớp | Ràng buộc nên đặt | Tác dụng |
+| Layer | Constraints to Enforce | Effect |
 | --- | --- | --- |
-| **JSON Schema đầu vào** | `type`, `required`, `minLength`, `maxLength`, `minimum`, `maximum`, `enum`, `additionalProperties` | Diễn đạt hợp đồng để Client/model biết cách gọi |
-| **MCP Server và nghiệp vụ** | Kiểm tra lại tham số, quyền tenant, số lượng bản ghi, deadline, quota, số byte đầu ra | Thực thi giới hạn thật, kể cả với Client gửi tay |
-| **Transport** | Giới hạn request/response HTTP khi áp dụng, timeout, kết nối, stream, bộ đệm | Chống quá tải và lỗi chuyển thông điệp |
-| **Ứng dụng AI/ChatClient** | Chỉ công bố tool cần thiết, lựa chọn số trang được đọc, giới hạn nội dung đưa vào LLM | Tránh tiêu thụ token quá mức, thao tác lặp và trả lời lan man |
+| **Input JSON Schema** | `type`, `required`, `minLength`, `maxLength`, `minimum`, `maximum`, `enum`, `additionalProperties` | Communicates the contract so Clients/models know how to invoke |
+| **MCP Server and business logic** | Re-validate parameters, tenant access, record count, deadlines, quotas, output byte size | Enforces real bounds, even against hand-crafted Client payloads |
+| **Transport** | HTTP request/response size caps where applicable, timeouts, connection limits, stream buffering | Prevents overload and message-framing failures |
+| **AI Application / `ChatClient`** | Expose only needed tools, cap pages fetched, bound text fed to the LLM | Prevents excessive token burn, infinite loops, and rambling answers |
 
-**Không xem JSON Schema là tường lửa.** Schema là mô tả và căn cứ validation; mô hình có thể tạo arguments sai, Client ngoài hệ sinh thái Spring AI có thể cố tình bỏ qua mô tả, còn SDK có thể kiểm tra mức độ khác nhau theo version. Server phải **tự cưỡng chế giới hạn và quyền**.
+**Do not treat JSON Schema as a firewall.** A schema is a specification and validation reference; models can still emit invalid arguments, non-Spring-AI Clients may ignore descriptions deliberately, and SDK validation depth varies by version. The Server must **enforce limits and permissions itself**.
 
-Trong HTTP, reverse proxy có thể trả `413 Payload Too Large` trước khi JSON-RPC request tới Server. Trong STDIO không có HTTP status tương đương: ứng dụng và parser/transport phải tự phòng ngừa thông điệp quá lớn, tránh dồn dữ liệu không giới hạn vào bộ nhớ.
+Over HTTP, a reverse proxy may return `413 Payload Too Large` before a JSON-RPC request even reaches the Server. Over STDIO there is no equivalent HTTP status code: the application and parser/transport must guard against oversized messages to avoid unbounded memory allocation.
 
-## 3. Hợp đồng nghiệp vụ cho công cụ phân trang
+## 3. Business Contract for a Paginated Tool
 
-Ta định nghĩa hai tool:
+We define two tools:
 
-| Tool | Nhiệm vụ | Input chính | Output chính |
+| Tool | Responsibility | Key Inputs | Key Outputs |
 | --- | --- | --- | --- |
-| `list_orders` | Tìm các đơn hàng thuộc tenant hiện tại, trả một trang tóm tắt | `status`, `pageSize`, `cursor` | `items`, `nextCursor`, `hasMore` |
-| `get_order_detail` | Lấy chi tiết **một** đơn theo mã và quyền được cấp | `orderId` | Đơn hàng hoặc trạng thái không tìm thấy |
+| `list_orders` | Find orders belonging to the current tenant, returning one summary page | `status`, `pageSize`, `cursor` | `items`, `nextCursor`, `hasMore` |
+| `get_order_detail` | Fetch details for **one** order by ID and granted permissions | `orderId` | Order details or not-found status |
 
-Không dùng `list_orders` để trả toàn bộ dữ liệu đơn hàng hoặc nội dung tài liệu dài. Khi cần chi tiết, Client gọi `get_order_detail` cho đúng mã đã chọn. Đây là kiểu thiết kế **liệt kê tóm tắt rồi truy xuất chi tiết**, tiết kiệm dữ liệu trả qua MCP và token đưa cho mô hình.
+Never use `list_orders` to dump full order payloads or large document contents. When details are needed, the Client calls `get_order_detail` for the chosen ID. This **list summaries, then fetch details** pattern saves bytes over MCP and tokens in the model context.
 
-Quy ước lab:
+Lab conventions:
 
-- `pageSize` mặc định **20**, cho phép từ **1 đến 50**; nếu vượt giới hạn thì **từ chối** bằng lỗi có cấu trúc, không tự âm thầm tăng/giảm.
-- `status` là bộ lọc tùy chọn với các giá trị `PROCESSING`, `IN_TRANSIT`, `DELIVERED`, `DELAYED`.
-- `cursor` là chuỗi opaque, có giới hạn độ dài **512 ký tự**.
-- Tên và trường tóm tắt được cố định: `orderId`, `status`, `updatedAt`, `estimatedDeliveryAt`.
-- Sắp xếp mặc định cố định: `updatedAt DESC, orderId DESC`. `orderId` là khóa phá hòa để thứ tự duy nhất.
-- Một JSON result nghiệp vụ đã serialize không được vượt **16 KiB** trong ví dụ lab.
-- Cùng một cursor chỉ dùng trong phạm vi tenant, filter và thứ tự đã thiết lập.
+- `pageSize` defaults to **20**, allowed from **1 to 50**; out-of-range values are **rejected** with a structured error rather than silently clamped.
+- `status` is an optional filter accepting `PROCESSING`, `IN_TRANSIT`, `DELIVERED`, or `DELAYED`.
+- `cursor` is an opaque string capped at **512 characters**.
+- Summary fields are fixed: `orderId`, `status`, `updatedAt`, `estimatedDeliveryAt`.
+- Default sort order is fixed: `updatedAt DESC, orderId DESC`. `orderId` acts as a tie-breaker for deterministic total ordering.
+- A single serialized business JSON result must not exceed **16 KiB** in this lab.
+- Each cursor is scoped strictly to the tenant, filter, and sort order with which it was issued.
 
-Không cho LLM truyền `tenantId` vào tool và tự quyết định phạm vi truy vấn; Server lấy tenant từ principal đã được xác thực. Nếu triển khai resource hoặc prompt có nội dung riêng theo tenant, cũng cần kiểm tra quyền khi đọc `resources/read` hoặc lấy `prompts/get`.
+Never allow the LLM to pass `tenantId` into the tool to choose its query scope; the Server resolves tenant identity from the authenticated principal. If exposing tenant-specific resources or prompts, enforce access checks during `resources/read` and `prompts/get` as well.
 
-## 4. Mô tả input bằng JSON Schema
+## 4. Describing Inputs with JSON Schema
 
-Dưới đây là mô tả một MCP tool trong kết quả `tools/list`. Bản minh họa dùng những keyword JSON Schema phổ biến:
+Below is an MCP tool entry inside a `tools/list` response. The example uses standard JSON Schema keywords:
 
 ```json
 {
   "name": "list_orders",
-  "description": "Liệt kê một trang đơn hàng được phép xem, không trả toàn bộ dữ liệu",
+  "description": "List one page of authorized orders; does not return full payloads",
   "inputSchema": {
     "type": "object",
     "properties": {
@@ -89,20 +89,20 @@ Dưới đây là mô tả một MCP tool trong kết quả `tools/list`. Bản 
           "DELIVERED",
           "DELAYED"
         ],
-        "description": "Lọc theo một trạng thái; bỏ qua để xem tất cả"
+        "description": "Filter by one status; omit to view all"
       },
       "pageSize": {
         "type": "integer",
         "minimum": 1,
         "maximum": 50,
         "default": 20,
-        "description": "Số bản ghi tối đa mỗi trang"
+        "description": "Maximum records per page"
       },
       "cursor": {
         "type": "string",
         "minLength": 1,
         "maxLength": 512,
-        "description": "Cursor opaque nhận từ trang trước; bỏ qua ở trang đầu"
+        "description": "Opaque cursor from the previous page; omit on the first page"
       }
     },
     "additionalProperties": false
@@ -110,17 +110,17 @@ Dưới đây là mô tả một MCP tool trong kết quả `tools/list`. Bản 
 }
 ```
 
-Những điểm cần đọc chính xác:
+Key details to note:
 
-- `type: object` đặt rõ rằng arguments là object; `additionalProperties: false` ngăn các trường ngoài hợp đồng như `tenantId` hoặc `admin`.
-- `pageSize.minimum` và `pageSize.maximum` biểu đạt khoảng hợp lệ; `default` chủ yếu có ý nghĩa mô tả trong JSON Schema. **Ứng dụng vẫn phải tự áp dụng 20 khi trường vắng mặt**, không giả định mọi validator/SDK tự điền giá trị default.
-- `cursor.maxLength` giới hạn độ dài chuỗi theo định nghĩa của JSON Schema; cần thêm giới hạn **byte** sau UTF-8 và kích thước request tổng khi có yêu cầu bảo vệ bộ nhớ.
-- `status.enum` là danh sách giá trị được hỗ trợ. Khi mở rộng enum, phải xét hành vi của Client cũ và các câu hỏi mà mô hình có thể đưa ra.
-- Không khai báo `required`, nghĩa là cả ba trường là tùy chọn. Nếu dùng `"required": []` thì ý nghĩa trong ví dụ này cũng là không có trường bắt buộc; nên giữ cách mô tả đơn giản và nhất quán.
+- `type: object` makes clear that arguments form an object; `additionalProperties: false` blocks out-of-contract fields like `tenantId` or `admin`.
+- `pageSize.minimum` and `pageSize.maximum` state valid bounds; `default` is primarily descriptive metadata in JSON Schema. **The application must still apply 20 when omitted**, never assuming validators/SDKs populate defaults automatically.
+- `cursor.maxLength` limits string length per JSON Schema semantics; add separate **UTF-8 byte** limits and overall request size caps when guarding memory.
+- `status.enum` lists supported values. When extending enums, evaluate legacy Client behavior and prompts the model might generate.
+- Omitting `required` makes all three fields optional. Using `"required": []` carries the same meaning here; keep the declaration simple and consistent.
 
-### Schema không nên mập mờ
+### Avoid Ambiguous Schemas
 
-Ví dụ không nên dùng:
+Example to avoid:
 
 ```json
 {
@@ -133,20 +133,20 @@ Ví dụ không nên dùng:
 }
 ```
 
-Vì sao?
+Why?
 
-- `number` cho phép số thập phân, không phù hợp với số lượng bản ghi khi kỳ vọng số nguyên.
-- Không có `maximum` cho `limit`, Client có thể yêu cầu hàng triệu bản ghi.
-- `sort` tự do có thể dẫn đến thứ tự không ổn định, câu truy vấn tốn kém hoặc lỗi injection nếu nối thẳng vào SQL.
-- `query` không có giới hạn chiều dài hoặc chính sách tìm kiếm rõ ràng.
+- `number` permits decimals, which makes no sense for integer record counts.
+- Without `maximum` on `limit`, a Client can ask for millions of rows.
+- Free-form `sort` invites unstable ordering, expensive queries, or SQL injection if concatenated directly.
+- Unbounded `query` lacks length caps and clear search rules.
 
-Nếu nghiệp vụ cần `query`, hãy đặt `minLength`/`maxLength`, validation và quota; chuẩn hóa Unicode theo chính sách đã chọn, kiểm tra từ khóa nhạy cảm và sử dụng truy vấn tham số hóa. **Không nối chuỗi input trực tiếp thành SQL**.
+If the domain needs `query`, add `minLength`/`maxLength`, validation, and quotas; normalize Unicode per policy, filter sensitive terms, and use parameterized queries. **Never concatenate raw input strings into SQL.**
 
-## 5. Thực thi giới hạn ở Server, không chỉ trên schema
+## 5. Enforcing Limits on the Server, Not Only in the Schema
 
-Một MCP Server có thể dùng Spring AI `@Tool` và `ToolCallbackProvider` để công bố công cụ, hoặc đăng ký MCP Java SDK handler trực tiếp. Cách công bố không thay thế việc validate trong service.
+An MCP Server may use Spring AI `@Tool` and `ToolCallbackProvider` to publish tools, or register MCP Java SDK handlers directly. How tools are published never replaces validation in the service layer.
 
-Ví dụ Java minh họa validation tầng ứng dụng, tách khỏi API transport:
+Illustrative Java application-layer validation, decoupled from transport APIs:
 
 ```java
 import java.util.Set;
@@ -163,7 +163,7 @@ public final class OrderQueryPolicy {
         int size = requested == null ? DEFAULT_PAGE_SIZE : requested;
         if (size < 1 || size > MAX_PAGE_SIZE) {
             throw new DomainValidationException(
-                    "INVALID_PAGE_SIZE", "pageSize phải từ 1 đến 50");
+                    "INVALID_PAGE_SIZE", "pageSize must be between 1 and 50");
         }
         return size;
     }
@@ -171,7 +171,7 @@ public final class OrderQueryPolicy {
     public static String requireStatus(String status) {
         if (status != null && !ALLOWED_STATUS.contains(status)) {
             throw new DomainValidationException(
-                    "INVALID_STATUS", "Trạng thái lọc không hợp lệ");
+                    "INVALID_STATUS", "Invalid status filter");
         }
         return status;
     }
@@ -180,26 +180,26 @@ public final class OrderQueryPolicy {
         if (cursor != null &&
                 (cursor.isEmpty() || cursor.length() > MAX_CURSOR_CHARS)) {
             throw new DomainValidationException(
-                    "INVALID_CURSOR", "Cursor không hợp lệ");
+                    "INVALID_CURSOR", "Invalid cursor");
         }
         return cursor;
     }
 }
 ```
 
-`DomainValidationException` là **kiểu do ứng dụng tự định nghĩa**; đoạn code minh họa logic policy, chưa phải một chương trình Java hoàn chỉnh. Trong ứng dụng thực, kiểm tra Unicode, byte length và giải mã cursor cần được tách thành các bước rõ ràng.
+`DomainValidationException` is an **application-defined type**; this snippet demonstrates policy logic rather than a complete runnable Java program. In production, separate Unicode checks, byte-length checks, and cursor decoding into explicit steps.
 
-Trong Java, `String.length()` đếm **UTF-16 code units**, trong khi JSON Schema `maxLength` được hiểu theo **Unicode code points**. Đối với dữ liệu chứa emoji hoặc ký tự ngoài BMP, hai phép đo có thể khác nhau. Để đối chiếu giới hạn kiểu schema tại Server, dùng ví dụ:
+In Java, `String.length()` counts **UTF-16 code units**, whereas JSON Schema `maxLength` counts **Unicode code points**. With emojis or supplementary-plane characters, those two counts diverge. To enforce schema-aligned character bounds on the Server:
 
 ```java
 int codePoints = cursor.codePointCount(0, cursor.length());
 if (codePoints > 512) {
     throw new DomainValidationException(
-            "INVALID_CURSOR", "Cursor vượt giới hạn ký tự");
+            "INVALID_CURSOR", "Cursor exceeds character limit");
 }
 ```
 
-Nếu giới hạn byte của protocol/message cũng quan trọng, đo riêng theo **UTF-8**:
+When protocol/message byte caps matter too, measure **UTF-8 bytes** separately:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -207,45 +207,45 @@ import java.nio.charset.StandardCharsets;
 int bytes = serializedJson.getBytes(StandardCharsets.UTF_8).length;
 if (bytes > 16 * 1024) {
     throw new DomainValidationException(
-            "OUTPUT_TOO_LARGE", "Kết quả vượt ngân sách dung lượng");
+            "OUTPUT_TOO_LARGE", "Result exceeds size budget");
 }
 ```
 
-`serializedJson` là **chuỗi JSON đã serialize** (biến giả định trong ví dụ); không thể dùng độ dài của object Java hoặc số ký tự của dữ liệu trước serialize để thay thế số byte thực trên wire.
+`serializedJson` is the **serialized JSON string** (a placeholder variable in this example); never use Java object size or pre-serialization character counts as a proxy for wire bytes.
 
-### Các loại giới hạn thường bị nhầm
+### Commonly Confused Limit Types
 
-| Giới hạn | Đơn vị | Nơi kiểm tra | Ví dụ |
+| Limit | Unit | Where Checked | Example |
 | --- | --- | --- | --- |
-| Số bản ghi/trang | Số nguyên | Trước truy vấn và tại data access | `pageSize <= 50` |
-| Độ dài tên/chuỗi | Unicode code points hoặc quy tắc nghiệp vụ định nghĩa | JSON Schema + Server | `cursor.maxLength=512` |
-| Số byte request | Bytes sau encode | Proxy/transport/parser/Server | Bỏ request quá ngưỡng cấu hình |
-| Số byte response | Bytes sau serialize | Server và transport | Tối đa 16 KiB cho result lab |
-| Số token LLM | Token theo tokenizer của model | Ứng dụng AI | Không đưa mọi trang vào context |
-| Thời hạn thực thi | Milliseconds/seconds | Client, Server, backend | Deadline cho mỗi `tools/call` |
-| Tổng lần phân trang | Số request hoặc ngân sách người dùng | Host/ChatClient | Chỉ đọc thêm khi thực sự cần |
+| Records per page | Integer | Before querying and in data access | `pageSize <= 50` |
+| Name/string length | Unicode code points or business rule | JSON Schema + Server | `cursor.maxLength=512` |
+| Request bytes | Encoded bytes | Proxy/transport/parser/Server | Reject requests above configured cap |
+| Response bytes | Serialized bytes | Server and transport | Max 16 KiB for lab results |
+| LLM tokens | Model tokenizer tokens | AI application | Avoid stuffing all pages into context |
+| Execution deadline | Milliseconds/seconds | Client, Server, backend | Per-`tools/call` deadline |
+| Total pagination steps | Request count or user budget | Host/`ChatClient` | Fetch extra pages only when needed |
 
-**Không có phép đổi chung cố định từ bytes sang tokens.** Dữ liệu tiếng Việt, JSON escape, khóa dài và tên trường lặp ảnh hưởng số token theo mô hình. Hãy đo token thực tế tại lớp model khi có API phù hợp và luôn để dự phòng cho prompt hệ thống, lịch sử hội thoại và câu trả lời.
+**There is no universal fixed ratio from bytes to tokens.** Non-ASCII text, JSON escaping, long keys, and repeated field names affect token counts differently per model. Measure actual tokens at the model layer when APIs allow, and always reserve headroom for system prompts, conversation history, and generated replies.
 
-## 6. Thiết kế phân trang: offset hay cursor?
+## 6. Designing Pagination: Offset or Cursor?
 
-Khi danh sách có thể thay đổi theo thời gian, lựa chọn phân trang ảnh hưởng tính nhất quán và hiệu năng.
+When lists change over time, pagination design affects both consistency and performance.
 
-| Tiêu chí | Offset / limit | Cursor / keyset |
+| Criterion | Offset / Limit | Cursor / Keyset |
 | --- | --- | --- |
-| Request | `offset=100, limit=20` | `cursor=...` và `pageSize=20` |
-| Thứ tự truy vấn | Cần `ORDER BY` cố định | Cần thứ tự duy nhất và vị trí tiếp theo |
-| Trang sâu | Offset lớn có thể tốn kém | Có thể hiệu quả hơn với chỉ mục phù hợp |
-| Dữ liệu thêm/xóa giữa hai lần gọi | Có thể bị lặp hoặc bỏ sót do dịch vị trí | Ít bị ảnh hưởng bởi dịch vị trí; vẫn có giới hạn khi dữ liệu thay đổi |
-| Nhảy ngay tới trang số 50 | Thuận tiện hơn | Không phải mục tiêu mặc định |
-| Bảo vệ scope/filters | Mỗi request phải kiểm lại | Cursor phải gắn với tenant/filter và kiểm lại quyền |
-| Phù hợp MCP tool gọi qua LLM | Dễ hiểu nhưng dễ yêu cầu offset rất lớn | Thích hợp truy xuất từng trang có kiểm soát |
+| Request | `offset=100, limit=20` | `cursor=...` and `pageSize=20` |
+| Query ordering | Needs deterministic `ORDER BY` | Needs unique ordering and resume key |
+| Deep pages | Large offsets get expensive | Can stay efficient with matching indexes |
+| Inserts/deletes between calls | May duplicate or skip rows due to shifting offsets | Less sensitive to offset shifts; still bounded when sort keys change |
+| Jumping straight to page 50 | Easier | Not the primary goal |
+| Scope/filter protection | Must re-check on every request | Cursor must bind tenant/filter and re-verify permissions |
+| Fit for LLM-driven MCP tools | Simple, but invites huge offsets | Well-suited for controlled page-by-page traversal |
 
-Đối với `list_orders`, bài thực hành chọn **cursor dựa trên keyset**, không dùng số trang không giới hạn. Client có thể đọc tuần tự mà không cần tính lại offset. Tuy nhiên, cursor **không tự tạo snapshot nhất quán**: nếu bản ghi được sửa `updatedAt` giữa các lần gọi, vị trí trong thứ tự có thể thay đổi. Khi yêu cầu tuyệt đối không trùng hoặc mất dữ liệu, cần dùng snapshot/as-of hoặc chiến lược lưu phiên truy vấn phù hợp.
+For `list_orders`, this lab chooses **keyset-based cursors** rather than unbounded page numbers. Clients iterate sequentially without recalculating offsets. However, a cursor **does not automatically create a consistent snapshot**: if a record's `updatedAt` changes between calls, its position in the order can shift. When strict zero-duplicate/zero-skip guarantees are required, use snapshot/as-of semantics or server-side query sessions.
 
-### Truy vấn keyset có thứ tự duy nhất
+### Keyset Query with Unique Ordering
 
-Dữ liệu đơn hàng được sắp xếp theo hai khóa:
+Orders are sorted by two keys:
 
 ```sql
 SELECT order_id, status, updated_at, estimated_delivery_at
@@ -261,21 +261,21 @@ ORDER BY updated_at DESC, order_id DESC
 LIMIT :limitPlusOne;
 ```
 
-SQL trên là **mô hình minh họa**; cách dùng parameter, so sánh timestamp, chỉ mục và cú pháp giới hạn bản ghi phụ thuộc database/dialect. `tenantId` được lấy từ security context phía Server. `limitPlusOne = pageSize + 1` cho phép phát hiện còn bản ghi kế tiếp mà không cần một truy vấn COUNT riêng.
+The SQL above is an **illustrative pattern**; parameter binding, timestamp comparisons, indexes, and limit syntax depend on your database dialect. `tenantId` comes from the server-side security context. `limitPlusOne = pageSize + 1` detects whether another page exists without issuing a separate `COUNT` query.
 
-Để không tạo cursor sai:
+To avoid issuing broken cursors:
 
-1. Lấy tối đa `pageSize + 1` bản ghi theo thứ tự **duy nhất và ổn định**.
-2. Trả tối đa `pageSize` bản ghi trong `items`.
-3. Nếu có bản ghi thứ `pageSize + 1`, đánh dấu `hasMore=true` và tạo `nextCursor` từ **bản ghi cuối thực sự trả về**, không phải từ bản ghi đọc dư.
-4. Nếu không còn bản ghi, trả `hasMore=false` và `nextCursor=null`.
-5. Với dataset lớn hay cập nhật liên tục, cân nhắc snapshot/as-of và chính sách TTL để tránh mất/lặp ngoài mong muốn.
+1. Fetch up to `pageSize + 1` rows under a **unique, deterministic** order.
+2. Return at most `pageSize` rows in `items`.
+3. If the `(pageSize + 1)`-th row exists, set `hasMore=true` and build `nextCursor` from the **last row actually returned**, never from the extra lookahead row.
+4. If no extra row exists, return `hasMore=false` and `nextCursor=null`.
+5. For large or rapidly changing datasets, evaluate snapshot/as-of reads and TTL policies to avoid unexpected skips or duplicates.
 
-Không dùng sự có mặt của record thứ `pageSize+1` để lộ tổng số bản ghi tenant khác; truy vấn phải được lọc quyền ngay từ đầu.
+Never let the presence of a `(pageSize+1)`-th row leak row counts from other tenants; queries must filter by tenant authorization from the start.
 
-## 7. Hợp đồng một trang kết quả
+## 7. Contract for a Single Result Page
 
-Yêu cầu đầu tiên có thể dùng:
+An initial request can look like:
 
 ```json
 {
@@ -292,7 +292,7 @@ Yêu cầu đầu tiên có thể dùng:
 }
 ```
 
-Ví dụ **nội dung nghiệp vụ** trả từ Server:
+Example **business payload** returned by the Server:
 
 ```json
 {
@@ -316,9 +316,9 @@ Ví dụ **nội dung nghiệp vụ** trả từ Server:
 }
 ```
 
-Giá trị `<opaque-cursor-issued-by-server>` đại diện cho token thật do Server phát hành, không phải chuỗi có thể gửi lại trong môi trường thực tế. Ví dụ giả định vẫn có nhiều bản ghi `IN_TRANSIT` thuộc `alpha` đứng sau `A-1001`.
+`<opaque-cursor-issued-by-server>` stands for an actual Server-issued token, not a literal string to reuse in production. The example assumes more `IN_TRANSIT` records for `alpha` follow `A-1001`.
 
-Client muốn đọc tiếp sẽ truyền lại cursor, **không tự ghép timestamp vào chuỗi**:
+A Client fetching the next page passes the cursor back verbatim—**never constructing timestamps itself**:
 
 ```json
 {
@@ -328,7 +328,7 @@ Client muốn đọc tiếp sẽ truyền lại cursor, **không tự ghép time
 }
 ```
 
-Kết quả trang cuối:
+Final page response:
 
 ```json
 {
@@ -346,23 +346,23 @@ Kết quả trang cuối:
 }
 ```
 
-Đây là **cấu trúc nội dung nghiệp vụ do ứng dụng chọn**. Một MCP `tools/call` theo version/SDK cụ thể có thể biểu diễn kết quả trong `content` (ví dụ text chứa JSON) hoặc trong `structuredContent` nếu giao thức/implementation hỗ trợ. Không coi các field `items` và `nextCursor` là trường bắt buộc ở mức JSON-RPC root.
+This is an **application-chosen business structure**. Depending on version/SDK, an MCP `tools/call` response may carry it inside `content` (e.g., text containing JSON) or inside `structuredContent` if supported. Never assume `items` and `nextCursor` are built-in top-level JSON-RPC protocol fields.
 
-### Ý nghĩa từng trường
+### Meaning of Each Field
 
-- `items` luôn là mảng, có thể rỗng.
-- `pageSize` là số lượng tối đa đã áp dụng; không phải tổng số item thực sự trả về.
-- `hasMore` cho biết Server còn dữ liệu theo snapshot/điều kiện hiện tại.
-- `nextCursor` có giá trị khi `hasMore=true`; **null khi hết trang**. Nên bảo đảm hai field thống nhất với nhau.
-- `totalCount` là trường tùy chọn và có thể đắt tiền, thậm chí gây rò rỉ thông tin; không thêm nếu không có nhu cầu và chính sách quyền rõ ràng.
+- `items` is always an array, possibly empty.
+- `pageSize` is the maximum page size applied, not the count of returned items.
+- `hasMore` signals whether more data exists under the current snapshot/filters.
+- `nextCursor` is populated when `hasMore=true` and **`null` on the final page**. Keep both fields consistent.
+- `totalCount` is optional, often expensive, and can leak information; omit it unless clearly needed and authorized.
 
-Tránh API trả `nextCursor` nhưng bỏ `hasMore` rồi yêu cầu LLM tự suy đoán. Một hợp đồng rõ ràng giúp Host quyết định liệu có cần gọi trang kế tiếp hay dừng.
+Avoid APIs that return `nextCursor` while omitting `hasMore` and expecting the LLM to guess. Explicit flags let the Host decide cleanly whether to fetch another page or stop.
 
-## 8. Bảo vệ cursor: opaque, gắn quyền, có hạn dùng
+## 8. Securing Cursors: Opaque, Scoped, and Expiring
 
-Một cursor có thể chứa (hoặc tham chiếu) trạng thái phân trang: `lastUpdatedAt`, `lastOrderId`, bộ lọc, phiên bản schema và thời gian hết hạn. Nhưng Client phải xem nó như **opaque token**: lưu và gửi lại nguyên vẹn; không được sửa.
+A cursor may encode (or reference) pagination state: `lastUpdatedAt`, `lastOrderId`, filters, schema version, and expiration. Yet Clients must treat it as an **opaque token**: store and return it unmodified.
 
-Một cách biểu diễn nội bộ trước khi ký:
+Internal representation before signing:
 
 ```json
 {
@@ -376,46 +376,46 @@ Một cách biểu diễn nội bộ trước khi ký:
 }
 ```
 
-**Không gửi object trên nguyên dạng cho Client như token tin cậy.** Nếu triển khai cursor dạng self-contained, Server cần encode và bảo vệ tính toàn vẹn bằng chữ ký/MAC phù hợp, quản lý khóa bí mật và giới hạn kích thước. Nếu chứa thông tin nhạy cảm, dùng mã hóa hoặc lưu trạng thái phía Server rồi chỉ phát token ngẫu nhiên. Base64URL **không phải mã hóa bảo mật**.
+**Never send the object above raw to the Client as a trusted token.** For self-contained cursors, the Server must encode and protect integrity with a signature/MAC, manage signing keys, and cap size. If it contains sensitive metadata, encrypt it or store state server-side and issue a random opaque token. Base64URL **is not security encryption**.
 
-Khi nhận cursor, Server phải:
+Upon receiving a cursor, the Server must:
 
-1. Kiểm tra độ dài/định dạng và chữ ký hoặc tra cứu token ở kho lưu trạng thái.
-2. Kiểm tra phiên bản cursor và thời hạn.
-3. Lấy principal hiện tại từ xác thực; so khớp tenant/scope, **không dùng tenant trong cursor để tự cấp quyền**.
-4. So khớp hash của bộ lọc đã chuẩn hóa, thứ tự sắp xếp và các tham số ràng buộc.
-5. Kiểm tra snapshot/as-of nếu hợp đồng sử dụng; tránh token đời cũ bị dùng với dữ liệu/ordering mới.
-6. Nếu sai hoặc hết hạn, trả lỗi nghiệp vụ có mã ổn định, yêu cầu Client bắt đầu lại trang đầu nếu phù hợp.
+1. Validate length/format and verify the signature (or look up the token in server state).
+2. Check cursor version and expiration.
+3. Resolve the current principal from authentication and match tenant/scope—**never use the cursor's tenant claim to grant access**.
+4. Verify the normalized filter hash, sort order, and bound parameters.
+5. Verify snapshot/as-of state if used by the contract, rejecting stale tokens against new ordering rules.
+6. If invalid or expired, return a stable business error telling the Client to restart from page 1 if appropriate.
 
-Một cursor `alpha` được dùng dưới principal `bob` thuộc `beta` phải bị từ chối **trước khi truy vấn dữ liệu**. Ngay cả khi chữ ký hợp lệ, token không phải quyền truy cập thay thế cho authorization.
+An `alpha` cursor presented by principal `bob` in `beta` must be rejected **before querying data**. Even with a valid signature, a pagination token never substitutes for authorization.
 
-### Các lựa chọn về nhất quán
+### Consistency Options
 
-| Chiến lược | Cam kết có thể đưa ra | Đánh đổi |
+| Strategy | Achievable Guarantee | Trade-offs |
 | --- | --- | --- |
-| Keyset trên dữ liệu hiện tại | Thứ tự rõ, hiệu quả cho nhiều trường hợp | Cập nhật khóa sắp xếp có thể khiến bản ghi xuất hiện lại hoặc bị bỏ qua |
-| Keyset với `asOf` được thực thi đúng ở DB | Thu hẹp tập dữ liệu theo mốc | Cần cơ chế truy vấn lịch sử hoặc định nghĩa snapshot thật; chỉ thêm filter thời gian không bảo đảm snapshot tuyệt đối |
-| Snapshot/materialized result phía Server | Có thể duyệt một tập bản ghi nhất quán | Tốn bộ nhớ/lưu trữ, cần TTL/cleanup và quota |
-| Event/log sequence | Thích hợp đọc thay đổi có thứ tự | Cần mô hình dữ liệu và công cụ khác danh sách thông thường |
+| Keyset on live data | Clear ordering, efficient for many workloads | Updates to sort keys can cause rows to reappear or be skipped |
+| Keyset with DB-enforced `asOf` | Bounds dataset to a point in time | Requires temporal history queries or real snapshots; a simple timestamp filter does not guarantee a true snapshot |
+| Server-side snapshot/materialized results | Iterates a consistent set | Consumes memory/storage; needs TTL, cleanup, and quotas |
+| Event/log sequence | Ideal for ordered change streams | Requires a different data model and tooling than plain lists |
 
-Không hứa rằng mọi cursor đều “không bao giờ trùng/mất bản ghi”. Hãy ghi rõ mức nhất quán trong tài liệu tool để Client biết khi nào cần refresh từ trang đầu.
+Never promise that cursors "never duplicate or miss records" unless backed by real snapshot guarantees. Document the consistency model clearly so Clients know when to restart from page 1.
 
-## 9. Giới hạn kích thước kết quả và vòng lặp phân trang
+## 9. Output Size Caps and Pagination Loops
 
-`pageSize <= 50` chưa đủ bảo đảm response nhỏ. Một bản ghi có trường text dài bất thường vẫn có thể làm trang vượt 16 KiB. Với tool phục vụ LLM, nên **chỉ trả những trường thật sự cần cho câu hỏi**, không trả địa chỉ, ghi chú nội bộ hoặc toàn bộ lịch sử đơn hàng.
+`pageSize <= 50` alone does not guarantee compact responses. A single record with an unusually long text field can push a page past 16 KiB. For LLM-facing tools, **return only the fields actually required for the task**, omitting full street addresses, internal notes, or complete order histories.
 
-### Thiết kế giới hạn byte đầu ra
+### Designing Output Byte Caps
 
-Quy trình hợp lý:
+Recommended process:
 
-1. Lấy tối đa `pageSize+1` bản ghi đã qua tenant filter và projection.
-2. Chuyển thành DTO có các trường được công bố; giới hạn độ dài từng text field.
-3. Serialize **kết quả nghiệp vụ dự kiến** để đo UTF-8 byte, bao gồm `items`, `hasMore` và `nextCursor`.
-4. Nếu vượt ngưỡng, giảm số item trả về theo quy tắc **có thể tiến lên**, tái tạo cursor đúng từ item cuối đã trả.
-5. Nếu **một item** vẫn không thể đáp ứng ngân sách tối thiểu, trả lỗi rõ như `OUTPUT_TOO_LARGE`, hoặc trả summary có giới hạn nếu hợp đồng đã định nghĩa. **Không cắt chuỗi JSON tùy tiện**.
-6. Kiểm soát thêm kích thước response tổng trên wire khi SDK/transport có envelope, metadata hoặc escaping phát sinh.
+1. Fetch up to `pageSize+1` rows after tenant filtering and column projection.
+2. Map into published DTOs; truncate or cap per-field text lengths.
+3. Serialize the **planned business result** to measure UTF-8 bytes, including `items`, `hasMore`, and `nextCursor`.
+4. If it exceeds the budget, shrink the returned item count in a **forward-progressing** way and recompute the cursor from the last returned item.
+5. If **even a single item** exceeds the budget, return a clear error like `OUTPUT_TOO_LARGE` or a contract-defined compact summary. **Never truncate a JSON string mid-payload.**
+6. Account for additional wire overhead added by SDK/transport envelopes, metadata, or escaping.
 
-Ví dụ thuật toán dạng pseudocode:
+Pseudocode algorithm:
 
 ```text
 requestedSize = validatePageSize(arguments.pageSize)   # 1..50
@@ -432,34 +432,34 @@ while candidateItems is not empty:
 
 return TOOL_ERROR(
     code="OUTPUT_TOO_LARGE",
-    message="Không thể tạo trang tóm tắt trong giới hạn dung lượng"
+    message="Unable to build summary page within size budget"
 )
 ```
 
-Đoạn trên là **mô hình thuật toán**, chưa xử lý mọi nhánh cursor/consistency và không phải API MCP. Khi giảm số item, `hasMore` phải phản ánh cả các item đã đọc nhưng chưa trả, kể cả trường hợp truy vấn gốc chưa có bản ghi thứ `pageSize+1`. Cursor phải trỏ vào **item cuối đã trả**, không được nhảy qua item bị bỏ. Nếu chỉ còn một item nhưng vẫn quá lớn, cần báo lỗi thay vì trả cursor cũ khiến Client lặp vô hạn.
+This is an **algorithmic model**, omitting some cursor/consistency branches and not representing an MCP API. When trimming items, `hasMore` must reflect rows already fetched yet held back—even if the initial query had no `(pageSize+1)`-th row. The cursor must point to the **last item actually returned**, never skipping dropped items. If a single item still exceeds the cap, fail explicitly instead of returning the previous cursor and causing an infinite loop.
 
-### Lưu ý về giới hạn context của ChatClient
+### Note on `ChatClient` Context Limits
 
-Ngay cả khi một trang 16 KiB hợp lệ ở Server, 20 trang nối lại có thể vượt ngân sách context của LLM. Ứng dụng host nên quản lý:
+Even if each 16 KiB page is valid on the Server, 20 consecutive pages can blow past the LLM's context budget. The Host application should govern:
 
-- Số lần gọi thêm `list_orders` tối đa trong một yêu cầu người dùng.
-- Số trang/bản ghi thực sự được đưa vào prompt.
-- Khả năng tổng hợp/trích lọc ở tầng ứng dụng trước khi đưa kết quả vào model.
-- Điều kiện dừng khi `hasMore=false` hoặc không còn cần dữ liệu.
-- Tránh lặp vô hạn nếu Server trả cursor cũ hoặc `items` rỗng nhưng `hasMore=true`.
+- Maximum `list_orders` calls allowed per user turn.
+- Maximum pages/records injected into the prompt.
+- Application-layer summarization or filtering before passing data to the model.
+- Stop conditions when `hasMore=false` or sufficient data is found.
+- Loop protection if a buggy Server returns an unchanged cursor or empty `items` with `hasMore=true`.
 
-**Transport streaming không thay thế phân trang.** SSE có thể chở phản hồi theo stream trong những trường hợp phù hợp, nhưng nếu toàn bộ dữ liệu vẫn được gửi không giới hạn, vấn đề bộ nhớ/token và quyền truy cập vẫn còn.
+**Transport streaming does not replace pagination.** SSE can stream responses when appropriate, yet sending unbounded data still causes memory, token, and access-control issues.
 
-## 10. Dạng phản hồi chuẩn và output schema
+## 10. Standard Response Shapes and Output Schema
 
-Ở phía tool, **hợp đồng ứng dụng** nên quy định hai kiểu dữ liệu riêng:
+On the tool side, the **application contract** should define two distinct payload shapes:
 
-1. **Kết quả thành công** của `list_orders` với `items`, `pageSize`, `hasMore` và `nextCursor`.
-2. **Kết quả lỗi nghiệp vụ** với mã lỗi có cấu trúc và thông điệp an toàn.
+1. **Success result** of `list_orders` with `items`, `pageSize`, `hasMore`, and `nextCursor`.
+2. **Business error result** with a structured error code and safe message.
 
-Một số phiên bản MCP hỗ trợ công bố `outputSchema` và trả dữ liệu có cấu trúc qua `structuredContent`. Khi dùng khả năng đó, cần kiểm tra **MCP Java SDK, Spring AI Starter và Client thực tế** có hỗ trợ và xác thực schema hay không. Với Client chỉ đọc `content` dạng text, có thể trả thêm biểu diễn JSON text nhất quán nếu phù hợp version/hợp đồng.
+Some MCP versions support publishing `outputSchema` and returning structured data via `structuredContent`. When using this feature, verify that your **MCP Java SDK, Spring AI Starter, and Client** support and validate it. For Clients reading text `content` only, include a consistent JSON text representation when appropriate for your protocol version/contract.
 
-Ví dụ hình dạng MCP `tools/call` thành công trong triển khai có `structuredContent`:
+Example successful MCP `tools/call` payload in an implementation supporting `structuredContent`:
 
 ```json
 {
@@ -483,9 +483,9 @@ Ví dụ hình dạng MCP `tools/call` thành công trong triển khai có `stru
 }
 ```
 
-Phản hồi này mô tả **một cách biểu diễn tùy khả năng/version**, không bắt buộc mọi Server cung cấp đồng thời `content` và `structuredContent`. Nếu cả hai cùng được phát ra, hãy giữ giá trị nhất quán để tránh Client khác nhau hiểu hai kết quả khác nhau.
+This illustrates a **capability/version-dependent representation**; not every Server must emit both `content` and `structuredContent`. Whenever both are emitted, keep their values identical so different Clients never read conflicting results.
 
-### Ví dụ output schema cho thành công
+### Example Success Output Schema
 
 ```json
 {
@@ -534,46 +534,46 @@ Phản hồi này mô tả **một cách biểu diễn tùy khả năng/version*
 }
 ```
 
-Đây là **schema của nội dung thành công**. Cú pháp `type: ["string", "null"]` và xử lý `format` phụ thuộc dialect JSON Schema và validator được chọn. Keyword `format` có thể chỉ là annotation trong một số cấu hình; Server vẫn cần kiểm tra timestamp parse được và phù hợp chính sách.
+This is the **schema for success payloads**. Handling of `type: ["string", "null"]` and `format` depends on the chosen JSON Schema dialect and validator. The `format` keyword may act purely as an annotation in some setups; the Server must still ensure timestamps parse cleanly and follow policy.
 
-**Không** kỳ vọng mọi MCP Client tự kiểm tra output theo schema này. Phía Server cần tự bảo đảm serializer trả đúng schema và viết kiểm thử hợp đồng tương ứng.
+**Do not** expect every MCP Client to validate outputs against this schema automatically. The Server must guarantee its serializer conforms, backed by contract tests.
 
-## 11. Ba loại thất bại: transport, giao thức và tool
+## 11. Three Failure Classes: Transport, Protocol, and Tool
 
-Trong luồng MCP, không phải mọi trường hợp “có lỗi” đều là một kiểu response.
+In an MCP flow, not every failure looks the same on the wire.
 
 ```mermaid
 flowchart TD
-    A["Client gọi tools/call"] --> B{"Nhận JSON-RPC<br/>response hợp lệ?"}
-    B -->|Không| T["Transport/connection failure<br/>EOF, timeout, 502, 413..."]
-    B -->|Có| C{"Có trường error?"}
-    C -->|Có| P["JSON-RPC error<br/>Lỗi request/protocol"]
-    C -->|Không| D{"result.isError = true?"}
-    D -->|Có| E["Tool execution error result<br/>Mã lỗi nghiệp vụ"]
-    D -->|Không| S["Tool result bình thường<br/>Có thể found=false"]
+    A["Client calls tools/call"] --> B{"Valid JSON-RPC<br/>response received?"}
+    B -->|No| T["Transport/connection failure<br/>EOF, timeout, 502, 413..."]
+    B -->|Yes| C{"Has error field?"}
+    C -->|Yes| P["JSON-RPC error<br/>Request/protocol error"]
+    C -->|No| D{"result.isError = true?"}
+    D -->|Yes| E["Tool execution error result<br/>Business error code"]
+    D -->|No| S["Normal tool result<br/>Possibly found=false"]
 ```
 
-| Loại | Dấu hiệu | Ví dụ | Cách phản ứng |
+| Category | Signal | Examples | Response Strategy |
 | --- | --- | --- | --- |
-| **Lỗi transport** | Không nhận response MCP hợp lệ | Server STDIO thoát, HTTP timeout, gateway trả `413` không có JSON-RPC | Kiểm tra kênh, hạn mức và trạng thái tác động phụ |
-| **JSON-RPC error** | Response chứa `error` | `-32602 Invalid params` theo xử lý request | Kiểm tra schema, version, method/params |
-| **Tool error result** | `result` có `isError: true` | Backend không sẵn sàng; cursor hết hạn được handler chuẩn hóa | Dựa trên mã nghiệp vụ và retry policy |
-| **Kết quả nghiệp vụ bình thường** | `result` không báo tool error | Danh sách rỗng, đơn không tìm thấy theo hợp đồng tra cứu | Trả lời “không có kết quả”, không tự báo lỗi hệ thống |
+| **Transport failure** | No valid MCP response received | STDIO server exits, HTTP timeout, gateway `413` without JSON-RPC | Check channel, quotas, and side-effect state |
+| **JSON-RPC error** | Response contains `error` | `-32602 Invalid params` during request handling | Inspect schema, version, method/params |
+| **Tool error result** | `result` has `isError: true` | Backend unavailable; expired cursor normalized by handler | Act on business error code and retry policy |
+| **Normal business outcome** | `result` has no tool error | Empty list, order not found per lookup contract | Report "no results found," not a system error |
 
-Trong JSON-RPC, `error` và `result` là hai dạng phản hồi khác nhau. Với tool gọi thành công ở cấp giao thức, một `CallToolResult` vẫn có thể mang `isError=true`. Đừng đặt mặc định “HTTP 200 nghĩa là tool thành công”.
+In JSON-RPC, `error` and `result` are mutually exclusive response shapes. For a protocol-valid tool invocation, a `CallToolResult` can still carry `isError=true`. Never assume "HTTP 200 means the tool succeeded."
 
-Việc một lỗi input cụ thể được MCP SDK thể hiện thành JSON-RPC error hay tool result error phụ thuộc **nơi phát hiện** và cách Server đăng ký handler. Chẳng hạn, arguments sai cấu trúc trước dispatch có thể thành `-32602`; nhưng một cursor hết hạn sau khi tool đã được gọi có thể được thể hiện là **lỗi nghiệp vụ**. Phải định nghĩa, thực hiện và kiểm thử sự ánh xạ đó.
+Whether a specific bad input surfaces as a JSON-RPC error or a tool error result depends on **where it is caught** and how the Server registers handlers. For instance, structurally invalid arguments before dispatch may yield `-32602`, whereas an expired cursor checked inside the tool may yield a **business error**. Define, implement, and test that mapping explicitly.
 
-## 12. Thiết kế error envelope nghiệp vụ
+## 12. Designing a Business Error Envelope
 
-Để mọi tool dùng cùng cách biểu diễn lỗi, ứng dụng có thể quy định một **error envelope tự định nghĩa**:
+To standardize error representation across tools, an application can define a **custom error envelope**:
 
 ```json
 {
   "success": false,
   "error": {
     "code": "CURSOR_EXPIRED",
-    "message": "Phiên phân trang đã hết hạn. Hãy bắt đầu lại từ trang đầu.",
+    "message": "Pagination session has expired. Please restart from the first page.",
     "retryable": false,
     "details": {
       "restartFromFirstPage": true
@@ -583,9 +583,9 @@ Việc một lỗi input cụ thể được MCP SDK thể hiện thành JSON-RP
 }
 ```
 
-Cấu trúc trên là **hợp đồng nghiệp vụ của ứng dụng**, không phải một đối tượng lỗi mặc định được MCP định nghĩa. MCP JSON-RPC có trường `error.code` dạng số trong phản hồi lỗi giao thức; ở đây `error.code` là **chuỗi** nằm trong dữ liệu mà tool trả về. Tránh nhầm hai lớp.
+This structure is an **application-defined business contract**, not a built-in MCP error object. MCP JSON-RPC protocol errors use a numeric `error.code`; here `error.code` is a **string** inside the tool's return payload. Keep the two layers distinct.
 
-Một tool handler có thể thể hiện lỗi nghiệp vụ như sau (ví dụ text chứa JSON envelope):
+A tool handler can emit this business error as follows (example text carrying JSON envelope):
 
 ```json
 {
@@ -595,7 +595,7 @@ Một tool handler có thể thể hiện lỗi nghiệp vụ như sau (ví dụ
     "content": [
       {
         "type": "text",
-        "text": "{\"success\":false,\"error\":{\"code\":\"CURSOR_EXPIRED\",\"message\":\"Phiên phân trang đã hết hạn. Hãy bắt đầu lại từ trang đầu.\",\"retryable\":false,\"details\":{\"restartFromFirstPage\":true}},\"requestId\":\"req-7f29\"}"
+        "text": "{\"success\":false,\"error\":{\"code\":\"CURSOR_EXPIRED\",\"message\":\"Pagination session has expired. Please restart from the first page.\",\"retryable\":false,\"details\":{\"restartFromFirstPage\":true}},\"requestId\":\"req-7f29\"}"
       }
     ],
     "isError": true
@@ -603,40 +603,40 @@ Một tool handler có thể thể hiện lỗi nghiệp vụ như sau (ví dụ
 }
 ```
 
-Khi có `structuredContent` ở phiên bản hỗ trợ, ứng dụng có thể biểu diễn payload dạng object có cấu trúc theo hợp đồng. Phải kiểm thử cách SDK/adapter chuyển kết quả lỗi vào Spring AI `ToolCallback`, vì không phải mọi runtime sẽ chuyển toàn bộ trường `isError` sang LLM giống nhau.
+Where `structuredContent` is supported, applications can also represent errors as structured objects per contract. Test how your SDK/adapter translates error results into Spring AI `ToolCallback`, as runtimes vary in how they forward `isError` payloads to the LLM.
 
-### Quy tắc thiết kế field
+### Field Design Rules
 
-| Trường | Vai trò | Nguyên tắc |
+| Field | Role | Guideline |
 | --- | --- | --- |
-| `success` | Tách rõ shape thành công/lỗi khi ứng dụng cần | Thống nhất; không vừa trả `success=true` vừa có error |
-| `error.code` | Mã ổn định cho máy xử lý | `UPPER_SNAKE_CASE` hoặc quy ước nhất quán; không đổi nghĩa tùy tiện |
-| `error.message` | Thông báo an toàn cho người dùng hoặc model | Không chứa stack trace, SQL, token, thông tin tenant khác |
-| `error.retryable` | Gợi ý ứng dụng có thể thử lại | **Không đủ** để tự retry khi tool có tác động phụ |
-| `error.details` | Metadata có giới hạn giúp Client sửa request | Chỉ chứa các trường cần thiết, đã lọc |
-| `requestId` | Correlation ID để truy vết nội bộ | Không thay thế authorization/idempotency key |
+| `success` | Clearly separates success/error shapes when needed | Keep consistent; never emit `success=true` alongside an error |
+| `error.code` | Stable machine-readable code | `UPPER_SNAKE_CASE` or consistent convention; never change semantics silently |
+| `error.message` | Safe message for users or models | No stack traces, SQL, tokens, or other tenants' data |
+| `error.retryable` | Hint that retrying may help | **Insufficient** on its own to auto-retry side-effecting tools |
+| `error.details` | Bounded metadata helping Clients fix requests | Filtered to safe, essential fields only |
+| `requestId` | Correlation ID for internal tracing | Never replaces authorization or idempotency keys |
 
-Hạn chế `details`: không đưa toàn bộ object đầu vào, danh sách ID thật của người khác, đường dẫn nội bộ hoặc credential. Một field `debugInfo` tùy ý thường khiến dữ liệu nhạy cảm bị đưa vào LLM và log.
+Restrict `details`: omit full input objects, other users' real IDs, internal paths, and credentials. Free-form `debugInfo` fields often leak sensitive data into LLM prompts and logs.
 
-### Bộ mã lỗi ổn định cho lab
+### Stable Error Codes for the Lab
 
-| Mã | Điều kiện | Client nên làm |
+| Code | Condition | What the Client Should Do |
 | --- | --- | --- |
-| `INVALID_PAGE_SIZE` | `pageSize` ngoài 1–50 | Sửa arguments, không retry nguyên request |
-| `INVALID_FILTER` | `status` không hợp lệ | Chọn giá trị enum hoặc bỏ filter |
-| `INVALID_CURSOR` | Token sai cấu trúc/chữ ký/filter | Bắt đầu từ trang đầu sau khi hiển thị thông báo phù hợp |
-| `CURSOR_EXPIRED` | Token vượt TTL | Bắt đầu lại truy vấn |
-| `FORBIDDEN` | Principal không có quyền truy vấn | Không retry dưới cùng quyền; hướng dẫn cấp quyền đúng quy trình |
-| `OUTPUT_TOO_LARGE` | Một bản ghi không thể biểu diễn trong ngân sách | Dùng tool tóm tắt/chi tiết chuyên biệt hoặc báo hỗ trợ |
-| `RATE_LIMITED` | Vượt quota theo principal/tenant | Tôn trọng thời gian chờ từ policy; giới hạn retry |
-| `UPSTREAM_UNAVAILABLE` | Backend không truy cập được tạm thời | Có thể retry cho tool chỉ đọc, theo deadline/backoff |
-| `IDEMPOTENCY_CONFLICT` | Cùng khóa yêu cầu nhưng payload thao tác ghi khác | Không retry tự động; yêu cầu đối chiếu trạng thái |
+| `INVALID_PAGE_SIZE` | `pageSize` outside 1–50 | Fix arguments; do not retry verbatim |
+| `INVALID_FILTER` | Unsupported `status` | Pick a valid enum or omit filter |
+| `INVALID_CURSOR` | Malformed token, bad signature, or filter mismatch | Restart from page 1 after showing an appropriate notice |
+| `CURSOR_EXPIRED` | Token past TTL | Restart the query |
+| `FORBIDDEN` | Principal lacks query permission | Do not retry with same credentials; guide through proper access request |
+| `OUTPUT_TOO_LARGE` | Single record exceeds output budget | Use a specialized summary/detail tool or contact support |
+| `RATE_LIMITED` | Principal/tenant quota exceeded | Respect policy backoff; bound retries |
+| `UPSTREAM_UNAVAILABLE` | Temporary backend outage | May retry read-only tools with deadline/backoff |
+| `IDEMPOTENCY_CONFLICT` | Same request key with different write payload | Do not auto-retry; reconcile operation state |
 
-**Lưu ý quyền:** nhiều hệ thống chọn trả cùng thông báo `NOT_FOUND` cho mã không tồn tại và mã nằm ngoài tenant để tránh rò rỉ sự tồn tại của dữ liệu. Cách đó khác với việc thiếu quyền gọi cả chức năng, vốn có thể trả `FORBIDDEN`.
+**Authorization note:** many systems return the same `NOT_FOUND` response for non-existent IDs and cross-tenant IDs to avoid leaking record existence. That differs from lacking permission to invoke the capability at all, which can return `FORBIDDEN`.
 
-## 13. Nên xử lý “không tìm thấy” và kết quả rỗng thế nào?
+## 13. Handling "Not Found" and Empty Results
 
-Không phải dữ liệu ít hơn kỳ vọng là lỗi. Với công cụ `list_orders`:
+Fewer results than expected is not an error. For `list_orders`:
 
 ```json
 {
@@ -647,28 +647,28 @@ Không phải dữ liệu ít hơn kỳ vọng là lỗi. Với công cụ `list
 }
 ```
 
-Đây là kết quả thành công khi không có đơn hàng nào phù hợp filter trong phạm vi được phép. Nếu Server đánh dấu `isError=true` cho mọi danh sách rỗng, ChatClient có thể hiểu thành sự cố và thử lại vô ích.
+This is a valid success payload when no orders match the filter within authorized scope. If the Server sets `isError=true` on empty lists, `ChatClient` may treat it as a failure and retry fruitlessly.
 
-Với `get_order_detail(orderId)`, có hai hướng hợp lệ tùy hợp đồng:
+For `get_order_detail(orderId)`, two conventions are valid depending on your contract:
 
-- **Đơn không tồn tại được xem là trạng thái truy vấn:** trả `found=false` hoặc `code=NOT_FOUND` trong result bình thường.
-- **Đơn không tồn tại được định nghĩa là lỗi nghiệp vụ:** trả error envelope `NOT_FOUND`, `isError=true`.
+- **Missing order as a query state:** return `found=false` or `code=NOT_FOUND` in a normal result.
+- **Missing order as a business error:** return a `NOT_FOUND` error envelope with `isError=true`.
 
-Hãy chọn **một** quy ước, mô tả trong tool, giữ ổn định khi nâng cấp và viết test. Không yêu cầu mọi ứng dụng MCP phải chọn cùng một cách.
+Pick **one** convention, document it on the tool, keep it stable across upgrades, and test it. Not every MCP application has to choose the same convention.
 
-Để không rò dữ liệu, khi principal `alpha` yêu cầu đơn `beta`, nội dung trả về cần tuân theo chính sách ẩn sự tồn tại của bản ghi, kể cả khi Client đã gửi mã chính xác.
+To prevent data leaks, when principal `alpha` requests an order belonging to `beta`, the response must follow your existence-hiding policy even if the Client passed the exact order ID.
 
-## 14. Retry, rate limiting và thao tác ghi
+## 14. Retries, Rate Limiting, and Write Operations
 
-Phân trang tạo nhiều request liên tiếp. Khi model có thể quyết định “gọi trang tiếp”, một lỗi nhỏ có thể dẫn đến hàng chục lần gọi nếu host không giới hạn vòng lặp. Hãy xác định hai ngân sách khác nhau:
+Pagination produces chains of requests. When the model decides whether to "fetch the next page," a small bug can trigger dozens of calls unless the Host bounds the loop. Define two distinct budgets:
 
-1. **Ngân sách kỹ thuật:** số request tối đa, timeout tổng, số byte tổng, backoff và concurrency.
-2. **Ngân sách nghiệp vụ:** principal được xem dữ liệu nào, được tìm bao nhiêu bản ghi, tool nào được phép có tác động phụ.
+1. **Technical budget:** max requests, overall timeout, total bytes, backoff, and concurrency.
+2. **Business budget:** which data a principal may view, max records searchable, and which tools may produce side effects.
 
-Ví dụ policy tự định nghĩa của một lần trả lời:
+Example application-defined per-turn policy:
 
 ```yaml
-# Minh họa cấu hình do ứng dụng quản lý, KHÔNG phải mặc định Spring AI
+# Illustrative application-managed config, NOT Spring AI built-in properties
 lab:
   tools:
     list-orders:
@@ -680,26 +680,26 @@ lab:
       timeout-millis: 3000
 ```
 
-Những khóa dưới `lab.*` là **ví dụ cấu hình ứng dụng**; phải tự viết lớp đọc property và enforce policy. Không giả định Spring AI Starter sẽ hiểu những property này.
+Keys under `lab.*` are **illustrative application config**; you must write property-binding classes and enforce the policy yourself. Do not assume Spring AI Starters understand these keys automatically.
 
-Khi Client bị timeout ở trang chỉ đọc, có thể retry trong giới hạn. Với tool tạo phiếu hỗ trợ hoặc thanh toán, timeout sau khi gửi request **không chứng minh chưa ghi**. Cần dùng một khóa idempotency và cách xác minh trạng thái trước retry. `error.retryable=true` chỉ là một tín hiệu đầu vào cho chính sách retry của host, không được phép bỏ qua quyền, xác nhận người dùng hoặc idempotency.
+When a Client hits a timeout on a read-only page, bounded retries can be safe. For tools creating support tickets or payments, a post-request timeout **does not prove nothing was written**. Use an idempotency key and status verification before retrying. `error.retryable=true` is merely an input signal to the Host's retry policy—never a license to bypass permissions, user confirmation, or idempotency.
 
-### Quản lý quota theo tenant
+### Managing Quotas per Tenant
 
-Một quota hợp lý có thể gồm số lần gọi/phút, số bản ghi tổng/phút, số byte tổng/phút và số request song song theo principal/tenant. Chỉ giới hạn `pageSize` mà không giới hạn số trang có thể khiến Client vẫn tải toàn bộ dataset bằng nhiều lời gọi.
+A sensible quota covers calls per minute, total records per minute, total bytes per minute, and concurrent requests per principal/tenant. Capping `pageSize` without capping page count still lets a Client download the entire dataset through many calls.
 
-Server phải áp dụng quota **trước hoặc ngay sát** bước truy vấn; nếu chỉ giới hạn sau khi truy vấn/serialize thì backend vẫn chịu tải. Trả mã `RATE_LIMITED` và thời gian gợi ý chờ một cách có giới hạn nếu chính sách cho phép; không làm lộ quota tenant khác.
+The Server must enforce quotas **before or immediately at** query execution; checking only after querying and serializing still overloads the backend. Return `RATE_LIMITED` and bounded retry-after guidance if policy permits; never expose another tenant's quota usage.
 
-## 15. Tích hợp Spring AI và MCP Java SDK
+## 15. Spring AI and MCP Java SDK Integration
 
-Khi xây MCP Server bằng Spring Boot Starter và Spring AI tool callback, một phương thức Java thường được công bố thông qua `@Tool`/`ToolCallbackProvider`. Có thể tách adapter và service để giới hạn được kiểm thử độc lập.
+When building an MCP Server with Spring Boot Starter and Spring AI tool callbacks, Java methods are commonly exposed via `@Tool`/`ToolCallbackProvider`. Separate the adapter from the service so limits can be tested independently.
 
 ```java
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
 
-// Một adapter mang ý nghĩa minh họa.
-// OrderSearchService và OrderPage là kiểu do ứng dụng tự định nghĩa.
+// Illustrative adapter.
+// OrderSearchService and OrderPage are application-defined types.
 public final class OrderToolAdapter {
     private final OrderSearchService search;
 
@@ -707,193 +707,193 @@ public final class OrderToolAdapter {
         this.search = search;
     }
 
-    @Tool(description = "Đọc một trang đơn hàng trong phạm vi được cấp quyền")
+    @Tool(description = "Read a page of orders within authorized scope")
     public OrderPage listOrders(
-            @ToolParam(description = "Trạng thái lọc, có thể bỏ qua")
+            @ToolParam(description = "Status filter, optional")
             String status,
-            @ToolParam(description = "Số bản ghi/trang, mặc định 20, tối đa 50")
+            @ToolParam(description = "Records per page, default 20, max 50")
             Integer pageSize,
-            @ToolParam(description = "Cursor opaque từ trang trước, có thể bỏ qua")
+            @ToolParam(description = "Opaque cursor from previous page, optional")
             String cursor) {
 
         int size = OrderQueryPolicy.requirePageSize(pageSize);
         String validStatus = OrderQueryPolicy.requireStatus(status);
         String validCursor = OrderQueryPolicy.requireCursor(cursor);
 
-        // Search service phải lấy tenant từ security context đáng tin cậy,
-        // kiểm tra cursor và áp dụng max output bytes.
+        // Search service must resolve tenant from trusted security context,
+        // verify cursor, and enforce max output bytes.
         return search.listAuthorizedOrders(validStatus, size, validCursor);
     }
 }
 ```
 
-Ở đây `OrderSearchService` và `OrderPage` là kiểu ứng dụng giả định. Các annotation minh họa mô tả công cụ; **schema cuối cùng do Spring AI sinh ra có thể thay đổi theo phiên bản và cách đăng ký**. Đừng suy ra chỉ từ Java parameter description rằng `maximum: 50` hoặc `additionalProperties: false` đã hiện trong `tools/list`. Phải kiểm tra schema công bố thực tế và bổ sung cơ chế định nghĩa/validation khi cần.
+Here `OrderSearchService` and `OrderPage` are mock application types. The annotations illustrate tool metadata; **the final schema generated by Spring AI can vary by version and registration method**. Never infer from a Java parameter description that `maximum: 50` or `additionalProperties: false` actually appears in `tools/list`. Inspect the published schema and add explicit schema/validation configuration as needed.
 
-Luồng tích hợp:
+Integration flow:
 
 ```mermaid
 sequenceDiagram
-    actor User as Người dùng
+    actor User as User
     participant Host as Spring AI ChatClient
     participant SDK as MCP Java Client
     participant Server as MCP Server
     participant Repo as OrderRepository
-    User->>Host: Liệt kê hai đơn đang vận chuyển
+    User->>Host: List two orders in transit
     Host->>SDK: ToolCallback list_orders
     SDK->>Server: tools/call(status, pageSize=2)
     Server->>Server: Validate schema + auth + quota
     Server->>Repo: Query tenant, limit=3
-    Repo-->>Server: Bản ghi đã lọc
+    Repo-->>Server: Filtered rows
     Server-->>SDK: CallToolResult (items, nextCursor)
-    SDK-->>Host: Kết quả tool
-    Host-->>User: Tóm tắt từ dữ liệu trả về
-    opt Cần trang tiếp theo
-        Host->>SDK: tools/call với nextCursor
-        SDK->>Server: Gọi trang kế tiếp trong ngân sách
-        Server-->>SDK: Trang kế tiếp hoặc lỗi có mã
+    SDK-->>Host: Tool result
+    Host-->>User: Summary from returned data
+    opt Next page needed
+        Host->>SDK: tools/call with nextCursor
+        SDK->>Server: Fetch next page within budget
+        Server-->>SDK: Next page or coded error
     end
 ```
 
-**Resources và prompts** trong MCP không tự động trở thành callback tool của `ChatClient`. Nếu ứng dụng muốn đưa một resource lớn vào ngữ cảnh, nó cũng cần giới hạn byte và phạm vi quyền, phân đoạn dữ liệu hoặc truy xuất từng phần theo API tương ứng.
+MCP **resources and prompts** do not automatically become `ChatClient` tool callbacks. If an application loads a large resource into context, it also needs byte caps, permission checks, chunking, or partial reads through the corresponding APIs.
 
-### Hành vi khi tool trả lỗi
+### Behavior When a Tool Returns an Error
 
-Một số MCP Java SDK phiên bản có thể cung cấp đối tượng `CallToolResult` chứa `isError` và `content`; các lớp Spring AI adapter khác nhau có thể biến tool error thành nội dung gửi model hoặc ngoại lệ theo cơ chế cấu hình. Cần kiểm tra hợp đồng triển khai đang dùng để bảo đảm:
+Some MCP Java SDK versions surface `CallToolResult` with `isError` and `content`; different Spring AI adapter layers may pass tool errors to the model or throw exceptions depending on configuration. Verify your active contract to ensure:
 
-- Host biết lỗi thuộc **transport**, **JSON-RPC**, hay **tool result**.
-- Mã lỗi nghiệp vụ còn nguyên để chính sách retry quyết định đúng.
-- Thông báo gửi model không chứa dữ liệu nội bộ, token, stack trace.
-- Model không tự quyết định phân trang vô hạn hoặc thử lại thao tác ghi.
+- The Host knows whether the failure occurred at **transport**, **JSON-RPC**, or **tool result** level.
+- Business error codes remain intact so retry policies make accurate decisions.
+- Messages passed to the model omit internal data, tokens, and stack traces.
+- The model cannot infinitely paginate or autonomously retry write operations.
 
-Nếu cần chuẩn hóa lỗi giữa nhiều MCP Server, có thể đặt lớp dịch kết quả trong host để giữ một dạng `DomainToolOutcome` riêng của ứng dụng. Đây là abstraction của **ứng dụng**, không phải class mặc định trong MCP SDK.
+To normalize errors across multiple MCP Servers, add a host-side translator yielding an application-specific `DomainToolOutcome`. That is an **application abstraction**, not a default MCP SDK class.
 
-## 16. Tương thích ngược khi thay đổi giới hạn và schema
+## 16. Backward Compatibility When Changing Limits and Schemas
 
-Một thay đổi hợp đồng có thể ảnh hưởng Client cũ ngay cả khi transport và `initialize` vẫn thành công.
+A contract change can break legacy Clients even while transport and `initialize` still succeed.
 
-| Thay đổi | Rủi ro tương thích | Cách triển khai thận trọng |
+| Change | Compatibility Risk | Careful Rollout |
 | --- | --- | --- |
-| Giảm `maximum` của `pageSize` từ 100 xuống 50 | Client cũ tiếp tục yêu cầu 100 và bị từ chối | Công bố rõ, theo dõi usage, có giai đoạn chuyển đổi |
-| Đổi tên `cursor` thành `continuationToken` | Client cũ gửi field không được nhận | Giữ alias tạm thời hoặc tạo tool version mới |
-| Thay ordering | Cursor cũ trả trang sai hoặc lặp | Version cursor; vô hiệu hóa cũ có thông báo và cách restart |
-| Bổ sung field output tùy chọn | Client strict có thể không hiểu field mới | Thử schema compatibility; cân nhắc `additionalProperties` ở Client |
-| Biến `items` từ array thành text | Phá parser Client | Không thay hình dạng tùy tiện; nâng version tool |
-| Đổi `NOT_FOUND` từ result thường sang `isError=true` | Thay đổi retry và cách model trình bày | Mô tả hành vi mới và test cả Client |
-| Đổi TTL cursor ngắn hơn | Tăng lỗi `CURSOR_EXPIRED` | Công bố TTL và theo dõi tác động đến UX |
-| Tăng `maxPageSize` | Có thể tăng latency/byte/token | Kiểm thử tải, quota, schema và ngân sách LLM |
+| Lower `pageSize` `maximum` from 100 to 50 | Legacy Clients keep asking for 100 and fail | Announce clearly, monitor usage, provide transition window |
+| Rename `cursor` to `continuationToken` | Legacy Clients send unrecognized field | Support temporary alias or publish new tool version |
+| Change ordering | Old cursors return wrong/duplicate pages | Version cursors; invalidate old ones with notice and restart guidance |
+| Add optional output field | Strict Clients may reject unknown property | Test schema compatibility; review Client `additionalProperties` |
+| Change `items` from array to text | Breaks Client parsers | Never mutate shape arbitrarily; bump tool version |
+| Change `NOT_FOUND` from normal result to `isError=true` | Alters retry behavior and model phrasing | Document new behavior and test all Clients |
+| Shorten cursor TTL | Increases `CURSOR_EXPIRED` errors | Publish TTL and monitor UX impact |
+| Increase `maxPageSize` | Increases latency/bytes/tokens | Load-test quotas, schemas, and LLM budgets |
 
-Không tự sửa nội dung `tools/list` theo một phiên bản mới mà quên kiểm tra Client đã cache metadata. Nếu các capability hoặc tool schema thay đổi trong phiên, khả năng thông báo `listChanged` cũng phụ thuộc Server, Client và giao thức/version đang dùng.
+Never alter `tools/list` for a new version while forgetting that Clients may cache tool metadata. Even when capabilities or schemas change mid-session, `listChanged` notification support varies across Servers, Clients, and protocol versions.
 
-Một lựa chọn phổ biến cho thay đổi phá vỡ hợp đồng là công bố tool có tên mới như `list_orders_v2` hoặc duy trì đồng thời contract cũ trong một thời gian. Quyết định nên dựa trên danh sách Client đang sử dụng, mức thay đổi schema và chính sách vận hành.
+A common strategy for breaking changes is publishing a new tool name like `list_orders_v2` while keeping the legacy contract alive during migration. Base the choice on active Client inventory, change severity, and operational policy.
 
-## 17. Ma trận kiểm thử giới hạn, phân trang và lỗi
+## 17. Test Matrix for Limits, Pagination, and Errors
 
-Nên chạy trực tiếp qua MCP Client trước khi kiểm tra `ChatClient`. Một câu trả lời từ LLM nghe đúng không đủ để chứng minh schema, giới hạn và phân quyền đều đạt.
+Test directly through an MCP Client before testing with `ChatClient`. A plausible-sounding LLM answer never proves that schemas, limits, and authorization are enforced.
 
-| Test ID | Input hoặc điều kiện | Kết quả PASS |
+| Test ID | Input or Condition | PASS Criteria |
 | --- | --- | --- |
-| `SC-01` | `tools/list` sau initialize | `list_orders` có schema đúng tên, kiểu, giới hạn |
-| `SC-02` | Bỏ `pageSize` | Server áp dụng mặc định 20 |
-| `SC-03` | `pageSize=1` | Trả tối đa một item, cursor hợp lệ |
-| `SC-04` | `pageSize=50` | Trả tối đa 50 item theo thứ tự quy định |
-| `SC-05` | `pageSize=0` | Từ chối, không truy vấn không giới hạn |
-| `SC-06` | `pageSize=51` | Trả lỗi ổn định `INVALID_PAGE_SIZE` hoặc protocol error theo contract |
-| `SC-07` | `pageSize=2.5` hoặc string | Bị từ chối vì sai kiểu |
-| `SC-08` | `status` không thuộc enum | Bị từ chối có kiểm soát |
-| `SC-09` | Thêm `tenantId` vào arguments | Schema/Server từ chối field ngoài hợp đồng |
-| `SC-10` | Cursor dài hơn 512 code points | Bị từ chối trước truy vấn |
-| `SC-11` | Danh sách rỗng | `items=[]`, `hasMore=false`, `nextCursor=null` |
-| `PG-01` | Duyệt hết dữ liệu có fixture cố định | Không lặp, không mất item, thứ tự đúng |
-| `PG-02` | Có nhiều item cùng `updatedAt` | `orderId` phá hòa; cursor tiến đúng |
-| `PG-03` | Cursor bị sửa một byte | Bị từ chối; không truy vấn bằng payload không tin cậy |
-| `PG-04` | Cursor hết TTL | `CURSOR_EXPIRED`; hướng dẫn restart |
-| `PG-05` | Cursor từ tenant `alpha` dùng với `beta` | Bị từ chối, không lộ dữ liệu alpha |
-| `PG-06` | Dùng cursor với filter khác | Bị từ chối hoặc khởi tạo lại theo hợp đồng |
-| `PG-07` | Dữ liệu thay đổi giữa các trang | Hành vi nhất quán với cam kết snapshot/keyset đã công bố |
-| `SZ-01` | Response ngay dưới giới hạn 16 KiB | Trả JSON hợp lệ, không cắt item |
-| `SZ-02` | Response dự kiến vượt 16 KiB | Thu nhỏ trang/summary có `nextCursor` đúng hoặc lỗi có mã |
-| `SZ-03` | Một item vượt giới hạn sau projection | `OUTPUT_TOO_LARGE`, không vòng lặp cursor vô hạn |
-| `SZ-04` | Text Unicode/emoji và JSON escapes | Đếm byte UTF-8 sau serialize đúng |
-| `SZ-05` | Client yêu cầu nhiều trang liên tục | Host dừng theo ngân sách trang/tokens/request |
-| `ER-01` | Request JSON-RPC sai method/params | Phân loại protocol error khi Server trả `error` |
-| `ER-02` | Backend giả lập unavailable | Tool error result có mã `UPSTREAM_UNAVAILABLE` khi handler chọn cách này |
-| `ER-03` | Transport EOF/HTTP timeout | Phân loại transport, không giả định tool chưa chạy |
-| `ER-04` | Principal không có quyền | `FORBIDDEN` hoặc chính sách ẩn sự tồn tại, không lộ dữ liệu |
-| `ER-05` | Lỗi chứa thông tin nhạy cảm ở backend | Nội dung công khai được lọc; log có correlation ID |
-| `ER-06` | Gọi tool ghi dữ liệu rồi mất response | Không retry mù; idempotency và trạng thái được xác minh |
-| `AI-01` | ChatClient hỏi danh sách có filter | Có trace cho lời gọi MCP thật, trả đúng fixture |
-| `AI-02` | ChatClient muốn đọc quá nhiều trang | Giới hạn call ngân sách có hiệu lực |
-| `COMP-01` | Client dùng bản SDK hoặc schema cũ | Có kết quả tương thích hoặc lỗi có thể chẩn đoán |
+| `SC-01` | `tools/list` after initialize | `list_orders` publishes accurate name, types, and bounds |
+| `SC-02` | Omit `pageSize` | Server applies default 20 |
+| `SC-03` | `pageSize=1` | Returns at most one item and valid cursor |
+| `SC-04` | `pageSize=50` | Returns up to 50 items in specified order |
+| `SC-05` | `pageSize=0` | Rejected; no unbounded query |
+| `SC-06` | `pageSize=51` | Returns stable `INVALID_PAGE_SIZE` or protocol error per contract |
+| `SC-07` | `pageSize=2.5` or string | Rejected for type mismatch |
+| `SC-08` | `status` outside enum | Controlled rejection |
+| `SC-09` | Include `tenantId` in arguments | Schema/Server rejects out-of-contract field |
+| `SC-10` | Cursor exceeding 512 code points | Rejected prior to querying |
+| `SC-11` | Empty dataset | `items=[]`, `hasMore=false`, `nextCursor=null` |
+| `PG-01` | Iterate full dataset with fixed fixture | No duplicates, no missing items, exact ordering |
+| `PG-02` | Multiple items share `updatedAt` | `orderId` breaks ties; cursor advances cleanly |
+| `PG-03` | Cursor modified by one byte | Rejected; untrusted payload never queried |
+| `PG-04` | Expired cursor past TTL | `CURSOR_EXPIRED`; instructs restart |
+| `PG-05` | Cursor from `alpha` used by `beta` | Denied without leaking `alpha` data |
+| `PG-06` | Reuse cursor with different filter | Rejected or reset per contract |
+| `PG-07` | Data mutates between pages | Behavior matches documented snapshot/keyset guarantee |
+| `SZ-01` | Response just under 16 KiB limit | Valid JSON returned without trimming items |
+| `SZ-02` | Projected response exceeds 16 KiB | Shrinks page/summary with valid `nextCursor` or coded error |
+| `SZ-03` | Single item exceeds limit after projection | `OUTPUT_TOO_LARGE`, no infinite cursor loop |
+| `SZ-04` | Unicode/emoji text and JSON escapes | Accurate post-serialization UTF-8 byte count |
+| `SZ-05` | Client requests many pages consecutively | Host halts at page/token/request budget |
+| `ER-01` | Malformed JSON-RPC method/params | Classified as protocol error when Server returns `error` |
+| `ER-02` | Simulated backend outage | Tool error result with `UPSTREAM_UNAVAILABLE` when handled this way |
+| `ER-03` | Transport EOF / HTTP timeout | Classified as transport failure; does not assume tool did not run |
+| `ER-04` | Unauthorized principal | `FORBIDDEN` or existence-hiding policy; no data leaked |
+| `ER-05` | Backend error contains sensitive text | Public response sanitized; logs carry correlation ID |
+| `ER-06` | Write tool called, then response lost | No blind retry; idempotency and state verified |
+| `AI-01` | `ChatClient` requests filtered list | Trace shows real MCP call returning expected fixture |
+| `AI-02` | `ChatClient` tries to read too many pages | Call budget enforcement halts loop |
+| `COMP-01` | Client uses older SDK or schema | Compatible outcome or diagnosable error |
 
-Mỗi test cần ghi phiên bản SDK/Starter, transport (STDIO hoặc HTTP), danh tính thử nghiệm, request/response đã loại dữ liệu nhạy cảm và trạng thái PASS/FAIL. Với case cố ý gửi đầu vào sai, **PASS nghĩa là hệ thống từ chối đúng và không gây tác động phụ**.
+Each test run should record SDK/Starter version, transport (STDIO or HTTP), test principal, sanitized request/response payloads, and PASS/FAIL status. For negative tests sending bad inputs, **PASS means the system rejects properly without side effects**.
 
-### Test bất biến phân trang
+### Pagination Invariant Tests
 
-Có thể định nghĩa những bất biến không phụ thuộc vào từng fixture cụ thể:
+Define fixture-independent invariants:
 
 ```text
 0 <= items.length <= appliedPageSize <= 50
 hasMore == false  =>  nextCursor == null
 hasMore == true   =>  nextCursor != null
-Mọi item thuộc tenant được xác thực
-Mọi item thỏa filter của request
-Thứ tự: updatedAt DESC, orderId DESC
-nextCursor không được làm Client lặp vô hạn
+Every item belongs to the authenticated tenant
+Every item satisfies the request filter
+Order: updatedAt DESC, orderId DESC
+nextCursor must never trap the Client in an infinite loop
 serializedBusinessResultUtf8Bytes <= MAX_BUSINESS_RESULT_BYTES
 ```
 
-Dòng bất biến về kích thước áp dụng cho **result nghiệp vụ thành công**; thông điệp lỗi cũng cần có ngân sách riêng tương ứng. Với pagination khi data thay đổi, việc bảo đảm không trùng/mất record phụ thuộc mức nhất quán đã công bố và phải được test đúng điều kiện đó.
+The size invariant applies to **successful business results**; error messages need their own corresponding budget. Under concurrent mutations, zero-duplicate/zero-skip guarantees depend on your published consistency level and must be tested under those exact conditions.
 
-## 18. Definition of Done và bài tập vận dụng
+## 18. Definition of Done and Practice Exercises
 
-Một hợp đồng tool nên được coi là **hoàn thành** khi có đầy đủ bằng chứng:
+A tool contract is **done** when backed by evidence across every dimension:
 
-| Hạng mục | Tiêu chí nghiệm thu |
+| Item | Acceptance Criterion |
 | --- | --- |
-| Input contract | `tools/list` công bố schema đúng, Server từ chối dữ liệu sai và giới hạn hợp lệ |
-| Bounds | Tất cả giới hạn ký tự, số bản ghi, byte và ngân sách gọi được enforce ở tầng phù hợp |
-| Pagination | Thứ tự ổn định, cursor opaque, có TTL và ràng buộc tenant/filter |
-| Output | Result JSON có cấu trúc nhất quán, kích thước trong ngân sách, không cắt JSON |
-| Business errors | Mã lỗi ổn định, thông điệp an toàn, retry policy rõ |
-| MCP error model | Phân biệt JSON-RPC `error`, `result.isError` và transport failure |
-| Security | Không đọc được dữ liệu tenant khác; token cursor không thay thế xác thực |
-| Spring AI integration | `ChatClient` dùng tool MCP thật, không tự đọc vô hạn và không tự retry tool ghi |
-| Compatibility | Đã test Client/Server theo version, transport và schema đang triển khai |
-| Observability | Có correlation ID, số item, số byte, latency, lỗi và trạng thái nextCursor, không log secret |
+| Input contract | `tools/list` publishes accurate schema; Server rejects malformed inputs and out-of-bounds limits |
+| Bounds | Character, record count, byte, and call-budget caps enforced at appropriate layers |
+| Pagination | Deterministic ordering, opaque cursor, TTL, and tenant/filter binding |
+| Output | Consistent structured JSON result within byte budget; never truncated mid-JSON |
+| Business errors | Stable error codes, safe messages, explicit retry policy |
+| MCP error model | Separates JSON-RPC `error`, `result.isError`, and transport failures |
+| Security | Zero cross-tenant reads; cursor tokens never substitute for authentication |
+| Spring AI integration | `ChatClient` uses live MCP tools without unbounded pagination or blind write retries |
+| Compatibility | Tested across active Client/Server versions, transports, and schemas |
+| Observability | Correlation ID, item count, byte size, latency, error code, and `nextCursor` state logged without secrets |
 
-### Tình huống 1: model yêu cầu 10.000 đơn hàng
+### Scenario 1: Model Requests 10,000 Orders
 
-Mô hình tạo arguments:
+The model generates arguments:
 
 ```json
 {"pageSize": 10000, "status": "IN_TRANSIT"}
 ```
 
-Server phải từ chối vì vi phạm `maximum=50`. Không nên âm thầm truy vấn 10.000 bản ghi rồi cắt nội dung sau đó. Host có thể hướng mô hình sang yêu cầu cụ thể hơn hoặc phân trang theo ngân sách cho phép, nhưng **không tự cấp quyền rộng hơn**.
+The Server must reject this for violating `maximum=50`. Never silently query 10,000 rows and slice them afterward. The Host can guide the model toward narrower filters or paginate within budget, while **never escalating permissions**.
 
-### Tình huống 2: Client nhận cursor từ tenant khác
+### Scenario 2: Client Presents Another Tenant's Cursor
 
-Một Client kết nối dưới `bob` thuộc tenant `beta` gửi cursor đã cấp cho `alice` thuộc `alpha`. Dù token chưa hết hạn và chữ ký hợp lệ, Server vẫn phải đối chiếu tenant và scope hiện tại, rồi từ chối. Chỉ giải mã token để lấy `tenant=alpha` và dùng nó làm điều kiện truy vấn là **lỗi phân quyền nghiêm trọng**.
+A Client connected as `bob` in tenant `beta` submits a cursor issued to `alice` in `alpha`. Even if unexpired and validly signed, the Server must compare against the current tenant and scope and reject it. Decoding `tenant=alpha` from the token and querying with it is a **severe authorization flaw**.
 
-### Tình huống 3: danh sách vừa đủ 50 item nhưng vượt 16 KiB
+### Scenario 3: Exactly 50 Items Exceed 16 KiB
 
-Server đã lấy 50 item hợp lệ nhưng sau JSON serialization response dài hơn ngân sách. Server nên giảm số item, tính lại `hasMore` và cấp cursor trỏ đến **item cuối đã thực sự trả**, hoặc trả lỗi theo hợp đồng. Cắt JSON thành đúng 16.384 byte sẽ khiến Client nhận payload hỏng và khó xác định item nào đã được đọc.
+The Server fetches 50 valid items, yet serialized JSON exceeds the budget. The Server should shrink the item count, recompute `hasMore`, and issue a cursor pointing to the **last item actually returned**, or return a contract-defined error. Truncating JSON at byte 16,384 hands the Client broken JSON and obscures which items were read.
 
-### Tình huống 4: JSON-RPC thành công nhưng kết quả tool là lỗi
+### Scenario 4: JSON-RPC Succeeds While Tool Result Errors
 
-Client nhận `tools/call` với `result.isError=true` và mã `CURSOR_EXPIRED`. Đây là lỗi nghiệp vụ đã được Server trả về qua MCP, không phải bằng chứng kết nối HTTP/STDIO bị hỏng. Host có thể đề nghị bắt đầu lại trang đầu, ghi log correlation ID và không gọi lại cùng cursor vô hạn.
+The Client receives `tools/call` with `result.isError=true` and code `CURSOR_EXPIRED`. This is a business error returned over MCP by the Server, not proof that HTTP/STDIO transport broke. The Host can suggest restarting from page 1, log the correlation ID, and avoid endlessly replaying the same cursor.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao `maxLength` không thay thế được giới hạn byte UTF-8?
-2. `default: 20` trong JSON Schema có chắc khiến Server tự điền 20 khi Client bỏ `pageSize` không?
-3. Nếu nhiều đơn có cùng `updatedAt`, vì sao cần thêm `orderId` vào thứ tự?
-4. Cursor đã ký có cho phép bỏ kiểm tra tenant không?
-5. Khi trang vượt giới hạn byte, vì sao cursor phải dựa trên item cuối đã trả?
-6. `isError=true` khác JSON-RPC `error` ở điểm nào?
-7. “Không có đơn hàng phù hợp” nên biểu diễn là kết quả rỗng hay lỗi? Bạn sẽ chọn thế nào cho một API tìm kiếm?
-8. Thêm `maxPageSize=100` ảnh hưởng điều gì ở backend, token budget và Client cũ?
-9. Vì sao response `HTTP 200` không chứng minh một tool đã hoàn thành nhiệm vụ nghiệp vụ?
-10. Những phép thử nào chứng minh việc `ChatClient` gọi đúng MCP Server, thay vì LLM tự tạo câu trả lời?
+1. Why does `maxLength` not replace a UTF-8 byte limit?
+2. Does `default: 20` in JSON Schema guarantee the Server automatically fills 20 when the Client omits `pageSize`?
+3. When multiple orders share `updatedAt`, why must `orderId` be added to the sort key?
+4. Does a signed cursor allow skipping tenant authorization checks?
+5. When a page exceeds the byte cap, why must the cursor be computed from the last returned item?
+6. How does `isError=true` differ from a JSON-RPC `error`?
+7. Should "no matching orders" be represented as an empty result or an error? Which would you choose for a search API?
+8. How does raising `maxPageSize=100` affect backend load, token budgets, and legacy Clients?
+9. Why does an `HTTP 200` response not prove a tool completed its business task?
+10. Which tests prove `ChatClient` actually invoked the MCP Server instead of the LLM hallucinating an answer?
 
-**Ghi nhớ:** JSON Schema mô tả **hợp đồng đầu vào**, nhưng Server phải **thực thi giới hạn và phân quyền**. Một công cụ MCP phù hợp cho Spring AI cần phân trang ổn định, cursor bảo vệ scope, dữ liệu đầu ra có ngân sách byte/token và lỗi nghiệp vụ có mã rõ ràng. Chỉ khi phân biệt được **protocol error**, **transport failure** và **tool error result**, Host mới có thể gọi công cụ, retry, dừng phân trang và trình bày kết quả cho người dùng một cách an toàn, nhất quán.
+**Takeaway:** JSON Schema describes the **input contract**, while the Server must **enforce bounds and permissions**. A production-ready MCP tool for Spring AI needs deterministic pagination, scope-bound cursors, byte/token-budgeted outputs, and coded business errors. Only by separating **protocol errors**, **transport failures**, and **tool error results** can the Host safely invoke tools, retry, halt pagination, and present reliable results to users.

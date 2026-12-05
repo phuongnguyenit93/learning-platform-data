@@ -1,72 +1,72 @@
-# Kiến thức tiên quyết và trình tự học từ cơ bản đến mở rộng
+# Prerequisites and Progressive Learning Path from Basics to Extensions
 
-Spring Data KeyValue cung cấp một lớp trừu tượng để làm việc với dữ liệu theo mô hình khóa–giá trị trong ứng dụng Spring. Trong module **SPRING_DATA_KEY_VALUE**, người học khám phá cách ánh xạ entity vào keyspace, thao tác bằng `KeyValueTemplate`, xây dựng repository, truy vấn dữ liệu, mở rộng adapter và quản lý vòng đời của dữ liệu. Module cũng thực hành lưu trữ bằng `Map` để quan sát trực tiếp cách một key-value store hoạt động và nhận biết giới hạn độ bền của dữ liệu trong bộ nhớ.
+Spring Data KeyValue provides an abstraction layer for working with data under the key–value model in Spring applications. In the **SPRING_DATA_KEY_VALUE** module, learners explore how to map entities into keyspaces, perform operations with `KeyValueTemplate`, build repositories, query data, extend adapters, and manage data lifecycles. The module also practices `Map`-based storage so learners can directly observe how a key-value store works and recognize the durability limits of in-memory data.
 
-Bài này xác định kiến thức cần có trước khi bắt đầu và đề xuất một trình tự học tăng dần. Bạn có thể dùng nó như bản đồ học tập: mỗi chặng giới thiệu một khái niệm, một thao tác cần thực hiện và dấu hiệu cho biết mình đã sẵn sàng chuyển sang chặng tiếp theo.
+This guide identifies the prerequisite knowledge before starting and proposes an incremental learning path. You can use it as a study map: each stage introduces a concept, a hands-on action to take, and signs showing you are ready to move on to the next stage.
 
-## Kết quả cần đạt
+## Expected Outcomes
 
-Sau khi hoàn thành lộ trình, bạn nên có thể:
+After completing the learning path, you should be able to:
 
-- Giải thích mô hình keyspace, key, value và vai trò của adapter.
-- Khai báo một đối tượng miền có định danh và thông tin ánh xạ phù hợp.
-- Cấu hình một kho dữ liệu dựa trên `Map` để thử nghiệm.
-- Thực hiện thao tác lưu, cập nhật, đọc, tìm kiếm và xóa bằng `KeyValueTemplate`.
-- Dùng repository để tách thao tác dữ liệu khỏi mã nghiệp vụ.
-- Nhận biết khả năng và giới hạn truy vấn của adapter đang sử dụng.
-- Đánh giá vòng đời, độ bền, tính nhất quán và đặc tính vận hành của một kho key-value.
-- Xác định phần cần thay đổi khi chuyển từ adapter trong bộ nhớ sang một backend khác.
+- Explain the keyspace, key, and value model and the role of adapters.
+- Declare a domain object with an appropriate identifier and mapping metadata.
+- Configure a `Map`-based data store for experimentation.
+- Perform save, update, read, search, and delete operations using `KeyValueTemplate`.
+- Use repositories to separate data operations from business code.
+- Recognize the querying capabilities and limits of the adapter in use.
+- Evaluate the lifecycle, durability, consistency, and operational characteristics of a key-value store.
+- Identify what must change when migrating from an in-memory adapter to another backend.
 
-## 1. Kiến thức tiên quyết
+## 1. Prerequisites
 
-Bạn không cần phải thành thạo mọi công nghệ lưu trữ trước khi học Spring Data KeyValue. Tuy vậy, một số nền tảng Java, Spring và Spring Data sẽ giúp bạn hiểu được phần trừu tượng thay vì chỉ làm theo ví dụ.
+You do not need to master every storage technology before learning Spring Data KeyValue. Still, a few foundations in Java, Spring, and Spring Data will help you understand the abstraction rather than just copying examples.
 
-| Nền tảng | Cần nắm | Vì sao cần |
+| Foundation | What to Know | Why It Is Needed |
 |---|---|---|
-| Java cơ bản | Class, object, constructor, interface, generic type, collection và exception | Entity là đối tượng Java; adapter và repository sử dụng interface, kiểu tổng quát và collection để trao đổi dữ liệu. |
-| Java Collections | Phân biệt `Map`, key, value, `List` và `Set`; biết cách tra cứu, thêm, thay thế và xóa phần tử | Adapter Map giúp quan sát trực tiếp cách dữ liệu được tổ chức theo khóa. |
-| Annotation và reflection ở mức cơ bản | Biết annotation dùng để gắn metadata cho class hoặc field | Spring Data đọc metadata để nhận diện định danh và keyspace của đối tượng. |
-| Spring Framework | Dependency Injection, bean, `@Configuration`, component scanning và cấu hình ứng dụng | Template, adapter và repository được kết nối với nhau thông qua Spring container. |
-| Spring Boot | Cấu hình ứng dụng, quản lý dependency và cách chạy ứng dụng | Giúp dựng môi trường thực hành nhanh và giữ các phiên bản Spring Data tương thích. |
-| Spring Data Commons | Repository abstraction, `CrudRepository`, định danh `@Id` và query method ở mức khái niệm | Spring Data KeyValue dùng chung nhiều quy ước và abstraction với các module Spring Data khác. |
-| Thiết kế dữ liệu | Định danh ổn định, ranh giới của một loại dữ liệu và cách biểu diễn trạng thái | Keyspace và key cần được thiết kế có chủ đích để tránh ghi đè hoặc khó tìm lại dữ liệu. |
-| Kiến thức vận hành | Vòng đời tiến trình, bộ nhớ, khởi động lại ứng dụng và lưu trữ bền vững | Dữ liệu trong `Map` mặc định nằm trong bộ nhớ của tiến trình và có thể mất khi tiến trình kết thúc. |
+| Core Java | Classes, objects, constructors, interfaces, generic types, collections, and exceptions | Entities are Java objects; adapters and repositories use interfaces, generic types, and collections to exchange data. |
+| Java Collections | Distinguishing `Map`, keys, values, `List`, and `Set`; knowing how to look up, insert, replace, and remove elements | The Map adapter lets you observe directly how data is organized by key. |
+| Basic Annotations and Reflection | Knowing that annotations attach metadata to classes or fields | Spring Data reads metadata to recognize object identifiers and keyspaces. |
+| Spring Framework | Dependency Injection, beans, `@Configuration`, component scanning, and application configuration | Templates, adapters, and repositories are wired together through the Spring container. |
+| Spring Boot | Application configuration, dependency management, and running applications | Helps set up a lab environment quickly and keep Spring Data versions compatible. |
+| Spring Data Commons | Repository abstraction, `CrudRepository`, `@Id` identifier, and query methods at a conceptual level | Spring Data KeyValue shares many conventions and abstractions with other Spring Data modules. |
+| Data Design | Stable identifiers, boundaries of a data type, and how state is represented | Keyspaces and keys must be designed deliberately to avoid overwrites or hard-to-find records. |
+| Operational Basics | Process lifecycle, memory, application restarts, and durable storage | Data in a `Map` lives in process memory by default and can be lost when the process terminates. |
 
-### 1.1. Java và Collections
+### 1.1. Java and Collections
 
-Hãy chắc chắn rằng bạn hiểu một `Map<K, V>` ánh xạ một khóa kiểu `K` tới một giá trị kiểu `V`. Khi thêm một phần tử với khóa đã tồn tại, giá trị cũ có thể bị thay thế tùy cách gọi và cách triển khai. Đặc tính này là nền tảng để hiểu thao tác lưu theo key-value.
+Make sure you understand that a `Map<K, V>` maps a key of type `K` to a value of type `V`. When inserting an element with an existing key, the previous value may be replaced depending on how it is called and implemented. This property is foundational to understanding key-value save operations.
 
-Bạn cũng nên quen với generic type, ví dụ `CrudRepository<Product, String>`. Tham số thứ nhất là kiểu đối tượng miền; tham số thứ hai là kiểu của định danh. Nếu chưa quen generic, các khai báo repository có thể trông như cú pháp đặc biệt dù thực chất chúng là interface Java có tham số kiểu.
+You should also be comfortable with generic types, such as `CrudRepository<Product, String>`. The first parameter is the domain object type; the second is the identifier type. Without familiarity with generics, repository declarations can look like special syntax even though they are simply parameterized Java interfaces.
 
-### 1.2. Spring và Spring Boot
+### 1.2. Spring and Spring Boot
 
-Bạn nên biết Spring tạo và quản lý bean như thế nào, vì repository cần được đăng ký trong application context và các thành phần dữ liệu cần được kết nối đúng cách. Hãy hiểu vai trò cơ bản của `@Configuration`, `@Bean` và cơ chế quét package.
+You should know how Spring creates and manages beans, because repositories must be registered in the application context and data components must be wired properly. Understand the basic roles of `@Configuration`, `@Bean`, and package scanning.
 
-Spring Boot giúp cấu hình ứng dụng và quản lý dependency, nhưng không thay đổi mô hình cốt lõi của Spring Data KeyValue. Khi thực hành, hãy dùng dependency management phù hợp với phiên bản Spring Boot hoặc Spring Data của dự án; tránh ghép tùy ý các phiên bản Spring Data khác nhau.
+Spring Boot helps configure the application and manage dependencies, though it does not change the core model of Spring Data KeyValue. When practicing, use dependency management aligned with your project's Spring Boot or Spring Data version; avoid mixing arbitrary Spring Data versions together.
 
 ### 1.3. Spring Data Commons
 
-Spring Data KeyValue dựa trên các abstraction dùng chung trong Spring Data. Bạn nên hiểu repository là hợp đồng truy cập dữ liệu, không phải bản thân kho lưu trữ. Chẳng hạn, `CrudRepository<Product, String>` mô tả các thao tác CRUD cho `Product` có ID kiểu `String`; backend thực tế được cung cấp bởi hạ tầng KeyValue và adapter.
+Spring Data KeyValue builds on shared abstractions in Spring Data. Understand that a repository is a data access contract, not the data store itself. For example, `CrudRepository<Product, String>` describes CRUD operations for `Product` with a `String` ID; the actual backend is supplied by the KeyValue infrastructure and adapter.
 
-Nếu đã từng dùng Spring Data JPA, hãy tách biệt hai điều: cách viết repository có thể quen thuộc, nhưng mô hình lưu trữ và khả năng của backend khác nhau. Key-value không tự cung cấp quan hệ, join hay ngữ nghĩa giao dịch của cơ sở dữ liệu quan hệ.
+If you have used Spring Data JPA before, keep two things separate: repository syntax may feel familiar, but the storage model and backend capabilities differ. Key-value does not inherently provide relationships, joins, or relational database transaction semantics.
 
-### 1.4. Kiến thức về độ bền dữ liệu
+### 1.4. Understanding Data Durability
 
-Trước khi dùng adapter Map, cần phân biệt dữ liệu còn tồn tại trong bộ nhớ của một tiến trình với dữ liệu đã được ghi vào một hệ thống lưu trữ bền vững. Một ứng dụng có thể đọc lại dữ liệu từ `Map` khi tiến trình vẫn đang chạy, nhưng điều đó không chứng minh dữ liệu sẽ còn sau khi ứng dụng dừng hoặc khởi động lại.
+Before using the Map adapter, distinguish between data living in the memory of a single process and data written to a durable storage system. An application can read back data from a `Map` while the process is still running, but that does not prove the data will remain after the application stops or restarts.
 
-Đây là kiến thức quan trọng để đánh giá đúng mục đích của ví dụ Map: nó phù hợp để học API, thử nghiệm và minh họa hành vi; bản thân việc dùng repository hoặc template không biến dữ liệu trong RAM thành dữ liệu bền vững.
+This knowledge is critical for accurately assessing the purpose of Map examples: they are suitable for learning APIs, experimenting, and demonstrating behavior; simply using a repository or template does not turn data in RAM into durable data.
 
-## 2. Hiểu mô hình key-value trước khi viết mã
+## 2. Understand the Key-Value Model Before Writing Code
 
-Một mô hình key-value có thể được hình dung bằng ba thành phần:
+A key-value model can be visualized through three components:
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Example |
 |---|---|---|
-| Keyspace | Không gian tên hoặc nhóm chứa các entry cùng loại | `customers` |
-| Key | Định danh dùng để tìm một entry trong keyspace | `customer-42` |
-| Value | Dữ liệu được lưu dưới key đó | Một đối tượng `Customer` có tên và email |
+| Keyspace | Namespace or group holding entries of the same kind | `customers` |
+| Key | Identifier used to look up an entry within a keyspace | `customer-42` |
+| Value | Data stored under that key | A `Customer` object with name and email |
 
-Ví dụ trên có thể biểu diễn về mặt khái niệm như sau:
+The example above can be represented conceptually as follows:
 
 ```text
 keyspace: customers
@@ -77,26 +77,26 @@ keyspace: customers
     email: an@example.test
 ```
 
-Keyspace giúp phân nhóm dữ liệu. Key xác định một entry trong nhóm đó. Value chứa nội dung cần lưu. Quy tắc định danh cụ thể và phạm vi duy nhất của key phụ thuộc vào cách adapter ánh xạ dữ liệu, vì vậy không nên giả định mọi backend có cùng cách tổ chức nội bộ.
+The keyspace groups data. The key identifies an entry within that group. The value holds the content to be stored. Exact identifier rules and key uniqueness scope depend on how the adapter maps data, so do not assume every backend uses the same internal layout.
 
-Spring Data KeyValue bổ sung một số thành phần để ứng dụng không phải thao tác trực tiếp với cấu trúc lưu trữ:
+Spring Data KeyValue adds several components so the application does not have to manipulate storage structures directly:
 
-- **Entity và mapping metadata:** mô tả đối tượng miền, thuộc tính định danh và keyspace mà đối tượng thuộc về.
-- **`KeyValueAdapter`:** lớp kết nối abstraction KeyValue với cách lưu trữ cụ thể. Adapter chịu trách nhiệm chuyển các thao tác trừu tượng thành thao tác của backend.
-- **`KeyValueTemplate`:** API cấp cao để ứng dụng thực hiện các thao tác với đối tượng và dữ liệu key-value.
-- **Repository:** abstraction theo miền, cho phép mã nghiệp vụ gọi các phương thức như lưu, tìm theo ID hoặc xóa mà không phải tự điều phối từng thao tác của adapter.
+- **Entity and mapping metadata:** describe the domain object, identifier property, and the keyspace to which the object belongs.
+- **`KeyValueAdapter`:** the layer connecting the KeyValue abstraction to concrete storage. The adapter is responsible for translating abstract operations into backend operations.
+- **`KeyValueTemplate`:** high-level API for the application to perform operations with objects and key-value data.
+- **Repository:** domain-oriented abstraction allowing business code to call methods such as save, find by ID, or delete without manually coordinating individual adapter calls.
 
-Các thành phần này có quan hệ theo hướng: mã nghiệp vụ gọi repository hoặc template; hạ tầng Spring Data sử dụng metadata và adapter để làm việc với kho dữ liệu. Khi đổi adapter, cách lưu trữ bên dưới có thể thay đổi trong khi một phần mã sử dụng abstraction phía trên vẫn giữ được cấu trúc tương tự. Tuy nhiên, khả năng truy vấn, tính nguyên tử, độ bền và hiệu năng vẫn phụ thuộc vào backend mới.
+These components relate in this direction: business code calls a repository or template; Spring Data infrastructure uses metadata and the adapter to interact with the data store. When changing adapters, underlying storage can change while parts of the code using the upper abstraction keep a similar structure. However, query capabilities, atomicity, durability, and performance still depend on the new backend.
 
-## 3. Trình tự học từ cơ bản đến mở rộng
+## 3. Progressive Learning Path from Basics to Extensions
 
-Nên đi theo thứ tự dưới đây. Mỗi chặng sử dụng kết quả của chặng trước, nhờ đó bạn có thể xác định lỗi nằm ở mô hình dữ liệu, cấu hình Spring, API template hay khả năng của adapter.
+Follow the order below. Each stage builds on the results of the previous stage, helping you pinpoint whether an issue lies in the data model, Spring configuration, template API, or adapter capabilities.
 
-### Chặng 1: Xác định entity, ID và keyspace
+### Stage 1: Define Entity, ID, and Keyspace
 
-Bắt đầu với một class Java đơn giản, chẳng hạn `Product` hoặc `Customer`. Chọn một thuộc tính làm định danh ổn định. Định danh này cần tồn tại khi bạn lưu đối tượng và cần được dùng nhất quán khi đọc hoặc xóa đối tượng.
+Start with a simple Java class such as `Product` or `Customer`. Choose a property as a stable identifier. This identifier must exist when saving the object and be used consistently when reading or deleting the object.
 
-Trong Spring Data, `@Id` đánh dấu thuộc tính định danh. `@KeySpace` có thể được dùng để chỉ định keyspace cho kiểu đối tượng. Ví dụ minh họa:
+In Spring Data, `@Id` marks the identifier property. `@KeySpace` can be used to specify the keyspace for the object type. Illustrative example:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -111,17 +111,17 @@ public class Product {
     private String name;
     private int quantity;
 
-    // Constructor, getter và setter được lược bỏ.
+    // Constructors, getters, and setters are omitted.
 }
 ```
 
-Ở bước này, hãy trả lời được ba câu hỏi: đối tượng nào được lưu, thuộc tính nào định danh đối tượng và đối tượng được đặt trong keyspace nào. Không nên dùng một giá trị ngẫu nhiên mới mỗi lần lưu nếu mục tiêu là cập nhật cùng một đối tượng.
+At this step, make sure you can answer three questions: which object is being stored, which property identifies the object, and which keyspace holds the object. Do not generate a new random value on every save if the goal is to update the same object.
 
-**Bài tập:** tạo hai đối tượng `Product` với hai ID khác nhau; sau đó thử lưu hai đối tượng cùng ID để quan sát hành vi của adapter. Ghi lại quy tắc thực tế thay vì suy luận rằng mọi adapter đều xử lý trường hợp này giống nhau.
+**Exercise:** create two `Product` objects with two different IDs; then try saving two objects with the same ID to observe how the adapter behaves. Record the observed rule rather than assuming all adapters handle this case identically.
 
-### Chặng 2: Cấu hình adapter Map
+### Stage 2: Configure the Map Adapter
 
-Sau khi có entity, cấu hình kho Map để quan sát thao tác lưu trữ mà không cần dựng một dịch vụ dữ liệu bên ngoài. Với hạ tầng repository cho Map, cấu hình thường bắt đầu bằng `@EnableMapRepositories`:
+Once you have an entity, configure the Map store to observe storage operations without setting up an external data service. For Map repository infrastructure, configuration typically starts with `@EnableMapRepositories`:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -133,17 +133,17 @@ class KeyValueConfiguration {
 }
 ```
 
-Package trong ví dụ cần được thay bằng package chứa repository của ứng dụng. Cấu hình cụ thể có thể khác tùy phiên bản và cách bạn khởi tạo hạ tầng Spring Data trong dự án.
+Replace the package in the example with the package containing your application's repositories. Exact configuration may vary depending on the version and how you bootstrap Spring Data infrastructure in your project.
 
-Mục tiêu của chặng này là hiểu adapter Map đóng vai trò backend cho abstraction KeyValue. Khi ứng dụng chạy, dữ liệu được giữ trong bộ nhớ của tiến trình. Hãy kiểm tra việc khởi tạo application context và xác nhận repository đã được Spring đăng ký thành bean.
+The goal of this stage is to understand how the Map adapter acts as the backend for the KeyValue abstraction. While the application runs, data is held in process memory. Verify application context startup and confirm that the repository has been registered as a Spring bean.
 
-**Bài tập:** khởi động ứng dụng với cấu hình Map, inject repository vào một service hoặc test, rồi thực hiện một thao tác lưu đơn giản.
+**Exercise:** start the application with the Map configuration, inject the repository into a service or test, and perform a simple save operation.
 
-### Chặng 3: Dùng `KeyValueTemplate` để hiểu thao tác nền tảng
+### Stage 3: Use `KeyValueTemplate` to Understand Foundational Operations
 
-Repository cung cấp API gần với miền nghiệp vụ. Trước khi phụ thuộc hoàn toàn vào repository, hãy tìm hiểu `KeyValueTemplate` để thấy rõ các thao tác mà abstraction KeyValue cung cấp.
+Repositories provide an API close to the business domain. Before relying entirely on repositories, explore `KeyValueTemplate` to see clearly what operations the KeyValue abstraction provides.
 
-Khi khởi tạo trực tiếp cho một ví dụ độc lập, template có thể được kết hợp với adapter Map như sau:
+When instantiated directly for a standalone example, the template can be paired with the Map adapter as follows:
 
 ```java
 import org.springframework.data.keyvalue.core.KeyValueOperations;
@@ -162,21 +162,21 @@ operations.update(product);
 operations.delete("product-42", Product.class);
 ```
 
-Đây là đoạn minh họa cách dùng API trực tiếp; trong ứng dụng Spring thực tế, hãy quản lý template và adapter bằng cấu hình bean phù hợp, đồng thời dùng đúng phiên bản thư viện của dự án.
+This snippet illustrates direct API usage; in a real Spring application, manage the template and adapter with appropriate bean configuration and use the exact library version of your project.
 
-Hãy học ý nghĩa của các nhóm thao tác:
+Learn the meaning of each group of operations:
 
-- `insert` thêm một đối tượng mới vào kho.
-- `update` ghi thay đổi của một đối tượng đã có.
-- `findById` tìm một đối tượng theo ID và kiểu dữ liệu cần đọc.
-- Các thao tác `find`, `findAll` và `count` hỗ trợ tìm hoặc đếm dữ liệu theo khả năng truy vấn của adapter.
-- `delete` xóa đối tượng theo định danh hoặc điều kiện truy vấn được hỗ trợ.
+- `insert` adds a new object to the store.
+- `update` writes changes for an existing object.
+- `findById` looks up an object by ID and target read type.
+- `find`, `findAll`, and `count` operations support searching or counting data according to the adapter's query capabilities.
+- `delete` removes objects by identifier or supported query criteria.
 
-Khi thực hành, quan sát kết quả sau mỗi thao tác. Đặc biệt, hãy phân biệt hành vi thêm mới với cập nhật và xác định adapter phản hồi thế nào khi ID không tồn tại hoặc đã được sử dụng.
+While practicing, inspect the outcome after each operation. In particular, distinguish insert behavior from update behavior and determine how the adapter responds when an ID does not exist or is already in use.
 
-### Chặng 4: Chuyển từ template sang repository
+### Stage 4: Move from Template to Repository
 
-Khi đã hiểu thao tác nền tảng, tạo repository cho entity. Ví dụ:
+Once you understand the foundational operations, create a repository for the entity. For example:
 
 ```java
 import org.springframework.data.repository.CrudRepository;
@@ -186,60 +186,60 @@ public interface ProductRepository
 }
 ```
 
-Sau đó inject `ProductRepository` vào service để sử dụng các thao tác CRUD. Repository giúp lớp nghiệp vụ diễn đạt ý định ở mức miền dữ liệu, trong khi Spring Data đảm nhiệm phần triển khai dựa trên cấu hình và adapter.
+Then inject `ProductRepository` into a service to use CRUD operations. The repository helps the business layer express intent at the domain data level, while Spring Data handles implementation based on configuration and the adapter.
 
-Bạn cần hiểu kiểu ID trong `CrudRepository<Product, String>` phải tương ứng với kiểu của thuộc tính `@Id`. Nếu ID trong entity là `Long`, tham số kiểu thứ hai của repository cũng cần là `Long`.
+Understand that the ID type in `CrudRepository<Product, String>` must match the type of the `@Id` property. If the entity's ID is `Long`, the second type parameter of the repository must also be `Long`.
 
-**Bài tập:** viết một service có các thao tác tạo, tìm theo ID, cập nhật và xóa sản phẩm. Giữ logic nghiệp vụ trong service; để repository chịu trách nhiệm truy cập dữ liệu.
+**Exercise:** write a service with operations to create, find by ID, update, and delete products. Keep business logic in the service; let the repository handle data access.
 
-### Chặng 5: Tìm kiếm và query method
+### Stage 5: Searching and Query Methods
 
-Sau CRUD, mở rộng repository với phương thức truy vấn theo thuộc tính của entity. Ví dụ về ý tưởng:
+After CRUD, extend the repository with query methods based on entity properties. Conceptual example:
 
 ```java
 List<Product> findByName(String name);
 ```
 
-Spring Data có thể phân tích tên phương thức để tạo truy vấn theo quy ước. Tuy nhiên, khả năng biểu diễn và thực thi truy vấn còn phụ thuộc query engine và adapter. Không nên mặc định mọi biểu thức truy vấn phức tạp đều được hỗ trợ giống nhau trên tất cả backend.
+Spring Data can parse method names to generate queries by convention. However, query expressiveness and execution still depend on the query engine and adapter. Do not assume all complex query expressions are supported identically across all backends.
 
-Khi học truy vấn, hãy tăng độ phức tạp từng bước: tìm theo một thuộc tính, kết hợp điều kiện, xử lý kết quả rỗng, sau đó mới đánh giá các nhu cầu sắp xếp, phân trang hoặc truy vấn tùy chỉnh nếu adapter hỗ trợ.
+When learning queries, increase complexity step by step: look up by a single property, combine conditions, handle empty results, and only then evaluate sorting, pagination, or custom queries if supported by the adapter.
 
-**Bài tập:** thêm phương thức tìm sản phẩm theo tên; kiểm tra kết quả khi có nhiều bản ghi trùng tên, không có bản ghi phù hợp và khi dữ liệu được cập nhật.
+**Exercise:** add a method to search products by name; check results when multiple records share the same name, when no matching record exists, and when data is updated.
 
-### Chặng 6: Hiểu adapter và thử mở rộng
+### Stage 6: Understand Adapters and Try Extending
 
-Khi đã dùng được template và repository, hãy xem adapter như ranh giới giữa API Spring Data KeyValue và backend cụ thể. Adapter quyết định cách đọc, ghi, tìm và xóa dữ liệu trong hệ thống lưu trữ.
+Once comfortable with templates and repositories, view the adapter as the boundary between the Spring Data KeyValue API and a concrete backend. The adapter decides how data is read, written, searched, and deleted in the storage system.
 
-Nếu cần hỗ trợ một kho dữ liệu khác, hãy tìm hiểu hợp đồng `KeyValueAdapter`, mapping metadata và các khả năng mà backend cung cấp. Trước khi triển khai, liệt kê các thao tác bắt buộc: lưu một value, đọc theo key, xóa, liệt kê hoặc tìm theo điều kiện, và quản lý keyspace. Sau đó đối chiếu từng thao tác với khả năng thật của backend.
+If you need to support another data store, study the `KeyValueAdapter` contract, mapping metadata, and the capabilities offered by the backend. Before implementing, list the required operations: storing a value, reading by key, deleting, listing or searching by criteria, and managing keyspaces. Then map each operation against the backend's actual capabilities.
 
-Một adapter hoàn chỉnh cần xử lý nhất quán kiểu dữ liệu, chuyển đổi đối tượng, keyspace, ID, trường hợp không tìm thấy dữ liệu và lỗi từ backend. Nếu backend không hỗ trợ một loại truy vấn hoặc thao tác nguyên tử, adapter không thể tự tạo ra bảo đảm đó chỉ bằng cách cung cấp cùng một interface.
+A complete adapter must consistently handle data types, object conversion, keyspaces, IDs, missing data cases, and backend errors. If the backend does not support a certain query type or atomic operation, the adapter cannot create that guarantee on its own merely by exposing the same interface.
 
-**Bài tập:** phác thảo adapter cho một backend giả lập. Viết bảng ánh xạ từng phương thức của abstraction sang thao tác backend và ghi rõ các khả năng chưa được hỗ trợ. Chỉ triển khai khi đã hiểu đầy đủ hợp đồng của phiên bản thư viện đang dùng.
+**Exercise:** sketch an adapter for a mock backend. Write a mapping table from each abstraction method to backend operations and explicitly list unsupported capabilities. Only implement once you fully understand the contract of the library version in use.
 
-### Chặng 7: Vòng đời đối tượng và chuyển đổi dữ liệu
+### Stage 7: Object Lifecycle and Data Conversion
 
-Khi dữ liệu cần xử lý trước lúc lưu hoặc sau khi đọc, tìm hiểu mapping context, converter và các callback vòng đời mà stack Spring Data đang sử dụng cung cấp. Ví dụ, ứng dụng có thể cần chuẩn hóa dữ liệu, chuyển đổi một kiểu miền sang kiểu mà backend hiểu hoặc bổ sung thông tin dẫn xuất.
+When data needs processing before saving or after reading, explore the mapping context, converters, and lifecycle callbacks provided by the active Spring Data stack. For example, an application may need to normalize data, convert a domain type into a type the backend understands, or populate derived information.
 
-Không nên đặt mọi quy tắc chuyển đổi vào service hoặc rải chúng ở nhiều repository. Hãy chọn đúng điểm mở rộng của Spring Data hoặc adapter để quy tắc được áp dụng nhất quán. Đồng thời, kiểm tra thứ tự thực thi callback và converter trong phiên bản thực tế trước khi dựa vào chúng cho logic quan trọng.
+Do not place all conversion rules in services or scatter them across multiple repositories. Choose the right extension point in Spring Data or the adapter so rules are applied consistently. Also verify the execution order of callbacks and converters in the actual version before relying on them for critical logic.
 
-**Bài tập:** xác định một thuộc tính cần chuẩn hóa trước khi lưu. Thiết kế một điểm chuyển đổi tập trung và kiểm tra rằng dữ liệu đọc lại có dạng mà lớp miền mong đợi.
+**Exercise:** identify a property that needs normalization before saving. Design a centralized conversion point and verify that read-back data has the shape expected by the domain layer.
 
-### Chặng 8: Đánh giá độ bền, tính nhất quán và hiệu năng
+### Stage 8: Evaluate Durability, Consistency, and Performance
 
-Chặng cuối đưa các ví dụ học tập về gần với yêu cầu vận hành. Hãy xem xét:
+The final stage brings learning examples closer to operational requirements. Examine:
 
-- **Độ bền:** dữ liệu còn hay mất sau khi ứng dụng khởi động lại? Backend có ghi dữ liệu xuống đĩa hoặc dịch vụ lưu trữ bền vững không?
-- **Tính nguyên tử:** một thao tác ghi hoặc cập nhật có được backend bảo đảm thực hiện như một đơn vị không?
-- **Đồng thời:** nhiều luồng hoặc nhiều instance có thể truy cập cùng dữ liệu không? Adapter có bảo đảm an toàn luồng và xử lý xung đột không?
-- **Truy vấn:** tìm kiếm có dùng chỉ mục hay phải duyệt nhiều entry? Chi phí truy vấn thay đổi thế nào khi dữ liệu tăng?
-- **Lỗi:** ứng dụng nhận biết và xử lý timeout, lỗi kết nối, dữ liệu sai định dạng hoặc backend ngừng hoạt động ra sao?
-- **Kiểm thử:** test có cô lập dữ liệu giữa các lần chạy không? Có kiểm tra cả trường hợp ID trùng, không tìm thấy và lỗi adapter không?
+- **Durability:** does data survive or disappear after an application restart? Does the backend write data to disk or a durable storage service?
+- **Atomicity:** is a write or update operation guaranteed by the backend to execute as a single unit?
+- **Concurrency:** can multiple threads or multiple instances access the same data? Does the adapter ensure thread safety and handle conflicts?
+- **Querying:** do lookups use indexes or must they scan many entries? How does query cost change as data grows?
+- **Errors:** how does the application detect and handle timeouts, connection failures, malformed data, or backend downtime?
+- **Testing:** do tests isolate data between runs? Are duplicate IDs, missing records, and adapter errors tested as well?
 
-Không suy ra các bảo đảm trên chỉ từ việc ứng dụng sử dụng `KeyValueTemplate` hoặc `CrudRepository`. Chúng đến từ adapter, backend và cấu hình triển khai cụ thể.
+Do not infer these guarantees solely from the fact that the application uses `KeyValueTemplate` or `CrudRepository`. They come from the adapter, the backend, and the concrete deployment configuration.
 
-## 4. Ví dụ tổng hợp: repository cho Product
+## 4. Consolidated Example: Repository for Product
 
-Ví dụ sau ghép các khái niệm entity, keyspace, ID và repository. Các getter, setter và constructor được lược bỏ để tập trung vào cấu trúc chính.
+The following example combines entity, keyspace, ID, and repository concepts. Getters, setters, and constructors are omitted to focus on the core structure.
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -267,57 +267,57 @@ public interface ProductRepository
 }
 ```
 
-Trong ví dụ này, `Product` là kiểu đối tượng miền, `products` là keyspace được khai báo, còn `id` là định danh của từng sản phẩm. `ProductRepository` kế thừa các thao tác CRUD và khai báo thêm một phương thức tìm theo tên.
+In this example, `Product` is the domain object type, `products` is the declared keyspace, and `id` is the identifier of each product. `ProductRepository` inherits CRUD operations and declares an additional method to find by name.
 
-Khi chạy với cấu hình Map phù hợp, hãy kiểm tra lần lượt:
+When running with an appropriate Map configuration, verify each step in order:
 
-1. Spring tạo được bean repository.
-2. Lưu một sản phẩm và đọc lại bằng ID.
-3. Cập nhật sản phẩm rồi đọc lại để xác nhận giá trị mới.
-4. Tìm theo tên và xử lý trường hợp không có kết quả.
-5. Xóa theo ID rồi xác nhận sản phẩm không còn được tìm thấy.
-6. Khởi động lại ứng dụng và quan sát dữ liệu trong Map mặc định có còn hay không.
+1. Spring creates the repository bean.
+2. Save a product and read it back by ID.
+3. Update the product and read it back to confirm the new value.
+4. Search by name and handle the no-results case.
+5. Delete by ID and confirm the product is no longer found.
+6. Restart the application and observe whether data in the default Map remains.
 
-Điểm cuối cùng giúp phân biệt rõ API truy cập dữ liệu với cơ chế lưu trữ. Cùng một kiểu repository có thể che đi chi tiết thao tác backend, nhưng độ bền của dữ liệu vẫn do backend quyết định.
+The final point clearly distinguishes the data access API from the storage mechanism. The same repository interface can hide backend operation details, yet data durability remains determined by the backend.
 
-## 5. Lộ trình thực hành và tiêu chí hoàn thành
+## 5. Practice Roadmap and Completion Criteria
 
-| Mức | Nội dung thực hành | Sản phẩm cần có | Tiêu chí tự kiểm tra |
+| Level | Practice Content | Deliverable | Self-Check Criterion |
 |---|---|---|---|
-| Cơ bản | Java entity, `@Id`, `@KeySpace` | Một entity có ID ổn định và keyspace rõ ràng | Giải thích được vai trò của từng metadata. |
-| Nền tảng | Cấu hình Map adapter | Ứng dụng khởi tạo được hạ tầng KeyValue | Repository hoặc template được Spring tạo và sử dụng được. |
-| Sử dụng API | `KeyValueTemplate` và CRUD | Ví dụ lưu, đọc, cập nhật, xóa | Dự đoán và kiểm tra được kết quả từng thao tác. |
-| Repository | `CrudRepository` và query method | Repository theo entity | Mã nghiệp vụ không cần thao tác trực tiếp với Map. |
-| Mở rộng | Adapter, converter và vòng đời | Bản thiết kế adapter hoặc ví dụ chuyển đổi | Chỉ rõ điểm mở rộng và giới hạn backend. |
-| Vận hành | Độ bền, đồng thời, lỗi và hiệu năng | Bộ kiểm tra hành vi lưu trữ | Phân biệt được bảo đảm của API với bảo đảm của adapter. |
+| Basics | Java entity, `@Id`, `@KeySpace` | An entity with a stable ID and clear keyspace | Able to explain the role of each piece of metadata. |
+| Foundation | Map adapter configuration | Application bootstraps KeyValue infrastructure | Repository or template is created by Spring and usable. |
+| API Usage | `KeyValueTemplate` and CRUD | Save, read, update, delete examples | Able to predict and verify the outcome of each operation. |
+| Repository | `CrudRepository` and query methods | Entity-based repository | Business code does not need to manipulate the Map directly. |
+| Extension | Adapters, converters, and lifecycle | Adapter design or conversion example | Explicitly identifies extension points and backend limits. |
+| Operations | Durability, concurrency, errors, and performance | Storage behavior verification suite | Distinguishes API guarantees from adapter guarantees. |
 
-Bạn có thể dùng danh sách sau để tự đánh giá trước khi chuyển sang nội dung nâng cao:
+You can use the checklist below to self-assess before moving on to advanced topics:
 
-- [ ] Tôi giải thích được sự khác nhau giữa keyspace, key và value.
-- [ ] Tôi chọn được ID ổn định cho entity và khai báo đúng kiểu ID trong repository.
-- [ ] Tôi cấu hình và sử dụng được adapter Map.
-- [ ] Tôi thực hiện được CRUD bằng `KeyValueTemplate`.
-- [ ] Tôi tạo được repository và hiểu cách Spring Data cung cấp implementation.
-- [ ] Tôi biết query method phụ thuộc vào khả năng truy vấn của adapter.
-- [ ] Tôi giải thích được vì sao dữ liệu Map trong bộ nhớ không có độ bền sau khi tiến trình kết thúc.
-- [ ] Tôi xác định được các bảo đảm cần kiểm tra khi thay adapter hoặc backend.
+- [ ] I can explain the differences between keyspace, key, and value.
+- [ ] I can choose a stable ID for an entity and declare the matching ID type in the repository.
+- [ ] I can configure and use the Map adapter.
+- [ ] I can perform CRUD operations with `KeyValueTemplate`.
+- [ ] I can create a repository and understand how Spring Data supplies its implementation.
+- [ ] I know that query methods depend on the adapter's querying capabilities.
+- [ ] I can explain why in-memory Map data is not durable after the process terminates.
+- [ ] I can identify the guarantees that must be verified when swapping adapters or backends.
 
-## 6. Những nhầm lẫn cần tránh
+## 6. Pitfalls to Avoid
 
-**Cho rằng Spring Data KeyValue là một database cụ thể.** Spring Data KeyValue cung cấp abstraction và cơ chế tích hợp. Adapter mới quyết định dữ liệu được lưu ở đâu và backend có đặc tính gì.
+**Assuming Spring Data KeyValue is a specific database.** Spring Data KeyValue provides abstractions and integration mechanisms. The adapter decides where data is stored and what characteristics the backend has.
 
-**Cho rằng keyspace chính là key.** Keyspace phân nhóm entry; key định danh một entry trong cách tổ chức của store. Hai khái niệm có vai trò khác nhau.
+**Assuming a keyspace is a key.** A keyspace groups entries; a key identifies an entry within the store's organization. The two concepts serve different roles.
 
-**Cho rằng dùng repository đồng nghĩa dữ liệu đã bền vững.** Repository chỉ là API truy cập dữ liệu. Nếu backend là Map trong bộ nhớ, dữ liệu vẫn chịu vòng đời của bộ nhớ và tiến trình.
+**Assuming using a repository means data is already durable.** A repository is only a data access API. If the backend is an in-memory Map, data remains subject to memory and process lifecycles.
 
-**Cho rằng mọi query method đều hoạt động giống nhau trên mọi adapter.** Việc phân tích tên phương thức và thực thi truy vấn phụ thuộc vào hạ tầng truy vấn được tích hợp. Cần kiểm tra khả năng thực tế của adapter.
+**Assuming all query methods behave the same across all adapters.** Method name parsing and query execution depend on the integrated query infrastructure. Verify the adapter's actual capabilities.
 
-**Cho rằng có cùng interface thì có cùng ngữ nghĩa.** Hai adapter có thể cùng triển khai một hợp đồng nhưng khác nhau về atomicity, concurrency, indexing, transaction, durability và cách báo lỗi.
+**Assuming the same interface implies the same semantics.** Two adapters can implement the same contract while differing in atomicity, concurrency, indexing, transactions, durability, and error reporting.
 
-**Cho rằng có thể dùng ID tùy ý.** ID cần ổn định và phù hợp với kiểu khai báo ở entity cũng như repository. ID không nhất quán có thể khiến ứng dụng tạo entry trùng hoặc không tìm được entry đã lưu.
+**Assuming arbitrary IDs can be used.** IDs must be stable and match the type declared on both the entity and repository. Inconsistent IDs can cause the application to create duplicate entries or fail to find saved entries.
 
-## 7. Nên học gì tiếp theo?
+## 7. What Should You Learn Next?
 
-Khi đã hoàn thành các chặng trên, hãy chọn nội dung tiếp theo theo vấn đề bạn muốn giải quyết. Nếu cần hiểu cách Spring Data tổ chức dữ liệu, đi sâu vào mapping metadata, keyspace và ID. Nếu cần xây dựng ứng dụng, thực hành template, repository và truy vấn. Nếu cần tích hợp backend riêng, nghiên cứu hợp đồng adapter, chuyển đổi dữ liệu và lỗi. Nếu cần đánh giá khả năng đưa vào môi trường thật, tập trung vào độ bền, đồng thời, tính nguyên tử, hiệu năng và kiểm thử.
+Once you complete the stages above, choose your next topic based on the problem you want to solve. If you need to understand how Spring Data organizes data, dive deeper into mapping metadata, keyspaces, and IDs. If you need to build applications, practice templates, repositories, and queries. If you need to integrate a custom backend, study the adapter contract, data conversion, and error handling. If you need to evaluate production readiness, focus on durability, concurrency, atomicity, performance, and testing.
 
-Với cách học này, bạn sẽ hiểu được cả API mà ứng dụng sử dụng lẫn trách nhiệm của adapter và backend. Đó là nền tảng để khai thác Spring Data KeyValue đúng mục đích, từ ví dụ Map đơn giản đến một giải pháp key-value được tích hợp vào ứng dụng Spring.
+With this learning approach, you will understand both the API used by the application and the responsibilities of the adapter and backend. That is the foundation for applying Spring Data KeyValue for its intended purpose, from simple Map examples to a key-value solution integrated into a Spring application.

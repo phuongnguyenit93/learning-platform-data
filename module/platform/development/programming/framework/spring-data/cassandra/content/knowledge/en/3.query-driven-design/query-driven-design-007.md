@@ -1,21 +1,21 @@
-# Xác định ràng buộc truy vấn trước khi tạo repository
+# Identifying Query Constraints Before Creating a Repository
 
-Trong **Spring Data Cassandra**, việc viết một interface `CassandraRepository` chỉ nên diễn ra **sau khi** đã xác định ứng dụng cần đọc và ghi dữ liệu bằng cách nào. Repository giúp truy cập Apache Cassandra thông qua entity mapping và các phương thức Java, nhưng không tự tạo ra một mô hình dữ liệu phù hợp với mọi truy vấn.
+In **Spring Data Cassandra**, writing a `CassandraRepository` interface should happen **only after** you have determined how the application needs to read and write data. Repositories help access Apache Cassandra via entity mappings and Java methods, yet they do not automatically produce a data model suited to every query.
 
-Khác với cách thiết kế quen thuộc ở nhiều cơ sở dữ liệu quan hệ (chuẩn hóa bảng trước, sau đó ghép dữ liệu và bổ sung truy vấn), Cassandra thường đòi hỏi **thiết kế bảng theo truy vấn** (*query-driven design*). Partition key quyết định nơi dữ liệu được phân bố; clustering column quyết định cách sắp xếp trong một partition. Một phương thức repository chỉ hoạt động đúng và hiệu quả khi điều kiện lọc, thứ tự sắp xếp, khối lượng kết quả và cách phân trang phù hợp với các quyết định thiết kế đó.
+Unlike the familiar approach in many relational databases (normalize tables first, then join data and add queries), Cassandra usually demands **query-driven design**. The partition key determines how data is distributed; clustering columns determine row order within a partition. A repository method works correctly and efficiently only when its filter conditions, sort order, result size, and pagination style align with those design decisions.
 
-Bài học này thuộc chương **Thiết kế theo truy vấn**. Mục tiêu là chuyển yêu cầu nghiệp vụ thành **hợp đồng truy vấn** (*query contract*), đánh giá khả năng đáp ứng bằng CQL, rồi mới tạo bảng, entity và repository. Kỹ năng này cũng áp dụng khi về sau lựa chọn `CassandraTemplate`, `CqlTemplate` hoặc `CqlSession`.
+This lesson belongs to the **Query-Driven Design** chapter. Its goal is to turn business requirements into a **query contract**, verify whether CQL can serve it, and only then create tables, entities, and repositories. The same discipline applies later when choosing `CassandraTemplate`, `CqlTemplate`, or `CqlSession`.
 
-## 1. Vì sao phải xác định truy vấn trước repository?
+## 1. Why identify queries before writing a repository?
 
-Giả sử hệ thống lưu sự kiện kiểm toán (*audit events*) của nhiều khách hàng (*tenant*). Nhà phát triển có thể nghĩ đến một bảng chứa tất cả trường:
+Suppose a system stores audit events for multiple tenants. A developer might imagine one table containing all fields:
 
 ```text
 AuditEvent
   eventId, tenantId, actorId, eventType, occurredAt, payload
 ```
 
-Sau đó họ dự định tạo:
+Then they plan to create:
 
 ```java
 List<AuditEvent> findByTenantId(String tenantId);
@@ -23,77 +23,77 @@ List<AuditEvent> findByActorId(String actorId);
 List<AuditEvent> findByEventType(String eventType);
 ```
 
-Các chữ ký Java này **không chứng minh được** Cassandra sẽ chạy truy vấn tương ứng. Nếu bảng được phân vùng theo `tenant_id` và ngày, truy vấn chỉ có `actor_id` có thể không xác định được partition nào cần đọc. Nếu muốn sắp xếp toàn bộ sự kiện từ nhiều partition theo thời gian, clustering order trong một partition không tự cung cấp thứ tự toàn cục.
+These Java method signatures **do not prove** Cassandra will execute the corresponding queries cleanly. If the table is partitioned by `tenant_id` and day, a query with only `actor_id` may have no way to locate which partition to read. If you want to sort events across multiple partitions by time, clustering order within a single partition does not provide global ordering on its own.
 
-Repository chỉ mô tả **cách gọi** truy vấn; thiết kế bảng và câu CQL quyết định **nơi đọc** và **chi phí đọc**. Vì vậy, cần thu thập các ràng buộc trước:
+A repository only describes **how to invoke** a query; table design and CQL statements determine **where data is read** and **at what cost**. Therefore, gather constraints first:
 
-- Người dùng lọc theo trường nào? Trường nào **bắt buộc**, trường nào **tùy chọn**?
-- Kết quả có cần sắp xếp không? Theo cột nào, tăng hay giảm, trên một partition hay nhiều partition?
-- Mỗi lần đọc cần 1 hàng, 50 hàng gần nhất hay toàn bộ lịch sử?
-- Tần suất đọc/ghi, độ trễ mục tiêu, mức đồng thời và phân bố lưu lượng ra sao?
-- Dữ liệu được lưu bao lâu? Có tenant hoặc khóa nào tăng trưởng đột biến không?
-- Có cần đọc ngay sau ghi, đọc qua nhiều data center, hoặc ghi có điều kiện không?
+- Which fields do users filter by? Which are **required**, and which are **optional**?
+- Do results need sorting? By which column, ascending or descending, within one partition or across many partitions?
+- Does each read need 1 row, the 50 most recent rows, or the entire history?
+- What are the read/write frequencies, latency targets, concurrency levels, and traffic distributions?
+- How long is data retained? Do any tenants or keys experience sharp growth spikes?
+- Are read-your-writes, multi-datacenter reads, or conditional writes required?
 
-Một repository tạo quá sớm có thể khiến thiết kế bảng bị lệ thuộc vào mô hình object và dẫn đến dùng `ALLOW FILTERING`, quét diện rộng hoặc xây dựng thêm tầng xử lý tốn kém về sau.
+A prematurely created repository can tie table design to an object model and lead to `ALLOW FILTERING`, wide scans, or expensive workarounds later.
 
-## 2. Định nghĩa query contract trước khi viết CQL
+## 2. Defining a query contract before writing CQL
 
-**Query contract** là mô tả rõ ràng của một thao tác dữ liệu mà màn hình, API hoặc nghiệp vụ thực sự cần. Không nhất thiết phải là một tài liệu phức tạp; một bảng được thống nhất giữa nghiệp vụ và kỹ thuật đã đủ để phát hiện nhiều rủi ro.
+A **query contract** is an explicit description of a data operation that a screen, API, or business flow actually needs. It does not have to be a heavy document; a single table agreed upon by product and engineering teams is enough to uncover many risks.
 
-| Thành phần cần chốt | Câu hỏi phải trả lời | Ví dụ cho hệ thống audit |
+| Component to finalize | Question to answer | Example for the audit system |
 | --- | --- | --- |
-| Mục đích | Người dùng thực hiện tác vụ gì? | Xem 50 sự kiện mới nhất của tenant trong một ngày |
-| Khóa lọc bắt buộc | Mỗi yêu cầu luôn cung cấp trường nào? | `tenantId` và `eventDay` |
-| Điều kiện tùy chọn | Có filter nào có thể xuất hiện hoặc bị bỏ qua? | `actorId`, `eventType` |
-| Thứ tự kết quả | Theo trường nào, tăng hay giảm? | `eventTime DESC` |
-| Phạm vi thời gian | Một ngày, khoảng ngày, hay không giới hạn? | Một ngày theo UTC |
-| Kích thước kết quả | Tối đa bao nhiêu hàng mỗi lần? | 50 hàng/trang |
-| Phân trang | Xem tiếp, nhảy đến trang số N, hay export hết? | Xem tiếp theo cursor |
-| Tải và độ trễ | Số request, độ lớn payload, p95/p99 mục tiêu? | Đo theo lưu lượng thực tế; chưa chốt số |
-| Tính nhất quán | Dữ liệu có phải xuất hiện ngay sau ghi? | Chấp nhận độ trễ đồng bộ nhỏ giữa các bảng đọc |
-| Vòng đời dữ liệu | Dữ liệu hết hạn hoặc cập nhật thế nào? | Lưu 90 ngày, có thể dùng TTL |
-| Phạm vi truy cập | Có bắt buộc giới hạn theo tenant/người dùng? | Mọi truy vấn nghiệp vụ gắn với tenant |
+| Purpose | What task is the user performing? | View a tenant's 50 newest events on a day |
+| Required filter keys | Which fields does every request always supply? | `tenantId` and `eventDay` |
+| Optional conditions | Which filters may be included or omitted? | `actorId`, `eventType` |
+| Result ordering | By which field, ascending or descending? | `eventTime DESC` |
+| Time range | One day, a date range, or unbounded? | One day in UTC |
+| Result size | Maximum rows per fetch? | 50 rows/page |
+| Pagination | Next chunk, jump to page N, or full export? | Next chunk via cursor |
+| Load and latency | Request rate, payload size, p95/p99 targets? | Measure against real traffic; numbers not yet fixed |
+| Consistency | Must data appear immediately after write? | Tolerate brief sync lag across read tables |
+| Data lifecycle | How does data expire or update? | Retain 90 days, potentially using TTL |
+| Access scope | Must queries always be scoped by tenant/user? | Every business query bound to tenant |
 
-Các giá trị như 50 hàng/trang hay 90 ngày ở đây là **giả định minh họa**, không phải giới hạn mặc định của Cassandra. Trong dự án thực tế phải xác nhận từ yêu cầu nghiệp vụ và đo trên dữ liệu đại diện.
+Values like 50 rows/page or 90 days here are **illustrative assumptions**, not Cassandra defaults. In a real project, confirm them against business requirements and measure on representative data.
 
-Nếu một trường là *tùy chọn*, hãy hỏi thêm: khi trường đó vắng mặt, ứng dụng dùng cùng đường truy cập hay một đường khác? Cassandra không bảo đảm mọi tổ hợp filter đều được hỗ trợ bằng một bảng duy nhất. Nhiều truy vấn tưởng như giống nhau cần hai bảng phục vụ hai **access pattern** khác nhau.
+If a field is *optional*, ask further: when that field is absent, does the application follow the same access path or a different one? Cassandra does not guarantee every filter combination can be served by a single table. Many queries that look similar require two tables serving two distinct **access patterns**.
 
-### Ghi lại cả quy tắc ghi và thay đổi dữ liệu
+### Also record write and data-mutation rules
 
-Đọc là trung tâm của query-driven design, nhưng hợp đồng cũng phải nêu cách ghi: một sự kiện có bị sửa không; có ghi lặp khi retry không; nhiều bảng phục vụ truy vấn có cần nhận cùng dữ liệu không; có yêu cầu xóa theo tenant hay TTL không. Thiết kế được nhiều hướng đọc thường đánh đổi bằng **ghi ra nhiều bảng** và việc duy trì tính nhất quán giữa chúng.
+Reading sits at the center of query-driven design, yet the contract must also state how writes behave: can an event be edited; do retries rewrite records; must multiple query-serving tables receive the same data; are per-tenant deletes or TTLs required? Supporting multiple read paths usually trades off against **writing to multiple tables** and maintaining consistency across them.
 
-## 3. Lập ma trận truy vấn cho một tình huống cụ thể
+## 3. Building a query matrix for a concrete scenario
 
-Giả sử ứng dụng audit có bốn yêu cầu:
+Suppose the audit application has four requirements:
 
-| Mã | Truy vấn nghiệp vụ | Input bắt buộc | Thứ tự/giới hạn | Nhận xét ban đầu |
+| ID | Business query | Required inputs | Order/limit | Initial observation |
 | --- | --- | --- | --- | --- |
-| Q1 | Danh sách sự kiện mới nhất của một tenant trong ngày | `tenantId`, `eventDay` | Mới nhất trước, tối đa 50 | Phù hợp với partition theo tenant + ngày |
-| Q2 | Xem chi tiết sự kiện từ ID trong một đường link | `eventId` | Tối đa 1 | Cần đường tra cứu bằng ID |
-| Q3 | Xem hoạt động của một người trong ngày | `tenantId`, `actorId`, `eventDay` | Mới nhất trước, tối đa 50 | Có thể cần bảng theo actor |
-| Q4 | Đếm sự kiện theo loại trong 30 ngày | `tenantId`, loại và khoảng ngày | Tổng hợp | Cần cân nhắc bảng tổng hợp/luồng xử lý riêng |
+| Q1 | Latest events of a tenant on a given day | `tenantId`, `eventDay` | Newest first, max 50 | Fits partition by tenant + day |
+| Q2 | View event details from an ID in a link | `eventId` | Max 1 | Needs an ID lookup path |
+| Q3 | View one actor's activity on a given day | `tenantId`, `actorId`, `eventDay` | Newest first, max 50 | Likely needs an actor-keyed table |
+| Q4 | Count events by type over 30 days | `tenantId`, type, and date range | Aggregation | Consider summary table / dedicated pipeline |
 
-Không nên gộp Q1–Q4 vào một phương thức repository với nhiều tham số optional rồi mong Cassandra tự tìm cách chạy hiệu quả. Trước hết phải xác định một **đường đọc có thể dự đoán được** cho từng truy vấn.
+Do not lump Q1–Q4 into one repository method full of optional parameters hoping Cassandra figures out an efficient execution plan. First establish a **predictable read path** for each query.
 
-Sơ đồ quyết định:
+Decision flow:
 
 ```mermaid
 flowchart TD
-    A["Yêu cầu API / nghiệp vụ"] --> B["Liệt kê query contract"]
-    B --> C{"Đã có partition key phù hợp?"}
-    C -- "Có" --> D["Kiểm tra clustering, ORDER BY, range, LIMIT"]
-    C -- "Chưa" --> E["Thiết kế bảng đọc hoặc access pattern mới"]
+    A["API / business requirement"] --> B["List query contract"]
+    B --> C{"Suitable partition key exists?"}
+    C -- "Yes" --> D["Verify clustering, ORDER BY, range, LIMIT"]
+    C -- "No" --> E["Design new read table or access pattern"]
     E --> D
-    D --> F{"Tải, partition size, paging đạt yêu cầu?"}
-    F -- "Chưa" --> G["Điều chỉnh bucket/shard, projection, hoặc luồng đọc"]
+    D --> F{"Load, partition size, paging acceptable?"}
+    F -- "No" --> G["Adjust bucket/shard, projection, or read flow"]
     G --> D
-    F -- "Đạt" --> H["Định nghĩa CQL và khóa chính"]
-    H --> I["Ánh xạ entity và tạo repository"]
+    F -- "Yes" --> H["Define CQL and primary key"]
+    H --> I["Map entities and create repository"]
 ```
 
-## 4. Từ Q1 đến khóa chính Cassandra
+## 4. From Q1 to the Cassandra primary key
 
-Q1 luôn có `tenantId` và một ngày, yêu cầu trả kết quả mới nhất trước. Một thiết kế khả thi:
+Q1 always supplies `tenantId` and a day, returning the newest results first. One viable design:
 
 ```sql
 CREATE TABLE audit_events_by_tenant_day (
@@ -108,14 +108,14 @@ CREATE TABLE audit_events_by_tenant_day (
 ) WITH CLUSTERING ORDER BY (event_time DESC);
 ```
 
-Trong khóa `PRIMARY KEY ((tenant_id, event_day), event_time)`:
+In `PRIMARY KEY ((tenant_id, event_day), event_time)`:
 
-1. `tenant_id` và `event_day` tạo **partition key ghép**. Cần cung cấp đủ cả hai thành phần để truy cập chính xác partition theo thiết kế này.
-2. `event_time` là **clustering column** kiểu `timeuuid`, dùng để sắp xếp các hàng trong cùng partition. Kiểu này kết hợp thông tin thời gian với thành phần giúp phân biệt các sự kiện.
-3. `event_id` là ID nghiệp vụ lưu trong hàng, **không tự trở thành khóa để tra cứu toàn bảng**. Nếu Q2 chỉ biết `eventId`, cần thêm đường truy cập khác.
-4. `CLUSTERING ORDER BY (event_time DESC)` phục vụ Q1 đọc dữ liệu mới nhất trước mà không cần sắp xếp hàng loạt kết quả phía ứng dụng.
+1. `tenant_id` and `event_day` form a **composite partition key**. Both components must be supplied to target the exact partition under this design.
+2. `event_time` is a `timeuuid` **clustering column**, sorting rows inside the same partition. This type combines timestamp information with a uniqueness component to separate events.
+3. `event_id` is the business ID stored in the row; it **does not automatically act as a table-wide lookup key**. If Q2 only knows `eventId`, another access path is needed.
+4. `CLUSTERING ORDER BY (event_time DESC)` serves Q1 reading newest data first without sorting bulk results in the application.
 
-Câu CQL thể hiện Q1:
+CQL representing Q1:
 
 ```sql
 SELECT tenant_id, event_day, event_time, event_id,
@@ -125,39 +125,39 @@ WHERE tenant_id = ? AND event_day = ?
 LIMIT 50;
 ```
 
-Tất cả điều kiện của partition key là phép bằng, và hệ thống chỉ cần trả một số hàng có giới hạn. Nếu ứng dụng chọn một khoảng `event_time` trong cùng ngày, có thể thêm điều kiện range trên clustering column, ví dụ `event_time < ?` cho trang tiếp theo.
+All partition key conditions use equality, and the system returns only a bounded row count. If the application picks an `event_time` interval within the same day, you can add a range condition on the clustering column, such as `event_time < ?` for the next page.
 
-**Lưu ý mô hình thời gian:** `event_day` phải được suy ra theo một quy tắc nhất quán (ví dụ ngày UTC của thời điểm phát sinh sự kiện). Nếu UI hiển thị ngày theo múi giờ của người dùng, service phải chuyển khoảng thời gian sang các bucket UTC phù hợp; không được giả định ngày địa phương luôn trùng với một ngày UTC.
+**Time model note:** `event_day` must be derived under a consistent rule (such as the UTC date of when the event occurred). If the UI shows dates in the user's local timezone, the service must translate the time window into the corresponding UTC buckets; never assume a local calendar day aligns with a single UTC day.
 
-### Vì sao không dùng một partition cho mọi sự kiện của tenant?
+### Why not use one partition for all events of a tenant?
 
-Nếu partition key chỉ gồm `tenant_id`, dữ liệu của một tenant lớn có thể tích tụ trong một partition rất lớn và tạo **hot partition** khi liên tục ghi/đọc. Thêm bucket ngày hạn chế lượng dữ liệu mỗi partition, đổi lại truy vấn qua nhiều ngày phải đọc nhiều partition rồi tổng hợp ở ứng dụng hoặc một tầng xử lý riêng.
+If the partition key is just `tenant_id`, a large tenant's data can pile into an enormous partition and create a **hot partition** under continuous reads/writes. Adding a daily bucket bounds data per partition, in exchange for multi-day queries having to read multiple partitions and merge them in the application or a dedicated layer.
 
-Chọn bucket theo ngày, giờ hoặc theo shard không có đáp án cố định. Nó phụ thuộc tốc độ ghi trên từng tenant, kích thước hàng, thời gian lưu, cách phân bố traffic và chi phí fan-out mà truy vấn có thể chấp nhận.
+Choosing daily, hourly, or sharded buckets has no fixed formula. It depends on per-tenant write rate, row size, retention duration, traffic distribution, and the fan-out cost a query can tolerate.
 
-## 5. Phát hiện truy vấn nào chưa được bảng hỗ trợ
+## 5. Spotting which queries the table does not support
 
-Với bảng `audit_events_by_tenant_day` ở trên:
+With `audit_events_by_tenant_day` above:
 
-| Yêu cầu hoặc CQL | Đánh giá | Nguyên nhân |
+| Requirement or CQL | Assessment | Reason |
 | --- | --- | --- |
-| `WHERE tenant_id = ? AND event_day = ?` | Phù hợp | Cung cấp đủ partition key |
-| Thêm `AND event_time < ?` | Phù hợp | Giới hạn trên clustering column trong partition |
-| `WHERE tenant_id = ?` | Không phù hợp với đường đọc đã chọn | Thiếu thành phần `event_day` của partition key |
-| `WHERE actor_id = ?` | Không phù hợp | `actor_id` không phải partition key trong bảng này |
-| `WHERE tenant_id = ? AND event_day = ? ORDER BY event_type` | Không được phục vụ bởi clustering order hiện tại | `event_type` không phải clustering column |
-| `SELECT * FROM audit_events_by_tenant_day LIMIT 50` | Có thể chạy nhưng không phải truy vấn sản phẩm có chi phí dự đoán | Không giới hạn một partition; phải duyệt qua phạm vi dữ liệu |
-| `SELECT count(*)` toàn bảng để vẽ phân trang | Không nên dùng làm đường đọc nóng | Có thể buộc đọc lượng lớn dữ liệu |
+| `WHERE tenant_id = ? AND event_day = ?` | Fits | Supplies full partition key |
+| Plus `AND event_time < ?` | Fits | Clustering column bound within the partition |
+| `WHERE tenant_id = ?` | Does not match chosen read path | Missing `event_day` component of partition key |
+| `WHERE actor_id = ?` | Does not fit | `actor_id` is not a partition key in this table |
+| `WHERE tenant_id = ? AND event_day = ? ORDER BY event_type` | Not served by current clustering order | `event_type` is not a clustering column |
+| `SELECT * FROM audit_events_by_tenant_day LIMIT 50` | May run, but not a predictable-cost production query | Not scoped to a partition; must traverse across data ranges |
+| Table-wide `SELECT count(*)` to draw pagination | Should not be on a hot read path | Can force reading massive amounts of data |
 
-Một số tính năng Cassandra như secondary index, Storage-Attached Index (ở phiên bản/triển khai hỗ trợ), materialized view hoặc `ALLOW FILTERING` có thể mở rộng một số truy vấn. Chúng **không tự động làm mọi truy vấn hiệu quả**: cần kiểm tra khả năng hỗ trợ của cluster, selectivity, phân bố dữ liệu và kế hoạch vận hành trước khi chọn. Đặc biệt, `ALLOW FILTERING` không nên là cách chữa mặc định cho một partition key không phù hợp.
+Cassandra features like secondary indexes, Storage-Attached Indexes (on supported versions/deployments), materialized views, or `ALLOW FILTERING` can enable certain queries. They **do not automatically make every query efficient**: verify cluster support, selectivity, data distribution, and operational plans before choosing them. In particular, `ALLOW FILTERING` should never be the default fix for an unsuitable partition key.
 
-Đây là lý do phải kiểm tra **CQL dự kiến trước khi viết `findByActorId(...)`**. Tên phương thức Spring Data không làm thay đổi cách Cassandra định tuyến hay đọc dữ liệu.
+This is why you must verify **the intended CQL before writing `findByActorId(...)`**. Spring Data method names do not change how Cassandra routes or reads data.
 
-## 6. Thiết kế bảng bổ sung cho truy vấn khác
+## 6. Designing additional tables for other queries
 
-### Q2: tra cứu bằng `eventId`
+### Q2: lookup by `eventId`
 
-Nếu API nhận một `eventId` độc lập, hãy tạo bảng phục vụ trực tiếp khóa đó:
+If an API receives a standalone `eventId`, create a table serving that key directly:
 
 ```sql
 CREATE TABLE audit_events_by_id (
@@ -176,11 +176,11 @@ SELECT * FROM audit_events_by_id
 WHERE event_id = ?;
 ```
 
-Ở API, vẫn phải kiểm tra quyền xem của tenant hiện tại. Khi `event_id` chỉ dùng để tìm ID toàn cục, application có thể lấy hàng theo ID rồi đối chiếu `tenant_id` với context đã xác thực; nếu yêu cầu isolation bắt buộc được thực hiện ngay ở truy vấn, hãy đánh giá khóa `(tenant_id, event_id)` và thay đổi hợp đồng API để luôn có `tenantId`.
+In the API, still enforce authorization for the current tenant. When `event_id` is a globally unique lookup key, the application can fetch the row by ID and verify `tenant_id` against the authenticated context; if strict isolation must be enforced directly in the query, evaluate key `(tenant_id, event_id)` and adjust the API contract to always require `tenantId`.
 
-### Q3: xem hoạt động theo người thực hiện
+### Q3: viewing activity by actor
 
-Nếu Q3 là đường đọc thường xuyên, tạo một bảng theo actor:
+If Q3 is a frequent read path, create a table keyed by actor:
 
 ```sql
 CREATE TABLE audit_events_by_actor_day (
@@ -201,61 +201,61 @@ WHERE tenant_id = ? AND actor_id = ? AND event_day = ?
 LIMIT 50;
 ```
 
-Bảng này chỉ lưu các cột cần cho danh sách Q3. Nếu cần `payload` chi tiết, có thể tra theo `event_id` ở Q2; đây là đánh đổi giữa kích thước dữ liệu nhân bản và số lần đọc.
+This table stores only the columns needed for the Q3 list. If detailed `payload` is needed, look it up by `event_id` via Q2; this trades duplicated data size against extra reads.
 
-### Q4: số liệu tổng hợp
+### Q4: aggregated metrics
 
-Yêu cầu “đếm sự kiện theo loại trong 30 ngày” không nên mặc nhiên trở thành `repository.countByEventType(...)` trên bảng sự kiện. Hãy xác định rõ cần số liệu tức thời hay chấp nhận độ trễ, rồi cân nhắc **bảng tổng hợp theo tenant/loại/ngày** do luồng xử lý dữ liệu cập nhật. Tránh giả định `COUNT(*)` sẽ rẻ vì repository trả về một số nguyên.
+The requirement "count events by type over 30 days" should not blindly become `repository.countByEventType(...)` on the event table. Clarify whether real-time figures are needed or lag is acceptable, then consider an **aggregation table by tenant/type/day** maintained by a data processing pipeline. Avoid assuming `COUNT(*)` is cheap just because a repository returns a single integer.
 
-**Đánh đổi cần chốt trước:** mỗi sự kiện có thể phải ghi vào `audit_events_by_tenant_day`, `audit_events_by_id` và `audit_events_by_actor_day`. Cassandra không cung cấp một giao dịch ACID quan hệ bao trùm tùy ý nhiều bảng; hệ thống phải xác định cách xử lý retry, ghi một phần, đồng bộ lại và mức độ nhất quán chấp nhận được. Không dùng batch như cách chung để “làm mọi ghi an toàn và nhanh hơn”; batch lớn, phân tán trên nhiều partition có thể gây chi phí đáng kể.
+**Trade-off to agree on upfront:** each event may need to be written into `audit_events_by_tenant_day`, `audit_events_by_id`, and `audit_events_by_actor_day`. Cassandra does not provide a relational ACID transaction spanning arbitrary tables; the system must specify retries, partial writes, resynchronization, and acceptable consistency guarantees. Do not treat batches as a generic way to "make all writes safe and faster"; large batches spanning many partitions carry significant overhead.
 
-## 7. Kiểm tra tải, kích thước partition và khả năng phân trang
+## 7. Checking load, partition size, and pagination capability
 
-Một truy vấn có cú pháp hợp lệ vẫn có thể hoạt động kém ở quy mô thật. Trước khi hoàn thiện schema, đánh giá ít nhất ba khía cạnh.
+A syntactically valid query can still perform poorly at real scale. Before finalizing schemas, evaluate at least three aspects.
 
-### 7.1. Kích thước và độ nóng của partition
+### 7.1. Partition size and hotness
 
-Ước lượng sơ bộ:
+Rough estimate:
 
 ```text
 rows_per_partition ≈ events_per_second_per_key × seconds_per_bucket
 raw_payload_bytes ≈ rows_per_partition × average_event_bytes
 ```
 
-Ví dụ minh họa: một tenant phát sinh trung bình **20 sự kiện/giây**. Nếu bucket theo ngày, partition này có khoảng `20 × 86.400 = 1.728.000` sự kiện/ngày. Với dữ liệu bình quân 1 KiB/sự kiện, riêng dữ liệu thô đã khoảng 1,65 GiB trước khi tính overhead, index, compression và replica. Một partition lớn như vậy cần đánh giá lại và thử tải, thay vì mặc định phân vùng theo ngày là an toàn.
+Illustrative example: a tenant averages **20 events/second**. With daily buckets, that partition holds roughly `20 × 86,400 = 1,728,000` events/day. At 1 KiB/event on average, raw payload alone is ~1.65 GiB before overhead, indexes, compression, and replicas. Such a large partition warrants re-evaluation and load testing rather than assuming daily partitioning is safe.
 
-Có thể cân nhắc bucket theo giờ hoặc thêm một số shard xác định theo hash của ID sự kiện, nhưng mỗi shard bổ sung sẽ khiến thao tác “50 sự kiện mới nhất” phải truy vấn nhiều partition và trộn kết quả ở client. Hãy quyết định bằng **phân bố tenant lớn nhất và truy vấn thật**, không chỉ bằng mức trung bình toàn hệ thống.
+You can consider hourly buckets or adding deterministic shards hashed from the event ID, though each added shard requires "50 most recent events" to query multiple partitions and merge results on the client side. Base decisions on **the largest tenant's distribution and real queries**, not merely system-wide averages.
 
-### 7.2. Phân trang
+### 7.2. Pagination
 
-Cassandra dùng cơ chế **paging state** để tiếp tục đọc dữ liệu; đây không phải là mô hình `OFFSET` tùy ý. Khi hợp đồng yêu cầu người dùng nhảy thẳng đến “trang số 1000”, phải xem lại UX hoặc thiết kế truy vấn. Với luồng sự kiện mới nhất, một mô hình khả thi là **cursor theo clustering key**:
+Cassandra uses **paging state** to continue reading data; this is not an arbitrary `OFFSET` model. If a contract demands jumping straight to "page 1000," revisit the UX or query design. For a stream of newest events, one viable pattern is a **cursor on the clustering key**:
 
 ```sql
--- Trang đầu của một partition
+-- First page of a partition
 SELECT * FROM audit_events_by_tenant_day
 WHERE tenant_id = ? AND event_day = ?
 LIMIT 50;
 
--- Trang sau: event_time nhỏ hơn khóa cuối trang trước
+-- Next page: event_time smaller than the last key on the previous page
 SELECT * FROM audit_events_by_tenant_day
 WHERE tenant_id = ? AND event_day = ?
   AND event_time < ?
 LIMIT 50;
 ```
 
-Ví dụ này giả định `event_time` là duy nhất cho mỗi hàng và sắp xếp giảm dần. Cursor cần đi kèm đúng tenant, bucket ngày và điều kiện của truy vấn, đồng thời được kiểm tra quyền truy cập. Nếu muốn sử dụng paging state của driver, hãy xử lý token như dữ liệu opaque và chỉ tái sử dụng cho cùng truy vấn, cùng tham số; không coi token là một số trang có thể tăng giảm.
+This example assumes `event_time` is unique per row and sorted descending. The cursor must stay bound to the right tenant, day bucket, and query conditions, and pass authorization checks. When using the driver's paging state, treat the token as opaque data and reuse it only for the identical query and parameters; never treat it as an incrementable page number.
 
-**Phân biệt:** `LIMIT 50` giới hạn số hàng trả về bởi câu truy vấn; `page size` của driver chủ yếu điều chỉnh số hàng mỗi lần tải một trang qua mạng. Hai cơ chế phục vụ các mục đích khác nhau.
+**Distinction:** `LIMIT 50` caps the rows returned by the query; driver `page size` primarily controls how many rows are fetched per network page round-trip. The two mechanisms serve different purposes.
 
-### 7.3. Độ trễ, consistency và thời gian lưu
+### 7.3. Latency, consistency, and retention period
 
-Hợp đồng cần ghi nhận p95/p99 latency mục tiêu, tần suất gọi và consistency level dự kiến. Ví dụ, `LOCAL_ONE` thường giảm số replica cần phản hồi so với `LOCAL_QUORUM`, nhưng lựa chọn thực tế phải dựa trên replication factor, topology, khả năng chịu lỗi và yêu cầu nhất quán đọc/ghi. Không thể suy luận rằng chỉ cần đổi từ Repository sang `CqlTemplate` là đáp ứng SLA.
+The contract should record target p95/p99 latency, call frequency, and expected consistency level. For example, `LOCAL_ONE` generally requires fewer responding replicas than `LOCAL_QUORUM`, yet the actual choice depends on replication factor, topology, fault tolerance, and read/write consistency requirements. You cannot infer that simply switching from Repository to `CqlTemplate` satisfies an SLA.
 
-Nếu dữ liệu audit cần lưu 90 ngày, hãy xem xét TTL theo chính sách lưu trữ và ảnh hưởng của tombstone đến truy vấn. TTL không thay cho việc chọn partition bucket hợp lý; dữ liệu hết hạn đồng loạt và quét trên nhiều tombstone có thể ảnh hưởng hiệu năng.
+If audit data must be kept for 90 days, evaluate TTL according to retention policies and tombstone impact on queries. TTL does not replace choosing sensible partition buckets; mass expirations and scanning across many tombstones can degrade performance.
 
-## 8. Sau khi chốt hợp đồng mới tạo entity và repository
+## 8. Create entities and repositories only after locking down the contract
 
-Khi đã xác định Q1 phù hợp bảng `audit_events_by_tenant_day`, có thể ánh xạ khóa ghép bằng Spring Data Cassandra:
+Once Q1 is confirmed to fit `audit_events_by_tenant_day`, map the composite key with Spring Data Cassandra:
 
 ```java
 import java.io.Serializable;
@@ -284,7 +284,7 @@ public class AuditEventKey implements Serializable {
 
     public AuditEventKey() {}
 
-    // Hoàn thiện constructor, getter/setter, equals() và hashCode().
+    // Complete constructors, getters/setters, equals(), and hashCode().
 }
 ```
 
@@ -314,13 +314,13 @@ public class AuditEvent {
 
     public AuditEvent() {}
 
-    // Hoàn thiện constructor, getter/setter.
+    // Complete constructors and getters/setters.
 }
 ```
 
-`AuditEventKey` là ID của entity ở bảng Q1, gồm đủ tenant, ngày và thời điểm sự kiện; nó **khác** `eventId` của nghiệp vụ. Phần code minh họa tập trung vào mapping, nên trước khi dùng trong ứng dụng phải bổ sung các phương thức được ghi chú. `equals()` và `hashCode()` của khóa cần so sánh theo giá trị.
+`AuditEventKey` is the entity ID in the Q1 table, combining tenant, day, and event time; it **differs from** the business `eventId`. The illustrative code focuses on mapping, so add the noted methods before using it in an application. Key `equals()` and `hashCode()` must compare by value.
 
-Chỉ lúc này mới khai báo repository có câu truy vấn khớp với partition key:
+Only now declare a repository whose queries align with the partition key:
 
 ```java
 import java.time.LocalDate;
@@ -344,46 +344,46 @@ public interface AuditEventByTenantDayRepository
 }
 ```
 
-Ưu điểm là chữ ký `findLatest` và `findBefore` biểu diễn **đúng hợp đồng Q1**, hạn chế khả năng người gọi vô tình bỏ quên partition key. Tuy nhiên, tầng service vẫn phải xác thực `tenantId`, kiểm tra input/cursor, giới hạn quyền truy cập và chuyển đổi ngày theo quy tắc đã thống nhất.
+The benefit is that signatures `findLatest` and `findBefore` express **the exact Q1 contract**, reducing the chance a caller accidentally omits the partition key. Still, the service layer must authenticate `tenantId`, validate inputs/cursors, enforce authorization, and convert dates under the agreed rule.
 
-Đối với Q2 và Q3, nên tạo entity và repository ứng với các bảng phục vụ riêng, hoặc dùng `CassandraTemplate` cho truy vấn động có kiểm soát. Nếu cần CQL hoặc tùy chọn statement ở mức thấp, dùng `CqlTemplate` hay `CqlSession`. **Việc đổi API không làm một câu truy vấn thiếu khóa phân vùng trở nên hiệu quả.**
+For Q2 and Q3, create entities and repositories matching their dedicated tables, or use `CassandraTemplate` for controlled dynamic queries. When low-level CQL or statement options are required, use `CqlTemplate` or `CqlSession`. **Switching APIs does not make a query missing its partition key efficient.**
 
-### Repository có thể che giấu những gì?
+### What can a repository hide?
 
-- `findById(...)` chỉ tra cứu hiệu quả theo **khóa chính của bảng mà entity đại diện**, không tự hiểu `eventId` nghiệp vụ ở bảng Q1.
-- `findAll()` trên dữ liệu lớn có thể dẫn tới quét rộng; không phải endpoint mặc định phù hợp để duyệt toàn bộ lịch sử.
-- Một derived query như `findByActorId(...)` vẫn chịu quy tắc CQL. Nếu schema chưa hỗ trợ, việc đổi tên phương thức hay thêm `@Query` không giải quyết được lỗi thiết kế.
-- Repository và template xử lý mapping/truy cập dữ liệu; chúng không thay thế quyết định về consistency, TTL, idempotency hay giới hạn tài nguyên của cluster.
+- `findById(...)` looks up efficiently only by **the primary key of the table the entity represents**; it does not understand business `eventId` in the Q1 table on its own.
+- `findAll()` on large datasets can trigger wide scans; it is not a suitable default endpoint for browsing full history.
+- A derived query such as `findByActorId(...)` still obeys CQL rules. If the schema does not support it, renaming the method or adding `@Query` will not cure the design flaw.
+- Repositories and templates handle mapping/data access; they do not replace decisions about consistency, TTL, idempotency, or cluster resource bounds.
 
-## 9. Checklist trước khi chấp nhận một repository mới
+## 9. Checklist before accepting a new repository
 
-Trước khi tạo hoặc review repository, có thể dùng checklist sau:
+Before creating or reviewing a repository, use this checklist:
 
-1. **Tên use case rõ ràng:** mỗi phương thức gắn với một yêu cầu nghiệp vụ cụ thể và có tần suất dự kiến.
-2. **Input không mơ hồ:** phân biệt các filter bắt buộc, optional và điều kiện phân quyền của tenant.
-3. **Đã chỉ ra access pattern:** biết truy vấn đi vào bảng nào, bằng partition key nào và cần một hay nhiều partition.
-4. **CQL được kiểm tra:** điều kiện clustering, `ORDER BY`, `LIMIT` và dự kiến sắp xếp trong/ngoài Cassandra hợp lệ.
-5. **Có giới hạn tài nguyên:** xác định cỡ trang, số kết quả tối đa, lưu lượng cao điểm, partition hot và chính sách retention.
-6. **Có mô hình trang tiếp theo:** cursor theo clustering key hoặc paging state; không mặc định dùng offset và tổng số hàng.
-7. **Có cách ghi đồng bộ các bảng đọc:** nêu rõ idempotency, retry, TTL, thay đổi schema và mức nhất quán chấp nhận được.
-8. **Đã đo bằng dữ liệu đại diện:** kiểm tra p95/p99, truy vấn qua driver, kích thước partition, số round trip và lỗi timeout trước khi công bố đạt SLA.
+1. **Clear use-case name:** each method ties to a specific business requirement with an expected frequency.
+2. **Unambiguous inputs:** distinguishes required filters, optional filters, and tenant authorization checks.
+3. **Access pattern stated:** knows which table the query hits, via which partition key, and whether it touches one or multiple partitions.
+4. **CQL verified:** clustering conditions, `ORDER BY`, `LIMIT`, and in-/out-of-Cassandra sorting expectations are valid.
+5. **Resource limits defined:** specifies page size, max results, peak traffic, hot partitions, and retention policy.
+6. **Next-page model defined:** clustering-key cursor or paging state; never defaults to offset and total row counts.
+7. **Read-table write synchronization planned:** specifies idempotency, retries, TTL, schema evolution, and acceptable consistency level.
+8. **Measured on representative data:** validates p95/p99, driver queries, partition sizes, round trips, and timeout errors before declaring SLA compliance.
 
-Khi một mục chưa có đáp án, nên quay lại thiết kế truy vấn hoặc bảng trước khi bổ sung method vào repository.
+Whenever an item lacks an answer, return to query or table design before adding methods to a repository.
 
-## 10. Tự luyện tập
+## 10. Self-practice
 
-**Tình huống A:** UI cho phép xem mọi sự kiện của tenant trong 7 ngày, sắp xếp mới nhất trước. Bảng Q1 có phục vụ bằng một câu CQL đơn giản không?
+**Scenario A:** The UI lets users view all tenant events over 7 days, sorted newest first. Can the Q1 table serve this with one simple CQL statement?
 
-**Gợi ý:** Q1 chia partition theo từng ngày. Cần truy vấn các ngày liên quan và trộn kết quả theo thời gian ở ứng dụng, hoặc thiết kế đường đọc khác nếu lưu lượng/tần suất đòi hỏi. Clustering order chỉ bảo đảm thứ tự trong một partition.
+**Hint:** Q1 partitions by individual day. The application must query the relevant days and merge results chronologically, or design another read path if load/frequency demands it. Clustering order only guarantees ordering inside a single partition.
 
-**Tình huống B:** Product bổ sung bộ lọc tùy chọn `eventType` trên màn hình Q1. Có nên thêm ngay `findByTenantIdAndEventDayAndEventType`?
+**Scenario B:** Product adds an optional `eventType` filter on the Q1 screen. Should you immediately add `findByTenantIdAndEventDayAndEventType`?
 
-**Gợi ý:** Trước hết ghi lại tần suất, độ chọn lọc và giới hạn dữ liệu. Với schema hiện tại, `event_type` không phải một thành phần khóa phục vụ filter đó. Có thể phải dùng bảng phục vụ một đường truy vấn mới hoặc tính năng chỉ mục phù hợp sau khi đánh giá, thay vì đặt thêm tên method.
+**Hint:** First capture frequency, selectivity, and data bounds. Under the current schema, `event_type` is not a key component serving that filter. You may need a table serving a new query path or an appropriate index feature after evaluation, rather than just adding a method name.
 
-**Tình huống C:** Một endpoint dùng `count()` để hiển thị tổng số event toàn cluster. Kết quả trả về chỉ một số, vậy có nhanh không?
+**Scenario C:** An endpoint uses `count()` to display the cluster-wide total event count. Since it returns only a single number, is it fast?
 
-**Gợi ý:** Kích thước kết quả không nói lên số hàng Cassandra phải đọc để tính tổng. Cần đánh giá chi phí quét và cân nhắc mô hình thống kê/tổng hợp riêng.
+**Hint:** Result payload size says nothing about how many rows Cassandra must read to compute the total. Evaluate scan cost and consider a dedicated statistics/aggregation model.
 
-## Kết luận
+## Conclusion
 
-Trong Spring Data Cassandra, **repository là kết quả của một thiết kế truy vấn đã được kiểm chứng**, không phải điểm xuất phát để tìm schema sau đó. Trước khi viết `CassandraRepository`, hãy chốt truy vấn nghiệp vụ, filter bắt buộc, partition key, clustering order, giới hạn dữ liệu, phân trang, tải, consistency và đường ghi. Từ các ràng buộc đó, thiết kế bảng đúng access pattern, kiểm tra CQL và chỉ sau cùng mới tạo entity mapping cùng phương thức repository.
+In Spring Data Cassandra, **a repository is the outcome of a validated query design**, not the starting point to discover a schema later. Before writing `CassandraRepository`, lock down business queries, required filters, partition keys, clustering order, data bounds, pagination, load, consistency, and write paths. From those constraints, design tables matching access patterns, verify the CQL, and only at the end create entity mappings and repository methods.

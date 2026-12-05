@@ -1,59 +1,59 @@
 # HAL-FORMS client
 
-HAL-FORMS mở rộng HAL bằng cách mô tả các thao tác mà client có thể thực hiện trên tài nguyên. Một HAL-FORMS document không chỉ chứa link để điều hướng mà còn có `_templates`: tập các mẫu request mô tả HTTP method, URI đích, media type của request và các thuộc tính đầu vào. Client đọc metadata này để tạo form hoặc dựng request động mà không phải hard-code toàn bộ endpoint và payload.
+HAL-FORMS extends HAL by describing the actions a client can perform on a resource. A HAL-FORMS document does not only contain links for navigation, but also `_templates`: a collection of request templates describing the HTTP method, target URI, request media type, and input properties. The client reads this metadata to generate forms or build requests dynamically without hardcoding every endpoint and payload.
 
-Ví dụ, một tài nguyên đơn hàng có thể cung cấp template `cancelOrder` dùng `POST`, template `updateOrder` dùng `PATCH`, cùng các property tương ứng. Khi trạng thái đơn hàng thay đổi, server có thể thay đổi template và link được công bố. Client tiếp tục khám phá các khả năng mới từ response kế tiếp.
+For example, an order resource might provide a `cancelOrder` template using `POST`, an `updateOrder` template using `PATCH`, and their corresponding properties. When the order's state changes, the server can change the published templates and links. The client continues discovering new capabilities from the subsequent response.
 
-Bài học này thuộc chương **HAL-FORMS** trong module **SPRING_HATEOAS**, tập trung vào phía client: thương lượng media type, đọc `_links` và `_templates`, chọn template, dựng giao diện từ property, tải options, xác thực dữ liệu, mã hóa request và xử lý response.
+This lesson belongs to the **HAL-FORMS** chapter in the **SPRING_HATEOAS** module and focuses on the client side: media type negotiation, reading `_links` and `_templates`, selecting templates, building interfaces from properties, fetching options, validating data, encoding requests, and handling responses.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Nhận biết HAL-FORMS qua media type `application/prs.hal-forms+json`.
-- Phân tích `_templates`, template key và các thuộc tính `method`, `target`, `contentType`, `properties`.
-- Tạo form từ `name`, `prompt`, `type`, `required`, `readOnly`, `value` và các ràng buộc.
-- Xử lý options inline hoặc tải options từ URI được mô tả.
-- Gửi request theo HTTP method và media type của template.
-- Phân biệt request có body và request mã hóa dữ liệu vào query string.
-- Xử lý lỗi, template không hỗ trợ và thay đổi trạng thái sau khi submit.
-- Thiết kế client có khả năng tương thích khi server bổ sung template hoặc metadata.
+- Recognize HAL-FORMS via the `application/prs.hal-forms+json` media type.
+- Parse `_templates`, template keys, and the `method`, `target`, `contentType`, and `properties` attributes.
+- Build forms from `name`, `prompt`, `type`, `required`, `readOnly`, `value`, and constraints.
+- Handle inline options or load options from a described URI.
+- Send requests using the template's HTTP method and media type.
+- Distinguish requests with a body from requests encoding data into the query string.
+- Handle errors, unsupported templates, and state transitions after submission.
+- Design clients that stay compatible when the server adds templates or metadata.
 
-## 1. HAL-FORMS client làm gì?
+## 1. What Does a HAL-FORMS client Do?
 
-Một client HAL-FORMS thực hiện một vòng đời cơ bản:
+A HAL-FORMS client follows a basic lifecycle:
 
-1. Gửi request với `Accept: application/prs.hal-forms+json`.
-2. Phân tích response JSON, các link trong `_links` và template trong `_templates`.
-3. Chọn template tương ứng với hành động mà người dùng muốn thực hiện.
-4. Dựng giao diện từ các property và giá trị mặc định.
-5. Thu thập dữ liệu, kiểm tra các ràng buộc mà template công bố.
-6. Tạo request với target, method, `Content-Type` và payload đúng theo template.
-7. Đọc response mới để cập nhật giao diện và khám phá các khả năng tiếp theo.
+1. Send a request with `Accept: application/prs.hal-forms+json`.
+2. Parse the JSON response, links in `_links`, and templates in `_templates`.
+3. Select the template corresponding to the action the user wants to perform.
+4. Build the UI from properties and default values.
+5. Collect data and check constraints published by the template.
+6. Construct a request with the target, method, `Content-Type`, and payload specified by the template.
+7. Read the new response to update the UI and discover the next capabilities.
 
 ```mermaid
 flowchart TD
-    A[GET resource với Accept HAL-FORMS] --> B[Phân tích _links và _templates]
-    B --> C[Chọn template]
-    C --> D[Dựng form từ properties]
-    D --> E[Người dùng nhập dữ liệu]
-    E --> F[Kiểm tra required và constraints]
-    F -->|Không hợp lệ| D
-    F -->|Hợp lệ| G[Chọn target, method, contentType]
-    G --> H[Gửi request]
-    H --> I[Đọc response và trạng thái mới]
+    A[GET resource with Accept HAL-FORMS] --> B[Parse _links and _templates]
+    B --> C[Select template]
+    C --> D[Build form from properties]
+    D --> E[User enters data]
+    E --> F[Check required and constraints]
+    F -->|Invalid| D
+    F -->|Valid| G[Select target, method, contentType]
+    G --> H[Send request]
+    H --> I[Read response and new state]
     I --> B
 ```
 
-HAL-FORMS là một media type riêng, dù cấu trúc có nhiều điểm giống HAL. Client không nên coi một response HAL thông thường là HAL-FORMS nếu response không có `_templates` hợp lệ. Ngược lại, client HAL-FORMS vẫn có thể sử dụng `_links` để điều hướng như một client HAL.
+HAL-FORMS is a distinct media type, even though its structure shares many similarities with HAL. A client should not treat an ordinary HAL response as HAL-FORMS if the response lacks valid `_templates`. Conversely, a HAL-FORMS client can still use `_links` to navigate just like a HAL client.
 
-## 2. Yêu cầu media type và tải document
+## 2. Requesting the Media Type and Fetching the Document
 
-Media type của HAL-FORMS là:
+The HAL-FORMS media type is:
 
 ```http
 application/prs.hal-forms+json
 ```
 
-Client nên yêu cầu media type này qua header `Accept`:
+The client should request this media type via the `Accept` header:
 
 ```http
 GET /orders/42 HTTP/1.1
@@ -61,14 +61,14 @@ Host: api.example.com
 Accept: application/prs.hal-forms+json
 ```
 
-Server trả response có `Content-Type` tương ứng:
+The server returns a response with the matching `Content-Type`:
 
 ```http
 HTTP/1.1 200 OK
 Content-Type: application/prs.hal-forms+json
 ```
 
-Ví dụ dùng Fetch API:
+Example using the Fetch API:
 
 ```javascript
 async function getHalForms(url) {
@@ -79,30 +79,30 @@ async function getHalForms(url) {
   });
 
   if (!response.ok) {
-    throw new Error(`Không tải được resource: HTTP ${response.status}`);
+    throw new Error(`Failed to load resource: HTTP ${response.status}`);
   }
 
   const contentType = response.headers.get("Content-Type") ?? "";
   if (!contentType.toLowerCase().includes("application/prs.hal-forms+json")) {
-    throw new Error(`Media type không được hỗ trợ: ${contentType}`);
+    throw new Error(`Unsupported media type: ${contentType}`);
   }
 
   return response.json();
 }
 ```
 
-Trong một số API, client lấy HAL-FORMS document trực tiếp từ resource. Trong luồng khác, response HAL ban đầu có thể công bố một link relation trỏ tới URL cung cấp HAL-FORMS document; client theo link đó và gửi `Accept` phù hợp. Dù dùng cách nào, client cần dùng URI do server trả về thay vì đoán URL của form.
+In some APIs, the client fetches the HAL-FORMS document directly from the resource. In other flows, an initial HAL response may publish a link relation pointing to a URL that serves the HAL-FORMS document; the client follows that link and sends the appropriate `Accept` header. Either way, the client must use the URI returned by the server instead of guessing the form's URL.
 
-Nếu response không có `Content-Type` HAL-FORMS hoặc không có `_templates` hợp lệ, client nên báo rằng thao tác form không được mô tả theo HAL-FORMS. Không nên tự suy ra method và payload từ tên property.
+If the response lacks the HAL-FORMS `Content-Type` or valid `_templates`, the client should report that the form action is not described in HAL-FORMS. It should not guess the method and payload from property names.
 
-## 3. Cấu trúc document và _templates
+## 3. Document Structure and _templates
 
-Một HAL-FORMS document thường có hai phần chính:
+A HAL-FORMS document typically has two main sections:
 
-- `_links`: các link tới resource hiện tại và resource liên quan.
-- `_templates`: các mẫu mô tả state transition có thể thực hiện.
+- `_links`: links to the current resource and related resources.
+- `_templates`: templates describing available state transitions.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -115,13 +115,13 @@ Ví dụ:
   },
   "_templates": {
     "default": {
-      "title": "Cập nhật đơn hàng",
+      "title": "Update order",
       "method": "PATCH",
       "contentType": "application/json",
       "properties": [
         {
           "name": "note",
-          "prompt": "Ghi chú",
+          "prompt": "Note",
           "type": "text",
           "required": false,
           "value": ""
@@ -132,31 +132,31 @@ Ví dụ:
 }
 ```
 
-`_templates` là một object mà key là tên template, còn value là metadata của template. Nếu chỉ có một template, key nên là `default`. Nếu có nhiều template, server có thể đặt tên theo hành động hoặc affordance, ví dụ `updateOrder`, `cancelOrder` hay `addPayment`.
+`_templates` is an object whose keys are template names and whose values are template metadata. If there is only one template, the key should be `default`. If there are multiple templates, the server can name them after the action or affordance, such as `updateOrder`, `cancelOrder`, or `addPayment`.
 
-Theo đặc tả, nếu không có key `default`, client có thể coi template đầu tiên là template mặc định. Client nên giữ khả năng chọn template theo key cụ thể, thay vì chỉ luôn lấy `default`, bởi một tài nguyên có thể công bố nhiều state transition khác nhau.
+Per the specification, if there is no `default` key, the client can treat the first template as the default template. Clients should keep the ability to pick templates by specific key rather than always picking `default`, since a resource may publish multiple distinct state transitions.
 
-`_templates` là phần bắt buộc của HAL-FORMS document. Nếu thiếu hoặc không thể phân tích, client nên bỏ qua template document đó. Các thuộc tính mở rộng mà client chưa hiểu nên được bỏ qua để hỗ trợ tiến hóa hợp đồng.
+`_templates` is a required section of a HAL-FORMS document. If it is missing or unparseable, the client should ignore that template document. Extension attributes that the client does not understand should be ignored to support contract evolution.
 
-## 4. Đọc metadata của template
+## 4. Reading Template Metadata
 
-Một template có các thuộc tính chính sau:
+A template has the following primary attributes:
 
-| Thuộc tính | Ý nghĩa đối với client |
+| Attribute | Meaning to the client |
 |---|---|
-| `title` | Nhãn dễ đọc để hiển thị hành động hoặc tiêu đề form. |
-| `method` | HTTP method dùng khi submit, ví dụ `GET`, `POST`, `PUT`, `PATCH`, `DELETE`. |
-| `target` | URI đích để gửi request; nếu không có hoặc không hợp lệ, dùng `href` của link `self`. |
-| `contentType` | Media type dùng để mã hóa request body. Nếu thiếu hoặc không nhận diện được, đặc tả yêu cầu mặc định `application/json`. |
-| `properties` | Các tham số đầu vào của state transition. Nếu thiếu hoặc rỗng, template không yêu cầu tham số. |
+| `title` | Human-readable label for displaying the action or form title. |
+| `method` | HTTP method used when submitting, e.g., `GET`, `POST`, `PUT`, `PATCH`, `DELETE`. |
+| `target` | Target URI for sending the request; if absent or invalid, use the `href` of the `self` link. |
+| `contentType` | Media type used to encode the request body. If missing or unrecognized, the specification requires defaulting to `application/json`. |
+| `properties` | Input parameters for the state transition. If missing or empty, the template requires no parameters. |
 
-Ví dụ template có target riêng:
+Example template with a separate target:
 
 ```json
 {
   "_templates": {
     "createPayment": {
-      "title": "Tạo thanh toán",
+      "title": "Create payment",
       "method": "POST",
       "target": "https://api.example.com/payments",
       "contentType": "application/json",
@@ -169,26 +169,26 @@ Ví dụ template có target riêng:
 }
 ```
 
-Trong ví dụ này, link `self` có thể trỏ tới đơn hàng, còn template gửi dữ liệu tới `/payments`. Client phải ưu tiên `target` hợp lệ nếu template có khai báo. Nếu `target` không được cung cấp, client dùng `href` của link `self`; nếu không có cả hai, template không có đích gửi hợp lệ và nên được bỏ qua.
+In this example, the `self` link may point to the order while the template submits data to `/payments`. The client must prioritize a valid `target` if the template declares one. If `target` is not provided, the client uses the `self` link's `href`; if neither exists, the template has no valid submission target and should be ignored.
 
-Nếu method bị thiếu, rỗng hoặc client không hiểu giá trị method, đặc tả HAL-FORMS quy định xử lý như `GET`. Với client thực tế, nên ghi nhận template không chuẩn để quan sát API và không tự gửi body cho một method không được hiểu.
+If `method` is missing, empty, or contains a value the client does not recognize, the HAL-FORMS specification prescribes treating it as `GET`. In real clients, log non-standard templates for API observability and avoid sending a request body with an unrecognized method.
 
-## 5. Chọn template phù hợp
+## 5. Selecting the Right Template
 
-Khi một document chứa nhiều template, client cần hiển thị các hành động phù hợp với ngữ cảnh. Ví dụ:
+When a document contains multiple templates, the client needs to present actions suitable for the context. For example:
 
 ```json
 {
   "_templates": {
     "updateOrder": {
-      "title": "Cập nhật đơn hàng",
+      "title": "Update order",
       "method": "PUT",
       "properties": [
         { "name": "note", "type": "text", "required": false }
       ]
     },
     "cancelOrder": {
-      "title": "Hủy đơn hàng",
+      "title": "Cancel order",
       "method": "POST",
       "target": "https://api.example.com/orders/42/cancellation",
       "properties": [
@@ -199,57 +199,57 @@ Khi một document chứa nhiều template, client cần hiển thị các hành
 }
 ```
 
-Client có thể dựng hai hành động riêng. Khi người dùng chọn “Hủy đơn hàng”, client dùng template `cancelOrder`; khi chọn “Cập nhật đơn hàng”, client dùng `updateOrder`.
+The client can render two separate actions. When the user chooses "Cancel order", the client uses the `cancelOrder` template; when choosing "Update order", the client uses `updateOrder`.
 
-Một helper nhỏ để chọn template:
+A small helper to select a template:
 
 ```javascript
 function selectTemplate(document, templateKey) {
   const templates = document?._templates;
 
   if (!templates || typeof templates !== "object") {
-    throw new Error("HAL-FORMS document không có _templates hợp lệ");
+    throw new Error("HAL-FORMS document does not have valid _templates");
   }
 
   const template = templates[templateKey]
     ?? (templateKey === "default" ? Object.values(templates)[0] : undefined);
 
   if (!template || typeof template !== "object") {
-    throw new Error(`Không tìm thấy template: ${templateKey}`);
+    throw new Error(`Template not found: ${templateKey}`);
   }
 
   return template;
 }
 ```
 
-Nếu người dùng chọn một hành động cụ thể, truyền đúng key của template đó. Fallback sang template đầu tiên chỉ phù hợp khi client muốn chọn template mặc định và document không có key `default`.
+When the user selects a specific action, pass that template's exact key. Falling back to the first template is only appropriate when the client wants the default template and the document has no `default` key.
 
-## 6. Đọc properties và dựng trường nhập liệu
+## 6. Reading properties and Building Input Fields
 
-Mỗi phần tử trong `properties` mô tả một tham số gửi tới server. `name` là tên tham số bắt buộc; nếu thiếu hoặc rỗng, client nên bỏ qua property đó. `prompt` là nhãn hiển thị; nếu thiếu, client có thể dùng `name` làm nhãn.
+Each element in `properties` describes a parameter sent to the server. `name` is a required parameter name; if missing or empty, the client should ignore that property. `prompt` is the display label; if missing, the client can use `name` as the label.
 
-Các thuộc tính thường gặp:
+Common attributes:
 
-| Thuộc tính | Cách client sử dụng |
+| Attribute | How the client uses it |
 |---|---|
-| `name` | Tên field trong payload hoặc query string. |
-| `prompt` | Label hiển thị cho người dùng. |
-| `type` | Loại input như `text`, `email`, `number`, `date`, `textarea`, `checkbox`. |
-| `required` | Nếu `true`, yêu cầu người dùng nhập giá trị. Mặc định là `false`. |
-| `readOnly` | Nếu `true`, hiển thị nhưng không cho sửa và không gửi như field chỉnh sửa. |
-| `value` | Giá trị ban đầu; nếu thiếu, coi như chuỗi rỗng. |
-| `templated` | Cho biết `value` chứa URI template cần mở rộng. |
-| `regex` | Biểu thức kiểm tra giá trị. |
-| `placeholder` | Gợi ý định dạng hoặc giá trị mẫu. |
-| `min`, `max` | Giới hạn giá trị số hoặc phạm vi phù hợp. |
-| `minLength`, `maxLength` | Giới hạn độ dài chuỗi. |
+| `name` | Field name in the payload or query string. |
+| `prompt` | Label displayed to the user. |
+| `type` | Input type such as `text`, `email`, `number`, `date`, `textarea`, `checkbox`. |
+| `required` | If `true`, requires the user to enter a value. Defaults to `false`. |
+| `readOnly` | If `true`, displays without allowing edits and does not submit as an editable field. |
+| `value` | Initial value; if missing, treat as an empty string. |
+| `templated` | Indicates `value` contains a URI template that needs expansion. |
+| `regex` | Regular expression to check the value. |
+| `placeholder` | Format hint or sample value. |
+| `min`, `max` | Numeric bounds or appropriate range limits. |
+| `minLength`, `maxLength` | String length limits. |
 
-Ví dụ:
+Example:
 
 ```json
 {
   "name": "email",
-  "prompt": "Địa chỉ email",
+  "prompt": "Email address",
   "type": "email",
   "required": true,
   "placeholder": "name@example.com",
@@ -257,15 +257,15 @@ Ví dụ:
 }
 ```
 
-Client có thể dùng `type` để chọn control phù hợp, `required` để đánh dấu bắt buộc và `regex` để kiểm tra sơ bộ trước khi submit. Property `readOnly` nên được hiển thị dưới dạng chỉ đọc và không đưa vào dữ liệu chỉnh sửa. Nếu `required` hoặc `readOnly` không xuất hiện, mặc định của chúng là `false`.
+The client can use `type` to select the right control, `required` to mark mandatory fields, and `regex` for preliminary validation before submitting. A `readOnly` property should be rendered as read-only and omitted from editable data. If `required` or `readOnly` is absent, its default is `false`.
 
-Các thuộc tính validation là gợi ý để cải thiện trải nghiệm người dùng. Server vẫn phải xác thực lại mọi dữ liệu vì client có thể bị bỏ qua hoặc bị sửa đổi.
+Validation attributes are hints to improve user experience. The server must still re-validate all data because the client can be bypassed or modified.
 
-## 7. Giá trị mặc định và URI template trong property
+## 7. Default Values and URI Templates in Properties
 
-`value` cung cấp giá trị ban đầu cho property. Nếu không có `value`, client dùng giá trị rỗng theo đặc tả. Giá trị có thể được dùng để điền form khi chỉnh sửa một tài nguyên hiện tại.
+`value` supplies an initial value for the property. If `value` is absent, the client uses an empty value per the specification. Values can pre-populate a form when editing an existing resource.
 
-Nếu `templated: true`, giá trị đó được xem là URI template theo RFC 6570 và client cần mở rộng biến trước khi sử dụng. Ví dụ:
+If `templated: true`, that value is treated as an RFC 6570 URI template and the client must expand variables before using it. For example:
 
 ```json
 {
@@ -277,25 +277,25 @@ Nếu `templated: true`, giá trị đó được xem là URI template theo RFC 
 }
 ```
 
-Client phải nhận biết cờ `templated` và mở rộng biến theo cú pháp URI Template. Không nên nối chuỗi thủ công vì có thể sai quy tắc mã hóa biến hoặc dấu phân cách. Nếu `templated` không có hoặc là `false`, hãy xử lý `value` như giá trị thông thường.
+The client must recognize the `templated` flag and expand variables according to URI Template syntax. Avoid manual string concatenation because it can break variable encoding or separator rules. If `templated` is absent or `false`, treat `value` as a literal value.
 
-Với các property dùng làm input body, client cần chuyển đổi kiểu phù hợp khi serialize JSON. Ví dụ `number` nên trở thành số JSON, `checkbox` có thể trở thành boolean và `date` thường được gửi dưới dạng chuỗi theo định dạng được API công bố. Với `application/x-www-form-urlencoded`, giá trị được mã hóa thành chuỗi theo quy tắc form URL encoding.
+For properties used in a request body, the client must perform appropriate type conversions when serializing JSON. For example, `number` should become a JSON number, `checkbox` can become a boolean, and `date` is typically sent as a string in the format published by the API. With `application/x-www-form-urlencoded`, values are encoded as strings following form URL-encoding rules.
 
-## 8. Xử lý options inline
+## 8. Handling Inline options
 
-Một property có `options` có thể đại diện cho danh sách giá trị giới hạn như dropdown, radio hoặc checkbox. Nếu các lựa chọn được nhúng trực tiếp, chúng xuất hiện trong `options.inline`:
+A property with `options` can represent a constrained list of values such as a dropdown, radio group, or checkbox group. When choices are embedded directly, they appear in `options.inline`:
 
 ```json
 {
   "name": "shippingMethod",
-  "prompt": "Phương thức giao hàng",
+  "prompt": "Shipping method",
   "type": "radio",
   "options": {
     "selectedValues": ["STANDARD"],
     "inline": [
-      { "prompt": "Tiêu chuẩn", "value": "STANDARD" },
-      { "prompt": "Nhanh", "value": "EXPRESS" },
-      { "prompt": "Trong ngày", "value": "SAME_DAY" }
+      { "prompt": "Standard", "value": "STANDARD" },
+      { "prompt": "Express", "value": "EXPRESS" },
+      { "prompt": "Same day", "value": "SAME_DAY" }
     ],
     "minItems": 1,
     "maxItems": 1
@@ -303,16 +303,16 @@ Một property có `options` có thể đại diện cho danh sách giá trị g
 }
 ```
 
-Client dùng `prompt` để hiển thị nhãn và `value` để gửi lên server. `selectedValues` chứa giá trị được chọn ban đầu. Nếu options chỉ là mảng chuỗi, client có thể dùng chính chuỗi đó làm cả prompt và value.
+The client uses `prompt` to display labels and `value` to send to the server. `selectedValues` holds the initially selected values. If options is simply an array of strings, the client can use each string as both prompt and value.
 
-Với dữ liệu dạng object, `promptField` và `valueField` cho phép chỉ định tên trường tương ứng. Mặc định chúng lần lượt là `prompt` và `value`:
+For object entries, `promptField` and `valueField` allow specifying the corresponding field names. By default they are `prompt` and `value`, respectively:
 
 ```json
 {
   "options": {
     "inline": [
-      { "label": "Giao hàng tiêu chuẩn", "code": "STD" },
-      { "label": "Giao hàng nhanh", "code": "EXP" }
+      { "label": "Standard shipping", "code": "STD" },
+      { "label": "Express shipping", "code": "EXP" }
     ],
     "promptField": "label",
     "valueField": "code"
@@ -320,16 +320,16 @@ Với dữ liệu dạng object, `promptField` và `valueField` cho phép chỉ 
 }
 ```
 
-Nếu cả `inline` và `link` cùng xuất hiện, đặc tả ưu tiên `inline`; client không cần tải nguồn từ xa. Hỗ trợ `options` là tùy chọn trong đặc tả, nhưng client có hỗ trợ nên xử lý `selectedValues`, `minItems` và `maxItems` để tạo control phù hợp.
+If both `inline` and `link` appear, the specification prioritizes `inline`; the client does not need to fetch from the remote source. Supporting `options` is optional in the specification, but clients that support it should handle `selectedValues`, `minItems`, and `maxItems` to construct appropriate controls.
 
-## 9. Tải options từ resource bên ngoài
+## 9. Loading options from an External Resource
 
-Nếu danh sách lựa chọn thay đổi thường xuyên hoặc quá lớn, server có thể mô tả options bằng `options.link`:
+If the choice list changes frequently or is too large, the server can describe options using `options.link`:
 
 ```json
 {
   "name": "shippingMethod",
-  "prompt": "Phương thức giao hàng",
+  "prompt": "Shipping method",
   "type": "select",
   "options": {
     "selectedValues": ["STANDARD"],
@@ -344,35 +344,35 @@ Nếu danh sách lựa chọn thay đổi thường xuyên hoặc quá lớn, se
 }
 ```
 
-Client gửi `GET` tới `options.link.href`. Header `Accept` nên dùng giá trị `options.link.type`; nếu không có, mặc định `application/json`. Nếu link được đánh dấu `templated`, client cần mở rộng URI template trước khi gọi.
+The client sends `GET` to `options.link.href`. The `Accept` header should use `options.link.type`; if absent, default to `application/json`. If the link is marked `templated`, the client must expand the URI template before calling it.
 
-Response có thể là mảng giá trị đơn giản:
+The response can be a simple array of values:
 
 ```json
 ["STANDARD", "EXPRESS", "SAME_DAY"]
 ```
 
-Hoặc mảng object:
+Or an array of objects:
 
 ```json
 [
-  { "label": "Tiêu chuẩn", "code": "STANDARD" },
-  { "label": "Nhanh", "code": "EXPRESS" }
+  { "label": "Standard", "code": "STANDARD" },
+  { "label": "Express", "code": "EXPRESS" }
 ]
 ```
 
-Với object, client dùng `promptField` và `valueField` để tạo nhãn và giá trị. Nếu resource trả về các trường bổ sung mà client không hiểu, hãy bỏ qua chúng. Điều này giúp server bổ sung metadata mà không phá vỡ client cũ.
+For objects, the client uses `promptField` and `valueField` to extract labels and values. If the resource returns extra fields that the client does not understand, ignore them. This lets the server add metadata without breaking older clients.
 
-Nếu `options.inline` và `options.link` cùng có mặt, dùng inline options theo quy tắc của đặc tả. Không gửi request tải options trong trường hợp đó.
+If both `options.inline` and `options.link` are present, use inline options per specification rules. Do not send a request to load options in that case.
 
-## 10. Options nhiều lựa chọn
+## 10. Multi-Selection Options
 
-Với checkbox hoặc multi-select, `selectedValues` là một mảng. `minItems` và `maxItems` mô tả số lượng giá trị tối thiểu/tối đa được chọn:
+For checkboxes or multi-select controls, `selectedValues` is an array. `minItems` and `maxItems` specify the minimum and maximum number of selectable values:
 
 ```json
 {
   "name": "notificationChannels",
-  "prompt": "Kênh nhận thông báo",
+  "prompt": "Notification channels",
   "type": "checkbox",
   "options": {
     "selectedValues": ["EMAIL"],
@@ -383,21 +383,21 @@ Với checkbox hoặc multi-select, `selectedValues` là một mảng. `minItems
 }
 ```
 
-Client nên kiểm tra số lượng lựa chọn trước khi submit. Nếu `minItems` không có, mặc định là `0`; nếu `maxItems` không có, không có giới hạn trên theo mô tả của đặc tả. Các ràng buộc này vẫn phải được server kiểm tra lại.
+The client should validate the number of selections before submitting. If `minItems` is absent, the default is `0`; if `maxItems` is absent, there is no upper bound per the specification. These constraints must still be re-verified on the server.
 
-Khi gửi JSON, mảng được serialize thành JSON array. Khi gửi `application/x-www-form-urlencoded`, mỗi giá trị có thể được gửi thành một cặp name/value lặp lại, ví dụ `notificationChannels=EMAIL&notificationChannels=SMS`.
+When sending JSON, the array is serialized as a JSON array. When sending `application/x-www-form-urlencoded`, each value can be sent as a repeated name/value pair, such as `notificationChannels=EMAIL&notificationChannels=SMS`.
 
-## 11. Tạo request URL cho GET, DELETE và HEAD
+## 11. Building Request URLs for GET, DELETE, and HEAD
 
-Các method không gửi request body như `GET`, `DELETE` hoặc `HEAD` sử dụng tên và giá trị property để tạo query string. Client phải mã hóa tên và giá trị theo quy tắc URL/form encoding.
+Methods that do not send a request body, such as `GET`, `DELETE`, or `HEAD`, use property names and values to build a query string. The client must encode names and values according to URL/form encoding rules.
 
-Ví dụ template:
+Example template:
 
 ```json
 {
   "_templates": {
     "searchOrders": {
-      "title": "Tìm đơn hàng",
+      "title": "Search orders",
       "method": "GET",
       "properties": [
         { "name": "status", "value": "PAID" },
@@ -408,13 +408,13 @@ Ví dụ template:
 }
 ```
 
-Với giá trị người dùng nhập `status=PAID` và `customer=Lan Nguyen`, request URL có thể trở thành:
+With user-entered values `status=PAID` and `customer=Lan Nguyen`, the request URL can become:
 
 ```text
 /orders?status=PAID&customer=Lan+Nguyen
 ```
 
-Client JavaScript có thể dùng `URL` và `URLSearchParams`:
+A JavaScript client can use `URL` and `URLSearchParams`:
 
 ```javascript
 function buildQueryUrl(target, values) {
@@ -432,24 +432,24 @@ function buildQueryUrl(target, values) {
 }
 ```
 
-Nếu template có sẵn query parameter, helper trên giữ lại các tham số đó và thêm hoặc cập nhật các property. Với nhiều giá trị, dùng `append` để tạo các cặp lặp lại thay vì ghi đè.
+If the template already has query parameters, the helper above preserves them and adds or updates the properties. For multiple values, use `append` to create repeated pairs instead of overwriting.
 
-## 12. Mã hóa body cho POST, PUT và PATCH
+## 12. Encoding Bodies for POST, PUT, and PATCH
 
-Với method có body như `POST`, `PUT` hoặc `PATCH`, client sử dụng `contentType` của template để serialize các property.
+For methods with a body such as `POST`, `PUT`, or `PATCH`, the client uses the template's `contentType` to serialize properties.
 
 ### application/json
 
-Đây là định dạng body bắt buộc client HAL-FORMS phải hỗ trợ. Payload là một JSON object có key là `property.name` và value là dữ liệu người dùng đã nhập:
+This is the mandatory body format that HAL-FORMS clients must support. The payload is a JSON object whose keys are `property.name` and whose values are the user-entered data:
 
 ```json
 {
-  "title": "Đơn hàng tháng 11",
+  "title": "November order",
   "completed": false
 }
 ```
 
-Ví dụ gửi request:
+Example request submission:
 
 ```javascript
 async function submitJson(target, method, values) {
@@ -466,7 +466,7 @@ async function submitJson(target, method, values) {
 
 ### application/x-www-form-urlencoded
 
-Client nên hỗ trợ thêm định dạng form URL encoded. Dùng `URLSearchParams` để mã hóa:
+Clients should also support the form URL-encoded format. Use `URLSearchParams` to encode it:
 
 ```javascript
 function encodeFormUrl(values) {
@@ -484,13 +484,13 @@ function encodeFormUrl(values) {
 }
 ```
 
-Khi gửi, đặt `Content-Type: application/x-www-form-urlencoded` và truyền `body.toString()` hoặc đối tượng `URLSearchParams`. Mảng nhiều giá trị được biểu diễn thành nhiều cặp cùng tên.
+When sending, set `Content-Type: application/x-www-form-urlencoded` and pass `body.toString()` or the `URLSearchParams` object. Multi-valued arrays are represented as multiple pairs with the same name.
 
-Nếu server công bố một media type khác, client cần codec hoặc tài liệu riêng để serialize đúng. Không nên gửi JSON tùy tiện khi template yêu cầu định dạng khác.
+If the server publishes another media type, the client needs a dedicated codec or documentation to serialize correctly. Do not arbitrarily send JSON when the template requires a different format.
 
-## 13. Một helper submit theo template
+## 13. A Template Submission Helper
 
-Đoạn code sau kết hợp target, method, content type và dữ liệu đã nhập. Nó giả định `document` là HAL-FORMS document, `templateKey` là key được chọn và `values` đã được client validate:
+The following code combines target, method, content type, and entered data. It assumes `document` is a HAL-FORMS document, `templateKey` is the chosen key, and `values` has already been validated on the client:
 
 ```javascript
 function getTemplateTarget(document, template) {
@@ -503,7 +503,7 @@ function getTemplateTarget(document, template) {
     return selfHref;
   }
 
-  throw new Error("Template không có target hoặc self link hợp lệ");
+  throw new Error("Template has no valid target or self link");
 }
 
 async function submitTemplate(document, templateKey, values) {
@@ -529,30 +529,30 @@ async function submitTemplate(document, templateKey, values) {
     headers["Content-Type"] = "application/x-www-form-urlencoded;charset=UTF-8";
     body = encodeFormUrl(values).toString();
   } else {
-    throw new Error(`Chưa có encoder cho contentType: ${contentType}`);
+    throw new Error(`No encoder available for contentType: ${contentType}`);
   }
 
   return fetch(url, { method, headers, body });
 }
 ```
 
-Helper minh họa luồng xử lý cơ bản. Ứng dụng thực tế cần bổ sung xử lý method được phép, credentials/authentication, CSRF nếu dùng cookie session, CORS và các trạng thái response. Không gửi body với `GET`, `HEAD` hoặc `DELETE` trong cách mã hóa request URL của HAL-FORMS.
+This helper illustrates the basic flow. Real applications need to add allowed-method checks, credentials/authentication, CSRF handling when using cookie sessions, CORS, and response status handling. Do not send a body with `GET`, `HEAD`, or `DELETE` under HAL-FORMS request URL encoding rules.
 
-## 14. Xử lý response sau khi submit
+## 14. Handling Responses After Submission
 
-Sau khi gửi request, client cần đọc status code và response body. Các trường hợp phổ biến:
+After sending a request, the client must inspect the status code and response body. Common cases:
 
-| Response | Hành vi client |
+| Response | Client behavior |
 |---|---|
-| `200 OK` | Đọc representation mới, cập nhật dữ liệu và các link/template. |
-| `201 Created` | Đọc resource mới; dùng header `Location` nếu có và các link trong body. |
-| `202 Accepted` | Thông báo thao tác đang xử lý; theo link trạng thái nếu server cung cấp. |
-| `204 No Content` | Cập nhật giao diện theo kết quả thành công nhưng không cố parse JSON rỗng. |
-| `400 Bad Request` / `422 Unprocessable Content` | Hiển thị lỗi validation hoặc Problem Details nếu response có. |
-| `401 Unauthorized` / `403 Forbidden` | Yêu cầu đăng nhập hoặc thông báo không đủ quyền. |
-| `404 Not Found` / `409 Conflict` | Thông báo tài nguyên không còn tồn tại hoặc trạng thái xung đột; tải lại resource nếu phù hợp. |
+| `200 OK` | Read the new representation and update data, links, and templates. |
+| `201 Created` | Read the new resource; use the `Location` header if present and links in the body. |
+| `202 Accepted` | Inform the user the action is processing; follow a status link if provided by the server. |
+| `204 No Content` | Update the UI for success without attempting to parse an empty JSON body. |
+| `400 Bad Request` / `422 Unprocessable Content` | Display validation errors or Problem Details if present in the response. |
+| `401 Unauthorized` / `403 Forbidden` | Prompt for login or notify about insufficient permissions. |
+| `404 Not Found` / `409 Conflict` | Notify that the resource no longer exists or state conflicted; reload the resource if appropriate. |
 
-Ví dụ xử lý response an toàn:
+Safe response-handling example:
 
 ```javascript
 async function readSubmissionResponse(response) {
@@ -568,7 +568,7 @@ async function readSubmissionResponse(response) {
   if (!response.ok) {
     const message = typeof body === "object" && body?.detail
       ? body.detail
-      : `Request thất bại: HTTP ${response.status}`;
+      : `Request failed: HTTP ${response.status}`;
     throw new Error(message);
   }
 
@@ -576,72 +576,74 @@ async function readSubmissionResponse(response) {
 }
 ```
 
-Sau thành công, client nên dùng representation mới hoặc tải lại resource qua link do server trả về. Không nên giữ nguyên template cũ nếu trạng thái nghiệp vụ có thể đã thay đổi. Ví dụ, sau khi thanh toán, link `pay` có thể biến mất và link `receipt` xuất hiện.
+After success, the client should use the new representation or reload the resource via the link returned by the server. Do not keep stale templates if business state may have changed. For instance, after payment, the `pay` link may disappear and a `receipt` link may appear.
 
-## 15. Validation phía client và server
+## 15. Client-Side and Server-Side Validation
 
-HAL-FORMS có thể mô tả một số quy tắc đầu vào:
+HAL-FORMS can describe several input rules:
 
-- `required`: trường bắt buộc.
-- `regex`: biểu thức kiểm tra định dạng.
-- `min`, `max`: giới hạn giá trị.
-- `minLength`, `maxLength`: giới hạn độ dài.
-- `options.minItems`, `options.maxItems`: giới hạn số lựa chọn.
+- `required`: mandatory field.
+- `regex`: pattern for format checking.
+- `min`, `max`: value bounds.
+- `minLength`, `maxLength`: length bounds.
+- `options.minItems`, `options.maxItems`: selection count limits.
 
-Client nên dùng chúng để phản hồi nhanh trước khi gửi request. Ví dụ, nếu `required: true`, không cho submit khi giá trị rỗng; nếu có `regex`, kiểm tra pattern; nếu là multi-select, kiểm tra số lượng đã chọn.
+The client should use these for immediate feedback before sending a request. For example, if `required: true`, prevent submission when empty; if `regex` is present, validate against the pattern; if multi-select, validate the number of selected items.
 
-Tuy nhiên, validation client chỉ phục vụ trải nghiệm. Người dùng có thể sửa request bằng công cụ khác hoặc gọi API trực tiếp. Server phải kiểm tra lại kiểu dữ liệu, quyền, trạng thái và mọi ràng buộc nghiệp vụ. Không được xem `readOnly`, `required` hay việc ẩn một template là biện pháp bảo mật.
+However, client-side validation is only for user experience. Users can tamper with requests using other tools or call the API directly. The server must re-verify data types, permissions, state, and all business constraints. Never treat `readOnly`, `required`, or hiding a template as a security measure.
 
-Đặc biệt, property `readOnly` chỉ hướng dẫn client không cho chỉnh sửa field. Server vẫn phải quyết định field nào được phép bind và cập nhật. Client cũng không nên gửi lại các trường read-only nếu không cần thiết.
+In particular, a `readOnly` property only instructs the client not to let users edit that field. The server must still decide which fields are allowed to be bound and updated. Clients should also avoid resending read-only fields unnecessarily.
 
-## 16. Tương thích khi template thay đổi
+## 16. Compatibility When Templates Evolve
 
-Một mục tiêu của HAL-FORMS là cho phép server công bố state transition tại runtime. Vì vậy, client nên được thiết kế để chịu được việc server thêm property hoặc template mới:
+One goal of HAL-FORMS is letting the server publish state transitions at runtime. Therefore, clients should be designed to tolerate the server adding new properties or templates:
 
-- Bỏ qua thuộc tính không nhận diện được thay vì làm hỏng toàn bộ document.
-- Bỏ qua property không có `name` hợp lệ.
-- Dùng `name` làm prompt khi `prompt` không có.
-- Dùng chuỗi rỗng khi `value` không có.
-- Coi `required` và `readOnly` không có là `false`.
-- Coi `contentType` thiếu hoặc không nhận diện là `application/json` theo đặc tả.
-- Xử lý cả một template mặc định và nhiều template có key riêng.
-- Không hard-code tên template nếu server đã công bố các key và title.
-- Luôn dùng `target` hoặc link `self` trong document để gửi request.
+- Ignore unrecognized attributes instead of breaking the whole document.
+- Skip properties without a valid `name`.
+- Use `name` as the prompt when `prompt` is absent.
+- Use an empty string when `value` is absent.
+- Treat absent `required` and `readOnly` as `false`.
+- Treat absent or unrecognized `contentType` as `application/json` per the specification.
+- Handle both a single `default` template and multiple named templates.
+- Do not hardcode template names if the server publishes keys and titles.
+- Always use `target` or the `self` link from the document to send requests.
 
-Client không nên phụ thuộc thứ tự property để gán giá trị. Hãy ánh xạ theo `name`, vì server có thể thay đổi thứ tự các trường mà không làm thay đổi semantics.
+Clients should not depend on property ordering to assign values. Map by `name`, because the server can reorder fields without changing semantics.
 
-## 17. Bảo mật khi thực thi template
+## 17. Security When Executing Templates
 
-HAL-FORMS mô tả request mà client có thể gửi; nó không tự xác thực hay phân quyền. Client cần áp dụng các nguyên tắc sau:
+HAL-FORMS describes requests the client can make; it does not handle authentication or authorization itself. Clients need to follow these principles:
 
-- Chỉ gửi thông tin xác thực tới origin được tin cậy và được ứng dụng cho phép.
-- Không mặc định mọi `target` từ response đều an toàn để gửi cookie hoặc bearer token.
-- Áp dụng CORS và CSRF phù hợp với mô hình xác thực của ứng dụng.
-- Không hiển thị hoặc gửi các property read-only như dữ liệu có thể chỉnh sửa.
-- Không tin `options` hay `regex` là quy tắc bảo mật; server phải validate lại.
-- Không thực thi script hoặc HTML lấy từ `title`, `prompt`, `placeholder` hay các trường văn bản khác.
-- Không tự động submit template khi vừa tải document; cần có hành động rõ ràng của người dùng hoặc một workflow được cho phép.
+- Only send credentials to trusted origins permitted by the application.
+- Do not assume every `target` from a response is safe to send cookies or bearer tokens to.
+- Apply CORS and CSRF protections appropriate to the application's authentication model.
+- Do not display or submit `readOnly` properties as editable data.
+- Do not trust `options` or `regex` as security rules; the server must re-validate.
+- Do not execute scripts or HTML taken from `title`, `prompt`, `placeholder`, or other text fields.
+- Do not automatically submit a template simply upon loading a document; require explicit user action or an authorized workflow.
 
-Nếu client chạy ở môi trường server-to-server, cần kiểm tra origin và redirect trước khi gửi credential để tránh chuyển token sang host không mong muốn.
+If the client runs in a server-to-server environment, verify origins and redirects before forwarding credentials to avoid leaking tokens to unintended hosts.
 
-## 18. Kiểm thử HAL-FORMS client
+## 18. Testing a HAL-FORMS client
 
-Client nên có test cho việc phân tích document, dựng payload và gửi request:
+Tests should verify that the client reads the right media type, selects the right template, resolves targets, sends the expected method/content type, and constructs payloads from properties. You can use `MockWebServer`, WireMock, or a test HTTP server to inspect actual requests.
 
-| Nhóm test | Nội dung cần xác nhận |
+Scenarios to test:
+
+| Scenario | Expected result |
 |---|---|
-| Media type | Request dùng `Accept` HAL-FORMS và xử lý `Content-Type` trả về. |
-| Template selection | Chọn đúng key; fallback template đầu tiên khi không có `default` theo quy tắc. |
-| Target | Dùng `target` khi hợp lệ, nếu không dùng `self.href`. |
-| Method | Dùng method được công bố; xử lý method không nhận diện theo đặc tả. |
-| Property | Bỏ qua property thiếu name, xử lý prompt/value mặc định và readOnly. |
-| Validation | required, regex, min/max, minLength/maxLength và options count. |
-| Options | Inline, remote link, selectedValues, promptField/valueField. |
-| Serialization | JSON object, form-urlencoded, query string và mảng nhiều giá trị. |
-| Response | 200, 201, 202, 204 và lỗi 4xx/5xx. |
-| Evolution | Bỏ qua thuộc tính mới không nhận diện mà vẫn xử lý phần còn lại. |
+| Response has a `default` template | Client selects that template |
+| Response has multiple templates | Client selects based on user action |
+| `target` is absent | Client uses `self.href` from the link carrying the affordance |
+| `target` is a relative URI | Client resolves it against the document URI |
+| `contentType` is present | Request uses the published media type |
+| `contentType` is absent | Client uses the agreed default |
+| Required property is missing a value | UI reports error before sending or server returns validation error |
+| Property has remote options | Client fetches the option list via the link |
+| Server returns `400` or `422` | Client displays errors and preserves user-entered data |
+| Server returns `204` | Client handles the empty response cleanly |
 
-Ví dụ unit test với Vitest cho việc chọn template và serialize body:
+Example unit test with Vitest for template selection and body serialization:
 
 ```javascript
 import { describe, expect, it } from "vitest";
@@ -677,44 +679,44 @@ describe("HAL-FORMS client", () => {
 });
 ```
 
-Ngoài unit test, nên có integration test với API thật hoặc mock server để xác nhận header, redirect, target, credentials và response media type. Đặc biệt, kiểm thử một luồng hoàn chỉnh từ GET HAL-FORMS đến submit rồi đọc representation mới.
+Beyond unit tests, include integration tests with a real API or mock server to verify headers, redirects, targets, credentials, and response media types. Specifically, test a complete end-to-end flow from GET HAL-FORMS through submission to reading the new representation.
 
-## 19. Những lỗi thường gặp
+## 19. Common Pitfalls
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 |---|---|---|
-| Gửi `Accept: application/hal+json` khi cần form metadata | Response có thể không chứa `_templates`. | Yêu cầu `application/prs.hal-forms+json`. |
-| Coi HAL và HAL-FORMS là cùng media type | Client bỏ qua hoặc không hiểu template. | Kiểm tra `Content-Type` và `_templates`. |
-| Luôn chọn template `default` | Không thực hiện được các hành động có key riêng. | Cho phép chọn template theo key/title. |
-| Bỏ qua `target` | Gửi request tới URI của resource thay vì endpoint hành động. | Ưu tiên target hợp lệ; fallback sang self href. |
-| Gửi mọi request bằng POST | Sai method và state transition. | Dùng `method` của template. |
-| Luôn serialize JSON | Server từ chối body có media type khác. | Dùng `contentType` của template và encoder phù hợp. |
-| Gửi body với GET/DELETE | Request không theo quy tắc encoding của HAL-FORMS. | Mã hóa property thành query string. |
-| Bỏ qua readOnly và required | Form cho phép nhập sai hoặc gửi trường không được chỉnh sửa. | Dựng control theo metadata và validate trước submit. |
-| Không xử lý options từ xa | Dropdown/radio thiếu lựa chọn. | GET options.link và dùng type, promptField, valueField. |
-| Tin validation phía client | Dữ liệu không hợp lệ vẫn có thể tới server. | Server luôn validate và phân quyền lại. |
-| Parse JSON khi response là 204 | Client gặp lỗi parse body rỗng. | Xử lý status 204 trước khi đọc body. |
-| Giữ template cũ sau state transition | Giao diện hiển thị hành động đã không còn hợp lệ. | Đọc representation mới sau submit. |
+| Sending `Accept: application/hal+json` when needing form metadata | Response may omit `_templates`. | Request `application/prs.hal-forms+json`. |
+| Treating HAL and HAL-FORMS as the same media type | Client ignores or fails to understand templates. | Check `Content-Type` and `_templates`. |
+| Always picking the `default` template | Cannot perform actions with custom keys. | Allow choosing templates by key/title. |
+| Ignoring `target` | Sends request to the resource URI instead of the action endpoint. | Prefer a valid target; fall back to self href. |
+| Sending every request as POST | Wrong method and state transition. | Use the template's `method`. |
+| Always serializing JSON | Server rejects bodies with other media types. | Use the template's `contentType` and matching encoder. |
+| Sending a body with GET/DELETE | Request violates HAL-FORMS encoding rules. | Encode properties as a query string. |
+| Ignoring readOnly and required | Form allows invalid input or submits non-editable fields. | Build controls from metadata and validate before submitting. |
+| Not handling remote options | Dropdowns/radios lack choices. | GET options.link and use type, promptField, valueField. |
+| Trusting client-side validation | Invalid data can still reach the server. | Server always re-validates and re-authorizes. |
+| Parsing JSON on a 204 response | Client crashes parsing an empty body. | Handle status 204 before reading the body. |
+| Keeping stale templates after a state transition | UI shows actions that are no longer valid. | Read the new representation after submission. |
 
-## 20. Quy trình xây dựng client
+## 20. Client Implementation Workflow
 
-Khi triển khai client HAL-FORMS, thực hiện theo trình tự:
+When implementing a HAL-FORMS client, follow this sequence:
 
-1. Gửi request với `Accept: application/prs.hal-forms+json` và xác nhận response media type.
-2. Phân tích `_links` và `_templates`; nếu template không hợp lệ, hiển thị trạng thái không hỗ trợ.
-3. Cho phép chọn template theo key hoặc title, sử dụng quy tắc default khi phù hợp.
-4. Chọn target từ `template.target`, hoặc từ `self.href` khi target không có.
-5. Dựng control từ property, giá trị ban đầu, required, readOnly, type và constraints.
-6. Tải options từ xa khi cần và xử lý selectedValues cùng giới hạn số lựa chọn.
-7. Validate dữ liệu ở client để cải thiện trải nghiệm.
-8. Serialize request theo method và contentType; dùng query string cho method không có body.
-9. Gửi request với header phù hợp và xử lý status/body trả về.
-10. Đọc representation mới và cập nhật link/template để phản ánh trạng thái hiện tại.
-11. Kiểm thử các trường hợp lỗi, template mới, property mới và options từ xa.
+1. Send a request with `Accept: application/prs.hal-forms+json` and verify the response media type.
+2. Parse `_links` and `_templates`; if templates are invalid, display an unsupported state.
+3. Allow selecting a template by key or title, applying the default rule when appropriate.
+4. Determine target from `template.target`, or from `self.href` when target is absent.
+5. Build controls from properties, initial values, required, readOnly, type, and constraints.
+6. Fetch remote options when needed and handle selectedValues along with selection limits.
+7. Validate data on the client to improve user experience.
+8. Serialize the request according to method and contentType; use query strings for bodyless methods.
+9. Send the request with appropriate headers and handle the returned status/body.
+10. Read the new representation and update links/templates to reflect the current state.
+11. Test error cases, new templates, new properties, and remote options.
 
-HAL-FORMS client sử dụng metadata runtime để biến các affordance thành hành động có thể thực thi. Khi client đọc đúng template, dựng form theo property và gửi request theo target, method cùng content type, giao diện có thể thích nghi với trạng thái API mà không phải hard-code từng thao tác. Server vẫn giữ quyền quyết định cuối cùng về validation, trạng thái và bảo mật.
+A HAL-FORMS client uses runtime metadata to turn affordances into executable actions. When the client reads templates accurately, builds forms from properties, and sends requests using the published target, method, and content type, the UI can adapt to API state without hardcoding every operation. The server still retains final authority over validation, state, and security.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring HATEOAS – HAL-FORMS](https://docs.spring.io/spring-hateoas/docs/current/reference/html/)
 - [HAL-FORMS Media Type specification](https://rwcbook.com/hal-forms/)
@@ -722,47 +724,47 @@ HAL-FORMS client sử dụng metadata runtime để biến các affordance thàn
 - [RFC 6570 – URI Template](https://www.rfc-editor.org/rfc/rfc6570)
 # HAL-FORMS client
 
-HAL-FORMS giúp client khám phá các thao tác mà API công bố ngay trong representation. Ngoài dữ liệu và các liên kết HAL trong `_links`, response có thể chứa `_templates` mô tả cách gửi một thao tác như `POST`, `PUT` hoặc `PATCH`, URI đích, media type của request và các trường đầu vào.
+HAL-FORMS helps clients discover actions published by an API directly inside the representation. In addition to data and HAL links in `_links`, the response can contain `_templates` describing how to submit an action such as `POST`, `PUT`, or `PATCH`, the target URI, request media type, and input fields.
 
-Một HAL-FORMS client đọc template, chọn thao tác phù hợp, thu thập giá trị cho các property rồi gửi request tới target được server công bố. Nhờ đó, client không phải tự đoán endpoint cập nhật, HTTP method hay tên trường của request body. Spring HATEOAS cung cấp các thành phần hỗ trợ client như `HypermediaWebClientConfigurer`, `LinkDiscoverer` và `Traverson`; phần chọn template, hiển thị form và xây dựng payload vẫn thuộc logic ứng dụng client.
+A HAL-FORMS client reads the template, selects the right action, collects values for properties, and sends a request to the target published by the server. Thus, the client does not have to guess the update endpoint, HTTP method, or request body field names. Spring HATEOAS provides client-side support components such as `HypermediaWebClientConfigurer`, `LinkDiscoverer`, and `Traverson`; selecting templates, rendering forms, and building payloads remain part of client application logic.
 
-## HAL-FORMS client làm gì?
+## What Does a HAL-FORMS client Do?
 
-Giả sử client cần cập nhật hồ sơ nhân viên. Với API thông thường, client có thể phải biết trước rằng:
+Suppose a client needs to update an employee profile. With a conventional API, the client might need to know in advance that:
 
-- URI cập nhật là `/api/employees/{id}`.
-- Phải gửi HTTP `PUT`.
-- Request body có các trường `firstName`, `lastName` và `role`.
-- Request dùng `application/json`.
+- The update URI is `/api/employees/{id}`.
+- It must send HTTP `PUT`.
+- The request body contains the fields `firstName`, `lastName`, and `role`.
+- The request uses `application/json`.
 
-Nếu API thay đổi URI hoặc tên input field, client viết cứng những quy tắc này có thể phải sửa theo. HAL-FORMS chuyển một phần mô tả thao tác sang response. Client khám phá template từ tài nguyên hiện tại và sử dụng metadata được cung cấp.
+If the API changes the URI or input field names, a client that hardcodes these rules may break. HAL-FORMS shifts part of the action description into the response. The client discovers the template from the current resource and uses the supplied metadata.
 
-Quy trình tổng quát:
+General workflow:
 
 ```mermaid
 flowchart TD
-    A[GET tài nguyên với Accept HAL-FORMS] --> B[Đọc _links và _templates]
-    B --> C[Chọn template phù hợp]
-    C --> D[Đọc method, target, contentType]
-    D --> E[Đọc properties và thu thập giá trị]
-    E --> F[Kiểm tra input ở phía client]
-    F --> G[Gửi request theo template]
+    A[GET resource with Accept HAL-FORMS] --> B[Read _links and _templates]
+    B --> C[Select matching template]
+    C --> D[Read method, target, contentType]
+    D --> E[Read properties and collect values]
+    E --> F[Validate input on client]
+    F --> G[Send request per template]
     G --> H{HTTP response}
-    H -->|2xx| I[Đọc representation hoặc điều hướng tiếp]
-    H -->|4xx| J[Hiển thị lỗi và validation]
+    H -->|2xx| I[Read representation or navigate further]
+    H -->|4xx| J[Display error and validation]
 ```
 
-Client vẫn cần biết ý nghĩa nghiệp vụ của các thao tác mà nó hỗ trợ. HAL-FORMS giúp khám phá cách gọi và cấu trúc input tại runtime; nó không tự quyết định người dùng nên chọn thao tác nào.
+The client still needs to understand the business meaning of the actions it supports. HAL-FORMS helps discover how to invoke them and the input structure at runtime; it does not decide which action the user ought to pick.
 
-## Yêu cầu đúng media type
+## Requesting the Right Media Type
 
-HAL-FORMS dùng media type:
+HAL-FORMS uses the media type:
 
 ```http
 application/prs.hal-forms+json
 ```
 
-Client yêu cầu representation HAL-FORMS bằng header `Accept`:
+The client requests a HAL-FORMS representation via the `Accept` header:
 
 ```http
 GET /api/employees/42 HTTP/1.1
@@ -770,13 +772,13 @@ Accept: application/prs.hal-forms+json
 Accept-Language: vi
 ```
 
-`Accept` mô tả định dạng client muốn nhận. `Accept-Language` có thể được dùng để server trả title, prompt và placeholder theo ngôn ngữ phù hợp nếu ứng dụng đã cấu hình resource bundle.
+`Accept` specifies the format the client wants to receive. `Accept-Language` can be used so the server returns localized titles, prompts, and placeholders if the application has configured resource bundles.
 
-HAL-FORMS là một phần mở rộng độc lập của HAL. Client cần phân biệt `application/hal+json` với `application/prs.hal-forms+json`: response HAL thông thường có `_links` và có thể có `_embedded`; response HAL-FORMS bổ sung `_templates` để mô tả thao tác. Nếu client chỉ yêu cầu `application/hal+json`, nó không nên giả định response sẽ có form template.
+HAL-FORMS is an independent extension of HAL. Clients need to distinguish `application/hal+json` from `application/prs.hal-forms+json`: a standard HAL response has `_links` and may have `_embedded`; a HAL-FORMS response adds `_templates` to describe actions. If a client only requests `application/hal+json`, it should not assume the response will include form templates.
 
-## Đọc cấu trúc `_templates`
+## Reading the `_templates` Structure
 
-Ví dụ response của một nhân viên có thể có dạng:
+An employee response example might look like:
 
 ```json
 {
@@ -819,54 +821,54 @@ Ví dụ response của một nhân viên có thể có dạng:
 }
 ```
 
-`_templates` là object chứa một hoặc nhiều template. Mỗi template mô tả một affordance mà server công bố. Khi chỉ có một template, HAL-FORMS yêu cầu tên `default`. Khi có nhiều affordance, template thường được đặt tên theo affordance hoặc phương thức controller tương ứng, trừ khi ứng dụng đặt tên rõ ràng.
+`_templates` is an object containing one or more templates. Each template describes an affordance published by the server. When there is only one template, HAL-FORMS requires the name `default`. When there are multiple affordances, templates are usually named after the corresponding affordance or controller method, unless explicitly named by the application.
 
-Các thuộc tính chính của template:
+Key template attributes:
 
-| Thuộc tính | Ý nghĩa với client |
+| Attribute | Meaning to the client |
 |---|---|
-| `title` | Tên dễ đọc để hiển thị thao tác |
-| `method` | HTTP method cần dùng, ví dụ `post`, `put`, `patch` |
-| `target` | URI nhận request; có thể vắng mặt nếu target chính là link mà affordance gắn vào |
-| `contentType` | Media type của request body khi server công bố |
-| `properties` | Danh sách trường mà client có thể hoặc cần gửi |
+| `title` | Human-readable name for displaying the action |
+| `method` | HTTP method to use, e.g., `post`, `put`, `patch` |
+| `target` | URI receiving the request; may be absent if the target is the link the affordance is attached to |
+| `contentType` | Request body media type when published by the server |
+| `properties` | List of fields the client can or must send |
 
-Khi `target` không xuất hiện, client dùng `href` của link mà template gắn vào, thường là `_links.self.href`. Khi `contentType` không xuất hiện, client cần dùng media type mặc định đã được hợp đồng API quy định hoặc được cấu hình cho endpoint; không nên tự suy luận media type chỉ từ tên property.
+When `target` is absent, the client uses the `href` of the link the template is attached to, typically `_links.self.href`. When `contentType` is absent, the client uses the default media type specified by the API contract or configured for the endpoint; do not infer media types solely from property names.
 
-## Đọc metadata của property
+## Reading Property Metadata
 
-Mỗi phần tử trong `properties` mô tả một trường input. Client có thể dùng metadata để tạo form, hiển thị hướng dẫn và kiểm tra dữ liệu trước khi gửi.
+Each element in `properties` describes an input field. The client can use metadata to build forms, show guidance, and validate data before submitting.
 
-| Thuộc tính | Cách client có thể sử dụng |
+| Attribute | How the client can use it |
 |---|---|
-| `name` | Tên field trong payload gửi tới server |
-| `required` | Đánh dấu field bắt buộc |
-| `readOnly` | Hiển thị nhưng không cho sửa nếu giá trị là `true` |
-| `type` | Chọn loại input, ví dụ `text`, `email`, `date`, `number` |
-| `prompt` | Nhãn dễ đọc cho field |
-| `placeholder` | Gợi ý định dạng hoặc giá trị mẫu |
-| `regex` | Kiểm tra định dạng chuỗi theo pattern được công bố |
-| `min`, `max` | Giới hạn giá trị số hoặc phạm vi |
-| `minLength`, `maxLength` | Giới hạn độ dài chuỗi |
-| `options` | Danh sách lựa chọn tĩnh hoặc nguồn lựa chọn từ xa |
+| `name` | Field name in the payload sent to the server |
+| `required` | Marks the field as required |
+| `readOnly` | Displays without allowing edits if `true` |
+| `type` | Selects input type, e.g., `text`, `email`, `date`, `number` |
+| `prompt` | Human-readable label for the field |
+| `placeholder` | Format hint or sample value |
+| `regex` | Validates string format against the published pattern |
+| `min`, `max` | Numeric bounds or range limits |
+| `minLength`, `maxLength` | String length limits |
+| `options` | Static list of choices or remote choice source |
 
-Spring HATEOAS có thể tạo một số metadata từ kiểu input, Jackson và Bean Validation. Ví dụ, `@Email` có thể được ánh xạ thành input type `email`, `@Pattern` thành `regex`, `@NotNull` thành `required`, và các ràng buộc số/độ dài có thể tạo `min`, `max`, `minLength` hoặc `maxLength`. Những thuộc tính mặc định có thể bị lược khỏi response; client cần áp dụng default theo HAL-FORMS thay vì coi việc thiếu thuộc tính là lỗi định dạng.
+Spring HATEOAS can generate some metadata from the input type, Jackson, and Bean Validation. For example, `@Email` can map to input type `email`, `@Pattern` to `regex`, `@NotNull` to `required`, and numeric/length constraints can produce `min`, `max`, `minLength`, or `maxLength`. Attributes with default values may be omitted from the response; clients should apply HAL-FORMS defaults instead of treating absent attributes as format errors.
 
-Một property có `options.inline` cung cấp danh sách giá trị ngay trong response. `options` cũng có thể chỉ tới một tài nguyên từ xa để client tải lựa chọn động. Client nên hỗ trợ cả hai dạng nếu hợp đồng API sử dụng chúng.
+A property with `options.inline` provides a list of values directly in the response. `options` can also point to a remote resource for the client to load dynamic choices. Clients should support both forms if the API contract uses them.
 
-Metadata giúp client tạo trải nghiệm nhập liệu tốt hơn, nhưng server vẫn là nơi xác thực cuối cùng. Dữ liệu có thể bị sửa sau kiểm tra phía client hoặc gửi trực tiếp mà không qua giao diện form.
+Metadata helps the client provide a better input experience, but the server remains the final validator. Data can be altered after client checks or submitted directly without a form UI.
 
-## Chọn template phù hợp
+## Selecting the Right Template
 
-Một resource có thể công bố nhiều template, ví dụ:
+A resource can publish multiple templates, for example:
 
-- `default`: thay thế toàn bộ hồ sơ bằng `PUT`.
-- `partiallyUpdateEmployee`: cập nhật một phần bằng `PATCH`.
-- `deleteEmployee`: thao tác xóa nếu API công bố affordance tương ứng.
+- `default`: full profile replacement via `PUT`.
+- `partiallyUpdateEmployee`: partial update via `PATCH`.
+- `deleteEmployee`: delete action if the API publishes the corresponding affordance.
 
-Client cần chọn template dựa trên ý định của người dùng và khả năng mà ứng dụng hỗ trợ. Không nên luôn chọn `default` nếu response có nhiều template với ý nghĩa khác nhau.
+Clients must select a template based on user intent and supported application capabilities. Do not always pick `default` if a response contains multiple templates with different meanings.
 
-Ví dụ đọc template `default` bằng Jackson `JsonNode`:
+Example reading the `default` template using Jackson `JsonNode`:
 
 ```java
 JsonNode document = ...;
@@ -875,18 +877,18 @@ JsonNode templates = document.path("_templates");
 JsonNode updateTemplate = templates.path("default");
 
 if (updateTemplate.isMissingNode()) {
-    throw new IllegalStateException("API không công bố template cập nhật mặc định");
+    throw new IllegalStateException("API does not publish a default update template");
 }
 
 String method = updateTemplate.path("method").asText();
 JsonNode properties = updateTemplate.path("properties");
 ```
 
-Nếu client cần hiển thị các lựa chọn, hãy duyệt qua `templates.fieldNames()` và tạo danh sách thao tác từ tên template cùng `title`, `method` và metadata tương ứng. Không giả định mọi API đều chỉ có một template.
+If the client needs to present choices, iterate over `templates.fieldNames()` and build an action list from template names along with `title`, `method`, and corresponding metadata. Do not assume every API only has one template.
 
-## Cấu hình WebClient để đọc hypermedia
+## Configuring WebClient to Read Hypermedia
 
-Spring HATEOAS cung cấp `HypermediaWebClientConfigurer` để đăng ký các encoder và decoder cần thiết cho những media type hypermedia mà ứng dụng hỗ trợ. Có thể cấu hình một `WebClient.Builder` như sau:
+Spring HATEOAS provides `HypermediaWebClientConfigurer` to register the encoders and decoders required for the hypermedia media types supported by the application. You can configure a `WebClient.Builder` as follows:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -906,7 +908,7 @@ public class HypermediaClientConfiguration {
 }
 ```
 
-Sau đó inject builder và tạo client:
+Then inject the builder and create the client:
 
 ```java
 @Service
@@ -922,11 +924,11 @@ public class EmployeeApiClient {
 }
 ```
 
-Nếu dùng Spring Boot, có thể đăng ký `WebClientCustomizer` để áp dụng `configurer.registerHypermediaTypes(...)` vào builder do Boot tự cấu hình. Việc này hữu ích khi ứng dụng có nhiều WebClient cần cùng hỗ trợ hypermedia.
+With Spring Boot, you can register a `WebClientCustomizer` to apply `configurer.registerHypermediaTypes(...)` to Boot's auto-configured builder. This is useful when an application has multiple WebClients that all need hypermedia support.
 
-## Tải HAL-FORMS document bằng WebClient
+## Loading a HAL-FORMS Document with WebClient
 
-Client có thể đọc response dưới dạng `JsonNode` để truy cập linh hoạt vào `_links` và `_templates`:
+The client can read the response as a `JsonNode` for flexible access to `_links` and `_templates`:
 
 ```java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -944,11 +946,11 @@ public Mono<JsonNode> loadEmployeeForm(URI employeeUri) {
 }
 ```
 
-`MediaTypes.HAL_FORMS_JSON` là hằng media type của Spring HATEOAS. Nếu client dùng `WebClient` thuần không có hypermedia configurer, Jackson vẫn có thể đọc JSON thông thường, nhưng cấu hình `HypermediaWebClientConfigurer` giúp đăng ký đầy đủ hỗ trợ codec cho các hypermedia representation và kiểu model Spring HATEOAS.
+`MediaTypes.HAL_FORMS_JSON` is Spring HATEOAS's media type constant. If a client uses a plain `WebClient` without a hypermedia configurer, Jackson can still read plain JSON, but configuring `HypermediaWebClientConfigurer` ensures full codec support for hypermedia representations and Spring HATEOAS model types.
 
-## Xác định target và request metadata
+## Resolving Target and Request Metadata
 
-Client cần lấy URI đích từ template. Theo HAL-FORMS, `target` chỉ được xuất hiện khi affordance trỏ tới URI khác link mà nó gắn vào. Nếu không có `target`, client dùng `href` của link tương ứng.
+The client needs to obtain the target URI from the template. According to HAL-FORMS, `target` only appears when the affordance points to a different URI from the link it is attached to. If `target` is absent, the client uses the `href` of the corresponding link.
 
 ```java
 JsonNode template = document.path("_templates").path("default");
@@ -959,7 +961,7 @@ if (target.isBlank()) {
 }
 
 if (target.isBlank()) {
-    throw new IllegalStateException("HAL-FORMS document không có target hoặc self link");
+    throw new IllegalStateException("HAL-FORMS document has no target or self link");
 }
 
 HttpMethod method = HttpMethod.valueOf(
@@ -969,15 +971,15 @@ HttpMethod method = HttpMethod.valueOf(
 String contentTypeValue = template.path("contentType").asText();
 ```
 
-Nếu `target` là URI tương đối, client cần resolve nó dựa trên URI của document đã tải về. Nếu `target` là URI tuyệt đối, có thể sử dụng trực tiếp sau khi kiểm tra host và scheme nằm trong phạm vi được phép. Không nên chuyển tiếp credential hoặc token tới một host khác chỉ vì response chứa link tới host đó.
+If `target` is a relative URI, the client must resolve it against the fetched document's URI. If `target` is an absolute URI, it can be used directly after verifying the host and scheme fall within allowed boundaries. Never forward credentials or tokens to another host merely because a response contains a link to that host.
 
-Nếu template không có `contentType`, client dùng media type mặc định đã thỏa thuận với API. Trong ví dụ tiếp theo, API quy định JSON là mặc định khi thuộc tính này vắng mặt. Với API khác, hãy lấy quy tắc từ hợp đồng tương ứng.
+If the template omits `contentType`, the client uses the default media type agreed upon with the API. In the next example, the API specifies JSON as the default when this attribute is absent. For other APIs, derive the rule from the corresponding contract.
 
-## Xây dựng payload và gửi request
+## Building the Payload and Sending the Request
 
-Payload gửi đi chỉ chứa dữ liệu theo các property mà template mô tả. Client không gửi lại object `_templates` hoặc `_links` như một phần của request body.
+The outgoing payload contains only data matching the properties described by the template. The client does not send `_templates` or `_links` objects back as part of the request body.
 
-Ví dụ API quy định JSON khi `contentType` không được công bố:
+Example where the API specifies JSON when `contentType` is not published:
 
 ```java
 import java.net.URI;
@@ -998,7 +1000,7 @@ public Mono<Void> submitUpdate(JsonNode document, URI documentUri) {
         targetValue = document.path("_links").path("self").path("href").asText();
     }
     if (targetValue.isBlank()) {
-        return Mono.error(new IllegalStateException("Thiếu target và self link"));
+        return Mono.error(new IllegalStateException("Missing target and self link"));
     }
 
     URI target = documentUri.resolve(targetValue);
@@ -1027,13 +1029,13 @@ public Mono<Void> submitUpdate(JsonNode document, URI documentUri) {
 }
 ```
 
-Ví dụ dùng `Map` để minh họa payload được tạo từ các tên property trong template. Ứng dụng thực tế nên chuyển dữ liệu form thành DTO hoặc cấu trúc phù hợp với `contentType` mà server công bố. Nếu template dùng media type khác JSON, client phải chọn cách encode body tương ứng thay vì luôn gọi `bodyValue(Map)`.
+This example uses a `Map` to illustrate a payload built from template property names. Real applications should convert form data into a DTO or structure matching the `contentType` published by the server. If a template uses a media type other than JSON, the client must choose the corresponding body encoder rather than always calling `bodyValue(Map)`.
 
-`Accept` của request gửi đi mô tả định dạng response mà client mong muốn nhận. Nếu endpoint cập nhật trả `204 No Content`, phần body response rỗng là bình thường. Nếu endpoint trả representation mới, có thể dùng `bodyToMono(JsonNode.class)` hoặc kiểu model phù hợp thay cho `toBodilessEntity()`.
+`Accept` on the outgoing request specifies the response format the client wants to receive. If the update endpoint returns `204 No Content`, an empty response body is expected. If the endpoint returns a new representation, use `bodyToMono(JsonNode.class)` or a suitable model type instead of `toBodilessEntity()`.
 
-## Hỗ trợ input và validation trong giao diện client
+## Supporting Input and Validation in the Client UI
 
-Client có thể tạo form động bằng cách duyệt `properties`:
+The client can build a dynamic form by iterating over `properties`:
 
 ```java
 JsonNode properties = template.path("properties");
@@ -1046,46 +1048,46 @@ for (JsonNode property : properties) {
     String prompt = property.path("prompt").asText(name);
     String placeholder = property.path("placeholder").asText("");
 
-    // Dùng metadata để tạo input phù hợp trong UI.
+    // Use metadata to create the appropriate input in the UI.
 }
 ```
 
-Một số cách hiển thị:
+Examples of rendering behavior:
 
-- `type=email`: dùng input email và kiểm tra định dạng cơ bản.
-- `type=date`: hiển thị date picker.
-- `required=true`: đánh dấu trường bắt buộc.
-- `readOnly=true`: hiển thị giá trị nhưng không cho sửa.
-- `regex`, `min`, `max`, `minLength`, `maxLength`: hỗ trợ kiểm tra trước khi gửi.
-- `options.inline`: hiển thị danh sách lựa chọn có sẵn.
-- `options.link`: tải danh sách lựa chọn từ tài nguyên được chỉ định.
+- `type=email`: use an email input and perform basic format checks.
+- `type=date`: display a date picker.
+- `required=true`: mark the field as required.
+- `readOnly=true`: display the value without allowing edits.
+- `regex`, `min`, `max`, `minLength`, `maxLength`: support pre-submission checks.
+- `options.inline`: display the available list of choices.
+- `options.link`: fetch the list of choices from the designated resource.
 
-Client nên giữ nguyên giá trị đang nhập khi server trả lỗi validation, hiển thị thông báo phù hợp và cho phép người dùng sửa. Không dùng validation phía client làm lý do bỏ qua kiểm tra ở server; server luôn phải xác thực request độc lập.
+The client should preserve the user's entered values when the server returns a validation error, display an appropriate message, and let the user correct the input. Never use client-side validation as a reason to skip server-side checks; the server must always validate requests independently.
 
-## Xử lý nhiều template và nhiều loại thao tác
+## Handling Multiple Templates and Action Types
 
-Một response có thể chứa nhiều template, ví dụ `default` cho PUT và `partiallyUpdateEmployee` cho PATCH. Client nên xây danh sách hành động từ `_templates` thay vì mặc định chỉ có một template.
+A response can contain multiple templates, such as `default` for PUT and `partiallyUpdateEmployee` for PATCH. Clients should build a list of actions from `_templates` rather than assuming there is only a single template.
 
-| Template | Method | Mục đích | Input thường gặp |
+| Template | Method | Purpose | Typical input |
 |---|---|---|---|
-| `default` | `put` | Thay thế representation có thể cập nhật | Các trường bắt buộc của tài nguyên |
-| `partiallyUpdateEmployee` | `patch` | Cập nhật một phần | Các trường tùy chọn |
-| `createEmployee` | `post` | Tạo tài nguyên mới | Các trường khởi tạo |
+| `default` | `put` | Replace editable representation | Required fields of the resource |
+| `partiallyUpdateEmployee` | `patch` | Partial update | Optional fields |
+| `createEmployee` | `post` | Create new resource | Initialization fields |
 
-Tên template là định danh để client chọn affordance. Đừng suy ra method chỉ từ tên template; luôn đọc `method` từ metadata. Tương tự, đừng suy ra `target` từ đường dẫn hoặc ID; hãy dùng target hoặc link được công bố.
+The template name is an identifier for the client to select an affordance. Do not infer the method solely from the template name; always read `method` from metadata. Likewise, do not infer `target` from paths or IDs; use the published target or link.
 
-## Dùng Traverson và LinkDiscoverer
+## Using Traverson and LinkDiscoverer
 
-Spring HATEOAS có các tiện ích client hỗ trợ điều hướng hypermedia:
+Spring HATEOAS provides client utilities to assist with hypermedia navigation:
 
-- `Traverson` đi theo chuỗi link relation từ entry point tới tài nguyên đích. Nó phù hợp khi client muốn điều hướng theo relation thay vì tự ghép URI.
-- `LinkDiscoverer` tìm link theo relation trong nội dung representation. Có thể dùng để lấy link `self`, `orders` hoặc relation tùy chỉnh.
-- `HypermediaWebClientConfigurer` đăng ký encoder/decoder hypermedia cho `WebClient`.
-- `HypermediaRestTemplateConfigurer` đăng ký hỗ trợ hypermedia cho `RestTemplate`.
+- `Traverson` follows chains of link relations from an entry point to a target resource. It fits well when clients navigate by relation instead of manually concatenating URIs.
+- `LinkDiscoverer` finds links by relation inside a representation. It can extract `self`, `orders`, or custom relations.
+- `HypermediaWebClientConfigurer` registers hypermedia encoders/decoders for `WebClient`.
+- `HypermediaRestTemplateConfigurer` registers hypermedia support for `RestTemplate`.
 
-Các tiện ích điều hướng link không tự thay thế logic xử lý `_templates`. Client vẫn cần đọc template để biết method, target, content type và input properties, sau đó tạo request tương ứng. `Traverson` giúp tìm đường tới tài nguyên; HAL-FORMS template giúp hiểu thao tác có thể thực hiện tại tài nguyên đó.
+Link navigation utilities do not automatically replace `_templates` handling logic. The client still needs to inspect templates to obtain method, target, content type, and input properties, and then construct the request. `Traverson` helps find the path to a resource; HAL-FORMS templates help understand what actions can be performed on that resource.
 
-Ví dụ `Traverson` theo relation trong API HAL:
+Example `Traverson` following relations in a HAL API:
 
 ```java
 Traverson traverson = new Traverson(
@@ -1098,41 +1100,41 @@ String customerName = traverson
         .toObject("$.displayName");
 ```
 
-Ví dụ minh họa việc theo link relation. Khi cần đọc HAL-FORMS và gửi template, dùng HTTP client đã cấu hình hypermedia rồi xử lý `_templates` như các phần trước.
+This example illustrates following link relations. When you need to read HAL-FORMS and submit templates, use an HTTP client configured for hypermedia and process `_templates` as shown in earlier sections.
 
-## Bảo mật và độ tin cậy của metadata
+## Security and Reliability of Metadata
 
-HAL-FORMS mô tả thao tác mà server công bố, nhưng client cần áp dụng chính sách an toàn khi sử dụng metadata:
+HAL-FORMS describes actions published by the server, but clients must enforce safety policies when consuming metadata:
 
-1. Chỉ gửi request tới scheme và host được phép; không tự động gửi token hoặc cookie sang host lạ.
-2. Chỉ hỗ trợ những HTTP method mà client cho phép trong ứng dụng.
-3. Kiểm tra `target` đã resolve đúng URI trước khi gửi request.
-4. Không gửi dữ liệu nhạy cảm vào field không được xác định trong template hoặc ngoài mục đích của thao tác.
-5. Không xem `required`, `regex` hay `readOnly` là ranh giới bảo mật; server vẫn phải xác thực, phân quyền và validate.
-6. Xử lý lỗi HTTP, timeout, redirect và thay đổi template một cách rõ ràng.
+1. Only send requests to permitted schemes and hosts; never automatically send tokens or cookies to unfamiliar hosts.
+2. Only allow HTTP methods that the client permits in the application.
+3. Verify that `target` resolved to a valid URI before sending requests.
+4. Do not submit sensitive data in fields not defined in the template or outside the action's purpose.
+5. Do not treat `required`, `regex`, or `readOnly` as security boundaries; the server must still authenticate, authorize, and validate.
+6. Handle HTTP errors, timeouts, redirects, and template changes cleanly.
 
-Việc client có thấy affordance không có nghĩa người dùng chắc chắn có quyền thực hiện nó tại thời điểm gửi request. Quyền có thể thay đổi giữa lúc tải form và lúc submit. Server là nơi quyết định cuối cùng.
+Seeing an affordance on the client does not guarantee the user has permission to execute it at submission time. Permissions can change between loading the form and submitting it. The server makes the final decision.
 
-## Kiểm thử HAL-FORMS client
+## Testing a HAL-FORMS client
 
-Kiểm thử nên xác nhận client đọc đúng media type, chọn đúng template, resolve target, gửi đúng method/content type và tạo body theo property. Có thể dùng `MockWebServer`, WireMock hoặc một HTTP server test để kiểm tra request thực tế.
+Tests should confirm the client requests the right media type, chooses the right template, resolves targets, sends the expected method/content type, and builds payloads from properties. You can use `MockWebServer`, WireMock, or a test HTTP server to inspect actual requests.
 
-Các tình huống cần kiểm tra:
+Scenarios to verify:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 |---|---|
-| Response có một template `default` | Client chọn template đó |
-| Response có nhiều template | Client chọn theo thao tác người dùng |
-| `target` vắng mặt | Client dùng `self.href` của link gắn affordance |
-| `target` là URI tương đối | Client resolve theo URI của document |
-| `contentType` có mặt | Request dùng đúng media type được công bố |
-| `contentType` vắng mặt | Client dùng default đã thỏa thuận |
-| Property bắt buộc thiếu giá trị | UI báo lỗi trước khi gửi hoặc server trả validation error |
-| Property có options từ xa | Client tải danh sách lựa chọn theo link |
-| Server trả `400` hoặc `422` | Client hiển thị lỗi và giữ dữ liệu người dùng đã nhập |
-| Server trả `204` | Client xử lý response rỗng bình thường |
+| Response has one `default` template | Client selects that template |
+| Response has multiple templates | Client selects based on user action |
+| `target` is absent | Client uses `self.href` of the link carrying the affordance |
+| `target` is a relative URI | Client resolves it against the document URI |
+| `contentType` is present | Request uses the published media type |
+| `contentType` is absent | Client uses the agreed default |
+| Required property is missing a value | UI reports error before sending or server returns validation error |
+| Property has remote options | Client fetches the option list via the link |
+| Server returns `400` or `422` | Client displays errors and preserves user input |
+| Server returns `204` | Client handles the empty response cleanly |
 
-Ví dụ kiểm thử đơn giản với `WebTestClient` khi muốn xác nhận client test có thể giải mã hypermedia model:
+Simple test example with `WebTestClient` when verifying that the test client can decode a hypermedia model:
 
 ```java
 @SpringBootTest
@@ -1162,40 +1164,40 @@ class EmployeeHypermediaClientTest {
 }
 ```
 
-Test này xác nhận server cung cấp HAL-FORMS document theo hợp đồng. Với client service thực tế, nên bổ sung test bằng HTTP stub để xác nhận request PUT/PATCH mà client tạo ra có đúng URI, method, content type và body.
+This test confirms the server provides a HAL-FORMS document per the contract. For a real client service, add HTTP stub tests to confirm the PUT/PATCH requests produced by the client have the right URI, method, content type, and body.
 
-## Những lỗi thường gặp
+## Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 |---|---|---|
-| Gửi `Accept: application/hal+json` nhưng mong có `_templates` | Server có thể trả HAL không có form metadata | Yêu cầu `application/prs.hal-forms+json` |
-| Giả định template luôn tên `default` | Không chọn được affordance khi có nhiều template | Duyệt `_templates` và chọn theo tên/ý nghĩa |
-| Giả định `target` luôn có mặt | Client không gửi được request dù affordance gắn vào self link | Dùng `self.href` khi `target` vắng mặt |
-| Luôn hard-code PUT | Bỏ qua method do server công bố | Đọc `method` từ template |
-| Luôn giả định JSON | Gửi sai request media type | Đọc `contentType` hoặc dùng default đã thỏa thuận |
-| Gửi toàn bộ document làm body | Lẫn metadata hypermedia vào input nghiệp vụ | Chỉ gửi payload theo các property của template |
-| Coi metadata là validation bảo mật | Request giả mạo có thể vượt qua client | Validate và authorize ở server |
-| Dùng Traverson như form engine | Không xử lý method và input template | Dùng Traverson để điều hướng, tự xử lý `_templates` |
-| Chuyển credential sang target không tin cậy | Có nguy cơ lộ token hoặc cookie | Kiểm tra origin và chính sách credential |
+| Sending `Accept: application/hal+json` while expecting `_templates` | Server may return HAL without form metadata | Request `application/prs.hal-forms+json` |
+| Assuming the template is always named `default` | Cannot select affordances when multiple templates exist | Inspect `_templates` and choose by name/meaning |
+| Assuming `target` is always present | Client fails to send requests even when affordance is on self link | Use `self.href` when `target` is absent |
+| Hardcoding PUT | Ignores the method published by the server | Read `method` from the template |
+| Always assuming JSON | Sends the wrong request media type | Read `contentType` or use the agreed default |
+| Sending the entire document as the body | Mixes hypermedia metadata into business input | Only send a payload matching the template's properties |
+| Treating metadata as security validation | Forged requests can bypass the client | Validate and authorize on the server |
+| Using Traverson as a form engine | Fails to handle methods and input templates | Use Traverson for navigation, handle `_templates` separately |
+| Forwarding credentials to untrusted targets | Risks leaking tokens or cookies | Verify origins and credential policies |
 
-## Quy trình xây dựng HAL-FORMS client
+## HAL-FORMS client Implementation Workflow
 
-1. Cấu hình `WebClient` hoặc `RestTemplate` với Spring HATEOAS hypermedia configurer.
-2. Gửi request với `Accept: application/prs.hal-forms+json`.
-3. Đọc `_links` và `_templates` từ response.
-4. Chọn template theo thao tác mà người dùng hoặc workflow cần thực hiện.
-5. Đọc `method`, `target`, `contentType` và `properties`.
-6. Resolve target nếu là URI tương đối; kiểm tra origin và method trước khi gửi.
-7. Thu thập input, áp dụng metadata cho UI và validation phía client.
-8. Tạo payload chỉ gồm các property được gửi và encode theo content type.
-9. Gửi request, xử lý response thành công hoặc lỗi, rồi tiếp tục điều hướng theo các link mới.
+1. Configure `WebClient` or `RestTemplate` with a Spring HATEOAS hypermedia configurer.
+2. Send requests with `Accept: application/prs.hal-forms+json`.
+3. Read `_links` and `_templates` from the response.
+4. Select the template matching the action the user or workflow needs to perform.
+5. Read `method`, `target`, `contentType`, and `properties`.
+6. Resolve target if it is a relative URI; check origin and method before sending.
+7. Collect inputs, applying metadata for UI rendering and client-side validation.
+8. Build a payload containing only submitted properties and encode according to content type.
+9. Send the request, handle success or error responses, and continue navigating along new links.
 
-## Kết luận
+## Conclusion
 
-HAL-FORMS client đọc `_templates` để khám phá thao tác, method, target, media type và các trường input mà server công bố. Spring HATEOAS hỗ trợ tích hợp client thông qua `HypermediaWebClientConfigurer`, `LinkDiscoverer`, `Traverson` và các configurer cho client/test khác. Client vẫn phải chọn template, tạo giao diện, xây payload và gửi request theo metadata; đồng thời kiểm tra target, bảo vệ credential và xử lý validation ở cả hai phía. Khi điều hướng theo link và submit theo template, client có thể thích ứng tốt hơn với thay đổi endpoint và input của API.
+A HAL-FORMS client reads `_templates` to discover actions, methods, targets, media types, and input fields published by the server. Spring HATEOAS supports client integration via `HypermediaWebClientConfigurer`, `LinkDiscoverer`, `Traverson`, and other client/test configurers. The client still remains responsible for selecting templates, building UIs, constructing payloads, and sending requests according to metadata, while verifying targets, protecting credentials, and handling validation on both sides. By navigating via links and submitting via templates, clients can adapt much more smoothly to changes in API endpoints and inputs.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring HATEOAS Reference – HAL-FORMS](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#mediatypes.hal-forms): cấu trúc template, thuộc tính property, options và affordance.
-- [Spring HATEOAS Reference – Client-side Support](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#client): `Traverson`, `LinkDiscoverer`, `HypermediaWebClientConfigurer`, `WebTestClient` và `RestTemplate`.
-- [HAL-FORMS Specification](https://rwcbook.github.io/hal-forms/): quy tắc định dạng `_templates` và property metadata.
+- [Spring HATEOAS Reference – HAL-FORMS](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#mediatypes.hal-forms): template structure, property attributes, options, and affordances.
+- [Spring HATEOAS Reference – Client-side Support](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#client): `Traverson`, `LinkDiscoverer`, `HypermediaWebClientConfigurer`, `WebTestClient`, and `RestTemplate`.
+- [HAL-FORMS Specification](https://rwcbook.github.io/hal-forms/): formatting rules for `_templates` and property metadata.

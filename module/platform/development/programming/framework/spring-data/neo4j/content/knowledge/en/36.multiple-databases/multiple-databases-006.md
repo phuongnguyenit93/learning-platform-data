@@ -1,42 +1,42 @@
-# Giữ đúng database khi phối hợp repository, template và client
+# Keeping the Right Database When Coordinating Repositories, Templates, and Clients
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Một ứng dụng Spring Data Neo4j (SDN) có thể làm việc với nhiều database trên cùng một Neo4j server hoặc với nhiều Neo4j server khác nhau. Ví dụ, dữ liệu đơn hàng nằm trong database `orders`, dữ liệu kiểm toán nằm trong `audit`, còn dữ liệu phân tích được lưu ở một cụm Neo4j riêng.
+A Spring Data Neo4j (SDN) application can work with multiple databases on the same Neo4j server or with multiple different Neo4j servers. For example, order data resides in the `orders` database, audit data resides in `audit`, and analytics data is stored in a separate Neo4j cluster.
 
-Trong SDN, repository, `Neo4jTemplate` và `Neo4jClient` đều có thể truy cập Neo4j, nhưng mỗi thành phần cần được gắn với đúng `Driver`, database selection và transaction manager. Nếu cấu hình không đồng bộ, một service có thể đọc entity từ database này rồi ghi entity hoặc chạy Cypher sang database khác.
+In SDN, repositories, `Neo4jTemplate`, and `Neo4jClient` can all access Neo4j, but each component must be bound to the right `Driver`, database selection, and transaction manager. If configuration is out of sync, a service might read an entity from one database and then write the entity or execute Cypher against another database.
 
-Bài học này trình bày cách tổ chức các thành phần theo từng database, cách chọn database cố định hoặc theo tenant, cách ánh xạ repository bằng `@EnableNeo4jRepositories`, cách phối hợp template và client trong cùng transaction, và cách kiểm thử để phát hiện truy cập nhầm database.
+This lesson explains how to organize components per database, how to select databases statically or per tenant, how to map repositories with `@EnableNeo4jRepositories`, how to coordinate templates and clients within the same transaction, and how to write tests that catch cross-database mistakes.
 
-## 1. Phân biệt nhiều database và nhiều Neo4j server
+## 1. Distinguishing Multiple Databases from Multiple Neo4j Servers
 
-Trước khi cấu hình, hãy xác định ứng dụng đang kết nối đến nhiều database trên cùng server hay nhiều server độc lập.
+Before configuring, determine whether the application connects to multiple databases on the same server or multiple independent servers.
 
-| Mô hình | Driver | Cách chọn database |
+| Model | Driver | Database Selection Method |
 |---|---|---|
-| Nhiều database trên cùng Neo4j server/cluster | Thường dùng chung một `Driver` | Chọn database khi tạo session thông qua `DatabaseSelectionProvider` |
-| Nhiều Neo4j server/cluster | Mỗi server có một `Driver` tương ứng | Chọn đúng Driver; mỗi Driver vẫn có thể chọn database riêng |
-| Một database dùng chung cho toàn ứng dụng | Một `Driver` | Dùng database mặc định hoặc cấu hình tĩnh |
+| Multiple databases on the same Neo4j server/cluster | Usually share a single `Driver` | Select the database when creating a session via `DatabaseSelectionProvider` |
+| Multiple Neo4j servers/clusters | Each server has its own corresponding `Driver` | Choose the right Driver; each Driver can still select specific databases |
+| Single database shared across the entire application | One `Driver` | Use the default database or static configuration |
 
-`Driver` đại diện cho kết nối đến server/cluster và quản lý connection pool. Database cụ thể được chọn khi mở session. Vì vậy, nếu `orders` và `audit` nằm trên cùng một cluster, không cần tạo hai Driver chỉ vì có hai database. Có thể dùng một Driver và tạo hai nhóm client/template/transaction manager với lựa chọn database riêng.
+`Driver` represents the connection to a server/cluster and manages the connection pool. The specific database is selected when opening a session. Therefore, if `orders` and `audit` live on the same cluster, you do not need to create two Drivers just because there are two databases. You can use one Driver and create two client/template/transaction manager groups with separate database selections.
 
-Nếu hai database nằm trên hai server khác nhau, hãy tạo hai Driver riêng và gắn từng nhóm thành phần với đúng Driver. Không tạo Driver mới cho mỗi request hoặc mỗi thao tác repository.
+If the two databases live on two different servers, create two separate Drivers and bind each component group to the right Driver. Never create a new Driver for each request or each repository operation.
 
-SDN không tự tạo database. Database phải được tạo trước bằng công cụ quản trị, script hoặc migration phù hợp. Tài khoản kết nối cũng cần quyền truy cập vào database đích.
+SDN does not automatically create databases. Databases must be created beforehand using administration tools, scripts, or appropriate migrations. The connecting account also needs access permissions on the target databases.
 
-Khả năng tạo và vận hành nhiều database đồng thời phụ thuộc edition, license và cấu hình Neo4j server. Hãy xác nhận môi trường đích hỗ trợ số database mà ứng dụng cần.
+The ability to create and run multiple databases simultaneously depends on the Neo4j edition, license, and server configuration. Confirm that your target environment supports the number of databases the application needs.
 
-## 2. Ba thành phần cần giữ cùng một database
+## 2. Three Components That Must Stay on the Same Database
 
-Một nhóm truy cập database trong ứng dụng thường có ba thành phần chính:
+A database access group in an application typically has three main components:
 
-- **Repository:** cung cấp các phương thức truy vấn theo tên, custom Cypher và thao tác CRUD.
-- **Neo4jTemplate:** thực hiện các thao tác mapping domain object, tìm kiếm và lưu graph. Repository SDN sử dụng template để thực thi.
-- **Neo4jClient:** chạy Cypher trực tiếp và hỗ trợ parameter binding; client cũng tích hợp với transaction management của Spring.
+- **Repository:** provides derived query methods, custom Cypher, and CRUD operations.
+- **Neo4jTemplate:** performs domain object mapping, lookups, and graph persistence. SDN repositories use the template to execute.
+- **Neo4jClient:** executes Cypher directly and supports parameter binding; the client also integrates with Spring transaction management.
 
-Ngoài ba thành phần trên, cần một **transaction manager** quản lý transaction của đúng database.
+In addition to those three components, you need a **transaction manager** managing transactions for the right database.
 
-Có thể mô hình hóa một nhóm như sau:
+A group can be modeled as follows:
 
 ```mermaid
 flowchart TD
@@ -52,13 +52,13 @@ flowchart TD
     D --> DB[(Database orders)]
 ```
 
-Trong nhóm này, repository được tạo từ `OrdersTemplate`; template sử dụng `OrdersNeo4jClient`; client và transaction manager dùng cùng Driver và cùng database selection provider. Nhờ vậy, query qua repository, template hoặc client có thể tham gia cùng transaction Neo4j.
+In this group, the repository is backed by `OrdersTemplate`; the template uses `OrdersNeo4jClient`; the client and transaction manager use the same Driver and the same database selection provider. As a result, queries via the repository, template, or client can all participate in the same Neo4j transaction.
 
-Khi thêm database `audit`, tạo một nhóm tương ứng với tên bean riêng. Không để repository của `audit` vô tình dùng template mặc định của `orders`, hoặc để client của `audit` tham gia transaction của `orders`.
+When adding the `audit` database, create a corresponding group with distinct bean names. Never let `audit` repositories accidentally fall back to the default `orders` template, or let the `audit` client participate in an `orders` transaction.
 
-## 3. Chọn database tĩnh bằng spring.data.neo4j.database
+## 3. Selecting a Static Database with spring.data.neo4j.database
 
-Nếu toàn bộ ứng dụng chỉ làm việc với một database khác database mặc định, có thể cấu hình trong Spring Boot:
+If the entire application works with only one database other than the default database, you can configure it in Spring Boot:
 
 ```yaml
 spring:
@@ -67,31 +67,31 @@ spring:
       database: orders
 ```
 
-Với cấu hình này, các repository SDN và `Neo4jTemplate` được auto-configure sẽ sử dụng database `orders`. Cấu hình cũng áp dụng cho các thành phần imperative và reactive tương ứng.
+With this configuration, the auto-configured SDN repositories and `Neo4jTemplate` use the `orders` database. The configuration also applies to the corresponding imperative and reactive components.
 
-Đây là cách đơn giản khi ứng dụng chỉ có một database đích. Thuộc tính này không tạo ra hai nhóm repository riêng cho `orders` và `audit`; nó đặt database dùng chung cho hạ tầng SDN được auto-configure.
+This is the simplest approach when the application has only one target database. This property does not create two separate repository groups for `orders` and `audit`; it sets the shared database for the auto-configured SDN infrastructure.
 
-Nếu cần cố định một số repository vào `orders` và một số repository khác vào `audit`, hãy cấu hình các client, template và transaction manager có tên riêng. Nếu cần chọn database theo tenant của từng request, dùng database selection provider động.
+If you need to bind some repositories to `orders` and others to `audit`, configure named clients, templates, and transaction managers. If you need to choose a database per request tenant, use a dynamic database selection provider.
 
-## 4. DatabaseSelectionProvider là gì?
+## 4. What Is DatabaseSelectionProvider?
 
-`DatabaseSelectionProvider` là SPI imperative của SDN, cho biết database nào cần được dùng trước khi repository hoặc template tương tác với Neo4j.
+`DatabaseSelectionProvider` is SDN's imperative SPI that indicates which database should be used before a repository or template interacts with Neo4j.
 
-Có hai cách tạo provider thường dùng:
+There are two common ways to create a provider:
 
 ```java
 import org.springframework.data.neo4j.core.DatabaseSelectionProvider;
 
-// Chọn database cố định.
+// Select a fixed database.
 DatabaseSelectionProvider ordersProvider =
         DatabaseSelectionProvider.createStaticDatabaseSelectionProvider("orders");
 
-// Để Neo4j chọn database mặc định.
+// Let Neo4j choose the default database.
 DatabaseSelectionProvider defaultProvider =
         DatabaseSelectionProvider.getDefaultSelectionProvider();
 ```
 
-Nếu muốn tự quyết định, triển khai provider trả về `DatabaseSelection`:
+If you want custom logic, implement a provider returning `DatabaseSelection`:
 
 ```java
 import org.springframework.data.neo4j.core.DatabaseSelection;
@@ -107,17 +107,17 @@ public class OrdersDatabaseSelectionProvider
 }
 ```
 
-`DatabaseSelection.byName("orders")` chọn database có tên `orders`. `DatabaseSelection.undecided()` biểu thị không chỉ định tên database và để server chọn database mặc định.
+`DatabaseSelection.byName("orders")` selects the database named `orders`. `DatabaseSelection.undecided()` means no database name is specified, leaving the server to choose the default database.
 
-Provider được hỏi trước các tương tác của repository/template. Vì vậy, nếu provider trả về database khác nhau theo từng request, ứng dụng phải quản lý context lựa chọn một cách nhất quán. Đặc biệt, database cần được xác định khi transaction bắt đầu và không thay đổi giữa các thao tác trong transaction đó.
+The provider is consulted before repository/template interactions. Therefore, if the provider returns different databases per request, the application must manage the selection context consistently. In particular, the database must be determined when the transaction starts and must not change between operations within that transaction.
 
-## 5. Tạo nhóm client, transaction manager và template cho database orders
+## 5. Creating a Client, Transaction Manager, and Template Group for the orders Database
 
-Giả sử ứng dụng dùng một Driver được Spring Boot cấu hình sẵn và có hai database `orders`, `audit` trên cùng cluster. Ta tạo nhóm bean riêng cho `orders`.
+Suppose the application uses a Spring Boot-configured Driver and has two databases `orders` and `audit` on the same cluster. We create a dedicated bean group for `orders`.
 
-### Khai báo provider, client, transaction manager và template
+### Declaring provider, client, transaction manager, and template
 
-Đặt các bean sau trong cùng một class cấu hình. Ví dụ dùng một Driver do Spring Boot cung cấp và một database cố định tên `orders`:
+Place the following beans in one configuration class. The example uses a Driver provided by Spring Boot and a fixed database named `orders`:
 
 ```java
 import org.neo4j.driver.Driver;
@@ -177,15 +177,15 @@ public class OrdersNeo4jConfiguration {
 }
 ```
 
-Client được tạo từ Driver dùng chung và provider cố định `orders`. Template dùng client và transaction manager của cùng nhóm. `EntityCallbacks.create(beanFactory)` nạp các callback bean của Spring Data để template giữ được lifecycle callback của entity khi lưu.
+The client is built from the shared Driver and the fixed `orders` provider. The template uses the client and transaction manager from the same group. `EntityCallbacks.create(beanFactory)` loads Spring Data callback beans so the template preserves entity lifecycle callbacks on save.
 
-**Điểm bắt buộc:** `Neo4jClient` và `Neo4jTransactionManager` phải dùng cùng một instance của `DatabaseSelectionProvider`. SDN kiểm tra database được chọn bởi client có khớp database của transaction đang quản lý hay không. Nếu hai provider có thể trả về các database khác nhau, một query có thể bị từ chối khi tham gia transaction.
+**Mandatory requirement:** `Neo4jClient` and `Neo4jTransactionManager` must use the same `DatabaseSelectionProvider` instance. SDN verifies whether the database selected by the client matches the database of the active managed transaction. If two providers can return different databases, a query may be rejected when participating in a transaction.
 
-Nếu ứng dụng không cần tự tạo template, cấu hình mặc định của SDN có thể tạo template cho một database. Khi tự tạo nhiều template, hãy truyền đúng client, mapping context và transaction manager cho từng template.
+If the application does not need custom templates, SDN's default configuration can create a template for a single database. When creating multiple templates manually, pass the matching client, mapping context, and transaction manager to each template.
 
-## 6. Gắn repository vào đúng template và transaction manager
+## 6. Binding Repositories to the Right Template and Transaction Manager
 
-Dùng `@EnableNeo4jRepositories` để chỉ định package repository, template và transaction manager mà package đó sử dụng:
+Use `@EnableNeo4jRepositories` to specify the repository package, template, and transaction manager that the package uses:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -200,27 +200,27 @@ public class OrdersRepositoryConfiguration {
 }
 ```
 
-Hai thuộc tính quan trọng:
+Two key attributes:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| `neo4jTemplateRef` | Tên bean `Neo4jTemplate` được repository sử dụng |
-| `transactionManagerRef` | Tên bean `Neo4jTransactionManager` được repository sử dụng |
+| `neo4jTemplateRef` | Bean name of the `Neo4jTemplate` used by the repositories |
+| `transactionManagerRef` | Bean name of the `Neo4jTransactionManager` used by the repositories |
 
-Nếu không chỉ định, SDN dùng các bean mặc định `neo4jTemplate` và `transactionManager`. Khi có nhiều database, hãy khai báo tường minh để tránh repository gắn nhầm bean mặc định.
+If unspecified, SDN uses the default `neo4jTemplate` and `transactionManager` beans. When multiple databases exist, declare these explicitly to prevent repositories from accidentally binding to default beans.
 
-Nên đặt repository của mỗi database trong package riêng, chẳng hạn:
+Place each database's repositories in a separate package, for example:
 
 ```text
 com.example.orders.repository
 com.example.audit.repository
 ```
 
-Mỗi package có một cấu hình `@EnableNeo4jRepositories` riêng. Cách tổ chức này giúp reviewer nhận biết ngay repository nào thuộc database nào.
+Each package gets its own `@EnableNeo4jRepositories` configuration. This layout makes it immediately clear to reviewers which database each repository belongs to.
 
-## 7. Tạo nhóm tương ứng cho database audit
+## 7. Creating the Corresponding Group for the audit Database
 
-Database `audit` cần provider riêng, nhưng nếu nó nằm trên cùng cluster thì có thể dùng chung Driver. Đặt các bean sau trong một class cấu hình riêng, ví dụ `AuditNeo4jConfiguration`:
+The `audit` database needs its own provider, though if it resides on the same cluster it can share the Driver. Place the following beans in a separate configuration class, such as `AuditNeo4jConfiguration`:
 
 ```java
 import org.neo4j.driver.Driver;
@@ -283,7 +283,7 @@ public class AuditNeo4jConfiguration {
 }
 ```
 
-Cấu hình repository cho `audit`:
+Repository configuration for `audit`:
 
 ```java
 @Configuration
@@ -295,9 +295,9 @@ public class AuditRepositoryConfiguration {
 }
 ```
 
-Sau khi cấu hình, quan hệ bean có thể tóm tắt:
+Once configured, the bean relationships can be summarized as:
 
-| Thành phần | Database orders | Database audit |
+| Component | Database orders | Database audit |
 |---|---|---|
 | Driver | `driver` | `driver` |
 | Selection provider | `ordersDatabaseSelectionProvider` | `auditDatabaseSelectionProvider` |
@@ -306,11 +306,11 @@ Sau khi cấu hình, quan hệ bean có thể tóm tắt:
 | Template | `ordersTemplate` | `auditTemplate` |
 | Repository package | `com.example.orders.repository` | `com.example.audit.repository` |
 
-Khi có nhiều bean cùng kiểu, dùng `@Qualifier` tại mọi điểm injection cần chọn bean cụ thể. Nếu vẫn giữ cấu hình auto-configuration mặc định của Spring Boot, hãy xác định rõ nhóm nào là nhóm mặc định; có thể đánh dấu bean mặc định bằng `@Primary` hoặc tùy biến cấu hình để tránh injection mơ hồ.
+When multiple beans of the same type exist, use `@Qualifier` at every injection point needing a specific bean. If you also keep Spring Boot's default auto-configuration, clearly decide which group is the default; you can mark default beans with `@Primary` or customize configuration to avoid ambiguous injections.
 
-## 8. Gọi repository, template và client trong cùng transaction
+## 8. Calling Repository, Template, and Client in the Same Transaction
 
-Giả sử service cần cập nhật đơn hàng qua repository rồi chạy thêm một câu Cypher trực tiếp để ghi metadata. Hai thao tác phải dùng cùng nhóm `orders`.
+Suppose a service needs to update an order through a repository and then run a direct Cypher statement to record metadata. Both operations must use the same `orders` group.
 
 ```java
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -349,15 +349,15 @@ public class OrderService {
 }
 ```
 
-Service chỉ định `ordersTransactionManager`. Repository được gắn với `ordersTemplate` và `ordersTransactionManager`; client được tạo từ cùng Driver và provider. Do đó, query qua repository và query qua client có thể tham gia cùng transaction.
+The service specifies `ordersTransactionManager`. The repository is bound to `ordersTemplate` and `ordersTransactionManager`; the client is built from the same Driver and provider. Therefore, queries through the repository and queries through the client can participate in the same transaction.
 
-Nếu inject một `Neo4jClient` khác đang chọn database `audit` rồi gọi nó bên trong transaction `orders`, SDN sẽ phát hiện database không khớp. Thiết kế đúng là dùng client `ordersNeo4jClient` cho các thao tác trong transaction `orders`, và client `auditNeo4jClient` trong transaction `audit`.
+If you inject a different `Neo4jClient` configured for the `audit` database and call it inside an `orders` transaction, SDN detects the database mismatch. The proper design is to use `ordersNeo4jClient` for operations inside an `orders` transaction and `auditNeo4jClient` inside an `audit` transaction.
 
-Không mở session trực tiếp bằng Driver rồi giả định session đó tự tham gia transaction Spring. Nếu cần query thô nhưng vẫn muốn tham gia transaction Spring, dùng `Neo4jClient` được cấu hình cùng Driver và provider với transaction manager.
+Do not open a session directly via the Driver and assume it automatically participates in a Spring transaction. If you need raw Cypher while participating in a Spring transaction, use a `Neo4jClient` configured with the same Driver and provider as the transaction manager.
 
-## 9. Khi nào cần nhiều Driver?
+## 9. When Are Multiple Drivers Needed?
 
-Nếu `orders` nằm trên cluster A còn `audit` nằm trên cluster B, mỗi cluster cần một Driver riêng. Khi đó, nhóm bean phải giữ đúng cặp Driver và provider:
+If `orders` lives on cluster A while `audit` lives on cluster B, each cluster needs its own Driver. In that case, each bean group must keep the matching pair of Driver and provider:
 
 ```java
 @Bean("ordersNeo4jClient")
@@ -381,7 +381,7 @@ Neo4jClient auditNeo4jClient(
 }
 ```
 
-Transaction manager tương ứng cũng phải dùng đúng Driver:
+The corresponding transaction manager must also use the right Driver:
 
 ```java
 @Bean("ordersTransactionManager")
@@ -395,15 +395,15 @@ Neo4jTransactionManager ordersTransactionManager(
 }
 ```
 
-Lặp lại cùng nguyên tắc cho `auditTransactionManager`. Không dùng `ordersDriver` với `auditDatabaseSelectionProvider` nếu database `audit` chỉ tồn tại trên cluster khác.
+Apply the same rule to `auditTransactionManager`. Do not use `ordersDriver` with `auditDatabaseSelectionProvider` if the `audit` database only exists on the other cluster.
 
-Một Driver nên được quản lý vòng đời bởi Spring và được tái sử dụng. Driver quản lý pool kết nối và được thiết kế để dùng chung giữa các thread. Không tạo Driver mới cho mỗi request, repository hoặc query.
+A Driver's lifecycle should be managed by Spring and reused. A Driver manages a connection pool and is designed to be shared across threads. Never create a new Driver per request, repository, or query.
 
-## 10. Chọn database động theo tenant
+## 10. Dynamic Database Selection per Tenant
 
-Một số hệ thống dùng cùng mô hình entity cho nhiều tenant, mỗi tenant có một database riêng. Khi đó có thể dùng một `DatabaseSelectionProvider` động thay vì tạo một repository package cho từng tenant.
+Some systems share the same entity model across multiple tenants, with each tenant having its own database. In that case, you can use a dynamic `DatabaseSelectionProvider` instead of creating a repository package per tenant.
 
-Ví dụ minh họa dùng một thành phần `TenantContext` do ứng dụng quản lý:
+Example illustrating an application-managed `TenantContext` component:
 
 ```java
 @Bean
@@ -419,29 +419,29 @@ DatabaseSelectionProvider tenantDatabaseSelectionProvider(
 }
 ```
 
-`TenantDatabaseRegistry` là thành phần ứng dụng ánh xạ tenant ID đã được xác thực sang tên database hợp lệ. Không dùng trực tiếp chuỗi do client gửi trong header hoặc request làm database name. Nếu tenant không tồn tại hoặc không được cấp quyền, provider phải từ chối request thay vì âm thầm chuyển sang database mặc định.
+`TenantDatabaseRegistry` is an application component that maps an authenticated tenant ID to a valid database name. Never use a raw string sent by the client in a header or request directly as the database name. If the tenant does not exist or is unauthorized, the provider must reject the request rather than silently falling back to the default database.
 
-Cùng một provider động này phải được dùng bởi `Neo4jClient` và `Neo4jTransactionManager`. Repository và template dùng nhóm client/manager đó sẽ tự động chọn database theo tenant context.
+This same dynamic provider must be used by both `Neo4jClient` and `Neo4jTransactionManager`. Repositories and templates using that client/manager group will automatically select the database according to the tenant context.
 
-### Giữ tenant ổn định trong một transaction
+### Keeping the Tenant Stable Within a Transaction
 
-Database selection có thể được hỏi ở các điểm tương tác khác nhau. Nếu tenant context thay đổi giữa chừng, ứng dụng có nguy cơ đọc entity từ database A rồi thực hiện thao tác tiếp theo ở database B.
+Database selection can be queried at different interaction points. If the tenant context changes mid-way, the application risks reading an entity from database A and performing the next operation on database B.
 
-Vì vậy:
+Therefore:
 
-1. Xác thực tenant trước khi bắt đầu service transaction.
-2. Gắn tenant vào request/security context có vòng đời rõ ràng.
-3. Không thay đổi tenant context trong khi transaction đang chạy.
-4. Chỉ chuyển tenant ở ranh giới nghiệp vụ mới, sau khi transaction cũ đã hoàn tất.
-5. Không truyền một entity đã đọc từ database A sang template của database B để lưu.
+1. Authenticate the tenant before starting a service transaction.
+2. Bind the tenant to a request/security context with a clear lifecycle.
+3. Never mutate the tenant context while a transaction is running.
+4. Only switch tenants at a new business boundary after the previous transaction has completed.
+5. Never pass an entity read from database A to database B's template to save.
 
-Spring Data Neo4j cảnh báo rõ rằng thay đổi database giữa các lần gọi có thể dẫn đến thiếu dữ liệu, thừa dữ liệu hoặc lưu entity vào sai database. Đây là lỗi nghiêm trọng trong hệ thống multi-tenant.
+Spring Data Neo4j explicitly warns that changing databases between calls can lead to missing data, extra data, or saving entities to the wrong database. This is a critical bug in multi-tenant systems.
 
-## 11. Database selection trong ứng dụng reactive
+## 11. Database Selection in Reactive Applications
 
-Ứng dụng WebFlux hoặc reactive repository dùng SPI riêng là `ReactiveDatabaseSelectionProvider`. Interface này trả về `Mono<DatabaseSelection>`, không phải `DatabaseSelectionProvider` imperative.
+WebFlux applications or reactive repositories use a separate SPI: `ReactiveDatabaseSelectionProvider`. This interface returns `Mono<DatabaseSelection>`, not the imperative `DatabaseSelectionProvider`.
 
-Ví dụ lấy tenant từ reactive security context:
+Example retrieving the tenant from the reactive security context:
 
 ```java
 import org.springframework.data.neo4j.core.DatabaseSelection;
@@ -465,9 +465,9 @@ ReactiveDatabaseSelectionProvider reactiveTenantDatabaseSelectionProvider(
 }
 ```
 
-Trong reactive stack, không đọc tenant bằng `SecurityContextHolder` dựa trên thread-local. Dùng `ReactiveSecurityContextHolder` hoặc context propagation phù hợp để giữ tenant trong Reactor Context.
+In the reactive stack, do not read the tenant using thread-local-based `SecurityContextHolder`. Use `ReactiveSecurityContextHolder` or proper context propagation to keep the tenant in the Reactor Context.
 
-Các thành phần còn lại dùng phiên bản reactive:
+The remaining components use their reactive counterparts:
 
 | Imperative | Reactive |
 |---|---|
@@ -477,172 +477,172 @@ Các thành phần còn lại dùng phiên bản reactive:
 | `Neo4jTransactionManager` | `ReactiveNeo4jTransactionManager` |
 | `@EnableNeo4jRepositories` | `@EnableReactiveNeo4jRepositories` |
 
-`@EnableReactiveNeo4jRepositories` cũng có `neo4jTemplateRef` và `transactionManagerRef`, lần lượt trỏ đến `ReactiveNeo4jTemplate` và `ReactiveNeo4jTransactionManager`. Khi cấu hình nhiều database, áp dụng cùng nguyên tắc đặt tên và ghép cặp như imperative.
+`@EnableReactiveNeo4jRepositories` also has `neo4jTemplateRef` and `transactionManagerRef`, pointing respectively to `ReactiveNeo4jTemplate` and `ReactiveNeo4jTransactionManager`. When configuring multiple databases, apply the same naming and pairing rules as imperative.
 
-## 12. Phân biệt transaction theo database
+## 12. Separating Transactions by Database
 
-Mỗi `Neo4jTransactionManager` được cấu hình cho một Driver và database selection. Nếu có hai database độc lập, hãy xem chúng là hai transaction boundary riêng.
+Each `Neo4jTransactionManager` is configured for one Driver and database selection. If there are two independent databases, treat them as two separate transaction boundaries.
 
-Khi hai nhóm dùng chung một Driver, không lồng một transaction `audit` bên trong transaction `orders` (hoặc ngược lại) trong cùng execution context. SDN đồng bộ transaction native theo Driver và kiểm tra database selection của client trong transaction đang hoạt động. Hãy để transaction thứ nhất kết thúc trước khi bắt đầu transaction ở database kia; với luồng nghiệp vụ cần ghi nhiều database, ưu tiên outbox hoặc một coordinator không giữ transaction ngoài bao trùm cả hai bước.
+When two groups share one Driver, do not nest an `audit` transaction inside an `orders` transaction (or vice versa) within the same execution context. SDN synchronizes native transactions per Driver and checks the client's database selection against the active transaction. Let the first transaction finish before starting a transaction on the other database; for business flows that must write to multiple databases, prefer an outbox or a coordinator without an outer transaction spanning both steps.
 
-Ví dụ:
+Example:
 
 ```java
 @Transactional(transactionManager = "ordersTransactionManager")
 public void updateOrder() {
-    // Các thao tác thuộc database orders.
+    // Operations belonging to the orders database.
 }
 ```
 
 ```java
 @Transactional(transactionManager = "auditTransactionManager")
 public void writeAuditRecord() {
-    // Các thao tác thuộc database audit.
+    // Operations belonging to the audit database.
 }
 ```
 
-Không giả định một annotation `@Transactional` có thể commit hoặc rollback nguyên tử trên nhiều database Neo4j. Transaction manager của `orders` không tự enlist transaction của `audit` vào cùng một transaction phân tán.
+Do not assume a single `@Transactional` annotation can atomically commit or roll back across multiple Neo4j databases. The `orders` transaction manager does not automatically enlist an `audit` transaction into a shared distributed transaction.
 
-Nếu một nghiệp vụ cần ghi cả hai database, hãy thiết kế điều phối rõ ràng:
+If a business operation must write to both databases, design explicit coordination:
 
-- Ghi dữ liệu chính và outbox event trong cùng transaction ở database nguồn.
-- Một worker đọc outbox rồi ghi sang database đích bằng transaction riêng.
-- Dùng event ID ổn định để chống xử lý lặp.
-- Lưu trạng thái xử lý và retry lỗi tạm thời có giới hạn.
-- Nếu bước sau thất bại, dùng retry hoặc hành động bù theo quy tắc nghiệp vụ.
+- Write the primary data and an outbox event in the same transaction on the source database.
+- A worker reads the outbox and writes to the target database in a separate transaction.
+- Use a stable event ID to prevent duplicate processing.
+- Persist processing state and apply bounded retries for transient errors.
+- If a subsequent step fails, use retries or compensating actions per business rules.
 
-Cách này giúp hệ thống phục hồi được khi một database commit thành công còn database kia tạm thời không khả dụng.
+This lets the system recover when one database commits successfully while the other is temporarily unavailable.
 
-Nếu chỉ cần thực hiện hai thao tác độc lập tuần tự, coordinator có thể gọi service ghi `orders` để transaction của nó hoàn tất, sau đó gọi service ghi `audit` để mở transaction riêng. Không đặt `@Transactional` bao ngoài coordinator với một trong hai transaction manager khi hai nhóm cùng dùng một Driver.
+If you only need to perform two independent operations sequentially, a coordinator can call the `orders` write service so its transaction completes, and then call the `audit` write service to open a separate transaction. Do not place an outer `@Transactional` on the coordinator with either transaction manager when both groups share one Driver.
 
-## 13. Entity và ID phải được hiểu trong phạm vi database
+## 13. Entities and IDs Must Be Interpreted Within Database Scope
 
-Hai database có thể chứa entity cùng loại và cùng giá trị ID. Ví dụ, database `orders` và `audit` đều có node với ID nội bộ bằng `42`. Hai node đó là hai thực thể độc lập vì ID chỉ có ý nghĩa trong database tương ứng.
+Two databases can contain entities of the same type and the same ID value. For example, both `orders` and `audit` databases may have a node with internal ID `42`. Those two nodes are two independent entities because IDs are only meaningful within their respective databases.
 
-Không nên:
+Avoid:
 
-- Lấy entity từ `ordersTemplate` rồi lưu bằng `auditTemplate`.
-- Dùng ID của entity trong database A để tìm entity trong database B mà không có khóa nghiệp vụ phù hợp.
-- Giữ entity lâu dài rồi thay đổi tenant/database context trước khi lưu.
-- Giả định cùng một mapping class đồng nghĩa cùng một bản ghi giữa các database.
+- Fetching an entity from `ordersTemplate` and saving it via `auditTemplate`.
+- Using an entity's ID in database A to look up an entity in database B without an appropriate business key.
+- Holding onto an entity and changing the tenant/database context before saving.
+- Assuming the same mapping class implies the same record across databases.
 
-Có thể dùng chung `Neo4jMappingContext` nếu các database dùng cùng mô hình entity và conversion. Nếu mỗi database có tập entity, mapping hoặc conversion khác nhau, có thể khai báo mapping context riêng và chỉ định `neo4jMappingContextRef` cho từng repository group.
+You can share `Neo4jMappingContext` if the databases share the same entity model and conversions. If each database has a different set of entities, mappings, or conversions, declare separate mapping contexts and specify `neo4jMappingContextRef` for each repository group.
 
-Một entity đã được load từ database nào nên được xử lý trong cùng database đó. Nếu cần chuyển dữ liệu giữa database, hãy chuyển DTO hoặc dữ liệu nghiệp vụ có khóa định danh rõ ràng, rồi tạo/cập nhật entity đích qua đúng template.
+An entity loaded from a database should be processed within that same database. If data must move between databases, transfer a DTO or business payload with an explicit identifier, then create/update the target entity through the right template.
 
-## 14. Quản lý database và quyền truy cập
+## 14. Database Management and Access Permissions
 
-SDN chỉ chọn database khi thực hiện truy vấn; nó không tự tạo database hoặc tự cấp quyền cho tài khoản.
+SDN only selects the database when executing queries; it does not auto-create databases or auto-grant permissions to accounts.
 
-Trước khi triển khai, xác nhận:
+Before deploying, confirm:
 
-1. Database đích đã được tạo và ở trạng thái online.
-2. Tài khoản Driver có quyền truy cập database đó.
-3. Các uniqueness constraint, index và schema cần thiết đã được triển khai.
-4. Tên database trong provider khớp với tên thật trên server.
-5. Mỗi nhóm repository được gắn đúng template và transaction manager.
-6. Các truy vấn quản trị hoặc migration chạy bằng tài khoản có quyền phù hợp.
+1. The target database is created and online.
+2. The Driver account has access permissions on that database.
+3. Required uniqueness constraints, indexes, and schemas are deployed.
+4. Database names in providers match actual names on the server.
+5. Each repository group is bound to the right template and transaction manager.
+6. Administrative or migration queries run under an account with appropriate privileges.
 
-Có thể kiểm tra database trên Neo4j bằng lệnh quản trị:
+You can inspect databases in Neo4j using the administration command:
 
 ```cypher
 SHOW DATABASES;
 ```
 
-Việc tạo database và quản lý vòng đời database thường thuộc migration hoặc quy trình vận hành. Không để request người dùng tự tạo database tùy ý.
+Database creation and lifecycle management generally belong to migrations or operational workflows. Never allow user requests to create arbitrary databases.
 
-Với multi-tenant, registry tenant-to-database cần có allowlist. Cũng cần giới hạn quyền của tài khoản Neo4j để một tenant không thể truy cập database không được cấp phép chỉ bằng cách thay đổi tenant ID trong request.
+For multi-tenancy, the tenant-to-database registry needs an allowlist. Also restrict the Neo4j account's privileges so a tenant cannot reach an unauthorized database merely by altering a tenant ID in a request.
 
-## 15. Kiểm thử để phát hiện truy cập nhầm database
+## 15. Testing to Catch Wrong-Database Access
 
-Kiểm thử đơn vị chỉ xác nhận service gọi đúng repository hoặc client được inject. Nó không chứng minh bean đó đang trỏ đến đúng database thật. Cần có integration test với các database riêng biệt.
+Unit tests only verify that a service calls the injected repository or client. They do not prove the bean points to the right real database. Integration tests with separate databases are required.
 
-### Kiểm thử repository và template
+### Testing repositories and templates
 
-1. Chuẩn bị hai database `orders` và `audit`.
-2. Tạo một marker hoặc dữ liệu kiểm thử khác nhau trong từng database.
-3. Gọi `OrderRepository` và xác nhận chỉ đọc dữ liệu `orders`.
-4. Gọi `AuditRepository` và xác nhận chỉ đọc dữ liệu `audit`.
-5. Lưu entity qua từng repository rồi kiểm tra lại đúng database.
-6. Xác nhận cùng một ID ở hai database không làm lẫn dữ liệu.
+1. Prepare two databases `orders` and `audit`.
+2. Create distinct markers or test data in each database.
+3. Call `OrderRepository` and verify it only reads `orders` data.
+4. Call `AuditRepository` and verify it only reads `audit` data.
+5. Save entities via each repository and inspect the corresponding database.
+6. Confirm that sharing the same ID across the two databases does not mix data.
 
-### Kiểm thử Neo4jClient trong transaction
+### Testing Neo4jClient in a transaction
 
-1. Bắt đầu service method với `ordersTransactionManager`.
-2. Đọc hoặc ghi một entity qua `OrderRepository`.
-3. Chạy Cypher qua `ordersNeo4jClient`.
-4. Cố ý phát sinh lỗi để transaction rollback.
-5. Đọc lại dữ liệu và xác nhận cả hai thao tác đều rollback.
+1. Start a service method with `ordersTransactionManager`.
+2. Read or write an entity through `OrderRepository`.
+3. Run Cypher through `ordersNeo4jClient`.
+4. Deliberately throw an error to roll back the transaction.
+5. Re-read the data and confirm both operations rolled back.
 
-Nếu dùng client có provider chọn `audit` trong transaction `orders`, kiểm thử cần xác nhận hệ thống phát hiện database không khớp thay vì ghi nhầm.
+If a client whose provider selects `audit` is used inside an `orders` transaction, tests should verify the system detects the database mismatch rather than writing to the wrong database.
 
-### Kiểm thử tenant routing
+### Testing tenant routing
 
-- Tenant A chỉ đọc/ghi database A.
-- Tenant B chỉ đọc/ghi database B.
-- Tenant không có trong registry bị từ chối.
-- Request không có tenant không được tự động chuyển sang database mặc định nếu nghiệp vụ yêu cầu tenant.
-- Tenant context không thay đổi trong transaction.
-- Với WebFlux, kiểm tra tenant vẫn được giữ khi luồng reactive chuyển scheduler hoặc chạy qua operator bất đồng bộ.
+- Tenant A only reads/writes database A.
+- Tenant B only reads/writes database B.
+- Tenants missing from the registry are rejected.
+- Requests without a tenant do not silently fall back to the default database when business logic requires a tenant.
+- Tenant context does not change during a transaction.
+- With WebFlux, verify the tenant is preserved when the reactive flow switches schedulers or crosses asynchronous operators.
 
-### Kiểm thử transaction giữa nhiều database
+### Testing transactions across multiple databases
 
-Nếu một use case ghi cả `orders` và `audit`, hãy mô phỏng trường hợp database nguồn commit thành công nhưng database đích lỗi. Xác nhận outbox hoặc cơ chế điều phối có thể chạy lại mà không tạo bản ghi audit trùng.
+If a use case writes to both `orders` and `audit`, simulate the source database committing while the target database fails. Verify that the outbox or coordination mechanism can retry without creating duplicate audit records.
 
-## 16. Lỗi thường gặp
+## 16. Common Mistakes
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Mistake | Cause | Fix |
 |---|---|---|
-| Repository luôn đọc database mặc định | Chưa chỉ định database hoặc provider | Cấu hình `spring.data.neo4j.database` hoặc provider |
-| Hai repository dùng nhầm cùng database | Cùng trỏ đến template mặc định | Tạo template riêng và dùng `neo4jTemplateRef` |
-| Repository ghi vào đúng DB nhưng service transaction sai | Không chỉ định transaction manager ở service | Dùng `@Transactional(transactionManager = "...")` |
-| Neo4jClient không tham gia transaction repository | Client dùng Driver hoặc provider khác | Dùng cùng Driver và cùng provider với transaction manager |
-| Lỗi database mismatch trong transaction | Client và transaction manager chọn DB khác nhau | Đồng bộ provider instance và tenant context |
-| Entity đọc từ DB A bị lưu vào DB B | Trộn entity giữa hai database | Giữ entity trong đúng database; chuyển DTO nếu cần |
-| Tạo một Driver cho mỗi database trên cùng server | Nhầm database với server connection | Dùng chung Driver, tạo client/provider riêng |
-| Dùng một Driver cho hai server | Driver trỏ đến một endpoint/cluster | Tạo Driver riêng cho từng server |
-| Tenant không hợp lệ rơi về database mặc định | Provider dùng `undecided()` như fallback tùy tiện | Fail closed khi thiếu hoặc không hợp lệ tenant |
-| Tenant đổi giữa transaction | Database provider trả kết quả khác nhau theo context | Cố định tenant từ đầu đến cuối transaction |
-| Dùng SecurityContextHolder trong reactive flow | Context không gắn với thread hiện tại | Dùng `ReactiveSecurityContextHolder` |
-| Một `@Transactional` được kỳ vọng commit hai DB nguyên tử | Mỗi DB có transaction manager riêng | Dùng outbox, saga hoặc cơ chế bù |
-| SDN không tìm thấy database | Database chưa được tạo hoặc tài khoản thiếu quyền | Tạo database và cấp quyền trước khi chạy |
-| Nhiều bean cùng kiểu gây lỗi injection | Không chỉ định bean cụ thể | Dùng `@Qualifier` và cấu hình bean mặc định rõ ràng |
+| Repository always reads the default database | Database or provider not configured | Configure `spring.data.neo4j.database` or a provider |
+| Two repositories accidentally use the same database | Both point to the default template | Create separate templates and use `neo4jTemplateRef` |
+| Repository writes to the right DB, but service transaction is wrong | Service omits transaction manager | Use `@Transactional(transactionManager = "...")` |
+| `Neo4jClient` does not participate in repository transaction | Client uses a different Driver or provider | Share the same Driver and same provider with the transaction manager |
+| Database mismatch error inside transaction | Client and transaction manager choose different DBs | Synchronize provider instance and tenant context |
+| Entity read from DB A gets saved to DB B | Mixing entities across two databases | Keep entities in their own database; map via DTOs if needed |
+| Creating one Driver per database on the same server | Confusing database with server connection | Share one Driver, create separate clients/providers |
+| Using one Driver for two servers | Driver targets a single endpoint/cluster | Create a separate Driver per server |
+| Invalid tenant falls back to the default database | Provider uses `undecided()` as an arbitrary fallback | Fail closed when tenant is missing or invalid |
+| Tenant changes mid-transaction | Database provider returns different results as context shifts | Keep tenant fixed from start to end of transaction |
+| Using `SecurityContextHolder` in reactive flow | Context is not bound to the current thread | Use `ReactiveSecurityContextHolder` |
+| Expecting one `@Transactional` to commit two DBs atomically | Each DB has its own transaction manager | Use an outbox, saga, or compensation |
+| SDN cannot find the database | Database not created or account lacks permissions | Create the database and grant privileges before running |
+| Multiple beans of the same type cause injection errors | Specific bean not disambiguated | Use `@Qualifier` and define clear default beans |
 
-## 17. Quy trình cấu hình an toàn
+## 17. Safe Configuration Workflow
 
-Khi thêm database mới vào ứng dụng SDN, thực hiện theo thứ tự:
+When adding a new database to an SDN application, follow these steps in order:
 
-1. Xác định database nằm trên server/cluster hiện tại hay server khác.
-2. Nếu cùng server, tái sử dụng Driver; nếu khác server, tạo Driver riêng.
-3. Xác nhận database đã tồn tại và tài khoản có quyền truy cập.
-4. Tạo `DatabaseSelectionProvider` cố định hoặc động.
-5. Tạo `Neo4jClient` dùng đúng Driver và provider.
-6. Tạo `Neo4jTransactionManager` dùng cùng Driver và cùng provider instance.
-7. Tạo `Neo4jTemplate` từ client, mapping context và transaction manager tương ứng.
-8. Gắn repository package bằng `neo4jTemplateRef` và `transactionManagerRef`.
-9. Dùng `@Qualifier` khi inject client, template hoặc Driver có nhiều bean cùng kiểu.
-10. Chỉ định transaction manager ở service boundary.
-11. Kiểm thử repository, template và client đều truy cập đúng database.
-12. Nếu ghi nhiều database, thiết kế outbox hoặc quy trình điều phối riêng.
+1. Determine whether the database is on the current server/cluster or a different server.
+2. If on the same server, reuse the Driver; if on a different server, create a dedicated Driver.
+3. Verify the database exists and the account has access permissions.
+4. Create a static or dynamic `DatabaseSelectionProvider`.
+5. Create `Neo4jClient` using the right Driver and provider.
+6. Create `Neo4jTransactionManager` using the same Driver and the same provider instance.
+7. Create `Neo4jTemplate` from the corresponding client, mapping context, and transaction manager.
+8. Bind repository packages using `neo4jTemplateRef` and `transactionManagerRef`.
+9. Use `@Qualifier` when injecting clients, templates, or Drivers when multiple beans of the same type exist.
+10. Specify the transaction manager at the service boundary.
+11. Test that repositories, templates, and clients all access the right database.
+12. If writing to multiple databases, design an outbox or separate coordination workflow.
 
-## 18. Tự kiểm tra
+## 18. Self-Check
 
-1. Driver của Neo4j đại diện cho server hay database?
-2. Khi nhiều database nằm trên cùng cluster, vì sao thường chỉ cần một Driver?
-3. `DatabaseSelectionProvider` có nhiệm vụ gì?
-4. `spring.data.neo4j.database` ảnh hưởng đến những repository và template nào?
-5. Vì sao một ứng dụng có nhiều database cần nhiều nhóm client/template/transaction manager?
-6. `neo4jTemplateRef` và `transactionManagerRef` được dùng để làm gì?
-7. Vì sao Neo4jClient và Neo4jTransactionManager phải dùng cùng provider instance?
-8. Làm thế nào để một query qua Neo4jClient tham gia transaction của repository?
-9. Vì sao không nên thay đổi tenant/database context giữa transaction?
-10. Reactive application cần dùng SPI nào để chọn database?
-11. Vì sao một transaction manager không tự tạo transaction phân tán trên nhiều database?
-12. Làm thế nào kiểm thử để phát hiện entity bị đọc từ database này nhưng ghi sang database khác?
+1. Does a Neo4j Driver represent a server or a database?
+2. When multiple databases reside on the same cluster, why is usually only one Driver needed?
+3. What is the responsibility of `DatabaseSelectionProvider`?
+4. Which repositories and templates does `spring.data.neo4j.database` affect?
+5. Why does a multi-database application need multiple client/template/transaction manager groups?
+6. What are `neo4jTemplateRef` and `transactionManagerRef` used for?
+7. Why must `Neo4jClient` and `Neo4jTransactionManager` use the same provider instance?
+8. How can a query executed through `Neo4jClient` participate in a repository's transaction?
+9. Why should you not change the tenant/database context mid-transaction?
+10. Which SPI does a reactive application use to select a database?
+11. Why does a single transaction manager not automatically create a distributed transaction across multiple databases?
+12. How do you test to catch an entity being read from one database and written to another?
 
-Hãy cấu hình hai database `orders` và `audit` trên cùng một Neo4j server. Dùng chung một Driver, tạo hai provider, hai client, hai transaction manager và hai template. Gắn hai package repository vào đúng template và transaction manager bằng `@EnableNeo4jRepositories`. Viết một service cập nhật đơn hàng bằng repository và chạy thêm Cypher bằng client trong cùng transaction. Sau đó thử inject nhầm client `audit` vào transaction `orders` để quan sát database mismatch. Cuối cùng kiểm thử tenant routing và mô phỏng use case cần ghi sang cả hai database để xác định cách xử lý khi một phía thất bại.
+Configure two databases `orders` and `audit` on the same Neo4j server. Share one Driver, create two providers, two clients, two transaction managers, and two templates. Bind two repository packages to the right template and transaction manager using `@EnableNeo4jRepositories`. Write a service that updates an order using a repository and runs additional Cypher with a client in the same transaction. Then try injecting the `audit` client into the `orders` transaction to observe the database mismatch. Finally, test tenant routing and simulate a use case writing to both databases to design how failures on one side are handled.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j — FAQ: Multiple databases](https://docs.spring.io/spring-data/neo4j/reference/faq.html)
 - [Spring Data Neo4j — DatabaseSelectionProvider API](https://docs.spring.io/spring-data/neo4j/reference/api/java/org/springframework/data/neo4j/core/DatabaseSelectionProvider.html)

@@ -1,87 +1,87 @@
-# Tenant trong khóa và phòng tránh truy cập chéo dữ liệu
+# Tenant in Keys and Preventing Cross-Tenant Data Access
 
-Trong ứng dụng **Spring Data Cassandra** đa tenant (*multi-tenant*), một lỗi nghiêm trọng là người dùng tenant A đọc, thay đổi hoặc xóa dữ liệu của tenant B chỉ vì biết một định danh bản ghi. Lỗi này thường thuộc nhóm **Broken Object Level Authorization (BOLA/IDOR)**: backend nhận `orderId` do client gửi và truy vấn dữ liệu mà không ràng buộc bản ghi với tenant của người gọi.
+In multi-tenant **Spring Data Cassandra** applications, a critical vulnerability occurs when a user in tenant A can read, modify, or delete tenant B's data merely by knowing a record identifier. This usually falls under **Broken Object Level Authorization (BOLA/IDOR)**: the backend accepts a client-supplied `orderId` and queries data without binding the record to the caller's tenant.
 
-**Đưa `tenant_id` vào khóa chính Cassandra là biện pháp thiết kế dữ liệu quan trọng, nhưng bản thân partition key không phải cơ chế phân quyền.** Cần kết hợp thiết kế bảng theo truy vấn, truy xuất tenant từ ngữ cảnh xác thực đáng tin cậy, kiểm tra quyền trên tầng ứng dụng, bảo vệ mọi đường đọc/ghi và kiểm thử dữ liệu thực.
+**Including `tenant_id` in the Cassandra primary key is an important data-design measure, but the partition key itself is not an authorization mechanism.** You must combine query-driven table design, deriving the tenant from a trusted authentication context, application-layer authorization checks, protecting every read/write path, and testing against real data.
 
-Bài thuộc chương **Bảo mật** của module **SPRING_DATA_CASSANDRA**. Nội dung kết nối entity mapping, `CassandraRepository`, `CassandraTemplate`, Java Driver/CQL với partition key, tính nhất quán, paging, hiệu năng và quản trị dữ liệu trong hệ Cassandra phân tán.
+This article belongs to the **Security** chapter of the **SPRING_DATA_CASSANDRA** module. It connects entity mapping, `CassandraRepository`, `CassandraTemplate`, and Java Driver/CQL with partition keys, consistency, paging, performance, and data governance in a distributed Cassandra system.
 
-## 1. Phân biệt định vị dữ liệu và quyết định quyền truy cập
+## 1. Distinguishing Data Location from Access Decisions
 
-Xét API:
+Consider the API:
 
 ```http
 GET /api/orders/7b8d09fd-42bd-4e60-a3d7-91d5fc1b48d3
 Authorization: Bearer <access-token>
 ```
 
-Giả sử access token hợp lệ cho tenant A; `orderId` thuộc tenant B. Nếu backend chỉ dùng `orderId` để tìm bản ghi, việc token hợp lệ **không bảo đảm người gọi được quyền với đơn hàng đó**.
+Suppose the access token is valid for tenant A, while `orderId` belongs to tenant B. If the backend looks up the record using only `orderId`, having a valid token **does not guarantee the caller is authorized for that order**.
 
-Một luồng an toàn cần có hai bước tách biệt:
+A safe flow requires two distinct steps:
 
-1. **Xác thực và xác định tenant được phép truy cập:** kiểm tra token/session, lấy tenant từ claim hoặc mapping đã được kiểm chứng, kiểm tra membership nếu người dùng thuộc nhiều tenant.
-2. **Phạm vi truy vấn và hành động được giới hạn theo tenant:** ghép tenant hợp lệ vào key/CQL của mọi thao tác, kiểm soát quyền hành động (`read`, `create`, `update`, `delete`) trên tài nguyên.
+1. **Authenticate and determine the authorized tenant:** validate the token/session, derive the tenant from a verified claim or mapping, and verify membership if the user belongs to multiple tenants.
+2. **Scope queries and actions by tenant:** include the valid tenant in keys/CQL across every operation, and enforce action permissions (`read`, `create`, `update`, `delete`) on the resource.
 
 ```text
 Client request + credential
             |
             v
-Authentication: xác minh token / session
+Authentication: verify token / session
             |
             v
-Authorization: actor có quyền trên tenant này?
+Authorization: is actor authorized for this tenant?
             |
             v
 Trusted tenant context
             |
             v
-Service: tenantId + resourceId / bộ lọc
+Service: tenantId + resourceId / filters
             |
             v
 Repository / CassandraTemplate / CqlSession
             |
             v
-CQL WHERE đầy đủ partition key + điều kiện truy vấn hợp lệ
+CQL WHERE with full partition key + valid query predicates
             |
             v
-Chỉ dữ liệu trong tenant scope được phép
+Only data within the authorized tenant scope
 ```
 
-Một hàng không tìm thấy khi truy vấn bằng khóa `(tenant A, orderId của B)` thường là kết quả mong muốn. Tuy nhiên, **không được xem “không tìm thấy” là bằng chứng duy nhất của phân quyền**; vẫn phải xác minh cách tenant được chọn, quyền hành động và mọi đường truy xuất khác.
+Receiving "not found" when querying with key `(tenant A, B's orderId)` is generally the expected outcome. However, **never treat "not found" as the sole proof of authorization**; you must still verify how the tenant was selected, action permissions, and every other access path.
 
-| Cơ chế | Giải quyết | Không tự giải quyết |
+| Mechanism | Addresses | Does Not Solve by Itself |
 | --- | --- | --- |
-| Partition key chứa tenant | Phân chia/định vị dữ liệu theo access pattern, giảm nguy cơ bỏ lọc tenant khi API được thiết kế đúng | Người gọi có được quyền chọn tenant nào? |
-| Spring Security / identity provider | Xác thực actor, kiểm tra claim, vai trò và membership | Cassandra tự ràng buộc mọi query với tenant |
-| Service/repository boundary | Buộc tenant hợp lệ vào mọi thao tác; từ chối truy cập trái phép | Ngăn mọi đoạn CQL chạy trực tiếp nếu có đường bypass |
-| Cassandra RBAC | Phân quyền tài khoản database theo keyspace/table tùy cấu hình | Chính sách row-level tenant bên trong một bảng dùng chung |
-| TLS, secret management, encryption at rest | Bảo vệ đường truyền, credential và dữ liệu lưu trữ | Sửa lỗi BOLA trong API |
-| Kiểm thử đa tenant | Xác minh các đường đọc/ghi/xóa không vượt ranh giới | Thay thế kiểm soát truy cập lúc runtime |
+| Partition key containing tenant | Partitions/locates data by access pattern, reducing the risk of missing tenant filters when the API is designed properly | Which tenant is the caller authorized to choose? |
+| Spring Security / identity provider | Authenticates actor, verifies claims, roles, and memberships | Cassandra automatically binding every query to a tenant |
+| Service/repository boundary | Forces a valid tenant onto every operation; rejects unauthorized access | Stopping arbitrary CQL executed directly if bypass paths exist |
+| Cassandra RBAC | Grants database account permissions by keyspace/table per config | Row-level tenant policies inside a shared table |
+| TLS, secret management, encryption at rest | Protects transport, credentials, and stored data | Fixing BOLA bugs in the API |
+| Multi-tenant testing | Verifies read/write/delete paths do not cross boundaries | Replacing runtime access controls |
 
-**Điểm thiết kế cốt lõi:** tenant là thành phần của *security context* và *data access key*, không chỉ là cột thêm vào để báo cáo.
+**Core design takeaway:** the tenant is part of both the *security context* and the *data access key*, not merely a column added for reporting.
 
-## 2. Chọn mô hình cô lập tenant phù hợp
+## 2. Choosing the Right Tenant Isolation Model
 
-Cassandra không buộc mọi hệ thống multi-tenant dùng một sơ đồ duy nhất. Có ba mô hình thường gặp:
+Cassandra does not force every multi-tenant system into one layout. Three patterns are common:
 
-| Mô hình | Đặc điểm | Ưu điểm | Đánh đổi |
+| Model | Characteristics | Pros | Trade-offs |
 | --- | --- | --- | --- |
-| Chung cluster, chung keyspace/bảng, mỗi hàng mang tenant | Partition key thường có `tenant_id` | Đơn giản để chia sẻ schema, quản lý nhiều tenant, tối ưu vận hành | Cần thực thi chặt tenant scoping ở ứng dụng; tenant nóng có thể gây lệch tải |
-| Chung cluster, keyspace hoặc bảng riêng cho tenant | Dữ liệu tách ở cấp schema | RBAC/database objects dễ tách hơn, một số chính sách retention riêng | Schema/migration/metadata/connection và số lượng đối tượng tăng mạnh khi tenant nhiều |
-| Cluster riêng cho một nhóm tenant | Cô lập hạ tầng và tài nguyên cao hơn | Linh hoạt về capacity, bảo trì và chính sách | Chi phí, vận hành, backup và nâng cấp lớn hơn |
+| Shared cluster, shared keyspace/tables, tenant per row | Partition key usually includes `tenant_id` | Simple to share schemas, manage many tenants, optimize operations | Requires strict tenant scoping in the app; hot tenants can skew load |
+| Shared cluster, separate keyspace or table per tenant | Data separated at schema level | Easier RBAC/database object separation and some per-tenant retention policies | Schemas, migrations, metadata, connections, and object counts grow sharply with many tenants |
+| Dedicated cluster per tenant group | Higher infrastructure and resource isolation | Flexibility for capacity, maintenance, and policies | Higher cost, operations, backup, and upgrade overhead |
 
-Bài tập trung vào **bảng chung có tenant trong khóa**, mô hình phổ biến khi có nhiều tenant và cùng một access pattern. Với yêu cầu cách ly pháp lý, quy mô tenant rất lớn hoặc blast radius nghiêm ngặt, có thể cần keyspace/cluster riêng và đánh giá rủi ro riêng.
+This article focuses on **shared tables with the tenant in the key**, the common model when serving many tenants with the same access pattern. For regulatory isolation, massive tenant scale, or strict blast-radius limits, dedicated keyspaces/clusters and separate risk assessments may be warranted.
 
-Không chọn một tenant làm partition key đơn lẻ cho *mọi* bảng. Cassandra cần thiết kế **theo truy vấn**: bảng tra chi tiết theo ID, bảng liệt kê theo tháng và bảng tra theo trạng thái có thể cần khóa phân vùng khác nhau, nhưng tất cả đều phải giữ tenant scope.
+Do not pick a lone `tenant_id` as the single partition key for *every* table. Cassandra requires **query-driven design**: detail lookup by ID, monthly listing, and status lookup may need different partition keys, yet all must preserve tenant scoping.
 
-## 3. Hai bảng CQL cho hai access pattern khác nhau
+## 3. Two CQL Tables for Two Different Access Patterns
 
-Giả sử sản phẩm quản lý đơn hàng nhiều tenant cần:
+Suppose a multi-tenant order management product needs:
 
-- **Chi tiết:** đọc chính xác đơn theo `tenantId + orderId`.
-- **Danh sách:** liệt kê các đơn trong một tháng, mới nhất trước, tối đa một số hàng/trang.
+- **Detail:** fetch an exact order by `tenantId + orderId`.
+- **List:** list orders within a month, newest first, up to a bounded number of rows/page.
 
-### 3.1. Bảng đọc chi tiết
+### 3.1. Detail Lookup Table
 
 ```sql
 CREATE TABLE orders_by_tenant_id (
@@ -94,9 +94,9 @@ CREATE TABLE orders_by_tenant_id (
 );
 ```
 
-Ở đây, toàn bộ tuple `(tenant_id, order_id)` là **composite partition key**. Mỗi cặp tenant/đơn được định vị như một partition; không có clustering column. Cùng một `order_id` có thể xuất hiện ở hai tenant nhưng vẫn là **hai khóa khác nhau**.
+Here, the entire tuple `(tenant_id, order_id)` is the **composite partition key**. Each tenant/order pair forms a partition; there are no clustering columns. The same `order_id` could appear in two tenants and still remain **two distinct keys**.
 
-Truy vấn đúng:
+Proper query:
 
 ```sql
 SELECT tenant_id, order_id, state, amount, created_at
@@ -105,18 +105,18 @@ WHERE tenant_id = ?
   AND order_id = ?;
 ```
 
-Mẫu truy vấn cần tránh trong ứng dụng dùng bảng này:
+Query pattern to avoid in applications using this table:
 
 ```sql
--- Thiếu tenant_id; không phải đường truy cập chuẩn của schema này.
+-- Missing tenant_id; not a standard access path for this schema.
 SELECT *
 FROM orders_by_tenant_id
 WHERE order_id = ?;
 ```
 
-Cassandra sẽ áp dụng quy tắc restriction của partition key; thiếu thành phần khóa thường khiến truy vấn không hợp lệ hoặc bị thúc đẩy sang cách lọc/quét tốn kém nếu thay schema/index. **Mục tiêu bảo mật không phải trông chờ Cassandra báo lỗi**, mà là thiết kế ứng dụng không bao giờ tạo truy vấn thiếu tenant scope.
+Cassandra enforces partition-key restrictions; omitting a key component normally makes the query invalid or pushes toward expensive filtering/scanning if schemas/indexes change. **The security goal is not waiting for Cassandra to throw an error**, but designing the application so it never constructs queries lacking tenant scope.
 
-### 3.2. Bảng đọc danh sách theo tháng
+### 3.2. Monthly Listing Table
 
 ```sql
 CREATE TABLE orders_by_tenant_month (
@@ -137,7 +137,7 @@ CREATE TABLE orders_by_tenant_month (
 );
 ```
 
-Truy vấn:
+Query:
 
 ```sql
 SELECT order_id, created_at, state, amount
@@ -148,15 +148,15 @@ WHERE tenant_id = ?
 LIMIT ?;
 ```
 
-Thiết kế này vừa giới hạn theo tenant vừa **bucket theo thời gian** để tránh một partition vô hạn khi tenant có nhiều đơn. `created_at` là clustering column cho truy vấn khoảng và thứ tự trong partition.
+This design scopes by tenant while **bucketing by time** to avoid unbounded partitions as a tenant accumulates orders. `created_at` is a clustering column enabling range queries and ordering within the partition.
 
-Không thể giả định “tenant đã ở trong khóa” thì có thể bỏ `month_bucket`: bảng có composite partition key `(tenant_id, month_bucket)`, nên câu truy vấn phải cung cấp đủ thành phần thích hợp. Query muốn trải nhiều tháng cần logic xác định các bucket, giới hạn số query và gộp kết quả đúng.
+You cannot assume "because the tenant is in the key" you can omit `month_bucket`: the table has a composite partition key `(tenant_id, month_bucket)`, so queries must supply the required components. Queries spanning multiple months need logic to determine buckets, bound query count, and merge results accurately.
 
-**Lưu ý an toàn vận hành:** dùng nhiều bảng theo access pattern có thể làm tăng số đường ghi. Một bản ghi đơn hàng có thể xuất hiện trong cả hai bảng; backend cần duy trì nhất quán nghiệp vụ giữa các bảng, xử lý ghi một phần và hiểu rằng Cassandra không tự biến tất cả các thao tác đa bảng thành transaction ACID kiểu cơ sở dữ liệu quan hệ.
+**Operational safety note:** using multiple query-driven tables increases the number of write paths. One order record may appear in both tables; the backend must maintain business consistency across tables, handle partial writes, and recognize that Cassandra does not turn multi-table writes into relational ACID transactions.
 
-## 4. Entity mapping: tenant nằm trong định danh của repository
+## 4. Entity Mapping: Tenant Inside Repository Identity
 
-Với bảng `orders_by_tenant_id`, khai báo Spring Data Cassandra theo một khóa tổng hợp. Ví dụ sau dùng Java 17+, Spring Data Cassandra 4.x; các import chuẩn được rút gọn để tập trung vào mapping.
+For `orders_by_tenant_id`, declare a Spring Data Cassandra composite key. The following example uses Java 17+ and Spring Data Cassandra 4.x; standard imports are abbreviated to focus on mapping.
 
 ```java
 // TenantOrderKey.java
@@ -245,8 +245,8 @@ public class TenantOrder {
     public BigDecimal getAmount() { return amount; }
     public Instant getCreatedAt() { return createdAt; }
 
-    // Bổ sung setters (hoặc constructor mapping thích hợp)
-    // cho mọi trường theo cấu hình Spring Data đang dùng.
+    // Add setters (or appropriate constructor mapping)
+    // for all fields according to your Spring Data configuration.
 }
 ```
 
@@ -258,43 +258,43 @@ public interface TenantOrderRepository
 }
 ```
 
-Phương thức `findById` nay yêu cầu **`TenantOrderKey`**, giúp code dễ nhận ra khóa tenant là một phần không thể thiếu của truy cập chi tiết:
+`findById` now requires **`TenantOrderKey`**, making it obvious in code that the tenant key is an essential part of detail access:
 
 ```java
 repository.findById(new TenantOrderKey(trustedTenantId, orderId));
 ```
 
-Đây là **thiết kế API giúp giảm lỗi**, chưa phải ranh giới bảo mật hoàn chỉnh. Nếu caller có thể tự đưa `tenantId` tùy ý, nó vẫn truy cập được bản ghi tương ứng. Khóa đúng chỉ hữu ích khi `trustedTenantId` thực sự xuất phát từ ngữ cảnh đã được ủy quyền.
+This is an **error-reducing API design**, not yet a complete security boundary. If a caller can pass any arbitrary `tenantId`, it can still access the corresponding record. The composite key only helps when `trustedTenantId` genuinely comes from an authorized context.
 
-### Tránh nhầm lẫn giữa partition key và clustering key
+### Avoiding Confusion Between Partition Key and Clustering Key
 
-Hai định nghĩa sau **không tương đương**:
+The following two definitions are **not equivalent**:
 
 ```sql
--- Cả tenant_id và order_id thuộc một partition key tổng hợp
+-- Both tenant_id and order_id form one composite partition key
 PRIMARY KEY ((tenant_id, order_id))
 
--- tenant_id là partition key; order_id là clustering column
+-- tenant_id is the partition key; order_id is a clustering column
 PRIMARY KEY (tenant_id, order_id)
 ```
 
-Cấu trúc thứ hai gom toàn bộ đơn của tenant vào một partition, có thể tạo partition rất lớn khi tenant tăng trưởng. Vì vậy, ngoài bảo mật, thiết kế khóa phải xét **partition size, hotspot, giới hạn thời gian và truy vấn cần phục vụ**. Việc tenant nằm trong một phần khóa không tự động giải quyết cân bằng tải.
+The second layout puts every order of a tenant into a single partition, which can grow huge as a tenant scales. Therefore, beyond security, key design must consider **partition size, hotspots, time bounds, and required queries**. Putting the tenant in part of the key does not automatically solve load balancing.
 
-## 5. Nguồn tenant đáng tin cậy nằm ở đâu?
+## 5. Where Does a Trusted Tenant Source Come From?
 
-Một API thường nhận `orderId` từ URL hoặc body; nhưng **không nên tin `tenantId` do client tự tuyên bố**, chẳng hạn header `X-Tenant-Id`, query parameter `?tenantId=...` hoặc body `{"tenantId":"..."}`, trừ khi giá trị ấy đã được đối chiếu với quyền của actor.
+An API often receives `orderId` from the URL or body; however, **never trust a client-asserted `tenantId`**, such as an `X-Tenant-Id` header, `?tenantId=...` query parameter, or `{"tenantId":"..."}` body field, unless that value is validated against the actor's permissions.
 
-Nguồn tenant tin cậy có thể là:
+A trusted tenant source can be:
 
-1. Claim trong access token **đã được xác minh chữ ký, issuer, audience, thời hạn và các điều kiện bảo mật cần thiết**.
-2. Session phía server gắn với actor đã đăng nhập, tra membership trong dữ liệu có thẩm quyền.
-3. Context được một gateway tin cậy truyền tới qua kênh xác thực nội bộ và được backend kiểm chứng; không cho phép Internet gửi header tương tự trực tiếp.
+1. A claim inside an access token **whose signature, issuer, audience, expiration, and required security checks have been verified**.
+2. A server-side session bound to the logged-in actor, looking up membership in an authoritative store.
+3. Context forwarded by a trusted gateway over an authenticated internal channel and verified by the backend; never allow Internet clients to supply that header directly.
 
-**Không coi việc parse được JWT là đã xác thực token.** Việc xác minh token phải do cơ chế authentication được cấu hình đúng đảm nhiệm. Một claim `tenant_id` hợp lệ về cú pháp vẫn cần được đối chiếu với mô hình phân quyền thực tế khi người dùng có quyền trên nhiều tenant hoặc token có thể bị thu hồi theo chính sách.
+**Do not treat parsing a JWT as validating the token.** Token verification must be performed by a properly configured authentication mechanism. A syntactically valid `tenant_id` claim still requires verification against real authorization policies when users span multiple tenants or tokens can be revoked per policy.
 
-### Tách nguồn tenant khỏi tham số API
+### Separating the Tenant Source from API Parameters
 
-Định nghĩa một cổng đọc tenant hiện hành:
+Define a port to read the current tenant:
 
 ```java
 public interface CurrentTenant {
@@ -302,10 +302,10 @@ public interface CurrentTenant {
 }
 ```
 
-Ví dụ adapter dùng Spring Security resource server và `JwtAuthenticationToken`:
+Example adapter using Spring Security resource server and `JwtAuthenticationToken`:
 
 ```java
-// JwtCurrentTenant.java — các import được rút gọn
+// JwtCurrentTenant.java — imports abbreviated
 @Component
 public final class JwtCurrentTenant implements CurrentTenant {
 
@@ -317,7 +317,7 @@ public final class JwtCurrentTenant implements CurrentTenant {
         if (!(auth instanceof JwtAuthenticationToken jwtAuth)
                 || !auth.isAuthenticated()) {
             throw new AccessDeniedException(
-                    "Yêu cầu ngữ cảnh xác thực hợp lệ");
+                    "Valid authentication context required");
         }
 
         String tenantClaim =
@@ -325,42 +325,42 @@ public final class JwtCurrentTenant implements CurrentTenant {
 
         if (tenantClaim == null || tenantClaim.isBlank()) {
             throw new AccessDeniedException(
-                    "Không có tenant đã được cấp quyền");
+                    "No authorized tenant present");
         }
 
         try {
             return UUID.fromString(tenantClaim);
         } catch (IllegalArgumentException ex) {
             throw new AccessDeniedException(
-                    "Tenant claim không hợp lệ");
+                    "Invalid tenant claim");
         }
     }
 }
 ```
 
-Ví dụ này giả sử **bộ lọc Spring Security đã xác minh access token** và hệ thống có quy tắc rằng claim `tenant_id` chỉ được identity provider tin cậy phát hành. Nó **không thay thế** cấu hình `oauth2ResourceServer(...).jwt(...)`, kiểm tra issuer/audience hoặc chính sách membership. Cần dùng phiên bản Spring Security và API tương ứng với dự án.
+This example assumes **Spring Security filters have already verified the access token** and system policy guarantees `tenant_id` claims are issued only by a trusted identity provider. It **does not replace** `oauth2ResourceServer(...).jwt(...)` configuration, issuer/audience validation, or membership policies. Use the Spring Security version and APIs matching your project.
 
-Đối với hệ thống cho phép người dùng đổi tenant trong một phiên, có thể nhận `selectedTenantId` trong URL/context nhưng phải kiểm tra:
+For systems allowing users to switch tenants within a session, you may accept `selectedTenantId` in the URL/context, provided you verify:
 
 ```text
 selectedTenantId ∈ allowedTenants(authenticatedActor)
-                  AND actor có quyền hành động tương ứng
+                  AND actor has the corresponding action permission
 ```
 
-Chỉ sau khi xác minh membership và quyền mới tạo **trusted tenant context**. Nếu người dùng không có quyền trên tenant được chọn, yêu cầu phải bị từ chối trước khi thực thi CQL. Không copy ngẫu nhiên `tenantId` từ request vào `SecurityContext`.
+Only after verifying membership and permissions do you construct a **trusted tenant context**. If the user lacks permission for the selected tenant, reject the request before executing CQL. Never blindly copy `tenantId` from the request into `SecurityContext`.
 
-### Bảo vệ context khi xử lý bất đồng bộ
+### Protecting Context Across Asynchronous Processing
 
-`SecurityContextHolder` thường dùng thread-local trong ứng dụng servlet thông thường. Khi chuyển qua `@Async`, executor, callback, Reactor hoặc xử lý message nền, context không mặc định luôn đi theo luồng công việc. Cần dùng cơ chế truyền context được framework hỗ trợ hoặc một đối tượng **TenantScope đã được xác minh**, đồng thời giới hạn vòng đời của scope.
+`SecurityContextHolder` normally uses thread-locals in standard servlet applications. When crossing into `@Async`, executors, callbacks, Reactor, or background message processing, the context does not automatically follow the work. Use framework-supported context propagation or pass a verified **TenantScope** object explicitly, bounding the scope's lifetime.
 
-Không lưu `currentTenantId` trong một field thay đổi được của singleton repository/service: một request có thể ghi đè tenant của request khác, tạo lỗi rò rỉ dữ liệu khó tái hiện.
+Never store `currentTenantId` in a mutable field on a singleton repository/service: one request can overwrite another's tenant, causing hard-to-reproduce data leaks.
 
-## 6. Service là ranh giới bắt buộc tenant scoping
+## 6. The Service Is the Mandatory Tenant Scoping Boundary
 
-Một service đọc/ghi chi tiết đơn hàng có thể chỉ nhận `orderId` và dữ liệu nghiệp vụ từ controller. Nó tự lấy tenant đã xác thực:
+An order read/write service can accept only `orderId` and business payload from the controller, fetching the authenticated tenant itself:
 
 ```java
-// Ví dụ lớp service; lược bỏ import và exception mapping.
+// Example service class; imports and exception mapping omitted.
 @Service
 public final class TenantOrderService {
 
@@ -411,15 +411,15 @@ public final class TenantOrderService {
     }
 }
 
-// DTO không có tenantId do client kiểm soát
+// DTO without client-controlled tenantId
 public record CreateOrderCommand(String state, BigDecimal amount) {}
 public record OrderView(
         UUID orderId, String state, BigDecimal amount, Instant createdAt) {}
 ```
 
-**Đây là ví dụ tập trung vào tenant scoping:** mã sản xuất còn cần validation nghiệp vụ, kiểm tra role/quyền hành động và mapping lỗi phù hợp. Với nghiệp vụ cần biết đối tượng có tồn tại trước khi xóa, có thể đọc theo khóa đã scope trước; cần hiểu rằng kiểm tra rồi xóa không tự tạo tính nguyên tử khi có cập nhật đồng thời.
+**This example focuses on tenant scoping:** production code also needs business validation, role/action permission checks, and appropriate error mapping. When business rules require verifying existence before deletion, read by the scoped key first; note that read-then-delete does not provide atomicity under concurrent updates.
 
-Controller chỉ chuyển ID của đơn hàng:
+The controller passes only the order ID:
 
 ```java
 @RestController
@@ -450,19 +450,19 @@ public final class OrderController {
 }
 ```
 
-Nhờ cách này, các endpoint không có tham số “tenant tùy ý” để vô tình truyền xuống repository. Nhưng **vẫn phải bảo vệ quyền `create`/`delete`**. Ví dụ actor chỉ có quyền xem tenant A thì `requiredTenantId()` trả A vẫn chưa đủ để cho phép xóa; cần kiểm tra `OrderPermission.DELETE` trong authorization layer.
+This way, endpoints expose no "arbitrary tenant" parameter that could accidentally pass straight to the repository. Still, **`create`/`delete` permissions must be protected**. For example, if an actor only has read permission on tenant A, `requiredTenantId()` returning A is not enough to permit deletion; check `OrderPermission.DELETE` in the authorization layer.
 
-### Không trả thông tin giúp dò tài nguyên tenant khác
+### Never Return Details That Help Probe Other Tenants' Resources
 
-Khi tenant A hỏi `orderId` của tenant B, truy vấn khóa `(A, orderId)` không trả dữ liệu. Trả phản hồi nhất quán (thường là `404 Not Found` với resource nằm ngoài phạm vi) giúp tránh tiết lộ tồn tại của đối tượng tenant khác. Đối với hành động chọn một tenant mà actor không có membership, `403 Forbidden` thường phù hợp theo hợp đồng API.
+When tenant A requests tenant B's `orderId`, querying key `(A, orderId)` returns no data. Returning a consistent response (typically `404 Not Found` for out-of-scope resources) avoids disclosing whether an object exists in another tenant. For attempts to select a tenant where the actor lacks membership, `403 Forbidden` is typically appropriate per API contract.
 
-Không phát lộ cho client thông tin “đơn hàng này có tồn tại nhưng thuộc tenant B” khi điều đó không thuộc quyền biết của actor. Logging nội bộ có thể lưu lý do chặn ở mức thích hợp, cần bảo vệ thông tin nhạy cảm và tuân thủ chính sách lưu vết.
+Never tell the client "this order exists, but belongs to tenant B" when the actor is not authorized to know that. Internal logging may record the denial reason at an appropriate level, protecting sensitive data and adhering to audit policies.
 
-## 7. Repository fragment, CassandraTemplate và Java Driver đều phải giữ tenant
+## 7. Repository Fragments, CassandraTemplate, and Java Driver Must All Preserve the Tenant
 
-Không chỉ `CassandraRepository.findById` mới cần bảo vệ. Cùng một codebase có thể có fragment tự viết, `@Query`, `CassandraTemplate`, `CqlSession` hoặc các tác vụ migration/consumer. Mọi đường đi đọc/ghi dữ liệu của tenant phải tuân theo cùng một hợp đồng scope.
+`CassandraRepository.findById` is not the only path needing protection. The same codebase may contain custom fragments, `@Query` methods, `CassandraTemplate`, `CqlSession` calls, or migration/consumer tasks. Every read/write path for tenant data must obey the same scoping contract.
 
-### 7.1. Fragment với tham số tenant tường minh
+### 7.1. Fragments with Explicit Tenant Parameters
 
 ```java
 public interface TenantOrderLookupFragment {
@@ -472,12 +472,12 @@ public interface TenantOrderLookupFragment {
 }
 ```
 
-Tên phương thức làm rõ key cần cả tenant và tài nguyên. **Không đưa fragment này trực tiếp lên controller**; service sẽ truyền `tenantId` từ `CurrentTenant` đã xác minh. Nếu codebase lớn có nguy cơ gọi fragment bằng tenant tùy ý từ nhiều nơi, có thể thay tham số UUID bằng một kiểu `AuthorizedTenantScope` được tạo ở authorization layer và hạn chế quyền tạo đối tượng ấy.
+The method signature makes clear that the key requires both tenant and resource. **Do not expose this fragment directly to controllers**; the service passes `tenantId` from verified `CurrentTenant`. If a large codebase risks callers passing arbitrary tenants from many places, replace the UUID parameter with an `AuthorizedTenantScope` type constructed only in the authorization layer with restricted instantiation.
 
-### 7.2. CQL bằng prepared statement
+### 7.2. CQL with Prepared Statements
 
 ```java
-// TenantOrderLookupFragmentImpl.java — lược bỏ import
+// TenantOrderLookupFragmentImpl.java — imports omitted
 public final class TenantOrderLookupFragmentImpl
         implements TenantOrderLookupFragment {
 
@@ -517,23 +517,23 @@ public final class TenantOrderLookupFragmentImpl
 }
 ```
 
-Câu CQL ràng buộc **đủ composite partition key** và tham số qua bind markers. Prepared statement giúp tránh lỗi nối chuỗi/injection từ giá trị; tuy nhiên **prepared statement không tự xác thực tenant**. Nếu service truyền tenant B cho actor A, truy vấn vẫn có thể trả dữ liệu B.
+The CQL binds the **entire composite partition key** and parameters via bind markers. Prepared statements prevent string-concatenation/injection issues from values; however, **prepared statements do not authenticate the tenant**. If the service passes tenant B for actor A, the query will still return B's data.
 
-CQL thiếu tenant:
+CQL missing the tenant:
 
 ```sql
--- Không sử dụng làm API multi-tenant mặc định:
+-- Do not use as a default multi-tenant API:
 SELECT *
 FROM orders_by_tenant_id
 WHERE order_id = ?
 ALLOW FILTERING;
 ```
 
-`ALLOW FILTERING` không phải biện pháp bảo mật và có thể gây hiệu năng tệ. Nếu bài toán cần tìm mọi tenant theo `orderId` cho nghiệp vụ quản trị, phải thiết kế **một API quản trị được phân quyền riêng**, cùng bảng/access pattern thích hợp và audit đầy đủ; không mở rộng âm thầm quyền của endpoint tenant thông thường.
+`ALLOW FILTERING` is not a security measure and can cause terrible performance. If an administrative workflow genuinely needs to look up `orderId` across tenants, build a **separately authorized administrative API** with its own table/access pattern and full auditing—never silently broaden regular tenant endpoints.
 
-### 7.3. Sử dụng CassandraTemplate/Criteria
+### 7.3. Using CassandraTemplate / Criteria
 
-Với bảng danh sách theo tháng, fragment dùng `CassandraOperations` có thể nhận tenant đã xác minh rồi xây query:
+For the monthly listing table, a fragment using `CassandraOperations` can accept a verified tenant and build a query:
 
 ```java
 public List<TenantMonthOrder> recentForTenant(
@@ -542,7 +542,7 @@ public List<TenantMonthOrder> recentForTenant(
 
     if (tenantId == null || before == null
             || limit < 1 || limit > 100) {
-        throw new IllegalArgumentException("Tham số không hợp lệ");
+        throw new IllegalArgumentException("Invalid parameters");
     }
 
     Query query = Query
@@ -556,41 +556,41 @@ public List<TenantMonthOrder> recentForTenant(
 }
 ```
 
-Giả sử `TenantMonthOrder` đã mapping đúng `orders_by_tenant_month` và `cassandraOperations` là dependency được tiêm. Truy vấn cần kiểm thử thật trên Cassandra để xác nhận khóa và mapping đúng; mock `CassandraOperations` chỉ chứng minh lời gọi Java.
+Assuming `TenantMonthOrder` maps cleanly to `orders_by_tenant_month` and `cassandraOperations` is an injected dependency. Queries must be tested against real Cassandra to verify keys and mappings; mocking `CassandraOperations` only verifies the Java call.
 
-Một lỗi dễ phát sinh khi code tự xây query động:
+A bug that easily appears when building dynamic queries:
 
 ```java
-// Nguy hiểm: tenant filter là một lựa chọn tùy chọn
+// Dangerous: tenant filter is optional
 if (request.tenantId() != null) {
     query = query.and(
             Criteria.where("tenant_id").is(request.tenantId()));
 }
 ```
 
-Đối với dữ liệu yêu cầu tenant scoping, điều kiện tenant phải là **bắt buộc từ trusted context**, không phải tùy chọn do client bật/tắt. Cần tránh cả trường hợp caller truyền `null`, điều kiện bị bỏ qua, hoặc fallback chạy truy vấn rộng với vai trò database có quyền cao.
+For tenant-scoped data, the tenant condition must be **mandatory from a trusted context**, never an optional flag toggled by the client. Prevent cases where a caller passes `null`, skips the filter, or falls back to running a broad query under a privileged database role.
 
-## 8. Các thao tác ghi, cập nhật và xóa cũng có thể vượt tenant
+## 8. Writes, Updates, and Deletes Can Also Cross Tenant Boundaries
 
-Nhiều đội kiểm tra kỹ SELECT nhưng bỏ qua UPDATE/DELETE. Trong Cassandra, thao tác write thường định vị hàng bằng **primary key đầy đủ** và có thể có **upsert semantics**. Một `save(entity)` với `tenantId` sai có nguy cơ ghi bản sao dữ liệu dưới khóa tenant khác, kể cả khi không đọc được bản ghi gốc.
+Many teams audit `SELECT` carefully while overlooking `UPDATE`/`DELETE`. In Cassandra, writes target rows by **full primary key** and generally exhibit **upsert semantics**. A `save(entity)` with the wrong `tenantId` risks writing a duplicate record under another tenant's key, even when the original record cannot be read.
 
-### 8.1. Không tin khóa nằm trong request body
+### 8.1. Never Trust Keys Inside the Request Body
 
-Đoạn sau là anti-pattern:
+The following is an anti-pattern:
 
 ```java
-// Không dùng: client kiểm soát cả tenantId và khóa ghi.
+// Do not use: client controls both tenantId and write key.
 @PostMapping
 public TenantOrder save(@RequestBody TenantOrder entity) {
     return repository.save(entity);
 }
 ```
 
-Thay bằng DTO chỉ chứa các trường mà người gọi được phép cung cấp; backend dựng `TenantOrderKey(trustedTenantId, generatedOrValidatedOrderId)`. Nếu endpoint cập nhật, lấy tenant từ context và ID từ path, **không cho client đổi `tenantId` hoặc khóa chính một cách gián tiếp**.
+Replace it with a DTO containing only fields the caller is permitted to supply; the backend builds `TenantOrderKey(trustedTenantId, generatedOrValidatedOrderId)`. On update endpoints, take the tenant from context and the ID from the path—**never let clients indirectly alter `tenantId` or primary keys**.
 
-### 8.2. Update phải phân biệt tồn tại, quyền và upsert
+### 8.2. Updates Must Distinguish Existence, Permissions, and Upserts
 
-Ví dụ CQL:
+Example CQL:
 
 ```sql
 UPDATE orders_by_tenant_id
@@ -599,7 +599,7 @@ WHERE tenant_id = ?
   AND order_id = ?;
 ```
 
-Câu lệnh đã scope theo tenant, nhưng với Cassandra, write trên khóa chưa tồn tại có thể tạo trạng thái bản ghi mới (upsert). Nếu nghiệp vụ bắt buộc “chỉ cập nhật khi đơn đã tồn tại”, cân nhắc conditional update với `IF EXISTS`:
+The statement is tenant-scoped, yet in Cassandra writing to a nonexistent key can create a new partial row (upsert). If business rules require "update only when the order already exists," consider a conditional update with `IF EXISTS`:
 
 ```sql
 UPDATE orders_by_tenant_id
@@ -609,106 +609,106 @@ WHERE tenant_id = ?
 IF EXISTS;
 ```
 
-`IF EXISTS` dùng cơ chế **lightweight transaction (LWT)**, mang chi phí và yêu cầu vận hành khác read/write thông thường. Nó **không thay thế authorization** và không nên dùng đại trà mà không đánh giá latency, concurrency và consistency. Có thể cần thêm điều kiện trạng thái nghiệp vụ, kiểm tra quyền và chiến lược xử lý tranh chấp.
+`IF EXISTS` uses **lightweight transactions (LWT)**, carrying different cost and operational trade-offs than normal reads/writes. It **does not replace authorization** and should not be used everywhere without evaluating latency, concurrency, and consistency. Additional business-state conditions, permission checks, and contention strategies may be needed.
 
-### 8.3. Delete và background jobs
+### 8.3. Deletes and Background Jobs
 
-`DELETE` cũng phải ràng buộc khóa tenant. Tác vụ hết hạn, đồng bộ, import/export, message consumer hoặc job chạy lịch thường không có HTTP request principal; chúng cần **system tenant scope rõ ràng**, nguồn sự kiện/queue được xác thực, kiểm soát quyền và giới hạn các tenant được xử lý.
+`DELETE` must also bind the tenant key. Expiration jobs, sync workers, imports/exports, message consumers, or scheduled jobs typically lack an HTTP request principal; they need an **explicit system tenant scope**, authenticated event/queue sources, permission checks, and strict limits on which tenants are processed.
 
-Không giả định job “chạy nội bộ” thì tự động được quyền truy cập mọi tenant. Nếu có tác vụ liên tenant thực sự (billing tổng hợp, bảo trì, tuân thủ), hãy tách quyền, đường thực thi, audit và truy vấn khỏi API tenant thông thường.
+Never assume a job "running internally" is automatically entitled to access every tenant. When genuine cross-tenant jobs exist (aggregate billing, maintenance, compliance), isolate their permissions, execution paths, auditing, and queries from normal tenant APIs.
 
-## 9. Phân trang, cache, search và export: các đường rò rỉ ít được để ý
+## 9. Pagination, Caching, Search, and Exports: Easily Overlooked Leak Paths
 
-### 9.1. Paging state không mang quyền truy cập
+### 9.1. Paging State Carries No Access Authorization
 
-Với bảng `orders_by_tenant_month`, endpoint trả cursor cho trang tiếp theo. **Paging state của Cassandra chỉ mô tả tiến độ đọc**, không phải bằng chứng actor được quyền với tenant.
+With `orders_by_tenant_month`, the endpoint returns a cursor for the next page. **Cassandra's paging state only describes read progress**, not proof that the actor is authorized for the tenant.
 
-Khi nhận cursor:
+When receiving a cursor:
 
-1. Xác thực actor và xác định tenant scope hiện tại.
-2. Xác minh cursor do server phát hành, chưa hết hạn, không bị chỉnh sửa.
-3. Đối chiếu cursor với tenant, loại truy vấn, filter, bucket, sort và phiên bản API.
-4. Chỉ sau đó xây lại truy vấn với tenant scope bắt buộc và paging state hợp lệ.
+1. Authenticate the actor and determine the current tenant scope.
+2. Verify the cursor was issued by the server, has not expired, and has not been tampered with.
+3. Validate that the cursor matches the tenant, query type, filters, bucket, sort, and API version.
+4. Only then reconstruct the query with mandatory tenant scope and valid paging state.
 
-Một thiết kế thường dùng là token cursor có chữ ký/MAC hoặc tham chiếu opaque tới state được lưu trên server. Không cho client tùy ý thay tenant trong cursor, và không tin rằng paging state driver tự ngăn chuyển giữa tenant. Nếu user mất membership sau khi có cursor, request trang sau phải kiểm tra lại quyền.
+A common design is a signed/MAC-protected cursor token or an opaque reference to server-stored state. Never let clients arbitrarily swap the tenant in a cursor, and never assume the driver's paging state prevents switching tenants. If a user loses membership after receiving a cursor, the next-page request must re-check authorization.
 
-Cassandra paging có giới hạn khi dữ liệu thay đổi đồng thời; **không mặc định cung cấp snapshot bất biến** qua nhiều trang. Bộ test phải nêu rõ cam kết của API về tính ổn định và trùng/lặp trong trường hợp có ghi/xóa.
+Cassandra paging has limitations under concurrent writes; **it does not guarantee an immutable snapshot** across pages. Tests must document API guarantees regarding stability and duplicates/omissions during concurrent writes or deletes.
 
-### 9.2. Cache key phải chứa tenant
+### 9.2. Cache Keys Must Include the Tenant
 
-Một lỗi nguy hiểm:
+A dangerous bug:
 
 ```java
-// Sai nếu orderId có thể trùng hoặc thuộc tenant khác
+// Wrong if orderId can collide or belong to another tenant
 @Cacheable(cacheNames = "orders", key = "#orderId")
 public OrderView get(UUID orderId) { ... }
 ```
 
-Nếu cache dùng chung, tenant B có thể nhận object đã cache cho tenant A khi key trùng hoặc khi đường cache bỏ qua authorization. Có thể bọc cache ở method nhận trusted tenant rõ ràng:
+With a shared cache, tenant B could receive an object cached for tenant A if keys collide or if the cache path bypasses authorization. Wrap caching on a method accepting an explicit trusted tenant:
 
 ```java
 @Cacheable(
     cacheNames = "orders",
     key = "#tenantId.toString() + ':' + #orderId.toString()")
 public OrderView loadScoped(UUID tenantId, UUID orderId) {
-    // Chỉ gọi từ service đã xác minh tenantId.
+    // Call only from a service that has verified tenantId.
     ...
 }
 ```
 
-Đảm bảo chính sách invalidation cập nhật đúng cache key khi sửa/xóa. Cache scoped vẫn không tự quyết định quyền: actor phải được kiểm tra trước khi đọc cache, kể cả khi data đã có sẵn.
+Ensure invalidation policies evict the exact scoped cache key on updates/deletes. Scoped caching still does not decide permissions: the actor must be authorized before reading from cache, even on a cache hit.
 
-### 9.3. Batch, report và tìm kiếm toàn văn
+### 9.3. Batches, Reports, and Full-Text Search
 
-Bảng tìm kiếm theo `state` hoặc `event_type` thường được denormalize hoặc chuyển sang search engine. **Index/search engine cũng phải nhận và áp dụng tenant filter được xác minh**, không chỉ Cassandra table gốc. Report/export thường có nguy cơ lớn vì trả nhiều dữ liệu; cần tenant scope ở mọi truy vấn, giới hạn số bản ghi, streaming/paging an toàn và kiểm tra quyền tải xuống file xuất.
+Lookup tables by `state` or `event_type` are often denormalized or synced to a search engine. **Indexes/search engines must also receive and enforce verified tenant filters**, not just the source Cassandra table. Reports and exports carry high risk because they return bulk data; enforce tenant scoping in every query, cap record counts, stream/page safely, and check download authorization on exported files.
 
-Nếu API `GET /orders/count` hoặc analytics tổng hợp quên điều kiện tenant, nó có thể lộ metadata/tổng lượng hoạt động của tenant khác ngay cả khi không lộ chi tiết từng đơn.
+If a `GET /orders/count` or aggregate analytics endpoint omits the tenant predicate, it can leak metadata or activity volumes of other tenants even without exposing individual order details.
 
-## 10. Role Cassandra, network và secret management
+## 10. Cassandra Roles, Network, and Secret Management
 
-Bảo mật tầng ứng dụng và bảo mật database cần bổ trợ nhau.
+Application-layer security and database security reinforce each other.
 
-- **Authentication/authorization của Cassandra:** cấu hình xác thực và RBAC theo phiên bản, tạo role riêng cho ứng dụng, chỉ cấp quyền keyspace/table cần thiết. Không dùng tài khoản superuser cho ứng dụng thường ngày.
-- **Giới hạn network:** chỉ service/host được phép mới truy cập cluster; kiểm soát đường kết nối nội bộ.
-- **Mã hóa truyền tải:** bật và xác minh TLS cho kết nối driver ↔ Cassandra theo chính sách, xác minh chứng chỉ, không bỏ kiểm tra certificate/hostname tùy tiện.
-- **Credential/secrets:** dùng secret manager hoặc biến môi trường được quản lý, xoay vòng credential, không hard-code mật khẩu trong repository hay log.
-- **Mã hóa dữ liệu lưu trữ:** chọn cơ chế phù hợp (storage/volume/managed platform và yêu cầu pháp lý), bảo vệ backup/snapshot và quyền truy cập tập tin.
-- **Query/audit logging:** ghi các sự kiện từ chối quyền, thao tác nhạy cảm và correlation ID, nhưng tránh log raw token, credential, PII hoặc payload của khách hàng.
+- **Cassandra authentication/authorization:** configure authentication and RBAC per version, create dedicated application roles, and grant only required keyspace/table permissions. Never use superuser accounts for everyday applications.
+- **Network restrictions:** allow only authorized services/hosts to reach the cluster; control internal connection paths.
+- **Transport encryption:** enable and verify TLS for driver ↔ Cassandra connections per policy, validating certificates without arbitrarily disabling certificate/hostname checks.
+- **Credentials/secrets:** use a secret manager or managed environment variables, rotate credentials, and never hardcode passwords in repositories or logs.
+- **Encryption at rest:** choose appropriate mechanisms (storage/volume/managed platform and compliance requirements), protecting backups/snapshots and file access.
+- **Query/audit logging:** log permission denials, sensitive actions, and correlation IDs while keeping raw tokens, credentials, PII, and customer payloads out of logs.
 
-**Cassandra RBAC thông thường hoạt động ở cấp role/resource như keyspace/table, không tự áp đặt hàng rào tenant theo từng partition trong một bảng chung.** Nếu tất cả tenant dùng cùng tài khoản database và cùng bảng, trách nhiệm giới hạn tenant thuộc về các tầng ứng dụng/authorization và thiết kế API. Với yêu cầu người dùng kết nối trực tiếp CQL và được cách ly ở DB layer, cần phân tích một mô hình cô lập khác.
+**Standard Cassandra RBAC operates at the role/resource level such as keyspaces/tables, and does not automatically enforce per-partition tenant barriers inside a shared table.** When all tenants share one database account and shared tables, tenant isolation is the responsibility of the application/authorization layers and API design. If users connect directly via CQL and require DB-level isolation, evaluate a different isolation model.
 
-### Quy tắc cho hệ thống đa service
+### Rules for Multi-Service Systems
 
-Một service gọi service khác có thể chuyển token end-user, sử dụng token trao đổi có phạm vi hạn chế hoặc một service identity được cấp quyền cụ thể. **Không chấp nhận “tenant_id” do service phía trước gửi như một chuỗi tự do** nếu backend không thể xác minh nguồn và quyền tương ứng. Mỗi hop phải có hợp đồng tin cậy, kiểm soát truy cập và dấu vết audit rõ ràng.
+Service-to-service calls may forward end-user tokens, use scoped exchanged tokens, or authenticate with explicit service identities. **Never accept a `"tenant_id"` sent by an upstream service as an unverified string** if the backend cannot verify its source and corresponding permissions. Every hop needs an explicit trust contract, access control, and audit trail.
 
-## 11. Tính nhất quán của bảng nhiều tenant có liên quan đến bảo mật
+## 11. Consistency in Multi-Tenant Tables Related to Security
 
-Cassandra là cơ sở dữ liệu phân tán; consistency level của read/write ảnh hưởng khả năng quan sát thay đổi gần đây. Tuy nhiên, **consistency không thay thế authorization**:
+Cassandra is a distributed database; read/write consistency levels affect how quickly recent changes become visible. However, **consistency does not replace authorization**:
 
-- `LOCAL_QUORUM` hoặc `LOCAL_ONE` quyết định số replica tham gia phản hồi trong local datacenter theo cấu hình; không quyết định actor có quyền đọc tenant nào.
-- Đọc dữ liệu không cập nhật kịp có thể khiến service áp dụng quyết định cũ nếu membership/permission chỉ được lưu trong Cassandra rồi cache hoặc đọc ở consistency không phù hợp.
-- Thu hồi quyền người dùng cần thiết kế riêng: token hết hạn, membership invalidation, cache TTL, phiên bản quyền hoặc kiểm tra trực tuyến tùy mức độ nhạy cảm.
-- Denormalization đa bảng có thể tạm thời không đồng bộ. Vì vậy, đừng dựa vào một bản sao read model đang trễ làm nguồn duy nhất cho quyền truy cập nhạy cảm.
+- `LOCAL_QUORUM` or `LOCAL_ONE` controls how many replicas participate within the local datacenter per configuration; it does not decide which tenant an actor can read.
+- Reading stale data can cause a service to enforce outdated decisions if memberships/permissions are stored only in Cassandra and cached or read at insufficient consistency.
+- Revoking user access requires dedicated design: token expiration, membership invalidation, cache TTLs, permission versioning, or online checks depending on sensitivity.
+- Multi-table denormalization can lag temporarily. Therefore, never rely on a lagging read-model replica as the sole source of truth for sensitive access decisions.
 
-**Ví dụ:** người dùng vừa bị loại khỏi tenant A nhưng token cũ vẫn còn `tenant_id=A`. Nếu backend chỉ tin claim còn hiệu lực và chính sách yêu cầu thu hồi tức thời, người dùng vẫn có thể truy cập cho tới khi token hết hạn. Cần cơ chế thu hồi hoặc đối chiếu membership theo yêu cầu bảo mật; việc đưa tenant vào partition key không giải quyết tình huống này.
+**Example:** a user was just removed from tenant A, yet an older token still carries `tenant_id=A`. If the backend trusts valid claims blindly while policy requires immediate revocation, the user can keep accessing data until the token expires. You need revocation or live membership verification per security requirements; placing the tenant in the partition key does not solve this scenario.
 
-## 12. Kiểm thử thực tế với ít nhất hai tenant
+## 12. Real Testing with at Least Two Tenants
 
-Unit test mock repository kiểm tra service có dựng khóa đúng, nhưng không xác nhận entity mapping, CQL hay partition key trên Cassandra. Dùng **Cassandra thực/Testcontainers** cho integration test, đồng thời kiểm thử HTTP/Spring Security cho ranh giới xác thực.
+Unit tests mocking repositories check whether the service builds the right key, but do not verify entity mapping, CQL, or partition keys in Cassandra. Use **real Cassandra / Testcontainers** for integration tests, alongside HTTP/Spring Security tests for authentication boundaries.
 
-### 12.1. Bộ dữ liệu thử chủ đích
+### 12.1. Intentional Test Dataset
 
-Tạo hai tenant khác nhau, cố ý dùng **cùng `orderId`** để bắt lỗi thiếu scope:
+Create two distinct tenants intentionally sharing the **same `orderId`** to catch missing scope bugs:
 
-| Bản ghi | tenant_id | order_id | state |
+| Record | tenant_id | order_id | state |
 | --- | --- | --- | --- |
 | A | `tenantA` | `sameOrderId` | `CREATED` |
 | B | `tenantB` | `sameOrderId` | `CANCELLED` |
 | A2 | `tenantA` | `anotherOrderId` | `PAID` |
 
-Nếu repository truy vấn bằng khóa tenant đúng, tenant A nhìn thấy trạng thái `CREATED` cho `sameOrderId`, tenant B nhìn thấy `CANCELLED`. Nếu API trả cache theo mỗi `orderId` mà thiếu tenant, bộ test này dễ bắt lỗi.
+If the repository queries with the right tenant key, tenant A sees `CREATED` for `sameOrderId`, while tenant B sees `CANCELLED`. If an API caches solely by `orderId` without tenant scoping, this dataset catches the bug immediately.
 
-Ví dụ phác thảo integration test (sau khi cấu hình schema, Spring Data repository thực và container Cassandra):
+Sketch of an integration test (after configuring schema, real Spring Data repository, and Cassandra container):
 
 ```java
 @Test
@@ -737,28 +737,28 @@ void compositeKeyPhanBietHaiTenantCungOrderId() {
 }
 ```
 
-Test này chứng minh **khóa và mapping trên Cassandra thực**; nó chưa chứng minh JWT/role đã được xác minh. Cần test riêng ở tầng service/API khi actor tenant A gửi ID của tenant B hoặc cố đổi header/body/cursor.
+This test proves **keys and mappings work against real Cassandra**; it does not yet prove JWT/role validation. Add separate service/API tests where a tenant A actor sends tenant B's ID or attempts to alter headers/body/cursors.
 
-### 12.2. Ma trận kiểm thử chống truy cập chéo
+### 12.2. Cross-Tenant Prevention Test Matrix
 
-| Tình huống | Thiết lập | Kỳ vọng |
+| Scenario | Setup | Expected Outcome |
 | --- | --- | --- |
-| Đọc đúng tenant | Token A, ID thuộc A | Đọc thành công khi actor có quyền `read` |
-| Đọc ID tenant khác | Token A, ID chỉ thuộc B | Không trả dữ liệu B, không lộ B có bản ghi |
-| Hai tenant trùng ID | Token A/B, cùng `orderId` | Mỗi tenant nhận bản ghi riêng của mình |
-| Ghi với tenant giả mạo | Token A, body có `tenantId=B` | Từ chối field hoặc bỏ qua; bản ghi chỉ thuộc tenant A |
-| Cập nhật/xóa tenant khác | Token A, ID thuộc B | Bản ghi B không đổi |
-| Đổi tenant qua header/query | Token A, `X-Tenant-Id=B` | Không chuyển scope nếu actor chưa được ủy quyền |
-| Tenant membership hết hiệu lực | Token/session cũ cho A | Quyết định theo chính sách thu hồi quyền đã định |
-| Danh sách theo bucket | Token A, nhiều tháng và nhiều tenant | Không trộn hàng B trong mọi trang/bucket |
-| Cursor đổi tenant | Cursor của A dùng từ B | Từ chối, không lộ dữ liệu A |
-| Cache dùng chung | Hai tenant trùng ID | Cache không trả nhầm object |
-| Export/report/search | Token A, truy vấn số lượng lớn | Chỉ dữ liệu A hoặc đúng tập quyền được cấp |
-| Async/background job | Event có tenant và actor/service identity | Job chỉ truy cập tenant được phép, context không bị rò giữa task |
+| Read own tenant | Token A, ID belonging to A | Succeeds when actor has `read` permission |
+| Read another tenant's ID | Token A, ID belonging only to B | Does not return B's data or disclose B's record exists |
+| Two tenants with colliding IDs | Token A/B, same `orderId` | Each tenant receives only its own record |
+| Write with spoofed tenant | Token A, body has `tenantId=B` | Field rejected or ignored; record belongs solely to tenant A |
+| Update/delete another tenant | Token A, ID belonging to B | B's record remains unchanged |
+| Switch tenant via header/query | Token A, `X-Tenant-Id=B` | Does not switch scope unless actor is authorized |
+| Revoked tenant membership | Old token/session for A | Enforced per defined revocation policy |
+| Bucketed listing | Token A, multiple months and tenants | No rows from B mixed into any page/bucket |
+| Cursor swapped across tenants | A's cursor used by B | Rejected; never leaks A's data |
+| Shared cache | Two tenants with same ID | Cache never returns the wrong tenant's object |
+| Export/report/search | Token A, bulk query | Only A's data or authorized scope |
+| Async/background job | Event with tenant and actor/service identity | Job accesses only authorized tenant; context never leaks across tasks |
 
-### 12.3. Unit test kiểm tra nguồn tenant
+### 12.3. Unit Test Verifying the Tenant Source
 
-Với service dùng `CurrentTenant`, mock cả `repository` và `currentTenant` để xác nhận:
+For a service using `CurrentTenant`, mock both `repository` and `currentTenant` to confirm:
 
 ```java
 @Test
@@ -786,65 +786,65 @@ void serviceLuonDungTenantDaXacThuc() {
 }
 ```
 
-Ví dụ giả sử `OrderNotFoundException` là exception ứng dụng đã định nghĩa. Nếu thiếu `equals/hashCode` trong `TenantOrderKey`, lời gọi `verify` với khóa mới có thể thất bại dù hai đối tượng mang cùng các trường: đây cũng là lý do khóa entity cần có equality đúng.
+The example assumes `OrderNotFoundException` is an application-defined exception. Without `equals/hashCode` on `TenantOrderKey`, `verify` with a new key instance may fail even with identical fields—another reason entity keys need proper equality.
 
-Test mock trên **không thay thế** test Spring Security: trong API test, cần mô phỏng token/role hợp lệ và không hợp lệ hoặc dùng cơ chế cấp token thử thực sự, kiểm tra security chain có validate issuer/audience và membership. Nếu test thay toàn bộ security filter bằng principal giả, nó chỉ chứng minh controller/service xử lý principal ấy.
+Mock tests above **do not replace** Spring Security tests: in API tests, simulate valid and invalid tokens/roles or use real test token issuance, verifying the security chain validates issuer/audience and membership. If tests replace the entire security filter with a mock principal, they only prove the controller/service handles that principal.
 
-## 13. Kịch bản tấn công và lỗi triển khai thường gặp
+## 13. Common Attack Scenarios and Implementation Bugs
 
-### Trường hợp 1 — IDOR qua findById
+### Case 1 — IDOR via findById
 
-Một API lấy ID theo URL và đọc bảng có khóa chỉ gồm `order_id`, rồi trả bản ghi mà không xác minh tenant. Actor A đoán hoặc có được ID của B sẽ đọc được. **Khắc phục:** kiểm tra quyền tài nguyên và/hoặc thiết kế query luôn có tenant scope đáng tin cậy, kiểm thử BOLA.
+An API reads an ID from the URL and queries a table keyed solely by `order_id`, returning the record without checking tenant. Actor A guesses or obtains B's ID and reads it. **Fix:** check resource permissions and/or design queries to always include a trusted tenant scope, and test for BOLA.
 
-### Trường hợp 2 — Tenant header tự do
+### Case 2 — Free-Form Tenant Header
 
-Gateway gắn `X-Tenant-Id`, nhưng backend cũng cho Internet gửi header đó và dùng trực tiếp để lọc. Actor thay header là đổi phạm vi query. **Khắc phục:** chỉ lấy context qua cơ chế xác thực được backend tin cậy; ràng buộc mạng/gateway; đối chiếu actor membership.
+A gateway sets `X-Tenant-Id`, yet the backend also accepts that header from the Internet and uses it directly to filter. An actor changes the header to switch query scope. **Fix:** obtain context only through backend-trusted authentication; lock down network/gateway boundaries; cross-check actor membership.
 
-### Trường hợp 3 — Danh sách có tenant filter nhưng detail thì không
+### Case 3 — Listing Filters by Tenant, Detail Does Not
 
-`findRecentByTenantId(...)` an toàn nhưng `findByOrderId(...)` không có tenant. Tester chỉ kiểm tra màn danh sách nên bỏ qua endpoint chi tiết. **Khắc phục:** rà soát tất cả read path và mutation path, đánh dấu API tenant-scoped; viết kiểm thử cross-tenant cho từng route.
+`findRecentByTenantId(...)` is safe, yet `findByOrderId(...)` omits the tenant. QA checks only the list screen and misses the detail endpoint. **Fix:** audit all read and mutation paths, annotate tenant-scoped APIs, and write cross-tenant tests for every route.
 
-### Trường hợp 4 — Background job giữ tenant cũ
+### Case 4 — Background Job Retains Stale Tenant
 
-Service singleton lưu `currentTenantId` trong field thay đổi được; hai request đồng thời ghi đè nhau. **Khắc phục:** dùng request/security context phù hợp hoặc scope immutable cho từng tác vụ; không dùng mutable global tenant state.
+A singleton service stores `currentTenantId` in a mutable field; two concurrent requests overwrite each other. **Fix:** use proper request/security context propagation or an immutable per-task scope; never use mutable global tenant state.
 
-### Trường hợp 5 — Cursor hoặc cache không gắn tenant
+### Case 5 — Unscoped Cursor or Cache
 
-Trang 1 an toàn, nhưng API cho dùng paging state của tenant khác hoặc cache theo `orderId`. **Khắc phục:** cursor/cached data phải gắn tenant, bộ lọc và quyền đã xác minh; test trùng ID/cursor giữa hai tenant.
+Page 1 is secure, yet the API accepts another tenant's paging state or caches by `orderId`. **Fix:** bind cursors/cached entries to tenant, filters, and verified permissions; test colliding IDs/cursors across two tenants.
 
-### Trường hợp 6 — Query phân quyền dựa vào bảng read model bị trễ
+### Case 6 — Authorization Queries Relying on a Lagging Read Model
 
-Membership vừa bị thu hồi nhưng bảng denormalized hoặc cache chưa đồng bộ. **Khắc phục:** coi quyền là nguồn quyết định có yêu cầu consistency và freshness riêng; dùng thời hạn token, kiểm tra cập nhật hoặc invalidation theo chính sách.
+Membership was just revoked, yet a denormalized table or cache is out of sync. **Fix:** treat permissions as decision data with dedicated consistency and freshness requirements; use token lifetimes, live checks, or policy-driven invalidation.
 
-### Trường hợp 7 — Tin rằng Cassandra native user sẽ cách ly từng tenant
+### Case 7 — Assuming Cassandra Native Users Isolate Tenants
 
-Ứng dụng dùng chung một database role được cấp `SELECT` bảng chứa mọi tenant. Actor B khai thác một API chạy CQL tùy ý hoặc service nội bộ quên scope sẽ chạm được dữ liệu khác. **Khắc phục:** giới hạn quyền chạy CQL, không cấp query-console đa tenant cho end user, dùng API có kiểm tra quyền; cân nhắc keyspace/cluster riêng khi yêu cầu DB-level isolation.
+The application shares one database role granted `SELECT` on a multi-tenant table. Actor B exploits an arbitrary-CQL API or an internal service missing scope checks and reaches other data. **Fix:** restrict CQL execution rights, never expose multi-tenant query consoles to end users, enforce checks in APIs, and consider separate keyspaces/clusters when DB-level isolation is required.
 
-## 14. Checklist thiết kế và review bảo mật
+## 14. Security Design and Review Checklist
 
-- [ ] Mọi bảng dùng chung tenant có access pattern và partition key được thiết kế có chủ đích; tenant scope xuất hiện trong mọi đường đọc phù hợp.
-- [ ] Tenant được lấy từ identity/session hoặc membership đáng tin cậy; request header/body/query không tự cấp quyền.
-- [ ] Repository ID và custom CQL yêu cầu tenant, các fragment/Template/Driver không có đường query bỏ tenant scope.
-- [ ] Tất cả **read, create, update, delete, count, search, export và background job** áp dụng cùng nguyên tắc tenant isolation.
-- [ ] Có kiểm tra **quyền hành động** ngoài việc xác định tenant.
-- [ ] Entity được dựng từ tenant backend cấp, không cho client đổi partition key.
-- [ ] Cache key, paging cursor, message và file xuất đều ràng buộc tenant.
-- [ ] Khi actor thuộc nhiều tenant, việc đổi tenant đòi hỏi kiểm tra membership/quyền; thu hồi quyền có chính sách freshness.
-- [ ] Database role được cấp ít quyền nhất, TLS/secrets/backups/audit được quản lý.
-- [ ] Test có **ít nhất hai tenant cùng order ID**, bao phủ chi tiết, danh sách, sửa/xóa, cache, cursor và các đường admin.
-- [ ] Integration test chạy CQL/repository thực với Cassandra, API test kiểm tra authentication và authorization thực tế.
-- [ ] Không xem `ALLOW FILTERING`, secondary index hay việc biết partition key là bằng chứng authorization.
+- [ ] Every shared-tenant table has intentionally designed access patterns and partition keys; tenant scope appears on every appropriate read path.
+- [ ] Tenant comes from trusted identity/session or verified membership; request headers/bodies/queries never self-grant access.
+- [ ] Repository IDs and custom CQL require tenant; fragments/Templates/Driver paths cannot bypass tenant scoping.
+- [ ] All **reads, creates, updates, deletes, counts, searches, exports, and background jobs** enforce the same tenant isolation rules.
+- [ ] **Action permissions** are checked in addition to resolving the tenant.
+- [ ] Entities are constructed with backend-supplied tenant IDs; clients cannot alter partition keys.
+- [ ] Cache keys, paging cursors, messages, and exported files are all bound to the tenant.
+- [ ] When an actor belongs to multiple tenants, switching tenants checks membership/permissions; revocation enforces freshness policies.
+- [ ] Database roles follow least privilege; TLS/secrets/backups/audits are properly managed.
+- [ ] Tests use **at least two tenants with colliding order IDs**, covering detail, listing, update/delete, cache, cursors, and admin paths.
+- [ ] Integration tests execute real CQL/repositories against Cassandra; API tests verify real authentication and authorization.
+- [ ] `ALLOW FILTERING`, secondary indexes, or knowing a partition key are never treated as proof of authorization.
 
-## 15. Bài tập thực hành
+## 15. Practical Exercises
 
-**Bài 1 — Lỗi IDOR:** tạo endpoint chi tiết dùng `orderId`, viết test token tenant A truy cập ID của B. Sau đó sửa để dùng `TenantOrderKey(trustedTenant, orderId)` và thêm kiểm tra quyền hành động.
+**Exercise 1 — IDOR Bug:** build a detail endpoint taking `orderId`, write a test where tenant A's token accesses B's ID. Then fix it to use `TenantOrderKey(trustedTenant, orderId)` and add action-permission checks.
 
-**Bài 2 — Bảng theo truy vấn:** với yêu cầu “20 đơn mới nhất trong 7 ngày” và “tra chi tiết bằng ID”, thiết kế ít nhất hai bảng Cassandra. Chỉ ra partition key, clustering key, truy vấn CQL phù hợp và cách bảo đảm tất cả bảng cùng mang tenant scope.
+**Exercise 2 — Query-Driven Tables:** for "20 newest orders in 7 days" and "detail lookup by ID," design at least two Cassandra tables. Specify partition keys, clustering keys, appropriate CQL queries, and how all tables preserve tenant scoping.
 
-**Bài 3 — Viết fragment an toàn:** triển khai `TenantOrderLookupFragment` bằng `CqlSession` và bằng `CassandraOperations`. So sánh API có/không có tenant context; thêm unit test kiểm tra gọi đúng tenant và integration test kiểm tra dữ liệu thật.
+**Exercise 3 — Writing a Safe Fragment:** implement `TenantOrderLookupFragment` using `CqlSession` and `CassandraOperations`. Compare APIs with and without tenant context; add unit tests verifying correct tenant usage and integration tests against real data.
 
-**Bài 4 — Cursor và cache:** giả lập hai tenant có cùng `orderId` và hai cursor truy vấn khác nhau. Thiết kế định dạng cache key và cách kiểm tra cursor để không thể đọc chéo dữ liệu; kiểm tra khi token cũ mất membership.
+**Exercise 4 — Cursors and Caching:** simulate two tenants sharing the same `orderId` and two distinct query cursors. Design the cache-key format and cursor validation logic so cross-tenant reads are impossible; test what happens when an old token loses membership.
 
-**Bài 5 — Review hoạt động nền:** một job xuất CSV cho tenant và một consumer nhận sự kiện cập nhật đơn. Mô tả nguồn tenant được tin cậy ở mỗi luồng, kiểm tra quyền, cơ chế tránh rò context khi chạy đồng thời, và audit cần thiết.
+**Exercise 5 — Reviewing Background Workloads:** a CSV export job for a tenant and a consumer processing order-update events. Describe the trusted tenant source in each flow, permission checks, safeguards against context leakage under concurrency, and required auditing.
 
-**Ghi nhớ:** trong **Spring Data Cassandra**, đặt `tenant_id` vào partition key giúp định vị dữ liệu và làm tenant scope rõ ràng trong repository, entity và CQL. Nhưng **tenant isolation là thuộc tính của toàn bộ luồng xác thực → ủy quyền → truy vấn → cache/paging → ghi/xóa**, không phải hiệu ứng tự động của một cột khóa. Khi tenant luôn được xác minh và bắt buộc đi cùng mọi access pattern, ứng dụng giảm đáng kể nguy cơ truy cập chéo dữ liệu mà vẫn tuân theo cách thiết kế bảng, consistency và hiệu năng của Cassandra.
+**Remember:** in **Spring Data Cassandra**, placing `tenant_id` in the partition key locates data and makes tenant scope explicit in repositories, entities, and CQL. Yet **tenant isolation is a property of the entire flow—authentication → authorization → querying → cache/paging → writes/deletes**—not an automatic side effect of a key column. When the tenant is always verified and enforced across every access pattern, the application drastically reduces cross-tenant data access risks while respecting Cassandra's table design, consistency, and performance model.

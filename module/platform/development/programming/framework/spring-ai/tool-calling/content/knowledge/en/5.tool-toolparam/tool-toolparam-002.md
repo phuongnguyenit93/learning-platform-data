@@ -1,139 +1,139 @@
-# Viết mô tả nêu chức năng, điều kiện dùng và giới hạn
+# Writing Descriptions That State Functionality, Usage Conditions, and Limitations
 
-Khi Spring AI cung cấp một phương thức Java cho mô hình ngôn ngữ, tên và mô tả của công cụ trở thành một phần hợp đồng mà mô hình dùng để quyết định có nên gọi công cụ đó hay không. Mô hình không nhìn thấy toàn bộ ý định của người viết mã. Nó dựa vào tên công cụ, mô tả công cụ và schema tham số được gửi trong yêu cầu để phân biệt các khả năng gần giống nhau.
+When Spring AI exposes a Java method to a language model, the tool's name and description become part of the contract that the model uses to decide whether to call that tool. The model cannot see the developer's full intent. It relies on the tool name, tool description, and parameter schema sent in the request to distinguish between similar capabilities.
 
-Vì vậy, một mô tả tốt cần nói rõ công cụ làm gì, nên được dùng trong tình huống nào và giới hạn của nó. Mô tả tham số cũng cần giải thích dữ liệu mà ứng dụng mong đợi, chẳng hạn mã định danh, đơn vị, định dạng thời gian hoặc tập giá trị hợp lệ. `@Tool` và `@ToolParam` cho phép đặt những thông tin này ngay cạnh phương thức và tham số Java.
+Therefore, a good description must clearly state what the tool does, when it should be used, and what its limitations are. Parameter descriptions also need to explain the data the application expects, such as identifiers, units, time formats, or valid value sets. `@Tool` and `@ToolParam` allow placing this information right next to the Java method and its parameters.
 
-Mô tả giúp mô hình chọn và tạo yêu cầu phù hợp; nó không thực thi quy tắc nghiệp vụ, không xác thực người dùng và không bảo đảm mô hình luôn chọn đúng. Ứng dụng vẫn phải kiểm tra đầu vào, quyền truy cập và điều kiện nghiệp vụ khi callback thực thi.
+Descriptions help the model select tools and construct appropriate requests; they do not enforce business rules, authenticate users, or guarantee the model will always choose correctly. The application must still validate inputs, verify access permissions, and enforce business conditions when the callback executes.
 
-## Mô hình cần biết gì trước khi gọi công cụ?
+## What Does the Model Need to Know Before Calling a Tool?
 
-Một định nghĩa công cụ thường cung cấp ba nhóm thông tin:
+A tool definition typically provides three groups of information:
 
-| Thành phần | Câu hỏi cần trả lời | Ví dụ |
+| Component | Question to Answer | Example |
 |---|---|---|
-| Tên công cụ | Đây là khả năng nào? | `getOrderStatus` |
-| Mô tả công cụ (`@Tool`) | Công cụ làm gì, khi nào nên dùng và không xử lý việc gì? | Tra cứu trạng thái đơn hàng hiện tại; dùng khi người dùng hỏi tiến độ của một đơn đã tạo; không cập nhật hoặc hủy đơn. |
-| Schema và mô tả tham số (`@ToolParam`) | Cần những đối số nào, ý nghĩa và định dạng của chúng là gì? | `orderId` là mã đơn hàng do hệ thống cấp, không phải tên người mua. |
+| Tool name | Which capability is this? | `getOrderStatus` |
+| Tool description (`@Tool`) | What does the tool do, when should it be used, and what does it not handle? | Look up the current order status; use when the user asks about the progress of an existing order; does not update or cancel orders. |
+| Parameter schema and descriptions (`@ToolParam`) | Which arguments are needed, and what are their meanings and formats? | `orderId` is the system-assigned order ID, not the buyer's name. |
 
-Mô tả công cụ giúp mô hình chọn giữa các công cụ. Mô tả tham số giúp mô hình điền đúng từng trường sau khi đã chọn. Hai phần này bổ sung cho nhau; không nên dồn mọi thông tin vào một mô tả dài rồi để tham số chỉ có tên kỹ thuật.
+The tool description helps the model choose among tools. Parameter descriptions help the model populate each field accurately after selecting the tool. These two parts complement each other; do not cram all details into one long tool description while leaving parameters with only technical names.
 
-Ví dụ, trong một ứng dụng bán hàng có `getOrderStatus`, `searchProducts` và `cancelOrder`, câu “Xử lý đơn hàng” quá chung chung. Mô hình không biết công cụ đọc trạng thái, tìm sản phẩm hay hủy giao dịch. Một mô tả có hành động cụ thể và điều kiện dùng giúp giảm sự nhập nhằng.
+For example, in an e-commerce application with `getOrderStatus`, `searchProducts`, and `cancelOrder`, the phrase "Process order" is far too generic. The model cannot tell whether the tool reads status, searches products, or cancels a transaction. A description stating the specific action and usage conditions reduces ambiguity.
 
-## Viết mô tả cho `@Tool`
+## Writing Descriptions for `@Tool`
 
-Trong Spring AI, `@Tool` đánh dấu phương thức có thể được cung cấp như một công cụ. Bạn có thể khai báo tên và mô tả bằng annotation, ví dụ:
+In Spring AI, `@Tool` marks a method that can be exposed as a tool. You can declare the name and description in the annotation, for example:
 
 ```java
 @Tool(
     name = "getOrderStatus",
     description = """
-        Tra cứu trạng thái hiện tại của một đơn hàng.
-        Dùng khi người dùng hỏi tiến độ xử lý hoặc giao hàng của đơn đã tạo.
-        Chỉ đọc trạng thái và thời điểm cập nhật gần nhất; không sửa, hủy
-        hoặc tạo đơn hàng.
+        Look up the current status of an order.
+        Use when the user asks about processing or delivery progress of an existing order.
+        Only reads status and last updated timestamp; does not modify, cancel,
+        or create orders.
         """
 )
 public OrderStatusView getOrderStatus(
-        @ToolParam(description = "Mã đơn hàng do hệ thống cấp") String orderId) {
+        @ToolParam(description = "System-assigned order ID") String orderId) {
     return orderQueryService.getStatus(orderId);
 }
 ```
 
-Ví dụ dùng Java text block để dễ đọc. Nếu phiên bản Java của dự án hoặc cách định dạng mã không hỗ trợ text block, hãy dùng chuỗi thông thường. Các thuộc tính annotation và khả năng xử lý của framework cần được đối chiếu với phiên bản Spring AI mà dự án đang dùng.
+This example uses a Java text block for readability. If the project's Java version or code formatting style does not support text blocks, use regular strings. Check the annotation attributes and framework behavior against the Spring AI version your project uses.
 
-Một mô tả công cụ hữu ích thường có bốn phần:
+A useful tool description usually has four parts:
 
-1. **Chức năng:** bắt đầu bằng động từ và nêu rõ đối tượng được xử lý, ví dụ “Tra cứu trạng thái đơn hàng” hoặc “Tìm sản phẩm theo tên và khoảng giá”.
-2. **Điều kiện dùng:** mô tả loại câu hỏi hoặc nhu cầu mà công cụ giải quyết, ví dụ “Dùng khi người dùng hỏi trạng thái của một đơn đã tạo”.
-3. **Phạm vi:** nêu loại dữ liệu hoặc đối tượng mà công cụ xử lý, ví dụ “Chỉ tìm trong danh mục sản phẩm đang kinh doanh”.
-4. **Giới hạn:** nói rõ hành động mà công cụ không thực hiện hoặc điều kiện khiến nó không phù hợp, ví dụ “Không cập nhật tồn kho hoặc tạo đơn hàng”.
+1. **Functionality:** start with a verb and clearly name the object being handled, such as "Look up order status" or "Search products by name and price range."
+2. **Usage conditions:** describe the type of question or need the tool addresses, such as "Use when the user asks about the status of an existing order."
+3. **Scope:** state the type of data or objects the tool operates on, such as "Searches only within the active product catalog."
+4. **Limitations:** explicitly state actions the tool does not perform or conditions where it is inappropriate, such as "Does not update inventory or create orders."
 
-Không phải mô tả nào cũng cần bốn câu riêng. Với công cụ đơn giản, một hoặc hai câu có thể đủ. Mục tiêu là giúp mô hình phân biệt được công cụ với các lựa chọn khác bằng thông tin cụ thể, không phải tạo một đoạn văn dài.
+Not every description needs four separate sentences. For a simple tool, one or two sentences may suffice. The goal is to help the model distinguish the tool from other options using concrete facts, not to write a long essay.
 
-### So sánh mô tả mơ hồ và mô tả có thể sử dụng
+### Comparing Vague and Actionable Descriptions
 
-| Mô tả chưa tốt | Vấn đề | Mô tả rõ hơn |
+| Poor Description | Issue | Clearer Description |
 |---|---|---|
-| `Xử lý đơn hàng` | Không nói rõ hành động đọc hay ghi. | `Tra cứu trạng thái hiện tại của đơn hàng theo mã đơn.` |
-| `Tìm dữ liệu` | Không xác định loại dữ liệu và điều kiện dùng. | `Tìm sản phẩm đang kinh doanh theo từ khóa tên và khoảng giá.` |
-| `Cập nhật tài khoản` | Không nêu trường nào được sửa và giới hạn. | `Cập nhật địa chỉ giao hàng mặc định của tài khoản hiện tại; không đổi email hoặc thông tin xác thực.` |
-| `Kiểm tra giao hàng` | Không nói cần mã nào hoặc trả thông tin gì. | `Tra cứu các mốc vận chuyển mới nhất của một đơn hàng đã được bàn giao cho đơn vị vận chuyển.` |
+| `Process order` | Does not clarify whether the action is read or write. | `Look up the current status of an order by order ID.` |
+| `Find data` | Does not specify data type or usage conditions. | `Search active products by name keyword and price range.` |
+| `Update account` | Does not state which fields are modified or what the limits are. | `Update the default shipping address of the current account; does not change email or credentials.` |
+| `Check delivery` | Does not specify which ID is required or what data is returned. | `Look up the latest transit milestones for an order already handed over to the carrier.` |
 
-### Đặt ranh giới giữa các công cụ gần nhau
+### Setting Boundaries Between Similar Tools
 
-Khi nhiều công cụ có tên hoặc chức năng tương tự, mô tả cần chỉ ra điểm phân biệt. Ví dụ:
+When multiple tools have similar names or functions, descriptions must highlight the distinction. For example:
 
 ```java
 @Tool(
     name = "getOrderStatus",
-    description = "Tra cứu trạng thái xử lý hiện tại của đơn hàng theo mã đơn. "
-            + "Dùng cho câu hỏi đơn đã xác nhận, đang chuẩn bị hay đã hoàn tất. "
-            + "Không trả về lộ trình vận chuyển chi tiết."
+    description = "Look up the current processing status of an order by order ID. "
+            + "Use for questions about whether the order is confirmed, being prepared, or completed. "
+            + "Does not return detailed shipping transit routes."
 )
 public OrderStatusView getOrderStatus(
-        @ToolParam(description = "Mã đơn hàng do hệ thống cấp") String orderId) {
+        @ToolParam(description = "System-assigned order ID") String orderId) {
     return orderQueryService.getStatus(orderId);
 }
 
 @Tool(
     name = "getShipmentTracking",
-    description = "Tra cứu các mốc vận chuyển và thời điểm giao dự kiến "
-            + "của đơn đã được bàn giao cho đơn vị vận chuyển. "
-            + "Dùng khi người dùng hỏi vị trí hoặc tiến độ giao hàng; "
-            + "không thay đổi trạng thái đơn."
+    description = "Look up transit milestones and estimated delivery time "
+            + "for an order already handed over to the carrier. "
+            + "Use when the user asks about shipment location or delivery progress; "
+            + "does not change order status."
 )
 public ShipmentTrackingView getShipmentTracking(
-        @ToolParam(description = "Mã vận đơn do đơn vị vận chuyển cấp") String trackingNumber) {
+        @ToolParam(description = "Tracking number issued by the carrier") String trackingNumber) {
     return shipmentQueryService.getTracking(trackingNumber);
 }
 ```
 
-Ở đây, công cụ thứ nhất phục vụ trạng thái nghiệp vụ của đơn hàng; công cụ thứ hai phục vụ thông tin vận chuyển. Việc nêu rõ khác biệt giúp mô hình chọn đúng khả năng hơn so với hai mô tả đều chỉ ghi “Kiểm tra đơn hàng”.
+Here, the first tool handles business-level order status; the second handles shipping transit details. Explicitly stating this difference helps the model select the right capability far better than two descriptions that both say "Check order."
 
-## Viết mô tả tham số bằng `@ToolParam`
+## Writing Parameter Descriptions with `@ToolParam`
 
-`@ToolParam` bổ sung ý nghĩa cho từng tham số mà mô hình cần cung cấp. Một mô tả tham số nên giúp trả lời:
+`@ToolParam` adds meaning to each parameter the model must provide. A parameter description should help answer:
 
-- Giá trị đại diện cho điều gì trong nghiệp vụ?
-- Lấy giá trị từ đâu hoặc định danh theo quy tắc nào?
-- Định dạng, đơn vị, múi giờ hoặc tập giá trị được chấp nhận là gì?
-- Có thể bỏ qua trường này trong trường hợp nào?
+- What does the value represent in business terms?
+- Where does the value come from, or what identification rule does it follow?
+- What format, unit, time zone, or accepted set of values applies?
+- Under what circumstances can this field be omitted?
 
-Ví dụ:
+Example:
 
 ```java
 @Tool(
     name = "searchProducts",
-    description = "Tìm sản phẩm đang kinh doanh theo tên và khoảng giá. "
-            + "Dùng khi người dùng muốn khám phá hoặc so sánh sản phẩm; "
-            + "không tạo đơn hàng."
+    description = "Search active products by name and price range. "
+            + "Use when the user wants to explore or compare products; "
+            + "does not create orders."
 )
 public List<ProductSummary> searchProducts(
-        @ToolParam(description = "Từ khóa tên sản phẩm; không phải mã SKU") String keyword,
-        @ToolParam(description = "Giá thấp nhất, tính bằng VND") BigDecimal minPrice,
-        @ToolParam(description = "Giá cao nhất, tính bằng VND") BigDecimal maxPrice) {
+        @ToolParam(description = "Product name keyword; not a SKU code") String keyword,
+        @ToolParam(description = "Minimum price, in VND") BigDecimal minPrice,
+        @ToolParam(description = "Maximum price, in VND") BigDecimal maxPrice) {
     return productService.search(keyword, minPrice, maxPrice);
 }
 ```
 
-Các mô tả `minPrice` và `maxPrice` nói rõ đơn vị tiền tệ. Nếu không ghi đơn vị, mô hình có thể tạo giá trị theo một loại tiền khác hoặc hiểu sai quy mô. Với tham số ngày giờ, hãy nói rõ định dạng và múi giờ; với enum, hãy giải thích ý nghĩa từng giá trị nếu tên kỹ thuật không tự giải thích được.
+The `minPrice` and `maxPrice` descriptions specify the currency unit. Without stating the unit, the model might generate values in another currency or misunderstand the scale. For date/time parameters, state the format and time zone; for enums, explain the meaning of each value if the technical names are not self-explanatory.
 
-Tránh mô tả lặp lại tên biến. “Giá thấp nhất” hữu ích hơn “minPrice là minPrice”. Nếu tham số có quy tắc nghiệp vụ đặc biệt, hãy mô tả ngắn gọn quy tắc đó và vẫn kiểm tra lại trong mã thực thi.
+Avoid descriptions that merely repeat the variable name. "Minimum price" is more helpful than "minPrice is minPrice." If a parameter has special business rules, describe those rules briefly and still validate them in the execution code.
 
-## Tham số bắt buộc, tùy chọn và giá trị null
+## Required, Optional Parameters, and Null Values
 
-Theo API Spring AI hiện hành, `@ToolParam` có thuộc tính `required`; mặc định là `true`. Khi tham số có thể được bỏ qua, bạn có thể khai báo `required = false` và mô tả rõ khi nào được bỏ qua. Hãy kiểm tra chữ ký annotation của release line dự án nếu đang dùng phiên bản khác.
+In the current Spring AI API, `@ToolParam` has a `required` attribute; the default is `true`. When a parameter can be omitted, you can declare `required = false` and clearly describe when it may be skipped. Verify the annotation signature of your project's release line if using a different version.
 
 ```java
 @Tool(
     name = "searchProducts",
-    description = "Tìm sản phẩm đang kinh doanh theo từ khóa và bộ lọc tùy chọn."
+    description = "Search active products by keyword and optional filters."
 )
 public List<ProductSummary> searchProducts(
-        @ToolParam(description = "Từ khóa tên hoặc đặc điểm sản phẩm") String keyword,
+        @ToolParam(description = "Product name or feature keyword") String keyword,
         @ToolParam(
-            description = "Giá tối đa bằng VND; bỏ qua nếu người dùng không nêu ngân sách",
+            description = "Maximum price in VND; omit if the user did not state a budget",
             required = false
         ) BigDecimal maxPrice) {
 
@@ -141,53 +141,53 @@ public List<ProductSummary> searchProducts(
 }
 ```
 
-Khi thiết kế tham số tùy chọn, cần phân biệt ba tình huống:
+When designing optional parameters, distinguish three situations:
 
-| Tình huống | Ý nghĩa | Cách xử lý trong ứng dụng |
+| Situation | Meaning | Application Handling |
 |---|---|---|
-| Trường bắt buộc | Không có giá trị thì không thể thực hiện yêu cầu. | Đánh dấu bắt buộc và từ chối nếu dữ liệu thiếu. |
-| Trường tùy chọn bị bỏ qua | Người dùng không đưa ra bộ lọc hoặc không cần điều kiện đó. | Dùng giá trị mặc định hoặc bỏ qua bộ lọc theo quy tắc đã định nghĩa. |
-| Trường được gửi với giá trị null | Có trường trong dữ liệu nhưng giá trị không có. | Quy định rõ null có tương đương bỏ qua hay là dữ liệu không hợp lệ. |
+| Required field | Without a value, the request cannot be fulfilled. | Mark as required and reject if the data is missing. |
+| Optional field omitted | The user did not specify a filter or does not need that condition. | Apply a default value or skip the filter according to defined rules. |
+| Field sent with null value | The field is present in the payload, but its value is absent. | Explicitly define whether null is treated like omission or as invalid data. |
 
-`required = false` mô tả tính tùy chọn trong schema. Nó không tự quyết định giá trị mặc định của Java, không bảo đảm mọi provider gửi cùng một biểu diễn cho trường bị thiếu và trường null, cũng không thay thế kiểm tra null trong phương thức. Hãy thiết kế kiểu tham số và xử lý giá trị thiếu phù hợp với converter, schema và phiên bản Spring AI đang dùng.
+`required = false` describes optionality in the schema. It does not determine Java default values, does not guarantee every provider sends the same representation for missing fields versus null fields, and does not replace null checks inside the method. Design parameter types and missing-value handling to match the converter, schema, and Spring AI version in use.
 
-Với tham số tùy chọn, cần cân nhắc:
+For optional parameters, consider:
 
-- Nếu bỏ qua trường, phương thức có thể thực hiện một truy vấn rộng hơn không? Có cần giới hạn mặc định để tránh trả quá nhiều dữ liệu không?
-- Nếu hai tham số phải xuất hiện cùng nhau, ứng dụng có kiểm tra quan hệ đó không? Ví dụ `minPrice` không được lớn hơn `maxPrice`.
-- Nếu trường null có ý nghĩa khác với trường bị thiếu, schema hoặc DTO có biểu diễn được khác biệt đó không?
-- Có nên tách một công cụ thành hai công cụ đơn giản hơn nếu quá nhiều tham số tùy chọn khiến mô hình khó tạo đối số?
+- If the field is omitted, could the method execute an overly broad query? Is a default limit needed to avoid returning too much data?
+- If two parameters must appear together, does the application validate that relationship? For example, `minPrice` must not exceed `maxPrice`.
+- If a null field means something different from a missing field, can the schema or DTO represent that distinction?
+- Should one tool be split into two simpler tools if too many optional parameters make it hard for the model to construct arguments?
 
-## Đặt tên công cụ và tham số
+## Naming Tools and Parameters
 
-Tên là tín hiệu ngắn giúp mô hình nhận diện chức năng; mô tả cung cấp ngữ cảnh đầy đủ hơn. Hãy dùng tên cụ thể, ổn định và duy nhất trong tập công cụ được cung cấp cho một yêu cầu.
+A name is a brief signal helping the model recognize a function; the description provides fuller context. Use names that are specific, stable, and unique within the tool set provided for a request.
 
-| Nên dùng | Tránh dùng | Lý do |
+| Recommended | Avoid | Reason |
 |---|---|---|
-| `getOrderStatus` | `processOrder` | Tên đầu tiên chỉ rõ thao tác đọc trạng thái; tên sau không rõ là đọc hay ghi. |
-| `searchProducts` | `doSearch` | Tên đầu tiên chỉ rõ đối tượng được tìm. |
-| `cancelOrder` | `updateOrder` | Tên đầu tiên nêu chính xác hành động có tác động nghiệp vụ. |
-| `trackingNumber` | `value` | Tên đầu tiên cho biết loại định danh cần truyền. |
+| `getOrderStatus` | `processOrder` | The first clearly indicates reading status; the second is ambiguous between read and write. |
+| `searchProducts` | `doSearch` | The first specifies the object being searched. |
+| `cancelOrder` | `updateOrder` | The first states the exact action with business impact. |
+| `trackingNumber` | `value` | The first specifies the type of identifier to pass. |
 
-Khi cần giữ hợp đồng ổn định qua các lần đổi tên phương thức Java, hãy khai báo `name` tường minh trong `@Tool`. Tên được gửi đến model provider có thể chịu quy tắc ký tự hoặc độ dài riêng; kiểm tra giới hạn của provider và phiên bản Spring AI thay vì giả định mọi provider có cùng quy tắc.
+When you need to keep the contract stable across Java method renames, declare `name` explicitly in `@Tool`. Names sent to a model provider may be subject to specific character or length rules; check your provider's and Spring AI version's limits instead of assuming all providers share the same rules.
 
-Không dùng tên hoặc mô tả để nhúng dữ liệu thay đổi theo người dùng, API key, thông tin xác thực, prompt bí mật hay dữ liệu riêng tư. Định nghĩa công cụ thường được gửi tới model provider như một phần yêu cầu hội thoại. Chỉ đưa thông tin cần thiết để mô hình hiểu cách sử dụng công cụ.
+Do not use names or descriptions to embed per-user dynamic data, API keys, credentials, secret prompts, or private data. Tool definitions are typically sent to the model provider as part of the conversation request. Include only the information needed for the model to understand how to use the tool.
 
-## Mô tả không thay thế validation và phân quyền
+## Descriptions Do Not Replace Validation and Authorization
 
-Đây là ranh giới quan trọng nhất khi viết công cụ cho hệ thống nghiệp vụ.
+This is the most critical boundary when writing tools for business systems.
 
-Giả sử mô tả nói “Chỉ tra cứu đơn hàng của người dùng hiện tại”. Câu này giúp mô hình hiểu phạm vi, nhưng mô hình vẫn có thể gửi một `orderId` thuộc tài khoản khác. Phương thức phải lấy danh tính từ ngữ cảnh đáng tin cậy do ứng dụng truyền vào và dịch vụ phải kiểm tra quyền trên chính đơn hàng đó.
+Suppose a description says "Only looks up orders belonging to the current user." This sentence helps the model understand the scope, yet the model could still send an `orderId` belonging to another account. The method must retrieve user identity from trusted context passed in by the application, and the service must verify permissions on that specific order.
 
 ```java
 @Tool(
     name = "getMyOrderStatus",
-    description = "Tra cứu trạng thái đơn hàng thuộc tài khoản người dùng hiện tại. "
-            + "Dùng khi người dùng hỏi tiến độ của đơn đã tạo; "
-            + "không truy vấn đơn của tài khoản khác và không sửa dữ liệu."
+    description = "Look up the status of an order belonging to the current user's account. "
+            + "Use when the user asks about progress on an existing order; "
+            + "does not query other accounts' orders and does not modify data."
 )
 public OrderStatusView getMyOrderStatus(
-        @ToolParam(description = "Mã đơn hàng do hệ thống cấp") String orderId,
+        @ToolParam(description = "System-assigned order ID") String orderId,
         ToolContext toolContext) {
 
     String userId = (String) toolContext.getContext().get("userId");
@@ -195,87 +195,87 @@ public OrderStatusView getMyOrderStatus(
 }
 ```
 
-Trong ví dụ, `orderId` là đối số mô hình đề xuất. `userId` đến từ `ToolContext`, được ứng dụng tạo từ danh tính đã xác thực và không phải trường mà mô hình được quyền chọn. Service vẫn cần kiểm tra quyền truy cập; không nên dựa vào việc mô tả đã nói rõ phạm vi.
+In this example, `orderId` is the argument proposed by the model. `userId` comes from `ToolContext`, populated by the application from the authenticated identity and not a field the model is allowed to choose. The service must still check access permissions; never rely on the description having stated the scope.
 
-Tương tự, các giới hạn sau phải được thực thi bằng mã:
+Similarly, the following limits must be enforced in code:
 
-- Giới hạn số kết quả, khoảng ngày, số tiền và kích thước dữ liệu.
-- Kiểm tra định dạng, miền giá trị, sự tồn tại của tài nguyên và quan hệ giữa các tham số.
-- Kiểm tra quyền theo người dùng, tenant, vai trò và tài nguyên cụ thể.
-- Yêu cầu xác nhận cho thao tác có tác động như thanh toán, hủy đơn hoặc thay đổi dữ liệu quan trọng.
-- Giới hạn thời gian, số lần gọi, tần suất và mức đồng thời.
+- Limits on result count, date ranges, monetary amounts, and payload sizes.
+- Checks on format, value domains, resource existence, and cross-parameter relationships.
+- Permission checks by user, tenant, role, and specific resource.
+- Confirmation requirements for impactful actions such as payments, order cancellation, or modifying critical data.
+- Limits on timeouts, invocation counts, rate, and concurrency.
 
-Mô tả là hướng dẫn cho mô hình; schema là hợp đồng cấu trúc; validation và authorization trong ứng dụng mới là nơi bảo vệ hệ thống.
+Descriptions are guidance for the model; schemas are structural contracts; validation and authorization in the application are what actually protect the system.
 
-## Giới hạn của mô tả công cụ
+## Limitations of Tool Descriptions
 
-Ngay cả khi mô tả rõ ràng, vẫn có những giới hạn cần tính đến:
+Even with clear descriptions, there are limitations to account for:
 
-1. **Mô hình có thể không gọi công cụ.** Mô hình có thể trả lời trực tiếp, hỏi lại người dùng hoặc chọn công cụ khác. Ứng dụng không được giả định mọi yêu cầu đều dẫn tới thực thi.
-2. **Mô hình có thể hiểu sai mô tả.** Hai công cụ gần nghĩa, mô tả mâu thuẫn hoặc tên không rõ ràng làm tăng nguy cơ chọn sai.
-3. **Schema không diễn tả được mọi quy tắc nghiệp vụ.** Điều kiện phụ thuộc trạng thái hệ thống, quyền người dùng hoặc quan hệ phức tạp giữa trường thường phải được kiểm tra trong mã.
-4. **Provider có thể diễn giải schema khác nhau.** Mức hỗ trợ kiểu dữ liệu, trường optional, enum, object lồng nhau và giới hạn tên/mô tả phụ thuộc model provider và phiên bản.
-5. **Mô tả tiêu tốn ngữ cảnh.** Mô tả quá dài làm tăng dữ liệu gửi cho mô hình và khiến các điểm quan trọng khó nổi bật. Giữ thông tin ngắn, có cấu trúc và không lặp lại.
-6. **Mô tả không phải ranh giới bảo mật.** Người dùng có thể yêu cầu mô hình bỏ qua hướng dẫn hoặc tạo đối số không hợp lệ; callback phải coi mọi đối số từ mô hình là dữ liệu đầu vào chưa đáng tin cậy.
+1. **The model may choose not to call the tool.** The model might answer directly, ask the user a clarifying question, or select another tool. The application must not assume every request leads to execution.
+2. **The model may misinterpret a description.** Two similar tools, conflicting descriptions, or unclear names increase the risk of misselection.
+3. **Schemas cannot express all business rules.** Conditions depending on system state, user permissions, or complex relationships across fields must usually be checked in code.
+4. **Providers may interpret schemas differently.** Support for data types, optional fields, enums, nested objects, and name/description limits depends on the model provider and version.
+5. **Descriptions consume context.** Overly long descriptions increase the payload sent to the model and make key points harder to stand out. Keep information concise, structured, and non-repetitive.
+6. **Descriptions are not a security boundary.** Users can ask the model to ignore instructions or generate invalid arguments; callbacks must treat every argument from the model as untrusted input.
 
-Đừng cố giải quyết mọi giới hạn bằng cách thêm thật nhiều câu vào description. Hãy đơn giản hóa tập công cụ, đặt tên phân biệt, tách trách nhiệm và chuyển quy tắc quan trọng về mã ứng dụng.
+Do not try to solve every limitation by piling more sentences into the description. Simplify the tool set, pick distinct names, separate responsibilities, and move critical rules into application code.
 
-## Kiểm thử chất lượng mô tả
+## Testing Description Quality
 
-Mô tả cần được kiểm thử cùng hành vi gọi công cụ. Một unit test cho phương thức chỉ xác nhận logic Java; nó không chứng minh mô hình sẽ chọn đúng công cụ dựa trên description.
+Descriptions must be tested alongside tool-calling behavior. A unit test for a Java method only verifies Java logic; it does not prove the model will pick the right tool based on the description.
 
-Hãy tạo một bộ câu hỏi đại diện cho từng công cụ:
+Build a representative set of test prompts for each tool:
 
-| Loại tình huống | Ví dụ câu hỏi | Điều cần quan sát |
+| Scenario Type | Example Question | What to Observe |
 |---|---|---|
-| Đúng điều kiện dùng | “Đơn DH-100 đang ở trạng thái nào?” | Mô hình chọn `getOrderStatus` và tạo đúng `orderId`. |
-| Gần nghĩa nhưng thuộc công cụ khác | “Đơn của tôi đang ở đâu trên đường giao?” | Mô hình chọn công cụ theo dõi vận chuyển thay vì chỉ tra trạng thái nghiệp vụ. |
-| Ngoài phạm vi | “Hãy hủy đơn này.” khi chỉ cung cấp công cụ tra cứu | Mô hình không giả vờ đã hủy đơn và không dùng nhầm công cụ đọc. |
-| Thiếu dữ liệu bắt buộc | “Kiểm tra đơn hàng giúp tôi.” nhưng không có mã đơn | Mô hình hỏi lại mã đơn hoặc không gọi công cụ với đối số thiếu. |
-| Trường tùy chọn | “Tìm sản phẩm dưới 500.000 VND.” | Mô hình cung cấp bộ lọc phù hợp và để các trường không được nêu ở trạng thái bỏ qua hợp lệ. |
-| Đối số không hợp lệ | Mã đơn sai định dạng hoặc khoảng giá âm | Ứng dụng từ chối dữ liệu và trả lỗi có kiểm soát. |
-| Truy cập trái quyền | Mã đơn thuộc người dùng khác | Ứng dụng từ chối dù mô hình đã tạo được tool call. |
+| Matching usage condition | "What is the status of order DH-100?" | The model selects `getOrderStatus` and generates the right `orderId`. |
+| Similar intent belonging to another tool | "Where is my order in transit?" | The model selects the shipment tracking tool instead of only checking business order status. |
+| Out of scope | "Please cancel this order." when only lookup tools are provided | The model does not pretend the order was canceled and does not misuse a read tool. |
+| Missing required data | "Check my order for me." without an order ID | The model asks for the order ID or does not call the tool with missing arguments. |
+| Optional field | "Find products under 500,000 VND." | The model supplies the appropriate filter and validly omits unmentioned fields. |
+| Invalid argument | Malformed order ID or negative price range | The application rejects the data and returns a controlled error. |
+| Unauthorized access | Order ID belonging to another user | The application rejects the call even though the model generated a tool call. |
 
-Khi đánh giá, ghi lại câu hỏi, tập công cụ được cung cấp, tool call mà mô hình tạo ra, đối số, kết quả thực thi và câu trả lời cuối. Theo dõi tỷ lệ chọn đúng công cụ, tỷ lệ cần hỏi lại, lỗi schema và lỗi nghiệp vụ. Thử với model provider thực tế vì hành vi chọn công cụ có thể khác giữa các model.
+During evaluation, record the prompt, the provided tool set, the tool call generated by the model, the arguments, the execution result, and the final answer. Track tool selection accuracy, clarification rate, schema errors, and business errors. Test against the actual model provider because tool selection behavior can vary across models.
 
-Nếu hai công cụ liên tục bị chọn nhầm, hãy xem lại ranh giới chức năng và bộ câu hỏi kiểm thử. Có thể cần đổi tên, viết lại điều kiện dùng, mô tả giới hạn rõ hơn hoặc tách một công cụ đang làm quá nhiều việc.
+If two tools are repeatedly confused, revisit their functional boundaries and test prompts. You may need to rename them, rewrite usage conditions, clarify limitations, or split a tool that is doing too much.
 
-## Quy trình viết và rà soát một định nghĩa công cụ
+## Workflow for Writing and Reviewing a Tool Definition
 
-Trước khi đưa phương thức vào tập công cụ, hãy đi qua các bước sau:
+Before adding a method to a tool set, walk through these steps:
 
-1. Xác định một hành động nghiệp vụ rõ ràng mà phương thức thực hiện.
-2. Chọn tên duy nhất, mô tả ngắn chức năng và điều kiện gọi.
-3. Viết giới hạn quan trọng để phân biệt với công cụ gần nghĩa.
-4. Với mỗi tham số, mô tả ý nghĩa, định dạng, đơn vị và tính bắt buộc.
-5. Xác định thông tin nào phải đến từ `ToolContext` hoặc nguồn đáng tin cậy khác thay vì từ mô hình.
-6. Viết validation và authorization trong mã thực thi cho mọi điều kiện có ảnh hưởng đến dữ liệu hoặc nghiệp vụ.
-7. Thử câu hỏi đúng phạm vi, ngoài phạm vi, thiếu dữ liệu và dễ nhầm với công cụ khác.
-8. Kiểm tra lại schema thực tế được tạo và hành vi trên model provider đang dùng.
+1. Identify a single clear business action that the method performs.
+2. Choose a unique name and write a concise description of its function and calling conditions.
+3. State important limitations to distinguish it from similar tools.
+4. For each parameter, describe its meaning, format, unit, and whether it is required.
+5. Identify which information must come from `ToolContext` or another trusted source rather than from the model.
+6. Implement validation and authorization in execution code for every condition affecting data or business logic.
+7. Test in-scope, out-of-scope, missing-data, and easily confused prompts.
+8. Inspect the actual generated schema and behavior on the target model provider.
 
-## Bài tập thực hành
+## Practice Exercise
 
-Giả sử bạn xây dựng hai công cụ cho hệ thống bán hàng: một công cụ tra cứu trạng thái đơn và một công cụ tìm sản phẩm.
+Suppose you are building two tools for an e-commerce system: one to look up order status and one to search products.
 
-1. Viết `@Tool` cho từng phương thức với tên khác nhau và mô tả có chức năng, điều kiện dùng, giới hạn.
-2. Dùng `@ToolParam` để mô tả mã đơn, từ khóa tìm kiếm và khoảng giá; ghi rõ đơn vị tiền tệ.
-3. Đánh dấu bộ lọc giá là tùy chọn nếu nghiệp vụ cho phép, rồi xử lý trường bị thiếu hoặc null trong phương thức.
-4. Thêm một câu hỏi có thể khiến mô hình nhầm giữa trạng thái đơn và theo dõi vận chuyển; sửa mô tả để ranh giới rõ hơn.
-5. Kiểm tra quyền truy cập đơn hàng trong service bằng danh tính lấy từ context.
-6. Chạy bộ câu hỏi kiểm thử và ghi nhận công cụ, đối số, kết quả mà mô hình tạo ra.
+1. Write `@Tool` for each method with distinct names and descriptions covering functionality, usage conditions, and limitations.
+2. Use `@ToolParam` to describe order ID, search keyword, and price range; specify currency units.
+3. Mark the price filter as optional if business rules allow, then handle missing or null fields in the method.
+4. Add a prompt that could cause the model to confuse order status with shipment tracking; refine descriptions to sharpen the boundary.
+5. Enforce order access permissions in the service using identity retrieved from context.
+6. Run your test prompts and record the tool, arguments, and results produced by the model.
 
-Bạn hoàn thành khi một người khác có thể đọc tên, description và mô tả tham số để hiểu công cụ làm gì, khi nào nên gọi, cần dữ liệu nào và giới hạn ở đâu; đồng thời ứng dụng vẫn từ chối được đầu vào sai hoặc yêu cầu vượt quyền.
+You are done when someone else can read the name, description, and parameter descriptions to understand what the tool does, when to call it, what data it needs, and where its limits lie—while the application still rejects invalid inputs or unauthorized requests.
 
-## Danh sách kiểm tra
+## Checklist
 
-- [ ] Tên công cụ thể hiện một hành động cụ thể và duy nhất trong tập được cung cấp.
-- [ ] Description nêu chức năng, điều kiện dùng và giới hạn quan trọng.
-- [ ] Các công cụ gần nghĩa có mô tả phân biệt được.
-- [ ] Mỗi `@ToolParam` giải thích ý nghĩa nghiệp vụ, định dạng và đơn vị khi cần.
-- [ ] Trường bắt buộc và tùy chọn được khai báo đúng; mã xử lý giá trị thiếu và null.
-- [ ] Không đưa secret, dữ liệu riêng tư hoặc quy tắc bảo mật chỉ dựa vào description.
-- [ ] Validation, authorization và giới hạn tài nguyên được thực thi trong ứng dụng.
-- [ ] Có kiểm thử câu hỏi đúng phạm vi, ngoài phạm vi, thiếu dữ liệu và dễ nhầm.
-- [ ] Schema và hành vi đã được kiểm tra với phiên bản Spring AI và model provider đang dùng.
+- [ ] The tool name expresses one specific action and is unique within the provided set.
+- [ ] The description states functionality, usage conditions, and important limitations.
+- [ ] Similar tools have distinguishable descriptions.
+- [ ] Each `@ToolParam` explains business meaning, format, and units when needed.
+- [ ] Required and optional fields are declared accurately; code handles missing and null values.
+- [ ] No secrets, private data, or security rules rely solely on the description.
+- [ ] Validation, authorization, and resource limits are enforced in the application.
+- [ ] Tests cover in-scope, out-of-scope, missing-data, and easily confused prompts.
+- [ ] Schema and behavior have been verified against the Spring AI version and model provider in use.
 
-Một định nghĩa công cụ tốt là hợp đồng ngắn gọn, dễ phân biệt và có thể kiểm chứng. `@Tool` giúp mô hình hiểu khả năng mà ứng dụng cung cấp; `@ToolParam` giúp mô hình tạo đối số có ý nghĩa. Phần thực thi của ứng dụng vẫn là nơi quyết định dữ liệu nào được chấp nhận và hành động nào được phép xảy ra.
+A good tool definition is a concise, distinguishable, and verifiable contract. `@Tool` helps the model understand the capabilities the application provides; `@ToolParam` helps the model produce meaningful arguments. The application's execution layer remains the place that decides which data is accepted and which actions are permitted.

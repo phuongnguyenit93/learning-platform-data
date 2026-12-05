@@ -1,60 +1,60 @@
-# Kiểm tra issuer, audience, thời hạn token và scope
+# Verifying Token Issuer, Audience, Lifetime, and Scope
 
-## Bối cảnh và mục tiêu
+## Context and Goal
 
-Trong **Spring AI MCP**, một ứng dụng AI có thể kết nối **MCP Server** để gọi tools, đọc resources và lấy prompt templates. Khi MCP Server được đưa ra mạng qua **Streamable HTTP**, kết nối không chỉ cần đúng giao thức: nó phải xác định **ai đang gọi**, **access token đó do ai phát hành**, **được phát hành để truy cập server nào**, **còn hiệu lực không** và **được phép thực hiện hành động gì**.
+In **Spring AI MCP**, an AI application can connect to an **MCP Server** to invoke tools, read resources, and retrieve prompt templates. When an MCP Server is exposed on a network over **Streamable HTTP**, the connection needs more than protocol compliance: it must determine **who is calling**, **who issued that access token**, **which server it was issued to access**, **whether it is still valid**, and **what actions it is permitted to perform**.
 
-Đó là ý nghĩa của bốn phép kiểm tra trong bài thuộc chương **Xác thực và bảo vệ kết nối MCP**:
+That is the purpose of the four checks covered in this lesson of the **MCP Authentication and Connection Security** chapter:
 
-- **Issuer — `iss`:** cơ quan phát hành token có nằm trong tập được tin cậy hay không?
-- **Audience — `aud`:** token có thực sự dành cho MCP Server này, thay vì một API khác, hay không?
-- **Thời hạn — `exp`/`nbf`:** token đã hết hạn, chưa có hiệu lực hoặc nằm ngoài khoảng thời gian cho phép?
-- **Scope — `scope`/`scp`:** token có quyền cụ thể cần cho operation và dữ liệu đang truy cập không?
+- **Issuer — `iss`:** is the token's issuing authority in the trusted set?
+- **Audience — `aud`:** is the token genuinely intended for this MCP Server rather than a different API?
+- **Lifetime — `exp`/`nbf`:** is the token expired, not yet valid, or outside the allowed time window?
+- **Scope — `scope`/`scp`:** does the token carry the specific permissions required for the operation and data being accessed?
 
-Bốn phép kiểm tra này phải đi cùng **xác thực chữ ký hoặc introspection**, kiểm tra transport, định danh người dùng và **authorization trên đối tượng nghiệp vụ**. Chỉ đọc claims từ một JWT mà không kiểm chứng token **không phải xác thực**.
+These four checks must accompany **signature verification or introspection**, transport checks, user identification, and **authorization on business objects**. Simply reading claims from a JWT without verifying the token is **not authentication**.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt xác thực ở HTTP transport với cơ chế `tools/call`, `resources/read` và `prompts/get` của MCP.
-2. Thiết kế trust boundary giữa MCP Client, MCP Server, Authorization Server và backend.
-3. Xác minh JWT access token (chữ ký, issuer, audience, expiration, not-before) hoặc introspect opaque token.
-4. Cấu hình Spring Security OAuth2 Resource Server với **audience validator tường minh**.
-5. Ánh xạ scopes thành quyền đọc/ghi theo từng tool, resource và prompt, đồng thời kiểm tenant/ownership.
-6. Phân biệt lỗi **401 Unauthorized** với **403 Forbidden**, xử lý token hết hạn và OAuth discovery.
-7. Ngăn token passthrough, nhầm audience giữa nhiều MCP Servers và lộ dữ liệu qua logs/cache.
-8. Kiểm thử đầy đủ các ca token giả, sai issuer/audience, hết hạn, thiếu scope và quyền liên tenant.
+1. Distinguish HTTP transport authentication from MCP's `tools/call`, `resources/read`, and `prompts/get` mechanisms.
+2. Design trust boundaries among MCP Client, MCP Server, Authorization Server, and backend.
+3. Verify JWT access tokens (signature, issuer, audience, expiration, not-before) or introspect opaque tokens.
+4. Configure Spring Security OAuth2 Resource Server with an **explicit audience validator**.
+5. Map scopes to read/write permissions per tool, resource, and prompt while enforcing tenant/ownership checks.
+6. Distinguish **401 Unauthorized** from **403 Forbidden**, and handle expired tokens and OAuth discovery.
+7. Prevent token passthrough, audience confusion across multiple MCP Servers, and data leakage through logs/caches.
+8. Thoroughly test forged tokens, wrong issuer/audience, expiration, missing scopes, and cross-tenant permissions.
 
-> **Giới hạn phiên bản:** Tài liệu mô tả nguyên tắc OAuth 2.0, JWT và MCP HTTP authorization cùng mẫu Spring Security hiện đại. MCP và Spring AI thay đổi theo phiên bản; cách công bố *protected resource metadata*, OAuth discovery, các auth flows và property của starter cần kiểm tra theo **MCP protocolVersion** và dependency Spring AI/Spring Security đã khóa. Ví dụ dùng domain `example.test`, issuer, scope và JWT payload **giả lập**; không có token/endpoint nào dùng được ngoài đời.
+> **Version Limits:** This document describes OAuth 2.0, JWT, and MCP HTTP authorization principles alongside modern Spring Security patterns. MCP and Spring AI evolve across releases; how *protected resource metadata*, OAuth discovery, auth flows, and starter properties are published must be checked against the pinned **MCP protocolVersion** and Spring AI/Spring Security dependencies. Examples use **simulated** `example.test` domains, issuers, scopes, and JWT payloads; no token or endpoint is usable in the real world.
 
-## 1. MCP Server là một protected resource
+## 1. An MCP Server Is a Protected Resource
 
-Khi MCP Server phục vụ Streamable HTTP, phía HTTP endpoint đóng vai trò **OAuth 2.0 protected resource** (resource server). MCP Client lấy access token thích hợp từ **Authorization Server** (AS) và gửi token khi gọi MCP endpoint.
+When an MCP Server serves Streamable HTTP, the HTTP endpoint acts as an **OAuth 2.0 protected resource** (resource server). The MCP Client obtains an appropriate access token from an **Authorization Server** (AS) and sends it when calling the MCP endpoint.
 
 ~~~mermaid
 flowchart LR
-    User["Người dùng / ứng dụng"] --> App["Spring AI + MCP Client"]
+    User["User / application"] --> App["Spring AI + MCP Client"]
     App -->|"OAuth authorization flow"| AS["Authorization Server"]
     AS -->|"Access token"| App
     App -->|"HTTPS Authorization: Bearer token"| MCP["MCP Server: Resource Server"]
-    MCP -->|"JWT signature / JWT validation hoặc introspection"| Verify["Bộ xác thực token"]
+    MCP -->|"JWT signature / JWT validation or introspection"| Verify["Token verifier"]
     Verify --> Policy["Scope + actor + tenant + object policy"]
     Policy --> Handler["Tool / Resource / Prompt handler"]
     Handler --> Backend["Database / business service"]
 ~~~
 
-Trong sơ đồ này có **ít nhất ba ranh giới bảo mật**:
+This diagram contains **at least three security boundaries**:
 
-| Ranh giới | Trách nhiệm |
+| Boundary | Responsibility |
 | --- | --- |
-| **User → ứng dụng AI** | Người dùng đăng nhập, ứng dụng biết user/tenant và chính sách được áp dụng |
-| **MCP Client → MCP Server** | MCP Server xác thực access token, audience, scope, transport và session |
-| **MCP Server → backend** | Backend kiểm business authorization trên đơn hàng, chứng từ, dữ liệu tenant |
+| **User → AI application** | User logs in; application knows user/tenant and enforced policy |
+| **MCP Client → MCP Server** | MCP Server verifies access token, audience, scope, transport, and session |
+| **MCP Server → backend** | Backend checks business authorization on orders, documents, and tenant data |
 
-Một kết nối MCP hoạt động tốt ở mức JSON-RPC chưa có nghĩa được bảo vệ: nếu server cho gọi `tools/call` chỉ vì đã hoàn thành `initialize`, một client khác vẫn có thể thực thi hành động trái quyền.
+A connection working cleanly at the JSON-RPC level does not mean it is secured: if the server permits `tools/call` merely because `initialize` succeeded, another client can still perform unauthorized actions.
 
-### 1.1. OAuth token đi qua HTTP header, không phải tool arguments
+### 1.1. OAuth Tokens Travel in HTTP Headers, Not Tool Arguments
 
-Một request minh họa:
+An illustrative request:
 
 ~~~http
 POST /mcp HTTP/1.1
@@ -66,56 +66,56 @@ Accept: application/json, text/event-stream
 {"jsonrpc":"2.0","id":17,"method":"tools/list","params":{}}
 ~~~
 
-`<ACCESS_TOKEN_DUMMY>` chỉ là vị trí đại diện, **không phải token thật**. Token được truyền bằng HTTP `Authorization` header trong transport phù hợp, **không đặt vào** `params.arguments`, prompt, resource URI, query string hoặc message do model soạn.
+`<ACCESS_TOKEN_DUMMY>` is only a placeholder, **not a real token**. The token is passed in the HTTP `Authorization` header over the appropriate transport—**never place it in** `params.arguments`, prompts, resource URIs, query strings, or model-composed messages.
 
-Với Streamable HTTP, client có thể dùng các HTTP operations/stream khác nhau tùy protocol; **mọi đường vào được bảo vệ** cần có cơ chế authentication nhất quán. Không chỉ bảo vệ `tools/call` nhưng để `tools/list`, `resources/read` hoặc endpoint stream khác tự do truy cập nếu chúng chứa thông tin nhạy cảm.
+With Streamable HTTP, clients may use different HTTP operations/streams depending on the protocol; **every protected entry path** needs a consistent authentication mechanism. Never protect only `tools/call` while leaving `tools/list`, `resources/read`, or other stream endpoints freely accessible if they contain sensitive data.
 
-### 1.2. STDIO khác HTTP
+### 1.2. STDIO Differs from HTTP
 
-**MCP qua STDIO** thường được client khởi chạy như một tiến trình con. Quyền truy cập phụ thuộc trust boundary của **local process, OS user, file permissions, sandbox và secrets được cấp**. Không tự áp nguyên mẫu HTTP OAuth `Bearer` middleware cho pipe STDIO rồi nói rằng toàn bộ security đã được giải quyết.
+**MCP over STDIO** is typically launched by the client as a child process. Access depends on the trust boundaries of the **local process, OS user, file permissions, sandbox, and granted secrets**. Never blindly apply an HTTP OAuth `Bearer` middleware pattern to a STDIO pipe and claim all security is solved.
 
-| Vấn đề | Streamable HTTP | STDIO |
+| Aspect | Streamable HTTP | STDIO |
 | --- | --- | --- |
-| Xác thực caller | Thường OAuth bearer/HTTP auth theo MCP authorization | Quyền của tiến trình/host và mô hình tin cậy local |
-| Chỗ truyền access token | HTTP `Authorization` header | Không có cùng HTTP header; nếu server con gọi API ngoài thì đó là kết nối khác |
-| Kiểm `iss`/`aud`/`exp` | Tại HTTP resource server | Chỉ nếu một access token được dùng ở một ranh giới xác thực phù hợp |
+| Caller authentication | Typically OAuth bearer/HTTP auth per MCP authorization | Process/host permissions and local trust model |
+| Where access token travels | HTTP `Authorization` header | No equivalent HTTP header; if the child calls external APIs, that is a separate connection |
+| Checking `iss`/`aud`/`exp` | At the HTTP resource server | Only if an access token is used at an appropriate auth boundary |
 | Transport defense | TLS, Origin, endpoint, session | OS isolation, executable provenance, stdin/stdout |
-| Quyền business | Vẫn cần kiểm tại handler/service | Vẫn cần giới hạn hành động/quyền dữ liệu |
+| Business permissions | Still required at handler/service | Still required to restrict actions/data access |
 
-Trong phần còn lại, trọng tâm là **MCP Server HTTP được bảo vệ bằng access token**.
+For the remainder of this lesson, the focus is on **HTTP MCP Servers protected by access tokens**.
 
-## 2. JWT access token và opaque access token
+## 2. JWT Access Tokens vs. Opaque Access Tokens
 
-Access token không bắt buộc là JWT. Một hệ thống có thể dùng:
+An access token does not have to be a JWT. A system may use:
 
-**JWT (self-contained token):** server xác thực chữ ký với public keys/JWKS của issuer đáng tin cậy, sau đó kiểm claims và authorization. Không cần gọi Authorization Server cho mỗi request nếu chính sách không yêu cầu introspection/revocation thời gian thực.
+**JWT (self-contained token):** the server validates the signature against public keys/JWKS from a trusted issuer, then evaluates claims and authorization. No call to the Authorization Server is needed per request unless policy requires real-time introspection/revocation.
 
-**Opaque token:** chuỗi không mang claims để resource server tự phân tích. Server phải dùng **token introspection** (hoặc cơ chế validation được hệ thống định nghĩa), xác minh token `active`, issuer/audience/scope và thuộc tính còn hiệu lực từ kết quả được xác thực.
+**Opaque token:** a string carrying no claims for the resource server to parse itself. The server must use **token introspection** (or an agreed validation mechanism), verifying `active`, issuer/audience/scope, and validity attributes from the verified response.
 
-| Tiêu chí | JWT access token | Opaque access token |
+| Criterion | JWT Access Token | Opaque Access Token |
 | --- | --- | --- |
-| Kiểm nguồn phát hành | Chữ ký + issuer trust configuration | Introspection qua AS đáng tin |
-| Kiểm `aud` | JWT claim `aud` | Metadata token/introspection có audience theo AS |
-| Kiểm `exp`/`nbf` | Dựa trên claims đã xác thực và clock | AS `active`/metadata và expiry, tùy introspection contract |
-| Kiểm scope | Claims `scope`/`scp` đã được xác thực | Scope trong introspection response |
-| Thu hồi token | Thường phụ thuộc TTL/revocation strategy bổ sung | Có thể phát hiện khi AS trả `active: false` |
-| Chi phí mỗi request | Kiểm chữ ký local, JWKS cache/rotation | Thường có network call tới introspection endpoint |
+| Verify origin | Signature + issuer trust configuration | Introspection via trusted AS |
+| Check `aud` | JWT `aud` claim | Token/introspection metadata carrying audience per AS |
+| Check `exp`/`nbf` | Based on verified claims and clock | AS `active`/metadata and expiry, per introspection contract |
+| Check scope | Verified `scope`/`scp` claims | Scopes in introspection response |
+| Token revocation | Usually relies on short TTL/extra revocation strategy | Detectable when AS returns `active: false` |
+| Per-request cost | Local signature check, JWKS cache/rotation | Typically a network call to introspection endpoint |
 
-**Không đoán JWT chỉ vì token có nhiều dấu chấm.** Nếu hệ thống cấp opaque token, phải chọn `opaqueToken` introspection path của Spring Security hoặc custom validator phù hợp; tự split chuỗi rồi parse payload **không kiểm chứng** có thể tạo lỗ hổng nghiêm trọng.
+**Never assume a token is a JWT just because it has dots.** If the system issues opaque tokens, choose Spring Security's `opaqueToken` introspection path or an appropriate custom validator; splitting strings and parsing **unverified** payloads creates severe vulnerabilities.
 
-### 2.1. JWT thường có những gì?
+### 2.1. What Does a JWT Usually Contain?
 
-Một JWT thông dụng có ba phần được mã hóa Base64URL:
+A typical JWT has three Base64URL-encoded segments:
 
 ~~~text
 header.payload.signature
 ~~~
 
-**Giải mã Base64URL không có nghĩa chữ ký hợp lệ.** `alg`, `kid` và thông tin khóa cần được xử lý bởi JWT decoder/validation library từ **trusted issuer configuration**. Đừng tin `jku` hoặc JWKS URL do token tự chỉ định; làm vậy có thể biến việc xác thực thành tải khóa do kẻ tấn công điều khiển.
+**Base64URL decoding does not mean the signature is valid.** `alg`, `kid`, and key material must be handled by the JWT decoder/validation library from **trusted issuer configuration**. Never trust a `jku` or JWKS URL specified by the token itself; doing so can turn verification into fetching attacker-controlled keys.
 
-## 3. Bốn claims cốt lõi và thứ tự kiểm chứng
+## 3. Four Core Claims and Verification Order
 
-Đây là **ví dụ phần payload đã decode**, không phải một JWT thực có chữ ký:
+This is an **example decoded payload**, not a real signed JWT:
 
 ~~~json
 {
@@ -133,72 +133,72 @@ header.payload.signature
 }
 ~~~
 
-`exp`/`nbf`/`iat` là **NumericDate** tính bằng giây từ Unix epoch. Các giá trị thời gian là ví dụ minh họa có thời hạn rất dài để dễ đọc, **không phải khuyến nghị TTL production**. Nên sử dụng access tokens có thời hạn ngắn phù hợp với mức rủi ro.
+`exp`/`nbf`/`iat` are **NumericDate** values in seconds since the Unix epoch. These example timestamps use very long lifetimes for readability and are **not production TTL recommendations**. Use short-lived access tokens commensurate with risk.
 
-| Claim | Kiểm tra tối thiểu | Nếu sai |
+| Claim | Minimum Check | If Invalid |
 | --- | --- | --- |
-| `iss` | Bằng **issuer URL chính xác** đã cấu hình/trusted | Từ chối token dù chữ ký hợp lệ với issuer khác |
-| `aud` | Chứa **định danh protected resource MCP** mà server chấp nhận | Từ chối token dành cho API/server khác |
-| `exp` | Thời điểm hiện tại phải **trước** expiration (có giới hạn clock skew hợp lý) | Không chấp nhận access token hết hạn |
-| `nbf` | Nếu tồn tại, token chưa được dùng trước `not before` | Từ chối token chưa có hiệu lực |
-| `scope`/`scp` | Có các quyền mà operation hiện tại yêu cầu | Từ chối operation thiếu quyền |
+| `iss` | Equals the configured/trusted **exact issuer URL** | Reject token even if validly signed by another issuer |
+| `aud` | Contains the **MCP protected resource identifier** accepted by the server | Reject token intended for another API/server |
+| `exp` | Current time must be **before** expiration (within reasonable clock skew) | Reject expired access token |
+| `nbf` | If present, token is not used before `not before` | Reject token not yet valid |
+| `scope`/`scp` | Contains permissions required by the current operation | Reject operation lacking permissions |
 
-Còn cần thêm:
+Also required:
 
-- **Chữ ký và thuật toán hợp lệ:** chỉ nhận các thuật toán/keys được AS tin cậy cấp.
-- **Token type/profile khi áp dụng:** không chấp nhận ID token hoặc JWT bất kỳ thay cho access token.
-- **`sub`/client identity:** principal có ý nghĩa đúng theo mô hình user-delegated hay machine-to-machine.
-- **Tenant/object authorization:** scope đúng không tự chứng minh được phép đọc đơn hàng của tenant khác.
-- **Transport/TLS/session:** token đúng không miễn trừ các kiểm soát này.
+- **Valid signature and algorithm:** accept only algorithms/keys issued by the trusted AS.
+- **Token type/profile where applicable:** never accept an ID token or arbitrary JWT in place of an access token.
+- **`sub`/client identity:** meaningful principal matching user-delegated or machine-to-machine models.
+- **Tenant/object authorization:** holding a valid scope does not by itself prove permission to read another tenant's order.
+- **Transport/TLS/session:** a valid token does not exempt these controls.
 
-### 3.1. Chuỗi kiểm chứng
+### 3.1. Verification Chain
 
 ~~~mermaid
 flowchart TD
-    Req["HTTP request tới /mcp"] --> TLS["TLS, endpoint và Origin policy"]
-    TLS --> Bearer{"Có bearer access token?"}
-    Bearer -->|Không| U401["401: chưa xác thực"]
-    Bearer -->|Có| Format{"JWT hay opaque theo cấu hình?"}
-    Format -->|JWT| Verify["Kiểm signature/alg/kid với JWKS tin cậy"]
-    Format -->|Opaque| Introspect["Introspection qua AS tin cậy"]
+    Req["HTTP request to /mcp"] --> TLS["TLS, endpoint, and Origin policy"]
+    TLS --> Bearer{"Bearer access token present?"}
+    Bearer -->|No| U401["401: unauthenticated"]
+    Bearer -->|Yes| Format{"JWT or opaque per configuration?"}
+    Format -->|JWT| Verify["Verify signature/alg/kid with trusted JWKS"]
+    Format -->|Opaque| Introspect["Introspect via trusted AS"]
     Verify --> Claims["Issuer + audience + exp/nbf"]
     Introspect --> Claims
-    Claims --> Valid{"Token hợp lệ?"}
-    Valid -->|Không| I401["401: invalid token"]
-    Valid -->|Có| Scopes{"Đủ scopes cho operation?"}
-    Scopes -->|Không| F403["403: insufficient scope"]
-    Scopes -->|Có| Business{"Đúng actor/tenant/object policy?"}
-    Business -->|Không| Deny["403 hoặc 404 theo chính sách an toàn"]
-    Business -->|Có| Handler["MCP handler: tools/call, resources/read..."]
+    Claims --> Valid{"Token valid?"}
+    Valid -->|No| I401["401: invalid token"]
+    Valid -->|Yes| Scopes{"Sufficient scopes for operation?"}
+    Scopes -->|No| F403["403: insufficient scope"]
+    Scopes -->|Yes| Business{"Matches actor/tenant/object policy?"}
+    Business -->|No| Deny["403 or 404 per security policy"]
+    Business -->|Yes| Handler["MCP handler: tools/call, resources/read..."]
 ~~~
 
-Các mã 401/403 minh họa semantics HTTP chuẩn. **Không giả định mọi lỗi nghiệp vụ đều trả HTTP 403**: một số lỗi có thể được biểu diễn ở tầng MCP JSON-RPC hoặc tool-level `isError` sau khi caller đã qua kiểm soát HTTP.
+The 401/403 codes illustrate standard HTTP semantics. **Do not assume every business error returns HTTP 403**: some errors may be expressed at the MCP JSON-RPC layer or tool-level `isError` after the caller passes HTTP controls.
 
-## 4. Kiểm tra issuer: token đến từ ai?
+## 4. Checking Issuer: Where Did the Token Come From?
 
-`iss` thường là URL định danh của Authorization Server. Resource server phải giữ **tập issuer tin cậy trong cấu hình**; không lấy issuer trực tiếp từ token rồi tự động coi URL đó là nơi tin cậy.
+`iss` is usually the identifying URL of the Authorization Server. The resource server must hold the **trusted issuer set in configuration**; never extract the issuer straight from a token and automatically treat that URL as trusted.
 
-Ví dụ:
+Example:
 
 ~~~text
 Trusted issuer:
     https://auth.example.test/realms/support
 
 Token 1 iss:
-    https://auth.example.test/realms/support     -> có thể tiếp tục kiểm
+    https://auth.example.test/realms/support     -> may proceed with checks
 
 Token 2 iss:
-    https://auth.other-example.test/realm/foo    -> từ chối
+    https://auth.other-example.test/realm/foo    -> reject
 
 Token 3 iss:
-    https://auth.example.test/realms/admin       -> từ chối nếu chưa cho phép
+    https://auth.example.test/realms/admin       -> reject unless permitted
 ~~~
 
-**Đúng issuer chưa có nghĩa token hợp lệ**: còn phải xác thực chữ ký/AS, audience, expiry và scope. Một token được ký bởi cùng hệ thống IAM nhưng cấp cho service khác vẫn phải bị chặn ở MCP Server này nếu `aud` không phù hợp.
+**A matching issuer alone does not make a token valid**: signature/AS, audience, expiry, and scopes must also be verified. A token signed by the same IAM system but issued for another service must still be blocked at this MCP Server if `aud` does not match.
 
-### 4.1. Cấu hình issuer và JWKS
+### 4.1. Configuring Issuer and JWKS
 
-Với JWT, resource server thường khám phá metadata/JWKS từ issuer đáng tin cậy. Trong Spring Security, `issuer-uri` giúp thiết lập cấu hình dựa trên issuer metadata trong các bản tương thích.
+For JWTs, the resource server typically discovers metadata/JWKS from the trusted issuer. In Spring Security, `issuer-uri` configures validation using issuer metadata in compatible versions.
 
 ~~~yaml
 spring:
@@ -209,25 +209,25 @@ spring:
           issuer-uri: https://auth.example.test/realms/support
 ~~~
 
-Thông thường Spring Security dùng decoder và validator mặc định để kiểm issuer và thời hạn, nhưng **không nên dựa vào đoạn YAML này để khẳng định `aud` được kiểm đúng cho MCP resource**. Cần cấu hình audience validator riêng hoặc property audience được **đúng phiên bản** Spring Boot/Spring Security hỗ trợ.
+Spring Security normally supplies default decoders and validators to check issuer and timestamps, but **never rely on this YAML snippet alone to claim `aud` is validated for the MCP resource**. Configure an explicit audience validator or audience property supported by your **exact** Spring Boot/Spring Security version.
 
-**Không định cấu hình URL JWKS dựa trên `jku` trong JWT chưa được xác thực**. Nếu cần override `jwk-set-uri`, URL phải xuất phát từ cấu hình tin cậy và thuộc cơ sở hạ tầng của issuer đã phê duyệt.
+**Never configure a JWKS URL based on an unverified JWT's `jku`.** If you must override `jwk-set-uri`, the URL must come from trusted configuration belonging to an approved issuer's infrastructure.
 
-### 4.2. Issuer nhiều tenant
+### 4.2. Multi-Tenant Issuers
 
-Một số IAM có issuer URL riêng theo tenant; hệ thống khác dùng cùng issuer cho mọi user và chứa claim tenant. Hai trường hợp có mô hình kiểm tra khác nhau:
+Some IAM systems assign distinct issuer URLs per tenant; others share one issuer for all users and include a tenant claim. Both models require different validation patterns:
 
-- **Issuer theo tenant:** allowlist các issuer được hỗ trợ; ánh xạ từng issuer đến decoder/JWKS đáng tin và audience được phép.
-- **Issuer chung:** không thể chỉ kiểm `iss` để biết tenant. Phải kiểm tenant claim đã xác thực và quyền thực tế trên resource.
-- **Dynamic tenant:** không chọn decoder bằng URL tùy ý do kẻ tấn công đưa vào. Multitenant resolver phải tra một **trusted tenant/issuer registry**.
+- **Per-tenant issuer:** maintain an allowlist of supported issuers; map each issuer to a trusted decoder/JWKS and allowed audience.
+- **Shared issuer:** `iss` alone cannot identify the tenant. Check the verified tenant claim and actual permissions on the resource.
+- **Dynamic tenants:** never resolve decoders from arbitrary attacker-supplied URLs. A multitenant resolver must consult a **trusted tenant/issuer registry**.
 
-Một MCP Server dùng service account chung không được suy actor của người dùng cuối từ `client_id` nếu token chỉ đại diện cho chính ứng dụng.
+An MCP Server using a shared service account must never infer an end-user actor from `client_id` when the token represents only the application itself.
 
-## 5. Kiểm tra audience: token dành cho server nào?
+## 5. Checking Audience: Which Server Is the Token Intended For?
 
-Trong JWT, `aud` có thể là một string hoặc mảng strings. Resource server cần kiểm rằng audience của token **bao gồm audience identifier đã cấu hình cho MCP protected resource**; không so `aud` với tên tool hoặc tên MCP Client.
+In a JWT, `aud` may be a string or an array of strings. The resource server must verify that the token's audience **includes the configured audience identifier for the MCP protected resource**; never compare `aud` against tool names or MCP Client names.
 
-Ví dụ ứng dụng có hai servers:
+Suppose an application has two servers:
 
 ~~~text
 MCP orders server:
@@ -237,120 +237,120 @@ MCP billing server:
   audience = https://billing-mcp.example.test/mcp
 ~~~
 
-Token `aud=["https://orders-mcp.example.test/mcp"]` chỉ dành cho orders MCP. Nếu người dùng hoặc ứng dụng gửi cùng token đó tới billing MCP, billing phải từ chối dù `iss`, chữ ký và `exp` đều hợp lệ.
+A token with `aud=["https://orders-mcp.example.test/mcp"]` is only for orders MCP. If a user or application sends that same token to billing MCP, billing must reject it even though `iss`, signature, and `exp` are valid.
 
-| Token claims | Orders MCP | Billing MCP |
+| Token Claims | Orders MCP | Billing MCP |
 | --- | --- | --- |
-| `aud=orders-mcp`, issuer trusted | Có thể tiếp tục kiểm scope/quyền | **Reject** audience |
-| `aud=billing-mcp`, issuer trusted | **Reject** audience | Có thể tiếp tục kiểm |
-| `aud=[orders-mcp,billing-mcp]` | Có thể tiếp tục kiểm nếu resource indicator/policy cho phép | Có thể tiếp tục kiểm nếu policy cho phép |
-| Thiếu `aud` | **Reject** theo policy access token MCP | **Reject** |
+| `aud=orders-mcp`, issuer trusted | May proceed to scope/permission checks | **Reject** audience |
+| `aud=billing-mcp`, issuer trusted | **Reject** audience | May proceed to checks |
+| `aud=[orders-mcp,billing-mcp]` | May proceed if resource indicator/policy allows | May proceed if policy allows |
+| Missing `aud` | **Reject** per MCP access token policy | **Reject** |
 
-Các nhãn viết tắt trong bảng đại diện cho **URI audience đầy đủ đã cấu hình**. Không sử dụng kiểm `startsWith("https://orders")` hoặc so substring để coi audience đúng: hãy so khớp **giá trị định danh chính xác**, gồm path nếu audience định nghĩa có path.
+The short labels in the table represent **full configured audience URIs**. Never use `startsWith("https://orders")` or substring matching to accept an audience: match the **exact identifier value**, including the path if the defined audience includes a path.
 
-### 5.1. Vì sao cần audience dù đã xác minh chữ ký?
+### 5.1. Why Is Audience Needed Even After Signature Verification?
 
-Đây là biện pháp chống **confused deputy** và **token replay across resources**:
+This defends against **confused deputy** and **token replay across resources**:
 
-1. Authorization Server phát token cho **API A** với scope đọc đơn.
-2. Ứng dụng vô tình hoặc cố ý chuyển token này sang **MCP Server B**.
-3. Nếu B chỉ kiểm chữ ký, issuer và expiry, B có thể tưởng token hợp lệ.
-4. Kiểm `aud` ở B sẽ thấy token **không dành cho B** và từ chối.
+1. The Authorization Server issues a token for **API A** with order-reading scope.
+2. An application accidentally or deliberately forwards this token to **MCP Server B**.
+3. If B verifies only signature, issuer, and expiry, B may mistakenly accept the token.
+4. Checking `aud` at B reveals the token **was not intended for B** and rejects it.
 
-**Chỉ đúng issuer không ngăn token passthrough.** MCP Server cần xác thực token được phát hành **đúng cho chính resource** mà nó bảo vệ.
+**A matching issuer alone does not prevent token passthrough.** The MCP Server must confirm the token was issued **specifically for the resource** it protects.
 
-### 5.2. Resource indicators và OAuth discovery
+### 5.2. Resource Indicators and OAuth Discovery
 
-Trong luồng OAuth phù hợp với MCP authorization, client có thể sử dụng **resource indicator** (tham số `resource` theo RFC 8707) để yêu cầu access token dành cho protected resource mong muốn. Cách cấp token, metadata, scope và authorization flow phụ thuộc phiên bản MCP/AS.
+In OAuth flows aligned with MCP authorization, a client may use a **resource indicator** (the `resource` parameter per RFC 8707) to request an access token bound to the desired protected resource. Exact issuance, metadata, scopes, and authorization flows depend on the MCP/AS version.
 
-Một luồng khái quát:
+Conceptual flow:
 
 ~~~mermaid
 sequenceDiagram
     participant C as MCP Client
     participant M as MCP HTTP Server
     participant AS as Authorization Server
-    C->>M: HTTP request không có token
+    C->>M: HTTP request without token
     M-->>C: 401 + WWW-Authenticate / resource metadata
-    C->>M: Đọc protected resource metadata (theo phiên bản)
-    M-->>C: Authorization server(s) và metadata phù hợp
-    C->>AS: OAuth authorization với resource=target MCP
+    C->>M: Read protected resource metadata (per version)
+    M-->>C: Authorization server(s) and matching metadata
+    C->>AS: OAuth authorization with resource=target MCP
     AS-->>C: Access token aud=target MCP
     C->>M: Authorization: Bearer token
     M->>M: Verify signature/issuer/audience/time/scope
-    M-->>C: MCP response nếu hợp lệ
+    M-->>C: MCP response if valid
 ~~~
 
-Các endpoint cụ thể, metadata discovery, PKCE/authorization code flow, registration và client type phụ thuộc đặc tả MCP/OAuth đang áp dụng. **Đừng hard-code một URL discovery tùy đoán** hoặc chấp nhận mọi issuer xuất hiện trong metadata không được tin cậy.
+Exact endpoints, metadata discovery, PKCE/authorization code flows, registration, and client types depend on the applicable MCP/OAuth specification. **Never hard-code guessed discovery URLs** or accept arbitrary issuers from untrusted metadata.
 
-### 5.3. Không nhầm `aud` với `client_id`
+### 5.3. Do Not Confuse `aud` with `client_id`
 
-- `aud`: **ai được phép nhận/sử dụng access token**, thường là resource server/API.
-- `client_id` hoặc `azp` trong một số profiles: **client/application được cấp token**, không phải resource audience.
-- `sub`: chủ thể của token; có thể là user hoặc client tùy grant.
+- `aud`: **who is permitted to accept/consume the access token**, typically the resource server/API.
+- `client_id` or `azp` in some profiles: **the client/application issued the token**, not the target resource audience.
+- `sub`: the token's subject; may be a user or client depending on the grant.
 
-Một token có `client_id="support-assistant"` không chứng minh nó được phát hành cho `https://orders-mcp.example.test/mcp`. **Cả hai kiểm tra phục vụ mục đích khác nhau**.
+A token with `client_id="support-assistant"` does not prove it was issued for `https://orders-mcp.example.test/mcp`. **Both checks serve distinct purposes**.
 
-## 6. Kiểm tra thời hạn: exp, nbf, iat và clock skew
+## 6. Checking Lifetime: exp, nbf, iat, and Clock Skew
 
-Token phải có hiệu lực **tại thời điểm sử dụng**, không chỉ khi session được tạo. Một MCP Client có thể initialize thành công lúc 10:00 nhưng access token hết hạn lúc 10:05; lời gọi `tools/call` lúc 10:06 phải chịu kiểm tra token tại HTTP request mới theo contract, không dựa vào handshake cũ.
+A token must be valid **at the time of use**, not only when the session was created. An MCP Client may initialize successfully at 10:00 while its access token expires at 10:05; a `tools/call` at 10:06 must undergo token validation on the new HTTP request per contract rather than riding on the old handshake.
 
 ### 6.1. Expiration (`exp`)
 
-JWT `exp` biểu thị thời điểm **sau hoặc tại đó token không còn được chấp nhận**. Nếu AS cấp token với `exp` cách hiện tại 15 phút, client nên chủ động làm mới token bằng OAuth flow được hỗ trợ. Resource server không được bỏ kiểm chỉ vì request có `Mcp-Session-Id` hoặc kết nối mạng còn mở.
+JWT `exp` indicates the time **at or after which the token is no longer accepted**. If the AS issues tokens expiring 15 minutes from now, the client should proactively refresh via a supported OAuth flow. The resource server must not skip verification simply because the request includes `Mcp-Session-Id` or an open network connection.
 
-**Không dùng `iat` thay `exp`.** `iat` là lúc phát hành, không phải hạn sử dụng. Token có `iat` mới nhưng `exp` đã qua vẫn bị từ chối.
+**Never use `iat` instead of `exp`.** `iat` is issued-at time, not expiration. A token with a recent `iat` whose `exp` has passed must still be rejected.
 
-### 6.2. Not before (`nbf`)
+### 6.2. Not Before (`nbf`)
 
-`nbf`, nếu tồn tại, là thời điểm **token bắt đầu có hiệu lực**. Token chưa tới `nbf` phải bị từ chối, trừ dung sai clock skew nhỏ theo cấu hình bảo mật.
+`nbf`, if present, is the time **when the token begins to take effect**. Tokens presented before `nbf` must be rejected, minus a small configured clock-skew tolerance per security policy.
 
-### 6.3. Clock skew
+### 6.3. Clock Skew
 
-Máy phát token, MCP Server và hệ thống kiểm tra có thể lệch đồng hồ vài giây. JWT validators thường cho phép **clock skew nhỏ và có giới hạn** nhằm tránh từ chối sai do lệch thời gian.
+The token issuer, MCP Server, and verifier systems may drift by a few seconds. JWT validators typically allow a **small, bounded clock skew** to avoid false rejections due to minor drift.
 
-| Trường hợp | Kỳ vọng |
+| Case | Expectation |
 | --- | --- |
-| `now < nbf` nhiều phút | Reject |
-| `now == nbf` khi đúng đồng hồ | Có thể bắt đầu chấp nhận |
-| `nbf <= now < exp` | Tiếp tục kiểm các điều kiện khác |
-| `now >= exp` ngoài clock skew | Reject |
-| Server clock bị lệch nghiêm trọng | Sửa đồng hồ/NTP, không nới skew vô hạn |
-| Không có `exp` nhưng policy yêu cầu | Reject theo policy/token profile |
+| `now < nbf` by several minutes | Reject |
+| `now == nbf` with synchronized clocks | May begin accepting |
+| `nbf <= now < exp` | Continue checking other conditions |
+| `now >= exp` beyond clock skew | Reject |
+| Server clock severely skewed | Fix system clock/NTP; never widen skew indefinitely |
+| Missing `exp` when required by policy | Reject per policy/token profile |
 
-Với môi trường production, cấu hình NTP đồng bộ, log thời điểm đã làm tròn/không chứa token và đặt **skew tối thiểu có lý do**. Ví dụ dung sai 30–60 giây có thể chấp nhận tùy ràng buộc, **không phải mặc định bắt buộc**. Dung sai càng rộng, khoảng thời gian token bị lợi dụng sau hết hạn càng dài.
+In production, configure NTP synchronization, log rounded timestamps without tokens, and set a **minimal justified skew**. For example, 30–60 seconds may be acceptable depending on constraints, **not a mandatory default**. Wider tolerances extend the window during which an expired token can be abused.
 
-### 6.4. Token gần hết hạn và streaming
+### 6.4. Tokens Near Expiration and Streaming
 
-Với Streamable HTTP, có những request và response có thể kéo dài. Cần phân biệt:
+With Streamable HTTP, requests and responses can be long-lived. Distinguish:
 
-- **Kiểm token khi HTTP request được chấp nhận**.
-- **Kiểm quyền nghiệp vụ trong quá trình xử lý** nếu dữ liệu/hành động nhạy cảm.
-- **Request HTTP tiếp theo** phải có token còn hiệu lực; session ID không thay thế bearer token.
-- Cách xử lý stream mở lâu, refresh token và reconnect cần theo transport/SDK/security policy của hệ thống.
+- **Checking the token when the HTTP request is accepted**.
+- **Checking business permissions during processing** for sensitive data/actions.
+- **Subsequent HTTP requests** must carry a still-valid token; a session ID does not replace the bearer token.
+- Handling long-lived streams, token refresh, and reconnects must follow your transport/SDK/security policy.
 
-Không giả định server sẽ tự động hủy một thao tác đã bắt đầu đúng quyền ngay khi đồng hồ chạm `exp`; đồng thời cũng không cho phép mọi request mới tiếp tục truy cập vì stream/session cũ chưa đóng.
+Do not assume the server automatically aborts an already-authorized operation the instant the clock crosses `exp`; conversely, never allow new requests to bypass checks just because an old stream/session remains open.
 
-## 7. Kiểm tra scope: quyền này dành cho thao tác nào?
+## 7. Checking Scope: Which Operations Are Permitted?
 
-OAuth **scope** mô tả quyền hoặc phạm vi mà token được cấp; một token hợp lệ về chữ ký, issuer, audience và thời gian **vẫn có thể không đủ quyền** để gọi một operation.
+OAuth **scopes** describe permissions or boundaries granted to a token; a token with valid signature, issuer, audience, and timestamps **can still lack permission** for a given operation.
 
-Ví dụ hệ thống có:
+Suppose a system defines:
 
-| Operation MCP | Quyền gợi ý | Thêm kiểm tra |
+| MCP Operation | Suggested Permission | Additional Check |
 | --- | --- | --- |
-| `tools/list` | `mcp:discover` khi catalog nhạy cảm | Lọc metadata theo actor/tenant |
-| `tools/call(name="get_order_status")` | `orders:read` | Actor được phép xem đúng đơn |
-| `tools/call(name="create_return_request")` | `returns:write` | Quyền trên đơn, confirmation/idempotency |
-| `resources/read` chính sách công khai | Public hoặc `policies:read` theo sản phẩm | URI allowlist, data classification |
-| `resources/read` hóa đơn riêng | `invoices:read` | Invoice ownership/tenant isolation |
-| `prompts/get` mẫu nội bộ | `prompts:use` nếu có policy | Không lộ dữ liệu bí mật trong template |
+| `tools/list` | `mcp:discover` when catalog is sensitive | Filter metadata by actor/tenant |
+| `tools/call(name="get_order_status")` | `orders:read` | Actor allowed to view that specific order |
+| `tools/call(name="create_return_request")` | `returns:write` | Permission on order, confirmation/idempotency |
+| `resources/read` public policy | Public or `policies:read` per product | URI allowlist, data classification |
+| `resources/read` private invoice | `invoices:read` | Invoice ownership/tenant isolation |
+| `prompts/get` internal template | `prompts:use` if governed by policy | No secret data leaked inside template |
 
-**Scope names trong bảng là do hệ thống minh họa định nghĩa, không phải những scope mặc định bắt buộc của MCP.** OAuth/MCP không tự tạo scopes cho từng tool hoặc resource. Bạn phải thiết kế naming, cấp quyền qua AS và thực thi ở MCP Server.
+**Scope names in this table are defined by the illustrative system, not mandatory MCP defaults.** OAuth/MCP does not auto-generate scopes per tool or resource. You must design naming, issue permissions through the AS, and enforce them on the MCP Server.
 
-### 7.1. `scope` và `scp`
+### 7.1. `scope` and `scp`
 
-Một access token có thể biểu diễn scopes dưới dạng:
+An access token may represent scopes as:
 
 ~~~json
 {
@@ -358,7 +358,7 @@ Một access token có thể biểu diễn scopes dưới dạng:
 }
 ~~~
 
-Hoặc, tùy identity provider/profile:
+Or, depending on the identity provider/profile:
 
 ~~~json
 {
@@ -366,9 +366,9 @@ Hoặc, tùy identity provider/profile:
 }
 ~~~
 
-`scope` dạng chuỗi phân cách bằng khoảng trắng là convention OAuth phổ biến; `scp` có thể là array hoặc định dạng riêng của issuer. **Không mặc định một token dùng cả hai**. Cấu hình Spring Security authority converter phải khớp với AS và đã được kiểm thử.
+Space-delimited `scope` strings are a common OAuth convention; `scp` may be an array or issuer-specific format. **Never assume a token uses both**. Spring Security's authority converter configuration must match the AS and be tested.
 
-Không dùng `contains("orders:read")` trên raw scope string, vì `not-orders:read` có thể chứa substring ấy. Hãy parse thành tập scopes chính xác:
+Never use `contains("orders:read")` on a raw scope string, because `not-orders:read` contains that substring. Parse into an exact set of scopes:
 
 ~~~text
 requiredScopes = {"orders:read"}
@@ -377,29 +377,29 @@ grantedScopes  = {"orders:read", "invoices:read"}
 allowed = requiredScopes ⊆ grantedScopes
 ~~~
 
-### 7.2. Scope không phải quyền sở hữu đối tượng
+### 7.2. Scopes Are Not Object Ownership
 
-Token có `orders:read` chưa chứng minh actor được xem **đơn hàng O-200 của tenant khác**. Sau scope check:
+Holding `orders:read` does not prove the actor may view **order O-200 of another tenant**. After checking scopes:
 
-1. Lấy actor từ principal đã được xác thực.
-2. Resolve order ID bằng repository/service đáng tin.
-3. Xác nhận actor có quyền trên đơn đó theo business policy.
-4. Chỉ trả những fields được phép; giảm dữ liệu nhạy cảm.
+1. Extract the actor from the verified principal.
+2. Resolve the order ID through a trusted repository/service.
+3. Verify the actor is authorized for that order per business policy.
+4. Return only permitted fields; minimize sensitive data.
 
-Nếu MCP Client dùng một **shared service-account token**, MCP Server có thể chỉ nhìn thấy **service identity** thay vì end-user identity. Khi đó cần thiết kế delegation/token exchange hoặc kênh identity propagation đáng tin; **không tin `userId`/`tenantId` do model tự đặt trong tool arguments**.
+If the MCP Client uses a **shared service-account token**, the MCP Server may see only the **service identity** rather than the end-user identity. In that case, design delegation/token exchange or a trusted identity propagation channel; **never trust a model-supplied `userId`/`tenantId` in tool arguments**.
 
-### 7.3. Scope không tự động xác nhận side effect
+### 7.3. Scopes Do Not Confirm Side Effects
 
-Token có `returns:write` vẫn không có nghĩa người dùng đã đồng ý tạo một yêu cầu trả hàng cụ thể, càng không có nghĩa được hoàn tiền. Những hành động có side effect cần business validation, anti-replay/idempotency, transaction policy, confirmation và audit **ngoài** OAuth scope.
+Holding `returns:write` still does not mean the user consented to create a specific return request, nor does it authorize issuing a refund. Side-effecting actions require business validation, anti-replay/idempotency, transaction policies, confirmation, and audit **beyond** OAuth scopes.
 
-## 8. Cấu hình Spring Security: xác thực JWT và audience
+## 8. Configuring Spring Security: Verifying JWTs and Audience
 
-Một MCP Server HTTP Spring Boot có thể sử dụng **Spring Security OAuth2 Resource Server** để xác thực bearer token **trước khi** request được chuyển vào handler của Spring AI/MCP Java SDK.
+A Spring Boot HTTP MCP Server can use **Spring Security OAuth2 Resource Server** to validate bearer tokens **before** requests reach Spring AI/MCP Java SDK handlers.
 
-### 8.1. Dependencies minh họa
+### 8.1. Illustrative Dependencies
 
 ~~~xml
-<!-- Đặt trong dự án Spring Boot đã dùng BOM tương thích -->
+<!-- Place in a Spring Boot project with a compatible BOM -->
 <dependency>
     <groupId>org.springframework.boot</groupId>
     <artifactId>spring-boot-starter-security</artifactId>
@@ -410,9 +410,9 @@ Một MCP Server HTTP Spring Boot có thể sử dụng **Spring Security OAuth2
 </dependency>
 ~~~
 
-Dependency này dùng để bảo vệ HTTP MCP Server; **không thay thế MCP Server starter**. Chọn WebMVC hay WebFlux và transport trong Spring AI theo phiên bản thực tế.
+These dependencies protect the HTTP MCP Server; **they do not replace the MCP Server starter**. Select WebMVC or WebFlux and the Spring AI transport matching your actual version.
 
-### 8.2. Cấu hình giá trị tin cậy
+### 8.2. Configuring Trusted Values
 
 ~~~yaml
 security:
@@ -422,11 +422,11 @@ security:
     audience: https://mcp.example.test/mcp
 ~~~
 
-Namespace `security.mcp.*` ở đây là **property custom của ứng dụng**, **không phải Spring AI/MCP built-in**. Hai URL `example.test` là placeholders; một deployment thật cần xác minh issuer metadata/JWKS từ Authorization Server đáng tin. Nếu có chuẩn resource identifier khác, `audience` phải là **định danh thật đã thống nhất với AS**, không tùy tiện đổi thành path request.
+The `security.mcp.*` namespace here is **custom application configuration**, **not a Spring AI/MCP built-in**. The `example.test` URLs are placeholders; real deployments must verify issuer metadata/JWKS from a trusted Authorization Server. If another resource identifier convention is used, `audience` must be the **real identifier agreed upon with the AS**, never arbitrarily swapped for a request path.
 
-### 8.3. Decoder có issuer, thời gian và audience validator
+### 8.3. Decoder with Issuer, Time, and Audience Validators
 
-Ví dụ Java cho ứng dụng **Spring Security Servlet/WebMVC**, cần kiểm lại chữ ký builder/constructor của version:
+Java example for a **Spring Security Servlet/WebMVC** app; verify builder/constructor signatures for your version:
 
 ~~~java
 import org.springframework.beans.factory.annotation.Value;
@@ -468,7 +468,7 @@ public class McpJwtValidationConfiguration {
             return OAuth2TokenValidatorResult.failure(
                     new OAuth2Error(
                             "invalid_token",
-                            "Access token không dành cho MCP resource này",
+                            "Access token is not intended for this MCP resource",
                             null));
         };
 
@@ -480,17 +480,17 @@ public class McpJwtValidationConfiguration {
 }
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-- `NimbusJwtDecoder` kiểm chữ ký JWT với public keys từ **JWKS URL đáng tin** và thuật toán được cho phép; ví dụ giới hạn vào `RS256` vì issuer mẫu được giả định dùng thuật toán đó. **Không hard-code RS256 nếu issuer thực dùng thuật toán khác**: cấu hình chính xác allowlist được AS bảo đảm.
-- `JwtValidators.createDefaultWithIssuer(issuer)` cung cấp các validator mặc định phù hợp cho issuer và thời gian trong Spring Security version tương ứng.
-- `audienceValidator` yêu cầu token `aud` **có chứa chính xác** `expectedAudience`, kể cả khi claim dạng array.
-- `DelegatingOAuth2TokenValidator` yêu cầu **mọi validator** chấp nhận token.
-- Bean `JwtDecoder` chỉ minh họa nhánh **JWT**. Opaque token phải dùng introspection, không đưa vào đây.
+- `NimbusJwtDecoder` verifies the JWT signature using public keys from a **trusted JWKS URL** and allowed algorithms; this example restricts to `RS256` because the sample issuer is assumed to use it. **Never hard-code RS256 if your real issuer uses another algorithm**: configure the exact allowlist guaranteed by the AS.
+- `JwtValidators.createDefaultWithIssuer(issuer)` provides the default issuer and timestamp validators for that Spring Security version.
+- `audienceValidator` requires the token's `aud` claim **to contain exactly** `expectedAudience`, even when `aud` is an array.
+- `DelegatingOAuth2TokenValidator` requires **every validator** to accept the token.
+- The `JwtDecoder` bean illustrates only the **JWT** branch. Opaque tokens must use introspection and must not be routed here.
 
-Không thay validator mặc định chỉ bằng audience check, vì như vậy có thể vô tình **bỏ kiểm expiration và issuer**. Không sử dụng token đã decode trước chữ ký để làm quyết định tin cậy.
+Never replace the default validator solely with an audience check, as doing so can accidentally **drop expiration and issuer checks**. Never use a pre-verification decoded token to make trust decisions.
 
-### 8.4. Security filter chain cho HTTP MCP endpoint
+### 8.4. Security Filter Chain for the HTTP MCP Endpoint
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -523,24 +523,24 @@ public class McpHttpSecurityConfiguration {
 }
 ~~~
 
-**Điều kiện bắt buộc trước khi sử dụng mẫu này:**
+**Mandatory prerequisites before using this pattern:**
 
-1. `/mcp` và `/mcp/**` phải là **đường dẫn thực** mà MCP HTTP Server/transport của bạn phục vụ. Nếu path khác, phải thay và test **mọi method/stream endpoint**.
-2. Chain chỉ bảo vệ các paths khớp matcher; cần security chain/authorization policy khác cho phần còn lại của ứng dụng. **Không để endpoint khác mở ngoài ý muốn**.
-3. Ví dụ vô hiệu CSRF **chỉ phù hợp khi endpoint MCP là API stateless dùng bearer header và không dùng browser cookie làm credential**. Nếu có cookie/browser-based authorization, cần thiết kế CSRF/Origin đầy đủ.
-4. WebFlux dùng `SecurityWebFilterChain` và APIs reactive, **không sao chép nguyên Servlet `HttpSecurity`**.
-5. Authentication là tầng đầu. **Phân quyền scope và object** vẫn cần áp dụng tại đúng handler/service.
-6. Streamable HTTP còn có quy tắc **Origin/DNS rebinding/session** theo protocol/transport; JWT validation không thay thế chúng.
+1. `/mcp` and `/mcp/**` must be the **actual paths** served by your MCP HTTP Server/transport. If paths differ, update and test **every method/stream endpoint**.
+2. This chain only protects matching paths; add separate security chains/authorization policies for the rest of the application. **Do not leave other endpoints accidentally open**.
+3. Disabling CSRF here **applies only when the MCP endpoint is a stateless API using bearer headers and not browser cookies as credentials**. If cookies/browser-based authorization are used, design full CSRF/Origin protections.
+4. WebFlux uses `SecurityWebFilterChain` and reactive APIs—**never copy Servlet `HttpSecurity` verbatim**.
+5. Authentication is only the first layer. **Scope and object permissions** must still be enforced in the right handlers/services.
+6. Streamable HTTP also carries **Origin/DNS rebinding/session** rules per protocol/transport; JWT validation does not replace them.
 
-### 8.5. Không nhầm MCP session với phiên đăng nhập
+### 8.5. Do Not Confuse MCP Sessions with Login Sessions
 
-`Mcp-Session-Id` hoặc connection ID dùng cho lifecycle/routing, **không phải access token**. Một session không mặc nhiên kéo dài hiệu lực của token. Tránh dùng session ID để lấy một token cũ trong cache rồi bỏ kiểm `exp` ở những request mới.
+`Mcp-Session-Id` or connection IDs exist for lifecycle/routing, **not as access tokens**. A session does not automatically extend a token's validity. Avoid using a session ID to pull a cached old token and skip `exp` checks on new requests.
 
-## 9. Áp dụng scope vào tool/resource/prompt nghiệp vụ
+## 9. Enforcing Scopes on Business Tools, Resources, and Prompts
 
-Spring Security thường ánh xạ scopes đã xác thực sang authorities có prefix `SCOPE_`, chẳng hạn `orders:read` → `SCOPE_orders:read`, **khi sử dụng converter/default tương thích với issuer**.
+Spring Security commonly maps verified scopes to `SCOPE_`-prefixed authorities, such as `orders:read` → `SCOPE_orders:read`, **when using a converter/defaults compatible with the issuer**.
 
-### 9.1. Method security trong service của ứng dụng
+### 9.1. Method Security in an Application Service
 
 ~~~java
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -563,18 +563,18 @@ public class AuthorizedOrderService {
         Order order = orders.findRequired(orderId);
         if (!order.canBeViewedBy(actor)) {
             throw new AccessDeniedException(
-                    "Không có quyền xem đơn hàng này");
+                    "Not authorized to view this order");
         }
         return OrderView.from(order);
     }
 }
 ~~~
 
-`OrderRepository`, `OrderView`, `Order` và `AuthenticatedActor` là **domain types giả định**; `AccessDeniedException` ở ví dụ cần import/định nghĩa theo application security policy. Để `@PreAuthorize` hoạt động, phải bật method security (chẳng hạn `@EnableMethodSecurity` cho phiên bản phù hợp) và **gọi qua Spring-managed proxy**; self-invocation hoặc handler không qua proxy có thể bỏ qua method interceptor.
+`OrderRepository`, `OrderView`, `Order`, and `AuthenticatedActor` are **illustrative domain types**; `AccessDeniedException` in the example should be imported/defined per your application security policy. For `@PreAuthorize` to run, enable method security (such as `@EnableMethodSecurity` for the matching version) and **invoke through a Spring-managed proxy**; self-invocation or unproxied handlers bypass method interceptors.
 
-Đặc biệt với MCP annotated methods, không được mặc nhiên suy rằng annotation scanner sẽ đi qua Spring AOP proxy. Hãy **gọi một service có method security rõ ràng** và kiểm bằng integration test từ `tools/call` tới service thật.
+Especially with MCP-annotated methods, never assume an annotation scanner routes calls through a Spring AOP proxy. Always **delegate to a service with explicit method security** and verify with an integration test from `tools/call` down to the real service.
 
-### 9.2. Ví dụ tool MCP gọi service được bảo vệ
+### 9.2. Example MCP Tool Calling a Protected Service
 
 ~~~java
 import org.springframework.stereotype.Component;
@@ -592,40 +592,40 @@ public class OrderMcpTools {
         this.actorResolver = actorResolver;
     }
 
-    // Import McpTool/McpToolParam từ MCP Java SDK annotation module
-    // đúng version, và đăng ký registrar tương ứng.
+    // Import McpTool/McpToolParam from the version-matched MCP Java SDK
+    // annotation module, and register the corresponding registrar.
     @McpTool(
         name = "get_order_status",
-        description = "Đọc trạng thái một đơn hàng được cấp quyền")
+        description = "Read the status of an authorized order")
     public OrderView getOrderStatus(
-            @McpToolParam(description = "Mã đơn hàng") String orderId) {
+            @McpToolParam(description = "Order ID") String orderId) {
         AuthenticatedActor actor = actorResolver.requireCurrentActor();
         return orderService.getOrderStatus(orderId, actor);
     }
 }
 ~~~
 
-`ActorContextResolver` phải lấy danh tính từ **security/request context đã được xác thực** và truyền được qua transport/thread/reactive boundary theo SDK. Không để model cung cấp `actorId` và không cất actor trong field mutable của singleton Spring bean. Nếu annotation registrar không hỗ trợ context injection cho mô hình này, dùng explicit handler/specification hoặc adapter được SDK hỗ trợ thay vì tạo một argument tùy ý mang danh tính.
+`ActorContextResolver` must obtain identity from the **verified security/request context** and propagate safely across transport/thread/reactive boundaries per the SDK. Never let the model supply `actorId` and never store an actor in a mutable field on a singleton Spring bean. If the annotation registrar does not support context injection for this pattern, use explicit handlers/specifications or an SDK-supported adapter instead of adding an arbitrary identity argument.
 
-### 9.3. Quyền theo operation khác quyền “được liệt kê”
+### 9.3. Permission to Invoke Differs from Permission to "List"
 
-Một client có thể nhận `tools/list` nhưng không đủ scope để gọi một tool cụ thể. Có thể chọn lọc catalog theo actor để giảm lộ metadata, nhưng **bảo vệ thực sự phải ở `tools/call`**. Tương tự:
+A client may call `tools/list` while lacking the scope to invoke a specific tool. You can filter the catalog per actor to minimize metadata exposure, but **real enforcement must live in `tools/call`**. Similarly:
 
-- `resources/list` không bảo đảm mọi URI đọc được; kiểm ở `resources/read`.
-- `prompts/list` không bảo đảm một template chứa dữ liệu riêng được cấp quyền; kiểm ở `prompts/get`.
-- Một prompt/template có thể đưa ra lời khuyên gọi tool nhưng **không tự cấp scope**.
+- `resources/list` does not guarantee every URI is readable; check inside `resources/read`.
+- `prompts/list` does not guarantee a template's private data is authorized; check inside `prompts/get`.
+- A prompt/template can recommend calling a tool, but **cannot grant scopes itself**.
 
-### 9.4. 401 và 403
+### 9.4. 401 and 403
 
-| Tình huống | Phản hồi HTTP thông thường | Ý nghĩa |
+| Scenario | Typical HTTP Response | Meaning |
 | --- | --- | --- |
-| Thiếu bearer token cho protected endpoint | **401 Unauthorized** | Chưa xác thực |
-| Chữ ký/issuer/audience/exp sai | **401 Unauthorized** | Token không hợp lệ cho resource này |
-| Token hợp lệ nhưng thiếu scope | **403 Forbidden** | Đã xác thực, thiếu quyền |
-| Scope đúng nhưng actor không sở hữu object | **403** hoặc cách che giấu tồn tại object đã thiết kế | Authorization cấp đối tượng |
-| Tool business validation lỗi sau khi qua auth | Có thể là JSON-RPC/tool error | Không mặc nhiên là lỗi HTTP auth |
+| Missing bearer token on protected endpoint | **401 Unauthorized** | Unauthenticated |
+| Invalid signature/issuer/audience/exp | **401 Unauthorized** | Token invalid for this resource |
+| Valid token missing required scope | **403 Forbidden** | Authenticated, insufficient permission |
+| Right scope but actor does not own object | **403** or designed existence-hiding policy | Object-level authorization |
+| Tool business validation fails after auth | May be JSON-RPC/tool error | Not automatically an HTTP auth error |
 
-Theo OAuth bearer token conventions, HTTP response có thể kèm `WWW-Authenticate`:
+Per OAuth bearer token conventions, HTTP responses may include `WWW-Authenticate`:
 
 ~~~http
 HTTP/1.1 401 Unauthorized
@@ -637,11 +637,11 @@ HTTP/1.1 403 Forbidden
 WWW-Authenticate: Bearer realm="mcp", error="insufficient_scope", scope="orders:read"
 ~~~
 
-Đây là **ví dụ headers mang tính minh họa**. MCP HTTP authorization có thể yêu cầu/cung cấp thông tin protected resource metadata trong `WWW-Authenticate` theo phiên bản tương ứng. Không tùy ý đổi auth challenges hoặc tiết lộ chi tiết token bị từ chối; trả lỗi vừa đủ cho client phục hồi, không lộ thông tin nội bộ.
+These are **illustrative headers**. MCP HTTP authorization may require or provide protected resource metadata info inside `WWW-Authenticate` per the applicable version. Do not arbitrarily alter auth challenges or leak rejected token details; return just enough error detail for client recovery without exposing internal state.
 
-## 10. Opaque token: kiểm audience và scope từ introspection
+## 10. Opaque Tokens: Checking Audience and Scopes from Introspection
 
-Nếu Authorization Server cấp **opaque access token**, cấu hình resource server có thể dùng introspection:
+If the Authorization Server issues **opaque access tokens**, resource server configuration can use introspection:
 
 ~~~yaml
 spring:
@@ -654,9 +654,9 @@ spring:
           client-secret: REPLACE_WITH_SECRET_FROM_SECRET_MANAGER
 ~~~
 
-Ví dụ chỉ để thấy tên properties, **không lưu secret thật vào source control**; dùng secret manager/environment. Cách enable và API cụ thể phải kiểm Spring Security version. Introspection endpoint và client credentials phải thuộc issuer đáng tin cậy.
+This example only shows property names—**never store real secrets in source control**; use a secret manager or environment variables. Verify enabling steps and exact APIs for your Spring Security version. The introspection endpoint and client credentials must belong to a trusted issuer.
 
-Một response introspection hợp lệ có thể cung cấp:
+A valid introspection response may return:
 
 ~~~json
 {
@@ -669,70 +669,70 @@ Một response introspection hợp lệ có thể cung cấp:
 }
 ~~~
 
-**Đây là response giả lập, không phải cam kết introspection response luôn có mọi field này.** RFC 7662 có các trường tùy chọn, AS có thể trả metadata khác nhau. Cần xây **custom introspection validation** hoặc một layer kiểm audience/issuer/time/scope phù hợp với contract AS. Spring Security mặc định kiểm `active`, nhưng **đừng mặc định đã kiểm đúng MCP audience và tất cả business scopes** chỉ vì token introspection thành công.
+**This is a simulated response, not a guarantee that every introspection response includes all these fields.** RFC 7662 defines optional fields, and AS implementations return varying metadata. Build **custom introspection validation** or a layer checking audience/issuer/time/scope per your AS contract. Spring Security checks `active` by default, but **never assume it has checked your MCP audience and all business scopes** simply because introspection succeeded.
 
-### 10.1. Với opaque token, câu hỏi nào phải được trả lời?
+### 10.1. For Opaque Tokens, Which Questions Must Be Answered?
 
-1. Introspection response có đến từ **AS đã cấu hình tin cậy** qua TLS?
-2. Token còn `active` và nằm trong thời gian được phép?
-3. Kết quả có đủ thông tin **audience/resource binding** hay AS bảo đảm ràng buộc tương đương?
-4. Server có xác định đúng actor/client và scopes để phân quyền?
-5. Kết quả introspection được cache bao lâu; việc revoke token có cần hiệu lực gần thời gian thực?
+1. Did the introspection response come from a **trusted configured AS** over TLS?
+2. Is the token still `active` and within its allowed time window?
+3. Does the response provide sufficient **audience/resource binding** information, or does the AS enforce an equivalent guarantee?
+4. Can the server accurately determine actor/client and scopes for authorization?
+5. How long are introspection results cached, and does token revocation need near-real-time effect?
 
-Nếu AS không trả `aud` hoặc metadata để resource server xác định token được cấp cho MCP resource, phải **thiết kế lại policy/hợp đồng với AS**, không mặc định “active” nghĩa token dùng được ở mọi API.
+If the AS returns no `aud` or metadata allowing the resource server to confirm the token was issued for the MCP resource, **redesign the policy/contract with the AS** rather than assuming "active" means usable on any API.
 
-## 11. Không chuyển tiếp token nguyên vẹn sang backend khác
+## 11. Never Forward Raw Tokens to Another Backend
 
-Một MCP Server đôi khi gọi tiếp hệ thống thanh toán, email, database API hoặc một MCP Server khác. Có một anti-pattern nguy hiểm:
+An MCP Server sometimes calls a downstream billing system, email service, database API, or another MCP Server. There is a dangerous anti-pattern:
 
 ~~~text
 User/App  -- token aud=MCP-A --> MCP-A
-MCP-A     -- token nguyên vẹn --> Billing API / MCP-B
+MCP-A     -- raw token --------> Billing API / MCP-B
 ~~~
 
-Nếu token chỉ dành cho MCP-A mà MCP-A **chuyển tiếp (passthrough)** sang Billing API, Billing API có thể không kiểm audience và chấp nhận nhầm; hoặc MCP-A đang tạo khả năng lạm dụng bearer token ngoài ý định của người dùng.
+If the token was issued only for MCP-A and MCP-A **passes it through** to the Billing API, the Billing API might fail to check audience and accept it improperly, or MCP-A enables bearer-token misuse beyond the user's intent.
 
-Thiết kế đúng:
+Correct design:
 
-- MCP-A xác thực access token đầu vào với **aud=MCP-A**.
-- Khi MCP-A cần gọi Billing API, nó dùng **token thích hợp dành cho Billing API**, lấy bằng grant/token exchange hoặc service identity theo chính sách.
-- MCP-B/Billing API phải kiểm audience **của chính mình**, issuer/time/scope.
-- Authorization ở backend vẫn kiểm người dùng/actor, tenant và operation phù hợp.
-- Không đưa token đến model, tools, logs, resources hoặc trace payload.
+- MCP-A validates the incoming access token with **aud=MCP-A**.
+- When MCP-A needs to call the Billing API, it uses a **token specifically intended for the Billing API**, obtained via an authorized grant/token exchange or service identity per policy.
+- MCP-B/Billing API must check **its own audience**, issuer/time/scopes.
+- Backend authorization still checks the appropriate user/actor, tenant, and operation.
+- Never leak tokens to models, tools, logs, resources, or trace payloads.
 
-### 11.1. Token exchange và quyền delegated
+### 11.1. Token Exchange and Delegated Permissions
 
-OAuth 2.0 Token Exchange (RFC 8693) là một phương án **khi Authorization Server hỗ trợ** để đổi token đầu vào thành token phù hợp target resource và phạm vi. Không tự coi token exchange là tính năng bắt buộc của Spring AI MCP starter; triển khai ở security/service layer theo AS đang dùng.
+OAuth 2.0 Token Exchange (RFC 8693) is one option **when supported by the Authorization Server** to exchange an incoming token for one scoped to the target resource and permissions. Do not assume token exchange is a built-in feature of the Spring AI MCP starter; implement it in the security/service layer for your AS.
 
-### 11.2. ID token không thay access token
+### 11.2. ID Tokens Do Not Replace Access Tokens
 
-Trong OpenID Connect, **ID token** chứng minh thông tin authentication của end user đối với OIDC client. Không gửi ID token vào MCP Server để gọi tools chỉ vì nó là JWT có `iss`, `aud`, `exp`. Resource server cần **access token** với audience/resource scope phù hợp.
+In OpenID Connect, an **ID token** proves end-user authentication details to the OIDC client. Never send an ID token to an MCP Server to invoke tools merely because it is a JWT containing `iss`, `aud`, and `exp`. Resource servers require an **access token** with the matching audience and resource scopes.
 
-## 12. Kết nối, session và các mối đe dọa ngoài token
+## 12. Connections, Sessions, and Non-Token Threats
 
-Ngay cả token đúng vẫn không đủ bảo vệ nếu HTTP transport bị cấu hình sai.
+Even a valid token is not enough if the HTTP transport is misconfigured.
 
-### 12.1. TLS và endpoint identity
+### 12.1. TLS and Endpoint Identity
 
-- Dùng **HTTPS/TLS**, xác minh hostname/chứng thư; không tắt TLS verification để “sửa nhanh lỗi MCP”.
-- Không lấy token từ query string, resource URI hoặc logs.
-- Cấu hình endpoint server/AS/JWKS theo allowlist tin cậy; tránh SSRF qua metadata/discovery không kiểm chứng.
-- Dùng `Authorization: Bearer` cho HTTP MCP request phù hợp; không tự chuyển token vào body JSON-RPC.
-- Phân biệt môi trường test/prod, tránh token audience production bị gửi qua sandbox.
+- Use **HTTPS/TLS** and verify hostnames/certificates; never disable TLS verification to "quickly fix an MCP error."
+- Never extract tokens from query strings, resource URIs, or logs.
+- Configure server/AS/JWKS endpoints using a trusted allowlist; prevent SSRF via unverified metadata/discovery.
+- Use `Authorization: Bearer` for applicable HTTP MCP requests; never move tokens into JSON-RPC bodies.
+- Separate test/prod environments so production-audience tokens are never sent to sandboxes.
 
-### 12.2. Origin và DNS rebinding
+### 12.2. Origin and DNS Rebinding
 
-Streamable HTTP có yêu cầu bảo vệ chống **DNS rebinding** và các yêu cầu có `Origin` không phù hợp theo đặc tả/triển khai. Token validation không tự thay thế **Origin validation**. Với server chạy localhost và có thể được browser truy cập, kiểm Host/Origin và chỉ bind network interfaces cần thiết.
+Streamable HTTP specifies protection against **DNS rebinding** and disallowed `Origin` headers per specification/implementation. Token validation does not replace **Origin validation**. For servers running on localhost that could be reached by a browser, check Host/Origin and bind only required network interfaces.
 
-**CORS không phải authorization.** Một CORS allowlist chỉ ảnh hưởng hành vi browser; các HTTP clients khác vẫn có thể gửi request. Server phải kiểm bearer token và quyền trên mỗi đường vào.
+**CORS is not authorization.** A CORS allowlist affects only browser behavior; other HTTP clients can still send requests. The server must check bearer tokens and permissions on every entry point.
 
-### 12.3. Session hijacking và reconnect
+### 12.3. Session Hijacking and Reconnects
 
-`Mcp-Session-Id` không cấp quyền thay bearer token. Nếu một kết nối bị ngắt và client reconnect, phải xác minh lại identity, token và capabilities theo vòng đời mới. Không cache actor trong một session theo kiểu “ai có session ID thì là user trước đó” mà không ràng buộc vào principal/authorization context đáng tin cậy.
+`Mcp-Session-Id` does not grant permissions instead of a bearer token. If a connection drops and the client reconnects, re-verify identity, token, and capabilities under the new lifecycle. Never cache an actor in a session such that "anyone holding the session ID is the prior user" without binding to a trusted principal/authorization context.
 
-### 12.4. Token logs và traces
+### 12.4. Token Logs and Traces
 
-Không log raw `Authorization` header, JWT, refresh token hoặc token introspection secret. Với thông tin chẩn đoán:
+Never log raw `Authorization` headers, JWTs, refresh tokens, or token introspection secrets. For diagnostics:
 
 ~~~text
 requestId:  mcp-req-471
@@ -745,20 +745,20 @@ actorId:    [redacted or stable surrogate]
 outcome:    HTTP_401
 ~~~
 
-Những trường trên là **mẫu telemetry**, không phải log thực. Khi lỗi issuer/audience xảy ra, chỉ cần ghi loại lỗi và identifiers đã được phân loại/giảm nhạy cảm; không in nguyên payload JWT hoặc dữ liệu người dùng.
+These fields are **sample telemetry**, not real logs. When issuer/audience errors occur, log only the failure category and sanitized/redacted identifiers; never print full JWT payloads or user data.
 
-## 13. Kiểm scope theo từng tool nhưng không tin tool arguments
+## 13. Checking Scopes Per Tool Without Trusting Tool Arguments
 
-Giả sử MCP Server có hai tools:
+Suppose an MCP Server exposes two tools:
 
 ~~~text
 get_order_status(orderId)       -> orders:read
 create_return_request(orderId)  -> returns:write
 ~~~
 
-Một actor có `orders:read` nhưng thiếu `returns:write` có thể đọc trạng thái đơn được phép, **không được tạo yêu cầu trả hàng**. Kiểm scope phải xảy ra ở resource server/service thật.
+An actor with `orders:read` but missing `returns:write` can read authorized order statuses and **must not create return requests**. Scope checks must run on the real resource server/service.
 
-### 13.1. Pseudocode cho policy layer
+### 13.1. Pseudocode for the Policy Layer
 
 ~~~text
 onToolsCall(request, verifiedPrincipal):
@@ -782,24 +782,24 @@ onToolsCall(request, verifiedPrincipal):
         return service.createReturn(...)
 ~~~
 
-Đây là **pseudocode**, không phải Java API/annotation cụ thể. Không tự triển khai một `@McpToolParam String scope` để client báo “tôi có scope”; scope phải đến từ **token đã xác thực**.
+This is **pseudocode**, not specific Java APIs/annotations. Never define an `@McpToolParam String scope` letting the client claim "I have this scope"; scopes must come from the **verified token**.
 
-### 13.2. Role, scope và consent không đồng nghĩa
+### 13.2. Roles, Scopes, and Consent Are Not Synonyms
 
-| Kiểu kiểm | Ví dụ | Vai trò |
+| Check Type | Example | Role |
 | --- | --- | --- |
-| **Authentication** | JWT signature/issuer | Token có đáng tin? |
-| **Audience binding** | `aud=MCP orders` | Token dành cho protected resource này? |
-| **OAuth scope** | `orders:read` | Token được cấp nhóm quyền gì? |
-| **Ứng dụng role** | Customer support agent | Actor thuộc nhóm quyền nào? |
-| **Object permission** | Được xem đơn O-123 | Dữ liệu cụ thể có được truy cập? |
-| **Business confirmation** | Người dùng xác nhận gửi yêu cầu | Hành động có được phê duyệt? |
+| **Authentication** | JWT signature/issuer | Is the token trustworthy? |
+| **Audience binding** | `aud=MCP orders` | Is the token meant for this protected resource? |
+| **OAuth scope** | `orders:read` | Which permission set was granted to the token? |
+| **Application role** | Customer support agent | Which privilege group does the actor belong to? |
+| **Object permission** | Allowed to view order O-123 | Is this specific record accessible? |
+| **Business confirmation** | User confirms submitting request | Is the action approved? |
 
-Không lấy bất kỳ một hàng nào làm thay thế toàn bộ những hàng còn lại.
+Never substitute any single row for all the others.
 
-## 14. Kiểm tra token trong môi trường nhiều MCP Servers
+## 14. Checking Tokens in a Multi-MCP-Server Environment
 
-Một Spring AI ChatClient có thể nhận tool callbacks từ `orders-mcp` và `billing-mcp`. Khi model đề nghị gọi `search` hoặc `issue_invoice`, ứng dụng chọn đúng MCP Client/connection, và HTTP security trên từng server phải tiếp tục xác thực.
+A Spring AI ChatClient can receive tool callbacks from `orders-mcp` and `billing-mcp`. When the model proposes calling `search` or `issue_invoice`, the application selects the matching MCP Client/connection, and HTTP security on each server must still verify the request.
 
 ~~~mermaid
 flowchart LR
@@ -811,15 +811,15 @@ flowchart LR
     BillingServer --> BillingPolicy["invoices:read / billing:write"]
 ~~~
 
-**Không dùng cùng access token cho mọi MCP connection chỉ vì cùng Authorization Server phát hành.** Client nên yêu cầu/lưu token theo **resource audience + scope + principal** và security policy được phép. Token cache phải không trộn actors hoặc tenants.
+**Never reuse the same access token across every MCP connection simply because the same Authorization Server issued it.** Clients should acquire/store tokens keyed by **resource audience + scope + principal** and allowed security policies. Token caches must never mix actors or tenants.
 
-### 14.1. Trùng tool name không làm scope tự trùng
+### 14.1. Matching Tool Names Do Not Mean Matching Scopes
 
-Hai MCP Servers có thể đều công bố `search`. Một server dùng `products:read`, server khác dùng `customers:read`. Spring AI tool callback name/alias và connection routing là chuyện của client; **server đích vẫn phải kiểm scope của token đã được phát hành cho chính mình**.
+Two MCP Servers might both expose `search`. One uses `products:read` while the other uses `customers:read`. Spring AI tool callback names/aliases and connection routing belong to the client; **the target server must still verify the scopes of a token issued specifically for itself**.
 
-### 14.2. Token cache theo đúng khóa
+### 14.2. Keying Token Caches Properly
 
-Một khóa gợi ý cho access-token acquisition/cache:
+Suggested logical key for access-token acquisition/caching:
 
 ~~~text
 (authorizationServer,
@@ -829,59 +829,59 @@ Một khóa gợi ý cho access-token acquisition/cache:
  tokenBindingOrSessionContext)
 ~~~
 
-Đây là mô hình logic, không phải key format do MCP quy định. Cần có expiry margin khi tái sử dụng token và refresh theo OAuth grant hiện có; không lưu bearer token dưới dạng plaintext trong logs hoặc cross-tenant shared cache.
+This is a logical model, not an MCP-mandated key format. Apply an expiry margin when reusing tokens and refresh via the active OAuth grant; never store plaintext bearer tokens in logs or cross-tenant shared caches.
 
-## 15. Kiểm thử issuer, audience, expiration và scope
+## 15. Testing Issuer, Audience, Expiration, and Scope
 
-Phần này cần **kiểm thử HTTP security trước khi dùng MCP Inspector**, vì Inspector thông thường không được thiết kế để tự tạo mọi biến thể JWT giả hoặc token giả chữ ký. Dùng test Authorization Server/JWKS hoặc signed test tokens phù hợp, clock được điều khiển và test transport thật khi có thể.
+This area requires **HTTP security tests before using MCP Inspector**, because Inspector is generally not built to craft arbitrary forged JWT variants or invalid signatures. Use a test Authorization Server/JWKS or signed test tokens, controlled clocks, and the real transport whenever possible.
 
-### 15.1. Ma trận kiểm thử tối thiểu
+### 15.1. Minimum Test Matrix
 
-| ID | Access token / request | Kỳ vọng |
+| ID | Access Token / Request | Expected |
 | --- | --- | --- |
-| A01 | Không có `Authorization` | 401, không chạy MCP handler |
-| A02 | Header Bearer rỗng/malformed | 401, không rò lỗi nội bộ |
-| A03 | JWT chữ ký sai hoặc giả `alg` không được chấp nhận | 401 |
-| A04 | Token ký đúng nhưng `iss` khác trusted issuer | 401 |
-| A05 | Token đúng issuer nhưng `aud` dành cho API khác | **401**, không forward sang MCP |
-| A06 | Token thiếu `aud` khi policy yêu cầu | 401 |
-| A07 | JWT `aud` là mảng chứa target MCP | Qua audience check, kiểm tiếp scope |
-| A08 | Token hết hạn (`exp`) ngoài skew | 401 |
-| A09 | Token `nbf` ở tương lai | 401 |
-| A10 | Token vừa hết hạn trong cấu hình skew | Hành vi đúng theo policy skew đã định |
-| A11 | Token thiếu scope `orders:read` | **403** |
-| A12 | Token có scope `orders:read` chính xác | Qua scope check; kiểm tiếp ownership |
-| A13 | Token chỉ có `orders:read_extra` | **403**, không match substring |
-| A14 | Actor có scope nhưng order thuộc tenant khác | 403/404 theo chính sách che thông tin |
-| A15 | Token là ID token, không phải access token hợp lệ | 401 |
+| A01 | Missing `Authorization` | 401; MCP handler does not run |
+| A02 | Empty/malformed Bearer header | 401; no internal error leak |
+| A03 | JWT with bad signature or disallowed `alg` | 401 |
+| A04 | Validly signed token with untrusted `iss` | 401 |
+| A05 | Valid issuer but `aud` for another API | **401**; not forwarded to MCP |
+| A06 | Token missing `aud` when policy requires it | 401 |
+| A07 | Array `aud` containing target MCP | Passes audience check; proceeds to scope check |
+| A08 | Expired token (`exp`) beyond skew | 401 |
+| A09 | Token with future `nbf` | 401 |
+| A10 | Token recently expired within configured skew | Behaves per defined skew policy |
+| A11 | Token missing `orders:read` scope | **403** |
+| A12 | Token with exact `orders:read` scope | Passes scope check; proceeds to ownership check |
+| A13 | Token with only `orders:read_extra` | **403**; no substring match |
+| A14 | Actor has scope but order belongs to another tenant | 403/404 per info-hiding policy |
+| A15 | Token is an ID token, not a valid access token | 401 |
 | A16 | Opaque token `active=false` | 401 |
-| A17 | Introspection active nhưng audience không phù hợp | 401 |
-| A18 | Endpoint stream/GET khác POST vẫn thiếu token | Bị bảo vệ nhất quán |
-| A19 | MCP Session ID đúng, bearer đã hết hạn | 401 cho request mới |
-| A20 | Token orders gửi sang billing MCP | Billing từ chối audience |
-| A21 | Scope đủ nhưng business confirmation thiếu | Không thực hiện hành động ghi |
-| A22 | Key rotation issuer đáng tin | Hệ thống cập nhật JWKS mà không chấp nhận key giả |
-| A23 | Đường vào không khớp securityMatcher | Test phát hiện route không được bảo vệ |
-| A24 | Client refresh token và thử lại hợp lệ | Không lặp tool side effect ngoài ý định |
+| A17 | Introspection active but wrong audience | 401 |
+| A18 | Non-POST stream/GET endpoint missing token | Consistently protected |
+| A19 | Valid MCP Session ID, expired bearer | 401 on new request |
+| A20 | Orders token sent to billing MCP | Billing rejects audience |
+| A21 | Sufficient scope but missing business confirmation | Write action not executed |
+| A22 | Key rotation on trusted issuer | System refreshes JWKS without accepting forged keys |
+| A23 | Entry path outside `securityMatcher` | Test detects unprotected route |
+| A24 | Client refreshes token and retries validly | No unintended duplicate tool side effect |
 
-**Giữ các test độc lập:** trường hợp sai issuer phải dùng token có chữ ký hợp lệ của issuer khác; trường hợp sai audience phải dùng token được **trusted issuer** ký hợp lệ nhưng cấp sai audience. Nếu dùng JWT có chữ ký sai cho mọi test, kết quả 401 không chứng minh logic `iss`/`aud` chạy đúng.
+**Keep tests independent:** wrong-issuer tests must use a token validly signed by a different issuer; wrong-audience tests must use a token validly signed by the **trusted issuer** with another audience. If every test uses an invalid signature, 401 proves nothing about `iss`/`aud` logic.
 
-### 15.2. Đừng đánh đồng mock security context với kiểm JWT
+### 15.2. Do Not Equate Mock Security Contexts with JWT Validation
 
-Trong Spring Security tests, `@WithMockUser` hoặc test helper `jwt()` của MockMvc có thể **bỏ qua bước xác thực chữ ký, issuer và audience của JWT thật** bằng cách gắn một principal đã xây sẵn. Chúng hữu ích để test authorization `@PreAuthorize`, nhưng **không chứng minh JwtDecoder đã từ chối token sai claims**.
+In Spring Security tests, `@WithMockUser` or MockMvc's `jwt()` test helper can **bypass real JWT signature, issuer, and audience verification** by injecting a prebuilt principal. They are useful for testing `@PreAuthorize` authorization, but **do not prove `JwtDecoder` rejects bad claims**.
 
-Để test JWT validation, cần:
+To test JWT validation:
 
-1. Test **decoder validator** riêng với token/`Jwt` mẫu đáng tin trong unit tests, kiểm `issuerAndTimes` và `audienceValidator`.
-2. Test HTTP filter chain với **signed test JWTs** và JWKS/issuer test fixture hoặc cấu hình test decoder có hành vi xác định.
-3. Test end-to-end MCP HTTP endpoint để bảo đảm request bị chặn **trước** `tools/call` khi token sai.
-4. Test scope và object authorization sau khi token hợp lệ.
+1. Unit-test **decoder validators** directly with controlled tokens/sample `Jwt` objects, checking `issuerAndTimes` and `audienceValidator`.
+2. Test the HTTP filter chain with **signed test JWTs** and a test JWKS/issuer fixture or deterministic test decoder configuration.
+3. End-to-end test the MCP HTTP endpoint to confirm invalid tokens are blocked **before** `tools/call`.
+4. Test scope and object authorization after a valid token passes.
 
-Nếu test có custom/mock `JwtDecoder`, hãy nói rõ đang test **filter chain behavior** chứ không test cryptographic verification thật.
+If tests use a custom/mock `JwtDecoder`, state clearly that they verify **filter chain behavior** rather than real cryptographic verification.
 
-### 15.3. Ví dụ unit test cho audience predicate
+### 15.3. Example Unit Test for an Audience Predicate
 
-Có thể tách audience check thành một hàm Java thuần để test:
+You can isolate audience checks into a pure Java class for testing:
 
 ~~~java
 import java.util.List;
@@ -904,7 +904,7 @@ public final class McpAudiencePolicy {
 }
 ~~~
 
-Test JUnit:
+JUnit test:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -933,157 +933,157 @@ class McpAudiencePolicyTest {
 }
 ~~~
 
-Test trên chỉ chứng minh **logic so khớp audience đã tin cậy**, không kiểm token chữ ký/issuer/expiry. Muốn kiểm toàn bộ OAuth2 Resource Server, cần kết hợp các lớp test nêu trên.
+This test proves only the **trusted audience matching logic**, not signature/issuer/expiry checks. Testing the entire OAuth2 Resource Server requires combining all test layers above.
 
-### 15.4. Kiểm bằng MCP Inspector
+### 15.4. Testing with MCP Inspector
 
-Với MCP Inspector hoặc client tương thích:
+With MCP Inspector or a compatible client:
 
-1. Kết nối MCP HTTP endpoint không token để xác minh challenge/metadata khi cần.
-2. Cấp access token test hợp lệ cho đúng audience và scope.
-3. `initialize` rồi `tools/list` với token hợp lệ.
-4. Gọi một read-only tool và quan sát kết quả.
-5. Gọi tool thiếu scope bằng token riêng; server phải chặn trước business operation.
-6. Tắt/thu hồi/đợi hết hạn token test; request mới phải bị từ chối.
-7. Nếu Inspector không cho thay headers/token tùy ý, dùng HTTP test harness thay thế.
+1. Connect to the MCP HTTP endpoint without a token to verify challenges/metadata where applicable.
+2. Issue a valid test access token with the right audience and scopes.
+3. Run `initialize` then `tools/list` with the valid token.
+4. Call a read-only tool and observe the result.
+5. Call a tool lacking scope using a separate token; the server must block before business execution.
+6. Disable/revoke/wait for the test token to expire; new requests must be rejected.
+7. If Inspector cannot freely customize headers/tokens, use an HTTP test harness instead.
 
-**Không đưa token thật vào báo cáo bài học hoặc screenshot công khai.** Chỉ ghi trạng thái token, issuer ID và audience label đã giảm nhạy cảm, kết quả 401/403 và correlation ID.
+**Never include real tokens in lesson reports or public screenshots.** Record only token status, sanitized issuer ID and audience label, 401/403 outcomes, and correlation IDs.
 
-## 16. Sự cố thường gặp khi triển khai
+## 16. Common Implementation Issues
 
-| Triệu chứng | Nguyên nhân có thể | Cách sửa |
+| Symptom | Possible Cause | Fix |
 | --- | --- | --- |
-| JWT từ IAM khác vẫn vào được | Chỉ decode payload, bỏ kiểm issuer/chữ ký | Dùng JWT decoder với trusted issuer/JWKS |
-| Token dành cho API khác gọi được MCP | Không kiểm `aud` | Thêm audience validator cho đúng resource |
-| Token hết hạn nhưng session vẫn gọi được | Nhầm MCP session với OAuth authentication | Kiểm token ở mỗi HTTP request, không bỏ `exp` |
-| Token mới bị từ chối `nbf` | Đồng hồ server sai/lệch lớn | Đồng bộ NTP, skew nhỏ hợp lý |
-| Scope có nhưng Spring báo 403 | Issuer dùng `scp` format lạ hoặc converter không phù hợp | Kiểm mapping authorities/scope claims |
-| `orders:read_extra` được nhận như `orders:read` | So chuỗi substring | Parse exact scopes |
-| Có `orders:read` nhưng xem đơn của tenant khác | Chỉ kiểm scope, bỏ ownership | Kiểm tenant/object trong service |
-| HTTP POST được bảo vệ nhưng GET/stream mở | SecurityMatcher/path thiếu | Bao phủ toàn bộ MCP endpoint/transport |
-| 401 từ AS/JWKS khi startup | Issuer URL/metadata/JWKS không đúng hoặc network | Kiểm AS metadata, TLS, config đã khóa |
-| Key rotation gây lỗi liên tục | JWKS cache/refresh không phù hợp | Dùng decoder/AS key rotation support chuẩn |
-| 403 dù token hợp lệ | Method security/converter/role scope sai | Quan sát authorities thực, không log raw token |
-| Mỗi MCP Server dùng chung token | Token cache không tách audience | Resource-bound token acquisition/cache |
-| Opaque token active nhưng aud không thấy | Introspection response thiếu metadata | Thiết kế policy với AS, không bỏ check |
-| Server chấp nhận ID token | Không phân biệt token types/profiles | Chỉ chấp nhận access token hợp lệ cho resource |
-| Dùng `@PreAuthorize` nhưng không hiệu lực | Chưa enable method security, self-invocation, proxy path | Kiểm Spring proxy và integration test |
-| Tool callback gọi được dù user không có quyền | Chỉ lọc catalog, không kiểm tại server | Authorization tại `tools/call` và business service |
-| HTTP URL token bị ghi vào log | Token nhúng query string hoặc log headers | Header bearer, redaction và secrets policy |
-| Lỗi khi reconnect | Client dùng token hết hạn hoặc phiên cũ | Refresh theo OAuth, initialize lại theo transport |
+| JWT from another IAM gets accepted | Only decoded payload; skipped issuer/signature checks | Use JWT decoder with trusted issuer/JWKS |
+| Token for another API can call MCP | Missing `aud` check | Add audience validator for the target resource |
+| Expired token still works via session | Confusing MCP session with OAuth authentication | Validate token on every HTTP request; never skip `exp` |
+| Fresh token rejected on `nbf` | Server clock wrong/skewed | Sync NTP, use small reasonable skew |
+| Token has scope but Spring returns 403 | Issuer uses custom `scp` format or mismatched converter | Check authority/scope claim mapping |
+| `orders:read_extra` accepted as `orders:read` | Substring matching | Parse exact scopes |
+| Has `orders:read` but views another tenant's order | Checked scope only, skipped ownership | Check tenant/object in service |
+| HTTP POST protected but GET/stream open | Incomplete `securityMatcher`/path | Cover entire MCP endpoint/transport |
+| 401 from AS/JWKS on startup | Wrong issuer URL/metadata/JWKS or network issue | Verify AS metadata, TLS, and pinned config |
+| Key rotation causes persistent failures | Bad JWKS caching/refresh | Use standard decoder/AS key rotation support |
+| 403 despite valid token | Wrong method security/converter/role scope | Inspect effective authorities without logging raw tokens |
+| All MCP Servers share one token | Token cache ignores audience | Resource-bound token acquisition/cache |
+| Opaque token active but `aud` missing | Introspection response lacks metadata | Align contract/policy with AS; never drop checks |
+| Server accepts ID tokens | Token types/profiles not distinguished | Accept only valid access tokens for the resource |
+| `@PreAuthorize` has no effect | Method security disabled, self-invocation, unproxied path | Verify Spring proxy and integration tests |
+| Tool callback runs without user permission | Filtered catalog only, skipped server checks | Authorize in `tools/call` and business services |
+| HTTP URL token appears in logs | Token placed in query string or headers logged | Bearer header, redaction, and secrets policy |
+| Errors on reconnect | Client uses expired token or stale session | Refresh per OAuth; re-initialize per transport |
 
-### 16.1. Trình tự chẩn đoán nhanh
+### 16.1. Quick Diagnostic Sequence
 
 ~~~text
-1. Đúng MCP endpoint và TLS/Origin policy?
-2. Đúng Authorization header?
-3. Token type/profile hợp lệ và cryptographic verification PASS?
-4. Issuer trusted?
-5. Audience đúng MCP resource?
-6. exp/nbf trong thời gian cho phép?
-7. Scope mapping đúng ở Spring Security?
-8. Actor/tenant/object permission đúng?
-9. Chỉ sau đó mới debug tools/call, resources/read, prompts/get.
+1. Correct MCP endpoint and TLS/Origin policy?
+2. Correct Authorization header?
+3. Valid token type/profile and cryptographic verification PASS?
+4. Trusted issuer?
+5. Audience matches MCP resource?
+6. exp/nbf within permitted window?
+7. Correct scope mapping in Spring Security?
+8. Correct actor/tenant/object permissions?
+9. Only then debug tools/call, resources/read, prompts/get.
 ~~~
 
-Với lỗi 401, ưu tiên token validation/transport; với lỗi 403, ưu tiên granted authorities và authorization policy. Với `isError: true` của tool sau khi token đã qua HTTP security, hãy kiểm business handler thay vì tự động nới bearer scopes.
+For 401 errors, prioritize token validation/transport; for 403 errors, prioritize granted authorities and authorization policies. For tool `isError: true` after the token clears HTTP security, inspect the business handler instead of reflexively widening bearer scopes.
 
-## 17. Bài thực hành: bảo vệ một MCP Server quản lý đơn hàng
+## 17. Lab: Securing an Order-Management MCP Server
 
-**Bài toán:** Tạo MCP Server chạy Streamable HTTP cung cấp:
+**Problem:** Build a Streamable HTTP MCP Server exposing:
 
 ~~~text
 Tool get_order_status(orderId)            -> orders:read
 Tool create_return_request(orderId)       -> returns:write
-Resource order-policy://returns/vi-VN      -> policies:read (theo yêu cầu bài tập)
-Prompt draft_return_reply                  -> prompts:use (theo yêu cầu bài tập)
+Resource order-policy://returns/vi-VN      -> policies:read (per exercise requirement)
+Prompt draft_return_reply                  -> prompts:use (per exercise requirement)
 ~~~
 
-Đây là **scopes do bài tập tự định nghĩa**, không phải danh sách chuẩn do MCP bắt buộc. Mọi lời gọi cần access token dành cho `https://mcp.example.test/mcp` với issuer `https://auth.example.test/realms/support`.
+These are **exercise-defined scopes**, not mandatory MCP standards. Every call requires an access token issued for `https://mcp.example.test/mcp` with issuer `https://auth.example.test/realms/support`.
 
-### Bước 1. Thiết lập Authorization Server test
+### Step 1. Set Up the Test Authorization Server
 
-Dùng issuer/JWKS test có thể tạo **signed access tokens** cho bốn tình huống:
+Use a test issuer/JWKS capable of producing **signed access tokens** for four cases:
 
-1. Đúng issuer + audience + thời hạn + `orders:read`.
-2. Đúng issuer + sai audience, ví dụ token dành cho Billing API.
-3. Đúng issuer + audience nhưng `exp` đã qua.
-4. Đúng issuer + audience nhưng chỉ có `policies:read`.
+1. Valid issuer + audience + lifetime + `orders:read`.
+2. Valid issuer + wrong audience, e.g. a token for the Billing API.
+3. Valid issuer + audience but past `exp`.
+4. Valid issuer + audience but only `policies:read`.
 
-Tách cả test sai chữ ký và sai issuer. **Không dùng access token production**, không ghi token trong tài liệu hoặc source.
+Separate tests for bad signature and wrong issuer. **Never use production access tokens** or commit tokens in docs or source.
 
-### Bước 2. Cấu hình Spring Security
+### Step 2. Configure Spring Security
 
-- Khai báo decoder với issuer/JWKS đáng tin.
-- Thêm `JwtValidators.createDefaultWithIssuer` và audience validator.
-- Bảo vệ đúng mọi HTTP paths của MCP transport, stateless bearer theo use case.
-- Bật method security/authorization ở tầng service.
-- Kiểm mapping `scope`/`scp` sang `SCOPE_*` đúng provider.
+- Declare the decoder with trusted issuer/JWKS.
+- Add `JwtValidators.createDefaultWithIssuer` and the audience validator.
+- Protect all HTTP paths of the MCP transport using stateless bearer auth per use case.
+- Enable method security/authorization at the service layer.
+- Verify `scope`/`scp` mapping to `SCOPE_*` matches the provider.
 
-### Bước 3. Đăng ký tools/resources/prompts
+### Step 3. Register Tools/Resources/Prompts
 
-Dùng MCP Java SDK/Spring AI starter và annotation registrar đúng phiên bản cho tools; kiểm chúng xuất hiện ở `tools/list`, `resources/list` và `prompts/list`. Authorization phải được áp dụng **khi gọi/đọc**, không chỉ khi liệt kê.
+Use the version-matched MCP Java SDK/Spring AI starter and annotation registrar for tools; confirm they appear in `tools/list`, `resources/list`, and `prompts/list`. Authorization must be enforced **when invoked/read**, not solely when listed.
 
-### Bước 4. Chạy ma trận JWT
+### Step 4. Run the JWT Matrix
 
 | Token | `get_order_status` | `create_return_request` |
 | --- | --- | --- |
-| Đúng issuer/aud, còn hạn, `orders:read` | Cho qua scope; kiểm ownership | 403 thiếu `returns:write` |
-| Đúng issuer, sai `aud` | **401** | **401** |
-| `exp` hết hạn | **401** | **401** |
-| Đúng issuer/aud, chỉ `policies:read` | **403** | **403** |
-| Có `returns:write` nhưng không sở hữu đơn | Không đủ quyền đọc nếu thiếu `orders:read` | Từ chối theo object policy |
+| Valid issuer/aud, unexpired, `orders:read` | Passes scope; checks ownership | 403 missing `returns:write` |
+| Valid issuer, wrong `aud` | **401** | **401** |
+| Expired `exp` | **401** | **401** |
+| Valid issuer/aud, only `policies:read` | **403** | **403** |
+| Has `returns:write` but does not own order | Cannot read if missing `orders:read` | Rejected by object policy |
 
-Một test business action phải bảo đảm **không sinh side effect** khi bất kỳ bước nào bị từ chối.
+A business-action test must guarantee **zero side effects** when any step is rejected.
 
-### Bước 5. Tích hợp Spring AI MCP Client và ChatClient
+### Step 5. Integrate Spring AI MCP Client and ChatClient
 
-Kết nối Spring AI MCP Client tới URL của MCP Server test, chọn SYNC/ASYNC tùy stack. Model có thể đề nghị gọi `get_order_status` qua MCP tool callback, nhưng **scope/tenant check diễn ra ở MCP Server**. Không đưa access token vào prompt hay để model quyết định audience/scope.
+Connect the Spring AI MCP Client to the test MCP Server URL, choosing SYNC/ASYNC for your stack. The model can propose calling `get_order_status` via the MCP tool callback, while **scope/tenant checks happen on the MCP Server**. Never place access tokens in prompts or let the model choose audience/scopes.
 
-Nếu tích hợp hai MCP Servers có audiences khác nhau, cấp token riêng theo resource/connection. Thử gửi nhầm token orders sang billing để xác minh billing từ chối.
+When integrating two MCP Servers with different audiences, issue separate tokens per resource/connection. Deliberately send the orders token to billing to confirm billing rejects it.
 
-### Bước 6. Thử lỗi và thu thập bằng chứng
+### Step 6. Inject Errors and Gather Evidence
 
-- Không token → 401.
-- Sai issuer/chữ ký → 401.
-- Sai audience → 401 ngay cả khi chữ ký đúng.
-- Hết hạn/chưa hiệu lực → 401.
-- Thiếu scope → 403.
-- Đủ scope nhưng tenant khác → không được xem/sửa.
-- MCP session cũ + token hết hạn → request mới bị từ chối.
-- Server dùng JWKS key mới sau rotation → vẫn kiểm chữ ký đúng khi keys được phê duyệt.
-- ChatClient chỉ nhận tool outputs khi server thật sự cho phép.
+- Missing token → 401.
+- Wrong issuer/signature → 401.
+- Wrong audience → 401 even with valid signature.
+- Expired/not yet valid → 401.
+- Missing scope → 403.
+- Sufficient scope but wrong tenant → read/write denied.
+- Old MCP session + expired token → new request rejected.
+- Server picks up new JWKS key after rotation → still validates signatures for approved keys.
+- ChatClient receives tool outputs only when the server genuinely permits them.
 
-Ghi kết quả HTTP, JSON-RPC outcome và business side effects (nếu có) thành các trường riêng; không kết luận “token an toàn” chỉ vì model trả lời đúng.
+Record HTTP outcomes, JSON-RPC outcomes, and business side effects (if any) in separate fields; never conclude "tokens are secure" just because the model produced a good answer.
 
-### Bước 7. Checklist review production
+### Step 7. Production Review Checklist
 
-| Điểm kiểm | Trạng thái cần xác nhận |
+| Checkpoint | Status to Confirm |
 | --- | --- |
-| Issuer allowlist và JWKS/AS provenance | Đã kiểm |
-| Chữ ký, algorithm allowlist và token type | Đã kiểm |
-| Audience đúng từng MCP endpoint/resource | Đã kiểm |
-| Expiration, nbf và clock skew | Đã kiểm |
-| Scope exact match và authority converter | Đã kiểm |
-| Tenant/object-level authorization | Đã kiểm |
-| HTTP paths, TLS, Origin, session | Đã kiểm |
-| Không token passthrough sang downstream | Đã kiểm |
-| Secret/token không xuất hiện trong logs | Đã kiểm |
-| Tests cho 401/403/side effects/reconnect | PASS |
+| Issuer allowlist and JWKS/AS provenance | Checked |
+| Signature, algorithm allowlist, and token type | Checked |
+| Audience matches each MCP endpoint/resource | Checked |
+| Expiration, nbf, and clock skew | Checked |
+| Exact scope matching and authority converter | Checked |
+| Tenant/object-level authorization | Checked |
+| HTTP paths, TLS, Origin, session | Checked |
+| No token passthrough downstream | Checked |
+| Secrets/tokens absent from logs | Checked |
+| Tests for 401/403/side effects/reconnect | PASS |
 
-**Tiêu chí hoàn thành:** token ký đúng nhưng sai issuer/audience hoặc hết hạn không vào được MCP handler; token hợp lệ nhưng thiếu scope không gọi được tool/resource bị bảo vệ; actor có scope vẫn không truy cập được dữ liệu tenant khác; MCP Client/ChatClient không được dùng làm nguồn cấp quyền và không đưa bearer token vào ngữ cảnh mô hình.
+**Completion criteria:** validly signed tokens with wrong issuer/audience or expiration never enter MCP handlers; valid tokens lacking scope cannot call protected tools/resources; actors with scope still cannot access other tenants' data; MCP Client/ChatClient are never used as permission authorities and never place bearer tokens into model context.
 
-## 18. Tổng kết
+## 18. Summary
 
-- **`iss`** xác nhận nguồn phát hành; kiểm nó cùng chữ ký/JWKS hoặc kết quả introspection đáng tin.
-- **`aud`** giới hạn token vào **MCP protected resource đúng**; không dùng lại token cấp cho API khác hoặc chỉ kiểm issuer.
-- **`exp`/`nbf`** kiểm thời hạn từng request, với clock skew nhỏ và có chủ đích; MCP session không thay bearer authentication.
-- **`scope`/`scp`** phải được parse/mapped đúng và so khớp **chính xác** theo từng operation; `scope` không thay tenant/ownership/confirmation.
-- **JWT và opaque token có cơ chế xác minh khác nhau**: JWT cần decoder + trusted keys + validators, opaque cần introspection và metadata/policy phù hợp.
-- Spring Security có thể kiểm issuer/time tự động trong cấu hình JWT chuẩn nhưng **audience phải được xác minh tường minh** theo protected resource và version đang dùng.
-- **401** thường dành cho thiếu/invalid token; **403** dành cho token đã xác thực nhưng thiếu quyền. Lỗi tool nghiệp vụ sau authentication là một lớp khác.
-- **Đừng chuyển tiếp nguyên bearer token** từ MCP Server A sang API/Server B; dùng token được cấp cho đúng audience bằng cơ chế được AS hỗ trợ.
-- Các biện pháp HTTP **TLS, Origin, endpoint authentication, CSRF policy và session isolation** bổ sung cho token validation, không thay thế nhau.
-- Kiểm thử theo ma trận **issuer × audience × time × scope × object policy**, không chỉ test một token hợp lệ.
+- **`iss`** verifies token origin; validate it alongside signatures/JWKS or trusted introspection results.
+- **`aud`** binds the token to the **right MCP protected resource**; never reuse tokens issued for other APIs or rely solely on issuer checks.
+- **`exp`/`nbf`** enforce lifetime on every request with small, deliberate clock skew; MCP sessions do not replace bearer authentication.
+- **`scope`/`scp`** must be parsed/mapped properly and matched **exactly** per operation; `scope` does not replace tenant/ownership/confirmation checks.
+- **JWT and opaque tokens verify differently**: JWTs need a decoder + trusted keys + validators; opaque tokens need introspection and matching metadata/policies.
+- Spring Security can check issuer/time automatically in standard JWT setups, but **audience must be validated explicitly** for your protected resource and version.
+- **401** typically denotes missing/invalid tokens; **403** denotes authenticated tokens lacking permission. Business tool errors after authentication form a separate layer.
+- **Never forward raw bearer tokens** from MCP Server A to API/Server B; acquire audience-specific tokens via an AS-supported mechanism.
+- HTTP measures—**TLS, Origin, endpoint authentication, CSRF policy, and session isolation**—complement token validation and do not replace each other.
+- Test across the full matrix of **issuer × audience × time × scope × object policy**, not just a single valid token.
 
-**Tài liệu tham khảo để đối chiếu theo phiên bản:** MCP Specification (Authorization, Transports, Lifecycle) — https://modelcontextprotocol.io/specification; Spring Security OAuth2 Resource Server — https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/index.html; Spring AI MCP — https://docs.spring.io/spring-ai/reference/api/mcp.html; JWT (RFC 7519) — https://www.rfc-editor.org/rfc/rfc7519; OAuth 2.0 Bearer Token (RFC 6750) — https://www.rfc-editor.org/rfc/rfc6750; OAuth 2.0 Resource Indicators (RFC 8707) — https://www.rfc-editor.org/rfc/rfc8707; OAuth 2.0 Token Introspection (RFC 7662) — https://www.rfc-editor.org/rfc/rfc7662; OAuth 2.0 Protected Resource Metadata (RFC 9728) — https://www.rfc-editor.org/rfc/rfc9728. Tên API/config cụ thể cần được xác minh với Spring AI, Spring Security và MCP Java SDK của dự án trước khi vận hành.
+**Reference documents to cross-check by version:** MCP Specification (Authorization, Transports, Lifecycle) — https://modelcontextprotocol.io/specification; Spring Security OAuth2 Resource Server — https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/index.html; Spring AI MCP — https://docs.spring.io/spring-ai/reference/api/mcp.html; JWT (RFC 7519) — https://www.rfc-editor.org/rfc/rfc7519; OAuth 2.0 Bearer Token (RFC 6750) — https://www.rfc-editor.org/rfc/rfc6750; OAuth 2.0 Resource Indicators (RFC 8707) — https://www.rfc-editor.org/rfc/rfc8707; OAuth 2.0 Token Introspection (RFC 7662) — https://www.rfc-editor.org/rfc/rfc7662; OAuth 2.0 Protected Resource Metadata (RFC 9728) — https://www.rfc-editor.org/rfc/rfc9728. Verify exact API/config names against your project's Spring AI, Spring Security, and MCP Java SDK before operating.

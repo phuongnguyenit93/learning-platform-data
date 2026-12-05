@@ -1,46 +1,46 @@
-# Uniqueness constraint cho khóa nghiệp vụ
+# Uniqueness Constraints for Business Keys
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong một ứng dụng Spring Data Neo4j (SDN), mỗi node thường có một định danh để framework quản lý vòng đời entity. Tuy nhiên, nghiệp vụ có thể yêu cầu một thuộc tính khác phải duy nhất: mã khách hàng từ hệ thống ERP, mã đơn hàng bên ngoài, số đăng ký doanh nghiệp hoặc mã sản phẩm theo nhà cung cấp.
+In a Spring Data Neo4j (SDN) application, each node usually has an identifier for the framework to manage the entity lifecycle. However, business requirements often demand that another property be unique: a customer code from an ERP system, an external order ID, a company registration number, or a supplier-specific product code.
 
-Đó là **khóa nghiệp vụ** (business key). Nếu chỉ kiểm tra trước khi tạo node trong Java, hai request đồng thời vẫn có thể cùng thấy dữ liệu chưa tồn tại rồi tạo hai node trùng nhau. Neo4j cần một uniqueness constraint để bảo vệ quy tắc này ngay tại database.
+That is a **business key**. If you only check in Java before creating a node, two concurrent requests can still both observe that the record does not exist yet and create two duplicate nodes. Neo4j needs a uniqueness constraint to protect this rule right in the database.
 
-Bài học này hướng dẫn cách chọn khóa nghiệp vụ, tạo uniqueness constraint đơn và composite, phân biệt constraint với `@Id` và index, chuẩn bị dữ liệu trước khi triển khai constraint, kết hợp `MERGE` với constraint, và kiểm thử các tình huống ghi đồng thời trong ứng dụng SDN.
+This lesson shows how to choose a business key, create single-property and composite uniqueness constraints, distinguish constraints from `@Id` and indexes, prepare data before deploying constraints, combine `MERGE` with constraints, and test concurrent write scenarios in an SDN application.
 
-## 1. Khóa nghiệp vụ là gì?
+## 1. What Is a Business Key?
 
-Khóa nghiệp vụ là một hoặc nhiều thuộc tính giúp nhận diện một đối tượng theo quy tắc của miền nghiệp vụ. Ví dụ:
+A business key is one or more properties that identify an object according to domain rules. For example:
 
-| Đối tượng | Khóa nghiệp vụ có thể dùng |
+| Object | Possible business key |
 |---|---|
-| Khách hàng trong một hệ thống | `customerCode` |
-| Sản phẩm theo nhà cung cấp | `supplierId + supplierProductCode` |
-| Khách hàng đồng bộ từ nhiều nguồn | `sourceSystem + externalId` |
-| Tài khoản trong một tenant | `tenantId + accountNumber` |
-| Đơn hàng từ hệ thống thương mại | `sourceSystem + externalOrderId` |
+| Customer in a single system | `customerCode` |
+| Product per supplier | `supplierId + supplierProductCode` |
+| Customer synced from multiple sources | `sourceSystem + externalId` |
+| Account within a tenant | `tenantId + accountNumber` |
+| Order from an e-commerce system | `sourceSystem + externalOrderId` |
 
-Một khóa nghiệp vụ tốt cần có quy tắc rõ ràng:
+A good business key needs clear rules:
 
-- Xác định chính xác phạm vi duy nhất: toàn hệ thống, theo tenant hay theo nguồn dữ liệu.
-- Có giá trị khi tạo node và không bị bỏ trống.
-- Ổn định trong vòng đời đối tượng.
-- Có quy tắc chuẩn hóa nhất quán trước khi lưu.
-- Được mọi luồng ghi dữ liệu tuân thủ, kể cả import, batch và custom Cypher.
+- Define the exact uniqueness scope: system-wide, per tenant, or per data source.
+- Have a value when the node is created and never be blank.
+- Remain stable throughout the object's lifecycle.
+- Follow consistent normalization rules before saving.
+- Be respected by every write path, including imports, batch jobs, and custom Cypher.
 
-Không nên chọn tên hiển thị, địa chỉ hoặc trạng thái làm khóa nếu chúng có thể thay đổi hoặc có thể trùng. Nếu mã từ hai hệ thống nguồn có thể giống nhau, hãy đưa nguồn vào khóa composite thay vì giả định mã đó duy nhất toàn graph.
+Do not pick display names, addresses, or statuses as keys if they can change or collide. If codes from two source systems can overlap, include the source in a composite key rather than assuming the code is globally unique across the graph.
 
-## 2. Phân biệt @Id, khóa nghiệp vụ và uniqueness constraint
+## 2. Distinguishing @Id, Business Keys, and Uniqueness Constraints
 
-Ba khái niệm này có liên quan nhưng không thay thế nhau:
+These three concepts are related but do not replace one another:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| `@Id` của SDN | Xác định property mà SDN dùng làm định danh persistence của entity |
-| Khóa nghiệp vụ | Xác định đối tượng theo quy tắc nghiệp vụ, ví dụ mã khách hàng |
-| Uniqueness constraint của Neo4j | Bắt buộc giá trị hoặc tổ hợp giá trị không trùng trong phạm vi label/type được khai báo |
+| SDN `@Id` | Identifies the property SDN uses as the entity's persistence identity |
+| Business key | Identifies the object by business rules, such as a customer code |
+| Neo4j uniqueness constraint | Enforces that a value or combination of values is non-duplicate within the declared label/type scope |
 
-Ví dụ entity có ID nội bộ do Neo4j sinh và mã bên ngoài do hệ thống ERP cấp:
+Example of an entity with a Neo4j-generated internal ID and an external code provided by an ERP system:
 
 ```java
 import org.springframework.data.neo4j.core.schema.GeneratedValue;
@@ -60,23 +60,23 @@ public class Customer {
 
     private String name;
 
-    // Constructor, getter và setter được lược bỏ.
+    // Constructors, getters, and setters omitted.
 }
 ```
 
-Ở đây:
+Here:
 
-- `id` là định danh persistence của entity trong SDN.
-- `sourceSystem + externalId` là khóa nghiệp vụ.
-- Uniqueness constraint sẽ bảo vệ tổ hợp `sourceSystem + externalId` ở Neo4j.
+- `id` is the entity's persistence identity in SDN.
+- `sourceSystem + externalId` is the business key.
+- A uniqueness constraint will protect the `sourceSystem + externalId` combination in Neo4j.
 
-Gắn `@Id` lên một field không tự tạo uniqueness constraint trong database. Tương tự, việc khai báo một field có tên `externalId` không làm giá trị của nó tự động duy nhất. Constraint phải được tạo trong schema Neo4j.
+Annotating a field with `@Id` does not automatically create a uniqueness constraint in the database. Likewise, declaring a field named `externalId` does not make its values unique automatically. The constraint must be created in the Neo4j schema.
 
-Nếu ứng dụng dùng chính business key làm `@Id`, vẫn cần tạo constraint tương ứng trong database để bảo vệ dữ liệu trước các đường ghi khác và các transaction đồng thời.
+If an application uses the business key itself as `@Id`, you still need to create the corresponding constraint in the database to protect data from other write paths and concurrent transactions.
 
-## 3. Tạo uniqueness constraint cho một property
+## 3. Creating a Single-Property Uniqueness Constraint
 
-Giả sử mỗi node `Customer` phải có một `customerCode` duy nhất. Tạo constraint:
+Suppose every `Customer` node must have a unique `customerCode`. Create the constraint:
 
 ```cypher
 CREATE CONSTRAINT customer_code_unique IF NOT EXISTS
@@ -84,33 +84,33 @@ FOR (c:Customer)
 REQUIRE c.customerCode IS UNIQUE;
 ```
 
-Giải thích:
+Explanation:
 
-- `customer_code_unique` là tên constraint.
-- `FOR (c:Customer)` giới hạn phạm vi vào các node mang label `Customer`.
-- `REQUIRE c.customerCode IS UNIQUE` yêu cầu các giá trị `customerCode` hiện diện trên các node thuộc phạm vi đó không được trùng.
+- `customer_code_unique` is the constraint name.
+- `FOR (c:Customer)` limits the scope to nodes carrying the `Customer` label.
+- `REQUIRE c.customerCode IS UNIQUE` requires `customerCode` values present on nodes in that scope to be non-duplicate.
 
-Sau khi constraint tồn tại, thao tác tạo hoặc cập nhật node làm vi phạm tính duy nhất sẽ thất bại. Quy tắc được database áp dụng cho mọi luồng ghi, không chỉ các thao tác đi qua repository.
+Once the constraint exists, any create or update operation that violates uniqueness will fail. The database enforces the rule across all write paths, not just operations going through repositories.
 
-Có thể kiểm tra constraint:
+You can inspect constraints:
 
 ```cypher
 SHOW CONSTRAINTS;
 ```
 
-Dùng tên constraint có ý nghĩa và ổn định để migration dễ kiểm tra, triển khai và rollback. Tên constraint phải duy nhất trong phạm vi schema object của database.
+Use meaningful, stable constraint names so migrations are easy to audit, deploy, and roll back. Constraint names must be unique among schema objects in the database.
 
-### Phạm vi của uniqueness constraint
+### Scope of a Uniqueness Constraint
 
-Constraint trên `Customer.customerCode` chỉ áp dụng cho các node có label `Customer`. Một node chỉ mang label `Supplier` có thể có cùng giá trị ở property `customerCode` mà không vi phạm constraint đó.
+A constraint on `Customer.customerCode` only applies to nodes with the `Customer` label. A node carrying only the `Supplier` label can have the same value in its `customerCode` property without violating that constraint.
 
-Nếu một node mang cả label `Customer` và label khác, nó vẫn thuộc phạm vi constraint vì có label `Customer`.
+If a node carries both `Customer` and another label, it still falls under the constraint scope because it has the `Customer` label.
 
-Uniqueness constraint cũng không có nghĩa là property bắt buộc phải tồn tại. Đây là điểm cần đặc biệt chú ý khi khóa nghiệp vụ không được phép rỗng.
+A uniqueness constraint also does not imply that the property is required to exist. This deserves special attention when a business key must never be null or empty.
 
-## 4. Tạo composite uniqueness constraint
+## 4. Creating a Composite Uniqueness Constraint
 
-Một số khóa chỉ duy nhất khi kết hợp nhiều thuộc tính. Ví dụ, mã khách hàng từ hệ thống nguồn chỉ duy nhất trong từng hệ thống, nên cần cặp `sourceSystem + externalId`.
+Some keys are only unique when multiple properties are combined. For instance, customer codes from source systems are only unique per system, requiring the `sourceSystem + externalId` pair.
 
 ```cypher
 CREATE CONSTRAINT customer_source_external_unique IF NOT EXISTS
@@ -118,33 +118,33 @@ FOR (c:Customer)
 REQUIRE (c.sourceSystem, c.externalId) IS UNIQUE;
 ```
 
-Constraint này cho phép:
+This constraint allows:
 
-| sourceSystem | externalId | Kết quả |
+| sourceSystem | externalId | Result |
 |---|---|---|
-| `ERP_A` | `C-100` | Hợp lệ |
-| `ERP_A` | `C-101` | Hợp lệ |
-| `ERP_B` | `C-100` | Hợp lệ |
-| `ERP_A` | `C-100` lần nữa | Vi phạm uniqueness |
+| `ERP_A` | `C-100` | Valid |
+| `ERP_A` | `C-101` | Valid |
+| `ERP_B` | `C-100` | Valid |
+| `ERP_A` | `C-100` again | Uniqueness violation |
 
-Tổ hợp property mới là khóa. Mỗi property riêng lẻ vẫn có thể trùng.
+The combination of properties forms the key. Each individual property can still repeat.
 
-Composite constraint hữu ích trong các mô hình multi-tenant, đồng bộ dữ liệu từ nhiều nguồn, hoặc khi mã chỉ duy nhất trong một phạm vi nghiệp vụ.
+Composite constraints are useful in multi-tenant models, multi-source data synchronization, or whenever a code is only unique within a business scope.
 
-### Khi nào dùng constraint đơn, khi nào dùng composite?
+### When to Use a Single Constraint vs. a Composite Constraint?
 
-- Dùng constraint đơn nếu một property đã duy nhất trong phạm vi label.
-- Dùng composite constraint nếu quy tắc nghiệp vụ xác định duy nhất bởi tổ hợp nhiều property.
-- Không tạo nhiều constraint đơn nếu yêu cầu thật sự là tổ hợp duy nhất; hai constraint đơn sẽ cấm trùng từng property riêng lẻ và làm thay đổi quy tắc nghiệp vụ.
-- Không đưa property mô tả hoặc mutable vào composite key chỉ để tránh trùng tạm thời.
+- Use a single constraint if one property is already unique within the label's scope.
+- Use a composite constraint if the business rule defines uniqueness by a combination of multiple properties.
+- Do not create multiple single constraints when the real requirement is a unique combination; two single constraints forbid duplicates on each individual property and alter the business rule.
+- Do not add descriptive or mutable properties to a composite key just to avoid temporary collisions.
 
-Ví dụ, nếu hai tenant có thể có cùng `accountNumber`, constraint đơn trên `accountNumber` là quá chặt. Constraint đúng là `(tenantId, accountNumber)`.
+For example, if two tenants can have the same `accountNumber`, a single constraint on `accountNumber` is too strict. The right constraint is `(tenantId, accountNumber)`.
 
-## 5. Uniqueness không đồng nghĩa với property bắt buộc
+## 5. Uniqueness Does Not Mean a Property Is Required
 
-Neo4j property uniqueness constraint chỉ kiểm tra các node có đủ property được khai báo. Với composite constraint, node phải có tất cả property trong tổ hợp thì mới thuộc phạm vi kiểm tra uniqueness.
+A Neo4j property uniqueness constraint only checks nodes that have all declared properties. With a composite constraint, a node must possess every property in the combination to fall under uniqueness checking.
 
-Ví dụ:
+For example:
 
 ```cypher
 CREATE CONSTRAINT customer_source_external_unique IF NOT EXISTS
@@ -152,18 +152,18 @@ FOR (c:Customer)
 REQUIRE (c.sourceSystem, c.externalId) IS UNIQUE;
 ```
 
-Các node sau có thể không bị constraint kiểm tra vì thiếu một hoặc cả hai property:
+The following nodes may escape constraint checking because one or both properties are missing:
 
 ```cypher
 CREATE (:Customer {sourceSystem: 'ERP_A'});
 CREATE (:Customer {externalId: 'C-100'});
-CREATE (:Customer {name: 'Khách chưa đồng bộ'});
+CREATE (:Customer {name: 'Unsynchronized customer'});
 ```
 
-Nếu nghiệp vụ yêu cầu mọi Customer phải có cả `sourceSystem` và `externalId`, có hai hướng:
+If the business requires every Customer to have both `sourceSystem` and `externalId`, there are two approaches:
 
-1. Dùng node key constraint nếu Neo4j edition và phiên bản hỗ trợ. Node key bảo đảm đồng thời property tồn tại và tổ hợp giá trị duy nhất.
-2. Nếu dùng property uniqueness constraint, xác thực hai property bắt buộc ở mọi luồng ghi; có thể bổ sung property existence constraint khi edition hỗ trợ.
+1. Use a node key constraint if your Neo4j edition and version support it. A node key guarantees both property existence and uniqueness of the value combination.
+2. If using a property uniqueness constraint, validate both required properties across all write paths; you can supplement with property existence constraints when your edition supports them.
 
 Node key constraint:
 
@@ -173,15 +173,15 @@ FOR (c:Customer)
 REQUIRE (c.sourceSystem, c.externalId) IS NODE KEY;
 ```
 
-Node key constraint là tính năng Enterprise. Property existence constraint cũng phụ thuộc edition. Hãy kiểm tra edition của Neo4j trước khi dùng.
+Node key constraints are an Enterprise feature. Property existence constraints also depend on edition. Check your Neo4j edition before using them.
 
-Với Neo4j Community không có node key constraint, property uniqueness constraint vẫn bảo vệ các giá trị hiện diện. Tuy nhiên, ứng dụng cần bảo đảm mọi node Customer đều có đủ hai property khóa nghiệp vụ. Validation trong service cần được áp dụng nhất quán cho repository, import job và custom Cypher.
+On Neo4j Community without node key constraints, a property uniqueness constraint still protects the values that are present. However, the application must ensure every Customer node has both business key properties. Validation in the service layer must be applied consistently across repositories, import jobs, and custom Cypher.
 
-## 6. Chuẩn hóa khóa trước khi lưu
+## 6. Normalizing Keys Before Saving
 
-Uniqueness constraint so sánh các giá trị được lưu trong Neo4j. Nó không tự hiểu hai chuỗi khác nhau về chữ hoa/thường hoặc khoảng trắng là cùng một định danh theo quy tắc nghiệp vụ của ứng dụng.
+A uniqueness constraint compares the exact values stored in Neo4j. It does not automatically know that two strings differing in letter case or whitespace represent the same identifier under your application's business rules.
 
-Ví dụ, nếu quy tắc ứng dụng xem mã `ab-100` và `AB-100` là một mã, hãy chuẩn hóa trước khi ghi:
+For example, if your application treats `ab-100` and `AB-100` as the same code, normalize before writing:
 
 ```java
 import java.util.Locale;
@@ -196,11 +196,11 @@ public String normalizeExternalId(String value) {
 }
 ```
 
-Đây chỉ là ví dụ cho mã định danh được quy định không phân biệt hoa thường. Hãy dùng quy tắc chuẩn hóa phù hợp với loại khóa thực tế; không chuyển mọi chuỗi sang chữ hoa một cách máy móc.
+This is only an example for an identifier defined as case-insensitive. Use a normalization rule suited to the actual key type; do not mechanically uppercase every string.
 
-Với email, nếu chính sách nghiệp vụ xem địa chỉ email là không phân biệt hoa thường, có thể lưu thêm property canonical như `emailCanonical` và tạo uniqueness constraint trên property đó. Cần thống nhất quy tắc xử lý khoảng trắng, Unicode và casing giữa mọi service.
+For email addresses, if business policy treats emails as case-insensitive, you can store an additional canonical property such as `emailCanonical` and place a uniqueness constraint on it. Whitespace, Unicode, and casing rules must be aligned across all services.
 
-Ví dụ:
+For example:
 
 ```cypher
 CREATE CONSTRAINT customer_email_canonical_unique IF NOT EXISTS
@@ -208,26 +208,26 @@ FOR (c:Customer)
 REQUIRE c.emailCanonical IS UNIQUE;
 ```
 
-Có thể giữ email gốc để hiển thị và dùng `emailCanonical` để tra cứu identity. Điều quan trọng là mọi luồng ghi phải tính canonical value theo cùng một quy tắc.
+You can keep the original email for display and use `emailCanonical` for identity lookups. What matters is that every write path computes the canonical value using the exact same rule.
 
-## 7. Uniqueness constraint được hỗ trợ bởi index
+## 7. Uniqueness Constraints Are Backed by Indexes
 
-Property uniqueness constraint được Neo4j hỗ trợ bằng range index. Index này giúp database tìm nhanh giá trị cần kiểm tra và hỗ trợ các truy vấn tìm kiếm theo khóa.
+A property uniqueness constraint in Neo4j is backed by a range index. This index lets the database quickly locate values to check and supports queries looking up records by the key.
 
-Điều này có hai ý nghĩa:
+This has two implications:
 
-- Constraint bảo vệ tính toàn vẹn dữ liệu.
-- Backing index giúp kiểm tra uniqueness và truy vấn theo property hiệu quả hơn.
+- The constraint protects data integrity.
+- The backing index makes uniqueness checks and property lookups more efficient.
 
-Không cần tạo thêm một range index trùng chính xác label/property đã được unique constraint bảo vệ. Việc tạo index cùng loại và cùng schema có thể xung đột với backing index của constraint.
+There is no need to create an additional range index on the exact same label and property already covered by a unique constraint. Creating an index of the same type and schema can conflict with the constraint's backing index.
 
-Có thể kiểm tra index hiện có:
+You can inspect existing indexes:
 
 ```cypher
 SHOW INDEXES;
 ```
 
-Nếu query tìm node theo business key, planner có thể sử dụng index tương ứng. Dùng `EXPLAIN` để xem kế hoạch mà không thực thi query, hoặc `PROFILE` để đo thực thi trên dữ liệu đại diện:
+If a query looks up nodes by business key, the planner can use the corresponding index. Use `EXPLAIN` to view the plan without running the query, or `PROFILE` to measure execution on representative data:
 
 ```cypher
 EXPLAIN
@@ -238,13 +238,13 @@ MATCH (c:Customer {
 RETURN c;
 ```
 
-Index giúp tăng tốc tìm kiếm, nhưng constraint mới là phần đảm bảo uniqueness. Một index thông thường không ngăn hai node có cùng giá trị.
+Indexes speed up lookups, while constraints are what enforce uniqueness. A regular index does not stop two nodes from having the same value.
 
-## 8. Chuẩn bị dữ liệu trước khi tạo constraint
+## 8. Preparing Data Before Creating Constraints
 
-Nếu graph đã có dữ liệu trùng, lệnh tạo uniqueness constraint sẽ thất bại. Trước khi triển khai, cần kiểm tra dữ liệu hiện tại.
+If the graph already contains duplicate data, creating a uniqueness constraint will fail. Before deploying, inspect the existing data.
 
-Tìm các khóa đơn bị trùng:
+Find duplicate single keys:
 
 ```cypher
 MATCH (c:Customer)
@@ -256,7 +256,7 @@ RETURN customerCode, occurrences
 ORDER BY occurrences DESC;
 ```
 
-Tìm các tổ hợp composite bị trùng:
+Find duplicate composite combinations:
 
 ```cypher
 MATCH (c:Customer)
@@ -270,7 +270,7 @@ RETURN sourceSystem, externalId, occurrences
 ORDER BY occurrences DESC;
 ```
 
-Tìm node thiếu property khóa:
+Find nodes missing key properties:
 
 ```cypher
 MATCH (c:Customer)
@@ -279,23 +279,23 @@ WHERE c.sourceSystem IS NULL
 RETURN c;
 ```
 
-Sau khi tìm thấy dữ liệu vi phạm, không nên xóa node trùng một cách tự động. Các node có thể đang có relationship khác nhau. Quy trình xử lý nên:
+Once violating data is found, do not delete duplicate nodes automatically. Those nodes may carry different relationships. The cleanup workflow should:
 
-1. Xác định node chuẩn cần giữ.
-2. So sánh property và nguồn dữ liệu.
-3. Chuyển hoặc hợp nhất relationship sang node chuẩn nếu cần.
-4. Xử lý các khác biệt dữ liệu theo quy tắc nghiệp vụ.
-5. Xóa node dư sau khi đã bảo toàn quan hệ.
-6. Chạy lại truy vấn kiểm tra duplicate và missing property.
-7. Tạo constraint và xác nhận constraint ở trạng thái hoạt động.
+1. Identify the canonical node to keep.
+2. Compare properties and data sources.
+3. Move or merge relationships onto the canonical node if needed.
+4. Resolve data differences according to business rules.
+5. Delete the redundant nodes after relationships are preserved.
+6. Re-run the duplicate and missing-property checks.
+7. Create the constraint and verify it is active.
 
-Tạo constraint có thể cần quét dữ liệu hiện có và mất thời gian tùy kích thước graph. Hãy thực hiện qua migration có kiểm soát, đánh giá ảnh hưởng lên môi trường đang chạy và chuẩn bị phương án phục hồi nếu migration thất bại.
+Creating a constraint may need to scan existing data and can take time depending on graph size. Run it via a controlled migration, assess the impact on a live environment, and prepare a recovery plan if the migration fails.
 
-## 9. Quản lý constraint bằng migration
+## 9. Managing Constraints with Migrations
 
-Với Spring Data Neo4j hiện đại, schema database nên được quản lý riêng bằng migration. Các annotation `@Index`, `@CompositeIndex` và `@Required` thuộc cơ chế cũ của Neo4j-OGM đã bị loại khỏi SDN hiện đại; không dùng chúng để mong framework tự tạo uniqueness constraint.
+With modern Spring Data Neo4j, the database schema should be managed separately via migrations. `@Index`, `@CompositeIndex`, and `@Required` belong to the legacy Neo4j-OGM mechanism and were removed from modern SDN; do not rely on them expecting the framework to auto-create uniqueness constraints.
 
-Một migration có thể chứa:
+A migration can contain:
 
 ```cypher
 CREATE CONSTRAINT customer_source_external_unique IF NOT EXISTS
@@ -303,26 +303,26 @@ FOR (c:Customer)
 REQUIRE (c.sourceSystem, c.externalId) IS UNIQUE;
 ```
 
-Có thể dùng công cụ migration cho Neo4j như Neo4j Migrations hoặc Liquigraph để version hóa thay đổi schema. Quy trình triển khai thường gồm:
+You can use a Neo4j migration tool such as Neo4j Migrations or Liquigraph to version schema changes. The deployment flow usually consists of:
 
-- Migration kiểm tra và làm sạch dữ liệu.
-- Migration tạo constraint.
-- Ứng dụng triển khai code dựa trên business key.
-- Kiểm tra trạng thái constraint sau triển khai.
+- Migrations that inspect and clean up data.
+- Migrations that create constraints.
+- Deploying application code that relies on the business key.
+- Checking constraint status after deployment.
 
-Không nên để mỗi lần ứng dụng khởi động tự suy ra và thay đổi schema production từ entity model. Migration tường minh giúp review được thay đổi, kiểm soát thứ tự triển khai và phối hợp nhiều phiên bản ứng dụng.
+Do not let every application startup infer and alter the production schema from entity models. Explicit migrations allow changes to be reviewed, deployment order to be controlled, and multiple application versions to coordinate safely.
 
-Nếu cần bỏ constraint trong migration rollback:
+If you need to drop a constraint in a rollback migration:
 
 ```cypher
 DROP CONSTRAINT customer_source_external_unique IF EXISTS;
 ```
 
-Chỉ drop khi đã hiểu tác động. Trong khoảng thời gian constraint bị gỡ, các luồng ghi có thể tạo dữ liệu trùng. Nếu migration cần đổi business key, hãy thiết kế giai đoạn chuyển tiếp để constraint cũ và mới cùng bảo vệ dữ liệu khi có thể.
+Only drop a constraint when you understand the impact. While the constraint is absent, write paths can introduce duplicate data. If a migration needs to change a business key, design a transition phase so both old and new constraints protect the data whenever possible.
 
-## 10. Kết hợp MERGE với uniqueness constraint
+## 10. Combining MERGE with Uniqueness Constraints
 
-`MERGE` tìm pattern đã tồn tại hoặc tạo pattern nếu chưa có. Với node business key, dùng đúng property đã được constraint bảo vệ:
+`MERGE` matches an existing pattern or creates it if absent. For a business-key node, use the exact properties protected by the constraint:
 
 ```cypher
 MERGE (c:Customer {
@@ -337,23 +337,23 @@ SET
 RETURN c;
 ```
 
-Trong ví dụ:
+In this example:
 
-- `sourceSystem + externalId` là identity.
-- `createdAt` chỉ được thiết lập khi node mới được tạo.
-- `name` và `updatedAt` được cập nhật cho cả node mới lẫn node đã tồn tại.
+- `sourceSystem + externalId` is the identity.
+- `createdAt` is only set when a new node is created.
+- `name` and `updatedAt` are updated for both newly created and existing nodes.
 
-Không đưa property có thể thay đổi như `name`, `status` hoặc `updatedAt` vào pattern identity. Nếu pattern chứa cả khóa nghiệp vụ và thuộc tính mutable, lần gọi sau có thể không khớp node cũ khi thuộc tính thay đổi, khiến query cố tạo pattern khác và có thể vi phạm constraint.
+Do not put mutable properties such as `name`, `status`, or `updatedAt` into the identity pattern. If the pattern includes both the business key and mutable attributes, a later call may fail to match the existing node once those attributes change, causing the query to attempt creating another pattern and potentially violating the constraint.
 
-### MERGE một mình chưa bảo đảm uniqueness dưới concurrent writes
+### MERGE Alone Does Not Guarantee Uniqueness Under Concurrent Writes
 
-Một quy trình `MATCH` rồi `CREATE` có race condition: hai transaction có thể cùng không tìm thấy node rồi cùng tạo mới. `MERGE` diễn tả tìm-hoặc-tạo, nhưng để bảo đảm node business key không bị tạo trùng khi có ghi đồng thời, cần uniqueness constraint trên đúng property hoặc tổ hợp property trong pattern.
+A `MATCH`-then-`CREATE` sequence has a race condition: two transactions can both fail to find the node and both create a new one. `MERGE` expresses match-or-create, yet to guarantee that a business-key node is not duplicated under concurrent writes, you need a uniqueness constraint on the exact property or property combination in the pattern.
 
-Khi constraint tồn tại, Neo4j dùng backing index để bảo vệ việc tạo node theo khóa. Nếu thao tác ghi vi phạm một constraint khác hoặc dữ liệu đầu vào không tuân thủ hợp đồng, query vẫn có thể thất bại. Ứng dụng cần xử lý lỗi theo nghiệp vụ và không giả định mọi lỗi ghi đều là transient.
+When the constraint exists, Neo4j uses its backing index to guard node creation on that key. If a write violates another constraint or the input data breaks the contract, the query can still fail. The application must handle errors according to business logic and not assume every write failure is transient.
 
-## 11. Tích hợp business key vào repository SDN
+## 11. Integrating Business Keys into SDN Repositories
 
-Entity và repository có thể được khai báo như sau:
+The entity and repository can be declared as follows:
 
 ```java
 import java.util.Optional;
@@ -376,7 +376,7 @@ public class Customer {
 
     private String name;
 
-    // Constructor, getter và setter được lược bỏ.
+    // Constructors, getters, and setters omitted.
 }
 
 public interface CustomerRepository
@@ -392,13 +392,13 @@ public interface CustomerRepository
 }
 ```
 
-Derived query dùng property Java của entity. Uniqueness constraint trong Neo4j dùng tên property được lưu trong graph; nếu entity ánh xạ property bằng `@Property`, hãy bảo đảm migration sử dụng đúng tên lưu trữ.
+Derived queries use the entity's Java property names. Uniqueness constraints in Neo4j use the property names stored in the graph; if an entity maps a property with `@Property`, ensure your migrations use that exact stored name.
 
-Vì business key được bảo vệ bởi composite constraint, repository method có thể biểu diễn kết quả bằng `Optional<Customer>` theo hợp đồng tối đa một node. Nếu dữ liệu cũ hoặc một luồng ghi khác tạo duplicate trước khi constraint tồn tại, method có thể gặp lỗi cardinality khi trả về nhiều node. Không dùng kiểu trả về đơn để che giấu dữ liệu trùng.
+Because the business key is protected by a composite constraint, repository methods can represent the result as `Optional<Customer>` under an at-most-one-node contract. If legacy data or another write path created duplicates before the constraint existed, the method can fail with a cardinality error when multiple nodes are returned. Do not use a single-result return type to mask duplicate data.
 
-### Custom query dùng MERGE
+### Custom Query Using MERGE
 
-Có thể khai báo upsert bằng `@Query`:
+You can declare an upsert with `@Query`:
 
 ```java
 import org.springframework.data.neo4j.repository.Neo4jRepository;
@@ -420,29 +420,29 @@ public interface CustomerRepository
 }
 ```
 
-Query này cần uniqueness constraint trên đúng tổ hợp `sourceSystem + externalId`. Cũng cần validate các tham số khóa trước khi gọi query vì `MERGE` không chấp nhận property null trong pattern.
+This query requires a uniqueness constraint on the exact `sourceSystem + externalId` combination. You must also validate the key parameters before calling the query because `MERGE` does not accept null properties in a pattern.
 
-Nếu một nghiệp vụ gồm nhiều thao tác graph cần thành công hoặc rollback cùng nhau, đặt transaction boundary ở service bằng `@Transactional`. Transaction giúp nhóm các thay đổi, còn uniqueness constraint bảo vệ khóa nghiệp vụ; hai cơ chế giải quyết hai mục tiêu khác nhau.
+If a business operation spans multiple graph operations that must succeed or roll back together, place a transaction boundary on the service using `@Transactional`. Transactions group changes together, while uniqueness constraints protect the business key; the two mechanisms solve different problems.
 
-## 12. Xử lý khi hai request ghi cùng business key
+## 12. Handling Concurrent Requests Writing the Same Business Key
 
-Giả sử hai request cùng gửi:
+Suppose two requests send the same key at the same time:
 
 ```text
 sourceSystem = ERP_A
 externalId   = C-100
 ```
 
-Nếu cả hai gọi upsert theo cùng một pattern và composite uniqueness constraint đã tồn tại, database bảo vệ để không tạo hai node Customer có cùng tổ hợp khóa.
+If both invoke an upsert with the same pattern and the composite uniqueness constraint exists, the database prevents creating two Customer nodes with the same key combination.
 
-Ứng dụng nên xác định rõ cách xử lý:
+The application should clearly define how to handle this:
 
-- Nếu hai request có cùng business key và payload tương đương, có thể trả về cùng node đã được upsert.
-- Nếu payload khác nhau, cần quy định nguồn dữ liệu nào được quyền cập nhật hoặc request nào mới hơn.
-- Nếu thao tác ghi vi phạm constraint, đọc lại node theo business key để xác định trạng thái hiện tại hoặc trả conflict phù hợp.
-- Nếu lỗi được xác định là transient, chỉ retry theo chính sách có giới hạn và bảo đảm thao tác idempotent.
+- If both requests carry the same business key and equivalent payloads, it can return the same upserted node.
+- If the payloads differ, specify which data source has authority to update or which request is newer.
+- If a write violates a constraint, re-read the node by business key to inspect the current state or return an appropriate conflict response.
+- If an error is identified as transient, only retry under a bounded policy and ensure the operation is idempotent.
 
-Không dùng kiểm tra tồn tại ở service làm hàng rào duy nhất:
+Do not use an existence check in the service as the sole safeguard:
 
 ```java
 if (!customerRepository
@@ -451,27 +451,27 @@ if (!customerRepository
 }
 ```
 
-Đoạn code trên có thể hoạt động trong tải tuần tự nhưng không an toàn trước hai request đồng thời. Cả hai có thể cùng nhận `false` rồi cùng lưu. Constraint ở database mới là lớp bảo vệ cuối cùng.
+The snippet above may work under sequential load, but it is unsafe against two concurrent requests. Both can receive `false` and then both save. A database-level constraint is the final line of defense.
 
-## 13. Phân biệt uniqueness constraint với index thông thường
+## 13. Uniqueness Constraints vs. Regular Indexes
 
-| Đặc điểm | Index thông thường | Uniqueness constraint |
+| Characteristic | Regular index | Uniqueness constraint |
 |---|---|---|
-| Tăng tốc tìm kiếm theo property | Có | Có, thông qua backing index |
-| Ngăn giá trị trùng | Không | Có |
-| Dùng làm rào chắn cho concurrent writes | Không | Có |
-| Có thể tạo index trùng schema với unique constraint | Không nên | Constraint đã có backing index |
-| Phù hợp | Tìm kiếm/filter theo property không cần duy nhất | Khóa nghiệp vụ cần duy nhất |
+| Speeds up property lookups | Yes | Yes, via its backing index |
+| Prevents duplicate values | No | Yes |
+| Acts as a guard for concurrent writes | No | Yes |
+| Can create an identical schema index alongside a unique constraint | Should not | The constraint already has a backing index |
+| Best suited for | Searching/filtering on non-unique properties | Business keys that must be unique |
 
-Không tạo unique constraint chỉ vì một property thường xuyên được tìm kiếm. Nếu property được phép trùng, dùng index phù hợp với truy vấn. Ngược lại, nếu nghiệp vụ yêu cầu duy nhất, index thông thường không đủ.
+Do not create a unique constraint just because a property is frequently searched. If duplicate values are allowed, use an index suited to the queries. Conversely, if the business requires uniqueness, a regular index is not enough.
 
-## 14. Kiểm thử uniqueness constraint
+## 14. Testing Uniqueness Constraints
 
-Nên kiểm thử ở hai cấp độ: schema constraint và hành vi repository.
+You should test at two levels: database schema constraints and repository behavior.
 
-### Kiểm thử constraint ở database
+### Testing Constraints in the Database
 
-Sau khi tạo constraint, thử tạo hai node có cùng business key:
+After creating the constraint, try creating two nodes with the same business key:
 
 ```cypher
 CREATE (:Customer {
@@ -485,9 +485,9 @@ CREATE (:Customer {
 });
 ```
 
-Lệnh thứ hai phải thất bại vì vi phạm composite uniqueness constraint.
+The second statement must fail because it violates the composite uniqueness constraint.
 
-Thử cùng `externalId` nhưng khác `sourceSystem`:
+Try the same `externalId` with a different `sourceSystem`:
 
 ```cypher
 CREATE (:Customer {
@@ -496,22 +496,22 @@ CREATE (:Customer {
 });
 ```
 
-Lệnh này hợp lệ vì tổ hợp hai property khác nhau.
+This statement is valid because the combination of the two properties differs.
 
-### Kiểm thử repository
+### Testing the Repository
 
-Với SDN, integration test nên xác nhận:
+With SDN, integration tests should verify:
 
-1. Lưu một Customer với business key hợp lệ thành công.
-2. Tìm lại bằng derived query trả đúng node.
-3. Upsert cùng business key không tạo node thứ hai.
-4. Thay đổi `name` không tạo node mới vì name không nằm trong pattern identity.
-5. Hai tenant hoặc nguồn dữ liệu khác nhau được phép dùng cùng external ID nếu composite key cho phép.
-6. Thiếu property khóa bị từ chối bởi validation hoặc key/existence constraint.
-7. Hai transaction độc lập ghi cùng business key không tạo duplicate.
-8. Dữ liệu duplicate hiện có khiến migration constraint thất bại cho đến khi được xử lý.
+1. Saving a Customer with a valid business key succeeds.
+2. Looking it up via the derived query returns the right node.
+3. Upserting the same business key does not create a second node.
+4. Changing `name` does not create a new node since name is not in the identity pattern.
+5. Different tenants or data sources are allowed to share the same external ID when permitted by the composite key.
+6. Missing key properties are rejected by validation or key/existence constraints.
+7. Two independent transactions writing the same business key do not create duplicates.
+8. Existing duplicate data causes the constraint migration to fail until resolved.
 
-Khung test repository:
+Repository test skeleton:
 
 ```java
 @DataNeo4jTest
@@ -522,55 +522,55 @@ class CustomerBusinessKeyTest {
 
     @Test
     void shouldFindCustomerByCompositeBusinessKey() {
-        // Lưu Customer với sourceSystem = ERP_A, externalId = C-100.
-        // Gọi findBySourceSystemAndExternalId("ERP_A", "C-100").
-        // Xác nhận đúng Customer được trả về.
+        // Save Customer with sourceSystem = ERP_A, externalId = C-100.
+        // Call findBySourceSystemAndExternalId("ERP_A", "C-100").
+        // Verify the expected Customer is returned.
     }
 
     @Test
     void shouldUpsertWithoutCreatingDuplicate() {
-        // Gọi upsert hai lần với cùng business key.
-        // Dùng Cypher count để xác nhận chỉ có một node Customer.
+        // Call upsert twice with the same business key.
+        // Use a Cypher count to verify only one Customer node exists.
     }
 }
 ```
 
-Đối với test concurrency, cần dùng hai transaction độc lập hoặc hai subscription/connection phù hợp. Không bọc toàn bộ test trong một transaction duy nhất rồi gọi hai thao tác tuần tự, vì như vậy không mô phỏng được race condition.
+For concurrency tests, use two independent transactions or appropriate separate connections/subscriptions. Do not wrap the entire test in a single transaction and execute two calls sequentially, as that does not simulate a race condition.
 
-## 15. Lỗi thường gặp
+## 15. Common Mistakes
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Mistake | Cause | How to fix |
 |---|---|---|
-| Nghĩ `@Id` tự tạo business uniqueness | Nhầm mapping identity với database constraint | Tạo uniqueness constraint riêng |
-| Dùng index thường cho khóa nghiệp vụ | Index không ngăn giá trị trùng | Dùng property uniqueness constraint |
-| Dùng constraint đơn trong khi khóa có phạm vi tenant | Phạm vi duy nhất quá rộng | Dùng composite constraint |
-| Dùng composite constraint nhưng bỏ qua property null | Node thiếu một property có thể nằm ngoài phạm vi uniqueness | Validation hoặc node key/existence constraint |
-| Đưa tên hoặc trạng thái vào pattern `MERGE` | Property mutable làm thay đổi identity | Chỉ dùng khóa ổn định trong pattern |
-| Chỉ dùng `existsBy...` trước khi save | Race condition giữa check và create | Dùng `MERGE` cùng uniqueness constraint |
-| Tạo constraint khi graph đang có duplicate | Migration thất bại | Phát hiện, hợp nhất và làm sạch dữ liệu trước |
-| Tạo thêm index trùng với backing index | Constraint đã tạo index tương ứng | Kiểm tra `SHOW INDEXES` trước |
-| Dùng `@Index(unique = true)` trong SDN hiện đại | Annotation thuộc cơ chế cũ Neo4j-OGM | Quản lý schema bằng migration Cypher |
-| Không chuẩn hóa khóa | Giá trị khác casing/khoảng trắng có thể được xem là khác nhau | Áp dụng canonicalization theo quy tắc nghiệp vụ |
-| Bắt mọi lỗi ghi rồi retry | Constraint violation cố định không tự biến mất | Phân loại lỗi và chỉ retry transient failures |
+| Thinking `@Id` creates business uniqueness | Confusing mapping identity with database constraints | Create a separate uniqueness constraint |
+| Using a regular index for a business key | Indexes do not prevent duplicate values | Use a property uniqueness constraint |
+| Using a single constraint when keys are tenant-scoped | Uniqueness scope is too broad | Use a composite constraint |
+| Using a composite constraint while ignoring null properties | Nodes missing a property may fall outside uniqueness checks | Validation or node key/existence constraint |
+| Putting name or status in a `MERGE` pattern | Mutable properties alter identity | Only use stable keys in the pattern |
+| Relying solely on `existsBy...` before saving | Race condition between check and create | Use `MERGE` together with a uniqueness constraint |
+| Creating constraints while the graph has duplicates | Migration fails | Detect, merge, and clean up data first |
+| Creating an extra index matching the backing index | The constraint already creates the corresponding index | Check `SHOW INDEXES` first |
+| Using `@Index(unique = true)` in modern SDN | Legacy Neo4j-OGM annotation | Manage schema via Cypher migrations |
+| Not normalizing keys | Values differing in casing/whitespace may be treated as distinct | Apply canonicalization per business rules |
+| Catching all write errors and retrying | Permanent constraint violations do not self-heal | Classify errors and only retry transient failures |
 
-## 16. Tự kiểm tra
+## 16. Self-Check
 
-1. Khóa nghiệp vụ khác `@Id` của SDN như thế nào?
-2. Vì sao một business key cần uniqueness constraint ở database?
-3. Khi nào dùng uniqueness constraint đơn và khi nào dùng composite?
-4. Composite uniqueness constraint có kiểm tra node thiếu một property không?
-5. Node key constraint khác property uniqueness constraint ở điểm nào?
-6. Vì sao uniqueness constraint vừa bảo vệ dữ liệu vừa có backing index?
-7. Vì sao không nên tạo index thông thường trùng với backing index của constraint?
-8. Vì sao `MERGE` cần đi cùng uniqueness constraint khi có concurrent writes?
-9. Vì sao property mutable không nên nằm trong pattern identity?
-10. Cần kiểm tra dữ liệu nào trước khi tạo constraint trên graph đang hoạt động?
-11. Tại sao SDN hiện đại khuyến nghị quản lý constraint bằng migration thay vì annotation entity?
-12. Làm thế nào kiểm thử hai transaction cùng ghi một business key?
+1. How does a business key differ from SDN's `@Id`?
+2. Why does a business key need a database-level uniqueness constraint?
+3. When should you use a single-property uniqueness constraint vs. a composite one?
+4. Does a composite uniqueness constraint check nodes missing one of the properties?
+5. How does a node key constraint differ from a property uniqueness constraint?
+6. Why does a uniqueness constraint both protect data and have a backing index?
+7. Why shouldn't you create a regular index duplicating a constraint's backing index?
+8. Why does `MERGE` need to be paired with a uniqueness constraint under concurrent writes?
+9. Why shouldn't mutable properties appear in the identity pattern?
+10. What data checks are needed before creating a constraint on an active graph?
+11. Why does modern SDN recommend managing constraints via migrations instead of entity annotations?
+12. How do you test two transactions writing the same business key concurrently?
 
-Hãy tạo entity `Customer` có ID nội bộ và business key `sourceSystem + externalId`. Tạo composite uniqueness constraint, viết repository finder và upsert bằng `MERGE`. Thử tạo hai khách hàng cùng khóa trong cùng nguồn dữ liệu, sau đó thử cùng external ID từ hai nguồn khác nhau. Tiếp theo kiểm tra trường hợp thiếu một property, chuẩn hóa khóa theo quy tắc nghiệp vụ và chạy hai transaction độc lập để xác nhận graph không có node trùng.
+Create a `Customer` entity with an internal ID and the `sourceSystem + externalId` business key. Create a composite uniqueness constraint, write a repository finder, and implement an upsert using `MERGE`. Try creating two customers with the same key in the same source system, then try the same external ID from two different sources. Next, test missing one property, normalize the key per business rules, and run two independent transactions to confirm the graph contains no duplicate nodes.
 
-## Tài liệu tham khảo
+## References
 
 - [Neo4j Cypher Manual — Constraints](https://neo4j.com/docs/cypher-manual/current/schema/constraints/)
 - [Neo4j Cypher Manual — Create constraints](https://neo4j.com/docs/cypher-manual/current/schema/constraints/create-constraints/)

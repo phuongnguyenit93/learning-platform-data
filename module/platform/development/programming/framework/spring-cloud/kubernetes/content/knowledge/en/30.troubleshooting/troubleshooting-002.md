@@ -1,169 +1,169 @@
-# Lỗi 401, 403, 404 và cách xác định nguyên nhân
+# 401, 403, and 404 Errors and How to Pinpoint the Root Cause
 
-Một dòng log ghi `403 Forbidden` chưa đủ để kết luận ứng dụng thiếu RBAC. Mã đó có thể đến từ Kubernetes API, Spring Security, CSRF, gateway hoặc một dịch vụ nghiệp vụ. Tương tự, `404` có thể là sai namespace khi đọc ConfigMap hoặc gọi đúng host nhưng sai cổng quản trị.
+A log line saying `403 Forbidden` is not enough to conclude the application is missing RBAC. That code could come from the Kubernetes API, Spring Security, CSRF, a gateway, or a business service. Likewise, `404` could mean the wrong namespace when reading a ConfigMap, or calling the right host on the wrong management port.
 
-Trong chương **Chẩn đoán sự cố** của module **SPRING_CLOUD_KUBERNETES**, bài học này hướng dẫn tìm nguyên nhân bằng cách xác định request, thành phần trả lỗi và danh tính thực sự được sử dụng. Phạm vi gồm ConfigMap/Secret, DiscoveryClient, Spring Cloud LoadBalancer, Configuration Watcher và endpoint quản trị của ứng dụng Spring.
+In the **Troubleshooting** chapter of the **SPRING_CLOUD_KUBERNETES** module, this lesson guides you through finding the root cause by identifying the request, the component returning the error, and the identity actually used. The scope covers ConfigMap/Secret, DiscoveryClient, Spring Cloud LoadBalancer, Configuration Watcher, and Spring application management endpoints.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt ý nghĩa của 401, 403, 404 với nguyên nhân cụ thể trong từng lớp.
-- Đọc log và phản hồi để xác định Kubernetes API hay ứng dụng đang từ chối.
-- Kiểm tra ServiceAccount, namespace, API group, resource và verb đúng với request thật.
-- Phân biệt thiếu quyền HTTP, lỗi CSRF và endpoint chưa được cung cấp.
-- Chứng minh bản sửa có hiệu lực mà không mở rộng quyền ngoài nhu cầu.
+- Distinguish the HTTP meaning of 401, 403, and 404 from the specific cause in each layer.
+- Read logs and responses to determine whether the Kubernetes API or the application is rejecting the request.
+- Check ServiceAccount, namespace, API group, resource, and verb against the real request.
+- Distinguish missing HTTP permissions, CSRF errors, and unexposed/unavailable endpoints.
+- Prove a fix is effective without broadening permissions beyond what is needed.
 
-Các ví dụ dùng namespace `apps`, ứng dụng `order-service` và ServiceAccount `order-reader`. Tên và output được rút gọn cho mục đích học tập. Phần Actuator/Security tham chiếu Spring Boot 3.5 và Spring Security 6.5; phần Spring Cloud Kubernetes tham chiếu nhánh 3.3.
+The examples use the `apps` namespace, the `order-service` application, and the `order-reader` ServiceAccount. Names and outputs are abbreviated for learning purposes. The Actuator/Security sections reference Spring Boot 3.5 and Spring Security 6.5; the Spring Cloud Kubernetes sections reference the 3.3 branch.
 
-## 1. Bắt đầu từ ý nghĩa HTTP, nhưng không dừng ở mã lỗi
+## 1. Start from the HTTP Meaning, but Do Not Stop at the Status Code
 
-| Mã | Ý nghĩa nền tảng | Câu hỏi chẩn đoán đầu tiên |
+| Code | Core meaning | First diagnostic question |
 |---|---|---|
-| 401 | Request thiếu credential xác thực hợp lệ cho tài nguyên đích | Ai đang xác thực, credential nào được gửi tới đó? |
-| 403 | Máy chủ hiểu request nhưng từ chối thực hiện | Quy tắc nào từ chối thao tác của request này? |
-| 404 | Không tìm thấy tài nguyên đích hoặc máy chủ không công bố sự tồn tại của nó | Đúng host, cổng, path, namespace và tài nguyên chưa? |
+| 401 | Request lacks valid authentication credentials for the target resource | Who is authenticating, and which credentials are sent there? |
+| 403 | Server understands the request but refuses to fulfill it | Which rule rejects this request's operation? |
+| 404 | Target resource not found or server does not disclose its existence | Are host, port, path, namespace, and resource right? |
 
-Theo HTTP, phản hồi 401 gắn với cơ chế challenge qua `WWW-Authenticate`; 403 có thể được che bằng 404 để không tiết lộ tài nguyên. Vì vậy, không diễn giải mọi mã như một bằng chứng tuyệt đối về danh tính hay sự tồn tại. Xem [RFC 9110: HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html).
+Under HTTP, a 401 response pairs with a challenge via `WWW-Authenticate`; a 403 may be masked as 404 to avoid disclosing resources. Therefore, do not interpret every status code as absolute proof of identity or existence. See [RFC 9110: HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html).
 
-Một request chưa qua xác thực có thể bị chặn trước khi router kiểm tra path. Do đó, nhận 401 khi gọi một URL không chứng minh endpoint đó tồn tại.
+An unauthenticated request may be blocked before the router checks the path. Hence, receiving 401 when calling a URL does not prove that endpoint exists.
 
-Ngược lại, một hệ thống có authentication entry point hoặc error handler tùy biến có thể trả khác mô hình thông thường. Phải tìm thành phần thực sự sinh response.
+Conversely, a system with a custom authentication entry point or error handler may respond differently from the standard pattern. Find the component actually generating the response.
 
-### 1.1. Những lỗi không thuộc ba mã này
+### 1.1. Errors That Do Not Belong to These Three Codes
 
-- DNS không phân giải được, kết nối bị từ chối và TLS handshake lỗi có thể xảy ra trước khi có HTTP response.
-- NetworkPolicy ở lớp mạng không tự sinh một trang HTTP 403; proxy/mesh có thể có chính sách HTTP riêng.
-- GET vào operation chỉ hỗ trợ POST có thể nhận 405, không nhất thiết 404.
-- Một danh sách Kubernetes hợp lệ nhưng không có phần tử thường là phản hồi thành công với danh sách rỗng, không phải 404.
-- Không tìm thấy instance cho LoadBalancer không tự đồng nghĩa Kubernetes API trả 404.
+- Unresolved DNS, refused connections, and TLS handshake failures can occur before any HTTP response exists.
+- A network-layer NetworkPolicy does not itself generate an HTTP 403 page; a proxy/mesh may enforce its own HTTP policies.
+- Sending GET to an operation that only supports POST may return 405, not necessarily 404.
+- A valid Kubernetes list with zero items is usually a successful response with an empty list, not 404.
+- Finding no instances for LoadBalancer does not automatically mean the Kubernetes API returned 404.
 
-Không sửa lỗi kết nối bằng RBAC hoặc sửa lỗi không có instance bằng cách đổi tên một endpoint tùy ý.
+Do not fix a connection error with RBAC, or fix a no-instances error by renaming an endpoint arbitrarily.
 
-## 2. Xác định request nào đang lỗi và ai trả lời
+## 2. Identify Which Request Is Failing and Who Is Answering
 
-Có ít nhất ba đường gọi cần tách:
+There are at least three call paths to separate:
 
 ```mermaid
 flowchart TD
     A[Spring Kubernetes client] --> B[Kubernetes API server]
-    B --> C[ConfigMap Secret Service Endpoints hoặc EndpointSlice]
-    W[Configuration Watcher] --> G[Gateway hoặc mesh nếu có]
-    G --> S[Spring Security và Actuator của ứng dụng]
-    U[Request nghiệp vụ] --> L[DiscoveryClient và LoadBalancer]
-    L --> D[Dịch vụ đích]
+    B --> C[ConfigMap Secret Service Endpoints or EndpointSlice]
+    W[Configuration Watcher] --> G[Gateway or mesh if present]
+    G --> S[Application Spring Security and Actuator]
+    U[Business request] --> L[DiscoveryClient and LoadBalancer]
+    L --> D[Target service]
 ```
 
-Ví dụ:
+For example:
 
-| Dấu hiệu | Đường lỗi có khả năng liên quan | Nơi cần kiểm tra |
+| Symptom | Likely failing path | Where to check |
 |---|---|---|
-| Đọc ConfigMap lúc startup, exception chứa code 401 | Client → Kubernetes API | Credential của client và API server đích |
-| Watch informer báo cannot watch/list | Client → Kubernetes API | Danh tính, resource, verb và namespace |
-| Watcher gửi POST refresh nhận 403 | Watcher → ứng dụng/proxy | Security policy HTTP, credential và CSRF |
-| Gọi qua LoadBalancer nhận 404 | Client → một instance/gateway | Instance được chọn, path và phiên bản API |
-| Probe gọi health nhận 404 | Kubelet → địa chỉ probe | Cổng, path, exposure và cấu hình endpoint |
+| Reading ConfigMap at startup, exception contains code 401 | Client → Kubernetes API | Client credentials and target API server |
+| Informer watch reports cannot watch/list | Client → Kubernetes API | Identity, resource, verb, and namespace |
+| Watcher sends POST refresh and gets 403 | Watcher → application/proxy | HTTP security policy, credentials, and CSRF |
+| Calling via LoadBalancer gets 404 | Client → an instance/gateway | Selected instance, path, and API version |
+| Probe calling health gets 404 | Kubelet → probe address | Port, path, exposure, and endpoint configuration |
 
-Một request người dùng có thể nhận 500 hoặc 503 trong khi nguyên nhân bên trong là lần gọi Kubernetes API nhận 401. Ghi rõ **mã ngoài** và **mã của chặng con**; không gộp chúng thành một lỗi duy nhất.
+A user request may receive 500 or 503 while the underlying cause is a Kubernetes API call receiving 401. Record both the **outer status code** and the **sub-hop status code**; do not collapse them into one single error.
 
-### 2.1. Bằng chứng tối thiểu nên thu thập
+### 2.1. Minimal Evidence to Collect
 
 ```text
-Thời điểm và mã tương quan
-Thành phần phát request
+Timestamp and correlation ID
+Request-issuing component
 HTTP method
-Host hoặc service đích, cổng, path đã loại dữ liệu nhạy cảm
-Mã response ở chặng đó
-Header/challenge và body lỗi đã làm sạch nếu cần
-Danh tính kỳ vọng và danh tính phía nhận quan sát được
-Namespace, API group, resource, verb nếu là Kubernetes API
-Image/phiên bản Pod để phân biệt nhiều thế hệ
+Target host or service, port, and sanitized path
+Response status code at that hop
+Challenge/headers and sanitized error body if needed
+Expected identity and observed receiving-side identity
+Namespace, API group, resource, and verb if Kubernetes API
+Pod image/version to distinguish multiple generations
 ```
 
-Body kiểu Kubernetes `Status` với `reason`, `message` và `code` là một dấu hiệu hữu ích. Trang HTML mặc định của proxy hoặc response JSON của ứng dụng lại gợi ý một lớp khác. Đây là dấu hiệu để đối chiếu với log/audit, không phải nhận diện chắc chắn chỉ bằng hình thức.
+A Kubernetes `Status` body with `reason`, `message`, and `code` is a useful clue. A proxy's default HTML page or an application JSON response points to a different layer. These are clues to cross-check with logs/audits, not definitive identification by appearance alone.
 
-Header `Server`, `WWW-Authenticate`, request ID hoặc audit ID cũng có ích, nhưng có thể bị proxy thêm, đổi hoặc bỏ. Không coi một header là bằng chứng duy nhất.
+`Server`, `WWW-Authenticate`, request ID, or audit ID headers are also useful, though a proxy can add, alter, or strip them. Do not treat a single header as the sole proof.
 
-Không thu thập bằng cách in toàn bộ token, cookie, kubeconfig hoặc payload Secret vào log/ticket. Giữ metadata chẩn đoán cần thiết và làm sạch phần chia sẻ.
+Do not collect evidence by printing full tokens, cookies, kubeconfigs, or Secret payloads into logs/tickets. Keep necessary diagnostic metadata and sanitize anything shared.
 
-## 3. Cây quyết định thực hành
+## 3. Practical Decision Tree
 
 ```text
-1. Có HTTP response thật không?
-   Không → kiểm tra DNS, kết nối, TLS, route trước.
-   Có   → ghi lại method, đích và mã ở đúng chặng.
+1. Is there a real HTTP response?
+   No  → check DNS, connectivity, TLS, and routing first.
+   Yes → record method, target, and status at the exact hop.
 
-2. Ai tạo response?
-   Kubernetes API → kiểm tra client identity và thuộc tính Kubernetes request.
-   Ứng dụng/proxy → kiểm tra HTTP auth, rule, route và endpoint.
-   Chưa rõ        → đối chiếu log từng chặng bằng thời điểm/request ID.
+2. Who generated the response?
+   Kubernetes API    → check client identity and Kubernetes request attributes.
+   Application/proxy → check HTTP auth, rules, routes, and endpoints.
+   Unclear           → correlate logs across hops by timestamp/request ID.
 
-3. Mã nào?
-   401 → credential có được gửi và được bên nhận chấp nhận không?
-   403 → quy tắc nào từ chối request, ở lớp nào?
-   404 → tài nguyên/path nào đang được tìm ở phạm vi nào?
+3. Which code?
+   401 → were credentials sent and accepted by the receiver?
+   403 → which rule denied the request, and at which layer?
+   404 → which resource/path is being sought and in which scope?
 
-4. Đặt một giả thuyết và một phép kiểm tra phân biệt.
-5. Sửa đúng cấu hình hoặc quyền đã được chứng minh là thiếu.
-6. Kiểm tra đường hợp lệ và cả đường cần tiếp tục bị từ chối.
+4. Form one hypothesis and one discriminating check.
+5. Fix the exact configuration or permission proven missing.
+6. Verify both the valid path and paths that must remain denied.
 ```
 
-Một phép kiểm tra tốt phải làm giảm tập nguyên nhân. Ví dụ, người vận hành đọc được ConfigMap chỉ chứng minh tài nguyên có thể tồn tại với quyền của người đó; nó chưa chứng minh ServiceAccount của ứng dụng đọc được.
+A good check shrinks the set of possible causes. For example, an operator successfully reading a ConfigMap only proves the resource can exist under that operator's permissions; it does not prove the application's ServiceAccount can read it.
 
-## 4. Chẩn đoán 401 từ Kubernetes API
+## 4. Diagnosing 401 from the Kubernetes API
 
-Kubernetes xử lý authentication và authorization ở các bước khác nhau. Request không xác thực được có thể nhận 401; request bị authorization từ chối nhận 403. Xem [Controlling Access to the Kubernetes API](https://kubernetes.io/docs/concepts/security/controlling-access/).
+Kubernetes handles authentication and authorization in separate stages. Requests that fail authentication may receive 401; requests denied by authorization receive 403. See [Controlling Access to the Kubernetes API](https://kubernetes.io/docs/concepts/security/controlling-access/).
 
-### 4.1. Kiểm tra client đang dùng danh tính nào
+### 4.1. Check Which Identity the Client Is Using
 
-Trước tiên xác định:
+First determine:
 
-- Pod có dùng đúng `serviceAccountName` không?
-- Client lấy credential trong cluster hay từ kubeconfig/cấu hình khác?
-- Token được mount đúng đường mà client đang đọc không?
-- Một biến môi trường hoặc cấu hình đóng gói có ghi đè client context không?
-- Client có đọc được credential được làm mới hay giữ một bản sao cũ trong bộ nhớ?
-- API server đích có đúng cluster dự định không?
+- Does the Pod use the right `serviceAccountName`?
+- Does the client load in-cluster credentials or credentials from a kubeconfig/other configuration?
+- Is the token mounted at the exact path the client reads?
+- Does an environment variable or packaged configuration override the client context?
+- Does the client pick up refreshed credentials or hold an old copy in memory?
+- Is the target API server the intended cluster?
 
-Lệnh ví dụ để xem tên ServiceAccount mà không in token:
+Example commands to inspect the ServiceAccount name without printing the token:
 
 ```bash
 kubectl -n apps get pod <pod-name> -o jsonpath='{.spec.serviceAccountName}'
 kubectl config current-context
 ```
 
-Lệnh thứ hai cho biết context của `kubectl` đang dùng trên máy người chạy, không phải context của Java client trong Pod. Nó giúp tránh kiểm tra nhầm cluster nhưng không thay thế việc quan sát cấu hình client thật.
+The second command shows the `kubectl` context on the operator's machine, not the Java client's context inside the Pod. It helps avoid checking the wrong cluster, but does not replace inspecting the real client configuration.
 
-Một thử nghiệm chạy bằng tài khoản quản trị không xác nhận credential của Pod. Tương tự, một token mới tạo để thử có thể hoạt động trong khi tiến trình vẫn giữ token cũ; cần phân biệt hai đường.
+A test run under an admin account does not validate the Pod's credentials. Similarly, a freshly created test token might work while the process still holds an old token; separate the two paths.
 
-### 4.2. Kiểm tra vòng đời và nơi token được chấp nhận
+### 4.2. Check Lifecycle and Where the Token Is Accepted
 
-Các nguyên nhân cần xem xét:
+Causes to examine:
 
-| Nguyên nhân | Bằng chứng cần tìm |
+| Cause | Evidence to look for |
 |---|---|
-| Header bearer không được gửi | Cấu hình client/interceptor và log xác thực an toàn phía nhận |
-| Token hết hạn hoặc chưa hợp lệ theo thời gian | Thời hạn và đồng hồ liên quan, không chỉ chuỗi token tồn tại |
-| Audience không phù hợp | Audience được cấp so với API server đích chấp nhận |
-| Token thuộc cluster/issuer khác | Nguồn cấp và endpoint client thực sự gọi |
-| Token bị sao chép tĩnh | Lần đọc credential và cơ chế cập nhật của client |
-| Credential dùng sai loại | Token của ứng dụng nghiệp vụ bị đưa vào Kubernetes client |
+| Bearer header not sent | Client/interceptor configuration and safe receiver auth logs |
+| Token expired or not yet valid by time | Expiration and relevant clocks, not just whether a token string exists |
+| Mismatched audience | Issued audience vs. what the target API server accepts |
+| Token from another cluster/issuer | Issuing source and the endpoint the client actually calls |
+| Token statically copied | Credential read timing and the client's refresh mechanism |
+| Wrong credential type used | Business-app token passed into the Kubernetes client |
 
-Kubernetes hỗ trợ nhiều cơ chế xác thực và có quy tắc cho ServiceAccount token; xem [Authenticating](https://kubernetes.io/docs/reference/access-authn-authz/authentication/).
+Kubernetes supports multiple authentication mechanisms and rules for ServiceAccount tokens; see [Authenticating](https://kubernetes.io/docs/reference/access-authn-authz/authentication/).
 
-Nếu request không có credential được xử lý như anonymous trong cấu hình cụ thể, lỗi có thể xuất hiện là 403 của `system:anonymous`. Vì vậy, nhìn 403 không đủ để kết luận Pod đã được nhận diện đúng ServiceAccount.
+If an uncredentialed request is treated as anonymous in a given configuration, the error may surface as a 403 for `system:anonymous`. Thus, seeing 403 alone is not enough to conclude the Pod's ServiceAccount was recognized properly.
 
-Nếu TLS chưa thiết lập được thì chưa phải lỗi bearer token HTTP. Không tắt xác minh TLS để biến một lỗi trust thành một vấn đề xác thực khác.
+If TLS has not been established yet, it is not an HTTP bearer token error. Never disable TLS verification to turn a trust failure into a different authentication problem.
 
-### 4.3. Hướng sửa có phạm vi
+### 4.3. Scoped Remediation Direction
 
-Sửa đúng nguồn credential, cách đọc token được cập nhật hoặc API endpoint. Sau đó kiểm tra lại chính thao tác đang lỗi bằng client thực tế.
+Fix the exact credential source, updated token reading mechanism, or API endpoint. Then re-test the failing operation using the actual client.
 
-Thêm RoleBinding không sửa một token hết hạn. Restart có thể tạm làm client đọc lại credential, nhưng chưa giải quyết nguyên nhân nếu nó tiếp tục giữ bản sao cũ khi token đổi lần sau.
+Adding a RoleBinding does not fix an expired token. Restarting may temporarily force the client to re-read credentials, but does not resolve the cause if it keeps caching a stale copy the next time the token rotates.
 
-## 5. Chẩn đoán 403 từ Kubernetes API
+## 5. Diagnosing 403 from the Kubernetes API
 
-### 5.1. Đọc đầy đủ thuộc tính request
+### 5.1. Read All Request Attributes Completely
 
-Một phản hồi rút gọn có thể là:
+An abbreviated response might look like:
 
 ```json
 {
@@ -176,7 +176,7 @@ Một phản hồi rút gọn có thể là:
 }
 ```
 
-Đây là output minh họa đã làm gọn. Khi chẩn đoán thực tế, lấy các thuộc tính request từ message, audit hoặc client log phù hợp:
+This is a simplified illustrative output. During real troubleshooting, extract the request attributes from the message, audit log, or appropriate client logs:
 
 ```text
 user      = system:serviceaccount:apps:order-reader
@@ -186,13 +186,13 @@ resource  = configmaps
 verb      = list
 ```
 
-Khác biệt một trường có thể đổi hoàn toàn kết quả. `get` không thay thế `list`; `list` không thay thế `watch`; quyền ở namespace này không tự áp dụng ở namespace khác.
+A difference in even one field can completely change the outcome. `get` does not substitute for `list`; `list` does not substitute for `watch`; permissions in one namespace do not automatically apply in another.
 
-HTTP GET cũng không luôn tương ứng Kubernetes verb `get`. GET vào collection là `list`, còn request theo dõi sự kiện được đánh giá theo `watch`. Một client chỉ cần một ConfigMap về mặt nghiệp vụ vẫn có thể dùng list/watch tùy implementation.
+An HTTP GET does not always map to the Kubernetes verb `get`. A GET on a collection is `list`, while an event-stream request is evaluated as `watch`. A client that only needs one ConfigMap functionally may still use list/watch depending on its implementation.
 
-### 5.2. Kiểm tra quyền theo đúng ServiceAccount
+### 5.2. Check Permissions for the Exact ServiceAccount
 
-Ví dụ Bash cho người có quyền impersonation phù hợp:
+Bash example for someone with appropriate impersonation permissions:
 
 ```bash
 can_as_reader() {
@@ -204,26 +204,26 @@ can_as_reader list configmaps
 can_as_reader watch configmaps
 ```
 
-Các group được nêu để việc kiểm tra xét cả binding theo group của ServiceAccount, không chỉ tên user. Nếu môi trường có cơ chế khác, cần dùng danh tính/group phù hợp request thật.
+The groups are included so the check evaluates group-based bindings for the ServiceAccount as well, not just the username. If your environment uses another mechanism, match the identity/groups of the real request.
 
-`kubectl auth can-i` kiểm tra khả năng authorization cho thao tác được mô tả; xem [tham chiếu lệnh](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_can-i/).
+`kubectl auth can-i` checks authorization for the described operation; see the [command reference](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_can-i/).
 
-Nếu người chạy không có quyền impersonate user/group, chính yêu cầu kiểm tra có thể thất bại. Không diễn giải lỗi đó thành “Role của ứng dụng thiếu quyền”; nhờ người vận hành có phạm vi thích hợp thực hiện phép kiểm tra.
+If the caller lacks permission to impersonate the user/group, the check request itself may fail. Do not interpret that failure as "the application's Role lacks permissions"; ask an operator with appropriate scope to run the check.
 
-Kết quả `yes` không chứng minh token của tiến trình hợp lệ, tài nguyên tồn tại hoặc client dùng đúng cluster. Nó chỉ là một mảnh bằng chứng cho authorization được hỏi.
+A `yes` result does not prove the process's token is valid, the resource exists, or the client targets the right cluster. It is only one piece of evidence for the queried authorization.
 
-### 5.3. Đối chiếu Role và RoleBinding
+### 5.3. Cross-Check the Role and RoleBinding
 
-Kiểm tra:
+Verify:
 
-1. Role có đúng namespace chứa tài nguyên không?
-2. Binding tham chiếu đúng Role/ClusterRole nào?
-3. Subject có đúng tên ServiceAccount và namespace của nó không?
-4. `apiGroups`, `resources` và `verbs` có khớp request không?
-5. Có giới hạn tên tài nguyên hoặc điều kiện khác làm thao tác collection không được phép không?
-6. Client có đang tìm nhiều namespace hơn nhu cầu không?
+1. Is the Role in the same namespace that holds the resource?
+2. Which Role/ClusterRole does the binding reference?
+3. Does the subject specify the exact ServiceAccount name and its namespace?
+4. Do `apiGroups`, `resources`, and `verbs` match the request?
+5. Are there resource-name restrictions or other conditions preventing collection operations?
+6. Is the client querying more namespaces than needed?
 
-Ví dụ sau chỉ phù hợp khi đã xác nhận client cần get/list/watch ConfigMap trong `apps`:
+The following example is appropriate only after confirming the client needs get/list/watch on ConfigMaps in `apps`:
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -251,17 +251,17 @@ roleRef:
   name: order-config-reader
 ```
 
-Mẫu không cấp quyền đọc Secret hoặc thao tác ghi. Nếu client thực tế chỉ cần một phép đọc hẹp hơn và hỗ trợ cách đọc đó, thiết kế quyền theo nhu cầu ấy thay vì mặc định giữ toàn bộ ba verb.
+The template grants no Secret read permissions or write operations. If the client actually needs only a narrower read and supports that read mode, design permissions around that need instead of keeping all three verbs by default.
 
-RoleBinding trong namespace tài nguyên có thể tham chiếu ServiceAccount thuộc namespace khác; khi đó `subjects.namespace` phải là namespace của ServiceAccount, không tự thay bằng namespace đặt RoleBinding.
+A RoleBinding in a resource's namespace can reference a ServiceAccount from another namespace; in that case `subjects.namespace` must be the ServiceAccount's namespace, not automatically replaced with the RoleBinding's namespace.
 
-Các khái niệm resource, subresource, Role và binding được mô tả trong [Using RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
+Resources, subresources, Roles, and bindings are documented in [Using RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
 
-### 5.4. Discovery có thể cần resource khác với cấu hình
+### 5.4. Discovery May Require Different Resources Than Configuration
 
-Nếu client dùng EndpointSlice, quyền đối với `endpoints` của core API không thay quyền cho `endpointslices` thuộc `discovery.k8s.io`.
+If the client uses EndpointSlice, permissions for core API `endpoints` do not substitute for `endpointslices` in `discovery.k8s.io`.
 
-Ví dụ phần rule cần đánh giá theo implementation:
+Example rule snippet to evaluate based on implementation:
 
 ```yaml
 - apiGroups: ["discovery.k8s.io"]
@@ -269,23 +269,23 @@ Ví dụ phần rule cần đánh giá theo implementation:
   verbs: ["get", "list", "watch"]
 ```
 
-Không cấp rule này chỉ vì nhìn thấy một lỗi discovery chung; xác nhận client đang gọi resource đó. Namespace được discovery tìm và API được chọn phụ thuộc cấu hình/version, như mô tả trong [DiscoveryClient for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/discovery-client.html).
+Do not grant this rule just because you see a generic discovery error; confirm the client is calling that resource. Which namespaces discovery queries and which API it selects depend on configuration/version, as described in [DiscoveryClient for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/discovery-client.html).
 
-Nếu thao tác ghi bị 403 dù authorization đã cho phép, còn phải xét admission policy hoặc webhook. Đối với từng trường hợp, tìm thông tin từ chối cụ thể; không quy mọi Forbidden cho RBAC.
+If a write operation gets 403 even though authorization allows it, also consider admission policies or webhooks. In each case, look for the specific rejection details; do not blame every Forbidden on RBAC.
 
-## 6. Chẩn đoán 404 từ Kubernetes API
+## 6. Diagnosing 404 from the Kubernetes API
 
-### 6.1. Tách object không có với path API không có
+### 6.1. Separate Missing Objects from Missing API Paths
 
-| Dạng 404 | Hướng kiểm tra |
+| Form of 404 | Investigation direction |
 |---|---|
-| Không tìm thấy ConfigMap/Secret có tên cụ thể | Tên, namespace, thứ tự tạo tài nguyên và cluster |
-| Namespace không tồn tại | Namespace client thực sự dùng và trạng thái triển khai |
-| API group/version không được phục vụ | Client/server compatibility và API discovery |
-| Sai resource hoặc path tự xây dựng | Đường request thực tế và plural của resource |
-| Proxy trước API server trả 404 | Route tới API server, không chỉ object Kubernetes |
+| Named ConfigMap/Secret not found | Name, namespace, resource creation order, and cluster |
+| Namespace does not exist | Namespace the client actually uses and deployment status |
+| API group/version not served | Client/server compatibility and API discovery |
+| Wrong resource or hand-built path | Actual request path and resource plural name |
+| Proxy in front of API server returns 404 | Route to the API server, not just the Kubernetes object |
 
-Ví dụ kiểm tra bằng quyền người vận hành, chỉ xuất tên tài nguyên:
+Example checks using operator permissions, outputting only resource names:
 
 ```bash
 kubectl -n apps get configmap order-config -o name
@@ -293,15 +293,15 @@ kubectl -n apps get secret order-credentials -o name
 kubectl api-resources --api-group=discovery.k8s.io
 ```
 
-Kết quả tồn tại ở đây không chứng minh ứng dụng đọc được. Phải ghép với danh tính và namespace của client.
+Existence shown here does not prove the application can read them. Combine this with the client's identity and namespace.
 
-Không tạo một Secret rỗng để làm mất 404. Điều đó có thể đổi lỗi “không có nguồn” thành “ứng dụng khởi động với cấu hình không hợp lệ” hoặc chuyển lỗi sang giai đoạn khó quan sát hơn.
+Do not create an empty Secret just to make a 404 disappear. That can turn a "missing source" error into "application started with invalid configuration" or defer the error to a harder-to-observe phase.
 
-### 6.2. Kiểm tra namespace hiệu dụng của Spring Cloud Kubernetes
+### 6.2. Check the Effective Namespace of Spring Cloud Kubernetes
 
-Nguồn namespace có thể đến từ cấu hình từng source, cấu hình client, tệp ServiceAccount hoặc cơ chế của client. Xem [Namespace resolution nhánh 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/namespace-resolution.html).
+The namespace source may come from per-source configuration, client configuration, the ServiceAccount file, or client defaults. See [Namespace resolution 3.3 branch](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/namespace-resolution.html).
 
-Ví dụ minh họa nguồn ConfigMap rõ ràng:
+Illustrative example of an explicit ConfigMap source:
 
 ```yaml
 spring:
@@ -312,85 +312,85 @@ spring:
         namespace: apps
 ```
 
-Đoạn này giả định cơ chế nạp ConfigMap đã được thiết lập đúng với phiên bản. Nếu có `sources` riêng hoặc override ưu tiên cao hơn, kiểm tra toàn bộ cấu hình hiệu dụng của đường nạp.
+This snippet assumes ConfigMap loading is configured properly for your version. If custom `sources` or higher-precedence overrides exist, inspect the full effective configuration of the loading path.
 
-Một Pod chạy ở `apps` không chứng minh mọi nguồn đều được đọc trong `apps`. Một cấu hình cũ có thể hướng source sang namespace khác.
+A Pod running in `apps` does not prove every source is read from `apps`. Legacy configuration could direct a source to another namespace.
 
-### 6.3. Phân biệt thiếu object với thiếu khóa
+### 6.3. Distinguish a Missing Object from a Missing Key
 
-GET ConfigMap thành công nhưng thiếu một key không phải cùng loại lỗi với Kubernetes API trả 404 cho cả ConfigMap. Binding, validation hoặc ứng dụng có thể phát lỗi sau khi API đã trả 200.
+A ConfigMap GET that succeeds while missing a key is not the same class of error as the Kubernetes API returning 404 for the entire ConfigMap. Binding, validation, or the application can throw errors after the API already returned 200.
 
-Tương tự, khi Secret volume thiếu nguồn hoặc key bắt buộc, triệu chứng có thể nằm ở Events và trạng thái chuẩn bị container trước khi Java chạy. Đừng chỉ tìm exception HTTP trong ứng dụng chưa khởi động.
+Similarly, when a Secret volume lacks a required source or key, the symptom may appear in Events and container preparation status before Java ever runs. Do not look only for HTTP exceptions in an application that has not started yet.
 
-Một danh sách thành công nhưng rỗng cũng không chứng minh resource API bị thiếu. Với discovery, kiểm tra namespace, selector, tên Service và readiness của tập đích theo thiết kế.
+A successful but empty list also does not prove the API resource is missing. For discovery, check namespace, selectors, Service names, and readiness of the target set per design.
 
-## 7. Chẩn đoán 401 tại ứng dụng hoặc gateway
+## 7. Diagnosing 401 at the Application or Gateway
 
-Đây là miền danh tính khác Kubernetes API. Token ServiceAccount không mặc nhiên là bearer token hợp lệ của ứng dụng nghiệp vụ hoặc management API.
+This is a different identity domain from the Kubernetes API. A ServiceAccount token is not by default a valid bearer token for a business application or management API.
 
-Các câu hỏi cần trả lời:
+Questions to answer:
 
-1. Header `Authorization` có đến đúng thành phần xác thực không?
-2. Proxy có loại bỏ, thay thế hoặc xử lý credential trước ứng dụng không?
-3. Token có đúng issuer, chữ ký, thời hạn và audience theo policy không?
-4. Ứng dụng có dùng đúng authentication mechanism cho endpoint đó không?
-5. Có chain/gateway khác chặn request trước chain dự kiến không?
+1. Does the `Authorization` header reach the right authentication component?
+2. Does a proxy strip, replace, or process credentials before the application?
+3. Does the token have the right issuer, signature, expiration, and audience per policy?
+4. Does the application use the right authentication mechanism for that endpoint?
+5. Is another filter chain/gateway intercepting the request before the intended chain?
 
-Spring Security Resource Server có cơ chế xác minh JWT và ánh xạ scope sang authority; xem [JWT Resource Server](https://docs.spring.io/spring-security/reference/6.5/servlet/oauth2/resource-server/jwt.html). Đọc payload JWT bằng Base64 chỉ giúp xem claim, không xác minh chữ ký và không chứng minh token đáng tin.
+Spring Security Resource Server verifies JWTs and maps scopes to authorities; see [JWT Resource Server](https://docs.spring.io/spring-security/reference/6.5/servlet/oauth2/resource-server/jwt.html). Base64-decoding a JWT payload only lets you inspect claims; it neither verifies the signature nor proves the token is trusted.
 
-Với Watcher, “được đọc Kubernetes Secret” và “được gọi HTTP refresh” là hai quyền độc lập. Phải hoàn thiện cơ chế gửi credential phía Watcher theo khả năng implementation/version. Không đặt một property token tự nghĩ ra rồi coi tích hợp đã hoạt động.
+With Watcher, "allowed to read a Kubernetes Secret" and "allowed to call HTTP refresh" are two independent permissions. Configure Watcher's credential-sending mechanism according to the implementation/version capabilities. Do not invent a token property name and assume the integration works.
 
-Một token mới có hiệu lực nhưng Watcher vẫn lỗi có thể do client chưa lấy lại token hoặc chưa gắn nó vào request. Theo dõi request thật của Watcher, không chỉ một lệnh curl thủ công.
+A valid new token where Watcher still fails can happen if the client has not fetched the refreshed token or attached it to the request. Trace Watcher's real requests, not just a manual curl command.
 
-## 8. Chẩn đoán 403 tại ứng dụng: quyền, CSRF hay lớp trung gian?
+## 8. Diagnosing 403 at the Application: Permissions, CSRF, or Intermediary Layer?
 
-### 8.1. Token hợp lệ nhưng thiếu quyền
+### 8.1. Valid Token but Missing Permissions
 
-Ví dụ policy yêu cầu authority `SCOPE_config.refresh`. Token đã được xác thực nhưng chỉ có scope đọc nghiệp vụ có thể bị từ chối.
+For example, a policy requires authority `SCOPE_config.refresh`. An authenticated token that only carries a business read scope will be rejected.
 
-Đối chiếu:
+Cross-check:
 
 ```text
-Endpoint và HTTP method cần quyền gì?
-Claim nào được converter ánh xạ thành authority?
-Danh tính sau xác thực có authority nào được phép quan sát an toàn?
-Chain nào thực sự khớp request?
-Gateway/mesh có policy riêng không?
+Which permissions do the endpoint and HTTP method require?
+Which claim does the converter map into authorities?
+Which authorities does the authenticated identity hold (observed safely)?
+Which filter chain actually matches the request?
+Does the gateway/mesh enforce its own policy?
 ```
 
-`hasRole` và `hasAuthority` có semantics khác nhau; token có một claim mang tên “role” không tự bảo đảm matcher đang kiểm tra đúng authority. Cần xem converter và policy thực tế.
+`hasRole` and `hasAuthority` have different semantics; a token containing a claim named "role" does not guarantee the matcher checks the right authority. Inspect the converter and actual policy.
 
-Không sửa bằng cách cấp mọi scope cho client hoặc đổi mọi rule sang `permitAll`. Cấp đúng thao tác và tập đích mà caller có nhu cầu.
+Do not fix this by granting every scope to the client or changing every rule to `permitAll`. Grant only the exact operations and targets the caller needs.
 
-### 8.2. POST bị CSRF từ chối
+### 8.2. POST Rejected by CSRF
 
-Nếu GET health hoạt động nhưng POST refresh bị 403, một giả thuyết cần kiểm tra là CSRF. Nó chưa phải kết luận: health có thể được mở riêng, còn refresh vẫn thiếu quyền.
+If GET health works while POST refresh gets 403, one hypothesis to test is CSRF. It is not yet a conclusion: health might simply be permitted separately while refresh still lacks permissions.
 
-Spring Security bảo vệ unsafe method mặc định; lỗi thiếu hoặc sai CSRF token có thể chặn request trước thao tác endpoint. Xem [CSRF của Spring Security 6.5](https://docs.spring.io/spring-security/reference/6.5/servlet/exploits/csrf.html).
+Spring Security protects unsafe methods by default; a missing or invalid CSRF token can block a request before reaching the endpoint handler. See [Spring Security 6.5 CSRF](https://docs.spring.io/spring-security/reference/6.5/servlet/exploits/csrf.html).
 
-Hướng xử lý phụ thuộc mô hình:
+The remediation depends on the model:
 
-| Mô hình credential | Hướng xem xét |
+| Credential model | Direction to consider |
 |---|---|
-| Cookie/session hoặc credential trình duyệt tự gửi | Giữ bảo vệ CSRF và thiết kế client gửi token đúng |
-| Client máy dùng bearer token trong header, không lấy danh tính từ cookie/session | Có thể thiết kế ngoại lệ CSRF hẹp cho operation tương ứng |
-| Mô hình chưa rõ | Xác định cơ chế xác thực trước khi nới rule |
+| Cookies/sessions or browser-automatically-sent credentials | Keep CSRF protection and design the client to send the proper token |
+| Machine client using bearer tokens in headers, not deriving identity from cookies/sessions | A narrow CSRF exception for the corresponding operation may be designed |
+| Model unclear | Identify the authentication mechanism before relaxing any rule |
 
-Ngoại lệ CSRF không thay thế authentication và authorization. Không tắt CSRF toàn ứng dụng chỉ để một POST quản trị đi qua.
+A CSRF exception does not replace authentication and authorization. Never disable CSRF application-wide just to let one administrative POST through.
 
-### 8.3. Gateway hoặc mesh từ chối trước ứng dụng
+### 8.3. Gateway or Mesh Rejects Before the Application
 
-Nếu không thấy log request ở ứng dụng, kiểm tra policy ở chặng trước: danh tính mTLS, host, method, path và phạm vi route.
+If no request logs appear at the application, check policies at earlier hops: mTLS identity, host, method, path, and route scope.
 
-Không thấy access log chỉ là một dấu hiệu; ứng dụng cũng có thể chưa bật log cần thiết hoặc log được thu thập chậm. Đối chiếu nhiều nguồn bằng request ID/thời điểm và giữ nguyên endpoint, method, danh tính khi thử.
+Missing access logs are only one clue; the application might also not have the required logging enabled or log collection might be delayed. Correlate multiple sources by request ID/timestamp and keep endpoint, method, and identity identical when testing.
 
-CORS liên quan tới hành vi trình duyệt, không phải giấy phép HTTP chung. Lỗi preflight và một POST máy chủ bị 403 cần được chẩn đoán theo đúng loại client.
+CORS governs browser behavior, not a general HTTP permission grant. Preflight failures and a server-to-server POST getting 403 must be diagnosed according to the exact client type.
 
-## 9. Chẩn đoán 404 tại Actuator, Watcher hoặc API nghiệp vụ
+## 9. Diagnosing 404 at Actuator, Watcher, or Business APIs
 
-### 9.1. Kiểm tra cổng, base path và endpoint availability
+### 9.1. Check Port, Base Path, and Endpoint Availability
 
-Ví dụ cấu hình:
+Example configuration:
 
 ```yaml
 server:
@@ -408,37 +408,37 @@ management:
           - refresh
 ```
 
-Nếu endpoint refresh được cung cấp và policy cho phép, đích dự kiến là cổng 9090 với path `/manage/refresh`. Gọi `:8080/actuator/refresh` không kiểm tra đúng đường quản trị trong ví dụ.
+If the refresh endpoint is available and policy permits, the expected target is port 9090 with path `/manage/refresh`. Calling `:8080/actuator/refresh` does not hit the configured management path in this example.
 
-Đoạn YAML không tự tạo refresh endpoint khi thiếu thành phần Spring Cloud cung cấp nó, cũng không tự bảo vệ truy cập. Kiểm tra cả dependency, điều kiện auto-configuration và cấu hình availability/access của phiên bản đang dùng.
+The YAML snippet neither creates the refresh endpoint if the Spring Cloud component providing it is absent, nor secures access on its own. Check dependencies, auto-configuration conditions, and endpoint availability/access settings for your version.
 
-Spring Boot phân biệt quyền cung cấp endpoint và exposure qua HTTP/JMX; xem [Actuator Endpoints](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html). Một endpoint bị loại khỏi khả năng cung cấp không xuất hiện chỉ nhờ thêm nó vào danh sách exposure.
+Spring Boot distinguishes endpoint availability from exposure over HTTP/JMX; see [Actuator Endpoints](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html). An endpoint excluded from availability will not appear merely by adding it to the exposure list.
 
-Ngoài base path, xem context path, path mapping và rewrite của gateway. Đường request mà ứng dụng nhận có thể khác đường caller gửi.
+Besides base path, check context path, path mappings, and gateway rewrites. The request path the application receives can differ from the path the caller sends.
 
-### 9.2. Service phải chuyển tới đúng cổng
+### 9.2. The Service Must Forward to the Right Port
 
-Nếu Service chỉ chuyển tiếp 8080, client gọi Service đó không tự đi tới management port 9090. Kiểm tra `port`, `targetPort`, tên port và địa chỉ mà discovery trả.
+If the Service only forwards 8080, a client calling that Service does not automatically reach management port 9090. Check `port`, `targetPort`, port names, and the addresses returned by discovery.
 
-Kubernetes Service không tự tạo route HTTP cho `/manage/refresh`. Nếu có HTTP 404, tìm thành phần HTTP phía sau hoặc proxy tạo phản hồi.
+A Kubernetes Service does not create an HTTP route for `/manage/refresh`. When HTTP 404 occurs, find the downstream HTTP component or proxy generating the response.
 
-Với Watcher, xác minh cổng/path quản trị mà nó tính cho từng instance. Tài liệu [Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/spring-cloud-kubernetes-configuration-watcher.html) mô tả việc gọi refresh và cấu hình đường management không mặc định. Không giả định thông tin discovery cho cổng nghiệp vụ cũng là thông tin management đúng.
+With Watcher, verify the management port/path it resolves for each instance. The [Configuration Watcher documentation](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/spring-cloud-kubernetes-configuration-watcher.html) describes calling refresh and configuring non-default management paths. Do not assume discovery info for the business port is also the right management endpoint info.
 
-### 9.3. Kiểm tra method và phiên bản instance
+### 9.3. Check HTTP Method and Instance Versions
 
-Refresh qua HTTP dùng POST theo đường tích hợp tương ứng. Thử GET không phải kiểm chứng thao tác refresh thành công; có thể nhận 405 hoặc bị security chặn trước đó.
+HTTP refresh uses POST per the corresponding integration path. Trying GET does not validate a working refresh operation; it may return 405 or be blocked earlier by security.
 
-Nếu chỉ một phần request nhận 404 trong rolling update, ghi lại instance được chọn và phiên bản image. Có thể một thế hệ đã có route mới còn thế hệ cũ chưa có. LoadBalancer chỉ phân phối request, không tự thương lượng phiên bản API.
+If only a subset of requests get 404 during a rolling update, record the chosen instance and image version. One generation may already have the new route while the older generation does not. LoadBalancer only distributes requests; it does not negotiate API versions.
 
-Nếu gọi trực tiếp một instance thành công nhưng qua gateway thất bại, ưu tiên kiểm tra route/rewrite và policy gateway. Nếu cùng đường qua gateway lúc thành công lúc thất bại, kiểm tra tập backend và cấu hình giữa các replica.
+If calling an instance directly succeeds while going through a gateway fails, prioritize checking gateway routes/rewrites and policies. If the same gateway path intermittently succeeds and fails, inspect the backend set and configuration consistency across replicas.
 
-Không dùng port-forward làm bằng chứng đầy đủ rằng mọi route hoặc NetworkPolicy của đường thật đều đúng. Nó chỉ kiểm tra một đường truy cập khác tới đích đã chọn.
+Do not use `port-forward` as full proof that all routes or NetworkPolicies on the real path are right. It only tests an alternate access path to the selected target.
 
-## 10. Bộ lệnh thu thập bằng chứng có phạm vi
+## 10. Scoped Evidence-Collection Command Set
 
-Các lệnh dưới đây là ví dụ cho người thực hành, không phải yêu cầu chạy trên mọi sự cố.
+The commands below are examples for practitioners, not a requirement to run on every incident.
 
-### 10.1. Trạng thái Pod, Service và log
+### 10.1. Pod, Service, and Log State
 
 ```bash
 kubectl -n apps get pods -l app=order-service -o wide
@@ -448,134 +448,134 @@ kubectl -n apps logs <pod-name> -c order-service --since=10m --timestamps
 kubectl -n apps logs <pod-name> -c order-service --previous --timestamps
 ```
 
-Chỉ dùng `--previous` khi có lần chạy trước còn được runtime giữ lại. Rà soát đầu ra trước khi chia sẻ vì manifest, Events và log có thể chứa metadata hoặc thông tin nhạy cảm.
+Only use `--previous` when a prior container run is still retained by the runtime. Review outputs before sharing because manifests, Events, and logs can contain sensitive metadata or data.
 
-Nếu cần xem RBAC, chọn Role/RoleBinding liên quan thay vì dump mọi binding toàn cluster. Nếu cần kiểm tra Secret có tồn tại, ưu tiên metadata/tên, không lấy payload.
+When inspecting RBAC, select the relevant Role/RoleBinding rather than dumping every binding cluster-wide. When checking whether a Secret exists, prefer metadata/names without fetching the payload.
 
-### 10.2. Kiểm tra HTTP mà không in body ra kênh chia sẻ
+### 10.2. Test HTTP Without Printing the Body to Shared Channels
 
-Ví dụ Bash:
+Bash example:
 
 ```bash
 curl --silent --show-error --max-time 5 --cacert "$CA_CERT" --output /dev/null --write-out 'status=%{http_code}' "$ADMIN_URL/manage/health"
 curl --silent --show-error --max-time 5 --cacert "$CA_CERT" --header "@$REFRESH_HEADER_FILE" --request POST --output /dev/null --write-out 'status=%{http_code}' "$ADMIN_URL/manage/refresh"
 ```
 
-`ADMIN_URL` là origin quản trị đúng cổng và HTTPS; tệp header được công cụ credential chuẩn bị trong môi trường thử nghiệm hoặc vận hành có quyền phù hợp. Không đặt token thật vào tài liệu.
+`ADMIN_URL` is the management origin with the right port and HTTPS; the header file is prepared by a credential tool in a test or authorized operator environment. Never place real tokens in documentation.
 
-Ví dụ không tự theo redirect để tránh che phản hồi ban đầu. Nếu có redirect, kiểm tra riêng đích đến và cách credential được xử lý.
+The examples do not follow redirects automatically to avoid masking the initial response. If redirects occur, inspect the target and how credentials are handled separately.
 
-POST refresh là thao tác làm thay đổi trạng thái cấu hình/tài nguyên. Chỉ thử khi được phép trong phạm vi xử lý sự cố, không gọi lặp vô hạn chỉ để quan sát mã.
+POST refresh is an operation that mutates configuration/resource state. Test it only when permitted within incident scope, and do not invoke it in an unbounded loop just to observe status codes.
 
-Khi cần body/header lỗi để phân biệt lớp sinh response, thu thập trong kênh hạn chế và làm sạch trước khi chia sẻ. Không bật `curl -v` hoặc wire logging rồi sao chép nguyên credential vào ticket.
+When an error body/headers are needed to distinguish which layer generated the response, collect them in a restricted channel and sanitize before sharing. Never turn on `curl -v` or wire logging and paste raw credentials into a ticket.
 
-### 10.3. Ghi một phiếu giả thuyết ngắn
+### 10.3. Write a Short Hypothesis Note
 
 ```text
-Triệu chứng:
-    Watcher nhận 404 khi gửi POST refresh.
+Symptom:
+    Watcher receives 404 when sending POST refresh.
 
-Bằng chứng:
-    Đích là cổng nghiệp vụ 8080.
-    Ứng dụng cung cấp management ở 9090 với base path /manage.
-    Không có request tương ứng tại listener management.
+Evidence:
+    Target is business port 8080.
+    Application exposes management on 9090 with base path /manage.
+    No corresponding request appears at the management listener.
 
-Giả thuyết:
-    Watcher đang dùng thông tin cổng/path không đúng.
+Hypothesis:
+    Watcher is using an incorrect port/path.
 
-Phép kiểm tra:
-    Gọi đúng đích quản trị bằng danh tính được phép.
-    Đối chiếu log từng listener và URL mà Watcher thực sự sử dụng.
+Check:
+    Call the right management target using an authorized identity.
+    Compare logs of each listener and the URL Watcher actually constructs.
 
-Bản sửa dự kiến:
-    Cập nhật cấu hình đường management phù hợp implementation.
+Planned fix:
+    Update management path configuration to match the implementation.
 ```
 
-Cách ghi này giúp tránh sửa RBAC, auth và route cùng lúc mà không biết thay đổi nào giải quyết nguyên nhân.
+Recording hypotheses this way avoids changing RBAC, auth, and routing all at once without knowing which change fixed the root cause.
 
-## 11. Các tình huống thực hành
+## 11. Practice Scenarios
 
-Thực hiện trong namespace thử nghiệm với credential và dữ liệu giả. Mỗi lượt chỉ thay một yếu tố để giữ khả năng quy kết nguyên nhân.
+Run these in a test namespace with synthetic credentials and dummy data. Change only one factor per round to preserve root-cause attribution.
 
-### Tình huống A: Kubernetes client nhận 401 sau một thời gian chạy
+### Scenario A: Kubernetes Client Receives 401 After Running for a While
 
-**Thiết lập:** client thử nghiệm dùng credential có vòng đời hữu hạn và cố tình giữ bản sao tĩnh.
+**Setup:** test client uses finite-lifetime credentials and intentionally holds a static copy.
 
-**Quan sát cần có:** lỗi ở chặng gọi Kubernetes API, không chỉ response ngoài gateway.
+**Observation needed:** failure on the Kubernetes API call hop, not just an external gateway response.
 
-**Kiểm tra:** ServiceAccount, API server đích, thời hạn credential, lần đọc lại credential và hành vi sau khi client được cập nhật đúng.
+**Check:** ServiceAccount, target API server, credential lifetime, credential reload behavior, and behavior after the client is properly updated.
 
-**Kết luận mong muốn:** chứng minh lỗi xác thực do cách sử dụng credential. Một RoleBinding mới không phải bản sửa cho token cũ hết hiệu lực.
+**Expected conclusion:** prove the authentication failure stems from how credentials are used. A new RoleBinding does not fix an expired old token.
 
-Không cần và không nên thao tác token thật của một workload dùng chung để tạo lỗi.
+You do not need to and should not tamper with a real shared workload's token to induce this error.
 
-### Tình huống B: get được ConfigMap nhưng informer nhận 403
+### Scenario B: Can Get ConfigMap but Informer Receives 403
 
-**Thiết lập:** ServiceAccount có quyền get nhưng thiếu verb mà client thực tế dùng để list/watch.
+**Setup:** ServiceAccount has `get` permission but lacks the verbs the client actually uses for list/watch.
 
-**Kiểm tra:** message Forbidden nêu verb, phép `auth can-i` cùng danh tính/group và request thật của client.
+**Check:** Forbidden message naming the verb, `auth can-i` with matching identity/groups, and the client's real request.
 
-**Bản sửa:** bổ sung đúng verb trong đúng namespace nếu tính năng cần nó, hoặc chọn cách đọc hẹp hơn được implementation hỗ trợ.
+**Fix:** add the exact missing verbs in the right namespace if the feature needs them, or choose a narrower read mode supported by the implementation.
 
-**Xác nhận:** informer hoạt động nhưng quyền đọc Secret/ghi tài nguyên ngoài nhu cầu vẫn không được cấp.
+**Confirmation:** informer works while Secret reads and unneeded write permissions remain ungranted.
 
-### Tình huống C: Watcher có token nhưng POST refresh nhận 403
+### Scenario C: Watcher Has a Token but POST Refresh Gets 403
 
-**Thiết lập:** mô hình bảo mật kiểm thử có thể phân biệt token thiếu scope với request thiếu CSRF token trong mô hình session.
+**Setup:** test security model distinguishes a token lacking scope from a request missing a CSRF token in a session model.
 
-**Kiểm tra:** authentication đã thành công chưa, authority nào được xét và thành phần nào phát AccessDenied.
+**Check:** whether authentication succeeded, which authorities are evaluated, and which component throws AccessDenied.
 
-**Kết luận mong muốn:** không coi mọi 403 là một lỗi. Bản sửa scope khác bản sửa CSRF và đều khác Kubernetes RBAC.
+**Expected conclusion:** do not treat every 403 as the same bug. A scope fix differs from a CSRF fix, and both differ from Kubernetes RBAC.
 
-Giữ kiểm tra từ chối đối với caller không có quyền sau khi sửa đường hợp lệ.
+Keep verifying denial for unauthorized callers after fixing the valid path.
 
-### Tình huống D: ConfigMap tồn tại nhưng client nhận 404
+### Scenario D: ConfigMap Exists but Client Gets 404
 
-**Thiết lập:** tài nguyên ở `apps`, còn source cấu hình ứng dụng trỏ namespace thử nghiệm khác.
+**Setup:** resource resides in `apps`, while the application's config source points to a different test namespace.
 
-**Kiểm tra:** namespace trong request lỗi, namespace hiệu dụng của source và cluster đang dùng.
+**Check:** namespace in the failing request, effective source namespace, and active cluster.
 
-**Bản sửa:** sửa đúng phạm vi nguồn, không tạo thêm một bản ConfigMap tùy tiện ở mọi namespace để che lỗi.
+**Fix:** correct the source scope rather than arbitrarily duplicating the ConfigMap across every namespace to hide the error.
 
-**Xác nhận:** ứng dụng đọc đúng revision mong muốn và không vô tình dùng cấu hình của môi trường khác.
+**Confirmation:** application reads the intended revision and does not accidentally consume another environment's configuration.
 
-### Tình huống E: Refresh 404 do sai cổng/path
+### Scenario E: Refresh 404 Due to Wrong Port/Path
 
-**Thiết lập:** management ở 9090 với base path `/manage`, caller dùng đường mặc định trên 8080.
+**Setup:** management runs on 9090 with base path `/manage`, while the caller uses the default path on 8080.
 
-**Kiểm tra:** URL cuối mà caller tạo, Service targetPort, listener nhận request và exposure.
+**Check:** final URL built by the caller, Service targetPort, receiving listener, and endpoint exposure.
 
-**Bản sửa:** cập nhật đúng đích; giữ policy xác thực và phân quyền.
+**Fix:** update the target configuration while keeping authentication and authorization policies intact.
 
-**Xác nhận:** POST hợp lệ đi tới endpoint thật, caller trái phép vẫn bị chặn, revision/hành vi sau refresh được quan sát theo cơ chế của ứng dụng.
+**Confirmation:** authorized POST reaches the real endpoint, unauthorized callers remain blocked, and post-refresh revision/behavior is observed per the application's mechanism.
 
-## 12. Đánh giá bản sửa và đóng sự cố
+## 12. Evaluate the Fix and Close the Incident
 
-Không chỉ nhìn mã 2xx. Xác nhận tác vụ ban đầu đã đạt mục tiêu:
+Do not look only at 2xx codes. Confirm the original task achieved its goal:
 
-| Tác vụ | Bằng chứng sau sửa |
+| Task | Post-fix evidence |
 |---|---|
-| Nạp ConfigMap/Secret | Đúng nguồn, đúng namespace và cấu hình hiệu dụng hợp lệ |
-| Discovery | Tập instance đúng phạm vi và trạng thái mong muốn |
-| LoadBalancer | Chọn đúng loại đích, gọi đúng route và xử lý lỗi theo policy |
-| Watcher refresh | Đúng instance nhận và áp dụng revision cần thiết |
-| Probe | Đúng cổng/path, đủ thông tin sức khỏe mà không lộ dữ liệu |
+| ConfigMap/Secret loading | Right source, right namespace, and valid effective configuration |
+| Discovery | Instance set matches the expected scope and state |
+| LoadBalancer | Selects the right target type, calls the right route, and handles errors per policy |
+| Watcher refresh | Right instance receives and applies the required revision |
+| Probes | Right port/path, sufficient health signal without leaking data |
 
-Giữ cả kiểm tra âm: user thiếu quyền vẫn bị từ chối, namespace ngoài phạm vi không được mở rộng, Secret không liên quan không được đọc và endpoint nhạy cảm không bị cung cấp ngoài chủ ý.
+Keep negative checks too: unprivileged users remain rejected, out-of-scope namespaces are not opened, unrelated Secrets are not read, and sensitive endpoints are not unintentionally exposed.
 
-Ghi nguyên nhân gốc ở dạng cụ thể:
+Record the root cause specifically:
 
 ```text
-Không đủ: 403 do cấu hình sai.
+Insufficient: 403 due to misconfiguration.
 
-Đủ rõ:
-ServiceAccount apps/order-reader chỉ có get configmaps.
-Client dùng list để khởi tạo theo dõi trong apps.
-Đã cấp list/watch theo tính năng cần dùng và kiểm tra giới hạn quyền khác.
+Clear enough:
+ServiceAccount apps/order-reader only had get configmaps.
+Client uses list to initialize watch in apps.
+Added list/watch required by the feature and verified other permission boundaries.
 ```
 
-Tránh các bản sửa làm mất khả năng bảo vệ: cấp `cluster-admin`, mở mọi namespace, cho phép mọi request hoặc tắt TLS/CSRF không phân biệt mô hình. Chọn thay đổi tối thiểu được bằng chứng hỗ trợ.
+Avoid fixes that strip away protections: granting `cluster-admin`, opening all namespaces, permitting all requests, or disabling TLS/CSRF indiscriminately. Pick the minimal change supported by evidence.
 
-Nếu ứng dụng chỉ cần đọc tệp mount hoặc gọi qua Kubernetes Service/DNS, đánh giá lại việc bật thêm API discovery, Secret API hoặc Watcher có thật sự cần không. Giảm tính năng ngoài nhu cầu có thể loại bỏ cả đường lỗi lẫn quyền truy cập phải quản lý.
+If the application only needs to read mounted files or call via Kubernetes Service/DNS, re-evaluate whether enabling API discovery, Secret API, or Watcher is truly necessary. Removing unneeded features eliminates both failure paths and permissions to manage.
 
-Một chẩn đoán hoàn chỉnh nối được bốn điểm: request thực tế, thành phần trả lỗi, danh tính/quy tắc được áp dụng và bằng chứng sau sửa. Mã 401, 403 hay 404 là điểm bắt đầu để tìm chuỗi đó, không phải tên nguyên nhân gốc.
+A complete diagnosis connects four points: the actual request, the component returning the error, the applied identity/rule, and post-fix evidence. Codes 401, 403, and 404 are starting points to trace that chain, not root-cause names.

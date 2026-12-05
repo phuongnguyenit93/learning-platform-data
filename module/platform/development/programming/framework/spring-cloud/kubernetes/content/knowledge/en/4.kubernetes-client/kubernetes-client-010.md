@@ -1,27 +1,27 @@
-# Kiểm tra tương thích giữa thư viện client và cluster
+# Verifying Compatibility Between the Client Library and the Cluster
 
-Một ứng dụng có thể biên dịch thành công nhưng vẫn không hoạt động đúng khi gọi Kubernetes API. Lý do có thể nằm ở sự lệch giữa thư viện client Java, phiên bản Spring Boot/Spring Cloud Kubernetes, API server, resource được bật, CRD, cơ chế xác thực hoặc CA của cluster.
+An application can compile cleanly yet still fail when calling the Kubernetes API. The cause may lie in a mismatch among the Java client library, Spring Boot/Spring Cloud Kubernetes version, API server, enabled resources, CRDs, authentication mechanism, or cluster CA.
 
-“Tương thích” không chỉ có nghĩa client mở được kết nối TCP. Một client thật sự tương thích khi nó có thể xác thực, gọi đúng API group/version, hiểu response, xử lý trạng thái resource, dùng được tính năng cluster đã bật và vận hành an toàn trong giới hạn version skew được hỗ trợ.
+"Compatible" does not merely mean the client can open a TCP connection. A client is truly compatible when it can authenticate, call the right API group/version, understand responses, handle resource states, use enabled cluster features, and operate safely within the supported version skew window.
 
-Bài học thuộc chương **Kubernetes client** của module **SPRING_CLOUD_KUBERNETES**. Mục tiêu là xây dựng ma trận tương thích, phân biệt client version với API resource version, kiểm tra cluster trước rollout, xử lý lỗi discovery/auth/TLS và nâng cấp thư viện hoặc cluster theo từng lớp.
+This lesson belongs to the **Kubernetes client** chapter of the **SPRING_CLOUD_KUBERNETES** module. Its goal is to build a compatibility matrix, distinguish client version from API resource version, validate the cluster before rollout, handle discovery/auth/TLS failures, and upgrade libraries or clusters layer by layer.
 
-## 1. Những phiên bản cần theo dõi
+## 1. Versions to Track
 
-Một hệ thống Spring Cloud Kubernetes thường có nhiều lớp version:
+A Spring Cloud Kubernetes system typically spans multiple version layers:
 
-| Lớp | Ví dụ ý nghĩa | Vì sao ảnh hưởng |
+| Layer | Example Meaning | Why It Matters |
 | --- | --- | --- |
-| JDK | Runtime chạy ứng dụng | Thư viện có thể yêu cầu mức Java tối thiểu |
-| Spring Boot | Framework và auto-configuration | Quyết định API nền tảng, property và lifecycle |
-| Spring Cloud release train | Bộ module Spring Cloud tương thích | Quản lý module discovery/config/load balancer |
-| Spring Cloud Kubernetes | Tích hợp Kubernetes cho Spring | Chọn client, property và resource behavior |
-| Java Kubernetes client | SDK hoặc transport bên dưới | Hiểu API, auth, watch và model object |
-| Kubernetes API server | Control plane của cluster | Có API group, version và feature được phục vụ |
-| CRD/operator | Resource mở rộng của cluster | Schema và endpoint có thể thuộc extension riêng |
-| CA/TLS/auth | Cách kết nối và xác thực | Client có thể không handshake hoặc nhận 401/403 |
+| JDK | Application runtime | Libraries may require a minimum Java level |
+| Spring Boot | Framework and auto-configuration | Governs baseline APIs, properties, and lifecycles |
+| Spring Cloud release train | Compatible set of Spring Cloud modules | Manages discovery/config/load balancer modules |
+| Spring Cloud Kubernetes | Kubernetes integration for Spring | Selects client, properties, and resource behavior |
+| Java Kubernetes client | Underlying SDK or transport | Understands APIs, auth, watches, and object models |
+| Kubernetes API server | Cluster control plane | Serves specific API groups, versions, and features |
+| CRD/operator | Cluster extension resources | Schemas and endpoints may belong to custom extensions |
+| CA/TLS/auth | Connection and authentication setup | Client may fail handshake or receive 401/403 |
 
-Có thể hình dung quan hệ:
+You can visualize the relationships:
 
 ~~~text
 JDK
@@ -42,72 +42,72 @@ Spring Boot <--> Spring Cloud release train
               RBAC / TLS / CRD / feature gates
 ~~~
 
-Một thay đổi ở một lớp không tự làm các lớp còn lại tương thích. Nâng Java có thể làm ứng dụng chạy được nhưng không sửa API mismatch. Nâng client library có thể thêm API support nhưng không tạo CRD trên cluster. Nâng cluster có thể thay đổi resource behavior nhưng không cập nhật dependency trong image.
+A change in one layer does not automatically make the rest compatible. Upgrading Java may let the app start without fixing an API mismatch. Upgrading the client library may add API support without installing CRDs on the cluster. Upgrading the cluster may change resource behavior without updating dependencies inside container images.
 
-## 2. Phân biệt bốn loại tương thích
+## 2. Four Types of Compatibility to Distinguish
 
-### 2.1. Tương thích build
+### 2.1. Build Compatibility
 
-Maven hoặc Gradle resolve được dependency, mã biên dịch được và test compile pass. Đây là điều kiện cần nhưng chưa đủ.
+Maven or Gradle resolves dependencies, code compiles, and compile-time tests pass. This is necessary but insufficient.
 
-Lỗi thường gặp:
+Common pitfalls:
 
-- Spring Boot và Spring Cloud release train không thuộc tổ hợp hỗ trợ.
-- Hai module Cloud dùng version khác nhau do override.
-- SDK client yêu cầu Java hoặc HTTP library khác.
-- Dependency transitively kéo một API cũ.
-- Class có trong compile classpath nhưng bị thiếu ở runtime.
+- Spring Boot and Spring Cloud release train are not a supported combination.
+- Two Cloud modules use different versions due to overrides.
+- The client SDK requires a different Java or HTTP library version.
+- A transitive dependency pulls in an older API.
+- A class exists on the compile classpath but is missing at runtime.
 
-### 2.2. Tương thích khởi động
+### 2.2. Startup Compatibility
 
-Application context tạo bean, đọc configuration và khởi động mà không lỗi. Lớp này có thể thất bại khi auto-configuration cố tạo client hoặc đọc ConfigMap ngay lúc startup.
+The application context instantiates beans, reads configuration, and boots without errors. This layer can fail when auto-configuration attempts to construct a client or read a ConfigMap immediately at startup.
 
-Cần kiểm tra:
+Verify:
 
-- API server endpoint có được cấu hình không.
-- CA và credential có sẵn không.
-- Profile có bật đúng integration không.
-- ServiceAccount có được mount hoặc cơ chế auth tương ứng không.
-- Resource bắt buộc có tồn tại không.
-- RBAC có cho phép thao tác startup không.
+- Is the API server endpoint configured?
+- Are CA and credentials available?
+- Does the active profile enable the right integration?
+- Is the ServiceAccount mounted or corresponding auth configured?
+- Do mandatory resources exist?
+- Does RBAC allow startup operations?
 
-### 2.3. Tương thích API
+### 2.3. API Compatibility
 
-Client gọi đúng path, group, version, verb và schema mà API server phục vụ. Một resource có thể tồn tại trong cluster nhưng không ở API version client đang yêu cầu.
+The client calls the exact path, group, version, verb, and schema served by the API server. A resource may exist in the cluster, yet not under the API version requested by the client.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~text
-Client yêu cầu:
+Client requests:
   group/version/resource + verb + namespace
 
-API server kiểm tra:
-  resource có được discovery không?
-  version có served không?
-  verb có được hỗ trợ không?
-  schema request có hợp lệ không?
-  ServiceAccount có quyền không?
+API server checks:
+  is the resource discoverable?
+  is the version served?
+  is the verb supported?
+  is the request schema valid?
+  is the ServiceAccount authorized?
 ~~~
 
-### 2.4. Tương thích vận hành
+### 2.4. Operational Compatibility
 
-Ứng dụng tiếp tục hoạt động trong rollout, watch reconnect, token rotation, API throttling, graceful shutdown và thay đổi endpoint. Một client có thể gọi GET thành công nhưng vẫn không tương thích vận hành nếu watch bị reset mà không reconnect hoặc retry làm API server quá tải.
+The application continues working smoothly across rollouts, watch reconnects, token rotation, API throttling, graceful shutdown, and endpoint changes. A client can succeed on a single GET while still being operationally incompatible if a reset watch fails to reconnect or retries overload the API server.
 
-## 3. Client version không phải API version
+## 3. Client Version Is Not API Version
 
-Một thư viện Java có version riêng, còn Kubernetes resource có apiVersion trong manifest. Hai khái niệm liên quan nhưng không đồng nhất.
+A Java library has its own artifact version, whereas a Kubernetes resource declares `apiVersion` in its manifest. The two concepts are related but not identical.
 
-| Khái niệm | Ví dụ | Được quyết định bởi |
+| Concept | Example | Governed By |
 | --- | --- | --- |
-| Version thư viện | Version của Java client hoặc Spring Cloud Kubernetes | Build file và BOM |
-| API group/version | core/v1, apps/v1, resource API version | Kubernetes API server và resource |
-| Schema resource | Trường metadata/spec/status | API server, conversion và CRD |
-| Version cluster | Phiên bản control plane/node | Cluster lifecycle |
-| Version CRD | Version served/storage của CRD | CRD/operator |
+| Library version | Version of Java client or Spring Cloud Kubernetes | Build file and BOM |
+| API group/version | core/v1, apps/v1, resource API version | Kubernetes API server and resources |
+| Resource schema | metadata/spec/status fields | API server, conversion, and CRDs |
+| Cluster version | Control plane/node version | Cluster lifecycle |
+| CRD version | Served/storage versions of the CRD | CRD/operator |
 
-Không nên thấy client library có version mới rồi tự đổi apiVersion của manifest. Ngược lại, không nên đổi apiVersion chỉ vì cluster được nâng cấp mà chưa kiểm tra client, controller và resource conversion.
+Do not update a manifest's `apiVersion` just because a client library released a new version. Conversely, do not change `apiVersion` simply because the cluster was upgraded without verifying clients, controllers, and resource conversions.
 
-API discovery là nguồn kiểm tra hữu ích:
+API discovery is a useful verification source:
 
 ~~~text
 GET /version
@@ -117,46 +117,46 @@ GET /apis/apps
 GET /apis/discovery.k8s.io
 ~~~
 
-Client library thường gọi discovery ở bên dưới hoặc dùng model đã biết. Nếu API group/resource không được serve, lỗi 404 hoặc resource not found có thể xuất hiện dù RBAC đúng.
+Client libraries typically invoke discovery under the hood or rely on known models. If an API group/resource is not served, 404 or resource-not-found errors can appear even when RBAC is correct.
 
-## 4. API stability và version skew
+## 4. API Stability and Version Skew
 
-Kubernetes có nhiều API group với mức ổn định khác nhau. API ổn định thường có version như v1; API thử nghiệm hoặc beta có quy tắc khác và có thể thay đổi nhanh hơn. CRD còn phụ thuộc schema và conversion webhook của riêng tổ chức.
+Kubernetes defines multiple API groups with differing stability guarantees. Stable APIs usually carry versions like v1; alpha or beta APIs follow different rules and can evolve faster. CRDs also depend on organization-specific schemas and conversion webhooks.
 
-Khi đánh giá tương thích, cần ghi:
+When assessing compatibility, document:
 
-- Client gọi API group/version nào.
-- Cluster đang serve version nào.
-- Version nào là preferred hoặc storage.
-- Client có hỗ trợ version fallback không.
-- Resource có conversion giữa các version không.
-- Field nào client gửi và field nào server bỏ qua hoặc từ chối.
-- Feature gate hoặc admission policy có ảnh hưởng không.
+- Which API group/version the client calls.
+- Which versions the cluster currently serves.
+- Which version is preferred or storage.
+- Whether the client supports version fallback.
+- Whether the resource converts between versions.
+- Which fields the client sends vs. which fields the server drops or rejects.
+- Whether feature gates or admission policies affect behavior.
 
-Không nên dựa vào tên resource trong UI để kết luận API path. Ví dụ cùng một khái niệm có thể được truy cập qua group khác với core API. Hãy dùng API discovery và tài liệu của client để xác nhận.
+Do not infer API paths from UI resource names. For example, a concept may be exposed through a different group than the core API. Always confirm with API discovery and client documentation.
 
-Quy tắc version skew chính xác phụ thuộc dòng Kubernetes và loại client. Khi lập kế hoạch, hãy dùng ma trận hỗ trợ của phiên bản client và cluster đang chọn, thay vì suy ra từ một lần test thành công. Một khoảng lệch nhỏ có thể được hỗ trợ cho request cơ bản nhưng không đủ cho watch, subresource hoặc tính năng mới.
+Exact version-skew guarantees depend on the Kubernetes release line and client type. When planning, consult the support matrix for your chosen client and cluster versions rather than extrapolating from one passing test. A small version skew may work for basic requests while failing on watches, subresources, or newer features.
 
-## 5. Ma trận tương thích tối thiểu
+## 5. Minimum Compatibility Matrix
 
-Trước khi nâng dependency hoặc cluster, hãy lập ma trận:
+Before upgrading dependencies or the cluster, build a matrix:
 
-| Thành phần | Version hiện tại | Version đích | Nguồn xác nhận | Kiểm tra |
+| Component | Current Version | Target Version | Verification Source | Check |
 | --- | --- | --- | --- | --- |
-| JDK | Đang chạy | Mục tiêu | Runtime/library requirements | Compile, startup, test |
-| Spring Boot | Trong build | Mục tiêu | Spring compatibility | Context test |
-| Spring Cloud | Release train | Mục tiêu | Supported Boot mapping | Dependency tree |
-| Spring Cloud Kubernetes | Module | Mục tiêu | Release notes/reference | Discovery/config test |
-| Java Kubernetes client | Transitive/direct | Mục tiêu | Client support matrix | API/watch test |
-| Kubernetes API server | Cluster | Mục tiêu | Cluster lifecycle | Discovery/preflight |
-| CRD/operator | Installed | Mục tiêu | Operator compatibility | Apply/reconcile test |
-| CA/auth | Current | Rotation plan | Platform policy | TLS/401/403 test |
+| JDK | Running | Target | Runtime/library requirements | Compile, startup, tests |
+| Spring Boot | In build | Target | Spring compatibility | Context tests |
+| Spring Cloud | Release train | Target | Supported Boot mapping | Dependency tree |
+| Spring Cloud Kubernetes | Module | Target | Release notes/reference | Discovery/config tests |
+| Java Kubernetes client | Transitive/direct | Target | Client support matrix | API/watch tests |
+| Kubernetes API server | Cluster | Target | Cluster lifecycle | Discovery/preflight |
+| CRD/operator | Installed | Target | Operator compatibility | Apply/reconcile tests |
+| CA/auth | Current | Rotation plan | Platform policy | TLS/401/403 tests |
 
-Cột “Nguồn xác nhận” không nên chỉ ghi “chạy thử”. Hãy ghi release notes, compatibility matrix, API discovery, cluster policy hoặc test evidence tương ứng. Một test local không có API server không thể xác nhận tương thích cluster.
+The "Verification Source" column should never simply say "tried running it." Cite release notes, compatibility matrices, API discovery, cluster policies, or concrete test evidence. A local test without an API server cannot prove cluster compatibility.
 
-## 6. Kiểm tra phiên bản cluster và API discovery
+## 6. Checking Cluster Version and API Discovery
 
-Một preflight job hoặc diagnostic có thể kiểm tra version endpoint và API resources trước rollout:
+A preflight job or diagnostic check can inspect version endpoints and API resources before rollout:
 
 ~~~text
 GET /version
@@ -166,320 +166,319 @@ GET /apis/apps/v1
 GET /apis/discovery.k8s.io/v1
 ~~~
 
-Kết quả cần được ghi ở mức an toàn:
+Record findings safely:
 
-- Major/minor của API server.
-- API group/version cần dùng có được serve không.
-- Resource và subresource cần thiết có tồn tại không.
-- Verb cần thiết có được RBAC cho phép không.
-- Không ghi token hoặc header Authorization.
-- Không coi HTTP 200 của /version là bằng chứng mọi tính năng đã sẵn sàng.
+- API server major/minor version.
+- Whether required API groups/versions are served.
+- Whether required resources and subresources exist.
+- Whether RBAC permits the required verbs.
+- Never log tokens or Authorization headers.
+- Never treat HTTP 200 on `/version` as proof that every feature is ready.
 
-Nếu dùng Java client, có thể thực hiện preflight trong một thành phần riêng hoặc startup validator. Validator nên có timeout, lỗi rõ và phạm vi resource nhỏ. Không nên list toàn bộ cluster chỉ để kiểm tra một ConfigMap của namespace ứng dụng.
+If using a Java client, preflight checks can run in a dedicated component or startup validator. A validator should have short timeouts, clear errors, and a narrow resource scope. Never list the entire cluster just to verify a single ConfigMap in the application namespace.
 
-Một preflight tốt phân biệt:
+A good preflight distinguishes:
 
-- Không kết nối được API server.
-- TLS handshake thất bại.
-- 401 do credential.
-- 403 do RBAC.
-- 404 do group/resource không được serve.
-- 429 do throttling.
-- 5xx do server hoặc proxy.
+- Unable to connect to API server.
+- TLS handshake failure.
+- 401 due to credentials.
+- 403 due to RBAC.
+- 404 because group/resource is not served.
+- 429 due to throttling.
+- 5xx from server or proxy.
 
-## 7. Tương thích với Spring Boot và Spring Cloud Kubernetes
+## 7. Compatibility with Spring Boot and Spring Cloud Kubernetes
 
-Spring Cloud Kubernetes phải khớp với dòng Spring Boot và Spring Cloud release train. Khi chọn dependency, hãy để BOM quản lý các module cùng hệ sinh thái nếu BOM hỗ trợ chúng. Không ghép một starter từ release train này với module core từ release train khác chỉ vì artifact cùng tên.
+Spring Cloud Kubernetes must align with the Spring Boot line and Spring Cloud release train. When selecting dependencies, let the BOM manage ecosystem modules whenever the BOM covers them. Never mix a starter from one release train with a core module from another train just because artifact names look similar.
 
-Các điểm cần kiểm tra sau khi đổi phiên bản:
+After changing versions, check:
 
-- Auto-configuration có đổi điều kiện không.
-- Property discovery/config có đổi tên hoặc semantics không.
-- Cấu hình import có thay đổi không.
-- Client bên dưới có đổi transport hoặc auth behavior không.
-- Watch/cache có đổi cách reconnect không.
-- Actuator health indicator có đổi trạng thái startup/readiness không.
-- Module nào đã bị deprecated hoặc tách thành artifact khác.
+- Did auto-configuration conditions change?
+- Did discovery/config properties change names or semantics?
+- Did config import behavior change?
+- Did the underlying client change transport or auth behavior?
+- Did watch/cache reconnect behavior change?
+- Did Actuator health indicators change startup/readiness behavior?
+- Were any modules deprecated or split into separate artifacts?
 
-Nếu application chỉ gọi Service qua DNS, việc thêm Spring Cloud Kubernetes discovery có thể tạo thêm dependency và API access không cần thiết. Tương thích tốt nhất đôi khi là không bật integration mà bài toán không cần.
+If an application only calls Services via DNS, adding Spring Cloud Kubernetes discovery can introduce unnecessary dependencies and API access. Sometimes the best compatibility strategy is leaving unneeded integrations disabled.
 
-Nếu application đọc ConfigMap/Secret qua API, cần kiểm tra đồng thời dependency, namespace, RBAC và semantics reload. Dependency resolve thành công không chứng minh ServiceAccount có get/list/watch đúng resource.
+If an application reads ConfigMaps/Secrets over the API, verify dependencies, namespace, RBAC, and reload semantics together. Successful dependency resolution does not prove the ServiceAccount has get/list/watch permissions on the right resources.
 
-## 8. Java client và transport bên dưới
+## 8. The Java Client and Underlying Transport
 
-Spring Cloud Kubernetes có thể sử dụng Java Kubernetes client thông qua integration hoặc starter. Client bên dưới thường chịu trách nhiệm:
+Spring Cloud Kubernetes may use a Java Kubernetes client through an integration or starter. The underlying client is usually responsible for:
 
-- Xây dựng request path.
-- Serialize/deserialize resource.
-- TLS và hostname verification.
-- Bearer token hoặc cơ chế auth.
-- Connection pool và timeout.
-- Watch stream và reconnect.
-- Xử lý status code.
+- Building request paths.
+- Serializing/deserializing resources.
+- TLS and hostname verification.
+- Bearer tokens or auth mechanisms.
+- Connection pools and timeouts.
+- Watch streams and reconnects.
+- Status code handling.
 
-Khi nâng client trực tiếp hoặc thông qua Spring Cloud Kubernetes, cần xem thay đổi ở cả API và runtime behavior. Một transport mới có thể có default timeout khác; một model mới có thể bỏ qua field; một watch implementation có thể thay đổi cách xử lý resourceVersion.
+When upgrading the client directly or via Spring Cloud Kubernetes, inspect both API changes and runtime behavior changes. A new transport may carry different default timeouts; a new model may drop or add fields; a new watch implementation may handle resourceVersion differently.
 
-Không nên override Java client version một cách riêng lẻ nếu release train đã quản lý nó, trừ khi có issue rõ, kiểm thử và kế hoạch quay về. Nếu buộc phải override do lỗ hổng, hãy kiểm tra binary compatibility và mọi module cùng sử dụng transport.
+Do not override the Java client version individually if a release train already manages it, unless addressing a documented issue with full testing and a rollback plan. If forced to override for a vulnerability fix, verify binary compatibility and every module sharing that transport.
 
-## 9. Tương thích authentication và TLS
+## 9. Authentication and TLS Compatibility
 
-Client có thể tương thích API path nhưng vẫn không gọi được cluster vì auth/TLS:
+A client can match API paths yet fail to reach the cluster due to auth/TLS:
 
-| Lỗi | Lớp cần kiểm tra | Không nên làm |
+| Error | Layer to Check | What Not to Do |
 | --- | --- | --- |
-| Certificate unknown | CA bundle, path, projected volume, proxy | Tắt TLS verification |
-| Hostname mismatch | API server hostname, SNI, proxy | Bỏ hostname verification |
-| 401 Unauthorized | Token, credential provider, thời hạn | Retry vô hạn |
-| 403 Forbidden | ServiceAccount, Role, RoleBinding | Cấp cluster-admin ngay lập tức |
-| Connection reset | NetworkPolicy, proxy, server idle timeout | Tăng retry không giới hạn |
-| Timeout | Route, connect/read timeout, API load | Đặt timeout vô hạn |
+| Certificate unknown | CA bundle, path, projected volume, proxy | Disable TLS verification |
+| Hostname mismatch | API server hostname, SNI, proxy | Skip hostname verification |
+| 401 Unauthorized | Token, credential provider, expiration | Retry infinitely |
+| 403 Forbidden | ServiceAccount, Role, RoleBinding | Immediately grant cluster-admin |
+| Connection reset | NetworkPolicy, proxy, server idle timeout | Increase retries without bounds |
+| Timeout | Routing, connect/read timeouts, API load | Set infinite timeouts |
 
-Projected ServiceAccount token có thể được xoay vòng. Client cần hỗ trợ đọc lại hoặc có cơ chế reload phù hợp. Nếu client giữ token tại thời điểm khởi tạo, hãy kiểm tra behavior khi token cũ hết hạn.
+Projected ServiceAccount tokens can rotate. Clients must support re-reading them or provide an appropriate reload mechanism. If a client caches the token once at initialization, test what happens when the old token expires.
 
-CA rotation cũng cần được kiểm chứng. Một process đã nạp CA vào SSL context có thể không tự đọc file mới. Khi đó, cần lifecycle reload hoặc restart có kiểm soát. Không nên chờ tới lúc mọi request 5xx mới phát hiện CA đã thay đổi.
+CA rotation must also be verified. A process that loaded a CA into its SSL context may not automatically pick up new files. In such cases, lifecycle reload or controlled restarts are required. Do not wait until every request returns 5xx to discover the CA changed.
 
-## 10. Tương thích RBAC và hành vi client
+## 10. RBAC Compatibility and Client Behavior
 
-RBAC phải khớp với thao tác thực tế, không chỉ với tên tính năng:
+RBAC must match actual client operations, not just feature names:
 
-| Hành vi client | Thao tác có thể cần |
+| Client Behavior | Operations Potentially Needed |
 | --- | --- |
-| Đọc một ConfigMap theo tên | get ConfigMap |
-| Liệt kê ConfigMap rồi lọc | list ConfigMap |
-| Theo dõi ConfigMap | list/watch ConfigMap tùy cơ chế |
-| Discovery Service | get/list/watch Service |
-| Discovery EndpointSlice | get/list/watch EndpointSlice |
-| Theo dõi nhiều namespace | Quyền tương ứng ở từng namespace hoặc cluster scope |
-| Đọc Secret | get/list/watch Secret, chỉ khi thật sự cần |
+| Read one ConfigMap by name | get ConfigMap |
+| List ConfigMaps and filter | list ConfigMap |
+| Watch ConfigMaps | list/watch ConfigMap depending on mechanism |
+| Service discovery | get/list/watch Service |
+| EndpointSlice discovery | get/list/watch EndpointSlice |
+| Watch multiple namespaces | Matching permissions per namespace or cluster scope |
+| Read Secrets | get/list/watch Secret, only when strictly necessary |
 
-Client mới có thể thay đổi từ GET từng resource sang list/watch cache. Vì vậy, nâng version có thể làm Role cũ không còn đủ dù mã ứng dụng không đổi. Sau nâng cấp, kiểm tra audit log hoặc preflight với danh tính thật của Pod.
+A newer client may switch from per-resource GETs to a list/watch cache. Consequently, an upgrade can make an existing Role insufficient even though application code did not change. After upgrading, inspect audit logs or run preflight checks using the Pod's real identity.
 
-Một Role có resourceNames phù hợp với get resource đã biết tên nhưng có thể không phù hợp với list/watch. Không kết luận rằng thêm list/watch với resourceNames là đủ cho mọi client. Hãy xác nhận request thực tế.
+A Role with `resourceNames` works for `get` on a known name, yet may not work for `list`/`watch`. Never assume adding `list`/`watch` with `resourceNames` satisfies every client. Verify the actual API requests issued.
 
-## 11. CRD và operator
+## 11. CRDs and Operators
 
-CRD không được quản lý giống resource built-in. Tương thích giữa client và CRD cần xét:
+CRDs are not managed identically to built-in resources. Compatibility between client and CRD requires checking:
 
-- CRD đã cài chưa.
-- API group/version có được serve không.
-- Version nào là storage.
-- Schema có bật preserve unknown fields hay validation chặt không.
-- Conversion webhook có hoạt động không.
-- Operator version có tương thích CRD không.
-- Client gửi field nào và operator reconcile field nào.
-- RBAC có bao gồm status hoặc finalizer subresource không.
+- Is the CRD installed?
+- Is the API group/version served?
+- Which version is the storage version?
+- Does the schema preserve unknown fields or enforce strict validation?
+- Does the conversion webhook work?
+- Is the operator version compatible with the CRD?
+- Which fields does the client send and which fields does the operator reconcile?
+- Does RBAC cover status or finalizer subresources?
 
-Một client có thể gọi /apis/example.io/v1 thành công nhưng request bị từ chối vì schema CRD không nhận field. Ngược lại, response có thể thành công nhưng operator chưa reconcile vì version operator không phù hợp.
+A client may call `/apis/example.io/v1` successfully only to be rejected because the CRD schema rejects a field. Conversely, a request may succeed while the operator fails to reconcile because the operator version mismatches.
 
-Không nên nâng Java client hoặc Spring Cloud Kubernetes và coi CRD tự được nâng theo. CRD/operator là phần platform phải có kế hoạch version riêng, migration và rollback riêng.
+Never upgrade the Java client or Spring Cloud Kubernetes assuming CRDs upgrade alongside them. CRDs/operators are platform components requiring their own versioning, migration, and rollback plans.
 
-## 12. Resource field và schema compatibility
+## 12. Resource Fields and Schema Compatibility
 
-Khi client serialize object, field có thể gặp các tình huống:
+When a client serializes objects, fields can run into several edge cases:
 
-- Field không tồn tại ở version cũ.
-- Field đã deprecated nhưng vẫn được serve.
-- Field bị server default nếu không gửi.
-- Field bị validation từ chối.
-- Unknown field bị prune.
-- ResourceVersion hoặc UID bị dùng sai trong update.
-- Status và spec có quyền khác nhau.
+- Field does not exist in older versions.
+- Field is deprecated yet still served.
+- Field gets defaulted by the server when omitted.
+- Field is rejected by validation.
+- Unknown fields get pruned.
+- ResourceVersion or UID is misused on update.
+- Status and spec carry separate permissions.
 
-Đọc resource thường ít rủi ro hơn ghi resource, nhưng client vẫn phải hiểu response schema. Với thao tác update/patch, hãy dùng optimistic concurrency và xử lý conflict.
+Reading resources is usually less risky than writing them, yet clients must still understand response schemas. For update/patch operations, use optimistic concurrency and handle conflicts.
 
-Nếu ứng dụng chỉ discovery và config read-only, tránh thêm quyền mutation và tránh dùng client API ghi resource. Giảm surface area giúp tương thích dễ hơn vì ít phụ thuộc vào admission, webhook và schema mutation.
+If an application only performs discovery and read-only config, avoid adding mutation permissions and avoid using resource-writing client APIs. Shrinking the surface area simplifies compatibility by reducing exposure to admission, webhooks, and schema mutations.
 
-## 13. Watch và compatibility
+## 13. Watches and Compatibility
 
-Watch là nơi version mismatch và network behavior dễ lộ. Cần kiểm tra:
+Watches easily expose version mismatches and network behaviors. Verify:
 
-- API version của resource được watch.
+- API version of watched resources.
 - ResourceVersion semantics.
-- Event type mà client hỗ trợ.
-- Timeout hoặc bookmark behavior.
-- Cách xử lý 410 Gone khi resourceVersion quá cũ.
-- Re-list sau disconnect.
-- Backoff khi API server trả lỗi.
-- Shutdown khi Pod nhận SIGTERM.
+- Event types supported by the client.
+- Timeouts and bookmark behavior.
+- Handling `410 Gone` when resourceVersion is too old.
+- Re-listing after disconnects.
+- Backoff when the API server returns errors.
+- Clean shutdown when a Pod receives SIGTERM.
 
-Luồng watch an toàn thường có dạng:
+A safe watch flow typically looks like:
 
 ~~~text
-List resource ban đầu
+Initial resource list
       |
       v
-Lưu resourceVersion
+Save resourceVersion
       |
       v
-Watch từ resourceVersion
+Watch from resourceVersion
       |
-      +--> Added/Modified/Deleted -> cập nhật cache
+      +--> Added/Modified/Deleted -> update cache
       |
-      +--> 410 hoặc stream lỗi -> list lại
+      +--> 410 or stream error -> re-list
       |
-      +--> stop signal -> đóng watch
+      +--> stop signal -> close watch
 ~~~
 
-Một client mới có thể thay đổi implementation informer mà không đổi API Java của application. Vì vậy, test cần kiểm tra behavior, không chỉ compile.
+A new client release may change the informer implementation without altering the application's Java API. Therefore, tests must verify runtime behavior, not just compilation.
 
-Không nên tự xử lý 410 bằng cách retry cùng resourceVersion vô hạn. Hãy list lại theo semantics của client và API server.
+Never handle `410` by endlessly retrying the same resourceVersion. Re-list according to client and API server semantics.
 
-## 14. Feature gates và hành vi cluster
+## 14. Feature Gates and Cluster Behavior
 
-Cluster có thể bật hoặc tắt feature gates, admission plugin, API priority/fairness, NetworkPolicy hoặc policy bảo mật. Client phải tương thích với hành vi thực tế của cluster:
+Clusters may enable or disable feature gates, admission plugins, API priority and fairness, NetworkPolicies, or security policies. Clients must be compatible with actual cluster behavior:
 
-- Resource hoặc field có thể chưa được bật.
-- Request có thể bị admission webhook sửa hoặc từ chối.
-- API server có thể throttle theo priority.
-- Policy có thể chặn namespace hoặc service account.
-- EndpointSlice và readiness có thể được xử lý khác theo cấu hình cluster.
-- Pod Security hoặc admission policy có thể từ chối manifest chứa token/mount không phù hợp.
+- A resource or field may not be enabled.
+- Requests may be mutated or rejected by admission webhooks.
+- The API server may throttle based on priority.
+- Policies may block specific namespaces or service accounts.
+- EndpointSlice and readiness may behave differently depending on cluster configuration.
+- Pod Security or admission policies may reject manifests with non-compliant tokens/mounts.
 
-Không nên kiểm tra trên một cluster dev rồi giả định production có cùng feature gates và admission rules. Preflight cần chạy với cluster class tương ứng, còn integration test cần kiểm tra những behavior platform quan trọng.
+Never test on one dev cluster and assume production shares the exact same feature gates and admission rules. Run preflight against the matching cluster class, and run integration tests on critical platform behaviors.
 
-## 15. Kiểm tra tương thích trước rollout
+## 15. Pre-Rollout Compatibility Checks
 
-Một preflight có thể gồm nhiều lớp:
+A multi-layer preflight may include:
 
 ~~~text
 Build
-  -> dependency tree và Java runtime
+  -> dependency tree and Java runtime
   -> startup context test
   -> TLS/auth smoke test
   -> API discovery
-  -> RBAC với ServiceAccount thật
+  -> RBAC with real ServiceAccount
   -> resource read/watch test
-  -> readiness và shutdown test
+  -> readiness and shutdown test
   -> canary rollout
 ~~~
 
-Chi tiết:
+In detail:
 
-1. Resolve dependency với BOM và kiểm tra override.
-2. Kiểm tra Java runtime của image.
-3. Khởi động application với profile Kubernetes.
-4. Xác minh TLS tới API server.
-5. Xác minh danh tính bằng một thao tác read tối thiểu.
-6. Xác minh API group/resource/version cần dùng.
-7. Xác minh ConfigMap, Service hoặc EndpointSlice cần thiết.
-8. Mở watch thử nếu production dùng watch.
-9. Gửi SIGTERM và đo thời gian đóng client.
-10. Chạy canary với một replica trước khi rollout rộng.
+1. Resolve dependencies via BOM and check overrides.
+2. Verify the container image's Java runtime.
+3. Boot the application with the Kubernetes profile.
+4. Verify TLS to the API server.
+5. Verify identity with a minimal read operation.
+6. Verify required API groups/resources/versions.
+7. Verify required ConfigMaps, Services, or EndpointSlices.
+8. Open a test watch if production uses watches.
+9. Send SIGTERM and measure client shutdown duration.
+10. Run a single-replica canary before broad rollout.
 
-Preflight nên dùng cùng image, profile, ServiceAccount và NetworkPolicy với workload production. Một script chạy bằng quyền admin từ máy developer không chứng minh Pod runtime tương thích.
+Preflight should use the exact same image, profile, ServiceAccount, and NetworkPolicy as the production workload. A script run with admin privileges from a developer laptop does not prove Pod runtime compatibility.
 
-## 16. Test contract cho Kubernetes client
+## 16. Contract Tests for the Kubernetes Client
 
-Có thể chia test theo phạm vi:
+Tests can be organized by scope:
 
-| Loại test | Kiểm tra | Không chứng minh được |
+| Test Type | Verifies | Does Not Prove |
 | --- | --- | --- |
-| Unit test | Logic chọn resource, retry, mapping | API server thật và RBAC thật |
-| Context test | Bean, auto-configuration, property | Network và API resource |
-| Client integration test | Request/response với API giả hoặc cluster test | Policy production nếu môi trường khác |
-| API discovery test | Group/version/resource được serve | Hành vi nghiệp vụ cuối |
-| RBAC test | Danh tính có verb/resource cần thiết | TLS hoặc cache/watch lâu dài |
-| Watch test | Reconnect, 410, shutdown | Tải production đầy đủ |
-| Canary test | Startup, readiness, traffic thật hạn chế | Mọi namespace/replica path |
+| Unit test | Resource selection, retry, mapping logic | Real API server and real RBAC |
+| Context test | Beans, auto-configuration, properties | Network and live API resources |
+| Client integration test | Request/response against mock API or test cluster | Production policies if environments differ |
+| API discovery test | Group/version/resource is served | End-to-end business behavior |
+| RBAC test | Identity holds required verbs/resources | TLS or long-lived cache/watch stability |
+| Watch test | Reconnect, 410, shutdown | Full production scale load |
+| Canary test | Startup, readiness, limited live traffic | Every namespace/replica path |
 
-Một test compatibility hữu ích ghi lại cluster version, API resources, client version và các thao tác đã kiểm tra. Không ghi token hoặc Secret vào artifact test.
+A useful compatibility test records cluster version, API resources, client version, and tested operations. Never write tokens or Secrets into test artifacts.
 
-Nếu dùng mock API server, hãy bổ sung test against real Kubernetes hoặc môi trường tương thích để phát hiện khác biệt ở admission, watch, throttling và RBAC.
+If using a mock API server, complement it with tests against real Kubernetes or an equivalent environment to catch differences in admission, watches, throttling, and RBAC.
 
-## 17. Nâng cấp client và cluster theo thứ tự
+## 17. Ordering Client and Cluster Upgrades
 
-Có hai hướng nâng cấp phổ biến:
+Two common upgrade paths exist:
 
-### Nâng client trước
+### Upgrade Client First
 
-- Giữ cluster hiện tại.
-- Nâng Spring Cloud Kubernetes hoặc Java client.
-- Kiểm tra API calls, RBAC, watch và TLS.
-- Rollout canary.
-- Sau đó mới nâng cluster nếu cần.
+- Keep the current cluster.
+- Upgrade Spring Cloud Kubernetes or the Java client.
+- Verify API calls, RBAC, watches, and TLS.
+- Roll out a canary.
+- Upgrade the cluster afterward if needed.
 
-Ưu điểm là thay đổi cluster nhỏ hơn; rủi ro là client mới có thể cần API hoặc behavior chưa có ở cluster hiện tại.
+The advantage is minimal cluster churn; the risk is that the new client may expect APIs or behaviors not yet present on the current cluster.
 
-### Nâng cluster trước
+### Upgrade Cluster First
 
-- Nâng control plane theo quy trình platform.
-- Kiểm tra resource/API compatibility của workload cũ.
-- Sau đó nâng client để dùng tính năng mới.
+- Upgrade the control plane via platform procedures.
+- Verify resource/API compatibility for existing workloads.
+- Upgrade the client afterward to adopt new features.
 
-Ưu điểm là platform có API mới; rủi ro là cluster có thể loại bỏ API deprecated mà client cũ vẫn dùng.
+The advantage is gaining new platform APIs; the risk is that the cluster may remove deprecated APIs still used by older clients.
 
-Trong cả hai hướng, không nâng đồng thời mọi lớp nếu không cần. Tách thay đổi giúp biết nguyên nhân khi canary lỗi. Nếu bắt buộc nâng đồng thời, phải có test matrix và kế hoạch rollback rõ.
+In either path, avoid upgrading every layer simultaneously unless required. Separating changes clarifies root causes when a canary fails. If simultaneous upgrades are unavoidable, maintain an explicit test matrix and rollback plan.
 
-## 18. Rollback và version pinning
+## 18. Rollback and Version Pinning
 
-Pin version giúp build tái tạo được. Không nên dùng version range cho Spring Boot, Spring Cloud hoặc Java client trong workload production nếu điều đó làm dependency thay đổi ngoài review.
+Version pinning keeps builds reproducible. Never use floating version ranges for Spring Boot, Spring Cloud, or Java clients in production workloads if they allow unreviewed dependency shifts.
 
-Rollback cần xác định:
+Rollback planning must clarify:
 
-- Có thể quay image về phiên bản client cũ không.
-- Cluster đã thay đổi API/CRD không thể rollback bằng image.
-- CRD/operator có migration một chiều không.
-- CA/token đã rotation không.
-- ConfigMap/Secret schema có tương thích với image cũ không.
-- Watch/cache cũ có hiểu resource version mới không.
+- Can the container image be rolled back to the older client version?
+- Did cluster API/CRD changes make image-only rollback impossible?
+- Do CRDs/operators perform one-way migrations?
+- Were CAs or tokens rotated?
+- Are ConfigMap/Secret schemas compatible with the older image?
+- Do older watches/caches understand newer resource versions?
 
-Rollback application sau khi nâng cluster có thể không đủ nếu cluster đã bỏ API version hoặc resource. Vì vậy, compatibility plan phải là hai chiều: image mới với cluster cũ trong giới hạn hỗ trợ, và image cũ với cluster mới trong thời gian rollback.
+Rolling back the application after a cluster upgrade may fail if the cluster already removed an API version or resource. Therefore, compatibility planning must be bidirectional: new image on old cluster within support bounds, and old image on new cluster during the rollback window.
 
-## 19. Quan sát tương thích trong production
+## 19. Observing Compatibility in Production
 
-Các tín hiệu nên theo dõi:
+Signals to monitor:
 
-- Client library version và application build revision.
-- API server version đã kiểm tra ở preflight.
-- Request count/latency theo group, version, resource và verb.
-- Tỷ lệ 401, 403, 404, 409, 410, 429 và 5xx.
-- Watch reconnect và cache resync.
-- TLS handshake failure.
-- Pool exhaustion và request timeout.
-- Startup/readiness failure.
-- Thời gian graceful shutdown.
-- Số resource/cache đang giữ.
+- Client library version and application build revision.
+- API server version recorded during preflight.
+- Request count/latency by group, version, resource, and verb.
+- Rates of 401, 403, 404, 409, 410, 429, and 5xx.
+- Watch reconnects and cache resyncs.
+- TLS handshake failures.
+- Pool exhaustion and request timeouts.
+- Startup/readiness failures.
+- Graceful shutdown duration.
+- Number of retained resources/cached entries.
 
-Không nên gắn token, Secret hoặc full URL có credential vào metric label. Version label là dữ liệu an toàn hơn, nhưng vẫn cần giới hạn cardinality.
+Never attach tokens, Secrets, or full URLs with credentials to metric labels. Version labels are safer metadata, though label cardinality must still be bounded.
 
-Một health indicator có thể báo client đã cấu hình, nhưng không nên gọi list toàn cluster trong mỗi health check. Health check cần timeout ngắn, resource nhỏ và semantics rõ. Nếu Kubernetes API tạm thời không truy cập được, quyết định readiness/liveness phải phù hợp với khả năng phục vụ nghiệp vụ.
+A health indicator may report whether the client is configured, yet it should never list the entire cluster on every health check. Health checks need short timeouts, small resource footprints, and clear semantics. If the Kubernetes API is temporarily unreachable, readiness/liveness decisions must reflect actual ability to serve business traffic.
 
-## 20. Checklist kiểm tra tương thích
+## 20. Compatibility Verification Checklist
 
-Trước khi phát hành image mới hoặc nâng cluster, hãy kiểm tra:
+Before releasing a new image or upgrading a cluster, verify:
 
-- JDK, Spring Boot, Spring Cloud và Spring Cloud Kubernetes thuộc tổ hợp được hỗ trợ.
-- Java Kubernetes client không bị override ngoài kiểm soát.
-- API group/version/resource cần dùng được cluster serve.
-- CRD/operator có version và schema tương thích.
-- TLS CA, hostname và auth provider được kiểm tra.
-- ServiceAccount có đúng get/list/watch cần thiết.
-- Client không yêu cầu quyền mutation nếu ứng dụng chỉ đọc.
-- Timeout, connection pool và retry phù hợp tải.
-- Watch có xử lý disconnect, 410 và shutdown.
-- Cache có xử lý stale data và giới hạn memory.
-- Preflight chạy với image và identity thật của Pod.
-- Test không chỉ dùng quyền admin hoặc kubeconfig developer.
-- Canary kiểm tra startup, readiness, API read và watch nếu cần.
-- Log/metric không lộ credential.
-- Rollback xét cả application, cluster, CRD và Secret rotation.
-- Version pinning và dependency tree được review.
-- Có quan sát đủ để phân biệt 401, 403, 404, 429, TLS và timeout.
+- JDK, Spring Boot, Spring Cloud, and Spring Cloud Kubernetes form a supported combination.
+- The Java Kubernetes client is not overridden uncontrollably.
+- Required API groups/versions/resources are served by the cluster.
+- CRDs/operators have compatible versions and schemas.
+- TLS CA, hostname, and auth providers are verified.
+- The ServiceAccount holds exact required get/list/watch permissions.
+- The client requests no mutation permissions if the app is read-only.
+- Timeouts, connection pools, and retries match load.
+- Watches handle disconnects, 410 responses, and clean shutdown.
+- Caches handle stale data and enforce memory limits.
+- Preflight runs using the real Pod image and identity.
+- Tests do not rely solely on admin privileges or developer kubeconfigs.
+- Canaries verify startup, readiness, API reads, and watches if applicable.
+- Logs and metrics never expose credentials.
+- Rollback accounts for application, cluster, CRDs, and Secret rotation.
+- Version pinning and the dependency tree are reviewed.
+- Observability clearly distinguishes 401, 403, 404, 429, TLS, and timeouts.
 
-## 21. Tự kiểm tra
+## 21. Self-Check
 
-1. Vì sao build thành công chưa chứng minh client tương thích với cluster?
-2. Khác biệt giữa version của Java client và apiVersion của Kubernetes resource là gì?
-3. Những lớp nào cần đưa vào ma trận tương thích của ứng dụng Spring Cloud Kubernetes?
-4. Làm thế nào phân biệt lỗi TLS, authentication, authorization và API discovery?
-5. Vì sao một Role chỉ có get có thể không đủ cho informer hoặc watch?
-6. CRD/operator khác resource built-in ở điểm nào khi kiểm tra compatibility?
-7. Tại sao test bằng quyền admin từ máy developer không đại diện cho Pod production?
-8. Khi watch nhận 410 Gone, client nên xử lý theo hướng nào?
-9. Vì sao nâng client và nâng cluster cùng lúc làm chẩn đoán rollback khó hơn?
-10. Những metric nào giúp phát hiện client mới làm tăng tải API server?
-11. Làm thế nào kiểm tra credential rotation mà không log Secret?
-12. Bằng chứng nào đủ để kết luận một release client đã tương thích về build, API và vận hành?
+1. Why doesn't a successful build prove the client is compatible with the cluster?
+2. What is the difference between a Java client version and a Kubernetes resource's `apiVersion`?
+3. Which layers belong in a Spring Cloud Kubernetes application's compatibility matrix?
+4. How do you distinguish TLS, authentication, authorization, and API discovery failures?
+5. Why might a Role with only `get` be insufficient for an informer or watch?
+6. How do CRDs/operators differ from built-in resources when verifying compatibility?
+7. Why do tests run with admin privileges from a developer machine fail to represent production Pods?
+8. When a watch receives `410 Gone`, how should the client respond?
+9. Why does upgrading the client and cluster simultaneously make diagnosing rollbacks harder?
+10. Which metrics help detect when a new client increases load on the API server?
+11. How can you verify credential rotation without logging Secrets?
+12. What evidence is sufficient to conclude a client release is compatible at build, API, and operational levels?
 
-Tương thích giữa thư viện client và cluster là một hợp đồng nhiều lớp: dependency phải đúng, API phải được serve, auth/TLS phải hoạt động, RBAC phải khớp, resource schema phải tương thích và watch/cache phải vận hành ổn định. Hãy lập ma trận version, chạy preflight bằng đúng identity của Pod, kiểm tra API discovery cùng behavior thật, rồi rollout canary trước khi mở rộng. Với Spring Cloud Kubernetes, sự tương thích đáng tin cậy đến từ kiểm chứng có cấu trúc, không chỉ từ việc application khởi động thành công.
-
+Compatibility between a client library and a cluster is a multi-layer contract: dependencies must align, APIs must be served, auth/TLS must succeed, RBAC must match, resource schemas must be compatible, and watches/caches must operate reliably. Build a version matrix, run preflight under the Pod's real identity, verify API discovery alongside live behavior, and roll out a canary before scaling wider. With Spring Cloud Kubernetes, dependable compatibility comes from structured verification rather than simply seeing the application start once.

@@ -1,58 +1,58 @@
-# Pha AFTER_COMPLETION trong transactional event listener
+# AFTER_COMPLETION Phase in Transactional Event Listeners
 
-## 1. Vì sao cần AFTER_COMPLETION?
+## 1. Why is AFTER_COMPLETION needed?
 
-Khi một module **Orders** xử lý yêu cầu xác nhận đơn, transaction có thể **commit** hoặc **rollback**. Module **Notifications** chỉ nên gửi thông báo xác nhận sau commit; nhưng một thành phần quan sát có thể muốn biết **lần xử lý transaction đã kết thúc**, bất kể kết quả. Spring Framework cung cấp `@TransactionalEventListener(phase = TransactionPhase.AFTER_COMPLETION)` để biểu đạt loại công việc thứ hai.
+When an **Orders** module processes an order-confirmation request, the transaction can either **commit** or **roll back**. The **Notifications** module should send a confirmation notification only after commit; however, an observability component might want to know **that the transaction attempt has finished**, regardless of outcome. Spring Framework provides `@TransactionalEventListener(phase = TransactionPhase.AFTER_COMPLETION)` to express the second type of work.
 
-Trong kiến trúc **SPRING_MODULITH_APPLICATION_EVENTS**, giao tiếp giữa các module bằng application events giảm phụ thuộc trực tiếp, nhưng không làm mất các quy tắc transaction. Người thiết kế phải trả lời: *event được publish lúc nào, transaction nguồn đã kết thúc chưa, callback có chạy khi rollback không, listener có transaction ghi riêng không?*
+In a **SPRING_MODULITH_APPLICATION_EVENTS** architecture, cross-module communication using application events reduces direct dependencies, yet does not eliminate transaction rules. Designers must answer: *when is the event published, has the source transaction ended yet, does the callback run on rollback, and does the listener have its own write transaction?*
 
-**Định nghĩa:** `AFTER_COMPLETION` là pha thực thi transactional event listener **sau khi transaction đã hoàn tất**, không giới hạn ở nhánh commit thành công. Đây không phải tên gọi khác của `AFTER_COMMIT`, cũng không tự cung cấp tham số outcome cho method listener.
+**Definition:** `AFTER_COMPLETION` is the execution phase for a transactional event listener **after the transaction has finished**, not restricted to the successful commit branch. It is not an alias for `AFTER_COMMIT`, nor does it automatically supply an outcome parameter to the listener method.
 
-Bài thuộc chương **Transactional listener**, tập trung vào pha `AFTER_COMPLETION`, cách áp dụng đúng và mối liên hệ với `@ApplicationModuleListener`, registry, retry, kiểm thử cùng quan sát sự kiện.
+This lesson belongs to the **Transactional listener** chapter, focusing on the `AFTER_COMPLETION` phase, proper usage, and its relationship with `@ApplicationModuleListener`, the registry, retries, testing, and event observability.
 
-### Kết quả học tập
+### Learning outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Giải thích khi nào `AFTER_COMPLETION` được kích hoạt và vì sao callback cũng chạy khi rollback.
-- Phân biệt `BEFORE_COMMIT`, `AFTER_COMMIT`, `AFTER_ROLLBACK` và `AFTER_COMPLETION`.
-- Nhận biết những side effect **không được** đặt trong callback cho mọi outcome.
-- Phân biệt callback sau completion với API `TransactionSynchronization.afterCompletion(int status)` có thông tin outcome.
-- Ghi dữ liệu trong transaction mới khi cần, tránh cạm bẫy tài nguyên transaction đã commit.
-- Thiết kế công việc cleanup, audit, metrics, idempotency và recovery phù hợp.
-- Viết kiểm thử commit/rollback/no-transaction và kiểm tra listener được cấu hình đúng.
+- Explain when `AFTER_COMPLETION` is triggered and why the callback also runs on rollback.
+- Distinguish `BEFORE_COMMIT`, `AFTER_COMMIT`, `AFTER_ROLLBACK`, and `AFTER_COMPLETION`.
+- Identify side effects that **must not** be placed in a callback executed for every outcome.
+- Distinguish post-completion listener callbacks from the `TransactionSynchronization.afterCompletion(int status)` API that carries outcome status.
+- Persist data in a new transaction when needed, avoiding lingering committed-transaction resource traps.
+- Design appropriate cleanup, audit, metrics, idempotency, and recovery tasks.
+- Write commit/rollback/no-transaction tests and verify listeners are properly configured.
 
-## 2. Bảng đối chiếu bốn phase
+## 2. Comparison table of the four phases
 
-| Phase | Thời điểm | Có chạy khi rollback? | Mục đích phổ biến |
+| Phase | Timing | Runs on rollback? | Common purpose |
 | --- | --- | --- | --- |
-| `BEFORE_COMMIT` | Trước bước commit | Không phải callback sau rollback | Kiểm tra/bổ sung thao tác cần hoàn tất trước commit |
-| `AFTER_COMMIT` | Sau commit thành công | **Không** | Phản ứng với sự thật nghiệp vụ đã được commit |
-| `AFTER_ROLLBACK` | Sau rollback | **Có** | Cleanup hoặc quan sát việc rollback |
-| **`AFTER_COMPLETION`** | **Sau khi transaction kết thúc** | **Có**; cũng chạy khi commit | Cleanup/quan sát không cần phân biệt outcome |
+| `BEFORE_COMMIT` | Before commit step | Not a post-rollback callback | Checks/extra actions that must complete before commit |
+| `AFTER_COMMIT` | After successful commit | **No** | Reacting to committed business facts |
+| `AFTER_ROLLBACK` | After rollback | **Yes** | Cleanup or observing rollback |
+| **`AFTER_COMPLETION`** | **After the transaction ends** | **Yes**; also runs on commit | Cleanup/observation independent of outcome |
 
-`@TransactionalEventListener` mặc định chọn **`AFTER_COMMIT`** nếu không khai báo `phase`.
+`@TransactionalEventListener` defaults to **`AFTER_COMMIT`** if `phase` is omitted.
 
 ~~~mermaid
 flowchart TD
-    A["Publisher publish event trong T1"] --> B{"Transaction T1 kết thúc thế nào?"}
+    A["Publisher publishes event in T1"] --> B{"How does transaction T1 end?"}
     B -->|Commit| C["AFTER_COMMIT"]
     B -->|Rollback| D["AFTER_ROLLBACK"]
     C --> E["AFTER_COMPLETION"]
     D --> E
 ~~~
 
-Hình trên mô tả các pha có thể được kích hoạt tùy outcome. Không nên dùng thứ tự các ô trên hình để suy ra mọi callback thực thi theo một thứ tự cố định giữa các listener có `@Order` khác nhau. Một listener đăng ký `AFTER_COMPLETION` nhận callback **một lần khi transaction liên quan hoàn tất**, không phải một lần cho mỗi nhánh.
+The diagram shows the phases that may trigger depending on the outcome. Do not infer from the box order that all callbacks execute in a fixed sequence across listeners with different `@Order` values. A listener registered for `AFTER_COMPLETION` receives the callback **once when the associated transaction finishes**, not once per branch.
 
-### Điều dễ nhầm nhất
+### Most common misconception
 
-Ví dụ service publish `OrderConfirmed` trước khi commit. Dù tên event mang nghĩa “đã xác nhận”, transaction vẫn **có thể thất bại** sau lúc publish. Một listener `AFTER_COMPLETION` sẽ nhận callback cả khi Order bị rollback về trạng thái cũ. Do đó, không dùng pha này để gửi email “đơn đã được xác nhận” hoặc cộng điểm cho đơn đã thanh toán.
+Suppose a service publishes `OrderConfirmed` before commit. Even though the event name implies "confirmed," the transaction **can still fail** after publishing. An `AFTER_COMPLETION` listener will receive the callback even when the Order rolls back to its previous state. Therefore, do not use this phase to send an "order confirmed" email or award loyalty points for a paid order.
 
-Nên phân biệt **event thể hiện một lần thử xử lý** (ví dụ `OrderConfirmationAttempted`) với **event thể hiện business fact đã commit** (ví dụ `OrderConfirmed` được listener `AFTER_COMMIT` tiêu thụ).
+Distinguish **an event representing a processing attempt** (e.g., `OrderConfirmationAttempted`) from **an event representing a committed business fact** (e.g., `OrderConfirmed` consumed by an `AFTER_COMMIT` listener).
 
-## 3. Dòng thời gian từ publish đến completion
+## 3. Timeline from publish to completion
 
-Một service minh họa:
+An illustrative service:
 
 ~~~java
 @Transactional
@@ -67,7 +67,7 @@ public void confirmOrder(UUID orderId) {
 }
 ~~~
 
-`OrderConfirmationAttempted` chỉ khẳng định có một lần thử xác nhận được phát trong transaction, không khẳng định transaction thành công. Đoạn mã giả định domain và repository đã được định nghĩa.
+`OrderConfirmationAttempted` only asserts that a confirmation attempt was emitted inside the transaction, not that the transaction succeeded. The snippet assumes the domain model and repository are defined.
 
 ~~~mermaid
 sequenceDiagram
@@ -81,22 +81,22 @@ sequenceDiagram
     O->>DB: BEGIN T1
     O->>DB: update Order
     O->>P: publish OrderConfirmationAttempted
-    alt Commit thành công
+    alt Commit succeeds
         O->>DB: COMMIT T1
     else Rollback
         O->>DB: ROLLBACK T1
     end
     P-->>L: after completion callback
-    L->>L: Cleanup hoặc metric
+    L->>L: Cleanup or metric
 ~~~
 
-**Mốc completion** là mốc transaction thực sự hoàn tất, không phải khi Java method publish event được gọi, cũng không phải khi mọi consumer đã xử lý xong.
+**The completion milestone** is when the transaction actually finishes, not when the Java method publishes the event, and not when all consumers have finished processing.
 
-Trong workflow gồm nhiều module và nhiều transaction, completion của transaction Orders không đảm bảo transaction Notifications hay Reporting đã hoàn tất.
+In a workflow spanning multiple modules and transactions, completion of the Orders transaction does not guarantee the Notifications or Reporting transactions have finished.
 
-## 4. Khai báo AFTER_COMPLETION trong Java
+## 4. Declaring AFTER_COMPLETION in Java
 
-Một ví dụ tập trung vào cleanup:
+An example focused on cleanup:
 
 ~~~java
 package com.acme.shop.observability;
@@ -122,44 +122,44 @@ public class ConfirmationCleanupListener {
 }
 ~~~
 
-`AttemptContextRegistry` là một abstraction minh họa cho dữ liệu tạm theo `attemptId`. Điều kiện nghiệp vụ ở đây: *dù transaction thành công hay thất bại, context của lần thử không còn cần thiết sau completion*.
+`AttemptContextRegistry` is an illustrative abstraction for transient data keyed by `attemptId`. The business rule here is: *whether the transaction succeeds or fails, the attempt's temporary context is no longer needed after completion*.
 
-Tính chất của callback:
+Callback properties:
 
-- Nó được đăng ký như một **Spring event listener**, nên class phải là Spring bean.
-- Với transaction thông thường có synchronization, framework trì hoãn xử lý tới phase `AFTER_COMPLETION`.
-- Nếu không có transaction, listener mặc định không nhận event trừ khi chủ động bật `fallbackExecution`.
-- Annotation này **không tự tạo asynchronous execution**.
-- Method không nhận `TransactionStatus` hay một đối số `boolean committed` từ annotation.
+- It is registered as a **Spring event listener**, so the class must be a Spring bean.
+- With standard transactions supporting synchronization, the framework defers handling until the `AFTER_COMPLETION` phase.
+- Without a transaction, the listener does not receive events by default unless `fallbackExecution` is explicitly enabled.
+- This annotation **does not create asynchronous execution automatically**.
+- The method does not receive `TransactionStatus` or a `boolean committed` argument from the annotation.
 
-Nên để thao tác cleanup ngắn, idempotent và có giới hạn tài nguyên. Nếu resource cần giải phóng kể cả khi JVM dừng đột ngột, callback chỉ là một phần của giải pháp; cần TTL, lease hoặc reconciliation.
+Keep cleanup operations short, idempotent, and resource-bounded. If a resource must be released even when the JVM stops abruptly, a callback is only part of the solution; you need TTLs, leases, or reconciliation.
 
-## 5. AFTER_COMPLETION không cung cấp outcome cho method
+## 5. AFTER_COMPLETION does not provide the outcome to the method
 
-Đây là điểm rất quan trọng:
+This is a critical point:
 
 ~~~java
 @TransactionalEventListener(phase = TransactionPhase.AFTER_COMPLETION)
 public void on(OrderConfirmationAttempted event) {
-    // Chỉ có event payload, không có tham số COMMITTED/ROLLED_BACK.
+    // Only the event payload is available, no COMMITTED/ROLLED_BACK parameter.
 }
 ~~~
 
-`TransactionPhase` quyết định **khi nào gọi**. Không thể thêm tham số `int completionStatus` vào method và kỳ vọng Spring tự truyền mã outcome.
+`TransactionPhase` determines **when to invoke**. You cannot add an `int completionStatus` parameter to the method and expect Spring to inject the outcome code.
 
-Nếu consumer cần phân biệt commit và rollback, có ba cách:
+If a consumer must distinguish commit from rollback, there are three options:
 
-| Nhu cầu | Giải pháp |
+| Need | Solution |
 | --- | --- |
-| Chỉ chạy nếu commit | `@TransactionalEventListener(phase = AFTER_COMMIT)` |
-| Chỉ chạy nếu rollback | `@TransactionalEventListener(phase = AFTER_ROLLBACK)` |
-| Một callback duy nhất cần mã kết quả | `TransactionSynchronization.afterCompletion(int status)` |
+| Run only if committed | `@TransactionalEventListener(phase = AFTER_COMMIT)` |
+| Run only if rolled back | `@TransactionalEventListener(phase = AFTER_ROLLBACK)` |
+| Single callback needing outcome code | `TransactionSynchronization.afterCompletion(int status)` |
 
-Không nên query database tại callback rồi suy đoán trạng thái transaction cũ dựa trên state hiện tại: có thể đã có transaction khác cập nhật dữ liệu hoặc business state không ánh xạ 1-1 với outcome của transaction.
+Do not query the database inside the callback and guess the old transaction's outcome based on current state: another transaction may have updated the data, or business state may not map 1-to-1 to the transaction's outcome.
 
-## 6. Hai listener chuyên biệt thay vì suy đoán kết quả
+## 6. Two specialized listeners instead of guessing the outcome
 
-Ví dụ đội phát triển muốn đếm số lần xử lý thành công và số lần rollback:
+Suppose a team wants to count both successful completions and rollbacks:
 
 ~~~java
 @Component
@@ -183,31 +183,31 @@ public class ConfirmationOutcomeListener {
 }
 ~~~
 
-Với một transaction có kết quả xác định, chỉ một trong hai nhánh outcome phù hợp được gọi cho event đó. Cách này rõ hơn việc gắn một listener `AFTER_COMPLETION` rồi dùng một flag trong event được tạo **trước commit** để đoán kết quả.
+For a transaction with a definite outcome, only the matching commit or rollback branch is invoked for that event. That is cleaner than attaching an `AFTER_COMPLETION` listener and relying on a flag inside an event constructed **before commit** to guess the outcome.
 
-Nếu cần đo chung số lần kết thúc transaction, có thể thêm listener `AFTER_COMPLETION` đếm `attempt_finished_total`, nhưng **không đặt tên metric là `orders_confirmed_total`** vì metric đó sẽ bao gồm rollback.
+If you need a total count of finished transactions, you can add an `AFTER_COMPLETION` listener incrementing `attempt_finished_total`, but **never name the metric `orders_confirmed_total`** because that metric would include rollbacks.
 
-### Có phải mọi rollback đều cần phát domain event?
+### Should every rollback publish a domain event?
 
-Không. Rollback chỉ là sự kiện về kết quả transaction kỹ thuật. Một nghiệp vụ từ chối yêu cầu do không đủ điều kiện có thể trả về validation error thay vì tạo domain event. Chỉ công bố một event riêng như `OrderRejected` nếu đó là một **sự thật nghiệp vụ cần được lưu và chia sẻ** với ranh giới transaction được thiết kế rõ ràng.
+No. A rollback is merely an event about a technical transaction outcome. A business case rejecting an ineligible request can return a validation error instead of creating a domain event. Publish a dedicated event like `OrderRejected` only if it is a **business fact that needs to be stored and shared** with clearly designed transaction boundaries.
 
-## 7. TransactionSynchronization.afterCompletion có gì khác?
+## 7. How is TransactionSynchronization.afterCompletion different?
 
-Spring cung cấp interface `TransactionSynchronization`. Callback:
+Spring provides the `TransactionSynchronization` interface. The callback:
 
 ~~~java
 void afterCompletion(int status)
 ~~~
 
-nhận mã kết quả hoàn tất của transaction.
+receives the transaction's completion status code.
 
-| Status | Ý nghĩa |
+| Status | Meaning |
 | --- | --- |
-| `STATUS_COMMITTED` | Transaction được báo đã commit |
-| `STATUS_ROLLED_BACK` | Transaction được báo đã rollback |
-| `STATUS_UNKNOWN` | Trạng thái transaction không thể xác định chắc |
+| `STATUS_COMMITTED` | Transaction reported as committed |
+| `STATUS_ROLLED_BACK` | Transaction reported as rolled back |
+| `STATUS_UNKNOWN` | Transaction state could not be determined reliably |
 
-Một ví dụ observer:
+An observer example:
 
 ~~~java
 package com.acme.shop.orders.internal;
@@ -249,23 +249,23 @@ public class ConfirmationOutcomeObserver {
 }
 ~~~
 
-Trong một use case `@Transactional`, gọi `observer.register()` **khi transaction đang hoạt động**. Callback này được gắn với transaction hiện hành, không tự áp dụng cho mọi transaction khác hoặc mọi JVM.
+Inside a `@Transactional` use case, call `observer.register()` **while the transaction is active**. This callback binds to the current transaction, not automatically to other transactions or other JVMs.
 
-### Khi nào nên dùng synchronization trực tiếp?
+### When should direct synchronization be used?
 
-- Khi một callback cần **status chính xác**, kể cả `UNKNOWN`.
-- Khi tạo instrumentation bám sát transaction manager.
-- Khi callback gắn với transaction cụ thể hơn là một domain event được phát rộng rãi.
+- When a single callback needs **the exact status**, including `UNKNOWN`.
+- When building instrumentation tightly tied to the transaction manager.
+- When the callback relates to a specific transaction rather than a broadly published domain event.
 
-Nếu chỉ cần phản ứng với một business event commit thành công, `@TransactionalEventListener(AFTER_COMMIT)` đơn giản và diễn đạt tốt hơn. Không dùng callback status thấp tầng chỉ để thay thế mọi event listener trong modular monolith.
+If you only need to react to a successfully committed business event, `@TransactionalEventListener(AFTER_COMMIT)` is simpler and more expressive. Do not use low-level status callbacks merely to replace all event listeners in a modular monolith.
 
-## 8. Tài nguyên transaction có thể vẫn còn sau completion
+## 8. Transaction resources may still linger after completion
 
-Một giả định sai là: “Đã AFTER_COMPLETION thì mọi persistence context đã biến mất; gọi repository luôn tạo transaction mới.”
+A wrong assumption is: "Once we're in AFTER_COMPLETION, all persistence contexts are gone; calling a repository always starts a new transaction."
 
-Theo semantics Spring transaction synchronization, sau commit hoặc completion, một số transaction resource có thể **vẫn tạm gắn với thread trong lúc callbacks/cleanup**. Nếu callback thực hiện truy cập DB với `REQUIRED`, nó có thể tham gia vào resource transaction đã kết thúc mà không có commit mới cho dữ liệu vừa thay đổi.
+Under Spring's transaction synchronization semantics, after commit or completion, some transaction resources may **still remain temporarily bound to the thread during callbacks/cleanup**. If a callback accesses the DB using `REQUIRED`, it can participate in the finished transaction's resource without a new commit for the newly changed data.
 
-Đoạn code dưới đây có nguy cơ:
+The code below is risky:
 
 ~~~java
 @Component
@@ -278,9 +278,9 @@ public class AuditListener {
 }
 ~~~
 
-Không mặc định `save(...)` sẽ tạo bản ghi bền vững. Kết quả phụ thuộc transaction manager, resource và cách service/repository quản lý transaction.
+Do not assume `save(...)` will produce a durable record. The outcome depends on the transaction manager, resources, and how the service/repository manages transactions.
 
-### Dùng REQUIRES_NEW khi cần ghi state riêng
+### Use REQUIRES_NEW when writing separate state
 
 ~~~java
 @Service
@@ -299,37 +299,37 @@ public class AttemptAuditService {
 }
 ~~~
 
-Sau đó listener gọi `auditService.recordFinished(event.attemptId())` **qua Spring bean/proxy**, tạo transaction mới độc lập với transaction đã hoàn tất.
+The listener then calls `auditService.recordFinished(event.attemptId())` **through the Spring bean/proxy**, creating a new transaction independent of the completed one.
 
-**Lưu ý:** `REQUIRES_NEW` giải quyết ranh giới **ghi dữ liệu**, không bảo đảm callback chắc chắn được chạy sau một cú crash của JVM. Nếu việc ghi audit mọi lần thử là bắt buộc, cần thiết kế nguồn log/outbox/đối soát bền vững thay vì chỉ dựa vào callback trong bộ nhớ.
+**Note:** `REQUIRES_NEW` solves the **data-write** boundary, not guaranteeing the callback will definitely run after a JVM crash. If auditing every attempt is mandatory, design a durable log/outbox/reconciliation source rather than relying solely on in-memory callbacks.
 
-## 9. AFTER_COMPLETION không có quyền rollback transaction nguồn
+## 9. AFTER_COMPLETION cannot roll back the source transaction
 
-Xét tình huống:
+Consider this scenario:
 
 ~~~text
 T1 Orders: COMMIT Order
-T1 completion: gọi cleanup
-cleanup: ném exception
+T1 completion: invoke cleanup
+cleanup: throws exception
 ~~~
 
-Ở thời điểm cleanup ném lỗi, T1 **đã commit**. Không thể dùng exception này để quay ngược commit. Với nhánh rollback, transaction nguồn cũng đã rollback rồi.
+By the time cleanup throws an error, T1 **has already committed**. You cannot use this exception to reverse the commit. On the rollback branch, the source transaction has already rolled back as well.
 
-Framework xử lý exception ở các callback after-completion theo cơ chế transaction synchronization/transaction manager; không nên giả định nó luôn được truyền ngược như exception của một lời gọi `@EventListener` đồng bộ trước commit. Đặc biệt, không dùng “throw exception trong AFTER_COMPLETION” làm công cụ điều khiển việc transaction nghiệp vụ thành công hay thất bại.
+The framework handles exceptions in after-completion callbacks according to the transaction synchronization/transaction manager mechanism; do not assume they always propagate back like an exception from a synchronous pre-commit `@EventListener`. In particular, never use "throw an exception in AFTER_COMPLETION" as a control flow tool to determine whether a business transaction succeeds or fails.
 
-### Thiết kế cleanup an toàn
+### Designing safe cleanup
 
-- Làm việc ngắn, tránh network call không có timeout.
-- Xử lý lặp không gây lỗi (idempotent cleanup).
-- Ghi log/metric khi cleanup thất bại.
-- Nếu tài nguyên cần giải phóng dù process dừng, dùng TTL/lease/reconciliation hoặc nguồn dữ liệu phục hồi được.
-- Không lưu vô hạn dữ liệu tạm trong field singleton rồi tin mọi callback sẽ luôn chạy.
+- Keep work short; avoid network calls without timeouts.
+- Handle repeated execution without errors (idempotent cleanup).
+- Log/emit metrics when cleanup fails.
+- If resources must be released even if the process stops, use TTLs/leases/reconciliation or a recoverable data source.
+- Do not store unbounded transient data in singleton fields assuming every callback will always run.
 
-Nếu chỉ cần giải phóng tài nguyên trong cùng call stack không gắn với transaction, `try/finally` thường dễ kiểm soát hơn `AFTER_COMPLETION`.
+If you only need to release resources within the same call stack unrelated to a transaction, `try/finally` is usually easier to reason about than `AFTER_COMPLETION`.
 
-## 10. Tại sao không gửi email sau AFTER_COMPLETION?
+## 10. Why shouldn't you send emails in AFTER_COMPLETION?
 
-Đây là lỗi kiến trúc điển hình:
+This is a classic architectural mistake:
 
 ~~~java
 @TransactionalEventListener(phase = TransactionPhase.AFTER_COMPLETION)
@@ -338,9 +338,9 @@ public void on(OrderConfirmed event) {
 }
 ~~~
 
-Nếu Orders publish `OrderConfirmed` trước commit rồi transaction rollback, callback **vẫn chạy** và có thể gửi email sai sự thật: khách nhận thông báo xác nhận cho một đơn chưa bao giờ được commit ở trạng thái `CONFIRMED`.
+If Orders publishes `OrderConfirmed` before commit and then the transaction rolls back, the callback **still runs** and can send a false email: the customer receives a confirmation for an order that was never committed in the `CONFIRMED` state.
 
-Cách phù hợp hơn:
+A better approach:
 
 ~~~java
 @Component
@@ -359,15 +359,15 @@ public class OrderConfirmedListener {
 }
 ~~~
 
-Với `@ApplicationModuleListener` của Spring Modulith, listener được thiết kế cho giao tiếp **sau commit**, bất đồng bộ, trong transaction riêng. `enqueueIfAbsent` nên ghi một notification job idempotent; worker khác gửi email ngoài transaction nguồn theo quy tắc phù hợp.
+With Spring Modulith's `@ApplicationModuleListener`, the listener is designed for **post-commit**, asynchronous communication in a separate transaction. `enqueueIfAbsent` should persist an idempotent notification job; a separate worker sends the email outside the source transaction according to proper rules.
 
-**Không đánh đồng** `@ApplicationModuleListener` với `@TransactionalEventListener(AFTER_COMPLETION)`. Shortcut của Modulith hướng tới hậu commit, không phải mọi kết quả transaction.
+**Do not equate** `@ApplicationModuleListener` with `@TransactionalEventListener(AFTER_COMPLETION)`. Modulith's shortcut targets post-commit, not every transaction outcome.
 
-## 11. AFTER_COMPLETION có tự bất đồng bộ không?
+## 11. Is AFTER_COMPLETION automatically asynchronous?
 
-**Không.** Khai báo `@TransactionalEventListener(phase = AFTER_COMPLETION)` không tự tạo thread khác. Trong tình huống transaction thông thường dựa trên thread local, callback thường được gọi khi transaction manager hoàn tất, và công việc nặng có thể làm tăng latency của request.
+**No.** Declaring `@TransactionalEventListener(phase = AFTER_COMPLETION)` does not spawn another thread. In standard thread-local transaction setups, the callback usually executes when the transaction manager finishes, and heavy work can increase request latency.
 
-Đối với cleanup/metric nhẹ, listener đồng bộ có thể thích hợp. Nếu thật sự cần chuyển sang executor:
+For lightweight cleanup/metrics, a synchronous listener can be appropriate. If offloading to an executor is truly needed:
 
 ~~~java
 @Component
@@ -381,19 +381,19 @@ public class AsyncCleanupListener {
 }
 ~~~
 
-Điều kiện:
+Prerequisites:
 
-1. Bật `@EnableAsync`.
-2. Có executor tên `lifecycleExecutor` được đăng ký trong Spring context.
-3. Listener class/method được Spring proxy/interceptor xử lý.
-4. Event chứa dữ liệu bất biến, không truyền `EntityManager`, HTTP request hoặc JDBC connection.
-5. Có queue capacity, rejection policy, timeout và shutdown policy phù hợp.
+1. Enable `@EnableAsync`.
+2. Register an executor named `lifecycleExecutor` in the Spring context.
+3. Ensure the listener class/method is intercepted by a Spring proxy.
+4. Ensure the event holds immutable data—never pass an `EntityManager`, HTTP request, or JDBC connection.
+5. Configure appropriate queue capacity, rejection policy, timeout, and shutdown policy.
 
-Khi callback completion submit task, phần xử lý thực có thể chạy **muộn hơn**, không còn cùng thread/transaction context. Queue executor trong RAM không phải hàng đợi bền vững để khôi phục sau process crash.
+When the completion callback submits a task, actual execution can happen **later**, outside the original thread/transaction context. An in-RAM executor queue is not a durable queue for recovery after a process crash.
 
-### Kết hợp async với transaction mới
+### Combining async with a new transaction
 
-Nếu callback phải ghi DB:
+If the callback must write to the DB:
 
 ~~~java
 @Component
@@ -408,11 +408,11 @@ public class AsyncAttemptAuditListener {
 }
 ~~~
 
-Đây là tổ hợp minh họa cần kiểm chứng AOP proxy/transaction và executor. Đừng dùng nó cho những side effect khẳng định commit đã thành công; `AFTER_COMPLETION` vẫn gọi ở cả nhánh rollback.
+This is an illustrative combination whose AOP proxy/transaction and executor behavior must be verified. Do not use it for side effects that assert a commit succeeded; `AFTER_COMPLETION` still fires on the rollback branch.
 
-## 12. Khi không có transaction: fallbackExecution
+## 12. When there is no transaction: fallbackExecution
 
-Với code:
+Given this code:
 
 ~~~java
 @TransactionalEventListener(phase = TransactionPhase.AFTER_COMPLETION)
@@ -421,9 +421,9 @@ public void on(OrderConfirmationAttempted event) {
 }
 ~~~
 
-Nếu publisher phát event **ngoài một transaction phù hợp**, listener mặc định **không được gọi**. Đây là khác biệt so với `@EventListener` thông thường.
+If the publisher emits the event **outside an eligible transaction**, the listener is **not invoked** by default. This differs from a standard `@EventListener`.
 
-Spring hỗ trợ thuộc tính:
+Spring supports the attribute:
 
 ~~~java
 @TransactionalEventListener(
@@ -435,13 +435,13 @@ public void on(OrderConfirmationAttempted event) {
 }
 ~~~
 
-Khi không có transaction, fallback cho phép xử lý theo chính sách của listener. Nhưng việc callback chạy **không chứng minh** có transaction đã commit hoặc rollback: đơn giản là không có transaction để chờ.
+When no transaction exists, fallback allows execution per the listener's policy. However, the callback running **does not prove** a transaction committed or rolled back: there simply was no transaction to wait for.
 
-Nên tránh bật fallback nếu ý nghĩa callback là “chỉ sau khi một transaction thực sự kết thúc”. Nếu có nguồn phát event từ scheduler/batch không có transaction, hãy xác định rõ kiến trúc: cần tạo transaction cho use case hay cần một listener thường/tác vụ cleanup độc lập?
+Avoid enabling fallback if the callback means "only after a real transaction ends." If events come from a non-transactional scheduler/batch job, clarify the architecture: should the use case start a transaction, or should it use a regular listener/independent cleanup task?
 
-## 13. Rollback-only và checked exception
+## 13. Rollback-only and checked exceptions
 
-Một transaction có thể rollback ngay cả khi method nghiệp vụ không ném exception rõ ràng tới caller. Ví dụ:
+A transaction can roll back even when the business method does not throw an explicit exception to the caller. For example:
 
 ~~~java
 @Transactional
@@ -454,81 +454,81 @@ public void confirm(UUID orderId) {
 }
 ~~~
 
-Trong trường hợp này, callback `AFTER_COMPLETION` vẫn được gọi khi transaction kết thúc bằng rollback. Không nên dùng “method đã return” như bằng chứng cho commit thành công.
+In this case, the `AFTER_COMPLETION` callback is still called when the transaction finishes with a rollback. Never use "the method returned" as proof of a successful commit.
 
-Quy tắc rollback của `@Transactional` phụ thuộc loại exception và cấu hình: mặc định phổ biến là rollback cho `RuntimeException` và `Error`; với checked exception, cần đánh giá `rollbackFor`, `noRollbackFor` hoặc cấu hình transaction của ứng dụng. **Outcome thực tế** quan trọng hơn việc đoán dựa trên một nhánh catch.
+`@Transactional` rollback rules depend on exception type and configuration: common defaults roll back on `RuntimeException` and `Error`; for checked exceptions, evaluate `rollbackFor`, `noRollbackFor`, or application transaction configuration. **The actual outcome** matters more than guessing from a catch block.
 
-Một sự kiện được publish ở bước đầu có thể là sự thật về “lần thử xử lý”, nhưng chưa phải sự thật “đơn đã xác nhận” cho consumer hậu commit.
+An event published early may represent the fact of an "attempt," but not yet the fact of "order confirmed" for post-commit consumers.
 
-## 14. Transaction propagation và sự kiện gắn với transaction nào?
+## 14. Transaction propagation and which transaction an event binds to
 
-Khi một use case gọi nhiều method có `@Transactional`, event sẽ gắn với **transaction có synchronization đang hoạt động lúc publish**, không đơn giản là với tên method hay module.
+When a use case calls multiple `@Transactional` methods, the event binds to **the transaction whose synchronization is active at publish time**, not simply the method or module name.
 
-| Propagation | Ảnh hưởng đến event completion |
+| Propagation | Impact on event completion |
 | --- | --- |
-| `REQUIRED` | Tham gia transaction hiện có; listener chờ transaction đó hoàn tất |
-| `REQUIRES_NEW` | Mở transaction riêng; event publish ở đây gắn với completion của transaction mới |
-| `NESTED` | Có thể dùng savepoint theo transaction manager; không tự tạo một callback completion độc lập cho từng savepoint |
-| `NOT_SUPPORTED` | Không chạy trong transaction hiện có; transactional listener mặc định có thể không được gọi |
+| `REQUIRED` | Joins existing transaction; listener waits for that transaction to finish |
+| `REQUIRES_NEW` | Opens a separate transaction; events published here bind to completion of the new transaction |
+| `NESTED` | May use a savepoint depending on transaction manager; does not automatically trigger an independent completion callback per savepoint |
+| `NOT_SUPPORTED` | Suspends current transaction; transactional listeners may not run by default |
 
-Ví dụ:
+Example:
 
 ~~~text
-T1 (Orders workflow) bắt đầu
-    T2 (REQUIRES_NEW) ghi audit + publish AuditRecorded
-        T2 COMMIT
-        AFTER_COMPLETION của T2 chạy
-    T1 tiếp tục
-    T1 ROLLBACK
+T1 (Orders workflow) starts
+    T2 (REQUIRES_NEW) writes audit + publishes AuditRecorded
+        T2 COMMITS
+        T2's AFTER_COMPLETION runs
+    T1 continues
+    T1 ROLLS BACK
 ~~~
 
-Callback gắn với T2 có thể đã chạy dù T1 sau đó rollback. **Outcome của T2 không phải outcome của T1**.
+The callback bound to T2 can already have run even if T1 later rolls back. **T2's outcome is not T1's outcome.**
 
-Nếu cần quan sát kết quả của transaction ngoài cùng, phải đăng ký synchronization hoặc publish event trong transaction ngoài phù hợp.
+If you need to observe the outermost transaction's outcome, register synchronization or publish the event within the appropriate outer transaction.
 
-### Savepoint không phải transaction mới
+### A savepoint is not a new transaction
 
-`NESTED` với savepoint không có cùng semantics với `REQUIRES_NEW`. Rollback một savepoint không nhất thiết kích hoạt một `AFTER_COMPLETION` độc lập. Đừng xây nghiệp vụ mong mỗi savepoint rollback đều phát transactional event completion như một transaction vật lý.
+`NESTED` with a savepoint does not share the semantics of `REQUIRES_NEW`. Rolling back a savepoint does not necessarily trigger an independent `AFTER_COMPLETION`. Do not build business logic expecting every savepoint rollback to fire a transactional event completion like a physical transaction.
 
-## 15. Cân nhắc reactive transaction
+## 15. Reactive transaction considerations
 
-Các transaction imperative thường sử dụng transaction context gắn với thread. Trong lập trình reactive, transaction được truyền qua **Reactor context**, không thể áp dụng nguyên giả định thread-local của mọi ví dụ trước.
+Imperative transactions typically use a thread-bound transaction context. In reactive programming, transactions propagate via the **Reactor context**, so the thread-local assumptions of all earlier examples cannot be applied directly.
 
-Từ các phiên bản Spring Framework hỗ trợ transactional events trong reactive transaction, ngữ cảnh transaction phải được truyền theo cơ chế reactive thích hợp; có thể dùng `TransactionalEventPublisher` nếu cần đưa transaction context vào event để listener xử lý.
+In Spring Framework versions supporting transactional events in reactive transactions, the transaction context must be carried via the appropriate reactive mechanism; `TransactionalEventPublisher` can be used when transaction context needs to be attached to the event for listener processing.
 
-Nếu dự án dùng WebFlux/R2DBC hoặc reactive transaction manager:
+If your project uses WebFlux/R2DBC or a reactive transaction manager:
 
-- Không tự gọi `TransactionSynchronizationManager` kiểu imperative rồi mặc định có reactive transaction.
-- Kiểm tra API reactive transaction/event được hỗ trợ trong phiên bản Spring.
-- Tách các ví dụ `TransactionTemplate` và `PlatformTransactionManager` ở bài này khỏi workflow reactive.
-- Viết test theo reactive transaction/context thực tế.
+- Do not call imperative `TransactionSynchronizationManager` assuming a reactive transaction is present.
+- Check which reactive transaction/event APIs are supported in your Spring version.
+- Keep this lesson's `TransactionTemplate` and `PlatformTransactionManager` examples separate from reactive workflows.
+- Write tests targeting actual reactive transactions/contexts.
 
-## 16. AFTER_COMPLETION và Event Publication Registry
+## 16. AFTER_COMPLETION and Event Publication Registry
 
-Spring Modulith có **Event Publication Registry** giúp theo dõi việc giao application events tới các transactional listeners khi cấu hình backend lưu trữ thích hợp, và hỗ trợ phát lại những publication chưa hoàn thành theo khả năng của phiên bản/hạ tầng đang dùng.
+Spring Modulith provides the **Event Publication Registry** to track application event delivery to transactional listeners when a suitable storage backend is configured, and supports republishing incomplete publications per the capabilities of your version and infrastructure.
 
-Tuy nhiên, `AFTER_COMPLETION` là một lựa chọn phase cần đánh giá kỹ:
+However, `AFTER_COMPLETION` is a phase choice requiring careful evaluation:
 
-- Vì callback chạy cả ở rollback, không nên coi nó là tín hiệu “business event chắc chắn đã commit”.
-- Nếu publication record được ghi trong transaction nguồn, bản ghi đó có thể **rollback cùng transaction**. Vì vậy không nên trông chờ registry thông thường tự giữ lịch sử audit cho mọi giao dịch rollback.
-- Không giả định mọi listener AFTER_COMPLETION có cùng semantics retry/registry như `@ApplicationModuleListener` sau commit; cần kiểm chứng listener registration và backend.
-- Registry theo dõi publication/handling, không biến nó thành nguồn thông tin outcome `COMMITTED` hoặc `ROLLED_BACK` cho mọi transaction.
-- Không có bảo đảm exactly-once end-to-end cho một database ngoài, broker hoặc email provider.
+- Because the callback runs on rollback too, do not treat it as a signal that "the business event definitely committed."
+- If publication records are written inside the source transaction, those records can **roll back with the transaction**. Hence do not expect a standard registry to automatically retain audit history for rolled-back transactions.
+- Do not assume every `AFTER_COMPLETION` listener has the same retry/registry semantics as post-commit `@ApplicationModuleListener`; verify listener registration and backend behavior.
+- The registry tracks publication/handling—do not turn it into a source of `COMMITTED` or `ROLLED_BACK` outcomes for every transaction.
+- There is no end-to-end exactly-once guarantee across an external database, broker, or email provider.
 
-### Nếu yêu cầu ghi nhận cả transaction rollback thì sao?
+### What if rolled-back transactions must also be recorded?
 
-Có thể thiết kế:
+You can design:
 
-1. Bản ghi attempt được tạo trong một transaction bền vững **độc lập** theo yêu cầu nghiệp vụ, nếu cần tracking tồn tại sau rollback.
-2. Callback có outcome rõ thông qua `AFTER_COMMIT`/`AFTER_ROLLBACK` hoặc `TransactionSynchronization.afterCompletion(status)`.
-3. Cập nhật outcome trong `REQUIRES_NEW` theo business key/idempotency key.
-4. Đối soát nếu process crash trước callback hoặc trạng thái outcome là UNKNOWN.
+1. An attempt record created in an **independent** durable transaction per business requirement, if tracking must survive rollback.
+2. Clear-outcome callbacks via `AFTER_COMMIT`/`AFTER_ROLLBACK` or `TransactionSynchronization.afterCompletion(status)`.
+3. Outcome updates in `REQUIRES_NEW` keyed by business key/idempotency key.
+4. Reconciliation if the process crashes before the callback or the outcome status is `UNKNOWN`.
 
-Dùng callback in-memory **không thể cam kết** tất cả lần transaction thất bại đều được audit khi JVM chết đột ngột. Muốn bảo đảm mạnh hơn, cần kiến trúc persistence/recovery cụ thể.
+Using an in-memory callback **cannot promise** every failed transaction is audited if the JVM dies abruptly. Stronger guarantees require an explicit persistence/recovery architecture.
 
-## 17. Retry, idempotency và side effect trong callback
+## 17. Retries, idempotency, and side effects in callbacks
 
-Một cleanup tốt nên idempotent:
+Good cleanup should be idempotent:
 
 ~~~java
 @TransactionalEventListener(phase = TransactionPhase.AFTER_COMPLETION)
@@ -537,7 +537,7 @@ public void on(OrderConfirmationAttempted event) {
 }
 ~~~
 
-Ngược lại, cộng điểm thưởng:
+Conversely, awarding loyalty points:
 
 ~~~java
 @TransactionalEventListener(phase = TransactionPhase.AFTER_COMPLETION)
@@ -546,9 +546,9 @@ public void on(OrderConfirmationAttempted event) {
 }
 ~~~
 
-là không đúng, vì callback chạy sau rollback và việc xử lý trùng có thể cộng điểm hai lần.
+is wrong, because the callback runs after rollback and duplicate processing could credit points twice.
 
-Giải pháp phù hợp hơn là phát event nghiệp vụ có nghĩa rõ như `OrderPaid` rồi dùng listener sau commit:
+A better solution is publishing a clear business event like `OrderPaid` and using a post-commit listener:
 
 ~~~java
 @ApplicationModuleListener
@@ -557,29 +557,29 @@ public void on(OrderPaid event) {
 }
 ~~~
 
-`creditOnce` phải dựa vào database constraint hoặc processed-event record trong transaction consumer, không chỉ một `Set<UUID>` trong singleton listener. Retry do lỗi processing có thể khiến consumer nhận lại cùng event, kể cả khi publisher đã commit từ lâu.
+`creditOnce` must rely on a database constraint or a processed-event record inside the consumer's transaction, not merely a `Set<UUID>` in a singleton listener. Retries after processing errors can cause the consumer to receive the same event again, even long after the publisher committed.
 
-## 18. Một số tình huống cần quyết định phase
+## 18. Scenarios requiring a phase decision
 
-| Yêu cầu | Chọn cơ chế | Lý do |
+| Requirement | Choose mechanism | Reason |
 | --- | --- | --- |
-| Dừng timer khi transaction kết thúc | `AFTER_COMPLETION` | Chung cho mọi outcome |
-| Dọn bộ nhớ tạm gắn với lần thử transaction | `AFTER_COMPLETION` | Không quan tâm commit hay rollback |
-| Đếm số transaction commit thành công | `AFTER_COMMIT` | Không lẫn rollback |
-| Đếm số transaction rollback | `AFTER_ROLLBACK` | Chỉ rollback |
-| Một callback ghi chính xác outcome gồm UNKNOWN | `TransactionSynchronization.afterCompletion(status)` | Có tham số status |
-| Tạo email job sau khi đơn được xác nhận | `@ApplicationModuleListener` / `AFTER_COMMIT` + transaction mới | Sự thật đã commit |
-| Gửi event sang CRM ngoài JVM | After-commit externalization/outbox thích hợp | Không xuất state bị rollback |
-| Ghi audit mọi lần thử ngay cả khi JVM crash | Durable audit/workflow + reconciliation | Callback memory không đủ |
-| Giải phóng một lease phải hết hạn ngay cả khi JVM chết | TTL/lease + cleanup | Callback có thể không chạy sau crash |
+| Stop a timer when transaction ends | `AFTER_COMPLETION` | Common across every outcome |
+| Clean temporary memory bound to transaction attempt | `AFTER_COMPLETION` | Independent of commit or rollback |
+| Count committed transactions | `AFTER_COMMIT` | Excludes rollbacks |
+| Count rolled-back transactions | `AFTER_ROLLBACK` | Rollbacks only |
+| Single callback recording exact outcome including UNKNOWN | `TransactionSynchronization.afterCompletion(status)` | Provides status parameter |
+| Create email job after order confirmed | `@ApplicationModuleListener` / `AFTER_COMMIT` + new transaction | Committed fact |
+| Send event to CRM outside JVM | Appropriate post-commit externalization/outbox | Never publish rolled-back state |
+| Audit every attempt even on JVM crash | Durable audit/workflow + reconciliation | In-memory callback is insufficient |
+| Release a lease that must expire even if JVM dies | TTL/lease + cleanup | Callback may not run after crash |
 
-**Câu hỏi quyết định:** việc này đúng **chỉ khi commit**, **chỉ khi rollback**, hay **với mọi completion**? Chọn phase theo câu trả lời đó, không chỉ vì tên phase trông “muộn nhất”.
+**Decision question:** is this action valid **only on commit**, **only on rollback**, or **on every completion**? Pick the phase from that answer, not just because a phase name sounds like "the latest."
 
-## 19. Kiểm thử commit, rollback và không có transaction
+## 19. Testing commit, rollback, and no-transaction cases
 
-Kiểm thử quan trọng nhất là chứng minh `AFTER_COMPLETION` chạy sau **cả hai outcome**.
+The most important test proves `AFTER_COMPLETION` runs after **both outcomes**.
 
-### 19.1. Test probe đơn giản
+### 19.1. Simple test probe
 
 ~~~java
 public record TxProbeEvent(UUID id) {}
@@ -612,9 +612,9 @@ public class TransactionPhaseProbe {
 }
 ~~~
 
-Đây là **probe dành cho test**, không phải cơ chế idempotency production. Giả định đã có imports Java `UUID`, `Set`, `ConcurrentHashMap`, annotations transaction và Spring bean; probe được đăng ký trong context test.
+This is a **test probe**, not a production idempotency mechanism. Assume Java imports `UUID`, `Set`, `ConcurrentHashMap`, transaction annotations, and Spring bean registration are in place in the test context.
 
-### 19.2. Integration test với TransactionTemplate
+### 19.2. Integration test with TransactionTemplate
 
 ~~~java
 @SpringBootTest
@@ -663,35 +663,35 @@ class AfterCompletionIntegrationTest {
 }
 ~~~
 
-Ví dụ giả định project đã có Spring Boot Test, JUnit, AssertJ, `PlatformTransactionManager` và probe bean; các imports/dependencies cần được bổ sung tương ứng. Test **không được bọc ngoài** bằng `@Transactional` tự rollback, vì sẽ làm thay đổi mốc commit mà `TransactionTemplate` đang được dùng để chứng minh.
+The example assumes the project has Spring Boot Test, JUnit, AssertJ, a `PlatformTransactionManager`, and the probe bean; add imports/dependencies accordingly. The test **must not be wrapped** in an auto-rolling-back `@Transactional`, as that alters the commit boundary `TransactionTemplate` is meant to demonstrate.
 
-Vì probe này không dùng `@Async`, các assertion ngay sau `executeWithoutResult` phù hợp để minh họa việc transaction hoàn tất. Với callback async, phải chờ điều kiện cuối bằng timeout và tránh `Thread.sleep(...)` cố định.
+Because this probe does not use `@Async`, assertions immediately after `executeWithoutResult` cleanly illustrate transaction completion. With async callbacks, await the final condition with a timeout and avoid fixed `Thread.sleep(...)`.
 
-### 19.3. Những test khác nên có
+### 19.3. Other tests you should have
 
-- Với `fallbackExecution = true`, publish ngoài transaction và xác minh callback xử lý theo fallback.
-- Với `TransactionSynchronization.afterCompletion(status)`, kiểm tra COMMITTED và ROLLED_BACK.
-- Publish trong `REQUIRES_NEW`, rồi rollback transaction ngoài; xác minh sự kiện gắn đúng transaction.
-- Cleanup idempotent khi logic được gọi lại.
-- Callback ném lỗi nhưng không giả định transaction nguồn có thể rollback sau completion.
-- Nếu ghi DB, xác minh transaction `REQUIRES_NEW` thực sự commit, kể cả nhánh transaction nguồn rollback.
-- Nếu cần bảo đảm qua restart, kiểm thử crash/recovery bằng hạ tầng phù hợp, không chỉ unit test callback.
+- With `fallbackExecution = true`, publish outside a transaction and verify the callback runs via fallback.
+- With `TransactionSynchronization.afterCompletion(status)`, verify `COMMITTED` and `ROLLED_BACK`.
+- Publish inside `REQUIRES_NEW`, then roll back the outer transaction; verify the event binds to the right transaction.
+- Idempotent cleanup when logic is invoked repeatedly.
+- Callback throwing an error without assuming the source transaction can roll back after completion.
+- If writing to DB, verify the `REQUIRES_NEW` transaction actually commits, even on the source-transaction rollback branch.
+- If survival across restarts is required, test crash/recovery using proper infrastructure, not just callback unit tests.
 
-## 20. Quan sát trong production
+## 20. Production observability
 
-Các tín hiệu cần **phân biệt rõ**:
+Signals that must be **clearly distinguished**:
 
-| Tín hiệu | Nó chứng minh điều gì? |
+| Signal | What does it prove? |
 | --- | --- |
-| `AFTER_COMPLETION` callback được gọi | Transaction đã đạt mốc hoàn tất của framework |
-| `AFTER_COMMIT` callback được gọi | Transaction đã commit theo transaction manager |
-| `AFTER_ROLLBACK` callback được gọi | Transaction rollback |
-| `STATUS_UNKNOWN` từ synchronization | Không thể kết luận chắc outcome |
-| Publication được registry ghi nhận | Có record theo dõi giao việc, nếu đã cấu hình |
-| Listener completed | Listener xử lý xong theo cơ chế completion |
-| Email/API bên ngoài thành công | Side effect riêng đã được xác nhận theo nguồn liên quan |
+| `AFTER_COMPLETION` callback invoked | Transaction reached the framework's completion milestone |
+| `AFTER_COMMIT` callback invoked | Transaction committed according to the transaction manager |
+| `AFTER_ROLLBACK` callback invoked | Transaction rolled back |
+| `STATUS_UNKNOWN` from synchronization | Outcome cannot be determined with certainty |
+| Publication recorded by registry | A tracking record exists for delivery, if configured |
+| Listener completed | Listener finished per completion mechanism |
+| External email/API succeeded | Separate side effect confirmed by the relevant source |
 
-Log mẫu:
+Sample log:
 
 ~~~text
 event=OrderConfirmationAttempted attemptId=A1 listener=Cleanup phase=AFTER_COMPLETION
@@ -699,34 +699,34 @@ event=OrderConfirmationAttempted attemptId=A1 outcome=ROLLED_BACK observer=TxSyn
 event=OrderConfirmed eventId=E1 listener=Notifications phase=AFTER_COMMIT
 ~~~
 
-Hãy theo dõi lỗi cleanup, số lần commit/rollback, độ trễ callback, tài nguyên tạm tồn đọng, publication pending và side effect chưa hoàn tất. ID riêng của event/attempt nên nằm trong log/tracing, **không làm tag metric có cardinality không giới hạn**.
+Monitor cleanup failures, commit/rollback counts, callback latency, lingering temporary resources, pending publications, and incomplete side effects. Event/attempt IDs belong in logs/traces, **not as unbounded-cardinality metric tags**.
 
-Không log toàn bộ event có dữ liệu nhạy cảm. `AFTER_COMPLETION` không tự chuyển một transaction event thành integration event; nếu cần phân phối liên tiến trình, dùng cơ chế messaging/externalization thích hợp.
+Do not log full events containing sensitive data. `AFTER_COMPLETION` does not automatically turn a transaction event into an integration event; if cross-process distribution is needed, use an appropriate messaging/externalization mechanism.
 
-## 21. Sai lầm phổ biến
+## 21. Common mistakes
 
-| Sai lầm | Hậu quả | Cách đúng |
+| Mistake | Consequence | Right approach |
 | --- | --- | --- |
-| Coi AFTER_COMPLETION là after-commit | Gửi email/cộng điểm khi rollback | Dùng AFTER_COMMIT cho business fact |
-| Mong method nhận tham số completion status | Không có outcome trong listener signature | Dùng TransactionSynchronization |
-| Đặt boolean “committed” trong event trước commit | Giá trị có thể sai | Dựa vào outcome thực tế |
-| Ghi DB sau completion mà không tạo transaction mới | Có thể không lưu bền | REQUIRES_NEW qua bean/proxy |
-| Dùng after-completion làm durable queue | Callback có thể mất khi JVM crash | Durable audit/recovery phù hợp |
-| Bật fallbackExecution vô điều kiện | Callback chạy cả khi không có transaction | Đánh giá semantics và test |
-| Đưa network I/O nặng vào callback đồng bộ | Kéo dài request latency | Async/job và timeout |
-| Ghi audit thất bại trong transaction sẽ rollback | Audit biến mất cùng transaction | Lưu outcome ở transaction độc lập |
-| Cho rằng callback transaction con là outcome transaction cha | Kết luận sai | Xác định ranh giới transaction thật |
-| Tưởng callback có exactly-once | Side effect lặp/mất có thể xảy ra | Idempotency và reconciliation |
-| Nhầm @ApplicationModuleListener với AFTER_COMPLETION | Listener nghiệp vụ chạy sai điều kiện | Hiểu shortcut chỉ after-commit |
-| Chỉ kiểm thử commit | Không phát hiện sai ở rollback | Test cả commit, rollback, no-tx |
+| Treating AFTER_COMPLETION as after-commit | Sends emails/awards points on rollback | Use AFTER_COMMIT for business facts |
+| Expecting method to accept completion status parameter | No outcome exists in listener signature | Use TransactionSynchronization |
+| Putting a "committed" boolean in event before commit | Value may be wrong | Rely on actual outcome |
+| Writing DB after completion without a new transaction | May not persist durably | REQUIRES_NEW via bean/proxy |
+| Using after-completion as a durable queue | Callbacks can be lost on JVM crash | Proper durable audit/recovery |
+| Enabling fallbackExecution unconditionally | Callback runs even without a transaction | Evaluate semantics and test |
+| Putting heavy network I/O in sync callback | Increases request latency | Async/job and timeout |
+| Writing failure audit inside a rolling-back transaction | Audit vanishes with the transaction | Persist outcome in an independent transaction |
+| Treating child-transaction callback as parent outcome | Wrong conclusion | Identify real transaction boundaries |
+| Assuming callbacks provide exactly-once | Duplicate or missed side effects can happen | Idempotency and reconciliation |
+| Confusing @ApplicationModuleListener with AFTER_COMPLETION | Business listener runs under wrong condition | Understand the shortcut is post-commit only |
+| Testing only commit | Fails to catch rollback bugs | Test commit, rollback, and no-tx |
 
-## 22. Bài tập thực hành
+## 22. Hands-on exercises
 
-### Bài tập 1 — Chọn phase
+### Exercise 1 — Choose the phase
 
-Chọn phase hoặc synchronization cho các yêu cầu: (1) dừng timer sau transaction, (2) gửi email xác nhận, (3) đếm rollback, (4) ghi outcome COMMITTED/ROLLED_BACK/UNKNOWN, (5) xóa dữ liệu tạm. Giải thích tiêu chí lựa chọn.
+Choose the phase or synchronization for these requirements: (1) stop a timer after a transaction, (2) send a confirmation email, (3) count rollbacks, (4) record COMMITTED/ROLLED_BACK/UNKNOWN outcomes, (5) delete temporary data. Explain your selection criteria.
 
-### Bài tập 2 — Sửa anti-pattern
+### Exercise 2 — Fix the anti-pattern
 
 ~~~java
 @TransactionalEventListener(phase = TransactionPhase.AFTER_COMPLETION)
@@ -735,50 +735,50 @@ void on(OrderPaid event) {
 }
 ~~~
 
-Vì sao code có thể cộng điểm cho transaction rollback? Viết lại theo listener hậu commit và idempotency bền vững.
+Why can this code award points for a rolled-back transaction? Rewrite it using a post-commit listener and durable idempotency.
 
-### Bài tập 3 — Audit khi rollback
+### Exercise 3 — Auditing on rollback
 
-Thiết kế audit lưu kết quả cho một lần thử thanh toán, kể cả khi transaction business rollback. Phân biệt: audit callback có chạy trong một JVM đang hoạt động và bảo đảm lưu audit qua sự cố JVM crash. Trình bày cách dùng `REQUIRES_NEW` và reconciliation.
+Design an audit mechanism that records the result of a payment attempt even when the business transaction rolls back. Distinguish between: the audit callback running in a live JVM versus guaranteeing the audit survives a JVM crash. Show how to use `REQUIRES_NEW` and reconciliation.
 
-### Bài tập 4 — REQUIRES_NEW trong T1
+### Exercise 4 — REQUIRES_NEW inside T1
 
-T1 gọi T2 `REQUIRES_NEW`. T2 publish event rồi commit, nhưng T1 rollback. Listener `AFTER_COMPLETION` của event T2 chạy khi nào? Kết quả đó có cho biết T1 thành công không?
+T1 calls T2 `REQUIRES_NEW`. T2 publishes an event and commits, but T1 rolls back. When does T2's `AFTER_COMPLETION` listener run? Does that outcome tell you T1 succeeded?
 
-### Bài tập 5 — Test ba pha
+### Exercise 5 — Three-phase test
 
-Dùng `TransactionTemplate` publish event ở hai nhánh commit/rollback và đối chiếu `AFTER_COMMIT`, `AFTER_ROLLBACK`, `AFTER_COMPLETION`. Thêm trường hợp không có transaction với `fallbackExecution` mặc định.
+Use `TransactionTemplate` to publish an event in both commit and rollback branches and compare `AFTER_COMMIT`, `AFTER_ROLLBACK`, and `AFTER_COMPLETION`. Add a non-transactional case with default `fallbackExecution`.
 
-## 23. Checklist code review
+## 23. Code review checklist
 
-- [ ] AFTER_COMPLETION chỉ phục vụ công việc đúng ở **mọi outcome**.
-- [ ] Business side effect chỉ hợp lệ sau commit được gắn AFTER_COMMIT.
-- [ ] Nếu cần status thật, sử dụng synchronization hoặc các phase tách biệt.
-- [ ] Không suy đoán transaction outcome qua entity state hay event timestamp.
-- [ ] Callback ghi DB đã có transaction mới khi cần.
-- [ ] REQUIRES_NEW được gọi qua Spring proxy.
-- [ ] Đã xem xét failure mode khi callback ném exception hoặc JVM crash.
-- [ ] Không đưa transaction, JPA entity mutable, HTTP request vào async event.
-- [ ] Nếu dùng async, đã cấu hình executor, queue/rejection/shutdown và kiểm thử.
-- [ ] Nếu bật fallbackExecution, hiểu rõ behavior khi không có transaction.
-- [ ] Không đồng nhất publication completion với commit của publisher.
-- [ ] Idempotency và duplicate handling được đảm bảo tại consumer nếu có redelivery.
-- [ ] Đã test commit, rollback, rollback-only, no-tx, nested transaction nếu có.
-- [ ] Có metrics/log/tracing cho cleanup và outcome mà không lộ thông tin nhạy cảm.
+- [ ] AFTER_COMPLETION only serves work valid across **every outcome**.
+- [ ] Business side effects valid only after commit are bound to AFTER_COMMIT.
+- [ ] When exact status is required, synchronization or separate phases are used.
+- [ ] Transaction outcome is never inferred from entity state or event timestamps.
+- [ ] Callbacks writing to the DB open a new transaction when needed.
+- [ ] REQUIRES_NEW is invoked through a Spring proxy.
+- [ ] Failure modes when the callback throws an exception or the JVM crashes have been considered.
+- [ ] No transactions, mutable JPA entities, or HTTP requests are passed into async events.
+- [ ] If using async, executor, queue/rejection/shutdown policies, and tests are configured.
+- [ ] If `fallbackExecution` is enabled, behavior without a transaction is well understood.
+- [ ] Publication completion is not conflated with publisher commit.
+- [ ] Idempotency and duplicate handling are enforced at the consumer on redelivery.
+- [ ] Commit, rollback, rollback-only, no-tx, and nested transactions (if any) are tested.
+- [ ] Metrics/logs/traces exist for cleanup and outcomes without exposing sensitive information.
 
-## 24. Tổng kết
+## 24. Summary
 
-**`TransactionPhase.AFTER_COMPLETION` biểu diễn “transaction đã kết thúc”, không biểu diễn “nghiệp vụ đã commit thành công”.** Callback chạy cho cả commit và rollback, thích hợp cho cleanup, kết thúc timer hoặc quan sát không phụ thuộc outcome. Đối với công việc nghiệp vụ chỉ có ý nghĩa khi dữ liệu nguồn đã lưu bền, hãy dùng `AFTER_COMMIT` hoặc `@ApplicationModuleListener` của Spring Modulith.
+**`TransactionPhase.AFTER_COMPLETION` represents "the transaction has ended," not "the business operation committed successfully."** The callback runs for both commit and rollback, making it suitable for cleanup, stopping timers, or outcome-agnostic observation. For business work that is meaningful only once source data is durably saved, use `AFTER_COMMIT` or Spring Modulith's `@ApplicationModuleListener`.
 
-Nếu cần mã trạng thái completion chính xác, `TransactionSynchronization.afterCompletion(int status)` có thể cung cấp COMMITTED, ROLLED_BACK hoặc UNKNOWN. Nếu cần ghi dữ liệu trong callback, cân nhắc `REQUIRES_NEW` và thiết kế độ bền; bản thân callback không thay thế registry/outbox hay cơ chế recovery khi JVM chết.
+When exact completion status codes are needed, `TransactionSynchronization.afterCompletion(int status)` provides COMMITTED, ROLLED_BACK, or UNKNOWN. When writing data inside a callback, consider `REQUIRES_NEW` and durability design; the callback itself does not replace a registry/outbox or crash recovery mechanism.
 
-Thiết kế transaction phase đúng giúp kiến trúc Spring Modulith duy trì các ranh giới nghiệp vụ rõ ràng, xử lý sau commit chính xác và quan sát/khôi phục sự kiện đáng tin cậy.
+Designing transaction phases properly helps a Spring Modulith architecture preserve clean business boundaries, execute post-commit handling accurately, and observe/recover events reliably.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Framework — Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html) — các transaction phase và `fallbackExecution`.
-- [Spring Framework — TransactionSynchronization](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/transaction/support/TransactionSynchronization.html) — callback `afterCompletion(int status)`.
-- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html) — `@ApplicationModuleListener`, registry và giao tiếp giữa module.
+- [Spring Framework — Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html) — transaction phases and `fallbackExecution`.
+- [Spring Framework — TransactionSynchronization](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/transaction/support/TransactionSynchronization.html) — `afterCompletion(int status)` callback.
+- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html) — `@ApplicationModuleListener`, registry, and cross-module communication.
 - [Spring Framework — Transaction Propagation](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/tx-propagation.html) — `REQUIRED`, `REQUIRES_NEW`, `NESTED`.
 
-> Các đoạn mã minh họa đã lược bớt imports/bean nghiệp vụ để tập trung vào transaction semantics; cần điều chỉnh theo phiên bản Spring, transaction manager và hạ tầng của project. Vòng Content QA chuyên sâu thuộc bước sau, không thực hiện trong STEP 4.
+> Illustrative code snippets omit imports and business beans to focus on transaction semantics; adapt them to your Spring version, transaction manager, and project infrastructure. In-depth Content QA belongs to a later step and is not performed in STEP 4.

@@ -1,55 +1,55 @@
-# Đánh đổi độ trễ
+# Latency Trade-offs
 
-## 1. Độ trễ của ai được tối ưu?
+## 1. Whose latency is being optimized?
 
-Khi tổ chức giao tiếp giữa các module bằng **Spring Modulith application events**, một trong những quyết định quan trọng nhất là xử lý **đồng bộ (synchronous)** hay **bất đồng bộ (asynchronous)**. Lựa chọn này không chỉ ảnh hưởng đến thời gian phản hồi của một HTTP request; nó còn tác động đến thời gian hoàn tất quy trình nghiệp vụ, tính nhất quán dữ liệu, mức sử dụng tài nguyên và khả năng phục hồi khi lỗi.
+When organizing inter-module communication with **Spring Modulith application events**, one of the most important choices is **synchronous** vs. **asynchronous** processing. This decision affects more than a single HTTP request's response time; it shapes end-to-end business workflow completion time, data consistency, resource utilization, and failure recovery.
 
-Hãy xét hệ thống đặt hàng gồm bốn module:
+Consider an ordering system with four modules:
 
-- `orders` ghi nhận việc xác nhận đơn.
-- `notifications` gửi email xác nhận cho khách.
-- `reporting` cập nhật projection phục vụ báo cáo.
-- `loyalty` cộng điểm thưởng.
+- `orders` records order confirmation.
+- `notifications` sends a confirmation email to the customer.
+- `reporting` updates a reporting projection.
+- `loyalty` awards loyalty points.
 
-Khi đơn được xác nhận, `orders` phát `OrderConfirmed`. Nếu xử lý ba tác vụ phụ bằng listener đồng bộ, API xác nhận đơn có thể phải chờ chúng. Nếu dùng listener bất đồng bộ sau commit, API có thể trả kết quả sớm hơn, nhưng **email, báo cáo và điểm thưởng chưa chắc đã hoàn tất khi khách nhận phản hồi**.
+When an order is confirmed, `orders` publishes `OrderConfirmed`. If those three auxiliary tasks run via synchronous listeners, the order-confirmation API may have to wait for them. If they run via post-commit asynchronous listeners, the API can return earlier, yet **the email, report, and loyalty points may not have finished when the customer receives the response**.
 
 ~~~mermaid
 flowchart TB
-    subgraph SYNC["Phản ứng đồng bộ"]
-        R1["Request"] --> O1["Xác nhận đơn"]
-        O1 --> E1["Gửi email"]
-        E1 --> A1["Cập nhật báo cáo"]
+    subgraph SYNC["Synchronous reactions"]
+        R1["Request"] --> O1["Confirm order"]
+        O1 --> E1["Send email"]
+        E1 --> A1["Update report"]
         A1 --> X1["Response"]
     end
-    subgraph ASYNC["Phản ứng bất đồng bộ sau commit"]
-        R2["Request"] --> O2["Xác nhận đơn + publish"]
-        O2 --> C2["Commit và response"]
+    subgraph ASYNC["Post-commit asynchronous reactions"]
+        R2["Request"] --> O2["Confirm order + publish"]
+        O2 --> C2["Commit and response"]
         C2 -.-> Q2["Publication / executor"]
-        Q2 --> E2["Gửi email"]
-        Q2 --> A2["Cập nhật báo cáo"]
+        Q2 --> E2["Send email"]
+        Q2 --> A2["Update report"]
     end
 ~~~
 
-Để phân tích đúng, cần đo **hai loại độ trễ khác nhau**:
+To analyze this accurately, measure **two different kinds of latency**:
 
-1. **Độ trễ phản hồi (response latency):** thời gian từ lúc ứng dụng nhận yêu cầu đến lúc trả câu trả lời. Người dùng cảm nhận loại này trực tiếp.
-2. **Độ trễ hoàn tất tác động (event-to-effect latency):** thời gian từ khi sự kiện nghiệp vụ được commit đến khi một listener hoàn tất tác động của nó, ví dụ email được gửi hoặc read model đã cập nhật.
+1. **Response latency:** the time from when the application receives a request until it returns a response. Users perceive this directly.
+2. **Event-to-effect latency:** the time from when a business event commits until a listener finishes its side effect, such as sending an email or updating a read model.
 
-**Chuyển sang async thường có thể giảm response latency nhưng không tự làm giảm event-to-effect latency.** Tổng lượng công việc vẫn cần được thực hiện, đôi khi còn tăng vì thêm hàng đợi, transaction riêng, ghi registry và cơ chế retry.
+**Moving to async often reduces response latency without automatically reducing event-to-effect latency.** Total work still has to be performed, and sometimes increases due to queuing, separate transactions, registry writes, and retry mechanics.
 
-Mục tiêu của bài học thuộc chương **Đồng bộ và bất đồng bộ** là biết đánh đổi hai loại độ trễ này trong phạm vi `SPRING_MODULITH_APPLICATION_EVENTS` mà vẫn giữ ranh giới module, transaction sau commit và khả năng giao sự kiện đáng tin cậy.
+The goal of this lesson in the **Synchronous and Asynchronous** chapter is to balance these two latencies within `SPRING_MODULITH_APPLICATION_EVENTS` while preserving module boundaries, post-commit transactions, and reliable event delivery.
 
-## 2. Phân rã thời gian trên critical path
+## 2. Decomposing time on the critical path
 
-**Critical path** là chuỗi công việc mà yêu cầu phải chờ trước khi được coi là hoàn tất theo hợp đồng của API. Với xử lý tuần tự đồng bộ:
+The **critical path** is the chain of work a request must wait on before it counts as complete under the API contract. With sequential synchronous execution:
 
 \[
 T_{\mathrm{response}} \approx T_{\mathrm{validate}} + T_{\mathrm{write}} + T_{\mathrm{syncListeners}} + T_{\mathrm{commit}} + T_{\mathrm{framework}}
 \]
 
-Nếu các listener đồng bộ được chạy tuần tự, `T_syncListeners` có thể gần bằng tổng thời gian của từng listener. Nếu ứng dụng cấu hình multicaster khác hoặc các công việc thực sự chạy song song, critical path cần xét phần **lâu nhất mà publisher bắt buộc phải chờ**, không đơn giản cộng tất cả.
+When synchronous listeners execute sequentially, `T_syncListeners` can be close to the sum of each listener's duration. If the application configures a custom multicaster or tasks genuinely run in parallel, the critical path depends on the **longest branch the publisher must wait for**, not a naive sum.
 
-Với listener bất đồng bộ sau commit:
+With post-commit asynchronous listeners:
 
 \[
 T_{\mathrm{response}} \approx T_{\mathrm{validate}} + T_{\mathrm{write}} + T_{\mathrm{publication}} + T_{\mathrm{commit}} + T_{\mathrm{dispatchOverhead}}
@@ -59,27 +59,27 @@ T_{\mathrm{response}} \approx T_{\mathrm{validate}} + T_{\mathrm{write}} + T_{\m
 T_{\mathrm{effect}} \approx T_{\mathrm{commit}} + T_{\mathrm{queueWait}} + T_{\mathrm{listenerWork}} + T_{\mathrm{retryDelay}}
 \]
 
-Các biểu thức chỉ giúp suy nghĩ về **những thành phần thời gian**. Chúng không phải công thức đo tuyệt đối cho mọi cấu hình Spring; callback sau commit, đăng ký publication, mức tải và cách cấp thread có thể làm các thành phần chồng lấn.
+These expressions only help reason about **time components**. They are not exact measurement formulas for every Spring configuration; post-commit callbacks, publication persistence, load levels, and thread scheduling can cause components to overlap.
 
-Ví dụ **số liệu giả định**, không phải benchmark Spring Modulith:
+Example **hypothetical figures**, not a Spring Modulith benchmark:
 
-| Thành phần | Thời gian giả định |
+| Component | Assumed duration |
 | --- | ---: |
-| Xác thực và ghi trạng thái đơn | 45 ms |
-| Gửi email qua dịch vụ ngoài | 400 ms |
-| Cập nhật bảng báo cáo | 120 ms |
-| Phần việc còn lại, gồm commit/overhead | 25 ms |
+| Validation and persisting order status | 45 ms |
+| Sending email via external service | 400 ms |
+| Updating reporting table | 120 ms |
+| Remaining work, including commit/overhead | 25 ms |
 
-Nếu mọi thứ nằm trên đường xử lý đồng bộ tuần tự, response latency xấp xỉ **590 ms**. Nếu email và báo cáo được chuyển sang các listener bất đồng bộ, response latency có thể giảm đáng kể, nhưng vẫn chịu chi phí ghi publication và commit; không thể kết luận chắc chắn còn đúng **70 ms** khi chưa đo. Thời gian email hoàn tất có thể **lâu hơn 400 ms** nếu phải chờ hàng đợi.
+If everything sits on a sequential synchronous path, response latency is roughly **590 ms**. If email and reporting move to async listeners, response latency can drop significantly, while still paying publication-recording and commit costs; you cannot claim it becomes exactly **70 ms** without measuring. Email completion may take **longer than 400 ms** if it waits in a queue.
 
-**Nguyên tắc:** luôn hỏi “bước nào thực sự phải hoàn thành trước response?” rồi mới chuyển nó ra khỏi critical path.
+**Rule:** always ask "which steps genuinely must finish before the response?" before moving anything off the critical path.
 
-## 3. Listener đồng bộ: đơn giản nhưng có thể kéo dài request
+## 3. Synchronous listeners: simple, yet they can prolong requests
 
-Spring Framework cung cấp `ApplicationEventPublisher` và `@EventListener`. Với multicaster mặc định, listener thông thường chạy **đồng bộ trong thread gọi `publishEvent(...)`**.
+Spring Framework provides `ApplicationEventPublisher` and `@EventListener`. With the default multicaster, standard listeners run **synchronously on the thread calling `publishEvent(...)`**.
 
 ~~~java
-// Module notifications: minh họa listener đồng bộ.
+// notifications module: illustrative synchronous listener.
 package com.example.shop.notifications.internal;
 
 import com.example.shop.orders.OrderConfirmed;
@@ -101,21 +101,21 @@ class SynchronousConfirmationListener {
 }
 ~~~
 
-Nếu gateway email mất 1 giây, thao tác publish có thể bị giữ lại tương ứng. Nghiêm trọng hơn, nếu publisher đang trong transaction và listener gọi API bên ngoài **trước khi commit**, email có thể gửi thành công rồi transaction đơn hàng rollback. Hệ thống tạo ra một hiệu ứng bên ngoài mà database không thể hoàn tác.
+If the mail gateway takes 1 second, the publish call may block for that long. Worse, if the publisher is inside a transaction and the listener calls an external API **before commit**, the email might be sent and then the order transaction rolls back. The system produces an external side effect that the database cannot undo.
 
-Điểm mạnh của đồng bộ không nên bị bỏ qua:
+Do not ignore the strengths of synchronous execution:
 
-- Bên gọi có thể nhận exception ngay; hữu ích khi công việc thực sự thuộc **điều kiện chấp nhận yêu cầu**.
-- Dễ lần theo lời gọi và debug một luồng xử lý nhỏ.
-- Không cần bổ sung hàng đợi nội bộ chỉ để thực hiện một phép kiểm tra nhanh.
+- The caller can receive exceptions immediately; useful when the task genuinely belongs to **request acceptance preconditions**.
+- Easy to trace calls and debug a small execution flow.
+- Avoids adding internal queues just to perform a fast local check.
 
-Tuy nhiên, `@EventListener` không phải lựa chọn tốt chỉ vì “viết ít code” khi listener làm HTTP call chậm, gửi email, tính toán nặng hoặc tác vụ mà nghiệp vụ **không yêu cầu hoàn tất trước phản hồi**.
+However, `@EventListener` is not a good choice merely because it takes "less code" when the listener makes slow HTTP calls, sends emails, runs heavy computation, or performs work that business rules **do not require finishing before the response**.
 
-Một lưu ý: `@EventListener` có thể được xử lý khác nếu bạn tùy biến `ApplicationEventMulticaster` hoặc gắn thêm cơ chế async. Luôn xác định cấu hình thực tế thay vì giả định mọi listener đều đồng bộ ở mọi ứng dụng.
+Note: `@EventListener` can behave differently if you customize `ApplicationEventMulticaster` or attach async mechanisms. Always check your actual configuration rather than assuming every listener is synchronous in all apps.
 
-## 4. Sau commit không đồng nghĩa bất đồng bộ
+## 4. After commit does not mean asynchronous
 
-Một nhầm lẫn phổ biến là nghĩ rằng dùng `@TransactionalEventListener` thì HTTP response chắc chắn không phải chờ listener.
+A common misconception is thinking that using `@TransactionalEventListener` ensures the HTTP response will never wait for the listener.
 
 ~~~java
 import com.example.shop.orders.OrderConfirmed;
@@ -128,27 +128,27 @@ class AfterCommitAuditListener {
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     void on(OrderConfirmed event) {
-        // Chạy sau commit thành công, nhưng không tự động async.
+        // Runs after successful commit, yet is not automatically async.
     }
 }
 ~~~
 
-`@TransactionalEventListener` mặc định gắn với pha `AFTER_COMMIT`. Trong cách thực thi thông thường, callback pha này có thể vẫn chạy **đồng bộ trên luồng đang hoàn thành transaction**, trước khi lời gọi service/transaction interceptor trở về. Vì vậy một listener chậm **vẫn có thể làm phản hồi chậm**, dù dữ liệu nguồn đã được commit.
+`@TransactionalEventListener` defaults to the `AFTER_COMMIT` phase. Under normal execution, callbacks for this phase may still run **synchronously on the thread completing the transaction**, before the service/transaction interceptor call returns. Therefore a slow listener **can still slow down the response**, even though source data has already committed.
 
-Cần phân biệt hai trục quyết định:
+Distinguish two decision axes:
 
-| Trục | Câu hỏi | Các ví dụ |
+| Axis | Question | Examples |
 | --- | --- | --- |
-| **Transaction phase** | Listener chạy trước hay sau khi nguồn commit? | `@EventListener`, `@TransactionalEventListener(AFTER_COMMIT)` |
-| **Execution mode** | Publisher có phải chờ listener không? | Đồng bộ hay thực thi bằng executor bất đồng bộ |
+| **Transaction phase** | Does the listener run before or after source commit? | `@EventListener`, `@TransactionalEventListener(AFTER_COMMIT)` |
+| **Execution mode** | Must the publisher wait for the listener? | Synchronous vs. execution via an async executor |
 
-**Sau commit** phục vụ tính đúng đắn: không xử lý một sự thật chưa được commit. **Bất đồng bộ** phục vụ việc tách thời gian chờ: publisher không phải đợi toàn bộ công việc listener. Hai đặc tính bổ sung cho nhau, không thay thế nhau.
+**After commit** serves correctness: never react to an uncommitted fact. **Asynchronous** serves wait decoupling: the publisher does not wait for all listener work. These two properties complement each other; neither replaces the other.
 
-Ngoài ra, xử lý sau commit không tự động có transaction ghi mới. Nếu callback sau commit cần ghi dữ liệu, phải hiểu ngữ cảnh transaction; với Spring Modulith, `@ApplicationModuleListener` cung cấp tổ hợp phù hợp cho xử lý module độc lập.
+Additionally, post-commit execution does not automatically provide a new write transaction. If a post-commit callback needs to write data, understand the transaction context; in Spring Modulith, `@ApplicationModuleListener` provides a suitable combination for independent module processing.
 
-## 5. `@ApplicationModuleListener` và trade-off độ trễ
+## 5. `@ApplicationModuleListener` and latency trade-offs
 
-Spring Modulith cung cấp `@ApplicationModuleListener` cho giao tiếp giữa các module. Annotation này kết hợp listener **sau commit**, **bất đồng bộ** và **transaction mới** theo `REQUIRES_NEW`.
+Spring Modulith provides `@ApplicationModuleListener` for inter-module communication. This annotation combines **post-commit**, **asynchronous**, and **new transaction** (`REQUIRES_NEW`) semantics.
 
 ~~~java
 // com/example/shop/notifications/internal/ConfirmationListener.java
@@ -174,22 +174,22 @@ class ConfirmationListener {
 }
 ~~~
 
-`NotificationService.sendConfirmationOnce(...)` là một API minh họa, **không có nghĩa annotation tự bảo đảm exactly-once**. Module nhận phải thực thi trạng thái và idempotency đúng theo nghiệp vụ. Cũng cần bật/cấu hình hỗ trợ async, executor và transaction manager phù hợp với ứng dụng.
+`NotificationService.sendConfirmationOnce(...)` is an illustrative API; **the annotation does not guarantee exactly-once by itself**. The receiving module must enforce state and idempotency per business rules. Async support, executors, and transaction managers must also be enabled and configured appropriately for the application.
 
-Tác động tới độ trễ:
+Latency effects:
 
-- Sau khi nguồn commit, listener có thể được lên lịch ở thread khác; API thường không phải chờ hoàn tất gửi email.
-- Người dùng có thể nhận phản hồi **đã xác nhận đơn** trước khi email đến. Đây là hành vi hợp lệ nếu hợp đồng API mô tả đúng.
-- Listener có thể phải chờ executor, khóa database hoặc dịch vụ email; tốc độ phản hồi nhanh hơn **không chứng minh tác vụ phụ hoàn tất nhanh hơn**.
-- Nếu listener thất bại, transaction xác nhận đơn đã commit không thể bị rollback. Hệ thống cần ghi nhận lỗi và đường khôi phục thay vì giả định “thao tác thành công hoàn toàn”.
+- After the source commits, the listener can be scheduled on another thread; the API typically does not wait for email sending to complete.
+- The user may receive an **order confirmed** response before the email arrives. This is valid behavior when accurately reflected in the API contract.
+- The listener may wait on the executor, database locks, or email service; a faster HTTP response **does not prove auxiliary work finished faster**.
+- If the listener fails, the committed order-confirmation transaction cannot roll back. The system needs error tracking and a recovery path instead of assuming "the whole operation succeeded."
 
-Khi có nhiều listener cho cùng một event, mỗi consumer có độ trễ và trạng thái completion riêng. Không có cam kết rằng `notifications` xử lý trước `reporting` hoặc `loyalty` chỉ vì tên lớp hay thứ tự khai báo.
+When multiple listeners subscribe to the same event, each consumer has its own latency and completion state. There is no guarantee that `notifications` runs before `reporting` or `loyalty` merely from class names or declaration order.
 
-## 6. Ví dụ end-to-end: xác nhận đơn và gửi email sau commit
+## 6. End-to-end example: confirming an order and emailing after commit
 
-### 6.1. Hợp đồng event công khai
+### 6.1. Public event contract
 
-`orders` định nghĩa một record bất biến trong package công khai:
+`orders` defines an immutable record in its public package:
 
 ~~~java
 // com/example/shop/orders/OrderConfirmed.java
@@ -214,9 +214,9 @@ public record OrderConfirmed(
 }
 ~~~
 
-`eventId` nhận diện sự kiện logic để truy vết xử lý; `correlationId` liên kết chuỗi nghiệp vụ nếu có nhiều event. `orderId` là business key. Không truyền `OrderEntity` hay `OrderRepository` nội bộ sang module khác.
+`eventId` identifies the logical event for tracing processing; `correlationId` links a multi-event business chain. `orderId` is the business key. Never pass `OrderEntity` or internal `OrderRepository` types to another module.
 
-### 6.2. Publisher cập nhật nguồn rồi publish trong transaction
+### 6.2. Publisher updates source state and publishes inside a transaction
 
 ~~~java
 // com/example/shop/orders/internal/OrderService.java
@@ -248,10 +248,10 @@ public class OrderService {
     public void confirm(UUID orderId, UUID correlationId) {
         OrderEntity order = orders.findById(orderId).orElseThrow();
         if (order.isConfirmed()) {
-            return; // Không phát lại event nếu trạng thái không đổi.
+            return; // Do not emit another event if state did not change.
         }
 
-        order.confirm(); // Bất biến nghiệp vụ thuộc orders.
+        order.confirm(); // Business invariants owned by orders.
         publisher.publishEvent(new OrderConfirmed(
                 UUID.randomUUID(), correlationId, orderId,
                 Instant.now(clock)));
@@ -259,11 +259,11 @@ public class OrderService {
 }
 ~~~
 
-`OrderEntity`, `OrderRepository` và `Clock` là những thành phần giả định đã cấu hình. `order.confirm()` phải xác minh được chuyển trạng thái hợp lệ. Hệ thống có concurrent request cần optimistic locking/unique constraint hoặc cơ chế đồng bộ dữ liệu thích hợp; chỉ kiểm tra `isConfirmed()` chưa chống được mọi race condition.
+`OrderEntity`, `OrderRepository`, and `Clock` are assumed configured components. `order.confirm()` must enforce valid state transitions. Systems handling concurrent requests need optimistic locking, unique constraints, or proper synchronization; checking `isConfirmed()` alone does not prevent every race condition.
 
-Vì event được publish **trong transaction nguồn**, một listener `AFTER_COMMIT` không được thực thi như thể đơn đã xác nhận khi transaction rollback. `publishEvent(...)` vẫn chỉ là lời gọi publish, không có nghĩa commit đã xảy ra tại thời điểm đó.
+Because the event is published **inside the source transaction**, an `AFTER_COMMIT` listener will not execute as if the order were confirmed when the transaction rolls back. `publishEvent(...)` remains only a publication call, not proof that commit has already occurred at that instant.
 
-### 6.3. Một luồng request, hai đồng hồ độ trễ
+### 6.3. One request flow, two latency clocks
 
 ~~~mermaid
 sequenceDiagram
@@ -273,66 +273,66 @@ sequenceDiagram
     participant R as Publication Registry
     participant N as notifications
     U->>O: POST /orders/{id}/confirm
-    O->>DB: Đổi trạng thái (transaction A)
-    O->>R: Đăng ký publication (transaction A)
+    O->>DB: Update state (transaction A)
+    O->>R: Register publication (transaction A)
     O->>DB: COMMIT A
-    O-->>U: Xác nhận đơn đã commit
-    Note over U,O: Kết thúc response latency
-    R-->>N: Giao event sau commit
-    N->>N: Chờ executor / gửi email
-    N->>DB: Ghi trạng thái xử lý (transaction B)
+    O-->>U: Confirm order committed
+    Note over U,O: Response latency ends
+    R-->>N: Deliver event after commit
+    N->>N: Wait on executor / send email
+    N->>DB: Record processing state (transaction B)
     N-->>R: Completion
-    Note over R,N: Kết thúc event-to-effect latency
+    Note over R,N: Event-to-effect latency ends
 ~~~
 
-Sơ đồ là diễn giải **logic**, không cam kết thứ tự tuyệt đối giữa callback async và thời điểm ghi response trên mạng. Trên thực tế listener có thể bắt đầu trước khi client nhận byte phản hồi. Các bước registry bền vững chỉ có khi implementation và transaction được cấu hình phù hợp.
+This diagram is a **logical** representation, not a strict guarantee of ordering between async callbacks and network response flushing. In practice, a listener may start before the client receives response bytes. Durable registry steps occur only when persistence implementation and transactions are properly configured.
 
-Nếu client cần biết chính xác email đã gửi, API xác nhận đơn nên **trả trạng thái chính xác** (ví dụ “đơn được xác nhận; thông báo đang xử lý”) và cung cấp nơi tra trạng thái gửi, thay vì trả một kết quả khiến khách hiểu mọi tác vụ đã hoàn tất.
+If the client needs to know for sure that the email was sent, the order-confirmation API should **return an accurate status** (such as "order confirmed; notification processing") and provide a way to check delivery status, instead of returning a response implying all tasks finished.
 
-## 7. Độ trễ trung bình không nói hết: p95 và p99
+## 7. Average latency does not tell the whole story: p95 and p99
 
-Latency của listener có thể có **đuôi dài** (*tail latency*): đa số email gửi nhanh, nhưng một số ít request gặp DNS chậm, database lock hoặc timeout. Nếu listener nằm trên critical path của HTTP request, các đuôi dài này trực tiếp làm xấu **p95/p99 response latency**.
+Listener latency often exhibits a **long tail** (*tail latency*): most emails send quickly, while a few requests hit slow DNS, database locks, or timeouts. If the listener sits on the HTTP request's critical path, those tail spikes directly degrade **p95/p99 response latency**.
 
-Các khái niệm:
+Definitions:
 
-- **p50**: 50% quan sát có thời gian không vượt mức này (median).
-- **p95**: 95% quan sát không vượt mức này; 5% chậm hơn.
-- **p99**: 99% quan sát không vượt mức này; 1% chậm hơn.
+- **p50**: 50% of observations do not exceed this duration (median).
+- **p95**: 95% of observations do not exceed this duration; 5% are slower.
+- **p99**: 99% of observations do not exceed this duration; 1% are slower.
 
-**Số liệu minh họa hoàn toàn giả định**:
+**Purely hypothetical illustrative numbers**:
 
-| Chỉ số | Listener email đồng bộ trên request | Listener email bất đồng bộ |
+| Metric | Synchronous email listener on request | Asynchronous email listener |
 | --- | ---: | ---: |
 | HTTP response p50 | 220 ms | 65 ms |
 | HTTP response p95 | 900 ms | 130 ms |
-| HTTP response p99 | 2.300 ms | 250 ms |
-| Email hoàn tất p95 từ lúc commit | Gắn với đường xử lý đồng bộ | 1.700 ms (gồm chờ hàng đợi) |
+| HTTP response p99 | 2,300 ms | 250 ms |
+| Email completion p95 from commit | Tied to synchronous path | 1,700 ms (includes queue wait) |
 
-Bảng không thể dùng làm kết quả benchmark; nó minh họa việc **cải thiện p99 HTTP** và **xấu đi thời gian email hoàn tất** có thể cùng xảy ra. Nếu báo cáo chỉ hiển thị p95 HTTP mà không đo p95 event-to-effect, hệ thống có thể trông nhanh hơn trong khi khách phải đợi email lâu hơn.
+This table cannot be cited as a benchmark; it illustrates how **improved HTTP p99** and **worse email completion time** can happen simultaneously. If dashboards only display HTTP p95 without measuring event-to-effect p95, the system can look faster while customers wait longer for emails.
 
-Không suy ra p99 tổng bằng cách cộng thẳng p99 của mọi thành phần: percentile của tổng các biến không nhất thiết bằng tổng percentile, đặc biệt khi các thành phần tương quan. Hãy đo **chuỗi xử lý đầu cuối thực tế**.
+Never compute total p99 by simply summing component p99s: a percentile of a sum of variables does not equal the sum of percentiles, especially when components correlate. Measure the **actual end-to-end processing chain**.
 
-## 8. Hàng đợi và executor: latency có thể bị chuyển chỗ
+## 8. Queues and executors: latency can simply relocate
 
-Async cần nơi thực thi công việc, chẳng hạn một Spring `TaskExecutor`. Khi lượng event đến vượt khả năng xử lý, thời gian chờ hàng đợi tăng. **Async không tạo thêm năng lực xử lý miễn phí**.
+Async needs an execution host, such as a Spring `TaskExecutor`. When incoming event rates exceed processing capacity, queue wait times climb. **Async does not create free processing capacity.**
 
-Giả sử trong một cửa sổ tải ổn định:
+Suppose during a steady load window:
 
-- 40 event/giây cần gửi thông báo.
-- Executor có bốn worker, mỗi worker xử lý trung bình tám event/giây.
-- Năng lực xử lý xấp xỉ 32 event/giây, thấp hơn tốc độ đến.
+- 40 events/second need notifications.
+- The executor has four workers, each averaging eight events/second.
+- Effective capacity is roughly 32 events/second, below the arrival rate.
 
-Nếu trạng thái này kéo dài, backlog có xu hướng tăng khoảng **8 event/giây** (ví dụ đơn giản, chưa tính retry và biến động), khiến event-to-effect latency tiếp tục xấu đi. Tăng queue capacity chỉ trì hoãn thời điểm hết chỗ, **không sửa được mất cân bằng throughput**.
+If this persists, the backlog grows by roughly **8 events/second** (simplified example, ignoring retries and variance), continually worsening event-to-effect latency. Increasing queue capacity only postpones exhaustion; **it does not fix a throughput imbalance**.
 
-Theo **Little's Law** trong hệ ổn định:
+By **Little's Law** in a stable system:
 
 \[
 L = \lambda W
 \]
 
-Trong đó `L` là số công việc trung bình đang trong hệ, `λ` là tốc độ hoàn thành/đến ở trạng thái ổn định và `W` là thời gian lưu lại trung bình. Công thức này giúp thấy mối liên hệ giữa backlog và latency, **không áp dụng như trạng thái ổn định** khi queue vẫn đang tăng vô hạn.
+Where `L` is the average number of items in the system, `λ` is the steady-state arrival/completion rate, and `W` is the average residence time. This formula illustrates the link between backlog and latency; **it does not apply as a steady state** while a queue grows without bound.
 
-### Ví dụ cấu hình executor có giới hạn
+### Example bounded executor configuration
 
 ~~~java
 package com.example.shop.config;
@@ -347,7 +347,7 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 @EnableAsync
 public class AsyncExecutionConfig {
 
-    // Ví dụ minh họa: tên bean "taskExecutor" cho @Async mặc định.
+    // Illustrative example: bean named "taskExecutor" for default @Async.
     @Bean(name = "taskExecutor")
     public ThreadPoolTaskExecutor taskExecutor() {
         ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
@@ -363,133 +363,133 @@ public class AsyncExecutionConfig {
 }
 ~~~
 
-Các giá trị 4/8/200 **chỉ phục vụ học tập**, không phải khuyến nghị mặc định cho production. `AbortPolicy` làm việc vượt công suất bị từ chối thay vì giữ queue vô hạn. Với listener sau commit, lỗi từ chối thực thi có thể xảy ra **sau khi transaction nguồn đã commit**. Cần cấu hình Event Publication Registry bền vững và đường phục hồi phù hợp, không được kỳ vọng rollback đơn đã được commit.
+Values 4/8/200 are **for learning only**, not recommended production defaults. `AbortPolicy` rejects excess work instead of buffering an unbounded queue. With post-commit listeners, task rejection errors can happen **after the source transaction has committed**. Configure a durable Event Publication Registry and proper recovery path rather than expecting to roll back a committed order.
 
-Trước khi tăng số thread, đo bottleneck thật:
+Before increasing thread counts, measure the real bottleneck:
 
-- **CPU-bound:** nhiều thread hơn có thể tăng context switching mà không tăng throughput.
-- **I/O-bound:** số thread phù hợp có thể tăng đồng thời, nhưng bị giới hạn bởi connection pool, rate limit và dịch vụ phía ngoài.
-- **Database-bound:** executor quá lớn có thể gây tranh chấp lock, tăng số kết nối và kéo dài cả transaction của module nguồn.
+- **CPU-bound:** more threads can increase context switching without raising throughput.
+- **I/O-bound:** appropriate concurrency can improve throughput, bounded by connection pools, rate limits, and downstream services.
+- **Database-bound:** an oversized executor can cause lock contention, exhaust connections, and even slow down source-module transactions.
 
-Nên cấu hình queue có giới hạn, giới hạn concurrency, timeout và cơ chế backpressure. Khi cần xử lý tải lớn hoặc liên tiến trình, một message broker bên ngoài có thể phù hợp hơn executor trong một JVM; nhưng broker cũng phải được cấu hình capacity, consumer concurrency và chiến lược retry.
+Configure bounded queues, concurrency limits, timeouts, and backpressure. For massive loads or cross-process distribution, an external message broker may fit better than an in-JVM executor—though brokers still require capacity planning, consumer concurrency tuning, and retry strategies.
 
-## 9. Backpressure: làm gì khi consumer chậm?
+## 9. Backpressure: what to do when consumers are slow?
 
-Khi publisher tạo event nhanh hơn listener xử lý, hệ thống cần chính sách **backpressure** thay vì chỉ bổ sung thread hoặc heap.
+When publishers emit events faster than listeners process them, the system needs a **backpressure** policy rather than blindly adding threads or heap.
 
-| Dấu hiệu | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Mitigation |
 | --- | --- | --- |
-| Queue dài, active threads luôn đạt max | Consumer không theo kịp | Đo bottleneck, tăng năng lực phù hợp hoặc giới hạn tốc độ phát |
-| p99 HTTP vẫn tốt nhưng email chậm nhiều phút | Work được dời khỏi critical path nhưng backlog lớn | Đặt SLO delivery riêng, cảnh báo publication age |
-| Nhiều timeout từ email API | Dịch vụ ngoài quá tải hoặc rate limit | Timeout, retry có backoff/jitter, giới hạn concurrency |
-| Pool kết nối DB cạn | Listener giữ nhiều transaction đồng thời | Giảm concurrency hoặc tối ưu giao dịch/SQL |
-| Executor từ chối task | Queue và worker đều đầy | Đường lưu bền/recovery; theo dõi rejection; không mất event âm thầm |
-| Registry backlog tăng sau deploy | Listener lỗi hoặc schema không tương thích | Phân loại lỗi, sửa code/config, resubmit có kiểm soát |
+| Long queue, active threads pinned at max | Consumer cannot keep up | Measure bottleneck, scale capacity appropriately, or throttle emit rate |
+| HTTP p99 looks fine while emails lag minutes | Work moved off critical path yet backlog grows | Set separate delivery SLOs, alert on publication age |
+| Frequent timeouts from email API | Downstream overloaded or rate-limited | Timeouts, retries with backoff/jitter, concurrency caps |
+| DB connection pool exhausted | Listeners hold too many concurrent transactions | Lower concurrency or optimize queries/transactions |
+| Executor rejects tasks | Both queue and workers are full | Durable storage/recovery; track rejections; never drop silently |
+| Registry backlog spikes after deploy | Failing listener or incompatible schema | Categorize errors, fix code/config, controlled resubmission |
 
-Không phải tác vụ nào cũng có thể trì hoãn vô hạn. Với thông báo “đơn đã xác nhận”, gửi sau vài giây có thể chấp nhận. Với cảnh báo gian lận hoặc xử lý vận đơn theo deadline, độ trễ hoàn tất có thể là yêu cầu nghiêm ngặt; khi đó cần đặt giới hạn thời gian và cơ chế ưu tiên thích hợp.
+Not every task can be deferred indefinitely. For an "order confirmed" notification, a delay of a few seconds may be fine. For fraud alerts or deadline-bound shipping dispatch, completion latency can be a strict requirement; set explicit time bounds and priority mechanisms accordingly.
 
-**Đừng chuyển một công việc bắt buộc thành async chỉ để API trông nhanh.** Nếu request trả “thanh toán thành công” trong khi việc thu tiền mới chỉ được enqueue, phản hồi đã sai về mặt nghiệp vụ. Cần dùng trạng thái như `PAYMENT_PENDING` hoặc kết quả đồng bộ được xác minh, tùy mô hình.
+**Never move a mandatory step to async just to make the API look fast.** If a request returns "payment succeeded" when payment capture was only enqueued, the response is wrong from a business perspective. Use an explicit state like `PAYMENT_PENDING` or a verified synchronous outcome depending on the model.
 
-## 10. Event Publication Registry: độ tin cậy phải đi kèm hiệu năng
+## 10. Event Publication Registry: reliability comes with performance cost
 
-Nếu chỉ sử dụng application events trong bộ nhớ, JVM có thể dừng **sau khi đơn hàng commit nhưng trước khi listener async xử lý**. Khi đó latency không còn là vài giây mà có thể trở thành tác vụ bị mất hẳn.
+With purely in-memory application events, the JVM can terminate **after the order commits yet before the async listener runs**. Latency then ceases to be a few seconds and becomes permanently lost work.
 
-Spring Modulith cung cấp **Event Publication Registry** để theo dõi các publication dành cho transactional listeners. Khi dùng backend bền vững được cấu hình với transaction thích hợp (ví dụ JDBC/JPA), registry có thể lưu bản ghi publication gắn với transaction nguồn và theo dõi trạng thái hoàn tất của từng listener.
+Spring Modulith provides the **Event Publication Registry** to track publications for transactional listeners. When using a durable backend configured with an appropriate transaction (such as JDBC/JPA), the registry can persist publication records within the source transaction and track completion status per listener.
 
 ~~~mermaid
 flowchart TB
     P["Publish OrderConfirmed"]
-    P --> T["Transaction nguồn"]
+    P --> T["Source transaction"]
     T -->|"commit"| D[("Durable publication registry")]
-    D --> L["Listener async"]
-    L -->|"success"| C["Ghi completion"]
-    L -->|"fail"| F["Publication chưa hoàn tất"]
-    F --> R["Recovery/resubmit có kiểm soát"]
+    D --> L["Async listener"]
+    L -->|"success"| C["Record completion"]
+    L -->|"fail"| F["Incomplete publication"]
+    F --> R["Controlled recovery/resubmission"]
     R --> L
 ~~~
 
-Mô hình trên lược bỏ các callback và việc ghi registry trong transaction. **Không phải mọi cấu hình dùng `@ApplicationModuleListener` đều tự có registry bền vững**; cần chọn starter/implementation, schema, transaction manager và chính sách recovery phù hợp với phiên bản Spring Modulith đang sử dụng.
+This diagram omits internal callbacks and transactional registry writes. **Not every setup using `@ApplicationModuleListener` automatically includes a durable registry**; select the starter/implementation, schema, transaction manager, and recovery policy suited to your Spring Modulith version.
 
-Đánh đổi về độ trễ:
+Latency trade-offs:
 
-- **Lợi ích:** tác vụ có thể được phát hiện và xử lý lại nếu listener lỗi hoặc tiến trình dừng.
-- **Chi phí:** ghi publication trong transaction nguồn có thể tăng I/O và làm commit chậm hơn so với event thuần trong bộ nhớ.
-- **Chi phí sau commit:** completion cũng cần được ghi nhận, cộng thêm thao tác database và khả năng contention.
-- **Chi phí retry:** event xử lý lại làm tăng tải, có thể gây vòng xoáy backlog khi nguồn lỗi chưa được giải quyết.
+- **Benefit:** tasks can be detected and reprocessed if a listener fails or the process stops.
+- **Source cost:** writing publications inside the source transaction adds I/O and can slow commits compared to pure in-memory events.
+- **Post-commit cost:** recording completion also adds a database operation and potential contention.
+- **Retry cost:** reprocessed events add load, risking a backlog spiral if an underlying failure remains unresolved.
 
-Vì vậy, cần đo **response latency với registry đã bật**, không chỉ đo một bản demo event thuần bộ nhớ. Registry cải thiện khả năng phục hồi nhưng không bảo đảm **exactly-once** cho email, API bên ngoài hoặc các side effects khác.
+Therefore, measure **response latency with the registry enabled**, not merely with an in-memory demo. The registry improves recoverability, yet does not guarantee **exactly-once** delivery for emails, external APIs, or other side effects.
 
-## 11. Retry và idempotency cũng tạo độ trễ
+## 11. Retries and idempotency also add latency
 
-Một listener gọi email gateway có thể timeout. Nên xử lý đúng theo loại lỗi:
+A listener calling an email gateway can time out. Handle failures according to error category:
 
-1. **Lỗi tạm thời:** network timeout, rate limit; có thể retry với backoff, jitter và giới hạn lần thử.
-2. **Lỗi dữ liệu vĩnh viễn:** địa chỉ không hợp lệ, payload không thể deserialize; retry mãi chỉ làm backlog tăng.
-3. **Không xác định tác động đã xảy ra chưa:** timeout sau khi gửi request; phía nhận có thể đã thực hiện. Cần idempotency key/đối soát trước khi thử lại.
+1. **Transient errors:** network timeouts, rate limits; retry with backoff, jitter, and a retry cap.
+2. **Permanent data errors:** invalid addresses, undeserializable payloads; retrying endlessly only bloats the backlog.
+3. **Uncertain side-effect state:** timeout after sending the request; the recipient may have processed it. Use an idempotency key or reconcile before retrying.
 
-Ví dụ:
+Example:
 
 ~~~text
-10:00:00  OrderConfirmed(E1) commit
-10:00:01  Listener thử gửi email lần 1 -> timeout
-10:00:06  Listener thử lại lần 2 -> timeout
-10:00:20  Listener thử lại lần 3 -> thành công
+10:00:00  OrderConfirmed(E1) commits
+10:00:01  Listener attempts email #1 -> timeout
+10:00:06  Listener retries #2 -> timeout
+10:00:20  Listener retries #3 -> succeeds
 
-HTTP response của confirm: đã kết thúc từ lúc nguồn commit
-Event-to-effect latency: khoảng 20 giây, không phải 1 giây
+Confirm HTTP response: already finished at source commit
+Event-to-effect latency: ~20 seconds, not 1 second
 ~~~
 
-Đây là timeline minh họa. Nếu retry chạy trong chính listener, nó có thể giữ worker trong thời gian chờ; nếu scheduling/resubmit bên ngoài listener, hàng đợi và chính sách vận hành khác đi. Không nên dùng `Thread.sleep(...)` trong listener để thực hiện backoff dài hạn khi cần hệ thống có thể phục hồi qua restart.
+This is an illustrative timeline. If retries happen inside the listener itself, they tie up a worker while waiting; if scheduled/resubmitted externally, queuing and operational behavior differ. Avoid using `Thread.sleep(...)` inside a listener for long backoff when the system must survive restarts.
 
-Idempotency giúp **retry an toàn**, không nhất thiết làm tác vụ nhanh hơn:
+Idempotency makes **retries safe**, not necessarily faster:
 
-- `eventId` nhận diện một event logic, giữ nguyên khi giao lại cùng event.
-- `correlationId` nối các event trong một luồng, không nên dùng làm khóa deduplicate tất cả event.
-- Khóa nghiệp vụ như `(orderId, notificationType)` có thể phù hợp khi chỉ gửi một email xác nhận cho mỗi đơn.
-- Nếu email đã gửi nhưng tiến trình dừng trước khi registry ghi completion, listener có thể được gọi lại; phải kiểm soát việc gửi trùng ở module nhận hoặc tại dịch vụ bên ngoài.
+- `eventId` identifies a logical event and stays constant across redeliveries of the same event.
+- `correlationId` links events in a workflow; do not use it as a deduplication key across all events.
+- A business key like `(orderId, notificationType)` fits when only one confirmation email should be sent per order.
+- If the email was sent yet the process stopped before the registry recorded completion, the listener may be invoked again; prevent duplicate sends in the receiving module or at the external provider.
 
-Chọn retry và dead-letter/manual review dựa trên **độ trễ tối đa chấp nhận được**. Một tác vụ hoàn tất “cuối cùng” sau nhiều giờ không đạt yêu cầu nếu hợp đồng nghiệp vụ đòi hoàn tất trong 30 giây.
+Choose retry limits and dead-letter/manual review policies based on **maximum tolerable latency**. A task completing "eventually" hours later fails the contract if business SLAs demand 30 seconds.
 
-## 12. Đánh đổi độ trễ với tính nhất quán
+## 12. Trading latency against consistency
 
-Synchronous và asynchronous còn khác nhau ở **thời điểm dữ liệu của consumer phản ánh nguồn**.
+Synchronous and asynchronous execution also differ in **when consumer data reflects the source**.
 
-| Câu hỏi | Đồng bộ trong transaction / lời gọi | Bất đồng bộ sau commit |
+| Question | Synchronous in transaction / call | Asynchronous after commit |
 | --- | --- | --- |
-| Client có chờ tác vụ phụ? | Thường có | Thường không |
-| Module nguồn đã commit trước consumer? | Không nhất thiết | Có, với listener sau commit |
-| Consumer có thể đọc dữ liệu nguồn mới nhất ngay? | Phụ thuộc transaction và isolation | Dữ liệu nguồn đã commit, nhưng có thể tiếp tục thay đổi |
-| Kết quả consumer có sẵn khi HTTP trả lời? | Có thể, nếu đường đồng bộ chờ thành công | Không được đảm bảo |
-| Thất bại consumer có rollback nguồn đã commit? | Nếu còn trong transaction, có thể ảnh hưởng rollback | Không |
-| Cần retry và idempotency riêng? | Tùy side effect; thường vẫn cần với hệ thống ngoài | Rất quan trọng khi delivery có thể lặp |
-| Có nguy cơ read model cập nhật trễ? | Ít hơn khi cùng critical path | Có: eventual consistency |
+| Does the client wait for secondary work? | Usually yes | Usually no |
+| Has the source module committed before the consumer runs? | Not necessarily | Yes, for post-commit listeners |
+| Can the consumer read the latest source data immediately? | Depends on transaction and isolation | Source data committed, though it may keep changing |
+| Is the consumer's outcome ready when HTTP returns? | Possibly, if sync path awaits success | Not guaranteed |
+| Does a consumer failure roll back a committed source? | If in the same transaction, may trigger rollback | No |
+| Are separate retries and idempotency needed? | Depends on side effects; often still yes externally | Essential when delivery can repeat |
+| Risk of stale read models? | Lower when on the critical path | Yes: eventual consistency |
 
-**Không coi async là một phép tối ưu thuần kỹ thuật.** Khi chuyển từ đồng bộ sang xử lý sau commit, hợp đồng nghiệp vụ cần nói rõ người dùng được phép nhìn thấy trạng thái nào trong thời gian consumer chưa hoàn tất.
+**Do not treat async as a purely technical optimization.** Moving from synchronous to post-commit processing requires the business contract to state explicitly which states users may observe while consumers have not finished yet.
 
-Ví dụ:
+For example:
 
-- API xác nhận đơn trả `CONFIRMED` khi transaction `orders` commit.
-- Trang “Điểm thưởng” có thể vẫn hiển thị số dư cũ đến khi `loyalty` xử lý `OrderConfirmed`.
-- Giao diện có thể hiển thị “đang cập nhật điểm” hoặc cung cấp trạng thái đồng bộ phù hợp, không giả vờ mọi dữ liệu đã nhất quán tức thời.
+- The order-confirmation API returns `CONFIRMED` once the `orders` transaction commits.
+- The "Loyalty Points" page may still show the previous balance until `loyalty` processes `OrderConfirmed`.
+- The UI can display "updating points" or query synchronous status appropriately instead of pretending all data is instantaneously consistent.
 
-Nếu một invariant bắt buộc phải được xác nhận trước response, **không đặt nó vào listener async rồi mặc định đã hoàn tất**. Hãy dùng API đồng bộ của module có thẩm quyền hoặc thiết kế quy trình có trạng thái trung gian và xác nhận kết quả sau.
+If a mandatory invariant must be verified before responding, **do not put it in an async listener and assume it finished**. Use a synchronous API on the authoritative module, or design a workflow with explicit intermediate states and delayed confirmation.
 
-## 13. Thiết kế SLO cho cả response và delivery
+## 13. Designing SLOs for both response and delivery
 
-Một hệ thống có thể đạt SLO response nhưng lại không đạt mục tiêu giao sự kiện. Cần đặt **SLO độc lập**, đo trên đường đi thực tế.
+A system can meet its response SLO while missing event delivery targets. Define **independent SLOs**, measured on real production paths.
 
-Ví dụ SLO **mang tính giả định** cho một ứng dụng:
+**Hypothetical** SLO examples for an application:
 
-| Mục tiêu | Ví dụ chỉ tiêu | Nơi đo |
+| Target | Example objective | Where measured |
 | --- | --- | --- |
-| Xác nhận đơn | p95 HTTP response ≤ 200 ms | Ingress/API metrics |
-| Gửi email xác nhận | p95 từ commit đến gửi thành công ≤ 30 giây | Listener + notification delivery logs |
-| Cập nhật projection | p99 từ commit đến read model cập nhật ≤ 10 giây | Reporting projection/consumer |
-| Publication chưa hoàn tất | 99,9% được xử lý trong ngưỡng vận hành đã định | Registry monitoring |
+| Order confirmation | p95 HTTP response <= 200 ms | Ingress/API metrics |
+| Confirmation email | p95 from commit to sent <= 30 seconds | Listener + notification delivery logs |
+| Projection update | p99 from commit to read-model update <= 10 seconds | Reporting projection/consumer |
+| Incomplete publications | 99.9% processed within defined operational threshold | Registry monitoring |
 
-Các con số là bài tập thiết kế, **không phải chuẩn mặc định của Spring Modulith**. Với ứng dụng cần phản hồi tức thì hay tác vụ có deadline nghiêm ngặt, ngưỡng khác sẽ phù hợp hơn.
+These figures are a design exercise, **not Spring Modulith defaults**. For applications needing immediate feedback or strict deadlines, other thresholds apply.
 
-Để đo, nên phân biệt các mốc:
+To measure accurately, distinguish timestamps:
 
 ~~~text
 requestReceivedAt
@@ -501,28 +501,28 @@ publicationCompletedAt
 httpResponseSentAt
 ~~~
 
-`occurredAt` trong event thường là thời điểm nghiệp vụ, không mặc nhiên đúng bằng timestamp commit. Nếu cần đo chính xác `commit-to-listener`, phải có đo đạc phù hợp ở transaction/event publication hoặc hệ observability; không nên lấy một timestamp gần đúng rồi tuyên bố là chính xác tuyệt đối.
+`occurredAt` in an event is usually a business timestamp, not automatically equal to commit timestamp. If you need exact `commit-to-listener` latency, instrument transactions/event publications or your observability stack appropriately; do not treat an approximate timestamp as exact truth.
 
-Các chỉ số hữu ích gồm:
+Useful metrics include:
 
 - HTTP response p50/p95/p99.
-- Độ trễ `commit → listener start` (queue wait) và `listener start → effect completed`.
-- Tuổi publication chưa hoàn tất lớn nhất; số lượng publication theo listener.
-- Pool active count, queue depth, rejected tasks, saturation của DB connection pool.
-- Retry count, lỗi theo loại, timeout, số event cần đối soát thủ công.
+- `commit → listener start` delay (queue wait) and `listener start → effect completed` duration.
+- Age of oldest incomplete publication; publication counts per listener.
+- Pool active count, queue depth, rejected tasks, DB connection pool saturation.
+- Retry counts, errors by category, timeouts, and events requiring manual reconciliation.
 
-**Metrics tránh gắn UUID eventId/correlationId làm tag**, vì số giá trị rất lớn. Đặt các ID này trong structured logs/traces; metrics nên dùng tag ít biến thiên như tên module, tên event, listener, kết quả và loại lỗi.
+**Avoid using UUIDs like `eventId`/`correlationId` as metric tags**, as cardinality explodes. Keep those IDs in structured logs/traces; use low-cardinality metric tags such as module name, event name, listener, outcome, and error category.
 
-## 14. Kiểm thử thay đổi từ đồng bộ sang bất đồng bộ
+## 14. Testing the shift from synchronous to asynchronous
 
-Chỉ kiểm thử “publisher đã gọi `publishEvent`” không chứng minh SLO hoặc tính đúng đắn khi xử lý async. Cần tách các lớp kiểm thử.
+Testing only "the publisher called `publishEvent`" proves neither SLOs nor correctness under async execution. Separate test layers.
 
-### 14.1. Unit test publisher
+### 14.1. Publisher unit tests
 
-Kiểm tra nghiệp vụ xác nhận đơn chỉ phát event khi thật sự chuyển trạng thái, và event mang `orderId`, `eventId`, `correlationId` hợp lệ. Dùng mock `ApplicationEventPublisher` để capture payload; test này không cần chờ listener và không đo được delivery latency.
+Verify that order confirmation emits the event only on genuine state transitions and populates valid `orderId`, `eventId`, and `correlationId`. Mock `ApplicationEventPublisher` to capture payloads; this test does not wait on listeners and cannot measure delivery latency.
 
 ~~~java
-// Pseudocode trọng tâm điều kiện phát event, không phải test runnable đầy đủ.
+// Pseudocode focused on event emission conditions, not a complete runnable test.
 order.whenIsUnconfirmed();
 service.confirm(orderId, correlationId);
 verify(publisher, times(1))
@@ -533,85 +533,85 @@ service.confirm(orderId, correlationId);
 verifyNoMoreInteractions(publisher);
 ~~~
 
-### 14.2. Integration test transaction và listener
+### 14.2. Transaction and listener integration tests
 
-Với Spring context và database kiểm thử phù hợp, cần kiểm tra:
+With a Spring context and test database, verify:
 
-1. **Commit nguồn:** gọi `OrderService.confirm(...)` qua Spring bean, transaction thật sự commit, rồi chờ listener bằng điều kiện với timeout.
-2. **Rollback nguồn:** publish trong transaction nhưng gây rollback; listener `AFTER_COMMIT` không xử lý event như thể đơn đã được xác nhận.
-3. **Latency separation:** dùng gateway test có thể chặn có kiểm soát; xác nhận API có thể trả sau commit trước khi gateway hoàn tất, thay vì đo bằng `Thread.sleep` khó ổn định.
-4. **Một consumer chậm:** kéo dài xử lý notification, xác minh reporting không bị ràng buộc thứ tự nghiệp vụ nếu thực sự độc lập.
-5. **Executor saturation:** với giới hạn pool/queue cụ thể, kiểm tra rejection/backpressure và việc publication còn có đường recovery, không mất tác vụ âm thầm.
-6. **Retry + idempotency:** cố tình lỗi sau side effect rồi phát lại cùng event; xác minh tác động nghiệp vụ không bị thực hiện hai lần.
-7. **Compatibility:** event lưu trong registry trước deploy còn deserialize và xử lý được sau thay đổi contract.
+1. **Source commit:** invoke `OrderService.confirm(...)` via the Spring bean, let the transaction genuinely commit, and await the listener conditionally with a timeout.
+2. **Source rollback:** publish inside a transaction and trigger rollback; confirm `AFTER_COMMIT` listeners do not process it as confirmed.
+3. **Latency separation:** use a controllably blocking test gateway; verify the API can return after commit before the gateway finishes, rather than using flaky `Thread.sleep` assertions.
+4. **One slow consumer:** slow down `notifications` and verify `reporting` is not artificially blocked if truly independent.
+5. **Executor saturation:** with explicit pool/queue bounds, verify rejection/backpressure and that publications remain recoverable instead of vanishing silently.
+6. **Retries + idempotency:** induce failure after the side effect and redeliver the same event; verify the business effect is not applied twice.
+7. **Compatibility:** events persisted in the registry before a deployment still deserialize and process after contract changes.
 
-**Lưu ý:** test method `@Transactional` mặc định rollback ở cuối có thể khiến listener `AFTER_COMMIT` không bao giờ chạy. Tổ chức test sao cho transaction nguồn được commit thực sự; listener async cần chờ bằng polling/assertion với timeout.
+**Note:** `@Transactional` test methods roll back by default at the end, which can prevent `AFTER_COMMIT` listeners from ever executing. Structure tests so the source transaction genuinely commits; await async listeners with conditional polling/assertions and timeouts.
 
-### 14.3. Kiểm thử hiệu năng và tải
+### 14.3. Performance and load testing
 
-Một kịch bản benchmark cần có ít nhất hai con số:
+A benchmark scenario needs at least two metrics:
 
-- **HTTP latency** của xác nhận đơn.
-- **Event-to-effect latency** của email/reporting/loyalty.
+- **HTTP latency** of order confirmation.
+- **Event-to-effect latency** of email/reporting/loyalty.
 
-Tăng dần lưu lượng để thấy điểm bão hòa executor/connection pool; chạy đủ thời gian để backlog bộc lộ; so sánh dưới cùng cấu hình database và registry. Đừng chỉ chạy một lần với tải thấp rồi kết luận async “nhanh hơn X lần”.
+Ramp load gradually to reveal executor/connection-pool saturation points; run long enough for backlogs to surface; compare under identical database and registry configurations. Never run one low-load test and conclude async is "X times faster."
 
-Thử cả **failure mode**: email gateway chậm, mất kết nối, app restart, registry nhiều publication pending và resubmit sau khi dịch vụ trở lại. Độ trễ trong trường hợp lỗi thường quan trọng hơn chênh lệch vài millisecond ở điều kiện lý tưởng.
+Test **failure modes** too: slow email gateways, dropped connections, app restarts, large pending publication backlogs, and resubmission after recovery. Tail latency under failure often matters far more than a few milliseconds saved under ideal conditions.
 
-## 15. Ma trận chọn synchronous hay asynchronous
+## 15. Matrix for choosing synchronous vs. asynchronous
 
-| Tác vụ | Cách thường phù hợp | Lý do |
+| Task | Usually suitable approach | Reason |
 | --- | --- | --- |
-| Kiểm tra quyền/điều kiện bắt buộc trước khi xác nhận đơn | API đồng bộ với kết quả rõ | Không thể công bố thành công khi điều kiện chưa biết |
-| Gửi email xác nhận sau khi đơn commit | `@ApplicationModuleListener` async sau commit | Email không nên giữ đường request và phải có retry/idempotency |
-| Cập nhật báo cáo đọc theo ngày | Event + projection async | Chấp nhận cập nhật trễ để tối ưu đường đọc |
-| Cập nhật một invariant cần bảo đảm tức thì | API/transaction đồng bộ hoặc thiết kế lại aggregate | Async không bảo đảm tính nhất quán tức thời |
-| Thu tiền qua cổng thanh toán | Quy trình nghiệp vụ có trạng thái, idempotency và kết quả rõ | Không giả định enqueue là đã thu tiền |
-| Ghi audit là điều kiện tuân thủ trước phản hồi | Giải pháp ghi bền được thiết kế đồng nhất với giao dịch | Không nên đặt điều kiện bắt buộc vào side effect async không có ràng buộc |
-| Công việc nền lâu, có thể chịu độ trễ lớn | Async/queue/broker + cơ chế phục hồi | Tách độ trễ khỏi HTTP nhưng phải có capacity và observability |
+| Permission/precondition checks before confirming order | Synchronous API with explicit outcome | Cannot report success while precondition is unknown |
+| Send confirmation email after order commits | Post-commit async `@ApplicationModuleListener` | Emails should not block requests and need retries/idempotency |
+| Update daily read reports | Event + async projection | Tolerates delayed updates to optimize read paths |
+| Update an invariant needing immediate consistency | Synchronous API/transaction or redesign aggregate | Async does not guarantee immediate consistency |
+| Charge via payment gateway | Stateful business workflow with idempotency and clear outcomes | Never assume enqueuing equals payment captured |
+| Compliance audit required before response | Durable write designed consistently with transaction | Do not hide mandatory checks in unconstrained async side effects |
+| Long background work tolerant of high delay | Async/queue/broker + recovery | Separates latency from HTTP, provided capacity and observability exist |
 
-Không có một annotation tối ưu cho mọi tình huống. Quyết định đúng cần dựa trên **bất biến nghiệp vụ, hợp đồng API, đặc điểm tải, kỳ vọng của người dùng và khả năng xử lý lỗi**.
+No single annotation fits every situation. Sound decisions rest on **business invariants, API contracts, load profiles, user expectations, and error-handling capability**.
 
-## 16. Bài thực hành: tối ưu HTTP p95 mà không làm mất email
+## 16. Hands-on exercise: optimizing HTTP p95 without losing emails
 
-Giả sử một ứng dụng đang có:
+Suppose an application currently does:
 
 ~~~text
 orders.confirm()
   -> update orders
   -> publish OrderConfirmed
-  -> @EventListener gửi email đồng bộ qua gateway
-  -> @EventListener cập nhật bảng reporting
-  -> trả HTTP 200
+  -> @EventListener sends email synchronously via gateway
+  -> @EventListener updates reporting table
+  -> return HTTP 200
 ~~~
 
-Gateway email đôi khi mất hơn hai giây; người dùng than phiền thao tác xác nhận đơn chậm. Hãy thiết kế lại:
+The email gateway occasionally takes over two seconds; users complain that order confirmation feels slow. Redesign it:
 
-1. Vẽ critical path trước và sau khi chuyển email/reporting sang `@ApplicationModuleListener`. Chỉ ra chính xác loại latency nào được cải thiện, loại nào có thể tăng.
-2. Đổi publisher để cập nhật đơn và publish event **trong transaction**; consumer chỉ xử lý kết quả sau commit.
-3. Cấu hình một executor có queue giới hạn và chính sách rejection; nêu cách phát hiện saturation.
-4. Bật Event Publication Registry bền vững phù hợp với ứng dụng, thiết kế đường recovery khi JVM dừng sau commit.
-5. Thêm idempotency cho notification theo `(orderId, notificationType)` hoặc khóa nghiệp vụ tương đương; thử nhận lại cùng event.
-6. Đặt một SLO cho HTTP response và một SLO khác cho thời gian email hoàn tất. Giải thích p95/p99 phải đo bằng công cụ nào và tại đâu.
-7. Giả lập tăng tải sao cho tốc độ event đến lớn hơn throughput listener. Mô tả điều gì xảy ra với backlog, RAM, registry và latency.
-8. Viết test commit/rollback, gateway chậm, recovery, rejection và bảo đảm không gửi trùng. Giữ ranh giới module bằng `ApplicationModules.of(ShopApplication.class).verify()`.
+1. Draw the critical path before and after moving email/reporting to `@ApplicationModuleListener`. Pinpoint which latencies improve and which may increase.
+2. Keep the publisher updating the order and publishing the event **inside the transaction**; consumers process only after commit.
+3. Configure an executor with a bounded queue and a rejection policy; describe how to detect saturation.
+4. Enable an appropriate durable Event Publication Registry and design recovery when the JVM stops after commit.
+5. Add idempotency for notifications keyed by `(orderId, notificationType)` or an equivalent business key; test redelivery of the same event.
+6. Set one SLO for HTTP response and another for email completion time. Explain which tools and instrumentation points measure p95/p99.
+7. Simulate traffic where event arrival exceeds listener throughput. Describe what happens to backlog, RAM, the registry, and latency.
+8. Write tests for commit/rollback, slow gateway, recovery, rejections, and duplicate suppression. Enforce module boundaries with `ApplicationModules.of(ShopApplication.class).verify()`.
 
-**Câu hỏi tự đánh giá:**
+**Self-check questions:**
 
-- Tại sao `@TransactionalEventListener(AFTER_COMMIT)` không chắc làm response nhanh?
-- `@ApplicationModuleListener` giảm thời gian nào, và có làm giảm tổng công việc không?
-- Nếu request trả nhanh nhưng publication pending tăng liên tục, hệ thống đã được tối ưu đúng mục tiêu chưa?
-- Vì sao queue lớn hơn không giải quyết được producer liên tục nhanh hơn consumer?
-- Nếu email đã gửi rồi registry chưa đánh dấu completion, tác động nào cần idempotency?
-- Khi nào một bước bắt buộc phải nằm trong critical path thay vì được dời sang async?
+- Why does `@TransactionalEventListener(AFTER_COMMIT)` not automatically make responses faster?
+- Which duration does `@ApplicationModuleListener` reduce, and does it reduce total work?
+- If requests return fast while pending publications keep climbing, has the system been optimized toward the right goal?
+- Why doesn't a larger queue solve a producer that is consistently faster than its consumers?
+- If an email was sent before the registry marked completion, which effect requires idempotency?
+- When must a mandatory step stay on the critical path instead of moving to async?
 
-## 17. Kết luận
+## 17. Conclusion
 
-**Đánh đổi độ trễ** giữa đồng bộ và bất đồng bộ là quyết định về **đường thực thi và thời điểm cam kết nghiệp vụ**, không chỉ là gắn `@Async` để HTTP phản hồi nhanh. Listener đồng bộ có thể kéo dài transaction và làm xấu p95/p99 request; listener sau commit bất đồng bộ thường giảm thời gian phải chờ của publisher nhưng thêm queue wait, công việc nền, transaction riêng, sự chậm trễ của projection và trách nhiệm xử lý lỗi.
+**Latency trade-offs** between synchronous and asynchronous processing are decisions about **execution paths and business commitment points**, not merely slapping on `@Async` to make HTTP respond faster. Synchronous listeners can prolong transactions and degrade request p95/p99; post-commit asynchronous listeners typically shorten publisher wait times while adding queue waits, background work, separate transactions, projection lag, and error-handling duties.
 
-Trong Spring Modulith, hãy tách rõ **response latency** khỏi **event-to-effect latency**, đo cả hai trong tải và sự cố, giữ event theo hợp đồng công khai, và cấu hình Event Publication Registry bền vững cùng retry/idempotency khi cần giao sự kiện đáng tin cậy. Một phương án tốt không chỉ làm người dùng thấy phản hồi nhanh hơn, mà còn bảo đảm các tác động quan trọng **hoàn tất đúng hạn, không bị mất và có thể đối soát khi xảy ra lỗi**.
+In Spring Modulith, clearly separate **response latency** from **event-to-effect latency**, measure both under load and failure, keep events as public contracts, and configure a durable Event Publication Registry with retries and idempotency when reliable delivery is required. A good design does not merely make responses feel faster to users; it ensures critical effects **complete on time, are never lost, and remain reconcilable when failures happen**.
 
-**Tài liệu tham khảo chính thức:**
+**Official references:**
 
 - [Spring Framework — Application Events](https://docs.spring.io/spring-framework/reference/core/beans/context-introduction.html#context-functionality-events)
 - [Spring Framework — Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html)

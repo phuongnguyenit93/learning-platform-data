@@ -1,29 +1,29 @@
-# Dữ liệu liên kết thiếu, đã hết hạn hoặc đã bị xóa trong Spring Data Couchbase
+# Missing, Expired, or Deleted Linked Data in Spring Data Couchbase
 
-Khi một đơn hàng chứa `customerId`, điều đó chỉ nói rằng đơn hàng **đang giữ một giá trị tham chiếu**. Nó không bảo đảm Customer tương ứng hiện còn tồn tại, đang hoạt động, cùng tenant hoặc người gọi được phép đọc. Customer có thể chưa bao giờ được tạo, đã bị xóa bằng KV, đã hết TTL, bị xóa mềm, bị chuyển sang collection khác hoặc tạm không xuất hiện trong một truy vấn SQL++ do độ mới của chỉ mục. Nếu ứng dụng coi tất cả những trường hợp ấy là “không có quan hệ” rồi trả dữ liệu mặc định, lỗi nghiệp vụ và lỗi bảo mật có thể bị che giấu.
+When an order contains `customerId`, that merely means the order **holds a reference value**. It does not guarantee the corresponding Customer still exists, is active, belongs to the same tenant, or is authorized for the caller to read. The Customer may never have been created, may have been deleted via KV, may have expired via TTL, may be soft-deleted, may have moved to another collection, or may temporarily be absent from a SQL++ query due to index lag. Treating all of those cases uniformly as "no relationship" and returning default data can hide both business bugs and security flaws.
 
-Vấn đề càng rõ khi dùng **Spring Data Couchbase**: repository `findById`, `@N1qlJoin`, `CouchbaseTemplate` và SQL++ `JOIN`/`NEST` có thể gặp cùng một quan hệ không hợp lệ nhưng **hành vi biểu hiện khác nhau**. `INNER JOIN` có thể loại luôn đơn hàng gốc; `LEFT JOIN` giữ đơn hàng nhưng trả thiếu field phía Customer; `LAZY` có thể chỉ bộc lộ lỗi khi serializer đọc getter; một cache còn giữ bản sao Customer cũ dù document gốc đã bị xóa.
+The issue becomes sharper when using **Spring Data Couchbase**: repository `findById`, `@N1qlJoin`, `CouchbaseTemplate`, and SQL++ `JOIN`/`NEST` can hit the exact same invalid link yet **exhibit different symptoms**. `INNER JOIN` can drop the root order entirely; `LEFT JOIN` keeps the order while omitting Customer fields; `LAZY` may surface failures only when a serializer touches a getter; and a cache may serve stale Customer copies long after the source document was deleted.
 
-Bài thuộc chương **Quan hệ và JOIN** trong module **SPRING_DATA_COUCHBASE**. Phạm vi gắn trực tiếp với việc xây dựng tầng truy cập Couchbase bằng document mapping, repository, `CouchbaseTemplate`, truy vấn SQL++, thiết kế bucket/scope/collection, TTL, CAS, giao dịch, chỉ mục và lựa chọn API reactive để bảo đảm tính đúng, hiệu năng và khả năng vận hành. Mục tiêu không phải chỉ tránh exception, mà là thiết kế **hợp đồng rõ ràng khi dữ liệu liên kết không còn sử dụng được**.
+This lesson belongs to the **Relationships and JOINs** chapter in the **SPRING_DATA_COUCHBASE** module. Its scope directly ties into building a Couchbase access layer using document mapping, repositories, `CouchbaseTemplate`, SQL++ queries, bucket/scope/collection design, TTL, CAS, transactions, indexes, and reactive API choices for correctness, performance, and operability. The goal is not merely avoiding exceptions, but designing **explicit contracts whenever linked data becomes unusable**.
 
-Các ví dụ dựa trên SQL++ và mô hình Spring Data Couchbase hiện đại. Tên class/annotation, behavior khi association không match, API expiry và các lựa chọn consistency phụ thuộc phiên bản Spring Data, Java SDK và Couchbase Server; cần kiểm thử trên tổ hợp phiên bản thực tế.
+Examples are grounded in SQL++ and modern Spring Data Couchbase patterns. Exact class/annotation names, unmatched association behavior, expiry APIs, and consistency options depend on your Spring Data, Java SDK, and Couchbase Server versions; always test against your target version stack.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **tham chiếu thiếu**, **document không tồn tại**, **hết TTL**, **xóa cứng**, **xóa mềm** và **không được phép đọc**.
-2. Giải thích vì sao một truy vấn không tìm thấy dữ liệu **không đủ** để kết luận nguyên nhân đã hết hạn hay bị xóa.
-3. Chọn `INNER JOIN`, `LEFT JOIN`, `LEFT NEST`, KV lookup hoặc DTO theo hợp đồng API; xử lý đúng `MISSING` và `NULL`.
-4. Không vô tình làm mất document gốc vì đặt bộ lọc phía phải trong `WHERE` của outer join.
-5. Thiết kế reference có ràng buộc tenant, vòng đời và fallback; phân biệt snapshot lịch sử với bản sao thông tin hiện hành.
-6. Hiểu ảnh hưởng của TTL, mutation, soft delete, CAS và giao dịch đối với document độc lập.
-7. Tổ chức đối soát dangling reference theo lô có checkpoint, giới hạn tải, xử lý race và idempotency.
-8. Kiểm thử các trường hợp liên quan bị thiếu, vừa xóa, hết hạn, không có quyền và bị cập nhật đồng thời; giám sát tỷ lệ lỗi liên kết trong production.
+1. Distinguish **missing reference**, **non-existent document**, **expired TTL**, **hard delete**, **soft delete**, and **forbidden read**.
+2. Explain why a query returning zero matches is **insufficient** to conclude whether data expired or was deleted.
+3. Choose `INNER JOIN`, `LEFT JOIN`, `LEFT NEST`, KV lookups, or DTOs per API contract, properly handling `MISSING` and `NULL`.
+4. Avoid dropping root documents accidentally by placing right-side filters in the `WHERE` clause of an outer join.
+5. Design references with tenant boundaries, lifecycles, and fallbacks; separate historical snapshots from current-state copies.
+6. Understand how TTL, mutations, soft deletes, CAS, and transactions affect independent documents.
+7. Organize checkpointed, rate-limited, race-safe, and idempotent batch reconciliation for dangling references.
+8. Test scenarios involving missing, freshly deleted, expired, unauthorized, and concurrently updated links, and monitor link error rates in production.
 
-## 2. Kịch bản: Order tham chiếu Customer và Shipment độc lập
+## 2. Scenario: Order Referencing Independent Customer and Shipments
 
-Giả sử bucket `commerce` có các keyspace:
+Assume the `commerce` bucket has these keyspaces:
 
 ```text
 commerce
@@ -35,7 +35,7 @@ commerce
     └── shipment_events
 ```
 
-Order tại `commerce.sales.orders`, document ID `order::TENANT-A::1001`:
+Order in `commerce.sales.orders`, document ID `order::TENANT-A::1001`:
 
 ```json
 {
@@ -57,7 +57,7 @@ Order tại `commerce.sales.orders`, document ID `order::TENANT-A::1001`:
 }
 ```
 
-Customer tại `commerce.crm.customers`, document ID `customer::TENANT-A::42`:
+Customer in `commerce.crm.customers`, document ID `customer::TENANT-A::42`:
 
 ```json
 {
@@ -70,7 +70,7 @@ Customer tại `commerce.crm.customers`, document ID `customer::TENANT-A::42`:
 }
 ```
 
-Shipment tại `commerce.sales.shipments`:
+Shipment in `commerce.sales.shipments`:
 
 ```json
 {
@@ -82,85 +82,85 @@ Shipment tại `commerce.sales.shipments`:
 }
 ```
 
-Một Shipment có thể trỏ tới Order bằng document ID; một Order có thể giữ Customer ID. Cả hai là quan hệ giữa **các document độc lập**; Couchbase không tự áp dụng foreign-key constraint, `ON DELETE CASCADE` hay referential validation như một hệ quản trị quan hệ truyền thống.
+A Shipment can point to an Order by document ID; an Order can hold a Customer ID. Both are links between **independent documents**; Couchbase enforces neither foreign-key constraints, `ON DELETE CASCADE`, nor automatic referential validation like a traditional RDBMS.
 
-Trong khi đó, `items` là mảng nhúng trong Order: nó được đọc cùng document Order. Nếu một Item không có Product catalog hiện tại, snapshot `unitPriceAtPurchase` vẫn có thể là nguồn chính xác của hóa đơn. Đây là khác biệt lớn giữa **giá trị đã được lưu cùng aggregate** và **đọc lại một entity đang thay đổi**.
+Meanwhile, `items` is an embedded array inside Order: it is read with the Order document. Even if an Item no longer has a live catalog Product, the `unitPriceAtPurchase` snapshot remains the authoritative invoice record. This marks a major divide between **values stored inside the aggregate** and **re-reading a mutable external entity**.
 
-### 2.1. Bốn trạng thái nghiệp vụ cần phân biệt
+### 2.1. Four Business States to Distinguish
 
-| Trạng thái | Dấu hiệu có thể nhìn thấy | Giải thích đúng |
+| State | Observable Signal | Correct Interpretation |
 | --- | --- | --- |
-| **Missing reference** | `customerId` không có, `null` hoặc rỗng | Bên gốc không mang khóa tham chiếu có thể dùng |
-| **Dangling reference** | Có `customerId` nhưng lookup không lấy được Customer | Quan hệ không giải được; nguyên nhân có thể là chưa tạo, xóa, TTL hoặc sai ID |
-| **Soft-deleted/inactive** | Customer vẫn tồn tại nhưng `deleted=true` hoặc trạng thái không cho dùng | Dữ liệu tồn tại vật lý nhưng **không còn hợp lệ nghiệp vụ** |
-| **Not visible/forbidden** | Query bị từ chối hoặc policy chặn trả Customer | Vấn đề quyền truy cập, không phải bằng chứng document bị xóa |
+| **Missing reference** | `customerId` is absent, `null`, or blank | Root side carries no usable reference key |
+| **Dangling reference** | `customerId` exists yet lookup finds no Customer | Unresolvable link; cause may be uncreated, deleted, TTL, or bad ID |
+| **Soft-deleted / inactive** | Customer exists yet `deleted=true` or status disallows use | Data exists physically yet is **no longer valid in business terms** |
+| **Not visible / forbidden** | Query rejected or policy blocks returning Customer | Access control issue, not proof the document was deleted |
 
-**Hệ quả:** Không bao giờ biến mọi lỗi của repository/SDK thành `Optional.empty()` hoặc `Mono.empty()`. “Không tìm thấy” cần khác “timeout”, “không đủ quyền”, “lỗi query” và “hệ thống chưa sẵn sàng”.
+**Consequence:** Never collapse every repository/SDK exception into `Optional.empty()` or `Mono.empty()`. "Not found" must stay distinct from "timeout," "unauthorized," "query failure," and "cluster unavailable."
 
-## 3. Vì sao một kết quả vắng mặt không cho biết nguyên nhân?
+## 3. Why Does an Absent Result Not Explain the Cause?
 
-Một KV GET theo ID có thể không tìm được document bởi:
+A KV GET by ID can fail to find a document because:
 
-1. ID chưa từng được tạo.
-2. ID bị ghi sai, đã đổi quy tắc hoặc trỏ sai collection.
-3. Document bị xóa cứng.
-4. Document đã đến thời điểm hết TTL.
-5. Một luồng ghi/xóa đang chạy trước khi quan hệ được cập nhật.
+1. The ID was never created.
+2. The ID was written wrongly, followed an old format, or targets the wrong collection.
+3. The document was hard-deleted.
+4. The document reached its TTL expiration.
+5. A concurrent write/delete ran out of order before the link was updated.
 
-Từ góc độ **lookup thông thường**, những trạng thái 1–4 thường đều biểu hiện là document không tồn tại để đọc. Muốn biết nguyên nhân lịch sử, hệ thống cần **audit log, event/tombstone có retention, hoặc metadata nghiệp vụ đã được thiết kế trước**. Không suy ra “đã hết hạn” chỉ vì dữ liệu vắng và trước đây có cấu hình TTL.
+From an **ordinary lookup's** perspective, cases 1–4 all look like no readable document exists. Knowing historical cause requires **audit logs, retained events/tombstones, or explicit domain metadata**. Never infer "it expired" merely because data is missing and TTL was configured.
 
-Ngoài ra còn trường hợp SQL++ dùng chỉ mục: truy vấn theo field có thể chưa thấy mutation mới khi GSI cập nhật bất đồng bộ. Đó là một **nguồn khác biệt về độ mới** với KV đọc document bằng ID, không phải kết luận rằng document thực sự đã bị xóa.
+Additionally, index-backed SQL++ queries may miss recent writes while GSIs update asynchronously. That is a **freshness difference** vs. KV reads by ID, not proof the document was actually deleted.
 
-### 3.1. Phân loại trạng thái ở tầng ứng dụng
+### 3.1. Classifying States in the Application Layer
 
-Một mô hình nội bộ hữu ích:
+A useful internal model:
 
 ```text
 ReferenceResolution
-  ├─ RESOLVED          (đúng document, đúng tenant, được phép)
-  ├─ NOT_REFERENCED    (parent không có ID)
-  ├─ NOT_FOUND         (lookup đã hoàn tất, không thấy document)
-  ├─ INACTIVE          (có document nhưng không hợp lệ nghiệp vụ)
-  ├─ FORBIDDEN         (policy không cho đọc)
-  └─ UNAVAILABLE       (timeout/network/query/cluster lỗi)
+  ├─ RESOLVED          (valid document, right tenant, authorized)
+  ├─ NOT_REFERENCED    (parent lacks an ID)
+  ├─ NOT_FOUND         (lookup completed, document not found)
+  ├─ INACTIVE          (document exists but invalid in domain)
+  ├─ FORBIDDEN         (policy forbids reading)
+  └─ UNAVAILABLE       (timeout/network/query/cluster error)
 ```
 
-Không buộc phải công khai tất cả trạng thái qua REST. Đây là cách **không đánh đồng các tình huống bên trong**. Nếu không có audit evidence, `NOT_FOUND` không được tự đổi tên thành `EXPIRED` hay `DELETED`.
+You do not have to expose every internal state over REST. The purpose is **not conflating distinct internal conditions**. Without audit evidence, `NOT_FOUND` must never be relabeled `EXPIRED` or `DELETED`.
 
-## 4. TTL của Couchbase: thời điểm hết hạn và sự biến mất khi đọc
+## 4. Couchbase TTL: Expiration Time and Disappearance on Read
 
-### 4.1. TTL là thuộc tính vòng đời document
+### 4.1. TTL Is a Document-Lifecycle Property
 
-Couchbase hỗ trợ thời hạn hết hạn cho document, qua chính sách bucket/collection và thời hạn do thao tác ghi thiết lập trong các phiên bản tương ứng. Khi hết hạn, document có thể không còn đọc được qua API bình thường, dù việc dọn dẹp vật lý/metadata nội bộ không nhất thiết diễn ra tức thời.
+Couchbase supports document expiration through bucket/collection policies and per-write expiry options in supported versions. Upon expiration, a document stops being readable through normal APIs, even if physical compaction or internal metadata cleanup happens later.
 
-Ví dụ cùng Customer có TTL ngắn nhưng Order giữ nhiều năm:
+Consider a Customer with a short TTL alongside an Order retained for years:
 
 ```text
-09:00  Customer được ghi với TTL 30 phút
-09:05  Order tham chiếu customerId
-09:30  Customer hết hạn
-09:31  Order vẫn tồn tại; lookup Customer không còn match
+09:00  Customer written with 30-minute TTL
+09:05  Order references customerId
+09:30  Customer expires
+09:31  Order still exists; Customer lookup no longer matches
 ```
 
-Không có quy tắc mặc định nào tự xóa `order.customerId` khi Customer hết TTL. Ứng dụng phải quyết định “giữ reference chết”, “dùng snapshot”, “xóa tham chiếu”, hay “giữ tombstone theo chính sách”.
+No default rule clears `order.customerId` when the Customer expires. The application must choose between "keep dead reference," "use snapshot," "clear reference," or "keep policy-governed tombstone."
 
-### 4.2. Hết hạn logic khác dọn dẹp vật lý
+### 4.2. Logical Expiration vs. Physical Cleanup
 
-Đừng dùng “document còn hiện trong một chỉ số dung lượng, nên chắc chắn truy cập được”. Hệ thống có thể có chu kỳ dọn dẹp, compaction và cập nhật index không đồng bộ; trạng thái vật lý/chỉ mục không thay thế kết quả lookup hợp lệ.
+Never assume "the document still shows up in a storage metric, so it must be readable." Compaction cycles and index updates operate asynchronously; physical/index remnants never substitute for a valid lookup.
 
-Khi debug, so sánh:
+When debugging, compare:
 
-- ID và keyspace đang gọi.
-- Metadata expiry nếu API/phiên bản/ quyền cho phép xem.
-- KV GET tại thời điểm quan sát.
-- SQL++ query và scan consistency nếu đường đọc dùng index.
-- Log/audit mutation/delete nếu hệ thống có lưu.
+- Exact ID and keyspace being queried.
+- Expiry metadata, if API/version/permissions permit inspection.
+- KV GET at observation time.
+- SQL++ query and scan consistency when reading via indexes.
+- Mutation/delete audit logs if maintained.
 
-Nếu quá hạn thì không dựa vào việc “chưa bị dọn vật lý” để phục vụ dữ liệu.
+Once expired, never rely on "not yet physically purged" to serve data.
 
-### 4.3. Ví dụ SDK ghi Customer tạm thời
+### 4.3. SDK Example Writing a Temporary Customer
 
-Ví dụ Java SDK 3.x, chỉ dùng trong lab:
+Java SDK 3.x example, for lab use only:
 
 ```java
 import java.time.Duration;
@@ -176,7 +176,7 @@ JsonObject body = JsonObject.create()
     .put("_class", "customer")
     .put("tenantId", "TENANT-A")
     .put("customerCode", "C-TEMP")
-    .put("displayName", "Khach tam thoi");
+    .put("displayName", "Temporary customer");
 
 customers.insert(
     "customer::TENANT-A::TEMP",
@@ -185,23 +185,23 @@ customers.insert(
 );
 ```
 
-`cluster` được giả định là một bean/đối tượng SDK đã kết nối và có quyền ghi. Thời gian hết hạn thực phải chịu chính sách max TTL, cách xử lý expiry và phiên bản SDK/Server; đoạn trên **không phải cấu hình phù hợp cho Customer lịch sử**.
+`cluster` is assumed to be an initialized SDK bean with write permissions. Effective expiration honors bucket/collection max TTL, expiry settings, and SDK/Server versions; this snippet is **not appropriate for historical Customers**.
 
-### 4.4. Mutation có thể ảnh hưởng expiry
+### 4.4. Mutations Can Affect Expiry
 
-Khi document được `replace`, `upsert` hoặc thao tác cập nhật khác, **không suy đoán TTL tự được bảo toàn**. Java SDK có những tùy chọn như bảo toàn expiry trong các phiên bản hỗ trợ, nhưng hiệu ứng phụ thuộc thao tác/cấu hình. Nếu business yêu cầu retention chính xác:
+When a document undergoes `replace`, `upsert`, or other updates, **never assume TTL is preserved automatically**. The Java SDK provides preserve-expiry options in supporting versions, yet behavior depends on operation and configuration. When business rules demand exact retention:
 
-1. Quy định nguồn thiết lập expiry: ứng dụng, collection hoặc policy.
-2. Kiểm thử insert, replace, update, retry và migration.
-3. Không làm thời gian sống bị kéo dài hoặc đặt về mặc định ngoài ý muốn.
-4. Không thiết lập TTL ngắn cho entity mà Order cần tra trong nhiều năm nếu không có snapshot/tombstone thay thế.
-5. Đo độ trễ giữa expiration và cập nhật đường query/index mà ứng dụng thực sự sử dụng.
+1. Define a single authority setting expiry: application, collection, or policy.
+2. Test insert, replace, update, retries, and migrations.
+3. Prevent accidental lifetime extension or resetting expiry to default.
+4. Never give short TTLs to entities that Orders must resolve for years without snapshot/tombstone alternatives.
+5. Measure lag between expiration and updates to the query/index paths your app relies on.
 
-## 5. Xóa cứng, xóa mềm và tombstone
+## 5. Hard Delete, Soft Delete, and Tombstones
 
-### 5.1. Hard delete: document không còn để join
+### 5.1. Hard Delete: Document No Longer Exists to Join
 
-Khi gọi KV remove/delete thành công theo API được hỗ trợ, Customer không còn là document hợp lệ để tra. Order vẫn chứa `customerId`.
+After a successful KV remove/delete via supported APIs, Customer is no longer readable. Order still holds `customerId`.
 
 ```text
 Order.customerId = "customer::TENANT-A::42"
@@ -210,11 +210,11 @@ Order.customerId = "customer::TENANT-A::42"
            KV GET Customer -> NOT_FOUND
 ```
 
-Nếu có yêu cầu hủy dữ liệu cá nhân, hard delete có thể cần được phối hợp với cache, snapshot, read model, logs và chính sách sao lưu/retention. Không giữ lại PII dưới tên “fallback” mà không được phép.
+Under personal-data erasure mandates, hard deletes may need coordination across caches, snapshots, read models, logs, and backup/retention policies. Never retain PII under the guise of "fallback" when unauthorized.
 
-### 5.2. Soft delete: document vẫn có thể được trả
+### 5.2. Soft Delete: Document Can Still Be Returned
 
-Một Customer được đánh dấu:
+A Customer marked:
 
 ```json
 {
@@ -226,11 +226,11 @@ Một Customer được đánh dấu:
 }
 ```
 
-vẫn có thể tìm thấy theo ID hoặc field vì JSON còn trong collection. Nếu API không được hiển thị hồ sơ đã xóa mềm, **query/service phải lọc theo policy**. Chỉ kiểm tra “KV GET thành công” không đủ để coi Customer còn dùng được.
+is still retrievable by ID or field because the JSON remains in the collection. If the API must hide soft-deleted profiles, **queries and services must enforce the filter**. Checking "KV GET succeeded" alone does not prove the Customer is still valid.
 
-### 5.3. Tombstone nghiệp vụ không giống tài liệu đã xóa
+### 5.3. Business Tombstones Differ from Engine-Deleted Documents
 
-Ứng dụng có thể tạo **một record trạng thái đã xóa** riêng, ví dụ:
+Applications may write a dedicated **deletion status record**, e.g.:
 
 ```json
 {
@@ -242,22 +242,22 @@ vẫn có thể tìm thấy theo ID hoặc field vì JSON còn trong collection.
 }
 ```
 
-Record này dùng cho audit/reconciliation theo quy định; nó **không phải** tombstone nội bộ của storage engine và không cần chứa PII gốc. Nếu cần chứng minh “đã xóa”, phải xác định record nào có thẩm quyền, retention bao lâu và ai được phép xem.
+This record supports compliance audits and reconciliation; it is **not** a storage-engine tombstone and need not store original PII. If proving "deleted" is required, specify which record is authoritative, how long it is retained, and who may view it.
 
-### 5.4. Bảng lựa chọn
+### 5.4. Strategy Selection Table
 
-| Chiến lược | Khi nào phù hợp | Điểm phải đánh đổi |
+| Strategy | When Appropriate | Trade-Offs |
 | --- | --- | --- |
-| Hard delete | Xóa dữ liệu thật theo policy, không giữ hồ sơ gốc | Dangling reference, cache/snapshot cleanup |
-| Soft delete | Cần giữ lịch sử kỹ thuật/khả năng khôi phục có kiểm soát | Phải lọc mọi đường đọc, quản trị PII |
-| Tombstone nghiệp vụ tối giản | Cần đối soát vòng đời mà không giữ full Customer | Phát sinh thêm dữ liệu và quy tắc retention |
-| Anonymization | Cần giữ thống kê/lịch sử nhưng bỏ thông tin nhận diện | Không tự đủ cho mọi quy định; phải kiểm chứng dữ liệu còn có thể nhận diện không |
+| Hard delete | Real data removal per policy, no source profile kept | Dangling references, cache/snapshot cleanup |
+| Soft delete | Need technical history or controlled recovery | Must filter every read path, govern PII |
+| Minimal business tombstone | Need lifecycle reconciliation without full Customer | Extra records and retention rules |
+| Anonymization | Keep stats/history while stripping identifiers | Not automatically sufficient for every law; test re-identification risk |
 
-Không dùng soft delete như cách lách chính sách hủy dữ liệu. Ngược lại, không hard delete mù quáng một entity mà nhiều giao dịch đang phụ thuộc nếu business cần cơ chế đối soát hoặc lịch sử.
+Never use soft delete to evade data-erasure mandates. Conversely, do not blindly hard-delete an entity depended upon by live transactions if the business needs audit trails or history.
 
-## 6. `INNER JOIN` khi phía liên kết không tồn tại
+## 6. `INNER JOIN` When the Linked Side Does Not Exist
 
-Tìm Order kèm Customer theo document ID:
+Fetching Orders with Customer by document ID:
 
 ```sql
 SELECT META(o).id AS orderId,
@@ -269,11 +269,11 @@ JOIN `commerce`.`crm`.`customers` AS c
 WHERE o.tenantId = "TENANT-A";
 ```
 
-`JOIN` ở đây là inner lookup join: khi không có Customer khớp `o.customerId`, Order có thể **bị loại khỏi kết quả**.
+Here `JOIN` is an inner lookup join: when no Customer matches `o.customerId`, the Order **drops out of the result**.
 
-Đây là lựa chọn có thể đúng với báo cáo “chỉ các Order có Customer hiện tồn tại”, nhưng thường **sai** với màn hình danh sách tất cả giao dịch đã thanh toán. Một Order hợp lệ không nên bị xóa khỏi báo cáo doanh thu chỉ vì Customer hết TTL.
+This may fit a report asking for "only Orders with existing Customers," yet is usually **wrong** for a list of all paid transactions. A valid Order should not vanish from revenue reports simply because its Customer expired via TTL.
 
-### 6.1. Mẫu lỗi: một trang “20 Order” bỗng thiếu giao dịch
+### 6.1. Failure Pattern: A "20 Orders" Page Suddenly Loses Transactions
 
 ```sql
 SELECT META(o).id AS orderId, c.displayName
@@ -286,17 +286,17 @@ ORDER BY o.createdAt DESC
 LIMIT 20;
 ```
 
-Nếu một số Customer đã hết hạn, trang này không nhất thiết phản ánh **20 Order mới nhất**. Ngoài vấn đề thiếu Customer, `LIMIT` ở cuối xử lý kết quả join, không có hợp đồng tự động “trang 20 Order gốc trước khi enrich”.
+If some Customers expired, this page no longer guarantees **the 20 newest Orders**. Beyond missing Customers, trailing `LIMIT` operates on join output—not an automatic "page of 20 base Orders before enrichment."
 
-Nếu nhu cầu là “20 Order gần nhất, Customer có thể vắng”, cần chọn **đơn vị parent** và outer join hoặc hai bước query rõ ràng.
+When the requirement is "20 newest Orders, Customer optional," paginate at the **parent level** with an outer join or an explicit two-step query.
 
-### 6.2. Đúng ngữ nghĩa phải được xác định trước tối ưu
+### 6.2. Establish Semantic Correctness Before Optimizing
 
-Đừng tạo thêm index để “giảm số Order mất” khi nguyên nhân là **inner join loại hàng không match**. Chỉ mục giúp tìm dữ liệu nhanh hơn; nó không tạo lại Customer đã xóa và không thay đổi chính sách dữ liệu.
+Never add indexes to "reduce missing Orders" when the real cause is an **inner join dropping unmatched rows**. Indexes speed up data access; they do not resurrect deleted Customers or rewrite data policies.
 
-## 7. `LEFT JOIN`: giữ Order nhưng xử lý đúng dữ liệu thiếu
+## 7. `LEFT JOIN`: Preserving Orders While Properly Handling Missing Data
 
-### 7.1. Lookup left join theo document ID
+### 7.1. Lookup Left Join by Document ID
 
 ```sql
 SELECT META(o).id AS orderId,
@@ -313,18 +313,18 @@ ORDER BY o.createdAt DESC
 LIMIT 20;
 ```
 
-`LEFT JOIN` giữ Order dù không có Customer match. Khi phía `c` vắng, projection `c.displayName` có thể là `MISSING` và **không xuất hiện trong JSON row**, khác với field có giá trị `null` tường minh. DTO Java cần xử lý cả hai trường hợp.
+`LEFT JOIN` preserves the Order even without a Customer match. When `c` is missing, projecting `c.displayName` evaluates to `MISSING` and **is omitted from the result JSON object**, unlike an explicit `null` field. Java DTOs must handle both.
 
-### 7.2. Fallback bằng snapshot
+### 7.2. Falling Back to Snapshots
 
-Nếu chính sách cho phép dùng tên đã chụp tại thời điểm mua:
+If policy permits using the name captured at purchase time:
 
 ```sql
 SELECT META(o).id AS orderId,
        IFMISSINGORNULL(
            c.displayName,
            o.customerNameAtPurchase,
-           "Khach hang khong con ho so"
+           "Customer profile unavailable"
        ) AS customerName
 FROM `commerce`.`sales`.`orders` AS o
 LEFT JOIN `commerce`.`crm`.`customers` AS c
@@ -332,17 +332,17 @@ LEFT JOIN `commerce`.`crm`.`customers` AS c
 WHERE o.tenantId = "TENANT-A";
 ```
 
-`IFMISSINGORNULL` minh họa fallback khi field vắng hoặc `NULL`. **Không tự dùng snapshot chứa PII** nếu retention/consent không cho phép; nếu có yêu cầu xóa thông tin nhận diện, phải dùng mã hóa/ẩn danh hoặc thông báo trung tính theo policy.
+`IFMISSINGORNULL` illustrates fallback when fields are missing or `NULL`. **Never use snapshots containing PII** if retention or consent forbids it; when identifiers must be erased, use anonymization or neutral policy messages.
 
-### 7.3. Fallback không xác định nguyên nhân vắng mặt
+### 7.3. Fallbacks Do Not Identify the Cause of Absence
 
-Kết quả `customerName = "Khach hang khong con ho so"` chỉ là **cách hiển thị**. Không nên kết luận chính xác Customer “đã xóa” hoặc “đã hết hạn”. Muốn phân biệt, cần audit/sự kiện vòng đời có thể tin cậy.
+Returning `customerName = "Customer profile unavailable"` is strictly a **display policy**. Never deduce from it whether the Customer was "deleted" or "expired." Distinguishing causes requires reliable audit or lifecycle events.
 
-### 7.4. `LEFT JOIN` không tự bảo vệ tenant
+### 7.4. `LEFT JOIN` Does Not Automatically Enforce Tenant Isolation
 
-Trong lookup `ON KEYS`, nếu `o.customerId` trỏ đến document thuộc tenant B, phép join vẫn có thể tìm ID đó theo quyền truy cập của Query Service. Vì vậy chỉ trả tên khi đã kiểm tra cùng tenant và authorization.
+In an `ON KEYS` lookup, if `o.customerId` points to a Tenant B document, the Query Service can still resolve that ID if its credentials permit. Only project names after checking tenant match and authorization.
 
-Một projection phòng vệ bổ sung:
+An extra defensive projection:
 
 ```sql
 SELECT META(o).id AS orderId,
@@ -358,13 +358,13 @@ LEFT JOIN `commerce`.`crm`.`customers` AS c
 WHERE o.tenantId = $tenantId;
 ```
 
-Đây là **lọc ở projection theo dữ liệu**, không thay thế quyền RBAC hoặc policy service; trường `deleted` phải được chuẩn hóa ở schema. Nếu caller không có quyền đọc collection Customer ở mức Couchbase, truy vấn có thể **thất bại do quyền**, chứ không tự trả hàng với `NULL`.
+This is **data-level projection filtering**, not a replacement for RBAC or policy services; `deleted` must also be normalized in the schema. If the caller lacks Couchbase read permissions on the Customer collection, the query may **fail on authorization** rather than returning rows with `NULL`.
 
-## 8. ANSI `LEFT JOIN` và bẫy `ON`/`WHERE` khi xóa mềm
+## 8. ANSI `LEFT JOIN` and the `ON`/`WHERE` Trap with Soft Deletes
 
-Giả sử Order chỉ có `customerCode`; Customer có thể bị xóa mềm.
+Suppose Order only holds `customerCode`, and Customers can be soft-deleted.
 
-**Giữ Order; chỉ ghép Customer active:**
+**Keep Order; match only active Customers:**
 
 ```sql
 SELECT META(o).id AS orderId,
@@ -378,9 +378,9 @@ LEFT JOIN `commerce`.`crm`.`customers` AS c
 WHERE o.tenantId = "TENANT-A";
 ```
 
-Điều kiện `c.deleted = FALSE` ở `ON` xác định match hợp lệ. Order không có Customer, hoặc chỉ có Customer bị xóa mềm, vẫn có thể được giữ ở bên trái.
+Placing `c.deleted = FALSE` in `ON` defines valid matches. Orders without a Customer, or whose Customer is soft-deleted, still survive on the left side.
 
-**Câu có ngữ nghĩa khác:**
+**Query with different semantics:**
 
 ```sql
 SELECT META(o).id AS orderId,
@@ -393,17 +393,17 @@ WHERE o.tenantId = "TENANT-A"
   AND c.deleted = FALSE;
 ```
 
-Khi `c` không tồn tại, bộ lọc `c.deleted = FALSE` trong `WHERE` thường không thỏa và có thể **loại luôn Order**. Bởi vậy “đã dùng `LEFT JOIN`” chưa đủ để giữ parent nếu predicate phía phải nằm sai chỗ.
+When `c` does not exist, `c.deleted = FALSE` in `WHERE` fails and **filters out the Order**. Simply writing `LEFT JOIN` is not enough to preserve parents if right-side predicates sit in the wrong clause.
 
-### 8.1. Field `deleted` vắng trong dữ liệu legacy
+### 8.1. Missing `deleted` Field in Legacy Data
 
-`c.deleted = FALSE` **không nhất thiết** đúng với Customer chưa từng được gắn field `deleted`. Nếu convention hiện tại là “thiếu `deleted` nghĩa là chưa xóa”, phải định nghĩa/chuẩn hóa dữ liệu hoặc sử dụng biểu thức fallback tương thích SQL++ rồi kiểm tra khả năng dùng index.
+`c.deleted = FALSE` **does not necessarily match** Customers that never had a `deleted` field set. If the convention is "missing `deleted` means active," normalize the data or use SQL++-compatible fallback predicates and check index compatibility.
 
-Không tùy tiện chuyển tất cả `MISSING` thành active nếu dữ liệu legacy có thể không đáng tin cậy. Quyết định cần phù hợp chính sách nghiệp vụ và bảo mật.
+Never blindly treat every `MISSING` as active if legacy records may be untrustworthy. Decisions must align with domain and security rules.
 
-### 8.2. Index partial cho Customer chưa xóa
+### 8.2. Partial Indexes for Non-Deleted Customers
 
-Một ứng viên:
+Candidate:
 
 ```sql
 CREATE INDEX ix_customers_active_tenant_code
@@ -414,15 +414,15 @@ ON `commerce`.`crm`.`customers`(
 WHERE `deleted` = FALSE;
 ```
 
-Chỉ mục này chỉ bao gồm Customer có `deleted = FALSE`. Nó có thể hữu ích với một số truy vấn chỉ cần Customer active khi predicate tương thích, nhưng **không đầy đủ cho query cần cả Customer bị xóa mềm**. Khả năng optimizer dùng partial index trong outer join phụ thuộc query và phiên bản; cần `EXPLAIN`.
+This index includes only Customers where `deleted = FALSE`. It helps queries targeting active Customers when predicates match, yet **is incomplete for queries also needing soft-deleted Customers**. Whether the optimizer uses a partial index inside an outer join depends on query structure and server version; check `EXPLAIN`.
 
-Không dùng index như một unique constraint; hai Customer active cùng tenant/code vẫn có thể trùng match.
+Never treat an index as a unique constraint; two active Customers sharing tenant/code will still produce duplicate matches.
 
-## 9. `NEST`, `UNNEST` và mảng rỗng: không đồng nghĩa document đã bị xóa
+## 9. `NEST`, `UNNEST`, and Empty Arrays: Not Proof of Deleted Documents
 
-### 9.1. `NEST` gom document liên quan thành mảng
+### 9.1. `NEST` Gathers Related Documents into an Array
 
-Giả sử một Wishlist có `productIds`:
+Suppose a Wishlist holds `productIds`:
 
 ```json
 {
@@ -434,7 +434,7 @@ Giả sử một Wishlist có `productIds`:
 }
 ```
 
-Truy vấn trên các collection tương ứng trong scope catalog:
+Query across the catalog collections:
 
 ```sql
 SELECT META(w).id AS wishlistId,
@@ -445,17 +445,17 @@ LEFT NEST `commerce`.`catalog`.`products` AS p
 WHERE w.tenantId = "TENANT-A";
 ```
 
-`LEFT NEST` giữ Wishlist ngay cả khi không có Product match và biểu diễn kết quả Product thành mảng. Nếu một ID Product không còn tồn tại, kết quả mảng không tự mang một object thay thế cho ID đó.
+`LEFT NEST` preserves the Wishlist even with zero matching Products and outputs matched Products as an array. If a referenced Product ID no longer exists, the output array does not synthesize a placeholder object for it.
 
-Hệ quả:
+Consequences:
 
-- Không thể chỉ đếm `products.length` để suy ra `productIds` có bao nhiêu phần tử **đang hợp lệ** nếu có duplicate/reference chết.
-- Không được mặc định thứ tự `products` trùng thứ tự `productIds`.
-- Muốn hiển thị từng mục wishlist kể cả mục đã bị xóa, cần giữ danh sách ID nguồn và xác định cách gắn trạng thái “không khả dụng”.
+- You cannot rely on `products.length` to tell how many `productIds` are **still valid** if duplicates or dead references exist.
+- Never assume `products` order matches `productIds` order.
+- To display every wishlist slot including deleted items, retain the source ID list and explicitly mark missing items "unavailable."
 
-### 9.2. `UNNEST` mở dữ liệu nhúng, không tra Product tự động
+### 9.2. `UNNEST` Expands Embedded Data Without Looking Up Products
 
-Nếu Order có `items` nhúng:
+When Order embeds `items`:
 
 ```sql
 SELECT META(o).id AS orderId, i.sku, i.quantity
@@ -464,9 +464,9 @@ UNNEST o.items AS i
 WHERE o.tenantId = "TENANT-A";
 ```
 
-`UNNEST` trải các item nằm trong **chính Order**. Nó không tra Product ở catalog; vì vậy Product bị xóa **không** tự làm item snapshot biến mất.
+`UNNEST` expands items stored inside **the Order itself**. It does not query the catalog's Products collection; deleting a Product **does not** cause item snapshots to vanish.
 
-Ngược lại, nếu `items` là `[]` hoặc thiếu field, inner `UNNEST` có thể loại Order khỏi kết quả theo cardinality mảng. Để giữ Order không có item:
+Conversely, if `items` is `[]` or missing, inner `UNNEST` drops the Order due to array cardinality. To preserve Orders with no items:
 
 ```sql
 SELECT META(o).id AS orderId, i.sku
@@ -475,52 +475,52 @@ LEFT UNNEST o.items AS i
 WHERE o.tenantId = "TENANT-A";
 ```
 
-**Mảng rỗng trong một document còn tồn tại** khác với **document được tham chiếu đã bị xóa**. Hai tình huống cần test riêng.
+**An empty array inside an existing document** is completely different from **a referenced document having been deleted**. Test both cases separately.
 
-## 10. Thiết kế hợp đồng tham chiếu: required, optional, historical
+## 10. Designing Reference Contracts: Required, Optional, Historical
 
-Không phải mọi reference phải còn tồn tại mãi. Thiết kế rõ **vai trò** của mỗi quan hệ:
+Not every reference must live forever. Explicitly classify **the role** of each link:
 
-| Quan hệ | Ý nghĩa | Khi đích không còn |
+| Relationship | Meaning | When Target Is Gone |
 | --- | --- | --- |
-| Order → Customer hiện hành | Bổ sung tên/trạng thái CRM | Có thể trả `null`/fallback snapshot, giữ Order |
-| Order → Product snapshot | Giá/tên **tại lúc mua** | Giữ snapshot, không phụ thuộc catalog hiện hành |
-| Shipment → Order | Tham chiếu giao dịch nguồn | Thường là bất biến nghiệp vụ cần đối soát nếu mất |
-| Session → User | Quan hệ ngắn hạn mang quyền | Thường phải từ chối nếu User không còn hợp lệ |
-| Wishlist → Product | Mục quan tâm tùy chọn | Có thể hiển thị unavailable/dọn reference theo policy |
-| Audit event → Aggregate ID | Bằng chứng lịch sử | Có thể giữ ID đã được ẩn danh theo retention |
+| Order → Live Customer | Enrich current CRM name/status | Return `null`/snapshot fallback, keep Order |
+| Order → Product snapshot | Price/name **at purchase time** | Keep snapshot independent of live catalog |
+| Shipment → Order | Link to source transaction | Usually a domain invariant needing reconciliation if lost |
+| Session → User | Short-lived permission link | Must usually deny access if User is invalid |
+| Wishlist → Product | Optional item of interest | Show unavailable or prune reference per policy |
+| Audit event → Aggregate ID | Historical evidence | Retain anonymized ID per retention rules |
 
-### 10.1. Required không đồng nghĩa tự động có khóa ngoại
+### 10.1. Required Does Not Imply an Automatic Foreign Key
 
-Một field `orderId` được đánh dấu bắt buộc trong Java validation chỉ kiểm tra **trường có giá trị**, không bảo đảm document Order đích tồn tại.
+Marking `orderId` required in Java bean validation checks only **that the field has a value**, not that the target Order document exists.
 
-Nếu business quy định Shipment **không được tạo khi Order không tồn tại**, service phải xác thực Order và xử lý cuộc đua xóa/ghi bằng thiết kế giao dịch/trạng thái phù hợp. Validation riêng trước khi insert có thể vẫn gặp race nếu Order bị xóa ngay sau khi check.
+If domain rules forbid creating a Shipment unless the Order exists, the service must verify the Order and handle delete/write races via transactions or state controls. Pre-insert checks alone still suffer races if the Order is deleted right after validation.
 
-### 10.2. Optional reference phải có contract DTO
+### 10.2. Optional References Need an Explicit DTO Contract
 
-Ví dụ:
+Example:
 
 ```json
 {
   "orderId": "order::TENANT-A::1001",
   "orderNumber": "ORD-1001",
   "customer": null,
-  "customerDisplayName": "Khach hang khong con ho so",
+  "customerDisplayName": "Customer profile unavailable",
   "customerResolution": "NOT_FOUND"
 }
 ```
 
-Trường `customerResolution` chỉ là ví dụ hợp đồng nội bộ/API khi được phép công khai. Không cung cấp thông tin tiết lộ trạng thái nhạy cảm của Customer cho caller không có quyền.
+`customerResolution` illustrates an internal or policy-approved API contract field. Never leak sensitive Customer status details to unauthorized callers.
 
-### 10.3. Historical snapshot phải định nghĩa rõ bất biến
+### 10.3. Historical Snapshots Must Define Clear Invariants
 
-`customerNameAtPurchase` và `unitPriceAtPurchase` là giá trị đã chốt. Chúng có thể cần tồn tại ngay cả khi Customer/Product hiện hành bị xóa, miễn retention cho phép.
+`customerNameAtPurchase` and `unitPriceAtPurchase` are locked-in facts. They may need to survive Customer/Product deletion as long as retention rules permit.
 
-Đừng lấy `Product.currentPrice` qua JOIN để dựng lại hóa đơn cũ. Nếu thông tin lịch sử bắt buộc xóa/ẩn danh, phải có chính sách lưu trữ/sao lưu riêng thay vì mặc định “snapshot luôn giữ vĩnh viễn”.
+Never JOIN `Product.currentPrice` to reconstruct old invoices. If historical details must be erased or anonymized, apply dedicated archive/retention rules rather than assuming "snapshots live forever."
 
-## 11. Spring Data entity mapping: ID tham chiếu không tự được kiểm chứng
+## 11. Spring Data Entity Mapping: Reference IDs Are Not Self-Validating
 
-Ví dụ entity:
+Example entity:
 
 ```java
 import java.time.Instant;
@@ -551,13 +551,13 @@ public class SalesOrder {
     private Instant createdAt;
     private List<OrderItem> items;
 
-    // Constructor, getters và setters được lược bỏ.
+    // Constructors, getters, and setters omitted.
 }
 ```
 
-`@Id` định danh document Order. `@Version` hỗ trợ optimistic locking theo khả năng của Spring Data Couchbase đang dùng. Field `customerId` là chuỗi thông thường trong JSON, không có auto foreign-key validation hoặc cascade khi `repository.save(order)`.
+`@Id` identifies the Order document. `@Version` enables optimistic locking as supported by your Spring Data Couchbase version. `customerId` is an ordinary JSON string with no automatic foreign-key validation or cascades on `repository.save(order)`.
 
-Một entity Customer:
+Customer entity:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -577,13 +577,13 @@ public class Customer {
     private String displayName;
     private boolean deleted;
 
-    // Constructor, getters và setters được lược bỏ.
+    // Constructors, getters, and setters omitted.
 }
 ```
 
-Bucket `commerce` phải được cấu hình trong operations/runtime. `@Scope("crm")` và `@Collection("customers")` không tự xác nhận permission hoặc TTL phù hợp với Order.
+The `commerce` bucket must be configured in runtime operations. `@Scope("crm")` and `@Collection("customers")` do not automatically guarantee matching permissions or TTL alignment with Orders.
 
-### 11.1. Repository `findById` và `Optional.empty()`
+### 11.1. Repository `findById` and `Optional.empty()`
 
 ```java
 import org.springframework.data.couchbase.repository.CouchbaseRepository;
@@ -593,13 +593,13 @@ public interface CustomerRepository
 }
 ```
 
-`customerRepository.findById(id)` trả `Optional.empty()` khi repository không tìm thấy entity theo hành vi được hỗ trợ. Nhưng khi gặp timeout, lỗi xác thực, lỗi ánh xạ hoặc KV Service không khả dụng, không nên tự bắt mọi exception rồi đổi sang `Optional.empty()`.
+`customerRepository.findById(id)` returns `Optional.empty()` when the entity is absent per supported semantics. However, on timeouts, auth errors, mapping errors, or KV Service outages, never swallow every exception and turn it into `Optional.empty()`.
 
-**Nguyên tắc:** Một lookup không có kết quả hợp lệ là trạng thái dữ liệu có thể xử lý; một lỗi hạ tầng cần đi theo đường lỗi/retry/observability riêng.
+**Principle:** A lookup with no matching record is a handleable data state; an infrastructure failure must flow through error, retry, and observability paths.
 
-## 12. Lookup KV và cách xử lý `NOT_FOUND` đúng lớp
+## 12. KV Lookups and Handling `NOT_FOUND` at the Right Layer
 
-Ví dụ Java SDK 3.x, chỉ bắt đúng loại exception document không tồn tại:
+Java SDK 3.x example catching only the missing-document exception:
 
 ```java
 import java.util.Optional;
@@ -627,7 +627,7 @@ public final class CustomerLookup {
 
             if (!expectedTenant.equals(
                     body.getString("tenantId"))) {
-                // Đây là lỗi ranh giới quyền/dữ liệu.
+                // Permission/data-boundary violation.
                 throw new SecurityException(
                     "Customer not available for tenant"
                 );
@@ -646,29 +646,29 @@ public final class CustomerLookup {
 }
 ```
 
-Đoạn code giả định `customers` là Collection đã xác định đúng bucket/scope; `expectedTenant` lấy từ context đáng tin cậy. Đây là minh họa xử lý lookup đơn lẻ:
+This assumes `customers` is a Collection pointing to the right bucket/scope and `expectedTenant` comes from a trusted context. Notice:
 
-- **Chỉ** `DocumentNotFoundException` được quy thành kết quả không tìm thấy.
-- `SecurityException` được cố ý để khác với dữ liệu vắng và nên được ánh xạ qua policy/service.
-- Timeout, lỗi quyền SDK, lỗi mạng và các exception khác **không** bị nuốt.
-- Không suy từ `Optional.empty()` rằng Customer đã hết TTL hay bị hard delete.
-- Trong dự án thật có thể dùng enum resolution thay vì `Optional` để phân biệt `NOT_REFERENCED` và `INACTIVE`.
+- **Only** `DocumentNotFoundException` maps to not found.
+- `SecurityException` stays distinct from missing data so policy/service layers handle it properly.
+- Timeouts, SDK auth errors, network errors, and other exceptions are **not** swallowed.
+- Never infer from `Optional.empty()` that the Customer expired or was hard-deleted.
+- Production code may return a resolution enum instead of `Optional` to distinguish `NOT_REFERENCED` from `INACTIVE`.
 
-Nếu Customer chứa PII, không trả nguyên `JsonObject` ra API; chọn DTO chỉ gồm field caller được quyền xem.
+If Customer holds PII, never return the raw `JsonObject` from an API; project into a DTO containing only authorized fields.
 
-### 12.1. Lỗi quyền không phải “không có Customer”
+### 12.1. Permission Errors Are Not "Missing Customer"
 
-Couchbase RBAC có thể từ chối một câu query/GET nếu identity ứng dụng không có quyền trên collection. Điều đó không phải bằng chứng Customer không tồn tại. Đồng thời, authorization cấp ứng dụng có thể cấm hiển thị Customer dù service account có quyền đọc hạ tầng. Cần phân tách cả hai lớp.
+Couchbase RBAC rejects a query/GET when the app identity lacks collection permissions—that is not proof the Customer does not exist. Meanwhile, app-level authorization may block viewing a Customer even when the service account can read the collection. Keep both layers separate.
 
-### 12.2. Tránh retry vô hạn khi thiếu dữ liệu thật
+### 12.2. Avoid Infinite Retries on Truly Missing Data
 
-Với `NOT_FOUND` đã xác thực, việc retry liên tục không tự tạo lại Customer. Có thể retry có giới hạn nếu nghiệp vụ biết đang có replication/eventual propagation hoặc race hợp lệ và có SLA rõ; còn đối với hard delete/TTL, nên chọn fallback hoặc quy trình đối soát.
+For confirmed `NOT_FOUND`, blind retries will not materialize a Customer. Bounded retries may help when the domain expects brief propagation lag or valid creation races within SLAs; for hard deletes or TTL, use fallbacks or reconciliation.
 
-Đừng retry lỗi quyền. Với timeout hoặc lỗi tạm thời, retry phải có backoff, deadline và giới hạn concurrency để tránh khuếch đại tải.
+Never retry permission errors. For timeouts or transient failures, apply backoff, deadlines, and concurrency caps to avoid amplifying load.
 
-## 13. `@N1qlJoin` và liên kết vắng trong mapping Java
+## 13. `@N1qlJoin` and Missing Links in Java Mapping
 
-Trong các phiên bản Spring Data Couchbase hỗ trợ, annotation:
+In supporting Spring Data Couchbase versions, the annotation:
 
 ```java
 import org.springframework.data.couchbase.core.query.FetchType;
@@ -682,40 +682,40 @@ import org.springframework.data.couchbase.core.query.N1qlJoin;
 private Customer customer;
 ```
 
-giúp khai báo association theo các field `lks` và `rks`. Tuy nhiên:
+declares an association using `lks` and `rks`. However:
 
-1. `@N1qlJoin` không bảo đảm Customer tồn tại, cũng không tạo foreign key.
-2. Field `Customer customer` không chứng minh kết quả join chỉ có một document. Nếu cặp business key bị trùng, cần xử lý dữ liệu trùng.
-3. Với `IMMEDIATE`, associated entity có thể được tải trong quá trình tải parent; với `LAZY`, vấn đề có thể chỉ phát lộ khi truy cập getter.
-4. Hành vi khi không match (null, empty association, mapping/proxy) **cần kiểm thử theo phiên bản và đường truy cập**; không khẳng định mọi mapping đều trả đúng một dạng.
-5. `where` trong annotation không thể được xem là hoán đổi vô điều kiện với `on` của outer join; cần quan sát generated SQL++.
+1. `@N1qlJoin` guarantees neither Customer existence nor foreign keys.
+2. A single `Customer customer` field does not prove only one document matches; duplicate business keys must be handled.
+3. With `IMMEDIATE`, related entities may load alongside the parent; with `LAZY`, failures may surface only when getters are accessed.
+4. Behavior on zero matches (`null`, empty collections, mapping/proxies) **must be tested on your version and access path**; never assume every mapping returns identical shapes.
+5. `where` on the annotation cannot be treated as blindly equivalent to `on` in an outer join; inspect generated SQL++.
 
-### 13.1. Lazy loading có thể che việc reference bị hỏng
+### 13.1. Lazy Loading Can Mask Broken References
 
 ```java
 SalesOrder order = repository.findById(orderId).orElseThrow();
 
-// Có thể chưa tải Customer nếu association là LAZY.
+// Customer may not be loaded yet if the association is LAZY.
 String status = order.getStatus();
 
-// Đây có thể là lúc association được thực sự truy cập.
+// This may be when the association is actually accessed.
 Customer customer = order.getCustomer();
 ```
 
-Không kết luận “đọc Order thành công = quan hệ hợp lệ”. Một mapper DTO, serializer hoặc log gọi getter cũng có thể kích hoạt việc giải quyết liên kết muộn.
+Never conclude "reading the Order succeeded = all links are valid." A DTO mapper, serializer, or logger calling getters can trigger deferred resolution.
 
-### 13.2. Không cho phép lỗi “không tìm thấy” bị che thành danh sách rỗng
+### 13.2. Never Let "Not Found" Hide Behind an Empty List
 
-Với `List<Shipment> shipments`, mảng rỗng có thể có hai nghĩa:
+For `List<Shipment> shipments`, an empty list has two possible meanings:
 
-- Order hợp lệ, **chưa có Shipment**.
-- Những Shipment từng được tham chiếu nay đã xóa/hết TTL hoặc query đã lọc chúng đi.
+- Valid Order with **zero Shipments created yet**.
+- Previously linked Shipments were deleted, expired via TTL, or filtered out by the query.
 
-Nếu nghiệp vụ cần phân biệt “chưa từng giao” với “lịch sử giao đã bị xóa”, cần event/audit hoặc trạng thái ở Order, không chỉ dựa vào kích thước association list.
+If the domain must distinguish "never shipped" from "shipping records purged," track explicit events, audits, or Order states rather than relying on association list length.
 
-## 14. Reactive repository: empty result khác với failure signal
+## 14. Reactive Repositories: Empty Signals vs. Failure Signals
 
-Reactive API giúp biểu đạt sự vắng mặt bằng `Mono.empty()`/`Flux.empty()` theo method, nhưng không nên biến mọi exception thành empty:
+Reactive APIs represent absence via `Mono.empty()`/`Flux.empty()`, yet exceptions must never all collapse into empty:
 
 ```java
 import java.util.Optional;
@@ -731,58 +731,58 @@ public Mono<Optional<Customer>> lookupCustomer(
 }
 ```
 
-`ReactiveCustomerRepository` là repository reactive của ứng dụng. Minh họa cho thấy **empty completion** được chuyển thành một giá trị Optional trống; **error signal** vẫn lan truyền.
+`ReactiveCustomerRepository` is the app's reactive repository. Here **empty completion** maps to an empty `Optional`, while **error signals** still propagate.
 
-Ngược lại, mẫu:
+By contrast, this pattern:
 
 ```java
-// Không nên nuốt mọi lỗi hạ tầng thành "không có Customer".
+// Never swallow all infrastructure errors as "Customer does not exist".
 return repository.findById(customerId)
     .onErrorResume(error -> Mono.empty());
 ```
 
-có thể làm timeout, lỗi RBAC hoặc lỗi ánh xạ bị trình bày như dữ liệu không tồn tại. Nếu cần fallback ở reactive, chỉ xử lý loại lỗi đã phân loại và ghi nhận telemetry phù hợp, không làm mất tín hiệu lỗi.
+disguises timeouts, RBAC denials, and mapping bugs as missing data. If reactive fallbacks are required, catch only classified exceptions and record telemetry without erasing error signals.
 
-### 14.1. Missing relation và N+1
+### 14.1. Missing Relations and N+1
 
-Đọc trang 50 Order rồi gọi `findById` Customer cho từng Order có thể tạo 50 KV GET, bao gồm GET tới ID đã chết. Reactive `flatMap` giúp điều phối đồng thời nhưng không tự loại bỏ N+1 hoặc cache âm.
+Reading 50 Orders and calling `findById` for each Customer emits 50 KV GETs, including GETs for dead IDs. Reactive `flatMap` schedules concurrency without removing N+1 or negative caching needs.
 
-Khi muốn giảm truy cập lặp:
+To cut redundant calls:
 
-- Khử trùng lặp Customer ID trong **phạm vi trang/request**.
-- Không gửi GET cho ID trống.
-- Dùng batch/lookup JOIN hoặc read model khi phù hợp.
-- Giới hạn concurrency để tránh bão request vào KV Service.
-- Không cache `NOT_FOUND` vô hạn: Customer có thể được tạo sau hoặc quyền thay đổi.
+- Deduplicate Customer IDs per **page/request scope**.
+- Skip GETs for blank IDs.
+- Use batch/lookup JOINs or read models where fitting.
+- Bound concurrency to avoid overwhelming the KV Service.
+- Never cache `NOT_FOUND` forever: Customers may be created later or permissions may change.
 
-## 15. Hợp đồng API: 404, 410, 403, 409 hay 200?
+## 15. API Contracts: 404, 410, 403, 409, or 200?
 
-Cách trả HTTP phụ thuộc **tài nguyên chính đang được yêu cầu** và policy:
+HTTP responses depend on **the primary requested resource** and business policy:
 
-| Tình huống | Phương án thường hợp lý | Không nên làm |
+| Scenario | Usually Appropriate | Avoid |
 | --- | --- | --- |
-| `GET /orders/{id}` nhưng Order không tồn tại | `404 Not Found`, hoặc che tồn tại theo policy | Trả `200` giả chỉ vì Customer khác còn |
-| Order còn, Customer tùy chọn không tìm được | `200` với Customer `null`/fallback | Biến Order hợp lệ thành `404` mặc định |
-| Customer có tombstone đáng tin và API đã định nghĩa “đã xóa” | Có thể `410 Gone` | Gán `410` chỉ vì KV `NOT_FOUND` |
-| Caller không có quyền xem Customer | `403` hoặc `404` theo chính sách chống rò sự tồn tại | Trả tên/ID nhạy cảm chỉ vì JOIN được |
-| Shipment bắt buộc phải có Order nhưng reference hỏng | `409 Conflict`/lỗi dữ liệu nội bộ/đối soát tùy endpoint | Tự tạo Order giả để qua validation |
-| KV/Query Service timeout hoặc không khả dụng | Lỗi hạ tầng phù hợp, có retry/backoff ở đúng lớp | Trả `null` và báo thành công như mọi thứ bình thường |
+| `GET /orders/{id}` when Order is missing | `404 Not Found`, or existence masking per policy | Returning fake `200` just because Customer exists |
+| Order exists, optional Customer missing | `200` with Customer `null`/fallback | Turning valid Order into `404` by default |
+| Customer has trusted tombstone and API defines "deleted" | Potentially `410 Gone` | Returning `410` solely from KV `NOT_FOUND` |
+| Caller lacks permission to view Customer | `403` or `404` per anti-enumeration policy | Returning sensitive names/IDs just because JOIN matched |
+| Shipment requires Order yet reference is broken | `409 Conflict` / internal data error / reconciliation | Fabricating fake Orders to pass validation |
+| KV/Query Service timeout or outage | Appropriate infrastructure error with bounded retries | Returning `null` with `200 OK` as if normal |
 
-Đây là **gợi ý thiết kế API**, không phải quy tắc HTTP bắt buộc cho mọi doanh nghiệp. Hợp đồng phải thống nhất giữa các endpoint và không tiết lộ trạng thái tài nguyên người gọi không được biết.
+These are **API design guidelines**, not universal mandates. Keep contracts consistent across endpoints and avoid leaking existence of unauthorized resources.
 
-### 15.1. Phân biệt “không được yêu cầu” với “không tìm thấy”
+### 15.1. Distinguish "Not Requested" from "Not Found"
 
-Trong GraphQL hoặc DTO theo projection, field Customer có thể không được lấy vì client **không yêu cầu field đó**. Không suy diễn `customer = null` trong kết quả projection là Customer đã bị xóa; cần phân biệt **field không được tải** và **đã tải nhưng không match** nếu nghiệp vụ quan trọng.
+In GraphQL or projection-based DTOs, Customer fields may be absent because the client **never requested them**. Never interpret `customer = null` in a partial projection as "Customer was deleted"; distinguish **not fetched** from **fetched and unmatched** when it matters.
 
-### 15.2. Trạng thái hiển thị phải không lừa dối
+### 15.2. Display States Must Not Mislead Users
 
-“Khách hàng đã xóa” là khẳng định lịch sử. Nếu chỉ biết lookup không tìm thấy, thông điệp “Thông tin khách hàng không khả dụng” thường chính xác hơn. Một backend có audit log có thể hiển thị trạng thái cụ thể cho nhân viên đủ quyền.
+"Customer deleted" is a historical assertion. When only a lookup miss occurred, "Customer details unavailable" is far more accurate. Backends with audit logs can show finer status to authorized staff.
 
-## 16. Tính nhất quán: KV, GSI và nhiều thời điểm đọc
+## 16. Consistency: KV, GSI, and Multiple Read Timestamps
 
-### 16.1. KV GET theo ID và SQL++ theo index khác nhau
+### 16.1. KV GET by ID vs. Index-Backed SQL++
 
-`customerRepository.findById(customerId)` thường đi qua KV. Truy vấn:
+`customerRepository.findById(customerId)` uses KV. Query:
 
 ```sql
 SELECT META(c).id AS customerId
@@ -791,104 +791,104 @@ WHERE c.tenantId = "TENANT-A"
   AND c.customerCode = "C-42";
 ```
 
-có thể cần Global Secondary Index trên `(tenantId, customerCode)`. GSI được cập nhật bất đồng bộ từ KV mutations, nên đường SQL++ theo field có thể có độ mới khác với KV.
+typically needs a Global Secondary Index on `(tenantId, customerCode)`. GSIs update asynchronously from KV mutations, so attribute-based SQL++ has different freshness characteristics than KV.
 
-### 16.2. `NOT_BOUNDED` và `REQUEST_PLUS`
+### 16.2. `NOT_BOUNDED` vs. `REQUEST_PLUS`
 
-| Scan consistency | Ý nghĩa | Hạn chế |
+| Scan Consistency | Meaning | Trade-Off |
 | --- | --- | --- |
-| `NOT_BOUNDED` | Không yêu cầu chờ GSI bắt kịp thay đổi tại thời điểm query | Có thể tạm không thấy mutation mới |
-| `REQUEST_PLUS` | Yêu cầu chờ index bắt kịp các thay đổi liên quan trước query | Có thể tăng latency; không tạo transaction nghiệp vụ |
+| `NOT_BOUNDED` | Does not wait for GSIs to catch up at query time | May temporarily miss recent mutations |
+| `REQUEST_PLUS` | Waits for indexes to catch up before querying | Can raise latency; creates no business transaction |
 
-Nếu Customer vừa được tạo và lập tức dùng query theo `customerCode`, kết quả thiếu dưới `NOT_BOUNDED` **không tự chứng minh Customer chưa tồn tại**. Cần phân biệt lỗi độ mới index với dữ liệu thực sự mất.
+If a Customer was just created and immediately queried by `customerCode`, zero results under `NOT_BOUNDED` **do not prove the Customer is missing**. Separate index lag from truly missing data.
 
-### 16.3. Đọc ở nhiều thời điểm không phải snapshot nguyên tử
+### 16.3. Reads at Different Timestamps Are Not Atomic Snapshots
 
 ```text
-t0: Query lấy Order và customerId
-t1: Customer bị xóa
-t2: KV GET theo customerId -> NOT_FOUND
+t0: Query fetches Order and customerId
+t1: Customer is deleted
+t2: KV GET by customerId -> NOT_FOUND
 ```
 
-Hai thao tác này **không bảo đảm** cùng một ảnh chụp nghiệp vụ. Nếu yêu cầu đối soát tài chính cần snapshot giao dịch, hãy lưu dữ liệu lịch sử phù hợp hoặc thiết kế transaction/mô hình trạng thái phù hợp; `REQUEST_PLUS` không biến hai lượt đọc riêng thành một transaction.
+These two reads **do not guarantee** a shared business snapshot. When financial reconciliation requires point-in-time snapshots, store historical records or use transactions/state models; `REQUEST_PLUS` does not turn two separate reads into a transaction.
 
-### 16.4. Consistency không giải quyết lỗi quyền
+### 16.4. Consistency Does Not Fix Authorization Errors
 
-Một câu query bị từ chối vì RBAC không được “sửa” bằng tăng scan consistency. Một Customer khác tenant không được trở thành hợp lệ chỉ vì query dùng `REQUEST_PLUS`.
+An RBAC-denied query is not "fixed" by raising scan consistency. A cross-tenant Customer does not become valid under `REQUEST_PLUS`.
 
-## 17. CAS và transaction: tham chiếu có thể gãy giữa bước kiểm tra và ghi
+## 17. CAS and Transactions: References Can Break Between Check and Write
 
-### 17.1. Race: validate rồi tạo Shipment
+### 17.1. Race: Validate Then Create Shipment
 
 ```text
-T1: Service A đọc Order, thấy tồn tại
-T2: Service B xóa Order
-T3: Service A ghi Shipment trỏ tới Order vừa xóa
+T1: Service A reads Order, sees it exists
+T2: Service B deletes Order
+T3: Service A writes Shipment pointing to the deleted Order
 ```
 
-Một câu kiểm tra tồn tại trước insert **không tự bảo đảm** quan hệ tại T3. Đây là lỗi *time-of-check to time-of-use*.
+Validating existence before inserting **does not guarantee** the link remains valid at T3—a classic *time-of-check to time-of-use* race.
 
-### 17.2. `@Version`/CAS không tạo foreign key
+### 17.2. `@Version`/CAS Does Not Create Foreign Keys
 
-CAS giúp phát hiện việc một document bị sửa kể từ lúc đọc. Nhưng:
+CAS detects whether a document changed since it was read. Yet:
 
-- CAS của Shipment không tự bảo vệ Order.
-- CAS của Order không tự bảo đảm Customer còn tồn tại.
-- Một update thành công với CAS không tự xác thực mọi ID tham chiếu bên trong JSON.
+- CAS on Shipment does not protect Order.
+- CAS on Order does not prove Customer still exists.
+- A CAS-checked update does not validate reference IDs embedded in JSON.
 
-Khi nhiều document phải thay đổi nguyên tử, cần dùng transaction được Couchbase/SDK hỗ trợ hoặc thiết kế state machine/saga với idempotency và compensation thích hợp.
+When multiple documents must mutate atomically, use supported Couchbase/SDK transactions or idempotent sagas/state machines with compensation.
 
-### 17.3. Trình tự ghi giảm rủi ro nhưng không thay transaction
+### 17.3. Write Ordering Reduces Risk Without Replacing Transactions
 
-Một luồng tạo Order và Shipment:
+An Order and Shipment creation flow:
 
-1. Tạo Order với ID xác định/idempotency key.
-2. Chỉ tạo Shipment khi Order đang ở trạng thái cho phép.
-3. Nếu business yêu cầu atomically tồn tại cả hai, dùng transaction hoặc cơ chế ghi thống nhất được hỗ trợ.
-4. Nếu chấp nhận eventual consistency, ghi trạng thái `PENDING` và một job đối soát.
-5. Chỉ công bố Order “sẵn sàng giao” khi các bước bắt buộc đã hoàn tất.
+1. Create Order with deterministic ID / idempotency key.
+2. Create Shipment only when Order is in an eligible state.
+3. If the business requires atomic co-existence, use supported transactions or unified write mechanisms.
+4. If eventual consistency is acceptable, record `PENDING` state with a reconciliation job.
+5. Publish Order as "ready to ship" only once required steps complete.
 
-Đừng gán mọi trường hợp dangled reference thành “lỗi Couchbase”: phần lớn đến từ **thiết kế vòng đời nhiều document** và xử lý failure giữa các bước.
+Stop blaming Couchbase for every dangling reference: most trace back to **multi-document lifecycle design** and partial-failure handling.
 
-### 17.4. Xóa đồng thời cần chính sách
+### 17.4. Concurrent Deletion Requires Policy
 
-Khi delete Customer, có thể có Order đang được tạo. Chính sách có thể:
+When deleting a Customer while Orders may be in flight, policies include:
 
-- Từ chối xóa khi còn quan hệ bắt buộc (*restrict*).
-- Xóa tham chiếu ở những nơi được phép (*detach*).
-- Xóa/đánh dấu liên quan theo saga, có checkpoint (*cascade có kiểm soát*).
-- Giữ snapshot/ID lịch sử đã ẩn danh (*archive*).
+- Reject deletion while required links remain (*restrict*).
+- Keep child while clearing/marking references (*detach*).
+- Checkpointed saga deletion/marking (*controlled cascade*).
+- Keep anonymized history/snapshots (*archive*).
 
-Không có lựa chọn nào được `@N1qlJoin` hoặc field `customerId` tự thực hiện.
+None of these happen automatically from `@N1qlJoin` or a `customerId` field.
 
-## 18. Chọn vòng đời liên kết: RESTRICT, DETACH, CASCADE, ARCHIVE
+## 18. Choosing a Link Lifecycle: RESTRICT, DETACH, CASCADE, ARCHIVE
 
-| Chính sách | Ý tưởng | Khi cần thận trọng |
+| Policy | Idea | Caution |
 | --- | --- | --- |
-| **RESTRICT** | Không cho xóa parent nếu còn child bắt buộc | Check trước delete có race; cần transaction/state |
-| **DETACH** | Giữ child nhưng gỡ reference hoặc đánh dấu unavailable | Không làm mất giá trị audit/history |
-| **CASCADE** | Xóa/mark child theo parent có kiểm soát | Không xóa nhầm dữ liệu có retention riêng |
-| **ARCHIVE/SNAPSHOT** | Giữ dữ liệu lịch sử cần thiết, bỏ liên kết tới nguồn hiện hành | PII, TTL, quyền và quy định lưu trữ |
+| **RESTRICT** | Block parent delete if required children exist | Pre-delete checks race; need transactions/state locks |
+| **DETACH** | Keep child, clear reference or mark unavailable | Preserve audit/history value |
+| **CASCADE** | Controlled delete/mark of children with parent | Avoid deleting records with independent retention |
+| **ARCHIVE / SNAPSHOT** | Retain necessary history, drop live link | PII, TTL, permissions, retention rules |
 
-### 18.1. Ví dụ xóa Customer sau khi Order đã thanh toán
+### 18.1. Example: Deleting a Customer After an Order Is Paid
 
-Nếu hóa đơn cần tồn tại nhưng hồ sơ CRM phải xóa:
+If invoices must survive while CRM profiles are purged:
 
-- Không hard delete Order chỉ vì Customer không còn.
-- Giữ `customerId` nếu policy cho phép audit liên kết vô danh, hoặc xóa/anonymize khi cần.
-- Dùng snapshot lịch sử đã được bảo vệ hoặc một tên hiển thị trung tính.
-- Xóa bản sao PII trong cache, read model và các nơi áp dụng retention.
-- Tránh JOIN Customer tại thời điểm hiển thị hóa đơn như nguồn dữ liệu lịch sử duy nhất.
+- Do not hard-delete the Order just because Customer is gone.
+- Keep `customerId` if policy allows anonymous link audits, or clear/anonymize it when required.
+- Use protected historical snapshots or a neutral display label.
+- Purge PII copies in caches, read models, and retention-scoped stores.
+- Avoid joining live Customer at invoice-render time as the sole source of historical data.
 
-### 18.2. Tham chiếu nhiều chiều
+### 18.2. Multi-Hop References
 
-Nếu Shipment trỏ Order và Order trỏ Customer, xóa Customer không nhất thiết kéo theo xóa Shipment. Phải xác định **đối tượng nào là aggregate root** và dữ liệu nào giữ nguyên vì nghĩa vụ nghiệp vụ độc lập.
+If Shipment points to Order and Order points to Customer, deleting Customer does not imply deleting Shipment. Identify **which entity is the aggregate root** and which records stay intact for independent compliance obligations.
 
-Thiết kế **theo vòng đời**, không theo mong muốn có một chuỗi cascade mặc định thuận tiện.
+Design **around lifecycles**, not around wishing for a convenient default cascade chain.
 
-## 19. Phát hiện dangling reference bằng SQL++
+## 19. Detecting Dangling References with SQL++
 
-### 19.1. Query tìm Order có customerId nhưng không còn Customer
+### 19.1. Query Finding Orders with `customerId` Whose Customer Is Missing
 
 ```sql
 SELECT META(o).id AS orderId,
@@ -906,12 +906,12 @@ ORDER BY o.createdAt DESC
 LIMIT 100;
 ```
 
-Ý nghĩa: tìm Order có ID tham chiếu nhưng **không có Customer match qua key lookup tại thời điểm query**. Query này **không xác định được** Customer là chưa tạo, hard-deleted hay expired. Một kết quả thiếu cũng cần được đối chiếu với quy định quyền/tenant và độ mới dữ liệu.
+Meaning: finds Orders carrying a reference ID that **has no matching Customer via key lookup at query time**. This query **cannot tell** whether the Customer was never created, hard-deleted, or expired. Missing results must also be checked against tenant/permission rules and data freshness.
 
-### 19.2. Phân biệt “không có ID” và “ID chết”
+### 19.2. Distinguish "No ID" from "Dead ID"
 
 ```sql
--- Order không khai báo customerId hoặc để null.
+-- Orders with missing or null customerId.
 SELECT META(o).id AS orderId
 FROM `commerce`.`sales`.`orders` AS o
 WHERE o.tenantId = $tenantId
@@ -921,9 +921,9 @@ WHERE o.tenantId = $tenantId
   );
 ```
 
-Không trộn thống kê **missing field** vào thống kê **dangling reference**. Hai trường hợp có thể cần remediation khác nhau: một bên bổ sung dữ liệu bắt buộc, bên kia đối soát vòng đời document đích.
+Do not lump **missing fields** into **dangling reference** counts. They need different remediation: backfilling required fields vs. reconciling target lifecycles.
 
-### 19.3. Query phát hiện soft delete
+### 19.3. Query Detecting Soft Deletes
 
 ```sql
 SELECT META(o).id AS orderId,
@@ -938,9 +938,9 @@ WHERE o.tenantId = $tenantId
 LIMIT 100;
 ```
 
-Khác anti-join, query này tìm Customer **vẫn tồn tại** nhưng mang trạng thái đã xóa mềm. Không trả các field này ra API công khai trừ khi policy cho phép.
+Unlike an anti-join, this locates Customers that **still exist** while marked soft-deleted. Never expose these fields on public APIs unless policy allows.
 
-### 19.4. Tìm reference sai tenant
+### 19.4. Finding Cross-Tenant References
 
 ```sql
 SELECT META(o).id AS orderId,
@@ -959,17 +959,17 @@ WHERE o.tenantId = $tenantId
 LIMIT 100;
 ```
 
-Query kiểm toán này có thể truy cập dữ liệu nhiều tenant và phải chạy bằng **job có thẩm quyền, môi trường kiểm soát và log đã giới hạn PII**, không phải endpoint nghiệp vụ dành cho người dùng thường.
+This audit query may inspect multi-tenant records and must run inside an **authorized job in a controlled environment with PII-scrubbed logs**, never as a general user endpoint.
 
-### 19.5. Không dùng anti-join quét toàn bộ production không giới hạn
+### 19.5. Never Run Unbounded Anti-Joins Across All of Production
 
-Muốn rà hàng triệu Order, cần index/phạm vi quét thích hợp, phân trang ổn định hoặc cursor/checkpoint, giới hạn tốc độ và theo dõi tải Query/Index Service. `LIMIT 100` **không có nghĩa** hệ thống sẽ không quét nhiều index entries: `EXPLAIN` mới cho biết đường scan và `ORDER BY`/filter có được đẩy xuống hiệu quả không.
+Scanning millions of Orders requires targeted indexes/ranges, stable pagination or checkpointed cursors, rate limits, and Query/Index Service monitoring. `LIMIT 100` **does not mean** the engine scans few index entries: inspect `EXPLAIN` to verify scan paths and `ORDER BY`/filter pushdown.
 
-## 20. Chỉ mục cho phát hiện và xử lý dữ liệu liên kết vắng
+## 20. Indexes for Detecting and Handling Absent Linked Data
 
-### 20.1. Index cho Order được rà soát
+### 20.1. Index for Scanned Orders
 
-Một ứng viên nếu job chạy theo tenant và thời gian:
+Candidate if the job iterates by tenant and timestamp:
 
 ```sql
 CREATE INDEX ix_orders_tenant_created
@@ -979,19 +979,19 @@ ON `commerce`.`sales`.`orders`(
 );
 ```
 
-Index giúp tìm Order theo phạm vi phù hợp. Nó không cần chứa `customerId` trong mọi trường hợp; Query Service có thể `Fetch` document Order để đọc field, tùy projection và plan.
+This bounds Order scans appropriately. It does not always need `customerId`; the Query Service can `Fetch` Order documents depending on projection and plan.
 
-### 20.2. Lookup theo document ID phía Customer
+### 20.2. Document-ID Lookup on Customers
 
-Với `LEFT JOIN customers c ON KEYS o.customerId`, phía Customer được định vị bằng document ID. Không tạo một GSI `(tenantId, customerCode)` chỉ để thực hiện **lookup theo Customer ID**.
+With `LEFT JOIN customers c ON KEYS o.customerId`, Customers are resolved by document ID. Never create a `(tenantId, customerCode)` GSI just to support **lookups by Customer ID**.
 
-Nếu job kiểm toán lại phải tìm Customer theo `customerCode`, nó có thể cần index trên `commerce.crm.customers` theo `tenantId/customerCode`. **Hai mẫu đọc khác nhau, yêu cầu index khác nhau**.
+If an audit job instead looks up Customers by `customerCode`, it may need an index on `commerce.crm.customers` over `tenantId/customerCode`. **Different read patterns require different indexes**.
 
-### 20.3. Soft delete và partial index
+### 20.3. Soft Deletes and Partial Indexes
 
-Một index chỉ chứa Customer có `deleted = FALSE` hữu ích cho query chỉ đọc Customer active. Nhưng nó không giúp job tìm **Customer deleted=true** nếu query cần tập bị xóa. Không ép partial index khiến dữ liệu audit bị loại khỏi kết quả.
+An index containing only Customers with `deleted = FALSE` helps active-only queries. It does not help an audit job searching for **`deleted = TRUE` Customers**. Never force a partial index that hides records an audit needs to see.
 
-### 20.4. `EXPLAIN` và `system:indexes`
+### 20.4. `EXPLAIN` and `system:indexes`
 
 ```sql
 EXPLAIN
@@ -1005,7 +1005,7 @@ WHERE o.tenantId = $tenantId
 LIMIT 100;
 ```
 
-Kiểm tra catalog:
+Check the catalog:
 
 ```sql
 SELECT name, state, index_key, condition,
@@ -1018,165 +1018,165 @@ WHERE bucket_id = "commerce"
   );
 ```
 
-Phải xác minh đúng keyspace, index `online`, `spans` và số `Fetch` trong Query Profile. Một index tốt có thể giảm chi phí query audit, nhưng không làm mất tính cần thiết của cơ chế **double-check và sửa an toàn** trước khi mutate.
+Confirm exact keyspaces, `online` state, `spans`, and `Fetch` counts in Query Profile. A solid index reduces audit query cost, yet never eliminates the need to **double-check and repair safely** before mutating data.
 
-## 21. Reconciliation: sửa tham chiếu hỏng mà không tạo lỗi mới
+## 21. Reconciliation: Fixing Broken Links Without Creating New Bugs
 
-Một job dọn dangling references có thể nguy hiểm hơn lỗi gốc nếu mặc định xóa tất cả Order “mất Customer”. Thiết kế một quy trình có kiểm soát:
+A cleanup job for dangling references can cause worse damage than the original bug if it blindly deletes every Order "missing its Customer." Design a controlled workflow:
 
 ```mermaid
 flowchart TD
-    A["Scan theo tenant + checkpoint"] --> B["Phát hiện tham chiếu nghi vấn"]
-    B --> C["KV recheck ID đích / policy / quyền"]
-    C --> D{"Có thật sự không hợp lệ?"}
-    D -->|"Không / lỗi tạm"| E["Giữ nguyên, retry có giới hạn"]
-    D -->|"Có"| F{"Chính sách nghiệp vụ"}
-    F -->|"Giữ lịch sử"| G["Đánh dấu unavailable / snapshot hợp lệ"]
-    F -->|"Được detach"| H["CAS update parent / gỡ reference"]
-    F -->|"Cần điều tra"| I["Ghi queue đối soát thủ công"]
+    A["Scan by tenant + checkpoint"] --> B["Detect suspect reference"]
+    B --> C["KV recheck target ID / policy / permissions"]
+    C --> D{"Actually invalid?"}
+    D -->|"No / transient error"| E["Keep as-is, bounded retry"]
+    D -->|"Yes"| F{"Business policy"}
+    F -->|"Keep history"| G["Mark unavailable / valid snapshot"]
+    F -->|"Detach allowed"| H["CAS update parent / clear reference"]
+    F -->|"Needs investigation"| I["Write to manual reconciliation queue"]
     G --> J["Audit + metrics"]
     H --> J
     I --> J
 ```
 
-### 21.1. Quy trình theo từng bước
+### 21.1. Step-by-Step Workflow
 
-1. **Phát hiện** theo tenant/collection/thời gian bằng query giới hạn và checkpoint.
-2. **Phân loại**: không có ID, ID chết, soft-deleted, sai tenant hay query/permission failure.
-3. **Recheck** bằng KV hoặc đường dữ liệu đáng tin cậy; không coi một kết quả SQL++ tạm cũ là bằng chứng đủ để xóa tham chiếu.
-4. **Áp dụng policy**: detach, giữ snapshot, cấm thao tác, hoặc đưa vào queue điều tra.
-5. **Ghi an toàn** bằng CAS/transaction khi cần; nếu conflict, đọc lại và đánh giá lại policy.
-6. **Đánh dấu idempotency/checkpoint** để chạy lại không tạo thêm thay đổi sai.
-7. **Giám sát** số case, tỷ lệ thành công, retry, lỗi và số record chờ.
+1. **Detect** per tenant/collection/window using bounded queries and checkpoints.
+2. **Classify:** missing ID, dead ID, soft-deleted, wrong tenant, or query/permission failure.
+3. **Recheck** via KV or authoritative sources; never treat a stale SQL++ result as proof to wipe a link.
+4. **Apply policy:** detach, preserve snapshot, block action, or enqueue for review.
+5. **Write safely** with CAS/transactions where needed; on conflict, re-read and re-evaluate policy.
+6. **Persist idempotency/checkpoints** so reruns do not introduce bad mutations.
+7. **Monitor** case counts, success rates, retries, errors, and backlog depth.
 
-### 21.2. Tránh race “Customer vừa được tạo lại”
+### 21.2. Avoiding the "Customer Just Recreated" Race
 
-Giả sử lần scan thấy Customer không tồn tại, nhưng một job khác vừa phục hồi Customer. Nếu reconciler gỡ `customerId` sau khi Customer đã tồn tại, nó sẽ tạo mất mát liên kết mới.
+Suppose a scan sees no Customer, yet another job restores that Customer moments later. If the reconciler clears `customerId` after the Customer already exists, it breaks a valid link.
 
-Vì thế:
+Therefore:
 
-- Recheck gần thời điểm mutation.
-- Dùng điều kiện CAS/`@Version` trên Order.
-- Đảm bảo chính sách recreate ID rõ ràng; không cho tùy tiện dùng lại ID lịch sử nếu điều đó làm đảo nghĩa quan hệ.
-- Xử lý conflict bằng cách đọc lại, không ghi đè vô điều kiện.
-- Với quy tắc bất biến đa document mạnh, xem xét transaction/state machine thay vì chỉ recheck rời rạc.
+- Recheck right before mutating.
+- Use CAS/`@Version` conditions on Order.
+- Enforce clear ID-recreation policies; never reuse historical IDs arbitrarily if doing so alters link meaning.
+- Resolve conflicts by re-reading, never blind overwrites.
+- For strict multi-document invariants, use transactions or state machines instead of disconnected rechecks.
 
-### 21.3. Không để một job cleanup tự động lạm quyền
+### 21.3. Never Over-Privilege an Automated Cleanup Job
 
-Job có thể đọc Order/Customer nhiều tenant để đối soát nhưng không nhất thiết được phép xóa toàn bộ hoặc ghi lại PII. Tách quyền đọc, quyền sửa và quyền triển khai; giới hạn phạm vi theo tenant, có dry-run, quota và audit trail.
+A reconciliation job may read Orders/Customers across tenants without needing permission to mass-delete records or rewrite PII. Separate read, write, and deployment privileges; scope by tenant, support dry-runs, enforce quotas, and log audit trails.
 
-## 22. Giám sát production: tỷ lệ missing là tín hiệu, không phải kết luận
+## 22. Production Monitoring: Missing Rate Is a Signal, Not a Diagnosis
 
-Các metric có ích:
+Useful metrics:
 
-| Metric gợi ý | Diễn giải |
+| Suggested Metric | Interpretation |
 | --- | --- |
-| `reference.resolve.attempts` | Số lần service cố giải liên kết |
-| `reference.resolve.not_found` | Không tìm được document theo đường lookup đã chọn |
-| `reference.resolve.inactive` | Document có nhưng bị soft delete/inactive |
-| `reference.resolve.forbidden` | Không được phép xem |
-| `reference.resolve.unavailable` | Hệ thống lỗi/timeout; **không** cộng vào not found |
-| `reference.orphan_candidates` | Số case nghi vấn từ job scan |
-| `reference.repair.success` | Số case đã xử lý hợp lệ |
-| `reference.repair.conflict` | Số lần CAS/transaction conflict cần đọc lại |
-| `query.index_lag` | Tín hiệu độ mới GSI nếu công cụ hỗ trợ |
-| `api.fallback.rate` | Tỷ lệ API phải dùng snapshot/message thay vì Customer hiện hành |
+| `reference.resolve.attempts` | Total link resolution attempts |
+| `reference.resolve.not_found` | Target document absent on chosen lookup path |
+| `reference.resolve.inactive` | Document exists yet soft-deleted/inactive |
+| `reference.resolve.forbidden` | Access denied |
+| `reference.resolve.unavailable` | Infrastructure error/timeout; **never** fold into not found |
+| `reference.orphan_candidates` | Suspect cases flagged by scan jobs |
+| `reference.repair.success` | Cases resolved cleanly |
+| `reference.repair.conflict` | CAS/transaction conflicts triggering re-reads |
+| `query.index_lag` | GSI freshness signal where tooling supports it |
+| `api.fallback.rate` | Share of responses using snapshots/messages instead of live Customer |
 
-Không tạo metric label có `customerId` hay `orderId` trực tiếp; cardinality sẽ tăng vô hạn và có thể lộ thông tin. Có thể phân nhóm theo loại quan hệ, endpoint, tenant được ẩn danh/phân nhóm và loại lỗi, tùy chính sách quan sát.
+Never put raw `customerId` or `orderId` into metric labels; cardinality explodes and PII may leak. Group by relationship type, endpoint, anonymized/bucketed tenant, and error class per observability policy.
 
-### 22.1. Một đợt tăng missing có nhiều nguyên nhân
+### 22.1. A Spike in Missing Links Has Many Possible Causes
 
-Ví dụ `reference.resolve.not_found` tăng sau deploy:
+Suppose `reference.resolve.not_found` spikes after a deploy:
 
-- Một writer mới ghi sai document ID.
-- TTL policy của Customer bị thay đổi.
-- Một migration chuyển collection nhưng Order chưa được backfill.
-- Query sang scope cũ hoặc chỉ mục chưa bắt kịp.
-- Job hard-delete chạy sai phạm vi.
+- A new writer writes malformed document IDs.
+- Customer TTL policy changed.
+- A collection migration ran without backfilling Orders.
+- Queries hit an old scope or lagging indexes.
+- A hard-delete job ran with overly broad filters.
 
-Không kết luận “Couchbase bị mất dữ liệu” trước khi phân biệt đường đọc KV/SQL++, scope/collection, TTL, permission và logs của writers.
+Never jump to "Couchbase lost data" before checking KV vs. SQL++ paths, scopes/collections, TTLs, permissions, and writer logs.
 
-### 22.2. Cảnh báo theo tỷ lệ và ngưỡng
+### 22.2. Rate- and Threshold-Based Alerts
 
-Theo dõi tỷ lệ missing của từng loại quan hệ và độ tăng so với baseline. Tỷ lệ “wishlist item đã bị xóa” có thể bình thường hơn “shipment không còn Order”; threshold vì thế phải theo **rủi ro nghiệp vụ**, không một con số chung.
+Track missing rates per relationship type against baselines. A "deleted wishlist item" rate is far more normal than a "shipment missing its Order"; tune thresholds by **business risk**, not one global number.
 
-Ngoài tỷ lệ, theo dõi lỗi nghiêm trọng như một Order `PAID` bị loại khỏi báo cáo vì inner join hoặc dữ liệu tenant khác bị hiển thị; những trường hợp này cần báo động ưu tiên hơn một ảnh đại diện sản phẩm đã hết TTL.
+Beyond percentages, alert on critical invariants—such as `PAID` Orders disappearing from reports due to inner joins, or cross-tenant data surfacing—at higher priority than an expired product thumbnail.
 
-## 23. Kiểm thử vòng đời: bộ test không thể bỏ qua
+## 23. Lifecycle Testing: Essential Test Cases
 
-### 23.1. Ma trận dữ liệu
+### 23.1. Data Matrix
 
-| Case | Parent | Related | Kỳ vọng |
+| Case | Parent | Related | Expected Behavior |
 | --- | --- | --- | --- |
-| A | Order tồn tại, customerId hợp lệ | Customer ACTIVE cùng tenant | Enrichment thành công |
-| B | Order tồn tại, customerId thiếu | Không có ID để tra | `NOT_REFERENCED`/fallback rõ |
-| C | Order tồn tại, customerId trỏ ID chưa tạo | KV not found | Giữ Order theo policy |
-| D | Order tồn tại | Customer hard-deleted | Không trả PII cũ ngoài policy |
-| E | Order tồn tại | Customer TTL đã hết | KV không còn document hợp lệ |
-| F | Order tồn tại | Customer deleted=true | Không hiển thị như Customer active |
-| G | Order tenant A | Customer ID trỏ tenant B | Không trả Customer trái tenant |
-| H | Order tồn tại | KV/Query timeout | Báo lỗi hạ tầng, không giả thành missing |
-| I | Order tồn tại | RBAC/policy deny | Không lộ existence/PII |
-| J | Order cập nhật đồng thời | Reconciler đang sửa reference | CAS conflict được xử lý an toàn |
-| K | Order có `items=[]` | Không có item nhúng | Không nhầm với Customer bị xóa |
-| L | Order có hai Shipment | Một Shipment bị xóa | Tập con được cập nhật đúng policy |
+| A | Order exists, valid customerId | ACTIVE Customer, same tenant | Enrichment succeeds |
+| B | Order exists, missing customerId | No ID to look up | Explicit `NOT_REFERENCED`/fallback |
+| C | Order exists, customerId uncreated | KV not found | Keep Order per policy |
+| D | Order exists | Customer hard-deleted | Never leak old PII outside policy |
+| E | Order exists | Customer TTL expired | KV sees no valid document |
+| F | Order exists | Customer `deleted=true` | Never show as active Customer |
+| G | Tenant A Order | Customer ID in Tenant B | Never return cross-tenant Customer |
+| H | Order exists | KV/Query timeout | Surface infra error, not missing |
+| I | Order exists | RBAC/policy deny | Mask existence/PII |
+| J | Order concurrently updated | Reconciler fixing link | CAS conflict handled safely |
+| K | Order has `items=[]` | Zero embedded items | Do not confuse with deleted Customer |
+| L | Order has two Shipments | One Shipment deleted | Remaining subset reflects policy |
 
-### 23.2. Test TTL theo thời gian có giới hạn
+### 23.2. Bounded TTL Tests
 
-Trong lab, tạo Customer TTL ngắn bằng SDK, sau đó kiểm tra:
+In the lab, insert a short-TTL Customer via SDK and verify:
 
-1. Trước expiry, KV GET hoạt động.
-2. Sau expiry, KV GET không còn thấy document hợp lệ.
-3. `LEFT JOIN` giữ Order trong query.
-4. `INNER JOIN` có thể không còn trả Order.
-5. Job audit không báo “đã hard delete” nếu chỉ có bằng chứng not found.
+1. Before expiry, KV GET succeeds.
+2. After expiry, KV GET finds no valid document.
+3. `LEFT JOIN` retains the Order in queries.
+4. `INNER JOIN` drops the Order.
+5. Audit jobs do not report "hard deleted" purely from not-found evidence.
 
-Tránh dùng `Thread.sleep` rất dài hoặc vòng chờ vô hạn trong test. Sử dụng polling có timeout rõ, tránh phụ thuộc sai lệch đồng hồ và hiểu rằng cơ chế dọn vật lý/index có độ trễ riêng.
+Avoid long `Thread.sleep` calls or unbounded wait loops in tests. Use bounded polling with timeouts, guard against clock skew, and remember compaction/index cleanup lag independently.
 
-### 23.3. Test dưới thay đổi đồng thời
+### 23.3. Concurrency Tests
 
-Tạo tình huống:
+Simulate:
 
-- Service A kiểm tra Customer tồn tại.
-- Service B xóa/soft delete Customer.
-- Service A tạo/đọc Order.
-- Reconciler phát hiện và sửa reference.
+- Service A checks Customer existence.
+- Service B deletes/soft-deletes Customer.
+- Service A creates/reads Order.
+- Reconciler detects and fixes the link.
 
-Test cần kiểm tra không gây ghi đè mù quáng, không bỏ qua CAS conflict, không trả Customer khác tenant và không biến lỗi Query Service thành not found.
+Tests must verify zero blind overwrites, proper CAS conflict handling, zero cross-tenant leaks, and no Query Service errors disguised as not found.
 
-### 23.4. Test serializer và lazy relation
+### 23.4. Serializer and Lazy Relation Tests
 
-Nếu entity có `@N1qlJoin(fetchType=LAZY)`, thực hiện cả bước chuyển entity sang DTO/JSON để kiểm tra lúc getter được gọi và kết quả khi linked document không tồn tại. Unit test chỉ mock repository có thể bỏ qua I/O phát sinh trong mapping/proxy.
+When entities declare `@N1qlJoin(fetchType=LAZY)`, exercise full entity-to-DTO/JSON serialization to test when getters fire and how missing targets behave. Unit tests mocking repositories alone miss mapping/proxy I/O.
 
-## 24. Bài thực hành: xử lý dữ liệu liên kết mất/TTL/xóa
+## 24. Hands-On Exercise: Handling Missing, Expired, and Deleted Linked Data
 
-**Phạm vi:** lab có Couchbase Server hỗ trợ bucket/scope/collection, Spring Data Couchbase hoặc Java SDK phù hợp. Không thực hiện hard delete hoặc thay TTL trên production nếu chưa có thẩm quyền và kế hoạch rollback.
+**Scope:** A lab with Couchbase Server supporting buckets/scopes/collections and Spring Data Couchbase or the Java SDK. Never perform hard deletes or TTL changes in production without authorization and rollback plans.
 
-### Bước 1 — Chuẩn bị bộ dữ liệu
+### Step 1 — Prepare the Dataset
 
-Tạo:
+Create:
 
-- Order `order::TENANT-A::1001`, tham chiếu Customer `customer::TENANT-A::42`, có `customerNameAtPurchase`.
-- Order `order::TENANT-A::1002`, tham chiếu Customer ID không tồn tại.
-- Order `order::TENANT-A::1003`, không có `customerId`.
-- Customer `customer::TENANT-A::42` đang ACTIVE.
-- Customer `customer::TENANT-A::43` với `deleted=true`, được tham chiếu bởi một Order khác.
-- Customer tạm `customer::TENANT-A::TEMP` có TTL ngắn, được tham chiếu bởi một Order lab.
-- Customer tenant B có ID khác nhưng cùng business code `C-42`.
+- Order `order::TENANT-A::1001` referencing `customer::TENANT-A::42`, with `customerNameAtPurchase`.
+- Order `order::TENANT-A::1002` referencing a non-existent Customer ID.
+- Order `order::TENANT-A::1003` with no `customerId`.
+- Active Customer `customer::TENANT-A::42`.
+- Soft-deleted Customer `customer::TENANT-A::43` (`deleted=true`), referenced by another Order.
+- Temporary Customer `customer::TENANT-A::TEMP` with a short TTL, referenced by a lab Order.
+- Tenant B Customer with a different ID yet matching business code `C-42`.
 
-Trước khi chạy, ghi nhận document ID và chính sách tenant; không dùng email/thông tin cá nhân thật trong dataset.
+Document IDs and tenant rules before running; never put real emails or PII in lab data.
 
-### Bước 2 — So sánh INNER và LEFT JOIN
+### Step 2 — Compare INNER and LEFT JOIN
 
 ```sql
--- Inner lookup: Order thiếu Customer có thể không xuất hiện.
+-- Inner lookup: Orders missing a Customer may not appear.
 SELECT META(o).id AS orderId, c.displayName
 FROM `commerce`.`sales`.`orders` AS o
 JOIN `commerce`.`crm`.`customers` AS c
   ON KEYS o.customerId
 WHERE o.tenantId = "TENANT-A";
 
--- Left lookup: giữ Order gốc.
+-- Left lookup: preserves the root Order.
 SELECT META(o).id AS orderId,
        o.customerId,
        o.customerNameAtPurchase,
@@ -1187,30 +1187,30 @@ LEFT JOIN `commerce`.`crm`.`customers` AS c
 WHERE o.tenantId = "TENANT-A";
 ```
 
-Ghi những Order bị loại trong inner join và cách `displayName` xuất hiện/vắng ở left join. Đừng coi field missing trong JSON giống một giá trị `null` tường minh.
+Record which Orders disappear in inner join and how `displayName` behaves when missing in left join. Never equate a missing JSON field with an explicit `null` value.
 
-### Bước 3 — Thử TTL và phân biệt kết luận
+### Step 3 — Test TTL and Distinguish Conclusions
 
-Tạo Customer tạm bằng SDK với expiry vài phút, đọc trước và sau thời điểm hết hạn. Với cùng Order:
+Insert a temporary Customer via SDK with a few minutes' expiry, reading before and after expiration. For the same Order:
 
-- So KV GET Customer.
-- So query `LEFT JOIN` và `INNER JOIN`.
-- Kiểm tra index/scan consistency nếu dùng query theo field.
-- Ghi rằng kết quả vắng **không đủ cho người ngoài biết** document đã hết TTL nếu không có metadata/audit.
+- Compare Customer KV GET.
+- Compare `LEFT JOIN` and `INNER JOIN` queries.
+- Check index/scan consistency when querying by fields.
+- Note that an absent result **is insufficient to tell external observers** the document expired via TTL without metadata or audit records.
 
-### Bước 4 — So soft delete với hard delete
+### Step 4 — Compare Soft Delete vs. Hard Delete
 
-Đối với Customer lab:
+Using lab Customers:
 
-1. Set `deleted=true` mà vẫn giữ document.
-2. Chạy `LEFT JOIN` có `c.deleted=FALSE` trong `ON`.
-3. Chuyển predicate sang `WHERE` rồi quan sát Order có bị loại không.
-4. Hard delete một Customer khác trong lab; so kết quả lookup.
-5. Kiểm tra fallback snapshot có đúng retention/policy không.
+1. Set `deleted=true` while keeping the document.
+2. Run `LEFT JOIN` with `c.deleted=FALSE` in `ON`.
+3. Move the predicate into `WHERE` and observe whether the Order drops.
+4. Hard-delete another lab Customer and compare lookup outcomes.
+5. Check whether snapshot fallbacks comply with retention/policy.
 
-### Bước 5 — Thử anti-join và job đối soát
+### Step 5 — Test Anti-Join and Reconciliation Job
 
-Chạy query:
+Run:
 
 ```sql
 SELECT META(o).id AS orderId, o.customerId
@@ -1224,9 +1224,9 @@ WHERE o.tenantId = "TENANT-A"
 LIMIT 100;
 ```
 
-So kết quả với Order thiếu `customerId` và Order có Customer `deleted=true`. Hai loại này không nhất thiết xuất hiện trong cùng anti-join; giải thích sự khác nhau.
+Compare results against the Order lacking `customerId` and the Order pointing to `deleted=true`. Those two cases do not appear identically in the anti-join; explain why.
 
-Thiết kế bản ghi job:
+Design a job record:
 
 ```json
 {
@@ -1238,96 +1238,96 @@ Thiết kế bản ghi job:
 }
 ```
 
-Không ghi log PII. Thử chạy job hai lần để xác minh idempotency; cập nhật Order bằng CAS nếu chính sách cho phép detach.
+Never log PII. Run the job twice to verify idempotency; update the Order via CAS if policy permits detaching.
 
-### Bước 6 — Kiểm tra lỗi hạ tầng và quyền
+### Step 6 — Test Infrastructure and Permission Errors
 
-Trong môi trường thử nghiệm:
+In a test environment:
 
-- Dùng identity không đủ quyền đọc `crm.customers`, quan sát lỗi RBAC.
-- Cố tình gây timeout giả lập qua test double hoặc một môi trường được kiểm soát.
-- Xác minh service không biến các lỗi này thành `NOT_FOUND`.
-- Thử Customer tenant B trỏ từ Order tenant A, xác minh response không trả PII phía B.
+- Use an identity lacking read permission on `crm.customers` and observe the RBAC error.
+- Inject a controlled timeout via test doubles or a sandbox.
+- Verify the service never turns these errors into `NOT_FOUND`.
+- Point a Tenant A Order at a Tenant B Customer and verify zero Tenant B PII leaks in the response.
 
-### Bước 7 — Tạo báo cáo kết quả
+### Step 7 — Compile Results Report
 
-| Case | KV result | INNER JOIN | LEFT JOIN | Phân loại service | Hành động hợp lệ |
+| Case | KV Result | INNER JOIN | LEFT JOIN | Service Classification | Valid Action |
 | --- | --- | --- | --- | --- | --- |
-| Customer active | Chưa đo | Chưa đo | Chưa đo | Chưa xác nhận | |
-| Reference trống | Chưa đo | Chưa đo | Chưa đo | Chưa xác nhận | |
-| ID không tồn tại | Chưa đo | Chưa đo | Chưa đo | Chưa xác nhận | |
-| Expired | Chưa đo | Chưa đo | Chưa đo | Chưa xác nhận | |
-| Hard deleted | Chưa đo | Chưa đo | Chưa đo | Chưa xác nhận | |
-| Soft deleted | Chưa đo | Chưa đo | Chưa đo | Chưa xác nhận | |
-| Sai tenant | Chưa đo | Chưa đo | Chưa đo | Chưa xác nhận | |
-| Unauthorized/timeout | Chưa đo | Chưa đo | Chưa đo | Chưa xác nhận | |
+| Active Customer | Not measured | Not measured | Not measured | Unconfirmed | |
+| Blank reference | Not measured | Not measured | Not measured | Unconfirmed | |
+| Non-existent ID | Not measured | Not measured | Not measured | Unconfirmed | |
+| Expired | Not measured | Not measured | Not measured | Unconfirmed | |
+| Hard deleted | Not measured | Not measured | Not measured | Unconfirmed | |
+| Soft deleted | Not measured | Not measured | Not measured | Unconfirmed | |
+| Wrong tenant | Not measured | Not measured | Not measured | Unconfirmed | |
+| Unauthorized/timeout | Not measured | Not measured | Not measured | Unconfirmed | |
 
-Những ô “Chưa đo” để học viên điền từ môi trường thật. Bài không tuyên bố đã tạo cluster hoặc chạy benchmark.
+"Not measured" cells are placeholders for learners to fill in from a real environment. This lesson does not claim a cluster was provisioned or benchmarked.
 
-## 25. Các lỗi thường gặp và cách xử lý
+## 25. Common Pitfalls and Fixes
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra/khắc phục |
+| Symptom | Possible Cause | Inspection / Fix |
 | --- | --- | --- |
-| Trang Order mất vài giao dịch sau xóa Customer | Inner join loại parent không match | Dùng left join/DTO phù hợp hợp đồng |
-| `LEFT JOIN` vẫn mất Order | Lọc `c.deleted` hoặc `c.status` trong `WHERE` | Đưa điều kiện match vào `ON` khi cần giữ parent |
-| `customerName` không có trong JSON response | SQL++ field là `MISSING` | Mapping DTO xử lý missing/null, dùng fallback có policy |
-| API báo “đã hết hạn” dù chỉ thấy not found | Suy diễn nguyên nhân từ lookup | Dùng trạng thái trung tính; audit khi cần |
-| Vừa insert Customer mà SQL++ không thấy | GSI chưa bắt kịp | Xem scan consistency, đối chiếu KV theo ID |
-| KV GET thành công nhưng vẫn không được trả | Customer deleted/inactive hoặc caller không được quyền | Kiểm tra trạng thái/policy và tenant |
-| Timeout biến thành Customer không tồn tại | Catch-all exception hoặc reactive `onErrorResume` | Chỉ bắt not found; báo lỗi hạ tầng riêng |
-| Sau soft delete vẫn thấy Customer | Query không lọc `deleted` | Kiểm tra mọi đường đọc, index và DTO |
-| Order trỏ Customer tenant khác | ID/reference ghi sai, thiếu authorization | Validation hai phía, không trả dữ liệu nhạy cảm |
-| Một Order có nhiều Customer từ ANSI join | Business key Customer trùng | Không coi GSI là unique constraint |
-| Job cleanup xóa reference hợp lệ | Scan cũ, race với recreate, không recheck | KV double-check, CAS/transaction, idempotency |
-| Migration đổi collection làm nhiều reference chết | ID/keyspace chưa backfill | Phased migration, dual-read có kiểm soát, reconciliation |
-| Customer đã xóa nhưng cache vẫn hiện PII | Invalidation/TTL cache kém | Dọn cache/read model theo policy |
-| Order lâu năm hết Customer còn hơn hạn retention | TTL không thống nhất vòng đời | Snapshot phù hợp và quy tắc reference |
-| Lazy getter gây lỗi sau khi controller trả entity | Association được resolve khi serialize | DTO, test serialization, trace |
-| Query audit rất chậm | Scan toàn collection/thiếu index | Phân trang, giới hạn tenant, `EXPLAIN` |
-| Một REST endpoint trả `410` cho mọi not found | Không có tombstone chứng minh đã xóa | Chỉ dùng 410 khi có bằng chứng và policy |
-| CAS conflict bị nuốt trong cleanup | Update parent bị tranh chấp | Đọc lại, re-evaluate, retry có giới hạn |
+| Order page loses transactions after Customer delete | Inner join drops unmatched parents | Use left join/DTO aligned with contract |
+| `LEFT JOIN` still drops Orders | Filtering `c.deleted` or `c.status` in `WHERE` | Move match filters into `ON` when preserving parents |
+| `customerName` absent in JSON response | SQL++ field is `MISSING` | Handle missing/null in DTO mapping, apply policy fallbacks |
+| API claims "expired" from not-found alone | Guessing cause from lookup miss | Use neutral statuses; rely on audits when needed |
+| Newly inserted Customer invisible in SQL++ | GSI lag | Check scan consistency, verify via KV by ID |
+| KV GET succeeds yet Customer still withheld | Customer deleted/inactive or caller unauthorized | Check status/policy and tenant |
+| Timeouts disguised as missing Customer | Catch-all exception or reactive `onErrorResume` | Catch not-found specifically; surface infra errors separately |
+| Soft-deleted Customers still appear | Query omits `deleted` filter | Audit all read paths, indexes, and DTOs |
+| Order points to cross-tenant Customer | Bad ID/reference written, missing auth | Dual-side validation; never return sensitive fields |
+| One Order yields multiple Customers in ANSI join | Duplicate Customer business keys | Never treat GSIs as unique constraints |
+| Cleanup job deletes valid references | Stale scan, recreate race, no recheck | KV double-check, CAS/transactions, idempotency |
+| Collection migration breaks many references | IDs/keyspaces not backfilled | Phased migration, controlled dual-read, reconciliation |
+| Deleted Customer PII lingers in cache | Weak cache invalidation/TTL | Purge caches and read models per policy |
+| Long-lived Order outlives Customer retention | Misaligned TTL lifecycles | Appropriate snapshots and reference rules |
+| Lazy getter fails after controller returns entity | Association resolved during serialization | Use DTOs, test serialization, trace |
+| Audit query runs very slowly | Full collection scan / missing index | Paginate, scope by tenant, `EXPLAIN` |
+| REST endpoint returns `410` for all not-found | No tombstone proving deletion | Return 410 only with evidence and policy |
+| CAS conflicts swallowed during cleanup | Contention on parent updates | Re-read, re-evaluate, bounded retries |
 
-## 26. Câu hỏi tự kiểm tra
+## 26. Self-Check Questions
 
-1. Vì sao `customerId` có giá trị không chứng minh Customer còn tồn tại?
-2. Khi KV GET trả “not found”, có thể kết luận Customer **đã hết TTL** không? Vì sao?
-3. Hard delete, soft delete và tombstone nghiệp vụ khác nhau ở đâu?
-4. Vì sao Order vẫn tồn tại khi Customer hết hạn?
-5. `INNER JOIN` và `LEFT JOIN` khác nhau thế nào khi Customer không match?
-6. Vì sao predicate `c.deleted = FALSE` đặt trong `WHERE` có thể làm mất Order sau left join?
-7. `MISSING` khác `NULL` như thế nào trong SQL++ projection?
-8. Vì sao fallback sang `customerNameAtPurchase` cần xem xét retention dữ liệu cá nhân?
-9. Trường hợp Customer tenant B bị Order tenant A tham chiếu phải được xử lý ra sao?
-10. `@N1qlJoin(fetchType=LAZY)` có tự bảo đảm dữ liệu liên kết còn tồn tại không?
-11. Vì sao không nên dùng reactive `onErrorResume(error -> Mono.empty())` cho mọi lỗi?
-12. Khi nào có thể trả HTTP 410 và khi nào 404/403/200 phù hợp hơn?
-13. GSI `NOT_BOUNDED` có thể làm một association mới trông như thiếu trong trường hợp nào?
-14. `REQUEST_PLUS` có phải transaction giữa Order và Customer không?
-15. CAS bảo vệ thao tác ghi nào và không giải quyết vấn đề gì của foreign key?
-16. Vì sao validate Order trước khi tạo Shipment vẫn có thể gặp race?
-17. Một anti-join tìm reference chết có xác định được lý do delete/expiry không?
-18. Reconciler phải làm gì trước khi sửa `customerId` trên Order?
-19. Vì sao job cleanup cần checkpoint, idempotency và giới hạn tải?
-20. Nếu Order có `items=[]`, có thể coi đây là bằng chứng Product catalog bị xóa không?
-21. Tại sao một partial index chỉ gồm Customer active không phục vụ đủ query audit cần Customer deleted?
-22. KPI nào phân biệt thiếu dữ liệu với hạ tầng không khả dụng?
-23. Kể tên ba test bắt buộc trước khi đổi từ inner join sang left join trong production.
-24. Với Product thay giá hiện hành, hóa đơn cũ nên dùng nguồn giá nào?
+1. Why does a non-empty `customerId` not prove the Customer still exists?
+2. When KV GET returns "not found," can you conclude the Customer **expired via TTL**? Why or why not?
+3. How do hard delete, soft delete, and business tombstones differ?
+4. Why does an Order remain when its Customer expires?
+5. How do `INNER JOIN` and `LEFT JOIN` behave differently when Customer does not match?
+6. Why can placing `c.deleted = FALSE` in `WHERE` drop Orders in a left join?
+7. How does `MISSING` differ from `NULL` in SQL++ projections?
+8. Why does falling back to `customerNameAtPurchase` require reviewing personal-data retention rules?
+9. How should a Tenant A Order pointing to a Tenant B Customer be handled?
+10. Does `@N1qlJoin(fetchType=LAZY)` guarantee linked records still exist?
+11. Why should reactive code avoid `onErrorResume(error -> Mono.empty())` for all errors?
+12. When is HTTP `410` appropriate, and when are `404`/`403`/`200` better?
+13. In what scenario can GSI `NOT_BOUNDED` make a brand-new association appear missing?
+14. Is `REQUEST_PLUS` a transaction across Order and Customer?
+15. What does CAS protect during writes, and what foreign-key problems does it leave unsolved?
+16. Why can validating an Order before creating a Shipment still race?
+17. Does an anti-join finding dead references reveal whether deletion or expiration occurred?
+18. What must a reconciler do before modifying `customerId` on an Order?
+19. Why do cleanup jobs require checkpoints, idempotency, and rate limits?
+20. If an Order has `items=[]`, does that prove the Product catalog was deleted?
+21. Why is a partial index of active Customers insufficient for audit queries seeking deleted Customers?
+22. Which KPI separates missing data from infrastructure unavailability?
+23. Name three mandatory tests before switching from inner join to left join in production.
+24. When a Product's live price changes, which price source should old invoices use?
 
-## 27. Tài liệu tham khảo và lưu ý theo phiên bản
+## 27. Version-Specific Reference Documentation
 
-Đối chiếu tài liệu chính thức **theo đúng phiên bản** được triển khai:
+Consult official docs matching **the exact versions** you deploy:
 
-- [Spring Data Couchbase — Repository](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): đọc theo ID, query theo thuộc tính và cách ánh xạ entity.
-- [Spring Data Couchbase — ANSI Joins](https://docs.spring.io/spring-data/couchbase/reference/couchbase/ansijoins.html): `@N1qlJoin`, điều kiện `on`, fetch eager/lazy và những tùy chọn hỗ trợ.
-- [Couchbase Java SDK — KV Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): `get`, `insert`, `remove`, CAS và expiry options.
-- [Couchbase SQL++ — JOIN](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/join.html): inner/left join, lookup theo key và điều kiện kết hợp.
-- [Couchbase SQL++ — EXPLAIN](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/explain.html): xác minh kế hoạch query/index.
+- [Spring Data Couchbase — Repository](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): ID reads, attribute queries, and entity mapping.
+- [Spring Data Couchbase — ANSI Joins](https://docs.spring.io/spring-data/couchbase/reference/couchbase/ansijoins.html): `@N1qlJoin`, `on` criteria, eager/lazy fetching, and supported options.
+- [Couchbase Java SDK — KV Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): `get`, `insert`, `remove`, CAS, and expiry options.
+- [Couchbase SQL++ — JOIN](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/join.html): inner/left joins, key lookups, and join conditions.
+- [Couchbase SQL++ — EXPLAIN](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/explain.html): verifying query and index plans.
 
-Những đường dẫn này phục vụ kiểm tra khái niệm/API. Hành vi expiry, materialization của association, cơ chế TTL mặc định, khả năng transaction và tên operator có thể thay đổi theo version/edition. **Không tự suy ra chính sách production từ một ví dụ lab.**
+These links serve for API/concept verification. Expiry behavior, association materialization, default TTL mechanics, transaction support, and operator names can vary across versions and editions. **Never extrapolate production policies from a lab example alone.**
 
-## 28. Kết luận
+## 28. Conclusion
 
-Trong Couchbase, **tham chiếu chỉ là dữ liệu**, còn việc tài liệu đích có tồn tại, đang hợp lệ, thuộc đúng tenant và được phép đọc phải được ứng dụng cùng truy vấn kiểm chứng. Thiếu Customer có thể do ID chưa từng tồn tại, xóa, hết TTL, thay schema, quyền truy cập hoặc đường query theo index chưa bắt kịp. **Một kết quả không tìm thấy không tự chỉ ra nguyên nhân.**
+In Couchbase, **a reference is just data**—whether the target document exists, remains valid, belongs to the right tenant, and is authorized to read must be verified by your application and queries. Missing Customers can stem from uncreated IDs, deletes, TTL expiration, schema changes, access control, or lagging indexes. **An empty lookup never reveals its own cause.**
 
-Với **Spring Data Couchbase**, dùng `LEFT JOIN`/`LEFT NEST` hoặc đọc KV có kiểm soát để giữ entity gốc khi policy yêu cầu; xử lý `MISSING`/`NULL`, tránh lọc phía phải sai vị trí, không nuốt timeout/RBAC thành “không có dữ liệu”, và dùng snapshot lịch sử chỉ khi retention cho phép. Thiết kế TTL, CAS, transaction, soft delete, tombstone, reconciliation và telemetry như **một phần của hợp đồng vòng đời quan hệ**, không phải xử lý phụ sau sự cố. Làm được như vậy, hệ thống sẽ **giữ đúng dữ liệu gốc, nhận diện rõ liên kết không khả dụng và vẫn vận hành an toàn khi document thay đổi hoặc biến mất**.
+With **Spring Data Couchbase**, use `LEFT JOIN`/`LEFT NEST` or controlled KV reads to retain root entities when policy dictates; handle `MISSING`/`NULL`, keep right-side filters out of outer-join `WHERE` clauses, never disguise timeouts/RBAC denials as "missing data," and use historical snapshots only within retention rules. Design TTL, CAS, transactions, soft deletes, tombstones, reconciliation, and telemetry as **integral parts of the relationship lifecycle contract**, not post-incident patches. That way, your system **preserves authoritative root data, surfaces unavailable links cleanly, and operates safely as documents change or disappear**.

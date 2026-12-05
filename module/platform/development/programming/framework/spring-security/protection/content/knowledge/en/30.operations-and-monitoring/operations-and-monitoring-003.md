@@ -1,27 +1,27 @@
-# Chuyển CSP từ Report-Only sang thực thi có kiểm soát
+# Moving CSP from Report-Only to Controlled Enforcement
 
-## Mục tiêu và phạm vi
+## Objectives and Scope
 
-Trong chương **Vận hành và giám sát** của module **SPRING_SECURITY_HTTP_PROTECTION**, **Content Security Policy (CSP)** là lớp phòng vệ phía trình duyệt giúp giới hạn nguồn tài nguyên và hành vi script mà document được phép sử dụng. Spring Security có thể phát header CSP, nhưng **chọn policy, điều tra vi phạm và chuyển sang chế độ chặn thật** là công việc của cả frontend, backend, bảo mật và vận hành.
+In the **Operations and Monitoring** chapter of the **SPRING_SECURITY_HTTP_PROTECTION** module, **Content Security Policy (CSP)** is a browser-side defense layer that restricts the resource origins and script behaviors a document may use. Spring Security can emit CSP headers, yet **choosing policies, investigating violations, and switching to active blocking** require joint effort across frontend, backend, security, and operations.
 
-Một trang web có thể hoạt động bình thường khi dùng **Content-Security-Policy-Report-Only**, nhưng trắng trang hoặc mất chức năng khi đổi sang **Content-Security-Policy** thực thi (*Enforce*). Ngược lại, giữ Report-Only vô thời hạn khiến policy chỉ tạo báo cáo mà không ngăn nguồn tài nguyên trái phép theo những directive hỗ trợ báo cáo. Vì vậy cần một lộ trình **quan sát → sửa lỗi → thử nghiệm → canary → Enforce → giám sát** với tiêu chí cụ thể.
+A web page may work fine under **Content-Security-Policy-Report-Only**, yet render blank or lose functionality when switched to **Content-Security-Policy** enforcement (*Enforce*). Conversely, leaving Report-Only on indefinitely means the policy only generates reports without blocking unauthorized resources under reporting-capable directives. You therefore need a structured path — **observe → remediate → test → canary → Enforce → monitor** — with concrete gates.
 
-Bài học kết hợp phạm vi của dịch vụ **SPRING_SECURITY_HTTP_PROTECTION**: security headers, CSP, CSRF, CORS, HSTS, HTTP firewall và bảo vệ session. Trọng tâm là **chuyển CSP có kiểm soát** ở ứng dụng **Servlet và Reactive/WebFlux**, với frontend HTML có thể do Spring, CDN hoặc một gateway riêng phục vụ.
+This lesson aligns with the **SPRING_SECURITY_HTTP_PROTECTION** scope: security headers, CSP, CSRF, CORS, HSTS, HTTP firewall, and session protection. The focus is on **controlled CSP transition** in **Servlet and Reactive/WebFlux** applications, where frontend HTML may be served by Spring, a CDN, or a separate gateway.
 
-Sau bài học, người học có thể:
+After completing this lesson, you will be able to:
 
-1. Phân biệt chính xác **CSP Report-Only** và **CSP Enforce**, kể cả khi hai headers cùng xuất hiện.
-2. Xây dựng danh sách script, style, image, font, connect, iframe và endpoint theo từng user flow trước khi viết policy.
-3. Thiết kế **chính sách thử nghiệm chặt hơn**, báo cáo vi phạm có kiểm soát dữ liệu và tránh log lộ token/session.
-4. Chuyển từ inline scripts/styles và nguồn tùy ý sang **nonce, hash, code migration** và host allowlist có review.
-5. Cấu hình CSP trên **HttpSecurity (Servlet)** và **ServerHttpSecurity (WebFlux)** đúng vị trí phát HTML document.
-6. Triển khai song song **Enforce policy hiện có** và **Report-Only policy ứng viên** khi cần.
-7. Đặt **CI gates, browser E2E tests, CSP violation metrics, canary thresholds và rollback runbook**.
-8. Giải thích giới hạn CSP: không thay input validation, output encoding, CSRF, authentication, authorization hoặc TLS.
+1. Distinguish **CSP Report-Only** from **CSP Enforce**, including when both headers appear together.
+2. Build an inventory of scripts, styles, images, fonts, connections, iframes, and endpoints per user flow before authoring a policy.
+3. Design a **stricter candidate policy** and violation reporting with strict data controls that avoid logging tokens/sessions.
+4. Migrate from inline scripts/styles and arbitrary origins to **nonces, hashes, code refactoring**, and reviewed host allowlists.
+5. Configure CSP on **`HttpSecurity` (Servlet)** and **`ServerHttpSecurity` (WebFlux)** at the exact point serving the HTML document.
+6. Run an **existing Enforce policy** in parallel with a **candidate Report-Only policy** when needed.
+7. Set up **CI gates, browser E2E tests, CSP violation metrics, canary thresholds, and rollback runbooks**.
+8. Explain CSP's limits: it does not replace input validation, output encoding, CSRF, authentication, authorization, or TLS.
 
-## 1. Report-Only và Enforce khác nhau thế nào?
+## 1. How Do Report-Only and Enforce Differ?
 
-Hai header sau **không tương đương**:
+These two headers are **not equivalent**:
 
 ~~~http
 Content-Security-Policy-Report-Only: default-src 'self'; script-src 'self'; object-src 'none'
@@ -31,49 +31,49 @@ Content-Security-Policy-Report-Only: default-src 'self'; script-src 'self'; obje
 Content-Security-Policy: default-src 'self'; script-src 'self'; object-src 'none'
 ~~~
 
-- **Report-Only:** Browser đánh giá chính sách ứng viên và có thể ghi cảnh báo hoặc gửi báo cáo vi phạm, nhưng **không chặn tải/chạy chỉ vì policy thử nghiệm đó**. Việc phát báo cáo phụ thuộc hỗ trợ trình duyệt, sampling và đường thu thập.
-- **Enforce:** Browser **áp dụng hạn chế** theo directive hỗ trợ; tài nguyên hay hành vi không thỏa policy có thể bị chặn. Policy thực thi vẫn có thể phát báo cáo nếu có reporting directives.
-- **Cùng lúc:** Có thể phát **một Enforce policy đang được duyệt** và **một Report-Only policy ứng viên chặt hơn**. Browser tiếp tục chặn theo Enforce, còn policy ứng viên cung cấp thêm tín hiệu dự kiến nếu được bật. Report-Only **không làm yếu** Enforce hiện có.
-- **Nhiều Enforce policies:** Browser áp dụng từng policy được gửi; về thực tế hành vi phải vượt qua **tất cả chính sách áp dụng**, chứ không chọn policy rộng nhất. Header bị nhân đôi ngoài chủ đích có thể chặn tài nguyên bất ngờ.
-- **CSP trong meta tag:** Có giới hạn so với HTTP header, ví dụ không cung cấp tương đương đầy đủ cho Report-Only và một số directive; ưu tiên **HTTP response header trên HTML document**.
+- **Report-Only:** The browser evaluates the candidate policy and may log warnings or send violation reports, yet **does not block loads/execution solely due to that experimental policy**. Report delivery depends on browser support, sampling, and the collection path.
+- **Enforce:** The browser **enforces restrictions** per supported directive; non-compliant resources or behaviors can be blocked. An enforced policy can also emit reports when reporting directives are configured.
+- **Simultaneously:** You can emit **an approved active Enforce policy** alongside **a stricter candidate Report-Only policy**. The browser continues blocking per Enforce while the candidate yields signal on expected impact if enabled. Report-Only **does not weaken** an active Enforce policy.
+- **Multiple Enforce policies:** Browsers apply each delivered policy; in practice an action must satisfy **all active policies**, rather than picking the most permissive one. Accidentally duplicated headers can unexpectedly break resources.
+- **CSP in `<meta>` tags:** Has limitations compared to HTTP headers — for example, lacking a full equivalent for Report-Only and certain directives; prefer **HTTP response headers on the HTML document**.
 
-### 1.1. Sơ đồ chuyển đổi
+### 1.1. Transition Diagram
 
 ~~~mermaid
 flowchart LR
-    A["Inventory tài nguyên và user flows"] --> B["Định nghĩa CSP candidate"]
-    B --> C["Report-Only và thu reports"]
-    C --> D["Phân loại violations, sửa app"]
+    A["Inventory resources and user flows"] --> B["Define CSP candidate"]
+    B --> C["Report-Only and collect reports"]
+    C --> D["Triage violations, fix app"]
     D --> E["E2E/CI regression + baseline"]
-    E --> F["Canary: bật Enforce cho cohort"]
-    F --> G{"Lỗi/violation và SLO đạt?"}
-    G -->|Có| H["Mở rộng Enforce"]
-    G -->|Không| I["Dừng canary, rollback đúng policy"]
+    E --> F["Canary: enable Enforce for cohort"]
+    F --> G{"Errors/violations and SLOs met?"}
+    G -->|Yes| H["Expand Enforce"]
+    G -->|No| I["Halt canary, rollback matching policy"]
     I --> D
-    H --> J["Giám sát CSP/drift sau release"]
+    H --> J["Monitor CSP/drift post-release"]
 ~~~
 
-**Không đổi tên header từ Report-Only sang Enforce rồi mới đi tìm lỗi.** Khi đó lỗi chức năng sẽ xuất hiện trước khả năng xử lý và thường dẫn đến phản ứng nguy hiểm: mở script-src * hoặc unsafe-inline để trang hoạt động lại.
+**Never rename the header from Report-Only to Enforce first and hunt for bugs afterward.** Functional breakage will hit users faster than you can triage and commonly triggers a dangerous knee-jerk reaction: opening `script-src *` or `unsafe-inline` just to bring the page back.
 
-### 1.2. CSP giảm rủi ro gì, không giải quyết gì?
+### 1.2. What Risks Does CSP Mitigate, and What Does It Not Solve?
 
-CSP giúp **hạn chế việc tải và thực thi script, style và các tài nguyên từ nguồn không được phép**, tùy directive và browser. Một CSP tốt có thể giảm tác động của một số lỗ hổng XSS; frame-ancestors hỗ trợ phòng clickjacking, object-src giới hạn plugin/object.
+CSP helps **restrict loading and execution of scripts, styles, and other resources from unauthorized origins**, depending on directives and browser support. A solid CSP can reduce the blast radius of certain XSS vulnerabilities; `frame-ancestors` helps defend against clickjacking, and `object-src` restricts plugins/objects.
 
-Tuy nhiên, CSP **không bảo đảm ngăn mọi XSS**; script đã được phép có thể vẫn thao tác DOM và gửi request trong quyền của trang. CSP không thay:
+However, CSP **does not guarantee prevention of all XSS**; an already-authorized script can still manipulate the DOM and send requests with the page's privileges. CSP does not replace:
 
-- **Output encoding, template escaping, DOM sanitization và Trusted Types** khi thích hợp.
-- **CsrfFilter/CsrfWebFilter** cho request cookie-authenticated thay đổi trạng thái.
-- **CORS allowlist** để giới hạn origin JavaScript nào được đọc credentialed API response.
-- **Authentication, authorization, rate limiting và kiểm tra dữ liệu nghiệp vụ**.
-- **TLS/HSTS** chống rủi ro trên đường truyền hoặc downgrade.
-- **HTTP firewall và URL normalization** trên Servlet/gateway.
-- **Secure/HttpOnly/SameSite** của session cookie và quản lý phiên.
+- **Output encoding, template escaping, DOM sanitization, and Trusted Types** where appropriate.
+- **`CsrfFilter`/`CsrfWebFilter`** for state-mutating cookie-authenticated requests.
+- **CORS allowlists** to restrict which JavaScript origins can read credentialed API responses.
+- **Authentication, authorization, rate limiting, and business input validation**.
+- **TLS/HSTS** against transport tampering or protocol downgrades.
+- **HTTP firewall and URL normalization** on Servlet/gateway.
+- **`Secure`/`HttpOnly`/`SameSite`** on session cookies and session lifecycle management.
 
-CSP là **defense in depth**, không phải lý do xóa các lớp HTTP protection khác.
+CSP is **defense in depth**, never a reason to remove other HTTP protection layers.
 
-## 2. Chọn đúng response: CSP bảo vệ HTML document ở origin nào?
+## 2. Picking the Right Response: Which Origin's HTML Document Does CSP Protect?
 
-Một kiến trúc SPA thường có:
+A typical SPA architecture looks like:
 
 ~~~text
 Browser
@@ -82,76 +82,76 @@ Browser
   https://api.example.com/api/orders   <- JSON API + cookie/auth
 ~~~
 
-**CSP bảo vệ document cần được gửi trên response HTML của app.example.com.** Header CSP trên response JSON từ api.example.com **không tự lan sang** document được tải từ app.example.com.
+**The CSP protecting the document must be sent on the HTML response from `app.example.com`.** A CSP header on a JSON response from `api.example.com` **does not propagate** to the document loaded from `app.example.com`.
 
-Nếu HTML do Spring MVC hoặc WebFlux trả về, cấu hình CSP trên Spring Security chain phục vụ HTML. Nếu HTML do CDN/static hosting trả về, policy phải ở **frontend origin/CDN**. Nếu gateway thay response, phải kiểm tra ở **HTTPS public edge** sau mọi tầng.
+If Spring MVC or WebFlux serves the HTML, configure CSP on the Spring Security chain serving that HTML. If a CDN/static host serves the HTML, the policy must live at the **frontend origin/CDN**. If a gateway modifies responses, verify at the **public HTTPS edge** after all hops.
 
-### 2.1. Kiểm kê entrypoints thay vì chỉ kiểm tra trang chủ
+### 2.1. Inventory All Entrypoints Instead of Checking Only the Home Page
 
-| Trang/bề mặt | Tài nguyên và hành vi thường cần kiểm tra |
+| Page / Surface | Resources and Behaviors Typically Requiring Inspection |
 | --- | --- |
-| Login và MFA | Form, CSS, JS, captcha provider, redirect/SSO |
-| SPA shell | Main bundle, chunk loading, CSS, icon, manifest |
-| Profile/settings | Upload preview, avatar image, API calls, validation |
-| Checkout/payment | Third-party script, iframe, redirect, postMessage |
-| Documentation/docs | Syntax highlight, inline snippets, iframe demos |
-| Admin console | Widgets, charts, export, embedded dashboard |
-| Error pages | HTML do Spring, gateway, CDN hoặc WAF tạo |
-| Legacy SSR/templates | Inline script, inline event handler, style attributes |
-| Service worker/PWA | Worker, manifest, offline assets, caching |
-| Reports/analytics | Beacon, image pixel, script nguồn bên thứ ba |
+| Login and MFA | Forms, CSS, JS, captcha providers, redirects/SSO |
+| SPA shell | Main bundle, chunk loading, CSS, icons, manifest |
+| Profile/settings | Upload previews, avatar images, API calls, validation |
+| Checkout/payment | Third-party scripts, iframes, redirects, `postMessage` |
+| Documentation/docs | Syntax highlighters, inline snippets, iframe demos |
+| Admin console | Widgets, charts, exports, embedded dashboards |
+| Error pages | HTML generated by Spring, gateway, CDN, or WAF |
+| Legacy SSR/templates | Inline scripts, inline event handlers, style attributes |
+| Service worker/PWA | Workers, manifests, offline assets, caching |
+| Reports/analytics | Beacons, image pixels, third-party scripts |
 
-**Không lấy một lần mở trang chủ rồi kết luận CSP đã sẵn sàng.** Những luồng ít truy cập như logout, reset password, callback OAuth, lỗi 403/500, in hóa đơn hoặc mở popup thường có scripts/iframes riêng.
+**Do not open the home page once and declare CSP ready.** Low-traffic flows such as logout, password reset, OAuth callbacks, 403/500 error pages, invoice printing, or popups often rely on distinct scripts or iframes.
 
-### 2.2. Định nghĩa chủ sở hữu của HTML và các response trung gian
+### 2.2. Defining Ownership of HTML and Intermediate Responses
 
-- **Spring app:** SecurityFilterChain hoặc SecurityWebFilterChain có match HTML route không?
-- **Static CDN:** Header được cấu hình tại hosting/CDN, có khác giữa path/regions không?
-- **Ingress/WAF:** Có xóa/nhân đôi/ghi đè CSP trên 200/3xx/4xx/5xx không?
-- **Browser:** Enforce hay Report-Only, hỗ trợ directive nào, có blocked resource không?
-- **CSP reporter:** Reports từ browser nào, policy revision nào, source nào, được scrub trước lưu chưa?
+- **Spring app:** Does `SecurityFilterChain` or `SecurityWebFilterChain` match the HTML route?
+- **Static CDN:** Are headers configured on the host/CDN, and do they vary across paths/regions?
+- **Ingress/WAF:** Does it strip, duplicate, or overwrite CSP on 200/3xx/4xx/5xx?
+- **Browser:** Is it Enforce or Report-Only, which directives are supported, and are resources blocked?
+- **CSP reporter:** Which browser, policy revision, and source sent the report, and was it scrubbed before storage?
 
-Một release cần gắn **artifact digest, config revision, CDN policy revision và CSP policy revision** để phát hiện drift và rollback nhất quán.
+A release should tie together **artifact digest, config revision, CDN policy revision, and CSP policy revision** for drift detection and consistent rollbacks.
 
-## 3. Kiểm kê nguồn tài nguyên và xây dựng CSP baseline
+## 3. Inventorying Resource Sources and Building a CSP Baseline
 
-Trước khi áp Report-Only, bắt đầu từ **asset/source inventory**. Danh sách cần phân biệt nguồn cần thiết, nguồn di sản, nguồn không tin cậy và nguồn chưa xác minh.
+Before enabling Report-Only, start with an **asset/source inventory**. The inventory should distinguish required sources, legacy sources, untrusted sources, and unverified sources.
 
-| Directive | Nhóm hành vi | Kiểm kê thực tế |
+| Directive | Behavior Group | Practical Inventory |
 | --- | --- | --- |
-| **default-src** | Fallback cho một số directive khi không định nghĩa riêng | Baseline hạn chế, không để wildcard theo thói quen |
-| **script-src** | Script execution và một số hành vi script liên quan | Bundle, dynamic import, third-party JS, inline code |
-| **script-src-elem / script-src-attr** | Script elements và inline attributes ở browser hỗ trợ | Script tags, inline event handlers |
-| **style-src** | Stylesheets và inline styles theo semantics hỗ trợ | CSS bundles, critical CSS, style attr |
-| **img-src** | Images và nguồn URL ảnh | CDN ảnh, avatar, blob/data nếu thật cần |
-| **font-src** | Font downloads | Self-hosted fonts/CDN font |
-| **connect-src** | fetch, XHR, WebSocket, EventSource và các kết nối JS khác | API, realtime, analytics, reporting SDK |
-| **frame-src** | Embedded frames do document tải | Payment/SSO iframe, video |
-| **frame-ancestors** | Những origin được phép nhúng document | Clickjacking policy theo từng trang |
-| **object-src** | object/embed và plugin content | Thường đặt none |
-| **base-uri** | Giá trị base của document | Thường self hoặc none |
-| **form-action** | Đích gửi biểu mẫu | Login, checkout, SSO submit endpoints |
-| **worker-src** | Worker/service worker | PWA workers hoặc fallback hợp lệ |
+| **default-src** | Fallback for certain directives when unspecified | Restrictive baseline; never default to wildcard out of habit |
+| **script-src** | Script execution and related script behaviors | Bundles, dynamic imports, third-party JS, inline code |
+| **script-src-elem / script-src-attr** | Script elements and inline attributes in supporting browsers | Script tags, inline event handlers |
+| **style-src** | Stylesheets and inline styles per supported semantics | CSS bundles, critical CSS, style attributes |
+| **img-src** | Images and image URL sources | Image CDNs, avatars, `blob:`/`data:` only if truly needed |
+| **font-src** | Font downloads | Self-hosted fonts/font CDNs |
+| **connect-src** | `fetch`, XHR, WebSocket, EventSource, and other JS connections | APIs, realtime, analytics, reporting SDKs |
+| **frame-src** | Embedded frames loaded by the document | Payment/SSO iframes, video |
+| **frame-ancestors** | Origins allowed to embed the document | Per-page clickjacking policy |
+| **object-src** | `<object>`/`<embed>` and plugin content | Usually set to `'none'` |
+| **base-uri** | Document `<base>` value | Usually `'self'` or `'none'` |
+| **form-action** | Form submission targets | Login, checkout, SSO submit endpoints |
+| **worker-src** | Workers/service workers | PWA workers or valid fallback |
 | **manifest-src** | Web app manifest | Manifest URL |
-| **report-uri / report-to** | Đích thu CSP violations | Collector an toàn, giới hạn thông tin |
+| **report-uri / report-to** | CSP violation reporting target | Secure collector, bounded data |
 
-**Chú ý các directive có fallback khác nhau**: không mặc định mọi directive đều fallback về default-src (ví dụ frame-ancestors, form-action, base-uri cần được khai báo riêng nếu là yêu cầu bảo vệ). Đồng thời, connect-src có thể ảnh hưởng WebSocket; kiểm thử qua browser thật.
+**Pay attention to differing fallback rules**: do not assume every directive falls back to `default-src` (for instance, `frame-ancestors`, `form-action`, and `base-uri` must be declared explicitly if required for protection). Also, `connect-src` can affect WebSockets; test in real browsers.
 
-### 3.1. Policy ứng viên không phải allowlist mọi thứ thấy trong báo cáo
+### 3.1. A Candidate Policy Does Not Allowlist Everything Seen in Reports
 
-Ví dụ một policy **Report-Only ban đầu** cho SPA với API riêng origin:
+Example **initial Report-Only** policy for an SPA with a separate-origin API:
 
 ~~~http
 Content-Security-Policy-Report-Only: default-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; script-src 'self'; style-src 'self'; img-src 'self' https://images.example.com; font-src 'self'; connect-src 'self' https://api.example.com; form-action 'self'; report-uri /__csp/report
 ~~~
 
-Đây là **ví dụ có chủ đích hạn chế**. App có inline scripts, analytics, payment iframe hoặc style runtime có thể phát violations — đó là tín hiệu để phân tích, không phải bằng chứng cần thêm mọi domain quan sát được.
+This is an **intentionally restrictive example**. Apps using inline scripts, analytics, payment iframes, or runtime styles will emit violations — those are signals to analyze, not proof that every observed domain should be added.
 
-**Không tự động thêm origin lạ vào CSP chỉ vì có violation**: một violation có thể là quảng cáo/trình duyệt extension, script injection, XSS attempt hoặc lỗi extension, không phải chức năng hợp lệ của app.
+**Never automatically add unknown origins to CSP just because a violation appeared**: a violation could stem from adware/browser extensions, script injection, an XSS attempt, or extension bugs rather than legitimate app functionality.
 
-### 3.2. Giữ baseline chống clickjacking và plugin abuse
+### 3.2. Keep Clickjacking and Plugin-Abuse Baselines Early
 
-Ngay cả khi script-src còn đang được tinh chỉnh, có thể xem xét sớm các directives sau trong policy phù hợp:
+Even while `script-src` is still being tuned, consider including these directives early in applicable policies:
 
 ~~~text
 object-src 'none';
@@ -160,36 +160,36 @@ frame-ancestors 'none';
 form-action 'self';
 ~~~
 
-Tuy nhiên, **frame-ancestors 'none' chặn việc trang của bạn bị iframe nhúng**, nên các sản phẩm cần iframe hợp lệ phải có danh sách ancestor cụ thể. form-action 'self' có thể chặn submit tới payment/SSO ngoài origin. Không copy toàn bộ mà không kiểm kê luồng nghiệp vụ.
+However, **`frame-ancestors 'none'` blocks your page from being embedded in any iframe**, so products needing legitimate embedding must list specific allowed ancestors. `form-action 'self'` can block form submissions to off-origin payment/SSO providers. Never copy all of them blindly without inventorying business flows.
 
-### 3.3. Tại sao cần version policy?
+### 3.3. Why Policy Versioning Matters
 
-Ghi mã revision, ví dụ csp-policy-v4, trong **release manifest hoặc nhãn của monitoring**, không nhất thiết nhét một directive vô nghĩa vào CSP. Khi thấy violations, phải biết policy version ứng viên, frontend version, hostname, route nhóm và browser family; nếu không, reports của hai release có thể bị trộn, khiến đội vận hành sửa nhầm.
+Record a revision identifier such as `csp-policy-v4` in **the release manifest or monitoring labels**, rather than stuffing a meaningless directive into CSP. When violations arrive, you must know the candidate policy version, frontend version, hostname, route group, and browser family; otherwise reports from two releases mix together and lead operations to fix the wrong thing.
 
-## 4. Report-Only cần telemetry đáng tin nhưng không lộ bí mật
+## 4. Report-Only Needs Reliable Telemetry Without Leaking Secrets
 
-Đưa browser CSP reports về backend không có nghĩa nên log nguyên JSON. Báo cáo có thể chứa **document URL, blocked URL, source file, line/column, sample của script** và các trường chưa tin cậy. Một URL có thể chứa **query chứa token, email hoặc dữ liệu cá nhân** nếu hệ thống đã thiết kế URL không an toàn.
+Sending browser CSP reports to the backend does not mean logging raw JSON. Reports can contain **document URLs, blocked URLs, source files, line/column numbers, script samples**, and untrusted fields. A URL can hold **tokens, emails, or personal data in query strings** if a system has unsafe URL designs.
 
-### 4.1. Hai cơ chế báo cáo cần biết
+### 4.1. Two Reporting Mechanisms to Know
 
-Với các browser hỗ trợ, một cấu hình có thể gồm:
+For supporting browsers, a configuration may include:
 
 ~~~http
 Reporting-Endpoints: csp-endpoint="https://reports.example.com/csp"
 Content-Security-Policy-Report-Only: default-src 'self'; script-src 'self'; object-src 'none'; report-to csp-endpoint; report-uri /__csp/report
 ~~~
 
-- **report-to csp-endpoint** sử dụng Reporting API/Reporting-Endpoints ở những trình duyệt triển khai tương ứng.
-- **report-uri /__csp/report** là cơ chế cũ có giá trị fallback cho một số browser; cơ chế và format body không giống hoàn toàn report-to.
-- Một số browser ưu tiên report-to khi hỗ trợ và bỏ qua report-uri trong policy tương ứng. **Không kỳ vọng hai endpoint luôn nhận cùng một violation**.
-- Chính sách report-only có thể sinh cảnh báo ở DevTools nhưng **không gửi network report** nếu endpoint bị chặn, browser không hỗ trợ, privacy settings hoặc sampling.
-- **report-sample** có thể đưa một đoạn nội dung inline script/style vào báo cáo; cần đánh giá rủi ro dữ liệu trước khi bật.
+- **`report-to csp-endpoint`** uses the Reporting API/`Reporting-Endpoints` in supporting browsers.
+- **`report-uri /__csp/report`** is the legacy mechanism useful as a fallback for some browsers; its delivery and body format differ from `report-to`.
+- Some browsers prefer `report-to` when supported and ignore `report-uri` in the corresponding policy. **Do not expect both endpoints to always receive the same violation.**
+- A report-only policy may log warnings in DevTools yet **send no network report** if the endpoint is blocked, the browser lacks support, privacy settings block it, or sampling drops it.
+- **`report-sample`** can include a snippet of inline script/style content in reports; assess data-leakage risk before enabling it.
 
-**Không dựa vào số báo cáo bằng 0 như bằng chứng chắc chắn không có vi phạm**. Cần kết hợp kiểm thử browser thực, synthetic scripts cố ý vi phạm ở staging và kiểm tra availability của report collector.
+**Do not treat zero reports as proof of zero violations.** Combine real browser tests, intentional synthetic violations in staging, and availability checks on the report collector.
 
-### 4.2. Format báo cáo không đồng nhất
+### 4.2. Report Formats Are Not Uniform
 
-Một số browser gửi payload dạng cũ:
+Some browsers send the legacy payload format:
 
 ~~~http
 POST /__csp/report HTTP/1.1
@@ -198,59 +198,59 @@ Content-Type: application/csp-report
 {"csp-report":{"document-uri":"https://app.example.com/profile","violated-directive":"script-src-elem","blocked-uri":"https://cdn.example.net/a.js","disposition":"report"}}
 ~~~
 
-Reporting API có thể gửi danh sách JSON objects với Content-Type: application/reports+json và các field khác. Payload là **untrusted input**, không coi blocked-uri, source-file hoặc bất kỳ URL nào là bí mật đáng tin để lưu nguyên.
+The Reporting API may send an array of JSON objects with `Content-Type: application/reports+json` and different fields. Payloads are **untrusted input**; never treat `blocked-uri`, `source-file`, or any URL as trustworthy or safe to store verbatim.
 
-### 4.3. Quy tắc an toàn cho report collector
+### 4.3. Security Rules for the Report Collector
 
-1. Endpoint chỉ nhận **report data**, không thay đổi trạng thái session hoặc nghiệp vụ.
-2. **Không yêu cầu user login** để ghi một report. Browser có thể gửi report không kèm credential bạn mong đợi.
-3. Đặt **body size limit, rate limit, content type validation** và giới hạn retention.
-4. **Normalize** document-uri, source-file theo route template/host group; bỏ query/fragment và bí mật.
-5. Không lưu raw Cookie/Authorization, request headers hay script sample có thể chứa dữ liệu người dùng.
-6. Giới hạn origin báo cáo và chống spam theo threat model; không tin payload từ internet là báo cáo browser thật.
-7. Phân loại disposition = report/enforce khi có, loại directive, route group và policy revision.
-8. Không mở CORS wildcard có credentials chỉ để report đến được collector; reporting mechanism không tương đương JavaScript fetch.
-9. Nếu collector nằm ở origin khác, xác minh browser compatibility và network path thực bằng test, không chỉ kết luận từ server 200.
-10. Một endpoint nhận report ở app Spring Security cần **quy tắc CSRF riêng, rất hẹp** nếu POST không có CSRF token; không tắt CSRF cho /api/** hoặc browser session.
+1. The endpoint only ingests **report data** and never mutates session or business state.
+2. **Do not require user login** to record a report. Browsers may send reports without the credentials you expect.
+3. Enforce **body size limits, rate limits, content-type validation**, and retention limits.
+4. **Normalize** `document-uri` and `source-file` into route templates/host groups; strip query strings, fragments, and secrets.
+5. Never store raw `Cookie`/`Authorization`, request headers, or script samples that might contain user data.
+6. Restrict reporting origins and defend against spam per your threat model; never trust internet payloads as genuine browser reports.
+7. Classify `disposition` (`report`/`enforce` when present), directive type, route group, and policy revision.
+8. Never open wildcard credentialed CORS just so reports reach the collector; the reporting mechanism is not JavaScript `fetch`.
+9. If the collector lives on another origin, verify browser compatibility and real network paths via tests rather than relying on a server 200.
+10. A report endpoint hosted inside a Spring Security app needs a **separate, tightly scoped CSRF rule** if POSTs carry no CSRF token; never disable CSRF for `/api/**` or browser sessions.
 
-### 4.4. Đừng coi mọi vi phạm là tấn công
+### 4.4. Do Not Treat Every Violation as an Attack
 
-| Nhóm báo cáo | Ví dụ | Hướng xử lý |
+| Report Group | Example | Remediation Direction |
 | --- | --- | --- |
-| **Ứng dụng hợp lệ bị chặn** | Checkout script từ domain payment đã duyệt | Review dependency rồi allowlist đúng origin/path hoặc refactor |
-| **Inline script legacy** | HTML template nhúng script không nonce/hash | Chuyển sang external file, nonce hoặc hash có kiểm soát |
-| **Browser extension** | URL kiểu extension injection | Phân loại, tránh nới policy server chỉ vì extension |
-| **Thư viện dùng eval** | Bundle phát vi phạm unsafe-eval | Xác định dependency/build mode, thay cách build hoặc thư viện |
-| **CSP reporting noise** | Browser cũ, duplicate reports, parser quirks | Normalize và phân nhóm |
-| **Nghi vấn XSS/probing** | Inline handler/script bất ngờ, nguồn lạ | Điều tra cùng app logs đã scrub, không tự allowlist |
-| **False positive do policy sai origin** | API hostname thay nhưng connect-src chưa cập nhật | Sửa contract theo deploy revision, test E2E |
+| **Legitimate app resource blocked** | Checkout script from approved payment domain | Review dependency, then allowlist exact origin/path or refactor |
+| **Legacy inline script** | HTML template embedding script without nonce/hash | Move to external file, or use controlled nonce or hash |
+| **Browser extension** | Extension-injected URLs | Classify and avoid loosening server policy just for extensions |
+| **Library using `eval`** | Bundle triggering `unsafe-eval` violations | Identify dependency/build mode; change build config or library |
+| **CSP reporting noise** | Older browsers, duplicate reports, parser quirks | Normalize and group |
+| **Suspected XSS/probing** | Unexpected inline handler/script, unknown source | Investigate alongside scrubbed app logs; never auto-allowlist |
+| **False positive from outdated origin policy** | API hostname changed while `connect-src` lagged | Update contract per deploy revision, run E2E tests |
 
-Quan sát **số lượng, tần suất, đường nghiệp vụ, loại browser và thời điểm rollout**. Một domain lạ có traffic lớn vẫn không mặc định là dependency hợp lệ.
+Watch **volume, frequency, business paths, browser types, and rollout timing**. High traffic from an unknown domain still does not make it a valid dependency.
 
-## 5. Các giai đoạn chuyển từ Report-Only sang Enforce
+## 5. Phases for Moving from Report-Only to Enforce
 
-### 5.1. Giai đoạn 0 — Khai báo policy, owner và ranh giới
+### 5.1. Phase 0 — Declare Policy, Owners, and Boundaries
 
-Đầu tiên, định nghĩa:
+First, define:
 
-- **HTML origins và routes được áp dụng**, ví dụ app.example.com/ và /checkout, không gộp nhầm với JSON API host khác.
-- **CSP revision** và artifact/frontend build tương ứng, ví dụ policy-v4 cùng frontend r42.
-- **Các directives bắt buộc** theo threat model: script-src, object-src, base-uri, frame-ancestors, form-action, connect-src, v.v.
-- **Những nguồn thật sự được phê duyệt**; mỗi external script có owner, lý do, phạm vi và kế hoạch loại bỏ nếu không cần.
-- **Các workflow quan trọng** và bộ browser cần test: login/MFA, đăng ký, reset password, checkout, admin, offline/PWA.
-- **SLO/SLA và mức độ nghiêm trọng**: lỗi checkout khác một font trang marketing bị thiếu.
-- **Tiêu chí rollback** cùng người có quyền dừng canary/đổi CDN policy.
-- **Privacy policy cho CSP reports**; report endpoint không được thu raw URL, Cookie, session hay đoạn script chứa dữ liệu cá nhân.
+- **HTML origins and routes in scope**, e.g., `app.example.com/` and `/checkout`, without conflating them with a separate JSON API host.
+- **CSP revision** and corresponding frontend build/artifact, e.g., `policy-v4` with frontend `r42`.
+- **Required directives** per threat model: `script-src`, `object-src`, `base-uri`, `frame-ancestors`, `form-action`, `connect-src`, etc.
+- **Actually approved sources**; every external script needs an owner, justification, scope, and removal plan if unnecessary.
+- **Critical workflows** and browser matrix to test: login/MFA, signup, password reset, checkout, admin, offline/PWA.
+- **SLOs/SLAs and severity**: a broken checkout differs from a missing marketing font.
+- **Rollback criteria** and who has authority to halt canary/revert CDN policy.
+- **Privacy policy for CSP reports**; the report endpoint must never capture raw URLs, Cookies, sessions, or script snippets containing personal data.
 
-Gắn chính sách vào Git/Infrastructure as Code, không giữ bản cuối chỉ trong screenshot của DevTools.
+Commit the policy in Git/Infrastructure as Code rather than keeping the final copy only in DevTools screenshots.
 
-### 5.2. Giai đoạn 1 — Report-Only trên các document đã xác định
+### 5.2. Phase 1 — Report-Only on Identified Documents
 
-Phát **Content-Security-Policy-Report-Only** với candidate CSP. Browser vẫn cho chức năng vận hành theo policy hiện tại; đội phát triển kiểm tra console và dữ liệu collector đã chuẩn hóa.
+Emit **Content-Security-Policy-Report-Only** with the candidate CSP. Browsers continue operating under the existing policy while engineers inspect console warnings and normalized collector data.
 
-Mục tiêu giai đoạn này không phải **0 báo cáo** bằng mọi giá. Mục tiêu là hiểu **báo cáo nào đến từ hành vi hợp lệ, có thể sửa, hoặc đáng điều tra**.
+The goal of this phase is not **zero reports at any cost**. The goal is to understand **which reports come from legitimate behavior, can be fixed, or merit investigation**.
 
-Ví dụ báo cáo tổng hợp sau khi scrub:
+Example aggregated report after scrubbing:
 
 ~~~text
 policy_revision = csp-v4
@@ -262,97 +262,97 @@ disposition     = report
 count           = 231
 ~~~
 
-Không cần lưu nguyên document URI, blocked URL kèm token hoặc raw request body để phân loại được vấn đề. Các metric labels phải có cardinality thấp.
+You do not need to store full document URIs, blocked URLs with tokens, or raw request bodies to classify issues. Metric labels must stay low cardinality.
 
-**Giới hạn Report-Only:** Không phải mọi CSP directive được browser báo cáo giống hệt khi Enforce; một số cơ chế như chống nhúng frame có giới hạn quan sát trong report-only. Kiểm chứng **Enforce trên staging/canary** là bắt buộc, nhất là đối với frame-ancestors, sandbox và các điều kiện navigation đặc biệt.
+**Report-Only limitations:** Not all CSP directives report identically under Report-Only vs Enforce; certain mechanisms like frame embedding have observation limits in report-only mode. **Enforce verification in staging/canary** is mandatory, especially for `frame-ancestors`, `sandbox`, and special navigation cases.
 
-### 5.3. Giai đoạn 2 — Phân loại và sửa nguyên nhân, không tự nới CSP
+### 5.3. Phase 2 — Triage and Fix Root Causes Instead of Loosening CSP
 
-Dùng checklist cho mỗi cụm violation:
+Use this checklist for each violation cluster:
 
-1. Route và browser nào phát ra?
-2. Có tái lập ở môi trường staging với phiên bản frontend tương ứng không?
-3. Source có phải dependency đã duyệt, nội dung ứng dụng, extension hay script lạ?
-4. Có thể **self-host, bỏ dependency hoặc thay inline script bằng external module** không?
-5. Nếu phải cấp quyền: origin nào, directive nào, route nào và ai phê duyệt?
-6. Có tác động tới CORS/cookie/CSRF/auth khi thay đổi nguồn script hoặc connect-src không?
-7. Sửa xong có regression test không; report rate có giảm mà không nới policy ngoài ý muốn không?
+1. Which route and browser emitted it?
+2. Is it reproducible in staging with the matching frontend version?
+3. Is the source an approved dependency, app content, an extension, or an unknown script?
+4. Can we **self-host, remove the dependency, or replace the inline script with an external module**?
+5. If access must be granted: which origin, which directive, which route, and who approves?
+6. Does changing script sources or `connect-src` affect CORS/cookies/CSRF/auth?
+7. After fixing, is there a regression test, and does the report rate drop without unintended policy loosening?
 
-Với các dependency dùng eval, giải pháp thường là đổi production build configuration hoặc nâng/thay thư viện. **Không thêm unsafe-eval chỉ để im báo cáo** khi chưa đánh giá tác động.
+For dependencies using `eval`, the fix is often switching production build configuration or upgrading/replacing the library. **Do not add `unsafe-eval` just to silence reports** without evaluating the impact.
 
-### 5.4. Giai đoạn 3 — Test đầy đủ trong môi trường giống production
+### 5.4. Phase 3 — Full Testing in a Production-Like Environment
 
-Khi số vi phạm chức năng hợp lệ đã được xử lý:
+Once violations from legitimate functionality are resolved:
 
-- Bật **Enforce trên staging** có TLS, hostname, CDN, cookies và CSP giống production.
-- Chạy browser E2E trên desktop/mobile browsers hỗ trợ chính; test login, OAuth popup, payment iframe, error pages.
-- Thử một **tình huống script không được phép** bằng fixture vô hại: Enforce phải chặn theo directive mong muốn.
-- Test script được phép vẫn chạy, nguồn bên thứ ba cần thiết không bị chặn.
-- Kiểm tra UI, chức năng, accessibility, client-side routing, dynamic chunks, service workers và monitoring.
-- So CSP trên HTTPS public edge, không chỉ unit test của Spring app.
+- Enable **Enforce in staging** with production-like TLS, hostnames, CDN, cookies, and CSP.
+- Run browser E2E across primary supported desktop/mobile browsers; test login, OAuth popups, payment iframes, and error pages.
+- Test an **unauthorized script scenario** using a harmless fixture: Enforce must block it per the expected directive.
+- Verify allowed scripts still run and required third-party resources are unblocked.
+- Verify UI, functionality, accessibility, client-side routing, dynamic chunks, service workers, and monitoring.
+- Verify CSP at the public HTTPS edge, not only in Spring app unit tests.
 
-**Không khẳng định policy hoạt động chỉ vì GET HTML trả 200.** Browser có thể tải HTML 200 nhưng các script cần cho UI đều bị chặn.
+**Never claim a policy works just because GET HTML returns 200.** Browsers can load 200 HTML while blocking every script required by the UI.
 
-### 5.5. Giai đoạn 4 — Canary Enforce ở production
+### 5.5. Phase 4 — Production Enforce Canary
 
-Áp Enforce cho **một tập document/host/route hoặc cohort có thể định tuyến ổn định**, tránh randomly thay policy giữa các lần load của cùng một session nếu điều đó khiến đo lường nhiễu.
+Apply Enforce to **a subset of documents/hosts/routes or a consistently routed cohort**, avoiding random policy flipping across page loads within the same session if that pollutes measurements.
 
-Ví dụ:
+Example:
 
 ~~~text
-0% Enforce  -> Report-Only toàn bộ document đang trong scope
-5% Enforce  -> canary cohort ổn định, so với control
-25% Enforce -> nếu error/violation gates đạt
-50% Enforce -> tiếp tục kiểm thử workflow trọng yếu
-100% Enforce -> sau approval và stability window
+0% Enforce  -> Report-Only across all documents in scope
+5% Enforce  -> stable canary cohort, compared against control
+25% Enforce -> if error/violation gates pass
+50% Enforce -> continue verifying critical workflows
+100% Enforce -> after approval and stability window
 ~~~
 
-Các tỷ lệ chỉ là **minh họa**, không phải công thức bắt buộc. Có thể dùng canary theo hostname, region hoặc route dễ kiểm soát hơn theo user cohort, tùy hạ tầng.
+Percentages are **illustrative**, not mandatory formulas. Canarying by hostname, region, or route may be easier to control than user cohorts depending on infrastructure.
 
-Trong giai đoạn chuyển tiếp có thể phát:
+During transition you can emit:
 
 ~~~http
 Content-Security-Policy: default-src 'self'; object-src 'none'; base-uri 'self'
 Content-Security-Policy-Report-Only: default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'self'; report-uri /__csp/report
 ~~~
 
-Header **Enforce hiện có** vẫn đang chặn theo baseline; **Report-Only ứng viên** đo ảnh hưởng của script-src chặt hơn. Khi canary bật Enforce candidate, hãy thay phần policy chủ động và giữ reporting phù hợp để biết những gì đã bị chặn.
+The **existing Enforce header** keeps blocking per baseline; the **candidate Report-Only header** measures the impact of a tighter `script-src`. When canary turns on candidate Enforce, replace the active policy and keep appropriate reporting to see what is blocked.
 
-### 5.6. Giai đoạn 5 — 100% Enforce và duy trì
+### 5.6. Phase 5 — 100% Enforce and Ongoing Maintenance
 
-Khi rollout hoàn tất:
+Once rollout completes:
 
-- **Enforce policy là trạng thái chuẩn** được ghi trong Git/manifest.
-- Có thể giữ **Report-Only với policy kế tiếp chặt hơn**, nhưng tránh để bản cũ không ai xem kéo dài vô thời hạn.
-- Giám sát reports, browser UX/SLO, policy drift và thay đổi mới của third-party assets.
-- Mỗi frontend release thay nguồn script/style phải có CSP compatibility test.
-- Gỡ exceptions tạm thời theo deadline/owner, không biến chúng thành wildcard vĩnh viễn.
-- Với một incident, rollback **policy + frontend artifact + CDN config** phù hợp; rollback header không lập tức xóa browser caches hoặc state của user.
+- **The Enforce policy is the standard state** recorded in Git/manifests.
+- You may keep **Report-Only for the next stricter candidate**, yet avoid leaving an unmonitored report-only policy running indefinitely.
+- Monitor reports, browser UX/SLOs, policy drift, and new third-party asset changes.
+- Every frontend release changing script/style sources must include CSP compatibility tests.
+- Retire temporary exceptions by deadline/owner rather than turning them into permanent wildcards.
+- During an incident, roll back the matching **policy + frontend artifact + CDN config**; rolling back a header does not immediately clear browser caches or user state.
 
-## 6. Xử lý inline script, style và eval trước khi bật chặn thật
+## 6. Addressing Inline Scripts, Styles, and eval Before Active Blocking
 
-Các ứng dụng legacy thường có inline scripts, inline event handlers, style attributes và runtime bundler cần eval. Đây là lý do chính khiến chuyển Enforce thất bại dù trang chạy ổn dưới Report-Only.
+Legacy apps often contain inline scripts, inline event handlers, style attributes, and runtime bundlers needing `eval`. This is the primary reason Enforce rollouts fail despite pages running smoothly under Report-Only.
 
-### 6.1. Anti-pattern: mở quyền cho mọi inline script
+### 6.1. Anti-Pattern: Allowing All Inline Scripts
 
 ~~~http
 Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https:; object-src *
 ~~~
 
-Chính sách này có thể duy trì chức năng nhưng **làm suy yếu đáng kể mục tiêu giảm XSS** và cần được xem là ngoại lệ rủi ro cao, không phải kết quả cuối của migration.
+This policy keeps things running yet **severely undermines XSS reduction** and should be treated as a high-risk exception, not the end goal of migration.
 
-Ưu tiên:
+Prefer:
 
-1. **Di chuyển inline JavaScript sang file tĩnh** cùng origin, được quản lý qua build pipeline.
-2. Với SSR cần inline script, dùng **nonce sinh ngẫu nhiên cho từng response HTML**, truyền đúng nonce vào CSP header và script element.
-3. Với đoạn inline bất biến có nội dung xác định, có thể dùng **hash nguồn script** được tính trong build/release.
-4. Thay **onclick/onload inline handlers** bằng addEventListener trong script được cho phép; nonce trên script tag không tự cấp quyền cho tất cả inline event attributes.
-5. Với styles, ưu tiên external stylesheet/class, hoặc chọn hash/nonce đúng mục đích và browser support.
-6. Loại bỏ **eval/new Function**, xem xét devtool production bundle; không copy dev build settings vào production.
+1. **Move inline JavaScript into static files** on the same origin, managed through the build pipeline.
+2. For SSR requiring inline scripts, use a **freshly generated random nonce per HTML response**, passing the exact nonce in both the CSP header and the script element.
+3. For immutable inline snippets with fixed content, use **script source hashes** computed at build/release time.
+4. Replace **inline `onclick`/`onload` handlers** with `addEventListener` inside allowed scripts; a nonce on a `<script>` tag does not automatically authorize inline event attributes.
+5. For styles, prefer external stylesheets/classes, or choose hashes/nonces appropriate to your goals and browser support.
+6. Eliminate **`eval`/`new Function`**, review production bundler devtool settings; never copy dev build settings into production.
 
-### 6.2. Nonce trên document HTML
+### 6.2. Nonces on HTML Documents
 
-Một response HTML có thể dùng:
+An HTML response can use:
 
 ~~~http
 Content-Security-Policy: default-src 'self'; script-src 'nonce-BASE64_RANDOM_PER_RESPONSE' 'strict-dynamic'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'
@@ -361,7 +361,7 @@ Cache-Control: no-store
 
 ~~~html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
   <head>
     <meta charset="utf-8">
     <script nonce="BASE64_RANDOM_PER_RESPONSE">
@@ -374,15 +374,15 @@ Cache-Control: no-store
 </html>
 ~~~
 
-**BASE64_RANDOM_PER_RESPONSE chỉ là placeholder.** Trong triển khai thật, nonce phải được tạo bằng CSPRNG, không đoán được, **mới cho mỗi response HTML** và khớp chính xác giữa CSP header với thuộc tính nonce của phần tử được phép.
+**`BASE64_RANDOM_PER_RESPONSE` is only a placeholder.** In real implementations, the nonce must come from a CSPRNG, be unpredictable, be **fresh on every HTML response**, and match verbatim between the CSP header and the authorized element's `nonce` attribute.
 
-**Không dùng** nonce cố định trong application.yaml, build artifact, CDN template được shared-cache, cookie hoặc URL. Nếu HTML chứa nonce theo response, phải có cache policy phù hợp, tránh dùng một response HTML đã sinh nonce cho nhiều người dùng hoặc tái sử dụng nonce dài hạn.
+**Never use** a fixed nonce in `application.yaml`, build artifacts, shared-cached CDN templates, cookies, or URLs. When HTML contains per-response nonces, enforce an appropriate cache policy so a generated HTML response is never shared across users or reused long-term.
 
-Bản thân một nonce không làm an toàn những biến dữ liệu chưa được escape được nhúng vào script. **Output encoding/JSON serialization thích hợp vẫn phải làm** để tránh biến dữ liệu người dùng thành JavaScript.
+A nonce alone does not make unescaped data embedded inside a script safe. **Proper output encoding/JSON serialization is still required** to avoid turning user data into JavaScript.
 
-### 6.3. Sinh nonce an toàn bằng Java
+### 6.3. Generating Nonces Safely in Java
 
-Đây là **helper** dùng cho tầng render document, không phải một SecurityFilterChain hoàn chỉnh:
+This is a **helper** for the document rendering layer, not a complete `SecurityFilterChain`:
 
 ~~~java
 import java.security.SecureRandom;
@@ -393,106 +393,106 @@ public final class CspNonceFactory {
     private final SecureRandom random = new SecureRandom();
 
     public String newNonce() {
-        byte[] bytes = new byte[16]; // 128 bit ngẫu nhiên
+        byte[] bytes = new byte[16]; // 128 random bits
         random.nextBytes(bytes);
         return Base64.getEncoder().encodeToString(bytes);
     }
 }
 ~~~
 
-Quy trình tích hợp Servlet/Reactive SSR:
+Servlet/Reactive SSR integration flow:
 
-1. Tạo nonce **một lần cho mỗi HTML response**.
-2. Đặt nonce vào request/exchange render context trước khi template được thực thi.
-3. Render nonce lên từng script element thật sự được cho phép.
-4. Gắn chính nonce đó vào **Content-Security-Policy HTTP response header**.
-5. Không để một static CSP writer thứ hai ghi đè header động hoặc chèn thêm policy gây xung đột.
-6. Không log nonce như credential, không đưa vào URL, query hoặc metrics labels; không cache chung HTML động.
-7. Thêm regression test bảo đảm header nonce khớp HTML nonce nhưng khác ở các response độc lập.
+1. Generate a nonce **once per HTML response**.
+2. Store the nonce in the request/exchange render context before template execution.
+3. Render the nonce onto each genuinely authorized script element.
+4. Attach that exact nonce to the **`Content-Security-Policy` HTTP response header**.
+5. Do not let a second static CSP writer overwrite the dynamic header or inject a conflicting policy.
+6. Never log nonces like credentials, put them in URLs, queries, or metric labels; never shared-cache dynamic HTML.
+7. Add regression tests confirming header nonce matches HTML nonce while differing across independent responses.
 
-Với **SPA tĩnh được CDN serve**, cách đơn giản hơn thường là external JS bundles với host allowlist hoặc build-time hash, thay vì tự tạo nonce cố định trong file HTML tĩnh.
+For **static SPAs served by a CDN**, external JS bundles with a host allowlist or build-time hashes for immutable inline snippets are usually simpler than embedding fixed nonces in static HTML files.
 
-### 6.4. Hash cho đoạn inline bất biến
+### 6.4. Hashes for Immutable Inline Snippets
 
-Nếu đoạn inline JS không đổi theo user/session, dùng digest của **chính xác bytes nội dung** (bao gồm whitespace/newlines theo quy tắc CSP). Ví dụ dạng policy:
+If an inline JS snippet never varies by user/session, use the digest of its **exact content bytes** (including whitespace/newlines per CSP rules). Policy form:
 
 ~~~http
 Content-Security-Policy: script-src 'self' 'sha256-<base64-digest>'; object-src 'none'; base-uri 'self'
 ~~~
 
-Chuỗi **base64-digest là placeholder**, cần tính bằng tooling của build pipeline từ nội dung script thật và đưa vào policy cùng release artifact. Đổi một khoảng trắng hoặc nội dung script có thể làm hash không còn khớp.
+The string **`base64-digest` is a placeholder**; compute it via build-pipeline tooling from the actual script content and ship it in the policy alongside the release artifact. Changing a single whitespace character breaks the hash match.
 
-Hash **không phù hợp với script inline chứa dữ liệu người dùng thay đổi mỗi response** nếu bạn chỉ hardcode một digest cũ. Với nội dung động, ưu tiên externalization hoặc nonce theo response.
+Hashes are **unsuitable for inline scripts containing per-response dynamic user data** if you only hardcode an old digest. For dynamic content, prefer externalization or per-response nonces.
 
-### 6.5. strict-dynamic và trust propagation
+### 6.5. strict-dynamic and Trust Propagation
 
-Trong các browser hỗ trợ CSP Level 3, script-src với nonce/hash và **strict-dynamic** có thể cho phép script được tin cậy tải thêm các script theo cơ chế truyền tin cậy phù hợp.
+In browsers supporting CSP Level 3, `script-src` with nonces/hashes and **`strict-dynamic`** can allow trusted scripts to load additional scripts through trust propagation.
 
-Điểm quan trọng:
+Key points:
 
-- Host/scheme allowlist có thể có hành vi khác khi kết hợp strict-dynamic trong browser hỗ trợ; không giả định mọi origin list đều còn hiệu lực như cũ.
-- Một script được cấp nonce nhưng có hành vi tải mã từ URL không tin cậy vẫn là rủi ro. **Chỉ cấp nonce cho mã mà bạn review và tin cậy**.
-- Browser cũ có mức hỗ trợ khác, nên phải test và thiết kế fallback có chủ đích.
-- strict-dynamic không thay **SRI (Subresource Integrity)** khi dùng tài nguyên bên ngoài thích hợp; và SRI cũng không thay CSP.
-- Không dùng strict-dynamic như đường tắt để tránh kiểm kê third-party scripts.
+- Host/scheme allowlists behave differently when combined with `strict-dynamic` in supporting browsers; do not assume every origin list still applies as before.
+- A nonced script that fetches code from untrusted URLs remains risky. **Grant nonces only to code you review and trust.**
+- Older browsers have varying support, so test and design fallbacks intentionally.
+- `strict-dynamic` does not replace **SRI (Subresource Integrity)** for external resources where applicable; nor does SRI replace CSP.
+- Never use `strict-dynamic` as a shortcut to skip inventorying third-party scripts.
 
-### 6.6. Styles, event handlers, WebAssembly và Trusted Types
+### 6.6. Styles, Event Handlers, WebAssembly, and Trusted Types
 
-Các tình huống cần xem riêng:
+Cases requiring separate attention:
 
-| Tình huống | Rủi ro khi bật Enforce | Hướng xử lý |
+| Case | Risk Under Enforce | Remediation Direction |
 | --- | --- | --- |
-| Inline style attributes | style-src chặn việc chèn style một số cách | Chuyển sang class/stylesheet; nghiên cứu style-src-attr nếu thật cần |
-| Inline event handlers | onclick/onload có thể bị chặn | Refactor addEventListener thay vì mở unsafe-inline |
-| CSS-in-JS runtime | Framework tự tạo style tags động | Dùng nonce/style policy theo khả năng framework hoặc build CSS tĩnh |
-| Eval/new Function | script-src không cho unsafe-eval | Sửa dependency/build mode, đánh giá ngoại lệ ngắn hạn |
-| WebAssembly compilation | Một số browser áp restriction liên quan wasm-unsafe-eval | Kiểm thử worker/Wasm, dùng policy có chủ đích |
-| Trusted Types | Browser hỗ trợ khác nhau, app có DOM sink legacy | Thử report-only/compat, refactor DOM sinks trước enforce |
-| blob/data URLs | Dùng cho workers/images/previews | Chỉ cho phép đúng directive/nơi thật cần, không mở script-src data: |
-| WebSocket | connect-src có thể cần wss:// endpoint | Test realtime, không chỉ fetch/XHR |
+| Inline style attributes | `style-src` blocks certain style injections | Move to classes/stylesheets; evaluate `style-src-attr` if truly needed |
+| Inline event handlers | `onclick`/`onload` may be blocked | Refactor to `addEventListener` instead of opening `unsafe-inline` |
+| Runtime CSS-in-JS | Framework injects dynamic `<style>` tags | Use nonces/style policy per framework capability or static CSS builds |
+| `eval`/`new Function` | `script-src` disallows `unsafe-eval` | Fix dependency/build mode; evaluate short-term exceptions |
+| WebAssembly compilation | Some browsers restrict unless `wasm-unsafe-eval` is allowed | Test workers/Wasm and apply intentional policy |
+| Trusted Types | Browser support varies; apps have legacy DOM sinks | Test report-only/compat; refactor DOM sinks before enforcing |
+| `blob:`/`data:` URLs | Used for workers/images/previews | Allow only in exact needed directives/places; never open `script-src data:` |
+| WebSockets | `connect-src` may need `wss://` endpoints | Test realtime flows, not only fetch/XHR |
 
-Đối với Trusted Types, các directive như **require-trusted-types-for 'script'** là lớp bổ sung có mức browser support riêng, không coi nó là chức năng phổ quát của mọi phiên bản CSP. Chọn adoption path riêng và test đầy đủ.
+For Trusted Types, directives like **`require-trusted-types-for 'script'`** are an additional layer with specific browser support; do not treat them as universal across all CSP versions. Choose a separate adoption path and test thoroughly.
 
-## 7. Nguồn bên thứ ba, login/SSO, thanh toán và CSP liên quan
+## 7. Third-Party Sources, Login/SSO, Payments, and Related CSP
 
-### 7.1. Phân loại dependency theo chức năng
+### 7.1. Classifying Dependencies by Function
 
-- **Payment provider:** Có thể cần script-src, frame-src, connect-src, form-action tương ứng. Một số provider đổi host theo vùng/quốc gia; cần tài liệu chính thức và kiểm thử thật bằng sandbox.
-- **OIDC/OAuth login:** Browser có thể mở popup, redirect, form submit hoặc silent login iframe. CSP và COOP/COEP có thể làm luồng cũ bị ảnh hưởng; không chỉ test API token endpoint.
-- **Analytics/telemetry:** Có thể cần connect-src hoặc img-src. Cân nhắc privacy/security, tránh allowlist tùy tiện mọi host.
-- **Captcha/anti-bot:** Có thể cần script/frame/connect nhiều origin; phải review vendor và kiểm thử fallback.
-- **CDN fonts/images:** Nguồn nào có thể self-host nên cân nhắc để giảm policy complexity.
-- **Dynamic import/module chunks:** Deployment mới đổi chunk origin hoặc asset path; test lazy routes, không chỉ trang đầu.
-- **PWA/service workers:** worker-src, update lifecycle và offline HTML cache có thể khiến CSP khác phiên bản.
+- **Payment providers:** May require corresponding `script-src`, `frame-src`, `connect-src`, and `form-action`. Some providers vary hosts by region/country; consult official docs and test in real sandboxes.
+- **OIDC/OAuth login:** Browsers may open popups, redirects, form submissions, or silent login iframes. CSP and COOP/COEP can break legacy flows; do not test only the API token endpoint.
+- **Analytics/telemetry:** May require `connect-src` or `img-src`. Weigh privacy/security and avoid arbitrarily allowlisting hosts.
+- **Captcha/anti-bot:** May require multiple script/frame/connect origins; review vendors and test fallbacks.
+- **CDN fonts/images:** Consider self-hosting where feasible to reduce policy complexity.
+- **Dynamic imports/module chunks:** New deployments may change chunk origins or asset paths; test lazy routes, not only the landing page.
+- **PWA/service workers:** `worker-src`, update lifecycles, and offline HTML caches can cause CSP version mismatches.
 
-### 7.2. CSP không thay kiểm soát tin cậy script bên thứ ba
+### 7.2. CSP Does Not Replace Trust Controls for Third-Party Scripts
 
-Cho phép một script ngoài origin hoạt động nghĩa là script đó có thể tương tác với DOM theo quyền của trang. Một allowlist rộng cho một nhà cung cấp không bảo đảm toàn bộ mã nhà cung cấp không bị thay đổi.
+Allowing an external script means that script can interact with the DOM under the page's privileges. A broad allowlist for a vendor does not guarantee vendor code cannot change.
 
-Cần đánh giá dependency integrity, origin ownership, version pinning, SRI nếu phù hợp, và kế hoạch rút quyền khi không cần. Không lấy report từ domain lạ làm lý do cấp quyền mà không có owner.
+Assess dependency integrity, origin ownership, version pinning, SRI where appropriate, and a retirement plan when no longer needed. Never use reports from unknown domains as justification to grant access without an owner.
 
-### 7.3. Một CSP cho mọi HTML route có thể quá cứng hoặc quá rộng
+### 7.3. One CSP Across Every HTML Route May Be Too Rigid or Too Broad
 
-Nếu trang checkout cần payment iframe còn các trang khác không cần, có thể cân nhắc **policy theo nhóm route/document**:
+If `/checkout` needs a payment iframe while other pages do not, consider **per-route/document-group policies**:
 
 ~~~text
-/               -> script-src cho SPA; frame-ancestors 'none'
-/checkout       -> thêm frame-src payment provider đã duyệt
-/admin          -> script-src chặt hơn; form-action 'self'
-/legacy/reports -> giai đoạn Report-Only với sunset deadline
+/               -> script-src for SPA; frame-ancestors 'none'
+/checkout       -> add approved payment provider frame-src
+/admin          -> stricter script-src; form-action 'self'
+/legacy/reports -> Report-Only phase with sunset deadline
 ~~~
 
-Tuy nhiên, policy routing phức tạp tăng khả năng **nhầm matcher/CDN cache hoặc bypass**. Mỗi nhóm phải có automated test, owner và đúng URL sau reverse proxy rewrite.
+However, complex policy routing increases the risk of **matcher/CDN cache mix-ups or bypasses**. Every group must have automated tests, an owner, and accurate URLs after reverse-proxy rewrites.
 
-**Không dùng User-Agent, tên client hoặc một query parameter người dùng tự chọn để hạ CSP xuống mức yếu hơn**. Rollout cohorts phải dựa trên cơ chế định tuyến đáng tin và được quan sát.
+**Never use `User-Agent`, client name, or a user-supplied query parameter to downgrade CSP.** Rollout cohorts must rely on trustworthy, observable routing mechanisms.
 
-## 8. Servlet: chọn CSP Report-Only hoặc Enforce bằng policy có version
+## 8. Servlet: Selecting Report-Only or Enforce CSP via Versioned Policy
 
-Các ví dụ sử dụng **Spring Boot 3.x, Spring Security 6.x và Java 17+** trên Servlet. Với Boot 3, các Servlet APIs thuộc namespace **jakarta.servlet**.
+Examples use **Spring Boot 3.x, Spring Security 6.x, and Java 17+** on Servlet. With Boot 3, Servlet APIs live under the **`jakarta.servlet`** namespace.
 
-### 8.1. Cấu hình có validation fail-fast
+### 8.1. Fail-Fast Validated Configuration
 
-Không nên có flag chung **security.enabled=false** hoặc fallback CSP rỗng. Định nghĩa chế độ tường minh trong Spring Boot external configuration:
+Avoid a global `security.enabled=false` flag or an empty CSP fallback. Declare the mode explicitly in Spring Boot external configuration:
 
 ~~~yaml
 app:
@@ -509,7 +509,7 @@ app:
         report-uri /__csp/report
 ~~~
 
-Khi được duyệt để canary Enforce, thay mode **enforce** trong config revision qua pipeline. Không cho production tự lùi về report-only khi thiếu config.
+When approved for Enforce canary, change `mode` to **`enforce`** in the config revision through the pipeline. Never allow production to silently fall back to report-only when config is missing.
 
 ~~~java
 import org.springframework.boot.context.properties.ConfigurationProperties;
@@ -534,9 +534,9 @@ public record CspPolicyProperties(String mode, String directives) {
 }
 ~~~
 
-Validation trên chỉ là guardrail cơ bản: production cần thêm policy linter để phát hiện wildcard, unsafe-inline/eval không được phê duyệt, directives trùng, cú pháp sai, các nguồn/host bị cấm và policy thiếu baseline.
+The validation above is only a basic guardrail: production should add a policy linter to catch wildcards, unapproved `unsafe-inline`/`eval`, duplicate directives, syntax errors, forbidden hosts, and missing baseline directives.
 
-### 8.2. SecurityFilterChain Servlet phát đúng loại header
+### 8.2. Servlet SecurityFilterChain Emitting the Right Header Type
 
 ~~~java
 import jakarta.servlet.http.HttpServletRequest;
@@ -582,34 +582,34 @@ class ServletCspConfiguration {
 }
 ~~~
 
-**Giải thích vận hành:**
+**Operational explanation:**
 
-- Với mode **report-only**, Spring Security phát **Content-Security-Policy-Report-Only**. Với mode **enforce**, nó phát **Content-Security-Policy** để browser thực thi.
-- **CsrfFilter vẫn bảo vệ browser API dùng cookie**. Chỉ POST collector tại **đúng servletPath** được bỏ kiểm tra CSRF vì CSP report POST không chứa CSRF header của ứng dụng.
-- **Không biến endpoint report thành API nghiệp vụ**: nó chỉ nhận telemetry đã sanitize, không đọc/sửa session, không đổi dữ liệu người dùng.
-- **permitAll không nghĩa là cho spam vô hạn**: collector cần body limit, rate limit, schema validation và log redaction.
-- Nếu có servlet context path, gateway rewrite hoặc custom servlet mapping, **servletPath có thể không như URL public**. Kiểm thử matcher thực thay vì copy y nguyên.
-- Ví dụ chỉ nêu một số route. Ứng dụng thật phải khai báo login, logout, callback, health và assets theo policy; không đổi anyRequest().denyAll() thành permitAll cho tiện.
-- Cấu hình CSP chỉ có ích cho **document được Servlet chain này thực sự phục vụ**. Nếu HTML SPA do CDN riêng trả, đặt CSP trên CDN HTML origin.
-- Nhiều SecurityFilterChain cần test thứ tự matchers. Header Spring không tự xuất hiện trên error page do gateway tạo.
+- In **`report-only`** mode, Spring Security emits **`Content-Security-Policy-Report-Only`**. In **`enforce`** mode, it emits **`Content-Security-Policy`** for browser enforcement.
+- **`CsrfFilter` continues protecting cookie-authenticated browser APIs.** Only collector POSTs at the **exact `servletPath`** skip CSRF validation because CSP report POSTs do not carry the app's CSRF header.
+- **Never turn the report endpoint into a business API**: it only ingests sanitized telemetry without reading/mutating sessions or modifying user data.
+- **`permitAll` does not mean unlimited spam**: the collector needs body limits, rate limits, schema validation, and log redaction.
+- With a servlet context path, gateway rewrites, or custom servlet mappings, **`servletPath` may differ from the public URL**. Test the actual matcher rather than copying verbatim.
+- The example shows only a subset of routes. A real app must declare login, logout, callbacks, health, and assets per policy; never flip `anyRequest().denyAll()` to `permitAll()` for convenience.
+- Configuring CSP helps only **documents actually served by this Servlet chain**. If SPA HTML comes from a separate CDN, configure CSP on the CDN HTML origin.
+- Multiple `SecurityFilterChain`s require matcher-order tests. Spring headers do not automatically appear on gateway-generated error pages.
 
-Đây là mẫu cho Spring Security 6.x, không phải cam kết mọi minor version có cùng DSL; build và kiểm thử trên BOM của dự án.
+This targets Spring Security 6.x without claiming every minor version shares identical DSL; build and test against your project's BOM.
 
-### 8.3. Song song Enforce baseline với Report-Only candidate
+### 8.3. Running Enforce Baseline Alongside Report-Only Candidate
 
-Nếu hệ thống đã có CSP Enforce hiện tại, không cần tắt nó để thử một candidate chặt hơn:
+If the system already has an Enforce CSP, you do not need to disable it to test a tighter candidate:
 
 ~~~http
 Content-Security-Policy: default-src 'self'; object-src 'none'; base-uri 'self'
 Content-Security-Policy-Report-Only: default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'self'; report-uri /__csp/report
 ~~~
 
-Trên Servlet, có thể giữ một CSP writer Enforce và thêm một header writer cho candidate:
+On Servlet, you can keep one Enforce CSP writer and add a header writer for the candidate:
 
 ~~~java
 import org.springframework.security.web.header.writers.StaticHeadersWriter;
 
-// Đoạn cấu hình thay thế trong builder HttpSecurity.
+// Alternative configuration snippet inside the HttpSecurity builder.
 .headers(headers -> {
     headers.contentSecurityPolicy(csp -> csp.policyDirectives(
         "default-src 'self'; object-src 'none'; base-uri 'self'"));
@@ -621,23 +621,23 @@ import org.springframework.security.web.header.writers.StaticHeadersWriter;
 })
 ~~~
 
-**Đây là biến thể riêng**, không chèn đồng thời vào cấu hình một-mode của phần 8.2 mà không kiểm soát kết quả. Khi candidate được phê duyệt, promote nó thành Enforce; nếu cần, bổ sung Report-Only cho candidate tiếp theo.
+**This is a separate variant**; do not mix it unchecked into section 8.2's single-mode setup. Once the candidate is approved, promote it to Enforce; if needed, add a Report-Only header for the next candidate.
 
-**Không nhầm hai Enforce headers với một Enforce + một Report-Only**: nhiều Enforce policies cùng có hiệu lực. Nếu gateway/CDN phát CSP riêng, policy của Spring và policy edge có thể cùng được browser áp dụng; cần thống nhất owner và kiểm thử actual response.
+**Do not confuse two Enforce headers with one Enforce + one Report-Only**: multiple Enforce policies take effect together. If a gateway/CDN emits its own CSP, Spring's policy and the edge policy may both be enforced by the browser; align ownership and test actual responses.
 
-### 8.4. CSP không thay CSRF, CORS và session
+### 8.4. CSP Does Not Replace CSRF, CORS, or Sessions
 
-Một script-src chặt không thay CsrfFilter cho browser cookie-authenticated POST. Một form cross-site vẫn có thể kích hoạt request browser gửi cookie trong những bối cảnh cho phép. CSP cũng không thay secure output escaping và DOM sanitization.
+A strict `script-src` does not replace `CsrfFilter` for cookie-authenticated browser POSTs. A cross-site form can still trigger browser requests carrying cookies in permitted contexts. CSP also does not replace secure output escaping and DOM sanitization.
 
-Nếu SPA gọi JSON API khác origin, **connect-src** của trang phải cho kết nối đó, còn API vẫn cần **CORS exact origin allowlist**, authentication, authorization và CSRF tương ứng. Cho phép một origin trong connect-src không làm browser vượt CORS; CORS không cho phép script trái script-src thực thi.
+If an SPA calls a different-origin JSON API, the page's **`connect-src`** must permit that connection, while the API still needs an **exact-origin CORS allowlist**, authentication, authorization, and CSRF. Allowing an origin in `connect-src` does not let browsers bypass CORS; CORS does not allow scripts that violate `script-src` to execute.
 
-Session cookie vẫn cần Secure, HttpOnly và SameSite đúng deployment. CSP không làm JavaScript đọc được HttpOnly cookie.
+Session cookies still need `Secure`, `HttpOnly`, and `SameSite` matching deployment. CSP does not make `HttpOnly` cookies readable by JavaScript.
 
-## 9. WebFlux/Reactive: CSP policy giống nhau, DSL khác nhau
+## 9. WebFlux/Reactive: Same CSP Policy, Different DSL
 
-Reactive app dùng **ServerHttpSecurity**, **SecurityWebFilterChain**, **ServerWebExchange**, **WebSession** và **CsrfWebFilter**. Không copy HttpSecurity/HttpServletRequest hoặc StrictHttpFirewall từ Servlet.
+Reactive apps use **`ServerHttpSecurity`**, **`SecurityWebFilterChain`**, **`ServerWebExchange`**, **`WebSession`**, and **`CsrfWebFilter`**. Do not copy Servlet's `HttpSecurity`/`HttpServletRequest` or `StrictHttpFirewall`.
 
-### 9.1. SecurityWebFilterChain theo mode
+### 9.1. Mode-Driven SecurityWebFilterChain
 
 ~~~java
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -674,52 +674,52 @@ class ReactiveCspConfiguration {
 }
 ~~~
 
-Trong ví dụ này, **collector report nằm ở dịch vụ ngoài app browser** và không cần ngoại lệ CSRF ở chain Reactive. Nếu collector nằm ngay trong WebFlux app, phải:
+In this example, **the report collector lives outside the browser app**, requiring no CSRF exception in the Reactive chain. If the collector lives inside the WebFlux app, you must:
 
-1. Chỉ miễn CSRF cho **đúng POST report endpoint** bằng ServerWebExchangeMatcher hẹp và negative tests.
-2. Không tắt CSRF trên toàn /api/** để reports được gửi.
-3. Giới hạn body/rate và không đọc user session như một business action.
-4. Kiểm thử chính xác request path sau proxy rewrite và WebFilter chain.
-5. Xác minh GET/POST khác vẫn giữ CSRF theo policy.
+1. Exempt CSRF only for the **exact POST report endpoint** via a narrow `ServerWebExchangeMatcher` and negative tests.
+2. Never disable CSRF across `/api/**` just to accept reports.
+3. Limit body size/rate and avoid reading user sessions as a business action.
+4. Test the exact request path after proxy rewrites and the WebFilter chain.
+5. Verify other GET/POST routes still enforce CSRF per policy.
 
-ServerHttpSecurity có APIs/behavior phiên bản riêng. Dùng build và WebTestClient trên BOM đã duyệt; không suy ra từ việc Servlet build pass.
+`ServerHttpSecurity` has version-specific APIs and behavior. Build and run `WebTestClient` against the approved BOM rather than inferring from a passing Servlet build.
 
-### 9.2. Dual headers trên Reactive hoặc CDN
+### 9.2. Dual Headers on Reactive or CDN
 
-Nếu cần Enforce baseline và Report-Only candidate cùng lúc, dùng **hai header writers có owner rõ ràng** trong Reactive chain hoặc trên HTML CDN/gateway. Không để custom WebFilter và ServerHttpSecurity cùng phát headers không được quản lý. Header cuối có thể chứa nhiều policies Enforce cùng có hiệu lực, làm hỏng tài nguyên.
+If you need an Enforce baseline and a Report-Only candidate simultaneously, use **two clearly owned header writers** in the Reactive chain or on the HTML CDN/gateway. Never let a custom `WebFilter` and `ServerHttpSecurity` emit unmanaged duplicate headers. The final response could contain multiple conflicting Enforce policies and break resources.
 
-Trong staging/canary cần xác minh:
+In staging/canary, verify:
 
-- Có **Content-Security-Policy** baseline Enforce nếu chính sách cũ yêu cầu.
-- Có **Content-Security-Policy-Report-Only** candidate, không đổi nhầm tên header.
-- WebTestClient thấy headers app phát; browser HTTPS public thấy headers cuối qua proxy/CDN.
-- Khi candidate được promote, không mất object-src/base-uri/frame-ancestors vốn có.
-- Error pages/redirects do gateway tạo được kiểm tra riêng.
-- Không để policy version cho canary tự thay đổi giữa các requests của cùng user ngoài kế hoạch.
+- The baseline **`Content-Security-Policy`** Enforce header is present if prior policy requires it.
+- The candidate **`Content-Security-Policy-Report-Only`** header is present without accidentally renaming it.
+- `WebTestClient` sees app-emitted headers; public HTTPS browsers see final headers after proxy/CDN.
+- When promoting the candidate, existing `object-src`/`base-uri`/`frame-ancestors` are preserved.
+- Gateway-generated error pages and redirects are tested separately.
+- Canary policy versions do not flip unexpectedly across requests within the same user session.
 
-### 9.3. So sánh Servlet và Reactive
+### 9.3. Comparing Servlet and Reactive
 
-| Nhiệm vụ | Servlet | WebFlux |
+| Responsibility | Servlet | WebFlux |
 | --- | --- | --- |
-| Security DSL | HttpSecurity | ServerHttpSecurity |
-| Filter chain | SecurityFilterChain | SecurityWebFilterChain |
-| CSRF | CsrfFilter | CsrfWebFilter |
-| CSP | HttpSecurity headers contentSecurityPolicy | ServerHttpSecurity headers contentSecurityPolicy |
-| Request | HttpServletRequest | ServerWebExchange |
-| Session | HttpSession | WebSession |
-| URL/path protection | StrictHttpFirewall và MVC matchers | Reactive parser/WebFilter/gateway |
-| HTTP test | MockMvc | WebTestClient |
+| Security DSL | `HttpSecurity` | `ServerHttpSecurity` |
+| Filter chain | `SecurityFilterChain` | `SecurityWebFilterChain` |
+| CSRF | `CsrfFilter` | `CsrfWebFilter` |
+| CSP | `HttpSecurity` `headers().contentSecurityPolicy` | `ServerHttpSecurity` `headers().contentSecurityPolicy` |
+| Request | `HttpServletRequest` | `ServerWebExchange` |
+| Session | `HttpSession` | `WebSession` |
+| URL/path protection | `StrictHttpFirewall` and MVC matchers | Reactive parser/WebFilter/gateway |
+| HTTP testing | `MockMvc` | `WebTestClient` |
 | CSP report collector | Servlet controller/external service | Reactive handler/external service |
 
-Cùng một CSP directive có thể được phát qua hai stack khác nhau, nhưng **phải test actual header và browser enforcement riêng**.
+The same CSP directive can be emitted across both stacks, yet **actual headers and browser enforcement must be tested separately**.
 
-## 10. CSP reporting collector: giữ nguyên ranh giới bảo mật
+## 10. CSP Reporting Collector: Preserving the Security Boundary
 
-### 10.1. Báo cáo browser POST không phải business POST
+### 10.1. Browser Report POSTs Are Not Business POSTs
 
-Một CSP report có thể được browser gửi ở định dạng khác API JSON thường dùng và **không được giả định có cookie phiên hoặc CSRF token của ứng dụng**. Collector nên chỉ nhận telemetry, không làm business mutation.
+A CSP report may be sent by browsers in formats different from standard API JSON and **must not be assumed to carry an application session cookie or CSRF token**. The collector should only ingest telemetry and never perform business mutations.
 
-Ví dụ endpoint Servlet minh họa:
+Illustrative Servlet endpoint:
 
 ~~~java
 import org.springframework.http.HttpStatus;
@@ -741,30 +741,30 @@ class CspReportController {
     ResponseEntity<Void> receiveReport(
             @RequestBody(required = false) String rawBody) {
 
-        // DEMO: Cố tình không ghi rawBody vào log/storage.
-        // Collector thật phải parse, scrub, aggregate trước lưu.
-        // Giới hạn request size ở ingress/server TRƯỚC
-        // khi body được bind vào String.
+        // DEMO: Intentionally does not write rawBody to logs/storage.
+        // A real collector must parse, scrub, and aggregate before storing.
+        // Limit request size at ingress/server BEFORE
+        // the body is bound to a String.
         return ResponseEntity.status(HttpStatus.NO_CONTENT).build();
     }
 }
 ~~~
 
-**Ví dụ trả 204 và bỏ dữ liệu**, không phải collector hoàn chỉnh. Nếu chỉ kiểm tra body length trong controller thì body đã được bind vào memory: có thể quá muộn để chống request lớn. Đặt body size limit ở ingress/web server và áp rate limiting trước parser.
+**This demo returns 204 and discards input**; it is not a complete collector. Checking body length inside the controller means the body is already bound in memory — too late to defend against huge payloads. Set request size limits at ingress/web server and apply rate limiting ahead of the parser.
 
-### 10.2. Pipeline xử lý một CSP report
+### 10.2. CSP Report Processing Pipeline
 
 ~~~mermaid
 flowchart LR
-    A["Browser gửi CSP violation"] --> B["Collector không dùng session auth"]
+    A["Browser sends CSP violation"] --> B["Sessionless collector"]
     B --> C["Size/rate/content-type validation"]
     C --> D["Parse + scrub URL/query/body"]
     D --> E["Classify directive/source/route"]
     E --> F["Aggregate low-cardinality metrics"]
-    F --> G["Dashboard/SLO và security review"]
+    F --> G["Dashboard/SLOs and security review"]
 ~~~
 
-Metadata được phép sau scrub:
+Metadata permitted after scrubbing:
 
 ~~~text
 policy_revision=csp-v5
@@ -776,7 +776,7 @@ disposition=report
 count=42
 ~~~
 
-Không lưu nguyên:
+Never store verbatim:
 
 ~~~text
 document-uri=https://app.example.com/profile?access_token=...
@@ -786,65 +786,65 @@ Cookie: JSESSIONID=...
 Authorization: Bearer ...
 ~~~
 
-**CSP reports là input từ internet**, không tin là dữ liệu do browser hợp lệ tạo. Có thể bị spam, log injection, high-cardinality denial of service hoặc chứa thông tin cá nhân. Không dùng raw report fields làm metric labels, và không đẩy JSON thô sang APM/sentry.
+**CSP reports are untrusted internet input**; do not assume they come from legitimate browsers. They can carry spam, log injection, high-cardinality DoS payloads, or personal data. Never use raw report fields as metric labels, and never forward raw JSON to APM/Sentry.
 
-### 10.3. Các yêu cầu vận hành cho collector
+### 10.3. Operational Requirements for the Collector
 
-- **Rate limit, max request bytes, schema/type validation, retention** và quyền truy cập hạn chế.
-- Parser chấp nhận những content type/shape thật sự hỗ trợ, không phản hồi 500/stack trace vì một report xấu.
-- Scrub query/fragment của URLs trước lưu; sử dụng hostname/route group đã cho phép.
-- Không log header Cookie/Authorization, không echo raw payload vào error body.
-- Không tạo session mới để ghi telemetry; không dùng login cookie làm quyền cho report.
-- Exemption CSRF (nếu cần) **chỉ cho POST report**, không cho route prefix rộng.
-- Khi nhận reports tại service bên thứ ba, đánh giá dữ liệu chuyển tới provider và chính sách bảo mật.
-- Có synthetic canary report ở staging để xác minh pipeline hoạt động; số reports bằng 0 không tự chứng minh policy đúng.
+- **Rate limits, max request bytes, schema/type validation, retention**, and restricted access control.
+- Parser accepts only actually supported content types/shapes and never returns 500/stack traces on malformed reports.
+- Scrub URL query strings/fragments before storage; map to approved hostnames/route groups.
+- Never log `Cookie`/`Authorization` headers or echo raw payloads in error bodies.
+- Never create new sessions to record telemetry; never rely on login cookies to authorize reports.
+- CSRF exemptions (if needed) apply **only to the report POST**, never to broad route prefixes.
+- When routing reports to a third-party service, evaluate data sent to the vendor and privacy policies.
+- Maintain a synthetic canary report in staging to prove the pipeline works; zero reports never proves a policy is clean.
 
-## 11. HTML CDN, reverse proxy và chính sách phát header
+## 11. HTML CDN, Reverse Proxies, and Header Delivery Policy
 
-### 11.1. SPA HTML thuộc origin nào?
+### 11.1. Which Origin Owns SPA HTML?
 
 ~~~mermaid
 flowchart TD
-    A["Browser nhận index.html"] --> B["CSP của HTML origin"]
-    B --> C["Browser tải script/style/iframe theo CSP"]
-    C --> D["SPA fetch API theo connect-src"]
-    D --> E["CORS/CSRF/auth ở API backend"]
+    A["Browser receives index.html"] --> B["CSP from HTML origin"]
+    B --> C["Browser loads scripts/styles/iframes per CSP"]
+    C --> D["SPA fetches API per connect-src"]
+    D --> E["CORS/CSRF/auth on API backend"]
     F["Spring Security API"] --> E
 ~~~
 
-Nếu SPA HTML là static index.html cache lâu ở CDN, nonce được hardcode trong file **không đủ yêu cầu nonce mới theo response**. Ưu tiên external JS bundles, build-time hash cho inline bất biến hoặc thiết kế HTML dynamic generation thật với nonce CSPRNG và cache policy phù hợp.
+If SPA HTML is a static `index.html` long-cached on a CDN, a hardcoded nonce in the file **fails the per-response fresh-nonce requirement**. Prefer external JS bundles, build-time hashes for immutable inline snippets, or true dynamic HTML generation with CSPRNG nonces and proper cache policies.
 
-### 11.2. Tránh CSP headers nhân đôi ngoài ý muốn
+### 11.2. Avoiding Accidental Duplicate CSP Headers
 
-Kiểm tra từng tầng:
+Inspect each layer:
 
-- Spring có phát Enforce/Report-Only không; route HTML có thuộc chain đó không?
-- Gateway/CDN có ghi đè, append hoặc strip header không?
-- CDN cache HTML/CSP theo policy revision cũ sau khi frontend deploy asset mới không?
-- Các regions/pods có cùng CSP revision không?
-- HTML error page do ingress tạo có chính sách khác document chính không?
-- Có hai Enforce policies được browser áp đồng thời không?
-- Report-Only candidate có đến được browser thật, hay bị mất sau TLS termination không?
+- Does Spring emit Enforce/Report-Only, and does the HTML route hit that chain?
+- Does the gateway/CDN overwrite, append, or strip headers?
+- Does the CDN serve cached HTML/CSP from an older policy revision after new frontend assets deploy?
+- Do all regions/pods share the same CSP revision?
+- Do ingress-generated HTML error pages carry a different policy from the main document?
+- Are two Enforce policies being applied concurrently by the browser?
+- Does the Report-Only candidate reach real browsers, or is it stripped after TLS termination?
 
-**Không lấy một test ở app direct thay cho HTTPS public edge**. Nếu frontend HTML ở CDN khác host API, đo CDN frontend riêng.
+**Never substitute a direct-to-app test for the public HTTPS edge.** If frontend HTML sits on a CDN host separate from the API, measure the frontend CDN separately.
 
-### 11.3. HSTS, cookies và proxy vẫn cần bảo vệ độc lập
+### 11.3. HSTS, Cookies, and Proxies Still Require Independent Protection
 
-CSP không thay HSTS/TLS; khi proxy terminate HTTPS cần xác minh:
+CSP does not replace HSTS/TLS; when a proxy terminates HTTPS, verify:
 
-1. HSTS public HTTPS có max-age đúng và includeSubDomains theo policy domain.
-2. CSP trên HTML document cuối không bị gateway sửa sai.
-3. Proxy sanitize X-Forwarded-Host/Proto từ client không đáng tin trước khi backend dùng.
-4. Redirect Location đúng HTTPS host, không phát URL có session/JWT/CSRF token.
-5. Session cookie có Secure, HttpOnly, SameSite/Domain/Path phù hợp.
-6. API vẫn dùng CSRF/CORS/authorization theo authentication mechanism.
-7. CSP reporter không tự lưu token/cookie trong logs/telemetry.
+1. Public HTTPS HSTS has the right `max-age` and `includeSubDomains` per domain policy.
+2. CSP on the final HTML document is not altered incorrectly by the gateway.
+3. Proxies sanitize untrusted client `X-Forwarded-Host`/`Proto` headers before the backend reads them.
+4. Redirect `Location` points to the right HTTPS host and never emits session/JWT/CSRF tokens in URLs.
+5. Session cookies carry proper `Secure`, `HttpOnly`, `SameSite`/`Domain`/`Path`.
+6. APIs still enforce CSRF/CORS/authorization per authentication mechanism.
+7. The CSP reporter never logs tokens/cookies into telemetry.
 
-## 12. MockMvc: xác minh header, mode và CSRF không bị suy yếu
+## 12. MockMvc: Verifying Headers, Mode, and Intact CSRF
 
-Các test sau giả định Spring Boot 3 / Spring Security 6 Servlet app có CspPolicyProperties, HTML GET /, POST /__csp/report và POST /api/orders. Với HTML được CDN phục vụ riêng, cần thêm HTTP/browser tests trên HTML origin thực.
+The following tests assume a Spring Boot 3 / Spring Security 6 Servlet app with `CspPolicyProperties`, HTML `GET /`, `POST /__csp/report`, and `POST /api/orders`. When HTML is served separately by a CDN, add HTTP/browser tests against the real HTML origin.
 
-### 12.1. Kiểm tra chế độ Report-Only
+### 12.1. Testing Report-Only Mode
 
 ~~~java
 import static org.hamcrest.Matchers.containsString;
@@ -884,11 +884,11 @@ class CspReportOnlyServletTests {
 }
 ~~~
 
-Kỳ vọng Enforce header vắng mặt chỉ đúng với **single-mode design** ở phần 8.2. Nếu hệ thống đã có **Enforce baseline và Report-Only candidate**, test phải khẳng định cả hai headers đúng contract.
+Expecting the Enforce header to be absent applies only to the **single-mode design** in section 8.2. If the system runs an **Enforce baseline plus Report-Only candidate**, tests must assert both headers match contract.
 
-MockMvc chỉ kiểm tra header ứng dụng tạo ra; **không chạy browser CSP** và không kiểm chứng CDN/gateway có giữ header.
+MockMvc checks only headers produced by the app; it **does not execute browser CSP** and does not verify CDN/gateway header preservation.
 
-### 12.2. Kiểm tra chế độ Enforce
+### 12.2. Testing Enforce Mode
 
 ~~~java
 import static org.hamcrest.Matchers.containsString;
@@ -934,11 +934,11 @@ class CspEnforceServletTests {
 }
 ~~~
 
-Kỳ vọng không có Report-Only cũng chỉ áp dụng cho **single-mode**. Với dual-policy, test riêng baseline và candidate; tránh một CD pipeline vô tình đổi tên cả hai thành Enforce.
+Expecting no Report-Only header also applies only to **single-mode**. With dual policies, test baseline and candidate independently; prevent a CD pipeline from accidentally renaming both to Enforce.
 
-**Bài test tồn tại header không đủ**: cần policy linter phát hiện script-src wildcard, unsafe-inline/unsafe-eval không được phê duyệt hoặc mất directives quan trọng.
+**Header-existence tests alone are insufficient**: pair them with a policy linter catching `script-src` wildcards, unapproved `unsafe-inline`/`unsafe-eval`, or dropped core directives.
 
-### 12.3. CSP reporting POST là ngoại lệ hẹp, không bỏ CSRF nghiệp vụ
+### 12.3. CSP Reporting POST Is a Narrow Exemption, Not a Business CSRF Bypass
 
 ~~~java
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
@@ -948,7 +948,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
 
-// Đoạn thân test trong class có field MockMvc mvc.
+// Test body snippet in a class with a MockMvc mvc field.
 @Test
 void cspReportIsAcceptedWithoutCsrfHeader() throws Exception {
     mvc.perform(post("/__csp/report")
@@ -967,11 +967,11 @@ void businessPostStillRequiresCsrf() throws Exception {
 }
 ~~~
 
-Test 204 không chứng minh collector đã parse/redact/rate-limit payload. Bổ sung test với body quá lớn, malformed JSON, flood requests và không có session side effect trong collector.
+A 204 test does not prove the collector parses/redacts/rate-limits payloads. Add tests for oversized bodies, malformed JSON, request floods, and zero session side effects inside the collector.
 
-Đối với POST nghiệp vụ bị 403, phải kiểm tra **dữ liệu không đổi**. CSRf được giữ độc lập với CSP Enforce.
+For 403 business POSTs, assert **no data changed**. CSRF remains independent of CSP Enforce.
 
-### 12.4. Fail-fast khi mode không hợp lệ
+### 12.4. Fail-Fast on Invalid Mode
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -984,14 +984,14 @@ void unsupportedCspModeMustFailValidation() {
 }
 ~~~
 
-Khi deploy production, cần test **resolved config** để không có fallback sang Report-Only do thiếu biến môi trường hoặc bị cấu hình override không qua review.
+When deploying to production, test **resolved config** so there is no silent fallback to Report-Only caused by missing environment variables or unreviewed overrides.
 
-## 13. WebTestClient: kiểm thử CSP và CsrfWebFilter trong WebFlux
+## 13. WebTestClient: Testing CSP and CsrfWebFilter in WebFlux
 
-### 13.1. Report-Only mode
+### 13.1. Report-Only Mode
 
 ~~~java
-// Đoạn thân WebTestClient test với config mode=report-only.
+// Test body snippet for WebTestClient with config mode=report-only.
 webTestClient.get().uri("/")
     .exchange()
     .expectStatus().isOk()
@@ -1000,12 +1000,12 @@ webTestClient.get().uri("/")
         ".*script-src 'self'.*");
 ~~~
 
-Nếu baseline Enforce vẫn hoạt động, test cả header Enforce và Report-Only. Không suy ra từ GET 200 rằng browser không bị chặn bởi một policy Enforce khác.
+If an Enforce baseline remains active, test both Enforce and Report-Only headers. Do not infer from GET 200 that browsers are not blocked by another Enforce policy.
 
-### 13.2. Enforce mode
+### 13.2. Enforce Mode
 
 ~~~java
-// Chạy trong test context riêng với mode=enforce.
+// Runs in a separate test context with mode=enforce.
 webTestClient.get().uri("/")
     .exchange()
     .expectStatus().isOk()
@@ -1017,15 +1017,15 @@ webTestClient.get().uri("/")
         ".*object-src 'none'.*");
 ~~~
 
-Một ApplicationContext đã bind mode trước đó không tự cập nhật khi chỉ đổi một biến trong code test. Dùng test profiles/context riêng hoặc DynamicPropertySource theo lifecycle đúng của Spring Test.
+An `ApplicationContext` that already bound `mode` does not update automatically if you merely mutate a variable in test code. Use dedicated test profiles/contexts or `DynamicPropertySource` following the proper Spring Test lifecycle.
 
-### 13.3. CSP không thay CSRF cho request WebSession
+### 13.3. CSP Does Not Replace CSRF for WebSession Requests
 
 ~~~java
 import static org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers.csrf;
 import static org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers.mockUser;
 
-// Đoạn test, cần java.util.Map và POST /api/orders thật.
+// Test snippet, requires java.util.Map and an actual POST /api/orders endpoint.
 webTestClient.mutateWith(mockUser("alice"))
     .post().uri("/api/orders")
     .bodyValue(Map.of("sku", "P100", "quantity", 1))
@@ -1039,19 +1039,19 @@ webTestClient.mutateWith(mockUser("alice")).mutateWith(csrf())
     .expectStatus().is2xxSuccessful();
 ~~~
 
-mockUser/csrf là helpers; chúng **không kiểm tra login thật, cookie/WebSession và raw/XOR token hợp đồng JSON**. Cần integration test qua GET CSRF token cùng session rồi POST thiếu/sai/đúng token.
+`mockUser`/`csrf` are helpers; they **do not test real login, cookies/WebSession, or raw/XOR JSON token contracts**. Add integration tests running GET CSRF token with a session followed by POST with missing/invalid/valid tokens.
 
-Nếu WebTestClient pass nhưng browser fail, kiểm tra **HTML origin CDN, proxy CSP override, route securityMatcher và error pages** trước khi nới policy.
+If `WebTestClient` passes while the browser fails, inspect the **HTML origin CDN, proxy CSP overrides, route `securityMatcher`s, and error pages** before loosening the policy.
 
-## 14. Browser E2E: chứng minh CSP thực sự chặn script không được phép
+## 14. Browser E2E: Proving CSP Actually Blocks Unauthorized Scripts
 
-### 14.1. Fixture vô hại trong staging
+### 14.1. Harmless Fixture in Staging
 
-Một trang staging chỉ dùng để kiểm tra enforcement, không chứa dữ liệu user:
+A staging-only page for verifying enforcement, containing no user data:
 
 ~~~html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head><meta charset="utf-8"><title>CSP fixture</title></head>
 <body>
   <div id="csp-fixture">blocked</div>
@@ -1062,15 +1062,15 @@ Một trang staging chỉ dùng để kiểm tra enforcement, không chứa dữ
 </html>
 ~~~
 
-Nếu candidate script-src 'self' không cho inline script và script này không có nonce/hash:
+If the candidate `script-src 'self'` disallows inline scripts and this script has no nonce/hash:
 
-- **Report-Only đơn độc:** Inline script chạy, text trở thành executed; có thể có CSP report.
-- **Enforce:** Inline script bị chặn, text vẫn blocked.
-- **Dual-policy:** Nếu Enforce baseline hiện tại cũng chặn inline, fixture bị chặn ngay trong giai đoạn Report-Only của candidate. Điều chỉnh fixture theo **baseline thực tế**, không kết luận candidate đã Enforce vì một policy khác đang chặn.
+- **Report-Only alone:** The inline script runs and the text becomes `executed`; a CSP report may be sent.
+- **Enforce:** The inline script is blocked and the text stays `blocked`.
+- **Dual-policy:** If an existing Enforce baseline already blocks inline scripts, the fixture is blocked even during the candidate's Report-Only stage. Tailor the fixture to the **actual baseline** so you do not mistake baseline blocking for candidate enforcement.
 
-Test này chỉ dùng ở staging/canary được phép, không khuyến khích nhúng inline script không nonce vào trang production thật.
+Use this test only in authorized staging/canary environments; do not ship un-nonced inline scripts to real production pages.
 
-### 14.2. Playwright test cho fixture
+### 14.2. Playwright Test for the Fixture
 
 ~~~javascript
 import { test, expect } from "@playwright/test";
@@ -1085,57 +1085,57 @@ test("CSP fixture obeys active policy", async ({ page }) => {
 });
 ~~~
 
-CI đặt CSP_EXPECT_ENFORCE theo **stage có phê duyệt**, không từ query parameter hoặc header do client tự chọn trên production.
+CI sets `CSP_EXPECT_ENFORCE` according to the **approved stage**, never from a client-controlled query parameter or header in production.
 
-### 14.3. Bộ user-flow thực cần kiểm tra
+### 14.3. Real User Flows That Must Be Verified
 
-| User flow | CSP có thể làm hỏng | Tín hiệu PASS |
+| User Flow | What CSP Can Break | PASS Signal |
 | --- | --- | --- |
-| SPA shell | Inline runtime, chunk JS, critical CSS | App mount và routing thành công |
-| Login/MFA | Captcha, popup, form-action, iframe | Login hoàn tất, CSRF/session đúng |
-| API fetch | connect-src thiếu API origin | API trả đúng, CORS/CSRF không lỗi |
-| Checkout | Payment script, frame, redirect | Sandbox checkout thành công |
-| Profile/avatar | blob image preview, worker | Preview/upload hoạt động |
-| Admin console | Chart libs, CSS-in-JS, realtime | Dashboard và permissions đúng |
-| Lazy routes | Dynamic import khác CDN path | Mở mọi route trọng yếu được |
-| Error pages | HTML 403/404/500 dùng JS/CSS riêng | Không trắng trang và không lộ stack |
-| WebView/mobile browsers | Browser support khác desktop | Luồng quan trọng hoạt động |
-| Offline/PWA | Cached HTML, service workers | Không trộn policy/nonce giữa versions |
+| SPA shell | Inline runtime, JS chunks, critical CSS | App mounts and routes properly |
+| Login/MFA | Captcha, popups, `form-action`, iframes | Login completes, CSRF/session intact |
+| API fetch | `connect-src` missing API origin | API succeeds, no CORS/CSRF failure |
+| Checkout | Payment script, frames, redirects | Sandbox checkout completes |
+| Profile/avatar | `blob:` image preview, workers | Preview/upload works |
+| Admin console | Chart libs, CSS-in-JS, realtime | Dashboards and permissions work |
+| Lazy routes | Dynamic imports on different CDN path | All critical routes load |
+| Error pages | 403/404/500 HTML using separate JS/CSS | Not blank and no stack leaks |
+| WebView/mobile browsers | Support differs from desktop | Critical flows succeed |
+| Offline/PWA | Cached HTML, service workers | Policies/nonces do not mix across versions |
 
-**GET HTML 200 không chứng minh CSP rollout thành công.** Browser có thể nhận HTML nhưng chặn toàn bộ mã tạo giao diện.
+**GET HTML 200 does not prove a CSP rollout succeeded.** Browsers can receive HTML yet block all scripts that render the UI.
 
-### 14.4. Report count bằng 0 không phải bằng chứng an toàn
+### 14.4. Zero Reports Is Not Proof of Safety
 
-Browser có thể không hỗ trợ report-to/report-uri, privacy settings có thể chặn reports, collector có thể outage, sampling/quotas làm mất sự kiện, script chặn telemetry hoặc Report-Only không phản ánh đủ hành vi Enforce. Phải kết hợp:
+Browsers may lack `report-to`/`report-uri` support, privacy settings may block reports, the collector may be down, sampling/quotas may drop events, scripts may block telemetry, or Report-Only may not reflect full Enforce behavior. Combine:
 
-1. **Synthetic violation canary ở staging** để kiểm chứng pipeline.
-2. **Fixture browser execution** cho Enforce.
-3. **User-flow E2E** trên browsers thực.
-4. **Policy header contract** trên HTTPS edge.
-5. **Product outcomes** như login/checkout completion và JS error rate.
+1. **Staging synthetic violation canary** to verify the pipeline.
+2. **Browser execution fixture** for Enforce.
+3. **User-flow E2E** on real browsers.
+4. **Policy header contract** at the HTTPS edge.
+5. **Product outcomes** such as login/checkout completion and JS error rates.
 
-## 15. Deployment gates, CSP metrics và quyết định go/no-go
+## 15. Deployment Gates, CSP Metrics, and Go/No-Go Decisions
 
-### 15.1. Những tín hiệu cần giám sát
+### 15.1. Signals to Monitor
 
-| Tín hiệu | Cách đo | Cảnh báo |
+| Signal | How to Measure | Alert |
 | --- | --- | --- |
-| CSP reports | Count/rate theo directive, source class, route group và disposition | Vi phạm hợp lệ mới xuất hiện sau release |
-| Frontend errors | Unhandled errors, blank screen, chunk load failures | Có thể do CSP chặn JS hoặc CDN mismatch |
-| Product flows | Login, MFA, checkout, submit và navigation completion | Tỷ lệ thành công giảm so với baseline/control |
-| Header contract | Enforce/Report-Only policy revision trên HTML HTTPS edge | Mất CSP, sai mode hoặc bị ghi đè |
-| Browser block test | Synthetic inline script fixture trên staging | Không được phép chạy dưới Enforce kỳ vọng |
-| Session/CSRF | 403 CSRF, login loop, cookie blocked events | CSP chặn CSRF bootstrap hoặc JS login |
-| CORS | OPTIONS trusted Origin và response CORS hợp lệ | Không nhầm connect-src với CORS |
-| CSP collector | Report ingest success, dropped data, sampling, availability | Không kết luận an toàn chỉ vì ít report |
-| Revision/drift | Artifact, HTML/CDN CSP revision theo pod/region | Một instance đang Enforce yếu hơn |
-| Privacy | Synthetic canary và redaction tests | Report collector/log thu URL/token nhạy cảm |
+| CSP reports | Count/rate by directive, source class, route group, and disposition | New legitimate violations appear after release |
+| Frontend errors | Unhandled errors, blank screens, chunk load failures | Possible CSP script block or CDN mismatch |
+| Product flows | Login, MFA, checkout, submit, and navigation completion | Success rate drops vs baseline/control |
+| Header contract | Enforce/Report-Only policy revision on HTML HTTPS edge | Missing CSP, wrong mode, or overwritten header |
+| Browser block test | Synthetic inline script fixture in staging | Must not execute under expected Enforce |
+| Session/CSRF | CSRF 403s, login loops, blocked cookie events | CSP blocking CSRF bootstrap or login JS |
+| CORS | Trusted `Origin` OPTIONS and valid CORS responses | Do not confuse `connect-src` with CORS |
+| CSP collector | Report ingest success, dropped data, sampling, availability | Never assume safe just because reports are low |
+| Revision/drift | Artifact, HTML/CDN CSP revision per pod/region | An instance enforcing a weaker policy |
+| Privacy | Synthetic canary and redaction tests | Collector/logs capturing sensitive URLs/tokens |
 
-**CSP reports là dữ liệu từ browser/Internet không đáng tin**. Một attacker có thể gửi reports giả làm số lỗi tăng. Không trực tiếp dùng raw reports để quyết định rollback mà thiếu xác minh sản phẩm và source identity.
+**CSP reports come from untrusted browsers/the internet.** An attacker can forge reports to spike error counts. Never trigger automated rollbacks solely from raw report counts without product validation and source classification.
 
-### 15.2. Ví dụ low-cardinality metrics
+### 15.2. Low-Cardinality Metric Examples
 
-Tên dưới đây chỉ là **metrics do dự án tự thiết kế**, không phải tên mặc định của Spring Security:
+These names are **project-defined custom metrics**, not default Spring Security metric names:
 
 ~~~text
 csp_violation_total{
@@ -1162,198 +1162,198 @@ csp_collector_ingest_total{
 }
 ~~~
 
-**Không dùng** token CSRF, JWT, session ID, email, raw document URL/query, script sample, IP thô, blocked-uri bất kỳ hoặc correlation ID làm metric labels. Chọn route templates và known host categories, kiểm soát cardinality và data retention.
+**Never use** CSRF tokens, JWTs, session IDs, emails, raw document URLs/queries, script samples, raw IPs, arbitrary `blocked-uri`s, or correlation IDs as metric labels. Use route templates and known host categories, keeping cardinality and data retention controlled.
 
-### 15.3. Gates trước khi bật Enforce canary
+### 15.3. Gates Before Enabling Canary Enforce
 
-Một checklist go/no-go hợp lý:
+A sound go/no-go checklist:
 
-1. **CSP linter PASS**: required directives đầy đủ, các ngoại lệ rủi ro được review, không có wildcard/unsafe-inline không được phê duyệt.
-2. **Asset/source inventory được duyệt** cho từng document group và frontend release.
-3. **Report-Only candidate tới đúng HTML HTTPS origin** qua CDN/ingress; policy revision khớp manifest.
-4. **CSP collector hoạt động và scrub đúng**, synthetic canary violation được thu trong staging.
-5. **Vi phạm từ chức năng hợp lệ đã được sửa** hoặc có exception giới hạn với owner/expiry.
-6. **Browser E2E PASS** cho login/MFA/checkout/profile/admin và các routes quan trọng.
-7. **Fixture Enforce PASS**: script không được phép bị chặn, script được phép vẫn chạy.
-8. **CSRF/CORS/authorization không suy yếu**: POST thiếu token vẫn bị chặn, trusted preflight và cookie hoạt động.
-9. **Canary routing ổn định**, metrics có thể so sánh với control cohort và đủ coverage trình duyệt.
-10. **Rollback được chuẩn bị** cho frontend artifact, Spring config, HTML CDN/edge policy và user session impacts.
+1. **CSP linter PASS**: required directives present, risky exceptions reviewed, no unapproved wildcards/`unsafe-inline`.
+2. **Asset/source inventory approved** per document group and frontend release.
+3. **Report-Only candidate reaches the right HTML HTTPS origin** through CDN/ingress; policy revision matches manifest.
+4. **CSP collector is healthy and scrubbing properly**; synthetic canary violations are captured in staging.
+5. **Violations from legitimate functionality fixed** or covered by scoped exceptions with owner/expiry.
+6. **Browser E2E PASS** for login/MFA/checkout/profile/admin and key routes.
+7. **Enforce fixture PASS**: unauthorized scripts blocked, allowed scripts run.
+8. **CSRF/CORS/authorization unweakened**: POST missing token still blocked, trusted preflight and cookies work.
+9. **Canary routing stable**, metrics comparable against control cohort with sufficient browser coverage.
+10. **Rollback prepared** for frontend artifact, Spring config, HTML CDN/edge policy, and user session impacts.
 
-Không lấy một con số reports tuyệt đối làm threshold duy nhất. Định nghĩa **ngưỡng dựa trên baseline, lưu lượng, độ phủ browser và SLO**, chẳng hạn sự khác biệt login/checkout completion giữa cohort canary và control, tỷ lệ JS errors mới và blockages ở critical routes.
+Never use a single absolute report count as the sole threshold. Define **thresholds grounded in baseline, traffic, browser coverage, and SLOs**, such as deltas in login/checkout completion between canary and control cohorts, new JS error rates, and blockages on critical routes.
 
-### 15.4. Ma trận quyết định khi canary hoạt động
+### 15.4. Decision Matrix While Canary Is Active
 
-| Quan sát | Quyết định gợi ý |
+| Observation | Suggested Decision |
 | --- | --- |
-| Script fixture bị chặn, user flows tốt, known violations được xử lý | Tiếp tục tăng canary theo kế hoạch |
-| Checkout mất payment frame/script | Dừng tăng; sửa candidate rồi retest |
-| SSO/login/MFA bị chặn | Dừng hoặc rollback theo blast radius |
-| Một CDN region thiếu CSP Enforce | Dừng rollout, điều tra drift |
-| Reports từ browser extensions tăng nhưng clean browser E2E tốt | Phân loại noise, không nới script-src vội |
-| Report count bằng 0 nhưng collector canary cũng mất | Không đủ tín hiệu để promote |
-| CSRF 403 tăng vì script bootstrap không chạy | Sửa script/CSP rồi retest; không tắt CSRF |
-| CSP header có mặt nhưng script trái phép vẫn chạy | Kiểm tra HTML origin, policy, multiple headers, fixture/browser |
-| Có hai Enforce headers mâu thuẫn | Dừng canary và xác định header owner |
-| Reports chứa URL/query/token nhạy cảm | Ngừng capture/giới hạn quyền và xử lý privacy incident |
+| Script fixture blocked, user flows healthy, known violations addressed | Continue ramping canary as planned |
+| Checkout loses payment frame/script | Pause ramp; fix candidate and re-test |
+| SSO/login/MFA blocked | Halt or roll back per blast radius |
+| One CDN region lacks CSP Enforce | Halt rollout, investigate drift |
+| Extension reports rise while clean browser E2E passes | Classify as noise; do not hastily loosen `script-src` |
+| Report count is 0 while collector canary is also missing | Insufficient signal to promote |
+| CSRF 403s rise because bootstrap script didn't run | Fix script/CSP and re-test; never disable CSRF |
+| CSP header present yet unauthorized script still executes | Inspect HTML origin, policy, multiple headers, fixture/browser |
+| Two conflicting Enforce headers exist | Halt canary and establish single header owner |
+| Reports contain sensitive URLs/queries/tokens | Stop capture/restrict access and handle privacy incident |
 
-### 15.5. Giám sát sau rollout 100%
+### 15.5. Monitoring After 100% Rollout
 
-Khi policy đã Enforce 100%, duy trì **synthetic header probes và browser UX metrics** để phát hiện regression từ những thay đổi không qua source code: CDN rules, proxy, third-party scripts, SDK analytics, CSP reporting provider hay browser updates.
+Once the policy is at 100% Enforce, maintain **synthetic header probes and browser UX metrics** to catch regressions from non-code changes: CDN rules, proxies, third-party scripts, analytics SDKs, CSP reporting providers, or browser updates.
 
-Mọi exception tạm thời cần có owner, phạm vi route, thời hạn, lý do và test. Nếu vẫn dùng Report-Only cho policy chặt hơn tiếp theo, ghi rõ **mục tiêu nâng cấp** và deadline, không để nó tồn tại mà không ai đọc dashboard.
+Every temporary exception needs an owner, route scope, deadline, rationale, and test. If keeping Report-Only for the next tighter policy, record a clear **promotion goal** and deadline rather than leaving it unattended without anyone watching dashboards.
 
-## 16. Runbook: điều tra CSP sau deploy và rollback có kiểm soát
+## 16. Runbook: Post-Deploy CSP Investigation and Controlled Rollback
 
-### 16.1. Trang trắng sau khi chuyển Enforce
+### 16.1. Blank Page After Switching to Enforce
 
-**Dấu hiệu:** HTML GET vẫn 200, nhưng SPA không mount/hydrate hoặc JavaScript console báo CSP blocked scripts.
+**Symptoms:** HTML GET still returns 200, yet the SPA fails to mount/hydrate or the JavaScript console logs CSP-blocked scripts.
 
-**Xử lý:**
+**Response:**
 
-1. Xác định **policy revision và frontend artifact** đang chạy trên browser bị ảnh hưởng.
-2. Xem Content-Security-Policy thực tế trên **HTML document HTTPS public**, không chỉ API JSON.
-3. Tìm blocked directive/source qua browser DevTools và reports đã scrub.
-4. Kiểm tra script inline có nonce/hash đúng, static JS origin, lazy chunks và dynamic import.
-5. So canary với control, browser/version và source assets.
-6. Nếu ảnh hưởng flow trọng yếu, stop canary và rollback policy hoặc frontend artifact **theo cặp đã biết tốt**.
-7. Không mở script-src wildcard/unsafe-inline trên production như bản vá không review.
-8. Viết regression fixture và rerun E2E trước khi promote lại.
+1. Identify the **policy revision and frontend artifact** active on affected browsers.
+2. Inspect the actual `Content-Security-Policy` on the **public HTTPS HTML document**, not just the JSON API.
+3. Locate the blocked directive/source via browser DevTools and scrubbed reports.
+4. Check inline script nonces/hashes, static JS origins, lazy chunks, and dynamic imports.
+5. Compare canary vs control, browser versions, and source assets.
+6. If critical flows are impacted, halt canary and roll back policy or frontend artifact **as a known-good pair**.
+7. Never open `script-src` wildcards/`unsafe-inline` in production as an unreviewed patch.
+8. Add a regression fixture and re-run E2E before re-promoting.
 
-### 16.2. CSP có Report-Only nhưng không nhận báo cáo
+### 16.2. CSP Has Report-Only Yet No Reports Arrive
 
-1. Kiểm tra browser đã nhận **Content-Security-Policy-Report-Only** trên đúng HTML origin chưa.
-2. Kiểm tra report-to group, Reporting-Endpoints header và report-uri fallback có đúng host/path không.
-3. Xem đường collector 204/4xx/429, WAF, ingress, request size, content types và rate limit.
-4. Tạo synthetic violation trên staging, xác minh browser có hỗ trợ cơ chế đang dùng.
-5. Kiểm tra ad-blocker/privacy setting, sampling và bộ browser.
-6. Không mặc định số reports 0 là không có vi phạm; dùng browser E2E và fixture.
+1. Verify the browser actually received **`Content-Security-Policy-Report-Only`** on the right HTML origin.
+2. Check whether `report-to` groups, the `Reporting-Endpoints` header, and `report-uri` fallbacks point to the right host/path.
+3. Inspect collector 204/4xx/429 responses, WAF, ingress, request size limits, content types, and rate limits.
+4. Trigger a synthetic violation in staging and verify browser support for the active reporting mechanism.
+5. Check ad-blockers/privacy settings, sampling, and browser matrix.
+6. Never assume zero reports means zero violations; rely on browser E2E and fixtures.
 
-### 16.3. Báo cáo tăng khi nâng frontend hoặc framework
+### 16.3. Reports Spike After Frontend or Framework Upgrade
 
-1. Gắn thời điểm tăng với frontend build/CSP revision/third-party script update.
-2. Phân loại **vi phạm thực của app**, extensions, bot spam và collector noise.
-3. Dùng route group, directive, host category; tránh lưu raw URLs chứa dữ liệu cá nhân.
-4. So source inventory và E2E flow liên quan. Với dynamic bundles, xem static asset origins đã thay.
-5. Đánh giá liệu thay script-src, connect-src, frame-src hay style-src thật sự cần thiết.
-6. Sửa code/build hoặc allowlist origin **có review**; không tự cho mọi domain xuất hiện trong report.
-7. Nếu ảnh hưởng canary Enforce, stop rollout cho đến khi test đạt.
+1. Correlate the spike timestamp with frontend builds, CSP revisions, and third-party script updates.
+2. Separate **genuine app violations** from extensions, bot spam, and collector noise.
+3. Group by route group, directive, and host category; avoid storing raw URLs with personal data.
+4. Compare against the source inventory and affected E2E flows. For dynamic bundles, check if static asset origins changed.
+5. Evaluate whether modifying `script-src`, `connect-src`, `frame-src`, or `style-src` is genuinely necessary.
+6. Fix code/build or allowlist origins **with review**; never auto-allow every domain appearing in reports.
+7. If canary Enforce is impacted, halt rollout until tests pass.
 
-### 16.4. Login, OAuth popup hoặc payment iframe bị chặn
+### 16.4. Login, OAuth Popup, or Payment Iframe Blocked
 
-1. Xác định bị **CSP**, **COOP/COEP**, **CORS**, **SameSite/third-party cookies** hay authentication failure; chúng không đồng nghĩa.
-2. Kiểm tra CSP frame-src/frame-ancestors, form-action, script-src, connect-src và redirect chain theo flow.
-3. Xem document nào đang bị iframe: CSP frame-ancestors thuộc **document được nhúng**, frame-src thuộc **document cha tải frame**.
-4. Kiểm tra vendor sandbox endpoint và expected host origin thật.
-5. Không tắt CSRF hoặc mở credentialed CORS wildcard để sửa CSP.
-6. Xác minh lại login/logout, cookie session và CSRF bootstrap sau khi sửa.
+1. Determine whether it is **CSP**, **COOP/COEP**, **CORS**, **SameSite/third-party cookies**, or an authentication failure; they are not interchangeable.
+2. Inspect CSP `frame-src`/`frame-ancestors`, `form-action`, `script-src`, `connect-src`, and the flow's redirect chain.
+3. Check which document is framed: CSP `frame-ancestors` belongs to the **embedded document**, whereas `frame-src` belongs to the **parent document loading the frame**.
+4. Check vendor sandbox endpoints and actual expected host origins.
+5. Never disable CSRF or open wildcard credentialed CORS to work around CSP.
+6. Re-verify login/logout, session cookies, and CSRF bootstrap after fixing.
 
-### 16.5. CSP bị mất hoặc nhân đôi tại một CDN region
+### 16.5. CSP Dropped or Duplicated in One CDN Region
 
-1. So headers Spring direct, ingress và public HTTPS edge ở nhiều vantage points.
-2. Kiểm tra owner của header: Spring, CDN/static hosting, WAF hay gateway.
-3. Phát hiện **hai Enforce policies** hoặc Enforce bị thay bằng Report-Only ngoài chủ đích.
-4. So deployment manifest của artifact, CSP revision và edge policy.
-5. Giảm lưu lượng region/canary có policy yếu; sửa qua IaC/GitOps thay vì manual hotfix không lưu dấu.
-6. Purge cache HTML nếu đang giữ header cũ theo rule, rồi đo lại.
-7. Thêm synthetic probe phát hiện mode/value sai.
+1. Compare headers directly from Spring, at ingress, and at the public HTTPS edge from multiple vantage points.
+2. Identify header ownership: Spring, CDN/static hosting, WAF, or gateway.
+3. Detect **two Enforce policies** or Enforce accidentally downgraded to Report-Only.
+4. Reconcile the deployment manifest across artifacts, CSP revisions, and edge policies.
+5. Drain traffic from the region/canary with weaker policy; fix via IaC/GitOps instead of untracked manual hotfixes.
+6. Purge cached HTML if stale headers are held by cache rules, then re-measure.
+7. Add a synthetic probe to catch wrong modes/values.
 
-### 16.6. Token hoặc dữ liệu người dùng xuất hiện trong CSP reports
+### 16.6. Tokens or User Data Appear in CSP Reports
 
-1. Dừng thu payload raw và khóa truy cập telemetry chứa dữ liệu nhạy cảm.
-2. Xác định trường nào có query/token, scope quyền truy cập và retention.
-3. Không copy raw báo cáo sang chat/ticket để điều tra.
-4. Sửa scrub trước data export, thay URL mang token bằng endpoint/body/header phù hợp.
-5. Nếu kèm session cookie/JWT/credential leak, cân nhắc invalidation/rotation theo incident response policy.
-6. Xóa/purge dữ liệu sai phạm trong các kho có hỗ trợ, theo quy trình và nghĩa vụ bảo mật của tổ chức.
-7. Chạy staging synthetic canary và kiểm tra toàn bộ pipeline.
+1. Stop raw payload ingestion and lock down access to telemetry containing sensitive data.
+2. Identify which fields contain query strings/tokens, access scope, and retention.
+3. Never paste raw reports into chat or tickets during investigation.
+4. Fix scrubbing before data export and replace token-bearing URLs with appropriate endpoints/bodies/headers.
+5. If session cookies/JWTs/credentials leaked, evaluate invalidation/rotation per incident response policy.
+6. Delete/purge affected data in supported stores according to organizational security procedures and obligations.
+7. Run a staging synthetic canary and audit the entire pipeline.
 
-### 16.7. Rollback không phải là xóa mọi tác động ngay lập tức
+### 16.7. Rollback Does Not Undo Every Effect Instantly
 
-Một CSP rollout có thể liên quan:
+A CSP rollout can span:
 
-- **Frontend HTML artifact** và generated nonce/hash/CSP header.
-- **Spring Security mode/config revision** khi Spring phục vụ HTML.
-- **CDN/ingress header rules** và cache đã phân phối.
-- **Service worker/offline HTML cache** còn giữ phiên bản cũ.
-- **Browser-loaded document** đã nhận policy trước rollback, chỉ được thay khi tải lại document.
-- **Session/authentication state** có thể bị gián đoạn trong lúc login/callback.
-- **CORS/HSTS/preflight cache** thuộc các chính sách khác vẫn có vòng đời riêng.
+- **Frontend HTML artifact** and generated nonces/hashes/CSP headers.
+- **Spring Security mode/config revision** when Spring serves HTML.
+- **CDN/ingress header rules** and distributed edge caches.
+- **Service worker/offline HTML caches** holding prior versions.
+- **Already-loaded browser documents** that received the prior policy until page reload.
+- **Session/authentication state** that may be disrupted during login/callbacks.
+- **CORS/HSTS/preflight caches** from separate policies with their own lifecycles.
 
-Do đó rollback phải **khôi phục cặp artifact + CSP config + edge policy đã được kiểm chứng**, sau đó chạy lại HTTPS public probes và browser E2E. Không tuyên bố thành công chỉ vì app pod đã khởi động.
+Therefore a rollback must **restore a verified pair of artifact + CSP config + edge policy**, then re-run public HTTPS probes and browser E2E. Never declare success just because app pods started.
 
-## 17. Bài tập thực hành
+## 17. Hands-On Exercises
 
-**Bài A — Phân biệt hai header:** Dùng một fixture chứa inline script không nonce trên staging. Xác minh Report-Only chỉ ghi nhận còn Enforce chặn; giải thích khi nào baseline Enforce khiến test khác kỳ vọng.
+**Exercise A — Distinguish Both Headers:** Use a staging fixture containing an un-nonced inline script. Verify Report-Only only logs/reports while Enforce blocks; explain when an existing Enforce baseline alters expected test behavior.
 
-**Bài B — Inventory:** Lập danh sách nguồn script, style, connect, frame, font, img, worker và form-action của một SPA qua các flow login/checkout/profile/admin/error.
+**Exercise B — Inventory:** List script, style, connect, frame, font, img, worker, and `form-action` sources of an SPA across login/checkout/profile/admin/error flows.
 
-**Bài C — Classify reports:** Nhận bộ CSP reports giả gồm extension, payment provider, eval và URL lạ. Chọn hành động xử lý mà không tự động allowlist mọi nguồn.
+**Exercise C — Classify Reports:** Given mock CSP reports containing extensions, a payment provider, `eval`, and an unknown URL, choose remediation actions without blindly allowlisting every source.
 
-**Bài D — Telemetry privacy:** Xây một CSP collector staging có body limit/rate limit, scrub query/fragment, gom directive/route group. Chứng minh không có raw token/session trong logs.
+**Exercise D — Telemetry Privacy:** Build a staging CSP collector with body/rate limits, query/fragment scrubbing, and grouping by directive/route group. Prove zero raw tokens/sessions enter logs.
 
-**Bài E — Nonce động:** Render HTML có script nonce 128-bit CSPRNG; kiểm tra nonce CSP header trùng template trên cùng response nhưng khác giữa các response. Không shared-cache HTML chứa nonce.
+**Exercise E — Dynamic Nonce:** Render HTML with a 128-bit CSPRNG script nonce; verify the CSP header nonce matches the template in the same response yet differs across responses. Ensure nonce-bearing HTML is never shared-cached.
 
-**Bài F — Hash cố định:** Chọn một inline script bất biến, tính SHA-256 CSP hash từ nội dung chính xác và chạy regression khi nội dung thay đổi một ký tự.
+**Exercise F — Fixed Hash:** Pick an immutable inline script, compute its exact SHA-256 CSP hash, and run a regression test when a single character changes.
 
-**Bài G — Không dùng unsafe-inline:** Chuyển onclick inline thành addEventListener, bỏ eval trong production bundle, sau đó thử Enforce với script-src chặt.
+**Exercise G — Without `unsafe-inline`:** Convert inline `onclick` handlers to `addEventListener`, eliminate `eval` in production bundles, and test Enforce with a strict `script-src`.
 
-**Bài H — Servlet:** Cấu hình CspPolicyProperties mode report-only/enforce và MockMvc tests cho header đúng; chứng minh POST report được tiếp nhận nhưng POST nghiệp vụ thiếu CSRF bị từ chối.
+**Exercise H — Servlet:** Configure `CspPolicyProperties` in `report-only`/`enforce` modes and write MockMvc tests for right headers; prove report POSTs succeed while business POSTs missing CSRF are rejected.
 
-**Bài I — Reactive:** Dùng ServerHttpSecurity CSP mode và WebTestClient kiểm tra headers. Phân biệt collector ngoài app với collector trong WebFlux cần CSRF exemption hẹp.
+**Exercise I — Reactive:** Use `ServerHttpSecurity` CSP modes and `WebTestClient` to inspect headers. Contrast an external collector with an in-app WebFlux collector requiring a narrow CSRF exemption.
 
-**Bài J — Frontend CDN:** Đặt CSP trên JSON API nhưng bỏ trên SPA HTML ở CDN, chứng minh document không được bảo vệ. Di chuyển policy đến đúng HTML origin và test browser.
+**Exercise J — Frontend CDN:** Put CSP on the JSON API while omitting it on CDN-hosted SPA HTML, proving the document is unprotected. Move the policy to the true HTML origin and verify in a browser.
 
-**Bài K — Third-party sandbox:** Tích hợp một payment iframe test, nhận diện frame-src/form-action/redirect bị block rồi sửa chỉ đúng directive/source đã review.
+**Exercise K — Third-Party Sandbox:** Integrate a test payment iframe, identify blocked `frame-src`/`form-action`/redirects, and fix only the reviewed directives/sources.
 
-**Bài L — Canary:** Thiết kế go/no-go gates, stop threshold và rollback cho CSP candidate trên một cohort nhỏ, so với login/checkout success của control.
+**Exercise L — Canary:** Design go/no-go gates, stop thresholds, and rollback criteria for a CSP candidate on a small cohort, comparing login/checkout success against control.
 
-**Bài M — Drift drill:** Giả lập một CDN region còn CSP Report-Only khi regions khác đã Enforce. Dùng multi-region probes và release manifest xác định sai lệch.
+**Exercise M — Drift Drill:** Simulate one CDN region still on Report-Only while other regions enforce. Use multi-region probes and the release manifest to pinpoint the discrepancy.
 
-**Bài N — Incident tabletop:** Giả sử sau Enforce có login loop và CSP collector lưu URL chứa token. Xác định thứ tự ưu tiên khôi phục flow người dùng, bảo vệ dữ liệu và kiểm chứng sau sửa.
+**Exercise N — Incident Tabletop:** Suppose Enforce triggers a login loop while the CSP collector captures token-bearing URLs. Define triage priority for restoring user flows, protecting data, and post-fix verification.
 
-## 18. Checklist trước phát hành và tổng kết
+## 18. Pre-Release Checklist and Summary
 
-### 18.1. Release readiness checklist
+### 18.1. Release Readiness Checklist
 
-| Hạng mục | Điều kiện PASS |
+| Item | PASS Criteria |
 | --- | --- |
-| **Scope** | Biết HTML origin/routes chịu CSP; không nhầm với JSON API |
-| **Policy revision** | Có Git review, owner, các nguồn đã phê duyệt và mức hỗ trợ browser |
-| **Directives** | script/style/connect/frame/form/object/base/ancestors được chọn theo threat model |
-| **Reporting** | Report-Only candidate có collector khỏe, dữ liệu đã scrub và sampling được hiểu |
-| **Inline scripts** | Đã externalize hoặc dùng nonce/hash đúng; tránh unsafe-inline/unsafe-eval không phê duyệt |
-| **Nonce/hash** | Nonce CSPRNG theo response; hash đúng bytes theo artifact; không shared-cache HTML động |
-| **Third-party** | Payment/SSO/captcha/analytics được review và test qua sandbox |
-| **Servlet** | SecurityFilterChain phát đúng mode/header, không tắt CSRF nghiệp vụ |
-| **Reactive** | SecurityWebFilterChain phát đúng mode/header, collector xử lý riêng |
-| **CSP header contract** | Enforce và Report-Only có đúng tên/giá trị, không nhân đôi Enforce ngoài ý muốn |
-| **HTTPS edge** | Browser nhận CSP ở HTML origin sau proxy/CDN, không chỉ Spring direct |
-| **Browser E2E** | Fixture negative test và các luồng login/checkout/profile/admin/error PASS |
-| **CSRF/CORS/session** | Cookie và token vẫn hoạt động; CORS exact origin; POST không CSRF vẫn bị chặn |
-| **Canary** | Routing ổn định, rollout gates/owner/rollback sẵn sàng |
-| **Observability** | Metrics labels hữu hạn; CSP reports không lộ URL query/token/cookie |
-| **Drift** | Version của artifact/CSP/CDN tương ứng trên pods và regions |
-| **Rollback** | Cặp artifact/config/edge policy known-good có thể khôi phục và retest |
-| **Post-deploy** | Synthetic probes, collector health và UX/SLO theo dõi liên tục |
+| **Scope** | Know which HTML origins/routes receive CSP; never conflate with JSON APIs |
+| **Policy revision** | Git-reviewed, owned, approved sources, browser support verified |
+| **Directives** | `script`/`style`/`connect`/`frame`/`form`/`object`/`base`/`ancestors` match threat model |
+| **Reporting** | Report-Only candidate has healthy collector, scrubbed data, understood sampling |
+| **Inline scripts** | Externalized or using proper nonces/hashes; avoid unapproved `unsafe-inline`/`unsafe-eval` |
+| **Nonce/hash** | CSPRNG nonce per response; exact byte hashes per artifact; no shared-cached dynamic HTML |
+| **Third-party** | Payment/SSO/captcha/analytics reviewed and tested in sandbox |
+| **Servlet** | `SecurityFilterChain` emits right mode/header without disabling business CSRF |
+| **Reactive** | `SecurityWebFilterChain` emits right mode/header; collector handled separately |
+| **CSP header contract** | Enforce and Report-Only carry exact names/values, no unintended duplicate Enforce |
+| **HTTPS edge** | Browser receives CSP at HTML origin after proxy/CDN, not just direct to Spring |
+| **Browser E2E** | Negative fixture test and login/checkout/profile/admin/error flows PASS |
+| **CSRF/CORS/session** | Cookies and tokens intact; exact-origin CORS; POST without CSRF still blocked |
+| **Canary** | Stable routing; rollout gates/owners/rollback ready |
+| **Observability** | Bounded metric labels; CSP reports leak no URL queries/tokens/cookies |
+| **Drift** | Artifact/CSP/CDN versions match across pods and regions |
+| **Rollback** | Known-good artifact/config/edge policy pair recoverable and re-testable |
+| **Post-deploy** | Synthetic probes, collector health, and UX/SLOs monitored continuously |
 
-### 18.2. Mười hai nguyên tắc cần ghi nhớ
+### 18.2. Twelve Principles to Remember
 
-1. **Report-Only là giai đoạn quan sát, không phải thực thi.**
-2. **Enforce chặn tài nguyên trái phép**, nên phải kiểm thử browser behavior, không chỉ header text.
-3. **Có thể giữ Enforce baseline khi thử Report-Only candidate**; report-only không làm yếu baseline.
-4. **CSP phải nằm trên HTML document origin**, không chỉ ở JSON API backend khác hostname.
-5. **Inventory đi trước allowlist**; vi phạm không phải lệnh tự cấp quyền cho một nguồn.
-6. **Nonce cần ngẫu nhiên mới cho từng HTML response**, hash phù hợp inline code bất biến; không hardcode nonce trong static CDN artifact.
-7. **Inline handlers/eval và third-party scripts cần được refactor/review** thay vì mở unsafe-inline/unsafe-eval đại trà.
-8. **CSP report collector nhận dữ liệu không đáng tin**, phải hạn chế size/rate, scrub thông tin và quản lý quyền truy cập.
-9. **Servlet và WebFlux có DSL/filter/CSRF khác nhau**, cần test cả hai khi hệ thống sử dụng.
-10. **CSP không thay CSRF, CORS, HSTS, HTTP firewall, cookie protection hay authorization.**
-11. **Canary/rollout cần dựa trên cả security negative tests lẫn user-flow SLO**, không chỉ số báo cáo.
-12. **Rollback phải xem HTML artifact, CSP policy, proxy/CDN và browser cache**, sau đó verify lại tại HTTPS public edge.
+1. **Report-Only is an observation phase, not enforcement.**
+2. **Enforce blocks unauthorized resources**, so test browser behavior rather than header text alone.
+3. **You can keep an Enforce baseline while testing a Report-Only candidate**; report-only does not weaken the baseline.
+4. **CSP must live on the HTML document origin**, not solely on a differently hosted JSON API backend.
+5. **Inventory precedes allowlisting**; a violation is not an instruction to authorize a source.
+6. **Nonces must be freshly randomized per HTML response**, while hashes fit immutable inline code; never hardcode nonces in static CDN artifacts.
+7. **Inline handlers/`eval` and third-party scripts must be refactored/reviewed** rather than broadly opening `unsafe-inline`/`unsafe-eval`.
+8. **CSP report collectors receive untrusted data** and must enforce size/rate limits, scrubbing, and access controls.
+9. **Servlet and WebFlux have different DSLs/filters/CSRF mechanics**; test both when used.
+10. **CSP does not replace CSRF, CORS, HSTS, HTTP firewalls, cookie protection, or authorization.**
+11. **Canaries/rollouts must combine negative security tests with user-flow SLOs**, not just report counts.
+12. **Rollbacks must account for HTML artifacts, CSP policies, proxies/CDNs, and browser caches**, then re-verify at the public HTTPS edge.
 
-**Kết luận:** Chuyển CSP từ Report-Only sang Enforce không phải hành động đổi một tên HTTP header. Đó là một **thay đổi chính sách có version, có quan sát, có sửa mã, có kiểm thử browser và có khả năng rollback**. Khi thực hiện đúng, Spring Security và hạ tầng HTTP phát chính sách trên đúng HTML document, còn đội vận hành dùng reports đã scrub, canary, security tests và UX metrics để chặn nguồn không tin cậy mà không làm đứt luồng người dùng hợp lệ.
+**Conclusion:** Moving CSP from Report-Only to Enforce is not merely renaming an HTTP header. It is a **versioned policy change backed by observation, code remediation, browser testing, and rollback capability**. Done right, Spring Security and the HTTP infrastructure deliver policies on the exact HTML document, while operations teams use scrubbed reports, canaries, security tests, and UX metrics to block untrusted sources without breaking legitimate user flows.
 
-## Tài liệu tham khảo chính thức và bổ trợ
+## Official References and Supplementary Material
 
 - [Spring Security 6.5 — Servlet Security HTTP Response Headers](https://docs.spring.io/spring-security/reference/6.5/servlet/exploits/headers.html)
 - [Spring Security 6.5 — Reactive Security HTTP Response Headers](https://docs.spring.io/spring-security/reference/6.5/reactive/exploits/headers.html)
@@ -1370,8 +1370,3 @@ Do đó rollback phải **khôi phục cặp artifact + CSP config + edge policy
 - [W3C — Content Security Policy Level 3](https://www.w3.org/TR/CSP3/)
 - [OWASP — Content Security Policy Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Content_Security_Policy_Cheat_Sheet.html)
 - [OWASP — Cross Site Scripting Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html)
-
-
-
-
-

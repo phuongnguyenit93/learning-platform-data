@@ -1,60 +1,60 @@
-# Giới hạn xử lý song song trên cùng session hoặc transaction
+# Limiting Concurrent Execution on the Same Session or Transaction
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt phạm vi của Neo4j `Driver`, `ReactiveSession` và `ReactiveTransaction`.
-- Giải thích vì sao không nên chạy nhiều truy vấn đồng thời trên cùng session hoặc transaction.
-- Nhận biết các toán tử Reactor có thể tạo xử lý đồng thời như `flatMap`, `flatMapSequential`, `Mono.zip` và `parallel()`.
-- Tuần tự hóa thao tác database bằng `concatMap` khi chúng cần dùng chung một transaction.
-- Tạo các transaction độc lập cho những công việc có thể chạy song song và giới hạn số luồng đồng thời.
-- Hiểu vai trò của Reactor Context, `@Transactional` và vòng đời session trong ứng dụng Spring Data Neo4j (SDN).
+- Distinguish the scopes of Neo4j `Driver`, `ReactiveSession`, and `ReactiveTransaction`.
+- Explain why multiple queries should not run concurrently on the same session or transaction.
+- Identify Reactor operators that can introduce concurrency such as `flatMap`, `flatMapSequential`, `Mono.zip`, and `parallel()`.
+- Serialize database operations with `concatMap` when they must share a single transaction.
+- Create independent transactions for work that can run concurrently and bound the concurrency level.
+- Understand the role of Reactor Context, `@Transactional`, and session lifecycle in Spring Data Neo4j (SDN) applications.
 
-## 1. Vì sao cần giới hạn song song trên cùng session?
+## 1. Why limit concurrency on the same session?
 
-Reactive programming cho phép một luồng xử lý nhiều tác vụ bất đồng bộ mà không phải chặn thread để chờ từng kết quả. Trong Project Reactor, các toán tử như `flatMap` hoặc `Mono.zip` có thể đăng ký nhiều publisher con cùng lúc.
+Reactive programming allows a single flow to handle multiple asynchronous tasks without blocking threads waiting for each result. In Project Reactor, operators like `flatMap` or `Mono.zip` can subscribe to multiple inner publishers at the same time.
 
-Tuy nhiên, khả năng chạy đồng thời của Reactor không có nghĩa một Neo4j session hoặc transaction có thể được nhiều truy vấn sử dụng song song.
+However, Reactor's concurrency capability does not mean a single Neo4j session or transaction can be used concurrently by multiple queries.
 
-Neo4j Java Driver có các ranh giới tài nguyên rõ ràng:
+The Neo4j Java Driver has clear resource boundaries:
 
-- `Driver` là đối tượng dùng chung an toàn giữa nhiều thread.
-- `Session` không thread-safe; không chia sẻ một session cho nhiều luồng công việc đồng thời.
-- Một session chỉ có tối đa một transaction đang hoạt động tại một thời điểm.
-- Một transaction là một đơn vị công việc có phạm vi riêng; các statement trong cùng transaction phải được điều phối theo một luồng thực thi tuần tự.
+- `Driver` is thread-safe and shared across multiple threads.
+- `Session` is not thread-safe; do not share a session across multiple concurrent execution flows.
+- A session can have at most one active transaction at a time.
+- A transaction is a scoped unit of work; statements within the same transaction must be coordinated along a sequential execution flow.
 
-Trong reactive API, session và transaction được thao tác qua publisher. Điều đó loại bỏ việc chặn thread, nhưng không làm cho cùng một session/transaction trở thành tài nguyên có thể chạy nhiều truy vấn đồng thời.
+In the reactive API, sessions and transactions are operated through publishers. This eliminates thread blocking, but it does not turn a single session/transaction into a resource capable of running multiple queries concurrently.
 
-Khái niệm transaction bị giới hạn trong một luồng thực thi không có nghĩa phải ép toàn bộ reactive pipeline chạy trên một OS thread cố định. Driver reactive có thể xử lý callback bất đồng bộ trên các thread I/O. Điều cần tránh là nhiều nhánh publisher độc lập cùng điều khiển một session hoặc transaction trong cùng thời điểm.
+The idea that a transaction is confined to a single execution flow does not mean forcing the entire reactive pipeline onto one fixed OS thread. The reactive Driver can handle asynchronous callbacks across I/O threads. What must be avoided is multiple independent publisher branches driving the same session or transaction at the same time.
 
-Ví dụ, một transaction đang cập nhật đơn hàng và tồn kho. Nếu hai nhánh trong cùng transaction cùng sử dụng session để gửi truy vấn một lúc, ứng dụng đang yêu cầu một tài nguyên transaction duy nhất xử lý các thao tác chồng lấn. Đây là cách sử dụng không an toàn và có thể dẫn đến lỗi thực thi hoặc hành vi khó dự đoán.
+For example, a transaction is updating an order and inventory. If two branches inside the same transaction use the session to submit queries simultaneously, the application is asking a single transactional resource to process overlapping operations. This is unsafe usage and can lead to execution errors or unpredictable behavior.
 
-## 2. Phân biệt Driver, Session và Transaction
+## 2. Distinguishing Driver, Session, and Transaction
 
-Ba đối tượng có vai trò khác nhau:
+The three objects have distinct roles:
 
-| Thành phần | Vai trò | Quy tắc sử dụng |
+| Component | Role | Usage rule |
 | --- | --- | --- |
-| `Driver` | Quản lý kết nối và connection pool | Tạo một bean dùng chung cho ứng dụng |
-| `ReactiveSession` | Kênh làm việc với Neo4j, quản lý causal consistency và transaction | Không chia sẻ để chạy nhiều luồng database đồng thời |
-| `ReactiveTransaction` | Nhóm các statement thành một đơn vị commit hoặc rollback | Chỉ một transaction hoạt động trong một session; không điều khiển đồng thời từ nhiều nhánh |
+| `Driver` | Manages connections and connection pool | Create a single shared bean for the application |
+| `ReactiveSession` | Working channel to Neo4j; manages causal consistency and transactions | Do not share to run multiple concurrent database flows |
+| `ReactiveTransaction` | Groups statements into a single commit or rollback unit | Only one active transaction per session; do not drive concurrently from multiple branches |
 
-Một session có thể thực hiện nhiều transaction lần lượt. Ví dụ, transaction thứ nhất commit xong thì session có thể bắt đầu transaction tiếp theo. Nhưng không thể mở nhiều transaction song song trên cùng một session.
+A session can execute multiple transactions sequentially. For example, once the first transaction commits, the session can start the next transaction. However, you cannot open multiple concurrent transactions on the same session.
 
-Muốn có nhiều transaction đồng thời, cần nhiều session độc lập. Session được tạo khá nhẹ; driver sẽ lấy kết nối từ pool khi cần. Ứng dụng không cần tự quản lý connection vật lý.
+To have multiple concurrent transactions, you need multiple independent sessions. Sessions are lightweight to create; the driver borrows connections from the pool as needed. The application does not need to manage physical connections manually.
 
-Trong SDN, `ReactiveNeo4jTransactionManager` quản lý transaction và tài nguyên reactive tương ứng. Khi dùng repository trong một reactive transaction, không cần tự tạo session cho từng câu query. Điều quan trọng là giữ các thao tác tham gia cùng transaction trong một pipeline và không làm chúng chạy chồng lấn.
+In SDN, `ReactiveNeo4jTransactionManager` manages transactions and the corresponding reactive resources. When using repositories inside a reactive transaction, you do not need to manually create a session for each query. What matters is keeping operations participating in the same transaction within one pipeline and preventing them from overlapping.
 
-## 3. Reactor Context giữ transaction như thế nào?
+## 3. How Reactor Context holds a transaction
 
-Transaction reactive của Spring không dựa vào `ThreadLocal` như transaction imperative. `ReactiveTransactionManager` gắn transaction và tài nguyên tương ứng vào Reactor Context.
+Spring's reactive transactions do not rely on `ThreadLocal` like imperative transactions. `ReactiveTransactionManager` binds the transaction and its resources into the Reactor Context.
 
-Khi một phương thức reactive được đánh dấu `@Transactional`, transaction thường chỉ được bắt đầu khi publisher được subscribe. Các thao tác repository tham gia transaction nếu chúng chạy trong cùng Reactor Context và cùng reactive pipeline.
+When a reactive method is annotated with `@Transactional`, the transaction typically starts only when the publisher is subscribed to. Repository operations participate in the transaction if they run within the same Reactor Context and the same reactive pipeline.
 
-Các ví dụ `@Transactional` trong bài giả định ứng dụng đã cấu hình `ReactiveNeo4jTransactionManager` và reactive transaction management phù hợp với phiên bản Spring Boot/SDN đang dùng. Đừng giả định mọi cấu hình Boot đều tự tạo reactive transaction manager; hãy kiểm tra auto-configuration của phiên bản dự án.
+The `@Transactional` examples in this lesson assume the application has configured `ReactiveNeo4jTransactionManager` and reactive transaction management appropriate for the Spring Boot/SDN version in use. Do not assume every Boot configuration auto-creates a reactive transaction manager; check the auto-configuration of your project's version.
 
-Ví dụ:
+Example:
 
 ```java
 @Transactional
@@ -71,33 +71,33 @@ public Mono<Void> updatePerson(String id, String newName) {
 }
 ```
 
-Lệnh đọc và lệnh lưu cùng tham gia transaction reactive của phương thức. Khi publisher hoàn tất thành công, transaction commit; khi có lỗi, transaction được rollback theo quy tắc transaction manager.
+The read and save calls participate together in the method's reactive transaction. When the publisher completes successfully, the transaction commits; when an error occurs, the transaction rolls back according to the transaction manager's rules.
 
-Việc chuyển scheduler bằng `publishOn()` hoặc `subscribeOn()` không tự tạo session hay transaction mới. Reactor Context được truyền theo subscription. Vì vậy, không thể dùng thread switch để tách các thao tác thành transaction độc lập.
+Switching schedulers with `publishOn()` or `subscribeOn()` does not by itself create a new session or transaction. Reactor Context propagates along the subscription. Therefore, you cannot use a thread switch to split operations into independent transactions.
 
-Tương tự, gọi `subscribe()` bên trong một phương thức transactional tạo một subscription khác. Luồng mới không tự động tham gia transaction của pipeline ban đầu. Hãy trả publisher về tầng gọi và để framework quản lý subscription.
+Similarly, calling `subscribe()` inside a transactional method creates a separate subscription. The new flow does not automatically join the original pipeline's transaction. Return the publisher to the caller and let the framework manage subscriptions.
 
-## 4. Toán tử Reactor nào có thể tạo truy vấn đồng thời?
+## 4. Which Reactor operators can create concurrent queries?
 
-Cần phân biệt toán tử tuần tự với toán tử có thể subscribe nhiều publisher con cùng lúc:
+Distinguish sequential operators from operators that can subscribe to multiple inner publishers simultaneously:
 
-| Toán tử | Hành vi | Khi dùng chung một transaction |
+| Operator | Behavior | When sharing a single transaction |
 | --- | --- | --- |
-| `concatMap` | Subscribe và chờ từng publisher con hoàn tất rồi mới sang phần tử tiếp theo | Phù hợp để tuần tự hóa truy vấn |
-| `flatMap` | Có thể subscribe nhiều publisher con đồng thời | Tránh dùng để chạy database calls chồng lấn trên cùng transaction |
-| `flatMapSequential` | Subscribe nhiều publisher con đồng thời nhưng phát kết quả theo thứ tự nguồn | Không giải quyết vấn đề dùng chung session |
-| `Mono.zip` | Subscribe các nguồn để chờ kết quả kết hợp | Không dùng để chạy song song các query cùng transaction |
-| `parallel()` / `runOn()` | Chia công việc thành nhiều rail và scheduler | Không dùng để chia sẻ một session/transaction |
+| `concatMap` | Subscribes to and waits for each inner publisher to complete before moving to the next item | Suitable for serializing queries |
+| `flatMap` | Can subscribe to multiple inner publishers concurrently | Avoid using to run overlapping database calls on the same transaction |
+| `flatMapSequential` | Subscribes to multiple inner publishers concurrently while emitting results in source order | Does not solve the shared-session issue |
+| `Mono.zip` | Subscribes to sources to wait for combined results | Do not use to run queries in parallel on the same transaction |
+| `parallel()` / `runOn()` | Splits work across multiple rails and schedulers | Do not use to share a single session/transaction |
 
-Một điểm dễ nhầm là `flatMapSequential` giữ thứ tự kết quả đầu ra nhưng vẫn có thể thực thi các publisher con đồng thời. Thứ tự phát kết quả không đồng nghĩa thứ tự truy vấn được thực thi.
+A common point of confusion is that `flatMapSequential` preserves output ordering yet can still execute inner publishers concurrently. Output emission order does not equal query execution order.
 
-`concatMap` là lựa chọn rõ ràng khi nhiều thao tác database phải dùng chung một transaction. Nó chỉ chuyển sang thao tác tiếp theo sau khi publisher trước hoàn tất.
+`concatMap` is the clear choice when multiple database operations must share a single transaction. It moves to the next operation only after the previous publisher finishes.
 
-## 5. Tuần tự hóa nhiều thao tác trong cùng transaction bằng concatMap
+## 5. Serializing multiple operations in the same transaction with concatMap
 
-Giả sử cần cập nhật trạng thái của nhiều người trong cùng một transaction. Yêu cầu nghiệp vụ là tất cả cập nhật phải cùng commit hoặc cùng rollback.
+Suppose we need to update the status of multiple people in a single transaction. The business requirement is that all updates must commit or roll back together.
 
-Có thể viết:
+You can write:
 
 ```java
 import java.util.List;
@@ -132,21 +132,21 @@ public class PersonBatchService {
 }
 ```
 
-Luồng thực thi:
+Execution flow:
 
-1. Đọc người đầu tiên.
-2. Cập nhật và lưu người đó.
-3. Chờ thao tác lưu hoàn tất.
-4. Chuyển sang người tiếp theo.
-5. Chỉ hoàn tất publisher sau khi tất cả phần tử đã xử lý xong.
+1. Read the first person.
+2. Update and save that person.
+3. Wait for the save operation to complete.
+4. Move to the next person.
+5. Complete the publisher only after all items have been processed.
 
-Vì các thao tác nằm trong cùng một pipeline transactional, chúng tham gia cùng transaction. `concatMap` bảo đảm không có nhiều thao tác repository con được chạy đồng thời trên tài nguyên transaction đó.
+Because the operations are in the same transactional pipeline, they participate in the same transaction. `concatMap` ensures that multiple inner repository operations do not run concurrently on that transactional resource.
 
-Nếu một phần tử gây lỗi và lỗi được truyền ra ngoài, transaction có thể rollback toàn bộ các thay đổi trước đó. Đây là lựa chọn phù hợp khi yêu cầu nghiệp vụ là một đơn vị nguyên tử.
+If one item raises an error and the error propagates out, the transaction can roll back all prior changes. This is the right choice when the business requirement is a single atomic unit.
 
-### 5.1. Nối các thao tác phụ thuộc bằng flatMap
+### 5.1. Chaining dependent operations with flatMap
 
-Không phải mọi trường hợp dùng `flatMap` đều tạo cạnh tranh. Khi nguồn chỉ phát ra một phần tử và thao tác tiếp theo phụ thuộc vào kết quả trước đó, `flatMap` tạo một chuỗi phụ thuộc:
+Not every use of `flatMap` creates contention. When the source emits only one item and the next operation depends on the previous result, `flatMap` forms a dependent sequence:
 
 ```java
 @Transactional
@@ -161,13 +161,13 @@ public Mono<Order> createOrder(Order order) {
 }
 ```
 
-Lệnh reserve chỉ được subscribe sau khi `save(order)` phát ra kết quả. Đây là luồng tuần tự giữa các bước phụ thuộc, dù dùng `flatMap`.
+The reserve call is only subscribed to after `save(order)` emits a result. This is a sequential flow across dependent steps, even though it uses `flatMap`.
 
-Điều cần tránh là dùng `flatMap` trên một nguồn nhiều phần tử để tạo nhiều thao tác database cùng lúc trong một transaction.
+What to avoid is using `flatMap` over a multi-element source to issue multiple database operations simultaneously inside one transaction.
 
-## 6. Mẫu không an toàn: flatMap trên nhiều phần tử trong cùng transaction
+## 6. Unsafe pattern: flatMap over multiple items in the same transaction
 
-Ví dụ sau dễ gây hiểu nhầm:
+The following example is easy to misunderstand:
 
 ```java
 @Transactional
@@ -181,25 +181,25 @@ public Flux<Person> activatePeople(List<String> ids) {
 }
 ```
 
-Tham số `8` cho phép tối đa tám publisher con hoạt động đồng thời. Nếu mọi lời gọi repository tham gia cùng transaction reactive bên ngoài, các nhánh đó cùng sử dụng transaction/session được gắn với Reactor Context.
+The parameter `8` allows up to eight inner publishers to be active concurrently. If all repository calls join the outer reactive transaction, those branches share the same transaction/session attached to the Reactor Context.
 
-Đây không phải cách tạo tám transaction độc lập. Nó chỉ tạo nhiều nhánh xử lý cùng tham gia một transaction.
+This is not how you create eight independent transactions. It simply creates multiple processing branches participating in the same transaction.
 
-Hậu quả có thể gặp:
+Potential consequences:
 
-- Nhiều query cố gắng sử dụng cùng session/transaction cùng lúc.
-- Lỗi do truy cập tài nguyên không hỗ trợ concurrent use.
-- Thứ tự đọc/ghi khó dự đoán.
-- Khó xác định nhánh nào gây lỗi và thời điểm rollback.
-- Không đạt được tính độc lập của transaction như kỳ vọng.
+- Multiple queries attempt to use the same session/transaction simultaneously.
+- Errors due to accessing a resource that does not support concurrent use.
+- Unpredictable read/write ordering.
+- Difficulty determining which branch caused an error and when rollback occurred.
+- Failure to achieve the expected transaction independence.
 
-Nếu cần một transaction duy nhất cho toàn bộ batch, hãy đổi `flatMap` thành `concatMap`. Nếu cần xử lý song song thực sự, hãy thiết kế mỗi nhánh thành một transaction và session riêng.
+If you need a single transaction for the whole batch, change `flatMap` to `concatMap`. If you need true parallel processing, design each branch with its own transaction and session.
 
-## 7. Chạy song song bằng các transaction độc lập
+## 7. Running concurrently with independent transactions
 
-Có những công việc không phụ thuộc nhau, chẳng hạn cập nhật trạng thái của các khách hàng khác nhau. Nếu không cần tất cả cùng commit hoặc rollback, có thể chạy từng công việc trong một transaction riêng.
+Some tasks do not depend on each other, such as updating the status of different customers. If they do not all have to commit or roll back together, each task can run in its own transaction.
 
-Một cách tổ chức với Spring là đặt thao tác transactional trong một bean riêng:
+One way to organize this with Spring is to place the transactional operation in a separate bean:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -229,7 +229,7 @@ public class PersonWriter {
 }
 ```
 
-Bean điều phối không mở transaction bao quanh toàn bộ batch:
+The coordinating bean does not open a transaction around the entire batch:
 
 ```java
 import java.util.List;
@@ -253,48 +253,48 @@ public class PersonBatchCoordinator {
 }
 ```
 
-Trong cách tổ chức này:
+In this structure:
 
-- Coordinator không có `@Transactional`.
-- Mỗi lời gọi `activateOne()` đi qua Spring proxy của bean `PersonWriter`.
-- Mỗi publisher con được subscribe trong `flatMap` và mở transaction riêng.
-- Transaction manager tạo tài nguyên session/transaction tương ứng cho mỗi nhánh.
-- Tham số `8` giới hạn số publisher con hoạt động đồng thời.
+- The coordinator has no `@Transactional`.
+- Each call to `activateOne()` goes through the Spring proxy of the `PersonWriter` bean.
+- Each inner publisher is subscribed to inside `flatMap` and opens its own transaction.
+- The transaction manager allocates a corresponding session/transaction resource for each branch.
+- The argument `8` bounds the number of concurrently active inner publishers.
 
-Cần giữ hai bean riêng biệt để lời gọi đi qua transactional proxy. Nếu gọi một phương thức `@Transactional` khác bằng `this.activateOne()` trong cùng class, self-invocation không đi qua proxy và annotation có thể không được áp dụng như mong muốn.
+Keep the two beans separate so calls pass through the transactional proxy. If you call another `@Transactional` method via `this.activateOne()` in the same class, self-invocation bypasses the proxy and the annotation may not apply as intended.
 
-Không đặt `@Transactional` trên coordinator trong ví dụ này. Nếu coordinator đã có transaction và các phương thức con dùng propagation mặc định `REQUIRED`, các nhánh có thể tham gia transaction bên ngoài thay vì tạo transaction độc lập.
+Do not place `@Transactional` on the coordinator in this example. If the coordinator already has a transaction and the inner methods use the default `REQUIRED` propagation, branches may join the outer transaction instead of creating independent transactions.
 
-### 7.1. Chọn concurrency phù hợp
+### 7.1. Choosing an appropriate concurrency level
 
-Giá trị `8` chỉ là ví dụ, không phải cấu hình mặc định phù hợp với mọi hệ thống. Giới hạn cần cân nhắc:
+The value `8` is only an example, not a default setting suited for every system. The limit must consider:
 
-- Connection pool và số session có thể mở.
-- Số transaction đồng thời mà Neo4j có thể xử lý.
-- Mức độ tranh chấp trên các node hoặc relationship.
-- Thời gian xử lý mỗi transaction.
-- Tải của các request khác trong ứng dụng.
+- The connection pool and the number of sessions that can be opened.
+- The number of concurrent transactions Neo4j can handle.
+- The level of contention on nodes or relationships.
+- The duration of each transaction.
+- Load from other requests in the application.
 
-Không nên dùng `flatMap` không giới hạn cho một danh sách lớn. Concurrency quá cao có thể làm cạn connection pool, tăng thời gian chờ, lock contention hoặc tải database.
+Avoid using unbounded `flatMap` over a large list. Excessive concurrency can exhaust the connection pool, increase wait times, cause lock contention, or overload the database.
 
-## 8. Một transaction hay nhiều transaction độc lập?
+## 8. One transaction or multiple independent transactions?
 
-Hai cách xử lý song song/tuần tự mang ý nghĩa nghiệp vụ khác nhau:
+The two sequential/concurrent processing approaches carry different business meanings:
 
-| Yêu cầu | Cách tổ chức |
+| Requirement | Structure |
 | --- | --- |
-| Tất cả thao tác phải commit hoặc rollback cùng nhau | Một transaction, dùng `concatMap` |
-| Mỗi phần tử có thể thành công hoặc thất bại độc lập | Mỗi phần tử một transaction/session, dùng `flatMap` có giới hạn |
-| Các bước sau phụ thuộc kết quả bước trước | Nối bằng `flatMap` trên Mono hoặc `concatMap` trên Flux |
-| Nhiều truy vấn chỉ đọc, không cần chung snapshot/transaction | Có thể chạy độc lập bằng các publisher/transaction riêng |
-| Nhiều query cần đọc kết quả ghi trước trong cùng đơn vị nghiệp vụ | Giữ cùng transaction và tuần tự hóa |
-| Cần kết hợp kết quả của nhiều công việc độc lập | Chạy publisher độc lập rồi kết hợp bằng `collectList()`, `zip()` hoặc toán tử phù hợp |
+| All operations must commit or roll back together | Single transaction, use `concatMap` |
+| Each item can succeed or fail independently | One transaction/session per item, use bounded `flatMap` |
+| Later steps depend on earlier results | Chain with `flatMap` on Mono or `concatMap` on Flux |
+| Multiple read-only queries not needing a shared snapshot/transaction | Can run independently with separate publishers/transactions |
+| Multiple queries must read prior writes in the same business unit | Keep in the same transaction and serialize |
+| Need to combine results from multiple independent tasks | Run independent publishers and combine with `collectList()`, `zip()`, or an appropriate operator |
 
-Khi tách thành nhiều transaction, tính nguyên tử toàn batch không còn. Một số nhánh có thể commit thành công trước khi nhánh khác thất bại. Nếu nghiệp vụ cần phục hồi toàn bộ batch, phải thiết kế cơ chế bù trừ, trạng thái tiến trình hoặc giữ một transaction duy nhất.
+When splitting into multiple transactions, batch-wide atomicity is lost. Some branches may commit successfully before another branch fails. If the business logic needs to recover the entire batch, you must design compensation logic, progress state tracking, or keep a single transaction.
 
-## 9. Mono.zip và các nhánh đọc trong cùng transaction
+## 9. Mono.zip and read branches in the same transaction
 
-`Mono.zip()` hữu ích để kết hợp kết quả của nhiều nguồn độc lập:
+`Mono.zip()` is useful for combining results from multiple independent sources:
 
 ```java
 Mono<Customer> customer = customerRepository.findById(customerId);
@@ -307,11 +307,11 @@ return Mono.zip(customer, account)
     ));
 ```
 
-Nếu hai publisher được thực thi ngoài một reactive transaction chung, mỗi thao tác có thể sử dụng transaction/session riêng theo cơ chế repository. Đây có thể là lựa chọn hợp lý khi chỉ cần ghép hai kết quả độc lập.
+If both publishers execute outside a shared reactive transaction, each operation can use its own transaction/session according to repository mechanics. This can be a reasonable choice when simply combining two independent results.
 
-Nhưng nếu đoạn code nằm trong một phương thức `@Transactional` và cả hai repository dùng cùng transaction manager, các thao tác tham gia cùng Reactor Context và tài nguyên transaction. `zip()` subscribe hai nguồn để chạy đồng thời, vì vậy không nên dùng cách này để phát nhiều truy vấn song song trên cùng session/transaction.
+However, if this code is inside a `@Transactional` method and both repositories use the same transaction manager, the operations share the same Reactor Context and transactional resource. `zip()` subscribes to both sources concurrently, so you should not use this approach to issue multiple parallel queries on the same session/transaction.
 
-Nếu cần giữ cùng transaction, hãy tuần tự hóa:
+If you need to stay in the same transaction, serialize them:
 
 ```java
 @Transactional
@@ -329,13 +329,13 @@ public Mono<CustomerAccountView> loadConsistently(
 }
 ```
 
-Ở đây, truy vấn account chỉ bắt đầu sau khi truy vấn customer phát ra kết quả. Hai thao tác vẫn nằm trong cùng transaction.
+Here, the account query starts only after the customer query emits a result. Both operations remain in the same transaction.
 
-## 10. Session thủ công phải được tạo trong reactive lifecycle
+## 10. Manual sessions must be created within the reactive lifecycle
 
-Khi sử dụng trực tiếp Neo4j Java Driver, không tạo một `ReactiveSession` rồi lưu vào field của singleton service để nhiều request cùng sử dụng.
+When using the Neo4j Java Driver directly, do not create a `ReactiveSession` and store it in a singleton service field to be shared across multiple requests.
 
-Session cần được tạo và đóng theo subscription. Reactor cung cấp pattern `usingWhen` để quản lý resource bất đồng bộ do Driver tạo:
+A session should be created and closed per subscription. Reactor provides the `usingWhen` pattern to manage asynchronous resources created by the Driver:
 
 ```java
 import org.neo4j.driver.Driver;
@@ -352,39 +352,39 @@ Flux.usingWhen(
 );
 ```
 
-Ví dụ trên minh họa vòng đời:
+The example above illustrates the lifecycle:
 
-1. Tạo session khi publisher được subscribe.
-2. Chạy công việc reactive trên session đó.
-3. Đóng session khi hoàn tất thành công.
-4. Đóng session khi có lỗi hoặc bị cancel.
+1. Create the session when the publisher is subscribed to.
+2. Run reactive work on that session.
+3. Close the session upon successful completion.
+4. Close the session on error or cancellation.
 
-Nếu cần chạy nhiều công việc song song, mỗi nhánh phải có session riêng. Không truyền cùng một biến `session` vào nhiều publisher con của `flatMap`.
+If multiple tasks need to run concurrently, each branch must have its own session. Do not pass the same `session` variable into multiple inner publishers of `flatMap`.
 
-Với repository SDN, thông thường không cần tự quản lý session. Hãy để `ReactiveNeo4jTransactionManager` và các abstraction của SDN quản lý vòng đời này.
+With SDN repositories, you typically do not need to manage sessions manually. Let `ReactiveNeo4jTransactionManager` and SDN abstractions manage this lifecycle.
 
-## 11. Backpressure không đồng nghĩa với giới hạn truy vấn đồng thời
+## 11. Backpressure does not mean limiting concurrent queries
 
-Backpressure điều khiển tốc độ publisher phát dữ liệu và subscriber yêu cầu dữ liệu. Nó giúp tránh việc producer đẩy dữ liệu nhanh hơn khả năng tiêu thụ của consumer.
+Backpressure controls the rate at which a publisher emits data and a subscriber requests data. It prevents a producer from pushing data faster than a consumer can process it.
 
-Tuy nhiên, backpressure không tự bảo đảm chỉ có một query đang chạy trên session. Ví dụ:
+However, backpressure does not automatically ensure that only one query is running on a session. For example:
 
-- `limitRate()` điều chỉnh số phần tử được yêu cầu upstream.
-- `flatMap(..., concurrency)` giới hạn số publisher con được subscribe đồng thời.
-- `concatMap()` tuần tự hóa việc subscribe publisher con.
+- `limitRate()` adjusts the number of items requested from upstream.
+- `flatMap(..., concurrency)` limits how many inner publishers are subscribed to concurrently.
+- `concatMap()` serializes subscriptions to inner publishers.
 
-Nếu yêu cầu là không chạy song song các thao tác database trên cùng transaction, hãy dùng `concatMap()`. Đừng dựa vào `limitRate()` để thay thế concurrency control.
+If the requirement is not to run database operations concurrently on the same transaction, use `concatMap()`. Do not rely on `limitRate()` as a substitute for concurrency control.
 
-## 12. Kiểm thử giới hạn song song
+## 12. Testing concurrency limits
 
-Kiểm thử nên xác nhận cả hai trường hợp:
+Tests should verify both scenarios:
 
-- Nhiều thao tác trong cùng transaction được thực hiện tuần tự và rollback cùng nhau khi một thao tác thất bại.
-- Nhiều công việc độc lập được cấp transaction riêng và concurrency không vượt giới hạn cấu hình.
+- Multiple operations within the same transaction execute sequentially and roll back together when one fails.
+- Multiple independent tasks receive separate transactions and concurrency does not exceed the configured limit.
 
-Dùng `StepVerifier` để subscribe và kiểm tra kết quả reactive. Với kiểm thử tích hợp, dùng Neo4j test database riêng, không dùng database phát triển dùng chung.
+Use `StepVerifier` to subscribe and check reactive outcomes. For integration tests, use a dedicated Neo4j test database, not a shared development database.
 
-Ví dụ kiểm tra pipeline tuần tự:
+Example verifying a sequential pipeline:
 
 ```java
 StepVerifier.create(
@@ -393,42 +393,42 @@ StepVerifier.create(
     .verifyComplete();
 ```
 
-Ví dụ này xác minh publisher hoàn tất. Để xác minh tính nguyên tử, cần thêm assertion đọc lại dữ liệu sau khi cố ý làm một phần tử phát sinh lỗi và xác nhận các thay đổi trong transaction đã rollback.
+This example verifies that the publisher completes. To verify atomicity, add assertions that re-read data after intentionally making one item emit an error and verify that changes in the transaction rolled back.
 
-Đối với xử lý song song, hãy kiểm tra số lượng transaction/session độc lập đang hoạt động bằng test instrumentation hoặc log phù hợp. Không chỉ đo thời gian chạy; một test nhanh không chứng minh rằng các publisher đã dùng tài nguyên tách biệt.
+For concurrent execution, check the number of active independent transactions/sessions using appropriate test instrumentation or logs. Do not just measure elapsed time; a fast test does not prove that publishers used separate resources.
 
-## 13. Những lỗi thường gặp
+## 13. Common pitfalls
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Pitfall | Consequence | Resolution |
 | --- | --- | --- |
-| Dùng `flatMap` cho nhiều query trong một transaction | Nhiều nhánh dùng chung session/transaction đồng thời | Dùng `concatMap` |
-| Nghĩ `flatMapSequential` tuần tự hóa việc thực thi | Inner publisher vẫn có thể chạy đồng thời | Dùng `concatMap` nếu cần tuần tự |
-| Dùng `Mono.zip()` cho nhiều query cùng transaction | Các nguồn được subscribe đồng thời trong cùng context | Nối truy vấn theo thứ tự hoặc tách transaction |
-| Gọi `publishOn()` để tạo transaction mới | Thread đổi nhưng Reactor Context vẫn mang transaction hiện tại | Tạo transaction/session độc lập |
-| Gọi `subscribe()` trong service transactional | Tạo subscription tách khỏi pipeline ban đầu | Trả publisher cho tầng gọi |
-| Dùng một ReactiveSession trong singleton | Nhiều request có thể truy cập cùng session | Tạo session theo subscription và đóng bằng `usingWhen` |
-| Mở nhiều transaction trên một session | Vi phạm giới hạn một transaction hoạt động mỗi session | Dùng session riêng cho từng transaction đồng thời |
-| Đặt `@Transactional` trên coordinator cần chạy độc lập | Các nhánh có thể tham gia transaction bên ngoài | Bỏ transaction ngoài hoặc thiết kế propagation có chủ đích |
-| Dùng self-invocation cho phương thức transactional | Lời gọi không đi qua Spring proxy | Tách writer sang bean riêng |
-| Dùng concurrency quá cao | Tăng áp lực lên pool và database | Chọn giới hạn phù hợp và theo dõi tải |
-| Tách transaction nhưng vẫn kỳ vọng atomic toàn batch | Một số nhánh có thể commit trước khi nhánh khác lỗi | Giữ một transaction tuần tự hoặc thiết kế bù trừ |
+| Using `flatMap` for multiple queries in one transaction | Multiple branches share the same session/transaction concurrently | Use `concatMap` |
+| Thinking `flatMapSequential` serializes execution | Inner publishers can still run concurrently | Use `concatMap` if serialization is required |
+| Using `Mono.zip()` for multiple queries in one transaction | Sources are subscribed concurrently in the same context | Chain queries sequentially or separate transactions |
+| Calling `publishOn()` to create a new transaction | Thread changes but Reactor Context still carries the current transaction | Create independent transactions/sessions |
+| Calling `subscribe()` inside a transactional service | Creates a subscription detached from the original pipeline | Return the publisher to the caller |
+| Holding a ReactiveSession in a singleton | Multiple requests can access the same session | Create sessions per subscription and close with `usingWhen` |
+| Opening multiple transactions on one session | Violates the one-active-transaction-per-session limit | Use a separate session for each concurrent transaction |
+| Placing `@Transactional` on a coordinator meant to run independently | Branches may join the outer transaction | Remove the outer transaction or design propagation intentionally |
+| Using self-invocation for transactional methods | Call bypasses the Spring proxy | Move the writer into a separate bean |
+| Setting concurrency too high | Increases pressure on the pool and database | Choose an appropriate limit and monitor load |
+| Splitting transactions while still expecting batch-wide atomicity | Some branches may commit before another branch fails | Keep a single sequential transaction or design compensation |
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-check questions
 
-1. Vì sao `Driver` có thể dùng chung nhưng `ReactiveSession` không nên chia sẻ cho nhiều nhánh đồng thời?
-2. Một session có thể có bao nhiêu transaction đang hoạt động tại cùng thời điểm?
-3. Transaction reactive của Spring được lưu trong ThreadLocal hay Reactor Context?
-4. Vì sao `publishOn()` không tạo transaction hoặc session mới?
-5. `concatMap()` khác `flatMap()` ở cách subscribe publisher con như thế nào?
-6. Vì sao `flatMapSequential()` không bảo đảm query được thực thi tuần tự?
-7. Khi nào nên dùng một transaction duy nhất với `concatMap()`?
-8. Khi nào nên dùng nhiều transaction/session độc lập với `flatMap()` có giới hạn?
-9. Vì sao coordinator trong ví dụ song song không được đặt `@Transactional`?
-10. Backpressure khác concurrency control như thế nào?
-11. Khi tự quản lý ReactiveSession, vì sao nên tạo và đóng session bằng `usingWhen()`?
-12. Nếu một nhánh trong nhiều transaction độc lập thất bại, điều gì xảy ra với các nhánh đã commit?
+1. Why can `Driver` be shared while `ReactiveSession` should not be shared across multiple concurrent branches?
+2. How many active transactions can a session have at the same time?
+3. Are Spring's reactive transactions stored in ThreadLocal or Reactor Context?
+4. Why does `publishOn()` not create a new transaction or session?
+5. How does `concatMap()` differ from `flatMap()` in how it subscribes to inner publishers?
+6. Why does `flatMapSequential()` not guarantee that queries execute sequentially?
+7. When should you use a single transaction with `concatMap()`?
+8. When should you use multiple independent transactions/sessions with bounded `flatMap()`?
+9. Why is `@Transactional` omitted from the coordinator in the concurrent example?
+10. How does backpressure differ from concurrency control?
+11. When managing ReactiveSession manually, why should you create and close the session with `usingWhen()`?
+12. If one branch among multiple independent transactions fails, what happens to branches that have already committed?
 
-## Tài liệu tham khảo
+## References
 
 - [Neo4j Java Driver – Reactive API](https://neo4j.com/docs/java-manual/current/reactive/)
 - [Neo4j Java Driver – Transactions](https://neo4j.com/docs/java-manual/current/transactions/)
@@ -436,8 +436,8 @@ Ví dụ này xác minh publisher hoàn tất. Để xác minh tính nguyên t�
 - [Spring Framework – Reactive Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/tx-decl-explained.html)
 - [Spring Data Neo4j – ReactiveNeo4jTransactionManager API](https://docs.spring.io/spring-data/neo4j/reference/api/java/org/springframework/data/neo4j/core/transaction/ReactiveNeo4jTransactionManager.html)
 
-## Kết luận
+## Conclusion
 
-Reactive API cho phép nhiều publisher hoạt động đồng thời, nhưng một Neo4j session chỉ có thể có một transaction hoạt động tại một thời điểm và session không phải tài nguyên để chia sẻ giữa nhiều luồng database song song. Trong SDN, các thao tác repository cùng Reactor Context sẽ tham gia transaction reactive hiện tại; việc chuyển scheduler không tạo transaction mới.
+The reactive API allows multiple publishers to run concurrently, yet a Neo4j session can only have one active transaction at a time and a session is not a resource to be shared across parallel database flows. In SDN, repository operations sharing the same Reactor Context participate in the current reactive transaction; switching schedulers does not create a new transaction.
 
-Khi nhiều thao tác phải cùng commit hoặc rollback, giữ chúng trong một transaction và dùng `concatMap()` hoặc nối các bước phụ thuộc theo thứ tự. Khi các công việc có thể thành công độc lập, hãy cấp mỗi nhánh một transaction/session riêng và dùng `flatMap()` với giới hạn concurrency rõ ràng. Không dùng `flatMapSequential()`, `Mono.zip()` hoặc `publishOn()` như cách thay thế cho việc tách transaction. Thiết kế đúng ranh giới tài nguyên sẽ giúp reactive pipeline tận dụng concurrency mà vẫn giữ được tính nhất quán và khả năng kiểm soát lỗi.
+When multiple operations must commit or roll back together, keep them in a single transaction and use `concatMap()` or chain dependent steps in order. When tasks can succeed independently, give each branch its own transaction/session and use `flatMap()` with an explicit concurrency limit. Do not use `flatMapSequential()`, `Mono.zip()`, or `publishOn()` as a substitute for separating transactions. Designing proper resource boundaries lets reactive pipelines take advantage of concurrency while preserving consistency and error control.

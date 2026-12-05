@@ -1,12 +1,12 @@
-# Khai báo @Relationship với type và direction
+# Declaring @Relationship with type and direction
 
-Trong Neo4j, node biểu diễn thực thể còn relationship biểu diễn liên kết có hướng giữa các node. Khi ánh xạ đồ thị sang Java bằng Spring Data Neo4j (SDN), annotation `@Relationship` cho biết một thuộc tính của node entity tương ứng với loại relationship nào và relationship đi theo hướng nào. Khai báo đúng `type` và `direction` giúp SDN đọc và ghi đúng cấu trúc đồ thị, đồng thời giúp người đọc hiểu ý nghĩa của thuộc tính Java.
+In Neo4j, a node represents an entity while a relationship represents a directed link between nodes. When mapping a graph to Java using Spring Data Neo4j (SDN), the `@Relationship` annotation specifies which relationship type a node entity property corresponds to and which direction the relationship goes. Declaring `type` and `direction` correctly helps SDN read and write the proper graph structure, while also helping readers understand the meaning of the Java property.
 
-Bài học thuộc module **SPRING_DATA_NEO4J**, tập trung vào xây dựng tầng dữ liệu đồ thị qua node entity, relationship, repository và Cypher. Ví dụ dùng `Person`, `Movie` và các relationship `ACTED_IN`, `DIRECTED` để minh họa hướng đi từ người sang phim và cách nhìn cùng một liên kết từ phía node đích.
+This lesson belongs to the **SPRING_DATA_NEO4J** module, focusing on building the graph data layer through node entities, relationships, repositories, and Cypher. The examples use `Person`, `Movie`, and the `ACTED_IN`, `DIRECTED` relationships to illustrate the direction from a person to a movie and how the same link is viewed from the target node's perspective.
 
-## 1. Relationship trong đồ thị Neo4j
+## 1. Relationships in a Neo4j Graph
 
-Một relationship trong Neo4j luôn nối hai node và có hướng xác định. Relationship có một type, ví dụ `ACTED_IN` hoặc `DIRECTED`, và có thể có các property riêng.
+A relationship in Neo4j always connects two nodes and has a defined direction. A relationship has a type, such as `ACTED_IN` or `DIRECTED`, and may have its own properties.
 
 ```mermaid
 flowchart LR
@@ -14,37 +14,37 @@ flowchart LR
     D[Person: Lana Wachowski] -->|DIRECTED| M
 ```
 
-Trong đồ thị trên:
+In the graph above:
 
-- `Person` và `Movie` là label của node.
-- `ACTED_IN` và `DIRECTED` là relationship type.
-- Mũi tên thể hiện hướng của relationship: từ `Person` đến `Movie`.
+- `Person` and `Movie` are node labels.
+- `ACTED_IN` and `DIRECTED` are relationship types.
+- The arrow indicates the direction of the relationship: from `Person` to `Movie`.
 
-Hướng là một phần của dữ liệu đồ thị, không chỉ là cách trình bày sơ đồ. Mẫu `(p:Person)-[:ACTED_IN]->(m:Movie)` khác với mẫu `(p:Person)<-[:ACTED_IN]-(m:Movie)`. Khi viết Cypher hoặc cấu hình mapping, cần dùng đúng hướng đã được mô hình hóa.
+Direction is part of the graph data, not just a diagram presentation convention. The pattern `(p:Person)-[:ACTED_IN]->(m:Movie)` is different from the pattern `(p:Person)<-[:ACTED_IN]-(m:Movie)`. When writing Cypher or configuring mappings, you must use the exact direction that was modeled.
 
-## 2. @Relationship dùng để làm gì?
+## 2. What is @Relationship used for?
 
-`@Relationship` là annotation của Spring Data Neo4j, nằm trong package:
+`@Relationship` is a Spring Data Neo4j annotation located in the package:
 
 ```java
 import org.springframework.data.neo4j.core.schema.Relationship;
 import org.springframework.data.neo4j.core.schema.Direction;
 ```
 
-Annotation này được đặt trên thuộc tính của một lớp `@Node`. Hai thuộc tính quan trọng nhất là:
+This annotation is placed on a property of a `@Node` class. The two most important attributes are:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| `type` | Tên relationship type được ánh xạ trong Neo4j, ví dụ `ACTED_IN` |
-| `direction` | Hướng của relationship khi nhìn từ node đang chứa thuộc tính Java |
+| `type` | The name of the relationship type mapped in Neo4j, e.g., `ACTED_IN` |
+| `direction` | The direction of the relationship when viewed from the node containing the Java property |
 
-`direction` thường dùng `Direction.OUTGOING` hoặc `Direction.INCOMING`. Nếu không khai báo, hướng mặc định là `OUTGOING`. Dù vậy, nên khai báo tường minh trong mô hình quan trọng để tránh hiểu nhầm khi đọc code.
+`direction` usually uses `Direction.OUTGOING` or `Direction.INCOMING`. If omitted, the default direction is `OUTGOING`. Even so, it should be declared explicitly in important models to avoid misunderstandings when reading the code.
 
-`type` phải khớp với relationship type được lưu trong Neo4j. Quy ước thường dùng là viết hoa và dùng dấu gạch dưới, chẳng hạn `ACTED_IN`, `DIRECTED`, `FOLLOWS`. Neo4j phân biệt tên type; `ACTED_IN` và `acted_in` không nên được xem là cùng một tên.
+`type` must match the relationship type stored in Neo4j. The common convention is uppercase with underscores, such as `ACTED_IN`, `DIRECTED`, `FOLLOWS`. Neo4j type names are case-sensitive; `ACTED_IN` and `acted_in` should not be treated as the same name.
 
-## 3. OUTGOING: relationship đi ra từ node hiện tại
+## 3. OUTGOING: relationships leaving the current node
 
-Giả sử một người tham gia diễn xuất trong nhiều bộ phim. Mô hình đồ thị lưu relationship từ `Person` đến `Movie`:
+Suppose a person acts in multiple movies. The graph model stores the relationship from `Person` to `Movie`:
 
 ```cypher
 MATCH (p:Person {name: 'Keanu Reeves'})
@@ -52,7 +52,7 @@ MATCH (m:Movie {title: 'The Matrix'})
 MERGE (p)-[:ACTED_IN]->(m);
 ```
 
-Trong entity `Person`, dùng `Direction.OUTGOING` để ánh xạ các relationship đi từ người đó đến phim:
+In the `Person` entity, use `Direction.OUTGOING` to map the relationships going from that person to movies:
 
 ```java
 import java.util.ArrayList;
@@ -79,20 +79,20 @@ public class Person {
 }
 ```
 
-Thuộc tính `actedIn` biểu diễn danh sách node `Movie` ở đầu đích của các relationship `ACTED_IN` đi ra từ `Person`. Tên thuộc tính Java có thể được đặt theo ngôn ngữ domain; `type = "ACTED_IN"` mới là tên relationship type thực tế trong Neo4j.
+The `actedIn` property represents the list of `Movie` nodes at the target end of the `ACTED_IN` relationships leaving `Person`. The Java property name can be chosen according to the domain language; `type = "ACTED_IN"` is what defines the actual relationship type name in Neo4j.
 
-Một người cũng có thể đạo diễn nhiều phim. Ta có thể ánh xạ relationship type khác trên một thuộc tính khác:
+A person can also direct multiple movies. We can map another relationship type on a different property:
 
 ```java
 @Relationship(type = "DIRECTED", direction = Direction.OUTGOING)
 private List<Movie> directedMovies = new ArrayList<>();
 ```
 
-Hai thuộc tính cùng trỏ tới `Movie` nhưng biểu diễn hai ý nghĩa nghiệp vụ khác nhau. Không nên dùng chung một danh sách nếu ứng dụng cần phân biệt phim người đó đóng và phim người đó đạo diễn.
+Both properties point to `Movie` but represent two different business meanings. You should not share a single list if the application needs to distinguish between movies the person acted in and movies the person directed.
 
-## 4. INCOMING: relationship đi vào node hiện tại
+## 4. INCOMING: relationships entering the current node
 
-Cùng relationship `ACTED_IN` có thể được nhìn từ phía `Movie`. Nếu node hiện tại là phim, các diễn viên nằm ở đầu bắt đầu của relationship, vì vậy hướng nhìn từ phim là `INCOMING`:
+The same `ACTED_IN` relationship can be viewed from the `Movie` side. If the current node is a movie, the actors are at the start end of the relationship, so the direction viewed from the movie is `INCOMING`:
 
 ```java
 import java.util.ArrayList;
@@ -119,98 +119,98 @@ public class Movie {
 }
 ```
 
-`actors` là danh sách `Person` có relationship `ACTED_IN` đi vào node `Movie`. Hướng này không có nghĩa Neo4j lưu một relationship mới theo chiều ngược lại. Nó chỉ mô tả cách SDN tìm và ánh xạ các relationship có sẵn khi đi từ node `Movie`.
+`actors` is the list of `Person` entities that have an `ACTED_IN` relationship entering the `Movie` node. This direction does not mean Neo4j stores a new relationship in the opposite direction. It simply describes how SDN finds and maps existing relationships when traversing from the `Movie` node.
 
-Nếu cần ánh xạ đạo diễn từ phía phim, có thể khai báo:
+If you need to map directors from the movie side, you can declare:
 
 ```java
 @Relationship(type = "DIRECTED", direction = Direction.INCOMING)
 private List<Person> directors = new ArrayList<>();
 ```
 
-## 5. Hiểu direction từ góc nhìn của node chứa thuộc tính
+## 5. Understanding direction from the perspective of the property-owning node
 
-Quy tắc dễ nhớ là đọc hướng từ node entity có khai báo `@Relationship`:
+An easy rule to remember is to read the direction from the node entity where `@Relationship` is declared:
 
-| Node đang ánh xạ | Relationship type | Node ở đầu kia | Direction |
+| Node being mapped | Relationship type | Node at the other end | Direction |
 |---|---|---|---|
 | `Person` | `ACTED_IN` | `Movie` | `OUTGOING` |
 | `Movie` | `ACTED_IN` | `Person` | `INCOMING` |
 | `Person` | `DIRECTED` | `Movie` | `OUTGOING` |
 | `Movie` | `DIRECTED` | `Person` | `INCOMING` |
 
-Có thể hình dung bằng hai cách đi qua cùng một cạnh:
+You can visualize this as two ways of traversing the same edge:
 
 ```mermaid
 flowchart LR
     P[Person] -->|ACTED_IN| M[Movie]
-    P -. "Từ Person: OUTGOING" .-> M
-    M -. "Từ Movie: INCOMING" .-> P
+    P -. "From Person: OUTGOING" .-> M
+    M -. "From Movie: INCOMING" .-> P
 ```
 
-`OUTGOING` và `INCOMING` được xác định theo node đang chứa field, không theo tên field hoặc góc nhìn của người dùng API. Nếu khai báo `actors` trong `Movie`, direction là `INCOMING` vì cạnh thực tế đi từ `Person` sang `Movie`.
+`OUTGOING` and `INCOMING` are determined relative to the node containing the field, not by the field name or the API consumer's perspective. If `actors` is declared in `Movie`, the direction is `INCOMING` because the actual edge goes from `Person` to `Movie`.
 
-## 6. Đối chiếu mapping với Cypher
+## 6. Comparing mappings with Cypher
 
-Khi viết Cypher, mẫu relationship phải cùng type và hướng với mapping. Với dữ liệu `Person -[:ACTED_IN]-> Movie`, các truy vấn sau minh họa cách đi từ hai đầu:
+When writing Cypher, the relationship pattern must have the same type and direction as the mapping. With `Person -[:ACTED_IN]-> Movie` data, the following queries illustrate traversing from both ends:
 
 ```cypher
-// Đi từ Person đến Movie: OUTGOING
+// Traverse from Person to Movie: OUTGOING
 MATCH (p:Person)-[:ACTED_IN]->(m:Movie)
 RETURN p.name AS actor, m.title AS movie;
 
-// Đi từ Movie về Person: duyệt ngược chiều relationship
+// Traverse from Movie to Person: traverse against the relationship direction
 MATCH (m:Movie)<-[:ACTED_IN]-(p:Person)
 RETURN m.title AS movie, p.name AS actor;
 ```
 
-Hai truy vấn trả lời hai góc nhìn khác nhau nhưng cùng mô tả một loại relationship trong đồ thị. Truy vấn thứ hai không đổi hướng lưu trữ; nó chỉ viết pattern từ node phim và đi theo mũi tên vào phim.
+The two queries answer two different perspectives while describing the same relationship type in the graph. The second query does not change the stored direction; it simply writes the pattern starting from the movie node and follows the arrow pointing into the movie.
 
-Cypher cũng cho phép bỏ qua hướng khi câu hỏi chỉ cần tìm node liên kết ở cả hai chiều:
+Cypher also allows omitting the direction when a question only needs to find connected nodes in either direction:
 
 ```cypher
 MATCH (a)-[:ACTED_IN]-(b)
 RETURN a, b;
 ```
 
-Pattern không chỉ định mũi tên phù hợp cho một số truy vấn khám phá. Tuy nhiên, relationship trong database vẫn có hướng. Không nên dùng một pattern không hướng để che đi quy tắc hướng của domain model hoặc để thay thế cấu hình `direction` trong entity SDN.
+An undirected pattern is suitable for certain exploratory queries. However, relationships in the database still have a direction. You should not use an undirected pattern to hide the direction rules of the domain model or as a substitute for configuring `direction` in an SDN entity.
 
-## 7. Relationship type không phải tên thuộc tính Java
+## 7. Relationship type is not the Java property name
 
-Tên thuộc tính Java diễn tả mục đích sử dụng trong code, còn `type` xác định tên relationship trong Neo4j. Hai tên này không bắt buộc giống nhau:
+The Java property name expresses the intended purpose in code, whereas `type` identifies the relationship name in Neo4j. These two names do not have to be identical:
 
 ```java
 @Relationship(type = "ACTED_IN", direction = Direction.OUTGOING)
 private List<Movie> filmography;
 ```
 
-Ở đây `filmography` là tên thuộc tính Java; `ACTED_IN` là relationship type trong database. Điều này hữu ích khi domain model muốn dùng tên dễ đọc hơn hoặc khi database đã có quy ước type được dùng bởi nhiều ứng dụng.
+Here `filmography` is the Java property name; `ACTED_IN` is the relationship type in the database. This is useful when the domain model wants a more readable name or when the database already follows a type naming convention shared across multiple applications.
 
-Nếu bỏ `type`, SDN có thể suy ra type từ tên thuộc tính theo quy tắc mapping của framework. Đối với mô hình cần ổn định qua refactor, nên khai báo type tường minh để việc đổi tên field Java không vô tình làm thay đổi hợp đồng dữ liệu.
+If `type` is omitted, SDN can derive the type from the property name according to the framework's mapping rules. For models that need to remain stable across refactoring, you should declare `type` explicitly so that renaming a Java field does not accidentally change the data contract.
 
-Relationship type nên là hằng số ổn định. Không thể truyền một giá trị tùy ý từ request vào annotation vì giá trị annotation phải được xác định tại thời điểm biên dịch. Nếu cần truy vấn nhiều relationship type theo điều kiện runtime, hãy dùng Cypher động được xây dựng an toàn hoặc các truy vấn riêng, thay vì cố thay đổi metadata annotation.
+A relationship type should be a stable constant. You cannot pass an arbitrary value from a request into an annotation because annotation values must be determined at compile time. If you need to query multiple relationship types based on runtime conditions, use safely constructed dynamic Cypher or separate queries instead of trying to alter annotation metadata.
 
-## 8. Quan hệ một-một và một-nhiều trong thuộc tính Java
+## 8. One-to-one and one-to-many relationships in Java properties
 
-Kiểu thuộc tính Java thể hiện số lượng node mà ứng dụng muốn ánh xạ từ relationship:
+The Java property type represents the number of nodes the application wants to map from the relationship:
 
 ```java
-// Một phim có một node đạo diễn chính theo mô hình domain này.
+// A movie has one main director node in this domain model.
 @Relationship(type = "DIRECTED", direction = Direction.INCOMING)
 private Person director;
 
-// Một phim có thể có nhiều diễn viên.
+// A movie can have multiple actors.
 @Relationship(type = "ACTED_IN", direction = Direction.INCOMING)
 private List<Person> actors = new ArrayList<>();
 ```
 
-Kiểu `Person` biểu diễn một node liên kết; `List<Person>` biểu diễn nhiều node. Đây là hình dạng object model mà ứng dụng muốn sử dụng, không phải ràng buộc cardinality tự động của Neo4j. Neo4j cho phép nhiều relationship cùng type giữa các node nếu mô hình và dữ liệu tạo ra chúng; nếu nghiệp vụ yêu cầu một đạo diễn duy nhất, cần bảo đảm quy tắc đó trong logic ghi, constraint hoặc quy trình dữ liệu thích hợp.
+The `Person` type represents a single linked node; `List<Person>` represents multiple nodes. This is the object model shape the application wants to use, not an automatic cardinality constraint in Neo4j. Neo4j allows multiple relationships of the same type between nodes if the model and data create them; if business rules require a single unique director, that rule must be enforced in write logic, constraints, or an appropriate data pipeline.
 
-Khi thứ tự không có ý nghĩa nghiệp vụ và cần tránh trùng node trong collection, có thể cân nhắc `Set<Person>`. Chọn `List` hay `Set` theo yêu cầu domain và cách ứng dụng xử lý dữ liệu, không dùng collection để suy luận rằng database tự bảo đảm tính duy nhất.
+When ordering has no business meaning and duplicate nodes in the collection must be avoided, consider `Set<Person>`. Choose `List` or `Set` based on domain requirements and how the application processes data; do not rely on the collection type to assume the database guarantees uniqueness.
 
-## 9. Relationship có thuộc tính riêng
+## 9. Relationships with their own properties
 
-Một relationship có thể mang property. Ví dụ `ACTED_IN` có thể lưu danh sách `roles` mà một diễn viên đảm nhận trong phim. Khi cần ánh xạ các property này, dùng lớp `@RelationshipProperties` và đặt field của lớp entity là collection kiểu relationship properties:
+A relationship can carry properties. For example, `ACTED_IN` can store the list of `roles` an actor played in a movie. When you need to map these properties, use a `@RelationshipProperties` class and declare the entity field as a collection of that relationship properties type:
 
 ```java
 import java.util.List;
@@ -232,16 +232,16 @@ public class ActingCredit {
 }
 ```
 
-Trong `Person`, khai báo:
+In `Person`, declare:
 
 ```java
 @Relationship(type = "ACTED_IN", direction = Direction.OUTGOING)
 private List<ActingCredit> actingCredits = new ArrayList<>();
 ```
 
-`@Relationship` vẫn xác định type và direction. `ActingCredit` bổ sung nơi lưu property của cạnh; `@TargetNode` chỉ node `Movie` ở đầu kia. `@RelationshipId` là metadata nội bộ để SDN nhận diện relationship, không nên dùng làm mã nghiệp vụ công khai.
+`@Relationship` still defines the type and direction. `ActingCredit` adds the place to store the edge's properties; `@TargetNode` points to the `Movie` node at the other end. `@RelationshipId` is internal metadata for SDN to identify the relationship and should not be used as a public business identifier.
 
-Ví dụ Cypher tạo relationship có property:
+Example Cypher to create a relationship with properties:
 
 ```cypher
 MATCH (p:Person {name: 'Keanu Reeves'})
@@ -250,32 +250,32 @@ MERGE (p)-[credit:ACTED_IN]->(m)
 SET credit.roles = ['Neo'];
 ```
 
-## 10. Những lỗi thường gặp khi khai báo type và direction
+## 10. Common mistakes when declaring type and direction
 
-| Lỗi | Hệ quả | Cách kiểm tra |
+| Mistake | Consequence | How to check |
 |---|---|---|
-| Dùng `INCOMING` trên `Person` trong khi cạnh đi từ `Person` đến `Movie` | SDN tìm relationship ở hướng ngược với dữ liệu đã lưu | Vẽ mũi tên và xác định node đang chứa field |
-| Gõ sai `type`, ví dụ `ACT_IN` thay vì `ACTED_IN` | Mapping không khớp relationship type thực tế | Đối chiếu với Cypher và dữ liệu database |
-| Nghĩ `INCOMING` tạo relationship mới theo chiều ngược | Hiểu sai dữ liệu đồ thị và kết quả truy vấn | Nhớ direction là hướng nhìn từ node đang ánh xạ |
-| Đổi tên field và kỳ vọng type database tự giữ nguyên | Có thể thay đổi type suy diễn nếu không khai báo tường minh | Khai báo `type` rõ ràng |
-| Dùng `List<Movie>` khi cần đọc `roles` trên cạnh | Không có lớp Java để chứa relationship properties | Dùng `@RelationshipProperties` và `@TargetNode` |
-| Cho rằng `List<Person>` bảo đảm chỉ có một đạo diễn | Object model không tạo constraint cardinality trong Neo4j | Kiểm soát quy tắc nghiệp vụ khi ghi dữ liệu |
+| Using `INCOMING` on `Person` while the edge goes from `Person` to `Movie` | SDN looks for the relationship in the opposite direction of stored data | Draw the arrow and identify the node containing the field |
+| Mistyping `type`, e.g., `ACT_IN` instead of `ACTED_IN` | Mapping does not match the actual relationship type | Compare against Cypher and database data |
+| Thinking `INCOMING` creates a new relationship in the reverse direction | Misunderstanding graph data and query results | Remember direction is the view from the node being mapped |
+| Renaming a field and expecting the database type to stay the same automatically | The derived type may change if not explicitly declared | Declare `type` explicitly |
+| Using `List<Movie>` when needing to read `roles` on the edge | There is no Java class to hold the relationship properties | Use `@RelationshipProperties` and `@TargetNode` |
+| Assuming `List<Person>` guarantees only one director | The object model does not create cardinality constraints in Neo4j | Enforce business rules when writing data |
 
-Khi mapping trả về collection rỗng, hãy kiểm tra theo thứ tự: node label, relationship type, direction, dữ liệu thực tế trong database và truy vấn tải quan hệ. Một lỗi type hoặc direction thường khiến SDN không tìm thấy cạnh mong đợi dù node đích vẫn tồn tại.
+When a mapping returns an empty collection, check in this order: node label, relationship type, direction, actual data in the database, and the query loading the relationship. A single `type` or `direction` error often prevents SDN from finding the expected edge even when the target node exists.
 
-## 11. Quy trình thiết kế @Relationship
+## 11. Workflow for designing @Relationship
 
-Trước khi viết annotation, hãy xác định:
+Before writing the annotation, determine:
 
-1. Hai loại node ở hai đầu relationship là gì?
-2. Relationship type chính xác trong Neo4j là gì?
-3. Hướng lưu trữ của cạnh đi từ node nào đến node nào?
-4. Thuộc tính Java đang nằm ở entity đầu hay entity cuối?
-5. Ứng dụng cần một node liên kết hay một collection?
-6. Relationship có property riêng như `roles`, `since` hoặc `rating` không?
-7. Cypher dùng để tạo và đọc quan hệ có cùng type và hướng với mapping không?
+1. What are the two node types at both ends of the relationship?
+2. What is the exact relationship type in Neo4j?
+3. Which node does the stored edge go from and to?
+4. Is the Java property located on the start entity or the end entity?
+5. Does the application need a single linked node or a collection?
+6. Does the relationship have its own properties such as `roles`, `since`, or `rating`?
+7. Does the Cypher used to create and read the relationship use the same type and direction as the mapping?
 
-Ví dụ với `ACTED_IN`:
+Example with `ACTED_IN`:
 
 ```text
 Person --ACTED_IN--> Movie
@@ -285,16 +285,16 @@ Person --ACTED_IN--> Movie
 Person.actingCredits   Movie.actors
 ```
 
-Hãy dùng sơ đồ này như một bước kiểm tra trước khi thêm `@Relationship` vào entity.
+Use this diagram as a verification step before adding `@Relationship` to an entity.
 
-## 12. Bài tập thực hành
+## 12. Practice Exercises
 
-1. Khai báo `Person.actedIn` với type `ACTED_IN` và direction `OUTGOING`.
-2. Khai báo `Movie.actors` với cùng type nhưng direction `INCOMING`; giải thích vì sao hai hướng khác nhau.
-3. Thêm relationship `DIRECTED` từ `Person` đến `Movie`, sau đó ánh xạ danh sách đạo diễn từ phía `Movie`.
-4. Viết hai truy vấn Cypher tìm diễn viên từ phim và tìm phim từ diễn viên; giữ nguyên hướng dữ liệu.
-5. Đổi tên thuộc tính Java từ `actedIn` thành `filmography` nhưng giữ nguyên `type = "ACTED_IN"`; giải thích lợi ích của khai báo type tường minh.
-6. Mở rộng `ACTED_IN` để lưu `roles` bằng `@RelationshipProperties`, `@TargetNode` và kiểm tra kết quả đọc/ghi.
-7. Tạo một relationship có hướng ngược với quy ước hiện tại trong dữ liệu thử nghiệm, quan sát mapping và sửa lại dữ liệu hoặc annotation cho nhất quán.
+1. Declare `Person.actedIn` with type `ACTED_IN` and direction `OUTGOING`.
+2. Declare `Movie.actors` with the same type but direction `INCOMING`; explain why the two directions differ.
+3. Add the `DIRECTED` relationship from `Person` to `Movie`, then map the list of directors from the `Movie` side.
+4. Write two Cypher queries to find actors from a movie and movies from an actor; keep the data direction unchanged.
+5. Rename the Java property from `actedIn` to `filmography` while keeping `type = "ACTED_IN"`; explain the benefit of explicit type declaration.
+6. Extend `ACTED_IN` to store `roles` using `@RelationshipProperties`, `@TargetNode`, and verify read/write results.
+7. Create a relationship with the opposite direction to the current convention in test data, observe the mapping, and fix either the data or the annotation for consistency.
 
-Khi hoàn thành, bạn cần xác định được relationship type và hướng từ góc nhìn của entity, đối chiếu được annotation với pattern Cypher và biết khi nào cần lớp relationship properties. Đây là nền tảng để ánh xạ các liên kết trong Spring Data Neo4j chính xác và giữ cho mô hình Java nhất quán với đồ thị Neo4j.
+Upon completion, you should be able to determine the relationship type and direction from the entity's perspective, match annotations against Cypher patterns, and know when a relationship properties class is needed. This is the foundation for accurately mapping links in Spring Data Neo4j and keeping the Java model consistent with the Neo4j graph.

@@ -1,17 +1,17 @@
-# Self link cho entity
+# Self Link for an Entity
 
-Một response đại diện cho một tài nguyên thường cần cho client biết URI để truy cập lại chính tài nguyên đó. Trong HATEOAS, quan hệ này được biểu diễn bằng link có relation `self`. Với Spring HATEOAS, có thể gắn self link vào `EntityModel` bằng `withSelfRel()` và tạo URI từ mapping của controller bằng `linkTo(...)` kết hợp `methodOn(...)`.
+A response representing a single resource typically needs to tell the client the URI to re-access that resource itself. In HATEOAS, this relationship is represented by a link with the `self` relation. With Spring HATEOAS, you can attach a self link to an `EntityModel` using `withSelfRel()` and build the URI from a controller mapping using `linkTo(...)` combined with `methodOn(...)`.
 
-Self link là một phần quan trọng của hợp đồng hypermedia. Client có thể dùng nó để mở lại tài nguyên, làm mới dữ liệu, lưu tham chiếu hoặc tiếp tục khám phá các quan hệ khác. Client không cần tự ghép URL từ mã entity và quy ước route của server.
+The self link is an important part of the hypermedia contract. Clients can use it to re-open the resource, refresh data, store a reference, or continue discovering other relations. Clients do not need to construct URLs from entity IDs and server route conventions.
 
-## `self` biểu thị điều gì?
+## What does `self` signify?
 
-Một link có hai thông tin chính:
+A link has two primary pieces of information:
 
-- `rel` mô tả quan hệ giữa link và tài nguyên đang được biểu diễn.
-- `href` cung cấp URI đích để client đi theo quan hệ đó.
+- `rel` describes the relationship between the link and the resource being represented.
+- `href` provides the target URI for the client to follow that relationship.
 
-Với relation `self`, URI đích nhận diện chính tài nguyên hiện tại. Ví dụ, response của đơn hàng có thể chứa:
+With the `self` relation, the target URI identifies the current resource itself. For example, an order response might contain:
 
 ```json
 {
@@ -26,19 +26,19 @@ Với relation `self`, URI đích nhận diện chính tài nguyên hiện tại
 }
 ```
 
-`id` là dữ liệu định danh mà API công bố; `self.href` là địa chỉ để client truy cập tài nguyên. Hai thông tin có liên quan nhưng không thay thế nhau. Client có thể hiển thị mã đơn hàng từ `id`, đồng thời theo `self` để lấy representation mới nhất.
+`id` is the identifier data published by the API; `self.href` is the address for the client to access the resource. The two pieces of information are related but do not replace each other. A client can display the order ID from `id` while following `self` to fetch the latest representation.
 
-`self` cũng không đồng nghĩa với mọi thao tác có thể thực hiện trên tài nguyên. Ví dụ, `self` thường dẫn đến endpoint đọc tài nguyên; hành động hủy đơn nên được công bố bằng relation riêng như `cancel`. Việc có self link không có nghĩa người dùng được quyền gọi mọi phương thức trên URI đó.
+`self` is also not synonymous with every operation that can be performed on the resource. For example, `self` typically points to the resource-reading endpoint; a cancel action should be advertised using a separate relation such as `cancel`. Having a self link does not mean the user is authorized to invoke every HTTP method on that URI.
 
-## Tạo self link từ mapping của controller
+## Creating a self link from a controller mapping
 
-Spring HATEOAS cung cấp `WebMvcLinkBuilder` để tạo URI theo mapping Spring MVC. Hai API thường dùng là:
+Spring HATEOAS provides `WebMvcLinkBuilder` to build URIs from Spring MVC mappings. Commonly used APIs are:
 
-- `methodOn(Controller.class).method(arguments)` mô tả method controller và các tham số định tuyến.
-- `linkTo(...)` chuyển mô tả method thành link theo mapping đã khai báo.
-- `withSelfRel()` gán relation chuẩn `self` cho link.
+- `methodOn(Controller.class).method(arguments)` describes the controller method and routing arguments.
+- `linkTo(...)` converts the method description into a link based on the declared mapping.
+- `withSelfRel()` assigns the standard `self` relation to the link.
 
-Giả sử controller công bố endpoint chi tiết đơn hàng tại `GET /api/orders/{id}`:
+Suppose a controller exposes an order detail endpoint at `GET /api/orders/{id}`:
 
 ```java
 import java.util.UUID;
@@ -70,7 +70,7 @@ public class OrderController {
 }
 ```
 
-Assembler tạo dữ liệu response và self link:
+The assembler builds the response data and self link:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -98,7 +98,7 @@ public class OrderModelAssembler
 }
 ```
 
-`OrderDto` là response DTO, còn `Order` là đối tượng domain được service trả về. Có thể định nghĩa DTO bằng record:
+`OrderDto` is the response DTO, while `Order` is the domain object returned by the service. The DTO can be defined as a record:
 
 ```java
 import java.math.BigDecimal;
@@ -112,11 +112,11 @@ public record OrderDto(
 }
 ```
 
-Khi `toModel` được gọi, assembler lấy ID từ entity để gọi đúng method controller. Spring HATEOAS phân tích mapping `/api/orders` và `/{id}`, sau đó tạo URI chứa ID tương ứng. Nếu route đổi, link builder sử dụng mapping mới mà assembler không phải tự sửa chuỗi URL.
+When `toModel` is called, the assembler extracts the ID from the entity to invoke the matching controller method. Spring HATEOAS inspects the `/api/orders` and `/{id}` mappings, then generates a URI containing that ID. If the route changes, the link builder uses the new mapping without requiring the assembler to manually update URL strings.
 
-## Gắn self link trực tiếp vào EntityModel
+## Attaching a self link directly to EntityModel
 
-Nếu không cần assembler riêng, có thể tạo `EntityModel` ngay trong controller hoặc một mapper nhỏ:
+If a separate assembler is not needed, you can create `EntityModel` directly in the controller or a small mapper:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -129,7 +129,7 @@ model.add(linkTo(methodOn(OrderController.class)
         .one(order.getId())).withSelfRel());
 ```
 
-`EntityModel.of(content, links...)` cũng cho phép truyền link ngay khi khởi tạo:
+`EntityModel.of(content, links...)` also lets you pass links upon initialization:
 
 ```java
 EntityModel<OrderDto> model = EntityModel.of(
@@ -138,11 +138,11 @@ EntityModel<OrderDto> model = EntityModel.of(
                 .one(order.getId())).withSelfRel());
 ```
 
-Cả hai cách đều tạo ra một `EntityModel` chứa dữ liệu và link. Cách khởi tạo cùng link ngắn gọn khi số link ít; gọi `add(...)` hữu ích khi các link được thêm theo điều kiện hoặc qua nhiều bước. Với ứng dụng có nhiều endpoint trả về cùng loại tài nguyên, assembler giúp giữ quy tắc tạo self link nhất quán.
+Both approaches produce an `EntityModel` containing data and links. Initializing with links is concise when there are few links; calling `add(...)` is useful when links are added conditionally or across multiple steps. For applications with multiple endpoints returning the same resource type, an assembler keeps self-link creation rules consistent.
 
-## Self link cho collection và phần tử
+## Self links for collections and items
 
-Collection và từng entity trong collection là hai tài nguyên ở hai cấp khác nhau. Collection có self link đến chính collection; mỗi phần tử có self link đến tài nguyên chi tiết của phần tử đó.
+A collection and each entity inside that collection are resources at two different levels. The collection has a self link pointing to the collection itself; each element has a self link pointing to that element's detail resource.
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -163,11 +163,11 @@ public CollectionModel<EntityModel<OrderDto>> all() {
 }
 ```
 
-Trong ví dụ này, `assembler.toModel` tạo self link riêng cho từng đơn hàng. `CollectionModel.of` thêm self link cho collection. Do đó, client có thể theo self link của collection để truy cập danh sách và theo self link của một phần tử để mở chi tiết của đơn hàng đó.
+In this example, `assembler.toModel` creates an individual self link for each order. `CollectionModel.of` adds a self link for the collection. Thus, clients can follow the collection's self link to access the list and follow an item's self link to open that order's details.
 
-## Đọc self link trong HAL
+## Reading the self link in HAL
 
-Khi response được serialize dưới dạng HAL, Spring HATEOAS đặt link trong `_links`. Relation là tên thuộc tính bên trong vùng này:
+When a response is serialized as HAL, Spring HATEOAS places links inside `_links`. The relation is the property name inside this section:
 
 ```json
 {
@@ -181,23 +181,23 @@ Khi response được serialize dưới dạng HAL, Spring HATEOAS đặt link t
 }
 ```
 
-Client nên tìm `_links.self.href` theo relation thay vì giả định URI luôn có dạng `/api/orders/{id}`. Khi server chuyển route sang `/v2/purchases/{id}`, client tuân theo self link vẫn có thể lấy URI mới từ response. Đây là một trong những lợi ích của hypermedia: server kiểm soát địa chỉ, còn client dựa vào quan hệ được công bố.
+Clients should look up `_links.self.href` by relation rather than assuming the URI always follows `/api/orders/{id}`. When the server moves the route to `/v2/purchases/{id}`, a client following the self link can still obtain the new URI from the response. This is one of the key benefits of hypermedia: the server controls addresses, while the client relies on advertised relations.
 
-Với relation chuẩn, Spring HATEOAS cũng cung cấp hằng `IanaLinkRelations.SELF`. `withSelfRel()` là cách viết trực tiếp và dễ đọc khi tạo self link; hằng relation hữu ích khi cần so sánh hoặc tra cứu relation trong code.
+For standard relations, Spring HATEOAS also provides the `IanaLinkRelations.SELF` constant. `withSelfRel()` is a direct and readable way to create a self link; relation constants are helpful when comparing or looking up relations in code.
 
-## Self link và các quan hệ khác
+## Self links and other relations
 
-Một representation thường có nhiều link với ý nghĩa riêng. Ví dụ:
+A representation typically has multiple links with distinct meanings. For example:
 
-| Relation | Ý nghĩa trong tài nguyên đơn hàng |
+| Relation | Meaning in an order resource |
 | --- | --- |
-| `self` | URI của chính đơn hàng hiện tại. |
-| `orders` | Collection đơn hàng. |
-| `customer` | Khách hàng liên quan đến đơn hàng. |
-| `invoice` | Hóa đơn của đơn hàng. |
-| `cancel` | Endpoint hoặc affordance hủy đơn nếu thao tác khả dụng. |
+| `self` | URI of the current order itself. |
+| `orders` | Order collection. |
+| `customer` | Customer associated with the order. |
+| `invoice` | Invoice for the order. |
+| `cancel` | Endpoint or affordance to cancel the order if available. |
 
-Assembler có thể tạo nhiều link cùng lúc:
+An assembler can create multiple links at once:
 
 ```java
 EntityModel<OrderDto> model = EntityModel.of(dto,
@@ -212,11 +212,11 @@ if (order.canBeCancelled()) {
 }
 ```
 
-Self link xác định tài nguyên hiện tại; các relation khác mở ra những tài nguyên hoặc khả năng liên quan. Không nên gán `self` cho link đến collection hoặc thao tác. Mỗi relation cần phản ánh đúng quan hệ của link với representation đang trả về.
+The self link identifies the current resource; other relations open related resources or capabilities. Do not assign `self` to a link pointing to a collection or an action. Each relation must accurately reflect the link's relationship to the returned representation.
 
-## Kiểm thử self link
+## Testing the self link
 
-Kiểm thử qua HTTP xác nhận controller trả đúng media type, có self link và link trỏ đến đúng entity. Ví dụ với MockMvc:
+HTTP tests verify that the controller returns the right media type, includes the self link, and points to the right entity. Example with MockMvc:
 
 ```java
 import static org.hamcrest.Matchers.endsWith;
@@ -253,25 +253,25 @@ class OrderControllerTest {
 }
 ```
 
-Test cần có dữ liệu đơn hàng với UUID tương ứng trong fixture hoặc database kiểm thử. Nếu ứng dụng chạy sau reverse proxy hoặc dùng context path, hãy cấu hình forwarded headers phù hợp và kiểm thử URI sinh ra trong môi trường triển khai. Tránh khóa test vào hostname cục bộ nếu hostname có thể thay đổi; kiểm tra phần path hoặc kiểm tra URI theo cấu hình môi trường.
+The test needs order data with the corresponding UUID in a fixture or test database. If the application runs behind a reverse proxy or uses a context path, configure forwarded headers appropriately and test the generated URI in the deployment environment. Avoid locking tests to a local hostname if the hostname can change; check the path portion or verify the URI based on environment configuration.
 
-Các lỗi thường gặp khi tạo self link:
+Common mistakes when creating self links:
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Mistake | Cause | How to handle |
 | --- | --- | --- |
-| Không có `_links.self` | Chỉ trả DTO thuần hoặc quên thêm link vào model. | Trả `EntityModel`/`RepresentationModel` và thêm self link. |
-| Self link trỏ đến collection | Dùng method `all()` thay vì method chi tiết khi tạo link cho entity. | Dùng `methodOn(...).one(entity.getId())`. |
-| URI chứa ID sai | Lấy nhầm ID, truyền nhầm tham số hoặc ánh xạ sai controller method. | Dùng ID của entity đang chuyển đổi và kiểm thử href. |
-| URL bị sai khi đổi route | Nối chuỗi URL bằng tay. | Tạo link từ mapping với `linkTo` và `methodOn`. |
-| Self link bị coi là quyền truy cập | Client suy luận rằng có link nghĩa là luôn được phép gọi. | Kiểm tra xác thực, quyền và trạng thái tại endpoint mỗi lần request. |
+| Missing `_links.self` | Returning a plain DTO or forgetting to add the link to the model. | Return `EntityModel`/`RepresentationModel` and add the self link. |
+| Self link points to the collection | Using `all()` instead of the detail method when building an entity link. | Use `methodOn(...).one(entity.getId())`. |
+| URI contains the wrong ID | Reading the wrong ID, passing the wrong parameter, or mapping to the wrong controller method. | Use the ID of the entity being converted and test href. |
+| URL breaks when routes change | Concatenating URL strings manually. | Build links from mappings with `linkTo` and `methodOn`. |
+| Treating the self link as access permission | Client assumes having a link means calling it is always allowed. | Verify authentication, authorization, and state at the endpoint on every request. |
 
-## Nguyên tắc thiết kế
+## Design principles
 
-- Mỗi resource representation nên có một self link nhận diện đúng tài nguyên đó.
-- Tạo href từ mapping controller để URI theo kịp thay đổi route.
-- Dùng `withSelfRel()` cho relation `self`; dành relation riêng cho collection và hành động.
-- Tạo self link cho từng item và self link riêng cho collection khi trả danh sách.
-- Kiểm thử cả sự tồn tại lẫn đích của self link trong response HAL.
-- Xem self link là thông tin điều hướng; endpoint vẫn chịu trách nhiệm xác thực và kiểm tra quyền.
+- Every resource representation should have a self link accurately identifying that resource.
+- Generate hrefs from controller mappings so URIs stay in sync with route changes.
+- Use `withSelfRel()` for the `self` relation; reserve distinct relations for collections and actions.
+- Generate self links for each item and a separate self link for the collection when returning a list.
+- Test both the presence and target of the self link in HAL responses.
+- Treat the self link as navigation metadata; the endpoint remains responsible for authentication and authorization checks.
 
-Khi `EntityModel` có self link chính xác, client có thể khám phá URI của entity từ response và tiếp tục làm việc với tài nguyên mà không phải biết trước cấu trúc route nội bộ của server. Điều đó làm hợp đồng API rõ ràng hơn và giúp server có thể tổ chức lại URI trong khi vẫn giữ nguyên ý nghĩa của relation `self`.
+When `EntityModel` carries an accurate self link, clients can discover the entity's URI from the response and continue working with the resource without needing to know the server's internal route structure in advance. This clarifies the API contract and lets the server reorganize URIs while keeping the meaning of the `self` relation intact.

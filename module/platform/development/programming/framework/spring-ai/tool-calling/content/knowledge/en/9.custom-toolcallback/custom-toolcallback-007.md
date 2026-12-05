@@ -1,59 +1,59 @@
-# Bọc callback bằng decorator để bổ sung kiểm soát và quan sát
+# Wrapping Callbacks with a Decorator for Control and Observability
 
-Trong Spring AI, `ToolCallback` gom hai trách nhiệm vào một hợp đồng: cung cấp định nghĩa tool cho mô hình và thực thi tool khi ứng dụng nhận được yêu cầu gọi. Khi một tool đã được tạo bằng `MethodToolCallback`, `FunctionToolCallback` hoặc MCP, ta thường vẫn cần thêm kiểm tra quyền, đo thời gian thực thi, ghi nhận kết quả và giới hạn tần suất gọi.
+In Spring AI, `ToolCallback` combines two responsibilities in a single contract: providing the tool definition to the model and executing the tool when the application receives a call request. When a tool has already been created with `MethodToolCallback`, `FunctionToolCallback`, or MCP, you often still need to add permission checks, execution timing, outcome recording, and rate limiting.
 
-Decorator cho phép bọc một `ToolCallback` hiện có để bổ sung các hành vi đó mà không phải viết lại phần xử lý nghiệp vụ. Decorator chuyển tiếp định nghĩa, metadata và lời gọi đến callback bên trong; phần kiểm soát và quan sát được đặt quanh lần thực thi. Cách làm này tạo một điểm mở rộng dùng chung cho nhiều loại tool, đồng thời giữ nguyên hợp đồng mà mô hình nhìn thấy.
+A decorator lets you wrap an existing `ToolCallback` to add those behaviors without rewriting the business logic. The decorator forwards the definition, metadata, and invocation to the inner callback while placing control and observability around execution. This creates a shared extension point across multiple tool types while preserving the contract seen by the model.
 
-## 1. ToolCallback có những điểm mở rộng nào?
+## 1. Which Extension Points Does ToolCallback Have?
 
-Trong Spring AI, `ToolCallback` có các phương thức chính:
+In Spring AI, `ToolCallback` has these main methods:
 
-| Phương thức | Trách nhiệm |
+| Method | Responsibility |
 | --- | --- |
-| `getToolDefinition()` | Trả tên, mô tả và JSON Schema đầu vào mà mô hình nhìn thấy |
-| `getToolMetadata()` | Trả metadata điều khiển cách xử lý tool, chẳng hạn `returnDirect` |
-| `call(String toolInput)` | Thực thi tool với JSON arguments |
-| `call(String toolInput, ToolContext toolContext)` | Thực thi tool với JSON arguments và ngữ cảnh do ứng dụng cung cấp |
+| `getToolDefinition()` | Returns the name, description, and input JSON Schema seen by the model |
+| `getToolMetadata()` | Returns metadata controlling how the tool is handled, such as `returnDirect` |
+| `call(String toolInput)` | Executes the tool with JSON arguments |
+| `call(String toolInput, ToolContext toolContext)` | Executes the tool with JSON arguments and application-supplied context |
 
-`MethodToolCallback`, `FunctionToolCallback` và callback MCP đều triển khai cùng hợp đồng này. Vì vậy, một decorator nhận `ToolCallback` có thể bọc các implementation khác nhau mà không cần biết phần bên trong được tạo bằng annotation, function hay kết nối từ xa.
+`MethodToolCallback`, `FunctionToolCallback`, and MCP callbacks all implement this same contract. Therefore, a decorator accepting `ToolCallback` can wrap different implementations without knowing whether the internals were built from annotations, functions, or remote connections.
 
-Hai chi tiết cần được giữ nguyên khi viết decorator:
+Two details must be preserved when writing a decorator:
 
-1. **Chuyển tiếp metadata.** `getToolMetadata()` có thể mang `returnDirect`. Nếu decorator không chuyển tiếp phương thức này, metadata của callback gốc có thể bị thay bằng metadata mặc định và thay đổi luồng trả kết quả.
-2. **Chuyển tiếp ToolContext.** Trong API Spring AI, overload `call(String, ToolContext)` có implementation mặc định có thể gọi lại `call(String)` nếu callback không ghi đè. Decorator cần tự ghi đè overload này và truyền nguyên `ToolContext` xuống callback bên trong; nếu không, principal, tenant hoặc correlation ID do ứng dụng cấp có thể bị mất.
+1. **Forward metadata.** `getToolMetadata()` may carry `returnDirect`. If the decorator does not forward this method, the original callback's metadata can be replaced by default metadata and alter the result-return flow.
+2. **Forward ToolContext.** In the Spring AI API, the `call(String, ToolContext)` overload has a default implementation that may fall back to `call(String)` if a callback does not override it. The decorator must override this overload itself and pass the exact `ToolContext` down to the inner callback; otherwise, principal, tenant, or correlation ID supplied by the application can be lost.
 
-## 2. Decorator khác với việc viết ToolCallback từ đầu
+## 2. How a Decorator Differs from Writing ToolCallback from Scratch
 
-Khi viết `ToolCallback` mới hoàn toàn, lớp mới phải tự cung cấp `ToolDefinition`, metadata và logic thực thi. Cách này phù hợp khi xây dựng một tool có giao thức hoặc nguồn thực thi riêng.
+When writing a brand-new `ToolCallback`, the new class must supply its own `ToolDefinition`, metadata, and execution logic. That approach fits when building a tool with a custom protocol or execution source.
 
-Decorator dùng lại callback đã có. Nó không giải mã lại JSON, không tạo schema mới và không thay thế function nghiệp vụ. Nó chỉ bao quanh đường gọi để bổ sung hành vi như:
+A decorator reuses an existing callback. It does not re-parse JSON, generate a new schema, or replace the business function. It simply wraps the call path to add behaviors such as:
 
-- Xác thực quyền theo tool name và `ToolContext`.
-- Ghi nhận số lần gọi, thời gian chạy và kết quả thành công/thất bại.
-- Ghi audit event với thông tin tối thiểu cần thiết.
-- Giới hạn tần suất, áp dụng timeout hoặc circuit breaker cho dịch vụ từ xa.
-- Chuẩn hóa cách xử lý lỗi trước khi chuyển lỗi về cơ chế điều phối của Spring AI.
+- Authorizing permissions based on tool name and `ToolContext`.
+- Recording call counts, execution duration, and success/failure outcomes.
+- Recording audit events with the minimal required fields.
+- Enforcing rate limits, timeouts, or circuit breakers for remote services.
+- Standardizing error handling before handing errors back to Spring AI's orchestration mechanism.
 
-Sơ đồ dưới đây thể hiện vị trí của decorator:
+The diagram below shows where the decorator sits:
 
 ```mermaid
 flowchart TD
     A[ToolCallingManager] --> B[Decorated ToolCallback]
     B --> C[Metrics / Audit / Trace]
-    C --> D[Kiểm tra quyền]
-    D --> E[Callback gốc]
-    E --> F[Service nghiệp vụ hoặc MCP]
+    C --> D[Authorization check]
+    D --> E[Underlying callback]
+    E --> F[Business service or MCP]
     F --> E
     E --> D
     D --> B
     B --> A
 ```
 
-Mô hình chỉ nhận `ToolDefinition` của callback được đăng ký. Khi decorator chuyển tiếp `getToolDefinition()` và `getToolMetadata()`, tên tool, mô tả, schema và metadata được giữ nguyên.
+The model only receives the `ToolDefinition` of the registered callback. When the decorator forwards `getToolDefinition()` and `getToolMetadata()`, the tool name, description, schema, and metadata remain intact.
 
-## 3. Cài đặt decorator quan sát và kiểm soát quyền
+## 3. Implementing an Observability and Authorization Decorator
 
-Ví dụ sau bọc bất kỳ callback nào bằng một authorizer và một observer. Observer nhận tên tool, thời lượng và loại lỗi; nó không nhận raw input hoặc output để tránh vô tình ghi dữ liệu nhạy cảm.
+The following example wraps any callback with an authorizer and an observer. The observer receives only the tool name, duration, and error type; it does not receive raw input or output so sensitive data cannot be logged accidentally.
 
 ```java
 package com.example.ai.tooling;
@@ -164,20 +164,20 @@ public final class ObservedToolCallback implements ToolCallback {
 }
 ```
 
-Lớp trên thực hiện bốn việc quan trọng:
+The class above does four critical things:
 
-- Trả nguyên `ToolDefinition` và `ToolMetadata` từ callback gốc.
-- Ghi đè cả hai overload `call(...)`, nhờ đó không làm mất `ToolContext`.
-- Kiểm tra quyền trước khi gọi callback gốc.
-- Đo thời lượng và ghi nhận trạng thái sau khi thực thi; nếu observer gặp lỗi runtime, decorator ghi cảnh báo và vẫn giữ nguyên kết quả nghiệp vụ.
+- Returns `ToolDefinition` and `ToolMetadata` verbatim from the underlying callback.
+- Overrides both `call(...)` overloads so `ToolContext` is never dropped.
+- Enforces authorization before invoking the underlying callback.
+- Measures duration and records status after execution; if the observer throws a runtime error, the decorator logs a warning and preserves the business outcome.
 
-Decorator chỉ bắt `RuntimeException` để ghi nhận rồi ném lại chính exception đó. Nó không biến lỗi thành chuỗi kết quả giả, không nuốt lỗi và không làm mất cơ chế xử lý lỗi mà ứng dụng đã cấu hình cho Spring AI. Với các lỗi nghiêm trọng như `Error`, lớp này không cố tiếp tục xử lý.
+The decorator only catches `RuntimeException` to record telemetry and then rethrows that exact exception. It does not turn errors into fake result strings, swallow exceptions, or disrupt the error-handling mechanism the application configured for Spring AI. For severe failures like `Error`, the class does not attempt to continue handling.
 
-## 4. Viết authorizer dựa trên ngữ cảnh tin cậy
+## 4. Writing an Authorizer Based on Trusted Context
 
-Mô hình có thể đề nghị gọi một tool và cung cấp JSON arguments, nhưng không được tự quyết định danh tính hoặc quyền của người dùng. Authorizer cần lấy thông tin principal, tenant hoặc scope từ `ToolContext` do ứng dụng thiết lập sau khi xác thực.
+The model can propose a tool call and provide JSON arguments, but it must never decide the user's identity or permissions. The authorizer must retrieve the principal, tenant, or scope from the `ToolContext` populated by the application after authentication.
 
-Ví dụ đơn giản cho phép một nhóm tool đọc đơn hàng:
+Simple example authorizing a group of order-reading tools:
 
 ```java
 package com.example.ai.tooling;
@@ -198,7 +198,7 @@ class OrderToolAuthorizer implements ObservedToolCallback.ToolCallAuthorizer {
     @Override
     public void authorize(String toolName, ToolContext toolContext) {
         if (toolContext == null || toolContext.getContext() == null) {
-            throw new AccessDeniedException("Thiếu ngữ cảnh người dùng đã xác thực");
+            throw new AccessDeniedException("Missing authenticated user context");
         }
 
         Object principal = toolContext.getContext().get("principalId");
@@ -206,7 +206,7 @@ class OrderToolAuthorizer implements ObservedToolCallback.ToolCallAuthorizer {
 
         if (!(principal instanceof String principalId) || principalId.isBlank()
                 || !(tenant instanceof String tenantId) || tenantId.isBlank()) {
-            throw new AccessDeniedException("Ngữ cảnh người dùng không hợp lệ");
+            throw new AccessDeniedException("Invalid user context");
         }
 
         permissionService.assertCanInvoke(principalId, tenantId, toolName);
@@ -214,26 +214,26 @@ class OrderToolAuthorizer implements ObservedToolCallback.ToolCallAuthorizer {
 }
 ```
 
-`ToolPermissionService` là dịch vụ policy do ứng dụng định nghĩa; nó kiểm tra principal và tenant có được phép gọi tool name đó hay không. `principalId` và `tenantId` phải do lớp xác thực của ứng dụng cung cấp; không lấy các giá trị đó từ JSON arguments do mô hình tạo.
+`ToolPermissionService` is an application-defined policy service; it checks whether the principal and tenant are permitted to invoke that tool name. `principalId` and `tenantId` must be supplied by the application's authentication layer; never take those values from model-generated JSON arguments.
 
-Kiểm tra tại decorator là một lớp bảo vệ ở ranh giới callback. Service nghiệp vụ vẫn phải kiểm tra quyền trên từng tài nguyên, ví dụ người dùng có quyền đọc đúng đơn hàng được yêu cầu hay không. Kiểm tra quyền ở hai tầng giúp tránh trường hợp tool được phép dùng nhưng lại truy cập nhầm bản ghi thuộc tenant khác.
+Checking at the decorator is a boundary guard around the callback. The business service must still verify permissions on individual resources, such as whether the user is allowed to read the exact requested order. Checking permissions at both layers prevents a permitted tool from mistakenly accessing a record belonging to another tenant.
 
-## 5. Đo thời gian, metrics và audit mà không lộ dữ liệu
+## 5. Timing, Metrics, and Auditing Without Leaking Data
 
-Observer có thể được nối với Micrometer, OpenTelemetry hoặc một hệ thống audit riêng. Nên ghi các trường có ích để chẩn đoán:
+The observer can integrate with Micrometer, OpenTelemetry, or a dedicated audit system. Useful diagnostic fields to record include:
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| Tool name | Phân biệt loại tool được gọi |
-| Outcome | Đếm success, denied, failure hoặc timeout |
-| Duration | Theo dõi độ trễ và phát hiện tool chậm |
-| Correlation/trace ID | Nối lần gọi tool với request và trace lớn hơn |
-| Error type | Phân nhóm lỗi mà không cần ghi nội dung đầu vào |
-| Actor/tenant đã được xác thực | Audit quyền truy cập khi chính sách cho phép lưu |
+| Tool name | Distinguishes which tool was called |
+| Outcome | Counts success, denied, failure, or timeout |
+| Duration | Tracks latency and detects slow tools |
+| Correlation/trace ID | Links the tool call to the broader request and trace |
+| Error type | Groups failures without logging input content |
+| Authenticated actor/tenant | Audits access when retention policy allows storing it |
 
-Không ghi mặc định raw `toolInput`, kết quả đầy đủ, prompt, token, mật khẩu, access key hoặc dữ liệu cá nhân. Nếu cần audit một định danh nghiệp vụ, hãy chọn trường tối thiểu, che/mã hóa khi cần và áp dụng thời hạn lưu. Metrics label phải có cardinality thấp: dùng tên tool và outcome cố định; tránh đưa user ID, tenant ID, request ID hoặc giá trị tham số vào label.
+Do not log raw `toolInput`, full results, prompts, tokens, passwords, access keys, or personal data by default. If a business identifier must be audited, select the minimal field, mask/encrypt as needed, and enforce retention limits. Metrics labels must have low cardinality: use fixed tool names and outcomes; avoid putting user IDs, tenant IDs, request IDs, or parameter values into labels.
 
-Ví dụ observer dùng Micrometer:
+Example observer using Micrometer:
 
 ```java
 import java.time.Duration;
@@ -274,13 +274,13 @@ class MicrometerToolCallObserver implements ObservedToolCallback.ToolCallObserve
 }
 ```
 
-Trong ví dụ, `toolName` là tên tool được khai báo tĩnh khi đăng ký, không phải chuỗi tùy ý lấy từ người dùng. Nếu tên tool có thể chứa giá trị động, hãy chuẩn hóa hoặc ánh xạ về một tập nhãn cố định. Có thể bổ sung outcome `denied` riêng nếu authorizer phát ra một exception phân quyền riêng và observer phân loại exception đó.
+In the example, `toolName` is the static tool name declared at registration, not an arbitrary user-supplied string. If a tool name could contain dynamic values, normalize or map it to a fixed set of labels. You can add a separate `denied` outcome if the authorizer throws a distinct authorization exception and the observer classifies that exception.
 
-Metrics và audit có mục đích khác nhau. Metrics phục vụ xu hướng và cảnh báo, không nên chứa danh tính chi tiết. Audit phục vụ truy vết hành động cụ thể, cần kiểm soát quyền đọc và chính sách lưu trữ chặt hơn. `ToolCallObserver` trong ví dụ được thiết kế cho telemetry không thiết yếu và fail-open. Nếu audit là yêu cầu bắt buộc của nghiệp vụ, hãy triển khai một audit gate riêng trước side effect hoặc dùng transactional outbox; không đặt audit bắt buộc vào observer đang nuốt lỗi. Chính sách fail-closed cần được quyết định trước khi hành động nghiệp vụ bắt đầu, vì ghi audit thất bại sau khi giao dịch đã hoàn tất không thể tự động đảo ngược side effect.
+Metrics and audits serve different purposes. Metrics support trends and alerting and should not contain granular identities. Audits support tracing specific actions and require stricter read access controls and retention policies. `ToolCallObserver` in the example is designed for non-essential, fail-open telemetry. If auditing is a mandatory business requirement, implement a dedicated audit gate before side effects or use a transactional outbox; do not place mandatory auditing inside an observer that swallows errors. A fail-closed policy must be decided before the business action begins, because an audit write failure after a transaction completes cannot automatically roll back side effects.
 
-## 6. Ghép decorator với callback gốc trong Spring
+## 6. Wiring the Decorator with the Underlying Callback in Spring
 
-Có thể tạo callback gốc từ `FunctionToolCallback`, sau đó bọc nó trước khi công bố thành bean. Chỉ đăng ký callback đã bọc cho tool đó, tránh để cả callback gốc và decorator cùng xuất hiện trong danh sách tool với cùng tên.
+You can build the underlying callback from `FunctionToolCallback` and wrap it before exposing it as a bean. Register only the wrapped callback for that tool, avoiding publishing both the raw callback and the decorator in the tool list under the same name.
 
 ```java
 import org.springframework.ai.tool.ToolCallback;
@@ -299,7 +299,7 @@ class OrderToolConfiguration {
 
         ToolCallback delegate = FunctionToolCallback
                 .builder("lookupOrder", orderService::lookup)
-                .description("Tra cứu trạng thái đơn hàng mà người dùng hiện tại được phép xem")
+                .description("Look up the status of an order that the current user is permitted to view")
                 .inputType(OrderLookupRequest.class)
                 .build();
 
@@ -308,7 +308,7 @@ class OrderToolConfiguration {
 }
 ```
 
-Sau đó đưa bean đã bọc vào request:
+Then pass the wrapped bean into a request:
 
 ```java
 import java.util.Map;
@@ -324,13 +324,13 @@ String answer = chatClient.prompt()
         .content();
 ```
 
-Các kiểu `OrderLookupRequest`, `OrderService` và bean `ChatClient` thuộc ứng dụng. `authenticatedPrincipalId`, `authenticatedTenantId` và `correlationId` phải được lấy từ ngữ cảnh request đã xác thực. Nếu dùng API Spring AI 1.x, hãy đối chiếu method đăng ký callback với phiên bản đang khóa trong dự án; điểm không đổi là `ChatClient` nhận callback đã bọc.
+`OrderLookupRequest`, `OrderService`, and the `ChatClient` bean belong to the application. `authenticatedPrincipalId`, `authenticatedTenantId`, and `correlationId` must come from the authenticated request context. If using Spring AI 1.x APIs, check the callback registration method against your pinned version; what stays constant is that `ChatClient` receives the wrapped callback.
 
-Khi Spring tự động khám phá các bean `ToolCallback`, không nên xuất bản callback gốc và callback bọc cùng lúc nếu chúng có cùng tool name. Hai định nghĩa trùng tên có thể gây lỗi hoặc làm quá trình phân giải tool trở nên mơ hồ. Tạo delegate bên trong factory method như ví dụ trên giúp chỉ có một callback được công bố.
+When Spring auto-discovers `ToolCallback` beans, avoid exposing both the underlying callback and the wrapped callback simultaneously if they share the same tool name. Two definitions with the same name can cause errors or make tool resolution ambiguous. Creating the delegate inside a factory method as shown above ensures only one callback is published.
 
-## 7. Xếp thứ tự nhiều decorator
+## 7. Ordering Multiple Decorators
 
-Một callback có thể được bọc nhiều lớp. Thứ tự cần phản ánh trách nhiệm và tác động mong muốn:
+A callback can be wrapped in multiple layers. The order must reflect each layer's responsibility and desired effect:
 
 ```mermaid
 flowchart TD
@@ -338,55 +338,55 @@ flowchart TD
     B --> C[Authorization]
     C --> D[Rate limit]
     D --> E[Timeout / circuit breaker]
-    E --> F[Callback gốc]
-    F --> G[Service hoặc hệ thống từ xa]
+    E --> F[Underlying callback]
+    F --> G[Service or remote system]
 ```
 
-- **Metrics/tracing ở ngoài** để ghi nhận cả yêu cầu bị từ chối, thời gian chờ và lỗi từ các lớp bên trong.
-- **Authorization trước thực thi** để request không hợp lệ không chạm vào service.
-- **Rate limit** trước khi gọi hệ thống từ xa để giới hạn tải theo principal hoặc tenant đã xác thực. Không dùng giá trị model tự khai báo làm khóa giới hạn.
-- **Timeout/circuit breaker** gần dependency từ xa để cô lập lỗi mạng hoặc dịch vụ không khả dụng.
-- **Callback gốc ở trong cùng** để thực thi nghiệp vụ.
+- **Metrics/tracing on the outside** to record rejected requests, wait times, and errors from inner layers.
+- **Authorization before execution** so invalid requests never reach the service.
+- **Rate limit** before calling a remote system to cap load per authenticated principal or tenant. Never use model-claimed values as the rate-limit key.
+- **Timeout/circuit breaker** close to the remote dependency to isolate network failures or unavailable services.
+- **Underlying callback at the innermost layer** to execute business logic.
 
-Retry cần được cân nhắc riêng. Chỉ retry thao tác có tính idempotent hoặc đã có idempotency key. Nếu tool tạo đơn hàng, chuyển tiền hoặc gửi thông báo, retry mù có thể thực hiện cùng hành động nhiều lần. Circuit breaker và timeout cũng cần được cấu hình theo SLA của dịch vụ đích, không đặt một giá trị chung cho mọi tool.
+Retries require separate consideration. Retry only idempotent operations or operations protected by an idempotency key. If a tool creates orders, transfers funds, or sends notifications, blind retries can repeat the same action multiple times. Circuit breakers and timeouts must also be tuned to the target service's SLA rather than sharing a single value across all tools.
 
-Nếu chỉ cần metrics, tracing hoặc quan sát chuẩn của Spring AI, hãy kiểm tra instrumentation có sẵn trước khi tự viết decorator để tránh ghi nhận hai lần. Decorator tùy chỉnh hữu ích khi cần policy theo từng tool, redaction riêng, audit nghiệp vụ hoặc cách xử lý lỗi đặc thù.
+If you only need Spring AI's standard metrics, tracing, or observations, check the built-in instrumentation before writing a custom decorator to avoid double counting. Custom decorators shine when you need per-tool policies, custom redaction, business auditing, or specialized error handling.
 
-## 8. Xử lý lỗi và bảo toàn ngữ nghĩa callback
+## 8. Error Handling and Preserving Callback Semantics
 
-Decorator nên phân biệt lỗi do policy, lỗi đầu vào và lỗi khi service thực thi. Cách phân loại này giúp telemetry có ý nghĩa và giữ nguyên cơ chế lỗi của Spring AI.
+A decorator should distinguish policy errors, input errors, and service execution errors. This classification keeps telemetry meaningful and preserves Spring AI's error handling.
 
-| Tình huống | Hành vi decorator nên thực hiện |
+| Scenario | Recommended Decorator Behavior |
 | --- | --- |
-| Không đủ quyền | Không gọi delegate; ghi nhận outcome denied; ném lỗi phân quyền |
-| JSON hoặc tham số không hợp lệ | Để callback gốc/validation xử lý; ghi nhận lỗi đầu vào; giữ exception |
-| Service nghiệp vụ từ chối | Ghi nhận loại lỗi; ném lại exception hoặc kết quả nghiệp vụ theo hợp đồng gốc |
-| Timeout hoặc lỗi kết nối | Ghi nhận lỗi hệ thống; áp dụng timeout/circuit breaker đã cấu hình |
-| Observer/metrics lỗi | Với telemetry không thiết yếu, cô lập lỗi observer để không thay đổi kết quả tool |
-| Audit bắt buộc lỗi | Áp dụng fail-open/fail-closed theo yêu cầu nghiệp vụ đã định nghĩa |
+| Insufficient permissions | Do not invoke delegate; record denied outcome; throw authorization error |
+| Invalid JSON or parameters | Let underlying callback/validation handle it; record input error; preserve exception |
+| Business service rejects | Record error type; rethrow exception or business result per underlying contract |
+| Timeout or connection failure | Record system error; apply configured timeout/circuit breaker |
+| Observer/metrics failure | For non-essential telemetry, isolate observer failure so the tool result is unchanged |
+| Mandatory audit failure | Apply fail-open/fail-closed per defined business requirements |
 
-Không nên bắt mọi exception rồi trả chuỗi như `"Có lỗi xảy ra"` nếu ứng dụng đang dựa vào `ToolExecutionExceptionProcessor`. Việc biến exception thành kết quả thành công dạng text có thể khiến mô hình hiểu nhầm tool đã chạy và tiếp tục suy luận từ một kết quả không đáng tin cậy. Nếu cần ánh xạ lỗi thành thông báo an toàn cho mô hình, hãy cấu hình ở đúng tầng xử lý lỗi của ứng dụng/Spring AI và giữ nguyên mã lỗi nội bộ cho log, trace hoặc audit.
+Do not catch every exception and return a string such as `"An error occurred"` if the application relies on `ToolExecutionExceptionProcessor`. Turning exceptions into plain-text success results can mislead the model into thinking the tool succeeded and continuing reasoning on untrustworthy output. If errors need to be mapped to safe messages for the model, configure that in the proper application/Spring AI error-handling layer and preserve internal error codes for logs, traces, or audits.
 
-Decorator cũng không nên thay đổi `ToolDefinition` ngoài chủ đích. Đổi tool name hoặc schema khi chỉ muốn thêm metrics có thể làm model request không khớp với callback được phân giải lúc thực thi. Giữ nguyên `getToolDefinition()` là lựa chọn an toàn cho wrapper quan sát.
+Nor should a decorator unintentionally alter `ToolDefinition`. Changing the tool name or schema when you only meant to add metrics can prevent a model's request from matching the callback resolved at runtime. Passing `getToolDefinition()` through unchanged is the safe choice for an observability wrapper.
 
-## 9. Kiểm thử decorator
+## 9. Testing the Decorator
 
-Kiểm thử cần xác nhận cả phần bổ sung và hợp đồng được chuyển tiếp. Dùng callback giả lập để kiểm tra decorator độc lập với model và dịch vụ từ xa.
+Tests should verify both the added behavior and the forwarded contract. Use a mock callback to test the decorator independently of the model and remote services.
 
-| Trường hợp | Điều cần xác minh |
+| Case | What to Verify |
 | --- | --- |
-| Định nghĩa tool | `getToolDefinition()` trả cùng definition từ delegate |
-| Metadata | `getToolMetadata()` giữ nguyên `returnDirect` và metadata khác |
-| Gọi không có context | `call(String)` chuyển input đúng một lần đến delegate |
-| Gọi có context | `call(String, ToolContext)` chuyển đúng object context đến overload tương ứng |
-| Thành công | Observer nhận tool name và duration; kết quả delegate được trả nguyên vẹn |
-| Bị từ chối | Delegate không được gọi; observer ghi nhận thất bại/denied |
-| Delegate ném lỗi | Observer ghi nhận error type; cùng exception được ném lại |
-| Observer ném lỗi | Kết quả callback vẫn giữ nguyên với telemetry fail-open |
-| Dữ liệu nhạy cảm | Input/output không xuất hiện trong log hoặc metrics label |
-| Gọi đồng thời | Không có trạng thái của một invocation rò sang invocation khác |
+| Tool definition | `getToolDefinition()` returns the same definition from delegate |
+| Metadata | `getToolMetadata()` preserves `returnDirect` and other metadata |
+| Call without context | `call(String)` forwards input exactly once to delegate |
+| Call with context | `call(String, ToolContext)` passes the exact context object to the matching overload |
+| Success | Observer receives tool name and duration; delegate result is returned intact |
+| Denied | Delegate is not invoked; observer records failure/denied |
+| Delegate throws | Observer records error type; same exception is rethrown |
+| Observer throws | Callback result remains intact for fail-open telemetry |
+| Sensitive data | Input/output never appears in logs or metrics labels |
+| Concurrent calls | No state from one invocation leaks into another |
 
-Ví dụ unit test với Mockito:
+Example unit test with Mockito:
 
 ```java
 import java.time.Duration;
@@ -421,27 +421,27 @@ void forwardsToolContextToDelegate() {
 }
 ```
 
-Test này giả định `delegate`, `toolDefinition`, `toolMetadata`, `authorizer` và `observer` đã được khởi tạo bằng Mockito fixture phù hợp. Cần bổ sung test xác nhận metadata được chuyển tiếp và delegate không bị gọi khi authorizer từ chối.
+This test assumes `delegate`, `toolDefinition`, `toolMetadata`, `authorizer`, and `observer` are initialized with appropriate Mockito fixtures. Add tests verifying that metadata is forwarded and that the delegate is never invoked when the authorizer denies access.
 
-## 10. Checklist trước khi dùng decorator trong production
+## 10. Pre-Production Checklist for Using a Decorator
 
-- [ ] Decorator chuyển tiếp `ToolDefinition` và `ToolMetadata`.
-- [ ] Cả hai overload `call(...)` đều được ghi đè; `ToolContext` được chuyển nguyên vẹn.
-- [ ] Authorization chạy trước callback gốc và dựa trên context do ứng dụng cấp.
-- [ ] Service nghiệp vụ vẫn kiểm tra quyền trên từng tài nguyên.
-- [ ] Metrics có cardinality thấp và không chứa input, output hoặc danh tính động.
-- [ ] Log và audit có redaction, retention và access policy rõ ràng.
-- [ ] Observer không làm thay đổi kết quả khi telemetry không thiết yếu gặp lỗi.
-- [ ] Lỗi từ delegate được ghi nhận và ném lại, không bị biến thành kết quả thành công giả.
-- [ ] Retry chỉ áp dụng cho thao tác an toàn/idempotent.
-- [ ] Chỉ callback đã bọc được đăng ký cho mỗi tool name.
-- [ ] Có unit test cho context, metadata, authorization, lỗi và gọi đồng thời.
+- [ ] Decorator forwards `ToolDefinition` and `ToolMetadata`.
+- [ ] Both `call(...)` overloads are overridden; `ToolContext` is forwarded intact.
+- [ ] Authorization runs before the underlying callback and relies on application-supplied context.
+- [ ] Business service still checks permissions on each individual resource.
+- [ ] Metrics have low cardinality and contain no inputs, outputs, or dynamic identities.
+- [ ] Logs and audits have explicit redaction, retention, and access policies.
+- [ ] Observer does not alter results when non-essential telemetry fails.
+- [ ] Errors from the delegate are recorded and rethrown rather than turned into fake success results.
+- [ ] Retries apply only to safe/idempotent operations.
+- [ ] Only the wrapped callback is registered for each tool name.
+- [ ] Unit tests cover context, metadata, authorization, errors, and concurrent calls.
 
-Decorator là một lớp bao quanh `ToolCallback`, giúp áp dụng cùng một chính sách kiểm soát và quan sát cho nhiều loại tool. Khi chuyển tiếp đúng definition, metadata và `ToolContext`, đồng thời giữ nguyên kết quả và lỗi của callback gốc, ứng dụng có thể bổ sung authorization, metrics, tracing và audit mà không làm thay đổi hợp đồng tool mà mô hình sử dụng.
+A decorator is a wrapper around `ToolCallback` that lets you apply consistent control and observability policies across many tool types. By forwarding the definition, metadata, and `ToolContext` accurately while preserving the underlying callback's results and errors, the application can add authorization, metrics, tracing, and auditing without changing the tool contract used by the model.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI — Tool Calling và ToolCallback](https://docs.spring.io/spring-ai/reference/api/tools.html)
-- [Spring AI 1.0 — ToolCallback và Tool Definition](https://docs.spring.io/spring-ai/reference/1.0/api/tools.html)
+- [Spring AI — Tool Calling and ToolCallback](https://docs.spring.io/spring-ai/reference/api/tools.html)
+- [Spring AI 1.0 — ToolCallback and Tool Definition](https://docs.spring.io/spring-ai/reference/1.0/api/tools.html)
 - [ToolCallback API](https://docs.spring.io/spring-ai/docs/1.0.x/api/org/springframework/ai/tool/ToolCallback.html)
 - [ToolMetadata API](https://docs.spring.io/spring-ai/docs/1.0.x/api/org/springframework/ai/tool/metadata/ToolMetadata.html)

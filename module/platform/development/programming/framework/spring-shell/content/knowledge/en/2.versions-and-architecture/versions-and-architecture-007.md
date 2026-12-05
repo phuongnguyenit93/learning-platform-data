@@ -1,101 +1,101 @@
-# Tách lõi khỏi Spring Boot và JLine trong Spring Shell 4.x
+# Decoupling Core from Spring Boot and JLine in Spring Shell 4.x
 
-Spring Shell 4.x tổ chức kiến trúc theo các trách nhiệm tách biệt hơn: phần lõi xử lý mô hình command và luồng thực thi; Spring Boot đảm nhiệm tích hợp ứng dụng và tự cấu hình; JLine cung cấp trải nghiệm làm việc với terminal. Cách phân chia này giúp ứng dụng chọn đúng những thành phần cần dùng, đồng thời làm cho phần xử lý command dễ kiểm thử và có thể tích hợp với môi trường đầu vào khác.
+Spring Shell 4.x organizes its architecture around cleaner separation of responsibilities: the core handles the command model and execution flow; Spring Boot handles application integration and auto-configuration; and JLine provides the terminal interaction experience. This separation lets an application pull in only the components it actually needs, while making command processing easier to test and integrate with different input environments.
 
-Để hiểu thay đổi này, cần phân biệt ba câu hỏi: ứng dụng được khởi tạo và cấu hình như thế nào, command được phân tích và thực thi ra sao, và người dùng nhập lệnh qua giao diện terminal nào. Ba câu hỏi có liên quan nhưng không nhất thiết phải do cùng một thư viện trả lời.
+To understand this change, distinguish three questions: how the application is initialized and configured, how commands are parsed and executed, and which terminal interface users type commands into. These three questions are related, yet they do not have to be answered by the same library.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích ý nghĩa của việc tách Spring Shell Core khỏi Spring Boot và JLine trong kiến trúc 4.x.
-- Phân biệt trách nhiệm của Core, lớp tích hợp Spring Boot và adapter JLine.
-- Mô tả luồng khởi tạo ứng dụng và luồng xử lý một command trong mô hình phân lớp.
-- Chọn cách kết hợp các thành phần phù hợp với ứng dụng Boot tương tác, ứng dụng nhúng hoặc môi trường kiểm thử.
-- Nhận diện những điểm cần rà soát khi nâng cấp ứng dụng từ kiến trúc Spring Shell trước đó lên 4.x.
+- Explain the significance of decoupling Spring Shell Core from Spring Boot and JLine in the 4.x architecture.
+- Distinguish the responsibilities of Core, the Spring Boot integration layer, and the JLine adapter.
+- Describe the application initialization flow and command processing flow in a layered model.
+- Choose how to combine components for interactive Boot apps, embedded applications, or test environments.
+- Identify what to review when upgrading an application from an earlier Spring Shell architecture to 4.x.
 
-## 1. Vì sao cần tách các trách nhiệm?
+## 1. Why Separate Responsibilities?
 
-Một ứng dụng dòng lệnh có ít nhất ba nhóm công việc khác nhau.
+A command-line application has at least three distinct categories of work.
 
-**Xử lý command:** ứng dụng cần biết command nào được cung cấp, cú pháp ra sao, đối số và tùy chọn được chuyển thành kiểu dữ liệu nào, khi nào gọi phương thức xử lý và cách biểu diễn kết quả.
+**Command processing:** the application needs to know which commands are provided, their syntax, which data types arguments and options convert into, when to invoke handler methods, and how to represent outcomes.
 
-**Tích hợp vòng đời ứng dụng:** ứng dụng cần tạo Spring context, phát hiện bean, nạp cấu hình, quản lý dependency và khởi động các thành phần đúng thứ tự. Nếu ứng dụng dùng Spring Boot, một phần lớn công việc này có thể được thực hiện qua auto-configuration và starter.
+**Application lifecycle integration:** the application needs to create a Spring context, discover beans, load configuration, manage dependencies, and start components in order. If the application uses Spring Boot, much of this work is handled via auto-configuration and starters.
 
-**Giao tiếp với terminal:** ứng dụng tương tác cần đọc dòng nhập, hiển thị prompt, quản lý lịch sử, xử lý phím điều khiển, hỗ trợ hoàn thành lệnh và làm việc với các khả năng của terminal. JLine là thư viện chuyên về nhóm công việc này.
+**Terminal communication:** an interactive application needs to read input lines, render prompts, manage history, handle control keys, support command completion, and work with terminal capabilities. JLine is the library specialized for this category.
 
-Nếu mọi trách nhiệm bị gắn chặt vào một đường khởi chạy duy nhất, ứng dụng khó thay đổi môi trường chạy. Ví dụ, một command cần được kiểm thử trong tiến trình không có terminal, nhưng đường khởi tạo lại luôn kéo theo cấu hình terminal tương tác. Hoặc một chương trình muốn dùng lõi xử lý command trong một giao diện riêng nhưng phải phụ thuộc vào những thành phần chỉ cần cho terminal.
+If all responsibilities are tightly coupled into a single startup path, the application becomes difficult to adapt across runtime environments. For example, a command may need to be tested in a process without a terminal, yet the startup path still pulls in interactive terminal configuration. Or a program may want to embed command processing behind a custom interface while being forced to depend on components meant only for a terminal.
 
-Tách lớp giúp mỗi thành phần có một hợp đồng và phạm vi trách nhiệm rõ hơn. Ứng dụng có thể kết hợp chúng theo nhu cầu mà vẫn dùng chung phần xử lý command.
+Layer separation gives each component a clearer contract and scope of responsibility. Applications can combine them as needed while still sharing the same command-processing core.
 
-## 2. Ba thành phần chính trong kiến trúc
+## 2. Three Main Components in the Architecture
 
-### 2.1. Spring Shell Core: mô hình và thực thi command
+### 2.1. Spring Shell Core: Command Model and Execution
 
-Core là phần trung tâm của Spring Shell. Ở mức kiến trúc, nó tập trung vào những khái niệm và quy trình cần thiết để ứng dụng cung cấp command:
+Core is the center of Spring Shell. Architecturally, it focuses on the concepts and workflows needed for an application to provide commands:
 
-- Mô hình command và thông tin mô tả command.
-- Cơ chế đăng ký hoặc khám phá command mà runtime có thể gọi.
-- Phân tích cú pháp, phân tách tên command, argument và option.
-- Chuyển đổi giá trị đầu vào sang kiểu tham số mà command yêu cầu.
-- Điều phối việc gọi command và xử lý kết quả.
-- Các điểm mở rộng để tích hợp kiểm tra đầu vào, trợ giúp hoặc cách trình bày kết quả.
+- The command model and command metadata.
+- Mechanisms for registering or discovering commands callable by the runtime.
+- Syntax parsing and splitting command names, arguments, and options.
+- Converting input values to the parameter types required by commands.
+- Coordinating command invocation and handling results.
+- Extension points for integrating input validation, help, or result presentation.
 
-Core quan tâm đến ý nghĩa của một command và cách thực thi nó. Nó không cần sở hữu cửa sổ terminal, quản lý tab của terminal emulator hay quyết định người dùng nhấn phím mũi tên lên sẽ xem dòng lịch sử nào.
+Core cares about what a command means and how it executes. It does not need to own a terminal window, manage terminal emulator tabs, or decide which history line the user sees when pressing the Up Arrow key.
 
-Việc tách Core khỏi Spring Boot cũng cần được hiểu chính xác: điều đó không có nghĩa Spring Shell trở thành một thư viện hoàn toàn không liên quan đến Spring. Core vẫn có thể sử dụng các abstraction của Spring Framework và mô hình bean để tổ chức ứng dụng. Điểm tách biệt là Core không buộc mọi ứng dụng phải khởi chạy qua Spring Boot hoặc phụ thuộc vào cơ chế auto-configuration của Boot.
+Decoupling Core from Spring Boot should also be understood accurately: it does not mean Spring Shell becomes a library completely unrelated to Spring. Core can still use Spring Framework abstractions and the bean model to organize an application. The distinction is that Core does not force every application to start via Spring Boot or depend on Boot's auto-configuration mechanism.
 
-### 2.2. Tích hợp Spring Boot: khởi tạo và cấu hình ứng dụng
+### 2.2. Spring Boot Integration: Application Initialization and Configuration
 
-Spring Boot giải quyết bài toán khởi tạo ứng dụng và kết nối các thành phần. Lớp tích hợp Spring Boot của Spring Shell có thể đảm nhiệm những việc như:
+Spring Boot solves application initialization and component wiring. Spring Shell's Spring Boot integration layer handles tasks such as:
 
-- Tự cấu hình các bean và thành phần runtime cần thiết khi ứng dụng dùng Boot.
-- Kết nối cấu hình ứng dụng với các thành phần Spring Shell.
-- Tích hợp quá trình khởi động và dừng shell với vòng đời ứng dụng.
-- Cung cấp trải nghiệm sử dụng thuận tiện thông qua dependency starter và cấu hình mặc định.
+- Auto-configuring the beans and runtime components needed when the application uses Boot.
+- Binding application configuration properties to Spring Shell components.
+- Integrating shell startup and shutdown with the application lifecycle.
+- Providing a convenient developer experience through starter dependencies and default configurations.
 
-Lớp tích hợp này đóng vai trò lắp ráp. Nó giúp ứng dụng Boot có thể sử dụng Core cùng các adapter phù hợp mà không phải tự nối từng thành phần từ đầu.
+This integration layer acts as an assembler. It enables Boot applications to use Core alongside suitable adapters without manually wiring every component from scratch.
 
-Khi không dùng Spring Boot, ứng dụng vẫn có thể tổ chức Spring context và khởi tạo những thành phần cần thiết theo cách riêng nếu API và cấu hình của phiên bản đang dùng hỗ trợ mô hình đó. Khi ấy nhà phát triển chịu trách nhiệm rõ ràng hơn cho việc tạo context, đăng ký bean, khởi tạo runtime và quản lý vòng đời.
+When not using Spring Boot, an application can still set up a Spring context and initialize the required components in its own way, provided the APIs and configuration of the version in use support that model. In that case, the developer takes more explicit responsibility for creating the context, registering beans, initializing the runtime, and managing lifecycle.
 
-### 2.3. JLine: giao tiếp tương tác với terminal
+### 2.3. JLine: Interactive Terminal Communication
 
-JLine là thư viện chuyên xử lý trải nghiệm dòng lệnh tương tác. Trong một tích hợp Spring Shell dùng JLine, JLine thường đảm nhiệm các khả năng như:
+JLine is a library dedicated to interactive command-line experiences. In a Spring Shell integration using JLine, JLine typically handles capabilities such as:
 
-- Đọc một dòng lệnh từ terminal.
-- Hiển thị prompt và điều khiển con trỏ.
-- Lưu và duyệt lịch sử lệnh.
-- Hỗ trợ phím điều khiển, chỉnh sửa dòng nhập và key binding.
-- Cung cấp gợi ý hoặc hoàn thành khi người dùng đang nhập.
-- Làm việc với các đặc tính của terminal như màu sắc và kích thước hiển thị khi môi trường hỗ trợ.
+- Reading a command line from the terminal.
+- Displaying prompts and controlling the cursor.
+- Storing and navigating command history.
+- Supporting control keys, line editing, and key bindings.
+- Providing suggestions or completions while the user types.
+- Working with terminal characteristics such as colors and display size when supported by the environment.
 
-JLine tập trung vào cách người dùng nhập và nhìn thấy lệnh. Nó không chứa quy tắc nghiệp vụ như tìm khách hàng, tạo báo cáo hay khóa tài khoản. Những hành vi đó thuộc command và service của ứng dụng.
+JLine focuses on how users enter and see commands. It does not hold business rules such as finding customers, generating reports, or locking accounts. Those behaviors belong to the application's commands and services.
 
-Khi tách JLine khỏi Core, ứng dụng không cần mang theo toàn bộ lớp tương tác terminal nếu không sử dụng chúng. Một môi trường khác có thể cung cấp đầu vào và đầu ra thông qua adapter riêng, miễn là adapter đó kết nối được với các điểm tích hợp mà phiên bản Spring Shell cung cấp.
+Decoupling JLine from Core means an application does not have to carry the full terminal interaction layer when it is not used. Another environment can supply input and output through a custom adapter, as long as that adapter connects to the integration points provided by that Spring Shell version.
 
-## 3. Ranh giới trách nhiệm
+## 3. Responsibility Boundaries
 
-Bảng sau tóm tắt thành phần nào nên sở hữu loại công việc nào:
+The following table summarizes which component should own each kind of task:
 
-| Thành phần | Trách nhiệm chính | Ví dụ công việc |
+| Component | Primary Responsibility | Example Tasks |
 |---|---|---|
-| Spring Shell Core | Mô hình và thực thi command | Đăng ký command, phân tích cú pháp, chuyển đổi argument, gọi command method |
-| Spring Boot integration | Khởi tạo và lắp ráp ứng dụng Boot | Auto-configuration, kết nối bean, cấu hình và vòng đời ứng dụng |
-| JLine integration | I/O tương tác với terminal | Prompt, đọc dòng, lịch sử, chỉnh sửa dòng và key binding |
-| Mã ứng dụng | Quy tắc nghiệp vụ | Tìm khách hàng, tạo báo cáo, kiểm tra quyền, cập nhật dữ liệu |
-| Terminal emulator | Hiển thị và nhận thao tác bàn phím | Cửa sổ terminal, font, tab, cuộn và hiển thị ký tự |
+| Spring Shell Core | Command model and execution | Command registration, syntax parsing, argument conversion, invoking command methods |
+| Spring Boot integration | Boot app initialization and wiring | Auto-configuration, bean wiring, configuration binding, application lifecycle |
+| JLine integration | Interactive terminal I/O | Prompts, line reading, history, line editing, key bindings |
+| Application code | Business rules | Looking up customers, generating reports, checking permissions, updating data |
+| Terminal emulator | Display and keyboard input | Terminal window, fonts, tabs, scrolling, character rendering |
 
-Một quy tắc phân lớp hữu ích là: Core quyết định **lệnh có ý nghĩa gì và được thực thi thế nào**; adapter terminal quyết định **dòng lệnh được nhập và hiển thị ra sao**; lớp Boot quyết định **các thành phần được tạo và kết nối với ứng dụng như thế nào**.
+A useful layering rule is: Core decides **what a command means and how it executes**; the terminal adapter decides **how the command line is read and rendered**; the Boot layer decides **how components are created and wired into the application**.
 
-## 4. Sơ đồ kiến trúc Spring Shell 4.x
+## 4. Spring Shell 4.x Architecture Diagram
 
-Sơ đồ dưới đây mô tả các lớp theo vai trò. Đây là sơ đồ khái niệm, không phải sơ đồ phụ thuộc đầy đủ của mọi artifact trong từng bản phát hành 4.x.
+The diagram below depicts the layers by role. It is a conceptual diagram, not a complete artifact dependency graph for every 4.x release.
 
 ```mermaid
 flowchart TB
-    subgraph Host[Ứng dụng chủ]
-        Boot[Spring Boot integration<br/>Auto-configuration và lifecycle]
-        App[Command và service nghiệp vụ]
+    subgraph Host[Host application]
+        Boot[Spring Boot integration<br/>Auto-configuration and lifecycle]
+        App[Commands and business services]
     end
 
     subgraph Shell[Spring Shell]
@@ -105,234 +105,234 @@ flowchart TB
 
     Terminal[Terminal emulator]
 
-    Boot -->|Lắp ráp và cấu hình| Core
-    App -->|Đăng ký command / gọi nghiệp vụ| Core
-    JLine -->|Chuyển input vào runtime| Core
-    Core -->|Trả kết quả| JLine
-    JLine <-->|Bàn phím và hiển thị| Terminal
+    Boot -->|Assembles and configures| Core
+    App -->|Registers commands / invokes business logic| Core
+    JLine -->|Forwards input to runtime| Core
+    Core -->|Returns results| JLine
+    JLine <-->|Keyboard and display| Terminal
 ```
 
-Trong một ứng dụng Boot chạy tương tác, các thành phần thường được kết hợp để tạo trải nghiệm hoàn chỉnh. Tuy nhiên, mối quan hệ kiến trúc không đồng nghĩa tất cả phải là một khối phụ thuộc bắt buộc. Ứng dụng có thể dùng cơ chế tích hợp Boot để lắp ráp Core, đồng thời chọn JLine khi cần giao diện terminal tương tác.
+In an interactive Boot application, these components are commonly combined to form a complete experience. However, their architectural relationship does not mean everything must form one mandatory dependency block. An application can use Boot integration to assemble Core while opting into JLine when an interactive terminal UI is needed.
 
-## 5. Luồng khởi tạo và thực thi command
+## 5. Initialization and Command Execution Flow
 
-Để thấy rõ ranh giới, hãy xem một công cụ hỗ trợ vận hành có command `report generate`.
+To make the boundaries concrete, consider an operations support tool with a `report generate` command.
 
-### 5.1. Khi ứng dụng khởi động
+### 5.1. When the Application Starts
 
-Với một ứng dụng Spring Boot sử dụng tích hợp Spring Shell, luồng khái niệm thường gồm:
+For a Spring Boot application using Spring Shell integration, the conceptual flow typically includes:
 
-1. Spring Boot khởi động ứng dụng và tạo Spring context.
-2. Lớp tích hợp Spring Shell với Boot cấu hình các bean cần thiết theo dependency và cấu hình hiện có.
-3. Các command và service nghiệp vụ được phát hiện hoặc đăng ký trong context.
-4. Core sẵn sàng xử lý command đã đăng ký.
-5. Nếu ứng dụng sử dụng tích hợp JLine cho phiên tương tác, lớp terminal được khởi tạo và bắt đầu nhận input.
+1. Spring Boot starts the application and creates the Spring context.
+2. Spring Shell's Boot integration layer configures the required beans based on available dependencies and settings.
+3. Commands and business services are discovered or registered in the context.
+4. Core is ready to process registered commands.
+5. If the application uses JLine integration for interactive sessions, the terminal layer is initialized and starts reading input.
 
-Boot điều phối vòng đời ứng dụng. Core cung cấp khả năng xử lý command. JLine cung cấp giao diện tương tác. Trình tự chi tiết và cách cấu hình có thể khác theo phiên bản minor, cách đóng gói và chế độ chạy.
+Boot orchestrates the application lifecycle. Core provides command processing. JLine provides the interactive interface. Detailed ordering and configuration may vary by minor version, packaging, and execution mode.
 
-### 5.2. Khi người dùng nhập một command
+### 5.2. When the User Enters a Command
 
-Giả sử người dùng nhập:
+Suppose the user enters:
 
 ```text
 support:> report generate --period monthly --format csv
 ```
 
-Luồng xử lý có thể được hiểu theo các bước:
+The processing flow can be understood in these steps:
 
-1. JLine nhận dòng văn bản từ terminal và chuyển nó vào runtime.
-2. Core phân tích tên command `report generate` cùng các option.
-3. Core chuyển các giá trị `monthly` và `csv` sang kiểu dữ liệu mà command yêu cầu.
-4. Command được gọi với các tham số đã liên kết.
-5. Command gọi service nghiệp vụ để tạo báo cáo.
-6. Kết quả được trả về qua luồng xử lý của Core.
-7. Lớp tích hợp giao diện hiển thị kết quả trên terminal.
+1. JLine reads the text line from the terminal and passes it to the runtime.
+2. Core parses the `report generate` command name and its options.
+3. Core converts the values `monthly` and `csv` into the data types required by the command.
+4. The command is invoked with bound parameters.
+5. The command calls a business service to generate the report.
+6. The result is returned through Core's execution pipeline.
+7. The UI integration layer renders the result on the terminal.
 
-Nếu người dùng chạy một kiểm thử không có terminal, bước nhận input và hiển thị bằng JLine có thể không cần tham gia. Kiểm thử vẫn có thể tập trung vào command, việc chuyển đổi tham số và kết quả thực thi thông qua cách khởi tạo phù hợp với API của phiên bản đang dùng.
+If you run a test without a terminal, the JLine input-reading and display steps do not need to participate. Tests can still focus on the command, parameter conversion, and execution results using an initialization setup appropriate for the version's API.
 
-## 6. Lựa chọn cách kết hợp thành phần
+## 6. Choosing Component Combinations
 
-Việc tách lớp giúp ứng dụng lựa chọn cấu hình theo mục đích sử dụng.
+Layering lets an application select a configuration tailored to its purpose.
 
-### 6.1. Ứng dụng Spring Boot có prompt tương tác
+### 6.1. Spring Boot App with an Interactive Prompt
 
-Đây là kiểu triển khai quen thuộc khi xây dựng một CLI độc lập cho nhân viên vận hành hoặc nhà phát triển. Ứng dụng cần:
+This is the familiar deployment model when building a standalone CLI for operators or developers. The application needs:
 
-- Spring Boot để khởi tạo context và cấu hình.
-- Spring Shell Core để đăng ký và thực thi command.
-- Tích hợp JLine để cung cấp prompt, lịch sử và thao tác nhập dòng.
+- Spring Boot to initialize the context and configuration.
+- Spring Shell Core to register and execute commands.
+- JLine integration to provide prompts, history, and line editing.
 
-Trong trường hợp này, starter hoặc bộ dependency tích hợp phù hợp giúp lắp ráp các lớp. Nhà phát triển chủ yếu tập trung vào command và service nghiệp vụ.
+In this scenario, an appropriate starter or integration dependency set assembles the layers. Developers focus mainly on commands and business services.
 
-### 6.2. Ứng dụng Boot chạy không tương tác
+### 6.2. Boot App Running Non-Interactively
 
-Một ứng dụng có thể cần chạy trong pipeline hoặc môi trường tự động hóa. Khi đó, prompt, lịch sử và key binding có thể không mang lại giá trị. Ứng dụng cần xác định cách truyền command, nhận input và xuất kết quả cho môi trường tự động.
+An application may need to run inside a pipeline or automation environment. In that case, prompts, history, and key bindings may add no value. The application needs to define how commands are passed, how input is read, and how output is emitted for automation.
 
-Tách JLine giúp tránh coi terminal tương tác là điều kiện bắt buộc của phần xử lý command. Tuy nhiên, việc bỏ JLine không tự động tạo ra chế độ script. Ứng dụng vẫn phải cấu hình hoặc triển khai cơ chế nhận lệnh không tương tác, quy tắc dừng khi lỗi và exit code.
+Decoupling JLine avoids treating an interactive terminal as a hard prerequisite for command processing. However, omitting JLine does not automatically create a script mode. The application still must configure or implement non-interactive command dispatch, stop-on-error rules, and exit codes.
 
-### 6.3. Ứng dụng dùng Spring Framework nhưng không dùng Boot
+### 6.3. App Using Spring Framework Without Boot
 
-Một hệ thống có thể đã tự quản lý Spring context hoặc được nhúng vào một tiến trình lớn hơn. Trong trường hợp này, lớp tích hợp Boot có thể không cần thiết. Nhà phát triển dùng các thành phần Core phù hợp và tự chịu trách nhiệm khởi tạo, kết nối dependency cùng quản lý vòng đời.
+A system may already manage its own Spring context or be embedded inside a larger process. In such cases, the Boot integration layer may be unnecessary. Developers use the appropriate Core components and take direct responsibility for initialization, dependency wiring, and lifecycle management.
 
-Khả năng sử dụng cụ thể phụ thuộc các API và điểm mở rộng được công bố trong phiên bản Spring Shell 4.x đang triển khai. Không nên suy ra rằng chỉ cần bỏ dependency Boot là toàn bộ ứng dụng sẽ tự khởi động mà không cần cấu hình bổ sung.
+Exact capabilities depend on the APIs and extension points published in the Spring Shell 4.x version being deployed. Do not assume that simply dropping the Boot dependency lets the whole application auto-start without extra configuration.
 
-### 6.4. Dùng giao diện terminal hoặc giao diện khác
+### 6.4. Using a Terminal Interface or an Alternative Interface
 
-Nếu ứng dụng cần trải nghiệm terminal với lịch sử, chỉnh sửa dòng và hoàn thành lệnh, tích hợp JLine là lựa chọn phù hợp. Nếu ứng dụng có một kênh nhập xuất khác, chẳng hạn một lớp giao tiếp riêng trong tiến trình chủ, có thể xây dựng adapter tương ứng khi Core cung cấp điểm tích hợp cần thiết.
+If an application needs a terminal experience with history, line editing, and command completion, JLine integration is the right choice. If an application has another I/O channel—such as a custom communication layer inside a host process—a corresponding adapter can be built where Core exposes the required integration points.
 
-Việc bỏ JLine chỉ loại bỏ một cách giao tiếp terminal. Nó không tự tạo ra giao diện thay thế. Phần giao diện mới vẫn cần đảm nhiệm việc nhận lệnh, chuyển lệnh đến Core và trình bày kết quả.
+Omitting JLine only removes one form of terminal communication. It does not create a replacement interface on its own. The new interface layer must still accept commands, forward them to Core, and present results.
 
-## 7. Cách suy nghĩ về dependency
+## 7. How to Think About Dependencies
 
-Khi lựa chọn dependency, hãy bắt đầu từ môi trường chạy và khả năng tương tác mà sản phẩm cần.
+When choosing dependencies, start from the runtime environment and interactive capabilities your product needs.
 
-| Nhu cầu | Thành phần cần xem xét | Câu hỏi thiết kế |
+| Need | Component to Consider | Design Question |
 |---|---|---|
-| Xử lý command | Core | Ứng dụng cần mô hình command và runtime nào? |
-| Tự cấu hình theo ứng dụng Boot | Spring Boot integration hoặc starter phù hợp | Ứng dụng có dùng Boot và muốn auto-configuration không? |
-| Prompt terminal tương tác | JLine integration | Có cần lịch sử, chỉnh sửa dòng, key binding và completion không? |
-| Chạy không tương tác | Cơ chế input/output phù hợp | Lệnh được truyền qua đối số, file hay stdin? |
-| Kiểm thử command | Core cùng các thành phần kiểm thử cần thiết | Có thể kiểm tra command mà không khởi tạo terminal không? |
+| Command processing | Core | Which command model and runtime does the application need? |
+| Boot auto-configuration | Spring Boot integration or matching starter | Does the app use Boot and want auto-configuration? |
+| Interactive terminal prompt | JLine integration | Are history, line editing, key bindings, and completion needed? |
+| Non-interactive execution | Appropriate I/O mechanism | Are commands passed via arguments, files, or stdin? |
+| Command testing | Core plus necessary test components | Can commands be tested without initializing a terminal? |
 
-Không nên chọn dependency chỉ dựa trên tên thư viện. Hãy xem dependency graph của starter hoặc module đang dùng để biết thành phần nào được kéo vào gián tiếp. Khi cần bỏ một adapter, cần kiểm tra xem starter hiện tại có đưa adapter đó vào như dependency bắc cầu hay không.
+Do not choose dependencies based solely on library names. Inspect the dependency graph of the starter or module in use to see what gets pulled in transitively. When removing an adapter, verify whether the current starter brings that adapter in as a transitive dependency.
 
-Tên artifact, starter, phiên bản tương thích và cách cấu hình cụ thể cần được xác nhận theo BOM và tài liệu của đúng bản Spring Shell 4.x trong dự án. Bài học này tập trung vào ranh giới kiến trúc; không nên sao chép một danh sách dependency từ một minor version khác mà chưa kiểm tra tính tương thích.
+Exact artifact names, starters, compatible versions, and configuration mechanics should be verified against the BOM and documentation for the specific Spring Shell 4.x release in your project. This lesson focuses on architectural boundaries; do not copy a dependency list from another minor version without verifying compatibility.
 
-Một cách biểu diễn dependency ở mức vai trò:
+One way to represent dependencies at the role level:
 
 ```text
-Ứng dụng CLI tương tác dùng Boot
+Interactive CLI app using Boot
     ├── Spring Boot integration
     ├── Spring Shell Core
     └── JLine integration
 
-Ứng dụng dùng Core trong Spring context riêng
+App using Core in its own Spring context
     └── Spring Shell Core
 
-Ứng dụng cần terminal tương tác tùy chỉnh
+App needing custom interactive terminal
     ├── Spring Shell Core
-    └── Adapter giao tiếp phù hợp
+    └── Appropriate communication adapter
 ```
 
-Đây là sơ đồ lựa chọn thành phần, không phải cú pháp khai báo Maven hoặc Gradle có thể sao chép nguyên trạng.
+This is a component selection diagram, not copy-pasteable Maven or Gradle declaration syntax.
 
-## 8. Lợi ích của việc tách Core khỏi Boot và JLine
+## 8. Benefits of Decoupling Core from Boot and JLine
 
-### 8.1. Giảm phụ thuộc không cần thiết
+### 8.1. Fewer Unnecessary Dependencies
 
-Một thành phần chỉ cần xử lý command không nhất thiết phải kéo theo toàn bộ thư viện phục vụ terminal tương tác. Dependency gọn hơn giúp giảm bề mặt tích hợp và làm rõ ứng dụng đang dùng chức năng nào.
+A component that only needs to process commands does not have to pull in an entire interactive terminal library. Slimmer dependencies reduce the integration surface and clarify which capabilities the application actually uses.
 
-### 8.2. Dễ kiểm thử
+### 8.2. Easier Testing
 
-Command có thể được kiểm thử với đầu vào và kết quả xác định mà không phải giả lập toàn bộ thao tác bàn phím, prompt và terminal. Các kiểm thử dành cho adapter JLine có thể tập trung riêng vào lịch sử, completion, hiển thị và cách đọc input.
+Commands can be tested with deterministic inputs and outputs without simulating keyboard events, prompts, and terminal state. Tests targeting the JLine adapter can focus specifically on history, completion, rendering, and input reading.
 
-### 8.3. Dễ tích hợp vào môi trường khác
+### 8.3. Easier Integration into Other Environments
 
-Core không bị ràng buộc trực tiếp với một terminal frontend cụ thể. Điều này mở ra khả năng nhúng khả năng xử lý command vào một ứng dụng chủ hoặc kết nối với một lớp giao tiếp khác, nếu API hỗ trợ.
+Core is not tied directly to a single terminal frontend. This opens the door to embedding command processing inside a host application or connecting to another communication layer when supported by the API.
 
-### 8.4. Ranh giới bảo trì rõ ràng
+### 8.4. Clearer Maintenance Boundaries
 
-Lỗi trong parser hoặc điều phối command thuộc vùng Core. Lỗi prompt, phím điều khiển hoặc history thuộc vùng terminal adapter. Lỗi khởi tạo bean hoặc cấu hình ứng dụng thuộc vùng tích hợp Boot hoặc cấu hình Spring. Ranh giới này giúp khoanh vùng nguyên nhân và tổ chức kiểm thử theo trách nhiệm.
+Bugs in parsing or command dispatch belong to Core. Bugs with prompts, control keys, or history belong to the terminal adapter. Bugs with bean initialization or application configuration belong to Boot integration or Spring setup. These boundaries help isolate root causes and organize tests by responsibility.
 
-### 8.5. Có thể chọn mức tích hợp phù hợp
+### 8.5. Choosing the Right Level of Integration
 
-Một dự án Boot mới có thể dùng trải nghiệm tích hợp sẵn. Một ứng dụng đã có cơ chế khởi tạo riêng có thể chỉ dùng phần lõi phù hợp. Một công cụ cần giao diện terminal phong phú có thể thêm JLine. Việc chọn thành phần theo nhu cầu làm kiến trúc linh hoạt hơn.
+A new Boot project can use the out-of-the-box integration experience. An application with its own bootstrap mechanism can use just the relevant core pieces. A tool needing a rich terminal UI can add JLine. Selecting components according to need makes the architecture more flexible.
 
-## 9. Kiểm thử theo từng lớp
+## 9. Layered Testing
 
-Phân lớp kiến trúc nên được phản ánh trong cách tổ chức kiểm thử.
+Architectural layering should be reflected in how tests are organized.
 
-| Loại kiểm thử | Phạm vi | Điều cần xác nhận |
+| Test Type | Scope | What to Verify |
 |---|---|---|
-| Unit test nghiệp vụ | Service và domain | Quy tắc nghiệp vụ đúng với đầu vào và dữ liệu giả lập |
-| Command test | Command và Core | Argument, option, chuyển đổi, validation và kết quả |
-| Boot integration test | Lớp tích hợp Boot | Bean, cấu hình và vòng đời được lắp ráp đúng |
-| JLine integration test | Adapter terminal | Input, prompt, history, completion và output hoạt động đúng |
-| End-to-end CLI test | Ứng dụng đã đóng gói | Khởi động, nhận lệnh, hiển thị kết quả và trả mã thoát đúng |
+| Business unit tests | Services and domain | Business rules hold for given inputs and mocked data |
+| Command tests | Commands and Core | Arguments, options, conversions, validation, and outputs |
+| Boot integration tests | Boot integration layer | Beans, configuration, and lifecycle wire together properly |
+| JLine integration tests | Terminal adapter | Input, prompts, history, completion, and output work correctly |
+| End-to-end CLI tests | Packaged application | Startup, command invocation, output rendering, and exit codes |
 
-Không phải mọi dự án đều cần đầy đủ mọi loại kiểm thử ở cùng mức độ. Chọn lớp kiểm thử dựa trên rủi ro và chức năng thực sự được sử dụng. Ví dụ, một ứng dụng chỉ cung cấp command chạy trong pipeline có thể cần nhiều kiểm thử về input không tương tác, output và exit code hơn kiểm thử key binding của terminal.
+Not every project needs every test layer to the same degree. Choose test layers based on risk and the features actually used. For instance, an application that only runs commands in pipelines may need more tests on non-interactive input, output, and exit codes than tests on terminal key bindings.
 
-## 10. Những điều cần lưu ý khi nâng cấp lên 4.x
+## 10. Things to Check When Upgrading to 4.x
 
-Khi chuyển một ứng dụng từ cấu trúc Spring Shell trước đó lên 4.x, hãy rà soát theo từng ranh giới thay vì chỉ thay số phiên bản dependency.
+When migrating an application from an earlier Spring Shell architecture to 4.x, inspect each boundary rather than merely bumping dependency version numbers.
 
-**Thứ nhất, kiểm tra cách ứng dụng khởi tạo.** Xác định dự án có dùng Spring Boot hay tự tạo Spring context. Nếu tiếp tục dùng Boot, chọn lớp tích hợp phù hợp. Nếu không dùng Boot, cần có kế hoạch khởi tạo và quản lý runtime rõ ràng.
+**First, check how the application initializes.** Determine whether the project uses Spring Boot or builds its own Spring context. If continuing with Boot, pick the matching integration layer. If not using Boot, establish a clear initialization and runtime management plan.
 
-**Thứ hai, kiểm tra dependency terminal.** Xác định ứng dụng có thực sự cần JLine hay chỉ cần thực thi command. Nếu dùng JLine, bảo đảm adapter và phiên bản dependency tương thích. Nếu bỏ JLine, xác định cơ chế input/output thay thế.
+**Second, check terminal dependencies.** Determine whether the application truly needs JLine or only command execution. If using JLine, ensure the adapter and dependency versions match. If omitting JLine, define the replacement input/output mechanism.
 
-**Thứ ba, kiểm tra dependency bắc cầu.** Starter có thể đưa nhiều module vào cùng lúc. Xem dependency tree để biết JLine hoặc thành phần Boot đến từ dependency trực tiếp hay gián tiếp, tránh loại bỏ nhầm một module mà cấu hình hiện tại vẫn cần.
+**Third, inspect transitive dependencies.** Starters can pull in several modules at once. Check the dependency tree to see whether JLine or Boot components arrive directly or transitively, avoiding accidentally excluding a module your configuration still requires.
 
-**Thứ tư, kiểm tra API và cấu hình.** Rà soát import, API command, annotation, kiểu cấu hình và điểm mở rộng theo tài liệu migration của đúng phiên bản 4.x. Việc tách module không bảo đảm mọi API của phiên bản trước giữ nguyên.
+**Fourth, review APIs and configuration.** Audit imports, command APIs, annotations, configuration types, and extension points against the migration documentation for your exact 4.x release. Separating modules does not guarantee that all APIs from previous versions stay unchanged.
 
-**Thứ năm, chạy lại kiểm thử theo từng lớp.** Kiểm thử command và nghiệp vụ trước, sau đó kiểm thử tích hợp Boot hoặc JLine nếu ứng dụng sử dụng chúng. Cuối cùng xác nhận cách đóng gói và chạy thực tế trong môi trường đích.
+**Fifth, re-run tests across layers.** Test commands and business logic first, then Boot or JLine integration if your application uses them. Finally, verify packaging and real execution in the target environment.
 
-Một checklist nâng cấp ngắn:
+A short upgrade checklist:
 
-- [ ] Xác định ứng dụng dùng Boot hay Spring context tự quản lý.
-- [ ] Xác định có cần prompt terminal tương tác hay không.
-- [ ] Kiểm tra dependency trực tiếp và dependency bắc cầu.
-- [ ] Chọn Core, Boot integration và JLine integration theo nhu cầu.
-- [ ] Đối chiếu API và cấu hình với tài liệu của bản 4.x cụ thể.
-- [ ] Kiểm thử command, khởi tạo ứng dụng, input/output và exit code.
+- [ ] Determine whether the app uses Boot or a self-managed Spring context.
+- [ ] Determine whether an interactive terminal prompt is needed.
+- [ ] Check both direct and transitive dependencies.
+- [ ] Select Core, Boot integration, and JLine integration according to needs.
+- [ ] Cross-check APIs and configuration with documentation for the exact 4.x release.
+- [ ] Test commands, application startup, input/output, and exit codes.
 
-## 11. Những nhầm lẫn thường gặp
+## 11. Common Misconceptions
 
-### Tách khỏi Spring Boot nghĩa là không còn dùng Spring
+### Decoupling from Spring Boot Means No Longer Using Spring
 
-Không đúng. Spring Boot là lớp hỗ trợ khởi tạo và cấu hình ứng dụng. Core có thể vẫn dựa trên Spring Framework và mô hình bean. Tách Boot chỉ có nghĩa ứng dụng không bắt buộc dùng Boot để tiếp cận phần lõi.
+Incorrect. Spring Boot is the layer that supports application initialization and configuration. Core can still rely on Spring Framework and the bean model. Decoupling Boot simply means applications are not forced to use Boot to access the core.
 
-### Tách JLine nghĩa là Spring Shell không còn hỗ trợ terminal
+### Decoupling JLine Means Spring Shell No Longer Supports Terminals
 
-Không đúng. JLine vẫn có thể được tích hợp để cung cấp trải nghiệm terminal. Việc tách cho phép chọn adapter này khi cần, thay vì buộc mọi cách dùng Core đều phải mang theo nó.
+Incorrect. JLine can still be integrated to provide the terminal experience. Decoupling allows choosing that adapter when needed instead of forcing every user of Core to carry it.
 
-### Chỉ thêm Core là có ngay một prompt tương tác
+### Adding Only Core Immediately Gives an Interactive Prompt
 
-Không nên giả định như vậy. Core xử lý command; prompt, đọc dòng, lịch sử và thao tác bàn phím cần một lớp giao tiếp tương ứng. Với terminal tương tác, lớp đó thường là tích hợp JLine.
+Do not assume this. Core processes commands; prompts, line reading, history, and keyboard handling require a corresponding interface layer. For interactive terminals, that layer is usually the JLine integration.
 
-### Bỏ Boot thì ứng dụng tự khởi tạo được
+### Dropping Boot Makes the Application Auto-Initialize on Its Own
 
-Không đúng. Nếu không dùng Boot integration, ứng dụng vẫn cần tạo và cấu hình Spring context hoặc môi trường thực thi tương ứng, đăng ký các thành phần cần thiết và quản lý vòng đời.
+Incorrect. Without Boot integration, the application still must create and configure a Spring context or equivalent execution environment, register required components, and manage lifecycle.
 
-### Không dùng JLine đồng nghĩa đã có chế độ script
+### Not Using JLine Means Script Mode Is Already Built In
 
-Không đúng. Chạy script cần một cơ chế nhận chuỗi lệnh, quy tắc tiếp tục hay dừng khi lỗi, cách xuất kết quả và quy ước exit code. Loại bỏ thư viện terminal chỉ giải quyết phụ thuộc giao diện.
+Incorrect. Running scripts requires a mechanism to read command sequences, rules for continuing or stopping on failure, output formatting, and exit-code conventions. Removing the terminal library only addresses UI dependencies.
 
-## 12. Tình huống áp dụng
+## 12. Applied Scenario
 
-Một nhóm phát triển công cụ `ops-cli` có ba nhu cầu:
+A team developing an `ops-cli` tool has three needs:
 
-1. Nhân viên vận hành mở terminal, gõ nhiều command và cần lịch sử lệnh.
-2. Pipeline CI chạy một tác vụ tạo báo cáo mà không cần prompt.
-3. Bộ kiểm thử xác minh command có từ chối khoảng thời gian không hợp lệ hay không.
+1. Operators open a terminal, type multiple commands, and need command history.
+2. A CI pipeline runs a report-generation task without a prompt.
+3. A test suite verifies whether a command rejects an invalid date range.
 
-Với kiến trúc phân lớp, nhóm có thể dùng chung command và service nghiệp vụ. Ứng dụng tương tác kết hợp Core với tích hợp Boot và JLine. Luồng CI sử dụng cách khởi chạy không tương tác đã được ứng dụng hỗ trợ. Kiểm thử command tập trung vào Core và logic command, không cần mô phỏng thao tác bàn phím của người dùng.
+With a layered architecture, the team can share the same commands and business services. The interactive application combines Core with Boot integration and JLine. The CI flow uses the non-interactive startup path supported by the application. Command tests focus on Core and command logic without simulating user keystrokes.
 
-Điểm quan trọng là ba tình huống chia sẻ cùng ý nghĩa command và nghiệp vụ, trong khi cách khởi tạo và giao tiếp có thể khác nhau. Điều này giảm nguy cơ viết lại nghiệp vụ chỉ vì thay đổi môi trường chạy.
+The key point is that all three scenarios share the same command semantics and business logic, while initialization and I/O mechanisms can vary. This reduces the risk of rewriting business logic just because the runtime environment changes.
 
-## 13. Tự kiểm tra
+## 13. Self-Check
 
-**Câu 1.** Spring Shell Core chịu trách nhiệm chính về điều gì?
+**Question 1.** What is Spring Shell Core primarily responsible for?
 
-**Gợi ý trả lời:** Core tập trung vào mô hình command và quá trình thực thi như đăng ký, phân tích đầu vào, chuyển đổi tham số, điều phối command và xử lý kết quả.
+**Suggested answer:** Core focuses on the command model and execution flow, such as registration, input parsing, parameter conversion, command dispatch, and result handling.
 
-**Câu 2.** Vì sao một ứng dụng không dùng Spring Boot vẫn có thể quan tâm đến Spring Shell Core?
+**Question 2.** Why might an application not using Spring Boot still be interested in Spring Shell Core?
 
-**Gợi ý trả lời:** Core được tách khỏi yêu cầu phải khởi chạy bằng Spring Boot. Ứng dụng có thể tích hợp phần lõi trong cách khởi tạo Spring context riêng nếu đáp ứng API và yêu cầu cấu hình của phiên bản.
+**Suggested answer:** Core is decoupled from the requirement to launch via Spring Boot. An application can integrate the core within its own Spring context setup provided it satisfies the version's API and configuration requirements.
 
-**Câu 3.** JLine cung cấp những khả năng nào trong một ứng dụng Spring Shell tương tác?
+**Question 3.** What capabilities does JLine provide in an interactive Spring Shell application?
 
-**Gợi ý trả lời:** JLine hỗ trợ giao tiếp terminal như đọc dòng, prompt, lịch sử, chỉnh sửa dòng, phím điều khiển và completion.
+**Suggested answer:** JLine supports terminal communication such as line reading, prompts, history, line editing, control keys, and completion.
 
-**Câu 4.** Nếu bỏ JLine, ứng dụng có tự động chạy được một file chứa nhiều command không?
+**Question 4.** If JLine is omitted, can the application automatically execute a file containing multiple commands?
 
-**Gợi ý trả lời:** Không. Ứng dụng cần cơ chế input không tương tác hoặc nạp lệnh từ file, đồng thời định nghĩa cách xử lý lỗi, output và exit code.
+**Suggested answer:** No. The application needs a non-interactive input mechanism or file-loading mechanism, along with defined error handling, output, and exit-code behavior.
 
-**Câu 5.** Khi một command bị lỗi phân tích option, nên kiểm tra lớp nào trước?
+**Question 5.** When a command fails during option parsing, which layer should be checked first?
 
-**Gợi ý trả lời:** Kiểm tra cú pháp command, parser, quy tắc chuyển đổi và khai báo tham số trong Core. Nếu chỉ lỗi khi nhập phím hoặc hoàn thành lệnh, kiểm tra thêm tích hợp JLine.
+**Suggested answer:** Check the command syntax, parser, conversion rules, and parameter declarations in Core. If the issue only occurs during keystrokes or command completion, check the JLine integration as well.
 
-## Kết luận
+## Conclusion
 
-Kiến trúc Spring Shell 4.x tách rõ phần xử lý command, phần tích hợp vòng đời ứng dụng và phần giao tiếp terminal. Core tập trung vào command và thực thi; Spring Boot integration hỗ trợ khởi tạo, cấu hình và lắp ráp; JLine cung cấp trải nghiệm terminal tương tác.
+Spring Shell 4.x's architecture clearly separates command processing, application lifecycle integration, and terminal communication. Core focuses on commands and execution; Spring Boot integration handles initialization, configuration, and assembly; JLine delivers the interactive terminal experience.
 
-Nhờ ranh giới này, một dự án có thể chọn mức tích hợp phù hợp với môi trường chạy, kiểm thử command độc lập hơn và khoanh vùng lỗi theo trách nhiệm. Khi nâng cấp hoặc thiết kế ứng dụng mới, hãy xác định nhu cầu về Core, Boot và terminal trước khi chọn dependency, rồi đối chiếu artifact cùng API với đúng bản Spring Shell 4.x đang sử dụng.
+Thanks to these boundaries, a project can pick the integration level that fits its runtime environment, test commands more independently, and isolate bugs by responsibility. When upgrading or designing a new application, determine your needs for Core, Boot, and terminal interaction before choosing dependencies, and verify artifacts and APIs against the exact Spring Shell 4.x release in use.

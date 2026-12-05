@@ -1,12 +1,12 @@
-# Kiểm thử principal OIDC có claim phục vụ quy tắc nghiệp vụ
+# Testing an OIDC Principal with Claims Supporting Business Rules
 
-Trong chương **Thực hành tổng hợp** của module **SPRING_SECURITY_TESTING**, người học cần viết một bộ kiểm thử không chỉ xác nhận người dùng đã đăng nhập mà còn chứng minh **danh tính OIDC mang đúng claim và các claim đó được dùng đúng trong quyết định nghiệp vụ**. Một request có principal hợp lệ về mặt kiểu dữ liệu nhưng thiếu `tenant_id`, có `email_verified=false` hoặc thuộc tenant khác vẫn có thể phải bị từ chối. Ngược lại, principal đúng claim nhưng thiếu authority cũng không được thực hiện hành động có quyền hạn cao.
+In the **Integrated Practice** chapter of the **SPRING_SECURITY_TESTING** module, learners must build a test suite that not only confirms a user is signed in, but proves **the OIDC identity carries the right claims and those claims are properly enforced in business decisions**. A request holding a valid principal type that lacks `tenant_id`, has `email_verified=false`, or belongs to a different tenant must still be rejected. Conversely, a principal with valid claims but missing authority must not execute privileged actions.
 
-Bài thực hành kết hợp `spring-security-test` với **Servlet/MockMvc** và **Reactive/WebTestClient**, từ cách tạo `OidcUser`, ID token/UserInfo, `SecurityContext`, claims, authorities đến xác nhận HTTP 200/401/403/404 và tác dụng phụ lưu trữ. Trọng tâm là **kiểm thử hành vi sau khi OIDC Login đã xác thực**. Các helper `oidcLogin()` và `mockOidcLogin()` không thực hiện Authorization Code exchange, không gọi OIDC Provider, không kiểm tra chữ ký ID token, `nonce`, `issuer` hay `audience`; những cơ chế đó cần nhóm tích hợp với provider stub riêng.
+This lesson combines `spring-security-test` with **Servlet/MockMvc** and **Reactive/WebTestClient**, covering constructing `OidcUser`, ID token/UserInfo, `SecurityContext`, claims, authorities, and verifying HTTP 200/401/403/404 alongside persistence side effects. The focus is **testing behavior after OIDC Login has authenticated**. The `oidcLogin()` and `mockOidcLogin()` helpers do not execute Authorization Code exchanges, call an OIDC Provider, or verify ID token signatures, `nonce`, `issuer`, or `audience`; those mechanisms require a dedicated integration suite with a provider stub.
 
-## 1. Bài toán xuyên suốt: phê duyệt hóa đơn theo tenant
+## 1. End-to-End Problem: Tenant-Scoped Invoice Approval
 
-Giả sử một ứng dụng quản lý hóa đơn cho nhiều tổ chức. Người dùng đăng nhập bằng **OpenID Connect (OIDC)** qua trình duyệt, sau đó gọi:
+Suppose an application manages invoices for multiple organizations. Users log in via **OpenID Connect (OIDC)** in a browser, then submit:
 
 ```http
 POST /api/tenants/tenant-a/invoices/42/approve
@@ -14,61 +14,61 @@ Cookie: <session-cookie-from-browser>
 X-CSRF-TOKEN: <csrf-token-from-page>
 ```
 
-Các chuỗi trong ví dụ HTTP chỉ là placeholder, không phải session hoặc token thực. Hợp đồng nghiệp vụ minh họa:
+Strings in the HTTP example are placeholders only, not real sessions or tokens. Sample business contract:
 
-1. Session chứa principal đúng kiểu `OidcUser` của OIDC Login.
-2. Spring Security cho phép endpoint khi `Authentication` có authority `PERM_invoices.approve`.
-3. ID token phải có claim ứng dụng tự định nghĩa `tenant_id` là chuỗi không rỗng, khớp tenant trong URL.
-4. ID token phải có `email_verified` đúng kiểu boolean và bằng `true`; thiếu/sai kiểu/`false` đều không hợp lệ cho hành động này.
-5. Hóa đơn phải được truy xuất bằng **cả ID và tenant**, để không thể lấy hóa đơn thuộc tổ chức khác chỉ bằng cách biết ID.
-6. Khi hợp lệ, trạng thái hóa đơn chuyển từ `DRAFT` sang `APPROVED` và một event outbox được ghi trong **cùng transaction**. Mọi trường hợp bị từ chối phải để dữ liệu không đổi.
+1. The session holds an `OidcUser` principal produced by OIDC Login.
+2. Spring Security permits the endpoint when `Authentication` carries the `PERM_invoices.approve` authority.
+3. The ID token must contain an application-defined claim `tenant_id` as a non-blank string matching the tenant in the URL.
+4. The ID token must carry `email_verified` as a true boolean equal to `true`; missing, wrong-typed, or `false` values are invalid for this action.
+5. Invoices must be queried by **both ID and tenant**, preventing access to another organization's invoice simply by guessing its ID.
+6. When valid, the invoice transitions from `DRAFT` to `APPROVED` and an outbox event is written in the **same transaction**. Every rejected case must leave stored data untouched.
 
-Claim `tenant_id` là **claim tùy biến theo hợp đồng với Identity Provider**, không phải claim tiêu chuẩn OIDC được bảo đảm có trong mọi ID token. Chính sách bắt buộc `email_verified` cũng là **lựa chọn nghiệp vụ minh họa**: việc email đã được xác minh không thay thế kiểm tra quyền hay quyền sở hữu tenant.
+The `tenant_id` claim is a **custom claim defined by contract with the Identity Provider**, not a standard OIDC claim guaranteed in every ID token. Requiring `email_verified` is likewise an **illustrative business rule**: a verified email does not replace permission or tenant ownership checks.
 
 ```mermaid
 flowchart TD
-    A[HTTP request với phiên OIDC] --> B[SecurityFilterChain / SecurityWebFilterChain]
-    B --> C{Đã xác thực và có quyền PERM_invoices.approve?}
-    C -- Không --> D[401/redirect hoặc 403; không ghi DB]
-    C -- Có --> E[Controller nhận OidcUser]
-    E --> F{ID token có tenant_id và email_verified hợp lệ?}
-    F -- Không --> G[403; không ghi DB]
-    F -- Có --> H{tenant_id khớp tenant trong URL?}
-    H -- Không --> I[404 hoặc 403; không ghi DB]
-    H -- Có --> J[Service tìm invoice theo ID + tenant]
-    J --> K{Invoice thuộc tenant, đang DRAFT?}
-    K -- Không --> L[404 hoặc 409; không ghi outbox mới]
-    K -- Có --> M[Transaction: approve + outbox]
-    M --> N[200 + kiểm tra dữ liệu sau commit]
+    A[HTTP request with OIDC session] --> B[SecurityFilterChain / SecurityWebFilterChain]
+    B --> C{Authenticated and holds PERM_invoices.approve?}
+    C -- No --> D[401/redirect or 403; no DB write]
+    C -- Yes --> E[Controller receives OidcUser]
+    E --> F{ID token has valid tenant_id and email_verified?}
+    F -- No --> G[403; no DB write]
+    F -- Yes --> H{tenant_id matches tenant in URL?}
+    H -- No --> I[404 or 403; no DB write]
+    H -- Yes --> J[Service finds invoice by ID + tenant]
+    J --> K{Invoice belongs to tenant and is DRAFT?}
+    K -- No --> L[404 or 409; no new outbox]
+    K -- Yes --> M[Transaction: approve + outbox]
+    M --> N[200 + verify data post-commit]
 ```
 
-## 2. Kiểu authentication và principal cần dùng
+## 2. Which Authentication and Principal Types to Use
 
-Sau OIDC Login thành công, Spring Security thông thường sử dụng `OAuth2AuthenticationToken` chứa principal `OidcUser`, chẳng hạn implementation `DefaultOidcUser`. Điều này khác với resource server nhận Bearer JWT.
+After successful OIDC Login, Spring Security normally creates an `OAuth2AuthenticationToken` holding an `OidcUser` principal, such as `DefaultOidcUser`. This differs from a Resource Server accepting Bearer JWTs.
 
-| Đường xác thực | Authentication thường gặp | Principal thường gặp | Test helper phù hợp |
+| Authentication Path | Typical Authentication | Typical Principal | Matching Test Helper |
 | --- | --- | --- | --- |
-| OIDC Login, ứng dụng web có session | `OAuth2AuthenticationToken` | `OidcUser` | MockMvc `oidcLogin()`; WebFlux `mockOidcLogin()` |
-| OAuth2 Login thông thường, không phải OIDC | `OAuth2AuthenticationToken` | `OAuth2User` | `oauth2Login()` / `mockOAuth2Login()` |
-| API nhận Bearer JWT | `JwtAuthenticationToken` | `Jwt` | `jwt()` / `mockJwt()` |
-| API nhận opaque bearer token | `BearerTokenAuthentication` | `OAuth2AuthenticatedPrincipal` | `opaqueToken()` / `mockOpaqueToken()` |
-| Form/Basic username-password | `UsernamePasswordAuthenticationToken` | Thường là `UserDetails` | `@WithMockUser` / `user(...)` / `mockUser()` |
+| OIDC Login, session-backed web app | `OAuth2AuthenticationToken` | `OidcUser` | MockMvc `oidcLogin()`; WebFlux `mockOidcLogin()` |
+| Standard OAuth2 Login, non-OIDC | `OAuth2AuthenticationToken` | `OAuth2User` | `oauth2Login()` / `mockOAuth2Login()` |
+| API accepting Bearer JWT | `JwtAuthenticationToken` | `Jwt` | `jwt()` / `mockJwt()` |
+| API accepting opaque bearer token | `BearerTokenAuthentication` | `OAuth2AuthenticatedPrincipal` | `opaqueToken()` / `mockOpaqueToken()` |
+| Form/Basic username-password | `UsernamePasswordAuthenticationToken` | Usually `UserDetails` | `@WithMockUser` / `user(...)` / `mockUser()` |
 
-Ví dụ code ứng dụng cần `OidcUser.getIdToken()`. `@WithMockUser` chỉ tạo principal username thông thường; `jwt()` tạo `Jwt` của **resource server**, không tạo phiên OIDC Login. Một test `200` nhờ giả lập authority bằng helper sai kiểu có thể che một lỗi `ClassCastException` hoặc `null` khi controller đọc claim thật.
+Our sample application code expects `OidcUser.getIdToken()`. `@WithMockUser` creates only a plain username principal; `jwt()` creates a **resource server** `Jwt`, not an OIDC Login session. A test returning `200` by mocking authority with the wrong helper can hide a `ClassCastException` or `null` when the controller reads real claims.
 
-### Ba nhóm dữ liệu trong OIDC principal
+### Three Data Groups on an OIDC Principal
 
-| Nhóm | API tiêu biểu | Dùng cho |
+| Group | Typical API | Used For |
 | --- | --- | --- |
-| ID token | `oidcUser.getIdToken()`, `getSubject()`, `getClaim("tenant_id")` | Danh tính và claims đã nằm trong ID token |
-| UserInfo | `oidcUser.getUserInfo()` | Các attributes bổ sung nếu client/provider có UserInfo |
-| Authorities | `authentication.getAuthorities()` hoặc `oidcUser.getAuthorities()` | Quy tắc `hasAuthority`, `hasRole`, method security |
+| ID token | `oidcUser.getIdToken()`, `getSubject()`, `getClaim("tenant_id")` | Identity and claims inside the ID token |
+| UserInfo | `oidcUser.getUserInfo()` | Additional attributes if client/provider uses UserInfo |
+| Authorities | `authentication.getAuthorities()` or `oidcUser.getAuthorities()` | `hasAuthority`, `hasRole`, method security rules |
 
-`OidcUser.getClaims()` có thể trình bày tập hợp claims từ ID token và UserInfo theo implementation. Đối với claim nhạy cảm phục vụ authorization, **chỉ rõ nguồn được hệ thống tin cậy**: ví dụ minh họa cố ý đọc `tenant_id` và `email_verified` **trực tiếp từ ID token**. Đừng ngầm dựa vào thứ tự ghi đè khi cùng một tên claim xuất hiện ở ID token và UserInfo. Nếu hợp đồng identity provider dùng UserInfo làm nguồn chính, phải thay đổi chính sách/adapter và có test tương ứng.
+`OidcUser.getClaims()` may expose merged claims from both the ID token and UserInfo depending on implementation. For sensitive claims used in authorization, **explicitly specify the trusted source**: our example deliberately reads `tenant_id` and `email_verified` **directly from the ID token**. Never rely implicitly on override precedence when the same claim name appears in both ID token and UserInfo. If your IdP contract treats UserInfo as primary, update the policy/adapter and add matching tests.
 
-## 3. Tạo principal OIDC fixture bằng `oidcLogin()`
+## 3. Creating an OIDC Fixture Principal with `oidcLogin()`
 
-Với MockMvc và Spring Security Test, `oidcLogin()` đưa một principal OIDC đã xác thực vào request:
+With MockMvc and Spring Security Test, `oidcLogin()` supplies an authenticated OIDC principal to the request:
 
 ```java
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.oidcLogin;
@@ -86,13 +86,13 @@ RequestPostProcessor approverFromTenantA() {
 }
 ```
 
-Trong ví dụ, `idToken(...)` thiết lập **nội dung principal giả**, còn `authorities(...)` đặt trực tiếp quyền. Test này **không chứng minh** rằng một `GrantedAuthoritiesMapper` hoặc custom `OidcUserService` đã chuyển group/role claim thành `PERM_invoices.approve`. Cần kiểm thử riêng bước mapping nếu quyền của ứng dụng được sinh từ claims.
+In this example, `idToken(...)` sets **mock principal content**, while `authorities(...)` supplies permissions directly. This test **does not prove** that a `GrantedAuthoritiesMapper` or custom `OidcUserService` actually translated group/role claims into `PERM_invoices.approve`. Test that mapping step separately whenever application permissions derive from claims.
 
-Ở OIDC ID token, `sub` là định danh chủ thể, còn `iss` là issuer. Dù fixture có đặt `iss`, helper **không xác minh issuer được tin cậy**. Các URL `.test.invalid` chỉ là dữ liệu giả, không gọi được qua mạng. Không dùng email làm khóa duy nhất cho danh tính khi contract không bảo đảm uniqueness; với nhiều issuer/tenant, định danh nghiệp vụ thường cần ràng buộc rõ phạm vi issuer và subject.
+In OIDC ID tokens, `sub` identifies the subject and `iss` the issuer. Even though the fixture sets `iss`, the helper **does not verify a trusted issuer**. `.test.invalid` URLs are synthetic placeholders, not network endpoints. Never use email as a unique identity key unless the contract guarantees uniqueness; across multiple issuers/tenants, business identity usually requires pairing issuer and subject.
 
-### Biến đổi độc lập một claim cho mỗi ca test
+### Varying One Claim Independently per Test Case
 
-Để tạo các trường hợp âm tính mà không nhân bản nhiều đoạn code:
+To build negative cases without duplicating boilerplate:
 
 ```java
 RequestPostProcessor oidcPrincipal(
@@ -112,11 +112,11 @@ RequestPostProcessor oidcPrincipal(
 }
 ```
 
-Ở đây giá trị `null` được hiểu là **bỏ claim khỏi fixture**, còn một giá trị như `42` hoặc chuỗi `"true"` sẽ kiểm tra lỗi **sai kiểu claim**. Không dùng `@WithMockUser` để tạo các case OIDC, vì nó không mang `OidcIdToken`.
+Here `null` means **omit the claim from the fixture**, while values like `42` or the string `"true"` test **wrong claim type** failures. Never use `@WithMockUser` for OIDC cases because it carries no `OidcIdToken`.
 
-## 4. Chính sách HTTP và yêu cầu CSRF của OIDC Login
+## 4. HTTP Policy and CSRF Requirements of OIDC Login
 
-Một ứng dụng OIDC Login trên Servlet thường dùng **session/cookie**, vì vậy các thao tác thay đổi trạng thái cần được bảo vệ bằng CSRF. Bộ test không được tắt CSRF chỉ để POST thành công.
+A Servlet OIDC Login application typically relies on **sessions/cookies**, so state-changing actions must remain CSRF-protected. The test suite must never disable CSRF merely to make POSTs succeed.
 
 ```java
 @Configuration
@@ -143,13 +143,13 @@ class InvoiceWebSecurityConfig {
 }
 ```
 
-Đây là **cấu hình minh họa** cho Spring Security Servlet sử dụng HTTP 401 cho API anonymous, trong khi các trang UI vẫn có thể sử dụng redirect của OAuth2 Login. Test context cũng cần `ClientRegistrationRepository` chứa **OIDC client registration giả** hoặc cấu hình test tương đương để khởi tạo `oauth2Login()`; không nên trỏ test authorization mock principal tới IdP production. Theo phiên bản Spring Security và thứ tự entry point, hãy kiểm tra thực tế entry point được chọn; nếu hệ thống dùng redirect cho API, assertion anonymous phải theo hợp đồng đó.
+This is an **illustrative configuration** for Spring Security Servlet returning HTTP 401 for anonymous API calls while UI pages can still use OAuth2 Login redirects. The test context also needs a `ClientRegistrationRepository` holding a **mock OIDC client registration** or equivalent test configuration so `oauth2Login()` initializes; never point mock-principal authorization tests at a production IdP. Depending on Spring Security version and entry-point ordering, check which entry point is actually selected; if your system redirects API calls, align anonymous assertions with that contract.
 
-**CSRF:** Trong các test POST bên dưới, sau `.with(oidcLogin(...))` phải thêm `.with(csrf())` khi muốn đi tới authorization/logic nghiệp vụ. Nếu không có CSRF token, Spring Security có thể trả **403 trước khi kiểm tra claim hoặc quyền**; một test báo 403 khi thiếu role nhưng cũng thiếu CSRF sẽ cho kết quả gây hiểu lầm. Để chứng minh rule role/claim, luôn đáp ứng mọi điều kiện filter khác không thuộc mục tiêu kiểm tra.
+**CSRF:** In the POST tests below, append `.with(csrf())` after `.with(oidcLogin(...))` when exercising authorization and business logic. Without a CSRF token, Spring Security may return **403 before evaluating claims or authorities**; a test reporting 403 for missing role while also missing CSRF produces misleading evidence. To prove a role/claim rule, satisfy all other filter conditions outside the target under test.
 
-## 5. Controller đọc claim với kiểm tra kiểu tường minh
+## 5. Controller Reading Claims with Explicit Type Checks
 
-Endpoint không nên cast claim trực tiếp khi không có hợp đồng kiểu rõ ràng. Ví dụ:
+Endpoints should not blindly cast claims without an explicit type contract. Example:
 
 ```java
 record InvoiceView(Long id, String tenantId, String status) {}
@@ -190,7 +190,7 @@ class InvoiceApprovalController {
         }
 
         if (!tenantId.equals(tokenTenant)) {
-            // Không tiết lộ chi tiết thành viên tenant khác.
+            // Do not disclose details of other tenants' resources.
             throw new ResponseStatusException(
                 HttpStatus.NOT_FOUND, "Invoice not found");
         }
@@ -201,13 +201,13 @@ class InvoiceApprovalController {
 }
 ```
 
-`@AuthenticationPrincipal(errorOnInvalidType = true)` giúp lộ lỗi **sai kiểu principal** trong test. Nếu dùng `@WithMockUser` thay `oidcLogin()`, resolver có thể báo lỗi kiểu; không sửa bằng cách tắt `errorOnInvalidType` hoặc bỏ validation rồi coi test thành công. Phần xác thực ban đầu vẫn do Spring Security filter chain bảo vệ; kiểm tra `null` là phòng vệ bổ sung cho trường hợp gọi controller ngoài đường filter đúng.
+`@AuthenticationPrincipal(errorOnInvalidType = true)` exposes **principal type mismatches** in tests. If `@WithMockUser` were used instead of `oidcLogin()`, the resolver would flag the type error; never "fix" that by turning off `errorOnInvalidType` or dropping validation. Initial authentication remains guarded by the Spring Security filter chain; the `null` check adds defense in depth if the controller is ever called outside the proper filter path.
 
-**Không dùng `email_verified` làm bằng chứng thay cho authority.** Cùng một người đã xác minh email vẫn phải có `PERM_invoices.approve` và thuộc đúng tenant. Nếu điều kiện authorization nhạy cảm được triển khai ở service/method security thay vì controller, test phải chạy qua **bean/proxy thật** để bảo đảm policy hoạt động.
+**Do not substitute `email_verified` for an authority.** Even an email-verified user must still hold `PERM_invoices.approve` and belong to the right tenant. If sensitive authorization rules live in service/method security instead of the controller, tests must run through the **real bean/proxy** to prove the policy works.
 
-## 6. Service bảo vệ đối tượng và ghi side effect trong transaction
+## 6. Service Guarding Objects and Writing Side Effects in a Transaction
 
-Để kiểm chứng tổng hợp, cần một kho dữ liệu test thật, không chỉ mock repository rồi đếm lời gọi. Entity/repository tối giản:
+For integrated verification, use a real test data store rather than only mocking repositories and counting calls. Minimal entities and repositories:
 
 ```java
 @Entity
@@ -255,7 +255,7 @@ interface InvoiceApprovalEventRepository
 }
 ```
 
-Service phải là Spring bean, để `@Transactional` bảo vệ thay đổi invoice và tạo outbox trong một giao dịch:
+The service must be a Spring bean so `@Transactional` wraps the invoice update and outbox insert in one transaction:
 
 ```java
 @Service
@@ -291,13 +291,13 @@ class InvoiceApprovalService {
 }
 ```
 
-Việc lọc `findByIdAndTenantId(...)` là lớp phòng vệ riêng với so sánh claim/URL ở controller. Ngay cả khi người dùng biết invoice ID của tenant khác, query sẽ không cho truy cập invoice đó. Khi transaction commit, JPA dirty checking cập nhật invoice và lưu event. Test cần đọc lại database **sau request**, không chỉ assert 200 hoặc `verify(repository).save(...)`.
+Filtering via `findByIdAndTenantId(...)` provides a separate layer of defense alongside controller claim/URL matching. Even if a caller knows another tenant's invoice ID, the query refuses access. When the transaction commits, JPA dirty checking updates the invoice and persists the event. Tests must re-read the database **after the request**, not just assert 200 or `verify(repository).save(...)`.
 
-Với sản phẩm thật, ràng buộc tenant có thể cần membership hiện hành, phân quyền theo đối tượng hoặc policy engine. `tenant_id` trong ID token có thể bị **cũ** nếu người dùng vừa mất quyền; tùy mức độ rủi ro, hãy xác minh thêm trạng thái membership hiện tại tại server. Không coi custom claim là sự thay thế cho mọi kiểm soát truy cập.
+In real products, tenant constraints may require current membership, object-level permissions, or a policy engine. A `tenant_id` in an ID token can be **stale** if a user recently lost access; depending on risk, verify current membership server-side as well. Never treat a custom claim as a replacement for all access control.
 
-## 7. Thiết lập kiểm thử tích hợp Servlet có OIDC principal
+## 7. Setting Up Servlet Integration Tests with an OIDC Principal
 
-Dùng `@SpringBootTest` và `@AutoConfigureMockMvc` để nạp security filter chain, controller, service, repository và database test:
+Use `@SpringBootTest` and `@AutoConfigureMockMvc` to load the security filter chain, controller, service, repositories, and test database:
 
 ```java
 @SpringBootTest
@@ -335,11 +335,11 @@ class OidcInvoiceIntegrationTest {
 }
 ```
 
-Những đoạn test tiếp theo được đặt **trong lớp test trên**, dùng `oidcPrincipal(...)` của mục 3. Database có thể là H2 nếu hành vi SQL không phụ thuộc engine, hoặc Testcontainers với loại database production để kiểm chứng transaction/constraint; cần schema/migration và một OIDC `ClientRegistrationRepository` của **profile test**. Không đặt `@Transactional` trên toàn bộ test class khi mục tiêu là chứng minh request đã commit: với MockMvc đồng bộ, transaction của thread test có thể làm bạn đọc thấy thay đổi **chưa được commit**. Seed/cleanup và đọc lại dữ liệu nên diễn ra ở những transaction độc lập.
+The tests below live **inside this test class**, using `oidcPrincipal(...)` from section 3. The database can be H2 when SQL behavior is engine-independent, or Testcontainers matching the production database engine to verify transactions/constraints; you also need schema/migrations and a **test-profile** OIDC `ClientRegistrationRepository`. Avoid putting `@Transactional` on the entire test class when proving requests committed: with synchronous MockMvc, the test thread's transaction can let you read **uncommitted** changes. Seeding, cleanup, and post-request reads should run in independent transactions.
 
-Các test cùng xóa tất cả bản ghi của schema, vì vậy chỉ phù hợp với **database chuyên dụng, không chia sẻ và không chạy song song trên cùng schema**. Ở CI song song, dùng schema riêng/test database riêng hoặc dọn theo ID fixture của từng case. Không hướng một test kiểu này vào staging/production.
+These tests wipe all rows in the schema, so they are suitable only for a **dedicated, unshared database with no parallel execution on the same schema**. In parallel CI, use isolated schemas/databases or clean up by per-test fixture IDs. Never point tests like this at staging or production.
 
-## 8. Happy path: đúng principal, claim, authority, CSRF và dữ liệu
+## 8. Happy Path: Valid Principal, Claims, Authority, CSRF, and Data
 
 ```java
 @Test
@@ -366,13 +366,13 @@ void verifiedApproverFromSameTenantCanApprove() throws Exception {
 }
 ```
 
-Kết quả này có nhiều tầng bằng chứng: security filter chấp nhận principal có quyền, CSRF hợp lệ; controller nhận đúng `OidcUser` và đọc claim; service chỉ tìm invoice thuộc đúng tenant; transaction cập nhật đúng bản ghi và tạo đúng một event. **Một assertion 200 đơn lẻ không chứng minh được các điều này**.
+This outcome provides multi-layer evidence: the security filter accepts the authorized principal and valid CSRF; the controller receives `OidcUser` and inspects claims; the service queries only the matching tenant's invoice; and the transaction updates the exact row while creating one outbox event. **A lone `200` assertion proves none of these**.
 
-Trong test thực tế, có thể truy vấn thêm `approverSubject` của event và khẳng định bằng `sub` giả để chắc chắn sự kiện được gán đúng danh tính, không ghi nhầm tên hiển thị hoặc email. Không đưa ID token thật hoặc UserInfo nhạy cảm vào event chỉ để phục vụ chẩn đoán.
+In real tests, also query `approverSubject` on the event and assert it equals the mock `sub` to ensure audit records store the stable subject rather than display name or email. Never dump raw ID tokens or sensitive UserInfo into events just for diagnostics.
 
-## 9. Các ca âm tính: mỗi lần thay đúng một điều kiện
+## 9. Negative Cases: Varying Exactly One Condition at a Time
 
-### 9.1. Principal đã xác thực nhưng thiếu quyền
+### 9.1. Authenticated Principal Lacking Authority
 
 ```java
 @Test
@@ -390,9 +390,9 @@ void verifiedUserWithoutApproveAuthorityIsForbidden()
 }
 ```
 
-Đây là ca 403 **do authorization**, không phải CSRF, vì test đã cung cấp CSRF token hợp lệ. Test phải trở đỏ nếu vô tình đổi rule `hasAuthority("PERM_invoices.approve")` thành `permitAll()` mà không có policy tương đương ở tầng khác.
+This is an **authorization** 403, not CSRF, because the test supplied a valid CSRF token. This test must fail if `hasAuthority("PERM_invoices.approve")` is accidentally changed to `permitAll()` without an equivalent policy elsewhere.
 
-### 9.2. Thiếu tenant hoặc tenant sai kiểu
+### 9.2. Missing or Wrong-Typed Tenant Claim
 
 ```java
 @Test
@@ -422,9 +422,9 @@ void numericTenantClaimCannotApprove() throws Exception {
 }
 ```
 
-Nếu controller làm `(String) user.getIdToken().getClaim("tenant_id")` mà không kiểm tra kiểu, trường hợp số nguyên có thể gây `ClassCastException` và HTTP 500. Bài test ở trên buộc ứng dụng **từ chối có kiểm soát** theo hợp đồng 403.
+If the controller wrote `(String) user.getIdToken().getClaim("tenant_id")` without type checking, the integer case would throw `ClassCastException` and return HTTP 500. The tests above enforce **controlled rejection** under the 403 contract.
 
-### 9.3. Email chưa xác minh, claim thiếu hoặc sai kiểu
+### 9.3. Unverified Email, Missing Claim, or Wrong Type
 
 ```java
 @ParameterizedTest
@@ -450,9 +450,9 @@ void invalidEmailVerificationIsForbidden(String caseName)
 }
 ```
 
-Không chuyển chuỗi `"true"` thành boolean thật chỉ vì nội dung giống nhau, trừ khi **hợp đồng nhận diện đã định nghĩa rõ chuyển đổi** và kiểm soát nguồn dữ liệu tương ứng. OIDC `email_verified` trong mẫu chính sách này phải là boolean thực.
+Do not coerce `"true"` strings into booleans merely because they look alike, unless an **identity contract explicitly defines that coercion** and controls the source. OIDC `email_verified` in this policy must be an actual boolean.
 
-### 9.4. Principal tenant A cố đọc/duyệt invoice của tenant B
+### 9.4. Tenant A Principal Attempting to Read/Approve Tenant B's Invoice
 
 ```java
 @Test
@@ -484,9 +484,9 @@ void pathTenantDifferentFromIdTokenTenantIsRejected()
 }
 ```
 
-Hai test này bắt **hai lỗi khác nhau**: (1) claim tenant khớp URL nhưng invoice ID thuộc tenant khác; (2) claim tenant không khớp tenant URL. Mã 404 là policy minh họa tránh tiết lộ tài nguyên; dự án có thể chọn 403 nếu contract như vậy, nhưng không được phê duyệt hóa đơn tenant khác.
+These two tests catch **two distinct flaws**: (1) tenant claim matches the URL yet the invoice ID belongs to another tenant; (2) tenant claim mismatches the URL tenant. Status 404 follows the illustrative resource-hiding policy; projects may choose 403 if their contract specifies it, yet must never approve another tenant's invoice.
 
-### 9.5. Thiếu CSRF và request anonymous
+### 9.5. Missing CSRF and Anonymous Requests
 
 ```java
 @Test
@@ -514,11 +514,11 @@ void anonymousWithCsrfStillCannotApprove() throws Exception {
 }
 ```
 
-Anonymous 401 giả định API authentication entry point đã cấu hình như mục 4. Nếu ứng dụng dùng OIDC login redirect cho anonymous API, hãy khẳng định 302/redirect theo contract. Việc **có CSRF token không đồng nghĩa đã đăng nhập**; ngược lại, người đã đăng nhập OIDC vẫn cần CSRF token khi hệ thống dùng session/cookie.
+Anonymous returning 401 assumes the API authentication entry point configured in section 4. If the app uses an OIDC login redirect for anonymous APIs, assert 302/redirect per contract. Having a **CSRF token does not mean logged in**; conversely, an OIDC-authenticated user still needs a CSRF token in session/cookie setups.
 
-## 10. Trường hợp gọi lặp lại và không ghi event hai lần
+## 10. Repeated Calls and Preventing Duplicate Events
 
-Sau lần phê duyệt thành công, một request hợp lệ khác không được phát thêm event `APPROVED` cho cùng hóa đơn nếu nghiệp vụ chỉ cho xử lý một lần:
+After a successful approval, a second valid request must not emit another `APPROVED` event for the same invoice if business rules allow only one processing:
 
 ```java
 @Test
@@ -544,11 +544,11 @@ void repeatApprovalDoesNotDuplicateEvent() throws Exception {
 }
 ```
 
-Đây là contract minh họa với lần gọi thứ hai trả 409. Nếu API định nghĩa request lặp là idempotent và trả 200/204, vẫn phải kiểm tra không có event trùng. Với request song song, kiểm tra trạng thái chỉ bằng Java có thể có race condition; cần khóa/`@Version`/unique constraint hay thiết kế transaction phù hợp, rồi viết test concurrency riêng.
+Here the contract returns 409 on the second call. If an API defines repeat calls as idempotent returning 200/204, still verify no duplicate event is persisted. Under concurrent requests, Java-only status checks can suffer race conditions; use locking/`@Version`/unique constraints or proper transaction isolation, and write dedicated concurrency tests.
 
-## 11. ID token và UserInfo: kiểm tra nguồn claim được tin cậy
+## 11. ID Token and UserInfo: Verifying the Trusted Claim Source
 
-`OidcUser` có thể có UserInfo hoặc không. Không nên dựa vào một UserInfo được giả định luôn có. Để minh họa nguồn dữ liệu, xét endpoint hiển thị tên:
+An `OidcUser` may or may not include UserInfo. Do not assume UserInfo is always populated. To illustrate data sources, consider a profile display endpoint:
 
 ```java
 @GetMapping("/ui/profile")
@@ -565,7 +565,7 @@ Map<String, String> profile(
 }
 ```
 
-Test với UserInfo:
+Test with UserInfo:
 
 ```java
 mvc.perform(get("/ui/profile")
@@ -577,13 +577,13 @@ mvc.perform(get("/ui/profile")
     .andExpect(jsonPath("$.displayName").value("fixture-reader"));
 ```
 
-Thêm test chỉ có ID token và không gắn UserInfo để xác minh fallback. Phần authorization ở invoice controller vẫn đọc `tenant_id` **từ ID token**; vì vậy nếu chỉ thêm `tenant_id` ở UserInfo mà ID token không có claim đó, request **phải bị từ chối** theo chính sách đang viết. Điều này ngăn thay đổi nguồn claim một cách vô tình.
+Add a test with only an ID token and no UserInfo to verify the fallback. Authorization in the invoice controller still reads `tenant_id` **from the ID token**; thus, adding `tenant_id` only in UserInfo without the ID token claim **must be rejected** under the current policy. This guards against accidental changes to the trusted claim source.
 
-Nếu identity provider thật chỉ cấp `tenant_id` qua UserInfo, ứng dụng cần hợp đồng rõ ràng về nguồn tin cậy, mapping và cơ chế cập nhật; sau đó test phải được viết lại theo **thiết kế chính thức**, không gắn bừa claim vào tất cả fixture cho test xanh.
+If a real Identity Provider supplies `tenant_id` solely via UserInfo, define a clear contract for the trusted source, mapping, and refresh behavior; then rewrite tests to match the **official design** rather than stuffing claims into every fixture just to make tests pass.
 
-## 12. Authorities không tự được sinh đúng chỉ vì ID token có claim
+## 12. Authorities Do Not Self-Generate Correctly Just Because Claims Exist
 
-Trong môi trường OIDC Login thật, authorities có thể được tạo hoặc biến đổi bởi `OidcUserService`, `GrantedAuthoritiesMapper`, mapping group/realm role hoặc dịch vụ quyền ứng dụng. Ví dụ contract:
+In real OIDC Login, authorities may be derived or mapped by `OidcUserService`, `GrantedAuthoritiesMapper`, group/realm role mappings, or an application permission service. Example contract:
 
 ```json
 {
@@ -594,21 +594,21 @@ Trong môi trường OIDC Login thật, authorities có thể được tạo ho�
 }
 ```
 
-Ứng dụng quyết định mapping `invoice-approvers` thành `PERM_invoices.approve`. Test `oidcLogin().authorities(PERM_invoices.approve)` **bỏ qua phép biến đổi này**. Nên phân lớp:
+Suppose the app maps `invoice-approvers` to `PERM_invoices.approve`. A test using `oidcLogin().authorities(PERM_invoices.approve)` **bypasses this transformation**. Layer tests cleanly:
 
-| Mục tiêu | Cách kiểm thử |
+| Goal | How to Test |
 | --- | --- |
-| URL rule có chặn user thiếu `PERM_invoices.approve` không? | `oidcLogin().authorities(...)` với đủ/thiếu quyền |
-| Controller/service kiểm tra `tenant_id`, `email_verified` đúng không? | `oidcLogin().idToken(...)` cùng claim hợp lệ/sai |
-| Mapper có chuyển `groups` thành authority đúng không? | Unit/integration test **mapper thực**, đưa `OidcUserAuthority`/claims fixture theo API production |
-| Spring Security có áp dụng mapper trong OIDC Login thật không? | OIDC Provider stub + authorization code callback + session test |
-| JWT ID token có issuer/audience/chữ ký hợp lệ không? | Provider stub ký ID token với khóa test, decoder/validator thật |
+| Do URL rules block users lacking `PERM_invoices.approve`? | `oidcLogin().authorities(...)` with and without permission |
+| Does controller/service check `tenant_id` and `email_verified`? | `oidcLogin().idToken(...)` with valid/invalid claims |
+| Does the mapper convert `groups` into authorities properly? | Unit/integration test of the **real mapper**, passing `OidcUserAuthority`/claim fixtures per production API |
+| Does Spring Security apply the mapper in real OIDC Login? | OIDC Provider stub + authorization code callback + session test |
+| Does the JWT ID token have valid issuer/audience/signature? | Provider stub signing ID tokens with test keys + real decoder/validators |
 
-Đặc biệt, OIDC login **không** phải resource server JWT. `jwt()`/`mockJwt()` dùng cho Bearer JWT API không chứng minh `OidcUserService` hoặc `GrantedAuthoritiesMapper` hoạt động ở OAuth2 Login.
+Specifically, OIDC login **is not** a Resource Server JWT flow. `jwt()`/`mockJwt()` for Bearer JWT APIs do not prove `OidcUserService` or `GrantedAuthoritiesMapper` works during OAuth2 Login.
 
-## 13. Reactive/WebTestClient với `mockOidcLogin()`
+## 13. Reactive/WebTestClient with `mockOidcLogin()`
 
-Trong **WebFlux**, Spring Security dùng `SecurityWebFilterChain` và principal `OidcUser` tương ứng, nhưng ứng dụng/handler trả về `Mono` hoặc `Flux`. Để kiểm thử trạng thái đã login:
+In **WebFlux**, Spring Security uses `SecurityWebFilterChain` and the matching `OidcUser` principal, while handlers return `Mono` or `Flux`. To test an authenticated state:
 
 ```java
 import static org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers.mockOidcLogin;
@@ -630,9 +630,9 @@ webTestClient.mutateWith(mockOidcLogin()
     .jsonPath("$.status").isEqualTo("APPROVED");
 ```
 
-Ví dụ chỉ mang tính **khung test Reactive**: cần ứng dụng WebFlux thật với endpoint trả `Mono<InvoiceView>`, `ReactiveInvoiceApprovalService`, security chain OIDC Login và một database fixture có invoice `42` chưa duyệt. Không sử dụng chung Servlet controller/JPA blocking trực tiếp trên event loop WebFlux.
+This snippet is a **Reactive test skeleton**: it requires a real WebFlux app with an endpoint returning `Mono<InvoiceView>`, `ReactiveInvoiceApprovalService`, an OIDC Login security chain, and a database fixture with unapproved invoice `42`. Never run Servlet controllers or blocking JPA directly on the WebFlux event loop.
 
-Service reactive có thể thực hiện validation claim trước khi gọi repository:
+The reactive controller/service can validate claims before calling the repository:
 
 ```java
 @PostMapping("/api/tenants/{tenantId}/invoices/{invoiceId}/approve")
@@ -659,7 +659,7 @@ Mono<InvoiceView> approve(
 }
 ```
 
-Ở đây `approvals` là reactive service/repository abstraction, cần transactional pipeline phù hợp (ví dụ `TransactionalOperator` hoặc `@Transactional` Reactive) để ghi invoice và outbox cùng một transaction. Test HTTP cần đọc lại repository bằng `StepVerifier`:
+Here `approvals` is a reactive service/repository abstraction using an appropriate transactional pipeline (such as `TransactionalOperator` or reactive `@Transactional`) to persist the invoice and outbox in one transaction. HTTP tests should verify repositories using `StepVerifier`:
 
 ```java
 StepVerifier.create(reactiveInvoices.findById(invoiceId))
@@ -672,9 +672,9 @@ StepVerifier.create(reactiveEvents.countByInvoiceId(invoiceId))
     .verifyComplete();
 ```
 
-Request bị từ chối phải có các test tương ứng: thiếu authority (403), thiếu `tenant_id` (403), `email_verified=false` (403), sai tenant (403/404 theo contract), thiếu CSRF (403), anonymous (401/redirect theo entry point). **Đọc lại dữ liệu bằng publisher được subscribe**, không chỉ tạo `Mono` rồi `assertNotNull`.
+Rejected requests need matching tests: missing authority (403), missing `tenant_id` (403), `email_verified=false` (403), wrong tenant (403/404 per contract), missing CSRF (403), and anonymous (401/redirect per entry point). **Read data back via subscribed publishers**, not merely creating a `Mono` and calling `assertNotNull`.
 
-Khi tự tạo `WebTestClient` từ application context, dùng:
+When constructing `WebTestClient` manually from an application context, use:
 
 ```java
 WebTestClient client = WebTestClient
@@ -684,11 +684,11 @@ WebTestClient client = WebTestClient
     .build();
 ```
 
-Nếu dùng `bindToServer()` kết nối một server thật, `mockOidcLogin()` trong test **không truyền principal qua socket**. Phải thực hiện login qua provider stub, giữ cookie/session/CSRF phù hợp rồi gửi request HTTP thật. Một test `bindToController(...)` thuần không đủ để khẳng định `SecurityWebFilterChain` đang thực thi.
+With `bindToServer()` targeting a live server, `mockOidcLogin()` **does not transmit principals over a socket**. Perform login against a provider stub, retain cookies/session/CSRF properly, and send real HTTP requests. A bare `bindToController(...)` test cannot prove `SecurityWebFilterChain` is enforced.
 
-## 14. Test method security, SecurityContext và principal đã xác thực
+## 14. Testing Method Security, SecurityContext, and Authenticated Principals
 
-Đôi khi policy còn được khai báo ở service, bên cạnh URL rule. Ví dụ một bean minh họa có method được bảo vệ riêng:
+Policies are sometimes also declared on services alongside URL rules. Example bean with a dedicated guarded method:
 
 ```java
 @Service
@@ -700,9 +700,9 @@ class ApprovalPermissionProbe {
 }
 ```
 
-Khi đó cần bật `@EnableMethodSecurity` ở Servlet hoặc `@EnableReactiveMethodSecurity` ở Reactive. Service phải là **Spring bean được gọi qua proxy**; một object tạo bằng `new` hoặc lời gọi nội bộ `this.method()` có thể bỏ qua method interceptor. Test phải xác minh một principal cùng tenant nhưng thiếu authority không thể gọi method bảo vệ. Nếu dự án đặt `@PreAuthorize` lên `InvoiceApprovalService.approve(...)` ở mục 6, test cũng phải giữ service thật, không mock chính method được bảo vệ. Đồng thời, khi cả URL rule và method rule cùng yêu cầu một authority, bỏ một rule đơn lẻ có thể vẫn bị rule còn lại chặn; hãy thiết kế mutation test đủ phân biệt từng tầng, không suy luận một test 403 chứng minh cả hai rule.
+Enable `@EnableMethodSecurity` on Servlet or `@EnableReactiveMethodSecurity` on Reactive. Services must be **Spring beans invoked through proxies**; instances created with `new` or self-invocations `this.method()` can bypass the method interceptor. Tests must verify a same-tenant principal lacking the authority cannot invoke the guarded method. If the project places `@PreAuthorize` on `InvoiceApprovalService.approve(...)` from section 6, keep the real service bean instead of mocking the guarded method. Also, when both URL and method rules check the same authority, removing one rule alone can still be caught by the remaining rule; design mutation checks to distinguish each layer rather than assuming a single 403 proves both rules.
 
-Với Servlet, `SecurityContextHolder` dựa trên thread xử lý; trong controller có thể lấy `Authentication` để kiểm tra kiểu:
+In Servlet, `SecurityContextHolder` binds to the handling thread; inside a controller, you can inspect `Authentication` for type safety:
 
 ```java
 Authentication authentication =
@@ -713,7 +713,7 @@ if (authentication == null
 }
 ```
 
-Đoạn này là **minh họa quan sát ở bên trong request**, không phải kiểm tra `SecurityContextHolder` ở thread JUnit sau khi filter đã dọn context. Với Reactive, principal nằm trong **Reactor Context** và có thể quan sát qua `ReactiveSecurityContextHolder.getContext()`:
+This illustrates **observing context inside a request**, not inspecting `SecurityContextHolder` on the JUnit thread after filters have cleared it. In Reactive, the principal lives in the **Reactor Context** and is observed via `ReactiveSecurityContextHolder.getContext()`:
 
 ```java
 Mono<String> currentOidcSubject() {
@@ -725,94 +725,94 @@ Mono<String> currentOidcSubject() {
 }
 ```
 
-Nếu test service Reactive trực tiếp, dùng `StepVerifier` subscribe và gắn `Authentication` đúng kiểu vào publisher. Không suy luận context của Reactor từ một thread-local bên ngoài subscription. Nếu service dựa vào claims trong `OidcUser`, `@WithMockUser` có thể làm test sai kiểu dù username/role trùng nhau.
+When testing Reactive services directly, subscribe with `StepVerifier` and attach the right `Authentication` type to the publisher. Never infer Reactor context from a thread-local outside the subscription. If a service reads claims from `OidcUser`, `@WithMockUser` causes a type mismatch even when usernames and roles match.
 
-## 15. Chứng minh độ mạnh của bộ test bằng mutation có kiểm soát
+## 15. Proving Suite Strength with Controlled Mutations
 
-Sau khi bộ test xanh, có thể thử làm sai một điều kiện **chỉ ở nhánh thử nghiệm** và kiểm tra test phù hợp trở đỏ:
+Once the suite is green, try breaking one condition **on a scratch branch only** and verify the matching test turns red:
 
-| Thay đổi thử nghiệm | Test nào phải phát hiện? |
+| Experimental Change | Which Test Must Catch It? |
 | --- | --- |
-| Bỏ rule `hasAuthority("PERM_invoices.approve")` khỏi HTTP security chain | Test thiếu authority phải thất bại |
-| Bỏ kiểm tra `email_verified` | Test false/missing/wrong-type phải thất bại |
-| Lấy `tenant_id` từ request body/URL thay vì ID token | Test sai tenant phải thất bại |
-| Thay `findByIdAndTenantId` bằng `findById` | Test invoice ID tenant khác phải thất bại |
-| Chuyển event outbox sang ghi ngoài transaction | Test rollback/side effect phải phát hiện khi có lỗi giữa chừng |
-| Không bắt CSRF cho POST sử dụng cookie/session | Test POST thiếu CSRF phải thất bại |
-| Thay `OidcUser` bằng `UserDetails` nhưng vẫn assert username | Test principal OIDC claim phải không còn hợp lệ |
-| Bỏ kiểm tra signature/nonce ở luồng login thật | **Test provider-stub riêng** phải thất bại; `oidcLogin()` không phát hiện |
+| Remove `hasAuthority("PERM_invoices.approve")` from HTTP security chain | Missing-authority test must fail |
+| Remove `email_verified` check | False/missing/wrong-type tests must fail |
+| Read `tenant_id` from request body/URL instead of ID token | Wrong-tenant test must fail |
+| Replace `findByIdAndTenantId` with `findById` | Foreign-tenant invoice ID test must fail |
+| Move outbox event write outside transaction | Rollback/side-effect test must catch mid-flow failures |
+| Drop CSRF requirement for cookie/session POST | Missing-CSRF POST test must fail |
+| Swap `OidcUser` for `UserDetails` while asserting username | OIDC claim principal test must fail |
+| Drop signature/nonce verification in real login flow | **Dedicated provider-stub test** must fail; `oidcLogin()` will not catch it |
 
-Không commit thay đổi cố tình làm yếu bảo mật. Giá trị của mutation check là chứng minh **assertion thật sự nhắm đúng quy tắc** thay vì tình cờ nhận cùng status từ filter khác (đặc biệt là CSRF 403 trước authorization).
+Never commit intentional security regressions. The value of mutation checks is proving **assertions target the actual rule** rather than passing coincidentally due to another filter (especially CSRF 403 before authorization).
 
-## 16. Phân biệt test principal OIDC giả với test luồng login thật
+## 16. Distinguishing Mock OIDC Principal Tests from Real Login Flow Tests
 
-`oidcLogin()` và `mockOidcLogin()` là lựa chọn phù hợp để kiểm tra:
+`oidcLogin()` and `mockOidcLogin()` are ideal for verifying:
 
-- Controller nhận được `OidcUser` hay không, đọc ID token/UserInfo đúng cách không.
-- Policy tenant, email verification, ownership, group/authority có áp dụng đúng khi đã có authentication không.
-- CSRF, HTTP 401/403/404/200 và DB side effect của endpoint có phù hợp không.
+- Whether controllers receive `OidcUser` and read ID token/UserInfo properly.
+- Whether tenant, email verification, ownership, and group/authority policies apply correctly post-authentication.
+- CSRF, HTTP 401/403/404/200, and DB side effects of the endpoint.
 
-Chúng **không** kiểm tra:
+They **do not** verify:
 
-- Redirect đến authorization endpoint, `state`, PKCE, callback và trao đổi authorization code.
-- `nonce` trong ID token có khớp phiên đăng nhập hay không.
-- Chữ ký JWS của ID token, issuer `iss`, audience `aud`, expiration `exp`, JWKS rotation.
-- UserInfo HTTP response thật, access token/refresh token và session được tạo bởi login flow.
-- Mapping claims/authorities thực sự trong provider/service nếu test tự đặt chúng bằng `.authorities(...)`.
+- Authorization endpoint redirects, `state`, PKCE, callbacks, and authorization code exchange.
+- Whether `nonce` in the ID token matches the login session.
+- ID token JWS signature, issuer `iss`, audience `aud`, expiration `exp`, or JWKS rotation.
+- Real UserInfo HTTP responses, access/refresh tokens, and login-created sessions.
+- Real claim-to-authority mapping inside providers/services if tests inject authorities via `.authorities(...)`.
 
-Để kiểm tra các bước này, tạo **OIDC provider stub nội bộ** có issuer, authorization endpoint, token endpoint và JWKS dùng khóa test; thực hiện login redirect/callback theo cấu hình thật, giữ session và CSRF token trong test client. Viết ca đúng/sai cho `state`, `nonce`, `iss`, `aud`, chữ ký, claim thiếu và mapper. Không dùng dịch vụ IdP triển khai hay user thật cho bộ integration CI.
+To test those steps, spin up a **local OIDC provider stub** exposing issuer, authorization endpoint, token endpoint, and JWKS using test keys; run real login redirects/callbacks per configuration while retaining session and CSRF tokens in the test client. Write positive/negative cases for `state`, `nonce`, `iss`, `aud`, signatures, missing claims, and mappers. Never use production IdPs or real users in CI integration suites.
 
-Với claim `tenant_id`, cần đảm bảo quy tắc identity-provider **thực sự phát hành và xác thực** claim trong nguồn mà ứng dụng tin, không chỉ vì fixture test cho phép thêm bất kỳ key/value nào. Khi tenant membership thay đổi nhanh, kiểm thử thêm cách thu hồi/refresh hoặc tra cứu trạng thái server-side theo yêu cầu nghiệp vụ.
+For `tenant_id`, ensure the identity provider policy **actually issues and validates** that claim in the source trusted by the app, rather than relying on test fixtures accepting arbitrary key/value pairs. When tenant membership changes rapidly, also test revocation/refresh or server-side membership checks per business requirements.
 
-## 17. Ma trận kiểm thử tích hợp đề xuất
+## 17. Recommended Integrated Test Matrix
 
-| Trường hợp | Fixture / đường thử | HTTP theo hợp đồng minh họa | Dữ liệu |
+| Scenario | Fixture / Test Path | HTTP per Sample Contract | Data |
 | --- | --- | --- | --- |
-| OIDC principal đúng, quyền đúng, CSRF hợp lệ, đúng tenant | `oidcLogin().idToken(...).authorities(...)` | 200 | Invoice A `APPROVED`, một event |
-| Thiếu quyền approve | OIDC principal đúng claims, authority khác | 403 | Không đổi |
-| Thiếu `tenant_id` | OIDC principal không có tenant claim | 403 | Không đổi |
-| `tenant_id` sai kiểu | Claim là number/object | 403 | Không đổi |
-| `email_verified=false` | Claim boolean false | 403 | Không đổi |
-| `email_verified` vắng hoặc chuỗi `"true"` | Claim thiếu/sai kiểu | 403 | Không đổi |
-| Claim tenant khác path tenant | Principal tenant A, URL tenant B | 404 | Không đổi |
-| Biết invoice ID tenant khác | URL/claim A, ID của invoice B | 404 | Không đổi |
-| Không có CSRF | OIDC principal hợp lệ, thiếu CSRF trên POST | 403 | Không đổi |
-| Anonymous có CSRF | Không gắn OIDC principal | 401 hoặc redirect theo entry point | Không đổi |
-| Phê duyệt lại cùng invoice | Hai request hợp lệ | 200 rồi 409 theo contract | Một event |
-| UserInfo có/không có | `userInfoToken(...)` hoặc chỉ ID token | Hiển thị theo fallback | Không dùng UserInfo để tự cấp quyền |
-| Reactive claim/authority | `mockOidcLogin()` + `csrf()` | 200/403/404 | Verify qua `StepVerifier` |
-| OIDC `nonce`/signature/issuer sai | Provider stub + callback thật | Không tạo session đăng nhập thành công | Không thực hiện hành động |
+| Valid OIDC principal, role, CSRF, and tenant | `oidcLogin().idToken(...).authorities(...)` | 200 | Invoice A `APPROVED`, one event |
+| Missing approve permission | Valid OIDC claims, different authority | 403 | Unchanged |
+| Missing `tenant_id` | OIDC principal without tenant claim | 403 | Unchanged |
+| Wrong-typed `tenant_id` | Claim is number/object | 403 | Unchanged |
+| `email_verified=false` | Boolean false claim | 403 | Unchanged |
+| Missing `email_verified` or `"true"` string | Missing/wrong-typed claim | 403 | Unchanged |
+| Claim tenant mismatches path tenant | Tenant A principal, tenant B URL | 404 | Unchanged |
+| Guessed invoice ID from another tenant | Tenant A URL/claim, invoice B ID | 404 | Unchanged |
+| Missing CSRF | Valid OIDC principal, no CSRF on POST | 403 | Unchanged |
+| Anonymous with CSRF | No OIDC principal attached | 401 or redirect per entry point | Unchanged |
+| Re-approving same invoice | Two valid requests | 200 then 409 per contract | One event |
+| With/without UserInfo | `userInfoToken(...)` vs. ID token only | Displays per fallback | Never grant privilege from UserInfo alone |
+| Reactive claims/authorities | `mockOidcLogin()` + `csrf()` | 200/403/404 | Verified via `StepVerifier` |
+| Invalid OIDC `nonce`/signature/issuer | Provider stub + real callback | No authenticated session created | No action executed |
 
-Các mã 401/403/404/409 và chính sách email verification là **hợp đồng minh họa**. Khi ứng dụng chọn status khác một cách có chủ đích, cập nhật test theo hợp đồng đó; bất biến an toàn vẫn là **không có hành vi nghiệp vụ trái phép và không có dữ liệu tenant khác bị lộ**.
+Status codes 401/403/404/409 and email verification policies represent our **sample contract**. When an application intentionally adopts other statuses, update tests to match; the invariant remains **zero unauthorized business mutations and zero cross-tenant data leakage**.
 
-## 18. Bài thực hành: xây bộ test OIDC claim-to-business-policy hoàn chỉnh
+## 18. Hands-On Exercise: Building a Complete OIDC Claim-to-Business-Policy Suite
 
-Tạo endpoint phê duyệt invoice như các mục trên, với một Identity Provider OIDC fixture, security chain có quyền `PERM_invoices.approve`, và database test cô lập chứa invoice của hai tenant.
+Build the invoice approval endpoint as shown above with a fixture OIDC Identity Provider, a security chain requiring `PERM_invoices.approve`, and an isolated test database containing invoices for two tenants.
 
-1. **Xác định contract:** liệt kê nguồn của `sub`, `tenant_id`, `email_verified`, authority approve. Ghi rõ claim nào là tùy biến và điều gì xảy ra nếu claim không có.
-2. **Viết happy path Servlet:** tạo principal bằng `oidcLogin()`, thêm CSRF và authority. Assert HTTP 200, body đúng, chỉ invoice cùng tenant đổi trạng thái và một outbox event.
-3. **Tách nguyên nhân từ chối:** giữ CSRF hợp lệ rồi đổi riêng authority, tenant claim, email verification; mỗi ca phải bị từ chối mà không làm thay đổi database.
-4. **Kiểm tra sở hữu tài nguyên:** principal tenant A truy cập invoice ID thuộc tenant B phải bị từ chối, kể cả khi URL ghi tenant A.
-5. **Kiểm tra CSRF và anonymous:** request thiếu CSRF phải thất bại; anonymous có CSRF vẫn không được phê duyệt.
-6. **Kiểm tra kiểu principal:** giải thích tại sao `@WithMockUser`, `jwt()` và `oauth2Login()` không thay thế `oidcLogin()` khi code cần `OidcUser.getIdToken()`.
-7. **Test UserInfo riêng:** bổ sung display name hoặc một claim UserInfo đã được hợp đồng tin cậy; kiểm tra fallback nếu không có UserInfo.
-8. **Test mapper quyền:** nếu OIDC groups được chuyển sang authorities, test mapper production tạo đúng quyền, không dùng chỉ `.authorities(...)` để khẳng định mapping.
-9. **Lặp lại Reactive:** dùng `mockOidcLogin()`, `WebTestClient`/`csrf()`, repository reactive và `StepVerifier` cho side effects.
-10. **Thêm test login thật:** provider stub ký ID token bằng khóa test; thử đúng/sai `state`, `nonce`, issuer/audience/chữ ký và callback. Không dùng token/secret của môi trường triển khai.
-11. **Thử mutation:** bỏ kiểm tra claim hoặc query tenant trong test branch; ít nhất một ca âm tính phải trở đỏ.
-12. **Đưa lên CI:** seed/cleanup riêng từng test, không phụ thuộc dữ liệu production, không ghi raw ID token/authorization code/session cookie; kiểm tra lại toàn suite, kể cả parallelism.
+1. **Define the contract:** list the sources of `sub`, `tenant_id`, `email_verified`, and the approve authority. Document which claims are custom and what happens when any claim is absent.
+2. **Write the Servlet happy path:** populate the principal with `oidcLogin()`, add CSRF and authority. Assert HTTP 200, expected body, only the matching tenant's invoice changes status, and one outbox event is saved.
+3. **Isolate denial causes:** keep CSRF valid while varying authority, tenant claim, and email verification one at a time; each must be rejected with zero database changes.
+4. **Test resource ownership:** a tenant A principal targeting tenant B's invoice ID must be denied even when the URL says tenant A.
+5. **Test CSRF and anonymous:** requests lacking CSRF must fail; anonymous requests with CSRF must still be denied.
+6. **Verify principal types:** explain why `@WithMockUser`, `jwt()`, and `oauth2Login()` cannot replace `oidcLogin()` when code requires `OidcUser.getIdToken()`.
+7. **Test UserInfo separately:** add display name or a trusted UserInfo claim per contract; verify fallback when UserInfo is absent.
+8. **Test authority mappers:** if OIDC groups map to authorities, test the production mapper directly instead of relying solely on `.authorities(...)`.
+9. **Repeat in Reactive:** use `mockOidcLogin()`, `WebTestClient`/`csrf()`, reactive repositories, and `StepVerifier` for side effects.
+10. **Add real login tests:** have a provider stub sign ID tokens with test keys; test valid/invalid `state`, `nonce`, issuer/audience/signatures, and callbacks. Never use deployment tokens or secrets.
+11. **Run mutations:** drop a claim check or tenant query filter on a test branch; at least one negative test must turn red.
+12. **Wire into CI:** isolate per-test seed/cleanup, avoid production data, never log raw ID tokens, authorization codes, or session cookies; verify the whole suite including parallel execution.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- Test dùng **đúng `OidcUser` của OIDC Login** cho mã cần ID token và UserInfo, không thay bằng principal username đơn thuần.
-- Mọi claim nghiệp vụ bắt buộc đều được kiểm tra **sự hiện diện, kiểu và giá trị**; có ca thiếu/sai kiểu.
-- Authority `PERM_invoices.approve` được kiểm thử độc lập với claims `tenant_id` và `email_verified`.
-- Có cả test được phép/bị từ chối và kiểm tra **HTTP lẫn trạng thái DB/outbox**.
-- CSRF được kiểm tra đúng bối cảnh session-cookie của OIDC Login; test thiếu quyền không bị lẫn với lỗi CSRF.
-- Có kiểm chứng chống cross-tenant/IDOR ở cả so sánh claim URL và lookup theo tenant.
-- Các helper OIDC được phân biệt với kiểm thử signature/nonce/issuer/mapper thật, có nhóm provider-stub riêng khi cần.
-- Test Servlet và Reactive được cô lập, dùng dữ liệu và credential fixture không nhạy cảm, có thể tái hiện trong CI.
+- Tests use the **exact `OidcUser` from OIDC Login** for code requiring ID tokens and UserInfo, never substituting plain username principals.
+- Every required business claim is verified for **presence, type, and value**, including missing and wrong-type cases.
+- Authority `PERM_invoices.approve` is tested independently of `tenant_id` and `email_verified` claims.
+- Suite includes both allow and deny cases asserting **both HTTP responses and DB/outbox state**.
+- CSRF is verified in the session-cookie context of OIDC Login; missing-permission tests are never masked by CSRF errors.
+- Cross-tenant/IDOR protections are proven at both URL-claim comparison and tenant-scoped database queries.
+- OIDC helpers are clearly separated from real signature/nonce/issuer/mapper tests, with dedicated provider-stub coverage where needed.
+- Servlet and Reactive tests are isolated, rely on non-sensitive fixture data/credentials, and reproduce deterministically in CI.
 
-## Ghi nhớ
+## Takeaways
 
-**Một `OidcUser` đúng kiểu chưa đủ; claims và authorities phải phục vụ đúng quy tắc nghiệp vụ.** Trong **SPRING_SECURITY_TESTING**, dùng `oidcLogin()` hoặc `mockOidcLogin()` để kiểm tra principal OIDC sau xác thực, xác định rõ nguồn `tenant_id` và `email_verified`, tách authority khỏi claim, và dùng cả các ca 200/401/403/404 cùng kiểm tra side effect. Không coi `@WithMockUser` hay `jwt()` là principal OIDC; không coi một mock ID token có `iss`/`sub` là bằng chứng đã xác minh login callback hoặc chữ ký. Chỉ khi các request sai quyền, sai tenant và sai claim **thực sự bị chặn trước khi ghi dữ liệu**, bộ test tổng hợp mới bảo vệ được ranh giới tin cậy giữa danh tính OIDC và nghiệp vụ.
+**A type-matching `OidcUser` alone is not enough; claims and authorities must serve the exact business rules.** In **SPRING_SECURITY_TESTING**, use `oidcLogin()` or `mockOidcLogin()` to verify post-authentication OIDC principals, explicitly define the trusted source of `tenant_id` and `email_verified`, test authorities independently of claims, and pair 200/401/403/404 assertions with side-effect checks. Never treat `@WithMockUser` or `jwt()` as an OIDC principal; never treat a mock ID token carrying `iss`/`sub` as proof of login callback or signature verification. Only when unauthorized, cross-tenant, and invalid-claim requests **are stopped before touching persistence** does the integrated suite truly guard the trust boundary between OIDC identity and business operations.

@@ -1,23 +1,23 @@
-# So sánh truy vấn dẫn xuất, @Query, QueryCriteria và gọi SDK
+# Comparing Derived Queries, @Query, QueryCriteria, and SDK Calls
 
-## 1. Cùng một bài toán, bốn mức trừu tượng
+## 1. One Problem, Four Levels of Abstraction
 
-Một hệ thống bán hàng cần tìm đơn hàng trong Couchbase theo cửa hàng đang đăng nhập, trạng thái, khách hàng, khoảng thời gian và đôi khi theo SKU trong mảng dòng hàng. Có thể thực hiện bằng bốn cách:
+A sales system needs to search Couchbase orders by logged-in store, status, customer, time range, and sometimes by SKU inside a line-items array. This can be implemented in four ways:
 
-1. **Truy vấn dẫn xuất (derived query):** Spring Data phân tích tên phương thức repository như `findByTenantIdAndStatus(...)`.
-2. **`@Query` trên repository:** người viết khai báo câu **SQL++ (trước đây gọi là N1QL)** bằng annotation, Spring Data quản lý tham số và kết quả.
-3. **`Query` / `QueryCriteria` với `CouchbaseTemplate`:** dựng các điều kiện trong Java theo những bộ lọc thực sự được gửi.
-4. **Couchbase Java SDK:** gọi `Cluster.query(...)` (hoặc API SDK khác) để chủ động điều khiển SQL++, tùy chọn thực thi và xử lý JSON.
+1. **Derived queries:** Spring Data parses repository method names such as `findByTenantIdAndStatus(...)`.
+2. **`@Query` on repositories:** the developer declares a **SQL++ (formerly N1QL)** statement via annotation, while Spring Data manages parameters and results.
+3. **`Query` / `QueryCriteria` with `CouchbaseTemplate`:** builds conditions in Java dynamically for whichever filters are supplied.
+4. **Couchbase Java SDK:** calls `Cluster.query(...)` (or other SDK APIs) to explicitly control SQL++, execution options, and JSON handling.
 
-Bài thuộc chương **Truy vấn động** của **SPRING_DATA_COUCHBASE**, nằm trong lộ trình xây dựng tầng truy cập Couchbase bằng document mapping, repository, `CouchbaseTemplate` và SQL++. Bên cạnh cú pháp, quyết định chọn API còn ảnh hưởng đến thiết kế bucket/scope/collection, chỉ mục, TTL, CAS, giao dịch, nhất quán truy vấn, hiệu năng và khả năng triển khai reactive.
+This lesson belongs to the **Dynamic Queries** chapter of **SPRING_DATA_COUCHBASE**, part of the roadmap for building a Couchbase access layer using document mapping, repositories, `CouchbaseTemplate`, and SQL++. Beyond syntax, your choice of API affects bucket/scope/collection design, indexes, TTL, CAS, transactions, query consistency, performance, and reactive adoption.
 
-**Mục tiêu:** sau bài này, bạn biết chọn cách truy vấn phù hợp thay vì mặc định một cách cho mọi trường hợp; hiểu cách truyền tham số, mapping, tính linh hoạt, chi phí bảo trì; và xây dựng bộ kiểm thử đối chiếu kết quả giữa các API.
+**Objectives:** after this lesson, you will know how to pick the right query mechanism rather than forcing one choice everywhere; understand parameter binding, mapping, flexibility, and maintenance cost; and build an equivalence test suite comparing results across APIs.
 
-> Các ví dụ hướng tới Java 17+, Spring Data Couchbase hiện đại (5.x/6.x) và Couchbase Java SDK 3.x. Những điểm liên quan tên field, macro `@Query` và API cụ thể phải được đối chiếu trên phiên bản ứng dụng thực tế. Không giả định một đoạn SQL++ tự viết được converter của Spring Data sửa tên trường giúp.
+> Examples target Java 17+, modern Spring Data Couchbase (5.x/6.x), and Couchbase Java SDK 3.x. Details around field names, `@Query` macros, and specific APIs must be verified against your actual application version. Never assume Spring Data's converter automatically rewrites field names inside hand-written SQL++ strings.
 
-## 2. Mô hình dữ liệu dùng xuyên suốt
+## 2. Shared Data Model Used Throughout
 
-Giả sử bucket `shop`, scope `sales`, collection `orders` lưu đơn hàng. Entity có một số **tên thuộc tính Java khác tên khóa JSON** để dễ thấy ranh giới mapping:
+Suppose bucket `shop`, scope `sales`, collection `orders` stores orders. The entity purposefully gives several **Java properties different names from their JSON keys** to make mapping boundaries clear:
 
 ```java
 package com.example.orders;
@@ -51,7 +51,7 @@ public class OrderDocument {
     @Field("line_items")
     private List<LineItem> lineItems;
 
-    // Constructors, getters, setters được lược bỏ.
+    // Constructors, getters, and setters omitted.
 }
 
 class LineItem {
@@ -60,7 +60,7 @@ class LineItem {
 }
 ```
 
-Một document JSON:
+A JSON document:
 
 ```json
 {
@@ -77,48 +77,48 @@ Một document JSON:
 }
 ```
 
-Trong hệ thống thật, Spring Data còn có thể ghi type discriminator như `_class`; giá trị thực phụ thuộc converter, type alias và cấu hình mapping. **`@Id` biểu diễn document key**, không tự đồng nhất với một trường JSON tên `id`; trong SQL++ có thể truy cập key bằng `META(o).id`.
+In real systems, Spring Data may also store a type discriminator such as `_class`; the exact field and value depend on converter, type alias, and mapping settings. **`@Id` represents the document key**, not automatically a JSON field named `id`; in SQL++ the key can be accessed via `META(o).id`.
 
-### 2.1. Hợp đồng truy vấn chung
+### 2.1. Common Query Contract
 
-Ta cần lấy đơn theo các điều kiện:
+We want to retrieve orders matching these rules:
 
-- `tenantId` **bắt buộc**, lấy từ thông tin đăng nhập đáng tin cậy; không cho client tự chọn tenant.
-- `status` có thể cố định là PAID, hoặc là danh sách trạng thái cho phép.
-- `customerId`, `createdFromInclusive`, `createdBeforeExclusive` là bộ lọc tùy chọn.
-- Với truy vấn nâng cao, tìm **ít nhất một phần tử** trong `line_items` có `sku` và `quantity` cùng thỏa.
-- Dữ liệu trả về tối đa 20–100 dòng mỗi trang, sắp xếp theo `createdAtMillis` giảm dần với một khóa phụ duy nhất.
+- `tenantId` is **mandatory**, taken from trusted authentication metadata; clients may never pick their own tenant.
+- `status` may be fixed to PAID, or be a list of allowed statuses.
+- `customerId`, `createdFromInclusive`, and `createdBeforeExclusive` are optional filters.
+- For the advanced query, match **at least one element** in `line_items` satisfying both `sku` and `quantity`.
+- Return 20–100 rows per page, ordered by `createdAtMillis` descending with a unique tie-breaker key.
 
-Để so sánh công bằng, mỗi cách phải áp dụng cùng điều kiện phân quyền, cùng semantics cho `null`/bộ lọc vắng mặt, cùng kiểu giá trị và cùng thứ tự sort.
+To compare fairly, each approach must enforce the exact same authorization checks, identical semantics for `null`/omitted filters, matching value types, and identical sort ordering.
 
-## 3. Bức tranh tổng quan
+## 3. High-Level Comparison
 
-| Tiêu chí | Derived query | Repository `@Query` | `QueryCriteria` + Template | Java SDK |
+| Criterion | Derived Query | Repository `@Query` | `QueryCriteria` + Template | Java SDK |
 | --- | --- | --- | --- | --- |
-| **Độ ngắn với truy vấn cố định** | Rất ngắn | Ngắn đến vừa | Nhiều mã hơn | Nhiều mã nhất |
-| **Biến đổi tổ hợp điều kiện lúc chạy** | Kém thuận tiện; nhiều chữ ký | Câu SQL++ cố định, có thể dùng điều kiện tùy chọn | **Phù hợp** để thêm/bỏ từng điều kiện | **Linh hoạt tối đa**, tự chịu trách nhiệm |
-| **Truy vấn SQL++ nâng cao** | Giới hạn bởi quy tắc tên phương thức | Viết SQL++ tường minh | Tốt cho các toán tử DSL hỗ trợ | Mọi cú pháp server/SDK hỗ trợ |
-| **Mapping entity ↔ JSON** | Spring Data | Spring Data khi chọn đúng các trường cần dựng entity | Spring Data | **Không tự chạy qua Spring Data converter** |
-| **Đường dẫn `@Field`** | Dựa vào metadata property | SQL++ inline phải dùng tên lưu trữ | Kiểm chứng mapper/SQL++ được sinh | Tự dùng JSON key thực tế |
-| **Truyền giá trị an toàn** | Tham số repository | Placeholder `$1` hoặc `$name` | Criteria được converter xuất thành truy vấn | `QueryOptions.parameters(...)` |
-| **Sort, page, count** | `Pageable`, return type repository | Có thể dùng `Pageable`; không viết trùng clause | `Query.with(Pageable)`; đếm bằng query riêng | Viết `ORDER BY`, `LIMIT`, `OFFSET`/cursor và count riêng |
-| **Tính năng SDK đặc thù** | Không trực tiếp | Một phần | Qua fluent template | Toàn quyền với `QueryOptions`, metadata, SDK |
-| **Reactive** | Có API repository reactive phù hợp | Dùng repository reactive phù hợp | `ReactiveCouchbaseTemplate` | `cluster.reactive()` và API reactive |
-| **Chi phí bảo trì** | Tên phương thức dài khi tổ hợp phức tạp | Quản lý SQL++ inline | Quản lý factory criteria và unit/integration test | Quản lý toàn bộ SQL++, mapping kết quả và options |
+| **Conciseness for fixed queries** | Very concise | Concise to moderate | More boilerplate | Most boilerplate |
+| **Runtime filter combinations** | Awkward; explodes into many signatures | Fixed SQL++, can use optional toggles | **Well suited** for adding/omitting conditions | **Maximum flexibility**, full caller responsibility |
+| **Advanced SQL++ features** | Limited by method-name grammar | Explicit SQL++ | Good for DSL-supported operators | Any syntax supported by server/SDK |
+| **Entity ↔ JSON mapping** | Spring Data | Spring Data when selecting required entity fields | Spring Data | **Does not run through Spring Data converter** |
+| **`@Field` path handling** | Uses property metadata | Inline SQL++ must use stored names | Verify mapper/generated SQL++ | Uses actual JSON keys directly |
+| **Safe parameter binding** | Repository parameters | `$1` or `$name` placeholders | Criteria serialized into parameterized query | `QueryOptions.parameters(...)` |
+| **Sort, page, count** | `Pageable`, repository return types | Supports `Pageable`; avoid duplicate clauses | `Query.with(Pageable)`; separate count query | Explicit `ORDER BY`, `LIMIT`, `OFFSET`/cursor, and count |
+| **SDK-specific options** | Not directly | Partial | Via fluent template | Full control over `QueryOptions`, metadata, SDK |
+| **Reactive** | Dedicated reactive repository APIs | Dedicated reactive repository APIs | `ReactiveCouchbaseTemplate` | `cluster.reactive()` and reactive APIs |
+| **Maintenance cost** | Long method names as combinations grow | Maintaining inline SQL++ | Maintaining criteria factories and unit/integration tests | Maintaining raw SQL++, result mapping, and options |
 
-**Không có một cách luôn nhanh hơn ba cách còn lại.** Chúng đều có thể phát sinh SQL++ tới cùng Query Service. Hiệu năng phụ thuộc **SQL++ thực tế, index, kích thước dữ liệu, kế hoạch thực thi và scan consistency**, không chỉ tên API ở phía Java.
+**No single approach is universally faster than the other three.** All four can emit SQL++ to the same Query Service. Performance depends on **actual SQL++, indexes, data size, execution plans, and scan consistency**, not merely which Java API was invoked.
 
 ```mermaid
 flowchart LR
-    A["HTTP / service nhận bộ lọc"]
-    B1["Repository derived"]
-    B2["Repository @Query"]
+    A["HTTP / service receives filters"]
+    B1["Derived repository"]
+    B2["@Query repository"]
     B3["QueryCriteria + CouchbaseTemplate"]
     B4["Java SDK Cluster.query"]
     C["SQL++ Query Service + secondary indexes"]
-    D["Document JSON / result rows"]
+    D["JSON documents / result rows"]
     E["Spring Data converter"]
-    F["JsonObject / DTO tự mapping"]
+    F["JsonObject / custom DTO mapping"]
     A --> B1 & B2 & B3 & B4
     B1 & B2 & B3 --> C
     B4 --> C
@@ -127,11 +127,11 @@ flowchart LR
     D --> F
 ```
 
-Sơ đồ mô tả các đường **truy vấn dựa trên SQL++**. Trường hợp truy xuất bằng **document key đã biết** khác biệt: `repository.findById(id)`, `CouchbaseTemplate.findById(...)` hoặc SDK KV có thể đi trực tiếp qua Key/Value Service, không cần tạo truy vấn SQL++ và không phụ thuộc secondary index.
+The diagram illustrates **SQL++-based query paths**. Lookups by **known document key** behave differently: `repository.findById(id)`, `CouchbaseTemplate.findById(...)`, or SDK KV operations can hit the Key/Value Service directly without invoking SQL++ or needing secondary indexes.
 
-## 4. Cách 1 — Truy vấn dẫn xuất từ tên phương thức
+## 4. Approach 1 — Derived Queries from Method Names
 
-Spring Data phân tích tên phương thức, property và toán tử rồi tạo truy vấn phù hợp. Khai báo repository:
+Spring Data parses method names, properties, and operators to construct queries. Repository declaration:
 
 ```java
 package com.example.orders;
@@ -158,7 +158,7 @@ public interface OrderRepository
 }
 ```
 
-Ví dụ dùng với trang đầu:
+Example fetching the first page:
 
 ```java
 import org.springframework.data.domain.PageRequest;
@@ -172,25 +172,25 @@ var page = repository.findByTenantIdAndStatus(
                         Sort.Order.desc("orderNumber"))));
 ```
 
-**Lưu ý quan trọng:**
+**Important notes:**
 
-1. Tên phương thức dùng **property Java**: `TenantId`, `CustomerId`, `CreatedAtMillis`; không đặt tên phương thức theo alias JSON `tenant_id` hoặc `created_at_ms`.
-2. `Pageable` mang thông tin sort, giới hạn và vị trí trang. Trả về `Page` thường kéo theo công việc xác định tổng số phần tử; `Slice` có thể hợp lý hơn nếu chỉ cần biết còn trang tiếp theo.
-3. Nếu lọc theo một trong 20 tổ hợp của các trường tùy chọn, không nên cố tạo 20 phương thức dài và lặp lại logic.
-4. Có thể dùng những từ khóa diễn đạt `And`, `Or`, `Between`, `In`, `GreaterThanEqual`... nhưng **không giả định mọi SQL++ phức tạp** đều biểu diễn tốt bằng tên phương thức.
-5. Đảm bảo `orderNumber` là khóa phân biệt ổn định/duy nhất trong một tenant; nếu không, cần chọn khóa phụ khác để phân trang ổn định.
+1. Method names reference **Java properties**: `TenantId`, `CustomerId`, `CreatedAtMillis`; never name methods using JSON aliases like `tenant_id` or `created_at_ms`.
+2. `Pageable` carries sort, page limit, and offset. Returning `Page` usually triggers work to determine total element count; `Slice` may be more appropriate when you only need to know whether a next page exists.
+3. If filtering can hit any of 20 optional combinations, avoid declaring 20 verbose methods that duplicate logic.
+4. Keywords like `And`, `Or`, `Between`, `In`, and `GreaterThanEqual` are available, yet **never assume every complex SQL++ expression** maps cleanly to a method name.
+5. Ensure `orderNumber` is a stable, unique discriminator within a tenant; otherwise pick another secondary sort key for deterministic pagination.
 
-### 4.1. Ưu điểm và giới hạn
+### 4.1. Strengths and Limitations
 
-**Nên dùng khi:** điều kiện ngắn, ít thay đổi và mô tả trực tiếp bằng property, ví dụ “lấy tất cả đơn PAID của tenant T”.
+**Use when:** conditions are short, rarely change, and map directly to properties—for example, "get all PAID orders for tenant T."
 
-**Không nên ép dùng khi:** người dùng được chọn nhiều bộ lọc tùy chọn, câu truy vấn cần `ANY ... SATISFIES`, truy vấn có aggregation phức tạp, JOIN hoặc thao tác đặc thù của Query Service. Tên phương thức quá dài khó đọc, khó bảo trì và che khuất ý định SQL++.
+**Do not force it when:** users select arbitrary combinations of optional filters, queries require `ANY ... SATISFIES`, queries need complex aggregations, JOINs, or Query Service-specific features. Overly long method names become hard to read, hard to maintain, and obscure SQL++ intent.
 
-### 4.2. Derived query không phải KV
+### 4.2. Derived Queries Are Not KV Operations
 
-`findByTenantIdAndStatus(...)` thường là truy vấn SQL++ vì nó không biết document key chính xác. Nó cần **secondary index phù hợp**.
+`findByTenantIdAndStatus(...)` normally executes as a SQL++ query because it does not know exact document keys. It requires a **suitable secondary index**.
 
-Ngược lại:
+By contrast:
 
 ```java
 OrderDocument order = repository
@@ -198,13 +198,13 @@ OrderDocument order = repository
         .orElseThrow();
 ```
 
-Đây là truy cập theo document key và thường đi qua KV. Không nên dựng một derived query `findByIdAndStatus(...)` chỉ để tái kiểm tra một document nếu logic phù hợp hơn là KV + kiểm tra phạm vi trong ứng dụng; việc kiểm tra tenant sau khi đọc phải bảo đảm **không làm lộ dữ liệu** và đúng hợp đồng phân quyền.
+This looks up by document key and typically goes over KV. Do not invent a derived query like `findByIdAndStatus(...)` just to re-check a document when KV + application-level scope checking is cleaner; ensure any post-read tenant check **never leaks data** and respects the authorization contract.
 
-## 5. Cách 2 — `@Query` với SQL++ cố định trên repository
+## 5. Approach 2 — `@Query` with Fixed SQL++ on Repositories
 
-Spring Data Couchbase hỗ trợ `org.springframework.data.couchbase.repository.Query`. Annotation này cho phép cung cấp câu SQL++ trong phương thức repository; Spring Data thực thi với tham số và chuyển kết quả thành kiểu trả về được khai báo.
+Spring Data Couchbase provides `org.springframework.data.couchbase.repository.Query`. This annotation lets you supply a SQL++ statement on a repository method; Spring Data executes it with parameters and maps results to the declared return type.
 
-### 5.1. Một câu query đầy đủ để dựng entity
+### 5.1. A Complete Query for Entity Hydration
 
 ```java
 package com.example.orders;
@@ -227,18 +227,18 @@ public interface OrderSqlRepository
 }
 ```
 
-Hai macro SpEL có ý nghĩa riêng:
+The two SpEL macros serve distinct purposes:
 
-- `#{#n1ql.selectEntity}` tạo phần `SELECT ... FROM ...` chứa các trường cần thiết để converter **dựng lại entity**, bao gồm metadata về document key/CAS khi phù hợp.
-- `#{#n1ql.filter}` thêm điều kiện phân biệt loại entity của Spring Data, tránh lẫn document được các repository/entity khác quản lý trong cùng keyspace.
+- `#{#n1ql.selectEntity}` generates the `SELECT ... FROM ...` projection containing fields required by the converter to **reconstruct the entity**, including document key/CAS metadata where applicable.
+- `#{#n1ql.filter}` appends Spring Data's entity type-discriminator condition so documents managed by other entities/repositories in the same keyspace do not leak in.
 
-**`#{#n1ql.filter}` không phải cơ chế phân quyền tenant.** Nó không thay thế `AND tenant_id = $tenantId` xuất phát từ ngữ cảnh xác thực. Hai điều kiện phục vụ hai mục đích khác nhau.
+**`#{#n1ql.filter}` is not a tenant authorization mechanism.** It never replaces `AND tenant_id = $tenantId` sourced from the authentication context. The two predicates serve completely different purposes.
 
-Tên `tenant_id` ở câu SQL++ là **tên field JSON thực tế**; nếu chỉ viết `tenantId`, converter sẽ không tự sửa mọi chuỗi SQL++ thủ công. Các macro `#n1ql.bucket`, `#n1ql.scope`, `#n1ql.collection` cũng có thể dùng khi cần tự dựng phần FROM, nhưng với truy vấn entity thông thường nên ưu tiên `selectEntity`.
+`tenant_id` in the SQL++ string is the **actual JSON field name**; writing `tenantId` instead will not be rewritten by the converter inside manual SQL++ strings. Macros like `#n1ql.bucket`, `#n1ql.scope`, and `#n1ql.collection` are also available when manually constructing `FROM`, though `selectEntity` is preferred for standard entity queries.
 
-### 5.2. Tham số vị trí và tham số tên
+### 5.2. Positional vs. Named Parameters
 
-Ví dụ ở trên dùng **named parameter** `$tenantId`, `$status` được ánh xạ bằng `@Param`. Cũng có thể dùng **positional parameter** `$1`, `$2`:
+The example above uses **named parameters** `$tenantId` and `$status` bound via `@Param`. You can also use **positional parameters** `$1` and `$2`:
 
 ```java
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} " +
@@ -247,18 +247,18 @@ List<OrderDocument> findWithPositionalParams(
         String tenantId, String status);
 ```
 
-Không trộn lẫn hai phong cách placeholder trong cùng một câu `@Query`. `@Param` rõ nghĩa và tránh lệ thuộc vào việc lưu tên tham số của compiler. Các giá trị phải được bind; không dùng nối chuỗi với input:
+Do not mix both placeholder styles within the same `@Query`. `@Param` is clearer and avoids depending on compiler parameter-name retention. Values must always be bound; never concatenate inputs:
 
 ```java
-// KHÔNG LÀM: tạo SQL++ bằng ghép giá trị trực tiếp.
+// DO NOT DO THIS: building SQL++ via direct value concatenation.
 String unsafe = "WHERE status = '" + requestedStatus + "'";
 ```
 
-Điểm cần phân biệt: `@Query` phía **repository** có placeholder `$1`, `$name` và macro SpEL. API `Cluster.query(...)` phía **SDK** lại dùng `QueryOptions.parameters(...)`. Hai API không tự chia sẻ logic binding với nhau.
+Note the distinction: **repository** `@Query` uses `$1`, `$name` placeholders and SpEL macros, whereas **SDK** `Cluster.query(...)` uses `QueryOptions.parameters(...)`. The two APIs do not share binding logic.
 
-### 5.3. `@Query` thể hiện điều kiện mảng tốt hơn tên phương thức
+### 5.3. `@Query` Expresses Array Predicates Better Than Method Names
 
-Ví dụ “có ít nhất một dòng hàng với SKU và số lượng cùng thỏa”:
+Example: "at least one line item satisfies both SKU and minimum quantity":
 
 ```java
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} " +
@@ -271,11 +271,11 @@ List<OrderDocument> findContainingItem(
         @Param("minQuantity") int minQuantity);
 ```
 
-Đoạn `ANY` đảm bảo **hai phép kiểm tra áp dụng trên cùng một phần tử `li`**. Nếu thay bằng hai mệnh đề `ANY` độc lập, một dòng chứa SKU đúng và một dòng khác có quantity đủ lớn có thể làm đơn bị tính nhầm là khớp.
+The `ANY` clause ensures **both checks evaluate on the same element `li`**. Replacing it with two separate `ANY` clauses would wrongly match orders where one item has the SKU and a different item has the quantity.
 
-### 5.4. `Pageable` với inline query
+### 5.4. `Pageable` with Inline Queries
 
-Tài liệu Spring Data Couchbase cho phép tham số `Pageable`/`Sort` trong repository. Khi dùng với `@Query` inline, **đừng viết sẵn `ORDER BY`, `LIMIT`, `OFFSET` trong câu inline**, rồi lại truyền `Pageable`: framework còn bổ sung các clause đó và server có thể từ chối câu truy vấn có mệnh đề trùng.
+Spring Data Couchbase supports `Pageable`/`Sort` parameters on repository methods. When using an inline `@Query`, **do not hardcode `ORDER BY`, `LIMIT`, or `OFFSET` inside the inline string** while also passing `Pageable`: the framework appends those clauses itself, and the server can reject duplicate clauses.
 
 ```java
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} " +
@@ -286,19 +286,19 @@ Page<OrderDocument> findStatusPageSql(
         Pageable pageable);
 ```
 
-Đây là một truy vấn **về cơ bản cố định**. Nếu muốn bỏ qua điều kiện status khi không truyền, có thể viết SQL++ kiểu `($status IS NULL OR status = $status)`; tuy nhiên cách này cần thiết kế rõ semantics `NULL` và đánh giá khả năng dùng index. Với nhiều bộ lọc, `QueryCriteria` hoặc SDK với các mảnh điều kiện có kiểm soát thường dễ tối ưu hơn.
+This remains a **fundamentally fixed query**. To skip the status condition when omitted, you could write `($status IS NULL OR status = $status)`, though that requires clear `NULL` semantics and index-usage evaluation. For many optional filters, `QueryCriteria` or SDK queries built from controlled fragments are usually easier to optimize.
 
-### 5.5. Điểm mạnh và giới hạn của `@Query`
+### 5.5. Strengths and Limitations of `@Query`
 
-**Nên dùng khi:** SQL++ có cấu trúc phức tạp nhưng ổn định, chẳng hạn truy vấn mảng, một phép tổng hợp/điều kiện đặc thù, hoặc muốn giữ thao tác trong repository.
+**Use when:** SQL++ has a complex yet fixed structure—such as array predicates, specialized aggregations/conditions, or when keeping queries inside repositories is desirable.
 
-**Cần cẩn trọng khi:** trả entity từ truy vấn projection không chứa các trường metadata cần thiết, viết nhầm tên JSON, bỏ macro `#n1ql.filter`, trộn placeholder, ghép input thô thành identifier, hoặc muốn biến câu SQL++ cố định thành hàng trăm tổ hợp điều kiện tùy chọn.
+**Be careful when:** returning entities from projections missing required metadata fields, mistyping JSON field names, omitting `#n1ql.filter`, mixing placeholder styles, concatenating raw input as identifiers, or trying to stretch a fixed SQL++ statement across hundreds of optional filter combinations.
 
-## 6. Cách 3 — `QueryCriteria` và `CouchbaseTemplate`
+## 6. Approach 3 — `QueryCriteria` and `CouchbaseTemplate`
 
-Khi client có thể gửi hoặc không gửi từng trường, một factory dựng điều kiện lúc chạy thường phù hợp hơn nhiều phương thức derived hoặc một câu `@Query` dài với nhiều nhánh vô hiệu hóa.
+When clients may supply or omit individual fields arbitrarily, a factory building criteria at runtime is generally far cleaner than dozens of derived methods or a sprawling `@Query` with toggleable predicates.
 
-### 6.1. DTO bộ lọc
+### 6.1. Filter DTO
 
 ```java
 import java.math.BigDecimal;
@@ -317,9 +317,9 @@ public record OrderFilter(
 }
 ```
 
-Trong hợp đồng này, `null` là **không lọc**, còn `statuses=[]` bị coi là không hợp lệ. Một `record` có `Set` được copy sẽ tránh người gọi sửa dữ liệu bộ lọc trong lúc service đang dựng truy vấn.
+Under this contract, `null` means **do not filter**, while `statuses=[]` is rejected as invalid. Copying the `Set` inside the `record` prevents callers from mutating filter state while the service builds queries.
 
-### 6.2. Tạo query mới từ từng điều kiện hiện diện
+### 6.2. Building a Fresh Query from Present Conditions
 
 ```java
 import java.math.BigDecimal;
@@ -350,7 +350,7 @@ public class OrderCriteriaSearch {
 
         if (page < 0 || size < 1 || size > 100
                 || (long) page * size > 10_000L) {
-            throw new IllegalArgumentException("page/size không hợp lệ");
+            throw new IllegalArgumentException("Invalid page/size");
         }
 
         Query query = newFilterQuery(trustedTenantId, filter);
@@ -365,7 +365,7 @@ public class OrderCriteriaSearch {
 
     public long count(
             String trustedTenantId, OrderFilter filter) {
-        // Query riêng, không có skip/limit/sort của truy vấn dữ liệu.
+        // Fresh query without the data query's skip/limit/sort.
         return template.findByQuery(OrderDocument.class)
                 .matching(newFilterQuery(trustedTenantId, filter))
                 .count();
@@ -375,12 +375,12 @@ public class OrderCriteriaSearch {
             String tenantId, OrderFilter filter) {
 
         if (tenantId == null || tenantId.isBlank() || filter == null) {
-            throw new IllegalArgumentException("Tenant/filter không hợp lệ");
+            throw new IllegalArgumentException("Invalid tenant/filter");
         }
         if (filter.fromInclusive() != null
                 && filter.beforeExclusive() != null
                 && filter.fromInclusive() >= filter.beforeExclusive()) {
-            throw new IllegalArgumentException("Khoảng thời gian không hợp lệ");
+            throw new IllegalArgumentException("Invalid time range");
         }
 
         Query query = Query.query(
@@ -395,7 +395,7 @@ public class OrderCriteriaSearch {
         if (filter.statuses() != null) {
             if (filter.statuses().isEmpty()
                     || !ALLOWED_STATUSES.containsAll(filter.statuses())) {
-                throw new IllegalArgumentException("Status không hợp lệ");
+                throw new IllegalArgumentException("Invalid status");
             }
             query.addCriteria(QueryCriteria.where("status")
                     .in(filter.statuses().toArray(new String[0])));
@@ -403,7 +403,7 @@ public class OrderCriteriaSearch {
 
         if (filter.minTotal() != null) {
             if (filter.minTotal().compareTo(BigDecimal.ZERO) < 0) {
-                throw new IllegalArgumentException("minTotal phải >= 0");
+                throw new IllegalArgumentException("minTotal must be >= 0");
             }
             query.addCriteria(QueryCriteria.where("total")
                     .gte(filter.minTotal()));
@@ -423,19 +423,19 @@ public class OrderCriteriaSearch {
 }
 ```
 
-Ở ví dụ này, `tenantId`, `customerId`, `createdAtMillis` trong `QueryCriteria.where(...)` là **property Java** để diễn đạt tiêu chí ở tầng Spring Data. Vì entity có `@Field` alias, cần **xác minh câu SQL++ cuối cùng được sinh** bởi API và phiên bản thực tế có dùng `tenant_id`, `customer_id`, `created_at_ms` đúng như JSON. Không mặc định mọi biến thể DSL tự biến mọi chuỗi path thành tên lưu trữ.
+In this example, `tenantId`, `customerId`, and `createdAtMillis` passed to `QueryCriteria.where(...)` are **Java property names** expressing criteria at the Spring Data layer. Because the entity uses `@Field` aliases, **verify the final SQL++ generated** by your active API and version to ensure it emits `tenant_id`, `customer_id`, and `created_at_ms` matching the JSON. Never assume every DSL variant automatically translates every string path to its stored name.
 
-### 6.3. Ưu điểm và giới hạn
+### 6.3. Strengths and Limitations
 
-**Nên dùng khi:** tổ hợp bộ lọc tùy chọn là vấn đề chính; ứng dụng muốn tận dụng converter, mapping entity, `CouchbaseTemplate`, sắp xếp và phân trang theo `Pageable`.
+**Use when:** optional filter combinations are the primary concern and you want to leverage converters, entity mapping, `CouchbaseTemplate`, sorting, and `Pageable` pagination.
 
-**Phải kiểm tra khi:** nhóm `AND`/`OR` lồng sâu; biểu thức mảng/array index đặc biệt; điều kiện phụ thuộc biểu thức SQL++ của server; tên field được đổi bằng `@Field`; hoặc một API mới chỉ xuất hiện từ một phiên bản Spring Data nhất định.
+**Verify carefully when:** deeply nesting `AND`/`OR` groups; writing specialized array/array-index expressions; depending on server-specific SQL++ functions; renaming fields with `@Field`; or relying on newer APIs introduced in specific Spring Data releases.
 
-Quan trọng: **đừng giữ một `Query` hay chuỗi `QueryCriteria` đang được sửa đổi trong field singleton** rồi tái sử dụng cho các request. Chỉ tái sử dụng factory `newFilterQuery`, tạo đối tượng mới mỗi lần. Không tái sử dụng query đã thêm `Pageable` để đi đếm.
+Crucial rule: **never store a mutable `Query` or `QueryCriteria` chain in a singleton field** and reuse it across requests. Reuse only the `newFilterQuery` factory, creating fresh objects each time. Never reuse a query carrying `Pageable` for counting.
 
-### 6.4. Kiểm soát consistency
+### 6.4. Controlling Consistency
 
-Với truy vấn SQL++ cần chờ chỉ mục bắt kịp các mutation đã xác nhận trước lúc query bắt đầu, có thể cân nhắc fluent API:
+For SQL++ queries that must wait for indexes to catch up with mutations acknowledged prior to query start, consider the fluent API:
 
 ```java
 import com.couchbase.client.java.query.QueryScanConsistency;
@@ -449,15 +449,15 @@ List<OrderDocument> orders = template
         .all();
 ```
 
-`REQUEST_PLUS` có thể tăng độ trễ. Nó **không** khiến hai lần gọi `search()` và `count()` ở các thời điểm khác nhau trở thành một snapshot. Chọn mức consistency theo yêu cầu nghiệp vụ thay vì áp dụng mặc định cho mọi request.
+`REQUEST_PLUS` can add latency. It **does not** turn separate `search()` and `count()` calls at different instants into a single snapshot. Choose consistency per business requirement rather than enabling it globally for every request.
 
-## 7. Cách 4 — Gọi trực tiếp Couchbase Java SDK
+## 7. Approach 4 — Calling the Couchbase Java SDK Directly
 
-Khi muốn kiểm soát cấu trúc SQL++ nâng cao, tên field, tham số Query Service, result metadata, prepared query hoặc truy vấn vượt giới hạn một repository, SDK cho phép đi thẳng xuống cơ sở dữ liệu.
+When you need full control over advanced SQL++ structures, exact field names, Query Service options, result metadata, prepared queries, or queries beyond repository limits, the SDK lets you talk directly to the database.
 
-Với Couchbase Java SDK 3.x, một câu SQL++ điển hình được thực thi qua `Cluster.query(statement, options)`. Kết quả là `QueryResult`; `rowsAsObject()` trả các `JsonObject` theo hình dạng phần `SELECT`.
+In Couchbase Java SDK 3.x, a typical SQL++ statement runs via `Cluster.query(statement, options)`. It returns a `QueryResult`; `rowsAsObject()` yields `JsonObject` rows shaped by the `SELECT` clause.
 
-### 7.1. Truy vấn tham số hóa với điều kiện mảng
+### 7.1. Parameterized Query with Array Conditions
 
 ```java
 import java.util.List;
@@ -479,13 +479,13 @@ public final class OrderSdkSearch {
             int limit) {
 
         if (trustedTenantId == null || trustedTenantId.isBlank()) {
-            throw new IllegalArgumentException("Thiếu tenant đã xác thực");
+            throw new IllegalArgumentException("Missing authenticated tenant");
         }
         if (sku == null || sku.isBlank()) {
-            throw new IllegalArgumentException("Thiếu SKU");
+            throw new IllegalArgumentException("Missing SKU");
         }
         if (minQuantity < 1 || limit < 1 || limit > 100) {
-            throw new IllegalArgumentException("Số lượng/limit không hợp lệ");
+            throw new IllegalArgumentException("Invalid quantity/limit");
         }
 
         String sql = """
@@ -519,42 +519,42 @@ public final class OrderSdkSearch {
 }
 ```
 
-Đây là một **truy vấn SQL++ trực tiếp**, không chạy thông qua Spring Data converter. Vì thế:
+This is a **direct SQL++ query** that bypasses Spring Data's converter. Accordingly:
 
-- `o.tenant_id`, `o.line_items`, `o.created_at_ms` là **tên field trong JSON**, không phải tên thuộc tính Java.
-- `$tenantId`, `$sku`, `$minQuantity` và `$limit` được truyền qua `QueryOptions.parameters(JsonObject)`, không nối vào `String sql`.
-- `SELECT` quyết định cấu trúc kết quả; `JsonObject` chứa `documentId`, `orderNumber`, `status` và `createdAtMillis`, **không phải một instance `OrderDocument`**.
-- Query không tự thêm `#{#n1ql.filter}` của repository. Nếu nhiều entity type dùng chung collection, cần đưa chính sách lọc loại document phù hợp với schema/type alias thực tế.
-- `readonly(true)` thể hiện ý định đọc; nó không thay thế quyền tài khoản Couchbase hoặc kiểm soát tenant.
-- Mã này giả định `Cluster` được cấu hình/inject bởi Spring hoặc thành phần quản lý vòng đời. Không tạo `Cluster.connect(...)` mới cho từng HTTP request.
+- `o.tenant_id`, `o.line_items`, and `o.created_at_ms` are **JSON field names**, not Java property names.
+- `$tenantId`, `$sku`, `$minQuantity`, and `$limit` are passed through `QueryOptions.parameters(JsonObject)`, never concatenated into `String sql`.
+- `SELECT` defines the result shape; each `JsonObject` contains `documentId`, `orderNumber`, `status`, and `createdAtMillis`—**not an `OrderDocument` instance**.
+- The query does not automatically add repository `#{#n1ql.filter}`. If multiple entity types share a collection, include an explicit document-type filter matching your schema/type alias.
+- `readonly(true)` signals read-only intent; it does not replace Couchbase RBAC permissions or tenant checks.
+- This code assumes `Cluster` is configured and injected by Spring or a lifecycle manager. Never create a new `Cluster.connect(...)` per HTTP request.
 
-### 7.2. Nếu cần filter hoặc sort thay đổi
+### 7.2. Supporting Dynamic Filters or Sorting
 
-Các placeholder dùng để **bind giá trị**, không thể tùy tiện dùng thay cho mọi identifier hay từ khóa của SQL++. Không cho client gửi một câu SQL++ tự do hoặc tên field gắn thẳng vào `ORDER BY`.
+Placeholders **bind values**; they cannot arbitrarily substitute identifiers or SQL++ keywords. Never let clients send raw SQL++ snippets or unvalidated field names straight into `ORDER BY`.
 
 ```java
 String orderExpression = switch (requestedSortBy) {
     case "date"   -> "o.created_at_ms";
     case "number" -> "o.order_number";
-    default -> throw new IllegalArgumentException("Trường sort không được hỗ trợ");
+    default -> throw new IllegalArgumentException("Unsupported sort field");
 };
 
 String direction = switch (requestedDirection) {
     case "asc"  -> "ASC";
     case "desc" -> "DESC";
-    default -> throw new IllegalArgumentException("Hướng sort không hợp lệ");
+    default -> throw new IllegalArgumentException("Invalid sort direction");
 };
 
-// Chỉ nối biểu thức/hướng đã lấy từ whitelist do server định nghĩa.
+// Only append expressions/directions drawn from a server-defined allowlist.
 String orderClause = " ORDER BY " + orderExpression + " " + direction
         + ", META(o).id DESC";
 ```
 
-Nếu thêm nhiều bộ lọc tùy chọn, hãy tạo các đoạn `WHERE` từ cấu trúc/tên field **được whitelist**, nhóm `AND`/`OR` có ngoặc, rồi bind toàn bộ giá trị. Hệ thống không nên chấp nhận `requestedSortBy` như một đoạn SQL++ hay lấy tên tenant/collection trực tiếp từ request để ghép câu query.
+When adding multiple optional filters, assemble `WHERE` clauses from **allowlisted** field structures/names, wrap `AND`/`OR` groups in parentheses, and bind all values. Never accept `requestedSortBy` as raw SQL++ or splice request-supplied tenant/collection names into the query.
 
-### 7.3. Khác biệt giữa Query Service và KV API của SDK
+### 7.3. Query Service vs. SDK KV API
 
-SDK còn hỗ trợ truy cập document bằng key:
+The SDK also supports direct lookups by document key:
 
 ```java
 import com.couchbase.client.java.Collection;
@@ -568,100 +568,100 @@ GetResult result = orders.get("order::2026::0042");
 JsonObject storedBody = result.contentAsObject();
 ```
 
-Đây là **KV Get** theo document key; khác với `Cluster.query(...)` qua Query Service, nó không đòi hỏi secondary index. Tuy nhiên, nếu key có thể truy cập nhiều tenant, tầng ứng dụng vẫn cần kiểm tra quyền sử dụng document; biết key không tự đồng nghĩa được phép đọc.
+This is a **KV Get** by document key; unlike `Cluster.query(...)` via Query Service, it requires no secondary index. However, if keys can span tenants, the application layer must still enforce document ownership—knowing a key does not automatically authorize reading it.
 
-### 7.4. Khi nào nên xuống SDK?
+### 7.4. When Should You Drop Down to the SDK?
 
-**Nên cân nhắc SDK khi:**
+**Consider the SDK when:**
 
-- Cần SQL++ có `JOIN`, `UNNEST`, aggregation, subquery, array predicate hoặc các cấu trúc khó biểu diễn rõ ràng bằng DSL hiện có.
-- Cần query metadata, một `QueryOptions` đặc thù, định dạng kết quả JSON/projection tùy chỉnh, hoặc muốn kiểm soát đầy đủ cách sinh statement.
-- Một phần ứng dụng có truy vấn vượt khả năng/giới hạn được kiểm chứng của repository và template.
-- Cần API KV, sub-document, durability, CAS hoặc transaction của SDK một cách tường minh.
+- You need SQL++ with `JOIN`, `UNNEST`, aggregations, subqueries, array predicates, or constructs awkward to express cleanly with existing DSLs.
+- You need query metadata, specialized `QueryOptions`, custom JSON/projection shapes, or full control over statement construction.
+- Part of the application requires queries beyond the verified capabilities or limits of repositories and templates.
+- You explicitly need SDK KV, sub-document, durability, CAS, or transaction APIs.
 
-**Chi phí đi kèm:** tự quản lý khóa JSON, discriminator, mapping về DTO, tên bucket/scope/collection, giới hạn kết quả, quyền tenant, xử lý ngoại lệ SDK và bộ kiểm thử SQL++. Các ngoại lệ trực tiếp của SDK cũng không nhất thiết được dịch sang hệ thống `DataAccessException` như trong Spring Data.
+**Associated costs:** managing JSON keys, discriminators, DTO mapping, bucket/scope/collection names, result limits, tenant authorization, SDK exception handling, and SQL++ test suites yourself. Direct SDK exceptions are also not automatically translated into Spring Data's `DataAccessException` hierarchy.
 
-## 8. Chọn API theo yêu cầu thực tế
+## 8. Choosing an API Based on Real Requirements
 
-| Tình huống | Khuyến nghị đầu tiên | Lý do |
+| Scenario | First Recommendation | Rationale |
 | --- | --- | --- |
-| Lấy đơn PAID theo tenant, ít biến thể | **Derived query** | Rất ngắn, rõ nghĩa, có type/property checking theo tên phương thức |
-| Một truy vấn SQL++ ổn định có `ANY` trên dòng hàng | **`@Query`** hoặc SDK | Repository vẫn chuyển entity; SQL++ biểu diễn điều kiện same-element rõ |
-| Trang quản trị có 6 bộ lọc tùy chọn và pagination | **`QueryCriteria` + Template** | Chỉ tạo những điều kiện có mặt; dễ dùng một factory cho list và count |
-| Dashboard có aggregate/UNNEST/JOIN đặc thù | **SDK SQL++** hoặc `@Query` phù hợp với projection | Kiểm soát câu query và cấu trúc output |
-| Truy cập chính xác document key | **Repository `findById`** / Template KV / SDK KV | Tránh Query Service và secondary index không cần thiết |
-| Cần kết quả `OrderDocument` từ Spring converter | **Repository/Template** | Ít mã chuyển JSON thủ công |
-| Cần điều khiển query options/metadata chuyên biệt | **SDK** | Truy cập trực tiếp `QueryOptions`, `QueryResult` |
-| Cần khả năng reactive | **API reactive thực sự được hỗ trợ** | Không ép code blocking vào luồng reactive |
+| Fetch PAID orders by tenant, few variants | **Derived query** | Very concise, expressive, method-name property checks |
+| Stable SQL++ query with `ANY` on line items | **`@Query`** or SDK | Repository still maps entities; SQL++ expresses same-element check cleanly |
+| Admin screen with 6 optional filters and pagination | **`QueryCriteria` + Template** | Adds only present predicates; easy to share one factory for list and count |
+| Dashboard with custom aggregations/`UNNEST`/`JOIN` | **SDK SQL++** or `@Query` with projection | Full control over query and output shape |
+| Exact lookup by document key | **Repository `findById`** / Template KV / SDK KV | Avoids unnecessary Query Service and secondary index hops |
+| Need `OrderDocument` mapped by Spring converter | **Repository/Template** | Minimal manual JSON mapping code |
+| Need fine-grained query options/metadata | **SDK** | Direct access to `QueryOptions` and `QueryResult` |
+| Need reactive execution | **Verified native reactive APIs** | Never force blocking code onto a reactive pipeline |
 
-Một cách ra quyết định nhanh:
+Quick decision flow:
 
 ```mermaid
 flowchart TD
-    A["Đã biết document key chính xác?"]
-    A -->|Có| KV["Repository/Template/SDK KV"]
-    A -->|Không| B["Truy vấn cố định, đơn giản?"]
-    B -->|Có| D["Derived query"]
-    B -->|Không| C["SQL++ ổn định, trả entity?"]
-    C -->|Có| E["@Query"]
-    C -->|Không| F["Chủ yếu là tổ hợp filter tùy chọn?"]
-    F -->|Có| G["QueryCriteria + Template"]
-    F -->|Không| H["SDK SQL++ / API chuyên biệt"]
+    A["Exact document key already known?"]
+    A -->|Yes| KV["Repository/Template/SDK KV"]
+    A -->|No| B["Fixed, simple query?"]
+    B -->|Yes| D["Derived query"]
+    B -->|No| C["Stable SQL++, returning entities?"]
+    C -->|Yes| E["@Query"]
+    C -->|No| F["Mostly optional filter combinations?"]
+    F -->|Yes| G["QueryCriteria + Template"]
+    F -->|No| H["SDK SQL++ / specialized API"]
 ```
 
-Sơ đồ này là điểm bắt đầu, không phải quy tắc máy móc. Có thể sử dụng repository cho thao tác phổ biến, template cho màn hình tìm kiếm linh hoạt và SDK cho một truy vấn báo cáo đặc thù **trong cùng hệ thống**. Điều quan trọng là các đường truy cập có hợp đồng phân quyền và ngữ nghĩa dữ liệu thống nhất.
+This chart is a starting point, not a rigid rule. You can use repositories for common operations, templates for flexible search screens, and the SDK for specialized reporting queries **within the same system**. What matters is that every access path enforces a consistent authorization contract and data semantics.
 
-## 9. Bốn cách cùng phải tuân thủ những nguyên tắc nào?
+## 9. Principles All Four Approaches Must Respect
 
-### 9.1. Bảo vệ tenant và type discriminator
+### 9.1. Tenant Protection and Type Discriminators
 
-Đối với ứng dụng nhiều tenant, điều kiện `tenantId = trustedTenantId` cần được áp dụng **mọi lần truy vấn**. Nó phải lấy từ authentication/authorization context, không phải từ query string do client gửi.
+In multi-tenant applications, `tenantId = trustedTenantId` must be enforced on **every query**. It must come from the authentication/authorization context, never from a client-supplied query string.
 
 ```sql
--- Đúng: tenant áp dụng cho cả nhóm điều kiện tùy chọn.
+-- Correct: tenant applies across the entire optional condition group.
 WHERE tenant_id = $tenantId
   AND (status = "PAID" OR status = "SHIPPED")
 ```
 
 ```sql
--- Sai: nhánh SHIPPED có thể trả document của tenant khác.
+-- Wrong: the SHIPPED branch can return documents from other tenants.
 WHERE tenant_id = $tenantId AND status = "PAID"
    OR status = "SHIPPED"
 ```
 
-Derived query/Template có thể thêm điều kiện phân biệt entity qua converter; `@Query` nên dùng `#{#n1ql.filter}` khi phù hợp; SDK phải tự xác định có cần type filter hay không. **Không được nhầm type filter với tenant authorization.**
+Derived queries and templates can append entity discriminator conditions via converters; `@Query` should include `#{#n1ql.filter}` when appropriate; SDK queries must decide explicitly whether a type filter is needed. **Never confuse a type discriminator filter with tenant authorization.**
 
-### 9.2. Tên property Java, khóa JSON và document ID
+### 9.2. Java Property Names, JSON Keys, and Document IDs
 
-| Trường khái niệm | Trong derived/criteria | Trong SQL++ của `@Query`/SDK |
+| Concept | In Derived / Criteria | In `@Query` / SDK SQL++ |
 | --- | --- | --- |
 | Tenant | `tenantId` | `tenant_id` |
 | Customer | `customerId` | `customer_id` |
-| Thời gian | `createdAtMillis` | `created_at_ms` |
-| Mã đơn | `orderNumber` | `order_number` |
+| Timestamp | `createdAtMillis` | `created_at_ms` |
+| Order number | `orderNumber` | `order_number` |
 | Document key | `@Id`, `findById` | `META(o).id` |
 
-Khi đổi annotation `@Field`, phải rà soát mọi `@Query`, câu SQL++ SDK, chỉ mục và dữ liệu lịch sử; annotation không tự migrate document cũ.
+Whenever changing an `@Field` annotation, audit all `@Query` statements, SDK SQL++, indexes, and historical data; annotations do not migrate old documents automatically.
 
-### 9.3. `NULL`, `MISSING` và “không truyền filter”
+### 9.3. `NULL`, `MISSING`, and "Omitted Filter"
 
-Trong SQL++:
+In SQL++:
 
-- JSON có key `"customer_id": null` tương ứng với `NULL`.
-- Document thiếu key `customer_id` cho `MISSING`.
-- DTO `customerId == null` trong **hợp đồng API ví dụ** có nghĩa **không thêm điều kiện lọc customer**.
+- JSON containing `"customer_id": null` evaluates to `NULL`.
+- A document lacking the `customer_id` key evaluates to `MISSING`.
+- DTO `customerId == null` in the **example API contract** means **do not add a customer filter condition**.
 
-Ba ý nghĩa đó không thay thế cho nhau. Nếu nghiệp vụ yêu cầu tìm document có trường bị thiếu, cần truy vấn rõ `IS MISSING`. Nếu yêu cầu chỉ tìm `NULL`, dùng `IS NULL`. Không dùng `customer_id = NULL` như cách diễn đạt “bỏ qua điều kiện”.
+These three meanings are not interchangeable. If business rules require finding documents missing a field, query explicitly with `IS MISSING`. If searching specifically for `NULL`, use `IS NULL`. Never write `customer_id = NULL` to mean "skip this filter."
 
-### 9.4. Giới hạn trang và thứ tự toàn phần
+### 9.4. Page Limits and Total Ordering
 
-Mỗi API phải kiểm soát `page >= 0`, `1 <= size <= 100` và giới hạn offset sâu. Thứ tự `createdAtMillis DESC` đơn lẻ chưa đủ nếu nhiều đơn có cùng thời gian; thêm `orderNumber` hoặc document key làm khóa phụ ổn định và duy nhất.
+Every API must enforce `page >= 0`, `1 <= size <= 100`, and deep-offset caps. Ordering by `createdAtMillis DESC` alone is insufficient if multiple orders share a timestamp; append `orderNumber` or the document key as a stable, unique tie-breaker.
 
-Với dataset lớn hoặc request phân trang liên tục khi có ghi, cân nhắc **keyset/cursor pagination** thay cho offset. Cursor cần cố định cả sort lẫn filter; chuyển API từ Template sang SDK không tự giải quyết vấn đề trùng/thiếu bản ghi do dữ liệu thay đổi.
+For large datasets or continuous pagination under concurrent writes, consider **keyset/cursor pagination** instead of offsets. Cursors must lock down both sort order and filters; switching from Template to SDK does not fix duplicate or skipped rows caused by mutating data.
 
-### 9.5. Secondary index quyết định nhiều hơn tên API
+### 9.5. Secondary Indexes Matter More Than the API Name
 
-Với mẫu truy vấn lọc tenant + status rồi sort thời gian:
+For queries filtering tenant + status and sorting by timestamp:
 
 ```sql
 CREATE INDEX ix_orders_tenant_status_created
@@ -670,7 +670,7 @@ ON `shop`.`sales`.`orders`(
 );
 ```
 
-Với truy vấn `ANY li IN line_items SATISFIES li.sku = ... END`, có thể nghiên cứu **array index**:
+For `ANY li IN line_items SATISFIES li.sku = ... END`, evaluate an **array index**:
 
 ```sql
 CREATE INDEX ix_orders_tenant_item_sku
@@ -680,128 +680,128 @@ ON `shop`.`sales`.`orders`(
 );
 ```
 
-Các index trên là **điểm khởi đầu**; chúng không bảo đảm tối ưu cho mọi tổ hợp status, customer, quantity và sort. Với một câu SQL++ lấy từ bất cứ API nào, chạy `EXPLAIN` để kiểm tra index được chọn, index scan, fetch, sort và số item được xử lý. Tránh tạo index theo tên property Java `createdAtMillis` nếu JSON thực lưu `created_at_ms`.
+These indexes are **starting points**; they are not guaranteed optimal for every combination of status, customer, quantity, and sort. Take the SQL++ produced by whichever API you choose and run `EXPLAIN` to inspect selected indexes, index scans, fetches, sorts, and processed item counts. Avoid creating an index on Java property name `createdAtMillis` when JSON actually stores `created_at_ms`.
 
-### 9.6. TTL, CAS, giao dịch và scan consistency
+### 9.6. TTL, CAS, Transactions, and Scan Consistency
 
-| Khía cạnh | Ảnh hưởng khi truy vấn | Quyết định ứng dụng |
+| Aspect | Impact on Queries | Application Decision |
 | --- | --- | --- |
-| **TTL** | Document có thể hết hạn giữa hai trang hoặc giữa query list/count | Xác định UI chấp nhận tập dữ liệu động hay cần snapshot |
-| **CAS / `@Version`** | Bảo vệ ghi cập nhật cạnh tranh, **không** tạo snapshot cho các query | Dùng optimistic locking khi cập nhật; không thay thế kiểm soát đọc |
-| **Giao dịch** | Giới hạn nhất quán nằm trong phạm vi transaction | Không giữ transaction mở qua nhiều request người dùng để giả lập phân trang |
-| **Scan consistency** | SQL++ có thể đọc secondary index chưa bắt kịp mutation mới | Chọn `REQUEST_PLUS`/mutation-state khi nghiệp vụ yêu cầu và đo độ trễ |
-| **KV vs SQL++** | KV theo document key có đường đọc khác với Query Service | Ưu tiên `findById`/KV khi chỉ cần document key |
+| **TTL** | Documents can expire between pages or between list and count queries | Decide whether UI tolerates dynamic datasets or needs snapshots |
+| **CAS / `@Version`** | Guards concurrent writes, **does not** create read snapshots | Use optimistic locking on writes; do not treat it as read isolation |
+| **Transactions** | Consistency boundaries live inside the transaction | Never keep transactions open across multiple HTTP user requests to fake pagination |
+| **Scan consistency** | SQL++ may read secondary indexes lagging behind recent writes | Choose `REQUEST_PLUS`/mutation-state when needed and measure latency |
+| **KV vs. SQL++** | KV by document key follows a different read path from Query Service | Prefer `findById`/KV when only the document key is needed |
 
-Trong SDK có `QueryOptions.scanConsistency(QueryScanConsistency.REQUEST_PLUS)` và `QueryOptions.consistentWith(MutationState)`; trong Spring Data có lựa chọn scan consistency thích hợp theo API/version. Chọn đúng yêu cầu đọc-ngay-sau-ghi; không xem `REQUEST_PLUS` là cam kết snapshot xuyên nhiều HTTP request.
+The SDK offers `QueryOptions.scanConsistency(QueryScanConsistency.REQUEST_PLUS)` and `QueryOptions.consistentWith(MutationState)`; Spring Data offers corresponding scan consistency options per API/version. Match the exact read-after-write requirement rather than assuming `REQUEST_PLUS` gives a snapshot across multiple HTTP requests.
 
-### 9.7. Reactive và xử lý ngoại lệ
+### 9.7. Reactive and Exception Handling
 
-- **Repository reactive** và `ReactiveCouchbaseTemplate` thích hợp khi toàn pipeline là non-blocking và phiên bản Spring Data đang dùng hỗ trợ thao tác cần thiết.
-- SDK có API reactive như `cluster.reactive().query(...)`. Kết quả thường đi qua `Mono`/`Flux`, cần xử lý backpressure, lỗi và tài nguyên phù hợp.
-- Không dùng `.block()` trong request path reactive chỉ để gọi một repository blocking.
-- Spring Data cung cấp exception translation cho nhiều lỗi truy cập dữ liệu; SDK trực tiếp có hệ exception riêng. Khi trộn API, định nghĩa chiến lược phân loại lỗi, retry và metrics nhất quán.
+- **Reactive repositories** and `ReactiveCouchbaseTemplate` fit when the entire pipeline is non-blocking and your Spring Data version supports the required operations.
+- The SDK provides reactive APIs like `cluster.reactive().query(...)`, returning `Mono`/`Flux` streams that require proper backpressure, error, and resource handling.
+- Never call `.block()` on a reactive request path solely to invoke a blocking repository.
+- Spring Data translates many data-access errors into its exception hierarchy, whereas the SDK throws its own exceptions. When mixing APIs, establish consistent error categorization, retry policies, and metrics.
 
-## 10. Kiểm thử bốn cách với cùng dữ liệu
+## 10. Testing All Four Approaches on Identical Data
 
-Không thể so sánh chính xác nếu bốn đoạn code chạy trên tập dữ liệu khác nhau hoặc sử dụng các điều kiện khác nhau. Chuẩn bị fixture ít nhất hai tenant:
+You cannot compare fairly if the four implementations run against different datasets or different conditions. Seed a multi-tenant fixture with at least two tenants:
 
-| Document | Tenant | Status | Total | SKU/quantity | Kết quả với tenant store-01, status PAID |
+| Document | Tenant | Status | Total | SKU/Quantity | Expected for tenant store-01, status PAID |
 | --- | --- | --- | ---: | --- | --- |
-| A | store-01 | PAID | 450000 | SKU-42 × 2 | Có |
-| B | store-01 | PAID | 120000 | SKU-42 × 1 | Có |
-| C | store-01 | NEW | 900000 | SKU-42 × 5 | Không |
-| D | store-01 | SHIPPED | 500000 | SKU-09 × 3 | Không |
-| E | store-02 | PAID | 900000 | SKU-42 × 4 | **Không** |
+| A | store-01 | PAID | 450000 | SKU-42 × 2 | Yes |
+| B | store-01 | PAID | 120000 | SKU-42 × 1 | Yes |
+| C | store-01 | NEW | 900000 | SKU-42 × 5 | No |
+| D | store-01 | SHIPPED | 500000 | SKU-09 × 3 | No |
+| E | store-02 | PAID | 900000 | SKU-42 × 4 | **No** |
 
-**Kiểm thử tương đương:** dùng derived `findByTenantIdAndStatus`, repository `@Query`, `QueryCriteria` và SDK với bộ lọc tenant/store/status giống nhau. So sánh **tập document ID** (không chỉ số lượng) và thứ tự sau khi thêm `ORDER BY` giống nhau. Với truy vấn SKU + minQuantity, so sánh riêng `@Query` và SDK vì derived/criteria không nhất thiết biểu diễn cùng semantics một cách tự nhiên.
+**Equivalence test:** invoke derived `findByTenantIdAndStatus`, `@Query` repository, `QueryCriteria`, and SDK with identical tenant/store/status filters. Compare **sets of document IDs** (not merely counts) and exact ordering under identical `ORDER BY`. For SKU + minQuantity, compare `@Query` and SDK directly since derived/criteria approaches do not naturally express the same element-level semantics.
 
-### 10.1. Ma trận kiểm thử
+### 10.1. Test Matrix
 
-| Ca | Điều cần xác minh |
+| Case | What to Verify |
 | --- | --- |
-| Chỉ tenant, không có bộ lọc tùy chọn | Không trả record của tenant khác |
-| Status PAID | Kết quả A/B, không có C/D/E |
-| `minTotal=0` | Không bị xem nhầm thành “không truyền” |
-| `statuses=[]` và `statuses=null` | Tuân thủ hợp đồng đã chọn: rỗng bị từ chối, null là không lọc |
-| `fromInclusive = T` | Giữ document đúng bằng T |
-| `beforeExclusive = T` | Loại document đúng bằng T |
-| `line_items=[{SKU-42,1},{SKU-09,5}]` | Không khớp SKU-42 với minQty=2 nếu dùng cùng phần tử |
-| Field `customer_id` bị thiếu hoặc `null` | `MISSING` khác `NULL` và khác tham số filter vắng mặt |
-| Hai đơn cùng timestamp | Khóa sort phụ xác định thứ tự |
-| `Page` và `COUNT` | Count cùng điều kiện, không bị `LIMIT/OFFSET` của trang |
-| Dữ liệu được ghi rồi truy vấn tức thì | Mức scan consistency đáp ứng hợp đồng đã chọn |
-| `@Field("tenant_id")` | SQL++ thực dùng khóa `tenant_id`, không phải `tenantId` |
-| Query thiếu index phù hợp | `EXPLAIN` và metrics thể hiện chi phí, không quy lỗi cho “API chậm” |
+| Tenant only, no optional filters | Never returns records from other tenants |
+| Status PAID | Returns A and B, never C, D, or E |
+| `minTotal=0` | Not mistaken for "omitted" |
+| `statuses=[]` and `statuses=null` | Follows chosen contract: empty rejected, null unfiltered |
+| `fromInclusive = T` | Includes documents equal to T |
+| `beforeExclusive = T` | Excludes documents equal to T |
+| `line_items=[{SKU-42,1},{SKU-09,5}]` | Does not match SKU-42 with minQty=2 when checking same element |
+| `customer_id` missing or `null` | `MISSING` differs from `NULL` and from omitted filter parameter |
+| Two orders with same timestamp | Secondary sort key determines order |
+| `Page` and `COUNT` | Count shares identical filters without page `LIMIT/OFFSET` |
+| Write followed by immediate query | Scan consistency honors chosen contract |
+| `@Field("tenant_id")` | Actual SQL++ uses `tenant_id`, not `tenantId` |
+| Query lacking suitable index | `EXPLAIN` and metrics expose the cost rather than blaming a "slow API" |
 
-### 10.2. Đo công bằng
+### 10.2. Benchmarking Fairly
 
-1. Lấy **SQL++ thực tế** (và parameters đã ẩn dữ liệu nhạy cảm) của mỗi cách, không chỉ nhìn Java source.
-2. Chạy `EXPLAIN` cho mẫu SQL++ giống nhau và ghi tên index được chọn.
-3. Giữ cùng keyspace, số document, phân bố tenant/status, `LIMIT`, `ORDER BY` và scan consistency.
-4. Đo p50/p95/p99 latency qua nhiều lần gọi; không kết luận chỉ từ một lần chạy local khi cache còn lạnh.
-5. Phân biệt tổng thời gian end-to-end (bao gồm converter/JSON serialization/network) với thời gian Query Service được báo trong metrics.
-6. Kiểm soát độ lớn document và projection: `SELECT` nguyên entity có chi phí chuyển dữ liệu khác với chỉ chọn vài cột.
+1. Capture the **actual SQL++** (and redacted parameters) emitted by each approach rather than judging from Java code alone.
+2. Run `EXPLAIN` on equivalent SQL++ shapes and record the selected index name.
+3. Keep keyspace, document count, tenant/status distribution, `LIMIT`, `ORDER BY`, and scan consistency identical.
+4. Measure p50/p95/p99 latencies over multiple iterations; never draw conclusions from a single cold local run.
+5. Separate end-to-end duration (including converter/JSON serialization/network) from Query Service execution time reported in metrics.
+6. Control document size and projections: `SELECT`-ing whole entities has different payload cost than projecting a few columns.
 
-Nên log một request correlation ID/client context ID để đối chiếu ứng dụng với Query Service, nhưng **không log trực tiếp toàn bộ giá trị nhạy cảm** như tenant, customer hoặc dữ liệu thanh toán.
+Log a correlation ID / client context ID to correlate application calls with Query Service traces, while **never logging sensitive values directly** such as tenant IDs, customer IDs, or payment details.
 
-## 11. Các lỗi thường gặp và cách xử lý
+## 11. Common Mistakes and Fixes
 
-| Sai lầm | Tại sao sai | Cách khắc phục |
+| Mistake | Why It Is Wrong | Fix |
 | --- | --- | --- |
-| Gọi derived query cho mọi biến thể filter | Tên phương thức phình to, thiếu linh hoạt | Dùng criteria factory hoặc SDK/SQL++ rõ ràng |
-| Cho rằng `@Query` tự đổi `customerId` thành `customer_id` trong chuỗi | SQL++ inline chạy trên JSON field lưu trữ | Dùng đúng field thực và kiểm thử mapping |
-| Bỏ `#{#n1ql.filter}` khi trả entity | Có thể lẫn document type | Dùng macro được khuyến nghị, kiểm chứng discriminator |
-| Xem `#{#n1ql.filter}` là điều kiện tenant | Type filter khác authorization | Thêm tenant đáng tin cậy riêng |
-| Trộn `$1` và `$tenantId` trong một `@Query` | Bộ parser có các chế độ binding khác nhau | Chọn một phong cách và dùng `@Param` rõ |
-| Dùng SQL++ `@Query` có sẵn `LIMIT` rồi lại truyền `Pageable` | Có thể trùng clause làm malformed query | Để framework thêm sort/page một lần |
-| Tái sử dụng một `Query` mutable giữa các request | Rò criteria và phân trang | Tạo query mới cho mỗi lần thực thi |
-| Dùng SDK rồi cast `rowsAsObject()` sang `List<OrderDocument>` | Không qua Spring Data converter | Mapping DTO có kiểm soát hoặc dùng API Spring Data |
-| Ghép `sortBy` client trực tiếp vào SQL++ | Identifier/keyword không được bind như giá trị | Whitelist tên field và hướng sort |
-| Chạy Query Service theo ID chính xác | Tốn query/index không cần thiết | Dùng KV/`findById` |
-| So latency giữa hai API với SQL++ và index khác nhau | Kết luận không công bằng | Chuẩn hóa query/parameters và đo `EXPLAIN` |
+| Using derived queries for every filter variant | Method names bloat and lack flexibility | Use a criteria factory or explicit SDK/SQL++ |
+| Assuming `@Query` rewrites `customerId` to `customer_id` inside strings | Inline SQL++ targets stored JSON fields | Use actual stored names and test mapping |
+| Dropping `#{#n1ql.filter}` when returning entities | Different document types can mix together | Keep recommended macros and verify discriminators |
+| Treating `#{#n1ql.filter}` as tenant isolation | Type filtering is not authorization | Enforce trusted tenant predicate separately |
+| Mixing `$1` and `$tenantId` in one `@Query` | Parser binds positional and named modes differently | Pick one style and use `@Param` consistently |
+| Putting `LIMIT` in `@Query` SQL++ while passing `Pageable` | Duplicate clauses cause malformed queries | Let the framework append sort/page once |
+| Reusing a mutable `Query` across requests | Leaks criteria and pagination state | Allocate a fresh query per execution |
+| Calling SDK `rowsAsObject()` and casting to `List<OrderDocument>` | Bypasses Spring Data converters | Map explicitly to DTOs or use Spring Data APIs |
+| Concatenating client `sortBy` directly into SQL++ | Identifiers/keywords are not bound like values | Allowlist field names and sort directions |
+| Querying via Query Service for exact IDs | Unnecessary query and index overhead | Use KV / `findById` |
+| Comparing latencies across APIs with different SQL++ and indexes | Unfair comparison | Normalize queries/parameters and inspect `EXPLAIN` |
 
-## 12. Bài tập thực hành và đáp án gợi ý
+## 12. Practice Exercises and Suggested Answers
 
-**Bài 1 — Chọn API:** Nêu phương án phù hợp nhất cho từng nghiệp vụ:
+**Exercise 1 — Choosing the API:** Identify the best fit for each scenario:
 
-1. Lấy đơn theo tenant và trạng thái cố định.
-2. Màn hình có bảy bộ lọc tùy chọn, có phân trang.
-3. Tìm đơn có ít nhất một dòng hàng vừa đúng SKU vừa có số lượng từ 3.
-4. Đọc chính xác document theo ID đã biết.
+1. Fetch orders by tenant and fixed status.
+2. Screen with seven optional filters and pagination.
+3. Find orders with at least one line item matching both SKU and quantity >= 3.
+4. Read a document by exact known ID.
 
-**Đáp án gợi ý:** (1) derived query; (2) `QueryCriteria` + Template; (3) `@Query` hoặc SDK với `ANY ... SATISFIES`; (4) KV/`findById`.
+**Suggested answer:** (1) derived query; (2) `QueryCriteria` + Template; (3) `@Query` or SDK with `ANY ... SATISFIES`; (4) KV/`findById`.
 
-**Bài 2 — Tìm lỗi bảo mật:** Sửa câu sau để mọi nhánh đều giới hạn tenant:
+**Exercise 2 — Spotting a security flaw:** Fix this clause so every branch enforces tenant scope:
 
 ```sql
 WHERE tenant_id = $tenantId AND status = "PAID"
    OR status = "SHIPPED"
 ```
 
-**Đáp án:**
+**Answer:**
 
 ```sql
 WHERE tenant_id = $tenantId
   AND (status = "PAID" OR status = "SHIPPED")
 ```
 
-**Bài 3 — Mapping:** Entity có `@Field("created_at_ms") private Long createdAtMillis;`. Viết tên property cho derived method, đường dẫn SQL++ trong `@Query` và SDK. Vì sao không thể dùng trực tiếp cùng một chuỗi ở cả ba nơi?
+**Exercise 3 — Mapping:** An entity defines `@Field("created_at_ms") private Long createdAtMillis;`. Write the property segment for a derived method, and the SQL++ path for `@Query` and SDK. Why can't the exact same identifier string be used in all three places?
 
-**Đáp án:** derived sử dụng `CreatedAtMillis`; SQL++ inline và SDK dùng `created_at_ms`. Chúng hoạt động ở những tầng mapping khác nhau.
+**Answer:** derived queries use `CreatedAtMillis`; inline SQL++ and SDK use `created_at_ms`. They operate at different mapping layers.
 
-**Bài 4 — Count và phân trang:** Viết một `newFilterQuery(...)` trả `Query` mới cho mỗi lần gọi; dùng một query thêm `PageRequest` để đọc trang và một query khác để `count()`. Giải thích rủi ro nếu dùng cùng instance đã gắn `skip/limit`.
+**Exercise 4 — Count and pagination:** Write a `newFilterQuery(...)` returning a fresh `Query` per call; use one query with `PageRequest` to fetch the page and another to `count()`. Explain the risk of reusing the same instance carrying `skip/limit`.
 
-**Bài 5 — SDK:** Mở rộng `findOrdersContainingSku` để nhận `status` tùy chọn và `sortBy` trong danh sách cho phép. Dùng `JsonObject` để bind giá trị, không nối input thành SQL++ identifier.
+**Exercise 5 — SDK:** Extend `findOrdersContainingSku` to accept optional `status` and allowlisted `sortBy`. Use `JsonObject` to bind values and never concatenate input into SQL++ identifiers.
 
-**Bài 6 — Chọn index:** Với query `WHERE tenant_id = $tenantId AND status = $status ORDER BY created_at_ms DESC`, đề xuất index; chạy `EXPLAIN` và kiểm tra bước `Order`/index pushdown thay vì kết luận từ tên index.
+**Exercise 6 — Choosing indexes:** For `WHERE tenant_id = $tenantId AND status = $status ORDER BY created_at_ms DESC`, propose an index; run `EXPLAIN` and inspect `Order` / index pushdown rather than guessing from the index name.
 
-## 13. Tổng kết và tài liệu tham khảo
+## 13. Summary and References
 
-**Derived query** tốt nhất cho điều kiện ngắn, ổn định. **`@Query`** dùng khi cần SQL++ rõ ràng nhưng vẫn muốn kết quả qua repository và converter. **`QueryCriteria` + Template** giải quyết linh hoạt các tập bộ lọc tùy chọn, giúp dùng chung factory cho list/count. **Java SDK** cho quyền kiểm soát tối đa với SQL++, KV và query options, đổi lại phải tự kiểm soát tên field, kết quả và an toàn.
+**Derived queries** shine for short, stable conditions. **`@Query`** fits when explicit SQL++ is needed while still returning entities through repository converters. **`QueryCriteria` + Template** handles arbitrary combinations of optional filters cleanly while sharing a factory for list and count queries. The **Java SDK** provides maximum control over SQL++, KV, and query options, at the cost of managing field names, mapping, and safety manually.
 
-Tất cả cách dùng SQL++ đều phải có **tenant scope đúng, named/positional parameters hợp lệ, secondary index phù hợp, giới hạn kết quả và kiểm thử trên document thật**. Không chọn API theo cảm giác nhanh/chậm; đo truy vấn cuối cùng và đọc `EXPLAIN`.
+All SQL++ approaches require **proper tenant scoping, valid named/positional parameters, suitable secondary indexes, bounded results, and testing against real documents**. Never pick an API based on assumptions about speed; measure the final query and inspect `EXPLAIN`.
 
-Nguồn chính thức:
+Official references:
 
 - [Spring Data Couchbase — Repositories and Querying](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html).
 - [Spring Data Couchbase — `@Query` Javadoc](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/repository/Query.html).

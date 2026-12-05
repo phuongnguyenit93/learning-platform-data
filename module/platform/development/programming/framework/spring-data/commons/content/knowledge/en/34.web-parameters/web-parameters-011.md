@@ -1,34 +1,34 @@
-# Phân biệt web support với việc xuất repository thành REST API
+# Distinguishing Web Support from Exporting Repositories as REST APIs
 
-Một ứng dụng có thể nhận `Pageable` trong controller, chuyển một ID trên URL thành domain object và tạo liên kết phân trang mà không tự xuất repository thành REST API. Các khả năng đó thuộc phần tích hợp web của Spring Data Commons. Việc tạo HTTP resource dựa trên repository là trách nhiệm của một mô-đun riêng: Spring Data REST.
+An application can accept `Pageable` in a controller, convert a URL ID into a domain object, and build pagination links without automatically exporting repositories as REST APIs. Those capabilities belong to Spring Data Commons's web integration. Creating repository-backed HTTP resources is the responsibility of a separate module: Spring Data REST.
 
-Bài học thuộc chương **Tham số web** của module **SPRING_DATA_COMMONS**. Mục tiêu là xác định đúng ranh giới giữa abstraction dữ liệu, hạ tầng xử lý HTTP và hợp đồng API. Phân biệt này giúp sử dụng Repository, CRUD, derived query, phân trang, projection và metadata đúng khả năng của từng store, đồng thời chủ động lựa chọn những thao tác sẽ xuất hiện trên HTTP.
+This lesson belongs to the **Web Parameters** chapter of the **SPRING_DATA_COMMONS** module. The goal is to properly draw boundaries between data abstractions, HTTP handling infrastructure, and API contracts. Making this distinction helps use repositories, CRUD, derived queries, pagination, projections, and metadata according to each store's capabilities while deliberately choosing which operations appear over HTTP.
 
-## 1. Ba lớp trách nhiệm cần tách biệt
+## 1. Three Layers of Responsibility to Separate
 
-Xét ba câu hỏi:
+Consider three questions:
 
-1. Làm thế nào Java gọi được thao tác lưu hoặc tìm dữ liệu?
-2. Làm thế nào controller nhận được thông tin phân trang từ request?
-3. Ai quyết định có endpoint nào, nhận HTTP method nào và trả resource ra sao?
+1. How does Java invoke an operation to save or find data?
+2. How does a controller receive pagination information from a request?
+3. Who decides which endpoints exist, which HTTP methods they accept, and how resources are returned?
 
-Ba câu hỏi tương ứng với các trách nhiệm khác nhau:
+The three questions correspond to different responsibilities:
 
-| Thành phần | Trách nhiệm chính | Ví dụ |
+| Component | Primary responsibility | Examples |
 | --- | --- | --- |
-| Repository và store module | Cung cấp, thực thi hợp đồng truy cập dữ liệu | `findById`, `save`, truy vấn theo tên phương thức |
-| Spring Data Web Support | Tích hợp kiểu dữ liệu của Spring Data vào tầng web | Chuyển query parameter thành `Pageable`, `Sort` |
-| Tầng HTTP resource | Xác định đường dẫn, thao tác và biểu diễn API | Controller tự viết hoặc exporter của Spring Data REST |
+| Repository and store module | Provides and executes data access contracts | `findById`, `save`, queries by method name |
+| Spring Data Web Support | Integrates Spring Data types into the web layer | Converts query parameters into `Pageable`, `Sort` |
+| HTTP resource layer | Defines paths, operations, and API representations | Hand-written controllers or Spring Data REST exporters |
 
-`CrudRepository` định nghĩa thao tác dữ liệu trong Java. Hợp đồng của nó không tự khai báo một URL, một controller hay mã trạng thái HTTP; xem [CrudRepository API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/CrudRepository.html).
+`CrudRepository` defines data operations in Java. Its contract does not automatically declare a URL, a controller, or an HTTP status code; see the [CrudRepository API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/CrudRepository.html).
 
-Ví dụ, repository có `deleteById` chưa đủ để suy ra ứng dụng đã có `DELETE /customers/{id}`. Phải có một cơ chế tầng web ánh xạ HTTP tới thao tác dữ liệu đó.
+For example, a repository having `deleteById` is not enough to infer that the application already has `DELETE /customers/{id}`. There must be a web-layer mechanism mapping HTTP to that data operation.
 
-## 2. Spring Data Web Support hỗ trợ controller như thế nào?
+## 2. How Does Spring Data Web Support Assist Controllers?
 
-### 2.1. Nhận Pageable và Sort từ request
+### 2.1. Receiving Pageable and Sort from Requests
 
-Controller tự viết có thể khai báo:
+A hand-written controller can declare:
 
 ```java
 @GetMapping("/api/customers")
@@ -37,15 +37,15 @@ CustomerPage list(Pageable pageable) {
 }
 ```
 
-Ở đây, `CustomerPage` và `queries` là kiểu phản hồi và dịch vụ do ứng dụng định nghĩa. Khi hạ tầng web phù hợp đã được đăng ký, request như sau có thể được chuyển thành tham số Java:
+Here, `CustomerPage` and `queries` are a response type and service defined by the application. Once appropriate web infrastructure is registered, a request like the following can be converted into Java parameters:
 
 ```http
 GET /api/customers?page=0&size=15&sort=name,asc
 ```
 
-Web support giúp hiểu thông tin phân trang và sắp xếp. Đường dẫn `/api/customers` vẫn do `@GetMapping` tạo ra. Nếu xóa controller và không có cơ chế xuất resource nào khác, việc resolver vẫn tồn tại không giữ lại endpoint này.
+Web support understands pagination and sorting info. The `/api/customers` path is still created by `@GetMapping`. If you delete the controller and have no other resource-exporting mechanism, the resolver's continued presence does not keep this endpoint alive.
 
-Trong một ứng dụng Spring MVC đã có cấu hình MVC, có thể bật phần tích hợp bằng:
+In a Spring MVC application that already has MVC configuration, you can enable the integration with:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -57,11 +57,11 @@ class DataWebConfiguration {
 }
 ```
 
-Ứng dụng có thể đã được cấu hình tự động tương ứng; cần dùng một cơ chế cấu hình nhất quán. Đoạn mã trên không phải cấu hình hoàn chỉnh của toàn bộ ứng dụng, store và kết nối dữ liệu.
+The application may already have corresponding auto-configuration; use one consistent configuration mechanism. The snippet above is not a complete configuration for the entire application, store, and data connection.
 
-### 2.2. DomainClassConverter hỗ trợ tìm domain object
+### 2.2. DomainClassConverter Supports Finding Domain Objects
 
-Khi đủ điều kiện, có thể dùng domain type trong chữ ký handler:
+When eligible, you can use a domain type in the handler signature:
 
 ```java
 @GetMapping("/api/customers/{id}/summary")
@@ -70,21 +70,21 @@ CustomerView summary(@PathVariable("id") Customer customer) {
 }
 ```
 
-Ví dụ giả định `Customer` là domain đã được mapping, có getter tương ứng và có repository đủ điều kiện cho converter. Spring chuyển chuỗi ID sang kiểu ID của domain rồi tra cứu qua repository. Tài liệu Commons nêu repository phải triển khai `CrudRepository` để được phát hiện cho cơ chế chuyển đổi này. Các thành phần web support, bao gồm converter và resolver, được mô tả trong [Spring Data Commons Web Support](https://docs.spring.io/spring-data/commons/reference/repositories/core-extensions-web.html).
+The example assumes `Customer` is a mapped domain class with appropriate getters and a repository eligible for the converter. Spring converts the ID string to the domain's ID type and looks it up through the repository. Commons documentation states the repository must implement `CrudRepository` to be discovered for this conversion mechanism. Web support components, including the converter and resolvers, are described in [Spring Data Commons Web Support](https://docs.spring.io/spring-data/commons/reference/repositories/core-extensions-web.html).
 
-Converter không tạo mapping `/api/customers/{id}/summary`; annotation trên handler mới tạo mapping đó. Nó cũng không tự quyết định người gọi có quyền đọc khách hàng vừa tìm được hay không.
+The converter does not create the `/api/customers/{id}/summary` mapping; the annotation on the handler creates that mapping. Nor does it decide whether the caller is allowed to read the customer that was just found.
 
-Chọn converter cần cân nhắc việc tra cứu đã diễn ra trong quá trình giải quyết tham số, trước phần thân handler. Nếu quy tắc truy cập yêu cầu tìm theo cả ID lẫn tenant hoặc người sở hữu, nhận ID rồi gọi một service truy vấn có phạm vi rõ ràng thường dễ thể hiện chính sách hơn.
+Choosing the converter requires accounting for the lookup happening during parameter resolution, before the handler body. If access rules require querying by both ID and tenant or owner, accepting the ID and calling a service with an explicitly scoped query usually expresses the policy more clearly.
 
-### 2.3. Tạo biểu diễn và liên kết không đồng nghĩa xuất repository
+### 2.3. Producing Representations and Links Does Not Mean Exporting Repositories
 
-Tích hợp web có thể hỗ trợ một số kiểu serialize và làm việc cùng Spring HATEOAS khi có dependency thích hợp. Controller cũng có thể tự trả DTO, mô hình phân trang hoặc mô hình có liên kết.
+Web integration can support certain serialization types and work alongside Spring HATEOAS when appropriate dependencies are present. Controllers can also manually return DTOs, pagination models, or models with links.
 
-Một phản hồi có `_links` hoặc một kiểu tên `PagedModel` không chứng minh endpoint do Spring Data REST tạo ra. Các controller tự viết cũng có thể xây dựng biểu diễn đó.
+A response containing `_links` or a type named `PagedModel` does not prove the endpoint was generated by Spring Data REST. Hand-written controllers can build those representations as well.
 
-## 3. Controller tự viết vẫn có thể dùng đầy đủ abstraction của Commons
+## 3. Hand-Written Controllers Can Still Use Commons Abstractions Fully
 
-Ví dụ dưới đây giả định Java 17 trở lên, Spring MVC và Spring Data Commons có [org.springframework.data.web.PagedModel](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/web/PagedModel.html) (từ 3.3 trở lên). Ứng dụng đã đăng ký web support và có implementation của `CustomerQueries`.
+The following example assumes Java 17 or later, Spring MVC, and Spring Data Commons with [org.springframework.data.web.PagedModel](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/web/PagedModel.html) (3.3 or later). The application has registered web support and has an implementation of `CustomerQueries`.
 
 ```java
 import java.util.Optional;
@@ -137,27 +137,27 @@ record CustomerView(Long id, String name) {
 }
 ```
 
-`CustomerQueries` là cổng truy vấn của ứng dụng, không phải interface mà Spring tự động tạo implementation chỉ vì có hai phương thức trên. Implementation cần gọi repository hoặc cơ chế truy vấn phù hợp.
+`CustomerQueries` is the application's query port, not an interface for which Spring automatically generates an implementation just because it has those two methods. Its implementation needs to call an appropriate repository or query mechanism.
 
-Tên `findVisible` thể hiện ý định rằng phạm vi dữ liệu phải được quyết định trong implementation. Ví dụ này không chứa implementation phân quyền, tenant hay kiểm tra sort; ứng dụng phải bổ sung các chính sách đó.
+The name `findVisible` expresses the intent that data scope must be enforced inside the implementation. This example does not contain implementations for authorization, tenancy, or sort validation; the application must add those policies.
 
-Trong luồng này:
+In this flow:
 
 ```text
 HTTP request
-    -> CustomerController do ứng dụng viết
-    -> CustomerQueries do ứng dụng cài đặt
-    -> Repository/query của store
-    -> Dữ liệu
+    -> Application-written CustomerController
+    -> Application-implemented CustomerQueries
+    -> Store repository/query
+    -> Data
 ```
 
-Repository có thể dùng derived query, Query by Example hoặc projection nếu store hỗ trợ. Controller vẫn tự quyết định URL, DTO và lỗi HTTP.
+The repository can use derived queries, Query by Example, or projections if the store supports them. The controller still decides URLs, DTOs, and HTTP errors itself.
 
-Ngay cả khi repository nội bộ có `save` hoặc `deleteById`, controller trên chỉ khai báo hai handler đọc. Các thao tác ghi không tự có URL tương ứng nhờ việc bật web support.
+Even if the internal repository has `save` or `deleteById`, the controller above only declares two read handlers. Write operations do not automatically gain corresponding URLs by enabling web support.
 
-## 4. Spring Data REST tạo một tầng HTTP resource từ repository
+## 4. Spring Data REST Builds an HTTP Resource Layer from Repositories
 
-Spring Data REST là mô-đun riêng, có hạ tầng để xuất resource dựa trên repository đủ điều kiện. Trong ứng dụng Spring Boot, starter thường dùng cho mục đích này là:
+Spring Data REST is a separate module providing infrastructure to export resources based on eligible repositories. In a Spring Boot application, the starter commonly used for this purpose is:
 
 ```xml
 <dependency>
@@ -166,13 +166,13 @@ Spring Data REST là mô-đun riêng, có hạ tầng để xuất resource dự
 </dependency>
 ```
 
-Đây là đoạn dependency minh họa, giả định dự án đã có dependency management tương thích. Nó không thay cho dependency của store, driver hay cấu hình repository.
+This is an illustrative dependency snippet, assuming the project already has compatible dependency management. It does not replace store dependencies, drivers, or repository configuration.
 
-Với Spring Boot và các điều kiện cấu hình tự động phù hợp, thêm starter có thể kích hoạt Spring Data REST. Với MVC cấu hình thủ công, cần tích hợp cấu hình REST tương ứng. Cách khởi tạo được giải thích trong [Getting started của Spring Data REST](https://docs.spring.io/spring-data/rest/reference/introduction/getting-started.html).
+With Spring Boot and suitable auto-configuration conditions, adding the starter can activate Spring Data REST. With manually configured MVC, you must integrate the corresponding REST configuration. Getting started is explained in [Getting started with Spring Data REST](https://docs.spring.io/spring-data/rest/reference/introduction/getting-started.html).
 
-### 4.1. Ví dụ repository được xuất thành resource
+### 4.1. Example of an Exported Repository Resource
 
-Ví dụ này là **phương án riêng** với cách dùng controller ở phần trước. Giả định domain `Customer` có các property `id`, `name`, đã được mapping cho store hỗ trợ các truy vấn được khai báo.
+This example is a **separate option** from the controller approach in the previous section. Assume the `Customer` domain has properties `id` and `name`, mapped for a store supporting the declared queries.
 
 ```java
 import org.springframework.data.domain.Page;
@@ -197,9 +197,9 @@ public interface CustomerRepository
 }
 ```
 
-Khai báo rõ cả CRUD lẫn phân trang để thể hiện hai năng lực được sử dụng. Không mặc định rằng mọi interface repository trong mọi thế hệ Spring Data đều có cùng cây kế thừa.
+Both CRUD and pagination are explicitly declared to show the two capabilities used. Do not assume every repository interface across all Spring Data generations shares the same inheritance tree.
 
-Khi Spring Data REST được bật, repository được chọn để export và không có chính sách exposure khác chặn thao tác, các đường dẫn có thể gồm:
+When Spring Data REST is enabled, the repository is selected for export, and no other exposure policy blocks operations, paths may include:
 
 ```http
 GET /data/customers
@@ -207,41 +207,41 @@ GET /data/customers/42
 GET /data/customers/search/by-name?name=Lan&page=0&size=10
 ```
 
-Tiền tố `/data` được cấu hình ở phần tiếp theo; nó không đến từ annotation `path = "customers"`.
+The `/data` prefix is configured in the next section; it does not come from the `path = "customers"` annotation.
 
-### 4.2. HTTP method phụ thuộc thao tác repository và chính sách exposure
+### 4.2. HTTP Methods Depend on Repository Operations and Exposure Policies
 
-Với cấu hình phù hợp, tài nguyên collection có thể hỗ trợ đọc danh sách hoặc tạo mới; item resource có thể hỗ trợ đọc, cập nhật hoặc xóa. Spring Data REST chọn thao tác repository để thực hiện các HTTP operation.
+With appropriate configuration, collection resources can support listing or creating; item resources can support reading, updating, or deleting. Spring Data REST selects repository operations to execute HTTP operations.
 
-Điều này không có nghĩa mỗi phương thức Java luôn trở thành một URL riêng. Các CRUD operation được ánh xạ theo quy tắc của exporter; query method có cơ chế search resource riêng. Tập resource, phương thức nền và biểu diễn HAL được mô tả trong [Repository resources](https://docs.spring.io/spring-data/rest/reference/repository-resources.html).
+This does not mean every Java method always becomes its own URL. CRUD operations are mapped according to exporter rules; query methods have their own search resource mechanism. Resources, backing methods, and HAL representations are described in [Repository resources](https://docs.spring.io/spring-data/rest/reference/repository-resources.html).
 
-Ví dụ, một repository chỉ có năng lực đọc không tự được cấp năng lực ghi. Ngược lại, thêm một phương thức nội bộ có thể ảnh hưởng bề mặt HTTP nếu quy tắc export cho phép. Do đó phải xem repository và chính sách export như những đầu vào cùng quyết định API.
+For instance, a read-only repository does not automatically gain write capability. Conversely, adding an internal method can affect the HTTP surface if export rules permit it. Therefore, treat the repository and export policy as joint inputs determining the API.
 
-## 5. Annotation của hai cơ chế không thay thế nhau
+## 5. Annotations of the Two Mechanisms Do Not Substitute for Each Other
 
-| Thành phần | Nằm ở đâu? | Ý nghĩa trong ngữ cảnh phù hợp |
+| Component | Where does it live? | Meaning in the right context |
 | --- | --- | --- |
-| `@EnableSpringDataWebSupport` | Cấu hình ứng dụng | Đăng ký tích hợp web của Commons |
-| `@GetMapping`, `@PostMapping` | Handler trong controller | Khai báo mapping HTTP do ứng dụng viết |
-| `@PageableDefault` | Tham số `Pageable` | Chọn mặc định khi giải quyết tham số |
-| `@RepositoryRestResource` | Repository | Điều chỉnh metadata xuất resource của Spring Data REST |
-| `@RestResource` | Repository/query method hoặc thành phần được hỗ trợ | Điều chỉnh metadata/exposure trong Spring Data REST |
-| `@RestController` | Lớp controller | Xác định controller trả dữ liệu qua response body |
+| `@EnableSpringDataWebSupport` | Application configuration | Registers Commons web integration |
+| `@GetMapping`, `@PostMapping` | Handler in a controller | Declares HTTP mappings written by the application |
+| `@PageableDefault` | `Pageable` parameter | Chooses defaults during parameter resolution |
+| `@RepositoryRestResource` | Repository | Customizes Spring Data REST resource export metadata |
+| `@RestResource` | Repository/query method or supported element | Customizes metadata/exposure in Spring Data REST |
+| `@RestController` | Controller class | Marks a controller returning data via response body |
 
-Các suy luận dễ sai:
+Easily mistaken inferences:
 
-- Có `@EnableSpringDataWebSupport` nên mọi repository sẽ có endpoint: annotation này không làm nhiệm vụ đó.
-- Repository thiếu `@RepositoryRestResource` nên chắc chắn không được xuất: điều này phụ thuộc chiến lược phát hiện của Spring Data REST.
-- Có `@RepositoryRestResource` nên chỉ cần Commons: annotation cần hạ tầng Spring Data REST đang hoạt động để tham gia export.
-- Có `@RestController` thì repository tự được ánh xạ: controller vẫn cần các mapping và logic gọi dữ liệu của nó.
+- Having `@EnableSpringDataWebSupport` means every repository will get endpoints: that annotation does not perform that job.
+- A repository lacking `@RepositoryRestResource` is definitely not exported: this depends on Spring Data REST's detection strategy.
+- Having `@RepositoryRestResource` means only Commons is needed: the annotation requires active Spring Data REST infrastructure to participate in exporting.
+- Having `@RestController` means repositories are mapped automatically: the controller still needs its mappings and data-calling logic.
 
-Spring Data REST sử dụng các abstraction của Spring Data và có thể dùng hạ tầng web liên quan. Quan hệ sử dụng chung đó không làm hai cơ chế trở thành một công tắc cấu hình duy nhất.
+Spring Data REST builds on Spring Data abstractions and can use related web infrastructure. That shared usage does not turn the two mechanisms into a single configuration switch.
 
-## 6. Chủ động chọn repository được export
+## 6. Actively Choosing Which Repositories Are Exported
 
-### 6.1. Cấu hình export bằng annotation
+### 6.1. Configuring Export by Annotation
 
-Có thể giới hạn việc phát hiện repository theo chiến lược chỉ chọn những repository được đánh dấu phù hợp:
+You can restrict repository discovery to a strategy that selects only appropriately annotated repositories:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -266,13 +266,13 @@ class RepositoryApiConfiguration implements RepositoryRestConfigurer {
 }
 ```
 
-Cấu hình trên giả định Spring Data REST đã được khởi tạo và lớp cấu hình được phát hiện. `ANNOTATED` là chiến lược opt-in ở cấp repository. Nó không đồng nghĩa mọi phương thức của repository được chọn cũng phải có annotation opt-in riêng.
+The configuration above assumes Spring Data REST is initialized and the configuration class is detected. `ANNOTATED` is a repository-level opt-in strategy. It does not mean every method of a selected repository must also have its own opt-in annotation.
 
-Chính sách mặc định của Spring Data REST có thể chọn public repository không có annotation export tường minh. Các chiến lược `DEFAULT`, `ANNOTATED` và những lựa chọn khác được mô tả trong [Customizing repository exposure](https://docs.spring.io/spring-data/rest/reference/customizing-sdr.html).
+Spring Data REST's default policy may select public repositories without explicit export annotations. `DEFAULT`, `ANNOTATED`, and other strategies are described in [Customizing repository exposure](https://docs.spring.io/spring-data/rest/reference/customizing-sdr.html).
 
-### 6.2. Không xuất một repository hoặc query method
+### 6.2. Not Exporting a Repository or Query Method
 
-Ví dụ đối với một repository nội bộ:
+Example for an internal repository:
 
 ```java
 @RepositoryRestResource(exported = false)
@@ -281,7 +281,7 @@ public interface InternalCustomerRepository
 }
 ```
 
-Hoặc chỉ tắt export một query method:
+Or disabling export for a single query method only:
 
 ```java
 @RestResource(exported = false)
@@ -290,95 +290,95 @@ Page<Customer> findByName(
         Pageable pageable);
 ```
 
-Hiệu lực cần được xét cùng chiến lược phát hiện/exposure thực tế. Không chọn một chiến lược bỏ qua annotation rồi mặc định `exported = false` vẫn là hàng rào tuyệt đối.
+Effectiveness must be evaluated alongside the actual detection/exposure strategy. Do not choose a strategy that ignores annotations and assume `exported = false` remains an absolute barrier.
 
-Các annotation này điều khiển exporter của Spring Data REST. Chúng không cấm một service nội bộ gọi repository, cũng không xóa một controller do ứng dụng tự viết đang sử dụng cùng repository.
+These annotations control Spring Data REST's exporter. They do not forbid an internal service from calling the repository, nor do they disable a hand-written controller using the same repository.
 
-### 6.3. Opt-in repository khác opt-in phương thức
+### 6.3. Repository Opt-In Differs from Method Opt-In
 
-Nếu muốn tắt export mặc định ở cả cấp repository và phương thức, Spring Data REST cung cấp:
+If you want to disable default exposure at both repository and method levels, Spring Data REST provides:
 
 ```java
 config.disableDefaultExposure();
 ```
 
-Khi dùng cách này, các repository và phương thức cần được đánh dấu phù hợp để tạo resource mong muốn. Chỉ gắn `@RepositoryRestResource` rồi chờ mọi CRUD method xuất hiện có thể không đáp ứng cấu hình này. Xem định nghĩa [disableDefaultExposure trong RepositoryRestConfiguration](https://docs.spring.io/spring-data/rest/docs/current/api/org/springframework/data/rest/core/config/RepositoryRestConfiguration.html).
+When using this approach, repositories and methods must be marked appropriately to create the desired resources. Simply placing `@RepositoryRestResource` and expecting all CRUD methods to appear may not satisfy this configuration. See the definition of [disableDefaultExposure in RepositoryRestConfiguration](https://docs.spring.io/spring-data/rest/docs/current/api/org/springframework/data/rest/core/config/RepositoryRestConfiguration.html).
 
-Tắt riêng một phương thức `delete` cũng không nên được diễn giải thành đã xử lý mọi biến thể xóa hoặc mọi HTTP operation. Phải xét chữ ký CRUD, quy tắc lựa chọn phương thức và exposure của resource trong phiên bản sử dụng.
+Disabling a single `delete` method should also not be interpreted as covering every deletion variant or every HTTP operation. Inspect CRUD signatures, method selection rules, and resource exposure in the version you use.
 
-## 7. Export resource không thay cho thiết kế nghiệp vụ
+## 7. Resource Export Does Not Replace Business Design
 
-### 7.1. Tầng service không tự trở thành đường đi bắt buộc
+### 7.1. The Service Layer Does Not Automatically Become a Mandatory Path
 
-So sánh hai luồng:
+Compare the two flows:
 
 ```text
-Controller tự viết:
+Hand-written controller:
 HTTP -> Controller -> Application service -> Repository
 
-Resource do Spring Data REST xuất:
-HTTP -> Hạ tầng Spring Data REST -> Repository
+Resource exported by Spring Data REST:
+HTTP -> Spring Data REST infrastructure -> Repository
 ```
 
-Luồng thứ hai không tự chèn một service nghiệp vụ chỉ vì service đó cũng tồn tại trong application context.
+The second flow does not automatically insert a business service just because that service also exists in the application context.
 
-Giả sử hủy đơn hàng phải kiểm tra trạng thái, hoàn tiền và ghi lịch sử. Một endpoint nghiệp vụ `POST /orders/{id}/cancel` có thể thể hiện use case này qua application service. Cho phép xóa một bản ghi đơn hàng qua CRUD không tự mang cùng ý nghĩa.
+Suppose canceling an order must verify state, issue a refund, and record history. A business endpoint `POST /orders/{id}/cancel` can express that use case via an application service. Allowing deletion of an order record through CRUD does not automatically carry the same semantics.
 
-Spring Data REST có các điểm mở rộng và tích hợp, nhưng ứng dụng phải chủ động thiết kế chúng. Không suy ra một chuỗi nghiệp vụ nhiều bước từ tên một CRUD operation.
+Spring Data REST provides extension points and integrations, but the application must design them intentionally. Do not infer a multi-step business workflow from the name of a CRUD operation.
 
-### 7.2. Exposure khác authorization
+### 7.2. Exposure Differs from Authorization
 
-“Resource có tồn tại không?” và “Người gọi này được thực hiện thao tác không?” là hai câu hỏi khác nhau.
+"Does the resource exist?" and "Is this caller allowed to perform the operation?" are two different questions.
 
-`exported = false` có thể loại một thao tác khỏi exporter theo chính sách phù hợp. Nó không phải hệ thống phân quyền theo người dùng. Ngược lại, một resource đã được export vẫn cần xác thực và kiểm soát quyền phù hợp với ứng dụng.
+`exported = false` can exclude an operation from the exporter under the right policy. It is not a per-user authorization system. Conversely, an exported resource still needs authentication and access control suited to the application.
 
-Spring Data REST tích hợp với Spring Security, bao gồm kiểm soát ở phương thức khi được bật và cấu hình đúng; xem [Security của Spring Data REST](https://docs.spring.io/spring-data/rest/reference/security.html). Các đường gọi khác đến cùng dữ liệu cũng phải tuân thủ chính sách của chúng.
+Spring Data REST integrates with Spring Security, including method-level checks when enabled and configured properly; see [Spring Data REST Security](https://docs.spring.io/spring-data/rest/reference/security.html). Other call paths to the same data must also follow their policies.
 
-### 7.3. Projection, auditing và metadata vẫn có phạm vi riêng
+### 7.3. Projections, Auditing, and Metadata Still Have Their Own Scope
 
-Projection giúp chọn biểu diễn dữ liệu theo khả năng repository và cơ chế API hỗ trợ. Nó không mặc nhiên kiểm tra quyền đọc từng đối tượng hay giới hạn trường được phép ghi.
+Projections help choose data representations according to repository capabilities and supported API mechanisms. They do not implicitly enforce per-object read permissions or restrict writable fields.
 
-Auditing hỗ trợ quản lý metadata như người tạo hoặc thời điểm chỉnh sửa khi store và cấu hình đáp ứng yêu cầu. Bật web support hoặc export repository không tự hoàn tất cấu hình auditing.
+Auditing helps manage metadata such as creator or modification time when the store and configuration meet requirements. Enabling web support or exporting repositories does not automatically complete auditing setup.
 
-Query by Example cũng không tự trở thành một API tìm kiếm mở cho mọi thuộc tính. Nếu muốn client gửi điều kiện lọc, cần có hợp đồng nhận đầu vào và cách chuyển đổi phù hợp; với endpoint tự viết, ứng dụng thực hiện việc đó qua controller/service. Với Spring Data REST, phải xem đúng cơ chế resource/query mà exporter hỗ trợ.
+Query by Example also does not automatically become an open search API over every property. If you want clients to send filter conditions, you need an input contract and an appropriate translation mechanism; with hand-written endpoints, the application implements that in controllers/services. With Spring Data REST, check the exact resource/query mechanisms supported by the exporter.
 
-## 8. Cùng Pageable nhưng cấu hình HTTP có thể khác
+## 8. Same Pageable, Yet HTTP Configuration May Differ
 
-Cả controller tự viết lẫn collection resource của Spring Data REST đều có thể làm việc với phân trang. Việc hai endpoint cùng nhận `page`, `size`, `sort` không chứng minh chúng dùng cùng một đường xử lý hay toàn bộ cấu hình giống nhau.
+Both hand-written controllers and Spring Data REST collection resources can work with pagination. Two endpoints both accepting `page`, `size`, and `sort` do not prove they share the same processing path or identical overall configuration.
 
-Ví dụ:
+For example:
 
-| Quyết định | Controller tự viết | Spring Data REST |
+| Decision | Hand-written controller | Spring Data REST |
 | --- | --- | --- |
-| Đường dẫn gốc | `@RequestMapping` hoặc cấu hình MVC liên quan | Cấu hình base path và metadata resource |
-| Mặc định tại handler | Có thể dùng `@PageableDefault` | Theo cấu hình/hạ tầng của exporter |
-| Kiểu phản hồi | DTO hoặc mô hình do controller chọn | Biểu diễn resource theo cấu hình REST |
-| Danh sách sort được phép | Ứng dụng kiểm tra trước khi gọi query | Cần chính sách tương ứng với resource và truy vấn |
-| Phạm vi dữ liệu | Service/query do ứng dụng chọn | Repository, truy vấn và các cơ chế kiểm soát đã cấu hình |
+| Base path | `@RequestMapping` or related MVC config | Base path configuration and resource metadata |
+| Handler defaults | Can use `@PageableDefault` | Follows exporter configuration/infrastructure |
+| Response type | DTO or model chosen by controller | Resource representation per REST configuration |
+| Allowed sort list | Application validates before querying | Needs policy aligned with resources and queries |
+| Data scope | Service/query chosen by application | Repository, queries, and configured controls |
 
-Đừng thay cấu hình resolver cho controller rồi mặc định mọi endpoint REST đã nhận cùng chính sách. Ngược lại, đổi base path của Spring Data REST không tự đổi `@RequestMapping("/api/customers")` trong một controller thông thường.
+Do not change resolver settings for controllers and assume every REST endpoint received the same policy. Conversely, changing Spring Data REST's base path does not automatically alter `@RequestMapping("/api/customers")` in a standard controller.
 
-## 9. Chọn cách phù hợp với hợp đồng API
+## 9. Choosing the Approach That Fits the API Contract
 
-Một controller tự viết thường thuận tiện khi URL, DTO, mã lỗi và thao tác cần bám sát use case: duyệt yêu cầu, hoàn tiền, tổng hợp báo cáo hoặc truy vấn qua nhiều nguồn dữ liệu. Web support giúp giảm phần chuyển đổi tham số mà vẫn để ứng dụng làm chủ hợp đồng.
+A hand-written controller is usually convenient when URLs, DTOs, error codes, and operations must closely follow use cases: approving requests, issuing refunds, aggregating reports, or querying across multiple data sources. Web support reduces parameter conversion boilerplate while letting the application own the contract.
 
-Spring Data REST phù hợp khi chủ động chọn mô hình resource gắn với repository và muốn sử dụng hạ tầng export, liên kết, phân trang cùng các điểm tùy chỉnh của mô-đun. Lựa chọn này vẫn cần thiết kế phạm vi export và hành vi truy cập.
+Spring Data REST fits when you deliberately choose a repository-backed resource model and want to leverage the module's export, linking, pagination, and customization infrastructure. That choice still requires designing export scope and access behavior.
 
-Hai cách có thể cùng tồn tại nếu có ranh giới rõ ràng. Chẳng hạn, `/data/customers` là vùng resource được export còn `/api/customer-onboarding` là use case riêng. Tránh để hai vùng trùng mapping hoặc cùng thay đổi dữ liệu theo những chính sách nghiệp vụ mâu thuẫn.
+Both approaches can coexist if boundaries are clear. For instance, `/data/customers` serves exported resources while `/api/customer-onboarding` serves a dedicated use case. Avoid letting the two areas overlap in mappings or mutate the same data under conflicting business policies.
 
-Một quyết định đúng cần dựa vào hợp đồng mong muốn và khả năng của store, không chỉ dựa vào việc đã có một interface repository.
+A sound decision rests on the desired contract and store capabilities, not merely on the existence of a repository interface.
 
-## 10. Nhận diện bằng một thí nghiệm có kiểm soát
+## 10. Identifying Behavior Through a Controlled Experiment
 
-Có thể hình dung hai cấu hình độc lập:
+You can envision two independent configurations:
 
-| Tình huống | Điều được kỳ vọng |
+| Situation | Expected observation |
 | --- | --- |
-| Có repository và web support, chưa có controller hay exporter | Các thành phần đó chưa tự tạo CRUD endpoint |
-| Thêm controller với `@GetMapping` | Có mapping do controller khai báo |
-| Controller nhận `Pageable` | Resolver có thể chuyển tham số khi cấu hình đúng |
-| Thêm Spring Data REST và repository được chọn export | Xuất hiện resource theo quy tắc của exporter |
-| Tắt export repository trong chính sách phù hợp | Resource tương ứng của exporter không còn được xuất |
-| Vẫn giữ một controller riêng gọi repository đó | Mapping của controller phải được xem xét độc lập |
+| Repository and web support present, no controller or exporter | Those components do not create CRUD endpoints on their own |
+| Add controller with `@GetMapping` | The mapping declared by the controller exists |
+| Controller accepts `Pageable` | Resolver converts parameters when configured properly |
+| Add Spring Data REST and repository selected for export | Resources appear per exporter rules |
+| Disable repository export under matching policy | Corresponding exporter resources are no longer exported |
+| Still keep a separate controller calling that repository | The controller's mappings must be inspected independently |
 
-Khi quan sát ứng dụng thật, response 401, 403 hay 404 đơn lẻ chưa đủ xác định repository có được export hay không: bộ lọc bảo mật, base path và mapping khác có thể ảnh hưởng kết quả. Cần đối chiếu cấu hình export, handler đang xử lý request và phương thức repository được gọi.
+When observing a real application, a standalone `401`, `403`, or `404` response is not enough to determine whether a repository is exported: security filters, base path, and other mappings can affect the outcome. Cross-check export configuration, the handler serving the request, and the repository method invoked.

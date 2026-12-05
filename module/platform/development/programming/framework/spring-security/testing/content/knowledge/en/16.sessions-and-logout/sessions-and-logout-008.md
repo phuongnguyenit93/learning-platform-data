@@ -1,62 +1,62 @@
-# Kiểm tra xóa Authentication, vô hiệu phiên và xử lý cookie
+# Verifying Authentication Clearing, Session Invalidation, and Cookie Handling
 
-## 1. Logout phải dọn ba lớp trạng thái
+## 1. Logout Must Clean Up Three Layers of State
 
-Trong chương **Phiên và đăng xuất** của module **SPRING_SECURITY_TESTING**, kiểm thử đăng xuất cần xác minh ba việc liên quan nhưng độc lập:
+In the **Sessions and Logout** chapter of the **SPRING_SECURITY_TESTING** module, logout testing needs to verify three related yet independent operations:
 
-1. **Xóa Authentication khỏi SecurityContext** đang được sử dụng trong request.
-2. **Vô hiệu hóa HTTP session** phía server để session cũ không còn được dùng để khôi phục trạng thái đăng nhập.
-3. **Xóa cookie session ở client** bằng response Set-Cookie có thời hạn hết hiệu lực.
+1. **Clearing Authentication from the SecurityContext** currently used in the request.
+2. **Invalidating the HTTP session** on the server so the old session can no longer be used to restore login state.
+3. **Clearing the session cookie on the client** via an expired Set-Cookie response.
 
-Nếu chỉ xóa cookie mà session phía server vẫn còn hiệu lực, một client còn giữ session ID có thể tiếp tục gửi ID đó. Nếu chỉ invalidate session mà response không xóa cookie, trình duyệt vẫn có thể gửi cookie cũ ở request sau, dù server không còn session tương ứng. Nếu chỉ xóa Authentication trong SecurityContextHolder nhưng không dọn session/repository, trạng thái cũ có thể được khôi phục ở request khác tùy cấu hình.
+If only the cookie is cleared while the server-side session remains valid, a client still holding the session ID can keep sending that ID. If only the session is invalidated while the response does not clear the cookie, the browser may still send the old cookie on future requests even though the server no longer has a matching session. If only Authentication in SecurityContextHolder is cleared without cleaning up the session/repository, the old state may be restored on another request depending on configuration.
 
-Bài này hướng dẫn cấu hình và kiểm chứng ba hành vi trên bằng **Spring Security**, **spring-security-test** và **MockMvc** trong ứng dụng Servlet. Sau bài học, bạn có thể:
+This lesson shows how to configure and verify these three behaviors using **Spring Security**, **spring-security-test**, and **MockMvc** in a Servlet application. After this lesson, you will be able to:
 
-- Phân biệt xóa Authentication, xóa SecurityContext, invalidate session và xóa cookie.
-- Cấu hình LogoutHandler và LogoutSuccessHandler.
-- Kiểm tra Authentication đã được xóa, session đã invalid và cookie đã được yêu cầu xóa.
-- Kiểm tra request logout thiếu CSRF bị từ chối mà không làm mất phiên đăng nhập.
-- Nhận biết giới hạn của MockMvc khi kiểm thử cookie và hành vi trình duyệt thực tế.
+- Distinguish clearing Authentication, clearing SecurityContext, invalidating a session, and deleting cookies.
+- Configure LogoutHandler and LogoutSuccessHandler.
+- Verify that Authentication has been cleared, the session is invalidated, and cookie deletion was requested.
+- Verify that a logout request missing CSRF is rejected without losing the login session.
+- Recognize the limits of MockMvc when testing cookies and real browser behavior.
 
-## 2. Ba lớp trạng thái có vai trò khác nhau
+## 2. Three Layers of State Have Distinct Roles
 
-### 2.1. Authentication và SecurityContext
+### 2.1. Authentication and SecurityContext
 
-**Authentication** biểu diễn danh tính và quyền của người dùng đã được xác thực. **SecurityContext** chứa Authentication đó. Trong một request Servlet, **SecurityContextHolder** cung cấp SecurityContext cho phần xử lý hiện tại.
+**Authentication** represents the authenticated user's identity and authorities. **SecurityContext** holds that Authentication. Within a Servlet request, **SecurityContextHolder** supplies the SecurityContext to the current processing flow.
 
-Khi logout, Spring Security cần xóa Authentication khỏi SecurityContext và dọn SecurityContextHolder để thread xử lý không giữ lại danh tính đã đăng nhập. Việc dọn holder là quan trọng vì thread có thể được tái sử dụng cho request khác.
+Upon logout, Spring Security needs to remove Authentication from SecurityContext and clear SecurityContextHolder so the worker thread does not retain the logged-in identity. Clearing the holder is critical because threads may be reused for other requests.
 
-### 2.2. HTTP session và SecurityContextRepository
+### 2.2. HTTP Session and SecurityContextRepository
 
-Trong ứng dụng stateful, **HttpSessionSecurityContextRepository** có thể lưu SecurityContext vào HttpSession. Request tiếp theo dùng cùng session sẽ tải lại SecurityContext và Authentication.
+In stateful applications, **HttpSessionSecurityContextRepository** can save SecurityContext into HttpSession. A subsequent request using the same session reloads the SecurityContext and Authentication.
 
-Vì vậy, chỉ gọi thao tác xóa context trong một request mà không xử lý nơi lưu trữ có thể chưa đủ để kết thúc phiên đăng nhập. Logout mặc định của Spring Security sử dụng handler quản lý SecurityContext và session để dọn trạng thái theo cấu hình.
+Therefore, merely clearing the context within one request without addressing the storage layer may not be enough to end a login session. Spring Security's default logout uses handlers that manage SecurityContext and sessions to clean up state according to configuration.
 
-### 2.3. Cookie session ở trình duyệt
+### 2.3. Browser Session Cookies
 
-Cookie như **JSESSIONID** thường chỉ mang mã định danh session. Cookie không chứa trực tiếp SecurityContext hoặc mật khẩu người dùng. Trình duyệt gửi cookie để server tra cứu session tương ứng.
+A cookie such as **JSESSIONID** usually carries only a session identifier. The cookie does not directly hold the SecurityContext or user passwords. The browser sends the cookie so the server can look up the matching session.
 
-Khi logout, response có thể gửi một header **Set-Cookie** với cùng tên cookie, giá trị rỗng và thời hạn hết hiệu lực. Đây là yêu cầu để client xóa cookie. Nó không thay thế việc invalidate session phía server.
+Upon logout, the response can send a **Set-Cookie** header with the same cookie name, an empty value, and an expired lifetime. This instructs the client to delete the cookie. It does not replace server-side session invalidation.
 
-| Hành động | Nơi tác động | Bằng chứng kiểm thử phù hợp |
+| Action | Target Layer | Appropriate Test Evidence |
 | --- | --- | --- |
-| Xóa Authentication | SecurityContext / SecurityContextHolder | Authentication trong context đã được xóa; holder không còn Authentication |
-| Invalidate session | HttpSession phía server | MockHttpSession báo invalid; request sau không khôi phục được đăng nhập |
-| Xóa cookie | Response gửi về client | Set-Cookie cho cookie cùng tên có Max-Age=0 hoặc Expires trong quá khứ |
-| Xác minh logout hoàn chỉnh | Kết hợp các lớp trên | Session invalid, Authentication đã xóa, cookie có chỉ thị xóa và request sau bị yêu cầu đăng nhập |
+| Clear Authentication | SecurityContext / SecurityContextHolder | Authentication in the context is cleared; holder no longer has Authentication |
+| Invalidate session | Server-side HttpSession | MockHttpSession reports invalid; subsequent request cannot restore login |
+| Delete cookie | Response sent to client | Set-Cookie for the same cookie name has Max-Age=0 or Expires in the past |
+| Verify complete logout | Combination of the above layers | Session invalid, Authentication cleared, cookie deletion directive present, and next request requires login |
 
-## 3. LogoutHandler xử lý việc dọn trạng thái
+## 3. LogoutHandler Performs State Cleanup
 
-Khi request khớp LogoutFilter, Spring Security gọi các **LogoutHandler** rồi mới gọi **LogoutSuccessHandler**.
+When a request matches LogoutFilter, Spring Security invokes the **LogoutHandler** instances and then invokes the **LogoutSuccessHandler**.
 
-Một số thành phần quan trọng:
+Key components:
 
-- **SecurityContextLogoutHandler**: xóa Authentication khỏi SecurityContext, dọn SecurityContextHolder và invalidate HttpSession theo cấu hình.
-- **CookieClearingLogoutHandler**: gửi cookie hết hiệu lực về client.
-- **CsrfLogoutHandler**: xóa CSRF token gắn với phiên hoặc repository tương ứng.
-- **LogoutSuccessHandler**: tạo response sau khi các LogoutHandler đã chạy, ví dụ redirect hoặc trả HTTP 204.
+- **SecurityContextLogoutHandler**: removes Authentication from SecurityContext, clears SecurityContextHolder, and invalidates HttpSession per configuration.
+- **CookieClearingLogoutHandler**: sends expired cookies to the client.
+- **CsrfLogoutHandler**: clears the CSRF token associated with the session or corresponding repository.
+- **LogoutSuccessHandler**: produces the response after all LogoutHandlers have run, such as a redirect or HTTP 204.
 
-Luồng xử lý tổng quát:
+General processing flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -66,20 +66,20 @@ sequenceDiagram
     participant S as HttpSession
     participant R as Response
     C->>L: POST /logout + session + CSRF
-    L->>H: Gọi các logout handlers
-    H->>H: Xóa Authentication khỏi SecurityContext
+    L->>H: Invoke logout handlers
+    H->>H: Clear Authentication from SecurityContext
     H->>S: Invalidate session
-    H->>R: Thêm Set-Cookie hết hạn
-    H-->>L: Hoàn tất dọn trạng thái
-    L->>R: LogoutSuccessHandler tạo response
-    R-->>C: 204 hoặc redirect + Set-Cookie
+    H->>R: Add expired Set-Cookie
+    H-->>L: Cleanup complete
+    L->>R: LogoutSuccessHandler builds response
+    R-->>C: 204 or redirect + Set-Cookie
 ~~~
 
-Cấu hình logout tiêu chuẩn thường đã bật xóa Authentication và invalidate session. Ta có thể khai báo rõ hai hành vi này để chính sách dễ đọc và kiểm thử. Cookie cần được xóa riêng nếu ứng dụng muốn gửi chỉ thị xóa cookie về client.
+Standard logout configuration typically enables clearing Authentication and invalidating the session by default. Declaring both behaviors explicitly makes the policy easy to read and test. Cookies must be deleted explicitly if the application wants to send a cookie-deletion directive to the client.
 
-## 4. Cấu hình ứng dụng mẫu
+## 4. Sample Application Configuration
 
-Ví dụ sử dụng **Spring Boot 3.x**, **Spring Security 6.x**, Spring MVC và form login. Ứng dụng có tài khoản alice và endpoint profile yêu cầu Authentication.
+The example uses **Spring Boot 3.x**, **Spring Security 6.x**, Spring MVC, and form login. The application has account alice and a profile endpoint requiring Authentication.
 
 ~~~java
 import jakarta.servlet.http.HttpServletResponse;
@@ -148,9 +148,9 @@ class SecurityConfig {
 }
 ~~~
 
-LogoutSuccessHandler trong ví dụ trả **204 No Content** để phù hợp với API hoặc test muốn kiểm tra response rõ ràng. Header **X-Security-Context-Cleared** chỉ là tín hiệu chẩn đoán dành cho ví dụ kiểm thử: nó ghi nhận SecurityContextHolder không còn Authentication tại thời điểm success handler chạy. Không cần expose header nội bộ này trong ứng dụng production.
+The LogoutSuccessHandler in the example returns **204 No Content** to fit APIs or tests that want to inspect an explicit response. The **X-Security-Context-Cleared** header is only a diagnostic signal for the test example: it records that SecurityContextHolder has no Authentication at the moment the success handler runs. There is no need to expose this internal header in production applications.
 
-Endpoint mẫu:
+Sample endpoint:
 
 ~~~java
 import org.springframework.security.core.Authentication;
@@ -167,18 +167,18 @@ class ProfileController {
 }
 ~~~
 
-Trong cấu hình:
+In the configuration:
 
-- **invalidateHttpSession(true)** yêu cầu vô hiệu hóa session hiện tại.
-- **clearAuthentication(true)** yêu cầu xóa Authentication khỏi SecurityContext.
-- **deleteCookies("JSESSIONID")** thêm chỉ thị xóa cookie session vào response.
-- LogoutSuccessHandler chạy sau các LogoutHandler, nên có thể kiểm tra SecurityContextHolder đã được dọn trước khi trả response.
+- **invalidateHttpSession(true)** requests invalidating the current session.
+- **clearAuthentication(true)** requests removing Authentication from SecurityContext.
+- **deleteCookies("JSESSIONID")** adds a directive to expire the session cookie to the response.
+- LogoutSuccessHandler runs after all LogoutHandlers, so it can verify that SecurityContextHolder has been cleared before returning the response.
 
-Nếu ứng dụng dùng tên cookie session tùy chỉnh, hãy truyền đúng tên thay vì mặc định JSESSIONID.
+If the application uses a custom session cookie name, pass that exact name instead of the default JSESSIONID.
 
-## 5. Kiểm thử đăng nhập và logout bằng MockMvc
+## 5. Testing Login and Logout with MockMvc
 
-Test cần đăng nhập trước để tạo session có Authentication, sau đó gửi request logout bằng **cùng session**. Sau logout, ta kiểm tra cả Authentication, session và cookie.
+The test needs to log in first to create a session containing an Authentication, then send the logout request using the **same session**. After logout, we inspect Authentication, the session, and cookies.
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -249,20 +249,20 @@ class LogoutStateCleanupTest {
                     "X-Security-Context-Cleared", "true"))
                 .andReturn();
 
-        // SecurityContext đã được làm rỗng trước khi success handler chạy.
+        // SecurityContext was cleared before the success handler ran.
         assertThat(context.getAuthentication()).isNull();
 
-        // Session phía server không còn hợp lệ.
+        // Server-side session is no longer valid.
         assertThat(session.isInvalid()).isTrue();
 
-        // Response yêu cầu client xóa cookie session.
+        // Response instructs the client to delete the session cookie.
         Cookie[] cookies = logout.getResponse().getCookies();
         assertThat(cookies).anySatisfy(cookie -> {
             assertThat(cookie.getName()).isEqualTo("JSESSIONID");
             assertThat(cookie.getMaxAge()).isZero();
         });
 
-        // Request mới không có session đăng nhập phải xác thực lại.
+        // A new request without a logged-in session must re-authenticate.
         mockMvc.perform(get("/profile"))
                 .andExpect(status().is3xxRedirection());
     }
@@ -284,27 +284,27 @@ class LogoutStateCleanupTest {
 }
 ~~~
 
-### 5.1. Vì sao giữ tham chiếu SecurityContext trước logout?
+### 5.1. Why Hold a Reference to SecurityContext Before Logout?
 
-Test lấy SecurityContext đã được lưu trong session trước khi logout. Sau khi LogoutHandler chạy, Authentication bên trong context được xóa. Việc kiểm tra tham chiếu này giúp xác nhận trạng thái Authentication đã được dọn, trong khi header do LogoutSuccessHandler tạo xác nhận holder không còn Authentication ở cuối chuỗi logout handler.
+The test retrieves the SecurityContext stored in the session before logout. After LogoutHandler runs, the Authentication inside that context is cleared. Inspecting this reference confirms that the Authentication state was cleaned up, while the header set by LogoutSuccessHandler confirms the holder has no Authentication at the end of the logout handler chain.
 
-Trong ứng dụng tùy biến, repository có thể khác hoặc cách lưu context không dùng thuộc tính session mặc định. Khi đó, hãy kiểm tra hành vi theo hợp đồng của repository và endpoint thay vì phụ thuộc vào key nội bộ của HttpSessionSecurityContextRepository.
+In custom applications, the repository may differ or context storage may not use the default session attribute. In such cases, test behavior against the contract of the repository and endpoint rather than relying on HttpSessionSecurityContextRepository's internal key.
 
-### 5.2. Vì sao kiểm tra session invalid riêng?
+### 5.2. Why Assert Session Invalidation Separately?
 
-Xóa Authentication khỏi SecurityContext và invalidate session là hai hành động khác nhau. Nếu chỉ xóa Authentication nhưng session còn tồn tại, session có thể tiếp tục mang các dữ liệu ứng dụng khác hoặc được dùng lại theo chính sách. Nếu chỉ invalidate session mà không dọn context của thread hiện tại, code đang xử lý có thể còn giữ tham chiếu Authentication trong request.
+Clearing Authentication from SecurityContext and invalidating the session are two distinct operations. If only Authentication is cleared while the session remains alive, the session may continue holding other application data or be reused according to policy. If only the session is invalidated without clearing the current thread's context, code currently running may still hold an Authentication reference during the request.
 
-Do đó, test xác minh riêng **context.getAuthentication() == null** và **session.isInvalid() == true**.
+Hence, the test separately asserts **context.getAuthentication() == null** and **session.isInvalid() == true**.
 
-### 5.3. Vì sao CSRF thất bại không được xóa trạng thái?
+### 5.3. Why Must Failed CSRF Leave State Untouched?
 
-Với CSRF protection mặc định, POST /logout không có token hợp lệ sẽ bị chặn trước khi LogoutFilter thực hiện logout. Test xác minh session vẫn hợp lệ và người dùng vẫn truy cập được profile. Điều này bảo đảm request không hợp lệ không vô tình kết thúc phiên.
+With default CSRF protection, POST /logout without a valid token is blocked before LogoutFilter performs logout. The test verifies that the session stays valid and the user can still access the profile. This guarantees an invalid request cannot inadvertently terminate a session.
 
-## 6. Xử lý cookie session đúng cách
+## 6. Handling Session Cookies Properly
 
-### 6.1. deleteCookies gửi chỉ thị xóa cookie
+### 6.1. deleteCookies Sends a Cookie Deletion Directive
 
-Cấu hình:
+The configuration:
 
 ~~~java
 .logout(logout -> logout
@@ -313,7 +313,7 @@ Cấu hình:
 )
 ~~~
 
-yêu cầu Spring Security gửi cookie cùng tên với thời hạn hết hiệu lực. Trong MockMvc, có thể kiểm tra cookie ở response:
+tells Spring Security to send a cookie with the same name and an expired lifetime. In MockMvc, you can inspect response cookies:
 
 ~~~java
 Cookie[] cookies = result.getResponse().getCookies();
@@ -324,13 +324,13 @@ assertThat(cookies).anySatisfy(cookie -> {
 });
 ~~~
 
-Max-Age bằng 0 là chỉ thị cookie hết hiệu lực ngay. Một số response cũng có Expires trong quá khứ. Khi kiểm tra response thực, hãy xem toàn bộ Set-Cookie vì các thuộc tính Path, Domain, Secure, HttpOnly và SameSite ảnh hưởng việc browser áp dụng cookie.
+A Max-Age of 0 tells the client to expire the cookie immediately. Some responses also include an Expires date in the past. When inspecting real responses, check the full Set-Cookie header because Path, Domain, Secure, HttpOnly, and SameSite attributes affect how browsers apply the cookie.
 
-### 6.2. Path và Domain phải khớp cookie ban đầu
+### 6.2. Path and Domain Must Match the Original Cookie
 
-Cookie được định danh bởi tên cùng phạm vi Path/Domain. Nếu ứng dụng tạo cookie JSESSIONID với Path riêng như /myapp hoặc Domain tùy chỉnh, chỉ gửi cookie xóa có tên đúng nhưng Path/Domain không khớp có thể không xóa được cookie mà browser đang giữ.
+A cookie is identified by its name together with its Path/Domain scope. If the application issues the JSESSIONID cookie with a specific Path such as /myapp or a custom Domain, sending a deletion cookie with the right name but a mismatched Path/Domain may fail to delete the cookie the browser holds.
 
-Trong trường hợp cookie tùy chỉnh, có thể tạo Cookie có thuộc tính tương ứng và dùng **CookieClearingLogoutHandler**:
+For custom cookies, you can construct a Cookie with matching attributes and use **CookieClearingLogoutHandler**:
 
 ~~~java
 import jakarta.servlet.http.Cookie;
@@ -338,68 +338,68 @@ import org.springframework.security.web.authentication.logout.CookieClearingLogo
 
 Cookie sessionCookie = new Cookie("JSESSIONID", "");
 sessionCookie.setPath("/myapp");
-// Nếu cookie ban đầu có Domain, đặt đúng Domain đó.
+// If the original cookie had a Domain, set that exact Domain.
 // sessionCookie.setDomain("example.com");
 
 CookieClearingLogoutHandler clearSessionCookie =
         new CookieClearingLogoutHandler(sessionCookie);
 
-// Trong LogoutConfigurer:
+// Inside LogoutConfigurer:
 .logout(logout -> logout
     .addLogoutHandler(clearSessionCookie)
 )
 ~~~
 
-Cookie clearing handler đặt thời hạn cookie về 0 khi logout. Hãy cấu hình Path/Domain khớp với cookie được phát hành. Tránh tạo nhiều handler xóa cùng cookie với các thuộc tính khác nhau vì browser có thể nhận các chỉ thị không nhất quán.
+CookieClearingLogoutHandler sets the cookie's max-age to 0 upon logout. Configure Path/Domain to match the issued cookie. Avoid registering multiple handlers clearing the same cookie with differing attributes because browsers may receive inconsistent directives.
 
-### 6.3. Xóa cookie không thay thế invalidate session
+### 6.3. Clearing the Cookie Does Not Replace Invalidating the Session
 
-Giả sử response đã gửi JSESSIONID hết hạn nhưng session phía server vẫn hợp lệ. Một client đã sao chép cookie trước đó vẫn có thể thử gửi lại ID cũ. Vì vậy, ứng dụng phải invalidate session hoặc có cơ chế server-side tương đương.
+Suppose the response sends an expired JSESSIONID while the server-side session remains valid. A client that copied the cookie earlier can still try sending back the old ID. Therefore, the application must invalidate the session or have an equivalent server-side mechanism.
 
-Ngược lại, nếu server invalidate session nhưng không gửi chỉ thị xóa cookie, browser có thể tiếp tục gửi cookie cũ. Server không tìm thấy session hợp lệ, nhưng cookie vẫn còn ở client cho đến khi hết hạn hoặc bị thay thế. Đó là lý do cần kiểm thử cả hai phía.
+Conversely, if the server invalidates the session without sending a cookie-deletion directive, the browser may keep sending the old cookie. The server will not find a valid session, yet the cookie remains on the client until it expires or is overwritten. That is why both sides should be tested.
 
-## 7. Khi nào cần thêm LogoutHandler?
+## 7. When Are Additional LogoutHandlers Needed?
 
-Ứng dụng có thể lưu nhiều loại trạng thái ngoài SecurityContext và session. Khi logout, cần xem xét handler bổ sung phù hợp:
+An application may store multiple kinds of state beyond SecurityContext and sessions. Upon logout, consider appropriate additional handlers:
 
-| Trạng thái cần dọn | Cơ chế có thể dùng |
+| State to Clean Up | Possible Mechanism |
 | --- | --- |
-| SecurityContext và Authentication | SecurityContextLogoutHandler |
-| Session HTTP hiện tại | SecurityContextLogoutHandler với invalidateHttpSession |
-| Cookie session | CookieClearingLogoutHandler hoặc deleteCookies |
-| CSRF token | CsrfLogoutHandler trong chuỗi logout tiêu chuẩn |
-| Remember-me cookie/token | RememberMeServices.logout hoặc handler tương ứng |
-| Trạng thái tùy chỉnh phía ứng dụng | LogoutHandler riêng |
-| Token truy cập stateless | Cơ chế thu hồi token/introspection/denylist theo kiến trúc |
+| SecurityContext and Authentication | SecurityContextLogoutHandler |
+| Current HTTP session | SecurityContextLogoutHandler with invalidateHttpSession |
+| Session cookie | CookieClearingLogoutHandler or deleteCookies |
+| CSRF token | CsrfLogoutHandler in the standard logout chain |
+| Remember-me cookie/token | RememberMeServices.logout or corresponding handler |
+| Custom application-side state | Custom LogoutHandler |
+| Stateless access token | Token revocation/introspection/denylist per architecture |
 
-Không phải mọi hệ thống đều cần tất cả handler. Hãy liệt kê nơi ứng dụng lưu trạng thái xác thực, refresh token, remember-me và cookie rồi xác định hành động logout cần thực hiện.
+Not every system needs every handler. List all places where the application stores authentication state, refresh tokens, remember-me data, and cookies, then define the logout actions needed.
 
-### JWT không tự bị thu hồi khi xóa session
+### JWTs Are Not Automatically Revoked When Deleting a Session
 
-Với JWT tự chứa được xác minh độc lập ở mỗi request, logout một HTTP session không tự làm token hết hiệu lực. Nếu sản phẩm cần vô hiệu hóa token trước exp, phải có cơ chế như token revocation, denylist, introspection hoặc thời hạn token ngắn kết hợp refresh token có thể thu hồi.
+For self-contained JWTs verified independently on each request, logging out an HTTP session does not automatically expire the token. If the product needs to invalidate tokens before `exp`, it must implement mechanisms such as token revocation, denylists, introspection, or short-lived access tokens paired with revocable refresh tokens.
 
-Xóa cookie chứa JWT khỏi browser chỉ loại bỏ bản sao cookie ở client đó. Nó không vô hiệu hóa bản token mà người dùng đã sao chép ở nơi khác.
+Removing a cookie containing a JWT from the browser only removes that client's cookie copy. It does not invalidate copies of the token that a user saved elsewhere.
 
-## 8. Các lỗi thường gặp
+## 8. Common Mistakes
 
-| Hiện tượng | Nguyên nhân có thể | Cách xác minh |
+| Symptom | Possible Cause | How to Verify |
 | --- | --- | --- |
-| Session invalid nhưng Authentication trong code vẫn còn | Thread hoặc code tùy chỉnh giữ tham chiếu SecurityContext | Kiểm tra SecurityContextHolder và các tham chiếu context sau logout |
-| Authentication đã xóa nhưng request sau vẫn đăng nhập | Repository/session chưa được dọn hoặc test vô tình dùng danh tính mock | Kiểm tra session, SecurityContextRepository và bỏ @WithMockUser |
-| Cookie không biến mất trên browser | Path/Domain của cookie xóa không khớp cookie gốc | Kiểm tra Set-Cookie thực tế và thuộc tính cookie |
-| Response có cookie hết hạn nhưng session vẫn truy cập được | Chỉ xóa cookie, chưa invalidate session phía server | Kiểm tra session invalid và thử gửi lại session ID cũ trong môi trường test phù hợp |
-| POST logout trả 403 | Thiếu CSRF token hoặc token sai | Dùng .with(csrf()) và kiểm tra CSRF repository |
-| Logout success handler thấy Authentication còn tồn tại | Handler thứ tự sai hoặc SecurityContextLogoutHandler không được gọi | Kiểm tra LogoutHandler được đăng ký và thứ tự xử lý |
-| JWT vẫn dùng được sau logout | JWT stateless không phụ thuộc HTTP session | Thiết kế cơ chế thu hồi token nếu yêu cầu |
+| Session is invalid yet Authentication remains in code | A thread or custom code holds a reference to SecurityContext | Check SecurityContextHolder and context references after logout |
+| Authentication cleared yet subsequent request stays logged in | Repository/session was not cleaned up or test accidentally uses mock identity | Check session, SecurityContextRepository, and remove @WithMockUser |
+| Cookie does not disappear in the browser | Deletion cookie Path/Domain mismatches the original cookie | Inspect actual Set-Cookie header and cookie attributes |
+| Response has expired cookie yet session remains accessible | Only cleared the cookie without invalidating the server-side session | Check session invalidation and try sending old session ID in an appropriate test env |
+| POST logout returns 403 | Missing CSRF token or invalid token | Use .with(csrf()) and check CSRF repository |
+| LogoutSuccessHandler still sees Authentication | Wrong handler order or SecurityContextLogoutHandler not invoked | Check registered LogoutHandlers and execution order |
+| JWT still works after logout | Stateless JWTs do not depend on HTTP sessions | Design a token revocation mechanism if required |
 
-## 9. Bài tập thực hành
+## 9. Practice Exercises
 
-1. Chạy test logout thành công và xác minh cả ba assertion: Authentication đã xóa, session invalid và cookie JSESSIONID có Max-Age bằng 0.
-2. Bỏ cấu hình deleteCookies rồi so sánh response cookie. Session vẫn invalid nhưng browser không nhận được chỉ thị xóa cookie từ handler này.
-3. Đặt invalidateHttpSession(false) trong profile test riêng. Quan sát khác biệt giữa Authentication bị xóa và session vẫn còn hiệu lực; không dùng cấu hình này làm mặc định cho logout thông thường.
-4. Gửi POST /logout thiếu CSRF token. Xác minh session và Authentication vẫn được giữ.
-5. Thay Path cookie thành /myapp và cấu hình CookieClearingLogoutHandler với Path tương ứng. Kiểm tra Set-Cookie có đúng phạm vi.
-6. Nếu ứng dụng dùng remember-me hoặc refresh token, bổ sung handler/revocation phù hợp và viết test cho trạng thái đó.
-7. Với JWT stateless, kiểm tra vì sao xóa JSESSIONID không làm token đã phát hành hết hiệu lực.
+1. Run the successful logout test and verify all three assertions: Authentication is cleared, session is invalid, and the JSESSIONID cookie has Max-Age equal to 0.
+2. Remove the deleteCookies configuration and compare response cookies. The session is still invalid, yet the browser receives no cookie-deletion directive from that handler.
+3. Set invalidateHttpSession(false) in a separate test profile. Observe the difference between clearing Authentication and keeping the session valid; do not use this setting as the default for standard logout.
+4. Send POST /logout without a CSRF token. Verify that both the session and Authentication are preserved.
+5. Change the cookie Path to /myapp and configure CookieClearingLogoutHandler with the matching Path. Check that Set-Cookie has the right scope.
+6. If the application uses remember-me or refresh tokens, add the corresponding handler/revocation and write a test for that state.
+7. For stateless JWTs, verify why deleting JSESSIONID does not invalidate already-issued tokens.
 
-Logout hoàn chỉnh cần có bằng chứng ở cả ba lớp: **Authentication không còn trong SecurityContext, session phía server đã bị vô hiệu hóa và response yêu cầu client xóa cookie**. Khi kiểm thử tách riêng từng hành động rồi kiểm tra request sau logout, ta có thể phát hiện trường hợp một lớp đã được dọn nhưng lớp khác vẫn giữ trạng thái đăng nhập.
+A complete logout test needs evidence across all three layers: **Authentication is no longer in SecurityContext, the server-side session is invalidated, and the response instructs the client to delete the cookie**. By testing each action separately and checking post-logout requests, you can catch bugs where one layer is cleaned up while another still preserves login state.

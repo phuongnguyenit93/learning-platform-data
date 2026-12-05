@@ -1,50 +1,50 @@
-# Giới hạn thực thi
+# Execution Limits
 
-## Bảo toàn kết quả đã hoàn tất khi một phần lượt thực thi bị giới hạn
+## Preserving Completed Results When Part of an Execution Turn Is Limited
 
-Một lượt tool calling có thể yêu cầu nhiều công cụ. Một số công cụ đã chạy thành công trước khi lượt thực thi chạm giới hạn số lần gọi. Khi đó, ứng dụng cần giữ lại kết quả đã hoàn tất, ghi rõ công cụ nào bị giới hạn và xác định phần việc nào chưa chạy.
+A single tool-calling turn can request multiple tools. Some tools may have already run successfully before execution hits the call-count limit. In that case, the application must retain completed results, explicitly record which tool was limited, and identify which work has not run yet.
 
-Trong Spring AI 2.x, `DefaultToolCallingManager` hỗ trợ giới hạn số lần gọi theo từng tool và tổng số tool trong một lượt. Khi dùng chính sách `THROW`, manager ném `ToolCallLimitExceededException` nhưng vẫn mang theo `ToolExecutionResult` một phần. Khi dùng `RETURN_ERROR_RESPONSE`, manager tạo tool response báo giới hạn, bỏ qua lần gọi vượt hạn mức và tiếp tục xử lý các tool call còn lại trong batch.
+In Spring AI 2.x, `DefaultToolCallingManager` supports per-tool call limits and total tool-call limits within a turn. When using the `THROW` policy, the manager throws `ToolCallLimitExceededException` while still carrying a partial `ToolExecutionResult`. When using `RETURN_ERROR_RESPONSE`, the manager creates a tool response reporting the limit, skips the limit-exceeding call, and continues processing remaining tool calls in the batch.
 
-Giới hạn thực thi là cơ chế bảo vệ vòng lặp khỏi chạy không kiểm soát. Nó không hoàn tác các thao tác đã chạy thành công. Vì vậy, ứng dụng cần tách trạng thái thành công, lỗi, bị giới hạn và chưa được thực thi; lưu lại kết quả có cấu trúc; đồng thời tránh chạy lại side effect đã hoàn tất khi tiếp tục hoặc retry.
+Execution limits are a safeguard against uncontrolled loops. They do not roll back operations that already ran successfully. Therefore, the application must separate succeeded, failed, limit-skipped, and not-started states; persist structured results; and avoid re-executing completed side effects when resuming or retrying.
 
-### 1. Vì sao một lượt có thể chỉ hoàn tất một phần?
+### 1. Why can a turn complete only partially?
 
-Giả sử người dùng yêu cầu: “Tra cứu đơn hàng, kiểm tra tồn kho và gửi email xác nhận”. Mô hình phát ra ba tool call trong cùng một response:
+Suppose the user asks: "Look up the order, check inventory, and send a confirmation email." The model emits three tool calls in the same response:
 
-1. `lookup_order` đọc trạng thái đơn hàng.
-2. `check_inventory` kiểm tra số lượng hàng.
-3. `send_confirmation_email` gửi email.
+1. `lookup_order` reads order status.
+2. `check_inventory` checks stock quantity.
+3. `send_confirmation_email` sends the email.
 
-Ứng dụng có thể hoàn tất hai công cụ đầu, nhưng công cụ thứ ba chạm giới hạn tổng nếu ngân sách của lượt chỉ còn đủ cho hai lần gọi. Hoặc mô hình có thể lặp lại `check_inventory` nhiều lần và chạm giới hạn riêng của tool đó trước khi yêu cầu tiếp theo được thực thi.
+The application may complete the first two tools, while the third hits the total limit if the turn only had budget left for two calls. Or the model may repeat `check_inventory` multiple times and hit that tool's individual limit before subsequent requests execute.
 
 ```mermaid
 flowchart TD
-    A[Mô hình yêu cầu nhiều tool calls] --> B[ToolCallingManager kiểm tra hạn mức]
-    B --> C[lookup_order: thành công]
-    C --> D[check_inventory: thành công]
-    D --> E[send_confirmation_email: vượt hạn mức]
-    E --> F{Chính sách khi vượt hạn mức}
-    F -->|THROW| G[Ném ToolCallLimitExceededException]
-    F -->|RETURN_ERROR_RESPONSE| H[Tạo ToolResponse báo giới hạn]
-    G --> I[Bảo toàn partial ToolExecutionResult]
-    H --> J[Tiếp tục xử lý các tool calls còn lại]
-    I --> K[Ứng dụng lưu trạng thái từng thao tác]
+    A[Model requests multiple tool calls] --> B[ToolCallingManager checks quota]
+    B --> C[lookup_order: succeeded]
+    C --> D[check_inventory: succeeded]
+    D --> E[send_confirmation_email: quota exceeded]
+    E --> F{Policy when quota exceeded}
+    F -->|THROW| G[Throw ToolCallLimitExceededException]
+    F -->|RETURN_ERROR_RESPONSE| H[Create ToolResponse reporting limit]
+    G --> I[Preserve partial ToolExecutionResult]
+    H --> J[Continue processing remaining tool calls]
+    I --> K[Application stores status of each operation]
     J --> K
 ```
 
-Hai chính sách có mục đích khác nhau. `THROW` dừng batch ngay tại điểm vượt giới hạn và trả thông tin một phần cho caller. `RETURN_ERROR_RESPONSE` cho mô hình biết một thao tác bị từ chối do hạn mức, rồi cho phép các thao tác còn lại trong batch tiếp tục được xử lý.
+The two policies serve different purposes. `THROW` stops the batch immediately at the point where the limit is exceeded and returns partial information to the caller. `RETURN_ERROR_RESPONSE` informs the model that one operation was rejected due to quota, then allows the remaining operations in the batch to continue being processed.
 
-### 2. Hai loại giới hạn trong Spring AI
+### 2. Two types of limits in Spring AI
 
-`DefaultToolCallingManager` có hai lớp giới hạn:
+`DefaultToolCallingManager` has two layers of limits:
 
-| Giới hạn | Mục đích | Giá trị mặc định trong Spring AI 2.0.2 |
+| Limit | Purpose | Default in Spring AI 2.0.2 |
 | --- | --- | ---: |
-| Số lần gọi một tool trong một lượt | Ngăn mô hình lặp quá nhiều lần cùng một công cụ | 40 lần/tool |
-| Tổng số tool calls trong một lượt | Giới hạn tổng chi phí và số thao tác của toàn bộ lượt | 150 lần/lượt |
+| Calls to a single tool in one turn | Prevents the model from repeating the same tool too many times | 40 calls/tool |
+| Total tool calls in one turn | Bounds total cost and operation count for the entire turn | 150 calls/turn |
 
-Có thể cấu hình giới hạn bằng builder:
+You can configure limits via the builder:
 
 ```java
 ToolCallingManager toolCallingManager = ToolCallingManager.builder()
@@ -56,9 +56,9 @@ ToolCallingManager toolCallingManager = ToolCallingManager.builder()
     .build();
 ```
 
-`maxCallsPerTool(40)` đặt mức mặc định cho mỗi tool. Overload `maxCallsPerTool("search_orders", 10)` đặt mức riêng cho tool đó. `excludeToolFromLimit(...)` loại một tool khỏi giới hạn theo tên, nhưng tool đó vẫn được tính vào tổng số tool calls của lượt. Có thể dùng `unlimitedCallsPerTool()` hoặc `unlimitedTotalToolCalls()` để tắt một loại giới hạn; chỉ nên làm vậy khi có một giới hạn thay thế phù hợp ở tầng ứng dụng.
+`maxCallsPerTool(40)` sets the default limit per tool. The overload `maxCallsPerTool("search_orders", 10)` sets a dedicated limit for that tool. `excludeToolFromLimit(...)` exempts a tool from the per-name limit, yet that tool still counts toward the turn's total tool calls. You can use `unlimitedCallsPerTool()` or `unlimitedTotalToolCalls()` to disable a limit type; do so only when an appropriate replacement limit exists at the application layer.
 
-Có thể cấu hình bằng `application.properties`:
+You can configure limits in `application.properties`:
 
 ```properties
 spring.ai.tools.limits.max-calls-per-tool-default=40
@@ -68,42 +68,42 @@ spring.ai.tools.limits.max-total-tool-calls=150
 spring.ai.tools.limits.on-limit-exceeded=THROW
 ```
 
-Tên tool trong property phải khớp với tên mà mô hình nhìn thấy trong `ToolDefinition`. Các giá trị `-1` có nghĩa là tắt giới hạn tương ứng. Không nên tắt giới hạn tổng chỉ vì một tool cần nhiều lần gọi; hãy đặt override theo tool nếu đó là workload hợp lệ.
+Tool names in properties must match the names seen by the model in `ToolDefinition`. Values of `-1` disable the corresponding limit. Do not disable the total limit just because one tool needs many calls; configure a per-tool override if that is a valid workload.
 
-### 3. Bộ đếm được tính theo từng lượt người dùng
+### 3. Counters are calculated per user turn
 
-Giới hạn được tính theo lượt hội thoại hiện tại, bắt đầu từ `UserMessage` gần nhất. `DefaultToolCallingManager` đếm các `ToolResponseMessage` xuất hiện sau message người dùng đó. Các tool response của những lượt cũ không làm tăng bộ đếm của lượt mới.
+Limits are counted within the current conversation turn, starting from the most recent `UserMessage`. `DefaultToolCallingManager` counts `ToolResponseMessage` instances appearing after that user message. Tool responses from earlier turns do not increment the counter for the new turn.
 
-Điều này có một hệ quả quan trọng đối với điều phối thủ công: phải giữ đầy đủ lịch sử của lượt hiện tại khi tạo prompt tiếp theo. Nếu ứng dụng loại bỏ các tool response giữa vòng lặp, manager có thể không còn đủ dữ liệu để tính đúng số lần gọi đã dùng.
+This has an important consequence for manual orchestration: you must preserve the full history of the current turn when building the next prompt. If the application drops tool responses mid-loop, the manager may no longer have enough data to accurately count calls already used.
 
-Các bộ đếm không được lưu trong field mutable của manager. Chúng được tính lại từ `prompt.getInstructions()` mỗi lần thực thi. Vì vậy, một `ToolCallingManager` có thể được chia sẻ giữa các request đồng thời; mỗi request vẫn cần giữ lịch sử riêng của nó.
+Counters are not stored in a mutable field on the manager. They are recalculated from `prompt.getInstructions()` on every execution. Therefore, a single `ToolCallingManager` can be shared across concurrent requests; each request still needs to keep its own separate history.
 
 ```text
-UserMessage: yêu cầu tra cứu đơn hàng
-  AssistantMessage: gọi lookup_order
-  ToolResponseMessage: lookup_order thành công        -> tính 1
-  AssistantMessage: gọi check_inventory
-  ToolResponseMessage: check_inventory thành công     -> tính 1
+UserMessage: request order lookup
+  AssistantMessage: call lookup_order
+  ToolResponseMessage: lookup_order succeeded        -> count 1
+  AssistantMessage: call check_inventory
+  ToolResponseMessage: check_inventory succeeded     -> count 1
 
-UserMessage: yêu cầu mới
-  AssistantMessage: gọi lookup_order
-  ToolResponseMessage: lookup_order thành công        -> bộ đếm lượt mới bắt đầu từ 1
+UserMessage: new request
+  AssistantMessage: call lookup_order
+  ToolResponseMessage: lookup_order succeeded        -> new turn counter starts at 1
 ```
 
-Đừng nhầm giới hạn theo lượt với giới hạn theo phiên người dùng hoặc theo ngày. Nếu nghiệp vụ cần quota theo tenant, tài khoản, ngày hoặc chi phí token, ứng dụng phải triển khai bộ đếm riêng ở tầng nghiệp vụ.
+Do not confuse per-turn limits with per-session or daily limits. If the business requires quotas per tenant, account, day, or token cost, the application must implement a separate counter at the business layer.
 
-### 4. Điều gì xảy ra khi dùng `THROW`?
+### 4. What happens when using `THROW`?
 
-`THROW` là hành vi mặc định. Khi manager phát hiện một tool call vượt giới hạn, nó ném `ToolCallLimitExceededException` và dừng xử lý batch tại vị trí đó.
+`THROW` is the default behavior. When the manager detects a tool call exceeding a limit, it throws `ToolCallLimitExceededException` and stops processing the batch at that point.
 
-Exception mang theo:
+The exception carries:
 
-- `getToolName()`: tên tool vượt giới hạn; giá trị `null` nếu vượt giới hạn tổng của lượt.
-- `getLimit()`: số lần gọi tối đa đã bị chạm.
-- `getPartialToolExecutionResult()`: kết quả thực thi một phần, gồm các tool response đã hoàn tất trước đó và một tool response tổng hợp thông báo lần gọi bị giới hạn.
-- `buildGeneration()`: tạo một `Generation` đại diện cho lần lượt bị dừng vì giới hạn.
+- `getToolName()`: name of the tool that exceeded its limit; `null` if the turn's total limit was exceeded.
+- `getLimit()`: maximum call count that was reached.
+- `getPartialToolExecutionResult()`: partial execution result, containing previously completed tool responses and a synthetic tool response reporting the limited call.
+- `buildGeneration()`: creates a `Generation` representing the turn stopped by the limit.
 
-Các kết quả đã thành công được giữ lại trong `ToolExecutionResult` một phần. Manager không xóa chúng chỉ vì một tool call sau đó vượt giới hạn.
+Already-succeeded results are retained inside the partial `ToolExecutionResult`. The manager does not discard them simply because a later tool call exceeded a limit.
 
 ```java
 try {
@@ -121,28 +121,28 @@ catch (ToolCallLimitExceededException ex) {
         ex.getLimit(),
         partial.conversationHistory());
 
-    // Chuyển trạng thái và kết quả đã hoàn tất cho tầng ứng dụng.
+    // Pass state and completed results to the application layer.
     return buildPartialOutcome(partial, ex);
 }
 ```
 
-`executionStore` và `buildPartialOutcome` là thành phần do ứng dụng định nghĩa. Ví dụ này minh họa rằng caller cần giữ partial result và thông tin hạn mức trước khi kết thúc request.
+`executionStore` and `buildPartialOutcome` are application-defined components. This example illustrates that the caller needs to retain the partial result and limit details before ending the request.
 
-Không nên tự động gửi `partial.conversationHistory()` trở lại mô hình như thể batch đã hoàn tất. Khi `THROW` dừng giữa một response có nhiều tool calls, những tool calls phía sau điểm vượt hạn mức có thể chưa được thực thi. Hãy kiểm tra danh sách call gốc và kết quả từng call, ghi nhận các thao tác chưa chạy, rồi quyết định một lượt tiếp tục mới có kiểm soát.
+Do not automatically send `partial.conversationHistory()` back to the model as though the batch had finished cleanly. When `THROW` stops mid-way through a response containing multiple tool calls, tool calls after the limit-breach point may not have been executed. Inspect the original call list and each call's outcome, record unexecuted operations, and then decide on a controlled new continuation turn.
 
-### 5. `ToolCallingAdvisor` bảo toàn kết quả một phần như thế nào?
+### 5. How does `ToolCallingAdvisor` preserve partial results?
 
-Khi dùng `ChatClient`, `ToolCallingAdvisor` sở hữu vòng lặp. Nếu `DefaultToolCallingManager` ném `ToolCallLimitExceededException`, advisor bắt exception và trả về response cuối biểu diễn việc vượt giới hạn.
+When using `ChatClient`, `ToolCallingAdvisor` owns the loop. If `DefaultToolCallingManager` throws `ToolCallLimitExceededException`, the advisor catches the exception and returns a final response representing the limit breach.
 
-Response này có một `Generation` duy nhất được tạo bằng `ex.buildGeneration()`. Nội dung generation là thông báo vượt giới hạn. Các tool response đã thành công trước đó được đặt trong metadata dưới key `ToolCallLimitExceededException.METADATA_PARTIAL_TOOL_RESPONSES`.
+This response contains a single `Generation` created via `ex.buildGeneration()`. The generation's content is the limit-exceeded message. Tool responses that succeeded earlier are placed in metadata under the key `ToolCallLimitExceededException.METADATA_PARTIAL_TOOL_RESPONSES`.
 
-Spring AI dùng một generation duy nhất để tránh trường hợp caller đọc `getResult()` hoặc generation đầu tiên rồi nhầm kết quả tool thành công là câu trả lời thay thế cho lỗi giới hạn. Thành công một phần được giữ riêng trong metadata, không được trộn thành các generation ngang hàng với thông báo lỗi.
+Spring AI uses a single generation to prevent callers reading `getResult()` or the first generation from mistaking a successful tool result for an alternative answer replacing the limit error. Partial successes are kept separately in metadata rather than mixed as peer generations alongside the error message.
 
-Ví dụ nhận diện response kết thúc do giới hạn:
+Example of detecting a response ended due to a limit:
 
 ```java
 ChatClientResponse clientResponse = chatClient.prompt()
-    .user("Tra cứu đơn hàng và gửi email xác nhận.")
+    .user("Look up the order and send confirmation email.")
     .call()
     .chatClientResponse();
 
@@ -162,34 +162,34 @@ if (ToolCallLimitExceededException.FINISH_REASON.equals(
 }
 ```
 
-`ChatGenerationMetadata.get(key)` trả về giá trị metadata theo key. Khi đọc metadata tổng hợp, nên kiểm tra key tồn tại và xử lý trường hợp không có dữ liệu. Đừng chỉ đọc `generation.getOutput().getText()` rồi bỏ qua `partialToolResponses`, vì như vậy caller sẽ chỉ nhìn thấy thông báo vượt giới hạn mà bỏ sót kết quả đã hoàn tất.
+`ChatGenerationMetadata.get(key)` returns the metadata value for a key. When reading aggregate metadata, check that the key exists and handle missing data. Do not just read `generation.getOutput().getText()` and ignore `partialToolResponses`, or the caller will only see the limit-exceeded message and miss completed results.
 
-### 6. Phân biệt kết quả thành công, lỗi giới hạn và thao tác chưa chạy
+### 6. Distinguishing succeeded results, limit errors, and unexecuted operations
 
-Một batch có thể có nhiều trạng thái. Ứng dụng nên giữ trạng thái cho từng tool call thay vì chỉ lưu một cờ `success` cho toàn lượt.
+A batch can contain multiple states. The application should track state per tool call rather than storing only a single `success` flag for the whole turn.
 
-| Trạng thái | Ý nghĩa | Ví dụ |
+| Status | Meaning | Example |
 | --- | --- | --- |
-| `SUCCEEDED` | Callback đã chạy và trả kết quả hợp lệ | Tra cứu đơn hàng trả về trạng thái vận chuyển |
-| `FAILED` | Callback đã chạy nhưng thất bại | Service kho bị timeout |
-| `SKIPPED_LIMIT` | Manager không gọi callback vì đã vượt hạn mức | `send_confirmation_email` bị từ chối do giới hạn |
-| `NOT_STARTED` | Batch bị dừng trước khi tới tool call này | Tool call đứng sau vị trí vượt giới hạn khi dùng `THROW` |
-| `PENDING_CONFIRMATION` | Cần người dùng cho phép trước khi chạy | Hoàn tiền hoặc hủy đơn cần xác nhận |
+| `SUCCEEDED` | Callback ran and returned a valid result | Order lookup returned shipping status |
+| `FAILED` | Callback ran but failed | Inventory service timed out |
+| `SKIPPED_LIMIT` | Manager did not call the callback because quota was exceeded | `send_confirmation_email` rejected due to limit |
+| `NOT_STARTED` | Batch stopped before reaching this tool call | Tool call positioned after the limit-exceeding call under `THROW` |
+| `PENDING_CONFIRMATION` | User permission required before running | Refund or order cancellation needs confirmation |
 
-Ví dụ bảng thực thi:
+Example execution table:
 
-| Tool call ID | Tool | Trạng thái | Kết quả |
+| Tool call ID | Tool | Status | Outcome |
 | --- | --- | --- | --- |
-| `call-01` | `lookup_order` | `SUCCEEDED` | Đơn hàng đang vận chuyển |
-| `call-02` | `check_inventory` | `SUCCEEDED` | Còn 4 sản phẩm |
-| `call-03` | `send_confirmation_email` | `SKIPPED_LIMIT` | Đã chạm giới hạn gửi email trong lượt |
-| `call-04` | `create_follow_up_task` | `NOT_STARTED` | Batch dừng trước khi gọi |
+| `call-01` | `lookup_order` | `SUCCEEDED` | Order is in transit |
+| `call-02` | `check_inventory` | `SUCCEEDED` | 4 items in stock |
+| `call-03` | `send_confirmation_email` | `SKIPPED_LIMIT` | Reached email sending limit in turn |
+| `call-04` | `create_follow_up_task` | `NOT_STARTED` | Batch stopped before calling |
 
-Không được diễn giải `SKIPPED_LIMIT` hoặc `NOT_STARTED` thành `FAILED` nếu callback chưa chạy. Cũng không được diễn giải cả lượt là thành công chỉ vì có một số tool đã thành công.
+Never interpret `SKIPPED_LIMIT` or `NOT_STARTED` as `FAILED` if the callback never ran. Likewise, never interpret the whole turn as succeeded just because some tools succeeded.
 
-### 7. Dùng `RETURN_ERROR_RESPONSE` để mô hình tiếp tục
+### 7. Using `RETURN_ERROR_RESPONSE` to let the model continue
 
-Nếu muốn mô hình nhận biết giới hạn và tiếp tục xử lý các công cụ còn lại, cấu hình:
+If you want the model to see the limit and keep processing remaining tools, configure:
 
 ```java
 ToolCallingManager toolCallingManager = ToolCallingManager.builder()
@@ -199,14 +199,14 @@ ToolCallingManager toolCallingManager = ToolCallingManager.builder()
     .build();
 ```
 
-Khi một tool call vượt giới hạn, manager:
+When a tool call exceeds a limit, the manager:
 
-1. Không gọi callback vượt hạn mức.
-2. Tạo `ToolResponseMessage.ToolResponse` chứa thông báo giới hạn cho tool call đó.
-3. Tiếp tục xử lý các tool calls còn lại trong cùng batch.
-4. Trả `ToolExecutionResult` bình thường cho caller.
+1. Does not invoke the limit-exceeding callback.
+2. Creates a `ToolResponseMessage.ToolResponse` containing the limit message for that tool call.
+3. Continues processing remaining tool calls in the same batch.
+4. Returns `ToolExecutionResult` normally to the caller.
 
-Ứng dụng có thể tiếp tục vòng lặp bằng lịch sử đã cập nhật:
+The application can continue the loop with the updated history:
 
 ```java
 ToolExecutionResult result =
@@ -216,158 +216,158 @@ prompt = new Prompt(result.conversationHistory(), chatOptions);
 chatResponse = chatModel.call(prompt);
 ```
 
-Mô hình sẽ nhìn thấy tool response báo giới hạn và có thể trả lời người dùng hoặc chọn một cách khác. Ví dụ, nếu `search_orders` đã chạm giới hạn, mô hình có thể giải thích rằng không thể tra cứu thêm trong lượt hiện tại, trong khi các tool độc lập khác vẫn có thể được xử lý.
+The model will see the limit-reporting tool response and can answer the user or pick another approach. For example, if `search_orders` has hit its limit, the model can explain that no further lookups are possible in the current turn while other independent tools can still be processed.
 
-`RETURN_ERROR_RESPONSE` không có nghĩa tăng giới hạn hoặc chạy lại tool bị từ chối. Nó chỉ biến lần gọi vượt hạn mức thành một tool response lỗi để vòng hội thoại có thể tiếp tục. Các tool call còn lại vẫn phải tuân theo giới hạn tương ứng.
+`RETURN_ERROR_RESPONSE` does not mean raising the limit or retrying the rejected tool. It merely turns the limit-exceeding call into an error tool response so the conversation loop can proceed. Remaining tool calls must still obey their respective limits.
 
-Có thể cấu hình property:
+You can configure the property:
 
 ```properties
 spring.ai.tools.limits.on-limit-exceeded=RETURN_ERROR_RESPONSE
 ```
 
-Đối với code gọi trực tiếp `ToolCallingManager.executeToolCalls(...)`, `RETURN_ERROR_RESPONSE` đặc biệt hữu ích vì không có `ToolCallingAdvisor` ở ngoài để bắt exception và tạo response cuối thay cho caller.
+For code calling `ToolCallingManager.executeToolCalls(...)` directly, `RETURN_ERROR_RESPONSE` is especially useful because there is no outer `ToolCallingAdvisor` to catch exceptions and build a final response for the caller.
 
-### 8. Chọn `THROW` hay `RETURN_ERROR_RESPONSE`?
+### 8. Choosing `THROW` or `RETURN_ERROR_RESPONSE`?
 
-| Tiêu chí | `THROW` | `RETURN_ERROR_RESPONSE` |
+| Criterion | `THROW` | `RETURN_ERROR_RESPONSE` |
 | --- | --- | --- |
-| Khi chạm giới hạn | Ném exception và dừng batch ngay | Tạo tool error response và tiếp tục batch |
-| Kết quả đã hoàn tất trước đó | Có trong partial `ToolExecutionResult` và metadata | Có trong conversation history bình thường |
-| Tool call vượt giới hạn | Có error response trong partial result | Bị bỏ qua và có error response |
-| Tool call phía sau trong cùng batch | Không được xử lý sau điểm dừng | Tiếp tục được xét và thực thi nếu còn hạn mức |
-| Hành vi vòng lặp `ChatClient` | Advisor trả response cuối báo giới hạn | Mô hình nhận lỗi tool và có thể tiếp tục |
-| Phù hợp với | Dừng rõ ràng để ứng dụng xử lý một phần | Cho mô hình tự điều chỉnh khi một tool bị giới hạn |
+| When limit is hit | Throws exception and stops batch immediately | Creates error tool response and continues batch |
+| Previously completed results | Present in partial `ToolExecutionResult` and metadata | Present normally in conversation history |
+| Limit-exceeding tool call | Has error response in partial result | Skipped and has error response |
+| Subsequent tool calls in same batch | Not processed after stop point | Still evaluated and executed if quota remains |
+| `ChatClient` loop behavior | Advisor returns final limit-breach response | Model receives tool error and can continue |
+| Best suited for | Explicit stop so the app handles partial state | Letting the model adapt when one tool is limited |
 
-Chọn `THROW` khi việc vượt hạn mức cần một quyết định ở tầng ứng dụng, chẳng hạn yêu cầu xác nhận, hiển thị trạng thái một phần hoặc chuyển sang quy trình bù trừ. Chọn `RETURN_ERROR_RESPONSE` khi mô hình có thể xử lý việc thiếu một kết quả và tiếp tục với các công cụ còn lại.
+Choose `THROW` when hitting a limit requires an application-layer decision, such as requesting confirmation, displaying partial status, or routing to a compensation workflow. Choose `RETURN_ERROR_RESPONSE` when the model can handle missing one result and continue with remaining tools.
 
-Không nên chọn chính sách chỉ dựa trên việc muốn tránh exception. Hãy xem thao tác nào đã chạy, thao tác nào còn lại, có side effect hay không và người dùng cần được thông báo ở mức nào.
+Do not choose a policy merely to avoid exceptions. Look at which operations have already run, which remain, whether side effects exist, and what level of detail users must be informed about.
 
-### 9. Giới hạn không rollback thao tác đã hoàn tất
+### 9. Limits do not roll back completed operations
 
-Giới hạn tool call là cơ chế điều phối. Nó không mở một transaction bao trùm toàn bộ batch và không hoàn tác các thao tác đã thực thi.
+Tool-call limits are an orchestration mechanism. They do not open a transaction spanning the whole batch and do not undo operations that have already executed.
 
-Ví dụ, `update_shipping_address` đã cập nhật địa chỉ thành công, sau đó `send_customer_notification` bị giới hạn. Địa chỉ mới vẫn được lưu trong hệ thống nghiệp vụ. Nếu ứng dụng retry toàn bộ batch, `update_shipping_address` có thể chạy lần thứ hai.
+For example, `update_shipping_address` updated the address successfully, and then `send_customer_notification` hit the limit. The new address remains persisted in the business system. If the application retries the entire batch, `update_shipping_address` may run a second time.
 
-Để tránh lặp side effect, hãy thiết kế callback có tính idempotent khi có thể:
+To avoid duplicate side effects, design callbacks to be idempotent whenever possible:
 
-- Nhận một operation ID do ứng dụng tạo và lưu cùng kết quả.
-- Kiểm tra operation ID trước khi thực hiện lại thao tác.
-- Ghi nhận trạng thái `RUNNING`, `SUCCEEDED`, `FAILED` hoặc `SKIPPED_LIMIT`.
-- Dùng transaction cho từng thao tác nghiệp vụ cần tính nguyên tử.
-- Với side effect bên ngoài như gửi email hoặc thanh toán, dùng idempotency key và outbox/inbox pattern nếu dịch vụ hỗ trợ.
-- Chỉ retry các thao tác đã xác định là chưa chạy hoặc thất bại theo chính sách retry; không retry mù quáng toàn bộ batch.
+- Accept an application-generated operation ID and store it alongside the result.
+- Check the operation ID before executing the operation again.
+- Record statuses `RUNNING`, `SUCCEEDED`, `FAILED`, or `SKIPPED_LIMIT`.
+- Use transactions for individual business operations requiring atomicity.
+- For external side effects such as sending emails or payments, use idempotency keys and the outbox/inbox pattern where supported.
+- Retry only operations confirmed as unexecuted or failed per retry policy; never blindly retry the whole batch.
 
-Tool call ID giúp liên kết kết quả với yêu cầu do mô hình phát ra. Tuy nhiên, ID do mô hình tạo có thể khác giữa hai lần model retry. Với side effect, nên dùng operation ID hoặc business command ID do ứng dụng quản lý làm idempotency key ổn định.
+Tool call IDs help correlate results with model-emitted requests. However, model-generated IDs can differ across model retries. For side effects, use an application-managed operation ID or business command ID as a stable idempotency key.
 
-### 10. Lưu sổ thực thi để khôi phục một phần
+### 10. Keeping an execution ledger for partial recovery
 
-Một cách triển khai thực tế là lưu từng lần gọi tool vào execution ledger. Ledger giúp ứng dụng biết thao tác nào đã hoàn tất ngay cả khi request HTTP bị ngắt hoặc tiến trình dừng sau một số callback.
+A practical implementation records each tool invocation in an execution ledger. The ledger lets the application know which operations completed even if the HTTP request drops or the process stops after some callbacks.
 
-Ví dụ cấu trúc bản ghi:
+Example record structure:
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| `conversationId` | Liên kết với cuộc hội thoại |
-| `turnId` | Xác định lượt người dùng hiện tại |
-| `toolCallId` | Liên kết với tool call của mô hình |
-| `toolName` | Tên tool được yêu cầu |
-| `operationId` | Khóa idempotency do ứng dụng tạo |
+| `conversationId` | Associates with the conversation |
+| `turnId` | Identifies the current user turn |
+| `toolCallId` | Links to the model's tool call |
+| `toolName` | Requested tool name |
+| `operationId` | Application-generated idempotency key |
 | `status` | `RUNNING`, `SUCCEEDED`, `FAILED`, `SKIPPED_LIMIT`, `NOT_STARTED` |
-| `resultReference` | Tham chiếu tới kết quả có cấu trúc đã lưu |
-| `startedAt`, `completedAt` | Thời điểm thực thi |
-| `limitType`, `limitValue` | Loại và giá trị giới hạn nếu bị chặn |
+| `resultReference` | Reference to the persisted structured result |
+| `startedAt`, `completedAt` | Execution timestamps |
+| `limitType`, `limitValue` | Limit type and value if blocked |
 
-Luồng lưu trạng thái:
+State transition flow:
 
 ```mermaid
 stateDiagram-v2
     [*] --> PENDING
-    PENDING --> RUNNING: bắt đầu callback
-    RUNNING --> SUCCEEDED: kết quả đã commit
-    RUNNING --> FAILED: callback lỗi
-    PENDING --> SKIPPED_LIMIT: vượt giới hạn trước khi chạy
-    PENDING --> NOT_STARTED: batch dừng trước khi tới call
-    FAILED --> RUNNING: retry có kiểm soát
+    PENDING --> RUNNING: start callback
+    RUNNING --> SUCCEEDED: result committed
+    RUNNING --> FAILED: callback error
+    PENDING --> SKIPPED_LIMIT: limit exceeded before run
+    PENDING --> NOT_STARTED: batch stopped before reaching call
+    FAILED --> RUNNING: controlled retry
     SUCCEEDED --> [*]
     SKIPPED_LIMIT --> [*]
     NOT_STARTED --> [*]
 ```
 
-Ledger nên lưu kết quả gốc hoặc tham chiếu tới kết quả trong hệ thống nghiệp vụ. Không chỉ lưu câu trả lời cuối của mô hình, vì phần diễn giải có thể bỏ sót một kết quả hoặc mô tả sai trạng thái thực thi.
+The ledger should store raw results or references to results in the business system. Do not store only the model's final answer, because the summary might omit a result or misstate execution status.
 
-### 11. Tạo phản hồi một phần cho người dùng
+### 11. Producing a partial response for the user
 
-Khi một phần thao tác đã thành công, ứng dụng nên thông báo rõ phần nào đã hoàn tất và phần nào bị giới hạn. Ví dụ:
+When part of the operations succeeded, the application should clearly communicate what completed and what was limited. For example:
 
-> Đã tra cứu đơn hàng ORD-2048 và xác nhận còn 4 sản phẩm trong kho. Hệ thống chưa gửi email xác nhận vì lượt này đã chạm giới hạn thực thi. Bạn có thể yêu cầu gửi email trong một lượt mới.
+> Looked up order ORD-2048 and confirmed 4 items in stock. The system has not sent the confirmation email because this turn reached the execution limit. You can request sending the email in a new turn.
 
-Phản hồi như vậy cần dựa trên execution ledger hoặc partial tool responses đã xác minh. Không yêu cầu mô hình tự suy ra tool nào đã chạy từ một thông báo lỗi tổng quát.
+Such responses must rely on verified execution ledger entries or partial tool responses. Do not ask the model to infer which tools ran from a generic error message.
 
-Nếu dùng `ToolCallingAdvisor` với `THROW`, response cuối chứa thông báo giới hạn và metadata chứa các tool responses đã thành công trước đó. Ứng dụng có thể dùng metadata để dựng trạng thái chi tiết. Nếu dùng `RETURN_ERROR_RESPONSE`, mô hình sẽ nhận lỗi tool và có thể tạo câu trả lời cuối; ứng dụng vẫn nên lấy trạng thái nghiệp vụ từ ledger khi cần bảo đảm tính chính xác.
+If using `ToolCallingAdvisor` with `THROW`, the final response contains the limit message and metadata holds previously succeeded tool responses. The application can use that metadata to construct detailed status. If using `RETURN_ERROR_RESPONSE`, the model receives the tool error and can generate a final answer; the application should still pull business state from the ledger when accuracy is critical.
 
-### 12. Tiếp tục trong lượt mới mà không thực thi lặp
+### 12. Continuing in a new turn without duplicate execution
 
-Sau khi một lượt bị giới hạn, ứng dụng có thể mở một lượt mới sau khi đã xử lý kết quả một phần. Trước khi gửi prompt mới:
+After a turn is limited, the application can open a new turn once partial results have been handled. Before sending a new prompt:
 
-1. Đọc các bản ghi `SUCCEEDED` và giữ nguyên kết quả.
-2. Xác định các thao tác `SKIPPED_LIMIT` và `NOT_STARTED`.
-3. Kiểm tra các thao tác `RUNNING` có bị bỏ dở do timeout hoặc process crash không.
-4. Kiểm tra idempotency trước khi retry side effect.
-5. Tạo yêu cầu tiếp tục chỉ chứa các thao tác còn cần thiết.
-6. Bắt đầu lượt mới với giới hạn mới theo chính sách ứng dụng.
+1. Read `SUCCEEDED` records and keep their results intact.
+2. Identify `SKIPPED_LIMIT` and `NOT_STARTED` operations.
+3. Check whether any `RUNNING` operations were abandoned due to timeout or process crash.
+4. Check idempotency before retrying side effects.
+5. Construct a continuation request containing only the remaining necessary operations.
+6. Start the new turn with fresh limits per application policy.
 
-Ví dụ, nếu tra cứu đơn hàng và tồn kho đã thành công, lượt tiếp theo chỉ cần yêu cầu gửi email. Không yêu cầu mô hình gọi lại hai công cụ đọc dữ liệu đã hoàn tất trừ khi dữ liệu cần được làm mới.
+For example, if order lookup and inventory check succeeded, the next turn only needs to request sending the email. Do not ask the model to re-invoke the two completed read tools unless data needs refreshing.
 
-Giới hạn được tính lại từ `UserMessage` gần nhất. Việc tạo lượt mới cho phép lượt mới có ngân sách tool riêng, nhưng không có nghĩa thao tác đã thành công trong lượt trước được xóa hoặc được phép chạy lại không kiểm soát.
+Limits are recalculated from the latest `UserMessage`. Creating a new turn grants the new turn its own tool budget, but does not mean operations that succeeded in the previous turn are erased or allowed to run again unchecked.
 
-### 13. Kết hợp với `returnDirect`
+### 13. Combining with `returnDirect`
 
-`returnDirect` và tool call limit giải quyết hai vấn đề khác nhau:
+`returnDirect` and tool-call limits solve two different problems:
 
-- `returnDirect` quyết định có gửi kết quả tool về mô hình hay trả trực tiếp cho caller.
-- Tool call limit quyết định một callback có được phép chạy thêm trong lượt hiện tại hay không.
+- `returnDirect` determines whether to send the tool result back to the model or return it directly to the caller.
+- Tool-call limits determine whether a callback is allowed to execute again within the current turn.
 
-Nếu một batch có tool call thành công rồi một call khác vượt hạn mức, `returnDirect` không làm mất giới hạn và cũng không rollback kết quả trước đó. Với `THROW`, caller vẫn cần xử lý `ToolCallLimitExceededException` và partial result. Với `RETURN_ERROR_RESPONSE`, manager trả tool response cho call bị giới hạn và xử lý các call còn lại theo giới hạn.
+If a batch has a succeeding tool call and then another call exceeds a limit, `returnDirect` does not bypass the limit and does not roll back earlier results. With `THROW`, the caller still needs to handle `ToolCallLimitExceededException` and partial results. With `RETURN_ERROR_RESPONSE`, the manager returns a tool response for the limited call and processes remaining calls under the limits.
 
-Không coi một partial result là kết quả direct hoàn chỉnh nếu batch đã bị dừng vì giới hạn. Hãy kiểm tra trạng thái limit breach riêng biệt trước khi trả kết quả cho client.
+Do not treat a partial result as a complete direct result if the batch was halted by a limit. Check the limit-breach state separately before returning results to the client.
 
-### 14. Kiểm thử bảo toàn kết quả một phần
+### 14. Testing partial result preservation
 
-Kiểm thử cần chứng minh rằng kết quả đã hoàn tất vẫn còn sau khi giới hạn bị chạm và tool vượt hạn mức không bị gọi.
+Tests must demonstrate that completed results remain intact after a limit is hit and that the limit-exceeding tool is never invoked.
 
-**Kiểm thử cấu hình hạn mức:**
+**Testing limit configuration:**
 
-- Giới hạn riêng của tool được áp dụng đúng.
-- Giới hạn tổng áp dụng trên tất cả tool.
-- Tool được loại khỏi giới hạn riêng vẫn bị tính vào giới hạn tổng.
-- Bộ đếm bắt đầu lại ở `UserMessage` mới.
-- Bộ đếm không bị mất khi vòng lặp tiếp tục bằng history đầy đủ.
+- Per-tool limit is enforced accurately.
+- Total limit applies across all tools.
+- A tool excluded from its per-tool limit still counts toward the total limit.
+- Counter resets at a new `UserMessage`.
+- Counter is not lost as the loop continues with full history.
 
-**Kiểm thử `THROW`:**
+**Testing `THROW`:**
 
-- Callback thành công trước điểm vượt giới hạn được giữ trong partial result.
-- Tool vượt hạn mức không được gọi.
-- Exception cung cấp đúng tool name và limit; `toolName` là `null` nếu vượt giới hạn tổng.
-- Partial result có thông báo giới hạn và các kết quả thành công trước đó.
-- `ToolCallingAdvisor` trả một generation với finish reason của exception.
-- Các partial responses xuất hiện trong metadata key `METADATA_PARTIAL_TOOL_RESPONSES`.
+- Callbacks succeeding before the limit-breach point are retained in the partial result.
+- The limit-exceeding tool is not invoked.
+- The exception provides the exact tool name and limit; `toolName` is `null` if the total limit was exceeded.
+- The partial result contains the limit message and prior successful results.
+- `ToolCallingAdvisor` returns a single generation with the exception's finish reason.
+- Partial responses appear under metadata key `METADATA_PARTIAL_TOOL_RESPONSES`.
 
-**Kiểm thử `RETURN_ERROR_RESPONSE`:**
+**Testing `RETURN_ERROR_RESPONSE`:**
 
-- Tool vượt hạn mức bị bỏ qua.
-- Tool response báo giới hạn được tạo.
-- Các tool call còn lại trong batch vẫn được xét.
-- Mô hình nhận tool error response và có thể tạo câu trả lời cuối.
+- The limit-exceeding tool is skipped.
+- A limit-reporting tool response is created.
+- Remaining tool calls in the batch are still evaluated.
+- The model receives the error tool response and can produce a final answer.
 
-**Kiểm thử tính bền vững nghiệp vụ:**
+**Testing business durability:**
 
-- Side effect đã thành công không chạy lần hai khi retry.
-- Tool call chưa chạy được phân biệt với tool call thất bại.
-- Execution ledger khôi phục được trạng thái sau timeout hoặc process restart.
-- Kết quả người dùng nhìn thấy phản ánh chính xác thành công một phần.
+- Completed side effects do not run a second time on retry.
+- Unexecuted tool calls are distinguished from failed tool calls.
+- The execution ledger recovers state after timeouts or process restarts.
+- What the user sees accurately reflects partial success.
 
-Ví dụ kiểm thử manager với một callback đã thành công trước khi chạm giới hạn:
+Example test for the manager where one callback succeeds before hitting the limit:
 
 ```java
 ToolCallingManager manager = ToolCallingManager.builder()
@@ -389,53 +389,53 @@ assertThatThrownBy(() -> manager.executeToolCalls(prompt, responseWithRepeatedTo
     });
 ```
 
-Test này là khung minh họa; `prompt` và `responseWithRepeatedToolCalls` cần được dựng sao cho lịch sử lượt hiện tại chưa có tool response, còn response chứa số lần gọi đủ để vượt giới hạn. Test callback riêng để xác nhận số lần thực thi thực tế và kết quả đã lưu.
+This test is an illustrative skeleton; `prompt` and `responseWithRepeatedToolCalls` should be constructed so the current turn's history has no prior tool responses while the response contains enough calls to exceed the limit. Test callbacks separately to verify actual invocation counts and persisted outcomes.
 
-### 15. Quan sát và vận hành giới hạn
+### 15. Observing and operating limits
 
-Theo dõi giới hạn ở cả cấp tool và cấp lượt:
+Monitor limits at both the tool and turn levels:
 
-- Số lần gọi theo từng tool và từng lượt.
-- Số lần chạm giới hạn riêng và giới hạn tổng.
-- Số callback thành công trước khi lượt bị dừng.
-- Số tool call bị `SKIPPED_LIMIT` hoặc `NOT_STARTED`.
-- Thời gian thực thi và tỷ lệ lỗi từng tool.
-- Số lần retry, idempotency hit và thao tác cần bù trừ.
+- Call counts per tool and per turn.
+- Count of per-tool and total limit hits.
+- Number of callbacks that succeeded before a turn stopped.
+- Number of tool calls marked `SKIPPED_LIMIT` or `NOT_STARTED`.
+- Execution duration and error rate per tool.
+- Retry counts, idempotency hits, and operations needing compensation.
 
-Spring AI cung cấp Micrometer observation cho tool execution dưới tên `spring.ai.tool`, bao gồm tool name và thời gian thực thi. Có thể bật log DEBUG cho chẩn đoán:
+Spring AI provides a Micrometer observation for tool execution under `spring.ai.tool`, including tool name and execution duration. You can enable DEBUG logging for diagnostics:
 
 ```properties
 logging.level.org.springframework.ai=DEBUG
 ```
 
-Không nên log toàn bộ arguments hoặc kết quả nếu chúng chứa dữ liệu cá nhân, token hoặc thông tin nghiệp vụ nhạy cảm. Dùng request ID, tool call ID, operation ID và trạng thái để truy vết.
+Do not log full arguments or results if they contain personal data, tokens, or sensitive business details. Use request IDs, tool call IDs, operation IDs, and statuses for tracing.
 
-### 16. Những lỗi thiết kế thường gặp
+### 16. Common design mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ đọc thông báo limit và bỏ qua metadata partial | Mất kết quả đã thành công khỏi góc nhìn của caller | Đọc `getPartialToolExecutionResult()` hoặc `METADATA_PARTIAL_TOOL_RESPONSES` |
-| Coi limit breach là rollback | Hệ thống vẫn giữ side effect đã thực thi | Lưu ledger và thiết kế bù trừ/idempotency |
-| Retry toàn bộ batch | Tạo giao dịch, email hoặc cập nhật lặp | Chỉ retry thao tác chưa chạy hoặc có idempotency |
-| Dùng `THROW` nhưng gửi partial history thẳng lại model | Có thể thiếu tool responses cho các call chưa được xử lý | Đối soát call gốc, hoàn tất hoặc từ chối các call còn lại trước khi tiếp tục |
-| Dùng `RETURN_ERROR_RESPONSE` nhưng không kiểm tra trạng thái cuối | Mô hình có thể mô tả thiếu chính xác thao tác đã hoàn tất | Đối chiếu với execution ledger |
-| Cắt bỏ tool responses của lượt hiện tại | Bộ đếm có thể không còn phản ánh số lần gọi đã dùng | Giữ history đầy đủ từ `UserMessage` gần nhất |
-| Tắt mọi giới hạn để tránh lỗi | Vòng lặp có thể tăng chi phí hoặc chạy không dừng | Điều chỉnh per-tool limit và total limit theo workload |
+| Reading only the limit message and ignoring partial metadata | Completed results are lost from the caller's perspective | Read `getPartialToolExecutionResult()` or `METADATA_PARTIAL_TOOL_RESPONSES` |
+| Treating a limit breach as a rollback | System still retains executed side effects | Keep a ledger and design compensation/idempotency |
+| Retrying the entire batch | Causes duplicate transactions, emails, or updates | Retry only unexecuted or idempotent operations |
+| Using `THROW` yet sending partial history straight back to the model | May lack tool responses for unprocessed calls | Reconcile original calls, finish or reject remaining calls before continuing |
+| Using `RETURN_ERROR_RESPONSE` without checking final state | Model may inaccurately describe completed operations | Reconcile against the execution ledger |
+| Trimming tool responses from the current turn | Counter may no longer reflect calls already spent | Preserve full history from the latest `UserMessage` |
+| Disabling all limits to avoid errors | Loops can spike cost or run unbounded | Tune per-tool and total limits to the workload |
 
-### 17. Quy trình xử lý khi chạm giới hạn
+### 17. Procedure when hitting a limit
 
-1. Xác định loại giới hạn: per-tool hay total-per-turn.
-2. Thu thập các tool response đã hoàn tất và tool call ID tương ứng.
-3. Ghi trạng thái call vượt giới hạn và các call chưa bắt đầu.
-4. Giữ nguyên kết quả nghiệp vụ đã commit; không rollback giả định.
-5. Chọn `THROW` nếu ứng dụng cần dừng để xử lý partial outcome, hoặc `RETURN_ERROR_RESPONSE` nếu mô hình có thể tiếp tục an toàn.
-6. Khi retry hoặc tiếp tục, dùng operation ID/idempotency key để tránh side effect lặp.
-7. Trả phản hồi cho người dùng với trạng thái thành công một phần rõ ràng.
-8. Theo dõi limit metrics để điều chỉnh hạn mức dựa trên dữ liệu vận hành.
+1. Identify the limit type: per-tool or total-per-turn.
+2. Collect completed tool responses and their corresponding tool call IDs.
+3. Record the status of the limit-exceeding call and unstarted calls.
+4. Keep committed business results intact; never assume rollback.
+5. Choose `THROW` if the application must stop to process partial outcomes, or `RETURN_ERROR_RESPONSE` if the model can safely continue.
+6. When retrying or resuming, use an operation ID/idempotency key to prevent duplicate side effects.
+7. Return a response to the user with a clear partial-success status.
+8. Monitor limit metrics to adjust thresholds based on operational data.
 
-Giới hạn tool call bảo vệ ứng dụng khỏi vòng lặp quá dài và thao tác vượt ngân sách. `ToolCallLimitExceededException` cùng partial `ToolExecutionResult` giúp giữ lại những gì đã hoàn tất trước khi batch bị dừng. Khi chọn `RETURN_ERROR_RESPONSE`, mô hình có thể nhận biết công cụ bị giới hạn và tiếp tục với các công cụ còn lại. Trong cả hai trường hợp, ứng dụng vẫn phải lưu kết quả nghiệp vụ, phân biệt thao tác chưa chạy với thao tác thất bại và bảo đảm retry không thực hiện side effect lần thứ hai.
+Tool-call limits protect the application from overly long loops and over-budget operations. `ToolCallLimitExceededException` together with the partial `ToolExecutionResult` preserves what already completed before the batch stopped. When choosing `RETURN_ERROR_RESPONSE`, the model can recognize the limited tool and proceed with remaining tools. In both cases, the application must still persist business outcomes, distinguish unexecuted operations from failed ones, and ensure retries do not execute side effects a second time.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring AI 2.0.2 Reference — Tool Calling and Tool Call Limits](https://docs.spring.io/spring-ai/reference/api/tools.html)
 - [Spring AI 2.0.2 Reference — ToolCallingAdvisor](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html)
@@ -443,4 +443,4 @@ Giới hạn tool call bảo vệ ứng dụng khỏi vòng lặp quá dài và 
 - [Spring AI 2.0.2 API — ToolCallLimitBehavior](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/model/tool/ToolCallLimitBehavior.html)
 - [Spring AI 2.0.2 API — ToolExecutionResult](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/model/tool/ToolExecutionResult.html)
 
-Các giá trị mặc định và API trong bài dựa trên Spring AI 2.0.2. `ToolCallLimitExceededException` và `ToolCallLimitBehavior` có từ 2.0.1. Hãy đối chiếu đúng phiên bản dependency của ứng dụng trước khi áp dụng property hoặc builder option.
+Default values and APIs in this lesson are based on Spring AI 2.0.2. `ToolCallLimitExceededException` and `ToolCallLimitBehavior` were introduced in 2.0.1. Always verify against your application's exact dependency version before applying properties or builder options.

@@ -1,113 +1,113 @@
-# Khôi phục sau lỗi giữa batch và khả năng chạy tiếp
+# Recovering from Mid-Batch Failures and Resumability
 
-Trong pipeline Retrieval-Augmented Generation (RAG), lập chỉ mục thường xử lý hàng trăm hoặc hàng nghìn chunk theo từng batch. Một batch có thể đi qua nhiều bước: tạo embedding, ghi vector, cập nhật trạng thái và lưu tiến độ. Nếu worker dừng giữa chừng vì timeout, mất kết nối, hết quota hoặc tiến trình bị khởi động lại, hệ thống cần biết chính xác phần nào đã hoàn tất để tiếp tục mà không bỏ sót dữ liệu hoặc tạo bản ghi trùng.
+In a Retrieval-Augmented Generation (RAG) pipeline, indexing often processes hundreds or thousands of chunks in batches. Each batch can pass through multiple steps: embedding generation, vector writes, status updates, and progress persistence. If a worker stops mid-run due to a timeout, dropped connection, quota exhaustion, or process restart, the system needs to know exactly what succeeded so it can resume without skipping data or creating duplicates.
 
-Với Spring AI, `Document` mang nội dung và metadata, `EmbeddingModel` tạo vector, còn `VectorStore` cung cấp thao tác thêm và tìm kiếm tài liệu. Các abstraction này không tự quản lý toàn bộ tiến độ của một job lập chỉ mục dài hạn. Ứng dụng cần một cơ chế checkpoint bền vững, định danh chunk ổn định, quy tắc retry và bước đối soát để có thể phục hồi sau lỗi giữa batch.
+With Spring AI, `Document` carries content and metadata, `EmbeddingModel` generates vectors, and `VectorStore` provides add and search operations. These abstractions do not manage full progress tracking for a long-running indexing job by themselves. The application needs durable checkpointing, deterministic chunk identifiers, retry rules, and reconciliation steps to recover from mid-batch failures.
 
-## 1. Vì sao batch có thể dừng ở trạng thái không rõ ràng?
+## 1. Why Can a Batch Stop in an Ambiguous State?
 
-Giả sử một job có 10.000 chunk, chia thành 100 batch, mỗi batch 100 chunk. Worker đã gửi batch thứ 37 tới embedding provider và ghi vector store, nhưng bị dừng trước khi cập nhật tiến độ vào database. Khi chạy lại, hệ thống không biết batch 37 đã ghi thành công hay chưa.
+Suppose a job has 10,000 chunks partitioned into 100 batches of 100 chunks each. A worker sent batch 37 to the embedding provider and wrote to the vector store, then crashed before updating progress in the database. On restart, the system does not know whether batch 37 succeeded.
 
-Các cửa sổ lỗi thường gặp:
+Common failure windows include:
 
-1. **Trước khi gọi embedding:** worker đã nhận batch nhưng chưa gửi request. Batch chưa có kết quả và cần được chạy lại.
-2. **Trong khi gọi embedding:** request timeout. Provider có thể đã xử lý nhưng response không tới worker; trạng thái kết quả chưa rõ.
-3. **Sau khi nhận embedding, trước khi ghi vector:** vector đã có trong bộ nhớ nhưng chưa được lưu bền vững. Worker chết thì phải tạo lại embedding hoặc lấy từ cache bền vững.
-4. **Trong khi ghi vector:** một phần bản ghi có thể đã được ghi, phần còn lại thất bại. Không được giả định cả batch luôn thành công hoặc thất bại nguyên tử.
-5. **Sau khi ghi vector, trước khi ghi checkpoint:** vector đã tồn tại nhưng trạng thái job vẫn báo chưa hoàn tất. Chạy lại có thể tạo bản ghi trùng nếu thao tác ghi không idempotent.
-6. **Sau khi checkpoint nhưng trước khi phát sự kiện tiếp theo:** job có thể đã hoàn thành một bước nhưng hệ thống điều phối chưa nhận được thông báo.
+1. **Before calling embedding:** the worker claimed the batch but has not sent the request yet. The batch has no output and must run again.
+2. **During the embedding call:** the request times out. The provider may have processed it while the response never reached the worker; the outcome is unknown.
+3. **After receiving embeddings, before writing vectors:** vectors exist in memory but are not durably saved. If the worker dies, embeddings must be regenerated or read from a durable cache.
+4. **During vector writes:** some records may be written while others fail. Never assume an entire batch always succeeds or fails atomically.
+5. **After writing vectors, before committing checkpoint:** vectors exist in the store while job state still says incomplete. Re-running can create duplicate records if writes are not idempotent.
+6. **After checkpointing, before emitting the next event:** the job finished a step, yet the orchestrator never received notification.
 
-Nguyên nhân không chỉ là lỗi kỹ thuật. Worker có thể bị triển khai lại, máy chủ hết tài nguyên, database tạm mất kết nối, provider trả HTTP 429, vector store bảo trì hoặc người vận hành chủ động hủy job.
+Causes are not limited to software bugs. Workers can be redeployed, hosts can run out of resources, databases can drop connections temporarily, providers can return HTTP 429, vector stores can undergo maintenance, or operators can manually cancel jobs.
 
-## 2. Nguyên tắc thiết kế khả năng chạy tiếp
+## 2. Principles for Designing Resumability
 
-Một pipeline có thể phục hồi cần giữ được bốn điều:
+A recoverable pipeline must uphold four properties:
 
-- **Tiến độ bền vững:** trạng thái và checkpoint phải được lưu ngoài bộ nhớ worker, để tiến trình mới có thể đọc lại sau khi restart.
-- **Định danh ổn định:** cùng một tài liệu, phiên bản và quy tắc chunking phải tạo ra cùng `chunkId` khi xử lý lại.
-- **Thao tác lặp an toàn:** nếu một batch được chạy nhiều lần, kết quả cuối cùng không tạo vector trùng hoặc làm hỏng index.
-- **Đối soát được:** hệ thống có thể so sánh manifest nguồn với vector store để phát hiện chunk thiếu, thừa hoặc sai phiên bản.
+- **Durable progress:** state and checkpoints must live outside worker memory so a new process can read them after a restart.
+- **Deterministic identifiers:** the same document, version, and chunking rules must yield the same `chunkId` on reprocessing.
+- **Idempotent operations:** running a batch multiple times must not leave duplicate vectors or corrupt the index.
+- **Reconcilability:** the system can compare the source manifest against the vector store to detect missing, surplus, or wrong-version chunks.
 
-Không nên dựa vào biến đếm trong bộ nhớ như `currentBatch = 37`. Giá trị đó mất khi tiến trình dừng và không cho biết các chunk trong batch đã ghi đến đâu. Cũng không nên chỉ lưu số batch cuối cùng nếu thao tác ghi một batch có thể thành công một phần.
+Do not rely on an in-memory counter like `currentBatch = 37`. That value vanishes when the process stops and does not indicate how far inside the batch writes progressed. Nor should you store only the last batch number when a batch write can partially succeed.
 
-Mục tiêu thực tế thường là **at-least-once execution kết hợp idempotent writes**: một đơn vị công việc có thể được thực hiện lại, nhưng kết quả ghi phải có tính lặp an toàn. Hệ thống phân tán khó bảo đảm exactly-once xuyên qua embedding provider, database checkpoint và vector store vì các hệ thống này không cùng một transaction. Thiết kế nên chấp nhận khả năng gọi lại và kiểm soát tác động của lần chạy lại.
+The practical goal is usually **at-least-once execution combined with idempotent writes**: a unit of work may execute multiple times, yet write outcomes remain safe on repetition. Distributed systems rarely guarantee exactly-once across an embedding provider, checkpoint database, and vector store because those systems do not share one transaction. Design for re-execution and control the impact of retries.
 
-## 3. Xác định đơn vị checkpoint
+## 3. Defining the Checkpoint Unit
 
-Checkpoint nên đặt ở đơn vị nhỏ nhất mà ứng dụng có thể nhận biết và phục hồi độc lập. Với RAG, có thể quản lý nhiều cấp:
+Checkpoints belong at the smallest unit the application can independently identify and recover. In RAG, multiple levels can be tracked:
 
-| Cấp | Định danh | Trạng thái cần lưu |
+| Level | Identifier | State to Persist |
 |---|---|---|
-| Job | `jobId` | Tổng số tài liệu/chunk, generation, trạng thái tổng thể |
-| Tài liệu | `sourceId` + `sourceVersion` | Đã đọc, đã chunk, số chunk thành công/thất bại |
-| Batch | `batchId` | Chunk range hoặc danh sách chunk, lần thử, trạng thái batch |
-| Chunk | `chunkId` | Đã embedding, đã ghi vector, lỗi cuối cùng |
-| Generation/index | `indexGeneration` | Đang xây dựng, sẵn sàng, đang hoạt động hoặc thất bại |
+| Job | `jobId` | Total documents/chunks, generation, overall status |
+| Document | `sourceId` + `sourceVersion` | Read status, chunked status, succeeded/failed chunk counts |
+| Batch | `batchId` | Chunk range or chunk list, attempt count, batch status |
+| Chunk | `chunkId` | Embedded status, vector write status, last error |
+| Generation/index | `indexGeneration` | Building, ready, active, or failed |
 
-Nếu vector store chỉ cung cấp thao tác batch mà không trả kết quả từng bản ghi, có thể lưu checkpoint theo batch nhưng cần dùng ID xác định và đối soát sau khi ghi. Nếu adapter hỗ trợ kết quả theo từng item, lưu trạng thái theo chunk sẽ giúp chạy lại chính xác hơn.
+If a vector store only offers batch operations without per-record results, you can checkpoint by batch while using deterministic IDs and post-write reconciliation. If the adapter returns per-item results, tracking state per chunk enables finer-grained resumption.
 
-Một manifest có thể gồm các trường:
+A manifest record can contain these fields:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| `jobId` | Định danh lần chạy lập chỉ mục |
-| `sourceId`, `sourceVersion` | Xác định tài liệu nguồn và snapshot |
-| `chunkId` | Khóa ổn định của chunk |
-| `contentHash` | Phát hiện nội dung chunk thay đổi |
-| `chunkerVersion` | Xác định quy tắc chia đoạn |
-| `embeddingModelId`, `embeddingConfigVersion` | Xác định cấu hình vector |
-| `indexGeneration` | Xác định collection/index đích |
+| `jobId` | Indexing run identifier |
+| `sourceId`, `sourceVersion` | Identifies source document and snapshot |
+| `chunkId` | Stable chunk key |
+| `contentHash` | Detects chunk content changes |
+| `chunkerVersion` | Identifies splitting rules |
+| `embeddingModelId`, `embeddingConfigVersion` | Identifies vector configuration |
+| `indexGeneration` | Identifies target collection/index |
 | `status` | `PENDING`, `IN_PROGRESS`, `INDEXED`, `RETRY_WAIT`, `FAILED` |
-| `attemptCount`, `lastErrorCode` | Theo dõi retry và lỗi |
-| `updatedAt`, `leaseUntil` | Phục hồi worker chết và chống xử lý đồng thời |
+| `attemptCount`, `lastErrorCode` | Tracks retries and failures |
+| `updatedAt`, `leaseUntil` | Recovers dead workers and prevents concurrent processing |
 
-`chunkId` nên ổn định trong cùng source version và chunker version. `indexGeneration` phân biệt nơi ghi. Khi đổi embedding model, tạo generation mới và ghi manifest riêng để không nhầm vector của hai model.
+`chunkId` should remain stable within a given source version and chunker version. `indexGeneration` separates write targets. When switching embedding models, create a new generation and separate manifest so vectors from two models never mix.
 
-## 4. Mô hình trạng thái job và chunk
+## 4. Job and Chunk State Models
 
-Job có thể có các trạng thái `QUEUED`, `RUNNING`, `PAUSED`, `COMPLETED`, `COMPLETED_WITH_ERRORS`, `FAILED` và `CANCELLED`. Chunk có vòng đời chi tiết hơn:
+A job can hold states `QUEUED`, `RUNNING`, `PAUSED`, `COMPLETED`, `COMPLETED_WITH_ERRORS`, `FAILED`, and `CANCELLED`. Chunks follow a finer-grained lifecycle:
 
 ```mermaid
 stateDiagram-v2
     [*] --> PENDING
-    PENDING --> IN_PROGRESS: Worker nhận lease
-    IN_PROGRESS --> INDEXED: Vector đã xác minh
-    IN_PROGRESS --> RETRY_WAIT: Lỗi tạm thời
-    IN_PROGRESS --> FAILED: Lỗi không thể retry
-    RETRY_WAIT --> PENDING: Đến thời điểm thử lại
-    IN_PROGRESS --> PENDING: Lease hết hạn
-    FAILED --> PENDING: Người vận hành cho phép retry
+    PENDING --> IN_PROGRESS: Worker acquires lease
+    IN_PROGRESS --> INDEXED: Vector verified
+    IN_PROGRESS --> RETRY_WAIT: Transient error
+    IN_PROGRESS --> FAILED: Non-retryable error
+    RETRY_WAIT --> PENDING: Retry time reached
+    IN_PROGRESS --> PENDING: Lease expired
+    FAILED --> PENDING: Operator authorizes retry
     INDEXED --> [*]
 ```
 
-`IN_PROGRESS` cần có lease hoặc thời hạn sở hữu. Nếu worker bị dừng mà không kịp ghi trạng thái thất bại, lease hết hạn cho phép worker khác nhận lại chunk. Khi gia hạn lease, worker phải xác minh vẫn đang sở hữu lease đó; nếu không, worker cũ có thể tiếp tục ghi sau khi worker mới đã nhận việc.
+`IN_PROGRESS` requires a lease or ownership deadline. If a worker dies before recording failure, lease expiration lets another worker reclaim the chunk. When renewing a lease, the worker must verify it still holds that lease; otherwise, a stalled old worker could keep writing after a new worker took over.
 
-Trạng thái `INDEXED` chỉ được ghi sau khi ứng dụng có bằng chứng vector đã được ghi thành công theo hợp đồng của adapter. Nếu vector store không cung cấp xác nhận đủ chi tiết, hãy ghi trạng thái `WRITE_SUBMITTED` hoặc `VERIFY_PENDING`, rồi chạy bước kiểm tra ID trong store trước khi đánh dấu hoàn tất.
+`INDEXED` should be recorded only after the application obtains evidence that vectors were successfully persisted per the adapter's contract. If the vector store does not return sufficiently detailed confirmation, record `WRITE_SUBMITTED` or `VERIFY_PENDING`, then verify IDs in the store before marking complete.
 
-## 5. Tạo batch xác định và lưu manifest
+## 5. Deterministic Batching and Manifest Persistence
 
-Batch cần được tạo theo thứ tự ổn định. Không chia batch dựa trên thứ tự không xác định từ một collection hoặc truy vấn không có `ORDER BY`, vì cùng một job có thể tạo ra batch khác sau khi chạy lại.
+Batches must be formed in a deterministic order. Never partition batches from an unordered collection or a query lacking `ORDER BY`, because re-running the same job could yield different batch groupings.
 
-Một cách tạo batch:
+One batch-creation approach:
 
-1. Lấy danh sách chunk đã chuẩn hóa, sắp xếp theo `sourceId`, `sourceVersion` và `chunkIndex`.
-2. Tạo `chunkId` xác định từ nguồn, phiên bản, chunker version, vị trí và checksum nội dung.
-3. Ghi manifest của toàn bộ chunk trước khi bắt đầu embedding.
-4. Chia manifest thành batch có ID ổn định, ví dụ dựa trên `jobId` và số thứ tự batch.
-5. Chỉ worker nhận được lease mới được xử lý batch/chunk.
+1. Take normalized chunks sorted by `sourceId`, `sourceVersion`, and `chunkIndex`.
+2. Compute deterministic `chunkId` from source, version, chunker version, position, and content checksum.
+3. Persist the manifest for all chunks before starting embedding.
+4. Partition the manifest into batches with stable IDs, e.g., derived from `jobId` and batch sequence.
+5. Only a worker holding a valid lease may process a batch/chunk.
 
-Ví dụ khóa batch:
+Example batch keys:
 
 ```text
 batchId = SHA256(jobId + indexGeneration + batchSequence)
 chunkId = SHA256(sourceId + sourceVersion + chunkerVersion + ordinal + contentHash)
 ```
 
-Không dùng vị trí trong một danh sách được sắp xếp ngẫu nhiên làm định danh lâu dài. Khi thêm tài liệu mới, manifest của job mới có thể có batch khác; điều quan trọng là ID chunk của nội dung đã tồn tại vẫn xác định được theo quy tắc đã chọn.
+Never use an index in an arbitrarily ordered list as a long-term identifier. When new documents arrive, a new job's manifest may group batches differently; what matters is that chunk IDs for existing content remain deterministic under the chosen rule.
 
-## 6. Ghi checkpoint bền vững
+## 6. Persisting Durable Checkpoints
 
-Checkpoint thường được lưu trong database quan hệ hoặc một kho trạng thái bền vững khác. Ví dụ schema tối giản:
+Checkpoints are typically stored in a relational database or another durable state store. Minimal example schema:
 
 ```sql
 CREATE TABLE rag_index_job (
@@ -136,17 +136,17 @@ CREATE TABLE rag_index_chunk (
 );
 ```
 
-Đây là schema minh họa. Trong hệ thống thực tế, cần index các cột dùng để tìm việc `PENDING` hoặc lease hết hạn, thêm khóa ngoại nếu phù hợp và lưu `contentHash`, `chunkerVersion`, model/config version để hỗ trợ đối soát. Không nhất thiết phải lưu toàn bộ nội dung chunk trong bảng checkpoint nếu nội dung có thể được đọc lại từ nguồn bền vững.
+This is an illustrative schema. In production, index columns queried for `PENDING` work or expired leases, add foreign keys where appropriate, and store `contentHash`, `chunkerVersion`, and model/config versions for reconciliation. Storing full chunk text in the checkpoint table is unnecessary if content can be re-read from a durable source.
 
-Khi worker nhận một chunk, cập nhật trạng thái bằng một thao tác có điều kiện, ví dụ chỉ đổi từ `PENDING` hoặc lease hết hạn sang `IN_PROGRESS`. Điều kiện cập nhật phải bảo đảm hai worker không cùng nhận một chunk. Có thể dùng row locking, `UPDATE ... WHERE status = 'PENDING'`, `SKIP LOCKED` hoặc cơ chế lease tương đương tùy database.
+When a worker claims a chunk, update status conditionally—for example, transitioning only from `PENDING` or an expired lease to `IN_PROGRESS`. The update guard must prevent two workers from claiming the same chunk. Use row locking, `UPDATE ... WHERE status = 'PENDING'`, `SKIP LOCKED`, or an equivalent lease mechanism depending on the database.
 
-Sau khi ghi vector thành công, cập nhật `INDEXED` trong checkpoint. Cập nhật bộ đếm job nên dựa trên chuyển trạng thái thực tế, tránh cộng tăng mỗi lần retry. Ví dụ, chỉ tăng `indexed_chunks` khi trạng thái chuyển từ chưa hoàn tất sang `INDEXED` lần đầu.
+After vector writes succeed, record `INDEXED` in the checkpoint. Update job counters based on actual state transitions rather than incrementing on every retry. For instance, increment `indexed_chunks` only on the first transition from non-indexed to `INDEXED`.
 
-## 7. Thiết kế ghi vector idempotent
+## 7. Designing Idempotent Vector Writes
 
-Đây là điểm quan trọng nhất để phục hồi sau lỗi ở cửa sổ “vector đã ghi nhưng checkpoint chưa cập nhật”. Khi chạy lại, cùng một chunk phải được nhận diện là cùng một bản ghi.
+This is the most critical requirement for recovering from failures in the "vectors written, checkpoint not yet updated" window. On retry, the same chunk must resolve to the same record.
 
-Với Spring AI, có thể đặt `chunkId` làm `Document.id` và giữ `sourceId`, `sourceVersion`, `indexGeneration` trong metadata:
+With Spring AI, set `chunkId` as `Document.id` and keep `sourceId`, `sourceVersion`, and `indexGeneration` in metadata:
 
 ```java
 Document document = Document.builder()
@@ -164,104 +164,104 @@ Document document = Document.builder()
 vectorStore.add(List.of(document));
 ```
 
-Đoạn mã minh họa cách mang ID và metadata tới vector store. Cần xác minh adapter cụ thể xử lý ID trùng như thế nào: upsert, ghi đè, từ chối hay tạo bản ghi mới. Không phải mọi triển khai `VectorStore` đều có cùng ngữ nghĩa ghi. Nếu adapter không bảo đảm upsert theo ID, ứng dụng cần dùng API upsert riêng, xóa theo ID trước khi thêm lại, hoặc duy trì một lớp mapping/kiểm soát trùng phù hợp.
+This snippet shows how to carry IDs and metadata into the vector store. Verify how the specific adapter handles duplicate IDs: upsert, overwrite, reject, or insert a new record. Not all `VectorStore` implementations share the same write semantics. If an adapter does not guarantee ID-based upsert, use a dedicated upsert API, delete by ID before re-adding, or maintain an appropriate mapping/deduplication layer.
 
-Khi retry một chunk, không tạo ID mới ngẫu nhiên. Nếu `chunkId` đổi mỗi lần chạy, vector store không thể nhận ra đó là cùng nội dung và sẽ tích lũy bản sao. Đồng thời, không tái sử dụng một `chunkId` cho nội dung khác; checksum và source version giúp phát hiện thay đổi.
+When retrying a chunk, never generate a new random ID. If `chunkId` changes on every run, the vector store cannot recognize the same content and will accumulate duplicates. Conversely, never reuse a `chunkId` for different content; checksums and source versions detect changes.
 
-Nếu cần tạo vector trước rồi mới ghi, hãy lưu kết quả embedding trong cache bền vững với khóa gồm `chunkId`, `embeddingModelId` và `embeddingConfigVersion`. Khi worker chết sau khi embedding nhưng trước khi ghi, worker mới có thể tái sử dụng vector đúng cấu hình. Không tái sử dụng vector của model khác chỉ vì số chiều giống nhau.
+If vectors must be generated prior to writing, persist embedding outputs in a durable cache keyed by `chunkId`, `embeddingModelId`, and `embeddingConfigVersion`. If a worker dies after embedding but before writing, the next worker reuses the exact-config vector. Never reuse vectors from a different model merely because dimensions match.
 
-## 8. Trình tự xử lý một batch
+## 8. Batch Processing Sequence
 
-Một luồng xử lý có thể tổ chức như sau:
+A processing flow can be organized as follows:
 
 ```mermaid
 flowchart TD
-    A[Đọc manifest] --> B[Claim chunk bằng lease]
-    B --> C[Đọc text và kiểm tra version/hash]
-    C --> D[Embedding theo batch]
-    D --> E[Ghi VectorStore bằng ID ổn định]
-    E --> F[Xác minh kết quả ghi]
-    F --> G[Commit checkpoint INDEXED]
-    G --> H{Còn chunk?}
-    H -->|Có| B
-    H -->|Không| I[Đối soát job]
-    D -->|Lỗi| J[Phân loại lỗi]
-    E -->|Lỗi hoặc không rõ kết quả| J
-    J --> K{Có thể retry?}
-    K -->|Có| L[RETRY_WAIT và backoff]
-    K -->|Không| M[FAILED hoặc quarantine]
+    A[Read manifest] --> B[Claim chunk via lease]
+    B --> C[Read text and verify version/hash]
+    C --> D[Embed in batch]
+    D --> E[Write VectorStore with stable ID]
+    E --> F[Verify write result]
+    F --> G[Commit INDEXED checkpoint]
+    G --> H{More chunks?}
+    H -->|Yes| B
+    H -->|No| I[Reconcile job]
+    D -->|Error| J[Classify error]
+    E -->|Error or unknown outcome| J
+    J --> K{Retryable?}
+    K -->|Yes| L[RETRY_WAIT and backoff]
+    K -->|No| M[FAILED or quarantine]
     L --> B
 ```
 
-Các bước nên được thực hiện theo thứ tự:
+Steps should execute in order:
 
-1. Claim chunk/batch bằng lease có thời hạn.
-2. Kiểm tra manifest và xác nhận source version, content hash cùng pipeline version vẫn khớp.
-3. Đọc nội dung từ nguồn bền vững hoặc cache đã xác minh.
-4. Tạo embedding bằng model/config của generation đích.
-5. Ghi vector vào đúng collection/index, dùng ID ổn định.
-6. Xác minh kết quả ghi theo khả năng của adapter.
-7. Commit checkpoint và cập nhật metric tiến độ.
-8. Giải phóng lease hoặc để lease hết hạn theo cơ chế quản lý worker.
+1. Claim chunks/batch via a time-bounded lease.
+2. Check the manifest and confirm source version, content hash, and pipeline version still match.
+3. Read content from a durable source or verified cache.
+4. Generate embeddings using the target generation's model/config.
+5. Write vectors to the right collection/index using stable IDs.
+6. Verify write results per adapter capabilities.
+7. Commit the checkpoint and update progress metrics.
+8. Release the lease or let it expire under worker management rules.
 
-Nếu ghi vector thành công nhưng checkpoint thất bại, giữ chunk ở trạng thái chưa hoàn tất. Khi chạy lại, thao tác ghi idempotent sẽ đưa index về trạng thái mong muốn rồi checkpoint mới được cập nhật. Đây là cách xử lý an toàn cho cửa sổ lỗi không thể giải quyết bằng transaction phân tán.
+If vector writes succeed while checkpointing fails, keep the chunk in an incomplete state. On rerun, the idempotent write brings the index to the desired state and then the checkpoint commits. This safely handles the failure window that cannot be covered by a distributed transaction.
 
-## 9. Phân loại lỗi và chiến lược retry
+## 9. Error Classification and Retry Strategy
 
-Không phải lỗi nào cũng nên retry. Phân loại theo khả năng phục hồi giúp tránh vòng lặp vô ích:
+Not every error should be retried. Classifying by recoverability avoids futile loops:
 
-| Loại lỗi | Ví dụ | Hành động |
+| Error Type | Example | Action |
 |---|---|---|
-| Tạm thời từ provider | HTTP 429, 5xx, timeout | Retry với exponential backoff và jitter |
-| Mạng hoặc vector store | Connection reset, database tạm unavailable | Retry có giới hạn; kiểm tra lại trạng thái ghi trước khi gửi lại |
-| Lỗi cấu hình | Sai dimension, thiếu credential, collection không tồn tại | Dừng job hoặc generation; yêu cầu sửa cấu hình |
-| Lỗi dữ liệu | Chunk rỗng, metadata bắt buộc thiếu, token vượt giới hạn | Đánh dấu chunk lỗi; sửa dữ liệu hoặc quy tắc chunking |
-| Quyền truy cập | Nguồn trả 401/403 hoặc quyền bị thu hồi | Không retry vô hạn; kiểm tra identity/policy |
-| Lỗi không rõ kết quả | Request timeout sau khi gửi ghi vector | Đối soát theo ID trước khi retry |
-| Hết quota | Token hoặc dung lượng vượt quota | Tạm dừng job hoặc chuyển trạng thái chờ quota |
+| Transient provider error | HTTP 429, 5xx, timeout | Retry with exponential backoff and jitter |
+| Network or vector store error | Connection reset, database temporarily unavailable | Bounded retry; re-check write state before resending |
+| Configuration error | Dimension mismatch, missing credentials, missing collection | Stop job or generation; require config fix |
+| Data error | Empty chunk, missing required metadata, token limit exceeded | Mark chunk failed; fix data or chunking rules |
+| Access permission error | Source returns 401/403 or access revoked | Do not retry indefinitely; check identity/policy |
+| Unknown-outcome error | Request timeout after sending vector write | Reconcile by ID before retrying |
+| Quota exhausted | Token or storage quota exceeded | Pause job or transition to waiting-for-quota |
 
-Exponential backoff có thể dùng thời gian chờ tăng dần theo số lần thử, có jitter để nhiều worker không đồng loạt retry. Giới hạn cả số lần thử và tổng thời gian. Nếu provider trả `Retry-After`, nên tôn trọng giá trị đó trong phạm vi chính sách job.
+Exponential backoff increases wait times with attempt count, adding jitter so multiple workers do not retry in lockstep. Cap both attempt counts and total elapsed duration. If the provider returns `Retry-After`, honor that value within job policy bounds.
 
-Khi hết retry budget, chuyển chunk sang `FAILED` hoặc dead-letter queue kèm `errorCode`, số lần thử và correlation ID. Không ghi toàn bộ nội dung tài liệu hoặc secret vào thông tin lỗi. Người vận hành có thể sửa nguyên nhân rồi phát lệnh retry có kiểm soát.
+Once retry budget is exhausted, move the chunk to `FAILED` or a dead-letter queue with `errorCode`, attempt count, and correlation ID. Never store full document text or secrets in error payloads. Operators can fix the root cause and trigger a controlled retry.
 
-## 10. Xử lý batch thành công một phần
+## 10. Handling Partially Succeeded Batches
 
-Một batch có 100 chunk có thể ghi thành công 96 chunk và thất bại 4 chunk. Nếu adapter chỉ trả lỗi chung, không nên đánh dấu cả batch `INDEXED` chỉ vì phần lớn đã thành công. Cũng không nhất thiết phải xóa 96 vector đã ghi nếu thao tác ghi là idempotent.
+A batch of 100 chunks might succeed on 96 chunks and fail on 4. If the adapter throws only a generic batch error, do not mark the whole batch `INDEXED` merely because most succeeded. Nor is it necessary to delete the 96 written vectors if writes are idempotent.
 
-Các chiến lược:
+Strategies:
 
-- **Theo dõi từng chunk:** lưu kết quả từng item, chỉ retry các chunk chưa hoàn tất.
-- **Đối soát theo ID:** nếu chỉ biết batch lỗi chung, truy vấn vector store theo danh sách ID để xác định chunk đã tồn tại rồi retry phần thiếu.
-- **Retry toàn batch có idempotency:** chạy lại tất cả chunk nếu adapter upsert theo ID và chi phí lặp chấp nhận được.
-- **Ghi vào generation staging:** chưa công bố index cho tới khi toàn bộ chunk bắt buộc đạt trạng thái hợp lệ.
+- **Per-chunk tracking:** persist per-item outcomes and retry only incomplete chunks.
+- **Reconciliation by ID:** when given only a generic batch error, query the vector store by ID list to find existing chunks and retry missing ones.
+- **Idempotent full-batch retry:** rerun all chunks if the adapter upserts by ID and duplicate work cost is acceptable.
+- **Write to staging generation:** withhold publishing the index until every required chunk reaches valid state.
 
-Không xóa toàn bộ vector của batch khi một chunk thất bại nếu các chunk còn lại đã được xác minh và vẫn cần thiết. Việc xóa/ghi lại toàn bộ có thể tạo thêm lỗi và làm tăng chi phí embedding. Chỉ dùng chiến lược rollback batch nếu adapter và quy trình có thể xác định chính xác những bản ghi do batch đó tạo ra.
+Never delete all vectors in a batch when one chunk fails if the remaining chunks are verified and still required. Mass delete-and-rewrite adds failure surface and raises embedding costs. Use batch rollback only when the adapter and workflow can pinpoint exact records created by that batch.
 
-## 11. Khôi phục worker chết và tránh xử lý đồng thời
+## 11. Recovering Dead Workers and Preventing Concurrent Processing
 
-Worker có thể chết khi đang giữ một batch. Lease giúp worker khác tiếp quản sau một khoảng thời gian. Một record lease nên có `leaseOwner`, `leaseUntil` và có thể có `leaseVersion` hoặc fencing token tăng dần.
+A worker can die while holding a batch. Leases allow another worker to take over after a timeout. A lease record should carry `leaseOwner`, `leaseUntil`, and optionally a monotonically increasing `leaseVersion` or fencing token.
 
-Khi worker A nhận chunk, nó được cấp token 41. Lease hết hạn, worker B nhận lại và được cấp token 42. Nếu A tỉnh lại sau đó, mọi cập nhật checkpoint từ A phải bị từ chối vì token 41 cũ hơn token hiện tại. Fencing token ngăn worker cũ ghi đè trạng thái do worker mới quản lý.
+When worker A claims a chunk, it receives token 41. The lease expires, worker B reclaims it and receives token 42. If worker A wakes up later, any checkpoint update from A must be rejected because token 41 is older than the current token. Fencing tokens stop stale workers from overwriting state managed by newer workers.
 
-Nếu vector store không hỗ trợ fencing token, vẫn cần idempotent write theo chunk ID và kiểm soát version nguồn. Worker cũ có thể gửi một lần ghi muộn; thao tác đó không được phép ghi nội dung cũ đè lên phiên bản mới. Có thể tách index generation theo job/version hoặc kiểm tra metadata version trước khi chấp nhận kết quả.
+If the vector store does not support fencing tokens, still enforce idempotent writes by chunk ID and source version checks. A stale worker might send a delayed write; that operation must not overwrite a newer version with old content. Separate index generations by job/version or validate metadata versions before accepting results.
 
-Không đặt lease ngắn hơn thời gian xử lý batch bình thường. Nếu một batch có thể chạy lâu do OCR hoặc provider chậm, worker cần heartbeat gia hạn lease. Nếu không thể gia hạn, worker phải dừng trước khi tiếp tục thao tác ghi.
+Never set lease duration shorter than normal batch processing time. If a batch can run long due to OCR or slow providers, workers must heartbeat to extend leases. If renewal fails, the worker must halt before issuing further writes.
 
-## 12. Khởi động lại job và chọn phần việc còn thiếu
+## 12. Restarting Jobs and Picking Remaining Work
 
-Khi job được khởi động lại, không nên chạy lại toàn bộ từ đầu theo mặc định. Một quy trình resume:
+When a job restarts, do not rerun everything from scratch by default. A resume workflow:
 
-1. Đọc job và xác minh `indexGeneration`, embedding model/config cùng chunker version.
-2. Tìm chunk `PENDING`, `RETRY_WAIT` đã đến hạn hoặc `IN_PROGRESS` có lease hết hạn.
-3. Bỏ qua chunk đã `INDEXED` nếu metadata và generation còn khớp.
-4. Claim một lượng chunk có giới hạn bằng lease mới.
-5. Kiểm tra lại nguồn, checksum và version trước khi tạo embedding.
-6. Xử lý và cập nhật checkpoint theo từng chunk hoặc batch có kết quả chi tiết.
-7. Tiếp tục đến khi không còn việc đủ điều kiện; tổng hợp lỗi còn lại.
+1. Load the job and verify `indexGeneration`, embedding model/config, and chunker version.
+2. Query chunks in `PENDING`, due `RETRY_WAIT`, or `IN_PROGRESS` with expired leases.
+3. Skip chunks already `INDEXED` if metadata and generation still match.
+4. Claim a bounded set of chunks under a fresh lease.
+5. Re-verify source, checksum, and version before generating embeddings.
+6. Process and update checkpoints per chunk or per batch with granular outcomes.
+7. Continue until no eligible work remains; summarize remaining failures.
 
-Nếu nguồn đã thay đổi sau khi manifest được tạo, không được âm thầm xử lý nội dung mới dưới `sourceVersion` cũ. Hãy hủy hoặc tạo job mới cho version mới, hoặc cập nhật manifest theo một quy tắc version hóa rõ ràng. Nếu embedding model hoặc index generation thay đổi, chunk chưa hoàn tất của job cũ không được chuyển sang index mới mà thiếu quy trình migration.
+If the source changed after the manifest was created, never silently process new content under the old `sourceVersion`. Cancel or create a new job for the new version, or update the manifest under explicit versioning rules. If the embedding model or index generation changed, incomplete chunks from an old job must not move into the new index without a migration workflow.
 
-Ví dụ truy vấn các chunk cần tiếp tục trong SQL:
+Example SQL query for chunks needing resumption:
 
 ```sql
 SELECT job_id, chunk_id, source_id, source_version
@@ -275,11 +275,11 @@ ORDER BY source_id, chunk_id
 FETCH FIRST 100 ROWS ONLY;
 ```
 
-Đây là truy vấn minh họa; cú pháp giới hạn số dòng và cách khóa phụ thuộc database. Trong hệ nhiều worker, cần claim bằng thao tác nguyên tử thay vì chỉ `SELECT` rồi mới `UPDATE`, nếu không hai worker có thể cùng đọc và xử lý một chunk.
+This is an illustrative query; row-limit syntax and locking semantics depend on your database. In multi-worker deployments, claim atomically rather than running `SELECT` followed by `UPDATE`, or two workers could read and process the same chunk.
 
-## 13. Ví dụ điều phối với Spring AI
+## 13. Orchestration Example with Spring AI
 
-Có thể đóng gói phần xử lý một batch trong service. Ví dụ dưới đây tập trung vào ranh giới giữa ghi vector và checkpoint:
+Batch processing can be encapsulated in a service. The example below focuses on the boundary between vector writes and checkpointing:
 
 ```java
 @Service
@@ -335,84 +335,84 @@ public class IndexBatchProcessor {
 }
 ```
 
-Các kiểu `ClaimedBatch`, `IndexCheckpointRepository`, `Chunk` và `classifyError` là thành phần minh họa của ứng dụng, không phải API Spring AI. Ví dụ giả định `VectorStore` đã được cấu hình với `EmbeddingModel` của generation tương ứng. `markIndexed` cần kiểm tra lease token và chỉ chuyển những chunk chưa hoàn tất sang `INDEXED`.
+`ClaimedBatch`, `IndexCheckpointRepository`, `Chunk`, and `classifyError` are illustrative application types, not Spring AI APIs. The example assumes `VectorStore` is configured with the target generation's `EmbeddingModel`. `markIndexed` must validate the lease token and transition only incomplete chunks to `INDEXED`.
 
-Trong production, không nên bắt mọi lỗi rồi đánh dấu retry cùng một cách. Hãy phân loại lỗi, kiểm tra trạng thái ghi nếu kết quả không rõ ràng và bảo đảm `scheduleRetry` không ghi đè trạng thái `INDEXED` do worker khác đã xác minh. Nếu `vectorStore.add` có thể ghi một phần, repository không nên đánh dấu toàn bộ chunk thành công chỉ dựa trên việc không nhận exception chung; cần hiểu hợp đồng của adapter và bổ sung đối soát.
+In production, do not catch every error and schedule retries identically. Classify errors, check write status when outcomes are ambiguous, and ensure `scheduleRetry` never overwrites an `INDEXED` state verified by another worker. If `vectorStore.add` can partially write, the repository must not mark all chunks succeeded merely because no generic exception was thrown; understand your adapter's contract and add reconciliation.
 
-Lưu ý thêm: `VectorStore.add(...)` thường gọi embedding model được cấu hình với vector store rồi lưu vector. Nếu ứng dụng tự gọi `EmbeddingModel` trước, cần dùng đúng API ghi vector đã có embedding của adapter hoặc một lớp lưu trữ tùy chỉnh; tránh vô tình embedding hai lần.
+Additional note: `VectorStore.add(...)` typically invokes the embedding model configured with the vector store before persisting vectors. If the application invokes `EmbeddingModel` beforehand, use the adapter's precomputed-embedding write API or a custom storage layer; avoid accidentally embedding twice.
 
-## 14. Đối soát sau khi phục hồi
+## 14. Post-Recovery Reconciliation
 
-Job chỉ nên chuyển `COMPLETED` khi các điều kiện đã được xác minh. Đối soát có thể kiểm tra:
+A job should transition to `COMPLETED` only after verifying conditions. Reconciliation can check:
 
-- Số chunk trong manifest bằng số chunk đã `INDEXED` theo generation.
-- Không còn chunk `PENDING`, `IN_PROGRESS` với lease hợp lệ hoặc `RETRY_WAIT` chưa xử lý.
-- Các chunk `FAILED` đã được xử lý theo chính sách: sửa và retry, loại bỏ có lý do hoặc chấp nhận một phần được phê duyệt.
-- Mỗi vector có `sourceId`, `sourceVersion`, `chunkId`, `indexGeneration` và metadata quyền truy cập cần thiết.
-- Không có vector của version đã bị thu hồi hoặc generation khác trong collection đang hoạt động.
-- Checksum và nội dung của chunk khớp manifest.
+- Manifest chunk count equals `INDEXED` chunk count for the generation.
+- Zero remaining chunks in `PENDING`, `IN_PROGRESS` with valid leases, or unhandled `RETRY_WAIT`.
+- `FAILED` chunks handled per policy: fixed and retried, excluded with justification, or approved partial acceptance.
+- Every vector carries `sourceId`, `sourceVersion`, `chunkId`, `indexGeneration`, and required access-control metadata.
+- No vectors from revoked versions or other generations exist in the active collection.
+- Chunk checksums and content match the manifest.
 
-Nếu vector store hỗ trợ truy vấn theo ID hoặc metadata filter, dùng chúng để kiểm tra các chunk quan trọng. Với tập dữ liệu lớn, có thể đối soát theo lô và lưu báo cáo kết quả thay vì tải toàn bộ index về ứng dụng.
+If the vector store supports querying by ID or metadata filter, use it to spot-check critical chunks. For large datasets, reconcile in batches and save a verification report instead of downloading the entire index into application memory.
 
-Trạng thái cuối nên phân biệt:
+Final statuses should distinguish:
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 |---|---|
-| `COMPLETED` | Tất cả chunk bắt buộc đã được ghi và xác minh |
-| `COMPLETED_WITH_ERRORS` | Job hoàn thành theo chính sách cho phép một phần, còn lỗi đã được ghi nhận |
-| `PAUSED` | Job tạm dừng, còn việc có thể tiếp tục |
-| `FAILED` | Job không thể tiếp tục nếu chưa sửa cấu hình hoặc dữ liệu |
-| `CANCELLED` | Job bị hủy theo yêu cầu có kiểm soát |
+| `COMPLETED` | All required chunks written and verified |
+| `COMPLETED_WITH_ERRORS` | Job finished under a policy permitting partial success, with errors logged |
+| `PAUSED` | Job paused with remaining resumable work |
+| `FAILED` | Job cannot proceed without configuration or data fixes |
+| `CANCELLED` | Job cancelled via controlled request |
 
-Không dùng `COMPLETED` cho job có chunk bắt buộc chưa được lập chỉ mục. Nếu sản phẩm cho phép index một phần, trạng thái và thông tin hiển thị phải nói rõ phạm vi dữ liệu đã được nạp.
+Never mark `COMPLETED` for a job with unindexed required chunks. If the product permits partial indexing, statuses and user-facing indicators must clearly state the indexed data scope.
 
-## 15. Quan sát tiến độ và cảnh báo
+## 15. Observing Progress and Alerting
 
-Để vận hành khả năng resume, cần đo cả tiến độ lẫn độ trễ của từng giai đoạn:
+To operate resumability, measure both progress and per-stage latency:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| `chunks_total` | Tổng chunk trong manifest |
-| `chunks_indexed` | Chunk đã ghi và xác minh |
-| `chunks_retry_wait` | Chunk đang chờ retry |
-| `chunks_failed` | Chunk lỗi không thể tự phục hồi |
-| `batch_duration` | Thời gian xử lý một batch |
-| `embedding_latency` | Độ trễ provider embedding |
-| `vector_write_latency` | Độ trễ ghi vector store |
-| `checkpoint_lag` | Khoảng cách giữa ghi vector và cập nhật checkpoint |
-| `lease_expired_count` | Số chunk bị worker bỏ dở |
-| `resume_count` | Số lần job phải tiếp tục sau gián đoạn |
-| `duplicate_write_count` | Số lần thao tác ghi gặp ID đã tồn tại |
+| `chunks_total` | Total chunks in manifest |
+| `chunks_indexed` | Written and verified chunks |
+| `chunks_retry_wait` | Chunks waiting to retry |
+| `chunks_failed` | Unrecoverable failed chunks |
+| `batch_duration` | Time to process a batch |
+| `embedding_latency` | Embedding provider latency |
+| `vector_write_latency` | Vector store write latency |
+| `checkpoint_lag` | Gap between vector write and checkpoint commit |
+| `lease_expired_count` | Chunks abandoned by stalled workers |
+| `resume_count` | Times the job had to resume after interruption |
+| `duplicate_write_count` | Writes encountering an already-existing ID |
 
-Log cần có `jobId`, `batchId`, `chunkId`, `indexGeneration`, `attemptCount` và correlation ID. Không ghi nội dung tài liệu, API key hoặc token vào log mặc định. Cảnh báo khi job không có tiến triển, lease hết hạn tăng bất thường, retry vượt ngưỡng hoặc số chunk lỗi vượt chính sách.
+Logs should include `jobId`, `batchId`, `chunkId`, `indexGeneration`, `attemptCount`, and correlation IDs. Never log document contents, API keys, or tokens by default. Alert when jobs stall without progress, lease expirations spike, retries exceed thresholds, or failed chunk counts breach policy.
 
-## 16. Lỗi thiết kế thường gặp
+## 16. Common Design Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ lưu số batch cuối cùng trong bộ nhớ | Restart làm mất tiến độ hoặc xử lý sai batch | Lưu manifest và checkpoint bền vững |
-| Ghi vector rồi mới tạo ID ngẫu nhiên | Retry tạo bản ghi trùng | Tạo chunk ID xác định trước khi ghi |
-| Đánh dấu cả batch thành công dù một phần thất bại | Job báo hoàn tất nhưng index thiếu dữ liệu | Theo dõi kết quả từng chunk hoặc đối soát theo ID |
-| Cập nhật checkpoint trước khi vector được ghi | Job báo hoàn tất nhưng vector không tồn tại | Chỉ commit `INDEXED` sau xác minh write |
-| Retry vô hạn mọi loại lỗi | Job tốn tài nguyên và không bao giờ kết thúc | Phân loại lỗi, giới hạn retry và dead-letter |
-| Hai worker cùng xử lý một chunk | Ghi đè hoặc cập nhật trạng thái không nhất quán | Claim nguyên tử, lease và fencing token |
-| Không kiểm tra source version khi resume | Index trộn nội dung cũ và mới | Xác minh version/hash trước khi xử lý |
-| Dùng chung checkpoint giữa hai generation | Trạng thái index model cũ bị nhầm với model mới | Gắn checkpoint với generation và model config |
-| Xem timeout ghi là chắc chắn thất bại | Retry mù có thể nhân bản vector | Đối soát ID trước khi gửi lại |
+| Storing only the last batch number in memory | Restarts lose progress or misprocess batches | Persist manifest and checkpoints durably |
+| Writing vectors with newly generated random IDs | Retries create duplicate records | Compute deterministic chunk IDs before writing |
+| Marking an entire batch succeeded despite partial failure | Job reports complete while index misses data | Track per-chunk results or reconcile by ID |
+| Updating checkpoint before vectors are persisted | Job reports complete while vectors are absent | Commit `INDEXED` only after verifying writes |
+| Retrying every error indefinitely | Job wastes resources and never terminates | Classify errors, bound retries, and dead-letter |
+| Two workers processing the same chunk | Overwrites or inconsistent state updates | Atomic claims, leases, and fencing tokens |
+| Ignoring source version checks on resume | Index mixes old and new content | Verify version/hash before processing |
+| Sharing checkpoints across two generations | Old-model index state confused with new model | Bind checkpoints to generation and model config |
+| Assuming write timeouts always mean failure | Blind retries duplicate vectors | Reconcile IDs before resending |
 
-## 17. Checklist triển khai khả năng resume
+## 17. Resumability Implementation Checklist
 
-1. Tạo `jobId`, `indexGeneration` và manifest bất biến trước khi xử lý.
-2. Dùng `sourceId`, `sourceVersion`, `chunkId`, `contentHash` và version pipeline để định danh dữ liệu.
-3. Lưu trạng thái chunk/batch trong kho bền vững, không chỉ trong bộ nhớ worker.
-4. Claim việc bằng transaction hoặc lease có thời hạn; dùng fencing token nếu cần chống worker cũ.
-5. Chia batch ổn định và giới hạn kích thước/concurrency theo provider và vector store.
-6. Ghi vector với ID ổn định và xác minh ngữ nghĩa upsert của adapter.
-7. Chỉ đánh dấu `INDEXED` sau khi ghi được xác nhận; đối soát khi kết quả không rõ.
-8. Phân loại lỗi, dùng backoff/jitter, giới hạn retry và dead-letter cho lỗi kéo dài.
-9. Khi restart, chỉ claim chunk còn thiếu hoặc lease hết hạn; xác minh version/hash trước khi tiếp tục.
-10. Đối soát manifest với vector store trước khi công bố generation.
-11. Theo dõi checkpoint lag, retry, lease expiry, batch latency và số chunk lỗi.
-12. Kiểm thử các cửa sổ lỗi: trước embedding, sau embedding, giữa vector write và sau write nhưng trước checkpoint.
+1. Create `jobId`, `indexGeneration`, and an immutable manifest prior to processing.
+2. Identify data using `sourceId`, `sourceVersion`, `chunkId`, `contentHash`, and pipeline version.
+3. Persist chunk/batch state in durable storage, never solely in worker memory.
+4. Claim work via atomic transactions or bounded leases; use fencing tokens if needed against stale workers.
+5. Partition batches deterministically and bound size/concurrency per provider and vector store limits.
+6. Write vectors with deterministic IDs and verify adapter upsert semantics.
+7. Mark `INDEXED` only after write confirmation; reconcile when outcomes are unknown.
+8. Classify errors, apply backoff/jitter, cap retries, and dead-letter persistent failures.
+9. On restart, claim only missing chunks or expired leases; re-verify version/hash before resuming.
+10. Reconcile the manifest against the vector store prior to publishing the generation.
+11. Monitor checkpoint lag, retries, lease expirations, batch latency, and failed chunk counts.
+12. Test every failure window: pre-embedding, post-embedding, mid-vector-write, and post-write pre-checkpoint.
 
-Khả năng chạy tiếp không đến từ việc nhớ worker đã dừng ở batch số mấy. Nó đến từ manifest có định danh ổn định, checkpoint được lưu bền vững và thao tác ghi vector an toàn khi lặp lại. Khi Spring AI `VectorStore` được kết hợp với cơ chế lease, retry có phân loại và đối soát, pipeline RAG có thể tiếp tục sau sự cố mà không phải lập chỉ mục lại toàn bộ và vẫn giữ được tính nhất quán của dữ liệu.
+Resumability does not come from remembering which batch number a worker stopped at. It comes from a manifest with stable identifiers, durably persisted checkpoints, and repeatable vector writes. When Spring AI `VectorStore` is paired with leases, classified retries, and reconciliation, a RAG pipeline can recover from incidents without full re-indexing while preserving data consistency.

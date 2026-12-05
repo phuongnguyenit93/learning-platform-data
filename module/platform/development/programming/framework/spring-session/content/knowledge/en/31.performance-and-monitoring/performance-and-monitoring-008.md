@@ -1,128 +1,128 @@
-# Phiên rất lớn, ghi thường xuyên và giới hạn tài nguyên
+# Oversized Sessions, Frequent Writes, and Resource Limits
 
-Spring Session giúp nhiều instance chia sẻ trạng thái phiên qua Redis, JDBC hoặc một repository khác. Khi session chứa quá nhiều dữ liệu hoặc bị cập nhật trong hầu hết request, chi phí không chỉ nằm ở một lần ghi. Ứng dụng phải đọc, deserialize, thay đổi, serialize và truyền dữ liệu qua mạng hoặc database; repository còn phải duy trì TTL, index và metadata. Khi số phiên tăng, các chi phí này cộng dồn thành áp lực lên bộ nhớ, CPU, connection pool, I/O và độ trễ request.
+Spring Session allows multiple instances to share session state via Redis, JDBC, or another repository. When a session holds too much data or is updated on nearly every request, the cost goes beyond a single write. The application must read, deserialize, mutate, serialize, and transmit data across the network or database; the repository must also maintain TTLs, indexes, and metadata. As session counts grow, these costs compound into pressure on memory, CPU, connection pools, I/O, and request latency.
 
-Thiết kế tốt bắt đầu bằng việc giữ session nhỏ và lưu đúng loại trạng thái ở đúng hệ thống. Session thường chỉ cần principal/security context, một vài lựa chọn giao diện và ID tham chiếu đến dữ liệu nghiệp vụ. Giỏ hàng lớn, nội dung biểu mẫu dài, danh sách kết quả, tệp tải lên, bộ đếm tần suất cao hoặc trạng thái workflow quan trọng nên được lưu trong kho phù hợp. Bài học này giải thích cách nhận diện write amplification, chọn chế độ lưu của Spring Session, đặt giới hạn kích thước và kiểm thử tải ở quy mô thực tế.
+Good design starts by keeping sessions small and storing the right kind of state in the right system. A session usually only needs the principal/security context, a few UI preferences, and IDs referencing business data. Large shopping carts, long form contents, result lists, uploaded files, high-frequency counters, or critical workflow state should live in an appropriate store. This lesson explains how to identify write amplification, choose Spring Session save modes, enforce size limits, and load-test at realistic scale.
 
-## 1. Vì sao session lớn làm hệ thống chậm?
+## 1. Why do oversized sessions slow down the system?
 
-Một session được truy cập trong nhiều request có thể tạo chi phí ở nhiều tầng:
+A session accessed across many requests can incur costs across multiple layers:
 
-1. Cookie hoặc header mang session ID đến ứng dụng.
-2. Repository tìm bản ghi session trong Redis/JDBC.
-3. Serializer chuyển dữ liệu lưu trữ thành object trong JVM.
-4. Controller/filter đọc và thay đổi attributes.
-5. Repository phát hiện thay đổi và serialize dữ liệu cần lưu.
-6. Redis/JDBC nhận lệnh ghi, cập nhật thời hạn và index.
-7. Response có thể phát cookie hoặc cập nhật metadata session.
+1. A cookie or header carries the session ID to the application.
+2. The repository looks up the session record in Redis/JDBC.
+3. The serializer converts stored data into JVM objects.
+4. Controllers/filters read and mutate attributes.
+5. The repository detects changes and serializes data to be saved.
+6. Redis/JDBC receives write commands, updating expiration and indexes.
+7. The response may emit cookies or update session metadata.
 
-Khi payload tăng, các bước deserialize/serialize và truyền dữ liệu tiêu tốn CPU, heap và băng thông. Với JDBC, các cột attributes có thể chứa payload nhị phân lớn, làm tăng I/O, dung lượng bảng, backup và thời gian transaction. Với Redis, mỗi session chiếm RAM cùng overhead của key, object, index và replication.
+As payloads grow, deserialization/serialization and data transfer consume CPU, heap, and bandwidth. With JDBC, attribute columns may hold large binary payloads, increasing I/O, table size, backups, and transaction duration. With Redis, each session consumes RAM along with key, object, index, and replication overhead.
 
-Một session 10 KB được ghi một lần mỗi phút có chi phí rất khác một session 500 KB được ghi ở mọi request. Cần đo cả kích thước payload lẫn tần suất ghi, không chỉ đếm số session.
+A 10 KB session written once per minute has a very different cost profile from a 500 KB session written on every request. Measure both payload size and write frequency, not just session count.
 
-## 2. Session không phải nơi lưu toàn bộ trạng thái ứng dụng
+## 2. The session is not the place for all application state
 
-Session có vòng đời gắn với client và thường được tải trong nhiều request. Nó phù hợp với dữ liệu nhỏ cần để tiếp tục trải nghiệm người dùng:
+A session has a client-bound lifecycle and is typically loaded on many requests. It suits small data needed to continue the user experience:
 
-- Principal hoặc thông tin xác thực mà Spring Security quản lý.
-- Locale, theme hoặc tùy chọn giao diện nhỏ.
-- ID của giỏ hàng, draft hoặc workflow.
-- Một cờ luồng giao diện có thời hạn ngắn.
-- Một vài giá trị điều hướng cần thiết giữa các request.
+- Principal or authentication details managed by Spring Security.
+- Locale, theme, or small UI preferences.
+- ID of a cart, draft, or workflow.
+- Short-lived UI flow flags.
+- A few navigation values needed across requests.
 
-Không nên lưu toàn bộ:
+Do not store full:
 
-- Entity graph Hibernate/JPA có quan hệ lazy, proxy hoặc vòng tham chiếu.
-- Danh sách sản phẩm, kết quả tìm kiếm hoặc lịch sử giao dịch không giới hạn.
-- Nội dung file, ảnh, byte array lớn hoặc dữ liệu upload.
-- Request/response object, InputStream, connection hoặc object phụ thuộc tài nguyên đang mở.
-- Cache ứng dụng, dữ liệu tham chiếu lớn hoặc bản sao của bảng nghiệp vụ.
-- Bộ đếm có tần suất cập nhật cao cần độ chính xác đồng thời.
+- Hibernate/JPA entity graphs with lazy relationships, proxies, or circular references.
+- Unbounded product lists, search results, or transaction histories.
+- File contents, images, large byte arrays, or upload data.
+- Request/response objects, InputStreams, connections, or objects tied to open resources.
+- Application caches, large reference datasets, or copies of business tables.
+- High-frequency counters requiring concurrent accuracy.
 
-Thay vì lưu một Order đầy đủ, lưu orderId rồi tải trạng thái mới nhất từ service nghiệp vụ. Thay vì lưu toàn bộ Cart, lưu cartId và để CartService đọc/ghi các dòng trong database. Cách này tránh serialize một object lớn trong mỗi request và giữ nguồn dữ liệu có thẩm quyền ở một nơi.
+Instead of storing a full Order, store `orderId` and load the latest state from the business service. Instead of storing an entire Cart, store `cartId` and let `CartService` read/write rows in the database. This avoids serializing a massive object on every request and keeps the authoritative data source in one place.
 
-## 3. Ước lượng ngân sách kích thước session
+## 3. Estimating a session size budget
 
-Đặt ngân sách payload theo ứng dụng và đo trên dữ liệu đã serialize. Kích thước object trong heap không bằng kích thước bytes lưu trữ: serializer có thể thêm metadata, tên class, cấu trúc map, encoding và overhead.
+Set a payload budget per application and measure against serialized data. In-heap object size does not equal stored byte size: serializers can add metadata, class names, map structures, encoding, and overhead.
 
-Một cách ước lượng tải lưu trữ:
+One way to estimate storage load:
 
 ~~~text
-Dung lượng dữ liệu session xấp xỉ
-  = số session còn hiệu lực
-    x kích thước trung bình đã serialize
-    + overhead key/index/metadata
-    + replication và dự phòng vận hành
+Approximate session data capacity
+  = active sessions
+    x average serialized size
+    + key/index/metadata overhead
+    + replication and operational headroom
 ~~~
 
-Ví dụ minh họa: 200.000 session với payload trung bình 20 KB đã tương đương khoảng 4 GB dữ liệu payload trước khi tính overhead, index, fragmentation, replication và bản sao backup. Nếu payload tăng lên 200 KB, phần payload riêng đã thành khoảng 40 GB.
+Illustrative example: 200,000 sessions with a 20 KB average payload already amounts to roughly 4 GB of payload data before counting overhead, indexes, fragmentation, replication, and backups. If payload grows to 200 KB, raw payload alone becomes roughly 40 GB.
 
-Đây chỉ là phép ước lượng ban đầu. Dung lượng thực tế phải đo trên Redis/JDBC cùng serializer và schema đang dùng. Cần theo dõi phân phối kích thước như p50, p95, p99 và giá trị lớn nhất; một số ít session cực lớn có thể gây vấn đề dù trung bình thấp.
+This is only an initial estimate. Real capacity must be measured on Redis/JDBC with the exact serializer and schema in use. Track size distributions such as p50, p95, p99, and max; a handful of huge sessions can cause trouble even when the average is low.
 
-### 3.1. Đặt ngưỡng ở tầng ứng dụng
+### 3.1. Enforcing thresholds at the application layer
 
-Spring Session không thay thế chính sách kích thước của ứng dụng. Hãy xác định:
+Spring Session does not replace an application's size policy. Define:
 
-- Tổng payload session tối đa được phép.
-- Kích thước tối đa cho từng loại attribute.
-- Số phần tử tối đa trong collection.
-- Độ dài tối đa của chuỗi do người dùng nhập.
-- Số lần cập nhật session tối đa trong một luồng nghiệp vụ nếu cần.
+- Maximum allowed total session payload.
+- Maximum size per attribute category.
+- Maximum element count in collections.
+- Maximum length for user-supplied strings.
+- Maximum session updates per business flow if needed.
 
-Kiểm tra dữ liệu trước khi đặt vào session. Nếu vượt ngưỡng, lưu dữ liệu ở store nghiệp vụ và chỉ giữ ID tham chiếu. Không đợi tới lúc serializer hoặc database báo lỗi mới phát hiện session quá lớn.
+Validate data before placing it into the session. If it exceeds thresholds, store the data in a business store and keep only a reference ID. Do not wait until the serializer or database throws an error to discover a session is too large.
 
-Không ghi nội dung attribute hoặc session ID vào log khi báo lỗi vượt ngưỡng. Có thể log tên loại attribute đã chuẩn hóa, kích thước bytes, route và correlation ID.
+Do not log attribute contents or session IDs when reporting threshold violations. You may log normalized attribute category names, byte sizes, routes, and correlation IDs.
 
-## 4. Đo payload đã serialize
+## 4. Measuring the serialized payload
 
-Kích thước cần quan tâm là dữ liệu mà repository thực sự lưu. Với Redis, có thể quan sát kích thước key/value bằng công cụ chẩn đoán phù hợp và giới hạn phạm vi đo. Với JDBC, đo kích thước payload attributes và thống kê dung lượng bảng/index từ database.
+The size that matters is the data the repository actually stores. With Redis, you can observe key/value sizes using appropriate diagnostic tools within bounded scope. With JDBC, measure attribute payload sizes and database table/index size statistics.
 
-Không chạy truy vấn tải toàn bộ attributes trên production chỉ để đo kích thước. Dùng:
+Do not run queries loading all attributes in production just to measure size. Use:
 
-- Thống kê tổng hợp theo batch.
-- Sampling có giới hạn.
-- Database catalog hoặc thống kê dung lượng bảng.
-- Redis MEMORY USAGE trên mẫu key được chọn an toàn, không quét mọi key theo request.
-- Metric từ lớp serialization nếu ứng dụng có thể đo bytes trước khi ghi.
+- Batch aggregated statistics.
+- Bounded sampling.
+- Database catalog or table-size statistics.
+- Redis `MEMORY USAGE` on safely selected sample keys, never scanning every key per request.
+- Metrics from the serialization layer if the application can count bytes before writing.
 
-Nếu cần thêm instrumentation quanh serializer, tránh serialize object lần thứ hai chỉ để đo vì chính thao tác đo cũng tiêu tốn CPU và bộ nhớ. Có thể đếm bytes trong một wrapper serializer nếu cách đó tương thích với cấu hình và không làm thay đổi định dạng dữ liệu.
+If adding instrumentation around the serializer, avoid serializing an object a second time just to measure it, because measuring itself consumes CPU and memory. You can count bytes in a serializer wrapper if compatible with your configuration and without altering the data format.
 
-## 5. Write amplification khi request thường xuyên sửa session
+## 5. Write amplification when requests frequently mutate the session
 
-Write amplification là lượng thao tác ghi phát sinh lớn hơn mức thay đổi nghiệp vụ thực tế. Một request có thể:
+Write amplification is generating more write operations than the actual business change warrants. A request may:
 
-- Cập nhật last accessed time.
-- Đặt lại một attribute dù giá trị không đổi.
-- Serialize lại nhiều attribute không liên quan.
-- Cập nhật expiration hoặc TTL.
-- Cập nhật principal/expiration index.
-- Ghi lại session nhiều lần trong cùng request tùy flush mode và integration.
+- Update last accessed time.
+- Re-set an attribute even when its value has not changed.
+- Re-serialize many unrelated attributes.
+- Update expiration or TTL.
+- Update principal/expiration indexes.
+- Save the session multiple times within the same request depending on flush mode and integration.
 
-Nếu một trang polling mỗi vài giây và mỗi lần lại đặt một attribute giống giá trị cũ, ứng dụng có thể tạo ra hàng nghìn lần ghi không mang thêm giá trị nghiệp vụ.
+If a page polls every few seconds and each poll re-sets an attribute with the same old value, the application can generate thousands of writes delivering no business value.
 
-Các cách giảm ghi:
+Ways to reduce writes:
 
-- Chỉ gọi setAttribute khi giá trị thực sự thay đổi.
-- Không lưu dữ liệu có thể tính lại từ database hoặc cache.
-- Gộp nhiều thay đổi trong một request.
-- Không cập nhật session trong endpoint chỉ đọc nếu không cần.
-- Chuyển bộ đếm và trạng thái thay đổi liên tục sang store chuyên dụng.
-- Chọn save/flush mode theo semantics của repository và phiên bản.
+- Call `setAttribute` only when the value actually changes.
+- Do not store data that can be recomputed from the database or cache.
+- Batch multiple updates within a single request.
+- Avoid updating the session on read-only endpoints when unnecessary.
+- Move counters and continuously changing state to a dedicated store.
+- Choose save/flush modes per repository and version semantics.
 
-Không giả định một request chỉ đọc hoàn toàn miễn phí. Repository có thể cập nhật last access time hoặc metadata hết hạn khi session được sử dụng. Hãy đo hành vi của repository thực tế.
+Do not assume a read-only request is completely free. The repository may update last access time or expiration metadata when the session is used. Measure your actual repository's behavior.
 
-## 6. FlushMode: ghi ngay hay ghi khi save?
+## 6. FlushMode: write immediately or on save?
 
-Spring Session Redis cung cấp FlushMode để điều khiển thời điểm các thay đổi được đẩy xuống Redis:
+Spring Session Redis provides `FlushMode` to control when changes are pushed to Redis:
 
-| Chế độ | Hành vi | Đánh đổi |
+| Mode | Behavior | Trade-offs |
 |---|---|---|
-| ON_SAVE | Gộp các thay đổi và flush khi repository save session | Giảm số lần round-trip trong request; dữ liệu thay đổi có thể chưa được ghi cho đến điểm save |
-| IMMEDIATE | Đẩy thay đổi xuống store ngay khi thao tác session xảy ra | Thay đổi được gửi sớm hơn nhưng có thể tăng số lệnh, network round-trip và write load |
+| ON_SAVE | Batches changes and flushes when repository saves the session | Reduces round trips within a request; modified data may not be written until the save point |
+| IMMEDIATE | Pushes changes to the store as soon as session operations occur | Changes are sent earlier, but may increase command count, network round trips, and write load |
 
-Với ứng dụng Servlet thông thường, ON_SAVE thường là lựa chọn phù hợp để gom các thay đổi trong request rồi lưu khi request hoàn tất. IMMEDIATE có thể cần trong một số luồng mà thay đổi phải được nhìn thấy trước khi request kết thúc, nhưng cần đánh giá số lần ghi và hành vi lỗi.
+For typical Servlet applications, `ON_SAVE` is usually the right choice to batch changes within a request and save on completion. `IMMEDIATE` may be needed in flows where changes must be visible before the request finishes, though write counts and error behavior must be evaluated.
 
-Ví dụ cấu hình Redis Servlet:
+Example Redis Servlet configuration:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -140,27 +140,27 @@ public class SessionConfiguration {
 }
 ~~~
 
-Đây là ví dụ cho Spring Session Redis Servlet. Nếu dùng Spring Boot auto-configuration, cấu hình bằng các thuộc tính spring.session.redis tương ứng theo phiên bản Boot. Với WebFlux, dùng cấu hình reactive tương ứng. Không áp dụng cấu hình Servlet trực tiếp cho WebSession.
+This example is for Spring Session Redis Servlet. When using Spring Boot auto-configuration, configure via the corresponding `spring.session.redis` properties for your Boot version. For WebFlux, use the corresponding reactive configuration. Do not apply Servlet configuration directly to `WebSession`.
 
-FlushMode không biến nhiều thao tác trên nhiều hệ thống thành một transaction phân tán. Nếu request ghi Redis rồi ghi database nghiệp vụ, ON_SAVE không đảm bảo hai store cùng commit hoặc rollback.
+`FlushMode` does not turn multiple operations across systems into a distributed transaction. If a request writes to Redis and then to a business database, `ON_SAVE` does not guarantee both stores commit or roll back together.
 
-## 7. SaveMode: chọn attribute nào cần lưu?
+## 7. SaveMode: choosing which attributes to save?
 
-SaveMode quyết định repository theo dõi hoặc persist attributes theo cách nào. Các chế độ thường gặp:
+`SaveMode` determines how the repository tracks or persists attributes. Common modes:
 
-| Chế độ | Ý nghĩa | Khi cân nhắc |
+| Mode | Meaning | When to consider |
 |---|---|---|
-| ON_SET_ATTRIBUTE | Lưu attribute được đặt hoặc xóa qua API session | Tốt khi ứng dụng thay thế attribute rõ ràng |
-| ON_GET_ATTRIBUTE | Đánh dấu attribute được đọc là cần lưu | Có ích với object mutable bị thay đổi sau khi đọc, nhưng có thể tăng ghi |
-| ALWAYS | Lưu mọi attribute khi save session | Dễ bảo đảm các thay đổi in-place được lưu, nhưng tăng serialization và write load |
+| ON_SET_ATTRIBUTE | Saves attributes set or removed via the session API | Good when the application replaces attributes explicitly |
+| ON_GET_ATTRIBUTE | Marks accessed attributes as needing save | Helpful for mutable objects modified after reading, though can increase writes |
+| ALWAYS | Saves all attributes whenever the session is saved | Easy way to ensure in-place changes are saved, though increases serialization and write load |
 
-ON_SET_ATTRIBUTE thường phù hợp khi ứng dụng tuân thủ mẫu thay thế attribute sau khi sửa. ALWAYS có thể làm payload lớn bị serialize lại ở mọi request. ON_GET_ATTRIBUTE chỉ nên bật sau khi hiểu chính xác cách code đọc và sửa attribute, vì mọi attribute được truy cập có thể bị đánh dấu cần persist.
+`ON_SET_ATTRIBUTE` generally fits when the application follows the pattern of replacing attributes after modification. `ALWAYS` can cause large payloads to be re-serialized on every request. `ON_GET_ATTRIBUTE` should only be enabled after understanding exactly how code reads and modifies attributes, because every accessed attribute may be marked to persist.
 
-Các chế độ và default có thể khác theo repository hoặc phiên bản Spring Session. Kiểm tra Javadoc và cấu hình của module đang dùng; không suy ra rằng mọi repository đều hỗ trợ mọi tổ hợp FlushMode/SaveMode giống Redis.
+Available modes and defaults can vary by repository or Spring Session version. Check Javadoc and configuration for the module in use; do not assume every repository supports every `FlushMode`/`SaveMode` combination identically to Redis.
 
-### 7.1. Cạm bẫy với object mutable
+### 7.1. Mutable object pitfalls
 
-Giả sử session có một danh sách:
+Suppose the session holds a list:
 
 ~~~java
 List<String> recentItems =
@@ -169,9 +169,9 @@ List<String> recentItems =
 recentItems.add(itemId);
 ~~~
 
-Nếu repository dùng ON_SET_ATTRIBUTE, thao tác add() thay đổi object trong memory nhưng không gọi session.setAttribute(). Repository có thể không nhận ra attribute đã thay đổi và không lưu danh sách mới.
+If the repository uses `ON_SET_ATTRIBUTE`, `add()` mutates the object in memory without calling `session.setAttribute()`. The repository may not detect that the attribute changed and may fail to save the updated list.
 
-Mẫu rõ ràng hơn:
+A clearer pattern:
 
 ~~~java
 List<String> updated = new ArrayList<>(recentItems);
@@ -179,13 +179,13 @@ updated.add(itemId);
 session.setAttribute("recentItems", updated);
 ~~~
 
-Việc thay object giúp repository nhận biết attribute được đặt lại. Một lựa chọn khác là dùng object immutable và luôn tạo phiên bản mới khi cập nhật. Không nên chuyển sang ALWAYS chỉ để che một lỗi mutation nếu có thể sửa cách cập nhật dữ liệu.
+Replacing the object lets the repository recognize that the attribute was re-set. Another option is using immutable objects and always creating a new instance on updates. Do not switch to `ALWAYS` just to mask a mutation bug when you can fix how data is updated.
 
-Nếu bắt buộc sửa object tại chỗ, kiểm thử với SaveMode đã cấu hình và xác nhận dữ liệu còn đúng sau request tiếp theo, node khác hoặc restart.
+If in-place mutation is unavoidable, test against your configured `SaveMode` and confirm data remains intact on the next request, another node, or after a restart.
 
-## 8. Gộp thay đổi và tránh ghi không cần thiết
+## 8. Batch changes and avoid unnecessary writes
 
-Trong một request, gom các cập nhật session thành một nhóm:
+Within a request, group session updates together:
 
 ~~~java
 session.setAttribute("locale", locale);
@@ -193,7 +193,7 @@ session.setAttribute("cartId", cartId);
 session.setAttribute("lastWorkflowId", workflowId);
 ~~~
 
-Chỉ thực hiện set khi giá trị thay đổi:
+Set only when the value actually changed:
 
 ~~~java
 Object previous = session.getAttribute("locale");
@@ -202,68 +202,68 @@ if (!locale.equals(previous)) {
 }
 ~~~
 
-Không đặt lại toàn bộ attributes từ một object snapshot cũ sau mỗi request. Cách này có thể tạo nhiều ghi và ghi đè thay đổi của request đồng thời.
+Do not re-set all attributes from an old snapshot object after every request. That can cause extra writes and overwrite concurrent request updates.
 
-Nếu nhiều request cùng sửa session, giảm write amplification không đồng nghĩa giải quyết race condition. Dữ liệu cần nhất quán vẫn phải dùng version, atomic operation hoặc transaction ở store phù hợp. Không dùng session làm bộ đếm dùng chung khi nhiều request có thể cập nhật đồng thời.
+If multiple requests modify the same session concurrently, reducing write amplification does not solve race conditions. Data requiring consistency still needs versioning, atomic operations, or transactions in an appropriate store. Never use the session as a shared counter when multiple requests can update concurrently.
 
-## 9. Redis: RAM, TTL và chính sách eviction
+## 9. Redis: RAM, TTL, and eviction policies
 
-Redis lưu session trong bộ nhớ, vì vậy dung lượng session tác động trực tiếp đến RAM. Tổng chi phí gồm payload, key, hash/list/set index, allocator overhead, replication buffer và các dữ liệu khác trong cùng instance.
+Redis stores sessions in memory, so session capacity directly impacts RAM. Total cost includes payloads, keys, hash/list/set indexes, allocator overhead, replication buffers, and other data sharing the same instance.
 
-Các nguyên tắc:
+Principles:
 
-- Tách session store khỏi cache không quan trọng nếu chính sách eviction khác nhau.
-- Dành đủ headroom cho tăng trưởng, replication, failover và memory fragmentation.
-- Theo dõi used_memory, used_memory_rss, fragmentation ratio, key count và tốc độ tăng dữ liệu.
-- Đặt cảnh báo trước khi chạm ngưỡng maxmemory.
-- Xem xét chính sách eviction có thể xóa session còn hiệu lực như một sự cố đăng xuất hàng loạt.
+- Separate the session store from non-critical caches if eviction policies differ.
+- Leave sufficient headroom for growth, replication, failover, and memory fragmentation.
+- Monitor `used_memory`, `used_memory_rss`, fragmentation ratio, key count, and data growth rate.
+- Set alerts before hitting the `maxmemory` threshold.
+- Review eviction policies that could delete valid sessions and look like a mass logout incident.
 
-Nếu session là trạng thái xác thực quan trọng, không nên dùng chính sách eviction tổng quát có thể âm thầm loại bỏ key session đang còn TTL. Một cấu hình noeviction tránh Redis tự chọn key để xóa, nhưng khi hết bộ nhớ lệnh ghi sẽ lỗi; ứng dụng phải có cảnh báo, dung lượng dự phòng và xử lý lỗi phù hợp. Chọn chính sách theo kiến trúc, không sao chép một giá trị maxmemory-policy mà không đánh giá.
+If sessions hold critical authentication state, avoid broad eviction policies that silently drop still-valid session keys. A `noeviction` policy prevents Redis from choosing keys to evict, though writes fail when memory fills; the application must have alerts, spare capacity, and proper error handling. Pick the policy by architecture rather than copying a `maxmemory-policy` without evaluation.
 
-TTL giúp Redis tự hết hạn dữ liệu session, nhưng không thay thế việc quản lý expiration index và cleanup của repository. Khi session được truy cập, repository có thể gia hạn expiration theo max inactive interval. Cần đo số lần cập nhật TTL và tránh lưu session không có timeout nếu nghiệp vụ không cần.
+TTLs help Redis expire session data automatically, yet do not replace the repository's expiration index management and cleanup. When a session is accessed, the repository may extend expiration per max inactive interval. Measure TTL update counts and avoid storing non-expiring sessions unless business requirements demand it.
 
-## 10. JDBC: payload, transaction và connection pool
+## 10. JDBC: payloads, transactions, and connection pools
 
-Với JDBC, session metadata thường nằm trong SPRING_SESSION và attributes được lưu trong SPRING_SESSION_ATTRIBUTES. Attribute bytes lớn làm tăng:
+With JDBC, session metadata typically resides in `SPRING_SESSION` and attributes are stored in `SPRING_SESSION_ATTRIBUTES`. Large attribute bytes increase:
 
-- Kích thước row hoặc payload LOB/BLOB.
-- I/O khi đọc và ghi.
-- Thời gian serialize/deserialize.
-- Thời gian transaction và khả năng giữ lock.
-- Dung lượng index, backup và replication log.
+- Row sizes or LOB/BLOB payloads.
+- Read and write I/O.
+- Serialization/deserialization duration.
+- Transaction duration and lock-holding potential.
+- Index, backup, and replication log sizes.
 
-Ghi thường xuyên có thể làm tăng số UPDATE, INSERT/DELETE attributes và cạnh tranh connection pool. Hãy theo dõi:
+Frequent writes can increase attribute `UPDATE`, `INSERT`/`DELETE` operations and connection pool contention. Monitor:
 
-- Query latency p50/p95/p99 của repository.
-- Connection pool active, idle, pending và timeout.
-- Lock wait, deadlock và transaction duration.
-- Số row session/attribute và tốc độ tăng trưởng.
-- Cleanup job duration và số row đã xóa.
+- Repository query latency p50/p95/p99.
+- Connection pool active, idle, pending, and timeouts.
+- Lock waits, deadlocks, and transaction duration.
+- Session/attribute row counts and growth rate.
+- Cleanup job duration and deleted row counts.
 
-Đảm bảo index theo session ID, principal và expiration phù hợp schema/version. Không tự xóa bảng hoặc đổi index khi chưa kiểm tra query plan của repository. Với session lớn, tối ưu truy vấn không thể bù được việc serialize payload quá nhiều; giảm payload thường đem lại hiệu quả lớn hơn.
+Ensure indexes on session ID, principal, and expiration match your schema/version. Never drop tables or alter indexes without checking repository query plans. For oversized sessions, query tuning cannot compensate for serializing huge payloads; shrinking payloads usually yields bigger gains.
 
-## 11. TTL và giới hạn thời gian sống
+## 11. TTL and lifetime limits
 
-Spring Session thường dùng max inactive interval để xác định khoảng thời gian không hoạt động trước khi session hết hạn. Khi session được truy cập, last access time và expiration có thể được cập nhật tùy repository.
+Spring Session typically uses max inactive interval to define the inactivity period before a session expires. When a session is accessed, last access time and expiration may be updated depending on the repository.
 
-Chọn timeout theo rủi ro và trải nghiệm:
+Choose timeouts based on risk and user experience:
 
-- Vùng quản trị hoặc dữ liệu nhạy cảm có thể cần idle timeout ngắn hơn.
-- Workflow dài có thể cần lưu trạng thái nghiệp vụ ngoài session và cho phép khôi phục an toàn.
-- Không dùng session không hết hạn chỉ để tránh người dùng phải đăng nhập lại.
-- Nếu có absolute session lifetime, triển khai giới hạn tuyệt đối riêng; idle timeout đơn thuần có thể được gia hạn mỗi request.
+- Administrative areas or sensitive data may need shorter idle timeouts.
+- Long workflows may need business state stored outside the session with safe resumption.
+- Never use non-expiring sessions solely to keep users from having to log in again.
+- If an absolute session lifetime is required, enforce an absolute cap separately; a simple idle timeout can be extended on every request.
 
-Ví dụ cấu hình 30 phút trong annotation Redis ở trên. Với JDBC, dùng cấu hình EnableJdbcHttpSession và tham số maxInactiveIntervalInSeconds phù hợp. Với WebFlux, dùng EnableRedisWebSession hoặc cấu hình reactive repository tương ứng.
+An example 30-minute configuration appears in the Redis annotation above. For JDBC, use `@EnableJdbcHttpSession` and the appropriate `maxInactiveIntervalInSeconds` parameter. For WebFlux, use `@EnableRedisWebSession` or the corresponding reactive repository configuration.
 
-TTL cũng là một giới hạn tài nguyên: session không hoạt động lâu hơn cần thiết sẽ tiếp tục chiếm RAM/database và index. Nhưng timeout quá ngắn có thể làm người dùng mất công việc đang thực hiện. Đo hành vi thực tế và chọn timeout theo loại ứng dụng.
+TTL is also a resource bound: sessions lingering idle longer than necessary continue consuming RAM/database space and indexes. Conversely, overly short timeouts can cause users to lose in-progress work. Measure real behavior and tailor timeouts by application type.
 
-## 12. Giới hạn số session theo principal
+## 12. Limiting sessions per principal
 
-Một tài khoản có thể tạo nhiều session từ nhiều thiết bị hoặc trình duyệt. Nếu không có chính sách, một tài khoản bị lộ có thể tạo ra số lượng session lớn và tiêu thụ tài nguyên.
+An account can create multiple sessions across multiple devices or browsers. Without a policy, a compromised account can spawn massive numbers of sessions and exhaust resources.
 
-Spring Security hỗ trợ giới hạn session đồng thời bằng maximumSessions và SessionRegistry. Khi dùng Spring Session trên nhiều node, sử dụng SpringSessionBackedSessionRegistry dựa trên repository có principal index để chia sẻ thông tin session giữa các node.
+Spring Security supports limiting concurrent sessions via `maximumSessions` and `SessionRegistry`. When running Spring Session across multiple nodes, use `SpringSessionBackedSessionRegistry` backed by a principal-indexed repository to share session info across nodes.
 
-Ví dụ:
+Example:
 
 ~~~java
 http.sessionManagement(session -> session
@@ -272,156 +272,156 @@ http.sessionManagement(session -> session
 );
 ~~~
 
-Giới hạn này kiểm soát số session theo principal; nó không giới hạn kích thước từng session hoặc số bytes attributes. Cần kết hợp quota kích thước ở tầng ứng dụng.
+This limit controls session count per principal; it does not limit individual session sizes or attribute bytes. Pair it with size quotas at the application layer.
 
-## 13. Không dùng session cho rate limit hoặc counter nóng
+## 13. Never use the session for rate limits or hot counters
 
-Một counter được tăng ở mỗi request là ví dụ không phù hợp để đặt trong session:
+A counter incremented on every request is a bad fit for the session:
 
-1. Hai request song song đọc cùng giá trị.
-2. Cả hai cùng tăng và lưu.
-3. Một cập nhật có thể ghi đè cập nhật còn lại.
-4. Session lớn hoặc save thường xuyên làm tăng tải store.
+1. Two parallel requests read the same value.
+2. Both increment and save.
+3. One update can overwrite the other.
+4. Large sessions or frequent saves increase store load.
 
-Rate limit, số lượt tiêu thụ, quota và counter nên dùng Redis atomic commands, Lua script, database conditional update hoặc hệ thống chuyên dụng. Session có thể giữ tham chiếu đến bucket hoặc trạng thái giao diện, nhưng không phải nguồn có thẩm quyền của bộ đếm.
+Rate limits, consumption counts, quotas, and counters should use Redis atomic commands, Lua scripts, database conditional updates, or dedicated systems. The session may hold a reference to a bucket or UI state, but should not be the authoritative counter store.
 
-## 14. Serialization và cấu trúc object
+## 14. Serialization and object structure
 
-Serialization là một phần quan trọng của chi phí session. Để giảm tải:
+Serialization is a major part of session cost. To reduce overhead:
 
-- Dùng DTO nhỏ, không lưu entity graph.
-- Tránh object có vòng tham chiếu hoặc quan hệ lồng sâu.
-- Không giữ proxy lazy của ORM trong session.
-- Tránh class có nhiều trường không cần thiết.
-- Giữ schema/version serialization tương thích giữa các node trong rolling deployment.
-- Chỉ bật compression khi đo được lợi ích CPU/băng thông và kiểm thử độ trễ.
+- Use small DTOs; do not store entity graphs.
+- Avoid objects with circular references or deep nesting.
+- Never keep ORM lazy proxies in the session.
+- Avoid classes with many unnecessary fields.
+- Keep serialization schemas/versions compatible across nodes during rolling deployments.
+- Enable compression only after measuring CPU/bandwidth trade-offs and testing latency.
 
-Compression có thể giảm bytes lưu trữ nhưng tiêu tốn CPU và không loại bỏ chi phí object graph lớn. Không nén một payload quá lớn rồi xem đó là giải pháp cho thiết kế session sai.
+Compression can shrink stored bytes yet consumes CPU and does not eliminate large object graph overhead. Do not compress an oversized payload and treat that as a fix for poor session design.
 
-Khi thay đổi class hoặc serializer, kiểm thử session cũ được đọc bởi phiên bản mới và ngược lại trong giai đoạn rolling deployment. Nếu node cũ không deserialize được payload mới, người dùng có thể bị logout hoặc request lỗi.
+When changing classes or serializers, test old sessions being read by new versions and vice versa during rolling deployments. If older nodes cannot deserialize newer payloads, users can be logged out or hit request errors.
 
-## 15. Giới hạn tài nguyên theo nhiều lớp
+## 15. Multi-layered resource limits
 
-Không có một ngưỡng duy nhất bảo vệ toàn hệ thống. Cần phối hợp:
+No single threshold protects the entire system. Coordinate across layers:
 
-| Tầng | Giới hạn hoặc kiểm soát | Mục tiêu |
+| Layer | Limit or control | Goal |
 |---|---|---|
-| API/application | Kích thước input, số phần tử, payload session | Ngăn dữ liệu lớn đi vào session |
-| Session policy | Idle timeout, absolute lifetime, số phiên/principal | Giảm số session và thời gian lưu |
-| JVM | Heap, allocation rate, GC pause, thread pool | Tránh deserialize lớn làm cạn heap |
-| Redis | maxmemory, headroom, key count, eviction policy | Bảo vệ RAM và session còn hiệu lực |
-| JDBC | Pool size, query timeout, index, transaction | Giữ database ổn định |
-| Network | Connection pool, bandwidth, timeout | Tránh serialize payload lớn làm nghẽn |
-| Observability | Sampling, metric cardinality, log retention | Tránh công cụ giám sát tự tạo tải |
+| API/application | Input sizes, element counts, session payload | Prevent large data from entering the session |
+| Session policy | Idle timeout, absolute lifetime, sessions/principal | Bound session count and retention duration |
+| JVM | Heap, allocation rate, GC pauses, thread pools | Prevent large deserializations from exhausting heap |
+| Redis | `maxmemory`, headroom, key count, eviction policy | Protect RAM and valid sessions |
+| JDBC | Pool size, query timeout, indexes, transactions | Keep the database stable |
+| Network | Connection pools, bandwidth, timeouts | Prevent large serialized payloads from saturating links |
+| Observability | Sampling, metric cardinality, log retention | Prevent monitoring tools from creating load |
 
-Giới hạn phải có phản hồi rõ ràng. Nếu payload vượt ngưỡng, từ chối hoặc chuyển sang lưu trữ ngoài session; không cắt bytes tùy tiện vì có thể làm hỏng serialization.
+Limits must produce clear responses. If a payload exceeds thresholds, reject it or move it to external storage; never arbitrarily truncate serialized bytes, which corrupts serialization.
 
-## 16. Giám sát hiệu năng session
+## 16. Monitoring session performance
 
-Các metric hữu ích:
+Useful metrics:
 
-- Số session hiện có và tốc độ tạo/xóa.
-- Kích thước payload session p50/p95/p99 và max.
-- Số lần save/flush mỗi request.
-- Tỷ lệ request có thay đổi session.
-- Thời gian serialize/deserialize.
-- Redis command latency, memory, key count và error rate.
-- JDBC query latency, pool saturation, lock wait và deadlock.
-- Expiration backlog và cleanup duration.
-- Số lỗi serialization/deserialization.
+- Current session count and creation/deletion rates.
+- Session payload size p50/p95/p99 and max.
+- Saves/flushes per request.
+- Share of requests modifying the session.
+- Serialization/deserialization duration.
+- Redis command latency, memory, key count, and error rate.
+- JDBC query latency, pool saturation, lock waits, and deadlocks.
+- Expiration backlog and cleanup duration.
+- Serialization/deserialization error counts.
 
-Không dùng session ID, username, email hoặc principal làm metric label. Các giá trị này tạo cardinality cao và có thể tiết lộ thông tin. Dùng nhãn ít biến thiên như repository type, operation, environment, application version và error class.
+Never use session IDs, usernames, emails, or principals as metric labels. They create high cardinality and can leak information. Use low-variance labels like repository type, operation, environment, application version, and error class.
 
-Dashboard nên phân biệt:
+Dashboards should distinguish:
 
-- Session count: số lượng phiên.
-- Payload size: kích thước dữ liệu phiên.
-- Write rate: số lần ghi.
-- Active request: số request đang xử lý.
-- Store pressure: RAM, connection pool và I/O.
+- Session count: number of sessions.
+- Payload size: size of session data.
+- Write rate: write frequency.
+- Active requests: concurrent requests in flight.
+- Store pressure: RAM, connection pools, and I/O.
 
-Một số lượng session ổn định vẫn có thể gây tải cao nếu mỗi request serialize và ghi payload lớn. Ngược lại, nhiều session nhỏ, ít thay đổi có thể vận hành tốt hơn.
+A stable session count can still create high load if every request serializes and writes large payloads. Conversely, many small, infrequently modified sessions can run comfortably.
 
-## 17. Kiểm thử tải và kiểm thử giới hạn
+## 17. Load testing and limit testing
 
-Test hiệu năng nên dùng dữ liệu có phân phối gần production:
+Performance tests should use distributions close to production:
 
-| Kịch bản | Cần đo | Mục tiêu |
+| Scenario | What to measure | Goal |
 |---|---|---|
-| Session nhỏ, ít thay đổi | Request latency, read/write rate | Baseline |
-| Session lớn p95 | Serialize time, heap, bandwidth | Tìm ngưỡng payload |
-| Session cực lớn | Error rate, GC, timeout | Xác minh giới hạn và phản hồi |
-| Mỗi request sửa attribute | Writes/request, store latency | Đo write amplification |
-| ON_SAVE so với IMMEDIATE | Command count và p95 latency | Chọn flush mode |
-| ON_SET_ATTRIBUTE so với ALWAYS | Bytes ghi và độ đúng dữ liệu | Chọn save mode |
-| Nhiều session đồng thời | Redis RAM hoặc JDBC pool | Kiểm tra capacity |
-| Expiration burst | Cleanup time và database/Redis load | Kiểm tra dọn dữ liệu |
-| Redis/JDBC gần ngưỡng | Lỗi ghi, timeout và recovery | Kiểm tra graceful failure |
-| Rolling deployment | Serialization compatibility | Đảm bảo node đọc được session cũ/mới |
+| Small, rarely modified sessions | Request latency, read/write rates | Baseline |
+| Large p95 sessions | Serialize time, heap, bandwidth | Identify payload thresholds |
+| Extreme-size sessions | Error rate, GC, timeouts | Verify limits and error handling |
+| Attributes modified every request | Writes/request, store latency | Measure write amplification |
+| ON_SAVE vs. IMMEDIATE | Command count and p95 latency | Choose flush mode |
+| ON_SET_ATTRIBUTE vs. ALWAYS | Bytes written and data correctness | Choose save mode |
+| High concurrent session counts | Redis RAM or JDBC pool | Verify capacity |
+| Expiration burst | Cleanup duration and DB/Redis load | Verify data reclamation |
+| Redis/JDBC near limits | Write errors, timeouts, and recovery | Verify graceful failure |
+| Rolling deployment | Serialization compatibility | Ensure nodes read both old and new sessions |
 
-Chạy test qua nhiều node nếu production có nhiều instance. Không chỉ benchmark serializer trong unit test rồi suy ra hiệu năng hệ thống; cần đo toàn bộ request path và repository.
+Run tests across multiple nodes if production runs multiple instances. Do not benchmark a serializer in a unit test alone and extrapolate system performance; measure the entire request path and repository.
 
-### 17.1. Kiểm thử save mode với mutable object
+### 17.1. Testing save modes with mutable objects
 
-Tạo session có attribute là collection, đọc và sửa collection tại chỗ, rồi gửi request tiếp theo để kiểm tra giá trị đã lưu. Chạy cùng test với ON_SET_ATTRIBUTE, ON_GET_ATTRIBUTE và ALWAYS nếu repository hỗ trợ.
+Create a session with a collection attribute, read and mutate the collection in place, then send a follow-up request to inspect the persisted value. Run the same test with `ON_SET_ATTRIBUTE`, `ON_GET_ATTRIBUTE`, and `ALWAYS` if supported by the repository.
 
-Test cũng nên có trường hợp thay object bằng collection mới qua setAttribute. So sánh dữ liệu đúng và số bytes ghi. Kết quả giúp chọn chế độ lưu dựa trên hành vi code thật, không dựa trên giả định.
+Tests should also include replacing the object with a new collection via `setAttribute`. Compare data correctness and bytes written. Results help pick a save mode based on actual code behavior rather than assumptions.
 
-## 18. Xử lý khi store chạm giới hạn hoặc không khả dụng
+## 18. Handling stores hitting limits or becoming unavailable
 
-Khi Redis hết memory với noeviction, lệnh ghi có thể lỗi. Khi JDBC pool cạn, request có thể chờ hoặc timeout. Ứng dụng cần:
+When Redis runs out of memory under `noeviction`, writes can fail. When the JDBC pool exhausts, requests can wait or time out. The application must:
 
-- Đặt timeout cho thao tác store.
-- Giới hạn số request đồng thời có thể tạo session mới.
-- Trả lỗi phù hợp, không giả vờ session đã được lưu thành công.
-- Không cấp quyền mặc định khi không đọc được session xác thực.
-- Phát cảnh báo sớm theo ngưỡng RAM/pool/latency.
-- Có kế hoạch tăng capacity hoặc giảm payload.
-- Không retry vô hạn khiến store càng quá tải.
+- Set timeouts for store operations.
+- Limit concurrent requests allowed to create new sessions.
+- Return appropriate errors rather than pretending a session saved successfully.
+- Never grant default access when an auth session cannot be read.
+- Emit early alerts on RAM/pool/latency thresholds.
+- Have plans to scale capacity or shrink payloads.
+- Never retry infinitely and overload the store further.
 
-Nếu lưu session thất bại, request tiếp theo có thể không khôi phục được thay đổi vừa thực hiện. Đối với thao tác nghiệp vụ quan trọng, commit dữ liệu nghiệp vụ ở store có thẩm quyền và không phụ thuộc vào việc một attribute session được lưu thành công.
+If saving the session fails, the next request may not recover recent changes. For critical business actions, commit business data in an authoritative store and do not depend on a session attribute saving successfully.
 
-## 19. Các lỗi thường gặp
+## 19. Common issues
 
-| Biểu hiện | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Remediation |
 |---|---|---|
-| Redis tăng RAM nhanh | Session payload lớn, TTL dài hoặc nhiều index | Giảm payload, đặt timeout, theo dõi overhead |
-| JDBC chậm khi tải tăng | Ghi attributes thường xuyên, transaction dài, pool cạn | Giảm write rate, tối ưu index/query và pool |
-| Attribute mutable không được lưu | SaveMode chỉ nhận diện set/remove, code chỉ sửa object tại chỗ | Đặt lại attribute hoặc chọn mode phù hợp |
-| Nhiều lệnh Redis trong một request | FlushMode.IMMEDIATE hoặc nhiều mutation | Gom thay đổi và đánh giá ON_SAVE |
-| Payload ghi lại dù không đổi | Gọi setAttribute không cần thiết hoặc SaveMode.ALWAYS | Chỉ set khi giá trị thay đổi |
-| GC pause tăng | Deserialize object graph lớn, allocation nhiều | Giảm kích thước và độ sâu object |
-| Session bị mất ngẫu nhiên | Redis eviction xóa key còn hạn hoặc cleanup sai | Đánh giá eviction policy và repository cleanup |
-| Cookie hợp lệ nhưng request lỗi | Serialization incompatibility giữa node | Đồng bộ serializer và rolling compatibility |
-| Request polling tạo tải store | Mỗi request cập nhật session/last access | Tách endpoint chỉ đọc và giảm mutation không cần |
-| Session hết hạn quá sớm | Idle timeout không phù hợp | Điều chỉnh timeout theo nghiệp vụ và kiểm thử |
+| Redis RAM grows rapidly | Large session payloads, long TTLs, or many indexes | Shrink payloads, set timeouts, monitor overhead |
+| JDBC slows under rising load | Frequent attribute writes, long transactions, exhausted pool | Lower write rate, optimize indexes/queries and pools |
+| Mutable attribute not saved | SaveMode tracks set/remove only while code mutates in place | Re-set attribute or pick an appropriate mode |
+| Many Redis commands in one request | `FlushMode.IMMEDIATE` or multiple mutations | Batch changes and evaluate `ON_SAVE` |
+| Payload rewritten despite no change | Unnecessary `setAttribute` calls or `SaveMode.ALWAYS` | Set only when value changes |
+| GC pauses increase | Deserializing large object graphs, high allocations | Reduce object size and depth |
+| Sessions disappear randomly | Redis eviction dropping valid keys or broken cleanup | Review eviction policy and repository cleanup |
+| Valid cookie causes request errors | Serialization incompatibility across nodes | Align serializers and rolling compatibility |
+| Polling requests overload the store | Every request updates session/last access | Separate read-only endpoints and cut unneeded mutations |
+| Sessions expire too early | Misconfigured idle timeout | Adjust timeout to business needs and test |
 
-## 20. Quy trình tối ưu
+## 20. Optimization workflow
 
-1. Đo kích thước payload đã serialize và tần suất ghi theo route.
-2. Xác định attribute lớn, mutable hoặc được đặt lại không cần thiết.
-3. Chuyển dữ liệu nghiệp vụ lớn sang database/object store; giữ ID trong session.
-4. Đặt ngân sách kích thước và timeout session.
-5. Chọn SaveMode để theo dõi đúng thay đổi mà không ghi mọi attribute vô ích.
-6. Chọn FlushMode theo nhu cầu hiển thị thay đổi và chi phí round-trip.
-7. Kiểm tra Redis memory/eviction hoặc JDBC pool/query/lock.
-8. Giới hạn số session theo principal nếu phù hợp.
-9. Chạy load test với payload và concurrency gần production.
-10. Theo dõi latency, write amplification, payload distribution và store pressure sau triển khai.
+1. Measure serialized payload sizes and write frequency by route.
+2. Identify large, mutable, or unnecessarily re-set attributes.
+3. Move large business data to a database/object store; keep IDs in the session.
+4. Set session size budgets and timeouts.
+5. Choose `SaveMode` to track changes accurately without needlessly writing every attribute.
+6. Choose `FlushMode` based on visibility needs and round-trip costs.
+7. Inspect Redis memory/eviction or JDBC pool/queries/locks.
+8. Limit sessions per principal where appropriate.
+9. Run load tests with production-like payloads and concurrency.
+10. Monitor latency, write amplification, payload distribution, and store pressure post-deploy.
 
-## 21. Nguyên tắc triển khai
+## 21. Implementation principles
 
-- Giữ session nhỏ; lưu ID tham chiếu thay cho object nghiệp vụ lớn.
-- Đo bytes đã serialize, không chỉ kích thước object trong heap.
-- Đặt giới hạn tổng payload, từng attribute và collection ở tầng ứng dụng.
-- Chỉ cập nhật attribute khi giá trị thay đổi.
-- Với Redis, hiểu rõ ON_SAVE và IMMEDIATE trước khi chọn FlushMode.
-- Chọn SaveMode phù hợp; kiểm tra mutable object khi dùng ON_SET_ATTRIBUTE.
-- Không dùng ALWAYS như cách che mọi lỗi dirty tracking mà chưa đo write cost.
-- Dùng store nghiệp vụ hoặc atomic primitive cho counter, quota và dữ liệu thay đổi thường xuyên.
-- Đặt idle timeout và absolute lifetime theo chính sách.
-- Theo dõi RAM/eviction Redis hoặc connection pool/query latency JDBC.
-- Không ghi session ID hoặc payload nhạy cảm vào metric/log.
-- Kiểm thử payload lớn, nhiều session, request song song, expiration và store failure.
+- Keep sessions small; store reference IDs instead of large business objects.
+- Measure serialized bytes, not just in-heap object size.
+- Enforce total payload, per-attribute, and collection bounds at the application layer.
+- Update attributes only when values change.
+- For Redis, understand `ON_SAVE` and `IMMEDIATE` before picking `FlushMode`.
+- Choose an appropriate `SaveMode`; audit mutable objects when using `ON_SET_ATTRIBUTE`.
+- Never use `ALWAYS` to mask dirty tracking bugs without measuring write costs.
+- Use business stores or atomic primitives for counters, quotas, and frequently changing data.
+- Configure idle timeouts and absolute lifetimes per policy.
+- Monitor Redis RAM/evictions or JDBC connection pool/query latencies.
+- Never write session IDs or sensitive payloads into metrics/logs.
+- Test large payloads, high session counts, concurrent requests, expirations, and store failures.
 
-Session rất lớn và ghi thường xuyên làm tăng chi phí serialization, mạng, bộ nhớ và I/O ở mọi node. Giữ dữ liệu session nhỏ, chọn SaveMode/FlushMode theo hành vi thực tế, đặt quota và chuyển trạng thái nghiệp vụ sang store phù hợp giúp Spring Session hoạt động ổn định khi số lượng phiên và lưu lượng tăng. Hiệu năng cần được xác minh bằng payload, concurrency và backend gần production, không chỉ bằng một test request đơn lẻ.
+Oversized sessions and frequent writes drive up serialization, network, memory, and I/O costs on every node. Keeping session data lean, choosing `SaveMode`/`FlushMode` to match actual behavior, enforcing quotas, and moving business state to dedicated stores keep Spring Session stable as session counts and traffic grow. Performance should be verified with production-like payloads, concurrency, and backends—not just a single test request.

@@ -1,23 +1,23 @@
-# @StepScope cho processor partition trong Spring Batch
+# @StepScope for Partitioned Processors in Spring Batch
 
-Trong một job Spring Batch xử lý lượng dữ liệu lớn, **partitioning** chia dữ liệu thành nhiều phần rồi chạy các worker Step đồng thời. Mỗi worker có thể cần thông tin riêng: mã tenant, vùng khóa, phiên bản quy tắc xử lý hoặc một tham số nghiệp vụ của partition. Nếu `ItemProcessor` là singleton và lưu những thông tin đó vào field mutable, các partition chạy cùng lúc có thể ghi đè cấu hình của nhau và tạo kết quả sai dù job vẫn báo thành công.
+In a Spring Batch job handling large volumes of data, **partitioning** splits data into multiple slices and runs worker Steps concurrently. Each worker may require dedicated information: a tenant ID, key range, processing rule version, or a partition-specific business parameter. If the `ItemProcessor` is a singleton storing that information in mutable fields, concurrent partitions can overwrite each other's configuration and produce wrong results even while the job reports success.
 
-**`@StepScope`** cho phép tạo **một instance bean theo từng `StepExecution`**, đồng thời nạp tham số từ `stepExecutionContext` và `jobParameters` khi Step thực sự chạy. Đây là cơ chế phù hợp để đưa cấu hình riêng của partition vào processor, miễn là vẫn bảo đảm thread safety, transaction, retry và restart.
+**`@StepScope`** allows creating **one bean instance per `StepExecution`**, while also loading parameters from `stepExecutionContext` and `jobParameters` when the Step actually executes. This is the right mechanism to supply partition-specific configuration to a processor, provided thread safety, transactions, retries, and restarts are also properly guaranteed.
 
-Bài thuộc chương **Step scope** của module **SPRING_BATCH_SCALING_OPERATIONS**. Trong phạm vi mở rộng Spring Batch bằng multi-threaded step, parallel steps, partitioning và worker phân tán, ta sẽ học chính xác khi nào processor cần `@StepScope`, cách khai báo và kiểm chứng cấu hình, cũng như giới hạn của scope trong môi trường nhiều thread.
+This lesson belongs to the **Step scope** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module. Within the scope of scaling Spring Batch via multi-threaded steps, parallel steps, partitioning, and distributed workers, you will learn exactly when a processor needs `@StepScope`, how to declare and validate the configuration, and the limits of scope in a multi-threaded environment.
 
-## 1. Vấn đề: một bean singleton nhưng nhiều partition
+## 1. The Problem: One Singleton Bean, Multiple Partitions
 
-Giả sử job nhập đơn hàng từ ba cửa hàng:
+Suppose a job imports orders from three shops:
 
-- `shop-a`: nhân số tiền với hệ số `0.95`.
-- `shop-b`: nhân số tiền với hệ số `0.90`.
-- `shop-c`: nhân số tiền với hệ số `1.00`.
+- `shop-a`: multiplies the amount by a factor of `0.95`.
+- `shop-b`: multiplies the amount by a factor of `0.90`.
+- `shop-c`: multiplies the amount by a factor of `1.00`.
 
-Manager Step tạo ba partition. Worker Step ở mỗi partition đọc dữ liệu cửa hàng tương ứng, xử lý từng đơn hàng và ghi kết quả. Nếu dùng một singleton processor với field `tenantId` hoặc `factor` rồi cập nhật field theo partition:
+The Manager Step creates three partitions. The Worker Step in each partition reads data for the corresponding shop, processes each order, and writes the result. If you use a singleton processor with fields `tenantId` or `factor` and update those fields per partition:
 
 ```java
-// Ví dụ sai: một singleton mutable được nhiều partition cùng sử dụng.
+// Wrong example: a mutable singleton shared across multiple partitions.
 public final class UnsafeOrderProcessor
         implements ItemProcessor<OrderRow, OutputOrder> {
 
@@ -31,8 +31,8 @@ public final class UnsafeOrderProcessor
 
     @Override
     public OutputOrder process(OrderRow order) {
-        // Partition khác có thể vừa gọi configure(...).
-        // Hàm có thể dùng currentTenant/currentFactor của cửa hàng khác.
+        // Another partition might have just called configure(...).
+        // This method may use another shop's currentTenant/currentFactor.
         return new OutputOrder(
                 "demo", order.id(), currentTenant,
                 order.grossAmount().multiply(currentFactor));
@@ -40,13 +40,13 @@ public final class UnsafeOrderProcessor
 }
 ```
 
-Vấn đề không nằm ở `ItemProcessor` interface mà ở **quyền sở hữu trạng thái**: các partition cùng dùng một đối tượng mutable. Kể cả khi field được khai báo `volatile`, các lần đọc `currentTenant` và `currentFactor` không bảo đảm cùng thuộc một cấu hình logic. Thêm `synchronized` có thể làm mất lợi ích chạy song song mà vẫn không giải quyết đầy đủ lỗi ở dữ liệu đích hoặc checkpoint.
+The issue lies not in the `ItemProcessor` interface, but in **state ownership**: multiple partitions share a single mutable object. Even if the fields are declared `volatile`, reads of `currentTenant` and `currentFactor` are not guaranteed to belong to the same logical configuration. Adding `synchronized` can negate the benefits of parallel execution while still failing to fully resolve errors in destination data or checkpoints.
 
-Giải pháp thường đơn giản hơn: mỗi `StepExecution` sở hữu cấu hình bất biến và một processor instance riêng.
+The solution is usually simpler: each `StepExecution` owns an immutable configuration and its own processor instance.
 
-## 2. Chính xác `@StepScope` tạo phạm vi nào?
+## 2. What Scope Does `@StepScope` Exactly Create?
 
-`@StepScope` là một specialization của Spring `@Scope("step")`, thường được đăng ký kèm **scoped proxy** để một bean được tham chiếu trong cấu hình Step trước khi Step bắt đầu thực thi. Spring trì hoãn tạo đối tượng thật đến lúc có step context đang hoạt động. Trong local partitioning, các worker partition có **`StepExecution` riêng**, nên các bean step-scoped được tạo riêng theo worker StepExecution.
+`@StepScope` is a specialization of Spring's `@Scope("step")`, typically registered with a **scoped proxy** so a bean can be referenced in Step configuration before the Step begins executing. Spring defers creating the actual target object until an active step context exists. In local partitioning, worker partitions each have their **own `StepExecution`**, so step-scoped beans are instantiated separately per worker StepExecution.
 
 ```mermaid
 flowchart TB
@@ -62,30 +62,30 @@ flowchart TB
     S3 --> PR3["Processor instance C\nStepScope"]
 ```
 
-| Scope | Thông thường có bao nhiêu instance? | Có phù hợp với tham số riêng từng partition? |
+| Scope | How many instances typically exist? | Suitable for per-partition parameters? |
 | --- | --- | --- |
-| `singleton` (mặc định) | Một bean instance cho `ApplicationContext` | Chỉ khi cấu hình được chia sẻ một cách an toàn; không gắn field mutable riêng mỗi partition |
-| `@JobScope` | Một instance theo `JobExecution` | Không thích hợp để giữ mutable state khác nhau cho từng partition trong cùng job |
-| **`@StepScope`** | Một instance theo `StepExecution` | **Có**, khi mỗi partition được chạy bằng worker StepExecution riêng |
-| `prototype` | Tạo instance mới theo lần yêu cầu bean từ container | Không tự gắn lifecycle hoặc context với worker StepExecution |
+| `singleton` (default) | One bean instance per `ApplicationContext` | Only when configuration is safely shared; cannot hold mutable fields per partition |
+| `@JobScope` | One instance per `JobExecution` | Unsuitable for holding distinct mutable state per partition in the same job |
+| **`@StepScope`** | One instance per `StepExecution` | **Yes**, when each partition runs under its own worker StepExecution |
+| `prototype` | Creates a new instance each time the container is asked for the bean | Does not automatically bind lifecycle or context to a worker StepExecution |
 
-**Giới hạn rất quan trọng:** `@StepScope` **không phải thread scope**. Trong **multi-threaded step**, nhiều thread có thể xử lý các chunk khác nhau thuộc **cùng một StepExecution**, và do đó vẫn dùng **chung** một step-scoped processor. Bean chỉ an toàn nếu bản thân nó reentrant/thread-safe hoặc cách gọi đã được bảo vệ đúng.
+**Crucial limitation:** `@StepScope` **is not a thread scope**. In a **multi-threaded step**, multiple threads can process different chunks belonging to **the same StepExecution**, and therefore still **share** the same step-scoped processor. The bean is only safe if it is itself reentrant/thread-safe or invocations are properly guarded.
 
-Một partition bình thường có một worker StepExecution, nhưng đừng suy từ đó ra “mỗi thread có một bean” hoặc “mỗi item/chunk sẽ tạo bean mới”. Bean step-scoped không được tạo lại cho từng lần gọi `process()`.
+One partition normally corresponds to one worker StepExecution, yet do not infer from that "one bean per thread" or "a new bean per item/chunk". A step-scoped bean is not recreated for every `process()` call.
 
-## 3. Cơ chế late binding từ ExecutionContext
+## 3. Late Binding Mechanism From ExecutionContext
 
-Spring Batch cung cấp các ngữ cảnh được truy cập bằng SpEL trong lúc Step hoạt động:
+Spring Batch exposes contexts accessible via SpEL while a Step is active:
 
-| Biểu thức trong `@Value` | Nguồn | Trường hợp sử dụng |
+| Expression in `@Value` | Source | Use Case |
 | --- | --- | --- |
-| `#{stepExecutionContext['tenantId']}` | `ExecutionContext` của worker `StepExecution` | Tenant, bucket, range, đường dẫn file của partition |
-| `#{stepExecutionContext['startId']}` | `ExecutionContext` của worker | Điểm bắt đầu của vùng dữ liệu |
-| `#{jobParameters['batchId']}` | Job parameter của job hiện tại | Định danh snapshot/đợt dữ liệu |
-| `#{jobParameters['factor']}` | Job parameter của job | Cấu hình nhất quán giữa các partition |
-| `#{jobExecutionContext['version']}` | Job `ExecutionContext` | Metadata chung của job nếu được thiết kế bất biến và sử dụng đúng lifecycle |
+| `#{stepExecutionContext['tenantId']}` | `ExecutionContext` of the worker `StepExecution` | Tenant, bucket, range, or file path of the partition |
+| `#{stepExecutionContext['startId']}` | `ExecutionContext` of the worker | Start boundary of a data slice |
+| `#{jobParameters['batchId']}` | Job parameter of the current job | Snapshot/batch identifier |
+| `#{jobParameters['factor']}` | Job parameter of the job | Consistent configuration across partitions |
+| `#{jobExecutionContext['version']}` | Job `ExecutionContext` | Shared job metadata if designed immutably and used within proper lifecycle |
 
-`stepExecutionContext` được cấp khi worker Step thực thi. Vì vậy, code như sau chỉ phù hợp khi bean được đăng ký step-scoped và không bị lấy instance thực quá sớm:
+`stepExecutionContext` is populated when the worker Step executes. Thus, code like the following works only when the bean is registered as step-scoped and its real instance is not resolved prematurely:
 
 ```java
 @Bean
@@ -102,15 +102,15 @@ public ItemProcessor<OrderRow, OutputOrder> partitionProcessor(
 }
 ```
 
-Đặt `@StepScope` trên phương thức khai báo `@Bean` giúp Spring tạo proxy phù hợp với bước cấu hình. Các dependency như `tenantId` chỉ được giải khi có StepExecution thực tế, thay vì tại thời điểm ApplicationContext được khởi tạo. Hệ ứng dụng cần đăng ký StepScope bằng cấu hình Spring Batch tương ứng (ví dụ cơ chế batch configuration hoặc auto-configuration); không tạo context scope bằng cách gọi trực tiếp Java method của bean.
+Placing `@StepScope` on the `@Bean` method lets Spring generate a proxy compatible with Step configuration. Dependencies such as `tenantId` are resolved only when an actual StepExecution exists, rather than when the ApplicationContext initializes. The application must register StepScope via the appropriate Spring Batch configuration (e.g., batch configuration or auto-configuration); do not attempt to bypass scope context by calling the bean's Java method directly.
 
-**Không tự ý dùng `@Value("#{stepExecutionContext[...]}")` trong một bean singleton** rồi mong Spring biết partition nào đang thực thi. Singleton thường được tạo khi Step context chưa có, hoặc sẽ mang một cấu hình cố định dùng chung cho nhiều Step.
+**Never blindly use `@Value("#{stepExecutionContext[...]}")` inside a singleton bean** expecting Spring to know which partition is running. Singletons are typically created when no Step context exists, or will lock onto a single fixed configuration shared across Steps.
 
-## 4. Ví dụ xuyên suốt: mỗi partition xử lý một cửa hàng
+## 4. End-to-End Example: One Shop Processed per Partition
 
-Dưới đây là ví dụ sử dụng Spring Batch 5+, Java 17+, JDBC và một bảng staging cố định theo `batch_id`. Mỗi partition đọc đơn hàng của một tenant. Processor kiểm tra tenant của item và áp dụng hệ số tiền của job. Ví dụ nhấn mạnh **scope và định tuyến dữ liệu**; khi đưa vào ứng dụng cần tạo bảng, migration, cấu hình `Job` và cơ chế đối soát phù hợp.
+The example below uses Spring Batch 5+, Java 17+, JDBC, and a staging table keyed by `batch_id`. Each partition reads orders for one tenant. The processor validates the item's tenant and applies the job's multiplier factor. The example emphasizes **scope and data routing**; when moving into an application, add table definitions, migrations, `Job` configuration, and proper reconciliation.
 
-### 4.1. Kiểu dữ liệu và processor với cấu hình bất biến
+### 4.1. Data Types and Processor with Immutable Configuration
 
 ```java
 import java.math.BigDecimal;
@@ -142,7 +142,7 @@ public final class PartitionOrderProcessor
     public OutputOrder process(OrderRow item) {
         if (!tenantId.equals(item.tenantId())) {
             throw new IllegalStateException(
-                    "Sai partition cho order id=" + item.id());
+                    "Wrong partition for order id=" + item.id());
         }
 
         BigDecimal amount = item.grossAmount()
@@ -155,11 +155,11 @@ public final class PartitionOrderProcessor
 }
 ```
 
-Ba field của processor là `final`; mỗi lời gọi `process` dùng dữ liệu đầu vào và cấu hình bất biến, không lưu lại kết quả của item trước. Với thiết kế này, lợi ích trực tiếp của `@StepScope` là **gắn đúng cấu hình của partition tại lúc khởi chạy Step**, đồng thời giữ instance tách biệt để sau này có thể bổ sung dependency riêng từng worker nếu cần.
+The processor's three fields are `final`; each `process` call uses the input item and immutable configuration without retaining state from previous items. With this design, the direct benefit of `@StepScope` is **binding the partition's exact configuration when the Step launches**, while keeping instances isolated in case worker-specific dependencies are added later.
 
-Một processor hoàn toàn stateless, không cần dữ liệu từ `StepExecutionContext` và chỉ dùng các dependency thread-safe **không bắt buộc** phải dùng `@StepScope`. Dùng scope khi có nhu cầu gắn tham số/lifecycle riêng, không mặc định gắn mọi processor với StepScope.
+A completely stateless processor that needs no data from `StepExecutionContext` and uses only thread-safe dependencies **does not necessarily require** `@StepScope`. Use the scope when you need per-execution parameters or lifecycle isolation, rather than annotating every processor with StepScope by default.
 
-### 4.2. Partitioner tạo ExecutionContext cho từng tenant
+### 4.2. Partitioner Creating ExecutionContext per Tenant
 
 ```java
 import java.util.LinkedHashMap;
@@ -170,7 +170,7 @@ import org.springframework.batch.item.ExecutionContext;
 
 public final class TenantPartitioner implements Partitioner {
 
-    // Ví dụ: danh sách này được chốt cho cả job instance.
+    // Example: this list is fixed for the entire job instance.
     private final List<String> tenantIds =
             List.of("shop-a", "shop-b", "shop-c");
 
@@ -188,13 +188,13 @@ public final class TenantPartitioner implements Partitioner {
 }
 ```
 
-`gridSize` là gợi ý cho `Partitioner`; ví dụ này cố định ba partition để minh họa và không dùng `gridSize` để quyết định số phần. Trong production, danh sách tenant phải được lấy từ **snapshot/đầu vào đã chốt** và có quy tắc đặt tên ổn định. Không để tập tenant hay ánh xạ tên partition thay đổi tùy thời điểm khi restart cùng một job instance.
+`gridSize` is a hint to `Partitioner`; this example fixes three partitions for illustration and does not use `gridSize` to determine the count. In production, the tenant list must come from a **frozen snapshot/input** with stable naming rules. Never allow the tenant set or partition-name mapping to change arbitrarily when restarting the same job instance.
 
-**Lưu ý về tính đúng đắn:** `@StepScope` không tự phân tách bản ghi ở database. Chính reader phải lấy đúng dữ liệu tương ứng `tenantId` được phân cho worker. Nếu hai partition đọc chồng lên nhau, dù mỗi processor có instance riêng, dữ liệu vẫn có thể được ghi trùng.
+**Correctness note:** `@StepScope` does not automatically isolate database records. The reader itself must fetch only the data matching the `tenantId` assigned to the worker. If two partitions read overlapping records, data can still be written twice even when each processor has its own instance.
 
-### 4.3. Reader cũng có scope riêng và cùng dùng tenantId
+### 4.3. Reader Also Scoped Separately and Sharing tenantId
 
-Để ví dụ hoạt động như một mô hình thống nhất, worker reader lọc theo `batchId` và `tenantId`. Mỗi worker StepExecution có reader riêng:
+To make the example work as a cohesive pipeline, the worker reader filters by `batchId` and `tenantId`. Each worker StepExecution gets its own reader:
 
 ```java
 import javax.sql.DataSource;
@@ -233,11 +233,11 @@ public JdbcCursorItemReader<OrderRow> tenantReader(
 }
 ```
 
-SQL giả định `staging_orders` có các cột `batch_id`, `tenant_id`, `id` và `gross_amount`. Cần có index phù hợp với `(batch_id, tenant_id, id)` và `id` là khóa sắp xếp xác định, không trùng trong phạm vi reader. `saveState(true)` hỗ trợ checkpoint của reader nhưng **không bảo đảm restart đúng nếu nguồn thay đổi**: dữ liệu staging cần giữ ổn định trong toàn bộ job instance.
+The SQL assumes `staging_orders` has columns `batch_id`, `tenant_id`, `id`, and `gross_amount`. You should have an appropriate index on `(batch_id, tenant_id, id)`, with `id` serving as a deterministic, unique sort key within the reader's slice. `saveState(true)` enables reader checkpointing but **does not guarantee correct restarts if the source mutates**: staging data must stay immutable throughout the job instance.
 
-### 4.4. Khai báo processor step-scoped dưới dạng bean
+### 4.4. Declaring the Step-Scoped Processor as a Bean
 
-Đoạn cấu hình sau sử dụng processor ở phần 4.1. Các bean `@Bean` được đặt trong một lớp `@Configuration` của ứng dụng:
+The configuration snippet below uses the processor from Section 4.1. The `@Bean` methods belong inside an application `@Configuration` class:
 
 ```java
 import java.math.BigDecimal;
@@ -258,21 +258,21 @@ public ItemProcessor<OrderRow, OutputOrder> tenantProcessor(
 }
 ```
 
-Với `jobParameters['factor'] = "0.95"`, processor của từng tenant đều dùng `0.95` trong ví dụ. Nếu từng tenant cần hệ số **khác nhau**, hãy đặt `factor` tương ứng vào **ExecutionContext của từng partition**, chứ không thay đổi field chung sau khi bean đã tạo:
+With `jobParameters['factor'] = "0.95"`, every tenant's processor uses `0.95` in this example. If each tenant needs a **different** factor, place the corresponding `factor` into **each partition's ExecutionContext**, rather than mutating a shared field after the bean is created:
 
 ```java
-// Bên trong TenantPartitioner, khi mỗi tenant có factor riêng:
+// Inside TenantPartitioner, when each tenant has its own factor:
 context.putString("factor", factorForThisTenant);
 
-// Bên trong phương thức @Bean @StepScope:
+// Inside the @Bean @StepScope method:
 @Value("#{stepExecutionContext['factor']}") String factorText
 ```
 
-Hai đoạn trên mô tả **phương án thay thế** cho ví dụ dùng job parameter chung; không thêm cả hai cấu hình `factor` mà không có quy tắc ưu tiên. Trong production, quy tắc tính `factor` phải được xác định, xác thực và chốt trước khi xử lý. Ví dụ `shop-a` có `0.95`, `shop-b` có `0.90`, `shop-c` có `1.00` thì mỗi `ExecutionContext` mang đúng giá trị của tenant đó.
+The two snippets above describe an **alternative** to the shared job parameter example; do not enable both `factor` configurations without an explicit precedence rule. In production, the `factor` computation rule must be defined, validated, and locked before processing. For instance, if `shop-a` has `0.95`, `shop-b` has `0.90`, and `shop-c` has `1.00`, each `ExecutionContext` carries that tenant's exact value.
 
-### 4.5. Writer và worker Step
+### 4.5. Writer and Worker Step
 
-Writer ví dụ ghi vào PostgreSQL và dùng khóa duy nhất `(batch_id, id)` để thao tác được lặp lại mà không nhân bản bản ghi. Đây là ví dụ idempotency ở tầng DB; hệ thống thực cần quyết định upsert có phù hợp quy tắc nghiệp vụ không.
+The example writer writes to PostgreSQL and uses the unique key `(batch_id, id)` so the operation can be repeated without duplicating records. This demonstrates database-level idempotency; a real system must decide whether an upsert matches its business rules.
 
 ```java
 import javax.sql.DataSource;
@@ -304,9 +304,9 @@ public JdbcBatchItemWriter<OutputOrder> outputWriter(
 }
 ```
 
-Câu `ON CONFLICT` yêu cầu unique constraint/index thực tế trên `(batch_id, id)`, sử dụng cú pháp PostgreSQL. Trong một số nghiệp vụ nên dùng `DO NOTHING` hoặc phát hiện sai lệch khi trùng khóa thay vì cập nhật; phải quyết định dựa trên yêu cầu tính đúng đắn. Writer dùng chung chỉ an toàn khi implementation, cấu hình và dependency của nó hỗ trợ dùng đồng thời; việc processor có `@StepScope` **không biến writer thành thread-safe**.
+The `ON CONFLICT` clause requires an actual unique constraint/index on `(batch_id, id)` and uses PostgreSQL syntax. In some domains, `DO NOTHING` or detecting mismatches on key collision is preferable to updating; decide based on correctness requirements. A shared writer is safe only when its implementation, configuration, and dependencies support concurrent use; making the processor `@StepScope` **does not make the writer thread-safe**.
 
-Worker Step sử dụng Spring Batch 5+:
+Worker Step using Spring Batch 5+:
 
 ```java
 import org.springframework.batch.core.Step;
@@ -335,9 +335,9 @@ public Step tenantWorkerStep(
 }
 ```
 
-Lúc tạo bean `tenantWorkerStep`, Spring có thể lắp các **scoped proxy** của reader và processor vào cấu hình Step. Khi mỗi partition thực thi, proxy giải ra đối tượng thực gắn với StepExecution đó.
+When creating the `tenantWorkerStep` bean, Spring wires the **scoped proxies** for the reader and processor into the Step configuration. When each partition executes, the proxies resolve to the concrete objects bound to that StepExecution.
 
-### 4.6. Manager Step điều phối các worker
+### 4.6. Manager Step Coordinating Workers
 
 ```java
 import org.springframework.batch.core.Step;
@@ -373,119 +373,119 @@ public Step tenantManagerStep(
 }
 ```
 
-Để sử dụng code trên, đăng ký `TenantPartitioner` là bean và đặt `tenantManagerStep` vào một `Job`. Ba tenant trong ví dụ tạo ba worker StepExecution; executor chạy tối đa ba tác vụ đồng thời. Khi tăng số tenant, cần đánh giá số partition được submit, sức chứa queue, database connection pool và cách điều tiết tải. `gridSize` không phải trần thread safety hay cam kết rằng mọi `Partitioner` chỉ tạo đúng số phần này.
+To run the code above, register `TenantPartitioner` as a bean and place `tenantManagerStep` inside a `Job`. The three tenants in the example produce three worker StepExecutions; the executor runs up to three tasks concurrently. When scaling up the number of tenants, evaluate submitted partition count, queue capacity, database connection pools, and load throttling. `gridSize` is neither a thread-safety ceiling nor a guarantee that every `Partitioner` produces only that exact number of slices.
 
-**Lưu ý về transaction:** Nếu reader và writer dùng nguồn dữ liệu khác nhau, không được mặc định transaction manager của worker sẽ commit nguyên tử ở cả hai hệ thống. Hãy xác định ranh giới transaction, checkpoint và idempotency theo kiến trúc thực.
+**Transaction note:** If the reader and writer use different data sources, never assume the worker's transaction manager commits atomically across both systems. Define transaction boundaries, checkpoints, and idempotency according to your actual architecture.
 
-## 5. Quan sát vòng đời bean trong các worker
+## 5. Observing Bean Lifecycle Across Workers
 
-Mô hình khởi tạo có thể hình dung như sau:
+The initialization model can be visualized as follows:
 
-1. Spring khởi tạo `ApplicationContext`, tạo cấu hình `Job` và Step với proxy của processor.
-2. Manager chạy `Partitioner`, sinh tên partition ổn định và một `ExecutionContext` cho mỗi partition.
-3. Mỗi worker StepExecution được gắn với context của mình khi bắt đầu chạy.
-4. Lần đầu worker gọi proxy, Spring tạo `PartitionOrderProcessor` với `tenantId`/`factor` dành riêng cho StepExecution hiện tại.
-5. Worker gọi `process(item)` nhiều lần trên **cùng instance** trong phạm vi StepExecution đó.
-6. Khi Step kết thúc, bean step-scoped và lifecycle tương ứng kết thúc; khi StepExecution khác thực thi, instance khác được tạo.
+1. Spring initializes the `ApplicationContext`, building the `Job` and Step configuration with the processor proxy.
+2. The manager invokes `Partitioner`, producing stable partition names and one `ExecutionContext` per partition.
+3. Each worker StepExecution is bound to its context when it starts running.
+4. The first time the worker invokes the proxy, Spring creates `PartitionOrderProcessor` with the `tenantId`/`factor` specific to the current StepExecution.
+5. The worker calls `process(item)` repeatedly on **that same instance** within the scope of that StepExecution.
+6. When the Step ends, the step-scoped bean and its lifecycle terminate; when another StepExecution runs, a different instance is created.
 
-Sơ đồ này giải thích vì sao field `final` giữ cấu hình theo partition là phù hợp: worker không phải liên tục đọc metadata từ nơi khác và không có bước “đổi cấu hình processor” giữa các item.
+This flow explains why `final` fields holding partition configuration fit well: the worker never has to keep re-reading metadata elsewhere, and there is no "swap processor configuration" step between items.
 
-**Mức cô lập được bảo đảm nằm ở bean instance của StepExecution**, không phải tự động tạo một transaction mới cho mỗi processor, hoặc tự động bảo vệ static field, cache toàn ứng dụng và database dùng chung.
+**The guaranteed isolation level applies to the bean instance per StepExecution**, not to automatically creating a new transaction per processor, nor to automatically protecting static fields, application-wide caches, or shared databases.
 
-## 6. Khi nào cần cấu hình từ partition thay vì job parameter?
+## 6. When Should Configuration Come From the Partition vs. Job Parameters?
 
-| Thông tin | Nguồn phù hợp | Lý do |
+| Information | Appropriate Source | Reason |
 | --- | --- | --- |
-| `batchId` chung của lần xử lý | `jobParameters` | Mọi partition đọc cùng snapshot và cùng đợt |
-| `tenantId`, `bucketId`, `startId`, `endId` | `stepExecutionContext` | Mỗi worker xử lý vùng dữ liệu khác nhau |
-| Phiên bản thuật toán chung bất biến | Job parameter hoặc cấu hình được đóng băng theo job instance | Restart phải áp dụng lại cùng quy tắc |
-| Hệ số/quy tắc riêng từng tenant | `stepExecutionContext` nếu chốt theo partition | Mỗi processor phải nhận đúng quy tắc, không lấy một field singleton |
-| Tiến độ đọc/ghi và offset | Cơ chế checkpoint của reader/writer qua `ExecutionContext` | Khôi phục an toàn theo phạm vi StepExecution |
-| Số lần gọi `process()` tạm thời | Metric thread-safe, nếu cần | Chỉ để quan sát, không dùng làm checkpoint nghiệp vụ |
+| Shared `batchId` of the run | `jobParameters` | Every partition reads the same snapshot and batch |
+| `tenantId`, `bucketId`, `startId`, `endId` | `stepExecutionContext` | Each worker handles a distinct data slice |
+| Shared immutable algorithm version | Job parameter or config frozen per job instance | Restarts must reapply the exact same rules |
+| Per-tenant factor/rule | `stepExecutionContext` if locked per partition | Each processor must receive its exact rule rather than reading a singleton field |
+| Read/write progress and offsets | Reader/writer checkpointing via `ExecutionContext` | Safe recovery scoped to the StepExecution |
+| Transient `process()` call counts | Thread-safe metrics, if needed | For observability only, not as a business checkpoint |
 
-Cần **phân biệt metadata bất biến** với tiến độ mutable. Cấu hình được chốt có thể đưa vào constructor. Với trạng thái cần persist, phải dùng cơ chế lưu `ExecutionContext` đúng lifecycle hoặc thiết kế dữ liệu bền vững; field trong processor sẽ mất khi process dừng.
+You must **distinguish immutable metadata** from mutable progress. Finalized configuration can be passed into the constructor. For state that must persist, use `ExecutionContext` via proper lifecycle hooks or durable storage; fields inside a processor are lost when the process stops.
 
-Một số worker dùng processor để lấy token/API client riêng tenant. Scope giúp cô lập instance nhưng **không tự giới hạn concurrency hoặc đảm bảo client thư viện thread-safe**. Nếu nhiều partition cùng truy cập dịch vụ downstream, cần rate limit, bounded queue và retry/backoff riêng.
+Some workers use the processor to look up tenant-specific tokens or API clients. Scope isolates instances, but **does not throttle concurrency or make underlying client libraries thread-safe**. If multiple partitions call a downstream service simultaneously, you need dedicated rate limits, bounded queues, and retry/backoff strategies.
 
-## 7. `@StepScope` không giải quyết tất cả lỗi concurrency
+## 7. `@StepScope` Does Not Solve All Concurrency Bugs
 
-### 7.1. Multi-threaded step vẫn chia sẻ processor
+### 7.1. Multi-threaded Steps Still Share the Processor
 
-Giả sử chỉ có **một** StepExecution nhưng cấu hình worker Step gọi xử lý chunk trên 8 thread. `@StepScope` vẫn cho **một processor instance** chung cho StepExecution này. Nếu processor lưu trạng thái cập nhật qua từng item, race condition vẫn xuất hiện.
+Suppose there is only **one** StepExecution, yet the worker Step is configured to process chunks across 8 threads. `@StepScope` still supplies **one shared processor instance** for this StepExecution. If the processor mutates state across items, race conditions will still occur.
 
-**Cách tiếp cận:** ưu tiên processor stateless; hoặc nếu thật sự có mutable state thì thiết kế đồng bộ phù hợp, xem lại throughput và tính đúng đắn khi chunk commit đảo thứ tự. Nếu cần trạng thái riêng theo nhóm dữ liệu, partition theo khóa nghiệp vụ với StepExecution độc lập thường dễ kiểm chứng hơn.
+**Approach:** favor stateless processors; or if mutable state is genuinely required, design proper synchronization and re-evaluate throughput and correctness when chunks commit out of order. If per-group state is needed, partitioning by business key into independent StepExecutions is usually much easier to verify.
 
-### 7.2. Singleton dependency vẫn có thể bị chia sẻ
+### 7.2. Singleton Dependencies Can Still Be Shared
 
-Processor step-scoped có thể inject một singleton service:
+A step-scoped processor can inject a singleton service:
 
 ```java
 public final class PartitionOrderProcessor {
-    private final PricingService pricingService; // Có thể là singleton.
+    private final PricingService pricingService; // May be a singleton.
     // ...
 }
 ```
 
-Nếu `PricingService` giữ `currentTenant` mutable mà các worker gọi đồng thời, vấn đề vẫn còn. Scope của **bean phụ thuộc** phải được kiểm tra theo cách sử dụng thật; một bean step-scoped không thay đổi scope của tất cả dependency mà nó gọi.
+If `PricingService` holds a mutable `currentTenant` while workers call it concurrently, the bug remains. The scope of **dependent beans** must be audited according to actual usage; making one bean step-scoped does not change the scope of all dependencies it invokes.
 
-### 7.3. Static field và tài nguyên dùng chung nằm ngoài StepScope
+### 7.3. Static Fields and Shared Resources Lie Outside StepScope
 
-`static Map`, file đầu ra chung, cùng khóa ghi DB, connection/cursor chia sẻ và broker message không được cô lập bởi `@StepScope`. Ngay cả khi mỗi partition có processor riêng, hai partition vẫn có thể ghi cùng tài nguyên và tranh chấp.
+`static Map` instances, shared output files, overlapping DB write locks, shared connections/cursors, and message brokers are not isolated by `@StepScope`. Even when every partition gets its own processor, two partitions can still write to the same resource and contend.
 
-### 7.4. Scope không bảo đảm idempotency hoặc thứ tự
+### 7.4. Scope Does Not Guarantee Idempotency or Ordering
 
-Nếu một transaction thất bại, processor có thể được gọi lại. Với partitioning/remote worker, cùng item có thể được xử lý lại sau crash hoặc message redelivery. Một instance mới theo StepExecution không ngăn side effect nhân đôi nếu processor gọi API hoặc writer ghi ngoài transaction. Thứ tự xử lý giữa các partition cũng không được bảo đảm.
+If a transaction fails, the processor can be invoked again. With partitioning or remote workers, the same item can be reprocessed after a crash or message redelivery. Having a fresh instance per StepExecution does not prevent duplicate side effects if the processor calls APIs or the writer performs out-of-transaction writes. Processing order across partitions is also not guaranteed.
 
-**Khuyến nghị:** giữ `process()` càng thuần và không side effect càng tốt; ràng buộc ghi vào writer có transaction và/hoặc thiết kế idempotency theo khóa nghiệp vụ.
+**Recommendation:** keep `process()` as pure and side-effect-free as possible; confine writes to transactional writers and/or enforce idempotency by business key.
 
-## 8. Retry, rollback và restart với processor step-scoped
+## 8. Retries, Rollbacks, and Restarts with Step-Scoped Processors
 
-### Trước khi chạy
+### Before Running
 
-Cố định `batchId`, phạm vi dữ liệu, mapping partition, phiên bản thuật toán và tham số nghiệp vụ. Bảo đảm mỗi partition đọc một tập dữ liệu xác định, không chồng lấn.
+Lock down `batchId`, data boundaries, partition mappings, algorithm versions, and business parameters. Ensure each partition reads a deterministic, non-overlapping slice of data.
 
-### Khi xử lý
+### During Processing
 
-Trong một `StepExecution`, processor instance có thể được dùng cho nhiều chunk. Nếu một chunk rollback, dữ liệu của chunk có thể được đọc/xử lý lại tùy reader, cấu hình retry/skip và trạng thái transaction. Không giả định `process()` sẽ chạy đúng một lần cho mỗi item.
+Within a `StepExecution`, a processor instance may serve multiple chunks. If a chunk rolls back, items in that chunk may be re-read/reprocessed depending on the reader, retry/skip settings, and transaction state. Never assume `process()` executes at most once per item.
 
-### Khi restart
+### On Restart
 
-JobRepository quản lý trạng thái `StepExecution`/`ExecutionContext`. Với partitioned Step, trạng thái từng partition giúp xác định các phần cần xử lý tiếp, tùy cấu hình và kết quả trước đó. **Processor step-scoped được tạo theo StepExecution của lần thực thi**, nên field cache/counter nội bộ **không tự phục hồi** từ lần chạy trước.
+JobRepository manages `StepExecution`/`ExecutionContext` state. For a partitioned Step, per-partition state determines which slices need further processing, depending on configuration and prior outcomes. **A step-scoped processor is instantiated for the current execution's StepExecution**, so internal cache/counter fields **do not automatically recover** from the previous run.
 
-Nếu processor cần dữ liệu cấu hình để tái hiện kết quả, hãy lấy lại từ job parameter và partition context ổn định hoặc nguồn cấu hình đã được version. Đừng truy vấn “mức giá hiện tại” mà không đóng băng version: restart vào ngày hôm sau có thể tạo kết quả khác khi cùng item được xử lý lại.
+If the processor needs configuration data to reproduce results, retrieve it again from immutable job parameters, stable partition context, or a versioned configuration source. Never query "current live pricing" without freezing a version: restarting the next day could produce different outputs when the same item is reprocessed.
 
-### Lựa chọn cho trạng thái mutable
+### Options for Mutable State
 
-- Bộ đếm dùng để quan sát: dùng metric, không xem là dữ liệu được checkpoint.
-- Tổng hợp theo khóa: dùng bước aggregate rõ ràng, hoặc DB transaction/lock với partitioning phù hợp; không dùng field cộng dồn tùy ý.
-- Tiến độ đọc: để reader checkpoint qua `ItemStream` và `ExecutionContext`.
-- Trạng thái nghiệp vụ phải phục hồi: thiết kế lưu bền vững và nhất quán transaction; không chỉ giữ trong processor.
-- Các side effect có thể chạy lại: dùng khóa idempotency, unique constraint, upsert hoặc outbox theo kiến trúc.
+- Counters for observability: use metrics, never treat them as checkpointed state.
+- Aggregations by key: use an explicit aggregation step, or DB transactions/locks with compatible partitioning; avoid ad-hoc accumulating fields.
+- Read progress: let the reader checkpoint via `ItemStream` and `ExecutionContext`.
+- Business state requiring recovery: persist durably and transactionally; never keep it solely in the processor.
+- Re-executable side effects: use idempotency keys, unique constraints, upserts, or outboxes as fit for the architecture.
 
-## 9. Lỗi thường gặp và dấu hiệu nhận biết
+## 9. Common Errors and Symptoms
 
-| Lỗi | Hệ quả | Cách sửa |
+| Error | Consequence | Fix |
 | --- | --- | --- |
-| Quên `@StepScope` nhưng dùng `stepExecutionContext` trong bean singleton | Binding sai thời điểm hoặc scope không hoạt động | Đăng ký step-scoped bean và để framework resolve khi Step chạy |
-| Đặt `@StepScope` trên processor nhưng nghĩ mỗi thread có instance mới | Race trong multi-threaded step | Nhận diện cùng StepExecution; thiết kế reentrant/thread-safe |
-| Inject bean step-scoped rồi tự gọi factory method ngoài container | Không qua proxy/context, dễ nhận cấu hình sai | Lấy bean qua Spring container và inject vào Step bình thường |
-| Gán field `tenantId` mutable sau khi tạo singleton | Partition này có thể dùng tenant của partition khác | Constructor với cấu hình riêng từ StepExecutionContext |
-| Một listener/service singleton giữ state theo partition | Cấu hình bị ghi đè | Chuyển state vào phạm vi phù hợp hoặc truyền dữ liệu như tham số |
-| Lưu tiến độ vào field processor | Crash làm mất tiến độ; restart không đúng | Checkpoint qua ItemStream/ExecutionContext hoặc kho bền vững |
-| Thay tenant list/hash/range khi restart | Tập dữ liệu partition thay đổi | Giữ mapping ổn định cho cả job instance |
-| Processor gọi API có side effect | Retry có thể gọi API hai lần | Tách side effect hoặc bổ sung idempotency/transaction boundary |
-| Hai partition cùng đọc một bản ghi | Ghi trùng dù processor được tách instance | Chứng minh tập dữ liệu rời nhau và đối soát |
-| Gắn tenantId của từng tenant vào mọi metric tag | Cardinality tăng theo số tenant | Metric tổng hợp ổn định, chi tiết tenant/partition trong log có kiểm soát |
+| Forgetting `@StepScope` while using `stepExecutionContext` in a singleton bean | Wrong binding timing or inactive scope | Register a step-scoped bean and let the framework resolve it when the Step runs |
+| Putting `@StepScope` on processor assuming each thread gets a fresh instance | Race condition in multi-threaded step | Recognize shared StepExecution; make logic reentrant/thread-safe |
+| Injecting a step-scoped bean then manually invoking the factory method outside the container | Bypasses proxy/context and gets wrong config | Obtain the bean via Spring container and inject it normally into the Step |
+| Setting a mutable `tenantId` field after creating a singleton | One partition can pick up another partition's tenant | Use constructor injection with per-partition config from StepExecutionContext |
+| A singleton listener/service holds per-partition state | Configuration gets overwritten | Move state into the proper scope or pass data as parameters |
+| Storing progress in processor fields | Crash loses progress; restart behaves incorrectly | Checkpoint via ItemStream/ExecutionContext or durable storage |
+| Changing tenant list/hash/range on restart | Partition datasets shift | Keep mappings stable for the entire job instance |
+| Processor invokes an API with side effects | Retries can invoke the API twice | Decouple side effects or add idempotency/transaction boundaries |
+| Two partitions read the same record | Duplicate writes even with separate processor instances | Prove datasets are disjoint and reconcile outputs |
+| Attaching every tenant's `tenantId` to all metric tags | Cardinality explodes with tenant count | Keep aggregate metrics stable; keep tenant/partition details in controlled logs |
 
-### Lưu ý về lifecycle interface
+### Note on Lifecycle Interfaces
 
-Nếu processor tự triển khai thêm `ItemStream` hoặc listener như `StepExecutionListener`, hãy kiểm tra rằng Step thực sự **đăng ký và gọi** các lifecycle callback cần thiết. Với scoped proxy hoặc return type chỉ là `ItemProcessor`, không nên mặc định mọi interface bổ sung đều được Step phát hiện tự động. Tùy cấu hình, trả về kiểu bean thể hiện đúng interface hoặc đăng ký rõ với `.stream(...)` / `.listener(...)` theo API đang dùng.
+If a processor also implements `ItemStream` or a listener like `StepExecutionListener`, verify that the Step actually **registers and invokes** the required lifecycle callbacks. With a scoped proxy or a return type declared solely as `ItemProcessor`, do not assume every extra interface is automatically detected by the Step. Depending on configuration, return a bean type exposing the right interfaces or register explicitly with `.stream(...)` / `.listener(...)` per the API in use.
 
-Processor thông thường chỉ cần `ItemProcessor`; không nên triển khai `ItemStream` để lưu các counter tạm nếu nghiệp vụ không yêu cầu checkpoint.
+Typical processors only need `ItemProcessor`; do not implement `ItemStream` just to persist temporary counters unless business requirements demand checkpointing.
 
-## 10. Kiểm thử processor theo StepExecution
+## 10. Testing Step-Scoped Processors
 
-Unit test của `PartitionOrderProcessor` có thể gọi constructor trực tiếp, không cần Spring. Mục tiêu là xác nhận logic theo tenant, factor và sai phân vùng:
+Unit tests for `PartitionOrderProcessor` can call the constructor directly without Spring. The goal is to verify tenant logic, factors, and partition mismatch checks:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -512,52 +512,52 @@ class PartitionOrderProcessorTest {
 }
 ```
 
-Unit test trên kiểm tra logic nhưng **chưa chứng minh Spring inject đúng `tenantId` vào mỗi scoped bean**. Cần integration test hoặc Spring Batch test context để chạy hai hay nhiều `StepExecution` với `ExecutionContext` khác nhau và xác nhận processor nhận cấu hình độc lập. Với dự án dùng `spring-batch-test`, có thể sử dụng các tiện ích kiểm thử Step scope tương ứng phiên bản, ví dụ `StepScopeTestUtils` hoặc chạy Step qua job test.
+The unit test above validates business logic, yet **does not prove Spring injects the right `tenantId` into each scoped bean**. You need integration tests or a Spring Batch test context running two or more `StepExecution` instances with different `ExecutionContext` values to verify each processor receives independent configuration. In projects using `spring-batch-test`, use the Step scope test utilities appropriate for your version, such as `StepScopeTestUtils`, or execute the Step via a job test.
 
-### Ma trận thử nghiệm đáng có
+### Recommended Test Matrix
 
-| Kịch bản | Kết quả cần chứng minh |
+| Scenario | Outcome to Prove |
 | --- | --- |
-| Một partition, một worker | Reader đúng tenant; factor đúng; output đúng |
-| Hai partition chạy song song | Không lẫn `tenantId`/factor; checksum mỗi tenant bằng baseline |
-| Tăng số partition và số worker | Không mất/trùng dữ liệu; pool/API/DB không quá tải |
-| Chạy lại cùng input với job instance mới | Kết quả nhất quán theo version cấu hình |
-| Restart sau lỗi ở giữa một chunk | Checkpoint đúng; output cuối không thiếu/trùng |
-| Thay đổi cấu hình bên ngoài giữa lúc job chạy | Quy tắc xử lý vẫn dùng snapshot/version đã chốt |
-| Processor ném exception ở tenant không khớp | Lỗi được quan sát và xử lý theo retry/skip policy, không âm thầm ghi sai |
-| Multi-threaded step dùng cùng step-scoped processor | Không nhầm cơ chế scope với thread safety; logic an toàn khi gọi đồng thời nếu cấu hình cho phép |
+| Single partition, single worker | Correct tenant reader; correct factor; accurate output |
+| Two partitions running concurrently | No cross-contamination of `tenantId`/factor; per-tenant checksum matches baseline |
+| Scaling up partition and worker counts | No lost/duplicate records; pool/API/DB not overloaded |
+| Rerunning same input with a new job instance | Consistent output per configuration version |
+| Restarting after mid-chunk failure | Accurate checkpoint; final output has no gaps or duplicates |
+| External configuration mutated mid-job | Processing rules still use the locked snapshot/version |
+| Processor throws exception on mismatched tenant | Error is observed and handled by retry/skip policy instead of silently writing bad data |
+| Multi-threaded step sharing the same step-scoped processor | Scope is not mistaken for thread safety; concurrent calls remain safe if configured |
 
-**Đối soát độc lập:** so số khóa đầu vào/đầu ra, bản ghi thiếu/trùng, checksum/tổng tiền từng tenant và trạng thái hoàn tất mỗi StepExecution. `BatchStatus.COMPLETED` chỉ là trạng thái điều phối, không thay thế việc xác minh dữ liệu.
+**Independent reconciliation:** compare input/output key counts, missing/duplicate records, checksums/totals per tenant, and completion status of every StepExecution. `BatchStatus.COMPLETED` is only an orchestration status, not a substitute for data verification.
 
-### Dấu hiệu quan sát trong production
+### Production Observability Signals
 
-Ghi log cấu hình worker khi Step bắt đầu với `jobExecutionId`, `stepExecutionId`, tên partition, `tenantId`, phiên bản thuật toán và khoảng dữ liệu được giao; cẩn trọng với dữ liệu nhạy cảm. Các metric latency/throughput theo `read/process/write` và mức sử dụng CPU/DB giúp phát hiện bottleneck, nhưng không nên dùng identifier có cardinality lớn làm tag cho mọi time series.
+Log worker configuration when a Step starts with `jobExecutionId`, `stepExecutionId`, partition name, `tenantId`, algorithm version, and assigned data range; be careful with sensitive data. Latency/throughput metrics broken down by `read/process/write` alongside CPU/DB utilization help pinpoint bottlenecks, though high-cardinality identifiers should not be used as tags on every time series.
 
-Không cần ghi log từng item để chứng minh tách instance; log một lần tại worker start và dùng kiểm thử đối soát để kiểm tra hiệu quả.
+There is no need to log every item to prove instance isolation; log once at worker startup and rely on reconciliation tests to verify behavior.
 
-## 11. Checklist trước khi đưa lên production
+## 11. Pre-Production Checklist
 
-- [ ] Mỗi worker partition có `StepExecution` và `ExecutionContext` đúng với vùng dữ liệu độc lập.
-- [ ] Các key như `tenantId`, `bucketId`, `factor`, `batchId` có tên rõ ràng và kiểu dữ liệu được kiểm tra.
-- [ ] `@StepScope` được đặt trên bean cần late binding; proxy được inject qua Spring container.
-- [ ] Đã chứng minh không nhầm Step scope với thread scope; nếu worker Step chạy nhiều thread, processor vẫn thread-safe.
-- [ ] Processor giữ cấu hình partition bất biến, không có mutable singleton/static state không được bảo vệ.
-- [ ] Dependency như service, client, cache và writer đã được audit riêng về thread safety.
-- [ ] Cấu hình, snapshot và partition mapping được cố định khi restart.
-- [ ] Reader có checkpoint chính xác; processor không dùng field tạm để thay cho trạng thái bền vững.
-- [ ] Writer/side effect có chiến lược idempotency khi retry hoặc worker bị chạy lại.
-- [ ] Đã chạy song song, chủ động lỗi, restart và đối soát dữ liệu theo từng partition.
-- [ ] Đã đo throughput, CPU, DB connection wait, queue wait và lỗi ở concurrency dự kiến.
-- [ ] Có log/metric đủ để truy ra partition và tham số cấu hình khi xảy ra sự cố.
+- [ ] Every worker partition has a `StepExecution` and `ExecutionContext` matching an independent data slice.
+- [ ] Keys such as `tenantId`, `bucketId`, `factor`, and `batchId` have clear names and validated data types.
+- [ ] `@StepScope` is placed on beans needing late binding; proxies are injected through the Spring container.
+- [ ] Verified that Step scope is not confused with thread scope; if a worker Step uses multiple threads, the processor remains thread-safe.
+- [ ] Processor holds immutable partition configuration with no unprotected mutable singleton/static state.
+- [ ] Dependencies such as services, clients, caches, and writers have been separately audited for thread safety.
+- [ ] Configuration, snapshots, and partition mappings remain fixed across restarts.
+- [ ] Reader checkpoints accurately; processor does not use temporary fields in place of durable state.
+- [ ] Writer/side effects have an idempotency strategy for retries or worker re-runs.
+- [ ] Tested parallel execution, intentional failures, restarts, and per-partition data reconciliation.
+- [ ] Measured throughput, CPU, DB connection waits, queue waits, and error rates at expected concurrency.
+- [ ] Logs and metrics are sufficient to trace back to the partition and configuration parameters during incidents.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-1. Vì sao một processor `@StepScope` có thể vẫn **không thread-safe** trong multi-threaded step?
-2. Trong local partitioning, điều gì khiến hai worker khác nhau lấy được hai instance step-scoped processor?
-3. Khi nào nên lấy `factor` từ `jobParameters`, khi nào nên lấy từ `stepExecutionContext`?
-4. Một singleton `PricingService` có field `currentTenant` mutable được inject vào các processor step-scoped. Lỗi có còn tồn tại không?
-5. Nếu factor thay đổi trên hệ thống giá giữa lần chạy đầu và lần restart, làm thế nào bảo đảm đầu ra có thể tái hiện?
-6. Tại sao số bản ghi đúng không đủ để chứng minh hai partition không dùng nhầm factor? Bạn sẽ đối soát thêm thông tin nào?
-7. Nếu processor phải cập nhật một API bên ngoài, scope có giúp tránh side effect bị lặp do retry không? Cần bổ sung gì?
+1. Why can a `@StepScope` processor still be **non-thread-safe** in a multi-threaded step?
+2. In local partitioning, what enables two different workers to receive two distinct step-scoped processor instances?
+3. When should `factor` come from `jobParameters`, and when should it come from `stepExecutionContext`?
+4. A singleton `PricingService` with a mutable `currentTenant` field is injected into step-scoped processors. Does the bug still exist?
+5. If a factor changes in the pricing system between the initial run and a restart, how do you guarantee reproducible output?
+6. Why is matching record count insufficient to prove two partitions did not use the wrong factor? What else would you reconcile?
+7. If a processor must update an external API, does scope prevent duplicate side effects on retry? What else is required?
 
-**Ghi nhớ:** `@StepScope` là công cụ **cô lập bean theo StepExecution và nạp tham số khi Step chạy**. Với partitioning, nó giúp mỗi worker processor nhận đúng metadata, nhưng không tự đảm bảo thread safety bên trong cùng StepExecution, tính rời nhau của dữ liệu, checkpoint hay idempotency. Hãy chốt cấu hình theo job instance, giữ processor đơn giản, rồi kiểm chứng bằng chạy song song, retry/restart và đối soát đầu ra.
+**Remember:** `@StepScope` is a tool for **isolating beans per StepExecution and binding parameters when the Step runs**. With partitioning, it ensures each worker processor receives the proper metadata, yet it does not automatically guarantee thread safety within the same StepExecution, disjoint data slices, checkpointing, or idempotency. Lock configuration per job instance, keep processors simple, and validate via concurrent runs, retries/restarts, and output reconciliation.

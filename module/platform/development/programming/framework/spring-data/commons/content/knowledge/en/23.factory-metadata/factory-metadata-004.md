@@ -1,10 +1,10 @@
-# RepositoryFactoryBeanSupport và tích hợp FactoryBean của Spring
+# RepositoryFactoryBeanSupport and Spring FactoryBean Integration
 
-## 1. Bài toán: vì sao một interface trở thành bean dùng được?
+## 1. The Problem: How Does an Interface Become a Usable Bean?
 
-Trong chương **Factory và metadata** của module **SPRING_DATA_COMMONS**, điểm cần hiểu là cách Spring Data nối định nghĩa repository với vòng đời bean của Spring. Ứng dụng thường chỉ khai báo một interface, rồi inject interface đó vào service. Để lời gọi như `findById(...)` hoặc `findByEmail(...)` hoạt động, hạ tầng phải xác định kiểu domain, chọn implementation nền, ghép các fragment và tạo proxy.
+In the **Factory and Metadata** chapter of the **SPRING_DATA_COMMONS** module, the key point to understand is how Spring Data connects a repository definition to the Spring bean lifecycle. Applications typically only declare an interface, then inject that interface into a service. For calls such as `findById(...)` or `findByEmail(...)` to work, the infrastructure must determine the domain type, select the backing implementation, compose fragments, and create a proxy.
 
-Xét khai báo sau:
+Consider the following declaration:
 
 ~~~java
 package example.customer;
@@ -17,65 +17,65 @@ public interface CustomerRepository extends CrudRepository<Customer, Long> {
 }
 ~~~
 
-Giả sử `Customer` là kiểu domain đã được ánh xạ hợp lệ cho kho dữ liệu đang dùng. Interface trên không có constructor để Spring gọi và cũng không chứa implementation Java cho `findByEmail`. Một bean thông thường được tạo bằng cách khởi tạo lớp sẽ chưa giải quyết được bài toán này.
+Assume `Customer` is a domain type validly mapped for the data store in use. The interface above has no constructor for Spring to invoke and contains no Java implementation for `findByEmail`. A regular bean created by instantiating a class will not solve this problem.
 
-`RepositoryFactoryBeanSupport` là lớp nền giúp hạ tầng repository tham gia cơ chế `FactoryBean` của Spring. Nó tiếp nhận cấu hình, tạo một `RepositoryFactorySupport` phù hợp và cung cấp repository proxy dưới tên bean của repository.
+`RepositoryFactoryBeanSupport` is the base class that enables repository infrastructure to participate in Spring's `FactoryBean` mechanism. It receives configuration, creates an appropriate `RepositoryFactorySupport`, and provides the repository proxy under the repository's bean name.
 
-Sau bài học, người đọc cần làm được bốn việc:
+After this lesson, you should be able to do four things:
 
-- Phân biệt container Spring, factory bean, repository factory và repository proxy.
-- Giải thích quá trình khởi tạo, khả năng nhận diện kiểu và ảnh hưởng của lazy initialization.
-- Chọn đúng điểm mở rộng khi cần thay đổi cách tạo repository.
-- Đọc metadata để chẩn đoán cấu hình mà vẫn tôn trọng giới hạn của từng datastore.
+- Distinguish between the Spring container, factory bean, repository factory, and repository proxy.
+- Explain the initialization process, type resolution capability, and impact of lazy initialization.
+- Choose the right extension point when needing to change how repositories are created.
+- Read metadata to diagnose configuration while respecting the limitations of each datastore.
 
-Phần cơ chế chung thuộc Spring Data Commons. Ví dụ tích hợp cụ thể dùng Spring Data JPA để thấy một store triển khai cầu nối này ra sao. Những đoạn dùng `EntityManager` cần module JPA; chỉ thêm `spring-data-commons` chưa đủ để chạy chúng. Các tên API trong ví dụ được đối chiếu với dòng Spring Data 3.4; khi dùng dòng khác, cần đối chiếu chữ ký tương ứng.
+The general mechanism belongs to Spring Data Commons. Concrete integration examples use Spring Data JPA to show how a store implements this bridge. Snippets using `EntityManager` require the JPA module; adding `spring-data-commons` alone is not enough to run them. API names in the examples are referenced against Spring Data 3.4; when using another line, verify the corresponding signatures.
 
-## 2. Bốn đối tượng cần phân biệt
+## 2. Four Objects to Distinguish
 
-| Thành phần | Trách nhiệm | Ví dụ |
+| Component | Responsibility | Example |
 |---|---|---|
-| `BeanFactory` hoặc `ApplicationContext` | Quản lý định nghĩa bean, dependency và vòng đời | Container của ứng dụng |
-| `RepositoryFactoryBeanSupport` và lớp con | Thích nghi việc tạo repository với hợp đồng bean của Spring | `JpaRepositoryFactoryBean` |
-| `RepositoryFactorySupport` và lớp con | Xử lý metadata, implementation, fragment và tạo proxy | `JpaRepositoryFactory` |
-| Repository proxy | Đối tượng mà service gọi thông qua repository interface | Một đối tượng triển khai `CustomerRepository` |
+| `BeanFactory` or `ApplicationContext` | Manages bean definitions, dependencies, and lifecycle | Application container |
+| `RepositoryFactoryBeanSupport` and subclasses | Adapts repository creation to Spring's bean contract | `JpaRepositoryFactoryBean` |
+| `RepositoryFactorySupport` and subclasses | Processes metadata, implementations, fragments, and builds proxies | `JpaRepositoryFactory` |
+| Repository proxy | The object that services invoke through the repository interface | An object implementing `CustomerRepository` |
 
-Tên `FactoryBean` và `BeanFactory` dễ gây nhầm lẫn:
+The names `FactoryBean` and `BeanFactory` are easy to confuse:
 
-- `BeanFactory` là container có thể lấy và quản lý nhiều bean.
-- `FactoryBean<T>` là hợp đồng cho một bean hạ tầng cung cấp sản phẩm kiểu `T`.
-- Một phương thức `@Bean` là cách đăng ký bean. Nó không tự biến kiểu trả về thành `FactoryBean`.
+- `BeanFactory` is the container that retrieves and manages multiple beans.
+- `FactoryBean<T>` is the contract for an infrastructure bean providing a product of type `T`.
+- A `@Bean` method is a way to register a bean. It does not automatically turn its return type into a `FactoryBean`.
 
-Nếu một phương thức `@Bean` trả về đối tượng triển khai `FactoryBean`, container vẫn áp dụng ngữ nghĩa đặc biệt của `FactoryBean` cho bean đó.
+If a `@Bean` method returns an object implementing `FactoryBean`, the container still applies `FactoryBean`'s special semantics to that bean.
 
-Sơ đồ trách nhiệm:
+Responsibility diagram:
 
 ~~~mermaid
 flowchart TD
-    A["ApplicationContext"] --> B["Factory bean của CustomerRepository"]
-    B --> C["Repository factory cho datastore"]
-    C --> D["Metadata + implementation nền + fragments"]
+    A["ApplicationContext"] --> B["Factory bean for CustomerRepository"]
+    B --> C["Repository factory for the datastore"]
+    C --> D["Metadata + backing implementation + fragments"]
     D --> E["Repository proxy: CustomerRepository"]
-    A -->|"inject sản phẩm"| F["CustomerService"]
-    F -->|"gọi phương thức"| E
+    A -->|"injects product"| F["CustomerService"]
+    F -->|"invokes method"| E
 ~~~
 
-Trong sơ đồ, factory bean không phải đối tượng mà tầng nghiệp vụ cần gọi để thực hiện CRUD. Tầng nghiệp vụ làm việc với sản phẩm của nó.
+In the diagram, the factory bean is not the object that the business layer calls to perform CRUD. The business layer works with its product.
 
-## 3. Hợp đồng FactoryBean: sản phẩm, kiểu và singleton
+## 3. FactoryBean Contract: Product, Type, and Singleton
 
-`FactoryBean<T>` có ba phương thức cốt lõi:
+`FactoryBean<T>` has three core methods:
 
-| Phương thức | Ý nghĩa |
+| Method | Meaning |
 |---|---|
-| `getObject()` | Trả về sản phẩm do factory cung cấp |
-| `getObjectType()` | Báo kiểu sản phẩm để container nhận diện bean theo kiểu |
-| `isSingleton()` | Báo sản phẩm có được chia sẻ dưới một tham chiếu singleton hay không |
+| `getObject()` | Returns the product provided by the factory |
+| `getObjectType()` | Reports the product type so the container can identify the bean by type |
+| `isSingleton()` | Reports whether the product is shared as a single singleton reference |
 
-Hợp đồng này giúp Spring đăng ký một thành phần tạo đối tượng phức tạp nhưng vẫn cho phép consumer nhận đối tượng được tạo qua dependency injection. Xem [cơ chế FactoryBean trong Spring Framework](https://docs.spring.io/spring-framework/reference/core/beans/factory-extension.html).
+This contract lets Spring register a component that creates complex objects while still allowing consumers to receive the created object via dependency injection. See [Spring Framework's FactoryBean mechanism](https://docs.spring.io/spring-framework/reference/core/beans/factory-extension.html).
 
-### 3.1. Cùng tên bean, hai cách truy cập
+### 3.1. Same Bean Name, Two Ways to Access
 
-Giả sử tên bean được đăng ký là `customerRepository`:
+Suppose the registered bean name is `customerRepository`:
 
 ~~~java
 CustomerRepository repository =
@@ -85,9 +85,9 @@ Object factoryBean =
         context.getBean("&customerRepository");
 ~~~
 
-Lệnh đầu lấy sản phẩm repository. Lệnh thứ hai lấy chính factory bean. Ký tự `&` là tiền tố yêu cầu container trả về factory thay vì sản phẩm; nó không phải ký tự cần thêm vào tên bean khi đăng ký.
+The first call retrieves the repository product. The second call retrieves the factory bean itself. The `&` character is a prefix asking the container to return the factory instead of the product; it is not a character to add to the bean name during registration.
 
-Có thể kiểm tra vai trò bằng đoạn chẩn đoán sau trong một context đã khởi tạo:
+You can verify the roles with the following diagnostic snippet in an initialized context:
 
 ~~~java
 import org.springframework.beans.factory.FactoryBean;
@@ -100,13 +100,13 @@ System.out.println(creator instanceof FactoryBean<?>);     // true
 System.out.println(product == creator);                    // false
 ~~~
 
-Tên mặc định có thể thay đổi khi cấu hình naming strategy. Khi sử dụng ví dụ, cần thay bằng tên thực tế trong ứng dụng.
+Default names can change when a naming strategy is configured. When using this example, substitute the actual bean name in your application.
 
-### 3.2. getObjectType không phải getClass của proxy
+### 3.2. getObjectType Is Not the Proxy's getClass
 
-Đối với `RepositoryFactoryBeanSupport`, kiểu sản phẩm được nhận diện bằng repository interface truyền vào constructor. Ví dụ, kiểu được công bố là `CustomerRepository.class`, còn lớp runtime của sản phẩm có thể là một lớp proxy.
+For `RepositoryFactoryBeanSupport`, the product type is identified by the repository interface passed to the constructor. For example, the advertised type is `CustomerRepository.class`, while the runtime class of the product may be a proxy class.
 
-Vì vậy:
+Therefore:
 
 ~~~java
 Class<?> advertisedType = context.getType("customerRepository");
@@ -117,11 +117,11 @@ System.out.println(
 );
 ~~~
 
-Việc nhận diện bean theo kiểu không nên yêu cầu chạy query hay gọi một phương thức nghiệp vụ. Khi viết factory hạ tầng, tránh tạo sản phẩm trong `getObjectType()` chỉ để lấy `getClass()`. Spring có thể hỏi kiểu từ sớm, trước khi factory hoàn tất các callback khởi tạo. Hợp đồng kiểu và khả năng gọi sớm được mô tả trong [Javadoc FactoryBean](https://docs.spring.io/spring-framework/docs/6.1.12/javadoc-api/org/springframework/beans/factory/FactoryBean.html).
+Identifying a bean by type should not require running queries or calling business methods. When writing an infrastructure factory, avoid creating the product inside `getObjectType()` just to call `getClass()`. Spring may query the type early, before the factory completes initialization callbacks. The type contract and early invocation possibility are described in [FactoryBean Javadoc](https://docs.spring.io/spring-framework/docs/6.1.12/javadoc-api/org/springframework/beans/factory/FactoryBean.html).
 
-### 3.3. Singleton proxy không có nghĩa là singleton dữ liệu
+### 3.3. A Singleton Proxy Does Not Mean Singleton Data
 
-`RepositoryFactoryBeanSupport` công bố sản phẩm singleton. Hai lần lấy cùng repository trong cùng context thông thường nhận cùng tham chiếu:
+`RepositoryFactoryBeanSupport` advertises a singleton product. Two lookups of the same repository in the same standard context receive the same reference:
 
 ~~~java
 CustomerRepository first =
@@ -132,71 +132,71 @@ CustomerRepository second =
 System.out.println(first == second); // true
 ~~~
 
-Điều đó không có nghĩa là entity được tải chỉ tồn tại một bản trong toàn ứng dụng, các kết quả query luôn được cache, hay mọi request dùng cùng một transaction.
+That does not mean loaded entities exist as only one instance application-wide, that query results are always cached, or that every request shares one transaction.
 
-Phạm vi bean của factory và tính singleton của sản phẩm là hai khái niệm riêng. Ngoài ra, custom fragment có trạng thái thay đổi dùng chung vẫn phải được thiết kế phù hợp khi nhiều luồng cùng gọi repository.
+The factory's bean scope and the product's singleton nature are two separate concepts. Additionally, custom fragments with shared mutable state must still be designed appropriately when multiple threads call the repository concurrently.
 
-## 4. Hình dạng của RepositoryFactoryBeanSupport
+## 4. Shape of RepositoryFactoryBeanSupport
 
-Lớp nền có ba tham số generic:
+The base class has three generic type parameters:
 
 ~~~java
 RepositoryFactoryBeanSupport<T extends Repository<S, ID>, S, ID>
 ~~~
 
-| Tham số | Đại diện cho | Với ví dụ Customer |
+| Parameter | Represents | With Customer Example |
 |---|---|---|
-| `T` | Kiểu repository interface | `CustomerRepository` |
-| `S` | Kiểu entity/domain | `Customer` |
-| `ID` | Kiểu định danh | `Long` |
+| `T` | Repository interface type | `CustomerRepository` |
+| `S` | Entity/domain type | `Customer` |
+| `ID` | Identifier type | `Long` |
 
-Các điểm móc quan trọng gồm:
+Key hook points include:
 
-- Constructor nhận `Class<? extends T>` của repository.
-- `createRepositoryFactory()` được lớp con triển khai để cung cấp factory cho store.
-- `afterPropertiesSet()` chuẩn bị hạ tầng sau khi Spring đã cấp cấu hình.
-- Các setter tiếp nhận lựa chọn về base class, fragments, query lookup và lazy initialization.
-- Nhóm phương thức metadata cung cấp thông tin repository và domain.
+- Constructor accepting `Class<? extends T>` of the repository.
+- `createRepositoryFactory()` implemented by subclasses to supply the store's factory.
+- `afterPropertiesSet()` prepares infrastructure after Spring supplies configuration.
+- Setters receive options for base class, fragments, query lookup, and lazy initialization.
+- Metadata methods supply repository and domain information.
 
-Đây là lớp abstract, nên ứng dụng không thể đăng ký nó như một factory hoàn chỉnh rồi mong tự có khả năng truy cập một cơ sở dữ liệu. Với lớp con generic, cần giữ thứ tự repository, domain, identifier như hợp đồng lớp nền; đảo thứ tự có thể làm suy luận kiểu sai. Xem [Javadoc RepositoryFactoryBeanSupport](https://docs.spring.io/spring-data/commons/docs/3.4.x/api/org/springframework/data/repository/core/support/RepositoryFactoryBeanSupport.html).
+This is an abstract class, so an application cannot register it as a complete factory and expect automatic database access. With generic subclasses, preserve the order repository, domain, identifier as in the base class contract; swapping the order can cause incorrect type inference. See [RepositoryFactoryBeanSupport Javadoc](https://docs.spring.io/spring-data/commons/docs/3.4.x/api/org/springframework/data/repository/core/support/RepositoryFactoryBeanSupport.html).
 
-Một hình dung hữu ích là: `Class<CustomerRepository>` trả lời “cần tạo sản phẩm theo hợp đồng nào”, còn `RepositoryFactorySupport` trả lời “dùng cơ chế nào để tạo sản phẩm đó cho store này”.
+A helpful mental model: `Class<CustomerRepository>` answers "what contract should the product conform to," while `RepositoryFactorySupport` answers "what mechanism should create that product for this store."
 
-## 5. Vòng đời từ đăng ký đến inject
+## 5. Lifecycle From Registration to Injection
 
-### 5.1. Đăng ký định nghĩa
+### 5.1. Registering Definitions
 
-Cơ chế bật repository của một store tìm các interface phù hợp trong phạm vi cấu hình, rồi đăng ký định nghĩa cho factory bean tương ứng. Với JPA, `@EnableJpaRepositories` là một điểm cấu hình phổ biến.
+A store's repository-enabling mechanism finds matching interfaces within the configured scope and registers bean definitions for the corresponding factory bean. In JPA, `@EnableJpaRepositories` is a common configuration entry point.
 
-Đây là quá trình quét repository của Spring Data. Việc thêm `@Repository` vào một interface rồi chỉ chạy component scan thông thường chưa thay thế được cấu hình hạ tầng repository cho store.
+This is Spring Data's repository scanning process. Adding `@Repository` to an interface and running only standard component scanning does not replace the store's repository infrastructure configuration.
 
-### 5.2. Spring khởi tạo factory bean
+### 5.2. Spring Initializes the Factory Bean
 
-Container tạo factory bean với repository interface, cung cấp dependency và gọi các callback liên quan. Lớp nền tham gia các hợp đồng như `BeanFactoryAware`, `BeanClassLoaderAware`, `EnvironmentAware`, `ApplicationEventPublisherAware` và `InitializingBean`.
+The container instantiates the factory bean with the repository interface, provides dependencies, and invokes relevant callbacks. The base class participates in contracts such as `BeanFactoryAware`, `BeanClassLoaderAware`, `EnvironmentAware`, `ApplicationEventPublisherAware`, and `InitializingBean`.
 
-Ý nghĩa thực tế:
+Practical implications:
 
-- Factory có thể truy cập các thành phần hạ tầng của container.
-- Proxy cần được tạo với class loader phù hợp.
-- Cấu hình môi trường và việc phát sự kiện có thể được chuyển cho cơ chế repository.
-- Việc chuẩn bị repository được đặt vào vòng đời khởi tạo thay vì constructor.
+- The factory can access container infrastructure components.
+- Proxies need to be created with the appropriate class loader.
+- Environment configuration and event publishing can be passed to the repository mechanism.
+- Repository preparation happens in initialization lifecycle callbacks rather than the constructor.
 
-Constructor nên xác lập thông tin tối thiểu. Tạo repository hoặc thực thi query ngay trong constructor dễ gặp dependency chưa sẵn sàng.
+The constructor should set up minimal state. Creating the repository or running queries directly in the constructor risks encountering unready dependencies.
 
-### 5.3. Chuẩn bị repository factory và sản phẩm
+### 5.3. Preparing the Repository Factory and Product
 
-Trong dòng triển khai được tham chiếu, `afterPropertiesSet()` thực hiện các nhóm việc sau:
+In the referenced implementation line, `afterPropertiesSet()` performs the following groups of tasks:
 
-1. Tạo repository factory cho store.
-2. Chuyển cấu hình, ngữ cảnh Spring và các lựa chọn repository cho factory.
-3. Áp dụng các customizer trước khi tạo repository.
-4. Chuẩn bị metadata và tổ hợp fragment.
-5. Chuẩn bị bộ giữ sản phẩm có khả năng tạo trì hoãn.
-6. Khởi tạo proxy ngay nếu không bật lazy cho repository.
+1. Creates the repository factory for the store.
+2. Passes configuration, Spring context, and repository options to the factory.
+3. Applies customizers before creating the repository.
+4. Prepares metadata and fragment composition.
+5. Prepares a lazy-capable product holder.
+6. Initializes the proxy eagerly if lazy mode is not enabled for the repository.
 
-Khi có mapping context, kiểu domain còn được đưa vào quá trình nhận diện mapping. Đây là phần chuẩn bị metadata; cơ chế auditing đầy đủ vẫn cần cấu hình tương ứng của store.
+When a mapping context is present, the domain type is also fed into mapping discovery. This is metadata preparation; full auditing mechanics still require the corresponding store configuration.
 
-Sơ đồ vòng đời rút gọn:
+Simplified lifecycle diagram:
 
 ~~~mermaid
 sequenceDiagram
@@ -205,28 +205,28 @@ sequenceDiagram
     participant F as Repository factory
     participant S as Service
     C->>B: Constructor(repositoryInterface)
-    C->>B: Cấp cấu hình và callback Aware
+    C->>B: Supply config and Aware callbacks
     C->>B: afterPropertiesSet()
-    B->>F: Tạo và cấu hình factory
-    B->>F: Chuẩn bị metadata và fragments
-    opt Khởi tạo proxy ngay
+    B->>F: Create and configure factory
+    B->>F: Prepare metadata and fragments
+    opt Eager proxy initialization
         B->>F: getRepository(...)
         F-->>B: Repository proxy
     end
     C->>B: getObject()
-    opt Proxy còn chưa được tạo
+    opt Proxy not yet created
         B->>F: getRepository(...)
         F-->>B: Repository proxy
     end
-    B-->>C: Sản phẩm repository
+    B-->>C: Repository product
     C-->>S: Inject repository
 ~~~
 
-Sơ đồ bỏ qua nhiều chi tiết hậu xử lý bean để tập trung vào trách nhiệm của cầu nối. Cơ chế bộ giữ lazy, customizer và việc chuẩn bị mapping được thể hiện trong [mã nguồn RepositoryFactoryBeanSupport dòng 3.4](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.4.x/src/main/java/org/springframework/data/repository/core/support/RepositoryFactoryBeanSupport.java).
+The diagram omits many bean post-processing details to focus on the bridge's responsibilities. Lazy holder mechanics, customizers, and mapping preparation appear in [RepositoryFactoryBeanSupport 3.4 source code](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.4.x/src/main/java/org/springframework/data/repository/core/support/RepositoryFactoryBeanSupport.java).
 
-### 5.4. Tạo bằng new không thực hiện toàn bộ vòng đời
+### 5.4. Instantiating With new Does Not Run the Full Lifecycle
 
-Đoạn sau không tương đương lấy repository từ Spring:
+The following snippet is not equivalent to retrieving a repository from Spring:
 
 ~~~java
 var factoryBean =
@@ -234,69 +234,69 @@ var factoryBean =
                 CustomerRepository.class
         );
 
-// Chưa cung cấp hạ tầng và chưa chạy đầy đủ vòng đời.
-// Không gọi factoryBean.getObject() ở đây.
+// Infrastructure not supplied and full lifecycle has not run.
+// Do not call factoryBean.getObject() here.
 ~~~
 
-Nếu factory được Spring quản lý, không gọi thủ công `afterPropertiesSet()` thêm lần nữa. Nếu tự quản lý factory ở mức hạ tầng, người viết phải tự chịu trách nhiệm cung cấp dependency và thứ tự khởi tạo; việc đó nằm ngoài cách dùng thông thường của tầng nghiệp vụ.
+If the factory is managed by Spring, do not manually invoke `afterPropertiesSet()` again. If managing a factory manually at the infrastructure level, the author is responsible for supplying dependencies and initialization order; that lies outside normal business-layer usage.
 
 
-## 6. Lazy initialization: cần hỏi đang trì hoãn tầng nào
+## 6. Lazy Initialization: Ask Which Layer Is Being Deferred
 
-Lazy initialization có thể xuất hiện ở nhiều tầng:
+Lazy initialization can appear at multiple layers:
 
-| Tầng | Đối tượng hoặc công việc được trì hoãn |
+| Layer | Object or Work Deferred |
 |---|---|
-| Định nghĩa bean của Spring | Việc khởi tạo bean theo chính sách container |
-| Dependency được inject qua lazy proxy | Việc giải quyết dependency đích đến khi cần sử dụng |
-| `setLazyInit(true)` của repository factory bean | Việc tạo repository proxy bên trong factory bean |
-| Bootstrap mode của store | Cách hạ tầng store phối hợp khởi tạo repository trong quá trình bootstrap |
+| Spring bean definition | Bean instantiation per container policy |
+| Dependency injected via lazy proxy | Resolving the target dependency until used |
+| `setLazyInit(true)` on repository factory bean | Creating the repository proxy inside the factory bean |
+| Store bootstrap mode | How store infrastructure coordinates repository initialization during bootstrap |
 
-`setLazyInit(true)` không có nghĩa là factory bean không chạy `afterPropertiesSet()`. Nó cũng không có nghĩa là metadata và dependency của store đều được bỏ qua lúc khởi động.
+`setLazyInit(true)` does not mean the factory bean skips `afterPropertiesSet()`. Nor does it mean store metadata and dependencies are all skipped at startup.
 
-Một tình huống dễ hiểu sai:
+An easily misunderstood scenario:
 
-1. Factory bean được cấu hình tạo repository proxy theo kiểu lazy.
-2. Một service singleton vẫn được tạo ngay.
-3. Container cần sản phẩm repository để inject vào constructor service.
-4. Container gọi `getObject()`, khiến proxy được tạo ngay tại bước đó.
+1. The factory bean is configured to create the repository proxy lazily.
+2. A singleton service is still created eagerly.
+3. The container needs the repository product to inject into the service constructor.
+4. The container invokes `getObject()`, causing the proxy to be created right at that step.
 
-Do đó, muốn giải thích thời điểm khởi tạo, phải xem cả cấu hình repository và cách dependency được yêu cầu. Không suy ra từ riêng một setter rằng proxy chỉ được tạo vào lần chạy query đầu tiên.
+Therefore, to explain initialization timing, you must examine both repository configuration and how dependencies are requested. Do not infer from a single setter alone that the proxy is only created on the first query execution.
 
-Với JPA, `bootstrapMode` còn là lựa chọn trên `@EnableJpaRepositories`. Nó cần được xem trong cấu hình khởi động của store; không nên đánh đồng với việc tự gọi một setter lazy. Các tùy chọn đăng ký này được liệt kê trong [Javadoc EnableJpaRepositories](https://docs.spring.io/spring-data/jpa/docs/3.4.x/api/org/springframework/data/jpa/repository/config/EnableJpaRepositories.html).
+In JPA, `bootstrapMode` is also an option on `@EnableJpaRepositories`. It should be evaluated in the store's startup configuration; do not equate it with manually calling a lazy setter. These registration options are listed in [EnableJpaRepositories Javadoc](https://docs.spring.io/spring-data/jpa/docs/3.4.x/api/org/springframework/data/jpa/repository/config/EnableJpaRepositories.html).
 
-### 6.1. Lazy thay đổi thời điểm thấy lỗi
+### 6.1. Lazy Changes When Errors Surface
 
-Giả sử có phương thức:
+Suppose there is a method:
 
 ~~~java
 Optional<Customer> findByEmali(String email);
 ~~~
 
-Nếu `Customer` chỉ có thuộc tính `email`, phần `Emali` không mô tả được thuộc tính mong muốn. Khi store phân tích query được suy ra từ tên, lỗi có thể xuất hiện lúc tạo repository, hoặc muộn hơn nếu phần tạo repository/query bị trì hoãn theo cấu hình cụ thể.
+If `Customer` only has an `email` property, `Emali` does not match the intended property. When the store parses derived query names, the error may surface at repository creation time, or later if repository/query creation is deferred under a specific configuration.
 
-Không phải mọi lỗi truy vấn đều được phát hiện ở bước tạo proxy. Ví dụ, quyền truy cập bảng hoặc lỗi kết nối có thể chỉ xuất hiện khi thao tác thật với database.
+Not all query errors are caught at proxy creation time. For example, table permissions or connection failures may only surface when actually operating against the database.
 
-Một ứng dụng có repository lazy có thể hoàn tất bootstrap mà chưa chứng minh được mọi query đều hợp lệ và mọi nguồn dữ liệu đều truy cập được. Khi quyết định chính sách khởi tạo, cần cân nhắc giữa thời gian bootstrap, thời điểm phát hiện lỗi và độ trễ của lần sử dụng đầu.
+An application with lazy repositories can finish bootstrapping without proving all queries are valid or all data sources are reachable. When deciding initialization policy, weigh bootstrap time, error detection timing, and first-use latency.
 
-## 7. Các nhóm cấu hình đi qua factory bean
+## 7. Configuration Groups Flowing Through the Factory Bean
 
-Bảng sau giúp xác định cấu hình nào thuộc quá trình tạo repository:
+The following table helps identify which configurations belong to repository creation:
 
-| Điểm cấu hình | Mục đích | Câu hỏi cần trả lời trước khi dùng |
+| Configuration Point | Purpose | Question to Answer Before Using |
 |---|---|---|
-| `setRepositoryBaseClass(...)` | Chọn implementation nền cho repository | Store có thể khởi tạo lớp này bằng constructor nào? |
-| `setRepositoryFragments(...)` | Cung cấp tổ hợp implementation bổ sung | Những phương thức nào do fragment chịu trách nhiệm? |
-| `setQueryLookupStrategyKey(...)` | Chọn chính sách tìm hoặc tạo query | Store hỗ trợ chính sách đó đến đâu? |
-| `setNamedQueries(...)` | Cung cấp nguồn query có tên | Tên và cú pháp có đúng quy ước store không? |
-| `addRepositoryFactoryCustomizer(...)` | Cấu hình repository factory trước lúc tạo sản phẩm | Có thể giải quyết yêu cầu bằng customizer thay vì viết lại factory không? |
-| `setLazyInit(...)` | Chọn việc tạo proxy ngay hoặc trì hoãn bên trong factory bean | Consumer có yêu cầu sản phẩm ngay khi bootstrap không? |
+| `setRepositoryBaseClass(...)` | Choose backing implementation for repositories | Which constructors can the store use to instantiate this class? |
+| `setRepositoryFragments(...)` | Supply composition of additional implementations | Which methods are handled by fragments? |
+| `setQueryLookupStrategyKey(...)` | Choose strategy for finding or creating queries | To what extent does the store support that strategy? |
+| `setNamedQueries(...)` | Supply source of named queries | Do names and syntax follow store conventions? |
+| `addRepositoryFactoryCustomizer(...)` | Configure repository factory before product creation | Can the requirement be solved with a customizer instead of rewriting the factory? |
+| `setLazyInit(...)` | Choose eager or deferred proxy creation inside factory bean | Do consumers require the product right at bootstrap? |
 
-Đây là các điểm tiếp nhận của hạ tầng. Trong ứng dụng thông thường, người dùng thường cấu hình qua annotation hoặc cơ chế của store thay vì lấy factory bean ra rồi gọi setter sau khi context đã chạy.
+These are infrastructure intake points. In normal applications, developers configure them via annotations or store mechanisms rather than fetching the factory bean and calling setters after the context is running.
 
-### 7.1. Cấu hình phải đến trước khi sản phẩm được tạo
+### 7.1. Configuration Must Arrive Before Product Creation
 
-Ví dụ sau minh họa một cách tiếp cận không phù hợp:
+The following example illustrates an inappropriate approach:
 
 ~~~java
 var creator = context.getBean(
@@ -304,42 +304,42 @@ var creator = context.getBean(
         RepositoryFactoryBeanSupport.class
 );
 
-// Sản phẩm có thể đã được tạo và cache trước thời điểm này.
+// The product may already be created and cached by this point.
 creator.setRepositoryBaseClass(MyCustomerRepositoryBase.class);
 ~~~
 
-Dòng setter không phải cơ chế dựng lại proxy hiện có. Thay đổi trường cấu hình sau khi quá trình tạo sản phẩm đã hoàn tất không bảo đảm consumer nhận hành vi mới.
+Setters are not a mechanism for rebuilding an existing proxy. Changing configuration fields after product creation completes does not guarantee consumers receive the new behavior.
 
-Khi cần cấu hình dùng chung, nên đưa nó vào giai đoạn đăng ký hoặc khởi tạo factory bean. Với cấu hình JPA, chọn `repositoryBaseClass` hoặc `repositoryFactoryBeanClass` ngay trên `@EnableJpaRepositories` thường làm ý định rõ hơn.
+When shared configuration is needed, supply it during factory bean registration or initialization. For JPA configuration, choosing `repositoryBaseClass` or `repositoryFactoryBeanClass` directly on `@EnableJpaRepositories` usually makes intent clearer.
 
-### 7.2. Chọn tầng mở rộng theo yêu cầu
+### 7.2. Choosing the Extension Layer by Requirement
 
-| Yêu cầu | Điểm mở rộng nên xem xét trước |
+| Requirement | Extension Point to Consider First |
 |---|---|
-| Thêm thao tác tìm kiếm đặc thù cho một nhóm repository | Repository fragment |
-| Thay hành vi implementation CRUD nền dùng chung | Repository base class tương thích store |
-| Thêm advice cho các proxy được tạo | Repository factory customizer và proxy post-processor |
-| Cần cách tạo factory hoặc cấp dependency riêng cho hạ tầng repository | Factory bean của store |
-| Triển khai hỗ trợ cho một loại kho dữ liệu mới | Repository factory và hệ thống mapping/query của store mới |
+| Add specialized search operations for a group of repositories | Repository fragment |
+| Change shared backing CRUD implementation behavior | Store-compatible repository base class |
+| Add advice to created proxies | Repository factory customizer and proxy post-processor |
+| Customize factory creation or supply infrastructure dependencies to repositories | Store factory bean |
+| Implement support for a new type of data store | Repository factory and new store's mapping/query system |
 
-Không nên viết lại toàn bộ factory bean chỉ để thêm một phương thức nghiệp vụ. Ngược lại, nếu cần thay cách dựng factory và cung cấp thành phần hạ tầng, fragment đơn lẻ không giải quyết được toàn bộ yêu cầu.
+Do not rewrite an entire factory bean just to add a business method. Conversely, if you need to alter how the factory is built and supply infrastructure components, a single fragment cannot solve the entire requirement.
 
-## 8. Metadata: lấy từ factory thay vì đoán qua tên lớp proxy
+## 8. Metadata: Read From the Factory Instead of Guessing From Proxy Class Names
 
-`RepositoryFactoryBeanSupport` còn đóng vai trò `RepositoryFactoryInformation<S, ID>`. Điều này cho phép thành phần hạ tầng truy cập thông tin về repository và entity. Những nhóm chính gồm:
+`RepositoryFactoryBeanSupport` also acts as a `RepositoryFactoryInformation<S, ID>`. This allows infrastructure components to access repository and entity information. Main groups include:
 
-| API | Loại thông tin |
+| API | Kind of Information |
 |---|---|
-| `getRepositoryInformation()` | Repository interface, domain, ID và thông tin liên quan implementation |
-| `getEntityInformation()` | Cách hạ tầng nhận diện entity và định danh |
-| `getPersistentEntity()` | Metadata mapping của domain thông qua mapping context |
-| `getQueryMethods()` | Những query method mà repository factory ghi nhận |
+| `getRepositoryInformation()` | Repository interface, domain, ID, and implementation-related info |
+| `getEntityInformation()` | How infrastructure identifies entities and identifiers |
+| `getPersistentEntity()` | Domain mapping metadata via mapping context |
+| `getQueryMethods()` | Query methods recognized by the repository factory |
 
-Các nhóm này được định nghĩa trong [hợp đồng RepositoryFactoryInformation](https://docs.spring.io/spring-data/commons/docs/3.4.x/api/org/springframework/data/repository/core/support/RepositoryFactoryInformation.html).
+These groups are defined in the [RepositoryFactoryInformation contract](https://docs.spring.io/spring-data/commons/docs/3.4.x/api/org/springframework/data/repository/core/support/RepositoryFactoryInformation.html).
 
-### 8.1. Đọc metadata sau khi context đã sẵn sàng
+### 8.1. Reading Metadata After Context Readiness
 
-Đoạn chẩn đoán dưới đây chạy trong ứng dụng đã bật repository và biết đúng tên bean:
+The diagnostic snippet below runs in an application with repositories enabled and a known bean name:
 
 ~~~java
 import org.springframework.context.ApplicationContext;
@@ -359,7 +359,7 @@ public final class RepositoryDiagnostics {
 
         if (!(creator instanceof RepositoryFactoryInformation<?, ?> info)) {
             throw new IllegalArgumentException(
-                    "Bean không cung cấp metadata repository: "
+                    "Bean does not provide repository metadata: "
                             + repositoryBeanName
             );
         }
@@ -379,13 +379,13 @@ public final class RepositoryDiagnostics {
 }
 ~~~
 
-Ví dụ gọi:
+Example invocation:
 
 ~~~java
 RepositoryDiagnostics.describe(context, "customerRepository");
 ~~~
 
-Kết quả dự kiến với ví dụ đã nêu:
+Expected output for the stated example:
 
 ~~~text
 Repository: example.customer.CustomerRepository
@@ -393,25 +393,25 @@ Domain: example.customer.Customer
 ID: java.lang.Long
 ~~~
 
-Đoạn mã dùng pattern matching cho `instanceof`, phù hợp với Java 17 trở lên. Việc kiểm tra qua interface metadata giúp công cụ chẩn đoán bớt phụ thuộc vào một factory bean cụ thể.
+The snippet uses `instanceof` pattern matching, suited for Java 17 and above. Checking through the metadata interface keeps diagnostic tools less coupled to a specific factory bean.
 
-### 8.2. Những giới hạn cần hiểu
+### 8.2. Limitations to Understand
 
-**Mapping metadata có điều kiện.** Không giả định mọi cấu hình đều có `MappingContext`. Với lớp nền được tham chiếu, gọi `getPersistentEntity()` khi không có context có thể thất bại. Một công cụ hỗ trợ nhiều store cần biết khả năng của từng cấu hình trước khi dùng API này.
+**Mapping metadata is conditional.** Do not assume every configuration has a `MappingContext`. With the referenced base class, calling `getPersistentEntity()` without a context can fail. A multi-store tool must know each configuration's capabilities before using this API.
 
-**Query metadata phụ thuộc giai đoạn khởi tạo.** Nếu proxy/query chưa được dựng do lazy initialization, danh sách do factory ghi nhận có thể chưa phản ánh trạng thái sau khởi tạo đầy đủ. Không dùng một lần đọc danh sách rỗng ở giai đoạn sớm để kết luận repository không có query method.
+**Query metadata depends on initialization stage.** If proxies/queries have not been built due to lazy initialization, the list recorded by the factory may not reflect the post-full-initialization state. Do not use an early empty list read to conclude a repository has no query methods.
 
-**Metadata cấu trúc khác metadata của lời gọi hiện tại.** Thông tin như domain type có thể đọc phục vụ chẩn đoán. Còn việc expose ngữ cảnh của phương thức repository đang chạy là một cơ chế riêng, có thể cần cấu hình và có chi phí interception. Không bật nó cho toàn bộ ứng dụng chỉ để in kiểu domain khi khởi động.
+**Structural metadata differs from current invocation metadata.** Information like domain type can be read for diagnostics. Exposing the context of the currently executing repository method is a separate mechanism that may require configuration and interception overhead. Do not enable it application-wide just to print the domain type at startup.
 
-**Metadata không cấp thêm khả năng cho store.** Biết kiểu domain, query method hoặc tham số trả về không đồng nghĩa mọi store đều hỗ trợ cùng projection, query-by-example, phân trang hay kiểu truy vấn.
+**Metadata does not grant extra capabilities to the store.** Knowing the domain type, query methods, or return parameters does not mean every store supports the same projections, query-by-example, pagination, or query styles.
 
-Cũng không nên dùng tên lớp runtime như `$Proxy...` làm khóa định danh nghiệp vụ hoặc cơ chế xác định domain. Tên ấy phản ánh cách proxy được tạo và có thể thay đổi theo môi trường.
+Nor should runtime class names like `$Proxy...` be used as business identifier keys or a domain-detection mechanism. Such names reflect how proxies are generated and can vary across environments.
 
-## 9. Tích hợp cụ thể với JPA
+## 9. Concrete Integration With JPA
 
-### 9.1. Chuỗi kế thừa bổ sung khả năng của store
+### 9.1. Inheritance Chain Adding Store Capabilities
 
-Trong ví dụ JPA, chuỗi lớp liên quan là:
+In the JPA example, the class hierarchy involved is:
 
 ~~~text
 RepositoryFactoryBeanSupport
@@ -421,19 +421,19 @@ TransactionalRepositoryFactoryBeanSupport
 JpaRepositoryFactoryBean
 ~~~
 
-`TransactionalRepositoryFactoryBeanSupport` bổ sung bước cấu hình transaction cho proxy. Trong lớp này, `createRepositoryFactory()` là phương thức `final`, điều phối lời gọi `doCreateRepositoryFactory()` và áp dụng phần hạ tầng transaction.
+`TransactionalRepositoryFactoryBeanSupport` adds the transaction configuration step for proxies. In this class, `createRepositoryFactory()` is `final`, delegating to `doCreateRepositoryFactory()` and applying transaction infrastructure.
 
-Điều đó ảnh hưởng trực tiếp đến cách mở rộng: không cố override `createRepositoryFactory()` không tham số khi đang kế thừa chuỗi này. Hãy chọn hook phù hợp của lớp store. Xem [Javadoc TransactionalRepositoryFactoryBeanSupport](https://docs.spring.io/spring-data/commons/docs/3.4.x/api/org/springframework/data/repository/core/support/TransactionalRepositoryFactoryBeanSupport.html).
+This directly affects how you extend it: do not try to override the no-arg `createRepositoryFactory()` when extending this hierarchy. Choose the appropriate hook of the store class. See [TransactionalRepositoryFactoryBeanSupport Javadoc](https://docs.spring.io/spring-data/commons/docs/3.4.x/api/org/springframework/data/repository/core/support/TransactionalRepositoryFactoryBeanSupport.html).
 
-Với `JpaRepositoryFactoryBean`, `EntityManager` là dependency của store. Lớp cung cấp hook `createRepositoryFactory(EntityManager)` để tạo repository factory JPA. Phương thức này khác với `createRepositoryFactory()` không tham số của lớp nền. Xem [Javadoc JpaRepositoryFactoryBean](https://docs.spring.io/spring-data/jpa/docs/3.4.x/api/org/springframework/data/jpa/repository/support/JpaRepositoryFactoryBean.html).
+For `JpaRepositoryFactoryBean`, `EntityManager` is a store dependency. The class provides the `createRepositoryFactory(EntityManager)` hook to create the JPA repository factory. This method differs from the base class's no-arg `createRepositoryFactory()`. See [JpaRepositoryFactoryBean Javadoc](https://docs.spring.io/spring-data/jpa/docs/3.4.x/api/org/springframework/data/jpa/repository/support/JpaRepositoryFactoryBean.html).
 
-Việc kế thừa `RepositoryFactoryBeanSupport` trực tiếp rồi trả về một factory tùy ý chưa tự mang theo toàn bộ cách tích hợp transaction, mapping và truy vấn của JPA.
+Directly extending `RepositoryFactoryBeanSupport` and returning an arbitrary factory does not automatically bring along JPA's transaction, mapping, and query integrations.
 
-### 9.2. Ví dụ: thêm ghi nhận thời gian qua custom factory bean
+### 9.2. Example: Adding Timing Logging via a Custom Factory Bean
 
-Giả sử cần quan sát thời gian xử lý các lời gọi repository JPA trong một phạm vi quét xác định. Có thể kế thừa factory bean JPA, rồi đăng ký customizer để thêm advice cho proxy.
+Suppose you want to observe processing duration of JPA repository calls within a defined scan scope. You can extend the JPA factory bean, then register a customizer to add advice to the proxy.
 
-Mã này là ví dụ mở rộng hạ tầng, không phải phép đo riêng thời gian thực thi SQL. Khoảng thời gian đo bao quanh lời gọi mà advice quan sát được.
+This code is an infrastructure extension example, not an isolated measurement of SQL execution time. The measured duration wraps the invocation observed by the advice.
 
 ~~~java
 package example.infrastructure;
@@ -491,21 +491,21 @@ public class ObservedJpaRepositoryFactoryBean<
 }
 ~~~
 
-Điểm đáng chú ý trong ví dụ:
+Notable points in the example:
 
-- Constructor giữ nguyên hợp đồng nhận repository interface.
-- Thứ tự generic vẫn là repository, domain, ID.
-- Customizer được đăng ký trước vòng đời tạo sản phẩm.
-- Advice luôn gọi `invocation.proceed()` và giữ nguyên kết quả hoặc ngoại lệ.
-- Biến thời gian nằm trong từng lời gọi; không dùng một trường thay đổi chung giữa các luồng.
-- Ví dụ ghi tên repository, phương thức và thời lượng; không cần ghi đối số nghiệp vụ.
+- The constructor preserves the contract accepting the repository interface.
+- Generic order remains repository, domain, ID.
+- The customizer is registered before the product creation lifecycle.
+- The advice always invokes `invocation.proceed()` and preserves the return value or exception.
+- Timing variables are local to each call; no shared mutable field across threads is used.
+- The example logs repository name, method, and duration; no business arguments need to be logged.
 
-Để nhìn thấy bản ghi mức `FINE`, ứng dụng phải cấu hình logger và handler tương ứng. Khi repository có phương thức reactive, đo quanh `proceed()` thường chỉ đo thời gian tạo publisher; muốn đo thời gian thực hiện và hoàn tất cần công cụ quan sát ở vòng đời subscription. Vì vậy không chuyển nguyên ví dụ này thành phép đo thời gian truy vấn reactive.
+To see `FINE`-level logs, the application must configure the corresponding logger and handler. When a repository has reactive methods, measuring around `proceed()` usually measures only publisher creation time; measuring execution and completion requires observability tools at the subscription lifecycle. Therefore, do not carry this example directly over as a reactive query timing measurement.
 
 
-### 9.3. Đăng ký factory bean cho đúng phạm vi repository
+### 9.3. Registering the Factory Bean for the Right Repository Scope
 
-Trong một ứng dụng JPA đã có `EntityManagerFactory` và transaction manager hợp lệ:
+In a JPA application with a valid `EntityManagerFactory` and transaction manager:
 
 ~~~java
 package example.configuration;
@@ -525,17 +525,17 @@ public class CustomerRepositoryConfiguration {
 }
 ~~~
 
-`basePackageClasses` dùng package chứa kiểu được chỉ định làm phạm vi quét. Cấu hình này áp dụng factory bean đã chọn cho các repository thuộc phạm vi đó, không chỉ cho riêng interface được dùng làm mốc.
+`basePackageClasses` uses the package containing the specified type as the scan scope. This configuration applies the selected factory bean to repositories in that scope, not solely to the marker interface.
 
-Các điều kiện của ví dụ:
+Prerequisites for the example:
 
-- Có dependency Spring Data JPA và JPA provider tương thích.
-- `Customer` được đăng ký trong persistence unit tương ứng.
-- Có datasource, entity manager factory và transaction manager được cấu hình.
-- Cấu hình trên được đưa vào application context.
-- Không có một cấu hình quét khác đồng thời đăng ký lại cùng repository.
+- Compatible Spring Data JPA and JPA provider dependencies.
+- `Customer` registered in the corresponding persistence unit.
+- Configured datasource, entity manager factory, and transaction manager.
+- The configuration above included in the application context.
+- No other scanning configuration concurrently re-registering the same repository.
 
-Một entity tối thiểu để ghép với interface ở đầu bài:
+A minimal entity to pair with the interface from the start of the lesson:
 
 ~~~java
 package example.customer;
@@ -570,9 +570,9 @@ public class Customer {
 }
 ~~~
 
-Việc tạo schema và dữ liệu mẫu phụ thuộc cấu hình database của ứng dụng thực hành. `findByEmail` trả về `Optional<Customer>` giả định truy vấn có nhiều nhất một kết quả; nếu nghiệp vụ yêu cầu email duy nhất, cần bảo đảm ràng buộc dữ liệu tương ứng.
+Schema creation and sample data depend on the practice application's database configuration. `findByEmail` returning `Optional<Customer>` assumes the query produces at most one result; if business rules require unique emails, enforce the corresponding data constraint.
 
-Service vẫn inject interface bình thường:
+Services still inject the interface as usual:
 
 ~~~java
 package example.customer;
@@ -595,70 +595,70 @@ public class CustomerService {
 }
 ~~~
 
-Service không cần biết repository được tạo bởi factory bean tùy biến nào. Nhờ vậy, thay đổi cơ chế tạo proxy không buộc mã nghiệp vụ phụ thuộc lớp hạ tầng.
+The service does not need to know which customized factory bean created the repository. As a result, changing proxy creation mechanics does not force business code to depend on infrastructure classes.
 
-### 9.4. Vì sao ví dụ không override getObject?
+### 9.4. Why Does the Example Not Override getObject?
 
-Nhu cầu là thêm advice trong quá trình dựng proxy. Đăng ký customizer giải quyết trực tiếp nhu cầu đó và vẫn giữ các bước chuẩn bị sản phẩm của lớp nền.
+The requirement is to add advice during proxy construction. Registering a customizer addresses that requirement directly while keeping the base class's product preparation steps intact.
 
-Nếu tự override `getObject()` để tạo một repository mới mỗi lần gọi, rất dễ phá vỡ kỳ vọng singleton, bỏ qua phần ghép fragment hoặc làm sản phẩm không đồng nhất với metadata đã chuẩn bị. Khi thực sự cần thay repository factory JPA, hãy dùng hook của store và giữ các dependency cùng cấu hình mà store yêu cầu.
+Overriding `getObject()` manually to create a new repository on every call easily breaks singleton expectations, skips fragment composition, or produces a product inconsistent with prepared metadata. When you truly need to replace the JPA repository factory, use the store's hook and preserve the dependencies and configurations the store requires.
 
-## 10. Ranh giới giữa Commons và từng datastore
+## 10. Boundary Between Commons and Individual Datastores
 
-`RepositoryFactoryBeanSupport` cung cấp một khung tích hợp chung. Khung đó không triển khai sẵn mọi thao tác lưu trữ hoặc mọi ngôn ngữ query.
+`RepositoryFactoryBeanSupport` provides a common integration framework. That framework does not pre-implement every storage operation or query language.
 
-| Nhu cầu trong module Commons | Vai trò của khung chung | Phần cần store thực hiện |
+| Requirement in Commons Module | Role of Common Framework | Part Store Must Implement |
 |---|---|---|
-| CRUD | Mô hình repository và quy trình tạo proxy | Cách đọc, lưu, xóa và nhận diện entity mới |
-| Derived query | Đầu mối cấu hình query lookup | Diễn giải thuộc tính và tạo truy vấn theo store |
-| Phân trang, sắp xếp | Các abstraction đầu vào và đầu ra chung | Cách thực hiện truy vấn, giới hạn và count |
-| Projection | Hạ tầng mô tả và tạo kết quả theo hợp đồng | Khả năng chọn dữ liệu và ánh xạ kết quả của store |
-| Query by example | Hợp đồng và dữ liệu mô tả ví dụ | Những phép so khớp mà store hỗ trợ |
-| Auditing | Các abstraction và mapping metadata liên quan | Cấu hình kích hoạt, callback và tích hợp lưu trữ |
+| CRUD | Repository model and proxy creation pipeline | How to read, save, delete, and detect new entities |
+| Derived query | Query lookup configuration entry point | Property interpretation and store-specific query generation |
+| Pagination, sorting | Common input and output abstractions | How queries, limits, and counts are executed |
+| Projection | Infrastructure to describe and build contract results | Store's data selection and result mapping capabilities |
+| Query by example | Contract and example description data | Matchers and operations supported by the store |
+| Auditing | Related abstractions and mapping metadata | Activation configuration, callbacks, and storage integration |
 
-Bảng mô tả ranh giới trách nhiệm, không khẳng định mọi store đều hỗ trợ đủ các hàng. Ví dụ, thay factory bean không biến một store thiếu query-by-example thành store có implementation đầy đủ cho nó. Tương tự, đưa domain vào mapping context chưa tự tạo ra các trường thời gian kiểm toán.
+This table describes responsibility boundaries; it does not claim every store supports every row completely. For example, changing the factory bean does not turn a store lacking query-by-example into one with a full implementation of it. Similarly, adding a domain to a mapping context does not automatically populate audit timestamp fields.
 
-Trong một ứng dụng dùng nhiều store, cần đặt ranh giới quét rõ ràng, chọn interface và metadata phù hợp, rồi cấp đúng factory bean cho từng nhóm. Cùng một lớp domain hoặc cùng một tên repository không phải bằng chứng rằng hai hạ tầng có thể thay thế trực tiếp cho nhau.
+In a multi-store application, establish clear scan boundaries, pick appropriate interfaces and metadata, and assign the right factory bean to each group. Sharing the same domain class or repository name is not proof that two infrastructures are directly interchangeable.
 
-Transaction cũng cần xem theo store. Sự hiện diện của cầu nối `FactoryBean` không tự bảo đảm một lệnh gọi qua nhiều nguồn dữ liệu sẽ dùng chung một transaction.
+Transactions must also be evaluated per store. The presence of the `FactoryBean` bridge does not guarantee that a call spanning multiple data sources shares one transaction.
 
-## 11. Chẩn đoán lỗi theo tầng
+## 11. Layer-Based Troubleshooting
 
-| Biểu hiện | Tầng cần kiểm tra trước | Hướng xử lý |
+| Symptom | Layer to Check First | Resolution Direction |
 |---|---|---|
-| Không inject được `CustomerRepository` | Đăng ký repository | Kiểm tra cấu hình store, package quét và repository interface |
-| Lấy `&customerRepository` rồi ép thành `CustomerRepository` bị lỗi | Truy cập bean | Lấy tên không có `&` nếu cần sản phẩm |
-| Factory thiếu `EntityManager` | Dependency của JPA | Kiểm tra persistence unit và cấu hình hạ tầng của store |
-| Custom factory bean không được dùng | Cấu hình phạm vi quét | Kiểm tra `repositoryFactoryBeanClass` trên đúng cấu hình đăng ký |
-| Override `createRepositoryFactory()` bị báo không hợp lệ | Chuỗi kế thừa | Xem phương thức `final` và hook dành cho lớp store |
-| Đọc `PersistentEntity` thất bại | Mapping metadata | Xác nhận có mapping context hỗ trợ domain đang dùng |
-| Sửa setter sau bootstrap nhưng hành vi không đổi | Thời điểm cấu hình | Đưa cấu hình về trước khi tạo repository proxy |
-| Lỗi tên thuộc tính khi tạo query | Query và domain metadata | Đối chiếu tên phương thức với thuộc tính được ánh xạ |
-| Hai bean cùng loại gây mơ hồ | Định danh và dependency injection | Kiểm tra quét trùng, tên bean và qualifier theo store |
+| Cannot inject `CustomerRepository` | Repository registration | Check store config, scan packages, and repository interface |
+| Fetching `&customerRepository` and casting to `CustomerRepository` fails | Bean access | Fetch the name without `&` when needing the product |
+| Factory lacks `EntityManager` | JPA dependencies | Check persistence unit and store infrastructure config |
+| Custom factory bean is not used | Scan scope configuration | Verify `repositoryFactoryBeanClass` on the right registration config |
+| Overriding `createRepositoryFactory()` reported invalid | Inheritance chain | Check `final` methods and hooks meant for the store class |
+| Reading `PersistentEntity` fails | Mapping metadata | Confirm a mapping context supports the domain in use |
+| Modifying setter after bootstrap has no effect | Configuration timing | Move configuration before repository proxy creation |
+| Property name error when creating query | Query and domain metadata | Cross-check method name against mapped properties |
+| Two beans of same type cause ambiguity | Identity and dependency injection | Check duplicate scans, bean names, and store qualifiers |
 
-Nên phân biệt lỗi tạo bean với lỗi thực thi query. Một thông báo bao ngoài như `BeanCreationException` chỉ cho biết khởi tạo bean thất bại; nguyên nhân sâu hơn mới cho biết đó là thiếu dependency, metadata sai hay query không tạo được.
+Distinguish bean creation errors from query execution errors. An outer message like `BeanCreationException` only tells you bean initialization failed; the root cause reveals whether it was a missing dependency, bad metadata, or an uncreatable query.
 
-Quy trình chẩn đoán gọn:
+Concise diagnostic flow:
 
-1. Xác nhận tên bean và xác định đang lấy sản phẩm hay factory.
-2. Xác nhận factory bean thuộc đúng store và đúng phạm vi quét.
-3. Đọc thông tin repository, domain và ID sau thời điểm khởi tạo phù hợp.
-4. Đối chiếu lỗi gốc với dependency, mapping hoặc query.
-5. Xem chính sách lazy để giải thích vì sao lỗi xuất hiện lúc bootstrap hay lúc sử dụng.
+1. Verify the bean name and confirm whether you are retrieving the product or the factory.
+2. Verify the factory bean belongs to the right store and scan scope.
+3. Read repository, domain, and ID information after an appropriate initialization point.
+4. Match the root cause against dependencies, mapping, or queries.
+5. Check lazy policy to explain why the error appeared at bootstrap vs. at usage time.
 
-Không nên “sửa” lỗi bằng cách thêm mọi annotation hoặc đổi factory ngẫu nhiên. Ví dụ, một lỗi tên thuộc tính query cần sửa mô hình hoặc phương thức truy vấn, chứ không cần thay đổi semantics của `getObject()`.
+Do not "fix" errors by adding arbitrary annotations or switching factories at random. For example, a query property-name error requires fixing the model or query method, not changing `getObject()` semantics.
 
-## 12. Quan sát hành vi trong ứng dụng thực hành
+## 12. Observing Behavior in a Practice Application
 
-Sau khi đưa ví dụ vào một ứng dụng JPA đã cấu hình, có thể quan sát trực tiếp các điểm sau:
+After adding the example into a configured JPA application, you can directly observe the following:
 
-- Lấy `customerRepository` nhận được đối tượng gán được cho `CustomerRepository`.
-- Lấy `&customerRepository` nhận được `ObservedJpaRepositoryFactoryBean`.
-- Hai lần lấy sản phẩm của cùng bean trong cùng context trả về cùng tham chiếu.
-- `getObjectType()` của factory báo repository interface.
-- Metadata mô tả đúng domain `Customer` và kiểu ID `Long`.
-- Khi mức log phù hợp được bật, lời gọi repository đi qua advice đã đăng ký.
+- Fetching `customerRepository` yields an object assignable to `CustomerRepository`.
+- Fetching `&customerRepository` yields `ObservedJpaRepositoryFactoryBean`.
+- Fetching the product of the same bean twice in the same context returns the same reference.
+- The factory's `getObjectType()` reports the repository interface.
+- Metadata accurately describes domain `Customer` and ID type `Long`.
+- When an appropriate log level is enabled, repository calls pass through the registered advice.
 
-Đây là các quan sát của cơ chế tích hợp. Chúng chưa chứng minh toàn bộ truy vấn đúng, transaction đúng hay mọi đường dữ liệu được xử lý đầy đủ.
+These are observations of the integration mechanism. They do not yet prove all queries are right, transactions are right, or every data path is fully handled.
 
-Khi cần mở rộng tiếp, hãy bắt đầu từ yêu cầu cụ thể: thêm thao tác nghiệp vụ thì xem fragment; thay implementation nền thì xem base class; điều chỉnh cách tạo proxy thì xem factory customizer; thay cách tạo repository factory thì xem hook của factory bean thuộc store. Cách chọn này giữ cấu hình gần với trách nhiệm cần thay đổi và giúp đánh giá phạm vi ảnh hưởng trước khi áp dụng cho nhiều repository.
+When extending further, start from the concrete requirement: for adding business operations, look at fragments; for changing backing implementations, look at base classes; for adjusting proxy creation, look at factory customizers; for changing how the repository factory is built, look at the store factory bean's hook. This selection keeps configuration close to the responsibility being changed and helps evaluate blast radius before applying it to many repositories.

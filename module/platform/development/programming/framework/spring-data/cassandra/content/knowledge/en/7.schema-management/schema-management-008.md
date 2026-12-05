@@ -1,23 +1,23 @@
-# Schema agreement và thời điểm ứng dụng có thể dùng lược đồ mới
+# Schema Agreement and When an Application Can Use a New Schema
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Một câu lệnh `CREATE TABLE` hoặc `ALTER TABLE` trên Apache Cassandra có thể trả kết quả thành công trong khi việc lan truyền thông tin lược đồ đến các node khác vẫn đang tiếp diễn. Nếu ứng dụng Spring Data Cassandra bắt đầu đọc, ghi hoặc prepare câu lệnh dựa trên cấu trúc mới quá sớm, một số request có thể thất bại tùy node tiếp nhận và trạng thái metadata của driver.
+A `CREATE TABLE` or `ALTER TABLE` statement on Apache Cassandra can return a success response while schema information is still propagating to other nodes. If a Spring Data Cassandra application starts reading, writing, or preparing statements against the new structure too early, some requests may fail depending on which node handles them and the state of the driver's metadata.
 
-Bài học này thuộc phần **Quản lý lược đồ** của `SPRING_DATA_CASSANDRA`. Sau khi học, bạn có thể:
+This lesson belongs to the **Schema Management** section of `SPRING_DATA_CASSANDRA`. After completing it, you will be able to:
 
-- Giải thích **schema propagation**, **schema version** và **schema agreement** trong cụm Cassandra.
-- Phân biệt lệnh DDL đã được một node chấp nhận với việc các node đã thống nhất một phiên bản schema.
-- Xác định **khi nào ứng dụng có thể sử dụng lược đồ mới** dựa trên điều kiện kỹ thuật và khả năng tương thích, thay vì chỉ dựa vào một thông báo “DDL thành công”.
-- Lập quy trình triển khai thay đổi bảng CQL an toàn với Spring Data Cassandra, repository, `CassandraTemplate` và prepared statements.
-- Nhận biết các trường hợp **schema agreement không đủ**: node không sẵn sàng, driver metadata chưa cập nhật, chỉ mục đang xây dựng, dữ liệu cũ chưa backfill hoặc ứng dụng cũ chưa tương thích.
-- Chẩn đoán các lỗi thường gặp và thiết kế cách khôi phục khi migration không hoàn tất như mong đợi.
+- Explain **schema propagation**, **schema version**, and **schema agreement** in a Cassandra cluster.
+- Distinguish between a DDL statement accepted by one node and all nodes agreeing on a single schema version.
+- Determine **when an application can safely use a new schema** based on technical conditions and compatibility, rather than relying solely on a "DDL succeeded" message.
+- Establish a safe CQL table-change rollout workflow with Spring Data Cassandra, repositories, `CassandraTemplate`, and prepared statements.
+- Recognize cases where **schema agreement is insufficient**: unavailable nodes, stale driver metadata, indexes still building, unbackfilled legacy data, or incompatible old app versions.
+- Diagnose common errors and design recovery steps when a migration does not complete as expected.
 
-## 1. Vì sao Cassandra cần schema agreement?
+## 1. Why Does Cassandra Need Schema Agreement?
 
-Cassandra là cơ sở dữ liệu phân tán. Các node cùng nắm thông tin về keyspace, bảng, cột, kiểu dữ liệu và nhiều đối tượng schema khác. Khi một node xử lý thay đổi schema, hệ thống cần **lan truyền** thông tin đó để các node khác cập nhật nhận thức về cấu trúc dữ liệu.
+Cassandra is a distributed database. Nodes share knowledge about keyspaces, tables, columns, data types, and other schema objects. When one node processes a schema change, the system must **propagate** that information so other nodes update their view of the data structure.
 
-Ví dụ ứng dụng đang có bảng:
+Suppose an application already has the table:
 
 ```sql
 CREATE TABLE app_data.events_by_device_day (
@@ -30,77 +30,77 @@ CREATE TABLE app_data.events_by_device_day (
 ) WITH CLUSTERING ORDER BY (event_time DESC, event_id ASC);
 ```
 
-Ứng dụng muốn lưu thêm nguồn sinh sự kiện:
+The application wants to also store the event origin:
 
 ```sql
 ALTER TABLE app_data.events_by_device_day
 ADD source_system text;
 ```
 
-Giả sử node A xử lý lệnh trước. Trong một khoảng ngắn, các node có thể ở trạng thái:
+Suppose Node A processes the command first. Briefly, the nodes can be in this state:
 
 ```text
-Tại thời điểm t0:  các node cùng biết schema V1
+At time t0:  all nodes know schema V1
 
        Node A        Node B        Node C
          V1            V1            V1
 
-Tại thời điểm t1:  DDL được chấp nhận tại A;
-                   việc phổ biến schema đang diễn ra
+At time t1:  DDL accepted on A;
+             schema propagation is in progress
 
        Node A        Node B        Node C
          V2            V1            V1
 
-Tại thời điểm t2:  các node đang tham gia kiểm tra
-                   đã cùng ghi nhận phiên bản mới
+At time t2:  nodes within the check scope
+             have all recorded the new version
 
        Node A        Node B        Node C
          V2            V2            V2
 ```
 
-Sơ đồ mô tả **diễn tiến logic**, không phải cam kết mọi cụm luôn chuyển trạng thái đúng theo thứ tự hoặc trong cùng một khoảng thời gian. Trạng thái thực tế còn phụ thuộc phiên bản Cassandra, topology, kết nối giữa node và hoạt động của cụm.
+This diagram illustrates **logical progression**, not a guarantee that every cluster transitions in this exact order or timeframe. Actual behavior also depends on Cassandra version, topology, inter-node connectivity, and cluster activity.
 
-**Schema agreement** là trạng thái các node trong phạm vi kiểm tra đã đồng thuận về schema version. Vì vậy, mục tiêu của việc chờ schema agreement là giảm khả năng một request dùng cấu trúc mới bị chuyển đến node vẫn biết schema cũ.
+**Schema agreement** is the state where nodes within the check scope agree on the schema version. Thus, waiting for schema agreement reduces the chance that a request using the new structure hits a node that only knows the old schema.
 
-### Ba khái niệm cần phân biệt
+### Three Concepts to Distinguish
 
-| Khái niệm | Ý nghĩa | Điều chưa được bảo đảm |
+| Concept | Meaning | What Is Not Yet Guaranteed |
 | --- | --- | --- |
-| **DDL được thực thi** | Một node đã xử lý yêu cầu thay đổi schema, và client nhận được kết quả tương ứng. | Các node khác đã cập nhật schema. |
-| **Schema propagation** | Các node trao đổi và áp dụng thông tin thay đổi schema. | Mọi node đã ở cùng một phiên bản tại thời điểm kiểm tra bất kỳ. |
-| **Schema agreement** | Các node thuộc phạm vi kiểm tra báo cùng schema version. | Node đang offline đã được cập nhật; dữ liệu đã backfill; index đã xây xong; mọi phiên bản ứng dụng tương thích. |
+| **DDL executed** | One node processed the schema-change request, and the client received a response. | Other nodes have updated their schema. |
+| **Schema propagation** | Nodes exchange and apply schema change information. | All nodes are on the same version at any given check instant. |
+| **Schema agreement** | Nodes within the check scope report the same schema version. | Offline nodes are updated; data is backfilled; indexes finished building; all app versions are compatible. |
 
-Trong một cụm khỏe mạnh, agreement thường diễn ra khá nhanh. Tuy nhiên, quy trình phát hành cần **xử lý trường hợp chậm hoặc không đạt agreement**, thay vì mặc định nó luôn tức thời.
+In a healthy cluster, agreement usually happens quickly. Still, release pipelines must **handle slow or unreached agreement** rather than assuming it is always instantaneous.
 
-## 2. Schema version biểu thị điều gì?
+## 2. What Does Schema Version Represent?
 
-Mỗi node có thể báo một định danh **schema version** tương ứng với trạng thái schema mà node biết. Công cụ quản trị và driver so sánh các phiên bản này để nhận diện tình trạng đồng thuận.
+Each node can report a **schema version** identifier corresponding to the schema state it knows. Administrative tools and drivers compare these versions to detect consensus.
 
-Các điểm quan trọng:
+Key points:
 
-- Schema version mô tả **nhận thức về lược đồ**, không phải phiên bản Java entity, phiên bản release của service hoặc số thứ tự migration mà nhóm phát triển tự đặt.
-- Khi thay đổi schema diễn ra, các node có thể tạm thời báo các version khác nhau.
-- Khi các node trong phạm vi kiểm tra cùng báo một version, điều đó là tín hiệu mạnh rằng schema đã đồng bộ trong phạm vi ấy.
-- Schema agreement **không đồng nghĩa** với việc dữ liệu nghiệp vụ của mọi partition đã nhất quán hoặc mọi replica đã hoàn tất read repair, compaction, streaming hay backfill.
+- Schema version describes **schema awareness**, not your Java entity version, service release version, or team-assigned migration sequence number.
+- While a schema change is underway, nodes may temporarily report different versions.
+- When nodes in the check scope report the same version, it is a strong signal that the schema is synchronized within that scope.
+- Schema agreement **does not mean** business data across every partition is consistent or every replica has completed read repair, compaction, streaming, or backfill.
 
-### Schema agreement khác consistency level
+### Schema Agreement Differs from Consistency Level
 
-Hai khái niệm đều có từ “nhất quán” nhưng giải quyết vấn đề khác nhau.
+Both concepts involve "consistency," yet they solve different problems.
 
-| Tiêu chí | Schema agreement | Read/write consistency level |
+| Criterion | Schema Agreement | Read/Write Consistency Level |
 | --- | --- | --- |
-| **Đối tượng** | Metadata về cấu trúc keyspace, bảng, cột, kiểu. | Dữ liệu khi thực hiện một thao tác đọc/ghi. |
-| **Câu hỏi** | “Các node đã cùng hiểu lược đồ chưa?” | “Thao tác này cần bao nhiêu replica phản hồi?” |
-| **Ví dụ** | Node A/B/C cùng biết cột `source_system`. | Đọc/ghi ở `LOCAL_QUORUM` theo topology và replication phù hợp. |
-| **Không thay thế được** | Không bảo đảm tính đúng của dữ liệu nghiệp vụ. | Không làm node tự động hiểu một cột chưa được phổ biến trong schema. |
+| **Subject** | Metadata about keyspace, table, column, and type structures. | Data during a read or write operation. |
+| **Question** | "Do the nodes share the same understanding of the schema?" | "How many replicas must respond for this operation?" |
+| **Example** | Nodes A/B/C all know the `source_system` column. | Reading/writing at `LOCAL_QUORUM` matching topology and replication. |
+| **Not interchangeable** | Does not guarantee business data correctness. | Does not make a node understand a column not yet propagated in the schema. |
 
-Chọn `LOCAL_QUORUM` không tự giải quyết lỗi “unknown column” do node vẫn có schema cũ. Ngược lại, schema agreement không bảo đảm một lần đọc đạt yêu cầu tính nhất quán dữ liệu của nghiệp vụ.
+Choosing `LOCAL_QUORUM` will not resolve an "unknown column" error caused by a node holding an outdated schema. Conversely, schema agreement does not ensure a data read meets business data-consistency requirements.
 
-## 3. Điều gì có thể xảy ra nếu ứng dụng dùng schema mới quá sớm?
+## 3. What Can Happen If an Application Uses a New Schema Too Early?
 
-Tiếp tục ví dụ thêm cột `source_system`.
+Continuing the example of adding `source_system`.
 
-### 3.1. Ghi vào cột mới
+### 3.1. Writing to the New Column
 
 ```sql
 INSERT INTO app_data.events_by_device_day (
@@ -116,9 +116,9 @@ INSERT INTO app_data.events_by_device_day (
 );
 ```
 
-Nếu request được xử lý ở node chưa biết `source_system`, câu lệnh có thể bị từ chối do tham chiếu cột chưa tồn tại trong metadata mà node đó có.
+If the request is handled by a node that does not yet know `source_system`, the statement can be rejected for referencing a column absent from that node's metadata.
 
-### 3.2. Prepare câu lệnh trước thời điểm phù hợp
+### 3.2. Preparing Statements Before the Right Time
 
 ```sql
 SELECT event_time, event_id, source_system
@@ -127,81 +127,81 @@ WHERE device_id = 11111111-1111-4111-8111-111111111111
   AND event_day = '2026-11-25';
 ```
 
-Một prepared statement tham chiếu cột mới cần được prepare dựa trên schema biết cột đó. Nếu prepare trong giai đoạn các node chưa thống nhất, kết quả có thể khác nhau theo node tiếp nhận, và ứng dụng có thể phải prepare lại sau khi schema ổn định.
+A prepared statement referencing a new column must be prepared against a schema that knows that column. Preparing while nodes are out of sync can yield different results depending on the coordinator node, and the application may need to re-prepare once the schema stabilizes.
 
-### 3.3. Entity Java đã đổi nhưng bảng CQL chưa đổi
+### 3.3. Java Entity Changed Before the CQL Table
 
-Giả sử phiên bản service mới có thuộc tính:
+Suppose the new service version adds the property:
 
 ```java
 @Table("events_by_device_day")
 public class DeviceEvent {
-    // Trường khóa chính và các trường cũ được khai báo tại đây.
+    // Primary key fields and existing fields declared here.
 
     @Column("source_system")
     private String sourceSystem;
 }
 ```
 
-Annotation `@Column` giúp **CassandraMappingContext** xác định tên cột và **MappingCassandraConverter** chuyển đổi dữ liệu. Nhưng annotation **không bảo đảm bảng trên cụm đã tồn tại cột đó**. Nếu service phát hành trước migration, lệnh lưu entity có thể tạo CQL tham chiếu đến cột chưa tồn tại.
+The `@Column` annotation helps **`CassandraMappingContext`** determine the column name and **`MappingCassandraConverter`** convert data. However, the annotation **does not guarantee the column exists on the cluster's table**. If the service deploys before the migration, saving the entity can generate CQL referencing a non-existent column.
 
-Repository, `CassandraTemplate` và driver raw CQL đều phải tôn trọng schema thực của Cassandra; không có API Java nào biến một schema chưa sẵn sàng thành schema đã sẵn sàng.
+Repositories, `CassandraTemplate`, and raw driver CQL must all respect Cassandra's actual schema; no Java API turns an unready schema into a ready one.
 
-## 4. DDL thành công và schema agreement là hai mốc khác nhau
+## 4. DDL Success and Schema Agreement Are Two Distinct Milestones
 
-Khi triển khai migration, nên xem ít nhất hai mốc:
+When deploying a migration, track at least two milestones:
 
 ```mermaid
 flowchart TD
-    A["Bắt đầu thay đổi schema"] --> B["Thực thi DDL"]
-    B --> C{"DDL trả kết quả phù hợp?"}
-    C -- "Không / không rõ" --> D["Kiểm tra schema thực và trạng thái migration"]
-    C -- "Có" --> E["Chờ và kiểm tra schema agreement"]
-    E --> F{"Agreement đạt?"}
-    F -- "Chưa" --> G["Giữ tính năng mới chưa kích hoạt; kiểm tra node"]
+    A["Start schema change"] --> B["Execute DDL"]
+    B --> C{"DDL returned expected result?"}
+    C -- "No / unclear" --> D["Inspect actual schema and migration state"]
+    C -- "Yes" --> E["Wait for and check schema agreement"]
+    E --> F{"Agreement reached?"}
+    F -- "Not yet" --> G["Keep new feature inactive; check nodes"]
     G --> E
-    F -- "Có" --> H["Xác minh cấu trúc và khả năng tương thích"]
-    H --> I{"Đáp ứng điều kiện triển khai?"}
-    I -- "Có" --> J["Bật đường đọc/ghi dùng schema mới"]
-    I -- "Không" --> K["Giữ phiên bản ứng dụng tương thích và xử lý điều kiện thiếu"]
+    F -- "Yes" --> H["Verify structure and compatibility"]
+    H --> I{"Deployment conditions met?"}
+    I -- "Yes" --> J["Enable read/write path using new schema"]
+    I -- "No" --> K["Keep compatible app version and address missing conditions"]
 ```
 
-Sơ đồ là **quy trình phát hành mẫu**, không phải lời khuyên lặp truy vấn kiểm tra vô hạn. Trong thực tế cần đặt **deadline**, giới hạn số lần kiểm tra và quy tắc dừng/đánh dấu migration thất bại để người vận hành xử lý.
+This diagram is a **sample release flow**, not advice to poll endlessly. In practice, set a **deadline**, retry limits, and rules to halt/mark the migration failed for operator intervention.
 
-### DDL trả về thành công có thể đã chờ agreement chưa?
+### Does a Successful DDL Response Mean Agreement Was Already Awaited?
 
-Một số công cụ hoặc driver Cassandra có cơ chế chờ schema agreement **sau câu lệnh thay đổi schema**, theo cấu hình timeout của chúng. Vì vậy, đừng coi “DDL trả về thành công” là một tín hiệu có cùng ý nghĩa trong mọi công cụ và mọi cấu hình.
+Some Cassandra tools or drivers have a built-in wait for schema agreement **after a schema-changing statement**, governed by their configured timeouts. Therefore, never assume "DDL returned success" means the exact same thing across all tools and configurations.
 
-Khi lập quy trình tự động, cần xác minh:
+When building automated pipelines, verify:
 
-1. Công cụ thực thi migration có chờ schema agreement không?
-2. Khi hết thời gian chờ, nó trả **lỗi, cảnh báo hay kết quả thành công kèm trạng thái**?
-3. Phạm vi các node được xem xét là gì? Có node down hoặc không liên lạc được không?
-4. Nếu client timeout, thao tác DDL có thể đã được áp dụng một phần hoặc đã được xử lý rồi không?
+1. Does the migration runner wait for schema agreement?
+2. On timeout, does it return **an error, a warning, or success with a status flag**?
+3. Which nodes are included in the check? Are any nodes down or unreachable?
+4. If the client timed out, could the DDL have been partially applied or already completed?
 
-**Timeout không đủ để kết luận rằng DDL chắc chắn chưa chạy.** Trước khi thử lại, phải kiểm tra cấu trúc hiện tại và migration state. Một lệnh `CREATE TABLE IF NOT EXISTS` có thể giúp thao tác dễ thử lại hơn nhưng không xác nhận rằng bảng đã tồn tại **đúng toàn bộ schema mong muốn**.
+**A timeout is not enough to conclude that DDL definitely did not run.** Before retrying, inspect the actual schema and migration state. Using `CREATE TABLE IF NOT EXISTS` can make operations easier to retry, but does not confirm that an existing table matches **the entire desired schema**.
 
-## 5. Schema agreement được kiểm tra như thế nào?
+## 5. How Is Schema Agreement Checked?
 
-### 5.1. Quan sát ở cấp cụm
+### 5.1. Observing at the Cluster Level
 
-Trong môi trường vận hành Cassandra, có thể dùng công cụ quản trị phù hợp với phiên bản để xem các schema version mà các node biết. Chẳng hạn:
+In Cassandra operations, use version-appropriate administrative tools to inspect the schema versions known across nodes. For example:
 
 ```bash
 nodetool describecluster
 ```
 
-Kết quả thường chứa thông tin về **schema versions**. Nếu các node được báo cáo thành nhiều nhóm phiên bản khác nhau, cụm có thể đang ở giai đoạn lan truyền schema hoặc có vấn đề đồng bộ.
+The output typically includes **schema versions**. If nodes are split across multiple version groups, the cluster may be mid-propagation or experiencing synchronization issues.
 
-Có thể đối chiếu thêm trạng thái node, topology, các log liên quan đến schema và hệ thống giám sát. Không nên kết luận chỉ từ một lần chạy công cụ, vì thông tin quan sát có thể thay đổi trong quá trình lan truyền.
+Cross-check node status, topology, schema-related logs, and monitoring systems. Do not draw conclusions from a single tool invocation, since observed state can change while propagation is underway.
 
-**Lưu ý:** Cách trình bày output và những node được công cụ liệt kê phụ thuộc phiên bản Cassandra, trạng thái cluster và phạm vi quan sát. Một node đã down có thể không tham gia kiểm tra tại thời điểm đó.
+**Note:** Output formatting and which nodes are listed depend on Cassandra version, cluster state, and observation scope. A downed node may not participate in the check at that moment.
 
-### 5.2. Java Driver và CqlSession
+### 5.2. Java Driver and CqlSession
 
-Ở các phiên bản **DataStax/Apache Cassandra Java Driver 4.x** có API kiểm tra schema agreement, ứng dụng hoặc công cụ migration có thể kiểm tra qua `CqlSession`.
+In **DataStax/Apache Cassandra Java Driver 4.x** versions exposing a schema agreement API, applications or migration tools can check via `CqlSession`.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -217,70 +217,70 @@ public final class SchemaAgreementGate {
 }
 ```
 
-Khi sử dụng thực tế:
+In practical usage:
 
-- Xem API và hành vi timeout của **phiên bản driver đang dùng**.
-- Không gọi kiểm tra này trên mỗi request nghiệp vụ; chỉ dùng ở bước migration, readiness của thành phần cần schema mới hoặc vận hành theo nhu cầu.
-- Kết quả `true` phản ánh **phạm vi node mà driver có thể quan sát**, không tự chứng minh các node đang offline cũng đã nhận schema.
-- Kết quả `false` không chỉ ra nguyên nhân. Cần xem trạng thái các node, log và những DDL đang diễn ra.
+- Check the exact API and timeout behavior of **the driver version in use**.
+- Do not invoke this check on every business request; reserve it for migrations, readiness of schema-dependent components, or targeted operations.
+- Returning `true` reflects **the nodes observable by the driver**, and does not prove offline nodes have received the schema.
+- Returning `false` does not diagnose the root cause. Check node health, logs, and in-flight DDL.
 
-Đây là **một điều kiện cần trong quy trình an toàn**, chưa phải xác nhận đầy đủ rằng toàn bộ ứng dụng có thể dùng schema mới.
+This is a **necessary gate in a safe workflow**, not complete proof that the entire application can use the new schema.
 
-### 5.3. Kiểm tra đúng bảng và cột mới
+### 5.3. Verifying the Exact New Table and Columns
 
-Ngoài agreement, migration nên xác nhận schema cuối cùng thực sự có cấu trúc mà ứng dụng cần. Ví dụ, sau khi thêm `source_system`:
+Beyond agreement, migrations should verify that the final schema actually matches what the application requires. For example, after adding `source_system`:
 
-- Keyspace `app_data` tồn tại.
-- Bảng `events_by_device_day` tồn tại.
-- Cột `source_system` có kiểu `text`.
-- Khóa chính vẫn là `((device_id, event_day), event_time, event_id)`.
+- Keyspace `app_data` exists.
+- Table `events_by_device_day` exists.
+- Column `source_system` has type `text`.
+- Primary key remains `((device_id, event_day), event_time, event_id)`.
 
-Có thể truy vấn metadata schema hoặc dùng công cụ CQL để kiểm tra. **Chỉ kiểm tra tên cột tồn tại là chưa đủ** nếu migration có thể trùng tên nhưng sai kiểu, sai khóa hoặc sai cấu hình bảng.
+Query schema metadata or use CQL tools to verify. **Checking only that a column name exists is insufficient** if a migration could share a name with the wrong type, wrong key, or wrong table options.
 
-Metadata phía driver cũng có cơ chế cập nhật riêng; cần bảo đảm metadata ứng dụng đang dùng đã được refresh phù hợp. Nếu metadata driver vẫn cũ, ứng dụng có thể tiếp tục nhìn thấy mô tả schema trước migration dù cụm đã đạt agreement.
+Driver-side metadata also has its own refresh mechanism; ensure the application's metadata is updated appropriately. If driver metadata remains stale, the application may continue seeing the pre-migration schema even after the cluster reaches agreement.
 
-## 6. Khi nào ứng dụng thực sự được phép dùng schema mới?
+## 6. When Is the Application Actually Allowed to Use the New Schema?
 
-Nên áp dụng một nhóm **điều kiện sẵn sàng** thay vì chỉ một cờ “schema agreement = true”.
+Apply a set of **readiness conditions** rather than a single "schema agreement = true" flag.
 
-| Điều kiện | Cách xác minh | Nếu chưa đạt |
+| Condition | How to Verify | If Not Yet Met |
 | --- | --- | --- |
-| **1. DDL đã được áp dụng** | Migration tool ghi nhận trạng thái và kiểm tra schema thực. | Không kích hoạt mã dùng cấu trúc mới. |
-| **2. Agreement đạt ở phạm vi cần thiết** | Kiểm tra schema versions và trạng thái các node. | Giữ tính năng mới chưa bật, tìm nguyên nhân lan truyền chậm. |
-| **3. Metadata và truy vấn phía ứng dụng sẵn sàng** | Driver thấy bảng/cột; prepared statements cần thiết prepare thành công. | Refresh metadata/reprepare theo cơ chế driver. |
-| **4. Ứng dụng tương thích với dữ liệu hiện có** | Đọc hàng cũ, thử ghi hàng mới, kiểm tra null/default tại tầng nghiệp vụ. | Dùng logic tương thích hoặc backfill trước. |
-| **5. Phụ thuộc bổ sung hoàn tất** | Backfill, xây index, cấp quyền, rollout các service liên quan tùy thay đổi. | Chỉ bật phần tính năng đã đáp ứng điều kiện. |
+| **1. DDL applied** | Migration tool records status and verifies physical schema. | Do not activate code using the new structure. |
+| **2. Agreement reached in required scope** | Check schema versions and node status. | Keep new feature off; investigate slow propagation. |
+| **3. App-side metadata and queries ready** | Driver sees table/columns; required prepared statements prepare cleanly. | Refresh metadata / re-prepare per driver mechanism. |
+| **4. App compatible with existing data** | Read old rows, test writing new rows, verify null/default handling in business logic. | Use compatible logic or backfill first. |
+| **5. Additional dependencies complete** | Backfill, index build, permissions, and related service rollouts as needed. | Enable only the feature slices whose conditions are satisfied. |
 
-Ví dụ cột `source_system text` mới có thể tồn tại trên toàn cụm, nhưng những hàng được ghi **trước khi tạo cột** sẽ không tự nhiên có giá trị nguồn. Nếu ứng dụng yêu cầu mọi event đều có `source_system`, agreement **không thực hiện backfill** thay ứng dụng. Bạn cần quy tắc diễn giải `null`, cơ chế điền dữ liệu hoặc trì hoãn tính năng phụ thuộc.
+For example, the new `source_system text` column may exist cluster-wide, yet rows written **before the column was added** will not magically carry a source value. If the application requires every event to have `source_system`, agreement **does not perform backfill** for you. You need rules for interpreting `null`, a backfill mechanism, or delaying the dependent feature.
 
-### Điều kiện khác nhau theo loại thay đổi
+### Conditions Vary by Type of Change
 
-| Thay đổi schema | Khi nào an toàn để phần mã mới bắt đầu dùng? |
+| Schema Change | When Is It Safe for New Code to Start Using It? |
 | --- | --- |
-| **Thêm regular column tùy chọn** | Sau khi schema đã được xác nhận ở phạm vi vận hành, ứng dụng/driver nhận metadata mới và mã xử lý được `null` trên hàng cũ. |
-| **Tạo bảng mới** | Sau agreement, xác nhận bảng và quyền truy cập tồn tại; mã mới có thể chuẩn bị/truy vấn theo partition key của bảng. |
-| **Thêm index hoặc cơ chế tìm kiếm** | Cần xét thêm trạng thái build/availability của index và kiểm thử truy vấn; agreement đơn thuần không chứng minh dữ liệu đã được index đầy đủ. |
-| **Đổi mô hình partition key** | Thông thường cần bảng mới, ghi song song/backfill, chuyển truy vấn có kiểm soát; không thể chỉ sửa entity annotation. |
-| **Xóa cột hoặc bảng** | Chỉ sau khi tất cả ứng dụng liên quan ngừng sử dụng và hoàn tất kế hoạch tương thích/di chuyển. |
+| **Add optional regular column** | Once the schema is verified operationally, app/driver receives updated metadata, and code handles `null` on legacy rows. |
+| **Create new table** | After agreement, verifying table and permissions exist; new code can prepare/query by the table's partition key. |
+| **Add index or search mechanism** | Must also check index build/availability status and test queries; agreement alone does not prove existing data is fully indexed. |
+| **Change partition key model** | Usually requires a new table, dual-write/backfill, and controlled query cutover; cannot just edit entity annotations. |
+| **Drop column or table** | Only after all related apps stop using it and compatibility/migration plans are complete. |
 
-**Nguyên tắc:** Thời điểm **schema mới được nhận biết** và thời điểm **tính năng nghiệp vụ mới an toàn để bật** có thể khác nhau.
+**Principle:** When **the new schema becomes visible** and when **the new business feature is safe to enable** may be two different moments.
 
-## 7. Quy trình expand–migrate–contract cho ứng dụng Spring Data Cassandra
+## 7. Expand–Migrate–Contract Workflow for Spring Data Cassandra Applications
 
-Giả sử phiên bản hiện tại của một service ghi bảng `events_by_device_day`, còn phiên bản mới muốn thêm `source_system`.
+Suppose the current service version writes to `events_by_device_day`, and the new version wants to add `source_system`.
 
-### Giai đoạn A — Expand: thay đổi schema theo hướng tương thích
+### Phase A — Expand: Compatible Schema Change
 
-1. Tạo migration có phiên bản và lịch sử chạy riêng; quản lý DDL tập trung, tránh nhiều instance cùng tự ý ALTER bảng.
-2. Thực thi `ALTER TABLE app_data.events_by_device_day ADD source_system text;`.
-3. Chờ/check schema agreement trong thời hạn xác định; kiểm tra schema thực và các node quan trọng.
-4. Nếu có lỗi/timeout, ghi trạng thái và kiểm tra trước khi tiếp tục, không tự phát hành mã mới mù quáng.
+1. Create a versioned migration with its own execution history; centralize DDL management so multiple instances do not `ALTER` the table concurrently.
+2. Execute `ALTER TABLE app_data.events_by_device_day ADD source_system text;`.
+3. Wait for/check schema agreement within a bounded timeout; verify the actual schema and key nodes.
+4. On error or timeout, record state and investigate before proceeding—never blindly deploy new code.
 
-Thêm regular column tùy chọn thường là thay đổi phù hợp để **phiên bản ứng dụng cũ tiếp tục hoạt động**, miễn là ứng dụng cũ không phụ thuộc vào giả định schema cố định mà thay đổi này phá vỡ.
+Adding an optional regular column is typically compatible so **older application versions keep running**, provided old code does not rely on fixed-schema assumptions broken by the addition.
 
-### Giai đoạn B — Deploy: phát hành mã hiểu schema mới
+### Phase B — Deploy: Release Code Understanding the New Schema
 
-Sau khi schema sẵn sàng, triển khai version mới:
+Once the schema is ready, deploy the new version:
 
 ```java
 @Table("events_by_device_day")
@@ -292,92 +292,92 @@ public class DeviceEvent {
     private String eventType;
 
     @Column("source_system")
-    private String sourceSystem; // Có thể null với dữ liệu cũ.
+    private String sourceSystem; // May be null for legacy data.
 
-    // Constructor và getter/setter theo quy ước dự án.
+    // Constructors and getters/setters per project conventions.
 }
 ```
 
-Phải đảm bảo `DeviceEventKey` ánh xạ đúng khóa của bảng. Trường `sourceSystem` là **regular column**, không thay partition key.
+Ensure `DeviceEventKey` maps the table's exact key. `sourceSystem` is a **regular column** and does not alter the partition key.
 
-Khi một phần service cũ và mới cùng chạy, các service cũ có thể không ghi `source_system`; cần xác định việc thiếu giá trị này là hợp lệ trong giai đoạn chuyển tiếp. Đừng buộc một thuộc tính trở thành bắt buộc ở tầng nghiệp vụ khi dữ liệu cũ và instance cũ chưa đáp ứng.
+When old and new service instances run side by side, old instances will not write `source_system`; treat its absence as valid during the transition window. Do not enforce the attribute as mandatory at the business layer while old data and old instances lack it.
 
-### Giai đoạn C — Migrate data: backfill nếu cần
+### Phase C — Migrate Data: Backfill If Needed
 
-Nếu nghiệp vụ yêu cầu trường mới có giá trị trên dữ liệu lịch sử:
+If business logic requires historical data to carry values for the new field:
 
-1. Xác định nguồn để suy ra `source_system` cho event cũ.
-2. Thiết kế tác vụ backfill có thể tiếp tục/retry, đọc theo partition và paging phù hợp.
-3. Giới hạn tốc độ để không làm quá tải cụm; ghi vào đúng primary key hiện tại.
-4. Đếm và đối soát những hàng chưa có dữ liệu, xét tác động TTL và dữ liệu đang thay đổi.
+1. Identify the source for deriving `source_system` on older events.
+2. Design a resumable/retryable backfill job reading by partition with proper paging.
+3. Rate-limit writes to avoid overloading the cluster; write to the exact existing primary keys.
+4. Count and reconcile rows still lacking values, accounting for TTL effects and concurrent updates.
 
-Backfill có thể kéo dài nhiều giờ hoặc nhiều ngày tùy lượng dữ liệu. Không nên giữ một tiến trình khởi động HTTP service trong trạng thái chờ toàn bộ backfill nếu kiến trúc triển khai không yêu cầu như vậy; thường nên tách job dữ liệu khỏi rollout ứng dụng.
+Backfilling can take hours or days depending on data volume. Do not block an HTTP service startup process waiting for an entire backfill unless your architecture specifically requires it; keep data jobs decoupled from application rollouts.
 
-### Giai đoạn D — Enable: bật tính năng sử dụng trường mới
+### Phase D — Enable: Turn On Features Using the New Field
 
-Khi schema, app và dữ liệu đã đáp ứng điều kiện, bật phần tính năng phụ thuộc `source_system`. Có thể dùng feature flag hoặc release có kiểm soát.
+Once schema, app, and data satisfy all conditions, enable features depending on `source_system`. Use feature flags or controlled rollouts.
 
-Nếu chỉ thêm **cột hiển thị tùy chọn**, việc bật tính năng có thể diễn ra sớm hơn; nếu cần báo cáo chính xác trên **toàn bộ dữ liệu**, phải xét kết quả backfill/đối soát.
+If adding only an **optional display column**, feature activation can happen earlier; if accurate reporting across **all historical data** is required, wait for backfill and reconciliation results.
 
-### Giai đoạn E — Contract: loại bỏ cấu trúc cũ khi đã chắc chắn
+### Phase E — Contract: Remove Old Structures Only When Certain
 
-Trong những migration cần chuyển sang bảng mới, chỉ xóa bảng/cột cũ khi:
+In migrations moving to a new table, drop old tables/columns only when:
 
-- Mọi service liên quan đã đọc/ghi theo mô hình mới.
-- Dữ liệu đã được backfill, đối soát và có phương án khôi phục rõ ràng.
-- Không còn luồng nền, report, job hoặc consumer nào dùng schema cũ.
+- Every relevant service reads and writes using the new model.
+- Data has been backfilled, reconciled, and covered by a clear recovery plan.
+- No background job, report, batch pipeline, or external consumer still uses the old schema.
 
-**Xóa cột/bảng là thay đổi khó đảo ngược ở cấp dữ liệu.** Cần thời điểm thực hiện riêng, không gộp với lần phát hành đầu tiên dùng schema mới.
+**Dropping columns or tables is hard to reverse at the data layer.** Schedule it as a separate step, never bundled with the first release using the new schema.
 
-## 8. Câu chuyện lỗi thực tế: startup chạy nhanh hơn migration
+## 8. Real-World Failure Story: Startup Outruns Migration
 
-Một hệ thống triển khai nhiều replica Spring Boot cùng lúc:
+A system deploys multiple Spring Boot replicas simultaneously:
 
 ```text
-08:00  Migration pod gửi ALTER TABLE ADD source_system
-08:00  Pod ứng dụng A khởi động, chuẩn bị query có source_system
-08:00  Một node Cassandra vẫn đang dùng schema cũ
-08:01  Prepared statement trên đường truy cập đó thất bại
-08:01  Migration nhận diện cụm đã đạt agreement
-08:02  Pod B chạy lại query thành công
+08:00  Migration pod sends ALTER TABLE ADD source_system
+08:00  App pod A starts up, preparing a query with source_system
+08:00  A Cassandra node is still on the old schema
+08:01  Prepared statement on that access path fails
+08:01  Migration detects the cluster reached agreement
+08:02  Pod B retries the query and succeeds
 ```
 
-Các thời điểm trên chỉ là ví dụ. Cơ chế lỗi có thể thay đổi theo driver, topology và cách load balancing.
+These timestamps are illustrative only. Failure mechanics vary by driver, topology, and load-balancing behavior.
 
-### Vì sao lỗi này không nên sửa bằng retry vô hạn?
+### Why Shouldn't This Error Be Fixed with Infinite Retries?
 
-Retry ngắn có thể hữu ích cho lỗi tạm thời **nếu thao tác có tính an toàn khi lặp lại**, nhưng không giải quyết nguyên nhân:
+Short retries can help transient failures **if the operation is idempotent**, yet retries do not fix root causes:
 
-- DDL chưa được áp dụng.
-- Cụm chưa đồng thuận.
-- Driver vẫn dùng metadata hoặc prepared statement chưa phù hợp.
-- Schema mới không đúng như mong đợi.
+- DDL has not been applied yet.
+- The cluster has not reached consensus.
+- The driver still holds stale metadata or prepared statements.
+- The new schema does not match expectations.
 
-Nếu cố retry cho mọi request, ứng dụng có thể gây bão truy vấn, che giấu sự cố migration và làm người dùng nhận timeout thất thường.
+Retrying every request aggressively can trigger a query storm, mask migration failures, and inflict erratic timeouts on users.
 
-### Phương án triển khai đáng tin cậy
+### Reliable Deployment Pattern
 
-Tách rõ trách nhiệm:
+Separate responsibilities cleanly:
 
 ```mermaid
 flowchart LR
-    M["Migration job duy nhất"] --> S["DDL + schema verification"]
-    S --> G["Cổng sẵn sàng schema"]
-    G --> D["Triển khai application mới"]
-    D --> F["Bật tính năng qua rollout/flag"]
+    M["Single migration job"] --> S["DDL + schema verification"]
+    S --> G["Schema readiness gate"]
+    G --> D["Deploy new application"]
+    D --> F["Enable feature via rollout/flag"]
 ```
 
-Một **schema gate** có thể là bước của pipeline phát hành hoặc điều kiện khởi động ứng dụng cần cấu trúc mới. Cổng chỉ cho đi tiếp khi DDL đã được xác minh và các điều kiện tương thích cần thiết đã đáp ứng. Nếu timeout, dừng phát hành phần tính năng mới và yêu cầu xử lý nguyên nhân.
+A **schema gate** can be a pipeline stage or a startup precondition for applications needing the new structure. The gate passes only after DDL is verified and required compatibility checks succeed. On timeout, halt the new feature rollout and require root-cause investigation.
 
-Không cần bắt mọi HTTP request của hệ thống chạy `checkSchemaAgreement()`. Đây là một **hàng rào ở ranh giới triển khai**, không phải một phần của logic truy vấn nghiệp vụ.
+There is no need to make every HTTP request call `checkSchemaAgreement()`. This is a **deployment-boundary guardrail**, not part of per-request business logic.
 
-## 9. Tác động đến Spring Boot, repository và CassandraTemplate
+## 9. Impact on Spring Boot, Repositories, and CassandraTemplate
 
-### 9.1. Không để mỗi instance tự cạnh tranh migration
+### 9.1. Prevent Instances from Competing on Migrations
 
-Spring Data Cassandra có những cơ chế cấu hình schema action tùy phiên bản, và Spring Boot có thể tích hợp tự động. Với hệ thống sản xuất nhiều instance, nên **quản lý DDL bằng migration job hoặc quy trình phát hành có điều phối**, thay vì để từng instance tự tạo/sửa/xóa bảng lúc startup.
+Spring Data Cassandra provides schema-action options depending on version, and Spring Boot integrates them automatically. For multi-instance production systems, **manage DDL via a migration job or coordinated release workflow**, rather than having every instance create/alter/drop tables at startup.
 
-Với cấu hình Spring Boot có hỗ trợ thuộc tính tương ứng, phương án không tự thực thi schema action được thể hiện như sau:
+In Spring Boot setups supporting the property, disabling automatic schema actions looks like:
 
 ```yaml
 spring:
@@ -388,125 +388,125 @@ spring:
     schema-action: none
 ```
 
-Đây là **ví dụ cấu hình định hướng**. Kiểm tra tên property, tập giá trị hỗ trợ và hành vi thực tế theo **phiên bản Spring Boot/Spring Data Cassandra** đang dùng. Hostname, datacenter và keyspace phải thay bằng thông tin cụm thực; authentication/TLS không được thể hiện trong đoạn này.
+This is a **directional configuration example**. Verify property names, supported values, and actual behavior for your **Spring Boot / Spring Data Cassandra version**. Replace hostnames, datacenter, and keyspace with real cluster details; authentication/TLS settings are omitted here.
 
-### 9.2. Entity mapping cần thống nhất với schema thật
+### 9.2. Entity Mappings Must Align with the Physical Schema
 
-`CassandraMappingContext` hiểu `@Table`, `@Column`, `@PrimaryKey` và các annotation khác. `MappingCassandraConverter` đọc/ghi dữ liệu dựa trên metadata ấy.
+`CassandraMappingContext` interprets `@Table`, `@Column`, `@PrimaryKey`, and related annotations. `MappingCassandraConverter` reads and writes data based on that metadata.
 
-Nếu application đã khai báo cột mới nhưng cluster chưa áp dụng schema, việc Spring tạo mapping bean thành công **không chứng minh** các câu CQL dùng cột mới sẽ thành công. Đặc biệt, cấu hình mặc định và tính năng validate schema (nếu có) của từng phiên bản không thể thay thế toàn bộ bước chờ schema propagation và xác minh migration.
+If the application declares a new column before the cluster applies the schema, Spring building mapping beans successfully **does not prove** CQL queries referencing that column will succeed. In particular, default configurations and any version-specific schema validation features cannot replace waiting for schema propagation and verifying migrations.
 
-### 9.3. Prepared statements và metadata sau DDL
+### 9.3. Prepared Statements and Metadata After DDL
 
-Prepared statements được tạo trong bối cảnh schema mà driver/node biết tại thời điểm prepare. Sau khi schema thay đổi, driver có cơ chế theo dõi topology/schema và có thể thực hiện chuẩn bị lại theo điều kiện cụ thể.
+Prepared statements are created within the schema context known to the driver/node at prepare time. After schema changes, the driver tracks topology/schema events and may re-prepare under specific conditions.
 
-Đối với thay đổi ảnh hưởng câu CQL đang chạy:
+For changes affecting live CQL queries:
 
-- Đặt schema migration **trước** thời điểm mới deploy mã tham chiếu đến cột/bảng mới.
-- Chỉ prepare query mới sau khi cấu trúc cần dùng đã sẵn sàng ở cụm và metadata được cập nhật phù hợp.
-- Đối với lỗi phát sinh sau DDL, kiểm tra metadata/prepared statements của driver, không mặc định quy mọi lỗi về converter.
-- Giám sát lỗi `InvalidQueryException`, lỗi prepare, timeout và tình trạng retry tăng bất thường.
+- Schedule schema migrations **before** deploying code that references new columns or tables.
+- Prepare new queries only after the required structures are ready on the cluster and metadata has updated.
+- For errors right after DDL, inspect driver metadata and prepared statements instead of blaming converters by default.
+- Monitor `InvalidQueryException`, prepare errors, timeouts, and abnormal retry spikes.
 
-Tùy kiểu thay đổi, có thể cần khởi tạo lại những đường truy cập hoặc cache statement của ứng dụng có giả định schema cũ; thực hiện theo hướng dẫn của phiên bản driver thay vì tự động đóng/mở `CqlSession` trên mỗi lỗi.
+Depending on the change, you may need to reinitialize application access paths or cached statements built on old schema assumptions; follow your driver version's guidance rather than blindly closing and reopening `CqlSession` on every error.
 
-### 9.4. Khi CassandraTemplate chạy query hợp lệ nhưng vẫn chậm
+### 9.4. When CassandraTemplate Runs Valid Queries Yet Remains Slow
 
-Agreement chỉ nói về **schema**, không bảo đảm thiết kế partition key, clustering columns, paging hay consistency phù hợp với workload.
+Agreement speaks only to **schema**; it does not guarantee that partition keys, clustering columns, paging, or consistency match the workload.
 
-Sau migration tạo bảng mới, hãy kiểm tra:
+After migrating a new table, check:
 
-- Query định vị partition bằng những cột khóa nào.
-- Có dùng `ALLOW FILTERING` để che một truy vấn chưa phù hợp không.
-- Kích thước partition, mức phân bố tải và nguy cơ hot partition.
-- Page size, timeout và consistency level có phù hợp không.
-- Bảng mới đã chứa đủ dữ liệu để kết quả có ý nghĩa nghiệp vụ chưa.
+- Which key columns queries use to locate partitions.
+- Whether `ALLOW FILTERING` is hiding an unsuited query.
+- Partition sizes, load distribution, and hot-partition risk.
+- Whether page size, timeouts, and consistency levels fit.
+- Whether the new table holds enough data for results to be meaningful.
 
-Schema đã “ready” mà query vẫn chậm là một **bài toán mô hình dữ liệu/hiệu năng khác**, cần điều tra riêng.
+A schema that is "ready" while queries remain slow is a **separate data-modeling or performance problem** requiring dedicated investigation.
 
-## 10. Điều kiện kiểm tra trong cụm nhiều datacenter hoặc có node down
+## 10. Checks in Multi-Datacenter Clusters or When a Node Is Down
 
-Giả sử cụm có hai datacenter, mỗi datacenter nhiều node, và một node đang down đúng lúc migration chạy.
+Suppose a cluster spans two datacenters, each with multiple nodes, and one node is down during a migration.
 
-Ngay cả khi các node còn sống báo cùng schema version, việc node down chưa cập nhật là một **rủi ro vận hành** cần ghi nhận. Khi node đó quay lại, cụm cần xử lý trạng thái schema của nó; ứng dụng không nên tùy tiện coi một phép kiểm tra agreement ở phạm vi hạn chế là bảo đảm tuyệt đối cho tất cả node được phép nhận traffic.
+Even if all live nodes report the same schema version, the downed node remaining outdated is an **operational risk** to record. When that node rejoins, the cluster must reconcile its schema state; applications must never treat a limited-scope agreement check as an absolute guarantee that every node is safe to serve traffic.
 
-Quy trình triển khai nên xác định rõ:
+Deployment procedures should define clearly:
 
-1. **Phạm vi node/dc phải sẵn sàng** trước khi bật đường truy cập mới.
-2. **Điều kiện cluster health**: node cần thiết có up, có đang decommission/replace hay đang gặp lỗi liên lạc không.
-3. **Thời hạn chờ** và cách xử lý khi chưa đạt agreement.
-4. **Cách đưa node quay lại cụm** mà không gây tình trạng dùng schema cũ trên đường truy cập mới.
-5. **Cách xác minh các instance ứng dụng/driver** đã cập nhật metadata và các truy vấn quan trọng có thể prepare/thực thi.
+1. **Required node/DC readiness scope** before enabling new access paths.
+2. **Cluster health criteria**: whether required nodes are up, decommissioning/replacing, or experiencing gossip/network issues.
+3. **Wait timeouts** and fallback actions if agreement is not reached.
+4. **How returning nodes rejoin** without serving stale schemas on new access paths.
+5. **How app/driver instances verify** metadata refresh and that key queries prepare/execute cleanly.
 
-Một migration có thể chạy thành công trên datacenter hiện tại nhưng những dịch vụ ở datacenter khác chưa được chuyển sang schema mới. Kế hoạch release cần tính đến phạm vi rollout thực tế, không suy luận từ một lệnh kiểm tra tại một pod duy nhất.
+A migration may succeed in the current datacenter while services in another datacenter have not yet switched to the new schema. Release plans must reflect the full rollout scope rather than inferring readiness from a single pod check.
 
-## 11. Troubleshooting khi schema agreement chậm hoặc không đạt
+## 11. Troubleshooting Slow or Unreached Schema Agreement
 
-| Hiện tượng | Khả năng cần điều tra | Hướng xử lý |
+| Symptom | Likely Cause to Investigate | Action |
 | --- | --- | --- |
-| Sau `ALTER TABLE`, các node báo nhiều schema version | Lan truyền schema chưa hoàn tất hoặc có node khó liên lạc. | Kiểm tra topology, node health, logs, công cụ schema version; chờ trong giới hạn và xử lý nguyên nhân. |
-| DDL bị client timeout | Lệnh có thể đã được xử lý nhưng phản hồi/chờ agreement quá thời hạn. | Đọc schema thực và trạng thái migration trước khi retry; không mặc định DDL chưa chạy. |
-| Driver đọc được dữ liệu cũ nhưng query cột mới báo lỗi | Node hoặc metadata/prepared statement chưa sẵn sàng, hoặc DDL không được áp dụng đúng. | Kiểm tra schema ở cụm, agreement, driver metadata và câu CQL thực thi. |
-| Repository startup thành công nhưng save entity lỗi | Mapping Java đã đổi, schema thực chưa có cột hoặc kiểu không tương thích. | Đối chiếu `@Column`/`@PrimaryKey` với schema và thứ tự rollout. |
-| Migration tạo bảng nhưng truy vấn trả dữ liệu rỗng | Bảng mới chưa được backfill hoặc đường ghi vẫn dùng bảng cũ. | Kiểm tra dual-write/backfill và điều kiện feature rollout. |
-| Index mới tồn tại nhưng kết quả/hiệu năng chưa đạt kỳ vọng | Index/build chưa sẵn sàng hoặc truy vấn không phù hợp với index. | Kiểm tra trạng thái index theo phiên bản và workload; không dùng agreement làm thước đo duy nhất. |
-| Cụm vừa thay schema vừa có node down | Phạm vi agreement có thể không bao gồm node down. | Đặt điều kiện health, giám sát node quay lại và xác minh schema trước khi nhận traffic. |
+| After `ALTER TABLE`, nodes report multiple schema versions | Schema propagation incomplete or a node is hard to reach. | Inspect topology, node health, logs, and schema version tools; wait within bounds and resolve root cause. |
+| DDL hits client timeout | Statement may have succeeded while response or agreement wait timed out. | Inspect actual schema and migration state before retrying; never assume DDL did not run. |
+| Driver reads old data, but querying new column errors | Node, metadata, or prepared statement not ready, or DDL was not applied properly. | Inspect cluster schema, agreement, driver metadata, and executed CQL. |
+| Repository starts up cleanly, yet saving entities fails | Java mapping changed while physical schema lacks column or has incompatible type. | Compare `@Column`/`@PrimaryKey` with schema and rollout order. |
+| Migration created table, yet queries return empty | New table not backfilled or write path still targets old table. | Check dual-write/backfill status and feature rollout gates. |
+| New index exists, yet results/performance miss expectations | Index build not ready or query unsuitable for index. | Check version-specific index status and workload; do not use agreement as the sole metric. |
+| Schema changed while a node was down | Agreement check may have excluded the downed node. | Set health gates, monitor node recovery, and verify schema before taking traffic. |
 
-### Khi thấy một node “lệch schema”
+### When a Node Appears "Out of Schema Sync"
 
-Không nên ngay lập tức xóa dữ liệu cục bộ, restart hàng loạt node hoặc tự ý sửa các bảng hệ thống để buộc schema khớp. Hãy kiểm tra logs, version, trạng thái mạng/topology và quy trình migration. Nếu cần can thiệp vận hành, sử dụng quy trình và công cụ dành cho phiên bản Cassandra đang triển khai.
+Do not immediately wipe local data, mass-restart nodes, or manually edit system tables to force schemas to match. Inspect logs, versions, network/topology state, and migration history. When operational intervention is necessary, follow procedures and tools documented for your deployed Cassandra version.
 
-### Khi client nhận lỗi nhưng DDL có thể đã áp dụng
+### When the Client Receives an Error, Yet DDL May Have Applied
 
-Hãy thực hiện theo thứ tự:
+Follow this sequence:
 
-1. Tạm ngừng triển khai mã mới phụ thuộc vào schema vừa thay đổi.
-2. Kiểm tra keyspace/bảng/cột thực tế và trạng thái migration đã ghi nhận.
-3. Kiểm tra agreement, node health và logs.
-4. Nếu schema đã đúng, đánh dấu/tiếp tục quy trình theo công cụ migration, không phát lại DDL không cần thiết.
-5. Nếu schema chưa đúng hoặc chỉ ở trạng thái trung gian, xác định bước xử lý an toàn theo hướng dẫn của phiên bản và kế hoạch migration.
-6. Kiểm tra truy vấn mới trên đường truy cập thực, sau đó mới bật tính năng.
+1. Pause rollout of new code depending on the changed schema.
+2. Inspect actual keyspaces/tables/columns and recorded migration status.
+3. Check agreement, node health, and logs.
+4. If the schema is already correct, update/resume migration state via your migration tool without re-issuing unnecessary DDL.
+5. If the schema is incomplete or in an intermediate state, determine a safe remediation step per your Cassandra version docs and migration plan.
+6. Test new queries on real access paths before enabling the feature.
 
-Điều quan trọng là **xác minh trạng thái hiện tại**. Kết quả timeout của client không đủ để xác định hệ thống đã hoặc chưa thay đổi.
+What matters most is **verifying current state**. A client timeout alone is never enough to know whether the system changed or not.
 
-## 12. Bảng quyết định triển khai nhanh
+## 12. Quick Deployment Decision Table
 
-Giả sử tính năng mới cần cột `source_system`:
+Suppose a new feature requires the `source_system` column:
 
-| Tình trạng | Có nên bật ghi/đọc cột mới? | Lý do |
+| State | Enable Reading/Writing the New Column? | Reason |
 | --- | --- | --- |
-| Chưa chạy migration | **Chưa** | Cột chưa có trong schema. |
-| DDL vừa chạy, agreement chưa xác nhận | **Chưa** | Một số node có thể vẫn thấy schema cũ. |
-| Agreement đạt, nhưng driver vẫn chưa thấy cột | **Chưa** | Metadata/prepared statements chưa ở trạng thái phù hợp. |
-| Schema đúng, driver sẵn sàng, mã xử lý được giá trị thiếu | **Có thể** | Các điều kiện kỹ thuật cho cột tùy chọn đã đáp ứng; tiếp tục theo kế hoạch rollout. |
-| Schema đúng nhưng tính năng cần cột trên tất cả dữ liệu lịch sử | **Tùy kết quả backfill** | Agreement không tạo giá trị cho hàng cũ. |
-| Schema đúng nhưng index cần thiết chưa sẵn sàng | **Chưa bật truy vấn phụ thuộc index** | Index readiness là điều kiện bổ sung. |
+| Migration not yet run | **No** | Column does not exist in schema yet. |
+| DDL just ran, agreement unconfirmed | **No** | Some nodes may still see the old schema. |
+| Agreement reached, driver still does not see column | **No** | Metadata/prepared statements not yet in ready state. |
+| Schema valid, driver ready, code handles missing values | **Yes** | Technical conditions for an optional column are met; proceed per rollout plan. |
+| Schema valid, but feature needs column across all historical data | **Depends on backfill** | Agreement does not populate values on legacy rows. |
+| Schema valid, but required index is not ready | **Do not enable index-dependent queries** | Index readiness is an additional gate. |
 
-Với hệ thống nhiều service, trạng thái “Có thể” còn phụ thuộc service nào đã triển khai và phiên bản cũ có tương thích với ghi/đọc mới hay không.
+In multi-service systems, "Yes" also depends on which services have deployed and whether older versions remain compatible with new reads/writes.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-**Câu 1.** Một migration chạy `ALTER TABLE ADD source_system` và câu lệnh trả thành công. Có thể lập tức triển khai repository dùng cột đó không?
+**Question 1.** A migration executes `ALTER TABLE ADD source_system` and the statement returns success. Can you immediately deploy repositories using that column?
 
-**Trả lời:** Chưa thể kết luận. Cần xác minh quy trình/công cụ đã chờ schema agreement như thế nào, kiểm tra schema thực và trạng thái driver, rồi đánh giá ứng dụng có tương thích với dữ liệu cũ không.
+**Answer:** Not conclusively yet. Verify how the tool/workflow waited for schema agreement, inspect the actual schema and driver state, and evaluate whether the application is compatible with existing rows.
 
-**Câu 2.** Schema agreement đã đạt. Tại sao trường `sourceSystem` trong entity có thể vẫn là `null`?
+**Question 2.** Schema agreement has been reached. Why can `sourceSystem` on the entity still be `null`?
 
-**Trả lời:** Cassandra không tự bổ sung giá trị vào các hàng lịch sử khi thêm regular column. Hàng chưa được ghi trường mới sẽ không có giá trị này; cần quy tắc đọc `null` hoặc backfill.
+**Answer:** Cassandra does not automatically populate historical rows when adding a regular column. Rows not yet written with the new field lack a value; you need `null`-handling rules or a backfill.
 
-**Câu 3.** Tăng consistency level của query lên `LOCAL_QUORUM` có giúp các node đang khác schema version thống nhất ngay không?
+**Question 3.** Does raising query consistency level to `LOCAL_QUORUM` immediately force nodes on different schema versions to agree?
 
-**Trả lời:** Không. Consistency level điều chỉnh số replica phản hồi khi đọc/ghi dữ liệu; schema propagation/agreement là quá trình quản lý metadata riêng.
+**Answer:** No. Consistency level controls how many replicas respond during data reads/writes; schema propagation and agreement are a separate metadata management process.
 
-**Câu 4.** Nếu migration cần đổi partition key của bảng `events_by_device_day`, chỉ đổi `@PrimaryKeyColumn` trong entity có đủ không?
+**Question 4.** If a migration needs to change the partition key of `events_by_device_day`, is editing `@PrimaryKeyColumn` in the entity enough?
 
-**Trả lời:** Không. Partition key là đặc tính của schema CQL và cách đặt dữ liệu. Thường phải thiết kế bảng mới, triển khai đường ghi/đọc tương thích, backfill và chuyển đổi có kiểm soát.
+**Answer:** No. The partition key is a property of the CQL schema and data placement. You typically need to design a new table, implement compatible write/read paths, backfill, and cut over under control.
 
-**Câu 5.** Một node offline trong lúc migration. Các node đang online báo cùng schema version. Có chắc mọi node có thể phục vụ truy vấn mới không?
+**Question 5.** One node was offline during a migration. Online nodes report the same schema version. Are all nodes guaranteed ready to serve the new query?
 
-**Trả lời:** Không. Kiểm tra agreement của tập node quan sát được không chứng minh node offline đã cập nhật. Phải xét node health, phạm vi route traffic và quá trình node quay lại.
+**Answer:** No. Agreement among observable nodes does not prove the offline node received the update. You must account for node health, traffic routing scope, and how the node rejoins.
 
-## Tổng kết
+## Summary
 
-**Schema agreement** là tín hiệu cho biết các node trong phạm vi kiểm tra đã cùng nhận thức về một phiên bản lược đồ Cassandra. Nó giúp giảm lỗi do các node hiểu khác nhau về bảng và cột sau DDL, nhưng **không tự đảm bảo** metadata driver đã cập nhật, dữ liệu đã backfill, index đã xây xong hoặc các phiên bản ứng dụng đã tương thích.
+**Schema agreement** signals that nodes within the check scope share the same view of a Cassandra schema version. It reduces errors caused by nodes disagreeing on tables and columns after DDL, yet **does not automatically guarantee** driver metadata is refreshed, data is backfilled, indexes have finished building, or application versions are compatible.
 
-Đối với **Spring Data Cassandra**, thời điểm dùng schema mới nên được quyết định bởi quy trình có thứ tự: **thực thi DDL → xác minh schema agreement và cấu trúc thực → xác minh metadata/truy vấn ứng dụng → kiểm tra tương thích và dữ liệu → kích hoạt tính năng**. Repository, `CassandraTemplate` và entity mapping chỉ hoạt động chính xác khi schema CQL thực sự phù hợp; quản lý lược đồ có kiểm soát là một phần thiết yếu của việc vận hành Cassandra phân tán.
+For **Spring Data Cassandra**, when an application may use a new schema should follow an ordered workflow: **execute DDL → verify schema agreement and physical structure → verify app metadata/queries → verify compatibility and data → activate feature**. Repositories, `CassandraTemplate`, and entity mappings work reliably only when the CQL schema truly matches; controlled schema management is essential when operating distributed Cassandra.

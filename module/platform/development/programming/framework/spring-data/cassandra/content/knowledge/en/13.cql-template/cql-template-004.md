@@ -1,14 +1,14 @@
-# ORDER BY, LIMIT và PER PARTITION LIMIT trong Cassandra CQL
+# ORDER BY, LIMIT, and PER PARTITION LIMIT in Cassandra CQL
 
-Khi làm việc với **Spring Data Cassandra**, việc viết `SELECT ... ORDER BY ... LIMIT ...` dễ gợi liên tưởng đến SQL quan hệ. Tuy nhiên, Apache Cassandra không mặc nhiên sắp xếp kết quả trên toàn bộ cluster rồi chọn `N` hàng đầu tiên. Dữ liệu được phân bố theo **partition key** và sắp thứ tự theo **clustering columns bên trong mỗi partition**. Vì vậy, ba mệnh đề CQL **`ORDER BY`**, **`LIMIT`** và **`PER PARTITION LIMIT`** phải được hiểu cùng mô hình dữ liệu phân tán.
+When working with **Spring Data Cassandra**, writing `SELECT ... ORDER BY ... LIMIT ...` easily evokes relational SQL. However, Apache Cassandra does not by default sort results across the entire cluster and pick the first `N` rows. Data is distributed by **partition key** and ordered by **clustering columns within each partition**. Therefore, the three CQL clauses **`ORDER BY`**, **`LIMIT`**, and **`PER PARTITION LIMIT`** must be understood together with the distributed data model.
 
-Bài học thuộc chương **CQL và CqlTemplate** của module `SPRING_DATA_CASSANDRA`. Mục tiêu là hiểu ý nghĩa từng mệnh đề, phân biệt giới hạn tổng và giới hạn theo partition, viết truy vấn có thể dự đoán chi phí, sử dụng `CqlTemplate`/`CqlOperations` để truyền tham số và ánh xạ `Row`, đồng thời xác định lúc nào cần phân trang hoặc thiết kế bảng khác.
+This lesson belongs to the **CQL and CqlTemplate** chapter of the `SPRING_DATA_CASSANDRA` module. The goal is to understand the meaning of each clause, distinguish overall limits from per-partition limits, write queries with predictable cost, use `CqlTemplate`/`CqlOperations` to pass parameters and map `Row`s, and recognize when pagination or a different table design is needed.
 
-> **Thông điệp cốt lõi:** `ORDER BY` trong CQL gắn với **clustering order**, `LIMIT` giới hạn **tổng số hàng được trả**, còn `PER PARTITION LIMIT` giới hạn **số hàng của từng partition**. Không mệnh đề nào tự sửa được một truy vấn thiếu partition key hoặc một bảng được thiết kế sai theo access pattern.
+> **Core takeaway:** `ORDER BY` in CQL is tied to **clustering order**, `LIMIT` bounds the **total number of rows returned**, and `PER PARTITION LIMIT` bounds the **number of rows per partition**. None of these clauses automatically fixes a query missing a partition key or a table poorly designed for its access pattern.
 
-## 1. Nhắc lại partition key và clustering columns
+## 1. Recap of Partition Key and Clustering Columns
 
-Primary key trong Cassandra có thể gồm hai phần:
+A Cassandra primary key can have two parts:
 
 ```sql
 PRIMARY KEY (
@@ -18,11 +18,11 @@ PRIMARY KEY (
 )
 ```
 
-- **Partition key** quyết định partition và tập replica chứa dữ liệu. Với khóa tổng hợp `(a, b)`, phải xét **cả a và b** khi định vị một partition.
-- **Clustering columns** sắp xếp các hàng **bên trong** partition theo thứ tự từ trái sang phải được định nghĩa ở schema.
-- **Clustering order** (mặc định hoặc khai báo bằng `WITH CLUSTERING ORDER BY`) quyết định chiều `ASC`/`DESC` được lưu trữ và có thể đọc hiệu quả.
+- **Partition key** determines the partition and replica set storing the data. For a composite key `(a, b)`, **both a and b** must be supplied when locating a partition.
+- **Clustering columns** sort rows **within** a partition from left to right as defined in the schema.
+- **Clustering order** (default or declared via `WITH CLUSTERING ORDER BY`) determines the `ASC`/`DESC` direction stored and efficiently readable.
 
-Ví dụ, ta thiết kế bảng danh sách đơn hàng theo một khách và một tháng:
+For example, suppose we design an order list table by customer and month:
 
 ```sql
 CREATE TABLE orders_by_customer_month (
@@ -39,9 +39,9 @@ CREATE TABLE orders_by_customer_month (
 );
 ```
 
-Trong bảng này, **`(customer_id, bucket_month)`** là partition key tổng hợp, còn `placed_at`, `order_id` là clustering columns. Mọi đơn của cùng một khách trong một tháng nằm trong một logical partition. Với một partition, đơn đặt gần đây nhất xuất hiện trước theo `placed_at DESC`; `order_id` phân biệt các đơn cùng timestamp.
+In this table, **`(customer_id, bucket_month)`** is the composite partition key, while `placed_at` and `order_id` are clustering columns. Every order for a customer in a given month resides in one logical partition. Within a partition, the most recently placed order appears first via `placed_at DESC`; `order_id` disambiguates orders sharing a timestamp.
 
-Ví dụ dữ liệu logic:
+Logical data example:
 
 ```text
 Partition (customer_id = A, bucket_month = 2026-11-01)
@@ -56,11 +56,11 @@ Partition (customer_id = B, bucket_month = 2026-11-01)
   2026-11-20 08:00  O205  PAID       55000
 ```
 
-Đây là biểu diễn khái niệm; các ID thực tế có thể là UUID. Thứ tự bên trong từng partition có thể dựa trên clustering key, nhưng **không có một thứ tự thời gian toàn cục mặc định giữa A và B**.
+This is a conceptual representation; real IDs may be UUIDs. Ordering within each partition relies on the clustering key, but **there is no default global chronological order between A and B**.
 
-## 2. Cú pháp và thứ tự ba mệnh đề
+## 2. Syntax and Ordering of the Three Clauses
 
-Cú pháp khái quát của phần `SELECT` cần học:
+General syntax of the `SELECT` statement to learn:
 
 ```sql
 SELECT column_1, column_2
@@ -71,21 +71,21 @@ PER PARTITION LIMIT 2
 LIMIT 10;
 ```
 
-Các mệnh đề có thể được sử dụng độc lập theo những điều kiện mà Cassandra hỗ trợ:
+These clauses can be used independently under conditions supported by Cassandra:
 
-| Mệnh đề | Áp dụng vào đâu? | Câu hỏi nó giải quyết |
+| Clause | Where Does It Apply? | Question It Answers |
 |---|---|---|
-| `ORDER BY` | Thứ tự hàng theo clustering columns trong phạm vi truy vấn hợp lệ | Trong một partition, đọc các hàng theo chiều nào? |
-| `LIMIT n` | Số hàng tối đa của **toàn bộ kết quả** | Câu truy vấn trả nhiều nhất bao nhiêu hàng? |
-| `PER PARTITION LIMIT n` | Số hàng tối đa **của mỗi partition** tham gia kết quả | Mỗi partition đóng góp tối đa bao nhiêu hàng? |
+| `ORDER BY` | Row ordering by clustering columns within a valid query scope | Within a partition, in which direction should rows be read? |
+| `LIMIT n` | Maximum rows for the **entire result** | At most how many rows does the query return? |
+| `PER PARTITION LIMIT n` | Maximum rows **from each participating partition** | At most how many rows does each partition contribute? |
 
-Theo cú pháp CQL thông dụng, `ORDER BY` xuất hiện trước `PER PARTITION LIMIT`, rồi mới đến `LIMIT`. `ALLOW FILTERING`, nếu dùng, là mệnh đề riêng và không biến bộ giới hạn này thành một cơ chế tối ưu dữ liệu không đúng khóa.
+Under standard CQL syntax, `ORDER BY` appears before `PER PARTITION LIMIT`, followed by `LIMIT`. `ALLOW FILTERING`, if used, is a separate clause and does not turn these limits into an optimization for improperly keyed data.
 
-Các giá trị giới hạn phải hợp lệ; khi nhận số lượng từ API, ứng dụng cần kiểm tra `n > 0` và áp trần hợp lý. Với prepared statement ở các bản Cassandra hỗ trợ, có thể dùng bind marker `?` cho giới hạn thay vì nối chuỗi đầu vào vào CQL.
+Limit values must be valid; when receiving counts from an API, the application should validate `n > 0` and enforce a sensible ceiling. With prepared statements on supported Cassandra versions, you can use a `?` bind marker for limits rather than concatenating input strings into CQL.
 
-## 3. ORDER BY: chỉ dùng theo clustering order được hỗ trợ
+## 3. ORDER BY: Only Along Supported Clustering Order
 
-Với bảng `orders_by_customer_month`, truy vấn mới nhất cho một khách trong một tháng:
+With `orders_by_customer_month`, fetching the newest orders for a customer in a month:
 
 ```sql
 SELECT order_id, placed_at, state, total_minor
@@ -96,18 +96,18 @@ ORDER BY placed_at DESC, order_id DESC
 LIMIT 20;
 ```
 
-**Vì sao hiệu quả?**
+**Why is it efficient?**
 
-1. Điều kiện `WHERE` chỉ ra đầy đủ partition key: `customer_id` và `bucket_month`.
-2. `ORDER BY` sử dụng đúng thứ tự của clustering columns: `placed_at` rồi `order_id`.
-3. Hai chiều `DESC` phù hợp với `WITH CLUSTERING ORDER BY` đã khai báo.
-4. `LIMIT 20` giới hạn số hàng được trả khi danh sách chỉ cần 20 đơn.
+1. The `WHERE` clause specifies the full partition key: `customer_id` and `bucket_month`.
+2. `ORDER BY` uses the exact order of the clustering columns: `placed_at` then `order_id`.
+3. Both `DESC` directions match the declared `WITH CLUSTERING ORDER BY`.
+4. `LIMIT 20` caps the number of rows returned when the list only needs 20 orders.
 
-Với schema này, nếu bỏ `ORDER BY` và vẫn truy vấn đúng một partition, Cassandra thường trả các hàng theo **clustering order mặc định** (mới nhất trước trong ví dụ). Tuy vậy, viết rõ `ORDER BY` có thể làm ý đồ của truy vấn dễ đọc hơn.
+With this schema, if you omit `ORDER BY` while still querying a single partition, Cassandra typically returns rows in the **default clustering order** (newest first in this example). Still, writing `ORDER BY` explicitly can make query intent easier to read.
 
-### 3.1. Đảo chiều thứ tự hợp lệ
+### 3.1. Valid Order Reversal
 
-Cassandra hỗ trợ đọc theo chiều clustering mặc định hoặc **chiều đảo ngược** được phép. Ví dụ cần 10 đơn **cũ nhất** của một khách trong tháng:
+Cassandra supports reading in the default clustering direction or the **allowed reversed direction**. For example, fetching the 10 **oldest** orders for a customer in a month:
 
 ```sql
 SELECT order_id, placed_at, state
@@ -118,16 +118,16 @@ ORDER BY placed_at ASC, order_id ASC
 LIMIT 10;
 ```
 
-Truy vấn trên đảo chiều đồng thời `placed_at` và `order_id`, tương ứng với thứ tự `DESC, DESC` trong schema. Nó không yêu cầu Cassandra sắp xếp lại dữ liệu theo một cột không thuộc khóa.
+This query reverses both `placed_at` and `order_id` simultaneously, corresponding to the schema's `DESC, DESC` order. It does not require Cassandra to re-sort data by a non-key column.
 
-Nếu schema có clustering directions hỗn hợp như `(placed_at DESC, event_code ASC)`, những cấu hình được hỗ trợ cho truy vấn phải **khớp thứ tự khai báo hoặc đảo chiều tổng thể** theo quy tắc CQL; không thể tự đặt tổ hợp ASC/DESC tùy ý cho từng cột.
+If a schema has mixed clustering directions such as `(placed_at DESC, event_code ASC)`, supported query orderings must **match the declared order or its complete inverse** per CQL rules; you cannot freely choose arbitrary `ASC/DESC` combinations per column.
 
-### 3.2. Không dùng ORDER BY trên cột thường tùy ý
+### 3.2. Do Not Use ORDER BY Arbitrarily on Regular Columns
 
-Ví dụ không phù hợp:
+Unsuitable example:
 
 ```sql
--- state là cột thông thường, không thuộc clustering key.
+-- state is a regular column, not part of the clustering key.
 SELECT *
 FROM orders_by_customer_month
 WHERE customer_id = ?
@@ -136,27 +136,27 @@ ORDER BY state ASC
 LIMIT 20;
 ```
 
-`state` không phải clustering column, nên Cassandra không có sẵn thứ tự vật lý theo `state` trong partition. Chỉ thêm `LIMIT 20` **không** biến câu truy vấn thành “20 đơn sắp theo trạng thái”. Nếu đây là access pattern quan trọng, nên tạo một **bảng theo truy vấn** khác, ví dụ đặt `state` vào partition/clustering key phù hợp và quản lý dữ liệu phi chuẩn hóa.
+`state` is not a clustering column, so Cassandra has no pre-stored physical order by `state` inside the partition. Simply adding `LIMIT 20` does **not** turn the query into “20 orders sorted by state.” If this is an important access pattern, create another **query-driven table**, e.g., placing `state` into an appropriate partition/clustering key and managing denormalized data.
 
-Tương tự, `ORDER BY total_minor DESC` không hợp lệ theo mô hình clustering của bảng; đây không phải truy vấn SQL `ORDER BY` tổng quát trên mọi cột.
+Similarly, `ORDER BY total_minor DESC` is invalid under the table's clustering model; this is not a general SQL `ORDER BY` across arbitrary columns.
 
-### 3.3. Không bỏ qua partition key
+### 3.3. Do Not Omit the Partition Key
 
 ```sql
--- Không phải đường đọc global top 20 hợp lệ/hiệu quả.
+-- Not a valid/efficient global top-20 read path.
 SELECT *
 FROM orders_by_customer_month
 ORDER BY placed_at DESC
 LIMIT 20;
 ```
 
-Bảng được phân bố theo `(customer_id, bucket_month)`, không sắp theo `placed_at` trên toàn cluster. `ORDER BY` không thể yêu cầu mỗi node gửi các hàng mới nhất rồi tự động hợp nhất thành “20 đơn mới nhất toàn hệ thống” theo nghĩa SQL quan hệ.
+The table is distributed by `(customer_id, bucket_month)`, not sorted by `placed_at` across the whole cluster. `ORDER BY` cannot ask every node to send its newest rows and automatically merge them into a relational-SQL-style “20 newest orders system-wide.”
 
-Đối với một dashboard toàn hệ thống, có thể cần bảng đọc riêng được bucket/shard theo thời gian, giải pháp tìm kiếm/phân tích riêng, hoặc một pipeline tính toán tổng hợp. Thiết kế phải tính rõ giới hạn tải và chi phí fan-out.
+For a system-wide dashboard, you may need a dedicated read table bucketed/sharded by time, a separate search/analytics solution, or an aggregation pipeline. The design must explicitly account for load bounds and fan-out cost.
 
-## 4. ORDER BY và điều kiện WHERE phải đi cùng nhau
+## 4. ORDER BY and WHERE Conditions Must Go Together
 
-Một điều kiện `WHERE` đúng thường bắt đầu từ partition key, rồi ràng buộc clustering columns theo tiền tố. Ví dụ lấy các đơn giữa hai mốc:
+A valid `WHERE` condition typically starts with the partition key, then constrains clustering columns as a prefix. For example, fetching orders between two timestamps:
 
 ```sql
 SELECT order_id, placed_at, total_minor
@@ -169,12 +169,12 @@ ORDER BY placed_at DESC
 LIMIT 20;
 ```
 
-Truy vấn lọc khoảng trên **clustering column đầu tiên** `placed_at`, sau khi đã xác định partition. Sử dụng khoảng nửa mở `[from, to)` giúp tránh trùng lặp mốc khi chia cửa sổ thời gian.
+The query filters a range on the **first clustering column** `placed_at` after locating the partition. Using the half-open interval `[from, to)` avoids boundary overlaps when splitting time windows.
 
-Nhưng câu truy vấn sau không được giải quyết chỉ bằng `ORDER BY`:
+However, the following query is not solved merely by `ORDER BY`:
 
 ```sql
--- Thiếu bucket_month, tức thiếu một phần composite partition key.
+-- Missing bucket_month, i.e., missing part of the composite partition key.
 SELECT order_id, placed_at
 FROM orders_by_customer_month
 WHERE customer_id = ?
@@ -182,15 +182,15 @@ ORDER BY placed_at DESC
 LIMIT 20;
 ```
 
-Muốn đọc xuyên nhiều tháng, ứng dụng phải xử lý các partition/bucket riêng hoặc thiết kế bảng khác phù hợp với nhu cầu “đơn gần nhất bất kể tháng”. **`ORDER BY` sắp theo cấu trúc của bảng**, không tự nối những partition tháng thành một chuỗi thời gian toàn cục.
+To read across multiple months, the application must query individual partitions/buckets or design a different table suited to “most recent orders regardless of month.” **`ORDER BY` sorts according to the table's structure**, without automatically stitching monthly partitions into a global timeline.
 
-### Lưu ý trường hợp IN
+### Note on the IN Case
 
-Một số mẫu truy vấn dùng `IN` trên partition key để chỉ định một **tập nhỏ các partition**. Đây không đồng nghĩa Cassandra hỗ trợ ORDER BY toàn cục ổn định trên một tập partition tùy ý. Khi kết hợp `IN` và `ORDER BY`, CQL và driver có những giới hạn riêng, đặc biệt liên quan paging/sắp xếp; tài liệu CQL nêu tình huống `cqlsh` cần tắt paging để thực hiện một số truy vấn này.
+Some query patterns use `IN` on the partition key to target a **small set of partitions**. This does not mean Cassandra supports stable global `ORDER BY` across an arbitrary set of partitions. When combining `IN` and `ORDER BY`, CQL and the driver have specific restrictions, notably around paging and sorting; CQL documentation notes cases where `cqlsh` requires disabling paging to run certain such queries.
 
-Với danh sách lớn hoặc ứng dụng cần trang tiếp theo có thứ tự nhất quán xuyên các partition, giải pháp dễ kiểm soát hơn thường là **truy vấn từng partition rồi merge ở phía ứng dụng**. Đừng coi `IN` + `ORDER BY` là giải pháp phân trang cho toàn bộ cluster.
+For large lists or applications needing consistent cross-partition next pages, a more controllable approach is usually to **query each partition separately and merge in the application**. Do not treat `IN` + `ORDER BY` as a cluster-wide pagination solution.
 
-## 5. LIMIT: giới hạn tổng số hàng được trả
+## 5. LIMIT: Capping the Total Number of Rows Returned
 
 CQL:
 
@@ -202,12 +202,12 @@ WHERE customer_id = ?
 LIMIT 3;
 ```
 
-Trong partition khách A ở dữ liệu minh họa, kết quả tối đa ba hàng theo clustering order `placed_at DESC`: O105, O104, O103. Nếu có ít hơn ba hàng phù hợp, kết quả trả ít hơn ba.
+In customer A's partition from the illustrative data, the result contains at most three rows in `placed_at DESC` clustering order: O105, O104, O103. If fewer than three matching rows exist, fewer than three are returned.
 
-`LIMIT 3` nghĩa là **không trả nhiều hơn ba row** cho câu truy vấn, **không** phải “bỏ qua ba row”, “lấy trang thứ ba”, hay “đảm bảo đã đọc đúng ba row trên đĩa”. Trong Cassandra, chi phí đọc thực tế còn phụ thuộc SSTable, tombstone, sự đồng bộ replica, truy vấn có thể được đáp ứng theo khóa hay phải lọc thêm và các điều kiện đặc biệt.
+`LIMIT 3` means **return no more than three rows** for the query—**not** “skip three rows,” “fetch page three,” or “guarantee only three rows were read from disk.” In Cassandra, actual read cost also depends on SSTables, tombstones, replica synchronization, whether the query is key-served or requires filtering, and special conditions.
 
 ```sql
--- Tổng kết quả không quá 20 hàng.
+-- Total result at most 20 rows.
 SELECT order_id, placed_at
 FROM orders_by_customer_month
 WHERE customer_id = ?
@@ -216,20 +216,20 @@ ORDER BY placed_at DESC
 LIMIT 20;
 ```
 
-Một số lỗi diễn giải thường gặp:
+Common misinterpretations:
 
-- `LIMIT 20` không có nghĩa Cassandra trả 20 hàng từ **mỗi** partition nếu truy vấn đụng nhiều partition.
-- `LIMIT 20` không tạo thứ tự ổn định khi không có đường sắp xếp rõ ràng.
-- `LIMIT 20` không thay `fetch size`/paging của driver.
-- `LIMIT 20` không làm truy vấn thiếu partition key trở thành một truy vấn hiệu quả.
+- `LIMIT 20` does not mean Cassandra returns 20 rows from **each** partition if the query touches multiple partitions.
+- `LIMIT 20` does not create a deterministic order when no explicit sort order exists.
+- `LIMIT 20` does not replace the driver's `fetch size`/paging.
+- `LIMIT 20` does not turn a query missing its partition key into an efficient query.
 
-Một truy vấn dạng `SELECT ... FROM table LIMIT 10` không có `WHERE` có thể trả một số hàng nhưng thường **không có SLA hay thứ tự ổn định** phù hợp ứng dụng. Không nên dùng nó để xây trang “10 đơn mới nhất toàn cluster”.
+A query like `SELECT ... FROM table LIMIT 10` with no `WHERE` may return some rows, but typically has **no SLA or guaranteed global ordering** suitable for applications. Do not use it to build a “10 newest orders cluster-wide” page.
 
-## 6. PER PARTITION LIMIT: giới hạn riêng cho mỗi partition
+## 6. PER PARTITION LIMIT: Separate Cap per Partition
 
-`PER PARTITION LIMIT k` được thiết kế cho truy vấn có thể lấy từ **nhiều partition** mà muốn tối đa `k` hàng từ **mỗi partition**.
+`PER PARTITION LIMIT k` is designed for queries reading from **multiple partitions** where you want at most `k` rows from **each partition**.
 
-Hãy dùng một bảng riêng cho ví dụ nhiều partition:
+Let's use a separate table for the multi-partition example:
 
 ```sql
 CREATE TABLE recent_events_by_device (
@@ -244,9 +244,9 @@ CREATE TABLE recent_events_by_device (
 );
 ```
 
-Trong mô hình này, mỗi `device_id` là một partition; trong partition, các sự kiện được sắp mới nhất trước. Bảng được dùng để **minh họa thao tác** trên tập thiết bị nhỏ và dữ liệu có giới hạn. Với luồng sự kiện dài hạn trong production, giữ toàn bộ lịch sử của một thiết bị trong một partition có nguy cơ tạo partition rất rộng/hot; nên cân nhắc bucket theo ngày/giờ, TTL và cách fan-out phù hợp.
+In this model, each `device_id` is a partition; within a partition, events are ordered newest first. This table is used to **illustrate the operation** on a small device set with bounded data. For long-lived event streams in production, keeping a device's entire history in one partition risks creating very wide/hot partitions; consider day/hour bucketing, TTLs, and appropriate fan-out.
 
-Giả sử có hai device A, B, mỗi device đều có nhiều sự kiện. Truy vấn:
+Suppose there are two devices A and B, each with multiple events. Query:
 
 ```sql
 SELECT device_id, occurred_at, event_id, metric_value
@@ -255,24 +255,24 @@ WHERE device_id IN (?, ?)
 PER PARTITION LIMIT 2;
 ```
 
-Có thể trả **tối đa hai sự kiện từ A và hai từ B**. Vì Cassandra chọn mỗi partition theo clustering order, đó thường là hai sự kiện mới nhất **trong từng device** theo schema minh họa.
+This can return **at most two events from A and two from B**. Since Cassandra selects from each partition in clustering order, those are typically the two newest events **within each device** under this example schema.
 
-Hãy hình dung:
+Visualize:
 
 ```text
 Device A: A10 (10:00), A09 (09:00), A08 (08:00), ...
 Device B: B12 (12:00), B11 (11:00), B07 (07:00), ...
 
 PER PARTITION LIMIT 2:
-  từ A → A10, A09
-  từ B → B12, B11
+  from A → A10, A09
+  from B → B12, B11
 
-Tổng tối đa 4 hàng, nhưng không hàm ý thứ tự global A/B.
+Up to 4 rows total, but implies no global ordering between A and B.
 ```
 
-`IN (?, ?)` là ví dụ chỉ định **hai partition cụ thể**, không phải giấy phép fan-out đến hàng nghìn device tùy ý. Nếu cần tất cả device, phần lớn workload cần định nghĩa danh sách device từ một nguồn khác và thực hiện những truy vấn có kiểm soát.
+`IN (?, ?)` is an example targeting **two specific partitions**, not a license to fan out across thousands of arbitrary devices. If all devices are needed, most workloads should obtain the device list from another source and execute controlled queries.
 
-### 6.1. Nếu chỉ có một partition?
+### 6.1. What If There Is Only One Partition?
 
 ```sql
 SELECT *
@@ -281,19 +281,19 @@ WHERE device_id = ?
 PER PARTITION LIMIT 2;
 ```
 
-Truy vấn theo một partition và không có xử lý tập hợp phức tạp sẽ nhận nhiều nhất hai hàng; trong trường hợp đơn giản này, hiệu ứng giới hạn giống `LIMIT 2`. Sự khác biệt xuất hiện rõ nhất khi truy vấn đọc **nhiều partition**, bởi mỗi partition được áp giới hạn riêng.
+Querying a single partition without complex aggregation returns at most two rows; in this simple case, the capping effect matches `LIMIT 2`. The difference stands out when a query reads **multiple partitions**, because each partition receives its own cap.
 
-### 6.2. Không đảm bảo “mỗi nhóm nghiệp vụ” nếu nhóm đó không phải partition
+### 6.2. Does Not Guarantee “Per Business Group” Unless That Group Is the Partition
 
-`PER PARTITION LIMIT` không có nghĩa “hai hàng mỗi giá trị `state`” hoặc “hai hàng mỗi khách hàng” nếu primary key của bảng không tạo partition theo đúng các nhóm ấy.
+`PER PARTITION LIMIT` does not mean “two rows per `state` value” or “two rows per customer” if the table's primary key does not partition by those exact groups.
 
-Ví dụ trong `orders_by_customer_month`, mỗi partition là **(customer_id, bucket_month)**. Do đó, nếu một truy vấn hợp lệ đọc nhiều partition, `PER PARTITION LIMIT 2` nghĩa là **tối đa hai đơn trên mỗi cặp khách–tháng**, **không phải hai đơn cho cả lịch sử mỗi khách**.
+For example, in `orders_by_customer_month`, each partition is **(customer_id, bucket_month)**. Therefore, if a valid query reads multiple partitions, `PER PARTITION LIMIT 2` means **at most two orders per customer–month pair**, **not two orders across each customer's entire history**.
 
-Muốn “hai đơn gần nhất của mỗi khách bất kể tháng”, cần thiết kế tập truy vấn và bước hợp nhất qua các bucket; không thể đổi ý nghĩa của partition bằng cách thêm một mệnh đề vào `SELECT`.
+To get “the two most recent orders per customer regardless of month,” you must design the query set and merge step across buckets; you cannot alter what a partition means by adding a clause to `SELECT`.
 
-## 7. Kết hợp PER PARTITION LIMIT và LIMIT
+## 7. Combining PER PARTITION LIMIT and LIMIT
 
-Cassandra cho phép sử dụng cả hai mệnh đề trong cùng một câu `SELECT`:
+Cassandra permits using both clauses in the same `SELECT`:
 
 ```sql
 SELECT device_id, occurred_at, event_id
@@ -303,35 +303,35 @@ PER PARTITION LIMIT 2
 LIMIT 3;
 ```
 
-Ý nghĩa đồng thời:
+Combined meaning:
 
-- **`PER PARTITION LIMIT 2`:** A đóng góp không quá hai hàng, B không quá hai hàng.
-- **`LIMIT 3`:** **cả truy vấn** trả không quá ba hàng.
-- Kết quả **không bắt buộc** phải có chính xác hai hàng từ A và một từ B; thứ tự thu thập giữa các partition không phải một hợp đồng sắp theo `occurred_at` toàn cục.
+- **`PER PARTITION LIMIT 2`:** A contributes no more than two rows, B no more than two rows.
+- **`LIMIT 3`:** the **entire query** returns no more than three rows.
+- The result is **not guaranteed** to have strictly two rows from A and one from B; collection order across partitions is not a global ordering contract by `occurred_at`.
 
-| Số hàng có trong các partition được xét | `PER PARTITION LIMIT 2` | Thêm `LIMIT 3` |
+| Rows Existing in Examined Partitions | `PER PARTITION LIMIT 2` | Adding `LIMIT 3` |
 |---|---|---|
-| A có 4, B có 3 | Tối đa 2 từ A + 2 từ B = 4 | **Tối đa 3** hàng tổng cộng |
-| A có 1, B có 8 | Tối đa 1 từ A + 2 từ B = 3 | Tối đa 3 |
-| A có 0, B có 8 | Tối đa 0 từ A + 2 từ B = 2 | Tối đa 2 |
-| Chỉ A được truy vấn, A có 4 | Tối đa 2 từ A | Tối đa 2 |
+| A has 4, B has 3 | Up to 2 from A + 2 from B = 4 | **At most 3** rows total |
+| A has 1, B has 8 | Up to 1 from A + 2 from B = 3 | At most 3 |
+| A has 0, B has 8 | Up to 0 from A + 2 from B = 2 | At most 2 |
+| Only A queried, A has 4 | Up to 2 from A | At most 2 |
 
-**Không nên dùng `LIMIT 3` khi yêu cầu là “đảm bảo hai hàng từ mọi partition được liệt kê”.** Giới hạn tổng có thể khiến một số partition không đóng góp đủ số hàng dù chúng có dữ liệu. Đối với yêu cầu phải đủ `k` hàng/nhóm, hãy dùng `PER PARTITION LIMIT k` phù hợp, không kèm tổng LIMIT quá thấp, hoặc thực hiện các truy vấn partition riêng để kiểm soát số hàng.
+**Do not use `LIMIT 3` when the requirement is “guarantee two rows from every listed partition.”** The overall limit can cut off some partitions from contributing their full quota even when they have data. When every group requires `k` rows, use `PER PARTITION LIMIT k` without an overly small global LIMIT, or run separate per-partition queries to control row counts.
 
-## 8. Trường hợp kinh điển: “Top N của mỗi nhóm” và “Top N toàn hệ thống”
+## 8. Classic Case: “Top N per Group” vs. “Global Top N”
 
-Hai câu hỏi nghiệp vụ này không tương đương.
+These two business questions are not equivalent.
 
-| Yêu cầu | Diễn giải | Thiết kế phù hợp |
+| Requirement | Interpretation | Suitable Design |
 |---|---|---|
-| “20 đơn mới nhất của khách A trong tháng M” | Top N **trong một partition** | Bảng `orders_by_customer_month`, `LIMIT 20` |
-| “2 sự kiện mới nhất của mỗi device trong tập A, B” | Top N **cho mỗi partition** | `recent_events_by_device` + `PER PARTITION LIMIT 2` |
-| “20 đơn mới nhất của mọi khách trong toàn bộ hệ thống” | Top N **global**, nhiều partition | Bảng/query projection riêng, hoặc fan-out giới hạn + merge |
-| “2 đơn mới nhất của mỗi khách trong 12 tháng” | Mỗi khách gồm nhiều **partition tháng** | Đọc nhiều bucket, hợp nhất theo khách, lấy top 2 sau merge |
+| “20 newest orders of customer A in month M” | Top N **within one partition** | `orders_by_customer_month` table, `LIMIT 20` |
+| “2 newest events of each device in set A, B” | Top N **per partition** | `recent_events_by_device` + `PER PARTITION LIMIT 2` |
+| “20 newest orders across all customers system-wide” | **Global** Top N, many partitions | Dedicated table/query projection, or bounded fan-out + merge |
+| “2 newest orders per customer across 12 months” | Each customer spans multiple **monthly partitions** | Read buckets, merge per customer, take top 2 after merge |
 
-Nếu muốn **Top N toàn hệ thống**, `LIMIT N` một mình không mang lại điều đó. Cần có **đường truy cập cho thứ tự global** hoặc phân mảnh có quy tắc rồi hợp nhất những danh sách con được sắp cục bộ. Cassandra không cung cấp SQL `ORDER BY arbitrary_column` cho toàn bộ cluster như một engine phân tích tổng quát.
+If you want **system-wide Top N**, `LIMIT N` alone will not deliver it. You need an **access path for global order** or deterministic sharding followed by merging locally sorted sublists. Cassandra does not offer SQL `ORDER BY arbitrary_column` across the entire cluster like a general-purpose analytics engine.
 
-Ví dụ bảng vật lý thiết kế để truy vấn dòng sự kiện mới nhất có thể dùng bucket theo thời gian và shard:
+For example, a physical table designed for querying the latest event stream might bucket by time and shard:
 
 ```sql
 CREATE TABLE recent_events_by_day_shard (
@@ -347,13 +347,13 @@ CREATE TABLE recent_events_by_day_shard (
 );
 ```
 
-Ứng dụng biết danh sách shard của một ngày, đọc vài hàng mới nhất từ **mỗi shard** rồi merge `occurred_at` để lấy top N chung. Chi phí fan-out, logic retry, tie-break theo `event_id` và việc chuyển sang ngày trước cần được thiết kế rõ. Nếu yêu cầu là phân tích toàn lịch sử đa chiều, công cụ phân tích/tìm kiếm chuyên biệt có thể phù hợp hơn.
+Knowing the shard list for a day, the application reads a few newest rows from **each shard** and merges on `occurred_at` to obtain the overall top N. Fan-out cost, retry logic, tie-breaking by `event_id`, and rolling over to the previous day must be explicitly designed. If the requirement is multi-dimensional full-history analytics, a dedicated analytics/search tool may be more suitable.
 
-## 9. Dùng CqlTemplate/CqlOperations để thực hiện truy vấn có giới hạn
+## 9. Using CqlTemplate/CqlOperations for Bounded Queries
 
-`CqlTemplate` là thành phần ở tầng CQL của Spring Data Cassandra, triển khai giao diện `CqlOperations`. Nó giúp thực thi statement, bind tham số, dùng `RowMapper` để đọc `Row` và chuyển một số lỗi driver sang hệ `DataAccessException` của Spring.
+`CqlTemplate` is Spring Data Cassandra's CQL-layer component implementing the `CqlOperations` interface. It executes statements, binds parameters, uses `RowMapper` to read `Row`s, and translates certain driver errors into Spring's `DataAccessException` hierarchy.
 
-Khác với `CassandraTemplate`, **`CqlTemplate` không tự động materialize một entity theo `@Table` như thao tác `select` cấp mapping**; với `RowMapper`, lập trình viên kiểm soát rõ cách chuyển từng row thành DTO.
+Unlike `CassandraTemplate`, **`CqlTemplate` does not automatically materialize `@Table` entities like mapping-level `select` operations**; with `RowMapper`, developers explicitly control how each row turns into a DTO.
 
 ```mermaid
 flowchart TD
@@ -363,12 +363,12 @@ flowchart TD
     D --> E["Cassandra SELECT"]
     E --> F["ResultSet / Row"]
     F --> G["RowMapper"]
-    G --> H["DTO Java"]
+    G --> H["Java DTO"]
 ```
 
-### 9.1. DAO lấy 20 đơn mới nhất theo tháng
+### 9.1. DAO Fetching the 20 Newest Orders by Month
 
-Định nghĩa một DTO kiểu record (cần Java 16+):
+Define a record DTO (requires Java 16+):
 
 ```java
 import java.time.Instant;
@@ -382,7 +382,7 @@ public record OrderPreview(
 ) {}
 ```
 
-Một DAO dùng **interface `CqlOperations`**:
+A DAO using the **`CqlOperations` interface**:
 
 ```java
 import java.time.LocalDate;
@@ -423,15 +423,15 @@ public class OrderCqlDao {
 }
 ```
 
-Đây là mẫu API được tài liệu Spring Data Cassandra mô tả cho `CqlOperations.query(String, RowMapper<T>, Object... args)`; Spring Data tạo prepared statement và bind các tham số theo thứ tự. Cần có **CqlOperations bean** được cấu hình trong ứng dụng và đúng keyspace có bảng đã tạo.
+This is the API pattern described in Spring Data Cassandra documentation for `CqlOperations.query(String, RowMapper<T>, Object... args)`; Spring Data creates a prepared statement and binds parameters in order. A configured **`CqlOperations` bean** and the target keyspace with the created table are required.
 
-Trường `total_minor bigint` được ánh xạ thành `long`; trong ví dụ giả định cột này **luôn có giá trị**. Nếu schema cho phép null, nên dùng `Long` và kiểm tra `row.isNull("total_minor")` trước khi gọi getter primitive.
+The `total_minor bigint` field is mapped to `long`; the example assumes this column **always has a value**. If the schema allows nulls, use `Long` and check `row.isNull("total_minor")` before calling the primitive getter.
 
-Đặt giới hạn ở tầng API để tránh người dùng yêu cầu trả hàng triệu kết quả. Với một API public, nên **từ chối** số `requestedLimit` không hợp lệ hoặc ghi rõ chính sách clamp thay vì âm thầm biến `0` thành `1`, tùy hợp đồng sản phẩm.
+Enforce limits at the API layer to prevent users from requesting millions of results. For a public API, either **reject** invalid `requestedLimit` values or explicitly document the clamping policy instead of silently turning `0` into `1`, depending on the product contract.
 
-### 9.2. Truy vấn PER PARTITION LIMIT bằng CqlOperations
+### 9.2. PER PARTITION LIMIT Query with CqlOperations
 
-Một DTO cho `recent_events_by_device`:
+A DTO for `recent_events_by_device`:
 
 ```java
 import java.time.Instant;
@@ -445,7 +445,7 @@ public record DeviceEvent(
 ) {}
 ```
 
-CQL với tối đa hai partition cụ thể:
+CQL targeting at most two specific partitions:
 
 ```java
 List<DeviceEvent> deviceEvents = cql.query(
@@ -465,26 +465,26 @@ List<DeviceEvent> deviceEvents = cql.query(
 );
 ```
 
-Ví dụ trên là **một đoạn nằm trong method** đã có biến `cql`, `deviceIdA` và `deviceIdB`. `CqlTemplate` có thể trả kết quả theo thứ tự thực tế của Cassandra, nhưng không nên coi `List` này là một danh sách đã merge toàn cục theo `occurred_at`. Nếu UI cần thứ tự toàn cục, hãy merge/sort theo quy tắc nghiệp vụ sau khi biết tập kết quả đã đủ cho yêu cầu.
+The snippet above is **inside a method** where `cql`, `deviceIdA`, and `deviceIdB` already exist. `CqlTemplate` may return rows in the actual order received from Cassandra, so do not treat this `List` as globally merged by `occurred_at`. If the UI requires a global order, merge/sort by business rules once you know the result set satisfies the requirement.
 
-`RowMapper` ở đây là mapping tường minh: nếu muốn dùng entity mapping với `@Table`, cân nhắc `CassandraTemplate` hoặc repository. Lựa chọn template nào không thay đổi ngữ nghĩa `PER PARTITION LIMIT` trên server.
+`RowMapper` here is explicit mapping: if you prefer entity mapping with `@Table`, consider `CassandraTemplate` or a repository. Which template you choose does not change `PER PARTITION LIMIT` semantics on the server.
 
-## 10. CqlTemplate không có nghĩa mọi truy vấn đều cần lấy List
+## 10. CqlTemplate Does Not Mean Every Query Should Return a List
 
-Một `CqlOperations.query(..., RowMapper, ...)` trả về `List`, phù hợp với số lượng hàng **đã giới hạn nhỏ**. Nếu truy vấn có thể trả hàng nghìn hoặc hàng triệu hàng, cần xem API stream/callback hoặc đường paging của driver tương ứng.
+`CqlOperations.query(..., RowMapper, ...)` returning `List` suits a **small bounded** number of rows. If a query might return thousands or millions of rows, consider stream/callback APIs or driver-level paging.
 
-| Cách đọc | Điểm mạnh | Rủi ro |
+| Reading Approach | Strengths | Risks |
 |---|---|---|
-| `query(..., RowMapper, ...)` trả `List` | DTO rõ ràng, dễ dùng | Tích lũy toàn bộ kết quả vào RAM |
-| `query(..., RowCallbackHandler, ...)` | Xử lý từng row trong callback | Vẫn phải kiểm soát lượng row từ CQL và tài nguyên downstream |
-| `queryForResultSet(...)` | Truy cập trực tiếp driver `ResultSet` | Ứng dụng chịu trách nhiệm đọc/paging và vòng đời logic |
-| `CqlSession.execute(statement)` | Kiểm soát statement, page size/consistency, paging state | Tự xử lý nhiều chi tiết driver hơn |
+| `query(..., RowMapper, ...)` returning `List` | Clear DTOs, easy to use | Accumulates the entire result in RAM |
+| `query(..., RowCallbackHandler, ...)` | Processes each row in a callback | Must still bound CQL row volume and downstream resources |
+| `queryForResultSet(...)` | Direct access to driver `ResultSet` | Application is responsible for reading/paging and logical lifecycle |
+| `CqlSession.execute(statement)` | Control over statement, page size/consistency, paging state | More low-level driver details to handle manually |
 
-Các overload thực tế phụ thuộc dòng Spring Data Cassandra đã resolve; hãy tham khảo đúng Javadoc của phiên bản đó. Một API tên `queryForStream` không biến câu truy vấn không giới hạn thành rẻ: dữ liệu vẫn có thể phải đi qua nhiều page, node và partition.
+Actual overloads depend on your resolved Spring Data Cassandra release; consult that version's Javadoc. An API named `queryForStream` does not make an unbounded query cheap: data may still traverse many pages, nodes, and partitions.
 
-### LIMIT khác fetch size / page size
+### LIMIT Differs from Fetch Size / Page Size
 
-Ví dụ Java Driver 4.x cho một partition:
+Java Driver 4.x example for a partition:
 
 ```java
 import com.datastax.oss.driver.api.core.cql.SimpleStatement;
@@ -498,54 +498,54 @@ SimpleStatement statement = SimpleStatement.builder(
     .build();
 ```
 
-`setPageSize(50)` điều chỉnh số hàng driver cố lấy trên một lần fetch trang, **không đặt giới hạn tổng số hàng của toàn truy vấn**. Ngược lại, `LIMIT 50` giới hạn số hàng toàn truy vấn; Cassandra có thể vẫn fetch theo page size nhỏ hơn. Chúng giải quyết hai bài toán khác nhau.
+`setPageSize(50)` adjusts how many rows the driver attempts to retrieve in a single page fetch, **not the total row limit across the whole query**. Conversely, `LIMIT 50` caps the total rows of the query; Cassandra may still fetch them using a smaller page size. They solve two distinct problems.
 
-**Paging state** là token opaque liên quan statement và tham số truy vấn. Không coi nó là `OFFSET`, số trang hay bảo đảm một snapshot bất biến nếu dữ liệu đang thay đổi. Đổi `customerId`, `bucketMonth`, giới hạn hoặc thứ tự có thể khiến paging state cũ không còn phù hợp. Khi muốn tiếp tục đọc qua tháng khác, ứng dụng cần truy vấn bucket khác với logic riêng.
+**Paging state** is an opaque token tied to the query statement and parameters. Do not treat it as an `OFFSET`, a page number, or a guarantee of an immutable snapshot while data changes. Changing `customerId`, `bucketMonth`, limits, or sort order can invalidate an old paging state. To continue reading across another month, the application needs separate logic to query the next bucket.
 
-## 11. Hiệu năng và consistency khi ORDER BY/LIMIT/PER PARTITION LIMIT
+## 11. Performance and Consistency with ORDER BY / LIMIT / PER PARTITION LIMIT
 
-Một truy vấn CQL đúng cú pháp chưa chắc đáp ứng SLA. Đánh giá đồng thời:
+A syntactically valid CQL query is not guaranteed to meet SLAs. Evaluate all of the following together:
 
-**1. Partition key và độ lệch tải.** `LIMIT 10` trên bảng thiếu partition key có thể vẫn yêu cầu đọc dữ liệu phân tán, và `PER PARTITION LIMIT 2` trên hàng nghìn partition vẫn tốn rất nhiều request/bytes. Đừng dùng mệnh đề giới hạn để che giấu hot partition hoặc full scan.
+**1. Partition key and load skew.** `LIMIT 10` on a table without a partition key can still trigger distributed reads, and `PER PARTITION LIMIT 2` across thousands of partitions still costs many requests/bytes. Never use limit clauses to mask hot partitions or full scans.
 
-**2. Kích thước partition.** Bảng `recent_events_by_device` chỉ dành cho ví dụ; thiết bị ghi hàng triệu sự kiện sẽ tạo partition rộng nếu không có bucketing hoặc TTL. `LIMIT 2` không làm partition nhỏ đi về mặt lưu trữ hay compaction.
+**2. Partition size.** The `recent_events_by_device` table is only an example; a device writing millions of events will create a wide partition without bucketing or TTLs. `LIMIT 2` does not shrink the partition on disk or during compaction.
 
-**3. Tombstone.** Nếu hàng cũ hết TTL hoặc bị xóa, Cassandra có thể phải xem xét tombstone và các SSTable liên quan trước khi tìm đủ hàng sống. Vì vậy `LIMIT 2` không phải cam kết chỉ đọc hai hàng vật lý.
+**3. Tombstones.** If old rows expired via TTL or were deleted, Cassandra may need to scan through tombstones and related SSTables before finding enough live rows. Thus `LIMIT 2` is no promise that only two physical rows were read.
 
-**4. Clustering order.** Đọc xuôi theo trật tự đã được thiết kế thường phù hợp với mục tiêu “mới nhất trước”. Thay đổi thứ tự `ORDER BY` không được phép tùy ý trên cột thường, và đảo chiều có thể có đặc tính hiệu năng riêng tùy phiên bản/lưu trữ.
+**4. Clustering order.** Reading forward in the designed order typically aligns with “newest first.” Arbitrary `ORDER BY` changes on regular columns are disallowed, and reversing order can have version/storage-dependent performance traits.
 
-**5. Consistency level.** `LOCAL_ONE`, `LOCAL_QUORUM`, `ALL` ảnh hưởng số replica cần phản hồi, khả năng sẵn sàng và latency. Thêm `LIMIT` không tự hạ CL, cũng không bảo đảm tất cả replica có trạng thái giống nhau. Nếu client timeout, không suy ra chắc chắn truy vấn không được thực thi.
+**5. Consistency level.** `LOCAL_ONE`, `LOCAL_QUORUM`, and `ALL` affect required replica responses, availability, and latency. Adding `LIMIT` does not lower CL, nor ensure all replicas have identical state. If a client times out, do not assume the query was never executed.
 
-**6. Fan-out.** Khi đọc nhiều partition bằng `IN` hoặc nhiều query riêng, chi phí coordinator, network và merge tăng. Phải giới hạn số partition truy vấn đồng thời, đặc biệt khi hệ thống đa datacenter.
+**6. Fan-out.** Reading multiple partitions via `IN` or multiple separate queries increases coordinator, network, and merge costs. Bound the number of partitions queried concurrently, especially in multi-datacenter deployments.
 
-**7. Độ mới dữ liệu.** Danh sách “mới nhất” được xác định theo clustering timestamp của dữ liệu ứng dụng ghi vào. Cassandra không tự bảo đảm đồng hồ của mọi producer đồng bộ, cũng không cung cấp thứ tự nghiệp vụ toàn cầu chỉ từ `ORDER BY occurred_at`.
+**7. Data freshness.** “Newest” is determined by the clustering timestamp written by the application. Cassandra does not synchronize clocks across producers, nor guarantee global business ordering solely from `ORDER BY occurred_at`.
 
-Để vận hành, theo dõi p95/p99 read latency, số partition/truy vấn, tombstone, kích thước partition, pending compaction và các chỉ số driver. Tối ưu query thường bắt đầu bằng **thiết kế access pattern**, không phải thay mệnh đề `LIMIT` từ 100 xuống 10 rồi bỏ qua vấn đề cốt lõi.
+In operations, monitor p95/p99 read latency, partitions per query, tombstones, partition size, pending compactions, and driver metrics. Query tuning usually begins with **access pattern design**, not lowering `LIMIT` from 100 to 10 while ignoring the root cause.
 
-## 12. Các câu truy vấn thường bị hiểu sai
+## 12. Frequently Misunderstood Queries
 
-| Truy vấn hoặc yêu cầu | Điều dễ hiểu sai | Cách hiểu đúng |
+| Query or Requirement | Common Misconception | Correct Understanding |
 |---|---|---|
-| `ORDER BY placed_at DESC` với partition key đầy đủ | “Cassandra sắp xếp toàn bộ cluster.” | Chỉ theo clustering order trong phạm vi truy vấn hợp lệ |
-| `ORDER BY state ASC` khi `state` không phải clustering | “Bất cứ cột nào đều sắp xếp được.” | Không phải `ORDER BY` hợp lệ của bảng ví dụ |
-| `LIMIT 20` | “Tối đa 20 hàng mỗi khách.” | Tổng kết quả câu truy vấn không quá 20 hàng |
-| `PER PARTITION LIMIT 2` | “Chính xác hai hàng mỗi nhóm nghiệp vụ.” | Tối đa hai hàng trên **mỗi partition** theo primary key |
-| `PER PARTITION LIMIT 2 LIMIT 3` | “Chắc chắn A có 2 và B có 1.” | Tổng không quá ba; không bảo đảm phân phối giữa partition |
-| `LIMIT 20` thay cho paging | “LIMIT là số trang hoặc offset.” | LIMIT chỉ là giới hạn tổng, paging state do driver quản lý |
-| `SELECT ... LIMIT 10` không WHERE | “Mười hàng mới nhất toàn cluster.” | Một tập hàng không có thứ tự global được cam kết |
-| `ALLOW FILTERING ... LIMIT 10` | “Chỉ quét mười hàng.” | Có thể cần xem rất nhiều dữ liệu để tìm hàng thỏa điều kiện |
-| `ORDER BY` + `IN` | “Luôn có global order và paging đơn giản.” | Có giới hạn CQL/driver; cần thử nghiệm hoặc query từng partition |
-| `setPageSize(50)` | “Truy vấn chỉ trả 50 hàng tổng cộng.” | Đây là kích thước trang fetch, không phải LIMIT |
+| `ORDER BY placed_at DESC` with full partition key | “Cassandra sorts the entire cluster.” | Only follows clustering order within a valid query scope |
+| `ORDER BY state ASC` when `state` is not clustering | “Any column can be sorted.” | Not a valid `ORDER BY` on the example table |
+| `LIMIT 20` | “At most 20 rows per customer.” | Total query result is at most 20 rows |
+| `PER PARTITION LIMIT 2` | “Strictly two rows per business group.” | At most two rows **per partition** by primary key |
+| `PER PARTITION LIMIT 2 LIMIT 3` | “Guaranteed 2 from A and 1 from B.” | Total at most three; distribution across partitions is not guaranteed |
+| `LIMIT 20` instead of paging | “LIMIT is a page number or offset.” | LIMIT is just a total cap; paging state is managed by the driver |
+| `SELECT ... LIMIT 10` without WHERE | “Ten newest rows across the cluster.” | A subset of rows with no guaranteed global order |
+| `ALLOW FILTERING ... LIMIT 10` | “Only scans ten rows.” | May examine huge amounts of data to find matching rows |
+| `ORDER BY` + `IN` | “Always gives global order and simple paging.” | Has CQL/driver limitations; test or query per partition |
+| `setPageSize(50)` | “Query returns only 50 rows total.” | This is the fetch page size, not LIMIT |
 
-## 13. Lab: so sánh ba mệnh đề trên dữ liệu nhỏ
+## 13. Lab: Comparing the Three Clauses on Small Data
 
-Chỉ dùng một **keyspace lab** có thể xóa được. Không chạy trên bảng production đang chứa dữ liệu người dùng.
+Use only a disposable **lab keyspace**. Never run against production tables holding user data.
 
-### Chuẩn bị
+### Setup
 
-1. Tạo bảng `recent_events_by_device` ở mục 6 và xác nhận schema đúng.
-2. Chọn hai UUID thiết bị A và B, tạo `event_id` riêng cho mỗi hàng.
-3. Chèn ít nhất ba sự kiện vào A và ba sự kiện vào B với timestamp khác nhau:
+1. Create `recent_events_by_device` from Section 6 and verify the schema.
+2. Pick two device UUIDs A and B, and generate distinct `event_id` values per row.
+3. Insert at least three events for A and three events for B with different timestamps:
 
 ```sql
 INSERT INTO recent_events_by_device
@@ -597,11 +597,11 @@ VALUES
  7.0);
 ```
 
-Các UUID/timestamp chỉ dùng cho lab; bảng đơn giản có partition key `device_id` là bài tập giới hạn kích thước. Nếu chạy trực tiếp trong `cqlsh`, các câu `INSERT` trên dùng literal; không cần bind marker.
+These UUIDs and timestamps are for lab use only; the simple table partitioned by `device_id` is a size-bounded exercise. If run directly in `cqlsh`, these `INSERT` statements use literals and need no bind markers.
 
-### Chạy và đối chiếu
+### Run and Compare
 
-Truy vấn 1 — `LIMIT` trên một partition:
+Query 1 — `LIMIT` on one partition:
 
 ```sql
 SELECT device_id, occurred_at, metric_value
@@ -611,9 +611,9 @@ ORDER BY occurred_at DESC
 LIMIT 2;
 ```
 
-**Kỳ vọng:** từ A nhận tối đa hai sự kiện mới nhất: 10:00 và 09:00.
+**Expected:** from A, receive at most the two newest events: 10:00 and 09:00.
 
-Truy vấn 2 — `PER PARTITION LIMIT` trên hai partition:
+Query 2 — `PER PARTITION LIMIT` on two partitions:
 
 ```sql
 SELECT device_id, occurred_at, metric_value
@@ -625,9 +625,9 @@ WHERE device_id IN (
 PER PARTITION LIMIT 2;
 ```
 
-**Kỳ vọng:** từ A có 10:00, 09:00; từ B có 12:00, 11:00; **tổng tối đa bốn hàng**, không áp một thứ tự toàn cục theo thời gian.
+**Expected:** from A get 10:00, 09:00; from B get 12:00, 11:00; **up to four rows total**, with no global chronological ordering enforced.
 
-Truy vấn 3 — kết hợp cả hai giới hạn:
+Query 3 — combining both limits:
 
 ```sql
 SELECT device_id, occurred_at, metric_value
@@ -640,48 +640,48 @@ PER PARTITION LIMIT 2
 LIMIT 3;
 ```
 
-**Kỳ vọng:** toàn bộ truy vấn có tối đa ba hàng; không khẳng định partition A hay B luôn đóng góp đúng bao nhiêu hàng.
+**Expected:** at most three rows for the entire query; do not assert how many rows partition A or B will always contribute.
 
-Cuối cùng thử `ORDER BY metric_value DESC` với một partition, ghi nhận lỗi CQL (vì `metric_value` không phải clustering column). Thử query đúng kiểu `ORDER BY occurred_at ASC` để thấy thứ tự đảo chiều. Với bảng chỉ có vài hàng, kết quả giúp hiểu ngữ nghĩa nhưng **chưa thể suy ra hiệu năng production**.
+Finally, try `ORDER BY metric_value DESC` on a single partition and observe the CQL error (because `metric_value` is not a clustering column). Try a valid query with `ORDER BY occurred_at ASC` to see the reversed ordering. With only a few rows in the table, results clarify semantics but **cannot predict production performance**.
 
-## 14. Tình huống thiết kế và câu hỏi tự kiểm
+## 14. Design Scenarios and Self-Check Questions
 
-**Tình huống 1 — nhiều khách, nhiều tháng.** API muốn hiển thị hai đơn mới nhất của mỗi khách trong 12 tháng. Bảng hiện tại partition theo `(customer_id, bucket_month)`. Có thể chỉ chạy một truy vấn `PER PARTITION LIMIT 2` rồi coi kết quả là hai đơn gần nhất cho cả khách không?
+**Scenario 1 — multiple customers, multiple months.** An API wants to display the two newest orders of each customer across 12 months. The current table partitions by `(customer_id, bucket_month)`. Can you run a single `PER PARTITION LIMIT 2` query and treat the result as the two most recent orders per customer?
 
-**Đáp án:** không. Mỗi cặp khách–tháng là một partition. `PER PARTITION LIMIT 2` chỉ giới hạn tối đa hai đơn **mỗi tháng**. Ứng dụng cần đọc các bucket thích hợp, hợp nhất theo khách và lấy hai đơn mới nhất hoặc thiết kế projection riêng cho access pattern này.
+**Answer:** No. Each customer–month pair is a partition. `PER PARTITION LIMIT 2` only caps at two orders **per month**. The application must read the relevant buckets, merge per customer, and take the two newest orders, or design a dedicated projection for this access pattern.
 
-**Tình huống 2 — giao diện top 10 toàn công ty.** Chỉ có bảng `orders_by_customer_month`. Thêm `ORDER BY placed_at DESC LIMIT 10` mà không truyền khách/tháng có giải quyết được không?
+**Scenario 2 — company-wide top 10 UI.** Only `orders_by_customer_month` exists. Does adding `ORDER BY placed_at DESC LIMIT 10` without passing customer/month solve it?
 
-**Đáp án:** không. Clustering order chỉ có ý nghĩa trong partition, không cung cấp global top 10. Cần query-driven projection/phương án phân tích riêng.
+**Answer:** No. Clustering order only applies within a partition and does not provide a global top 10. You need a query-driven projection or separate analytics approach.
 
-**Tình huống 3 — hai device và yêu cầu công bằng.** Có A và B, mỗi thiết bị ít nhất mười hàng. Dùng `PER PARTITION LIMIT 2 LIMIT 3` để trả hai hàng từ mỗi thiết bị có phù hợp không?
+**Scenario 3 — two devices and fairness requirement.** Given A and B, each with at least ten rows, is using `PER PARTITION LIMIT 2 LIMIT 3` appropriate to return two rows from each device?
 
-**Đáp án:** không. Giới hạn tổng 3 nhỏ hơn số hàng mong muốn 4. Dùng `PER PARTITION LIMIT 2` không kèm giới hạn tổng quá thấp hoặc thực hiện hai truy vấn riêng với `LIMIT 2`.
+**Answer:** No. The total limit of 3 is smaller than the desired 4 rows. Use `PER PARTITION LIMIT 2` without an overly low overall limit, or issue two separate queries with `LIMIT 2`.
 
-**Tình huống 4 — paging.** Developer dùng `setPageSize(25)` rồi tuyên bố API không bao giờ trả quá 25 hàng nếu code duyệt toàn bộ `ResultSet`. Nhận định đúng không?
+**Scenario 4 — paging.** A developer calls `setPageSize(25)` and claims the API will never return more than 25 rows even if code iterates over the entire `ResultSet`. Is that claim true?
 
-**Đáp án:** sai. Page size điều khiển **cách fetch**; nếu tiếp tục duyệt `ResultSet`, driver có thể fetch trang tiếp theo. Cần `LIMIT` hoặc logic ứng dụng chặn tổng số hàng tùy yêu cầu và quản lý paging state đúng cách.
+**Answer:** False. Page size controls **how fetching happens**; if code keeps iterating `ResultSet`, the driver can fetch subsequent pages. Use `LIMIT` or application logic to cap total rows as needed and manage paging state properly.
 
-## 15. Checklist khi viết ORDER BY/LIMIT qua CqlTemplate
+## 15. Checklist When Writing ORDER BY / LIMIT via CqlTemplate
 
-1. **Mẫu truy vấn rõ chưa?** “Mới nhất cho ai, trong bucket nào, trên một hay nhiều partition?”
-2. **Đủ partition key chưa?** Nếu là composite key, đã có toàn bộ thành phần chưa?
-3. **Clustering order khớp yêu cầu UI không?** `ORDER BY` chỉ có thể theo thứ tự được CQL hỗ trợ.
-4. **Có lọc khoảng trên clustering key không?** Cần ràng buộc tiền tố đúng khi lọc.
-5. **Dùng LIMIT hay PER PARTITION LIMIT?** Phân biệt tổng số hàng và số hàng của mỗi partition.
-6. **Kết hợp cả hai thì có cắt mất nhóm không?** Tổng LIMIT có thể khiến partition không đủ kết quả mong muốn.
-7. **Có kỳ vọng global sort không?** Nếu có, phải thiết kế đường truy cập/merge riêng.
-8. **Fan-out có giới hạn không?** Tránh `IN` trên tập partition khổng lồ.
-9. **Đang bind tham số an toàn không?** Dùng prepared statement; giới hạn giá trị `LIMIT`.
-10. **CqlTemplate và driver sử dụng đúng session/CL không?** Kiểm tra keyspace, consistency, timeout và converter.
-11. **Paging state có được xử lý đúng không?** Không nhầm page size với LIMIT, không reuse state sau khi đổi query.
-12. **Đã đo hiệu năng chưa?** Thử dữ liệu đại diện, theo dõi tombstone, partition size và p95/p99.
+1. **Is the query pattern clear?** “Newest for whom, in which bucket, across one or multiple partitions?”
+2. **Is the full partition key supplied?** If composite, are all components present?
+3. **Does clustering order match UI requirements?** `ORDER BY` can only follow CQL-supported ordering.
+4. **Are you filtering a range on the clustering key?** Constrain the proper prefix when filtering.
+5. **Use LIMIT or PER PARTITION LIMIT?** Distinguish total rows from per-partition rows.
+6. **When combining both, could groups be truncated?** A global LIMIT can prevent a partition from returning all desired rows.
+7. **Is a global sort expected?** If so, design a dedicated access path/merge step.
+8. **Is fan-out bounded?** Avoid `IN` over huge partition sets.
+9. **Are parameters bound safely?** Use prepared statements; bound the `LIMIT` value.
+10. **Do CqlTemplate and the driver use the right session/CL?** Check keyspace, consistency, timeouts, and converters.
+11. **Is paging state handled properly?** Do not confuse page size with LIMIT, and do not reuse state after changing the query.
+12. **Have you benchmarked performance?** Test with representative data, watching tombstones, partition size, and p95/p99 latency.
 
-Hãy ghi nhớ: **`ORDER BY` khai thác trật tự clustering, `LIMIT` kiểm soát số hàng toàn truy vấn, `PER PARTITION LIMIT` kiểm soát số hàng trên từng partition.** Với Spring Data Cassandra, `CqlTemplate` giúp bind tham số và chuyển `Row` thành Java DTO, nhưng **chỉ thiết kế bảng và access pattern đúng với Cassandra mới tạo đường đọc có chi phí dự đoán được**.
+Remember: **`ORDER BY` leverages clustering order, `LIMIT` controls total query rows, and `PER PARTITION LIMIT` controls rows per partition.** With Spring Data Cassandra, `CqlTemplate` helps bind parameters and transform `Row`s into Java DTOs, but **only Cassandra-appropriate table and access pattern design creates read paths with predictable cost**.
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Cassandra — Data Manipulation / SELECT](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/dml.html): cú pháp và ngữ nghĩa `ORDER BY`, `LIMIT`, `PER PARTITION LIMIT`.
-- [Apache Cassandra — CQL single-file reference](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/cql_singlefile.html): quy tắc truy vấn và cú pháp giới hạn kết quả.
-- [Spring Data Cassandra — CQL Template API](https://docs.spring.io/spring-data/cassandra/reference/cassandra/cql-template.html): `CqlTemplate`, `RowMapper`, bind tham số và xử lý `ResultSet`.
-- [Spring Data Cassandra — CqlTemplate API](https://docs.spring.io/spring-data/cassandra/docs/current/api/org/springframework/data/cassandra/core/cql/CqlTemplate.html): các overload `query`, `execute`, `queryForResultSet`.
+- [Apache Cassandra — Data Manipulation / SELECT](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/dml.html): syntax and semantics of `ORDER BY`, `LIMIT`, and `PER PARTITION LIMIT`.
+- [Apache Cassandra — CQL single-file reference](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/cql_singlefile.html): query rules and result-limiting syntax.
+- [Spring Data Cassandra — CQL Template API](https://docs.spring.io/spring-data/cassandra/reference/cassandra/cql-template.html): `CqlTemplate`, `RowMapper`, parameter binding, and `ResultSet` handling.
+- [Spring Data Cassandra — CqlTemplate API](https://docs.spring.io/spring-data/cassandra/docs/current/api/org/springframework/data/cassandra/core/cql/CqlTemplate.html): `query`, `execute`, and `queryForResultSet` overloads.

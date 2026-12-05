@@ -1,66 +1,66 @@
-# Request cache và quay lại tài nguyên ban đầu theo cấu hình
+# Request Cache and Returning to the Original Resource by Configuration
 
-## 1. Bài toán: đăng nhập xong phải đến đúng nơi người dùng muốn mở
+## 1. The Problem: After Login, Users Should Reach Where They Wanted to Go
 
-Giả sử người dùng chưa đăng nhập và truy cập trực tiếp trang `GET /reports/42?view=compact`. Ứng dụng yêu cầu xác thực trước khi cho xem báo cáo. Nếu sau khi đăng nhập thành công người dùng luôn bị đưa về `/dashboard`, họ phải tìm lại đường dẫn ban đầu. **Request cache** giải quyết tình huống này bằng cách lưu yêu cầu truy cập trước khi chuyển sang trang đăng nhập, rồi dùng thông tin đã lưu để điều hướng về tài nguyên đó.
+Suppose an unauthenticated user visits `GET /reports/42?view=compact` directly. The application requires authentication before displaying the report. If after a successful login the user were always sent to `/dashboard`, they would have to find their original path again. **Request cache** solves this by saving the request before redirecting to the login page, then using the saved information to redirect back to that resource.
 
-Trong module **SPRING_SECURITY_TESTING**, mục tiêu không dừng ở việc cấu hình chuyển hướng. Ta cần **kiểm chứng hành vi HTTP thực tế**: mã trạng thái, header `Location`, session/cookie, `SecurityContext`, quyền của người dùng và sự khác nhau giữa Servlet với Reactive. Công cụ chính là `spring-security-test` kết hợp `MockMvc`, `WebTestClient` và các bộ tạo xác thực giả lập.
+In the **SPRING_SECURITY_TESTING** module, the goal does not stop at configuring redirects. We must **verify actual HTTP behavior**: status codes, the `Location` header, sessions/cookies, `SecurityContext`, user permissions, and differences between Servlet and Reactive. The primary tools are `spring-security-test` combined with `MockMvc`, `WebTestClient`, and mocked authentication builders.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao yêu cầu ban đầu được lưu, được lấy lại và bị bỏ qua theo từng cấu hình.
-- Cấu hình lưu các điều hướng HTML phù hợp, tránh lưu yêu cầu API và thao tác thay đổi dữ liệu.
-- Viết phép thử cho chuỗi **chưa xác thực → trang đăng nhập → đăng nhập thành công → tài nguyên ban đầu**.
-- Phân biệt tình huống **302 chuyển hướng đăng nhập**, **401 chưa xác thực** và **403 không đủ quyền**.
-- Dùng `@WithMockUser`, `SecurityContext`, `jwt()`, `oauth2Login()` và `oidcLogin()` đúng mục đích, không nhầm xác thực giả lập với quy trình đăng nhập thật.
+- Explain why an original request is saved, retrieved, or ignored under different configurations.
+- Configure saving appropriate HTML navigations while avoiding saving API requests and state-changing operations.
+- Write tests for the sequence **unauthenticated → login page → successful login → original resource**.
+- Distinguish **302 login redirect**, **401 unauthenticated**, and **403 insufficient permissions**.
+- Use `@WithMockUser`, `SecurityContext`, `jwt()`, `oauth2Login()`, and `oidcLogin()` for their intended purposes, without confusing mocked authentication with the real login process.
 
-### 1.1. Luồng HTTP điển hình
+### 1.1. Typical HTTP Flow
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant B as Trình duyệt
+    participant B as Browser
     participant S as Spring Security
     participant C as RequestCache
     participant L as Form login
     B->>S: GET /reports/42?view=compact
-    S->>C: Lưu yêu cầu phù hợp
+    S->>C: Save matching request
     S-->>B: 302 Location: /login
     B->>S: GET /login
-    S-->>B: 200 Trang đăng nhập
+    S-->>B: 200 Login page
     B->>L: POST /login + credentials + CSRF
-    L->>C: Tìm yêu cầu đã lưu
+    L->>C: Look up saved request
     L-->>B: 302 Location: /reports/42?view=compact
     B->>S: GET /reports/42?view=compact
-    S-->>B: 200 nếu đã xác thực và đủ quyền
+    S-->>B: 200 if authenticated and authorized
 ```
 
-Trong thực tế, `Location` có thể là URL tuyệt đối và có thể chứa tham số phụ phục vụ cơ chế khôi phục của phiên bản Spring Security đang dùng. Phép thử nên kiểm tra **đường dẫn, query cần giữ và hành vi cuối cùng**, thay vì cố định mọi chi tiết hình thức của URL chuyển hướng.
+In practice, `Location` may be an absolute URL and may include auxiliary parameters for the restoration mechanism of the Spring Security version in use. Tests should verify **the path, preserved query parameters, and final behavior**, rather than locking down every formatting detail of the redirect URL.
 
-Lưu ý: chuyển hướng sau đăng nhập là **một yêu cầu HTTP mới** từ trình duyệt. Request cache không có nghĩa là Spring Security tự chạy lại một yêu cầu POST bất kỳ hoặc tự khôi phục đầy đủ request body.
+Note: the post-login redirect triggers **a new HTTP request** from the browser. Request cache does not mean Spring Security automatically replays an arbitrary POST request or fully restores a request body.
 
-## 2. Các thành phần và ranh giới trách nhiệm
+## 2. Components and Responsibility Boundaries
 
-| Thành phần | Servlet | Reactive/WebFlux | Vai trò |
+| Component | Servlet | Reactive/WebFlux | Role |
 |---|---|---|---|
-| Nơi giữ yêu cầu | `RequestCache`, thường là `HttpSessionRequestCache` | `ServerRequestCache`, thường là `WebSessionServerRequestCache` | Lưu và tìm yêu cầu truy cập trước khi xác thực |
-| Trạng thái phiên | `HttpSession` | `WebSession` | Gắn yêu cầu đã lưu với cùng một phiên trình duyệt |
-| Chặn truy cập | `ExceptionTranslationFilter` cùng `AuthenticationEntryPoint` / `AccessDeniedHandler` | Các thành phần xử lý authentication/authorization và entry point trong WebFlux Security | Quyết định chuyển hướng đăng nhập hay trả lỗi |
-| Sau đăng nhập | Thường là `SavedRequestAwareAuthenticationSuccessHandler` | Success handler chuyển hướng có thể dùng `ServerRequestCache` | Chọn địa chỉ đã lưu hoặc địa chỉ mặc định |
-| Khôi phục khi nhận yêu cầu tiếp theo | `RequestCacheAwareFilter` phối hợp `RequestCache` | Cơ chế request cache trong chuỗi `SecurityWebFilterChain` | Khớp và tiêu thụ yêu cầu đã lưu theo implementation |
-| Công cụ kiểm thử | `MockMvc` + `spring-security-test` | `WebTestClient` + `spring-security-test` | Mô phỏng và quan sát các trao đổi HTTP |
+| Where requests are held | `RequestCache`, typically `HttpSessionRequestCache` | `ServerRequestCache`, typically `WebSessionServerRequestCache` | Save and retrieve pre-authentication access requests |
+| Session state | `HttpSession` | `WebSession` | Bind the saved request to the same browser session |
+| Access interception | `ExceptionTranslationFilter` with `AuthenticationEntryPoint` / `AccessDeniedHandler` | Authentication/authorization handlers and entry points in WebFlux Security | Decide whether to redirect to login or return an error |
+| Post-login | Typically `SavedRequestAwareAuthenticationSuccessHandler` | Redirecting success handler that can use `ServerRequestCache` | Pick the saved address or the default address |
+| Restore on next request | `RequestCacheAwareFilter` working with `RequestCache` | Request cache mechanism in the `SecurityWebFilterChain` | Match and consume the saved request per implementation |
+| Testing tool | `MockMvc` + `spring-security-test` | `WebTestClient` + `spring-security-test` | Simulate and observe HTTP exchanges |
 
-Phân biệt hai kết quả dễ nhầm:
+Distinguish two easily confused outcomes:
 
-- **Chưa đăng nhập** và truy cập một trang HTML cần đăng nhập: entry point của **form login** thường phản hồi **302 đến `/login`** và có thể lưu yêu cầu.
-- **Đã đăng nhập nhưng thiếu quyền**: thường nhận **403 Forbidden**; yêu cầu không trở thành một lần đăng nhập mới và không cần được cache.
-- Với **REST API** dùng bearer token hoặc HTTP authentication, client thường cần **401 Unauthorized** khi thiếu xác thực, **403 Forbidden** khi đã xác thực nhưng thiếu quyền; chuyển hướng đến HTML login thường không phù hợp.
+- **Unauthenticated** accessing an HTML page requiring login: the **form login** entry point typically responds **302 to `/login`** and may save the request.
+- **Authenticated but lacking permission**: typically receives **403 Forbidden**; the request does not initiate a new login and does not need to be cached.
+- For a **REST API** using bearer tokens or HTTP authentication, clients usually expect **401 Unauthorized** when unauthenticated and **403 Forbidden** when authenticated without permission; redirecting to an HTML login page is generally inappropriate.
 
-Thứ tự được ưu tiên sau khi đăng nhập thành công phụ thuộc vào success handler. Với hành vi `SavedRequestAwareAuthenticationSuccessHandler` thông thường: yêu cầu đã lưu được ưu tiên; nếu không có yêu cầu phù hợp thì chuyển đến URL mặc định. Một `AuthenticationSuccessHandler` tự viết hoặc cấu hình “luôn dùng URL mặc định” có thể thay đổi quy tắc này.
+Priority after a successful login depends on the success handler. With standard `SavedRequestAwareAuthenticationSuccessHandler` behavior: a saved request takes precedence; if no matching request exists, it navigates to the default URL. A custom `AuthenticationSuccessHandler` or an "always use default URL" setting can change this rule.
 
-## 3. Cấu hình Servlet: chỉ nhớ điều hướng HTML được phép
+## 3. Servlet Configuration: Remember Only Permitted HTML Navigations
 
-Ví dụ sau dùng `SecurityFilterChain`, form login mặc định và `HttpSessionRequestCache`. Ta chỉ lưu **GET đến các trang báo cáo có header `Accept` chứa `text/html`**. Đây là chủ ý của ứng dụng: các API, POST và yêu cầu không phải điều hướng HTML không được đưa vào bộ nhớ chuyển hướng.
+The following example uses `SecurityFilterChain`, default form login, and `HttpSessionRequestCache`. We save only **GET requests to report pages whose `Accept` header contains `text/html`**. This is intentional by the application: APIs, POSTs, and non-HTML navigations are excluded from redirect memory.
 
 ```java
 @Configuration
@@ -85,14 +85,14 @@ public class ServletSecurityConfig {
                 .anyRequest().authenticated()
             )
             .formLogin(form -> form
-                // false: dùng đường dẫn đã cache nếu có; /dashboard là dự phòng.
+                // false: use cached path if present; /dashboard is fallback.
                 .defaultSuccessUrl("/dashboard", false)
             )
             .requestCache(cache -> cache.requestCache(requestCache))
             .build();
     }
 
-    // Tài khoản chỉ để minh họa/test, không dùng mật khẩu {noop} trong production.
+    // Accounts are for illustration/testing only, do not use {noop} passwords in production.
     @Bean
     UserDetailsService users() {
         return new InMemoryUserDetailsManager(
@@ -109,46 +109,46 @@ public class ServletSecurityConfig {
 }
 ```
 
-Những kiểu cần import ở ví dụ trên thuộc `org.springframework.security.config.annotation.web.builders.HttpSecurity`, `org.springframework.security.config.annotation.web.configuration.EnableWebSecurity`, `org.springframework.security.web.SecurityFilterChain`, `org.springframework.security.web.savedrequest.HttpSessionRequestCache`, `org.springframework.security.core.userdetails.*` và `org.springframework.context.annotation.*`.
+The types imported in the example belong to `org.springframework.security.config.annotation.web.builders.HttpSecurity`, `org.springframework.security.config.annotation.web.configuration.EnableWebSecurity`, `org.springframework.security.web.SecurityFilterChain`, `org.springframework.security.web.savedrequest.HttpSessionRequestCache`, `org.springframework.security.core.userdetails.*`, and `org.springframework.context.annotation.*`.
 
-Ví dụ giả định ứng dụng có endpoint `GET /reports/{id}` trả về nội dung nếu có quyền `ROLE_REPORT_VIEWER`. Cấu hình `formLogin()` mặc định cung cấp giao diện đăng nhập và xử lý POST `/login`; **không cần tự tạo controller cho form đăng nhập** trong tình huống này. Nếu dùng `loginPage("/login")` để tạo trang riêng, ứng dụng phải thực sự cung cấp trang đó.
+The example assumes the application has a `GET /reports/{id}` endpoint returning content when the user has `ROLE_REPORT_VIEWER`. Default `formLogin()` supplies the login page and handles POST `/login`; **there is no need to write a form-login controller** in this scenario. If using `loginPage("/login")` for a custom page, the application must actually serve that page.
 
-### 3.1. Tại sao cần điều kiện lưu request?
+### 3.1. Why Are Request Saving Conditions Necessary?
 
-`HttpSessionRequestCache` gắn yêu cầu đã lưu với `HttpSession`. Việc chỉ cache GET điều hướng HTML có ba lợi ích: giảm dữ liệu lưu trong session, tránh cố quay lại các lệnh thay đổi trạng thái, và tách hành vi browser login khỏi API. Matcher trong ví dụ là bản đơn giản để dễ học; sản phẩm thực tế nên xét thêm context path, cách phân tích `Accept` theo chuẩn HTTP và danh sách đường dẫn đủ điều kiện.
+`HttpSessionRequestCache` ties the saved request to `HttpSession`. Caching only HTML navigation GETs offers three benefits: reducing data stored in session, avoiding attempts to replay state-mutating commands, and separating browser login behavior from APIs. The matcher in the example is simplified for learning; production systems should also consider context path, standard HTTP `Accept` parsing, and eligible path lists.
 
-Ví dụ với cấu hình trên:
+Examples with the configuration above:
 
-| Request ban đầu của người chưa đăng nhập | Được cache? | Kết quả mong muốn |
+| Initial Request from Unauthenticated User | Cached? | Expected Outcome |
 |---|---|---|
-| `GET /reports/42`, `Accept: text/html` | Có | 302 đến login; đăng nhập thành công quay lại `/reports/42` |
-| `GET /reports/42?view=compact`, `Accept: text/html` | Có | Đường dẫn và query của lần điều hướng ban đầu được bảo toàn |
-| `GET /reports/42`, `Accept: application/json` | Không | Không ghi saved request; entry point HTTP vẫn do cấu hình security quyết định |
-| `POST /reports/42` | Không | Không replay POST sau khi xác thực |
-| `GET /admin` | Không theo matcher này | Sau đăng nhập dùng đích dự phòng nếu không có request khác đã lưu |
+| `GET /reports/42`, `Accept: text/html` | Yes | 302 to login; successful login returns to `/reports/42` |
+| `GET /reports/42?view=compact`, `Accept: text/html` | Yes | Path and query string of initial navigation are preserved |
+| `GET /reports/42`, `Accept: application/json` | No | No saved request recorded; HTTP entry point still determined by security config |
+| `POST /reports/42` | No | Does not replay POST after authentication |
+| `GET /admin` | Not by this matcher | After login uses fallback destination if no other saved request exists |
 
-Điểm quan trọng: **không cache** không đồng nghĩa với **trả 401**. Hai quyết định độc lập: *request cache có lưu không* và *authentication entry point phản hồi như thế nào*. Một API dùng cùng filter chain form login vẫn có thể nhận 302 nếu chưa cấu hình entry point dành riêng cho API.
+Crucial point: **not caching** does not mean **returning 401**. These are two independent decisions: *whether the request cache saves it* and *how the authentication entry point responds*. An API sharing the same form-login filter chain may still receive 302 if no API-specific entry point has been configured.
 
-### 3.2. Khi nào URL mặc định thắng?
+### 3.2. When Does the Default URL Win?
 
 ```java
-// Nếu không có request được lưu: về /dashboard.
+// If no request is saved: go to /dashboard.
 .formLogin(form -> form.defaultSuccessUrl("/dashboard", false))
 
-// Nếu luôn muốn về /dashboard: bỏ ưu tiên saved request.
+// If always wanting /dashboard: ignore saved request priority.
 .formLogin(form -> form.defaultSuccessUrl("/dashboard", true))
 
-// Nếu chủ ý không lưu bất cứ yêu cầu nào trong Servlet:
+// If intentionally saving no requests in Servlet:
 .requestCache(cache -> cache.requestCache(new NullRequestCache()))
 ```
 
-Các dòng trên là **những lựa chọn cấu hình thay thế nhau**, không ghép ba lần `formLogin`/`requestCache` vào cùng ví dụ. `NullRequestCache` nằm trong `org.springframework.security.web.savedrequest`.
+These lines are **mutually exclusive configuration alternatives**, not three `formLogin`/`requestCache` calls combined into one example. `NullRequestCache` resides in `org.springframework.security.web.savedrequest`.
 
-Nếu đã đặt success handler tùy biến, hãy kiểm tra chính handler đó có dùng `RequestCache` không. Chỉ cấu hình cache sẽ không bảo đảm điều hướng về địa chỉ ban đầu khi handler tự quyết định URL đích.
+If a custom success handler is set, check whether that handler itself uses `RequestCache`. Configuring the cache alone will not guarantee returning to the original address when a custom handler decides the destination URL itself.
 
-## 4. Kiểm thử end-to-end của luồng Servlet bằng MockMvc
+## 4. End-to-End Testing of the Servlet Flow with MockMvc
 
-Thêm thư viện kiểm thử tương ứng với phiên bản Spring Security mà dự án đang dùng:
+Add the test library matching the Spring Security version your project uses:
 
 ```kotlin
 // build.gradle.kts
@@ -157,9 +157,9 @@ dependencies {
 }
 ```
 
-Với Maven, dùng artifact trên ở scope `test`; thông thường Spring Boot dependency management sẽ đồng bộ phiên bản. Khi dùng `MockMvc`, cần chạy **security filter chain thật**. `@SpringBootTest` cùng `@AutoConfigureMockMvc` là một cách thực hiện; nếu dùng `MockMvcBuilders.standaloneSetup(...)`, phải chủ động gắn Spring Security bằng cấu hình kiểm thử phù hợp.
+With Maven, declare the same artifact in `test` scope; Spring Boot dependency management usually aligns versions. When using `MockMvc`, you need to run the **real security filter chain**. `@SpringBootTest` with `@AutoConfigureMockMvc` is one way; if using `MockMvcBuilders.standaloneSetup(...)`, you must actively attach Spring Security via the appropriate test configurer.
 
-### 4.1. Test: request bị chặn được đưa trở lại sau login
+### 4.1. Test: Blocked Request Is Returned To After Login
 
 ```java
 @SpringBootTest
@@ -171,21 +171,21 @@ class RequestCacheMvcTest {
 
     @Test
     void redirectsToOriginalReportAfterSuccessfulLogin() throws Exception {
-        // 1. Đưa request HTML vào filter chain trong trạng thái anonymous.
+        // 1. Send HTML request into filter chain in anonymous state.
         MvcResult blocked = mvc.perform(
                 get("/reports/42").accept(MediaType.TEXT_HTML))
             .andExpect(status().is3xxRedirection())
             .andExpect(header().string("Location", containsString("/login")))
             .andReturn();
 
-        // 2. Yêu cầu đã lưu phải gắn với chính session của browser.
+        // 2. Saved request must be tied to the browser's exact session.
         MockHttpSession session =
             (MockHttpSession) blocked.getRequest().getSession(false);
         assertThat(session).isNotNull();
         assertThat(session.getAttribute("SPRING_SECURITY_SAVED_REQUEST"))
             .isInstanceOf(SavedRequest.class);
 
-        // 3. Gửi POST /login dùng lại session và CSRF hợp lệ.
+        // 3. Send POST /login reusing session and valid CSRF.
         MvcResult loggedIn = mvc.perform(
                 post("/login")
                     .session(session)
@@ -195,7 +195,7 @@ class RequestCacheMvcTest {
             .andExpect(status().is3xxRedirection())
             .andReturn();
 
-        // 4. Đích chuyển hướng là báo cáo ban đầu, không phải /dashboard.
+        // 4. Redirect target is original report, not /dashboard.
         String location = loggedIn.getResponse().getHeader("Location");
         assertThat(location).isNotNull();
         assertThat(URI.create(location).getPath()).isEqualTo("/reports/42");
@@ -217,33 +217,33 @@ class RequestCacheMvcTest {
 }
 ```
 
-Các import đặc trưng cho test: `MockMvc`, `MvcResult`, `MockHttpSession`, `SavedRequest`, `URI`, `MediaType`, `@SpringBootTest`, `@AutoConfigureMockMvc`, `@WithMockUser`, `@Autowired`, `@Test`; dùng static import từ `MockMvcRequestBuilders.get/post`, `MockMvcResultMatchers.status/header`, `SecurityMockMvcRequestPostProcessors.csrf`, `org.hamcrest.Matchers.containsString` và `org.assertj.core.api.Assertions.assertThat`.
+Typical imports for the test: `MockMvc`, `MvcResult`, `MockHttpSession`, `SavedRequest`, `URI`, `MediaType`, `@SpringBootTest`, `@AutoConfigureMockMvc`, `@WithMockUser`, `@Autowired`, `@Test`; with static imports from `MockMvcRequestBuilders.get/post`, `MockMvcResultMatchers.status/header`, `SecurityMockMvcRequestPostProcessors.csrf`, `org.hamcrest.Matchers.containsString`, and `org.assertj.core.api.Assertions.assertThat`.
 
-**Điều kiện để test chạy đúng:** ứng dụng phải có `GET /reports/42` thực sự, người dùng `alice` và `bob` ở cấu hình mẫu, không có filter hoặc handler bổ sung thay đổi kết quả. Nếu dự án có login URL, tên field form, security chain hoặc CSRF repository khác, chỉnh chúng theo ứng dụng rồi vẫn giữ các bước kiểm chứng cơ bản.
+**Conditions for the test to run properly:** the application must actually expose `GET /reports/42`, have `alice` and `bob` in the sample configuration, and have no extra filters or handlers altering the outcome. If a project uses a different login URL, form field names, security chain, or CSRF repository, adjust them to match the application while keeping the core verification steps.
 
-Điểm đáng chú ý trong phép thử:
+Notable points in the test:
 
-1. Bước đầu phải gửi request **anonymous**, vì `@WithMockUser` sẽ giả lập đăng nhập sẵn và tránh được nhánh lưu request.
-2. `MockHttpSession` của request đầu phải được đưa vào POST login. Nếu tạo session mới, handler thường không tìm thấy request ban đầu.
-3. POST login mặc định được bảo vệ bởi **CSRF**; dùng `.with(csrf())` để không nhầm lỗi 403 CSRF với lỗi xác thực.
-4. Kiểm tra `URI.getPath()` giúp test chịu được cả `Location: /reports/42` và `Location: http://localhost/reports/42`. Nên có thêm case bảo toàn query khi ứng dụng cần kiểm soát query string.
-5. `200 OK` sau khi truy cập lại tài nguyên là một kiểm chứng bổ sung hữu ích, nhưng cần endpoint hợp lệ. **302 ở bước login tự nó chưa chứng minh GET kế tiếp được cấp quyền**.
+1. The first step must send an **anonymous** request, because `@WithMockUser` would pre-authenticate and skip the request-saving branch.
+2. The `MockHttpSession` from the first request must be passed into the login POST. Creating a new session means the handler usually cannot find the original request.
+3. The login POST is protected by **CSRF** by default; use `.with(csrf())` so a 403 CSRF failure is not mistaken for an authentication failure.
+4. Checking `URI.getPath()` makes the test resilient to both `Location: /reports/42` and `Location: http://localhost/reports/42`. Add a query-preservation case when the application needs query string verification.
+5. `200 OK` on revisiting the resource is a useful extra verification, provided the endpoint exists. **A 302 at the login step alone does not prove the subsequent GET is authorized**.
 
-### 4.2. Các biến thể nên kiểm thử
+### 4.2. Variants Worth Testing
 
-- **Vào thẳng `/login` rồi đăng nhập:** không có saved request mới; success handler đưa người dùng về `/dashboard`.
-- **Sai mật khẩu:** form login trả về trang/đích báo lỗi, không chuyển thành người dùng đã xác thực; không được tuyên bố đã quay về tài nguyên.
-- **Request có query:** thử `GET /reports/42?view=compact` và đối chiếu cả path/query khi chuyển hướng.
-- **Header Accept không phù hợp:** matcher không lưu; kết quả sau login đi theo fallback nếu không có saved request khác.
-- **Mất cookie session:** thử login trong session mới để chứng minh mất khả năng khôi phục yêu cầu ban đầu.
-- **Đã xác thực nhưng thiếu quyền:** assert 403, không mong chờ một vòng login mới.
-- **Bảo vệ CSRF:** cố ý bỏ `csrf()` khi POST login để xác nhận hành vi 403 nếu cấu hình đang bật CSRF.
+- **Go straight to `/login` then log in:** no new saved request; success handler routes user to `/dashboard`.
+- **Wrong password:** form login returns to error page/target without creating an authenticated user; must not claim it returned to the resource.
+- **Request with query string:** try `GET /reports/42?view=compact` and verify both path and query upon redirect.
+- **Non-matching Accept header:** matcher does not save; post-login follows fallback if no other saved request exists.
+- **Lost session cookie:** attempt login in a fresh session to prove loss of original request restoration.
+- **Authenticated but lacking permission:** assert 403, do not expect another login cycle.
+- **CSRF protection:** deliberately omit `csrf()` on login POST to verify 403 behavior when CSRF is enabled.
 
-Cần tách session giữa các test để không có saved request cũ ảnh hưởng kết quả. Những test sử dụng `@WithMockUser` nên kiểm chứng authorization riêng; test luồng login phải dùng form login thực, không gắn mock authentication trước request đầu tiên.
+Keep sessions isolated across tests so old saved requests do not leak into subsequent results. Tests using `@WithMockUser` should verify authorization separately; login flow tests must use real form login without attaching mock authentication before the first request.
 
-## 5. Reactive/WebFlux: cùng mục tiêu, khác API và trạng thái
+## 5. Reactive/WebFlux: Same Goal, Different API and State
 
-Ứng dụng Reactive không dùng `HttpServletRequest` và `HttpSessionRequestCache`. Nó dùng `ServerWebExchange`, `WebSession` và `ServerRequestCache`. Cấu hình tương đương:
+Reactive applications do not use `HttpServletRequest` and `HttpSessionRequestCache`. They use `ServerWebExchange`, `WebSession`, and `ServerRequestCache`. Equivalent configuration:
 
 ```java
 @Configuration
@@ -276,11 +276,11 @@ public class ReactiveSecurityConfig {
 }
 ```
 
-Những lớp đặc trưng nằm trong `org.springframework.security.config.web.server.ServerHttpSecurity`, `org.springframework.security.web.server.SecurityWebFilterChain`, `org.springframework.security.web.server.savedrequest.WebSessionServerRequestCache`, `org.springframework.security.config.annotation.web.reactive.EnableWebFluxSecurity` và `org.springframework.security.core.userdetails.MapReactiveUserDetailsService`. Cấu hình này dựa vào form login và session; khi dùng client bearer token thuần túy cần thiết kế entry point và request cache khác.
+Characteristic classes reside in `org.springframework.security.config.web.server.ServerHttpSecurity`, `org.springframework.security.web.server.SecurityWebFilterChain`, `org.springframework.security.web.server.savedrequest.WebSessionServerRequestCache`, `org.springframework.security.config.annotation.web.reactive.EnableWebFluxSecurity`, and `org.springframework.security.core.userdetails.MapReactiveUserDetailsService`. This configuration relies on form login and sessions; pure bearer-token clients require a different entry point and request cache design.
 
-### 5.1. Kiểm chứng bằng WebTestClient
+### 5.1. Verification with WebTestClient
 
-Với `@SpringBootTest(webEnvironment = MOCK)` và `@AutoConfigureWebTestClient` trong ứng dụng WebFlux, có thể kiểm tra chuyển hướng, rồi dùng lại cookie `SESSION` để gửi form đăng nhập. Mẫu test dưới đây giả định tên cookie session mặc định; nếu ứng dụng thay đổi tên cookie, phải lấy theo cấu hình thực tế.
+With `@SpringBootTest(webEnvironment = MOCK)` and `@AutoConfigureWebTestClient` in a WebFlux app, you can verify redirects and then reuse the `SESSION` cookie to submit the login form. The test sample below assumes the default session cookie name; if the application changes the cookie name, use the configured one.
 
 ```java
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.MOCK)
@@ -336,30 +336,30 @@ class RequestCacheWebFluxTest {
 }
 ```
 
-Ở đây, `csrf()` và `mockUser(...)` là static helpers từ `SecurityMockServerConfigurers`; `ResponseCookie` thuộc `org.springframework.http`, `BodyInserters` thuộc `org.springframework.web.reactive.function`, `EntityExchangeResult`/`WebTestClient` thuộc `org.springframework.test.web.reactive.server`. Cấu hình test phải có tích hợp `springSecurity()` phù hợp; với cách dựng client thủ công thường dùng `WebTestClient.bindToApplicationContext(context).apply(springSecurity()).build()`.
+Here, `csrf()` and `mockUser(...)` are static helpers from `SecurityMockServerConfigurers`; `ResponseCookie` is in `org.springframework.http`, `BodyInserters` is in `org.springframework.web.reactive.function`, and `EntityExchangeResult`/`WebTestClient` are in `org.springframework.test.web.reactive.server`. The test setup must have proper `springSecurity()` integration; when constructing the client manually, typically use `WebTestClient.bindToApplicationContext(context).apply(springSecurity()).build()`.
 
-**Phân biệt chế độ test:** `mockUser` và `csrf` của `WebTestClient` thao tác trên mock server exchange, nên phù hợp với test gắn trực tiếp vào application context. Khi gửi HTTP thật qua `RANDOM_PORT`, không thể kỳ vọng các mock authentication post-processor tự truyền sang server; cần đăng nhập thực hoặc cấp token/credential đúng giao thức.
+**Distinguishing test modes:** `WebTestClient`'s `mockUser` and `csrf` operate on the mock server exchange, so they suit tests bound directly to the application context. When sending real HTTP over `RANDOM_PORT`, mock authentication post-processors cannot be expected to propagate to the server; real login or protocol-appropriate tokens/credentials are needed.
 
-Có thể kiểm chứng đầy đủ hơn bằng việc dùng cookie sau login để GET URL redirect rồi expect `200`; khi ứng dụng quay vòng session ID sau đăng nhập, sử dụng cookie session mới nếu response cấp mới. Đó là lý do cần kiểm tra **cookie qua từng response** thay vì giả định mọi request dùng một session ID cố định.
+You can verify even more thoroughly by using the post-login cookie to GET the redirected URL and expecting `200`; if the application rotates the session ID upon login, use the new session cookie if issued in the response. That is why checking **cookies per response** is necessary instead of assuming all requests use one fixed session ID.
 
-### 5.2. Servlet và Reactive không hoán đổi các helper
+### 5.2. Servlet and Reactive Helpers Are Not Interchangeable
 
-| Mục tiêu | Servlet / MockMvc | Reactive / WebTestClient |
+| Goal | Servlet / MockMvc | Reactive / WebTestClient |
 |---|---|---|
-| Mock người dùng | `@WithMockUser`, `with(user(...))` | `mutateWith(mockUser(...))` |
-| Gắn xác thực cụ thể | `with(authentication(...))` hoặc `with(securityContext(...))` | `mutateWith(mockAuthentication(...))` |
-| CSRF khi gửi form | `with(csrf())` | `mutateWith(csrf())` |
-| Lưu yêu cầu ban đầu | `HttpSessionRequestCache` | `WebSessionServerRequestCache` |
-| Client thực hiện chuỗi login | Giữ `MockHttpSession` | Giữ cookie `SESSION` / `WebSession` |
+| Mock a user | `@WithMockUser`, `with(user(...))` | `mutateWith(mockUser(...))` |
+| Attach specific authentication | `with(authentication(...))` or `with(securityContext(...))` | `mutateWith(mockAuthentication(...))` |
+| CSRF on form submission | `with(csrf())` | `mutateWith(csrf())` |
+| Save original request | `HttpSessionRequestCache` | `WebSessionServerRequestCache` |
+| Client running login flow | Retain `MockHttpSession` | Retain `SESSION` cookie / `WebSession` |
 
-## 6. Kiểm chứng phân quyền với JWT, OAuth2 và OIDC giả lập
+## 6. Verifying Authorization with Mocked JWT, OAuth2, and OIDC
 
-`@WithMockUser` tạo authentication trong ngữ cảnh kiểm thử. Nó hữu ích khi câu hỏi là **“quyền này được phép hay bị từ chối?”**, nhưng không kiểm chứng rằng browser đã qua login form, rằng JWT có chữ ký hợp lệ, hay rằng ứng dụng đã hoàn tất authorization code flow với nhà cung cấp OAuth2/OIDC.
+`@WithMockUser` creates an authentication in the test context. It is useful when the question is **"is this permission allowed or denied?"**, but does not verify that a browser went through a login form, that a JWT has a valid signature, or that the application completed an authorization code flow with an OAuth2/OIDC provider.
 
-Trong ứng dụng dùng Spring Security Resource Server với rule `hasAuthority("SCOPE_reports:read")`, có thể viết test:
+In an application using Spring Security Resource Server with the rule `hasAuthority("SCOPE_reports:read")`, you can write tests:
 
 ```java
-// Giả sử /api/reports/** yêu cầu SCOPE_reports:read.
+// Assume /api/reports/** requires SCOPE_reports:read.
 @Test
 void permitsJwtWithRequiredScope() throws Exception {
     mvc.perform(get("/api/reports/42").with(
@@ -375,23 +375,23 @@ void deniesJwtWithoutRequiredScope() throws Exception {
 }
 ```
 
-Hai phép thử trên cần endpoint, cấu hình authorization và resource-server chain phù hợp. `jwt()` dựng một `JwtAuthenticationToken` để đưa qua authorization; **nó không kiểm tra chữ ký, thời hạn token, issuer, audience hay JWK endpoint**. Muốn kiểm chứng các thuộc tính ấy, phải thêm integration test tại ranh giới decoder và HTTP bearer authentication thật.
+Both tests require matching endpoints, authorization configuration, and a resource-server chain. `jwt()` builds a `JwtAuthenticationToken` to pass through authorization; **it does not verify signature, token expiration, issuer, audience, or JWK endpoints**. To verify those properties, add integration tests at the decoder boundary and with real HTTP bearer authentication.
 
-Với ứng dụng sử dụng OAuth2 Login hoặc OpenID Connect, `spring-security-test` hỗ trợ:
+For applications using OAuth2 Login or OpenID Connect, `spring-security-test` supports:
 
 ```java
-// Kiểm thử tài nguyên yêu cầu OAuth2 Authentication sau login.
+// Test resource requiring OAuth2 Authentication after login.
 mvc.perform(get("/account").with(oauth2Login()))
     .andExpect(status().isOk());
 
-// Kiểm thử tài nguyên phụ thuộc OIDC principal/claim.
+// Test resource depending on OIDC principal/claim.
 mvc.perform(get("/account").with(oidcLogin()))
     .andExpect(status().isOk());
 ```
 
-`oauth2Login()` và `oidcLogin()` giả lập một người dùng đã đăng nhập theo các loại authentication tương ứng; chúng **không** kiểm chứng redirect đến authorization server, callback, trao đổi authorization code hay việc quay lại saved request sau OAuth2/OIDC login. Muốn test chuỗi chuyển hướng thật, cần dựng luồng request/session/cookie và một authorization server giả lập hoặc môi trường integration có kiểm soát.
+`oauth2Login()` and `oidcLogin()` simulate a logged-in user under those respective authentication types; they **do not** verify redirects to the authorization server, callbacks, authorization code exchange, or returning to a saved request after OAuth2/OIDC login. To test the real redirect loop, construct the request/session/cookie flow with a mock authorization server or a controlled integration environment.
 
-Khi cần `Authentication` tự định nghĩa thay vì `@WithMockUser`, có thể tạo `SecurityContext` riêng cho một request:
+When a custom `Authentication` is needed instead of `@WithMockUser`, you can build a dedicated `SecurityContext` for a request:
 
 ```java
 SecurityContext context = SecurityContextHolder.createEmptyContext();
@@ -405,11 +405,11 @@ mvc.perform(get("/reports/42").with(securityContext(context)))
     .andExpect(status().isOk());
 ```
 
-Cách này làm rõ authority chính xác được đưa vào filter chain, đồng thời tránh thao tác thủ công lên `SecurityContextHolder` toàn cục giữa các test. Với cả form login và OAuth2/OIDC, hãy giữ **test redirect sau đăng nhập** tách khỏi **test quyền khi đã xác thực** để mỗi kết quả chỉ chứng minh điều nó thật sự quan sát.
+This makes the exact authorities entering the filter chain explicit while avoiding manual manipulation of the global `SecurityContextHolder` across tests. For both form login and OAuth2/OIDC, keep **post-login redirect tests** separate from **authenticated authorization tests** so each result proves only what it truly observes.
 
-## 7. API không nên sử dụng browser request cache mặc định
+## 7. APIs Should Not Use the Default Browser Request Cache
 
-Giả sử ứng dụng có hai nhóm endpoint: `/reports/**` là trang HTML cần form login, còn `/api/**` là API dùng bearer JWT. Nếu cả hai cùng áp dụng entry point form login, API client có thể nhận 302 đến `/login` thay vì 401. Với API, một cấu hình hợp lý thường là security chain riêng, authentication entry point phù hợp, session stateless và `NullRequestCache`:
+Suppose an application has two endpoint groups: `/reports/**` are HTML pages needing form login, and `/api/**` are APIs using bearer JWTs. If both use the form-login entry point, API clients may receive 302 to `/login` instead of 401. For APIs, a sound configuration typically uses a separate security chain, an appropriate authentication entry point, stateless sessions, and `NullRequestCache`:
 
 ```java
 @Bean
@@ -433,8 +433,8 @@ SecurityFilterChain apiSecurity(HttpSecurity http) throws Exception {
 @Bean
 @Order(2)
 SecurityFilterChain browserSecurity(HttpSecurity http) throws Exception {
-    // Cấu hình browser form login + HttpSessionRequestCache ở mục 3.
-    // Hai chain cần được định nghĩa như các bean độc lập.
+    // Browser form login + HttpSessionRequestCache config from section 3.
+    // Both chains must be defined as independent beans.
     return http
         .authorizeHttpRequests(auth -> auth
             .requestMatchers("/reports/**").hasRole("REPORT_VIEWER")
@@ -445,54 +445,54 @@ SecurityFilterChain browserSecurity(HttpSecurity http) throws Exception {
 }
 ```
 
-Đây là **mẫu chia hai chain** để hiểu nguyên tắc, không phải phần thay thế tự động cho cấu hình mục 3. Khi áp dụng thực tế, gắn `HttpSessionRequestCache` đã chọn vào browser chain thứ hai, giữ thứ tự chain và cấu hình `JwtDecoder` phù hợp. Rule `/api/**` và `/reports/**` phải khớp endpoint thực; CSRF chỉ nên disable có chủ đích cho API stateless không xác thực bằng cookie.
+This is a **two-chain split pattern** to illustrate the principle, not a drop-in replacement for section 3's configuration. In real use, attach the chosen `HttpSessionRequestCache` to the second browser chain, preserve chain ordering, and configure an appropriate `JwtDecoder`. The `/api/**` and `/reports/**` rules must match actual endpoints; CSRF should be disabled intentionally only for stateless APIs that do not authenticate via cookies.
 
-Các assertion tương ứng:
+Corresponding assertions:
 
-| Bối cảnh | Kết quả HTTP mong muốn |
+| Context | Expected HTTP Result |
 |---|---|
-| Anonymous gọi `GET /api/reports/42` | 401, không chuyển tới `/login` |
-| JWT hợp lệ nhưng thiếu `SCOPE_reports:read` | 403 |
-| JWT có `SCOPE_reports:read` | 200 nếu endpoint trả thành công |
-| Anonymous mở `GET /reports/42` bằng trình duyệt | 302 đến login, có request cache nếu matcher cho phép |
-| Browser đăng nhập đúng và đủ quyền | 302 về tài nguyên đã lưu, sau đó 200 |
+| Anonymous calls `GET /api/reports/42` | 401, does not redirect to `/login` |
+| Valid JWT missing `SCOPE_reports:read` | 403 |
+| JWT with `SCOPE_reports:read` | 200 if endpoint succeeds |
+| Anonymous opens `GET /reports/42` in browser | 302 to login, with request cache if matcher permits |
+| Browser logs in validly with sufficient role | 302 to saved resource, then 200 |
 
-Như vậy, test `jwt()` là bước nhanh để kiểm tra mapping authorities → authorization; test với bearer token thật là bước riêng để kiểm tra decoder và response 401/403 theo HTTP.
+Thus, `jwt()` tests are a fast step to verify authorities → authorization mapping; tests with real bearer tokens are a separate step to verify the decoder and HTTP 401/403 responses.
 
-## 8. Lỗi phổ biến và cách xác định nguyên nhân
+## 8. Common Errors and Root Cause Identification
 
-| Triệu chứng | Nguyên nhân cần kiểm tra | Cách kiểm chứng/sửa |
+| Symptom | Cause to Inspect | How to Verify/Fix |
 |---|---|---|
-| Sau login luôn về `/dashboard` | Không có saved request; session mất; matcher không nhận request; cấu hình ép default URL | Kiểm tra request đầu tiên, session/cookie và `defaultSuccessUrl(..., true/false)` |
-| Anonymous vào báo cáo nhận 401 thay vì 302 | Chain hoặc entry point đang là API/Bearer/Basic | Kiểm tra `securityMatcher`, thứ tự filter chain và entry point |
-| Anonymous vào API nhận HTML login | API rơi vào browser chain | Tách matcher/entry point và dùng `NullRequestCache` cho API |
-| POST `/login` trả 403 | Thiếu hoặc sai CSRF token | Dùng `with(csrf())` / `mutateWith(csrf())` và kiểm tra CSRF repository |
-| Đăng nhập xong vẫn nhận 403 ở báo cáo | Authentication có nhưng thiếu `ROLE_REPORT_VIEWER` | Kiểm tra role/authority, `ROLE_` prefix và rule `hasRole`/`hasAuthority` |
-| Request cache “không hoạt động” với `@WithMockUser` | Test đã tạo authentication trước GET | Test riêng chuỗi anonymous → login thật |
-| Redirect đúng path nhưng sai query | Matcher, URL encode, proxy/context path hoặc custom success handler | So sánh `Location` dưới dạng `URI`, cả path và query |
-| Reactive login không giữ đích ban đầu | Cookie `SESSION` không được mang qua các request, WebSession thay đổi | Đọc và gửi lại cookie phù hợp; quan sát response sau mỗi bước |
+| Always returns to `/dashboard` after login | No saved request; lost session; matcher rejected request; config forces default URL | Check first request, session/cookie, and `defaultSuccessUrl(..., true/false)` |
+| Anonymous hitting report gets 401 instead of 302 | Chain or entry point is API/Bearer/Basic | Check `securityMatcher`, filter chain order, and entry point |
+| Anonymous calling API gets HTML login | API fell through to browser chain | Separate matchers/entry points and use `NullRequestCache` for API |
+| POST `/login` returns 403 | Missing or invalid CSRF token | Use `with(csrf())` / `mutateWith(csrf())` and check CSRF repository |
+| Still gets 403 on report after login | Authentication exists but lacks `ROLE_REPORT_VIEWER` | Check role/authority, `ROLE_` prefix, and `hasRole`/`hasAuthority` rules |
+| Request cache "not working" with `@WithMockUser` | Test pre-created authentication before GET | Separately test anonymous → real login sequence |
+| Redirect has right path but wrong query | Matcher, URL encoding, proxy/context path, or custom success handler | Compare `Location` as a `URI`, checking both path and query |
+| Reactive login drops original destination | `SESSION` cookie not forwarded across requests, WebSession changed | Read and resend matching cookie; observe response after each step |
 
-Khi cần tìm lỗi, bật log Spring Security ở mức DEBUG/TRACE **trong môi trường test có kiểm soát**. Trên Servlet, quan sát các thành phần `org.springframework.security.web.savedrequest` và các handler xác thực; trên Reactive, quan sát `org.springframework.security.web.server.savedrequest` và authentication/authorization web filters. Đối chiếu lần lượt **request đầu → Location login → session/cookie → POST login → Location sau login → GET đích → trạng thái cuối**. Không ghi thông tin mật khẩu, bearer token hoặc session secret vào log báo cáo.
+When troubleshooting, enable Spring Security logging at DEBUG/TRACE **in a controlled test environment**. On Servlet, inspect `org.springframework.security.web.savedrequest` components and authentication handlers; on Reactive, inspect `org.springframework.security.web.server.savedrequest` and authentication/authorization web filters. Trace **initial request → login Location → session/cookie → login POST → post-login Location → target GET → final status** step by step. Never write passwords, bearer tokens, or session secrets into test reports or logs.
 
-## 9. Lưu ý an toàn khi tùy biến hành vi quay lại
+## 9. Safety Notes When Customizing Return Behavior
 
-Request cache chủ yếu phục vụ **điều hướng an toàn của người dùng trong một phiên**. Những nguyên tắc cần duy trì:
+Request cache primarily serves **safe user navigation within a session**. Principles to uphold:
 
-1. **Giới hạn yêu cầu được lưu:** ưu tiên GET điều hướng HTML hợp lệ; không coi request cache là công cụ replay giao dịch ghi dữ liệu.
-2. **Giữ ranh giới quyền:** quay về URL ban đầu không đồng nghĩa được phép truy cập; server vẫn phải xác thực và kiểm tra authorization ở request cuối.
-3. **Bảo vệ session và CSRF:** sử dụng cookie hợp lý (`HttpOnly`, `Secure`, `SameSite` theo mô hình triển khai), giữ cơ chế chống session fixation và xác minh CSRF ở form POST.
-4. **Kiểm soát URL chuyển hướng:** nếu tự dùng `targetUrl`/`returnTo` từ query hoặc header, cần kiểm tra URL nội bộ/allowlist để tránh open redirect. Cấu hình reverse proxy và trusted forwarded headers cũng ảnh hưởng URL tuyệt đối được tạo ra.
-5. **Tách browser với API:** JWT bearer API stateless thường không cần lưu yêu cầu trong session; ưu tiên 401/403 và trả thông tin phù hợp cho client.
+1. **Limit saved requests:** prefer valid HTML navigation GETs; do not treat request cache as a replay mechanism for data-writing transactions.
+2. **Preserve permission boundaries:** returning to the original URL does not imply permission to access it; the server must still authenticate and check authorization on the final request.
+3. **Protect session and CSRF:** use proper cookie flags (`HttpOnly`, `Secure`, `SameSite` per deployment model), maintain session fixation protection, and verify CSRF on form POSTs.
+4. **Control redirect URLs:** if reading `targetUrl`/`returnTo` from queries or headers yourself, validate internal URLs/allowlists to prevent open redirects. Reverse proxy settings and trusted forwarded headers also affect generated absolute URLs.
+5. **Separate browser and API:** stateless JWT bearer APIs typically do not need to save requests in sessions; prefer 401/403 and return appropriate responses for clients.
 
-## 10. Kịch bản thực hành hoàn chỉnh
+## 10. Complete Practice Scenario
 
-Để xác nhận chức năng sau khi tích hợp vào dự án, hãy xây dựng một bộ test gồm các nhánh sau:
+To confirm the feature after integrating it into a project, build a test suite covering these branches:
 
-1. **Happy path:** anonymous mở `/reports/42?view=compact` với `Accept: text/html` → 302 login → POST login có CSRF và cùng session → 302 về đúng path/query → GET đích thành công với 200.
-2. **Không có saved request:** mở `/login` trực tiếp → login đúng → đích dự phòng `/dashboard`.
-3. **Thiếu quyền:** đăng nhập tài khoản chỉ có `ROLE_USER` → truy cập `/reports/42` → 403.
-4. **Request không đủ điều kiện lưu:** mở trang bằng `Accept: application/json` hoặc gửi POST → không cache; xác nhận sau login không replay POST.
-5. **API token:** anonymous `/api/reports/42` → 401; JWT thiếu scope → 403; JWT có scope → 200.
-6. **Đối chiếu Servlet/Reactive:** thực hiện cùng kịch bản trên `MockMvc` và `WebTestClient`, giữ session/cookie theo đúng stack.
+1. **Happy path:** anonymous opens `/reports/42?view=compact` with `Accept: text/html` → 302 login → login POST with CSRF and same session → 302 back to exact path/query → target GET succeeds with 200.
+2. **No saved request:** open `/login` directly → valid login → fallback destination `/dashboard`.
+3. **Insufficient permission:** log in with account having only `ROLE_USER` → access `/reports/42` → 403.
+4. **Ineligible request for saving:** open page with `Accept: application/json` or send POST → not cached; confirm post-login does not replay POST.
+5. **API token:** anonymous `/api/reports/42` → 401; JWT missing scope → 403; JWT with scope → 200.
+6. **Servlet/Reactive comparison:** run the same scenario on `MockMvc` and `WebTestClient`, preserving session/cookie per stack.
 
-**Tiêu chí kết luận:** Chỉ ghi nhận luồng “quay lại tài nguyên ban đầu” là PASS khi test chứng minh được cả **request đã được lưu trong đúng phiên**, **login thành công tạo redirect phù hợp** và **request cuối thật sự được xử lý theo quyền**. Một assertion `302` đơn lẻ hoặc một request gắn `@WithMockUser` chưa đủ chứng minh toàn bộ hành vi này.
+**Conclusion criteria:** Mark the "return to original resource" flow as PASS only when tests prove all three: **the request was saved in the right session**, **successful login produces the matching redirect**, and **the final request is actually processed according to permissions**. A single `302` assertion or a request annotated with `@WithMockUser` is not sufficient to prove this entire behavior.

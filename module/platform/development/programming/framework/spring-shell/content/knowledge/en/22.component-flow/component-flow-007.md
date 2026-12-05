@@ -1,17 +1,17 @@
-# ComponentFlowResult và chuyển dữ liệu về lớp nghiệp vụ
+# ComponentFlowResult and Passing Data to the Business Layer
 
-`ComponentFlow` gom nhiều bước nhập liệu thành một luồng tương tác. Sau khi người dùng hoàn tất các bước, `flow.run()` trả về `ComponentFlowResult`. Kết quả này cung cấp một `ComponentContext` để command lấy lại dữ liệu theo ID đã khai báo cho từng component.
+`ComponentFlow` groups multiple input steps into an interactive workflow. After the user completes the steps, `flow.run()` returns `ComponentFlowResult`. This result provides a `ComponentContext` so the command can retrieve data using the ID declared for each component.
 
-Command nên làm nhiệm vụ điều phối: dựng flow, đọc kết quả, kiểm tra người dùng đã xác nhận và ánh xạ dữ liệu sang một request object. Service/use case nhận request object để kiểm tra quy tắc nghiệp vụ và thực hiện thao tác. Cách tổ chức này giữ phần giao diện terminal tách khỏi nghiệp vụ và giúp service có thể được gọi từ REST API, batch hoặc những đầu vào khác.
+The command should act as an orchestrator: build the flow, read the results, verify the user confirmed, and map the data into a request object. The service/use case receives the request object to enforce business rules and perform the operation. This organization keeps the terminal UI separate from business logic and enables the service to be called from REST APIs, batch jobs, or other entry points.
 
-Bài học dùng API ComponentFlow của Spring Shell 3.1.x, với các ví dụ tương thích mô hình legacy `@ShellMethod`. Nội dung chính là cách đọc `ComponentFlowResult`, lấy dữ liệu đúng kiểu và chuyển dữ liệu về service.
+This lesson uses the Spring Shell 3.1.x ComponentFlow API, with examples compatible with the legacy `@ShellMethod` model. The main topics are reading `ComponentFlowResult`, retrieving typed data, and passing data to the service.
 
-## 1. Luồng dữ liệu từ terminal đến service
+## 1. Data flow from terminal to service
 
-Một luồng tạo môi trường có thể hỏi tên môi trường, khu vực triển khai và xác nhận trước khi tạo:
+An environment creation flow might ask for the environment name, deployment region, and confirmation before creating:
 
 ~~~text
-Người dùng
+User
    |
    v
 ComponentFlow
@@ -32,7 +32,7 @@ ComponentFlowResult
 result.getContext()
    |
    v
-Command đọc giá trị theo ID
+Command reads values by ID
    |
    v
 CreateEnvironmentRequest
@@ -44,62 +44,62 @@ EnvironmentService.create(request)
 Domain / Repository
 ~~~
 
-`ComponentFlow` quản lý tương tác và điều hướng giữa các component. `ComponentFlowResult` mang kết quả sau khi flow chạy xong. Command chuyển các giá trị đó thành dữ liệu đầu vào có ý nghĩa đối với nghiệp vụ rồi mới gọi service.
+`ComponentFlow` manages interaction and navigation between components. `ComponentFlowResult` carries the results after the flow finishes. The command converts those values into meaningful business input before invoking the service.
 
-## 2. Khai báo ComponentFlow và ID của từng bước
+## 2. Declaring ComponentFlow and step IDs
 
-Trong Spring Shell 3.1.x, có thể inject `ComponentFlow.Builder` từ Spring context. Nên clone và reset builder trước khi khai báo một flow mới:
+In Spring Shell 3.1.x, you can inject `ComponentFlow.Builder` from the Spring context. Clone and reset the builder before declaring a new flow:
 
 ~~~java
 ComponentFlow flow = componentFlowBuilder.clone()
         .reset()
         .withStringInput("environmentName")
-            .name("Tên môi trường")
+            .name("Environment name")
             .defaultValue("staging")
             .and()
         .withSingleItemSelector("region")
-            .name("Khu vực triển khai")
+            .name("Deployment region")
             .selectItems(regionOptions)
             .and()
         .withConfirmationInput("confirm")
-            .name("Tạo môi trường với thông tin trên?")
+            .name("Create environment with the above details?")
             .and()
         .build();
 ~~~
 
-Chuỗi truyền vào `withStringInput(...)`, `withSingleItemSelector(...)` hoặc `withConfirmationInput(...)` là ID của component. ID này vừa nhận diện bước trong flow, vừa là key mặc định để lưu kết quả vào `ComponentContext`.
+The string passed to `withStringInput(...)`, `withSingleItemSelector(...)`, or `withConfirmationInput(...)` is the component's ID. This ID both identifies the step in the flow and acts as the default key for storing the result in `ComponentContext`.
 
-Ví dụ:
+Examples:
 
-| Khai báo | ID dùng để lấy kết quả |
+| Declaration | ID used to retrieve result |
 |---|---|
 | `withStringInput("environmentName")` | `"environmentName"` |
 | `withSingleItemSelector("region")` | `"region"` |
 | `withConfirmationInput("confirm")` | `"confirm"` |
 | `withMultiItemSelector("roles")` | `"roles"` |
 
-ID nên duy nhất trong một flow, ổn định và mô tả dữ liệu mà component thu thập. Không dùng nhãn hiển thị như `"Tên môi trường"` làm key nếu ID ngắn như `"environmentName"` đã đủ rõ.
+IDs should be unique within a flow, stable, and descriptive of the data the component collects. Do not use a display label like `"Environment name"` as the key when a concise ID like `"environmentName"` is already clear.
 
-`clone().reset()` tạo builder riêng từ cấu hình đã được inject rồi xóa các bước của flow trước. Cách này tránh để các lần gọi command nối thêm component vào cấu hình dùng chung.
+`clone().reset()` creates a separate builder from the injected configuration and clears steps from any previous flow. This prevents command invocations from appending components onto a shared configuration.
 
-## 3. Chạy flow và nhận ComponentFlowResult
+## 3. Running the flow and receiving ComponentFlowResult
 
-`ComponentFlow.run()` trả về `ComponentFlow.ComponentFlowResult`. Gọi `getContext()` để lấy context chứa kết quả đã lưu:
+`ComponentFlow.run()` returns `ComponentFlow.ComponentFlowResult`. Call `getContext()` to retrieve the context holding saved results:
 
 ~~~java
 ComponentFlow.ComponentFlowResult result = flow.run();
 ComponentContext<?> values = result.getContext();
 ~~~
 
-`ComponentFlowResult` cung cấp `getContext()`; các component không trả về một request object nghiệp vụ hoàn chỉnh. `ComponentContext` là cấu trúc key/value, hỗ trợ:
+`ComponentFlowResult` provides `getContext()`; components do not return a full business request object directly. `ComponentContext` is a key/value structure supporting:
 
-- `get(key)`: lấy giá trị theo key.
-- `get(key, Class<T>)`: lấy giá trị và ép về kiểu mong muốn.
-- `containsKey(key)`: kiểm tra key có tồn tại.
-- `put(key, value)`: thêm hoặc thay một giá trị trong context.
-- `stream()`: duyệt các cặp key/value.
+- `get(key)`: retrieve value by key.
+- `get(key, Class<T>)`: retrieve value and cast to the desired type.
+- `containsKey(key)`: check whether a key exists.
+- `put(key, value)`: add or replace a value in the context.
+- `stream()`: iterate over key/value pairs.
 
-Ví dụ đọc ba kết quả:
+Example reading three results:
 
 ~~~java
 String environmentName =
@@ -110,59 +110,59 @@ Boolean confirmed =
         values.get("confirm", Boolean.class);
 ~~~
 
-`get(key, Class<T>)` chỉ giúp lấy giá trị theo kiểu. Nó không thay thế kiểm tra dữ liệu hợp lệ. Giá trị có thể là `null` nếu component chưa chạy, key không được lưu hoặc kết quả rỗng; hãy kiểm tra trước khi tạo request.
+`get(key, Class<T>)` only retrieves the value with type checking. It does not replace data validation. Values can be `null` if a component did not run, the key was not stored, or the result is empty; check before creating a request.
 
-## 4. Vì sao kết quả được lưu theo ID?
+## 4. Why are results stored by ID?
 
-Các spec của ComponentFlow có `storeResult(boolean)`. Mặc định `storeResult(true)`, nghĩa là kết quả từ component được lưu vào `ComponentContext` bằng key là ID truyền vào builder.
+ComponentFlow specs have `storeResult(boolean)`. By default `storeResult(true)` is active, meaning the result from the component is stored in `ComponentContext` under the key equal to the ID passed into the builder.
 
-Ví dụ:
+Example:
 
 ~~~java
 .withStringInput("environmentName")
-    .name("Tên môi trường")
+    .name("Environment name")
     .storeResult(true)
     .and()
 ~~~
 
-Với cấu hình mặc định, có thể bỏ `.storeResult(true)`:
+With the default configuration, `.storeResult(true)` can be omitted:
 
 ~~~java
 .withStringInput("environmentName")
-    .name("Tên môi trường")
+    .name("Environment name")
     .and()
 ~~~
 
-Nếu đặt `.storeResult(false)`, component vẫn chạy và tạo context riêng, nhưng flow không tự đưa kết quả đó vào context chung. Command không thể lấy kết quả này qua `result.getContext()`; nếu cần xử lý riêng, hãy dùng handler của component. Khi command cần đọc kết quả bằng `result.getContext().get("environmentName", String.class)`, hãy giữ `storeResult(true)`.
+If `.storeResult(false)` is set, the component still runs and creates its own context, but the flow does not automatically put that result into the shared context. The command cannot read this result via `result.getContext()`; if custom handling is needed, use the component's handler. When the command needs to read the result with `result.getContext().get("environmentName", String.class)`, keep `storeResult(true)`.
 
-| Cấu hình | Kết quả |
+| Configuration | Result |
 |---|---|
-| Không gọi `storeResult(...)` | Mặc định lưu kết quả vào context chung |
-| `.storeResult(true)` | Lưu kết quả theo ID |
-| `.storeResult(false)` | Không tự lưu kết quả theo ID |
+| `storeResult(...)` not called | Defaults to saving result in shared context |
+| `.storeResult(true)` | Saves result under component ID |
+| `.storeResult(false)` | Does not automatically save result under ID |
 
-Đừng nhầm ID component với tên property trong request object. Ví dụ `"environmentName"` là key giao tiếp giữa flow và command; sau khi đọc xong, command có thể ánh xạ nó sang `request.name()`.
+Do not confuse a component ID with a property name on the request object. For example, `"environmentName"` is the communication key between the flow and the command; after reading it, the command can map it to `request.name()`.
 
-## 5. Lấy kết quả có kiểm tra key và kiểu
+## 5. Retrieving results with key and type checks
 
-Khi flow có điều hướng có điều kiện, không phải component nào cũng chắc chắn chạy. Hãy kiểm tra key trước khi đọc:
+When a flow has conditional navigation, not every component is guaranteed to run. Check the key before reading:
 
 ~~~java
 ComponentContext<?> values = result.getContext();
 
 if (!values.containsKey("environmentName")) {
-    return "Chưa nhận được tên môi trường.";
+    return "Environment name was not received.";
 }
 
 String environmentName =
         values.get("environmentName", String.class);
 
 if (environmentName == null || environmentName.isBlank()) {
-    return "Tên môi trường không được để trống.";
+    return "Environment name cannot be blank.";
 }
 ~~~
 
-Nên dùng hằng số cho ID nếu flow lớn hoặc được dùng ở nhiều vị trí:
+Use constants for IDs if the flow is large or referenced in multiple places:
 
 ~~~java
 private static final String ENVIRONMENT_NAME = "environmentName";
@@ -170,15 +170,15 @@ private static final String REGION = "region";
 private static final String CONFIRM = "confirm";
 ~~~
 
-Hằng số giúp tránh lỗi gõ sai key giữa nơi khai báo và nơi đọc kết quả. Khi refactor một flow, có thể cập nhật ID tại một chỗ.
+Constants help avoid key typos between declaration and result reading. When refactoring a flow, you can update an ID in a single place.
 
-## 6. Ví dụ đầy đủ: lấy dữ liệu rồi gọi service
+## 6. Complete example: extracting data and calling a service
 
-Giả sử command cần tạo môi trường triển khai. Flow hỏi tên, khu vực và xác nhận. Service chỉ được gọi khi người dùng chọn xác nhận.
+Suppose a command needs to create a deployment environment. The flow asks for name, region, and confirmation. The service is invoked only when the user confirms.
 
 ### 6.1. Request object
 
-Định nghĩa một request object thể hiện dữ liệu đầu vào của use case:
+Define a request object representing the use case's input data:
 
 ~~~java
 public record CreateEnvironmentRequest(
@@ -187,9 +187,9 @@ public record CreateEnvironmentRequest(
 }
 ~~~
 
-Request object không cần phụ thuộc `ComponentFlow`, `ComponentContext` hoặc JLine. Nó chỉ chứa dữ liệu nghiệp vụ mà service cần.
+The request object does not need to depend on `ComponentFlow`, `ComponentContext`, or JLine. It only holds the business data the service needs.
 
-### 6.2. Command tạo flow và ánh xạ dữ liệu
+### 6.2. Command building the flow and mapping data
 
 ~~~java
 import java.util.LinkedHashMap;
@@ -219,26 +219,26 @@ public class EnvironmentCommands {
 
     @ShellMethod(
             key = "environment create",
-            value = "Tạo môi trường bằng các bước tương tác.")
+            value = "Create an environment using interactive steps.")
     public String create() {
 
         Map<String, String> regionOptions = new LinkedHashMap<>();
-        regionOptions.put("Việt Nam - Hà Nội", "VN-HAN");
-        regionOptions.put("Việt Nam - Hồ Chí Minh", "VN-SGN");
+        regionOptions.put("Vietnam - Hanoi", "VN-HAN");
+        regionOptions.put("Vietnam - Ho Chi Minh City", "VN-SGN");
         regionOptions.put("Singapore", "SG");
 
         ComponentFlow flow = componentFlowBuilder.clone()
                 .reset()
                 .withStringInput(ENVIRONMENT_NAME)
-                    .name("Tên môi trường")
+                    .name("Environment name")
                     .defaultValue("staging")
                     .and()
                 .withSingleItemSelector(REGION)
-                    .name("Khu vực triển khai")
+                    .name("Deployment region")
                     .selectItems(regionOptions)
                     .and()
                 .withConfirmationInput(CONFIRM)
-                    .name("Xác nhận tạo môi trường?")
+                    .name("Confirm creating environment?")
                     .and()
                 .build();
 
@@ -247,32 +247,32 @@ public class EnvironmentCommands {
 
         Boolean confirmed = values.get(CONFIRM, Boolean.class);
         if (!Boolean.TRUE.equals(confirmed)) {
-            return "Đã hủy thao tác tạo môi trường.";
+            return "Environment creation cancelled.";
         }
 
         String name = values.get(ENVIRONMENT_NAME, String.class);
         String regionCode = values.get(REGION, String.class);
 
         if (name == null || name.isBlank()) {
-            return "Tên môi trường không được để trống.";
+            return "Environment name cannot be blank.";
         }
         if (regionCode == null || regionCode.isBlank()) {
-            return "Bạn chưa chọn khu vực triển khai.";
+            return "You have not selected a deployment region.";
         }
 
         CreateEnvironmentRequest request =
                 new CreateEnvironmentRequest(name.trim(), regionCode);
 
         Environment created = environmentService.create(request);
-        return "Đã tạo môi trường " + created.getName()
-                + " tại khu vực " + created.getRegionCode() + ".";
+        return "Created environment " + created.getName()
+                + " in region " + created.getRegionCode() + ".";
     }
 }
 ~~~
 
-Trong ví dụ này, `regionOptions` là map có key để hiển thị và value là mã khu vực. Khi đọc key `"region"` từ context, command nhận giá trị đã chọn để đưa vào request. Nếu muốn xử lý đối tượng lựa chọn đầy đủ trong callback, có thể dùng `SingleItemSelectorContext.getResultItem()` hoặc `getValue()`.
+In this example, `regionOptions` is a map with display keys and region code values. When reading the `"region"` key from context, the command receives the selected value to place into the request. If you want to process the full selection object in a callback, you can use `SingleItemSelectorContext.getResultItem()` or `getValue()`.
 
-### 6.3. Service nhận request và thực hiện nghiệp vụ
+### 6.3. Service receiving the request and executing business logic
 
 ~~~java
 import java.util.Set;
@@ -293,17 +293,17 @@ public class EnvironmentService {
     public Environment create(CreateEnvironmentRequest request) {
         if (request == null || request.name() == null || request.name().isBlank()) {
             throw new IllegalArgumentException(
-                    "Tên môi trường không được để trống.");
+                    "Environment name cannot be blank.");
         }
         String normalizedName = request.name().trim();
 
         if (request.regionCode() == null
                 || !Set.of("VN-HAN", "VN-SGN", "SG").contains(request.regionCode())) {
-            throw new IllegalArgumentException("Khu vực triển khai không hợp lệ.");
+            throw new IllegalArgumentException("Invalid deployment region.");
         }
         if (environmentRepository.existsByName(normalizedName)) {
             throw new IllegalStateException(
-                    "Môi trường đã tồn tại: " + normalizedName);
+                    "Environment already exists: " + normalizedName);
         }
 
         Environment environment = new Environment(
@@ -313,60 +313,60 @@ public class EnvironmentService {
 }
 ~~~
 
-Ví dụ service còn kiểm tra tên trùng và ghi dữ liệu trong transaction. Những quy tắc này cần được bảo vệ ở service để các caller khác cũng nhận được cùng hành vi. Command chỉ thu thập input và chuyển nó thành request.
+The example service also checks for duplicate names and persists data within a transaction. These rules should be enforced in the service so other callers receive the same behavior. The command only collects input and turns it into a request.
 
-## 7. Kết quả của selector đơn và selector nhiều lựa chọn
+## 7. Results from single and multi selectors
 
 ### 7.1. SingleItemSelector
 
-`withSingleItemSelector(id)` hiển thị danh sách để người dùng chọn một mục. Với `selectItems(Map<String, String>)`, key là nhãn hiển thị và value là giá trị được chọn:
+`withSingleItemSelector(id)` displays a list for the user to select one item. With `selectItems(Map<String, String>)`, the key is the display label and the value is the selected value:
 
 ~~~java
 Map<String, String> options = new LinkedHashMap<>();
-options.put("Quản trị viên", "ADMIN");
-options.put("Người vận hành", "OPERATOR");
-options.put("Người xem", "VIEWER");
+options.put("Administrator", "ADMIN");
+options.put("Operator", "OPERATOR");
+options.put("Viewer", "VIEWER");
 
 ComponentFlow flow = componentFlowBuilder.clone().reset()
         .withSingleItemSelector("role")
-            .name("Chọn vai trò")
+            .name("Select role")
             .selectItems(options)
             .and()
         .build();
 ~~~
 
-Đọc kết quả đã lưu:
+Read the saved result:
 
 ~~~java
 ComponentContext<?> values = flow.run().getContext();
 String roleCode = values.get("role", String.class);
 ~~~
 
-Trong callback `next(...)`, context của selector có `getResultItem()` trả về `Optional` của item đã chọn. Ví dụ tài liệu Spring Shell dùng `ctx.getResultItem().get().getItem()` để lấy item và dùng giá trị đó làm ID bước tiếp theo. Hãy kiểm tra `Optional` trước khi gọi `get()` nếu lựa chọn có thể không tồn tại.
+In a `next(...)` callback, the selector's context has `getResultItem()` returning an `Optional` of the selected item. The Spring Shell documentation example uses `ctx.getResultItem().get().getItem()` to retrieve the item and use that value as the next step ID. Check the `Optional` before calling `get()` if a selection might not exist.
 
 ### 7.2. MultiItemSelector
 
-`withMultiItemSelector(id)` cho phép chọn nhiều mục. Danh sách lựa chọn được cung cấp bằng `List<SelectItem>`:
+`withMultiItemSelector(id)` allows selecting multiple items. The list of choices is supplied using `List<SelectItem>`:
 
 ~~~java
 import java.util.List;
 import org.springframework.shell.component.flow.SelectItem;
 
 List<SelectItem> roleOptions = List.of(
-        SelectItem.of("Quản trị viên", "ADMIN"),
-        SelectItem.of("Người vận hành", "OPERATOR"),
-        SelectItem.of("Người xem", "VIEWER"));
+        SelectItem.of("Administrator", "ADMIN"),
+        SelectItem.of("Operator", "OPERATOR"),
+        SelectItem.of("Viewer", "VIEWER"));
 
 ComponentFlow flow = componentFlowBuilder.clone().reset()
         .withMultiItemSelector("roles")
-            .name("Chọn các vai trò")
+            .name("Select roles")
             .selectItems(roleOptions)
             .max(3)
             .and()
         .build();
 ~~~
 
-Context của multi selector cung cấp `getResultValues()` để lấy danh sách giá trị đã chọn. Khi dùng flow storage, kết quả của component được lưu theo ID `"roles"` trong context chung:
+The multi selector's context provides `getResultValues()` to retrieve the list of selected values. When using flow storage, the component's result is stored under ID `"roles"` in the shared context:
 
 ~~~java
 ComponentContext<?> values = flow.run().getContext();
@@ -376,104 +376,104 @@ List<String> roleCodes = selected.stream()
         .toList();
 ~~~
 
-Vì `List.class` không giữ được generic type lúc chạy, đoạn code chuyển từng phần tử về `String`. Sau đó có thể đưa `roleCodes` vào request object. Hãy xử lý trường hợp danh sách rỗng theo quy tắc nghiệp vụ của ứng dụng.
+Because `List.class` does not preserve the generic type at runtime, the snippet casts each element to `String`. You can then pass `roleCodes` into the request object. Handle the empty list case according to the application's business rules.
 
-## 8. Dùng next để điều hướng có điều kiện
+## 8. Using next for conditional navigation
 
-Thứ tự mặc định của các component là thứ tự khai báo trong builder. Có thể dùng `next(...)` để chọn component tiếp theo bằng cách trả về ID của nó. Nếu trả `null` hoặc một ID không tồn tại, flow dừng tại bước hiện tại.
+The default order of components is their declaration order in the builder. You can use `next(...)` to pick the next component by returning its ID. Returning `null` or a non-existent ID stops the flow at the current step.
 
-Ví dụ, chỉ hỏi cấu hình nâng cao nếu người dùng xác nhận:
+For example, ask for advanced settings only if the user confirms:
 
 ~~~java
 ComponentFlow flow = componentFlowBuilder.clone().reset()
         .withConfirmationInput("advanced")
-            .name("Bạn có muốn cấu hình nâng cao?")
+            .name("Configure advanced settings?")
             .next(context ->
                     Boolean.TRUE.equals(context.getResultValue())
                             ? "advancedOptions"
                             : "summary")
             .and()
         .withStringInput("advancedOptions")
-            .name("Thông số nâng cao")
+            .name("Advanced options")
             .and()
         .withStringInput("summary")
-            .name("Ghi chú cuối cùng")
+            .name("Final notes")
             .and()
         .build();
 ~~~
 
-`next(...)` chỉ điều khiển bước tương tác tiếp theo. Nó không tự quyết định nghiệp vụ có được phép thực hiện hay không. Sau `flow.run()`, command vẫn phải đọc kết quả xác nhận và áp dụng quy tắc trước khi gọi service.
+`next(...)` only controls the next interactive step. It does not decide on its own whether the business operation is permitted to run. After `flow.run()`, the command must still read confirmation results and apply rules before calling the service.
 
-Đặc biệt, flow dừng sớm không đồng nghĩa người dùng đã xác nhận thao tác nghiệp vụ. Hãy dùng một giá trị Boolean riêng như `"confirm"` nếu cần ghi nhận quyết định đó.
+In particular, an early-stopping flow does not mean the user confirmed the business operation. Use a separate Boolean value such as `"confirm"` when you need to capture that decision.
 
-## 9. Xác nhận trước khi chuyển dữ liệu sang service
+## 9. Confirming before passing data to the service
 
-Với thao tác ghi dữ liệu hoặc có tác động khó đảo ngược, hãy thêm `ConfirmationInput` ở cuối flow và đặt mặc định là từ chối:
+For write operations or actions with hard-to-reverse impact, add a `ConfirmationInput` at the end of the flow and default it to declined:
 
 ~~~java
 .withConfirmationInput("confirm")
-    .name("Xác nhận áp dụng cấu hình?")
+    .name("Confirm applying configuration?")
     .defaultValue(false)
     .and()
 ~~~
 
-Sau khi flow chạy:
+After the flow runs:
 
 ~~~java
 Boolean confirmed = result.getContext()
         .get("confirm", Boolean.class);
 
 if (!Boolean.TRUE.equals(confirmed)) {
-    return "Không thực hiện thay đổi.";
+    return "No changes applied.";
 }
 
 configurationService.apply(request);
 ~~~
 
-Chỉ giá trị `Boolean.TRUE` mới cho phép gọi service. Nếu key không tồn tại hoặc giá trị là `null`, command dừng lại. Không coi việc flow kết thúc, thiếu input hoặc không có key là đồng ý.
+Only `Boolean.TRUE` authorizes calling the service. If the key does not exist or the value is `null`, the command stops. Never treat flow completion, missing input, or a missing key as agreement.
 
-## 10. Xử lý dữ liệu thiếu và validation
+## 10. Handling missing data and validation
 
-`ComponentFlow` thu thập dữ liệu tương tác; nó không thay thế validation nghiệp vụ. Sau khi đọc context:
+`ComponentFlow` collects interactive data; it does not replace business validation. After reading the context:
 
-1. Kiểm tra các key bắt buộc bằng `containsKey`.
-2. Kiểm tra giá trị `null`, chuỗi rỗng và danh sách rỗng.
-3. Chuẩn hóa dữ liệu ở ranh giới command nếu phù hợp, ví dụ trim khoảng trắng.
-4. Tạo request object có kiểu dữ liệu rõ ràng.
-5. Gọi service để kiểm tra quy tắc nghiệp vụ và trạng thái dữ liệu.
+1. Check required keys using `containsKey`.
+2. Check for `null` values, blank strings, and empty lists.
+3. Normalize data at the command boundary if appropriate, such as trimming whitespace.
+4. Construct a strongly typed request object.
+5. Call the service to validate business rules and data state.
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.util.Set;
 
 if (!values.containsKey("environmentName")
         || !values.containsKey("region")) {
-    return "Thông tin tạo môi trường chưa đầy đủ.";
+    return "Environment creation information is incomplete.";
 }
 
 String name = values.get("environmentName", String.class);
 String region = values.get("region", String.class);
 
 if (name == null || name.isBlank()) {
-    return "Tên môi trường không hợp lệ.";
+    return "Invalid environment name.";
 }
 if (!Set.of("VN-HAN", "VN-SGN", "SG").contains(region)) {
-    return "Khu vực triển khai không hợp lệ.";
+    return "Invalid deployment region.";
 }
 ~~~
 
-Kiểm tra ở command giúp thông báo sớm và dễ hiểu cho người dùng. Service vẫn phải xác thực dữ liệu vì caller khác có thể không đi qua ComponentFlow.
+Checking in the command provides early, user-friendly feedback. The service must still validate the data because other callers might bypass ComponentFlow.
 
-## 11. Không đặt nghiệp vụ vào callback của flow
+## 11. Do not put business logic inside flow callbacks
 
-Callback `next(...)`, `preHandler(...)` và `postHandler(...)` phục vụ điều hướng hoặc xử lý trạng thái của component. Không nên biến chúng thành nơi tạo bản ghi, gửi email hoặc gọi dịch vụ bên ngoài.
+Callbacks `next(...)`, `preHandler(...)`, and `postHandler(...)` serve navigation or component state handling. Do not turn them into places that create records, send emails, or invoke external services.
 
-Ví dụ nên dùng callback để quyết định bước tiếp theo:
+For example, use a callback to decide the next step:
 
 ~~~java
 .withConfirmationInput("includeDetails")
-    .name("Có nhập thông tin chi tiết?")
+    .name("Enter detailed information?")
     .next(context ->
             Boolean.TRUE.equals(context.getResultValue())
                     ? "details"
@@ -481,7 +481,7 @@ Ví dụ nên dùng callback để quyết định bước tiếp theo:
     .and()
 ~~~
 
-Sau khi flow hoàn tất, command gom dữ liệu thành request và gọi service một lần:
+After the flow completes, the command assembles the data into a request and calls the service once:
 
 ~~~java
 CreateEnvironmentRequest request =
@@ -490,11 +490,11 @@ CreateEnvironmentRequest request =
 environmentService.create(request);
 ~~~
 
-Cách này giúp luồng UI dễ thay đổi mà không làm phân tán transaction hoặc quy tắc nghiệp vụ qua nhiều callback.
+This keeps the UI flow easy to change without scattering transactions or business rules across callbacks.
 
-## 12. Dùng ComponentFlow.Builder trong Spring
+## 12. Using ComponentFlow.Builder in Spring
 
-Spring Shell Boot tự cấu hình `ComponentFlow.Builder` cho ứng dụng sử dụng các component tương tác. Có thể inject builder qua constructor:
+Spring Shell Boot auto-configures `ComponentFlow.Builder` for applications using interactive components. You can inject the builder via constructor:
 
 ~~~java
 private final ComponentFlow.Builder componentFlowBuilder;
@@ -505,37 +505,37 @@ public EnvironmentCommands(
 }
 ~~~
 
-Builder có các phương thức cấu hình terminal, resource loader và template executor. Khi dùng builder do auto-configuration cung cấp, các thành phần này được cấu hình theo môi trường shell. Nếu tự tạo builder hoặc cấu hình flow độc lập, hãy cung cấp `Terminal`, `ResourceLoader` và `TemplateExecutor` phù hợp trước khi build.
+The builder has methods to configure the terminal, resource loader, and template executor. When using the builder provided by auto-configuration, these dependencies are wired to the shell environment. If you create a builder manually or configure a standalone flow, provide the appropriate `Terminal`, `ResourceLoader`, and `TemplateExecutor` before calling build.
 
-API builder còn có `clone()`, `reset()` và `build()`:
+The builder API also includes `clone()`, `reset()`, and `build()`:
 
-| Phương thức | Mục đích |
+| Method | Purpose |
 |---|---|
-| `clone()` | Tạo bản sao builder hiện tại |
-| `reset()` | Xóa các bước đã khai báo trong builder |
-| `withStringInput(id)` | Thêm bước nhập chuỗi |
-| `withPathInput(id)` | Thêm bước nhập đường dẫn |
-| `withConfirmationInput(id)` | Thêm bước xác nhận |
-| `withSingleItemSelector(id)` | Thêm bước chọn một mục |
-| `withMultiItemSelector(id)` | Thêm bước chọn nhiều mục |
-| `build()` | Tạo ComponentFlow |
+| `clone()` | Create a copy of the current builder |
+| `reset()` | Clear steps declared in the builder |
+| `withStringInput(id)` | Add a string input step |
+| `withPathInput(id)` | Add a path input step |
+| `withConfirmationInput(id)` | Add a confirmation step |
+| `withSingleItemSelector(id)` | Add a single-item selection step |
+| `withMultiItemSelector(id)` | Add a multi-item selection step |
+| `build()` | Build the ComponentFlow |
 
-## 13. Kiểm thử việc chuyển dữ liệu về service
+## 13. Testing data transfer to the service
 
-Nên kiểm tra cả dữ liệu được đọc từ context và hành vi của service:
+Test both the data read from context and the service's behavior:
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected result |
 |---|---|
-| Người dùng nhập tên và chọn khu vực hợp lệ | Request có đúng tên và mã khu vực |
-| Người dùng xác nhận | Service được gọi với request đã tạo |
-| Người dùng từ chối | Service không được gọi |
-| Component bị bỏ qua bởi `next(...)` | Key của bước đó không được giả định là có dữ liệu |
-| `storeResult(false)` | Key không tự xuất hiện trong context chung |
-| Giá trị chuỗi rỗng | Command hoặc service từ chối theo validation |
-| Selector không có lựa chọn | Command xử lý giá trị thiếu, không gọi service với dữ liệu rỗng |
-| Multi selector không chọn mục nào | Request nhận danh sách rỗng hoặc command từ chối theo quy tắc |
+| User enters valid name and selects valid region | Request has the right name and region code |
+| User confirms | Service is called with the created request |
+| User declines | Service is not called |
+| Component skipped by `next(...)` | That step's key is not assumed to hold data |
+| `storeResult(false)` | Key does not automatically appear in shared context |
+| Blank string value | Command or service rejects per validation |
+| Selector has no selection | Command handles missing value without calling service with empty data |
+| Multi selector selects no items | Request receives an empty list or command rejects per rules |
 
-Có thể tách phần ánh xạ context thành một phương thức thuần:
+You can extract context mapping into a pure method:
 
 ~~~java
 CreateEnvironmentRequest toRequest(ComponentContext<?> values) {
@@ -543,59 +543,59 @@ CreateEnvironmentRequest toRequest(ComponentContext<?> values) {
     String region = values.get("region", String.class);
 
     if (name == null || name.isBlank()) {
-        throw new IllegalArgumentException("Tên môi trường là bắt buộc.");
+        throw new IllegalArgumentException("Environment name is required.");
     }
     if (region == null || region.isBlank()) {
-        throw new IllegalArgumentException("Khu vực là bắt buộc.");
+        throw new IllegalArgumentException("Region is required.");
     }
 
     return new CreateEnvironmentRequest(name.trim(), region);
 }
 ~~~
 
-Unit test cho phương thức này không cần terminal. Integration test cho command kiểm tra flow được chạy, dữ liệu được lấy đúng key và service chỉ được gọi khi xác nhận hợp lệ.
+Unit tests for this method do not require a terminal. Integration tests for the command verify that the flow runs, data is read under the right keys, and the service is called only upon valid confirmation.
 
-## 14. Lỗi thường gặp
+## 14. Common errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| `getContext().get("name")` trả `null` | ID trong builder khác key lúc đọc hoặc `storeResult(false)` | Dùng cùng ID và giữ `storeResult(true)` |
-| Không thấy dữ liệu của bước cuối | Flow dừng trước bước đó theo `next(...)` | Kiểm tra nhánh điều hướng và `containsKey` |
-| Lấy sai kiểu dữ liệu | Đọc selector hoặc confirmation như `String` | Dùng đúng kiểu đã lưu, ví dụ `Boolean.class` hoặc `String.class` |
-| Dữ liệu hiển thị khác giá trị service nhận | Nhầm nhãn hiển thị với item/value của selector | Dùng giá trị được chọn từ context, không tự suy ra từ label |
-| Mỗi lần chạy command lại xuất hiện thêm bước cũ | Tái sử dụng builder mà không clone/reset | Dùng `componentFlowBuilder.clone().reset()` |
-| Service được gọi dù người dùng từ chối | Chỉ kiểm tra flow đã chạy xong, không kiểm tra Boolean | Chỉ gọi service khi `Boolean.TRUE.equals(confirmed)` |
-| Validation chỉ nằm trong command | Caller khác bỏ qua ComponentFlow | Đưa quy tắc nghiệp vụ vào service/domain |
-| Callback gây side effect nhiều lần | Đặt ghi dữ liệu trong `next` hoặc handler | Giữ callback cho điều hướng; gọi service sau `run()` |
-| Flow chờ input trong script tự động | Dùng component tương tác ở chế độ không có terminal input | Dùng command options cho non-interactive hoặc batch |
+| `getContext().get("name")` returns `null` | Builder ID differs from key read, or `storeResult(false)` | Use the same ID and keep `storeResult(true)` |
+| Final step data is missing | Flow stopped before that step via `next(...)` | Check navigation branches and `containsKey` |
+| Wrong data type retrieved | Reading selector or confirmation as `String` | Use the actual stored type, such as `Boolean.class` or `String.class` |
+| Displayed data differs from value service receives | Confused display label with selector item/value | Use the selected value from context rather than inferring from label |
+| Each command run appends old steps | Reusing builder without clone/reset | Use `componentFlowBuilder.clone().reset()` |
+| Service called even though user declined | Only checking flow completion, not Boolean value | Call service only when `Boolean.TRUE.equals(confirmed)` |
+| Validation only lives in the command | Other callers bypass ComponentFlow | Put business rules in the service/domain |
+| Callback causes repeated side effects | Putting data writes in `next` or handlers | Keep callbacks for navigation; call service after `run()` |
+| Flow waits for input in automated scripts | Using interactive components when no terminal input is present | Provide command options for non-interactive or batch mode |
 
-## 15. Quy trình triển khai
+## 15. Implementation workflow
 
-1. Xác định các trường dữ liệu cần thu thập và component phù hợp cho từng trường.
-2. Chọn ID duy nhất cho từng bước; dùng cùng ID khi lấy dữ liệu.
-3. Clone và reset `ComponentFlow.Builder`, sau đó khai báo các component theo thứ tự.
-4. Dùng `next(...)` nếu cần rẽ nhánh; trả `null` để kết thúc flow khi phù hợp.
-5. Chạy `flow.run()` và lấy `ComponentFlowResult.getContext()`.
-6. Kiểm tra key, lấy dữ liệu bằng `get(key, Class<T>)` và xử lý giá trị thiếu.
-7. Kiểm tra xác nhận trước mọi thao tác có side effect.
-8. Ánh xạ giá trị thành request object độc lập với Spring Shell.
-9. Gọi service để validation, áp dụng quy tắc nghiệp vụ và thực hiện transaction.
-10. Kiểm thử các nhánh hoàn tất, từ chối, thiếu dữ liệu và flow dừng sớm.
+1. Identify the data fields to collect and the suitable component for each field.
+2. Choose a unique ID for each step; use the same ID when retrieving data.
+3. Clone and reset `ComponentFlow.Builder`, then declare components in order.
+4. Use `next(...)` if branching is needed; return `null` to end the flow when appropriate.
+5. Run `flow.run()` and obtain `ComponentFlowResult.getContext()`.
+6. Check keys, read data with `get(key, Class<T>)`, and handle missing values.
+7. Verify confirmation before any operation with side effects.
+8. Map values into a request object independent of Spring Shell.
+9. Call the service for validation, business rule enforcement, and transaction execution.
+10. Test completion, decline, missing data, and early-termination branches.
 
-## 16. Tổng kết
+## 16. Summary
 
-`ComponentFlow.run()` trả về `ComponentFlowResult`; gọi `getContext()` để lấy `ComponentContext` chứa kết quả theo ID của từng component. Các spec lưu kết quả vào context chung theo ID mặc định, trừ khi cấu hình `storeResult(false)`. Dùng `containsKey` và `get(key, Class<T>)` để kiểm tra và đọc giá trị có kiểu rõ ràng.
+`ComponentFlow.run()` returns `ComponentFlowResult`; call `getContext()` to obtain the `ComponentContext` containing results keyed by each component's ID. Specs store results into the shared context under their ID by default unless `storeResult(false)` is configured. Use `containsKey` and `get(key, Class<T>)` to check and read strongly typed values.
 
-Sau khi đọc kết quả, command nên kiểm tra dữ liệu, xác nhận người dùng và ánh xạ các giá trị vào request object. Service nhận request để kiểm tra quy tắc nghiệp vụ và thực hiện thao tác. Giữ callback của flow cho việc điều hướng, không đặt side effect nghiệp vụ vào đó. Cách phân chia này giúp ComponentFlow tập trung vào tương tác terminal, còn lớp nghiệp vụ độc lập với giao diện nhập liệu.
+After reading the results, the command should validate data, check user confirmation, and map the values into a request object. The service accepts the request to enforce business rules and execute the operation. Keep flow callbacks for navigation, without placing business side effects inside them. This separation lets ComponentFlow focus on terminal interaction while keeping the business layer independent of the input UI.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Shell 3.1.6 Reference Documentation — Flow](https://docs.spring.io/spring-shell/docs/3.1.6/docs/index.html) — mục 8.1 Flow, thứ tự component, điều hướng bằng `next` và `ComponentFlowResult`.
-- [ComponentFlow API 3.1.x](https://docs.spring.io/spring-shell/docs/3.1.x/api/org/springframework/shell/component/flow/ComponentFlow.html) — `builder()` và `run()`.
+- [Spring Shell 3.1.6 Reference Documentation — Flow](https://docs.spring.io/spring-shell/docs/3.1.6/docs/index.html) — section 8.1 Flow, component order, navigation with `next`, and `ComponentFlowResult`.
+- [ComponentFlow API 3.1.x](https://docs.spring.io/spring-shell/docs/3.1.x/api/org/springframework/shell/component/flow/ComponentFlow.html) — `builder()` and `run()`.
 - [ComponentFlowResult API 3.1.x](https://docs.spring.io/spring-shell/docs/3.1.x/api/org/springframework/shell/component/flow/ComponentFlow.ComponentFlowResult.html) — `getContext()`.
-- [ComponentContext API 3.1.x](https://docs.spring.io/spring-shell/docs/3.1.x/api/org/springframework/shell/component/context/ComponentContext.html) — `get`, `containsKey`, `put`, `stream` và `toTemplateModel`.
-- [ComponentFlow.Builder API 3.1.x](https://docs.spring.io/spring-shell/docs/3.1.x/api/org/springframework/shell/component/flow/ComponentFlow.Builder.html) — clone, reset, các bước input và build.
-- [StringInputSpec API 3.1.x](https://docs.spring.io/spring-shell/docs/3.1.x/api/org/springframework/shell/component/flow/StringInputSpec.html) — `defaultValue`, `storeResult` và `next`.
-- [SingleItemSelectorSpec API 3.1.x](https://docs.spring.io/spring-shell/docs/3.1.x/api/org/springframework/shell/component/flow/SingleItemSelectorSpec.html) — danh sách lựa chọn, `storeResult` và điều hướng.
-- [MultiItemSelectorSpec API 3.1.x](https://docs.spring.io/spring-shell/docs/3.1.x/api/org/springframework/shell/component/flow/MultiItemSelectorSpec.html) — danh sách nhiều lựa chọn, giới hạn số mục và kết quả.
-- [ConfirmationInputSpec API 3.1.x](https://docs.spring.io/spring-shell/docs/3.1.x/api/org/springframework/shell/component/flow/ConfirmationInputSpec.html) — giá trị mặc định, `storeResult` và điều hướng sau xác nhận.
+- [ComponentContext API 3.1.x](https://docs.spring.io/spring-shell/docs/3.1.x/api/org/springframework/shell/component/context/ComponentContext.html) — `get`, `containsKey`, `put`, `stream`, and `toTemplateModel`.
+- [ComponentFlow.Builder API 3.1.x](https://docs.spring.io/spring-shell/docs/3.1.x/api/org/springframework/shell/component/flow/ComponentFlow.Builder.html) — clone, reset, input steps, and build.
+- [StringInputSpec API 3.1.x](https://docs.spring.io/spring-shell/docs/3.1.x/api/org/springframework/shell/component/flow/StringInputSpec.html) — `defaultValue`, `storeResult`, and `next`.
+- [SingleItemSelectorSpec API 3.1.x](https://docs.spring.io/spring-shell/docs/3.1.x/api/org/springframework/shell/component/flow/SingleItemSelectorSpec.html) — item list, `storeResult`, and navigation.
+- [MultiItemSelectorSpec API 3.1.x](https://docs.spring.io/spring-shell/docs/3.1.x/api/org/springframework/shell/component/flow/MultiItemSelectorSpec.html) — multi-select list, item limit, and results.
+- [ConfirmationInputSpec API 3.1.x](https://docs.spring.io/spring-shell/docs/3.1.x/api/org/springframework/shell/component/flow/ConfirmationInputSpec.html) — default value, `storeResult`, and post-confirmation navigation.

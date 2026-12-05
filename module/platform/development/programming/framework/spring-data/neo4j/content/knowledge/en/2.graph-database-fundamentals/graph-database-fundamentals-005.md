@@ -1,20 +1,20 @@
-# Đường đi, số bước duyệt, chu trình và node có nhiều kết nối
+# Paths, Traversal Hops, Cycles, and High-Degree Nodes
 
-Trong Neo4j, dữ liệu được tổ chức thành các node và relationship. Một truy vấn thường bắt đầu ở một node, đi theo một hoặc nhiều relationship, rồi tìm node đích. Khi làm việc với Spring Data Neo4j (SDN), ta có thể mô hình hóa các node và relationship bằng entity, còn những hành trình nhiều bước, việc tìm chu trình và thống kê node có nhiều kết nối thường được diễn đạt trực tiếp bằng Cypher.
+In Neo4j, data is organized into nodes and relationships. A query typically starts at a node, follows one or more relationships, and arrives at target nodes. When working with Spring Data Neo4j (SDN), you can model nodes and relationships with entities, while multi-hop traversals, cycle detection, and statistics on highly connected nodes are usually expressed directly in Cypher.
 
-Bài học này sử dụng mạng lưới người quen làm ví dụ. Mỗi `Person` là một node; relationship `KNOWS` có hướng từ người biết sang người được biết. Cùng một cách làm có thể áp dụng cho mạng lưới dịch vụ, danh mục sản phẩm, quan hệ phụ thuộc giữa các thành phần hoặc hệ thống khuyến nghị.
+This lesson uses an acquaintance network as its running example. Each `Person` is a node; a `KNOWS` relationship is directed from the person who knows to the person who is known. The same approach applies to service meshes, product catalogs, component dependency graphs, or recommendation systems.
 
-## 1. Đường đi trong đồ thị là gì?
+## 1. What is a path in a graph?
 
-Đường đi (path) là một chuỗi gồm các node được nối với nhau bằng các relationship. Ví dụ:
+A path is a sequence of nodes connected by relationships. For example:
 
 ```text
 (An)-[:KNOWS]->(Bình)-[:KNOWS]->(Chi)-[:KNOWS]->(Dũng)
 ```
 
-Đường đi trên có bốn node và ba relationship. Trong các truy vấn dạng đường đi, số bước (hop) thường được tính bằng số relationship đã đi qua, không phải số node xuất hiện. Vì vậy đường đi trên có độ dài ba bước.
+The path above contains four nodes and three relationships. In path queries, the number of hops is normally counted by the number of relationships traversed, not the number of nodes visited. Thus, the path above has a length of three hops.
 
-Tạo một mạng lưới nhỏ để thực hành:
+Create a small network to practice with:
 
 ```cypher
 MERGE (an:Person {id: 'p01', name: 'An'})
@@ -27,11 +27,11 @@ MERGE (chi)-[:KNOWS]->(dung)
 MERGE (an)-[:KNOWS]->(dung)
 ```
 
-An có thể đến Dũng trực tiếp trong một bước, hoặc đi qua Bình và Chi trong ba bước. Ví dụ này giúp phân biệt giữa việc tìm tất cả đường đi phù hợp và việc tìm đường đi ngắn nhất.
+An can reach Dũng directly in one hop, or via Bình and Chi in three hops. This example helps distinguish between finding all matching paths and finding a shortest path.
 
-## 2. Khớp đường đi có độ dài giới hạn
+## 2. Matching paths with bounded length
 
-Cypher dùng cú pháp độ dài biến thiên để tìm một chuỗi relationship có số bước nằm trong một khoảng. Ví dụ sau tìm các đường đi từ An đến Dũng có từ một đến bốn bước:
+Cypher uses variable-length syntax to find a sequence of relationships whose hop count falls within a range. The example below finds paths from An to Dũng with between one and four hops:
 
 ```cypher
 MATCH p = (start:Person {id: $startId})-[:KNOWS*1..4]->(target:Person {id: $targetId})
@@ -42,21 +42,21 @@ RETURN p,
 ORDER BY hops
 ```
 
-Trong mẫu truy vấn:
+In this query pattern:
 
-- `p` là biến giữ toàn bộ đường đi được khớp.
-- `[:KNOWS*1..4]` yêu cầu đi theo relationship `KNOWS` có hướng, tối thiểu một và tối đa bốn bước.
-- `length(p)` trả về số relationship trên đường đi.
-- `nodes(p)` trả về danh sách node theo thứ tự xuất hiện trong đường đi.
-- `relationships(p)` trả về danh sách relationship theo thứ tự được duyệt.
+- `p` is the variable holding the entire matched path.
+- `[:KNOWS*1..4]` requires following directed `KNOWS` relationships for at least one and at most four hops.
+- `length(p)` returns the number of relationships in the path.
+- `nodes(p)` returns the list of nodes in the order they appear along the path.
+- `relationships(p)` returns the list of relationships in the order they are traversed.
 
-Có thể thay khoảng bằng một số bước cụ thể, chẳng hạn `[:KNOWS*3]` để tìm đường đi đúng ba bước. Nếu bỏ giới hạn trên, truy vấn có thể mở rộng qua một vùng đồ thị rất lớn. Vì thế, hãy chọn giới hạn phù hợp với bài toán và quy mô dữ liệu.
+You can replace the range with an exact hop count, such as `[:KNOWS*3]` to find paths of exactly three hops. If you omit the upper bound, the query can expand across a very large region of the graph. Therefore, choose bounds appropriate for the problem and data scale.
 
-Hướng relationship cũng ảnh hưởng trực tiếp đến kết quả. Mẫu `-[:KNOWS]->` chỉ đi theo chiều đã lưu; mẫu `-[:KNOWS]-` cho phép khớp theo cả hai chiều. Chỉ dùng mẫu không định hướng khi nghiệp vụ thực sự xem quan hệ là hai chiều.
+Relationship direction also directly affects the results. The pattern `-[:KNOWS]->` follows only the stored direction; the pattern `-[:KNOWS]-` allows matching in either direction. Use an undirected pattern only when the business domain genuinely treats the relation as bidirectional.
 
-## 3. Tìm đường đi ngắn nhất và đếm số bước
+## 3. Finding shortest paths and counting hops
 
-Khi cần biết khoảng cách theo số relationship giữa hai node, có thể dùng `shortestPath`:
+When you need the distance in number of relationships between two nodes, you can use `shortestPath`:
 
 ```cypher
 MATCH p = shortestPath(
@@ -65,7 +65,7 @@ MATCH p = shortestPath(
 RETURN p, length(p) AS hops
 ```
 
-Truy vấn trả về một đường đi ngắn nhất tìm được trong phạm vi tối đa tám bước. Nếu cần tất cả đường đi có cùng độ dài ngắn nhất, dùng `allShortestPaths` với cùng mẫu đường đi:
+The query returns a shortest path found within a maximum of eight hops. If you need all paths sharing the same shortest length, use `allShortestPaths` with the same path pattern:
 
 ```cypher
 MATCH p = allShortestPaths(
@@ -74,15 +74,15 @@ MATCH p = allShortestPaths(
 RETURN p, length(p) AS hops
 ```
 
-Hai hàm này đo độ dài theo số relationship. Chúng không tự tính trọng số như thời gian, chi phí hay mức độ tin cậy. Nếu bài toán cần đường đi có tổng trọng số nhỏ nhất, cần mô hình hóa trọng số và chọn thuật toán phù hợp, chẳng hạn các thuật toán đường đi trong Graph Data Science khi hệ thống đã cài đặt thư viện đó.
+Both functions measure length by the number of relationships. They do not automatically compute weights such as time, cost, or trust level. If a problem requires a path with the lowest total weight, you need to model the weights and choose an appropriate algorithm, such as pathfinding algorithms in Graph Data Science when that library is installed.
 
-Không có kết quả nghĩa là không tìm thấy đường đi thỏa điều kiện trong phạm vi truy vấn. Cũng cần phân biệt kết quả rỗng với khoảng cách bằng không: mẫu `*1..8` yêu cầu ít nhất một bước, nên truy vấn không xem node xuất phát là đường đi đến chính nó có độ dài không.
+Receiving no results means no qualifying path was found within the query's bounds. Also distinguish an empty result from a zero-hop distance: the pattern `*1..8` requires at least one hop, so the query does not treat the starting node as a zero-length path to itself.
 
-## 4. Nhận diện chu trình
+## 4. Detecting cycles
 
-Chu trình (cycle) là đường đi bắt đầu và kết thúc tại cùng một node. Ví dụ, quan hệ phụ thuộc `A -> B -> C -> A` tạo thành một chu trình. Chu trình có thể biểu thị dữ liệu bất thường trong cây phân cấp, vòng phụ thuộc dịch vụ hoặc một nhóm quan hệ khép kín.
+A cycle is a path that starts and ends at the same node. For example, dependency relationships `A -> B -> C -> A` form a cycle. Cycles can indicate anomalous data in a hierarchy, circular service dependencies, or a closed group of relationships.
 
-Với một người cụ thể, truy vấn sau tìm các chu trình có độ dài từ hai đến sáu bước bắt đầu và kết thúc ở người đó:
+For a specific person, the following query finds cycles of length two to six hops starting and ending at that person:
 
 ```cypher
 MATCH p = (start:Person {id: $personId})-[:KNOWS*2..6]->(start)
@@ -90,22 +90,22 @@ RETURN p, length(p) AS hops
 ORDER BY hops
 ```
 
-Việc dùng lại biến `start` ở cuối mẫu có nghĩa node cuối phải chính là node đầu. Giới hạn `2..6` bỏ qua self-loop một bước và giới hạn phạm vi tìm kiếm. Nếu nghiệp vụ cho phép relationship tự nối một node, có thể điều chỉnh cận dưới thành một.
+Reusing the variable `start` at the end of the pattern means the final node must be the same as the starting node. The bound `2..6` skips single-hop self-loops and limits the search scope. If the domain allows a relationship from a node to itself, you can adjust the lower bound to one.
 
-Để chỉ kiểm tra có tồn tại chu trình hay không, không cần trả về toàn bộ đường đi:
+To check only whether a cycle exists, there is no need to return the entire path:
 
 ```cypher
 MATCH p = (start:Person {id: $personId})-[:KNOWS*2..6]->(start)
 RETURN count(p) > 0 AS hasCycle
 ```
 
-Trong các bài toán kiểm tra tính hợp lệ, hãy xác định rõ loại relationship nào tạo nên chu trình và hướng đi có ý nghĩa ra sao. Chẳng hạn, vòng phụ thuộc thường cần kiểm tra theo chiều `DEPENDS_ON`; nếu truy vấn không định hướng, một chuỗi quan hệ không có hướng nghiệp vụ có thể bị xem như chu trình ngoài ý muốn.
+In validation problems, clearly define which relationship types form a cycle and what direction is meaningful. For example, dependency cycles usually need to be checked along `DEPENDS_ON`; if the query is undirected, a chain of relationships lacking a business-meaningful direction could inadvertently be flagged as a cycle.
 
-## 5. Node có nhiều kết nối: degree
+## 5. High-degree nodes: degree
 
-Bậc (degree) của một node là số relationship nối với node đó. Node có degree cao thường được gọi là node có nhiều kết nối hoặc hub. Trong mạng xã hội, đó có thể là người có nhiều mối quan hệ; trong đồ thị dịch vụ, đó có thể là thành phần được nhiều thành phần khác phụ thuộc.
+The degree of a node is the number of relationships connected to that node. A node with a high degree is often called a highly connected node or a hub. In a social network, this might be a person with many connections; in a service graph, it might be a component depended on by many other components.
 
-Hàm `degree(node)` trả về tổng số relationship gắn với node, xét cả chiều vào và chiều ra, trên mọi loại relationship. Có thể xếp hạng các node theo giá trị này:
+The `degree(node)` function returns the total number of relationships attached to a node, counting both incoming and outgoing directions across all relationship types. You can rank nodes by this value:
 
 ```cypher
 MATCH (person:Person)
@@ -116,7 +116,7 @@ ORDER BY degree DESC
 LIMIT 10
 ```
 
-Nếu chỉ quan tâm relationship `KNOWS`, có thể đếm riêng loại đó:
+If you only care about `KNOWS` relationships, you can count that type specifically:
 
 ```cypher
 MATCH (person:Person)
@@ -127,9 +127,9 @@ RETURN person.id AS personId,
 ORDER BY knowsDegree DESC
 ```
 
-Mẫu `OPTIONAL MATCH` giữ lại cả những người chưa có relationship `KNOWS`; với họ, `count(r)` bằng không. Dấu gạch ngang không có mũi tên trong mẫu này đếm relationship theo cả hai chiều.
+The `OPTIONAL MATCH` pattern preserves people who do not yet have any `KNOWS` relationships; for them, `count(r)` evaluates to zero. The dashes without arrowheads in this pattern count relationships in both directions.
 
-Khi cần tách số kết nối đi ra và đi vào, hãy đếm ở hai bước riêng:
+When you need to separate outgoing and incoming counts, count them in two separate steps:
 
 ```cypher
 MATCH (person:Person)
@@ -143,11 +143,11 @@ RETURN person.id AS personId,
 ORDER BY outgoingCount + incomingCount DESC
 ```
 
-`WITH` tổng hợp số relationship đi ra trước khi khớp các relationship đi vào, nhờ đó hai phép đếm không nhân chéo số dòng với nhau. Degree chỉ phản ánh số kết nối trực tiếp; nó không tự nói lên tầm ảnh hưởng, chất lượng hay mức độ quan trọng của node. Những câu hỏi đó có thể cần thêm thuộc tính nghiệp vụ hoặc các thước đo trung tâm khác.
+`WITH` aggregates the outgoing relationship count before matching incoming relationships, preventing the two counts from multiplying rows against each other. Degree only reflects the number of direct connections; by itself, it does not express influence, quality, or importance. Those questions may require additional business properties or other centrality measures.
 
-## 6. Ánh xạ node và truy vấn bằng Spring Data Neo4j
+## 6. Mapping nodes and querying with Spring Data Neo4j
 
-SDN ánh xạ node thành lớp được đánh dấu `@Node`, còn trường quan hệ có thể được khai báo bằng `@Relationship`. Ví dụ tối giản:
+SDN maps nodes to classes annotated with `@Node`, while relationship fields can be declared with `@Relationship`. A minimal example:
 
 ```java
 import org.springframework.data.neo4j.core.schema.Id;
@@ -167,13 +167,13 @@ public class Person {
     @Relationship(type = "KNOWS", direction = Relationship.Direction.OUTGOING)
     private Set<Person> knows = new HashSet<>();
 
-    // Constructor, getter và setter được lược bỏ.
+    // Constructors, getters, and setters omitted.
 }
 ```
 
-`@Relationship` mô tả quan hệ mà SDN ánh xạ khi đọc hoặc ghi entity. Với các truy vấn đường đi nhiều bước, ta thường viết Cypher tường minh để giới hạn độ sâu và chỉ trả về dữ liệu cần dùng. Không nhất thiết phải tải toàn bộ mạng lưới quan hệ vào object graph của Java.
+`@Relationship` describes the relationship SDN maps when reading or writing the entity. For multi-hop path queries, we commonly write explicit Cypher to bound traversal depth and return only the required data. It is unnecessary to load the entire relationship network into the Java object graph.
 
-Repository có thể khai báo truy vấn tìm những người có thể đến được trong tối đa bốn bước:
+A repository can declare a query to find people reachable within up to four hops:
 
 ```java
 import org.springframework.data.neo4j.repository.Neo4jRepository;
@@ -192,9 +192,9 @@ public interface PersonRepository extends Neo4jRepository<Person, String> {
 }
 ```
 
-SDN ánh xạ node `target` được trả về thành `Person`. `DISTINCT` loại bỏ trường hợp cùng một người được tìm thấy qua nhiều đường đi khác nhau. Tên tham số `$startId` trong Cypher phải tương ứng với tham số Java được truyền vào.
+SDN maps the returned `target` nodes into `Person`. `DISTINCT` eliminates duplicates when the same person is reached via multiple paths. The parameter name `$startId` in Cypher must match the Java parameter passed in.
 
-Nếu giao diện cần hiển thị số bước ngắn nhất đến từng người, có thể trả về projection chỉ chứa các giá trị cần thiết:
+If the UI needs to display the shortest hop count to each person, you can return a projection containing only the necessary values:
 
 ```java
 public interface ReachabilityView {
@@ -212,9 +212,9 @@ public interface ReachabilityView {
 List<ReachabilityView> findReachableWithDistance(@Param("startId") String startId);
 ```
 
-Các bí danh `targetId` và `hops` trong kết quả Cypher khớp với tên thuộc tính projection. `min(length(p))` gộp nhiều đường đi đến cùng một đích thành số bước nhỏ nhất. Projection giúp lớp ứng dụng nhận đúng dữ liệu cần hiển thị mà không phải tải toàn bộ đường đi.
+The aliases `targetId` and `hops` in the Cypher result match the projection property names. `min(length(p))` aggregates multiple paths to the same target into the smallest hop count. Projections let the application layer receive just the display data without loading full paths.
 
-Có thể áp dụng cách tương tự để trả về degree:
+A similar approach can be used to return degree:
 
 ```java
 public interface PersonDegreeView {
@@ -236,13 +236,13 @@ public interface PersonDegreeView {
 List<PersonDegreeView> findMostConnected(@Param("limit") int limit);
 ```
 
-Khi truy vấn là một phần của nghiệp vụ gồm nhiều thao tác đọc/ghi, đặt ranh giới transaction ở tầng service bằng `@Transactional` để các thao tác tham gia cùng transaction quản lý bởi Spring. Với luồng chỉ đọc, có thể đánh dấu `readOnly = true` khi phù hợp với cấu hình và cách truy cập dữ liệu của ứng dụng. Không nên xem thuộc tính này là cơ chế phân quyền hay bảo đảm rằng truy vấn không thể ghi dữ liệu.
+When a query is part of a business flow consisting of multiple reads and writes, place the transaction boundary at the service layer with `@Transactional` so the operations participate in the same Spring-managed transaction. For read-only flows, you can mark `readOnly = true` when appropriate for your application's configuration and data-access pattern. Do not treat this attribute as an authorization mechanism or a guarantee that the query cannot write data.
 
-## 7. Tối ưu truy vấn đường đi và thống kê kết nối
+## 7. Optimizing path queries and connectivity statistics
 
-Truy vấn đường đi có thể mở rộng nhanh vì mỗi node có thể nối với nhiều node khác. Một vài nguyên tắc thực tế giúp kiểm soát chi phí:
+Path queries can expand rapidly because each node can connect to many others. A few practical guidelines help keep costs under control:
 
-1. **Bắt đầu từ node xác định rõ.** Dùng nhãn và thuộc tính định danh như `Person.id` để giới hạn node xuất phát. Tạo uniqueness constraint cho định danh thường dùng:
+1. **Start from a clearly identified node.** Use labels and an identifier property such as `Person.id` to narrow down the starting node. Create a uniqueness constraint on frequently used identifiers:
 
    ```cypher
    CREATE CONSTRAINT person_id IF NOT EXISTS
@@ -250,26 +250,26 @@ Truy vấn đường đi có thể mở rộng nhanh vì mỗi node có thể n�
    REQUIRE person.id IS UNIQUE
    ```
 
-2. **Giới hạn độ sâu.** Chọn khoảng bước theo yêu cầu nghiệp vụ, ví dụ `*1..4`. Tránh mở rộng không giới hạn nếu không có lý do rõ ràng.
+2. **Bound traversal depth.** Choose a hop range according to business requirements, such as `*1..4`. Avoid unbounded expansion without a clear reason.
 
-3. **Chỉ đi qua loại relationship cần thiết.** `[:KNOWS*1..4]` thường thu hẹp không gian tìm kiếm tốt hơn việc duyệt mọi loại relationship.
+3. **Traverse only the necessary relationship types.** `[:KNOWS*1..4]` typically narrows the search space better than traversing every relationship type.
 
-4. **Chỉ trả về dữ liệu cần dùng.** Nếu giao diện chỉ cần node đích và số bước, hãy trả về các thuộc tính đó thay vì toàn bộ `p`, `nodes(p)` và `relationships(p)`.
+4. **Return only the data you need.** If the UI only needs the target node and hop count, return those properties instead of the full `p`, `nodes(p)`, and `relationships(p)`.
 
-5. **Giới hạn kết quả và loại bỏ trùng lặp khi phù hợp.** `LIMIT` giảm số bản ghi trả về; `DISTINCT` hữu ích khi nhiều đường đi dẫn đến cùng một node. Tuy nhiên, `LIMIT` không thay thế việc giới hạn độ sâu của phần duyệt đồ thị.
+5. **Limit results and deduplicate where appropriate.** `LIMIT` reduces the number of returned records; `DISTINCT` helps when multiple paths lead to the same node. However, `LIMIT` is no substitute for bounding traversal depth in the graph pattern.
 
-6. **Đo kế hoạch thực thi.** Dùng `EXPLAIN` để xem kế hoạch dự kiến và `PROFILE` để chạy truy vấn, quan sát số dòng, DB hits và các bước mở rộng. Kiểm tra truy vấn với dữ liệu gần quy mô thực tế vì số lượng kết nối của node có thể làm thay đổi mạnh chi phí.
+6. **Measure the execution plan.** Use `EXPLAIN` to view the planned execution plan and `PROFILE` to run the query and observe row counts, DB hits, and expansion steps. Test queries with data close to production scale because node connectivity can dramatically alter cost.
 
-Đặc biệt, `allShortestPaths` có thể trả về nhiều đường đi nếu có nhiều tuyến cùng độ dài ngắn nhất. Chỉ dùng khi ứng dụng thực sự cần tất cả các tuyến đó. Nếu chỉ cần khoảng cách, hãy trả về độ dài hoặc projection gọn.
+In particular, `allShortestPaths` can return many paths if there are multiple routes with the same shortest length. Use it only when the application truly needs all of those routes. If you only need the distance, return the length or a compact projection.
 
-## 8. Bài tập tự kiểm tra
+## 8. Self-check exercises
 
-Với mạng lưới An, Bình, Chi và Dũng ở phần đầu, hãy thử trả lời các câu hỏi sau bằng Cypher:
+Using the An, Bình, Chi, and Dũng network from the beginning, try answering the following questions in Cypher:
 
-1. Tìm mọi đường đi từ An đến Dũng có tối đa ba bước và trả về `length(p)`.
-2. Tìm đường đi ngắn nhất từ An đến Dũng. Kết quả có bao nhiêu bước?
-3. Thêm relationship `Dũng -> An`, sau đó kiểm tra chu trình bắt đầu từ An.
-4. Xếp hạng bốn người theo số relationship `KNOWS` nối với mỗi người.
-5. Viết một phương thức repository chỉ trả về `Person` có thể đến được trong tối đa hai bước từ một `startId` nhận qua tham số.
+1. Find all paths from An to Dũng with at most three hops and return `length(p)`.
+2. Find the shortest path from An to Dũng. How many hops does the result have?
+3. Add a `Dũng -> An` relationship, then check for cycles starting from An.
+4. Rank the four people by the number of `KNOWS` relationships connected to each person.
+5. Write a repository method that returns only `Person` entities reachable within at most two hops from a `startId` passed as a parameter.
 
-Khi hoàn thành, hãy tự kiểm tra ba điểm: số bước được tính bằng relationship; hướng relationship trong mẫu Cypher khớp với ý nghĩa dữ liệu; và truy vấn SDN trả về đúng kiểu dữ liệu mà lớp Java cần. Đây là nền tảng để xây dựng các chức năng như gợi ý kết nối, phát hiện vòng phụ thuộc và phân tích node trung tâm trên Neo4j.
+When finished, verify three points: hop count is measured by relationships; relationship direction in the Cypher pattern matches the data's meaning; and the SDN query returns the exact data type expected by the Java layer. This forms the foundation for building features such as connection recommendations, dependency cycle detection, and hub-node analysis on Neo4j.

@@ -1,54 +1,54 @@
-# messageId và khóa nhận diện khi dùng stateful retry
+# `messageId` and Identity Keys in Stateful Retry
 
-## 1. Mục tiêu và tình huống thực tế
+## 1. Purpose and Real-World Scenario
 
-Trong module **SPRING_AMQP**, `RabbitTemplate` gửi message tới exchange RabbitMQ; exchange dựa vào routing key và binding để chuyển message vào queue. `@RabbitListener` nhận message và thực thi công việc bất đồng bộ. Khi có lỗi tạm thời, consumer thường cần **thử lại có giới hạn**. Nhưng nếu mỗi lần lỗi khiến broker **giao lại** message, làm sao Spring biết ba lần giao có phải là **cùng một message cần dùng chung ngân sách retry**?
+In the **SPRING_AMQP** module, `RabbitTemplate` sends messages to a RabbitMQ exchange; the exchange relies on routing keys and bindings to route messages to a queue. `@RabbitListener` receives messages and executes asynchronous work. When transient errors occur, consumers typically need **bounded retries**. Yet if every failure causes the broker to **redeliver** the message, how does Spring know whether three deliveries are **the same message sharing one retry budget**?
 
-Câu trả lời là **khóa nhận diện ổn định qua các lần redelivery**. Với **stateful retry** của Spring AMQP, mặc định khóa này lấy từ AMQP `MessageProperties.messageId`. Nếu producer không đặt `messageId`, hoặc đặt trùng cho nhiều message khác nhau, cơ chế theo dõi retry có thể không hoạt động đúng như dự định.
+The answer is a **stable identity key across redeliveries**. With Spring AMQP **stateful retry**, this key defaults to AMQP `MessageProperties.messageId`. If the producer omits `messageId`, or reuses the same one across distinct messages, retry tracking can malfunction.
 
-Ví dụ một sự kiện tạo đơn:
+Example of an order-created event:
 
 ```text
-Event nghiệp vụ: order.created, eventId=evt-42
-Lần publish:     messageId=pub-7b8f
+Business event:  order.created, eventId=evt-42
+Publish attempt: messageId=pub-7b8f
 RabbitMQ queue:  orders.inbox
 
-Delivery #1 -> consumer thử xử lý -> timeout DB -> requeue
-Delivery #2 -> consumer thử xử lý -> timeout DB -> requeue
-Delivery #3 -> consumer thử xử lý -> vẫn lỗi -> recoverer -> DLQ
+Delivery #1 -> consumer tries processing -> DB timeout -> requeue
+Delivery #2 -> consumer tries processing -> DB timeout -> requeue
+Delivery #3 -> consumer tries processing -> still fails -> recoverer -> DLQ
                     │
-                    └── Tất cả phải tra cứu cùng retry key pub-7b8f
+                    └── All must look up the same retry key pub-7b8f
 ```
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **stateless retry** với **stateful retry**, đặc biệt khi container phải rollback giao dịch và nhận lại cùng message.
-2. Giải thích vì sao `messageId` là một AMQP property **không bắt buộc** nhưng rất quan trọng cho stateful retry.
-3. Chọn khóa **duy nhất giữa các message cần theo dõi khác nhau** và **không thay đổi qua redelivery của cùng message**.
-4. Cấu hình `RetryInterceptorBuilder.stateful()`, `MessageKeyGenerator`, retry attempts và `MessageRecoverer`.
-5. Xử lý tình huống `messageId=null`, phân biệt `statefulRetryFatalWithNullMessageId` với fallback key tự tạo.
-6. Hiểu giới hạn của retry context cache, trùng message, quorum queue delivery limit, acknowledgement và dead-lettering.
-7. Tự chạy ví dụ Spring Boot có publisher gắn `messageId`, listener lỗi tạm thời và poison message đi DLQ sau khi hết retry.
+1. Distinguish **stateless retry** from **stateful retry**, especially when the container must roll back a transaction and re-receive the same message.
+2. Explain why `messageId` is an **optional** AMQP property yet critical for stateful retry.
+3. Choose a key that is **unique across distinct tracked messages** and **unchanged across redeliveries of the same message**.
+4. Configure `RetryInterceptorBuilder.stateful()`, `MessageKeyGenerator`, retry attempts, and `MessageRecoverer`.
+5. Handle `messageId=null`, distinguishing `statefulRetryFatalWithNullMessageId` from self-constructed fallback keys.
+6. Understand the limits of the retry context cache, duplicate messages, quorum queue delivery limits, acknowledgements, and dead-lettering.
+7. Run a Spring Boot example with a publisher setting `messageId`, a listener with transient failures, and a poison message going to the DLQ after retries exhaust.
 
-> **Giới hạn phiên bản:** Các đoạn Java dựa trên API phổ biến của **Spring Boot 3.x, Spring AMQP 3.2.x và Spring Retry**. Tùy major version, tên phương thức, dependency hoặc chính sách mặc định có thể thay đổi. Hãy đối chiếu phiên bản dự án trước khi dùng trong production. Bài tập trung vào **message identity trong stateful retry**, không phải tất cả hình thức retry của RabbitMQ.
+> **Version scope:** Java snippets are based on common APIs of **Spring Boot 3.x, Spring AMQP 3.2.x, and Spring Retry**. Method names, dependencies, or default policies may change across major versions. Verify against your project's versions before using in production. This lesson focuses on **message identity in stateful retry**, not every form of RabbitMQ retry.
 
-## 2. Ba lớp định danh dễ bị nhầm
+## 2. Three Layers of Identifiers Often Confused
 
-Một message có nhiều trường ID dùng cho các mục đích khác nhau. Không nên lấy bất kỳ trường nào có chữ “ID” rồi dùng làm retry key.
+A message carries several ID fields serving different purposes. Never pick just any field containing “ID” and use it as a retry key.
 
-| Định danh | Vị trí thường gặp | Phạm vi, mục đích | Có thích hợp làm stateful retry key? |
+| Identifier | Where it appears | Scope and purpose | Suitable as a stateful retry key? |
 |---|---|---|---|
-| **`messageId`** | `MessageProperties.getMessageId()` | ID do publisher/converter có thể đặt cho **AMQP message** | **Có**, nếu duy nhất và giữ nguyên khi broker redeliver |
-| **Business `eventId`** | Application header hoặc payload | ID ổn định cho **sự kiện nghiệp vụ**, dùng đối soát/idempotency | Có thể, **nếu** phù hợp phạm vi tính retry và không bị tái sử dụng sai |
-| **`publishAttemptId`** | Application header do publisher đặt | Phân biệt từng lần ứng dụng publish một event | **Có thể rất phù hợp** khi muốn mỗi lần publish có retry budget riêng |
-| **`correlationId`** | `MessageProperties.getCorrelationId()` | Liên kết request, trace, hội thoại hoặc quy trình | **Không mặc định**, vì nhiều message có thể dùng cùng một correlation ID |
-| **`CorrelationData.id`** | Đối tượng phía publisher trong RabbitTemplate | Ghép publisher confirm với lần publish | **Không tự xuất hiện trong consumer** hoặc tự biến thành messageId |
-| **`deliveryTag`** | `MessageProperties.getDeliveryTag()` ở consumer | Định danh một delivery **trong phạm vi một AMQP channel** | **Không**: thay đổi qua channel/redelivery |
-| **`consumerTag`** | Metadata subscription | Xác định consumer đang nhận | **Không**: nhiều message dùng cùng tag |
-| **`receivedRoutingKey`** | Delivery metadata | Routing key của lần giao hiện tại | **Không**: nhiều message cùng routing key |
-| **`redelivered`** | Delivery metadata | Cờ broker báo message có dấu hiệu đã được giao trước | **Không**: boolean, không định danh message |
+| **`messageId`** | `MessageProperties.getMessageId()` | ID set by publisher/converter for **an AMQP message** | **Yes**, if unique and preserved on broker redelivery |
+| **Business `eventId`** | Application header or payload | Stable ID for **a business event**, used for reconciliation/idempotency | Possibly, **if** it matches retry counting scope and is not reused wrongly |
+| **`publishAttemptId`** | Application header set by publisher | Distinguishes each publish attempt of an event | **Can be very suitable** when each publish should have its own retry budget |
+| **`correlationId`** | `MessageProperties.getCorrelationId()` | Links requests, traces, conversations, or workflows | **Not by default**, since multiple messages often share one correlation ID |
+| **`CorrelationData.id`** | Publisher-side object in `RabbitTemplate` | Matches publisher confirms to a publish attempt | **Does not automatically appear at the consumer** or become `messageId` |
+| **`deliveryTag`** | `MessageProperties.getDeliveryTag()` at consumer | Identifies a delivery **within one AMQP channel** | **No**: changes across channels/redeliveries |
+| **`consumerTag`** | Subscription metadata | Identifies the receiving consumer | **No**: many messages share the same tag |
+| **`receivedRoutingKey`** | Delivery metadata | Routing key of the current delivery | **No**: many messages share the same routing key |
+| **`redelivered`** | Delivery metadata | Broker flag indicating possible prior delivery | **No**: boolean, does not identify a message |
 
-**`messageId` là AMQP basic property**, không phải một key bất kỳ trong map `getHeaders()`. Đọc trực tiếp:
+**`messageId` is an AMQP basic property**, not an arbitrary entry in the `getHeaders()` map. Read it directly:
 
 ```java
 import org.springframework.amqp.core.Message;
@@ -64,13 +64,13 @@ public void inspect(Message message) {
 }
 ```
 
-RabbitMQ **không bắt buộc** publisher đặt `messageId` và **không tự bảo đảm nó là UUID duy nhất**. Quy tắc tạo, phạm vi và tính ổn định của ID phải do producer hoặc contract tích hợp quy định.
+RabbitMQ **does not require** publishers to set `messageId` and **does not guarantee it is a unique UUID**. Generation rules, scope, and ID stability must be defined by the producer or integration contract.
 
-## 3. Stateless retry và stateful retry khác nhau ở đâu?
+## 3. Where Do Stateless Retry and Stateful Retry Differ?
 
-### 3.1. Stateless retry: các lần gọi lại trong một invocation
+### 3.1. Stateless Retry: Re-Invocations Within One Call
 
-Với **stateless retry**, một retry interceptor thường giữ việc thử lại trong phạm vi **lời gọi handler hiện tại**. Nếu xử lý thất bại, interceptor thử gọi logic tiếp theo theo retry policy trước khi trả về hoặc ném exception cho listener container.
+With **stateless retry**, a retry interceptor normally keeps retries within the scope of **the current handler invocation**. Upon failure, the interceptor retries the logic per the retry policy before returning or throwing an exception to the listener container.
 
 ```mermaid
 sequenceDiagram
@@ -79,23 +79,23 @@ sequenceDiagram
     participant R as Stateless retry advice
     participant H as @RabbitListener
 
-    B->>C: Giao message (delivery #1)
+    B->>C: Deliver message (delivery #1)
     C->>R: Invoke
     R->>H: Attempt 1
     H--xR: Timeout
     R->>H: Attempt 2
     H--xR: Timeout
     R->>H: Attempt 3
-    H-->>R: Thành công
-    R-->>C: Handler kết thúc
+    H-->>R: Success
+    R-->>C: Handler finishes
     C->>B: Consumer ACK
 ```
 
-Những lần gọi handler trong sơ đồ đều thuộc **một delivery** đang được container xử lý. Nếu có transaction bên ngoài interceptor cần rollback ngay sau lỗi, cách giữ nhiều attempt trong cùng ngữ cảnh gọi có thể không phù hợp.
+All handler calls in the diagram belong to **one delivery** being processed by the container. If a transaction outside the interceptor must roll back immediately on error, keeping multiple attempts inside the same call context may be unsuitable.
 
-### 3.2. Stateful retry: nhớ trạng thái giữa các lần giao lại
+### 3.2. Stateful Retry: Remembering State Across Redeliveries
 
-Với **stateful retry**, interceptor duy trì **RetryContext** gắn với một **message key**. Khi method thất bại, exception có thể được đẩy ra ngoài để container rollback/NACK/requeue, rồi một lần giao tiếp theo sử dụng **cùng key** để tìm lại trạng thái retry trước đó.
+With **stateful retry**, the interceptor maintains a **`RetryContext`** keyed by a **message key**. When the method fails, the exception can propagate out so the container rolls back/NACKs/requeues, and a subsequent delivery uses **the same key** to retrieve prior retry state.
 
 ```mermaid
 sequenceDiagram
@@ -107,113 +107,113 @@ sequenceDiagram
 
     B->>C: Delivery #1 (messageId=pub-123)
     C->>R: Invoke
-    R->>K: Key=pub-123: tạo state, attempt 1
+    R->>K: Key=pub-123: create state, attempt 1
     R->>H: Process
     H--xR: Timeout
-    R--xC: Trả exception cho container
-    C->>B: Rollback/requeue theo policy
+    R--xC: Propagate exception to container
+    C->>B: Rollback/requeue per policy
     B->>C: Delivery #2 (messageId=pub-123)
     C->>R: Invoke
-    R->>K: Key=pub-123: lấy lại state, attempt 2
+    R->>K: Key=pub-123: retrieve state, attempt 2
     R->>H: Process
     H--xR: Timeout
-    R--xC: Trả exception
+    R--xC: Propagate exception
     C->>B: Requeue
     B->>C: Delivery #3 (messageId=pub-123)
     C->>R: Invoke
-    R->>K: Key=pub-123: trạng thái đã có
+    R->>K: Key=pub-123: state already exists
     R->>H: Process
-    H-->>R: Thành công
-    R->>K: Hoàn tất / dọn retry context
-    R-->>C: Thành công
+    H-->>R: Success
+    R->>K: Complete / clear retry context
+    R-->>C: Success
     C->>B: Consumer ACK
 ```
 
-Sơ đồ biểu diễn **nguyên tắc** chứ không phải cam kết chính xác số frame NACK, thời điểm gọi advice hoặc thứ tự trong mọi listener container. Với transaction manager, retry recoverer, các kiểu queue và callback bất đồng bộ, lifecycle có thể khác. Ý chính là **cùng một key nối các lần xử lý**.
+The diagram illustrates the **principle**, not a guarantee of exact NACK frames, advice call timing, or ordering across every listener container. With transaction managers, retry recoverers, queue types, and async callbacks, the lifecycle can vary. The core idea is **the same key links the processing attempts**.
 
-### 3.3. Tại sao stateful cần identity nhưng stateless thường không?
+### 3.3. Why Does Stateful Need Identity While Stateless Usually Does Not?
 
-Stateless retry có thể giữ bộ đếm attempts cục bộ trong một lời gọi duy nhất. Stateful retry phải trả lời câu hỏi:
+Stateless retry can keep a local attempt counter inside a single invocation. Stateful retry must answer:
 
-> “Delivery vừa đến có phải là thông điệp từng thất bại trước đó, hay là một thông điệp mới cần budget retry riêng?”
+> “Is the delivery that just arrived a message that failed earlier, or a new message needing its own retry budget?”
 
-Nếu không có identity:
+Without identity:
 
-- Đếm lại từ đầu mỗi lần broker giao message, dẫn đến retry vô hạn.
-- Hoặc trộn retry state của hai message khác nhau, khiến một message bị kết luận “đã hết lượt” quá sớm.
+- Counting restarts from scratch on every broker delivery, causing infinite retries.
+- Or retry state of two different messages gets mixed, causing one message to be declared “exhausted” prematurely.
 
-**Một key đạt yêu cầu có hai tính chất cùng lúc:**
+**A valid key satisfies two properties simultaneously:**
 
-1. **Ổn định (repeatable):** cùng message qua redelivery cho ra **cùng key**.
-2. **Phân biệt (unique):** hai message khác nhau cần theo dõi độc lập không vô tình dùng **cùng key** trong phạm vi retry context cache.
+1. **Stable (repeatable):** the same message across redeliveries yields **the same key**.
+2. **Distinct (unique):** two different messages needing independent tracking do not accidentally share **the same key** within the retry context cache.
 
-## 4. Vì sao `deliveryTag` và `redelivered` không thể làm retry key?
+## 4. Why Can't `deliveryTag` and `redelivered` Be Used as Retry Keys?
 
-### 4.1. `deliveryTag` chỉ có phạm vi channel
+### 4.1. `deliveryTag` Is Channel-Scoped
 
 ```text
 Channel A:
   message pub-123 -> deliveryTag=7
 
-Kết nối đứt, message redeliver qua channel B:
+Connection drops, message redelivered over Channel B:
   message pub-123 -> deliveryTag=1
 
-Message mới trên channel C:
+New message on Channel C:
   message pub-456 -> deliveryTag=1
 ```
 
-Nếu retry key bằng `deliveryTag`:
+If the retry key were `deliveryTag`:
 
-- **Cùng message** có thể nhận key khác sau redelivery.
-- **Hai message khác nhau** có thể cùng tag `1` trên các channel khác.
+- **The same message** would get a different key after redelivery.
+- **Two different messages** could share tag `1` on different channels.
 
-Vì vậy, `deliveryTag` chỉ dùng để ACK/NACK/reject trên **đúng channel consumer**, không dùng để nhận diện message xuyên các lần giao.
+Thus, `deliveryTag` is only for ACKing/NACKing/rejecting on **the exact consumer channel**, never for identifying messages across deliveries.
 
-### 4.2. `redelivered` là boolean, không phải ID
+### 4.2. `redelivered` Is a Boolean, Not an ID
 
-`redelivered=true` có thể giúp framework **ước lượng đây không phải lần giao đầu tiên**; Spring AMQP có API `NewMessageIdentifier` để tùy biến nhận diện lần giao mới, với hành vi mặc định liên quan `redelivered`.
+`redelivered=true` helps the framework **estimate that this is not the first delivery**; Spring AMQP offers the `NewMessageIdentifier` API to customize detecting fresh deliveries, with default behavior tied to `redelivered`.
 
-Nhưng cờ này **không định danh message**:
+Yet this flag **does not identify a message**:
 
-- Nhiều message có cùng `redelivered=false`.
-- Nhiều message có cùng `redelivered=true`.
-- Publisher có thể gửi lại cùng business event thành **một publish mới**, ban đầu mang `redelivered=false`.
+- Many messages share `redelivered=false`.
+- Many messages share `redelivered=true`.
+- A producer can re-emit the same business event as **a new publish**, initially carrying `redelivered=false`.
 
-`NewMessageIdentifier` là một quyết định khác **với** `MessageKeyGenerator`. Đừng nhầm “phát hiện một lần giao mới” với “tạo một key duy nhất cho message”.
+`NewMessageIdentifier` is a separate decision **from** `MessageKeyGenerator`. Do not confuse “detecting a fresh delivery” with “producing a unique key for a message”.
 
-### 4.3. Body hash cũng không phải lựa chọn mặc định
+### 4.3. Body Hashes Are Not a Safe Default Either
 
-Có thể muốn lấy bytes của message làm key:
+It may be tempting to use the message bytes as the key:
 
 ```java
-// Không đủ tin cậy để dùng như mặc định:
+// Not reliable enough to use as a default:
 Object unsafeKey = message.getBody();
 ```
 
-`byte[]` trong Java sử dụng **object identity** cho `equals`/`hashCode` nếu không bọc bằng đối tượng so sánh nội dung. Hai delivery deserialize thành hai `byte[]` khác object sẽ có key khác nhau.
+`byte[]` in Java uses **object identity** for `equals`/`hashCode` unless wrapped in a value-comparing object. Two deliveries deserialized into two different `byte[]` instances produce different keys.
 
-Ngay cả hash của **nội dung** cũng có rủi ro: hai message nghiệp vụ khác nhau có body giống hệt có thể cần retry budget độc lập; một số thuật toán hash có thể va chạm, và việc thay metadata/encoding tạo key không ổn định. Chỉ dùng nội dung làm key khi đã có **quy ước duy nhất và ổn định** được kiểm chứng.
+Even a hash of the **content** carries risks: two distinct business messages with identical bodies may need independent retry budgets; some hashes can collide, and changing metadata/encoding makes keys unstable. Only use content as a key when a **verified unique and stable convention** exists.
 
-## 5. `messageId` là khóa mặc định của stateful retry
+## 5. `messageId` Is the Default Key for Stateful Retry
 
-Với `RetryInterceptorBuilder.stateful()` của Spring AMQP, **`messageId` là key mặc định** để nhận diện message.
+In Spring AMQP's `RetryInterceptorBuilder.stateful()`, **`messageId` is the default key** used to identify a message.
 
 ```text
 AMQP MessageProperties
   messageId = "pub-7b8f"        <-- default retry key
-  correlationId = "checkout-42" <-- tracing/request scope, không mặc định
+  correlationId = "checkout-42" <-- tracing/request scope, not default
   headers:
     eventId = "evt-42"          <-- business event ID
     schemaVersion = 1
 ```
 
-Một message được broker **requeue và redeliver** thường giữ nguyên `messageId`, vì đây là property do publisher đặt trên message. Trong suốt chuỗi redelivery thông thường, cùng key giúp Spring khôi phục attempts đang chờ.
+A message **requeued and redelivered** by the broker normally preserves `messageId`, because it is a property set by the publisher on the message. Throughout a normal redelivery sequence, the same key lets Spring restore pending attempts.
 
-Tuy nhiên, khi ứng dụng **republish một message mới**, các thuộc tính có được giữ hay đổi phụ thuộc code/converter/recoverer. Nếu publisher phát **một publish attempt mới** với messageId mới, bộ đếm stateful retry tương ứng cũng là một chuỗi mới.
+However, when an application **republishes a new message**, whether properties are preserved or changed depends on your code/converter/recoverer. If the publisher emits **a new publish attempt** with a new `messageId`, its stateful retry counter starts a new sequence as well.
 
-### 5.1. Đặt messageId ngay tại publisher
+### 5.1. Setting `messageId` at the Publisher
 
-Đây là cách trực tiếp và dễ kiểm soát nhất:
+This is the most direct and controllable approach:
 
 ```java
 import java.util.UUID;
@@ -244,13 +244,13 @@ public class OrderPublisher {
 }
 ```
 
-`MessagePostProcessor` ở trên nhận **Spring AMQP `Message` sau conversion**, cho phép đặt `MessageProperties.messageId` trước khi publish. `UUID.randomUUID()` được gọi **một lần cho lần publish** và không được tạo lại trong listener trên mỗi delivery.
+The `MessagePostProcessor` above receives the **Spring AMQP `Message` after conversion**, letting you set `MessageProperties.messageId` before publishing. `UUID.randomUUID()` is called **once per publish** and never regenerated at the listener on each delivery.
 
-**Một lưu ý về gửi lại:** Nếu ứng dụng gọi `publish(...)` thêm lần nữa cho cùng `eventId`, nó tạo một `messageId` mới. Đó là chủ đích ở ví dụ: **mỗi publish attempt có retry budget riêng**, còn `eventId` giữ nguyên để consumer khử trùng lặp nghiệp vụ.
+**A note on resending:** If the application calls `publish(...)` again for the same `eventId`, it generates a new `messageId`. That is intentional in this example: **each publish attempt gets its own retry budget**, while `eventId` stays unchanged so consumers deduplicate business effects.
 
-### 5.2. Đừng nhầm `CorrelationData.id` với `messageId`
+### 5.2. Do Not Confuse `CorrelationData.id` with `messageId`
 
-Khi dùng publisher confirms:
+When using publisher confirms:
 
 ```java
 CorrelationData correlation = new CorrelationData("send-attempt-42");
@@ -258,11 +258,11 @@ rabbitTemplate.convertAndSend(
         "orders.events", "order.created", "ORDER:42", correlation);
 ```
 
-`CorrelationData` ở đây phục vụ **liên hệ kết quả publisher confirm với lần publish**. `CorrelationData.getId()` **không tự động biến thành `MessageProperties.messageId`**. Nếu stateful retry ở consumer yêu cầu `messageId`, publisher vẫn phải đặt property đó bằng converter/message post-processor hoặc cách cấu hình tương ứng.
+Here `CorrelationData` serves to **correlate the publisher confirm result with the publish attempt**. `CorrelationData.getId()` **does not automatically become `MessageProperties.messageId`**. If consumer-side stateful retry requires `messageId`, the publisher must still populate that property via a converter, message post-processor, or equivalent configuration.
 
-### 5.3. Đặt `createMessageIds` trên converter
+### 5.3. Setting `createMessageIds` on the Converter
 
-Một số `MessageConverter` do Spring AMQP cung cấp có thể tự tạo message IDs khi chuyển object thành AMQP Message. Ví dụ với converter thuộc nhóm hỗ trợ thuộc tính này:
+Some `MessageConverter` implementations provided by Spring AMQP can auto-generate message IDs when converting objects into AMQP Messages. For a converter supporting this property:
 
 ```java
 import org.springframework.amqp.support.converter.SimpleMessageConverter;
@@ -273,13 +273,13 @@ converter.setCreateMessageIds(true);
 rabbitTemplate.setMessageConverter(converter);
 ```
 
-Đây là **phương án cấu hình thay thế** cho việc tự gắn `messageId` ở mỗi `convertAndSend`. Cần xác nhận converter thực tế đang dùng hỗ trợ `setCreateMessageIds` và chỉ áp dụng khi luồng đi qua converter phù hợp. Nếu code dùng `RabbitTemplate.send(...)` với AMQP `Message` đã được dựng sẵn, đừng mặc định converter sẽ tự chạy lại để bổ sung ID.
+This is an **alternative configuration option** to setting `messageId` manually on every `convertAndSend`. Verify that your actual converter supports `setCreateMessageIds` and only rely on it when the flow passes through that converter. If code calls `RabbitTemplate.send(...)` with a pre-built AMQP `Message`, do not assume the converter will re-run to inject an ID.
 
-Với hệ thống nhiều producer, nên thống nhất **ai có trách nhiệm tạo messageId**, định dạng ID và cách xử lý khi message được republish.
+In multi-producer systems, standardize **who is responsible for creating `messageId`**, the ID format, and how republished messages are handled.
 
-## 6. Stateful retry dùng `RetryContextCache` như thế nào?
+## 6. How Does Stateful Retry Use `RetryContextCache`?
 
-Spring Retry hỗ trợ lưu `RetryContext` giữa các lời gọi, thường thông qua một **RetryContextCache**. Khóa cache là giá trị mà stateful retry interceptor trích xuất từ message.
+Spring Retry supports storing `RetryContext` across invocations, usually via a **`RetryContextCache`**. The cache key is the value extracted from the message by the stateful retry interceptor.
 
 ```mermaid
 flowchart LR
@@ -290,16 +290,16 @@ flowchart LR
     K2 --> CB[("RetryContextCache<br/>B: attempts=1")]
 ```
 
-Một **key collision** có thể khiến hai message không liên quan cùng đọc/ghi retry state:
+A **key collision** can cause two unrelated messages to read/write the same retry state:
 
 ```text
 Message X: messageId=constant-key, failure count=2
 Message Y: messageId=constant-key, first delivery
 
-Nguy cơ: Y bị coi như X đã retry hai lần.
+Risk: Y is treated as if X already retried twice.
 ```
 
-Một **key thay đổi theo delivery** thì có thể khiến mỗi lần lỗi bắt đầu state mới:
+A **key that changes per delivery** causes every failure to start a fresh state:
 
 ```text
 Message X:
@@ -308,71 +308,71 @@ Message X:
   delivery #3 -> key=UUID-3 -> attempt=1
 ```
 
-Cả hai đều phá mục tiêu giới hạn retry của **cùng một message**.
+Both break the goal of bounding retries for **the same message**.
 
-### 6.1. Cache stateful không phải bộ đếm retry bền vững mặc định
+### 6.1. Stateful Cache Is Not a Durable Retry Counter by Default
 
-Retry context thường nằm trong **bộ nhớ của tiến trình Java đang xử lý**. Không nên mặc định nó được chia sẻ giữa:
+The retry context normally resides in **memory of the handling Java process**. Never assume it is shared across:
 
-- Hai instance Spring Boot khác nhau.
-- Hai JVM chạy ở hai node.
-- Một tiến trình trước và sau khi restart.
-- Hai interceptor dùng những context cache khác nhau.
+- Two different Spring Boot instances.
+- Two JVMs running on two nodes.
+- One process before and after a restart.
+- Two interceptors using separate context caches.
 
-Nếu message đang được retry ở instance A rồi broker chuyển sang instance B, **B có thể không có state retry trước đó**. Ngay cả trong một instance, giới hạn và chính sách eviction của cache cũng ảnh hưởng vòng đời state.
+If a message is retried on instance A and the broker then delivers it to instance B, **B may have no prior retry state**. Even within one instance, cache size limits and eviction policies affect state lifetime.
 
-Vì vậy:
+Therefore:
 
-> **`maxAttempts` trong stateful retry không phải là bộ đếm bền vững toàn cluster hay giới hạn số lần giao lại tuyệt đối từ RabbitMQ.**
+> **`maxAttempts` in stateful retry is neither a cluster-wide durable counter nor an absolute RabbitMQ redelivery cap.**
 
-Nếu sản phẩm bắt buộc một ngưỡng retry chung qua restart/cluster, cần thêm cơ chế bền vững hoặc broker delivery limit phù hợp (ví dụ quorum queue) và thiết kế rõ vai trò của cache.
+If the product requires a shared retry threshold across restarts/clusters, add durable tracking or an appropriate broker delivery limit (such as quorum queues) and explicitly design the cache's role.
 
-### 6.2. Identity của message khác idempotency nghiệp vụ
+### 6.2. Message Identity Differs from Business Idempotency
 
-Stateful retry key trả lời: **“Lần giao này có thuộc cùng chuỗi retry được cache không?”**
+The stateful retry key answers: **“Does this delivery belong to the same cached retry sequence?”**
 
-Idempotency key trả lời: **“Side effect nghiệp vụ của sự kiện này đã được thực hiện rồi chưa?”**
+The idempotency key answers: **“Have the business side effects of this event already been executed?”**
 
-Hai câu hỏi khác nhau. Ví dụ:
+These are two different questions. For example:
 
 ```text
-Business event ID  = evt-42  (giữ nguyên khi producer retry publish)
+Business event ID  = evt-42  (preserved when producer retries publishing)
 Publish attempt #1 = pub-A   (messageId=pub-A)
 Publish attempt #2 = pub-B   (messageId=pub-B)
 
-Consumer nhận cả pub-A và pub-B:
-  Stateful retry: hai key pub-A và pub-B, theo dõi độc lập.
-  Idempotency DB: cùng evt-42, chỉ được cập nhật nghiệp vụ một lần.
+Consumer receives both pub-A and pub-B:
+  Stateful retry: two keys pub-A and pub-B, tracked independently.
+  Idempotency DB: same evt-42, business update applied only once.
 ```
 
-**Không dùng stateful RetryContextCache làm bảng deduplication nghiệp vụ.** Cache có thể hết hạn, bị xóa sau thành công hoặc mất khi restart.
+**Never use a stateful `RetryContextCache` as a business deduplication table.** Cache entries can expire, be cleared upon success, or be lost on restart.
 
-## 7. Thiếu `messageId`: vì sao không thể bỏ qua?
+## 7. Missing `messageId`: Why Can't It Be Ignored?
 
-AMQP 0-9-1 **không bắt buộc** `messageId`. Nếu producer bên ngoài không đặt trường này, stateful retry mặc định không có key đáng tin cậy.
+AMQP 0-9-1 **does not require** `messageId`. If an external producer omits this field, default stateful retry lacks a reliable key.
 
-Trong các dòng Spring AMQP 3.x/3.2.x, listener container có thuộc tính:
+In Spring AMQP 3.x/3.2.x, the listener container has the property:
 
 ```java
 setStatefulRetryFatalWithNullMessageId(boolean value)
 ```
 
-Chính sách được tài liệu Spring AMQP mô tả:
+Policy described in the Spring AMQP documentation:
 
-- **Mặc định `true`:** một message thiếu messageId khi dùng stateful retry có thể bị coi là **fatal cho consumer**; container có thể dừng consumer sau đường thử lại đặc biệt. Đây **không phải** retry vô hạn tới `maxAttempts`.
-- **Đặt `false`:** thay vì dừng consumer, message không có ID được **reject không requeue** sau xử lý đặc biệt cho missing ID; nếu queue có DLX/binding thì có thể vào DLQ, nếu không có thể bị loại bỏ.
+- **Default `true`:** a message missing `messageId` under stateful retry can be treated as **fatal to the consumer**; the container may stop the consumer after a special retry path. This is **not** an infinite retry up to `maxAttempts`.
+- **Set to `false`:** instead of stopping the consumer, the ID-less message is **rejected without requeue** after special missing-ID handling; if the queue has a DLX/binding it can enter the DLQ, otherwise it may be dropped.
 
-Việc Spring AMQP xử lý missing ID từng có thay đổi giữa các phiên bản; không nên suy diễn hành vi từ tài liệu cũ hơn hoặc chỉ dựa vào tên `maxAttempts`.
+How Spring AMQP handles missing IDs has changed across versions; do not infer behavior from older docs or solely from the name `maxAttempts`.
 
-### 7.1. Vì sao mặc định có thể dừng consumer?
+### 7.1. Why Can the Default Stop the Consumer?
 
-Stateful retry cần nối những lần giao để giữ retry budget. Nếu thiếu key, framework không thể bảo đảm một lần giao sau là **cùng message** hay một message khác. Việc báo lỗi fatal giúp người vận hành nhận ra hợp đồng dữ liệu đang không đáp ứng điều kiện của stateful retry, thay vì âm thầm lặp lại mãi.
+Stateful retry needs to link deliveries to enforce the retry budget. Without a key, the framework cannot tell whether a subsequent delivery is **the same message** or a different one. Raising a fatal error alerts operators that the data contract fails stateful retry prerequisites instead of silently looping forever.
 
-Tuy nhiên, việc dừng consumer có thể ảnh hưởng cả queue. Trong nhiều hệ thống, **không để một producer thiếu messageId làm dừng toàn bộ consumer** là lựa chọn có thể chấp nhận, với điều kiện có DLQ/quarantine và cảnh báo rõ ràng.
+However, stopping a consumer can stall the entire queue. In many systems, **not letting one producer omitting `messageId` halt the whole consumer** is an acceptable choice, provided a DLQ/quarantine and clear alerts exist.
 
-### 7.2. Cấu hình không dừng consumer khi thiếu ID
+### 7.2. Configuring Not to Stop the Consumer on Missing ID
 
-Vì thuộc tính này nằm trên **listener container**, có thể đặt qua container customizer của factory:
+Because this property lives on the **listener container**, set it via the factory's container customizer:
 
 ```java
 SimpleRabbitListenerContainerFactory factory =
@@ -383,31 +383,31 @@ factory.setContainerCustomizer(container ->
         container.setStatefulRetryFatalWithNullMessageId(false));
 ```
 
-Đây là một **đoạn cấu hình bên trong bean factory**, giả định `connectionFactory` đã được inject. Khi thêm vào ứng dụng, cần gắn cùng factory với **stateful retry advice** và bảo đảm listener thực sự dùng factory đó.
+This is a **snippet inside a factory bean configuration**, assuming `connectionFactory` is injected. When adding it to an application, attach **stateful retry advice** to the same factory and ensure the listener actually references that factory.
 
-**Điều quan trọng:** `false` là chính sách ứng phó với message thiếu ID, **không phải biện pháp tạo ra một ID mới**. Nếu muốn nhận stateful retry đầy đủ cho các message không có `messageId` nhưng có một khóa ổn định khác, dùng `MessageKeyGenerator` như phần tiếp theo.
+**Crucial point:** `false` is a policy for coping with ID-less messages, **not a mechanism to synthesize a new ID**. If you want full stateful retry for messages lacking `messageId` that have another stable key, use a `MessageKeyGenerator` as shown next.
 
-### 7.3. Không sửa bằng cách tạo UUID trong consumer
+### 7.3. Do Not Fix It by Generating a UUID Inside the Consumer
 
-Đây là cách **sai**:
+This is **wrong**:
 
 ```java
-// SAI: mỗi delivery được tạo một giá trị mới.
+// WRONG: every delivery gets a brand new value.
 MessageKeyGenerator generator = message ->
         UUID.randomUUID().toString();
 ```
 
-Delivery kế tiếp của cùng message nhận UUID khác; retry context cũ không thể được tìm lại. Nếu cần UUID, hãy **tạo ở phía publisher** và đặt vào `MessageProperties.messageId` trước lần publish đầu tiên.
+The next delivery of the same message receives a different UUID; the old retry context can never be found. If you need a UUID, **generate it at the publisher** and set `MessageProperties.messageId` before the initial publish.
 
-## 8. Tùy biến `MessageKeyGenerator`
+## 8. Customizing `MessageKeyGenerator`
 
-Spring AMQP cung cấp:
+Spring AMQP provides:
 
 ```java
 org.springframework.amqp.rabbit.retry.MessageKeyGenerator
 ```
 
-Giao diện chức năng nhận một **Spring AMQP `Message`** và trả về key dùng cho stateful retry. Bạn có thể truyền implementation vào:
+This functional interface accepts a **Spring AMQP `Message`** and returns the key used for stateful retry. You pass an implementation to:
 
 ```java
 RetryInterceptorBuilder.stateful()
@@ -415,11 +415,11 @@ RetryInterceptorBuilder.stateful()
         .build();
 ```
 
-Khóa cần **repeatable khi redelivery** và **unique giữa các message** trong phạm vi dự kiến. Đừng nhầm với một `MessagePostProcessor` vốn sửa message lúc publish.
+The key must be **repeatable across redeliveries** and **unique across messages** within the intended scope. Do not confuse it with a `MessagePostProcessor`, which modifies messages at publish time.
 
-### 8.1. Ví dụ: lấy khóa từ header `publishAttemptId`
+### 8.1. Example: Extracting the Key from a `publishAttemptId` Header
 
-Trong hệ thống cũ, một số producer không điền `messageId` nhưng vẫn luôn đặt application header `publishAttemptId` duy nhất và ổn định.
+In legacy systems, some producers omit `messageId` yet consistently set a unique, stable `publishAttemptId` application header.
 
 ```java
 import org.springframework.amqp.rabbit.retry.MessageKeyGenerator;
@@ -432,20 +432,20 @@ MessageKeyGenerator generator = message -> {
         return "orders:" + attemptId;
     }
 
-    // Cần xác định chính sách xử lý thiếu key.
+    // Must define policy for missing key.
     return null;
 };
 ```
 
-**Giải thích:**
+**Explanation:**
 
-- Prefix `orders:` phân tách namespace của luồng này với những loại message khác **nếu chúng chia sẻ RetryContextCache**.
-- `publishAttemptId` phải được tạo **trước publish**, giữ qua redelivery và không được tái sử dụng cho các publish attempt độc lập.
-- Nếu trả về `null`, Spring Retry không có key để bảo toàn state. Chi tiết fallback/reject phụ thuộc interceptor/container/version; phải định nghĩa policy missing key và kiểm thử, **không dùng null như một “random key”**.
+- The `orders:` prefix namespaces this flow separately from other message types **if they share a `RetryContextCache`**.
+- `publishAttemptId` must be generated **before publishing**, preserved across redeliveries, and never reused for independent publish attempts.
+- Returning `null` gives Spring Retry no key to retain state. Exact fallback/reject details depend on interceptor/container/version; define a missing-key policy and test it—**never treat `null` as a “random key”**.
 
-Đây là **giải pháp chuyển tiếp** khi không kiểm soát producer. Về lâu dài, nên chuẩn hóa `messageId` hoặc một message identity contract ở biên phát tin.
+This is a **transitional workaround** when you do not control the producer. Long-term, standardize `messageId` or a message identity contract at the publishing boundary.
 
-### 8.2. Một generator ưu tiên messageId rồi fallback
+### 8.2. A Generator Preferring `messageId` with a Fallback
 
 ```java
 import org.springframework.amqp.rabbit.retry.MessageKeyGenerator;
@@ -466,33 +466,33 @@ public final class StableOrderMessageKeyGenerator
             return "publish-attempt:" + value;
         }
 
-        // Không được phát minh ID mới trong quá trình consume.
+        // Never invent a new ID during consumption.
         return null;
     }
 }
 ```
 
-**Cảnh báo về va chạm:** Hai producer có thể tạo cùng `messageId` nếu không có quy ước duy nhất. Khi cần phân chia tenant hay source, thiết kế key dạng `tenant/source/messageId` **chỉ khi các trường tenant/source là đáng tin cậy và ổn định**. Đưa routing key/queue hoặc redelivery flag vào key một cách tùy tiện có thể khiến key thay đổi sau dead-letter/retry.
+**Collision warning:** Two producers can generate colliding `messageId` values without a uniqueness convention. When partitioning by tenant or source, construct keys like `tenant/source/messageId` **only if those tenant/source fields are trustworthy and stable**. Arbitrarily including routing key/queue or redelivery flags in the key can cause the key to change after dead-lettering/retrying.
 
-### 8.3. Không dùng business event ID một cách máy móc
+### 8.3. Do Not Blindly Use the Business Event ID
 
-`eventId` có thể là một key tốt khi **mỗi event chỉ được publish một lần dưới dạng một message** và broker redeliver đúng message đó. Nhưng nếu ứng dụng publisher retry bằng cách **publish thêm một message mới** giữ cùng `eventId`, hai message tồn tại đồng thời có thể chia sẻ cùng stateful retry budget.
+`eventId` can work well as a key when **each event is published once as a single message** and the broker redelivers that exact message. However, if the publisher application retries by **publishing a new message** carrying the same `eventId`, two concurrent messages could share the same stateful retry budget.
 
-Khi cần tách biệt:
+When separation is needed:
 
 ```text
 eventId          = evt-42   // business dedupe
-publishAttemptId = send-1   // retry-state identity cho message thứ nhất
+publishAttemptId = send-1   // retry-state identity for the first message
 
 eventId          = evt-42
-publishAttemptId = send-2   // retry-state identity cho message thứ hai
+publishAttemptId = send-2   // retry-state identity for the second message
 ```
 
-Nhớ rằng **business idempotency** phải vẫn chặn side effect trùng giữa `send-1` và `send-2`.
+Remember that **business idempotency** must still prevent duplicate side effects between `send-1` and `send-2`.
 
-## 9. `NewMessageIdentifier`: một API khác với `MessageKeyGenerator`
+## 9. `NewMessageIdentifier`: A Different API from `MessageKeyGenerator`
 
-Builder stateful của Spring AMQP còn có:
+Spring AMQP's stateful builder also exposes:
 
 ```java
 RetryInterceptorBuilder.stateful()
@@ -500,22 +500,22 @@ RetryInterceptorBuilder.stateful()
         .build();
 ```
 
-`NewMessageIdentifier` tham gia cách interceptor xác định **một delivery có phải “message mới”** để tối ưu/quản lý state. Mặc định được tài liệu Java API mô tả là sử dụng cờ `redelivered`.
+`NewMessageIdentifier` helps the interceptor decide **whether a delivery is a “new message”** for state optimization/management. The Javadoc describes the default as checking the `redelivered` flag.
 
-Đây là quyết định **khác** với `MessageKeyGenerator`:
+This is a **separate decision** from `MessageKeyGenerator`:
 
-| API | Câu hỏi chính |
+| API | Primary question |
 |---|---|
-| `MessageKeyGenerator` | **Message này là message nào?** Dùng key nào để tra `RetryContextCache`? |
-| `NewMessageIdentifier` | **Delivery này có được nhận diện là mới hay đã được giao trước?** |
+| `MessageKeyGenerator` | **Which message is this?** Which key looks up `RetryContextCache`? |
+| `NewMessageIdentifier` | **Should this delivery be recognized as new or previously delivered?** |
 
-Một key ổn định vẫn là yêu cầu bắt buộc về mặt thiết kế. `NewMessageIdentifier` không phải cách “thay thế messageId” hay tính được khóa bằng một cờ boolean. Chỉ tùy biến nó khi có hiểu biết rõ về delivery semantics và đã kiểm thử trên queue/broker thực tế.
+A stable key remains a mandatory design requirement. `NewMessageIdentifier` is not a way to “replace `messageId`” or compute a key from a boolean flag. Only customize it with a clear grasp of delivery semantics and testing on real queues/brokers.
 
-## 10. Cấu hình stateful retry trong Spring Boot
+## 10. Configuring Stateful Retry in Spring Boot
 
 ### 10.1. Dependencies
 
-Để dùng `@RabbitListener` và `RetryInterceptorBuilder.stateful()` với Spring Retry, dự án cần Spring AMQP và Spring Retry. Với Gradle Groovy DSL:
+To use `@RabbitListener` and `RetryInterceptorBuilder.stateful()` with Spring Retry, the project needs Spring AMQP and Spring Retry. With Gradle Groovy DSL:
 
 ```groovy
 dependencies {
@@ -524,7 +524,7 @@ dependencies {
 }
 ```
 
-Với Maven:
+With Maven:
 
 ```xml
 <dependencies>
@@ -539,7 +539,7 @@ Với Maven:
 </dependencies>
 ```
 
-Giữ các dependency dưới quản lý phiên bản của Spring Boot parent/BOM; không gắn Spring Retry từ một major không tương thích với Spring Framework/AMQP hiện tại.
+Keep dependencies managed by the Spring Boot parent/BOM; do not pull in a Spring Retry major version incompatible with your Spring Framework/AMQP release.
 
 ### 10.2. Spring Boot `application.yml`
 
@@ -560,20 +560,20 @@ spring:
         default-requeue-rejected: true
 ```
 
-**Chú ý:** Những thuộc tính trên không tự bật một **stateful retry interceptor**. Ta phải gắn interceptor vào listener factory bằng Java configuration ở mục sau.
+**Note:** These properties do not enable a **stateful retry interceptor** by themselves. We attach the interceptor to the listener factory in Java configuration in the next section.
 
-Ở đây:
+Here:
 
-- `AUTO`: container chịu trách nhiệm ACK/NACK theo kết quả listener/advice.
-- `prefetch=1` và `concurrency=1`: giúp quan sát lần giao lại và bộ đếm retry dễ hơn trong bài lab.
-- `default-requeue-rejected=true`: hỗ trợ đường requeue ở những lần retry chưa kết thúc.
-- Sau khi hết attempts, `RejectAndDontRequeueRecoverer` sẽ yêu cầu **không requeue**, khác với nhánh lỗi trung gian.
+- `AUTO`: container manages ACK/NACK based on listener/advice outcome.
+- `prefetch=1` and `concurrency=1`: makes redeliveries and retry counts easier to observe in the lab.
+- `default-requeue-rejected=true`: supports the requeue path on non-terminal retry failures.
+- Once attempts exhaust, `RejectAndDontRequeueRecoverer` requests **no requeue**, overriding the intermediate failure path.
 
-Không áp dụng giá trị lab này một cách máy móc cho production. Với workload thật, cần benchmark prefetch/concurrency, xây retry backoff phù hợp và đảm bảo idempotency.
+Do not copy these lab settings mechanically into production. For real workloads, benchmark prefetch/concurrency, build appropriate retry backoff, and enforce idempotency.
 
-### 10.3. Tạo stateful interceptor và listener factory
+### 10.3. Creating the Stateful Interceptor and Listener Factory
 
-Ví dụ file `StatefulRetryConfiguration.java`:
+Example `StatefulRetryConfiguration.java`:
 
 ```java
 package com.example.statefulretry;
@@ -615,8 +615,8 @@ public class StatefulRetryConfiguration {
         factory.setDefaultRequeueRejected(true);
         factory.setAdviceChain(statefulRetryAdvice);
 
-        // Lab: thiếu messageId thì reject không requeue,
-        // thay vì khiến consumer bị coi là fatal và dừng.
+        // Lab: if messageId is missing, reject without requeue
+        // instead of treating it as fatal and stopping the consumer.
         factory.setContainerCustomizer(container ->
                 container.setStatefulRetryFatalWithNullMessageId(false));
 
@@ -625,20 +625,20 @@ public class StatefulRetryConfiguration {
 }
 ```
 
-**Những điểm cần đọc kỹ:**
+**Points to read carefully:**
 
-1. `RetryInterceptorBuilder.stateful()` tạo **stateful retry advice**, không phải stateless.
-2. `maxAttempts(3)` biểu diễn **tối đa ba lần thực hiện được policy tính là attempts**, thường bao gồm lần đầu. Số lần broker redeliver thực tế có thể chịu ảnh hưởng transaction/container.
-3. `backOffOptions(200, 2.0, 1_000)` cấu hình lịch backoff theo API của Spring Retry; nó **không tạo một queue delay trong RabbitMQ**.
-4. `RejectAndDontRequeueRecoverer` báo reject không requeue khi retry đã hết và lỗi vẫn tồn tại. Nó khác với recoverer ghi log rồi **tiêu thụ** lỗi.
-5. `setAdviceChain(...)` gắn advice vào **listener container factory thực tế**; bean `@RabbitListener` phải trỏ tới đúng factory này.
-6. `setStatefulRetryFatalWithNullMessageId(false)` là chính sách ứng phó khi thiếu ID, không tạo ID.
+1. `RetryInterceptorBuilder.stateful()` builds **stateful retry advice**, not stateless.
+2. `maxAttempts(3)` expresses **up to three executions counted as attempts by the policy**, normally including the first. Actual broker redeliveries can be affected by transactions/containers.
+3. `backOffOptions(200, 2.0, 1_000)` configures the backoff schedule in Spring Retry's API; it **does not create a delay queue in RabbitMQ**.
+4. `RejectAndDontRequeueRecoverer` signals reject without requeue once retries exhaust and the error persists. It differs from a recoverer that logs and **swallows** the error.
+5. `setAdviceChain(...)` binds advice to the **actual listener container factory**; the `@RabbitListener` bean must point to this exact factory.
+6. `setStatefulRetryFatalWithNullMessageId(false)` is a missing-ID handling policy, not an ID generator.
 
-**Tại sao dùng Boot configurer?** `SimpleRabbitListenerContainerFactoryConfigurer` cho phép factory kế thừa những thiết lập phù hợp từ Spring Boot (connection, listener settings, converter... theo cấu hình) trước khi đặt các thuộc tính cần riêng cho bài. Nếu ứng dụng đã có nhiều factory, nên dùng tên bean và `containerFactory` rõ ràng.
+**Why use Boot's configurer?** `SimpleRabbitListenerContainerFactoryConfigurer` lets the factory inherit Spring Boot's baseline settings (connection, listener defaults, converter... per config) before applying lesson-specific overrides. If the app has multiple factories, use explicit bean names and `containerFactory` attributes.
 
-### 10.4. Thêm `MessageKeyGenerator` khi không dùng messageId
+### 10.4. Adding `MessageKeyGenerator` When Not Using `messageId`
 
-Với producer không đặt messageId nhưng có header ổn định `publishAttemptId`, thay bean advice bằng:
+For a producer that omits `messageId` yet sends a stable `publishAttemptId` header, replace the advice bean with:
 
 ```java
 @Bean
@@ -653,21 +653,21 @@ StatefulRetryOperationsInterceptor statefulRetryAdvice() {
 }
 ```
 
-Đây là **phương án thay thế**, không phải thêm một bean thứ hai cùng tên `statefulRetryAdvice` trong cùng configuration. Nếu fallback key vẫn thiếu, ứng dụng phải có quy tắc xử lý và integration test rõ ràng; đừng biến message thiếu ID thành một lần thử vô hạn.
+This is an **alternative**, not a second bean named `statefulRetryAdvice` in the same configuration. If the fallback key is also missing, the application must have clear handling rules and integration tests; never let ID-less messages turn into infinite retries.
 
-## 11. Ví dụ Spring Boot hoàn chỉnh: message thành công sau retry và poison message
+## 11. Complete Spring Boot Example: Message Succeeding After Retry and Poison Message
 
-Ta tạo một topology riêng cho bài lab:
+We create a dedicated topology for the lab:
 
-- Queue chính: `demo.stateful.orders`.
+- Main queue: `demo.stateful.orders`.
 - DLX: `demo.stateful.dlx`.
 - DLQ: `demo.stateful.dead`.
-- Routing: dùng RabbitMQ default exchange `""` khi gửi để tập trung vào retry identity.
-- Listener: `AcknowledgeMode.AUTO` với **stateful retry advice** ở mục 10.
+- Routing: use RabbitMQ's default exchange `""` when sending to keep focus on retry identity.
+- Listener: `AcknowledgeMode.AUTO` with **stateful retry advice** from section 10.
 
-Mục tiêu kiểm chứng là **messageId giữ nguyên khi broker redeliver** và **retry budget không trở về 1 sau mỗi delivery** trong cùng runtime.
+The goal is to verify that **`messageId` stays intact when the broker redelivers** and **the retry budget does not reset to 1 after each delivery** within the same runtime.
 
-### 11.1. Topology và DLQ
+### 11.1. Topology and DLQ
 
 File `StatefulRetryTopology.java`:
 
@@ -721,11 +721,11 @@ public class StatefulRetryTopology {
 }
 ```
 
-Khi queue chính có `x-dead-letter-exchange` và `x-dead-letter-routing-key` tương ứng, message bị reject/NACK `requeue=false` sau retry exhaustion có thể đi tới DLQ nếu broker có exchange/binding/quyền phù hợp.
+When the main queue has `x-dead-letter-exchange` and `x-dead-letter-routing-key` configured, messages rejected/NACKed with `requeue=false` after retry exhaustion can move to the DLQ if the broker has the matching exchange, binding, and permissions.
 
-**DLX/DLQ không được tạo tự động chỉ do recoverer được cấu hình**. Spring Boot thông thường có `RabbitAdmin` để declare các bean exchange/queue/binding, nếu tính năng auto-declaration đang bật và connection có quyền. Cẩn thận khi redeclare một queue đã tồn tại với arguments khác; có thể gặp `PRECONDITION_FAILED`.
+**DLX/DLQ are not auto-created merely by configuring a recoverer.** Spring Boot typically uses `RabbitAdmin` to declare exchange/queue/binding beans if auto-declaration is enabled and the connection has permissions. Be careful redeclaring an existing queue with different arguments; it can fail with `PRECONDITION_FAILED`.
 
-### 11.2. Publisher gắn ID duy nhất cho mỗi publish
+### 11.2. Publisher Attaching a Unique ID per Publish
 
 File `StatefulOrderPublisher.java`:
 
@@ -764,15 +764,15 @@ public class StatefulOrderPublisher {
 }
 ```
 
-Phân biệt:
+Distinction:
 
-- `messageId = publishAttemptId`: key dùng cho **stateful retry**.
-- `headers["eventId"]`: khóa nghiệp vụ để hỗ trợ **idempotency**, giữ nguyên khi gửi lại cùng event.
-- `publishAttemptId` trong header: metadata bổ sung cho debug hoặc custom key generator.
+- `messageId = publishAttemptId`: key used for **stateful retry**.
+- `headers["eventId"]`: business key supporting **idempotency**, preserved when re-sending the same event.
+- `publishAttemptId` in headers: extra metadata for debugging or custom key generators.
 
-Đoạn publisher dùng `RabbitTemplate.convertAndSend(...)` với một `MessagePostProcessor`. Không cần tạo DTO JSON để minh họa retry identity; payload là chuỗi văn bản đơn giản.
+The publisher uses `RabbitTemplate.convertAndSend(...)` with a `MessagePostProcessor`. No JSON DTO is required to demonstrate retry identity; the payload is a plain text string.
 
-### 11.3. Listener minh họa ba tình huống
+### 11.3. Listener Illustrating Three Scenarios
 
 File `StatefulOrderListener.java`:
 
@@ -802,7 +802,7 @@ public class StatefulOrderListener {
         String payload = new String(
                 message.getBody(), StandardCharsets.UTF_8);
 
-        // Chỉ dùng bộ đếm này làm dấu quan sát trong lab.
+        // Use this counter solely as a lab observation marker.
         int attempt = seen.computeIfAbsent(
                 messageId, ignored -> new AtomicInteger())
                 .incrementAndGet();
@@ -829,18 +829,18 @@ public class StatefulOrderListener {
 }
 ```
 
-Ở đây:
+Here:
 
-1. Method nhận **Spring AMQP `Message`** để thấy rõ `MessageProperties.messageId` và cờ `redelivered`.
-2. `ConcurrentHashMap` là **bộ đếm log riêng của bài lab**, **không phải** `RetryContextCache` của Spring Retry.
-3. Message `TRANSIENT:...` thất bại hai lần đầu rồi thành công ở lần thứ ba **trong cùng tiến trình**, nếu được requeue và lại vào listener.
-4. Message `POISON:...` thất bại cả ba lần; retry advice dùng `RejectAndDontRequeueRecoverer` để không tiếp tục requeue và cho phép DLX xử lý.
+1. The method accepts **Spring AMQP `Message`** so `MessageProperties.messageId` and the `redelivered` flag are clearly visible.
+2. `ConcurrentHashMap` is **the lab's own observation counter**, **not** Spring Retry's `RetryContextCache`.
+3. `TRANSIENT:...` fails the first two times and succeeds on the third **within the same process**, once requeued and re-entered into the listener.
+4. `POISON:...` fails all three times; the retry advice uses `RejectAndDontRequeueRecoverer` to stop requeuing and let the DLX handle it.
 
-**Bảo vệ khi thử thiếu ID:** Với bài thử cố tình publish message không có messageId, code `computeIfAbsent(messageId, ...)` ở đây sẽ không phù hợp vì `ConcurrentHashMap` không nhận null key. Dùng **listener riêng** hoặc kiểm tra `messageId==null` trước khi ghi log nếu bạn muốn kiểm thử missing-ID path. Trong cấu hình stateful retry ở trên, interceptor thường xử lý vấn đề thiếu ID **trước khi gọi đến phần nghiệp vụ tương ứng**.
+**Guard when testing missing IDs:** For tests that intentionally publish messages without `messageId`, `computeIfAbsent(messageId, ...)` above will fail because `ConcurrentHashMap` rejects `null` keys. Use a **separate listener** or check `messageId==null` before logging if you test the missing-ID path. In the stateful retry configuration above, the interceptor normally handles missing IDs **before invoking business logic**.
 
-**Không đưa bộ đếm `seen` vào production** để quyết định idempotency hoặc retry policy: nó không bền vững, không chia sẻ qua các instance và không phản ánh mọi quy tắc cache. Trong production, theo dõi business event ID và trạng thái nghiệp vụ bằng cơ chế bền vững.
+**Never ship the `seen` counter to production** to drive idempotency or retry policy: it is non-durable, unshared across instances, and ignores cache rules. In production, track business event IDs and business state durably.
 
-### 11.4. Khởi động và gửi dữ liệu thử
+### 11.4. Bootstrapping and Sending Test Data
 
 File `StatefulRetryApplication.java`:
 
@@ -872,7 +872,7 @@ public class StatefulRetryApplication {
 }
 ```
 
-Với `application.yml` ở mục 10, bạn có thể khởi động broker RabbitMQ local nếu đã có Docker:
+With the `application.yml` in section 10, you can start a local RabbitMQ broker if Docker is available:
 
 ```bash
 docker run -d --name rabbitmq-stateful-retry-lab \
@@ -880,15 +880,15 @@ docker run -d --name rabbitmq-stateful-retry-lab \
   rabbitmq:4-management
 ```
 
-Sau đó chạy Spring Boot qua wrapper mà project đang dùng:
+Then run Spring Boot using whichever wrapper the project uses:
 
 ```bash
 ./mvnw spring-boot:run
-# Hoặc:
+# Or:
 ./gradlew bootRun
 ```
 
-Ví dụ log **có thể** giống:
+Sample log output **may** look like:
 
 ```text
 messageId=A attemptObserved=1 redelivered=false payload=ORDER:101
@@ -905,158 +905,158 @@ messageId=C attemptObserved=3 redelivered=true  payload=POISON:103
 ... RejectAndDontRequeueRecoverer / error handler ...
 ```
 
-`A`, `B`, `C` ở đây là ký hiệu rút gọn cho UUID thực tế. **Không coi log này là cam kết số lần delivery cố định** trong mọi cấu hình broker/container; nó là kết quả mong đợi của phép thử **một consumer, prefetch 1, stateful retry maxAttempts 3, cùng runtime**.
+`A`, `B`, `C` here are shorthand for real UUIDs. **Do not treat this log as a guaranteed fixed delivery count** across every broker/container setup; it is the expected result of testing **one consumer, prefetch 1, stateful retry `maxAttempts` 3, within the same runtime**.
 
-### 11.5. Quan sát trên RabbitMQ Management
+### 11.5. Observing in RabbitMQ Management
 
-Mở `http://localhost:15672` với tài khoản lab nếu bạn đã chạy RabbitMQ Management. Kiểm tra:
+Open `http://localhost:15672` with your lab credentials if running RabbitMQ Management. Verify:
 
-1. Queue `demo.stateful.orders` tồn tại, có consumer và không giữ mãi message `POISON` ở vòng requeue vô hạn.
-2. Exchange `demo.stateful.dlx` là direct và có binding key `order.failed` tới `demo.stateful.dead`.
-3. Queue `demo.stateful.dead` nhận message `POISON:103` sau khi retry bị exhaust và broker dead-letter thành công.
-4. Message trong DLQ có thể chứa metadata `x-death` hoặc các header dead-letter tương ứng với phiên bản RabbitMQ; không dùng chúng như bộ đếm số lần thử Java trong Spring Retry.
-5. Message `TRANSIENT:102` có thể thành công sau khi được giao lại, với **cùng messageId** trong logs.
+1. Queue `demo.stateful.orders` exists, has a consumer, and does not hold `POISON` forever in an endless requeue loop.
+2. Exchange `demo.stateful.dlx` is direct and has a binding with key `order.failed` to `demo.stateful.dead`.
+3. Queue `demo.stateful.dead` receives `POISON:103` after retries exhaust and broker dead-lettering succeeds.
+4. The message in the DLQ may contain `x-death` metadata or dead-letter headers per your RabbitMQ version; do not treat them as a count of Java invocations inside Spring Retry.
+5. Message `TRANSIENT:102` succeeds after redelivery, showing **the same `messageId`** in logs.
 
-Nếu queue đã có dữ liệu từ lần chạy trước, số message quan sát có thể lớn hơn mong đợi. Dùng tài nguyên lab riêng và dọn theo quy trình an toàn; không xóa queue production chỉ để làm ví dụ.
+If the queue already held data from an earlier run, observed counts may be higher than expected. Use dedicated lab resources and clean them safely; never delete production queues just to run an example.
 
-## 12. RetryContextCache, cache limits và nhiều consumer
+## 12. `RetryContextCache`, Cache Limits, and Multiple Consumers
 
-### 12.1. Một message đi sang instance khác
+### 12.1. A Message Moves to Another Instance
 
-Trong một hệ thống có hai pod:
+In a two-pod deployment:
 
 ```text
-Pod A: nhận messageId=pub-42, failure attempt 1
-       cache A lưu retry context cho pub-42
+Pod A: receives messageId=pub-42, fails attempt 1
+       cache A stores retry context for pub-42
 
-RabbitMQ giao lại messageId=pub-42 cho Pod B
+RabbitMQ redelivers messageId=pub-42 to Pod B
 
-Pod B: cache B không biết attempt 1 của A
-       có thể xem đây là ngữ cảnh retry mới
+Pod B: cache B knows nothing about A's attempt 1
+       may treat this as a brand new retry context
 ```
 
-Kết quả thực tế phụ thuộc container/transaction/caching và cách ứng dụng chia sẻ retry state. **Đừng mặc định memory cache của một listener được chia sẻ sang pod khác**.
+Actual behavior depends on container/transaction/caching setup and whether the app shares retry state. **Never assume one listener's memory cache is shared with another pod.**
 
-Nếu yêu cầu tổng số delivery retries là một giới hạn cứng cho **toàn cluster**, cân nhắc:
+If total delivery retries must be a hard **cluster-wide** cap, consider:
 
-- Một retry ledger bền vững được kiểm soát theo business event ID hoặc publish attempt ID.
-- Cơ chế giới hạn redelivery tại broker, nếu loại queue hỗ trợ (ví dụ quorum queue).
-- Delayed retry theo queue/policy và quản lý số lần thử rõ ràng.
-- Dead-letter/quarantine và giám sát khi vượt giới hạn.
+- A durable retry ledger keyed by business event ID or publish attempt ID.
+- Broker-level redelivery capping if supported by the queue type (e.g., quorum queues).
+- Queue/policy-based delayed retries with explicit attempt tracking.
+- Dead-lettering/quarantine and alerting when limits are exceeded.
 
-### 12.2. Cần quan tâm evictions
+### 12.2. Mind Cache Evictions
 
-Không nên giữ retry context của message đã hoàn tất vô thời hạn. Mặt khác, nếu cache bị eviction trước khi message redeliver, nó có thể **không tìm được attempts cũ**. Spring Retry cung cấp khả năng cấu hình cache/policy chuyên sâu qua `RetryOperations`/`RetryTemplate` khi cần.
+Retry contexts of completed messages should not be kept indefinitely. Conversely, if a cache entry is evicted before a message redelivers, it may **fail to find prior attempts**. Spring Retry supports advanced cache/policy configuration via `RetryOperations`/`RetryTemplate` when needed.
 
-Nếu tùy biến cache:
+If customizing the cache:
 
-1. Định nghĩa thời gian sống và giới hạn kích thước tương thích thời gian requeue/delay.
-2. Đảm bảo key có `equals`/`hashCode` ổn định.
-3. Giám sát cache saturation, memory và tỷ lệ không tìm được retry state.
-4. Kiểm thử kịch bản restart, scale-out, queue backlog và kết nối mất giữa chừng.
+1. Align TTL and size limits with requeue/delay durations.
+2. Ensure keys implement stable `equals`/`hashCode`.
+3. Monitor cache saturation, memory usage, and state lookup misses.
+4. Test restarts, scale-outs, queue backlogs, and mid-flight disconnects.
 
-**Không xem một cache bên ngoài là “exactly-once switch”**: việc giữ retry counter và việc đảm bảo xử lý nghiệp vụ chỉ một lần là hai vấn đề khác nhau.
+**Do not treat an external cache as an “exactly-once switch”**: tracking retry counts and guaranteeing single business execution are two separate problems.
 
-### 12.3. Nhiều consumer cùng queue có thể tăng số lần thực tế
+### 12.3. Multiple Consumers on the Same Queue Can Increase Actual Attempts
 
-Với concurrency > 1, message có thể được giao lại cho consumer khác. Nếu cùng một advice/cache trong một process, có thể nối được state theo key; nhưng khi message di chuyển **qua JVM/pod**, cache riêng không tự chia sẻ. Trường hợp một consumer bị dừng hoặc quay lại sau downtime còn làm retry semantics phức tạp hơn.
+With `concurrency > 1`, a message can be redelivered to a different consumer. Sharing the same advice/cache within one process can correlate state by key; however, once a message crosses **JVMs/pods**, local caches are not shared automatically. Consumers stopping or rejoining after downtime complicate retry semantics further.
 
-Trong lab, dùng `concurrency=1` để quan sát. Trong production, phải kiểm thử dưới **tải và topology thật** trước khi tuyên bố “tối đa ba deliveries”.
+In the lab, use `concurrency=1` for clear observation. In production, test under **realistic load and topology** before claiming “at most three deliveries”.
 
-## 13. Recovery sau khi hết lượt: reject hay republish?
+## 13. Recovery After Exhaustion: Reject or Republish?
 
-Stateful retry không hoàn thành nếu bạn chỉ định “thử ba lần” mà không biết chuyện gì xảy ra sau lần cuối. Spring AMQP cho phép cấu hình **`MessageRecoverer`**.
+Stateful retry is incomplete if you only say “try three times” without knowing what happens after the final attempt. Spring AMQP lets you configure a **`MessageRecoverer`**.
 
-| Recovery | Điều gì xảy ra ở mức ứng dụng? | Hệ quả cần hiểu |
+| Recovery | What happens at the application level? | Consequences to understand |
 |---|---|---|
-| `RejectAndDontRequeueRecoverer` | Thể hiện yêu cầu **reject không requeue** sau retry exhausted | Broker có thể dead-letter nếu DLX được cấu hình |
-| `RepublishMessageRecoverer` | Publish một **message mới** với metadata lỗi tới exchange/routing key chỉ định | Cần đánh giá publish confirms, returns, lỗi republish và idempotency |
-| Recoverer tự viết và **trả về bình thường** | Xem như lỗi đã được recover | Container có thể ACK delivery gốc; **không có broker dead-letter tự động** |
-| `ImmediateRequeueMessageRecoverer` | Yêu cầu requeue lại | Có thể tạo vòng lặp nếu lỗi không sửa được |
+| `RejectAndDontRequeueRecoverer` | Signals **reject without requeue** after retries exhaust | Broker can dead-letter if DLX is configured |
+| `RepublishMessageRecoverer` | Publishes a **new message** with failure metadata to a specified exchange/routing key | Must evaluate publish confirms, returns, republish failures, and idempotency |
+| Custom recoverer that **returns normally** | Treats the error as recovered | Container may ACK the original delivery; **no automatic broker dead-lettering** |
+| `ImmediateRequeueMessageRecoverer` | Requests requeue | Can create loops if the failure is unfixable |
 
-**Điểm rất dễ nhầm:** Nếu recoverer **nuốt exception và coi recovery hoàn tất**, original delivery thường được ACK bởi container; không thể mong broker tự dead-letter message gốc. Muốn dùng **broker DLX**, recoverer phải tạo ra đường reject không requeue phù hợp.
+**Common trap:** If a recoverer **swallows the exception and considers recovery complete**, the original delivery is usually ACKed by the container; you cannot expect the broker to dead-letter the original message automatically. To use **broker DLX**, the recoverer must emit an appropriate reject-without-requeue path.
 
-### 13.1. Tại sao chọn `RejectAndDontRequeueRecoverer` cho lab?
+### 13.1. Why Choose `RejectAndDontRequeueRecoverer` for the Lab?
 
-Lab có queue chính với DLX. Sau khi hết ba attempts, recoverer báo **không requeue**. Broker vì thế có cơ hội dead-letter message vào DLQ đã cấu hình. Đây là đường đơn giản để quan sát tính nối state khi retry.
+The lab's main queue has a DLX. After three attempts exhaust, the recoverer signals **do not requeue**. The broker then dead-letters the message to the configured DLQ. This is the simplest path for observing state correlation across retries.
 
-Nếu chọn `RepublishMessageRecoverer` trong hệ thống thật, cần xác định rõ liệu nó **giữ hay đổi `messageId`**, quản lý original event ID và bảo đảm publication mới được xác nhận trước khi message gốc được ACK. Đừng dùng cùng một key bất biến cho mọi retry hops nếu nó gây dùng chung retry state ngoài chủ đích.
+If choosing `RepublishMessageRecoverer` in a real system, clarify whether it **preserves or changes `messageId`**, retain the original event ID, and ensure the new publication is confirmed before ACKing the original message. Do not reuse an immutable key across retry hops if it unintentionally shares retry state.
 
-### 13.2. Không xử lý poison message bằng retry không giới hạn
+### 13.2. Do Not Handle Poison Messages with Unbounded Retries
 
-Payload sai JSON, thiếu schema bắt buộc hoặc class type không được hỗ trợ thường sẽ **không tự hợp lệ chỉ nhờ broker giao lại**. Cần:
+Malformed JSON payloads, missing required schema fields, or unsupported class types usually **will not become valid simply through broker redelivery**. You should:
 
-- Bắt lỗi vĩnh viễn bằng exception strategy, reject không requeue hoặc quarantine.
-- Chỉ retry có giới hạn với lỗi transient như network timeout.
-- Kiểm tra conversion errors có thể xảy ra **trước khi listener method được gọi**; chúng có thể do error handler của container quyết định.
-- Giữ event ID và nguyên nhân thất bại để phục hồi sau khi sửa lỗi.
+- Catch permanent errors with an exception strategy, reject without requeue, or quarantine.
+- Apply bounded retries only to transient errors like network timeouts.
+- Check conversion errors that can occur **before the listener method runs**; they may be handled by the container's error handler.
+- Preserve event ID and failure cause for recovery after fixing the bug.
 
-## 14. Stateful retry, transactions và acknowledgement
+## 14. Stateful Retry, Transactions, and Acknowledgement
 
-Stateful retry đặc biệt có ý nghĩa khi có một **transaction boundary ở tầng ngoài retry callback** cần rollback khi listener thất bại.
+Stateful retry is especially meaningful when a **transaction boundary outside the retry callback** must roll back on listener failure.
 
-Ví dụ một consumer cập nhật database, sau đó phát hiện lỗi. Nếu transaction cần rollback ngay, việc thử lại ngay trong **cùng transaction đã lỗi** có thể không an toàn. Stateful retry cho phép lỗi trả ra container/transaction layer để rollback, rồi xử lý lại khi broker redeliver.
+For example, a consumer updates a database and then encounters an error. If the transaction must roll back immediately, retrying right away inside **the same failed transaction** can be unsafe. Stateful retry lets the error propagate to the container/transaction layer to roll back, then reprocesses when the broker redelivers.
 
-Nhưng điều này **không tự đảm bảo transaction nguyên tử giữa database và RabbitMQ**:
+However, this **does not guarantee an atomic transaction across the database and RabbitMQ**:
 
 ```text
-DB commit thành công → consumer crash trước ACK → broker redeliver.
-DB rollback         → broker requeue           → message được thử lại.
+DB commit succeeds -> consumer crashes before ACK -> broker redelivers.
+DB rollback        -> broker requeues              -> message is retried.
 ```
 
-Phải dùng **idempotency nghiệp vụ** để không lặp side effect trong kịch bản crash sau DB commit.
+You must use **business idempotency** to prevent duplicate side effects in the crash-after-DB-commit scenario.
 
-### 14.1. Lựa chọn ack mode
+### 14.1. Choosing Ack Mode
 
-| Ack mode | Liên quan stateful retry |
+| Ack mode | Relevance to stateful retry |
 |---|---|
-| `NONE` | Không có unacked delivery để broker requeue theo kết quả xử lý; không phù hợp với mô hình stateful retry dựa vào broker redelivery |
-| `AUTO` | Container có thể reject/NACK/requeue dựa trên advice/transaction/error policy; là lựa chọn của bài lab |
-| `MANUAL` | Ứng dụng giữ quyền ACK/NACK; phải xác định rõ advice, transaction và exception propagation để không ACK trùng hoặc bỏ sót |
+| `NONE` | No unacked delivery for the broker to requeue based on processing result; unsuitable for stateful retry relying on broker redelivery |
+| `AUTO` | Container can reject/NACK/requeue based on advice/transaction/error policy; chosen in this lab |
+| `MANUAL` | Application owns ACK/NACK; must coordinate advice, transactions, and exception propagation carefully to avoid double or missed ACKs |
 
-Ví dụ bài lab dùng `AUTO`; không gọi `Channel.basicAck(...)` trong listener. Nếu bạn chuyển sang `MANUAL`, cần thiết kế **một owner cho mỗi quyết định ACK/NACK/reject**, không giữ nguyên ví dụ rồi thêm lệnh ACK thủ công một cách tùy tiện.
+The lab example uses `AUTO`; do not call `Channel.basicAck(...)` inside the listener. If switching to `MANUAL`, design **a single owner for each ACK/NACK/reject decision** instead of arbitrarily adding manual ACK calls onto the example.
 
-### 14.2. Điều gì xảy ra khi broker delivery limit cũng hoạt động?
+### 14.2. What Happens When Broker Delivery Limits Are Also Active?
 
-Các quorum queue RabbitMQ có thể sử dụng **delivery limit** và thông tin delivery count. Nếu broker dead-letter một message trước khi Spring stateful retry đạt đủ `maxAttempts`, **broker policy thắng ở tầng queue** vì message không còn được giao lại cho listener như cũ.
+RabbitMQ quorum queues can enforce a **delivery limit** and track delivery counts. If the broker dead-letters a message before Spring stateful retry reaches `maxAttempts`, **the broker policy wins at the queue layer** because the message is no longer redelivered to the listener as before.
 
-Không cộng hoặc trừ số lần thử của Spring Retry với số delivery broker đếm mà không kiểm tra semantics thực tế. Retry trong application, NACK requeue, reconnect, quorum delivery limit và dead-lettering là những cơ chế với **bộ đếm/scope khác nhau**.
+Do not add or subtract Spring Retry attempts and broker-counted deliveries without checking exact semantics. Application retries, NACK requeues, reconnects, quorum delivery limits, and dead-lettering operate with **different counters and scopes**.
 
-## 15. Thiết kế khóa tốt: tiêu chí và phản ví dụ
+## 15. Designing Good Keys: Criteria and Anti-Examples
 
-### 15.1. Checklist thiết kế
+### 15.1. Design Checklist
 
-Một retry key được lựa chọn tốt nên:
+A well-chosen retry key should:
 
-- **Có mặt trước khi lần publish đầu tiên xảy ra**.
-- **Ổn định trên mọi redelivery của chính message đó**.
-- **Duy nhất** trong tập message có thể cùng tồn tại trong retry context cache.
-- **Có kiểu biểu diễn nhất quán** (`String` hoặc value object có `equals/hashCode` ổn định).
-- **Không phụ thuộc** consumer/channel/queue tạm thời nếu message có thể di chuyển.
-- **Không do dữ liệu không đáng tin cậy toàn quyền quyết định** khi nguy cơ key collision có thể làm từ chối message hợp lệ.
-- **Không chứa secrets** hoặc dữ liệu cá nhân trong logs/metrics.
-- **Có hành vi rõ ràng khi null/trống**, không âm thầm tạo một ID mới trong consumer.
+- **Exist before the initial publish occurs.**
+- **Remain stable across every redelivery of that exact message.**
+- **Be unique** across the set of messages that may coexist in the retry context cache.
+- **Have a consistent representation** (`String` or value object with stable `equals/hashCode`).
+- **Not depend** on ephemeral consumer/channel/queue details if the message can move.
+- **Not be controlled solely by untrusted data** where key collision could cause valid messages to be rejected.
+- **Contain no secrets** or personal data exposed in logs/metrics.
+- **Have explicit behavior when null/blank**, never silently inventing a new ID in the consumer.
 
-### 15.2. Bảng phản ví dụ
+### 15.2. Anti-Examples Table
 
-| Cách sinh key | Vấn đề |
+| Key generation approach | Problem |
 |---|---|
-| `UUID.randomUUID()` trong `getKey(...)` | Cùng message có key mới mỗi lần redelivery |
-| `message.getMessageProperties().getDeliveryTag()` | Tag thay đổi theo channel/delivery, dễ va chạm |
-| `message.getMessageProperties().getReceivedRoutingKey()` | Nhiều message cùng key, có thể đổi khi qua DLX |
-| `message.getMessageProperties().getCorrelationId()` | Nhiều message trong cùng request/trace thường chia sẻ correlation ID |
-| `message.getMessageProperties().getRedelivered()` | Boolean, không phân biệt message |
-| `message.getBody()` trực tiếp | `byte[]` key theo object identity, không ổn định |
-| `new String(body)` làm key | Hai message có thể cùng body, encoding có thể khác |
-| `"constant"` | Mọi message dùng chung retry budget |
-| `messageId` do producer tái sử dụng cho mọi event | Nhiều message va chạm retry state |
-| `tenantId + ":" + eventId` không kiểm soát nguồn | Có thể dùng được trong một contract nhưng cần xác thực và tránh hai publish dùng chung key ngoài ý muốn |
+| `UUID.randomUUID()` inside `getKey(...)` | Same message gets a fresh key on every redelivery |
+| `message.getMessageProperties().getDeliveryTag()` | Tag changes across channels/deliveries, collides easily |
+| `message.getMessageProperties().getReceivedRoutingKey()` | Many messages share the key; can change across DLX |
+| `message.getMessageProperties().getCorrelationId()` | Multiple messages in one request/trace often share correlation IDs |
+| `message.getMessageProperties().getRedelivered()` | Boolean, does not distinguish messages |
+| `message.getBody()` directly | `byte[]` hashes by object identity, unstable |
+| `new String(body)` as key | Two messages can share identical bodies; encodings may vary |
+| `"constant"` | All messages share a single retry budget |
+| `messageId` reused by producer across all events | Different messages collide on retry state |
+| Unvalidated `tenantId + ":" + eventId` | Can work under a contract, yet must be validated to avoid unintended sharing across publishes |
 
-## 16. Quan sát và xử lý sự cố
+## 16. Observability and Troubleshooting
 
-### 16.1. Log theo cả message và event
+### 16.1. Logging Both Message and Event IDs
 
-Một log chẩn đoán có thể có:
+A diagnostic log record might include:
 
 ```text
 messageId=pub-7b8f
@@ -1068,110 +1068,110 @@ processingAttemptObserved=2
 errorCategory=TRANSIENT
 ```
 
-Phân biệt `processingAttemptObserved` trong code lab với retry counter nội bộ của Spring. Tránh log body nhạy cảm hoặc sử dụng messageId như một **metric label cardinality cao**.
+Distinguish `processingAttemptObserved` in lab code from Spring's internal retry counter. Avoid logging sensitive bodies or putting `messageId` into **high-cardinality metric labels**.
 
-### 16.2. Các dấu hiệu lỗi thường gặp
+### 16.2. Common Failure Symptoms
 
-| Triệu chứng | Nguyên nhân có thể | Cách chẩn đoán và sửa |
+| Symptom | Possible cause | Diagnosis and fix |
 |---|---|---|
-| Bật stateful retry rồi consumer dừng vì message | Message thiếu `messageId`, chính sách fatal mặc định | Đọc properties publisher; gắn ID ở nguồn hoặc đặt chính sách missing-ID có DLQ |
-| Message chỉ được thử đặc biệt ít lần dù `maxAttempts=3` | Thiếu key ổn định | Kiểm tra `messageId`/custom generator và chính sách missing ID |
-| Retry budget luôn quay về attempt đầu | Key đổi theo redelivery hoặc cache mất state | Log key theo message, kiểm tra process restart/cache eviction |
-| Hai event khác nhau ảnh hưởng bộ đếm của nhau | Trùng key, ví dụ constant/correlation ID | Bảo đảm key unique cho từng publish attempt cần theo dõi |
-| Một event bị xử lý nhiều lần dù retry đã success | Crash trước ACK, duplicate publish | Idempotency dựa vào event ID trong persistent store |
-| Message không vào DLQ sau retry exhausted | Recoverer trả về bình thường hoặc DLX/binding sai | Dùng reject recoverer phù hợp, kiểm tra DLX và queue |
-| Message vào DLQ trước khi Spring retry hết attempts | Quorum delivery limit, error handler fatal, timeout | Kiểm tra broker policy, converter và container logs |
-| Sau restart, retry count bằng 1 | RetryContextCache không bền vững | Thiết kế retry ledger/giới hạn ở broker nếu cần global bound |
-| Gửi message mới cùng eventId nhưng budget không độc lập | Dùng eventId làm retry key trong khi có nhiều publish | Dùng publishAttemptId cho retry, eventId cho dedupe |
-| Chỉ callback publisher confirm có correlation ID | Chưa đặt AMQP messageId | Bổ sung `MessageProperties.messageId` trước publish |
-| Không thấy redelivered=true | Publisher tạo message mới, không phải broker requeue delivery cũ | Phân biệt republish với requeue; xem event ID và messageId |
-| Lỗi convert payload trước khi handler được gọi | JSON type mapping/schema không đúng | Xử lý bằng converter/error handler, không chỉ try/catch trong listener |
-| Không có hiệu lực khi cấu hình interceptor | Listener dùng container factory khác | Kiểm tra `containerFactory` trong `@RabbitListener` |
-| Retry xảy ra mãi dưới nhiều pod | Mỗi pod giữ retry cache riêng | Test scale-out và dùng giới hạn bền vững/broker khi cần |
+| Consumer stops right after enabling stateful retry | Message lacks `messageId`, default fatal policy | Inspect publisher properties; set ID at source or configure missing-ID policy with DLQ |
+| Message retried unusually few times despite `maxAttempts=3` | Missing stable key | Check `messageId`/custom generator and missing-ID policy |
+| Retry budget keeps resetting to attempt 1 | Key changes per redelivery or cache loses state | Log key per message; check process restarts/cache eviction |
+| Two distinct events affect each other's counters | Key collision, e.g. constant or shared correlation ID | Ensure key is unique per tracked publish attempt |
+| One event processed multiple times despite successful retry | Crash before ACK, duplicate publish | Persist idempotency by event ID in a durable store |
+| Message missing from DLQ after retry exhaustion | Recoverer returns normally or wrong DLX/binding | Use a proper reject recoverer; verify DLX and queue |
+| Message enters DLQ before Spring exhausts attempts | Quorum delivery limit, fatal error handler, timeout | Inspect broker policies, converter, and container logs |
+| Retry count resets to 1 after restart | `RetryContextCache` is non-durable | Add a durable retry ledger or broker cap if global bounds are required |
+| New message with same `eventId` lacks an independent budget | Used `eventId` as retry key across multiple publishes | Use `publishAttemptId` for retries, `eventId` for deduplication |
+| Only publisher confirm callback has a correlation ID | AMQP `messageId` was never set | Populate `MessageProperties.messageId` before publishing |
+| Never seeing `redelivered=true` | Producer publishes a new message instead of broker requeuing old delivery | Distinguish republish from requeue; inspect `eventId` and `messageId` |
+| Payload conversion fails before handler invocation | Wrong JSON type mapping/schema | Handle via converter/error handler, not only `try/catch` in listener |
+| Interceptor configuration has no effect | Listener uses a different container factory | Check `containerFactory` in `@RabbitListener` |
+| Retries repeat endlessly across multiple pods | Each pod keeps an isolated retry cache | Test scale-out and use durable/broker limits when needed |
 
-### 16.3. Số liệu vận hành cần theo dõi
+### 16.3. Operational Metrics to Track
 
-| Metric gợi ý | Mục đích |
+| Suggested metric | Purpose |
 |---|---|
-| `consumer_retry_attempt_total` | Số lần listener thử xử lý |
-| `consumer_retry_exhausted_total` | Số lần hết retry budget |
-| `consumer_missing_message_id_total` | Message không có ID dùng cho retry |
-| `consumer_retry_key_collision_total` | Key collision được phát hiện qua cơ chế kiểm tra ứng dụng |
-| `queue_messages_unacknowledged` | Message được giao nhưng chưa ACK |
-| `queue_dead_letter_ready` | Backlog DLQ |
-| `consumer_processing_duration` | Độ trễ xử lý một delivery |
+| `consumer_retry_attempt_total` | Listener processing attempts |
+| `consumer_retry_exhausted_total` | Exhausted retry budgets |
+| `consumer_missing_message_id_total` | Messages lacking an ID for retry |
+| `consumer_retry_key_collision_total` | Key collisions detected by application checks |
+| `queue_messages_unacknowledged` | Delivered messages awaiting ACK |
+| `queue_dead_letter_ready` | DLQ backlog |
+| `consumer_processing_duration` | Processing latency per delivery |
 
-Đây là **tên metric đề xuất**, không phải lời khẳng định Spring AMQP tự xuất đúng các tên trên. Có thể tích hợp Micrometer và RabbitMQ Management; cần giới hạn cardinality khi gắn nhãn metric.
+These are **suggested metric names**, not claims that Spring AMQP exports these exact names by default. Integrate Micrometer and RabbitMQ Management while keeping metric label cardinality bounded.
 
-## 17. Bài tập tự kiểm tra
+## 17. Self-Check Exercises
 
-### Câu 1. Vì sao stateful retry cần một message key?
+### Question 1. Why does stateful retry need a message key?
 
-**Đáp án:** Vì các lần lỗi có thể kết thúc một delivery, sau đó broker giao lại **một delivery khác** của cùng message. Interceptor cần key để tìm lại retry context và tiếp tục bộ đếm, thay vì coi mọi delivery đều mới.
+**Answer:** Because failed attempts can end one delivery, after which the broker delivers **another delivery** of the same message. The interceptor needs a key to look up the retry context and continue the counter instead of treating every delivery as brand new.
 
-### Câu 2. `messageId` có được RabbitMQ tự sinh bắt buộc không?
+### Question 2. Does RabbitMQ automatically generate `messageId` by requirement?
 
-**Đáp án:** Không. Đây là AMQP property tùy chọn, thường do publisher hoặc converter đặt. Nếu thiếu, stateful retry mặc định có thể gặp chính sách fatal/missing-ID của container.
+**Answer:** No. It is an optional AMQP property, typically set by the publisher or converter. If omitted, default stateful retry can trigger the container's fatal/missing-ID policy.
 
-### Câu 3. Có thể lấy `deliveryTag` làm stateful retry key không?
+### Question 3. Can `deliveryTag` be used as a stateful retry key?
 
-**Đáp án:** Không. Delivery tag có phạm vi channel và có thể thay đổi giữa các lần giao, trong khi retry key phải ổn định qua redelivery.
+**Answer:** No. A delivery tag is channel-scoped and can change across deliveries, whereas a retry key must stay stable across redeliveries.
 
-### Câu 4. Hai message khác nhau cùng `correlationId` có nên dùng correlationId làm key không?
+### Question 4. Should two different messages sharing a `correlationId` use `correlationId` as the key?
 
-**Đáp án:** Thường không. Correlation ID thường được chia sẻ giữa nhiều message của một quy trình, nên có nguy cơ **trộn retry context**. Chỉ dùng khi contract chứng minh nó duy nhất ở mức message.
+**Answer:** Usually no. Correlation IDs are commonly shared across multiple messages in a workflow, risking **mixing retry contexts**. Only use it if the contract proves uniqueness at the message level.
 
-### Câu 5. `maxAttempts(3)` có bảo đảm cả cluster chỉ giao message ba lần dù restart?
+### Question 5. Does `maxAttempts(3)` guarantee the whole cluster delivers a message at most three times even across restarts?
 
-**Đáp án:** Không. RetryContextCache mặc định không phải bộ đếm bền vững toàn cluster. Message có thể chuyển giữa pod hoặc mất state sau restart. Cần broker delivery limit hoặc retry ledger bền vững nếu yêu cầu global bound.
+**Answer:** No. Default `RetryContextCache` is not a cluster-wide durable counter. Messages can shift between pods or lose state on restart. Use broker delivery limits or a durable retry ledger if a global cap is required.
 
-### Câu 6. Nếu `statefulRetryFatalWithNullMessageId=false`, Spring tự gắn ID cho message không?
+### Question 6. If `statefulRetryFatalWithNullMessageId=false`, does Spring automatically attach an ID to the message?
 
-**Đáp án:** Không. Thiết lập này thay đổi chính sách xử lý **message thiếu ID**, thường để consumer tiếp tục và message được reject không requeue, chứ không tạo một key ổn định cho stateful retry.
+**Answer:** No. This setting changes the handling policy for **messages missing an ID**—typically letting the consumer stay up and rejecting the message without requeue—rather than generating a stable key for stateful retry.
 
-### Câu 7. `MessageKeyGenerator` trả UUID mới trên mỗi lần gọi thì sao?
+### Question 7. What happens if `MessageKeyGenerator` returns a new UUID on every call?
 
-**Đáp án:** Cùng message nhận key khác trên mỗi redelivery, nên retry context không nối được. UUID phải được tạo **trước publish** và gửi cùng message.
+**Answer:** The same message receives a different key on every redelivery, so retry contexts cannot be linked. Generate the UUID **before publishing** and send it with the message.
 
-### Câu 8. Một event `evt-42` được publish hai lần với messageId khác nhau. Cần key nào để tránh tính tiền hai lần?
+### Question 8. Event `evt-42` is published twice with different `messageId`s. Which key prevents double charging?
 
-**Đáp án:** Dùng **business event ID `evt-42`** trong cơ chế idempotency bền vững. Hai messageId dùng cho retry budget của hai publish attempt nhưng không đủ để chống side effect nghiệp vụ trùng.
+**Answer:** Use the **business event ID `evt-42`** in a durable idempotency mechanism. The two `messageId`s manage retry budgets for the two publish attempts, which is insufficient to prevent duplicate business side effects.
 
-### Câu 9. Vì sao recoverer trả về bình thường có thể làm message không vào DLQ?
+### Question 9. Why can a recoverer returning normally prevent a message from reaching the DLQ?
 
-**Đáp án:** Khi recoverer đã “tiêu thụ” lỗi, container có thể ACK delivery gốc. Broker chỉ dead-letter qua đường reject/NACK không requeue hoặc điều kiện broker tương ứng, không phải vì một recoverer đã log lỗi.
+**Answer:** Once the recoverer “absorbs” the error, the container may ACK the original delivery. The broker only dead-letters via reject/NACK without requeue or matching broker conditions, not merely because a recoverer logged an error.
 
-### Câu 10. Lỗi JSON converter trước listener method có được giải quyết bằng try/catch bên trong `@RabbitListener` không?
+### Question 10. Can a JSON converter error before the listener method be caught with `try/catch` inside `@RabbitListener`?
 
-**Đáp án:** Không. Method có thể chưa được invoke. Cần cấu hình converter, container error handler, fatal exception strategy, retry/recovery tương ứng và DLQ.
+**Answer:** No. The method may not have been invoked yet. Configure the converter, container error handler, fatal exception strategy, retry/recovery, and DLQ accordingly.
 
-### Bài thực hành
+### Hands-On Lab
 
-1. Chạy lab ở mục 11 với ba message. Ghi `messageId` và `redelivered` qua các lần nhận; xác nhận một publish giữ nguyên ID.
-2. Đổi code publisher **chỉ trong môi trường lab** để không đặt `messageId`; quan sát chính sách `statefulRetryFatalWithNullMessageId=false` và DLQ.
-3. Thử dùng `MessageKeyGenerator` đọc header `publishAttemptId` thay vì mặc định messageId; xác nhận message nhận cùng key qua redelivery.
-4. Cố tình gán cùng messageId cho hai message khác nhau trong **test riêng** và quan sát vì sao key collision nguy hiểm.
-5. Khởi động lại consumer giữa các lần delivery; quan sát state retry có thể bị mất nếu cache không bền vững.
-6. Tăng hai consumer/pod trong môi trường test, kiểm chứng giả định “maxAttempts toàn cluster” và thiết kế một retry ledger nếu nghiệp vụ cần giới hạn cứng.
-7. Tạo hai publish attempt cùng eventId; triển khai idempotency để chứng minh một sự kiện chỉ tạo một side effect.
+1. Run the lab in section 11 with the three messages. Record `messageId` and `redelivered` across receipts; confirm a single publish retains its ID.
+2. Modify the publisher **in the lab environment only** to omit `messageId`; observe `statefulRetryFatalWithNullMessageId=false` and DLQ behavior.
+3. Try a `MessageKeyGenerator` reading the `publishAttemptId` header instead of default `messageId`; verify the message resolves to the same key across redeliveries.
+4. Intentionally assign the same `messageId` to two distinct messages in an **isolated test** and observe why key collisions are dangerous.
+5. Restart the consumer mid-delivery; observe that retry state can be lost when the cache is non-durable.
+6. Scale to two consumers/pods in a test environment, test the “cluster-wide `maxAttempts`” assumption, and design a retry ledger if a hard cap is needed.
+7. Emit two publish attempts for the same `eventId`; implement idempotency to prove one event triggers only one side effect.
 
-## 18. Tài liệu tham khảo
+## 18. References
 
-- [Spring AMQP 3.2 — Resilience: Recovering from Errors and Broker Failures](https://docs.spring.io/spring-amqp/reference/3.2/amqp/resilience-recovering-from-errors-and-broker-failures.html): stateful/stateless retry, yêu cầu message ID, `MessageKeyGenerator` và chính sách missing ID.
-- [Spring AMQP 3.2 API — RetryInterceptorBuilder.StatefulRetryInterceptorBuilder](https://docs.spring.io/spring-amqp/docs/3.2.9/api/org/springframework/amqp/rabbit/config/RetryInterceptorBuilder.StatefulRetryInterceptorBuilder.html): `messageKeyGenerator(...)` và `newMessageIdentifier(...)`.
-- [Spring AMQP 3.2 API — MessageKeyGenerator](https://docs.spring.io/spring-amqp/docs/3.2.5/api/org/springframework/amqp/rabbit/retry/MessageKeyGenerator.html): tính duy nhất và ổn định của key qua redelivery.
+- [Spring AMQP 3.2 — Resilience: Recovering from Errors and Broker Failures](https://docs.spring.io/spring-amqp/reference/3.2/amqp/resilience-recovering-from-errors-and-broker-failures.html): stateful/stateless retry, message ID requirement, `MessageKeyGenerator`, and missing-ID policies.
+- [Spring AMQP 3.2 API — RetryInterceptorBuilder.StatefulRetryInterceptorBuilder](https://docs.spring.io/spring-amqp/docs/3.2.9/api/org/springframework/amqp/rabbit/config/RetryInterceptorBuilder.StatefulRetryInterceptorBuilder.html): `messageKeyGenerator(...)` and `newMessageIdentifier(...)`.
+- [Spring AMQP 3.2 API — MessageKeyGenerator](https://docs.spring.io/spring-amqp/docs/3.2.5/api/org/springframework/amqp/rabbit/retry/MessageKeyGenerator.html): key uniqueness and repeatability across redeliveries.
 - [Spring AMQP — AbstractMessageListenerContainer API](https://docs.spring.io/spring-amqp/docs/3.2.5/api/org/springframework/amqp/rabbit/listener/AbstractMessageListenerContainer.html): `setStatefulRetryFatalWithNullMessageId(...)`.
-- [Spring AMQP — Container Factory API](https://docs.spring.io/spring-amqp/docs/3.2.5/api/org/springframework/amqp/rabbit/config/AbstractRabbitListenerContainerFactory.html): `setContainerCustomizer(...)` và cấu hình listener factory.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): delivery tags, ACK/NACK và redelivery.
-- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): DLX, dead-letter routing và policy.
+- [Spring AMQP — Container Factory API](https://docs.spring.io/spring-amqp/docs/3.2.5/api/org/springframework/amqp/rabbit/config/AbstractRabbitListenerContainerFactory.html): `setContainerCustomizer(...)` and listener factory configuration.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): delivery tags, ACK/NACK, and redelivery.
+- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): DLX, dead-letter routing, and policies.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Stateful retry phải nhận ra cùng một message qua nhiều delivery**. Mặc định Spring AMQP dùng **`MessageProperties.messageId`** làm khóa.
-- **Khóa phải ổn định qua redelivery và duy nhất giữa các message**. Không dùng deliveryTag, consumerTag, redelivered flag, routing key hoặc UUID tạo trong consumer.
-- `messageId` là trường tùy chọn của AMQP; **publisher/converter cần tạo nó trước khi publish** nếu consumer dựa vào stateful retry mặc định.
-- `MessageKeyGenerator` cho phép dùng một key khác khi có **hợp đồng định danh đủ tin cậy**; `NewMessageIdentifier` có mục đích khác và không thay thế việc tạo khóa.
-- **Thiếu messageId có thể khiến consumer bị coi là fatal** theo mặc định của Spring AMQP; `statefulRetryFatalWithNullMessageId=false` đổi cách xử lý missing ID nhưng không tự tạo ID.
-- **Retry key không đồng nghĩa business idempotency key**. Nhiều publish attempt có thể mang messageId khác nhưng cùng eventId; consumer vẫn cần idempotency bền vững.
-- **RetryContextCache không mặc định bền vững/toàn cluster**. Nếu cần giới hạn retry chắc chắn qua restart/scale-out, kết hợp broker policy, retry ledger, DLX/DLQ và giám sát.
-- Xử lý bất đồng bộ đáng tin cậy đòi hỏi phối hợp **RabbitTemplate, @RabbitListener, exchange/queue/binding, consumer acknowledgements, retry, dead-letter, giao dịch và quan sát hệ thống** — không chỉ một ID hay một interceptor.
+- **Stateful retry must recognize the same message across multiple deliveries.** By default Spring AMQP uses **`MessageProperties.messageId`** as the key.
+- **Keys must stay stable across redeliveries and unique across messages.** Never use `deliveryTag`, `consumerTag`, the `redelivered` flag, routing keys, or UUIDs generated inside the consumer.
+- `messageId` is an optional AMQP field; **publishers/converters must set it before publishing** if consumers rely on default stateful retry.
+- `MessageKeyGenerator` allows an alternative key under a **reliable identity contract**; `NewMessageIdentifier` serves a different purpose and does not replace key generation.
+- **Missing `messageId` can be treated as fatal to the consumer** by Spring AMQP's defaults; `statefulRetryFatalWithNullMessageId=false` changes missing-ID handling without creating an ID.
+- **A retry key is not a business idempotency key.** Multiple publish attempts can carry different `messageId`s for the same `eventId`; consumers still need durable idempotency.
+- **`RetryContextCache` is neither durable nor cluster-wide by default.** If strict retry bounds across restarts/scale-out are required, combine broker policies, retry ledgers, DLX/DLQ, and monitoring.
+- Reliable asynchronous processing requires coordinating **`RabbitTemplate`, `@RabbitListener`, exchanges/queues/bindings, consumer acknowledgements, retries, dead-lettering, transactions, and system observability** — not just a single ID or interceptor.

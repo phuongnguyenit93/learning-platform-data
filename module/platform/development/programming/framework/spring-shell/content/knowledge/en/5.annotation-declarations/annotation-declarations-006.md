@@ -1,12 +1,12 @@
-# Annotation `@Command` trên phương thức của Spring bean trong 4.x
+# The `@Command` Annotation on Spring Bean Methods in 4.x
 
-Trong Spring Shell 4.x, một command có thể được khai báo trực tiếp trên phương thức Java bằng annotation `@Command`. Phương thức đó phải thuộc về một đối tượng do Spring quản lý, chẳng hạn bean mang `@Component` hoặc `@Service`. Spring Shell đọc metadata trên phương thức và các tham số để đăng ký lệnh, chuyển đầu vào thành kiểu Java, sau đó gọi phương thức khi người dùng thực thi command.
+In Spring Shell 4.x, a command can be declared directly on a Java method using the `@Command` annotation. That method must belong to a Spring-managed object, such as a bean annotated with `@Component` or `@Service`. Spring Shell reads metadata from the method and its parameters to register the command, convert input into Java types, and invoke the method when a user executes the command.
 
-Cách khai báo này giúp đặt tên lệnh, mô tả, trợ giúp và hợp đồng đầu vào gần nơi xử lý. Nhóm phát triển có thể gom những command liên quan vào cùng một Spring bean, inject application service qua constructor và giữ cho command method tập trung vào việc tiếp nhận đầu vào, gọi nghiệp vụ rồi trả kết quả phù hợp với terminal.
+This declaration style keeps the command name, description, help text, and input contract close to the handler logic. Teams can group related commands into a single Spring bean, inject application services via constructor injection, and keep command methods focused on accepting input, calling business logic, and returning terminal-appropriate results.
 
-## `@Command` đánh dấu phương thức
+## `@Command` Marks Methods
 
-Trong Spring Shell 4.x, `@Command` có phạm vi áp dụng là phương thức (`METHOD`). Lớp khai báo phương thức phải là Spring bean. Một ví dụ tối giản:
+In Spring Shell 4.x, `@Command` has method-level target scope (`METHOD`). The class declaring the method must be a Spring bean. A minimal example:
 
 ```java
 import org.springframework.shell.core.command.annotation.Command;
@@ -15,28 +15,28 @@ import org.springframework.stereotype.Component;
 @Component
 public class GreetingCommands {
 
-    @Command(name = "greet", description = "Gửi lời chào")
+    @Command(name = "greet", description = "Send a greeting")
     public String greet() {
-        return "Xin chào từ Spring Shell!";
+        return "Hello from Spring Shell!";
     }
 }
 ```
 
-Khi command được đăng ký, người dùng có thể gọi:
+Once the command is registered, users can invoke it:
 
 ```text
 greet
 ```
 
-Vì phương thức trả về `String`, Spring Shell đưa giá trị trả về ra shell output. Nếu không khai báo `name`, tên phương thức được dùng làm tên command. Dù vậy, với command được sử dụng lâu dài, khai báo `name` tường minh giúp tránh thay đổi tên lệnh ngoài ý muốn khi refactor tên phương thức Java.
+Because the method returns a `String`, Spring Shell writes the return value to the shell output. If `name` is omitted, the method name is used as the command name. Even so, for long-lived commands, declaring `name` explicitly prevents accidental CLI name changes when refactoring Java method names.
 
-`@Command` không phải annotation đánh dấu một lớp chứa lệnh. Không đặt `@Command` trên class để tạo prefix hoặc nhóm lệnh như một số ví dụ cũ. Trong 4.x, annotation này chỉ đánh dấu phương thức; việc gom nhóm và prefix có cách khai báo riêng.
+`@Command` is not an annotation for marking a command-container class. Do not place `@Command` on a class to create a prefix or command group as seen in some older examples. In 4.x, this annotation applies only to methods; grouping and prefixes have their own dedicated declaration mechanism.
 
-## Đưa command vào Spring ApplicationContext
+## Registering Commands in the Spring ApplicationContext
 
-Annotation chỉ có thể được phát hiện khi lớp chứa phương thức là bean và được cơ chế đăng ký command của ứng dụng xử lý. Với ứng dụng Spring Boot sử dụng Spring Shell 4.x, auto-configuration bật việc quét command. Một lớp `@Component` nằm trong phạm vi component scan thông thường có thể được phát hiện mà không cần thêm `@EnableCommand`.
+Annotations can only be discovered when the containing class is a bean processed by the application's command registration mechanism. In Spring Boot applications using Spring Shell 4.x, auto-configuration enables command scanning. A `@Component` class within normal component-scan scope is discovered without needing `@EnableCommand`.
 
-Ví dụ cấu trúc package:
+Example package structure:
 
 ```text
 com.example.cli
@@ -47,7 +47,7 @@ com.example.cli
     GreetingCommands.java
 ```
 
-Lớp khởi động:
+Startup class:
 
 ```java
 import org.springframework.boot.SpringApplication;
@@ -62,9 +62,9 @@ public class SpringShellApplication {
 }
 ```
 
-`@SpringBootApplication` thực hiện component scan từ package chứa lớp khởi động xuống các package con. Vì vậy, `CustomerCommands` và `GreetingCommands` cần nằm trong phạm vi quét hoặc được khai báo rõ bằng cấu hình component scan phù hợp. Nếu package command bị loại bởi `excludeFilters` hoặc nằm ngoài vùng quét, bean không được tạo và command sẽ không được đăng ký.
+`@SpringBootApplication` performs component scanning from the startup class's package down into subpackages. Therefore, `CustomerCommands` and `GreetingCommands` must lie within the scan scope or be explicitly included via appropriate component scan configuration. If a command package is excluded by `excludeFilters` or falls outside the scan scope, the bean will not be created and its commands will not be registered.
 
-Nếu dùng Spring Framework mà không dùng Spring Boot, cần bật việc phát hiện command bằng `@EnableCommand` trên lớp cấu hình và chỉ định các lớp chứa phương thức `@Command`:
+When using Spring Framework without Spring Boot, enable command discovery with `@EnableCommand` on a configuration class and specify the classes containing `@Command` methods:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -76,56 +76,56 @@ public class ShellConfiguration {
 }
 ```
 
-`@EnableCommand` nhận danh sách lớp ứng viên có command. Cách khởi tạo `ApplicationContext` và `ShellRunner` trong ứng dụng không dùng Boot cũng cần được cấu hình theo mô hình chạy của ứng dụng. Không thêm `@EnableCommand` một cách máy móc vào ứng dụng Spring Boot 4.x đã dùng auto-configuration.
+`@EnableCommand` accepts a list of candidate command classes. How `ApplicationContext` and `ShellRunner` are initialized in a non-Boot application must also be configured to match the application's execution model. Do not blindly add `@EnableCommand` to a Spring Boot 4.x application that already relies on auto-configuration.
 
-Khi nâng cấp lên Spring Shell 4, cần đồng bộ nền tảng: Spring Shell 4 dựa trên Spring Framework 7 và hỗ trợ Spring Boot từ dòng 4 trở lên. Module `spring-shell-core` không còn kéo Spring Boot vào như dependency mặc định; ứng dụng Boot cần thêm `spring-shell-core-autoconfigure` hoặc dùng starter Spring Shell phù hợp. Việc có annotation đúng trong source chưa đủ nếu dependency đăng ký command hoặc auto-configuration không có trên classpath.
+When upgrading to Spring Shell 4, align the underlying platform: Spring Shell 4 is built on Spring Framework 7 and supports Spring Boot 4 and up. The `spring-shell-core` module no longer pulls in Spring Boot as a default dependency; Boot applications need `spring-shell-core-autoconfigure` or the appropriate Spring Shell starter. Having the right annotations in source code is not enough if the command registration or auto-configuration dependency is missing from the classpath.
 
-## Khai báo tên, mô tả và trợ giúp
+## Declaring Name, Description, and Help
 
-`@Command` cung cấp các thuộc tính để mô tả command và điều chỉnh cách command xuất hiện trong shell:
+`@Command` provides attributes to describe a command and control how it appears in the shell:
 
-| Thuộc tính | Ý nghĩa | Ví dụ |
+| Attribute | Meaning | Example |
 | --- | --- | --- |
-| `name` | Tên command; có thể là chuỗi nhiều từ hoặc mảng thành phần | `name = "customer show"` |
-| `description` | Mô tả ngắn hiển thị trong danh sách trợ giúp | `description = "Xem thông tin khách hàng"` |
-| `value` | Bí danh của `description` | `@Command("Xem khách hàng")` |
-| `alias` | Các tên gọi thay thế cho command | `alias = {"customer get", "cust show"}` |
-| `group` | Tên nhóm dùng để phân loại command trong trợ giúp | `group = "Customer Management"` |
-| `help` | Nội dung trợ giúp chi tiết và ví dụ cách sử dụng | `help = "Dùng: customer show CUS-123456"` |
-| `hidden` | Ẩn command khỏi danh sách trợ giúp thông thường | `hidden = true` |
-| `availabilityProvider` | Tên bean cung cấp trạng thái khả dụng | `availabilityProvider = "customerAvailability"` |
-| `completionProvider` | Tên bean cung cấp gợi ý tự hoàn thành | `completionProvider = "customerCompletion"` |
-| `exitStatusExceptionMapper` | Tên bean ánh xạ exception sang mã thoát | `exitStatusExceptionMapper = "commandErrorMapper"` |
+| `name` | Command name; can be a multi-word string or component array | `name = "customer show"` |
+| `description` | Short description shown in the help listing | `description = "View customer details"` |
+| `value` | Alias for `description` | `@Command("View customer")` |
+| `alias` | Alternative invocation names for the command | `alias = {"customer get", "cust show"}` |
+| `group` | Group name used to categorize commands in help | `group = "Customer Management"` |
+| `help` | Detailed help text and usage examples | `help = "Usage: customer show CUS-123456"` |
+| `hidden` | Hides the command from standard help listings | `hidden = true` |
+| `availabilityProvider` | Bean name providing availability status | `availabilityProvider = "customerAvailability"` |
+| `completionProvider` | Bean name providing completion proposals | `completionProvider = "customerCompletion"` |
+| `exitStatusExceptionMapper` | Bean name mapping exceptions to exit codes | `exitStatusExceptionMapper = "commandErrorMapper"` |
 
-Ví dụ:
+Example:
 
 ```java
 @Command(
         name = "customer list",
-        description = "Liệt kê khách hàng",
+        description = "List customers",
         alias = {"customers", "cust list"},
         group = "Customer Management",
-        help = "Liệt kê khách hàng. Ví dụ: customer list")
+        help = "List customers. Example: customer list")
 public String list() {
     return customerService.listSummary();
 }
 ```
 
-Tên command có thể viết thành một chuỗi nhiều từ, chẳng hạn `customer list`, hoặc thành mảng như `name = {"customer", "list"}`. Các phần tử được tách và chuẩn hóa thành các từ của tên command. `description` phù hợp cho câu mô tả ngắn trong danh sách trợ giúp; `help` dành cho nội dung chi tiết hơn, có thể nêu cách gọi và ví dụ.
+A command name can be written as a multi-word string, such as `customer list`, or as an array like `name = {"customer", "list"}`. Elements are split and normalized into the words of the command name. `description` fits a short summary sentence in the help listing; `help` is for more detailed content, potentially showing invocation syntax and examples.
 
-Chỉ dùng alias khi thật sự cần hỗ trợ tên gọi ngắn hoặc tương thích với người dùng cũ. Mỗi alias cần dễ hiểu và không gây xung đột với command khác. Command ẩn vẫn có thể được gọi nếu người dùng biết tên; `hidden` chủ yếu điều chỉnh việc hiển thị trong trợ giúp.
+Use aliases only when genuinely needed to support short names or backward compatibility for existing users. Each alias should be intuitive and avoid colliding with other commands. Hidden commands can still be invoked if a user knows the name; `hidden` primarily controls visibility in help output.
 
-## Nhận option và argument trên tham số phương thức
+## Receiving Options and Arguments on Method Parameters
 
-Trong Spring Shell 4.x, tham số phương thức được mô tả bằng annotation chuyên biệt:
+In Spring Shell 4.x, method parameters are described using dedicated annotations:
 
-- `@Option` dùng cho giá trị có tên, thường được viết sau `--` hoặc `-`.
-- `@Argument` dùng cho giá trị vị trí, được nhận theo thứ tự trong dòng lệnh.
-- `@Arguments` dùng để thu thập nhiều argument vào mảng hoặc collection.
+- `@Option` is used for named values, typically written after `--` or `-`.
+- `@Argument` is used for positional values, received in order on the command line.
+- `@Arguments` is used to collect multiple arguments into an array or collection.
 
-`@Option` có thể khai báo `shortName`, `longName`, `description`, `required` và `defaultValue`. Giá trị mặc định của `required` là `false`; nếu option phải được cung cấp, hãy đánh dấu `required = true`. `@Argument` yêu cầu `index` để xác định vị trí và có thể có `description` hoặc `defaultValue`.
+`@Option` can declare `shortName`, `longName`, `description`, `required`, and `defaultValue`. `required` defaults to `false`; if an option must be supplied, set `required = true`. `@Argument` requires `index` to specify position and may include `description` or `defaultValue`.
 
-Ví dụ một command xem khách hàng:
+Example command for viewing a customer:
 
 ```java
 import org.springframework.shell.core.command.annotation.Argument;
@@ -144,13 +144,13 @@ public class CustomerCommands {
 
     @Command(
             name = "customer show",
-            description = "Hiển thị thông tin khách hàng",
+            description = "Display customer details",
             group = "Customer Management",
-            help = "Dùng: customer show CUS-123456 [--details true]")
+            help = "Usage: customer show CUS-123456 [--details true]")
     public String show(
-            @Argument(index = 0, description = "Mã khách hàng") String code,
+            @Argument(index = 0, description = "Customer code") String code,
             @Option(shortName = 'd', longName = "details",
-                    description = "Hiển thị thông tin chi tiết",
+                    description = "Display detailed information",
                     defaultValue = "false") boolean details) {
 
         return customerService.describe(code, details);
@@ -158,7 +158,7 @@ public class CustomerCommands {
 }
 ```
 
-Các cách gọi tương ứng:
+Corresponding invocations:
 
 ```text
 customer show CUS-123456
@@ -166,37 +166,37 @@ customer show CUS-123456 --details true
 customer show CUS-123456 -d true
 ```
 
-`@Argument(index = 0)` chỉ vị trí argument đầu tiên; chỉ số argument bắt đầu từ `0`. `@Option` đặt tên rõ ràng cho một option, đồng thời có thể khai báo tên ngắn, mô tả và giá trị mặc định. Trong Spring Shell 4.x, mỗi option có tối đa một tên ngắn và một tên dài.
+`@Argument(index = 0)` indicates the first positional argument; argument indices are zero-based. `@Option` explicitly names an option and can declare a short name, description, and default value. In Spring Shell 4.x, each option has at most one short name and one long name.
 
-Lưu ý cách phân tích option: khi một option được truyền, Spring Shell 4.x luôn mong đợi giá trị của option, kể cả option kiểu boolean. Vì vậy, hãy truyền `--details true` hoặc `--details false`; dạng chỉ có `--details` không phải cách viết boolean flag mặc định của parser 4.x. Nếu bỏ qua option, ví dụ trên sử dụng giá trị mặc định `false`.
+Note on option parsing: whenever an option is passed, Spring Shell 4.x always expects an option value, even for boolean options. Therefore, pass `--details true` or `--details false`; bare `--details` is not the default boolean flag syntax of the 4.x parser. If the option is omitted, the example above uses the default value `false`.
 
-Spring Shell 4.x cũng tích hợp Bean Validation cho tham số command. Khi ứng dụng có provider validation phù hợp, các constraint như `@NotBlank`, `@Size`, `@Min` hoặc `@Max` đặt trên tham số được kiểm tra trước khi phương thức command thực thi. Hãy xác nhận dependency validation có trong ứng dụng; annotation constraint không thay thế cho việc cấu hình provider.
+Spring Shell 4.x also integrates Bean Validation for command parameters. When the application has an appropriate validation provider, constraints such as `@NotBlank`, `@Size`, `@Min`, or `@Max` placed on parameters are checked before the command method executes. Confirm that the validation dependency is present in the application; constraint annotations alone do not substitute for configuring a provider.
 
-### Khi nào dùng argument và khi nào dùng option?
+### When to Use Arguments vs. When to Use Options?
 
-Argument phù hợp với dữ liệu vị trí ngắn gọn, thường là định danh chính của thao tác, chẳng hạn mã khách hàng trong `customer show CUS-123456`. Option phù hợp với dữ liệu có tên, có thể xuất hiện theo nhiều thứ tự hoặc có giá trị mặc định, chẳng hạn `--details true`, `--sort createdAt` hay `--limit 20`.
+Arguments suit concise positional data, usually the primary identifier of the operation, such as the customer code in `customer show CUS-123456`. Options suit named inputs that can appear in any order or carry default values, such as `--details true`, `--sort createdAt`, or `--limit 20`.
 
-Với command có nhiều tham số, ưu tiên option có tên để tránh người dùng phải nhớ thứ tự của quá nhiều giá trị. Dùng argument cho những vị trí thật sự tự nhiên và dễ hiểu.
+For commands with many parameters, prefer named options so users do not have to memorize the order of numerous values. Reserve arguments for positions that feel genuinely natural and obvious.
 
-### Thu thập nhiều argument với `@Arguments`
+### Collecting Multiple Arguments with `@Arguments`
 
-Khi command cần nhận một số lượng argument thay đổi, `@Arguments` có thể gom các token còn lại vào mảng hoặc collection:
+When a command needs to accept a variable number of arguments, `@Arguments` can gather the remaining tokens into an array or collection:
 
 ```java
-@Command(name = "label add", description = "Thêm nhãn cho một đối tượng")
+@Command(name = "label add", description = "Add labels to an item")
 public String addLabels(
-        @Argument(index = 0, description = "Mã đối tượng") String code,
+        @Argument(index = 0, description = "Item code") String code,
         @Arguments List<String> labels) {
 
     return labelService.add(code, labels);
 }
 ```
 
-Người dùng có thể gọi `label add ITEM-42 urgent review`. Tất cả argument còn lại được thu thập vào `labels`. Kiểu tham số phải là mảng hoặc collection. Từ Spring Shell 4.0.2, `@Arguments` có thuộc tính `arity` để giới hạn số argument được thu thập; nếu cần dùng thuộc tính này, hãy xác nhận phiên bản tối thiểu của dự án.
+Users can invoke `label add ITEM-42 urgent review`. All remaining arguments are collected into `labels`. The parameter type must be an array or collection. Starting in Spring Shell 4.0.2, `@Arguments` provides an `arity` attribute to constrain the number of collected arguments; if you need this attribute, verify your project's minimum version.
 
-## Nhóm command bằng `@CommandGroup`
+## Grouping Commands with `@CommandGroup`
 
-Trong Spring Shell 4.x, `@Command` không còn dùng trên class để tạo nhóm và prefix. Từ phiên bản 4.0.2, có thể dùng `@CommandGroup` trên lớp để cung cấp prefix và thông tin chung cho nhóm command:
+In Spring Shell 4.x, `@Command` is no longer placed on classes to define groups and prefixes. Starting from version 4.0.2, you can place `@CommandGroup` on a class to supply a prefix and shared group metadata:
 
 ```java
 import org.springframework.shell.core.command.annotation.Argument;
@@ -206,7 +206,7 @@ import org.springframework.shell.core.command.annotation.CommandGroup;
 @CommandGroup(
         prefix = "customer",
         name = "Customer Management",
-        description = "Các thao tác quản lý khách hàng")
+        description = "Customer management operations")
 public class CustomerCommands {
 
     private final CustomerService customerService;
@@ -215,105 +215,105 @@ public class CustomerCommands {
         this.customerService = customerService;
     }
 
-    @Command(name = "list", description = "Liệt kê khách hàng")
+    @Command(name = "list", description = "List customers")
     public String list() {
         return customerService.listSummary();
     }
 
-    @Command(name = "show", description = "Xem thông tin khách hàng")
+    @Command(name = "show", description = "View customer details")
     public String show(@Argument(index = 0) String code) {
         return customerService.describe(code, false);
     }
 }
 ```
 
-Với prefix `customer`, các command trong nhóm có tên `customer list` và `customer show`. `@CommandGroup` cũng là một stereotype Spring component, nên lớp được phát hiện như bean khi component scan bao phủ package đó. Nếu dự án dùng phiên bản 4.0.0 hoặc 4.0.1 chưa có `@CommandGroup`, có thể khai báo tên đầy đủ trong `@Command(name = "customer list")` và dùng thuộc tính `group` để phân loại trong trợ giúp.
+With the `customer` prefix, commands in the group are named `customer list` and `customer show`. `@CommandGroup` is also a Spring component stereotype, so the class is discovered as a bean when component scanning covers that package. If your project uses 4.0.0 or 4.0.1 before `@CommandGroup` existed, declare the full name in `@Command(name = "customer list")` and use the `group` attribute to categorize commands in help.
 
-Không nhầm `group` trong `@Command` với `prefix` của `@CommandGroup`: `group` phân loại command trong trợ giúp, còn `prefix` thêm phần đầu vào tên command.
+Do not confuse `group` on `@Command` with `prefix` on `@CommandGroup`: `group` categorizes commands in help, whereas `prefix` prepends a leading segment to command names.
 
-## Giá trị trả về và `CommandContext`
+## Return Values and `CommandContext`
 
-Với command đơn giản, phương thức có thể trả về `String` hoặc một giá trị mà shell có thể hiển thị. Khi phương thức trả về một giá trị, Spring Shell in giá trị đó ra shell output. Cách này gọn và dễ kiểm thử:
+For simple commands, a method can return a `String` or any value the shell can render. When a method returns a value, Spring Shell prints it to the shell output. This approach is concise and easy to test:
 
 ```java
-@Command(name = "system status", description = "Hiển thị trạng thái hệ thống")
+@Command(name = "system status", description = "Display system status")
 public String status() {
     return statusService.summary();
 }
 ```
 
-Khi cần ghi nhiều dòng hoặc truy cập reader/writer của phiên hiện tại, phương thức có thể nhận `CommandContext`:
+When you need to write multiple lines or access the current session's reader/writer, the method can accept `CommandContext`:
 
 ```java
 import java.io.PrintWriter;
 import org.springframework.shell.core.command.CommandContext;
 
-@Command(name = "system diagnostics", description = "Hiển thị chẩn đoán hệ thống")
+@Command(name = "system diagnostics", description = "Display system diagnostics")
 public void diagnostics(CommandContext context) {
     PrintWriter writer = context.outputWriter();
-    writer.println("Đang kiểm tra dịch vụ...");
+    writer.println("Checking services...");
     writer.println(statusService.detailedReport());
     writer.flush();
 }
 ```
 
-`CommandContext` cung cấp thông tin về lần gọi command hiện tại, bao gồm output writer, input reader và dữ liệu đã phân tích. Chỉ dùng nó khi command cần tương tác trực tiếp với luồng I/O hoặc thông tin ngữ cảnh; command thông thường nên nhận các tham số nghiệp vụ rõ ràng và trả kết quả.
+`CommandContext` provides details about the current command invocation, including the output writer, input reader, and parsed data. Only use it when a command needs direct I/O stream access or contextual metadata; ordinary commands should take explicit domain parameters and return results.
 
-## Tách command method khỏi nghiệp vụ
+## Separating Command Methods from Business Logic
 
-Lớp chứa `@Command` là adapter giao tiếp với terminal. Nó nên chịu trách nhiệm nhận option và argument, gọi service, sau đó định dạng kết quả. Các quy tắc như tính giá, xác định quyền, cập nhật trạng thái, kiểm tra tồn kho và truy cập repository nên nằm trong application service hoặc domain model.
+A class containing `@Command` acts as an adapter for the terminal. It should handle receiving options and arguments, invoking services, and formatting the result. Rules such as pricing calculation, authorization checks, state updates, inventory checks, and repository access belong in application services or the domain model.
 
-Ví dụ constructor injection trong `CustomerCommands` giúp command gọi `CustomerService` mà không tự tạo service bằng `new`. Điều đó cho phép Spring quản lý dependency, cấu hình giao dịch và thay thế implementation trong kiểm thử.
+Using constructor injection in `CustomerCommands` lets the command invoke `CustomerService` without instantiating the service via `new`. This lets Spring manage dependencies, configure transactions, and swap implementations during testing.
 
-Nếu nhiều command cần cùng một quy tắc, đặt quy tắc đó trong service dùng chung. Không sao chép logic vào từng phương thức `@Command`; nếu sau này có REST API hoặc tác vụ nền, các adapter đó cũng cần dùng cùng quy tắc.
+If multiple commands share the same rule, place that rule in a shared service. Do not duplicate logic across `@Command` methods; if a REST API or background job is added later, those adapters will also need the exact same rule.
 
-## Kiểm thử command được khai báo bằng annotation
+## Testing Annotation-Declared Commands
 
-Nên kiểm tra cả việc command được phát hiện và hành vi khi gọi. Một unit test cho service không chứng minh rằng annotation được quét hoặc option được bind đúng.
+Test both command discovery and invocation behavior. A unit test on the service alone does not prove that annotations were scanned or options bound properly.
 
-Các điểm nên xác minh:
+Key areas to verify:
 
-| Nội dung | Điều cần kiểm tra |
+| Area | What to Check |
 | --- | --- |
-| Bean discovery | Lớp chứa `@Command` có nằm trong Spring ApplicationContext không? |
-| Command registration | Tên command và alias có được đăng ký đúng một lần không? |
-| Metadata | Description, help, group và hidden có đúng như khai báo không? |
-| Argument | Giá trị vị trí được bind theo đúng index không? |
-| Option | Tên ngắn, tên dài, mặc định và kiểu dữ liệu có hoạt động đúng không? |
-| Delegation | Command gọi đúng application service với tham số mong đợi không? |
-| Output | Giá trị trả về hoặc nội dung writer có đúng không? |
-| Failure | Đầu vào sai, command không khả dụng hoặc exception được xử lý phù hợp không? |
+| Bean discovery | Is the `@Command` class present in the Spring `ApplicationContext`? |
+| Command registration | Are command names and aliases registered exactly once? |
+| Metadata | Are `description`, `help`, `group`, and `hidden` set as declared? |
+| Argument | Are positional values bound by the correct index? |
+| Option | Do short names, long names, defaults, and data types work properly? |
+| Delegation | Does the command invoke the expected application service with the expected parameters? |
+| Output | Is the return value or writer output accurate? |
+| Failure | Are invalid inputs, unavailable commands, or exceptions handled appropriately? |
 
-Với Spring Boot, có thể dùng kiểm thử tích hợp để khởi tạo application context và xác minh command registry. Với ứng dụng không dùng Boot, kiểm tra cả cấu hình `@EnableCommand`. Khi kiểm thử option boolean, truyền tường minh `true` hoặc `false` như cú pháp của Spring Shell 4.x.
+With Spring Boot, integration tests can spin up the application context and inspect the command registry. For non-Boot applications, also test the `@EnableCommand` configuration. When testing boolean options, explicitly pass `true` or `false` per Spring Shell 4.x syntax.
 
-## Những lỗi thường gặp
+## Common Errors
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Error | Cause | Fix |
 | --- | --- | --- |
-| Đặt `@Command` trên class | Trong 4.x, `@Command` chỉ áp dụng cho method | Đặt trên từng phương thức; dùng `@CommandGroup` cho prefix nhóm từ 4.0.2 |
-| Lớp command không được phát hiện | Không phải Spring bean hoặc nằm ngoài component scan | Thêm stereotype phù hợp và kiểm tra phạm vi quét |
-| Dùng `@ShellComponent` hoặc `@ShellMethod` trong 4.x | Annotation legacy đã bị loại bỏ | Dùng `@Component`, `@Command`, `@Option`, `@Argument` |
-| Dùng thuộc tính `command` thay cho `name` | API 4.x đổi tên thuộc tính | Dùng `@Command(name = "...")` |
-| Thêm `@CommandScan` theo ví dụ cũ | Cơ chế này đã bị loại bỏ trong 4.x | Dùng auto-configuration của Boot hoặc `@EnableCommand` khi không dùng Boot |
-| Gọi option boolean mà không truyền giá trị | Parser 4.x yêu cầu mỗi option có giá trị | Truyền `--flag true` hoặc `--flag false` |
-| Dùng quá nhiều argument vị trí | Người dùng khó nhớ thứ tự | Chuyển tham số tùy chọn sang `@Option` |
-| Viết nghiệp vụ trực tiếp trong command method | Khó tái sử dụng và kiểm thử | Inject application service và giao việc cho use case |
+| Placing `@Command` on a class | In 4.x, `@Command` only applies to methods | Place it on individual methods; use `@CommandGroup` for group prefixes starting in 4.0.2 |
+| Command class is not discovered | Not a Spring bean or outside component scan scope | Add an appropriate stereotype and check scan boundaries |
+| Using `@ShellComponent` or `@ShellMethod` in 4.x | Legacy annotations have been removed | Use `@Component`, `@Command`, `@Option`, and `@Argument` |
+| Using `command` attribute instead of `name` | The 4.x API renamed the attribute | Use `@Command(name = "...")` |
+| Adding `@CommandScan` from older examples | This mechanism was removed in 4.x | Use Boot auto-configuration or `@EnableCommand` outside Boot |
+| Passing a boolean option without a value | The 4.x parser expects a value for every option | Pass `--flag true` or `--flag false` |
+| Using too many positional arguments | Hard for users to remember argument order | Convert optional parameters to `@Option` |
+| Putting business logic directly in command methods | Hard to reuse and test | Inject application services and delegate to use cases |
 
-## Quy trình thêm một command mới
+## Workflow for Adding a New Command
 
-1. Xác định Spring bean hoặc nhóm command sẽ sở hữu phương thức mới.
-2. Đặt `@Command` trên phương thức và khai báo `name`, `description`, `group` hoặc `help` khi cần.
-3. Dùng `@Argument`, `@Option` hoặc `@Arguments` để mô tả đầu vào và chọn kiểu Java phù hợp.
-4. Inject application service qua constructor; giữ phương thức command ở vai trò adapter.
-5. Xác nhận bean được phát hiện: dùng auto-configuration trong Spring Boot hoặc `@EnableCommand` ngoài Boot.
-6. Kiểm thử tên command, metadata, binding tham số, kết quả và lỗi đầu vào.
+1. Identify the Spring bean or command group that will own the new method.
+2. Annotate the method with `@Command` and configure `name`, `description`, `group`, or `help` as needed.
+3. Use `@Argument`, `@Option`, or `@Arguments` to describe inputs and pick appropriate Java types.
+4. Inject application services via the constructor; keep the command method acting as an adapter.
+5. Confirm bean discovery: use auto-configuration in Spring Boot or `@EnableCommand` outside Boot.
+6. Test command names, metadata, parameter binding, output, and input errors.
 
-Khai báo `@Command` trên phương thức Spring bean tạo ra ranh giới rõ ràng giữa giao diện terminal và phần thực thi của ứng dụng. Khi tên lệnh, metadata và tham số được mô tả tường minh, Spring Shell có thể đăng ký command nhất quán, còn nhóm phát triển có thể mở rộng trợ giúp, tự hoàn thành, kiểm thử và xử lý nghiệp vụ theo từng phần riêng.
+Declaring `@Command` on Spring bean methods establishes a clean boundary between the terminal interface and application execution. When command names, metadata, and parameters are described explicitly, Spring Shell registers commands consistently while your team can evolve help, autocompletion, testing, and business logic independently.
 
-## Tài liệu tham khảo
+## References
 
 - [Command Registration – Spring Shell 4.x](https://docs.spring.io/spring-shell/reference/commands/registration.html)
 - [Command Syntax – Spring Shell 4.x](https://docs.spring.io/spring-shell/reference/commands/syntax.html)
 - [API `@Command` – Spring Shell 4.0.3](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/annotation/Command.html)
 - [API `@CommandGroup` – Spring Shell 4.x](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/annotation/CommandGroup.html)
-- [Hướng dẫn chuyển đổi lên Spring Shell 4](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide)
+- [Spring Shell 4 Migration Guide](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide)

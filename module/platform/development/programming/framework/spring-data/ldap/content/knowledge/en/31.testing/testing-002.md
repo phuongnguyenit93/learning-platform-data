@@ -1,83 +1,83 @@
-# Mock tại ranh giới dịch vụ thay vì mô phỏng toàn bộ JNDI
+# Mocking at the Service Boundary Instead of Simulating All of JNDI
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích vì sao **kiểm thử đơn vị logic nghiệp vụ** nên mock ở một **ranh giới rõ ràng** như repository hoặc cổng truy cập directory, thay vì dựng lại toàn bộ hành vi JNDI.
-2. Thiết kế service sử dụng **Spring Data LDAP** thông qua một interface dễ thay thế trong test.
-3. Viết kiểm thử bằng **JUnit 5 và Mockito** cho trường hợp tìm thấy, không tìm thấy, input không hợp lệ, kết quả trùng và lỗi từ directory.
-4. Phân biệt điều gì **unit test có mock** chứng minh được với điều gì bắt buộc phải **kiểm thử tích hợp trên LDAP server**: DN, schema, `objectClass`, filter, CRUD, TLS, bind và quyền truy cập.
-5. Nhận diện các kiểu kiểm thử mong manh như mock `DirContext`, `NamingEnumeration`, `ContextSource` hay xác nhận quá nhiều lời gọi nội bộ.
+1. Explain why **unit testing business logic** should mock at a **clear boundary** such as a repository or directory access port, rather than reconstructing full JNDI behavior.
+2. Design a service using **Spring Data LDAP** behind an interface that is easy to substitute in tests.
+3. Write tests with **JUnit 5 and Mockito** for found, not found, invalid input, duplicate results, and directory error cases.
+4. Distinguish what **mock-based unit tests** prove from what must be verified via **integration tests against an LDAP server**: DN, schema, `objectClass`, filters, CRUD, TLS, bind, and access permissions.
+5. Recognize brittle testing anti-patterns such as mocking `DirContext`, `NamingEnumeration`, `ContextSource`, or verifying excessive internal calls.
 
-Bài thuộc chương **Kiểm thử** của module `SPRING_DATA_LDAP`. Bối cảnh là ứng dụng Java truy cập dịch vụ thư mục LDAP bằng repository và ánh xạ entry phân cấp; độ tin cậy của hệ thống phụ thuộc đồng thời vào logic nghiệp vụ, ánh xạ LDAP và hành vi directory thực.
+This lesson belongs to the **Testing** chapter of the `SPRING_DATA_LDAP` module. The context is a Java application accessing an LDAP directory service via repositories and hierarchical entry mapping; system reliability depends simultaneously on business logic, LDAP mapping, and real directory behavior.
 
-## 1. Vấn đề: một lời gọi repository kéo theo nhiều lớp hạ tầng
+## 1. Problem: A Single Repository Call Pulls In Many Infrastructure Layers
 
-Một service tra cứu người dùng có thể chỉ gọi một phương thức:
+A user lookup service might call just one method:
 
 ```java
 personRepository.findByLoginId(loginId);
 ```
 
-Nhưng phía sau lời gọi đó là nhiều bước:
+Yet behind that call sit multiple steps:
 
 ```mermaid
 flowchart LR
-    A["HTTP / nghiệp vụ"] --> B["UserLookupService"]
-    B --> C["PersonDirectory hoặc PersonRepository"]
+    A["HTTP / business logic"] --> B["UserLookupService"]
+    B --> C["PersonDirectory or PersonRepository"]
     C --> D["Spring Data LDAP / LdapTemplate"]
     D --> E["ContextSource / JNDI"]
     E --> F["LDAP server"]
     F --> G["Entry + attribute + DN"]
 ```
 
-Các tầng này có trách nhiệm khác nhau:
+These layers have distinct responsibilities:
 
-| Tầng | Trách nhiệm cần quan tâm | Phù hợp để kiểm thử như thế nào? |
+| Layer | Responsibility of concern | How should it be tested? |
 | --- | --- | --- |
-| Service nghiệp vụ | Kiểm tra input, xử lý số kết quả, quy định lỗi, tạo kết quả trả về | **Unit test** với một dependency được mock |
-| Adapter/repository | Đổi kiểu Java, dùng tên property đúng, ánh xạ LDAP attribute, xây filter | Test mapping đơn giản; **integration test** cho hành vi LDAP thật |
-| Spring LDAP và JNDI | Tạo context, bind, search, quản lý tài nguyên, xử lý giao thức | Dựa vào thư viện và kiểm thử tích hợp tương ứng; ít lý do tái tạo toàn bộ bằng mock |
-| LDAP server | Kiểm tra schema, `objectClass`, DN/RDN, ACL, matching rule, giới hạn tìm kiếm | Test trên directory kiểm thử có schema và dữ liệu phù hợp |
-| Kết nối/bảo mật | TLS, chứng chỉ, tài khoản bind, timeout, pool | Integration/E2E với cấu hình gần môi trường triển khai |
+| Business service | Validate inputs, handle result counts, define error semantics, build return values | **Unit test** with one mocked dependency |
+| Adapter/repository | Convert Java types, use correct property names, map LDAP attributes, build filters | Simple mapping tests; **integration tests** for real LDAP behavior |
+| Spring LDAP and JNDI | Create context, bind, search, manage resources, handle protocol details | Rely on the library and corresponding integration tests; little reason to recreate all of it with mocks |
+| LDAP server | Enforce schema, `objectClass`, DN/RDN, ACLs, matching rules, search limits | Test on a test directory with appropriate schema and data |
+| Connection/security | TLS, certificates, bind account, timeouts, pooling | Integration/E2E with configuration close to the deployment environment |
 
-**Mục tiêu không phải mock càng nhiều càng tốt.** Mục tiêu là cô lập **quyết định của service** khỏi những chi tiết không thuộc trách nhiệm của nó, đồng thời dùng kiểu kiểm thử phù hợp để xác minh phần tích hợp còn lại.
+**The goal is not to mock as much as possible.** The goal is to isolate **service decisions** from details outside their responsibility, while using the right test type to verify the remaining integration layers.
 
-## 2. “Ranh giới dịch vụ” là gì?
+## 2. What Is the “Service Boundary”?
 
-**Ranh giới dịch vụ** trong bài là nơi logic nghiệp vụ giao tiếp với một dependency mà service không tự kiểm soát: repository LDAP hoặc một interface ứng dụng gọi đến directory.
+The **service boundary** in this lesson is where business logic communicates with a dependency that the service does not control itself: an LDAP repository or an application interface calling the directory.
 
-Có hai cách tổ chức thường gặp:
+There are two common ways to organize it:
 
-- **Service phụ thuộc trực tiếp vào `PersonRepository`**: trong unit test có thể mock `PersonRepository`. Đây là lựa chọn đơn giản nếu service chỉ dùng repository và không cần che giấu kiểu LDAP.
-- **Service phụ thuộc vào interface `PersonDirectory` do ứng dụng định nghĩa**: trong unit test mock `PersonDirectory`; adapter thật triển khai interface và gọi `PersonRepository`. Cách này hữu ích khi muốn tách rõ logic nghiệp vụ khỏi Spring Data LDAP.
+- **Service depends directly on `PersonRepository`**: in unit tests you can mock `PersonRepository`. This is the simplest option when the service only uses the repository and does not need to hide LDAP types.
+- **Service depends on an application-defined `PersonDirectory` interface**: in unit tests you mock `PersonDirectory`; the real adapter implements the interface and calls `PersonRepository`. This is useful when you want a clean separation between business logic and Spring Data LDAP.
 
-Không có yêu cầu phải tạo thêm interface cho mọi truy vấn. Chỉ tạo một abstraction khi nó làm rõ hợp đồng, hạn chế phụ thuộc hoặc phục vụ một nhu cầu thiết kế thực tế.
+There is no requirement to create an extra interface for every query. Introduce an abstraction only when it clarifies a contract, limits coupling, or serves a real design need.
 
-### 2.1. Sự khác nhau giữa mock và fake
+### 2.1. Difference Between Mock and Fake
 
-- **Mock**: đối tượng do framework như Mockito tạo ra, được lập trình để trả dữ liệu/lỗi và có thể kiểm tra cách dependency được gọi.
-- **Stub**: đối tượng cung cấp phản hồi xác định trước, thường không cần xác nhận số lời gọi.
-- **Fake**: triển khai đơn giản có trạng thái, chẳng hạn directory giả lưu danh sách người dùng trong memory; có thể hữu ích cho test nhưng không mang đầy đủ semantics LDAP.
+- **Mock**: an object created by a framework like Mockito, programmed to return data/errors and optionally verify how the dependency was called.
+- **Stub**: an object providing predetermined responses, usually without asserting call counts.
+- **Fake**: a simple stateful implementation, such as a fake directory storing users in memory; useful for testing, though it lacks full LDAP semantics.
 
-Cả mock, stub lẫn fake chỉ có giá trị trong **phạm vi hợp đồng mà chúng mô phỏng**. Một `List<PersonEntry>` được tạo trong test không chứng minh rằng LDAP server đã chấp nhận entry hoặc filter tương ứng.
+Mocks, stubs, and fakes are only valid within **the scope of the contract they simulate**. A `List<PersonEntry>` constructed in a test does not prove that the LDAP server accepted the corresponding entry or filter.
 
-## 3. Ví dụ xuyên suốt: tra cứu người dùng theo mã đăng nhập
+## 3. Running Example: Looking Up Users by Login ID
 
-Giả sử màn hình helpdesk nhận `loginId` và cần trả về thẻ thông tin người dùng. Quy tắc nghiệp vụ:
+Suppose a helpdesk screen receives `loginId` and needs to return a user info card. Business rules:
 
-1. Input `loginId` không được `null` hoặc toàn khoảng trắng.
-2. Không tìm thấy entry thì trả `Optional.empty()`.
-3. Tìm thấy **đúng một** entry thì trả tên đăng nhập và tên hiển thị.
-4. Có **nhiều hơn một** entry khớp `loginId` trong phạm vi tìm kiếm thì báo lỗi dữ liệu không nhất quán; không chọn ngẫu nhiên entry đầu tiên.
-5. Lỗi hạ tầng directory phải được phân loại theo chính sách ứng dụng, không coi là “người dùng không tồn tại”.
+1. Input `loginId` must not be `null` or blank.
+2. If no entry is found, return `Optional.empty()`.
+3. If **exactly one** entry is found, return the login ID and display name.
+4. If **more than one** entry matches `loginId` within the search scope, raise an inconsistent-data error; do not arbitrarily pick the first entry.
+5. Directory infrastructure failures must be classified per application policy, never treated as "user does not exist".
 
-Quy tắc thứ 4 quan trọng vì `uid` không mặc nhiên duy nhất trên toàn cây thư mục khi directory và phạm vi tìm kiếm chưa áp dụng một chính sách uniqueness cụ thể.
+Rule 4 matters because `uid` is not inherently unique across the entire directory tree when neither the directory nor the search scope enforces a specific uniqueness policy.
 
-### 3.1. Khai báo interface và dữ liệu ở ranh giới
+### 3.1. Defining the Interface and Boundary Data
 
-Ví dụ sử dụng **Java 17+** với `record`. Mỗi khai báo `public` nằm trong tệp `.java` riêng khi đưa vào dự án.
+Example using **Java 17+** with `record`. Place each `public` declaration in its own `.java` file in a real project.
 
 ```java
 // DirectoryPerson.java
@@ -98,9 +98,9 @@ public interface PersonDirectory {
 public record UserCard(String loginId, String displayName) {}
 ```
 
-Interface `PersonDirectory` là **cổng truy cập dữ liệu của ứng dụng**. Nó không bắt service biết `javax.naming.directory.DirContext`, LDAP filter hoặc `NamingEnumeration`.
+The `PersonDirectory` interface is the **application's data access port**. It keeps the service free from knowing about `javax.naming.directory.DirContext`, LDAP filters, or `NamingEnumeration`.
 
-### 3.2. Viết service chỉ xử lý nghiệp vụ
+### 3.2. Writing a Service That Handles Only Business Logic
 
 ```java
 // UserLookupService.java
@@ -141,13 +141,13 @@ public final class UserLookupService {
 }
 ```
 
-Ở dự án thực, có thể thay `IllegalStateException` bằng exception nghiệp vụ có tên cụ thể, chẳng hạn `AmbiguousDirectoryIdentityException`. Điều cần kiểm tra là **hành vi service**, không phải bạn sử dụng lớp exception nào cho mọi dự án.
+In a real project, you can replace `IllegalStateException` with a domain-specific exception such as `AmbiguousDirectoryIdentityException`. What matters is testing **service behavior**, not which specific exception class you standardize on across projects.
 
-Service không tự xây LDAP filter, không mở kết nối và cũng không thử giả lập cơ chế phân giải DN của JNDI. Sự phụ thuộc duy nhất cần mock là `PersonDirectory`.
+The service does not build LDAP filters, open connections, or try to emulate JNDI DN resolution. The only dependency that needs mocking is `PersonDirectory`.
 
-## 4. Unit test bằng JUnit 5 và Mockito
+## 4. Unit Testing with JUnit 5 and Mockito
 
-Giả sử test scope có **JUnit Jupiter**, `mockito-core` và `mockito-junit-jupiter` ở phiên bản tương thích với build của dự án. Dùng `MockitoExtension` giúp khởi tạo mock trong JUnit 5 mà **không cần chạy Spring ApplicationContext**.
+Assume the test scope includes **JUnit Jupiter**, `mockito-core`, and `mockito-junit-jupiter` at versions compatible with your project build. Using `MockitoExtension` initializes mocks in JUnit 5 **without starting a Spring `ApplicationContext`**.
 
 ```java
 // UserLookupServiceTest.java
@@ -240,33 +240,33 @@ class UserLookupServiceTest {
 }
 ```
 
-Trong một ứng dụng thật, exception hạ tầng thường được adapter chuẩn hóa thành exception có ngữ nghĩa rõ, ví dụ `DirectoryUnavailableException`. Khi đó hãy test **kiểu lỗi thực tế của hợp đồng** và quy tắc xử lý của service, thay vì dựa vào thông báo của ngoại lệ thư viện.
+In a real application, infrastructure exceptions are usually normalized by the adapter into a semantically clear exception, such as `DirectoryUnavailableException`. In that case, test the **actual error type defined by the contract** and the service's handling rules, rather than relying on library exception messages.
 
-### 4.1. Từng test chứng minh điều gì?
+### 4.1. What Does Each Test Prove?
 
-| Test | Có thể kết luận | Chưa thể kết luận |
+| Test | Can conclude | Cannot yet conclude |
 | --- | --- | --- |
-| Một entry | Service ánh xạ một kết quả directory thành `UserCard` | LDAP sẽ tìm đúng entry và ánh xạ `cn` thành `commonName` |
-| Không có entry | Service trả rỗng đúng chính sách | Filter LDAP thực sẽ tìm ra 0 entry |
-| Input trống | Service từ chối và **không gọi dependency** | LDAP filter có escaping đúng với input phức tạp |
-| Hai entry trùng | Service phát hiện kết quả mơ hồ | Directory thực cho phép hoặc ngăn trùng `uid` như thế nào |
-| Dependency ném exception | Service không biến lỗi thành “không có người dùng” | Lỗi mất mạng, timeout, bind hay TLS thực sự được dịch thành loại exception nào |
+| One entry | Service maps a single directory result into `UserCard` | LDAP will find the right entry and map `cn` to `commonName` |
+| No entry | Service returns empty per policy | Real LDAP filter will return 0 entries |
+| Blank input | Service rejects it and **does not call dependency** | LDAP filter properly escapes complex inputs |
+| Two duplicate entries | Service detects ambiguous results | How the real directory permits or prevents duplicate `uid` values |
+| Dependency throws exception | Service does not turn errors into "user not found" | Which exception types network loss, timeout, bind, or TLS errors actually translate into |
 
-Điểm mạnh của các test này là **nhanh, có tính quyết định và không phụ thuộc network**. Nếu chạy thất bại, phạm vi điều tra là logic service hoặc hợp đồng với dependency.
+The strength of these tests is that they are **fast, deterministic, and independent of the network**. When one fails, the investigation scope is the service logic or the contract with its dependency.
 
-### 4.2. Chỉ verify lời gọi có giá trị cho yêu cầu
+### 4.2. Only Verify Calls That Matter to Requirements
 
-`verifyNoInteractions(directory)` trong test input trống có ý nghĩa: **hợp đồng yêu cầu không gọi dịch vụ ngoài khi input không hợp lệ**.
+`verifyNoInteractions(directory)` in the blank-input test is meaningful: **the contract requires not calling the external service when input is invalid**.
 
-Ngược lại, không cần verify hàng loạt lời gọi như “gọi mapper đúng hai lần”, “lấy context trước khi map”, “đóng enumeration đúng thứ tự” trong unit test service khi chúng không thuộc yêu cầu nghiệp vụ. Các kiểm tra quá chặt này khiến refactor nội bộ làm test thất bại dù hành vi người dùng vẫn đúng.
+Conversely, do not verify sequences of calls like "called mapper exactly twice", "acquired context before mapping", or "closed enumeration in exact order" in service unit tests when they are not part of business requirements. Over-strict checks cause internal refactoring to break tests even when user-facing behavior stays correct.
 
-## 5. Adapter thật kết nối Spring Data LDAP
+## 5. Real Adapter Connecting to Spring Data LDAP
 
-Service ở trên chạy được với mock. Tiếp theo cần một triển khai thật của `PersonDirectory` để kết nối LDAP.
+The service above works with mocks. Next, we need a real `PersonDirectory` implementation to connect to LDAP.
 
-### 5.1. Entity LDAP được ánh xạ
+### 5.1. Mapped LDAP Entity
 
-Trong directory, dữ liệu của một người dùng có thể trông như sau:
+In the directory, a user's data might look like this:
 
 ```ldif
 dn: uid=an.nguyen,ou=people,dc=example,dc=org
@@ -280,7 +280,7 @@ sn: Nguyen
 mail: an.nguyen@example.org
 ```
 
-Một entity ODM tối giản để **đọc dữ liệu**:
+A minimal ODM entity for **reading data**:
 
 ```java
 // PersonEntry.java
@@ -319,16 +319,16 @@ public class PersonEntry {
 }
 ```
 
-Cần chú ý:
+Key notes:
 
-- `@Entry` mô tả loại entry và phần base tìm kiếm; `ou=people` thường tương đối với base DN đã cấu hình cho `ContextSource`.
-- `@Id` ánh xạ DN, không phải ID số kiểu JPA.
-- `@Attribute(name = "uid")` nối property Java `loginId` với attribute LDAP `uid`.
-- `@Attribute(name = "cn")` nối property `commonName` với `cn`.
-- `inetOrgPerson` kế thừa yêu cầu về `cn`, `sn` từ `person`; fixture phải thỏa schema khi được import.
-- Class trên phục vụ minh họa truy vấn đọc; khi dùng cho tạo/sửa entry còn cần cấu hình RDN, constructor/field mapping và xử lý thuộc tính bắt buộc theo ứng dụng.
+- `@Entry` describes the entry type and search base; `ou=people` is normally relative to the base DN configured on `ContextSource`.
+- `@Id` maps the DN, not a JPA-style numeric ID.
+- `@Attribute(name = "uid")` binds Java property `loginId` to LDAP attribute `uid`.
+- `@Attribute(name = "cn")` binds property `commonName` to `cn`.
+- `inetOrgPerson` inherits requirements for `cn` and `sn` from `person`; fixtures must satisfy the schema when imported.
+- The class above illustrates read queries; when used to create/update entries, you also need RDN configuration, constructors/field mapping, and handling of required attributes per application needs.
 
-### 5.2. Repository và adapter
+### 5.2. Repository and Adapter
 
 ```java
 // PersonRepository.java
@@ -338,7 +338,7 @@ import org.springframework.data.ldap.repository.LdapRepository;
 public interface PersonRepository
         extends LdapRepository<PersonEntry> {
 
-    // Theo property Java "loginId"; LDAP attribute thực là "uid".
+    // Uses Java property "loginId"; actual LDAP attribute is "uid".
     List<PersonEntry> findByLoginId(String loginId);
 }
 ```
@@ -370,25 +370,25 @@ public class LdapPersonDirectory implements PersonDirectory {
 }
 ```
 
-Đây là nơi tổ chức **chuyển đổi từ entity LDAP sang dữ liệu mà service hiểu**. Phần giao tiếp directory và xử lý lỗi kết nối có thể được đặt tại adapter nếu ứng dụng cần che giấu dependency Spring LDAP khỏi lớp nghiệp vụ.
+This is where **conversion from the LDAP entity to data the service understands** belongs. Directory communication and connection error handling can also sit in the adapter if the application wants to hide Spring LDAP dependencies from the business layer.
 
-### 5.3. Có cần mock JNDI để test adapter không?
+### 5.3. Do You Need to Mock JNDI to Test the Adapter?
 
-Không cần mock JNDI để kiểm tra **phép ánh xạ thuần Java** giữa `PersonEntry` và `DirectoryPerson`. Có thể mock `PersonRepository` và cho trả về entity đã dựng sẵn, rồi xác minh adapter trả về record đúng trường.
+You do not need to mock JNDI to test the **pure Java mapping** between `PersonEntry` and `DirectoryPerson`. You can mock `PersonRepository` to return a pre-built entity and verify the adapter returns a record with the right fields.
 
-Tuy nhiên, test như vậy **không chứng minh** rằng:
+However, such a test **does not prove** that:
 
-- Spring LDAP đọc được `uid`, `cn` và `sn` từ server.
-- `findByLoginId` tạo filter đúng cho schema và scope.
-- Base DN được ghép đúng.
-- Bind/TLS, schema hay ACL cho phép đọc entry.
-- Kết quả có thể chứa nhiều entry hoặc attribute đa trị như bạn dự đoán.
+- Spring LDAP can read `uid`, `cn`, and `sn` from the server.
+- `findByLoginId` builds the right filter for the schema and scope.
+- Base DN is composed properly.
+- Bind/TLS, schema, or ACLs permit reading the entry.
+- Results can contain multiple entries or multi-valued attributes as expected.
 
-Những điều này cần integration test có directory thực hoặc directory nhúng phù hợp, bởi đó là **hành vi của tầng tích hợp**, không phải hành vi mapper Java đơn giản.
+These require integration tests with a real directory or suitable embedded directory, because that is **integration-layer behavior**, not simple Java mapper behavior.
 
-## 6. Vì sao không nên mô phỏng toàn bộ JNDI bằng Mockito?
+## 6. Why Shouldn't You Simulate All of JNDI with Mockito?
 
-JNDI cung cấp các API như `DirContext`, `NamingEnumeration<SearchResult>` và `SearchControls`. Để mock quá sâu, test thường phải mô tả hàng loạt bước nội bộ:
+JNDI exposes APIs like `DirContext`, `NamingEnumeration<SearchResult>`, and `SearchControls`. To mock too deeply, tests often have to script a long chain of internal steps:
 
 ```text
 ContextSource.getReadOnlyContext()
@@ -402,112 +402,112 @@ ContextSource.getReadOnlyContext()
   -> DirContext.close()
 ```
 
-Đây chỉ là **một đường đi giả định**. Trong thực tế, Spring LDAP có thể dùng callback, quản lý context theo template, dùng provider khác hoặc thay đổi cách duyệt kết quả giữa các phiên bản.
+This is just **one hypothetical execution path**. In practice, Spring LDAP may use callbacks, manage contexts through templates, use another provider, or change how results are iterated across versions.
 
-Mock sâu gặp các vấn đề:
+Deep mocking runs into several problems:
 
-| Vấn đề | Hệ quả |
+| Problem | Consequence |
 | --- | --- |
-| Dựng quá nhiều đối tượng `DirContext`/`NamingEnumeration` | Test dài, nhiều thiết lập không liên quan yêu cầu nghiệp vụ |
-| Test xác nhận thứ tự gọi JNDI | Thay triển khai Spring LDAP làm test hỏng dù hành vi đúng |
-| Mock tự trả attribute tùy ý | Không phát hiện schema sai hoặc thiếu `objectClass` |
-| Dựng filter bằng string trong test rồi trả kết quả giả | Test có thể “xanh” ngay cả khi filter thực bị lỗi cú pháp hoặc escape sai |
-| Mock kết nối/TLS/bind thành công | Không kiểm tra truststore, chứng chỉ, bind DN và quyền thực |
-| Không xử lý đóng enumeration/context trong mock | Che giấu rò rỉ tài nguyên hoặc sai vòng đời provider |
+| Constructing too many `DirContext`/`NamingEnumeration` objects | Long tests full of setup unrelated to business requirements |
+| Tests asserting JNDI call ordering | Changing Spring LDAP implementation breaks tests even when behavior is right |
+| Mocks returning arbitrary attributes | Fails to catch wrong schema or missing `objectClass` |
+| Building filter strings in tests and returning fake results | Tests can stay "green" even when the real filter has syntax or escaping bugs |
+| Mocking connection/TLS/bind success | Fails to test truststores, certificates, bind DN, and actual permissions |
+| Omitting enumeration/context close behavior in mocks | Hides resource leaks or provider lifecycle bugs |
 
-**Ví dụ phản trực giác:** mock `DirContext.search(...)` trả một `SearchResult` với `uid=an.nguyen` dù code tạo filter `(userid=an.nguyen)`. Test vẫn chạy xanh vì Mockito không kiểm tra rằng server thật hiểu attribute `userid` hay không.
+**Counter-intuitive example:** mock `DirContext.search(...)` to return a `SearchResult` with `uid=an.nguyen` even though the code generated the filter `(userid=an.nguyen)`. The test still passes because Mockito does not verify whether a real server understands the `userid` attribute.
 
-Chính vì vậy, với bài toán xác minh filter và mapping, **LDAP server kiểm thử** là oracle đáng tin hơn một mock do ta tự xây từ giả định về LDAP.
+Therefore, for verifying filters and mappings, a **test LDAP server** is a far more trustworthy oracle than a mock constructed from your assumptions about LDAP.
 
-### Khi nào mock `LdapTemplate` có thể hợp lý?
+### When Might Mocking `LdapTemplate` Be Reasonable?
 
-Nếu code legacy gọi thẳng `LdapTemplate` mà chưa có repository/port, có thể mock **một lời gọi cấp cao** của `LdapTemplate` để kiểm thử hành vi lớp gọi nó. Ví dụ service cần xử lý kết quả rỗng hoặc lỗi từ một phương thức `find(...)`.
+If legacy code calls `LdapTemplate` directly without a repository/port, you can mock **one high-level call** on `LdapTemplate` to unit test the calling class's behavior—for instance, how a service handles an empty result or error from a `find(...)` call.
 
-Nhưng khi test có mục tiêu kiểm tra cách filter được tạo hoặc liệu `objectClass` có đúng, việc mock kết quả của `LdapTemplate` chưa đủ. Tách một adapter có API rõ ràng sẽ giúp test service dễ đọc; kiểm thử tích hợp sẽ phụ trách hợp đồng giữa adapter và server.
+But when a test aims to verify how a filter is built or whether `objectClass` is right, mocking `LdapTemplate` results is not enough. Extracting an adapter with a clear API keeps service tests readable, while integration tests cover the contract between adapter and server.
 
-## 7. Chia bài kiểm thử thành các mức có trách nhiệm cụ thể
+## 7. Splitting Tests into Layers with Clear Responsibilities
 
-Một chiến lược cho ứng dụng Spring Data LDAP có thể tổ chức như sau:
+A testing strategy for a Spring Data LDAP application can be organized as follows:
 
-| Mức | Dependency | Điều nên kiểm tra | Ví dụ thất bại có ý nghĩa |
+| Layer | Dependency | What to verify | Example of a meaningful failure |
 | --- | --- | --- | --- |
-| **Unit test service** | Mock `PersonDirectory` hoặc `PersonRepository` | Validation, nhánh nghiệp vụ, cách xử lý kết quả và lỗi | Service chọn entry đầu tiên khi có nhiều kết quả |
-| **Unit test adapter/mapper** | Mock repository, hoặc mapper thuần Java | Mapping giữa `PersonEntry` và DTO | Adapter đọc nhầm `surname` sang trường display name |
-| **Integration test repository/LDAP** | LDAP nhúng/container hoặc server thử nghiệm | Schema, DN, `@Entry`, `@Attribute`, derived query, filter escaping, create/update/delete | `findByLoginId` không tìm thấy entry có `uid` tương ứng |
-| **Integration test security** | Server với TLS/bind/ACL phù hợp | Xác thực, quyền đọc/ghi, chứng chỉ, sai mật khẩu | Tài khoản chỉ đọc có thể cập nhật nhóm |
-| **End-to-end test** | Ứng dụng + directory kiểm thử | API trả đúng mã và payload; tích hợp xuyên các tầng | API trả 200 khi LDAP không khả dụng |
+| **Service unit test** | Mock `PersonDirectory` or `PersonRepository` | Validation, business branches, result and error handling | Service picks the first entry when multiple results exist |
+| **Adapter/mapper unit test** | Mock repository, or pure Java mapper | Mapping between `PersonEntry` and DTO | Adapter accidentally maps `surname` to the display name field |
+| **Repository/LDAP integration test** | Embedded/container LDAP or test server | Schema, DN, `@Entry`, `@Attribute`, derived queries, filter escaping, create/update/delete | `findByLoginId` fails to find an entry with matching `uid` |
+| **Security integration test** | Server with matching TLS/bind/ACLs | Authentication, read/write permissions, certificates, wrong password | Read-only account is able to update a group |
+| **End-to-end test** | Application + test directory | API returns expected status codes and payloads; cross-layer integration | API returns 200 when LDAP is unavailable |
 
-Không nhất thiết mỗi nhánh của business logic phải được kiểm tra lại ở tất cả các mức. Mỗi mức nên phụ trách một loại rủi ro và một hợp đồng cụ thể.
+Not every branch of business logic needs to be re-tested at every layer. Each layer should own a specific class of risks and a specific contract.
 
-### 7.1. Kiểm thử tích hợp tối thiểu phải tạo được môi trường LDAP thực
+### 7.1. Minimal Integration Testing Must Provide a Real LDAP Environment
 
-Các lựa chọn thường gặp:
+Common options:
 
-- **LDAP server chạy trong container**: ví dụ OpenLDAP với LDIF seed, schema và tài khoản bind phục vụ test.
-- **LDAP server nhúng trong tiến trình thử nghiệm**: có thể thuận tiện cho bộ test nhỏ, nhưng phải biết những khác biệt về schema, matching rule và tính năng server.
-- **Directory chuyên dụng cho staging**: gần production hơn với quyền, TLS và topology, nhưng cần dữ liệu cách ly và quy trình làm sạch.
+- **LDAP server running in a container**: e.g., OpenLDAP with seeded LDIF, schema, and bind accounts for testing.
+- **In-process embedded LDAP server**: convenient for small test suites, but be aware of differences in schema, matching rules, and server features.
+- **Dedicated staging directory**: closer to production in permissions, TLS, and topology, though it requires isolated data and cleanup procedures.
 
-Dù chọn cách nào, hãy cấu hình base DN (ví dụ `dc=example,dc=org`), tạo nhánh `ou=people`, import entry tuân thủ schema và đảm bảo mỗi test biết chính xác dữ liệu ban đầu.
+Whichever option you pick, configure the base DN (e.g., `dc=example,dc=org`), create the `ou=people` branch, import schema-compliant entries, and ensure every test knows the exact initial state.
 
-Không nên chạy test thay đổi user/group trên production directory. Với dữ liệu được seed, hãy tự dọn dẹp hoặc tái tạo instance để tránh test phụ thuộc vào lần chạy trước.
+Never run tests that mutate users/groups against a production directory. For seeded data, clean up explicitly or recreate the instance so tests do not depend on previous runs.
 
-### 7.2. Ma trận tình huống integration test cho repository
+### 7.2. Integration Test Scenario Matrix for Repositories
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| Entry có `uid=an.nguyen`, `cn=An Nguyen` | `findByLoginId("an.nguyen")` đọc đúng một entry và map đúng field |
-| Không có `uid` khớp | Trả danh sách rỗng |
-| Hai entry ở các nhánh phù hợp có cùng `uid` | Truy vấn trả đủ kết quả theo scope; service xử lý mơ hồ |
-| Input chứa `*`, `(`, `)`, dấu `\` | Giá trị được escape/bind đúng, không biến thành LDAP filter khác |
-| Entry thiếu `cn`/`sn` khi schema yêu cầu | Server từ chối dữ liệu không hợp lệ |
-| Bind account không có quyền đọc `mail` | Xác minh kết quả thực tế theo ACL, không suy ra từ mock |
-| Search base chỉ là `ou=people` | Không vô ý tìm entry ngoài phạm vi |
-| Kết nối LDAPS/StartTLS cấu hình sai chứng chỉ | Test xác minh kết nối bị từ chối theo chính sách tin cậy |
-| Ghi và xóa entry ở test directory | Thao tác CRUD tuân thủ DN/RDN và quyền thích hợp |
+| Entry has `uid=an.nguyen`, `cn=An Nguyen` | `findByLoginId("an.nguyen")` reads exactly one entry and maps all fields accurately |
+| No matching `uid` | Returns an empty list |
+| Two entries in matching branches share `uid` | Query returns all matches within scope; service handles ambiguity |
+| Input contains `*`, `(`, `)`, `\` | Values are properly escaped/bound without turning into another LDAP filter |
+| Entry missing `cn`/`sn` when required by schema | Server rejects invalid data |
+| Bind account lacks permission to read `mail` | Verify actual result per ACL, rather than inferring from mocks |
+| Search base is `ou=people` only | Does not unintentionally find entries outside scope |
+| LDAPS/StartTLS connection misconfigured certificate | Test verifies connection is rejected per trust policy |
+| Write and delete entries in test directory | CRUD operations follow DN/RDN rules and appropriate permissions |
 
-**Lưu ý về filter an toàn:** với truy vấn có input, hãy dùng derived query hoặc `LdapQueryBuilder` và cơ chế bind/escaping của Spring. Unit test dùng mock **không xác minh escaping**; phải có test tích hợp với những ký tự đặc biệt hoặc một test chuyên biệt kiểm tra đầu ra filter ở tầng tạo query.
+**Note on safe filters:** for queries taking input, use derived queries or `LdapQueryBuilder` and Spring's binding/escaping mechanisms. Mock-based unit tests **do not verify escaping**; include integration tests with special characters or dedicated tests verifying filter output at the query-building layer.
 
-### 7.3. Đọc kết quả LDAP khác với đọc mock
+### 7.3. Reading LDAP Results Differs from Reading Mocks
 
-LDAP entry không có ngữ nghĩa hoàn toàn giống dòng SQL: có **DN**, **RDN**, `objectClass`, attribute đa trị và matching rule. Vì vậy hãy xác minh cả:
+LDAP entries do not have the exact semantics of SQL rows: they have **DNs**, **RDNs**, `objectClass`, multi-valued attributes, and matching rules. Therefore also verify:
 
-- DN thực trả về và phạm vi nhánh tìm kiếm.
-- Tên và kiểu attribute ánh xạ đúng vào field Java.
-- Những giá trị đa trị có thể đọc đủ; không giả định thứ tự ổn định.
-- Kết quả rỗng do dữ liệu không khớp khác với lỗi ACL hoặc connection.
-- Entry dùng schema của server thực tế, không chỉ là POJO tạo bằng `new`.
+- The actual DN returned and the search branch scope.
+- Attribute names and types mapping accurately into Java fields.
+- Multi-valued attributes can be read completely; do not assume stable ordering.
+- Empty results due to non-matching data versus ACL or connection failures.
+- Entries follow real server schemas, not just POJOs constructed with `new`.
 
-## 8. Thiết kế hợp đồng lỗi ở ranh giới
+## 8. Designing the Error Contract at the Boundary
 
-Khi directory gặp sự cố, Spring LDAP hoặc Spring Data có thể phát sinh exception liên quan đến network, bind, schema hoặc truy vấn. Service cần một chính sách rõ ràng, ví dụ:
+When the directory encounters issues, Spring LDAP or Spring Data may throw exceptions related to networking, bind, schema, or queries. The service needs a clear policy, for example:
 
-| Kết quả tại adapter | Ý nghĩa nghiệp vụ | Hướng xử lý |
+| Result at adapter | Business meaning | Handling approach |
 | --- | --- | --- |
-| `List.of()` | Không có entry khớp trong phạm vi được phép đọc | Trả kết quả “không tìm thấy” theo yêu cầu |
-| Một entry | Tìm thấy đúng một đối tượng | Trả dữ liệu đã được ánh xạ |
-| Nhiều entry | Dữ liệu mơ hồ so với quy tắc ứng dụng | Báo lỗi consistency hoặc buộc bổ sung tiêu chí |
-| Timeout/kết nối thất bại | Chưa có kết quả truy vấn đáng tin | Báo lỗi tạm thời; không chuyển thành “không có user” |
-| Sai bind credentials | Không thể xác thực với tài khoản được cung cấp | Phân loại riêng theo luồng xác thực, không ghi mật khẩu |
-| Không có quyền đọc | Cấu hình bind/ACL không đáp ứng yêu cầu | Theo chính sách bảo mật, log loại lỗi phù hợp và kiểm tra quyền |
+| `List.of()` | No matching entry within readable scope | Return "not found" as required |
+| One entry | Exactly one matching object found | Return mapped data |
+| Multiple entries | Ambiguous data relative to application rules | Report consistency error or require stricter criteria |
+| Timeout/connection failure | No reliable query result obtained | Report transient error; do not convert into "user missing" |
+| Invalid bind credentials | Could not authenticate with provided account | Classify separately per auth flow, without logging passwords |
+| Insufficient read permission | Bind/ACL setup does not meet requirements | Follow security policy, log appropriate error type, and audit permissions |
 
-Ví dụ nếu hợp đồng adapter quy định chuyển lỗi hạ tầng thành `DirectoryUnavailableException`, unit test service có thể mock `PersonDirectory` ném exception **của hợp đồng này**. Integration test adapter chịu trách nhiệm chứng minh exception thực của Spring LDAP được phân loại chính xác.
+For example, if the adapter contract specifies translating infrastructure failures into `DirectoryUnavailableException`, service unit tests can mock `PersonDirectory` to throw **this contract exception**. Adapter integration tests are responsible for proving real Spring LDAP exceptions get classified properly.
 
-Không nên bắt mọi `RuntimeException` rồi trả `Optional.empty()`: làm như vậy che giấu directory outage thành trạng thái người dùng không tồn tại. Đây là lỗi logic có thể gây hành vi sai trong đăng nhập, cấp quyền hoặc đồng bộ người dùng.
+Never catch all `RuntimeException` instances and return `Optional.empty()`: doing so disguises a directory outage as a non-existent user state. This is a logic bug that can cause incorrect behavior in login, authorization, or user synchronization.
 
-### Test quan sát được không cần log dữ liệu nhạy cảm
+### Observable Tests Without Logging Sensitive Data
 
-Khi muốn biết test thất bại vì sao, có thể ghi tên thao tác và loại lỗi ở mức cho phép. Không ghi:
+When you need to know why a test failed, log the operation name and error category at an acceptable level. Never log:
 
-- Mật khẩu bind hoặc tài khoản người dùng.
-- Full LDAP filter có chứa dữ liệu cá nhân, trừ khi đã có chính sách bảo vệ/log masking phù hợp.
-- DN nhạy cảm, email hoặc token đăng nhập trong log test được chia sẻ rộng.
-- Các endpoint hoặc secret thật trong mã nguồn kiểm thử.
+- Bind passwords or user credentials.
+- Full LDAP filters containing personal data, unless appropriate log protection/masking policies are in place.
+- Sensitive DNs, emails, or login tokens in widely shared test logs.
+- Real endpoints or secrets in test source code.
 
-Tài khoản kiểm thử nên có quyền tối thiểu và chỉ truy cập dữ liệu giả được phép sử dụng. Nếu kiểm thử TLS, nên kiểm tra chứng chỉ thật sự được xác minh thay vì tắt verification để test xanh.
+Test accounts should have least-privilege permissions and access only approved synthetic data. When testing TLS, verify that certificates are genuinely validated instead of disabling verification just to make tests pass.
 
-## 9. Cách chọn ranh giới phù hợp với hệ thống đang có
+## 9. Choosing the Right Boundary for an Existing System
 
-### Trường hợp A: Service chỉ phụ thuộc một repository
+### Case A: Service Depends on Only One Repository
 
 ```java
 public final class SimpleUserService {
@@ -526,9 +526,9 @@ public final class SimpleUserService {
 }
 ```
 
-Trong unit test, **mock `PersonRepository` trực tiếp** là hợp lý. Test chỉ cần quy định danh sách trả về và xác nhận kết quả `exists`. Không có lợi ích tự động nào khi thêm cổng interface mới chỉ để chuyển tiếp một method nếu codebase không cần nó.
+In unit tests, **mocking `PersonRepository` directly** is sensible. The test only needs to specify the returned list and assert the `exists` outcome. There is no automatic benefit to adding a new port interface just to forward one method if the codebase does not need it.
 
-### Trường hợp B: Service cần giao tiếp với nhiều directory hoặc che giấu thư viện
+### Case B: Service Communicates with Multiple Directories or Hides the Library
 
 ```java
 public interface PersonDirectory {
@@ -536,33 +536,33 @@ public interface PersonDirectory {
 }
 ```
 
-Cổng ứng dụng giúp:
+An application port helps to:
 
-- Giữ kiểu `PersonEntry`, `Name` và exception Spring LDAP bên ngoài logic nghiệp vụ.
-- Cho phép triển khai khác nhau cho môi trường test, LDAP thật hoặc nguồn dữ liệu được phép khác.
-- Chuẩn hóa hợp đồng “không tìm thấy”, “không khả dụng” và “kết quả mơ hồ”.
-- Đặt trách nhiệm bảo vệ filter, giới hạn truy vấn và ánh xạ tại adapter.
+- Keep `PersonEntry`, `Name`, and Spring LDAP exceptions outside business logic.
+- Support different implementations for testing, real LDAP, or other approved data sources.
+- Standardize the contracts for "not found", "unavailable", and "ambiguous result".
+- Place filter protection, query limits, and mapping responsibilities inside the adapter.
 
-Cả hai cách đều dùng được; lựa chọn phụ thuộc độ phức tạp, quy ước dự án và ranh giới cần bảo trì.
+Both approaches work; the choice depends on complexity, project conventions, and the boundaries you want to maintain.
 
-## 10. Những lỗi kiểm thử thường gặp
+## 10. Common Testing Mistakes
 
-| Dấu hiệu | Vì sao có vấn đề | Hướng khắc phục |
+| Symptom | Why it is problematic | Fix |
 | --- | --- | --- |
-| Phải mock 5–10 lớp JNDI để test một phép kiểm tra input | Test bị ràng buộc vào chi tiết library | Mock dependency của service, ví dụ `PersonDirectory` |
-| Test mock repository rồi kết luận filter `uid` đúng | Repository mock không tạo LDAP filter thật | Viết integration test truy vấn với directory seed |
-| `when(...).thenReturn(...)` sao chép đúng logic triển khai | Test không phát hiện sai quy tắc | Viết assertion theo yêu cầu nghiệp vụ và trường hợp biên |
-| `verify(...)` mọi lời gọi getter hoặc mapper | Test phụ thuộc quá mức cách triển khai | Chỉ xác minh tương tác là một phần của hợp đồng |
-| Test chỉ có case “tìm thấy” | Bỏ sót rỗng, trùng, input sai và lỗi hạ tầng | Bổ sung các nhánh có ý nghĩa nghiệp vụ |
-| Dùng `Optional.empty()` để mô phỏng mọi lỗi LDAP | Che giấu khác biệt giữa không có user và không truy cập được directory | Dùng exception có ngữ nghĩa rõ theo hợp đồng |
-| Tạo LDAP fixture thiếu `objectClass` hoặc `sn` | Server từ chối entry | Seed đúng schema và kiểm tra LDIF trước khi truy vấn |
-| Test phụ thuộc username/email người thật | Không ổn định, rủi ro dữ liệu cá nhân | Dùng tài khoản giả trong môi trường thử nghiệm cách ly |
-| Test có nhiều lượt chạy song song dùng cùng DN cố định | Tạo/xóa entry cạnh tranh, test flake | Phân vùng namespace, dùng fixture độc lập hoặc reset môi trường |
-| Bỏ qua cleanup kết nối, entry tạm | Cạn tài nguyên, tác động test sau | Dọn fixture và đóng tài nguyên theo thư viện/framework |
+| Having to mock 5–10 JNDI classes to test one input check | Test is tightly coupled to library internals | Mock the service's dependency, such as `PersonDirectory` |
+| Test mocks repository and concludes the `uid` filter is right | Mocked repository does not generate a real LDAP filter | Write integration tests querying a seeded directory |
+| `when(...).thenReturn(...)` duplicates implementation logic | Test fails to catch wrong rules | Write assertions based on business requirements and edge cases |
+| `verify(...)` on every getter or mapper call | Test over-specifies implementation details | Only verify interactions that are part of the contract |
+| Tests cover only the "found" case | Misses empty, duplicate, invalid input, and infrastructure failures | Add all business-meaningful branches |
+| Using `Optional.empty()` to simulate all LDAP errors | Hides the distinction between missing user and unreachable directory | Use semantically clear exceptions per contract |
+| Creating LDAP fixtures missing `objectClass` or `sn` | Server rejects entries | Seed compliant schema and validate LDIF before querying |
+| Tests depend on real people's usernames/emails | Unstable and creates personal data risk | Use synthetic accounts in an isolated test environment |
+| Parallel test runs sharing the same fixed DN | Competing entry creates/deletes, flaky tests | Partition namespaces, use independent fixtures, or reset state |
+| Skipping cleanup of connections and temporary entries | Resource exhaustion, side effects on later tests | Clean up fixtures and close resources per library/framework |
 
-## 11. Bài thực hành
+## 11. Practice Exercise
 
-Cho một service có yêu cầu “tra cứu nhóm theo tên”:
+Given a service with the requirement "look up group by name":
 
 ```java
 public record DirectoryGroup(String groupName, int memberCount) {}
@@ -572,34 +572,34 @@ public interface GroupDirectory {
 }
 ```
 
-Service `GroupLookupService` sẽ trả `Optional<DirectoryGroup>`, từ chối tên trống và từ chối khi có nhiều nhóm trùng tên trong phạm vi áp dụng.
+`GroupLookupService` returns `Optional<DirectoryGroup>`, rejects blank names, and rejects cases where multiple groups share the same name within scope.
 
-**Yêu cầu A.** Xác định đúng đối tượng cần mock để unit test service. Có cần mock `DirContext.search(...)` không?
+**Task A.** Identify the right object to mock for unit testing the service. Do you need to mock `DirContext.search(...)`?
 
-**Yêu cầu B.** Liệt kê tối thiểu bốn tình huống cần test cho quy tắc trên.
+**Task B.** List at least four scenarios that should be tested for the rules above.
 
-**Yêu cầu C.** Khi chuyển sang adapter Spring Data LDAP, những điểm nào cần integration test với dữ liệu nhóm `groupOfNames` hoặc schema nhóm thực tế?
+**Task C.** When moving to the Spring Data LDAP adapter, which points require integration testing against `groupOfNames` data or a real group schema?
 
-**Yêu cầu D.** Nếu test Mockito trả một nhóm hợp lệ, có thể kết luận user bind có quyền đọc thuộc tính `member` trên LDAP server không?
+**Task D.** If a Mockito test returns a valid group, can you conclude that the bind user has permission to read the `member` attribute on the LDAP server?
 
-### Gợi ý đáp án
+### Suggested Answers
 
-- **A:** Mock `GroupDirectory` (hoặc repository nếu service phụ thuộc trực tiếp repository). Không cần mock `DirContext` để kiểm tra các nhánh nghiệp vụ của service.
-- **B:** Tên trống → từ chối và không gọi directory; 0 nhóm → `Optional.empty()`; 1 nhóm → trả đúng dữ liệu; nhiều nhóm → báo kết quả mơ hồ. Có thể bổ sung lỗi hạ tầng.
-- **C:** Kiểm tra object class/schema nhóm, attribute đặt tên (như `cn`), DN/base DN, attribute thành viên (`member` hoặc quy ước server), mapping nhiều DN thành viên, filter có escaping đúng và ACL.
-- **D:** Không. Một mock trả dữ liệu đã lập trình sẵn không xác minh ACL của server thật; cần test tích hợp với tài khoản bind và quyền tương ứng.
+- **A:** Mock `GroupDirectory` (or the repository if the service depends directly on the repository). You do not need to mock `DirContext` to test the service's business branches.
+- **B:** Blank name → reject without calling directory; 0 groups → `Optional.empty()`; 1 group → return accurate data; multiple groups → report ambiguous result. Infrastructure errors can also be added.
+- **C:** Verify group object class/schema, naming attribute (such as `cn`), DN/base DN, member attribute (`member` or server convention), mapping multiple member DNs, proper filter escaping, and ACLs.
+- **D:** No. A mock returning pre-programmed data does not verify real server ACLs; you need integration tests with the corresponding bind account and permissions.
 
-## 12. Ghi nhớ cốt lõi
+## 12. Key Takeaways
 
-Trong kiểm thử Spring Data LDAP, **mock tại ranh giới mà service thực sự phụ thuộc**: `PersonDirectory` hoặc `PersonRepository`. Dùng unit test để kiểm tra **validation, quy tắc nghiệp vụ, kết quả rỗng/trùng và xử lý lỗi**. Không cần tái tạo cả `ContextSource`, `DirContext`, `NamingEnumeration` hoặc quá trình LDAP search bằng mock.
+In Spring Data LDAP testing, **mock at the boundary the service actually depends on**: `PersonDirectory` or `PersonRepository`. Use unit tests to verify **validation, business rules, empty/duplicate results, and error handling**. There is no need to recreate `ContextSource`, `DirContext`, `NamingEnumeration`, or the entire LDAP search pipeline with mocks.
 
-Mặt còn lại của chiến lược là **kiểm thử tích hợp trên directory có schema và dữ liệu kiểm soát được**. Chỉ tầng đó mới có thể xác minh hành vi truy vấn qua `LdapTemplate`/repository, ánh xạ entry/DN/attribute, escaping filter, CRUD, ACL, TLS và cấu hình server. Hai nhóm kiểm thử bổ sung cho nhau và giúp phát hiện lỗi đúng vị trí.
+The other half of the strategy is **integration testing against a directory with controlled schema and data**. Only that layer can verify query behavior through `LdapTemplate`/repositories, entry/DN/attribute mapping, filter escaping, CRUD, ACLs, TLS, and server configuration. Both test groups complement each other and pinpoint bugs in the right place.
 
-## Tài liệu tham khảo
+## References
 
-1. [Spring Data LDAP — Usage](https://docs.spring.io/spring-data/ldap/reference/ldap/usage.html): repository và ánh xạ entry.
-2. [Spring LDAP — Object-Directory Mapping](https://docs.spring.io/spring-ldap/reference/odm.html): `@Entry`, `@Id`, `@Attribute` và DN.
-3. [Spring LDAP — Testing](https://docs.spring.io/spring-ldap/reference/testing.html): công cụ kiểm thử LDAP.
-4. [JUnit 5 User Guide](https://docs.junit.org/current/user-guide/): `@Test`, `@BeforeEach` và JUnit Jupiter.
-5. [Mockito — Official Site](https://site.mockito.org/): mock, stub và kiểm tra interaction.
+1. [Spring Data LDAP — Usage](https://docs.spring.io/spring-data/ldap/reference/ldap/usage.html): repositories and entry mapping.
+2. [Spring LDAP — Object-Directory Mapping](https://docs.spring.io/spring-ldap/reference/odm.html): `@Entry`, `@Id`, `@Attribute`, and DNs.
+3. [Spring LDAP — Testing](https://docs.spring.io/spring-ldap/reference/testing.html): LDAP testing tools.
+4. [JUnit 5 User Guide](https://docs.junit.org/current/user-guide/): `@Test`, `@BeforeEach`, and JUnit Jupiter.
+5. [Mockito — Official Site](https://site.mockito.org/): mocking, stubbing, and verifying interactions.
 6. [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511.html); [RFC 4512 — LDAP: Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512.html).

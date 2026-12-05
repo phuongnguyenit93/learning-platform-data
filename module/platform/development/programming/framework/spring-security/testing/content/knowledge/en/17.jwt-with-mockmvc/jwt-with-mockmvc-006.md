@@ -1,19 +1,19 @@
-# Controller đọc Jwt qua @AuthenticationPrincipal
+# Controllers Reading Jwt via @AuthenticationPrincipal
 
-> **Chương:** JWT với MockMvc  
-> **Module:** `SPRING_SECURITY_TESTING` — kiểm chứng xác thực, phân quyền và bảo vệ HTTP bằng `spring-security-test` trên ứng dụng Servlet và Reactive. Bài tập trung vào cách Spring MVC đưa JWT principal vào tham số controller bằng `@AuthenticationPrincipal` và cách kiểm thử hành vi đó với `MockMvc`.
+> **Chapter:** JWT with MockMvc  
+> **Module:** `SPRING_SECURITY_TESTING` — verifying authentication, authorization, and HTTP protection with `spring-security-test` on Servlet and Reactive applications. This lesson focuses on how Spring MVC injects a JWT principal into controller parameters using `@AuthenticationPrincipal` and how to test that behavior with `MockMvc`.
 
-## 1. Controller nhận JWT principal từ đâu?
+## 1. Where Does the Controller Get the JWT Principal?
 
-Khi một request Bearer token đi qua Spring Security resource server, chuỗi xử lý mặc định có thể được tóm tắt như sau:
+When a Bearer token request passes through a Spring Security resource server, the default processing pipeline can be summarized as:
 
-1. Bearer token authentication filter đọc header `Authorization: Bearer ...`.
-2. `JwtDecoder` xác minh token và các validator được cấu hình.
-3. `JwtAuthenticationConverter` chuyển JWT thành authentication và authorities.
-4. `SecurityContext` giữ authentication của request.
-5. Spring MVC argument resolver đọc principal từ authentication để cung cấp cho tham số controller có `@AuthenticationPrincipal`.
+1. The Bearer token authentication filter reads the `Authorization: Bearer ...` header.
+2. `JwtDecoder` verifies the token and its configured validators.
+3. `JwtAuthenticationConverter` converts the JWT into an authentication and authorities.
+4. `SecurityContext` holds the request's authentication.
+5. Spring MVC's argument resolver reads the principal from the authentication to supply it to controller parameters annotated with `@AuthenticationPrincipal`.
 
-Với JWT resource server mặc định, authentication là `JwtAuthenticationToken` và principal bên trong là object `Jwt`. Vì vậy controller có thể khai báo:
+With a default JWT resource server, the authentication is `JwtAuthenticationToken` and its principal is a `Jwt` object. Therefore, a controller can declare:
 
 ```java
 @GetMapping("/api/me")
@@ -24,26 +24,26 @@ Profile me(@AuthenticationPrincipal Jwt jwt) {
 }
 ```
 
-`@AuthenticationPrincipal` không tự đọc header Bearer, không tự parse token và không xác minh chữ ký. Annotation lấy principal đã có trong security context. Việc xác thực token phải được thực hiện ở filter/decoder trước khi controller được gọi.
+`@AuthenticationPrincipal` does not read the Bearer header, parse the token, or verify its signature. The annotation retrieves the principal already present in the security context. Token verification must happen in the filter/decoder before the controller is invoked.
 
-Đây là ranh giới quan trọng:
+Here is the key boundary:
 
-- **Authentication layer:** kiểm tra token và tạo authentication.
-- **Argument resolution:** lấy principal từ authentication để truyền vào controller.
-- **Authorization/business layer:** quyết định principal được phép truy cập endpoint hoặc tài nguyên nào.
+- **Authentication layer:** verifies the token and builds the authentication.
+- **Argument resolution:** extracts the principal from the authentication to pass into the controller.
+- **Authorization/business layer:** decides which endpoints or resources the principal may access.
 
-## 2. Quan hệ giữa JwtAuthenticationToken và Jwt principal
+## 2. Relationship Between JwtAuthenticationToken and the Jwt Principal
 
-Hai kiểu này thường bị nhầm lẫn:
+These two types are often confused:
 
-| Kiểu | Vai trò | Cách truy cập |
+| Type | Role | How to access |
 |---|---|---|
-| `JwtAuthenticationToken` | Authentication object được lưu trong SecurityContext | `Authentication` hoặc cast từ authentication |
-| `Jwt` | Principal mặc định bên trong JWT authentication | `@AuthenticationPrincipal Jwt jwt` |
-| `GrantedAuthority` | Quyền của authentication | `authentication.getAuthorities()` |
-| `Authentication.getName()` | Tên định danh của authentication | Thường là subject `sub` |
+| `JwtAuthenticationToken` | Authentication object stored in SecurityContext | `Authentication` or cast from authentication |
+| `Jwt` | Default principal inside the JWT authentication | `@AuthenticationPrincipal Jwt jwt` |
+| `GrantedAuthority` | Permissions of the authentication | `authentication.getAuthorities()` |
+| `Authentication.getName()` | Identifying name of the authentication | Usually the `sub` subject |
 
-Sơ đồ:
+Diagram:
 
 ```mermaid
 flowchart TD
@@ -56,16 +56,16 @@ flowchart TD
     E --> H["SCOPE_reports.read, ..."]
 ```
 
-Do đó, chữ ký controller đúng thường là:
+Therefore, the proper controller signature is usually:
 
 ```java
 @GetMapping("/api/profile")
 Profile profile(@AuthenticationPrincipal Jwt jwt) {
-    // jwt là principal
+    // jwt is the principal
 }
 ```
 
-Nếu muốn nhận cả authentication wrapper, khai báo:
+If you want the full authentication wrapper, declare:
 
 ```java
 @GetMapping("/api/profile/details")
@@ -78,18 +78,18 @@ Profile profile(Authentication authentication) {
 }
 ```
 
-Không khai báo tham số `@AuthenticationPrincipal JwtAuthenticationToken` nếu principal mặc định là `Jwt`. Annotation lấy principal, không lấy authentication object.
+Do not declare `@AuthenticationPrincipal JwtAuthenticationToken` when the default principal is `Jwt`. The annotation resolves the principal, not the authentication object.
 
-## 3. Khai báo @AuthenticationPrincipal trong controller
+## 3. Declaring @AuthenticationPrincipal in a Controller
 
-Annotation nằm trong package:
+The annotations and types live in:
 
 ```java
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
 ```
 
-Một DTO response:
+A response DTO:
 
 ```java
 public record CurrentUserResponse(
@@ -117,23 +117,23 @@ class CurrentUserController {
 }
 ```
 
-Spring MVC argument resolver lấy principal từ authentication của request rồi truyền vào tham số. Controller không cần tự gọi `SecurityContextHolder.getContext()` cho trường hợp thông thường.
+Spring MVC's argument resolver reads the principal from the request's authentication and passes it into the parameter. The controller does not need to call `SecurityContextHolder.getContext()` manually for normal cases.
 
-Nên giữ controller mỏng: lấy những thuộc tính cần thiết từ principal rồi gọi service với dữ liệu rõ ràng. Không truyền toàn bộ JWT xuống mọi tầng nếu domain service chỉ cần subject hoặc tenant ID.
+Keep controllers thin: extract only the required attributes from the principal and call services with explicit data. Do not pass the entire `Jwt` down through every layer if domain services only need a subject or tenant ID.
 
-### Không trả toàn bộ JWT cho client
+### Never Return the Entire JWT to Clients
 
-JWT có thể chứa email, nhóm, tenant, quyền, định danh nội bộ hoặc thông tin nhạy cảm khác. Chỉ trả những trường được API contract cho phép. Tránh trả `jwt.getTokenValue()`, toàn bộ `jwt.getClaims()` hoặc ghi nguyên token vào log.
+A JWT may contain email addresses, groups, tenants, permissions, internal IDs, or other sensitive data. Return only fields permitted by the API contract. Avoid returning `jwt.getTokenValue()`, the full `jwt.getClaims()` map, or logging raw tokens.
 
-## 4. Đọc subject và tên principal
+## 4. Reading Subject and Principal Name
 
-Subject thường được dùng làm định danh ổn định của principal:
+Subject is typically used as the stable identifier of the principal:
 
 ```java
 String subject = jwt.getSubject();
 ```
 
-Với `JwtAuthenticationToken` mặc định, `Authentication.getName()` thường dựa trên subject. Ví dụ:
+With the default `JwtAuthenticationToken`, `Authentication.getName()` is typically derived from the subject. Example:
 
 ```java
 @GetMapping("/api/me/identity")
@@ -148,15 +148,15 @@ Map<String, String> identity(
 }
 ```
 
-Trong cấu hình mặc định, hai giá trị thường giống nhau. Tuy nhiên ứng dụng có thể cấu hình claim khác làm principal name hoặc dùng custom converter. Nếu ứng dụng đổi principal claim name, hãy kiểm tra theo cấu hình thực tế thay vì giả định `getName()` luôn là `sub`.
+Under default configuration, the two values are usually identical. However, an application can configure another claim as the principal name or use a custom converter. If the application overrides the principal claim name, test according to that configuration instead of assuming `getName()` is always `sub`.
 
-Không dùng subject thay tenant ID. Một partner có thể có subject `partner-42` và tenant `acme`; đây là hai thuộc tính khác nhau.
+Do not use subject in place of tenant ID. A partner may have subject `partner-42` and tenant `acme`; these are two distinct attributes.
 
-## 5. Đọc standard claims và custom claims
+## 5. Reading Standard Claims and Custom Claims
 
-`Jwt` cung cấp accessor cho standard claims:
+`Jwt` provides accessors for standard claims:
 
-| Claim | Accessor | Kiểu dữ liệu |
+| Claim | Accessor | Data type |
 |---|---|---|
 | `sub` | `getSubject()` | String |
 | `iss` | `getIssuer()` | URI |
@@ -164,9 +164,9 @@ Không dùng subject thay tenant ID. Một partner có thể có subject `partne
 | `exp` | `getExpiresAt()` | Instant |
 | `iat` | `getIssuedAt()` | Instant |
 | `jti` | `getId()` | String |
-| Custom | `getClaim(name)` | Kiểu theo schema issuer |
+| Custom | `getClaim(name)` | Type per issuer schema |
 
-Ví dụ đọc tenant và nhóm:
+Example reading tenant and groups:
 
 ```java
 @GetMapping("/api/partner/context")
@@ -179,13 +179,13 @@ PartnerContext context(@AuthenticationPrincipal Jwt jwt) {
 }
 ```
 
-Hãy giữ kiểu dữ liệu theo contract của issuer. Nếu `groups` là collection chuỗi, dùng accessor list phù hợp. Không giả định claim luôn có mặt hoặc luôn đúng kiểu.
+Preserve data types according to the issuer's contract. If `groups` is a collection of strings, use the appropriate list accessor. Never assume claims are always present or always have the expected type.
 
-### Claim có thể vắng mặt
+### Claims Can Be Absent
 
-`getClaimAsString("tenant_id")` có thể trả `null` khi claim không có. Nếu tenant là bắt buộc cho policy, hãy từ chối khi thiếu hoặc rỗng thay vì tự gán tenant mặc định.
+`getClaimAsString("tenant_id")` can return `null` when the claim is missing. If tenant is required by the policy, reject when missing or blank rather than falling back to a default tenant.
 
-Ví dụ:
+Example:
 
 ```java
 @GetMapping("/api/tenant/reports")
@@ -200,11 +200,11 @@ ReportList reports(@AuthenticationPrincipal Jwt jwt) {
 }
 ```
 
-Ví dụ này minh họa fail closed. Trong ứng dụng thực, có thể dùng exception riêng và exception handler để ánh xạ response theo contract; không đưa claim/token nhạy cảm vào error message.
+This example illustrates failing closed. In a real application, you might throw a dedicated exception and map it in an exception handler according to your contract; do not expose sensitive claims or tokens in error messages.
 
-## 6. Dùng expression để lấy một thuộc tính của principal
+## 6. Using Expressions to Extract a Single Principal Property
 
-`@AuthenticationPrincipal` hỗ trợ expression để lấy một phần dữ liệu từ principal:
+`@AuthenticationPrincipal` supports expressions to extract a piece of data from the principal:
 
 ```java
 @GetMapping("/api/me/subject")
@@ -214,7 +214,7 @@ String subject(
 }
 ```
 
-Với principal là `Jwt`, expression `subject` truy cập thuộc tính subject. Có thể đọc claim lồng nhau bằng expression tương ứng, ví dụ:
+When the principal is `Jwt`, the `subject` expression accesses the subject property. You can read nested claims with a corresponding expression, for example:
 
 ```java
 @GetMapping("/api/me/tenant")
@@ -225,15 +225,15 @@ String tenant(
 }
 ```
 
-Cách này phù hợp khi controller chỉ cần một giá trị đơn giản. Khi cần nhiều claim hoặc logic kiểm tra, nhận `Jwt` rõ ràng thường dễ đọc và dễ test hơn.
+This works well when the controller only needs a single simple value. When multiple claims or validation checks are needed, accepting `Jwt` explicitly is usually easier to read and test.
 
-Expression chỉ lấy dữ liệu từ principal hiện có. Nó không xác minh claim, không thay thế decoder và không nên được dùng để cấp quyền dựa trên dữ liệu chưa được xác thực.
+Expressions only read data from the existing principal. They do not verify claims, do not replace a decoder, and must not be used to grant permissions based on unverified data.
 
-## 7. Kiểm soát principal sai kiểu
+## 7. Guarding Against Wrong Principal Types
 
-Theo mặc định, `@AuthenticationPrincipal` trả `null` nếu principal không tương thích với kiểu tham số. Điều này có thể làm controller lỗi khi code giả định principal luôn là `Jwt`.
+By default, `@AuthenticationPrincipal` returns `null` if the principal is incompatible with the parameter type. That can break controllers that assume the principal is always `Jwt`.
 
-Có thể yêu cầu resolver báo lỗi khi kiểu không khớp:
+You can tell the resolver to raise an error on type mismatch:
 
 ```java
 @GetMapping("/api/me")
@@ -246,19 +246,19 @@ CurrentUserResponse me(
 }
 ```
 
-Khi bật `errorOnInvalidType = true`, principal sai kiểu sẽ tạo lỗi thay vì âm thầm trả null. Đây là lựa chọn phù hợp khi endpoint chỉ chấp nhận JWT principal và security configuration bảo đảm authentication đúng kiểu.
+When `errorOnInvalidType = true` is set, a mismatched principal type triggers an error rather than silently resolving to null. This is useful when an endpoint only accepts JWT principals and the security configuration guarantees the right authentication type.
 
-Nếu endpoint công khai và anonymous được phép, tham số principal có thể là null. Khi đó phải thiết kế nhánh anonymous tường minh thay vì bật fail-fast rồi coi lỗi kiểu là hành vi mong muốn.
+If an endpoint is public and allows anonymous requests, the principal parameter can be null. In that case, design the anonymous branch explicitly instead of enabling fail-fast and treating type errors as expected behavior.
 
-### Vì sao @WithMockUser có thể không phù hợp?
+### Why @WithMockUser May Be Unsuitable
 
-`@WithMockUser` thường tạo authentication với principal dạng user mặc định/`UserDetails`, không phải `Jwt`. Vì vậy nó phù hợp với policy chỉ cần username/authority, nhưng không phù hợp để test controller yêu cầu `@AuthenticationPrincipal Jwt`.
+`@WithMockUser` typically creates an authentication with a default user/`UserDetails` principal rather than a `Jwt`. Thus, it suits policies that only inspect usernames/authorities, but is unsuitable for testing controllers expecting `@AuthenticationPrincipal Jwt`.
 
-Với controller nhận JWT, dùng `jwt()`. Nếu muốn kiểm tra một custom principal khác, hãy dựng đúng principal contract đó.
+For controllers receiving JWTs, use `jwt()`. If you need to test another custom principal, construct that exact principal contract.
 
-## 8. Cấu hình resource server và endpoint được bảo vệ
+## 8. Resource Server Configuration and Protected Endpoints
 
-Một cấu hình tối giản cho ví dụ:
+A minimal configuration for the examples:
 
 ```java
 @Configuration
@@ -283,15 +283,15 @@ class ApiSecurityConfiguration {
 }
 ```
 
-Cấu hình triển khai còn cần một `JwtDecoder` được cung cấp qua issuer/JWK hoặc bean tương ứng. Bài test dùng `jwt()` có thể dựng authentication trực tiếp để kiểm tra controller/authorization mà không gọi decoder, nhưng ứng dụng production vẫn phải cấu hình decoder đúng.
+Production configuration also requires a `JwtDecoder` supplied via issuer/JWK properties or an explicit bean. Tests using `jwt()` can construct authentication directly to verify controllers and authorization without calling the decoder, while production still needs a properly configured decoder.
 
-Với API resource server mặc định, request anonymous vào endpoint bảo vệ thường nhận `401`. JWT authentication đã có nhưng thiếu `SCOPE_reports.read` thường nhận `403`. Status cuối cùng cần khớp entry point và handler của ứng dụng.
+With a default resource server API, anonymous requests to protected endpoints usually receive `401`. An existing JWT authentication missing `SCOPE_reports.read` usually receives `403`. Final statuses must match the application's entry points and handlers.
 
-## 9. Kiểm thử argument injection bằng MockMvc
+## 9. Testing Argument Injection with MockMvc
 
-`MockMvc` có thể xác minh rằng controller nhận đúng JWT principal qua `@AuthenticationPrincipal`.
+`MockMvc` can verify that the controller receives the right JWT principal via `@AuthenticationPrincipal`.
 
-Ví dụ test:
+Example test:
 
 ```java
 @WebMvcTest(CurrentUserController.class)
@@ -319,15 +319,15 @@ class CurrentUserControllerTest {
 }
 ```
 
-`@WebMvcTest` giới hạn context vào MVC slice. `@Import` đưa security configuration cần kiểm tra vào context. Trong một số cấu hình resource server, `JwtDecoder` bean cần có để khởi tạo; có thể cung cấp mock bean khi test chỉ dùng `jwt()` và không kiểm tra decoder. Với Spring Framework cũ hơn, dùng mock-bean annotation tương ứng của phiên bản dự án.
+`@WebMvcTest` restricts the context to the MVC slice. `@Import` brings the security configuration under test into the context. In some resource server setups, a `JwtDecoder` bean must exist for initialization; you can supply a mock bean when tests only use `jwt()` and do not test the decoder. On older Spring Framework versions, use the corresponding mock-bean annotation for your project version.
 
-Request post-processor `jwt()` gắn JWT authentication vào request test, nên decoder mock không được gọi. Đây là test argument resolution và downstream authorization, không phải token validation test.
+The `jwt()` request post-processor attaches a JWT authentication to the test request, so the mock decoder is never called. This tests argument resolution and downstream authorization, not token validation.
 
-Không tắt filter bằng `@AutoConfigureMockMvc(addFilters = false)`. Nếu filters bị tắt, test không còn chứng minh request đi qua security chain.
+Do not disable filters with `@AutoConfigureMockMvc(addFilters = false)`. With filters disabled, tests no longer prove requests pass through the security chain.
 
-## 10. Kiểm tra anonymous và authenticated request
+## 10. Testing Anonymous and Authenticated Requests
 
-Bên cạnh ca principal được inject, cần kiểm tra endpoint được bảo vệ từ chối anonymous:
+Alongside testing principal injection, verify that protected endpoints reject anonymous callers:
 
 ```java
 @Test
@@ -337,9 +337,9 @@ void anonymousCannotReachJwtController() throws Exception {
 }
 ```
 
-Ví dụ giả định resource server dùng Bearer authentication entry point mặc định. Nếu ứng dụng dùng form login, status có thể là redirect; hãy theo contract thật.
+This example assumes the resource server uses the default Bearer authentication entry point. If the application uses form login, the status might be a redirect; match the real contract.
 
-Ca authenticated với JWT:
+Authenticated case with JWT:
 
 ```java
 @Test
@@ -352,11 +352,11 @@ void authenticatedJwtCanReachController() throws Exception {
 }
 ```
 
-Cặp test chứng minh request anonymous bị chặn còn request có JWT authentication đi tiếp. Tuy nhiên, ca thứ hai vẫn không kiểm tra chữ ký JWT vì helper đã dựng authentication.
+This test pair proves anonymous requests are blocked while requests with JWT authentication proceed. However, the second case still does not verify JWT signatures because the helper constructs the authentication.
 
-## 11. Kiểm tra claim bắt buộc và fail-closed policy
+## 11. Testing Required Claims and Fail-Closed Policies
 
-Nếu endpoint cần tenant, tạo cả ca có claim và thiếu claim:
+If an endpoint requires a tenant, write cases both with and without the claim:
 
 ```java
 @WebMvcTest(TenantReportController.class)
@@ -403,17 +403,17 @@ class TenantReportControllerTest {
 }
 ```
 
-Ví dụ giả định controller kiểm tra tenant trước khi gọi service và exception được ánh xạ thành `403`. Nếu ứng dụng trả `404` để che giấu tài nguyên hoặc dùng error schema riêng, hãy điều chỉnh assertion. Điều cần chứng minh là claim thiếu không làm request truy cập dữ liệu mặc định.
+This example assumes the controller validates the tenant before invoking the service and the exception maps to `403`. If the application returns `404` to hide resources or uses a custom error schema, adjust assertions accordingly. What must be proven is that a missing claim never causes the request to access default data.
 
-### Kiểm tra tenant khác
+### Testing Another Tenant
 
-Thêm một ca có `tenant_id = beta` trong khi fixture báo cáo thuộc `acme`. Giữ nguyên subject type và scope, chỉ thay tenant. Assert response bị từ chối và service không truy vấn ngoài phạm vi tenant. Điều này kiểm tra policy tenant, không phải chỉ việc inject claim.
+Add a case with `tenant_id = beta` while the report fixture belongs to `acme`. Keep the subject type and scope identical, changing only the tenant. Assert the response is denied and the service does not query outside the tenant's scope. This verifies the tenant policy rather than mere claim injection.
 
-## 12. Principal và authority cần được kiểm tra riêng
+## 12. Principal and Authorities Must Be Tested Separately
 
-`@AuthenticationPrincipal Jwt jwt` giúp controller đọc principal, nhưng nó không nói principal có quyền gì. Authorities nằm trên authentication wrapper.
+`@AuthenticationPrincipal Jwt jwt` lets the controller read the principal, but it does not say what permissions the principal holds. Authorities live on the authentication wrapper.
 
-Ví dụ controller có thể nhận cả hai:
+For example, a controller can accept both:
 
 ```java
 @GetMapping("/api/partner/context")
@@ -432,18 +432,18 @@ PartnerContext context(
 }
 ```
 
-Trong thiết kế thực tế, không nhất thiết controller phải tự kiểm tra authority nếu request matcher hoặc method security đã làm việc đó. Ví dụ chỉ minh họa rằng principal và authorities là hai dữ liệu khác nhau.
+In real designs, controllers rarely need to inspect authorities manually if request matchers or method security already enforce them. The example simply demonstrates that principal and authorities are distinct pieces of data.
 
-Test nên xác minh độc lập:
+Tests should independently verify:
 
-- Principal là đúng kiểu và có subject/claims mong đợi.
-- Authentication có authority mong đợi.
-- Authorization policy cho phép/từ chối đúng.
-- Service chỉ được gọi khi điều kiện policy thỏa.
+- The principal has the expected type, subject, and claims.
+- The authentication has the expected authorities.
+- The authorization policy allows/denies properly.
+- Services are called only when policy conditions pass.
 
-## 13. Khi controller cần Authentication hoặc JwtAuthenticationToken
+## 13. When a Controller Needs Authentication or JwtAuthenticationToken
 
-Nếu cần truy cập authentication metadata, nhận `Authentication`:
+If you need access to authentication metadata, accept `Authentication`:
 
 ```java
 @GetMapping("/api/auth-details")
@@ -464,13 +464,13 @@ AuthDetails details(Authentication authentication) {
 }
 ```
 
-Đây là cách nhận wrapper và kiểm tra loại authentication. Tránh cast mù nếu endpoint có thể được gọi bởi nhiều cơ chế authentication.
+This safely accepts the wrapper and checks the authentication type. Avoid blind casts if an endpoint might be reached via multiple authentication mechanisms.
 
-Thông thường, nếu chỉ cần claims, `@AuthenticationPrincipal Jwt` đơn giản hơn. Nếu cần authorities, có thể dùng `Authentication` hoặc để authorization framework quyết định thay vì tự lọc quyền trong controller.
+Normally, if you only need claims, `@AuthenticationPrincipal Jwt` is simpler. If you need authorities, you can accept `Authentication`, or better yet let the authorization framework enforce permissions instead of filtering them manually in the controller.
 
-## 14. Kiểm thử expression và custom annotation
+## 14. Testing Expressions and Custom Annotations
 
-Nếu controller chỉ cần subject, có thể dùng expression:
+If a controller only needs the subject, you can use an expression:
 
 ```java
 @GetMapping("/api/me/subject")
@@ -489,7 +489,7 @@ mvc.perform(get("/api/me/subject")
     .andExpect(content().string("partner-42"));
 ```
 
-Nếu ứng dụng lặp lại cùng kiểu principal ở nhiều controller, có thể tạo meta-annotation:
+If an application repeats the same principal declaration across many controllers, you can create a meta-annotation:
 
 ```java
 @Target(ElementType.PARAMETER)
@@ -511,13 +511,13 @@ CurrentUserResponse me(@CurrentJwt Jwt jwt) {
 }
 ```
 
-Meta-annotation giúp thống nhất cách khai báo principal. Nó không thay đổi kiểu authentication, không tạo principal mới và không xác minh token.
+A meta-annotation standardizes how principals are declared. It does not change the authentication type, create a new principal, or validate tokens.
 
-## 15. Kiểm tra lỗi kiểu principal
+## 15. Testing Principal Type Errors
 
-Nếu controller yêu cầu `Jwt` nhưng test dùng `@WithMockUser`, principal mặc định không đúng kiểu. Với cấu hình mặc định, resolver có thể trả null; nếu controller dereference ngay, test có thể thất bại bằng NullPointerException. Có thể bật `errorOnInvalidType` để lỗi kiểu xuất hiện rõ hơn.
+If a controller requires `Jwt` while a test uses `@WithMockUser`, the default principal has the wrong type. Under default configuration, the resolver may return null; if the controller immediately dereferences it, the test can fail with a `NullPointerException`. Enabling `errorOnInvalidType` surfaces type mismatches clearly.
 
-Ví dụ endpoint strict:
+Strict endpoint example:
 
 ```java
 @GetMapping("/api/me/strict")
@@ -527,7 +527,7 @@ String strict(
 }
 ```
 
-Trong test, dùng `jwt()`:
+In tests, use `jwt()`:
 
 ```java
 mvc.perform(get("/api/me/strict")
@@ -535,29 +535,29 @@ mvc.perform(get("/api/me/strict")
     .andExpect(status().isOk());
 ```
 
-Không thay `jwt()` bằng `@WithMockUser` cho endpoint yêu cầu JWT principal. Nếu mục tiêu là test controller với user mặc định, hãy khai báo tham số theo kiểu principal tương ứng hoặc dùng một test riêng.
+Do not replace `jwt()` with `@WithMockUser` for endpoints requiring a JWT principal. If the goal is testing a controller with a default user, declare the parameter with the matching principal type or use a separate test.
 
-## 16. Ranh giới giữa principal injection và JWT validation
+## 16. Boundary Between Principal Injection and JWT Validation
 
-`@AuthenticationPrincipal` chỉ lấy principal đã được thiết lập. `jwt()` trong MockMvc tạo authentication giả lập. Vì vậy những test sau có phạm vi khác nhau:
+`@AuthenticationPrincipal` only retrieves an already-established principal. `jwt()` in MockMvc creates mock authentication. Therefore, the following tests have different scopes:
 
-| Điều muốn kiểm tra | Test phù hợp |
+| What you want to verify | Appropriate test |
 |---|---|
-| Controller nhận đúng `Jwt` principal | MockMvc + `jwt()` |
-| Controller đọc đúng `sub`/`tenant_id` | MockMvc + `jwt()` với claims |
-| Anonymous không gọi controller | MockMvc request không authentication |
-| Scope đủ/thiếu quyền | `jwt()` với authorities/claims và security chain |
-| Converter tạo principal custom | Unit test converter |
-| Converter được gắn vào resource server | Bearer integration test qua decoder |
-| Token chữ ký sai/hết hạn | Token ký thật qua `JwtDecoder` |
-| Issuer/audience validation | Decoder thật với validators |
-| Cookie/session/browser flow | HTTP integration hoặc browser E2E phù hợp |
+| Controller receives the right `Jwt` principal | MockMvc + `jwt()` |
+| Controller reads `sub`/`tenant_id` properly | MockMvc + `jwt()` with claims |
+| Anonymous callers cannot reach controller | MockMvc request with no authentication |
+| Sufficient/insufficient scopes | `jwt()` with authorities/claims and security chain |
+| Converter builds a custom principal | Converter unit test |
+| Converter is wired into the resource server | Bearer integration test through a decoder |
+| Bad signature/expired token | Genuinely signed token through `JwtDecoder` |
+| Issuer/audience validation | Real decoder with validators |
+| Cookie/session/browser flow | Appropriate HTTP integration or browser E2E test |
 
-Một test controller xanh không chứng minh token được xác thực. Một decoder test xanh cũng không tự chứng minh controller đang đọc đúng claim. Hai boundary cần bằng chứng riêng và có thể kết hợp trong test tích hợp.
+A green controller test does not prove tokens are validated. Likewise, a green decoder test does not automatically prove the controller reads the right claims. Both boundaries need their own evidence and can be combined in integration tests.
 
-## 17. WebFlux: cùng annotation, khác security context
+## 17. WebFlux: Same Annotation, Different Security Context
 
-Trong WebFlux, controller cũng có thể nhận principal bằng `@AuthenticationPrincipal`:
+In WebFlux, controllers can also receive principals with `@AuthenticationPrincipal`:
 
 ```java
 @RestController
@@ -575,9 +575,9 @@ class ReactiveProfileController {
 }
 ```
 
-WebFlux lấy security context qua Reactor context thay vì dựa vào ThreadLocal như cách sử dụng Servlet truyền thống. Không đọc `SecurityContextHolder` trong reactive pipeline để lấy principal; dùng argument resolver hoặc `ReactiveSecurityContextHolder`.
+WebFlux retrieves the security context from the Reactor context rather than relying on `ThreadLocal` as traditional Servlet applications do. Do not read `SecurityContextHolder` inside a reactive pipeline to obtain the principal; use argument resolution or `ReactiveSecurityContextHolder`.
 
-Test tương ứng có thể dùng `WebTestClient` với `mockJwt()`:
+The corresponding test can use `WebTestClient` with `mockJwt()`:
 
 ```java
 client.mutateWith(mockJwt().jwt(jwt -> jwt
@@ -591,45 +591,45 @@ client.mutateWith(mockJwt().jwt(jwt -> jwt
     .jsonPath("$.tenantId").isEqualTo("acme");
 ```
 
-Đây là ví dụ Reactive tương đương về principal injection. Bài hiện tại tập trung vào MockMvc/Servlet; với WebFlux, cần bind WebTestClient với application context và security filter chain phù hợp.
+This is the Reactive equivalent for principal injection. The current lesson focuses on MockMvc/Servlet; for WebFlux, bind `WebTestClient` to the appropriate application context and security filter chain.
 
-## 18. Các lỗi thường gặp
+## 18. Common Mistakes
 
-| Lỗi | Vì sao sai | Cách sửa |
+| Mistake | Why it is wrong | Fix |
 |---|---|---|
-| Nhận `@AuthenticationPrincipal JwtAuthenticationToken` | Principal mặc định là `Jwt` | Nhận `Jwt` hoặc `Authentication` |
-| Dùng `@WithMockUser` cho controller cần Jwt | Principal mặc định không phải Jwt | Dùng `jwt()` |
-| Nghĩ annotation tự đọc Bearer header | Annotation chỉ lấy principal trong context | Giữ resource server filter/decoder |
-| Nghĩ `jwt()` kiểm tra chữ ký | Helper dựng authentication giả | Bearer token thật qua decoder |
-| Đọc claim mà không xử lý missing value | Có thể NPE hoặc policy fail open | Validate claim bắt buộc và fail closed |
-| Trả toàn bộ claims/token ra response | Có thể lộ dữ liệu nhạy cảm | Chỉ expose field theo API contract |
-| Cast Authentication mù sang JwtAuthenticationToken | Có thể endpoint dùng cơ chế khác | Kiểm tra loại authentication hoặc dùng Jwt principal |
-| Tự dùng SecurityContextHolder trong controller | Tăng coupling và khó test | Ưu tiên argument injection |
-| Test chỉ kiểm tra status | Không chứng minh controller nhận đúng principal | Assert body/subject/tenant và service interaction |
-| Tắt filters trong MockMvc | Bỏ qua security chain | Giữ filters hoạt động |
+| Accepting `@AuthenticationPrincipal JwtAuthenticationToken` | Default principal is `Jwt` | Accept `Jwt` or `Authentication` |
+| Using `@WithMockUser` for a controller needing `Jwt` | Default principal is not `Jwt` | Use `jwt()` |
+| Thinking the annotation reads the Bearer header itself | Annotation only reads the principal from context | Keep resource server filters/decoder active |
+| Thinking `jwt()` verifies signatures | Helper builds mock authentication | Send real Bearer tokens through a decoder |
+| Reading claims without handling missing values | Risks NPE or fail-open policies | Validate required claims and fail closed |
+| Returning all claims or raw token in responses | Risks leaking sensitive data | Expose only fields allowed by the API contract |
+| Blindly casting `Authentication` to `JwtAuthenticationToken` | Endpoint might use another mechanism | Check authentication type or use `Jwt` principal |
+| Calling `SecurityContextHolder` directly in controllers | Increases coupling and hampers testing | Prefer argument injection |
+| Asserting only status codes in tests | Does not prove the controller received the right principal | Assert body/subject/tenant and service interactions |
+| Disabling filters in MockMvc | Bypasses the security chain | Keep filters enabled |
 
-## 19. Bài tập thực hành: controller profile cho đối tác
+## 19. Practice Exercise: Partner Profile Controller
 
-Một resource server cung cấp:
+A resource server provides:
 
-- `GET /api/me` trả subject, tenant và email đã được phép công bố.
-- `GET /api/tenant/reports` yêu cầu scope `reports.read` và claim `tenant_id`.
-- Controller nhận JWT qua `@AuthenticationPrincipal`.
-- Service chỉ được truy vấn dữ liệu trong tenant của principal.
+- `GET /api/me` returns subject, tenant, and permitted email.
+- `GET /api/tenant/reports` requires the `reports.read` scope and `tenant_id` claim.
+- Controllers receive the JWT via `@AuthenticationPrincipal`.
+- Services must only query data belonging to the principal's tenant.
 
-Hãy viết các test:
+Write tests for:
 
-1. Anonymous gọi `GET /api/me` bị chặn theo authentication entry point.
-2. JWT subject `partner-42` được inject đúng vào controller.
-3. Claim `tenant_id = acme` và `email` được đọc đúng, nhưng chỉ expose field theo response contract.
-4. JWT thiếu `tenant_id` bị từ chối và service không được gọi.
-5. JWT tenant `beta` không đọc được báo cáo thuộc `acme`.
-6. JWT có scope đúng được phép; scope thiếu bị từ chối.
-7. `@WithMockUser` không được dùng làm fixture cho tham số `Jwt`; giải thích sự khác nhau về principal type.
-8. Nếu controller nhận `Authentication`, kiểm tra authentication là `JwtAuthenticationToken` và principal bên trong là `Jwt`.
-9. Nếu ứng dụng dùng `PartnerPrincipal`, viết test converter và test downstream principal riêng.
-10. Viết một Bearer integration test với token ký thật để xác minh decoder; không dùng `jwt()` làm bằng chứng chữ ký.
+1. Anonymous request to `GET /api/me` is blocked per the authentication entry point.
+2. A JWT with subject `partner-42` is properly injected into the controller.
+3. `tenant_id = acme` and `email` claims are read properly, while exposing only fields defined by the response contract.
+4. A JWT missing `tenant_id` is rejected and the service is never called.
+5. A JWT with tenant `beta` cannot read reports belonging to `acme`.
+6. A JWT with the right scope is allowed; missing scope is denied.
+7. `@WithMockUser` is not used as a fixture for a `Jwt` parameter; explain the difference in principal types.
+8. If a controller accepts `Authentication`, verify the authentication is `JwtAuthenticationToken` and its inner principal is `Jwt`.
+9. If the app uses `PartnerPrincipal`, write separate converter tests and downstream principal tests.
+10. Write a Bearer integration test with a genuinely signed token to verify the decoder; do not use `jwt()` as proof of signature verification.
 
-Với mỗi test, ghi rõ principal type, authentication type, claim/authority đầu vào, status, service interaction và điều mà test không chứng minh.
+For each test, record the principal type, authentication type, input claims/authorities, status, service interactions, and what the test does not prove.
 
-**Tiêu chí hoàn thành:** Bạn có thể giải thích `@AuthenticationPrincipal` lấy principal từ authentication hiện tại như thế nào, khai báo controller nhận đúng `Jwt`, kiểm tra subject/claims bằng MockMvc và xử lý claim thiếu an toàn. Đồng thời, bạn phân biệt rõ principal injection với Bearer token validation và biết khi nào cần kiểm tra converter hoặc decoder bằng một test riêng.
+**Completion criteria:** You can explain how `@AuthenticationPrincipal` retrieves the principal from the current authentication, declare controllers that properly accept `Jwt`, verify subjects/claims with MockMvc, and safely handle missing claims. At the same time, you clearly distinguish principal injection from Bearer token validation and know when converters or decoders must be verified with separate tests.

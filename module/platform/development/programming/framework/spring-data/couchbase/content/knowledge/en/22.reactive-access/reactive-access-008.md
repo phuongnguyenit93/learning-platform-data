@@ -1,38 +1,38 @@
-# Phục hồi lỗi, thử lại và thời gian chờ trong chuỗi
+# Error Recovery, Retries, and Timeouts in Reactive Chains
 
-Trong **SPRING_DATA_COUCHBASE**, các thao tác với `ReactiveCouchbaseRepository` và `ReactiveCouchbaseTemplate` trả về publisher như `Mono<Customer>` hoặc `Flux<Customer>`. Kết quả có thể là một entity, nhiều entity, hoàn tất rỗng hoặc **tín hiệu lỗi**. Khi Couchbase tạm thời chậm, index chưa theo kịp mutation, đường truyền gặp trục trặc hay một document bị cập nhật đồng thời, hệ thống cần quyết định **có phục hồi được không**, **có nên thử lại không**, **thử lại bao nhiêu lần**, **được chờ bao lâu** và **làm sao không tạo tác động ghi trùng**.
+In **SPRING_DATA_COUCHBASE**, operations on `ReactiveCouchbaseRepository` and `ReactiveCouchbaseTemplate` return publishers such as `Mono<Customer>` or `Flux<Customer>`. Outcomes can be an entity, multiple entities, empty completion, or **an error signal**. When Couchbase is temporarily slow, an index lags behind a mutation, a network link glitches, or a document is updated concurrently, the system must decide **whether recovery is possible**, **whether to retry**, **how many times**, **how long to wait**, and **how to avoid duplicate writes**.
 
-Bài thuộc chương **Truy cập phản ứng**, tập trung vào ba nhóm kỹ thuật: **xử lý `onError`**, **retry có điều kiện với backoff và ngân sách**, và **timeout/deadline ở nhiều tầng**. Các ví dụ dùng document mapping, repository, SQL++ và khi phù hợp có nhắc đến `ReactiveCouchbaseTemplate`/Couchbase Java SDK. Ta đồng thời xem xét bucket/scope/collection, index, scan consistency, TTL, CAS, giao dịch và giới hạn concurrency để tránh biến một lần sự cố ngắn thành một đợt quá tải toàn cluster.
+This lesson belongs to the **Reactive Access** chapter and focuses on three groups of techniques: **handling `onError`**, **conditional retries with backoff and budgets**, and **multi-layer timeouts/deadlines**. Examples use document mapping, repositories, SQL++, and refer to `ReactiveCouchbaseTemplate`/the Couchbase Java SDK where appropriate. We also examine buckets/scopes/collections, indexes, scan consistency, TTL, CAS, transactions, and concurrency limits to avoid turning a brief hiccup into a cluster-wide overload.
 
-> **Nguyên tắc:** Không phải mọi lỗi đều nên được retry; một timeout sau mutation **không chứng minh mutation chưa commit**; và `onErrorResume(... -> Mono.empty())` có thể biến lỗi cơ sở dữ liệu thành câu trả lời sai “không có dữ liệu”. Cần phân loại lỗi, giới hạn tổng thời gian và biết trạng thái cuối của dữ liệu trước khi quyết định phục hồi.
+> **Principle:** Not every error should be retried; a timeout after a mutation **does not prove the mutation failed to commit**; and `onErrorResume(... -> Mono.empty())` can turn a database failure into a false "no data" answer. Classify errors, bound total duration, and verify final data state before deciding how to recover.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt `Mono.empty()`, `Flux.empty()`, `onError`, `onComplete`, `cancel` và lỗi được ánh xạ thành kết quả nghiệp vụ.
-2. Dùng `doOnError`, `onErrorMap`, `onErrorResume`, `onErrorReturn` và `switchIfEmpty` đúng mục đích.
-3. Xây chính sách `retryWhen` với **số lần thử thêm hữu hạn**, **backoff**, **jitter** và **lọc loại lỗi**.
-4. Hiểu retry thường **resubscribe upstream**, vì vậy có thể gọi lại repository/SDK và lặp side effect.
-5. Phân biệt timeout của **`Mono`**, timeout giữa các tín hiệu của **`Flux`**, deadline của HTTP/job và timeout phía SDK/Query Service.
-6. Không suy ra từ timeout/cancel rằng lệnh `save`, `delete` hoặc giao dịch chắc chắn đã rollback.
-7. Kết hợp idempotency key, ID ổn định, CAS/`@Version` và trạng thái công việc để xử lý mutation outcome không rõ.
-8. Không retry các lỗi validation, phân quyền, sai SQL++, thiếu index hoặc lỗi logic chỉ vì chúng là exception.
-9. Phân biệt độ trễ cập nhật secondary index với lỗi truy vấn cần retry; cân nhắc scan consistency đúng yêu cầu.
-10. Kiểm thử retry/timeout/error signals bằng `StepVerifier` và virtual time; kiểm tra thêm behavior thật trên một collection test Couchbase.
+1. Distinguish `Mono.empty()`, `Flux.empty()`, `onError`, `onComplete`, `cancel`, and errors mapped into business outcomes.
+2. Use `doOnError`, `onErrorMap`, `onErrorResume`, `onErrorReturn`, and `switchIfEmpty` for their intended purposes.
+3. Build `retryWhen` policies with **bounded extra attempts**, **backoff**, **jitter**, and **error-type filtering**.
+4. Understand that retries typically **re-subscribe upstream**, which can re-invoke repository/SDK calls and repeat side effects.
+5. Distinguish **`Mono` timeouts**, inter-signal timeouts on **`Flux`**, HTTP/job deadlines, and SDK/Query Service timeouts.
+6. Avoid inferring from timeouts/cancellations that `save`, `delete`, or transactions definitely rolled back.
+7. Combine idempotency keys, deterministic IDs, CAS/`@Version`, and job state to handle unknown mutation outcomes.
+8. Never retry validation, authorization, bad SQL++, missing-index, or logic errors merely because they are exceptions.
+9. Distinguish secondary-index lag from query failures needing retries, and evaluate scan consistency appropriately.
+10. Test retry/timeout/error signals with `StepVerifier` and virtual time, plus verify real behavior on a dedicated Couchbase test collection.
 
-## 2. Ba kết cục của một thao tác reactive
+## 2. Three Outcomes of a Reactive Operation
 
-Một publisher bình thường có các dạng kết thúc:
+A typical publisher terminates in one of these ways:
 
-| Kết cục | Tín hiệu | Ví dụ Couchbase |
+| Outcome | Signal | Couchbase example |
 | --- | --- | --- |
-| Có kết quả | `onNext(customer)` rồi `onComplete` | `findById` đọc được document. |
-| Thành công nhưng rỗng | `onComplete` mà không `onNext` | `findById` không có document với ID đó. |
-| Lỗi | `onError(exception)` | Timeout, lỗi quyền, lỗi câu SQL++ hoặc CAS conflict. |
-| Bị hủy | `cancel` từ downstream, không phải terminal event phát cho downstream | Client ngắt kết nối hoặc `take` hủy nguồn. |
+| Has result | `onNext(customer)` then `onComplete` | `findById` reads a document. |
+| Successful but empty | `onComplete` without `onNext` | `findById` finds no document for that ID. |
+| Error | `onError(exception)` | Timeout, permission error, SQL++ error, or CAS conflict. |
+| Cancelled | `cancel` from downstream, not a terminal event emitted to downstream | Client disconnects or `take` cancels upstream. |
 
-Đặc biệt, **không có kết quả không tự đồng nghĩa lỗi**.
+Specifically, **having no result does not automatically mean an error**.
 
 ```java
 Mono<Customer> found = repository.findById(documentId);
@@ -42,17 +42,17 @@ Mono<Customer> required = found.switchIfEmpty(
 );
 ```
 
-`CustomerNotFoundException` trong ví dụ là exception nghiệp vụ **do dự án tự định nghĩa**, không phải class mặc định của Spring Data Couchbase. `switchIfEmpty` được kích hoạt khi nguồn hoàn tất rỗng, không chạy nếu nguồn báo `onError`.
+`CustomerNotFoundException` here is a **project-defined** domain exception, not a built-in Spring Data Couchbase class. `switchIfEmpty` triggers when the source completes empty; it does not run if the source emits `onError`.
 
-### 2.1. JSON null không phải `Mono.empty()`
+### 2.1. JSON Null Is Not `Mono.empty()`
 
-Một document vẫn tồn tại nếu field `city` là JSON `null` hoặc field đó bị thiếu. Khi query trả entity, `Mono<Customer>` vẫn có thể phát entity. Reactive Streams không cho phép `onNext(null)`, nhưng **property của một entity** có thể là Java `null` sau mapping.
+A document still exists if its `city` field is JSON `null` or missing. When a query returns an entity, `Mono<Customer>` can still emit that entity. Reactive Streams forbids `onNext(null)`, yet **a Java property on an entity** can be `null` after mapping.
 
-Trong SQL++, `NULL` và `MISSING` là hai trạng thái riêng; với một số câu query, thiếu field có thể làm predicate không được thỏa. Không dùng fallback reactive để “sửa” một điều kiện SQL++ sai.
+In SQL++, `NULL` and `MISSING` are two distinct states; for some queries, a missing field can cause a predicate not to match. Never use a reactive fallback to "patch" a faulty SQL++ condition.
 
-### 2.2. `onError` là tín hiệu kết thúc, không phải một item
+### 2.2. `onError` Is a Terminal Signal, Not an Item
 
-Ví dụ Reactor thuần:
+Pure Reactor example:
 
 ```java
 Mono<String> failure = Mono.error(
@@ -60,11 +60,11 @@ Mono<String> failure = Mono.error(
 );
 ```
 
-Khi có subscription, publisher phát lỗi và kết thúc; nó không phát một chuỗi `"query failed"` như dữ liệu. Operator ở phía sau có thể **chuyển đổi hoặc phục hồi** lỗi, nhưng nếu không xử lý thì lỗi đi tới subscriber/WebFlux.
+Upon subscription, the publisher emits an error and terminates; it does not emit a `"query failed"` string as data. Downstream operators can **transform or recover from** the error, otherwise it reaches the subscriber/WebFlux.
 
-## 3. Bối cảnh Couchbase dùng xuyên suốt
+## 3. Couchbase Context Used Throughout
 
-Giả sử hệ thống CRM lưu khách hàng tại bucket `app`, scope `crm`, collection `customers`. Document ví dụ:
+Suppose the CRM stores customers in bucket `app`, scope `crm`, collection `customers`. Example document:
 
 ```json
 {
@@ -76,7 +76,7 @@ Giả sử hệ thống CRM lưu khách hàng tại bucket `app`, scope `crm`, c
 }
 ```
 
-Document ID là `customer::tenant-a::C001`, thuộc metadata key-value chứ không nhất thiết là JSON `id`.
+Document ID is `customer::tenant-a::C001`, stored in key-value metadata rather than necessarily as JSON `id`.
 
 ```java
 package example.crm;
@@ -129,7 +129,7 @@ public class Customer {
         this.loyaltyPoints = points;
     }
 
-    // Constructor nghiệp vụ và các getters/setters khác được lược bỏ.
+    // Business constructors and other getters/setters omitted.
 }
 ```
 
@@ -151,41 +151,41 @@ public interface CustomerRepository
 }
 ```
 
-**Giả định:** ứng dụng đã có Spring Data Couchbase reactive, Project Reactor, kết nối SDK, quyền, mapping và namespace đúng. Loại exception cụ thể, API query options và hành vi retry bên dưới phải được kiểm tra theo **Spring Data Couchbase/Commons, Couchbase Java SDK và Couchbase Server release** đang sử dụng. Bài không mặc định tên exception hay khả năng transaction là giống nhau trên mọi phiên bản.
+**Assumption:** the app already has reactive Spring Data Couchbase, Project Reactor, SDK connectivity, permissions, mappings, and the right namespaces configured. Specific exception classes, query option APIs, and underlying retry behavior must be verified against your **Spring Data Couchbase/Commons, Couchbase Java SDK, and Couchbase Server releases**. This lesson does not assume identical exception names or transaction capabilities across all versions.
 
-## 4. Cần phân loại lỗi trước khi chọn operator
+## 4. Classify Errors Before Choosing Operators
 
-Không nên có một chính sách chung “gặp exception nào cũng retry ba lần”.
+Never adopt a blanket policy like "retry every exception three times."
 
-| Nhóm sự cố | Ví dụ | Chính sách nên xem xét |
+| Incident category | Example | Policy to consider |
 | --- | --- | --- |
-| **Không tìm thấy** | `findById` hoàn tất rỗng | Not-found/404 theo nghiệp vụ, không retry mặc định. |
-| **Validation** | `customerCode` sai, page size vượt cap | Báo 400, sửa input; retry vô nghĩa. |
-| **Phân quyền** | Không được đọc tenant khác | 403/404 theo chính sách; không retry. |
-| **Sai câu truy vấn** | SQL++ syntax, tham số binding sai | Sửa code/config, không retry cùng statement. |
-| **Thiếu/sai index** | Query Service không có đường truy cập phù hợp | Sửa index/statement; retry liên tục gây tải. |
-| **Mất kết nối/nghẽn tạm thời** | Lỗi transport có thể phục hồi | Chỉ retry có giới hạn nếu operation an toàn. |
-| **Timeout đọc** | KV get/query chưa trả kết quả đúng hạn | Xem deadline, loại thao tác, tải; retry có điều kiện. |
-| **Timeout ghi** | SDK không nhận được outcome trong thời gian chờ | **Trạng thái cuối có thể không rõ**; xác minh trước khi retry. |
-| **CAS conflict** | Entity bị sửa sau khi đọc | Xử lý xung đột nghiệp vụ; có thể đọc lại nếu hợp lệ. |
-| **Dữ liệu đã hết TTL** | Lần đọc sau không thấy document | Xem expiration và nghiệp vụ, không gọi lỗi transient mặc định. |
-| **Index chưa cập nhật** | KV đọc thấy nhưng SQL++ chưa thấy | Chọn scan consistency/đường KV, không retry rỗng mù quáng. |
-| **Transaction lỗi** | Abort/conflict/timeout trong multi-document transaction | Dùng cơ chế retry của transaction API đúng version, không thêm retry tùy tiện. |
+| **Not found** | `findById` completes empty | Not-found/404 per business rules; do not retry by default. |
+| **Validation** | Invalid `customerCode`, oversized page | Return 400 and fix input; retrying is pointless. |
+| **Authorization** | Reading another tenant's data | 403/404 per policy; never retry. |
+| **Bad query** | SQL++ syntax or bad bind parameter | Fix code/config; never retry the same statement. |
+| **Missing/wrong index** | Query Service lacks an access path | Fix index/statement; continuous retries add load. |
+| **Transient disconnect/congestion** | Recoverable transport error | Bounded retry only if operation is safe. |
+| **Read timeout** | KV get/query misses deadline | Check deadline, operation type, load; conditional retry. |
+| **Write timeout** | SDK receives no outcome before deadline | **Final state may be unknown**; verify before retrying. |
+| **CAS conflict** | Entity modified after read | Handle business conflict; re-read if permitted. |
+| **Expired TTL** | Subsequent read misses document | Check expiration and rules; do not treat as transient error by default. |
+| **Index lag** | KV read sees doc, SQL++ misses it | Use scan consistency or KV path; do not retry empty blindly. |
+| **Transaction error** | Abort/conflict/timeout in multi-doc txn | Use version-supported transaction API retry, not ad-hoc retries. |
 
-Danh sách này là **khung phân tích**, không phải bảng ánh xạ một-một với các exception Java bất biến. Một lỗi từ Couchbase SDK có thể được Spring Data chuyển đổi thành một exception khác; cần xem **type, cause, context và operation** thật.
+This list is an **analysis framework**, not a 1:1 mapping to invariant Java exceptions. An error from the Couchbase SDK can be translated by Spring Data into another exception; inspect the real **type, cause, context, and operation**.
 
-### 4.1. Đừng retry “mọi `RuntimeException`”
+### 4.1. Never Retry "Any `RuntimeException`"
 
-Nếu classifier là:
+If a classifier reads:
 
 ```java
-// Anti-pattern: cả lỗi lập trình/permission cũng bị retry.
+// Anti-pattern: programming/permission bugs also get retried.
 .filter(error -> error instanceof RuntimeException)
 ```
 
-thì lỗi mapping, syntax, validate và business rule có thể bị gọi lại không cần thiết. Chỉ cho retry khi **có bằng chứng** loại lỗi đó tạm thời **và** operation có thể lặp an toàn.
+then mapping, syntax, validation, and business-rule errors get re-executed pointlessly. Only allow retries when **there is evidence** that error class is transient **and** the operation is safe to repeat.
 
-### 4.2. Trạng thái rỗng không nên được biến thành lỗi để retry vô hạn
+### 4.2. Empty State Should Not Be Converted into an Error for Endless Retries
 
 ```java
 Mono<Customer> required = repository.findById(id)
@@ -194,11 +194,11 @@ Mono<Customer> required = repository.findById(id)
     ));
 ```
 
-Việc chuyển empty thành lỗi nghiệp vụ phù hợp cho API yêu cầu document tồn tại. Nhưng nếu phía sau gọi `retryWhen` với filter quá rộng, ứng dụng có thể liên tục đọc lại một ID không tồn tại. Classifier phải loại **not-found** ra khỏi nhóm retry.
+Turning empty into a domain error suits APIs requiring the document to exist. Yet if `retryWhen` sits downstream with an overly broad filter, the app can keep re-reading a nonexistent ID. Classifiers must exclude **not-found** from retries.
 
-## 5. `doOnError`: quan sát lỗi, không phục hồi
+## 5. `doOnError`: Observe Errors, Do Not Recover
 
-`doOnError` là operator dùng để ghi log/metrics/tracing khi có lỗi:
+`doOnError` is an operator for logging, metrics, and tracing on error:
 
 ```java
 Mono<Customer> observed = repository.findById(id)
@@ -207,27 +207,27 @@ Mono<Customer> observed = repository.findById(id)
     );
 ```
 
-`logger` là logger do ứng dụng cung cấp. Sau `doOnError`, lỗi **vẫn được truyền xuống downstream** nếu không có operator xử lý khác.
+`logger` is an application-provided logger. After `doOnError`, the error **still propagates downstream** unless another operator handles it.
 
-| Mong muốn | Operator phù hợp |
+| Goal | Appropriate operator |
 | --- | --- |
-| Ghi metric khi lỗi | `doOnError` |
-| Đổi một exception thành exception nghiệp vụ khác | `onErrorMap` |
-| Khi lỗi, chuyển sang một publisher dự phòng | `onErrorResume` |
-| Khi lỗi, dùng giá trị mặc định | `onErrorReturn`, nếu thật sự chấp nhận |
-| Khi không có item, dùng fallback | `switchIfEmpty` |
-| Khi lỗi tạm thời, subscribe lại | `retryWhen` |
-| Giới hạn thời gian chờ tín hiệu | `timeout` |
+| Record metrics on error | `doOnError` |
+| Translate one exception into a domain exception | `onErrorMap` |
+| Switch to a fallback publisher on error | `onErrorResume` |
+| Supply a default value on error | `onErrorReturn`, if genuinely acceptable |
+| Supply a fallback when no item emitted | `switchIfEmpty` |
+| Re-subscribe on transient errors | `retryWhen` |
+| Bound signal wait time | `timeout` |
 
-Không đặt side effect nghiệp vụ quan trọng trong `doOnError` rồi giả định nó chạy “đúng một lần”. Retry/multiple subscriptions có thể làm hook được gọi nhiều lần; nếu log/audit cần tính chính xác cao phải có thiết kế riêng.
+Do not place critical business side effects inside `doOnError` assuming "exactly once" execution. Retries or multiple subscriptions can invoke hooks multiple times; high-integrity logging/auditing needs dedicated design.
 
-### 5.1. Tránh log dữ liệu nhạy cảm
+### 5.1. Avoid Logging Sensitive Data
 
-Thông tin hữu ích trong log là loại operation, collection/use case, correlation ID, elapsed time và nhóm lỗi. Không log toàn bộ customer JSON, password/token, email, SQL++ bind values nhạy cảm hoặc dữ liệu tenant khác theo mặc định.
+Useful log fields include operation type, collection/use case, correlation ID, elapsed time, and error category. Do not log full customer JSON, passwords/tokens, emails, sensitive SQL++ bind values, or cross-tenant data by default.
 
-## 6. `onErrorMap`: chuyển lỗi thành hợp đồng ứng dụng
+## 6. `onErrorMap`: Translating Errors into Application Contracts
 
-Một tầng service có thể muốn ẩn chi tiết exception SDK khỏi API:
+A service layer may want to shield API callers from raw SDK exceptions:
 
 ```java
 Mono<Customer> loaded = repository.findById(id)
@@ -239,13 +239,13 @@ Mono<Customer> loaded = repository.findById(id)
     );
 ```
 
-`isExpectedInfrastructureError` là classifier **ứng dụng tự triển khai**; `CustomerReadUnavailableException` cũng là exception nghiệp vụ minh họa. Hai thành phần này không phải API mặc định của Spring Data.
+`isExpectedInfrastructureError` is an **application-implemented** classifier; `CustomerReadUnavailableException` is likewise an illustrative domain exception. Neither is a built-in Spring Data API.
 
-`onErrorMap` **không retry và không trả kết quả thay thế**. Nó chỉ đổi tín hiệu lỗi, thường giữ nguyên cause để chẩn đoán.
+`onErrorMap` **neither retries nor substitutes a value**. It only transforms the error signal, usually preserving the underlying cause for diagnostics.
 
-### 6.1. Cẩn thận với thứ tự chuyển đổi lỗi
+### 6.1. Watch the Ordering of Error Mapping
 
-Nếu mã hóa mọi exception thành `CustomerReadUnavailableException` **trước** khi phân loại retry, bạn có thể làm mất thông tin quan trọng về nguyên nhân gốc. Chọn vị trí `onErrorMap` và `retryWhen` có chủ đích:
+If you wrap every exception into `CustomerReadUnavailableException` **before** retry classification, you can hide vital root-cause information. Order `onErrorMap` and `retryWhen` deliberately:
 
 ```java
 Mono<Customer> result = repository.findById(id)
@@ -258,11 +258,11 @@ Mono<Customer> result = repository.findById(id)
     );
 ```
 
-`readRetrySpec` và các helper trong ví dụ phải được định nghĩa bởi ứng dụng. Sau khi retry hết lượt, Reactor có thể phát **wrapper retry-exhausted** chứa cause, tùy `Retry` implementation. Khi mapping/tracing, xem cả cause chain thay vì chỉ so sánh một class duy nhất.
+`readRetrySpec` and the helper methods must be defined by the application. When retries exhaust, Reactor may emit a **retry-exhausted wrapper** containing the cause depending on the `Retry` implementation. When mapping or tracing, inspect the cause chain rather than matching only a single class.
 
-## 7. `onErrorResume`: chuyển sang phương án dự phòng
+## 7. `onErrorResume`: Switching to a Fallback Path
 
-`onErrorResume` chỉ kích hoạt khi upstream **phát lỗi** và cho phép chọn một publisher khác:
+`onErrorResume` activates only when upstream **emits an error** and lets you switch to another publisher:
 
 ```java
 Mono<Customer> customer = repository.findById(id)
@@ -274,53 +274,53 @@ Mono<Customer> customer = repository.findById(id)
     });
 ```
 
-`cacheService.getCustomer` là API do dự án xây dựng, không phải phần của Spring Data Couchbase. Fallback kiểu cache chỉ đúng nếu nghiệp vụ **chấp nhận dữ liệu có thể cũ** và kiểm tra cùng tenant/quyền. Với số dư, quyền truy cập, quyết định giá hoặc thao tác cần dữ liệu mới nhất, fallback stale có thể không phù hợp.
+`cacheService.getCustomer` is a project-built API, not part of Spring Data Couchbase. A cache fallback is valid only if business rules **tolerate potentially stale data** and enforce the same tenant/authorization rules. For balances, permissions, pricing decisions, or operations requiring current state, stale fallbacks may be unacceptable.
 
-### 7.1. Anti-pattern: biến database outage thành “không có dữ liệu”
+### 7.1. Anti-Pattern: Turning a Database Outage into "No Data"
 
 ```java
-// Sai nếu lỗi Couchbase phải được báo lên.
+// Wrong when Couchbase errors must be surfaced.
 Flux<Customer> wrong = repository
     .findByTenantIdAndStatus(tenantId, "ACTIVE")
     .onErrorResume(error -> Flux.empty());
 ```
 
-UI có thể hiển thị “không có customer” dù thực chất Query Service timeout. Cách làm này phá observability và có thể dẫn đến quyết định sai.
+The UI may display "no customers" even though the Query Service timed out. This destroys observability and leads to wrong decisions.
 
-### 7.2. Fallback cũng có thể lỗi
+### 7.2. Fallbacks Can Fail Too
 
-`onErrorResume` không đảm bảo fallback thành công; nếu publisher dự phòng báo lỗi, lỗi đó đi xuống downstream theo bình thường. Nên đặt **ngân sách deadline và fallback** phù hợp, tránh gọi vòng nhiều dịch vụ rồi tạo bão truy vấn khi Couchbase đã quá tải.
+`onErrorResume` does not guarantee fallback success; if the fallback publisher errors, that error propagates downstream normally. Enforce **deadlines and fallback budgets**, avoiding cascading calls across services that create query storms while Couchbase is already overloaded.
 
-### 7.3. Fallback phải được gắn nhãn
+### 7.3. Fallbacks Must Be Labeled
 
-Nếu API cho phép trả dữ liệu cache, nên có metadata kiểu `stale`, `source`, `asOf` trong response khi nghiệp vụ cần, thay vì âm thầm coi dữ liệu cũ là kết quả nhất quán mới nhất. Cần xác minh TTL của cache không thay thế TTL của document Couchbase.
+If the API allows returning cached data, include metadata like `stale`, `source`, and `asOf` in the response when needed rather than silently passing old data off as fresh consistent state. Also ensure cache TTL never overrides Couchbase document TTL policy.
 
-## 8. `onErrorReturn`, `onErrorComplete` và `onErrorContinue`
+## 8. `onErrorReturn`, `onErrorComplete`, and `onErrorContinue`
 
-`onErrorReturn` có thể trả một giá trị mặc định:
+`onErrorReturn` can return a default value:
 
 ```java
 Mono<Boolean> serviceHealthy = healthProbe
     .onErrorReturn(false);
 ```
 
-`healthProbe` là publisher minh họa. Trả `false` khi health probe thất bại có thể hợp lý nếu hợp đồng là “đang sẵn sàng hay không”. Nhưng không dùng `onErrorReturn(new Customer(...))` để giả một document thật nếu nghiệp vụ cần dữ liệu đúng.
+`healthProbe` is an illustrative publisher. Returning `false` when a health probe fails makes sense if the contract is "ready or not." Never use `onErrorReturn(new Customer(...))` to fabricate a real document when business logic needs accurate data.
 
-`onErrorComplete` biến error thành completion:
+`onErrorComplete` turns an error into completion:
 
 ```java
-// Chỉ thích hợp nếu bỏ qua lỗi là yêu cầu đã được phê duyệt.
+// Appropriate only if ignoring errors is an approved requirement.
 Mono<Void> ignored = nonCriticalTelemetryWrite
     .onErrorComplete();
 ```
 
-`nonCriticalTelemetryWrite` là nguồn minh họa. Nó có thể hợp lý với telemetry **không bắt buộc** và đã ghi nhận lỗi, nhưng rất nguy hiểm nếu áp dụng cho `save`, `delete`, audit hay lệnh thanh toán.
+`nonCriticalTelemetryWrite` is an illustrative source. It can make sense for **optional** telemetry after recording the error, yet is dangerous for `save`, `delete`, audits, or payments.
 
-### 8.1. Vì sao nên thận trọng với `onErrorContinue`?
+### 8.1. Why Be Cautious with `onErrorContinue`?
 
-`onErrorContinue` có semantics phụ thuộc vào operator upstream có hỗ trợ chế độ tiếp tục hay không và lỗi phát sinh ở đâu. Nó có thể làm mất dấu phần tử/lỗi theo cách khó review trong pipeline nhiều bước. Với batch muốn **kết quả từng item**, thường rõ ràng hơn nếu xử lý `onErrorResume` **bên trong từng inner publisher**, rồi biến thành outcome record.
+`onErrorContinue` depends on whether upstream operators support continuation mode and where the error originated. It can drop elements or errors in ways that are hard to audit in multi-step pipelines. For batches needing **per-item results**, it is far clearer to handle `onErrorResume` **inside each inner publisher** and convert it into an outcome record.
 
-Ví dụ chọn cách thu kết quả có trạng thái thay vì nuốt lỗi:
+Example capturing status outcomes instead of swallowing errors:
 
 ```java
 public record ReadOutcome(
@@ -351,47 +351,47 @@ Flux<ReadOutcome> outcomes = Flux.fromIterable(ids)
     );
 ```
 
-`classifyForClient` là helper của ứng dụng **chỉ trả mã lỗi đã duyệt**, không xuất exception/stack trace hoặc thông tin nhạy cảm cho client. Cơ chế này thể hiện partial failure rõ ràng; nó không tạo transaction hoặc làm thao tác lỗi tự thành công.
+`classifyForClient` is an application helper returning **only approved error codes**, never exposing raw exceptions, stack traces, or sensitive details to clients. This expresses partial failure cleanly; it does not create a transaction or make failed operations succeed.
 
-## 9. Retry nghĩa là gì trong một chuỗi reactive?
+## 9. What Does Retry Mean in a Reactive Chain?
 
-Với publisher cold thông thường, retry **subscribe lại upstream** sau lỗi được phép.
+With typical cold publishers, retry **re-subscribes upstream** after an eligible error.
 
 ```java
 Mono<Customer> retried = repository.findById(id)
     .retry(2);
 ```
 
-Cú pháp này minh họa retry tối đa **hai lần thêm** sau lần đầu, theo operator Reactor tương ứng. Nó chưa có lọc lỗi, backoff hay deadline, vì vậy **không phải chính sách production nên dùng nguyên dạng**.
+This syntax illustrates retrying at most **two additional times** after the initial attempt per the Reactor operator. It lacks error filtering, backoff, and deadlines, so **it is not a production-ready policy as written**.
 
-Sơ đồ:
+Flow:
 
 ```mermaid
 flowchart TD
-    A[Subscribe lần đầu] --> B[Thao tác Couchbase]
-    B --> C{Tín hiệu?}
-    C -- Thành công --> D[onNext/complete]
-    C -- Empty --> E[complete rỗng; không tự retry]
-    C -- onError --> F{Loại lỗi được phép retry?}
-    F -- Không --> G[Truyền lỗi]
-    F -- Có --> H{Còn retry budget và deadline?}
-    H -- Không --> G
-    H -- Có --> I[Backoff và jitter]
-    I --> J[Resubscribe upstream]
+    A[Initial subscribe] --> B[Couchbase operation]
+    B --> C{Signal?}
+    C -- Success --> D[onNext/complete]
+    C -- Empty --> E[empty completion; no automatic retry]
+    C -- onError --> F{Error eligible for retry?}
+    F -- No --> G[Propagate error]
+    F -- Yes --> H{Retry budget and deadline left?}
+    H -- No --> G
+    H -- Yes --> I[Backoff and jitter]
+    I --> J[Re-subscribe upstream]
     J --> B
 ```
 
-**Điểm quan trọng:** Retry hoạt động theo tín hiệu **`onError`**, không retry completion rỗng trừ khi code cố tình chuyển empty thành error. Không được làm điều đó mù quáng với truy vấn SQL++ còn đang chờ index cập nhật.
+**Key point:** Retry reacts to **`onError` signals**; it does not retry empty completions unless code deliberately turns empty into an error. Never do that blindly for SQL++ queries waiting on index updates.
 
-### 9.1. Resubscribe có thể kích hoạt lại I/O thật
+### 9.1. Re-Subscribing Can Trigger Real I/O Again
 
-Một `Mono<Customer>` của repository thường đại diện cho một thao tác I/O khi được subscribe. Retry tạo subscription mới, nên có thể gọi lại SDK. Với phép đọc theo ID, kết quả có thể khác vì document bị sửa, xóa hoặc hết TTL giữa các lần thử.
+A repository `Mono<Customer>` typically represents an I/O operation on subscription. Retrying creates a new subscription and can invoke the SDK again. For ID reads, results can differ between attempts if the document is edited, deleted, or expires via TTL.
 
-Với mutation, retry có thể lặp ghi hoặc lặp các bước phụ bên trong pipeline. Không có bảo đảm “hai subscription nhưng đúng một mutation”.
+For mutations, retries can duplicate writes or repeat side steps inside the pipeline. There is no automatic guarantee of "two subscriptions, exactly one mutation."
 
-## 10. `retryWhen` với backoff, jitter và filter
+## 10. `retryWhen` with Backoff, Jitter, and Filtering
 
-Đây là mẫu diễn đạt cấu hình retry có điều kiện:
+Pattern expressing a conditional retry configuration:
 
 ```java
 import java.time.Duration;
@@ -399,8 +399,8 @@ import reactor.core.publisher.Mono;
 import reactor.util.retry.Retry;
 
 Retry readRetrySpec = Retry.backoff(
-        2,                       // Tối đa 2 lần thử thêm.
-        Duration.ofMillis(200)   // Backoff cơ sở.
+        2,                       // At most 2 extra attempts.
+        Duration.ofMillis(200)   // Base backoff.
     )
     .maxBackoff(Duration.ofSeconds(2))
     .jitter(0.5)
@@ -410,25 +410,25 @@ Mono<Customer> customer = repository.findById(id)
     .retryWhen(readRetrySpec);
 ```
 
-`isTransientReadFailure` là helper cần triển khai bằng **phân loại lỗi đúng SDK/Spring Data phiên bản và thao tác đọc**. Ví dụ này minh họa cấu trúc Reactor; không có nghĩa mọi lỗi socket đều nên retry hoặc mọi operation Couchbase tự động idempotent.
+`isTransientReadFailure` is a helper you implement by **classifying errors for your exact SDK/Spring Data version and read operation**. This example shows Reactor structure; it does not imply every socket error should retry or every Couchbase operation is automatically idempotent.
 
-### 10.1. Phân biệt tổng số attempts và số retries
+### 10.1. Distinguish Total Attempts from Retries
 
-`Retry.backoff(2, ...)` cho tối đa **2 retries** sau lần đầu, tức tối đa **3 attempts** nếu cả hai lần trước lỗi và policy không dừng sớm. Quan sát metrics phải ghi cả attempts, retries và số operation cuối cùng thành công/thất bại.
+`Retry.backoff(2, ...)` allows up to **2 retries** after the initial call, meaning up to **3 attempts** if the first two fail and policy does not stop earlier. Observability metrics should track attempts, retries, and final request success/failure separately.
 
-### 10.2. Vì sao cần backoff và jitter?
+### 10.2. Why Are Backoff and Jitter Needed?
 
-Nếu hàng nghìn request timeout cùng lúc rồi retry ngay, Query/KV Service có thể nhận một đợt tải mới đúng lúc đang bão hòa. Backoff giãn các attempts; jitter làm giảm hiện tượng nhiều client retry đồng bộ.
+If thousands of requests time out together and retry immediately, the Query/KV Service gets slammed by a fresh wave of load right while saturated. Backoff spaces out attempts; jitter desynchronizes clients so they do not retry in lockstep.
 
-Nhưng backoff **không tạo thêm tài nguyên cho cluster**; nếu số request mới vẫn vượt năng lực, cần admission, rate limit, bulkhead và tối ưu index/query. Đồng thời tổng thời gian chờ vẫn phải nằm trong deadline của request.
+However, backoff **adds no cluster capacity**; if incoming traffic still exceeds capacity, apply admission control, rate limits, bulkheads, and query/index optimization. Total elapsed time must still stay within the request deadline.
 
-### 10.3. Khi hết retry budget có thể có wrapper error
+### 10.3. Exhausted Retries Can Emit a Wrapper Error
 
-Ở Reactor, một số `Retry` strategy khi cạn lần thử có thể phát lỗi dạng **retry-exhausted** kèm nguyên nhân gốc. Không viết test/mapping giả định chắc chắn sẽ nhận nguyên văn exception đầu tiên. Kiểm tra cause, cấu hình `onRetryExhaustedThrow` nếu cần bảo toàn một hợp đồng lỗi, và tương thích với Reactor version.
+In Reactor, some `Retry` strategies emit a **retry-exhausted** exception wrapping the original cause when retries run out. Never write tests or error mappers assuming the exact original exception class always surfaces unchanged. Inspect the cause chain, configure `onRetryExhaustedThrow` if you need to preserve a specific error contract, and verify against your Reactor version.
 
-### 10.4. Retry có thể có hiệu ứng ở vị trí đặt operator
+### 10.4. Operator Placement Affects What Retry Observes
 
-Xem xét:
+Consider:
 
 ```java
 Mono<Customer> tracked = repository.findById(id)
@@ -437,28 +437,28 @@ Mono<Customer> tracked = repository.findById(id)
     .doOnError(error -> metrics.recordFinalReadFailure());
 ```
 
-`metrics` là đối tượng minh họa cần ứng dụng cung cấp. `doOnError` **trước** `retryWhen` quan sát từng attempt lỗi; `doOnError` **sau** retry quan sát lỗi cuối nếu policy không phục hồi. Đây là cách tách **attempt-level** khỏi **request-level** metrics. Không coi bộ đếm attempt là số HTTP requests độc lập.
+`metrics` is an illustrative application-provided helper. `doOnError` **before** `retryWhen` observes each failing attempt; `doOnError` **after** retry observes the final failure if recovery fails. This separates **attempt-level** metrics from **request-level** metrics. Never count attempt metrics as independent HTTP requests.
 
-## 11. Retry có điều kiện theo operation, không chỉ theo exception
+## 11. Conditional Retries Depend on Operation Type, Not Just Exception
 
-Một classifier đúng phải xét cả **tác vụ**:
+A sound classifier considers **what operation is running**:
 
-| Operation | Khả năng retry | Rủi ro |
+| Operation | Retry suitability | Risk |
 | --- | --- | --- |
-| `findById(id)` | Có thể xem xét nếu lỗi tạm thời | Kết quả thay đổi vì TTL/update; nhiều attempts gây tải. |
-| SQL++ SELECT đọc | Có thể nếu idempotent và không vượt deadline | Query scan đắt có thể lặp toàn bộ, gây quá tải. |
-| `existsById(id)` | Có thể nếu lỗi tạm thời | Kết quả rỗng/false không phải tín hiệu lỗi. |
-| Insert-only với ID cố định | Chỉ theo chiến lược idempotency và xác nhận outcome | Lần đầu commit nhưng phản hồi mất → lần sau duplicate. |
-| Upsert/`save` | Cần hiểu CAS/khả năng ghi lặp | Có thể overwrite hoặc mutate hai lần. |
-| Increment số điểm | Không retry mù quáng | Có thể cộng hai lần khi outcome đầu không rõ. |
-| Delete theo ID | Cần chính sách về ID tái sử dụng/not-found/CAS | Xóa lần nữa có semantics khác; document có thể được tạo lại. |
-| Multi-document transaction | Dùng transaction retry protocol/version tương thích | Callback có thể chạy lại; side effect ngoài transaction bị lặp. |
+| `findById(id)` | Consider for transient errors | Value can change via TTL/updates; extra attempts add load. |
+| SQL++ SELECT read | Possible if idempotent and within deadline | Expensive scans can repeat in full, overloading cluster. |
+| `existsById(id)` | Possible for transient errors | False/empty is not an error signal. |
+| Insert-only with fixed ID | Only with idempotency strategy and outcome check | First write committed with lost response → next attempt hits duplicate. |
+| Upsert/`save` | Must understand CAS and repeat-write risk | Can overwrite newer changes or mutate twice. |
+| Point increment | Never retry blindly | Can double-add when first outcome is unknown. |
+| Delete by ID | Needs policy on ID reuse/not-found/CAS | Re-deleting has different semantics; ID might be recreated. |
+| Multi-document transaction | Use version-compatible txn retry protocol | Callbacks may re-run; non-txn side effects repeat. |
 
-Một thao tác **set giá trị cố định** có thể idempotent theo giá trị cuối, nhưng nếu đồng thời có người đổi document, retry vẫn có thể ghi đè ý định mới. Idempotency về dữ liệu không thay thế optimistic locking hoặc business authorization.
+An operation **setting a fixed value** can be value-idempotent, yet if someone else updates the document concurrently, retrying can still overwrite newer intent. Value idempotency does not replace optimistic locking or business authorization.
 
-## 12. Timeout: giới hạn thời gian chờ nhưng không tự hủy công việc ở server
+## 12. Timeouts: Bound Wait Time Without Automatically Cancelling Server Work
 
-Trong Reactor, `timeout` có thể phát lỗi nếu upstream không tạo tín hiệu trong khoảng được cấu hình:
+In Reactor, `timeout` emits an error if upstream fails to signal within the configured window:
 
 ```java
 import java.time.Duration;
@@ -467,13 +467,13 @@ Mono<Customer> limited = repository.findById(id)
     .timeout(Duration.ofSeconds(3));
 ```
 
-Với một `Mono` đọc theo ID, đây là timeout khi không nhận kết quả/tín hiệu kết thúc đúng hạn theo semantics operator. Nếu timeout, downstream nhận lỗi phù hợp, thường liên quan `TimeoutException`.
+For an ID read `Mono`, this times out if no item or terminal signal arrives on time per operator semantics. On timeout, downstream receives an error typically involving `TimeoutException`.
 
-**Không được suy ra:** Couchbase Server chắc chắn không đọc document, không ghi mutation, hoặc đã giải phóng ngay mọi tài nguyên. Timeout ở Reactor ảnh hưởng subscription tại điểm đặt operator; SDK/Query Service có timeout/cancellation riêng.
+**Never infer:** that Couchbase Server definitely did not read the document, did not write the mutation, or immediately freed all resources. Reactor `timeout` acts on the subscription at that operator; the SDK and Query Service have separate timeout/cancellation mechanisms.
 
-### 12.1. `Flux.timeout(Duration)` không phải deadline tổng thời gian toàn truy vấn
+### 12.1. `Flux.timeout(Duration)` Is Not a Total Query Deadline
 
-Ví dụ:
+Example:
 
 ```java
 Flux<Customer> stream = repository
@@ -481,19 +481,19 @@ Flux<Customer> stream = repository
     .timeout(Duration.ofSeconds(2));
 ```
 
-Với `Flux`, overload cơ bản của `timeout(Duration)` thường giới hạn **khoảng chờ tới item đầu và khoảng cách giữa các item tiếp theo**. Nếu query phát một row mỗi giây trong nhiều phút, nó có thể **không timeout** dù tổng request đã kéo dài hơn hai giây.
+On `Flux`, the basic `timeout(Duration)` overload typically bounds **the wait until the first item and gaps between subsequent items**. If a query emits one row per second for minutes, it may **never time out** even though the overall request far exceeds two seconds.
 
-Phân biệt ba mục tiêu:
+Distinguish three goals:
 
-| Loại giới hạn | Câu hỏi |
+| Limit type | Question |
 | --- | --- |
-| First-item timeout | Mất bao lâu để nhận dòng đầu? |
-| Idle/gap timeout | Có chờ quá lâu giữa hai tín hiệu kết quả không? |
-| Total deadline | Toàn bộ request/job còn bao nhiêu thời gian để hoàn tất? |
+| First-item timeout | How long to receive the first row? |
+| Idle/gap timeout | Did too much time pass between two result signals? |
+| Total deadline | How much total time remains for the entire request/job to finish? |
 
-Đối với API streaming, cần **deadline end-to-end** ở HTTP/job và timeout phía Query Service/SDK đúng phiên bản, không dựa duy nhất vào gap timeout của `Flux`.
+For streaming APIs, enforce an **end-to-end deadline** at HTTP/job scope plus version-appropriate Query Service/SDK timeouts, rather than relying solely on `Flux` gap timeouts.
 
-### 12.2. `timeout` có thể nhận fallback publisher
+### 12.2. `timeout` Can Accept a Fallback Publisher
 
 ```java
 Mono<Customer> result = repository.findById(id)
@@ -503,43 +503,43 @@ Mono<Customer> result = repository.findById(id)
     );
 ```
 
-Ví dụ thể hiện một publisher dự phòng khi không có tín hiệu đúng hạn. Nhưng fallback có thể **dữ liệu cũ**, cần kiểm tra tenant và chính sách nghiệp vụ. Timeout nguồn **không chứng minh** operation đã bị ngừng ở server; fallback không phải cơ chế giao dịch hoặc thay thế consistency.
+This shows switching to a fallback publisher when signals miss the deadline. Remember the fallback may hold **stale data**, requiring tenant checks and business approval. Source timeout **does not prove** the server stopped the operation; fallbacks are neither transactions nor consistency substitutes.
 
-## 13. Deadline end-to-end khác timeout từng đoạn
+## 13. End-to-End Deadlines Differ from Per-Step Timeouts
 
-Một HTTP request có thể trải qua:
+An HTTP request may pass through:
 
 ```text
 Authentication
   -> validation
-  -> chờ permit bulkhead
+  -> bulkhead permit wait
   -> Couchbase KV get
   -> SQL++ query
   -> DTO mapping
   -> HTTP serialization
 ```
 
-Nếu **mỗi bước có timeout 5 giây**, tổng request có thể vượt xa SLA 5 giây. Thiết kế đúng là một **deadline tổng** (ví dụ từ lúc nhận request) và các ngân sách con dựa trên thời gian còn lại.
+If **every step has a 5-second timeout**, total request latency can far exceed a 5-second SLA. Proper design tracks one **overall deadline** (from request arrival) and allocates sub-budgets from remaining time.
 
-### 13.1. Ngân sách minh họa
+### 13.1. Illustrative Budget Allocation
 
-Giả sử SLA toàn request là 2 giây. Một cách phân bổ ban đầu:
+Suppose the overall request SLA is 2 seconds. One initial breakdown:
 
-| Bước | Ngân sách tối đa minh họa |
+| Step | Illustrative max budget |
 | --- | ---: |
 | Authentication/validation | 100 ms |
 | Admission/bulkhead wait | 150 ms |
-| KV/Query I/O gồm retries | 1.300 ms |
+| KV/Query I/O including retries | 1,300 ms |
 | Mapping/response | 200 ms |
-| Dự phòng/jitter | 250 ms |
+| Reserve/jitter | 250 ms |
 
-Đây là **bài tập phân bổ deadline**, không phải ngưỡng mặc định Spring Data hay Couchbase. Latency cần được đo trên workload thực tế, và tổng các khoảng phải còn margin.
+This is a **deadline-budgeting exercise**, not Spring Data or Couchbase defaults. Measure real workload latencies and leave margin in the sum.
 
-### 13.2. Deadline nên có hiệu lực với retry
+### 13.2. Deadlines Must Govern Retries
 
-Một policy backoff 200 ms rồi 400 ms nhưng mỗi attempt có thể mất 1,5 giây sẽ dễ vượt HTTP deadline 2 giây. Retry budget phải xét **thời gian còn lại**, không chỉ số lần thử.
+A policy with 200 ms then 400 ms backoff when each attempt can take 1.5 seconds easily blows past a 2-second HTTP deadline. Retry budgets must account for **remaining time**, not just attempt counts.
 
-Một mẫu tổ chức:
+One structural pattern:
 
 ```java
 Mono<Customer> readWithBoundedRetry = Mono.defer(
@@ -549,11 +549,11 @@ Mono<Customer> readWithBoundedRetry = Mono.defer(
     .timeout(Duration.ofSeconds(2));
 ```
 
-Đặt `timeout` **ngoài** retry thường cho phép tổng pipeline bị timeout trong thời hạn đó theo semantics của `Mono`. Nhưng timeout/cancel vẫn là giới hạn chờ tại Reactor, không thay SDK/server cancellation. Nếu bên trong có bước blocking/side effect, còn phải xử lý chúng theo cách riêng.
+Placing `timeout` **outside** retry generally bounds the total pipeline duration within that `Mono` semantics window. Yet timeout/cancel remains a Reactor wait bound, not SDK/server cancellation. Any inner blocking work or side effects still need separate handling.
 
-### 13.3. Thứ tự `timeout` và `retryWhen` làm đổi ngữ nghĩa
+### 13.3. Order of `timeout` and `retryWhen` Changes Semantics
 
-**Timeout cho từng attempt:**
+**Per-attempt timeout:**
 
 ```java
 Mono<Customer> perAttemptTimeout = repository.findById(id)
@@ -561,9 +561,9 @@ Mono<Customer> perAttemptTimeout = repository.findById(id)
     .retryWhen(readRetrySpec);
 ```
 
-Mỗi lần subscribe lại upstream, giới hạn chờ của `timeout` có thể được áp dụng lại; **tổng** thời gian gồm attempts + backoff có thể vượt một giây.
+Each upstream re-subscription re-applies `timeout`; **total** duration across attempts plus backoff can exceed one second.
 
-**Timeout cho toàn chuỗi attempts:**
+**Total timeout across the retry sequence:**
 
 ```java
 Mono<Customer> totalTimeout = repository.findById(id)
@@ -571,76 +571,76 @@ Mono<Customer> totalTimeout = repository.findById(id)
     .timeout(Duration.ofSeconds(2));
 ```
 
-Đây là cách tổ chức tổng thời gian chờ của **publisher tại vị trí đó**, nhưng không thay deadline của HTTP/job và SDK. Với batch/`Flux`, cần đặc biệt cẩn trọng vì timeout dạng gap khác timeout tổng thời gian.
+This caps total wait time of the **publisher at that point**, without replacing HTTP/job or SDK deadlines. For batches/`Flux`, take extra care because gap timeouts differ from total duration limits.
 
-## 14. Timeout ở SDK và Query Service
+## 14. Timeouts in the SDK and Query Service
 
-Ngoài operator Reactor, Couchbase Java SDK và Query Service có cấu hình timeout tùy operation/SDK version. Với SQL++ có thể có query timeout/options được truyền xuống server; với KV có operation timeout và retry/cancellation semantics riêng.
+Beyond Reactor operators, the Couchbase Java SDK and Query Service have operation/version-specific timeouts. SQL++ supports query timeouts/options passed to the server; KV has operation timeouts and its own retry/cancellation semantics.
 
-Khi sử dụng Spring Data repository hoặc `ReactiveCouchbaseTemplate`:
+When using Spring Data repositories or `ReactiveCouchbaseTemplate`:
 
-- Kiểm tra phương thức nào cho phép truyền timeout/query options theo **release đang chạy**.
-- Không giả định một tùy chọn SDK đặt trực tiếp sẽ tự áp dụng cho mọi repository query.
-- Với `@Query`, xác minh binding, query context, projection và metadata trước khi chỉnh timeout.
-- Lấy dấu vết request để đối chiếu **Reactor timeout**, **SDK timeout** và **server-side query timeout**.
-- Tránh đặt SDK timeout dài hơn đáng kể deadline của caller mà không có lý do; công việc server có thể tiếp tục sau khi client đã ngừng chờ.
+- Check which methods accept timeouts/query options in **your running release**.
+- Never assume an SDK-level setting automatically applies to every repository query.
+- For `@Query`, verify bindings, query context, projections, and metadata before tuning timeouts.
+- Trace requests to correlate **Reactor timeouts**, **SDK timeouts**, and **server-side query timeouts**.
+- Avoid setting SDK timeouts vastly longer than caller deadlines without reason; server work can linger long after the client gave up.
 
-Một timeout ở Query Service có thể không giống lỗi mất kết nối của KV. Phân loại lỗi phải xem đúng API, không dựa vào một chuỗi message tiếng Anh bất biến.
+A Query Service timeout may look different from a KV disconnect. Classify errors using proper APIs rather than brittle English message strings.
 
-## 15. Một mutation timeout có thể đã commit
+## 15. A Mutation Timeout May Already Have Committed
 
-Đây là tình huống quan trọng nhất với `save` hoặc `delete`.
+This is the most critical scenario for `save` or `delete`.
 
 ```text
-T0: Client gọi POST tạo customer
-T1: Reactor subscribe repository.save(customer)
-T2: SDK gửi mutation tới Couchbase
-T3: Couchbase ghi document thành công
-T4: Response bị trễ/mất
-T5: Reactor timeout; caller thấy lỗi
+T0: Client sends POST to create customer
+T1: Reactor subscribes to repository.save(customer)
+T2: SDK sends mutation to Couchbase
+T3: Couchbase writes document successfully
+T4: Response is delayed or lost
+T5: Reactor times out; caller sees an error
 ```
 
-Từ góc nhìn caller, kết quả **không rõ**; không thể kết luận “chưa ghi”.
+From the caller's perspective, the outcome is **unknown**; you cannot conclude "not written."
 
-### 15.1. Vì sao retry tạo ID mới nguy hiểm?
+### 15.1. Why Retrying with a New ID Is Dangerous
 
-Nếu mỗi lần retry sinh một document ID khác, lần đầu có thể đã commit. Lần thứ hai sẽ tạo bản sao nghiệp vụ thay vì phục hồi một request thất bại.
+If every retry generates a new document ID, the first attempt may already have committed. The second attempt creates a duplicate business record instead of recovering a failed request.
 
-Nên dùng **ID xác định** hoặc **idempotency key** ổn định theo request nghiệp vụ, cộng với quy tắc kiểm tra trạng thái trước khi lặp.
+Use **deterministic IDs** or stable **idempotency keys** tied to the business request, paired with state checks before retrying.
 
-### 15.2. Insert-only khác upsert
+### 15.2. Insert-Only Differs from Upsert
 
-Nếu mục tiêu “chỉ tạo document khi ID chưa tồn tại”, một **insert-only** theo ID đã xác định là lựa chọn tự nhiên ở key-value. API insert-only của `ReactiveCouchbaseTemplate` hoặc SDK phải được kiểm tra theo version:
+If the goal is "create the document only if the ID does not exist," an **insert-only** call with a deterministic ID is natural at the key-value layer. Verify the insert-only API on `ReactiveCouchbaseTemplate` or the SDK for your version:
 
 ```java
-// API fluent minh họa, cần đối chiếu chữ ký theo Spring Data version.
+// Illustrative fluent API; verify exact signature for your Spring Data version.
 Mono<Customer> inserted = template
     .insertById(Customer.class)
     .one(customer);
 ```
 
-Nếu attempt thứ hai gặp duplicate ID, có thể là một lần tạo đã thành công trước đó hoặc là document vốn có sẵn từ trước; cần xác minh **nội dung/idempotency token** và quyền tenant, không mặc định duplicate nghĩa là thành công hợp lệ.
+If a second attempt hits a duplicate ID, it may reflect an earlier attempt that succeeded or an unrelated pre-existing document; inspect **contents/idempotency tokens** and tenant authorization rather than blindly treating duplicate as success.
 
-### 15.3. Upsert không tự bảo đảm exactly-once
+### 15.3. Upsert Does Not Guarantee Exactly-Once
 
-`repository.save(customer)` hoặc một operation upsert có semantics phụ thuộc entity ID/version và API. Việc cùng một document ID được ghi hai lần không nhất thiết tạo hai document, nhưng vẫn có thể cập nhật CAS/TTL, kích hoạt event/audit hoặc làm overwrite thay đổi đồng thời. Vì vậy **số document cuối bằng một** không phải bằng chứng side effect chỉ xảy ra một lần.
+`repository.save(customer)` or an upsert has semantics depending on entity ID/version and API. Writing the same document ID twice may not create two documents, yet can still refresh CAS/TTL, emit duplicate audits/events, or overwrite concurrent changes. Thus **ending up with one document** is not proof side effects happened only once.
 
-## 16. CAS/`@Version` và retry khi có cạnh tranh
+## 16. CAS/`@Version` and Retrying Under Contention
 
-Giả sử hai request cùng đọc version/CAS V1:
+Suppose two requests read the same version/CAS V1:
 
 ```text
 A: read V1, set status = ARCHIVED
 B: read V1, set status = SUSPENDED
-A: save -> success, CAS thay đổi
-B: save với V1 -> conflict (nếu CAS được áp dụng)
+A: save -> succeeds, CAS changes
+B: save with V1 -> conflict (when CAS is enforced)
 ```
 
-Khi entity dùng `@Version` và đường save của Spring Data Couchbase hỗ trợ optimistic locking đúng cách, CAS conflict cho biết dữ liệu đã đổi trong lúc xử lý. Đây **không đơn thuần là lỗi mạng tạm thời**.
+When an entity uses `@Version` and Spring Data Couchbase's save path supports optimistic locking properly, a CAS conflict indicates data changed during processing. This is **not merely a transient network error**.
 
-### 16.1. Khi nào có thể thử lại CAS conflict?
+### 16.1. When Can a CAS Conflict Be Retried?
 
-Một nghiệp vụ **đặt trạng thái tuyệt đối** có thể được thiết kế để đọc lại và tính lại nếu quy tắc cho phép. Ví dụ:
+An operation **setting an absolute state** can be designed to re-read and re-evaluate if business rules permit. Example:
 
 ```java
 import org.springframework.dao.OptimisticLockingFailureException;
@@ -672,62 +672,62 @@ public Mono<Customer> archiveWithRetry(String tenantId, String id) {
 }
 ```
 
-Ví dụ minh họa **re-read và xác minh lại trạng thái mỗi lần attempt**, không retry một object cũ đã sửa trong bộ nhớ. Loại exception CAS cần được kiểm chứng theo Spring Data/SDK version; không mặc định mọi conflict đều ánh xạ chính xác vào `OptimisticLockingFailureException`.
+This illustrates **re-reading and re-validating state on every attempt**, rather than retrying a stale modified object in memory. Verify the exact CAS exception type for your Spring Data/SDK version; never assume every conflict maps identically to `OptimisticLockingFailureException`.
 
-**Cẩn trọng:** Không dùng một CAS retry để ghi đè ý định người khác nếu nghiệp vụ yêu cầu báo 409 cho người dùng. Và không retry mutation có side effect ngoài DB không idempotent trong callback.
+**Caution:** Never use a CAS retry to overwrite another user's update if business rules require returning 409 to the caller. And never retry callbacks containing non-idempotent external side effects.
 
-### 16.2. Increment điểm khác đặt điểm
+### 16.2. Incrementing Points Differs from Setting Points
 
-`customer.setLoyaltyPoints(customer.getLoyaltyPoints() + 100)` có thể được tính lại sau CAS conflict nếu **toàn bộ nghiệp vụ cộng điểm là idempotent theo request ID**. Nếu lần ghi đầu đã commit nhưng response timeout, việc đọc lại và cộng thêm 100 có thể cộng **lần thứ hai**.
+`customer.setLoyaltyPoints(customer.getLoyaltyPoints() + 100)` can only be recomputed after a CAS conflict if **the entire point-grant operation is idempotent by request ID**. If the first write committed while its response timed out, re-reading and adding 100 again applies the bonus **a second time**.
 
-Do đó cần tách:
-- **Xung đột CAS đã xác nhận:** một attempt không ghi được vì version cũ.
-- **Timeout/outcome không rõ:** mutation có thể đã ghi rồi.
-- **Idempotency:** request cộng điểm được nhận diện để không áp dụng hai lần.
+Separate three situations:
+- **Confirmed CAS conflict:** an attempt failed to write due to stale version.
+- **Timeout/unknown outcome:** the mutation may already have written.
+- **Idempotency:** the point-grant request is tracked so it never applies twice.
 
-Ba tình huống đòi hỏi chính sách khác nhau.
+These three situations require distinct handling policies.
 
-## 17. Xóa document và retry
+## 17. Document Deletion and Retries
 
 ```java
 Mono<Void> removal = repository.deleteById(documentId);
 ```
 
-`Mono<Void>` hoàn tất có nghĩa thao tác được báo hoàn tất theo hợp đồng repository/SDK; **không nhất thiết cho biết document trước đó có tồn tại hoặc được phép xóa theo trạng thái nghiệp vụ**.
+`Mono<Void>` completion means the operation completed per repository/SDK contract; **it does not necessarily reveal whether the document existed beforehand or met business deletion rules**.
 
-Trong CRM đa tenant, không xóa theo ID từ client mà thiếu phân quyền. Nếu cần chỉ xóa customer ARCHIVED và không có retention hold, phải kiểm tra điều kiện tenant/status/hold và dùng CAS/transaction hoặc điều kiện mutation phù hợp để tránh race giữa đọc và xóa.
+In a multi-tenant CRM, never delete by a client-supplied ID without authorization. When only ARCHIVED customers without a retention hold may be deleted, check tenant/status/hold and use CAS, transactions, or conditional mutations to close the race between read and delete.
 
-### 17.1. Retry xóa phải xét việc tái sử dụng ID
+### 17.1. Delete Retries Must Consider ID Reuse
 
-Nếu document bị xóa thành công nhưng caller timeout, retry `deleteById(id)` có thể gặp not-found. Có thể định nghĩa “đã không tồn tại” là trạng thái đích thành công, **nếu** hệ thống bảo đảm ID không bị tái sử dụng để tạo document mới ngay giữa hai attempts.
+If a document was deleted successfully while the caller timed out, retrying `deleteById(id)` may encounter not-found. Treating "already absent" as success is viable only **if** the system guarantees the ID cannot be reused to create a new document between attempts.
 
-Nếu ID có thể tái sử dụng, retry xóa không có CAS hoặc idempotency có nguy cơ xóa nhầm document mới. Một thiết kế phù hợp cần xác định lifecycle và điều kiện quyền ở thời điểm mutation.
+If IDs can be reused, retrying delete without CAS or idempotency risks deleting a newly created document by mistake. Good design checks lifecycle rules and permissions at mutation time.
 
-### 17.2. SQL++ DELETE không giống KV remove
+### 17.2. SQL++ DELETE Differs from KV Remove
 
-Một câu SQL++ `DELETE ... WHERE ...` có semantics khác operation `repository.delete(entity)` ở đường KV về index consistency, CAS/callback, query metrics và transaction. Không tự đặt `@Query` DML vào repository rồi xem nó tương đương thao tác xóa có điều kiện nếu chưa kiểm chứng khả năng hỗ trợ và effect của version.
+A SQL++ `DELETE ... WHERE ...` statement differs from `repository.delete(entity)` on the KV path in index consistency, CAS/callbacks, query metrics, and transactions. Never put DML inside repository `@Query` and treat it as equivalent to conditional delete without verifying version support and behavior.
 
-## 18. Lỗi query và index: đừng retry một câu SQL++ sai
+## 18. Query and Index Errors: Never Retry Invalid SQL++
 
-`findByTenantIdAndStatus(...)` thường thực hiện SQL++ theo field JSON, trong khi `findById(id)` thường là KV. Chúng sử dụng đường backend khác nhau.
+`findByTenantIdAndStatus(...)` typically runs SQL++ over JSON fields, whereas `findById(id)` typically uses KV. They take different backend paths.
 
 ```sql
--- SQL++ minh họa ý định.
+-- Illustrative SQL++ intent.
 SELECT c.*
 FROM `app`.`crm`.`customers` AS c
 WHERE c.`tenant_id` = $tenantId
   AND c.`status` = $status;
 ```
 
-Nếu lỗi do **SQL++ syntax, keyspace, binding, missing index hoặc quyền**, retry cùng statement không sửa được nguyên nhân. Cần chẩn đoán:
+If an error stems from **SQL++ syntax, keyspace, bindings, missing indexes, or permissions**, retrying the exact same statement will not fix it. Diagnose:
 
-1. Namespace bucket/scope/collection đang được truy cập.
-2. Field JSON theo `@Field`, discriminator và projection do Spring Data tạo.
-3. Binding parameters và kiểu dữ liệu.
-4. Index phù hợp với `WHERE` và `ORDER BY`.
-5. Kế hoạch `EXPLAIN` và tài nguyên Query Service.
+1. Target bucket/scope/collection namespace.
+2. JSON fields via `@Field`, discriminators, and Spring Data projections.
+3. Parameter bindings and types.
+4. Indexes matching `WHERE` and `ORDER BY`.
+5. `EXPLAIN` plan and Query Service resources.
 
-Index tham khảo:
+Reference index:
 
 ```sql
 CREATE INDEX ix_customers_tenant_status
@@ -737,9 +737,9 @@ ON `app`.`crm`.`customers`(
 );
 ```
 
-Đây chỉ là ví dụ định hướng; index thật phải dựa trên query đã chạy và dữ liệu đại diện, đặc biệt nếu Spring Data thêm discriminator khác hoặc query có sort/limit.
+This is a directional example only; real indexes must fit the executed query and representative data, especially when Spring Data adds a discriminator or the query sorts/limits.
 
-### 18.1. `EXPLAIN` giúp phân biệt lỗi hiệu năng với lỗi mạng
+### 18.1. `EXPLAIN` Distinguishes Performance Errors from Network Errors
 
 ```sql
 EXPLAIN
@@ -749,18 +749,18 @@ WHERE c.`tenant_id` = "tenant-a"
   AND c.`status` = "ACTIVE";
 ```
 
-Query timeout có thể vì server đang bị quá tải **hoặc** vì query scan/sort rất đắt. Retry query đắt nhiều lần có thể làm cluster chậm hơn; cần index/limit/admission, không chỉ tăng attempts.
+A query timeout can occur because the server is overloaded **or** because the query performs an expensive scan/sort. Retrying expensive queries repeatedly worsens cluster load; fix indexes, limits, and admission rather than bumping retry counts.
 
-## 19. Read-after-write: index lag không phải lúc nào là lỗi
+## 19. Read-After-Write: Index Lag Is Not Always an Error
 
-Sau khi `save` thành công:
+After a successful `save`:
 
 ```java
 Mono<Customer> byId = repository.save(customer)
     .flatMap(saved -> repository.findById(saved.getId()));
 ```
 
-Đường đọc ID thường là KV. Nhưng:
+The ID read typically hits KV. However:
 
 ```java
 Flux<Customer> byStatus = repository.save(customer)
@@ -772,12 +772,12 @@ Flux<Customer> byStatus = repository.save(customer)
     );
 ```
 
-Truy vấn SQL++ có thể chưa thấy mutation tại mức scan consistency mặc định vì secondary index cập nhật bất đồng bộ.
+The SQL++ query may not yet see the mutation at default scan consistency because secondary indexes update asynchronously.
 
-**Không nên:**
+**Avoid:**
 
 ```java
-// Anti-pattern: cứ query rỗng là báo lỗi để retry hàng chục lần.
+// Anti-pattern: turning empty results into errors to retry dozens of times.
 Flux<Customer> wrong = repository
     .findByTenantIdAndStatus(tenantId, "ACTIVE")
     .switchIfEmpty(Flux.error(
@@ -786,80 +786,80 @@ Flux<Customer> wrong = repository
     .retry(20);
 ```
 
-Ngoài việc tăng tải, empty có thể là kết quả **đúng** của câu query.
+Besides adding load, empty can be the **correct** result of the query.
 
-### 19.1. Nếu cần read-your-own-write
+### 19.1. When Read-Your-Own-Write Is Required
 
-Đánh giá query scan consistency tương đương `REQUEST_PLUS` hoặc mutation-state options khi Spring Data/SDK version hỗ trợ. Lựa chọn có thể làm query chờ index, tăng latency; phải cân đối deadline và throughput.
+Evaluate scan consistency equivalent to `REQUEST_PLUS` or mutation-state options when supported by your Spring Data/SDK version. That option can make queries wait for the index, raising latency; balance deadlines and throughput.
 
-Nếu đã biết ID của document vừa ghi, KV read theo ID có thể phù hợp hơn query field trong nhiều use case. Không dùng retry empty như cách thay thế bắt buộc cho consistency option.
+When you already know the freshly written document ID, a KV read by ID often fits better than a field query. Never use empty-result retries as a mandatory workaround for consistency options.
 
-## 20. Bulkhead, concurrency và retry storm
+## 20. Bulkheads, Concurrency, and Retry Storms
 
-Một batch đọc:
+A batch read:
 
 ```java
 Flux<Customer> customers = Flux.fromIterable(ids)
     .flatMap(repository::findById, 8);
 ```
 
-`8` giới hạn số publisher con đang được xử lý đồng thời **trong pipeline này**, không giới hạn toàn instance. Với 100 HTTP requests cùng fan-out, số KV operations vẫn có thể lớn.
+`8` caps concurrent inner publishers **in this pipeline**, not across the whole instance. With 100 concurrent fan-out HTTP requests, total KV operations can still surge.
 
-Nếu mỗi inner có ba attempts, tổng công việc I/O có thể tăng đáng kể khi cluster đang chậm. Thiết kế cần:
+If each inner tries three attempts, total I/O balloons just as the cluster slows down. Design for:
 
-- Concurrency limit theo batch.
-- **Shared bulkhead** theo instance và loại workload (KV/query/mutation).
-- Hạn mức hoặc admission theo tenant nếu cần.
-- Rate limit và bounded queue để tránh giữ vô hạn request đang chờ.
-- Retry budget theo **số attempts toàn hệ thống và deadline**.
-- Backoff/jitter để giảm retry đồng bộ.
-- Metrics theo attempts, successful operations và rejections.
+- Per-batch concurrency limits.
+- **Shared bulkheads** per instance and workload class (KV/query/mutation).
+- Per-tenant quotas or admission where needed.
+- Rate limits and bounded queues to avoid holding unlimited waiting requests.
+- Retry budgets based on **system-wide attempts and deadlines**.
+- Backoff/jitter to break synchronized retry waves.
+- Separate metrics for attempts, successful operations, and rejections.
 
-**Không xem backpressure `request(n)` là rate limiter toàn cluster.** Nó chỉ điều tiết tín hiệu trong pipeline Reactor; Couchbase vẫn phải xử lý các operation đã được gửi.
+**Never treat Reactor backpressure `request(n)` as a cluster-wide rate limiter.** It only regulates signals inside the Reactor pipeline; Couchbase still processes operations already dispatched.
 
-### 20.1. Vị trí retry so với bulkhead ảnh hưởng phép đếm slot
+### 20.1. Retry Placement Relative to Bulkhead Affects Slot Accounting
 
-Nếu bulkhead bảo vệ **toàn chuỗi retry**, permit có thể bị giữ trong lúc backoff. Nếu bulkhead bảo vệ **mỗi attempt**, permit được nhả giữa retries nhưng retry phải xin admission lần nữa. Hai chính sách khác nhau về fairness và tải, cần đánh giá trên SLO.
+If the bulkhead wraps **the entire retry chain**, permits stay held during backoff. If the bulkhead wraps **each attempt**, permits are freed between retries while retries re-enter admission. The two policies differ in fairness and load; evaluate against SLOs.
 
-### 20.2. Retry quá sớm có thể làm outage dài hơn
+### 20.2. Retrying Too Early Prolonged Outages
 
-Vòng lặp xấu:
+Vicious cycle:
 
 ```text
-Cluster chậm
-  -> timeout tăng
-  -> retry ngay
-  -> nhiều query/transactions hơn
-  -> queue và CPU tăng
-  -> timeout lại tăng
+Cluster slows down
+  -> timeouts rise
+  -> immediate retries
+  -> more queries/transactions
+  -> queues and CPU climb
+  -> timeouts rise further
 ```
 
-Trong quá tải, **từ chối sớm** có thể tốt hơn để request chờ rồi timeout hàng loạt. HTTP có thể trả 429 cho quota tenant hoặc 503 cho overload theo hợp đồng; cần thiết kế client retry guidance và tránh “mọi client retry đúng sau một giây”.
+Under overload, **rejecting early** is often better than letting requests queue and time out en masse. HTTP can return 429 for tenant quotas or 503 for overload per contract; provide client retry guidance and avoid having every client retry at the exact same one-second mark.
 
-## 21. Cancellation khác error và success
+## 21. Cancellation Differs from Error and Success
 
-Một request WebFlux có thể bị client cancel khi Couchbase operation còn đang chạy. Trong Reactor, `doFinally` cho phép quan sát tín hiệu kết thúc ở vị trí operator đó:
+A WebFlux request can be cancelled by the client while a Couchbase operation is in flight. In Reactor, `doFinally` observes the terminal signal at that operator position:
 
 ```java
 Mono<Customer> tracked = repository.save(customer)
     .doFinally(signal -> metrics.recordTerminalSignal(signal));
 ```
 
-`metrics` là helper ứng dụng. `doFinally` có thể quan sát `ON_COMPLETE`, `ON_ERROR` hoặc `CANCEL` tùy vị trí pipeline và behavior operator.
+`metrics` is an application helper. `doFinally` observes `ON_COMPLETE`, `ON_ERROR`, or `CANCEL` depending on pipeline position and operator behavior.
 
-Không dùng `CANCEL` làm bằng chứng server chưa ghi; không dùng `ON_COMPLETE` tại downstream `take` để chứng minh SQL++ đã quét hết tập dữ liệu; và không coi HTTP client không nhận response là chứng cứ mutation rollback.
+Never treat `CANCEL` as proof the server did not write; never treat `ON_COMPLETE` downstream of `take` as proof SQL++ scanned the whole dataset; and never treat an HTTP client missing its response as proof a mutation rolled back.
 
-### 21.1. `timeout` thường dẫn đến cancellation upstream
+### 21.1. `timeout` Typically Triggers Upstream Cancellation
 
-Khi `timeout` phát lỗi cho downstream, upstream có thể bị hủy theo hợp đồng Reactor. Nhưng command đã gửi tới SDK/Server có thể vẫn đang được xử lý. Nếu đây là mutation, trạng thái cuối cần được xác minh như mục 15.
+When `timeout` signals an error downstream, upstream may be cancelled per Reactor's contract. Yet commands already sent to the SDK/Server can keep executing. For mutations, verify final state as described in section 15.
 
-### 21.2. Retry trên cancellation?
+### 21.2. Retry on Cancellation?
 
-Retry operators xử lý `onError` theo chiến lược, không có nghĩa mọi `cancel` tự thành lỗi retry. Không cố tạo retry cho client đã ngắt kết nối nếu không có một job owner riêng chịu trách nhiệm hoàn tất thao tác, ghi audit và xác nhận outcome.
+Retry operators react to `onError` per policy; `cancel` does not automatically become a retriable error. Do not attempt to retry work for a disconnected client unless a dedicated job owner owns completion, auditing, and outcome verification.
 
-## 22. Giao dịch và retry: ranh giới không được nhập nhằng
+## 22. Transactions and Retries: Do Not Blur the Boundary
 
-Một pipeline:
+A pipeline:
 
 ```java
 Mono<Void> workflow = repository.save(customerA)
@@ -867,33 +867,33 @@ Mono<Void> workflow = repository.save(customerA)
     .then();
 ```
 
-không tạo transaction nhiều document. Nếu A đã ghi nhưng B lỗi, thao tác A vẫn có thể tồn tại.
+does not create a multi-document transaction. If A writes and B fails, A's change persists.
 
-Nếu nghiệp vụ yêu cầu all-or-nothing, phải dùng **transaction API Couchbase SDK và Spring Data tương thích đúng phiên bản**; xác minh operation tham gia cùng transaction context, retry protocol, giới hạn và cancellation.
+When business rules require all-or-nothing, use **the exact Couchbase SDK and Spring Data transaction API compatible with your version**; verify participating operations, transaction context, retry protocols, limits, and cancellation behavior.
 
-### 22.1. Không bọc transaction tùy tiện bằng `retryWhen`
+### 22.1. Never Wrap Transactions Arbitrarily in `retryWhen`
 
-Một số transaction APIs có cơ chế retry riêng cho conflict/tạm thời. Nếu đặt thêm retry bên ngoài mà không hiểu hợp đồng, transaction callback có thể chạy lại nhiều lần, và side effect ngoài transaction (gửi email, gọi HTTP thanh toán, ghi event không có idempotency) có thể bị thực hiện lặp.
+Transaction APIs often include their own retry logic for conflicts and transient errors. Wrapping an external retry around them without understanding the contract can re-run the transaction callback multiple times, repeating external non-transactional side effects (emails, payment HTTP calls, non-idempotent events).
 
-Đặt các side effect không thể rollback ngoài callback hoặc thiết kế outbox/saga/idempotency theo nghiệp vụ. Retry Reactor không tự biến một quy trình phân tán thành giao dịch nguyên tử.
+Keep non-rollbackable side effects outside the callback, or use outbox/saga/idempotency patterns per business rules. Reactor retries do not turn a distributed workflow into an atomic transaction.
 
-## 23. TTL, hết hạn và quyết định fallback
+## 23. TTL, Expiration, and Fallback Decisions
 
-Document có TTL có thể hết hạn giữa hai lần subscription. Nếu `findById` trả empty, không được mặc định là “Query Service đang timeout”. Nếu cache fallback còn giữ phiên bản cũ, cần cân nhắc liệu trả một customer đã hết TTL có vi phạm quy tắc retention hoặc quyền truy cập hay không.
+Documents with TTL can expire between subscriptions. If `findById` returns empty, never assume "Query Service timed out." If a fallback cache still holds an old copy, decide whether returning a TTL-expired customer violates retention or authorization rules.
 
-Một vài câu hỏi:
+Questions to ask:
 
-- Document hết TTL là **không tồn tại** hay được phép tạo mới?
-- Một phép update đang chờ có được thực hiện nếu document vừa hết hạn không?
-- `save` sau khi document hết hạn có vô tình tạo lại document không?
-- Fallback cache có TTL phù hợp với chính sách dữ liệu và quyền tenant không?
-- Có retention hold không được phép bỏ qua không?
+- Is a TTL-expired document **nonexistent**, or may it be recreated?
+- Should a pending update proceed if the document just expired?
+- Could `save` after expiration accidentally resurrect the document?
+- Does fallback cache TTL align with data policy and tenant permissions?
+- Is there a retention hold that must never be bypassed?
 
-Không dùng retry empty để “giữ sống” một document lẽ ra phải hết hạn. TTL, CAS và mutation expiration cần được test theo đúng API/version.
+Never retry empty results to "keep alive" a document meant to expire. TTL, CAS, and mutation expiration must be tested against your exact API/version.
 
-## 24. WebFlux: ánh xạ lỗi thành HTTP response phù hợp
+## 24. WebFlux: Mapping Errors to Appropriate HTTP Responses
 
-Controller WebFlux có thể trả publisher mà không `block()`:
+A WebFlux controller can return publishers without `block()`:
 
 ```java
 import org.springframework.http.ResponseEntity;
@@ -924,63 +924,63 @@ public class CustomerController {
 }
 ```
 
-`CustomerService` và phương thức `findForAuthenticatedTenant` là thành phần **cần ứng dụng triển khai** với xác thực/ủy quyền tenant và xử lý lifecycle. Ví dụ chỉ cho hình dạng API, không phải endpoint production đầy đủ.
+`CustomerService` and `findForAuthenticatedTenant` are components **the application must implement** with tenant authentication/authorization and lifecycle handling. This example only shows API shape, not a complete production endpoint.
 
-### 24.1. Gợi ý phân loại response
+### 24.1. Suggested Response Classification
 
-| Tình huống | Response thường xem xét |
+| Scenario | Typical response to consider |
 | --- | --- |
-| Input không hợp lệ | 400 Bad Request. |
-| Không có document theo quyền caller | 404 Not Found theo chính sách. |
-| Caller không được phép | 403 hoặc 404 theo chính sách chống lộ tồn tại. |
-| Xung đột CAS/transition | 409 Conflict. |
-| Quá quota/rate limit | 429 Too Many Requests. |
-| Tạm thời không phục vụ/overload | 503 Service Unavailable. |
-| Deadline request vượt | 504 hoặc mã gateway timeout phù hợp kiến trúc. |
-| Lỗi SQL++ do bug/config | Lỗi hệ thống có cảnh báo và correlation ID, không trả raw query cho client. |
+| Invalid input | 400 Bad Request. |
+| Document missing for caller's permissions | 404 Not Found per policy. |
+| Unauthorized caller | 403 or 404 per existence-hiding policy. |
+| CAS/state transition conflict | 409 Conflict. |
+| Quota/rate limit exceeded | 429 Too Many Requests. |
+| Temporary unavailability/overload | 503 Service Unavailable. |
+| Request deadline exceeded | 504 or architecture-appropriate gateway timeout code. |
+| SQL++ bug/config error | System error with alert and correlation ID; never return raw query text to client. |
 
-Ánh xạ cần định nghĩa qua exception handler/controller advice hoặc tầng service theo kiến trúc. **Không có bảo đảm** Spring tự chuyển mọi exception sang những mã HTTP trên nếu ứng dụng chưa cấu hình.
+Define mappings via exception handlers/controller advice or service layers per your architecture. **Spring does not automatically translate every exception** into those HTTP statuses unless configured.
 
-### 24.2. Tránh lộ dữ liệu qua lỗi
+### 24.2. Avoid Data Leakage Through Errors
 
-Không trả raw exception message chứa SQL++, keyspace, tham số khách hàng hay stack trace. Error response nên có mã ổn định, correlation ID và hướng dẫn retry chỉ khi thực sự thích hợp. Tenant phải đến từ context đã xác thực, không từ path/query param tự khai báo.
+Never return raw exception messages containing SQL++, keyspaces, customer parameters, or stack traces. Error responses should carry stable error codes, correlation IDs, and retry hints only when genuinely appropriate. Tenants must come from authenticated context, never self-declared path/query parameters.
 
-## 25. Quan sát và chẩn đoán lỗi
+## 25. Observability and Error Diagnostics
 
-Để biết một lần timeout là do client hay backend, nên thu thập tín hiệu theo tầng:
+To tell whether a timeout came from client or backend, collect signals per layer:
 
-| Tầng | Chỉ số/nhật ký cần có |
+| Layer | Metrics/logs needed |
 | --- | --- |
 | HTTP/WebFlux | Request ID, deadline, status, cancel, p95/p99. |
-| Service Reactor | Subscription, attempts, retries, delay, `onError`/`onComplete`/`cancel`. |
-| Admission/bulkhead | In-flight, queue, rejected/accepted, time waiting. |
-| Spring Data | Tên method/use case, namespace, mapping error. |
-| Couchbase SDK | Operation type KV/query, timeout, request context/trace theo version. |
-| Query Service | Statement mẫu đã redact, duration, index/plan/rows khi có. |
-| Index Service | Chọn index, scan range và tải. |
-| Mutation | CAS conflict, unknown outcome, idempotency token/result. |
+| Service Reactor | Subscriptions, attempts, retries, delays, `onError`/`onComplete`/`cancel`. |
+| Admission/bulkhead | In-flight count, queue depth, rejected/accepted, wait times. |
+| Spring Data | Method/use case name, namespace, mapping errors. |
+| Couchbase SDK | Operation type (KV/query), timeout, request context/trace per version. |
+| Query Service | Redacted statement templates, duration, index/plan/rows where available. |
+| Index Service | Index chosen, scan ranges, and load. |
+| Mutation | CAS conflicts, unknown outcomes, idempotency tokens/results. |
 
-Phân biệt:
+Distinguish:
 
-- **Attempt latency**: thời gian của một lần gọi I/O.
-- **End-to-end latency**: gồm admission, backoff, retries, mapping và response.
-- **Retry count**: số lần gọi thêm, không phải số request độc lập.
-- **Final success**: kết quả cuối của request hoặc job.
-- **Unknown write outcome**: không thể kết luận bằng lỗi timeout đơn thuần.
+- **Attempt latency:** duration of one I/O attempt.
+- **End-to-end latency:** includes admission, backoff, retries, mapping, and response.
+- **Retry count:** extra attempts, not independent requests.
+- **Final success:** ultimate outcome of the request or job.
+- **Unknown write outcome:** cannot be inferred from a timeout error alone.
 
-### 25.1. Log vừa đủ để điều tra
+### 25.1. Log Just Enough to Investigate
 
-Nên log code/operation type, correlation ID, tenant ID dưới dạng kiểm soát, trạng thái timeout/retry và tổng số attempts. Không log mật khẩu, token, toàn bộ customer document, số điện thoại/email hoặc query parameters nhạy cảm.
+Log error/operation codes, correlation IDs, controlled tenant IDs, timeout/retry flags, and total attempts. Never log passwords, tokens, full customer documents, phone numbers/emails, or sensitive query parameters.
 
-### 25.2. Khi `onErrorResume` làm metric biến mất
+### 25.2. When `onErrorResume` Hides Metrics
 
-Nếu fallback chuyển lỗi thành success, cần metric **fallback_used** để nhìn thấy backend đang trục trặc; chỉ đo số HTTP 200 sẽ che giấu sự cố. Khi dữ liệu stale được phép trả, phản hồi cũng nên chỉ rõ độ mới nếu nghiệp vụ cần.
+If a fallback turns errors into successes, emit a **`fallback_used`** metric so backend degradation stays visible; tracking only HTTP 200 masks outages. When returning stale data is permitted, indicate freshness in the response if business rules require it.
 
-## 26. Kiểm thử retry bằng `StepVerifier` và virtual time
+## 26. Testing Retries with `StepVerifier` and Virtual Time
 
-### 26.1. Thử lại một phép đọc tạm thời lỗi hai lần
+### 26.1. Retrying a Read That Fails Transiently Twice
 
-Dùng nguồn Reactor thuần để kiểm tra **số subscription** và backoff, không cần Couchbase thật:
+Use a pure Reactor source to test **subscription counts** and backoff without needing live Couchbase:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -1027,9 +1027,9 @@ class RetryPolicyTest {
 }
 ```
 
-Bài test kiểm tra hai retries rồi thành công ở attempt thứ ba. `withVirtualTime` làm các khoảng backoff dùng virtual scheduler thay vì chờ thời gian thực. Vì publisher được tạo **bên trong supplier** nên scheduler virtual được thiết lập đúng lúc.
+This test verifies two retries before succeeding on attempt three. `withVirtualTime` runs backoff delays on a virtual scheduler instead of waiting in real time. Constructing the publisher **inside the supplier** ensures the virtual scheduler is active in time.
 
-### 26.2. Lỗi không transient không được retry
+### 26.2. Non-Transient Errors Must Not Retry
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -1067,9 +1067,9 @@ void doesNotRetryValidationFailure() {
 }
 ```
 
-Test thứ hai là một **phương thức minh họa thuộc cùng test class `RetryPolicyTest` ở mục 26.1**, để có thể dùng class `SimulatedTransientFailure`; không phải file Java độc lập với tất cả import.
+This second test is an **illustrative method inside the same `RetryPolicyTest` class from section 26.1** so it can reference `SimulatedTransientFailure`; it is not a standalone Java file with all imports.
 
-### 26.3. Kiểm tra timeout của `Mono` bằng virtual time
+### 26.3. Testing `Mono` Timeout with Virtual Time
 
 ```java
 import java.time.Duration;
@@ -1086,11 +1086,11 @@ StepVerifier.withVirtualTime(() ->
     .verify();
 ```
 
-Test chỉ chứng minh hành vi Reactor. Không suy luận từ PASS rằng Query Service của Couchbase đã dừng một câu SQL++ sau hai giây.
+This test only proves Reactor behavior. Do not deduce from a PASS that Couchbase Query Service stopped a SQL++ statement after two seconds.
 
-## 27. Kiểm thử riêng cho `Flux` timeout
+## 27. Specific Tests for `Flux` Timeouts
 
-Với `Flux`, điều quan trọng là **phát item đều đặn vẫn có thể tránh gap timeout dù tổng luồng dài**.
+With `Flux`, remember that **steady item emission avoids gap timeouts even when the overall stream is long**.
 
 ```java
 import java.time.Duration;
@@ -1107,48 +1107,48 @@ StepVerifier.withVirtualTime(() ->
     .verifyComplete();
 ```
 
-Bài test dùng publisher thuần phát mỗi nửa giây, nên không có gap vượt một giây; tổng luồng vẫn kéo dài khoảng hai giây. Vì thế `Flux.timeout(Duration)` không phải công cụ duy nhất để áp một deadline tổng.
+This pure publisher emits every half second, so no gap exceeds one second; total stream duration still runs about two seconds. Hence `Flux.timeout(Duration)` alone cannot enforce a total deadline.
 
-### 27.1. Test fallback phải kiểm tra trạng thái “stale”
+### 27.1. Fallback Tests Must Verify "Stale" State
 
-Với cache fallback, cần test:
-- Chỉ kích hoạt khi lỗi thuộc nhóm cho phép.
-- Không chạy khi nguồn hoàn tất rỗng bình thường.
-- Không trả dữ liệu của tenant khác.
-- Gắn nhãn stale/as-of đúng hợp đồng.
-- Dùng deadline cho cả fallback.
-- Nếu fallback lỗi, vẫn báo lỗi cho caller, không giả một entity.
+For cache fallbacks, test that:
+- It activates only for eligible error classes.
+- It does not run on normal empty completion.
+- It never returns another tenant's data.
+- It attaches `stale`/`asOf` labels per contract.
+- The fallback itself obeys deadlines.
+- If the fallback errors, the caller still receives an error rather than a fabricated entity.
 
-### 27.2. Test retry exhaustion cần kiểm tra wrapper/cause
+### 27.2. Retry Exhaustion Tests Must Inspect Wrappers/Causes
 
-Khi retry hết lượt, Reactor có thể phát exception bọc nguyên nhân gốc. Dùng assertions theo thông điệp hợp đồng hoặc cause chain đã kiểm chứng ở version, không viết test chỉ so type của exception lần đầu rồi xem đó là chân lý cố định.
+When retries run out, Reactor can emit an exception wrapping the root cause. Assert against your error contract or verified cause chain for your version rather than matching only the initial exception class and assuming it never changes.
 
-## 28. Integration test Couchbase: không chỉ kiểm thử Reactor
+## 28. Couchbase Integration Tests: Do Not Test Only Reactor
 
-Các test ở mục 26–27 là **unit tests về tín hiệu Reactor**. Chúng không thay thế integration test trên Couchbase cluster/test collection riêng.
+Tests in sections 26–27 are **unit tests of Reactor signals**. They do not replace integration tests against a dedicated Couchbase test cluster/collection.
 
-### 28.1. Bộ test nên có
+### 28.1. Test Suite Coverage
 
-| Tình huống | Bằng chứng cần xác minh |
+| Scenario | Evidence to verify |
 | --- | --- |
-| `findById` có document | Một entity đúng ID/tenant rồi complete. |
-| `findById` không tồn tại | Empty, không tự retry. |
-| Query trả tập rỗng đúng | Empty completion, không tạo lỗi giả. |
-| SQL++ sai syntax/binding | Error, retry policy không lặp vô ích. |
-| Thiếu index | Lỗi đúng và cảnh báo cấu hình, không retry storm. |
-| Lỗi KV/query tạm thời được mô phỏng có kiểm soát | Retry hữu hạn và timeout tổng. |
-| Insert-only với ID trùng | Xác định lỗi duplicate và dữ liệu không bị ghi đè. |
-| Timeout sau mutation | Quy trình xác nhận outcome/idempotency; không giả rollback. |
-| CAS conflict | Hai bản đọc cùng version, save bản sau bị xử lý đúng. |
-| Xóa có điều kiện | Không xóa tenant khác/trạng thái chưa hợp lệ. |
-| Query ngay sau save | Scan consistency đáp ứng yêu cầu nghiệp vụ. |
-| TTL expiration | Không nhầm hết hạn với lỗi kết nối. |
-| Transaction nhiều document | Retry/rollback theo API hỗ trợ; side effect ngoài transaction an toàn. |
-| Batch partial failure | Biết item nào thành công/thất bại; không giả toàn batch rollback. |
+| `findById` with existing doc | Single entity with matching ID/tenant, then complete. |
+| `findById` missing | Empty completion, no automatic retry. |
+| Query matching nothing | Empty completion, no artificial error. |
+| SQL++ syntax/binding error | Error signal; retry policy does not loop pointlessly. |
+| Missing index | Clear error and config alert; no retry storm. |
+| Controlled simulated transient KV/query error | Bounded retries and total timeout. |
+| Insert-only with duplicate ID | Duplicate error detected and existing data preserved. |
+| Timeout after mutation | Outcome verification/idempotency flow; no assumed rollback. |
+| CAS conflict | Two reads at same version; second save handled properly. |
+| Conditional delete | Never deletes other tenants or disallowed statuses. |
+| Query right after save | Scan consistency meets business requirements. |
+| TTL expiration | Do not confuse expiration with connectivity failures. |
+| Multi-document transaction | Retry/rollback per supported API; external side effects safe. |
+| Batch partial failure | Per-item success/failure tracked; no assumed full-batch rollback. |
 
-Dùng namespace/fixture **dành riêng cho test**, có timeout và teardown rõ; không thực hiện insert/delete trên production để thử hành vi retry.
+Use a **test-only** namespace and fixtures with clear timeouts and teardown; never insert or delete in production to test retry behavior.
 
-### 28.2. StepVerifier tích hợp với repository
+### 28.2. `StepVerifier` Integrated with Repository
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -1180,131 +1180,131 @@ class ReactiveCustomerRepositoryIT {
 }
 ```
 
-Đây là **khung integration test**, không thể chạy nếu chưa có test cluster, credentials, fixture, dependency và mapping tương ứng. Nó chứng minh readback khi dữ liệu đã được seed, không chứng minh retry policy hoặc timeout tự an toàn. Cần bổ sung các trường hợp lỗi/thời gian/cạnh tranh riêng.
+This is an **integration test skeleton** and will not run without a test cluster, credentials, fixtures, dependencies, and matching mappings. It proves readback of seeded data, not that retry policies or timeouts are safe. Add dedicated error, timing, and concurrency test cases.
 
-## 29. Những anti-pattern thường gặp
+## 29. Common Anti-Patterns
 
-| Anti-pattern | Hệ quả | Hướng sửa |
+| Anti-pattern | Consequence | Fix |
 | --- | --- | --- |
-| `onErrorResume(e -> Mono.empty())` mọi nơi | Biến lỗi database thành not-found. | Phân biệt empty và error. |
-| `retry()` cho mọi exception | Lặp lỗi syntax/permission/validation. | Filter theo loại lỗi và operation. |
-| Retry liên tục, không backoff | Retry storm khi cluster chậm. | Budget, backoff/jitter, admission. |
-| Retry mutation sau timeout với ID mới | Dữ liệu nghiệp vụ có thể bị tạo trùng. | ID/idempotency token ổn định. |
-| Xem CAS conflict là lỗi mạng | Ghi đè hoặc retry stale object. | Kiểm tra transition, re-read khi được phép. |
-| Dùng `Flux.timeout(2s)` làm deadline tổng | Luồng phát đều có thể kéo dài vô hạn. | Deadline end-to-end riêng. |
-| Bọc mọi bước trong timeout 5s | Tổng request có thể vượt SLA nhiều lần. | Ngân sách tổng và per-attempt. |
-| Chỉ tăng timeout khi SQL++ chậm | Query thiếu index có thể càng tốn tài nguyên. | `EXPLAIN`, index, limit, projection. |
-| Retry query rỗng để đợi index | Tải tăng, rỗng có thể là kết quả đúng. | Query consistency/KV lookup. |
-| Bật `REQUEST_PLUS` cho mọi truy vấn | Tăng latency/tài nguyên khi không cần. | Chọn theo yêu cầu read-after-write. |
-| `onErrorComplete` cho audit/mutation | Mất dấu dữ liệu chưa ghi. | Propagate lỗi và lưu outcome. |
-| Side effect ngoài transaction nằm trong callback retry | Gửi event/email/thanh toán lặp. | Outbox/idempotency và transaction API chuẩn. |
-| `onErrorContinue` tùy tiện | Khó xác định phần tử/lỗi bị bỏ qua. | Per-item outcome rõ. |
-| Dùng cancel làm bằng chứng rollback | Mutation đã gửi có thể vẫn commit. | Xác minh trạng thái cuối. |
-| Tự `subscribe()` trong service WebFlux | Mất lỗi, chạy lặp, lifecycle khó kiểm soát. | Return publisher. |
-| Không kiểm soát tenant trong fallback cache | Có thể lộ dữ liệu chéo tenant. | Security context và cache key/authorization. |
-| Log raw exception + query params nhạy cảm | Rò rỉ dữ liệu. | Redaction, correlation ID. |
+| `onErrorResume(e -> Mono.empty())` everywhere | Turns database errors into not-found. | Separate empty from error. |
+| `retry()` for every exception | Repeats syntax/permission/validation bugs. | Filter by error type and operation. |
+| Immediate retries without backoff | Triggers retry storms when cluster slows down. | Budgets, backoff/jitter, admission control. |
+| Retrying mutation after timeout with a new ID | Business records can be duplicated. | Deterministic IDs/idempotency tokens. |
+| Treating CAS conflicts as network errors | Overwrites newer updates or retries stale objects. | Check transitions; re-read only when allowed. |
+| Using `Flux.timeout(2s)` as a total deadline | Steady streams can run indefinitely. | Separate end-to-end deadline. |
+| Wrapping every step in a 5s timeout | Total request can exceed SLA severalfold. | Overall budget plus per-attempt caps. |
+| Only raising timeouts on slow SQL++ | Unindexed queries burn even more resources. | `EXPLAIN`, indexes, limits, projections. |
+| Retrying empty queries to wait for index | Adds load; empty may be valid. | Scan consistency or KV lookups. |
+| Enabling `REQUEST_PLUS` on every query | Adds latency/load needlessly. | Apply only where read-your-own-write is required. |
+| `onErrorComplete` on audits/mutations | Silently drops failed writes. | Propagate errors and record outcomes. |
+| Non-transactional side effects in retried txn callbacks | Sends duplicate events/emails/payments. | Outbox/idempotency and proper transaction APIs. |
+| Arbitrary `onErrorContinue` | Hard to trace dropped items and errors. | Explicit per-item outcomes. |
+| Treating cancel as proof of rollback | Dispatched mutations may still commit. | Verify final state. |
+| Calling `subscribe()` inside WebFlux services | Lost errors, duplicate execution, unclear lifecycle. | Return publishers. |
+| Skipping tenant checks in fallback caches | Risks cross-tenant data leaks. | Security context and tenant-scoped cache keys/auth. |
+| Logging raw exceptions + sensitive query params | Data exposure. | Redaction and correlation IDs. |
 
-## 30. Bài tập vận dụng
+## 30. Practice Exercises
 
-### Bài A — Empty hay error?
+### Exercise A — Empty or Error?
 
-`repository.findById(id)` hoàn tất mà không phát customer. Có nên `retryWhen` ba lần để bảo đảm đọc được?
+`repository.findById(id)` completes without emitting a customer. Should you chain `retryWhen` three times to ensure it reads?
 
-**Đáp án:** Không mặc định. Empty có thể là kết quả đúng (không có document/hết TTL); retry dành cho lỗi tạm thời đã được phân loại. Nếu nghiệp vụ yêu cầu document tồn tại, chuyển empty thành not-found theo hợp đồng.
+**Answer:** Not by default. Empty can be a valid result (missing document or expired TTL); retries are for classified transient failures. If business rules require the document to exist, map empty to not-found per contract.
 
-### Bài B — Tác dụng của `doOnError`
+### Exercise B — Effect of `doOnError`
 
-`doOnError(logger::warn)` có phục hồi hoặc retry operation không?
+Does `doOnError(logger::warn)` recover from or retry an operation?
 
-**Đáp án:** Không. Nó quan sát lỗi, sau đó lỗi tiếp tục lan truyền. Cần `retryWhen`, `onErrorResume` hoặc mapping theo chính sách riêng.
+**Answer:** No. It observes the error, which then keeps propagating. You need `retryWhen`, `onErrorResume`, or mapping per policy.
 
-### Bài C — Hai lần retry nghĩa là mấy attempts?
+### Exercise C — How Many Attempts for Two Retries?
 
-`Retry.backoff(2, Duration.ofMillis(100))` cho bao nhiêu lần gọi tối đa nếu cả hai retry đều được thực hiện?
+`Retry.backoff(2, Duration.ofMillis(100))` performs at most how many total calls if both retries run?
 
-**Đáp án:** Lần gọi đầu và tối đa hai lần thêm, tổng tối đa ba attempts.
+**Answer:** One initial attempt plus up to two retries, for a maximum of three total attempts.
 
-### Bài D — `Flux.timeout`
+### Exercise D — `Flux.timeout`
 
-Một `Flux` phát một customer mỗi 500 ms trong 60 giây, rồi complete. `timeout(Duration.ofSeconds(1))` có tự chặn luồng sau đúng một giây không?
+A `Flux` emits one customer every 500 ms for 60 seconds and then completes. Does `timeout(Duration.ofSeconds(1))` terminate the stream after exactly one second?
 
-**Đáp án:** Không; overload này chủ yếu giám sát khoảng chờ item đầu và các khoảng giữa tín hiệu. Nếu không có gap quá ngưỡng, tổng thời gian có thể dài hơn một giây. Cần deadline tổng riêng.
+**Answer:** No; this overload monitors the wait for the first item and gaps between signals. With no gap exceeding one second, total duration can far exceed one second. Enforce a separate overall deadline.
 
-### Bài E — Timeout create
+### Exercise E — Create Timeout
 
-Một POST tạo customer trả timeout nhưng SDK có thể đã ghi thành công. Có nên retry với document ID ngẫu nhiên khác?
+A POST creating a customer times out, though the SDK may already have written it. Should you retry with a different random document ID?
 
-**Đáp án:** Không. Có thể tạo trùng nghiệp vụ. Dùng ID/idempotency token ổn định, kiểm tra outcome và phân biệt duplicate hợp lệ hay không.
+**Answer:** No. That can create duplicate business records. Use deterministic IDs/idempotency tokens, check outcomes, and verify whether duplicates are valid.
 
-### Bài F — CAS conflict
+### Exercise F — CAS Conflict
 
-Hai request đọc cùng version, request B gặp CAS conflict. Có nên retry mã save cũ vô hạn?
+Two requests read the same version, and request B hits a CAS conflict. Should you retry saving the stale in-memory object endlessly?
 
-**Đáp án:** Không. Có thể đọc lại và đánh giá transition nếu nghiệp vụ cho phép, với giới hạn. Nếu người dùng cần biết dữ liệu đã thay đổi, trả 409 thay vì tự ghi đè.
+**Answer:** No. Re-read and re-evaluate transitions if business rules permit, up to a limit. If users must know the data changed, return 409 instead of silently overwriting.
 
-### Bài G — Index lag
+### Exercise G — Index Lag
 
-Save đã complete nhưng query SQL++ theo status chưa thấy customer. Có nên chuyển `Flux.empty()` thành error rồi retry 20 lần?
+Save completed, yet a SQL++ status query does not see the customer yet. Should you convert `Flux.empty()` to an error and retry 20 times?
 
-**Đáp án:** Không mặc định. Index có thể chưa theo kịp hoặc thật sự không có kết quả. Dùng scan consistency phù hợp với read-your-own-write hoặc KV lookup theo ID, kiểm tra query/index.
+**Answer:** Not by default. The index may be catching up, or the result may genuinely be empty. Use scan consistency for read-your-own-write or KV lookup by ID, and verify queries/indexes.
 
-### Bài H — Retry storm
+### Exercise H — Retry Storm
 
-1.000 request cùng timeout, mỗi request lập tức retry ba lần. Điều gì có thể xảy ra?
+1,000 requests time out simultaneously and each immediately retries three times. What can happen?
 
-**Đáp án:** Lượng I/O tăng mạnh đúng lúc cluster chậm, kéo dài outage. Cần backoff/jitter, budget, limiter/admission, giảm fan-out, deadline và tối ưu query.
+**Answer:** I/O surges right while the cluster is degraded, prolonging the outage. Use backoff/jitter, retry budgets, limiters/admission control, reduced fan-out, deadlines, and query tuning.
 
-### Bài I — Lỗi syntax
+### Exercise I — Syntax Error
 
-Một `@Query` SQL++ sai tên collection, nên nhận lỗi khi thực thi. Có nên retry vì “mọi lỗi DB đều transient”?
+A `@Query` SQL++ method names the wrong collection and fails on execution. Should you retry because "all DB errors are transient"?
 
-**Đáp án:** Không. Sửa statement/namespace; retry cùng câu query chỉ tăng tải. Cần classification dựa trên lỗi và version SDK.
+**Answer:** No. Fix the statement/namespace; retrying the same broken query just wastes load. Classify errors based on error types and SDK version.
 
-### Bài J — Fallback cache
+### Exercise J — Fallback Cache
 
-Khi Couchbase tạm thời lỗi, API trả cache 30 phút trước. Tình huống nào có thể không chấp nhận?
+When Couchbase hits a transient error, the API returns a 30-minute-old cache entry. When is this unacceptable?
 
-**Đáp án:** Khi cần dữ liệu mới nhất để phân quyền, thanh toán, trạng thái retention hoặc quyết định nghiệp vụ quan trọng. Nếu chấp nhận, phải gắn nhãn stale và bảo đảm cache key/authorization theo tenant.
+**Answer:** When fresh data is required for authorization, payments, retention status, or critical business decisions. Even when acceptable, label responses as stale and enforce tenant-scoped cache keys/authorization.
 
-### Bài K — Deadline tổng
+### Exercise K — Overall Deadline
 
-Ba bước tuần tự, mỗi bước timeout 5 giây. Request có SLA 5 giây; cách cấu hình đó đủ không?
+Three sequential steps each have a 5-second timeout. The request SLA is 5 seconds; is that configuration sufficient?
 
-**Đáp án:** Không. Tổng có thể vượt 15 giây chưa kể retry/backoff. Cần một deadline end-to-end và ngân sách con.
+**Answer:** No. Total duration can exceed 15 seconds even before retries/backoff. Set one end-to-end deadline and sub-budgets.
 
-### Bài L — Transaction
+### Exercise L — Transactions
 
-Bọc `save(A).then(save(B))` bằng `retryWhen` có bảo đảm A và B cùng rollback khi B lỗi không?
+Does wrapping `save(A).then(save(B))` in `retryWhen` ensure A and B roll back together if B fails?
 
-**Đáp án:** Không. Đây là hai mutation riêng nếu chưa dùng transaction. Retry có thể khiến A bị gọi lại, tạo side effect. Phải dùng transaction API phù hợp và thiết kế idempotency.
+**Answer:** No. Without a real transaction, these are two separate mutations. Retrying can re-invoke A and repeat side effects. Use the proper transaction API and design idempotency.
 
-### Checklist trước khi triển khai phục hồi lỗi reactive
+### Pre-Deployment Checklist for Reactive Error Recovery
 
-| Câu hỏi | Bằng chứng cần có |
+| Question | Required evidence |
 | --- | --- |
-| Empty và error được phân biệt chưa? | `StepVerifier` cho 0/1/error. |
-| Exception đã được phân loại theo operation? | Read vs write, validation vs transient vs CAS. |
-| Retry chỉ cho lỗi thực sự có thể phục hồi? | Classifier theo SDK/version và test. |
-| Có backoff/jitter, số attempts hữu hạn? | Retry policy và metrics. |
-| Có deadline tổng ngoài per-attempt timeout? | End-to-end SLA và trace. |
-| `Flux.timeout` có bị hiểu nhầm deadline tổng? | Kiểm tra gap timeout vs total duration. |
-| SDK/Query timeout được đặt đúng tầng? | Query options và runtime version. |
-| Mutation timeout có thể đã commit? | Unknown outcome state, idempotency, xác minh. |
-| Insert-only có ID cố định? | Duplicate handling và record đối chiếu. |
-| CAS retry có re-read và kiểm tra transition? | Test hai version cạnh tranh. |
-| Có nguy cơ side effect khi retry transaction callback? | Outbox/idempotency hoặc transaction protocol đúng. |
-| Query có index/`EXPLAIN` và limit? | Không retry một query quá đắt. |
-| Query read-after-write cần consistency nào? | Kiểm tra index lag, `REQUEST_PLUS` khi phù hợp. |
-| TTL có thể tạo not-found hợp lệ? | Test expiration/recreate. |
-| Có limit concurrency và queue? | Bulkhead, rate/admission, metrics. |
-| Cancel/timeout không bị xem là rollback? | Tài liệu API và kiểm chứng outcome. |
-| Fallback có thể trả dữ liệu stale? | Chính sách nhất quán, nhãn as-of, tenant authorization. |
-| Logs/metrics có phân biệt attempts/final errors? | Correlation ID và redaction. |
-| Có virtual-time tests? | Backoff, timeout, no-retry-on-validation. |
-| Có integration tests đúng phiên bản Couchbase? | CAS, index, TTL, KV/SQL++, transaction. |
+| Are empty and error separated? | `StepVerifier` tests for 0/1/error. |
+| Are exceptions classified by operation? | Read vs. write, validation vs. transient vs. CAS. |
+| Do retries target only genuinely recoverable errors? | SDK/version-specific classifier and tests. |
+| Are backoff/jitter and finite attempts configured? | Retry policy and metrics. |
+| Is there an overall deadline beyond per-attempt timeouts? | End-to-end SLA and traces. |
+| Is `Flux.timeout` distinguished from a total deadline? | Tests for gap timeout vs. total duration. |
+| Are SDK/Query timeouts set at the right layers? | Query options and runtime version checks. |
+| Is mutation timeout treated as possibly committed? | Unknown-outcome states, idempotency, verification. |
+| Does insert-only use deterministic IDs? | Duplicate handling and lookup records. |
+| Do CAS retries re-read and re-check transitions? | Concurrent two-version tests. |
+| Are retried transaction callbacks safe from side effects? | Outbox/idempotency or proper transaction protocol. |
+| Do queries have indexes/`EXPLAIN` and limits? | Never retry overly expensive queries. |
+| Do read-after-write queries set needed consistency? | Index lag checks and `REQUEST_PLUS` where appropriate. |
+| Can TTL produce valid not-found outcomes? | Expiration/recreation tests. |
+| Are concurrency and queues bounded? | Bulkheads, rates/admission, metrics. |
+| Are cancel/timeout never treated as rollback? | API docs and outcome verification. |
+| Can fallbacks return stale data safely? | Consistency policy, as-of labels, tenant auth. |
+| Do logs/metrics separate attempts from final errors? | Correlation IDs and redaction. |
+| Are virtual-time tests present? | Backoff, timeouts, no-retry-on-validation. |
+| Are integration tests run on the real Couchbase version? | CAS, indexes, TTL, KV/SQL++, transactions. |
 
-## 31. Ghi nhớ
+## 31. Summary
 
-**Phục hồi lỗi trong Spring Data Couchbase reactive** bắt đầu từ việc phân biệt kết quả rỗng, lỗi hệ thống, xung đột cạnh tranh và dữ liệu chưa kịp xuất hiện qua SQL++ index. `doOnError` để quan sát, `onErrorMap` để ánh xạ, `onErrorResume` cho fallback có điều kiện, `retryWhen` cho lỗi tạm thời có khả năng thử lại an toàn, và `timeout` để giới hạn thời gian chờ **ở đúng ranh giới**. Với `Flux`, timeout giữa các tín hiệu không tự giới hạn tổng thời gian request.
+**Error recovery in reactive Spring Data Couchbase** starts with distinguishing empty results, system failures, concurrency conflicts, and data not yet visible in SQL++ indexes. Use `doOnError` for observation, `onErrorMap` for translation, `onErrorResume` for conditional fallbacks, `retryWhen` for safely retriable transient failures, and `timeout` to cap waits **at the right boundary**. On `Flux`, inter-signal gap timeouts do not bound total request duration.
 
-Một chính sách đáng tin cậy cần **lọc lỗi theo operation**, **giới hạn attempts/backoff/jitter/deadline**, **không retry mutation outcome không rõ một cách mù quáng**, **sử dụng ID/idempotency/CAS/transaction khi thích hợp**, và **không che outage thành danh sách rỗng**. Hãy đo đồng thời latency/retry/cancellation ở Reactor, SDK, Query Service/Index Service và kết quả dữ liệu ở Couchbase; chỉ khi các tầng cùng cho bằng chứng, ta mới có thể kết luận pipeline phục hồi đúng và không làm cluster quá tải.
+A reliable policy **filters errors per operation**, **bounds attempts, backoff, jitter, and deadlines**, **never retries ambiguous mutation outcomes blindly**, **uses deterministic IDs, idempotency, CAS, and transactions when appropriate**, and **never hides outages behind empty lists**. Measure latency, retries, and cancellations simultaneously across Reactor, the SDK, Query/Index Services, and Couchbase data state; only when all layers provide corroborating evidence can you confirm a reactive pipeline recovers safely without overloading the cluster.

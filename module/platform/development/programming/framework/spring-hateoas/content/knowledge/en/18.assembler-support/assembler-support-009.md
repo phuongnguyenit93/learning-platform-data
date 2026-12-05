@@ -1,33 +1,33 @@
-# Khi nào dùng support
+# When to use support
 
-Spring HATEOAS có hai cách phổ biến để xây assembler: triển khai trực tiếp `RepresentationModelAssembler<T, D>` hoặc kế thừa `RepresentationModelAssemblerSupport<T, D>`. Lớp `RepresentationModelAssemblerSupport` hữu ích khi resource có một self URI theo quy ước đơn giản dựa trên controller và ID của entity. Nó cung cấp sẵn cách khởi tạo resource model và tạo self link, giúp assembler tập trung vào dữ liệu response cùng các link nghiệp vụ.
+Spring HATEOAS has two common ways to build an assembler: implementing `RepresentationModelAssembler<T, D>` directly or extending `RepresentationModelAssemblerSupport<T, D>`. The `RepresentationModelAssemblerSupport` class is useful when a resource has a self URI following a simple convention based on the controller and the entity's ID. It provides built-in resource model instantiation and self-link generation, allowing the assembler to focus on response data and business links.
 
-Không phải assembler nào cũng cần lớp support. Nếu URI có cấu trúc đặc biệt, phụ thuộc nhiều path variable, hoặc cần kiểm soát toàn bộ cách tạo self link, triển khai `RepresentationModelAssembler` trực tiếp thường rõ ràng hơn. Lựa chọn phụ thuộc vào quy ước URI của API và mức độ tự động hóa thực sự giúp giảm code.
+Not every assembler needs the support class. If the URI has a special structure, depends on multiple path variables, or needs full control over how the self link is built, implementing `RepresentationModelAssembler` directly is often clearer. The choice depends on the API's URI conventions and whether the automation actually reduces code.
 
-## `RepresentationModelAssemblerSupport` giải quyết việc gì?
+## What does `RepresentationModelAssemblerSupport` solve?
 
-Một assembler thường phải thực hiện ba việc:
+An assembler typically performs three tasks:
 
-1. Tạo representation từ domain object.
-2. Thêm self link trỏ đến resource được biểu diễn.
-3. Thêm các link quan hệ hoặc link hành động phù hợp với trạng thái hiện tại.
+1. Creating a representation from a domain object.
+2. Adding a self link pointing to the represented resource.
+3. Adding relation or action links appropriate for the current state.
 
-Với `RepresentationModelAssembler<T, D>`, ứng dụng tự định nghĩa cả ba bước trong `toModel(T entity)`. `RepresentationModelAssemblerSupport<T, D>` là lớp cơ sở hỗ trợ trường hợp phổ biến: self link được xây theo controller class và ID của entity.
+With `RepresentationModelAssembler<T, D>`, the application defines all three steps inside `toModel(T entity)`. `RepresentationModelAssemblerSupport<T, D>` is a base class supporting the common case: the self link is built from the controller class and the entity ID.
 
-Lớp support nhận controller class và resource model class trong constructor. Nó cung cấp `createModelWithId(id, entity)` để khởi tạo model thông qua `instantiateModel(entity)` và thêm self link theo quy ước controller/resource ID. Assembler ghi đè `instantiateModel` để tạo đúng kiểu resource; sau đó `toModel` có thể bổ sung các link riêng của nghiệp vụ.
+The support class accepts the controller class and resource model class in its constructor. It provides `createModelWithId(id, entity)` to instantiate the model via `instantiateModel(entity)` and add the self link following the controller/resource ID convention. The assembler overrides `instantiateModel` to instantiate the right resource type; `toModel` can then append domain-specific links.
 
-Mô hình này phù hợp khi controller có mapping collection và item theo quy ước dễ dự đoán, chẳng hạn:
+This model fits when the controller has predictable collection and item mappings, such as:
 
 ```text
 GET /api/orders
 GET /api/orders/{id}
 ```
 
-ID của domain object được dùng làm định danh trong self URI của item. Lớp support giúp tránh lặp lại đoạn `linkTo(methodOn(...).one(id)).withSelfRel()` ở mọi assembler có cùng quy ước.
+The domain object's ID is used as the identifier in the item's self URI. The support class helps avoid repeating `linkTo(methodOn(...).one(id)).withSelfRel()` across every assembler sharing that convention.
 
-## Ví dụ resource model
+## Resource model example
 
-Giả sử API công bố đơn hàng với mã, trạng thái và tổng tiền. Resource model kế thừa `RepresentationModel` để mang các link:
+Suppose an API exposes orders with an ID, status, and total amount. The resource model extends `RepresentationModel` to carry links:
 
 ```java
 import java.math.BigDecimal;
@@ -61,11 +61,11 @@ public class OrderModel extends RepresentationModel<OrderModel> {
 }
 ```
 
-`OrderModel` là representation dành cho API, không phải JPA entity. Nó chỉ công bố các trường cần thiết cho client và kế thừa cơ chế link từ `RepresentationModel`.
+`OrderModel` is an API representation, not a JPA entity. It exposes only the fields clients need and inherits link management from `RepresentationModel`.
 
-## Kế thừa RepresentationModelAssemblerSupport
+## Extending RepresentationModelAssemblerSupport
 
-Assembler khai báo controller và kiểu resource trong constructor:
+The assembler declares the controller and resource type in its constructor:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -107,18 +107,18 @@ public class OrderModelAssembler
 }
 ```
 
-Điểm đáng chú ý:
+Key points:
 
-- `super(OrderController.class, OrderModel.class)` cung cấp controller dùng để xây link và kiểu resource cần khởi tạo.
-- `instantiateModel(Order order)` chịu trách nhiệm tạo nội dung resource model.
-- `createModelWithId(order.getId(), order)` tạo model và self link theo quy ước controller cùng ID.
-- `toModel` bổ sung link nghiệp vụ như `cancel` và link `orders`.
+- `super(OrderController.class, OrderModel.class)` supplies the controller used to build links and the resource type to instantiate.
+- `instantiateModel(Order order)` is responsible for creating the resource model content.
+- `createModelWithId(order.getId(), order)` creates the model and self link according to the controller-and-ID convention.
+- `toModel` appends business links such as `cancel` and `orders`.
 
-Trong ví dụ, `Order`, `OrderStatus` và `canBeCancelled()` là kiểu hoặc quy tắc domain do ứng dụng định nghĩa. Lớp support không tự biết nghiệp vụ hủy đơn; assembler chỉ công bố link dựa trên thông tin đã có trong entity.
+In the example, `Order`, `OrderStatus`, and `canBeCancelled()` are domain types or rules defined by the application. The support class has no built-in knowledge of order cancellation; the assembler simply advertises links based on data already present on the entity.
 
-## Controller theo quy ước URI
+## Controller following the URI convention
 
-Lớp support phát huy tác dụng khi mapping controller khớp với quy ước self URI mà assembler cần tạo:
+The support class works effectively when controller mappings match the self URI convention the assembler needs to generate:
 
 ```java
 import java.util.UUID;
@@ -164,60 +164,60 @@ class OrderController {
 }
 ```
 
-Controller điều phối HTTP và gọi service/assembler. `toCollectionModel` ánh xạ từng entity trong collection qua `toModel`; self link của collection được thêm riêng vì collection là một tài nguyên ở cấp khác với từng item. Link `cancel` được assembler thêm theo điều kiện domain.
+The controller coordinates HTTP handling and delegates to the service and assembler. `toCollectionModel` maps each entity in the collection via `toModel`; the collection's self link is added separately because a collection is a resource at a different level from individual items. The `cancel` link is added by the assembler based on domain conditions.
 
-Trong một ứng dụng thực tế, endpoint hủy thường trả `ResponseEntity<Void>` hoặc một representation phù hợp với hợp đồng API. Phần chữ ký `void` ở đây chỉ làm rõ mapping mà link builder tham chiếu. `methodOn` mô tả method controller để dựng URI; nó không gọi endpoint và không thực hiện thao tác hủy.
+In a real application, the cancel endpoint typically returns `ResponseEntity<Void>` or a representation matching the API contract. The `void` signature here merely clarifies the mapping referenced by the link builder. `methodOn` describes the controller method for URI construction; it does not invoke the endpoint or perform the cancellation.
 
-## Khi nào nên dùng lớp support?
+## When should you use the support class?
 
-Nên cân nhắc `RepresentationModelAssemblerSupport` khi các điều kiện sau đúng:
+Consider `RepresentationModelAssemblerSupport` when the following conditions hold:
 
-- Resource model là một kiểu cụ thể kế thừa `RepresentationModel`.
-- Mỗi item có một ID ổn định được dùng trong URI.
-- Self URI tuân theo quy ước controller và ID, ví dụ `/api/orders/{id}`.
-- Nhiều assembler có cùng quy tắc tạo self link và muốn tái sử dụng cơ chế đó.
-- Phần tùy biến chủ yếu nằm ở cách tạo resource model và các link bổ sung.
+- The resource model is a concrete type extending `RepresentationModel`.
+- Each item has a stable ID used in the URI.
+- The self URI follows a controller-and-ID convention, such as `/api/orders/{id}`.
+- Multiple assemblers share the same self-link creation rule and you want to reuse that mechanism.
+- Customization primarily lies in creating the resource model and adding extra links.
 
-Ví dụ điển hình là API quản lý `Order`, `Customer` hoặc `Product`, mỗi loại có endpoint chi tiết theo ID và resource model tương ứng. Lớp support giảm boilerplate ở self link, đồng thời giữ phép chuyển đổi domain-to-resource trong assembler.
+Typical examples are APIs managing `Order`, `Customer`, or `Product`, where each type has an ID-based detail endpoint and a corresponding resource model. The support class reduces boilerplate for the self link while keeping domain-to-resource conversion in the assembler.
 
-## Khi nào không nên dùng?
+## When should you not use it?
 
-Không nên chọn lớp support chỉ vì nó có chữ `Support`. Nếu self URI của resource không theo quy ước controller + ID, phần tự động có thể che khuất logic cần thiết hoặc tạo link không đúng ý nghĩa.
+Do not choose the support class just because it has `Support` in its name. If a resource's self URI does not follow the controller + ID convention, the automation can obscure required logic or produce semantically wrong links.
 
-| Tình huống | Lựa chọn phù hợp hơn | Lý do |
+| Scenario | Better choice | Reason |
 | --- | --- | --- |
-| URI nested như `/orders/{orderId}/items/{itemId}` | Support với overload có URI variables nếu mapping phù hợp; nếu không thì assembler trực tiếp | Self link cần cả ID cha và ID con. |
-| Resource có canonical URI khác mapping controller | Assembler trực tiếp hoặc abstraction link riêng | URI nhận diện không thể suy ra đơn giản từ controller + ID. |
-| Một DTO được biểu diễn ở nhiều endpoint với self link khác nhau | Assembler riêng theo representation | Cùng dữ liệu nhưng ngữ cảnh link khác nhau. |
-| Cần tạo URI từ query, tenant hoặc ngữ cảnh người dùng | Assembler trực tiếp và link builder tường minh | Link phụ thuộc nhiều tham số ngoài ID. |
-| Chỉ bọc DTO bằng `EntityModel<DTO>` và muốn kiểm soát rõ từng link | `RepresentationModelAssembler` trực tiếp | Cách triển khai thẳng thường dễ đọc hơn. |
+| Nested URIs such as `/orders/{orderId}/items/{itemId}` | Support with URI variables overload if mapping fits; otherwise direct assembler | Self link requires both parent ID and child ID. |
+| Resource has a canonical URI different from controller mapping | Direct assembler or custom link abstraction | Identifying URI cannot be derived simply from controller + ID. |
+| One DTO represented at multiple endpoints with different self links | Separate assemblers per representation | Same data, but different link contexts. |
+| URI needs query, tenant, or user context | Direct assembler and explicit link builder | Links depend on multiple parameters beyond ID. |
+| Only wrapping a DTO with `EntityModel<DTO>` and wanting explicit control over every link | Direct `RepresentationModelAssembler` | A straightforward implementation is often easier to read. |
 
-Với nested resource, `RepresentationModelAssemblerSupport` có overload `createModelWithId(id, entity, parameters...)` để truyền thêm URI variables cho mapping của controller. Nếu route phù hợp với quy ước này, vẫn có thể dùng support class. Nếu self URI cần logic riêng, nhiều nguồn tham số hoặc canonical URI khác mapping, assembler trực tiếp với `linkTo(methodOn(...))` sẽ dễ kiểm soát hơn.
+For nested resources, `RepresentationModelAssemblerSupport` has the `createModelWithId(id, entity, parameters...)` overload to pass additional URI variables for the controller mapping. If the route fits this convention, the support class can still be used. If the self URI needs custom logic, multiple parameter sources, or a canonical URI different from the mapping, a direct assembler with `linkTo(methodOn(...))` is easier to control.
 
-Ví dụ, nếu controller có class-level mapping `/api/orders/{orderId}/items` và item dùng `/{itemId}`, parent ID có thể được truyền vào overload:
+For example, if the controller has a class-level mapping `/api/orders/{orderId}/items` and items use `/{itemId}`, the parent ID can be passed to the overload:
 
 ```java
 OrderItemModel model = createModelWithId(item.getId(), item, orderId);
 ```
 
-Đoạn gọi này tạo model và self link dựa trên controller mapping cùng URI variable bổ sung. Hãy kiểm thử href thực tế để xác nhận thứ tự và số lượng biến khớp với mapping.
+This call creates the model and self link based on the controller mapping plus the additional URI variable. Test the resulting href to confirm the order and number of variables match the mapping.
 
-## So sánh hai cách triển khai
+## Comparing the two implementation approaches
 
-| Tiêu chí | `RepresentationModelAssembler` | `RepresentationModelAssemblerSupport` |
+| Criterion | `RepresentationModelAssembler` | `RepresentationModelAssemblerSupport` |
 | --- | --- | --- |
-| Dạng triển khai | Implement interface | Extend abstract support class |
-| Tạo resource | Tự tạo trong `toModel` | Override `instantiateModel` |
-| Self link | Tự thêm bằng link builder | Có thể dùng `createModelWithId` theo controller và ID |
-| Độ linh hoạt URI | Cao, kiểm soát từng tham số | Phù hợp nhất với quy ước controller/resource ID |
-| Mức boilerplate | Nhiều hơn nếu lặp self link | Ít hơn với resource có URI chuẩn |
-| Phù hợp | URI tùy biến, nhiều ngữ cảnh | CRUD resource có ID và mapping nhất quán |
+| Implementation style | Implement interface | Extend abstract support class |
+| Resource creation | Create manually in `toModel` | Override `instantiateModel` |
+| Self link | Add manually with link builder | Can use `createModelWithId` by controller and ID |
+| URI flexibility | High, controls every parameter | Best suited for controller/resource ID convention |
+| Boilerplate level | Higher if repeating self links | Lower for resources with standard URIs |
+| Best suited for | Custom URIs, multiple contexts | CRUD resources with consistent IDs and mappings |
 
-Lớp support là một tiện ích trên nền assembler, không phải một kiến trúc bắt buộc. Hai cách đều có thể tạo resource model, collection và link. Hãy chọn cách làm cho ý nghĩa URI rõ ràng nhất với người đọc code.
+The support class is a convenience built on top of the assembler contract, not a mandatory architecture. Both approaches can produce resource models, collections, and links. Choose the approach that makes URI semantics clearest to readers of the code.
 
-## Dùng assembler thuần khi cần kiểm soát URI
+## Using a plain assembler when URI control is needed
 
-Ví dụ dòng hàng thuộc một đơn hàng có self URI `/api/orders/{orderId}/items/{itemId}`. Vì URI cần cả hai ID, assembler có thể tự tạo link:
+For example, an order line item has the self URI `/api/orders/{orderId}/items/{itemId}`. Because the URI requires both IDs, the assembler can build the links explicitly:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -245,7 +245,7 @@ class OrderItemAssembler
 }
 ```
 
-`OrderItemDto` có thể được định nghĩa riêng như sau:
+`OrderItemDto` can be defined separately as follows:
 
 ```java
 import java.util.UUID;
@@ -254,11 +254,11 @@ public record OrderItemDto(UUID id, String productCode, int quantity) {
 }
 ```
 
-Assembler thuần cho thấy rõ cả `orderId` và `itemId` tham gia vào URI. Đây là lựa chọn phù hợp khi mapping không thể biểu diễn gọn bằng overload của support class hoặc self URI cần được xây theo quy tắc riêng. Trong thực tế, nếu không muốn assembler truy cập quan hệ lazy của JPA, hãy truyền parent ID trong một projection hoặc input model đã được service chuẩn bị. Endpoint cũng phải xác minh item thực sự thuộc parent trước khi trả representation.
+A plain assembler makes it explicit that both `orderId` and `itemId` participate in the URI. This is the right choice when the mapping cannot be expressed cleanly via the support class's overload or when the self URI must follow custom rules. In practice, if you want to prevent the assembler from touching lazy JPA relationships, pass the parent ID in a projection or input model prepared by the service. The endpoint must also verify that the item actually belongs to the parent before returning the representation.
 
-## Kiểm thử self link và link hành động
+## Testing self links and action links
 
-Kiểm thử HTTP xác nhận self link do `createModelWithId` tạo ra khớp URI mà API công bố. Ví dụ với MockMvc:
+HTTP tests verify that the self link generated by `createModelWithId` matches the URI exposed by the API. Example with MockMvc:
 
 ```java
 import static org.hamcrest.Matchers.endsWith;
@@ -295,26 +295,26 @@ class OrderAssemblerSupportTest {
 }
 ```
 
-Fixture cần có đơn hàng với ID đã nêu. Nên có thêm test cho đơn hàng được phép và không được phép hủy để xác nhận relation `cancel` xuất hiện đúng điều kiện. Nếu ứng dụng triển khai sau reverse proxy hoặc có context path, kiểm tra URI được tạo trong cấu hình forwarded headers thực tế; không khóa test vào hostname cục bộ nếu hostname thay đổi theo môi trường.
+The fixture must include an order with the specified ID. Add tests for both cancellable and non-cancellable orders to confirm the `cancel` relation appears conditionally. If the application runs behind a reverse proxy or has a context path, test URIs generated under realistic forwarded headers configuration; do not lock tests to a local hostname if the hostname varies across environments.
 
-## Các lỗi thường gặp
+## Common mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng `createModelWithId(id, entity)` cho URI nested cần parent variable | Self link thiếu parent context hoặc sai route. | Truyền URI variables qua overload `createModelWithId(id, entity, parameters...)` hoặc tạo link tường minh. |
-| Quên override `instantiateModel` | Không thể tạo resource model theo kiểu mong muốn. | Cài đặt phương thức khởi tạo model. |
-| Controller mapping không theo quy ước ID | Self link tự động không khớp endpoint thực tế. | Kiểm tra mapping hoặc tự tạo link tường minh. |
-| Nghĩ support tự thêm mọi link nghiệp vụ | Response chỉ có self link, thiếu relation cần thiết. | Tự thêm `cancel`, `items`, `customer` hoặc link phù hợp trong `toModel`. |
-| Dùng support cho mọi assembler | Code bị ép vào một quy ước URI không phù hợp. | Chọn interface thuần khi cần kiểm soát URI hoặc ngữ cảnh. |
-| Nhầm `methodOn` là gọi controller | Hiểu sai vòng đời hoặc tạo phụ thuộc bean. | Xem `methodOn` là mô tả mapping dùng để xây URI. |
+| Using `createModelWithId(id, entity)` for nested URIs needing a parent variable | Self link lacks parent context or resolves to the wrong route. | Pass URI variables via `createModelWithId(id, entity, parameters...)` or build links explicitly. |
+| Forgetting to override `instantiateModel` | Cannot instantiate the resource model with the desired type/constructor. | Implement the model instantiation method. |
+| Controller mapping does not follow the ID convention | Automatic self link does not match the actual endpoint. | Check mappings or build the link explicitly. |
+| Assuming support adds all business links automatically | Response only has a self link and lacks needed relations. | Add `cancel`, `items`, `customer`, or other appropriate links in `toModel`. |
+| Using support for every assembler | Code is forced into an unsuitable URI convention. | Choose the plain interface when URI or context control is needed. |
+| Confusing `methodOn` with invoking the controller | Misunderstands lifecycle or creates bean dependencies. | Treat `methodOn` as a mapping descriptor for URI construction. |
 
-## Nguyên tắc lựa chọn
+## Selection guidelines
 
-- Dùng `RepresentationModelAssemblerSupport` khi self URI có thể tạo theo controller và ID một cách nhất quán.
-- Override `instantiateModel` để tạo đúng resource representation.
-- Dùng `createModelWithId` cho self link theo quy ước; thêm riêng các link nghiệp vụ trong `toModel`.
-- Dùng overload `createModelWithId(id, entity, parameters...)` cho nested URI khi controller mapping và URI variables phù hợp; chuyển sang assembler trực tiếp khi cần logic link tùy biến.
-- Không để assembler truy vấn database hay thực hiện quy tắc domain.
-- Kiểm thử href thực tế, relation tùy điều kiện và media type HAL.
+- Use `RepresentationModelAssemblerSupport` when the self URI can be consistently derived from the controller and ID.
+- Override `instantiateModel` to construct the right resource representation.
+- Use `createModelWithId` for conventional self links; add business links separately inside `toModel`.
+- Use the `createModelWithId(id, entity, parameters...)` overload for nested URIs when the controller mapping and URI variables fit; switch to a direct assembler when custom link logic is required.
+- Do not let assemblers query the database or execute domain rules.
+- Test actual hrefs, conditional relations, and the HAL media type.
 
-`RepresentationModelAssemblerSupport` phù hợp khi nó loại bỏ được phần lặp mà không che khuất quy tắc URI. Với resource có self path chuẩn theo controller và ID, lớp support làm assembler gọn hơn; một số nested route cũng có thể dùng overload truyền URI variables. Khi URI có logic riêng hoặc không khớp quy ước của lớp support, assembler trực tiếp giữ cho cách tạo link minh bạch và dễ kiểm soát.
+`RepresentationModelAssemblerSupport` fits when it eliminates boilerplate without obscuring URI rules. For resources with a standard controller-and-ID self path, the support class makes assemblers cleaner; some nested routes can also use the overload passing URI variables. When URIs have custom logic or do not match the support class's conventions, a direct assembler keeps link construction transparent and easy to control.

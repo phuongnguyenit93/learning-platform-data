@@ -1,54 +1,54 @@
-# Không báo thành công khi cập nhật thất bại hoặc mới hoàn thành một phần
+# Never Report Success When an Update Fails or Only Partially Completes
 
-Một command cập nhật dữ liệu có thể xử lý nhiều bản ghi hoặc nhiều tài nguyên trong một lần chạy. Nếu một số thao tác thành công nhưng các thao tác còn lại thất bại, thông báo `Cập nhật thành công` sẽ khiến người dùng, script hoặc pipeline hiểu sai trạng thái thực tế. Điều tương tự xảy ra khi command bắt exception, chỉ in cảnh báo rồi kết thúc với mã thành công.
+A data-updating command may process many records or resources in a single run. If some operations succeed while the rest fail, a message like `Update succeeded` misleads users, scripts, or pipelines about the real state. The same problem happens when a command catches an exception, prints only a warning, and finishes with a success code.
 
-Command cần báo kết quả phản ánh đúng điều đã xảy ra: hoàn tất toàn bộ, thất bại toàn bộ, hoàn thành một phần hoặc chưa xác định được kết quả. Với Spring Shell, nội dung hiển thị và exit status là hai phần của hợp đồng command. Hãy thiết kế cả hai cùng dựa trên kết quả nghiệp vụ đã xác nhận.
+A command must report a result that accurately reflects what happened: full completion, total failure, partial completion, or an uncertain outcome. With Spring Shell, display output and exit status are both part of the command contract. Design both around verified business outcomes.
 
-## Vì sao không được trả thành công quá sớm?
+## Why must you never return success prematurely?
 
-Giả sử command cập nhật năm cấu hình:
+Suppose a command updates five configurations:
 
 ```text
 config-update --file batch.yml
 ```
 
-Kết quả thực tế:
+Actual outcomes:
 
-| Bản ghi | Kết quả |
+| Record | Outcome |
 |---|---|
-| config-a | Cập nhật thành công |
-| config-b | Cập nhật thành công |
-| config-c | Thất bại vì dữ liệu không hợp lệ |
-| config-d | Cập nhật thành công |
-| config-e | Thất bại do dịch vụ đích timeout |
+| config-a | Update succeeded |
+| config-b | Update succeeded |
+| config-c | Failed due to invalid data |
+| config-d | Update succeeded |
+| config-e | Failed due to target service timeout |
 
-Nếu command chỉ đếm số lần gọi không ném lỗi rồi luôn trả `OK`, hệ thống gọi command sẽ nghĩ cả năm bản ghi đã được cập nhật. Pipeline có thể triển khai bước tiếp theo, xóa file đầu vào hoặc đánh dấu release hoàn tất dù hai cấu hình vẫn sai hoặc chưa rõ trạng thái.
+If the command only counts iterations without throwing an exception and always returns `OK`, the calling system assumes all five records were updated. A pipeline might proceed to the next stage, delete the input file, or mark a release complete even though two configurations are still wrong or in an unknown state.
 
-Không dùng một câu thông báo chung như `Hoàn tất cập nhật` khi kết quả có lỗi. Cần phân biệt rõ:
+Never use a blanket message such as `Update complete` when the result contains errors. Distinguish clearly:
 
-- **Thành công hoàn toàn:** mọi mục tiêu cần cập nhật đã được xác nhận ở trạng thái mong muốn.
-- **Thất bại hoàn toàn:** không có thay đổi nào được commit, hoặc thao tác thất bại trước khi bắt đầu.
-- **Hoàn thành một phần:** một số mục tiêu đã commit, một số mục tiêu thất bại.
-- **Kết quả chưa xác định:** request đã gửi nhưng mất phản hồi, nên chưa thể kết luận hệ thống đích đã cập nhật hay chưa.
+- **Complete success:** every target slated for update is confirmed in the desired state.
+- **Total failure:** no changes were committed, or the operation failed before starting.
+- **Partial completion:** some targets committed, while other targets failed.
+- **Uncertain outcome:** the request was sent but the response was lost, so it cannot yet be concluded whether the target system updated.
 
-Kết quả chưa xác định rất quan trọng với thao tác từ xa. Timeout không chứng minh request thất bại; server có thể đã hoàn tất nhưng phản hồi bị mất. Hãy truy vấn lại trạng thái hoặc dùng idempotency key trước khi báo thất bại chắc chắn hay thử lại thao tác có side effect.
+Uncertain outcomes are critical for remote operations. A timeout does not prove a request failed; the server may have completed it while the response was lost. Query status or use an idempotency key before declaring definite failure or retrying an operation with side effects.
 
-## Xác định hợp đồng cập nhật trước khi viết command
+## Define the update contract before writing the command
 
-Trước khi quyết định exit code, hãy xác định nghiệp vụ muốn xử lý lỗi theo cách nào:
+Before deciding exit codes, determine how the business expects errors to be handled:
 
-| Chính sách | Hành vi | Kết quả phù hợp |
+| Policy | Behavior | Appropriate outcome |
 |---|---|---|
-| All-or-nothing | Tất cả thay đổi thuộc một transaction; một lỗi làm rollback toàn bộ | Thành công hoặc thất bại |
-| Continue-on-error | Tiếp tục xử lý các mục còn lại sau khi một mục thất bại | Có thể thành công một phần; phải báo số lượng và mã khác 0 |
-| Stop-on-first-error | Dừng ở lỗi đầu tiên; các mục trước đó có thể đã commit | Báo thất bại hoặc một phần tùy trạng thái đã xác nhận |
-| External operation | Gọi API, dịch vụ hoặc thiết bị không tham gia transaction cục bộ | Có thể cần compensation/reconciliation; không tự nhận là rollback |
+| All-or-nothing | All changes belong to one transaction; one error rolls back everything | Success or failure |
+| Continue-on-error | Keep processing remaining items after one item fails | Can partially succeed; must report counts and a non-zero code |
+| Stop-on-first-error | Stop on the first error; earlier items may already have committed | Report failure or partial depending on confirmed state |
+| External operation | Calls APIs, services, or devices outside the local transaction | May require compensation/reconciliation; never claim a rollback occurred |
 
-Không nên chọn chính sách chỉ dựa vào cách viết vòng lặp. Hãy xem yêu cầu nghiệp vụ có chấp nhận trạng thái một phần hay không, dữ liệu có thể rollback trong cùng transaction không và hệ thống đích có hỗ trợ thao tác bù hay truy vấn trạng thái không.
+Do not pick a policy solely by how a loop is written. Check whether business requirements allow partial state, whether data can roll back inside one transaction, and whether target systems support compensating actions or status queries.
 
-## Mô hình kết quả cho một batch update
+## Result model for a batch update
 
-Một service batch nên trả về kết quả có cấu trúc thay vì chỉ trả `boolean` hoặc một chuỗi thông báo. Kết quả tối thiểu nên cho biết số mục đã thử, số mục thành công, số mục thất bại và danh sách lỗi có thể xử lý tiếp.
+A batch service should return a structured result instead of just a `boolean` or a message string. At minimum, the result should state how many items were attempted, succeeded, and failed, plus a list of failures that can be acted upon.
 
 ```java
 import java.util.List;
@@ -67,20 +67,20 @@ public record UpdateReport(
     }
 
     public String summary() {
-        return "Đã xử lý " + attempted + " mục: "
-                + succeeded + " thành công, "
-                + failed + " thất bại.";
+        return "Processed " + attempted + " items: "
+                + succeeded + " succeeded, "
+                + failed + " failed.";
     }
 }
 ```
 
-`UpdateReport` là kết quả nghiệp vụ. Nó không tự quyết định exit code; command adapter sẽ ánh xạ kết quả sang status phù hợp. Nhờ tách riêng, service có thể được dùng trong API, batch job hoặc command mà không phụ thuộc Spring Shell.
+`UpdateReport` is the business result. It does not decide the exit code itself; the command adapter maps the result to an appropriate status. Separating them lets the service be reused in APIs, batch jobs, or commands without depending on Spring Shell.
 
-Không đặt `succeeded = attempted` chỉ vì vòng lặp đã kết thúc. Chỉ tăng bộ đếm thành công sau khi service xác nhận thay đổi đã commit hoặc hệ thống đích đã trả kết quả thành công theo hợp đồng.
+Never set `succeeded = attempted` simply because the loop finished. Increment the success counter only after the service confirms the change committed or the target system returned a successful outcome per contract.
 
-## All-or-nothing: dùng transaction và chỉ báo thành công sau commit
+## All-or-nothing: use transactions and report success only after commit
 
-Nếu yêu cầu là mọi bản ghi phải cùng thành công, hãy đặt transaction ở service nghiệp vụ. Khi một bước thất bại, để exception thoát khỏi phương thức transactional để transaction manager có thể rollback.
+If the requirement is that all records succeed together, place the transaction on the business service. When a step fails, let the exception escape the transactional method so the transaction manager can roll back.
 
 ```java
 import org.springframework.stereotype.Service;
@@ -107,21 +107,21 @@ class CatalogUpdateService {
 }
 ```
 
-Nếu `repository.apply(...)` ném `RuntimeException`, Spring transaction mặc định đánh dấu transaction rollback. Command chỉ nên in thông báo thành công sau khi lời gọi service trả về; khi đó proxy transaction đã thực hiện commit thành công.
+If `repository.apply(...)` throws a `RuntimeException`, Spring's transaction support marks the transaction for rollback by default. The command should print a success message only after the service call returns; at that point the transaction proxy has committed successfully.
 
 ```java
 @Command(name = "catalog-update")
 public String update() {
     int updated = catalogUpdateService.updateAll(loadChanges());
-    return "Đã cập nhật " + updated + " mục.";
+    return "Updated " + updated + " items.";
 }
 ```
 
-Nếu service ném exception, dòng trả về thành công không được chạy. Exception đi lên lớp xử lý command để được hiển thị và ánh xạ thành status thất bại.
+If the service throws an exception, the success return line never runs. The exception travels up to the command handling layer to be displayed and mapped to a failure status.
 
-### Chú ý checked exception và rollback rules
+### Watch checked exceptions and rollback rules
 
-Theo mặc định của Spring Framework, `@Transactional` rollback khi có `RuntimeException` hoặc `Error`; checked exception không tự động làm rollback. Nếu nghiệp vụ ném checked exception và vẫn yêu cầu rollback, khai báo rõ `rollbackFor`:
+By Spring Framework defaults, `@Transactional` rolls back on `RuntimeException` or `Error`; checked exceptions do not trigger a rollback automatically. If business logic throws a checked exception and still requires rollback, declare `rollbackFor` explicitly:
 
 ```java
 @Transactional(rollbackFor = Exception.class)
@@ -135,17 +135,17 @@ public int updateAll(List<CatalogChange> changes) throws Exception {
 }
 ```
 
-Đừng bắt exception bên trong phương thức transactional rồi trả về một kết quả thành công hoặc `UpdateReport` mà không đánh dấu rollback. Khi exception đã bị bắt và không thoát khỏi transaction boundary, transaction manager có thể commit những thay đổi đã thực hiện trước đó.
+Never catch an exception inside a transactional method and return a success result or `UpdateReport` without marking rollback. Once the exception is caught and never crosses the transaction boundary, the transaction manager can commit earlier changes.
 
-Nếu muốn bắt lỗi để ghi log hoặc bổ sung ngữ cảnh, hãy ném lại exception hoặc dùng rollback rule phù hợp. Chỉ dùng `setRollbackOnly()` khi cần chủ động đánh dấu rollback trong một luồng đã bắt exception và hiểu rõ tác động của transaction hiện tại.
+If you catch an error to log or add context, rethrow the exception or use an appropriate rollback rule. Use `setRollbackOnly()` only when you intentionally mark rollback inside a caught-exception flow and understand the active transaction's scope.
 
-Transaction cơ sở dữ liệu chỉ bao phủ tài nguyên tham gia cùng transaction manager. Nó không tự rollback email đã gửi, API từ xa, file đã ghi hoặc một dịch vụ khác không tham gia giao dịch phân tán.
+A database transaction covers only resources participating in that same transaction manager. It does not automatically roll back sent emails, remote API calls, written files, or another service outside a distributed transaction.
 
-## Continue-on-error: báo rõ kết quả một phần
+## Continue-on-error: clearly report partial results
 
-Nếu yêu cầu cho phép xử lý tiếp sau khi một mục thất bại, service cần ghi nhận từng kết quả. Mỗi mục nên được xử lý trong transaction riêng để một lỗi không làm rollback các mục đã thành công trước đó.
+If requirements allow continuing after an item fails, the service must record each item's outcome. Each item should be processed in its own transaction so one failure does not roll back previously succeeded items.
 
-Một cách triển khai là dùng một bean riêng cho thao tác từng mục với `REQUIRES_NEW`. Việc đặt phương thức transactional ở bean khác giúp lời gọi đi qua Spring proxy; gọi một phương thức `@Transactional` khác trên cùng đối tượng (`self-invocation`) thường không kích hoạt proxy transaction.
+One implementation is a separate bean for per-item work using `REQUIRES_NEW`. Placing the transactional method on another bean ensures the call passes through the Spring proxy; calling another `@Transactional` method on the same object (`self-invocation`) normally bypasses proxy transaction handling.
 
 ```java
 import org.springframework.stereotype.Service;
@@ -168,7 +168,7 @@ class CatalogItemUpdater {
 }
 ```
 
-Batch service bắt lỗi theo từng mục và tổng hợp kết quả:
+The batch service catches errors per item and aggregates the report:
 
 ```java
 import java.util.ArrayList;
@@ -204,13 +204,13 @@ class CatalogBatchService {
 }
 ```
 
-Mỗi lần gọi `updateOne()` có transaction riêng. Nếu một mục lỗi, transaction của mục đó rollback; các mục đã commit trước đó vẫn được giữ. Đây là partial update có chủ đích, không phải một giao dịch all-or-nothing.
+Each `updateOne()` call has its own transaction. If one item fails, that item's transaction rolls back; earlier committed items are kept. This is an intentional partial update, not an all-or-nothing transaction.
 
-Nếu không muốn xử lý tiếp sau lỗi đầu tiên, dừng vòng lặp khi gặp lỗi và vẫn phải báo số mục đã commit trước đó. Không gọi kết quả đó là rollback toàn bộ.
+If you prefer stopping after the first error, break out of the loop on failure and still report how many items already committed earlier. Never call that outcome a full rollback.
 
-### Command phải trả status khác 0 khi có mục thất bại
+### Commands must return a non-zero status when any item fails
 
-Trong Spring Shell 4.x, command programmatic có thể kế thừa `AbstractCommand` và trả về `ExitStatus` từ `doExecute()`:
+In Spring Shell 4.x, a programmatic command can extend `AbstractCommand` and return an `ExitStatus` from `doExecute()`:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -221,7 +221,7 @@ import org.springframework.shell.core.command.ExitStatus;
 
 @Bean
 Command catalogUpdateCommand(CatalogBatchService batchService) {
-    return new AbstractCommand("catalog-update", "Cập nhật danh mục") {
+    return new AbstractCommand("catalog-update", "Update catalog") {
 
         @Override
         public ExitStatus doExecute(CommandContext context) {
@@ -244,35 +244,35 @@ Command catalogUpdateCommand(CatalogBatchService batchService) {
 }
 ```
 
-`loadChanges()` đại diện cho phần đọc dữ liệu đầu vào của ứng dụng. Mã `20` là quy ước do ứng dụng chọn cho trạng thái cập nhật một phần; cần ghi rõ quy ước đó trong tài liệu CLI để script gọi command biết cách xử lý.
+`loadChanges()` represents the application's input-loading step. Code `20` is an application-chosen convention for a partial-update status; document that convention in the CLI docs so scripts calling the command know how to handle it.
 
-Kết quả hiển thị có thể như sau:
+Displayed output might look like:
 
 ```text
-Đã xử lý 5 mục: 3 thành công, 2 thất bại.
-- config-c: Giá trị không hợp lệ.
-- config-e: Hết thời gian chờ dịch vụ đích; cần kiểm tra trạng thái.
+Processed 5 items: 3 succeeded, 2 failed.
+- config-c: Invalid value.
+- config-e: Target service timed out; status check required.
 ```
 
-Exit status `PARTIAL_UPDATE` có mã khác 0 nên pipeline không nhầm trạng thái này với thành công hoàn toàn. Đồng thời, người vận hành biết những mục nào cần kiểm tra hoặc chạy lại.
+The `PARTIAL_UPDATE` exit status carries a non-zero code so pipelines do not confuse this state with complete success. At the same time, operators see exactly which items require inspection or rerun.
 
-## Spring Shell 4.x: ExitStatus và exception mapping
+## Spring Shell 4.x: ExitStatus and exception mapping
 
-`ExitStatus` trong Spring Shell 4.x là record gồm `code` và `description`, nằm trong package `org.springframework.shell.core.command`. Các status dựng sẵn gồm:
+`ExitStatus` in Spring Shell 4.x is a record with `code` and `description` in package `org.springframework.shell.core.command`. Built-in statuses include:
 
-| Status | Mục đích |
+| Status | Purpose |
 |---|---|
-| `ExitStatus.OK` | Command hoàn tất thành công |
-| `ExitStatus.EXECUTION_ERROR` | Lỗi khi thực thi command |
-| `ExitStatus.USAGE_ERROR` | Lỗi cách dùng hoặc đầu vào command |
-| `ExitStatus.AVAILABILITY_ERROR` | Command chưa khả dụng |
-| `new ExitStatus(code, description)` | Mã và mô tả do ứng dụng định nghĩa |
+| `ExitStatus.OK` | Command completed successfully |
+| `ExitStatus.EXECUTION_ERROR` | Error while executing command |
+| `ExitStatus.USAGE_ERROR` | Command usage or input error |
+| `ExitStatus.AVAILABILITY_ERROR` | Command is currently unavailable |
+| `new ExitStatus(code, description)` | Application-defined code and description |
 
-Với command programmatic cần chủ động trả status dựa trên kết quả nghiệp vụ, dùng `AbstractCommand.doExecute()` như ví dụ trên. Với command annotation-based, lỗi phát sinh trong method được chuyển thành `ExitStatus` qua `ExitStatusExceptionMapper`.
+For programmatic commands that actively return statuses based on business outcomes, use `AbstractCommand.doExecute()` as shown above. For annotation-based commands, errors thrown inside methods are converted into `ExitStatus` via `ExitStatusExceptionMapper`.
 
-### Map exception thành status
+### Mapping exceptions to status
 
-Khi một exception thể hiện cập nhật thất bại hoặc một phần, có thể tạo mapper bean:
+When an exception represents a failed or partial update, create a mapper bean:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -290,7 +290,7 @@ ExitStatusExceptionMapper updateExceptionMapper() {
 }
 ```
 
-Gắn mapper vào command annotation bằng tên bean:
+Attach the mapper to an annotated command by bean name:
 
 ```java
 @Command(
@@ -301,47 +301,47 @@ public void update() {
     if (!report.isComplete()) {
         throw new PartialUpdateException(report);
     }
-    System.out.println("Đã cập nhật toàn bộ danh mục.");
+    System.out.println("Updated the entire catalog.");
 }
 ```
 
-`PartialUpdateException` cần giữ lại `UpdateReport` hoặc thông tin lỗi đủ để exception handler có thể ghi chi tiết phù hợp. Ví dụ này minh họa ánh xạ status; nếu cần in danh sách lỗi, hãy ghi summary qua output writer ở command adapter hoặc tạo một lớp xử lý phù hợp để giữ nội dung lỗi.
+`PartialUpdateException` should retain `UpdateReport` or enough error info for an error handler to print proper details. This example illustrates status mapping; if you need to print a failure list, write the summary through the output writer in the command adapter or build a dedicated handler that preserves failure details.
 
-Một exception đơn giản có thể giữ số lượng thành công/thất bại trong message:
+A simple exception can carry the succeeded/failed counts in its message:
 
 ```java
 public class PartialUpdateException extends RuntimeException {
 
     public PartialUpdateException(UpdateReport report) {
-        super("Đã cập nhật " + report.succeeded() + "/" + report.attempted()
-                + " mục; còn " + report.failed() + " mục thất bại.");
+        super("Updated " + report.succeeded() + "/" + report.attempted()
+                + " items; " + report.failed() + " items failed.");
     }
 }
 ```
 
-Mapper chỉ được gọi khi exception đi ra khỏi command. Nếu command bắt exception rồi trả về bình thường, mapper không thể biết thao tác đã thất bại. Đặc biệt, không bắt exception rồi in `Đã cập nhật thành công` hoặc trả `ExitStatus.OK`.
+The mapper runs only when an exception escapes the command. If a command catches the exception and returns normally, the mapper has no way to know the operation failed. In particular, never catch an exception and print `Updated successfully` or return `ExitStatus.OK`.
 
-### Command status và process exit code là hai lớp khác nhau
+### Command status and process exit code are two distinct layers
 
-Spring Shell 4.x mô tả `ExitStatus` là trạng thái của command. Tài liệu exception handling cũng phân biệt command status với mã thoát của tiến trình JVM; cấu hình `ExitStatusExceptionMapper` tự nó không cấu hình process exit code.
+Spring Shell 4.x describes `ExitStatus` as the command's status. Its exception-handling docs also distinguish command status from the JVM process exit code; configuring `ExitStatusExceptionMapper` by itself does not configure the process exit code.
 
-Khi chạy CLI trong pipeline, cần xác minh mã thoát của tiến trình thật bằng integration test hoặc chạy ứng dụng như một process. Không chỉ kiểm tra `ExitStatus` nội bộ hay nội dung terminal rồi kết luận shell script sẽ nhận đúng `$?` hoặc `%ERRORLEVEL%`. Đặc biệt, non-interactive runner và cách đóng ứng dụng phải được kiểm tra trên đúng phiên bản Spring Shell/Spring Boot của dự án.
+When running the CLI in a pipeline, verify the real process exit code using integration tests or by running the application as a process. Never check only internal `ExitStatus` or terminal text and assume shell scripts will receive the right `$?` or `%ERRORLEVEL%`. Specifically, test the non-interactive runner and application shutdown behavior on your project's exact Spring Shell/Spring Boot version.
 
-## Spring Shell 3.x: exit code và exception resolver
+## Spring Shell 3.x: exit codes and exception resolvers
 
-Trong Spring Shell 3.3.x/3.4.x, exception handling dùng `CommandHandlingResult`, `CommandExceptionResolver`, `@ExceptionResolver` và `@ExitCode`. API khác với `ExitStatusExceptionMapper` của 4.x.
+In Spring Shell 3.3.x/3.4.x, exception handling uses `CommandHandlingResult`, `CommandExceptionResolver`, `@ExceptionResolver`, and `@ExitCode`. This API differs from 4.x's `ExitStatusExceptionMapper`.
 
-### Mã mặc định và CommandRegistration
+### Default codes and CommandRegistration
 
-Tài liệu Spring Shell 3.3.4 mô tả mã mặc định:
+Spring Shell 3.3.4 docs list default codes:
 
-| Trường hợp | Exit code mặc định |
+| Case | Default exit code |
 |---|---:|
-| Lỗi phân tích option command | `2` |
-| Lỗi tổng quát | `1` |
-| Không có lỗi | `0` |
+| Command option parsing error | `2` |
+| General error | `1` |
+| No error | `0` |
 
-Với command đăng ký programmatic, có thể cấu hình ánh xạ exception sang exit code bằng `CommandRegistration.Builder.withExitCode()`:
+For programmatically registered commands, configure exception-to-exit-code mappings with `CommandRegistration.Builder.withExitCode()`:
 
 ```java
 CommandRegistration registration = CommandRegistration.builder()
@@ -352,11 +352,11 @@ CommandRegistration registration = CommandRegistration.builder()
         .build();
 ```
 
-Ví dụ trên gắn mã `20` cho `PartialUpdateException`. Mô hình annotation mới của 3.x không cung cấp cùng cấu hình `withExitCode()` trên annotation; với annotation legacy, dùng `@ExceptionResolver` và `@ExitCode`.
+This example binds code `20` to `PartialUpdateException`. The newer 3.x annotation model does not provide the same `withExitCode()` configuration on annotations; for legacy annotations, use `@ExceptionResolver` and `@ExitCode`.
 
-### Dùng @ExceptionResolver trong annotation legacy
+### Using @ExceptionResolver in legacy annotations
 
-Một method `@ExceptionResolver` có thể trả về `String`, `CommandHandlingResult` hoặc `void`. Khi xử lý lỗi, phải chú ý mã thoát mà từng kiểu trả về tạo ra. Tài liệu 3.3.4 ghi rõ method trả `void` được xem là đã xử lý exception và mặc định có exit code `0`. Nếu dùng `void` để xử lý một lỗi, cần gắn `@ExitCode` khác 0; nếu không, script có thể nhận thành công dù thao tác đã thất bại.
+An `@ExceptionResolver` method can return `String`, `CommandHandlingResult`, or `void`. When handling errors, watch the exit code each return type produces. The 3.3.4 docs explicitly state that a `void` method is considered to have handled the exception and defaults to exit code `0`. If you use `void` to handle an error, attach a non-zero `@ExitCode`; otherwise scripts may see success even though the operation failed.
 
 ```java
 @ShellComponent
@@ -365,161 +365,161 @@ class CatalogExceptionHandlers {
     @ExceptionResolver
     @ExitCode(code = 20)
     String partialUpdate(PartialUpdateException exception) {
-        return "Cập nhật một phần: " + exception.getMessage();
+        return "Partial update: " + exception.getMessage();
     }
 }
 ```
 
-Với cách này, exception được xử lý thành thông báo cho người dùng và exit code `20`. Nếu muốn trả cả thông điệp lẫn mã trong một đối tượng, dùng `CommandHandlingResult`:
+This way, the exception is turned into a user-facing message and exit code `20`. If you want to return both the message and code in one object, use `CommandHandlingResult`:
 
 ```java
 @ExceptionResolver
 CommandHandlingResult partialUpdate(PartialUpdateException exception) {
     return CommandHandlingResult.of(
-            "Cập nhật một phần: " + exception.getMessage(), 20);
+            "Partial update: " + exception.getMessage(), 20);
 }
 ```
 
-Đây là API 3.x legacy. Trong Spring Shell 4.x, `@ShellComponent`, `@ExceptionResolver`, `@ExitCode`, `CommandHandlingResult` và `CommandExceptionResolver` của mô hình cũ đã được thay thế trong command programming model mới; dùng `ExitStatus` và `ExitStatusExceptionMapper`.
+This is the legacy 3.x API. In Spring Shell 4.x, the legacy model's `@ShellComponent`, `@ExceptionResolver`, `@ExitCode`, `CommandHandlingResult`, and `CommandExceptionResolver` were replaced in the new command programming model; use `ExitStatus` and `ExitStatusExceptionMapper`.
 
-## Không che giấu lỗi khi muốn trả kết quả một phần
+## Never hide errors when intending to report partial results
 
-Một lỗi thiết kế phổ biến là bắt mọi exception, log rồi trả `true` hoặc chuỗi `Done`:
+A common design mistake is catching all exceptions, logging them, and then returning `true` or a `Done` string:
 
 ```java
-// Không nên: exception bị nuốt và caller không biết cập nhật thất bại.
+// Do not do this: the exception is swallowed and the caller never knows the update failed.
 public String update() {
     try {
         updateService.updateAll();
-        return "Đã cập nhật thành công";
+        return "Updated successfully";
     } catch (Exception exception) {
         log.error("Update failed", exception);
-        return "Đã cập nhật thành công";
+        return "Updated successfully";
     }
 }
 ```
 
-Nếu nghiệp vụ yêu cầu fail-fast, hãy để exception đi lên lớp command handler. Nếu nghiệp vụ yêu cầu continue-on-error, bắt lỗi ở ranh giới từng mục, tổng hợp report, rồi command phải phát status một phần khác 0.
+If business rules require fail-fast behavior, let the exception propagate to the command handler layer. If business rules require continue-on-error, catch errors at each item's boundary, assemble a report, and make the command emit a non-zero partial status.
 
-Không dùng `catch (Exception)` để gom mọi lỗi thành cùng một kết quả nếu cần phân biệt:
+Do not use `catch (Exception)` to lump all errors into one result when callers need to distinguish:
 
-- Validation error: người dùng cần sửa input.
-- Authorization error: cần cấp quyền phù hợp.
-- Transient infrastructure error: có thể retry sau khi kiểm tra trạng thái.
-- Conflict: dữ liệu đã thay đổi bởi actor khác.
-- Partial update: một số mục đã commit và cần reconcile.
+- Validation error: the user must fix input.
+- Authorization error: appropriate permissions must be granted.
+- Transient infrastructure error: may be retried after checking state.
+- Conflict: data was modified by another actor.
+- Partial update: some items committed and require reconciliation.
 
-Thông điệp nên cho biết số lượng và phạm vi ảnh hưởng. Không ghi bí mật, token, mật khẩu hoặc toàn bộ payload nhạy cảm vào terminal/log khi hiển thị nguyên nhân lỗi.
+Messages should report counts and scope of impact. Never write secrets, tokens, passwords, or sensitive raw payloads into terminals/logs when reporting error causes.
 
-## Compensation khi không có transaction bao trùm
+## Compensation when no encompassing transaction exists
 
-Một lệnh có thể cập nhật nhiều hệ thống: database, API quản lý tài nguyên, hệ thống cấp quyền và dịch vụ thông báo. Transaction database không thể tự rollback các hệ thống độc lập này.
+A command may update multiple systems: database, resource management API, authorization system, and notification service. A database transaction cannot automatically roll back these independent systems.
 
-Nếu nghiệp vụ cần đưa hệ thống về trạng thái nhất quán sau lỗi, hãy thiết kế compensation hoặc saga:
+If business logic needs to restore consistency after an error, design compensation or a saga:
 
-1. Ghi nhận mỗi bước và kết quả xác nhận.
-2. Khi bước sau thất bại, xác định bước trước có thể bù được hay không.
-3. Chạy hành động bù theo thứ tự phù hợp, có idempotency và có thể retry.
-4. Nếu compensation cũng thất bại, ghi rõ trạng thái cần can thiệp thủ công.
-5. Trả status khác 0 và thông báo rõ bước nào đã thành công, bước nào đã được bù, bước nào còn chưa xử lý.
+1. Record each step and its confirmed outcome.
+2. When a later step fails, determine whether earlier steps can be compensated.
+3. Run compensating actions in the right order, idempotently and retryably.
+4. If compensation also fails, explicitly record the state requiring manual intervention.
+5. Return a non-zero status and clearly report which steps succeeded, which were compensated, and which remain unresolved.
 
-Không gọi compensation là rollback nếu nó là một thao tác nghiệp vụ mới có thể thất bại. Ví dụ, xóa một tài nguyên vừa tạo là hành động bù; nếu xóa không thành công, tài nguyên vẫn tồn tại và kết quả phải phản ánh điều đó.
+Never call compensation a rollback if it is a new business action that can itself fail. For instance, deleting a newly created resource is a compensating action; if deletion fails, the resource still exists and the result must reflect that.
 
-## Thiết kế mã thoát cho script và CI/CD
+## Designing exit codes for scripts and CI/CD
 
-Mã thoát là giao ước giữa CLI và chương trình gọi nó. Hãy định nghĩa mã rõ ràng, ổn định và không trùng nghĩa:
+Exit codes are the contract between the CLI and the program invoking it. Define codes that are clear, stable, and unambiguous:
 
-| Mã ví dụ | Ý nghĩa |
+| Example code | Meaning |
 |---:|---|
-| `0` | Hoàn tất toàn bộ |
-| `2` | Cú pháp hoặc tham số không hợp lệ |
-| `10` | Thất bại nghiệp vụ, không có thay đổi được xác nhận |
-| `20` | Hoàn thành một phần; cần kiểm tra/reconcile |
-| `30` | Kết quả chưa xác định sau timeout; cần truy vấn trạng thái |
-| `40` | Compensation thất bại hoặc cần can thiệp thủ công |
+| `0` | Complete success |
+| `2` | Invalid syntax or parameters |
+| `10` | Business failure, no confirmed changes |
+| `20` | Partial completion; inspection/reconciliation required |
+| `30` | Uncertain outcome after timeout; status query required |
+| `40` | Compensation failed or manual intervention required |
 
-Đây là quy ước minh họa của ứng dụng, không phải bảng mã bắt buộc của Spring Shell. Tài liệu command và pipeline phải thống nhất cách diễn giải. Nếu pipeline chỉ phân biệt zero và non-zero, có thể dùng mọi mã khác 0 cho thất bại; nếu cần nhánh xử lý riêng, giữ bảng mã cụ thể và kiểm thử từng nhánh.
+This is an illustrative application convention, not a mandatory Spring Shell code table. Command docs and pipelines must agree on interpretation. If a pipeline only distinguishes zero from non-zero, any non-zero code can signal failure; if specific branches are needed, keep a dedicated code table and test every branch.
 
-Ví dụ shell script:
+Shell script example:
 
 ```bash
 ./customer-cli catalog-update
 status=$?
 
 case "$status" in
-  0)  echo "Cập nhật hoàn tất" ;;
-  20) echo "Cập nhật một phần; cần đối soát"; exit 20 ;;
-  30) echo "Kết quả chưa xác định; kiểm tra trạng thái đích"; exit 30 ;;
-  *)  echo "Cập nhật thất bại (code=$status)"; exit "$status" ;;
+  0)  echo "Update completed" ;;
+  20) echo "Partial update; reconciliation needed"; exit 20 ;;
+  30) echo "Uncertain outcome; check target status"; exit 30 ;;
+  *)  echo "Update failed (code=$status)"; exit "$status" ;;
 esac
 ```
 
-Không để pipeline bỏ qua status khi chạy command nối tiếp bằng `;` hoặc khi wrapper luôn kết thúc với `exit 0`. Hãy bật chế độ fail-fast phù hợp hoặc chủ động kiểm tra mã trả về sau mỗi bước.
+Never let a pipeline ignore status codes when chaining commands with `;` or when a wrapper always finishes with `exit 0`. Enable an appropriate fail-fast mode or explicitly inspect the return code after each step.
 
-## Kiểm thử để bảo đảm không báo thành công sai
+## Testing to ensure false success is never reported
 
-Kiểm thử cần bao phủ cả trạng thái dữ liệu và status của command. Một test chỉ kiểm tra chuỗi `Đã cập nhật` không đủ nếu exit status vẫn là `0` khi có lỗi.
+Tests should cover both data state and command status. A test checking only for the string `Updated` is insufficient if the exit status remains `0` on failure.
 
-| Kịch bản | Trạng thái dữ liệu mong đợi | Status mong đợi |
+| Scenario | Expected data state | Expected status |
 |---|---|---|
-| Mọi mục cập nhật thành công | Tất cả mục đạt trạng thái đích | `0` / `ExitStatus.OK` |
-| Lỗi xảy ra trong transaction all-or-nothing | Không có thay đổi nào được commit | Non-zero |
-| Continue-on-error, có mục lỗi | Các mục thành công đã commit; mục lỗi được liệt kê | Non-zero, ví dụ `20` |
-| Request timeout, chưa rõ kết quả | Chưa thể kết luận; cần query/reconcile | Non-zero, ví dụ `30` |
-| Compensation hoàn tất | Hệ thống đã được bù theo chính sách | Non-zero nếu yêu cầu gốc thất bại; thông báo nêu rõ đã bù |
-| Compensation thất bại | Có trạng thái chưa nhất quán cần xử lý | Non-zero riêng, ví dụ `40` |
-| Input sai | Không bắt đầu cập nhật | Usage/validation error |
+| All items update successfully | All items reach target state | `0` / `ExitStatus.OK` |
+| Error inside all-or-nothing transaction | No changes committed | Non-zero |
+| Continue-on-error with failed items | Successful items committed; failed items listed | Non-zero, e.g., `20` |
+| Request timeout, outcome unknown | Inconclusive; query/reconciliation required | Non-zero, e.g., `30` |
+| Compensation completed | System compensated per policy | Non-zero if original request failed; message notes compensation |
+| Compensation failed | Inconsistent state requiring attention | Dedicated non-zero, e.g., `40` |
+| Invalid input | Update never starts | Usage/validation error |
 
-Các kiểm thử quan trọng:
+Key tests:
 
-1. Unit test service all-or-nothing: ném lỗi ở mục giữa và xác nhận transaction rollback.
-2. Unit test continue-on-error: một số mục thành công, một số mục lỗi; report có attempted/succeeded/failed chính xác.
-3. Test command: report một phần phải trả `ExitStatus` có code khác 0.
-4. Test exception mapper: `PartialUpdateException` được map đúng code và description; lỗi không dự kiến không bị map thành `OK`.
-5. Test `@ExceptionResolver` 3.x: resolver lỗi không trả `void` với exit code mặc định `0`.
-6. Test rollback rule cho checked exception nếu service dùng checked exception.
-7. Integration test với `ShellTestClient`: xác minh output có summary, item lỗi và không in thông báo thành công toàn bộ.
-8. Process-level test: chạy ứng dụng như process con và kiểm tra `Process.exitValue()`/mã thoát mà CI nhận được.
-9. Test timeout sau khi hệ thống đích đã commit: command phải báo chưa xác định hoặc truy vấn trạng thái, không kết luận thất bại chắc chắn.
-10. Test script/pipeline: status non-zero không bị wrapper ghi đè thành `0`.
+1. All-or-nothing service unit test: throw an error on a middle item and confirm transaction rollback.
+2. Continue-on-error unit test: some items succeed, some fail; report has accurate attempted/succeeded/failed counts.
+3. Command test: partial report must return an `ExitStatus` with a non-zero code.
+4. Exception mapper test: `PartialUpdateException` maps to the expected code and description; unexpected errors never map to `OK`.
+5. 3.x `@ExceptionResolver` test: error resolvers do not return `void` with default exit code `0`.
+6. Rollback-rule test for checked exceptions if the service throws checked exceptions.
+7. Integration test with `ShellTestClient`: verify output shows summary, failed items, and does not print a full-success message.
+8. Process-level test: run the application as a child process and assert `Process.exitValue()` / the exit code CI receives.
+9. Timeout-after-target-commit test: command must report uncertain or query status rather than asserting definite failure.
+10. Script/pipeline test: non-zero status is never overwritten to `0` by a wrapper.
 
-## Lỗi thường gặp
+## Common pitfalls
 
-| Biểu hiện | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Fix |
 |---|---|---|
-| Command in thành công dù một mục lỗi | Exception bị bắt và trả kết quả bình thường | Tổng hợp report và trả status khác 0 hoặc ném exception có mapper |
-| Transaction vẫn commit sau lỗi | Checked exception không nằm trong rollback rule hoặc exception bị nuốt | Dùng `rollbackFor` phù hợp và để lỗi thoát transaction boundary |
-| Một phần dữ liệu đã cập nhật nhưng code là `0` | Dùng continue-on-error nhưng command luôn trả OK | Định nghĩa status riêng cho partial update |
-| Resolver 3.x xử lý lỗi nhưng exit code là `0` | Method `@ExceptionResolver` trả `void` mà không có `@ExitCode` | Trả `CommandHandlingResult` hoặc đặt `@ExitCode` khác 0 |
-| ExitStatus 4.x không được pipeline nhận | Nhầm command status với JVM process exit code | Kiểm tra non-interactive process exit code trên đúng phiên bản |
-| Mapper biến mọi exception thành cùng một lỗi | Không phân loại lỗi hoặc trả nhầm status | Map exception theo loại; lỗi không biết phải là non-zero |
-| Báo rollback dù API từ xa đã xử lý | Giả định transaction cục bộ bao phủ hệ thống ngoài | Query trạng thái, dùng idempotency và compensation |
-| Báo hoàn tất dù compensation lỗi | Không đưa kết quả compensation vào report | Trả status cần can thiệp và liệt kê bước còn tồn đọng |
-| Test pass nhưng CI vẫn chạy bước tiếp | Chỉ test nội dung output, không kiểm tra process code | Thêm process-level test và kiểm tra wrapper pipeline |
+| Command prints success even though one item failed | Exception was caught and normal result returned | Aggregate a report and return a non-zero status or throw an exception with a mapper |
+| Transaction still commits after error | Checked exception excluded from rollback rules or exception swallowed | Use appropriate `rollbackFor` and let errors cross the transaction boundary |
+| Partial data updated yet code is `0` | Continue-on-error used while command always returns OK | Define a dedicated status for partial updates |
+| 3.x resolver handles error yet exit code is `0` | `@ExceptionResolver` method returns `void` without `@ExitCode` | Return `CommandHandlingResult` or set a non-zero `@ExitCode` |
+| 4.x ExitStatus not observed by pipeline | Confusing command status with JVM process exit code | Test non-interactive process exit codes on the target version |
+| Mapper turns every exception into the same error | Errors unclassified or wrong status returned | Map exceptions by type; unknown errors must be non-zero |
+| Reporting rollback even though remote API processed it | Assuming a local transaction covers external systems | Query state, use idempotency, and implement compensation |
+| Reporting complete even though compensation failed | Compensation result omitted from the report | Return a status requiring intervention and list remaining steps |
+| Tests pass yet CI still runs the next step | Only tested output text, not process code | Add process-level tests and inspect pipeline wrappers |
 
-## Quy trình triển khai
+## Implementation workflow
 
-1. Xác định chính sách cập nhật: all-or-nothing, stop-on-first-error hay continue-on-error.
-2. Xác định ranh giới transaction và những hệ thống không tham gia transaction.
-3. Định nghĩa kiểu kết quả nghiệp vụ có số lượng, danh sách lỗi và trạng thái chưa xác định nếu cần.
-4. Chỉ in thông báo thành công sau khi commit hoặc xác nhận trạng thái đích.
-5. Nếu có partial update, trả summary chính xác và exit code khác 0.
-6. Nếu lỗi phải kích hoạt rollback, để exception đi qua transaction boundary hoặc cấu hình rollback rule.
-7. Nếu dùng Spring Shell 4.x, trả `ExitStatus` từ programmatic command hoặc dùng `ExitStatusExceptionMapper` cho exception.
-8. Nếu dùng Spring Shell 3.x, cấu hình `withExitCode()` hoặc `@ExceptionResolver`/`@ExitCode` theo mô hình command đang dùng.
-9. Với API/file/email hoặc side effect ngoài transaction, thiết kế compensation và reconciliation.
-10. Kiểm thử cả dữ liệu sau chạy, thông báo, command status và process exit code.
+1. Choose the update policy: all-or-nothing, stop-on-first-error, or continue-on-error.
+2. Identify transaction boundaries and systems outside the transaction.
+3. Define a business result type with counts, failure list, and uncertain state if needed.
+4. Print a success message only after commit or target-state confirmation.
+5. For partial updates, return an accurate summary and a non-zero exit code.
+6. If errors must trigger rollback, let exceptions cross the transaction boundary or configure rollback rules.
+7. In Spring Shell 4.x, return `ExitStatus` from programmatic commands or use `ExitStatusExceptionMapper` for exceptions.
+8. In Spring Shell 3.x, configure `withExitCode()` or `@ExceptionResolver`/`@ExitCode` per the active command model.
+9. For APIs/files/emails or out-of-transaction side effects, design compensation and reconciliation.
+10. Test post-run data state, messages, command status, and process exit codes.
 
-Một command đáng tin cậy phải nói đúng điều hệ thống đã xác nhận. Khi cập nhật thất bại hoặc chỉ hoàn thành một phần, nội dung trả về và mã thoát đều phải giúp caller nhận ra cần dừng, retry có kiểm soát hay đối soát thủ công.
+A reliable command must report only what the system has verified. When an update fails or only partially completes, both the returned content and the exit code must help callers recognize whether to stop, retry safely, or reconcile manually.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Shell 4.0.4 — Exception Handling](https://docs.spring.io/spring-shell/reference/commands/exception-handling.html): `ExitStatusExceptionMapper`, đăng ký bằng `Command.Builder` hoặc `@Command`, và phân biệt command status với JVM process exit code.
-- [Spring Shell 4.0.3 API — ExitStatus](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/ExitStatus.html): record `code`, `description` và các status dựng sẵn.
-- [Spring Shell 4.0.3 API — AbstractCommand](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/AbstractCommand.html): `doExecute(CommandContext)` trả về `ExitStatus`.
-- [Spring Shell 4.0.3 API — Command](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/Command.html): hợp đồng `execute(CommandContext)` trả về status.
-- [Spring Shell 3.3.4 — Exit Code Mappings](https://docs.spring.io/spring-shell/reference/3.3/commands/exceptionhandling/mappings.html): mã mặc định và `CommandRegistration.Builder.withExitCode()`.
-- [Spring Shell 3.3.4 — @ExceptionResolver](https://docs.spring.io/spring-shell/reference/3.3/commands/exceptionhandling/annotation.html): `CommandHandlingResult`, `@ExitCode` và hành vi của resolver trả `void`.
-- [Spring Framework — Rolling Back a Declarative Transaction](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/rolling-back.html): quy tắc rollback mặc định và cấu hình rollback cho checked exception.
-- [Spring Framework — @Transactional Settings](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html): các thuộc tính transaction và `rollbackFor`.
-- [Spring Shell 4.0.3 — Testing](https://docs.spring.io/spring-shell/reference/testing.html): `ShellTestClient`, `ShellScreen` và `ShellAssertions` để kiểm thử command/output.
+- [Spring Shell 4.0.4 — Exception Handling](https://docs.spring.io/spring-shell/reference/commands/exception-handling.html): `ExitStatusExceptionMapper`, registration with `Command.Builder` or `@Command`, and distinguishing command status from JVM process exit code.
+- [Spring Shell 4.0.3 API — ExitStatus](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/ExitStatus.html): `code`, `description` record, and built-in statuses.
+- [Spring Shell 4.0.3 API — AbstractCommand](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/AbstractCommand.html): `doExecute(CommandContext)` returning `ExitStatus`.
+- [Spring Shell 4.0.3 API — Command](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/Command.html): `execute(CommandContext)` contract returning a status.
+- [Spring Shell 3.3.4 — Exit Code Mappings](https://docs.spring.io/spring-shell/reference/3.3/commands/exceptionhandling/mappings.html): default codes and `CommandRegistration.Builder.withExitCode()`.
+- [Spring Shell 3.3.4 — @ExceptionResolver](https://docs.spring.io/spring-shell/reference/3.3/commands/exceptionhandling/annotation.html): `CommandHandlingResult`, `@ExitCode`, and `void` resolver behavior.
+- [Spring Framework — Rolling Back a Declarative Transaction](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/rolling-back.html): default rollback rules and configuring rollback for checked exceptions.
+- [Spring Framework — @Transactional Settings](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html): transaction attributes and `rollbackFor`.
+- [Spring Shell 4.0.3 — Testing](https://docs.spring.io/spring-shell/reference/testing.html): `ShellTestClient`, `ShellScreen`, and `ShellAssertions` for testing commands/output.

@@ -1,14 +1,14 @@
-# Kiểm tra Secure, HttpOnly, SameSite, Path, Domain của Set-Cookie
+# Checking Secure, HttpOnly, SameSite, Path, and Domain on Set-Cookie
 
-Spring Session gửi session ID tới client thông qua cookie hoặc một cơ chế resolver khác. Với ứng dụng Servlet dùng cookie, response thường chứa header Set-Cookie để browser lưu session ID. Các thuộc tính Secure, HttpOnly, SameSite, Path và Domain quyết định browser có chấp nhận cookie hay không, gửi cookie trong request nào và chia sẻ cookie tới host/path nào.
+Spring Session sends the session ID to the client via a cookie or another resolver mechanism. For Servlet applications using cookies, the response typically includes a `Set-Cookie` header so the browser stores the session ID. The `Secure`, `HttpOnly`, `SameSite`, `Path`, and `Domain` attributes determine whether the browser accepts the cookie, which requests carry the cookie, and which hosts/paths share it.
 
-Không thể chỉ kiểm tra bean cấu hình rồi kết luận cookie an toàn. Điều cần kiểm chứng là header Set-Cookie thực tế sau khi request đi qua SessionRepositoryFilter, Spring Security, servlet container và reverse proxy. Một cấu hình đúng trong application context vẫn có thể bị ghi đè bởi resolver khác, filter khác hoặc proxy. Bài này hướng dẫn thiết kế cookie cho Spring Session, đọc đúng từng thuộc tính, viết integration test bằng MockMvc và kiểm tra hành vi thực tế trên browser.
+You cannot inspect a configuration bean alone and conclude that cookies are secure. What must be verified is the actual `Set-Cookie` header after the request has passed through `SessionRepositoryFilter`, Spring Security, the servlet container, and any reverse proxy. A valid configuration in the application context can still be overridden by another resolver, another filter, or a proxy. This lesson guides you through designing cookies for Spring Session, reading each attribute accurately, writing integration tests with MockMvc, and verifying real browser behavior.
 
-## 1. Set-Cookie trong vòng đời Spring Session
+## 1. Set-Cookie in the Spring Session lifecycle
 
-Trong ứng dụng Servlet, Spring Session thường thay thế cách lưu HttpSession của container bằng SessionRepository. SessionRepositoryFilter bọc request/response, đọc session ID thông qua HttpSessionIdResolver và lưu session vào repository như Redis hoặc JDBC.
+In a Servlet application, Spring Session typically replaces the container's `HttpSession` storage with a `SessionRepository`. `SessionRepositoryFilter` wraps the request/response, reads the session ID through `HttpSessionIdResolver`, and saves the session to a repository such as Redis or JDBC.
 
-Khi cần tạo session mới hoặc phát hành ID mới, resolver ghi cookie vào response. Browser nhận Set-Cookie rồi tự gửi cookie ở các request sau theo thuộc tính của cookie.
+When a new session must be created or a new ID is issued, the resolver writes the cookie to the response. The browser receives `Set-Cookie` and automatically sends the cookie on subsequent requests according to its attributes.
 
 ~~~mermaid
 sequenceDiagram
@@ -29,15 +29,15 @@ sequenceDiagram
     R-->>F: Stored session
 ~~~
 
-Header Set-Cookie là bằng chứng đầu tiên để kiểm tra cookie được phát. Nhưng nó chưa chứng minh browser sẽ lưu hoặc gửi cookie đúng cách. Browser còn áp dụng quy tắc Secure, SameSite, Domain, Path, prefix và chính sách cookie riêng tư.
+The `Set-Cookie` header is the first piece of evidence to verify that a cookie is issued. However, it does not yet prove the browser will store or send the cookie properly. Browsers also enforce rules for `Secure`, `SameSite`, `Domain`, `Path`, prefixes, and privacy cookie policies.
 
-Trong hệ thống nhiều instance, các node phải thống nhất cookie name và cookie attributes. Một node phát cookie tên SESSION nhưng node khác chỉ đọc cookie tên APPSESSION sẽ khiến phiên có vẻ mất ngẫu nhiên khi load balancer chuyển request.
+In a multi-instance system, all nodes must agree on the cookie name and cookie attributes. One node issuing a cookie named `SESSION` while another only reads `APPSESSION` will make sessions appear to vanish randomly as the load balancer routes requests.
 
-## 2. Cấu hình DefaultCookieSerializer
+## 2. Configuring DefaultCookieSerializer
 
-Spring Session Servlet cung cấp CookieHttpSessionIdResolver và DefaultCookieSerializer. Resolver đọc session ID từ request cookie và ghi ID vào response. Serializer quyết định cookie name cùng các thuộc tính được phát hành.
+Spring Session Servlet provides `CookieHttpSessionIdResolver` and `DefaultCookieSerializer`. The resolver reads the session ID from request cookies and writes the ID to the response. The serializer controls the cookie name along with the emitted attributes.
 
-Ví dụ cấu hình cookie host-only cho ứng dụng production chạy HTTPS:
+Example host-only cookie configuration for a production HTTPS application:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -59,153 +59,153 @@ public class SessionCookieConfiguration {
         serializer.setUseHttpOnlyCookie(true);
         serializer.setSameSite("Lax");
 
-        // Không đặt Domain: browser tạo host-only cookie.
+        // Do not set Domain: the browser creates a host-only cookie.
         return serializer;
     }
 }
 ~~~
 
-Cấu hình trên giả định ứng dụng chỉ phát session cookie cho môi trường HTTPS. Cookie prefix __Host- có các điều kiện bắt buộc: phải có Secure, Path=/ và không được có Domain. Nếu ứng dụng cần chia sẻ session cookie giữa các subdomain, không dùng prefix __Host-; hãy cân nhắc lại phạm vi tin cậy của các subdomain.
+The configuration above assumes the application issues session cookies only for HTTPS environments. The `__Host-` cookie prefix has mandatory requirements: it must have `Secure`, `Path=/`, and must not have `Domain`. If the application needs to share session cookies across subdomains, do not use the `__Host-` prefix; carefully re-evaluate the trust boundary of those subdomains.
 
-Bean CookieSerializer phải được Spring Session resolver sử dụng thực tế. Nếu ứng dụng tự khai báo HttpSessionIdResolver hoặc cấu hình nhiều resolver, hãy kiểm tra bean nào đang hoạt động. Không giả định một bean serializer bất kỳ sẽ tự động ảnh hưởng tới mọi cookie trong ứng dụng.
+The `CookieSerializer` bean must actually be used by the Spring Session resolver. If the application declares its own `HttpSessionIdResolver` or configures multiple resolvers, verify which bean is active. Do not assume an arbitrary serializer bean automatically affects every cookie in the application.
 
-API của DefaultCookieSerializer có thể thay đổi theo phiên bản Spring Session. Nếu setSameSite hoặc một thuộc tính không tồn tại trong dependency hiện tại, kiểm tra tài liệu của đúng phiên bản thay vì tự tạo header song song ở controller.
+The `DefaultCookieSerializer` API may vary across Spring Session versions. If `setSameSite` or another property does not exist in your current dependency, check the documentation for your exact version instead of constructing a parallel header manually in a controller.
 
-## 3. Ý nghĩa của Secure
+## 3. Meaning of Secure
 
-Secure yêu cầu browser chỉ gửi cookie qua kết nối an toàn, thông thường là HTTPS. Nếu session cookie không có Secure, browser có thể gửi nó trong request HTTP tới host/path phù hợp, làm tăng nguy cơ lộ session ID trên mạng.
+`Secure` instructs the browser to send the cookie only over a secure connection, normally HTTPS. If a session cookie lacks `Secure`, the browser can send it in plain HTTP requests to a matching host/path, increasing the risk of exposing the session ID on the network.
 
-Header mẫu:
+Sample header:
 
 ~~~http
 Set-Cookie: __Host-SESSION=<redacted>; Path=/; Secure; HttpOnly; SameSite=Lax
 ~~~
 
-Với ứng dụng production:
+For production applications:
 
-- Bật Secure cho session cookie.
-- Dùng HTTPS cho toàn bộ luồng đăng nhập và request mang session.
-- Không phát session cookie qua endpoint HTTP.
-- Kiểm tra TLS certificate và hostname.
-- Không hạ cấp sang HTTP khi có lỗi TLS.
-- Nếu TLS kết thúc tại proxy, kiểm tra cấu hình forwarded headers và cách serializer quyết định Secure.
+- Enable `Secure` on the session cookie.
+- Use HTTPS for the entire login flow and all requests carrying a session.
+- Do not issue session cookies from HTTP endpoints.
+- Verify the TLS certificate and hostname.
+- Do not downgrade to HTTP when TLS fails.
+- If TLS terminates at a proxy, verify forwarded-header configuration and how the serializer determines `Secure`.
 
-DefaultCookieSerializer có thể suy ra Secure từ trạng thái request nếu không cấu hình rõ. Khi TLS terminate tại ingress, ứng dụng có thể nhận request nội bộ bằng HTTP và request.isSecure() trả false nếu forwarded headers không được xử lý. Với session cookie production, đặt Secure=true tường minh thường dễ kiểm chứng hơn.
+`DefaultCookieSerializer` can infer `Secure` from the request state if not explicitly configured. When TLS terminates at ingress, the application may receive internal requests over HTTP, and `request.isSecure()` returns `false` if forwarded headers are not processed. For production session cookies, setting `Secure=true` explicitly is usually easier to verify.
 
-Secure chỉ bảo vệ việc browser gửi cookie qua transport. Nó không ngăn XSS thực hiện request bằng cookie tự động, không che cookie khỏi application log và không mã hóa dữ liệu session ở Redis/JDBC.
+`Secure` only protects cookie transmission over the transport layer. It does not stop XSS from making requests that automatically carry the cookie, does not hide cookies from application logs, and does not encrypt session data in Redis/JDBC.
 
-## 4. Ý nghĩa của HttpOnly
+## 4. Meaning of HttpOnly
 
-HttpOnly ngăn JavaScript đọc cookie qua document.cookie. Đây là thuộc tính quan trọng đối với session ID vì JavaScript không cần biết giá trị ID để browser tự gửi cookie trong request phù hợp.
+`HttpOnly` prevents JavaScript from reading the cookie via `document.cookie`. This is an important attribute for session IDs because JavaScript does not need to know the ID value for the browser to attach the cookie automatically on matching requests.
 
-Ví dụ:
+Example:
 
 ~~~http
 Set-Cookie: SESSION=<redacted>; Path=/; Secure; HttpOnly; SameSite=Lax
 ~~~
 
-Khi HttpOnly được bật:
+When `HttpOnly` is enabled:
 
-- document.cookie không hiển thị session cookie.
-- Browser vẫn tự gửi cookie theo Domain, Path, Secure và SameSite.
-- JavaScript vẫn có thể gửi request tới ứng dụng bằng fetch; browser có thể đính kèm cookie.
-- XSS vẫn có thể thực hiện hành động trong quyền của người dùng dù không đọc được ID.
+- `document.cookie` does not expose the session cookie.
+- The browser still sends the cookie automatically according to `Domain`, `Path`, `Secure`, and `SameSite`.
+- JavaScript can still send requests to the application via `fetch`; the browser may attach the cookie.
+- XSS can still perform actions with the user's privileges even without reading the ID.
 
-Vì vậy, HttpOnly không thay thế XSS defense hoặc CSRF protection. Ứng dụng vẫn cần output encoding, Content Security Policy phù hợp, kiểm soát script bên thứ ba, phân quyền server-side và CSRF token khi xác thực dựa trên cookie.
+Therefore, `HttpOnly` does not replace XSS defenses or CSRF protection. The application still needs output encoding, a proper Content Security Policy, third-party script controls, server-side authorization, and CSRF tokens when authenticating via cookies.
 
-Không tắt HttpOnly chỉ để frontend đọc session ID rồi gắn vào header. Nếu frontend cần gọi API cùng origin, browser có thể tự gửi cookie mà JavaScript không cần truy cập giá trị.
+Do not disable `HttpOnly` just so frontend code can read the session ID and put it into a header. If the frontend calls same-origin APIs, the browser sends the cookie automatically without JavaScript needing access to its value.
 
-## 5. Ý nghĩa của SameSite
+## 5. Meaning of SameSite
 
-SameSite giới hạn việc browser gửi cookie trong các ngữ cảnh cross-site. Nó là một lớp giảm rủi ro CSRF, nhưng lựa chọn phải phù hợp với login redirect, SSO, iframe và luồng tích hợp bên ngoài.
+`SameSite` restricts when browsers send cookies in cross-site contexts. It acts as a layer that reduces CSRF risk, but the choice must align with login redirects, SSO, iframes, and external integrations.
 
-| Giá trị | Hành vi khái quát | Cân nhắc |
+| Value | High-level behavior | Considerations |
 |---|---|---|
-| Strict | Hạn chế cookie trong điều hướng/request cross-site | Phù hợp khi ứng dụng không cần luồng quay về từ site khác |
-| Lax | Cho phép một số điều hướng top-level an toàn, hạn chế nhiều request cross-site | Điểm bắt đầu thường dùng cho web app |
-| None | Cho phép cookie trong ngữ cảnh cross-site theo chính sách browser | Chỉ dùng khi SSO/iframe hoặc luồng cross-site thật sự cần |
+| `Strict` | Restricts cookies in cross-site navigations/requests | Suitable when the application does not need return flows from other sites |
+| `Lax` | Allows certain safe top-level navigations while restricting many cross-site requests | Common starting point for web applications |
+| `None` | Allows cookies in cross-site contexts per browser policy | Use only when SSO/iframes or cross-site flows genuinely require it |
 
-SameSite=Lax thường tương thích hơn Strict với luồng người dùng quay lại từ một website bên ngoài. Tuy nhiên, callback có thể dùng POST hoặc iframe nên vẫn phải kiểm thử thực tế. SameSite=None cần Secure trong browser hiện đại. Nếu phát None mà thiếu Secure, browser có thể từ chối cookie.
+`SameSite=Lax` is usually more compatible than `Strict` with flows where users return from an external website. However, callbacks may use POST or iframes, so real-world testing is still required. `SameSite=None` requires `Secure` in modern browsers. Issuing `None` without `Secure` can cause browsers to reject the cookie.
 
-SameSite áp dụng theo khái niệm site của browser, không hoàn toàn đồng nhất với origin. Hai subdomain có thể được xem là same-site trong một số trường hợp, nhưng vẫn khác origin. CORS và SameSite giải quyết các vấn đề khác nhau.
+`SameSite` operates on the browser's concept of a "site", which is not identical to an "origin". Two subdomains can be considered same-site in certain cases while still being different origins. CORS and `SameSite` solve different problems.
 
-Cấu hình:
+Configuration:
 
 ~~~java
 serializer.setSameSite("Lax");
 ~~~
 
-Không tắt CSRF chỉ vì đã đặt SameSite=Lax hoặc Strict. SameSite là defense-in-depth; hãy giữ CSRF protection cho các request thay đổi trạng thái khi browser tự động gửi cookie xác thực.
+Do not disable CSRF just because you set `SameSite=Lax` or `Strict`. `SameSite` is defense-in-depth; keep CSRF protection on state-changing requests whenever the browser sends authentication cookies automatically.
 
-## 6. Ý nghĩa của Path
+## 6. Meaning of Path
 
-Path xác định các đường dẫn request mà browser gửi cookie. Ví dụ:
+`Path` defines the request paths for which the browser sends the cookie. For example:
 
-- Path=/ gửi cookie tới mọi path phù hợp trên host.
-- Path=/app gửi cookie tới /app và các path con theo quy tắc cookie path-match.
-- Path=/admin giới hạn cookie vào vùng đường dẫn tương ứng.
+- `Path=/` sends the cookie to every matching path on the host.
+- `Path=/app` sends the cookie to `/app` and subpaths according to cookie path-matching rules.
+- `Path=/admin` restricts the cookie to the corresponding path prefix.
 
-Ví dụ header:
+Sample header:
 
 ~~~http
 Set-Cookie: SESSION=<redacted>; Path=/app; Secure; HttpOnly; SameSite=Lax
 ~~~
 
-Nếu ứng dụng đặt context path là /portal và muốn cookie chỉ dùng cho vùng đó, có thể cấu hình Path tương ứng sau khi kiểm tra cách triển khai thực tế. Với cookie prefix __Host-, Path bắt buộc là /.
+If the application sets a context path of `/portal` and wants the cookie scoped to that area, you can configure `Path` accordingly after testing how it is deployed. With the `__Host-` cookie prefix, `Path=/` is mandatory.
 
-Path không phải ranh giới bảo mật đáng tin cậy giữa các ứng dụng cùng host. Không dùng Path để cô lập hoàn toàn hai ứng dụng có mức tin cậy khác nhau trên cùng domain. Nếu cần cách ly mạnh, dùng host riêng hoặc một cơ chế xác thực riêng.
+`Path` is not a reliable security boundary between applications on the same host. Do not rely on `Path` to fully isolate two applications with different trust levels on the same domain. If strong isolation is needed, use separate hosts or separate authentication mechanisms.
 
-Với ứng dụng dùng session cho toàn bộ site, Path=/ thường đơn giản và dễ kiểm thử nhất. Đừng đặt Path quá hẹp khiến callback đăng nhập, logout hoặc endpoint API không gửi cookie.
+For applications using a session across the entire site, `Path=/` is usually the simplest and easiest to test. Do not set `Path` so narrowly that login callbacks, logout, or API endpoints stop receiving the cookie.
 
-## 7. Ý nghĩa của Domain
+## 7. Meaning of Domain
 
-Domain quyết định host nào có thể nhận cookie. Nếu bỏ thuộc tính Domain, browser tạo host-only cookie: cookie chỉ được gửi tới host đã phát nó.
+`Domain` determines which hosts can receive the cookie. If you omit the `Domain` attribute, the browser creates a host-only cookie: the cookie is sent only to the exact host that issued it.
 
-Ví dụ, host-only cookie phát từ app.example.com không tự động được gửi tới admin.example.com. Nếu cấu hình Domain=example.com, cookie có thể được gửi tới các subdomain phù hợp.
+For example, a host-only cookie issued by `app.example.com` is not automatically sent to `admin.example.com`. If `Domain=example.com` is configured, the cookie can be sent to matching subdomains.
 
-| Cấu hình | Phạm vi |
+| Configuration | Scope |
 |---|---|
-| Không có Domain | Host-only cookie |
-| Domain=app.example.com | Domain cookie có phạm vi host/domain đó theo quy tắc browser |
-| Domain=example.com | Có thể chia sẻ tới các subdomain phù hợp |
-| Domain quá rộng | Tăng phạm vi nơi cookie có thể bị gửi/ghi đè |
+| No `Domain` | Host-only cookie |
+| `Domain=app.example.com` | Domain cookie scoped to that host/domain per browser rules |
+| `Domain=example.com` | Can be shared across matching subdomains |
+| Overly broad `Domain` | Increases the surface where the cookie can be sent/overwritten |
 
-Nếu không cần chia sẻ session giữa subdomain, bỏ Domain là lựa chọn tốt hơn. Một subdomain kém an toàn hoặc bị chiếm quyền có thể làm tăng rủi ro khi cookie được chia sẻ ở domain cha.
+If you do not need to share sessions across subdomains, omitting `Domain` is the better choice. A less secure or compromised subdomain increases risk when cookies are shared at the parent domain.
 
-DefaultCookieSerializer hỗ trợ cấu hình domain tĩnh hoặc pattern trong những phiên bản tương ứng. Chỉ dùng domain pattern khi có yêu cầu multi-tenant/subdomain cụ thể và đã kiểm thử cách regex chọn domain. Không dùng regex rộng đến mức một Host header không tin cậy có thể làm cookie được phát tới domain ngoài ý muốn.
+`DefaultCookieSerializer` supports static domain names or patterns in corresponding versions. Use a domain pattern only when there is a concrete multi-tenant/subdomain requirement and you have tested how the regex selects the domain. Never use a regex so permissive that an untrusted `Host` header could cause cookies to be issued for an unintended domain.
 
-Cookie prefix __Host- không được đi cùng Domain. Nếu muốn Domain=example.com hoặc chia sẻ giữa subdomain, phải dùng tên cookie khác và đánh giá rủi ro mở rộng phạm vi.
+The `__Host-` cookie prefix cannot be combined with `Domain`. If you need `Domain=example.com` or cross-subdomain sharing, use a different cookie name and evaluate the risk of widening the scope.
 
-## 8. Cookie prefix __Host- và __Secure-
+## 8. The `__Host-` and `__Secure-` cookie prefixes
 
-Browser hiện đại hỗ trợ các quy ước prefix cho cookie:
+Modern browsers support cookie prefix conventions:
 
-| Prefix | Điều kiện quan trọng |
+| Prefix | Essential requirements |
 |---|---|
-| __Secure- | Cookie phải có Secure |
-| __Host- | Phải có Secure, Path=/ và không có Domain |
+| `__Secure-` | Cookie must have `Secure` |
+| `__Host-` | Must have `Secure`, `Path=/`, and no `Domain` |
 
-Dùng __Host-SESSION là cách tăng cường ràng buộc host-only cookie. Browser sẽ từ chối cookie có prefix này nếu thiếu điều kiện bắt buộc.
+Using `__Host-SESSION` strengthens host-only cookie guarantees. Browsers reject a cookie with this prefix if any required condition is missing.
 
-Ví dụ đúng:
+Valid example:
 
 ~~~http
 Set-Cookie: __Host-SESSION=<redacted>; Path=/; Secure; HttpOnly; SameSite=Lax
 ~~~
 
-Ví dụ không hợp lệ với prefix __Host-:
+Invalid example with the `__Host-` prefix:
 
 ~~~http
 Set-Cookie: __Host-SESSION=<redacted>; Domain=example.com; Path=/; Secure
 ~~~
 
-Ví dụ thứ hai có Domain nên browser phải từ chối cookie theo quy tắc prefix. Việc chỉ đặt tên cookie bắt đầu bằng __Host- không tự tạo bảo vệ; header phải thỏa toàn bộ điều kiện.
+The second example includes `Domain`, so browsers must reject the cookie under prefix rules. Merely naming a cookie starting with `__Host-` does not create protection by itself; the header must satisfy all requirements.
 
-Nếu dùng prefix __Secure-, vẫn phải tự kiểm tra Domain và Path. Prefix này chỉ ràng buộc Secure, không bắt buộc host-only hoặc Path=/.
+If using the `__Secure-` prefix, you must still verify `Domain` and `Path` yourself. This prefix only enforces `Secure`; it does not require host-only or `Path=/`.
 
-## 9. Cấu hình host-only cookie và cookie chia sẻ subdomain
+## 9. Configuring host-only cookies vs. subdomain-shared cookies
 
-Với ứng dụng một host, cấu hình không đặt Domain:
+For a single-host application, configure without setting `Domain`:
 
 ~~~java
 DefaultCookieSerializer serializer =
@@ -216,12 +216,12 @@ serializer.setCookiePath("/");
 serializer.setUseSecureCookie(true);
 serializer.setUseHttpOnlyCookie(true);
 serializer.setSameSite("Lax");
-// Không gọi setDomainName.
+// Do not call setDomainName.
 ~~~
 
-Khi đó, header Set-Cookie không nên có thuộc tính Domain. Đây là điều cần test trực tiếp.
+In this case, the `Set-Cookie` header must not contain a `Domain` attribute. This should be tested directly.
 
-Nếu yêu cầu chia sẻ giữa app.example.com và api.example.com, có thể cấu hình domain cha sau khi đánh giá rủi ro:
+If sharing between `app.example.com` and `api.example.com` is required, you can configure the parent domain after assessing the risk:
 
 ~~~java
 serializer.setCookieName("APPSESSION");
@@ -232,36 +232,36 @@ serializer.setUseHttpOnlyCookie(true);
 serializer.setSameSite("Lax");
 ~~~
 
-Không kết hợp cấu hình Domain trên với prefix __Host-. Ngoài ra, các subdomain phải có cùng mức tin cậy, cùng chính sách HTTPS và cùng hiểu session repository. Nếu các ứng dụng dùng session store khác nhau hoặc serializer khác nhau, chia sẻ cookie ID không đủ để chia sẻ phiên thành công.
+Do not combine this `Domain` configuration with the `__Host-` prefix. Additionally, the subdomains must share the same trust level, HTTPS policy, and session repository understanding. If the applications use different session stores or different serializers, sharing a cookie ID is not enough to share a session successfully.
 
-## 10. Cấu hình cookie trong Spring Boot và reverse proxy
+## 10. Cookie configuration in Spring Boot and reverse proxies
 
-Khi TLS kết thúc tại load balancer/ingress, ứng dụng có thể nhận request HTTP từ proxy. Spring Boot cần được cấu hình để xử lý forwarded headers đúng cách khi ứng dụng cần biết scheme/host bên ngoài.
+When TLS terminates at a load balancer/ingress, the application may receive plain HTTP requests from the proxy. Spring Boot must be configured to process forwarded headers properly when the application needs to know the external scheme/host.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 server:
   forward-headers-strategy: framework
 ~~~
 
-Tùy phiên bản Spring Boot và servlet container, có thể dùng framework, native hoặc none. Chọn một cơ chế và tránh xử lý forwarded headers nhiều lần.
+Depending on the Spring Boot version and servlet container, you can use `framework`, `native`, or `none`. Choose one mechanism and avoid processing forwarded headers multiple times.
 
-Chỉ tin forwarded headers từ proxy được kiểm soát:
+Only trust forwarded headers from controlled proxies:
 
-- Proxy phải xóa Forwarded/X-Forwarded-* do client gửi.
-- Proxy tự ghi giá trị scheme, host và port chính xác.
-- Ứng dụng không được nhận traffic trực tiếp từ nguồn không tin cậy nếu đang tin các header đó.
-- Không mở cổng backend ra Internet chỉ để tiện truy cập.
-- Kiểm thử request qua ingress thật.
+- The proxy must strip client-supplied `Forwarded`/`X-Forwarded-*` headers.
+- The proxy itself sets the accurate scheme, host, and port values.
+- The application must not accept direct traffic from untrusted sources if it trusts those headers.
+- Do not expose backend ports directly to the Internet just for convenience.
+- Test requests through the real ingress.
 
-Với cookie Secure cố định true, việc suy ra scheme không còn quyết định thuộc tính Secure của cookie. Nhưng forwarded headers vẫn ảnh hưởng redirect, URL tuyệt đối và các logic khác. Đừng coi X-Forwarded-Proto do client gửi là bằng chứng HTTPS.
+With `Secure` hardcoded to `true`, inferring the scheme no longer determines the cookie's `Secure` attribute. Still, forwarded headers affect redirects, absolute URLs, and other logic. Never treat client-sent `X-Forwarded-Proto` as proof of HTTPS.
 
-## 11. Kiểm tra Set-Cookie thực tế bằng MockMvc
+## 11. Verifying actual Set-Cookie headers with MockMvc
 
-MockMvc có thể kiểm tra response sau khi request đi qua Spring MVC và filter chain. Để test có ý nghĩa, phải bật SessionRepositoryFilter thực tế trong test context và gọi endpoint thật sự tạo session.
+MockMvc can inspect the response after a request passes through Spring MVC and the filter chain. For the test to be meaningful, the real `SessionRepositoryFilter` must be enabled in the test context and you must call an endpoint that genuinely creates a session.
 
-Ví dụ endpoint test:
+Example test endpoint:
 
 ~~~java
 @RestController
@@ -313,82 +313,82 @@ class SessionCookieIntegrationTest {
 }
 ~~~
 
-Đoạn test giả định ứng dụng đã cấu hình CookieSerializer như ví dụ và có AssertJ cùng các static import cần thiết. Endpoint chỉ dùng trong test profile, không cần đưa vào production.
+This test assumes the application configured `CookieSerializer` as in the example and has AssertJ and the necessary static imports. The endpoint is for the test profile only and does not need to be shipped to production.
 
-Lấy toàn bộ Set-Cookie values bằng getHeaders. Không dùng getHeader nếu có thể có nhiều cookie trong response. Không nối nhiều Set-Cookie thành một chuỗi rồi split bằng dấu phẩy vì thuộc tính Expires có thể chứa dấu phẩy.
+Retrieve all `Set-Cookie` values using `getHeaders`. Do not use `getHeader` when a response might contain multiple cookies. Never join multiple `Set-Cookie` headers into one string and split by commas, because the `Expires` attribute can contain commas.
 
-Không in giá trị cookie ra console hoặc test report. Khi assertion thất bại, tránh để framework dump toàn bộ header nhạy cảm.
+Never print cookie values to the console or test reports. When an assertion fails, avoid letting the framework dump entire sensitive headers.
 
-## 12. Kiểm tra Secure khi request được đánh dấu HTTPS
+## 12. Verifying Secure when the request is marked HTTPS
 
-MockMvc có thể mô phỏng request secure:
+MockMvc can simulate a secure request:
 
 ~~~java
 mockMvc.perform(get("/test/session").secure(true))
        .andExpect(status().isOk());
 ~~~
 
-Điều này kiểm tra cách ứng dụng phản ứng với trạng thái request mà MockMvc cung cấp. Nó không kiểm tra TLS handshake, certificate, ingress hoặc browser thật.
+This checks how the application responds to the request state supplied by MockMvc. It does not test the TLS handshake, certificates, ingress, or a real browser.
 
-Nếu CookieSerializer đặt useSecureCookie=true, cookie phải có Secure kể cả khi test chạy qua mock request. Nếu ứng dụng dựa vào request.isSecure(), cần thêm test request secure=false và secure=true để xác nhận hành vi được mong muốn.
+If `CookieSerializer` sets `useSecureCookie=true`, the cookie must include `Secure` even when tested via a mock request. If the application relies on `request.isSecure()`, add tests for both `secure=false` and `secure=true` to confirm the desired behavior.
 
-Không coi việc secure(true) trong MockMvc là bằng chứng reverse proxy production đã cấu hình đúng. Cần một integration test qua staging ingress để kiểm tra TLS termination và forwarded headers.
+Do not treat `secure(true)` in MockMvc as proof that the production reverse proxy is properly configured. You need an integration test through staging ingress to verify TLS termination and forwarded headers.
 
-## 13. Kiểm tra HttpOnly và SameSite
+## 13. Verifying HttpOnly and SameSite
 
-MockMvc không chạy JavaScript hoặc mô phỏng đầy đủ chính sách cookie của browser. Nó chỉ cho phép kiểm tra header được phát.
+MockMvc does not execute JavaScript or fully emulate browser cookie policies. It only allows inspecting emitted headers.
 
-Với HttpOnly, kiểm tra header có thuộc tính:
+For `HttpOnly`, check that the header contains the attribute:
 
 ~~~java
 assertThat(normalized).contains("; httponly");
 ~~~
 
-Với SameSite, kiểm tra giá trị không phân biệt hoa thường:
+For `SameSite`, check the value case-insensitively:
 
 ~~~java
 assertThat(normalized).contains("; samesite=lax");
 ~~~
 
-Nên kiểm tra các cấu hình khác nhau theo profile hoặc luồng:
+Test different configurations per profile or flow:
 
-- Lax cho web application thông thường.
-- Strict cho ứng dụng không cần cross-site navigation.
-- None cho luồng cross-site đã được xác định và luôn đi cùng Secure.
+- `Lax` for typical web applications.
+- `Strict` for applications that do not need cross-site navigation.
+- `None` for clearly defined cross-site flows, always paired with `Secure`.
 
-Không chỉ kiểm tra cấu hình property. Test phải lấy Set-Cookie từ response thực tế để phát hiện serializer không được sử dụng, resolver khác ghi cookie hoặc proxy sửa header.
+Do not just assert configuration properties. Tests must read `Set-Cookie` from an actual response to detect an unused serializer, another resolver writing the cookie, or a proxy modifying headers.
 
-## 14. Kiểm tra Path và Domain
+## 14. Verifying Path and Domain
 
-Với Path, assertion cần xác nhận giá trị chính xác:
+For `Path`, assertions must confirm the exact value:
 
 ~~~java
 assertThat(normalized).contains("; path=/");
 ~~~
 
-Nếu ứng dụng cần Path=/portal, kiểm tra đúng Path=/portal và kiểm tra browser có gửi cookie tới các endpoint cần thiết hay không.
+If the application requires `Path=/portal`, assert `Path=/portal` specifically and verify that browsers send the cookie to all necessary endpoints.
 
-Với host-only cookie, xác nhận không có Domain:
+For host-only cookies, confirm `Domain` is absent:
 
 ~~~java
 assertThat(normalized).doesNotContain("; domain=");
 ~~~
 
-Với domain cookie, xác nhận giá trị chính xác:
+For domain cookies, confirm the exact value:
 
 ~~~java
 assertThat(normalized).contains("; domain=example.com");
 ~~~
 
-Không dùng một assertion chỉ tìm chuỗi example.com ở mọi nơi vì chuỗi đó có thể xuất hiện trong cookie value hoặc một thuộc tính khác. Hãy kiểm tra ranh giới thuộc tính và tên cookie trước.
+Do not use an assertion that simply searches for `example.com` anywhere, because that string might appear inside the cookie value or another attribute. Check attribute boundaries and the cookie name first.
 
-Test host-only và domain cookie nên là hai cấu hình riêng. Không dùng cookie prefix __Host- cho test có Domain. Khi kiểm thử domain trên localhost, browser có thể áp dụng quy tắc khác với domain DNS thông thường; dùng hostname test như app.example.test trong môi trường kiểm soát.
+Host-only and domain cookie tests should use separate configurations. Never use the `__Host-` cookie prefix for tests that include `Domain`. When testing domains on `localhost`, browsers can apply rules different from normal DNS domains; use a test hostname such as `app.example.test` in a controlled environment.
 
-## 15. Kiểm tra nhiều Set-Cookie trong cùng response
+## 15. Handling multiple Set-Cookie headers in the same response
 
-Một response có thể chứa nhiều Set-Cookie: session cookie, remember-me cookie, CSRF cookie hoặc cookie của ứng dụng khác. Không giả định chỉ có một header.
+A response can include multiple `Set-Cookie` headers: the session cookie, remember-me cookie, CSRF cookie, or cookies from other components. Never assume there is only a single header.
 
-Ví dụ cách chọn đúng cookie:
+Example of selecting the right cookie:
 
 ~~~java
 Collection<String> headers =
@@ -400,17 +400,17 @@ String sessionCookie = headers.stream()
     .orElseThrow();
 ~~~
 
-Tên cookie phải khớp cấu hình CookieSerializer của ứng dụng. Nếu đổi tên cookie, cập nhật cả test, logout và các client liên quan.
+The cookie name must match the application's `CookieSerializer` configuration. If you rename the cookie, update tests, logout, and related clients together.
 
-Không gộp các Set-Cookie values thành một header phân cách bằng dấu phẩy. Theo cách xử lý HTTP, Set-Cookie là header cần giữ riêng từng giá trị; dấu phẩy trong Expires có thể làm parser đơn giản tách sai.
+Do not merge `Set-Cookie` values into a single comma-separated header. Under HTTP handling rules, `Set-Cookie` headers must remain separate values; commas inside `Expires` can break naive parsers.
 
-## 16. Kiểm tra cookie khi logout hoặc invalidate
+## 16. Checking cookies on logout or invalidation
 
-Logout cần thu hồi session ở repository và làm browser hết hạn cookie. Chỉ xóa cookie phía client không thu hồi session ID đã bị sao chép.
+Logout must revoke the session in the repository and make the browser expire the cookie. Clearing the cookie on the client alone does not revoke a copied session ID.
 
-Khi xóa cookie, tên, Path và Domain phải khớp cookie ban đầu. Với host-only cookie, response xóa cũng không nên thêm Domain. Với cookie prefix __Host-, phải giữ Secure và Path=/.
+When deleting the cookie, the name, `Path`, and `Domain` must match the original cookie. For a host-only cookie, the deletion response must also omit `Domain`. For a `__Host-` prefix cookie, keep `Secure` and `Path=/`.
 
-Ví dụ cấu hình logout:
+Example logout configuration:
 
 ~~~java
 http.logout(logout -> logout
@@ -420,41 +420,41 @@ http.logout(logout -> logout
 );
 ~~~
 
-Tùy tích hợp Spring Session, resolver có thể phát cookie hết hạn khi session bị invalidate. Test cần quan sát response thực tế, không chỉ kiểm tra logout config.
+Depending on the Spring Session integration, the resolver may emit an expired cookie when the session is invalidated. Tests must inspect the actual response rather than only checking the logout configuration.
 
-Các điều kiện cần xác nhận:
+Conditions to verify:
 
-- Session đã bị xóa hoặc invalidated trong repository.
-- Response phát Set-Cookie cho đúng tên cookie.
-- Cookie có Max-Age=0 hoặc Expires đã ở quá khứ theo cách serializer/container triển khai.
-- Path và Domain khớp cookie ban đầu.
-- Cookie Secure/HttpOnly/SameSite theo policy phù hợp.
-- Cookie cũ được gửi lại không khôi phục session đã bị thu hồi.
+- The session has been deleted or invalidated in the repository.
+- The response emits `Set-Cookie` for the matching cookie name.
+- The cookie has `Max-Age=0` or an `Expires` date in the past depending on how the serializer/container implements it.
+- `Path` and `Domain` match the original cookie.
+- `Secure`/`HttpOnly`/`SameSite` match policy.
+- Resending the old cookie does not restore the revoked session.
 
-Nếu dùng Spring Security CSRF, logout thường là POST và cần CSRF token hợp lệ. Không đổi logout thành GET chỉ để test đơn giản.
+When using Spring Security CSRF, logout is normally a POST and requires a valid CSRF token. Do not change logout to GET just to simplify tests.
 
-## 17. Kiểm tra cookie sau session fixation protection
+## 17. Checking cookies after session fixation protection
 
-Sau đăng nhập, Spring Security có thể đổi session ID để chống session fixation. Response cần phát ID mới trong cookie với các thuộc tính bảo vệ tương tự.
+After login, Spring Security can rotate the session ID to defend against session fixation. The response must issue the new ID in a cookie with the same protective attributes.
 
-Test nên:
+Tests should:
 
-1. Tạo session trước đăng nhập.
-2. Ghi nhận cookie ban đầu trong biến test, không in giá trị.
-3. Thực hiện login thành công.
-4. Lấy Set-Cookie mới.
-5. Xác nhận session ID đã thay đổi theo cơ chế đang dùng.
-6. Xác nhận Secure, HttpOnly, SameSite, Path và Domain vẫn đúng.
-7. Gửi request tiếp theo bằng cookie mới.
-8. Xác nhận cookie cũ không còn được chấp nhận.
+1. Create a session before login.
+2. Record the initial cookie in a test variable without printing its value.
+3. Perform a successful login.
+4. Extract the new `Set-Cookie`.
+5. Confirm the session ID changed according to the active mechanism.
+6. Confirm `Secure`, `HttpOnly`, `SameSite`, `Path`, and `Domain` remain correct.
+7. Send the next request using the new cookie.
+8. Confirm the old cookie is no longer accepted.
 
-Không so sánh toàn bộ header cookie nếu giá trị được encode hoặc format thay đổi hợp lệ giữa phiên bản. Tách phần cookie name/value và attributes, đồng thời chỉ so sánh giá trị ID trong bộ nhớ test.
+Do not compare the entire raw cookie header if the value is encoded or formatting validly changes across versions. Split cookie name/value from attributes, and compare ID values only in test memory.
 
-## 18. Kiểm tra cookie trên browser thật
+## 18. Verifying cookies in a real browser
 
-MockMvc kiểm tra server phát header. Browser E2E kiểm tra browser có chấp nhận và gửi cookie theo quy tắc thực tế.
+MockMvc verifies that the server emits headers. Browser E2E verifies whether the browser accepts and sends cookies under real rules.
 
-Với Playwright, có thể đọc metadata cookie mà không in giá trị:
+With Playwright, you can inspect cookie metadata without printing the value:
 
 ~~~javascript
 const cookies = await page.context().cookies("https://app.example.test");
@@ -468,115 +468,115 @@ expect(session.path).toBe("/");
 expect(session.domain).toBe("app.example.test");
 ~~~
 
-Browser API có thể biểu diễn host-only domain theo hostname của cookie. Đối chiếu cả Set-Cookie header và browser cookie metadata để xác định Domain thực sự được phát hay không.
+Browser APIs may represent a host-only domain using the cookie's hostname. Cross-check both the `Set-Cookie` header and browser cookie metadata to confirm whether `Domain` was actually emitted.
 
-Các tình huống nên kiểm tra trên browser:
+Scenarios to verify in a browser:
 
-- Cookie Secure không được gửi qua HTTP.
-- HttpOnly cookie không xuất hiện trong document.cookie.
-- SameSite=Lax trong cross-site top-level navigation.
-- SameSite=Strict trong luồng quay về từ site ngoài.
-- SameSite=None chỉ hoạt động khi Secure và được browser chấp nhận.
-- Host-only cookie không được gửi tới subdomain khác.
-- Domain cookie được gửi tới subdomain phù hợp.
-- Path giới hạn request theo cookie path-match.
-- Logout xóa cookie trong browser storage.
-- Cookie prefix __Host- bị từ chối nếu thiếu điều kiện bắt buộc.
+- `Secure` cookies are not sent over HTTP.
+- `HttpOnly` cookies do not appear in `document.cookie`.
+- `SameSite=Lax` during cross-site top-level navigation.
+- `SameSite=Strict` when returning from an external site.
+- `SameSite=None` only works when `Secure` and accepted by the browser.
+- Host-only cookies are not sent to another subdomain.
+- Domain cookies are sent to matching subdomains.
+- `Path` restricts requests according to cookie path-matching.
+- Logout removes the cookie from browser storage.
+- `__Host-` prefix cookies are rejected if any required condition is missing.
 
-Dùng browser automation trong môi trường test, với domain giả lập và TLS hợp lệ. Không dùng session cookie production để kiểm thử.
+Run browser automation in a test environment with simulated domains and valid TLS. Never use production session cookies for testing.
 
-## 19. SameSite và CSRF: kiểm thử theo luồng người dùng
+## 19. SameSite and CSRF: testing by user flow
 
-Nếu ứng dụng dùng session cookie, browser có thể tự đính kèm cookie khi gửi request. Cần kiểm thử CSRF theo đúng luồng:
+If the application uses session cookies, browsers can attach cookies automatically when sending requests. Test CSRF according to the actual flows:
 
-| Luồng | Điều cần xác nhận |
+| Flow | What to confirm |
 |---|---|
-| Form POST cùng site | CSRF token hợp lệ được chấp nhận |
-| Form POST cross-site | Request không có CSRF token hợp lệ bị từ chối |
-| Top-level navigation GET từ site khác | Hành vi phù hợp với SameSite=Lax |
-| SSO callback GET | Cookie có được gửi theo thiết kế |
-| SSO callback POST | SameSite policy và state validation hoạt động |
-| iframe cross-site | Nếu cần, SameSite=None; Secure và browser policy được kiểm tra |
-| API fetch cross-origin | CORS, credentials và CSRF được kiểm tra riêng |
+| Same-site form POST | Valid CSRF token is accepted |
+| Cross-site form POST | Request without a valid CSRF token is rejected |
+| Top-level GET navigation from another site | Behavior aligns with `SameSite=Lax` |
+| SSO callback GET | Cookie is sent as designed |
+| SSO callback POST | `SameSite` policy and state validation work |
+| Cross-site iframe | If needed, `SameSite=None; Secure` and browser policy are tested |
+| Cross-origin API fetch | CORS, credentials, and CSRF are verified separately |
 
-CORS không thay thế CSRF. CORS chủ yếu kiểm soát JavaScript có được đọc response cross-origin hay không; nó không phải cơ chế thu hồi cookie hoặc xác nhận ý định của người dùng.
+CORS does not replace CSRF. CORS primarily governs whether JavaScript can read cross-origin responses; it is not a mechanism for revoking cookies or confirming user intent.
 
-Không tắt CSRF chỉ vì đã đặt SameSite=Strict. Nếu browser tự động gửi cookie xác thực, hãy giữ CSRF defense phù hợp.
+Do not disable CSRF just because `SameSite=Strict` is set. Whenever browsers automatically attach authentication cookies, retain appropriate CSRF defenses.
 
-## 20. Kiểm tra cookie qua reverse proxy và ingress
+## 20. Checking cookies through a reverse proxy and ingress
 
-Proxy có thể thêm, xóa hoặc ghi đè response headers. Vì vậy, kiểm tra trực tiếp MockMvc chưa đủ nếu production có ingress, gateway, CDN hoặc WAF.
+Proxies can add, strip, or overwrite response headers. Therefore, testing directly with MockMvc is insufficient if production has an ingress, gateway, CDN, or WAF.
 
-Một kiểm thử staging nên:
+A staging test should:
 
-1. Gửi HTTPS request qua ingress tới endpoint tạo session.
-2. Lưu Set-Cookie header trong test harness có redaction.
-3. Xác nhận Secure, HttpOnly, SameSite, Path và Domain.
-4. Kiểm tra proxy không xóa hoặc thêm thuộc tính ngoài ý muốn.
-5. Gửi request tiếp theo qua ingress với cookie.
-6. Xác nhận ứng dụng tải đúng session.
-7. Thử HTTP endpoint công khai và xác nhận session cookie không bị phát qua HTTP.
-8. Kiểm tra forwarded headers giả mạo bị proxy xóa.
-9. Kiểm tra response logout xóa đúng cookie.
+1. Send an HTTPS request through the ingress to a session-creating endpoint.
+2. Capture the `Set-Cookie` header in a test harness with redaction.
+3. Verify `Secure`, `HttpOnly`, `SameSite`, `Path`, and `Domain`.
+4. Verify the proxy did not strip or add unintended attributes.
+5. Send the next request through the ingress with the cookie.
+6. Confirm the application loads the right session.
+7. Hit a public HTTP endpoint and confirm no session cookie is issued over HTTP.
+8. Verify spoofed forwarded headers are stripped by the proxy.
+9. Verify the logout response clears the exact cookie.
 
-Không log nguyên header Set-Cookie trong pipeline CI hoặc staging. Có thể ghi trạng thái assertion PASS/FAIL và các thuộc tính không nhạy cảm, nhưng phải che giá trị ID.
+Never log raw `Set-Cookie` headers in CI or staging pipelines. You can log PASS/FAIL assertion status and non-sensitive attributes, while masking the ID value.
 
-## 21. Các lỗi thường gặp khi kiểm thử Set-Cookie
+## 21. Common pitfalls when testing Set-Cookie
 
-| Triệu chứng | Nguyên nhân có thể | Cách chẩn đoán |
+| Symptom | Possible cause | How to diagnose |
 |---|---|---|
-| Cookie thiếu Secure trong production | App nhận request nội bộ HTTP hoặc serializer không cấu hình tường minh | Kiểm tra Secure config và ingress |
-| Cookie thiếu HttpOnly | Resolver/serializer khác được sử dụng | Kiểm tra bean và header thực tế |
-| Browser bỏ cookie SameSite=None | Thiếu Secure hoặc chính sách browser | Kiểm tra header và browser console |
-| SSO callback không có session | SameSite quá chặt hoặc callback dùng POST | Kiểm thử luồng SSO thực tế |
-| Cookie không gửi tới API path | Path quá hẹp | Kiểm tra Path và URL request |
-| Cookie bị chia sẻ ngoài ý muốn | Domain đặt rộng | Bỏ Domain hoặc thu hẹp phạm vi |
-| __Host- cookie bị từ chối | Có Domain, thiếu Secure hoặc Path khác / | Kiểm tra cả ba điều kiện |
-| Logout không xóa cookie | Sai tên, Path hoặc Domain | So sánh Set-Cookie ban đầu và header hết hạn |
-| Test chỉ thấy một cookie | Dùng getHeader thay vì getHeaders | Đọc toàn bộ Set-Cookie values |
-| Test pass nhưng browser không lưu | MockMvc không mô phỏng browser policy | Thêm browser E2E |
-| Cookie bị thay đổi ở production | Proxy/gateway rewrite response header | Kiểm thử qua ingress |
-| Test report lộ session ID | Assertion failure in toàn header | Redact cookie value và log |
+| Cookie missing `Secure` in production | App receives internal HTTP requests or serializer lacks explicit config | Check `Secure` config and ingress |
+| Cookie missing `HttpOnly` | Different resolver/serializer is in use | Inspect active beans and actual headers |
+| Browser drops `SameSite=None` cookie | Missing `Secure` or browser policy | Inspect header and browser console |
+| SSO callback has no session | `SameSite` too strict or callback uses POST | Test the actual SSO flow |
+| Cookie not sent to API path | `Path` too narrow | Check `Path` and request URL |
+| Cookie shared unintentionally | Broad `Domain` configured | Omit `Domain` or narrow scope |
+| `__Host-` cookie rejected | Has `Domain`, missing `Secure`, or `Path` not `/` | Check all three conditions |
+| Logout does not delete cookie | Mismatched name, `Path`, or `Domain` | Compare initial `Set-Cookie` with expiration header |
+| Test sees only one cookie | Used `getHeader` instead of `getHeaders` | Read all `Set-Cookie` values |
+| Test passes but browser does not store cookie | MockMvc does not simulate browser policies | Add browser E2E tests |
+| Cookie altered in production | Proxy/gateway rewrites response headers | Test through ingress |
+| Test report exposes session ID | Assertion failure prints full header | Redact cookie values and logs |
 
-## 22. Ma trận kiểm thử tối thiểu
+## 22. Minimum testing matrix
 
-Trước khi phát hành, nên có các kiểm tra sau:
+Before release, include the following checks:
 
-| Thuộc tính | MockMvc/Integration | Browser E2E | Tiêu chí đạt |
+| Attribute | MockMvc/Integration | Browser E2E | Pass criteria |
 |---|---|---|---|
-| Secure | Kiểm tra Set-Cookie có Secure | Cookie không gửi qua HTTP | Có Secure trong production |
-| HttpOnly | Kiểm tra header | Không đọc được qua document.cookie | Có HttpOnly |
-| SameSite | Kiểm tra giá trị header | Cross-site flow đúng policy | Đúng Lax/Strict/None đã chọn |
-| Path | Kiểm tra Path chính xác | Cookie chỉ gửi theo path-match | Không quá rộng hoặc quá hẹp |
-| Domain | Kiểm tra có/không có Domain | Host/subdomain nhận cookie đúng | Host-only nếu không cần chia sẻ |
-| Prefix | Kiểm tra tên và attributes | Browser chấp nhận cookie | __Host- hoặc __Secure- thỏa điều kiện |
-| Logout | Kiểm tra header hết hạn và repository | Browser xóa cookie | ID cũ không còn dùng được |
-| Session fixation | Kiểm tra cookie sau login | Browser dùng ID mới | ID cũ bị thu hồi |
-| Proxy | Test qua ingress | Browser kết nối HTTPS thực | Header không bị rewrite sai |
-| CSRF | Test token và status | Cross-site form/fetch | Request không hợp lệ bị từ chối |
+| `Secure` | Check `Set-Cookie` contains `Secure` | Cookie not sent over HTTP | `Secure` present in production |
+| `HttpOnly` | Check header | Unreadable via `document.cookie` | `HttpOnly` present |
+| `SameSite` | Check header value | Cross-site flows match policy | Matches chosen `Lax`/`Strict`/`None` |
+| `Path` | Check exact `Path` | Cookie sent only on path-match | Neither too broad nor too narrow |
+| `Domain` | Check presence/absence of `Domain` | Host/subdomain receives cookie properly | Host-only if sharing is not needed |
+| Prefix | Check name and attributes | Browser accepts cookie | `__Host-` or `__Secure-` satisfies conditions |
+| Logout | Check expired header and repository | Browser removes cookie | Old ID can no longer be used |
+| Session fixation | Check cookie after login | Browser uses new ID | Old ID is revoked |
+| Proxy | Test through ingress | Browser connects over real HTTPS | Headers not improperly rewritten |
+| CSRF | Test token and status | Cross-site form/fetch | Invalid requests rejected |
 
-Đối với môi trường production, test cần chạy với đúng Spring Session version, servlet container, reverse proxy và browser hỗ trợ. MockMvc là lớp kiểm tra nhanh trong CI; browser E2E và staging ingress xác nhận hành vi cuối cùng.
+For production environments, tests should run with the exact supported Spring Session version, servlet container, reverse proxy, and browsers. MockMvc is the fast CI check layer; browser E2E and staging ingress confirm final behavior.
 
-## 23. Quy tắc thực hành
+## 23. Practical rules
 
-- Cấu hình CookieSerializer một cách tường minh cho production.
-- Dùng Secure và HttpOnly cho session cookie.
-- Chọn SameSite dựa trên luồng login/SSO thực tế.
-- Bỏ Domain để có host-only cookie nếu không cần chia sẻ subdomain.
-- Chọn Path phù hợp với toàn bộ endpoint cần session.
-- Nếu dùng __Host-, bắt buộc Secure, Path=/ và không có Domain.
-- Không phát session ID trong URL.
-- Giữ CSRF protection khi browser tự động gửi cookie xác thực.
-- Đảm bảo logout invalidates repository và hết hạn cookie đúng scope.
-- Kiểm tra tất cả Set-Cookie values, không giả định chỉ có một header.
-- Không in cookie value trong log hoặc test report.
-- Kiểm tra response sau reverse proxy, không chỉ ở MockMvc.
-- Dùng browser E2E cho SameSite, Domain, Path và Secure behavior.
-- Đồng bộ cookie name/attributes giữa mọi instance.
+- Configure `CookieSerializer` explicitly for production.
+- Use `Secure` and `HttpOnly` for session cookies.
+- Choose `SameSite` based on actual login/SSO flows.
+- Omit `Domain` for host-only cookies unless subdomain sharing is required.
+- Choose a `Path` that covers every endpoint needing the session.
+- If using `__Host-`, enforce `Secure`, `Path=/`, and no `Domain`.
+- Never put session IDs in URLs.
+- Keep CSRF protection whenever browsers automatically send authentication cookies.
+- Ensure logout invalidates the repository and expires the cookie with matching scope.
+- Inspect all `Set-Cookie` values rather than assuming a single header.
+- Never print cookie values in logs or test reports.
+- Inspect responses behind the reverse proxy, not only in MockMvc.
+- Use browser E2E for `SameSite`, `Domain`, `Path`, and `Secure` behavior.
+- Keep cookie names and attributes synchronized across all instances.
 
-Set-Cookie là hợp đồng giữa Spring Session và browser. Secure bảo vệ việc gửi cookie qua transport, HttpOnly hạn chế JavaScript đọc ID, SameSite giảm một số request cross-site, Path giới hạn URL gửi cookie và Domain quyết định phạm vi host. Hãy kiểm tra header thực tế được phát qua SessionRepositoryFilter, xác minh browser chấp nhận và gửi cookie đúng như mong đợi, rồi lặp lại các phép thử qua ingress production-like. Một cấu hình chỉ được coi là đúng khi cookie được phát, lưu, gửi lại và xóa đúng trong toàn bộ vòng đời session.
+`Set-Cookie` is the contract between Spring Session and the browser. `Secure` protects cookie transmission over the transport, `HttpOnly` restricts JavaScript from reading the ID, `SameSite` mitigates certain cross-site requests, `Path` limits the URLs receiving the cookie, and `Domain` determines host scope. Inspect the actual headers emitted through `SessionRepositoryFilter`, verify browsers accept and send the cookie as expected, and repeat tests through a production-like ingress. A configuration is only correct when the cookie is issued, stored, resent, and cleared properly across the entire session lifecycle.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Session — HttpSession Integration](https://docs.spring.io/spring-session/reference/http-session.html)
 - [Spring Session — CookieSerializer API](https://docs.spring.io/spring-session/reference/api/java/org/springframework/session/web/http/CookieSerializer.html)
@@ -586,4 +586,3 @@ Set-Cookie là hợp đồng giữa Spring Session và browser. Secure bảo v�
 - [Spring Boot — Forwarded Headers](https://docs.spring.io/spring-boot/how-to/webserver.html#howto.webserver.use-behind-a-proxy-server)
 - [MDN — Set-Cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Set-Cookie)
 - [OWASP — Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html)
-

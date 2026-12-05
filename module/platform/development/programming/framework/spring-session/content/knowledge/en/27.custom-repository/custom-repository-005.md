@@ -1,28 +1,28 @@
-# Lưu thay đổi, xóa thuộc tính và xóa phiên an toàn khi bị gọi lặp
+# Saving Changes, Removing Attributes, and Deleting Sessions Safely Under Repeated Calls
 
-Repository tùy chỉnh của Spring Session phải chịu được việc cùng một thao tác được gọi nhiều lần. Điều này thường xảy ra khi request retry sau timeout, worker xử lý lại message, client gửi lại request hoặc hai node cùng chạy một luồng cleanup. Nếu lần lưu thứ hai tạo bản ghi trùng, lần xóa thứ hai ném lỗi không cần thiết hoặc một lần lưu đến muộn khôi phục session đã bị xóa, trạng thái phiên sẽ không nhất quán.
+A custom Spring Session repository must withstand the same operation being invoked multiple times. This commonly happens when a request retries after a timeout, a worker reprocesses a message, a client resends a request, or two nodes run a cleanup flow concurrently. If a second save creates duplicate records, a second delete throws an unnecessary error, or a late save restores a deleted session, session state becomes inconsistent.
 
-Thiết kế cần xác định rõ semantics của `save`, `removeAttribute` và `deleteById`. Với cùng một đầu vào và cùng một phiên bản trạng thái, gọi lại thao tác phải hội tụ về cùng kết quả cuối. Đặc biệt, repository phải lưu được việc một attribute đã bị xóa; chỉ ghi đè các attribute còn hiện diện sẽ để lại dữ liệu cũ. Xóa session cần xử lý cả dữ liệu chính, attribute, index và TTL, đồng thời ngăn một request cũ ghi lại phiên sau khi logout hoặc thu hồi.
+The design must clearly define the semantics of `save`, `removeAttribute`, and `deleteById`. Given the same input and the same state version, repeating an operation must converge to the same final result. In particular, the repository must persist the fact that an attribute was removed; merely overwriting currently present attributes will leave stale data behind. Deleting a session must handle primary data, attributes, indexes, and TTL, while preventing a stale request from rewriting the session after logout or revocation.
 
-## 1. Idempotency trong repository là gì?
+## 1. What Is Idempotency in a Repository?
 
-Một thao tác là idempotent khi thực hiện một lần hay nhiều lần với cùng ý định đều tạo ra cùng trạng thái cuối. Ví dụ, xóa một session đã không còn tồn tại vẫn được coi là thành công; không cần tạo một lỗi nghiệp vụ chỉ vì lần xóa trước đã hoàn tất.
+An operation is idempotent when executing it once or multiple times with the same intent produces the same final state. For example, deleting a session that no longer exists is still treated as a success; there is no need to raise a business error simply because a previous delete already completed.
 
-| Thao tác | Hành vi idempotent mong muốn |
+| Operation | Desired Idempotent Behavior |
 |---|---|
-| `save(session)` | Lưu cùng trạng thái session không tạo bản ghi trùng hoặc làm thay đổi dữ liệu ngoài ý muốn |
-| `removeAttribute(name)` | Attribute không tồn tại vẫn giữ trạng thái không tồn tại |
-| `deleteById(id)` | Session đã bị xóa vẫn được coi là đã xóa |
-| Cleanup hết hạn | Chạy lại không làm hỏng dữ liệu hoặc báo lỗi chỉ vì hàng đã bị xóa |
-| Xử lý sự kiện logout | Sự kiện lặp không khôi phục hoặc xóa nhầm session khác |
+| `save(session)` | Saving the same session state does not create duplicate records or unintended mutations |
+| `removeAttribute(name)` | An already absent attribute remains absent |
+| `deleteById(id)` | An already deleted session remains deleted |
+| Expiration cleanup | Re-running does not corrupt data or fail merely because rows were already deleted |
+| Logout event processing | Duplicate events do not restore or accidentally delete a different session |
 
-Idempotency đặc biệt quan trọng trong hệ thống phân tán vì caller có thể không biết thao tác trước đã commit hay chưa. Ví dụ, database đã commit `DELETE`, nhưng kết nối đứt trước khi ứng dụng nhận được kết quả. Caller retry là hành vi hợp lý; repository phải xử lý được trường hợp dữ liệu đã biến mất.
+Idempotency is especially critical in distributed systems because the caller may not know whether the prior operation committed. For instance, the database may have committed a `DELETE`, yet the connection dropped before the application received the response. Caller retry is normal behavior; the repository must handle the case where the data is already gone.
 
-Idempotent không có nghĩa là bỏ qua mọi lỗi. Nếu database không khả dụng, transaction rollback hoặc Redis timeout, repository phải phát lỗi để caller biết thao tác chưa được xác nhận. Chỉ trường hợp “đối tượng không còn tồn tại” mới thường là kết quả thành công đối với một lệnh xóa.
+Idempotent does not mean ignoring all errors. If the database is unavailable, a transaction rolls back, or Redis times out, the repository must raise an error so the caller knows the operation was not confirmed. Only the "target no longer exists" case is normally a successful outcome for a delete command.
 
-## 2. Hợp đồng cơ bản của `SessionRepository`
+## 2. Core Contract of `SessionRepository`
 
-Trong Spring Session, `SessionRepository<S extends Session>` cung cấp các thao tác chính:
+In Spring Session, `SessionRepository<S extends Session>` provides the primary operations:
 
 ```java
 public interface SessionRepository<S extends Session> {
@@ -33,9 +33,9 @@ public interface SessionRepository<S extends Session> {
 }
 ```
 
-Repository tùy chỉnh triển khai hợp đồng này cho kho dữ liệu riêng. `save` phải lưu trạng thái session theo semantics mà implementation công bố; `findById` trả về session nếu tìm thấy và hợp lệ; `deleteById` xóa phiên theo ID. Interface không tự cung cấp transaction, optimistic locking hoặc idempotency cho store bên dưới. Những đặc tính đó cần được đảm bảo bởi cách triển khai repository.
+A custom repository implements this contract for its own data store. `save` must persist session state per the implementation's published semantics; `findById` returns the session if found and valid; `deleteById` deletes the session by ID. The interface itself does not provide transactions, optimistic locking, or idempotency for the underlying store. Those properties must be guaranteed by the repository implementation.
 
-`Session` cung cấp các thao tác attribute và metadata như:
+`Session` provides attribute and metadata operations such as:
 
 ```java
 session.getId();
@@ -47,13 +47,13 @@ session.setLastAccessedTime(Instant.now());
 session.setMaxInactiveInterval(Duration.ofMinutes(30));
 ```
 
-Tên method và kiểu dữ liệu trên thuộc abstraction Spring Session hiện đại; cần dùng API tương ứng với phiên bản dependency của dự án. Trong custom repository, không nên tự suy ra dirty state chỉ từ một vài field nếu implementation cần theo dõi thêm attribute bị xóa.
+The method names and types above belong to the modern Spring Session abstraction; use the API corresponding to your project's dependency version. In a custom repository, do not infer dirty state from only a few fields if the implementation also needs to track removed attributes.
 
-## 3. Lưu cùng một session nhiều lần
+## 3. Saving the Same Session Multiple Times
 
-`save(session)` thường được gọi khi session thay đổi hoặc khi vòng đời request hoàn tất. Cùng một session có thể được lưu lại nhiều lần do filter lifecycle, retry hoặc logic nghiệp vụ. Custom repository nên dùng session ID làm khóa ổn định để thao tác ghi là upsert hoặc update theo khóa, thay vì mỗi lần save lại insert một session mới.
+`save(session)` is typically called when a session changes or when the request lifecycle completes. The same session may be saved multiple times due to the filter lifecycle, retries, or business logic. A custom repository should use the session ID as a stable key so writes are upserts or keyed updates rather than inserting a new session on every save.
 
-Ví dụ dùng repository trong service:
+Example using the repository inside a service:
 
 ```java
 import org.springframework.session.Session;
@@ -78,55 +78,55 @@ class PreferenceService<S extends Session> {
 }
 ```
 
-Nếu cùng một trạng thái được save hai lần, repository không nên tạo hai session record hoặc hai bộ attribute. Trong JDBC, session ID cần được ràng buộc duy nhất; thao tác insert/update phải xử lý conflict theo thiết kế schema. Trong Redis, session ID và key namespace cần xác định duy nhất cho session đó.
+If the same state is saved twice, the repository must not create two session records or two sets of attributes. In JDBC, session ID must have a unique constraint; insert/update logic must handle conflicts per the schema design. In Redis, the session ID and key namespace must uniquely identify that session.
 
-### Save retry không được gia hạn TTL ngoài ý muốn
+### Save Retries Must Not Unintentionally Extend TTL
 
-Nếu một lần save bị timeout ở phía client, caller có thể retry. Khi retry cùng snapshot, repository không nên tự đặt expiry thành “thời điểm retry + timeout” nếu thao tác đó không tương đương một lần truy cập mới. Việc gia hạn idle timeout phải dựa trên semantics last-access của session, không phải số lần retry lưu dữ liệu.
+If a save times out on the client side, the caller may retry. When retrying the same snapshot, the repository should not automatically set expiry to "retry time + timeout" if that retry does not represent a new user access. Idle timeout renewal must be based on the session's last-access semantics, not the number of save retries.
 
-Hãy tính expiry từ metadata session như `lastAccessedTime + maxInactiveInterval` hoặc theo cách implementation Spring Session quy định. Lặp lại save cùng snapshot phải hội tụ về cùng expiry, trừ khi có một request thực sự cập nhật last-access time.
+Calculate expiry from session metadata such as `lastAccessedTime + maxInactiveInterval` or according to the Spring Session implementation's rules. Repeating `save` with the same snapshot must converge to the same expiry unless a request actually updates the last-access time.
 
-## 4. Lưu attribute bị thay đổi và attribute bị xóa
+## 4. Saving Modified and Removed Attributes
 
-Đây là lỗi thường gặp trong custom repository: code đọc các attribute hiện tại và upsert chúng, nhưng không xóa attribute đã bị gỡ khỏi session.
+This is a common mistake in custom repositories: code iterates over current attributes and upserts them, but fails to delete attributes that were removed from the session.
 
-Giả sử session ban đầu có:
+Suppose a session initially has:
 
 ```text
-locale = vi-VN
+locale = en-US
 cartId = cart-2048
 checkoutStep = 3
 ```
 
-Ứng dụng gọi:
+The application calls:
 
 ```java
 session.removeAttribute("checkoutStep");
 repository.save(session);
 ```
 
-Sau khi save, repository phải đảm bảo `checkoutStep` không còn trong dữ liệu lưu trữ. Nếu implementation chỉ lặp qua `session.getAttributeNames()` và ghi các giá trị hiện diện, hàng/cấu trúc `checkoutStep` cũ vẫn còn nếu không có bước xóa.
+After saving, the repository must ensure `checkoutStep` is no longer in stored data. If the implementation only loops through `session.getAttributeNames()` and writes present values, the old `checkoutStep` row/entry remains unless a deletion step runs.
 
-Có hai chiến lược phổ biến:
+There are two common strategies:
 
-1. **Thay toàn bộ snapshot:** trong một transaction/atomic operation, xóa tập attribute cũ rồi ghi tập attribute hiện tại.
-2. **Theo dõi delta:** lưu danh sách attribute được set và danh sách attribute bị remove; áp dụng upsert và delete tương ứng.
+1. **Full snapshot replacement:** within a transaction/atomic operation, delete the old attribute set and write the current attribute set.
+2. **Delta tracking:** maintain a set of attributes added/updated and a set of attributes removed; apply upserts and deletes accordingly.
 
-Chiến lược snapshot đơn giản hơn nhưng có thể ghi nhiều dữ liệu và dễ gây lost update nếu hai request cùng session. Chiến lược delta giảm write amplification nhưng đòi hỏi dirty tracking chính xác, đặc biệt với mutable object và thao tác lặp.
+The snapshot strategy is simpler but writes more data and is more prone to lost updates if two requests share a session. The delta strategy reduces write amplification but requires accurate dirty tracking, especially with mutable objects and repeated operations.
 
-## 5. Xóa attribute phải có semantics rõ ràng
+## 5. Removing Attributes Must Have Clear Semantics
 
-`Session.removeAttribute(name)` thể hiện ý định loại bỏ một attribute. Repository phải chuyển ý định này thành thao tác xóa bền vững ở store.
+`Session.removeAttribute(name)` expresses intent to remove an attribute. The repository must translate this intent into a durable deletion in the store.
 
-Một thao tác remove idempotent có các tính chất:
+An idempotent remove operation has these properties:
 
-- Attribute đang tồn tại sẽ bị xóa.
-- Attribute không tồn tại vẫn giữ trạng thái không tồn tại.
-- Gọi remove nhiều lần không tạo lỗi chỉ vì lần trước đã xóa.
-- Save sau remove không làm attribute cũ xuất hiện lại.
-- Một request cũ không được ghi lại snapshot có attribute đã bị xóa nếu chính sách concurrency yêu cầu bảo vệ thao tác remove mới hơn.
+- An existing attribute is deleted.
+- A nonexistent attribute remains nonexistent.
+- Calling remove multiple times does not raise an error just because a previous call already deleted it.
+- Saving after removal does not make the old attribute reappear.
+- A stale request must not write back a snapshot containing the removed attribute if concurrency policy requires protecting newer removals.
 
-Ví dụ:
+Example:
 
 ```java
 void removeCheckoutStep(Session session) {
@@ -135,59 +135,59 @@ void removeCheckoutStep(Session session) {
 }
 ```
 
-Gọi method trên lần thứ hai với session đã được tải lại mà attribute không còn, kết quả cuối vẫn là attribute vắng mặt. Không cần phân biệt lỗi “không tìm thấy attribute” với thành công nếu semantics API chỉ yêu cầu xóa.
+Calling that method a second time on a reloaded session where the attribute is already gone still leaves the attribute absent. There is no need to distinguish an "attribute not found" error from success when the API semantics only require deletion.
 
-### Không nhầm giá trị null với attribute đã bị xóa
+### Do Not Confuse Null Values with Removed Attributes
 
-Một số serializer hoặc data model có thể biểu diễn giá trị null khác với việc không có attribute. Nếu domain cho phép null, cần quy định rõ null có nghĩa là một giá trị hay là lệnh xóa. Dùng `removeAttribute` để thể hiện ý định xóa rõ ràng và không dựa vào quy ước null ngầm định của một serializer.
+Some serializers or data models represent a `null` value differently from an absent attribute. If the domain allows `null`, explicitly specify whether `null` means a stored value or a delete instruction. Use `removeAttribute` to express removal intent clearly rather than relying on an implicit null convention of a serializer.
 
-Ở tầng store, nên có cách phân biệt:
+At the store layer, be able to distinguish:
 
-- Attribute không tồn tại.
-- Attribute tồn tại với giá trị null (nếu được hỗ trợ).
-- Attribute bị đánh dấu xóa trong delta.
+- Attribute does not exist.
+- Attribute exists with a `null` value (if supported).
+- Attribute is marked deleted in the delta.
 
-Không để một bản ghi null cũ được deserialize như giá trị hợp lệ sau khi ứng dụng đã yêu cầu remove.
+Do not let an old `null` record be deserialized as a valid value after the application requested removal.
 
-## 6. Theo dõi attribute bị xóa bằng tombstone hoặc dirty set
+## 6. Tracking Removed Attributes via Tombstones or Dirty Sets
 
-Nếu repository chỉ nhận snapshot session cuối request, nó cần biết attribute nào đã bị xóa so với trạng thái lưu trước đó. Có thể lưu một dirty set gồm hai nhóm:
+If the repository only receives a session snapshot at the end of a request, it needs to know which attributes were removed compared to previously persisted state. A dirty set with two groups can be kept:
 
 ```text
 attributesToUpsert = { locale, cartId }
 attributesToRemove = { checkoutStep }
 ```
 
-Khi save:
+On save:
 
-1. Upsert các attribute trong `attributesToUpsert`.
-2. Xóa các attribute trong `attributesToRemove`.
-3. Cập nhật metadata session.
-4. Commit tất cả trong một transaction hoặc atomic unit phù hợp.
+1. Upsert attributes in `attributesToUpsert`.
+2. Delete attributes in `attributesToRemove`.
+3. Update session metadata.
+4. Commit everything in an appropriate transaction or atomic unit.
 
-Nếu delta được chuyển qua message hoặc retry queue, thao tác xóa cần được biểu diễn tường minh. Chỉ gửi danh sách attribute còn hiện diện sẽ không cho consumer biết những attribute nào phải xóa.
+If deltas are passed over messages or retry queues, removals must be explicitly represented. Sending only the list of currently present attributes will not tell the consumer which attributes must be deleted.
 
-Tombstone là một dấu ghi nhận rằng một attribute hoặc session đã bị xóa. Nó hữu ích khi xóa và ghi có thể đến sai thứ tự. Tuy nhiên, tombstone cần TTL/cleanup và version để tránh bị xóa quá sớm khi còn request cũ có thể gửi update muộn.
+A tombstone is a marker recording that an attribute or session was deleted. It is useful when deletes and writes can arrive out of order. However, tombstones require TTL/cleanup and versioning so they are not purged too early while stale requests might still send late updates.
 
-## 7. Xóa session phải xóa cả dữ liệu liên quan
+## 7. Deleting a Session Must Delete Related Data
 
-Một session trong store có thể gồm nhiều thành phần:
+A session in the store may consist of multiple components:
 
-- Bản ghi metadata: ID, creation time, last access, max inactive interval, expiry.
-- Các attribute của session.
-- Principal index hoặc secondary index.
-- Key expiration hoặc metadata hỗ trợ cleanup.
-- Tombstone/version nếu custom repository dùng để chống ghi lại dữ liệu cũ.
+- Metadata record: ID, creation time, last access, max inactive interval, expiry.
+- Session attributes.
+- Principal index or secondary indexes.
+- Expiration keys or cleanup metadata.
+- Tombstones/versions if the custom repository uses them to guard against stale writes.
 
-`deleteById(id)` phải xóa hoặc vô hiệu hóa tất cả thành phần thuộc session đó theo một quy tắc nhất quán. Nếu chỉ xóa metadata nhưng để attribute, dữ liệu cũ có thể trở thành orphan. Nếu chỉ xóa attribute mà metadata còn, repository có thể trả về session rỗng nhưng vẫn coi phiên tồn tại.
+`deleteById(id)` must delete or invalidate all components belonging to that session according to a consistent rule. Deleting only metadata while leaving attributes leaves orphaned data behind. Deleting only attributes while metadata remains lets the repository return an empty session while still treating the session as alive.
 
-Với JDBC, có thể dùng foreign key `ON DELETE CASCADE` nếu schema và migration hỗ trợ; hoặc xóa attribute rows rồi xóa session row trong cùng transaction. Với Redis, nếu session dùng nhiều key hoặc index, cần xóa đúng tập key thuộc session và cập nhật index tương ứng. Không hardcode key nội bộ của implementation Spring Session nếu custom repository không sở hữu schema đó.
+With JDBC, use foreign keys with `ON DELETE CASCADE` if schema and migrations allow, or delete attribute rows and then the session row in the same transaction. With Redis, if a session uses multiple keys or indexes, delete the exact set of session keys and update corresponding indexes. Do not hardcode internal keys of Spring Session's built-in implementations if the custom repository does not own that schema.
 
-## 8. `deleteById` nên idempotent
+## 8. `deleteById` Should Be Idempotent
 
-Xóa một session có thể được gọi bởi logout, quản trị thu hồi, cleanup hết hạn hoặc worker retry. Nếu session đã bị xóa, lần gọi tiếp theo nên hoàn tất như một thao tác xóa thành công.
+Deleting a session may be invoked by logout, administrative revocation, expiration cleanup, or worker retries. If the session was already deleted, subsequent calls should complete as a successful deletion.
 
-Ví dụ ở tầng service:
+Service-layer example:
 
 ```java
 void revokeSession(String sessionId) {
@@ -195,15 +195,15 @@ void revokeSession(String sessionId) {
 }
 ```
 
-Không cần gọi `findById` trước khi xóa chỉ để tránh lỗi “không tồn tại”. Cặp thao tác find-then-delete có race: session có thể biến mất giữa hai lệnh. Tốt hơn là gọi delete trực tiếp với semantics idempotent.
+Do not call `findById` before deleting merely to avoid a "not found" error. A find-then-delete pair introduces a race: the session can disappear between the two calls. It is better to call delete directly with idempotent semantics.
 
-Ở JDBC, `DELETE ... WHERE SESSION_ID = ?` có thể trả số hàng bằng 0 nếu không có session. Đây thường là kết quả thành công của lệnh xóa idempotent. Cần phân biệt số hàng bị xóa bằng 0 với lỗi SQL, timeout hoặc transaction rollback.
+In JDBC, `DELETE ... WHERE SESSION_ID = ?` can return 0 rows affected if no session exists. That is normally a valid outcome for an idempotent delete. Distinguish 0 rows deleted from SQL errors, timeouts, or transaction rollbacks.
 
-Ở Redis, lệnh xóa key không tồn tại thường trả kết quả “không xóa key nào” chứ không phải lỗi. Nếu cần xóa nhiều key và cập nhật index, hãy dùng transaction/script hoặc cơ chế atomic phù hợp để tránh trạng thái dở dang.
+In Redis, deleting a nonexistent key normally returns "0 keys deleted" rather than an error. If multiple keys must be deleted and indexes updated, use a transaction/script or suitable atomic mechanism to avoid half-finished state.
 
-## 9. JDBC: transaction cho metadata và attribute
+## 9. JDBC: Transactions for Metadata and Attributes
 
-Một custom JDBC repository có thể lưu metadata ở bảng session và attribute ở bảng riêng. Khi xóa, cần bảo đảm hai phần được xử lý trong một transaction:
+A custom JDBC repository may store metadata in a session table and attributes in a separate table. On deletion, ensure both parts are handled within a single transaction:
 
 ```sql
 DELETE FROM APP_SESSION_ATTRIBUTES
@@ -213,43 +213,43 @@ DELETE FROM APP_SESSIONS
 WHERE SESSION_ID = ?;
 ```
 
-Ví dụ này minh họa thứ tự và quan hệ dữ liệu; tên bảng/cột phải theo schema custom thực tế. Hai lệnh cần nằm trong cùng transaction nếu không dùng cascade. Nếu lệnh xóa attribute thành công nhưng lệnh xóa metadata thất bại và transaction không rollback, dữ liệu có thể ở trạng thái không nhất quán.
+This example illustrates ordering and data relationships; table/column names must match your actual custom schema. Both statements must run in the same transaction if cascading deletes are not used. If deleting attributes succeeds but deleting metadata fails without transaction rollback, data can end up inconsistent.
 
-Đối với save, cập nhật metadata và các attribute cần ghi cũng nên được bao trong transaction nếu nghiệp vụ yêu cầu chúng xuất hiện như một snapshot nhất quán. Ràng buộc unique trên session ID và khóa chính attribute giúp ngăn duplicate rows khi retry.
+For `save`, updating metadata and attributes to be written should likewise be wrapped in a transaction when business rules require them to appear as a consistent snapshot. Unique constraints on session ID and attribute primary keys prevent duplicate rows on retries.
 
-### Lặp lại transaction sau lỗi không rõ kết quả
+### Retrying Transactions After Ambiguous Outcomes
 
-Nếu connection bị đứt trong lúc commit, client có thể không biết database đã commit hay chưa. Khi retry:
+If a connection drops during commit, the client may not know whether the database committed. When retrying:
 
-- Upsert theo khóa ổn định thay vì insert bản ghi mới không có khóa idempotency.
-- Delete theo khóa có thể chạy lại an toàn.
-- Dùng transaction và constraint để tránh duplicate.
-- Nếu thao tác gồm nhiều bước ngoài transaction, cần trạng thái/marker để phục hồi.
+- Upsert by stable key rather than inserting a new record without an idempotency key.
+- Keyed deletes can safely be re-executed.
+- Use transactions and constraints to prevent duplicates.
+- If an operation spans multiple steps outside a transaction, maintain state/markers for recovery.
 
-Không coi mọi exception từ JDBC là “session không tồn tại”. Chỉ coi row count bằng 0 là kết quả không có hàng; lỗi kết nối, deadlock hoặc constraint violation phải được phân loại và xử lý riêng.
+Do not treat every JDBC exception as "session not found". Treat only a row count of 0 as no rows found; connection errors, deadlocks, or constraint violations must be classified and handled separately.
 
-## 10. Redis: xóa nhiều cấu trúc theo cách nguyên tử
+## 10. Redis: Deleting Multiple Structures Atomically
 
-Custom Redis repository có thể lưu session metadata và attribute trong một hash, hoặc nhiều key riêng; có thể còn principal index và key phục vụ expiration. Cách xóa phải khớp đúng data model của repository.
+A custom Redis repository may store session metadata and attributes in one hash or across separate keys; it may also keep a principal index and expiration keys. Deletion must match the repository's exact data model.
 
-Nếu cần xóa nhiều key và cập nhật index, một thao tác nhiều bước không nguyên tử có thể để lại trạng thái dở dang khi process dừng giữa chừng. Các lựa chọn gồm:
+If multiple keys must be deleted and indexes updated, a non-atomic multi-step operation can leave half-finished state if the process stops mid-way. Options include:
 
-- Redis Lua script để kiểm tra version và xóa các key/index trong một lần thực thi nguyên tử.
-- Redis transaction (`MULTI`/`EXEC`) khi các thao tác và điều kiện phù hợp.
-- Một tombstone đánh dấu session đã bị thu hồi, sau đó cleanup các key phụ theo cơ chế retry.
+- A Redis Lua script to verify version and delete keys/indexes in one atomic execution.
+- A Redis transaction (`MULTI`/`EXEC`) when operations and conditions fit.
+- A tombstone marking the session revoked, followed by retryable cleanup of auxiliary keys.
 
-Không nên dùng một script xóa tùy tiện mọi key có prefix chung nếu prefix được chia sẻ bởi nhiều ứng dụng hoặc tenant. Tính key namespace từ cấu hình và bảo đảm chỉ xóa đúng session được ủy quyền.
+Do not run a script that blindly deletes all keys sharing a common prefix if that prefix is shared across multiple applications or tenants. Derive the key namespace from configuration and ensure only authorized sessions are deleted.
 
-Nếu Redis Cluster được dùng, các key tham gia một script/transaction cần tuân theo quy tắc hash slot của topology. Thiết kế key tag phù hợp nếu cần atomic multi-key operation. Kiểm thử trên topology tương đương production; một Redis standalone test có thể không bộc lộ lỗi cross-slot.
+If Redis Cluster is used, keys participating in a single script/transaction must obey the topology's hash slot rules. Design appropriate hash tags if atomic multi-key operations are needed. Test on a production-equivalent topology; a standalone Redis test will not expose cross-slot errors.
 
-## 11. Nguy cơ save đến muộn làm sống lại session đã xóa
+## 11. Risk of Late Saves Resurrecting Deleted Sessions
 
-Đây là race condition quan trọng nhất khi thao tác bị gọi lặp và chạy trên nhiều node:
+This is the most critical race condition when operations are repeated and run across multiple nodes:
 
-1. Request A tải session phiên bản 5.
-2. Request B logout và xóa session khỏi repository.
-3. Request A tiếp tục xử lý snapshot cũ và gọi `save(session)`.
-4. Nếu save là upsert không có kiểm tra trạng thái, session có thể được tạo lại.
+1. Request A loads session version 5.
+2. Request B logs out and deletes the session from the repository.
+3. Request A finishes processing its stale snapshot and calls `save(session)`.
+4. If `save` is an unchecked upsert, the session can be recreated.
 
 ```mermaid
 sequenceDiagram
@@ -260,24 +260,24 @@ sequenceDiagram
     B->>R: delete session
     R-->>B: deleted
     A->>R: save stale version 5
-    Note over R: Upsert mù có thể resurrect session
+    Note over R: Blind upsert can resurrect session
 ```
 
-Idempotent `deleteById` một mình chưa đủ để ngăn tình huống này. Repository cần quy tắc xác định save nào được phép sau delete.
+Idempotent `deleteById` alone is not enough to prevent this scenario. The repository needs rules determining which saves are allowed after a delete.
 
-Các chiến lược thường dùng:
+Common strategies:
 
-- **Version/CAS:** save chỉ thành công nếu version hiện tại vẫn khớp version mà caller đã đọc.
-- **Deletion tombstone:** ghi trạng thái revoked/deleted với generation; save cũ không được ghi đè tombstone.
-- **Fencing token:** mỗi vòng đời session có generation tăng dần; thao tác cũ mang generation thấp bị từ chối.
-- **Atomic compare-and-set:** kiểm tra trạng thái và ghi trong một lệnh nguyên tử hoặc transaction.
-- **Không upsert session đã bị thu hồi:** tách create và update semantics trong custom store nếu cần.
+- **Version/CAS:** `save` succeeds only if the current version still matches the version read by the caller.
+- **Deletion tombstone:** record a revoked/deleted state with a generation; stale saves cannot overwrite the tombstone.
+- **Fencing token:** each session lifecycle has a monotonically increasing generation; stale operations carrying a lower generation are rejected.
+- **Atomic compare-and-set:** check state and write in a single atomic command or transaction.
+- **Do not upsert revoked sessions:** separate create and update semantics in the custom store if needed.
 
-Interface `SessionRepository` cơ bản không tự mang version/CAS trong chữ ký `save`. Nếu yêu cầu chống resurrection nghiêm ngặt, custom repository có thể dùng metadata version/tombstone nội bộ hoặc một service/repository mở rộng có hợp đồng rõ. Không giả định `save` chuẩn tự giải quyết race này.
+The basic `SessionRepository` interface does not carry version/CAS in the `save` signature. If strict anti-resurrection is required, a custom repository can use internal version/tombstone metadata or an extended service/repository with an explicit contract. Never assume standard `save` solves this race on its own.
 
-## 12. Version và fencing token
+## 12. Versions and Fencing Tokens
 
-Một mô hình dữ liệu minh họa:
+An illustrative data model:
 
 ```text
 sessionId: opaque-id
@@ -287,9 +287,9 @@ state: ACTIVE | DELETED
 attributes: ...
 ```
 
-Khi tạo session mới, cấp generation mới. Khi logout, chuyển trạng thái sang `DELETED` hoặc ghi tombstone với generation hiện tại. Một request cũ mang generation thấp hơn không thể chuyển session trở lại `ACTIVE`.
+When creating a new session, allocate a new generation. On logout, transition state to `DELETED` or write a tombstone with the current generation. A stale request carrying a lower generation cannot flip the session back to `ACTIVE`.
 
-Version tăng khi cập nhật thành công. Save có thể dùng điều kiện tương đương:
+The version increments on successful updates. `save` can use an equivalent condition:
 
 ```sql
 UPDATE APP_SESSIONS
@@ -301,41 +301,41 @@ WHERE SESSION_ID = ?
   AND STATE = 'ACTIVE';
 ```
 
-Đây là SQL minh họa cho custom schema, không phải câu SQL chuẩn của Spring Session JDBC. Nếu số hàng cập nhật bằng 0, repository cần phân biệt session đã bị xóa/hết hạn với version conflict và trả kết quả phù hợp.
+This is illustrative SQL for a custom schema, not Spring Session JDBC's standard SQL. If the updated row count is 0, the repository must distinguish a deleted/expired session from a version conflict and respond accordingly.
 
-Không dùng timestamp của từng node làm fencing token nếu đồng hồ có thể lệch. Counter/version được tăng nguyên tử ở store thường phù hợp hơn. Nếu ID session được tạo lại sau một khoảng thời gian, generation giúp phân biệt vòng đời cũ và mới.
+Do not use per-node timestamps as fencing tokens if clocks can drift. Store-side atomically incremented counters/versions are usually much safer. If a session ID were ever regenerated after some interval, generations help distinguish old and new lifecycles.
 
-## 13. Save idempotent không đồng nghĩa với merge an toàn
+## 13. Idempotent Save Does Not Equal Safe Merge
 
-Giả sử hai request cùng tải session snapshot:
+Suppose two requests load the same session snapshot:
 
-- A đổi `locale` thành `en-US`.
-- B đổi `theme` thành `dark`.
+- A changes `locale` to `en-US`.
+- B changes `theme` to `dark`.
 
-Nếu mỗi save ghi toàn bộ snapshot cũ, request ghi sau có thể làm mất thay đổi của request trước dù chúng sửa hai attribute khác nhau. Nếu repository ghi delta theo attribute, hai thay đổi có thể được giữ lại, nhưng semantics phụ thuộc dirty tracking và atomicity.
+If each save writes the entire stale snapshot, the later save can overwrite the earlier request's change even though they modified different attributes. If the repository writes per-attribute deltas, both changes may survive, though semantics depend on dirty tracking and atomicity.
 
-Khi cùng sửa một attribute, cần optimistic locking hoặc quy tắc last-write-wins được chấp nhận. Idempotency xử lý việc lặp lại cùng một thao tác; concurrency control xử lý các thao tác khác nhau cạnh tranh. Hai yêu cầu này không thay thế nhau.
+When editing the same attribute concurrently, optimistic locking or an accepted last-write-wins rule is required. Idempotency handles repeating the same operation; concurrency control handles competing distinct operations. These two requirements do not substitute for one another.
 
-## 14. Expiration và cleanup cũng phải chịu được gọi lặp
+## 14. Expiration and Cleanup Must Also Tolerate Repeated Calls
 
-Session hết hạn có thể được phát hiện bởi request, TTL của Redis hoặc cleanup job JDBC. Nhiều node có thể cùng phát hiện một session hết hạn và cùng yêu cầu xóa.
+Expired sessions may be detected by requests, Redis TTL, or JDBC cleanup jobs. Multiple nodes may detect the same expired session simultaneously and request deletion.
 
-Cleanup nên:
+Cleanup should:
 
-- Chọn session theo expiry đã xác định.
-- Xóa metadata và attribute trong một transaction/atomic operation phù hợp.
-- Chấp nhận session đã bị node khác xóa trước đó.
-- Không xóa session mới nếu cùng ID/generation đã được tái sử dụng trái với giả định cũ.
-- Có batch size và giới hạn tải để tránh cleanup tạo spike.
-- Có thể retry an toàn sau lỗi tạm thời.
+- Select sessions by a well-defined expiry.
+- Delete metadata and attributes in an appropriate transaction/atomic operation.
+- Tolerate sessions already deleted by another node.
+- Avoid deleting a new session if the same ID/generation were reused contrary to legacy assumptions.
+- Enforce batch sizes and load limits so cleanup does not cause traffic spikes.
+- Be safely retryable after transient errors.
 
-Với JDBC, dùng điều kiện expiry trong câu delete và ràng buộc quan hệ phù hợp. Với Redis, TTL và keyspace cleanup cần nhất quán với index phụ. Không xóa một principal index chỉ dựa vào session ID cũ nếu index đó có thể đã được cập nhật cho generation mới.
+With JDBC, apply expiry conditions in the delete query along with proper relational constraints. With Redis, TTL and keyspace cleanup must remain consistent with secondary indexes. Never delete a principal index based solely on an old session ID if that index might already belong to a new generation.
 
-## 15. Event, retry và at-least-once delivery
+## 15. Events, Retries, and At-Least-Once Delivery
 
-Một số hệ thống phát sự kiện khi session được tạo, cập nhật hoặc xóa. Message broker thường cung cấp delivery ít nhất một lần, nghĩa là consumer có thể nhận cùng event nhiều lần. Consumer không nên giả định mỗi event chỉ đến đúng một lần.
+Some systems emit events when a session is created, updated, or deleted. Message brokers typically provide at-least-once delivery, meaning consumers can receive the same event multiple times. Consumers must never assume each event arrives exactly once.
 
-Ví dụ event:
+Example event:
 
 ```json
 {
@@ -346,31 +346,31 @@ Ví dụ event:
 }
 ```
 
-Payload chỉ minh họa cấu trúc. Trong thực tế, tránh đưa session ID thô vào topic/log không cần thiết; có thể dùng reference nội bộ hoặc bảo vệ topic bằng quyền truy cập phù hợp.
+This payload only illustrates structure. In practice, avoid putting raw session IDs into topics/logs unnecessarily; use internal references or protect topics with proper access controls.
 
-Consumer có thể ghi nhận `eventId` đã xử lý hoặc dùng generation để loại bỏ event cũ. Nếu sự kiện revoke đến hai lần, lần thứ hai phải không gây lỗi. Nếu event `SESSION_SAVED` cũ đến sau `SESSION_REVOKED`, consumer không được khôi phục session đã bị thu hồi.
+Consumers can record processed `eventId` values or use generations to discard stale events. If a revoke event arrives twice, the second delivery must not cause errors. If a stale `SESSION_SAVED` event arrives after `SESSION_REVOKED`, the consumer must not restore the revoked session.
 
-## 16. Xử lý lỗi và phân loại kết quả
+## 16. Error Handling and Result Classification
 
-Không nên gom mọi kết quả thành success hoặc not-found. Cần phân biệt:
+Do not collapse every outcome into success or not-found. Distinguish:
 
-| Kết quả | Ý nghĩa | Hành vi phù hợp |
+| Outcome | Meaning | Appropriate Behavior |
 |---|---|---|
-| Delete thành công, có hàng/key bị xóa | Session đã bị xóa | Hoàn tất |
-| Delete thành công, không có hàng/key | Session đã không tồn tại | Coi là idempotent success |
-| Save thành công | Trạng thái đã được ghi | Trả kết quả thành công |
-| Save bị version conflict | Snapshot đã cũ | Reload/merge hoặc trả conflict theo policy |
-| Database/Redis unavailable | Không xác nhận được thao tác | Phát lỗi, retry có giới hạn |
-| Serialization failure | Dữ liệu không tương thích hoặc hỏng | Ghi nhận lỗi, cách ly/thu hồi theo policy |
-| Transaction rollback | Thay đổi chưa commit | Retry nếu an toàn và còn trong budget |
+| Delete succeeded, rows/keys removed | Session was deleted | Complete normally |
+| Delete succeeded, zero rows/keys | Session was already absent | Treat as idempotent success |
+| Save succeeded | State persisted | Return success |
+| Save hit version conflict | Snapshot is stale | Reload/merge or return conflict per policy |
+| Database/Redis unavailable | Could not confirm operation | Raise error, bounded retry |
+| Serialization failure | Incompatible or corrupt data | Log error, quarantine/revoke per policy |
+| Transaction rollback | Changes not committed | Retry if safe and within budget |
 
-Không bắt `Exception` rồi bỏ qua trong `deleteById`. Cách đó có thể khiến logout được báo thành công trong khi session vẫn tồn tại. Với lỗi hạ tầng, trả lỗi phù hợp hoặc đưa vào retry/compensation có quan sát được.
+Do not catch `Exception` and ignore it inside `deleteById`. That can make logout report success while the session remains active. For infrastructure failures, return an appropriate error or route to observable retry/compensation.
 
-## 17. Ví dụ kiểm thử idempotency
+## 17. Idempotency Testing Examples
 
-Các test nên xác nhận trạng thái cuối sau khi lặp thao tác, không chỉ xác nhận method không ném exception.
+Tests should assert final state after repeated operations, not merely that methods throw no exceptions.
 
-### Xóa attribute hai lần
+### Removing an Attribute Twice
 
 ```java
 @Test
@@ -392,9 +392,9 @@ void removingAnAttributeTwiceLeavesItAbsent() {
 }
 ```
 
-Đây là ví dụ test ở mức contract; `repository` và kiểu `Session` được cung cấp bởi fixture của dự án. Nếu hệ thống phân biệt null và attribute không tồn tại, hãy assert thêm `getAttributeNames()` không chứa tên attribute.
+This is a contract-level test example; `repository` and `Session` types are supplied by project fixtures. If the system distinguishes `null` from an absent attribute, also assert that `getAttributeNames()` does not contain the attribute name.
 
-### Xóa session hai lần
+### Deleting a Session Twice
 
 ```java
 @Test
@@ -409,47 +409,47 @@ void deletingTheSameSessionTwiceIsSafe() {
 }
 ```
 
-Test xác nhận delete lần hai không làm hỏng luồng và session không còn được tìm thấy. Với API cụ thể, điều chỉnh kiểu generic và fixture cho repository đang triển khai.
+The test confirms the second delete does not break the flow and the session is no longer found. Adapt generic types and fixtures to the concrete repository being implemented.
 
-### Save retry và delete race
+### Save Retries and Delete Races
 
-Các test bổ sung:
+Additional tests:
 
-1. Gọi save hai lần với cùng snapshot và xác nhận không có duplicate session/attribute.
-2. Mô phỏng timeout sau commit rồi retry save/delete.
-3. Tải session ở request A, delete ở request B, sau đó thử save snapshot A; xác nhận tombstone/version ngăn resurrection nếu đó là yêu cầu.
-4. Hai request xóa cùng session cùng lúc; cả hai đều hoàn tất mà không để orphan attributes.
-5. Hai request xóa cùng attribute; attribute cuối cùng vẫn vắng mặt.
-6. Gây lỗi giữa bước xóa metadata và attributes; xác nhận transaction rollback hoặc cleanup retry phục hồi được.
-7. Chạy test trên Redis/JDBC thật và từ nhiều application node.
+1. Call `save` twice with the same snapshot and verify no duplicate sessions/attributes exist.
+2. Simulate a timeout after commit, then retry save/delete.
+3. Load a session in Request A, delete in Request B, then attempt to save snapshot A; confirm tombstones/versions block resurrection if required.
+4. Two requests delete the same session simultaneously; both finish without leaving orphaned attributes.
+5. Two requests remove the same attribute; the attribute remains absent afterward.
+6. Inject a failure between deleting metadata and attributes; verify transaction rollback or cleanup retry recovers cleanly.
+7. Run tests against real Redis/JDBC and from multiple application nodes.
 
-## 18. Quan sát và vận hành
+## 18. Observability and Operations
 
-Để phát hiện lỗi gọi lặp và resurrection, nên theo dõi:
+To catch bugs under repeated calls and resurrections, monitor:
 
-- Số lần save/delete/remove được retry.
-- Tỷ lệ delete trả kết quả không có hàng/key.
-- Số duplicate key/constraint violation.
-- Số version conflict và stale-write rejection.
-- Số session bị tạo lại ngay sau revoke.
-- Số orphan attribute hoặc tombstone tồn tại quá lâu.
-- Lỗi transaction, Redis script và serialization.
-- Độ trễ save/delete và cleanup backlog.
+- Count of retried save/delete/remove operations.
+- Rate of deletes returning zero rows/keys.
+- Count of duplicate key/constraint violations.
+- Count of version conflicts and stale-write rejections.
+- Count of sessions recreated immediately after revocation.
+- Count of orphaned attributes or long-lived tombstones.
+- Transaction, Redis script, and serialization errors.
+- Save/delete latency and cleanup backlog.
 
-Không dùng session ID làm metric label. Dùng operation type, repository name, outcome và application instance. Log correlation ID cùng fingerprint được bảo vệ nếu cần điều tra một session cụ thể.
+Do not use session IDs as metric labels. Use operation type, repository name, outcome, and application instance. Log correlation IDs along with protected fingerprints when investigating a specific session.
 
-## 19. Nguyên tắc thiết kế
+## 19. Design Principles
 
-- Dùng session ID làm khóa ổn định cho upsert; save lặp cùng snapshot không tạo duplicate.
-- Phân biệt attribute hiện diện, attribute bị xóa và giá trị null.
-- Đảm bảo `removeAttribute` được phản ánh xuống store, không chỉ bỏ khỏi object trong bộ nhớ.
-- Dùng transaction hoặc atomic operation để cập nhật metadata và attributes nhất quán.
-- Thiết kế `deleteById` sao cho xóa session không tồn tại vẫn là thành công.
-- Xóa cả metadata, attributes, principal index và dữ liệu phụ thuộc theo data model.
-- Ngăn stale save khôi phục session đã logout bằng version, tombstone, generation hoặc CAS khi cần.
-- Phân biệt idempotency với concurrency control; save lặp không tự giải quyết lost update.
-- Không nuốt lỗi database/Redis; chỉ coi not-found là kết quả hợp lệ của delete.
-- Kiểm thử retry sau timeout, delete lặp, remove lặp, race giữa save/delete và cleanup nhiều node.
-- Theo dõi retry, conflict, orphan data và dấu hiệu session resurrection.
+- Use the session ID as a stable key for upserts; repeated saves of the same snapshot create no duplicates.
+- Distinguish present attributes, removed attributes, and `null` values.
+- Ensure `removeAttribute` is reflected in the store, not only removed from an in-memory object.
+- Use transactions or atomic operations to update metadata and attributes consistently.
+- Design `deleteById` so deleting a nonexistent session succeeds cleanly.
+- Delete metadata, attributes, principal indexes, and dependent data per the data model.
+- Prevent stale saves from restoring logged-out sessions via versions, tombstones, generations, or CAS when needed.
+- Distinguish idempotency from concurrency control; repeated saves do not automatically prevent lost updates.
+- Never swallow database/Redis errors; treat only not-found as a valid delete success outcome.
+- Test post-timeout retries, repeated deletes, repeated removes, save/delete races, and multi-node cleanup.
+- Monitor retries, conflicts, orphaned data, and signs of session resurrection.
 
-Repository tùy chỉnh an toàn cần hội tụ về cùng trạng thái khi `save`, `removeAttribute` hoặc `deleteById` bị gọi lặp. Việc lưu phải phản ánh cả attribute mới lẫn attribute đã xóa; việc xóa phải xử lý toàn bộ dữ liệu liên quan và coi not-found là kết quả hợp lệ. Trong môi trường nhiều request và nhiều node, cần thêm transaction, version hoặc tombstone để một lần save cũ không làm sống lại session đã bị thu hồi. Kiểm thử retry và race trên store thật là cách xác nhận những bảo đảm này.
+A safe custom repository must converge to the same state when `save`, `removeAttribute`, or `deleteById` are called repeatedly. Saves must reflect both added and removed attributes; deletes must clean up all related data and treat not-found as a valid result. In multi-request and multi-node environments, add transactions, versions, or tombstones so stale saves cannot resurrect revoked sessions. Testing retries and races against the real store is how you verify these guarantees.

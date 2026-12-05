@@ -1,105 +1,105 @@
-# HPKP, Feature-Policy và các chính sách trình duyệt đã thay đổi
+# HPKP, Feature-Policy, and Browser Policies That Have Changed
 
-> **Chương:** Nâng cấp và tương thích  
-> **Phạm vi:** Bảo vệ HTTP và trình duyệt trong Spring Security (Servlet và Reactive/WebFlux).  
-> **Mục tiêu:** Nhận diện các cơ chế đã lỗi thời, hiểu sự khác biệt về cú pháp và tác dụng của các chính sách thay thế, chuyển cấu hình an toàn và kiểm tra hành vi thực tế trên trình duyệt.
+> **Chapter:** Upgrades and Compatibility  
+> **Scope:** HTTP and browser protection in Spring Security (Servlet and Reactive/WebFlux).  
+> **Goal:** Identify obsolete mechanisms, understand syntax and behavioral differences of replacement policies, migrate configurations safely, and verify real browser behavior.
 
-## 1. Vì sao nâng cấp Spring Security còn phải kiểm tra chính sách trình duyệt?
+## 1. Why Must a Spring Security Upgrade Also Inspect Browser Policies?
 
-Ứng dụng có thể vẫn khởi động thành công sau khi nâng cấp Spring Security nhưng các HTTP response header lại không còn ý nghĩa như trước. Một số trình duyệt đã **bỏ hỗ trợ** cơ chế cũ; một số header được **đổi tên kèm đổi cú pháp**; các cơ chế khác vẫn tồn tại nhưng không được Spring Security tự cấu hình vì phải biết đặc thù của ứng dụng.
+An application may still start cleanly after upgrading Spring Security while its HTTP response headers no longer carry the same meaning. Some browsers **dropped support** for legacy mechanisms; some headers were **renamed along with syntax changes**; other mechanisms still exist yet are not auto-configured by Spring Security because they depend on application specifics.
 
-Phải phân biệt ba lớp:
+Three layers must be separated:
 
-1. **Máy chủ gửi header:** Spring Security, reverse proxy, CDN hoặc gateway có thể cùng tham gia tạo response.
-2. **Trình duyệt hiểu và thực thi:** Header xuất hiện trong Network tab chưa đủ chứng minh trình duyệt đang áp dụng chính sách.
-3. **Ứng dụng vận hành đúng:** Một chính sách quá chặt có thể chặn camera, bản đồ nhúng, thanh toán, script, iframe hoặc làm hỏng luồng đăng nhập.
+1. **Server emits headers:** Spring Security, reverse proxies, CDNs, or gateways may all contribute to the response.
+2. **Browser parses and enforces:** seeing a header in the Network tab is not enough to prove the browser enforces the policy.
+3. **Application functions properly:** an overly strict policy can block cameras, embedded maps, payments, scripts, iframes, or break login flows.
 
-Bảng dưới giúp xác định hướng xử lý khi kiểm tra cấu hình cũ:
+The table below guides triage when auditing legacy configurations:
 
-| Cơ chế | Tình trạng và ý nghĩa hiện nay | Hướng xử lý |
+| Mechanism | Current status and meaning | Action |
 |---|---|---|
-| `Public-Key-Pins` (HPKP) và `Public-Key-Pins-Report-Only` | Cơ chế pin khóa công khai qua HTTP đã lỗi thời; Chrome đã bỏ hỗ trợ và Firefox bỏ từ phiên bản 72. | Ngừng phát header; quản trị chứng chỉ, HTTPS/HSTS, Certificate Transparency (CT) và giám sát phát hành chứng chỉ. |
-| `Feature-Policy` | Được thay thế bởi **Permissions Policy**; đổi cả cú pháp của HTTP header. | Di chuyển sang `Permissions-Policy` và kiểm tra chỉ thị được hỗ trợ trên trình duyệt mục tiêu. |
-| `Expect-CT` | Đã lỗi thời; Chromium bỏ từ phiên bản 107 khi CT được thực thi theo chính sách trình duyệt. | Không triển khai mới; giám sát CT và quy trình cấp/thu hồi chứng chỉ. |
-| `X-XSS-Protection` | Bộ lọc XSS lịch sử có thể gây tác dụng phụ; trình duyệt hiện đại không dựa vào cơ chế này. | Dùng encode/escape đầu ra và CSP phù hợp. Giá trị `X-XSS-Protection: 0` trong mặc định Spring Security là chủ ý. |
-| `X-Frame-Options` | Vẫn hữu ích cho tương thích; CSP `frame-ancestors` biểu đạt chính sách nhúng linh hoạt hơn. | Giữ cơ chế phù hợp với đối tượng trình duyệt, thống nhất với `frame-ancestors`. |
-| `Referrer-Policy`, CSP, COOP/COEP/CORP | Các chính sách đang được dùng để kiểm soát lộ thông tin, tải tài nguyên và cô lập ngữ cảnh. | Thiết kế theo nghiệp vụ và khả năng hỗ trợ; thử nghiệm trước khi bật hạn chế mạnh. |
+| `Public-Key-Pins` (HPKP) and `Public-Key-Pins-Report-Only` | HTTP public-key pinning is obsolete; Chrome removed support and Firefox removed it in version 72. | Stop emitting the header; manage certificates, HTTPS/HSTS, Certificate Transparency (CT), and certificate issuance monitoring. |
+| `Feature-Policy` | Replaced by **Permissions Policy**; HTTP header syntax also changed. | Migrate to `Permissions-Policy` and check directive support on target browsers. |
+| `Expect-CT` | Obsolete; Chromium removed it in version 107 once CT enforcement moved to browser policy. | Do not deploy newly; monitor CT and certificate issuance/revocation processes. |
+| `X-XSS-Protection` | Legacy XSS filters can cause side effects; modern browsers do not rely on this mechanism. | Use output encoding/escaping and appropriate CSP. `X-XSS-Protection: 0` in modern Spring Security defaults is intentional. |
+| `X-Frame-Options` | Still useful for compatibility; CSP `frame-ancestors` expresses embedding policy more flexibly. | Keep the mechanism suited to target browsers, aligned with `frame-ancestors`. |
+| `Referrer-Policy`, CSP, COOP/COEP/CORP | Active policies controlling information leaks, resource loading, and context isolation. | Design per business requirements and browser support; test before enabling strict restrictions. |
 
-**Không có một header mới nào thay thế toàn bộ HPKP, Feature-Policy và các header cũ.** Mỗi chính sách bảo vệ một ranh giới khác nhau.
+**No single new header replaces HPKP, Feature-Policy, and all legacy headers wholesale.** Each policy protects a distinct boundary.
 
-## 2. HPKP: vì sao cơ chế pin khóa công khai bị loại bỏ?
+## 2. HPKP: Why Was Public-Key Pinning Removed?
 
-### 2.1. HPKP từng giải quyết vấn đề gì?
+### 2.1. What Problem Did HPKP Try to Solve?
 
-Trong HTTPS thông thường, trình duyệt tin vào chứng chỉ khi chuỗi xác thực dẫn đến một CA đáng tin cậy và thỏa các quy tắc TLS. HPKP (RFC 7469) bổ sung một ràng buộc: sau khi nhận header `Public-Key-Pins` qua kết nối HTTPS hợp lệ, trình duyệt ghi nhớ các mã băm khóa công khai (SPKI) được chấp nhận cho máy chủ trong khoảng `max-age`.
+In standard HTTPS, a browser trusts a certificate when its chain leads to a trusted CA and satisfies TLS rules. HPKP (RFC 7469) added a constraint: after receiving the `Public-Key-Pins` header over a valid HTTPS connection, the browser cached accepted public-key (SPKI) hashes for the host for `max-age`.
 
-Mục đích là giảm rủi ro kẻ tấn công dùng chứng chỉ cấp sai nhưng vẫn được một CA tin cậy ký. Tuy nhiên, pin khóa sai hoặc mất quyền truy cập khóa dự phòng có thể làm **người dùng không vào được website**, kể cả khi máy chủ đang có chứng chỉ TLS hợp lệ. Cơ chế này còn tạo nguy cơ *hostile pinning*: kẻ có quyền kiểm soát nhất thời đối với máy chủ có thể khiến trình duyệt ghi nhớ pin gây gián đoạn lâu dài.
+The intent was to reduce risk from mis-issued certificates signed by a trusted CA. However, pinning the wrong key or losing access to backup keys could **lock users out of the website**, even when the server held a valid TLS certificate. It also created a *hostile pinning* risk: an attacker with temporary control over a server could cause browsers to cache pins causing prolonged outages.
 
-Vì tỉ lệ sử dụng thấp và rủi ro vận hành, Chrome đã loại bỏ HPKP; Firefox 72 (07/01/2020) cũng ngừng xử lý cả hai header `Public-Key-Pins` và `Public-Key-Pins-Report-Only`.
+Due to low adoption and operational hazards, Chrome removed HPKP; Firefox 72 (January 7, 2020) also stopped honoring both `Public-Key-Pins` and `Public-Key-Pins-Report-Only`.
 
-### 2.2. Di chuyển khỏi HPKP
+### 2.2. Migrating Off HPKP
 
-**Không sao chép cấu hình HPKP cũ sang dự án Spring Security mới.** Tài liệu tham khảo của Spring Security vẫn có thể hiển thị API HPKP cho Servlet nhằm tương thích với ứng dụng cũ, nhưng chính Spring Security không khuyến nghị sử dụng. Việc một phương thức cấu hình còn tồn tại **không chứng minh header được trình duyệt thực thi**.
+**Do not copy legacy HPKP configs into newer Spring Security projects.** Spring Security's reference docs may still show Servlet HPKP APIs for legacy compatibility, yet Spring Security itself advises against using them. The mere existence of a configuration method **does not mean browsers enforce the header**.
 
-Các biện pháp nên phối hợp:
+Measures to combine instead:
 
-- **HTTPS và HSTS:** chuyển hướng HTTP sang HTTPS; dùng `Strict-Transport-Security` để trình duyệt tránh truy cập HTTP ở các lần sau. HSTS chống hạ cấp giao thức, **không** pin chứng chỉ và **không** thay HPKP theo tỉ lệ 1:1.
-- **Quản trị chứng chỉ:** tự động gia hạn, quản lý khóa riêng, kiểm tra hạn, chuỗi CA, tên miền và kế hoạch xoay khóa; xử lý nhanh khi thu hồi chứng chỉ.
-- **Certificate Transparency:** theo dõi log CT để nhận diện chứng chỉ bất thường được phát hành cho tên miền. Đây là giám sát/phát hiện, **không phải** cơ chế pin khóa cho máy khách.
-- **DNS CAA (nếu phù hợp):** giới hạn CA được phép cấp chứng chỉ theo chính sách DNS; không thay cho CT hay kiểm tra chứng chỉ ở phía trình duyệt.
-- **Bỏ `Expect-CT` nếu còn tồn tại:** tài liệu cũ từng giới thiệu `Expect-CT` như phương án thay HPKP; hiện header đó cũng đã lỗi thời nên không nên dùng làm đích di chuyển mới.
+- **HTTPS and HSTS:** redirect HTTP to HTTPS; use `Strict-Transport-Security` so browsers avoid HTTP on future visits. HSTS prevents protocol downgrade—it does **not** pin certificates and does **not** replace HPKP 1:1.
+- **Certificate management:** automated renewal, private-key hygiene, checking expiration, CA chains, hostnames, and key-rotation plans; rapid revocation response.
+- **Certificate Transparency:** monitor CT logs to detect unexpected certificates issued for your domain. This is monitoring/detection, **not** client-side key pinning.
+- **DNS CAA (where appropriate):** restrict which CAs may issue certificates via DNS policy; does not replace CT or browser certificate checks.
+- **Remove `Expect-CT` if still present:** older docs once recommended `Expect-CT` as an HPKP replacement; that header is now obsolete too and should not be a new migration target.
 
-Ví dụ HSTS do Spring Security thường phát trên **response HTTPS**:
+Example HSTS typically emitted by Spring Security on **HTTPS responses**:
 
 ```http
 Strict-Transport-Security: max-age=31536000; includeSubDomains
 ```
 
-`includeSubDomains` chỉ phù hợp khi **mọi subdomain liên quan đều phục vụ HTTPS đúng cách**. Đối với HSTS preload, cần đánh giá thêm điều kiện tham gia và khả năng hoàn tác, tránh bật như một thao tác máy móc. Response HTTP thuần không phải nơi browser học chính sách HSTS đáng tin cậy.
+`includeSubDomains` is appropriate only when **every related subdomain properly serves HTTPS**. For HSTS preload, evaluate enrollment requirements and rollback difficulty before enabling mechanically. Plain HTTP responses are never where browsers learn trustworthy HSTS policies.
 
-## 3. Từ Feature-Policy sang Permissions-Policy
+## 3. From Feature-Policy to Permissions-Policy
 
-### 3.1. Cú pháp header thay đổi
+### 3.1. Header Syntax Changed
 
-`Feature-Policy` từng quản lý quyền sử dụng các browser API như geolocation, camera, microphone, autoplay hoặc fullscreen. Chính sách kế thừa tên **Permissions Policy** với cú pháp HTTP header mới theo dạng `directive=(allowlist)`.
+`Feature-Policy` previously governed browser API permissions such as geolocation, camera, microphone, autoplay, or fullscreen. Its successor is **Permissions Policy**, using a new HTTP header syntax of the form `directive=(allowlist)`.
 
-**Cũ (chỉ để nhận diện khi kiểm tra hệ thống):**
+**Old (for recognizing during system audits only):**
 
 ```http
 Feature-Policy: geolocation 'self'; camera 'none'; microphone 'none'
 ```
 
-**Mới:**
+**New:**
 
 ```http
 Permissions-Policy: geolocation=(self), camera=(), microphone=()
 ```
 
-Các điểm cần nhớ:
+Key syntax rules:
 
-| Cú pháp mới | Ý nghĩa |
+| New syntax | Meaning |
 |---|---|
-| `geolocation=()` | Không cấp quyền sử dụng API vị trí cho các origin trong phạm vi chính sách. |
-| `geolocation=(self)` | Chỉ cho phép origin hiện tại theo chính sách này. |
-| `geolocation=(self "https://maps.example")` | Cho phép origin hiện tại và origin được liệt kê có khả năng sử dụng tính năng, nếu các điều kiện khác cũng cho phép. |
-| `camera=*` | Không hạn chế camera theo origin bằng directive này; **không** tự động chấp thuận quyền người dùng. |
-| `camera=(), microphone=()` | Chặn cả camera và microphone bằng Permissions Policy. |
+| `geolocation=()` | Grants geolocation API access to no origins within policy scope. |
+| `geolocation=(self)` | Allows only the current origin under this policy. |
+| `geolocation=(self "https://maps.example")` | Allows the current origin and the listed origin to use the feature, if other conditions permit. |
+| `camera=*` | Does not restrict camera by origin via this directive; **does not** auto-grant user permission. |
+| `camera=(), microphone=()` | Blocks both camera and microphone via Permissions Policy. |
 
-Header mới dùng **dấu phẩy** ngăn cách các directive; origin dạng URL được **đặt trong dấu ngoặc kép** trong allowlist. Không thể đổi tên header mà giữ nguyên đoạn `geolocation 'self'` của cú pháp cũ.
+The new header uses **commas** to separate directives; URL origins are **quoted** inside allowlists. You cannot simply rename the header while keeping `geolocation 'self'` from the old syntax.
 
-Một số tên directive và mức độ hỗ trợ khác nhau giữa các trình duyệt hoặc phiên bản. Đừng coi một ví dụ header là danh sách đầy đủ các API có thể khóa; hãy xác nhận directive cụ thể trên tập trình duyệt được hỗ trợ.
+Directive names and support levels vary across browsers and versions. Never treat one sample header as an exhaustive list of lockable APIs; confirm specific directives on supported browsers.
 
-### 3.2. Header không tự cấp quyền cho JavaScript
+### 3.2. The Header Does Not Auto-Grant Permissions to JavaScript
 
-Permissions Policy chỉ đặt một **giới hạn trên** cho tính năng có thể được dùng. Ví dụ, `geolocation=(self)` không thay thế hộp thoại xin quyền vị trí và không vượt qua các yêu cầu về HTTPS/secure context.
+Permissions Policy sets only an **upper bound** on whether a feature may be used. For example, `geolocation=(self)` neither bypasses user permission prompts nor overrides HTTPS/secure-context requirements.
 
-Với iframe khác origin, phải xét đồng thời:
+For cross-origin iframes, consider all of the following together:
 
-- Header `Permissions-Policy` của tài liệu cha: origin của iframe phải nằm trong phạm vi có thể cấp quyền.
-- Thuộc tính `allow` của chính phần tử `<iframe>`: phải cấp quyền tương ứng cho iframe.
-- Header của tài liệu bên trong iframe, quyền của người dùng và các điều kiện của API liên quan.
+- The parent document's `Permissions-Policy` header: the iframe's origin must fall within the allowed scope.
+- The `allow` attribute on the `<iframe>` element itself: must grant the corresponding permission to the iframe.
+- The inner iframe document's headers, user consent, and relevant API conditions.
 
-Ví dụ một trang chủ động cho phép iframe bản đồ dùng geolocation:
+Example of a page explicitly allowing an embedded map iframe to use geolocation:
 
 ```http
 Permissions-Policy: geolocation=(self "https://maps.example"), camera=(), microphone=()
@@ -108,24 +108,24 @@ Permissions-Policy: geolocation=(self "https://maps.example"), camera=(), microp
 ```html
 <iframe
   src="https://maps.example/widget"
-  title="Bản đồ điểm giao hàng"
+  title="Delivery pickup map"
   allow="geolocation https://maps.example">
 </iframe>
 ```
 
-Ví dụ sử dụng domain giả định; ứng dụng thật phải thay bằng origin của nhà cung cấp đã kiểm chứng. Không cho phép iframe vượt quá header của trang cha. **Đáng chú ý:** cú pháp `allow` trên phần tử HTML vẫn theo kiểu cũ, khác cú pháp `Permissions-Policy` trong HTTP header.
+This example uses a placeholder domain; real apps must substitute a verified provider origin. An iframe cannot exceed the parent page's header policy. **Notable detail:** the HTML `allow` attribute still uses the older space-separated style, differing from the `Permissions-Policy` HTTP header syntax.
 
-### 3.3. Trình duyệt bỏ qua header cũ có nguy hiểm gì?
+### 3.3. Why Is It Dangerous When Browsers Ignore Legacy Headers?
 
-Ứng dụng có thể phát `Feature-Policy: camera 'none'` và nhìn thấy header trong DevTools, nhưng tính năng lại không bị chặn như kỳ vọng ở trình duyệt mục tiêu. Ngược lại, một ứng dụng nhúng iframe có thể hỏng nếu chuyển sang `Permissions-Policy: geolocation=()` khiến mọi phần tử con đều bị chặn.
+An app may emit `Feature-Policy: camera 'none'` and show it in DevTools while target browsers fail to block the feature as expected. Conversely, an app embedding iframes can break when switching to `Permissions-Policy: geolocation=()` if all child frames are blocked.
 
-Do đó, nâng cấp phải xác nhận **hai loại kết quả**: giá trị response header đúng và thử nghiệm hành vi API trên trình duyệt thực.
+Upgrades must therefore verify **two types of outcomes**: accurate response header values and real API behavior tests in browsers.
 
-## 4. Cấu hình Spring Security cho Servlet và Reactive
+## 4. Spring Security Configuration for Servlet and Reactive
 
-### 4.1. Biết mặc định nào đã có sẵn
+### 4.1. Know Which Defaults Are Already Included
 
-Trong cấu hình header mặc định, Spring Security cung cấp các header như:
+In its default headers configuration, Spring Security emits headers such as:
 
 ```http
 Cache-Control: no-cache, no-store, max-age=0, must-revalidate
@@ -137,13 +137,13 @@ X-Frame-Options: DENY
 X-XSS-Protection: 0
 ```
 
-Dòng HSTS chỉ được thêm trên response HTTPS. Đây là **ví dụ của tập mặc định theo tài liệu Spring Security**; cần kiểm tra response thực tế vì proxy, nhiều filter chain hoặc cấu hình tùy chỉnh có thể thay đổi kết quả.
+HSTS is added only on HTTPS responses. This is an **example of defaults per Spring Security docs**; verify real responses because proxies, multiple filter chains, or customizations can alter outputs.
 
-Spring Security **không tự chọn** `Permissions-Policy` hay CSP cho ứng dụng: chúng phụ thuộc vào nhu cầu camera, vị trí, iframe, nguồn script và tài nguyên. Giữ các mặc định an toàn; chỉ bổ sung hoặc thay đổi những directive phù hợp, tránh vô hiệu hóa toàn bộ security headers để sửa một xung đột.
+Spring Security **does not auto-select** `Permissions-Policy` or CSP for an app: those depend on camera, location, iframe, script source, and asset requirements. Keep safe defaults; add or adjust only the needed directives, and avoid disabling all security headers to resolve one conflict.
 
 ### 4.2. Servlet: `HttpSecurity`
 
-Đoạn Java sau minh họa phần cấu hình header nằm trong `SecurityFilterChain` hiện có (ví dụ dùng API kiểu lambda ở các phiên bản Spring Security hiện đại):
+The Java snippet below illustrates header configuration inside an existing `SecurityFilterChain` (using the lambda API of modern Spring Security releases):
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -156,7 +156,7 @@ class BrowserPolicyServletConfig {
 
     @Bean
     SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
-        // Giữ cấu hình xác thực, phân quyền, CSRF, session của ứng dụng.
+        // Retain the application's authentication, authorization, CSRF, and session config.
         http.headers(headers -> headers
             .permissionsPolicy(permissions -> permissions
                 .policy("geolocation=(self), camera=(), microphone=()")
@@ -177,7 +177,7 @@ class BrowserPolicyServletConfig {
 }
 ```
 
-Chính sách minh họa cấm nhúng trang trong iframe và chỉ cho phép script từ chính origin. Trước khi dùng trong hệ thống có CDN, widget thanh toán hoặc inline scripts, cần xây dựng CSP từ tài nguyên thực tế, có thể chạy ở chế độ `Content-Security-Policy-Report-Only` trước khi thực thi. Khi đã có cấu hình `SecurityFilterChain`, hãy tích hợp phần `headers(...)` vào bean đang tồn tại, không tạo thêm một filter chain chồng chéo ngoài ý muốn.
+This illustrative policy forbids embedding the page in iframes and permits scripts only from self-origin. Before deploying with CDNs, payment widgets, or inline scripts, build CSP from actual asset inventories and consider starting in `Content-Security-Policy-Report-Only` mode. When an application already defines a `SecurityFilterChain`, integrate `headers(...)` into the existing bean rather than adding an unintended overlapping filter chain.
 
 ### 4.3. Reactive/WebFlux: `ServerHttpSecurity`
 
@@ -192,7 +192,7 @@ class BrowserPolicyWebFluxConfig {
 
     @Bean
     SecurityWebFilterChain securityWebFilterChain(ServerHttpSecurity http) {
-        // Giữ cấu hình xác thực, phân quyền, CSRF của ứng dụng WebFlux.
+        // Retain the WebFlux app's authentication, authorization, and CSRF config.
         http.headers(headers -> headers
             .permissionsPolicy(permissions -> permissions
                 .policy("geolocation=(self), camera=(), microphone=()")
@@ -213,67 +213,67 @@ class BrowserPolicyWebFluxConfig {
 }
 ```
 
-Servlet dùng `SecurityFilterChain/HttpSecurity`, còn WebFlux dùng `SecurityWebFilterChain/ServerHttpSecurity`. Cú pháp cấu hình header gần giống nhau nhưng không tráo lẫn các kiểu, filter hoặc công cụ kiểm thử của hai stack. API `permissionsPolicy(...).policy(...)` được mô tả trong tài liệu Spring Security của cả hai stack.
+Servlet uses `SecurityFilterChain`/`HttpSecurity`, whereas WebFlux uses `SecurityWebFilterChain`/`ServerHttpSecurity`. Although the header DSLs look similar, never mix types, filters, or testing tools across stacks. The `permissionsPolicy(...).policy(...)` API is documented in Spring Security for both stacks.
 
-**Chú ý về reverse proxy:** Nếu nginx, API gateway hoặc CDN cũng ghi `Permissions-Policy`/CSP, cần kiểm kê các response ở ranh giới public. Header trùng hoặc bị ghi đè có thể tạo chính sách khác dự kiến, dù cấu hình trong ứng dụng hoàn toàn đúng.
+**Reverse proxy note:** if Nginx, an API gateway, or a CDN also writes `Permissions-Policy`/CSP, audit responses at the public edge. Duplicate or overwritten headers can produce an unintended effective policy even when the application config is exact.
 
-## 5. Các chính sách liên quan cần rà soát khi nâng cấp
+## 5. Related Policies to Review During Upgrades
 
-Không nên gom mọi HTTP security header vào một cơ chế “bảo vệ trình duyệt” chung:
+Do not lump every HTTP security header into a single vague “browser protection” bucket:
 
-| Chính sách | Bảo vệ chính | Lưu ý nâng cấp |
+| Policy | Primary defense | Upgrade notes |
 |---|---|---|
-| `Strict-Transport-Security` (HSTS) | Giảm nguy cơ bị kéo về HTTP sau khi đã biết host HTTPS. | Header chỉ có ý nghĩa trên HTTPS đáng tin cậy; chú ý subdomain và preload. |
-| `Content-Security-Policy` (CSP) | Hạn chế nguồn script, tài nguyên, đối tượng, hành vi nhúng. | Nên thử `Report-Only`, sau đó nâng mức thực thi; CSP không thay thế encode/escape và xử lý XSS tại ứng dụng. |
-| CSP `frame-ancestors` | Giới hạn origin được nhúng trang. | Có thể đi kèm `X-Frame-Options` cho trình duyệt cũ; chính sách phải nhất quán. `frame-ancestors` không được hỗ trợ qua `<meta http-equiv>`. |
-| `Referrer-Policy` | Hạn chế thông tin URL được gửi trong Referer. | Ví dụ `strict-origin-when-cross-origin`; chọn mức phù hợp luồng SSO/analytics, không phụ thuộc ngầm vào mặc định mỗi trình duyệt. |
-| `X-Content-Type-Options: nosniff` | Giảm nguy cơ trình duyệt tự đoán MIME type của một số tài nguyên. | Đặt Content-Type đúng khi phục vụ JS/CSS/file; nếu sai có thể làm tài nguyên bị chặn. |
-| `Cross-Origin-Opener-Policy` (COOP) | Cô lập quan hệ cửa sổ/nhóm duyệt giữa các origin. | Kiểm tra popup SSO, OAuth, thanh toán, chức năng cần `window.opener`. |
-| `Cross-Origin-Embedder-Policy` (COEP) và `Cross-Origin-Resource-Policy` (CORP) | Điều khiển việc nhúng/tải tài nguyên cross-origin trong các tình huống cần cô lập. | Có thể làm hỏng ảnh, font, script bên thứ ba; kết hợp với CORS và thử nghiệm trên tài nguyên thực tế. |
+| `Strict-Transport-Security` (HSTS) | Reduces risk of HTTP downgrade after a host is known HTTPS. | Meaningful only over trusted HTTPS; watch subdomains and preload. |
+| `Content-Security-Policy` (CSP) | Restricts script sources, resources, objects, and framing. | Start with `Report-Only`, then enforce; CSP does not replace output encoding/escaping or app-level XSS fixes. |
+| CSP `frame-ancestors` | Restricts origins permitted to embed the page. | Can pair with `X-Frame-Options` for older browsers; keep policies consistent. `frame-ancestors` is unsupported in `<meta http-equiv>`. |
+| `Referrer-Policy` | Limits URL info sent in `Referer`. | E.g., `strict-origin-when-cross-origin`; choose a level fitting SSO/analytics rather than relying on browser defaults. |
+| `X-Content-Type-Options: nosniff` | Prevents browsers from MIME-sniffing certain resources. | Serve JS/CSS/files with accurate `Content-Type`; wrong MIME types can block assets. |
+| `Cross-Origin-Opener-Policy` (COOP) | Isolates browsing context groups/window relationships across origins. | Test SSO/OAuth popups, payment windows, and features needing `window.opener`. |
+| `Cross-Origin-Embedder-Policy` (COEP) and `Cross-Origin-Resource-Policy` (CORP) | Governs loading/embedding cross-origin assets under isolation. | Can break third-party images, fonts, and scripts; pair with CORS and test on real assets. |
 
-### Những nhầm lẫn thường gặp
+### Common Misconceptions
 
-- **“Bật Permissions-Policy là hết cần CORS.”** Sai: CORS điều khiển quyền đọc response cross-origin của JavaScript; Permissions Policy giới hạn sử dụng các browser feature. Đây là hai quyết định độc lập.
-- **“CSP `frame-ancestors 'none'` tương đương `camera=()`.”** Sai: một chính sách liên quan đến nhúng trang; chính sách kia liên quan đến khả năng dùng camera.
-- **“HSTS thay được HPKP.”** Sai: HSTS bảo đảm đường truyền HTTPS theo cơ chế trình duyệt; HPKP từng ràng buộc khóa công khai được chấp nhận.
-- **“Cứ thêm lại `X-XSS-Protection: 1; mode=block` để tăng bảo mật.”** Không nên: bộ lọc XSS cũ có vấn đề tương thích và đôi khi gây lỗ hổng. Spring Security gửi `0` theo mặc định; CSP và xử lý dữ liệu đầu ra là hướng chủ đạo.
-- **“Server đã gửi header thì coi như được bảo vệ.”** Sai: cần xác nhận trình duyệt hỗ trợ directive, không có chính sách mâu thuẫn và hành vi thật sự bị giới hạn.
+- **“Enabling `Permissions-Policy` removes the need for CORS.”** False: CORS controls cross-origin JavaScript reads; Permissions Policy limits browser feature access. They are independent decisions.
+- **“CSP `frame-ancestors 'none'` equals `camera=()`.”** False: one controls page framing; the other controls camera access.
+- **“HSTS replaces HPKP.”** False: HSTS enforces HTTPS transport in browsers; HPKP pinned accepted public keys.
+- **“Re-add `X-XSS-Protection: 1; mode=block` for extra security.”** Advised against: legacy XSS filters had compatibility flaws and occasionally introduced vulnerabilities. Spring Security emits `0` by default; CSP and output encoding are the primary path.
+- **“The server emitted the header so we are protected.”** False: confirm browser support for the directive, absence of conflicting policies, and that behavior is actually constrained.
 
-## 6. Quy trình di chuyển một ứng dụng thực tế
+## 6. Migrating a Real-World Application
 
-Giả sử cổng quản trị đã sử dụng HPKP, `Feature-Policy`, widget bản đồ iframe và một số JavaScript từ CDN.
+Suppose an admin portal previously used HPKP, `Feature-Policy`, an embedded map iframe, and CDN-hosted JavaScript.
 
-**Bước 1 — Kiểm kê response bên ngoài ứng dụng.** Kiểm tra các URL đại diện: trang HTML, đăng nhập, API, chuyển hướng, 403/500, tệp tĩnh và response từ proxy. Ghi nhận header hiện diện và tầng chịu trách nhiệm phát chúng. Có thể dùng:
+**Step 1 — Inventory responses outside the app.** Inspect representative URLs: HTML pages, login, APIs, redirects, 403/500 responses, static files, and proxy responses. Record present headers and which layer emits them. For example:
 
 ```bash
 curl -sSI https://app.example.test/
 curl -sSI https://app.example.test/login
 ```
 
-`-I` gửi yêu cầu HEAD: nếu endpoint có hành vi khác GET, hãy dùng GET với `-D -` để kiểm tra header. Đường dẫn `example.test` chỉ là ví dụ; dùng URL staging thật khi kiểm tra.
+`-I` sends a HEAD request: if an endpoint behaves differently on GET, use GET with `-D -` to inspect headers. `example.test` is illustrative only; use real staging URLs when testing.
 
-**Bước 2 — Phân loại và thay đổi chính sách.** Bỏ cấu hình phát HPKP/Expect-CT lỗi thời ở mọi tầng liên quan; di chuyển cú pháp `Feature-Policy` sang `Permissions-Policy`. Chỉ cho phép geolocation với origin được phê duyệt; chỉ bật camera/microphone tại nơi thực sự cần. Không vô tình làm mất các mặc định như HSTS và `nosniff`.
+**Step 2 — Classify and update policies.** Remove obsolete HPKP/`Expect-CT` headers across every layer; convert `Feature-Policy` syntax to `Permissions-Policy`. Allow geolocation only for approved origins; enable camera/microphone only where genuinely needed. Do not accidentally drop defaults like HSTS and `nosniff`.
 
-**Bước 3 — Xác minh tác động nghiệp vụ.** Widget bản đồ cần `allow` của iframe phù hợp. Trang login và luồng OAuth có thể bị COOP hoặc `frame-ancestors` ảnh hưởng; hệ thống cần bên thứ ba nhúng trang sẽ không phù hợp với `frame-ancestors 'none'`. Điều chỉnh chính sách theo luồng thực tế.
+**Step 3 — Verify business impact.** Map widgets need matching iframe `allow` attributes. Login pages and OAuth flows can be affected by COOP or `frame-ancestors`; systems requiring third-party embedding will break under `frame-ancestors 'none'`. Adjust policies to real workflows.
 
-**Bước 4 — Quan sát trước khi chặn mạnh.** Với CSP mới, cân nhắc `Report-Only` và phân loại vi phạm từ các trang quan trọng trước khi bật enforcement. Không có nguyên tắc “bật report-only là an toàn” chung cho tất cả header: `Permissions-Policy` cần được đánh giá qua kịch bản trình duyệt và kết quả API.
+**Step 4 — Observe before enforcing strictly.** For new CSPs, consider `Report-Only` and triage violations from critical pages before enforcing. There is no universal “report-only mode” across every header: `Permissions-Policy` must be evaluated via browser scenarios and API behavior.
 
-**Bước 5 — Triển khai từng nhóm và đo lỗi.** Theo dõi lỗi console (permissions policy violation, CSP violation), tỉ lệ lỗi frontend, chức năng iframe/camera/vị trí và thay đổi tại CDN/proxy. Có phương án hoàn tác nếu policy cắt đứt tính năng thiết yếu.
+**Step 5 — Roll out incrementally and measure errors.** Watch console violations (permissions policy, CSP), frontend error rates, iframe/camera/geolocation behavior, and CDN/proxy overrides. Maintain a rollback plan if a policy breaks essential features.
 
-### Bộ kiểm tra tối thiểu
+### Minimal Test Suite
 
-| Kịch bản | Kiểm chứng cần đạt |
+| Scenario | Verification required |
 |---|---|
-| Trang HTTPS bình thường | Có `Permissions-Policy` đúng cú pháp; HSTS, `nosniff` và header mặc định mong đợi được giữ. |
-| Request HTTP ban đầu | Được điều hướng về HTTPS theo kiến trúc triển khai; không kỳ vọng trình duyệt ghi nhận HSTS từ response HTTP. |
-| Camera bị chặn | JavaScript của trang không truy cập được camera vì policy; kiểm tra trên trình duyệt hỗ trợ directive. |
-| Vị trí same-origin | Vẫn hoạt động khi người dùng đồng ý và API đủ điều kiện; không nhầm lỗi từ chối quyền với lỗi policy. |
-| Bản đồ cross-origin trong iframe | Đúng origin ở header cha và trong `allow`; hành vi geolocation được kiểm thử trực tiếp. |
-| Trang cố nhúng không được phép | `frame-ancestors`/`X-Frame-Options` chặn đúng bên nhúng. |
-| Trang dùng CDN, popup SSO, OAuth | Script, ảnh, popup và đăng nhập vẫn chạy với CSP/COOP đã chọn. |
-| Firefox và Chromium mục tiêu | Không trông chờ HPKP; test giá trị header lẫn hành vi thay vì chỉ xác nhận response. |
+| Normal HTTPS page | `Permissions-Policy` has valid syntax; HSTS, `nosniff`, and expected defaults remain intact. |
+| Initial HTTP request | Redirects to HTTPS per deployment architecture; do not expect browsers to learn HSTS from HTTP responses. |
+| Blocked camera | Page JavaScript cannot access camera due to policy; test on browsers supporting the directive. |
+| Same-origin geolocation | Still works when user consents and API conditions are met; do not confuse user denial with policy blocks. |
+| Cross-origin map in iframe | Allowed origin appears in both parent header and `allow`; geolocation verified directly. |
+| Unauthorized framing attempt | `frame-ancestors`/`X-Frame-Options` blocks unauthorized embedders. |
+| Pages using CDNs, SSO/OAuth popups | Scripts, images, popups, and login still work under chosen CSP/COOP. |
+| Target Firefox and Chromium | Do not expect HPKP; test both header values and actual behavior rather than responses alone. |
 
-Một ví dụ kiểm thử response header trong Servlet dùng Spring Security Test/MockMvc:
+Example Servlet response header check with Spring Security Test / MockMvc:
 
 ```java
 mvc.perform(get("/"))
@@ -283,58 +283,58 @@ mvc.perform(get("/"))
     ));
 ```
 
-Với WebFlux có thể dùng `WebTestClient` để kiểm tra header tương đương. Các kiểm thử HTTP này **chỉ xác nhận máy chủ phát header**, vì MockMvc/WebTestClient không thực thi API trình duyệt; cần bổ sung kiểm thử browser khi quyền camera, geolocation hoặc iframe ảnh hưởng nghiệp vụ.
+In WebFlux, use `WebTestClient` to verify the equivalent header. These HTTP tests **verify only that the server emits the header**, since MockMvc/`WebTestClient` do not execute browser APIs; add real browser tests whenever camera, geolocation, or iframe rules affect features.
 
-## 7. Chẩn đoán nhanh khi chính sách gây lỗi
+## 7. Quick Diagnosis When Policies Cause Errors
 
-| Hiện tượng | Nguyên nhân cần điều tra | Cách xác minh |
+| Symptom | Cause to investigate | How to verify |
 |---|---|---|
-| `Feature-Policy` còn trong response nhưng Chrome/Firefox không thực thi như dự kiến | Cú pháp cũ/khác mức hỗ trợ. | Xem `Permissions-Policy` trong Network, tra compatibility của directive và thử hành vi API. |
-| Geolocation ở iframe không chạy | Header cha không cho origin của iframe, thiếu `allow` hoặc người dùng từ chối quyền. | Kiểm tra đồng thời header cha, `allow`, console và prompt/permission của browser. |
-| Trình duyệt báo vi phạm `script-src` sau nâng cấp | CSP quá chặt đối với inline script, nonce, CDN. | Kiểm tra nguồn script thực tế, ghi nhận `Report-Only` và dùng nonce/hash khi phù hợp. |
-| Trang không thể được nhúng | `frame-ancestors 'none'` hoặc `X-Frame-Options: DENY`. | Kiểm tra yêu cầu nhúng hợp lệ và thống nhất hai chính sách. |
-| Tìm thấy nhiều `Permissions-Policy` khác nhau | Ứng dụng và proxy/CDN cùng thêm header. | So response ở app nội bộ với response public; thống nhất điểm tạo và quy tắc ghép header. |
-| Scanner cảnh báo thiếu HPKP/Expect-CT | Bộ quy tắc kiểm tra lỗi thời. | Đối chiếu trạng thái hỗ trợ trình duyệt và tài liệu Spring Security; ghi nhận lý do bỏ cơ chế cũ. |
+| `Feature-Policy` still in response yet Chrome/Firefox ignore it | Obsolete syntax / differing support. | Check `Permissions-Policy` in Network, verify directive compatibility, test API behavior. |
+| Geolocation in iframe fails | Parent header omits iframe origin, missing `allow`, or user denied permission. | Inspect parent header, `allow`, console, and browser permission prompts together. |
+| Browser reports `script-src` violation after upgrade | CSP too strict for inline scripts, nonces, or CDNs. | Check actual script sources, log `Report-Only`, apply nonces/hashes where appropriate. |
+| Page cannot be embedded | `frame-ancestors 'none'` or `X-Frame-Options: DENY`. | Review valid embedding requirements and align both policies. |
+| Multiple differing `Permissions-Policy` headers | Both app and proxy/CDN emit the header. | Compare internal app responses with public responses; designate one owner and merge rules. |
+| Scanner warns about missing HPKP/`Expect-CT` | Outdated scanner ruleset. | Cross-check browser support status and Spring Security docs; document removal rationale. |
 
-## 8. Bài tập áp dụng
+## 8. Applied Exercise
 
-Một ứng dụng Spring MVC cũ trả về:
+A legacy Spring MVC application returns:
 
 ```http
-Public-Key-Pins: pin-sha256="(giá-trị-cũ)"; max-age=5184000
+Public-Key-Pins: pin-sha256="(old-value)"; max-age=5184000
 Feature-Policy: geolocation 'self'; camera 'none'
 X-XSS-Protection: 1; mode=block
 ```
 
-Yêu cầu mới: bản đồ nhúng từ `https://maps.example` được phép sử dụng vị trí sau khi người dùng chấp thuận; camera phải bị chặn; hệ thống phục vụ HTTPS.
+New requirement: an embedded map from `https://maps.example` is allowed to use geolocation after user consent; camera must remain blocked; the system serves over HTTPS.
 
-**Hướng xử lý có căn cứ:**
+**Sound approach:**
 
-1. Bỏ cơ chế xuất `Public-Key-Pins`, rà soát nơi phát header ở gateway/CDN; củng cố quy trình TLS, HSTS và giám sát CT.
-2. Thay header cũ bằng `Permissions-Policy: geolocation=(self "https://maps.example"), camera=()`.
-3. Thêm `allow="geolocation https://maps.example"` vào iframe bản đồ và thử trên browser thực; header không miễn yêu cầu xin quyền vị trí.
-4. Kiểm tra mặc định `X-XSS-Protection: 0` của Spring Security và triển khai CSP thích hợp. Không giữ cấu hình bộ lọc XSS cũ theo thói quen.
-5. Test response public ở cả luồng thành công/lỗi và test chức năng iframe sau khi deploy lên staging.
+1. Remove `Public-Key-Pins` emission and audit gateway/CDN header rules; strengthen TLS, HSTS, and CT monitoring.
+2. Replace the legacy header with `Permissions-Policy: geolocation=(self "https://maps.example"), camera=()`.
+3. Add `allow="geolocation https://maps.example"` to the map iframe and test in real browsers; the header does not waive user location prompts.
+4. Verify Spring Security's `X-XSS-Protection: 0` default and deploy an appropriate CSP rather than retaining legacy XSS filter settings out of habit.
+5. Test public responses across both success and error paths, plus iframe behavior after deploying to staging.
 
-**Câu hỏi tự kiểm tra:** Nếu iframe có `allow="geolocation"` nhưng trang cha trả `Permissions-Policy: geolocation=()`, iframe có được phép dùng geolocation không? **Không.** `allow` của iframe không thể mở lại một tính năng đã bị header cha chặn.
+**Self-check question:** If an iframe has `allow="geolocation"` while the parent page returns `Permissions-Policy: geolocation=()`, can the iframe use geolocation? **No.** An iframe's `allow` attribute cannot re-open a feature already blocked by the parent header.
 
-## 9. Checklist trước khi kết thúc nâng cấp
+## 9. Pre-Completion Upgrade Checklist
 
-- [ ] Không còn phát HPKP hoặc Expect-CT chỉ để thỏa bộ kiểm tra cấu hình cũ.
-- [ ] Đã chuyển các `Feature-Policy` cần thiết sang cú pháp `Permissions-Policy` hợp lệ.
-- [ ] Đã xác nhận tính năng cần trong iframe được cho phép ở cả header và `allow`.
-- [ ] Đã giữ hoặc điều chỉnh có chủ đích các mặc định của Spring Security.
-- [ ] Đã xác minh CSP, HSTS, frame policy và chính sách cô lập không chặn nghiệp vụ quan trọng.
-- [ ] Đã so sánh response nội bộ với response public qua proxy/CDN.
-- [ ] Đã kiểm tra hành vi thực trên trình duyệt hỗ trợ, không chỉ kiểm tra sự hiện diện của header.
-- [ ] Đã lập kế hoạch theo dõi và phương án quay lại cấu hình an toàn trước đó.
+- [ ] No longer emitting HPKP or `Expect-CT` solely to satisfy legacy config checkers.
+- [ ] Migrated required `Feature-Policy` rules to valid `Permissions-Policy` syntax.
+- [ ] Confirmed features needed inside iframes are permitted in both the header and `allow`.
+- [ ] Preserved or intentionally tuned Spring Security defaults.
+- [ ] Verified CSP, HSTS, frame policies, and isolation headers do not break critical workflows.
+- [ ] Compared internal responses against public responses through proxies/CDNs.
+- [ ] Tested actual behavior in supported browsers, not just header presence.
+- [ ] Prepared monitoring and a rollback path to the prior safe configuration.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Security — Security HTTP Response Headers](https://docs.spring.io/spring-security/reference/features/exploits/headers.html): tập header mặc định, đánh giá HPKP.
-- [Spring Security — Servlet security headers](https://docs.spring.io/spring-security/reference/servlet/exploits/headers.html): DSL cấu hình cho `HttpSecurity`.
-- [Spring Security — Reactive security headers](https://docs.spring.io/spring-security/reference/reactive/exploits/headers.html): DSL cấu hình cho `ServerHttpSecurity`.
-- [MDN — Permissions Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Permissions_Policy): cú pháp header, iframe, kế thừa chính sách.
-- [MDN — HPKP](https://developer.mozilla.org/en-US/docs/Glossary/HPKP) và [Firefox 72 release notes](https://developer.mozilla.org/en-US/docs/Mozilla/Firefox/Releases/72): cơ chế cũ và việc loại bỏ.
-- [MDN — Expect-CT](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Expect-CT) và [X-XSS-Protection](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/X-XSS-Protection): tình trạng deprecated và rủi ro.
-- [MDN — Content-Security-Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy): `frame-ancestors`, chính sách tải tài nguyên và kiểm thử report-only.
+- [Spring Security — Security HTTP Response Headers](https://docs.spring.io/spring-security/reference/features/exploits/headers.html): default header set and HPKP evaluation.
+- [Spring Security — Servlet security headers](https://docs.spring.io/spring-security/reference/servlet/exploits/headers.html): configuration DSL for `HttpSecurity`.
+- [Spring Security — Reactive security headers](https://docs.spring.io/spring-security/reference/reactive/exploits/headers.html): configuration DSL for `ServerHttpSecurity`.
+- [MDN — Permissions Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Permissions_Policy): header syntax, iframes, and policy inheritance.
+- [MDN — HPKP](https://developer.mozilla.org/en-US/docs/Glossary/HPKP) and [Firefox 72 release notes](https://developer.mozilla.org/en-US/docs/Mozilla/Firefox/Releases/72): legacy mechanism and removal.
+- [MDN — Expect-CT](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Expect-CT) and [X-XSS-Protection](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/X-XSS-Protection): deprecation status and risks.
+- [MDN — Content-Security-Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy): `frame-ancestors`, resource-loading policies, and report-only testing.

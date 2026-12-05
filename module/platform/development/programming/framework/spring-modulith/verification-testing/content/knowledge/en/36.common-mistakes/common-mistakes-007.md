@@ -1,54 +1,54 @@
-# Không dọn executor và container
+# Not Cleaning Up Executors and Containers
 
-Một lỗi khó nhận ra trong kiểm thử Spring Modulith là **test đã pass nhưng những tài nguyên do test hoặc ứng dụng tạo ra vẫn còn sống**. Một `ExecutorService` không được đóng có thể giữ thread sau khi JUnit kết thúc; một PostgreSQL Testcontainer không được quản lý vòng đời có thể tiếp tục chiếm Docker, cổng và bộ nhớ. Ở chiều ngược lại, việc đóng **nhầm** executor hoặc container của Spring quá sớm cũng làm test tiếp theo thất bại dù code nghiệp vụ đúng.
+A subtle mistake in Spring Modulith testing is **tests passing while resources created by the test or application remain alive**. An unclosed `ExecutorService` can keep threads running after JUnit finishes; a PostgreSQL Testcontainer without lifecycle management can continue holding Docker resources, ports, and memory. Conversely, closing a Spring-managed executor or container **mistakenly** too early will also break subsequent tests even when the business code is correct.
 
-Trong chương **Lỗi thường gặp** của `SPRING_MODULITH_VERIFICATION_TESTING`, bài này tập trung xác định **ai sở hữu tài nguyên, khi nào được dọn và kiểm chứng việc dọn đã xảy ra**. Các ví dụ JUnit 5, `@ApplicationModuleTest`, event listener, `ThreadPoolTaskExecutor` và Testcontainers hỗ trợ mục tiêu rộng hơn của module: giữ ranh giới kiến trúc đúng, kiểm tra event/database đáng tin và ngăn hồi quy trong CI.
+Within the **Common Mistakes** chapter of `SPRING_MODULITH_VERIFICATION_TESTING`, this lesson focuses on determining **who owns a resource, when it should be cleaned up, and how to verify cleanup occurred**. The JUnit 5, `@ApplicationModuleTest`, event listener, `ThreadPoolTaskExecutor`, and Testcontainers examples support the module's broader goals: preserving valid architectural boundaries, verifying events/databases reliably, and preventing regressions in CI.
 
-## 1. Nhận biết lỗi và tác hại thực tế
+## 1. Recognizing the Mistake and Its Real Impact
 
-Biểu hiện thường xuất hiện khi chạy cả suite hoặc chạy lại test nhiều lần, thay vì ngay ở test đầu:
+Symptoms typically surface when running the full suite or re-running tests repeatedly, rather than on the very first test:
 
-| Triệu chứng | Nguyên nhân đáng nghi | Bằng chứng cần lấy |
+| Symptom | Suspected cause | Evidence to collect |
 | --- | --- | --- |
-| JUnit báo tất cả test pass nhưng JVM vẫn không thoát | Thread không phải daemon từ `Executors.newFixedThreadPool(...)` vẫn hoạt động | Thread dump có tên worker của test; executor chưa `isTerminated()` |
-| Lần chạy CI sau thiếu tài nguyên Docker | Container khởi động thủ công nhưng thiếu `stop()`/vòng đời quản lý | `docker ps`, log khởi tạo/dừng container, tài nguyên còn gắn job |
-| Test tích hợp đầu pass, class sau lỗi `Connection refused` | Spring context còn cache datasource trỏ vào container đã dừng | Đối chiếu vòng đời container với `ApplicationContext` của hai class |
-| Flow sự kiện đôi lúc timeout | Executor bị đóng trước khi listener bất đồng bộ hoàn tất, hoặc task tồn đọng | Executor active/queue, exception và correlation ID của event |
-| Chỉ fail khi chạy suite song song | Một test đóng tài nguyên chung đang được test khác sử dụng | Owner tài nguyên, thứ tự teardown và mức độ chia sẻ context/container |
+| JUnit reports all tests pass yet the JVM does not exit | Non-daemon threads from `Executors.newFixedThreadPool(...)` are still active | Thread dump showing test worker names; executor not `isTerminated()` |
+| Later CI run runs out of Docker resources | Manually started container lacks `stop()`/lifecycle management | `docker ps`, container start/stop logs, resources still attached to jobs |
+| First integration test passes, next class fails with `Connection refused` | Spring context caches a datasource pointing to an already-stopped container | Compare container lifecycle against the `ApplicationContext` of both classes |
+| Event flow occasionally times out | Executor was shut down before async listener completed, or tasks piled up | Executor active/queue counts, exceptions, and event correlation ID |
+| Fails only when running the suite in parallel | One test closes a shared resource still in use by another test | Resource owner, teardown order, and context/container sharing scope |
 
-**Không phải cứ còn thread, connection hay container là rò rỉ.** Thread nhàn rỗi trong pool Spring quản lý có thể sống cho tới khi application context đóng; container dùng chung có thể chủ động tồn tại đến cuối suite. Lỗi là **vòng đời thực tế không khớp vòng đời chủ sở hữu đã định**.
+**A remaining thread, connection, or container is not automatically a leak.** Idle threads in a Spring-managed pool may stay alive until the application context closes; a shared container may intentionally remain up until the end of the suite. The bug is **when actual lifetime mismatches the intended owner's lifecycle**.
 
-## 2. Xác định chủ sở hữu và thời điểm kết thúc
+## 2. Identifying the Owner and Termination Timing
 
-Trước khi thêm `shutdown()` hoặc `stop()`, phân loại resource:
+Before adding `shutdown()` or `stop()`, classify the resource:
 
-| Resource | Chủ sở hữu | Thời điểm dọn đúng |
+| Resource | Owner | Right cleanup time |
 | --- | --- | --- |
-| `ExecutorService` được tạo trong `@BeforeEach` | Một lần thực thi test | `@AfterEach`, kể cả khi assertion fail |
-| `ExecutorService` dùng chung và tạo trong `@BeforeAll` | Cả test class | `@AfterAll` sau khi mọi task test đã hoàn tất |
-| `ThreadPoolTaskExecutor` khai báo `@Bean` | Spring `ApplicationContext` | Spring destroy bean lúc context đóng; test chỉ quan sát trạng thái |
-| `@Container` trên field instance | Một test method | JUnit/Testcontainers extension quản lý theo method |
-| `static @Container` cùng `@Testcontainers` | Một test class | Extension start trước và stop sau class |
-| Singleton Testcontainer cho cả JVM | Cơ sở hạ tầng tích hợp dùng chung | Kéo dài suốt JVM/suite và để cơ chế cleanup của môi trường dọn lúc kết thúc |
+| `ExecutorService` created in `@BeforeEach` | A single test execution | `@AfterEach`, even if an assertion fails |
+| Shared `ExecutorService` created in `@BeforeAll` | The entire test class | `@AfterAll` after all test tasks complete |
+| `ThreadPoolTaskExecutor` declared as `@Bean` | Spring `ApplicationContext` | Spring destroys the bean when the context closes; tests only observe state |
+| `@Container` on an instance field | A single test method | Managed per method by the JUnit/Testcontainers extension |
+| `static @Container` with `@Testcontainers` | A single test class | Extension starts before and stops after the class |
+| Singleton Testcontainer for the whole JVM | Shared integration infrastructure | Lives for the JVM/suite and relies on environment cleanup at exit |
 
-Sơ đồ quyết định:
+Decision diagram:
 
 ```mermaid
 flowchart TD
-    A["Ai tạo và sở hữu tài nguyên?"] --> B{"Do JUnit test tự tạo?"}
-    B -->|Có| C["Đóng tại @AfterEach hoặc @AfterAll"]
-    B -->|Không| D{"Spring quản lý bean?"}
-    D -->|Có| E["Để Spring đóng khi context kết thúc"]
-    D -->|Không| F{"Testcontainers extension quản lý?"}
-    F -->|Có| G["Dùng @Testcontainers + @Container"]
-    F -->|Không| H["Xác định owner, teardown và thời điểm rõ ràng"]
+    A["Who creates and owns the resource?"] --> B{"Created directly by the JUnit test?"}
+    B -->|Yes| C["Close in @AfterEach or @AfterAll"]
+    B -->|No| D{"Managed as a Spring bean?"}
+    D -->|Yes| E["Let Spring close it when the context ends"]
+    D -->|No| F{"Managed by Testcontainers extension?"}
+    F -->|Yes| G["Use @Testcontainers + @Container"]
+    F -->|No| H["Define explicit owner, teardown, and timing"]
 ```
 
-Quy tắc quan trọng nhất: **test không được đóng tài nguyên của một scope rộng hơn nó**. `@AfterEach` gọi `taskExecutor.shutdown()` trên bean chung sẽ phá các test tái sử dụng context; `@AfterAll` gọi `postgres.stop()` trên container chung cho cả suite có thể làm mọi datasource tiếp theo mất kết nối.
+The single most important rule: **a test must never close a resource owned by a broader scope than itself**. Calling `taskExecutor.shutdown()` inside `@AfterEach` on a shared bean breaks tests reusing the context; calling `postgres.stop()` in `@AfterAll` on a suite-wide shared container cuts off every subsequent datasource.
 
-## 3. Sai lầm: tạo `ExecutorService` nhưng quên shutdown
+## 3. Mistake: Creating an `ExecutorService` and Forgetting Shutdown
 
-Đây là test có khả năng “xanh giả”: task hoàn tất nhưng hai worker vẫn tồn tại. Đừng dùng cách này:
+This test can produce a “false green”: the task finishes while two worker threads linger. Avoid this pattern:
 
 ```java
 @Test
@@ -57,11 +57,11 @@ void processesEventButLeaksWorkers() throws Exception {
     Future<String> result = workers.submit(() -> "OK");
 
     assertThat(result.get(2, TimeUnit.SECONDS)).isEqualTo("OK");
-    // Sai: thiếu workers.shutdown() và chờ kết thúc.
+    // Wrong: missing workers.shutdown() and awaiting termination.
 }
 ```
 
-Phiên bản sửa có **teardown kể cả khi test fail**, phù hợp JUnit 5:
+Fixed version with **teardown even when the test fails**, idiomatic for JUnit 5:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -89,9 +89,9 @@ class TestOwnedExecutorTest {
 
     @AfterEach
     void tearDown() throws InterruptedException {
-        workers.shutdown(); // Không nhận thêm task mới.
+        workers.shutdown(); // Do not accept new tasks.
         if (!workers.awaitTermination(3, TimeUnit.SECONDS)) {
-            workers.shutdownNow(); // Yêu cầu ngắt task còn lại.
+            workers.shutdownNow(); // Request interruption of remaining tasks.
             assertThat(workers.awaitTermination(3, TimeUnit.SECONDS)).isTrue();
         }
         assertThat(workers.isTerminated()).isTrue();
@@ -99,16 +99,16 @@ class TestOwnedExecutorTest {
 }
 ```
 
-`shutdown()` chỉ bắt đầu trình tự đóng, **không** đợi task kết thúc. `awaitTermination()` cung cấp thời hạn; `shutdownNow()` cố ngắt task nhưng không bảo đảm task bỏ qua interrupt sẽ dừng. Nếu gặp `InterruptedException`, giữ chính sách interruption của test/runner thay vì bỏ qua; code vận hành thực tế cần bảo đảm cleanup cả khi thread bị interrupt.
+`shutdown()` only initiates orderly shutdown; it does **not** wait for tasks to finish. `awaitTermination()` provides a bounded timeout; `shutdownNow()` attempts to interrupt tasks, though tasks that ignore interrupts are not guaranteed to stop. If `InterruptedException` occurs, honor the test/runner interruption policy rather than swallowing it; production code must ensure cleanup even when interrupted.
 
-Nếu mỗi test chỉ dùng executor trong một khối ngắn, `try/finally` cũng hợp lý. Với executor tạo một lần cho cả class, chuyển cleanup sang `@AfterAll` và xác nhận không còn test nào đang submit công việc.
+If a test only uses an executor inside one short block, `try/finally` is also sensible. For an executor created once per class, move cleanup to `@AfterAll` and ensure no tests are still submitting work.
 
-## 4. Sai lầm: listener tự sinh thread pool thay vì dùng Spring
+## 4. Mistake: Listener Spawns Its Own Thread Pool Instead of Using Spring
 
-Trong Spring Modulith, consumer thường được kích hoạt bởi event sau commit. Nếu tự tạo executor riêng mà không có owner rõ ràng, listener có thể sống lâu hơn context hoặc thực thi task sau khi fixture/database đã bị dọn:
+In Spring Modulith, consumers are typically triggered by events after commit. If a listener creates its own executor without clear ownership, it may outlive the context or run tasks after fixtures/databases have been torn down:
 
 ```java
-// Không nên: pool static không được quản lý vòng đời.
+// Not recommended: static pool without lifecycle management.
 @Component
 class RiskyListener {
     private static final ExecutorService WORKERS =
@@ -120,15 +120,15 @@ class RiskyListener {
     }
 
     private void process(OrderSubmitted event) {
-        // Xử lý nghiệp vụ...
+        // Business processing...
     }
 }
 ```
 
-`@EventListener` ở ví dụ trên còn làm mất hợp đồng after-commit nếu được dùng sai nơi. Với listener module thông thường, dùng `@ApplicationModuleListener`, `@EnableAsync` và **một executor bean** do Spring quản lý:
+`@EventListener` above also loses the after-commit contract if used in the wrong place. For typical module listeners, use `@ApplicationModuleListener`, `@EnableAsync`, and **an executor bean** managed by Spring:
 
 ```java
-// Trong module xử lý event, ví dụ demo.store.inventory.
+// In the event-handling module, e.g., demo.store.inventory.
 @Configuration
 @EnableAsync
 class InventoryAsyncConfiguration {
@@ -147,16 +147,16 @@ class InventoryAsyncConfiguration {
 }
 ```
 
-Các import chính: `org.springframework.context.annotation.Configuration`, `Bean`, `org.springframework.scheduling.annotation.EnableAsync` và `org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor`. Bean tên `taskExecutor` có thể được cơ chế `@Async` chọn theo mặc định; nếu ứng dụng có nhiều executor hoặc `AsyncConfigurer`, **kiểm tra executor thực sự được listener sử dụng**. Không đo một pool không liên quan rồi kết luận listener không còn task.
+Key imports: `org.springframework.context.annotation.Configuration`, `Bean`, `org.springframework.scheduling.annotation.EnableAsync`, and `org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor`. A bean named `taskExecutor` can be selected by default by `@Async`; if the application defines multiple executors or an `AsyncConfigurer`, **verify which executor the listener actually uses**. Do not inspect an unrelated pool and conclude the listener has no pending tasks.
 
-Khi context đóng, Spring gọi logic shutdown của executor bean. `setWaitForTasksToCompleteOnShutdown(true)` cho phép task trong queue được xử lý trong shutdown; `setAwaitTerminationSeconds(10)` giới hạn thời gian đợi. Chọn thời hạn phù hợp và bảo đảm listener xử lý được interrupt/exception; timeout chờ **không** có nghĩa task chắc chắn đã dừng.
+When the context closes, Spring invokes the executor bean's shutdown logic. `setWaitForTasksToCompleteOnShutdown(true)` allows queued tasks to finish during shutdown; `setAwaitTerminationSeconds(10)` caps the wait time. Choose an appropriate timeout and ensure listeners handle interrupts/exceptions properly; a wait timeout **does not** mean tasks definitely stopped.
 
-## 5. Kiểm chứng executor đã yên trước khi kết thúc test
+## 5. Verifying the Executor Is Idle Before Ending a Test
 
-Không đếm tổng thread rồi yêu cầu bằng 0: thread của pool có thể **idle** và vẫn thuộc quyền quản lý của context. Với `ThreadPoolTaskExecutor`, kiểm tra số task đang chạy và độ dài queue tại thời điểm không còn flow nghiệp vụ chờ:
+Do not count total JVM threads and require zero: pool threads may sit **idle** while still legitimately owned by the Spring context. With `ThreadPoolTaskExecutor`, check the active task count and queue length once no business flows remain pending:
 
 ```java
-// Phần trong @ApplicationModuleTest ở package inventory.
+// Part of @ApplicationModuleTest in the inventory package.
 @Autowired
 @Qualifier("taskExecutor")
 ThreadPoolTaskExecutor executor;
@@ -172,13 +172,13 @@ void assertExecutorEventuallyIdle() {
 }
 ```
 
-Phương thức này cần import `@Autowired`, `@Qualifier`, `Duration`, `ThreadPoolTaskExecutor`, `Awaitility.await` và AssertJ. Gọi nó **sau** khi đã xác nhận event flow hoàn tất; nếu gọi quá sớm, queue bằng 0 có thể chỉ là event chưa được dispatch. Quan sát `active=0`/queue rỗng chứng minh pool đang yên **ở thời điểm đó**, không phải bảo đảm mọi task tương lai đều an toàn.
+This helper needs imports for `@Autowired`, `@Qualifier`, `Duration`, `ThreadPoolTaskExecutor`, `Awaitility.await`, and AssertJ. Call it **after** confirming the event flow completed; calling it too early might see a zero queue simply because the event has not been dispatched yet. Observing `active=0`/empty queue proves the pool is idle **at that moment**, not that all future tasks are safe.
 
-Nếu test tạo executor riêng, có thể kiểm tra `isTerminated()` **sau teardown**. Với bean Spring, giữ bean sống qua các test dùng chung context rồi để Spring destroy. Nếu nghi thread vẫn kẹt, lấy thread dump và đối chiếu tên `inventory-events-...`, stack trace, event ID thay vì chỉ tăng timeout.
+If a test creates its own executor, it can assert `isTerminated()` **after teardown**. For Spring beans, leave the bean alive across tests sharing the context and let Spring destroy it. If threads appear stuck, capture a thread dump and inspect thread names (`inventory-events-...`), stack traces, and event IDs instead of merely raising timeouts.
 
-## 6. Sai lầm: khởi động Testcontainer thủ công mà không dọn
+## 6. Mistake: Starting a Testcontainer Manually Without Cleanup
 
-Một cách viết thiếu vòng đời:
+A pattern lacking lifecycle management:
 
 ```java
 class LeakyDatabaseIT {
@@ -190,11 +190,11 @@ class LeakyDatabaseIT {
         database.start();
     }
 
-    // Thiếu teardown hoặc cơ chế sở hữu lâu dài rõ ràng.
+    // Missing teardown or clear long-lived ownership mechanism.
 }
 ```
 
-Nếu container chỉ phục vụ **một test class**, giao việc khởi động/dừng cho Testcontainers JUnit Jupiter extension. Ví dụ Spring Boot có hỗ trợ `@ServiceConnection`:
+If a container serves **a single test class**, delegate start/stop to the Testcontainers JUnit Jupiter extension. Example with Spring Boot's `@ServiceConnection` support:
 
 ```java
 package demo.store.inventory;
@@ -226,22 +226,22 @@ class InventoryDatabaseIT {
 }
 ```
 
-`@Testcontainers` đăng ký extension, còn `static @Container` cho phép container chạy một lần cho class và được extension dừng sau class. `@ServiceConnection` yêu cầu Spring Boot hỗ trợ service connection và dependency `spring-boot-testcontainers` cùng Testcontainers PostgreSQL/JUnit Jupiter. Cần cấu hình database migration/schema cho test ứng dụng; chỉ có một container chạy **không** chứng minh transaction/event đã đúng.
+`@Testcontainers` registers the extension, and `static @Container` starts the container once for the class and stops it after the class completes. `@ServiceConnection` requires Spring Boot service connection support and `spring-boot-testcontainers` alongside Testcontainers PostgreSQL/JUnit Jupiter dependencies. You still must configure database migrations/schema for application tests; merely having a running container does **not** prove transactions/events work.
 
-Không thêm `@AfterEach database.stop()`: phép thử khác trong cùng class sẽ bị mất database. Cũng không dựa vào `@AfterAll` để assert `isRunning() == false`, vì extension quản lý teardown ở một thời điểm riêng của vòng đời JUnit.
+Do not add `@AfterEach database.stop()`: other tests in the same class will lose the database. Nor should `@AfterAll` assert `isRunning() == false`, because the extension manages teardown at its own phase in the JUnit lifecycle.
 
-## 7. Bẫy quan trọng: context cache và container sống khác thời hạn
+## 7. Critical Trap: Mismatched Lifetimes Between Context Cache and Containers
 
-Spring Test thường **cache `ApplicationContext` giữa các test class** có cấu hình tương đương. Nếu class A dùng `static @Container` rồi Testcontainers extension dừng container khi A kết thúc, trong khi class B tái sử dụng cùng Spring context/datasource, B có thể kết nối tới một cổng của container đã tắt. Lỗi này dễ bị nhầm thành hồi quy của `@ApplicationModuleTest` hoặc database.
+Spring Test commonly **caches `ApplicationContext` instances across test classes** with equivalent configurations. If class A uses `static @Container` and the Testcontainers extension stops that container when A finishes, while class B reuses the same Spring context/datasource, B may attempt to connect to the port of an already-stopped container. This failure is easily mistaken for an `@ApplicationModuleTest` or database regression.
 
-Hai chính sách có thể chọn, theo nhu cầu thực tế:
+Two policies to choose from depending on actual needs:
 
-| Chính sách | Cách làm | Điều kiện cần giữ |
+| Policy | Approach | Required invariant |
 | --- | --- | --- |
-| Container theo class | `@Testcontainers` + `static @Container`; context chỉ dùng trong vòng đời class | Không để class sau tái dùng datasource trỏ container đã dừng |
-| Container dùng chung cho cả suite/JVM | Một nơi khởi tạo singleton, `start()` duy nhất, dùng chung cấu hình datasource | Không gắn singleton với `@Container` để extension stop sau từng class; dọn ở cuối vòng đời JVM/job |
+| Per-class container | `@Testcontainers` + `static @Container`; context only used within the class lifetime | Never let subsequent classes reuse a datasource pointing to the stopped container |
+| Shared container for suite/JVM | Single singleton initialization, single `start()`, shared datasource config | Never annotate the singleton with `@Container` so the extension does not stop it per class; clean up at JVM/job end |
 
-Ví dụ singleton đơn giản dành cho một **integration-test suite thống nhất**, sử dụng `@DynamicPropertySource` (thay cho `@ServiceConnection` trong cấu hình này):
+Simple singleton example for a **unified integration-test suite**, using `@DynamicPropertySource` (instead of `@ServiceConnection` in this configuration):
 
 ```java
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -265,13 +265,13 @@ abstract class SharedPostgresTest {
 }
 ```
 
-Những class test kế thừa `SharedPostgresTest` dùng cùng container. **Không** đặt `@Testcontainers`/`@Container` lên `POSTGRES` vì extension có thể dừng nó sau một class; container dạng singleton chủ động sống tới cuối JVM và phụ thuộc cơ chế cleanup của Testcontainers/Docker khi process kết thúc. Thiết kế này có lợi cho context cache nhưng cần cô lập dữ liệu bằng ID riêng và cleanup có kiểm soát, đặc biệt khi test chạy song song.
+Test classes extending `SharedPostgresTest` share the same container. **Do not** place `@Testcontainers`/`@Container` on `POSTGRES`, or the extension will stop it after one class; a singleton container intentionally lives until JVM exit and relies on Testcontainers/Docker cleanup when the process terminates. This design benefits context caching yet requires isolating data via unique IDs and controlled cleanup, especially under parallel execution.
 
-Chỉ dùng `@DirtiesContext` khi thật sự cần hủy context để tránh tái sử dụng datasource sai vòng đời; dùng tràn lan sẽ khiến suite chậm và che lỗi thiết kế lifecycle. Chốt một chính sách container cho nhóm test thay vì trộn hai cách trong cùng suite.
+Use `@DirtiesContext` only when discarding a context is truly necessary to avoid reusing a datasource across mismatched lifetimes; overusing it slows suites and masks lifecycle design flaws. Standardize on one container policy for a test group rather than mixing both styles within the same suite.
 
-## 8. Bài thực hành: event flow chạy xong, tài nguyên còn hợp lệ
+## 8. Hands-On Exercise: Event Flow Completes and Resources Remain Healthy
 
-Giả sử ứng dụng `demo.store` có hai module: `orders` phát `OrderSubmitted`, `inventory` xử lý và ghi vào bảng `reservations`. Mỗi kiểu `public` đặt ở file Java riêng; code rút gọn sau minh họa phần nghiệp vụ:
+Suppose the `demo.store` application has two modules: `orders` emits `OrderSubmitted`, and `inventory` handles it by writing to a `reservations` table. Each `public` type goes in its own Java file; the abbreviated code below illustrates the business flow:
 
 ```java
 // demo/store/orders/OrderSubmitted.java
@@ -337,14 +337,14 @@ public class ReservationListener {
 }
 ```
 
-Schema test được migration hoặc `schema.sql` tạo trước khi test chạy:
+The test schema is created via migrations or `schema.sql` before tests run:
 
 ```sql
 create table orders (id uuid primary key);
 create table reservations (order_id uuid primary key);
 ```
 
-Class JUnit tại `demo.store.inventory` có thể kết hợp container class-scoped ở mục 6 với kiểm tra flow và executor. Ví dụ này giả định cấu hình `InventoryAsyncConfiguration` ở mục 4 được Spring nạp và `taskExecutor` chính là executor của listener:
+The JUnit class in `demo.store.inventory` can combine the class-scoped container from Section 6 with flow and executor checks. This example assumes `InventoryAsyncConfiguration` from Section 4 is loaded by Spring and `taskExecutor` is the listener's executor:
 
 ```java
 @Test
@@ -362,44 +362,44 @@ void commitsReservationAndLeavesExecutorIdle() {
             assertThat(count).isEqualTo(1);
         });
 
-    assertExecutorEventuallyIdle(); // Kiểm tra ở mục 5.
+    assertExecutorEventuallyIdle(); // Checked in Section 5.
 }
 ```
 
-Inject `OrderService` và `JdbcTemplate` bằng `@Autowired` vào class `InventoryDatabaseIT`, cùng `executor` như mục 5; import `UUID`, `Duration`, AssertJ và Awaitility. Test **không** mang `@Transactional` ở method/class vì giao dịch test chưa commit có thể khiến listener sau commit không chạy. Ở đây không gọi `stop()` trên container hay `shutdown()` trên executor trong method: đó là trách nhiệm của extension và Spring context tương ứng.
+Inject `OrderService` and `JdbcTemplate` via `@Autowired` into `InventoryDatabaseIT`, along with `executor` as in Section 5; import `UUID`, `Duration`, AssertJ, and Awaitility. The test **must not** carry `@Transactional` on the method/class because an uncommitted test transaction prevents the after-commit listener from running. Neither `stop()` on the container nor `shutdown()` on the executor is called inside this method: those are the responsibilities of the extension and Spring context respectively.
 
-Luồng này xác minh **state đã commit** bằng truy vấn độc lập, rồi kiểm tra executor idle. Nếu cần chứng minh sự kiện thực sự được phát, thêm một test producer dùng `PublishedEvents` theo đúng module `orders`; nếu cần ràng buộc kiến trúc, giữ `ApplicationModules.verify()` ở mục 10. Không đánh đồng kiểm tra executor idle với kiểm tra chính xác kết quả nghiệp vụ.
+This flow verifies **committed state** with an independent query, then checks that the executor is idle. To prove the event itself was published, add a producer test using `PublishedEvents` in the `orders` module; to enforce architectural constraints, keep `ApplicationModules.verify()` in Section 10. Do not equate checking executor idleness with verifying business outcome accuracy.
 
-## 9. Chẩn đoán lỗi khó tái hiện trong CI
+## 9. Diagnosing Hard-to-Reproduce Failures in CI
 
-Khi test chỉ fail trên pipeline, thu đủ bằng chứng phân biệt **leak thực**, **lifecycle bị đóng sớm** và **tải nền hợp lệ**:
+When tests fail only in the pipeline, gather enough evidence to distinguish **true leaks**, **premature lifecycle closure**, and **legitimate background load**:
 
-| Hiện tượng | Thao tác kiểm chứng |
+| Phenomenon | Verification step |
 | --- | --- |
-| JVM không thoát sau khi JUnit pass | Lấy thread dump; tìm thread từ `Executors.new...`, kiểm tra `isShutdown()`/`isTerminated()` của executor test sở hữu |
-| Task event còn chạy khi test teardown | Gắn correlation ID vào log, đợi state/business completion rồi đợi active/queue về trạng thái yên |
-| Container còn chạy khi suite đã kết thúc | Kiểm tra owner của `start()`/`stop()`, có dùng extension hay singleton, trạng thái cleanup của Docker/Testcontainers |
-| `Connection refused` chỉ ở test class thứ hai | Kiểm tra Spring context cache và `static @Container` bị extension stop sau class thứ nhất |
-| Pool có thread idle sau khi test | Xác minh bean còn thuộc Spring context; không gọi đây là leak khi context đang cache |
-| Test song song đôi khi fail | Kiểm tra có test nào shutdown/stop resource mà lớp khác còn sử dụng hay không |
+| JVM fails to exit after JUnit passes | Take a thread dump; locate threads from `Executors.new...`, check `isShutdown()`/`isTerminated()` on test-owned executors |
+| Event task still running during test teardown | Attach correlation IDs to logs, await committed business state/completion, then await active/queue draining |
+| Container still running after the suite ends | Check who owns `start()`/`stop()`, whether an extension or singleton is used, and Docker/Testcontainers cleanup status |
+| `Connection refused` only in the second test class | Inspect Spring context cache and whether `static @Container` was stopped by the extension after the first class |
+| Pool retains idle threads after tests | Confirm the bean still belongs to a cached Spring context; do not call it a leak while the context is cached |
+| Parallel tests fail intermittently | Check whether any test shuts down/stops a resource another class is still using |
 
-Chạy thử **hai class liên tiếp rồi đảo thứ tự**, đồng thời chạy lặp suite trong cùng JVM nếu harness hỗ trợ. Với executor tự tạo, ghi lại số task còn chờ lúc shutdown; với container, ghi tên/ID, thời điểm start-stop và test class sở hữu. Chỉ tăng timeout sau khi biết điểm nghẽn, bởi việc đợi lâu hơn không sửa được lỗi quên dọn.
+Run **two classes back-to-back and then reverse their order**, and repeat the suite within the same JVM if the harness supports it. For test-created executors, log queued task counts at shutdown; for containers, log names/IDs, start–stop timestamps, and owning test classes. Increase timeouts only after identifying the bottleneck, since waiting longer never fixes forgotten cleanup.
 
-Tránh cleanup bằng cách tắt bừa các process Docker hoặc gọi `shutdownNow()` lên mọi pool được tìm thấy: hành động đó có thể phá job khác và che đi owner thực sự của resource.
+Avoid “fixing” cleanup by blindly killing Docker processes or calling `shutdownNow()` on every pool found: that can break other jobs and obscure the resource's true owner.
 
-## 10. Checklist sửa lỗi và quality gate
+## 10. Fix Checklist and Quality Gates
 
-Trước khi coi lỗi đã được giải quyết, kiểm tra theo thứ tự:
+Before considering the issue resolved, verify in order:
 
-- [ ] Mỗi `ExecutorService` được tạo có owner và teardown rõ ràng; `shutdown()` đi cùng `awaitTermination()` có giới hạn và phương án xử lý task kẹt.
-- [ ] Không gọi `shutdown()` trên `ThreadPoolTaskExecutor` do Spring quản lý trong `@AfterEach`; kiểm tra executor có đúng là pool xử lý event.
-- [ ] Listener `@ApplicationModuleListener` chạy trong cấu hình async/transaction phù hợp; test chờ **kết quả đã commit**, rồi mới đánh giá task còn tồn.
-- [ ] Container theo class dùng `@Testcontainers` + `@Container`, không gọi `stop()` từ từng method; container singleton không bị JUnit extension dừng giữa suite.
-- [ ] Vòng đời datasource/Spring context cache khớp với container; test nhiều class không trỏ tới container đã dừng.
-- [ ] Các test event dùng ID độc lập, cleanup dữ liệu đúng thời điểm, không phụ thuộc thứ tự hoặc mức độ song song.
-- [ ] Trong CI, lưu timeout, thread dump khi treo, event ID và log start/stop container để có thể truy vết lỗi lifecycle.
+- [ ] Every created `ExecutorService` has a clear owner and teardown; `shutdown()` is paired with bounded `awaitTermination()` and handling for stuck tasks.
+- [ ] Never call `shutdown()` on a Spring-managed `ThreadPoolTaskExecutor` inside `@AfterEach`; verify the observed executor is actually the one handling events.
+- [ ] `@ApplicationModuleListener` runs under matching async/transaction configuration; tests await **committed results** before checking remaining tasks.
+- [ ] Per-class containers use `@Testcontainers` + `@Container` without per-method `stop()`; singleton containers are not stopped mid-suite by the JUnit extension.
+- [ ] Datasource/Spring context cache lifetimes align with container lifetimes; multi-class runs never point to stopped containers.
+- [ ] Event tests use independent IDs and clean up data at the right time, independent of execution order or parallelism.
+- [ ] In CI, capture timeouts, thread dumps on hangs, event IDs, and container start/stop logs so lifecycle bugs are traceable.
 
-Giữ một quality gate kiến trúc riêng để cleanup không che các vi phạm module:
+Maintain a separate architecture quality gate so cleanup work never hides module violations:
 
 ```java
 package demo.store;
@@ -415,6 +415,6 @@ class ModuleBoundaryTest {
 }
 ```
 
-`StoreApplication` là lớp `@SpringBootApplication` tại package gốc `demo.store`. Test ranh giới này có thể chạy với JUnit mà không cần khởi động database/container. Trong CI, chạy nó cùng test phát event và test `@ApplicationModuleTest` kiểm tra trạng thái sau commit; thêm một job tích hợp nhiều class để phát hiện lỗi phối hợp **context cache – container lifecycle** nếu suite có chia sẻ tài nguyên.
+`StoreApplication` is the `@SpringBootApplication` class in root package `demo.store`. This boundary test can run under JUnit without starting a database or containers. In CI, run it alongside event-publication tests and `@ApplicationModuleTest` post-commit checks; add a multi-class integration job to catch **context cache – container lifecycle** mismatches whenever suites share resources.
 
-**Tiêu chí hoàn thành:** mọi executor/container đều có owner và thời điểm dọn hợp lý, test tự tạo worker chứng minh `isTerminated()`, listener hoàn tất trước khi quan sát idle, container chỉ dừng khi scope sở hữu kết thúc, và toàn bộ suite chạy lại không phụ thuộc thứ tự. Khi đó, phép kiểm thử Spring Modulith vừa bảo vệ đúng hành vi nghiệp vụ vừa không để tài nguyên của lượt trước làm hỏng lượt sau.
+**Completion criteria:** every executor/container has a sensible owner and cleanup point, test-owned workers prove `isTerminated()`, listeners finish before checking idleness, containers stop only when their owning scope finishes, and the entire suite passes repeat runs regardless of execution order. That way, Spring Modulith tests both protect business behavior and prevent leftover resources from breaking subsequent runs.

@@ -1,14 +1,14 @@
-# Khai báo id, name, description và tính ổn định của định danh
+# Declaring id, name, description, and identifier stability
 
-Trong Open Service Broker API (OSB API), catalog là hợp đồng để một platform khám phá các dịch vụ mà broker cung cấp. Mỗi service và mỗi plan trong catalog có ba trường cơ bản cần được thiết kế cẩn thận: `id` xác định đối tượng trong các request vòng đời, `name` là tên dễ đọc để người dùng nhận biết, còn `description` giải thích dịch vụ hoặc plan đó cung cấp điều gì.
+In the Open Service Broker API (OSB API), the catalog is the contract through which a platform discovers the services provided by a broker. Every service and plan in the catalog has three fundamental fields that must be carefully designed: `id` identifies the object in lifecycle requests, `name` is a human-readable name for recognition, and `description` explains what that service or plan provides.
 
-Với module `SPRING_CLOUD_SERVICE_BROKER`, catalog có thể công bố các dịch vụ như PostgreSQL, Redis hoặc message queue cùng những plan như `small`, `standard` và `high-availability`. Platform đọc catalog qua `GET /v2/catalog`, sau đó gửi `service_id` và `plan_id` trong các thao tác provision, update và deprovision. Vì thế, định danh được công bố hôm nay sẽ tiếp tục được sử dụng trong suốt vòng đời của instance, kể cả khi tên hiển thị hoặc mô tả được cải thiện ở lần phát hành sau.
+With the `SPRING_CLOUD_SERVICE_BROKER` module, the catalog can publish services such as PostgreSQL, Redis, or message queues along with plans like `small`, `standard`, and `high-availability`. The platform reads the catalog via `GET /v2/catalog`, then sends `service_id` and `plan_id` in provision, update, and deprovision operations. Therefore, an identifier published today will continue to be used throughout the instance's lifecycle, even if the display name or description is improved in a later release.
 
-## 1. Catalog mô tả service và plan
+## 1. The catalog describes services and plans
 
-Một service đại diện cho một loại dịch vụ mà broker có thể quản lý. Ví dụ, `managed-postgresql` là dịch vụ cơ sở dữ liệu PostgreSQL. Một plan là một lựa chọn cấu hình hoặc mức cung cấp thuộc service đó, ví dụ dung lượng nhỏ, cấu hình tiêu chuẩn hoặc cấu hình sẵn sàng cao.
+A service represents a type of service that the broker can manage. For example, `managed-postgresql` is a PostgreSQL database service. A plan is a configuration option or provisioning tier belonging to that service, such as small capacity, standard configuration, or high-availability configuration.
 
-Một phần phản hồi catalog có thể trông như sau:
+Part of a catalog response might look like this:
 
 ```json
 {
@@ -16,20 +16,20 @@ Một phần phản hồi catalog có thể trông như sau:
     {
       "id": "8f3d2d6a-2f15-4f57-9d71-6d12e90c1001",
       "name": "managed-postgresql",
-      "description": "Cơ sở dữ liệu PostgreSQL được quản lý cho ứng dụng",
+      "description": "Managed PostgreSQL database for applications",
       "bindable": true,
       "plan_updateable": true,
       "plans": [
         {
           "id": "c7c4b4c1-0f1a-4c5d-8e6b-4a91c5f20001",
           "name": "small",
-          "description": "Một database với giới hạn CPU, RAM và dung lượng cơ bản",
+          "description": "Single database with basic CPU, RAM, and storage limits",
           "free": false
         },
         {
           "id": "c7c4b4c1-0f1a-4c5d-8e6b-4a91c5f20002",
           "name": "high-availability",
-          "description": "Database có replica và cơ chế chuyển đổi dự phòng",
+          "description": "Database with replicas and failover mechanism",
           "free": false
         }
       ]
@@ -38,20 +38,20 @@ Một phần phản hồi catalog có thể trông như sau:
 }
 ```
 
-Các UUID trong ví dụ là định danh minh họa. Trong hệ thống thật, broker phải cấp định danh ổn định cho từng service và plan, lưu chúng trong mã nguồn hoặc kho cấu hình có quản lý phiên bản, và giữ nguyên chúng qua các lần triển khai. Không tạo UUID mới mỗi lần ứng dụng khởi động.
+The UUIDs in the example are illustrative identifiers. In a real system, the broker must assign stable identifiers to each service and plan, store them in source code or version-controlled configuration repositories, and keep them unchanged across deployments. Do not generate new UUIDs every time the application starts.
 
-Catalog còn có thể chứa các trường như `tags`, `metadata`, `requires`, `schemas`, `dashboard_client` hoặc thông tin bảo trì tùy phiên bản OSB API và khả năng broker. Những trường mở rộng này bổ sung mô tả hoặc tính năng; chúng không thay thế vai trò của `id`, `name` và `description`.
+The catalog may also contain fields such as `tags`, `metadata`, `requires`, `schemas`, `dashboard_client`, or maintenance information depending on the OSB API version and broker capabilities. These extension fields add descriptions or features; they do not replace the role of `id`, `name`, and `description`.
 
-## 2. Trường id: định danh máy đọc và tham chiếu vòng đời
+## 2. The id field: machine-readable identifier and lifecycle reference
 
-`id` là khóa định danh mà platform dùng để tham chiếu service hoặc plan. Đây là trường quan trọng nhất về tính ổn định vì platform gửi các giá trị đó trở lại broker khi thực hiện thao tác vòng đời.
+`id` is the identifier key the platform uses to reference a service or plan. This is the most critical field regarding stability because the platform sends those values back to the broker when performing lifecycle operations.
 
-- `service.id` xác định service trong catalog của broker. Giá trị phải duy nhất trong phạm vi catalog và không thay đổi khi đổi tên hiển thị hoặc mô tả.
-- `plan.id` xác định plan thuộc một service. Giá trị phải duy nhất trong phạm vi các plan của service đó và không thay đổi khi điều chỉnh câu chữ, giá hiển thị hoặc metadata.
-- ID phải được coi là opaque identifier: platform lưu và gửi lại đúng giá trị, không nên phân tích cấu trúc nội bộ của ID để suy ra loại tài nguyên hay tên plan.
-- Dùng UUID hoặc một mã định danh ổn định khác được quản lý tập trung. Tránh dùng số thứ tự theo vị trí trong danh sách, timestamp, giá trị ngẫu nhiên khi khởi động hoặc chuỗi có thể tự thay đổi khi refactor.
+- `service.id` identifies a service within the broker's catalog. Its value must be unique across the catalog and must not change when display names or descriptions are updated.
+- `plan.id` identifies a plan belonging to a service. Its value must be unique among the plans of that service and must not change when wording, displayed pricing, or metadata are adjusted.
+- An ID must be treated as an opaque identifier: the platform stores and sends back the exact value and should not parse the internal structure of the ID to infer resource types or plan names.
+- Use a UUID or another stable identifier managed centrally. Avoid using list index positions, timestamps, random values generated at startup, or strings that might change automatically during refactoring.
 
-Ví dụ, khi platform provision một PostgreSQL instance, request có thể chứa:
+For example, when the platform provisions a PostgreSQL instance, the request may contain:
 
 ```http
 PUT /v2/service_instances/instance-123?accepts_incomplete=true HTTP/1.1
@@ -66,74 +66,74 @@ Content-Type: application/json
 }
 ```
 
-Broker tra cứu hai ID để xác định đúng định nghĩa service và plan, rồi chọn cấu hình provisioner tương ứng. Broker cũng cần lưu lại các ID này cùng service instance. Khi platform gọi update hoặc deprovision nhiều ngày hay nhiều tháng sau, broker vẫn phải hiểu được các ID đã dùng lúc instance được tạo.
+The broker looks up both IDs to locate the right service and plan definitions, then selects the corresponding provisioner configuration. The broker also needs to persist these IDs alongside the service instance. When the platform calls update or deprovision days or months later, the broker must still recognize the IDs used when the instance was created.
 
-### Vì sao không dùng name làm id?
+### Why not use name as id?
 
-Tên thường phục vụ giao diện và có thể cần chỉnh sửa để rõ nghĩa hơn. Nếu `id` được tạo trực tiếp từ `name`, đổi tên `managed-postgres` thành `managed-postgresql` có thể làm platform gửi một ID mới trong khi các instance cũ vẫn lưu ID cũ. Hậu quả là broker không tìm được định nghĩa cần thiết để update hoặc xóa tài nguyên đã tồn tại.
+Names primarily serve the user interface and may need editing for clarity. If `id` is derived directly from `name`, renaming `managed-postgres` to `managed-postgresql` can cause the platform to send a new ID while old instances still store the old ID. Consequently, the broker cannot find the definition needed to update or delete existing resources.
 
-Hãy tách hai mục đích: `id` là định danh ổn định cho máy và `name` là tên dễ đọc cho con người. Hai giá trị có thể liên quan về mặt quy ước, nhưng không nên phụ thuộc vào nhau về mặt vòng đời.
+Separate the two purposes: `id` is a stable machine identifier and `name` is a human-readable name. The two values may follow related conventions, but they must not depend on each other in their lifecycles.
 
-## 3. Trường name: tên hiển thị có quy tắc duy nhất
+## 3. The name field: display name with uniqueness rules
 
-`name` là tên ngắn, dễ đọc để platform hiển thị trong marketplace, CLI hoặc giao diện quản trị. Nó giúp người dùng chọn đúng dịch vụ và plan, vì vậy cần rõ nghĩa, nhất quán và không gây nhầm lẫn.
+`name` is a short, readable name for the platform to display in the marketplace, CLI, or management UI. It helps users select the right service and plan, so it must be clear, consistent, and unambiguous.
 
-Đối với service, chọn tên mô tả loại dịch vụ, ví dụ:
+For a service, choose a name describing the type of service, for example:
 
 - `managed-postgresql`
 - `managed-redis`
 - `object-storage`
 
-Đối với plan, chọn tên diễn tả cấp dịch vụ hoặc cấu hình, ví dụ:
+For a plan, choose a name expressing the service tier or configuration, for example:
 
 - `small`
 - `standard`
 - `high-availability`
 
-Tên service cần duy nhất trong catalog; tên plan cần phân biệt được trong phạm vi service chứa nó. Không đặt hai service cùng tên chỉ vì chúng được triển khai trên hai nhà cung cấp hạ tầng khác nhau. Nếu cần phân biệt nhà cung cấp hoặc biến thể sản phẩm, hãy đưa thông tin đó vào tên hiển thị theo một quy ước nhất quán.
+Service names must be unique within the catalog; plan names must be distinguishable within their parent service. Do not give two services the same name just because they are deployed on two different infrastructure providers. If you need to distinguish providers or product variants, include that information in the name using a consistent convention.
 
-Tên không nên chứa thông tin bí mật, hostname nội bộ, credential, tenant ID hoặc dữ liệu thay đổi theo từng instance. `name` của service/plan mô tả sản phẩm trong catalog, không phải tên database được tạo cho một khách hàng cụ thể.
+Names should not contain secrets, internal hostnames, credentials, tenant IDs, or per-instance dynamic data. The `name` of a service or plan describes the catalog offering, not the database name created for a specific customer.
 
-Khi cần đổi tên, hãy xem đó là thay đổi giao diện catalog cần phối hợp với platform, tài liệu và người dùng. Nếu hợp đồng hoặc platform yêu cầu tên duy nhất và ổn định trong catalog, phải kiểm tra ràng buộc đó trước khi phát hành. Dù tên hiển thị có thay đổi theo chính sách tương thích, `id` vẫn phải giữ nguyên để các instance hiện hữu tiếp tục được nhận diện.
+When renaming is necessary, treat it as a catalog interface change that requires coordination with the platform, documentation, and users. If the contract or platform requires unique and stable names in the catalog, verify that constraint before release. Even if the display name changes under a compatibility plan, `id` must remain unchanged so existing instances continue to be recognized.
 
-## 4. Trường description: mô tả đúng khả năng và giới hạn
+## 4. The description field: accurately describing capabilities and limits
 
-`description` là văn bản giải thích ý nghĩa của service hoặc plan. Nó thường được hiển thị trên marketplace để người dùng hiểu mình đang chọn gì. Một mô tả tốt nên trả lời được:
+`description` is the text explaining the meaning of a service or plan. It is usually displayed in the marketplace so users understand what they are choosing. A good description should answer:
 
-- Dịch vụ cung cấp loại tài nguyên nào?
-- Plan này phù hợp với nhu cầu hoặc tải công việc nào?
-- Có giới hạn hoặc đặc tính quan trọng nào người dùng cần biết trước khi tạo instance?
-- Những khả năng nào được hỗ trợ, chẳng hạn backup, replica, dung lượng hoặc mức sẵn sàng?
+- What type of resource does the service provide?
+- Which needs or workloads is this plan suitable for?
+- Are there any important limits or characteristics users need to know before creating an instance?
+- Which capabilities are supported, such as backups, replicas, storage capacity, or availability level?
 
-Ví dụ mô tả chưa tốt: `Database tốt, nhanh và ổn định.` Câu này không cho biết loại database, phạm vi plan hoặc giới hạn.
+Example of a poor description: `Good, fast, and stable database.` This sentence does not specify the database type, plan scope, or limits.
 
-Ví dụ rõ hơn: `Một PostgreSQL instance dùng cho môi trường phát triển và ứng dụng có tải nhỏ; dung lượng mặc định 20 GB, không có replica dự phòng.` Mô tả này giúp người dùng hiểu được đối tượng và đặc điểm chính của plan.
+Clearer example: `A PostgreSQL instance for development environments and low-traffic applications; 20 GB default storage, no standby replicas.` This description helps users understand the intended audience and key characteristics of the plan.
 
-Mô tả cần phản ánh năng lực mà broker thực sự thực hiện. Nếu plan `high-availability` chưa có replica hoặc cơ chế failover, không nên mô tả rằng plan đã bảo đảm sẵn sàng cao. Tránh cam kết SLA, thời gian phục hồi hoặc tính năng bảo mật nếu backend và quy trình vận hành chưa đáp ứng.
+Descriptions must reflect the capabilities the broker actually implements. If the `high-availability` plan does not yet have replicas or a failover mechanism, do not describe it as guaranteeing high availability. Avoid promising SLAs, recovery times, or security features if the backend and operational processes do not support them yet.
 
-`description` có thể được cải thiện theo thời gian mà không làm thay đổi định danh của service hoặc plan. Tuy nhiên, khi sửa nội dung, cần giữ cho mô tả khớp với cấu hình provisioner và hành vi thật của các instance mới được tạo.
+`description` can be improved over time without changing the service or plan identifier. However, when editing the content, keep the description aligned with the provisioner configuration and the actual behavior of newly created instances.
 
-## 5. Phân biệt id, name và description
+## 5. Distinguishing id, name, and description
 
-| Trường | Mục đích | Đặc tính cần giữ | Ví dụ |
+| Field | Purpose | Properties to preserve | Example |
 |---|---|---|---|
-| `id` | Tham chiếu máy đọc trong request OSB API và dữ liệu vòng đời | Duy nhất trong phạm vi quy định, ổn định, không tái sử dụng cho đối tượng khác | `8f3d2d6a-...1001` |
-| `name` | Tên nhận biết trong giao diện và tài liệu | Dễ đọc, có quy tắc duy nhất, thay đổi cần phối hợp | `managed-postgresql` |
-| `description` | Giải thích khả năng và giới hạn | Chính xác, hữu ích, được cập nhật khi sản phẩm thay đổi | `PostgreSQL được quản lý cho ứng dụng...` |
+| `id` | Machine-readable reference in OSB API requests and lifecycle data | Unique within its defined scope, stable, never reused for another object | `8f3d2d6a-...1001` |
+| `name` | Recognizable name in UI and documentation | Readable, follows uniqueness rules, changes require coordination | `managed-postgresql` |
+| `description` | Explains capabilities and limits | Accurate, helpful, updated when the product changes | `Managed PostgreSQL for applications...` |
 
-Một cách ghi nhớ hữu ích là: platform dựa vào `id` để tìm đúng đối tượng, người dùng dựa vào `name` để nhận biết đối tượng, còn `description` giúp người dùng hiểu đối tượng đó cung cấp điều gì.
+A useful rule of thumb: the platform relies on `id` to locate the exact object, users rely on `name` to recognize the object, and `description` helps users understand what that object delivers.
 
-## 6. Định danh plan cũng phải ổn định
+## 6. Plan identifiers must also be stable
 
-Plan không chỉ là nhãn `small` hay `large`. Nó thường ánh xạ tới một tập cấu hình thực tế như CPU, RAM, dung lượng, số replica, chính sách backup, giới hạn kết nối, vùng triển khai hoặc mức tính phí. Vì vậy, `plan.id` là khóa để broker xác định đúng chính sách provision và diễn giải các instance đã được tạo trước đó.
+A plan is more than just a label like `small` or `large`. It typically maps to a set of concrete configurations such as CPU, RAM, storage, replica count, backup policy, connection limits, deployment region, or billing tier. Therefore, `plan.id` is the key for the broker to identify the right provisioning policy and interpret previously created instances.
 
-Ví dụ hai plan có thể có tên và ID riêng:
+Example of two plans with distinct names and IDs:
 
 ```json
 {
   "id": "c7c4b4c1-0f1a-4c5d-8e6b-4a91c5f20001",
   "name": "small",
-  "description": "20 GB storage, cấu hình tài nguyên cơ bản",
+  "description": "20 GB storage, basic resource configuration",
   "free": false
 }
 ```
@@ -142,20 +142,20 @@ Ví dụ hai plan có thể có tên và ID riêng:
 {
   "id": "c7c4b4c1-0f1a-4c5d-8e6b-4a91c5f20002",
   "name": "high-availability",
-  "description": "Database có replica và chuyển đổi dự phòng",
+  "description": "Database with replicas and failover",
   "free": false
 }
 ```
 
-Broker nên có bảng ánh xạ rõ ràng từ `plan.id` sang cấu hình provisioner. Không suy luận cấu hình chỉ bằng cách so sánh một phần chuỗi tên, ví dụ `if (planName.contains("ha"))`. Cách ánh xạ tường minh giúp thay đổi tên hiển thị mà không vô tình thay đổi tài nguyên được tạo.
+The broker should maintain an explicit mapping table from `plan.id` to provisioner configuration. Do not infer configuration merely by comparing substrings of the name, such as `if (planName.contains("ha"))`. Explicit mapping lets you change display names without accidentally altering the resources created.
 
-Nếu plan cho phép cập nhật, trường `plan_updateable` ở service cho platform biết khả năng đổi plan. Dù có hỗ trợ update, broker vẫn phải kiểm tra chuyển đổi cụ thể có hợp lệ hay không: chuyển từ `small` sang `high-availability` có thể cần tạo replica và đồng bộ dữ liệu; chuyển ngược lại có thể không an toàn hoặc không được hỗ trợ. `plan.id` cũ và mới cần được lưu để operation update có thể xử lý đúng.
+If plans can be updated, the `plan_updateable` field on the service informs the platform of the ability to change plans. Even when updates are supported, the broker must still validate whether a specific transition is valid: switching from `small` to `high-availability` may require creating replicas and synchronizing data; switching in reverse may be unsafe or unsupported. Both old and new `plan.id` values must be stored so the update operation can process them properly.
 
-## 7. Quản lý ID ổn định trong mã nguồn Spring Cloud
+## 7. Managing stable IDs in Spring Cloud source code
 
-Trong ứng dụng Spring Cloud Service Broker, catalog thường được cung cấp thông qua thành phần catalog của Spring Cloud Open Service Broker. Dù dùng cách khai báo bean, cấu hình hay adapter riêng theo phiên bản thư viện, nguyên tắc vẫn giống nhau: tập ID là dữ liệu hợp đồng, phải được quản lý tập trung và không phát sinh ngẫu nhiên khi request tới.
+In a Spring Cloud Service Broker application, the catalog is typically supplied through the catalog component of Spring Cloud Open Service Broker. Regardless of whether you use bean declarations, configuration properties, or a custom adapter for your library version, the principle remains the same: the set of IDs is contract data, must be managed centrally, and must not be generated randomly per request.
 
-Có thể gom ID vào một lớp hằng số của ứng dụng:
+You can group IDs into an application constants class:
 
 ```java
 package com.example.broker.catalog;
@@ -174,7 +174,7 @@ public final class CatalogIds {
 }
 ```
 
-Các hằng số này được dùng khi xây dựng catalog và khi ánh xạ request tới nghiệp vụ:
+These constants are used when building the catalog and when mapping requests to business logic:
 
 ```java
 switch (request.getPlanId()) {
@@ -184,75 +184,75 @@ switch (request.getPlanId()) {
 }
 ```
 
-Đoạn switch là minh họa cho việc ánh xạ ID sang nghiệp vụ; kiểu request, cách xử lý reactive và loại exception cụ thể cần theo phiên bản Spring Cloud Open Service Broker mà dự án sử dụng. Điểm quan trọng là so sánh bằng ID đã công bố, không dùng `name` hoặc vị trí phần tử trong danh sách.
+This switch snippet illustrates mapping IDs to business logic; exact request types, reactive handling, and exception classes must follow the Spring Cloud Open Service Broker version used in your project. The crucial point is matching by the published ID, not by `name` or list element position.
 
-Nếu catalog được nạp từ cấu hình ngoài, hãy kiểm tra tính duy nhất của ID và name lúc khởi động. Với catalog tĩnh, có thể kiểm tra trong unit test hoặc test của `CatalogService`. Không để một thay đổi cấu hình vô tình gán cùng một ID cho hai plan khác nhau.
+If the catalog is loaded from external configuration, validate ID and name uniqueness at startup. For static catalogs, you can validate them in unit tests or `CatalogService` tests. Never let a configuration change accidentally assign the same ID to two different plans.
 
-## 8. ID phải tồn tại xuyên suốt vòng đời instance
+## 8. IDs must persist across the entire instance lifecycle
 
-Platform không chỉ đọc ID ở bước catalog. Nó gửi ID đó trở lại broker ở nhiều thời điểm:
+The platform does not read IDs only at the catalog step. It sends those IDs back to the broker at multiple points:
 
 ```text
 GET /v2/catalog
-    -> platform nhận service.id và plan.id
+    -> platform receives service.id and plan.id
 
 PUT /v2/service_instances/{instance_id}
     -> request.service_id, request.plan_id
 
 PATCH /v2/service_instances/{instance_id}
-    -> request.service_id, request.plan_id và plan mới (nếu có)
+    -> request.service_id, request.plan_id and new plan (if any)
 
 GET /v2/service_instances/{instance_id}/last_operation
-    -> broker tra trạng thái theo instance và operation đã lưu
+    -> broker checks status by stored instance and operation
 
 DELETE /v2/service_instances/{instance_id}
-    -> query chứa service_id và plan_id của instance cần thu hồi
+    -> query contains service_id and plan_id of the instance to deprovision
 ```
 
-Ví dụ một instance được provision khi plan có ID `...0001`. Vài tháng sau, broker phát hành phiên bản mới và plan `small` được đổi tên thành `starter`. Platform vẫn có thể gửi ID `...0001` khi deprovision instance cũ. Nếu broker đã thay ID thành `...0003` và xóa ánh xạ cũ, nó có thể không xác định được cách thu hồi database đã tạo trước đó.
+For example, suppose an instance is provisioned when the plan has ID `...0001`. Months later, the broker releases a new version and renames the `small` plan to `starter`. The platform can still send ID `...0001` when deprovisioning the old instance. If the broker changed the ID to `...0003` and deleted the old mapping, it might fail to determine how to tear down the previously created database.
 
-Vì vậy, bản ghi service instance nên lưu ít nhất:
+Therefore, a service instance record should store at least:
 
-- `service_instance_id` do platform cấp;
-- `service_id` và `plan_id` tại thời điểm provision;
-- trạng thái vòng đời và mã operation gần nhất;
-- external resource ID do provider trả về;
-- cấu hình hoặc phiên bản cấu hình đã dùng khi tạo tài nguyên;
-- thời điểm tạo và cập nhật.
+- `service_instance_id` assigned by the platform;
+- `service_id` and `plan_id` at the time of provisioning;
+- lifecycle state and the latest operation identifier;
+- external resource ID returned by the provider;
+- the configuration or configuration version used when creating the resource;
+- creation and update timestamps.
 
-Khi update plan thành công, broker lưu plan đích theo quy tắc nghiệp vụ và giữ đủ thông tin cần thiết để rollback, reconcile hoặc deprovision. Khi xử lý deprovision, phải dựa vào bản ghi instance và định danh tài nguyên ngoài đã lưu, không chỉ dựa vào catalog hiện tại.
+When a plan update succeeds, the broker saves the target plan according to business rules and retains sufficient information for rollback, reconciliation, or deprovisioning. When handling deprovisioning, rely on the persisted instance record and external resource identifier, not solely on the current catalog.
 
-## 9. Chiến lược thay đổi catalog mà không phá vỡ instance cũ
+## 9. Strategies for evolving the catalog without breaking old instances
 
-Catalog là hợp đồng được platform đọc và có thể cache. Mọi thay đổi ID cần được xem là thay đổi tương thích nghiêm trọng.
+The catalog is a contract read and potentially cached by the platform. Any ID change must be treated as a breaking compatibility change.
 
-| Thay đổi | Ảnh hưởng | Hướng xử lý |
+| Change | Impact | Handling approach |
 |---|---|---|
-| Sửa `description` | Chủ yếu ảnh hưởng nội dung hiển thị | Có thể cập nhật khi mô tả vẫn đúng với hành vi thực tế. |
-| Sửa `name` | Ảnh hưởng giao diện, script hoặc tài liệu tham chiếu theo tên | Phối hợp migration và giữ nguyên ID. |
-| Đổi `service.id` | Platform không còn nhận diện service cũ theo ID đã lưu | Không đổi ID của service đã công bố; nếu là sản phẩm khác, tạo service mới có ID mới. |
-| Đổi `plan.id` | Instance hiện hữu vẫn tham chiếu plan cũ | Giữ ID cũ để quản lý instance; thêm plan mới với ID mới khi cần thay đổi sản phẩm. |
-| Xóa plan khỏi catalog | Người dùng có thể không tạo instance mới bằng plan đó | Có kế hoạch ngừng cung cấp; vẫn duy trì khả năng quản lý instance cũ. |
-| Xóa service khỏi catalog | Platform không còn thấy dịch vụ cho lựa chọn mới | Chỉ thực hiện sau khi xử lý các instance hiện hữu và bảo đảm broker vẫn xử lý được thao tác vòng đời cần thiết. |
+| Editing `description` | Primarily affects displayed content | Can be updated as long as the description remains accurate to actual behavior. |
+| Editing `name` | Affects UI, scripts, or documentation referencing by name | Coordinate migration and keep the ID unchanged. |
+| Changing `service.id` | The platform no longer recognizes the old service by stored ID | Do not change the ID of a published service; if it is a different product, create a new service with a new ID. |
+| Changing `plan.id` | Existing instances still reference the old plan | Keep the old ID for instance management; add a new plan with a new ID when product changes are needed. |
+| Removing a plan from the catalog | Users can no longer create new instances with that plan | Have a deprecation plan; maintain the ability to manage existing instances. |
+| Removing a service from the catalog | The platform no longer sees the service for new selections | Perform only after handling existing instances and ensuring the broker can still process necessary lifecycle operations. |
 
-Một quy trình ngừng cung cấp plan nên có các bước: đánh dấu plan không còn được khuyến nghị trong tài liệu hoặc metadata, dừng tạo instance mới theo chính sách platform, thông báo thời hạn chuyển đổi, hỗ trợ migrate các instance còn hoạt động, sau đó mới cân nhắc loại bỏ khỏi danh mục. Không tái sử dụng ID cũ cho một plan có ý nghĩa khác.
+A plan deprecation workflow should include these steps: mark the plan as discouraged in documentation or metadata, stop new instance creation according to platform policy, announce a transition deadline, assist with migrating active instances, and only then consider removing it from the catalog. Never reuse an old ID for a plan with a different meaning.
 
-Nếu một sản phẩm mới có semantics khác đáng kể, hãy tạo service hoặc plan mới với ID mới. Ví dụ, `postgres-small` dùng một node đơn và `postgres-small-ha` có replica là hai cấu hình có hành vi vận hành khác nhau; việc thay đổi nội dung plan cũ để âm thầm thêm replica có thể làm thay đổi kỳ vọng, chi phí và đặc tính tài nguyên của khách hàng hiện hữu.
+If a new offering has significantly different semantics, create a new service or plan with a new ID. For example, `postgres-small` using a single node and `postgres-small-ha` with replicas are two configurations with different operational behaviors; silently altering the old plan's contents to add replicas can change expectations, costs, and resource characteristics for existing customers.
 
-## 10. Kiểm tra catalog trước khi công bố
+## 10. Verifying the catalog before publishing
 
-Trước khi đưa catalog vào môi trường dùng chung, broker cần xác minh:
+Before releasing a catalog to a shared environment, the broker should verify:
 
-1. Mọi service có `id`, `name`, `description` hợp lệ và không trùng định danh trong catalog.
-2. Mỗi plan có `id`, `name`, `description` và ID không trùng với plan khác trong cùng service.
-3. ID được khai báo tĩnh hoặc quản lý bằng nguồn dữ liệu bền vững, không đổi giữa các lần khởi động.
-4. Name đủ rõ nghĩa, đúng quy ước và không gây nhầm lẫn giữa các service/plan.
-5. Description phản ánh đúng tính năng, giới hạn và điều kiện của provisioner.
-6. Mỗi `plan.id` được ánh xạ tới đúng cấu hình nghiệp vụ; request với ID không hỗ trợ được xử lý như lỗi hợp đồng phù hợp.
-7. Các ID cũ vẫn được nhận diện để update, last operation và deprovision instance đã tạo trước đó.
-8. Catalog trả về ổn định giữa các lần gọi nếu không có thay đổi cấu hình được phát hành.
+1. Every service has valid `id`, `name`, `description` and no duplicate identifiers in the catalog.
+2. Every plan has `id`, `name`, `description` and an ID that does not collide with other plans in the same service.
+3. IDs are statically declared or managed by a durable data source, remaining unchanged across restarts.
+4. Names are clear, follow conventions, and do not cause confusion between services/plans.
+5. Descriptions accurately reflect the features, limits, and conditions of the provisioner.
+6. Every `plan.id` maps to the proper business configuration; requests with unsupported IDs are handled as appropriate contract errors.
+7. Old IDs remain recognized for update, last operation, and deprovision of previously created instances.
+8. The returned catalog remains stable across calls if no configuration changes have been released.
 
-Một kiểm thử đơn giản có thể xác minh tập ID và name không bị trùng:
+A simple test can verify that the set of IDs and names has no duplicates:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -283,34 +283,34 @@ class CatalogIdentityTest {
 }
 ```
 
-Đây là ví dụ kiểm tra mô hình đơn giản; trong dự án thực tế nên lấy danh sách service và plan từ chính đối tượng catalog mà broker trả về để kiểm tra hợp đồng thực tế, đồng thời kiểm tra uniqueness của plan trong từng service.
+This is a simple model verification example; in a real project, retrieve the service and plan lists directly from the actual catalog object returned by the broker to test the real contract, while also verifying plan uniqueness within each service.
 
-## 11. Những lỗi thiết kế thường gặp
+## 11. Common design mistakes
 
-- **Sinh ID ngẫu nhiên khi khởi động:** catalog thay đổi sau mỗi lần restart, platform có thể không nhận diện được service/plan đã dùng trước đó. Hãy dùng ID ổn định.
-- **Dùng name làm khóa database:** đổi tên hiển thị khiến truy vấn instance hoặc ánh xạ provisioner bị đứt. Hãy lưu ID và name riêng.
-- **Dùng vị trí trong danh sách làm định danh:** sắp xếp lại catalog làm ID thay đổi. Mỗi đối tượng cần ID riêng.
-- **Tái sử dụng ID đã ngừng:** platform hoặc bản ghi cũ có thể tham chiếu ID đó nhưng giờ nó mang nghĩa khác. Không tái sử dụng ID.
-- **Mô tả vượt quá năng lực thật:** người dùng chọn plan dựa trên cam kết sai. Mô tả phải được đối chiếu với cấu hình và SLA thực tế.
-- **Xóa plan ngay khi không muốn bán nữa:** instance cũ có thể vẫn cần update hoặc deprovision. Cần kế hoạch tương thích cho vòng đời cũ.
-- **Chỉ kiểm tra catalog bằng mắt:** ID trùng hoặc thay đổi vô tình có thể lọt qua. Hãy tự động hóa kiểm tra uniqueness và tính ổn định trong test.
+- **Generating random IDs at startup:** the catalog changes after every restart, and the platform may fail to recognize previously used services/plans. Use stable IDs.
+- **Using name as the database key:** renaming the display name breaks instance queries or provisioner mappings. Store ID and name separately.
+- **Using list position as an identifier:** reordering the catalog shifts IDs. Every object needs its own ID.
+- **Reusing retired IDs:** the platform or old records may reference that ID, which now carries a different meaning. Never reuse IDs.
+- **Overpromising in descriptions:** users select plans based on false commitments. Descriptions must be cross-checked against actual configurations and SLAs.
+- **Deleting a plan as soon as you stop selling it:** old instances may still need updates or deprovisioning. A compatibility plan is needed for existing lifecycles.
+- **Inspecting the catalog only by eye:** duplicate IDs or accidental changes can slip through. Automate uniqueness and stability checks in tests.
 
-## 12. Ví dụ thay đổi catalog an toàn
+## 12. Example of a safe catalog change
 
-Giả sử phiên bản đầu của broker công bố service `managed-postgresql` với plan `small`. Sau một thời gian, nhóm phát triển muốn đổi tên plan thành `starter` và bổ sung plan `standard`.
+Suppose the initial version of the broker publishes the `managed-postgresql` service with the `small` plan. After some time, the development team wants to rename the plan to `starter` and add a `standard` plan.
 
-| Phiên bản | Service ID | Plan ID | Plan name | Ý nghĩa |
+| Version | Service ID | Plan ID | Plan name | Meaning |
 |---|---|---|---|---|
-| v1 | `...1001` | `...0001` | `small` | 20 GB, cấu hình cơ bản |
-| v2 | `...1001` | `...0001` | `starter` | Vẫn là cấu hình cũ, tên hiển thị được cập nhật theo kế hoạch tương thích |
-| v2 | `...1001` | `...0003` | `standard` | Plan mới, cấu hình tài nguyên cao hơn |
+| v1 | `...1001` | `...0001` | `small` | 20 GB, basic configuration |
+| v2 | `...1001` | `...0001` | `starter` | Still the old configuration; display name updated per compatibility plan |
+| v2 | `...1001` | `...0003` | `standard` | New plan, higher resource configuration |
 
-Service ID và plan ID của cấu hình cũ vẫn được giữ nguyên. Plan mới có ID mới. Nếu chính sách platform hoặc quy trình vận hành không cho phép đổi tên plan đã công bố, có thể tiếp tục giữ tên `small` và chỉ thêm plan `standard`; điều cần tránh trong mọi trường hợp là thay ID của plan cũ hoặc dùng ID cũ cho cấu hình khác.
+The service ID and plan ID of the old configuration remain unchanged. The new plan gets a new ID. If platform policies or operational processes do not allow renaming an already published plan, you can keep the name `small` and simply add the `standard` plan; what must be avoided in all cases is changing the old plan's ID or reusing the old ID for a different configuration.
 
-Khi nhận request cho instance được tạo từ v1, broker vẫn tìm được service và plan theo ID cũ, rồi sử dụng metadata instance để thực hiện update hoặc deprovision. Request tạo instance mới có thể chọn plan `standard` theo catalog v2. Đây là lý do ID phải được quản lý như một phần của hợp đồng dài hạn.
+When receiving a request for an instance created in v1, the broker still finds the service and plan by the old ID, and uses instance metadata to perform update or deprovision. New instance creation requests can select the `standard` plan from the v2 catalog. This is why IDs must be managed as part of a long-term contract.
 
-## 13. Nguyên tắc cần ghi nhớ
+## 13. Key principles to remember
 
-Catalog tốt giúp platform và broker hiểu cùng một tập định danh trong suốt vòng đời dịch vụ. Hãy cấp ID duy nhất và ổn định cho service/plan, dùng name dễ đọc để hiển thị, dùng description chính xác để mô tả khả năng và giới hạn. Quản lý các ID như dữ liệu hợp đồng có phiên bản, kiểm tra uniqueness tự động, giữ ánh xạ cho instance hiện hữu và chỉ ngừng cung cấp plan theo một quy trình có kiểm soát.
+A good catalog ensures the platform and broker share the same set of identifiers throughout the service lifecycle. Assign unique and stable IDs to services and plans, use readable names for display, and use accurate descriptions to explain capabilities and limits. Manage IDs as versioned contract data, automate uniqueness checks, retain mappings for existing instances, and deprecate plans only through a controlled process.
 
-Khi áp dụng các nguyên tắc này trong Spring Cloud Service Broker, platform có thể cache catalog và gửi lại các ID trong provision, update, binding hoặc deprovision mà broker vẫn xác định đúng nghiệp vụ. Nhờ đó, việc cải thiện tên và mô tả không làm đứt liên kết với tài nguyên đã cấp phát, còn thay đổi sản phẩm mới có thể được công bố bằng ID mới với phạm vi tương thích rõ ràng.
+When applying these principles in Spring Cloud Service Broker, the platform can cache the catalog and send back IDs during provision, update, binding, or deprovision while the broker accurately resolves the business logic. Consequently, improving names and descriptions does not break links to provisioned resources, while new product offerings can be published with new IDs and clear compatibility boundaries.

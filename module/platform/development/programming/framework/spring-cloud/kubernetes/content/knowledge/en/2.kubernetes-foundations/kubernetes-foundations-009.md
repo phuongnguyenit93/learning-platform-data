@@ -1,63 +1,63 @@
-# Readiness, liveness và startup probe
+# Readiness, Liveness, and Startup Probes
 
-## 1. Vì sao probe quan trọng với ứng dụng Spring?
+## 1. Why Probes Matter for Spring Applications
 
-Kubernetes cần biết một container đang chạy có thật sự sẵn sàng nhận traffic hay không và có cần được khởi động lại hay không. Một process Java có thể còn tồn tại nhưng đang khởi động, bị treo, mất kết nối đến tài nguyên bắt buộc hoặc chưa hoàn tất việc nạp cấu hình. Chỉ nhìn vào việc container còn chạy không đủ để quyết định đường gọi và vòng đời workload.
+Kubernetes needs to know whether a running container is actually ready to accept traffic and whether it needs to be restarted. A Java process may still exist yet be starting up, hung, disconnected from a mandatory resource, or still finishing configuration loading. Simply checking whether the container is running is not enough to govern call routing and workload lifecycle.
 
-Kubernetes cung cấp ba loại probe thường dùng:
+Kubernetes provides three commonly used probe types:
 
-- **Readiness probe** trả lời: Pod có nên nhận request mới ngay lúc này không?
-- **Liveness probe** trả lời: Container có đang ở trạng thái cần được khởi động lại không?
-- **Startup probe** trả lời: Ứng dụng đã hoàn tất khởi động ban đầu chưa?
+- **Readiness probe** answers: Should the Pod receive new requests right now?
+- **Liveness probe** answers: Is the container in a state where it needs to be restarted?
+- **Startup probe** answers: Has the application finished its initial startup?
 
-Ba probe có mục tiêu khác nhau. Readiness thất bại thường khiến Pod bị loại khỏi endpoint sẵn sàng nhưng không tự khởi động lại container. Liveness thất bại có thể khiến kubelet khởi động lại container. Startup probe bảo vệ ứng dụng khởi động chậm bằng cách trì hoãn việc đánh giá liveness và readiness cho tới khi startup thành công.
+The three probes have different goals. Failing readiness typically removes the Pod from ready endpoints without restarting the container. Failing liveness can cause the kubelet to restart the container. A startup probe protects slow-starting applications by delaying liveness and readiness checks until startup succeeds.
 
-Đối với Spring Cloud Kubernetes, probe còn liên quan đến Service, EndpointSlice, rollout, Configuration Watcher và cách ứng dụng phản ứng khi ConfigMap hoặc Secret thay đổi. Một cấu hình probe đúng giúp cluster ngừng gửi request đến Pod chưa phục vụ được, đồng thời tránh khởi động lại hàng loạt chỉ vì ứng dụng cần nhiều thời gian để khởi động.
+For Spring Cloud Kubernetes, probes also tie into `Service`, `EndpointSlice`, rollouts, Configuration Watcher, and how the application reacts when a `ConfigMap` or `Secret` changes. Properly configured probes help the cluster stop sending requests to an unready Pod while avoiding mass restarts simply because the application needs time to boot.
 
-## 2. Trạng thái chạy và trạng thái sẵn sàng
+## 2. Running State vs. Ready State
 
-Cần phân biệt ba ý:
+Three ideas must be distinguished:
 
-1. Container có process đang chạy.
-2. Pod được Kubernetes xem là Ready.
-3. Service có thể dùng Pod làm endpoint sẵn sàng.
+1. The container has a running process.
+2. The Pod is considered `Ready` by Kubernetes.
+3. A `Service` can use the Pod as a ready endpoint.
 
-Một process Spring có thể đã mở JVM nhưng chưa hoàn tất khởi tạo bean. Khi đó container có thể được báo Running, nhưng readiness probe vẫn thất bại. Service không nên đưa Pod chưa Ready vào tập backend phục vụ traffic thông thường.
+A Spring process may have already started the JVM without finishing bean initialization. In that case, the container can report `Running`, while the readiness probe still fails. The Service should not place a non-`Ready` Pod into the pool serving normal traffic.
 
-Ngược lại, một Pod có thể tạm thời không Ready vì dependency bắt buộc chưa sẵn sàng. Điều này không nhất thiết có nghĩa process bị hỏng cần restart. Readiness là tín hiệu điều phối traffic; liveness là tín hiệu vòng đời process.
+Conversely, a Pod can be temporarily unready because a required dependency is not yet available. That does not necessarily mean the process is broken and needs a restart. Readiness is a traffic-routing signal; liveness is a process-lifecycle signal.
 
 ~~~text
-Container process đang chạy
+Container process running
           |
-          +--> startup probe thành công? ---- chưa --> chưa đánh giá bình thường
+          +--> startup probe passed? -------- no ---> hold off normal checks
           |
-          +--> readiness thành công? -------- không --> tạm ngừng nhận traffic
-          |                                  có --> có thể nhận traffic
+          +--> readiness passed? ------------ no ---> pause incoming traffic
+          |                                  yes --> eligible for traffic
           |
-          +--> liveness thất bại? ----------- có --> kubelet xử lý restart
+          +--> liveness failed? ------------- yes --> kubelet handles restart
 ~~~
 
-Mô hình trên là khái niệm. Quyết định cuối cùng còn phụ thuộc ngưỡng thành công, ngưỡng thất bại, chu kỳ kiểm tra và cách workload được triển khai.
+The diagram above is conceptual. Final behavior also depends on success thresholds, failure thresholds, check periods, and how the workload is deployed.
 
-## 3. Readiness probe
+## 3. Readiness Probe
 
-### 3.1. Mục đích
+### 3.1. Purpose
 
-Readiness probe kiểm tra khả năng nhận request của container tại thời điểm hiện tại. Khi probe thất bại đủ số lần theo cấu hình, Pod được đánh dấu không sẵn sàng. Các endpoint của Service có thể được cập nhật để ngừng gửi traffic mới đến Pod đó.
+The readiness probe checks the container's ability to accept requests at the current moment. Once the probe fails the configured number of consecutive times, the Pod is marked unready. Service endpoints can then be updated to stop sending new traffic to that Pod.
 
-Readiness phù hợp cho các tình huống như:
+Readiness fits situations such as:
 
-- ứng dụng vẫn khởi động nhưng HTTP server đã mở cổng;
-- ứng dụng đang nạp hoặc xác thực cấu hình;
-- kết nối tới dependency bắt buộc tạm thời chưa dùng được;
-- ứng dụng cần rút khỏi traffic trước khi graceful shutdown;
-- một Pod vừa được cập nhật và cần thời gian warm-up cache.
+- the application is still booting even though the HTTP server port is open;
+- the application is loading or validating configuration;
+- connections to a mandatory dependency are temporarily unavailable;
+- the application needs to drain out of traffic before graceful shutdown;
+- a Pod was just updated and needs cache warm-up time.
 
-Readiness thất bại không phải lệnh restart. Nếu ứng dụng vẫn chạy và có thể tự phục hồi, việc tạm ngừng traffic thường an toàn hơn việc liên tục restart.
+Readiness failure is not a restart command. If the application is still alive and can self-recover, pausing traffic is usually safer than restarting repeatedly.
 
-### 3.2. Readiness của Spring Boot
+### 3.2. Spring Boot Readiness
 
-Ứng dụng Spring Boot có thể dùng endpoint sức khỏe của Actuator, trong đó các nhóm liveness và readiness được cấu hình theo phiên bản Spring Boot và dependency của dự án. Một cấu hình minh họa:
+A Spring Boot application can use Actuator health endpoints, where liveness and readiness groups are configured according to your Spring Boot version and project dependencies. An illustrative configuration:
 
 ~~~yaml
 management:
@@ -71,9 +71,9 @@ management:
         include: health
 ~~~
 
-Khi dùng endpoint readiness, cần kiểm tra rằng đường dẫn và cổng thực tế khớp với cấu hình management server. Nếu Actuator chạy trên cổng riêng, probe phải gọi cổng đó hoặc ứng dụng phải cung cấp endpoint trên cổng mà Pod công bố.
+When using the readiness endpoint, verify that the actual path and port match the management server configuration. If Actuator runs on a separate port, the probe must target that port or the application must expose the endpoint on the port published by the Pod.
 
-Ví dụ Deployment:
+Deployment example:
 
 ~~~yaml
 readinessProbe:
@@ -86,42 +86,42 @@ readinessProbe:
   successThreshold: 1
 ~~~
 
-Đây là mẫu minh họa. Endpoint cần tồn tại trong ứng dụng và cổng management phải có tên tương ứng trong phần ports của container.
+This is an illustrative snippet. The endpoint must exist in the application and the `management` port name must exist in the container's `ports` declaration.
 
-### 3.3. Readiness không nên kiểm tra mọi dependency một cách máy móc
+### 3.3. Readiness Should Not Check Every Dependency Mechanically
 
-Có thể đưa trạng thái dependency vào readiness, nhưng cần xác định ý nghĩa vận hành. Nếu một dependency phụ không ảnh hưởng đến mọi request bị lỗi mà readiness kiểm tra mọi thứ, toàn bộ Pod có thể bị loại khỏi traffic dù phần lớn API vẫn phục vụ được.
+Dependency status can be wired into readiness, provided the operational impact is clear. If an auxiliary dependency that does not affect all requests fails and readiness checks everything, the entire Pod can be pulled out of traffic even though most APIs can still serve.
 
-Ngược lại, nếu một dependency thật sự bắt buộc cho mọi request mà readiness không kiểm tra, Service có thể tiếp tục gửi request đến Pod chắc chắn trả lỗi.
+Conversely, if a dependency truly is mandatory for every request and readiness ignores it, the Service may keep routing requests to a Pod guaranteed to fail.
 
-Nên phân loại dependency:
+Classify dependencies carefully:
 
-| Dependency | Có nên ảnh hưởng readiness? | Lý do cần xem xét |
+| Dependency | Should it affect readiness? | Reason to consider |
 | --- | --- | --- |
-| Cơ sở dữ liệu bắt buộc cho mọi request | Có thể có | Pod không thể xử lý hợp đồng chính nếu mất kết nối |
-| Cache tùy chọn | Thường không | Ứng dụng có thể dùng đường xử lý chậm hơn |
-| Một API chỉ dùng cho tính năng phụ | Có thể tách | Không nên làm mất toàn bộ traffic |
-| ConfigMap bắt buộc cho startup | Có thể kiểm tra lúc startup | Cấu hình thiếu có thể là lỗi triển khai |
-| Service khác có retry bất đồng bộ | Tùy thiết kế | Tránh loại toàn bộ Pod vì lỗi tạm thời |
+| Database mandatory for all requests | Likely yes | Pod cannot fulfill its primary contract without connectivity |
+| Optional cache | Usually no | Application can fall back to a slower code path |
+| An API used only for a secondary feature | Can be isolated | Should not drop all traffic |
+| `ConfigMap` mandatory for startup | Can check at startup | Missing config may be a deployment error |
+| Another Service with async retry | Depends on design | Avoid dropping all Pods on transient errors |
 
-Readiness nên phản ánh khả năng phục vụ theo hợp đồng mà Service đang công bố, không chỉ phản ánh số lượng dependency đang hoạt động.
+Readiness should reflect serving capability against the contract the Service advertises, not merely a count of healthy dependencies.
 
-## 4. Liveness probe
+## 4. Liveness Probe
 
-### 4.1. Mục đích
+### 4.1. Purpose
 
-Liveness probe kiểm tra process có còn hoạt động theo cách có thể tự phục hồi hay không. Khi liveness thất bại đủ ngưỡng, kubelet có thể khởi động lại container theo restart policy.
+The liveness probe checks whether the process is still running in a self-recoverable way. When liveness fails past its threshold, the kubelet can restart the container according to the restart policy.
 
-Liveness phù hợp cho tình trạng như:
+Liveness fits conditions such as:
 
-- process bị deadlock;
-- event loop hoặc worker nội bộ bị treo;
-- ứng dụng không còn phản hồi dù process vẫn tồn tại;
-- trạng thái nội bộ không thể tự phục hồi nếu không restart.
+- the process is deadlocked;
+- an internal event loop or worker is wedged;
+- the application stops responding even though the process still exists;
+- unrecoverable internal state that cannot heal without a restart.
 
-Liveness không nên dùng để kiểm tra mọi dependency bên ngoài. Nếu cơ sở dữ liệu tạm thời lỗi mà liveness thất bại, tất cả Pod có thể bị restart cùng lúc trong khi việc restart không chữa được dependency. Hệ quả có thể là retry storm, mất cache và làm tình hình nghiêm trọng hơn.
+Liveness should not check every external dependency. If a database has a transient outage and liveness fails, all Pods can restart simultaneously even though restarting will not fix the database. That can cause retry storms, wipe caches, and worsen the incident.
 
-### 4.2. Một endpoint liveness đơn giản
+### 4.2. A Simple Liveness Endpoint
 
 ~~~yaml
 livenessProbe:
@@ -133,17 +133,17 @@ livenessProbe:
   failureThreshold: 3
 ~~~
 
-Endpoint liveness nên nhẹ, nhanh và phản ánh trạng thái mà restart thật sự có khả năng cải thiện. Không để endpoint này thực hiện truy vấn sâu tới mọi hệ thống bên ngoài nếu ứng dụng không cần restart khi một hệ thống đó tạm thời mất kết nối.
+A liveness endpoint should be lightweight, fast, and reflect states where a restart genuinely helps. Do not let this endpoint run deep queries against external systems if the application does not need a restart when one of those systems temporarily drops.
 
-Liveness thành công cũng không có nghĩa Pod nhận traffic. Một Pod có thể liveness tốt nhưng readiness thất bại vì đang warm-up hoặc đang rút khỏi traffic để xử lý một trạng thái tạm thời.
+Passing liveness also does not mean the Pod receives traffic. A Pod can have healthy liveness yet fail readiness while warming up or draining traffic during a temporary condition.
 
-## 5. Startup probe
+## 5. Startup Probe
 
-### 5.1. Mục đích
+### 5.1. Purpose
 
-Startup probe dành cho ứng dụng mất nhiều thời gian để khởi động. Khi startup probe được cấu hình, kubelet ưu tiên chờ startup probe thành công trước khi thực hiện các probe liveness và readiness theo cách bình thường.
+The startup probe is intended for applications that take a long time to start. When a startup probe is configured, the kubelet waits for the startup probe to succeed before running liveness and readiness probes normally.
 
-Điều này giải quyết xung đột thường gặp: liveness cần phát hiện deadlock nhanh sau khi ứng dụng đã khởi động, nhưng cùng ngưỡng đó lại quá ngắn đối với thời gian khởi động JVM, migration, nạp cache hoặc tải cấu hình lớn.
+This resolves a common conflict: liveness must detect deadlocks quickly once the app is running, yet that same threshold is too short for JVM startup, migrations, cache loading, or large configuration loading.
 
 ~~~yaml
 startupProbe:
@@ -155,25 +155,25 @@ startupProbe:
   failureThreshold: 60
 ~~~
 
-Với mẫu trên, tổng thời gian cho phép khởi động xấp xỉ số lần thất bại nhân với chu kỳ, có xét đến thời gian phản hồi và hành vi thực tế của kubelet. Không nên coi đây là một đồng hồ tuyệt đối; cần đo startup trong điều kiện tài nguyên và tải gần với môi trường triển khai.
+With the sample above, the total allowed startup window is roughly the failure threshold times the period, accounting for response times and kubelet behavior. Do not treat this as a precise stopwatch; measure startup under resource and load conditions close to the target environment.
 
-Nếu startup probe thất bại vượt ngưỡng, container được xem là khởi động không thành công và kubelet có thể restart container. Vì vậy, startup probe không phải cách vô hạn để bỏ qua một ứng dụng không thể khởi động.
+If the startup probe fails beyond its threshold, the container is treated as failing to start and the kubelet can restart it. Thus, a startup probe is not an unlimited pass to ignore an unstartable application.
 
-### 5.2. Dùng cùng endpoint hay endpoint riêng?
+### 5.2. Shared Endpoint or Dedicated Endpoint?
 
-Có thể dùng endpoint sức khỏe tổng quát cho startup, hoặc cung cấp endpoint phù hợp với giai đoạn khởi động. Quyết định phụ thuộc vào điều kiện ứng dụng:
+You can use the general health endpoint for startup or provide an endpoint tailored to startup. The choice depends on application conditions:
 
-- Nếu mọi điều kiện cần cho việc khởi động đều thể hiện trong health endpoint, dùng endpoint đó có thể đơn giản.
-- Nếu endpoint tổng quát kiểm tra dependency chưa cần ở giai đoạn đầu, nên tách kiểm tra để startup không bị chặn quá mức.
-- Nếu startup chỉ cần HTTP server và bean cốt lõi, không nên buộc nó chờ một dependency tùy chọn.
+- If all startup prerequisites are represented in the health endpoint, reusing it can be simple.
+- If the general endpoint checks dependencies not yet required initially, separate the check so startup is not unnecessarily blocked.
+- If startup only requires the HTTP server and core beans, do not force it to wait on an optional dependency.
 
-Mục tiêu là phân biệt “chưa khởi động xong” với “đã khởi động nhưng bị treo”. Startup probe phụ trách giai đoạn đầu; liveness cần phát hiện vấn đề sau giai đoạn đó.
+The goal is distinguishing "still starting up" from "started but hung." The startup probe governs the initial phase; liveness catches problems after that phase.
 
-## 6. Ba loại cách kiểm tra probe
+## 6. Three Probe Check Mechanisms
 
 ### 6.1. HTTP GET
 
-HTTP probe gửi request đến địa chỉ và cổng của container. Mã trạng thái thành công phụ thuộc quy tắc của Kubernetes; thông thường response trong nhóm thành công được xem là đạt, còn lỗi HTTP hoặc timeout là thất bại.
+An HTTP probe sends a request to the container's IP and port. Success codes follow Kubernetes rules; normally success-range responses pass, while HTTP errors or timeouts fail.
 
 ~~~yaml
 readinessProbe:
@@ -190,21 +190,21 @@ readinessProbe:
   failureThreshold: 3
 ~~~
 
-Dùng tên port giúp tránh lặp số cổng trong nhiều cấu hình, nhưng tên phải tồn tại trong khai báo container. Path phải là endpoint thực tế và không nên phụ thuộc vào xác thực người dùng thông thường. Nếu endpoint yêu cầu token ứng dụng mà kubelet không thể cung cấp, probe sẽ thất bại dù API nghiệp vụ có thể hoạt động.
+Using a named port avoids repeating port numbers across manifests, but the name must exist in the container's port declaration. The path must be a real endpoint and should not require end-user authentication. If the endpoint demands an application token the kubelet cannot supply, the probe will fail even while business APIs work.
 
-Cần kiểm tra:
+Check that:
 
-- endpoint có bind trên địa chỉ và cổng mà probe truy cập không;
-- HTTP hoặc HTTPS có đúng scheme không;
-- server management có chạy cổng riêng không;
-- endpoint có trả chậm hơn timeout không;
-- reverse proxy hoặc base path có làm thay đổi URL không.
+- the endpoint binds to the address and port the probe accesses;
+- HTTP or HTTPS matches the right scheme;
+- the management server does not listen on a separate unreferenced port;
+- the endpoint responds faster than the timeout;
+- reverse proxies or base paths do not alter the URL.
 
-### 6.2. TCP socket
+### 6.2. TCP Socket
 
-TCP probe chỉ kiểm tra kubelet có thể mở kết nối TCP tới cổng hay không. Nó hữu ích khi ứng dụng không có endpoint HTTP, nhưng tín hiệu hạn chế hơn.
+A TCP probe only checks whether the kubelet can open a TCP connection to the port. It is useful when an application has no HTTP endpoint, though the signal is more limited.
 
-TCP thành công cho biết có process lắng nghe cổng. Nó không xác nhận process đã xử lý đúng request, đã nạp cấu hình hay dependency đã sẵn sàng. Vì vậy, TCP có thể phù hợp cho liveness rất cơ bản, còn readiness thường nên dùng HTTP hoặc một kiểm tra thể hiện khả năng phục vụ rõ hơn.
+TCP success shows a process is listening on the port. It does not confirm the process handles requests properly, loaded configuration, or reached dependencies. Therefore, TCP may fit very basic liveness, whereas readiness should usually use HTTP or a check that reflects serving capability more clearly.
 
 ~~~yaml
 livenessProbe:
@@ -216,7 +216,7 @@ livenessProbe:
 
 ### 6.3. Exec
 
-Exec probe chạy một lệnh bên trong container. Lệnh trả mã thành công thì probe đạt; mã khác hoặc lỗi thực thi là thất bại.
+An exec probe runs a command inside the container. If the command exits with status 0, the probe passes; a non-zero exit code or execution error fails.
 
 ~~~yaml
 readinessProbe:
@@ -229,57 +229,57 @@ readinessProbe:
   failureThreshold: 2
 ~~~
 
-Exec có thể hữu ích khi trạng thái được biểu diễn bằng file hoặc lệnh kiểm tra nội bộ. Tuy nhiên, lệnh phụ thuộc vào shell, binary và filesystem của image. Image tối giản có thể không có sh, curl hoặc công cụ được giả định. Exec probe cũng tạo thêm process và chi phí; lệnh nên ngắn, xác định và không gây side effect.
+Exec can be useful when state is represented by a file or internal command check. However, the command depends on the image's shell, binaries, and filesystem. Minimal images may lack `sh`, `curl`, or assumed tools. Exec probes also spawn extra processes and overhead; commands must be brief, deterministic, and side-effect-free.
 
-Không dùng probe để thực hiện migration, xóa dữ liệu, gọi API thay đổi trạng thái hoặc thao tác có thể lặp lại. Kubelet có thể chạy probe nhiều lần.
+Never use probes to run migrations, delete data, call state-mutating APIs, or perform non-idempotent work. The kubelet runs probes repeatedly.
 
-### 6.4. gRPC probe
+### 6.4. gRPC Probe
 
-gRPC probe có thể dùng khi ứng dụng công bố health checking theo giao thức gRPC và cluster hỗ trợ kiểu probe này. Service name, cổng và cơ chế TLS cần khớp với server. Không coi một cổng TCP mở là bằng chứng gRPC health check thành công.
+A gRPC probe can be used when the application exposes gRPC health checking and the cluster supports this probe type. Service name, port, and TLS configuration must match the server. Do not treat an open TCP port as proof that a gRPC health check succeeds.
 
-Nếu ứng dụng vừa cung cấp HTTP Actuator vừa cung cấp gRPC, chọn probe theo tín hiệu đại diện cho hợp đồng cần bảo vệ. Với gRPC, cần kiểm tra hành vi khi server đang khởi động, khi dependency lỗi và khi graceful shutdown.
+If an application exposes both HTTP Actuator and gRPC, choose probes according to the signals representing the contract to protect. For gRPC, verify behavior during server startup, dependency failures, and graceful shutdown.
 
-## 7. Các tham số điều chỉnh probe
+## 7. Probe Tuning Parameters
 
-Các trường thường gặp:
+Common fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| initialDelaySeconds | Chờ trước lần probe đầu tiên trong các trường hợp áp dụng |
-| periodSeconds | Khoảng thời gian giữa các lần kiểm tra |
-| timeoutSeconds | Thời gian tối đa chờ một lần kiểm tra |
-| failureThreshold | Số lần thất bại liên tiếp để chuyển sang trạng thái thất bại |
-| successThreshold | Số lần thành công liên tiếp để chuyển lại trạng thái đạt; readiness thường hay dùng giá trị mặc định |
-| terminationGracePeriodSeconds | Thời gian kết thúc graceful khi kubelet dừng container, tùy cấu hình và phiên bản |
+| `initialDelaySeconds` | Wait before the first probe check where applicable |
+| `periodSeconds` | Interval between checks |
+| `timeoutSeconds` | Maximum wait time per check |
+| `failureThreshold` | Consecutive failures required to transition to failed |
+| `successThreshold` | Consecutive successes required to transition back to passing; readiness commonly uses the default |
+| `terminationGracePeriodSeconds` | Graceful termination window when kubelet stops a container, depending on config and version |
 
-Không chọn các giá trị chỉ vì chúng “trông an toàn”. Timeout quá dài làm phát hiện chậm và có thể tạo nhiều request đang chờ. Timeout quá ngắn gây false negative khi JVM chịu tải. Period quá ngắn tạo tải không cần thiết; period quá dài làm traffic tiếp tục đến Pod lỗi lâu hơn.
+Do not pick values merely because they "look safe." Overly long timeouts delay detection and can pile up pending checks. Overly short timeouts cause false negatives under JVM load. Overly short periods create unnecessary load; overly long periods keep sending traffic to failing Pods for longer.
 
-Có thể ước lượng thời gian phản ứng theo số lần liên tiếp và chu kỳ, nhưng cần kiểm tra hành vi thực tế. Probe không thay thế metric và tracing; nó là tín hiệu điều phối, không phải hệ thống quan sát đầy đủ.
+You can estimate reaction latency from consecutive thresholds and periods, though actual behavior must be tested. Probes do not replace metrics and tracing; they are orchestration signals, not a complete observability system.
 
-## 8. Thiết kế endpoint sức khỏe cho Spring
+## 8. Designing Health Endpoints for Spring
 
-### 8.1. Endpoint phải nhẹ và không có side effect
+### 8.1. Endpoints Must Be Lightweight and Side-Effect-Free
 
-Endpoint probe được gọi định kỳ trên nhiều Pod. Endpoint nên:
+Probe endpoints are called periodically across many Pods. Endpoints should:
 
-- trả lời nhanh;
-- không ghi dữ liệu;
-- không tạo job;
-- không gửi request thay đổi trạng thái;
-- có logic ổn định và dễ quan sát;
-- phân biệt rõ liveness với readiness.
+- respond quickly;
+- not write data;
+- not spawn jobs;
+- not send state-mutating requests;
+- use stable, observable logic;
+- clearly distinguish liveness from readiness.
 
-Nếu endpoint probe gọi một dependency chậm, timeout của dependency cần được giới hạn. Một probe bị treo có thể tạo ra chuỗi timeout và làm Pod bị đánh dấu sai.
+If a probe endpoint calls a slow dependency, bound the dependency timeout. A hanging probe can trigger cascading timeouts and misclassify Pod health.
 
-### 8.2. Liveness và readiness khác nội dung
+### 8.2. Liveness and Readiness Have Different Content
 
-Liveness nên trả lời khả năng process tự tiếp tục. Readiness nên trả lời khả năng Pod nhận traffic theo hợp đồng. Một ứng dụng có thể có liveness UP và readiness DOWN trong thời gian bình thường, ví dụ đang chờ kết nối cơ sở dữ liệu bắt buộc hoặc đang nạp cấu hình.
+Liveness should answer whether the process can continue running on its own. Readiness should answer whether the Pod can accept contract traffic. An application can legitimately report liveness `UP` and readiness `DOWN`—for instance, while waiting on a mandatory database connection or loading configuration.
 
-Với Spring Boot Actuator, các health group liveness và readiness có thể được bật và cấu hình theo dependency dự án. Cần đọc rõ dependency nào được đưa vào từng group thay vì đưa toàn bộ indicator vào cả hai.
+With Spring Boot Actuator, the `liveness` and `readiness` health groups can be enabled and configured per project dependencies. Explicitly verify which indicators belong to each group rather than dumping every indicator into both.
 
-### 8.3. Cổng management riêng
+### 8.3. Dedicated Management Port
 
-Một số ứng dụng mở management endpoint trên cổng riêng. Khi đó cần khai báo cổng trong container:
+Some applications expose management endpoints on a separate port. Declare that port on the container:
 
 ~~~yaml
 ports:
@@ -289,7 +289,7 @@ ports:
     containerPort: 8081
 ~~~
 
-Và probe phải dùng đúng tên:
+And point probes to the matching port name:
 
 ~~~yaml
 readinessProbe:
@@ -298,124 +298,124 @@ readinessProbe:
     port: management
 ~~~
 
-Khai báo containerPort mang tính mô tả và hỗ trợ tham chiếu tên; nó không tự làm process lắng nghe cổng đó. Spring phải thực sự bind management server trên cổng tương ứng.
+Declaring `containerPort` is descriptive and enables named port references; it does not make the process listen on that port. Spring must actually bind the management server on the corresponding port.
 
-## 9. Readiness trong rollout và graceful shutdown
+## 9. Readiness in Rollouts and Graceful Shutdown
 
-Khi Deployment cập nhật image, Pod mới cần vượt qua readiness trước khi nhận đầy đủ traffic. Pod cũ có thể bị loại khỏi endpoint khi bắt đầu kết thúc. Tuy nhiên, việc loại endpoint và việc đóng các kết nối đang tồn tại có thể có độ trễ.
+When a Deployment updates an image, new Pods must pass readiness before receiving full traffic. Old Pods can be removed from endpoints when termination begins. However, endpoint removal and closing existing connections can lag behind one another.
 
-Ứng dụng Spring nên phối hợp:
+Spring applications should coordinate:
 
-- readiness để ngừng nhận request mới;
-- graceful shutdown để hoàn tất request đang chạy trong thời gian cho phép;
-- termination grace period phù hợp;
-- connection pool và keep-alive timeout;
-- retry và timeout của client.
+- readiness to stop receiving new requests;
+- graceful shutdown to finish in-flight requests within the allowed window;
+- an appropriate `terminationGracePeriodSeconds`;
+- connection pool and keep-alive timeouts;
+- client retries and timeouts.
 
-Không giả định rằng readiness thất bại làm mọi kết nối lập tức biến mất. Client có thể giữ kết nối lâu dài; request đã gửi có thể vẫn đang xử lý. Nếu nghiệp vụ cần đảm bảo không mất dữ liệu, phải thiết kế idempotency, transaction và cơ chế retry riêng.
+Do not assume that failing readiness instantly drops all existing connections. Clients can hold long-lived connections; already-sent requests may still be processing. If business requirements demand no lost data, design idempotency, transactions, and dedicated retry policies.
 
-Trong một rollout, readiness quá nghiêm ngặt có thể khiến không có Pod nào Available. Readiness quá lỏng có thể cho traffic vào Pod chưa đủ khả năng. Cần kiểm tra cả thời gian khởi động, thời gian warm-up và số replica tối thiểu.
+During a rollout, overly strict readiness can leave zero Pods `Available`. Overly lax readiness can route traffic to Pods that are not ready enough. Test startup duration, warm-up duration, and minimum replica counts together.
 
-## 10. Readiness và Service
+## 10. Readiness and Services
 
-Service chọn Pod theo selector, còn readiness ảnh hưởng tập endpoint sẵn sàng. Luồng khái niệm:
+A Service picks Pods via its selector, while readiness governs the ready endpoint set. Conceptual flow:
 
 ~~~text
-Pod template có label app=catalog
+Pod template with label app=catalog
              |
              v
-Service selector chọn Pod phù hợp
+Service selector picks matching Pods
              |
              v
-readiness probe cập nhật điều kiện Ready
+readiness probe updates Ready condition
              |
              v
-EndpointSlice phản ánh endpoint sẵn sàng
+EndpointSlice reflects ready endpoints
              |
              v
-Service route traffic đến backend phù hợp
+Service routes traffic to eligible backends
 ~~~
 
-Một DNS lookup thành công không bảo đảm có backend Ready. Tương tự, Pod Running không bảo đảm request nghiệp vụ sẽ thành công. Khi điều tra lỗi, cần xem Service selector, EndpointSlice, readiness status và phản hồi HTTP cùng nhau.
+A successful DNS lookup does not guarantee a `Ready` backend exists. Likewise, a `Running` Pod does not guarantee business requests will succeed. When investigating failures, inspect the Service selector, `EndpointSlice`, readiness status, and HTTP responses together.
 
-Trong mạng nội bộ, ứng dụng Spring chỉ cần gọi tên Service nếu đó là cách định địa chỉ đã chọn. Không cần gọi Kubernetes API để hỏi Pod nào đang đứng sau Service chỉ để gửi request HTTP thông thường.
+Within the internal network, a Spring application only needs to call the Service name if that is the chosen addressing method. There is no need to query the Kubernetes API to ask which Pods sit behind a Service just to send regular HTTP requests.
 
-## 11. Probe và Configuration Watcher
+## 11. Probes and Configuration Watcher
 
-Configuration Watcher có thể nhận biết thay đổi ConfigMap hoặc Secret qua Kubernetes API, nhưng probe vẫn kiểm tra khả năng phục vụ thực tế của ứng dụng.
+Configuration Watcher can detect `ConfigMap` or `Secret` changes via the Kubernetes API, yet probes still verify the application's actual serving capability.
 
-Ví dụ khi cấu hình timeout mới được áp dụng:
+For example, when a new timeout configuration is applied:
 
-1. ConfigMap thay đổi.
-2. Watcher nhận sự kiện hoặc component đọc lại dữ liệu.
-3. Ứng dụng xác thực và áp dụng cấu hình mới.
-4. Readiness có thể phản ánh ứng dụng đã sẵn sàng với cấu hình mới, nếu cấu hình là điều kiện bắt buộc.
-5. Liveness vẫn chỉ nên restart khi process ở trạng thái không thể tự phục hồi.
+1. The `ConfigMap` changes.
+2. The watcher receives the event or the component re-reads data.
+3. The application validates and applies the new configuration.
+4. Readiness can reflect that the application is ready with the new configuration, if that configuration is a mandatory condition.
+5. Liveness should still restart only when the process enters an unrecoverable state.
 
-Không dùng liveness để biểu đạt “cấu hình mới chưa đến”. Nếu cấu hình chưa đến nhưng ứng dụng vẫn phục vụ an toàn, readiness hoặc metric phù hợp hơn. Nếu cấu hình bắt buộc và không hợp lệ, cần có chính sách rõ: giữ cấu hình cũ, tạm ngừng traffic, fail startup hoặc dừng process để controller tạo Pod mới.
+Do not use liveness to express "new configuration has not arrived yet." If new config has not arrived yet while the application can still serve safely, readiness or metrics are more appropriate. If mandatory configuration is invalid, define a clear policy: keep old config, pause traffic, fail startup, or stop the process so the controller creates a new Pod.
 
-Nếu watcher dựa trên Kubernetes API, RBAC của nó phải cho phép đọc và watch resource cần thiết. Quyền API không sửa được một readiness endpoint sai path hoặc một probe trỏ nhầm cổng.
+If a watcher relies on the Kubernetes API, its RBAC must permit reading and watching the required resources. API permissions will not fix a wrong readiness endpoint path or a probe pointing to the wrong port.
 
-## 12. Các lỗi cấu hình phổ biến
+## 12. Common Configuration Mistakes
 
-### Probe trỏ sai path
+### Probe Points to Wrong Path
 
-Ứng dụng trả 404 hoặc 401 vì path không tồn tại hoặc endpoint yêu cầu cơ chế xác thực khác. Kiểm tra route thật trong container và cách exposure của Actuator.
+The application returns `404` or `401` because the path does not exist or the endpoint requires a different authentication mechanism. Verify the real route inside the container and Actuator exposure settings.
 
-### Probe trỏ sai cổng
+### Probe Points to Wrong Port
 
-Application server nghe 8080 nhưng probe gọi cổng management chưa mở, hoặc tên port trong probe không khớp khai báo container. Kiểm tra port binding, tên port và log khởi động.
+The application server listens on `8080`, yet the probe calls an unopened management port, or the port name in the probe does not match the container declaration. Check port bindings, port names, and startup logs.
 
-### Liveness quá giống readiness
+### Liveness Mirrors Readiness Too Closely
 
-Liveness kiểm tra database, cache và nhiều API bên ngoài. Một dependency tạm thời lỗi khiến container restart liên tục. Tách mục tiêu: dependency ảnh hưởng traffic thì cân nhắc readiness; liveness chỉ kiểm tra trạng thái cần restart.
+Liveness checks the database, cache, and multiple external APIs. One transient dependency error causes continuous container restarts. Separate their goals: dependencies affecting traffic belong in readiness consideration; liveness checks only conditions needing restart.
 
-### Không có startup probe cho ứng dụng khởi động chậm
+### Missing Startup Probe for Slow-Starting Applications
 
-Liveness bắt đầu quá sớm và giết ứng dụng trước khi Spring hoàn tất. Dùng startup probe hoặc điều chỉnh cách kiểm tra sau khi đo startup thực tế.
+Liveness starts too early and kills the application before Spring finishes booting. Use a startup probe or adjust checks after measuring actual startup time.
 
-### Dùng initial delay thay cho startup probe
+### Using Initial Delay Instead of a Startup Probe
 
-initialDelaySeconds chỉ trì hoãn lần kiểm tra đầu. Nếu thời gian khởi động dao động lớn, giá trị cố định dễ quá ngắn hoặc quá dài. Startup probe biểu đạt rõ giai đoạn khởi động và bảo vệ các probe sau đó.
+`initialDelaySeconds` only delays the first check. If startup time varies widely, a fixed delay is easily too short or too long. A startup probe explicitly models the startup phase and protects subsequent probes.
 
-### Exec phụ thuộc tool không có trong image
+### Exec Relies on Tools Missing from the Image
 
-Lệnh hoạt động trên máy phát triển nhưng thất bại trong image sản xuất tối giản. Dùng HTTP endpoint, TCP hoặc lệnh chắc chắn có trong image; không cài thêm tool chỉ để che lỗi thiết kế.
+The command works on a developer workstation but fails in a minimal production image. Use an HTTP endpoint, TCP, or a command guaranteed to exist in the image; do not install extra tools just to cover a design flaw.
 
-### Endpoint probe quá nặng
+### Probe Endpoint Is Too Heavy
 
-Probe truy vấn sâu, tạo log lớn hoặc gọi nhiều dependency. Khi cluster tăng replica, chính probe tạo tải và làm sức khỏe xấu hơn. Giữ endpoint nhẹ và đặt timeout hợp lý.
+The probe runs deep queries, writes large logs, or calls many dependencies. As the cluster scales replicas, probes themselves generate load and degrade health. Keep endpoints lightweight and enforce reasonable timeouts.
 
-## 13. Chẩn đoán theo thứ tự
+## 13. Ordered Diagnostics
 
-Khi Pod không Ready hoặc bị restart, kiểm tra theo lớp:
+When a Pod is not `Ready` or keeps restarting, check layer by layer:
 
-1. Xem trạng thái Pod và điều kiện Ready.
-2. Xem event để biết probe thất bại, timeout hay container bị restart.
-3. Kiểm tra path, port, scheme và tên port trong manifest.
-4. Gọi endpoint từ vị trí phù hợp trong cluster nếu môi trường cho phép.
-5. Đọc log ứng dụng để phân biệt server chưa bind, endpoint trả lỗi hay dependency thất bại.
-6. Kiểm tra Service và EndpointSlice nếu vấn đề biểu hiện như không nhận traffic.
-7. Kiểm tra resource CPU, memory và thời gian GC nếu probe timeout dưới tải.
-8. Kiểm tra rollout và graceful shutdown nếu lỗi xuất hiện khi cập nhật.
+1. Check Pod status and `Ready` conditions.
+2. Check events to see whether probes failed, timed out, or the container restarted.
+3. Check path, port, scheme, and port name in the manifest.
+4. Call the endpoint from an appropriate place inside the cluster if the environment allows.
+5. Read application logs to distinguish unbound server ports, endpoint errors, and failing dependencies.
+6. Check `Service` and `EndpointSlice` if the symptom appears as receiving no traffic.
+7. Check CPU, memory, and GC pause times if probes time out under load.
+8. Check rollout and graceful shutdown if errors appear during updates.
 
-Bảng gợi ý:
+Diagnostic guide:
 
-| Hiện tượng | Điểm kiểm tra đầu tiên |
+| Symptom | First thing to check |
 | --- | --- |
-| Pod Running nhưng NotReady | readiness path, port, status response và dependency |
-| Container restart liên tục | liveness, startup, exit code và event |
-| Startup timeout | thời gian khởi động, startup threshold và registry/config |
-| Service không gửi traffic | selector, endpoint và readiness |
-| Lỗi chỉ xảy ra khi rollout | graceful shutdown, connection pool và thời gian warm-up |
-| Lỗi chỉ dưới tải | timeout probe, CPU throttling, GC và thread pool |
-| Watcher báo cấu hình mới nhưng Pod vẫn lỗi | validation cấu hình, readiness và log áp dụng |
+| Pod `Running` but `NotReady` | readiness path, port, status response, and dependencies |
+| Container restarting repeatedly | liveness, startup, exit code, and events |
+| Startup timeout | actual startup time, startup threshold, and registry/config |
+| Service sends no traffic | selector, endpoints, and readiness |
+| Errors only during rollouts | graceful shutdown, connection pools, and warm-up time |
+| Errors only under load | probe timeouts, CPU throttling, GC, and thread pools |
+| Watcher reports new config yet Pod still fails | config validation, readiness, and apply logs |
 
-Không tăng failureThreshold vô hạn khi chưa biết nguyên nhân. Ngưỡng lớn chỉ làm phản ứng chậm hơn; nó không sửa endpoint sai hoặc ứng dụng không thể khởi động.
+Do not raise `failureThreshold` indefinitely before knowing the root cause. Large thresholds only slow down reaction; they do not fix a wrong endpoint or an unstartable application.
 
-## 14. Manifest mẫu cho ứng dụng Spring
+## 14. Sample Manifest for a Spring Application
 
-Mẫu sau minh họa ba probe cùng management port:
+The following sample illustrates all three probes with a management port:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -465,22 +465,22 @@ spec:
             failureThreshold: 3
 ~~~
 
-Mẫu này không phải giá trị chuẩn cho mọi ứng dụng. Cần thay path, cổng, ngưỡng và dependency theo hành vi thực tế. Cần kiểm tra rằng ứng dụng thật sự cung cấp ba endpoint này và các endpoint không bị chặn bởi authentication không phù hợp.
+This sample is not a universal standard for every application. Adjust paths, ports, thresholds, and dependencies to match actual behavior. Verify that the application actually exposes these three endpoints and that they are not blocked by inappropriate authentication.
 
-## 15. Nguyên tắc thiết kế
+## 15. Design Principles
 
-- Readiness quyết định nhận traffic, không quyết định restart.
-- Liveness phát hiện trạng thái cần restart, không phải bảng kiểm tra mọi dependency.
-- Startup bảo vệ giai đoạn khởi động chậm, không che giấu lỗi khởi động vô hạn.
-- Probe phải nhẹ, có timeout và không có side effect.
-- Endpoint và port trong manifest phải khớp server thực tế.
-- Chọn HTTP, TCP, exec hoặc gRPC theo tín hiệu cần kiểm tra.
-- Kết hợp probe với Service, EndpointSlice, graceful shutdown và quan sát.
-- Khi cấu hình thay đổi qua ConfigMap hoặc Secret, xác định rõ lúc nào ứng dụng áp dụng và probe phản ánh điều kiện nào.
-- Không cấp thêm RBAC chỉ vì probe thất bại; probe thường được kubelet gọi đến container, còn quyền API là câu chuyện riêng của integration.
+- Readiness governs traffic routing, not restarts.
+- Liveness detects states needing restart, not a checklist of every dependency.
+- Startup protects slow initialization without hiding startup failures forever.
+- Probes must be lightweight, have timeouts, and cause no side effects.
+- Endpoints and ports in manifests must match the actual server.
+- Choose HTTP, TCP, exec, or gRPC based on the signal you need to check.
+- Coordinate probes with `Service`, `EndpointSlice`, graceful shutdown, and observability.
+- When configuration changes via `ConfigMap` or `Secret`, define when the application applies it and which conditions probes reflect.
+- Never add RBAC permissions just because a probe fails; probes are typically issued by the kubelet to the container, whereas API permissions are a separate integration concern.
 
-## 16. Kết luận
+## 16. Conclusion
 
-Readiness, liveness và startup probe là ba tín hiệu khác nhau trong vòng đời Pod. Readiness bảo vệ traffic bằng cách loại Pod chưa phục vụ được khỏi endpoint sẵn sàng. Liveness cho kubelet biết khi nào process có thể cần restart. Startup cho phép ứng dụng khởi động chậm mà không bị liveness kết luận quá sớm.
+Readiness, liveness, and startup probes are three distinct signals in a Pod's lifecycle. Readiness protects traffic by excluding unready Pods from ready endpoints. Liveness tells the kubelet when a process may need a restart. Startup lets slow-starting applications initialize without liveness acting prematurely.
 
-Với ứng dụng Spring, endpoint Actuator có thể cung cấp tín hiệu rõ ràng, nhưng cấu hình phải khớp cổng, path, dependency và chính sách rollout. Khi kết hợp Spring Cloud Kubernetes, hãy giữ ranh giới giữa probe, Service, Kubernetes API, RBAC và Configuration Watcher. Một probe tốt phản ánh đúng quyết định vận hành mà cluster cần đưa ra; nó không thay thế log, metric, tracing hay xử lý lỗi trong ứng dụng.
+For Spring applications, Actuator endpoints can provide clear signals, provided configuration aligns ports, paths, dependencies, and rollout policies. When integrating Spring Cloud Kubernetes, maintain clear boundaries between probes, `Service`, the Kubernetes API, RBAC, and Configuration Watcher. A sound probe reflects the exact operational decision the cluster must make; it does not replace logs, metrics, tracing, or application error handling.

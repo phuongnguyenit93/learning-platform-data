@@ -1,104 +1,104 @@
-# CouchbaseTransactionalOperator cho giao dịch lập trình
+# `CouchbaseTransactionalOperator` for Programmatic Transactions
 
-Trong chương **Giao dịch** của **SPRING_DATA_COUCHBASE**, ta thường gặp `@Transactional` trên phương thức service. Đây là cách khai báo ranh giới giao dịch quen thuộc, nhưng không phải lúc nào cũng phù hợp: một workflow reactive có thể được xây dựng từ nhiều `Mono`/`Flux`, một đoạn xử lý muốn quyết định phạm vi giao dịch bằng code, hoặc hệ thống cần đặt logic giao dịch ở một adapter riêng thay vì trên toàn bộ phương thức.
+In the **Transactions** chapter of **SPRING_DATA_COUCHBASE**, we often encounter `@Transactional` on service methods. This is a familiar declarative way to mark transaction boundaries, but it is not always suitable: a reactive workflow may be built from multiple `Mono`/`Flux` stages, a block of code may want to decide transaction scope programmatically, or the system may isolate transaction logic inside a dedicated adapter rather than spanning an entire method.
 
-Spring Data Couchbase cung cấp **`CouchbaseTransactionalOperator`**, công cụ lập trình để đặt các thao tác Couchbase được hỗ trợ trong **transaction scope**. Mục tiêu của operator là **biểu đạt ranh giới giao dịch trực tiếp ở nơi xây pipeline**, thay vì chỉ dựa vào annotation và Spring AOP proxy.
+Spring Data Couchbase provides **`CouchbaseTransactionalOperator`**, a programmatic tool to wrap supported Couchbase operations inside a **transaction scope**. The operator's goal is to **express transaction boundaries directly where the pipeline is constructed**, rather than relying solely on annotations and Spring AOP proxies.
 
-Điểm then chốt: **operator không biến mọi Publisher, mọi SDK call hay mọi hệ thống ngoài Couchbase thành giao dịch**. Nó chỉ hữu ích khi được tạo từ hạ tầng transaction Couchbase phù hợp và **toàn bộ thao tác cần bảo vệ thật sự tham gia transaction context**. Người lập trình vẫn phải hiểu entity mapping, `@Version`/CAS, bucket/scope/collection, SQL++, timeout, lỗi commit chưa rõ kết quả và idempotency.
+Key point: **the operator does not turn every Publisher, every SDK call, or every external system outside Couchbase into a transaction**. It is only useful when created from appropriate Couchbase transaction infrastructure and **all operations needing protection actually join the transaction context**. Developers must still understand entity mapping, `@Version`/CAS, bucket/scope/collection, SQL++, timeouts, ambiguous commit errors, and idempotency.
 
-Bài học này tập trung vào cách dùng operator, phân biệt với `@Transactional`, giải thích lifecycle của reactive transaction, trình bày ví dụ chuyển điểm giữa hai document và cách kiểm thử.
+This lesson focuses on using the operator, contrasting it with `@Transactional`, explaining the reactive transaction lifecycle, presenting a two-document points transfer example, and testing it.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích **giao dịch lập trình** và vai trò của `CouchbaseTransactionalOperator` trong Spring Data Couchbase.
-- Biết các điều kiện hạ tầng cần có: Couchbase Server/Java SDK tương thích, transaction manager, template/repository được cấu hình đúng, quyền truy cập metadata giao dịch.
-- Viết một pipeline reactive có **phạm vi transaction tường minh** bằng `operator.execute(...)`.
-- Hiểu vì sao **assembly, subscription, completion, error và cancellation** là các thời điểm khác nhau trong Reactor.
-- Bảo đảm các lệnh đọc–kiểm tra–ghi của bất biến nghiệp vụ chạy trong **cùng một transaction context**.
-- Phân biệt `CouchbaseTransactionalOperator` với `@Transactional`, `TransactionalOperator` chung của Spring và `cluster.transactions().run(...)` của Couchbase Java SDK.
-- Nhận diện giới hạn của `Mono.when`, `retryWhen`, `block()`, side effect trong callback và việc tự `subscribe()`.
-- Tách **`@Version`/CAS** trên một document khỏi **atomicity nhiều document**, và phân biệt transaction với SQL++ scan consistency.
-- Kiểm thử **commit thành công, rollback khi lỗi, cạnh tranh, kết quả commit không rõ và idempotency** trên môi trường Couchbase thử nghiệm.
+- Explain **programmatic transactions** and the role of `CouchbaseTransactionalOperator` in Spring Data Couchbase.
+- Know the required infrastructure conditions: compatible Couchbase Server/Java SDK, transaction manager, properly configured template/repository, and permissions for transaction metadata.
+- Write a reactive pipeline with an **explicit transaction scope** using `operator.execute(...)`.
+- Understand why **assembly, subscription, completion, error, and cancellation** are distinct moments in Reactor.
+- Ensure read–check–write steps of a business invariant run inside **the same transaction context**.
+- Distinguish `CouchbaseTransactionalOperator` from `@Transactional`, Spring's generic `TransactionalOperator`, and Couchbase Java SDK's `cluster.transactions().run(...)`.
+- Recognize the limitations of `Mono.when`, `retryWhen`, `block()`, side effects inside callbacks, and calling `subscribe()` manually.
+- Separate **`@Version`/CAS** on one document from **multi-document atomicity**, and distinguish transactions from SQL++ scan consistency.
+- Test **successful commits, error rollbacks, contention, ambiguous commit outcomes, and idempotency** on a test Couchbase environment.
 
-## 2. Giao dịch lập trình khác giao dịch khai báo như thế nào?
+## 2. How Do Programmatic Transactions Differ from Declarative Transactions?
 
-Một giao dịch nghiệp vụ chỉ hợp lệ nếu những mutation cần bảo vệ **được cam kết như một đơn vị**.
+A business transaction is only valid if the mutations needing protection **are committed as a single unit**.
 
-Ví dụ chuyển 40 điểm từ tài khoản A101 sang A102:
+Example transferring 40 points from account A101 to A102:
 
 ```text
-Ban đầu:
+Initial:
   account::tenant-a::A101 = 150
   account::tenant-a::A102 =  50
 
-Khi giao dịch thành công:
+When transaction succeeds:
   account::tenant-a::A101 = 110
   account::tenant-a::A102 =  90
 
-Bất biến:
-  Điểm nguồn không âm.
-  Tổng điểm hai tài khoản luôn bằng 200 ở trạng thái commit.
+Invariant:
+  Source points are non-negative.
+  Total points across both accounts always equal 200 in committed state.
 ```
 
-Nếu trừ nguồn rồi lỗi trước khi cộng đích, không được công bố chuyển điểm thành công.
+If source is deducted and an error happens before crediting target, the transfer must not be published as successful.
 
-Có hai phong cách quản lý transaction ở tầng Spring:
+There are two transaction management styles at the Spring layer:
 
-| Phong cách | Điểm xác định ranh giới | Điểm mạnh | Điểm cần thận trọng |
+| Style | Boundary Definition Point | Strengths | What Requires Caution |
 | --- | --- | --- | --- |
-| **Khai báo** bằng `@Transactional` | Annotation trên service method; Spring transaction advice | Ngắn gọn, ranh giới use case dễ đọc | Spring proxy, chọn đúng manager, method thực sự được intercept |
-| **Lập trình** bằng `CouchbaseTransactionalOperator` | Đoạn Publisher được bao trong `operator.execute(...)` | Rõ transaction scope ngay trong code, hợp pipeline reactive | Phải hiểu subscription, context propagation, error/cancel/retry |
-| **SDK callback** bằng `cluster.transactions().run(...)` | Callback nhận `ctx` từ SDK | Thao tác transaction KV/SQL++ theo API SDK tường minh | Không tự dùng converter/entity mapping của Spring Data, không tự phối hợp với JPA |
+| **Declarative** with `@Transactional` | Annotation on service method; Spring transaction advice | Concise, use-case boundary easy to read | Spring proxy, picking right manager, method actually intercepted |
+| **Programmatic** with `CouchbaseTransactionalOperator` | Publisher segment wrapped in `operator.execute(...)` | Clear transaction scope directly in code, fits reactive pipelines | Must understand subscription, context propagation, error/cancel/retry |
+| **SDK callback** with `cluster.transactions().run(...)` | Callback receiving `ctx` from SDK | Explicit KV/SQL++ transaction operations per SDK API | Does not auto-use Spring Data converters/entity mapping, does not coordinate with JPA |
 
-**Cả ba cách đều có thể đúng**, tùy phiên bản và đường API. Không có lựa chọn nào tự động thay thế yêu cầu thiết kế business invariant, quyền truy cập, idempotency hoặc kiểm thử.
+**All three approaches can be valid**, depending on version and API path. None automatically replaces the need to design business invariants, permissions, idempotency, or tests.
 
-## 3. Khi nào nên dùng CouchbaseTransactionalOperator?
+## 3. When Should You Use `CouchbaseTransactionalOperator`?
 
-### 3.1. Các tình huống phù hợp
+### 3.1. Appropriate Scenarios
 
-- Service muốn trả `Mono<Result>` hoặc `Flux<Result>`, và ranh giới transaction cần bao một **đoạn pipeline cụ thể**.
-- Một adapter thực hiện thao tác nhiều document cần được gọi từ nhiều use case; muốn **đóng gói scope** để caller không phải đặt `@Transactional`.
-- Cần chủ động tạo một transaction cho một bước trong workflow lớn, nhưng giữ các bước như gọi HTTP, phát sự kiện hoặc tạo báo cáo **ngoài transaction**.
-- Muốn tránh phụ thuộc vào Spring AOP proxy ở nơi không phù hợp, ví dụ khi xây pipeline trong helper được sử dụng có chủ đích và operator được inject từ context.
-- Muốn kiểm thử rõ ràng publisher nào **nằm trong** và publisher nào **nằm ngoài** transaction.
+- A service wants to return `Mono<Result>` or `Flux<Result>`, and the transaction boundary must enclose a **specific pipeline segment**.
+- An adapter executing a multi-document operation will be called from multiple use cases; you want to **encapsulate scope** so callers do not have to declare `@Transactional`.
+- You need to explicitly open a transaction for one step in a larger workflow, while keeping steps like HTTP calls, event publishing, or reporting **outside the transaction**.
+- You want to avoid relying on Spring AOP proxies where inappropriate, such as building a pipeline in a dedicated helper with the operator injected from context.
+- You want to test clearly which publishers are **inside** and which are **outside** the transaction.
 
-### 3.2. Khi không cần dùng operator
+### 3.2. When the Operator Is Not Needed
 
-- Chỉ đọc một document bằng `findById`, không có yêu cầu nhất quán xuyên nhiều mutation.
-- Chỉ cập nhật một document có CAS/`@Version` phù hợp; transaction nhiều document có thể không cần thiết.
-- Một batch nhiều document độc lập được phép thành công từng phần, có checkpoint và retry.
-- Một use case imperative đã có service method `@Transactional` hoạt động đúng và đã được integration test; không cần bọc thêm operator chỉ để tăng số abstraction.
-- Muốn giao dịch ACID xuyên Couchbase và PostgreSQL, Kafka, email hoặc payment gateway: operator **không** giải quyết distributed transaction.
+- Only reading one document via `findById`, with no consistency requirement spanning multiple mutations.
+- Only updating one document with appropriate CAS/`@Version`; a multi-document transaction may be unnecessary.
+- A batch of many independent documents where partial success is allowed, handled via checkpoints and retries.
+- An imperative use case already has a working, integration-tested `@Transactional` service method; no need to wrap an operator just to add another abstraction.
+- Wanting ACID transactions spanning Couchbase and PostgreSQL, Kafka, email, or a payment gateway: the operator **does not** solve distributed transactions.
 
-**Lựa chọn bắt đầu từ invariant**, không phải từ việc ứng dụng đã sử dụng Reactor hay Spring Data.
+**The choice starts from the invariant**, not from whether the application already uses Reactor or Spring Data.
 
-## 4. Ba câu hỏi phải trả lời trước khi dùng operator
+## 4. Three Questions to Answer Before Using the Operator
 
-Trước khi viết `operator.execute(...)`, hãy xác minh:
+Before writing `operator.execute(...)`, verify:
 
-1. **Couchbase operations có được giao dịch hỗ trợ không?** KV find/insert/replace/remove thường là nhóm cần xem xét trước; SQL++ query, derived query và bulk operations có giới hạn riêng theo version.
-2. **Những operations đó có cùng transaction-aware infrastructure không?** Template, repository, manager và cluster phải được cấu hình đúng; không trộn một SDK Collection lấy từ cluster khác.
-3. **Tập read/write có bao trùm bất biến nghiệp vụ không?** Nếu chuyển điểm cần đồng thời cập nhật source, target và transfer record, cả ba mutation cần nằm trong ranh giới nhất quán được thiết kế.
+1. **Are the Couchbase operations transaction-supported?** KV find/insert/replace/remove are the primary group to consider first; SQL++ queries, derived queries, and bulk operations have version-specific limits.
+2. **Do those operations share the same transaction-aware infrastructure?** Template, repository, manager, and cluster must be properly configured; do not mix in an SDK Collection obtained from another cluster.
+3. **Does the read/write set cover the business invariant?** If a transfer must update source, target, and a transfer record simultaneously, all three mutations belong in the designed consistency boundary.
 
 ```mermaid
 flowchart TD
-    A["Business invariant"] --> B["Đọc và ghi những document nào?"]
-    B --> C{"Tất cả operation được hỗ trợ?"}
-    C -->|"Chưa xác minh"| D["Đối chiếu version/API, viết test"]
-    C -->|"Có"| E{"Cùng transaction context?"}
-    E -->|"Không"| F["Sửa wiring / đường API"]
-    E -->|"Có"| G["operator.execute(...)"]
-    G --> H["Subscribe và chờ completion"]
+    A["Business invariant"] --> B["Which documents are read and written?"]
+    B --> C{"All operations supported?"}
+    C -->|"Unverified"| D["Check version/API, write tests"]
+    C -->|"Yes"| E{"Same transaction context?"}
+    E -->|"No"| F["Fix wiring / API path"]
+    E -->|"Yes"| G["operator.execute(...)"]
+    G --> H["Subscribe and await completion"]
     H --> I["Test commit, abort, conflict"]
 ```
 
-**Không nên đưa một mutation rất quan trọng vào operator rồi mặc định là nó transactional chỉ vì không phát sinh lỗi biên dịch.**
+**Never put a critical mutation inside an operator and assume it is transactional simply because it compiles without errors.**
 
-## 5. Hạ tầng Spring Data Couchbase cần có
+## 5. Required Spring Data Couchbase Infrastructure
 
-Ví dụ ứng dụng Spring Boot dùng bucket `appdata`:
+Example Spring Boot application using bucket `appdata`:
 
 ```yaml
 spring:
@@ -111,34 +111,34 @@ spring:
       bucket-name: appdata
 ```
 
-Đây là cấu hình kết nối **minh họa cho môi trường thử nghiệm**, chưa phải đầy đủ cho production. Mật khẩu không được hard-code; hệ thống thực cần TLS, RBAC tối thiểu, secret manager, cấu hình timeout/durability và giám sát.
+This is an **illustrative connection config for a test environment**, not complete for production. Passwords must not be hard-coded; real systems require TLS, least-privilege RBAC, a secret manager, timeout/durability configuration, and monitoring.
 
-Để sử dụng giao dịch, cần xác minh:
+To use transactions, verify:
 
-- **Couchbase Server, Java SDK, Spring Data Couchbase, Spring Boot và JDK** là bộ phiên bản tương thích với cơ chế transaction được dùng.
-- Data Service truy cập được bucket/collection. Query/Index Service và secondary index cần thiết nếu giao dịch dùng SQL++.
-- Transaction metadata, thường liên quan **Active Transaction Record (ATR)**, có nơi lưu phù hợp và được cấp quyền.
-- Spring Data đã cấu hình các bean **`CouchbaseTemplate`, `ReactiveCouchbaseTemplate`, repository, transaction manager/operator** phù hợp với version.
-- Các document liên quan cùng loại hoặc khác loại trỏ đúng bucket/scope/collection và có quyền đọc/ghi.
-- Cơ chế transaction được thử nghiệm thật: CRUD KV thành công **không đủ** để chứng minh transaction có thể commit/abort đúng.
+- **Couchbase Server, Java SDK, Spring Data Couchbase, Spring Boot, and JDK** form a version set compatible with the transaction mechanism in use.
+- Data Service can access the bucket/collection. Query/Index Services and secondary indexes are needed if the transaction uses SQL++.
+- Transaction metadata, typically involving **Active Transaction Records (ATR)**, has an appropriate storage location and granted permissions.
+- Spring Data has configured **`CouchbaseTemplate`, `ReactiveCouchbaseTemplate`, repositories, and transaction manager/operator** beans matching the version.
+- Related documents of the same or different types target the right bucket/scope/collection with read/write permissions.
+- The transaction mechanism is actually tested: working KV CRUD **is not sufficient** to prove transactions can commit/abort properly.
 
-### 5.1. Không tự tạo cấu hình transaction trùng nhau
+### 5.1. Do Not Create Duplicate Transaction Configurations
 
-`AbstractCouchbaseConfiguration` hoặc Spring Boot auto-configuration có thể đã đăng ký các bean hạ tầng tùy phiên bản. Đừng tự tạo nhiều transaction managers/operators cùng loại khi chưa kiểm tra application context.
+`AbstractCouchbaseConfiguration` or Spring Boot auto-configuration may already register infrastructure beans depending on version. Never manually create multiple transaction managers/operators of the same kind without inspecting the application context.
 
-Nếu dự án dùng nhiều Couchbase clusters hoặc buckets, cần xác định **operator/manager tương ứng với operations nào**. Một template trỏ cluster A không mặc nhiên có cùng transaction context với operator được tạo cho cluster B.
+If a project uses multiple Couchbase clusters or buckets, identify **which operator/manager corresponds to which operations**. A template pointing to cluster A does not implicitly share a transaction context with an operator built for cluster B.
 
-### 5.2. Chọn đúng manager
+### 5.2. Selecting the Right Manager
 
-Trong những dòng Spring Data Couchbase có callback-based transaction integration, API công bố class **`org.springframework.data.couchbase.transaction.CouchbaseCallbackTransactionManager`**, và bean thường có tên **`couchbaseTransactionManager`**.
+In Spring Data Couchbase lines with callback-based transaction integration, the API publishes class **`org.springframework.data.couchbase.transaction.CouchbaseCallbackTransactionManager`**, and the bean is typically named **`couchbaseTransactionManager`**.
 
-Tên class Java và tên bean không giống nhau. Tên gọi chung “CouchbaseTransactionManager” trong tài liệu không có nghĩa class import cùng tên luôn tồn tại.
+The Java class name and bean name differ. The generic phrase "CouchbaseTransactionManager" in docs does not mean an identically named importable class always exists.
 
-Khi app còn dùng JPA, tránh nhầm manager Couchbase với `JpaTransactionManager`. Một manager JPA không làm các mutation Couchbase tự rollback và ngược lại.
+When the app also uses JPA, avoid confusing the Couchbase manager with `JpaTransactionManager`. A JPA manager does not automatically roll back Couchbase mutations, and vice versa.
 
-## 6. Tạo hoặc inject CouchbaseTransactionalOperator
+## 6. Creating or Injecting `CouchbaseTransactionalOperator`
 
-Cách được ưu tiên trong ứng dụng Spring Data đã cấu hình đúng là **inject operator bean**:
+The preferred approach in a properly configured Spring Data application is **injecting the operator bean**:
 
 ```java
 package com.example.loyalty;
@@ -158,32 +158,32 @@ public class LoyaltyTransactionAdapter {
 }
 ```
 
-Khi cần tạo operator bằng code và dòng API hỗ trợ factory tương ứng, có thể dùng dạng:
+When creating the operator programmatically and the API line supports the corresponding factory, you can use:
 
 ```java
 import org.springframework.data.couchbase.transaction.CouchbaseCallbackTransactionManager;
 import org.springframework.data.couchbase.transaction.CouchbaseTransactionalOperator;
 
-// Manager phải được cấu hình trên cùng hạ tầng Couchbase.
+// Manager must be configured on the same Couchbase infrastructure.
 CouchbaseTransactionalOperator operator =
         CouchbaseTransactionalOperator.create(
                 couchbaseCallbackTransactionManager);
 ```
 
-Ở đây `couchbaseCallbackTransactionManager` là **một biến/bean đã được inject**, không phải constructor cần tạo ngẫu nhiên trong method. Tên class, overload `create(...)` và cách cung cấp bean phải được đối chiếu với **JavaDoc của Spring Data Couchbase version đang sử dụng**.
+Here `couchbaseCallbackTransactionManager` is **an injected variable/bean**, not a constructor to instantiate arbitrarily inside a method. Exact class names, `create(...)` overloads, and bean provisioning must be checked against the **Javadoc of the Spring Data Couchbase version you use**.
 
-Không nhầm với:
+Do not confuse with:
 
 ```java
-// Không tự giả định operator chung này tương đương:
+// Do not assume this generic operator is equivalent:
 org.springframework.transaction.reactive.TransactionalOperator
 ```
 
-Couchbase có integration callback và operator chuyên biệt; không thể thay bằng bất kỳ operator nào khác chỉ vì cùng có chữ “Transactional”.
+Couchbase has specialized callback integration and a dedicated operator; you cannot substitute an arbitrary operator merely because both contain the word "Transactional."
 
-## 7. Entity mẫu có @Version: dữ liệu nào được bảo vệ?
+## 7. Sample Entity with `@Version`: What Data Is Protected?
 
-Trong bucket `appdata`, scope `loyalty` và collection `accounts`:
+In bucket `appdata`, scope `loyalty`, and collection `accounts`:
 
 ```java
 package com.example.loyalty;
@@ -262,17 +262,17 @@ public class Account {
 }
 ```
 
-- `@Id` là document key, ví dụ `account::tenant-a::A101`.
-- `@Scope("loyalty")` và `@Collection("accounts")` xác định keyspace, không tự tạo namespace trên server.
-- `@Version Long` gắn với metadata **CAS**; trong các dòng Spring Data Couchbase transaction integration, trường này là yêu cầu quan trọng để mapping entity tham gia transaction phù hợp.
-- Không tự tăng `version + 1` vì CAS không phải business counter.
-- `@Version` chỉ là cơ chế optimistic locking trên **từng document**; transaction nhiều document yêu cầu context của operator/SDK.
+- `@Id` is the document key, e.g., `account::tenant-a::A101`.
+- `@Scope("loyalty")` and `@Collection("accounts")` identify the keyspace; they do not auto-create namespaces on the server.
+- `@Version Long` binds to **CAS** metadata; in Spring Data Couchbase transaction integration lines, this field is an important requirement for mapping participating entities properly.
+- Do not manually increment `version + 1` because CAS is not a business counter.
+- `@Version` is only a **per-document** optimistic locking mechanism; multi-document transactions require the operator/SDK context.
 
-Nếu ứng dụng thêm trường JSON `schemaVersion` để version hóa cấu trúc dữ liệu, hãy giữ nó **độc lập** với CAS.
+If the application adds a JSON `schemaVersion` field to version data structures, keep it **independent** from CAS.
 
-## 8. ReactiveCouchbaseTemplate là gì trong ví dụ này?
+## 8. What Is `ReactiveCouchbaseTemplate` in This Example?
 
-`ReactiveCouchbaseTemplate` cung cấp API Spring Data reactive cho đọc và ghi entity:
+`ReactiveCouchbaseTemplate` provides a reactive Spring Data API for reading and writing entities:
 
 ```java
 import org.springframework.data.couchbase.core.ReactiveCouchbaseTemplate;
@@ -286,21 +286,21 @@ public Mono<Account> read(
 }
 ```
 
-Các operation tương ứng có thể gồm:
+Corresponding operations can include:
 
-- `findById(Account.class).one(key)`: đọc theo document key.
-- `insertById(Account.class).one(entity)`: insert-only theo key.
-- `replaceById(Account.class).one(entity)`: thay thế document có sẵn.
-- `removeById(Account.class).one(key)`: xóa document theo key.
-- `findByQuery(Account.class).matching(query).all()`: truy vấn SQL++ theo entity mapping.
+- `findById(Account.class).one(key)`: read by document key.
+- `insertById(Account.class).one(entity)`: insert-only by key.
+- `replaceById(Account.class).one(entity)`: replace an existing document.
+- `removeById(Account.class).one(key)`: remove document by key.
+- `findByQuery(Account.class).matching(query).all()`: SQL++ query using entity mapping.
 
-Chữ ký fluent API và **tập operations thực sự hỗ trợ transaction** cần kiểm tra theo version. Đặc biệt, `findByQuery`/SQL++, bulk, tùy chọn expiry hoặc một số operation đặc thù có thể có giới hạn khác với KV find/replace.
+Fluent API signatures and **the exact set of operations supporting transactions** must be checked per version. In particular, `findByQuery`/SQL++, bulk operations, expiration options, or specialized operations may have different limits than KV find/replace.
 
-**Template không phải SDK thuần**: nó áp dụng mapping entity của Spring Data. Ngược lại, gọi `Collection.upsert(id, JsonObject)` qua Java SDK không tự sử dụng Spring Data converter hoặc tự tham gia operator.
+**Template is not raw SDK**: it applies Spring Data entity mapping. Conversely, calling `Collection.upsert(id, JsonObject)` via the Java SDK does not automatically apply Spring Data converters or join the operator.
 
-## 9. Cơ chế `operator.execute(...)`
+## 9. How `operator.execute(...)` Works
 
-Đoạn mã cơ bản:
+Basic code:
 
 ```java
 import org.springframework.data.couchbase.transaction.CouchbaseTransactionalOperator;
@@ -317,7 +317,7 @@ public Flux<Account> suspendAccounts(
                     .one(key)
                     .switchIfEmpty(Mono.error(
                             new IllegalArgumentException(
-                                    "Account không tồn tại")))
+                                    "Account does not exist")))
                     .flatMap(account -> {
                         account.setStatus("SUSPENDED");
                         return template.replaceById(Account.class)
@@ -326,25 +326,25 @@ public Flux<Account> suspendAccounts(
 }
 ```
 
-Ở phiên bản có API `execute(...)` như ví dụ, operator nhận một callback xây **Publisher**. Kết quả được biểu diễn bằng publisher để caller subscribe.
+In versions with an `execute(...)` API as shown, the operator accepts a callback that constructs a **Publisher**. The result is exposed as a publisher for the caller to subscribe to.
 
-`status` trong callback đại diện trạng thái/ngữ cảnh transaction theo API; ví dụ chưa cần thao tác trực tiếp với đối tượng đó. Không xem `status` là một `EntityManager` hay SQL++ query context của SDK.
+`status` in the callback represents transaction state/context per the API; this example does not need to interact directly with that object. Do not mistake `status` for an `EntityManager` or an SDK SQL++ query context.
 
-### 9.1. Điều gì thuộc transaction scope?
+### 9.1. What Belongs to the Transaction Scope?
 
-Trong ví dụ:
+In the example:
 
-1. Đọc Account bằng reactive template.
-2. Nếu không tìm thấy, phát lỗi.
-3. Đổi trạng thái trong object Java.
-4. Replace document bằng reactive template.
-5. Khi pipeline hoàn tất theo contract, transaction có thể được commit.
+1. Read `Account` via reactive template.
+2. If not found, emit an error.
+3. Update status in the Java object.
+4. Replace the document via reactive template.
+5. When the pipeline completes per contract, the transaction can commit.
 
-Điều này chỉ hợp lệ nếu template/operation đang dùng **tham gia context mà operator quản lý**, bean đã được cấu hình tương thích và publisher không bị cắt ngang sai cách.
+This is only valid if the template/operations used **join the context managed by the operator**, beans are configured compatibly, and the publisher is not improperly short-circuited.
 
-### 9.2. `Flux<T>` và `Mono<T>`
+### 9.2. `Flux<T>` and `Mono<T>`
 
-Một số biến thể API `execute(...)` trả `Flux<T>` dù callback bên trong tạo `Mono<T>`. Nếu service muốn trả đúng một kết quả, có thể dùng:
+Some variants of `execute(...)` return `Flux<T>` even when the inner callback builds a `Mono<T>`. If the service wants to return a single result, it can use:
 
 ```java
 public Mono<Account> suspendOne(
@@ -357,7 +357,7 @@ public Mono<Account> suspendOne(
                     .one(key)
                     .switchIfEmpty(Mono.error(
                             new IllegalArgumentException(
-                                    "Không tìm thấy account")))
+                                    "Account not found")))
                     .flatMap(account -> {
                         account.setStatus("SUSPENDED");
                         return template.replaceById(Account.class)
@@ -367,22 +367,22 @@ public Mono<Account> suspendOne(
 }
 ```
 
-`single()` yêu cầu đúng một phần tử và phải đợi publisher hoàn tất. Không dùng `next()` một cách máy móc để lấy phần tử đầu của `Flux` giao dịch, vì nó có thể **hủy subscription sớm** trước khi phần còn lại hoàn tất.
+`single()` requires exactly one element and must wait for publisher completion. Do not mechanically use `next()` to grab the first element of a transactional `Flux`, as it may **cancel the subscription early** before the rest completes.
 
-**Ghi chú phiên bản:** nếu phiên bản API khác trả về kiểu hoặc chữ ký khác, cần điều chỉnh theo JavaDoc thực tế. Điều quan trọng là **không phát thành công cho caller trước khi biết giao dịch đã kết thúc theo contract**.
+**Version note:** if another API version returns a different type or signature, adjust to the actual Javadoc. The key is **never emitting success to the caller before knowing the transaction has finished per contract**.
 
-## 10. Assembly, subscription và completion là các thời điểm khác nhau
+## 10. Assembly, Subscription, and Completion Are Distinct Moments
 
-Reactor thường xử lý theo mô hình **lazy subscription**.
+Reactor typically follows **lazy subscription**.
 
 ```java
 Mono<Account> workflow = suspendOne(
         operator, template, accountKey);
 
-// Chỉ tạo publisher, chưa chứng minh mutation đã thực thi.
+// Only constructs the publisher; does not prove mutations executed.
 ```
 
-Khi caller subscribe, pipeline mới được thực thi:
+Only when the caller subscribes does the pipeline run:
 
 ```java
 workflow.subscribe(
@@ -390,28 +390,28 @@ workflow.subscribe(
         error -> System.err.println(error.getMessage()));
 ```
 
-Đoạn `subscribe(...)` chỉ để minh họa lifecycle. Trong service WebFlux, **thường không tự gọi `subscribe()`**; hãy **trả publisher** cho framework hoặc cho tầng điều phối có trách nhiệm subscribe và xử lý kết quả. Tự subscribe rồi return ngay thường khiến transaction chạy độc lập với request, làm mất khả năng biết đúng khi nào commit và xử lý lỗi.
+That `subscribe(...)` snippet is only to illustrate lifecycle. In a WebFlux service, **do not typically call `subscribe()` manually**; **return the publisher** to the framework or an orchestration layer responsible for subscribing and handling results. Manually subscribing and returning immediately often lets the transaction run detached from the request, losing visibility into commit timing and errors.
 
-### 10.1. Vì sao không tự gọi `subscribe()` bên trong transaction?
+### 10.1. Why Not Call `subscribe()` Manually Inside a Transaction?
 
-Mẫu sai:
+Wrong pattern:
 
 ```java
 return operator.execute(status -> {
     template.replaceById(Account.class)
             .one(accountA)
-            .subscribe(); // Subscription tách rời!
+            .subscribe(); // Detached subscription!
 
     return template.replaceById(Account.class)
             .one(accountB);
 });
 ```
 
-Publisher thứ nhất được subscribe riêng, có thể chạy **ngoài phạm vi điều phối mà operator quản lý** hoặc hoàn tất sau khi publisher chính kết thúc. Vì vậy không được coi hai mutation là một transaction.
+The first publisher is subscribed independently, potentially executing **outside the coordination scope managed by the operator** or finishing after the main publisher completes. Therefore, the two mutations must not be considered a single transaction.
 
-Cách đúng là **trả về một pipeline duy nhất** nối các thao tác cần thiết.
+The right way is **returning a single composed pipeline** chaining all required operations.
 
-### 10.2. Sử dụng `flatMap`, `then` để nối tuần tự
+### 10.2. Using `flatMap` and `then` to Chain Sequentially
 
 ```java
 return operator.execute(status ->
@@ -423,15 +423,15 @@ return operator.execute(status ->
 );
 ```
 
-`then(...)` chỉ chạy bước sau khi bước trước hoàn tất thành công; `Mono.defer(...)` trì hoãn việc tạo publisher bước sau đến lúc cần. Cách nối này giúp mọi lỗi đi theo cùng pipeline và đi qua transaction scope, **nếu operations và context được hỗ trợ**.
+`then(...)` executes the next step only after the previous step completes successfully; `Mono.defer(...)` defers constructing the next publisher until needed. This chaining ensures all errors flow through the same pipeline and transaction scope, **provided the operations and context are supported**.
 
-Đối với mutation có phụ thuộc vào trạng thái vừa đọc, ưu tiên đặt **kiểm tra và tính toán** trong một `flatMap` được thực thi bên trong pipeline, thay vì đọc trước ở một method ngoài transaction rồi dùng object stale.
+For mutations depending on freshly read state, prefer placing **validation and calculation** inside a `flatMap` executed within the pipeline, rather than reading ahead of time in a non-transactional method and using a stale object.
 
-## 11. Ví dụ đầy đủ: chuyển điểm qua CouchbaseTransactionalOperator
+## 11. Complete Example: Transferring Points via `CouchbaseTransactionalOperator`
 
-### 11.1. Interface nghiệp vụ
+### 11.1. Business Interface
 
-Giả sử ứng dụng đã xác thực caller, cung cấp tenant đã được ủy quyền, source key, target key và số điểm:
+Suppose the application has authenticated the caller and supplies the authorized tenant, source key, target key, and points amount:
 
 ```java
 package com.example.loyalty;
@@ -444,7 +444,7 @@ public record TransferCommand(
 }
 ```
 
-Để giữ ví dụ tập trung vào transaction, ta trả về một bản ghi kết quả đơn giản:
+To keep the example focused on transactions, we return a simple result record:
 
 ```java
 package com.example.loyalty;
@@ -458,9 +458,9 @@ public record TransferReceipt(
 }
 ```
 
-Trong production, cần có **transferId/idempotency key** ổn định để xử lý retry và commit ambiguous. Ví dụ dưới đây chưa phải implementation giao dịch tài chính production hoàn chỉnh.
+In production, you need a stable **`transferId`/idempotency key** to handle retries and ambiguous commits. The example below is not yet a complete production financial transaction implementation.
 
-### 11.2. Service reactive dùng operator
+### 11.2. Reactive Service Using the Operator
 
 ```java
 package com.example.loyalty;
@@ -489,7 +489,7 @@ public class ReactiveTransferService {
                 Objects.equals(
                         command.sourceKey(), command.targetKey())) {
             return Mono.error(new IllegalArgumentException(
-                    "Yêu cầu chuyển điểm không hợp lệ"));
+                    "Invalid points transfer request"));
         }
 
         return operator.execute(status ->
@@ -497,13 +497,13 @@ public class ReactiveTransferService {
                         .one(command.sourceKey())
                         .switchIfEmpty(Mono.error(
                                 new IllegalArgumentException(
-                                        "Nguồn không tồn tại")))
+                                        "Source does not exist")))
                         .flatMap(source ->
                                 template.findById(Account.class)
                                         .one(command.targetKey())
                                         .switchIfEmpty(Mono.error(
                                                 new IllegalArgumentException(
-                                                        "Đích không tồn tại")))
+                                                        "Target does not exist")))
                                         .flatMap(target ->
                                                 stageTransfer(
                                                         command,
@@ -522,18 +522,18 @@ public class ReactiveTransferService {
         if (!tenantId.equals(source.getTenantId())
                 || !tenantId.equals(target.getTenantId())) {
             return Mono.error(new IllegalStateException(
-                    "Sai tenant đã được ủy quyền"));
+                    "Wrong authorized tenant"));
         }
 
         if (!"OPEN".equals(source.getStatus())
                 || !"OPEN".equals(target.getStatus())) {
             return Mono.error(new IllegalStateException(
-                    "Tài khoản không sẵn sàng"));
+                    "Account is not ready"));
         }
 
         if (source.getRewardPoints() < command.amount()) {
             return Mono.error(new IllegalStateException(
-                    "Nguồn không đủ điểm"));
+                    "Insufficient source points"));
         }
 
         final long newSource =
@@ -544,7 +544,7 @@ public class ReactiveTransferService {
                     target.getRewardPoints(), command.amount());
         } catch (ArithmeticException ex) {
             return Mono.error(new IllegalStateException(
-                    "Tràn số điểm đích", ex));
+                    "Target points overflow", ex));
         }
 
         source.setRewardPoints(newSource);
@@ -565,34 +565,34 @@ public class ReactiveTransferService {
 }
 ```
 
-### 11.3. Đọc luồng thực thi
+### 11.3. Tracing the Execution Flow
 
-- `transfer(...)` kiểm tra định dạng cơ bản trước khi tạo transaction scope.
-- `operator.execute(...)` tạo phạm vi chứa **đọc source, đọc target, kiểm tra bất biến và thay đổi cả hai document**.
-- Hai lần đọc được nối tuần tự, giúp tránh giả định ngầm về hai mutation chạy song song trong transaction.
-- `stageTransfer` tính toán trên **các entity vừa được đọc trong pipeline**.
-- `replaceById` của source chạy trước target; nếu bước sau phát lỗi, **transaction phải abort theo contract hỗ trợ**, không commit nguồn như một ghi độc lập.
-- `thenReturn(...)` chỉ phát receipt khi hai Publisher ghi đã hoàn tất theo luồng; operator còn phải hoàn tất transaction theo semantics của chính nó.
-- `single()` chờ một kết quả và completion thay vì cắt publisher sau phần tử đầu.
+- `transfer(...)` validates basic formatting before creating the transaction scope.
+- `operator.execute(...)` establishes a scope containing **reading source, reading target, checking invariants, and modifying both documents**.
+- The two reads are chained sequentially, avoiding implicit assumptions about concurrent mutations inside a transaction.
+- `stageTransfer` computes on **the entities just read inside the pipeline**.
+- `replaceById` for source runs before target; if the later step emits an error, **the transaction must abort per supported contract**, rather than committing the source as an independent write.
+- `thenReturn(...)` only emits the receipt when both write Publishers have completed in the stream; the operator must also finalize the transaction per its own semantics.
+- `single()` awaits one result and completion instead of truncating the publisher after the first element.
 
-**Điều kiện bắt buộc:** `ReactiveCouchbaseTemplate`, `CouchbaseTransactionalOperator`, transaction manager và Couchbase client factory phải được cấu hình tương thích. Những đường fluent operation cụ thể phải có **transaction support trong phiên bản dùng**. Trước production phải chứng minh abort bằng integration test trên Couchbase thật.
+**Mandatory condition:** `ReactiveCouchbaseTemplate`, `CouchbaseTransactionalOperator`, transaction manager, and Couchbase client factory must be compatibly configured. The specific fluent operation paths must have **transaction support in your version**. Before production, prove abort behavior with an integration test on real Couchbase.
 
-### 11.4. Không tự đặt toàn bộ niềm tin vào một ví dụ code
+### 11.4. Do Not Put Blind Faith in a Code Example
 
-Ví dụ chưa giải quyết mọi vấn đề:
+The example does not yet solve every concern:
 
-- Chưa có `transferId` để ngăn client retry chuyển điểm hai lần.
-- Chưa xử lý trạng thái `UNKNOWN` khi commit response bị mất.
-- Chưa ghi ledger/audit record cùng transaction.
-- Chưa phân tích durability/timeout và chính sách retry theo workload.
-- Chưa quy định cơ chế trả lỗi ra HTTP và đối soát.
-- Chưa chứng minh đúng version có hỗ trợ mọi operation bằng integration test.
+- No `transferId` yet to prevent client retries from transferring twice.
+- No handling yet for `UNKNOWN` state when the commit response is lost.
+- No ledger/audit record written in the same transaction yet.
+- No workload analysis of durability/timeouts and retry policy yet.
+- No defined HTTP error mapping and reconciliation mechanism yet.
+- Not yet proven by integration tests that your exact version supports every operation.
 
-Đây là **mẫu xây pipeline**, không phải giao dịch tiền tệ có thể triển khai nguyên trạng.
+This is a **pipeline-construction pattern**, not a drop-in production financial transaction.
 
-## 12. Tại sao `Mono.when` không tự tạo transaction?
+## 12. Why Doesn't `Mono.when` Automatically Create a Transaction?
 
-Ví dụ sai nếu không có transaction context:
+Wrong example without a transaction context:
 
 ```java
 Mono<Void> workflow = Mono.when(
@@ -600,31 +600,31 @@ Mono<Void> workflow = Mono.when(
         template.replaceById(Account.class).one(accountB).then());
 ```
 
-`Mono.when(...)` chỉ chờ các publisher hoàn tất; nó **không tạo atomicity**. Nếu A đã ghi rồi B lỗi, A không tự rollback.
+`Mono.when(...)` only awaits publisher completion; it **does not create atomicity**. If A writes and B errors, A does not automatically roll back.
 
-Khi đã có operator, vấn đề cần phân biệt:
+Even inside an operator, distinguish clearly:
 
-- `operator.execute(...)` mới là API biểu diễn transaction scope.
-- `Mono.when(...)` chỉ là cách phối hợp nhiều publisher.
-- Thao tác parallel trên cùng transaction context có thể làm tăng xung đột hoặc vi phạm giới hạn API transaction theo version.
+- `operator.execute(...)` is the API expressing the transaction scope.
+- `Mono.when(...)` merely coordinates multiple publishers.
+- Parallel operations within the same transaction context can increase conflicts or violate version-specific transaction API limits.
 
-Đối với quy trình đọc–kiểm tra–ghi có phụ thuộc trạng thái, **ưu tiên nối tuần tự** bằng `flatMap`/`then` để dễ kiểm soát thứ tự và lỗi. Không dùng concurrency như một cách tối ưu mặc định trong giao dịch nhiều document.
+For state-dependent read–check–write workflows, **prefer sequential chaining** with `flatMap`/`then` so ordering and error paths stay clear. Do not use concurrency as a default optimization inside multi-document transactions.
 
-## 13. Error trong publisher quyết định đường abort
+## 13. Errors in the Publisher Determine the Abort Path
 
-Một pipeline reactive có các loại tín hiệu:
+A reactive pipeline has these signal types:
 
-| Tín hiệu | Ý nghĩa ở mức Reactor | Ý nghĩa cần kiểm tra với transaction |
+| Signal | Meaning at Reactor Level | Meaning to Check with Transactions |
 | --- | --- | --- |
-| `onNext(value)` | Phát một giá trị | Chưa nhất thiết là commit đã được xác nhận |
-| `onComplete()` | Publisher kết thúc thành công | Operator có thể hoàn tất commit theo contract |
-| `onError(error)` | Publisher thất bại | Operator/manager cần xử lý abort theo API hỗ trợ |
-| `cancel()` | Subscription bị hủy | Phải xem semantics cancellation/cleanup của phiên bản, không tự giả định rollback đã xác nhận |
-| Không có subscription | Publisher chưa được chạy | Không coi transaction đã diễn ra |
+| `onNext(value)` | Emits a value | Does not necessarily mean commit is confirmed |
+| `onComplete()` | Publisher finished successfully | Operator can finalize commit per contract |
+| `onError(error)` | Publisher failed | Operator/manager must handle abort per supported API |
+| `cancel()` | Subscription was cancelled | Check version's cancellation/cleanup semantics; do not assume confirmed rollback |
+| No subscription | Publisher never ran | Do not consider the transaction executed |
 
-### 13.1. Propagate lỗi, không âm thầm thay bằng success
+### 13.1. Propagate Errors; Do Not Silently Replace with Success
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ```java
 return operator.execute(status ->
@@ -633,13 +633,13 @@ return operator.execute(status ->
                 .then(template.replaceById(Account.class).one(target))
                 .onErrorResume(error -> {
                     logger.warn("Failed", error);
-                    return Mono.just(source); // Nuốt lỗi!
+                    return Mono.just(source); // Swallows the error!
                 }));
 ```
 
-Nếu mutation đích lỗi nhưng callback chuyển thành một kết quả thành công, operator có thể không nhận được tín hiệu lỗi như kỳ vọng. Một vài lỗi SDK có thể đã đánh dấu transaction thất bại, nhưng **không nên phụ thuộc vào sự mơ hồ**.
+If the target mutation fails yet the callback converts it into a success signal, the operator may not receive the expected error signal. Some SDK errors may have already marked the transaction failed, but **never rely on ambiguity**.
 
-Thay vì vậy:
+Instead:
 
 ```java
 return operator.execute(status ->
@@ -651,47 +651,47 @@ return operator.execute(status ->
 );
 ```
 
-`doOnError` dùng để ghi log có kiểm soát nhưng **không nuốt tín hiệu lỗi**. Việc chuyển sang response nghiệp vụ nên thực hiện sau khi transaction outcome đã được xác định phù hợp.
+`doOnError` logs in a controlled way without **swallowing the error signal**. Translating errors into business responses should happen after the transaction outcome has been properly determined.
 
-### 13.2. `onErrorResume` không luôn sai
+### 13.2. `onErrorResume` Is Not Always Wrong
 
-`onErrorResume` có thể phù hợp khi xử lý một lỗi **trước bất kỳ mutation** và chủ động từ chối use case, hoặc khi phục hồi có quy tắc bảo đảm rõ. Tuy nhiên, đừng biến lỗi mutation sau khi đã stage thay đổi thành kết quả “thành công” rồi kỳ vọng operator biết phải rollback.
+`onErrorResume` can be appropriate when handling an error **before any mutation** and deliberately rejecting the use case, or when recovering under guaranteed rules. However, never turn a mutation failure after staging changes into a "success" result expecting the operator to somehow know to roll back.
 
-## 14. Cancellation và timeout: kết quả có thể chưa rõ
+## 14. Cancellation and Timeouts: Outcomes May Be Unknown
 
-Ví dụ:
+Example:
 
 ```java
 return transferService.transfer(command)
         .timeout(Duration.ofSeconds(3));
 ```
 
-`timeout` có thể hủy subscription upstream khi thời gian vượt ngưỡng. Tùy thời điểm, một transaction có thể:
+`timeout` can cancel the upstream subscription when the threshold is exceeded. Depending on timing, a transaction may:
 
-- Chưa bắt đầu.
-- Đang thực thi và có khả năng abort/cleanup.
-- Đang commit nhưng caller chưa biết outcome.
+- Not have started.
+- Be executing and eligible for abort/cleanup.
+- Be committing while the caller does not know the outcome.
 
-Vì vậy, **timeout ở phía caller không chứng minh transaction đã rollback**. Với nghiệp vụ chuyển điểm, cần tra cứu theo `transferId` hoặc cơ chế đối soát trước khi retry.
+Therefore, **a caller-side timeout does not prove the transaction rolled back**. For points transfers, look up by `transferId` or run reconciliation before retrying.
 
-### 14.1. Client disconnect
+### 14.1. Client Disconnect
 
-Một HTTP client ngắt kết nối có thể dẫn đến cancellation trong một WebFlux pipeline. Không được tự kết luận “client không nhận được response thì transaction chưa commit”. Thiết kế API phải hỗ trợ truy vấn trạng thái giao dịch bằng mã nghiệp vụ ổn định.
+An HTTP client disconnecting can trigger cancellation in a WebFlux pipeline. Never conclude "the client received no response, so the transaction did not commit." API design must support querying transaction status by a stable business identifier.
 
-### 14.2. Timeout bên trong transaction khác timeout bên ngoài
+### 14.2. Timeouts Inside vs. Outside the Transaction
 
-Có thể tồn tại:
+Multiple timeouts can coexist:
 
-- Transaction expiration của SDK.
-- Timeout cho KV/query operation.
-- Timeout của service/HTTP gateway.
-- Operator Reactor `timeout` bên ngoài.
+- SDK transaction expiration.
+- KV/query operation timeouts.
+- Service/HTTP gateway timeouts.
+- Outer Reactor `timeout` operator.
 
-Các timeout này **không đồng nhất**. Cần cấu hình theo thứ tự và chính sách rõ ràng, đo latency và hiểu trạng thái chưa rõ khi đường mạng đứt ở giai đoạn commit.
+These timeouts **are not uniform**. Configure them in clear order and policy, measure latency, and account for unknown states when the network drops during commit.
 
-## 15. Retry có hai tầng và dễ gây xử lý trùng
+## 15. Retries Exist at Two Layers and Easily Cause Duplicate Processing
 
-Transaction SDK có thể retry callback trong những tình huống xung đột/lỗi được hỗ trợ. Reactor cũng có `retry`/`retryWhen` để resubscribe publisher.
+The transaction SDK may retry the callback on supported conflicts/errors. Reactor also has `retry`/`retryWhen` to resubscribe to a publisher.
 
 ```java
 return transferService.transfer(command)
@@ -699,19 +699,19 @@ return transferService.transfer(command)
                 Retry.backoff(2, Duration.ofMillis(100)));
 ```
 
-Đoạn này chỉ minh họa cú pháp Reactor, **không phải khuyến nghị áp dụng nguyên trạng cho chuyển điểm**. Nếu lần trước đã commit nhưng acknowledgement bị mất, resubscribe có thể chuyển điểm **lần nữa**.
+This snippet only illustrates Reactor syntax, **not a recommendation to apply as-is to points transfers**. If the prior attempt committed yet the acknowledgment was lost, resubscribing can transfer points **a second time**.
 
-Cần phân biệt:
+Distinguish:
 
-1. **Internal transaction retry:** SDK/manager có thể thực thi lại callback theo contract.
-2. **Reactive resubscribe:** `retryWhen` chạy lại toàn bộ source publisher.
-3. **External request retry:** client hoặc message broker gửi lại lệnh nghiệp vụ.
+1. **Internal transaction retry:** the SDK/manager may re-run the callback per contract.
+2. **Reactive resubscribe:** `retryWhen` re-runs the entire source publisher.
+3. **External request retry:** client or message broker resends the business command.
 
-Một giải pháp cần **idempotency key** ổn định xuyên cả ba tầng.
+A sound solution needs a stable **idempotency key** across all three layers.
 
-### 15.1. Bản ghi transferId
+### 15.1. The `transferId` Record
 
-Ví dụ document:
+Example document:
 
 ```json
 {
@@ -724,18 +724,18 @@ Ví dụ document:
 }
 ```
 
-Nó có thể dùng key `transfer::tenant-a::T9001` trong collection `transfers`.
+It can use key `transfer::tenant-a::T9001` in collection `transfers`.
 
-Nếu muốn đảm bảo chỉ xử lý một lần:
+To guarantee once-only processing:
 
-- Dùng insert-only hoặc điều kiện ghi tại thời điểm mutation, không chỉ `existsById` trước đó.
-- Ghi nhận transfer record theo một **ranh giới transaction được hỗ trợ** cùng thay đổi số dư.
-- Nếu client retry với cùng transferId, trả lại outcome đã được xác định; không tự cộng/trừ lần nữa.
-- Với commit ambiguous, áp dụng logic tra cứu/đối soát thay vì kết luận rollback từ exception.
+- Use insert-only or conditional write at mutation time, not just a prior `existsById`.
+- Record the transfer record within a **supported transaction boundary** alongside balance updates.
+- If the client retries with the same `transferId`, return the determined outcome; never credit/deduct again.
+- For ambiguous commits, apply lookup/reconciliation logic rather than inferring rollback from an exception.
 
-## 16. Callback có thể retry: không đặt side effect bên ngoài
+## 16. Retryable Callbacks: Keep External Side Effects Out
 
-Không nên:
+Avoid:
 
 ```java
 return operator.execute(status ->
@@ -744,32 +744,32 @@ return operator.execute(status ->
                         emailService.sendReceipt(receipt)));
 ```
 
-`doOnSuccess` ở **bên trong scope** có thể chạy trước khi commit cuối cùng hoặc bị gọi lại nếu callback/publisher được thử lại theo cơ chế transaction. Email không tự rollback và có thể gửi trùng.
+`doOnSuccess` **inside the scope** can execute before final commit or be called again if the callback/publisher is retried by the transaction mechanism. Emails do not roll back and may be sent multiple times.
 
-Tương tự tránh:
+Similarly, avoid:
 
-- Gọi cổng thanh toán.
-- Ghi PostgreSQL không thuộc transaction Couchbase.
-- Phát Kafka/RabbitMQ message không được bảo vệ bởi outbox.
-- Tăng một external counter.
-- Gọi API bên ngoài có side effect.
+- Calling a payment gateway.
+- Writing to PostgreSQL outside the Couchbase transaction.
+- Publishing Kafka/RabbitMQ messages unprotected by an outbox.
+- Incrementing an external counter.
+- Calling external APIs with side effects.
 
-Một thiết kế phù hợp hơn là **transactionally ghi event/outbox record** trong Couchbase cùng mutation nghiệp vụ, rồi xử lý gửi thông điệp **sau khi transaction được xác nhận** bằng dispatcher có retry và consumer idempotent.
+A better design is **transactionally writing an event/outbox record** in Couchbase alongside the business mutations, then dispatching messages **after the transaction is confirmed** via a retryable dispatcher and idempotent consumers.
 
-### 16.1. Log và metric cũng cần đặt đúng chỗ
+### 16.1. Logs and Metrics Must Also Be Placed Carefully
 
-Một callback có thể chạy lại khiến metric “transaction started” hoặc log “transfer completed” bị đếm sai nếu phát tại mỗi lần callback. Phân biệt:
+A retryable callback causes metrics like "transaction started" or logs like "transfer completed" to overcount if emitted on every callback attempt. Distinguish:
 
-- **Attempt count:** số lần callback/transaction thử.
-- **Committed count:** số use case được xác nhận đã commit.
-- **Unknown count:** số outcome cần đối soát.
-- **Rejected count:** số yêu cầu bị từ chối bởi điều kiện nghiệp vụ.
+- **Attempt count:** number of callback/transaction attempts.
+- **Committed count:** number of use cases confirmed committed.
+- **Unknown count:** number of outcomes requiring reconciliation.
+- **Rejected count:** number of requests rejected by business rules.
 
-Không đưa dữ liệu nhạy cảm như số tài khoản hoặc document body đầy đủ vào log.
+Never log sensitive data such as account numbers or full document bodies.
 
-## 17. Bài toán nhiều collection và keyspace
+## 17. Multi-Collection and Keyspace Scenarios
 
-Entity `Account` ánh xạ đến:
+The `Account` entity maps to:
 
 ```java
 @Document
@@ -780,28 +780,28 @@ class Account {
 }
 ```
 
-Giả sử có thêm `TransferRecord` trong collection `transfers`. Hai collection khác nhau có thể nằm trong cùng bucket hoặc khác scope/bucket tùy kiến trúc.
+Suppose there is also a `TransferRecord` in collection `transfers`. Two different collections may live in the same bucket or different scopes/buckets depending on architecture.
 
-Một giao dịch có thể cần:
+A transaction might need:
 
 ```text
 Transaction:
-    đọc account nguồn trong loyalty.accounts
-    đọc account đích trong loyalty.accounts
-    replace hai account
-    insert transfer record trong loyalty.transfers
+    read source account in loyalty.accounts
+    read target account in loyalty.accounts
+    replace both accounts
+    insert transfer record in loyalty.transfers
 Commit
 ```
 
-Cần xác minh SDK/version hỗ trợ phạm vi keyspace mong muốn, quyền RBAC trên cả hai collection và vị trí transaction metadata/ATR. Cùng chuỗi document key trong hai collection là **hai document khác nhau**.
+Verify SDK/version support for the intended keyspace scope, RBAC permissions on both collections, and the transaction metadata/ATR location. Identical document keys in two collections are **two distinct documents**.
 
-**Không ghép tên bucket/scope/collection từ input không tin cậy vào SQL++**. Nếu hệ thống multi-tenant dùng nhiều collection, chọn bằng cấu hình/allowlist có kiểm soát. Operator không tự kiểm tra quyền tenant của người gọi.
+**Never concatenate bucket/scope/collection names from untrusted input into SQL++.** If a multi-tenant system uses multiple collections, select them via controlled configuration/allowlists. The operator does not automatically enforce caller tenant authorization.
 
-## 18. CAS và `@Version` trong transaction
+## 18. CAS and `@Version` Inside Transactions
 
-`@Version Long` ánh xạ CAS metadata, giúp phát hiện cập nhật trên một document bằng phiên bản cũ trong những operation được hỗ trợ.
+`@Version Long` maps CAS metadata, detecting updates against stale document copies in supported operations.
 
-Ví dụ ngoài transaction:
+Example outside a transaction:
 
 ```java
 Account account = repository.findById(key)
@@ -811,29 +811,29 @@ account.setRewardPoints(account.getRewardPoints() + 10);
 repository.save(account);
 ```
 
-Nếu một request khác đã sửa document sau lần đọc, thao tác `save` với CAS cũ có thể bị từ chối bằng optimistic locking conflict.
+If another request modified the document after the read, `save` with stale CAS can be rejected with an optimistic locking conflict.
 
-**CAS không thay thế operator**:
+**CAS does not replace the operator**:
 
-- CAS bảo vệ một document theo giá trị version đã đọc.
-- Operator điều phối các operation được hỗ trợ của **nhiều document** trong một transaction context.
-- Hai document đều có CAS vẫn không bảo đảm `saveAll` hoặc hai `save` độc lập có all-or-nothing.
-- SDK transaction có cơ chế conflict/rollback riêng; không dùng object Spring Data mang CAS cũ sau một SDK mutation mà không đọc lại.
-- Khi conflict xảy ra, callback có thể retry và **phải kiểm tra lại trạng thái nghiệp vụ** ở lần thử mới.
+- CAS protects one document against the read version.
+- The operator coordinates supported operations across **multiple documents** in one transaction context.
+- Having CAS on both documents still does not guarantee `saveAll` or two independent `save` calls are all-or-nothing.
+- SDK transactions have their own conflict/rollback mechanism; do not reuse a Spring Data object carrying stale CAS after an SDK mutation without re-reading.
+- When conflicts occur, the callback may retry and **must re-check business state** on the new attempt.
 
-### 18.1. Không ghi version như field JSON tự tăng
+### 18.1. Do Not Write Version as an Auto-Incrementing JSON Field
 
-CAS là token metadata. Không nên:
+CAS is a metadata token. Do not write:
 
 ```java
 account.setVersion(account.getVersion() + 1);
 ```
 
-Hãy để mapping/SDK quản lý CAS. Nếu cần version hóa schema hoặc event sequence, dùng trường nghiệp vụ riêng.
+Let mapping/SDK manage CAS. If you need schema versioning or event sequence numbers, use a separate business field.
 
-## 19. SQL++ trong giao dịch lập trình
+## 19. SQL++ in Programmatic Transactions
 
-Một pipeline có thể cần tìm document theo thuộc tính JSON thay vì ID. Ví dụ:
+A pipeline may need to find documents by JSON attributes instead of ID. For example:
 
 ```java
 Flux<Account> openAccounts =
@@ -841,7 +841,7 @@ Flux<Account> openAccounts =
                 "tenant-a", "OPEN");
 ```
 
-Đây thường là SQL++ query, khác với KV `findById`. Với bucket `appdata`, scope `loyalty`, collection `accounts`, truy vấn tương ứng có thể là:
+This is typically a SQL++ query, distinct from KV `findById`. With bucket `appdata`, scope `loyalty`, collection `accounts`, the corresponding query could be:
 
 ```sql
 SELECT META(a).id AS documentKey,
@@ -851,7 +851,7 @@ WHERE a.tenantId = $tenantId
   AND a.status = $status;
 ```
 
-Index minh họa:
+Illustrative index:
 
 ```sql
 CREATE INDEX ix_accounts_tenant_status
@@ -861,19 +861,19 @@ ON `appdata`.`loyalty`.`accounts` (
 );
 ```
 
-Nếu query này dùng trong transaction:
+If this query is used inside a transaction:
 
-- Phải xác minh **transactional query** được Couchbase Server/SDK/Spring Data version hỗ trợ.
-- `@Query`/derived query không tự bảo đảm nó sẽ tham gia operator context theo mọi implementation.
-- Query Service/Index Service và index vẫn cần hoạt động.
-- `REQUEST_PLUS` là cơ chế scan consistency của SQL++, **không phải** cơ chế transaction.
-- Nếu invariant dựa trên predicate như “có tối đa 100 reservation ACTIVE”, cần đánh giá isolation và cách tránh write skew. Một quota guard document được cập nhật trong transaction thường giúp các request cạnh tranh cùng một điểm xung đột.
+- Verify **transactional query** support in your Couchbase Server/SDK/Spring Data versions.
+- `@Query`/derived queries do not automatically guarantee participation in the operator context across every implementation.
+- Query Service/Index Service and indexes must still be operational.
+- `REQUEST_PLUS` is a SQL++ scan consistency mechanism, **not** a transaction mechanism.
+- If an invariant relies on a predicate such as "at most 100 ACTIVE reservations," evaluate isolation and how to prevent write skew. A quota guard document updated inside the transaction typically gives competing requests a shared conflict point.
 
-**Không thay một phép KV read bằng SQL++ query chỉ để “đưa nó vào operator”**. Khi đã biết key, KV thường đơn giản và tiết kiệm hơn; SQL++ thích hợp khi cần tìm theo điều kiện.
+**Do not replace a KV read with a SQL++ query just to "put it inside the operator."** When the key is known, KV is usually simpler and cheaper; SQL++ fits attribute-based lookups.
 
-## 20. Reactive Repository có thể phối hợp với operator không?
+## 20. Can Reactive Repositories Work with the Operator?
 
-Ví dụ:
+Example:
 
 ```java
 package com.example.loyalty;
@@ -889,9 +889,9 @@ public interface ReactiveAccountRepository
 }
 ```
 
-Trong những phiên bản Spring Data Couchbase có integration tương ứng, các method repository **được hỗ trợ** có thể tham gia transaction context của operator.
+In Spring Data Couchbase versions with corresponding integration, **supported** repository methods can join the operator's transaction context.
 
-Một mẫu dùng repository:
+Pattern using a repository:
 
 ```java
 public Mono<Account> suspend(
@@ -902,7 +902,7 @@ public Mono<Account> suspend(
     return operator.execute(status ->
             repository.findById(key)
                     .switchIfEmpty(Mono.error(
-                            new IllegalArgumentException("Thiếu account")))
+                            new IllegalArgumentException("Missing account")))
                     .flatMap(account -> {
                         account.setStatus("SUSPENDED");
                         return repository.save(account);
@@ -911,11 +911,11 @@ public Mono<Account> suspend(
 }
 ```
 
-**Không phải mọi method repository đều được bảo đảm transaction support giống nhau.** Đặc biệt `saveAll`, bulk, derived SQL++ query, `@Query` hoặc các custom fragments gọi SDK cần kiểm tra riêng. Nếu một custom fragment mở client riêng hay gọi `cluster.query` độc lập, operator không tự đưa lệnh đó vào đúng context.
+**Not every repository method carries equal transaction guarantees.** Especially `saveAll`, bulk methods, derived SQL++ queries, `@Query`, or custom fragments calling the SDK require separate verification. If a custom fragment opens its own client or invokes standalone `cluster.query`, the operator does not automatically bind it to the right context.
 
-Có thể kết hợp Repository và Template trong cùng transaction **nếu chúng được cấu hình trên cùng transaction-aware infrastructure và từng operation đều được hỗ trợ**. Hãy chứng minh bằng integration test, không chỉ bằng code compile.
+Repository and Template can be combined in the same transaction **if configured on the same transaction-aware infrastructure and each operation is supported**. Prove it with integration tests, not merely by compiling code.
 
-## 21. Phân biệt CouchbaseTransactionalOperator và @Transactional
+## 21. Distinguishing `CouchbaseTransactionalOperator` from `@Transactional`
 
 ```java
 @Transactional(transactionManager = "couchbaseTransactionManager")
@@ -930,9 +930,9 @@ public Mono<Account> suspend(String key) {
 }
 ```
 
-Với `@Transactional`, transaction advice thường được áp dụng khi method được **gọi qua Spring proxy**. Nếu một method được gọi bằng `this.suspend(...)` trong cùng class, proxy có thể bị bỏ qua.
+With `@Transactional`, transaction advice is typically applied when the method is **called through a Spring proxy**. If a method is called via `this.suspend(...)` inside the same class, the proxy may be bypassed.
 
-Với operator:
+With the operator:
 
 ```java
 return operator.execute(status ->
@@ -945,21 +945,21 @@ return operator.execute(status ->
                 }));
 ```
 
-Transaction scope được biểu diễn trực tiếp trong code. Đây là lợi thế khi có self-invocation hoặc một đoạn pipeline cần transaction cục bộ.
+The transaction scope is expressed directly in code. This is advantageous when dealing with self-invocation or when a specific pipeline segment needs a local transaction.
 
-### 21.1. Operator không yêu cầu method bên ngoài có annotation
+### 21.1. The Operator Does Not Require the Outer Method to Be Annotated
 
-Nếu `operator` đã được inject và pipeline được trả về đúng cách, method tạo pipeline **không cần `@Transactional`** chỉ để bao scope đó. Tránh lồng cả annotation và operator tùy tiện mà chưa xác định quy tắc nesting/reuse context.
+If `operator` is injected and the pipeline is properly returned, the method building the pipeline **does not need `@Transactional`** just to enclose that scope. Avoid arbitrarily nesting both the annotation and the operator without checking context reuse/nesting rules.
 
-### 21.2. Lồng transaction không có nghĩa savepoint
+### 21.2. Nesting Transactions Does Not Mean Savepoints
 
-Nếu một service đã có transaction Couchbase rồi lại gọi `operator.execute(...)`, phải xác minh behavior ở phiên bản đang dùng: context có được dùng lại, transaction có bị lồng không, hay một ranh giới mới không được hỗ trợ?
+If a service already has an active Couchbase transaction and then calls `operator.execute(...)`, verify your version's behavior: is the context reused, is a nested transaction disallowed, or is a new boundary unsupported?
 
-Không giả định có **nested transaction/savepoint** tương tự một số cơ chế RDBMS. Với invariant nhiều document, ưu tiên **một boundary rõ** và tất cả mutation tham gia boundary đó.
+Do not assume **nested transactions/savepoints** similar to certain RDBMS mechanisms. For multi-document invariants, prefer **one clear boundary** joined by all participating mutations.
 
-## 22. Programmatic operator và transaction SDK callback
+## 22. Programmatic Operator vs. SDK Transaction Callback
 
-Couchbase Java SDK cung cấp đường API khác:
+The Couchbase Java SDK provides an alternative API path:
 
 ```java
 cluster.transactions().run(ctx -> {
@@ -974,42 +974,42 @@ cluster.transactions().run(ctx -> {
 });
 ```
 
-Ví dụ giả định đã có import SDK thích hợp cho `TransactionGetResult` và `JsonObject`, và `collection` là collection SDK đúng keyspace.
+This example assumes appropriate SDK imports for `TransactionGetResult` and `JsonObject`, and `collection` pointing to the right keyspace.
 
-So sánh:
+Comparison:
 
-| Tiêu chí | `CouchbaseTransactionalOperator` | SDK `transactions().run(ctx -> ...)` |
+| Criterion | `CouchbaseTransactionalOperator` | SDK `transactions().run(ctx -> ...)` |
 | --- | --- | --- |
 | API | Spring Data transaction integration | Couchbase Java SDK |
-| Cách biểu đạt | Bọc reactive Publisher vào `execute` | Callback dùng `ctx` |
-| Entity mapping | Có thể dùng Spring Data converter qua Template/Repository | SDK `JsonObject` không tự áp dụng Spring Data mapping |
-| Quản lý context | Operator/manager đã cấu hình | SDK transaction context |
-| Kiểu bất đồng bộ | Reactor `Mono`/`Flux` | SDK có imperative và reactive transactions APIs theo version |
-| Gọi SDK KV ngoài context | Không mặc nhiên được bảo vệ | Không dùng lệnh thô bên ngoài `ctx` nếu cần atomicity |
-| SQL++ | Cần support Spring Data/SDK theo version | Dùng query API trên context được hỗ trợ |
-| Retry/commit ambiguous | Vẫn phải xử lý | Vẫn phải xử lý |
+| Expression | Wraps reactive Publisher in `execute` | Callback using `ctx` |
+| Entity mapping | Can use Spring Data converters via Template/Repository | SDK `JsonObject` does not auto-apply Spring Data mapping |
+| Context management | Configured operator/manager | SDK transaction context |
+| Async model | Reactor `Mono`/`Flux` | SDK offers imperative and reactive transaction APIs per version |
+| Out-of-context SDK KV calls | Not implicitly protected | Never use raw calls outside `ctx` when atomicity is needed |
+| SQL++ | Requires Spring Data/SDK support per version | Uses supported query API on `ctx` |
+| Retries/ambiguous commits | Still must be handled | Still must be handled |
 
-**Không trộn hai mô hình một cách ngẫu nhiên.** Một lệnh `collection.upsert(...)` trên SDK Collection độc lập không tự tham gia `CouchbaseTransactionalOperator`. Nếu cần tính năng SDK đặc biệt, cân nhắc một adapter transaction SDK thống nhất cho cả use case.
+**Do not mix the two models randomly.** A raw `collection.upsert(...)` on a standalone SDK Collection does not automatically join `CouchbaseTransactionalOperator`. If specialized SDK features are required, consider a unified SDK transaction adapter for the entire use case.
 
-## 23. Cancellation, rollback và cleanup khi có lỗi
+## 23. Cancellation, Rollback, and Cleanup on Failure
 
-Transaction metadata như **Active Transaction Record (ATR)** có thể được dùng để điều phối commit/abort và cleanup. Nếu process crash hoặc mạng lỗi, SDK/server có cơ chế xử lý trạng thái dở dang theo phạm vi hỗ trợ.
+Transaction metadata such as the **Active Transaction Record (ATR)** coordinates commit/abort and cleanup. If a process crashes or the network fails, the SDK/server has mechanisms to clean up incomplete states within supported scope.
 
-Đừng tự xóa ATR/metadata để “đảm bảo rollback”. Cần:
+Never manually delete ATR/metadata to "guarantee rollback." Instead:
 
-- Cấu hình vị trí metadata và RBAC phù hợp.
-- Kiểm tra timeout, cleanup và durability.
-- Theo dõi số transaction abort/retry/timeout.
-- Ghi nhận transaction ID/biz transferId ở mức an toàn để đối soát.
-- Không hứa rằng `cancel()` hoặc `timeout` trả về luôn đồng nghĩa rollback đã được xác nhận.
+- Configure metadata location and RBAC appropriately.
+- Check timeouts, cleanup, and durability.
+- Monitor transaction abort/retry/timeout counts.
+- Safely record transaction IDs/business `transferId`s for reconciliation.
+- Never promise that `cancel()` or a `timeout` return always means rollback is confirmed.
 
-Một phép transfer thất bại trước commit và một phép transfer đã commit nhưng **mất acknowledgement** đòi hỏi cách xử lý khác nhau. Cần phân loại **COMMITTED**, **REJECTED**, **UNKNOWN** thay vì map mọi exception sang “không thực hiện”.
+A transfer that failed before commit and a transfer that committed yet **lost its acknowledgment** require different handling. Classify **COMMITTED**, **REJECTED**, and **UNKNOWN** instead of mapping every exception to "not executed."
 
-## 24. Kiểm thử integration: happy path và abort giữa hai ghi
+## 24. Integration Testing: Happy Path and Abort Between Two Writes
 
 ### 24.1. Fixture
 
-Chuẩn bị Couchbase thử nghiệm có:
+Prepare a test Couchbase instance with:
 
 ```text
 appdata.loyalty.accounts
@@ -1018,9 +1018,9 @@ account::tenant-a::A101 -> rewardPoints = 150, status = OPEN
 account::tenant-a::A102 -> rewardPoints =  50, status = OPEN
 ```
 
-Dùng cấu hình server, SDK, Spring Data, metadata RBAC và collection tương ứng; reset fixture trước mỗi test để không bị ảnh hưởng bởi bài test khác.
+Use the matching server, SDK, Spring Data, metadata RBAC, and collection configuration; reset fixtures before each test so tests remain isolated from one another.
 
-### 24.2. Happy path
+### 24.2. Happy Path
 
 ```java
 @Test
@@ -1048,11 +1048,11 @@ void transferShouldUpdateBothBalances() {
 }
 ```
 
-Đoạn test giả định đã import JUnit 5, Reactor Test `StepVerifier` và đã cấu hình `transferService`/`blockingRepository` trên Couchbase test. Dùng Repository imperative để đối chiếu **sau khi publisher hoàn tất** là cách quan sát; không gọi blocking repository trên event loop.
+The test assumes JUnit 5 and Reactor Test `StepVerifier` imports, with `transferService`/`blockingRepository` configured on test Couchbase. Using an imperative repository to verify **after the publisher completes** is an observation technique; never call a blocking repository on an event loop.
 
-### 24.3. Cố tình lỗi sau mutation đầu
+### 24.3. Intentional Failure After the First Mutation
 
-Tạo một phương thức test-only sử dụng cùng operator/template:
+Create a test-only method using the same operator/template:
 
 ```java
 public Mono<Void> subtractThenFailForTest(
@@ -1063,7 +1063,7 @@ public Mono<Void> subtractThenFailForTest(
                     .one(sourceKey)
                     .switchIfEmpty(Mono.error(
                             new IllegalArgumentException(
-                                    "Nguồn không tồn tại")))
+                                    "Source does not exist")))
                     .flatMap(source -> {
                         source.setRewardPoints(
                                 source.getRewardPoints() - amount);
@@ -1078,7 +1078,7 @@ public Mono<Void> subtractThenFailForTest(
 }
 ```
 
-`Mono.error(...)` được phát **sau bước replace đã hoàn tất trong pipeline**. Nếu operation tham gia transaction đúng, transaction phải xử lý abort thay vì commit mutation nguồn như một ghi độc lập.
+`Mono.error(...)` is emitted **after the replace step completes in the pipeline**. If the operation joins the transaction properly, the transaction must abort rather than committing the source mutation as an independent write.
 
 Test:
 
@@ -1102,138 +1102,138 @@ void errorAfterFirstReplaceMustNotCommitPartialTransfer() {
 }
 ```
 
-Đây là phép kiểm tra **rất quan trọng**: nếu source còn 110 sau lỗi, transaction boundary, context hoặc operation support đang không như mong đợi. Không đưa đường cố tình abort này vào public API production.
+This is a **crucial verification**: if source stays at 110 after the error, the transaction boundary, context, or operation support is not behaving as expected. Never expose this intentional abort path in public production APIs.
 
-### 24.4. Vì sao cần test kết quả trên dữ liệu thật?
+### 24.4. Why Test Outcomes Against Real Data?
 
-Một test chỉ assert:
+A test asserting only:
 
 ```java
 assertNotNull(couchbaseTransactionalOperator);
 ```
 
-chứng minh bean tồn tại, **không chứng minh atomicity**. Tương tự, test mock `ReactiveCouchbaseTemplate` chỉ chứng minh flow gọi method, không xác nhận cluster đã stage/commit/abort đúng.
+proves the bean exists; it **does not prove atomicity**. Similarly, tests mocking `ReactiveCouchbaseTemplate` only verify method-call flow, not that the cluster actually staged/committed/aborted properly.
 
-Cần một integration test trên server/SDK/keyspace đại diện cho production.
+An integration test against a server/SDK/keyspace representative of production is required.
 
-## 25. Kiểm thử chuyên sâu về reactive lifecycle và concurrency
+## 25. Deep Testing for Reactive Lifecycle and Concurrency
 
-Ngoài happy path và forced-abort, nên có các test sau:
+Besides happy path and forced-abort, include these tests:
 
-| Bài kiểm thử | Mục tiêu |
+| Test Case | Goal |
 | --- | --- |
-| Chỉ tạo publisher, không subscribe | Xác định không xem thao tác là đã hoàn tất |
-| Subscribe một lần, đợi completion | Bảo đảm kết quả chỉ được công bố khi flow hoàn tất |
-| Tự subscribe một nhánh ngoài callback | Chứng minh rủi ro operation thoát scope |
-| Gắn `retryWhen` vào transfer không idempotent | Thấy nguy cơ xử lý trùng, sau đó sửa bằng transferId |
-| Hủy subscription lúc đang chờ | Phân loại cancellation và trạng thái cần đối soát |
-| Timeout ngay trước/đang commit | Không tự kết luận rollback; dùng transferId |
-| Hai transaction cùng trừ một nguồn | Conflict/retry phải giữ nguồn không âm |
-| Giao dịch có insert-only transfer record | Hai request cùng transferId không chuyển hai lần |
-| Reactive repository + template trong một operator | Kiểm tra cùng transaction-aware infrastructure |
-| Derived SQL++ query trong operator | Kiểm tra support, index, Query Service và consistency |
-| Sai collection | Phát hiện mapping `@Collection` và SDK collection không khớp |
-| Thiếu quyền ATR/metadata | Transaction thất bại có thể chẩn đoán |
-| TTL hết hạn giữa các bước | Không làm lệch invariant hoặc có cơ chế đối soát |
+| Build publisher only, do not subscribe | Confirm operations are not treated as executed |
+| Subscribe once, await completion | Ensure results are published only after flow completes |
+| Manually subscribe to a branch inside callback | Demonstrate the risk of operations escaping scope |
+| Attach `retryWhen` to a non-idempotent transfer | Observe duplicate-processing risk, then fix with `transferId` |
+| Cancel subscription while waiting | Classify cancellation and states needing reconciliation |
+| Timeout right before/during commit | Do not assume rollback; reconcile via `transferId` |
+| Two transactions deducting from same source concurrently | Conflicts/retries must keep source non-negative |
+| Transaction with insert-only transfer record | Two requests with same `transferId` do not transfer twice |
+| Reactive repository + template inside one operator | Verify shared transaction-aware infrastructure |
+| Derived SQL++ query inside operator | Verify support, indexes, Query Service, and consistency |
+| Wrong collection | Detect mismatch between `@Collection` mapping and SDK collection |
+| Missing ATR/metadata permissions | Transaction fails diagnosably |
+| TTL expiration between steps | Must not skew invariant, or has reconciliation mechanism |
 
-Các test cần sử dụng dữ liệu **có thể tạo lại**, không gây xung đột cưỡng bức hoặc thay cấu hình metadata ở production.
+Tests must use **recreatable data**, never forcing contention or changing metadata configuration in production.
 
-## 26. Vận hành: đo đúng các hiện tượng transaction
+## 26. Operations: Measuring the Right Transaction Phenomena
 
-Một transaction cần được quan sát ở cả lớp ứng dụng và Couchbase:
+A transaction must be observed at both the application and Couchbase layers:
 
-- **Latency**: tổng thời gian từ subscribe tới completion/được xác nhận commit, p50/p95/p99.
-- **Abort/conflict**: tỷ lệ giao dịch thất bại do cạnh tranh.
-- **Retry**: số lần callback được thử lại và số request nghiệp vụ được gửi lại.
-- **Commit ambiguous**: số outcome phải đối soát; không gom chung với “đã rollback”.
-- **Timeout**: phân biệt timeout giao dịch, KV/query, HTTP gateway và Reactor.
-- **Transaction size**: số document đọc/ghi trong mỗi use case, fan-out và hot keys.
-- **Query plan**: SQL++ index, `EXPLAIN` và chi phí scan.
-- **Metadata/cleanup**: ATR, quyền, trạng thái bất thường và độ trễ dọn dẹp.
-- **Idempotency effectiveness**: số yêu cầu trùng được nhận diện mà không áp dụng mutation lần nữa.
-- **TTL**: expiration của những document đang được dùng trong invariant, nhất là quota/reservation.
+- **Latency**: total time from subscribe to completion/confirmed commit, p50/p95/p99.
+- **Abort/conflict**: rate of transactions failing due to contention.
+- **Retries**: callback retry counts and resent business request counts.
+- **Ambiguous commits**: number of outcomes requiring reconciliation; never lump them into "rolled back."
+- **Timeouts**: separate transaction, KV/query, HTTP gateway, and Reactor timeouts.
+- **Transaction size**: read/write document counts per use case, fan-out, and hot keys.
+- **Query plans**: SQL++ indexes, `EXPLAIN`, and scan cost.
+- **Metadata/cleanup**: ATRs, permissions, abnormal states, and cleanup lag.
+- **Idempotency effectiveness**: duplicate requests recognized without re-applying mutations.
+- **TTL**: expiration of documents participating in invariants, especially quotas/reservations.
 
-Không có con số latency hay throughput tối ưu áp dụng cho mọi cluster. Hãy kiểm thử với topology, network, document sizes và concurrency đại diện.
+There is no single optimal latency or throughput figure across all clusters. Test with representative topology, networking, document sizes, and concurrency.
 
-## 27. Bảng lỗi thường gặp
+## 27. Common Error Table
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra |
+| Symptom | Possible Cause | What to Check |
 | --- | --- | --- |
-| Import `CouchbaseTransactionalOperator` không biên dịch | Version/package API không khớp | Đối chiếu dependency và JavaDoc Spring Data |
-| Bean operator không tồn tại | Cấu hình transaction hạ tầng thiếu hoặc Boot version khác | Kiểm tra `AbstractCouchbaseConfiguration`, bean factory |
-| Có operator nhưng hai mutation không rollback cùng nhau | Operation ngoài context hoặc không được hỗ trợ | Kiểm tra wiring, forced-abort integration test |
-| `Mono.when` chạy một phần | Không có transaction, hoặc các publisher không trong scope | Dùng `execute` và pipeline tuần tự |
-| `Flux.next()` trả kết quả nhưng transaction không đúng | Subscription bị cancel sau phần tử đầu | Chờ completion; dùng đúng kiểu kết quả/contract |
-| `subscribe()` trong callback | Subscription tách rời scope | Trả một Publisher tổng hợp duy nhất |
-| `onErrorResume` nuốt lỗi | Callback trông như hoàn tất thành công | Propagate lỗi/abort theo API |
-| `retryWhen` chuyển điểm hai lần | Resubscribe lặp nghiệp vụ không idempotent | TransferId và đối soát |
-| Client timeout nhưng điểm đã đổi | Commit đã xảy ra, phản hồi bị mất | Trạng thái `UNKNOWN` và tra cứu transferId |
-| Có `@Version` nhưng mất cân đối hai account | CAS riêng lẻ không tạo multi-document transaction | Đưa mọi mutation vào context |
-| Query theo status lỗi index | SQL++ thiếu index | `EXPLAIN`, Query/Index Service |
-| SDK `upsert` không rollback với operator | SDK call ngoài transaction context | Dùng API transaction được hỗ trợ |
-| Entity khác keyspace SDK | Sai bucket/scope/collection | Xác minh mapping và client factory |
-| Callback gửi email hai lần | Retry hoặc resubscribe | Outbox/idempotency |
-| Transaction chậm | Read/write set lớn, conflict, query chậm | Đo latency, giảm phạm vi, tối ưu index |
-| Giao dịch bị từ chối dù CRUD hoạt động | Thiếu quyền metadata/ATR hoặc version không hỗ trợ | Xác minh RBAC, server/SDK |
+| Importing `CouchbaseTransactionalOperator` fails to compile | Version/API package mismatch | Check dependencies and Spring Data Javadoc |
+| Operator bean does not exist | Missing transaction infra config or different Boot version | Check `AbstractCouchbaseConfiguration`, bean factory |
+| Operator present yet two mutations do not roll back together | Out-of-context or unsupported operation | Check wiring, forced-abort integration test |
+| `Mono.when` writes partially | No transaction, or publishers outside scope | Use `execute` and sequential pipeline |
+| `Flux.next()` returns result yet transaction behaves wrongly | Subscription cancelled after first element | Await completion; use right result type/contract |
+| `subscribe()` inside callback | Subscription detached from scope | Return one composed Publisher |
+| `onErrorResume` swallows error | Callback looks as if it succeeded | Propagate error/abort per API |
+| `retryWhen` transfers points twice | Resubscribe repeats non-idempotent business logic | `transferId` and reconciliation |
+| Client times out yet points changed | Commit succeeded, response was lost | `UNKNOWN` state and `transferId` lookup |
+| `@Version` present yet two accounts go out of balance | Individual CAS does not create multi-document transaction | Place all mutations inside context |
+| Status query hits index error | SQL++ missing index | `EXPLAIN`, Query/Index Service |
+| SDK `upsert` does not roll back with operator | SDK call outside transaction context | Use supported transaction API |
+| Entity and SDK use different keyspaces | Wrong bucket/scope/collection | Verify mapping and client factory |
+| Callback sends email twice | Retry or resubscribe | Outbox/idempotency |
+| Slow transactions | Large read/write set, contention, slow queries | Measure latency, shrink scope, optimize indexes |
+| Transactions rejected even though CRUD works | Missing metadata/ATR permissions or unsupported version | Verify RBAC, server/SDK |
 
-## 28. Bài thực hành
+## 28. Hands-On Exercises
 
-Chuẩn bị Spring Boot/WebFlux và Couchbase test có bucket `appdata`, scope `loyalty`, collection `accounts` với hai account 150/50.
+Prepare Spring Boot/WebFlux and test Couchbase with bucket `appdata`, scope `loyalty`, collection `accounts`, and two accounts at 150/50.
 
-1. **Xác minh dependency:** ghi rõ Spring Boot, Spring Data Couchbase, Java SDK và JDK; xác nhận API `CouchbaseTransactionalOperator` đúng phiên bản.
-2. **Xác minh hạ tầng:** kiểm tra transaction manager, operator bean, `ReactiveCouchbaseTemplate`, RBAC và transaction metadata.
-3. **Đọc một document:** gọi reactive `findById`, quan sát khác nhau giữa tạo publisher và subscribe.
-4. **Bọc bằng operator:** viết `operator.execute(...)` đọc một account, đổi status và replace.
-5. **Chuyển hai account:** xây flow đọc source/target, kiểm tra tenant/điểm, replace tuần tự hai document.
-6. **Happy path:** xác minh 110/90 và tổng điểm 200.
-7. **Forced abort:** phát lỗi sau replace nguồn và trước replace đích; xác minh 150/50 sau abort.
-8. **Đối chứng sai:** tạo một publisher `Mono.when` ngoài transaction, phân tích khả năng ghi một phần.
-9. **Đối chứng self-subscribe:** tự `subscribe()` một mutation trong callback và giải thích vì sao không an toàn.
-10. **Error handling:** so sánh `doOnError` với `onErrorResume` nuốt lỗi sau mutation.
-11. **Resubscription:** đặt `retryWhen` lên transfer, chứng minh nhu cầu transferId/idempotency.
-12. **Cancellation:** áp dụng `timeout` bên ngoài, xây đường tra cứu trạng thái giao dịch khi kết quả chưa rõ.
-13. **Reactive repository:** chuyển một số operation Template sang Repository, kiểm tra transaction support bằng integration test.
-14. **SQL++:** thêm derived query theo tenant/status, tạo index và xác minh behavior khi dùng trong transaction.
-15. **Multiple collections:** mở rộng thêm transfer record trong `loyalty.transfers`, kiểm tra quyền và atomicity.
-16. **Concurrency:** chạy hai yêu cầu cạnh tranh điểm nguồn, bảo đảm bất biến không bị vi phạm sau các kết quả cuối.
-17. **Quan sát:** thống kê số commit, abort, retry, conflict, timeout và outcome UNKNOWN.
+1. **Verify dependencies:** record exact Spring Boot, Spring Data Couchbase, Java SDK, and JDK versions; confirm `CouchbaseTransactionalOperator` API for your version.
+2. **Verify infrastructure:** check transaction manager, operator bean, `ReactiveCouchbaseTemplate`, RBAC, and transaction metadata.
+3. **Read one document:** invoke reactive `findById`, observing the difference between creating the publisher and subscribing.
+4. **Wrap with operator:** write `operator.execute(...)` to read an account, change its status, and replace it.
+5. **Two-account transfer:** build a flow reading source/target, checking tenant/points, and sequentially replacing both documents.
+6. **Happy path:** verify 110/90 and total points 200.
+7. **Forced abort:** emit an error after source replace and before target replace; verify 150/50 after abort.
+8. **Wrong control case:** build a `Mono.when` publisher outside a transaction and analyze partial-write risk.
+9. **Self-subscribe control case:** manually `subscribe()` to a mutation inside the callback and explain why it is unsafe.
+10. **Error handling:** compare `doOnError` with `onErrorResume` swallowing an error after mutation.
+11. **Resubscription:** attach `retryWhen` to a transfer, demonstrating the need for `transferId`/idempotency.
+12. **Cancellation:** apply an outer `timeout`, and build a transaction status lookup path for uncertain outcomes.
+13. **Reactive repository:** move some Template operations to Repository and verify transaction support with an integration test.
+14. **SQL++:** add a derived query by tenant/status, create an index, and verify behavior inside a transaction.
+15. **Multiple collections:** extend with a transfer record in `loyalty.transfers`, checking permissions and atomicity.
+16. **Concurrency:** run two competing requests deducting source points, ensuring the invariant is never violated in final outcomes.
+17. **Observability:** track counts for commits, aborts, retries, conflicts, timeouts, and `UNKNOWN` outcomes.
 
-Bài thực hành chỉ chạy trên cluster test với dữ liệu có thể tạo lại. Không tự xóa ATR, tạo lỗi tải cao hoặc thay đổi timeout/durability của môi trường production.
+Run exercises only on a test cluster with recreatable data. Never manually delete ATRs, inject high-load faults, or alter timeouts/durability in production.
 
-## 29. Câu hỏi tự đánh giá
+## 29. Self-Assessment Questions
 
-1. Giao dịch lập trình giải quyết bài toán gì so với `@Transactional` trên service?
-2. `CouchbaseTransactionalOperator` khác operator reactive chung của Spring ở điểm nào?
-3. Vì sao phải kiểm tra operator và template cùng transaction-aware infrastructure?
-4. `execute(status -> publisher)` biểu diễn ranh giới transaction như thế nào?
-5. Vì sao chỉ tạo `Mono<...>` không có nghĩa mutation đã thực thi?
-6. Tại sao không tự `subscribe()` một thao tác bên trong callback?
-7. `flatMap` và `then` giúp diễn đạt thứ tự thao tác trong giao dịch như thế nào?
-8. Vì sao `Flux.next()` có thể không phù hợp khi cần chờ giao dịch hoàn tất?
-9. Khi một Publisher phát lỗi giữa hai mutation, điều gì cần được kiểm chứng bằng integration test?
-10. Vì sao `onErrorResume` trả giá trị thành công sau một lỗi ghi có thể nguy hiểm?
-11. Hủy subscription do HTTP client disconnect có chứng minh transaction rollback không?
-12. `retryWhen` tạo rủi ro gì với lệnh chuyển điểm không có idempotency key?
-13. Tại sao side effect email/Kafka không nên đặt trong callback có thể retry?
-14. `@Version Long` bảo vệ điều gì, và có thay thế multi-document transaction không?
-15. Transaction operator có tự tạo SQL++ index không?
-16. Làm thế nào để bảo vệ quota theo predicate khi hai request cùng thấy count 99?
-17. Có thể dùng transaction operator để commit chung Couchbase và PostgreSQL không?
-18. Vì sao Repository `saveAll` không tự là một giao dịch?
-19. Khi nào nên chuyển use case từ operator sang SDK transaction callback?
-20. Test chỉ kiểm tra operator bean tồn tại khác test forced-abort ở điểm nào?
-21. Commit ambiguous cần được xử lý như thế nào với transferId?
-22. Những metric nào giúp phân biệt retry nội bộ với request nghiệp vụ bị gửi lại?
+1. What problem do programmatic transactions solve compared to `@Transactional` on a service?
+2. How does `CouchbaseTransactionalOperator` differ from Spring's generic reactive operator?
+3. Why must you verify that the operator and template share the same transaction-aware infrastructure?
+4. How does `execute(status -> publisher)` express a transaction boundary?
+5. Why does merely creating a `Mono<...>` not mean mutations have executed?
+6. Why should you not call `subscribe()` manually on an operation inside the callback?
+7. How do `flatMap` and `then` help express operation order inside a transaction?
+8. Why can `Flux.next()` be inappropriate when awaiting transaction completion?
+9. When a Publisher emits an error between two mutations, what must be verified via integration test?
+10. Why can `onErrorResume` returning a success value after a write error be dangerous?
+11. Does subscription cancellation from an HTTP client disconnect prove transaction rollback?
+12. What risk does `retryWhen` introduce for a points transfer command lacking an idempotency key?
+13. Why should email/Kafka side effects not sit inside a retryable callback?
+14. What does `@Version Long` protect, and does it replace multi-document transactions?
+15. Does the transaction operator automatically create SQL++ indexes?
+16. How do you protect a predicate-based quota when two requests simultaneously observe count 99?
+17. Can the transaction operator commit across Couchbase and PostgreSQL together?
+18. Why is Repository `saveAll` not automatically a transaction?
+19. When should a use case move from the operator to an SDK transaction callback?
+20. How does a test checking only that the operator bean exists differ from a forced-abort test?
+21. How should ambiguous commits be handled using `transferId`?
+22. Which metrics help distinguish internal retries from resent business requests?
 
-## 30. Ghi nhớ
+## 30. Key Takeaways
 
-**`CouchbaseTransactionalOperator` là cách đặt transaction scope bằng code cho những Publisher Couchbase được hỗ trợ.** Nó hữu ích khi muốn kiểm soát ranh giới chính xác trong pipeline reactive, nhưng chỉ có tác dụng khi template/repository, transaction manager, Couchbase SDK và mọi operation đều sử dụng đúng context.
+**`CouchbaseTransactionalOperator` is the programmatic way to define a transaction scope for supported Couchbase Publishers.** It is useful when you want explicit boundary control inside a reactive pipeline, but it only works when templates/repositories, transaction manager, Couchbase SDK, and all operations use the right context.
 
-Hãy nhớ bốn nguyên tắc:
+Remember four principles:
 
-1. **Bảo vệ bất biến:** mọi mutation cần cùng commit phải nằm trong phạm vi được operator quản lý.
-2. **Tôn trọng lifecycle Reactor:** publisher cần được subscribe và hoàn tất; không tự subscribe nhánh phụ, không cắt sớm bằng `next()` hoặc ngầm coi cancellation là rollback.
-3. **Thiết kế retry an toàn:** callback retry, `retryWhen` và client retry là các lớp khác nhau; dùng transferId, idempotency, outbox và đối soát khi commit chưa rõ.
-4. **Kiểm thử trên dữ liệu thật:** forced-abort sau mutation đầu tiên, conflict đồng thời, sai keyspace, SQL++/index và permission/ATR mới chứng minh được bảo đảm nghiệp vụ.
+1. **Protect the invariant:** every mutation that must commit together belongs inside the operator-managed scope.
+2. **Respect the Reactor lifecycle:** publishers must be subscribed to and allowed to complete; do not manually subscribe side branches, cut short with `next()`, or treat cancellation as rollback.
+3. **Design safe retries:** callback retries, `retryWhen`, and client retries are distinct layers; use `transferId`, idempotency, outbox, and reconciliation for ambiguous commits.
+4. **Test on real data:** forced-abort after the first mutation, concurrent conflicts, wrong keyspaces, SQL++/indexes, and permissions/ATR are what prove business guarantees.
 
-Repository, Template, SQL++ và CAS vẫn có vai trò riêng. **Giao dịch không đến từ tên API, mà từ một transaction context đã được cấu hình, sử dụng và kiểm chứng đúng.**
+Repositories, Templates, SQL++, and CAS each still have their own roles. **Transactions do not come from an API name, but from a properly configured, used, and verified transaction context.**

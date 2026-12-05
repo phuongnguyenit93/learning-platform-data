@@ -1,60 +1,60 @@
-# Lỗi serialize
+# Serialization errors
 
-Trong module SPRING_MODULITH_APPLICATION_EVENTS, application event có thể đi qua nhiều ranh giới lưu trữ và truyền tin. Khi một event được lưu vào Event Publication Registry hoặc chuyển thành message để gửi tới hệ thống khác, ứng dụng phải chuyển object thành một dạng dữ liệu có thể lưu hoặc truyền đi. Quá trình này gọi là serialization. Ở chiều ngược lại, hệ thống đọc dữ liệu và dựng lại object bằng deserialization.
+In the SPRING_MODULITH_APPLICATION_EVENTS module, application events can cross multiple storage and messaging boundaries. When an event is stored in the Event Publication Registry or converted into a message for another system, the application must transform the object into a form that can be persisted or transmitted. This process is serialization. In the reverse direction, the system reads the data and reconstructs the object via deserialization.
 
-Lỗi serialize thường xuất hiện khi payload chứa kiểu dữ liệu mà serializer không hỗ trợ, object có cấu trúc không phù hợp, cấu hình giữa publisher và consumer không thống nhất hoặc schema đã thay đổi. Muốn xử lý đúng, trước hết cần xác định lỗi xảy ra ở ranh giới nào.
+Serialization errors typically occur when a payload contains a data type the serializer does not support, an object has an unsuitable structure, configurations between publisher and consumer disagree, or the schema has changed. To handle them properly, first identify which boundary experienced the failure.
 
-## 1. Serialization nằm ở đâu trong luồng application events?
+## 1. Where serialization fits in the application events flow
 
-Một event có thể đi qua nhiều chặng, mỗi chặng có serializer hoặc message converter riêng:
+An event can pass through multiple stages, each with its own serializer or message converter:
 
 ~~~mermaid
 flowchart LR
     A[Publish application event] --> B[Event Publication Registry]
     B --> C[Externalization listener]
     C --> D[Message converter / serializer]
-    D --> E[Broker hoặc hệ thống đích]
+    D --> E[Broker or target system]
     E --> F[Consumer deserializer]
 ~~~
 
-- **Publication registry:** nếu cấu hình lưu publication bền vững, event cần được biểu diễn thành dữ liệu để lưu cùng thông tin publication. Serializer của tầng lưu trữ chịu trách nhiệm cho ranh giới này.
-- **Externalization:** event được chuyển thành message theo hợp đồng tích hợp. Message converter hoặc serializer của integration adapter quyết định payload và header gửi đi.
-- **Consumer:** hệ thống nhận giải mã payload theo schema và kiểu dữ liệu mà nó hiểu.
+- **Publication registry:** when configured for persistent publication storage, the event must be represented as data to be stored alongside publication metadata. The storage layer's serializer is responsible for this boundary.
+- **Externalization:** the event is converted into a message per the integration contract. The integration adapter's message converter or serializer determines the outgoing payload and headers.
+- **Consumer:** the receiving system decodes the payload according to the schema and data types it understands.
 
-Ba chặng có thể dùng cấu hình hoặc công nghệ khác nhau. Một event lưu được trong registry chưa chắc đã serialize được bằng message converter của broker; message gửi thành công cũng chưa chắc consumer có thể deserialize. Vì vậy, không nên gom mọi lỗi vào một khái niệm chung rồi thay đổi serializer một cách tùy ý.
+The three stages may use different configurations or technologies. An event that persists successfully in the registry is not guaranteed to serialize through a broker's message converter; a successfully sent message is not guaranteed to deserialize on the consumer side. Therefore, do not lump all errors under one generic label and tweak serializers arbitrarily.
 
-## 2. Nhận biết lỗi xảy ra ở ranh giới nào
+## 2. Identifying which boundary failed
 
-| Dấu hiệu | Ranh giới có thể gặp lỗi | Điều cần kiểm tra đầu tiên |
+| Symptom | Likely boundary failing | What to check first |
 | --- | --- | --- |
-| Publish event thất bại ngay trong transaction hoặc lúc đăng ký publication | Ghi nhận hoặc serialize publication | Kiểu event, serializer lưu trữ, object graph và cấu hình persistence registry |
-| Publication đã được ghi nhận nhưng listener externalization lỗi | Chuyển event thành message | Message converter, serializer, header, target và payload |
-| Broker nhận message nhưng consumer báo lỗi parse hoặc binding | Deserialization ở consumer | Định dạng thực tế, schema version, tên field, kiểu dữ liệu và cấu hình consumer |
-| Chỉ lỗi sau khi deploy phiên bản mới | Tương thích schema giữa các phiên bản | Thay đổi field, kiểu dữ liệu, tên class và chính sách nâng cấp |
+| Publishing fails immediately in the transaction or during publication registration | Recording or serializing the publication | Event type, storage serializer, object graph, and persistence registry config |
+| Publication is recorded, but the externalization listener fails | Converting the event into a message | Message converter, serializer, headers, target, and payload |
+| Broker receives the message, but the consumer reports parse or binding errors | Deserialization on the consumer side | Actual format, schema version, field names, data types, and consumer config |
+| Fails only after deploying a new version | Schema compatibility across versions | Field changes, data type changes, class names, and upgrade policy |
 
-Đọc stack trace để tìm lớp phát sinh lỗi đầu tiên và thời điểm nó xảy ra. Ghi nhận event type, event ID, listener hoặc target, serializer/converter đang dùng và correlation ID. Những thông tin này giúp phân biệt lỗi lưu publication với lỗi gửi message hoặc lỗi đọc message.
+Read the stack trace to find the first class raising the error and when it happened. Record the event type, event ID, listener or target, active serializer/converter, and correlation ID. This information separates publication persistence errors from message sending errors or message reading errors.
 
-## 3. Những nguyên nhân thường gặp
+## 3. Common causes
 
-**Kiểu dữ liệu không được hỗ trợ.** Serializer không biết cách chuyển một kiểu tùy chỉnh, kiểu thư viện bên ngoài hoặc object đặc thù thành JSON hay định dạng khác. Các kiểu ngày giờ như `Instant`, `LocalDate` và `OffsetDateTime` cần module hỗ trợ tương ứng khi dùng Jackson.
+**Unsupported data types.** The serializer does not know how to convert a custom type, third-party library type, or specialized object into JSON or another format. Date/time types such as `Instant`, `LocalDate`, and `OffsetDateTime` require corresponding support modules when using Jackson.
 
-**Entity JPA và object proxy.** Gửi trực tiếp entity có thể kéo theo lazy proxy, collection chưa được tải, quan hệ hai chiều hoặc object graph rất lớn. Khi serializer truy cập property, Hibernate có thể yêu cầu session đã đóng hoặc tạo vòng tham chiếu vô hạn.
+**JPA entities and proxy objects.** Sending entities directly can pull in lazy proxies, uninitialized collections, bidirectional relationships, or massive object graphs. When the serializer accesses properties, Hibernate may require an already-closed session or enter an infinite reference loop.
 
-**Vòng tham chiếu trong object graph.** Ví dụ `Order` tham chiếu `Customer`, trong khi `Customer` lại chứa danh sách `Order`. Serializer có thể lặp vô hạn hoặc từ chối chu trình tùy cấu hình.
+**Circular references in object graphs.** For example, `Order` references `Customer`, while `Customer` holds a list of `Order` instances. The serializer may loop indefinitely or reject the cycle depending on configuration.
 
-**Đa hình không rõ kiểu.** Field khai báo bằng interface hoặc abstract class có nhiều implementation. Khi deserialize, serializer không biết cần tạo implementation nào nếu hợp đồng không cung cấp type discriminator hoặc quy tắc mapping rõ ràng.
+**Polymorphism without explicit types.** A field declared as an interface or abstract class has multiple implementations. When deserializing, the serializer does not know which implementation to instantiate if the contract omits a type discriminator or explicit mapping rules.
 
-**Payload thay đổi theo thời gian.** Publisher thêm, xóa hoặc đổi kiểu field nhưng consumer vẫn dùng schema cũ. Đổi tên class hoặc package cũng có thể làm hỏng những định dạng lưu trữ phụ thuộc trực tiếp vào tên lớp.
+**Payload drift over time.** The publisher adds, removes, or changes field types while consumers still use an old schema. Renaming a class or package can also break storage formats that depend directly on class names.
 
-**Cấu hình khác nhau giữa các môi trường.** Ứng dụng phát dùng một ObjectMapper hoặc message converter, còn môi trường test hay consumer dùng cấu hình khác. Một kiểu dữ liệu có thể hoạt động ở máy phát triển nhưng lỗi khi chạy production.
+**Configuration mismatch across environments.** The publishing application uses one ObjectMapper or message converter, while the test environment or consumer uses a different configuration. A data type may work on a developer machine yet fail in production.
 
-**Payload quá lớn hoặc chứa dữ liệu không cần thiết.** Gửi toàn bộ aggregate, binary data hoặc dữ liệu nhạy cảm làm tăng chi phí serialize, dung lượng registry và kích thước message; broker cũng có thể từ chối message vượt giới hạn.
+**Oversized payloads or unnecessary data.** Sending entire aggregates, binary data, or sensitive data increases serialization cost, registry storage, and message size; brokers may also reject messages exceeding limits.
 
-## 4. Thiết kế event payload dễ serialize
+## 4. Designing event payloads for easy serialization
 
-Ưu tiên event payload là một hợp đồng dữ liệu nhỏ, rõ nghĩa và ổn định. Với integration event, thường nên dùng DTO hoặc Java record thay vì gửi entity JPA hay object nội bộ của domain model.
+Prefer small, clear, and stable data contracts for event payloads. For integration events, use DTOs or Java records rather than JPA entities or internal domain objects.
 
-Ví dụ một event có cấu trúc đơn giản:
+Example of a simple event structure:
 
 ~~~java
 import java.time.Instant;
@@ -68,22 +68,22 @@ public record OrderConfirmedIntegrationEvent(
 }
 ~~~
 
-Payload này chỉ chứa định danh, thời điểm và phiên bản hợp đồng. Consumer không phải khởi tạo entity hoặc hiểu quan hệ JPA của publisher. `eventId` cũng hỗ trợ consumer nhận biết message được giao lại.
+This payload contains only identifiers, a timestamp, and a contract version. Consumers do not need to instantiate entities or understand the publisher's JPA relationships. `eventId` also helps consumers detect redelivered messages.
 
-Những nguyên tắc nên áp dụng:
+Principles to apply:
 
-- Chỉ đưa vào payload dữ liệu consumer cần để xử lý.
-- Dùng kiểu dữ liệu phổ biến, có biểu diễn ổn định như string, số, boolean, UUID và ngày giờ theo chuẩn đã thống nhất.
-- Xác định rõ format cho tiền tệ, thời gian, số thập phân và enum.
-- Tránh gửi entity, Hibernate proxy, stream, connection, file handle hoặc object phụ thuộc vào trạng thái runtime.
-- Tránh vòng tham chiếu; mô hình hóa quan hệ bằng ID thay vì nhúng cả object graph.
-- Có event type và schema version rõ ràng khi hợp đồng được chia sẻ giữa nhiều hệ thống.
+- Include in the payload only the data consumers need for processing.
+- Use common data types with stable representations such as strings, numbers, booleans, UUIDs, and standardized date/time formats.
+- Define clear formats for currency, timestamps, decimals, and enums.
+- Avoid sending entities, Hibernate proxies, streams, connections, file handles, or objects tied to runtime state.
+- Avoid circular references; model relationships by ID instead of embedding entire object graphs.
+- Include explicit event types and schema versions when contracts are shared across multiple systems.
 
-Không dùng Java native serialization làm hợp đồng tích hợp lâu dài giữa các dịch vụ độc lập. Định dạng trao đổi như JSON hoặc Avro/Protobuf có schema được quản lý thường giúp việc tương thích và quan sát payload rõ ràng hơn.
+Do not use Java native serialization as a long-term integration contract between independent services. Exchange formats like JSON or schema-managed Avro/Protobuf typically make compatibility and payload inspection much clearer.
 
-## 5. Cấu hình Jackson cho kiểu dữ liệu phổ biến
+## 5. Configuring Jackson for common data types
 
-Nếu ứng dụng dùng Jackson để serialize JSON, cần bảo đảm ObjectMapper có module hỗ trợ các kiểu dữ liệu được payload sử dụng. Ví dụ sau minh họa cấu hình cho Java Time:
+If the application uses Jackson to serialize JSON, ensure the ObjectMapper has modules supporting all data types used by payloads. The example below illustrates configuration for Java Time:
 
 ~~~java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -95,9 +95,9 @@ ObjectMapper mapper = new ObjectMapper()
         .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
 ~~~
 
-Trong Spring Boot, hãy ưu tiên dùng ObjectMapper đã được cấu hình và quản lý bởi application context. Các starter phù hợp thường tự đăng ký module Jackson trên classpath; nếu ứng dụng tạo ObjectMapper thủ công, cấu hình tự động có thể bị bỏ qua. Tránh tạo một mapper mới ở từng listener vì các mapper có thể khác nhau về module, naming strategy, visibility và chính sách xử lý field lạ.
+In Spring Boot, prefer using the ObjectMapper configured and managed by the application context. Appropriate starters normally register Jackson modules on the classpath automatically; if the application constructs ObjectMapper manually, auto-configuration may be bypassed. Avoid creating a new mapper per listener because mappers can differ in modules, naming strategies, visibility, and unknown-field policies.
 
-Ví dụ record phía trên có thể được chuyển thành JSON và đọc lại:
+The record example above can be converted to JSON and read back:
 
 ~~~java
 String json = mapper.writeValueAsString(event);
@@ -106,15 +106,15 @@ OrderConfirmedIntegrationEvent restored = mapper.readValue(
         json, OrderConfirmedIntegrationEvent.class);
 ~~~
 
-Đây là ví dụ kiểm tra khả năng serialize/deserialize của một kiểu payload với mapper cụ thể. Trong ứng dụng thực tế, hãy kiểm tra bằng chính ObjectMapper hoặc message converter được cấu hình trong runtime, thay vì chỉ kiểm tra một mapper tự tạo không được ứng dụng sử dụng.
+This tests serialization/deserialization of a payload type with a specific mapper. In a real application, test using the exact ObjectMapper or message converter configured at runtime rather than testing a standalone mapper unused by the application.
 
-Không bật default typing hoặc cơ chế nạp class tùy ý chỉ để xử lý lỗi đa hình. Việc cho phép payload chỉ định class cần khởi tạo có thể mở rộng bề mặt tấn công. Nếu cần đa hình, hãy dùng type discriminator có giới hạn và ánh xạ tới các kiểu được cho phép.
+Do not enable default typing or arbitrary class loading just to bypass polymorphism errors. Allowing payloads to specify which class to instantiate widens the attack surface. If polymorphism is needed, use a bounded type discriminator mapped to allowed types.
 
-## 6. Tách lỗi serialization khỏi lỗi externalization
+## 6. Separating serialization errors from externalization errors
 
-Event được đánh dấu để externalize bằng `@Externalized` vẫn cần adapter và message converter tương thích. Annotation mô tả ý định và target logic; nó không quyết định mọi chi tiết encoding cho tất cả broker.
+An event marked for externalization via `@Externalized` still requires a compatible adapter and message converter. The annotation expresses intent and logical target; it does not dictate every encoding detail for all brokers.
 
-Ví dụ một integration event:
+Example of an integration event:
 
 ~~~java
 import java.time.Instant;
@@ -130,13 +130,13 @@ public record OrderConfirmedIntegrationEvent(
 }
 ~~~
 
-Nếu publication được đăng ký nhưng listener externalization báo lỗi serialize, hãy kiểm tra serializer hoặc converter được adapter dùng để tạo message, bao gồm cấu hình content type và header. Không giả định serializer dùng để lưu publication trong registry cũng chính là serializer của broker.
+If a publication is registered yet the externalization listener reports a serialization error, inspect the serializer or converter used by the adapter to build messages, including content type and header settings. Never assume the serializer used to store publications in the registry is the same as the broker's serializer.
 
-Nếu broker đã nhận message nhưng consumer không đọc được, hãy lấy một message mẫu đã loại bỏ dữ liệu nhạy cảm và so sánh payload thực tế với schema consumer mong đợi. Kiểm tra encoding, content type, tên field, kiểu dữ liệu và version. Việc gửi thành công chỉ xác nhận chặng gửi; nó không chứng minh payload có thể được consumer giải mã.
+If the broker received the message yet the consumer cannot read it, take a sample message stripped of sensitive data and compare the actual payload against the consumer's expected schema. Check encoding, content type, field names, data types, and version. Sending successfully only confirms the publish step; it does not prove the consumer can decode the payload.
 
-## 7. Kiểm thử serialization
+## 7. Testing serialization
 
-Kiểm thử serialization nên được thực hiện ở cấp hợp đồng. Một bài kiểm thử cơ bản có thể serialize event, deserialize lại và so sánh các field quan trọng:
+Serialization tests should operate at the contract level. A basic test can serialize an event, deserialize it back, and compare key fields:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -169,7 +169,7 @@ class OrderEventSerializationTests {
     }
 
     private ObjectMapper configuredObjectMapper() {
-        // Trong ứng dụng, ưu tiên inject ObjectMapper đã cấu hình.
+        // In an application, prefer injecting the configured ObjectMapper.
         return new ObjectMapper()
                 .registerModule(new JavaTimeModule())
                 .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
@@ -177,62 +177,62 @@ class OrderEventSerializationTests {
 }
 ~~~
 
-Đoạn kiểm thử minh họa round trip cho record; import `SerializationFeature` và `JavaTimeModule` cần được khai báo trong test như ở ví dụ cấu hình. Trong dự án thực tế, nên inject mapper của Spring thay vì dựng mapper riêng trong test để kiểm tra đúng cấu hình đang chạy.
+This snippet illustrates a round-trip test for a record; imports for `SerializationFeature` and `JavaTimeModule` must be declared in the test just as in the configuration example. In real projects, inject Spring's mapper instead of building a separate mapper in the test to validate the actual runtime configuration.
 
-Ngoài round trip, hãy kiểm tra:
+In addition to round-trips, verify:
 
-1. Payload JSON hoặc binary có đúng format, field và content type đã công bố.
-2. Consumer đọc được payload được tạo bởi phiên bản publisher trước đó.
-3. Field bổ sung hoặc field tùy chọn được xử lý theo chính sách schema.
-4. Enum, thời gian, số thập phân, null và giá trị biên có biểu diễn thống nhất.
-5. Payload có kích thước nằm trong giới hạn vận hành của broker và hệ thống lưu trữ.
-6. Message converter thực tế của integration adapter hoạt động trong kiểm thử tích hợp.
+1. JSON or binary payloads match the published format, fields, and content type.
+2. Consumers can read payloads generated by the previous publisher version.
+3. Extra or optional fields are handled according to schema policy.
+4. Enums, timestamps, decimals, nulls, and boundary values have consistent representations.
+5. Payload sizes fit within operational limits of the broker and storage system.
+6. The integration adapter's actual message converter works in integration tests.
 
-Với Event Publication Registry, kiểm thử cả đường ghi và đọc lại publication khi dùng persistence bền vững. Mục tiêu là xác minh serializer của registry có thể lưu event và khôi phục event sau khi ứng dụng khởi động lại.
+With the Event Publication Registry, test both writing and reading back publications when using persistent storage. The goal is to verify the registry serializer can persist events and restore them after an application restart.
 
-## 8. Tương thích schema khi triển khai nhiều phiên bản
+## 8. Schema compatibility across multi-version deployments
 
-Message có thể nằm trong broker hoặc registry lâu hơn một lần triển khai. Publisher và consumer vì thế có thể chạy các phiên bản khác nhau trong cùng một khoảng thời gian.
+Messages can stay in a broker or registry longer than a single deployment. Publishers and consumers can therefore run different versions concurrently.
 
-Ưu tiên thay đổi tương thích:
+Prefer compatible changes:
 
-- Thêm field mới theo cách consumer cũ có thể bỏ qua hoặc có giá trị mặc định được xác định rõ.
-- Giữ nguyên kiểu và ý nghĩa của field hiện có.
-- Không tái sử dụng tên field cũ cho ý nghĩa mới.
-- Khi cần thay đổi phá vỡ tương thích, công bố schema hoặc event version mới và có kế hoạch chuyển consumer.
-- Kiểm thử payload được lưu từ phiên bản cũ bằng code phiên bản mới trước khi nâng cấp production.
+- Add new fields in a way that old consumers can ignore them or with explicitly defined defaults.
+- Preserve types and meanings of existing fields.
+- Never reuse old field names for new meanings.
+- When breaking changes are required, release a new schema or event version and plan consumer migration.
+- Test stored payloads from old versions against new code before upgrading production.
 
-Không dựa vào tên class Java làm định danh schema duy nhất cho hợp đồng bên ngoài. Dùng event type và schema version rõ ràng để việc đổi package hoặc refactor nội bộ không làm thay đổi ý nghĩa message.
+Do not rely on Java class names as the sole schema identifier for external contracts. Use explicit event types and schema versions so package renames or internal refactors do not alter message meaning.
 
-Nếu dữ liệu publication cũ không còn deserialize được sau khi đổi class hoặc schema, cần có kế hoạch migration hoặc chuyển đổi có kiểm soát. Không xóa publication chưa xử lý chỉ để loại bỏ lỗi đọc dữ liệu; trước hết xác định event đó còn cần xử lý hay có thể được xử lý thủ công theo quy trình nghiệp vụ.
+If old publication data can no longer deserialize after changing a class or schema, plan a controlled migration or transformation. Never delete unprocessed publications just to eliminate data-reading errors; first determine whether the event still needs processing or can be handled manually through a business procedure.
 
-## 9. Quy trình chẩn đoán và khắc phục
+## 9. Diagnosis and remediation workflow
 
-Khi gặp lỗi serialize, có thể đi theo trình tự sau:
+When encountering a serialization error, follow this sequence:
 
-1. **Xác định chặng lỗi.** Lỗi xuất hiện lúc publish/ghi registry, lúc listener externalize, lúc broker nhận message hay lúc consumer deserialize?
-2. **Xác định kiểu event.** Ghi nhận event type, class payload, event ID, listener/target và phiên bản ứng dụng.
-3. **Đọc nguyên nhân gốc.** Tìm exception đầu tiên trong stack trace: kiểu không hỗ trợ, proxy chưa tải, vòng tham chiếu, thiếu module, lỗi binding hay schema không tương thích.
-4. **Tái hiện bằng payload tối thiểu.** Tạo một event nhỏ với các field liên quan để kiểm tra serializer hoặc converter thực tế.
-5. **Sửa hợp đồng hoặc cấu hình tại đúng ranh giới.** Dùng DTO, đăng ký module cần thiết, loại bỏ object graph không cần thiết hoặc triển khai schema tương thích.
-6. **Kiểm thử dữ liệu cũ và mới.** Đảm bảo payload đã lưu hoặc message đang tồn tại vẫn có thể được đọc theo kế hoạch chuyển đổi.
-7. **Phục hồi publication.** Sau khi sửa nguyên nhân, dùng cơ chế retry/resubmit được hỗ trợ và theo dõi publication đến khi listener hoàn tất.
+1. **Identify the failing stage.** Did the failure occur during publish/registry write, externalization listener, broker acceptance, or consumer deserialization?
+2. **Identify the event kind.** Record event type, payload class, event ID, listener/target, and application version.
+3. **Read the root cause.** Find the initial exception in the stack trace: unsupported type, uninitialized proxy, circular reference, missing module, binding error, or incompatible schema.
+4. **Reproduce with a minimal payload.** Create a small event with the relevant fields to test the actual serializer or converter.
+5. **Fix the contract or config at the right boundary.** Use DTOs, register required modules, remove unnecessary object graphs, or roll out a compatible schema.
+6. **Test old and new data.** Ensure stored payloads or in-flight messages remain readable under the migration plan.
+7. **Recover publications.** Once the root cause is fixed, use supported retry/resubmit mechanisms and monitor publications until listeners complete.
 
-Phân biệt lỗi cấu hình cố định với lỗi tạm thời. Broker timeout có thể phù hợp với retry có backoff; một kiểu payload không serialize được thường sẽ tiếp tục thất bại cho tới khi code hoặc cấu hình được sửa. Retry vô hạn lỗi deterministic chỉ tạo thêm tải và làm publication tồn đọng.
+Distinguish permanent configuration errors from transient errors. Broker timeouts may suit retries with backoff; an unserializable payload type will keep failing until code or configuration is fixed. Infinite retries on a deterministic failure only add load and accumulate backlogged publications.
 
-Trong lúc điều tra, log event ID, event type, target, correlation ID và exception class. Tránh ghi toàn bộ payload, token hoặc dữ liệu cá nhân vào log. Nếu cần lưu message mẫu, hãy loại bỏ hoặc thay thế các giá trị nhạy cảm trước khi chia sẻ.
+During investigation, log event ID, event type, target, correlation ID, and exception class. Avoid writing entire payloads, tokens, or personal data to logs. If saving sample messages is needed, strip or redact sensitive values before sharing.
 
-## 10. Những sai lầm cần tránh
+## 10. Mistakes to avoid
 
-- Gửi trực tiếp entity JPA và để serializer tự duyệt toàn bộ quan hệ.
-- Tạo ObjectMapper mới ở nhiều nơi với cấu hình khác nhau.
-- Cho rằng registry serializer và broker message converter luôn là một.
-- Bật cơ chế deserialize class tùy ý để né lỗi đa hình.
-- Thay đổi tên hoặc kiểu field mà không xem xét message cũ còn tồn tại.
-- Retry liên tục một lỗi serialization deterministic mà chưa sửa nguyên nhân.
-- Xóa publication chưa hoàn tất khi chưa xác định event có thể bị mất nghiệp vụ hay không.
-- Ghi toàn bộ payload vào log để chẩn đoán dù payload chứa dữ liệu nhạy cảm.
+- Sending JPA entities directly and letting the serializer traverse all relationships.
+- Creating new ObjectMapper instances in multiple places with inconsistent configurations.
+- Assuming the registry serializer and broker message converter are always identical.
+- Enabling arbitrary class deserialization to work around polymorphism errors.
+- Changing field names or types without considering remaining historical messages.
+- Continuously retrying a deterministic serialization error without fixing the root cause.
+- Deleting incomplete publications without determining whether business events could be lost.
+- Logging entire payloads for diagnosis even when payloads contain sensitive data.
 
-## Kết luận
+## Conclusion
 
-Lỗi serialize cần được chẩn đoán theo đúng ranh giới: lưu publication, chuyển event thành message hay đọc message ở consumer. Thiết kế payload nhỏ và ổn định, dùng DTO thay cho entity, cấu hình serializer nhất quán, kiểm thử round trip và quản lý schema theo phiên bản sẽ giảm lỗi khi ứng dụng phát triển. Với Spring Modulith, hãy theo dõi Event Publication Registry và externalization riêng biệt để có thể sửa đúng nguyên nhân, retry có kiểm soát và phục hồi giao sự kiện đáng tin cậy.
+Serialization errors must be diagnosed at the exact boundary where they occur: persisting publications, converting events into messages, or reading messages in consumers. Designing small and stable payloads, using DTOs instead of entities, configuring serializers consistently, testing round-trips, and managing versioned schemas reduce errors as an application grows. With Spring Modulith, monitor the Event Publication Registry and externalization separately so you can fix true root causes, retry in a controlled manner, and restore reliable event delivery.

@@ -1,81 +1,81 @@
-# Phụ thuộc cho Servlet, WebFlux, Redis, JDBC và kiểm thử
+# Dependencies for Servlet, WebFlux, Redis, JDBC, and Testing
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Spring Session tách API quản lý phiên khỏi nơi lưu trữ dữ liệu. Để tích hợp vào một ứng dụng Spring, cần chọn đúng thư viện theo mô hình xử lý request, bổ sung driver hoặc client cho kho dữ liệu, cấu hình kết nối và chuẩn bị các dependency kiểm thử phù hợp.
+Spring Session decouples the session management API from the underlying data store. To integrate it into a Spring application, you must choose the right libraries for your request processing model, add the driver or client for the data store, configure connectivity, and prepare appropriate testing dependencies.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt dependency cho ứng dụng Servlet và WebFlux.
-- Chọn Spring Session Redis hoặc Spring Session JDBC theo kiến trúc và hạ tầng.
-- Xác định vai trò của Spring Boot starter, module Spring Session và database driver.
-- Cấu hình dependency bằng Gradle hoặc Maven mà vẫn giữ phiên bản tương thích.
-- Chuẩn bị môi trường kiểm thử session với MockMvc, WebTestClient, H2 và Redis.
-- Nhận diện lỗi do chọn sai module, thiếu driver, cấu hình repository chồng lấn hoặc môi trường test khác production.
+- Distinguish dependencies for Servlet and WebFlux applications.
+- Choose Spring Session Redis or Spring Session JDBC based on architecture and infrastructure.
+- Identify the roles of the Spring Boot starter, Spring Session module, and database driver.
+- Configure dependencies using Gradle or Maven while maintaining compatible versions.
+- Set up a session testing environment with MockMvc, WebTestClient, H2, and Redis.
+- Recognize errors caused by choosing the wrong module, missing drivers, overlapping repository configurations, or differences between test and production environments.
 
-## 1. Bản đồ các thành phần cần có
+## 1. Map of Required Components
 
-Một ứng dụng Spring Session thường có nhiều lớp dependency. Không có một thư viện duy nhất vừa cung cấp web runtime, vừa kết nối kho dữ liệu, vừa thay thế toàn bộ cấu hình ứng dụng.
+A Spring Session application typically involves multiple dependency layers. There is no single library that simultaneously provides the web runtime, connects to the data store, and replaces all application configuration.
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| Web starter | Cung cấp nền tảng nhận và xử lý HTTP request |
-| Spring Session module | Tích hợp API session với repository cụ thể |
-| Data starter | Cung cấp Spring Data, connection factory và client cho kho dữ liệu |
-| Redis hoặc database server | Lưu trữ dữ liệu session thực tế |
-| Database driver | Cho phép JDBC kết nối đến hệ quản trị cơ sở dữ liệu |
-| Test starter | Cung cấp JUnit, Spring Test, assertion và mock |
-| Test repository/server | Giúp kiểm tra hành vi lưu session thực tế |
+| Web starter | Provides the foundation for receiving and handling HTTP requests |
+| Spring Session module | Integrates the session API with a specific repository |
+| Data starter | Provides Spring Data, connection factories, and clients for the data store |
+| Redis or database server | Stores the actual session data |
+| Database driver | Allows JDBC to connect to the database management system |
+| Test starter | Provides JUnit, Spring Test, assertions, and mocking utilities |
+| Test repository/server | Helps verify actual session storage behavior |
 
-Ví dụ, ứng dụng Servlet dùng Redis thường cần web stack Servlet, Spring Session Redis và Spring Data Redis. Ứng dụng Servlet dùng JDBC cần web stack Servlet, Spring Session JDBC, Spring JDBC và driver cơ sở dữ liệu. Ứng dụng WebFlux cần web stack reactive và một repository có API reactive tương ứng.
+For example, a Servlet application using Redis typically needs the Servlet web stack, Spring Session Redis, and Spring Data Redis. A Servlet application using JDBC needs the Servlet web stack, Spring Session JDBC, Spring JDBC, and a database driver. A WebFlux application needs the reactive web stack and a repository with a corresponding reactive API.
 
-Cần phân biệt **starter** với **module Spring Session**:
+Distinguish between a **starter** and a **Spring Session module**:
 
-- Starter của Spring Boot gom các dependency thường dùng và giúp auto-configuration nhận diện hạ tầng.
-- Module Spring Session cung cấp tích hợp session cho một loại repository.
-- Redis hoặc PostgreSQL là dịch vụ lưu trữ chạy bên ngoài ứng dụng; dependency Java không tự khởi động máy chủ dữ liệu trong production.
+- A Spring Boot starter bundles commonly used dependencies and enables auto-configuration to detect infrastructure.
+- A Spring Session module provides session integration for a specific repository type.
+- Redis or PostgreSQL is a storage service running outside the application; Java dependencies do not automatically start a data server in production.
 
-## 2. Chọn đúng web stack: Servlet hay WebFlux
+## 2. Choose the Right Web Stack: Servlet or WebFlux
 
-Spring MVC và Spring WebFlux có mô hình xử lý request khác nhau. Việc chọn dependency web ảnh hưởng đến API session và repository có thể sử dụng.
+Spring MVC and Spring WebFlux have different request processing models. Your choice of web dependency affects the session API and which repositories can be used.
 
-### Ứng dụng Servlet
+### Servlet Applications
 
-Các ứng dụng Spring MVC thông thường chạy trên Servlet container như Tomcat, Jetty hoặc Undertow. Ứng dụng làm việc với:
+Standard Spring MVC applications run on a Servlet container such as Tomcat, Jetty, or Undertow. The application works with:
 
 - `HttpServletRequest`
 - `HttpServletResponse`
 - `HttpSession`
-- Filter trong Servlet filter chain
+- Filters in the Servlet filter chain
 
-Với Spring Boot, dependency web phổ biến là:
+With Spring Boot, the common web dependency is:
 
 ~~~gradle
 implementation("org.springframework.boot:spring-boot-starter-web")
 ~~~
 
-Spring Session tích hợp vào Servlet filter chain để thay thế cách phân giải và lưu session mặc định của container. Controller vẫn có thể dùng `HttpSession`, trong khi repository được chuyển sang Redis hoặc JDBC.
+Spring Session integrates into the Servlet filter chain to replace the container's default session resolution and storage mechanism. Controllers can still use `HttpSession`, while the repository is backed by Redis or JDBC.
 
-Hai module Spring Session phổ biến cho ứng dụng Servlet là:
+The two common Spring Session modules for Servlet applications are:
 
 - `spring-session-data-redis`
 - `spring-session-jdbc`
 
-Chọn một repository phù hợp với kiến trúc và hạ tầng của ứng dụng. Không thêm cả hai module chỉ vì muốn có nhiều lựa chọn; nếu cần nhiều repository, phải cấu hình rõ repository nào được sử dụng và cách định tuyến dữ liệu.
+Choose one repository that fits your application's architecture and infrastructure. Do not add both modules just to keep multiple options available; if multiple repositories are needed, you must explicitly configure which repository is used and how data is routed.
 
-### Ứng dụng WebFlux
+### WebFlux Applications
 
-Spring WebFlux hỗ trợ xử lý reactive. API session trong WebFlux là `WebSession`, được truy cập qua `ServerWebExchange` hoặc cơ chế tương ứng của framework. Ứng dụng không làm việc với `HttpSession` theo cách của Servlet.
+Spring WebFlux supports reactive processing. The session API in WebFlux is `WebSession`, accessed via `ServerWebExchange` or the corresponding framework mechanism. The application does not work with `HttpSession` the way Servlet applications do.
 
-Dependency web phổ biến:
+Common web dependency:
 
 ~~~gradle
 implementation("org.springframework.boot:spring-boot-starter-webflux")
 ~~~
 
-WebFlux cần một `ReactiveSessionRepository`. Spring Session Redis cung cấp tích hợp reactive với Redis, vì vậy module Redis có thể dùng trong cả ứng dụng Servlet và reactive, nhưng cấu hình và API session khác nhau.
+WebFlux requires a `ReactiveSessionRepository`. Spring Session Redis provides reactive Redis integration, so the Redis module can be used in both Servlet and reactive applications, though the configuration and session API differ.
 
-Ví dụ, trong WebFlux:
+For example, in WebFlux:
 
 ~~~java
 import org.springframework.web.bind.annotation.GetMapping;
@@ -97,21 +97,21 @@ public class ReactiveSessionController {
 }
 ~~~
 
-Trong ví dụ này, thuộc tính được thao tác qua `WebSession`. Không thể thay `WebSession` bằng `HttpSession` rồi kỳ vọng ứng dụng reactive tự chuyển đổi.
+In this example, attributes are manipulated through `WebSession`. You cannot replace `WebSession` with `HttpSession` and expect a reactive application to adapt automatically.
 
-Spring Session JDBC truyền thống cung cấp repository dựa trên JDBC và API Servlet đồng bộ. Không nên chọn module JDBC đó làm reactive repository trực tiếp cho WebFlux. Nếu ứng dụng WebFlux cần session lưu tập trung, hãy chọn repository có API reactive được hỗ trợ, thường là Redis trong cấu hình Spring Session phổ biến.
+Traditional Spring Session JDBC provides a repository based on blocking JDBC and the synchronous Servlet API. You should not pick that JDBC module directly as a reactive repository for WebFlux. If a WebFlux application needs centralized session storage, choose a repository with a supported reactive API—commonly Redis in standard Spring Session setups.
 
-### Không trộn hai web stack một cách tùy tiện
+### Do Not Mix Both Web Stacks Arbitrarily
 
-Không nên thêm cả `spring-boot-starter-web` và `spring-boot-starter-webflux` chỉ để dùng được cả hai kiểu session. Spring Boot có quy tắc lựa chọn application type và việc có cả hai stack có thể khiến runtime hoạt động khác kỳ vọng.
+Avoid adding both `spring-boot-starter-web` and `spring-boot-starter-webflux` just to support both session styles. Spring Boot follows specific rules to determine the application type, and having both stacks present can cause the runtime to behave differently from what you expect.
 
-Nếu hệ thống thật sự có hai ứng dụng với hai mô hình xử lý khác nhau, nên tách chúng thành hai application hoặc hai tiến trình có cấu hình riêng. Mỗi ứng dụng cần dùng API session và repository phù hợp.
+If a system genuinely has two applications with different processing models, separate them into two applications or two processes with distinct configurations. Each application should use the appropriate session API and repository.
 
-## 3. Dependency cho Spring Session với Redis
+## 3. Dependencies for Spring Session with Redis
 
-Redis là kho key-value phù hợp để lưu dữ liệu session có thời hạn. Redis hỗ trợ TTL ở cấp key, cho phép dữ liệu session tự hết hạn theo chính sách repository.
+Redis is a key-value store well suited for storing time-bound session data. Redis supports key-level TTL, allowing session data to expire automatically according to repository policy.
 
-Trong ứng dụng Spring Boot Servlet, nhóm dependency thường dùng là:
+In a Spring Boot Servlet application, the commonly used dependency group is:
 
 ~~~gradle
 dependencies {
@@ -121,17 +121,17 @@ dependencies {
 }
 ~~~
 
-Vai trò của từng dependency:
+Role of each dependency:
 
-- `spring-boot-starter-web`: cung cấp Spring MVC và Servlet runtime.
-- `spring-boot-starter-data-redis`: cung cấp Spring Data Redis, cấu hình kết nối và Redis client được Spring Boot hỗ trợ.
-- `spring-session-data-redis`: cung cấp repository Spring Session dùng Redis.
+- `spring-boot-starter-web`: provides Spring MVC and the Servlet runtime.
+- `spring-boot-starter-data-redis`: provides Spring Data Redis, connection configuration, and the Redis client supported by Spring Boot.
+- `spring-session-data-redis`: provides the Redis-backed Spring Session repository.
 
-Nếu ứng dụng đã có web starter hoặc Redis starter, không cần khai báo trùng lặp. Cần kiểm tra dependency tree khi một starter đã được đưa vào qua module khác.
+If the application already includes the web starter or Redis starter, there is no need to declare duplicates. Inspect the dependency tree when a starter is already brought in via another module.
 
-### Cấu hình kết nối Redis
+### Redis Connection Configuration
 
-Ví dụ với Redis chạy tại máy phát triển:
+Example with Redis running on a development machine:
 
 ~~~properties
 spring.data.redis.host=localhost
@@ -139,13 +139,13 @@ spring.data.redis.port=6379
 spring.session.timeout=30m
 ~~~
 
-Trong môi trường production, thông tin host, port, mật khẩu, TLS và các thông số kết nối cần lấy từ cấu hình triển khai hoặc secret manager. Không commit mật khẩu thật vào repository.
+In production environments, host, port, password, TLS, and connection parameters must come from deployment configuration or a secret manager. Never commit real passwords to the repository.
 
-`spring.session.timeout` biểu diễn thời hạn không hoạt động của session theo cấu hình Spring Boot. Repository Redis quản lý dữ liệu phiên cùng thời hạn tương ứng. Cần kiểm tra cấu hình và phiên bản Spring Boot/Spring Session để xác nhận các thuộc tính được hỗ trợ trong dự án.
+`spring.session.timeout` expresses the session inactivity timeout in Spring Boot configuration. The Redis repository manages session data with the corresponding expiration time. Check the configuration and Spring Boot/Spring Session versions to confirm which properties are supported in your project.
 
-### Cấu hình Servlet khi không dùng auto-configuration
+### Servlet Configuration Without Auto-Configuration
 
-Trong một ứng dụng Spring cấu hình thủ công, có thể bật tích hợp Redis cho Servlet bằng:
+In a manually configured Spring application, you can enable Redis integration for Servlet using:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -157,13 +157,13 @@ public class SessionConfig {
 }
 ~~~
 
-Cấu hình này đăng ký Spring Session cho Servlet và cần có `RedisConnectionFactory` trong application context. Spring Boot có thể cung cấp factory đó khi Redis starter và các thuộc tính kết nối được cấu hình.
+This configuration registers Spring Session for Servlet and requires a `RedisConnectionFactory` in the application context. Spring Boot can provide that factory when the Redis starter and connection properties are configured.
 
-Trong Spring Boot, nếu auto-configuration đã đăng ký repository, không nên thêm annotation kích hoạt thủ công một cách máy móc. Chọn một cơ chế cấu hình rõ ràng, tránh tạo nhiều filter hoặc repository cạnh tranh.
+In Spring Boot, if auto-configuration already registers the repository, do not mechanically add manual activation annotations. Choose one explicit configuration mechanism to avoid creating competing filters or repositories.
 
-### Cấu hình reactive WebFlux với Redis
+### Reactive WebFlux Configuration with Redis
 
-Với WebFlux, dependency Redis và Spring Session Redis vẫn có thể được dùng, nhưng tích hợp là reactive. Cấu hình thủ công sử dụng annotation dành cho `WebSession`:
+With WebFlux, the Redis and Spring Session Redis dependencies can still be used, but the integration is reactive. Manual configuration uses the annotation dedicated to `WebSession`:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -175,13 +175,13 @@ public class ReactiveSessionConfig {
 }
 ~~~
 
-Không dùng `@EnableRedisHttpSession` cho ứng dụng WebFlux. Annotation đó dành cho Servlet `HttpSession`. Cũng không dùng `@EnableRedisWebSession` trong một ứng dụng MVC chỉ vì dependency Redis đã có mặt.
+Do not use `@EnableRedisHttpSession` for a WebFlux application. That annotation is for Servlet `HttpSession`. Likewise, do not use `@EnableRedisWebSession` in an MVC application simply because the Redis dependency is present.
 
-## 4. Dependency cho Spring Session với JDBC
+## 4. Dependencies for Spring Session with JDBC
 
-JDBC phù hợp khi tổ chức đã vận hành cơ sở dữ liệu quan hệ và muốn lưu session trong cùng nhóm hạ tầng dữ liệu. Spring Session JDBC cung cấp repository lưu dữ liệu session trong các bảng do Spring Session quản lý.
+JDBC is suitable when an organization already operates a relational database and wants to store sessions within the same data infrastructure tier. Spring Session JDBC provides a repository that stores session data in tables managed by Spring Session.
 
-Trong ứng dụng Spring Boot Servlet, dependency thường dùng:
+In a Spring Boot Servlet application, the typical dependencies are:
 
 ~~~gradle
 dependencies {
@@ -193,18 +193,18 @@ dependencies {
 }
 ~~~
 
-Vai trò:
+Roles:
 
-- `spring-boot-starter-web`: cung cấp Servlet runtime.
-- `spring-boot-starter-jdbc`: cung cấp Spring JDBC, connection pool và auto-configuration `DataSource`.
-- `spring-session-jdbc`: cung cấp JDBC-backed session repository.
-- Driver PostgreSQL: cho phép JDBC giao tiếp với PostgreSQL. Thay driver này bằng driver của hệ quản trị mà ứng dụng thực sự sử dụng.
+- `spring-boot-starter-web`: provides the Servlet runtime.
+- `spring-boot-starter-jdbc`: provides Spring JDBC, connection pooling, and `DataSource` auto-configuration.
+- `spring-session-jdbc`: provides the JDBC-backed session repository.
+- PostgreSQL driver: allows JDBC to communicate with PostgreSQL. Replace this driver with the one for the database system your application actually uses.
 
-Nếu dự án dùng MySQL, MariaDB, SQL Server hoặc Oracle, cần chọn đúng JDBC driver và cấu hình URL tương ứng. Không thêm nhiều driver nếu ứng dụng chỉ kết nối một hệ quản trị.
+If the project uses MySQL, MariaDB, SQL Server, or Oracle, select the right JDBC driver and configure the corresponding URL. Do not add multiple drivers if the application connects to only one database management system.
 
-### Cấu hình DataSource và schema
+### DataSource and Schema Configuration
 
-Ví dụ cấu hình với PostgreSQL:
+Example configuration with PostgreSQL:
 
 ~~~properties
 spring.datasource.url=jdbc:postgresql://localhost:5432/app
@@ -215,15 +215,15 @@ spring.session.jdbc.initialize-schema=always
 spring.session.timeout=30m
 ~~~
 
-Trong file cấu hình thật, thay hai giá trị placeholder bằng biến môi trường hoặc cơ chế quản lý secret của hệ thống. Không lưu mật khẩu thật trong source control.
+In real configuration files, replace the two placeholder values with environment variables or your system's secret management mechanism. Never store real passwords in source control.
 
-Spring Session JDBC cần schema tương ứng với phiên bản thư viện. Trong môi trường phát triển hoặc test, có thể cho Spring Boot khởi tạo schema tự động theo cấu hình. Trong production, nên quản lý schema qua công cụ migration và quy trình triển khai cơ sở dữ liệu của tổ chức.
+Spring Session JDBC requires a schema matching the library version. In development or test environments, you can let Spring Boot initialize the schema automatically via configuration. In production, manage the schema through migration tools and your organization's database deployment workflow.
 
-Không tự tạo bảng với tên cột tùy ý. Hãy dùng schema script do đúng phiên bản Spring Session cung cấp và kiểm tra các thay đổi schema khi nâng cấp thư viện.
+Do not create tables manually with arbitrary column names. Use the schema script provided by the exact Spring Session version and check for schema changes when upgrading the library.
 
-### Cấu hình Servlet khi không dùng auto-configuration
+### Servlet Configuration Without Auto-Configuration
 
-Với cấu hình thủ công, có thể bật JDBC session bằng:
+With manual configuration, you can enable JDBC sessions using:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -235,17 +235,17 @@ public class SessionConfig {
 }
 ~~~
 
-Cấu hình cần một `DataSource` có thể được inject. Nếu dùng Spring Boot và dependency phù hợp, Boot thường tự cấu hình `DataSource` từ các thuộc tính `spring.datasource.*`.
+This configuration requires an injectable `DataSource`. When using Spring Boot with the appropriate dependencies, Boot typically auto-configures a `DataSource` from `spring.datasource.*` properties.
 
-Tương tự Redis, không bật thủ công `@EnableJdbcHttpSession` nếu auto-configuration đã thiết lập cùng repository. Hãy xác nhận chỉ có một cấu hình session chủ đạo trong application context.
+As with Redis, do not manually enable `@EnableJdbcHttpSession` if auto-configuration already sets up the same repository. Confirm that there is only one authoritative session configuration in the application context.
 
-## 5. Dùng Spring Boot dependency management để giữ phiên bản tương thích
+## 5. Use Spring Boot Dependency Management to Keep Versions Compatible
 
-Spring Session phụ thuộc vào Spring Framework, Spring Data và các thư viện nền tảng khác. Tự chọn phiên bản độc lập cho từng dependency có thể tạo ra xung đột runtime.
+Spring Session depends on Spring Framework, Spring Data, and other foundational libraries. Choosing versions independently for each dependency can create runtime conflicts.
 
-Với dự án Spring Boot, nên dùng Spring Boot parent/BOM hoặc plugin dependency management để quản lý phiên bản. Khi đó, có thể khai báo dependency mà không ghi version riêng nếu BOM quản lý artifact đó.
+For Spring Boot projects, use the Spring Boot parent/BOM or the dependency management plugin to manage versions. You can then declare dependencies without specifying individual versions if the BOM manages those artifacts.
 
-Ví dụ Gradle với plugin Spring Boot và dependency management đã được thiết lập:
+Gradle example with the Spring Boot plugin and dependency management configured:
 
 ~~~gradle
 dependencies {
@@ -255,18 +255,18 @@ dependencies {
 }
 ~~~
 
-Nếu dự án không dùng Spring Boot, hãy quản lý phiên bản Spring Session bằng Spring Session BOM và bảo đảm các phiên bản Spring Framework, Spring Data Redis/JDBC tương thích với nhau.
+If the project does not use Spring Boot, manage Spring Session versions using the Spring Session BOM and ensure that Spring Framework and Spring Data Redis/JDBC versions are mutually compatible.
 
-Tránh:
+Avoid:
 
-- Ghi một version Spring Session mới hơn tùy ý so với Spring Boot đang dùng.
-- Ép phiên bản Spring Data Redis khác với phiên bản được BOM quản lý mà không có lý do.
-- Trộn dependency `javax.servlet` cũ với ứng dụng Spring hiện đại sử dụng `jakarta.servlet`.
-- Sao chép cấu hình từ một phiên bản Spring Boot khác mà không kiểm tra property đã đổi tên hoặc bị loại bỏ.
+- Specifying an arbitrarily newer Spring Session version relative to the Spring Boot version in use.
+- Forcing a Spring Data Redis version different from the one managed by the BOM without justification.
+- Mixing legacy `javax.servlet` dependencies into a modern Spring application that uses `jakarta.servlet`.
+- Copying configuration from a different Spring Boot version without checking for renamed or removed properties.
 
-### Ví dụ Maven
+### Maven Example
 
-Với Maven, nếu dự án đã dùng Spring Boot parent hoặc import Spring Boot BOM, có thể khai báo dependency theo cách tương tự:
+With Maven, if the project uses the Spring Boot parent or imports the Spring Boot BOM, dependencies can be declared similarly:
 
 ~~~xml
 <dependencies>
@@ -293,13 +293,13 @@ Với Maven, nếu dự án đã dùng Spring Boot parent hoặc import Spring B
 </dependencies>
 ~~~
 
-Để đổi sang JDBC, thay Redis starter và module Spring Session Redis bằng JDBC starter, Spring Session JDBC và driver cơ sở dữ liệu phù hợp. Không thêm cả hai nhóm một cách mặc định.
+To switch to JDBC, replace the Redis starter and Spring Session Redis module with the JDBC starter, Spring Session JDBC, and the appropriate database driver. Do not include both groups by default.
 
-## 6. Dependency phục vụ kiểm thử
+## 6. Dependencies for Testing
 
-Kiểm thử session cần nhiều mức khác nhau. Unit test kiểm tra logic cập nhật thuộc tính; web test kiểm tra cookie và request; integration test kiểm tra repository thật, serialization, TTL và hành vi khi có nhiều instance.
+Session testing requires multiple levels. Unit tests verify attribute update logic; web tests verify cookies and requests; integration tests verify real repositories, serialization, TTL, and multi-instance behavior.
 
-Dependency test phổ biến:
+Common test dependencies:
 
 ~~~gradle
 dependencies {
@@ -308,11 +308,11 @@ dependencies {
 }
 ~~~
 
-`spring-boot-starter-test` cung cấp JUnit Jupiter, Spring Test, Mockito và các thư viện assertion thường dùng. `spring-session-test` bổ sung tiện ích hỗ trợ kiểm thử Spring Session theo phiên bản thư viện. Kiểm tra tài liệu phiên bản đang dùng để chọn đúng API hỗ trợ; không nên giả định một helper cụ thể có mặt trong mọi phiên bản.
+`spring-boot-starter-test` provides JUnit Jupiter, Spring Test, Mockito, and common assertion libraries. `spring-session-test` adds utilities for testing Spring Session according to the library version. Check the documentation for the version you use to choose the right helper APIs; do not assume a specific helper exists in every version.
 
-### Kiểm thử JDBC bằng H2
+### Testing JDBC with H2
 
-Đối với test repository JDBC, có thể dùng H2 làm cơ sở dữ liệu nhẹ:
+For JDBC repository tests, H2 can be used as a lightweight database:
 
 ~~~gradle
 dependencies {
@@ -320,7 +320,7 @@ dependencies {
 }
 ~~~
 
-Cấu hình test có thể dùng URL H2 và yêu cầu Spring Session khởi tạo schema:
+Test configuration can use an H2 URL and instruct Spring Session to initialize the schema:
 
 ~~~properties
 spring.datasource.url=jdbc:h2:mem:session_test;DB_CLOSE_DELAY=-1
@@ -332,35 +332,35 @@ spring.session.jdbc.initialize-schema=always
 spring.session.timeout=5m
 ~~~
 
-H2 hữu ích cho test nhanh, nhưng không thay thế hoàn toàn PostgreSQL, MySQL hoặc hệ quản trị production. Khác biệt về SQL dialect, kiểu dữ liệu, transaction, isolation và index có thể làm test H2 không phát hiện một số lỗi production.
+H2 is useful for fast tests, but it does not completely replace PostgreSQL, MySQL, or your production DBMS. Differences in SQL dialect, data types, transactions, isolation, and indexes can prevent H2 tests from catching certain production bugs.
 
-Với hệ thống phụ thuộc nhiều vào đặc tính của cơ sở dữ liệu thật, hãy chạy thêm integration test với đúng hệ quản trị bằng Testcontainers hoặc môi trường kiểm thử tương đương.
+For systems heavily dependent on real database characteristics, also run integration tests against the exact database system using Testcontainers or an equivalent test environment.
 
-### Kiểm thử Redis bằng Testcontainers hoặc Redis test server
+### Testing Redis with Testcontainers or a Redis Test Server
 
-Không nên chỉ mock `RedisTemplate` khi mục tiêu là xác minh Spring Session ghi và đọc session. Mock không mô phỏng đầy đủ:
+Do not rely solely on mocking `RedisTemplate` when the goal is to verify that Spring Session writes and reads sessions properly. Mocks do not faithfully simulate:
 
-- Serialization và deserialize dữ liệu session.
-- TTL thực tế của key.
-- Redis connection factory.
-- Hành vi repository khi có nhiều request.
-- Namespace và dữ liệu chia sẻ giữa các instance.
+- Serialization and deserialization of session data.
+- Actual key TTLs.
+- The Redis connection factory.
+- Repository behavior across multiple requests.
+- Namespaces and data sharing across instances.
 
-Có thể dùng Testcontainers để chạy Redis cô lập trong integration test. Mỗi test suite nên có namespace hoặc key space riêng để tránh dữ liệu của test này ảnh hưởng test khác. Khi kiểm tra TTL, nên chọn thời gian đủ ngắn nhưng vẫn tránh phụ thuộc quá mức vào lịch chạy chính xác từng mili giây.
+You can use Testcontainers to run an isolated Redis instance during integration tests. Each test suite should use its own namespace or keyspace to prevent data from one test from affecting another. When testing TTL, choose a short enough duration without depending overly on millisecond-exact scheduling.
 
-## 7. Kiểm thử web session qua cookie
+## 7. Testing Web Sessions via Cookies
 
-Một bài kiểm thử quan trọng là xác minh session được tiếp tục qua nhiều HTTP request.
+An important test case is verifying that a session persists across multiple HTTP requests.
 
-Với Servlet và MockMvc, quy trình thường là:
+With Servlet and MockMvc, the typical flow is:
 
-1. Gửi request đầu tiên đến endpoint tạo hoặc cập nhật session.
-2. Lấy cookie session từ response.
-3. Gửi cookie đó trong request tiếp theo.
-4. Đọc thuộc tính session và xác minh giá trị đã được khôi phục.
-5. Xác minh response sau khi session hết hạn hoặc bị invalidate.
+1. Send the first request to an endpoint that creates or updates a session.
+2. Extract the session cookie from the response.
+3. Send that cookie in the next request.
+4. Read the session attribute and verify the value was restored.
+5. Verify the response after the session expires or is invalidated.
 
-Ví dụ khung kiểm thử:
+Test skeleton example:
 
 ~~~java
 MvcResult first = mockMvc.perform(post("/cart/items")
@@ -376,20 +376,20 @@ mockMvc.perform(get("/cart")
     .andExpect(status().isOk());
 ~~~
 
-Tên cookie trong ví dụ là `SESSION` để minh họa. Tên thực tế phụ thuộc cấu hình `CookieSerializer` hoặc cấu hình session của ứng dụng. Nếu dùng tên mặc định khác, hãy lấy đúng cookie từ response thay vì cố định tên không phù hợp.
+The cookie name `SESSION` in this example is illustrative. The actual name depends on the `CookieSerializer` or session configuration of the application. If a different default name is used, extract the exact cookie from the response rather than hardcoding an incompatible name.
 
-Với WebFlux, có thể dùng `WebTestClient` để gửi request và truyền lại cookie giữa các lần exchange. Điều quan trọng vẫn là giữ cùng cookie session và xác minh dữ liệu qua một request mới.
+With WebFlux, you can use `WebTestClient` to send requests and pass cookies back across exchanges. The essential principle remains keeping the same session cookie and verifying data across a new request.
 
-MockMvc và WebTestClient rất hữu ích cho kiểm tra tầng web. Tuy nhiên, nếu test chỉ dùng session giả trong bộ nhớ, nó chưa xác minh dữ liệu được serialize và lưu qua Redis/JDBC. Hãy kết hợp web test với repository integration test.
+MockMvc and WebTestClient are very useful for testing the web layer. However, if tests only use an in-memory mock session, they do not verify that data is serialized and stored via Redis/JDBC. Combine web tests with repository integration tests.
 
-## 8. Kiểm thử nhiều instance dùng chung repository
+## 8. Testing Multiple Instances Sharing a Repository
 
-Một mục tiêu quan trọng của Spring Session là cho phép nhiều instance cùng truy cập dữ liệu phiên.
+A key goal of Spring Session is enabling multiple instances to access the same session data.
 
-Có thể mô phỏng tình huống:
+You can model the scenario:
 
 ~~~text
-                 Trình duyệt
+                  Browser
                Cookie: SESSION
                       |
                 Load Balancer
@@ -397,52 +397,52 @@ Có thể mô phỏng tình huống:
              App A         App B
                 \           /
                  \         /
-                Redis hoặc JDBC
+                Redis or JDBC
                 Shared Session
 ~~~
 
-Một integration test có thể thực hiện:
+An integration test can perform the following:
 
-1. Khởi động repository Redis hoặc JDBC dùng chung.
-2. Khởi động hai application context hoặc hai server instance với cấu hình tương thích.
-3. Gửi request tạo session đến App A.
-4. Lấy cookie session từ response.
-5. Gửi request tiếp theo kèm cookie đó đến App B.
-6. Xác minh App B đọc được thuộc tính đã lưu từ App A.
-7. Cập nhật dữ liệu ở App B rồi đọc lại qua App A.
+1. Start the shared Redis or JDBC repository.
+2. Start two application contexts or two server instances with compatible configurations.
+3. Send a session-creating request to App A.
+4. Extract the session cookie from the response.
+5. Send the next request with that cookie to App B.
+6. Verify that App B reads the attribute saved by App A.
+7. Update data on App B and read it back via App A.
 
-Khi thực hiện test này, cần dùng cùng namespace Redis hoặc cùng schema/bảng session mà hai instance được cấu hình dùng chung. Đồng thời, nên xác minh hai instance không vô tình dùng chung bộ nhớ cục bộ mà không truy cập repository.
+When running this test, use the same Redis namespace or the same session schema/tables that both instances are configured to share. Also verify that the two instances are not accidentally sharing local in-memory state without hitting the repository.
 
-Test nhiều instance giúp phát hiện các lỗi như:
+Multi-instance testing helps detect issues such as:
 
-- Một instance dùng namespace Redis khác.
-- Một instance có serializer không tương thích.
-- Cookie name, path hoặc domain khác nhau.
-- Một instance đang dùng repository khác.
-- Phiên bản ứng dụng không thể deserialize dữ liệu do instance còn lại ghi.
+- One instance using a different Redis namespace.
+- One instance having an incompatible serializer.
+- Different cookie names, paths, or domains.
+- One instance using a different repository.
+- An application version unable to deserialize data written by the other instance.
 
-## 9. Phân tách dependency theo môi trường
+## 9. Separate Dependencies by Environment
 
-Không phải mọi dependency đều cần có ở production.
+Not every dependency needs to be present in production.
 
-| Dependency | Compile/runtime production | Test |
+| Dependency | Production compile/runtime | Test |
 |---|---|---|
-| Web starter | Có | Có thể dùng chung từ main runtime |
-| Spring Session Redis/JDBC | Có, theo repository được chọn | Có |
-| Redis starter hoặc JDBC starter | Có, theo kho dữ liệu | Có |
-| JDBC driver production | Runtime | Có thể dùng driver test riêng |
-| H2 | Không cần nếu production không dùng H2 | Test runtime |
-| Spring Boot test starter | Không | Test |
-| Spring Session test | Không | Test |
-| Testcontainers | Không | Test |
+| Web starter | Yes | Can be shared from main runtime |
+| Spring Session Redis/JDBC | Yes, per chosen repository | Yes |
+| Redis starter or JDBC starter | Yes, per data store | Yes |
+| Production JDBC driver | Runtime | Can use a separate test driver |
+| H2 | Not needed if production does not use H2 | Test runtime |
+| Spring Boot test starter | No | Test |
+| Spring Session test | No | Test |
+| Testcontainers | No | Test |
 
-Với Gradle, dùng `implementation` cho dependency cần trong mã ứng dụng, `runtimeOnly` cho driver chỉ cần lúc chạy, và `testImplementation` hoặc `testRuntimeOnly` cho thư viện chỉ dùng trong test.
+With Gradle, use `implementation` for dependencies needed in application code, `runtimeOnly` for drivers needed only at runtime, and `testImplementation` or `testRuntimeOnly` for test-only libraries.
 
-Với Maven, dùng scope `test` cho thư viện test. Driver có thể dùng scope runtime nếu mã nguồn không trực tiếp import lớp driver.
+With Maven, use `test` scope for test libraries. Drivers can use `runtime` scope if source code does not directly import driver classes.
 
-Không nên đưa Testcontainers, H2 hoặc công cụ test vào artifact production nếu ứng dụng không cần chúng lúc chạy.
+Do not include Testcontainers, H2, or test tools in production artifacts if the application does not need them at runtime.
 
-## 10. Các cấu hình mẫu theo từng lựa chọn
+## 10. Sample Configurations by Choice
 
 ### Servlet + Redis
 
@@ -486,7 +486,7 @@ spring.session.jdbc.initialize-schema=always
 spring.session.timeout=30m
 ~~~
 
-Trong production, schema nên được quản lý theo quy trình migration của hệ thống. `initialize-schema=always` hữu ích cho một số môi trường phát triển hoặc test, nhưng không nên bật tùy tiện trong production.
+In production, the schema should be managed through the system's migration workflow. `initialize-schema=always` is useful for some development or test environments, but should not be enabled indiscriminately in production.
 
 ### WebFlux + Redis
 
@@ -507,81 +507,80 @@ spring.data.redis.port=6379
 spring.session.timeout=30m
 ~~~
 
-Cấu hình WebFlux phải sử dụng reactive session integration. Nếu cấu hình thủ công, dùng `@EnableRedisWebSession` và API `WebSession`. Không sử dụng cấu hình Servlet `@EnableRedisHttpSession` trong ví dụ WebFlux.
+WebFlux configuration must use reactive session integration. If configuring manually, use `@EnableRedisWebSession` and the `WebSession` API. Do not use Servlet configuration `@EnableRedisHttpSession` in the WebFlux example.
 
-## 11. Các lỗi dependency và cấu hình thường gặp
+## 11. Common Dependency and Configuration Mistakes
 
-**Chỉ thêm `spring-session-data-redis` nhưng thiếu Redis connection factory.**  
-Module Spring Session cung cấp repository, nhưng ứng dụng vẫn cần Redis client và connection factory. Với Spring Boot, Redis starter thường cung cấp auto-configuration này.
+**Adding only `spring-session-data-redis` without a Redis connection factory.**  
+The Spring Session module provides the repository, but the application still needs a Redis client and connection factory. With Spring Boot, the Redis starter typically provides this auto-configuration.
 
-**Thêm Redis starter nhưng quên module Spring Session Redis.**  
-Redis starter chỉ cung cấp khả năng truy cập Redis. Nó không tự thay thế `HttpSession` bằng Spring Session Redis.
+**Adding the Redis starter while forgetting the Spring Session Redis module.**  
+The Redis starter only provides Redis access capabilities. It does not automatically replace `HttpSession` with Spring Session Redis.
 
-**Dùng `spring-session-jdbc` nhưng không có DataSource hoặc JDBC driver.**  
-Repository JDBC cần kết nối cơ sở dữ liệu. Hãy kiểm tra URL, credential, driver và connection pool.
+**Using `spring-session-jdbc` without a DataSource or JDBC driver.**  
+The JDBC repository requires a database connection. Check the URL, credentials, driver, and connection pool.
 
-**Dùng `HttpSession` trong controller WebFlux.**  
-WebFlux sử dụng `WebSession`. Hãy dùng đúng API theo web stack.
+**Using `HttpSession` in a WebFlux controller.**  
+WebFlux uses `WebSession`. Use the API matching your web stack.
 
-**Dùng annotation Servlet cho ứng dụng reactive.**  
-`@EnableRedisHttpSession` dành cho Servlet. WebFlux dùng `@EnableRedisWebSession` khi cần cấu hình thủ công.
+**Using Servlet annotations for a reactive application.**  
+`@EnableRedisHttpSession` is for Servlet. WebFlux uses `@EnableRedisWebSession` when manual configuration is needed.
 
-**Cấu hình auto-configuration và annotation thủ công cùng lúc.**  
-Có thể tạo ra nhiều bean hoặc filter session không mong muốn. Chọn một cách cấu hình và kiểm tra application context.
+**Enabling auto-configuration and manual annotations simultaneously.**  
+This can create unwanted duplicate session beans or filters. Choose one configuration approach and inspect the application context.
 
-**Test chỉ chạy với mock.**  
-Mock có thể xác nhận logic Java nhưng không xác nhận TTL, serialization, schema hoặc chia sẻ session giữa nhiều instance. Cần integration test với repository thật.
+**Running tests only with mocks.**  
+Mocks can verify Java logic but do not verify TTL, serialization, schemas, or session sharing across multiple instances. Integration tests against a real repository are required.
 
-**Phiên bản Spring Session không tương thích với Spring Boot.**  
-Dùng dependency management của Spring Boot hoặc Spring Session BOM, rồi kiểm tra dependency tree nếu gặp lỗi `NoSuchMethodError`, `ClassNotFoundException` hoặc lỗi khởi tạo bean.
+**Spring Session version incompatible with Spring Boot.**  
+Use Spring Boot dependency management or the Spring Session BOM, and inspect the dependency tree if you encounter `NoSuchMethodError`, `ClassNotFoundException`, or bean initialization errors.
 
-**Cấu hình schema JDBC tự động trong production mà không kiểm soát migration.**  
-Việc tự khởi tạo schema có thể không phù hợp với quy trình quản trị dữ liệu. Nên quản lý schema theo version và quy trình migration.
+**Enabling automatic JDBC schema creation in production without migration control.**  
+Automatic schema initialization may not align with data governance workflows. Manage the schema by version and migration process.
 
-## 12. Quy trình chọn dependency cho dự án
+## 12. Project Dependency Selection Workflow
 
-Có thể ra quyết định theo trình tự sau:
+You can make decisions in the following order:
 
-1. Xác định ứng dụng dùng Servlet hay WebFlux.
-2. Xác định kho session: Redis hay JDBC.
-3. Chọn module Spring Session tương ứng.
-4. Bổ sung starter hoặc thư viện truy cập kho dữ liệu.
-5. Bổ sung driver nếu repository JDBC cần hệ quản trị cụ thể.
-6. Dùng Spring Boot dependency management để đồng bộ phiên bản.
-7. Thêm test starter và tiện ích Spring Session test nếu cần.
-8. Chọn H2 cho test JDBC nhanh hoặc Testcontainers để kiểm tra hệ quản trị thật.
-9. Viết test giữ cookie qua nhiều request.
-10. Viết integration test xác minh session có thể được chia sẻ giữa hai instance.
+1. Determine whether the application uses Servlet or WebFlux.
+2. Determine the session store: Redis or JDBC.
+3. Choose the corresponding Spring Session module.
+4. Add the starter or library to access the data store.
+5. Add a driver if the JDBC repository targets a specific database system.
+6. Use Spring Boot dependency management to align versions.
+7. Add the test starter and Spring Session test utilities if needed.
+8. Choose H2 for fast JDBC tests or Testcontainers to test against the real database system.
+9. Write tests that preserve cookies across multiple requests.
+10. Write integration tests verifying that sessions can be shared between two instances.
 
-## 13. Tự kiểm tra
+## 13. Self-Check
 
-1. Spring Session Redis và Spring Boot Redis starter khác nhau ở trách nhiệm nào?
-2. Vì sao ứng dụng Servlet dùng `HttpSession`, còn WebFlux dùng `WebSession`?
-3. Dependency nào thường cần cho ứng dụng Servlet lưu session bằng JDBC?
-4. Vì sao Spring Session JDBC truyền thống không phải lựa chọn reactive repository trực tiếp cho WebFlux?
-5. Khi nào cần khai báo JDBC driver bằng `runtimeOnly`?
-6. Vì sao nên dùng Spring Boot BOM hoặc Spring Session BOM?
-7. H2 có thể thay thế hoàn toàn database production trong mọi integration test không?
-8. Vì sao cần giữ cùng cookie session khi kiểm thử nhiều request?
-9. Testcontainers giúp xác minh điều gì mà mock Redis không thể xác minh đầy đủ?
-10. Khi nào cần kiểm thử hai instance dùng chung repository?
+1. How do Spring Session Redis and the Spring Boot Redis starter differ in responsibility?
+2. Why do Servlet applications use `HttpSession`, whereas WebFlux uses `WebSession`?
+3. Which dependencies are typically needed for a Servlet application storing sessions via JDBC?
+4. Why is traditional Spring Session JDBC not a direct reactive repository choice for WebFlux?
+5. When should a JDBC driver be declared with `runtimeOnly`?
+6. Why should you use the Spring Boot BOM or Spring Session BOM?
+7. Can H2 completely replace the production database in all integration tests?
+8. Why must you retain the same session cookie when testing across multiple requests?
+9. What does Testcontainers help verify that mocking Redis cannot fully verify?
+10. When should you test two instances sharing a repository?
 
-### Gợi ý trả lời
+### Answer Hints
 
-1. Redis starter cung cấp Spring Data Redis và kết nối Redis; Spring Session Redis tích hợp session repository dựa trên Redis.
-2. Servlet và WebFlux có mô hình xử lý request khác nhau, nên API session và cách tích hợp cũng khác.
-3. Thường cần web starter Servlet, `spring-boot-starter-jdbc`, `spring-session-jdbc` và driver cơ sở dữ liệu.
-4. JDBC repository truyền thống dùng API đồng bộ và Servlet session; WebFlux cần `ReactiveSessionRepository`.
-5. Khi mã nguồn không cần import lớp driver nhưng ứng dụng cần driver lúc chạy để tạo kết nối JDBC.
-6. BOM giữ các phiên bản Spring Boot, Spring Framework, Spring Data và Spring Session tương thích.
-7. Không. H2 không đại diện đầy đủ cho SQL dialect, isolation, transaction và hành vi của database production.
-8. Cookie mang Session ID; nếu không gửi lại cookie, request tiếp theo có thể tạo session khác.
-9. Testcontainers cho phép kiểm tra Redis thật, bao gồm kết nối, serialization, TTL và hành vi repository.
-10. Khi cần xác minh request đến instance khác vẫn khôi phục đúng session từ kho dữ liệu dùng chung.
+1. The Redis starter provides Spring Data Redis and Redis connectivity; Spring Session Redis integrates a Redis-backed session repository.
+2. Servlet and WebFlux have different request-handling models, so their session APIs and integration mechanisms differ.
+3. Typically the Servlet web starter, `spring-boot-starter-jdbc`, `spring-session-jdbc`, and a database driver.
+4. The traditional JDBC repository uses synchronous APIs and Servlet sessions; WebFlux requires a `ReactiveSessionRepository`.
+5. When source code does not need to import driver classes, yet the application needs the driver at runtime to establish JDBC connections.
+6. The BOM keeps Spring Boot, Spring Framework, Spring Data, and Spring Session versions compatible.
+7. No. H2 does not fully represent the SQL dialect, isolation, transactions, and behavior of a production database.
+8. The cookie carries the Session ID; if it is not sent back, the next request may create a different session.
+9. Testcontainers allows testing against real Redis, including connections, serialization, TTL, and repository behavior.
+10. Whenever you need to verify that requests hitting another instance still restore the correct session from the shared data store.
 
-## Kết luận
+## Conclusion
 
-Việc chọn dependency Spring Session bắt đầu từ web stack. Ứng dụng Servlet thường dùng `HttpSession` và có thể chọn Spring Session Redis hoặc JDBC. WebFlux dùng `WebSession` và cần repository reactive, phổ biến là Spring Session Redis.
+Choosing Spring Session dependencies starts with the web stack. Servlet applications typically use `HttpSession` and can choose Spring Session Redis or JDBC. WebFlux uses `WebSession` and requires a reactive repository, commonly Spring Session Redis.
 
-Spring Session module chịu trách nhiệm tích hợp session với repository; Spring Boot data starter cung cấp hạ tầng kết nối; driver giúp JDBC giao tiếp với cơ sở dữ liệu; test starter và môi trường test thật giúp xác minh hành vi lưu trữ. Khi quản lý phiên bản bằng BOM, phân tách dependency theo môi trường và kiểm thử bằng cookie qua nhiều request, cấu hình session sẽ dễ duy trì hơn khi triển khai nhiều instance.
-
+The Spring Session module is responsible for integrating sessions with the repository; the Spring Boot data starter provides connection infrastructure; the driver enables JDBC communication with the database; the test starter and real test environments verify storage behavior. When versions are managed via the BOM, dependencies are separated by environment, and cookies are tested across multiple requests, session configuration becomes much easier to maintain in multi-instance deployments.

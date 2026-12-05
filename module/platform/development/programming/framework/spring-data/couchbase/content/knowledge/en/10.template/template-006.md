@@ -1,63 +1,63 @@
-# Chọn một kết quả, tất cả kết quả hoặc kết quả có phân trang
+# Selecting One Result, All Results, or Paginated Results
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Chọn đúng terminal operation của `CouchbaseOperations.findByQuery`: `one()`, `first()`, `all()`, `count()`, `exists()` hoặc `stream()`.
-2. Phân biệt rõ **truy vấn phải có tối đa một kết quả** với **chỉ muốn lấy kết quả đầu tiên**; xử lý kết quả rỗng và bản ghi trùng.
-3. Áp dụng `Sort`, `Pageable`, `Query.with(pageable)`, `limit()` và `skip()` để đọc một phần tập dữ liệu mà không tải toàn bộ vào bộ nhớ.
-4. Tự tạo `Page<T>` hoặc `Slice<T>` ở tầng service khi dùng Template; chọn repository khi cần khả năng phân trang tích hợp.
-5. Hiểu ảnh hưởng của thứ tự sắp xếp, index SQL++, query consistency, thay đổi dữ liệu đồng thời và offset lớn đến kết quả giữa các trang.
-6. Nhận biết sự khác nhau giữa kiểu trả về đồng bộ và reactive; xác định khi nào truy vấn theo document ID hiệu quả hơn.
+1. Choose the right terminal operation on `CouchbaseOperations.findByQuery`: `one()`, `first()`, `all()`, `count()`, `exists()`, or `stream()`.
+2. Clearly distinguish **a query that must return at most one result** from **only wanting to take the first result**; handle empty results and duplicate records.
+3. Apply `Sort`, `Pageable`, `Query.with(pageable)`, `limit()`, and `skip()` to read part of a dataset without loading everything into memory.
+4. Build `Page<T>` or `Slice<T>` in the service layer when using Template; choose a repository when built-in pagination capabilities are needed.
+5. Understand the impact of sort order, SQL++ indexes, query consistency, concurrent data changes, and large offsets on results across pages.
+6. Recognize differences between synchronous and reactive return types; determine when querying by document ID is more efficient.
 
-**Ngữ cảnh module:** `SPRING_DATA_COUCHBASE` xây dựng tầng truy cập dữ liệu Couchbase bằng document mapping, repository, `CouchbaseTemplate` và SQL++. Chương **Template** tập trung vào điều khiển thao tác thông qua `CouchbaseOperations`, từ lựa chọn bucket/scope/collection, chỉ mục, TTL và CAS đến vấn đề nhất quán, giao dịch và API reactive. Bài học này tập trung vào **số lượng kết quả cần lấy** của truy vấn, không phải các kỹ thuật ghi/xóa document.
+**Module context:** `SPRING_DATA_COUCHBASE` builds the Couchbase data access layer using document mapping, repositories, `CouchbaseTemplate`, and SQL++. The **Template** chapter focuses on controlling operations through `CouchbaseOperations`, from bucket/scope/collection selection, indexes, TTL, and CAS to consistency, transactions, and the reactive API. This lesson focuses on **how many results to retrieve** from a query, rather than document write/delete techniques.
 
-## 1. Từ một nhu cầu tìm kiếm đến ba kiểu lấy dữ liệu
+## 1. From One Search Requirement to Three Data Retrieval Modes
 
-Hãy hình dung một dịch vụ ghi nhận sự kiện nghiệp vụ: người vận hành có thể cần tìm duy nhất một sự kiện theo `externalRef`, xem sự kiện đầu tiên theo thời gian, lấy danh sách để xuất báo cáo hoặc hiển thị bảng sự kiện 20 dòng mỗi trang.
+Imagine a service recording business events: operators may need to find a single event by `externalRef`, inspect the earliest event by timestamp, fetch a list for report export, or display an event table with 20 rows per page.
 
-Cùng một tập document, cách yêu cầu kết quả quyết định contract của service:
+For the same set of documents, how results are requested determines the service contract:
 
-| Nhu cầu | Cách lấy kết quả | Điều kiện cần suy nghĩ |
+| Need | Result Retrieval Approach | Considerations |
 | --- | --- | --- |
-| Có tối đa một sự kiện khớp `externalRef` trong một tenant | `one()` | Nếu có nhiều hơn một match, phải phát hiện lỗi dữ liệu |
-| Lấy sự kiện cũ nhất để xử lý tiếp | `first()` **với sort xác định** | “Đầu tiên” không có ý nghĩa ổn định nếu không sắp xếp |
-| Lấy tối đa 100 sự kiện để xuất một phần dữ liệu | `all()` với `limit(100)` | Giới hạn số item tải vào bộ nhớ |
-| Xem trang thứ 3, mỗi trang 20 sự kiện | `Query.with(Pageable)` + `all()` | Cần sort ổn định và tính toán offset |
-| Cần tổng số kết quả và tổng số trang | Truy vấn page + `count()` → `PageImpl` | Count tốn tài nguyên, không nhất thiết cùng snapshot với dữ liệu page |
-| Chỉ cần biết có bản ghi phù hợp | `exists()` | Tránh đọc toàn bộ document không cần thiết |
-| Chỉ cần biết số bản ghi phù hợp | `count()` | Tránh truyền mọi entity về ứng dụng |
+| At most one event matching `externalRef` within a tenant | `one()` | If more than one match exists, a data error must be detected |
+| Get the oldest event to process next | `first()` **with deterministic sort** | "First" has no stable meaning without sorting |
+| Fetch up to 100 events to export a subset of data | `all()` with `limit(100)` | Caps the number of items loaded into memory |
+| View page 3, with 20 events per page | `Query.with(Pageable)` + `all()` | Requires stable sorting and offset calculation |
+| Need total result count and total pages | Page query + `count()` → `PageImpl` | Counting consumes resources and is not necessarily from the same snapshot as the page content |
+| Only need to know if matching records exist | `exists()` | Avoids reading full documents unnecessarily |
+| Only need the count of matching records | `count()` | Avoids transferring all entities to the application |
 
 ```mermaid
 flowchart TD
-    A["Nhu cầu đọc theo điều kiện"] --> B{"Biết chính xác document ID?"}
-    B -- "Có" --> C["findById(...).one(id)<br/>KV, không cần secondary index"]
-    B -- "Không" --> D["findByQuery(Entity.class).matching(query)"]
-    D --> E{"Cần bao nhiêu?"}
-    E -- "Tối đa một, bắt lỗi trùng" --> F["one()"]
-    E -- "Lấy một bản ghi ưu tiên" --> G["Sort + first()"]
-    E -- "Nhiều, có giới hạn" --> H["limit + all()"]
-    E -- "Từng trang" --> I["Pageable trong Query + all()"]
-    I --> J["Có cần tổng số? count() + PageImpl"]
+    A["Need to read by condition"] --> B{"Exact document ID known?"}
+    B -- "Yes" --> C["findById(...).one(id)<br/>KV, no secondary index needed"]
+    B -- "No" --> D["findByQuery(Entity.class).matching(query)"]
+    D --> E{"How many needed?"}
+    E -- "At most one, catch duplicates" --> F["one()"]
+    E -- "Take one prioritized record" --> G["Sort + first()"]
+    E -- "Many, bounded" --> H["limit + all()"]
+    E -- "Page by page" --> I["Pageable in Query + all()"]
+    I --> J["Total count needed? count() + PageImpl"]
 ```
 
-**Phân biệt trước khi viết code:** `findById(...).one(id)` dùng key để đọc **một document cụ thể** qua KV; `findByQuery(...).one()` truy vấn **theo điều kiện** qua Query Service, rồi kiểm tra cardinality của tập match. Cả hai có chữ `one` nhưng ngữ nghĩa và kiểu đầu vào khác nhau.
+**Distinguish before writing code:** `findById(...).one(id)` uses a key to read **a specific document** via KV; `findByQuery(...).one()` queries **by condition** via the Query Service, then checks the cardinality of the matched set. Both share the word `one`, but their semantics and input types differ.
 
-## 2. Dữ liệu mẫu và thiết kế index
+## 2. Sample Data and Index Design
 
-Ví dụ dùng bucket `appdata`, scope `analytics` và collection `activity_events`. Mỗi document lưu:
+The example uses bucket `appdata`, scope `analytics`, and collection `activity_events`. Each document stores:
 
-- `id`: document key, ví dụ `activity::event-001`.
-- `tenantId`: tenant sở hữu bản ghi.
-- `externalRef`: định danh tham chiếu của hệ thống nguồn.
-- `state`: `READY` hoặc `ARCHIVED`.
-- `createdAtEpoch`: thời điểm sự kiện, tính bằng giây Unix.
-- `eventKey`: trường JSON chứa một khóa sắp xếp duy nhất, bất biến, chẳng hạn bằng chuỗi document ID.
+- `id`: document key, e.g., `activity::event-001`.
+- `tenantId`: tenant owning the record.
+- `externalRef`: reference identifier from the source system.
+- `state`: `READY` or `ARCHIVED`.
+- `createdAtEpoch`: event timestamp in Unix seconds.
+- `eventKey`: JSON field holding a unique, immutable sort key, such as the document ID string.
 
-Tại sao cần `eventKey` nếu đã có document ID? ID nằm trong metadata Couchbase, trong khi một trường JSON riêng giúp ví dụ về `Sort.by("eventKey")` dễ hiểu, dễ kiểm soát index và có điều kiện tie-breaker rõ ràng. Hệ thống thật có thể thiết kế sort bằng `META().id` qua SQL++ nếu đáp ứng nhu cầu và kiểm chứng query plan.
+Why need `eventKey` if we already have the document ID? The ID lives in Couchbase metadata, whereas a dedicated JSON field makes `Sort.by("eventKey")` examples easy to understand, easy to control in indexes, and provides a clear tie-breaker. Real systems can design sorting by `META().id` via SQL++ if it meets requirements and the query plan is verified.
 
-### Entity Spring Data
+### Spring Data Entity
 
 ```java
 package com.example.analytics;
@@ -136,35 +136,35 @@ public class ActivityEvent {
 }
 ```
 
-Trong ứng dụng thật, phải bảo đảm `eventKey` duy nhất và không thay đổi nếu dùng làm khóa sắp xếp/pagination. Ví dụ constructor gán `eventKey = id`, nhưng setter công khai chỉ phục vụ minh họa mapping và không thay thế validation nghiệp vụ.
+In a real application, ensure `eventKey` is unique and immutable if used as a sort/pagination key. In the example, the constructor sets `eventKey = id`, while the public setter is only for mapping illustration and does not replace business validation.
 
-### Tạo chỉ mục cho từng kiểu truy vấn
+### Creating Indexes for Each Query Type
 
-Nếu đã có bucket/scope/collection, chỉ cần tạo index; nếu chưa, tạo đối tượng chứa trước bằng công cụ quản trị Couchbase.
+If the bucket/scope/collection already exist, only create the indexes; otherwise, create the container objects first via Couchbase administration tools.
 
 ```sql
--- Truy vấn danh sách theo tenant, trạng thái, thứ tự thời gian.
+-- Query list by tenant, status, and chronological order.
 CREATE INDEX `idx_activity_feed`
 ON `appdata`.`analytics`.`activity_events`
    (tenantId, state, createdAtEpoch, eventKey);
 
--- Truy vấn tham chiếu nguồn theo tenant.
+-- Query source reference by tenant.
 CREATE INDEX `idx_activity_external_ref`
 ON `appdata`.`analytics`.`activity_events`
    (tenantId, externalRef);
 ```
 
-Các index này là gợi ý thiết kế cho ví dụ, không bảo đảm tối ưu trong mọi hệ thống. Spring Data có thể thêm điều kiện metadata loại entity (như `_class`); kiểm tra câu SQL++ thực tế và chạy `EXPLAIN` trên đúng query. Tác vụ `findById` theo ID không đòi secondary index, nhưng các câu tìm theo thuộc tính thường cần.
+These indexes are design suggestions for the example and do not guarantee optimality in every system. Spring Data may add entity-type metadata conditions (such as `_class`); inspect the actual SQL++ query and run `EXPLAIN` on that exact query. `findById` by ID does not require a secondary index, whereas attribute-based lookups typically do.
 
-## 3. one(): yêu cầu tối đa một kết quả
+## 3. one(): Requiring at Most One Result
 
-`one()` của **findByQuery** trả `Optional<T>` trong imperative API. Hợp đồng của nó là:
+`one()` on **findByQuery** returns `Optional<T>` in the imperative API. Its contract is:
 
-- **0 match** → `Optional.empty()`.
+- **0 matches** → `Optional.empty()`.
 - **1 match** → `Optional.of(entity)`.
-- **Từ 2 match trở lên** → `IncorrectResultSizeDataAccessException`.
+- **2 or more matches** → `IncorrectResultSizeDataAccessException`.
 
-Ví dụ tìm sự kiện theo khóa nghiệp vụ `externalRef` bên trong tenant:
+Example finding an event by business key `externalRef` within a tenant:
 
 ```java
 import java.util.Optional;
@@ -187,40 +187,40 @@ public Optional<ActivityEvent> findUniqueExternalRef(
 }
 ```
 
-Nếu xuất hiện hai document cùng `tenantId + externalRef`, truy vấn không đơn giản chọn một bản ghi tùy ý; nó báo lỗi về kích thước kết quả. Điều này hữu ích khi muốn phát hiện dữ liệu không thỏa giả định duy nhất.
+If two documents share the same `tenantId + externalRef`, the query does not simply pick an arbitrary record; it reports a result-size error. This is useful when detecting data that violates uniqueness assumptions.
 
-**Nhưng `one()` không tự tạo ràng buộc unique trong Couchbase.** Secondary index trong ví dụ là index hỗ trợ truy vấn, không phải unique constraint. Nếu nghiệp vụ cần chống trùng khi ghi, phải thiết kế ID, mapping định danh hoặc chiến lược ghi phù hợp ngay từ đầu. Không chờ đến lúc đọc mới xử lý sự kiện trùng.
+**However, `one()` does not create a unique constraint in Couchbase.** The secondary index in the example assists queries and is not a unique constraint. If business logic must prevent duplicates on write, design IDs, identifier mapping, or an appropriate write strategy upfront. Do not wait until read time to handle duplicate events.
 
-### oneValue(): biến thể nullable
+### oneValue(): The Nullable Variant
 
-Một số phiên bản Spring Data Couchbase có `oneValue()`:
+Some versions of Spring Data Couchbase provide `oneValue()`:
 
 ```java
 ActivityEvent event = operations
         .findByQuery(ActivityEvent.class)
         .matching(Query.query(criteria))
-        .oneValue(); // null nếu không tìm thấy, lỗi nếu có nhiều match
+        .oneValue(); // null if not found, error if multiple matches
 ```
 
-Dùng `one()` khi muốn thể hiện vắng mặt rõ ràng bằng `Optional`; dùng `oneValue()` khi code ở ranh giới cần giá trị có thể null và đã có chính sách xử lý. Không chuyển trường hợp nhiều match thành `null` vì như vậy làm mất tín hiệu sai lệch dữ liệu.
+Use `one()` when you want absence expressed explicitly via `Optional`; use `oneValue()` when boundary code expects a nullable value and already has a handling policy. Never convert the multiple-matches case into `null`, as that hides a data integrity discrepancy.
 
-### Tránh một lỗi phổ biến với limit
+### Avoiding a Common Mistake with limit
 
 ```java
-// Sai nếu bạn đang muốn phát hiện có nhiều hơn một match.
+// Wrong if you want to detect more than one match.
 Optional<ActivityEvent> result = operations
         .findByQuery(ActivityEvent.class)
         .matching(Query.query(criteria).limit(1))
         .one();
 ```
 
-`limit(1)` thu hẹp kết quả mà Query Service có thể trả về. Lúc này `one()` không còn cơ hội phát hiện nhiều kết quả ngoài giới hạn đó. Nếu mục tiêu là kiểm tra tính duy nhất, **không đặt `limit(1)` trước `one()`**.
+`limit(1)` restricts the results the Query Service can return. Then `one()` no longer has a chance to detect multiple results beyond that cap. If the goal is checking uniqueness, **do not put `limit(1)` before `one()`**.
 
-## 4. first(): lấy một kết quả ưu tiên, không đòi duy nhất
+## 4. first(): Taking One Prioritized Result Without Requiring Uniqueness
 
-`first()` trả `Optional<T>`: không có match thì rỗng, có nhiều match thì chọn kết quả đầu tiên theo thứ tự query. Nó **không** coi nhiều match là lỗi.
+`first()` returns `Optional<T>`: empty if no match, and if there are multiple matches, it selects the first result according to the query order. It does **not** treat multiple matches as an error.
 
-Ví dụ lấy sự kiện `READY` sớm nhất của một tenant:
+Example retrieving the earliest `READY` event for a tenant:
 
 ```java
 import java.util.Optional;
@@ -244,31 +244,31 @@ public Optional<ActivityEvent> findOldestReady(String tenantId) {
 }
 ```
 
-Hai tiêu chí sort có ý nghĩa:
+Both sort criteria are meaningful:
 
-1. `createdAtEpoch ASC` đưa sự kiện cũ nhất lên trước.
-2. `eventKey ASC` phá hòa khi nhiều sự kiện có cùng timestamp, giúp thứ tự xác định.
+1. `createdAtEpoch ASC` puts the oldest event first.
+2. `eventKey ASC` breaks ties when multiple events share the same timestamp, making the order deterministic.
 
-Nếu bỏ `Sort`, khái niệm “đầu tiên” chỉ là bản ghi xuất hiện trước trong kết quả query; Couchbase không cam kết đó là bản ghi cũ nhất hoặc một ID ổn định qua các lần chạy.
+If `Sort` is omitted, "first" is merely whichever record appears first in the query output; Couchbase does not guarantee it is the oldest record or a stable ID across runs.
 
-**So sánh trực tiếp:**
+**Direct comparison:**
 
-| Tập match | `one()` | `first()` |
+| Match Set | `one()` | `first()` |
 | --- | --- | --- |
-| Rỗng | `Optional.empty()` | `Optional.empty()` |
-| Một bản ghi A | `Optional.of(A)` | `Optional.of(A)` |
-| Hai bản ghi A, B | Báo lỗi nhiều kết quả | Chọn A nếu A đứng đầu theo sort |
-| Không khai báo sort | Vẫn kiểm tra cardinality | Không bảo đảm bản ghi nào “đầu tiên” |
+| Empty | `Optional.empty()` | `Optional.empty()` |
+| One record A | `Optional.of(A)` | `Optional.of(A)` |
+| Two records A, B | Throws multiple-results error | Picks A if A comes first per sort |
+| No sort declared | Still checks cardinality | No guarantee which record is "first" |
 
-`firstValue()` là biến thể trả entity hoặc `null`, tương ứng với `first()` nhưng không dùng `Optional`. Kiểm tra API phiên bản đang khóa nếu cần dùng biến thể này.
+`firstValue()` is the variant returning the entity or `null`, corresponding to `first()` without `Optional`. Check the API of your locked version if using this variant.
 
-### first() không phải cơ chế khóa công việc
+### first() Is Not a Job-Locking Mechanism
 
-Nếu hai worker đồng thời gọi `first()` để tìm sự kiện tiếp theo rồi cùng xử lý, cả hai có thể nhìn thấy cùng document. Muốn “claim một job duy nhất” cần cơ chế cập nhật trạng thái có CAS, transaction hoặc một hàng đợi phân phối phù hợp. Việc chọn bản ghi đầu tiên chỉ là phép đọc SQL++.
+If two workers concurrently call `first()` to find the next event and then process it, both may see the same document. To "claim a single job", you need a status update with CAS, a transaction, or a proper distributed queue. Picking the first record is only a SQL++ read.
 
-## 5. all(): lấy danh sách, kèm điều kiện và giới hạn hợp lý
+## 5. all(): Retrieving a List with Conditions and Reasonable Limits
 
-`all()` trả `List<T>`, **không trả `Page<T>`** và không tự kèm tổng số bản ghi. Khi không có match, nó trả danh sách rỗng thay vì `null`.
+`all()` returns `List<T>`, **not `Page<T>`**, and does not include total record counts. When there are no matches, it returns an empty list rather than `null`.
 
 ```java
 import java.util.List;
@@ -279,7 +279,7 @@ public List<ActivityEvent> findRecentReady(
 
     if (maxResults < 1 || maxResults > 100) {
         throw new IllegalArgumentException(
-                "maxResults phải từ 1 đến 100");
+                "maxResults must be between 1 and 100");
     }
 
     Query query = Query.query(
@@ -297,14 +297,14 @@ public List<ActivityEvent> findRecentReady(
 }
 ```
 
-Truy vấn trả tối đa `maxResults` sự kiện, bắt đầu từ sự kiện mới nhất và có tie-breaker khi trùng timestamp. Cần lưu ý:
+The query returns at most `maxResults` events, starting from the newest event with a tie-breaker on equal timestamps. Keep in mind:
 
-- `all()` không có nghĩa tự động chỉ trả một page hoặc áp dụng giới hạn an toàn. Không đặt `limit` có thể tải danh sách lớn vào bộ nhớ.
-- `Query.limit(n)` giới hạn **số lượng trả về**, nhưng không cho biết tổng số document khớp.
-- Nếu chỉ cần biết có match, dùng `exists()`; nếu chỉ cần số match, dùng `count()`.
-- Nếu bộ lọc có thể trả hàng triệu dòng, cân nhắc chia trang, streaming có kiểm soát hoặc pipeline xuất dữ liệu thay vì một danh sách khổng lồ.
+- `all()` does not automatically return a single page or enforce a safe cap. Omitting `limit` can load huge lists into memory.
+- `Query.limit(n)` caps **the number returned**, but does not tell you the total matching documents.
+- If you only need to know whether matches exist, use `exists()`; if you only need the match count, use `count()`.
+- If a filter can return millions of rows, consider paging, controlled streaming, or an export pipeline instead of one massive list.
 
-### count() và exists(): đừng đọc entity khi không cần
+### count() and exists(): Do Not Read Entities Unnecessarily
 
 ```java
 QueryCriteria filter = QueryCriteria.where("tenantId")
@@ -322,11 +322,11 @@ boolean anyReady = operations
         .exists();
 ```
 
-`count()` trả `long`; `exists()` trả `boolean`. Đếm toàn bộ tập có thể tốn tài nguyên hơn kiểm tra có ít nhất một match. Hãy dùng terminal diễn đạt đúng câu hỏi nghiệp vụ.
+`count()` returns `long`; `exists()` returns `boolean`. Counting the whole set can cost more resources than checking for at least one match. Use the terminal that accurately expresses the business question.
 
-### stream(): không đồng nghĩa phân trang miễn phí
+### stream(): Does Not Mean Free Pagination
 
-`findByQuery(...).stream()` trả Java `Stream<T>`. Nó có thể hữu ích khi xử lý từng item qua API Stream; tuy vậy cần đóng stream khi hoàn tất và vẫn phải đánh giá hành vi truy vấn, bộ nhớ, tài nguyên và tốc độ phía client.
+`findByQuery(...).stream()` returns a Java `Stream<T>`. It can be helpful when processing items via the Stream API; however, you must close the stream when finished and still evaluate query behavior, memory, resources, and client-side throughput.
 
 ```java
 try (java.util.stream.Stream<ActivityEvent> events = operations
@@ -340,19 +340,19 @@ try (java.util.stream.Stream<ActivityEvent> events = operations
 }
 ```
 
-Stream trong Java không tự biến truy vấn SQL++ thành cơ chế phân trang vô hạn hoặc làm biến mất chi phí kết quả quá lớn. Giới hạn truy vấn vẫn quan trọng.
+Java's Stream does not turn a SQL++ query into infinite pagination or eliminate the cost of huge result sets. Limiting the query remains important.
 
-## 6. Phân trang tại Template bằng Query.with(Pageable)
+## 6. Pagination in Template Using Query.with(Pageable)
 
-### 6.1. Hiểu PageRequest, skip và limit
+### 6.1. Understanding PageRequest, skip, and limit
 
-`Pageable` là một mô tả gồm số trang, kích thước trang và sắp xếp. Spring Data sử dụng quy ước **page number bắt đầu từ 0**:
+`Pageable` is a specification containing page number, page size, and sort. Spring Data uses the convention of **0-based page numbers**:
 
-- `PageRequest.of(0, 20)` lấy trang thứ nhất, offset 0.
-- `PageRequest.of(1, 20)` lấy trang thứ hai, offset 20.
-- `PageRequest.of(2, 20)` lấy trang thứ ba, offset 40.
+- `PageRequest.of(0, 20)` fetches the first page, offset 0.
+- `PageRequest.of(1, 20)` fetches the second page, offset 20.
+- `PageRequest.of(2, 20)` fetches the third page, offset 40.
 
-Trong API `Query` của Spring Data Couchbase, `with(Pageable)` thiết lập `skip`, `limit` và `Sort`:
+In Spring Data Couchbase's `Query` API, `with(Pageable)` sets `skip`, `limit`, and `Sort`:
 
 ```java
 import org.springframework.data.domain.PageRequest;
@@ -377,7 +377,7 @@ List<ActivityEvent> thirdPageItems = operations
         .all();
 ```
 
-Với dữ liệu giữ nguyên và sort xác định, truy vấn này tương đương về ý tưởng với `OFFSET 40 LIMIT 20`. Vì terminal vẫn là `all()` nên giá trị nhận được là `List<ActivityEvent>`, chưa có `totalElements`, `totalPages` hay `hasNext`.
+With unchanging data and deterministic sorting, this query is conceptually equivalent to `OFFSET 40 LIMIT 20`. Because the terminal is still `all()`, the returned value is `List<ActivityEvent>`, without `totalElements`, `totalPages`, or `hasNext`.
 
 ```sql
 SELECT e.*
@@ -388,17 +388,17 @@ ORDER BY e.createdAtEpoch ASC, e.eventKey ASC
 LIMIT 20 OFFSET 40;
 ```
 
-Câu SQL++ trên minh họa điều kiện và thứ tự. Spring Data có thể tự thêm metadata, khóa document, CAS và điều kiện entity type khi tạo truy vấn thực tế. Dùng `EXPLAIN` đối với query do ứng dụng thực sự gửi khi tối ưu index.
+The SQL++ above illustrates the conditions and ordering. Spring Data may automatically add metadata, document key, CAS, and entity-type conditions when generating the actual query. Run `EXPLAIN` on the query actually emitted by the application when optimizing indexes.
 
-### 6.2. Sai lầm: chỉ offset + limit mà không sort
+### 6.2. Mistake: Only offset + limit Without Sorting
 
-Giả sử có 30 document và trang 1, trang 2 đều lấy 10 document. Nếu không có `ORDER BY`, Query Service không cam kết thứ tự kết quả. Hai lần gọi có thể thấy cùng document ở hai trang hoặc bỏ sót document, ngay cả khi chưa có mutation nghiệp vụ đáng chú ý.
+Suppose there are 30 documents and pages 1 and 2 each fetch 10 documents. Without `ORDER BY`, the Query Service does not guarantee result order. Two calls may see the same document on both pages or omit a document, even when no notable business mutations occurred.
 
-Giải pháp tối thiểu là một thứ tự **toàn phần và ổn định**: trường thời gian + tie-breaker duy nhất; bảo đảm dữ liệu sort key không bị sửa tùy tiện. Với dữ liệu tăng/giảm liên tục, sort ổn định vẫn không mang lại snapshot xuyên nhiều lần gọi; cần chọn chiến lược cursor/keyset hoặc snapshot khi tính nhất quán cao là yêu cầu.
+The minimal solution is a **total, deterministic order**: timestamp field + unique tie-breaker; ensure sort key data is not modified arbitrarily. When data continuously grows or shrinks, stable sorting still does not provide a snapshot across multiple calls; choose a cursor/keyset or snapshot strategy when high consistency is required.
 
-## 7. Trả về Page<T>: dữ liệu trang và tổng số
+## 7. Returning Page<T>: Page Data and Total Count
 
-Một API quản trị thường muốn response dạng:
+An admin API often wants a response shaped like:
 
 ```json
 {
@@ -407,13 +407,13 @@ Một API quản trị thường muốn response dạng:
   "totalElements": 133,
   "totalPages": 7,
   "hasNext": true,
-  "content": ["... tối đa 20 sự kiện ..."]
+  "content": ["... up to 20 events ..."]
 }
 ```
 
-Đây là **mẫu response minh họa**, không phải JSON serialization mặc định của `PageImpl` trong mọi phiên bản Spring MVC.
+This is an **illustrative response format**, not the default JSON serialization of `PageImpl` across all Spring MVC versions.
 
-Terminal `findByQuery(...).all()` chỉ trả danh sách. Để trả `Page<ActivityEvent>` ở tầng service, thực hiện **query lấy một trang** và **query đếm tổng match** rồi ghép kết quả bằng `PageImpl`.
+The `findByQuery(...).all()` terminal only returns a list. To return `Page<ActivityEvent>` from the service layer, execute **a query for one page** and **a query counting total matches**, then combine the results using `PageImpl`.
 
 ```java
 package com.example.analytics;
@@ -458,7 +458,7 @@ public class ActivityEventSearchService {
                 .matching(contentQuery)
                 .all();
 
-        // Dùng query KHÔNG phân trang để đếm toàn bộ tập match.
+        // Use a NON-paginated query to count the entire match set.
         long total = operations
                 .findByQuery(ActivityEvent.class)
                 .matching(Query.query(readyCriteria(tenantId)))
@@ -476,39 +476,39 @@ public class ActivityEventSearchService {
             String tenantId, int page, int size) {
 
         if (tenantId == null || tenantId.isBlank()) {
-            throw new IllegalArgumentException("tenantId rỗng");
+            throw new IllegalArgumentException("tenantId is empty");
         }
         if (page < 0 || page > 1000) {
             throw new IllegalArgumentException(
-                    "Số trang ngoài giới hạn hỗ trợ");
+                    "Page number out of supported range");
         }
         if (size < 1 || size > 100) {
             throw new IllegalArgumentException(
-                    "Kích thước trang phải từ 1 đến 100");
+                    "Page size must be between 1 and 100");
         }
     }
 }
 ```
 
-Code trên minh họa rõ chức năng của các thành phần:
+The code above clearly illustrates the roles of each component:
 
-1. `PageRequest` chứa page number, page size và sort.
-2. `Query.with(pageable)` lấy đúng **một phần** của tập match.
-3. `all()` đưa dữ liệu trang về `List<ActivityEvent>`.
-4. `count()` trên **query mới không có skip/limit** đưa về tổng match.
-5. `PageImpl` ghép content và metadata, tính toán tổng số trang/hành vi phân trang theo Spring Data Commons.
+1. `PageRequest` holds page number, page size, and sort.
+2. `Query.with(pageable)` fetches **one slice** of the match set.
+3. `all()` returns the page data as `List<ActivityEvent>`.
+4. `count()` on a **new query without skip/limit** returns the total matches.
+5. `PageImpl` combines content and metadata, computing total pages and pagination behavior per Spring Data Commons.
 
-**Quan trọng về tính nhất quán:** Truy vấn content và count là hai lần truy cập Query Service. Nếu document được thêm, xóa, đổi state hoặc index cập nhật giữa hai lần, tổng số có thể không khớp chính xác với content cùng một thời điểm. `PageImpl` không biến hai query thành một snapshot hay transaction.
+**Important on consistency:** The content query and the count query are two separate accesses to the Query Service. If documents are added, deleted, change state, or the index updates between them, the total count may not match the content at the exact same instant. `PageImpl` does not turn two queries into one snapshot or transaction.
 
-### Chi phí của count()
+### The Cost of count()
 
-Trả `Page` thường đòi query đếm tổng; với tập dữ liệu rất lớn hoặc filter phức tạp, `count()` có thể làm tăng tải Query Service. Nếu giao diện chỉ cần “còn trang kế tiếp không?”, cân nhắc `Slice` để tránh count tổng.
+Returning `Page` usually requires a total count query; for very large datasets or complex filters, `count()` can increase Query Service load. If the UI only needs "is there a next page?", consider `Slice` to avoid counting the total.
 
-## 8. Trả về Slice<T>: lấy N + 1 để biết có trang sau
+## 8. Returning Slice<T>: Fetching N + 1 to Know If There Is a Next Page
 
-`Slice<T>` chứa `content`, `pageable` và `hasNext`; nó không đòi `totalElements` hoặc `totalPages`.
+`Slice<T>` holds `content`, `pageable`, and `hasNext`; it does not require `totalElements` or `totalPages`.
 
-Ý tưởng: nếu UI yêu cầu 20 item, đọc **21 item** ở offset của trang. Nếu đọc được 21, trả 20 item đầu và `hasNext=true`. Nếu đọc không quá 20, không còn trang sau theo tập quan sát lúc query chạy.
+The idea: if the UI asks for 20 items, read **21 items** at the page's offset. If 21 are returned, return the first 20 items and `hasNext=true`. If at most 20 are returned, there is no next page in the set observed when the query ran.
 
 ```java
 import java.util.List;
@@ -550,30 +550,30 @@ public Slice<ActivityEvent> findReadySlice(
 }
 ```
 
-> **Lưu ý về vị trí mã:** Method trên là phương thức thứ hai của `ActivityEventSearchService` ở phần 7, vì nó tái sử dụng `operations`, `validateRequest` và `readyCriteria`.
+> **Note on code placement:** The method above is a second method on `ActivityEventSearchService` from section 7, as it reuses `operations`, `validateRequest`, and `readyCriteria`.
 
-**Vì sao dùng `skip(pageable.getOffset())` thay vì `with(PageRequest.of(page, size+1, sort))`?** Vì PageRequest kích thước `size+1` sẽ tính offset thành `page × (size+1)`, làm lệch điểm bắt đầu từ trang thứ hai. Cách trên giữ offset `page × size`, nhưng đọc thêm một item đúng vị trí.
+**Why use `skip(pageable.getOffset())` instead of `with(PageRequest.of(page, size+1, sort))`?** Because a PageRequest of size `size+1` computes offset as `page × (size+1)`, shifting the starting point from the second page onward. The approach above keeps offset at `page × size`, while reading one extra item at the exact right position.
 
-Cách lấy N+1 vẫn có chi phí OFFSET cao khi page tăng. Hơn nữa, với các document được thêm/xóa trong lúc phân trang, `hasNext` phản ánh **kết quả query hiện tại**, không phải cam kết tất cả trang sau sẽ giữ nguyên.
+The N+1 approach still suffers from high OFFSET cost as the page increases. Moreover, when documents are added/deleted during pagination, `hasNext` reflects **the current query result**, not a guarantee that all subsequent pages will remain unchanged.
 
-### Page hay Slice?
+### Page or Slice?
 
-| Câu hỏi từ UI | Nên dùng | Chi phí/cam kết |
+| UI Question | Should Use | Cost / Guarantee |
 | --- | --- | --- |
-| “Trang 3/7, tổng 133 bản ghi” | `Page<T>` | Cần tổng count; metadata có thể thay đổi giữa query |
-| “Xem 20 bản ghi, tải tiếp nếu còn” | `Slice<T>` | Đọc N+1, không phải chạy count riêng |
-| “Tôi chỉ cần đúng 20 bản ghi, không quan tâm trang tiếp theo” | `List<T>` | Một query có limit và sort |
-| “Đọc theo khóa biết trước” | `findById` | Tránh index/query phân trang không cần thiết |
-| “Cuộn sâu hàng trăm nghìn item” | Cursor/keyset thích hợp | Tránh OFFSET rất lớn, cần cursor và sort key ổn định |
+| "Page 3/7, total 133 records" | `Page<T>` | Needs total count; metadata may change between queries |
+| "View 20 records, load more if available" | `Slice<T>` | Reads N+1, avoids running a separate count |
+| "I just need exactly 20 records, don't care about next page" | `List<T>` | One query with limit and sort |
+| "Read by known key" | `findById` | Avoids unnecessary indexing/pagination queries |
+| "Deep scrolling across hundreds of thousands of items" | Appropriate cursor/keyset | Avoids huge OFFSET; requires cursor and stable sort key |
 
-## 9. Phân trang sâu: OFFSET và keyset/cursor
+## 9. Deep Pagination: OFFSET vs. Keyset/Cursor
 
-OFFSET tiện cho UI có nút chuyển đến trang số cụ thể. Tuy nhiên, khi `OFFSET = 200000`, Query Service thường phải tìm/duyệt phần dữ liệu đứng trước trang để biết mục cần bỏ qua; chi phí có thể tăng đáng kể dù trang cuối chỉ có 20 item. Đồng thời, việc chèn hoặc xóa bản ghi phía trước vị trí OFFSET giữa hai lượt gọi có thể làm trùng hoặc bỏ sót item.
+OFFSET is convenient for UIs with buttons to jump to a specific page number. However, when `OFFSET = 200000`, the Query Service typically must locate/traverse the data preceding the page to know which items to skip; cost can grow significantly even though the final page has only 20 items. Meanwhile, inserting or deleting records before the OFFSET position between two requests can cause duplicate or skipped items.
 
-**Keyset pagination** thay số trang bằng mốc khóa của item cuối cùng của trang trước. Ví dụ sort tăng dần theo `(createdAtEpoch, eventKey)`:
+**Keyset pagination** replaces page numbers with a key marker from the last item of the previous page. Example sorting ascending by `(createdAtEpoch, eventKey)`:
 
 ```sql
--- Lần đầu không có điều kiện cursor, lấy 20 bản ghi đầu.
+-- First fetch has no cursor condition; retrieve the first 20 records.
 SELECT e.*
 FROM `appdata`.`analytics`.`activity_events` AS e
 WHERE e.tenantId = $tenantId
@@ -581,7 +581,7 @@ WHERE e.tenantId = $tenantId
 ORDER BY e.createdAtEpoch ASC, e.eventKey ASC
 LIMIT 20;
 
--- Lần sau truyền lastEpoch và lastKey của item cuối trang trước.
+-- Next fetch passes lastEpoch and lastKey from the previous page's last item.
 SELECT e.*
 FROM `appdata`.`analytics`.`activity_events` AS e
 WHERE e.tenantId = $tenantId
@@ -597,13 +597,13 @@ ORDER BY e.createdAtEpoch ASC, e.eventKey ASC
 LIMIT 20;
 ```
 
-Các biến `$tenantId`, `$lastEpoch` và `$lastKey` là **named query parameters** của Couchbase SQL++, không nên nội suy raw user input vào chuỗi SQL++. Với dữ liệu thật, cần index tương ứng, quyền truy cập và kiểm tra `EXPLAIN`.
+The variables `$tenantId`, `$lastEpoch`, and `$lastKey` are **named query parameters** in Couchbase SQL++; never interpolate raw user input into SQL++ strings. With real data, you need appropriate indexes, permissions, and `EXPLAIN` verification.
 
-Cursor giúp tránh quét bỏ toàn bộ số hàng phía trước và thường phù hợp cho feed hoặc xử lý tuần tự dài. Đổi lại, nó không hỗ trợ trực tiếp “nhảy tới trang 147”, và không bảo đảm một snapshot bất biến nếu những document còn lại thay đổi trong quá trình đọc. Điều kiện sắp xếp phải có tie-breaker đủ duy nhất và không bị sửa giữa các lần lấy trang.
+Cursors avoid scanning past all preceding rows and are usually suited for feeds or long sequential processing. In exchange, they do not directly support "jumping to page 147", and do not guarantee an immutable snapshot if remaining documents change during reading. Sort criteria must include a sufficiently unique tie-breaker that is not modified between page fetches.
 
-## 10. Khi nào dùng repository để có Page/Slice sẵn?
+## 10. When to Use Repository for Built-in Page/Slice?
 
-Spring Data Couchbase repository hỗ trợ truy vấn với `Pageable` và kiểu trả về `Page<T>` hoặc `Slice<T>` trong những trường hợp phù hợp. Ví dụ interface:
+Spring Data Couchbase repositories support queries with `Pageable` and return types `Page<T>` or `Slice<T>` in appropriate cases. Interface example:
 
 ```java
 import org.springframework.data.couchbase.repository.CouchbaseRepository;
@@ -622,23 +622,23 @@ public interface ActivityEventRepository
 }
 ```
 
-Dùng **một** phương thức phù hợp trong repository thực, thay vì khai báo hai method cạnh tranh có thể làm API rối. Hai chữ ký trên chỉ minh họa những loại return khác nhau. `Pageable` không được null, sort phải được xác định nhất quán; trong hệ thống cần tie-breaker `eventKey` để phân trang ổn định.
+Use **one** suitable method in a real repository, rather than declaring two competing methods that clutter the API. The two signatures above merely illustrate different return types. `Pageable` must not be null, and sort must be specified consistently; in production systems, include the `eventKey` tie-breaker for stable pagination.
 
-**Chọn repository khi** query tương đối cố định và cần Page/Slice có sẵn với ít mã. **Chọn Template khi** predicate được lắp ghép linh hoạt, cần điều chỉnh consistency, projection, collection hoặc xây kiểm soát paging đặc thù. Cả hai cùng sử dụng các năng lực mapping của Spring Data và có thể tồn tại trong một ứng dụng.
+**Choose Repository when** queries are relatively fixed and you want built-in Page/Slice with minimal boilerplate. **Choose Template when** predicates are assembled dynamically, or you need to adjust consistency, projections, collections, or build custom paging control. Both leverage Spring Data's mapping capabilities and can coexist in one application.
 
-Lưu ý khi dùng `@Query` SQL++ thủ công trong repository: tránh tự đặt `ORDER BY`, `LIMIT`, `OFFSET` trùng lặp nếu query method đã nhận `Pageable` và hạ tầng sẽ thêm điều khoản phân trang. Hãy kiểm tra cú pháp do phiên bản Spring Data đang dùng hỗ trợ.
+Note when using manual SQL++ `@Query` in repositories: avoid placing duplicate `ORDER BY`, `LIMIT`, `OFFSET` clauses if the query method already accepts `Pageable` and the infrastructure appends pagination clauses. Verify syntax supported by your Spring Data version.
 
-## 11. Reactive: one(), first() và all() trả Mono/Flux
+## 11. Reactive: one(), first(), and all() Returning Mono/Flux
 
-Với `ReactiveCouchbaseOperations`, ý nghĩa cardinality được giữ nhưng kiểu trả về khác:
+With `ReactiveCouchbaseOperations`, cardinality semantics are preserved while return types differ:
 
-| Terminal reactive | Kiểu kết quả | Không có match | Khi nhiều match |
+| Reactive Terminal | Return Type | No Match | Multiple Matches |
 | --- | --- | --- | --- |
-| `one()` | `Mono<T>` | `Mono.empty()` | Tín hiệu lỗi kích thước kết quả |
-| `first()` | `Mono<T>` | `Mono.empty()` | Phát item đầu theo query |
-| `all()` | `Flux<T>` | Flux hoàn tất không phát item | Phát nhiều item |
-| `count()` | `Mono<Long>` | Phát `0L` | Phát số match |
-| `exists()` | `Mono<Boolean>` | Phát `false` | Phát `true` |
+| `one()` | `Mono<T>` | `Mono.empty()` | Result-size error signal |
+| `first()` | `Mono<T>` | `Mono.empty()` | Emits first item per query |
+| `all()` | `Flux<T>` | Flux completes emitting no items | Emits multiple items |
+| `count()` | `Mono<Long>` | Emits `0L` | Emits match count |
+| `exists()` | `Mono<Boolean>` | Emits `false` | Emits `true` |
 
 ```java
 import org.springframework.data.couchbase.core.ReactiveCouchbaseOperations;
@@ -671,7 +671,7 @@ public class ReactiveActivitySearch {
 
         if (page < 0 || size < 1 || size > 100) {
             return Flux.error(new IllegalArgumentException(
-                    "Thông số phân trang không hợp lệ"));
+                    "Invalid pagination parameters"));
         }
 
         Query query = Query.query(
@@ -690,17 +690,17 @@ public class ReactiveActivitySearch {
 }
 ```
 
-Một `Flux<T>` trả từ `all()` vẫn là publisher của **truy vấn có phân trang** do `Query.with(PageRequest)` điều khiển. Muốn trả `Mono<Page<T>>`, ứng dụng phải ghép dữ liệu và count theo mô hình reactive thích hợp, hoặc dùng repository reactive hỗ trợ contract tương ứng; không gọi `block()` trong event loop WebFlux.
+A `Flux<T>` returned by `all()` is still the publisher of a **paginated query** driven by `Query.with(PageRequest)`. To return `Mono<Page<T>>`, the application must combine data and count in an appropriate reactive model, or use a reactive repository supporting that contract; never call `block()` on a WebFlux event loop.
 
-Khi publisher có nhiều subscription, thao tác truy cập dữ liệu có thể được thực hiện nhiều lần. Lỗi kích thước kết quả của `one()` được báo qua tín hiệu lỗi của publisher, không phải qua `Optional.empty()`.
+When a publisher has multiple subscribers, the data access operation may execute multiple times. `one()`'s result-size error is signaled via the publisher's error channel, not via `Optional.empty()`.
 
-## 12. Nhất quán và hiệu năng khi phân trang Couchbase
+## 12. Consistency and Performance When Paginating in Couchbase
 
-### 12.1. Query Service, index và REQUEST_PLUS
+### 12.1. Query Service, Indexes, and REQUEST_PLUS
 
-`findByQuery` được thực thi bằng SQL++ trên Query Service, khác lệnh KV theo ID. Index thường cập nhật bất đồng bộ: document vừa ghi có thể chưa xuất hiện ngay trong truy vấn theo thuộc tính, ngay cả khi đã đọc được bằng `findById`.
+`findByQuery` executes as SQL++ on the Query Service, unlike KV commands by ID. Indexes typically update asynchronously: a newly written document may not immediately appear in attribute queries, even if already readable via `findById`.
 
-Khi cần Query Service chờ index bắt kịp mutation trước khi chạy, xem xét scan consistency:
+When the Query Service must wait for indexes to catch up with mutations before running, consider scan consistency:
 
 ```java
 import com.couchbase.client.java.query.QueryScanConsistency;
@@ -716,17 +716,17 @@ List<ActivityEvent> freshPage = operations
         .all();
 ```
 
-`REQUEST_PLUS` có thể tăng thời gian chờ nếu index còn backlog. Nó **không tạo snapshot nhất quán xuyên nhiều lần gọi**, không khiến page và count trở thành một query nguyên tử và không thay thế transaction. Kiểm tra tên method `withConsistency`/các biến thể tương ứng trong phiên bản dependency.
+`REQUEST_PLUS` can increase wait times if there is an index backlog. It **does not create a consistent snapshot across multiple calls**, does not turn page and count into a single atomic query, and does not replace transactions. Check the `withConsistency` method name / corresponding variants in your dependency version.
 
-### 12.2. Cạnh tranh, CAS và trạng thái dữ liệu
+### 12.2. Concurrency, CAS, and Data State
 
-Nếu một document đổi `state` từ `READY` sang `ARCHIVED` giữa lúc lấy trang 1 và trang 2, nó có thể bị loại khỏi tập match và làm dời vị trí của các document sau. Nếu document mới được chèn với timestamp nhỏ hơn item cuối trang, OFFSET và cursor có thể quan sát tập dữ liệu khác nhau.
+If a document changes `state` from `READY` to `ARCHIVED` between fetching page 1 and page 2, it may drop out of the match set and shift the positions of later documents. If a new document is inserted with a timestamp earlier than the last item on the page, OFFSET and cursors may observe different datasets.
 
-`@Version`/CAS giúp bảo vệ điều kiện cập nhật của **một document** khi ghi đúng cơ chế optimistic locking; nó không khóa toàn bộ tập SQL++ theo predicate. Với export cần snapshot logic của một thời điểm, cần thiết kế phiên bản dữ liệu, mốc cutoff hoặc cơ chế phù hợp ngoài việc tăng scan consistency.
+`@Version`/CAS helps protect the update condition of **one document** when writing with proper optimistic locking; it does not lock an entire SQL++ predicate set. For exports requiring a logical point-in-time snapshot, design data versioning, cutoff markers, or an appropriate mechanism beyond increasing scan consistency.
 
-### 12.3. Chọn chỉ mục và đo chi phí
+### 12.3. Choosing Indexes and Measuring Cost
 
-Kiểm tra plan cho query pagination tương đương:
+Inspect the plan for the equivalent pagination query:
 
 ```sql
 EXPLAIN
@@ -738,58 +738,58 @@ ORDER BY e.createdAtEpoch ASC, e.eventKey ASC
 LIMIT 20 OFFSET 1000;
 ```
 
-Quan sát index scan, sort, số document quét, latency p95/p99 và tải Query Service. Một index nhiều cột không mặc nhiên đạt tối ưu với mọi filter/sort. Nếu dữ liệu phân vùng tenant lớn, cần đánh giá thứ tự khóa index, partition và mẫu truy cập thật.
+Observe index scan, sort, scanned document count, p95/p99 latency, and Query Service load. A multi-column index is not automatically optimal for every filter/sort. If tenant-partitioned data is large, evaluate index key order, partitioning, and real access patterns.
 
-Với API public, giới hạn `size` và `page`, xác thực tenant từ security context, tránh cho phép sort vào các trường không có index hoặc làm query quá nặng. Không log dữ liệu nhạy cảm trong phần content của trang.
+For public APIs, cap `size` and `page`, authenticate tenant from the security context, and avoid allowing sorts on unindexed fields or overly heavy queries. Do not log sensitive data from page contents.
 
-## 13. Các lỗi dễ gặp và cách sửa
+## 13. Common Mistakes and How to Fix Them
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng `first()` khi thực sự yêu cầu duy nhất | Che mất bản ghi trùng về nghiệp vụ | Dùng `one()` và xử lý lỗi cardinality |
-| Dùng `one()` sau `limit(1)` | Không còn khả năng phát hiện nhiều match | Không giới hạn một item khi kiểm tra tính duy nhất |
-| Gọi `all()` trên tập dữ liệu không giới hạn | Tốn RAM, băng thông, timeout | Dùng `limit`, paging hoặc cơ chế export theo lô |
-| Không có sort khi phân trang | Trang có thể trùng/thiếu item | Dùng thứ tự đầy đủ có tie-breaker duy nhất |
-| Chỉ sort theo timestamp có thể trùng | Kết quả có thứ tự không xác định giữa các item cùng thời gian | Thêm `eventKey` bất biến vào ORDER BY |
-| Nghĩ `.with(pageable).all()` trả `Page<T>` | Sai kiểu trả về và thiếu metadata | Tạo `PageImpl` với count riêng hoặc dùng repository |
-| Dùng `count()` trên query đã skip/limit rồi coi đó là tổng | Tổng dễ sai hoặc phụ thuộc cách triển khai | Dùng query mới không paging để đếm toàn bộ predicate |
-| Tạo Slice bằng `PageRequest(page, size+1)` | Offset từ trang 2 bị lệch | Giữ `offset = page × size`, chỉ tăng limit lên `size+1` |
-| Dùng OFFSET quá lớn | Query chậm, dễ trùng/bỏ sót do mutation | Dùng keyset/cursor khi thích hợp |
-| Nghĩ `REQUEST_PLUS` bảo đảm snapshot nhiều trang | Vẫn có thay đổi đồng thời giữa các query | Thiết kế cutoff/snapshot/transaction nếu nghiệp vụ yêu cầu |
-| Quên filter tenant | Có thể lộ dữ liệu khác tenant | Lấy tenant từ context đã xác thực |
-| Truy vấn theo thuộc tính nhưng không có index phù hợp | Lỗi thiếu index hoặc quét rộng | Tạo index, kiểm tra `EXPLAIN` và thông số tải |
+| Using `first()` when uniqueness is truly required | Hides business-level duplicate records | Use `one()` and handle cardinality errors |
+| Using `one()` after `limit(1)` | Loses ability to detect multiple matches | Do not limit to one item when checking uniqueness |
+| Calling `all()` on an unbounded dataset | Exhausts RAM, bandwidth, causes timeouts | Use `limit`, paging, or batched export mechanisms |
+| Omitting sort during pagination | Pages can duplicate or skip items | Use a total order with a unique tie-breaker |
+| Sorting only by a timestamp that can collide | Non-deterministic ordering among same-timestamp items | Add immutable `eventKey` to ORDER BY |
+| Thinking `.with(pageable).all()` returns `Page<T>` | Wrong return type and missing metadata | Build `PageImpl` with separate count or use repository |
+| Calling `count()` on a query that already has skip/limit and treating it as total | Total is wrong or implementation-dependent | Use a fresh non-paginated query to count the full predicate |
+| Building Slice with `PageRequest(page, size+1)` | Offset from page 2 onward is skewed | Keep `offset = page × size`, only increase limit to `size+1` |
+| Using very large OFFSET | Slow queries, prone to duplicates/skips under mutations | Use keyset/cursor where appropriate |
+| Thinking `REQUEST_PLUS` guarantees a multi-page snapshot | Concurrent changes still happen between queries | Design cutoff/snapshot/transaction if business requires it |
+| Forgetting tenant filter | May leak another tenant's data | Obtain tenant from authenticated context |
+| Querying by attributes without a suitable index | Missing index error or full scan | Create index, inspect `EXPLAIN` and load metrics |
 
-## 14. Bài thực hành
+## 14. Hands-On Practice
 
-Chuẩn bị bucket `appdata`, scope `analytics`, collection `activity_events` và các index từ phần 2. Chỉ dùng dữ liệu thử nghiệm. Tạo 35 document `READY` cho `tenant-42`, thêm ít nhất 5 document `ARCHIVED` và 5 document cho tenant khác. Trong 35 bản ghi `READY`, cố tình tạo nhiều sự kiện cùng `createdAtEpoch` nhưng có `eventKey` khác nhau.
+Prepare bucket `appdata`, scope `analytics`, collection `activity_events`, and the indexes from section 2. Use test data only. Create 35 `READY` documents for `tenant-42`, plus at least 5 `ARCHIVED` documents and 5 documents for another tenant. Among the 35 `READY` records, intentionally create several events sharing the same `createdAtEpoch` but with different `eventKey` values.
 
-1. **Cardinality:** Chạy `one()` trên một `externalRef` không có match, có đúng một match và có hai match. Kiểm tra `Optional.empty()`, entity và `IncorrectResultSizeDataAccessException`.
-2. **First:** Dùng `first()` để lấy sự kiện `READY` cũ nhất. Bỏ sort và quan sát rằng thứ tự không được cam kết; thêm `createdAtEpoch + eventKey` để xác định kết quả.
-3. **All:** Dùng `all()` với `limit(10)` và so sánh `count()` trên cùng predicate không giới hạn. Xác nhận danh sách 10 item không đại diện toàn bộ tập.
-4. **Page:** Lấy các trang `0, 1, 2` với size 10. Kiểm tra offset tương ứng `0, 10, 20`, `totalElements=35` và `totalPages=4` nếu dữ liệu không thay đổi.
-5. **Slice:** Đọc các slice size 10 bằng kỹ thuật N+1. Xác nhận `hasNext` trên trang 0, 1, 2 là `true` và trang 3 là `false` với bộ dữ liệu 35 item.
-6. **Sort:** Tạo thêm hai document cùng timestamp với `eventKey` khác nhau. Kiểm tra dữ liệu hai trang kế tiếp không nhảy thứ tự nếu không có mutation giữa các lần đọc.
-7. **Index:** Dùng `EXPLAIN` để xác định index thực sự được chọn; so sánh độ trễ khi tăng OFFSET.
-8. **Concurrency:** Giữa hai lượt lấy trang, đổi trạng thái một document hoặc tạo document mới có timestamp nằm ở trang đầu. Quan sát tại sao paging không cung cấp snapshot toàn tập.
-9. **Reactive:** Chuyển một query sang `ReactiveCouchbaseOperations`. So sánh `Mono.empty()`, `Mono<T>` và `Flux<T>`; kiểm tra lúc subscription bắt đầu truy vấn.
-10. **Chọn API:** Với ba use case *chi tiết theo ID*, *bảng có tổng số trang*, *feed cuộn vô hạn*, quyết định dùng KV, Page, Slice hay cursor và giải thích trade-off.
+1. **Cardinality:** Run `one()` on an `externalRef` with zero matches, exactly one match, and two matches. Observe `Optional.empty()`, the entity, and `IncorrectResultSizeDataAccessException`.
+2. **First:** Use `first()` to retrieve the oldest `READY` event. Omit sort and observe that order is not guaranteed; add `createdAtEpoch + eventKey` to make the result deterministic.
+3. **All:** Use `all()` with `limit(10)` and compare against `count()` on the same unlimited predicate. Verify that a 10-item list does not represent the whole set.
+4. **Page:** Fetch pages `0, 1, 2` with size 10. Check corresponding offsets `0, 10, 20`, `totalElements=35`, and `totalPages=4` when data is unchanged.
+5. **Slice:** Read slices of size 10 using the N+1 technique. Confirm `hasNext` on pages 0, 1, 2 is `true` and page 3 is `false` for a 35-item dataset.
+6. **Sort:** Add two more documents with the same timestamp and different `eventKey` values. Verify data across two consecutive pages does not reorder if no mutations occur between reads.
+7. **Index:** Use `EXPLAIN` to see which index is actually chosen; compare latency as OFFSET grows.
+8. **Concurrency:** Between fetching two pages, change a document's status or insert a new document whose timestamp falls on the first page. Observe why paging does not provide a full-set snapshot.
+9. **Reactive:** Port one query to `ReactiveCouchbaseOperations`. Compare `Mono.empty()`, `Mono<T>`, and `Flux<T>`; observe when subscription triggers execution.
+10. **API Selection:** For three use cases—*detail by ID*, *table with total pages*, *infinite-scroll feed*—decide between KV, Page, Slice, or cursor and explain the trade-offs.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-- `one()` khác `first()` như thế nào khi có hai match?
-- Khi nào nên gọi `findById(...).one(id)` thay vì `findByQuery(...).one()`?
-- Vì sao `Pageable` phải có sort ổn định, và vì sao một timestamp duy nhất đôi khi chưa đủ?
-- Vì sao `.matching(query.with(pageable)).all()` trả `List<T>` chứ không trả `Page<T>`?
-- `Page<T>` cần thông tin gì mà `Slice<T>` không nhất thiết cần?
-- Vì sao `REQUEST_PLUS` không bảo đảm các trang và count có cùng snapshot dữ liệu?
+- How do `one()` and `first()` differ when there are two matches?
+- When should you call `findById(...).one(id)` instead of `findByQuery(...).one()`?
+- Why must `Pageable` have a stable sort, and why is a single timestamp sometimes not enough?
+- Why does `.matching(query.with(pageable)).all()` return `List<T>` rather than `Page<T>`?
+- What information does `Page<T>` need that `Slice<T>` does not necessarily require?
+- Why does `REQUEST_PLUS` not guarantee pages and count come from the exact same data snapshot?
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Spring Data Couchbase — Template & direct operations](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html).
 - [Javadoc — ExecutableFindByQueryOperation.TerminatingFindByQuery: one, first, all, count, exists](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/core/ExecutableFindByQueryOperation.TerminatingFindByQuery.html).
-- [Javadoc — Query.with(Pageable), skip, limit và Sort](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/core/query/Query.html).
-- [Spring Data Couchbase — Repository paging và sorting](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html).
-- [Spring Data Commons — Paging, Slice, Page và giới hạn](https://docs.spring.io/spring-data/couchbase/reference/repositories/query-methods-details.html).
+- [Javadoc — Query.with(Pageable), skip, limit, and Sort](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/core/query/Query.html).
+- [Spring Data Couchbase — Repository paging and sorting](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html).
+- [Spring Data Commons — Paging, Slice, Page, and limits](https://docs.spring.io/spring-data/couchbase/reference/repositories/query-methods-details.html).
 - [Javadoc — ReactiveFindByQueryOperation.TerminatingFindByQuery](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/core/ReactiveFindByQueryOperation.TerminatingFindByQuery.html).
 
-> **Giới hạn ví dụ:** Các đoạn Java minh họa API Spring Data Couchbase hiện đại và giả định đã có kết nối, quyền đọc dữ liệu, scope/collection và index phù hợp. Khi tích hợp, hãy kiểm tra Javadoc đúng phiên bản dependency, xác minh query plan và kiểm thử phân trang với dữ liệu có thay đổi đồng thời.
+> **Example limitations:** The Java snippets illustrate modern Spring Data Couchbase APIs and assume an active connection, read permissions, scope/collection, and appropriate indexes. When integrating, check the Javadoc for your exact dependency version, verify query plans, and test pagination under concurrent data mutations.

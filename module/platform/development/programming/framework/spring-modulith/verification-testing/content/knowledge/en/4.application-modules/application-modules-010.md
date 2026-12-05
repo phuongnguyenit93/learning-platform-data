@@ -1,41 +1,41 @@
-# Tùy chỉnh cách khởi tạo ApplicationModules
+# Customizing `ApplicationModules` Initialization
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Chọn đúng overload của `ApplicationModules.of(...)` khi bắt đầu từ **lớp ứng dụng**, **tên package**, **predicate loại trừ** hoặc **`ImportOption`**.
-2. Giải thích vì sao `of(Application.class)` và `of("com.example.app")` có thể cho mô hình khác nhau nếu lớp ứng dụng mang metadata `@Modulithic`.
-3. Sử dụng `@Modulithic(additionalPackages = ...)` để quét thêm package gốc và phân biệt việc này với thay đổi cách nhận diện module.
-4. Chuyển sang chiến lược phát hiện `explicitly-annotated`, hoặc tự xây dựng `ApplicationModuleDetectionStrategy` khi cấu trúc mã nguồn không theo quy ước mặc định.
-5. Kiểm tra các module đã phát hiện trước khi gọi `verify()`, biến cấu hình khởi tạo thành một phần của quality gate CI và biết giới hạn của kiểm chứng kiến trúc tĩnh.
+1. Choose the right overload of `ApplicationModules.of(...)` when starting from **an application class**, **a package name**, **an exclusion predicate**, or **an `ImportOption`**.
+2. Explain why `of(Application.class)` and `of("com.example.app")` can yield different models if the application class carries `@Modulithic` metadata.
+3. Use `@Modulithic(additionalPackages = ...)` to scan additional root packages and distinguish this from changing how modules are detected.
+4. Switch to the `explicitly-annotated` detection strategy, or build a custom `ApplicationModuleDetectionStrategy` when the source layout does not follow default conventions.
+5. Inspect detected modules before calling `verify()`, make initialization configuration part of the CI quality gate, and understand the limits of static architecture verification.
 
-Bài thuộc chương **ApplicationModules** trong lộ trình **SPRING_MODULITH_VERIFICATION_TESTING**. Spring Modulith chỉ kiểm chứng phụ thuộc trên các module mà mô hình đã phát hiện. Vì vậy, **điểm khởi tạo, phạm vi quét, các lớp bị loại trừ và chiến lược phát hiện** có ảnh hưởng trực tiếp đến giá trị của phép kiểm chứng ranh giới kiến trúc.
+This lesson belongs to the **ApplicationModules** chapter in the **SPRING_MODULITH_VERIFICATION_TESTING** track. Spring Modulith only verifies dependencies across the modules that the model has detected. Therefore, **the entry point, scan scope, excluded classes, and detection strategy** directly affect the value of architectural boundary verification.
 
-## 1. Vì sao cần tùy chỉnh cách khởi tạo?
+## 1. Why Customize Initialization?
 
-Với một ứng dụng Spring Boot thông thường, điểm bắt đầu đơn giản nhất là:
+For a typical Spring Boot application, the simplest starting point is:
 
 ```java
 ApplicationModules modules =
         ApplicationModules.of(BookstoreApplication.class);
 ```
 
-Theo cách phát hiện mặc định, Spring Modulith xem các package con trực tiếp của package chứa `BookstoreApplication` là application module. Cách này phù hợp khi các bounded context đã được tổ chức rõ ràng theo package.
+Under the default detection strategy, Spring Modulith treats direct sub-packages of the package containing `BookstoreApplication` as application modules. This works well when bounded contexts are already clearly organized by package.
 
-Nhưng các dự án thực tế thường có những ngoại lệ:
+However, real projects often have exceptions:
 
-- Một vài package như `generated` hoặc `db` chứa mã phụ trợ mà nhóm muốn loại khỏi phân tích kiến trúc.
-- Ứng dụng có thêm vùng code nghiệp vụ ở package gốc **khác** với package của lớp Spring Boot chính.
-- Chỉ các package được gắn `@ApplicationModule` mới cần được xem là module.
-- Kiến trúc dùng quy ước riêng, ví dụ module chỉ nằm trong các package thỏa một danh sách tên do nhóm xác định.
-- Cần điều chỉnh loại class được nhập vào quá trình phân tích nhưng không muốn thay đổi ranh giới module.
+- A few packages such as `generated` or `db` contain auxiliary code that the team wants excluded from architectural analysis.
+- The application has business code in a root package **different** from the main Spring Boot class's package.
+- Only packages annotated with `@ApplicationModule` should be treated as modules.
+- The architecture follows a custom convention—for instance, modules only reside in packages matching a team-defined list of names.
+- You need to adjust which classes are imported for analysis without altering module boundaries.
 
-Mỗi tình huống nên dùng **đúng cơ chế**. Không nên tùy tiện loại trừ mã khỏi mô hình chỉ vì `verify()` đang phát hiện vi phạm: các phần bị bỏ qua sẽ không được xác minh đầy đủ.
+Each scenario should use **the right mechanism**. Do not arbitrarily exclude code from the model just because `verify()` is reporting violations: skipped parts will not be fully verified.
 
-## 2. Ví dụ xuyên suốt
+## 2. Running Example
 
-Giả sử ứng dụng có cấu trúc:
+Suppose the application has the structure:
 
 ```text
 src/main/java/
@@ -55,7 +55,7 @@ src/main/java/
         └── LegacyDatabaseMapping.java
 ```
 
-`BookstoreApplication` nằm tại package gốc:
+`BookstoreApplication` resides in the root package:
 
 ```java
 // src/main/java/com/acme/bookstore/BookstoreApplication.java
@@ -73,7 +73,7 @@ public class BookstoreApplication {
 }
 ```
 
-Nếu tất cả các package trên đều có class đã biên dịch và dự án dùng chiến lược mặc định, danh sách module có thể gồm:
+If all packages above contain compiled classes and the project uses the default strategy, the module list may include:
 
 ```text
 catalog
@@ -82,22 +82,22 @@ orders
 payments
 ```
 
-Đây là kết quả của **quy tắc phát hiện**, không phải lời khẳng định `generated` là một ranh giới nghiệp vụ tốt. Tùy mục tiêu, nhóm cần quyết định giữ nó như một module, di chuyển mã đến nơi sở hữu phù hợp, hoặc loại trừ có lý do.
+This is a consequence of **detection rules**, not an assertion that `generated` is a good business boundary. Depending on the goal, the team must decide whether to keep it as a module, move the code to the appropriate owner, or exclude it with a clear rationale.
 
-## 3. Các overload thường dùng của `ApplicationModules.of`
+## 3. Common Overloads of `ApplicationModules.of`
 
-| Cách gọi | Đầu vào | Trường hợp phù hợp |
+| Call | Input | When It Fits |
 | --- | --- | --- |
-| `of(BookstoreApplication.class)` | Lớp ứng dụng | Quét từ package của lớp; đọc metadata Modulith trên lớp |
-| `of("com.acme.bookstore")` | Tên package Java | Khởi tạo từ package cụ thể, không cần tham chiếu lớp ứng dụng |
-| `of(BookstoreApplication.class, ignored)` | Lớp + `DescribedPredicate` | Loại trừ những class/package có chủ đích |
-| `of("com.acme.bookstore", ignored)` | Package + `DescribedPredicate` | Chọn package gốc và loại trừ kiểu cùng lúc |
-| `of(BookstoreApplication.class, importOption)` | Lớp + `ImportOption` | Tùy chỉnh điều kiện nhập file class |
-| `of("com.acme.bookstore", importOption)` | Package + `ImportOption` | Kết hợp tên package với chính sách import |
+| `of(BookstoreApplication.class)` | Application class | Scan from the class's package; read Modulith metadata on the class |
+| `of("com.acme.bookstore")` | Java package name | Initialize from a specific package without referencing the application class |
+| `of(BookstoreApplication.class, ignored)` | Class + `DescribedPredicate` | Intentionally exclude specific classes/packages |
+| `of("com.acme.bookstore", ignored)` | Package + `DescribedPredicate` | Specify root package and exclude types together |
+| `of(BookstoreApplication.class, importOption)` | Class + `ImportOption` | Customize class file import conditions |
+| `of("com.acme.bookstore", importOption)` | Package + `ImportOption` | Combine package name with an import policy |
 
-Trong API hiện hành, các overload dùng predicate nhận **`com.tngtech.archunit.base.DescribedPredicate`** đối với `JavaClass`. `ImportOption` là abstraction của **ArchUnit** dùng để quyết định file class nào được nhập. Đây là hai cơ chế khác nhau và không nên dùng thay thế một cách máy móc.
+In the current API, predicate overloads accept **`com.tngtech.archunit.base.DescribedPredicate`** over `JavaClass`. `ImportOption` is an **ArchUnit** abstraction for deciding which class files are imported. These are two distinct mechanisms and should not be swapped mechanically.
 
-### Dùng lớp ứng dụng
+### Using the Application Class
 
 ```java
 import org.springframework.modulith.core.ApplicationModules;
@@ -106,9 +106,9 @@ ApplicationModules modules =
         ApplicationModules.of(BookstoreApplication.class);
 ```
 
-Spring Modulith lấy package của lớp `BookstoreApplication` làm điểm xuất phát và xem metadata cấu hình Modulith trên lớp đó nếu có.
+Spring Modulith uses `BookstoreApplication`'s package as the starting point and reads any Modulith configuration metadata placed on that class.
 
-### Dùng tên package
+### Using a Package Name
 
 ```java
 import org.springframework.modulith.core.ApplicationModules;
@@ -117,13 +117,13 @@ ApplicationModules modules =
         ApplicationModules.of("com.acme.bookstore");
 ```
 
-Đây là **tên package Java**, không phải đường dẫn `src/main/java/com/acme/bookstore`. Cách khởi tạo từ `String` phù hợp cho một phép khảo sát độc lập chỉ dựa trên package. Nó **không có lớp ứng dụng để đọc annotation `@Modulithic` nằm trên lớp đó**.
+This is a **Java package name**, not a file path like `src/main/java/com/acme/bookstore`. Initializing from a `String` suits an independent package-based inspection. It **does not have an application class from which to read `@Modulithic` annotations**.
 
-Hai cách có thể tạo cùng mô hình trong trường hợp mặc định; tuy nhiên không nên coi chúng luôn tương đương khi ứng dụng cấu hình thêm root hoặc metadata riêng.
+Both approaches can produce the same model in default cases; however, do not assume they are always equivalent when the application configures additional roots or custom metadata.
 
-## 4. Xác minh phạm vi ngay sau khi khởi tạo
+## 4. Verifying Scope Immediately After Initialization
 
-Trước khi áp dụng quality gate, hãy **quan sát các module thực sự được phát hiện**:
+Before applying a quality gate, **inspect the modules that are actually detected**:
 
 ```java
 // src/test/java/com/acme/bookstore/ModuleInitializationTests.java
@@ -147,15 +147,15 @@ class ModuleInitializationTests {
 }
 ```
 
-Các API hữu ích khi đọc lại điểm khởi tạo:
+Useful APIs when checking initialization:
 
-- `modules.getSource()`: đối tượng nguồn dùng để tạo mô hình, thường là lớp ứng dụng hoặc tên package.
-- `modules.stream()`: danh sách application module được phát hiện.
-- `modules.getModuleByName(...)`: tra cứu module theo định danh.
-- `modules.getModuleForPackage(...)`: xem package có được gán vào module nào.
-- `modules.getRootPackages()`: danh sách package gốc mà mô hình sử dụng (**Spring Modulith 1.4+**).
+- `modules.getSource()`: the source object used to build the model, typically an application class or package name.
+- `modules.stream()`: the stream of detected application modules.
+- `modules.getModuleByName(...)`: look up a module by identifier.
+- `modules.getModuleForPackage(...)`: check which module a package is assigned to.
+- `modules.getRootPackages()`: the list of root packages used by the model (**Spring Modulith 1.4+**).
 
-Ví dụ:
+Example:
 
 ```java
 ApplicationModules modules =
@@ -169,13 +169,13 @@ modules.getRootPackages().stream()
         .forEach(root -> System.out.println("Root: " + root));
 ```
 
-Nếu phiên bản dự án cũ hơn 1.4, hãy đọc tên package gốc từ cấu hình đầu vào thay vì sử dụng `getRootPackages()` chưa được hỗ trợ. **Root package không đồng nghĩa với module**: root xác định vùng code để phát hiện module, còn module là những đơn vị được nhận diện trong vùng đó.
+If the project uses a version older than 1.4, read the root package names from the input configuration rather than using unsupported `getRootPackages()`. **A root package is not synonymous with a module**: the root defines the code region scanned to discover modules, while modules are the units recognized inside that region.
 
-## 5. Loại trừ một package bằng `DescribedPredicate`
+## 5. Excluding a Package with `DescribedPredicate`
 
-Giả sử `com.acme.bookstore.generated` là vùng mã được sinh bởi một công cụ chuyển đổi dữ liệu, nhóm đã quyết định không đưa nó vào mô hình module nghiệp vụ.
+Suppose `com.acme.bookstore.generated` is a code region generated by a data conversion tool, and the team decided not to include it in the business module model.
 
-Spring Modulith cho phép truyền predicate xác định những class **bị bỏ qua**:
+Spring Modulith allows passing a predicate specifying which classes **to ignore**:
 
 ```java
 package com.acme.bookstore;
@@ -202,18 +202,18 @@ class ExcludedPackageTests {
 }
 ```
 
-Trong ArchUnit, biểu thức `com.acme.bookstore.generated..` khớp với package `generated` **và các package con**. Nếu tất cả kiểu trong nhánh đó bị loại khỏi tập class được phân tích, mô hình không còn khảo sát nội dung của chúng và thông thường không còn module `generated` như trước.
+In ArchUnit, the expression `com.acme.bookstore.generated..` matches the `generated` package **and its sub-packages**. When all types in that branch are excluded from the analyzed class set, the model no longer inspects their contents and typically no longer includes the `generated` module.
 
-Phân biệt hai biểu thức:
+Distinguish the two expressions:
 
-| Biểu thức `resideInAPackage(...)` | Phạm vi áp dụng |
+| `resideInAPackage(...)` Expression | Applicable Scope |
 | --- | --- |
-| `"com.acme.bookstore.generated"` | Chỉ các class ở **đúng package** đó |
-| `"com.acme.bookstore.generated.."` | Class ở package đó **và mọi package con** |
+| `"com.acme.bookstore.generated"` | Only classes in that **exact package** |
+| `"com.acme.bookstore.generated.."` | Classes in that package **and all sub-packages** |
 
-Nếu chỉ loại các class trực tiếp ở `generated`, phần `generated.internal` vẫn có thể được phân tích. Luôn kiểm tra hiệu quả thực tế bằng cách in inventory và đọc các kiểu còn được gán cho module.
+If you only exclude classes directly in `generated`, `generated.internal` may still be analyzed. Always verify the actual effect by printing the inventory and checking which types remain assigned to modules.
 
-### Loại trừ khi khởi tạo từ package string
+### Excluding When Initializing from a Package String
 
 ```java
 ApplicationModules modules = ApplicationModules.of(
@@ -223,15 +223,15 @@ ApplicationModules modules = ApplicationModules.of(
 );
 ```
 
-Overload này đồng thời chỉ định điểm bắt đầu và điều kiện loại trừ, nhưng không đọc `@Modulithic` từ một lớp ứng dụng.
+This overload specifies both the starting point and the exclusion condition, but does not read `@Modulithic` from an application class.
 
-**Giới hạn quan trọng:** Loại trừ class có thể **che mất vi phạm phụ thuộc** trong phần mã đó. Với code nghiệp vụ do nhóm sở hữu, ưu tiên sửa ranh giới thực tế; chỉ loại trừ khi đã hiểu vì sao class được bỏ khỏi phạm vi kiểm chứng và có biện pháp kiểm thử phù hợp khác.
+**Important limitation:** Excluding classes can **hide dependency violations** within that code. For business code owned by the team, prefer fixing actual boundaries; only exclude when you understand why those classes are removed from verification scope and have appropriate alternative tests.
 
-## 6. Tùy chỉnh nhập class bằng `ImportOption`
+## 6. Customizing Class Imports with `ImportOption`
 
-`ImportOption` của ArchUnit quyết định **nguồn class file nào** được phép đưa vào quá trình phân tích. Nó phù hợp khi muốn xác định chính sách nhập class ở mức test runner hoặc classpath.
+ArchUnit's `ImportOption` decides **which class file sources** are permitted into the analysis process. It fits when you want to define class import policy at the test runner or classpath level.
 
-Ví dụ:
+Example:
 
 ```java
 package com.acme.bookstore;
@@ -254,22 +254,22 @@ class ModuleClassImportTests {
 }
 ```
 
-Các overload nhận `ImportOption` có từ **Spring Modulith 1.2**. Ví dụ này yêu cầu ArchUnit bỏ qua các class thuộc vị trí test theo `ImportOption` có sẵn. Nếu dự án dùng layout classpath không chuẩn, cần kiểm tra import option có phân biệt đúng mã production và test hay không.
+Overloads accepting `ImportOption` have been available since **Spring Modulith 1.2**. This example instructs ArchUnit to skip classes from test locations using a predefined `ImportOption`. If a project uses a non-standard classpath layout, verify that the import option properly distinguishes production code from test code.
 
-### `DescribedPredicate` khác `ImportOption` thế nào?
+### How Does `DescribedPredicate` Differ from `ImportOption`?
 
-| Tiêu chí | Predicate loại trừ | `ImportOption` |
+| Criterion | Exclusion Predicate | `ImportOption` |
 | --- | --- | --- |
-| Đầu vào tác động | Kiểu Java/`JavaClass` hoặc nhóm package | Vị trí file class được importer xử lý |
-| Ví dụ | Bỏ `com.acme.bookstore.generated..` | Không nhập class từ đường dẫn test |
-| Mục tiêu | Chỉ rõ phần mã bị bỏ qua trong mô hình | Chọn nguồn class được đưa vào phân tích |
-| Rủi ro khi dùng sai | Bỏ sót phụ thuộc từ các class quan trọng | Bỏ sót một source set hoặc classpath cần kiểm chứng |
+| Target input | Java types/`JavaClass` or package groups | Class file locations processed by the importer |
+| Example | Exclude `com.acme.bookstore.generated..` | Do not import classes from test paths |
+| Goal | Specify which code is omitted from the model | Choose which class sources enter analysis |
+| Risk if misused | Missing dependencies from important classes | Omitting a source set or classpath that needs verification |
 
-Trong đa số dự án theo quy ước chuẩn, bắt đầu bằng `of(BookstoreApplication.class)`. Chỉ thêm predicate hoặc import option khi có một yêu cầu phạm vi rõ ràng và có test xác nhận các module quan trọng vẫn được phát hiện.
+In most projects following standard conventions, start with `of(BookstoreApplication.class)`. Only add a predicate or import option when there is a clear scoping requirement and a test confirming critical modules are still detected.
 
-## 7. Mở rộng các package gốc với `@Modulithic`
+## 7. Expanding Root Packages with `@Modulithic`
 
-Giả sử ứng dụng chính nằm trong `com.acme.bookstore`, nhưng phần báo cáo vận hành nằm ở **một root khác**, `com.acme.backoffice`:
+Suppose the main application resides in `com.acme.bookstore`, while operational reporting sits in **another root**, `com.acme.backoffice`:
 
 ```text
 src/main/java/
@@ -284,7 +284,7 @@ src/main/java/
             └── RevenueReporting.java
 ```
 
-Với `of(BookstoreApplication.class)` đơn thuần, `com.acme.backoffice` ở ngoài package gốc ban đầu. Có thể khai báo thêm root:
+With plain `of(BookstoreApplication.class)`, `com.acme.backoffice` lies outside the initial root package. You can declare an additional root:
 
 ```java
 // src/main/java/com/acme/bookstore/BookstoreApplication.java
@@ -302,7 +302,7 @@ public class BookstoreApplication {
 }
 ```
 
-Với metadata trên, Spring Modulith thực hiện phát hiện module cả bên dưới root bổ sung. Với cách phát hiện mặc định và các class có mặt trong classpath, `reporting` trở thành một application module được phát hiện từ `com.acme.backoffice.reporting`.
+With this metadata, Spring Modulith performs module discovery under the additional root as well. With default detection and classes present on the classpath, `reporting` becomes an application module discovered from `com.acme.backoffice.reporting`.
 
 ```mermaid
 flowchart TB
@@ -314,14 +314,14 @@ flowchart TB
     R2 --> B["reporting"]
 ```
 
-Hai điểm cần nhớ:
+Two points to remember:
 
-1. `additionalPackages` bổ sung **root để quét**, không có nghĩa toàn bộ `com.acme.backoffice` tự động là một module duy nhất.
-2. Khởi tạo bằng **lớp** `ApplicationModules.of(BookstoreApplication.class)` cho phép Spring Modulith đọc metadata `@Modulithic`. Khởi tạo bằng **chuỗi** `ApplicationModules.of("com.acme.bookstore")` không có metadata lớp để biết `additionalPackages`.
+1. `additionalPackages` adds **roots to scan**; it does not mean all of `com.acme.backoffice` automatically becomes a single module.
+2. Initializing by **class** `ApplicationModules.of(BookstoreApplication.class)` lets Spring Modulith read `@Modulithic` metadata. Initializing by **string** `ApplicationModules.of("com.acme.bookstore")` has no class metadata to learn about `additionalPackages`.
 
-**Phân biệt phạm vi mô hình và phạm vi Spring Boot quét bean:** `additionalPackages` điều chỉnh việc Spring Modulith nhận diện module; nó không tự bảo đảm Spring Boot tìm và khởi tạo các bean ở `com.acme.backoffice`. Nếu module `reporting` có bean cần chạy thực tế, hãy cấu hình component scanning hoặc import phù hợp trong ứng dụng và kiểm chứng bằng `@ApplicationModuleTest` hay integration test.
+**Distinguish model scope from Spring Boot bean scanning scope:** `additionalPackages` adjusts how Spring Modulith detects modules; it does not guarantee Spring Boot finds and instantiates beans in `com.acme.backoffice`. If the `reporting` module has beans that need to run in practice, configure appropriate component scanning or imports in the application and verify them with `@ApplicationModuleTest` or integration tests.
 
-### Kiểm tra root và module bổ sung
+### Checking Roots and Additional Modules
 
 ```java
 ApplicationModules modules =
@@ -338,26 +338,26 @@ modules.stream()
         .forEach(System.out::println);
 ```
 
-Kết quả dự kiến có hai root `com.acme.bookstore`, `com.acme.backoffice`; danh sách module gồm các phần nghiệp vụ ở cả hai vùng. Đây là ví dụ yêu cầu Spring Modulith **1.4+** nếu dùng `getRootPackages()`; việc khai báo `@Modulithic(additionalPackages = ...)` là cơ chế cấu hình riêng.
+Expected results include two roots `com.acme.bookstore` and `com.acme.backoffice`; the module list includes business areas from both regions. This example requires Spring Modulith **1.4+** if using `getRootPackages()`; declaring `@Modulithic(additionalPackages = ...)` is a separate configuration mechanism.
 
-Ngoài `additionalPackages`, `@Modulithic` có:
+Beyond `additionalPackages`, `@Modulithic` has:
 
-- `systemName`: tên hệ thống dùng trong tài liệu/sơ đồ sinh ra.
-- `sharedModules`: module được xem là shared trong ngữ cảnh kiểm thử module.
+- `systemName`: system name used in generated docs/diagrams.
+- `sharedModules`: modules treated as shared in module testing contexts.
 
-`systemName` **không đổi danh sách module**, còn `sharedModules` liên quan phạm vi bootstrap khi dùng `@ApplicationModuleTest`; đừng nhầm chúng với cơ chế quét root.
+`systemName` **does not change the module list**, and `sharedModules` relates to bootstrap scope when using `@ApplicationModuleTest`; do not confuse them with root scanning.
 
-## 8. Đổi quy tắc phát hiện module: `explicitly-annotated`
+## 8. Changing the Module Detection Rule: `explicitly-annotated`
 
-Mặc định Spring Modulith nhận diện các package con trực tiếp của root là module. Một lựa chọn khác là **chỉ công nhận package được chú thích tường minh** với `@ApplicationModule` hoặc cơ chế annotation được hỗ trợ.
+By default, Spring Modulith recognizes direct sub-packages of the root as modules. Another option is to **only recognize packages explicitly annotated** with `@ApplicationModule` or a supported annotation mechanism.
 
-Thiết lập:
+Setting:
 
 ```properties
 spring.modulith.detection-strategy=explicitly-annotated
 ```
 
-Với cấu hình đó, thêm `package-info.java` tại các package nghiệp vụ cần trở thành module:
+With that configuration, add `package-info.java` to the business packages that should become modules:
 
 ```java
 // src/main/java/com/acme/bookstore/orders/package-info.java
@@ -371,24 +371,24 @@ package com.acme.bookstore.orders;
 package com.acme.bookstore.catalog;
 ```
 
-Nếu `payments` không mang annotation tương ứng, nó **không còn được tự động coi là module chỉ vì là package con trực tiếp**. Đừng vội cho rằng mọi lớp của `payments` đã được bảo vệ bởi `verify()`.
+If `payments` lacks the corresponding annotation, it **is no longer automatically treated as a module merely for being a direct sub-package**. Do not assume all classes in `payments` are still protected by `verify()`.
 
-### Phân biệt thay đổi detection và thay đổi root
+### Distinguishing Detection Changes from Root Changes
 
-| Cơ chế | Điều gì thay đổi? | Câu hỏi cần xác minh |
+| Mechanism | What Changes? | Question to Verify |
 | --- | --- | --- |
-| `@Modulithic(additionalPackages = ...)` | Các vùng package gốc được phân tích | Có quét đủ tất cả vùng nghiệp vụ không? |
-| `spring.modulith.detection-strategy=explicitly-annotated` | Cách chọn package **nào thành module** bên trong root | Những package bắt buộc đã có annotation chưa? |
-| Predicate `ignored` trong `of(...)` | Những kiểu/package **bị bỏ khỏi phân tích** | Có vô tình loại code quan trọng không? |
-| `ImportOption` | Class file nào được đưa vào bộ phân tích | Các source set phù hợp đã được nhập chưa? |
+| `@Modulithic(additionalPackages = ...)` | Which root package regions are analyzed | Are all business regions scanned? |
+| `spring.modulith.detection-strategy=explicitly-annotated` | How **packages are chosen as modules** within roots | Do mandatory packages already have annotations? |
+| `ignored` predicate in `of(...)` | Which types/packages are **excluded from analysis** | Was important code accidentally excluded? |
+| `ImportOption` | Which class files enter the analyzer | Were the right source sets imported? |
 
-**Ví dụ lỗi thường gặp:** Bật `explicitly-annotated` rồi chỉ gắn annotation cho `orders`. Một bài test `verify()` có thể xanh dù `catalog` hoặc `payments` không xuất hiện như module mong đợi. Cần bổ sung assertion kiểm tra inventory để quality gate phát hiện ngay sai lệch này.
+**Common mistake example:** Enable `explicitly-annotated` and annotate only `orders`. A `verify()` test can pass even though `catalog` or `payments` does not appear as an expected module. Add inventory assertions so the quality gate catches this mismatch immediately.
 
-## 9. Xây dựng `ApplicationModuleDetectionStrategy` riêng
+## 9. Building a Custom `ApplicationModuleDetectionStrategy`
 
-Khi dự án có quy ước đặc thù hơn cả phát hiện theo subpackage và annotated, Spring Modulith cho phép tự triển khai `ApplicationModuleDetectionStrategy`.
+When a project has a convention more specialized than sub-package or annotation detection, Spring Modulith lets you implement `ApplicationModuleDetectionStrategy` yourself.
 
-Ví dụ, nhóm có ba package được chọn làm ranh giới module: `catalog`, `orders`, `payments`. Các package kỹ thuật bên cạnh không được tự động chọn làm module:
+For example, the team has three packages selected as module boundaries: `catalog`, `orders`, and `payments`. Adjacent technical packages must not automatically be chosen as modules:
 
 ```java
 // src/test/java/com/acme/architecture/BusinessModulesOnly.java
@@ -416,29 +416,29 @@ public class BusinessModulesOnly
 }
 ```
 
-Đăng ký chiến lược qua cấu hình test:
+Register the strategy via test configuration:
 
 ```properties
 # src/test/resources/application.properties
 spring.modulith.detection-strategy=com.acme.architecture.BusinessModulesOnly
 ```
 
-Phương thức `getModuleBasePackages(JavaPackage rootPackage)` nhận root đã được Spring Modulith xác định, sau đó trả về **`Stream<JavaPackage>`** chứa những package muốn coi là module. Ở ví dụ này, `JavaPackage.getDirectSubPackages()` trả về collection; lời gọi `.stream()` và `.filter(...)` lựa chọn đúng ba package mong đợi.
+The `getModuleBasePackages(JavaPackage rootPackage)` method receives the root identified by Spring Modulith and returns a **`Stream<JavaPackage>`** containing packages to treat as modules. Here, `JavaPackage.getDirectSubPackages()` returns a collection; `.stream()` and `.filter(...)` select the exact three expected packages.
 
-Chỉ dùng chiến lược riêng nếu quy tắc kiến trúc thực sự đòi hỏi. Một quy ước chọn module quá tùy tiện có thể khiến package nghiệp vụ mới **không được phát hiện**, làm các bài `verify()` bỏ sót phần mã cần bảo vệ.
+Only use a custom strategy if architectural rules truly require it. An overly arbitrary selection rule can cause new business packages **not to be detected**, causing `verify()` tests to miss code that needs protection.
 
-Nếu chiến lược chỉ phục vụ kiểm thử kiến trúc và tạo tài liệu, có thể đặt implementation và cấu hình trong test sources. Nếu các thành phần Spring Modulith ở **runtime** cũng cần mô hình này (ví dụ ứng dụng khởi tạo module hoặc actuator/observability), phải đưa implementation, cấu hình và phụ thuộc `spring-modulith-core` vào phạm vi production phù hợp.
+If the strategy serves only architecture testing and documentation generation, you can keep the implementation and config in test sources. If **runtime** Spring Modulith components also need this model (for example, module initialization or actuator/observability), place the implementation, config, and `spring-modulith-core` dependency in the appropriate production scope.
 
-### Cách chọn giữa hai chiến lược
+### How to Choose Between the Two Strategies
 
-- Dùng `explicitly-annotated` khi mỗi module có thể được đánh dấu tại package một cách tự nhiên, dễ review.
-- Dùng `ApplicationModuleDetectionStrategy` tự viết khi ranh giới được xác định bằng quy ước tồn tại sẵn mà không thuận tiện thay đổi từng package.
+- Use `explicitly-annotated` when each module can be naturally marked at its package and reviewed easily.
+- Use a custom `ApplicationModuleDetectionStrategy` when boundaries are defined by an existing convention and modifying every package is inconvenient.
 
-Trong cả hai trường hợp, **kiểm tra inventory luôn cần thiết**: tính đúng đắn của cấu hình phụ thuộc vào tập module được nhận diện thực tế.
+In both cases, **checking the inventory is always necessary**: the correctness of the configuration depends on the set of modules actually recognized.
 
-## 10. Viết kiểm thử khóa phạm vi và phát hiện phụ thuộc sai
+## 10. Writing Tests to Lock Down Scope and Catch Invalid Dependencies
 
-Đưa kỳ vọng về những module bắt buộc vào một JUnit test. Ví dụ dưới đây giả định cấu trúc **ba module** ban đầu và nhóm đã quyết định loại vùng `generated`:
+Put expectations about mandatory modules into a JUnit test. The example below assumes the initial **three-module** structure and that the team decided to exclude the `generated` area:
 
 ```java
 // src/test/java/com/acme/bookstore/ModuleBoundaryContractTests.java
@@ -484,103 +484,103 @@ class ModuleBoundaryContractTests {
 }
 ```
 
-Với dự án dùng `@Modulithic(additionalPackages = ...)` hoặc một chiến lược chọn module khác, **phải sửa tập mong đợi theo thiết kế đã thống nhất**. Ví dụ trên chỉ phù hợp với ba module gốc đã cho.
+For projects using `@Modulithic(additionalPackages = ...)` or another module selection strategy, **update the expected set to match the agreed design**. The example above fits only the three given root modules.
 
-Test thứ nhất và thứ hai bổ sung cho nhau:
+The first and second tests complement each other:
 
-| Test | Bảo vệ điều gì? | Nếu bỏ test này |
+| Test | What Does It Protect? | If This Test Is Omitted |
 | --- | --- | --- |
-| Assertion tập định danh | Mô hình phải chứa **đúng những module đã định** | Một package có thể bị bỏ qua mà không bị phát hiện |
-| `verify()` | Phụ thuộc vòng, truy cập trái phép vào nội bộ, giới hạn `allowedDependencies` | Mô hình đúng số lượng nhưng code vẫn có thể phụ thuộc sai |
+| Identifier set assertion | The model must contain **the exact designated modules** | A package could be skipped unnoticed |
+| `verify()` | Cyclic dependencies, unauthorized internal access, `allowedDependencies` restrictions | The module count is right, yet code can still have invalid dependencies |
 
-Nếu hệ thống thường xuyên thêm module mới hợp lệ, có thể dùng `ids.containsAll(requiredModules)` để chỉ khóa những module bắt buộc. Nếu danh sách module là hợp đồng kiến trúc chặt chẽ, so sánh toàn bộ tập sẽ phát hiện cả module ngoài dự kiến.
+If the system regularly adds valid new modules, you can use `ids.containsAll(requiredModules)` to lock down only mandatory modules. If the module list is a strict architectural contract, comparing the entire set also catches unexpected modules.
 
-## 11. Chẩn đoán khi mô hình tùy chỉnh không như mong đợi
+## 11. Diagnosing Unexpected Custom Models
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `of(String)` thiếu module ở root bổ sung | Metadata `@Modulithic` nằm trên lớp ứng dụng | Dùng `of(Application.class)` hoặc cung cấp cấu hình khởi tạo phù hợp |
-| Có module `generated` ngoài dự kiến | Package kỹ thuật nằm ngay dưới root mặc định | Xác nhận trách nhiệm, chỉnh package hoặc loại trừ có chủ đích |
-| Package `generated.internal` vẫn xuất hiện | Predicate chỉ khớp `generated` mà không khớp package con | Dùng biểu thức có `..` khi muốn loại toàn nhánh |
-| Bật `explicitly-annotated` và mất nhiều module | Các package module chưa có `@ApplicationModule` | Bổ sung annotation hoặc đổi lại chiến lược |
-| `getRootPackages()` không biên dịch | Spring Modulith trước 1.4 | Xem Javadoc theo phiên bản hoặc đọc phạm vi từ cấu hình |
-| Model thiếu class trong source set khác | Chính sách nhập class hoặc classpath test không bao gồm nó | Đối chiếu `ImportOption`, build và classpath |
-| `verify()` xanh dù kiến trúc bị bỏ sót | Phạm vi quét, predicate hoặc chiến lược phát hiện quá hẹp | Thêm assertion inventory, điều chỉnh mô hình |
-| Custom detection hoạt động ở test nhưng không ở runtime | Implementation/cấu hình chỉ có trong test sources | Nếu runtime cần mô hình, đưa chúng sang phạm vi production thích hợp |
+| `of(String)` misses modules in additional roots | `@Modulithic` metadata is on the application class | Use `of(Application.class)` or provide appropriate initialization configuration |
+| Unexpected `generated` module appears | Technical package sits directly under the default root | Confirm responsibility, adjust package, or intentionally exclude it |
+| `generated.internal` still appears | Predicate matches only `generated` without sub-packages | Use an expression ending with `..` to exclude the entire branch |
+| Enabling `explicitly-annotated` loses many modules | Module packages lack `@ApplicationModule` | Add annotations or revert strategy |
+| `getRootPackages()` fails to compile | Spring Modulith is older than 1.4 | Check version-specific Javadoc or read scope from config |
+| Model misses classes in another source set | Class import policy or test classpath excludes them | Verify `ImportOption`, build, and classpath |
+| `verify()` passes despite missed architecture | Scan scope, predicate, or detection strategy is too narrow | Add inventory assertions and adjust the model |
+| Custom detection works in tests but not at runtime | Implementation/config exists only in test sources | If runtime needs the model, move them to the appropriate production scope |
 
-### Quy trình chẩn đoán
+### Diagnostic Workflow
 
-1. In nguồn mô hình `getSource()`, và in root qua `getRootPackages()` nếu phiên bản hỗ trợ.
-2. In danh sách `getIdentifier()` theo thứ tự tăng dần; đối chiếu với các module được kỳ vọng.
-3. Kiểm tra `getModuleByName`, `getModuleForPackage` hoặc `getModuleByType` cho thành phần còn thiếu.
-4. Kiểm tra overload `of(...)`, điều kiện `ignored`, `ImportOption`, metadata `@Modulithic` và `detection-strategy`.
-5. Khi mô hình đã đúng phạm vi, chạy `verify()` và các test runtime cần thiết.
+1. Print the model source `getSource()`, and print roots via `getRootPackages()` if supported by your version.
+2. Print `getIdentifier()` in ascending order; compare against expected modules.
+3. Check `getModuleByName`, `getModuleForPackage`, or `getModuleByType` for missing components.
+4. Inspect the `of(...)` overload, `ignored` condition, `ImportOption`, `@Modulithic` metadata, and `detection-strategy`.
+5. Once the model has the right scope, run `verify()` and necessary runtime tests.
 
-## 12. Đưa kiểm chứng vào CI và phân biệt các lớp test
+## 12. Integrating Verification into CI and Distinguishing Test Layers
 
-Khi cấu hình Spring Modulith và JUnit 5 đã sẵn sàng, đặt `ModuleBoundaryContractTests` trong `src/test/java` và chạy bằng công cụ build của dự án.
+Once Spring Modulith and JUnit 5 are configured, place `ModuleBoundaryContractTests` in `src/test/java` and run it via the project's build tool.
 
-Với Gradle:
+With Gradle:
 
 ```bash
 ./gradlew test
 ```
 
-Với Maven:
+With Maven:
 
 ```bash
 ./mvnw test
 ```
 
-Trong CI, cả **inventory test** và **test `verify()`** phải là bước kiểm tra bắt buộc. Khi thay đổi cách khởi tạo có chủ đích, cập nhật đồng thời tập module mong đợi; khi có module bị loại ngoài ý muốn, pipeline cần thất bại để nhóm rà soát.
+In CI, both the **inventory test** and **`verify()` test** should be mandatory steps. When intentionally changing initialization, update the expected module set at the same time; when a module is accidentally excluded, the pipeline should fail so the team can review.
 
-`ApplicationModules.of(...)` phân tích cấu trúc **tĩnh** và không tự khởi động database, broker hoặc Spring application context. Những câu hỏi liên quan đến runtime thuộc các bài kiểm thử khác:
+`ApplicationModules.of(...)` analyzes **static** structure and does not start databases, brokers, or a Spring application context. Runtime questions belong to other test layers:
 
-| Công cụ | Phạm vi kiểm tra |
+| Tool | Verification Scope |
 | --- | --- |
-| `ApplicationModules.of(...)` + inventory assertion | Root, điều kiện loại trừ và chiến lược phát hiện tạo ra đúng mô hình chưa? |
-| `ApplicationModules.verify()` | Các module được nhận diện có tuân thủ quy tắc ranh giới không? |
-| `@ApplicationModuleTest` | Bean và hành vi trong Spring test context theo phạm vi module có đúng không? |
-| Test sự kiện, database và tích hợp | Publish/consume sự kiện, transaction và hệ thống ngoài có hoạt động đúng không? |
+| `ApplicationModules.of(...)` + inventory assertions | Do roots, exclusions, and detection strategy produce the right model? |
+| `ApplicationModules.verify()` | Do detected modules comply with boundary rules? |
+| `@ApplicationModuleTest` | Are beans and behavior in a module-scoped Spring test context correct? |
+| Event, database, and integration tests | Do event publishing/consumption, transactions, and external systems work properly? |
 
-Đặc biệt, `@Modulithic(sharedModules = ...)` liên quan đến phạm vi bootstrap của `@ApplicationModuleTest`, còn `additionalPackages` tác động đến mô hình root. Đó là hai loại cấu hình có mục đích khác nhau.
+Specifically, `@Modulithic(sharedModules = ...)` relates to the bootstrap scope of `@ApplicationModuleTest`, whereas `additionalPackages` affects the root model. They are two configuration mechanisms with different purposes.
 
-## 13. Bài thực hành
+## 13. Hands-On Exercise
 
-**Bối cảnh:** Ứng dụng Bookstore có `catalog`, `orders`, `payments` và package kỹ thuật `generated`. Nhóm muốn kiểm chứng đúng ranh giới nghiệp vụ và sau này đưa `reporting` từ package `com.acme.backoffice` vào mô hình.
+**Context:** The Bookstore application has `catalog`, `orders`, `payments`, and a technical package `generated`. The team wants to verify business boundaries accurately and later bring `reporting` from `com.acme.backoffice` into the model.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Tạo cây package ở mục 2 và `BookstoreApplication` trong `com.acme.bookstore`.
-2. Dùng `ApplicationModules.of(BookstoreApplication.class)` để in tất cả module được phát hiện; ghi nhận xem `generated` có xuất hiện không.
-3. Dùng predicate `JavaClass.Predicates.resideInAPackage("com.acme.bookstore.generated..")` để loại nhánh `generated`; in lại inventory và giải thích phần nào bị loại.
-4. Thử `of("com.acme.bookstore")` và so sánh kết quả trong trường hợp chưa có `@Modulithic`.
-5. Thêm `@Modulithic(additionalPackages = "com.acme.backoffice")` cùng package `backoffice.reporting`; so sánh kết quả của `of(Class)` với `of(String)` và kiểm tra root nếu phiên bản hỗ trợ.
-6. Trên nhánh thực hành riêng, bật `spring.modulith.detection-strategy=explicitly-annotated`, chỉ gắn `@ApplicationModule` cho `catalog` và `orders`; ghi nhận vì sao module `payments` không còn được phát hiện.
-7. Xây dựng `ModuleBoundaryContractTests` để khẳng định tập module mong đợi và gọi `verify()`. Với từng cách cấu hình, cập nhật assertion theo đúng mục tiêu rồi quan sát test khi một module bị thiếu.
-8. Nếu có phần nghiệp vụ dùng sự kiện hoặc database, bổ sung `@ApplicationModuleTest` và integration test phù hợp, tránh dùng việc `verify()` xanh để suy ra mọi hành vi runtime đều đúng.
+1. Create the package tree from section 2 and `BookstoreApplication` in `com.acme.bookstore`.
+2. Use `ApplicationModules.of(BookstoreApplication.class)` to print all detected modules; observe whether `generated` appears.
+3. Use `JavaClass.Predicates.resideInAPackage("com.acme.bookstore.generated..")` to exclude the `generated` branch; reprint the inventory and explain what was excluded.
+4. Try `of("com.acme.bookstore")` and compare the results before adding `@Modulithic`.
+5. Add `@Modulithic(additionalPackages = "com.acme.backoffice")` along with `backoffice.reporting`; compare `of(Class)` with `of(String)` and inspect roots if supported by your version.
+6. On a separate practice branch, enable `spring.modulith.detection-strategy=explicitly-annotated`, annotating only `catalog` and `orders` with `@ApplicationModule`; record why `payments` is no longer detected.
+7. Build `ModuleBoundaryContractTests` asserting the expected module set and calling `verify()`. For each configuration style, update assertions to match the goal and observe the test when a module is missing.
+8. If any business area uses events or a database, add `@ApplicationModuleTest` and appropriate integration tests, avoiding the mistake of inferring runtime correctness from a passing `verify()`.
 
-**Tiêu chí hoàn thành:** Bạn giải thích được sự khác biệt giữa thay đổi root, thay đổi detection strategy, predicate loại trừ và `ImportOption`; lựa chọn đúng overload `of(...)`; đồng thời có bộ test bảo vệ cả **phạm vi mô hình** và **quy tắc phụ thuộc**.
+**Completion Criteria:** You can explain the difference between changing roots, changing the detection strategy, exclusion predicates, and `ImportOption`; select the right `of(...)` overload; and maintain tests protecting both **model scope** and **dependency rules**.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. Khi nào nên dùng `ApplicationModules.of(BookstoreApplication.class)` thay vì `ApplicationModules.of("com.acme.bookstore")`?
-2. `JavaClass.Predicates.resideInAPackage("com.acme.bookstore.generated")` khác biểu thức có `..` ở cuối thế nào?
-3. Vì sao loại một package khỏi mô hình có thể khiến `verify()` cho kết quả xanh mà không chứng minh toàn bộ kiến trúc hợp lệ?
-4. `@Modulithic(additionalPackages = ...)` mở rộng điều gì? Nó có tự biến package root bổ sung thành một module duy nhất không?
-5. `spring.modulith.detection-strategy=explicitly-annotated` làm thay đổi root package hay quy tắc chọn module?
-6. Lợi ích và rủi ro của `ApplicationModuleDetectionStrategy` tự viết là gì?
-7. Vì sao cần kiểm tra tập định danh module trước khi chạy `verify()`?
-8. Chọn test nào để phát hiện sai phạm về `@ApplicationModuleTest`, sự kiện hoặc database sau khi kiến trúc tĩnh đã vượt qua kiểm chứng?
+1. When should you use `ApplicationModules.of(BookstoreApplication.class)` instead of `ApplicationModules.of("com.acme.bookstore")`?
+2. How does `JavaClass.Predicates.resideInAPackage("com.acme.bookstore.generated")` differ from the expression ending in `..`?
+3. Why can excluding a package from the model make `verify()` pass without proving the whole architecture is valid?
+4. What does `@Modulithic(additionalPackages = ...)` expand? Does it automatically turn an additional root package into a single module?
+5. Does `spring.modulith.detection-strategy=explicitly-annotated` change root packages or module selection rules?
+6. What are the benefits and risks of a custom `ApplicationModuleDetectionStrategy`?
+7. Why should you verify the set of module identifiers before running `verify()`?
+8. Which tests should you choose to catch issues with `@ApplicationModuleTest`, events, or databases after static architecture passes verification?
 
-## Tổng kết
+## Summary
 
-**Tùy chỉnh cách khởi tạo `ApplicationModules` chính là quyết định phạm vi kiến trúc nào được đưa vào kiểm chứng.** Dùng `of(Class)` khi cần metadata trên lớp ứng dụng; dùng `of(String)` cho một package gốc cụ thể; thêm `DescribedPredicate` hoặc `ImportOption` khi có lý do giới hạn phần class được phân tích. `@Modulithic(additionalPackages = ...)` mở rộng root, còn `spring.modulith.detection-strategy` hoặc `ApplicationModuleDetectionStrategy` quyết định những package nào trở thành module. Luôn kiểm tra danh sách module thực tế, sau đó kết hợp assertion và `verify()` trong CI. Với hành vi runtime, tiếp tục dùng `@ApplicationModuleTest` cùng kiểm thử sự kiện, cơ sở dữ liệu và tích hợp.
+**Customizing `ApplicationModules` initialization determines which architectural scope enters verification.** Use `of(Class)` when metadata on the application class is needed; use `of(String)` for a specific root package; add `DescribedPredicate` or `ImportOption` when there is a reason to restrict analyzed classes. `@Modulithic(additionalPackages = ...)` expands roots, while `spring.modulith.detection-strategy` or `ApplicationModuleDetectionStrategy` decides which packages become modules. Always check the actual module list, then combine assertions and `verify()` in CI. For runtime behavior, continue using `@ApplicationModuleTest` along with event, database, and integration tests.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Modulith — ApplicationModules API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModules.html)
-- [Spring Modulith — Fundamentals và tùy chỉnh module arrangement](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
+- [Spring Modulith — Fundamentals and Customizing Module Arrangement](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith — ApplicationModuleDetectionStrategy API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModuleDetectionStrategy.html)
 - [Spring Modulith — JavaPackage API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/JavaPackage.html)
 - [Spring Modulith — Verification](https://docs.spring.io/spring-modulith/reference/verification.html)

@@ -1,109 +1,109 @@
-# Tạo dữ liệu cô lập giữa các scenario
+# Isolating Data Across Scenarios
 
-> **Chương:** Test data  
-> **Module học:** `SPRING_MODULITH_VERIFICATION_TESTING` — kiểm chứng ranh giới kiến trúc Spring Modulith bằng `ApplicationModules` và quy tắc phụ thuộc module; dùng `@ApplicationModuleTest`, event, database, integration tests và CI quality gate để ngăn phụ thuộc sai và hồi quy.
+> **Chapter:** Test data  
+> **Learning Module:** `SPRING_MODULITH_VERIFICATION_TESTING` — verify Spring Modulith architectural boundaries with `ApplicationModules` and module dependency rules; use `@ApplicationModuleTest`, event, database, integration tests, and CI quality gates to prevent illegal dependencies and regressions.
 
-## 1. Hai scenario đúng riêng lẻ vẫn có thể làm hỏng nhau
+## 1. Two Scenarios That Pass Alone Can Still Break Each Other
 
-Trong ứng dụng bán hàng, test A tạo đơn hàng `O-1` rồi phát `OrderPlaced`; test B kiểm rằng một yêu cầu đặt hàng hết tồn kho **không** tạo đơn hoặc event mới. Cả hai test chạy riêng đều PASS. Khi chạy cùng suite trên CI, test B phát hiện có một `OrderPlaced` và FAIL. Nguyên nhân không nằm trong nghiệp vụ hết hàng: event từ test A còn trong một recorder hoặc message broker được dùng chung.
+In a retail application, Test A creates order `O-1` and emits `OrderPlaced`; Test B verifies that an out-of-stock order request creates **no** new order or event. Both tests PASS individually. When running together on CI, Test B sees an `OrderPlaced` event and FAILS. The cause is not the out-of-stock business logic: the event from Test A lingered inside a shared recorder or message broker.
 
-Một biến thể khác xuất hiện khi:
+Other variations appear when:
 
-- Hai test ghi cùng `orderId` vào database và gặp lỗi unique key.
-- Test B xóa toàn bộ bảng `orders` trong cleanup, vô tình xóa dữ liệu test A đang sử dụng.
-- Hai `@ApplicationModuleTest` dùng chung Spring context có một test bean lưu danh sách mutable.
-- Test A phát event bất đồng bộ; listener chỉ ghi kết quả khi test B đã bắt đầu.
-- Một test trông đợi DB rỗng nhưng runner đã chạy test trước đó và để lại bản ghi.
+- Two tests insert the same `orderId` into the database and hit a unique-key error.
+- Test B truncates the entire `orders` table during cleanup, wiping rows Test A is actively using.
+- Two `@ApplicationModuleTest` classes share a Spring context containing a test bean backed by a mutable list.
+- Test A publishes an asynchronous event whose listener finishes writing only after Test B has already begun.
+- A test expects an empty DB, yet the runner executed an earlier test that left rows behind.
 
-Đây là lỗi **không cô lập dữ liệu giữa các scenario**. Nó rộng hơn việc tránh một `static Order` dùng chung: dù mỗi test tạo Java object mới, chúng vẫn có thể tranh chấp **database, broker, cache, file, Spring singleton và các tài nguyên bên ngoài**.
+This is the failure to **isolate data across scenarios**. It goes beyond avoiding a shared `static Order`: even when every test creates fresh Java objects, tests can still contend over **databases, brokers, caches, files, Spring singletons, and external resources**.
 
-Sau bài này, bạn sẽ:
+After this lesson, you will:
 
-1. Định nghĩa một hợp đồng cô lập dữ liệu ở **mức scenario**, không chỉ ở mức object.
-2. Tạo fixture, định danh và expected results do mỗi scenario sở hữu; phân biệt dữ liệu bất biến chia sẻ được với state mutable phải cô lập.
-3. Chọn giữa rollback, cleanup theo ID, schema/container riêng và namespace của hệ thống ngoài.
-4. Kiểm `@ApplicationModuleTest`, event và database/integration tests mà không giả định mỗi test có Spring context/DB riêng.
-5. Giải thích giới hạn của `@Transactional`, `@DirtiesContext`, `@Sql`, JUnit parallel execution và Testcontainers.
-6. Giữ ranh giới module thông qua API công bố, kết hợp behavioral tests với `ApplicationModules.verify()` và CI required checks.
+1. Define a data isolation contract at the **scenario level**, not merely at the object level.
+2. Create scenario-owned fixtures, identifiers, and expected outcomes; distinguish shareable immutable data from mutable state that must be isolated.
+3. Choose among rollbacks, ID-scoped cleanup, dedicated schemas/containers, and external-system namespaces.
+4. Run `@ApplicationModuleTest`, event, and database/integration tests without assuming each test gets its own Spring context/DB.
+5. Explain the limits of `@Transactional`, `@DirtiesContext`, `@Sql`, JUnit parallel execution, and Testcontainers.
+6. Preserve module boundaries via published APIs, combining behavioral tests with `ApplicationModules.verify()` and CI required checks.
 
-## 2. Hợp đồng cô lập: mỗi scenario có Given–When–Then tự đủ
+## 2. Isolation Contract: Each Scenario Has a Self-Contained Given–When–Then
 
-Một scenario độc lập có thể chạy một mình, chạy trước/sau test khác hoặc chạy song song (khi hạ tầng cho phép) mà **kết luận không thay đổi vì dữ liệu của test khác**.
+An independent scenario can run alone, before or after other tests, or in parallel (when infrastructure supports it) without **its conclusion changing due to another test's data**.
 
 ```text
 Scenario A:
-  Given: chỉ những order/stock/event cần cho A
-  When:  hành động nghiệp vụ của A
-  Then:  chỉ quan sát kết quả gắn với A
-  Cleanup: chỉ tài nguyên A sở hữu
+  Given: only the orders/stock/events needed for A
+  When:  A's business action
+  Then:  observe only outcomes tied to A
+  Cleanup: only resources owned by A
 
 Scenario B:
-  Given: chỉ những order/stock/event cần cho B
-  When:  hành động nghiệp vụ của B
-  Then:  chỉ quan sát kết quả gắn với B
-  Cleanup: chỉ tài nguyên B sở hữu
+  Given: only the orders/stock/events needed for B
+  When:  B's business action
+  Then:  observe only outcomes tied to B
+  Cleanup: only resources owned by B
 ```
 
-**Cô lập không có nghĩa mỗi test phải khởi động một JVM hoặc một container.** Một database instance có thể được dùng chung để tiết kiệm chi phí, miễn dữ liệu/transaction/cleanup của từng scenario được quản lý rõ. Ngược lại, “dùng container riêng” vẫn chưa đủ nếu tests vô tình truy cập cùng một service bên ngoài hoặc một static recorder.
+**Isolation does not mean every test must boot its own JVM or container.** A database instance can be shared to save cost as long as each scenario's data, transactions, and cleanup are explicitly managed. Conversely, "using a dedicated container" is still not enough if tests accidentally share the same external service or static recorder.
 
-### 2.1. Bốn điều kiện của một scenario tự đủ
+### 2.1. Four Conditions of a Self-Contained Scenario
 
-| Điều kiện | Câu hỏi kiểm tra | Ví dụ |
+| Condition | Verification question | Example |
 | --- | --- | --- |
-| **Ownership** | Ai tạo và chịu trách nhiệm xóa/rollback state? | Test A tạo orderId `A`, không xóa orderId `B` |
-| **Identity/namespace** | Làm sao phân biệt dữ liệu scenario này với scenario khác? | UUID riêng, eventId/correlationId hoặc schema riêng |
-| **Lifecycle** | State tồn tại từ khi nào đến khi nào? | Setup → hành động → quan sát kết quả → cleanup |
-| **Observability** | Assertion có lọc đúng dữ liệu của scenario không? | Query `WHERE order_id = :id`, không đếm cả bảng |
+| **Ownership** | Who creates and is responsible for deleting/rolling back state? | Test A creates `orderId` `A`, never deletes `orderId` `B` |
+| **Identity/namespace** | How is this scenario's data distinguished from other scenarios? | Distinct UUIDs, `eventId`/`correlationId`, or separate schemas |
+| **Lifecycle** | When does state exist from start to finish? | Setup → action → outcome observation → cleanup |
+| **Observability** | Do assertions filter strictly for this scenario's data? | Query `WHERE order_id = :id`, rather than counting the whole table |
 
-Thêm một điều kiện nền tảng: **Given phải hợp lệ theo domain**. Việc mỗi test có ID riêng không cứu được một `Order` đã `CANCELLED` nhưng thiếu lịch sử chuyển trạng thái cần thiết.
+Add one foundational condition: **`Given` must be domain-valid**. Giving every test its own ID will not rescue a `CANCELLED` `Order` missing its required transition history.
 
-### 2.2. So sánh ba khái niệm dễ nhầm
+### 2.2. Comparing Three Easily Confused Concepts
 
-| Khái niệm | Trả lời câu hỏi | Không đảm bảo |
+| Concept | Question answered | What it does NOT guarantee |
 | --- | --- | --- |
-| Fresh object fixture | Test có object `Order` mới không? | DB/broker state riêng |
-| Thread safety | Collection/bean có chịu được truy cập đồng thời không? | Test B không đọc nhầm dữ liệu của A |
-| Scenario data isolation | Mỗi test có Given, observed state và cleanup đúng phạm vi không? | Code production không có race hoặc deadlock |
+| Fresh object fixture | Does the test get a fresh `Order` object? | Isolated DB/broker state |
+| Thread safety | Can a collection/bean withstand concurrent access? | That Test B won't read Test A's data |
+| Scenario data isolation | Does each test have scoped Given, observed state, and cleanup? | That production code has no races or deadlocks |
 
-Một `ConcurrentHashMap` shared có thể thread-safe, nhưng nếu key `"default"` được mọi test dùng, kết quả vẫn lẫn nhau. Cần namespace/identity theo scenario, không chỉ thêm khóa đồng bộ.
+A shared `ConcurrentHashMap` may be thread-safe, yet if every test uses key `"default"`, results still collide. You need per-scenario namespaces/identities, not merely synchronization locks.
 
-## 3. Lập bản đồ tài nguyên trước khi viết fixture
+## 3. Map Resources Before Writing Fixtures
 
-Khi viết test module `orders`, đánh dấu nguồn state có thể tồn tại bên ngoài method:
+When writing `orders` module tests, mark every source of state that can outlive a test method:
 
-| Tài nguyên | Có thể chia sẻ thế nào? | Biện pháp cô lập phổ biến |
+| Resource | How can it be shared? | Common isolation measure |
 | --- | --- | --- |
-| Java aggregate/builder | `static` field, object nằm trong collection dùng chung | Factory tạo object mới cho mỗi test |
-| Spring singleton bean | `ApplicationContext` được cache | Stub stateless; fake có state riêng/reset đúng lifecycle |
-| JPA persistence context | Entity managed/first-level cache theo transaction | Transaction rõ, `flush`/`clear` khi kiểm persistence thực |
-| Database table | Nhiều tests cùng DataSource/schema | ID riêng, rollback, cleanup theo ID, schema/container riêng |
-| Outbox/event publication | Bản ghi chưa xử lý hoặc retry từ test trước | EventId riêng, quan sát theo scenario, dọn receipt/publication phù hợp |
-| Message broker | Cùng topic, consumer group, queue | Namespace/consumer isolation, event correlation và hoàn tất trước cleanup |
-| Redis/cache | Key dùng chung | Prefix/key riêng, xóa đúng key |
-| File system | Cùng đường dẫn tạm | `@TempDir` hoặc thư mục theo scenario |
-| System clock/property | Time zone hoặc global flag thay đổi toàn JVM | Inject `Clock`; tránh mutation global |
-| External HTTP/service | Stub server hoặc dữ liệu môi trường dùng chung | Stub scenario-scoped, server/reset theo quy trình phù hợp |
+| Java aggregates/builders | `static` fields, objects inside shared collections | Factory creating fresh objects per test |
+| Spring singleton beans | Cached `ApplicationContext` | Stateless stubs; per-test/properly reset stateful fakes |
+| JPA persistence context | Managed entities / transaction first-level cache | Explicit transactions, `flush`/`clear` when testing real persistence |
+| Database tables | Multiple tests sharing a `DataSource`/schema | Unique IDs, rollback, ID-scoped cleanup, separate schemas/containers |
+| Outbox/event publication | Unprocessed rows or retries from an earlier test | Unique `eventId`s, scenario-filtered observation, scoped receipt/publication cleanup |
+| Message brokers | Shared topics, consumer groups, queues | Test namespaces/consumer isolation, event correlation, settle before cleanup |
+| Redis/cache | Shared keys | Unique prefix/key, delete exact keys |
+| File system | Shared temp paths | `@TempDir` or per-scenario directories |
+| System clock/properties | JVM-wide timezone or global flags | Inject `Clock`; avoid global mutation |
+| External HTTP/services | Shared stub server or environment data | Scenario-scoped stubs, coordinated resets |
 
 ```mermaid
 flowchart TD
-    T["Một JUnit scenario"] --> F["Fresh domain fixtures"]
+    T["A JUnit scenario"] --> F["Fresh domain fixtures"]
     T --> ID["Scenario-owned IDs"]
     T --> S["Spring module collaborators"]
     T --> DB["Database rows / transaction"]
     T --> E["Event / broker / listener"]
-    F --> R["Assertions đúng state"]
+    F --> R["State assertions"]
     ID --> R
     S --> R
     DB --> R
     E --> R
-    R --> C["Cleanup đúng phạm vi"]
+    R --> C["Scoped cleanup"]
 ```
 
-**Quy tắc thiết kế:** Chỉ thêm tài nguyên vào một test khi nó cần thiết để chứng minh một rủi ro. Unit test từ chối quantity sai không cần database hay broker; integration test về transaction thì không thể thay thế DB bằng một `List<Order>` trong bộ nhớ.
+**Design rule:** add a resource to a test only when needed to prove a specific risk. Unit tests rejecting bad quantities need no database or broker; transaction integration tests cannot replace a real DB with an in-memory `List<Order>`.
 
-## 4. Ví dụ xuyên suốt: `orders` và `inventory`
+## 4. End-to-End Example: `orders` and `inventory`
 
-Giả sử Spring Boot application ở package `com.example.shop`:
+Suppose a Spring Boot application in package `com.example.shop`:
 
 ```text
 src/
@@ -128,11 +128,11 @@ src/
         └── OrderDatabaseIsolationIT.java
 ```
 
-Theo cách phát hiện module mặc định, `orders` và `inventory` là application modules trực tiếp dưới package ứng dụng. Module `orders` có thể hỏi tồn kho qua API `inventory.StockQuery` khi chính sách dependency cho phép; không cần truy cập `inventory.internal.StockJpaRepository` để tạo data cho test.
+Under default module detection, `orders` and `inventory` are direct application modules under the application package. The `orders` module may query stock via `inventory.StockQuery` when dependency policy permits; it has no need to access `inventory.internal.StockJpaRepository` to create test data.
 
-### 4.1. Production contracts tối giản
+### 4.1. Minimal Production Contracts
 
-API của `inventory`:
+`inventory` API:
 
 ```java
 package com.example.shop.inventory;
@@ -142,7 +142,7 @@ public interface StockQuery {
 }
 ```
 
-Command gửi đến `orders`:
+Command sent to `orders`:
 
 ```java
 package com.example.shop.orders;
@@ -154,7 +154,7 @@ public record PlaceOrderCommand(
 ) {}
 ```
 
-Aggregate snapshot minh họa:
+Illustrative aggregate snapshot:
 
 ```java
 package com.example.shop.orders;
@@ -179,7 +179,7 @@ public record Order(
 }
 ```
 
-Port persistence do `orders` sở hữu:
+Persistence port owned by `orders`:
 
 ```java
 package com.example.shop.orders;
@@ -189,7 +189,7 @@ interface OrderStore {
 }
 ```
 
-Sự kiện từ `orders`:
+Event from `orders`:
 
 ```java
 package com.example.shop.orders;
@@ -200,7 +200,7 @@ import java.util.UUID;
 public record OrderPlaced(UUID orderId, Instant placedAt) {}
 ```
 
-Service được kiểm thử:
+Service under test:
 
 ```java
 package com.example.shop.orders;
@@ -232,7 +232,7 @@ public class OrderPlacementService {
 
     public Order place(PlaceOrderCommand command) {
         Objects.requireNonNull(command, "command");
-        // Validate trước khi hỏi module ngoài hoặc tạo side effect.
+        // Validate before querying external modules or causing side effects.
         if (command.orderId() == null
                 || command.sku() == null
                 || command.sku().isBlank()
@@ -259,11 +259,11 @@ public class OrderPlacementService {
 }
 ```
 
-**Giới hạn ví dụ:** Service chưa giải quyết transaction atomicity giữa lưu và publish, duplicate command, reservation tồn kho, event delivery/retry hay idempotency. Chúng cần thiết kế production và integration tests riêng. Bài học chỉ dùng service nhỏ này để minh họa **phạm vi dữ liệu của từng scenario**.
+**Scope of the example:** the service does not address transaction atomicity between save and publish, duplicate commands, stock reservation, event delivery/retry, or idempotency. Those require dedicated production design and integration tests. This lesson uses this small service solely to illustrate **per-scenario data scoping**.
 
-## 5. Tạo một đối tượng `ScenarioData` cho mỗi test
+## 5. Creating a `ScenarioData` Object per Test
 
-Mỗi test cần dữ liệu có thể nhận diện là của **chính test đó**. Không dùng `static mutable fixture` hay tạo UUID mới mỗi lần cần so expected với actual.
+Each test needs data identifiable as **its own**. Never use a `static mutable fixture` or mint a brand-new UUID every time you compare expected vs. actual.
 
 `src/test/java/com/example/shop/orders/ScenarioData.java`:
 
@@ -302,32 +302,32 @@ final class ScenarioData {
 }
 ```
 
-Đây là **immutable test helper**:
+This is an **immutable test helper**:
 
-- `newOrder()` cấp một ID mới **một lần cho scenario**.
-- `withQuantity(...)` tạo helper mới nhưng giữ cùng `orderId` vì đang thay đổi đầu vào **trong cùng scenario**.
-- `command()` trả record command mới, luôn dùng cùng ID đã định nghĩa.
-- Test tạo `ScenarioData` bên trong method; không có một instance mutable dùng chung giữa các tests.
+- `newOrder()` assigns a new ID **once per scenario**.
+- `withQuantity(...)` returns a new helper preserving the same `orderId` because it varies input **within the same scenario**.
+- `command()` returns a fresh command record, always carrying the defined ID.
+- Tests instantiate `ScenarioData` inside each method; no mutable instance is shared across tests.
 
-### 5.1. Dùng ID cố định hay random?
+### 5.1. Fixed IDs or Random IDs?
 
-| Mục đích | Lựa chọn phù hợp |
+| Purpose | Suitable choice |
 | --- | --- |
-| Unit test thuần, không lưu dữ liệu | UUID cố định có tên, dễ đọc và tái hiện |
-| Nhiều test cùng DB/schema | ID riêng mỗi scenario, hoặc schema/transaction isolation đáng tin |
-| Test duplicate command/event | **Cố ý dùng lại chính ID** trong cùng scenario |
-| Test hai entity độc lập | Hai ID khác nhau |
-| Test cần kết quả deterministic | Có thể tạo ID từ scenario key; bảo đảm key không va chạm trong phạm vi dữ liệu |
+| Pure unit test, no persistence | Named fixed UUIDs, easy to read and reproduce |
+| Multiple tests sharing a DB/schema | Unique ID per scenario, or reliable schema/transaction isolation |
+| Duplicate command/event test | **Intentionally reuse the exact same ID** inside that scenario |
+| Two independent entities test | Two distinct IDs |
+| Tests needing deterministic results | Derive ID from scenario key; ensure keys never collide within data scope |
 
-`UUID.randomUUID()` giúp giảm nguy cơ trùng ID trên DB dùng chung nhưng **không thay thế cleanup**. Nó cũng không tự tạo test determinism tuyệt đối: khi fail cần log/ghi lại ID và dùng **một biến ID xuyên suốt Given–When–Then**.
+`UUID.randomUUID()` lowers the chance of ID collisions on shared DBs, yet **never replaces cleanup**. Nor does it automatically create full determinism: on failure, log/capture the ID and use **a single ID variable throughout Given–When–Then**.
 
-### 5.2. Đừng dùng tenant ID giả để né cách ly
+### 5.2. Never Use Fake Tenant IDs to Dodge Isolation
 
-Trong ứng dụng đa tenant, tenant ID là **ranh giới bảo mật/nghiệp vụ**, không đơn thuần là một nhãn test. Có thể cấp tenant riêng cho scenario khi có hạ tầng kiểm thử hỗ trợ, nhưng phải kiểm đúng authorization và tenant filtering. Đừng tự thêm `tenantId = testName` vào production object chỉ để test dễ dọn dữ liệu; dùng business schema thật hoặc hạ tầng cô lập ở test layer.
+In multi-tenant applications, a tenant ID is a **security/business boundary**, not merely a test label. You may allocate a separate tenant per scenario when test infrastructure supports it, while still verifying real authorization and tenant filtering. Never tack `tenantId = testName` onto production objects just to simplify test cleanup; use real business schemas or test-layer isolation infrastructure.
 
-## 6. Unit test: cô lập object, spy và kết quả theo method
+## 6. Unit Tests: Isolate Objects, Spies, and Results per Method
 
-Unit test của `OrderPlacementService` có thể tạo các collaborator **bên trong method**, không dùng DB hay Spring context.
+Unit tests of `OrderPlacementService` can create collaborators **inside each method**, using neither a DB nor a Spring context.
 
 `src/test/java/com/example/shop/orders/OrderPlacementServiceTest.java`:
 
@@ -396,30 +396,30 @@ class OrderPlacementServiceTest {
 }
 ```
 
-Hai tests không thể nhìn thấy `saved` hoặc `published` của nhau, vì mỗi lần gọi có **hai list riêng và hai service instances riêng**. `FIXED_AT` là `Instant` bất biến nên dùng chung an toàn.
+The two tests cannot see each other's `saved` or `published` lists because each call creates **two separate lists and two separate service instances**. `FIXED_AT` is an immutable `Instant`, so sharing it is safe.
 
-### 6.1. Vì sao không dùng một `static List<Order>` rồi `clear()`?
+### 6.1. Why Not Use One `static List<Order>` and Call `clear()`?
 
-Nếu list dùng chung, test A có thể thêm dữ liệu sau khi test B vừa `clear()`; khi chạy song song sẽ có race. Ngay cả khi chạy tuần tự, một lần test bị dừng bất thường cũng có thể để lại state. Giải pháp tốt hơn là **không chia sẻ mutable recorder**.
+With a shared list, Test A could append right after Test B called `clear()`; parallel runs race immediately. Even sequentially, an aborted test can leave stale entries behind. The cleaner solution is **never sharing a mutable recorder**.
 
-### 6.2. Không đưa kết quả từ scenario khác vào assertion
+### 6.2. Never Let Another Scenario's Data Leak into Assertions
 
-Một test yếu:
+A fragile test:
 
 ```java
-// Sai nếu repository hoặc fake store có dữ liệu chung:
+// Wrong if the repository or fake store holds shared data:
 assertEquals(1, allOrders.size());
 ```
 
-Trong test có storage chung, hãy đối chiếu theo `scenario.orderId()` hoặc test-owned namespace. Nếu muốn kiểm “toàn hệ thống chỉ có một đơn”, đó là một giả định mạnh, cần môi trường hoàn toàn sạch và cô lập — không nên suy ra từ fixture của một test trong suite dùng DB chung.
+In tests with shared storage, filter by `scenario.orderId()` or a test-owned namespace. If you truly want to assert "only one order exists system-wide", that strong assumption demands a completely clean, exclusive environment — never infer it from one test's fixture inside a shared-DB suite.
 
-## 7. `@ApplicationModuleTest`: Spring context có thể được cache
+## 7. `@ApplicationModuleTest`: Spring Contexts Can Be Cached
 
-JUnit Jupiter mặc định dùng test instance mới cho mỗi test method, nhưng Spring Test thường **cache ApplicationContext** giữa các test có cấu hình tương đương. Những bean singleton có field mutable vẫn sống xuyên test methods.
+JUnit Jupiter defaults to a fresh test instance per test method, whereas Spring Test routinely **caches `ApplicationContext`** across tests with matching configurations. Singleton beans with mutable fields survive across test methods.
 
-Trong `@ApplicationModuleTest` của `orders`, hãy ưu tiên collaborators stateless nếu mục tiêu chỉ là kiểm Spring wiring và event publication.
+In `@ApplicationModuleTest` for `orders`, favor stateless collaborators whenever the goal is verifying Spring wiring and event publication.
 
-### 7.1. Test-only config không giữ recorder toàn cục
+### 7.1. Test-Only Config Holding No Global Recorder
 
 `src/test/java/com/example/shop/orders/OrderModuleScenarioConfig.java`:
 
@@ -447,8 +447,8 @@ class OrderModuleScenarioConfig {
     @Bean
     @Primary
     OrderStore orderStore() {
-        // Không lưu Order giữa các test:
-        // mục tiêu suite này là wiring/event, không phải DB persistence.
+        // Do not store Orders across tests:
+        // this suite targets wiring/events, not DB persistence.
         return order -> {};
     }
 
@@ -463,9 +463,9 @@ class OrderModuleScenarioConfig {
 }
 ```
 
-`StockQuery` là API công bố của `inventory`. Test không import `inventory.internal.StockJpaRepository` hoặc thay đổi state của module ngoài. Các bean trong `@TestConfiguration` chỉ thuộc test scope; khi project có các bean names/implementations sẵn, cần cấu hình replacement/`@Primary` phù hợp để tránh ambiguity.
+`StockQuery` is `inventory`'s published API. The test neither imports `inventory.internal.StockJpaRepository` nor mutates external module state. Beans in `@TestConfiguration` live strictly in test scope; when a project already defines matching bean names/implementations, configure bean replacement/`@Primary` appropriately to avoid ambiguity.
 
-### 7.2. Dữ liệu riêng cho từng module scenario
+### 7.2. Isolated Data per Module Scenario
 
 `src/test/java/com/example/shop/orders/OrderModuleScenarioTest.java`:
 
@@ -516,29 +516,29 @@ class OrderModuleScenarioTest {
 }
 ```
 
-Hai scenarios có **orderId khác** và không giữ mutable order/event recorder trong singleton test config. `PublishedEvents` của Spring Modulith giúp quan sát events do framework thu thập cho test; không dùng `static List<Object>` để cộng dồn event giữa methods.
+The two scenarios have **distinct `orderId`s** and keep no mutable order/event recorder inside the singleton test config. Spring Modulith's `PublishedEvents` observes events collected by the framework for that test; never accumulate events across methods in a `static List<Object>`.
 
-Lưu ý `anySatisfy` chỉ chứng minh **ít nhất một event phù hợp**, chưa chứng minh số lượng event chính xác bằng một. Nếu yêu cầu exact-once publication, hãy thêm phép kiểm đếm trên API của phiên bản Spring Modulith đang dùng.
+Note that `anySatisfy` proves **at least one matching event**, not that the exact count is one. If exact-once publication is required, add a count assertion using the API of your Spring Modulith version.
 
-### 7.3. Khi bắt buộc kiểm state của Spring bean giả
+### 7.3. When You Must Inspect State on a Fake Spring Bean
 
-Nếu module test cần xác nhận `OrderStore.save(...)` đã gọi, không nên thay no-op repo bằng một singleton `ArrayList<Order>` rồi cho mọi test dùng chung không kiểm soát.
+If a module test needs to assert `OrderStore.save(...)` was called, do not replace the no-op repo with a singleton `ArrayList<Order>` shared uncontrolled across tests.
 
-Các lựa chọn:
+Options:
 
-1. **Unit test riêng:** tạo fake `OrderStore` local trong từng method, dễ cô lập và đọc nhất.
-2. **Spring module test:** dùng mock/test double có lifecycle và reset được bảo đảm bởi test framework, kiểm song song trước khi bật.
-3. **Persistence test:** dùng repository thật và cô lập transaction/rows.
+1. **Dedicated unit test:** construct a local fake `OrderStore` inside each method — easiest to isolate and read.
+2. **Spring module test:** use a mock/test double with lifecycle and reset managed by the test framework, verified before enabling parallel execution.
+3. **Persistence test:** use a real repository with transaction/row isolation.
 
-`@DirtiesContext` có thể được dùng trong trường hợp thật sự cần tái tạo context vì state cấu hình đặc biệt, nhưng khá tốn chi phí. Nó **không tự xóa database, broker, static variables, cache ngoài hay file**. Đừng dùng nó như cách mặc định để che fixture leak.
+`@DirtiesContext` can be used when a context genuinely must be rebuilt due to special configuration state, but it is expensive. It **does not automatically wipe databases, brokers, static variables, external caches, or files**. Never rely on it as a default bandage for fixture leaks.
 
-## 8. Database: namespace bằng ID, hoặc isolation bằng transaction/schema
+## 8. Database: Namespace by ID, or Isolate by Transaction/Schema
 
-### 8.1. Một database chung không có nghĩa data scenario chung
+### 8.1. A Shared Database Does Not Mean Shared Scenario Data
 
-Giả sử các test dùng một PostgreSQL instance từ Testcontainers. Về **infrastructure**, container có thể dùng chung; về **data**, mỗi scenario cần quyền sở hữu các row riêng.
+Suppose tests share one PostgreSQL instance from Testcontainers. At the **infrastructure** level, the container is shared; at the **data** level, each scenario owns its own rows.
 
-Ví dụ migration minh họa:
+Illustrative migration:
 
 ```sql
 CREATE TABLE customer_orders (
@@ -549,7 +549,7 @@ CREATE TABLE customer_orders (
 );
 ```
 
-Một case kiểm lưu/đọc có thể dùng một orderId mới, ghi row của chính nó rồi xóa đúng ID:
+A save/read test can allocate a fresh `orderId`, write its own row, and delete that exact ID:
 
 ```java
 package com.example.shop.orders;
@@ -596,40 +596,40 @@ class OrderDatabaseIsolationIT {
 }
 ```
 
-**Điều kiện của ví dụ:** Project phải có `DataSource`, Spring JDBC, migration và database driver hỗ trợ kiểu `UUID` và timestamp. Test trên minh họa ownership/cleanup, **không chứng minh repository/query production đúng** vì SQL đọc nằm trong test. Khi kiểm repository, phải gọi đúng method production và chuẩn bị dữ liệu đối chứng phù hợp.
+**Preconditions for this example:** the project needs a `DataSource`, Spring JDBC, the migration, and a database driver supporting `UUID` and timestamps. This test illustrates ownership/cleanup, **not that production repositories/queries work**, because the SQL sits in the test. When testing a repository, call the production method with proper contrast data.
 
-`try/finally` giảm rủi ro để lại row, nhưng không bảo đảm cleanup luôn thành công khi connection/transaction đã thất bại hoặc tiến trình bị dừng đột ngột. CI vẫn cần môi trường DB test có khả năng khởi tạo lại nếu bị bỏ dở.
+`try/finally` reduces the chance of leftover rows, yet does not guarantee cleanup succeeds if the connection/transaction failed or the process terminated abruptly. CI still needs a test DB environment capable of clean reinitialization after aborted runs.
 
-### 8.2. Chọn một chiến lược cô lập phù hợp
+### 8.2. Picking the Right Isolation Strategy
 
-| Chiến lược | Cách làm | Giới hạn cần biết |
+| Strategy | How it works | Limits to know |
 | --- | --- | --- |
-| ID riêng theo scenario | `UUID.randomUUID()` hoặc ID deterministic có namespace | Vẫn cần cleanup; assertion phải lọc theo ID |
-| Rollback test transaction | `@Transactional` ở test Spring, khi thao tác cùng transaction | Side effect của `REQUIRES_NEW`, async listener hoặc external service có thể không rollback |
-| `@Sql` trước/sau test | Setup/cleanup đúng hàng/đối tượng | SQL script tĩnh có thể dùng chung ID gây collision nếu chạy song song |
-| Schema riêng | Mỗi test class/scenario có schema | Phải áp dụng migration, cấu hình schema/search path |
-| Container/database riêng | Tài nguyên database thực sự tách biệt | Chi phí khởi động; không tách broker/cache ngoài |
-| Snapshot/restore DB | Khởi tạo lại trạng thái giữa tests | Đắt và có thể race nếu các tests dùng chung DB |
+| Per-scenario ID | `UUID.randomUUID()` or namespaced deterministic ID | Still needs cleanup; assertions must filter by ID |
+| Test transaction rollback | `@Transactional` on Spring test when operations share the transaction | `REQUIRES_NEW`, async listeners, or external services may not roll back |
+| `@Sql` before/after test | Sets up/cleans up exact rows/objects | Static SQL scripts reuse IDs and can collide under parallel execution |
+| Dedicated schema | Each test class/scenario gets its own schema | Must run migrations and configure schema/search path |
+| Dedicated container/database | Truly separated database resources | Startup cost; does not isolate external brokers/caches |
+| DB snapshot/restore | Resets state between tests | Expensive and can race if tests share the DB |
 
-Nếu test cần xác nhận **commit thật**, một test `@Transactional` mặc định rollback cuối method có thể che điều kiện bạn muốn kiểm. Khi đó dùng test có commit/đọc qua transaction mới và cleanup rõ ràng. Ngược lại, nếu kiểm repository logic trong một transaction, rollback test thường tiện và đủ.
+When a test must verify a **real commit**, a `@Transactional` test rolling back at the end of the method can mask what you want to check. Use a committing test or read in a new transaction paired with explicit cleanup. Conversely, when testing repository logic within one transaction, rollback tests are often convenient and sufficient.
 
-### 8.3. `@Transactional` không phải cơ chế cách ly toàn bộ hệ thống
+### 8.3. `@Transactional` Does Not Isolate the Entire System
 
-Trong Spring Test, giao dịch được quản lý cho test method có `@Transactional` thường rollback khi test kết thúc (trừ khi cấu hình commit). Nhưng:
+In Spring Test, transactions managed for `@Transactional` test methods normally roll back at test end (unless configured to commit). However:
 
-- Code gọi `REQUIRES_NEW` có thể commit độc lập.
-- Async listener chạy thread khác không nhất thiết tham gia test-managed transaction.
-- HTTP/broker/Redis/file không thuộc database transaction đó.
-- Test truy vấn DB bằng thread/connection khác có thể không thấy dữ liệu chưa commit.
-- Một test muốn kiểm trạng thái **sau commit** cần chiến lược khác với test rollback.
+- Code using `REQUIRES_NEW` can commit independently.
+- Async listeners run on another thread and do not join the test-managed transaction.
+- HTTP/brokers/Redis/files sit outside that database transaction.
+- Code querying the DB on another thread/connection cannot see uncommitted rows.
+- Tests checking **post-commit** state need a different strategy from rollback tests.
 
-Không nên thêm `@Transactional` vào mọi integration test rồi mặc định rằng mọi state đã được cô lập.
+Never slap `@Transactional` onto every integration test assuming all state is now isolated.
 
-### 8.4. `@Sql` và tập dữ liệu theo scenario
+### 8.4. `@Sql` and Per-Scenario Datasets
 
-`@Sql` hữu ích khi cần state DB ổn định như “một đơn đã đặt và một đơn đã hủy”. Tuy nhiên, hai SQL scripts cố định chạy trong hai tests song song có thể xung đột primary key.
+`@Sql` is handy when you need stable DB state such as "one placed order and one cancelled order". However, two static SQL scripts running in two parallel tests can collide on primary keys.
 
-Nếu dùng `@Sql` trong một test class:
+When using `@Sql` on a test class:
 
 ```java
 @Sql(
@@ -642,26 +642,26 @@ Nếu dùng `@Sql` trong một test class:
 )
 ```
 
-Đây là đoạn annotation minh họa cần import `org.springframework.test.context.jdbc.Sql` và đặt lên class/method test thực. Script cleanup nên xóa **đúng IDs do script setup tạo**, không `DELETE FROM customer_orders` toàn bảng. Với tests parallel và script dùng cùng ID, cần schema/transaction riêng hoặc thay bằng setup động cấp ID per scenario.
+This illustrative annotation snippet requires importing `org.springframework.test.context.jdbc.Sql` and placing it on a real test class/method. The cleanup script must delete **only the IDs inserted by setup**, never full-table `DELETE FROM customer_orders`. With parallel tests and scripts sharing IDs, use dedicated schemas/transactions or switch to dynamic per-scenario ID setup.
 
-### 8.5. Testcontainers chỉ cung cấp hạ tầng
+### 8.5. Testcontainers Only Provides Infrastructure
 
-Testcontainers giúp chạy DB/broker với image/version cụ thể trong môi trường test, nhưng **không tự dọn mọi row, topic, queue hoặc cache giữa các scenarios**. Dù container được chia sẻ theo class/suite, phải quản lý fixtures theo ID, schema/namespace hoặc rollback phù hợp.
+Testcontainers launches a DB/broker with a specific image/version in test environments, yet **never automatically cleans rows, topics, queues, or caches across scenarios**. Even when containers are shared per class or suite, manage fixtures via IDs, schemas/namespaces, or rollbacks.
 
-Khi cần DB engine behavior giống production (constraint, locking, isolation, SQL dialect), nên dùng engine/version tương thích thay vì suy rằng in-memory DB luôn tương đương.
+When production DB engine behavior matters (constraints, locking, isolation, SQL dialects), run a compatible engine/version instead of assuming an in-memory DB behaves identically.
 
-## 9. Hai scenario với DB dùng chung: cách tránh đọc nhầm
+## 9. Two Scenarios Sharing a DB: How to Avoid Misreading Results
 
-Giả sử test A lưu order `A` ở trạng thái `PLACED`, test B lưu order `B` ở trạng thái `CANCELLED`. Một assertion kiểu:
+Suppose Test A persists order `A` in `PLACED` and Test B persists order `B` in `CANCELLED`. An assertion like:
 
 ```java
-// Có thể sai trong test suite dùng DB chung:
+// Likely wrong in a shared-DB test suite:
 assertEquals(1, jdbc.queryForObject(
     "SELECT COUNT(*) FROM customer_orders",
     Integer.class));
 ```
 
-Giá trị tổng có thể thay đổi do test khác. Câu hỏi đúng là:
+The total row count changes whenever another test runs. The right question is:
 
 ```java
 Integer ownRows = jdbc.queryForObject(
@@ -671,115 +671,115 @@ Integer ownRows = jdbc.queryForObject(
 assertEquals(1, ownRows);
 ```
 
-**Lưu ý:** Đây là assertion kiểm state thuộc scenario, không phải test repository production. Đối với chức năng “trả mọi đơn `PLACED`”, cần dùng repository thật và bộ dữ liệu đủ đối chứng. Không nên chỉ đổi query thành `WHERE id = ?` nếu mục tiêu test là kiểm một truy vấn *toàn cục*.
+**Note:** this asserts scenario-owned state, not a production repository test. For a feature like "return all `PLACED` orders", invoke the real repository with sufficient contrast data. Never rewrite a test query to `WHERE id = ?` if the feature under test is a *global* query.
 
-### 9.1. Isolation không được làm test mất khả năng bắt lỗi
+### 9.1. Isolation Must Not Strip Tests of Bug-Catching Power
 
-Đôi khi test cần **hai record khác nhau trong cùng một scenario** để phát hiện query thiếu filter:
+Sometimes a test needs **two distinct records inside the same scenario** to catch a missing filter:
 
 ```text
 Scenario FIND-PLACED:
   Row A: status=PLACED
   Row B: status=CANCELLED
   When: OrderQuery.findPlacedOrders()
-  Then: chỉ A, không có B
+  Then: only A, not B
 ```
 
-Hai row này nên **cùng thuộc ownership của scenario**, với IDs riêng và cleanup cùng nhau. Cô lập không có nghĩa chỉ tạo một row: dữ liệu phải **tối thiểu nhưng đủ phân biệt behavior đúng/sai**.
+Both rows should **belong to the same scenario**, carrying unique IDs and cleaned up together. Isolation does not mean creating only one row: data must be **minimal yet sufficient to distinguish right behavior from wrong**.
 
-### 9.2. Phân biệt ID của scenario với ID nghiệp vụ
+### 9.2. Distinguish Scenario IDs from Business IDs
 
-Không nên thêm field `testScenarioId` vào bảng production chỉ để dễ cleanup nếu domain không cần field này. Thay vào đó:
+Avoid adding a `testScenarioId` column to production tables purely to ease test cleanup when the domain has no need for it. Instead:
 
-- Tạo business IDs riêng cho dữ liệu của test.
-- Dùng schema/database test riêng nếu cần nhiều row và joins phức tạp.
-- Dùng temporary test tables hoặc test harness metadata nếu kiến trúc test cho phép.
-- Với tenant security, không dùng “tenant giả” để lách policy truy cập thực.
+- Generate unique business IDs for each test's records.
+- Use dedicated test schemas/databases when complex multi-row joins are involved.
+- Use temporary test tables or test-harness metadata if your test architecture supports it.
+- For tenant security, never invent "fake tenants" to bypass real access policies.
 
-## 10. Event: dữ liệu cô lập cả ở producer, broker và consumer
+## 10. Events: Isolating Data Across Producer, Broker, and Consumer
 
-Một event có thể đi qua nhiều bước:
+An event can traverse several stages:
 
 ```mermaid
 flowchart TD
-    S["Scenario A: orderId=A, eventId=EA"] --> P["orders publish OrderPlaced"]
-    P --> R["Publication registry/outbox nếu cấu hình"]
-    R --> B["Broker hoặc event infrastructure"]
+    S["Scenario A: orderId=A, eventId=EA"] --> P["orders publishes OrderPlaced"]
+    P --> R["Publication registry/outbox if configured"]
+    R --> B["Broker or event infrastructure"]
     B --> C["billing consumer"]
-    C --> DB["Receipt/side effect với EA"]
-    DB --> AS["Assertion chỉ nhìn thấy EA/A"]
-    AS --> CL["Cleanup đúng EA/A sau completion"]
+    C --> DB["Receipt/side effect for EA"]
+    DB --> AS["Assertion sees only EA/A"]
+    AS --> CL["Clean up exact EA/A after completion"]
 ```
 
-Với `@ApplicationModuleTest` của producer, thường chỉ cần kiểm `PublishedEvents` có event gắn `orderId` của scenario. Nhưng với integration test của listener, test phải kiểm **event đã được xử lý xong và side effect đúng ID**, không chỉ “đã publish”.
+In a producer `@ApplicationModuleTest`, checking `PublishedEvents` for an event carrying the scenario's `orderId` is often enough. In a listener integration test, however, assert **the event finished processing and side effects match the exact ID**, not merely "it was published".
 
-### 10.1. Event identity và correlation
+### 10.1. Event Identity and Correlation
 
-Một logical event có `eventId` ổn định:
+A logical event has a stable `eventId`:
 
-- Khi broker giao lại cùng event, **giữ eventId**, để consumer nhận diện duplicate.
-- Khi scenario B tạo logical event mới, dùng **eventId khác**.
-- Correlation ID gắn luồng nghiệp vụ giúp lọc log/đầu ra theo test.
-- Không dùng correlation ID làm khóa dedup cho mọi event thuộc cùng workflow.
+- When the broker redelivers the same event, **preserve `eventId`** so the consumer detects duplicates.
+- When Scenario B triggers a new logical event, use a **different `eventId`**.
+- Correlation IDs link a business flow and help filter logs/outputs per test.
+- Never use correlation IDs as a dedup key across all events in a workflow.
 
-Nếu event contract hiện tại chỉ có `orderId`, có thể theo dõi scenario bằng orderId như `OrderPlaced` ví dụ. Khi thêm eventId/correlation vào contract, phải review backward compatibility và cách publication registry/broker gán ID; không đồng nhất các ID này chỉ vì đều là UUID.
+If the current event contract contains only `orderId`, track scenarios by `orderId` as in the `OrderPlaced` example. When adding `eventId`/correlation to contracts, review backward compatibility and how the publication registry/broker assigns IDs; never conflate those IDs solely because both are UUIDs.
 
-### 10.2. Dọn đúng event của scenario
+### 10.2. Cleaning Up the Scenario's Own Events
 
-Ví dụ các chiến lược:
+Example strategies:
 
-| Bối cảnh | Isolation hợp lý | Điều cần tránh |
+| Context | Sound isolation | What to avoid |
 | --- | --- | --- |
-| Unit publisher | `List<Object>` local trong mỗi method | `static List<Object> PUBLISHED` |
-| `@ApplicationModuleTest` | `PublishedEvents` và input ID riêng | Suy từ event của test trước |
-| Consumer unit test | Dedup/receipt fake mới cho mỗi test | Set processed IDs singleton giữa tests |
-| Broker integration | Topic/queue/group/namespace test hoặc correlation filtering | Dùng chung consumer state rồi assert “queue rỗng toàn cục” |
-| Event DB/outbox | Event IDs/receipt rows riêng, cleanup đúng scope | Xóa toàn bộ publication state khi tests khác chạy |
+| Unit publisher | Local `List<Object>` per method | `static List<Object> PUBLISHED` |
+| `@ApplicationModuleTest` | `PublishedEvents` and unique input IDs | Inferring from an earlier test's events |
+| Consumer unit test | Fresh dedup/receipt fake per test | Singleton processed-ID set across tests |
+| Broker integration | Test topic/queue/group/namespace or correlation filtering | Shared consumer state asserting "global queue is empty" |
+| Event DB/outbox | Dedicated event IDs/receipt rows, scoped cleanup | Wiping all publication state while other tests run |
 
-### 10.3. Async listener: đợi **điều kiện hoàn thành**, không đợi thời gian cố định
+### 10.3. Async Listeners: Wait for a **Completion Condition**, Not Fixed Time
 
-Khi sử dụng `@ApplicationModuleListener` hoặc listener xử lý sau commit, test A có thể kết thúc trước khi consumer ghi DB. Nếu test B bắt đầu và xóa data A, side effect từ A có thể xuất hiện muộn trong B.
+When using `@ApplicationModuleListener` or post-commit listeners, Test A may finish before the consumer writes to the DB. If Test B starts and clears A's data, lingering side effects from A can surface inside B.
 
-Test nên:
+Tests should:
 
-1. Phát sự kiện có ID thuộc scenario.
-2. Chờ một điều kiện quan sát được gắn ID đó: receipt, row, trạng thái nghiệp vụ.
-3. Đặt timeout hữu hạn và báo lỗi rõ nếu điều kiện không xảy ra.
-4. Chỉ cleanup sau khi trạng thái cuối đã được xác định.
-5. Cân nhắc redelivery/trễ/cạnh tranh theo contract thực tế.
+1. Emit an event carrying a scenario-owned ID.
+2. Wait on an observable condition tied to that ID: receipt, row, or business state.
+3. Enforce a finite timeout and fail clearly if the condition never materializes.
+4. Clean up only after final state has settled.
+5. Account for redelivery, delays, and contention per the real contract.
 
-Thay `Thread.sleep(100)` bằng polling có giới hạn hoặc test utility như Awaitility **nếu dependency đã có**; timeout không phải cơ chế sửa listener lỗi. Nếu test cần chứng minh rollback/retry của publication registry, phải chạy hạ tầng/transaction tương ứng chứ không chỉ dùng fake event publisher.
+Replace `Thread.sleep(100)` with bounded polling or a test utility like Awaitility **if the dependency is already available**; timeouts are not fixes for broken listeners. When testing publication-registry rollbacks/retries, run the real infrastructure/transactions instead of a fake event publisher.
 
-### 10.4. Idempotency tests: cố ý chia sẻ ID *bên trong một scenario*
+### 10.4. Idempotency Tests: Intentionally Repeat an ID *Inside One Scenario*
 
-Một test duplicate delivery phải dùng cùng eventId **hai lần**, vì chính điều đó kích hoạt dedup. Đây không mâu thuẫn với isolation:
+A duplicate-delivery test must send the same `eventId` **twice**, because that triggers deduplication. This does not contradict isolation:
 
 ```text
 Scenario DUPLICATE-EVENT-001:
-  Given: receipt store chưa có EA
-  When: deliver EA, rồi deliver EA lần nữa
-  Then: business side effect xuất hiện đúng một lần
+  Given: receipt store does not yet contain EA
+  When: deliver EA, then deliver EA again
+  Then: business side effect occurs exactly once
 
 Scenario NEW-EVENT-002:
-  Given: receipt store riêng, chưa có EB
+  Given: separate receipt store without EB
   When: deliver EB
-  Then: event EB được xử lý độc lập
+  Then: event EB is processed independently
 ```
 
-Sai lầm là dùng cùng receipt store đã có EA từ **scenario trước**, khiến test mới tưởng một event vừa tạo là duplicate.
+The mistake is reusing a receipt store that already contains `EA` from an **earlier scenario**, making the new test mistake a fresh event for a duplicate.
 
-## 11. JUnit lifecycle và parallel tests: giới hạn của từng cơ chế
+## 11. JUnit Lifecycle and Parallel Tests: Limits of Each Mechanism
 
-JUnit Jupiter mặc định tạo **một test class instance mỗi test method** (`PER_METHOD`). Điều này hỗ trợ isolation của instance fields nhưng không tự cô lập:
+JUnit Jupiter creates **one test class instance per test method** (`PER_METHOD`) by default. This isolates instance fields, yet does not automatically isolate:
 
-- Static fields.
-- Spring singletons/context cache.
-- Database schema, broker, Redis, file, system properties.
-- External process hoặc một backend dùng chung.
+- `static` fields.
+- Spring singletons / cached contexts.
+- Database schemas, brokers, Redis, files, system properties.
+- External processes or a shared backend.
 
-### 11.1. Khi nào `@BeforeEach` là đủ?
+### 11.1. When Is `@BeforeEach` Enough?
 
-Ví dụ:
+Example:
 
 ```java
 package com.example.shop.orders;
@@ -804,25 +804,25 @@ class FreshScenarioPerMethodTest {
 }
 ```
 
-Với mặc định `PER_METHOD`, field này thuộc instance của method. Tuy vậy, nhiều tests có thể cùng DB/queue nên vẫn cần isolation ở các tài nguyên đó. Nếu chỉ một method dùng scenario, tạo biến local ngay trong test thường rõ ràng hơn.
+Under default `PER_METHOD`, this field belongs to the method's instance. Still, multiple tests can share a DB/queue, so isolation at those external resources remains necessary. If only one method uses a scenario, declaring a local variable directly inside the test is often clearer.
 
-### 11.2. `PER_CLASS` và parallel execution
+### 11.2. `PER_CLASS` and Parallel Execution
 
-`@TestInstance(TestInstance.Lifecycle.PER_CLASS)` chia sẻ test instance giữa nhiều methods. Nếu có mutable fields, cần đặc biệt chú ý việc reset và concurrency. Ngay cả khi test methods mặc định không chạy song song trong một số lifecycle/configurations, **không nên dựa vào thứ tự** để chia sẻ Given giữa tests.
+`@TestInstance(TestInstance.Lifecycle.PER_CLASS)` shares the test instance across multiple methods. If mutable fields exist, pay close attention to resets and concurrency. Even when test methods do not run in parallel under a given configuration, **never rely on execution order** to share `Given` state across tests.
 
-`@Execution(SAME_THREAD)` hoặc `@ResourceLock` có thể giúp kiểm soát concurrency trong một JUnit engine, nhưng không tạo isolation với **process CI khác**, container bên ngoài hoặc application listener chạy trên thread riêng. Đây là công cụ giảm xung đột khi resource bất khả tránh phải chia sẻ, không phải thay thế cleanup và namespace.
+`@Execution(SAME_THREAD)` or `@ResourceLock` can coordinate concurrency inside one JUnit engine, yet provides zero isolation against **other CI processes**, external containers, or application listeners running on separate threads. These tools reduce contention when a resource must unavoidably be shared; they do not replace cleanup and namespacing.
 
-### 11.3. Chạy tuần tự không chữa dữ liệu bị rò
+### 11.3. Sequential Execution Does Not Cure Leaked Data
 
-Giảm parallelism là cách chẩn đoán: nếu lỗi biến mất khi chạy tuần tự, nhiều khả năng có tranh chấp. Nhưng một DB row bỏ lại từ test trước vẫn có thể làm test sau FAIL dù không có hai threads chạy cùng lúc.
+Reducing parallelism is a diagnostic tool: if a failure vanishes sequentially, contention is likely. Still, a DB row left behind by an earlier test will break a later test even with zero concurrent threads.
 
-**Tiêu chí mạnh hơn:** từng scenario có Given tự chuẩn bị và assert theo ownership, có thể chạy lặp lại với thứ tự thay đổi mà không cần một test trước đó thiết lập nền.
+**Stronger criterion:** every scenario prepares its own `Given`, asserts by ownership, and can run repeatedly in any order without an earlier test setting the stage.
 
-## 12. File, cache và HTTP fixtures cũng cần identity riêng
+## 12. File, Cache, and HTTP Fixtures Need Their Own Identities Too
 
-### 12.1. `@TempDir` cho file
+### 12.1. `@TempDir` for Files
 
-Không viết tất cả test vào `/tmp/order-result.json` vì có thể ghi đè/xóa nhầm. Dùng `@TempDir`:
+Never write every test to `/tmp/order-result.json`, where tests overwrite or delete each other's files. Use `@TempDir`:
 
 ```java
 package com.example.shop.orders;
@@ -851,46 +851,46 @@ class OrderExportTest {
 }
 ```
 
-Test này cô lập đường dẫn file, không dùng tên file toàn cục. Nếu kiểm một service ghi file thật, phải inject output directory hoặc cấu hình test hợp lệ thay vì chỉ assert nội dung do chính test tự ghi.
+This test isolates the file path instead of using a global filename. When testing a real file-writing service, inject the output directory or valid test configuration instead of only asserting content written by the test itself.
 
-### 12.2. Redis/cache
+### 12.2. Redis/Caches
 
-Nếu module dùng cache, key nên có phạm vi nghiệp vụ đúng. Trong test:
+If a module uses a cache, keys should carry proper business scope. In tests:
 
-- Dùng prefix/namespace test riêng nếu hạ tầng cho phép.
-- Chỉ xóa keys do scenario tạo.
-- Không gọi `FLUSHALL` trên Redis dùng chung.
-- Khi kiểm cache invalidation, hãy gọi method production và đo kết quả qua API/cache đúng scope.
+- Use test-specific prefixes/namespaces where supported by infrastructure.
+- Delete only keys created by the scenario.
+- Never call `FLUSHALL` on a shared Redis instance.
+- When testing cache invalidation, call the production method and inspect outcomes through properly scoped APIs/caches.
 
-### 12.3. Mock HTTP server
+### 12.3. Mock HTTP Servers
 
-Một HTTP stub server có thể giữ trạng thái request counts hoặc mapping từ test trước. Các tests cần server/stub lifecycle rõ, request matching bằng ID của scenario, và reset khi không có tests khác đang dùng. Không reset server global trong lúc test khác đang chờ response.
+An HTTP stub server can retain request counts or stub mappings from earlier tests. Tests need explicit server/stub lifecycles, request matching keyed by scenario ID, and resets only when no other test is active. Never reset a global server while another test is awaiting a response.
 
-### 12.4. Clock và system properties
+### 12.4. Clocks and System Properties
 
-`Instant` hằng và `Clock.fixed(...)` là những fixture bất biến có thể dùng chung. Nhưng `TimeZone.setDefault(...)` hoặc `System.setProperty(...)` làm thay đổi global JVM state: một test có thể thay điều kiện của test khác. Ưu tiên inject Clock/config vào component thay vì sửa global settings; nếu buộc phải thay, phải quản lý restore và điều kiện không chạy đồng thời.
+Constant `Instant`s and `Clock.fixed(...)` are immutable fixtures safe to share. However, `TimeZone.setDefault(...)` or `System.setProperty(...)` mutates global JVM state: one test changes conditions for others. Prefer injecting `Clock`/configuration into components instead of mutating globals; if forced to mutate globals, restore them cleanly and disable concurrent execution.
 
-## 13. Thiết kế dữ liệu theo **mục tiêu test**, không đơn thuần theo tài nguyên
+## 13. Design Data Around the **Test Goal**, Not Merely the Resource
 
-Isolation không nên làm test quá nông:
+Isolation must not make tests shallow:
 
-| Scenario | Given cần tạo | Điều cần quan sát | Isolation phù hợp |
+| Scenario | Given to create | What to observe | Appropriate isolation |
 | --- | --- | --- | --- |
-| Invalid quantity | Một command sai + local fakes | Không gọi StockQuery, không save/event | Unit method scope |
-| Đặt hàng thành công | Một command hợp lệ + StockQuery true | Order/event đúng ID | Local fakes hoặc module test stateless |
-| Hết hàng | Command hợp lệ + StockQuery false | Không save/event | Local fakes hoặc module test |
-| Lọc trạng thái DB | Một `PLACED` và một `CANCELLED` | Query production không trả CANCELLED | Hai rows cùng scenario, IDs riêng |
-| Cấp phát ID entity | Một command + repository thật | ID được lưu/đọc lại | Transaction/DB namespace |
-| Event consumer duplicate | Cùng eventId giao hai lần | Một side effect | Receipt state riêng scenario |
-| Event listener async | Một event/correlation riêng | Side effect hoàn tất đúng ID | Broker/DB scope + điều kiện chờ |
-| Transaction concurrency | Hai operations tranh chấp state | Không vi phạm invariant | Two transactions, isolation/lock thật |
-| Architectural verification | Không cần business data | Dependency/module rules PASS | JUnit structural test độc lập |
+| Invalid quantity | One invalid command + local fakes | No `StockQuery` call, no save/event | Unit method scope |
+| Successful order placement | One valid command + `StockQuery` true | Order/event with matching ID | Local fakes or stateless module test |
+| Out of stock | Valid command + `StockQuery` false | No save/event | Local fakes or module test |
+| DB status filter | One `PLACED` and one `CANCELLED` | Production query excludes `CANCELLED` | Two rows in same scenario, distinct IDs |
+| Entity ID assignment | One command + real repository | ID saved and queried back | Transaction/DB namespace |
+| Duplicate event consumer | Same `eventId` delivered twice | One side effect | Scenario-isolated receipt state |
+| Async event listener | Unique event/correlation ID | Side effect finishes for exact ID | Broker/DB scope + wait condition |
+| Transaction concurrency | Two operations contending for state | No invariant violation | Two transactions, real isolation/locks |
+| Architectural verification | Zero business data needed | Dependency/module rules PASS | Independent JUnit structural test |
 
-Một test “lọc đơn `PLACED`” cần **hai records đối chứng trong chính scenario**. Nếu tạo DB sạch rồi chỉ insert `PLACED`, một implementation sai bỏ filter vẫn có thể PASS. Cô lập dữ liệu không được đánh đổi khả năng phát hiện lỗi.
+A "filter `PLACED` orders" test needs **two contrast records within the same scenario**. If you start with a clean DB and insert only `PLACED`, a broken implementation missing the filter still PASSES. Data isolation must never come at the expense of bug detection.
 
-## 14. Structural verification là một gate độc lập với business data
+## 14. Structural Verification Is a Gate Independent of Business Data
 
-Trong Spring Modulith, kiểm chứng ranh giới:
+In Spring Modulith, verifying boundaries:
 
 ```java
 package com.example.shop;
@@ -907,34 +907,34 @@ class ModuleArchitectureTest {
 }
 ```
 
-Test này không cần một `Order` hay database fixture. Nó phân tích dependency tĩnh, chẳng hạn `orders` có truy cập `inventory.internal.StockJpaRepository` hay vi phạm `allowedDependencies` không.
+This test needs not a single `Order` or database fixture. It analyzes static dependencies, such as whether `orders` touches `inventory.internal.StockJpaRepository` or violates `allowedDependencies`.
 
-**Hai tầng khác nhau:**
+**Two distinct layers:**
 
-- `ApplicationModules.verify()` bảo vệ **ranh giới kiến trúc tĩnh**.
-- Unit/module/event/database tests bảo vệ **hành vi và state**, bao gồm isolation giữa scenarios.
+- `ApplicationModules.verify()` protects **static architectural boundaries**.
+- Unit/module/event/database tests protect **behavior and state**, including isolation across scenarios.
 
-Nếu test về event/database PASS nhưng structural test bị bỏ qua, không thể khẳng định ranh giới module đúng. Nếu structural test PASS nhưng hai scenarios dùng cùng DB rows rồi chồng chéo nhau, đó vẫn là lỗi test data.
+If event/database tests PASS while the structural test is skipped, you cannot claim module boundaries are valid. If the structural test PASSES while two scenarios share DB rows and trample each other, that is still a test-data bug.
 
-### 14.1. Không vượt module boundary để tạo fixture
+### 14.1. Never Cross Module Boundaries to Build Fixtures
 
-Module `orders` không nên import `inventory.internal.StockJpaRepository` chỉ để seed dữ liệu cho unit/module test. Dùng `StockQuery` fake thông qua API công bố. Khi cần integration thật với inventory, phải thiết lập state qua public contract hoặc một test infrastructure thuộc trách nhiệm module `inventory` và có isolation rõ ràng.
+The `orders` module should not import `inventory.internal.StockJpaRepository` merely to seed data for unit/module tests. Use a fake `StockQuery` via the published API. When real integration with `inventory` is required, set up state via public contracts or test infrastructure owned by `inventory` with explicit isolation.
 
-Không công bố toàn bộ package `inventory.internal` bằng `@NamedInterface` hoặc nới `@ApplicationModule(allowedDependencies = ...)` chỉ để test tiện setup.
+Never expose all of `inventory.internal` via `@NamedInterface` or loosen `@ApplicationModule(allowedDependencies = ...)` solely for convenient test setup.
 
-### 14.2. Negative architectural probe
+### 14.2. Negative Architectural Probe
 
-Trên nhánh thử, thêm import trái phép từ production code `orders` tới một kiểu `public` thuộc `inventory.internal`. Nếu package detection/policy đúng, Java có thể compile nhưng `ApplicationModules.verify()` phải FAIL và CI required check phải FAIL.
+On a test branch, add an illegal import from `orders` production code to a `public` type in `inventory.internal`. Under default package detection/policy, Java may compile while `ApplicationModules.verify()` must FAIL and the CI required check must FAIL.
 
-Khôi phục code qua `inventory.StockQuery`, chạy lại structural và behavioral suites. Không merge dependency sai. Phép thử này chứng minh architectural gate, **khác với** test cô lập data giữa scenarios.
+Restore the code to use `inventory.StockQuery` and re-run structural and behavioral suites. Never merge illegal dependencies. This probe validates the architectural gate, which is **distinct from** cross-scenario data isolation tests.
 
-## 15. CI: kiểm isolation trong điều kiện thực tế
+## 15. CI: Testing Isolation Under Real Conditions
 
-Một pipeline cần cho phép phát hiện lỗi isolation thay vì né bằng skip test hoặc làm mọi thứ chạy tuần tự vĩnh viễn mà không điều tra nguyên nhân.
+A pipeline must surface isolation bugs rather than hiding them by skipping tests or permanently serializing everything without investigating root causes.
 
 ```mermaid
 flowchart TD
-    PR["Commit / Pull request"] --> C["Compile main và test"]
+    PR["Commit / Pull request"] --> C["Compile main and tests"]
     C --> A["ApplicationModules.verify(): structural"]
     A -->|"FAIL"| F["CI FAIL"]
     A --> U["Unit: local scenario fixtures"]
@@ -948,145 +948,145 @@ flowchart TD
     D -->|"FAIL"| F
 ```
 
-### 15.1. Maven và Gradle commands
+### 15.1. Maven and Gradle Commands
 
-Với Maven Wrapper và JUnit Jupiter/Surefire được cấu hình:
+With Maven Wrapper and JUnit Jupiter/Surefire configured:
 
 ```bash
-# Xác nhận structural test thực thi.
+# Confirm structural test executes.
 ./mvnw -B -Dtest=ModuleArchitectureTest test
 
-# Chạy vòng đời được cấu hình cho các tests của project.
+# Run configured lifecycle for the project's tests.
 ./mvnw -B verify
 ```
 
-Với Gradle Wrapper, task `test` có `useJUnitPlatform()`:
+With Gradle Wrapper where `test` has `useJUnitPlatform()`:
 
 ```bash
 ./gradlew test --tests 'com.example.shop.ModuleArchitectureTest'
 ./gradlew check
 ```
 
-Lệnh Maven và Gradle là **hai lựa chọn theo build tool**. `mvn verify` chỉ chạy `*IT` khi Maven Failsafe/lifecycle liên quan đã được cấu hình. `gradle check` chỉ chạy custom `integrationTest` tasks khi chúng được nối vào task graph; multi-project build phải chọn đúng subproject chứa test.
+Maven and Gradle commands are **two build-tool alternatives**. `mvn verify` runs `*IT` only when Maven Failsafe/matching lifecycle plugins are configured. `gradle check` runs custom `integrationTest` tasks only when wired into the task graph; multi-project builds must target the subproject containing the tests.
 
-### 15.2. Chạy lại để chẩn đoán, không dùng làm tiêu chuẩn duy nhất
+### 15.2. Re-Run to Diagnose, Never as the Sole Standard
 
 ```bash
-# Maven: chạy test riêng rồi full suite.
+# Maven: run one test alone, then full suite.
 ./mvnw -Dtest=OrderPlacementServiceTest test
 ./mvnw -B test
 
-# Hoặc Gradle:
+# Or Gradle:
 ./gradlew test --tests 'com.example.shop.orders.OrderPlacementServiceTest'
 ./gradlew test --rerun-tasks
 ```
 
-Nếu test riêng PASS nhưng full suite FAIL, điều tra dữ liệu tồn dư trước khi tăng timeout. Có thể chạy lặp hoặc bật parallelism trong môi trường test có kiểm soát để phát hiện race. Không bắt buộc mọi integration test chạy song song: có những bài về một resource độc quyền cần serialize và giải thích rõ ràng.
+If an isolated test PASSES yet the full suite FAILS, investigate leftover state before increasing timeouts. Repeated runs or enabling parallelism in a controlled test environment help expose races. Not every integration test has to run in parallel: tests targeting an exclusive resource can be serialized and clearly documented.
 
-### 15.3. Báo cáo CI phải cho thấy những gì?
+### 15.3. What Must CI Reports Show?
 
-- `ModuleArchitectureTest` thực sự chạy, không skipped.
-- Các unit tests tạo state riêng, không phụ thuộc thứ tự thực thi.
-- `@ApplicationModuleTest` có event assertions theo scenario ID.
-- DB/integration tests có logs, migration/schema đúng và cleanup/rollback strategy.
-- Failure trả exit code khác 0, required check chặn merge.
-- Không dùng `-DskipTests`, Gradle `-x test`, `ignoreFailures`, `continue-on-error: true` hoặc shell nuốt lỗi.
+- `ModuleArchitectureTest` actually executed, not skipped.
+- Unit tests build isolated state with zero execution-order dependence.
+- `@ApplicationModuleTest` asserts events keyed by scenario ID.
+- DB/integration tests provide logs, valid migrations/schema, and cleanup/rollback strategies.
+- Failures exit non-zero, and required checks block merges.
+- No `-DskipTests`, Gradle `-x test`, `ignoreFailures`, `continue-on-error: true`, or shell commands swallowing errors.
 
-Test reports trên Maven thường ở `target/surefire-reports`; nếu có Failsafe, xem thêm `target/failsafe-reports`. Với Gradle, xem `build/test-results/<task>` và `build/reports/tests/<task>`. Đường dẫn cụ thể tùy multi-project/custom task.
+Maven test reports usually live under `target/surefire-reports`; if Failsafe is configured, also check `target/failsafe-reports`. On Gradle, inspect `build/test-results/<task>` and `build/reports/tests/<task>`. Exact paths depend on multi-project/custom task setups.
 
-## 16. Khi test vẫn flaky: ma trận chẩn đoán
+## 16. When Tests Remain Flaky: Diagnostic Matrix
 
-| Triệu chứng | Nguồn chia sẻ có thể gây lỗi | Cách khoanh vùng |
+| Symptom | Possible shared source of failure | How to isolate |
 | --- | --- | --- |
-| Test B chỉ FAIL sau test A | Static fixture, fake singleton, DB row cũ | So test riêng/cả suite; tìm state ngoài B |
-| Test module nhận event thừa | Recorder chung, listener bất đồng bộ, publication chưa xử lý | Dùng event/order ID riêng, xem lifecycle |
-| Hai tests DB cùng báo duplicate key | Fixed ID dùng chung, cleanup không đúng | Unique per-scenario IDs/schema, kiểm test ownership |
-| Test xóa dữ liệu của test khác | `TRUNCATE`/`DELETE` toàn bảng trên DB chung | Cleanup theo ID, isolation mạnh hơn |
-| Test chỉ FAIL khi chạy parallel | Hai flows sửa cùng resource | Kiểm transaction/consumer/resource namespace |
-| Test PASS khi `@DirtiesContext` nhưng FAIL lại sau này | State bean không được cô lập hoặc external state còn | Xem DB/broker/static/cache thay vì dựa hoàn toàn vào context refresh |
-| Listener từ test trước ghi muộn | Async completion không được chờ | Đợi trạng thái/receipt theo event ID trước cleanup |
-| Redis/HTTP test lẫn response | Key/stub mapping dùng chung | Namespace và reset đúng scope |
-| Test khác timezone khi CI | Global JVM timezone/state | Inject `Clock`/ZoneId/Locale rõ ràng |
-| Test luôn xanh dù repository bỏ filter | Thiếu dữ liệu đối chứng | Tạo cả row cần có và row cần loại |
-| CI build xanh nhưng integration test không chạy | Task/engine/filter bỏ sót | Đọc test report, sửa quality gate |
+| Test B FAILS only after Test A | Static fixture, fake singleton, leftover DB row | Compare isolated vs. full-suite runs; locate state outside B |
+| Module test receives an extra event | Shared recorder, async listener, unprocessed publication | Use unique event/order IDs; inspect lifecycles |
+| Two DB tests both fail with duplicate key | Shared fixed ID, broken cleanup | Unique per-scenario IDs/schemas; verify test ownership |
+| Test deletes another test's data | Whole-table `TRUNCATE`/`DELETE` on shared DB | Delete by ID or use stronger isolation |
+| Test FAILS only under parallel execution | Two flows mutating the same resource | Check transaction/consumer/resource namespaces |
+| Test PASSES with `@DirtiesContext` then FAILS again later | Unisolated bean state or lingering external state | Inspect DB/brokers/statics/caches instead of relying solely on context refresh |
+| Listener from earlier test writes late | Async completion not awaited | Wait on state/receipt keyed by event ID before cleanup |
+| Redis/HTTP tests mix up responses | Shared keys or stub mappings | Namespace and reset within proper scope |
+| Timezone differs on CI | Global JVM timezone/state | Inject explicit `Clock`/ZoneId/Locale |
+| Test stays green even when repository drops filter | Missing contrast data | Include both expected and excluded rows |
+| CI build is green while integration tests never ran | Missing task/engine/filter | Read test reports; fix quality gates |
 
-**Trình tự chẩn đoán:** xác nhận đúng test đã chạy → xác định Given và tài nguyên test sở hữu → tìm state sống lâu hơn method → kiểm các hành động bất đồng bộ/transaction → sửa isolation → chạy lại các test liên quan và full suite.
+**Diagnostic sequence:** confirm the intended test ran → identify `Given` and resources owned by the test → search for state outliving the method → check async actions/transactions → fix isolation → re-run affected tests and full suite.
 
-## 17. Bài thực hành: cô lập ba scenario dùng chung hạ tầng
+## 17. Hands-On Exercise: Isolating Three Scenarios Sharing Infrastructure
 
-**Bối cảnh:** `ShopApplication` có module `orders` và `inventory`. Hai scenarios đặt hàng dùng cùng Spring Test context; một DB integration test dùng cùng DB container với các test khác. Tên trường/entity có thể điều chỉnh theo project thật.
+**Context:** `ShopApplication` with `orders` and `inventory`. Two order-placement scenarios share a Spring Test context; one DB integration test shares a DB container with other tests. Adjust field/entity names for your real project.
 
-### Phần A — Vẽ ownership của từng scenario
+### Part A — Map Ownership for Each Scenario
 
-1. Liệt kê tất cả inputs và mutable resources: command, repository, event recorder, DB row, broker, cache.
-2. Đặt tên scenario `PLACE-A`, `OUT-OF-STOCK-B`, `READ-DB-C`.
-3. Xác định ID riêng của từng scenario và nơi state có thể lưu/được xóa.
-4. Chỉ rõ hạ tầng nào được dùng chung (**Spring context/DB container**) và dữ liệu nào phải tách.
-5. Viết Given–When–Then và ownership/cleanup cho từng scenario.
+1. List all inputs and mutable resources: commands, repositories, event recorders, DB rows, brokers, caches.
+2. Name scenarios `PLACE-A`, `OUT-OF-STOCK-B`, and `READ-DB-C`.
+3. Define each scenario's unique IDs and where its state is stored/deleted.
+4. Distinguish which infrastructure is shared (**Spring context/DB container**) from which data must be separated.
+5. Write `Given–When–Then` and ownership/cleanup rules for each scenario.
 
-### Phần B — Unit tests với fixture local
+### Part B — Unit Tests with Local Fixtures
 
-1. Tạo `ScenarioData.newOrder()` trong mỗi test.
-2. Tạo `List<Order> saved`, `List<Object> published` và service mới bên trong method.
-3. Test A assert một order/event đúng `orderId`.
-4. Test B dùng StockQuery false, assert không save và không event.
-5. Hoán đổi thứ tự/lặp lại các tests; xác nhận không có mutable state dùng chung.
+1. Create `ScenarioData.newOrder()` inside each test.
+2. Create `List<Order> saved`, `List<Object> published`, and a new service inside each method.
+3. Test A asserts one order/event matching its `orderId`.
+4. Test B uses `StockQuery` returning false and asserts zero saves and zero events.
+5. Reorder/repeat the tests to confirm zero shared mutable state.
 
-### Phần C — Module tests với Spring context cache
+### Part C — Module Tests with Spring Context Caching
 
-1. Tạo `OrderModuleScenarioConfig` với `StockQuery`/`OrderStore` stateless và `Clock.fixed`.
-2. Mỗi `@ApplicationModuleTest` tạo command có ID riêng, gọi service thật.
-3. Dùng `PublishedEvents` kiểm event đúng ID của từng test.
-4. Đảm bảo test hết hàng không nhận sự kiện từ test thành công.
-5. Nếu dùng mock/fake có state, ghi rõ lifecycle/reset và thử tương tác khi Spring context được cache.
+1. Create `OrderModuleScenarioConfig` with stateless `StockQuery`/`OrderStore` and `Clock.fixed`.
+2. Each `@ApplicationModuleTest` builds a command with a unique ID and invokes the real service.
+3. Use `PublishedEvents` to verify each test's own event ID.
+4. Confirm the out-of-stock test sees no events from the successful test.
+5. If stateful mocks/fakes are used, document lifecycle/resets and test behavior when the Spring context is cached.
 
-### Phần D — Database và event integration
+### Part D — Database and Event Integration
 
-1. Tạo schema/migration có primary key rõ.
-2. Test C insert row với UUID mới, query đúng ID và cleanup đúng row.
-3. Tạo một test khác cùng DB container nhưng ID khác; xác nhận không ảnh hưởng test C.
-4. Với listener, phát event có ID/correlation riêng và chờ side effect hoàn tất theo ID trước cleanup.
-5. Nếu cần kiểm duplicate delivery, gửi cùng **logical event ID hai lần trong một scenario riêng**, không tái sử dụng dedup state từ scenario khác.
-6. Nếu test rollback không quan sát được commit, chọn transaction/isolation phù hợp mục tiêu.
+1. Create a schema/migration with an explicit primary key.
+2. Test C inserts a row with a fresh UUID, queries by that ID, and cleans up that exact row.
+3. Create another test using the same DB container with a different ID; confirm neither interferes with Test C.
+4. For listeners, publish an event with its own ID/correlation and wait for the side effect matching that ID to settle before cleanup.
+5. When testing duplicate delivery, send the **same logical event ID twice inside its own scenario**, never reusing dedup state from another scenario.
+6. When rollback tests cannot observe commits, pick transaction/isolation settings matching the test objective.
 
-### Phần E — Kiến trúc và CI
+### Part E — Architecture and CI
 
-1. Chạy `ModuleArchitectureTest` gọi `ApplicationModules.of(ShopApplication.class).verify()`.
-2. Thử một dependency production sai vào `inventory.internal` trên nhánh thử, xác nhận architectural test FAIL và CI FAIL.
-3. Sửa qua `StockQuery`, chạy lại full unit/module/event/DB suite.
-4. Đọc báo cáo xác nhận tests không skipped và không có gate nuốt lỗi.
-5. Ghi rõ trong PR cách isolation từng loại resource và test reproduction khi gặp lỗi.
+1. Run `ModuleArchitectureTest` calling `ApplicationModules.of(ShopApplication.class).verify()`.
+2. Test an invalid production dependency into `inventory.internal` on a test branch, confirming both the architectural test and CI FAIL.
+3. Fix via `StockQuery` and re-run full unit/module/event/DB suites.
+4. Inspect reports to confirm tests were not skipped and no gate swallows failures.
+5. Document in the PR how each resource type is isolated and how to reproduce any failure.
 
-### Checklist nghiệm thu
+### Acceptance Checklist
 
-- [ ] Từng scenario có Given–When–Then tự đủ, không phụ thuộc test khác.
-- [ ] Mỗi test sở hữu ID và mutable fixtures của chính nó; expected IDs được dùng nhất quán.
-- [ ] Có phương án cleanup/rollback đúng phạm vi, không xóa dữ liệu của test song song.
-- [ ] Fresh object/Thread safety không bị nhầm với isolation của DB/broker/cache.
-- [ ] `@ApplicationModuleTest` không dùng mutable singleton test bean rò state.
-- [ ] `PublishedEvents` hoặc event consumer assertions lọc đúng scenario ID.
-- [ ] Async listener đã hoàn tất hoặc có trạng thái quan sát được trước cleanup.
-- [ ] Test DB/integration sử dụng engine/schema phù hợp, có transaction strategy rõ.
-- [ ] Dataset có đủ positive/negative rows để phát hiện sai logic, không chỉ tối giản máy móc.
-- [ ] Test `orders` không import `inventory.internal` để seed dữ liệu.
-- [ ] Structural `ApplicationModules.verify()` và behavioral tests đều được CI thực thi.
-- [ ] Kết quả không phụ thuộc thứ tự chạy trong các môi trường có cùng đầu vào.
+- [ ] Each scenario has a self-contained `Given–When–Then` independent of other tests.
+- [ ] Each test owns its IDs and mutable fixtures; expected IDs are used consistently.
+- [ ] Scoped cleanup/rollback exists without deleting parallel tests' data.
+- [ ] Fresh objects/thread safety are not mistaken for DB/broker/cache isolation.
+- [ ] `@ApplicationModuleTest` avoids mutable singleton test beans leaking state.
+- [ ] `PublishedEvents` or event consumer assertions filter by scenario ID.
+- [ ] Async listeners complete or reach observable state before cleanup runs.
+- [ ] DB/integration tests use matching engines/schemas with explicit transaction strategies.
+- [ ] Datasets include both positive and negative contrast rows to catch logic bugs, not mechanical minimalism.
+- [ ] `orders` tests never import `inventory.internal` to seed data.
+- [ ] Both structural `ApplicationModules.verify()` and behavioral tests run as CI required checks.
+- [ ] Outcomes remain order-independent across equivalent environments.
 
-## 18. Câu hỏi tự đánh giá
+## 18. Self-Check Questions
 
-1. Một test tạo `new Order` mỗi lần đã đủ đảm bảo dữ liệu không rò sang test khác chưa? Vì sao?
-2. Vì sao một `ConcurrentHashMap` dùng chung vẫn có thể gây test coupling dù thread-safe?
-3. Định danh riêng cho scenario giúp isolation trong database và event tests như thế nào?
-4. Khi nào dùng UUID hằng, khi nào cần UUID mới hoặc schema riêng?
-5. `@ApplicationModuleTest` và JUnit mặc định tạo test instance mới có đảm bảo singleton test bean được tạo lại mỗi method không?
-6. Một `@Transactional` test có rollback được side effect ở thread của `@ApplicationModuleListener` hoặc HTTP service bên ngoài không?
-7. Vì sao `@Sql` dùng static ID trong các tests chạy song song có thể gặp unique constraint?
-8. Testcontainers dùng một DB chung có làm mọi test data tự động sạch không?
-9. Khi một event đến muộn sau test A, dữ liệu của test B có thể bị ảnh hưởng như thế nào?
-10. Cách phân biệt publisher đã phát event với listener đã commit side effect trong integration test?
-11. Vì sao lọc query theo ID của scenario không thay thế test chức năng “find all placed orders” với hai row đối chứng?
-12. Tại sao `ApplicationModules.verify()` PASS không chứng minh database tests đã cô lập?
-13. Khi test B chỉ FAIL sau A, bạn cần điều tra những tài nguyên nào trước khi dùng `@DirtiesContext` hoặc tắt parallelism?
-14. Một CI `BUILD SUCCESS` nhưng thiếu `OrderModuleScenarioTest` trong report có được coi là quality gate đầy đủ không?
+1. Is creating a `new Order` in every test enough by itself to prevent data leaks across tests? Why or why not?
+2. Why can a shared `ConcurrentHashMap` still cause test coupling despite being thread-safe?
+3. How do per-scenario identifiers enable isolation in database and event tests?
+4. When are constant UUIDs appropriate, and when do you need fresh UUIDs or separate schemas?
+5. Do `@ApplicationModuleTest` and JUnit's default per-method test instance guarantee singleton test beans are recreated per method?
+6. Can a `@Transactional` test roll back side effects in an `@ApplicationModuleListener` thread or an external HTTP service?
+7. Why can `@Sql` using static IDs hit unique constraints during parallel test runs?
+8. Does running Testcontainers with a shared DB automatically keep every test's data clean?
+9. When a delayed event arrives after Test A finishes, how can it corrupt Test B's data?
+10. In integration tests, how do you distinguish "the publisher emitted an event" from "the listener committed its side effect"?
+11. Why does filtering a query by scenario ID not replace testing a "find all placed orders" feature with two contrast rows?
+12. Why does `ApplicationModules.verify()` PASSING not prove database tests are isolated?
+13. When Test B FAILS only after A, which resources should you investigate before reaching for `@DirtiesContext` or disabling parallelism?
+14. Does a CI `BUILD SUCCESS` missing `OrderModuleScenarioTest` from its report qualify as a complete quality gate?
 
-**Ghi nhớ:** Cô lập dữ liệu giữa các scenario là làm cho **mỗi test sở hữu Given, identifiers, mutable state, quan sát kết quả và cleanup của riêng nó**. Có thể dùng chung Spring context hay database infrastructure nếu state không bị lẫn; phải kiểm transaction, event timing, broker, cache và parallel execution theo đúng phạm vi. Kết hợp unit/`@ApplicationModuleTest`/event/DB integration tests với `ApplicationModules.verify()` và CI required checks để bảo vệ cả hành vi nghiệp vụ lẫn ranh giới kiến trúc.
+**Key Takeaway:** Isolating data across scenarios means giving **each test ownership of its own `Given`, identifiers, mutable state, observable outcomes, and cleanup**. Spring contexts or database infrastructure may be shared safely as long as scenario state never mixes; explicitly account for transactions, event timing, brokers, caches, and parallel execution. Pair isolation in unit/`@ApplicationModuleTest`/event/DB integration tests with `ApplicationModules.verify()` and CI required checks to protect both business behavior and architectural boundaries.

@@ -1,22 +1,22 @@
-# Xác minh service_id, plan_id và quyền sở hữu trước khi xóa
+# Verifying service_id, plan_id, and Ownership Before Deletion
 
-## Mục tiêu và bối cảnh
+## Goal and context
 
-Khi platform gửi yêu cầu deprovision, service broker nhận lệnh thu hồi một service instance đã được tạo trước đó. Đây là thao tác có tác động lớn: broker có thể xóa database, bucket, queue, volume, tài khoản truy cập hoặc các tài nguyên backend khác. Nếu broker chỉ nhận instance ID rồi xóa ngay, một request sai hoặc bị giả mạo có thể làm mất dữ liệu của instance khác.
+When the platform sends a deprovision request, the service broker receives an order to reclaim a previously created service instance. This is a high-impact operation: the broker may delete databases, buckets, queues, volumes, access accounts, or other backend resources. If the broker simply receives an instance ID and deletes immediately, an erroneous or spoofed request could wipe out another instance's data.
 
-Trong Open Service Broker API (OSB API), request deprovision mang service_id và plan_id qua query string. Broker phải đối chiếu hai giá trị này với thông tin đã lưu khi provision. Đồng thời, broker phải xác minh instance thuộc platform và tenant được phép thực hiện thao tác. Việc xác minh cần diễn ra trước khi gọi backend xóa tài nguyên.
+In the Open Service Broker API (OSB API), the deprovision request carries `service_id` and `plan_id` via the query string. The broker must cross-check these two values against the information stored at provision time. At the same time, the broker must verify that the instance belongs to a platform and tenant authorized to perform the operation. Verification must take place before calling the backend to delete resources.
 
-Bài học này thuộc chương Thu hồi dịch vụ của module Spring Cloud Service Broker. Nội dung tập trung vào ba lớp kiểm tra:
+This lesson belongs to the Service Deprovisioning chapter of the Spring Cloud Service Broker module. It focuses on three validation layers:
 
-- **Định danh dịch vụ:** service_id trong request phải khớp service definition đã dùng để tạo instance.
-- **Định danh plan:** plan_id trong request phải khớp plan đã được chọn khi provision hoặc plan hiện tại theo chính sách update.
-- **Quyền sở hữu:** instance phải thuộc platform, tenant hoặc phạm vi quản trị đã được xác thực và được phép thu hồi.
+- **Service identity:** `service_id` in the request must match the service definition used to create the instance.
+- **Plan identity:** `plan_id` in the request must match the plan selected during provisioning or the current plan per update policy.
+- **Ownership:** the instance must belong to the authenticated platform, tenant, or administrative scope permitted to deprovision it.
 
-Sau bài học, bạn có thể đọc request DELETE theo OSB API, thiết kế truy vấn instance an toàn, kiểm tra service và plan, xác minh quyền sở hữu, xử lý request lặp, chống race condition và ánh xạ lỗi phù hợp trước khi thực hiện deprovision.
+After this lesson, you will be able to read OSB API DELETE requests, design safe instance queries, validate service and plan, verify ownership, handle duplicate requests, prevent race conditions, and map appropriate errors before executing deprovisioning.
 
-## 1. Hợp đồng deprovision của OSB API
+## 1. The OSB API deprovision contract
 
-Nền tảng yêu cầu thu hồi service instance qua endpoint:
+The platform requests service instance reclamation via the endpoint:
 
 ~~~http
 DELETE /v2/service_instances/{instance_id}?service_id={service_id}&plan_id={plan_id}
@@ -24,15 +24,15 @@ Authorization: Basic <broker-credentials>
 X-Broker-API-Version: <supported-version>
 ~~~
 
-Nếu thao tác có thể chạy bất đồng bộ và platform hỗ trợ, request có thể thêm:
+If the operation can run asynchronously and the platform supports it, the request may include:
 
 ~~~http
 DELETE /v2/service_instances/{instance_id}?service_id={service_id}&plan_id={plan_id}&accepts_incomplete=true
 ~~~
 
-Request deprovision chuẩn không mang một JSON body chứa cấu hình instance. Broker nhận instance_id từ path và service_id, plan_id từ query string. Các thông tin cần thiết để xác định tenant và tài nguyên backend phải được lưu từ quá trình provision hoặc lấy từ context xác thực đáng tin cậy theo thiết kế tích hợp.
+A standard deprovision request does not carry a JSON body containing instance configuration. The broker receives `instance_id` from the path and `service_id`, `plan_id` from the query string. Details needed to identify the tenant and backend resources must be persisted during provisioning or obtained from a trusted authentication context per the integration design.
 
-Ví dụ request:
+Example request:
 
 ~~~http
 DELETE /v2/service_instances/instance-7f82?service_id=service-postgresql&plan_id=plan-standard&accepts_incomplete=true
@@ -40,66 +40,66 @@ Authorization: Basic <broker-credentials>
 X-Broker-API-Version: <supported-version>
 ~~~
 
-Các thành phần:
+Components:
 
-| Thành phần | Nguồn | Vai trò |
+| Component | Source | Role |
 |---|---|---|
-| instance_id | Path | Định danh instance mà platform yêu cầu thu hồi |
-| service_id | Query | Xác nhận loại service gắn với instance |
-| plan_id | Query | Xác nhận plan mà platform đang tham chiếu |
-| accepts_incomplete | Query, tùy chọn | Cho biết platform chấp nhận thao tác bất đồng bộ |
-| Authorization | Header | Xác thực platform hoặc broker client |
-| X-Broker-API-Version | Header | Phiên bản OSB API mà client yêu cầu |
+| instance_id | Path | Identifier of the instance the platform requests to deprovision |
+| service_id | Query | Confirms the service type attached to the instance |
+| plan_id | Query | Confirms the plan currently referenced by the platform |
+| accepts_incomplete | Query, optional | Indicates the platform accepts asynchronous operations |
+| Authorization | Header | Authenticates the platform or broker client |
+| X-Broker-API-Version | Header | OSB API version requested by the client |
 
-Broker cần xác thực phiên bản API và thông tin xác thực trước khi xử lý nghiệp vụ. Tuy nhiên, xác thực platform thành công chưa đủ để chứng minh platform có quyền xóa mọi instance trong broker. Quyền truy cập phải được kiểm tra ở cấp instance và tenant.
+The broker must validate the API version and credentials before executing business logic. However, successful platform authentication alone is not enough to prove the platform has permission to delete every instance in the broker. Access permissions must be checked at the instance and tenant levels.
 
-### 1.1. Vì sao phải kiểm tra service_id và plan_id?
+### 1.1. Why validate service_id and plan_id?
 
-Instance ID xác định một bản ghi, nhưng service_id và plan_id xác nhận request đang tham chiếu đúng loại dịch vụ và gói dịch vụ. Broker lưu các ID này từ lần provision đầu tiên và cập nhật thông tin plan theo quy trình update đã hỗ trợ.
+An instance ID identifies a record, while `service_id` and `plan_id` confirm that the request references the right service type and service plan. The broker saves these IDs from initial provisioning and updates the plan information through supported update workflows.
 
-Ví dụ:
+Example:
 
-| Dữ liệu đã lưu | Giá trị request | Kết quả |
+| Stored data | Request value | Result |
 |---|---|---|
-| service_id = service-postgresql | service-postgresql | Khớp |
-| service_id = service-postgresql | service-redis | Không khớp |
-| plan_id = plan-standard | plan-standard | Khớp |
-| plan_id = plan-premium | plan-standard | Không khớp |
+| service_id = service-postgresql | service-postgresql | Match |
+| service_id = service-postgresql | service-redis | Mismatch |
+| plan_id = plan-standard | plan-standard | Match |
+| plan_id = plan-premium | plan-standard | Mismatch |
 
-Nếu ID không khớp, broker phải dừng trước khi gọi backend. Không được dùng service_id hoặc plan_id từ request để ghi đè dữ liệu đã lưu rồi tiếp tục xóa. Làm như vậy sẽ khiến request có thể đổi danh tính của tài nguyên mà broker đang quản lý.
+If an ID does not match, the broker must stop before calling the backend. Never use `service_id` or `plan_id` from the request to overwrite stored data and proceed with deletion. Doing so would allow a request to alter the identity of a resource managed by the broker.
 
-### 1.2. Plan cần được đối chiếu với trạng thái nào?
+### 1.2. Which state should the plan be cross-checked against?
 
-Service instance có thể được update plan sau khi provision. Vì vậy, broker cần định nghĩa rõ dữ liệu plan nào là nguồn tham chiếu cho deprovision.
+A service instance can have its plan updated after provisioning. Therefore, the broker must clearly define which plan data serves as the reference source for deprovisioning.
 
-Thông thường, broker nên lưu plan hiện tại của instance sau khi một thao tác update plan hoàn tất. Request deprovision phải khớp với plan hiện tại mà platform đang tham chiếu theo hợp đồng OSB API. Nếu update đang chạy hoặc trạng thái plan chưa được xác định, broker cần xử lý trạng thái operation trước khi cho phép xóa.
+Typically, the broker should persist the instance's current plan after a plan update operation finishes. The deprovision request must match the current plan referenced by the platform under the OSB API contract. If an update is in progress or the plan state is indeterminate, the broker must resolve the operation state before allowing deletion.
 
-Không nên chỉ lưu plan_id ban đầu rồi dùng mãi mãi nếu broker hỗ trợ update plan. Cũng không nên chấp nhận bất kỳ plan_id nào chỉ vì service_id đúng. Cần duy trì lịch sử plan hoặc operation nếu phục vụ audit, nhưng bản ghi instance phải thể hiện plan hiện tại một cách nhất quán.
+Do not store only the initial `plan_id` forever if the broker supports plan updates. Nor should you accept any arbitrary `plan_id` simply because `service_id` matches. You can retain plan or operation history for auditing, while the instance record must consistently reflect the current plan.
 
-## 2. Lưu thông tin sở hữu ngay từ provision
+## 2. Storing ownership information right from provision
 
-Deprovision cần xác định ai sở hữu instance. Request chuẩn không gửi lại đầy đủ organization, space hoặc namespace như lúc provision. Vì vậy, broker phải lưu thông tin tenant và platform khi tiếp nhận yêu cầu tạo instance.
+Deprovisioning needs to determine who owns the instance. A standard request does not resend the full organization, space, or namespace details as during provision. Therefore, the broker must save tenant and platform information when accepting the instance creation request.
 
-Một bản ghi service instance có thể chứa:
+A service instance record may contain:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| instance_id | ID do platform cung cấp |
-| service_id | Service definition đã chọn |
-| plan_id | Plan hiện tại |
-| platform_id | Nền tảng đã đăng ký broker |
-| tenant_id | Định danh tenant nội bộ |
-| organization_id | Organization của Cloud Foundry nếu có |
-| space_id | Space của Cloud Foundry nếu có |
-| namespace_id | Namespace của Kubernetes nếu tích hợp qua controller |
-| owner_subject | Chủ thể hoặc tài khoản sở hữu theo mô hình sản phẩm |
-| backend_resource_id | Định danh tài nguyên thực tế |
-| state | Trạng thái vòng đời instance |
-| version | Phiên bản bản ghi để kiểm soát cập nhật đồng thời |
+| instance_id | ID supplied by the platform |
+| service_id | Selected service definition |
+| plan_id | Current plan |
+| platform_id | Platform registered with the broker |
+| tenant_id | Internal tenant identifier |
+| organization_id | Cloud Foundry organization if applicable |
+| space_id | Cloud Foundry space if applicable |
+| namespace_id | Kubernetes namespace if integrated via controller |
+| owner_subject | Owning subject or account per product model |
+| backend_resource_id | Actual backend resource identifier |
+| state | Instance lifecycle state |
+| version | Record version for concurrency control |
 
-Không phải mọi platform đều có organization và space. Một số tích hợp Kubernetes dùng namespace, cluster hoặc một định danh tenant riêng. Broker nên chuẩn hóa thông tin đó thành TenantContext nội bộ và lưu cùng instance.
+Not every platform has organizations and spaces. Some Kubernetes integrations use namespaces, clusters, or a custom tenant identifier. The broker should normalize that information into an internal `TenantContext` and store it alongside the instance.
 
-Ví dụ mô hình Java:
+Java model example:
 
 ~~~java
 public record TenantContext(
@@ -121,66 +121,66 @@ public record ServiceInstanceRecord(
 ) {}
 ~~~
 
-Đây là mô hình minh họa cho domain layer. Tên trường và cấu trúc thực tế phụ thuộc cách tích hợp platform. Điều quan trọng là dữ liệu sở hữu phải được lưu từ request provision đã xác thực, không được suy ra từ một giá trị tùy ý trong request DELETE.
+This is an illustrative domain-layer model. Actual field names and structure depend on the platform integration. Crucially, ownership data must be persisted from an authenticated provision request, never inferred from an arbitrary value in the DELETE request.
 
-### 2.1. Context không phải bằng chứng xác thực độc lập
+### 2.1. Context is not standalone proof of authentication
 
-OSB API có thể truyền thông tin nguồn gốc người dùng hoặc platform qua header như X-Broker-API-Originating-Identity. Header này hữu ích cho audit và có thể bổ sung thông tin actor, nhưng broker không nên tin một header do client bất kỳ gửi đến nếu request chưa được xác thực và nguồn gửi chưa được xác minh.
+The OSB API can pass user or platform origin information via headers such as `X-Broker-API-Originating-Identity`. This header is useful for auditing and can supplement actor information, but the broker should not trust a header sent by an arbitrary client if the request has not been authenticated and the sender verified.
 
-Một số nguyên tắc:
+Key principles:
 
-- Xác thực platform bằng credentials hoặc cơ chế bảo mật đã cấu hình.
-- Gắn instance với platform_id và tenant_id khi provision.
-- Chỉ dùng originating identity sau khi đã xác thực nguồn request và kiểm tra định dạng.
-- Không lấy tenant_id từ parameters hoặc header không đáng tin cậy để quyết định xóa.
-- Ghi actor và nguồn request vào audit để có thể truy vết.
+- Authenticate the platform using configured credentials or security mechanisms.
+- Bind the instance to `platform_id` and `tenant_id` during provision.
+- Use originating identity only after authenticating the request source and validating its format.
+- Never take `tenant_id` from untrusted parameters or headers to authorize deletion.
+- Record actor and request origin in audit logs for traceability.
 
-Nếu nhiều platform dùng chung một tài khoản broker, broker cần một cơ chế phân biệt platform đáng tin cậy, chẳng hạn credentials riêng, client identity hoặc cấu hình đăng ký. Nếu không thể xác định request đến từ platform nào, không nên giả định mọi platform đều có quyền xóa mọi instance.
+If multiple platforms share one broker account, the broker needs a reliable mechanism to distinguish platforms, such as separate credentials, client identities, or registration configurations. If the broker cannot determine which platform sent the request, it must never assume every platform is allowed to delete every instance.
 
-## 3. Quy trình xác minh trước khi xóa
+## 3. Pre-deletion verification flow
 
-Một deprovision an toàn có thể được tổ chức thành các bước:
+A safe deprovision can be organized into steps:
 
 ~~~mermaid
 flowchart TD
-    A[Nhận DELETE service instance] --> B[Xác thực platform và API version]
-    B --> C[Đọc instance theo ID và platform scope]
-    C --> D{Instance tồn tại?}
-    D -->|Không| E[Trả kết quả not found theo OSB]
-    D -->|Có| F[So sánh service_id]
-    F --> G{Khớp?}
-    G -->|Không| X[Từ chối request]
-    G -->|Có| H[So sánh plan_id hiện tại]
-    H --> I{Khớp?}
-    I -->|Không| X
-    I -->|Có| J[Kiểm tra tenant và quyền sở hữu]
-    J --> K{Được phép?}
-    K -->|Không| X
-    K -->|Có| L[Kiểm tra trạng thái và operation đang chạy]
-    L --> M{Có thể deprovision?}
-    M -->|Không| N[Trả conflict hoặc lỗi trạng thái]
-    M -->|Có| O[Khóa/chuyển trạng thái DEPROVISIONING]
-    O --> P[Thu hồi tài nguyên backend]
-    P --> Q[Cập nhật operation và instance]
+    A[Receive DELETE service instance] --> B[Authenticate platform and API version]
+    B --> C[Read instance by ID and platform scope]
+    C --> D{Instance exists?}
+    D -->|No| E[Return not found result per OSB]
+    D -->|Yes| F[Compare service_id]
+    F --> G{Match?}
+    G -->|No| X[Reject request]
+    G -->|Yes| H[Compare current plan_id]
+    H --> I{Match?}
+    I -->|No| X
+    I -->|Yes| J[Check tenant and ownership]
+    J --> K{Authorized?}
+    K -->|No| X
+    K -->|Yes| L[Check state and running operations]
+    L --> M{Can deprovision?}
+    M -->|No| N[Return conflict or state error]
+    M -->|Yes| O[Lock/transition to DEPROVISIONING]
+    O --> P[Reclaim backend resources]
+    P --> Q[Update operation and instance]
 ~~~
 
-Một trình tự thực tế:
+A practical sequence:
 
-1. Xác thực platform và kiểm tra X-Broker-API-Version.
-2. Kiểm tra instance_id có đúng định dạng và giới hạn kích thước.
-3. Tìm instance trong phạm vi platform hoặc tenant đã xác thực.
-4. Kiểm tra service_id trong request khớp bản ghi.
-5. Kiểm tra plan_id khớp plan hiện tại theo chính sách update.
-6. Xác minh tenant, owner và quyền thực hiện deprovision.
-7. Kiểm tra instance có đang provision, update hoặc deprovision hay không.
-8. Thực hiện chuyển trạng thái có kiểm soát và tạo operation nếu cần.
-9. Chỉ sau khi tất cả kiểm tra thành công mới gọi backend adapter.
+1. Authenticate the platform and validate `X-Broker-API-Version`.
+2. Validate that `instance_id` conforms to format and size limits.
+3. Look up the instance within the authenticated platform or tenant scope.
+4. Verify that `service_id` in the request matches the stored record.
+5. Verify that `plan_id` matches the current plan according to update policy.
+6. Verify tenant, owner, and permission to perform deprovisioning.
+7. Check whether the instance is currently provisioning, updating, or deprovisioning.
+8. Perform a controlled state transition and create an operation if needed.
+9. Only after all checks pass, call the backend adapter.
 
-Thứ tự có thể thay đổi một phần tùy cách truy vấn và bảo vệ thông tin. Ví dụ, truy vấn theo instance_id và platform_id trong cùng một câu query giúp không tiết lộ sự tồn tại của instance thuộc platform khác. Nhưng mọi kiểm tra phải hoàn tất trước khi có tác động xóa.
+The order may vary slightly depending on query design and information hiding. For example, querying by `instance_id` and `platform_id` in a single query prevents leaking the existence of another platform's instance. However, all validations must finish before any destructive action occurs.
 
-### 3.1. Truy vấn trong phạm vi platform
+### 3.1. Querying within platform scope
 
-Thay vì tìm instance toàn cục rồi mới kiểm tra owner, có thể giới hạn ngay truy vấn:
+Instead of looking up the instance globally and checking the owner afterward, scope the query immediately:
 
 ~~~sql
 SELECT instance_id,
@@ -195,9 +195,9 @@ WHERE instance_id = :instanceId
   AND platform_id = :authenticatedPlatformId;
 ~~~
 
-Cách truy vấn này giúp tránh để platform A dò được instance thuộc platform B. Nếu hệ thống cho phép nhiều platform cùng quản lý một instance, phạm vi truy vấn phải phản ánh quan hệ ownership đã được thiết kế, không được tự mở rộng bằng cách bỏ điều kiện platform_id.
+This query pattern prevents platform A from probing instances belonging to platform B. If the system allows multiple platforms to co-manage an instance, the query scope must reflect the designed ownership relationship rather than blindly dropping the `platform_id` filter.
 
-Có thể dùng repository method tương ứng:
+A corresponding repository method can be used:
 
 ~~~java
 Optional<ServiceInstanceEntity> findByInstanceIdAndPlatformId(
@@ -206,11 +206,11 @@ Optional<ServiceInstanceEntity> findByInstanceIdAndPlatformId(
 );
 ~~~
 
-Không nên tạo repository method chỉ nhận instanceId rồi gọi delete trực tiếp mà không qua lớp authorization nghiệp vụ.
+Do not create a repository method that takes only `instanceId` and calls delete directly without passing through the business authorization layer.
 
-### 3.2. So sánh service_id và plan_id
+### 3.2. Comparing service_id and plan_id
 
-Sau khi tìm được bản ghi trong phạm vi phù hợp:
+After locating the record within the proper scope:
 
 ~~~java
 private void validateServiceAndPlan(
@@ -227,13 +227,13 @@ private void validateServiceAndPlan(
 }
 ~~~
 
-Đây là pseudocode minh họa. Request model và exception mapping cần theo phiên bản Spring Cloud Open Service Broker trong project.
+This is illustrative pseudocode. Request models and exception mapping must match the Spring Cloud Open Service Broker version in the project.
 
-Không nên lấy service definition hoặc plan từ catalog hiện tại rồi chỉ kiểm tra ID có còn tồn tại. Một plan có thể đã bị ngừng công bố trong catalog nhưng instance cũ vẫn cần được deprovision. Đối chiếu quan trọng nhất là ID được lưu cùng instance và trạng thái vòng đời của nó. Catalog hiện tại hỗ trợ kiểm tra metadata, nhưng không thay thế dữ liệu lịch sử của instance.
+Do not fetch the service definition or plan from the current catalog and merely check whether the ID still exists. A plan may have been deprecated or removed from the catalog while an existing instance still needs to be deprovisioned. The primary comparison is against the ID stored with the instance and its lifecycle state. The current catalog assists metadata checks, but it does not replace historical instance data.
 
-### 3.3. Xác minh quyền sở hữu
+### 3.3. Verifying ownership
 
-Một policy service có thể kiểm tra tenant context của request với tenant đã lưu:
+A policy service can validate the request's tenant context against the stored tenant:
 
 ~~~java
 public void authorizeDeprovision(
@@ -250,47 +250,47 @@ public void authorizeDeprovision(
 }
 ~~~
 
-Đoạn code là minh họa. Trong một hệ thống thực tế, quyền có thể được biểu diễn bằng platform registration, credential scope, service account, tenant mapping hoặc policy engine. Không nên dùng một phép so sánh chuỗi đơn giản nếu danh tính platform và tenant có quy tắc liên kết phức tạp.
+This snippet is illustrative. In a real system, authorization may be represented via platform registration, credential scopes, service accounts, tenant mappings, or a policy engine. Avoid relying on a simple string comparison if platform and tenant identities follow complex association rules.
 
-## 4. Phân biệt xác thực, quyền sở hữu và tính hợp lệ nghiệp vụ
+## 4. Distinguishing authentication, ownership, and business validity
 
-Ba kiểm tra này trả lời ba câu hỏi khác nhau:
+These three checks answer three distinct questions:
 
-| Kiểm tra | Câu hỏi | Ví dụ thất bại |
+| Check | Question | Failure example |
 |---|---|---|
-| Authentication | Ai đang gọi broker? | Credentials sai hoặc token hết hạn |
-| Authorization / Ownership | Caller có quyền quản lý instance này không? | Platform khác hoặc tenant không có quyền |
-| Business validation | Request có tham chiếu đúng service, plan và trạng thái không? | service_id/plan_id không khớp hoặc instance đang update |
+| Authentication | Who is calling the broker? | Invalid credentials or expired token |
+| Authorization / Ownership | Is the caller allowed to manage this instance? | Different platform or unauthorized tenant |
+| Business validation | Does the request reference the right service, plan, and state? | Mismatched service_id/plan_id or instance currently updating |
 
-Không được gộp ba lớp này thành một kiểm tra "instance tồn tại". Một caller có thể xác thực hợp lệ nhưng không có quyền trên tenant. Một tenant có quyền vẫn có thể gửi nhầm plan_id. Một request khớp service và plan vẫn không thể xóa an toàn nếu instance đang có một operation không tương thích.
+Do not collapse these three layers into a single "instance exists" check. A caller may authenticate validly yet lack permission for a tenant. An authorized tenant may still send the wrong `plan_id`. A request with matching service and plan still cannot delete safely if the instance has an incompatible operation running.
 
-Cũng cần quyết định cách phản hồi khi instance không thuộc caller. Có hệ thống trả not found để không tiết lộ sự tồn tại của tài nguyên; hệ thống khác có thể trả forbidden nếu chính sách cho phép. Cách ánh xạ phải nhất quán với OSB API, threat model và thông tin mà platform được phép biết.
+You must also decide how to respond when an instance does not belong to the caller. Some systems return not found so they do not disclose resource existence; others return forbidden if policy allows. The mapping must be consistent with the OSB API, threat model, and what information the platform is permitted to know.
 
-## 5. Kiểm tra trạng thái trước khi deprovision
+## 5. Checking state before deprovisioning
 
-Service instance có thể ở nhiều trạng thái khác nhau:
+A service instance can be in various states:
 
-| Trạng thái | Xử lý deprovision |
+| State | Deprovision handling |
 |---|---|
-| READY | Có thể bắt đầu thu hồi |
-| PROVISIONING | Chờ provision hoàn tất hoặc phối hợp hủy workflow |
-| UPDATING | Chờ update kết thúc hoặc áp dụng quy tắc hủy có kiểm soát |
-| DEPROVISIONING | Trả lại operation hiện tại nếu request là retry hợp lệ |
-| DELETED | Xử lý idempotent theo chính sách |
-| FAILED | Kiểm tra tài nguyên backend còn tồn tại hay không trước khi thu hồi |
-| CLEANUP_PENDING | Tiếp tục hoặc trả trạng thái cleanup hiện tại, không tạo workflow xóa song song |
+| READY | Can begin deprovisioning |
+| PROVISIONING | Wait for provisioning to finish or coordinate workflow cancellation |
+| UPDATING | Wait for update to finish or apply controlled cancellation rules |
+| DEPROVISIONING | Return current operation if the request is a valid retry |
+| DELETED | Handle idempotently per policy |
+| FAILED | Check whether backend resources still exist before reclaiming |
+| CLEANUP_PENDING | Resume or return current cleanup state; do not spawn parallel delete workflows |
 
-Không nên cho phép hai operation provision/update và deprovision cùng điều khiển một instance mà không có cơ chế đồng bộ. Nếu update đang thay đổi backend resource, lệnh delete có thể chạy đồng thời và tạo ra trạng thái không xác định.
+Do not allow provision/update and deprovision operations to manipulate the same instance concurrently without synchronization. If an update is modifying backend resources, a concurrent delete command can produce an indeterminate state.
 
-Một số cách kiểm soát:
+Control mechanisms include:
 
-- Optimistic locking bằng cột version.
-- Pessimistic row lock trong transaction ngắn.
-- Distributed lock hoặc lease theo instance_id.
-- Unique constraint để chỉ có một deprovision operation đang hoạt động.
-- State transition có điều kiện, ví dụ chỉ đổi READY thành DEPROVISIONING nếu version vẫn bằng giá trị đã đọc.
+- Optimistic locking using a `version` column.
+- Pessimistic row locks inside a short transaction.
+- Distributed locks or leases keyed by `instance_id`.
+- Unique constraints ensuring at most one active deprovision operation.
+- Conditional state transitions, e.g., transitioning `READY` to `DEPROVISIONING` only if `version` still equals the read value.
 
-Ví dụ cập nhật có điều kiện:
+Conditional update example:
 
 ~~~sql
 UPDATE service_instance
@@ -304,15 +304,15 @@ WHERE instance_id = :instanceId
   AND version = :expectedVersion;
 ~~~
 
-Nếu số dòng cập nhật là 0, một điều kiện đã thay đổi hoặc request không còn hợp lệ. Broker cần đọc lại trạng thái và phân loại nguyên nhân thay vì tiếp tục xóa backend.
+If the affected row count is 0, a condition changed or the request is no longer valid. The broker must re-read the state and classify the cause rather than proceeding to delete backend resources.
 
-## 6. Xử lý deprovision đồng bộ và bất đồng bộ
+## 6. Synchronous and asynchronous deprovision handling
 
-Một thao tác thu hồi đơn giản có thể hoàn tất nhanh. Nhưng nếu backend cần xóa database server, snapshot, volume, network policy và credentials, thời gian xử lý có thể vượt giới hạn HTTP.
+A simple reclamation operation may finish quickly. However, if the backend must delete a database server, snapshots, volumes, network policies, and credentials, processing time may exceed HTTP limits.
 
-OSB API cho phép broker hỗ trợ thao tác bất đồng bộ khi platform gửi accepts_incomplete=true. Khi đó, broker có thể trả HTTP 202 Accepted cùng operation token và platform theo dõi qua endpoint last operation.
+The OSB API allows brokers to support asynchronous operations when the platform sends `accepts_incomplete=true`. In that case, the broker can return `HTTP 202 Accepted` with an operation token, and the platform polls via the last operation endpoint.
 
-Ví dụ response:
+Example response:
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -325,46 +325,46 @@ Content-Type: application/json
 }
 ~~~
 
-Trong lúc đang thu hồi:
+While deprovisioning is running:
 
 ~~~json
 {
   "state": "in progress",
-  "description": "Dang thu hoi tai nguyen cua service instance"
+  "description": "Deprovisioning service instance resources"
 }
 ~~~
 
-Khi hoàn tất:
+When complete:
 
 ~~~json
 {
   "state": "succeeded",
-  "description": "Service instance da duoc thu hoi"
+  "description": "Service instance has been deprovisioned"
 }
 ~~~
 
-Nếu thao tác deprovision thất bại, operation cần phản ánh failed theo hợp đồng. Broker nên lưu lỗi đã chuẩn hóa và tài nguyên còn sót lại để worker có thể retry hoặc reconciliation xử lý tiếp.
+If deprovisioning fails, the operation must reflect `failed` per the contract. The broker should persist a normalized error and remaining resources so workers can retry or reconciliation can continue.
 
-Nếu platform không chấp nhận incomplete operation, broker không được trả 202 cho một thao tác chưa hoàn tất. Broker phải xử lý đồng bộ trong giới hạn phù hợp hoặc trả lỗi theo hợp đồng OSB API khi không thể thực hiện ở chế độ đồng bộ.
+If the platform does not accept incomplete operations, the broker must not return `202` for an incomplete operation. The broker must complete synchronously within appropriate limits or return an error per the OSB API contract when synchronous execution is not possible.
 
-### 6.1. Tách transaction xác minh khỏi lời gọi backend
+### 6.1. Separating the verification transaction from backend calls
 
-Không giữ database transaction hoặc row lock trong suốt thời gian gọi API cloud. Một workflow tốt:
+Do not hold a database transaction or row lock open for the duration of cloud API calls. A sound workflow:
 
-1. Mở transaction ngắn.
-2. Tìm instance trong phạm vi caller.
-3. Kiểm tra service_id, plan_id, owner và state.
-4. Chuyển instance sang DEPROVISIONING bằng cập nhật có điều kiện.
-5. Tạo operation và outbox event trong cùng transaction.
+1. Open a short transaction.
+2. Locate the instance within the caller scope.
+3. Validate `service_id`, `plan_id`, owner, and state.
+4. Transition the instance to `DEPROVISIONING` via a conditional update.
+5. Create the operation and outbox event in the same transaction.
 6. Commit.
-7. Worker nhận event và gọi backend.
-8. Worker cập nhật operation và instance trong transaction riêng.
+7. Worker picks up the event and calls the backend.
+8. Worker updates the operation and instance in a separate transaction.
 
-Cách này giữ tính nguyên tử giữa state change và việc ghi nhận công việc, nhưng không giữ transaction mở trong nhiều phút.
+This preserves atomicity between the state change and work recording without holding transactions open for minutes.
 
-### 6.2. Outbox và worker
+### 6.2. Outbox and worker
 
-Khi ghi state DEPROVISIONING, broker cần bảo đảm công việc xóa tài nguyên không bị mất nếu tiến trình restart. Transactional outbox giúp ghi operation và event yêu cầu deprovision trong cùng transaction.
+When persisting `DEPROVISIONING`, the broker must guarantee the resource deletion job is not lost if the process restarts. A transactional outbox persists both the operation and the deprovision request event in the same transaction.
 
 ~~~mermaid
 sequenceDiagram
@@ -389,59 +389,59 @@ sequenceDiagram
     API-->>P: in progress / succeeded / failed
 ~~~
 
-## 7. Idempotency và request lặp
+## 7. Idempotency and duplicate requests
 
-Platform có thể gửi lại DELETE khi response bị mất. Broker cần coi request lặp là tình huống bình thường và xử lý theo trạng thái đã lưu.
+The platform may resend DELETE when a response is lost. The broker should treat duplicate requests as normal occurrences and handle them based on persisted state.
 
-Các trường hợp:
+Cases:
 
-- Instance READY và request hợp lệ: bắt đầu deprovision.
-- Instance DEPROVISIONING và request khớp operation hiện tại: trả lại trạng thái hoặc operation hiện tại theo OSB API.
-- Instance đã DELETED: xử lý như yêu cầu lặp đã hoàn tất theo chính sách và hợp đồng.
-- Instance không tồn tại: trả kết quả not found/gone theo quy tắc OSB API.
-- service_id hoặc plan_id không khớp: từ chối, không chạy cleanup.
-- Instance tồn tại nhưng thuộc platform/tenant khác: không tiết lộ hoặc không cho phép thao tác theo chính sách bảo mật.
+- Instance `READY` and request valid: begin deprovisioning.
+- Instance `DEPROVISIONING` and request matches current operation: return the current state or operation per the OSB API.
+- Instance already `DELETED`: handle as a completed duplicate request per policy and contract.
+- Instance does not exist: return not found/gone per OSB API rules.
+- `service_id` or `plan_id` mismatch: reject, do not run cleanup.
+- Instance exists but belongs to another platform/tenant: do not disclose or allow the operation per security policy.
 
-Idempotency không có nghĩa mọi request DELETE đều được chấp nhận bất kể dữ liệu. Nó có nghĩa cùng một yêu cầu hợp lệ được gửi nhiều lần không gây ra tác động xóa lặp nguy hiểm hoặc tạo operation xung đột.
+Idempotency does not mean every DELETE request is accepted regardless of data. It means sending the same valid request multiple times does not trigger dangerous duplicate deletions or create conflicting operations.
 
-Một operation record có thể lưu:
+An operation record may store:
 
-- operation_id.
-- instance_id.
-- platform_id và tenant_id.
-- service_id và plan_id đã xác minh.
-- trạng thái và bước cleanup hiện tại.
-- idempotency key hoặc request fingerprint.
-- thời điểm bắt đầu, cập nhật và hoàn tất.
-- mã lỗi và thông tin retry đã chuẩn hóa.
+- `operation_id`.
+- `instance_id`.
+- `platform_id` and `tenant_id`.
+- Verified `service_id` and `plan_id`.
+- Current state and cleanup step.
+- Idempotency key or request fingerprint.
+- Start, update, and completion timestamps.
+- Standardized error code and retry metadata.
 
-Không tạo một operation mới mỗi khi platform retry cùng một DELETE nếu operation cũ vẫn đang chạy. Hãy tra operation hiện tại theo instance và loại thao tác, rồi trả kết quả tương ứng.
+Do not create a new operation every time the platform retries the same DELETE while the existing operation is still running. Look up the active operation by instance and operation type, and return the corresponding result.
 
-## 8. Mapping lỗi và phản hồi OSB API
+## 8. Error mapping and OSB API responses
 
-Broker cần phân loại lỗi xác thực, quyền sở hữu, ID không khớp và trạng thái instance để trả response phù hợp. Các mã HTTP cụ thể phải theo phiên bản OSB API được hỗ trợ và hành vi của platform tích hợp.
+The broker needs to classify authentication, ownership, ID mismatch, and instance state errors to return appropriate responses. Specific HTTP codes must match the supported OSB API version and the integrated platform's behavior.
 
-| Tình huống | Hướng phản hồi |
+| Scenario | Response direction |
 |---|---|
-| Thiếu hoặc sai credentials | 401 Unauthorized |
-| Caller đã xác thực nhưng không được phép | 403 Forbidden hoặc 404 theo chính sách không tiết lộ tài nguyên |
-| Instance không tồn tại | 410 Gone hoặc response phù hợp theo OSB API version |
-| service_id hoặc plan_id không khớp instance | Từ chối request theo lỗi client phù hợp của OSB API |
-| Instance đang có operation xung đột | 409 Conflict hoặc trạng thái operation theo hợp đồng |
-| Request thiếu query bắt buộc hoặc sai định dạng | 400 Bad Request |
-| Backend tạm thời không sẵn sàng | Lỗi tạm thời hoặc async operation nếu được chấp nhận |
-| Deprovision hoàn tất | 200 OK |
-| Deprovision được chấp nhận bất đồng bộ | 202 Accepted |
+| Missing or invalid credentials | 401 Unauthorized |
+| Authenticated caller not permitted | 403 Forbidden or 404 per non-disclosure policy |
+| Instance does not exist | 410 Gone or appropriate response per OSB API version |
+| service_id or plan_id mismatches instance | Reject request with appropriate OSB API client error |
+| Instance has a conflicting operation | 409 Conflict or operation state per contract |
+| Request missing required query param or malformed | 400 Bad Request |
+| Backend temporarily unavailable | Transient error or async operation if accepted |
+| Deprovision complete | 200 OK |
+| Deprovision accepted asynchronously | 202 Accepted |
 
-Không trả stack trace, SQL, credentials hoặc thông tin backend nhạy cảm trong response. Description nên giải thích ngắn gọn vấn đề có thể xử lý, ví dụ "service_id không khớp instance đã lưu" hoặc "instance đang có operation update".
+Never return stack traces, SQL, credentials, or sensitive backend details in responses. The description should briefly explain an actionable issue, such as "service_id does not match stored instance" or "instance has an active update operation".
 
-Đối với lỗi không được phép truy cập, cân nhắc việc trả 404 để không tiết lộ instance tồn tại ở tenant khác. Tuy nhiên, broker phải giữ audit nội bộ để phân biệt không tồn tại với không có quyền.
+For unauthorized access errors, consider returning `404` so you do not reveal that an instance exists in another tenant. However, the broker must maintain internal audit logs distinguishing non-existence from lack of permission.
 
-## 9. Ví dụ tổ chức logic trong Spring Cloud Service Broker
+## 9. Example logic organization in Spring Cloud Service Broker
 
-Spring Cloud Open Service Broker cung cấp abstraction cho service instance lifecycle. Ứng dụng triển khai handler deprovision và ủy quyền xác minh cho application service.
+Spring Cloud Open Service Broker provides abstractions for the service instance lifecycle. The application implements the deprovision handler and delegates verification to an application service.
 
-Luồng tổng quát:
+Overall flow:
 
 ~~~mermaid
 flowchart TD
@@ -456,7 +456,7 @@ flowchart TD
     WORKER --> ADAPTER[Backend Adapter]
 ~~~
 
-Một service layer minh họa:
+An illustrative service layer:
 
 ~~~java
 public DeprovisionDecision requestDeprovision(
@@ -506,72 +506,72 @@ public DeprovisionDecision requestDeprovision(
 }
 ~~~
 
-Đây là pseudocode mô tả ranh giới trách nhiệm. Chữ ký thật của ServiceInstanceService, request model, reactive type và response object phụ thuộc phiên bản Spring Cloud Open Service Broker đang dùng. Không sao chép trực tiếp đoạn code vào project nếu chưa ánh xạ nó với API thư viện hiện tại.
+This is pseudocode illustrating responsibility boundaries. Exact signatures of `ServiceInstanceService`, request models, reactive types, and response objects depend on the Spring Cloud Open Service Broker version in use. Do not copy this snippet directly into a project without aligning it with your current library API.
 
-### 9.1. Không xóa trực tiếp trong controller
+### 9.1. Do not delete directly inside the controller
 
-Controller hoặc handler giao thức nên làm nhiệm vụ chuyển request vào application service. Không đặt toàn bộ logic truy vấn owner, so sánh ID và gọi backend trong controller.
+Controllers or protocol handlers should only forward requests into the application service. Never put all owner lookup, ID comparison, and backend invocation logic inside the controller.
 
-Lợi ích của cách tách lớp:
+Benefits of this layering:
 
-- Có thể unit test policy service độc lập.
-- Có thể dùng cùng logic khi chạy cleanup từ worker hoặc công cụ quản trị.
-- Có một nơi duy nhất để kiểm tra tenant và service identity.
-- Có thể thay backend mà không thay đổi hợp đồng OSB API.
-- Dễ audit và theo dõi operation.
+- Policy services can be unit-tested independently.
+- The same logic can be reused when running cleanup from workers or administrative tools.
+- There is a single place to enforce tenant and service identity checks.
+- Backends can be swapped without changing the OSB API contract.
+- Operations are easy to audit and trace.
 
-### 9.2. Xác minh lại trong worker
+### 9.2. Re-verifying inside the worker
 
-Application service xác minh quyền khi tiếp nhận request. Nếu công việc được xử lý bất đồng bộ, worker cũng phải xác nhận operation vẫn thuộc instance và tenant đã ghi trong operation record trước khi gọi backend. Worker không nên nhận một resource ID tùy ý từ message mà không kiểm tra liên kết với instance.
+The application service verifies permissions when accepting the request. If work runs asynchronously, the worker must also confirm the operation still belongs to the instance and tenant recorded in the operation record before calling the backend. A worker should never accept an arbitrary resource ID from a message without verifying its link to the instance.
 
-Điều này giúp chống message giả, message cũ hoặc lỗi trong quá trình publish. Payload queue nên chứa operation ID hoặc instance ID; worker đọc dữ liệu có thẩm quyền từ database thay vì tin toàn bộ resource metadata được gửi trong message.
+This protects against forged messages, stale messages, or publishing bugs. Queue payloads should carry the operation ID or instance ID; the worker reads authoritative data from the database rather than trusting all resource metadata sent in the message.
 
-## 10. Bảo vệ khỏi IDOR và xóa nhầm tenant
+## 10. Defending against IDOR and cross-tenant deletion
 
-Insecure Direct Object Reference (IDOR) xảy ra khi ứng dụng nhận một ID từ client và cho phép truy cập tài nguyên chỉ dựa vào ID đó mà không kiểm tra quyền sở hữu.
+Insecure Direct Object Reference (IDOR) occurs when an application accepts an ID from a client and grants access to a resource based solely on that ID without verifying ownership.
 
-Trong broker, IDOR có thể xảy ra khi:
+In a broker, IDOR can occur when:
 
-- Platform A gửi instance_id của platform B.
-- Tenant A thay service_id hoặc plan_id để khớp một tài nguyên khác.
-- Một người dùng có quyền tạo instance nhưng không có quyền xóa instance của tenant khác.
-- Worker nhận resource ID trong message nhưng không xác minh owner.
-- Endpoint quản trị bỏ qua tenant scope vì được coi là nội bộ.
+- Platform A sends an `instance_id` belonging to platform B.
+- Tenant A substitutes `service_id` or `plan_id` to match another resource.
+- A user allowed to create instances lacks permission to delete another tenant's instance.
+- A worker receives a resource ID in a message without verifying the owner.
+- An admin endpoint bypasses tenant scoping because it is treated as internal.
 
-Các biện pháp phòng vệ:
+Defenses:
 
-1. Xác thực platform trước khi xử lý.
-2. Truy vấn instance trong phạm vi platform hoặc tenant.
-3. So sánh service_id và plan_id với bản ghi đã lưu.
-4. Kiểm tra quyền hành động riêng cho deprovision.
-5. Không dùng client-supplied resource ID làm nguồn sự thật.
-6. Dùng ownership metadata ở backend và kiểm tra trước khi xóa.
-7. Audit mọi lần từ chối do owner hoặc ID mismatch.
-8. Dùng least privilege cho tài khoản backend.
+1. Authenticate the platform before processing.
+2. Query instances within the platform or tenant scope.
+3. Compare `service_id` and `plan_id` against stored records.
+4. Check action-specific permissions for deprovision.
+5. Never use client-supplied resource IDs as the source of truth.
+6. Attach ownership metadata at the backend and verify it before deletion.
+7. Audit every rejection caused by owner or ID mismatch.
+8. Apply least privilege to backend service accounts.
 
-Nếu backend hỗ trợ tag hoặc label, gắn instance ID, platform ID và tenant ID đã chuẩn hóa khi tạo tài nguyên. Trước khi xóa, adapter có thể xác minh metadata này khớp với resource ledger. Đây là lớp bảo vệ bổ sung nếu database broker có dữ liệu cũ hoặc resource ID bị nhầm.
+If the backend supports tags or labels, attach normalized instance ID, platform ID, and tenant ID when creating resources. Before deleting, the adapter can verify that this metadata matches the resource ledger. This provides an extra safeguard if the broker database has stale data or a resource ID was mismatched.
 
-## 11. Kiểm thử xác minh trước khi xóa
+## 11. Testing pre-deletion verification
 
-Một bộ test cần xác nhận không chỉ trường hợp xóa thành công mà cả trường hợp request không hợp lệ phải dừng trước khi backend bị gọi.
+A test suite must confirm not only successful deletion but also that invalid requests stop before the backend is called.
 
-| Kịch bản | Kết quả mong đợi | Backend delete được gọi? |
+| Scenario | Expected outcome | Backend delete called? |
 |---|---|---|
-| service_id khớp, plan_id khớp, owner hợp lệ | Chấp nhận deprovision | Có |
-| service_id không khớp | Từ chối request | Không |
-| plan_id không khớp | Từ chối request | Không |
-| Platform khác gửi instance ID | Không cho phép hoặc trả not found theo policy | Không |
-| Tenant không có quyền xóa | Từ chối request | Không |
-| Instance không tồn tại | Trả kết quả theo OSB API | Không |
-| Instance đang update | Xử lý conflict hoặc điều phối an toàn | Không xóa đồng thời |
-| Request DELETE lặp khi đang xóa | Trả operation hiện tại | Không tạo delete workflow thứ hai |
-| Instance đã xóa | Idempotent theo chính sách | Không tạo tác động mới |
-| Backend resource tag không khớp owner | Dừng cleanup và cảnh báo | Không |
-| Query thiếu plan_id | Trả lỗi request | Không |
+| Matching service_id, matching plan_id, valid owner | Deprovision accepted | Yes |
+| service_id mismatch | Request rejected | No |
+| plan_id mismatch | Request rejected | No |
+| Another platform sends instance ID | Disallowed or returns not found per policy | No |
+| Tenant lacks delete permission | Request rejected | No |
+| Instance does not exist | Returns response per OSB API | No |
+| Instance is updating | Handles conflict or coordinates safely | No concurrent delete |
+| Duplicate DELETE while deleting | Returns current operation | Does not start second delete workflow |
+| Instance already deleted | Idempotent per policy | No new side effects |
+| Backend resource tag mismatches owner | Stops cleanup and alerts | No |
+| Query missing plan_id | Returns request error | No |
 
-### 11.1. Unit test cho service và plan mismatch
+### 11.1. Unit test for service and plan mismatch
 
-Ví dụ kiểm tra request có plan_id sai:
+Example testing a request with the wrong `plan_id`:
 
 ~~~java
 @Test
@@ -598,74 +598,74 @@ void rejectsDeprovisionWhenPlanDoesNotMatch() {
 }
 ~~~
 
-Test này xác nhận broker không gọi backend khi plan không khớp. Cần có test tương tự cho service ID, platform ID và tenant ownership.
+This test confirms the broker does not invoke the backend when the plan mismatches. Similar tests are needed for service ID, platform ID, and tenant ownership.
 
-### 11.2. Integration test cho request OSB
+### 11.2. Integration tests for OSB requests
 
-Gửi DELETE đến endpoint broker trong các tình huống:
+Send DELETE to the broker endpoint under these conditions:
 
-- Credentials hợp lệ và ID khớp.
-- Credentials sai.
-- service_id sai.
-- plan_id sai.
-- Instance thuộc platform khác.
-- Instance đang có update operation.
-- Request được gửi lại sau khi response đầu tiên bị mất.
+- Valid credentials and matching IDs.
+- Invalid credentials.
+- Wrong `service_id`.
+- Wrong `plan_id`.
+- Instance belonging to another platform.
+- Instance with an active update operation.
+- Request resent after the first response was lost.
 
-Kiểm tra status code, response body, operation record và số lần backend adapter nhận lệnh. Với trường hợp từ chối, phải xác nhận không có lệnh delete nào được gửi xuống backend.
+Verify status codes, response bodies, operation records, and the number of times the backend adapter received commands. For rejected cases, confirm that zero delete commands were sent to the backend.
 
-## 12. Audit, log và vận hành
+## 12. Auditing, logging, and operations
 
-Deprovision là thao tác nhạy cảm nên cần audit đủ để trả lời ai đã yêu cầu xóa, tài nguyên nào bị tác động và vì sao broker chấp nhận hoặc từ chối.
+Deprovisioning is a sensitive operation, so auditing must be thorough enough to answer who requested deletion, which resources were affected, and why the broker accepted or rejected it.
 
-Các trường audit hữu ích:
+Useful audit fields:
 
-- instance_id.
-- service_id và plan_id từ request.
-- service_id và plan_id đã lưu.
-- platform_id và tenant_id.
-- actor hoặc originating identity đã xác thực.
-- operation_id.
-- quyết định authorization.
-- trạng thái instance trước và sau.
-- backend resource reference đã được che phù hợp.
-- thời điểm và kết quả.
+- `instance_id`.
+- `service_id` and `plan_id` from the request.
+- Stored `service_id` and `plan_id`.
+- `platform_id` and `tenant_id`.
+- Authenticated actor or originating identity.
+- `operation_id`.
+- Authorization decision.
+- Instance state before and after.
+- Appropriately masked backend resource reference.
+- Timestamp and outcome.
 
-Không ghi Authorization header, password, token hoặc connection string vào log. Khi ghi mismatch, có thể ghi ID đã chuẩn hóa hoặc mã tham chiếu phục vụ điều tra theo chính sách bảo vệ dữ liệu.
+Never log `Authorization` headers, passwords, tokens, or connection strings. When logging mismatches, record normalized IDs or reference codes for investigation under data protection policies.
 
-Metric có thể gồm:
+Metrics can include:
 
-- Số request deprovision theo kết quả.
-- Số request bị từ chối do service/plan mismatch.
-- Số request bị từ chối do ownership.
-- Thời gian deprovision đồng bộ và bất đồng bộ.
-- Số operation đang DEPROVISIONING.
-- Số lần retry backend delete.
-- Số tài nguyên còn cleanup pending.
+- Count of deprovision requests by outcome.
+- Count of requests rejected due to service/plan mismatch.
+- Count of requests rejected due to ownership.
+- Synchronous and asynchronous deprovision duration.
+- Count of operations currently `DEPROVISIONING`.
+- Backend delete retry count.
+- Count of resources with pending cleanup.
 
-Không dùng instance ID hoặc tenant ID làm metric label có cardinality cao. Dùng nhãn giới hạn như provider, result và operation type.
+Do not use instance IDs or tenant IDs as high-cardinality metric labels. Use bounded labels such as provider, result, and operation type.
 
-## 13. Checklist trước khi gọi backend delete
+## 13. Checklist before calling backend delete
 
-Trước khi backend adapter thực hiện thao tác xóa, broker nên xác nhận:
+Before the backend adapter performs deletion, the broker should confirm:
 
-- Request đã được xác thực và API version được hỗ trợ.
-- instance_id được tìm trong phạm vi platform/tenant phù hợp.
-- service_id khớp với service đã lưu.
-- plan_id khớp với plan hiện tại theo trạng thái đã hoàn tất.
-- Owner và tenant đã được xác minh.
-- Caller có quyền deprovision instance.
-- Không có operation xung đột hoặc đã xử lý theo chính sách.
-- Instance được chuyển sang DEPROVISIONING bằng cập nhật có điều kiện.
-- Backend resource reference lấy từ dữ liệu broker đã lưu.
-- Ownership metadata của backend khớp nếu backend hỗ trợ kiểm tra.
-- Operation và outbox event đã được ghi bền vững nếu chạy bất đồng bộ.
-- Audit được ghi mà không lộ secret.
+- Request is authenticated and API version is supported.
+- `instance_id` was resolved within the proper platform/tenant scope.
+- `service_id` matches the stored service.
+- `plan_id` matches the current plan according to completed state.
+- Owner and tenant have been verified.
+- Caller is authorized to deprovision the instance.
+- No conflicting operations exist, or they are handled per policy.
+- Instance transitioned to `DEPROVISIONING` via a conditional update.
+- Backend resource reference comes from stored broker data.
+- Backend ownership metadata matches if the backend supports verification.
+- Operation and outbox event are durably persisted when running asynchronously.
+- Audit is recorded without exposing secrets.
 
-Nếu bất kỳ điều kiện định danh hoặc quyền sở hữu nào không đạt, dừng trước khi gọi backend. Việc từ chối request an toàn hơn một lần xóa nhầm không thể phục hồi.
+If any identity or ownership check fails, stop before calling the backend. Rejecting a request is safer than an unrecoverable accidental deletion.
 
-## Kết luận
+## Conclusion
 
-Deprovision cần xác minh đầy đủ định danh và quyền sở hữu trước khi xóa tài nguyên. service_id và plan_id trong request phải được đối chiếu với dữ liệu đã lưu của instance; quyền của platform và tenant phải được kiểm tra dựa trên thông tin đã xác thực và ownership được ghi nhận từ lúc provision.
+Deprovisioning requires complete identity and ownership verification before deleting resources. `service_id` and `plan_id` in the request must be cross-checked against the instance's stored data; platform and tenant permissions must be verified using authenticated identity and ownership recorded at provision time.
 
-Trong Spring Cloud Service Broker, hãy gom các kiểm tra vào application service hoặc policy service, truy vấn instance trong phạm vi caller, kiểm soát state transition và chỉ gọi backend sau khi xác minh hoàn tất. Kết hợp operation bền vững, idempotency, outbox, audit và test các trường hợp mismatch để ngăn IDOR, race condition và xóa nhầm tài nguyên giữa các tenant.
+In Spring Cloud Service Broker, consolidate checks inside the application service or policy service, query instances within the caller's scope, enforce conditional state transitions, and invoke the backend only after verification completes. Combine durable operations, idempotency, outbox, auditing, and mismatch tests to prevent IDOR, race conditions, and accidental cross-tenant resource deletion.

@@ -1,12 +1,12 @@
-# SlicedResourcesAssembler và SlicedModel cho Slice theo hỗ trợ
+# SlicedResourcesAssembler and SlicedModel for Slice Where Supported
 
-Một màn hình có nút “Xem thêm” thường cần biết còn dữ liệu tiếp theo hay không, nhưng không cần biết toàn bộ tập kết quả có bao nhiêu phần tử hoặc bao nhiêu trang. Nếu repository trả `Slice<T>`, biểu diễn HTTP nên giữ đúng mức thông tin ấy, thay vì tự tạo tổng số để làm response trông giống một `Page<T>`.
+A screen with a "Load more" button typically needs to know whether more data follows, without needing to know how many total elements or total pages exist across the entire result set. If a repository returns `Slice<T>`, the HTTP representation should preserve that exact level of information instead of fabricating a total count to make the response look like a `Page<T>`.
 
-Trong chương **Biểu diễn kết quả web** của **Spring Data Commons**, bài học này trình bày cách chuyển kết quả `Slice` thành tài nguyên web có nội dung, metadata và liên kết điều hướng. Ở bộ phiên bản hỗ trợ, `SlicedResourcesAssembler` và mô hình `SlicedModel` phục vụ việc biểu diễn slice trong hệ sinh thái Spring Data Web và Spring HATEOAS. Khả năng truy vấn, projection, cách lấy thêm dữ liệu và cơ chế phân trang thực tế vẫn phụ thuộc module lưu trữ.
+In the **Web Result Representation** chapter of **Spring Data Commons**, this lesson presents how to transform a `Slice` result into a web resource with content, metadata, and navigation links. In supporting version sets, `SlicedResourcesAssembler` and the `SlicedModel` model handle slice representation in the Spring Data Web and Spring HATEOAS ecosystem. Query capabilities, projections, how extra records are probed, and actual pagination mechanics still depend on the storage module.
 
-## 1. Slice diễn tả điều gì?
+## 1. What Does Slice Express?
 
-`Slice<T>` cung cấp nội dung của một lát kết quả cùng thông tin điều hướng, chẳng hạn:
+`Slice<T>` provides the content of a slice of results along with navigation information, such as:
 
 ```java
 slice.getContent();
@@ -19,69 +19,69 @@ slice.isFirst();
 slice.isLast();
 ```
 
-Khác với `Page<T>`, hợp đồng `Slice<T>` không yêu cầu cung cấp `getTotalElements()` hoặc `getTotalPages()`.
+Unlike `Page<T>`, the `Slice<T>` contract does not require providing `getTotalElements()` or `getTotalPages()`.
 
-| Nhu cầu | Slice | Page |
+| Need | Slice | Page |
 |---|---|---|
-| Nội dung hiện tại | Có | Có |
-| Vị trí và kích thước theo Pageable | Có | Có |
-| Biết còn lát tiếp theo | Có | Có |
-| Tổng số phần tử của tập kết quả | Không thuộc hợp đồng | Có |
-| Tổng số trang | Không thuộc hợp đồng | Có |
+| Current content | Yes | Yes |
+| Position and size per Pageable | Yes | Yes |
+| Know if a next slice exists | Yes | Yes |
+| Total elements in result set | Not part of contract | Yes |
+| Total number of pages | Not part of contract | Yes |
 
-`Page` mở rộng khả năng của `Slice`. Tuy nhiên, một kết quả chỉ được biết dưới dạng `Slice` không tự có tổng số đáng tin cậy để công khai.
+`Page` extends `Slice`'s capabilities. However, a result only known as a `Slice` does not inherently have a reliable total count to expose.
 
-Cần phân biệt `getSize()` và `getNumberOfElements()`: kích thước yêu cầu có thể là 20, trong khi lát cuối chỉ chứa 3 phần tử. Không dùng số phần tử hiện tại làm tổng số của toàn bộ truy vấn.
+Distinguish `getSize()` from `getNumberOfElements()`: the requested size may be 20, while the last slice contains only 3 elements. Do not use the current element count as the total of the entire query.
 
-## 2. Vai trò của assembler và model
+## 2. Roles of the Assembler and Model
 
-Một đường xử lý có thể được tổ chức như sau:
+A processing pipeline can be organized as follows:
 
 ```text
-Request với bộ lọc và Pageable
-    → service kiểm tra phạm vi nghiệp vụ
-    → repository của module trả Slice
-    → map từng phần tử sang DTO công khai
-    → SlicedResourcesAssembler tạo biểu diễn tài nguyên
-    → serializer của media type tạo response HTTP
+Request with filters and Pageable
+    → service checks business scope
+    → store-module repository returns Slice
+    → map each element to public DTO
+    → SlicedResourcesAssembler builds resource representation
+    → media type serializer produces HTTP response
 ```
 
-Các thành phần có trách nhiệm khác nhau:
+Components carry distinct responsibilities:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| Repository | Thực hiện truy vấn có phạm vi và trả kết quả Slice đúng nghĩa |
-| Service | Áp dụng quyền, tenant, transaction và chuyển nội dung khi cần |
-| Assembler phần tử | Tạo biểu diễn và liên kết của một phần tử |
-| `SlicedResourcesAssembler` | Chuyển Slice thành mô hình tài nguyên có điều hướng tương ứng |
-| `SlicedModel` | Chứa biểu diễn slice ở tầng web/hypermedia theo thư viện hỗ trợ |
-| HTTP serializer | Mã hóa model theo media type và cấu hình đang dùng |
+| Repository | Executes scoped queries and returns a genuine Slice result |
+| Service | Enforces permissions, tenant, transactions, and transforms content as needed |
+| Element assembler | Builds the representation and links for a single element |
+| `SlicedResourcesAssembler` | Converts Slice into a resource model with corresponding navigation |
+| `SlicedModel` | Holds the slice representation at the web/hypermedia layer per supporting library |
+| HTTP serializer | Encodes the model according to the active media type and configuration |
 
-Assembler không tự chạy lại truy vấn để tìm tổng số, không tự xác thực người dùng và không làm một backend chưa có khả năng phân trang trở nên hỗ trợ mọi thao tác trang.
+The assembler does not re-run queries to find totals, authenticate users, or make a backend without pagination support suddenly handle every page operation.
 
-Model cũng không phải repository. Dùng một kiểu model web không thay đổi driver, câu truy vấn hoặc khả năng của derived query.
+Nor is the model a repository. Using a web model type does not change drivers, query statements, or derived query capabilities.
 
-## 3. Điều kiện hỗ trợ phải được xác định trước
+## 3. Support Conditions Must Be Verified First
 
-Không nên mặc định mọi phiên bản Spring Data Commons hoặc Spring HATEOAS đều có cùng lớp và overload dành cho slice.
+Do not assume every version of Spring Data Commons or Spring HATEOAS has identical classes and overloads for slices.
 
-Cần xác định đủ các điều kiện sau trong ứng dụng thực tế:
+Confirm all of the following conditions in the real application:
 
-1. Module persistence hỗ trợ kiểu truy vấn trả `Slice` mà ứng dụng cần.
-2. Bộ phiên bản Spring Data Web đang dùng có `SlicedResourcesAssembler` và cơ chế tích hợp tương ứng.
-3. Spring HATEOAS cùng hạ tầng web/serialization cần thiết được cấu hình tương thích.
-4. Controller sử dụng resolver và assembler thích hợp với stack web đang chạy.
-5. Media type và schema response được công bố đúng với model đã chọn.
+1. The persistence module supports the `Slice`-returning query type the application needs.
+2. The Spring Data Web version in use provides `SlicedResourcesAssembler` and its corresponding integration mechanism.
+3. Spring HATEOAS and required web/serialization infrastructure are compatibly configured.
+4. Controllers use resolvers and assemblers suited to the running web stack.
+5. Media types and response schemas are published consistently with the chosen model.
 
-Các ví dụ assembler bên dưới áp dụng cho **Spring MVC với bộ thư viện có API tương ứng**. Nếu phiên bản chưa cung cấp lớp hoặc hỗ trợ phân giải assembler, không tự tạo import tưởng tượng, ép kiểu từ assembler của `Page`, hoặc chắp vá các phiên bản thư viện không tương thích.
+The assembler examples below apply to **Spring MVC with a library set providing the corresponding APIs**. If your version does not yet provide the class or assembler resolution support, do not invent imaginary imports, cast from `Page`'s assembler, or mix incompatible library versions.
 
-Trong ứng dụng có dependency management, cần nâng cấp theo bộ phiên bản được quản lý. Nếu chưa thể dùng assembler slice, vẫn có thể định nghĩa DTO slice của ứng dụng; phần 11 minh họa cách này mà không cần giả tổng số.
+In applications with dependency management, upgrade across the managed bill of materials. If a slice assembler cannot yet be used, you can still define an application slice DTO; Section 11 illustrates this without fabricating totals.
 
-Không suy ra rằng một ví dụ MVC có thể được sao chép nguyên sang WebFlux hoặc một đường truy cập coroutine. Cách đăng ký resolver, kiểu trả về bất đồng bộ và quá trình tạo liên kết cần phù hợp với stack tương ứng.
+Do not assume an MVC example can be copied verbatim to WebFlux or a coroutine access path. Resolver registration, async return types, and link creation must match the respective stack.
 
-## 4. Repository phải thực sự trả kết quả Slice
+## 4. The Repository Must Actually Return a Slice Result
 
-Một hợp đồng repository minh họa:
+An illustrative repository contract:
 
 ```java
 import java.util.UUID;
@@ -99,7 +99,7 @@ interface ArticleReadRepository extends Repository<Article, Long> {
 }
 ```
 
-Ví dụ giả định `Article` có `status`, `tenantId` và mapping hợp lệ, còn module lưu trữ hỗ trợ derived query cùng kiểu kết quả này. Các domain type của ứng dụng có thể bao gồm:
+The example assumes `Article` has `status`, `tenantId`, and valid mappings, and the storage module supports derived queries with this return type. Application domain types might include:
 
 ```java
 enum ArticleStatus {
@@ -112,7 +112,7 @@ record ArticleSummary(Long id, String title) {
 }
 ```
 
-Service có thể đổi nội dung mà vẫn giữ ngữ nghĩa điều hướng:
+The service can transform content while preserving navigation semantics:
 
 ```java
 Slice<Article> articles = repository.findByStatusAndTenantId(
@@ -124,32 +124,32 @@ Slice<ArticleSummary> summaries = articles.map(article ->
         new ArticleSummary(article.getId(), article.getTitle()));
 ```
 
-`verifiedTenantId` phải đến từ cơ chế xác định tenant của ứng dụng. Việc nhận một tenant ID từ request không tự chứng minh quyền truy cập tenant đó.
+`verifiedTenantId` must come from the application's tenant resolution mechanism. Receiving a tenant ID from a request does not by itself prove permission to access that tenant.
 
-Đây là minh họa cho cách sử dụng abstraction. Một số module có yêu cầu hoặc hạn chế riêng về phân trang, truy vấn, projection và sắp xếp. Không coi chữ ký trên là bằng chứng mọi module đều thực hiện nó giống nhau.
+This illustrates how to use the abstraction. Some modules have specific requirements or restrictions around pagination, queries, projections, and sorting. Do not treat the signature above as proof that every module executes it identically.
 
-Nếu dùng projection trả thẳng `ArticleSummary`, cần xác nhận module và kiểu truy vấn hỗ trợ projection đó. Chuyển sang DTO và tạo lớp bao slice là hai quyết định riêng.
+If using a projection returning `ArticleSummary` directly, verify that the module and query type support that projection. Mapping to DTOs and building a slice wrapper are two separate decisions.
 
-## 5. Vì sao Slice có thể tránh nhu cầu đếm tổng?
+## 5. Why Can Slice Avoid Total Count Queries?
 
-Một chiến lược phổ biến là yêu cầu tối đa `size + 1` phần tử theo cùng bộ lọc và thứ tự:
+A common strategy is requesting up to `size + 1` elements under the same filters and ordering:
 
 ```text
-Kích thước công khai: 20
-Số phần tử thăm dò tối đa: 21
+Public size: 20
+Max probe elements: 21
 
-Có 21 phần tử:
-    trả 20 phần tử
+If 21 elements found:
+    return 20 elements
     hasNext = true
 
-Có tối đa 20 phần tử:
-    trả số phần tử đã tìm được
+If at most 20 elements found:
+    return found elements
     hasNext = false
 ```
 
-Đây là một chiến lược thường gặp, không phải mô tả bắt buộc của mọi driver hoặc module. Backend có thể có cơ chế tiếp tục riêng.
+This is a common strategy, not a mandatory specification for every driver or module. A backend may have its own continuation mechanism.
 
-Nếu tự triển khai repository fragment theo chiến lược thăm dò, có thể tạo `SliceImpl` từ kết quả đã truy vấn:
+If implementing a custom repository fragment using the probing strategy, you can construct `SliceImpl` from the queried results:
 
 ```java
 import java.util.ArrayList;
@@ -161,7 +161,7 @@ import org.springframework.data.domain.SliceImpl;
 
 static <T> Slice<T> fromProbe(List<T> fetched, Pageable pageable) {
     if (pageable.isUnpaged()) {
-        throw new IllegalArgumentException("Ví dụ này yêu cầu Pageable có phân trang");
+        throw new IllegalArgumentException("This example requires a paged Pageable");
     }
 
     int size = pageable.getPageSize();
@@ -173,13 +173,13 @@ static <T> Slice<T> fromProbe(List<T> fetched, Pageable pageable) {
 }
 ```
 
-Hàm trên chỉ chuyển kết quả thăm dò thành slice. Phần truy vấn trước nó phải thực sự lấy dữ liệu đúng offset/cơ chế tiếp tục, đúng thứ tự và đủ để kết luận `hasNext`; đồng thời cần có giới hạn size phù hợp.
+The function above only converts probe results into a slice. The preceding query must actually fetch data at the right offset/continuation point, in the right order, and sufficient to determine `hasNext`; it also needs an appropriate size cap.
 
-Lấy đúng 20 phần tử rồi đặt `hasNext = true` chỉ vì nhận đủ 20 là suy luận thiếu dữ kiện: có thể đó chính là 20 phần tử cuối cùng. Ngược lại, không được đưa phần tử thăm dò thứ 21 vào `content` nếu hợp đồng công khai size là 20.
+Fetching exactly 20 elements and setting `hasNext = true` just because 20 came back is an unsupported inference: those 20 could be the very last elements. Conversely, never include the 21st probe element in `content` when the public contract specifies size 20.
 
-## 6. Gắn assembler phần tử
+## 6. Attaching an Element Assembler
 
-Với hypermedia, mỗi phần tử có thể được bọc bằng `EntityModel` và có liên kết chi tiết riêng:
+With hypermedia, each element can be wrapped in `EntityModel` with its own detail link:
 
 ```java
 import org.springframework.hateoas.EntityModel;
@@ -200,15 +200,15 @@ class ArticleSummaryAssembler implements
 }
 ```
 
-Ví dụ giả định ID kiểu `Long` và ứng dụng có endpoint chi tiết tương ứng. Liên kết ở đây là URI tương đối theo thiết kế minh họa. Ứng dụng cần chọn cách xây dựng URI phù hợp nếu có context path, reverse proxy hoặc yêu cầu liên kết tuyệt đối.
+The example assumes a `Long` ID and a corresponding detail endpoint in the application. The link here is a relative URI for illustration. Applications should choose an appropriate URI construction approach when dealing with context paths, reverse proxies, or absolute link requirements.
 
-Assembler phần tử chỉ tạo biểu diễn. Không nên thêm một truy vấn repository cho từng phần tử chỉ để tạo link từ ID đã có; cách đó có thể làm chi phí tăng theo số phần tử.
+An element assembler only builds representations. Do not add a repository query per element just to construct a link from an ID you already have; that can make cost scale with element count.
 
-Liên kết xuất hiện không thay thế kiểm tra quyền tại endpoint đích. Client vẫn phải được xác thực và kiểm tra phạm vi khi theo liên kết.
+The presence of a link does not replace authorization checks on the target endpoint. Clients must still be authenticated and scope-checked when following links.
 
-## 7. Dùng SlicedResourcesAssembler trong controller
+## 7. Using SlicedResourcesAssembler in a Controller
 
-Với API và resolver slice assembler được bộ thư viện hỗ trợ, một controller có thể có dạng:
+With slice assembler APIs and resolvers supported by the library set, a controller can look like:
 
 ```java
 import org.springframework.data.domain.Pageable;
@@ -252,34 +252,34 @@ class ArticleController {
 }
 ```
 
-`ArticleQueryService.findVisible(...)` là hợp đồng nghiệp vụ của ví dụ: nó xác định tenant/quyền truy cập, gọi repository phù hợp và trả `Slice<ArticleSummary>`. Ví dụ giả định domain có `publishedAt`, `id` và module hỗ trợ thứ tự đã chọn.
+`ArticleQueryService.findVisible(...)` is the example's business contract: it resolves tenant/access permissions, calls the right repository, and returns `Slice<ArticleSummary>`. The example assumes the domain has `publishedAt`, `id`, and that the module supports the chosen ordering.
 
-`RepresentationModel<?>` là kiểu cha của biểu diễn hypermedia. Kết quả cụ thể được slice assembler tạo theo API của bộ phiên bản hỗ trợ. Khi khai báo trực tiếp kiểu `SlicedModel` trong dự án, cần dùng đúng kiểu và generic mà bộ Spring Data/Spring HATEOAS đó cung cấp.
+`RepresentationModel<?>` is the supertype of hypermedia representations. The concrete result is built by the slice assembler according to the supporting version's API. When declaring `SlicedModel` directly in a project, use the exact type and generics provided by that Spring Data/Spring HATEOAS release.
 
-Dùng kiểu cha ở chữ ký không làm schema tự biến mất: hợp đồng HTTP vẫn là biểu diễn do assembler, model, media type và serializer đang dùng tạo ra.
+Using the supertype in the signature does not make the schema disappear: the HTTP contract remains the representation produced by the assembler, model, media type, and serializer in use.
 
-Khai báo `produces = "application/hal+json"` cần đi cùng hạ tầng HAL được cấu hình. Chỉ viết media type trên annotation không tự cài thư viện hoặc đăng ký mọi module serialization cần thiết.
+Declaring `produces = "application/hal+json"` must be paired with configured HAL infrastructure. Writing a media type on an annotation alone does not install libraries or register all required serialization modules.
 
-## 8. SlicedModel giữ ngữ nghĩa điều hướng của slice
+## 8. SlicedModel Preserves Slice Navigation Semantics
 
-Mô hình slice cần diễn đạt được nội dung hiện tại và điều hướng phù hợp mà không giả định có tổng số. Khi dùng hypermedia, client nên đọc các relation liên quan thay vì tự suy ra mọi URL từ cấu trúc nội bộ.
+The slice model must express current content and appropriate navigation without assuming a total count. When using hypermedia, clients should read relevant relations rather than inferring every URL from internal structure.
 
-| Relation/khái niệm | Ý nghĩa cần xác định |
+| Relation/concept | Semantics to establish |
 |---|---|
-| `self` | Tài nguyên kết quả hiện tại, gồm ngữ cảnh truy vấn cần thiết |
-| `next` | Lát tiếp theo khi kết quả cho biết còn dữ liệu |
-| `prev` | Lát trước khi có điều hướng về trước phù hợp |
-| Trang đầu | Có thể biểu diễn nếu model/assembler và backend hỗ trợ |
-| Trang cuối | Không tự xác định được chỉ từ một Slice chưa có tổng số |
+| `self` | Current result resource, including necessary query context |
+| `next` | Next slice when results indicate more data exists |
+| `prev` | Previous slice when backward navigation applies |
+| First page | Can be represented if supported by model/assembler and backend |
+| Last page | Cannot be determined solely from a Slice lacking a total count |
 
-Một biểu diễn HAL **rút gọn để minh họa relation** có thể trông như:
+A HAL representation **condensed to illustrate relations** might look like:
 
 ```json
 {
   "_embedded": {
     "articles": [
-      {"id": 101, "title": "Bài viết A"},
-      {"id": 102, "title": "Bài viết B"}
+      {"id": 101, "title": "Article A"},
+      {"id": 102, "title": "Article B"}
     ]
   },
   "_links": {
@@ -293,13 +293,13 @@ Một biểu diễn HAL **rút gọn để minh họa relation** có thể trôn
 }
 ```
 
-Ví dụ cố ý chỉ trình bày nội dung và liên kết. Tên relation của collection, metadata slice, các link bổ sung và cấu trúc đầy đủ phải theo model, serializer và cấu hình thực tế; không dùng JSON rút gọn này làm schema bắt buộc cho mọi phiên bản.
+The example intentionally shows only content and links. Collection relation names, slice metadata, extra links, and full structure must follow your actual model, serializer, and configuration; do not treat this condensed JSON as a mandatory schema across all versions.
 
-Không thêm `totalElements` hoặc `totalPages` chỉ để lấp chỗ trong response. Nếu client cần tổng số chính xác, phải có đường truy vấn và hợp đồng riêng cung cấp thông tin đó, hoặc chọn `Page` khi phù hợp.
+Do not add `totalElements` or `totalPages` just to pad fields in the response. If clients need an exact total, provide a separate query path and contract for it, or choose `Page` when appropriate.
 
-## 9. Liên kết phải giữ đúng ngữ cảnh truy vấn
+## 9. Links Must Preserve Query Context
 
-Một URL phân trang không chỉ có `page` và `size`. Nó có thể còn gồm:
+A pagination URL does not contain only `page` and `size`. It may also include:
 
 ```text
 status=PUBLISHED
@@ -308,47 +308,47 @@ sort=publishedAt,desc
 sort=id,desc
 ```
 
-Nếu `next` làm mất `status` hoặc `category`, client đang chuyển sang tập kết quả khác. Nếu mất một tiêu chí sort, thứ tự có thể thay đổi giữa các lần đọc.
+If `next` drops `status` or `category`, the client shifts to a different dataset. If a sort criterion is lost, ordering can change between reads.
 
-Cần bảo đảm các liên kết giữ đúng bộ lọc, sort, kích thước và quy ước tên tham số mà endpoint sử dụng. Khi cần base link tùy biến, hãy dùng API tạo liên kết mà phiên bản assembler hỗ trợ, thay vì tự nối chuỗi query parameter thiếu kiểm soát.
+Ensure links preserve filters, sorting, size, and parameter naming conventions used by the endpoint. When a custom base link is needed, use the link-building API supported by your assembler version rather than concatenating query strings uncontrollably.
 
-Các điểm phải chú ý:
+Key points to watch:
 
-- Một query parameter như `sort` có thể xuất hiện nhiều lần; cấu trúc chỉ giữ một giá trị có thể làm mất tiêu chí.
-- Nếu request đánh số trang từ 1, liên kết HTTP phải theo đúng quy ước đó, dù số trang nội bộ vẫn bắt đầu từ 0.
-- Nếu dùng qualifier cho nhiều nhóm `Pageable`, cần cấu hình assembler/resolver gắn với đúng nhóm; không suy ra `page` luôn là tên cần ghi.
-- Reverse proxy hoặc context path có thể ảnh hưởng URI công khai mà client cần theo.
-- Base link do ứng dụng truyền vào phải chứa đúng ngữ cảnh truy vấn được công bố.
+- A query parameter like `sort` can appear multiple times; structures keeping only one value drop criteria.
+- If requests use 1-based page numbers, HTTP links must follow that convention even when internal page numbers remain zero-based.
+- When using qualifiers for multiple `Pageable` groups, configure assemblers/resolvers bound to the right group; do not assume `page` is always the parameter name to emit.
+- Reverse proxies or context paths can affect public URIs clients must follow.
+- A base link passed by the application must contain the published query context.
 
-Không hứa rằng mọi bộ lọc tùy biến đều tự được giữ trong mọi cấu hình. Cần quan sát các liên kết thực tế của endpoint và đối chiếu với hợp đồng API.
+Do not promise that every custom filter is automatically preserved in every configuration. Inspect actual endpoint links and verify them against the API contract.
 
-## 10. Chuyển Page sang Slice ở tầng web không làm truy vấn nhẹ đi
+## 10. Casting Page to Slice at the Web Layer Does Not Make the Query Lighter
 
-Vì `Page` cũng là `Slice`, mã sau có thể che giấu một quyết định truy vấn:
+Because `Page` is also a `Slice`, the following code can hide a query decision:
 
 ```java
 Slice<Article> slice = pagingRepository.findAll(pageable);
 ```
 
-Nếu phương thức `findAll(pageable)` thực tế trả `Page<Article>`, repository vẫn thực hiện đường truy vấn của hợp đồng `Page`. Việc gán kết quả cho biến `Slice` không tự loại bỏ công việc tính tổng đã xảy ra hoặc có thể được thực hiện.
+If `findAll(pageable)` actually returns `Page<Article>`, the repository still runs the query path of the `Page` contract. Assigning the result to a `Slice` variable does not undo total calculation work that already ran or may execute.
 
-Tương tự, dùng slice assembler để biểu diễn một đối tượng `Page` chỉ thay cách công khai kết quả ở web. Nó không quay ngược lại thay đổi câu truy vấn.
+Similarly, using a slice assembler to represent a `Page` object only changes how results are exposed on the web. It does not reach back and alter the query.
 
-Nếu mục tiêu là tránh nhu cầu đếm tổng, cần chọn phương thức repository hoặc fragment thực sự trả kết quả slice theo khả năng module. Cũng không nên khẳng định mọi `Page` luôn chạy một câu count riêng: module có thể tối ưu trong một số trường hợp. Điều cần kiểm soát là hợp đồng và đường truy cập dữ liệu thực tế.
+If the goal is to avoid total count queries, select a repository method or fragment that genuinely returns a slice per module capabilities. Nor should you claim every `Page` always runs a separate count query: modules may optimize in some situations. What must be controlled is the contract and actual data access path.
 
-Mối liên hệ đúng là:
+The true relationship is:
 
 ```text
-Muốn đổi JSON:
-    chọn biểu diễn web thích hợp.
+Want to change JSON:
+    choose the appropriate web representation.
 
-Muốn đổi công việc truy vấn:
-    chọn phương thức repository và chiến lược truy cập thích hợp.
+Want to change query work:
+    choose the appropriate repository method and access strategy.
 ```
 
-## 11. Phương án DTO khi chưa có assembler phù hợp
+## 11. DTO Option When No Suitable Assembler Is Available
 
-Nếu phiên bản hoặc hạ tầng hiện tại chưa hỗ trợ slice assembler, có thể giữ đúng ngữ nghĩa bằng DTO riêng:
+If your current version or infrastructure does not support a slice assembler, you can preserve the exact semantics with a custom DTO:
 
 ```java
 import java.util.List;
@@ -378,9 +378,9 @@ record SliceMetadata(
 }
 ```
 
-Ví dụ dùng Java record và giả định nội dung không chứa phần tử `null` để phù hợp với `List.copyOf`. Nếu hợp đồng nội dung cho phép `null`, cần chọn cách kiểm tra hoặc sao chép thích hợp.
+The example uses Java records and assumes content contains no `null` elements to match `List.copyOf`. If the content contract allows `null`, choose appropriate validation or copying.
 
-Controller có thể trả:
+The controller can return:
 
 ```java
 @GetMapping("/api/articles")
@@ -389,13 +389,13 @@ SliceResponse<ArticleSummary> list(Pageable pageable) {
 }
 ```
 
-Đây là một phương án thay thế của endpoint, không đăng ký đồng thời mapping trùng với ví dụ HAL. Response do ứng dụng sở hữu có thể là:
+This is an alternative endpoint approach; do not register a duplicate mapping alongside the HAL example. The application-owned response might look like:
 
 ```json
 {
   "content": [
-    {"id": 101, "title": "Bài viết A"},
-    {"id": 102, "title": "Bài viết B"}
+    {"id": 101, "title": "Article A"},
+    {"id": 102, "title": "Article B"}
   ],
   "slice": {
     "number": 0,
@@ -407,116 +407,116 @@ SliceResponse<ArticleSummary> list(Pageable pageable) {
 }
 ```
 
-DTO này không tự có hypermedia link. Nếu hợp đồng cần link, ứng dụng phải tạo chúng đúng ngữ cảnh hoặc dùng hạ tầng hypermedia thích hợp.
+This DTO does not automatically include hypermedia links. If the contract requires links, the application must construct them with the proper context or use appropriate hypermedia infrastructure.
 
-Đây cũng không phải JSON mặc định được cam kết của mọi `SlicedModel`. Nó là schema riêng, có tên trường và chính sách do ứng dụng duy trì.
+Nor is this the committed default JSON of every `SlicedModel`. It is a custom schema whose field names and policies are maintained by the application.
 
-Không dùng `new PageImpl<>(content, pageable, content.size())` để biến slice thành page chỉ vì một assembler cũ yêu cầu `Page`. Độ dài nội dung hiện tại không phải tổng số, nên cách đó tạo metadata và liên kết điều hướng sai.
+Do not use `new PageImpl<>(content, pageable, content.size())` to turn a slice into a page just because an older assembler demands `Page`. Current content length is not the total count, so doing that produces wrong metadata and navigation links.
 
-## 12. Slice không tự là cursor hoặc snapshot
+## 12. Slice Is Not Automatically a Cursor or Snapshot
 
-Một `Slice` nhận `Pageable` vẫn có thể dựa trên offset, tùy module. Việc không có tổng số không tự biến nó thành keyset pagination hay cursor pagination.
+A `Slice` accepting `Pageable` can still be offset-based depending on the module. Lacking a total count does not automatically turn it into keyset pagination or cursor pagination.
 
-Giả sử thứ tự là `publishedAt DESC, id DESC`. Khóa `id` phá hòa giúp thứ tự xác định hơn khi nhiều bản ghi có cùng thời điểm, nhưng dữ liệu mới vẫn có thể được thêm vào trước lát đã đọc. Offset của lần sau có thể bị dịch chuyển.
+Suppose ordering is `publishedAt DESC, id DESC`. The `id` tie-breaker makes ordering more deterministic when records share the same timestamp, yet new records can still be inserted ahead of the read slice. The next offset can shift.
 
-Nếu yêu cầu tránh dịch chuyển hoặc hỗ trợ đọc dữ liệu lớn theo khóa tiếp tục, cần cân nhắc scrolling/cursor theo khả năng module và thiết kế hợp đồng tương ứng. Không tự nhét một cursor vào tham số `page` rồi mong `SlicedResourcesAssembler` hiểu nó.
+If avoiding drift or reading large datasets via a continuation key is required, consider scrolling/cursors per module capabilities and design the corresponding contract. Do not stuff a cursor into the `page` parameter and expect `SlicedResourcesAssembler` to understand it.
 
-Tương tự, `hasNext = true` là thông tin của kết quả truy vấn hiện tại. Khi client theo link sau đó, dữ liệu có thể đã thay đổi; không bảo đảm lát tiếp theo vẫn chứa đúng tập phần tử như tại thời điểm trước.
+Similarly, `hasNext = true` reflects the current query result. When the client follows the link later, data may have changed; there is no guarantee the next slice still holds the exact items from the earlier point in time.
 
-Assembler không cung cấp snapshot hoặc transaction trải qua nhiều request HTTP. Nếu nghiệp vụ cần snapshot, phải có cơ chế đọc và định danh snapshot thích hợp.
+The assembler does not provide snapshots or transactions spanning multiple HTTP requests. If business logic needs snapshots, implement an appropriate read and snapshot-identification mechanism.
 
-## 13. Giữ bộ lọc và quyền trong truy vấn
+## 13. Keeping Filters and Permissions Inside Queries
 
-Một lỗi thường gặp là truy vấn một slice rộng rồi lọc bớt dữ liệu theo quyền trong bộ nhớ:
+A common mistake is querying a wide slice and filtering out unauthorized records in memory:
 
 ```java
-// Mẫu cần xem lại thiết kế.
+// Pattern whose design needs review.
 var visible = source.getContent().stream()
         .filter(accessPolicy::canRead)
         .toList();
 ```
 
-Nếu sau đó vẫn giữ nguyên `hasNext` và metadata của `source`, response có thể có ít phần tử, nhiều lát rỗng hoặc điều hướng không phản ánh tập kết quả mà người dùng được phép xem.
+If you then keep `hasNext` and metadata from `source`, responses can have underfilled pages, empty slices, or navigation that fails to reflect the dataset the user is allowed to see.
 
-Cần đưa điều kiện tenant, trạng thái và quyền vào truy vấn hoặc cơ chế truy cập dữ liệu phù hợp khi có thể. Nếu nghiệp vụ buộc lọc sau truy vấn, phải thiết kế lại chiến lược lấy đủ nội dung và xác định điều hướng; không chỉ thay `content` rồi giữ mọi metadata cũ.
+Push tenant, status, and permission conditions into the query or appropriate data access mechanism whenever possible. If business rules force post-query filtering, redesign the strategy for gathering sufficient content and determining navigation; do not simply swap `content` and keep old metadata.
 
-`Slice.map(...)` là phép biến đổi từng phần tử, phù hợp khi một phần tử nguồn tạo một phần tử đích. Nó không thay thế một phép lọc làm thay đổi tập kết quả.
+`Slice.map(...)` is an element-by-element transformation suited when one source element produces one target element. It is no substitute for filtering that changes the result set.
 
-Nếu một link đích yêu cầu quyền riêng, endpoint đích vẫn phải thực thi quyền. Model hypermedia có thể hướng dẫn client, nhưng không phải nguồn thẩm quyền cho phép truy cập.
+If a target link requires specific permissions, the target endpoint must still enforce them. Hypermedia models can guide clients, but they are not the authority granting access.
 
-## 14. Trang rỗng và lát cuối
+## 14. Empty Pages and Last Slices
 
-Cần phân biệt các tình huống:
+Distinguish the following situations:
 
-| Tình huống | Nội dung | Ngữ nghĩa |
+| Situation | Content | Semantics |
 |---|---|---|
-| Không có dữ liệu trong phạm vi truy vấn | Rỗng | Không có nội dung hiện tại, không tự có tổng số |
-| Lát cuối chỉ có vài phần tử | Ít hơn size | Kết quả cho biết không còn lát tiếp theo |
-| Lát có đủ size nhưng không còn phần tử thăm dò | Đủ size | Vẫn có thể là lát cuối |
-| Client yêu cầu vị trí vượt dữ liệu hiện tại | Có thể rỗng | Không chứng minh toàn bộ tập kết quả luôn rỗng |
-| Dữ liệu thay đổi trước khi theo next | Có thể khác dự đoán | Cần giữ chính sách nhất quán đã công bố |
+| No data within query scope | Empty | No current content, no inherent total count |
+| Last slice with only a few elements | Fewer than size | Result indicates no further slice follows |
+| Slice filled to size yet no probe element left | Full size | Can still be the last slice |
+| Client requests position beyond current data | May be empty | Does not prove the entire result set is always empty |
+| Data changes before following `next` | May differ from expectation | Maintain the published consistency policy |
 
-Với hypermedia, collection rỗng có thể cần thông tin kiểu/relation để có hình dạng phù hợp với client. Hãy dùng API xử lý kết quả rỗng mà model/assembler của phiên bản cung cấp, hoặc công bố DTO có danh sách rỗng rõ ràng.
+With hypermedia, empty collections may need type/relation info to produce the shape clients expect. Use the empty-result API provided by your version's model/assembler, or publish a DTO with an explicit empty array.
 
-Không mặc định mọi serializer đều xuất cùng một `_embedded` cho collection không có phần tử. Client và schema cần thống nhất cách biểu diễn này.
+Do not assume every serializer outputs the exact same `_embedded` for an empty collection. Clients and schemas must agree on this representation.
 
-Cũng không tạo link `next` chỉ vì lát hiện tại có đủ số phần tử bằng size. Nguồn quyết định phải là thông tin điều hướng được truy vấn xác định đúng.
+Also do not generate a `next` link just because the current slice has `size` elements. The decision source must be properly determined query navigation info.
 
-## 15. Tình huống kiểm chứng khi tích hợp
+## 15. Integration Verification Scenarios
 
-| Trường hợp | Điều cần quan sát |
+| Case | What to observe |
 |---|---|
-| Lát đầu còn dữ liệu | Nội dung đúng và có điều hướng tiếp theo phù hợp |
-| Lát cuối chưa đủ size | Không tạo next giả |
-| Lát cuối đủ size | Không suy ra hasNext chỉ từ độ dài nội dung |
-| Kết quả rỗng | Collection và metadata theo hợp đồng |
-| Bộ lọc status/category | Link next giữ cùng phạm vi truy vấn |
-| Nhiều tiêu chí sort | Giữ đúng thứ tự ưu tiên các tiêu chí |
-| Request đánh số trang từ 1 | Link HTTP theo quy ước web đã cấu hình |
-| Nhiều Pageable có qualifier | Assembler điều khiển đúng nhóm tham số |
-| Reverse proxy/context path | URI công khai có thể được client sử dụng |
-| Module không hỗ trợ truy vấn Slice mong muốn | Dùng chiến lược phù hợp, không ép kiểu che lỗi |
-| Bộ phiên bản thiếu assembler slice | Dùng DTO hoặc nâng cấp bộ thư viện có chủ đích |
-| Repository thực tế trả Page | Không kết luận rằng count đã được loại bỏ |
+| First slice with remaining data | Accurate content and appropriate next navigation |
+| Partial last slice | No spurious `next` generated |
+| Full-size last slice | Do not infer `hasNext` from content length alone |
+| Empty result | Collection and metadata follow contract |
+| `status`/`category` filters | `next` link keeps the same query scope |
+| Multiple sort criteria | Preserves exact precedence of sort criteria |
+| 1-based page requests | HTTP links match configured web convention |
+| Multiple qualified Pageables | Assembler manages the right parameter group |
+| Reverse proxy/context path | Public URIs are usable by external clients |
+| Module lacks desired Slice query | Use an appropriate strategy rather than hiding errors with casts |
+| Version set lacks slice assembler | Use a DTO or upgrade the library set intentionally |
+| Repository actually returns Page | Do not conclude count work was eliminated |
 
-Kiểm chứng cần xem cả dữ liệu truy vấn lẫn biểu diễn HTTP. JSON hợp lệ về cú pháp không chứng minh `hasNext` đúng, link giữ đủ bộ lọc hoặc repository tránh được công việc đếm tổng.
+Verification must inspect both queried data and HTTP representation. Syntactically valid JSON does not prove `hasNext` is accurate, links preserve all filters, or the repository avoided total counting work.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercises
 
-### Tình huống 1: Có Slice nhưng assembler của dự án chỉ hỗ trợ Page
+### Scenario 1: Have a Slice, but the project's assembler only supports Page
 
-Nhóm phát triển dự định bọc nội dung vào `PageImpl` với total bằng số phần tử hiện tại.
+The team plans to wrap content into `PageImpl` with total equal to the current element count.
 
-**Phân tích:** tổng số đó không có căn cứ. Cần dùng assembler slice mà bộ phiên bản hỗ trợ hoặc DTO slice riêng; nếu thật sự cần tổng số, phải truy vấn và công bố nó đúng nghĩa.
+**Analysis:** that total count has no valid basis. Use a slice assembler supported by the version set or a custom slice DTO; if a total is genuinely needed, query and publish it truthfully.
 
-### Tình huống 2: Gán Page vào biến Slice để tránh count
+### Scenario 2: Assigning Page to a Slice variable to avoid counting
 
-Phương thức repository vẫn trả `Page`, nhưng controller chỉ công khai liên kết next.
+The repository method still returns `Page`, while the controller only exposes a `next` link.
 
-**Phân tích:** đổi kiểu biến và biểu diễn web không thay đường truy vấn đã thực hiện. Cần chọn phương thức repository thực sự trả slice theo khả năng module nếu mục tiêu là thay đổi công việc truy vấn.
+**Analysis:** changing the variable type and web representation does not alter the query path executed. Pick a repository method that truly returns a slice per module capabilities if the goal is changing query work.
 
-### Tình huống 3: Lấy đúng size phần tử rồi đặt hasNext khi danh sách đầy
+### Scenario 3: Fetching exactly size elements and setting hasNext when the list is full
 
-Truy vấn trả 20 phần tử và không có thông tin bổ sung.
+The query returned 20 elements with no extra probe info.
 
-**Phân tích:** chưa đủ dữ kiện để biết có phần tử thứ 21. Có thể dùng chiến lược thăm dò hoặc cơ chế tiếp tục của backend, tùy module.
+**Analysis:** there is insufficient evidence to know whether a 21st element exists. Use a probing strategy or backend continuation mechanism, depending on the module.
 
-### Tình huống 4: Link next làm mất status=PUBLISHED
+### Scenario 4: next link drops status=PUBLISHED
 
-Client theo next rồi nhận cả bài nháp.
+Client follows `next` and receives draft articles too.
 
-**Phân tích:** điều hướng đã làm thay đổi phạm vi truy vấn. Cần giữ bộ lọc và chính sách quyền ở các request tiếp theo, không chỉ tăng page.
+**Analysis:** navigation altered the query scope. Keep filters and permission policies on subsequent requests rather than merely incrementing `page`.
 
-### Tình huống 5: Có next nhưng request sau trả rỗng
+### Scenario 5: next link exists, yet subsequent request returns empty
 
-Dữ liệu bị xóa giữa hai request.
+Records were deleted between the two requests.
 
-**Phân tích:** thông tin điều hướng thuộc kết quả trước đó, không phải snapshot tồn tại xuyên request. Cần chấp nhận và xử lý theo hợp đồng nhất quán của ứng dụng.
+**Analysis:** navigation info belongs to the prior result, not a persistent snapshot across requests. Accept and handle this according to the application's consistency contract.
 
-### Tình huống 6: Annotation HAL đã có nhưng response không đúng model mong muốn
+### Scenario 6: HAL annotation is present, yet response does not match expected model
 
-Ứng dụng chưa cấu hình đầy đủ module hypermedia hoặc bộ phiên bản chưa cung cấp API slice tương ứng.
+The application has not fully configured hypermedia modules or the version set lacks the corresponding slice API.
 
-**Phân tích:** media type trên mapping không tự thiết lập toàn bộ hạ tầng. Cần kiểm tra khả năng của bộ thư viện, resolver, model và serializer; DTO riêng là phương án có thể dùng khi chưa có hỗ trợ assembler phù hợp.
+**Analysis:** a media type on a mapping does not set up the entire infrastructure. Verify library capabilities, resolvers, models, and serializers; a custom DTO is a viable option when suitable assembler support is unavailable.
 
-Một biểu diễn slice đúng giữ được nội dung, ngữ nghĩa còn dữ liệu và liên kết theo cùng phạm vi truy vấn. Hãy dùng `SlicedResourcesAssembler`/`SlicedModel` khi bộ phiên bản hỗ trợ đầy đủ; khi chưa có, DTO rõ ràng vẫn có thể bảo toàn ngữ nghĩa `Slice` mà không bịa tổng số hoặc thay đổi bản chất truy vấn của module lưu trữ.
+A sound slice representation preserves content, continuation semantics, and links within the same query scope. Use `SlicedResourcesAssembler`/`SlicedModel` when fully supported by your version set; otherwise, a clear DTO can still preserve `Slice` semantics without fabricating totals or altering the storage module's query nature.

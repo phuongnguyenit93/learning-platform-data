@@ -1,32 +1,32 @@
-# Kế thừa kiểu dữ liệu và cách tổ chức đối tượng trong cùng keyspace
+# Type Inheritance and Organizing Objects Within the Same Keyspace
 
-Trong Spring Data KeyValue, keyspace là vùng logic chứa các cặp khóa–giá trị. Nhiều lớp Java có thể được tổ chức trong cùng một keyspace nếu mô hình miền và adapter được thiết kế cho cách lưu trữ đó. Khi sử dụng kế thừa, cần phân biệt hai quyết định: quan hệ kiểu giữa các lớp Java và nơi lưu trữ mà mỗi lớp ánh xạ tới. Kế thừa không tự động tạo keyspace riêng, còn việc dùng chung keyspace cũng không tự động tạo quan hệ kế thừa giữa các lớp.
+In Spring Data KeyValue, a keyspace is a logical region holding key-value pairs. Multiple Java classes can be organized within the same keyspace if the domain model and adapter are designed for that storage layout. When using inheritance, distinguish two decisions: the type relationship among Java classes and the storage location each class maps to. Inheritance does not automatically create separate keyspaces, and sharing a keyspace does not automatically create an inheritance relationship among classes.
 
-Bài này sử dụng một danh mục gồm nhiều loại mặt hàng để minh họa cách chia sẻ thuộc tính và hành vi, cách gán keyspace, cách tránh trùng ID, cách đọc dữ liệu đa hình và khi nào nên chọn keyspace riêng hoặc composition. Các ví dụ thuộc phạm vi Spring Data KeyValue với entity, `@KeySpace`, `@Id`, `KeyValueRepository` và adapter lưu trữ trong bộ nhớ.
+This lesson uses a catalog containing multiple item types to illustrate sharing properties and behavior, assigning keyspaces, avoiding ID collisions, reading polymorphic data, and deciding when to prefer separate keyspaces or composition. Examples stay within Spring Data KeyValue using entities, `@KeySpace`, `@Id`, `KeyValueRepository`, and the in-memory storage adapter.
 
-## 1. Phân biệt kiểu dữ liệu, keyspace và key
+## 1. Distinguishing Data Type, Keyspace, and Key
 
-Một đối tượng được định vị trong kho key-value bằng keyspace và key:
+An object is located in a key-value store by keyspace and key:
 
 ```text
 (keyspace, key) -> value
 ```
 
-Ba khái niệm cần được tách biệt:
+Three concepts must be kept separate:
 
-| Khái niệm | Câu hỏi được trả lời | Ví dụ |
+| Concept | Question Answered | Example |
 |---|---|---|
-| Kiểu Java | Đối tượng thuộc lớp nào? | `Book`, `Device` |
-| Keyspace | Đối tượng được lưu trong vùng logic nào? | `catalog-items` |
-| Key / ID | Đối tượng cụ thể nào trong vùng đó? | `book-101`, `device-205` |
+| Java type | Which class does the object belong to? | `Book`, `Device` |
+| Keyspace | Which logical region is the object stored in? | `catalog-items` |
+| Key / ID | Which specific object is it within that region? | `book-101`, `device-205` |
 
-Hai lớp `Book` và `Device` có thể cùng ánh xạ tới keyspace `catalog-items`. Khi đó, keyspace là vùng lưu trữ chung, còn ID phân biệt từng mục. Nếu hai đối tượng trong cùng keyspace có cùng ID, chúng cùng địa chỉ lưu trữ và có thể ghi đè hoặc xung đột với nhau, tùy adapter.
+Two classes, `Book` and `Device`, can both map to the `catalog-items` keyspace. In that case, the keyspace is the shared storage region, while the ID distinguishes individual items. If two objects in the same keyspace share an ID, they share the same storage address and may overwrite or collide with each other, depending on the adapter.
 
-`@KeySpace` xác định keyspace của persistent entity. `@Id` đánh dấu thuộc tính dùng làm định danh. Các annotation này không biểu diễn quan hệ kế thừa; quan hệ kế thừa vẫn do Java định nghĩa bằng `extends`.
+`@KeySpace` specifies the persistent entity's keyspace. `@Id` marks the property used as the identifier. These annotations do not express inheritance relationships; inheritance remains defined in Java with `extends`.
 
-## 2. Dùng lớp cơ sở để chia sẻ thuộc tính
+## 2. Using a Base Class to Share Properties
 
-Giả sử hệ thống quản lý sách và thiết bị trong một danh mục. Cả hai loại đều có ID, tên và trạng thái hoạt động. Ta có thể đặt các thuộc tính chung trong một lớp cơ sở:
+Suppose a system manages books and devices in a catalog. Both item types have an ID, a name, and an active status. You can place the shared properties in a base class:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -64,9 +64,9 @@ public abstract class CatalogItem {
 }
 ```
 
-Lớp cơ sở khai báo ID và các thuộc tính dùng chung. Việc đặt `@Id` ở lớp cha giúp tránh lặp lại khai báo định danh trong từng lớp con. Spring Data mapping metadata có thể nhận biết các persistent property được kế thừa từ lớp cha; vẫn nên xác minh bằng kiểm thử mapping với phiên bản và cấu hình cụ thể của ứng dụng.
+The base class declares the ID and shared properties. Placing `@Id` on the superclass avoids repeating the identifier declaration in every subclass. Spring Data mapping metadata can recognize persistent properties inherited from the superclass; still verify with mapping tests for your application's specific version and configuration.
 
-Hai lớp con bổ sung dữ liệu riêng:
+Two subclasses add type-specific data:
 
 ```java
 import org.springframework.data.keyvalue.annotation.KeySpace;
@@ -112,11 +112,11 @@ public class Device extends CatalogItem {
 }
 ```
 
-Các lớp cụ thể đều khai báo cùng giá trị `@KeySpace("catalog-items")`. Việc khai báo tường minh trên từng entity giúp cấu hình keyspace dễ đọc và không phụ thuộc vào giả định annotation có được kế thừa theo quy tắc Java hay không. Lớp cơ sở cũng có annotation để thể hiện ý định của mô hình chung; repository và adapter cần được kiểm thử với chính các kiểu cụ thể được lưu.
+The concrete classes each declare the same `@KeySpace("catalog-items")` value. Declaring it explicitly on each entity keeps the keyspace configuration readable and avoids depending on assumptions about whether the annotation is inherited under Java rules. The base class also carries the annotation to express the intent of the shared model; repositories and adapters should be tested with the exact concrete types being stored.
 
-## 3. Hình dung các đối tượng trong cùng keyspace
+## 3. Visualizing Objects in the Same Keyspace
 
-Với ID khác nhau, các đối tượng có thể được tổ chức như sau:
+With distinct IDs, objects can be organized as follows:
 
 ```text
 keyspace: catalog-items
@@ -143,19 +143,19 @@ flowchart TB
     K --> D["device-205"]
     B --> BV["Book value"]
     D --> DV["Device value"]
-    BV --> BA["Thuộc tính CatalogItem"]
+    BV --> BA["CatalogItem properties"]
     BV --> BB["isbn"]
-    DV --> DA["Thuộc tính CatalogItem"]
+    DV --> DA["CatalogItem properties"]
     DV --> DB["manufacturer"]
 ```
 
-Điểm quan trọng là mỗi cặp `(keyspace, key)` phải xác định duy nhất một mục lưu trữ. ID có thể dùng tiền tố theo loại như `book-` và `device-`, UUID, hoặc một bộ cấp phát ID chung. Tiền tố chỉ là quy ước của ứng dụng; adapter không nhất thiết tự hiểu tiền tố đó.
+The crucial point is that each `(keyspace, key)` pair must uniquely identify a single stored entry. IDs can use type prefixes such as `book-` and `device-`, UUIDs, or a shared ID allocator. Prefixes are purely an application convention; the adapter does not necessarily interpret those prefixes on its own.
 
-Nếu `Book` và `Device` cùng dùng ID `101` trong `catalog-items`, chúng đang cạnh tranh cùng một địa chỉ. Vì vậy, khi nhiều kiểu entity dùng chung keyspace, quy tắc duy nhất của ID phải được xác định trên toàn keyspace, không chỉ trong từng lớp Java.
+If `Book` and `Device` both use ID `101` inside `catalog-items`, they contend for the exact same address. Thus, when multiple entity types share a keyspace, ID uniqueness rules must be enforced across the entire keyspace, not merely within each Java class.
 
-## 4. Chọn repository theo ranh giới mô hình
+## 4. Choosing Repositories According to Model Boundaries
 
-Khi các lớp con là những biến thể của cùng một khái niệm miền và thực sự cần truy cập như một tập hợp thống nhất, có thể khai báo repository theo kiểu gốc:
+When subclasses are variants of the same domain concept and genuinely need to be accessed as a unified collection, you can declare a repository on the root type:
 
 ```java
 import org.springframework.data.keyvalue.repository.KeyValueRepository;
@@ -165,7 +165,7 @@ public interface CatalogItemRepository
 }
 ```
 
-Tầng ứng dụng có thể lưu các kiểu cụ thể thông qua kiểu gốc:
+The application layer can save concrete subtypes through the root type:
 
 ```java
 public class CatalogService {
@@ -188,9 +188,9 @@ public class CatalogService {
 }
 ```
 
-Đây là cách thể hiện ý định rằng `Book` và `Device` là các dạng của `CatalogItem`. Tuy nhiên, khả năng lưu và đọc lại lớp con qua repository kiểu gốc phụ thuộc cách `KeyValueTemplate`, mapping context và adapter giữ hoặc chuyển đổi value. Map adapter có thể giữ object Java trong bộ nhớ, trong khi adapter tuần tự hóa cần cơ chế bảo toàn kiểu thực tế. Hãy kiểm thử cả thao tác lưu lớp con và đọc lại qua kiểu cha trước khi dựa vào hành vi đa hình.
+This expresses the intent that `Book` and `Device` are forms of `CatalogItem`. However, the ability to save and read back subclasses through a root-type repository depends on how `KeyValueTemplate`, the mapping context, and the adapter retain or convert values. The Map adapter can retain Java objects in memory, whereas a serializing adapter needs a mechanism to preserve the concrete runtime type. Test both saving subclasses and reading them back via the parent type before relying on polymorphic behavior.
 
-Một lựa chọn khác là khai báo repository riêng cho từng lớp cụ thể:
+Another option is to declare a separate repository for each concrete class:
 
 ```java
 public interface BookRepository extends KeyValueRepository<Book, String> {
@@ -200,18 +200,18 @@ public interface DeviceRepository extends KeyValueRepository<Device, String> {
 }
 ```
 
-Nếu cả hai entity cùng dùng keyspace `catalog-items`, hai repository vẫn hướng đến cùng vùng logic. Repository riêng không tự tạo namespace vật lý riêng và không giải quyết va chạm ID. Ngoài ra, không nên giả định truy vấn `findAll()` của repository kiểu con luôn tự lọc các value theo runtime type trên mọi adapter. Cần xác minh hành vi của adapter và query engine đang dùng; nếu cần phân tách rõ, hãy dùng keyspace riêng hoặc một cơ chế lọc theo loại được hỗ trợ rõ ràng.
+If both entities use the `catalog-items` keyspace, the two repositories still point to the same logical region. Separate repositories do not automatically create separate physical namespaces and do not prevent ID collisions. Moreover, do not assume a subtype repository's `findAll()` always filters values by runtime type across all adapters. Verify the behavior of the adapter and query engine in use; if strict separation is required, use separate keyspaces or an explicitly supported type-filtering mechanism.
 
-## 5. Bảo toàn thông tin kiểu khi lưu trữ
+## 5. Preserving Type Information During Storage
 
-Khi adapter giữ trực tiếp object Java trong Map, runtime object vẫn có lớp cụ thể như `Book` hoặc `Device`. Khi adapter chuyển object thành dạng dữ liệu khác, chẳng hạn JSON hoặc một cấu trúc lưu trữ bên ngoài, quá trình đọc lại cần biết phải khôi phục thành kiểu nào.
+When an adapter holds Java objects directly in a Map, the runtime object still retains its concrete class such as `Book` or `Device`. When an adapter converts objects into another format, such as JSON or an external storage structure, reading them back requires knowing which class to instantiate.
 
-Có hai khái niệm thường bị nhầm lẫn:
+Two concepts are often confused:
 
-- **Discriminator nghiệp vụ** là một thuộc tính của mô hình, ví dụ `kind = "BOOK"` hoặc `kind = "DEVICE"`. Ứng dụng có thể dùng nó để phân loại, lọc hoặc áp dụng quy tắc nghiệp vụ.
-- **Type metadata** là thông tin phục vụ mapping để khôi phục đúng lớp Java khi đọc dữ liệu đa hình. Nó thuộc cơ chế chuyển đổi và lưu trữ của adapter.
+- **Business discriminator:** a property of the model, such as `kind = "BOOK"` or `kind = "DEVICE"`. The application can use it to categorize, filter, or apply business rules.
+- **Type metadata:** mapping information used to restore the exact Java class when reading polymorphic data. It belongs to the adapter's conversion and storage mechanism.
 
-Nếu converter của ứng dụng hỗ trợ type metadata của Spring Data, `@TypeAlias` có thể cung cấp tên ngắn, ổn định cho kiểu lưu trữ:
+If your application's converter supports Spring Data type metadata, `@TypeAlias` can provide a short, stable name for the persisted type:
 
 ```java
 import org.springframework.data.annotation.TypeAlias;
@@ -220,23 +220,23 @@ import org.springframework.data.keyvalue.annotation.KeySpace;
 @TypeAlias("catalog-book")
 @KeySpace("catalog-items")
 public class Book extends CatalogItem {
-    // Các thuộc tính riêng của sách.
+    // Book-specific properties.
 }
 ```
 
-`@TypeAlias` không tạo keyspace mới và cũng không tự bảo đảm mọi adapter đều ghi hoặc đọc type metadata. Nó chỉ có ý nghĩa khi mapping converter đang dùng hỗ trợ alias và type information được lưu cùng dữ liệu. Nếu adapter không lưu type metadata, cần cấu hình serializer/converter hoặc lưu discriminator rõ ràng và viết logic khôi phục kiểu phù hợp.
+`@TypeAlias` does not create a new keyspace, nor does it guarantee that every adapter writes or reads type metadata. It is meaningful only when the mapping converter in use supports aliases and type information is stored alongside the data. If the adapter does not store type metadata, configure a serializer/converter or store an explicit discriminator and write appropriate type-resolution logic.
 
-Với dữ liệu đã tồn tại, đổi tên lớp Java hoặc đổi alias có thể ảnh hưởng đến khả năng đọc dữ liệu cũ. Khi thay đổi định danh kiểu, cần có kế hoạch tương thích hoặc chuyển đổi dữ liệu.
+For existing data, renaming a Java class or changing an alias can break reading legacy records. When changing type identifiers, have a compatibility or data migration plan.
 
-## 6. Truy vấn trong keyspace có nhiều kiểu
+## 6. Querying in a Multi-Type Keyspace
 
-Khi nhiều lớp cùng keyspace, hãy xác định rõ truy vấn cần tìm theo thuộc tính chung hay thuộc tính riêng.
+When multiple classes share a keyspace, clearly distinguish whether queries filter by shared properties or type-specific properties.
 
-**Truy vấn theo thuộc tính chung:** các trường như `name` hoặc `active` có thể nằm trong lớp gốc. Một repository theo `CatalogItem` có thể biểu đạt các truy vấn miền trên những thuộc tính đó, nếu query engine của adapter hỗ trợ biểu thức tương ứng.
+**Querying by shared properties:** fields such as `name` or `active` can reside in the root class. A `CatalogItem` repository can express domain queries over those properties if the adapter's query engine supports the corresponding expressions.
 
-**Truy vấn theo thuộc tính riêng:** `isbn` chỉ có ở `Book`, còn `manufacturer` chỉ có ở `Device`. Các truy vấn này cần được thiết kế với kiểu cụ thể, query engine có khả năng lọc theo kiểu, hoặc logic ứng dụng sau khi đọc dữ liệu. Không nên giả định query method trên repository kiểu cha có thể truy cập property chỉ tồn tại trong lớp con.
+**Querying by type-specific properties:** `isbn` exists only on `Book`, while `manufacturer` exists only on `Device`. Such queries must be designed against the concrete type, a type-filtering query engine, or application logic after retrieval. Do not assume a query method on the parent-type repository can access a property that exists only on a subclass.
 
-Nếu cần lọc theo loại thường xuyên, có thể bổ sung một discriminator nghiệp vụ vào lớp gốc:
+If filtering by type is frequent, you can add a business discriminator to the root class:
 
 ```java
 public enum CatalogItemKind {
@@ -253,24 +253,24 @@ public abstract class CatalogItem {
 
     private CatalogItemKind kind;
 
-    // Các thuộc tính và hành vi chung.
+    // Shared properties and behavior.
 }
 ```
 
-Mỗi lớp con đặt `kind` tương ứng khi khởi tạo. Cách này giúp mô hình biểu đạt loại đối tượng một cách tường minh, nhưng việc truy vấn theo discriminator vẫn phụ thuộc khả năng query của adapter. Discriminator nghiệp vụ cũng không thay thế type metadata cần thiết để khôi phục đúng lớp Java.
+Each subclass sets `kind` accordingly at construction time. This makes the model express item kinds explicitly, though querying by the discriminator still depends on the adapter's query capabilities. A business discriminator also does not replace the type metadata needed to reconstruct the exact Java class.
 
-## 7. Khi nào nên dùng chung keyspace?
+## 7. When Should You Share a Keyspace?
 
-Dùng chung keyspace có ích khi các loại đối tượng:
+Sharing a keyspace is useful when object types:
 
-- Thuộc cùng một khái niệm miền và thường được xử lý như một tập hợp.
-- Có quy tắc định danh thống nhất và có thể bảo đảm ID không va chạm.
-- Có các thuộc tính chung đủ rõ để hỗ trợ truy vấn và xử lý chung.
-- Có vòng đời và yêu cầu lưu trữ tương tự nhau.
+- Belong to the same domain concept and are commonly processed as one collection.
+- Share a unified identifier scheme and can guarantee non-colliding IDs.
+- Have sufficiently clear common properties to support shared queries and handling.
+- Share similar lifecycles and storage requirements.
 
-Ví dụ, `Book` và `Device` cùng là `CatalogItem`, có thể được liệt kê trong một danh mục, dùng chung trạng thái hoạt động và cùng chịu một quy tắc quản lý vòng đời. Khi đó, keyspace `catalog-items` thể hiện một vùng dữ liệu thống nhất.
+For example, `Book` and `Device` are both `CatalogItem` types, can be listed in a single catalog, share an active status, and follow a common lifecycle policy. In that case, the `catalog-items` keyspace represents a cohesive data region.
 
-Ngược lại, nên cân nhắc keyspace riêng nếu các loại dữ liệu có vòng đời, chính sách truy cập, quy mô, cách truy vấn hoặc quy tắc ID khác nhau đáng kể. Ví dụ:
+Conversely, consider separate keyspaces if data types have significantly different lifecycles, access policies, scale, query patterns, or ID rules. For example:
 
 ```java
 @KeySpace("books")
@@ -288,13 +288,13 @@ public class Device {
 }
 ```
 
-Lúc này, cùng một giá trị ID có thể xuất hiện ở cả hai keyspace mà không trùng địa chỉ lưu trữ vì keyspace là một phần của địa chỉ. Cách tổ chức này cũng làm cho repository theo từng kiểu dễ phân tách hơn.
+Here, the same ID value can appear in both keyspaces without colliding in storage address because the keyspace is part of the address. This organization also makes per-type repositories cleaner to separate.
 
-## 8. Kế thừa hay composition?
+## 8. Inheritance or Composition?
 
-Không nên dùng kế thừa chỉ để tránh lặp vài thuộc tính. Kế thừa phù hợp khi quan hệ giữa các kiểu thực sự là “là một”: mọi `Book` và `Device` đều có thể được xử lý hợp lý như một `CatalogItem`. Nếu các đối tượng chỉ chia sẻ một nhóm dữ liệu hoặc một khả năng, composition thường diễn đạt mô hình rõ hơn.
+Do not use inheritance merely to avoid duplicating a few fields. Inheritance fits when the relationship among types is truly "is-a": every `Book` and `Device` can reasonably be treated as a `CatalogItem`. If objects merely share a group of fields or a capability, composition usually expresses the model more clearly.
 
-Ví dụ một thiết bị có thông tin bảo hành:
+Example of a device with warranty details:
 
 ```java
 public class Warranty {
@@ -302,7 +302,7 @@ public class Warranty {
     private int durationMonths;
     private String provider;
 
-    // Constructor và getter.
+    // Constructors and getters.
 }
 ```
 
@@ -313,45 +313,45 @@ public class Device extends CatalogItem {
     private String manufacturer;
     private Warranty warranty;
 
-    // Constructor và hành vi miền.
+    // Constructors and domain behavior.
 }
 ```
 
-`Warranty` không cần kế thừa `CatalogItem`; nó là thành phần của `Device`. Cách này giữ ranh giới kiểu rõ ràng và tránh tạo ra hệ thống phân cấp kế thừa quá sâu.
+`Warranty` does not need to extend `CatalogItem`; it is a component of `Device`. This keeps type boundaries clear and avoids creating an overly deep inheritance hierarchy.
 
-| Tiêu chí | Kế thừa | Composition |
+| Criterion | Inheritance | Composition |
 |---|---|---|
-| Quan hệ miền | Kiểu con là một dạng của kiểu cha | Đối tượng chứa hoặc sử dụng thành phần khác |
-| Thuộc tính chung | Đặt trong lớp gốc | Đóng gói trong thành phần có thể tái sử dụng |
-| Đa hình | Có thể xử lý các lớp con qua kiểu gốc | Truy cập qua cấu trúc thành phần hoặc interface |
-| Thay đổi mô hình | Có thể ảnh hưởng toàn bộ hệ phân cấp | Thường giới hạn trong thành phần và đối tượng chứa |
-| Lưu trữ | Cần xác định keyspace và cách bảo toàn kiểu con | Cần xác định thành phần được nhúng hay lưu độc lập |
+| Domain relationship | Subtype is a specialized form of the parent type | Object contains or uses another component |
+| Shared properties | Placed in the root class | Encapsulated in a reusable component |
+| Polymorphism | Subclasses can be handled through the root type | Accessed via component structure or interfaces |
+| Model changes | Can affect the entire hierarchy | Typically localized to the component and containing object |
+| Storage | Must define keyspace and how subtype identity is preserved | Must decide whether component is embedded or stored independently |
 
-## 9. Các rủi ro cần kiểm tra
+## 9. Risks to Check
 
-**Trùng ID trong keyspace chung.** ID duy nhất chỉ trong từng lớp là chưa đủ nếu các lớp dùng chung keyspace. Hãy thiết kế ID duy nhất trên toàn vùng hoặc tách keyspace.
+**ID collisions in a shared keyspace.** Uniqueness within each class is insufficient if classes share a keyspace. Design globally unique IDs across the region or separate the keyspaces.
 
-**Giả định repository riêng nghĩa là kho riêng.** Hai repository cùng trỏ tới keyspace giống nhau vẫn dùng chung vùng dữ liệu. Tên interface không quyết định namespace lưu trữ.
+**Assuming separate repositories mean separate stores.** Two repositories pointing to the same keyspace still share the same data region. Interface names do not determine storage namespaces.
 
-**Mất thông tin kiểu khi chuyển đổi.** Nếu adapter tuần tự hóa dữ liệu mà không lưu type metadata hoặc discriminator, khi đọc có thể không khôi phục được lớp con. Kiểm thử round-trip cho từng kiểu cụ thể.
+**Losing type information during conversion.** If an adapter serializes data without storing type metadata or a discriminator, reading back may fail to restore the subclass. Test round-trips for every concrete type.
 
-**Truy vấn nhầm kiểu.** `findAll()` hoặc truy vấn theo thuộc tính chung có thể trả về nhiều kiểu nếu keyspace dùng chung. Kiểm tra query engine và cách repository xử lý kết quả trên adapter thực tế.
+**Querying the wrong type.** `findAll()` or queries on shared properties may return multiple types when a keyspace is shared. Check how the query engine and repository handle results on the real adapter.
 
-**Thay đổi lớp cơ sở gây ảnh hưởng dữ liệu.** Thêm, đổi tên hoặc đổi kiểu thuộc tính kế thừa có thể ảnh hưởng mapping và dữ liệu đã lưu. Cần kiểm thử tương thích khi thay đổi mô hình.
+**Base-class changes affecting stored data.** Adding, renaming, or changing the type of inherited properties can impact mapping and existing data. Perform compatibility tests when evolving the model.
 
-**Hệ phân cấp quá sâu.** Nhiều cấp kế thừa làm khó hiểu thuộc tính nào thuộc kiểu nào và gây khó khăn cho mapping. Ưu tiên một lớp gốc rõ ràng và composition cho các phần mở rộng độc lập.
+**Overly deep hierarchies.** Many inheritance levels obscure which properties belong to which type and complicate mapping. Prefer a clear root class and use composition for independent extensions.
 
-## 10. Kiểm thử mô hình đa hình
+## 10. Testing a Polymorphic Model
 
-Trước khi sử dụng mô hình nhiều kiểu trong cùng keyspace, hãy tạo kiểm thử tích hợp với adapter thực tế và xác minh các trường hợp sau:
+Before adopting a multi-type model in a single keyspace, write integration tests against the actual adapter and verify the following cases:
 
-1. Lưu từng lớp con bằng ID khác nhau và xác nhận chúng cùng xuất hiện trong keyspace mong muốn.
-2. Lưu hai lớp con có cùng ID để xác định rõ hành vi va chạm; sau đó bảo đảm quy tắc ID của ứng dụng ngăn trường hợp không hợp lệ.
-3. Đọc lại từng mục qua kiểu cụ thể và qua kiểu gốc; xác nhận runtime type cùng các thuộc tính riêng được giữ nguyên.
-4. Thực hiện `findAll`, `findById`, truy vấn theo thuộc tính chung và truy vấn theo discriminator; xác nhận tập kết quả có đúng kiểu và đúng số lượng.
-5. Kiểm tra `deleteById` và `save` khi có nhiều kiểu cùng keyspace để chắc chắn thao tác chỉ tác động tới mục có đúng địa chỉ.
-6. Nếu adapter tuần tự hóa, kiểm thử dữ liệu sau khi đóng và mở lại kho lưu trữ, bao gồm trường hợp alias hoặc tên lớp thay đổi.
+1. Save each subclass with distinct IDs and verify they coexist in the expected keyspace.
+2. Save two subclasses with the same ID to observe collision behavior explicitly; then verify that application ID rules prevent the invalid case.
+3. Read each item back via both its concrete type and the root type; confirm that runtime type and subtype-specific properties are preserved.
+4. Run `findAll`, `findById`, shared-property queries, and discriminator queries; confirm the result set has the right types and counts.
+5. Test `deleteById` and `save` with multiple types in the same keyspace to ensure operations affect only the entry at the exact address.
+6. If the adapter serializes data, test reading data after closing and reopening the store, including cases where aliases or class names change.
 
-Với Map adapter trong bộ nhớ, các kiểm thử cần chạy trên cùng một adapter hoặc application context khi muốn quan sát dữ liệu giữa các thao tác. Nếu tạo context mới với Map mới, dữ liệu cũ không tự xuất hiện trở lại.
+With the in-memory Map adapter, tests must run against the same adapter or application context when observing data across operations. Creating a fresh context with a fresh Map will not automatically bring back prior data.
 
-Khi chọn đúng ranh giới kiểu và keyspace, Spring Data KeyValue có thể lưu nhiều dạng đối tượng trong cùng một vùng dữ liệu mà vẫn giữ mô hình miền dễ hiểu. Điều kiện quan trọng là ID phải duy nhất trong phạm vi keyspace, repository phải phản ánh đúng kiểu dữ liệu cần thao tác, và adapter phải bảo toàn được thông tin cần thiết để đọc lại đối tượng.
+When type and keyspace boundaries are chosen carefully, Spring Data KeyValue can store multiple object shapes in a single data region while keeping the domain model readable. The essential conditions are that IDs remain unique within the keyspace scope, repositories reflect the exact types they operate on, and the adapter preserves whatever information is required to reconstruct the objects on read.

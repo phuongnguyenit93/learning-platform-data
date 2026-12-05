@@ -1,25 +1,25 @@
-# Chọn kiểu miền và kiểu ID chính xác
+# Choosing the Right Domain Type and ID Type
 
-Khai báo `CrudRepository<Customer, Long>` thiết lập hai phần của hợp đồng: repository quản lý đối tượng `Customer` và nhận định danh có kiểu `Long`. Đây là thông tin để trình biên dịch kiểm tra lời gọi và để hạ tầng Spring Data xác định metadata của repository.
+Declaring `CrudRepository<Customer, Long>` establishes two parts of a contract: the repository manages the `Customer` object and accepts identifiers of type `Long`. This is the information the compiler uses to check calls and the Spring Data infrastructure uses to determine repository metadata.
 
-Trong module `SPRING_DATA_COMMONS`, cặp kiểu này còn là nền tảng cho CRUD, derived query, phân trang, projection, Query by Example và các phần mở rộng repository. Nếu chọn sai ngay từ đầu, mã nguồn có thể làm việc với nhầm đối tượng, nhận sai kiểu định danh hoặc thất bại khi đi đến module lưu trữ.
+In the `SPRING_DATA_COMMONS` module, this type pair also forms the foundation for CRUD, derived queries, pagination, projections, Query by Example, and repository extensions. Choosing it incorrectly from the start can cause code to operate on the wrong object, accept the wrong identifier type, or fail when reaching the storage module.
 
-Bài tập trung vào cách chọn `T` và `ID` theo mô hình Java cùng mapping thực tế. Ví dụ JPA dùng `jakarta.persistence`; ví dụ MongoDB được tách riêng vì quy ước ánh xạ của các module khác nhau.
+This lesson focuses on choosing `T` and `ID` based on the Java model and actual mapping. JPA examples use `jakarta.persistence`; MongoDB examples are separated because mapping conventions differ across modules.
 
-## 1. Hiểu hai tham số kiểu của repository
+## 1. Understanding the Two Type Parameters of a Repository
 
-Hợp đồng nền của Spring Data có dạng:
+Spring Data's base contract has the form:
 
 ```java
 Repository<T, ID>
 ```
 
-Trong đó:
+Where:
 
-- `T` là domain type do repository quản lý.
-- `ID` là kiểu Java biểu diễn định danh của domain type đó.
+- `T` is the domain type managed by the repository.
+- `ID` is the Java type representing the identifier of that domain type.
 
-`CrudRepository<T, ID>` bổ sung các thao tác CRUD. Một phần hợp đồng có dạng:
+`CrudRepository<T, ID>` adds CRUD operations. Part of the contract looks like:
 
 ```java
 <S extends T> S save(S entity);
@@ -33,11 +33,11 @@ void deleteById(ID id);
 Iterable<T> findAll();
 ```
 
-Khi thay bằng `CrudRepository<Customer, Long>`, `findById` nhận `Long` và trả `Optional<Customer>`. Một projection hoặc một giá trị tìm kiếm khác không tự thay thế cặp kiểu này.
+When substituted with `CrudRepository<Customer, Long>`, `findById` takes a `Long` and returns `Optional<Customer>`. A projection or another search value does not replace this type pair.
 
-Commons dùng `Repository` để ghi nhận domain type và kiểu định danh. Module lưu trữ sử dụng thông tin đó cùng metadata mapping để cung cấp hành vi phù hợp. [Spring Data Commons — Core concepts](https://docs.spring.io/spring-data/commons/reference/repositories/core-concepts.html)
+Commons uses `Repository` to record the domain type and identifier type. The storage module uses that information along with mapping metadata to provide the appropriate behavior. [Spring Data Commons — Core concepts](https://docs.spring.io/spring-data/commons/reference/repositories/core-concepts.html)
 
-### Ví dụ đọc đúng hợp đồng
+### Example of Reading the Contract Correctly
 
 ```java
 import org.springframework.data.repository.CrudRepository;
@@ -47,40 +47,40 @@ public interface CustomerRepository
 }
 ```
 
-| Thành phần | Thông tin đã khai báo |
+| Component | Declared information |
 | --- | --- |
-| `Customer` | Đối tượng được quản lý |
-| `Long` | Kiểu tham số của các thao tác theo định danh |
-| `CrudRepository` | Tập thao tác CRUD muốn công bố |
+| `Customer` | Managed object |
+| `Long` | Parameter type for identifier-based operations |
+| `CrudRepository` | Set of CRUD operations to expose |
 
-Generic không thay thế cấu hình lưu trữ. Khai báo trên chưa tự đánh dấu `Customer` là entity JPA, chưa tạo collection MongoDB và chưa quyết định cách sinh ID.
+Generics do not replace storage configuration. The declaration above does not mark `Customer` as a JPA entity, create a MongoDB collection, or decide how IDs are generated.
 
-## 2. Chọn domain type: đối tượng nào thực sự được quản lý?
+## 2. Choosing the Domain Type: Which Object Is Actually Managed?
 
-Hãy bắt đầu bằng câu hỏi: “Repository này chịu trách nhiệm đọc và lưu đối tượng miền nào?”
+Start with the question: "Which domain object is this repository responsible for reading and saving?"
 
-Ví dụ ứng dụng có:
+Suppose an application has:
 
-- `Customer`: mô hình được lưu theo mapping của module.
-- `CreateCustomerRequest`: dữ liệu đầu vào từ API.
-- `CustomerResponse`: biểu diễn trả về cho client.
-- `CustomerSummary`: projection cho một màn hình danh sách.
-- `CustomerService`: thành phần điều phối nghiệp vụ.
+- `Customer`: the model persisted according to the module's mapping.
+- `CreateCustomerRequest`: input data from an API.
+- `CustomerResponse`: representation returned to a client.
+- `CustomerSummary`: projection for a list screen.
+- `CustomerService`: business orchestration component.
 
-Với repository quản lý khách hàng, `T` thường là `Customer`. Các kiểu còn lại có vai trò khác trong ứng dụng.
+For a repository managing customers, `T` is typically `Customer`. The remaining types serve different roles in the application.
 
 ```java
-// Hợp đồng quản lý Customer.
+// Contract managing Customer.
 public interface CustomerRepository
         extends CrudRepository<Customer, Long> {
 }
 ```
 
-Không chọn `CustomerResponse` làm `T` chỉ vì một endpoint trả kiểu đó. Trong trường hợp response không phải persistent domain type được module quản lý, repository đó không có mapping thích hợp để thực hiện CRUD.
+Do not choose `CustomerResponse` as `T` just because an endpoint returns that type. If the response is not a persistent domain type managed by the module, that repository lacks the proper mapping to perform CRUD.
 
-### 2.1. Kiểu kết quả của query có thể khác domain type
+### 2.1. Query Return Types Can Differ from the Domain Type
 
-Một repository vẫn có thể trả projection:
+A repository can still return a projection:
 
 ```java
 public interface CustomerSummary {
@@ -100,25 +100,25 @@ public interface CustomerRepository
 }
 ```
 
-Ví dụ giả định `Customer` có thuộc tính `email` và module lưu trữ hỗ trợ dạng projection, derived query này. `CustomerSummary` mô tả kết quả của một method; domain type của repository vẫn là `Customer`.
+This example assumes `Customer` has an `email` property and the storage module supports this form of projection and derived query. `CustomerSummary` describes the result of a single method; the repository's domain type remains `Customer`.
 
-Điều tương tự áp dụng khi một query trả DTO, `Page<CustomerSummary>` hoặc một giá trị tổng hợp. Không thay `T` theo từng kiểu kết quả.
+The same applies when a query returns a DTO, `Page<CustomerSummary>`, or an aggregate value. Do not change `T` for each result type.
 
-### 2.2. Aggregate và ranh giới repository
+### 2.2. Aggregates and Repository Boundaries
 
-Trong thiết kế theo aggregate, repository thường gắn với aggregate root. Chọn domain type vì nó đại diện đơn vị dữ liệu và hành vi mà ứng dụng muốn quản lý, thay vì chỉ vì tìm thấy một bảng có tên tương ứng.
+In aggregate-oriented design, a repository is usually tied to an aggregate root. Choose a domain type because it represents the unit of data and behavior the application wants to manage, rather than merely because a table with a matching name exists.
 
-Một số module áp dụng ngữ nghĩa aggregate chặt hơn các module khác. Không suy ra mọi entity có quan hệ trong JPA đều bắt buộc phải có repository riêng, cũng không suy ra mọi module đều quản lý quan hệ giống JPA.
+Some modules enforce aggregate semantics more strictly than others. Do not infer that every related entity in JPA must have its own repository, nor that every module manages relationships the same way JPA does.
 
-### 2.3. Kế thừa không loại bỏ yêu cầu mapping
+### 2.3. Inheritance Does Not Eliminate Mapping Requirements
 
-Chữ ký `<S extends T> S save(S entity)` cho phép subtype theo hợp đồng Java. Để lưu một subtype cụ thể, module và mapping vẫn phải hỗ trợ subtype đó.
+The signature `<S extends T> S save(S entity)` permits subtypes in the Java contract. To persist a specific subtype, the module and mapping must still support that subtype.
 
-Ví dụ, việc một lớp kế thừa `Customer` không tự làm cho lớp đó trở thành entity JPA hợp lệ. Một DTO có vài field giống `Customer` cũng không trở thành subtype hoặc domain type tương ứng.
+For example, a class extending `Customer` does not automatically make that class a valid JPA entity. A DTO with a few fields resembling `Customer` also does not become a subtype or the corresponding domain type.
 
-## 3. Chọn ID theo thuộc tính định danh được mapping
+## 3. Choosing ID Based on the Mapped Identifier Property
 
-Xét một domain JPA đơn giản. Mỗi kiểu public trong các ví dụ đặt ở một file riêng.
+Consider a simple JPA domain model. Each public type in the examples belongs in its own file.
 
 ```java
 import jakarta.persistence.Column;
@@ -156,7 +156,7 @@ public class Customer {
 }
 ```
 
-Định danh là thuộc tính `customerId` có kiểu `Long`. Repository tương ứng là:
+The identifier is the `customerId` property of type `Long`. The corresponding repository is:
 
 ```java
 public interface CustomerRepository
@@ -165,93 +165,93 @@ public interface CustomerRepository
 }
 ```
 
-Cách gọi phù hợp:
+Appropriate calls:
 
 ```java
 customers.findById(42L);
 
-// Với hợp đồng CustomerRepository ở trên:
-// customers.findById("42"); // Sai kiểu: String không phải Long.
-// customers.findById(42);   // Sai kiểu: int không tự thành Long ở lời gọi này.
+// With the CustomerRepository contract above:
+// customers.findById("42"); // Wrong type: String is not Long.
+// customers.findById(42);   // Wrong type: int does not auto-convert to Long in this call.
 ```
 
-`42L` là literal `long` có thể được boxing thành `Long`. Điều đó khác với việc truyền literal `int` hoặc chuỗi ký tự.
+`42L` is a `long` literal that can be boxed into `Long`. That differs from passing an `int` literal or a string literal.
 
-### 3.1. Không chọn ID theo tên bảng hoặc kiểu cột
+### 3.1. Do Not Choose ID Based on Table Name or Column Type
 
-Kiểu SQL của khóa chính là thông tin của tầng lưu trữ. `ID` trong repository là kiểu Java của định danh theo mapping.
+The SQL type of the primary key is storage-layer information. `ID` in the repository is the Java type of the identifier according to the mapping.
 
-Ví dụ:
+Examples:
 
-| Định danh trong mô hình Java | Kiểu repository cần đối chiếu |
+| Identifier in the Java model | Repository type to match |
 | --- | --- |
 | `Long customerId` | `Long` |
 | `UUID id` | `UUID` |
-| `String code` được đánh dấu là ID | `String` |
-| `OrderLineId id` là embedded ID | `OrderLineId` |
+| `String code` marked as ID | `String` |
+| `OrderLineId id` as an embedded ID | `OrderLineId` |
 
-Một cột UUID được lưu bằng ký tự hoặc binary không tự biến ID của repository thành `String` hay `byte[]`. Converter và mapping quyết định biểu diễn vật lý; hợp đồng Java vẫn cần nhất quán.
+A UUID column stored as characters or binary does not turn the repository ID into `String` or `byte[]`. Converters and mappings govern the physical representation; the Java contract must still stay consistent.
 
-### 3.2. Wrapper và primitive
+### 3.2. Wrappers and Primitives
 
-Java không cho dùng primitive làm tham số generic:
+Java does not allow primitives as generic type arguments:
 
 ```java
-// Không hợp lệ trong Java:
+// Invalid in Java:
 // CrudRepository<Customer, long>
 ```
 
-Nếu một mô hình có định danh primitive `long`, tham số generic tương ứng dùng `Long`. Với các ID sinh sau khi lưu, wrapper thường giúp biểu diễn rõ trạng thái chưa có giá trị bằng `null`.
+If a model has a primitive `long` identifier, the corresponding generic parameter uses `Long`. For IDs generated upon saving, wrapper types also help clearly represent an unassigned state as `null`.
 
-Tuy nhiên, việc entity mới hay đã tồn tại không chỉ được suy ra từ lựa chọn wrapper. Cơ chế xác định trạng thái mới còn phụ thuộc module và cấu hình, được bàn ở phần 8.
+However, whether an entity is new or already exists is not inferred solely from choosing a wrapper. The new-entity detection mechanism also depends on the module and configuration, discussed in Section 8.
 
-### 3.3. Một thuộc tính unique chưa tự trở thành ID
+### 3.3. A Unique Property Does Not Automatically Become an ID
 
-Trong `Customer`, email có ràng buộc unique nhưng định danh JPA vẫn là `customerId`. Tìm theo email nên được diễn tả bằng method phù hợp:
+In `Customer`, `email` has a unique constraint, yet the JPA identifier remains `customerId`. Looking up by email should be expressed with an appropriate method:
 
 ```java
 java.util.Optional<Customer> findByEmail(String email);
 ```
 
-Không đổi repository thành `CrudRepository<Customer, String>` chỉ vì màn hình đang tìm khách hàng bằng email. Định danh kỹ thuật và khóa tìm kiếm nghiệp vụ có thể cùng tồn tại.
+Do not change the repository to `CrudRepository<Customer, String>` just because a screen searches customers by email. A technical identifier and a business lookup key can coexist.
 
-Nếu mô hình chủ động chọn một business key làm ID, mapping phải thể hiện lựa chọn đó và thiết kế cần xét tính ổn định của giá trị. Ràng buộc unique đơn thuần không thực hiện thay đổi này.
+If the model deliberately chooses a business key as the ID, the mapping must reflect that choice and the design must consider value stability. A unique constraint alone does not make that change.
 
-## 4. `findById` tìm định danh, không phụ thuộc tên field là `id`
+## 4. `findById` Looks Up the Identifier, Regardless of Whether the Field Is Named `id`
 
-Trong ví dụ `Customer`, method kế thừa `findById(Long)` tìm theo `customerId` vì đó là thuộc tính định danh.
+In the `Customer` example, the inherited `findById(Long)` method looks up by `customerId` because that is the identifier property.
 
-Không cần đổi tên field thành `id` chỉ để method CRUD hoạt động.
+You do not need to rename the field to `id` just to make CRUD methods work.
 
-Những method dành riêng như `findById` của hợp đồng cơ sở hướng đến identifier property. Nếu domain còn có một thuộc tính thông thường cũng tên `id`, phải tránh nhầm nó với định danh thực tế. Khi cần derived query cho thuộc tính đó, có thể dùng tên mô tả rõ hơn như `findCustomerById` theo mô hình cụ thể. [Spring Data Commons — Reserved Method Names](https://docs.spring.io/spring-data/commons/reference/repositories/query-methods-details.html#repositories.query-methods.query-creation.reserved-methods)
+Reserved methods such as `findById` on the base contract target the identifier property. If the domain also has an ordinary property named `id`, avoid confusing it with the actual identifier. When you need a derived query for that property, you can use a more descriptive name such as `findCustomerById` depending on the specific model. [Spring Data Commons — Reserved Method Names](https://docs.spring.io/spring-data/commons/reference/repositories/query-methods-details.html#repositories.query-methods.query-creation.reserved-methods)
 
-Ví dụ đọc hợp đồng theo metadata:
+Example of reading the contract via metadata:
 
 ```text
-Customer.customerId: Long, được mapping là định danh
-Customer.email: String, khóa tìm kiếm có ràng buộc unique
+Customer.customerId: Long, mapped as identifier
+Customer.email: String, lookup key with unique constraint
 
-findById(Long)       -> định danh customerId
-findByEmail(String)  -> thuộc tính email
+findById(Long)       -> identifier customerId
+findByEmail(String)  -> email property
 ```
 
-Tên method không phải lý do để đổi `ID` sang kiểu của một field khác.
+A method name is not a reason to change `ID` to the type of another field.
 
-## 5. Phân biệt ID trong domain với ID ở biên ứng dụng
+## 5. Distinguishing Domain IDs from Application Boundary IDs
 
-Một HTTP path như `/customers/42` chứa biểu diễn dạng văn bản. Điều đó không có nghĩa repository phải nhận `String`.
+An HTTP path such as `/customers/42` contains a textual representation. That does not mean the repository must accept `String`.
 
-Luồng xử lý hợp lý là:
+The sensible processing flow is:
 
 ```mermaid
 flowchart LR
-    A["Giá trị từ HTTP, message hoặc file"] --> B["Kiểm tra và chuyển đổi tại biên"]
-    B --> C["ID theo kiểu của domain"]
-    C --> D["Repository có hợp đồng phù hợp"]
-    D --> E["Mapping sang biểu diễn lưu trữ"]
+    A["Value from HTTP, message, or file"] --> B["Validate and convert at the boundary"]
+    B --> C["Domain-typed ID"]
+    C --> D["Repository with matching contract"]
+    D --> E["Mapping to storage representation"]
 ```
 
-Ví dụ trong một method đã có biến `rawId` và repository:
+Example in a method that already has a `rawId` variable and repository:
 
 ```java
 Long customerId = Long.valueOf(rawId);
@@ -259,21 +259,21 @@ java.util.Optional<Customer> customer =
         customers.findById(customerId);
 ```
 
-Chuỗi không hợp lệ cần được xử lý theo hợp đồng của tầng tiếp nhận. Lỗi định dạng đầu vào khác với việc ID hợp lệ nhưng không tìm thấy dữ liệu.
+Invalid strings should be handled according to the boundary layer's contract. An input format error differs from a valid ID for which no data is found.
 
-Không sửa repository thành kiểu rộng hơn chỉ để tránh chuyển đổi ở biên.
+Do not widen the repository type just to avoid conversion at the boundary.
 
-### 5.1. Trường hợp UUID
+### 5.1. The UUID Case
 
-Giả sử một entity `Note` có định danh Java là `java.util.UUID`:
+Suppose a `Note` entity has a Java identifier of type `java.util.UUID`:
 
 ```java
-// Phần mapping ID bên trong entity Note.
+// ID mapping inside the Note entity.
 @jakarta.persistence.Id
 private java.util.UUID id;
 ```
 
-Repository chọn:
+The repository chooses:
 
 ```java
 import java.util.UUID;
@@ -283,22 +283,22 @@ public interface NoteRepository extends CrudRepository<Note, UUID> {
 }
 ```
 
-Ở biên ứng dụng:
+At the application boundary:
 
 ```java
 java.util.UUID noteId = java.util.UUID.fromString(rawNoteId);
 java.util.Optional<Note> note = notes.findById(noteId);
 ```
 
-Đoạn mapping trên chỉ minh họa kiểu ID. Việc UUID được ứng dụng gán hay provider sinh ra là một quyết định riêng; cần cấu hình phù hợp với nền tảng đang sử dụng.
+The mapping snippet above only illustrates the ID type. Whether the UUID is assigned by the application or generated by the provider is a separate decision; configure it appropriately for the platform in use.
 
-Việc một UUID có thể in thành chuỗi không làm cho `CrudRepository<Note, String>` trở thành hợp đồng tương đương.
+The fact that a UUID can be formatted as a string does not make `CrudRepository<Note, String>` an equivalent contract.
 
-### 5.2. Phân biệt ID của hai loại đối tượng
+### 5.2. Distinguishing IDs of Different Entity Types
 
-Nếu cả `Customer` và `Order` đều dùng `Long`, Java vẫn cho truyền một giá trị `Long` lấy từ order vào `CustomerRepository.findById`. Generic phân biệt kiểu Java, chưa phân biệt nguồn gốc nghiệp vụ của mọi giá trị.
+If both `Customer` and `Order` use `Long`, Java still allows passing a `Long` value obtained from an order into `CustomerRepository.findById`. Generics distinguish Java types, not the business origin of every value.
 
-Ứng dụng có thể dùng value object ở API service:
+An application can use a value object in the service API:
 
 ```java
 import java.util.Objects;
@@ -311,22 +311,22 @@ public record CustomerId(Long value) {
 }
 ```
 
-Một service nhận `CustomerId` rồi truyền `id.value()` cho repository có ID `Long`. Cách này bổ sung sự phân biệt ở tầng nghiệp vụ mà vẫn giữ hợp đồng repository theo mapping hiện có.
+A service accepts `CustomerId` and passes `id.value()` to the repository with a `Long` ID. This adds distinction at the business layer while keeping the repository contract aligned with the existing mapping.
 
-Muốn repository nhận trực tiếp `CustomerId`, phải có mapping định danh hỗ trợ kiểu đó. Chỉ đổi generic không tự tạo converter hoặc embedded mapping; đặc biệt không mặc định mọi JPA provider đều chấp nhận một value object tùy ý làm `@Id`.
+To have the repository accept `CustomerId` directly, you must have an identifier mapping that supports that type. Changing the generic alone does not automatically create a converter or embedded mapping; in particular, do not assume every JPA provider accepts an arbitrary value object as `@Id`.
 
-## 6. ID ghép: chọn kiểu đại diện toàn bộ khóa
+## 6. Composite IDs: Choosing a Type Representing the Entire Key
 
-Giả sử mỗi dòng đơn hàng được xác định bởi hai giá trị:
+Suppose each order line is identified by two values:
 
-- `orderId`: mã đơn hàng.
-- `lineNumber`: số thứ tự dòng trong đơn.
+- `orderId`: the order identifier.
+- `lineNumber`: the line sequence number within the order.
 
-Một `Long` đơn lẻ không biểu diễn đủ định danh này. Với JPA, có thể dùng `@EmbeddedId` hoặc `@IdClass` theo mapping đã chọn.
+A single `Long` does not sufficiently represent this identifier. With JPA, you can use `@EmbeddedId` or `@IdClass` depending on the chosen mapping.
 
-### 6.1. Ví dụ dùng `@EmbeddedId`
+### 6.1. Example Using `@EmbeddedId`
 
-Lớp khóa:
+Key class:
 
 ```java
 import java.io.Serializable;
@@ -383,7 +383,7 @@ public class OrderLineId implements Serializable {
 }
 ```
 
-Entity chứa toàn bộ khóa:
+Entity containing the entire key:
 
 ```java
 import jakarta.persistence.EmbeddedId;
@@ -427,36 +427,36 @@ public interface OrderLineRepository
 }
 ```
 
-Tìm theo khóa đầy đủ:
+Looking up by the full key:
 
 ```java
 OrderLineId key = new OrderLineId(1001L, 2);
 java.util.Optional<OrderLine> line = orderLines.findById(key);
 ```
 
-Không dùng `CrudRepository<OrderLine, Long>` chỉ vì thành phần đầu tiên của khóa là `Long`. Cũng không dùng một chuỗi ghép như `"1001:2"` làm `ID` nếu mapping đang khai báo `OrderLineId`.
+Do not use `CrudRepository<OrderLine, Long>` just because the first component of the key is `Long`. Nor should you use a concatenated string like `"1001:2"` as `ID` if the mapping declares `OrderLineId`.
 
-Hai đối tượng `new OrderLineId(1001L, 2)` phải có cùng ngữ nghĩa giá trị. Các method `equals` và `hashCode` cần xét đầy đủ thành phần khóa.
+Two instances of `new OrderLineId(1001L, 2)` must share the same value semantics. `equals` and `hashCode` must account for all key components.
 
-Ví dụ lớp khóa dùng cách khai báo tương thích với yêu cầu Jakarta Persistence 3.1: lớp public, constructor public không tham số, `Serializable` và equality/hash code theo giá trị khóa. Không thay đổi khóa của một entity đã được gán định danh trong persistence context. [Jakarta Persistence 3.1 — Primary Keys and Entity Identity](https://jakarta.ee/specifications/persistence/3.1/jakarta-persistence-spec-3.1.html)
+The key class example uses declarations compatible with Jakarta Persistence 3.1 requirements: a public class, a public no-arg constructor, `Serializable`, and value-based equality/hash code on the key components. Do not mutate the key of an entity that has already been assigned identity in a persistence context. [Jakarta Persistence 3.1 — Primary Keys and Entity Identity](https://jakarta.ee/specifications/persistence/3.1/jakarta-persistence-spec-3.1.html)
 
-### 6.2. Nếu dùng `@IdClass`
+### 6.2. If Using `@IdClass`
 
-Với `@IdClass(OrderLineKey.class)` và các thuộc tính khóa tương ứng trên entity, generic ID là `OrderLineKey`. Nó vẫn đại diện toàn bộ khóa, dù entity không có một field duy nhất mang kiểu `OrderLineKey`.
+With `@IdClass(OrderLineKey.class)` and the corresponding key properties on the entity, the ID generic is `OrderLineKey`. It still represents the entire key, even though the entity does not have a single field of type `OrderLineKey`.
 
-Với các thành phần khóa scalar thông thường, tên và kiểu của chúng trong ID class cần khớp mapping trên entity. Quan hệ và derived identity có quy tắc riêng; không áp dụng một quy tắc sao chép field đơn giản cho mọi mô hình.
+For ordinary scalar key components, their names and types in the ID class must match the mapping on the entity. Relationships and derived identities have their own rules; do not apply a simple field-copying rule to every model.
 
-Quyết định `@EmbeddedId` hay `@IdClass` thuộc mapping JPA. Hợp đồng repository phải đi theo mapping đã lựa chọn.
+Choosing `@EmbeddedId` or `@IdClass` belongs to JPA mapping. The repository contract must follow the chosen mapping.
 
-## 7. ID kế thừa và repository cơ sở
+## 7. Inherited IDs and Base Repositories
 
-### 7.1. ID có thể được khai báo ở superclass
+### 7.1. An ID Can Be Declared on a Superclass
 
-Một entity có thể kế thừa thuộc tính định danh từ một `@MappedSuperclass` hoặc một hệ phân cấp entity được mapping hợp lệ.
+An entity can inherit its identifier property from a `@MappedSuperclass` or a properly mapped entity hierarchy.
 
-Khi đọc domain type, đừng kết luận “không thấy `@Id` trong file lớp con thì lớp này không có ID”. Cần kiểm tra metadata thực tế, bao gồm superclass và cách truy cập field/property.
+When reading a domain type, do not conclude "there is no `@Id` in the subclass file, so this class has no ID." Check the actual metadata, including superclasses and field/property access modes.
 
-Nếu `Invoice` kế thừa định danh `Long`, repository vẫn cần hợp đồng tương ứng:
+If `Invoice` inherits a `Long` identifier, the repository still needs the matching contract:
 
 ```java
 public interface InvoiceRepository
@@ -465,11 +465,11 @@ public interface InvoiceRepository
 }
 ```
 
-Repository không tự đổi domain type thành superclass chỉ vì superclass chứa thuộc tính ID.
+The repository does not automatically change the domain type to the superclass just because the superclass holds the ID property.
 
-### 7.2. Không cố định `Long` cho mọi repository
+### 7.2. Do Not Fix `Long` for Every Repository
 
-Một base interface tái sử dụng nên giữ cả hai tham số khi các domain có thể dùng nhiều loại ID:
+A reusable base interface should keep both type parameters when domains may use multiple kinds of IDs:
 
 ```java
 import org.springframework.data.repository.CrudRepository;
@@ -481,7 +481,7 @@ public interface BaseRepository<T, ID>
 }
 ```
 
-Các repository cụ thể chốt kiểu:
+Concrete repositories fix the types:
 
 ```java
 public interface CustomerRepository
@@ -495,50 +495,50 @@ public interface NoteRepository
 }
 ```
 
-Đây là các cách khai báo thay thế cho repository tương ứng ở phần trước; không tạo hai interface cùng tên trong một package.
+These are alternative declarations for the corresponding repositories in earlier sections; do not create two interfaces with the same name in the same package.
 
-`@NoRepositoryBean` đánh dấu interface trung gian mà hạ tầng không nên tạo bean trực tiếp. Repository cụ thể cần chốt được domain type và kiểu ID qua cây kế thừa. [Spring Data Commons — Defining Repository Interfaces](https://docs.spring.io/spring-data/commons/reference/repositories/definition.html)
+`@NoRepositoryBean` marks an intermediate interface for which the infrastructure should not directly create a bean. Concrete repositories must resolve the domain type and ID type through the inheritance hierarchy. [Spring Data Commons — Defining Repository Interfaces](https://docs.spring.io/spring-data/commons/reference/repositories/definition.html)
 
-Nếu một hệ thống chủ động quy định mọi entity đều dùng `Long`, base repository cố định ID có thể diễn tả quy ước đó. Khi xuất hiện domain dùng `UUID` hoặc khóa ghép, cần thay đổi thiết kế thay vì ép giá trị về `Long`.
+If a system deliberately mandates that every entity uses `Long`, a fixed-ID base repository can express that convention. When a domain appears that uses `UUID` or a composite key, change the design rather than forcing the value into `Long`.
 
-## 8. Kiểu ID và chiến lược xác định entity mới là hai vấn đề
+## 8. ID Type and New-Entity Detection Strategy Are Two Separate Concerns
 
-Sau khi chọn `ID`, vẫn cần biết giá trị đó được tạo lúc nào và module quyết định thao tác lưu ra sao.
+After choosing `ID`, you still need to know when that value is created and how the module decides save behavior.
 
-| Câu hỏi | Ví dụ câu trả lời |
+| Question | Example answers |
 | --- | --- |
-| ID có kiểu gì? | `Long`, `UUID`, `String` hoặc một lớp khóa |
-| Ai gán giá trị? | Database, provider hoặc ứng dụng |
-| Gán vào thời điểm nào? | Trước lời gọi lưu hoặc trong quá trình lưu |
-| Entity được coi là mới bằng cách nào? | Theo metadata và chiến lược của module |
-| Lưu được thực hiện ra sao? | Theo triển khai của kho dữ liệu |
+| What type is the ID? | `Long`, `UUID`, `String`, or a key class |
+| Who assigns the value? | Database, provider, or application |
+| When is it assigned? | Before the save call or during saving |
+| How is the entity considered new? | According to module metadata and strategy |
+| How is saving performed? | According to the data store's implementation |
 
-Với JPA, cách mặc định xác định mới xét thuộc tính version phù hợp, rồi xét ID khi không có version đó. Nếu entity thực hiện `Persistable`, Spring Data JPA có thể ủy quyền quyết định cho `isNew()`. [Spring Data JPA — Persisting Entities](https://docs.spring.io/spring-data/jpa/reference/jpa/entity-persistence.html)
+With JPA, the default new-entity check examines an appropriate version property first, and then the ID when no such version exists. If an entity implements `Persistable`, Spring Data JPA can delegate the decision to `isNew()`. [Spring Data JPA — Persisting Entities](https://docs.spring.io/spring-data/jpa/reference/jpa/entity-persistence.html)
 
-Ví dụ một entity có UUID do ứng dụng gán trước khi lưu sẽ có ID khác `null` từ đầu. Điều này chưa chứng minh entity đã tồn tại trong database. Cần thiết kế cách nhận diện mới thích hợp, thay vì đổi generic ID sang một kiểu khác.
+For example, an entity with an application-assigned UUID before saving will have a non-`null` ID from the start. That does not prove the entity already exists in the database. Design an appropriate new-entity detection strategy rather than changing the ID generic to another type.
 
-Tương tự, khóa ghép thường đã được gán đầy đủ trước lời gọi `save`. Không dùng việc “có đủ khóa” làm bằng chứng duy nhất rằng bản ghi đã tồn tại.
+Similarly, a composite key is usually fully assigned before calling `save`. Do not use "having a complete key" as sole evidence that a record already exists.
 
-Khi làm việc với `Persistable<ID>`, kiểu ID trả về từ `getId()` cần nhất quán với domain và repository. Interface này không tự thay đổi kiểu primary key hoặc tự sinh giá trị cho bạn.
+When working with `Persistable<ID>`, the ID type returned from `getId()` must remain consistent with the domain and repository. This interface does not change your primary key type or auto-generate values for you.
 
-Không áp dụng nguyên xi ngữ nghĩa `persist`, `merge` hay persistence context của JPA cho mọi module chỉ vì chúng cùng dùng `CrudRepository`.
+Do not apply JPA's `persist`, `merge`, or persistence context semantics verbatim to every module just because they all use `CrudRepository`.
 
-## 9. Khác biệt giữa JPA và MongoDB khi nhận diện ID
+## 9. Differences Between JPA and MongoDB When Identifying IDs
 
-### 9.1. Chú ý import của annotation
+### 9.1. Pay Attention to Annotation Imports
 
-Hai annotation có cùng tên ngắn nhưng thuộc hệ mapping khác nhau:
+Two annotations share the same short name but belong to different mapping systems:
 
-| Ngữ cảnh ví dụ | Annotation định danh |
+| Example context | Identifier annotation |
 | --- | --- |
-| Entity JPA | `jakarta.persistence.Id` |
-| Document theo Spring Data MongoDB | `org.springframework.data.annotation.Id` hoặc cấu hình MongoDB tương ứng |
+| JPA entity | `jakarta.persistence.Id` |
+| Spring Data MongoDB document | `org.springframework.data.annotation.Id` or the corresponding MongoDB configuration |
 
-Không chọn annotation chỉ vì IDE đưa nó lên đầu danh sách gợi ý. Module đang sử dụng phải nhận diện đúng metadata.
+Do not choose an annotation merely because the IDE places it at the top of the autocomplete list. The module in use must recognize the metadata properly.
 
-### 9.2. Kiểu Java có thể khác biểu diễn BSON
+### 9.2. The Java Type Can Differ from the BSON Representation
 
-Ví dụ một domain MongoDB có:
+Suppose a MongoDB domain model has:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -570,7 +570,7 @@ public class Ticket {
 }
 ```
 
-Repository theo mô hình Java đó:
+The repository matching that Java model:
 
 ```java
 import org.springframework.data.repository.CrudRepository;
@@ -580,119 +580,119 @@ public interface TicketRepository
 }
 ```
 
-Với quy tắc mapping mặc định phù hợp, một `String` dùng làm ID có thể được chuyển sang BSON `ObjectId` khi giá trị chuyển đổi được; các lựa chọn như `@MongoId` còn điều khiển cách chuyển đổi. Vì thế, cần đọc cả kiểu Java lẫn cấu hình mapping, thay vì nhìn dữ liệu MongoDB rồi tự đổi generic sang `ObjectId`. [Spring Data MongoDB — Object Mapping](https://docs.spring.io/spring-data/mongodb/reference/mongodb/mapping/mapping.html#mapping-usage.id-handling)
+Under suitable default mapping rules, a `String` used as an ID can be converted to a BSON `ObjectId` when the value is convertible; options such as `@MongoId` further control conversion. Therefore, read both the Java type and the mapping configuration, rather than looking at MongoDB data and arbitrarily changing the generic to `ObjectId`. [Spring Data MongoDB — Object Mapping](https://docs.spring.io/spring-data/mongodb/reference/mongodb/mapping/mapping.html#mapping-usage.id-handling)
 
-Nếu thuộc tính ID của domain thực sự có kiểu `org.bson.types.ObjectId`, repository chọn `ObjectId` tương ứng. ID Java `String` và ID Java `ObjectId` là hai hợp đồng khác nhau, dù một converter có thể liên hệ chúng.
+If the domain's ID property actually has type `org.bson.types.ObjectId`, the repository chooses `ObjectId` accordingly. A Java `String` ID and a Java `ObjectId` ID are two different contracts, even though a converter may relate them.
 
-Khi dữ liệu được ghi bởi nhiều ứng dụng, cần xét cả biểu diễn thực tế đã lưu. Việc các giá trị có cùng chuỗi hiển thị chưa bảo đảm chúng có cùng kiểu BSON hoặc cùng ngữ nghĩa truy vấn.
+When data is written by multiple applications, also examine the actual stored representation. Values sharing the same display string do not guarantee they share the same BSON type or query semantics.
 
-## 10. Những cách làm mất an toàn kiểu
+## 10. Ways Type Safety Is Lost
 
-### 10.1. Dùng raw type
+### 10.1. Using Raw Types
 
 ```java
-// Ví dụ cần tránh:
+// Example to avoid:
 org.springframework.data.repository.CrudRepository raw = customers;
-raw.findById("khong-phai-long");
+raw.findById("not-a-long");
 ```
 
-Raw type làm mất thông tin `Customer` và `Long` tại điểm sử dụng. Trình biên dịch có thể chỉ cảnh báo, còn vấn đề bị đẩy đến lúc chạy.
+Raw types lose the `Customer` and `Long` information at the call site. The compiler may only emit a warning, pushing the problem to runtime.
 
-Giữ kiểu cụ thể:
+Keep concrete types:
 
 ```java
 CustomerRepository typed = customers;
 typed.findById(42L);
 ```
 
-Không dùng raw type để “hỗ trợ mọi loại ID” trong một service generic.
+Do not use raw types to "support any ID type" in a generic service.
 
-### 10.2. Dùng `Object` hoặc `Serializable` làm ID chung
+### 10.2. Using `Object` or `Serializable` as a Universal ID
 
-`Object` nhận được nhiều giá trị nhưng không diễn tả hợp đồng ID thực tế. `Serializable` cũng chỉ mô tả một khả năng của đối tượng, không bảo đảm nó là định danh đúng của `Customer`.
+`Object` accepts many values but does not express the real ID contract. `Serializable` likewise only describes one capability of an object, not that it is a valid identifier for `Customer`.
 
-Một service thật sự generic cần truyền tiếp tham số `ID` trong thiết kế, hoặc dùng một adapter có chuyển đổi và kiểm tra rõ ràng. Không bỏ thông tin kiểu chỉ để làm chữ ký method ngắn hơn.
+A truly generic service should propagate the `ID` type parameter in its design, or use an adapter with explicit conversion and validation. Do not discard type information just to make method signatures shorter.
 
-### 10.3. Khai báo sai nhưng vẫn qua biên dịch
+### 10.3. Incorrect Declarations That Still Compile
 
-Ví dụ sau có thể qua bước biên dịch Java:
+The following example can pass Java compilation:
 
 ```java
-// Customer vẫn có ID mapping là Long.
+// Customer still has a Long ID mapping.
 public interface WrongCustomerRepository
         extends org.springframework.data.repository.CrudRepository
                 <Customer, String> {
 }
 ```
 
-Java không tự đọc annotation JPA để chứng minh generic `String` mâu thuẫn với field `Long`. Hạ tầng repository và module lưu trữ xử lý metadata ở các bước khác.
+Java does not inspect JPA annotations to prove that a `String` generic conflicts with a `Long` field. The repository infrastructure and storage module process metadata in separate steps.
 
-Lỗi có thể xuất hiện khi tạo repository, chuyển đổi tham số hoặc thực thi một thao tác, tùy module và cấu hình. Không dùng một lần khởi động thành công làm bằng chứng mọi cặp generic đều đúng.
+Errors may appear during repository creation, parameter conversion, or operation execution, depending on the module and configuration. Do not treat a single successful startup as proof that every generic pair is correct.
 
-### 10.4. Ép kiểu thay cho sửa hợp đồng
+### 10.4. Casting Instead of Fixing the Contract
 
-Ép một `String` thành `Object` rồi truyền qua raw repository không chuyển nó thành một `Long` đúng nghĩa. Nếu đầu vào có biểu diễn khác, hãy chuyển đổi có chủ đích trước khi gọi repository.
+Casting a `String` to `Object` and passing it through a raw repository does not turn it into a true `Long`. If the input has a different representation, convert it deliberately before calling the repository.
 
-Tương tự, ép generic của một repository không làm thay đổi domain type mà factory đã dùng để tạo bean. Cần sửa khai báo và mapping theo thiết kế mong muốn.
+Similarly, casting a repository's generics does not change the domain type the factory used to create the bean. Fix the declaration and mapping to match the intended design.
 
-## 11. Quy trình xác nhận một cặp `<T, ID>`
+## 11. Process for Confirming a `<T, ID>` Pair
 
-Trước khi thêm nhiều query method, hãy trả lời lần lượt:
+Before adding many query methods, answer these in order:
 
-1. **Domain type là gì?** Xác định đối tượng thật sự được module quản lý, cùng ranh giới aggregate nếu áp dụng.
-2. **Module nào nhận mapping?** JPA, MongoDB hoặc module khác; kiểm tra đúng annotation và cấu hình.
-3. **Định danh nằm ở đâu?** Field, getter, superclass, embedded ID hoặc ID class.
-4. **Kiểu Java đầy đủ là gì?** Phân biệt `Long` với `Integer`, `UUID` với `String` và lớp khóa với một thành phần khóa.
-5. **Cây kế thừa generic chốt ra kiểu nào?** Kiểm tra cả base repository.
-6. **Đầu vào ngoài ứng dụng được chuyển thế nào?** Xác định điểm parse hoặc adapter trước lời gọi repository.
-7. **ID được tạo và nhận diện mới thế nào?** Kiểm tra chiến lược theo module.
-8. **Có thể lưu rồi đọc lại bằng đúng ID không?** Xác nhận trong một dự án thực hành đã có hạ tầng phù hợp.
+1. **What is the domain type?** Identify the object genuinely managed by the module, along with aggregate boundaries if applicable.
+2. **Which module receives the mapping?** JPA, MongoDB, or another module; verify the proper annotations and configuration.
+3. **Where does the identifier live?** Field, getter, superclass, embedded ID, or ID class.
+4. **What is the exact Java type?** Distinguish `Long` from `Integer`, `UUID` from `String`, and a key class from a single key component.
+5. **What types does the generic inheritance hierarchy resolve to?** Check base repositories as well.
+6. **How is external input converted?** Identify the parsing point or adapter before calling the repository.
+7. **How is the ID generated and how is a new entity detected?** Check the module's strategy.
+8. **Can you save and then read back using the exact ID?** Verify in a hands-on project with the proper infrastructure in place.
 
-Bảng đối chiếu nhanh:
+Quick reference table:
 
-| Mô hình đã mapping | Cặp kiểu repository |
+| Mapped model | Repository type pair |
 | --- | --- |
-| `Customer` có `@Id Long customerId` | `<Customer, Long>` |
-| `Note` có `@Id UUID id` | `<Note, UUID>` |
-| `Ticket` có ID Java `String` | `<Ticket, String>` |
-| `Ticket` có ID Java `ObjectId` | `<Ticket, ObjectId>` |
-| `OrderLine` có `@EmbeddedId OrderLineId id` | `<OrderLine, OrderLineId>` |
-| `OrderLine` dùng `@IdClass(OrderLineKey.class)` | `<OrderLine, OrderLineKey>` |
+| `Customer` with `@Id Long customerId` | `<Customer, Long>` |
+| `Note` with `@Id UUID id` | `<Note, UUID>` |
+| `Ticket` with Java `String` ID | `<Ticket, String>` |
+| `Ticket` with Java `ObjectId` ID | `<Ticket, ObjectId>` |
+| `OrderLine` with `@EmbeddedId OrderLineId id` | `<OrderLine, OrderLineId>` |
+| `OrderLine` using `@IdClass(OrderLineKey.class)` | `<OrderLine, OrderLineKey>` |
 
-Trong bài thực hành, nên kiểm tra một lần lưu và một lần đọc lại với chính ID được dùng sau lưu. Không cố định ID sinh tự động phải bằng `1` và không dùng tên lớp proxy để kiểm tra kiểu miền.
+In practice exercises, verify a save followed by a read using the actual ID returned or assigned after saving. Do not hardcode that an auto-generated ID must equal `1`, and do not check the domain type using proxy class names.
 
-Với khóa ghép, đối chiếu thêm equality/hash code của hai khóa có cùng giá trị. Với UUID hoặc đầu vào số, tách riêng lỗi parse đầu vào với kết quả không tìm thấy.
+For composite keys, also verify equality and hash code between two keys with the same values. For UUID or numeric inputs, separate input parsing errors from not-found results.
 
-## 12. Tình huống tự luyện
+## 12. Practice Scenarios
 
-### Tình huống A: URL là chuỗi, entity dùng `Long`
+### Scenario A: The URL Is a String, the Entity Uses `Long`
 
-`Customer` có định danh `Long`, endpoint nhận đường dẫn `/customers/123`. Một lập trình viên đề xuất đổi repository sang `String` để truyền nguyên đoạn URL.
+`Customer` has a `Long` identifier, and an endpoint receives `/customers/123`. A developer proposes changing the repository to `String` to pass the URL segment directly.
 
-**Lựa chọn phù hợp:** giữ `<Customer, Long>` và chuyển đầu vào sang `Long` tại biên ứng dụng. Kiểu biểu diễn trên HTTP không quyết định generic repository.
+**Appropriate choice:** keep `<Customer, Long>` and convert the input to `Long` at the application boundary. The HTTP representation does not dictate the repository generic.
 
-### Tình huống B: email unique
+### Scenario B: Unique Email
 
-`Customer` có khóa chính `Long customerId` và email unique. Màn hình đăng nhập tìm theo email.
+`Customer` has primary key `Long customerId` and a unique email. The login screen looks up by email.
 
-**Lựa chọn phù hợp:** giữ ID `Long`, bổ sung query method theo email. Không thay đổi định danh chỉ vì một use case dùng khóa tìm kiếm khác.
+**Appropriate choice:** keep the `Long` ID and add a query method by email. Do not change the identifier merely because one use case uses a different lookup key.
 
-### Tình huống C: projection có ít field hơn
+### Scenario C: Projection with Fewer Fields
 
-Một query trả `CustomerSummary` chỉ chứa email. Nhóm phát triển muốn đổi repository thành `CrudRepository<CustomerSummary, Long>`.
+A query returns `CustomerSummary` containing only `email`. The development team wants to change the repository to `CrudRepository<CustomerSummary, Long>`.
 
-**Lựa chọn phù hợp:** domain type vẫn là `Customer`; projection nằm ở chữ ký query method. Chỉ chọn `CustomerSummary` làm domain khi chính nó thật sự là một kiểu được mapping và quản lý theo thiết kế khác.
+**Appropriate choice:** the domain type remains `Customer`; the projection belongs on the query method signature. Only choose `CustomerSummary` as the domain type if it is itself actually mapped and managed under a different design.
 
-### Tình huống D: khóa có hai thành phần
+### Scenario D: Key with Two Components
 
-`OrderLine` dùng `OrderLineId(orderId, lineNumber)` nhưng repository đang nhận `Long`.
+`OrderLine` uses `OrderLineId(orderId, lineNumber)`, but the repository currently takes `Long`.
 
-**Lựa chọn phù hợp:** dùng `OrderLineId` làm ID và truyền toàn bộ khóa cho thao tác theo định danh. Tìm mọi dòng của một đơn hàng là một truy vấn khác với tìm một dòng bằng khóa đầy đủ.
+**Appropriate choice:** use `OrderLineId` as the ID and pass the complete key for identifier-based operations. Finding all lines of an order is a different query from looking up one line by its full key.
 
-### Tình huống E: UUID đã có giá trị trước lưu
+### Scenario E: UUID Already Has a Value Before Saving
 
-Một entity mới được gán UUID trong ứng dụng. Nhóm phát triển suy ra nó phải được coi là entity cũ vì ID khác `null`.
+A new entity is assigned a UUID in the application. The team infers it must be treated as an existing entity because the ID is non-`null`.
 
-**Lựa chọn phù hợp:** tách kiểu ID khỏi chiến lược nhận diện mới. Đối chiếu version, `Persistable` hoặc cơ chế module hỗ trợ thay vì đổi kiểu generic.
+**Appropriate choice:** separate the ID type from the new-entity detection strategy. Check version properties, `Persistable`, or module-supported mechanisms rather than changing the generic type.
 
-Cặp `<Domain, ID>` chính xác nối hợp đồng Java với metadata lưu trữ. Khi cặp này nhất quán, các thao tác CRUD và những abstraction tiếp theo của Commons có một nền tảng rõ ràng để hoạt động theo khả năng của từng kho dữ liệu.
+An accurate `<Domain, ID>` pair connects the Java contract with storage metadata. When this pair is consistent, CRUD operations and subsequent Commons abstractions have a clear foundation to work according to each data store's capabilities.

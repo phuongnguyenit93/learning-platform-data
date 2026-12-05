@@ -1,23 +1,23 @@
-# Tạo ChatClient bằng create, builder hoặc bean được cấu hình
+# Creating ChatClient with create, builder, or a Configured Bean
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của `ChatClient` và mối quan hệ với `ChatModel`.
-- Tạo một client nhanh bằng `ChatClient.create(chatModel)`.
-- Tùy chỉnh client bằng `ChatClient.builder(chatModel)`.
-- Khai báo `ChatClient` thành Spring bean và inject vào service.
-- Chọn cách khởi tạo phù hợp khi ứng dụng có một hoặc nhiều model/provider.
-- Kiểm thử cấu hình client và tổ chức việc sử dụng client trong ứng dụng Spring Boot.
+- Explain the role of `ChatClient` and its relationship with `ChatModel`.
+- Quickly create a client using `ChatClient.create(chatModel)`.
+- Customize a client using `ChatClient.builder(chatModel)`.
+- Declare `ChatClient` as a Spring bean and inject it into services.
+- Choose the appropriate initialization approach when an application has one or multiple models/providers.
+- Test client configuration and organize client usage in a Spring Boot application.
 
-## `ChatClient` làm gì?
+## What Does `ChatClient` Do?
 
-`ChatClient` là API fluent cấp cao của Spring AI để xây dựng và gửi yêu cầu đến mô hình chat. Nó giúp ứng dụng ghép system message, user message, tham số, tùy chọn, advisor và cách nhận kết quả trong một chuỗi lời gọi dễ đọc.
+`ChatClient` is Spring AI's high-level fluent API for building and sending requests to chat models. It lets applications compose system messages, user messages, parameters, options, advisors, and response-handling modes in a readable call chain.
 
-`ChatClient` làm việc trên một `ChatModel`. `ChatModel` là abstraction đại diện cho model chat được cấu hình qua một provider; `ChatClient` cung cấp cách sử dụng thuận tiện hơn trong mã nghiệp vụ. Tạo một `ChatClient` không tự tạo ra model mới, không huấn luyện model và cũng không làm thay đổi năng lực của provider.
+`ChatClient` operates on top of a `ChatModel`. `ChatModel` is the abstraction representing a chat model configured through a provider; `ChatClient` offers a more convenient API for business code. Creating a `ChatClient` does not create a new model, does not train a model, and does not change the provider's capabilities.
 
-Luồng cơ bản:
+Basic flow:
 
 ```mermaid
 flowchart LR
@@ -28,17 +28,17 @@ flowchart LR
     E --> D --> C --> B --> A
 ```
 
-Spring AI cung cấp ba cách khởi tạo thường gặp:
+Spring AI provides three common ways to initialize a client:
 
-1. `ChatClient.create(chatModel)` tạo client với cấu hình mặc định.
-2. `ChatClient.builder(chatModel)` tạo builder để tùy chỉnh trước khi gọi `build()`.
-3. Spring Boot cung cấp `ChatClient.Builder` đã được auto-configure; ứng dụng dùng builder đó để khai báo một `ChatClient` bean và inject vào các service.
+1. `ChatClient.create(chatModel)` creates a client with default configuration.
+2. `ChatClient.builder(chatModel)` creates a builder for customization before calling `build()`.
+3. Spring Boot provides an auto-configured `ChatClient.Builder`; the application uses that builder to declare a `ChatClient` bean and inject it into services.
 
-## Chuẩn bị `ChatModel`
+## Preparing `ChatModel`
 
-Các cách tạo client đều cần một `ChatModel`. Trong ứng dụng Spring Boot, starter của provider và cấu hình tương ứng thường giúp Spring AI auto-configure model bean.
+All ways of creating a client require a `ChatModel`. In a Spring Boot application, the provider starter and corresponding configuration usually allow Spring AI to auto-configure the model bean.
 
-Ví dụ cấu hình provider trong `application.yml`:
+Example provider configuration in `application.yml`:
 
 ```yaml
 spring:
@@ -50,9 +50,9 @@ spring:
           model: ${OPENAI_CHAT_MODEL}
 ```
 
-API key và model ID được cấp từ môi trường chạy. Không ghi API key thật vào source code hoặc file cấu hình được commit. Tên property và starter phải khớp với phiên bản Spring AI đang sử dụng.
+The API key and model ID are supplied from the runtime environment. Do not write real API keys in source code or committed configuration files. Property names and starter coordinates must match the Spring AI version in use.
 
-Sau khi starter được cấu hình hợp lệ, ứng dụng có thể inject `ChatModel`:
+Once the starter is validly configured, the application can inject `ChatModel`:
 
 ```java
 @Service
@@ -66,28 +66,28 @@ public class ExampleService {
 }
 ```
 
-Trong các ví dụ tiếp theo, `chatModel` là bean được Spring quản lý và cấu hình cho provider đã chọn.
+In the following examples, `chatModel` is a Spring-managed bean configured for the chosen provider.
 
-## Cách 1: tạo nhanh bằng `ChatClient.create(...)`
+## Approach 1: Quick Creation with `ChatClient.create(...)`
 
-Khi chỉ cần một client dùng cấu hình mặc định của `ChatModel`, có thể dùng phương thức tĩnh `ChatClient.create(chatModel)`:
+When you only need a client using the default configuration of `ChatModel`, you can use the static method `ChatClient.create(chatModel)`:
 
 ```java
 ChatClient chatClient = ChatClient.create(chatModel);
 ```
 
-Sau đó gọi model:
+Then invoke the model:
 
 ```java
 String answer = chatClient.prompt()
-    .user("Spring AI ChatClient dùng để làm gì?")
+    .user("What is Spring AI ChatClient used for?")
     .call()
     .content();
 ```
 
-`create(...)` là cách ngắn gọn để có một `ChatClient` mà không cần tùy chỉnh builder. Cách này phù hợp cho ví dụ nhỏ, thử nghiệm nhanh hoặc khi một thành phần chỉ cần client với hành vi mặc định.
+`create(...)` is a concise way to obtain a `ChatClient` without customizing a builder. This approach fits small examples, quick experiments, or components that only need default client behavior.
 
-Có thể khai báo bean trực tiếp từ `ChatModel`:
+You can declare a bean directly from `ChatModel`:
 
 ```java
 @Configuration
@@ -100,45 +100,45 @@ public class AiConfiguration {
 }
 ```
 
-Bean được tạo khi Spring khởi tạo application context và có thể inject vào nhiều service. Không cần tạo client mới cho mỗi HTTP request. Mỗi lần gọi vẫn tạo prompt/request riêng bằng `chatClient.prompt()`.
+The bean is created when Spring initializes the application context and can be injected into multiple services. There is no need to create a new client for every HTTP request. Each invocation still builds its own prompt/request via `chatClient.prompt()`.
 
-## Cách 2: tùy chỉnh bằng `ChatClient.builder(...)`
+## Approach 2: Customizing with `ChatClient.builder(...)`
 
-Khi muốn đặt chỉ dẫn mặc định hoặc tùy chỉnh cách client hoạt động, dùng builder:
+When you want to set default instructions or customize how the client behaves, use the builder:
 
 ```java
 ChatClient chatClient = ChatClient.builder(chatModel)
     .defaultSystem("""
-        Bạn là trợ lý kỹ thuật Java.
-        Trả lời bằng tiếng Việt, rõ ràng và có ví dụ ngắn.
-        Nếu thiếu dữ kiện, hãy nêu rõ giới hạn.
+        You are a Java technical assistant.
+        Reply in English, clearly and with short examples.
+        If facts are missing, clearly state the limitation.
         """)
     .build();
 ```
 
-Builder cho phép cấu hình client trước khi tạo đối tượng hoàn chỉnh. Một số cấu hình thường gặp gồm:
+The builder lets you configure the client before constructing the final instance. Common configuration methods include:
 
-- `defaultSystem(...)`: system message mặc định cho các prompt qua client.
-- `defaultUser(...)`: user message mặc định nếu use case cần một nội dung nền dùng chung.
-- `defaultOptions(...)`: các tùy chọn model/provider mặc định được adapter hỗ trợ.
-- `defaultAdvisors(...)`: các advisor mặc định nếu ứng dụng sử dụng cơ chế advisor.
+- `defaultSystem(...)`: default system message for prompts sent through the client.
+- `defaultUser(...)`: default user message if the use case needs shared base content.
+- `defaultOptions(...)`: default model/provider options supported by the adapter.
+- `defaultAdvisors(...)`: default advisors if the application uses the advisor mechanism.
 
-API cụ thể có thể thay đổi theo phiên bản Spring AI. Hãy kiểm tra Javadoc của release đang dùng trước khi áp dụng các phương thức builder ngoài ví dụ cơ bản.
+Exact APIs may vary by Spring AI version. Check the Javadoc for the release you are using before applying builder methods beyond the basic examples.
 
-Sau khi cấu hình, lời gọi có thể tập trung vào phần thay đổi theo request:
+Once configured, calls can focus on the parts that vary per request:
 
 ```java
 String answer = chatClient.prompt()
-    .user("Giải thích dependency injection trong Spring.")
+    .user("Explain dependency injection in Spring.")
     .call()
     .content();
 ```
 
-System message mặc định đã được cấu hình trong client. Request vẫn có thể thêm chỉ dẫn riêng khi tác vụ cần, nhưng nên tránh các chỉ dẫn mâu thuẫn giữa mặc định và request.
+The default system message is already configured on the client. A request can still add task-specific instructions when needed, though you should avoid contradictory instructions between defaults and the request.
 
-## Cách 3: dùng builder được Spring Boot auto-configure
+## Approach 3: Using the Spring Boot Auto-Configured Builder
 
-Khi sử dụng Spring Boot starter của Spring AI, auto-configuration thường cung cấp `ChatClient.Builder` dựa trên `ChatModel` được cấu hình. Ứng dụng có thể inject builder này vào một `@Configuration` class và tạo `ChatClient` bean.
+When using a Spring AI Spring Boot starter, auto-configuration typically provides a `ChatClient.Builder` backed by the configured `ChatModel`. The application can inject this builder into a `@Configuration` class and build a `ChatClient` bean.
 
 ```java
 package com.example.springai.config;
@@ -154,28 +154,28 @@ public class AiConfiguration {
     ChatClient chatClient(ChatClient.Builder builder) {
         return builder
             .defaultSystem("""
-                Bạn là trợ lý Java.
-                Trả lời bằng tiếng Việt và giải thích thuật ngữ trước khi dùng.
+                You are a Java assistant.
+                Reply in English and explain terminology before using it.
                 """)
             .build();
     }
 }
 ```
 
-Ở đây Spring tạo và inject `ChatClient.Builder`; ứng dụng chỉ cấu hình mặc định riêng rồi gọi `build()`. Bean `ChatClient` sau đó được Spring quản lý như các bean khác.
+Here Spring creates and injects `ChatClient.Builder`; the application only configures its own defaults and calls `build()`. The `ChatClient` bean is then managed by Spring like any other bean.
 
-Lợi ích của cách này:
+Benefits of this approach:
 
-- Tận dụng cấu hình mặc định và các thành phần tích hợp mà Spring AI auto-configuration cung cấp.
-- Tập trung system message, options hoặc advisors dùng chung tại một nơi.
-- Inject cùng một client vào nhiều service mà không lặp mã khởi tạo.
-- Có thể thay đổi cấu hình theo profile hoặc cấu hình ứng dụng.
+- Leverages default configuration and integrations provided by Spring AI auto-configuration.
+- Centralizes shared system messages, options, or advisors in one place.
+- Injects the same client into multiple services without duplicating initialization code.
+- Allows changing configuration per profile or application configuration.
 
-`ChatClient.Builder` được auto-configure khi điều kiện của starter và các bean liên quan được đáp ứng. Nếu ứng dụng chưa thêm starter phù hợp, cấu hình provider thiếu hoặc có nhiều `ChatModel` gây mơ hồ, builder có thể không được tạo theo cách mong đợi. Khi đó cần kiểm tra điều kiện auto-configuration và chỉ rõ model cần dùng.
+`ChatClient.Builder` is auto-configured when starter conditions and related beans are satisfied. If the application has not added an appropriate starter, provider configuration is missing, or multiple `ChatModel` beans create ambiguity, the builder may not be created as expected. In that case, inspect the auto-configuration conditions and explicitly specify the model to use.
 
-## Dùng `ChatClient` trong service
+## Using `ChatClient` in a Service
 
-Sau khi khai báo bean, service chỉ cần inject `ChatClient`:
+Once the bean is declared, services simply inject `ChatClient`:
 
 ```java
 package com.example.springai.service;
@@ -195,7 +195,7 @@ public class JavaExplanationService {
     public String explain(String topic) {
         return chatClient.prompt()
             .user(user -> user
-                .text("Giải thích {topic} cho người mới học Java.")
+                .text("Explain {topic} for Java beginners.")
                 .param("topic", topic))
             .call()
             .content();
@@ -203,25 +203,25 @@ public class JavaExplanationService {
 }
 ```
 
-Service không cần biết API key, endpoint hay cách provider chuyển request. Nó chỉ mô tả nội dung cần gửi và cách lấy kết quả. Việc cấu hình model được xử lý tại lớp cấu hình Spring.
+The service does not need to know the API key, endpoint, or how the provider dispatches requests. It only describes the content to send and how to retrieve the result. Model configuration is handled in the Spring configuration layer.
 
-Controller có thể gọi service và trả kết quả qua REST API. Nên giữ logic nghiệp vụ trong service thay vì tạo `ChatClient` trực tiếp trong controller.
+A controller can call the service and return the result via a REST API. Keep business logic in the service instead of creating `ChatClient` directly in the controller.
 
-## So sánh ba cách khởi tạo
+## Comparing the Three Initialization Approaches
 
-| Cách | Cách viết | Điểm mạnh | Phù hợp khi |
+| Approach | How It Is Written | Strengths | Best Used When |
 |---|---|---|---|
-| `ChatClient.create(chatModel)` | Tạo client trực tiếp với mặc định. | Ngắn, dễ đọc, ít cấu hình. | Demo, thử nghiệm hoặc use case không cần defaults riêng. |
-| `ChatClient.builder(chatModel)` | Tạo builder từ model rồi cấu hình. | Kiểm soát defaults trước khi build. | Cần system message, options hoặc advisors riêng. |
-| Inject `ChatClient.Builder` và tạo bean | Dùng builder do Spring Boot auto-configure. | Tích hợp DI, tập trung cấu hình và tái sử dụng. | Ứng dụng Spring Boot thực tế có nhiều service dùng client. |
+| `ChatClient.create(chatModel)` | Creates the client directly with defaults. | Concise, readable, minimal setup. | Demos, experiments, or use cases not needing custom defaults. |
+| `ChatClient.builder(chatModel)` | Creates a builder from the model and configures it. | Controls defaults before building. | Custom system messages, options, or advisors are needed. |
+| Inject `ChatClient.Builder` and create a bean | Uses the builder auto-configured by Spring Boot. | DI integration, centralized configuration, and reuse. | Production Spring Boot apps where multiple services share a client. |
 
-Ba cách không loại trừ nhau. Ví dụ, có thể dùng builder tĩnh khi cần tạo client thứ hai từ một model khác, trong khi client mặc định vẫn được khai báo thành bean. Hãy chọn cách phù hợp với vòng đời và trách nhiệm của client.
+The three approaches are not mutually exclusive. For instance, you can use the static builder when you need a second client for another model while the default client remains declared as a bean. Choose the approach that matches the client's lifecycle and responsibility.
 
-## Khi ứng dụng có nhiều model hoặc provider
+## When an Application Has Multiple Models or Providers
 
-Một ứng dụng có thể dùng nhiều model cho các mục tiêu khác nhau, chẳng hạn model nhanh để phân loại và model khác để tạo bản giải thích dài. Khi có nhiều bean `ChatModel`, việc inject theo kiểu đơn thuần có thể gây lỗi do Spring không biết chọn bean nào.
+An application may use multiple models for different goals, such as a fast model for classification and another model for generating detailed explanations. When multiple `ChatModel` beans exist, injecting by type alone can fail because Spring does not know which bean to pick.
 
-Có thể đặt tên bean và dùng `@Qualifier`:
+You can name beans and use `@Qualifier`:
 
 ```java
 @Configuration
@@ -232,7 +232,7 @@ public class AiConfiguration {
         @Qualifier("classificationChatModel") ChatModel chatModel
     ) {
         return ChatClient.builder(chatModel)
-            .defaultSystem("Phân loại nội dung theo các nhãn được cung cấp.")
+            .defaultSystem("Classify the content according to the provided labels.")
             .build();
     }
 
@@ -241,15 +241,15 @@ public class AiConfiguration {
         @Qualifier("explanationChatModel") ChatModel chatModel
     ) {
         return ChatClient.builder(chatModel)
-            .defaultSystem("Giải thích kỹ thuật bằng tiếng Việt, có ví dụ.")
+            .defaultSystem("Provide technical explanations in English, with examples.")
             .build();
     }
 }
 ```
 
-Tên `classificationChatModel` và `explanationChatModel` là ví dụ về bean do ứng dụng đăng ký. Chúng phải tồn tại và được cấu hình tương ứng. `@Qualifier` giúp chỉ rõ bean cần inject.
+The names `classificationChatModel` and `explanationChatModel` are examples of beans registered by the application. They must exist and be configured accordingly. `@Qualifier` explicitly identifies which bean to inject.
 
-Service nhận đúng client:
+The service receives the right client:
 
 ```java
 @Service
@@ -265,46 +265,46 @@ public class TicketService {
 }
 ```
 
-Nếu chỉ có một `ChatModel` chính, có thể dùng `@Primary` để xác định bean mặc định. Tuy nhiên, với các tác vụ cần model cụ thể, `@Qualifier` thể hiện ý định rõ hơn và tránh phụ thuộc vào lựa chọn ngầm.
+If there is a single primary `ChatModel`, `@Primary` can designate the default bean. However, for tasks requiring a specific model, `@Qualifier` states intent more clearly and avoids relying on implicit selection.
 
-Khi có nhiều model, cần kiểm tra khả năng hỗ trợ của từng model, chi phí, context window, modality, structured output và chính sách dữ liệu. Không giả định rằng hai `ChatClient` có cùng API nghĩa là hai model có hành vi hoặc tính năng giống nhau.
+When using multiple models, verify each model's capabilities, cost, context window, modalities, structured output support, and data policies. Do not assume that two `ChatClient` instances sharing the same API imply identical model behavior or features.
 
-## Lưu ý về vòng đời và tái sử dụng
+## Lifecycle and Reuse Considerations
 
-Thông thường, hãy tạo `ChatClient` ở thời điểm khởi tạo ứng dụng và tái sử dụng bean trong các service. Tạo một client mới trong mỗi request thường không mang lại lợi ích nếu cấu hình không đổi và làm phân tán logic khởi tạo.
+Typically, create `ChatClient` at application startup and reuse the bean across services. Creating a new client on every request usually brings no benefit when configuration does not change and scatters initialization logic.
 
-Builder dùng để cấu hình client trước khi gọi `build()`. Không nên lưu dữ liệu riêng của người dùng vào builder dùng chung hoặc thay đổi cấu hình toàn cục trong lúc nhiều request đang chạy. Mỗi request nên tạo prompt, message và options riêng theo dữ liệu hợp lệ của request đó.
+The builder is meant for configuring the client before calling `build()`. Do not store per-user data on a shared builder or mutate global configuration while concurrent requests are running. Each request should create its own prompt, messages, and options using that request's validated data.
 
-System message mặc định là chỉ dẫn gửi đến model, không phải cơ chế xác thực hoặc phân quyền. API key phải được quản lý bằng secret manager hoặc biến môi trường; quyền truy cập dữ liệu và tool phải được kiểm tra ở backend.
+Default system messages are instructions sent to the model, not an authentication or authorization mechanism. API keys must be managed via a secret manager or environment variables; data access and tool execution permissions must be enforced on the backend.
 
-## Kiểm thử cấu hình `ChatClient`
+## Testing `ChatClient` Configuration
 
-Có thể chia kiểm thử thành các lớp:
+Testing can be split into layers:
 
-1. **Kiểm thử bean:** khởi tạo application context với cấu hình thử nghiệm và xác minh `ChatClient` bean được tạo.
-2. **Kiểm thử injection:** xác minh service nhận đúng bean, đặc biệt khi có nhiều client và dùng `@Qualifier`.
-3. **Unit test service:** thay thành phần gọi model bằng mock/fake hoặc mock `ChatClient` phù hợp với API của phiên bản để kiểm tra xử lý kết quả và lỗi.
-4. **Integration test provider:** gọi model thật trong profile riêng, sử dụng secret được cấp an toàn và quota giới hạn.
-5. **Regression test defaults:** xác minh system message, model và options mặc định đúng với từng client sau khi thay đổi cấu hình.
+1. **Bean tests:** start an application context with test configuration and verify the `ChatClient` bean is created.
+2. **Injection tests:** verify services receive the expected bean, especially when multiple clients exist and `@Qualifier` is used.
+3. **Service unit tests:** replace the model-calling component with a mock/fake or mock `ChatClient` matching the version's API to test result and error handling.
+4. **Provider integration tests:** call the real model under a dedicated profile using securely supplied secrets and bounded quotas.
+5. **Default regression tests:** verify default system messages, models, and options remain accurate for each client after configuration changes.
 
-Không cần gọi provider thật trong mọi unit test. Kiểm thử bean và dependency injection có thể chạy với cấu hình kiểm thử phù hợp. Khi đánh giá nội dung sinh ra, không so sánh nguyên văn câu trả lời như một hằng số vì model có đầu ra không tất định; hãy kiểm tra cấu trúc và tiêu chí nghiệp vụ.
+There is no need to call the real provider in every unit test. Bean and dependency injection tests can run with appropriate test configurations. When evaluating generated content, do not compare response text verbatim as a constant because model output is non-deterministic; verify structure and business criteria instead.
 
-## Lỗi thường gặp
+## Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | What to Check |
 |---|---|---|
-| Không tìm thấy `ChatClient.Builder` bean | Starter chưa đúng, auto-configuration không thỏa điều kiện hoặc cấu hình model lỗi. | Kiểm tra dependency, property và log khởi động. |
-| Không inject được `ChatModel` | Chưa cấu hình provider hoặc có nhiều bean không xác định được bean chính. | Kiểm tra starter, API key, bean name, `@Primary` và `@Qualifier`. |
-| Có nhiều client nhưng service nhận nhầm | Inject theo kiểu mà không chỉ rõ bean. | Dùng `@Qualifier` cho client có vai trò riêng. |
-| Ứng dụng khởi động được nhưng lời gọi model thất bại | API key, model ID, quota hoặc endpoint không hợp lệ. | Kiểm tra cấu hình và lỗi trả về từ provider; không log secret. |
-| Mỗi request lại tạo một client | Logic khởi tạo đặt trong controller hoặc method request. | Đưa cấu hình client vào `@Configuration` và tái sử dụng bean. |
+| `ChatClient.Builder` bean not found | Wrong starter, auto-configuration condition not met, or broken model configuration. | Check dependencies, properties, and startup logs. |
+| Cannot inject `ChatModel` | Provider not configured or multiple beans exist without a primary candidate. | Check starter, API key, bean names, `@Primary`, and `@Qualifier`. |
+| Multiple clients exist and service gets the wrong one | Injected by type without specifying the bean. | Use `@Qualifier` for role-specific clients. |
+| Application starts but model calls fail | Invalid API key, model ID, quota, or endpoint. | Check configuration and provider error details; never log secrets. |
+| A new client is created on every request | Initialization logic placed inside a controller or request method. | Move client configuration into `@Configuration` and reuse the bean. |
 
-## Ghi nhớ
+## Key Takeaways
 
-- `ChatClient` là API fluent cấp cao xây dựng trên `ChatModel`.
-- `ChatClient.create(chatModel)` tạo client nhanh với cấu hình mặc định.
-- `ChatClient.builder(chatModel)` cho phép thiết lập defaults trước khi gọi `build()`.
-- Spring Boot có thể cung cấp `ChatClient.Builder` đã auto-configure; ứng dụng dùng nó để tạo `ChatClient` bean.
-- Inject và tái sử dụng bean trong service; tạo prompt riêng cho từng request.
-- Khi có nhiều model/client, dùng bean name và `@Qualifier` để chọn đúng thành phần.
-- Kiểm thử việc tạo bean, injection và defaults riêng; tách provider integration test khỏi unit test.
+- `ChatClient` is a high-level fluent API built on `ChatModel`.
+- `ChatClient.create(chatModel)` quickly creates a client with default configuration.
+- `ChatClient.builder(chatModel)` lets you configure defaults before calling `build()`.
+- Spring Boot can provide an auto-configured `ChatClient.Builder`; the application uses it to build a `ChatClient` bean.
+- Inject and reuse the bean in services; build a separate prompt for each request.
+- When multiple models/clients exist, use bean names and `@Qualifier` to select the right component.
+- Test bean creation, injection, and defaults separately; isolate provider integration tests from unit tests.

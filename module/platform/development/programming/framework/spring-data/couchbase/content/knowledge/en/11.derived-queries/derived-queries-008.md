@@ -1,29 +1,29 @@
-# Giới hạn số kết quả và lựa chọn kiểu trả về
+# Limiting Results and Choosing Return Types
 
-Trong **SPRING_DATA_COUCHBASE**, việc tìm đúng document chưa đủ: tầng truy cập dữ liệu còn phải quyết định **lấy bao nhiêu kết quả**, **trả về dưới kiểu Java nào** và **có cần tổng số bản ghi hay không**. Một ô tìm kiếm chỉ cần 10 gợi ý đầu tiên khác hẳn báo cáo cần đếm toàn bộ khách hàng hoặc màn hình cần phân trang 20 document một lần. Nếu repository trả danh sách không giới hạn cho mọi trường hợp, ứng dụng dễ mất thời gian truyền dữ liệu, chiếm nhiều bộ nhớ và tạo tải không cần thiết cho Couchbase Query Service.
+In **SPRING_DATA_COUCHBASE**, finding the right documents is not enough: the data access layer must also decide **how many results to fetch**, **what Java type to return**, and **whether a total record count is needed**. A search box needing only the first 10 suggestions is very different from a report counting all customers or a screen paginating 20 documents at a time. If repositories return unbounded lists everywhere, the application risks slow data transfers, high memory usage, and unnecessary load on the Couchbase Query Service.
 
-Bài thuộc chương **Truy vấn dẫn xuất** và tập trung vào **giới hạn số kết quả cùng lựa chọn kiểu trả về** của Spring Data Couchbase. Nội dung trình bày `First`/`Top`, `Optional`, `List`, `Page`, `Slice` (khi phiên bản hỗ trợ), `countBy`, `existsBy` và `Pageable`; đồng thời giải thích quan hệ với SQL++ `LIMIT`/`OFFSET`, `Sort`, index và API reactive. Đây là một phần của kiến trúc truy cập Couchbase bằng document mapping, repository và `CouchbaseTemplate` trên bucket/scope/collection, nơi TTL, CAS, giao dịch và consistency có thể làm tập kết quả thay đổi theo thời gian.
+This lesson belongs to the **Derived Queries** chapter and focuses on **limiting results and choosing return types** in Spring Data Couchbase. It covers `First`/`Top`, `Optional`, `List`, `Page`, `Slice` (when supported by your version), `countBy`, `existsBy`, and `Pageable`, while explaining their relationship with SQL++ `LIMIT`/`OFFSET`, `Sort`, indexes, and reactive APIs. This is part of the Couchbase access architecture using document mapping, repositories, and `CouchbaseTemplate` on a bucket/scope/collection, where TTL, CAS, transactions, and consistency can cause result sets to change over time.
 
-> **Nguyên tắc xuyên suốt:** Giới hạn số document, kiểu trả về và thứ tự sắp xếp là **ba quyết định riêng**. Muốn nói “lấy ba khách hàng mới nhất”, phải có cả điều kiện lọc, **thứ tự xác định** và **giới hạn ba phần tử**.
+> **Guiding principle:** Result count limits, return types, and sort order are **three separate decisions**. To say "get the three newest customers," you need filter conditions, a **deterministic sort order**, and a **limit of three items**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt lấy một document theo ID, một kết quả khớp điều kiện, vài kết quả đầu tiên và một trang dữ liệu.
-2. Hiểu các từ khóa `First` và `Top` trong tên phương thức derived query, gồm dạng có số lượng và dạng lấy một kết quả.
-3. Chọn `Optional<T>`, `T`, `List<T>`, `Page<T>` hoặc kiểu trả về chỉ đếm/kiểm tra tồn tại dựa trên hợp đồng nghiệp vụ.
-4. Kết hợp `Sort` và `Pageable` để giới hạn kết quả có thứ tự và không tải quá nhiều document.
-5. Phân biệt số **phần tử trang hiện tại** với **tổng số phần tử khớp điều kiện**.
-6. Giải thích vì sao `Page` có thể phát sinh truy vấn count và vì sao `Slice` có đặc điểm khác, khi module hỗ trợ.
-7. Thiết kế index để truy vấn `WHERE + ORDER BY + LIMIT` có chi phí hợp lý.
-8. Nhận biết giới hạn của cách dùng `Flux.take(n)`, streaming phía Java và việc lọc sau khi đã lấy toàn bộ document.
-9. Xử lý trường hợp trùng khóa sắp xếp, tập kết quả rỗng, dữ liệu thay đổi và query consistency.
-10. Biết khi nào chuyển sang `@Query` hoặc `CouchbaseTemplate` để kiểm soát truy vấn tường minh.
+1. Distinguish fetching one document by ID, a single matching result, the first few results, and a page of data.
+2. Understand the `First` and `Top` keywords in derived query method names, including both numbered and single-result forms.
+3. Choose `Optional<T>`, `T`, `List<T>`, `Page<T>`, or count/existence return types based on the business contract.
+4. Combine `Sort` and `Pageable` to limit ordered results without loading excessive documents.
+5. Distinguish the **current page's item count** from the **total number of matching items**.
+6. Explain why `Page` can trigger a count query and why `Slice` behaves differently when supported by the module.
+7. Design indexes so `WHERE + ORDER BY + LIMIT` queries execute at reasonable cost.
+8. Recognize the limitations of `Flux.take(n)`, Java-side streaming, and filtering after fetching all documents.
+9. Handle tied sort keys, empty result sets, changing data, and query consistency.
+10. Know when to switch to `@Query` or `CouchbaseTemplate` for explicit query control.
 
-## 2. Mô hình dữ liệu minh họa
+## 2. Illustrative Data Model
 
-Giả sử ứng dụng CRM dùng bucket `app`, scope `crm`, collection `customers`. Document mẫu:
+Suppose a CRM application uses bucket `app`, scope `crm`, and collection `customers`. Sample document:
 
 ```json
 {
@@ -36,9 +36,9 @@ Giả sử ứng dụng CRM dùng bucket `app`, scope `crm`, collection `custome
 }
 ```
 
-Couchbase quản lý **document ID** riêng, ví dụ `customer::C002`. Trường `customer_code` là mã khách hàng nghiệp vụ; ví dụ giả định hệ thống ghi dữ liệu bảo đảm mã này không trùng, để có thể dùng làm khóa sắp xếp phụ.
+Couchbase manages the **document ID** separately, such as `customer::C002`. `customer_code` is a business customer code; this example assumes the write system guarantees it is unique so it can serve as a secondary sort key.
 
-Khai báo entity:
+Entity declaration:
 
 ```java
 package example.crm;
@@ -77,38 +77,38 @@ public class Customer {
     private Integer loyaltyPoints;
 
     protected Customer() {
-        // Constructor cho document mapper.
+        // Constructor for the document mapper.
     }
 
-    // Constructor nghiệp vụ và getters/setters được lược bỏ.
+    // Business constructors and getters/setters omitted.
 }
 ```
 
-Cần cấu hình kết nối đúng bucket `app` và mapping đúng scope/collection. Entity dùng `Instant` để biểu diễn thời điểm; cách converter ghi `Instant` vào JSON có thể khác định dạng chuỗi minh họa, nên cần đối chiếu document thực tế khi thiết kế index và điều kiện sắp xếp.
+Ensure the connection is configured for bucket `app` and the entity maps to the right scope/collection. The entity uses `Instant` to represent timestamps; how the converter writes `Instant` to JSON may differ from the illustrative string format, so inspect actual documents when designing indexes and sort criteria.
 
-**Quy tắc đặt tên:** Derived query dùng property Java `joinedAt` và `customerCode`, trong khi SQL++/index dùng tên trường JSON đã mapping là `joined_at` và `customer_code`.
+**Naming rule:** Derived queries use Java properties `joinedAt` and `customerCode`, whereas SQL++ and indexes use the mapped JSON field names `joined_at` and `customer_code`.
 
-## 3. Cùng một điều kiện nhưng các nhu cầu trả về khác nhau
+## 3. Same Condition, Different Return Needs
 
-Xét yêu cầu lọc `status = "ACTIVE"`. Tầng nghiệp vụ có thể đặt nhiều câu hỏi:
+Consider filtering on `status = "ACTIVE"`. The business layer may ask several different questions:
 
-| Yêu cầu | Câu hỏi thật sự | Kiểu kết quả phù hợp |
+| Requirement | Actual question | Appropriate return type |
 | --- | --- | --- |
-| Có bất kỳ khách hàng ACTIVE không? | `true` hoặc `false` | `boolean` với `existsBy...` |
-| Có bao nhiêu khách hàng ACTIVE? | Một con số | `long` với `countBy...` |
-| Lấy khách hàng ACTIVE mới nhất | Tối đa một document theo thứ tự | `Optional<Customer>` với `First`/`Top` và `OrderBy` |
-| Lấy ba khách hàng ACTIVE mới nhất | Tối đa ba document | `List<Customer>` với `Top3` và sort xác định |
-| Hiển thị trang đầu, mỗi trang 20 người | Nội dung trang và tổng số nếu cần | `Page<Customer>` và `Pageable` |
-| Chỉ muốn biết có trang kế tiếp | Nội dung trang và cờ còn dữ liệu | `Slice<Customer>` nếu phiên bản hỗ trợ, hoặc chiến lược tương đương |
-| Duyệt một tập nhỏ đã biết chắc | Danh sách không cần phân trang | `List<Customer>` |
+| Are there any ACTIVE customers? | `true` or `false` | `boolean` with `existsBy...` |
+| How many ACTIVE customers are there? | A number | `long` with `countBy...` |
+| Get the newest ACTIVE customer | At most one document in order | `Optional<Customer>` with `First`/`Top` and `OrderBy` |
+| Get the three newest ACTIVE customers | At most three documents | `List<Customer>` with `Top3` and deterministic sort |
+| Display the first page of 20 people | Page contents and total count if needed | `Page<Customer>` and `Pageable` |
+| Only need to know if a next page exists | Page contents and has-more flag | `Slice<Customer>` if supported by version, or equivalent strategy |
+| Iterate over a known small set | List without pagination | `List<Customer>` |
 
-Một repository nên có các phương thức diễn đạt **nhu cầu cụ thể**, không chọn kiểu trả về chỉ vì lập trình viên quen dùng `List`.
+A repository should declare methods that express **specific needs**, rather than defaulting to `List` out of habit.
 
-## 4. Giới hạn bằng `First` và `Top` trong tên phương thức
+## 4. Limiting with `First` and `Top` in Method Names
 
-Theo ngữ pháp truy vấn dẫn xuất của Spring Data, `First` và `Top` là các từ khóa giới hạn số kết quả. Chúng có thể nhận con số như `Top3` hoặc `First5`. Khi không có con số, ý định thông thường là giới hạn **một** kết quả.
+In Spring Data's derived query grammar, `First` and `Top` are result-limiting keywords. They can take a number such as `Top3` or `First5`. Without a number, the typical intent is limiting to **one** result.
 
-Ví dụ:
+Example:
 
 ```java
 package example.crm;
@@ -134,18 +134,18 @@ public interface CustomerRepository
 }
 ```
 
-Cách đọc `findTop3ByStatusOrderByJoinedAtDescCustomerCodeAsc("ACTIVE")`:
+How to read `findTop3ByStatusOrderByJoinedAtDescCustomerCodeAsc("ACTIVE")`:
 
-1. `find`: truy vấn lấy entity.
-2. `Top3`: giới hạn **tối đa ba** kết quả.
-3. `ByStatus`: chỉ lấy document có `status` bằng tham số.
-4. `OrderByJoinedAtDesc`: thời điểm tham gia gần đây trước.
-5. `CustomerCodeAsc`: khi thời điểm bằng nhau, dùng mã tăng dần để xác định thứ tự.
+1. `find`: query to retrieve entities.
+2. `Top3`: limit to **at most three** results.
+3. `ByStatus`: only documents whose `status` equals the argument.
+4. `OrderByJoinedAtDesc`: most recent join timestamps first.
+5. `CustomerCodeAsc`: when timestamps tie, use ascending code to determine order.
 
-SQL++ minh họa:
+Illustrative SQL++:
 
 ```sql
--- Logic minh họa; SQL++ Spring Data Couchbase sinh có thể khác.
+-- Illustrative logic; SQL++ generated by Spring Data Couchbase may differ.
 SELECT c.*
 FROM `app`.`crm`.`customers` AS c
 WHERE c.`status` = "ACTIVE"
@@ -154,82 +154,82 @@ ORDER BY c.`joined_at` DESC,
 LIMIT 3;
 ```
 
-**Lưu ý phiên bản:** Ngữ pháp `First`/`Top` là tính năng của Spring Data nói chung. Khả năng Spring Data Couchbase chuyển từng dạng từ khóa này thành `LIMIT`, cũng như tương tác với `Sort`/`Pageable`, cần được xác minh trên phiên bản cụ thể và kiểm thử bằng dữ liệu thật. Không tự suy ra rằng mọi từ khóa Spring Data JPA đều được Couchbase hỗ trợ giống hệt.
+**Version note:** `First`/`Top` grammar is a general Spring Data feature. Whether Spring Data Couchbase translates each keyword variant into `LIMIT`, as well as how it interacts with `Sort`/`Pageable`, must be verified on your specific version and tested with real data. Do not assume every Spring Data JPA keyword is supported identically in Couchbase.
 
-### 4.1. Giới hạn không tạo tính duy nhất
+### 4.1. Limiting Does Not Create Uniqueness
 
-Phương thức `findFirstByEmail(...)`, nếu được hỗ trợ, có thể chỉ trả **một** trong nhiều document có email trùng. Nó **không bảo đảm** email là duy nhất, cũng không phát hiện lỗi trùng khi được dùng như một cách che đi kết quả dư thừa.
+A method `findFirstByEmail(...)`, if supported, may simply return **one** of several documents sharing a duplicate email. It **does not guarantee** email uniqueness, nor does it detect duplicate errors when used to mask extra rows.
 
-Nếu email phải duy nhất, đó là **quy tắc ghi dữ liệu** cần được bảo đảm riêng. Secondary index trên email giúp tìm nhanh nhưng không tự trở thành một ràng buộc uniqueness.
+If email must be unique, that is a **write-time data rule** that must be enforced separately. A secondary index on email speeds up lookup but does not itself become a uniqueness constraint.
 
-Nếu muốn lấy một document theo **document ID** đã biết, dùng `findById(id)`: thao tác này thường sử dụng key-value, khác với truy vấn `First` theo trường nội dung qua SQL++.
+If you want to retrieve one document by a known **document ID**, use `findById(id)`: that typically uses key-value access, unlike a `First` query on a content field via SQL++.
 
-### 4.2. Giới hạn một nhưng không có sort
+### 4.2. Limiting to One Without Sorting
 
 ```java
 Optional<Customer> findFirstByStatus(String status);
 ```
 
-Ý định là lấy tối đa một khách hàng theo `status`, nhưng **không xác định khách hàng nào** khi nhiều document khớp. “Đầu tiên” không có ý nghĩa ổn định nếu thiếu `OrderBy`/`Sort`. Cùng dữ liệu có thể trả document khác khi index hoặc kế hoạch thực thi thay đổi.
+The intent is to get at most one customer by `status`, yet **which customer is unspecified** when multiple documents match. "First" has no stable meaning without `OrderBy`/`Sort`. The same dataset can return a different document when indexes or execution plans change.
 
-Nếu nghiệp vụ muốn “người đăng ký sớm nhất”, cần sắp theo `joinedAt ASC`, không chỉ dùng `First`.
+If business logic wants "the earliest registered customer," sort by `joinedAt ASC`, rather than using `First` alone.
 
-## 5. Chọn kiểu trả về đơn trị: `T` và `Optional<T>`
+## 5. Choosing Single-Result Return Types: `T` and `Optional<T>`
 
-Một phương thức có chữ ký:
+A method with signature:
 
 ```java
 Optional<Customer> findByEmail(String email);
 ```
 
-thể hiện kỳ vọng **0 hoặc 1 document** cho một email. Cách tiêu thụ:
+expresses the expectation of **0 or 1 document** for an email. Consumption:
 
 ```java
 Optional<Customer> result =
     repository.findByEmail("lan@example.test");
 
 Customer customer = result.orElseThrow(
-    () -> new IllegalArgumentException("Không tìm thấy khách hàng")
+    () -> new IllegalArgumentException("Customer not found")
 );
 ```
 
-`Optional.empty()` diễn đạt trường hợp không có document. Nếu nhiều document cùng email và query **không có giới hạn**, một kiểu trả về đơn trị có thể dẫn đến lỗi vì kết quả không duy nhất. Không dùng `Optional` để tự động lấy phần tử đầu tiên khi dữ liệu có thể có nhiều document.
+`Optional.empty()` represents the case of no document. If multiple documents share the same email and the query **is unbounded**, a single-result return type can throw an error because the result is non-unique. Do not use `Optional` to arbitrarily pick the first element when data can contain multiple matching documents.
 
-Một phương thức trả trực tiếp `Customer` cũng diễn đạt kỳ vọng đơn trị, nhưng cách mô tả trạng thái không có kết quả (null/exception) phụ thuộc hợp đồng API Spring Data và annotations; `Optional<Customer>` thường minh bạch hơn tại ranh giới service.
+A method returning `Customer` directly also expresses a single-result expectation, though how absence is represented (null/exception) depends on the Spring Data API contract and annotations; `Optional<Customer>` is usually clearer at the service boundary.
 
-Phân biệt rõ hai ý định:
+Distinguish these intents clearly:
 
-| Mục đích | Cách biểu diễn |
+| Purpose | Representation |
 | --- | --- |
-| “Email này được bảo đảm duy nhất; cho tôi kết quả nếu có.” | `Optional<Customer> findByEmail(...)` |
-| “Lấy khách hàng mới nhất trong nhóm, tối đa một document.” | `Optional<Customer> findFirstByStatusOrderByJoinedAtDescCustomerCodeAsc(...)` |
-| “Lấy document có ID cụ thể.” | `findById(id)` kế thừa repository |
+| "This email is guaranteed unique; give me the result if present." | `Optional<Customer> findByEmail(...)` |
+| "Get the newest customer in the group, at most one document." | `Optional<Customer> findFirstByStatusOrderByJoinedAtDescCustomerCodeAsc(...)` |
+| "Fetch the document with a specific ID." | Inherited `findById(id)` |
 
-Kiểu trả về không phải cơ chế xác thực quy tắc dữ liệu. Nếu hệ thống cần xác định trùng email là lỗi, cần kiểm thử/kiểm soát từ luồng ghi và giám sát dữ liệu, không sử dụng `Top1` để làm ẩn bản ghi trùng.
+Return types are not data-validation mechanisms. If the system treats duplicate emails as an error, enforce and monitor uniqueness in the write flow rather than hiding duplicates with `Top1`.
 
-## 6. `List<Customer>` và giới hạn dung lượng kết quả
+## 6. `List<Customer>` and Limiting Result Volume
 
-Khai báo:
+Declaration:
 
 ```java
 List<Customer> findByStatus(String status);
 ```
 
-có nghĩa trả các khách hàng phù hợp và ánh xạ chúng thành `List`. **Nó không tự động đặt giới hạn an toàn**. Nếu 300.000 document có status ACTIVE, ứng dụng có thể phải xử lý một kết quả cực lớn.
+means returning matching customers mapped into a `List`. **It does not impose any automatic safety limit.** If 300,000 documents have status ACTIVE, the application may have to handle a massive result payload.
 
-Một số trường hợp `List` hợp lý:
+Cases where `List` makes sense:
 
-- `Top3`/`First5` đã giới hạn tại truy vấn.
-- Tập kết quả có kích thước nhỏ theo quy tắc dữ liệu đã được kiểm soát.
-- Tầng gọi đã dùng `Pageable` để đặt giới hạn và chỉ muốn nội dung, không cần tổng số.
+- `Top3`/`First5` already limits results at query time.
+- Result size is naturally small under controlled data rules.
+- The caller passes `Pageable` to set a limit and wants only the content without a total count.
 
-Ví dụ khi phiên bản Spring Data Couchbase hỗ trợ tham số `Pageable` với kiểu trả về `List`:
+Example when your Spring Data Couchbase version supports a `Pageable` parameter with a `List` return type:
 
 ```java
 List<Customer> findByStatus(String status, Pageable pageable);
 ```
 
-Lời gọi:
+Call:
 
 ```java
 List<Customer> rows = repository.findByStatus(
@@ -245,24 +245,24 @@ List<Customer> rows = repository.findByStatus(
 );
 ```
 
-Đây là lựa chọn khi chỉ cần **dữ liệu trang**, không cần metadata tổng số. Cần kiểm chứng ở phiên bản thực tế rằng query creator áp dụng `LIMIT`/`OFFSET` ở phía Couchbase, không phải lấy toàn bộ rồi mới cắt `List` tại Java.
+This is an option when you need only **page data** without total-count metadata. Verify in your actual version that the query creator pushes `LIMIT`/`OFFSET` down to Couchbase rather than fetching everything and slicing the `List` in Java.
 
-### 6.1. Không giới hạn sau khi đã tải dữ liệu
+### 6.1. Do Not Limit Only After Loading Data
 
-Cách làm dưới đây **không** giải quyết được chi phí query lớn:
+The approach below **does not** solve large query costs:
 
 ```java
 List<Customer> allActive = repository.findByStatus("ACTIVE");
 List<Customer> firstTen = allActive.stream().limit(10).toList();
 ```
 
-Dù `firstTen` chỉ có 10 phần tử, biến `allActive` đã chứa toàn bộ document khớp điều kiện. Tốn bộ nhớ, băng thông và thời gian truy vấn trước khi Java cắt danh sách. Giới hạn phải được **đẩy xuống query SQL++** khi mục tiêu là giảm tải ở Couchbase.
+Even though `firstTen` has only 10 items, `allActive` already loaded every matching document. It wastes memory, bandwidth, and query time before Java truncates the list. Limits must be **pushed down into the SQL++ query** when the goal is reducing load on Couchbase.
 
-Tương tự, việc chọn một phần tử `list.get(0)` sau khi tải danh sách không tương đương `LIMIT 1` ở phía server.
+Similarly, picking `list.get(0)` after loading a full list is not equivalent to server-side `LIMIT 1`.
 
-## 7. `Page<Customer>`: phân trang và tổng số kết quả
+## 7. `Page<Customer>`: Pagination and Total Result Count
 
-Khi UI cần hiển thị “Trang 1/25” hoặc “Có 483 khách hàng”, `Page<T>` thích hợp vì chứa dữ liệu trang cùng thông tin tổng số.
+When the UI needs to display "Page 1/25" or "483 customers," `Page<T>` is appropriate because it includes page contents alongside total count metadata.
 
 Repository:
 
@@ -273,9 +273,9 @@ import org.springframework.data.domain.Pageable;
 Page<Customer> findByStatus(String status, Pageable pageable);
 ```
 
-**Chọn một chữ ký cho cùng bộ tham số:** ở mục 6, dạng `List<Customer> findByStatus(String, Pageable)` được giới thiệu như một **phương án thay thế**. Java không cho phép cùng một interface khai báo thêm `Page<Customer> findByStatus(String, Pageable)` chỉ khác **kiểu trả về**. Khi cần hỗ trợ cả hai chiến lược, hãy đổi tên phương thức hoặc thiết kế API riêng, thay vì sao chép cả hai chữ ký vào một repository.
+**Choose one signature for the same parameter list:** in Section 6, `List<Customer> findByStatus(String, Pageable)` was shown as an **alternative**. Java does not allow the same interface to also declare `Page<Customer> findByStatus(String, Pageable)` differing only by **return type**. When both strategies are needed, rename one method or design separate APIs rather than copying both signatures into one repository.
 
-Lời gọi:
+Call:
 
 ```java
 import org.springframework.data.domain.Page;
@@ -295,30 +295,30 @@ Page<Customer> page = repository.findByStatus(
 );
 
 List<Customer> rows = page.getContent();
-int number = page.getNumber();       // Chỉ số trang, bắt đầu từ 0.
-int size = page.getSize();           // Kích thước trang yêu cầu.
+int number = page.getNumber();       // Page index, 0-based.
+int size = page.getSize();           // Requested page size.
 int returned = page.getNumberOfElements();
 long total = page.getTotalElements();
 int pages = page.getTotalPages();
 boolean next = page.hasNext();
 ```
 
-`PageRequest.of(0, 20, ...)` yêu cầu trang đầu tiên với kích thước tối đa 20. Nếu chỉ có 7 document khớp điều kiện, `getContent().size()` có thể bằng 7; `getSize()` vẫn là kích thước trang yêu cầu.
+`PageRequest.of(0, 20, ...)` requests the first page with a maximum size of 20. If only 7 documents match the condition, `getContent().size()` will be 7 while `getSize()` remains the requested page size.
 
-**Không nhầm:**
+**Do not confuse:**
 
-- `page.getNumberOfElements()`: số document **trong trang đang nhận**.
-- `page.getTotalElements()`: tổng số document **khớp bộ lọc**, theo kết quả đếm mà repository cung cấp.
-- `page.getTotalPages()`: số trang tính từ tổng số và kích thước trang.
+- `page.getNumberOfElements()`: number of documents **in the current page**.
+- `page.getTotalElements()`: total number of documents **matching the filter**, as counted by the repository.
+- `page.getTotalPages()`: number of pages derived from total elements and page size.
 
-### 7.1. Vì sao `Page` có thể đắt hơn `List` giới hạn?
+### 7.1. Why Can `Page` Be More Expensive Than a Bounded `List`?
 
-Để biết tổng số bản ghi, repository thường phải thực hiện hoặc suy ra kết quả của **truy vấn count** ngoài truy vấn lấy dữ liệu. Truy vấn count cũng có thể cần index và tốn tài nguyên khi tập dữ liệu lớn.
+To obtain the total record count, the repository typically must execute or derive a **count query** in addition to the data query. The count query may also require an index and consume substantial resources on large datasets.
 
-Ví dụ logic của một trang:
+Illustrative logic for a page:
 
 ```sql
--- Truy vấn lấy nội dung trang.
+-- Query fetching page contents.
 SELECT c.*
 FROM `app`.`crm`.`customers` AS c
 WHERE c.`status` = "ACTIVE"
@@ -327,7 +327,7 @@ ORDER BY c.`joined_at` DESC,
 LIMIT 20 OFFSET 0;
 ```
 
-Và một truy vấn đếm tương ứng:
+And a corresponding count query:
 
 ```sql
 SELECT COUNT(1) AS total
@@ -335,31 +335,31 @@ FROM `app`.`crm`.`customers` AS c
 WHERE c.`status` = "ACTIVE";
 ```
 
-Đây là SQL++ minh họa, không phải bản sao truy vấn tự động do Spring Data Couchbase sinh. Framework có thể bổ sung discriminator, metadata, projection hoặc tối ưu tránh count ở một số tình huống. Nếu UI không cần tổng số, không nên mặc định dùng `Page` cho mọi endpoint.
+This is illustrative SQL++, not a copy of the exact queries auto-generated by Spring Data Couchbase. The framework may add a discriminator, metadata, projections, or optimizations to skip counting in certain situations. If the UI does not need a total count, avoid defaulting every endpoint to `Page`.
 
-### 7.2. Thứ tự xác định là yêu cầu của phân trang
+### 7.2. Deterministic Ordering Is a Requirement for Pagination
 
-Một `Pageable` không có `Sort` có thể áp dụng `LIMIT`/`OFFSET` nhưng không đảm bảo thứ tự. SQL++ không cam kết trả document theo thứ tự ID hay thời điểm ghi nếu không có `ORDER BY`.
+A `Pageable` without `Sort` may apply `LIMIT`/`OFFSET` without guaranteeing order. SQL++ makes no commitment to return documents in ID or insertion order without `ORDER BY`.
 
-Ngay cả khi chỉ sắp theo `joinedAt DESC`, nhiều document có cùng thời điểm sẽ tạo nhóm có thứ tự nội bộ chưa xác định. Cần một **tie-breaker** như `customerCode ASC` được đảm bảo duy nhất và không bị thiếu để thứ tự trang ổn định tại thời điểm truy vấn.
+Even when sorting by `joinedAt DESC`, multiple documents sharing the same timestamp create an unordered tie group. You need a **tie-breaker** such as `customerCode ASC` that is guaranteed unique and non-missing so page ordering stays deterministic at query time.
 
-Nếu dữ liệu bị chèn, xóa hoặc sửa giữa hai lần lấy trang, ngay cả thứ tự đã xác định vẫn có thể tạo hiện tượng trùng/lệch vị trí do offset. `Sort` không tự tạo snapshot bất biến qua nhiều request.
+If documents are inserted, deleted, or modified between two page fetches, even a deterministic order can still produce duplicates or skipped items due to offset shifts. `Sort` does not automatically create an immutable snapshot across requests.
 
-## 8. `Slice<Customer>`: khi chỉ cần biết có trang tiếp theo
+## 8. `Slice<Customer>`: When You Only Need to Know If a Next Page Exists
 
-Trong các module Spring Data hỗ trợ `Slice<T>`, loại này có thể trả nội dung một trang và trạng thái còn trang tiếp theo mà **không cần tổng số toàn bộ tập kết quả**. Nhiều implementation có thể dùng kỹ thuật lấy `pageSize + 1` kết quả để xác định `hasNext()` thay vì truy vấn đếm.
+In Spring Data modules that support `Slice<T>`, this type returns one page of content plus whether a next page exists **without needing the total count of the entire result set**. Many implementations fetch `pageSize + 1` results to determine `hasNext()` instead of issuing a count query.
 
-Một chữ ký minh họa:
+Illustrative signature:
 
 ```java
 import org.springframework.data.domain.Slice;
 import org.springframework.data.domain.Pageable;
 
-// Xác minh hỗ trợ kiểu Slice trên phiên bản Spring Data Couchbase.
+// Verify Slice return-type support on your Spring Data Couchbase version.
 Slice<Customer> findByCity(String city, Pageable pageable);
 ```
 
-Ứng dụng có thể đọc:
+Application usage:
 
 ```java
 Slice<Customer> slice = repository.findByCity(
@@ -375,18 +375,18 @@ List<Customer> rows = slice.getContent();
 boolean hasNext = slice.hasNext();
 ```
 
-**Caveat quan trọng:** `Slice` là một abstraction của Spring Data; khả năng dùng `Slice` như kiểu trả về của một derived query **cần xác minh theo phiên bản Spring Data Couchbase hiện hành**. Không mặc định repository Couchbase sẽ tự tối ưu lấy thêm một bản ghi giống cách một số Spring Data module khác hoạt động. Nếu không hỗ trợ `Slice`, có thể dùng truy vấn giới hạn `size + 1` thông qua API SQL++ phù hợp và tự dựng phản hồi có `hasNext`.
+**Important caveat:** `Slice` is a Spring Data abstraction; support for using `Slice` as the return type of a derived query **must be verified on your current Spring Data Couchbase version**. Do not assume Couchbase repositories automatically apply the `size + 1` optimization like some other Spring Data modules. If `Slice` is unsupported, issue a query limited to `size + 1` through an appropriate SQL++ API and build the `hasNext` response yourself.
 
-| Trường hợp | Ưu tiên xem xét |
+| Case | Prefer to consider |
 | --- | --- |
-| UI hiển thị tổng số và tổng trang chính xác | `Page<T>` |
-| Nút “Xem thêm” chỉ cần biết còn bản ghi không | `Slice<T>` nếu được hỗ trợ |
-| Tìm gợi ý, chỉ cần vài kết quả đầu | `TopN`/`FirstN` hoặc SQL++ `LIMIT` |
-| API chỉ trả dữ liệu, không cần metadata tổng số | `List<T>` có giới hạn/query paging |
+| UI displays exact total count and total pages | `Page<T>` |
+| "Load more" button only needs to know if more records exist | `Slice<T>` if supported |
+| Autocomplete/suggestions needing only the first few matches | `TopN`/`FirstN` or SQL++ `LIMIT` |
+| API returning data only, without total-count metadata | Bounded/paged `List<T>` |
 
-## 9. `countBy` và `existsBy`: đừng tải entity khi chỉ cần thống kê
+## 9. `countBy` and `existsBy`: Do Not Load Entities Just to Compute Stats
 
-Hai loại truy vấn chuyên biệt:
+Two specialized query types:
 
 ```java
 long countByStatus(String status);
@@ -394,7 +394,7 @@ long countByStatus(String status);
 boolean existsByEmail(String email);
 ```
 
-Ví dụ:
+Examples:
 
 ```java
 long activeCount = repository.countByStatus("ACTIVE");
@@ -403,23 +403,23 @@ boolean emailPresent =
     repository.existsByEmail("lan@example.test");
 ```
 
-`countByStatus` nhằm trả **số lượng** document thỏa điều kiện. `existsByEmail` nhằm trả **có hay không có ít nhất một document** theo email. Cả hai không nên được viết thay bằng `findByStatus(...).size()` hoặc `findByEmail(...).isPresent()` một cách máy móc khi cần tối ưu truy vấn.
+`countByStatus` returns the **count** of matching documents. `existsByEmail` returns **whether at least one document exists** for the email. Neither should be replaced mechanically with `findByStatus(...).size()` or `findByEmail(...).isPresent()` when query efficiency matters.
 
-Bảng lựa chọn:
+Selection guide:
 
-| Chỉ cần | API nên cân nhắc | Lý do |
+| Only need | API to consider | Reason |
 | --- | --- | --- |
-| Có ít nhất một document khớp | `existsBy...` | Tránh ánh xạ toàn bộ entity chỉ để kiểm tra sự tồn tại. |
-| Tổng số document khớp | `countBy...` | Tránh đưa tập lớn về Java để đếm. |
-| Một entity theo ID | `findById(id)` | Truy cập theo key-value, không cần query theo field. |
-| Một entity có điều kiện nghiệp vụ duy nhất | `Optional<T> findBy...` | Phản ánh kỳ vọng 0 hoặc 1 kết quả. |
-| Một entity được chọn theo thứ tự | `First`/`Top` với `OrderBy` | Thể hiện rõ thứ tự và giới hạn một. |
+| Whether at least one document matches | `existsBy...` | Avoids mapping full entities just to check existence. |
+| Total matching documents | `countBy...` | Avoids transferring a large set to Java just to count. |
+| One entity by ID | `findById(id)` | Key-value lookup without querying fields. |
+| One entity by unique business condition | `Optional<T> findBy...` | Reflects a 0 or 1 result expectation. |
+| One entity selected by order | `First`/`Top` with `OrderBy` | Expresses both ordering and limit of one clearly. |
 
-`existsByEmail` **không** có nghĩa email là duy nhất; nó chỉ trả kết quả tồn tại. Nếu email trùng ở nhiều document, `existsByEmail` vẫn chỉ là true và không báo số lượng bản ghi bị trùng.
+`existsByEmail` **does not** mean email is unique; it only checks existence. If an email is duplicated across multiple documents, `existsByEmail` still simply returns `true` without reporting the duplicate count.
 
-## 10. Bộ dữ liệu kiểm thử: `TopN`, `Page` và count
+## 10. Test Dataset: `TopN`, `Page`, and Count
 
-Giả sử collection chứa các document sau:
+Suppose the collection holds these documents:
 
 | ID | `customer_code` | `status` | `joined_at` |
 | --- | --- | --- | --- |
@@ -430,39 +430,39 @@ Giả sử collection chứa các document sau:
 | `c05` | C005 | ACTIVE | 2026-11-22T18:00:00Z |
 | `c06` | C006 | ACTIVE | 2026-11-20T12:00:00Z |
 
-Với bộ lọc `status = "ACTIVE"` và thứ tự `joinedAt DESC, customerCode ASC`:
+With filter `status = "ACTIVE"` and order `joinedAt DESC, customerCode ASC`:
 
 ```text
 c02 → c03 → c01 → c05 → c06
 ```
 
-Mọi kết quả sau đây giả định phương thức tương ứng được phiên bản Spring Data Couchbase hỗ trợ, document có dữ liệu đúng kiểu và index cập nhật xong.
+All results below assume the corresponding method is supported by your Spring Data Couchbase version, documents have consistent types, and indexes are caught up.
 
-| Yêu cầu | Kết quả |
+| Request | Result |
 | --- | --- |
 | `findFirstByStatusOrderByJoinedAtDescCustomerCodeAsc("ACTIVE")` | `c02` |
 | `findTop3ByStatusOrderByJoinedAtDescCustomerCodeAsc("ACTIVE")` | `c02 → c03 → c01` |
-| Trang 0, size 2 với sort tương ứng | `c02 → c03` |
-| Trang 1, size 2 với sort tương ứng | `c01 → c05` |
-| Trang 2, size 2 với sort tương ứng | `c06` |
+| Page 0, size 2 with corresponding sort | `c02 → c03` |
+| Page 1, size 2 with corresponding sort | `c01 → c05` |
+| Page 2, size 2 with corresponding sort | `c06` |
 | `countByStatus("ACTIVE")` | `5` |
 | `countByStatus("SUSPENDED")` | `1` |
-| `existsByStatus("ARCHIVED")`, nếu khai báo | `false` |
+| `existsByStatus("ARCHIVED")`, if declared | `false` |
 
-Không dùng `Top3` mà không có `OrderBy` nếu nghiệp vụ yêu cầu đúng ba document mới nhất. Khi `Top3` trả ít hơn ba kết quả, đó có thể là bình thường vì bộ lọc chỉ khớp ít document hơn giới hạn.
+Do not use `Top3` without `OrderBy` if business rules require the three newest documents. When `Top3` returns fewer than three results, that can be completely normal if fewer than three documents match the filter.
 
-### 10.1. Giá trị biên cần kiểm tra
+### 10.1. Boundary Values to Test
 
-- **Không có kết quả:** `First` với `Optional` nên diễn đạt không có kết quả bằng `Optional.empty()` theo hợp đồng; danh sách/trang rỗng không đồng nghĩa lỗi.
-- **Có ít hơn N:** `Top3` có thể trả 0, 1 hoặc 2 phần tử, không bắt buộc đúng 3.
-- **Có đúng N:** query trả N phần tử và không thể suy ra “còn dữ liệu hay không” chỉ từ việc danh sách có kích thước N.
-- **Có nhiều hơn N:** `Top3` phải lấy tối đa 3; việc chọn đúng 3 nào phụ thuộc `OrderBy`.
-- **Cùng giá trị sort:** phải dùng khóa phụ.
-- **Document bị xóa hoặc TTL hết hạn:** tổng số và kết quả có thể khác giữa các lần gọi.
+- **No results:** `First` with `Optional` should represent absence as `Optional.empty()` per contract; an empty list or page is not an error.
+- **Fewer than N:** `Top3` may return 0, 1, or 2 items, not strictly 3.
+- **Exactly N:** the query returns N items, and you cannot infer "whether more data exists" solely from the list having size N.
+- **More than N:** `Top3` must return at most 3; which 3 are chosen depends on `OrderBy`.
+- **Tied sort values:** a secondary key must be used.
+- **Deleted or TTL-expired documents:** total counts and results can change across calls.
 
-## 11. `LIMIT` và `OFFSET` ở SQL++ cần được hiểu thế nào?
+## 11. How Should `LIMIT` and `OFFSET` in SQL++ Be Understood?
 
-SQL++ có `LIMIT` để giới hạn số dòng kết quả và `OFFSET` để bỏ qua một số dòng. Ví dụ:
+SQL++ provides `LIMIT` to cap returned rows and `OFFSET` to skip rows. Example:
 
 ```sql
 SELECT c.*
@@ -473,18 +473,18 @@ ORDER BY c.`joined_at` DESC,
 LIMIT 20 OFFSET 40;
 ```
 
-Ý định là lấy trang có offset 40, tối đa 20 document tiếp theo trong thứ tự đã định. Ứng dụng Spring Data thường diễn đạt yêu cầu này bằng `PageRequest.of(2, 20, sort)`, vì chỉ số trang bắt đầu từ 0.
+The intent is to retrieve the page starting at offset 40, up to the next 20 documents in the defined order. Spring Data applications typically express this as `PageRequest.of(2, 20, sort)` because page numbers are 0-based.
 
-Phân biệt hai phép toán:
+Distinguish the two clauses:
 
-- `LIMIT 20`: tối đa 20 document **được trả về ở truy vấn này**.
-- `OFFSET 40`: bỏ qua 40 document trong tập đã lọc/sắp xếp để tới điểm bắt đầu trang; nó **không** làm câu truy vấn “đọc đúng 20 document từ index” theo nghĩa chi phí cố định.
+- `LIMIT 20`: at most 20 documents **returned by this query**.
+- `OFFSET 40`: skips 40 documents in the filtered/sorted set to reach the page start; it **does not** make the query "read only 20 documents from the index" at constant cost.
 
-Offset lớn có thể gây tốn tài nguyên vì Query Service vẫn cần xác định/đi qua lượng dữ liệu trước vị trí cần lấy. Để duyệt tập dữ liệu rất lớn, cân nhắc phân trang theo khóa tiếp nối (*keyset pagination*) với các giá trị sort cuối trang trước, nếu nghiệp vụ cho phép.
+Large offsets can become resource-intensive because the Query Service still has to identify and walk past the preceding items before the target position. For traversing very large datasets, consider continuation-key (*keyset*) pagination using the sort values from the end of the previous page, if product requirements allow.
 
-### 11.1. Keyset khác offset ra sao?
+### 11.1. How Does Keyset Differ from Offset?
 
-Với `ORDER BY joined_at DESC, customer_code ASC`, trang sau có thể tiếp tục từ cặp cuối trang trước `($lastJoinedAt, $lastCode)` bằng điều kiện minh họa:
+With `ORDER BY joined_at DESC, customer_code ASC`, the next page can continue from the last pair of the previous page `($lastJoinedAt, $lastCode)` using the illustrative condition:
 
 ```sql
 SELECT c.*
@@ -501,15 +501,15 @@ ORDER BY c.`joined_at` DESC, c.`customer_code` ASC
 LIMIT $pageSize;
 ```
 
-Với hướng DESC của thời gian, những document đứng sau có `joined_at` nhỏ hơn; nếu thời gian bằng nhau, mã ASC lớn hơn mới đứng sau. Ví dụ này đòi hỏi hai khóa có kiểu nhất quán, không null/missing và mã duy nhất theo nghiệp vụ.
+With descending timestamps, subsequent documents have a smaller `joined_at`; when timestamps tie, a larger ascending code comes next. This pattern requires both keys to have consistent types, no null/missing values, and business-unique codes.
 
-Derived query có tên ngắn thường không diễn đạt thuận tiện điều kiện keyset phức tạp. Có thể dùng `@Query`/`CouchbaseTemplate` với binding tham số và projection metadata phù hợp phiên bản, hoặc các API scrolling mà Spring Data Couchbase thực sự hỗ trợ sau khi xác minh.
+Short derived query names cannot conveniently express complex keyset conditions. Use `@Query`/`CouchbaseTemplate` with version-appropriate parameter binding and projection metadata, or scrolling APIs genuinely supported and verified in your Spring Data Couchbase version.
 
-## 12. Index cho lọc, sắp xếp và giới hạn
+## 12. Indexes for Filtering, Sorting, and Limiting
 
-`LIMIT 10` không bảo đảm truy vấn nhẹ nếu backend phải quét và sắp xếp hàng trăm nghìn document để xác định 10 document cần lấy. Index phải được thiết kế theo **điều kiện lọc và thứ tự**.
+`LIMIT 10` does not guarantee a lightweight query if the backend must scan and sort hundreds of thousands of documents to determine which 10 to return. Indexes must be designed for **both filter conditions and ordering**.
 
-Giả sử câu SQL++ của Spring Data có điều kiện type discriminator `_class`. Một index minh họa:
+Suppose Spring Data's SQL++ includes a `_class` type-discriminator condition. An illustrative index:
 
 ```sql
 CREATE INDEX ix_customers_type_status_joined_code
@@ -521,7 +521,7 @@ ON `app`.`crm`.`customers` (
 );
 ```
 
-Index này có thể hỗ trợ truy vấn:
+This index can support the query:
 
 ```sql
 SELECT c.*
@@ -532,17 +532,17 @@ ORDER BY c.`joined_at` DESC, c.`customer_code` ASC
 LIMIT 10;
 ```
 
-**Lưu ý:** Đây là minh họa. Spring Data Couchbase có thể cấu hình discriminator khác, thay đổi projection, hoặc không sinh `_class` đúng như ví dụ. Phải so sánh với SQL++ thực tế, document JSON thật và index đang có trước khi tạo/chọn index.
+**Note:** This is an illustration. Spring Data Couchbase may configure a different discriminator, alter projections, or not emit `_class` exactly like the example. Compare against the actual SQL++, real JSON documents, and existing indexes before creating or selecting indexes.
 
-Các nguyên tắc thực hành:
+Practical guidelines:
 
-1. Trường lọc equality thường phù hợp đứng trước khóa sort trong một composite index, nhưng thứ tự tối ưu cần dựa trên workload.
-2. Chiều `ASC`/`DESC` trong index có thể ảnh hưởng khả năng tránh sort ở Query Service.
-3. Một index theo `status, joined_at` không mặc định tối ưu cho tìm tất cả document chỉ sắp theo `joined_at`.
-4. Một số index có thể bỏ document thiếu trường key theo cấu hình/phiên bản; phải kiểm tra tính đúng đắn khi `joined_at` là `MISSING`.
-5. Index mới tăng chi phí ghi, lưu trữ và vận hành. Không tạo một index riêng cho mọi giới hạn `Top1`, `Top3`, `Top10` nếu chúng dùng cùng đường truy cập.
+1. Equality filter fields typically belong before sort keys in a composite index, though optimal order depends on workload.
+2. `ASC`/`DESC` direction in the index can affect whether the Query Service can avoid an explicit sort stage.
+3. An index on `(status, joined_at)` is not automatically optimal for querying all documents sorted solely by `joined_at`.
+4. Some indexes may exclude documents missing a key field depending on configuration and version; verify correctness when `joined_at` can be `MISSING`.
+5. New indexes add write, storage, and operational cost. Do not create separate indexes for `Top1`, `Top3`, and `Top10` if they share the same access path.
 
-### 12.1. `EXPLAIN` và cách kiểm tra
+### 12.1. `EXPLAIN` and Verification
 
 ```sql
 EXPLAIN
@@ -554,13 +554,13 @@ ORDER BY c.`joined_at` DESC,
 LIMIT 10;
 ```
 
-Khi đánh giá thật, cần đưa vào các predicate/discriminator mà Spring Data sinh ra. Xem index nào được dùng, có bước sort/fetch không, lượng phần tử quét và chi phí `OFFSET`. Đối chiếu cả độ trễ thực thi thực tế ở dữ liệu đại diện.
+When evaluating for real, include predicates/discriminators generated by Spring Data. Check which index is used, whether sort/fetch stages occur, scanned item counts, `OFFSET` cost, and actual latency on representative data.
 
-Không chỉ kiểm tra “query có trả đúng 10 document không”; một truy vấn đúng số kết quả nhưng cần quét hàng triệu document vẫn có thể không đáp ứng tải sản xuất.
+Do not check only "did the query return 10 documents?"; a query that returns the right 10 rows by scanning millions of documents may still fail production load.
 
-## 13. Trả về reactive: `Mono`, `Flux` và bẫy giới hạn phía client
+## 13. Reactive Returns: `Mono`, `Flux`, and Client-Side Limit Traps
 
-Với Spring Data Couchbase reactive repository:
+With a Spring Data Couchbase reactive repository:
 
 ```java
 import org.springframework.data.couchbase.repository.ReactiveCouchbaseRepository;
@@ -572,7 +572,7 @@ public interface ReactiveCustomerRepository
 
     Mono<Customer> findById(String id);
 
-    // Kiểm chứng hỗ trợ của First/Top trên phiên bản reactive cụ thể.
+    // Verify First/Top support on your specific reactive version.
     Mono<Customer> findFirstByStatusOrderByJoinedAtDescCustomerCodeAsc(
         String status
     );
@@ -585,28 +585,28 @@ public interface ReactiveCustomerRepository
 }
 ```
 
-`Mono<Customer>` biểu diễn tối đa một entity, còn `Flux<Customer>` biểu diễn một luồng có thể có nhiều entity. **Kiểu reactive không mặc định giới hạn số document ở phía Couchbase.**
+`Mono<Customer>` represents at most one entity, while `Flux<Customer>` represents a stream of potentially many entities. **Reactive return types do not automatically limit document counts on the Couchbase side.**
 
-Xét:
+Consider:
 
 ```java
 Flux<Customer> firstThree =
     reactiveRepository.findByStatus("ACTIVE").take(3);
 ```
 
-`take(3)` là một toán tử Reactor trên publisher. Nó có thể dừng yêu cầu thêm/huỷ subscription tùy pipeline, nhưng **không được xem là bằng chứng SQL++ đã có `LIMIT 3`**. Query Service có thể đã lập kế hoạch hoặc bắt đầu tạo luồng kết quả lớn. Khi mục tiêu chính là tối ưu truy vấn, ưu tiên một API đặt giới hạn **ở query**, sau đó mới tiêu thụ `Flux`.
+`take(3)` is a Reactor operator on the publisher. It may stop requesting more items or cancel the subscription depending on the pipeline, but **must not be treated as proof that SQL++ had `LIMIT 3`**. The Query Service may already have planned or begun producing a large stream. When the primary goal is query optimization, prefer an API that pushes the limit **into the query** before consuming the `Flux`.
 
-Tương tự, `Mono<Customer>` trên một phương thức truy vấn trường không có giới hạn/duy nhất không tự thay thế quy tắc dữ liệu 0..1. Cần dùng `findById` khi biết khóa hoặc dùng truy vấn có giới hạn/sắp xếp rõ ràng.
+Similarly, `Mono<Customer>` on an unbounded/non-unique field query does not replace a 0..1 data rule. Use `findById` when the key is known, or use a query with explicit limits and sorting.
 
-Không gọi `block()` trong luồng web reactive nếu không có thiết kế cô lập blocking phù hợp.
+Do not call `block()` inside a reactive web flow unless you have an intentional blocking-isolation design.
 
-## 14. Projection và streaming: giảm dữ liệu không chỉ bằng số dòng
+## 14. Projections and Streaming: Reducing Data Beyond Row Count
 
-Ngoài giới hạn **số document**, một API còn có thể giảm lượng dữ liệu truyền bằng cách chỉ lấy **những trường cần dùng**. Ví dụ màn hình gợi ý có thể chỉ cần mã, tên, thành phố chứ không cần toàn bộ document.
+Besides limiting **document count**, an API can reduce data transfer by retrieving only **needed fields**. For example, an autocomplete box may need only code, name, and city rather than the whole document.
 
-Trong Spring Data, một số dạng projection/interface DTO được hỗ trợ tùy module và phiên bản. Tuy nhiên, việc khai báo một kiểu trả về không phải entity **không tự bảo đảm Couchbase chỉ fetch các trường đó**. Cần kiểm tra projection, metadata mapping và SQL++ thực tế.
+In Spring Data, certain projection or DTO interface forms are supported depending on module and version. However, declaring a non-entity return type **does not automatically guarantee Couchbase fetches only those fields**. Inspect actual projections, metadata mapping, and generated SQL++.
 
-Một truy vấn SQL++ minh họa:
+An illustrative SQL++ query:
 
 ```sql
 SELECT c.`customer_code` AS customerCode,
@@ -619,51 +619,51 @@ ORDER BY c.`joined_at` DESC,
 LIMIT 10;
 ```
 
-Ví dụ trên trả một tập dữ liệu nhỏ hơn về **số trường** và **số dòng**. Muốn mapping ra DTO/projection qua `@Query` hoặc `CouchbaseTemplate`, phải dùng quy ước projection/binding của Spring Data Couchbase phiên bản cụ thể.
+The example returns a smaller payload in both **field count** and **row count**. To map to DTOs or projections via `@Query` or `CouchbaseTemplate`, follow the projection/binding conventions of your specific Spring Data Couchbase version.
 
-Một số Spring Data module cho phép kiểu trả về `Stream<T>` để tiêu thụ dữ liệu tuần tự. Không tự áp dụng cơ chế đó cho Couchbase khi chưa xác minh hỗ trợ và cách giải phóng tài nguyên. Ngay cả khi hỗ trợ stream, **streaming không đồng nghĩa SQL++ có LIMIT**: hai khái niệm cần được thiết kế riêng.
+Some Spring Data modules allow `Stream<T>` return types for sequential consumption. Do not assume that applies to Couchbase without verifying support and resource-cleanup requirements. Even when streaming is supported, **streaming does not equate to SQL++ `LIMIT`**: the two concerns must be designed separately.
 
-## 15. `NULL`, `MISSING`, TTL và consistency ảnh hưởng tập kết quả
+## 15. `NULL`, `MISSING`, TTL, and Consistency Affect Result Sets
 
-### 15.1. Document có field sort thiếu hoặc sai kiểu
+### 15.1. Documents with Missing or Mismatched Sort Fields
 
-Nếu document không có `joined_at`, hoặc có `joined_at = null`, thì thứ tự thực thi `ORDER BY joined_at DESC` có thể khác kỳ vọng về “mới nhất”. Nếu field lưu trộn kiểu chuỗi ISO 8601 và số timestamp, kết quả sort cũng có thể không phù hợp thứ tự thời gian.
+If a document lacks `joined_at` or has `joined_at = null`, `ORDER BY joined_at DESC` execution order may conflict with expectations of "newest." If the field mixes ISO 8601 strings and numeric timestamps, sort results may also violate chronological order.
 
-Cần chuẩn hóa dữ liệu hoặc dùng biểu thức SQL++ rõ ràng, đồng thời kiểm tra index. Trong môi trường production, một `Top3` sắp xếp sai kiểu có thể chọn “ba bản ghi mới nhất” không đúng, dù số lượng trả về chính xác.
+Normalize data or use explicit SQL++ expressions, and check indexes accordingly. In production, a `Top3` sorting over mismatched types can return the wrong "three newest records," even though the returned count is three.
 
-### 15.2. TTL làm tổng số thay đổi
+### 15.2. TTL Changes Total Counts
 
-Document có TTL sẽ hết hạn theo thời gian. Giả sử `countByStatus("ACTIVE")` trả 5, một document hết hạn trước khi UI gọi trang tiếp theo: tổng số và danh sách có thể giảm. Đây không nhất thiết là lỗi của repository hay phân trang, mà là đặc tính dữ liệu thay đổi.
+Documents with TTL expire over time. Suppose `countByStatus("ACTIVE")` returns 5, and one document expires before the UI requests the next page: total counts and lists can shrink. This is not necessarily a repository or pagination bug, but a property of time-varying data.
 
-Nếu ứng dụng cần một báo cáo bất biến, phải thiết kế snapshot hoặc một nguồn dữ liệu lịch sử phù hợp; `Page` và `Top` tự chúng không giữ một ảnh chụp dữ liệu.
+If the application requires an immutable report, design a snapshot or historical data source; `Page` and `Top` do not by themselves preserve a frozen snapshot.
 
-### 15.3. Query index consistency
+### 15.3. Query Index Consistency
 
 ```text
-save(customer)             -> ghi key-value thành công
-findById(customer.id)      -> đọc theo document ID
-findTop3ByStatus...()      -> truy vấn SQL++ qua index
+save(customer)             -> key-value write succeeds
+findById(customer.id)      -> read by document ID
+findTop3ByStatus...()      -> SQL++ query via index
 ```
 
-Query Service và index có thể cập nhật chậm hơn đường key-value. Ngay sau khi ghi một khách hàng mới có `joined_at` lớn nhất, kết quả `Top3` theo trường có thể **chưa bao gồm document mới** ở mức query consistency thông thường.
+The Query Service and indexes can lag behind the key-value path. Right after writing a new customer with the largest `joined_at`, a `Top3` field query may **not yet include the new document** under normal query consistency levels.
 
-Nếu yêu cầu đọc ngay kết quả ghi vừa xong, cần xem xét query scan consistency thích hợp, chẳng hạn mức tương đương `REQUEST_PLUS` nếu API phiên bản hỗ trợ, hoặc thiết kế truy cập theo ID. Consistency mạnh hơn có thể tăng thời gian chờ. Không đồng nhất “đúng thứ tự” với “đã đọc thấy mọi ghi mới nhất”.
+If business logic requires immediately reading the newly written result, consider an appropriate query scan consistency level—such as `REQUEST_PLUS` equivalent if supported by your API version—or design access by ID. Stronger consistency can increase latency. Do not confuse "correct ordering" with "seeing every latest write."
 
-### 15.4. CAS và giao dịch
+### 15.4. CAS and Transactions
 
-- **CAS/optimistic locking:** Nếu cập nhật `joinedAt`, `status` hoặc `customerCode` đồng thời, cần phát hiện xung đột ghi theo cơ chế phù hợp. Kết quả `findTop3...` không khóa những document đã trả về.
-- **Giao dịch:** Các lần lấy `Page`, `countBy` và `Top` riêng lẻ không tự tham gia một giao dịch hay snapshot chung. Đừng giả định `totalElements` và từng trang luôn phản ánh một trạng thái toàn cục bất biến, nhất là khi có cập nhật liên tục.
-- **Scope/collection:** Nếu repository và index trỏ tới namespace khác nhau, truy vấn có thể rỗng/chậm hoặc không đúng dữ liệu. Phải xác minh mapping bucket/scope/collection trước khi tối ưu giới hạn.
+- **CAS/optimistic locking:** If `joinedAt`, `status`, or `customerCode` are updated concurrently, detect write conflicts with an appropriate concurrency mechanism. `findTop3...` results do not lock the returned documents.
+- **Transactions:** Separate `Page`, `countBy`, and `Top` calls do not automatically participate in a shared transaction or snapshot. Do not assume `totalElements` and individual pages always reflect an immutable global state, especially under continuous writes.
+- **Scope/collection:** If repositories and indexes point to different namespaces, queries can return empty, run slowly, or read wrong data. Verify bucket/scope/collection mappings before tuning limits.
 
-## 16. Thực hành: chọn đúng API cho yêu cầu
+## 16. Practice: Choose the Right API for Each Requirement
 
-Dùng bộ dữ liệu `c01`–`c06` ở mục 10. Với khách hàng ACTIVE, thứ tự `joinedAt DESC, customerCode ASC` là:
+Use the `c01`–`c06` dataset from Section 10. For ACTIVE customers, the order `joinedAt DESC, customerCode ASC` is:
 
 ```text
 c02 → c03 → c01 → c05 → c06
 ```
 
-**Bài A — Chỉ cần một khách hàng ACTIVE mới nhất.**
+**Exercise A — Need only the single newest ACTIVE customer.**
 
 ```java
 Optional<Customer> findFirstByStatusOrderByJoinedAtDescCustomerCodeAsc(
@@ -671,9 +671,9 @@ Optional<Customer> findFirstByStatusOrderByJoinedAtDescCustomerCodeAsc(
 );
 ```
 
-Gọi với `"ACTIVE"` → dự kiến `c02`. Vì `c02` và `c03` có cùng ngày, mã `C002` đứng trước `C003`.
+Called with `"ACTIVE"` → expect `c02`. Because `c02` and `c03` share the same date, code `C002` precedes `C003`.
 
-**Bài B — Lấy ba người mới nhất để làm widget.**
+**Exercise B — Get the three newest customers for a widget.**
 
 ```java
 List<Customer> findTop3ByStatusOrderByJoinedAtDescCustomerCodeAsc(
@@ -681,9 +681,9 @@ List<Customer> findTop3ByStatusOrderByJoinedAtDescCustomerCodeAsc(
 );
 ```
 
-Kết quả `c02 → c03 → c01`, không cần tải toàn bộ năm người ACTIVE rồi cắt trên Java.
+Result `c02 → c03 → c01`, without loading all five ACTIVE customers and slicing in Java.
 
-**Bài C — Hiển thị trang 2, mỗi trang hai người.**
+**Exercise C — Display page 2, two people per page.**
 
 ```java
 PageRequest.of(
@@ -696,35 +696,35 @@ PageRequest.of(
 );
 ```
 
-Vì trang đếm từ 0, đây là trang thứ hai. Kết quả dự kiến `c01 → c05`. Nếu truy vấn trả `Page` và tập dữ liệu ổn định, `totalElements` là 5, `totalPages` là 3.
+Because pages are 0-indexed, this is the second page. Expected result `c01 → c05`. When returning `Page` on a stable dataset, `totalElements` is 5 and `totalPages` is 3.
 
-**Bài D — Kiểm tra sự tồn tại.** Nếu chỉ cần biết có khách hàng status ARCHIVED hay không, chọn `existsByStatus("ARCHIVED")` (cần khai báo chữ ký tương ứng), không lấy danh sách rồi kiểm tra `isEmpty()`.
+**Exercise D — Existence check.** If you only need to know whether any ARCHIVED customers exist, choose `existsByStatus("ARCHIVED")` (after declaring the signature) rather than fetching a list and calling `isEmpty()`.
 
-**Bài E — Thống kê.** Nếu giao diện chỉ cần tổng khách hàng ACTIVE, chọn `countByStatus("ACTIVE")`, không dùng `findByStatus(...).size()` để đếm dữ liệu lớn.
+**Exercise E — Statistics.** If the UI only needs the total number of ACTIVE customers, choose `countByStatus("ACTIVE")` instead of calling `findByStatus(...).size()` on large data.
 
-**Bài F — Tiếp tục tải sau trang đầu.** Nếu UI chỉ có nút “Xem thêm”, hãy đánh giá `Slice` trên đúng phiên bản Couchbase hoặc một truy vấn `LIMIT size+1` tự quản lý cờ `hasNext`. Không phải lúc nào cũng cần `Page` cùng một truy vấn count đắt tiền.
+**Exercise F — Loading more after the first page.** If the UI only has a "Load more" button, evaluate `Slice` on your Couchbase version or a `LIMIT size+1` query managing the `hasNext` flag manually. You do not always need `Page` with an expensive count query.
 
-**Bài G — Phân trang khi dữ liệu thay đổi.** Giả sử người dùng mở trang đầu, rồi một document mới được thêm vào đầu danh sách trước khi mở trang hai. Hãy giải thích vì sao offset có thể trả trùng hoặc bỏ sót document, dù `Sort` có khóa phụ. Đề xuất dùng keyset cursor nếu sản phẩm chấp nhận truy cập tuần tự, đồng thời quy định consistency và thời điểm chốt dữ liệu nếu cần snapshot.
+**Exercise G — Paginating while data changes.** Suppose a user opens page 1, and a new document is inserted at the top of the list before page 2 is requested. Explain why offset pagination can return duplicates or skip documents even with a tie-breaker `Sort`. Propose a keyset cursor if sequential traversal fits the product, along with consistency and snapshot cutoff rules if a fixed snapshot is required.
 
-### Bảng kiểm trước khi đưa chức năng vào ứng dụng
+### Pre-Implementation Checklist
 
-| Câu hỏi | Hệ quả nếu bỏ qua |
+| Question | Consequence if overlooked |
 | --- | --- |
-| Nghiệp vụ cần tối đa một, tối đa N hay một trang? | Có thể tải nhiều document không cần thiết. |
-| Thứ tự `OrderBy`/`Sort` có xác định rõ không? | `First`/`Top` có thể chọn bản ghi tùy ý. |
-| Có khóa phụ duy nhất và không thiếu không? | Trang có thể không ổn định khi nhiều document cùng ngày. |
-| `Optional` có phản ánh kỳ vọng duy nhất không? | Có thể che giấu lỗi dữ liệu hoặc lỗi nhiều kết quả. |
-| `Page` có cần tổng số thật không? | Count query có thể tăng tải đáng kể. |
-| `Slice`/`Top` có được phiên bản Couchbase hỗ trợ không? | Query creator có thể không sinh `LIMIT` như kỳ vọng. |
-| Có đặt giới hạn ở SQL++ hay chỉ cắt tại Java/`Flux`? | Giới hạn phía client không nhất thiết tiết kiệm tài nguyên Query Service. |
-| Kích thước trang, offset và sort có được giới hạn? | Người dùng có thể gây truy vấn quá tốn tài nguyên. |
-| Index hỗ trợ `WHERE + ORDER BY + LIMIT` chưa? | Trả 10 dòng vẫn có thể cần quét/sort tập rất lớn. |
-| `NULL`/`MISSING`/kiểu thời gian có nhất quán không? | Sai “mới nhất” và sai ranh giới trang. |
-| Có chấp nhận index chưa kịp cập nhật sau `save` không? | TopN/trang có thể thiếu document mới trong thời gian ngắn. |
-| Dữ liệu có TTL hoặc cập nhật giữa các trang không? | Số lượng và vị trí kết quả có thể thay đổi. |
+| Does the business need at most one, at most N, or a page? | May load many unnecessary documents. |
+| Is `OrderBy`/`Sort` clearly specified? | `First`/`Top` can pick arbitrary records. |
+| Is there a unique, non-missing secondary key? | Pages can shift unpredictably when timestamps tie. |
+| Does `Optional` reflect a uniqueness expectation? | May hide data bugs or fail on multiple results. |
+| Does `Page` genuinely need a total count? | Count queries can add substantial load. |
+| Are `Slice`/`Top` supported in your Couchbase version? | Query creator may not generate `LIMIT` as expected. |
+| Is the limit enforced in SQL++ rather than only in Java/`Flux`? | Client-side limiting does not necessarily save Query Service resources. |
+| Are page size, offset, and sort bounded? | Users could trigger overly expensive queries. |
+| Does an index support `WHERE + ORDER BY + LIMIT`? | Returning 10 rows may still scan/sort huge sets. |
+| Are `NULL`/`MISSING`/timestamp formats consistent? | Wrong "newest" results and broken page boundaries. |
+| Is index lag after `save` acceptable? | TopN/pages may briefly miss newly saved documents. |
+| Does data have TTL or concurrent updates between pages? | Counts and item positions can shift. |
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-**`First`/`Top`** mô tả giới hạn kết quả ở mức tên phương thức, **`Optional`** mô tả kỳ vọng đơn trị, **`List`** trả tập entity, **`Page`** phục vụ phân trang cần tổng số, còn **`countBy`** và **`existsBy`** trả đúng thông tin thống kê cần dùng. `Slice` hữu ích về mặt khái niệm khi không cần tổng số, nhưng cần xác minh hỗ trợ trong phiên bản Spring Data Couchbase cụ thể. Với reactive, `Mono`/`Flux` không tự có ý nghĩa SQL++ `LIMIT`.
+**`First`/`Top`** express result limits in method names, **`Optional`** expresses a single-result expectation, **`List`** returns a collection of entities, **`Page`** serves pagination needing total counts, and **`countBy`** and **`existsBy`** return exact summary values needed. `Slice` is conceptually useful when total counts are unnecessary, though support must be verified in your specific Spring Data Couchbase version. In reactive code, `Mono`/`Flux` do not imply SQL++ `LIMIT`.
 
-Một truy vấn giới hạn đúng phải có **điều kiện lọc**, **thứ tự xác định**, **giới hạn được đẩy xuống Couchbase** và **index phù hợp**. Tránh cắt `List` sau khi tải, tránh `Top1` để che giấu dữ liệu trùng, và không mặc định một `Page` là snapshot nhất quán của tập dữ liệu đang thay đổi. Khi cần keyset, projection, count tối ưu hoặc truy vấn phức tạp, dùng `@Query`/`CouchbaseTemplate` và đánh giá SQL++ thực tế bằng `EXPLAIN`.
+A properly bounded query requires **filter conditions**, **deterministic ordering**, **limits pushed down to Couchbase**, and **appropriate indexes**. Avoid slicing a `List` after loading it, avoid `Top1` to hide duplicate data, and never assume a `Page` is an immutable snapshot of changing data. When keyset pagination, custom projections, optimized counts, or complex queries are required, use `@Query`/`CouchbaseTemplate` and inspect actual SQL++ with `EXPLAIN`.

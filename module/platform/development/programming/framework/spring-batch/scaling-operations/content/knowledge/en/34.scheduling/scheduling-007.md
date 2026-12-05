@@ -1,77 +1,77 @@
-# Restart sau cửa sổ chạy trong Spring Batch
+# Restarting After the Run Window in Spring Batch
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Một job Spring Batch được scheduler kích hoạt hằng đêm lúc 01:00, dự kiến kết thúc trước 04:00. Lúc 03:50 worker gặp lỗi database và `JobExecution` chuyển thành `FAILED`. Database phục hồi lúc 05:20, tức **sau cửa sổ chạy ban đầu**. Có nên restart lúc 05:30? Nếu làm vậy, job phải xử lý **business date nào**, có đụng với lịch của kỳ tiếp theo không, và phải thông báo downstream như thế nào khi SLA đã trễ?
+A Spring Batch job is triggered nightly at 01:00 by a scheduler and expected to finish before 04:00. At 03:50 a worker hits a database failure and `JobExecution` transitions to `FAILED`. The database recovers at 05:20—**after the original run window**. Should the job restart at 05:30? If so, **which business date** must it process, will it collide with the next period's schedule, and how should downstream systems be notified since the SLA was missed?
 
-**Restart sau cửa sổ chạy** kết hợp hai cơ chế vốn **độc lập**:
+**Restarting after the run window** combines two mechanisms that are fundamentally **independent**:
 
-1. **Spring Batch restart semantics:** tiếp tục một `JobInstance` thất bại hoặc bị dừng từ `JobRepository` và `ExecutionContext`.
-2. **Scheduling/business policy:** khi nào được khởi chạy, cho phép recovery ngoài lịch tới đâu, có hard stop hay chỉ có hạn giao kết quả, và các kỳ xử lý được phép chồng lấn không.
+1. **Spring Batch restart semantics:** resuming a failed or stopped `JobInstance` from `JobRepository` and `ExecutionContext`.
+2. **Scheduling/business policy:** when launches are permitted, how far out-of-window recovery is allowed, whether there is a hard stop or only a delivery deadline, and whether consecutive periods may overlap.
 
-Spring Batch có thể cho phép restart về mặt kỹ thuật dù scheduler đã hết giờ. Ngược lại, scheduler vẫn có thể phát trigger kỳ sau dù job kỳ trước chưa hoàn tất. **Chính sách ứng dụng phải nối hai thế giới này** để không xử lý nhầm business date, nhân đôi side effects hoặc bỏ qua yêu cầu đối soát.
+Spring Batch may technically allow a restart even after the scheduler window closed. Conversely, the scheduler may still fire the next period's trigger while the prior period's job has not finished. **Application policy must bridge these two worlds** so the system never processes the wrong business date, duplicates side effects, or skips reconciliation.
 
-Bài thuộc chương **Scheduling**, module **SPRING_BATCH_SCALING_OPERATIONS**: mở rộng Spring Batch cho workload dữ liệu lớn với multi-threaded step, parallel steps, partitioning và phân tán; đo bottleneck, giữ thread safety, retry/restart, vận hành job và lựa chọn kiến trúc theo tài nguyên thực tế.
+This lesson belongs to the **Scheduling** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module: scaling Spring Batch for high-volume workloads with multi-threaded steps, parallel steps, partitioning, and distributed execution; measuring bottlenecks, maintaining thread safety, handling retry/restart, operating jobs, and selecting architectures based on real resources.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt trigger time, start window, execution deadline, business cutoff, SLA deadline và recovery window.
-- Hiểu JobInstance, JobExecution, identifying JobParameters và checkpoint khi restart.
-- Lựa chọn late restart, stop, fail, backfill hay manual approval.
-- Tránh tạo JobInstance mới khi mục tiêu là restart kỳ cũ.
-- Dùng JobOperator/JobLauncher với policy gate và chống concurrent launch.
-- Phân biệt scheduler misfire với Spring Batch failed execution.
-- Bảo vệ source snapshot, partition ranges, file output và side effects.
-- Phối hợp late restart với kỳ tiếp theo, worker capacity, downstream và SLA.
-- Kiểm thử fault injection, giám sát và viết runbook phục hồi.
+- Distinguish trigger time, start window, execution deadline, business cutoff, SLA deadline, and recovery window.
+- Understand `JobInstance`, `JobExecution`, identifying `JobParameters`, and checkpoints on restart.
+- Choose among late restart, stop, fail, backfill, or manual approval.
+- Avoid creating a new `JobInstance` when the goal is to restart a prior period.
+- Use `JobOperator`/`JobLauncher` with policy gates and concurrent-launch prevention.
+- Distinguish a scheduler misfire from a Spring Batch failed execution.
+- Protect source snapshots, partition ranges, file outputs, and external side effects.
+- Coordinate late restarts with the next period, worker capacity, downstream consumers, and SLAs.
+- Design fault-injection tests, monitoring, and recovery runbooks.
 
-## 1. Ví dụ mở đầu: thất bại trước giờ đóng cửa sổ
+## 1. Opening Example: Failing Right Before the Window Closes
 
-Giả sử pipeline `dailySettlementJob`:
+Consider the `dailySettlementJob` pipeline:
 
 ~~~text
 Business date           : 2026-11-25
 Scheduler trigger       : 2026-11-26 01:00 Asia/Ho_Chi_Minh
 Start window            : 01:00–04:00
-SLA publish             : 04:30
+Publish SLA             : 04:30
 JobExecution #8100      : STARTED 01:02
 Worker DB outage        : 03:48
 JobExecution #8100      : FAILED 03:51
-DB phục hồi             : 05:20
-Operator xem sự cố      : 05:30
+DB recovers             : 05:20
+Operator inspects       : 05:30
 ~~~
 
-Ba kết luận khác nhau:
+Three distinct conclusions follow:
 
-- **Kỹ thuật:** nếu job restartable, checkpoint hợp lệ và framework cho phép, JobExecution mới có thể tiếp tục **cùng JobInstance**.
-- **Lịch:** cửa sổ 01:00–04:00 đóng rồi. Scheduler không mặc nhiên có quyền phát lệnh lúc 05:30.
-- **Nghiệp vụ:** SLA 04:30 đã trễ. Restart muộn không làm kết quả đó thành “đúng giờ”.
+- **Technical:** if the job is restartable, checkpoints are valid, and the framework permits it, a new `JobExecution` can resume **the same `JobInstance`**.
+- **Schedule:** the 01:00–04:00 window has closed. The scheduler does not automatically hold authority to launch at 05:30.
+- **Business:** the 04:30 SLA is already breached. A late restart does not turn that output into "on time".
 
-Câu hỏi vận hành thực sự là: **restart sau cửa sổ có an toàn, hợp lệ và còn ý nghĩa với dữ liệu/downstream không?**
+The real operational question is: **is restarting after the window safe, authorized, and still meaningful for data and downstream consumers?**
 
-## 2. Sáu mốc thời gian cần tách bạch
+## 2. Six Milestones to Separate Explicitly
 
-| Mốc | Ý nghĩa | Khi restart kỳ cũ |
+| Milestone | Meaning | When Restarting an Old Period |
 | --- | --- | --- |
-| `scheduledAt` | Lúc scheduler dự kiến phát trigger | Giữ audit gốc |
-| `startWindowOpen/Close` | Khoảng cho phép **bắt đầu** | Không âm thầm dời |
-| `executionDeadline` | Hạn dừng hoặc hoàn tất nếu là hard deadline | Tuân thủ policy |
-| `businessDate` | Kỳ dữ liệu nghiệp vụ | **Giữ nguyên** |
-| `sourceCutoff/sourceVersion` | Snapshot nguồn đã chốt | **Giữ nguyên** |
-| `publishSlaAt` | Hạn kết quả phải tới downstream | Giữ để ghi nhận trễ |
+| `scheduledAt` | When the scheduler intended to fire the trigger | Preserve original audit timestamp |
+| `startWindowOpen/Close` | Window during which **starting** is allowed | Do not silently shift |
+| `executionDeadline` | Cutoff to stop or finish if a hard deadline exists | Obey policy |
+| `businessDate` | Business data period | **Keep unchanged** |
+| `sourceCutoff/sourceVersion` | Sealed source snapshot | **Keep unchanged** |
+| `publishSlaAt` | Deadline by which results must reach downstream | Keep to record lateness |
 
-Thêm `recoveryAllowedUntil` là hạn cuối được phép **restart kỳ cũ** không cần ngoại lệ.
+Add `recoveryAllowedUntil` as the final cutoff until which **restarting the old period** is allowed without an exception approval.
 
-### Start window không nhất thiết là hard stop
+### A Start Window Is Not Necessarily a Hard Stop
 
-- **Start window:** cấm khởi chạy một job mới ngoài khoảng này; job đã bắt đầu có thể tiếp tục qua giờ đóng.
-- **Execution window/hard stop:** không cho work tiếp tục sau một deadline; cần cơ chế stop/rollback có kiểm soát.
-- **SLA deadline:** vượt thời hạn là vi phạm SLA, nhưng job có thể cần hoàn tất để đảm bảo dữ liệu.
-- **Recovery window:** khoảng riêng cho late restart/backfill của kỳ cũ.
+- **Start window:** forbids launching a new job outside this range; an already-started job may continue past close.
+- **Execution window/hard stop:** prohibits work from continuing past a deadline; requires controlled stop/rollback handling.
+- **SLA deadline:** passing this timestamp breaches the SLA, yet the job may still need to finish to keep data complete.
+- **Recovery window:** a dedicated allowance for late restarts/backfills of prior periods.
 
-Không dùng một trường `endTime=04:00` rồi suy ra đồng thời cả bốn chính sách.
+Never use a single `endTime=04:00` field and infer all four policies from it simultaneously.
 
-## 3. Timeline: hết giờ khởi chạy không đồng nghĩa transaction dừng
+## 3. Timeline: Closing the Launch Window Does Not Halt Transactions
 
 ~~~mermaid
 flowchart LR
@@ -85,19 +85,19 @@ flowchart LR
     G -->|Forbidden| I["Manual review/backfill"]
 ~~~
 
-Nếu scheduler chỉ dùng **start window**, một JobExecution đang STARTED trước 04:00 có thể tiếp tục sau 04:00. Nếu nghiệp vụ có hard stop, phải gửi stop request có kiểm soát; một cron expression **không tự rollback** các chunk đang xử lý.
+If the scheduler enforces only a **start window**, a `JobExecution` that entered `STARTED` before 04:00 can keep running past 04:00. If business rules impose a hard stop, send a controlled stop request; a cron expression **does not automatically roll back** in-flight chunks.
 
-Nếu late restart hoàn thành lúc 06:15, ghi nhận thực tế là `completedLate=true`/vi phạm SLA, không sửa lại `publishSlaAt` cho đẹp dashboard.
+If the late restart finishes at 06:15, record reality as `completedLate=true`/SLA breached—never alter `publishSlaAt` to make dashboards look green.
 
-## 4. JobInstance, JobExecution và ExecutionContext
+## 4. `JobInstance`, `JobExecution`, and `ExecutionContext`
 
-Spring Batch phân biệt:
+Spring Batch distinguishes:
 
-- **Job:** định nghĩa Steps/flow.
-- **JobInstance:** đơn vị xử lý logic, xác định bởi **Job name + identifying JobParameters**.
-- **JobExecution:** một attempt thực thi JobInstance.
-- **StepExecution:** metadata thực thi của Step trong một attempt.
-- **ExecutionContext:** checkpoint/input offsets và state phục vụ restart khi component hỗ trợ.
+- **`Job`:** definition of steps and flow.
+- **`JobInstance`:** a logical processing unit identified by **`Job` name + identifying `JobParameters`**.
+- **`JobExecution`:** one execution attempt of a `JobInstance`.
+- **`StepExecution`:** execution metadata of a `Step` within an attempt.
+- **`ExecutionContext`:** checkpoints, input offsets, and state for restart when supported by components.
 
 ~~~mermaid
 flowchart TB
@@ -108,15 +108,15 @@ flowchart TB
     E2 --> C2["Restarted StepExecutions"]
 ~~~
 
-Một restart hợp lệ tạo JobExecution mới nhưng giữ **JobInstance cũ**, không tự biến failed business date thành kỳ hiện tại. JobInstance đã COMPLETED thường không được restart như một lần lỗi; reprocess phải có phiên bản/bộ tham số mới với chủ đích và đối soát.
+A valid restart creates a new `JobExecution` while keeping **the old `JobInstance`**, never mutating the failed business date into today's period. A `COMPLETED` `JobInstance` is normally non-restartable; reprocessing requires an intentional new version/parameter set and reconciliation.
 
-### Sai lầm nguy hiểm
+### Dangerous Mistake
 
-Nếu operator luôn thêm `run.id=System.currentTimeMillis()` làm **identifying JobParameter**, lệnh “chạy lại” có thể tạo JobInstance mới và bắt đầu xử lý input từ đầu thay vì resume checkpoint. Với thanh toán, output append hoặc event publication, đây là cửa sổ duplicate nghiêm trọng.
+If operators routinely attach `run.id=System.currentTimeMillis()` as an **identifying `JobParameter`**, "re-running" creates a brand-new `JobInstance` and processes all input from the beginning instead of resuming checkpoints. For payments, append-only outputs, or event publishing, this opens a severe duplication window.
 
-## 5. Identifying JobParameters: giữ kỳ dữ liệu ổn định
+## 5. Identifying `JobParameters`: Keeping the Data Period Stable
 
-Ví dụ contract:
+Example contract:
 
 ~~~text
 jobName=dailySettlementJob
@@ -127,7 +127,7 @@ scheduledAtUtc=2026-11-25T18:00:00Z  [NON-IDENTIFYING]
 dispatchRequestId=trigger-0100       [NON-IDENTIFYING]
 ~~~
 
-Nếu restart lúc 05:30, không đổi businessDate, sourceGeneration hoặc cutoffUtc. Non-identifying parameters phục vụ audit cũng cần được quản lý nhất quán; không để đọc dữ liệu phụ thuộc `LocalDate.now()` khi chạy lại.
+When restarting at 05:30, do not change `businessDate`, `sourceGeneration`, or `cutoffUtc`. Non-identifying audit parameters must also be managed consistently; never let reads depend on `LocalDate.now()` during a restart.
 
 Java 17, Spring Batch 5.x:
 
@@ -165,92 +165,92 @@ public final class SettlementParameters {
 }
 ~~~
 
-**Quy tắc thiết kế:** hai executions phải chia sẻ checkpoint/business output của cùng một run thì cần cùng identifying parameters. Nếu thay source snapshot hoặc transform contract, hãy tạo run revision mới có lineage thay vì thay đổi dữ liệu bên dưới JobInstance cũ.
+**Design rule:** two executions that must share checkpoints and business outputs for one run must share the exact same identifying parameters. If the source snapshot or transform contract changes, create a new run revision with lineage instead of mutating data underneath an old `JobInstance`.
 
-## 6. Retry, restart, re-run và backfill là bốn hành động khác nhau
+## 6. Retry, Restart, Re-Run, and Backfill Are Four Different Actions
 
-| Khái niệm | Ý nghĩa | Không nên nhầm |
+| Concept | Meaning | Do Not Confuse With |
 | --- | --- | --- |
-| **Chunk retry** | Thử lại transaction/chunk lỗi | Không thay business period |
-| **Job restart** | JobExecution mới trong **cùng JobInstance** | Không tạo run.id mới theo đồng hồ |
-| **Re-run** | Xử lý lại có chủ đích theo logic đã định | Có thể cần revision/output mới |
-| **Backfill** | Bù một hay nhiều business periods quá hạn | Không phải tự động continue checkpoint |
-| **Scheduler retry** | Scheduler thử dispatch lại trigger | Không chắc job trước chưa launch |
-| **Message redelivery** | Broker giao lại request chưa ACK | Worker trước có thể đã commit |
-| **Recovery workflow** | Kiểm tra/repair state sau lỗi | Không phải lúc nào cũng gọi restart |
+| **Chunk retry** | Retrying a failing transaction/chunk | Does not change business period |
+| **Job restart** | New `JobExecution` within **the same `JobInstance`** | Do not mint a wall-clock `run.id` |
+| **Re-run** | Intentional reprocessing under defined rules | May require a new revision/output |
+| **Backfill** | Catching up one or more overdue business periods | Not automatically a checkpoint resume |
+| **Scheduler retry** | Scheduler re-attempting trigger dispatch | Prior job may already have launched |
+| **Message redelivery** | Broker redelivering an unACKed request | Previous worker may already have committed |
+| **Recovery workflow** | Inspecting/repairing state after failure | Does not always mean calling restart |
 
-Nếu operator gọi `startNextInstance` hoặc phát JobParameters ngẫu nhiên thay vì `restart`, đó có thể là **khởi động instance kế tiếp**, không phải phục hồi kỳ cũ.
+If an operator invokes `startNextInstance` or generates random `JobParameters` instead of `restart`, that may start **the next instance** rather than recovering the old period.
 
-## 7. Trạng thái BatchStatus và quyết định phục hồi
+## 7. `BatchStatus` and Recovery Decisions
 
-| BatchStatus | Điều thường cần làm |
+| BatchStatus | Typical Action Required |
 | --- | --- |
-| `COMPLETED` | Không restart bình thường; muốn reprocess cần revision/contract mới |
-| `FAILED` | Xem restartability, source/checkpoint và policy cửa sổ |
-| `STOPPED` | Có thể restart nếu job/steps và nghiệp vụ cho phép |
-| `STARTING`/`STARTED` | Có thể vẫn chạy hoặc metadata stale; xác minh worker ownership |
-| `STOPPING` | Chờ stop hoàn tất hoặc reconcile |
-| `ABANDONED` | Không coi là mặc định được auto-restart; runbook riêng |
-| `UNKNOWN` | Không biết commit/state chính xác; cần đối soát trước hành động |
+| `COMPLETED` | Do not restart normally; reprocessing needs a new revision/contract |
+| `FAILED` | Check restartability, source/checkpoints, and window policy |
+| `STOPPED` | Restartable if job/steps and business policy permit |
+| `STARTING`/`STARTED` | May still be running or metadata stale; verify worker ownership |
+| `STOPPING` | Wait for stop completion or reconcile |
+| `ABANDONED` | Never treat as auto-restartable by default; follow dedicated runbook |
+| `UNKNOWN` | Exact commit/state unknown; reconcile before acting |
 
-**Không kết luận process chết chỉ vì manager timeout hoặc JobRepository có trạng thái cũ.** Một worker remote partitioning có thể còn chạy và commit. Nếu restart khi phần việc cũ vẫn chạy, có thể tạo hai worker cùng ghi một business key.
+**Never conclude a process is dead just from a manager timeout or stale `JobRepository` timestamp.** A remote-partitioning worker may still be running and committing. Restarting while old work is still active can leave two workers writing the same business key.
 
-### Restartable ở hai cấp độ
+### Restartable at Two Levels
 
-1. **Framework:** Spring Batch có chấp nhận restart (trạng thái, `preventRestart`, Step configuration, metadata)?
-2. **Business policy:** dữ liệu, lịch, downstream, approval và ownership có cho phép **late restart**?
+1. **Framework:** Does Spring Batch allow restart (status, `preventRestart`, step config, metadata)?
+2. **Business policy:** Do data, schedule, downstream, approvals, and ownership allow a **late restart**?
 
-Chỉ khi cả hai đều PASS mới dispatch.
+Dispatch only when both pass.
 
-## 8. Decision matrix khi quá cửa sổ
+## 8. Decision Matrix When Past the Window
 
-| Tình huống | Hướng xử lý | Lưu ý |
+| Scenario | Approach | Notes |
 | --- | --- | --- |
-| Trước giờ đóng, còn deadline | Restart/retry theo budget | Phải giữ cùng JobInstance |
-| Qua cửa sổ nhưng còn recovery allowance | Late restart có audit | Ghi nhận SLA trễ |
-| Quá recovery deadline | Manual review/backfill | Không tự dời business date |
-| Kỳ cũ đã được publish | Không ghi đè | Correction version/compensating run |
-| Kỳ mới sắp bắt đầu | Serialize/queue hoặc song song nếu độc lập | Tính DB/worker capacity |
-| Input phiên bản gốc đã mất | Không resume trên input mới | Fail recovery, tổ chức reprocess |
-| Metadata STARTED nhưng worker không liên lạc | Reconcile status và ownership | Tránh duplicate execution |
-| Broker/DB đang outage | Backoff/hold, không restart storm | Đợi dependency an toàn |
-| Hard stop theo quy định | Stop/quarantine, xin approval | Không “mượn” thêm giờ |
-| Chỉ SLA publish đã trễ | Có thể vẫn hoàn thành muộn | Downstream nhận late correction có kiểm soát |
+| Before close, deadline remains | Restart/retry per budget | Must keep the same `JobInstance` |
+| Past window, within recovery allowance | Audited late restart | Record SLA lateness |
+| Past recovery deadline | Manual review/backfill | Never shift `businessDate` |
+| Old period already published | Do not overwrite | Correction version / compensating run |
+| Next period about to start | Serialize/queue or run in parallel if independent | Account for DB/worker capacity |
+| Original source version lost | Never resume against new input | Fail recovery; schedule new reprocess |
+| Metadata `STARTED` but worker unreachable | Reconcile status and ownership | Prevent duplicate executions |
+| Broker/DB currently in outage | Backoff/hold; avoid restart storms | Wait for healthy dependencies |
+| Regulatory hard stop | Stop/quarantine; request approval | Never "borrow" extra hours silently |
+| Only publish SLA breached | May still complete late | Downstream consumes controlled late correction |
 
-Các ngưỡng là quyết định nghiệp vụ/vận hành, **không tự suy ra từ Cron**.
+Thresholds are business/operational decisions, **never inferred automatically from Cron**.
 
-## 9. Immutable source snapshot khi restart muộn
+## 9. Immutable Source Snapshots During Late Restarts
 
-Một lỗi thường gặp:
+A common bug:
 
 ~~~text
 JobExecution #8100:
-  đọc file V1 và checkpoint record 800000
+  reads file V1 and checkpoints record 800000
 
-05:00 upstream ghi V2 đè cùng tên file
+05:00 upstream overwrites the same path with V2
 
-JobExecution #8155 restart:
-  đọc từ record 800001 của V2
+JobExecution #8155 restarts:
+  reads from record 800001 of V2
 
-Output = prefix V1 + suffix V2
+Output = prefix of V1 + suffix of V2
 ~~~
 
-Checkpoint số thứ tự vẫn có thể “hợp lệ” về mặt offset nhưng output **không thuộc cùng một tập nguồn**.
+Numeric offset checkpoints can still appear "valid" while the output **no longer comes from one consistent source dataset**.
 
-Cần:
+Requirements:
 
-- Pin source object generation/version hoặc immutable URI khi tạo JobInstance.
-- Lưu checksum/schema/transform version/cutoff có thể xác minh khi restart.
-- Với database reader, dùng business snapshot/cutoff/version policy nhất quán.
-- Giữ deterministic partition ranges, names và source identity qua attempts.
-- Nếu snapshot V1 mất, **không** lấy V2 rồi tự nhận là restart; chạy reprocess/backfill revision mới.
-- Với file writer, xác minh partial output, file offset và ItemStream semantics trước khi append.
+- Pin source object generation/version or an immutable URI when creating the `JobInstance`.
+- Persist verifiable checksums, schemas, transform versions, and cutoffs for restart checks.
+- For database readers, enforce consistent business snapshots, cutoffs, or version predicates.
+- Keep partition ranges, names, and source identities deterministic across attempts.
+- If snapshot V1 is gone, **never** swap in V2 and pretend it is a restart; run a new reprocess/backfill revision.
+- For file writers, verify partial outputs, file offsets, and `ItemStream` semantics before appending.
 
-**Checkpoint chỉ có giá trị khi input có thể được tái lập.**
+**A checkpoint is only valid when its input is reproducible.**
 
-## 10. Timezone, business calendar và DST
+## 10. Timezones, Business Calendars, and DST
 
-Không suy `businessDate` từ `LocalDate.now()` của worker sau restart. Với lịch tại Việt Nam:
+Never derive `businessDate` from a worker's `LocalDate.now()` after a restart. For a Vietnam schedule:
 
 ~~~text
 businessDate   = 2026-11-25
@@ -259,52 +259,52 @@ scheduledUtc   = 2026-11-25T18:00:00Z
 sourceCutoff   = 2026-11-25T17:00:00Z
 ~~~
 
-Lưu mốc thời gian kỹ thuật bằng `Instant/UTC` và vùng giờ chính sách bằng `ZoneId`. Business date là giá trị nghiệp vụ, không phải một timestamp tình cờ.
+Store technical instants as `Instant`/UTC and policy timezones as `ZoneId`. `businessDate` is a business domain value, not an incidental clock reading.
 
-Ở các vùng có DST, giờ local có thể mất hoặc lặp; một cron 01:30 có thể diễn giải khác nhau tùy scheduler và ngày. Cần kiểm thử ngày chuyển giờ, ngày nghỉ thị trường và lịch ngân hàng, tách **scheduled occurrence** khỏi `businessDate`.
+In DST-observing regions, local wall-clock hours can be skipped or repeated; a `01:30` cron can behave differently depending on scheduler and date. Test DST transition days, market holidays, and bank calendars, separating **scheduled occurrence** from `businessDate`.
 
-## 11. Scheduler misfire không giống JobExecution FAILED
+## 11. Scheduler Misfire Is Not `JobExecution FAILED`
 
 ~~~text
 A. Scheduler down 01:00–02:00:
-   Trigger 01:00 bị bỏ lỡ (misfire).
-   Có thể chưa có JobExecution nào.
+   01:00 trigger was missed (misfire).
+   No JobExecution may exist yet.
 
-B. Trigger đã phát và JobExecution #8100 FAILED:
-   Cần Job restart, không chỉ tạo misfire trigger.
+B. Trigger fired and JobExecution #8100 FAILED:
+   Requires Job restart, not just firing a misfire trigger.
 
-C. Scheduler gọi JobLauncher, response timeout:
-   JobExecution có thể đã STARTED.
-   Phải tra JobRepository trước khi gọi lại.
+C. Scheduler calls JobLauncher, response times out:
+   JobExecution may already be STARTED.
+   Must query JobRepository before calling again.
 ~~~
 
-**Misfire:** scheduler bỏ lỡ planned trigger. **Failed execution:** batch đã được launch và thất bại. **Uncertain dispatch:** không biết launcher đã nhận yêu cầu hay chưa.
+**Misfire:** scheduler missed a planned trigger. **Failed execution:** batch launched and failed. **Uncertain dispatch:** unclear whether the launcher received the request.
 
-Trước khi thử bù trigger, hỏi: *đã tồn tại JobInstance cho business period này chưa; nếu có thì trạng thái thật và ownership là gì?*
+Before compensating for a trigger, ask: *does a `JobInstance` already exist for this business period, and if so, what are its real status and ownership?*
 
-## 12. Kubernetes CronJob, Quartz và Spring @Scheduled
+## 12. Kubernetes CronJob, Quartz, and Spring `@Scheduled`
 
-| Công cụ | Phụ trách | Không tự làm |
+| Tool | Owns | Does Not Do Automatically |
 | --- | --- | --- |
-| **Spring @Scheduled** | Kích hoạt method trong process theo lịch | Durable distributed lock, Batch checkpoint |
-| **Quartz** | Triggers/misfire và durable job store khi cấu hình | Không thay JobRepository semantics |
-| **Kubernetes CronJob** | Tạo Kubernetes Jobs theo Cron | Không tự restart JobInstance cũ |
-| **Enterprise scheduler** | Dependency, calendar, approval, SLA | Không tự hiểu ExecutionContext |
-| **Spring Batch JobRepository** | Lưu execution metadata/checkpoint | Không có business recovery window mặc định |
+| **Spring `@Scheduled`** | Invoking an in-process method on schedule | Durable distributed locks, Batch checkpoints |
+| **Quartz** | Triggers/misfires and durable job store when configured | Does not replace `JobRepository` semantics |
+| **Kubernetes CronJob** | Spawning Kubernetes Jobs per Cron | Does not auto-restart an old `JobInstance` |
+| **Enterprise scheduler** | Dependencies, calendars, approvals, SLAs | Does not understand `ExecutionContext` |
+| **Spring Batch `JobRepository`** | Persisting execution metadata/checkpoints | No built-in business recovery window |
 
-Với Kubernetes CronJob:
+With Kubernetes CronJob:
 
-- `concurrencyPolicy` (`Allow`, `Forbid`, `Replace`) nói về các Kubernetes Jobs thuộc CronJob, không kiểm soát mọi Spring Batch executions được launch theo đường khác.
-- `startingDeadlineSeconds` giới hạn mức trễ để một **schedule bị bỏ lỡ** còn được khởi chạy, không phải giới hạn restart của JobExecution đã FAILED.
-- `timeZone` ở phiên bản hỗ trợ kiểm soát cách diễn giải Cron, không thay business date parameter.
-- `Replace` có thể chấm dứt job cũ để chạy kỳ mới, nguy hiểm nếu worker StepExecution đang xử lý/chưa checkpoint.
-- `backoffLimit` của Kubernetes Job và Spring Batch job/chunk retry là các tầng khác nhau.
+- `concurrencyPolicy` (`Allow`, `Forbid`, `Replace`) governs Kubernetes Jobs owned by that CronJob, not Spring Batch executions launched by other paths.
+- `startingDeadlineSeconds` bounds how late a **missed schedule** may start—not the restart deadline of a `FAILED` `JobExecution`.
+- `timeZone` (where supported) governs Cron interpretation, not `businessDate` parameters.
+- `Replace` can terminate an old Job to start a new period—dangerous if worker `StepExecution`s are mid-processing or uncheckpointed.
+- Kubernetes Job `backoffLimit` and Spring Batch job/chunk retries operate at completely different layers.
 
-**Không dựa duy nhất vào `Forbid` hoặc một scheduler leader lock để chứng minh không có hai instances cùng ghi business output**: có thể vẫn có manual launches và remote workers cũ đang chạy.
+**Never rely solely on `Forbid` or a scheduler leader lock to prove two instances are not writing business outputs**: manual launches and lingering remote workers can still exist.
 
-## 13. State machine điều phối late restart
+## 13. State Machine Coordinating Late Restarts
 
-Một ứng dụng có thể có **business-run ledger** riêng để điều phối, nhưng ledger không thay thế JobRepository:
+An application can maintain its own **business-run ledger** for coordination, though the ledger never replaces `JobRepository`:
 
 ~~~mermaid
 stateDiagram-v2
@@ -313,7 +313,7 @@ stateDiagram-v2
     RUNNING --> SUCCEEDED: Job COMPLETED + output gate PASS
     RUNNING --> FAILED: Step/Job failure
     FAILED --> RECOVERY_ELIGIBLE: Policy, snapshot, ownership PASS
-    FAILED --> MANUAL_REVIEW: Quá hạn hoặc trạng thái không chắc
+    FAILED --> MANUAL_REVIEW: Past deadline or uncertain state
     RECOVERY_ELIGIBLE --> RESTARTING: Durable claim + audit
     RESTARTING --> RUNNING: New JobExecution
     MANUAL_REVIEW --> RECOVERY_ELIGIBLE: Approved
@@ -322,25 +322,25 @@ stateDiagram-v2
     EXPIRED --> [*]
 ~~~
 
-Đây là state machine **do ứng dụng đề xuất**, không phải enum Spring Batch. Các trạng thái ledger cần reconcile được với JobRepository.
+This is an **application-proposed state machine**, not a Spring Batch enum. Ledger states must be reconcilable with `JobRepository`.
 
-Chỉ chuyển sang RECOVERY_ELIGIBLE khi:
+Transition to `RECOVERY_ELIGIBLE` only when:
 
-- Tìm được đúng JobInstance và identifying parameters của kỳ cũ.
-- Framework cho phép restart (status/restartability).
-- Không có JobExecution/worker cũ đang chạy hoặc ownership UNKNOWN.
-- Business date, source snapshot, cutoff, transform version không thay.
-- Recovery window còn hiệu lực hoặc đã được phê duyệt đúng quyền.
-- Output chưa được publish theo cách khiến replay ghi đè.
-- DB, broker, worker resources đủ để tránh retry storm.
-- Kỳ tiếp theo được kiểm soát overlap/dependency.
-- Lưu `requestedAt`, `reason`, `approvedBy` và original deadline.
+- The exact `JobInstance` and identifying parameters of the old period are located.
+- The framework allows restart (status/restartability).
+- No old `JobExecution`/worker is still running or in `UNKNOWN` ownership.
+- `businessDate`, source snapshot, cutoff, and transform version are unchanged.
+- The recovery window is open or an authorized approval exists.
+- Outputs have not already been published in a way that replay would overwrite.
+- DB, broker, and worker capacity can handle recovery without a retry storm.
+- Overlap/dependencies with the next period are controlled.
+- `requestedAt`, `reason`, `approvedBy`, and original deadline are recorded.
 
-**Không chỉ ghi ledger RESTARTING rồi tin rằng restart đã được launch.** Process có thể chết giữa cập nhật ledger và tạo JobExecution; retry dispatcher phải tra trạng thái thật.
+**Never write `RESTARTING` to the ledger and assume the restart launched.** The process can crash between updating the ledger and creating `JobExecution`; recovery dispatchers must verify real repository state.
 
-## 14. JobOperator.restart: tiếp tục execution bị lỗi
+## 14. `JobOperator.restart`: Resuming a Failed Execution
 
-Spring Batch có `JobOperator` để restart một execution ID đã tồn tại. Ví dụ Spring Batch 5.x:
+Spring Batch provides `JobOperator` to restart an existing execution ID. Spring Batch 5.x example:
 
 ~~~java
 import org.slf4j.Logger;
@@ -364,8 +364,8 @@ public final class ApprovedRestartService {
             long failedExecutionId, String approvalId)
             throws Exception {
 
-        // Giả định đã kiểm tra policy, snapshot,
-        // JobRepository, ownership và durable claim.
+        // Assumes policy, snapshot, JobRepository,
+        // ownership, and durable claim are already verified.
         long newExecutionId =
                 operator.restart(failedExecutionId);
 
@@ -378,15 +378,15 @@ public final class ApprovedRestartService {
 }
 ~~~
 
-**Giới hạn:** ví dụ chưa có policy gate thật, authorization, distributed locking hoặc trạng thái downstream. `JobOperator.restart` có thể từ chối execution đã COMPLETED, đang chạy, không restartable hay job không được đăng ký; cần phân loại exception theo API/version. ID trả về **không chứng minh job đã COMPLETED**; phải theo dõi JobRepository.
+**Limitations:** this snippet lacks real policy gates, authorization, distributed locking, and downstream checks. `JobOperator.restart` can reject executions that are `COMPLETED`, running, non-restartable, or unregistered; classify exceptions per your API version. The returned ID **does not prove the job `COMPLETED`**; monitor `JobRepository`.
 
-Nếu lời gọi timeout, **không gọi lại ngay**. Có thể execution mới đã được tạo, nhưng response mất; tra JobRepository theo JobInstance trước.
+If the call times out, **do not immediately call it again**. A new execution may have been created while the response dropped; query `JobRepository` by `JobInstance` first.
 
-**Không thay `JobOperator.restart` bằng `startNextInstance` chỉ để tránh exception**: startNextInstance tạo/chuyển sang JobInstance kế tiếp theo incrementer, có thể xử lý kỳ dữ liệu khác.
+**Never substitute `startNextInstance` for `JobOperator.restart` just to avoid exceptions**: `startNextInstance` creates/advances to a next `JobInstance` via an incrementer, potentially processing a different data period.
 
-## 15. JobLauncher với JobParameters gốc
+## 15. `JobLauncher` with Original `JobParameters`
 
-`JobLauncher.run(job, parameters)` nhận job và parameters; Spring Batch xác định JobInstance từ job name + identifying parameters.
+`JobLauncher.run(job, parameters)` takes the job and parameters; Spring Batch resolves the `JobInstance` from job name + identifying parameters.
 
 ~~~java
 import org.springframework.batch.core.Job;
@@ -411,36 +411,36 @@ public final class ExplicitLaunchService {
 }
 ~~~
 
-Đây là wrapper kỹ thuật, **không phải safe public restart endpoint**. Phải có policy, ownership, JobRepository checks, authorization và durable audit.
+This is a technical wrapper, **not a safe public restart endpoint**. You still need policy checks, ownership, `JobRepository` checks, authorization, and durable auditing.
 
-Nếu một lần chạy lại dùng thêm identifying `run.id=now`, nó có thể tạo JobInstance mới, xử lý lại từ đầu. Nếu original JobInstance đã COMPLETED, Spring Batch thường ngăn launch lại. Đừng tự sửa params để ép chạy khi chưa có reprocess contract.
+If a rerun attaches an identifying `run.id=now`, it can create a new `JobInstance` and reprocess from the start. If the original `JobInstance` is already `COMPLETED`, Spring Batch normally blocks re-launching it. Never alter params ad hoc to force execution without a reprocessing contract.
 
-## 16. Step restartability, completion và start limits
+## 16. Step Restartability, Completion, and Start Limits
 
-Các yếu tố cần phân biệt:
+Key factors to distinguish:
 
-- `JobBuilder.preventRestart()` có thể cấm restart JobInstance.
-- Step đã COMPLETED thường không được chạy lại trong restart mặc định; `allowStartIfComplete(true)` thay đổi điều đó.
-- `startLimit` giới hạn số lần Step bắt đầu theo framework, khác thời hạn business recovery.
-- Reader/Writer `ItemStream.open/update/close` phải lưu đúng checkpoint.
-- Tasklet có side effect phải được thiết kế idempotent nếu có khả năng re-execution.
-- JobRepository metadata và business writes ở hai DataSources không mặc nhiên atomic.
+- `JobBuilder.preventRestart()` forbids restarting a `JobInstance`.
+- Already-`COMPLETED` steps are normally skipped on restart by default; `allowStartIfComplete(true)` changes this.
+- `startLimit` caps how many times a step may start per framework rules—distinct from the business recovery deadline.
+- Reader/writer `ItemStream.open/update/close` must persist accurate checkpoints.
+- Side-effecting tasklets must be idempotent if re-execution is possible.
+- `JobRepository` metadata and business writes across two `DataSource`s are not atomic by default.
 
 ~~~text
 extract     COMPLETED
 transform   COMPLETED
 publish     FAILED
 
-Restart cùng instance:
-  extract, transform được xem xét theo Step completion policy
-  publish được tiếp tục theo Step/restart semantics
+Restart same instance:
+  extract, transform follow Step completion policy
+  publish resumes per Step/restart semantics
 ~~~
 
-Không bật `allowStartIfComplete(true)` “cho chắc” nếu Step hoàn thành đã chuyển tiền, gửi thông báo hoặc phát immutable output. Nếu staged outputs cũ đã mất, cần reprocess/revision policy có audit chứ không tùy tiện sửa flags.
+Never flip on `allowStartIfComplete(true)` "just in case" if a completed step already transferred funds, sent notifications, or emitted immutable outputs. If old staged outputs were lost, use an audited reprocess/revision policy rather than toggling flags arbitrarily.
 
-## 17. Java policy gate cho recovery window
+## 17. Java Policy Gate for Recovery Windows
 
-Policy quyết định bằng **mốc cố định của business run**, không tính lại từ ngày hiện tại:
+Policy decisions must use **fixed timestamps of the business run**, never recalculating from today's date:
 
 ~~~java
 import java.time.Instant;
@@ -487,28 +487,28 @@ public final class LateRestartPolicy {
 }
 ~~~
 
-**Đây chỉ là pure domain decision**, không thực hiện JobRepository query/lock, không xét BatchStatus hay hard regulatory stop. `ALLOW` chưa cấp quyền dispatch cho đến khi có **durable ownership claim** và điều kiện framework được kiểm tra.
+**This is purely a domain decision**; it does not query/lock `JobRepository`, inspect `BatchStatus`, or enforce hard regulatory stops. `ALLOW` does not authorize dispatch until **a durable ownership claim** and framework preconditions pass.
 
-Đặc biệt `recoveryAllowedUntil` phải được tính từ lịch kỳ đó và lưu lại bằng `Instant`. Nếu mỗi lần retry lại tính từ `LocalDate.now()`, cửa sổ phục hồi sẽ tự trôi mãi.
+In particular, `recoveryAllowedUntil` must be calculated from that period's schedule and persisted as an `Instant`. If every retry recalculates it from `LocalDate.now()`, the recovery window drifts endlessly.
 
-## 18. Durable ownership: hai controllers không được cùng restart
+## 18. Durable Ownership: Two Controllers Must Not Restart Together
 
 ~~~text
-05:30 scheduler-recovery thấy JobExecution FAILED
-05:30 operator-dashboard cũng thấy FAILED
-05:30 cả hai gửi restart(oldExecutionId)
+05:30 scheduler-recovery sees JobExecution FAILED
+05:30 operator-dashboard also sees FAILED
+05:30 both submit restart(oldExecutionId)
 ~~~
 
-Framework có bảo vệ trạng thái JobInstance, nhưng còn có network timeouts, metadata stale và external side effects. Nên thêm run-level coordination với key `(jobName,businessDate,sourceVersion)`:
+While the framework protects `JobInstance` state, network timeouts, stale metadata, and external side effects remain. Add run-level coordination keyed by `(jobName,businessDate,sourceVersion)`:
 
 - Unique/conditional state transition `FAILED → RESTARTING`.
-- Lease/claim owner và fencing generation khi có nhiều controllers.
-- Lưu old execution ID, approval, reason và deadline gốc.
-- Sau dispatch, lưu new execution ID và theo dõi.
-- Khi dispatch timeout, tra JobRepository trước khi thử lại.
-- Không coi lease hết hạn là chứng minh remote worker cũ đã dừng.
+- Owner lease/claim and fencing generation when multiple controllers exist.
+- Persist old execution ID, approval, reason, and original deadline.
+- After dispatch, save the new execution ID and monitor it.
+- On dispatch timeout, query `JobRepository` before retrying.
+- Never treat an expired lease as proof that an old remote worker stopped.
 
-SQL ví dụ **schema ứng dụng, không phải bảng Spring Batch**:
+Example SQL (**application schema, not a Spring Batch table**):
 
 ~~~sql
 UPDATE business_run
@@ -523,51 +523,51 @@ WHERE job_name = :jobName
 RETURNING recovery_generation;
 ~~~
 
-Chỉ khi row update thành công mới được claim theo policy. Nhưng vẫn có **dual-system gap** giữa business_run ledger và JobRepository; controller phải reconcile khi crash.
+Only a successful row update grants the policy claim. Still, a **dual-system gap** exists between the `business_run` ledger and `JobRepository`; controllers must reconcile after crashes.
 
-Không giữ DB row lock suốt một job chạy nhiều giờ. Dùng durable state/lease với fencing phù hợp, transaction ngắn và kiểm tra ownership của work thật.
+Never hold a DB row lock across a multi-hour job. Use durable state/leases with fencing, short transactions, and verification of actual worker ownership.
 
-## 19. Cửa sổ đóng nhưng remote worker vẫn STARTED
+## 19. Window Closed Yet Remote Worker Remains `STARTED`
 
-Ví dụ:
+Example:
 
 ~~~text
-03:58 manager dispatch partition P7
-04:01 manager mất broker connection
-04:02 manager timeout, không nhận reply
-04:05 worker vẫn đang COMMIT DB chunk P7
-04:06 operator định restart job
+03:58 manager dispatches partition P7
+04:01 manager loses broker connection
+04:02 manager times out waiting for reply
+04:05 worker is still COMMITTING DB chunk P7
+04:06 operator considers restarting the job
 ~~~
 
-Manager timeout **không chứng minh worker đã ngừng**. Không giao cùng partition sang worker khác khi có thể xảy ra duplicate execution.
+A manager timeout **does not prove the worker stopped**. Never assign the same partition to another worker while duplicate execution is possible.
 
-Trước khi restart:
+Before restarting:
 
-1. Xem JobRepository status và StepExecutions.
-2. Xác định worker instance, heartbeat/progress và khả năng còn chạy.
-3. Xem broker request/ACK/reply, DB transaction/commit state.
-4. Đối soát checkpoint, idempotency ledger và business outputs.
-5. Chỉ khi worker cũ đã dừng hoặc có fencing đúng mới cho retry/redispatch.
-6. Nếu metadata STARTED stale/UNKNOWN, dùng runbook repair, không sửa BATCH tables tùy tiện.
+1. Check `JobRepository` status and `StepExecution`s.
+2. Identify the worker instance, heartbeat/progress, and whether it may still be alive.
+3. Inspect broker request/ACK/reply state and DB transaction/commit state.
+4. Reconcile checkpoints, idempotency ledgers, and business outputs.
+5. Allow retry/redispatch only once the old worker has stopped or proper fencing is active.
+6. If metadata is stale `STARTED`/`UNKNOWN`, follow a repair runbook—never edit `BATCH_*` tables arbitrarily.
 
-Một JobExecution STARTED trong repository không đảm bảo process sống; **timeout cũng không đảm bảo nó chết**.
+A `STARTED` `JobExecution` in the repository does not guarantee the process is alive; **a timeout does not guarantee it is dead either**.
 
-## 20. Multi-threaded step khi late restart
+## 20. Multi-Threaded Steps During Late Restarts
 
-Với multi-threaded chunk processing:
+With multi-threaded chunk processing:
 
-- Nhiều chunks chạy trong một StepExecution, commit order có thể đảo.
-- Reader/ItemStream có thể không thread-safe; `@StepScope` theo StepExecution, không per chunk thread.
-- Khi deadline tới, một số chunks vẫn inflight.
-- Processor/writer có thể bị gọi lại sau retry/rollback.
-- Step counters qua nhiều executions không bằng unique business records.
-- Một JDBC connection pool bị nghẽn có thể làm retry storm tệ hơn nếu tăng threads.
+- Multiple chunks run inside one `StepExecution`, and commit order can vary.
+- Readers/`ItemStream`s may not be thread-safe; `@StepScope` is per `StepExecution`, not per chunk thread.
+- At the deadline, some chunks may still be in flight.
+- Processors/writers can be re-invoked after retries or rollbacks.
+- Step counters across multiple executions do not equal unique business records.
+- A saturated JDBC pool can turn extra threads into a worse retry storm.
 
-Late restart an toàn cần bảo vệ **business operation identity** và chứng minh input/checkpoint ổn định. Nếu DB hot-row contention là root cause, tăng concurrency sau cửa sổ có thể làm job **chậm hơn**.
+Safe late restarts require protecting **business operation identity** and proving input/checkpoint stability. If DB hot-row contention caused the slowdown, adding concurrency after the window can make the job **even slower**.
 
-## 21. Local và remote partitioning khi restart
+## 21. Local and Remote Partitioning on Restart
 
-Một Partitioner nên tạo **deterministic partition names và ranges**:
+A `Partitioner` should produce **deterministic partition names and ranges**:
 
 ~~~text
 partition-0000 → [0, 250000)
@@ -576,14 +576,14 @@ partition-0002 → [500000, 750000)
 partition-0003 → [750000, 1000000)
 ~~~
 
-Qua restart cùng JobInstance:
+Across restarts of the same `JobInstance`:
 
-- Không đổi source generation/cutoff.
-- Không đổi phân vùng input theo cách phá checkpoint.
-- Completed partitions được xử lý theo framework completion semantics.
-- Failed partitions có recovery state rõ, không đồng thời chạy ở hai workers.
-- Worker `ExecutionContext` giữ các cận và source identity.
-- Output per partition có idempotency và manifest.
+- Never change source generation or cutoff.
+- Never repartition inputs in a way that invalidates checkpoints.
+- Completed partitions follow framework completion semantics.
+- Failed partitions retain clear recovery state without running on two workers simultaneously.
+- Worker `ExecutionContext` retains range bounds and source identity.
+- Per-partition outputs maintain idempotency and manifests.
 
 ~~~mermaid
 flowchart TB
@@ -598,25 +598,25 @@ flowchart TB
     G -->|PASS| P["Publish D as late"]
 ~~~
 
-Thực tế StepExecutions nào được chạy lại phụ thuộc Spring Batch/PartitionHandler/StepExecutionSplitter và topology; cần test đúng version.
+Which exact `StepExecution`s re-run depends on Spring Batch, `PartitionHandler`, `StepExecutionSplitter`, and topology; test against your exact version.
 
-**Remote partitioning:** reply thất lạc sau commit là tình huống cần idempotency + ownership, không chỉ JobOperator. Worker có thể đổi JVM sau restart, nhưng partition logical identity phải giữ nguyên.
+**Remote partitioning:** replies lost after commit require idempotency + ownership, not just `JobOperator`. Workers may move to different JVMs on restart, yet logical partition identities must stay constant.
 
-## 22. Remote chunking: cùng event có thể được gửi lại
+## 22. Remote Chunking: The Same Event Can Be Redelivered
 
 ~~~text
-Manager gửi chunk C42
-Worker ghi business DB và COMMIT
+Manager sends chunk C42
+Worker writes business DB and COMMITS
 Reply C42 LOST
-Manager timeout
-Late restart có thể khiến cùng event tới worker khác
+Manager times out
+Late restart may send the same event to another worker
 ~~~
 
-Nếu writer chạy `balance = balance + delta` hai lần, dữ liệu bị nhân đôi. Dùng stable business event ID, unique ledger/inbox và transaction phù hợp; đừng lấy chunk correlation ID làm domain idempotency key nếu một business event có thể chuyển sang chunk khác.
+If a writer executes `balance = balance + delta` twice, balances double. Use stable business event IDs, unique ledgers/inboxes, and proper transactions; never use a chunk correlation ID as the domain idempotency key if a business event can move into a different chunk.
 
-Cần tách **request order, worker processing order và DB commit order**; broker FIFO không tự bảo đảm business update theo sequence khi nhiều workers.
+Separate **request order, worker processing order, and DB commit order**; FIFO brokers do not guarantee sequential business updates across concurrent workers.
 
-## 23. DB commit ngay lúc cửa sổ đóng
+## 23. DB Commit Right as the Window Closes
 
 ~~~text
 03:59:59 writer UPDATE
@@ -625,21 +625,21 @@ Cần tách **request order, worker processing order và DB commit order**; brok
 04:00:03 JobRepository checkpoint
 ~~~
 
-Nếu chính sách chỉ giới hạn **new starts**, hành vi này có thể hợp lệ. Nếu có hard execution deadline, cần graceful stop với deadline đủ để xử lý chunks, không chỉ kill JVM đúng 04:00.
+If the policy only restricts **new starts**, this is valid. If a hard execution deadline applies, enforce graceful stop early enough to drain chunks rather than killing the JVM at 04:00 sharp.
 
-Nếu business DB và JobRepository dùng hai resource managers, metadata checkpoint **không mặc nhiên commit atomically** với side effect. Khi worker chết giữa hai commits, restart có thể replay đã ghi. Cần idempotency và reconciliation.
+When the business DB and `JobRepository` use separate resource managers, metadata checkpoints **do not automatically commit atomically** with side effects. If a worker crashes between those two commits, restart can replay already-written items. Idempotency and reconciliation are mandatory.
 
-**Không tuyên bố chunk rollback chỉ vì worker chết trước log hoàn tất.** Business commit có thể đã thành công.
+**Never claim a chunk rolled back just because a worker died before logging completion.** The business commit may already have succeeded.
 
-## 24. File output: resume hay tạo output attempt mới?
+## 24. File Outputs: Resume or Create a New Output Attempt?
 
-File writes trên filesystem/object storage không mặc nhiên rollback cùng Spring Batch chunk transaction. Khi late restart:
+Writes to filesystems or object storage do not roll back automatically with Spring Batch chunk transactions. On a late restart:
 
-- Staging file có thể chứa bytes sau checkpoint.
-- Worker có thể chết trước flush/close hoặc trước upload hoàn tất.
-- `FlatFileItemWriter`/`ItemStream` có state/restart semantics nhưng phải test trên filesystem thực.
-- Hai attempts của một partition có thể để lại hai files; không được merge cả hai.
-- Final file đã được downstream tiêu thụ không được sửa âm thầm.
+- Staging files may contain bytes written past the last checkpoint.
+- Workers may die before flush/close or upload completion.
+- `FlatFileItemWriter`/`ItemStream` provides restart semantics that must be tested on your real filesystem.
+- Two attempts of one partition may leave two files; never merge both blindly.
+- Final files already consumed downstream must never be silently mutated.
 
 ~~~text
 staging/
@@ -649,122 +649,122 @@ staging/
       attempt-02/data.csv  # VALIDATED
 ~~~
 
-**Finalizer chỉ chọn một validated attempt** cho mỗi logical partition sau khi xác nhận hash, logical record count, business key diff và source snapshot. Nếu output đã publish, late correction nên tạo version/manifest mới, không overwrite path cũ.
+**The finalizer selects exactly one validated attempt** per logical partition after verifying hashes, logical record counts, business-key diffs, and source snapshot. If output was already published, late corrections must produce a new version/manifest instead of overwriting the old path.
 
-Không công bố partial file chỉ để giảm mức trễ. Output trễ nhưng đúng, có `late=true` và downstream chấp nhận correction, tốt hơn output sai phát sớm.
+Never publish a partial file just to appear less late. Late but accurate output—flagged `late=true` with downstream correction acceptance—is better than corrupt early output.
 
-## 25. Outbox và side effect ngoài database
+## 25. Outbox and Non-Database Side Effects
 
-Một Step vừa UPDATE DB vừa gửi Kafka/RabbitMQ có dual-write gap:
+A step that both updates a DB and sends to Kafka/RabbitMQ has a dual-write gap:
 
 ~~~text
-Business DB COMMIT thành công
-Worker chết trước broker publish
-Scheduler yêu cầu late restart
-Không biết event đã phát hay chưa
+Business DB COMMIT succeeds
+Worker dies before broker publish
+Scheduler triggers late restart
+Unclear whether event was published
 ~~~
 
-**Transactional Outbox** lưu business change + event intent cùng DB transaction, publisher phát sau commit. Tuy nhiên publisher có thể gửi lại khi broker đã nhận nhưng ACK hoặc trạng thái SENT bị mất.
+A **Transactional Outbox** stores the business change and event intent in one DB transaction, and a publisher emits post-commit. However, the publisher may still resend if the broker accepted the message while the ACK or `SENT` update was lost.
 
-Cần:
+Requirements:
 
-- Stable business event ID xuyên restart, không sinh từ `now()`.
-- Consumer inbox/idempotency để không áp dụng external effect hai lần.
-- Event gắn đúng `businessDate`/`sourceVersion`.
-- Phân biệt `JobExecution COMPLETED` với “tất cả event đã publish” nếu publisher async.
-- Đối soát API/payment/email side effects vì DB rollback không undo chúng.
-- Dùng đúng barrier/deadline nếu downstream cần mọi event đã publish trước khi coi kỳ xử lý hoàn tất.
+- Stable business event IDs preserved across restarts, never derived from `now()`.
+- Consumer inbox/idempotency so external effects are never applied twice.
+- Events tagged with exact `businessDate`/`sourceVersion`.
+- Distinguish `JobExecution COMPLETED` from "all events published" when the publisher is asynchronous.
+- Reconcile API/payment/email side effects since DB rollbacks cannot undo them.
+- Enforce proper barriers/deadlines if downstream requires all events published before considering a period complete.
 
-**Không bật `allowStartIfComplete(true)` chỉ để gửi lại một broker reply bị mất.** Đối soát và sửa đúng tầng gây lỗi.
+**Never enable `allowStartIfComplete(true)` just to resend a lost broker reply.** Reconcile and repair at the exact layer that failed.
 
-## 26. Khi kỳ kế tiếp đã bắt đầu
+## 26. When the Next Period Has Already Started
 
-Nếu kỳ D trễ trong khi kỳ D+1 đến lịch:
+If period D is late when period D+1 becomes scheduled:
 
-| Chiến lược | Dùng khi | Rủi ro |
+| Strategy | Use When | Risk |
 | --- | --- | --- |
-| Serialize D rồi D+1 | D+1 cần closing balance của D | Backlog/SLA D+1 |
-| Parallel D và D+1 | Dữ liệu/outputs tách biệt, DB còn capacity | Lock contention, sequencing |
-| Backfill queue | Nhiều business periods trễ | Fairness/priority/retention |
-| Correction/revision | Kỳ D đã published hoặc source đổi | Downstream phải hỗ trợ version |
-| Expire/skip theo policy | Có hợp đồng cho phép không xử lý | Cần audit/compensation |
+| Serialize D then D+1 | D+1 depends on D's closing balance | Backlog / D+1 SLA miss |
+| Parallel D and D+1 | Data/outputs isolated, DB has capacity | Lock contention, ordering issues |
+| Backfill queue | Multiple overdue business periods | Fairness, priority, retention |
+| Correction/revision | Period D already published or source changed | Downstream must support versioning |
+| Policy expire/skip | Contract explicitly permits skipping | Requires audit/compensation |
 
-Báo cáo analytics độc lập theo ngày có thể chạy song song; job tính cumulative balances có thể **bắt buộc chạy tuần tự**.
+Independent daily analytics reports can run concurrently; jobs computing cumulative balances may **strictly require sequential execution**.
 
-### Resource budget toàn cluster
+### Cluster-Wide Resource Budget
 
-Các kỳ cùng tiêu DB connections/locks, JobRepository writes, worker threads, broker throughput và filesystem I/O. Tăng worker cho late run khi DB hot-row contention có thể khiến cả kỳ mới chậm hơn.
+Concurrent periods compete for DB connections/locks, `JobRepository` writes, worker threads, broker throughput, and filesystem I/O. Adding workers to a late run during DB hot-row contention can slow down the new period too.
 
-## 27. Ước lượng thời gian phục hồi
+## 27. Estimating Recovery Time
 
-Giả sử còn 3 triệu logical records và cluster dành được 2.000 **unique committed items/s** khi xử lý cùng kỳ mới:
+Suppose 3 million logical records remain and the cluster can sustain 2,000 **unique committed items/s** while running alongside the new period:
 
 \[
 T_\mathrm{remaining}
 \approx \frac{3{,}000{,}000}{2{,}000}
 =1{,}500\ \mathrm{s}
-=25\ \mathrm{phút}
+=25\ \mathrm{minutes}
 \]
 
-Chưa tính startup, retries, tail partitions, checkpoint và publication.
+This excludes startup, retries, tail partitions, checkpoints, and publication.
 
-| Worker plan | Useful throughput | Thời gian 3M/R | Đánh giá |
+| Worker Plan | Useful Throughput | Time 3M/R | Assessment |
 | --- | ---: | ---: | --- |
-| 2 workers | 1.200/s | 41,7 phút | Ít contention nhưng chậm |
-| 4 workers | 2.000/s | 25 phút | Có thể hợp lý |
-| 8 workers, DB lock-bound | 2.200/s | 22,7 phút | Lợi ích biên nhỏ |
-| 12 workers, retry storm | 1.500/s | 33,3 phút | Nhiều worker lại chậm |
+| 2 workers | 1,200/s | 41.7 min | Low contention, slow |
+| 4 workers | 2,000/s | 25 min | Potentially balanced |
+| 8 workers, DB lock-bound | 2,200/s | 22.7 min | Small marginal gain |
+| 12 workers, retry storm | 1,500/s | 33.3 min | More workers run slower |
 
-Số liệu **giả định**, không phải benchmark Spring Batch. Nếu `now + estimatedRemaining + validationAndPublish` vượt recovery deadline, cần approval/escalation thay vì bí mật dời deadline.
+Numbers are **illustrative**, not Spring Batch benchmarks. If `now + estimatedRemaining + validationAndPublish` exceeds the recovery deadline, require approval/escalation instead of secretly moving the deadline.
 
-**Useful throughput** là business effects hợp lệ đã commit, không gồm rollback/redelivery attempts.
+**Useful throughput** counts valid committed business effects, excluding rolled-back or redelivered attempts.
 
-## 28. Retry budget nhiều tầng và restart storm
+## 28. Multi-Layer Retry Budgets and Restart Storms
 
-Một lần lỗi có thể được retry bởi:
+A single fault can be retried by:
 
 - Spring Batch item/chunk retry.
 - Step/job restart.
 - Scheduler misfire/launch retry.
 - Kubernetes Job pod retries.
 - Broker message redelivery.
-- Publisher Outbox retry.
-- Manual operator restart.
+- Outbox publisher retries.
+- Manual operator restarts.
 
-Nếu mỗi tầng retry ngay vô hạn, DB/broker vừa hồi phục có thể chịu tải gấp nhiều lần bình thường.
+If every layer retries immediately and indefinitely, a newly recovered DB or broker can be hit with many times normal load.
 
-### Chính sách khuyến nghị
+### Recommended Policy
 
-1. Phân loại transient (deadlock, network) và permanent (schema mismatch, invalid input).
-2. Chunk retry hữu hạn, rollback rồi backoff + jitter.
-3. Job restart theo **business period retry budget**, không lặp vô hạn.
-4. Nếu scheduler timeout, tra JobRepository trước dispatch lại.
-5. Message redelivery phải idempotent.
-6. Khi DB/broker outage, chặn intake nếu cần thay vì restart pod hàng loạt.
-7. Retry exhaustion tạo alert và audit; không skip records bắt buộc chỉ để job COMPLETED.
-8. Một approval không xóa failure/retry history.
-9. Giới hạn manager outstanding work và worker executor queue.
+1. Separate transient errors (deadlocks, network) from permanent errors (schema mismatch, invalid input).
+2. Bound chunk retries, roll back cleanly, and apply backoff + jitter.
+3. Cap job restarts under a **business period retry budget**, never infinite loops.
+4. On scheduler timeout, query `JobRepository` before re-dispatching.
+5. Make message redelivery idempotent.
+6. During DB/broker outages, pause intake instead of mass-restarting pods.
+7. Alert and audit on retry exhaustion; never skip mandatory records just to reach `COMPLETED`.
+8. An approval does not erase prior failure/retry history.
+9. Bound manager outstanding work and worker executor queues.
 
-Late restart được chấp thuận **không có nghĩa mọi deadline/retry limit tự được nới**.
+Approving a late restart **does not automatically relax all deadlines or retry limits**.
 
-## 29. Hard deadline và graceful stop
+## 29. Hard Deadlines and Graceful Stop
 
-Nếu nghiệp vụ cấm business write sau 04:00, scheduler phải có cơ chế gửi **stop request**. `JobOperator.stop(executionId)` yêu cầu Spring Batch dừng theo lifecycle; nó không mặc nhiên interrupt ngay DB transaction đang chạy.
+If business rules prohibit writes past 04:00, the scheduler must issue a **stop request**. `JobOperator.stop(executionId)` asks Spring Batch to stop along its lifecycle; it does not immediately interrupt an active DB transaction.
 
-Cần:
+Requirements:
 
-- Gửi stop đủ sớm theo transaction/chunk latency.
-- Theo dõi STOPPING → STOPPED và mọi worker StepExecutions.
-- Nếu remote partitioning, bảo đảm stop/ownership policy ở worker JVM.
-- Chọn Kubernetes termination grace theo p99 chunk/rollback.
-- Xác minh business commits quanh cutoff trước restart.
-- Không kill JVM đúng 04:00 rồi tuyên bố mọi chunk đã rollback.
+- Send stop early enough based on transaction/chunk latency.
+- Track `STOPPING → STOPPED` and all worker `StepExecution`s.
+- With remote partitioning, enforce stop/ownership policies in worker JVMs.
+- Set Kubernetes termination grace periods above p99 chunk/rollback duration.
+- Verify business commits around the cutoff before restarting.
+- Never kill the JVM at 04:00 sharp and assume every chunk rolled back.
 
-**Start window, execution hard stop và recovery window có thể khác nhau**. Một job bị STOPPED lúc 04:00 vẫn có thể được restart lúc 05:30 nếu chính sách cho phép; hoặc phải chuyển sang correction process nếu business ledger đã đóng.
+**Start window, execution hard stop, and recovery window can differ.** A job `STOPPED` at 04:00 may still restart at 05:30 if policy permits, or move to a correction workflow if the business ledger already closed.
 
-Clock skew giữa nodes có thể tạo lệch deadline/lease. Dùng `Instant` lưu cố định, đồng bộ thời gian phù hợp và khi cần dùng authoritative DB time cho admission.
+Clock skew across nodes can shift deadlines/leases. Persist fixed `Instant`s, synchronize clocks properly, and use authoritative DB time for admission when needed.
 
-## 30. Downstream dependency khi output đến muộn
+## 30. Downstream Dependencies When Output Arrives Late
 
 ~~~mermaid
 flowchart LR
@@ -774,15 +774,15 @@ flowchart LR
     B --> F["Risk model D+1"]
 ~~~
 
-Khi settlement D trễ:
+When settlement D arrives late:
 
-- Downstream có thể còn chờ marker.
-- Có thể đã timeout và báo data unavailable.
-- Có thể đã chạy bằng stale/default data.
-- Có thể đã publish một bản tạm cần correction.
-- D+1 có thể đã dùng closing state D cũ.
+- Downstream may still be waiting for the readiness marker.
+- It may have timed out and reported data unavailable.
+- It may have run using stale/default data.
+- It may have published a preliminary version requiring correction.
+- Day D+1 may already have consumed an incomplete D closing state.
 
-Một immutable output manifest nên chứa:
+An immutable output manifest should contain:
 
 ~~~text
 businessDate          = D
@@ -795,19 +795,19 @@ publicationRevision   = 1
 reconciliation        = PASS
 ~~~
 
-Downstream phải chấp nhận đúng version/correction semantics. Không đánh dấu “đúng hạn” chỉ vì late restart đã COMPLETED. Partner có hard cutoff có thể cần manual compensation thay vì tự gửi late file.
+Downstream consumers must handle versioning/correction semantics properly. Never mark delivery "on time" simply because the late restart reached `COMPLETED`. Partners with hard cutoffs may require manual compensation rather than automatically sending a late file.
 
-## 31. SLA, SLO và recovery metrics
+## 31. SLA, SLO, and Recovery Metrics
 
-Ba góc nhìn:
+Three perspectives:
 
-| Góc | Câu hỏi |
+| Perspective | Question |
 | --- | --- |
-| Correctness | Kết quả đúng, đủ, không duplicate sau restart? |
-| Lateness | Publish trễ bao lâu so với SLA gốc? |
-| Recovery | Từ failure/detection tới restored/COMPLETED bao lâu? |
+| Correctness | Are results accurate, complete, and duplicate-free after restart? |
+| Lateness | How late was publication compared to the original SLA? |
+| Recovery | How long from failure/detection to restored/`COMPLETED`? |
 
-Ví dụ:
+Example:
 
 ~~~text
 SLA original    : 04:30
@@ -816,51 +816,51 @@ Detected        : 03:55
 Restart         : 05:30
 Published       : 06:12
 
-Lateness        : 102 phút
-Detection lag   : 4 phút
-Failure→Restart : 99 phút
-Post-restart    : 42 phút
+Lateness        : 102 minutes
+Detection lag   : 4 minutes
+Failure→Restart : 99 minutes
+Post-restart    : 42 minutes
 ~~~
 
-Các số minh họa. Cần định nghĩa MTTR end state: job completed khác downstream published. Một JobExecution COMPLETED nhưng reconciliation FAIL thì incident **chưa được đóng**.
+Numbers are illustrative. Define the MTTR end state carefully: job `COMPLETED` differs from downstream published. If a `JobExecution` is `COMPLETED` while reconciliation is `FAIL`, the incident **is not closed**.
 
-Đặt alert khi gần recovery deadline, khi D+1 bị blocked bởi D và khi đã publish muộn cần partner reconciliation.
+Set alerts when approaching the recovery deadline, when D+1 is blocked by D, and when a late publication requires partner reconciliation.
 
-## 32. Scheduler dispatch at-least-once và đồng bộ JobRepository
+## 32. At-Least-Once Scheduler Dispatch and `JobRepository` Sync
 
-Một trigger có thể bị gửi lại do network timeout:
+A trigger may be resent due to a network timeout:
 
 ~~~text
-Scheduler gọi JobLauncher cho businessDate D
-JobRepository tạo JobExecution #8100
-Response đến scheduler bị mất
-Scheduler retry launch kỳ D
+Scheduler calls JobLauncher for businessDate D
+JobRepository creates JobExecution #8100
+Response back to scheduler is lost
+Scheduler retries launching period D
 ~~~
 
-Nếu identifying parameters đúng, Spring Batch có kiểm tra instance đang chạy/đã hoàn thành. Tuy nhiên phải **xử lý exception bằng cách re-query state**, không gắn random `run.id` để ép tạo JobInstance mới.
+With accurate identifying parameters, Spring Batch detects running or completed instances. Always **handle the exception by re-querying state** rather than attaching a random `run.id` to force a new `JobInstance`.
 
-Với nhiều scheduler nodes:
+Across multiple scheduler nodes:
 
-- Dùng durable admission claim/distributed scheduler election.
-- Đảm bảo chỉ một controller sở hữu restart decision cho business run.
-- Khi `JobExecutionAlreadyRunningException` hoặc lỗi tương tự, đọc JobRepository và worker status.
-- Không đổi identifying parameters để tránh duplicate guard.
-- Không sửa trực tiếp BATCH metadata khi chưa đối soát.
-- Chú ý JobRepository DB pool/metadata load từ các worker partitions.
+- Use durable admission claims or distributed scheduler election.
+- Ensure only one controller owns the restart decision for a business run.
+- Upon `JobExecutionAlreadyRunningException` or similar errors, inspect `JobRepository` and worker status.
+- Never alter identifying parameters to bypass duplicate guards.
+- Never edit `BATCH_*` metadata directly without reconciliation.
+- Monitor `JobRepository` DB pool and metadata load from worker partitions.
 
-**At-least-once dispatch + stable run identity + durable reconciliation** thường đáng tin hơn giả định scheduler gửi chính xác một lần trên mạng không lỗi.
+**At-least-once dispatch + stable run identity + durable reconciliation** is far more reliable than assuming a scheduler delivers exactly once over an infallible network.
 
-## 33. Backfill khi không thể restart kỳ cũ
+## 33. Backfill When the Old Period Cannot Be Restarted
 
-Chọn backfill/reprocess revision khi:
+Choose a backfill/reprocess revision when:
 
-1. Source snapshot gốc không còn.
-2. Transform/schema đã đổi không tương thích checkpoint.
-3. JobInstance đã COMPLETED nhưng output đã publish sai.
-4. Business period đóng sổ, chỉ được gửi adjustment.
-5. Recovery window đã hết và phải có manual approval.
-6. Checkpoint không còn chứng minh trạng thái xử lý.
-7. Downstream cần correction version thay vì ghi đè.
+1. The original source snapshot is gone.
+2. Transform/schema changes are incompatible with saved checkpoints.
+3. The `JobInstance` `COMPLETED` yet published bad output.
+4. The business period closed its books and only accepts adjustments.
+5. The recovery window expired and requires manual approval.
+6. Checkpoints can no longer prove processing state.
+7. Downstream requires a correction revision rather than overwriting.
 
 ~~~text
 businessDate        = 2026-11-25
@@ -871,30 +871,30 @@ transformVersion    = v6
 publicationMode     = correction
 ~~~
 
-Đây là **JobInstance mới có chủ đích**, không phải restart cùng instance. Ghi lineage từ revision mới về run gốc và làm rõ consumer idempotency. Với cumulative balance, backfill D có thể yêu cầu tái tính các kỳ sau theo thứ tự, không chỉ chạy song song tất cả ngày.
+This is an **intentional new `JobInstance`**, not a restart of the same instance. Record lineage from the new revision back to the original run and clarify consumer idempotency. For cumulative balances, backfilling D may require recomputing subsequent periods sequentially rather than running all days in parallel.
 
-## 34. Bằng chứng trước khi chấp thuận late restart
+## 34. Evidence Required Before Approving a Late Restart
 
-| Nhóm | Cần xem |
+| Category | What to Inspect |
 | --- | --- |
-| Run identity | JobName, JobInstanceId, businessDate, sourceVersion |
-| Execution | Old JobExecutionId, BatchStatus, failed Step |
-| Timing | ScheduledAt, windowClose, originalSlaAt, recoveryAllowedUntil |
+| Run identity | `JobName`, `JobInstanceId`, `businessDate`, `sourceVersion` |
+| Execution | Old `JobExecutionId`, `BatchStatus`, failed `Step` |
+| Timing | `ScheduledAt`, `windowClose`, `originalSlaAt`, `recoveryAllowedUntil` |
 | Ownership | Active worker executions, broker state, job manager |
-| Checkpoint | Reader offsets, partition ranges, ItemStream state |
+| Checkpoint | Reader offsets, partition ranges, `ItemStream` state |
 | Business effects | DB ledger, external API requests, outbox events |
 | Output | File manifest, staging attempts, publication marker |
 | Capacity | Active periods, worker/DB budgets, remaining throughput |
 | Authorization | Requester, reason, approver, approval expiry |
 | Recovery action | Restart same instance, revision, quarantine, cancel |
 
-Có thể tự động cho FAILED job restart khi lỗi transient, còn recovery window, source hợp lệ, owner rõ, chưa publish và retry budget chưa cạn. Với status UNKNOWN, source drift, hard stop, external payment hoặc output đã publish, cần manual review theo risk policy.
+Auto-restarting a `FAILED` job can be permitted when the error is transient, the recovery window is open, the source is valid, ownership is clear, nothing was published, and the retry budget remains. For `UNKNOWN` status, source drift, hard stops, external payments, or published outputs, require manual review per risk policy.
 
-**Approval phải dựa trên kết quả có thể review**, không chỉ một nút “force restart” và warning chung.
+**Approvals must rest on reviewable evidence**, not a blind "force restart" button and generic warning.
 
-## 35. Structured log và audit của late restart
+## 35. Structured Logs and Auditing for Late Restarts
 
-Ví dụ request log:
+Example request log:
 
 ~~~text
 event=late_restart_requested
@@ -911,7 +911,7 @@ approvalId=A-9201
 requestId=retry-724
 ~~~
 
-Sau dispatch:
+After dispatch:
 
 ~~~text
 event=late_restart_submitted
@@ -921,36 +921,36 @@ jobInstanceId=7021
 recoveryGeneration=2
 ~~~
 
-Log cần có original business period, source snapshot, old/new execution IDs, recovery owner/generation, reason, deadline và output reconciliation. Timestamp và timezone chỉ mang ý nghĩa theo lịch cụ thể; các giá trị trên là minh họa.
+Logs should capture the original business period, source snapshot, old/new execution IDs, recovery owner/generation, reason, deadline, and output reconciliation. Timestamps and timezones depend on the specific schedule; values above are illustrative.
 
-**Không dùng JobExecutionId làm business idempotency key**, vì nó thay đổi khi restart. Không đưa PII/tokens/raw payload vào log chỉ để debug.
+**Never use `JobExecutionId` as a business idempotency key**, since it changes on restart. Keep PII, tokens, and raw payloads out of debug logs.
 
-## 36. Metrics cho lịch, phục hồi và trễ SLA
+## 36. Metrics for Schedules, Recovery, and SLA Lateness
 
-| Metric gợi ý | Ý nghĩa |
+| Suggested Metric | Meaning |
 | --- | --- |
-| `batch_scheduled_runs_total` | Kỳ dự kiến |
-| `batch_scheduler_misfires_total` | Trigger bị lỡ |
-| `batch_launch_uncertain_total` | Dispatch timeout |
-| `batch_late_restart_requested_total` | Yêu cầu muộn |
-| `batch_late_restart_allowed_total` | Policy PASS |
-| `batch_late_restart_rejected_total` | Policy FAIL |
-| `batch_recovery_wait_seconds` | Thời gian từ failure tới restart |
-| `batch_recovery_execution_seconds` | Restart tới completion |
-| `batch_publish_lateness_seconds` | Trễ theo SLA gốc |
-| `batch_active_business_periods` | Số kỳ đang xử lý |
-| `batch_oldest_incomplete_period_age` | Độ tuổi kỳ chưa xong |
-| `batch_worker_active_partitions` | Worker partitions đang chạy |
-| `batch_checkpoint_staleness_seconds` | Lần checkpoint gần nhất |
-| `batch_reconciliation_failure_total` | Output không đạt validation |
+| `batch_scheduled_runs_total` | Expected scheduled periods |
+| `batch_scheduler_misfires_total` | Missed triggers |
+| `batch_launch_uncertain_total` | Dispatch timeouts |
+| `batch_late_restart_requested_total` | Late restart requests |
+| `batch_late_restart_allowed_total` | Policy passes |
+| `batch_late_restart_rejected_total` | Policy rejections |
+| `batch_recovery_wait_seconds` | Elapsed time from failure to restart |
+| `batch_recovery_execution_seconds` | Restart to completion |
+| `batch_publish_lateness_seconds` | Lateness against original SLA |
+| `batch_active_business_periods` | Currently active periods |
+| `batch_oldest_incomplete_period_age` | Age of oldest incomplete period |
+| `batch_worker_active_partitions` | Active worker partitions |
+| `batch_checkpoint_staleness_seconds` | Time since last checkpoint |
+| `batch_reconciliation_failure_total` | Outputs failing validation |
 
-Các tên là **gợi ý**, không phải metric Spring Batch tự sinh. Dùng labels có cardinality kiểm soát (`job`, `step`, `outcome`, `errorCategory`). Exact `jobExecutionId`, `partitionName` và `requestId` đưa vào logs, không làm Prometheus labels mặc định.
+Names are **suggestions**, not built-in Spring Batch metrics. Keep label cardinality bounded (`job`, `step`, `outcome`, `errorCategory`). Put exact `jobExecutionId`, `partitionName`, and `requestId` in logs rather than default Prometheus labels.
 
-**Oldest incomplete business period** đặc biệt hữu ích: tất cả pods có thể READY nhưng pipeline vẫn tồn đọng một kỳ đã quá hạn nhiều ngày.
+**Oldest incomplete business period** is especially valuable: all pods may report `READY` while the pipeline is still stuck on a period overdue by days.
 
-## 37. Unit test chính sách cửa sổ
+## 37. Unit Testing Window Policies
 
-Với `LateRestartPolicy` ở phần 17, JUnit 5 nên kiểm tra boundary thời gian và rủi ro:
+For `LateRestartPolicy` in Section 17, JUnit 5 tests should verify time boundaries and risk guards:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -993,75 +993,75 @@ class LateRestartPolicyTest {
 }
 ~~~
 
-Đây là unit test **policy pure function**, không chứng minh distributed lock hay JobRepository đúng.
+This tests **the pure policy function**, not distributed locks or `JobRepository` behavior.
 
-Bổ sung cases: `now == deadline`, approval expired, source mismatch dù đã approve, ownership UNKNOWN dù thời gian còn, output đã publish, timezone DST, concurrency hai requests và clock skew.
+Add cases for: `now == deadline`, expired approval, source mismatch even when approved, `UNKNOWN` ownership while time remains, already-published output, DST transitions, two concurrent requests, and clock skew.
 
-## 38. Spring Batch integration test: cùng JobInstance
+## 38. Spring Batch Integration Test: Same `JobInstance`
 
-Một kiểm thử với JobRepository thật:
+Test against a real `JobRepository`:
 
-1. Seed input V17 và identifying parameters của businessDate D.
-2. Run job với một Step/Writer được inject lỗi sau khi vài chunks commit.
-3. Assert JobExecution đầu FAILED, ghi nhận JobInstance ID.
-4. Gỡ lỗi và gọi `JobOperator.restart(oldExecutionId)`.
-5. Assert execution mới thuộc **cùng JobInstance ID**.
-6. Assert completed steps không chạy lại ngoài contract.
-7. Assert checkpoint/restart đúng và không duplicate business records.
-8. Assert output/global reconciliation PASS trước publication.
-9. Assert SLA trễ được ghi nhận theo deadline gốc, không đổi.
-10. Assert source version đổi giữa attempts khiến policy fail.
+1. Seed input V17 and identifying parameters for `businessDate` D.
+2. Run the job with a Step/Writer injected to fail after several chunks commit.
+3. Assert the first `JobExecution` is `FAILED` and record the `JobInstance` ID.
+4. Clear the fault and call `JobOperator.restart(oldExecutionId)`.
+5. Assert the new execution belongs to **the same `JobInstance` ID**.
+6. Assert completed steps do not re-run outside contract.
+7. Assert checkpoints/restarts behave properly with zero duplicate business records.
+8. Assert output/global reconciliation passes before publication.
+9. Assert SLA lateness is recorded against the unchanged original deadline.
+10. Assert changing source version between attempts causes the policy gate to fail.
 
-Mock operator được gọi **không chứng minh** restart thành công. Hai jobs cùng businessDate nhưng khác identifying run.id cũng **không** chứng minh cùng instance.
+Mocking `JobOperator` **does not prove** restarts work. Two jobs sharing `businessDate` with different identifying `run.id` values **do not** prove same-instance restart either.
 
-## 39. Fault injection với worker phân tán
+## 39. Fault Injection with Distributed Workers
 
-| Failure window | Kiểm tra |
+| Failure Window | What to Verify |
 | --- | --- |
-| Scheduler down lúc trigger | Misfire policy đúng, không tạo instance nhầm |
-| Launcher response lost | Re-query, không thêm random run.id |
-| DB chết trước chunk commit | Rollback/retry đúng |
-| DB chết sau business commit trước checkpoint | Idempotency khi replay |
-| Broker reply lost | Không tự redispatch khi worker cũ còn chạy |
-| Worker kill khi step RUNNING | Recovery ownership và checkpoint |
-| JobRepository outage | Reconcile metadata vs business DB |
-| Source bị overwrite | Snapshot mismatch FAIL |
-| Hai controllers cùng restart | Một durable claim duy nhất |
-| Recovery deadline hết | Escalate/manual, không auto launch |
-| D+1 đang chạy | Overlap/serialize policy đúng |
-| Outbox ACK unknown | Consumer dedup |
-| File output partial | Không publish, chọn validated attempt |
-| Commit marker đã ghi nhưng response mất | Idempotent publish recovery |
-| DST transition | Mỗi scheduled occurrence có meaning xác định |
-| Rolling deploy đổi schema | Compatibility/reprocess rõ |
-| Hard stop giữa chunk dài | Stop/recovery theo transaction policy |
+| Scheduler down at trigger | Misfire policy works without creating wrong instances |
+| Launcher response lost | Re-query without minting a random `run.id` |
+| DB crash before chunk commit | Clean rollback/retry |
+| DB crash after business commit, before checkpoint | Idempotency on replay |
+| Broker reply lost | No blind redispatch while old worker runs |
+| Worker killed while step `RUNNING` | Ownership recovery and checkpoint integrity |
+| `JobRepository` outage | Metadata vs. business DB reconciliation |
+| Source overwritten | Snapshot mismatch fails cleanly |
+| Two controllers restart together | Single durable claim wins |
+| Recovery deadline expires | Escalates/manual review; no auto-launch |
+| D+1 running | Overlap/serialization policy enforced |
+| Outbox ACK unknown | Consumer deduplication |
+| Partial file output | Do not publish; pick validated attempt |
+| Commit marker written, response lost | Idempotent publish recovery |
+| DST transition | Deterministic meaning per scheduled occurrence |
+| Rolling deploy changes schema | Clear compatibility/reprocess policy |
+| Hard stop mid-long-chunk | Stop/recovery honors transaction policy |
 
-Test phải đối chiếu **JobRepository, broker/worker state và business data**, không chỉ HTTP health hoặc console logs.
+Tests must cross-check **`JobRepository`, broker/worker state, and business data**, not merely HTTP health or console logs.
 
-## 40. Checklist bất biến tính đúng của late restart
+## 40. Invariant Checklist for Late Restart Correctness
 
-Một kỳ D phải có:
+Any period D must maintain:
 
-- Business identity nhất quán qua attempts.
-- Source snapshot/cutoff bất biến khi restart.
-- Execution/partition ownership không chồng lấn.
+- Consistent business identity across attempts.
+- Immutable source snapshot/cutoff on restart.
+- Non-overlapping execution and partition ownership.
 - Idempotent committed business operations.
-- Output attempt/manifest duy nhất được chọn và validated.
-- Không tự gửi lại external side effects đã xảy ra.
-- Downstream correction/publication có version rõ.
-- SLA gốc được giữ nguyên để đo lateness.
-- Worker/concurrency/DB budgets không bị vượt.
-- Approval/exception được audit và có thời hạn.
-- Retry có giới hạn và có thể dừng khi dependency outage.
-- Không có direct SQL metadata repair thiếu runbook.
+- Single selected and validated output attempt/manifest.
+- No re-emission of already-executed external side effects.
+- Explicit versioning for downstream corrections/publications.
+- Original SLA preserved to measure lateness accurately.
+- Worker, concurrency, and DB budgets respected.
+- Audited, time-bounded approvals and exceptions.
+- Bounded retries that halt during dependency outages.
+- Zero ad-hoc direct SQL metadata edits lacking a runbook.
 
-**Lịch chạy đúng không chứng minh dữ liệu đúng, và dữ liệu đúng không xóa được việc đã trễ SLA.** Cả hai đều cần được đo độc lập.
+**On-time scheduling does not prove accurate data, and accurate data does not erase an SLA breach.** Both must be measured independently.
 
-## 41. Case study: 24 triệu events trong cửa sổ 3 giờ
+## 41. Case Study: 24 Million Events in a 3-Hour Window
 
-Một công ty tài chính chạy `dailySettlementJob` để chuẩn hóa **24.000.000 events** của business date D. Job dùng remote partitioning, nhiều worker JVM và PostgreSQL, sau đó xuất báo cáo theo immutable manifest.
+A financial firm runs `dailySettlementJob` to normalize **24,000,000 events** for business date D. The job uses remote partitioning, multiple worker JVMs, and PostgreSQL, publishing reports under an immutable manifest.
 
-Lịch:
+Schedule:
 
 ~~~text
 Business period         : D = 2026-11-25
@@ -1073,7 +1073,7 @@ Partition count         : 24
 Worker JVMs             : 8
 ~~~
 
-Throughput lý tưởng nếu muốn xử lý hết trong ba giờ:
+Ideal throughput required to finish in three hours:
 
 \[
 R_{\mathrm{required}}
@@ -1081,248 +1081,248 @@ R_{\mathrm{required}}
 \approx 2{,}222\ \mathrm{events/s}
 \]
 
-Đây là **cận lý tưởng** chưa gồm startup, retries, tail partition, reconciliation và publish. Hệ thống cần headroom.
+This is an **ideal lower bound** excluding startup, retries, tail partitions, reconciliation, and publishing. The system needs headroom.
 
-### Sự cố
+### Incident
 
 ~~~text
-01:00  Scheduler dispatch businessDate D
+01:00  Scheduler dispatches businessDate D
 01:03  JobExecution #8100 STARTED
-03:50  Đã commit 18M events, 6M còn lại
-03:51  Shared DB outage làm một worker partition FAILED
-03:57  Manager xác nhận JobExecution FAILED
+03:50  18M events committed, 6M remaining
+03:51  Shared DB outage causes a worker partition to FAIL
+03:57  Manager marks JobExecution FAILED
 04:00  Start window closes
 04:30  Publish SLA breached
-05:20  Database phục hồi
-05:30  Operator review và policy gate PASS
+05:20  Database recovers
+05:30  Operator review and policy gate PASS
 05:32  JobOperator.restart(#8100) → JobExecution #8155
 ~~~
 
-**Điểm cần kiểm chứng trước restart:** 18 triệu events đã commit có business idempotency; partition ranges/JobRepository checkpoint khớp; tất cả workers cũ ngừng; snapshot V17 còn; chưa có final manifest COMMITTED; thời gian hồi phục vẫn trước `recoveryAllowedUntil`.
+**Pre-restart checks:** 18M committed events have business idempotency; partition ranges and `JobRepository` checkpoints align; all old workers stopped; snapshot V17 intact; no final manifest `COMMITTED`; recovery time precedes `recoveryAllowedUntil`.
 
-### Tính phần còn lại
+### Estimating the Remaining Work
 
-Giả định 6 triệu events chưa commit, throughput hữu ích thực tế khi restart là 2.500 events/s:
+Assuming 6 million uncommitted events and realistic useful restart throughput of 2,500 events/s:
 
 \[
 T_{\mathrm{remaining}}
 =\frac{6{,}000{,}000}{2{,}500}
-=2{,}400\ \mathrm{s}=40\ \mathrm{phút}
+=2{,}400\ \mathrm{s}=40\ \mathrm{minutes}
 \]
 
-Nếu restart thực sự chạy lúc 05:32, hoàn tất processing khoảng 06:12. Dành thêm 13 phút validation và 5 phút publish, output COMMITTED khoảng **06:30**, nghĩa là trễ **2 giờ** so với SLA 04:30.
+If the restart starts at 05:32, processing finishes around 06:12. Allowing 13 minutes for validation and 5 minutes for publishing, output commits around **06:30**—**2 hours late** against the 04:30 SLA.
 
-Đây là **mô hình minh họa**, không phải guarantee. Tail partition, lock waits, retry overhead và queue lag có thể khiến thời gian dài hơn.
+This is an **illustrative model**, not a guarantee. Tail partitions, lock waits, retry overhead, and queue lag can stretch duration further.
 
-### Tại sao vẫn restart?
+### Why Restart Anyway?
 
-Business policy cho phép recover trước 07:00 và downstream có late-correction contract. Không chạy lại toàn bộ 24 triệu events như một instance mới; chỉ tiếp tục theo checkpoint/Step restart behavior được kiểm thử. Downstream nhận manifest có `businessDate=D`, `late=true`, `actualPublishedAt=06:30` và `reconciliation=PASS`.
+Business policy permits recovery until 07:00 and downstream honors a late-correction contract. Instead of re-running all 24 million events as a new instance, resume via tested checkpoint/step restart behavior. Downstream receives a manifest with `businessDate=D`, `late=true`, `actualPublishedAt=06:30`, and `reconciliation=PASS`.
 
-### Nếu không còn snapshot V17?
+### What If Snapshot V17 Were Gone?
 
-Operator không được “resume” bằng source V18 chỉ vì path giống nhau. Chuyển sang **manual reprocess revision** với immutable V18, reconciliation mới và approval riêng.
+The operator must not "resume" using source V18 merely because the path matches. Switch to a **manual reprocess revision** with immutable V18, fresh reconciliation, and separate approval.
 
-### Nếu kỳ D+1 cần closing balance D?
+### What If Period D+1 Needs D's Closing Balance?
 
-Không cho job D+1 dùng số dư kết thúc D chưa hoàn chỉnh. Hoặc serialize theo kỳ, hoặc phát correction/replay downstream theo contract được chứng minh; không vì số worker còn rảnh mà chạy chồng một nghiệp vụ có phụ thuộc thứ tự.
+Never let D+1 consume an incomplete D closing balance. Either serialize by period or emit downstream corrections/replays under a verified contract—never run an order-dependent job concurrently just because idle workers are available.
 
-### Một bảng benchmark giả định
+### Illustrative Benchmark Table
 
-| Phương án | Useful throughput sau restart | 6M/R | Business impact |
+| Option | Useful Post-Restart Throughput | 6M/R | Business Impact |
 | --- | ---: | ---: | --- |
-| 2 workers | 1.400/s | 71,4 phút | Ít DB lock, nhưng gần recovery deadline |
-| 4 workers | 2.100/s | 47,6 phút | Có headroom vừa phải |
-| 8 workers | 2.500/s | 40,0 phút | Phù hợp giả định |
-| 12 workers, DB hot row | 2.300/s | 43,5 phút | Lợi ích âm do contention |
-| New JobInstance chạy lại 24M | Attempts lớn hơn | Không so bằng 6M/R | Rủi ro duplicate business effects |
+| 2 workers | 1,400/s | 71.4 min | Low DB locking, dangerously close to recovery deadline |
+| 4 workers | 2,100/s | 47.6 min | Moderate headroom |
+| 8 workers | 2,500/s | 40.0 min | Matches scenario assumptions |
+| 12 workers, DB hot row | 2,300/s | 43.5 min | Negative scaling from contention |
+| New `JobInstance` re-running 24M | Higher attempts | Not comparable via 6M/R | Risks duplicate business effects |
 
-Số liệu hoàn toàn **giả định**. Nhận xét phải dựa vào throughput hữu ích và tính đúng dữ liệu, không dùng số invocations làm evidence.
+Numbers are purely **illustrative**. Decisions must rest on useful throughput and data correctness, not raw invocation counts.
 
-### Điều kiện đóng incident
+### Incident Closure Criteria
 
-- JobExecution mới COMPLETED đúng JobInstance.
-- Không missing/duplicate business events theo reconciliation.
-- Output checksum/manifest PASS.
-- Downstream đã chấp nhận late delivery đúng business date và revision.
-- SLA breach 120 phút được ghi nhận và escalated.
-- Lý do DB outage, timeline recovery và các biện pháp ngăn lặp được lưu lại.
+- New `JobExecution` `COMPLETED` on the right `JobInstance`.
+- Reconciliation shows zero missing or duplicate business events.
+- Output checksum/manifest passes.
+- Downstream accepted late delivery for the right business date and revision.
+- The 120-minute SLA breach is logged and escalated.
+- DB outage root cause, recovery timeline, and preventive actions documented.
 
-**Bài học case study:** late restart có thể cứu dữ liệu đúng và hoàn tất nghĩa vụ nghiệp vụ, nhưng **không biến một kỳ trễ thành kỳ đúng hạn**.
+**Case study takeaway:** a late restart can rescue data accuracy and fulfill business obligations, yet **never turns a late period into an on-time one**.
 
-## 42. Runbook restart sau cửa sổ chạy
+## 42. Runbook for Restarting After the Run Window
 
-Khi nhận alert FAILED sau windowClose, xử lý theo trình tự thay vì nhấn retry ngay.
+When receiving a `FAILED` alert after `windowClose`, execute step-by-step instead of hitting retry immediately.
 
-**Bước 1 — Cố định identity.** Ghi Job name, JobInstanceId, old JobExecutionId, identifying params, businessDate, source snapshot/cutoff và lịch gốc.
+**Step 1 — Lock down identity.** Record job name, `JobInstanceId`, old `JobExecutionId`, identifying params, `businessDate`, source snapshot/cutoff, and original schedule.
 
-**Bước 2 — Phân biệt trigger vs execution.** Đây là scheduler misfire chưa launch job, JobExecution FAILED/STOPPED hay dispatch UNKNOWN? Không dùng cùng cách xử lý cho cả ba.
+**Step 2 — Distinguish trigger vs. execution.** Was it a scheduler misfire that never launched, a `FAILED`/`STOPPED` `JobExecution`, or an `UNKNOWN` dispatch? Never treat all three identically.
 
-**Bước 3 — Xác minh trạng thái thật.** JobRepository status, active StepExecutions, remote workers, broker pending/ACK/reply và DB commits. Không coi timeout là worker đã dừng.
+**Step 3 — Verify real state.** Inspect `JobRepository` status, active `StepExecution`s, remote workers, broker pending/ACK/reply state, and DB commits. Never equate a timeout with a stopped worker.
 
-**Bước 4 — Đọc policy.** Start window đã đóng? Có hard stop không? `recoveryAllowedUntil` còn? SLA đã trễ? Cần approval nào?
+**Step 4 — Check policy.** Has the start window closed? Is there a hard stop? Is `recoveryAllowedUntil` still valid? Is SLA breached? Which approvals are required?
 
-**Bước 5 — Kiểm tra source và checkpoint.** Immutable source generation, partition range, ExecutionContext, reader offsets, Step completion và transform compatibility.
+**Step 5 — Verify source and checkpoints.** Immutable source generation, partition ranges, `ExecutionContext`, reader offsets, step completion, and transform compatibility.
 
-**Bước 6 — Đánh giá side effects.** Business DB/outbox/consumer inbox, external API, files/staging/output manifest. Nếu output đã published, chuyển correction/reprocess policy.
+**Step 6 — Assess side effects.** Business DB/outbox/consumer inbox, external APIs, files/staging/output manifests. If output was already published, switch to the correction/reprocess policy.
 
-**Bước 7 — Tính capacity.** D+1 có đang chạy, DB pools/lock waits, worker concurrency, ETA phần còn lại và publication lag.
+**Step 7 — Check capacity.** Is D+1 running? Inspect DB pools/lock waits, worker concurrency, remaining ETA, and publication lag.
 
-**Bước 8 — Claim và dispatch.** Durable run-level claim, audit approval, gọi `JobOperator.restart(oldExecutionId)` đúng một lần theo workflow; khi response UNKNOWN, re-query.
+**Step 8 — Claim and dispatch.** Acquire durable run-level claim, audit approval, and call `JobOperator.restart(oldExecutionId)` once per workflow; on `UNKNOWN` response, re-query.
 
-**Bước 9 — Theo dõi recovery.** New execution ID, Step status/progress, rollback/retry, resource pressure, deadline và downstream dependencies.
+**Step 9 — Monitor recovery.** New execution ID, step status/progress, rollbacks/retries, resource pressure, deadline, and downstream dependencies.
 
-**Bước 10 — Đối soát.** Business keys/amounts, JobRepository, outbox, output files/hash/manifest, duplicated side effects; không chỉ JobExecution COMPLETED.
+**Step 10 — Reconcile.** Business keys/amounts, `JobRepository`, outbox, output files/hashes/manifests, and duplicate side effects—not merely `JobExecution` `COMPLETED`.
 
-**Bước 11 — Publish và thông báo.** Có thể phát output late với đúng business date và correction version; thông báo SLA breach và downstream handling.
+**Step 11 — Publish and notify.** Emit late output with exact `businessDate` and correction version; notify SLA breach and downstream handling.
 
-**Bước 12 — Đóng sự cố có bằng chứng.** Lưu timeline, nguyên nhân, approval, final artifact identity, reproduction/fault test và follow-up cải tiến.
+**Step 12 — Close incident with evidence.** Store timeline, root cause, approvals, final artifact identity, reproduction/fault tests, and follow-up improvements.
 
-### Những hành động phải tránh
+### Actions to Avoid
 
-- Thêm `run.id=now` để launcher chấp nhận request.
-- Sửa `businessDate` thành ngày restart.
-- Sử dụng input latest thay source snapshot đã khóa.
-- Tăng worker count vô hạn khi DB lock-bound.
-- Bật lại Step COMPLETED không có idempotency.
-- Sửa trực tiếp BATCH metadata chỉ để đổi STARTED thành FAILED.
-- Đánh dấu late publish là within SLA.
-- Gửi file output khi reconciliation còn FAIL.
-- Restart hai lần khi request đầu timeout mà chưa tra JobRepository.
+- Adding `run.id=now` so the launcher accepts the request.
+- Changing `businessDate` to the restart date.
+- Reading "latest" input instead of the sealed source snapshot.
+- Scaling workers indefinitely when DB lock-bound.
+- Re-enabling a `COMPLETED` step without idempotency.
+- Directly editing `BATCH_*` metadata to flip `STARTED` to `FAILED`.
+- Marking a late publication as within SLA.
+- Sending output files while reconciliation is `FAIL`.
+- Restarting twice after the first request timed out without querying `JobRepository`.
 
-## 43. Các ngộ nhận phổ biến
+## 43. Common Misconceptions
 
-| Ngộ nhận | Thực tế |
+| Misconception | Reality |
 | --- | --- |
-| “Qua start window thì Spring Batch tự cấm restart.” | Framework restart và scheduling policy là hai hệ khác nhau. |
-| “Cửa sổ kết thúc 04:00 nghĩa mọi transaction tự rollback lúc 04:00.” | Chỉ đúng nếu ứng dụng có hard-stop protocol, không tự động. |
-| “Job COMPLETED lúc 06:00 nghĩa SLA 04:30 đạt.” | SLA gốc đã vi phạm. |
-| “Scheduler misfire là JobExecution FAILED.” | Misfire có thể chưa có execution. |
-| “CronJob startingDeadlineSeconds là thời hạn JobOperator restart.” | Nó điều khiển lịch trễ của CronJob, không phải Batch recovery. |
-| “concurrencyPolicy Forbid là distributed lock cho mọi Batch instance.” | Chỉ phạm vi Kubernetes CronJob Jobs tương ứng. |
-| “Replace có thể kill job cũ mà không ảnh hưởng correctness.” | Worker/chunk có thể vẫn commit hoặc metadata chưa cập nhật. |
-| “Thêm run.id sẽ restart thành công.” | Thường tạo JobInstance khác. |
-| “Thay source V1 bằng V2 rồi resume offset.” | Kết quả có thể trộn snapshot. |
-| “FAILED luôn có nghĩa không có side effect commit.” | Một số chunks đã commit trước lỗi. |
-| “STARTED sau timeout nghĩa worker vẫn còn sống.” | Metadata có thể stale. |
-| “STARTED sau timeout nghĩa worker đã chết.” | Worker có thể vẫn chạy; phải reconcile. |
-| “JobRepository alone đảm bảo distributed lease cho mọi worker.” | Cần ownership/recovery đúng topology. |
-| “allowStartIfComplete an toàn với mọi Step.” | Có thể phát side effect hai lần. |
-| “Tăng concurrency sẽ đuổi kịp lịch.” | DB contention/lock có thể tăng và throughput giảm. |
-| “Message ACK và DB commit là cùng transaction.” | Không mặc nhiên atomic. |
-| “Sau restart không cần kiểm tra output file.” | File writes thường không rollback như JDBC. |
-| “JobExecution COMPLETED đồng nghĩa outbox đã publish hết.” | Publisher có thể chạy async, còn backlog. |
-| “Approval late restart đồng nghĩa được sửa deadline.” | Approval cho hành động, không xóa SLA breach. |
-| “Backfill là restart JobInstance cũ.” | Thường là reprocess/new run revision có lineage. |
+| "Once the start window closes, Spring Batch forbids restarts." | Framework restarts and scheduling policies are separate systems. |
+| "Window closing at 04:00 rolls back all transactions at 04:00." | Only happens if the app implements a hard-stop protocol, never automatically. |
+| "Job `COMPLETED` at 06:00 means the 04:30 SLA was met." | The original SLA was already breached. |
+| "A scheduler misfire equals `JobExecution FAILED`." | A misfire may have created no execution at all. |
+| "CronJob `startingDeadlineSeconds` limits `JobOperator` restart." | It governs delayed CronJob starts, not Batch recovery. |
+| "`concurrencyPolicy: Forbid` is a distributed lock for all Batch instances." | Scoped only to Jobs of that single Kubernetes CronJob. |
+| "`Replace` kills the old job without correctness risk." | Workers/chunks may still commit or leave metadata stale. |
+| "Adding `run.id` restarts cleanly." | Usually creates a different `JobInstance`. |
+| "Swapping source V1 for V2 and resuming offsets works." | Produces mixed-snapshot output. |
+| "`FAILED` always means no side effects committed." | Earlier chunks may already have committed. |
+| "`STARTED` after timeout proves the worker is alive." | Metadata may simply be stale. |
+| "`STARTED` after timeout proves the worker is dead." | The worker may still be running; reconcile first. |
+| "`JobRepository` alone gives distributed leases for all workers." | Topology-appropriate ownership/recovery is still needed. |
+| "`allowStartIfComplete` is safe for every Step." | Can trigger external side effects twice. |
+| "Raising concurrency catches up faster." | DB contention/locks can rise and lower throughput. |
+| "Message ACK and DB commit share one transaction." | Not atomic by default. |
+| "No need to inspect output files after restart." | File writes do not roll back like JDBC transactions. |
+| "`JobExecution COMPLETED` means all outbox events published." | Async publishers may still have a backlog. |
+| "Approving a late restart resets the deadline." | Approval authorizes recovery, not erasing an SLA breach. |
+| "Backfill is restarting the old `JobInstance`." | Usually a new reprocess/run revision with lineage. |
 
-## 44. Checklist triển khai production
+## 44. Production Deployment Checklist
 
-- [ ] Định nghĩa rõ start window, execution hard stop, business cutoff, SLA và recovery deadline.
-- [ ] Lưu scheduled occurrence gốc bằng Instant cùng ZoneId/business calendar.
-- [ ] Business date không tính từ current clock khi restart.
-- [ ] Identifying JobParameters giữ đúng kỳ/source snapshot.
-- [ ] Có immutable source identity/manifest và transform version.
-- [ ] Kiểm tra JobInstance và JobExecution trước dispatch.
-- [ ] Phân biệt scheduler misfire, launch UNKNOWN và Batch FAILED.
-- [ ] Không ép new JobInstance bằng random identifying run.id.
-- [ ] Đã kiểm tra `preventRestart`, `allowStartIfComplete`, `startLimit` và ItemStream state.
-- [ ] Có durable policy gate, approval, claim và recovery generation/fencing khi cần.
-- [ ] Hai controllers đồng thời không tạo active writers trùng.
-- [ ] Remote workers/partitions cũ được xác minh dừng hoặc có ownership an toàn.
-- [ ] Source snapshot/cutoff và partition ranges ổn định qua attempts.
-- [ ] Chunk writes/idempotent business effects được kiểm thử sau rollback/crash.
-- [ ] Remote chunking duplicate requests không nhân đôi domain events.
-- [ ] File writer có attempt paths và global reconciliation trước publish.
-- [ ] Outbox/external API effects có idempotency/reconciliation.
-- [ ] Recovery ETA bao gồm validation/publication chứ không chỉ processing.
-- [ ] Kỳ D/D+1 có dependency/concurrency policy rõ.
-- [ ] DB/worker/broker capacity budgets tính trên toàn cluster.
-- [ ] Retry ở nhiều tầng có budget/backoff/jitter; tránh restart storm.
-- [ ] Hard-stop/termination policy đã test với long chunk.
-- [ ] Có alert trước recovery deadline và khi backlog business periods tăng.
-- [ ] Trễ SLA được giữ theo original deadline, không được sửa cho đẹp chỉ số.
-- [ ] Late output có businessDate, sourceVersion, revision và immutable manifest.
-- [ ] Operator dashboard hiển thị bằng chứng/approval trước restart.
-- [ ] Runbook và audit đầy đủ old/new execution IDs, người yêu cầu và outcome.
-- [ ] Unit tests cho boundary window/timezone và overlap.
-- [ ] Integration test restart **cùng JobInstance** qua JobRepository.
-- [ ] Fault injection trước/sau DB commit, broker reply, file close và publish.
-- [ ] Không coi JobExecution COMPLETED là toàn bộ downstream correctness.
-- [ ] Một run chỉ được đóng khi business reconciliation và publication PASS.
+- [ ] Start window, execution hard stop, business cutoff, SLA, and recovery deadline clearly defined.
+- [ ] Original scheduled occurrence saved as an `Instant` with `ZoneId`/business calendar.
+- [ ] `businessDate` never derived from the current clock during restarts.
+- [ ] Identifying `JobParameters` preserve exact period and source snapshot.
+- [ ] Immutable source identity/manifest and transform version enforced.
+- [ ] `JobInstance` and `JobExecution` checked prior to dispatch.
+- [ ] Scheduler misfires, `UNKNOWN` launches, and Batch `FAILED` handled distinctly.
+- [ ] Never force a new `JobInstance` via random identifying `run.id`.
+- [ ] Verified `preventRestart`, `allowStartIfComplete`, `startLimit`, and `ItemStream` state.
+- [ ] Durable policy gate, approval, claims, and recovery generation/fencing implemented where needed.
+- [ ] Two concurrent controllers cannot create overlapping active writers.
+- [ ] Old remote workers/partitions verified stopped or safely fenced.
+- [ ] Source snapshot/cutoff and partition ranges stay stable across attempts.
+- [ ] Chunk writes and idempotent business effects tested across rollbacks and crashes.
+- [ ] Remote chunking duplicate requests do not duplicate domain events.
+- [ ] File writers use attempt paths and global reconciliation before publishing.
+- [ ] Outbox and external API effects have idempotency and reconciliation.
+- [ ] Recovery ETA includes validation and publication, not processing alone.
+- [ ] Clear dependency/concurrency policy between periods D and D+1.
+- [ ] DB/worker/broker capacity budgets calculated cluster-wide.
+- [ ] Multi-layer retries have budgets/backoff/jitter to prevent restart storms.
+- [ ] Hard-stop/termination policy tested with long chunks.
+- [ ] Alerts configured ahead of recovery deadlines and on growing period backlogs.
+- [ ] SLA lateness tracked against original deadlines without cosmetic edits.
+- [ ] Late outputs include `businessDate`, `sourceVersion`, revision, and immutable manifest.
+- [ ] Operator dashboard displays evidence and approvals before restart.
+- [ ] Runbooks and audits record old/new execution IDs, requester, and outcome.
+- [ ] Unit tests cover window/timezone boundaries and overlap rules.
+- [ ] Integration tests verify restarting **the same `JobInstance`** via `JobRepository`.
+- [ ] Fault injection tested before/after DB commit, broker reply, file close, and publish.
+- [ ] Never equate `JobExecution COMPLETED` with end-to-end downstream correctness.
+- [ ] A run closes only once business reconciliation and publication pass.
 
-## 45. Câu hỏi tự kiểm tra
+## 45. Self-Check Questions
 
-**1. Cửa sổ start kết thúc lúc 04:00; job STARTED từ 03:55 còn chạy lúc 04:10. Có mặc nhiên sai không?**
+**1. The start window closes at 04:00; a job that `STARTED` at 03:55 is still running at 04:10. Is that automatically wrong?**
 
-Không. Nếu đó chỉ là **start window**, job có thể chạy tiếp. Nếu có hard execution deadline, cần stop policy riêng.
+No. If 04:00 is only a **start window**, the job may continue. If a hard execution deadline exists, an explicit stop policy is required.
 
-**2. Job FAILED lúc 03:51, operator restart lúc 05:30. BusinessDate nên là ngày nào?**
+**2. A job `FAILED` at 03:51 and the operator restarts it at 05:30. Which `businessDate` should it use?**
 
-Vẫn là ngày nghiệp vụ gốc của JobInstance thất bại, không tính lại từ đồng hồ lúc 05:30.
+The original business date of the failed `JobInstance`, never recalculated from the 05:30 clock.
 
-**3. Vì sao JobOperator.restart khác JobLauncher với run.id mới?**
+**3. Why is `JobOperator.restart` different from `JobLauncher` with a new `run.id`?**
 
-`restart` tiếp tục JobInstance đã tồn tại theo execution ID; random identifying run.id có thể tạo JobInstance mới và xử lý lại từ đầu.
+`restart` resumes an existing `JobInstance` by execution ID; a random identifying `run.id` creates a brand-new `JobInstance` and processes from scratch.
 
-**4. JobExecution mới có cùng JobInstanceId với execution cũ. Điều đó chứng minh gì?**
+**4. A new `JobExecution` shares the same `JobInstanceId` as the old execution. What does that prove?**
 
-Cho thấy cùng logical JobInstance theo framework. Không tự chứng minh dữ liệu và external side effects đã đúng; phải đối soát.
+It shows the framework treated them as the same logical `JobInstance`. It does not by itself prove data or external side effects are accurate; reconciliation is still required.
 
-**5. Scheduler bị down lúc 01:00 và không có JobExecution nào. Đây là failed job hay misfire?**
+**5. The scheduler was down at 01:00 and zero `JobExecution`s exist. Is this a failed job or a misfire?**
 
-Đây là missed scheduling trigger/misfire theo scheduler semantics, chưa phải Spring Batch job failure.
+It is a missed schedule trigger / misfire under scheduler semantics, not a Spring Batch job failure.
 
-**6. Vì sao startup response timeout không đồng nghĩa launcher thất bại?**
+**6. Why does a startup response timeout not prove the launcher failed?**
 
-JobRepository có thể đã tạo execution nhưng response trên mạng bị mất. Cần re-query trước khi thử lại.
+`JobRepository` may already have created the execution while the network response dropped. Re-query before retrying.
 
-**7. Có nên cho phép restart JobExecution STARTED sau khi manager timeout?**
+**7. Should a `STARTED` `JobExecution` be auto-restarted after a manager timeout?**
 
-Không tự động. Worker cũ có thể còn chạy hoặc đã commit; phải reconcile ownership và trạng thái.
+Not automatically. Old workers may still be running or have committed; reconcile ownership and state first.
 
-**8. Tại sao không đổi source file version khi restart?**
+**8. Why must the source file version not change on restart?**
 
-Checkpoint offsets/partitions được tạo trên snapshot cũ. Đổi source giữa attempts có thể tạo output trộn hai phiên bản.
+Checkpoint offsets and partitions were computed over the old snapshot. Changing sources mid-flight produces hybrid mixed-version output.
 
-**9. Khi nào nên backfill thay restart?**
+**9. When should you backfill instead of restarting?**
 
-Khi source/transform không tương thích, kỳ cũ đã published, checkpoint hỏng hoặc business policy cần correction revision.
+When source/transform compatibility broke, the old period already published, checkpoints are corrupted, or business policy requires a correction revision.
 
-**10. Nếu bước publish đã COMPLETED trong execution cũ, có nên bật allowStartIfComplete để phát lại?**
+**10. If the publish step `COMPLETED` in the old execution, should you enable `allowStartIfComplete` to resend?**
 
-Không mặc định. Có thể tạo duplicate side effects; cần kiểm tra publication ledger/outbox và revision contract.
+Not by default. That can create duplicate side effects; inspect publication ledgers/outboxes and revision contracts first.
 
-**11. Vì sao một job chạy muộn có thể làm kỳ tiếp theo chậm?**
+**11. Why can a late-running job slow down the next period?**
 
-Hai kỳ cùng tranh DB connections, locks, worker threads, queue và downstream quota; một số kỳ có dependency theo thứ tự.
+Both periods contend for DB connections, locks, worker threads, queues, and downstream quotas; some periods also have sequential dependencies.
 
-**12. Worker đã commit DB nhưng broker reply mất. Restart có rủi ro gì?**
+**12. A worker committed to the DB, then the broker reply was lost. What risk does restart carry?**
 
-Business event có thể được xử lý lại, gây duplicate nếu không có stable event ID, ledger/inbox hoặc idempotent writer.
+The business event may be reprocessed, causing duplicates unless stable event IDs, ledgers/inboxes, or idempotent writers are used.
 
-**13. Có thể báo SLA PASS nếu job hoàn thành lúc 06:12 nhưng deadline là 04:30 không?**
+**13. Can you report SLA PASS if the job finishes at 06:12 against a 04:30 deadline?**
 
-Không. Job có thể đúng dữ liệu nhưng đã trễ 102 phút; phải ghi hai kết quả độc lập.
+No. The job may be data-correct yet 102 minutes late; record both metrics independently.
 
-**14. Kubernetes CronJob Forbid có thay thế business run lock không?**
+**14. Does Kubernetes CronJob `Forbid` replace a business run lock?**
 
-Không. Nó chỉ kiểm soát Kubernetes Jobs trong phạm vi CronJob, không quản lý mọi manual/remote Batch execution.
+No. It only restricts Kubernetes Jobs inside that CronJob, not manual or remote Batch launches.
 
-**15. Liveness của worker UP có chứng minh StepExecution đang tiến triển không?**
+**15. Does a worker reporting liveness UP prove its `StepExecution` is progressing?**
 
-Không. Worker có thể sống nhưng kẹt DB lock; cần Step progress, checkpoint, broker và DB metrics.
+No. The worker may be alive yet stuck on a DB lock; inspect step progress, checkpoints, broker metrics, and DB metrics.
 
-**16. Khi nào late restart có thể được tự động hóa tương đối an toàn?**
+**16. When can late restarts be automated relatively safely?**
 
-Khi lỗi transient, input/version ổn định, framework restartable, ownership rõ, chưa publish, retry budget còn, resource đủ và trong recovery policy.
+When the failure is transient, input/version are immutable, the job is restartable, ownership is clear, nothing was published, retry budget remains, resources suffice, and policy allows it.
 
-**17. Vì sao approval late restart không xóa SLA breach?**
+**17. Why does approving a late restart not erase an SLA breach?**
 
-Approval cho phép phục hồi dữ liệu sau giờ; nó không thay đổi original contractual deadline.
+Approval authorizes post-window data recovery; it does not alter the original contractual deadline.
 
-**18. Thế nào là đóng incident thành công?**
+**18. What defines closing an incident successfully?**
 
-Cùng JobInstance được phục hồi đúng, business data không thiếu/trùng, output/side effects được đối soát, downstream nhận đúng revision và lateness được báo cáo rõ.
+The same `JobInstance` recovered cleanly, business data has zero missing/duplicate records, outputs/side effects are reconciled, downstream received the right revision, and lateness is clearly reported.
 
 ---
 
-**Ghi nhớ:** **Restart sau cửa sổ chạy là quyết định của business recovery policy, không phải hiệu ứng tự động của Cron.** Spring Batch cho phép tiếp tục một JobInstance bằng JobExecution mới khi trạng thái và checkpoint phù hợp; scheduler phải phân biệt trigger bị lỡ với execution đã thất bại. Khi restart muộn, giữ **businessDate, identifying parameters và immutable source snapshot**, xác minh worker ownership, chống duplicate side effects, điều phối kỳ kế tiếp, đo capacity, và chỉ publish sau reconciliation. Kết quả có thể đúng dữ liệu dù trễ SLA: hãy giữ deadline gốc, ghi nhận sự chậm trễ và phục hồi có audit thay vì tạo JobInstance mới hoặc tự dời lịch để che vấn đề.
+**Key Takeaway:** **Restarting after the run window is a business recovery policy decision, not an automatic side effect of Cron.** Spring Batch lets a `JobInstance` resume under a new `JobExecution` when state and checkpoints align; the scheduler must distinguish missed triggers from failed executions. On a late restart, preserve **`businessDate`, identifying parameters, and immutable source snapshots**, verify worker ownership, prevent duplicate side effects, coordinate with the next period, budget capacity, and publish only after reconciliation. Outputs can still be accurate despite missing an SLA: preserve the original deadline, report lateness honestly, and recover with full auditing instead of minting new `JobInstance`s or shifting schedules to hide issues.

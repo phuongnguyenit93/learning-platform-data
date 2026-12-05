@@ -1,29 +1,29 @@
-# Xây dựng ChatMemoryRepository cho hệ lưu trữ chưa được hỗ trợ
+# Building a ChatMemoryRepository for an Unsupported Storage System
 
-> **Chương:** Tùy biến bộ nhớ  
-> **Phạm vi:** Spring AI Memory Advisors — hiện thực `ChatMemoryRepository` cho một database, dịch vụ lưu trữ hoặc hệ thống nội bộ chưa có adapter phù hợp; kết nối với `ChatMemory`, `MessageWindowChatMemory` và Advisor trên `ChatClient`. Bài học nhấn mạnh tính đúng đắn của hợp đồng đọc/ghi, tuần tự hóa message, cô lập cuộc hội thoại, độ bền, chi phí và nhất quán.
+> **Chapter:** Memory Customization  
+> **Scope:** Spring AI Memory Advisors — implementing `ChatMemoryRepository` for a database, storage service, or internal system without an out-of-the-box adapter; integrating with `ChatMemory`, `MessageWindowChatMemory`, and Advisors on `ChatClient`. This lesson emphasizes read/write contract correctness, message serialization, conversation isolation, durability, cost, and consistency.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Spring AI cung cấp các abstraction giúp ứng dụng gọi mô hình không cần biết dữ liệu chat được giữ trong RAM, cơ sở dữ liệu quan hệ hay một hệ lưu trữ khác. Tuy nhiên, một dự án có thể phải lưu lịch sử hội thoại trong một dịch vụ nội bộ, một kho document tùy biến, một hệ thống theo chính sách của doanh nghiệp hoặc một backend chưa được cung cấp starter/implementation sẵn.
+Spring AI provides abstractions that let an application invoke models without caring whether chat data lives in RAM, a relational database, or another storage system. However, a project may need to store conversation history in an internal service, a custom document store, a policy-mandated corporate system, or a backend that lacks a built-in starter/implementation.
 
-Khi đó, **tùy biến không có nghĩa chỉ viết một phương thức `save(...)`**. Nếu đọc sai thứ tự, ghi kiểu append khi memory yêu cầu thay snapshot, làm mất metadata hoặc dùng chung conversation ID giữa các tenant, lời gọi ChatClient có thể hoạt động bề ngoài nhưng trả ngữ cảnh sai hoặc rò dữ liệu.
+In that case, **customization does not mean just writing a `save(...)` method**. If you read in the wrong order, write in append mode when memory requires snapshot replacement, drop metadata, or share conversation IDs across tenants, `ChatClient` calls may appear to work on the surface while returning wrong context or leaking data.
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt trách nhiệm của `ChatMemoryRepository` với chính sách `ChatMemory` và hành vi của memory Advisor.
-2. Hiểu bốn thao tác thường có trong interface repository: `findByConversationId`, `saveAll`, `deleteByConversationId` và `findConversationIds`.
-3. Xây adapter theo kiến trúc **Spring AI interface → codec → store-specific client** mà không để logic ChatClient phụ thuộc nhà cung cấp lưu trữ.
-4. Quyết định cách biểu diễn role, text, metadata, tool calls, media reference và phiên bản schema.
-5. Triển khai ghi **thay thế tập history** theo conversation, thay vì append vô điều kiện.
-6. Viết test cho readback, restart, cửa sổ, concurrent writes, retry, xóa, phân quyền và dữ liệu phức tạp.
-7. Biết lúc nào adapter custom đáng làm và lúc nào nên dùng repository được hỗ trợ sẵn hoặc một kho transcript riêng.
+1. Distinguish the responsibilities of `ChatMemoryRepository` from `ChatMemory` policies and memory Advisor behavior.
+2. Understand the four operations commonly found in the repository interface: `findByConversationId`, `saveAll`, `deleteByConversationId`, and `findConversationIds`.
+3. Build an adapter following the **Spring AI interface → codec → store-specific client** architecture without coupling `ChatClient` logic to the storage provider.
+4. Decide how to represent roles, text, metadata, tool calls, media references, and schema versions.
+5. Implement **snapshot-replacement writes** per conversation instead of unconditional appends.
+6. Write tests for readback, restarts, windows, concurrent writes, retries, deletion, authorization, and complex data.
+7. Know when a custom adapter is worth building and when to use an officially supported repository or a separate transcript store.
 
-**Lưu ý API:** ví dụ hướng tới họ API Spring AI sử dụng `ChatMemoryRepository`, `MessageWindowChatMemory`, `MessageChatMemoryAdvisor` và `ChatMemory.CONVERSATION_ID`. Package, chữ ký method, bộ mã hóa và tên bean có thể thay đổi theo phiên bản. Trước khi biên dịch với một release cụ thể, hãy đối chiếu interface và starter tương ứng. Các interface `ConversationStorage` và `MessageCodec` trong bài do **ứng dụng tự tạo**, không phải API có sẵn của Spring AI.
+**API Note:** examples target the Spring AI API family that uses `ChatMemoryRepository`, `MessageWindowChatMemory`, `MessageChatMemoryAdvisor`, and `ChatMemory.CONVERSATION_ID`. Packages, method signatures, encoders, and bean names may vary across versions. Before compiling against a specific release, verify against its corresponding interfaces and starters. The `ConversationStorage` and `MessageCodec` interfaces in this lesson are **application-defined**, not built-in Spring AI APIs.
 
-## 1. Bài toán điển hình: doanh nghiệp có kho lưu trữ riêng
+## 1. Typical Problem: An Enterprise Has Its Own Store
 
-Giả sử ứng dụng trợ lý hỗ trợ lập trình đã có:
+Suppose a coding-assistant application already has:
 
 ```text
 ChatClient
@@ -32,44 +32,44 @@ ChatClient
               └── InMemoryChatMemoryRepository
 ```
 
-Đây là cấu hình dễ bắt đầu, nhưng khi ứng dụng restart, history của bộ nhớ trong tiến trình không còn. Doanh nghiệp muốn dùng một dịch vụ lưu trữ nội bộ tên giả định **Conversation Storage API**. Dịch vụ cung cấp các thao tác lấy tài liệu theo khóa, thay tài liệu nguyên tử, xóa theo khóa và liệt kê khóa quản trị.
+This setup is easy to start with, but when the application restarts, in-process memory history disappears. The enterprise wants to use an internal storage service hypothetically named the **Conversation Storage API**. The service provides operations to fetch a document by key, atomically replace a document, delete by key, and list keys for administration.
 
-Không cần viết lại `ChatClient` hoặc xây memory Advisor từ đầu. Ta có thể thay tầng repository:
+You do not need to rewrite `ChatClient` or build a memory Advisor from scratch. You can swap out the repository layer:
 
 ```mermaid
 flowchart TD
-    U["Câu hỏi + conversationId"] --> C["ChatClient"]
+    U["Question + conversationId"] --> C["ChatClient"]
     C <--> A["MessageChatMemoryAdvisor"]
     A <--> M["ChatMemory / MessageWindowChatMemory"]
     M <--> R["CustomChatMemoryRepository"]
     R <--> E["MessageCodec: Message ↔ StoredMessage"]
     R <--> S["ConversationStorage adapter"]
-    S <--> X[("Hệ lưu trữ chưa được Spring AI hỗ trợ")]
+    S <--> X[("Storage system not yet supported by Spring AI")]
     C <--> L["ChatModel"]
 ```
 
-Lợi ích của cách tách này:
+Benefits of this separation:
 
-- Phần gọi model và logic hội thoại tiếp tục dùng abstraction Spring AI.
-- Việc thay đổi backend chỉ ảnh hưởng repository, codec và client hạ tầng.
-- Có thể kiểm thử contract repository riêng mà không gọi LLM thật.
-- Chính sách cửa sổ, quyền truy cập và retention vẫn được thiết kế ở lớp phù hợp.
+- Model invocation and conversation logic continue using Spring AI abstractions.
+- Switching backends only affects the repository, codec, and infrastructure client.
+- Repository contract tests can run independently without calling a real LLM.
+- Window policies, access control, and retention remain designed at their proper layers.
 
-**Điểm cần tránh:** thấy backend có chức năng “append event” rồi giả định append đó phù hợp trực tiếp với `saveAll(...)`. Memory API có thể gửi lại **toàn bộ tập message cần giữ** để repository lưu, chứ không chỉ gửi message mới nhất.
+**Pitfall to avoid:** seeing an “append event” feature on the backend and assuming append maps directly to `saveAll(...)`. The memory API may pass **the entire set of messages to retain** to the repository for saving, not just the latest message.
 
-## 2. Ba tầng có trách nhiệm khác nhau
+## 2. Three Layers with Distinct Responsibilities
 
-| Tầng | Trách nhiệm | Điều không tự đảm bảo |
+| Layer | Responsibility | What It Does Not Guarantee Automatically |
 | --- | --- | --- |
-| `ChatMemoryRepository` | Lưu, đọc, xóa và liệt kê tập message theo conversation ID | Cắt token, tóm tắt lịch sử, xác thực người dùng |
-| `ChatMemory` | API `add/get/clear` và chính sách memory; ví dụ cửa sổ số message | Một bản transcript đầy đủ vĩnh viễn |
-| Memory Advisor | Ghép history vào prompt, cập nhật memory trong vòng đời `ChatClient` | Mọi lời gọi tool hoặc media đều được lưu nguyên vẹn |
-| Conversation registry của ứng dụng | Owner, tenant, trạng thái `ACTIVE/DELETING`, thời hạn lưu | Tự hoạt động chỉ nhờ có `conversationId` |
-| Kho transcript / audit riêng | Lịch sử nghiệp vụ đầy đủ nếu cần, có retention và ACL | Thay thế trực tiếp memory nếu không có chính sách chọn context |
+| `ChatMemoryRepository` | Store, read, delete, and list message sets by conversation ID | Token truncation, history summarization, user authentication |
+| `ChatMemory` | `add/get/clear` API and memory policy; e.g., message count window | A permanent full transcript |
+| Memory Advisor | Inject history into prompts and update memory during `ChatClient` lifecycle | All tool calls or media being preserved intact |
+| Application conversation registry | Owner, tenant, `ACTIVE/DELETING` status, retention period | Working automatically just by having a `conversationId` |
+| Separate transcript / audit store | Full business history if needed, with retention and ACLs | Replacing memory directly without a context selection policy |
 
-**Ví dụ:** `MessageWindowChatMemory.maxMessages(10)` cho phép memory quyết định chỉ giữ 10 message gần nhất. Repository sẽ lưu tập message do memory gửi. Nếu tổ chức cần giữ 3 năm transcript, phải thiết kế kho transcript có chính sách riêng, không dùng repository memory như bằng chứng rằng toàn bộ message cũ chưa bao giờ bị loại.
+**Example:** `MessageWindowChatMemory.maxMessages(10)` lets memory decide to keep only the 10 most recent messages. The repository stores whatever message set memory sends. If the organization needs to retain transcripts for 3 years, design a separate transcript store with its own policy rather than relying on the memory repository as proof that old messages were never evicted.
 
-### 2.1. Một lời gọi được xử lý qua đâu?
+### 2.1. How a Call Flows Through the Layers
 
 ```mermaid
 sequenceDiagram
@@ -80,35 +80,35 @@ sequenceDiagram
     participant Store as Storage Service
     participant Model as ChatModel
 
-    App->>App: Xác thực owner, trạng thái conversation
+    App->>App: Verify owner, conversation status
     App->>Advisor: Prompt + conversationId
     Advisor->>Memory: get(conversationId)
     Memory->>Repo: findByConversationId(id)
     Repo->>Store: Read document by ID
     Store-->>Repo: Serialized messages
     Repo-->>Memory: List<Message>
-    Memory-->>Advisor: Lịch sử theo chính sách
+    Memory-->>Advisor: Policy-retained history
     Advisor->>Model: Prompt + history
     Model-->>Advisor: Assistant response
-    Advisor->>Memory: add(id, messages) theo implementation
-    Memory->>Repo: saveAll(id, tập messages cần giữ)
-    Repo->>Store: Thay snapshot
-    Store-->>Repo: Commit thành công
-    Advisor-->>App: Kết quả
+    Advisor->>Memory: add(id, messages) per implementation
+    Memory->>Repo: saveAll(id, messages to retain)
+    Repo->>Store: Replace snapshot
+    Store-->>Repo: Commit succeeded
+    Advisor-->>App: Result
 ```
 
-Sơ đồ mô tả luồng logic đồng bộ bình thường. Thời điểm Advisor lưu user/assistant có thể khác theo phiên bản, và streaming/tool calling có vòng đời riêng. Không xem việc nhận được câu trả lời LLM là bằng chứng repository đã commit.
+The diagram illustrates a normal synchronous flow. Exact timing of when the Advisor saves user/assistant messages varies by version, and streaming/tool calling have their own lifecycles. Do not treat receiving an LLM response as proof that the repository has committed.
 
-## 3. Hợp đồng ChatMemoryRepository cần giữ nguyên
+## 3. Preserving the ChatMemoryRepository Contract
 
-Trong các phiên bản Spring AI hỗ trợ abstraction này, interface repository thường có bốn thao tác:
+In Spring AI versions supporting this abstraction, the repository interface typically defines four operations:
 
 ```java
 import java.util.List;
 import org.springframework.ai.chat.memory.ChatMemoryRepository;
 import org.springframework.ai.chat.messages.Message;
 
-// Chữ ký minh họa hợp đồng của những bản Spring AI có API tương ứng.
+// Signatures illustrating the contract of Spring AI versions with the corresponding API.
 interface ChatMemoryRepositoryContract {
     List<String> findConversationIds();
     List<Message> findByConversationId(String conversationId);
@@ -117,26 +117,26 @@ interface ChatMemoryRepositoryContract {
 }
 ```
 
-`ChatMemoryRepositoryContract` ở trên chỉ nhắc lại chữ ký cho dễ học; **khi triển khai hãy implement interface `ChatMemoryRepository` thật** từ dependency, không tạo thêm interface độc lập thay nó.
+`ChatMemoryRepositoryContract` above merely restates the signatures for study purposes; **when implementing, implement the real `ChatMemoryRepository` interface** from the dependency rather than creating a separate replacement interface.
 
-| Method | Ý nghĩa | Quy tắc thiết kế |
+| Method | Meaning | Design Rule |
 | --- | --- | --- |
-| `findByConversationId(id)` | Lấy các message của một hội thoại | Trả đúng ID, đúng thứ tự, đúng loại message; ID chưa có nên trả danh sách rỗng theo contract cần kiểm tra |
-| `saveAll(id, messages)` | Lưu **tập message hiện tại** cho ID | Hỗ trợ thay tập đã lưu, kể cả khi list mới ngắn hơn list cũ |
-| `deleteByConversationId(id)` | Xóa memory của ID | Xóa đúng phạm vi, xử lý gọi lặp an toàn |
-| `findConversationIds()` | Liệt kê các ID mà repository quản lý | Có thể cần index/phân trang nội bộ; không cấp trực tiếp cho người dùng thường |
+| `findByConversationId(id)` | Retrieve messages for one conversation | Return exact ID, exact order, exact message types; an unknown ID should return an empty list per verified contract |
+| `saveAll(id, messages)` | Save the **current message set** for the ID | Replace the stored set, even when the new list is shorter than the old one |
+| `deleteByConversationId(id)` | Delete memory for the ID | Delete strictly within scope and handle repeated calls safely |
+| `findConversationIds()` | List IDs managed by the repository | May require internal indexing/pagination; never expose directly to regular users |
 
-### 3.1. Vì sao saveAll không được biến thành append?
+### 3.1. Why `saveAll` Must Not Become Append
 
-Giả sử memory cửa sổ chỉ giữ 4 message:
+Suppose a window memory retains only 4 messages:
 
 ```text
-Lần 1: saveAll(C1, [U1, A1])
-Lần 2: saveAll(C1, [U1, A1, U2, A2])
-Lần 3: saveAll(C1, [U2, A2, U3, A3])
+Call 1: saveAll(C1, [U1, A1])
+Call 2: saveAll(C1, [U1, A1, U2, A2])
+Call 3: saveAll(C1, [U2, A2, U3, A3])
 ```
 
-Nếu backend mỗi lần **append toàn bộ list**, kết quả sau lần 3 có thể chứa:
+If the backend **appends the entire list** on every call, the store after Call 3 may contain:
 
 ```text
 [U1, A1,
@@ -144,29 +144,29 @@ Nếu backend mỗi lần **append toàn bộ list**, kết quả sau lần 3 c�
  U2, A2, U3, A3]
 ```
 
-Kho đã có bản trùng và còn giữ U1/A1 dù chúng không nằm trong snapshot cuối. Lượt tiếp theo khi `findByConversationId` đọc lại, history có thể sai và cửa sổ hoạt động không như kỳ vọng.
+The store now contains duplicates and still holds U1/A1 even though they are absent from the final snapshot. On the next turn when `findByConversationId` reads back, history is corrupted and the window fails to behave as expected.
 
-**Điều cần triển khai:** thay thế **toàn bộ tập hiện tại của một conversation** một cách đủ nguyên tử theo khả năng backend, không coi lời gọi `saveAll` là “thêm delta”. Nếu backend chỉ hỗ trợ append event, adapter phải tự vật hóa snapshot đúng contract hoặc chọn mô hình lưu khác.
+**What to implement:** replace **the entire current set of one conversation** as atomically as the backend permits, never treating `saveAll` as “append delta.” If the backend only supports appending events, the adapter must materialize the snapshot per contract or choose another storage model.
 
-### 3.2. Các bất biến tối thiểu
+### 3.2. Minimum Invariants
 
-Với một ID hợp lệ `C1`:
+For a valid ID `C1`:
 
-1. `findByConversationId("C1")` sau `saveAll("C1", xs)` trả về một tập message tương đương `xs` theo thứ tự đã quy định.
-2. `saveAll("C1", ys)` tiếp theo thay thế `xs` bằng `ys`, không cộng dồn.
-3. Cập nhật `C1` không làm thay đổi dữ liệu `C2`.
-4. `deleteByConversationId("C1")` không xóa `C2`.
-5. Lưu rồi khởi động lại ứng dụng vẫn đọc được dữ liệu nếu backend được thiết kế bền vững.
-6. Không có message chỉ đọc được một nửa nếu ghi snapshot thất bại giữa chừng.
-7. Dữ liệu không hỗ trợ serialization phải báo lỗi rõ ràng, không silently drop field.
+1. `findByConversationId("C1")` after `saveAll("C1", xs)` returns a message set equivalent to `xs` in the specified order.
+2. A subsequent `saveAll("C1", ys)` replaces `xs` with `ys`, without accumulating.
+3. Updating `C1` does not modify `C2`'s data.
+4. `deleteByConversationId("C1")` does not delete `C2`.
+5. Saved data remains readable after an application restart if the backend is designed for durability.
+6. No partially written messages become readable if snapshot writing fails mid-way.
+7. Unsupported serialization data must fail explicitly rather than silently dropping fields.
 
-Những bất biến này quan trọng hơn việc adapter dùng NoSQL, HTTP, object storage hay loại client nào.
+These invariants matter more than whether the adapter uses NoSQL, HTTP, object storage, or any particular client library.
 
-## 4. Thiết kế schema lưu trữ độc lập với class Java nội bộ
+## 4. Designing Storage Schemas Independent of Internal Java Classes
 
-Không nên serialize thẳng mọi đối tượng `Message` sang chuỗi bằng Java native serialization rồi coi đó là định dạng dữ liệu lâu dài. Các class framework có thể thay đổi, payload có thể chứa loại phức tạp và việc deserialization không kiểm soát có thể tạo rủi ro bảo mật.
+Never serialize every `Message` object directly via Java native serialization and treat that as a long-term data format. Framework classes can change, payloads can contain complex types, and uncontrolled deserialization poses security risks.
 
-Một schema khái niệm cho mỗi conversation:
+A conceptual schema per conversation:
 
 ```json
 {
@@ -177,57 +177,57 @@ Một schema khái niệm cho mỗi conversation:
     {
       "position": 0,
       "type": "USER",
-      "text": "Tôi đang học Spring AI.",
+      "text": "I am learning Spring AI.",
       "metadata": {}
     },
     {
       "position": 1,
       "type": "ASSISTANT",
-      "text": "Ta bắt đầu từ ChatMemory.",
+      "text": "Let's start with ChatMemory.",
       "metadata": {}
     }
   ]
 }
 ```
 
-Đây là **định dạng do ứng dụng tự thiết kế**, không phải schema chính thức của một repository Spring AI.
+This is an **application-designed format**, not the official schema of any Spring AI repository.
 
-### 4.1. Các trường nên xác định rõ
+### 4.1. Fields to Define Explicitly
 
-| Trường | Vai trò | Rủi ro nếu bỏ qua |
+| Field | Role | Risk If Omitted |
 | --- | --- | --- |
-| `conversationId` | Khóa chọn history | Nhầm giữa các hội thoại |
-| `schemaVersion` | Diễn giải payload đúng bản codec | Không đọc được dữ liệu sau nâng cấp |
-| `revision` | Theo dõi bản snapshot đang có | Ghi đè bản mới bằng bản cũ |
-| `position` | Thứ tự message trong snapshot | User/assistant có thể bị đảo |
-| `type` | `USER`, `ASSISTANT`, `SYSTEM`, `TOOL`… tùy hỗ trợ | Không tái dựng đúng role |
-| `text` | Nội dung văn bản | Không giữ được prompt liên quan |
-| `metadata` | Thuộc tính quan trọng được phép lưu | Mất thông tin, hoặc vô tình chứa dữ liệu nhạy cảm |
-| `toolCalls/toolResponses` | Quan hệ call ID, tên công cụ, kết quả nếu được hỗ trợ | Mất cấu trúc/tool chronology |
-| `mediaRefs` | Tham chiếu và thuộc tính media | URL/file có thể hết hạn hoặc không có quyền |
+| `conversationId` | Key selecting history | Mixing across conversations |
+| `schemaVersion` | Interpret payload with matching codec version | Inability to read data after upgrades |
+| `revision` | Track current snapshot version | Overwriting newer state with stale state |
+| `position` | Message order inside the snapshot | User/assistant order may be scrambled |
+| `type` | `USER`, `ASSISTANT`, `SYSTEM`, `TOOL`, etc. per support | Unable to reconstruct exact role |
+| `text` | Text content | Loss of relevant prompt text |
+| `metadata` | Important storable attributes | Loss of info, or accidental retention of sensitive data |
+| `toolCalls/toolResponses` | Call ID links, tool names, results if supported | Loss of structure/tool chronology |
+| `mediaRefs` | Media references and attributes | URLs/files may expire or lack permissions |
 
-Không phải hệ thống nào cũng cần lưu mọi trường. Nhưng một codec không hỗ trợ một loại message phải **từ chối có giải thích** thay vì tự xóa phần không hiểu. Nếu sản phẩm chỉ dùng text, có thể bắt đầu với codec text-only để học, sau đó mở rộng theo nhu cầu.
+Not every system needs every field. However, a codec that does not support a message type must **reject it with an explanation** rather than silently stripping what it does not understand. If the product only handles text, you can start with a text-only codec for learning and extend it as needed.
 
-### 4.2. Conversation ID có nên là khóa vật lý?
+### 4.2. Should Conversation ID Be the Physical Key?
 
-Có thể lưu theo ID nội bộ không đoán được và gắn owner/tenant ở **registry phân quyền**. Nếu nhiều tenant dùng chung backend, không cho hai tenant tạo cùng một khóa vật lý bằng một mã ID cục bộ giống nhau. Có thể dùng ID duy nhất toàn cục hoặc namespace/partition theo tenant do server xác thực.
+You can store by an unpredictable internal ID and attach owner/tenant in an **authorization registry**. If multiple tenants share a backend, never let two tenants collide on the same physical key using an identical local ID code. Use globally unique IDs or server-verified tenant namespaces/partitions.
 
-Backend lưu memory **không tự xác thực** rằng người yêu cầu `C1` có quyền đọc `C1`. Conversation ID là khóa truy xuất, không phải token ủy quyền. Phân quyền phải thực thi trước `ChatMemory.get/add/clear` hoặc trước khi đưa ID vào Advisor.
+A memory storage backend **does not verify** that someone requesting `C1` is permitted to read `C1`. Conversation ID is a lookup key, not an authorization token. Authorization must run before `ChatMemory.get/add/clear` or before passing the ID into an Advisor.
 
-## 5. Thiết kế adapter theo ba hợp đồng tách biệt
+## 5. Adapter Design Using Three Separated Contracts
 
-Ví dụ triển khai với một backend có khả năng thay thế nguyên tử một document theo ID. Ta tách rõ:
+Consider an implementation against a backend capable of atomically replacing one document by ID. Separate clearly:
 
-1. `ConversationStorage`: các thao tác gắn với backend.
-2. `MessageCodec`: chuyển đổi giữa message của Spring AI và payload lưu trữ.
-3. `CustomChatMemoryRepository`: triển khai contract Spring AI và gọi hai phần trên.
+1. `ConversationStorage`: backend-specific operations.
+2. `MessageCodec`: conversion between Spring AI messages and storage payloads.
+3. `CustomChatMemoryRepository`: implements the Spring AI contract and delegates to the two above.
 
-### 5.1. Data transfer object (DTO) của ứng dụng
+### 5.1. Application Data Transfer Objects (DTOs)
 
 ```java
 import java.util.List;
 
-// Kiểu ứng dụng tự tạo, không phải các class trong Spring AI.
+// Application-defined types, not Spring AI classes.
 record StoredMessage(
     int position,
     int schemaVersion,
@@ -242,20 +242,20 @@ record StoredConversation(
 ) {}
 ```
 
-Ở đây `payload` được biểu diễn là `String` cho ví dụ; nó có thể là JSON có schema/version rõ ràng hoặc một kiểu lưu phù hợp backend. **Đừng bỏ metadata/tool/media khi chuyển đổi chỉ vì ví dụ dùng text.**
+Here `payload` is modeled as a `String` for illustration; it can be versioned JSON or another backend-appropriate representation. **Never drop metadata/tools/media during conversion just because the example focuses on text.**
 
-### 5.2. Backend adapter
+### 5.2. Backend Adapter
 
 ```java
 import java.util.List;
 import java.util.Optional;
 
-// API do ứng dụng định nghĩa. Implementation gọi dịch vụ lưu trữ thực.
+// Application-defined API. Implementation calls the real storage service.
 interface ConversationStorage {
 
     Optional<StoredConversation> load(String conversationId);
 
-    // Thay snapshot của MỘT conversation, không append.
+    // Replace the snapshot of ONE conversation, do not append.
     void replace(String conversationId, List<StoredMessage> messages);
 
     void delete(String conversationId);
@@ -264,27 +264,27 @@ interface ConversationStorage {
 }
 ```
 
-Hợp đồng `replace(...)` cần được hiện thực đủ nguyên tử để một lần đọc không thấy tài liệu bị ghi nửa chừng. Nếu backend chỉ có thao tác thêm/xóa nhiều bản ghi riêng lẻ, cần cơ chế transaction, staging + pointer, versioned snapshot hoặc phương án tương đương.
+The `replace(...)` contract must be implemented atomically enough that a concurrent read never observes a half-written document. If the backend only supports adding/deleting individual records, use transactions, staging + pointer swaps, versioned snapshots, or an equivalent mechanism.
 
-Việc đặt API phía sau interface giúp kiểm thử repository bằng fake store trong bộ nhớ mà không phải mở kết nối tới backend thật. Dù vậy, fake store **không chứng minh** tính bền vững, transaction hoặc độ nhất quán của backend sản xuất.
+Placing the API behind an interface allows testing the repository with an in-memory fake store without connecting to the real backend. Still, a fake store **does not prove** durability, transactionality, or consistency on the production backend.
 
-### 5.3. Codec tùy chỉnh
+### 5.3. Custom Codec
 
 ```java
 import org.springframework.ai.chat.messages.Message;
 
-// API do ứng dụng định nghĩa.
+// Application-defined API.
 interface MessageCodec {
     StoredMessage encode(int position, Message message);
     Message decode(StoredMessage stored);
 }
 ```
 
-Đây là điểm bảo đảm role, text, metadata, tool messages và media references được mã hóa/giải mã theo contract. Codec phải có test round-trip độc lập; không nên “lưu Object bất kỳ rồi tự đoán type khi đọc”.
+This is where roles, text, metadata, tool messages, and media references are guaranteed to encode/decode per contract. Codecs must have standalone round-trip tests; never “serialize arbitrary Objects and guess the type on read.”
 
-## 6. Hiện thực CustomChatMemoryRepository
+## 6. Implementing CustomChatMemoryRepository
 
-Mẫu dưới đây minh họa một implementation của Spring AI repository. Các tên package/method được trình bày theo họ API tương ứng; kiểm tra interface thật của dependency khi tích hợp.
+The template below illustrates a Spring AI repository implementation. Package/method names reflect the corresponding API family; verify actual dependency interfaces during integration.
 
 ```java
 import java.util.ArrayList;
@@ -330,7 +330,7 @@ public final class CustomChatMemoryRepository
                 Objects.requireNonNull(messages.get(i), "message")));
         }
 
-        // Yêu cầu storage thay toàn bộ tập dữ liệu của ID này.
+        // Instruct storage to replace the entire dataset for this ID.
         storage.replace(id, List.copyOf(encoded));
     }
 
@@ -347,39 +347,39 @@ public final class CustomChatMemoryRepository
     private static String requiredId(String id) {
         if (id == null || id.isBlank()) {
             throw new IllegalArgumentException(
-                "conversationId không được null hoặc rỗng");
+                "conversationId must not be null or blank");
         }
         return id;
     }
 }
 ```
 
-### 6.1. Phân tích từng đoạn quan trọng
+### 6.1. Analyzing Key Sections
 
-- **`requiredId(...)`:** chặn ID rỗng; đây là kiểm tra đầu vào, **không** phải kiểm tra owner/tenant.
-- **`storage.load(id)`:** lấy một snapshot đúng ID; nếu không tìm thấy, trả danh sách rỗng.
-- **`sorted(position)`:** khôi phục thứ tự message. Trong production nên validate position duy nhất/liên tục, không chỉ sắp xếp rồi chấp nhận mọi dữ liệu lỗi.
-- **`codec.decode(...)`:** trả lại các kiểu `Message` có đúng role/metadata, không chỉ text.
-- **`storage.replace(...)`:** thực hiện thay thế tập đã lưu; một list ngắn hơn phải làm những message ngoài list không còn được đọc lại.
-- **`findConversationIds()`:** có thể gây scan tốn tài nguyên nếu backend thiếu index. Phải thiết kế theo contract, không expose endpoint liệt kê toàn hệ thống cho người dùng.
+- **`requiredId(...)`:** rejects empty IDs; this is input validation, **not** owner/tenant verification.
+- **`storage.load(id)`:** retrieves one snapshot for the exact ID; if absent, returns an empty list.
+- **`sorted(position)`:** restores message order. In production, validate unique/contiguous positions rather than sorting and silently accepting corrupt data.
+- **`codec.decode(...)`:** returns `Message` types with proper roles/metadata, not plain text only.
+- **`storage.replace(...)`:** replaces the stored set; a shorter list must ensure excluded messages are no longer read back.
+- **`findConversationIds()`:** can trigger costly scans if the backend lacks an index. Implement per contract, and never expose a system-wide listing endpoint to end users.
 
-### 6.2. Mẫu này chưa có giải pháp đồng thời hoàn chỉnh
+### 6.2. This Pattern Lacks a Complete Concurrency Solution
 
-`ChatMemoryRepository.saveAll(id, messages)` không mang một tham số `expectedRevision` tiêu chuẩn. Nếu hai request cùng gọi `saveAll` với snapshot cũ, một lần ghi có thể ghi đè lần kia dù `ConversationStorage.replace` thực hiện nguyên tử.
+`ChatMemoryRepository.saveAll(id, messages)` does not take a standard `expectedRevision` parameter. If two requests both call `saveAll` from a stale snapshot, one write can overwrite the other even when `ConversationStorage.replace` itself is atomic.
 
-Trong hệ thống có nhiều request cùng conversation, cần bổ sung cơ chế **tuần tự hóa theo ID**, điều phối ở tầng service, khóa/transaction phù hợp hoặc một memory implementation nâng cao có quản lý version. Không tự tuyên bố đã có optimistic concurrency chỉ vì DTO lưu trường `revision`.
+In systems with concurrent requests on the same conversation, add **per-ID serialization**, service-layer coordination, appropriate locking/transactions, or an enhanced memory implementation with version management. Never claim optimistic concurrency merely because the DTO stores a `revision` field.
 
-### 6.3. Phải cân nhắc kích thước snapshot
+### 6.3. Consider Snapshot Size
 
-Khi mỗi lần `saveAll` thay cả document, backend có thể gửi lại nhiều byte. Với memory window nhỏ đây thường là đánh đổi chấp nhận được; với history hàng nghìn message, hiệu năng, kích thước document, giới hạn API và write amplification có thể trở thành vấn đề.
+Because every `saveAll` replaces the whole document, the backend may retransmit many bytes. For small memory windows this is usually an acceptable trade-off; for histories spanning thousands of messages, latency, document size, API limits, and write amplification can become problematic.
 
-Hãy đo kích thước serialized snapshot, số lần ghi mỗi lượt, độ trễ p95/p99 và chi phí. Nếu cần transcript dài, tổ chức nó riêng thành event log/append-only có ID và retention phù hợp, thay vì âm thầm thay contract `saveAll` của memory repository.
+Measure serialized snapshot size, write frequency per turn, p95/p99 latency, and cost. If long transcripts are needed, store them separately as an ID-keyed append-only/event log with proper retention, rather than silently altering the `saveAll` contract of the memory repository.
 
-## 7. Codec: chọn hỗ trợ tường minh, không đánh mất dữ liệu âm thầm
+## 7. Codec: Explicit Support Over Silent Data Loss
 
-Để minh họa, ta có thể viết codec **chỉ chấp nhận message văn bản thuần không metadata**. Cách này cố ý giới hạn chức năng: phù hợp với test ban đầu, **không** hỗ trợ media, tool call, metadata tùy biến hoặc mọi trường của message hiện đại.
+To illustrate, we can write a codec that **accepts only plain text messages without metadata**. This approach is intentionally limited: good for initial tests, **not** supporting media, tool calls, custom metadata, or all fields of modern messages.
 
-### 7.1. Ví dụ text-only codec có kiểm tra giới hạn
+### 7.1. Example Text-Only Codec with Guardrails
 
 ```java
 import java.util.Objects;
@@ -397,13 +397,13 @@ public final class TextOnlyMessageCodec implements MessageCodec {
         if (message.getMetadata() != null
                 && !message.getMetadata().isEmpty()) {
             throw new UnsupportedOperationException(
-                "Text-only codec không hỗ trợ metadata");
+                "Text-only codec does not support metadata");
         }
 
         if (message instanceof UserMessage user) {
             if (user.getMedia() != null && !user.getMedia().isEmpty()) {
                 throw new UnsupportedOperationException(
-                    "Text-only codec không hỗ trợ media");
+                    "Text-only codec does not support media");
             }
             return new StoredMessage(position, 1, "USER",
                 Objects.requireNonNull(user.getText()));
@@ -413,54 +413,54 @@ public final class TextOnlyMessageCodec implements MessageCodec {
             if (assistant.getToolCalls() != null
                     && !assistant.getToolCalls().isEmpty()) {
                 throw new UnsupportedOperationException(
-                    "Text-only codec không hỗ trợ tool calls");
+                    "Text-only codec does not support tool calls");
             }
             return new StoredMessage(position, 1, "ASSISTANT",
                 Objects.requireNonNull(assistant.getText()));
         }
 
         throw new UnsupportedOperationException(
-            "Loại message chưa hỗ trợ: " + message.getMessageType());
+            "Unsupported message type: " + message.getMessageType());
     }
 
     @Override
     public Message decode(StoredMessage stored) {
         if (stored.schemaVersion() != 1) {
             throw new IllegalArgumentException(
-                "Schema version chưa hỗ trợ: " + stored.schemaVersion());
+                "Unsupported schema version: " + stored.schemaVersion());
         }
 
         return switch (stored.messageType()) {
             case "USER" -> new UserMessage(stored.payload());
             case "ASSISTANT" -> new AssistantMessage(stored.payload());
             default -> throw new IllegalArgumentException(
-                "Loại message chưa hỗ trợ: " + stored.messageType());
+                "Unsupported message type: " + stored.messageType());
         };
     }
 }
 ```
 
-**Cảnh báo quan trọng:** đây là codec **được giới hạn có chủ đích**. Nếu một phiên bản Spring AI tự thêm metadata mặc định hoặc có các cấu trúc message khác, codec có thể từ chối chính những message đó; cần kiểm tra bằng test trước khi dùng. Điều này tốt hơn việc báo đã ghi thành công nhưng thực chất đánh mất metadata/tool/media.
+**Important warning:** this codec is **deliberately restricted**. If a Spring AI version attaches default metadata or introduces other message structures, this codec may reject those messages; verify with tests beforehand. Even so, failing loudly is far better than reporting save success while losing metadata/tools/media.
 
-Đừng sử dụng codec này trong ứng dụng có ảnh, âm thanh, tool calling hoặc yêu cầu giữ metadata. Với ứng dụng thực tế, hãy xây codec có schema tường minh cho từng loại message được hỗ trợ và test round-trip trước/sau nâng cấp.
+Do not use this codec in applications involving images, audio, tool calling, or metadata preservation. For real applications, build an explicit schema codec for each supported message type and run round-trip tests before/after upgrades.
 
-### 7.2. Chiến lược production codec
+### 7.2. Production Codec Strategy
 
-Một codec hoàn chỉnh nên:
+A complete codec should:
 
-1. Phân biệt rõ `USER`, `ASSISTANT`, `SYSTEM`, `TOOL` và những loại version hiện hành hỗ trợ.
-2. Giữ text, metadata được phép lưu, role, thứ tự và cấu trúc tool call/result cần thiết.
-3. Với media, lưu tham chiếu ổn định và metadata phù hợp; không coi đường dẫn tạm hoặc stream đã đóng là payload bền vững.
-4. Có `schemaVersion` rõ ràng, bảng chuyển đổi dữ liệu cũ và kiểm thử compatibility.
-5. Không deserialize object tùy ý từ dữ liệu không đáng tin bằng cơ chế mở rộng type nguy hiểm.
-6. Kiểm soát dung lượng, MIME, độ sâu JSON, ký tự và loại dữ liệu đầu vào.
-7. Từ chối dữ liệu không thể khôi phục đúng thay vì tự đổi sang một role/text khác.
+1. Explicitly distinguish `USER`, `ASSISTANT`, `SYSTEM`, `TOOL`, and types supported by the active version.
+2. Preserve text, permitted metadata, roles, ordering, and required tool call/result structures.
+3. For media, store stable references and relevant metadata; never treat temporary paths or closed streams as durable payloads.
+4. Maintain an explicit `schemaVersion`, legacy conversion tables, and compatibility tests.
+5. Never deserialize arbitrary objects from untrusted data via unsafe polymorphic type expansion.
+6. Enforce payload size, MIME, JSON nesting depth, character, and input-type bounds.
+7. Reject unrecoverable payloads rather than mutating them into another role/text.
 
-Với JSON, có thể dùng Jackson cùng DTO đã định nghĩa schema và whitelist các loại message được phép. Không bật polymorphic default typing rộng rãi để khôi phục mọi Java class từ payload không tin cậy.
+With JSON, you can use Jackson alongside schema-defined DTOs and an allowlist of permitted message types. Never enable broad polymorphic default typing that instantiates arbitrary Java classes from untrusted payloads.
 
-## 8. Fake store để kiểm tra contract trước khi nối backend thật
+## 8. Fake Store for Contract Testing Before Wiring the Real Backend
 
-Để kiểm tra implementation mà không chạy dịch vụ lưu trữ, tạo một fake store trong bộ nhớ:
+To test the implementation without running a storage service, create an in-memory fake store:
 
 ```java
 import java.util.List;
@@ -468,7 +468,7 @@ import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 
-// Chỉ dùng cho unit test / demo.
+// For unit test / demo use only.
 final class FakeConversationStorage implements ConversationStorage {
 
     private final ConcurrentMap<String, StoredConversation> values =
@@ -501,17 +501,17 @@ final class FakeConversationStorage implements ConversationStorage {
 }
 ```
 
-Fake store này hỗ trợ thay snapshot theo khóa và là công cụ kiểm thử nhanh. Nhưng nó có giới hạn:
+This fake store supports keyed snapshot replacement and serves as a fast test harness. However, it has limitations:
 
-- Dữ liệu mất khi ứng dụng dừng.
-- Không chứng minh backend thật có atomic replace/transaction như vậy.
-- Không cung cấp phân quyền, encryption, TTL hay backup.
-- Số `revision` tăng không ngăn hai request dùng snapshot cũ ghi chồng nhau.
-- Thứ tự `findConversationIds()` không được đảm bảo vì đây là map.
+- Data disappears when the application stops.
+- It does not prove the real backend offers the same atomic replace/transactional guarantees.
+- It provides no authorization, encryption, TTL, or backups.
+- Incrementing `revision` does not prevent two requests using a stale snapshot from overwriting each other.
+- `findConversationIds()` order is not guaranteed because it uses a map.
 
-Khi thay bằng client thật, giữ cùng bộ contract test và bổ sung test integration. Không chỉ thay tên implementation rồi kết luận persistence đã đạt yêu cầu.
+When swapping in the real client, keep the same contract test suite and add integration tests. Never swap the class name and assume persistence meets requirements.
 
-### 8.1. Ví dụ kiểm tra replace, không append
+### 8.1. Example: Verifying Replace Semantics, Not Append
 
 ```java
 import java.util.List;
@@ -529,22 +529,22 @@ repo.saveAll("C1", List.of(
 ));
 
 List<Message> first = repo.findByConversationId("C1");
-// Kỳ vọng: [U1, A1] theo đúng role và thứ tự.
+// Expected: [U1, A1] with exact roles and order.
 
 repo.saveAll("C1", List.of(new UserMessage("U2")));
 
 List<Message> second = repo.findByConversationId("C1");
-// Kỳ vọng: chỉ còn [U2], KHÔNG phải [U1, A1, U2].
+// Expected: only [U2], NOT [U1, A1, U2].
 
 repo.deleteByConversationId("C1");
-// Kỳ vọng: repo.findByConversationId("C1").isEmpty() == true
+// Expected: repo.findByConversationId("C1").isEmpty() == true
 ```
 
-Đây là kiểm thử ý tưởng trong môi trường Java; muốn tự động hóa, đặt vào JUnit và assert cụ thể cả số message, role lẫn text. Nếu codec từ chối metadata mặc định do version thêm vào, điều chỉnh codec hoặc tạo test fixture phù hợp **sau khi xác nhận thông tin cần giữ**, không tắt kiểm tra để che lỗi.
+This illustrates the concept in Java; for automated verification, place it in JUnit and assert exact message count, roles, and text. If the codec rejects version-added default metadata, update the codec or construct suitable test fixtures **after confirming which fields must be preserved**, rather than disabling checks to hide failures.
 
-## 9. Đưa repository custom vào Spring Boot và ChatClient
+## 9. Wiring the Custom Repository into Spring Boot and ChatClient
 
-Khi backend adapter đã triển khai xong, có thể cung cấp bean `ChatMemoryRepository` để memory sử dụng:
+Once the backend adapter is implemented, expose a `ChatMemoryRepository` bean for memory to use:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -584,31 +584,31 @@ class CustomMemoryConfiguration {
 }
 ```
 
-Các bean `ConversationStorage` và `MessageCodec` là thành phần **ứng dụng phải tự cung cấp**. Trong một demo text-only có thể đăng ký `FakeConversationStorage` và `TextOnlyMessageCodec`, còn production thay `ConversationStorage` bằng client của hệ lưu trữ thật và codec hỗ trợ đầy đủ dữ liệu cần lưu.
+The `ConversationStorage` and `MessageCodec` beans are **application-supplied**. A text-only demo might register `FakeConversationStorage` and `TextOnlyMessageCodec`, whereas production swaps `ConversationStorage` for the real storage client and a codec supporting all required data.
 
-**Lưu ý auto-configuration:** nếu một Spring AI starter đã tạo bean repository khác, phải giải quyết lựa chọn bean rõ ràng (loại bỏ auto-config không cần thiết, điều kiện bean, `@Qualifier` hoặc cấu hình tương ứng). Không để `ChatMemory` vô tình dùng repository RAM trong khi bạn tưởng đang dùng adapter mới.
+**Auto-configuration note:** if a Spring AI starter already registers another repository bean, resolve bean selection unambiguously (exclude unneeded auto-config, bean conditions, `@Qualifier`, or equivalent configuration). Never let `ChatMemory` silently fall back to an in-memory RAM repository while you believe it uses your new adapter.
 
-### 9.1. Gọi ChatClient theo conversation ID
+### 9.1. Calling ChatClient with a Conversation ID
 
 ```java
 import org.springframework.ai.chat.memory.ChatMemory;
 
 String answer = chatClient.prompt()
-    .user("Hãy giải thích MessageWindowChatMemory.")
+    .user("Please explain MessageWindowChatMemory.")
     .advisors(spec -> spec.param(
         ChatMemory.CONVERSATION_ID, conversationId))
     .call()
     .content();
 ```
 
-Với memory Advisor, `conversationId` chọn lịch sử của lời gọi này. Nó phải được cấp/bảo vệ bởi backend. Không dùng một ID mặc định chung cho nhiều người, không cho client tự chọn ID của người khác để đọc.
+With a memory Advisor, `conversationId` selects the history for this call. It must be issued/protected by the backend. Never share a single default ID across users, and never let a client supply someone else's ID to read it.
 
-### 9.2. Một người chỉ được có một nơi ghi mỗi lượt
+### 9.2. Only One Writer Per Turn
 
-Khi dùng `MessageChatMemoryAdvisor`, tránh:
+When using `MessageChatMemoryAdvisor`, avoid:
 
 ```java
-// CÓ NGUY CƠ LẶP: service tự ghi cùng lượt đã do Advisor quản lý.
+// DUPLICATION RISK: service manually writes the same turn already managed by the Advisor.
 chatMemory.add(conversationId, List.of(
     new UserMessage(question)));
 
@@ -623,101 +623,101 @@ chatMemory.add(conversationId, List.of(
     new AssistantMessage(answer)));
 ```
 
-Nếu vừa tự ghi vừa để Advisor ghi, các message có thể bị nhân đôi trong history và nhanh làm đầy cửa sổ. Tương tự, đừng tự gọi `.messages(chatMemory.get(id))` trên một client đã có memory Advisor, vì có thể chèn history vào prompt hai lần.
+If you write manually while the Advisor also writes, messages duplicate in history and fill the window prematurely. Similarly, do not manually call `.messages(chatMemory.get(id))` on a client that already attaches a memory Advisor, as that can inject history into the prompt twice.
 
-## 10. Kiểm soát đồng thời: vấn đề khó nhất của adapter custom
+## 10. Concurrency Control: The Hardest Part of a Custom Adapter
 
-Hãy xét hai lời gọi cùng `conversationId = C1`:
+Consider two calls targeting the same `conversationId = C1`:
 
 ```text
 T1: find(C1) -> [U1, A1]
 T2: find(C1) -> [U1, A1]
 
-T1: tính response A2 cho U2
-T2: tính response A3 cho U3, chưa nhìn thấy U2/A2
+T1: computes response A2 for U2
+T2: computes response A3 for U3, unaware of U2/A2
 
 T1: saveAll(C1, [U1, A1, U2, A2])
 T2: saveAll(C1, [U1, A1, U3, A3])
 
-Sau cùng C1 có thể mất U2/A2.
+Ultimately C1 may lose U2/A2.
 ```
 
-`ConversationStorage.replace(...)` có thể bảo đảm mỗi snapshot được thay **nguyên tử**, nhưng việc đọc–sửa–ghi gồm nhiều bước vẫn có thể bị lost update. Đây là lý do không thể dùng từ “atomic” một cách chung chung.
+`ConversationStorage.replace(...)` may guarantee each snapshot replacement is **atomic**, yet the multi-step read–modify–write sequence remains vulnerable to lost updates. This is why “atomic” cannot be used loosely.
 
-### 10.1. Các hướng giải quyết
+### 10.1. Solution Approaches
 
-| Hướng | Cách tiếp cận | Giới hạn |
+| Approach | Mechanism | Limitation |
 | --- | --- | --- |
-| Một lượt đang xử lý trên mỗi conversation | Per-conversation gate/queue ở service | Cần hỗ trợ đa instance nếu scale ngang |
-| Optimistic locking | Lưu `revision`; dùng compare-and-set khi ghi | Interface `saveAll` không có expected version; cần đổi cách phối hợp |
-| Transaction/lock ở backend | Thực thi thao tác read-modify-write dưới lock phù hợp | Không thể giữ lock DB lâu trong khi gọi LLM |
-| Event log có sequence | Ghi event một lần theo `turnId` rồi materialize snapshot | Tăng độ phức tạp và vẫn cần đúng contract repository |
-| Tái thử an toàn sau conflict | Đọc lại dữ liệu mới, xác định hành vi tiếp theo | Không nên tự gọi lại tool/model nếu có tác dụng phụ |
+| One active turn per conversation | Per-conversation gate/queue in service | Needs multi-instance support when scaling horizontally |
+| Optimistic locking | Store `revision`; compare-and-set on write | `saveAll` interface lacks expected version; requires coordination change |
+| Backend transaction/lock | Execute read-modify-write under a suitable lock | Cannot hold a DB lock for the duration of an LLM call |
+| Sequenced event log | Write events once by `turnId`, then materialize snapshot | Increases complexity and still must obey repository contract |
+| Safe retry after conflict | Reload fresh state and decide next action | Must not blindly re-run tools/models with side effects |
 
-**Thiết kế thực dụng:** với history tuyến tính, thường dễ bắt đầu bằng **một lượt đang chạy cho mỗi conversation** ở tầng điều phối, rồi hỗ trợ đa instance khi cần. Một `synchronized` trong bean repository không đủ nếu ứng dụng chạy nhiều process và không giải quyết việc hai model invocation đã chạy song song từ history cũ.
+**Pragmatic design:** for linear histories, it is often easiest to start with **one in-flight turn per conversation** at the orchestration layer, then add multi-instance coordination when needed. A `synchronized` block in the repository bean is insufficient across multiple processes and cannot prevent two model invocations from running in parallel on stale history.
 
-### 10.2. Xóa hội thoại trong khi model còn chạy
+### 10.2. Deleting a Conversation While a Model Call Is Running
 
-Một trình tự gây lỗi:
+A failure sequence:
 
 ```text
-T1: Advisor đọc C1 và gọi model.
-T2: Người dùng yêu cầu xóa C1 -> trạng thái DELETING.
-T2: repository.deleteByConversationId(C1) thành công.
-T1: Model hoàn thành và Advisor gọi saveAll(C1, ...).
-=> C1 có thể xuất hiện lại.
+T1: Advisor reads C1 and invokes the model.
+T2: User requests deletion of C1 -> status DELETING.
+T2: repository.deleteByConversationId(C1) succeeds.
+T1: Model completes and Advisor calls saveAll(C1, ...).
+=> C1 may reappear.
 ```
 
-Backend phải chặn ghi khi trạng thái `DELETING/DELETED`, hoặc drain/cancel in-flight requests trước khi xóa hoàn tất. Có thể cần tombstone, version/fencing token hay cơ chế điều phối transaction ở mức ứng dụng. Không chỉ kiểm tra ACL ở đầu request rồi cho phép write vô điều kiện sau nhiều giây.
+The backend must block writes once status is `DELETING/DELETED`, or drain/cancel in-flight requests before completing deletion. This may require tombstones, versioning/fencing tokens, or application-level transaction coordination. Never check ACLs only at request entry and allow unconditional writes seconds later.
 
-## 11. Lưu trữ bền vững, lỗi và retry
+## 11. Durable Storage, Failures, and Retries
 
-Một adapter nối backend mới cần phân biệt **nhận request** với **dữ liệu đã commit**:
+An adapter bridging a new backend must distinguish **request accepted** from **data committed**:
 
-- API ngoài có thể nhận lệnh ghi bất đồng bộ và trả acknowledgment trước khi dữ liệu được lập chỉ mục.
-- Dịch vụ có thể timeout sau khi đã ghi thành công.
-- Mạng có thể ngắt khiến client không biết thao tác thay snapshot đã commit hay chưa.
-- Một lỗi ở bước serialize phải xảy ra **trước** khi ghi một nửa message.
-- Lưu thành công nhưng đọc lại ngay có thể không thấy dữ liệu nếu backend dùng eventual consistency.
+- External APIs may accept writes asynchronously and acknowledge before indexing completes.
+- A service may time out after the write actually succeeded.
+- Network drops can leave the client unsure whether the snapshot replacement committed.
+- Serialization errors must fail **before** writing half a message set.
+- Writing successfully and reading immediately may miss updates on eventually consistent backends.
 
-### 11.1. Chỉ báo lỗi khi không thể bảo đảm kết quả
+### 11.1. Report Errors Whenever Results Cannot Be Guaranteed
 
-`saveAll(...)` trả `void` trong interface nhưng không có nghĩa được phép nuốt exception. Nếu backend ghi thất bại, adapter phải trả lỗi rõ ràng và cho caller quyết định retry/compensation, thay vì log rồi giả vờ thành công.
+`saveAll(...)` returns `void` in the interface, which does not mean swallowing exceptions is allowed. When a backend write fails, the adapter must surface a clear error so the caller can decide on retry/compensation, instead of logging and pretending success.
 
-Không biến lỗi của store thành “không có history” bằng cách trả `List.of()` trên mọi exception của `findByConversationId(...)`. Làm vậy sẽ khiến model trả lời mà không có lịch sử, có thể dẫn tới sai ngữ cảnh hoặc rò dữ liệu trong những tình huống truy xuất chéo khó chẩn đoán.
+Never turn a store error into “no history” by returning `List.of()` on every exception in `findByConversationId(...)`. Doing so causes the model to answer without context, leading to wrong behavior or hard-to-diagnose cross-context leaks.
 
-### 11.2. Idempotency của thao tác lưu
+### 11.2. Save Idempotency
 
-Một lệnh thay snapshot với cùng payload có thể được chạy lại an toàn hơn append, nhưng nghiệp vụ không tự đạt exactly-once. Một HTTP retry có thể khiến model/tool chạy hai lần và tạo các message khác nhau cho cùng lượt.
+Re-running a snapshot replacement with the same payload is safer to retry than append, yet business logic does not automatically become exactly-once. An HTTP retry can execute the model/tool twice and produce different messages for the same turn.
 
-Nếu cần chính xác, dùng `turnId`/request ID, trạng thái lượt đã commit và cơ chế chống chạy đồng thời một key nghiệp vụ. Các tác vụ tool có tác dụng phụ phải sử dụng idempotency riêng của hệ thống đích.
+When precision is required, use a `turnId`/request ID, committed-turn status, and deduplication per business key. Tools with side effects must enforce idempotency on their own target systems.
 
-### 11.3. Backup/restore và schema migration
+### 11.3. Backup/Restore and Schema Migration
 
-Một hệ lưu trữ bền vững chỉ đáng tin khi có chiến lược khôi phục:
+A durable storage system is only trustworthy with a verified recovery strategy:
 
-1. Backup snapshot và dữ liệu mã hóa theo chính sách.
-2. Khôi phục thử vào môi trường độc lập.
-3. Đọc lại các message viết bởi codec/schema version cũ.
-4. Đối chiếu role, metadata, thứ tự, conversation ID và nội dung cần giữ.
-5. Thử trường hợp deployment mới còn đọc dữ liệu cũ.
-6. Không tự nạp lại message đã xóa bởi người dùng từ backup mà bỏ qua retention hoặc tombstone.
+1. Back up snapshots and encrypted data per policy.
+2. Perform test restores into an isolated environment.
+3. Read back messages written by older codec/schema versions.
+4. Verify roles, metadata, ordering, conversation IDs, and required content.
+5. Test mixed deployments where new code reads legacy data.
+6. Never resurrect user-deleted messages from backups in violation of retention or tombstones.
 
-Quyền riêng tư và yêu cầu xóa phải được áp dụng cả khi chuyển dữ liệu/migration; một backup kỹ thuật không đồng nghĩa được phép giữ vô hạn.
+Privacy and deletion requirements apply during data transfers and migrations as well; a technical backup does not grant permission to retain data indefinitely.
 
-## 12. Phân quyền và bảo mật cho custom repository
+## 12. Authorization and Security for a Custom Repository
 
-`ChatMemoryRepository` là một abstraction lưu trữ, **không phải service phân quyền**. Interface `findByConversationId(id)` chỉ nhận ID, không mang sẵn một principal/tenant đáng tin. Do vậy ứng dụng phải tổ chức:
+`ChatMemoryRepository` is a storage abstraction, **not an authorization service**. The `findByConversationId(id)` interface takes only an ID and carries no trusted principal/tenant. Therefore the application must enforce:
 
-1. **Conversation registry:** owner/tenant, trạng thái được phép đọc/ghi, thời hạn và quyền xóa.
-2. **Backend authorization:** kiểm tra trước khi truy xuất `ChatMemory` hoặc đưa ID vào memory Advisor.
-3. **Storage isolation:** bảo đảm key và namespace không va chạm giữa tenant; cân nhắc credential/partition phù hợp.
-4. **Encryption:** mã hóa đường truyền và dữ liệu lưu, quản lý khóa theo chính sách.
-5. **Data minimization:** loại bớt trường nhạy cảm, hạn chế thời hạn lưu, không serialize access token để tiện debug.
-6. **Observability:** ghi trạng thái, latency, lỗi, count message; tránh log nguyên văn prompt/history.
-7. **Input safety:** validate ID, kích thước payload, định dạng codec; không chạy deserialize tùy ý.
+1. **Conversation registry:** owner/tenant, read/write eligibility status, expiration, and deletion rights.
+2. **Backend authorization:** verify before querying `ChatMemory` or passing an ID to a memory Advisor.
+3. **Storage isolation:** guarantee keys and namespaces cannot collide across tenants; use appropriate credentials/partitions.
+4. **Encryption:** encrypt data in transit and at rest, managing keys per policy.
+5. **Data minimization:** strip sensitive fields, bound retention, and never serialize access tokens for debugging convenience.
+6. **Observability:** log status, latency, errors, and message counts; avoid logging raw prompts/history.
+7. **Input safety:** validate IDs, payload size, and codec format; never run arbitrary deserialization.
 
-### 12.1. Ví dụ service kiểm tra quyền
+### 12.1. Example Authorization-Checking Service
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -749,63 +749,63 @@ class SecureStudyAssistant {
     }
 }
 
-// Do ứng dụng định nghĩa, không phải Spring AI.
+// Application-defined, not Spring AI.
 interface ConversationAccess {
     void requireWritableByOwner(String userId, String conversationId);
 }
 ```
 
-`authenticatedUserId` phải do hệ thống xác thực phía server cung cấp; không chấp nhận một chuỗi `userId` do client tự khai báo để cấp quyền. Tầng kiểm tra phải xét owner/tenant và trạng thái như `ACTIVE`, `DELETING`, `DELETED`.
+`authenticatedUserId` must come from server-side authentication; never accept a client-supplied `userId` string for authorization. The check must evaluate owner/tenant and lifecycle states such as `ACTIVE`, `DELETING`, and `DELETED`.
 
-**Ranh giới bổ sung:** nếu repository custom được sử dụng bởi các luồng batch/import hoặc job nội bộ, các luồng đó cũng cần chính sách quyền và tránh trộn dữ liệu nhiều tenant. Không dựa vào một controller duy nhất để bảo đảm mọi caller đều đã kiểm tra.
+**Additional boundary:** if the custom repository is accessed by batch/import jobs or internal workers, those paths also need authorization policies and tenant isolation. Never rely on a single controller to guarantee every caller was checked.
 
-## 13. Media, tool messages và giới hạn tuần tự hóa
+## 13. Media, Tool Messages, and Serialization Limits
 
-Memory repository không mặc định là kho lưu byte ảnh/âm thanh, event tool hay bản transcript kiểm toán đầy đủ.
+A memory repository is not by default an image/audio blob store, tool-event store, or full audit transcript log.
 
-| Dữ liệu | Nhu cầu lưu | Khuyến nghị |
+| Data | Storage Need | Recommendation |
 | --- | --- | --- |
-| `UserMessage` văn bản | Text, role và metadata phù hợp | Codec round-trip có schema version |
-| `AssistantMessage` văn bản | Text, role; tool calls nếu có | Không bỏ trường tool call khi message chứa chúng |
-| `SystemMessage` | Nếu được memory policy gửi vào repository | Quy định được phép lưu hay không; giữ nguồn/role |
-| `ToolResponseMessage` | Tool call ID, tên công cụ và response tương ứng | Test riêng; không biến tất cả thành assistant text |
-| User message có ảnh | Text, MIME, media reference hoặc payload | Thường cần object storage riêng và cơ chế truy cập hợp lệ |
-| Audio/video | Payload lớn và metadata thời gian | Không mặc định serializer JSON của message sẽ giữ byte gốc |
-| RAG/vector memory | Embedding, metadata nguồn và quyền | `VectorStore` có vòng đời riêng, không tự đồng bộ với repository |
+| Text `UserMessage` | Text, role, and appropriate metadata | Schema-versioned round-trip codec |
+| Text `AssistantMessage` | Text, role; tool calls if present | Never drop tool-call fields when present |
+| `SystemMessage` | If forwarded to repository by memory policy | Define whether storable; preserve source/role |
+| `ToolResponseMessage` | Tool call ID, tool name, and matching response | Test explicitly; do not flatten everything to assistant text |
+| User message with image | Text, MIME, media reference, or payload | Usually needs separate object storage and valid access control |
+| Audio/video | Large payloads and timing metadata | Do not assume message JSON serializers keep raw bytes |
+| RAG/vector memory | Embeddings, source metadata, and permissions | `VectorStore` has its own lifecycle and does not auto-sync with repository |
 
-Khi dùng `MessageChatMemoryAdvisor`, Advisor có thể chỉ ghi các message cần duy trì hội thoại, **không phải toàn bộ tool events trung gian**. Vì vậy cần phân biệt:
+When using `MessageChatMemoryAdvisor`, the Advisor may persist only messages needed to sustain conversation flow, **not every intermediate tool event**. Thus distinguish:
 
-- **Advisor có gửi message đó vào ChatMemory không?**
-- **ChatMemory có chuyển nó tới repository không?**
-- **Codec và backend có giữ nguyên mọi trường không?**
+- **Does the Advisor pass that message to ChatMemory?**
+- **Does ChatMemory forward it to the repository?**
+- **Do the codec and backend preserve every field?**
 
-Nếu muốn lưu transcript đầy đủ hoặc audit tool execution, hãy thiết kế event store độc lập thay vì lạm dụng `ChatMemoryRepository`. Không replay lại các tool có tác dụng phụ chỉ vì muốn tái tạo history.
+If you need a full transcript or tool-execution audit, build an independent event store rather than overloading `ChatMemoryRepository`. Never replay tools with side effects just to reconstruct history.
 
-## 14. Test contract: điều kiện để đánh dấu adapter đã sẵn sàng
+## 14. Contract Tests: Criteria to Mark the Adapter Ready
 
-Một repository custom không nên được đánh giá chỉ bằng việc hai lượt chat có vẻ “nhớ nhau”. Cần một bộ kiểm thử tái sử dụng trên fake store và backend thật.
+A custom repository should never be judged ready just because two chat turns appear to “remember each other.” Maintain a reusable test suite run against both the fake store and the real backend.
 
-| Nhóm | Kịch bản | Kỳ vọng |
+| Category | Scenario | Expected Behavior |
 | --- | --- | --- |
-| Rỗng | `findByConversationId("new")` | Danh sách rỗng, không lẫn dữ liệu |
-| Ghi/đọc | `saveAll(id, [U1,A1])` rồi `find` | Giữ đúng role, text, thứ tự và metadata hỗ trợ |
-| **Replace** | `saveAll(id, [U1,A1])` rồi `saveAll(id, [U2])` | Chỉ còn U2, không append |
-| Phân vùng | Ghi C1/C2, xóa C1 | C2 không bị ảnh hưởng |
-| List | Ghi/xóa vài conversation, gọi `findConversationIds` | Các ID phản ánh trạng thái đã commit theo contract |
-| Window | `MessageWindowChatMemory.maxMessages(4)` rồi gửi nhiều lượt | Snapshot sau trim được phản ánh đúng |
-| Round-trip loại phức tạp | Tool calls, metadata, media refs | Bảo toàn hoặc báo unsupported rõ ràng |
-| Restart | Ghi rồi restart process/kết nối | History còn khi backend cam kết bền vững |
-| Failure | Backend timeout hoặc ghi lỗi giữa chừng | Không đọc được trạng thái nửa ghi; không báo thành công giả |
-| Đồng thời | Hai request cùng ID | Có chiến lược xử lý/quan sát lost update |
-| Retry | Chạy lại cùng lệnh/lượt logic | Không nhân đôi theo contract/idempotency nghiệp vụ |
-| Quyền | User B thử đọc/xóa ID của A | Backend từ chối trước khi truy xuất |
-| Retention | Hết hạn/xóa conversation, có in-flight request | Không tái xuất hiện dữ liệu sau cleanup |
-| Upgrade | Codec/schema version cũ | Dữ liệu được đọc/migrate hoặc báo lỗi có kiểm soát |
-| Tải | Nhiều conversation, message lớn, peak traffic | Latency, CPU, I/O và chi phí đạt SLO |
+| Empty | `findByConversationId("new")` | Empty list, no cross-data bleed |
+| Write/Read | `saveAll(id, [U1,A1])` then `find` | Preserves role, text, order, and supported metadata |
+| **Replace** | `saveAll(id, [U1,A1])` then `saveAll(id, [U2])` | Only U2 remains, no append |
+| Partitioning | Write C1/C2, delete C1 | C2 remains unaffected |
+| Listing | Write/delete several conversations, call `findConversationIds` | Returned IDs reflect committed state per contract |
+| Window | `MessageWindowChatMemory.maxMessages(4)` then send multiple turns | Trimmed snapshot reflected accurately |
+| Complex round-trip | Tool calls, metadata, media refs | Preserved or fails explicitly as unsupported |
+| Restart | Write then restart process/connection | History survives when backend guarantees durability |
+| Failure | Backend timeout or mid-write error | No half-written state readable; no false success |
+| Concurrency | Two requests with same ID | Clear handling strategy or lost-update detection |
+| Retry | Re-run same command/logical turn | No duplication per business contract/idempotency |
+| Authorization | User B tries to read/delete A's ID | Backend rejects before retrieval |
+| Retention | Conversation expires/deleted with in-flight request | Deleted data never reappears after cleanup |
+| Upgrade | Older codec/schema version | Data decoded/migrated or fails in controlled manner |
+| Load | Many conversations, large messages, peak traffic | Latency, CPU, I/O, and cost meet SLO |
 
-### 14.1. Test JUnit cho replace semantics
+### 14.1. JUnit Test for Replace Semantics
 
-Ví dụ khái niệm cho một bài kiểm tra tích hợp:
+Conceptual example for an integration test:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -842,161 +842,161 @@ class RepositoryContractTest {
 }
 ```
 
-Ví dụ dùng JUnit 5 và AssertJ; cần các dependency test phù hợp. Để chạy trên backend thật, thay `FakeConversationStorage` bằng adapter integration và cô lập dữ liệu test theo ID/ngữ cảnh.
+The example uses JUnit 5 and AssertJ; ensure matching test dependencies. To run against a real backend, replace `FakeConversationStorage` with the integration adapter and isolate test data by ID/context.
 
-### 14.2. Không bỏ qua kiểm thử dữ liệu không được hỗ trợ
+### 14.2. Never Skip Testing Unsupported Data
 
-Một test quan trọng khác:
+Another essential test:
 
 ```text
-GIVEN UserMessage chứa ảnh và text
-WHEN  codec chỉ hỗ trợ text
-THEN  saveAll phải từ chối rõ ràng trước khi commit
-AND   snapshot cũ vẫn còn nguyên
+GIVEN UserMessage containing image and text
+WHEN  codec supports text only
+THEN  saveAll must reject explicitly before committing
+AND   the previous snapshot remains intact
 
-GIVEN AssistantMessage có tool calls
-WHEN  codec chưa hỗ trợ tool call
-THEN  không ghi một AssistantMessage chỉ còn text mà làm mất call ID
+GIVEN AssistantMessage with tool calls
+WHEN  codec does not support tool calls yet
+THEN  do not write a text-only AssistantMessage that strips the call ID
 ```
 
-Nếu hệ thống quyết định hỗ trợ những loại đó, hãy thêm DTO/codec tương ứng rồi kiểm thử byte/metadata, quyền truy cập media, liên kết call ID và khả năng đọc lại sau restart.
+If the system chooses to support those types, add corresponding DTOs/codecs and test bytes/metadata, media access permissions, call ID linkage, and post-restart readback.
 
-## 15. Vận hành: đo chi phí và giới hạn tăng trưởng
+## 15. Operations: Measuring Cost and Bounding Growth
 
-Một custom repository phải có chỉ số riêng, không chỉ dựa vào tổng thời gian gọi model:
+A custom repository needs its own metrics rather than relying solely on end-to-end model call duration:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `repository.find.latency` / `save.latency` | Backend đọc/ghi chậm ở mức nào |
-| `repository.errors` | Timeout, serialization, permission, conflict |
-| Kích thước snapshot đã mã hóa | Chi phí network/storage và nguy cơ vượt giới hạn |
-| Số message theo conversation | Đánh giá policy cửa sổ và bản trùng |
-| Tần suất `saveAll` mỗi lượt | Phát hiện write amplification |
-| Số request đồng thời cùng ID | Đánh giá khả năng lost update |
-| Số bản ghi cần migration | Theo dõi thay đổi codec/schema |
-| Backlog của cleanup/retention | Dữ liệu nào còn sau deadline hoặc yêu cầu xóa |
-| Tỷ lệ readback sau restart thành công | Độ bền thật, không chỉ acknowledgment |
+| `repository.find.latency` / `save.latency` | How fast/slow backend reads and writes are |
+| `repository.errors` | Timeouts, serialization errors, permission denials, conflicts |
+| Encoded snapshot size | Network/storage cost and limit-breach risk |
+| Messages per conversation | Evaluates window policy and duplication |
+| `saveAll` rate per turn | Detects write amplification |
+| Concurrent requests on same ID | Measures lost-update exposure |
+| Records requiring migration | Tracks codec/schema transitions |
+| Cleanup/retention backlog | Data lingering past deadline or deletion request |
+| Post-restart readback success rate | True durability, not mere acknowledgments |
 
-### 15.1. Dự trù chi phí
+### 15.1. Budgeting Cost
 
-Tổng chi phí có thể gồm:
+Total cost typically consists of:
 
 ```text
-chi phí hệ lưu trữ
-  = dung lượng snapshot
-    + số lần read/write
+storage cost
+  = snapshot capacity
+    + read/write operations
     + replication / backup
-    + băng thông
+    + bandwidth
     + CPU/serialization
-    + quản trị / monitoring / migration
+    + administration / monitoring / migration
 
-chi phí AI
-  = token history đưa vào prompt
-    + token câu hỏi/đáp
-    + embedding/vector retrieval (nếu có)
-    + tool/model calls thêm
+AI cost
+  = history tokens injected into prompt
+    + question/answer tokens
+    + embedding/vector retrieval (if any)
+    + additional tool/model calls
 ```
 
-Đổi từ repository RAM sang kho bền vững có thể tăng độ trễ và chi phí I/O, nhưng bản thân việc lưu bền vững **không** làm context LLM dài hơn nếu chính sách `ChatMemory` không đổi. Ngược lại, tăng `maxMessages` có thể làm token prompt tăng dù backend rất nhanh.
+Moving from an in-memory repository to persistent storage can raise latency and I/O cost, yet persistence itself does **not** lengthen LLM context if the `ChatMemory` policy stays constant. Conversely, raising `maxMessages` increases prompt tokens even if the backend is blazingly fast.
 
-### 15.2. Khi nào không nên tự viết repository?
+### 15.2. When Not to Build a Custom Repository
 
-Nên ưu tiên adapter có sẵn khi:
+Prefer a built-in adapter when:
 
-- Hệ lưu trữ được hỗ trợ chính thức và đáp ứng yêu cầu durability, retention và bảo mật.
-- Đội ngũ chưa có năng lực kiểm thử serializer, concurrency và migration.
-- Nhu cầu chỉ là demo hoặc thử nghiệm ngắn hạn, chưa có ràng buộc nghiệp vụ về persistence.
-- Rủi ro nâng cấp và chi phí vận hành adapter custom lớn hơn lợi ích tích hợp backend riêng.
+- The storage system is officially supported and satisfies durability, retention, and security requirements.
+- The team lacks capacity to test serializers, concurrency, and migrations thoroughly.
+- The goal is a short-lived demo or prototype without durable persistence requirements.
+- Upgrade risk and custom adapter maintenance outweigh integrating a proprietary backend.
 
-Viết adapter custom phù hợp khi có yêu cầu thật như data residency, hệ lưu trữ độc quyền, chính sách lưu chuẩn hóa, tích hợp hạ tầng sẵn có hoặc đảm bảo vận hành mà adapter hiện tại không đáp ứng. Quyết định dựa trên **contract và SLO**, không chỉ sở thích database.
+Writing a custom adapter makes sense when real constraints exist—data residency, proprietary storage, standardized retention policies, existing infrastructure integration, or operational guarantees unmet by existing adapters. Decide based on **contracts and SLOs**, not database preference alone.
 
-## 16. Những lỗi thường gặp
+## 16. Common Pitfalls
 
-| Lỗi | Hậu quả | Cách sửa |
+| Pitfall | Consequence | Fix |
 | --- | --- | --- |
-| Triển khai `saveAll` bằng append | Bản trùng tăng và cửa sổ không trim được | Thay snapshot đúng contract |
-| `find` trả message không đúng thứ tự | Model hiểu sai tiến trình hội thoại | Lưu position/sequence và validate |
-| Trả `List.of()` khi DB timeout | Model trả lời thiếu ngữ cảnh nhưng không báo lỗi | Phân biệt not-found với storage failure |
-| Ghi codec chỉ có text nhưng nhận media/tool | Mất nội dung và call ID | Fail-fast hoặc mở rộng codec có test |
-| Dùng Java native serialization không version | Khó nâng cấp/khôi phục và có rủi ro | DTO/schema version, whitelist type |
-| Hai `saveAll` đồng thời | Lost update | Điều phối theo conversation, version/lock có thiết kế |
-| Sử dụng ID chung giữa tenant | Lẫn memory và rò dữ liệu | ID/namespace duy nhất, ACL trước Advisor |
-| Test bằng RAM rồi kết luận đã durable | Mất dữ liệu khi restart | Integration test trên backend thật |
-| Không xử lý `deleteByConversationId` | Memory còn dù user đã xóa | Xóa đúng ID, cleanup các kho liên quan |
-| `findConversationIds` scan toàn hệ thống vô hạn | Chậm, tốn phí hoặc lộ ID | Index, job quản trị và quyền truy cập |
-| Gắn cả custom repo và in-memory repo | Spring inject nhầm bean | Cấu hình bean rõ ràng |
-| Vừa tự ghi `add` vừa để Advisor ghi | Trùng message | Một nơi sở hữu việc ghi mỗi lượt |
-| Cleanup chạy khi stream còn in-flight | History xuất hiện lại sau xóa | Trạng thái DELETING, chặn ghi và đối soát |
+| Implementing `saveAll` as append | Duplicates grow and window fails to trim | Replace snapshot per contract |
+| `find` returns messages out of order | Model misunderstands conversation flow | Store and validate position/sequence |
+| Returning `List.of()` on DB timeout | Model answers without context and no error raised | Distinguish not-found from storage failure |
+| Using text-only codec for media/tools | Content and call IDs lost | Fail fast or extend codec with tests |
+| Unversioned Java native serialization | Hard upgrades/recovery and security risks | Versioned DTO/schema, type allowlist |
+| Two concurrent `saveAll` calls | Lost updates | Per-conversation coordination, proper versioning/locking |
+| Sharing IDs across tenants | Mixed memory and data leaks | Unique IDs/namespaces, ACL before Advisor |
+| Testing in RAM and assuming durability | Data loss on restart | Integration tests on real backend |
+| Ignoring `deleteByConversationId` | Memory persists after user deletes | Delete exact ID, clean up related stores |
+| `findConversationIds` scans entire DB unbounded | Slow, expensive, or leaks IDs | Indexing, admin jobs, and access control |
+| Wiring both custom and in-memory repos | Spring injects wrong bean | Explicit bean configuration |
+| Calling `add` manually alongside Advisor | Duplicate messages | Single write owner per turn |
+| Cleanup runs while stream is in-flight | Deleted history reappears | `DELETING` state, block writes, reconcile |
 
-## 17. Năm bài thực hành
+## 17. Five Hands-On Labs
 
-### Bài A — Hiện thực adapter cho một backend giả lập
+### Lab A — Implement an Adapter for a Mock Backend
 
-1. Viết `ConversationStorage` và `MessageCodec` theo ví dụ.
-2. Tạo `CustomChatMemoryRepository` và `FakeConversationStorage`.
-3. Ghi/đọc hai conversation độc lập với các message text.
-4. Thử `saveAll` lần hai bằng list ngắn hơn và kiểm tra không append.
-5. Xóa một conversation, kiểm tra conversation còn lại không thay đổi.
+1. Write `ConversationStorage` and `MessageCodec` following the example.
+2. Create `CustomChatMemoryRepository` and `FakeConversationStorage`.
+3. Write/read two independent conversations with text messages.
+4. Call `saveAll` a second time with a shorter list and verify no append occurs.
+5. Delete one conversation and verify the other remains untouched.
 
-**Tiêu chí đạt:** các contract cơ bản chạy đúng; thiếu ID trả list rỗng, ghi thay snapshot và xóa theo ID.
+**Acceptance criteria:** core contract tests pass; unknown IDs return empty lists, writes replace snapshots, and deletion is scoped by ID.
 
-### Bài B — Thay fake store bằng dịch vụ lưu trữ thật
+### Lab B — Swap the Fake Store for a Real Storage Service
 
-1. Chọn một backend chưa có adapter phù hợp với dependency hiện tại.
-2. Hiện thực `load/replace/delete/listConversationIds` trên client thật.
-3. Thiết lập schema/index theo khóa conversation và revision.
-4. Ghi message, restart ứng dụng/client, đọc lại và so role/text/thứ tự.
-5. Mô phỏng timeout hoặc mất kết nối khi replace; kiểm tra không có snapshot nửa ghi.
+1. Pick a backend lacking an adapter compatible with your dependencies.
+2. Implement `load/replace/delete/listConversationIds` against the real client.
+3. Configure schema/indexes keyed by conversation ID and revision.
+4. Write messages, restart the app/client, read back, and compare roles/text/order.
+5. Simulate a timeout or connection drop during replace; verify no half-written snapshot exists.
 
-**Tiêu chí đạt:** chứng minh durability và atomic replace trong môi trường backend thật, không chỉ in-memory test.
+**Acceptance criteria:** proves durability and atomic replacement in a real backend environment, not just in-memory tests.
 
-### Bài C — Kiểm thử window và codec phức tạp
+### Lab C — Test Windowing and Complex Codecs
 
-1. Cấu hình `MessageWindowChatMemory.maxMessages(4)` trên repository custom.
-2. Thêm ba cặp user/assistant theo từng lượt, đọc lại memory.
-3. Xác minh các message rời cửa sổ không còn trong snapshot được memory yêu cầu lưu.
-4. Thử gửi message có metadata, tool call hoặc media vào text-only codec; ghi nhận lỗi unsupported.
-5. Mở rộng codec cho một loại message cần thiết, rồi viết test round-trip trước/sau restart.
+1. Configure `MessageWindowChatMemory.maxMessages(4)` on the custom repository.
+2. Add three user/assistant pairs turn by turn and read back memory.
+3. Verify messages outside the window are absent from the snapshot saved by memory.
+4. Pass a message containing metadata, a tool call, or media to the text-only codec; verify the unsupported error.
+5. Extend the codec for one needed complex message type, then write round-trip tests before/after restart.
 
-**Tiêu chí đạt:** hiểu cửa sổ cắt message, repository thay snapshot và codec không bỏ dữ liệu âm thầm.
+**Acceptance criteria:** demonstrates window trimming, repository snapshot replacement, and codecs never dropping data silently.
 
-### Bài D — Đồng thời, retry và xóa
+### Lab D — Concurrency, Retries, and Deletion
 
-1. Tạo hai request cùng `conversationId`, cho chúng đọc một snapshot ban đầu.
-2. Điều khiển thứ tự ghi để tái hiện lost update.
-3. Bổ sung per-conversation coordination hoặc version protocol phù hợp.
-4. Thử request xóa khi một lượt model đang chạy; chặn ghi sau `DELETING`.
-5. Retry thao tác xóa và lưu, xác minh không xuất hiện dữ liệu đã xóa.
+1. Launch two requests with the same `conversationId` reading the same initial snapshot.
+2. Control write ordering to reproduce a lost update.
+3. Add per-conversation coordination or a suitable versioning protocol.
+4. Trigger a delete request while a model turn is running; block writes after `DELETING`.
+5. Retry delete and save operations and verify deleted data never reappears.
 
-**Tiêu chí đạt:** adapter và tầng ứng dụng cùng đảm bảo snapshot không bị ghi đè ngoài chính sách; không đánh đồng atomic write với atomic conversation.
+**Acceptance criteria:** adapter and application layers jointly prevent out-of-policy overwrites; do not equate atomic writes with atomic conversations.
 
-### Bài E — Quyền riêng tư và kiểm soát chi phí
+### Lab E — Privacy and Cost Control
 
-1. Tạo hai người dùng A/B và gắn owner với hai conversation ở registry backend.
-2. Cho B thử đọc/xóa ID của A; kiểm tra từ chối trước khi gọi memory.
-3. Ghi một số message dài, đo kích thước snapshot, số lần write và độ trễ.
-4. Thử thay `maxMessages` và so chi phí I/O với token prompt.
-5. Xóa conversation, xác minh repository và các bản sao ở vector/media/transcript theo policy.
+1. Create two users A and B and bind owners to two conversations in the backend registry.
+2. Have B attempt to read/delete A's ID; verify rejection before touching memory.
+3. Write several long messages and measure snapshot size, write count, and latency.
+4. Adjust `maxMessages` and compare I/O cost against prompt tokens.
+5. Delete a conversation and verify cleanup across the repository and vector/media/transcript copies per policy.
 
-**Tiêu chí đạt:** cô lập đúng dữ liệu giữa người dùng; có metric để đánh giá trade-off và quy trình xóa có thể xác minh.
+**Acceptance criteria:** strict user data isolation, metrics to evaluate trade-offs, and verifiable deletion workflows.
 
-## 18. Câu hỏi ôn tập
+## 18. Review Questions
 
-1. Tại sao có thể thay `ChatMemoryRepository` mà không cần thay `ChatClient`?
-2. `ChatMemory` và `ChatMemoryRepository` phân chia trách nhiệm thế nào?
-3. Bốn method cơ bản của `ChatMemoryRepository` giải quyết những thao tác gì?
-4. Vì sao `saveAll` phải thay tập message thay vì append tất cả mỗi lần?
-5. Làm thế nào giữ đúng role và thứ tự message khi lưu vào một document store?
-6. Vì sao codec text-only nên từ chối tool message/media thay vì bỏ các phần không hiểu?
-7. `schemaVersion` và `revision` khác nhau ở mục đích nào?
-8. Nếu backend replace nguyên tử, vì sao hai request cùng conversation vẫn có thể lost update?
-9. `findByConversationId` nên làm gì khi không có ID và khi backend timeout?
-10. Ai chịu trách nhiệm kiểm tra owner/tenant trước khi truyền conversation ID tới Advisor?
-11. Thêm custom repository vào Spring Boot cần chú ý điều gì khi starter đã auto-config một repository khác?
-12. Vì sao test bằng fake store không đủ để tuyên bố hệ thống durable?
-13. Thao tác `ChatMemory.clear(id)` có xóa transcript, tool audit, media và `VectorStore` không?
-14. Cần kiểm tra gì khi xóa conversation trong lúc model đang xử lý?
-15. Nếu `MessageWindowChatMemory.maxMessages(10)`, điều gì quyết định số token thực tế gửi đến model?
-16. Bạn sẽ chọn build adapter custom hay dùng repository được hỗ trợ sẵn theo những tiêu chí nào?
+1. Why can `ChatMemoryRepository` be replaced without changing `ChatClient`?
+2. How do `ChatMemory` and `ChatMemoryRepository` divide responsibilities?
+3. What operations do the four basic `ChatMemoryRepository` methods cover?
+4. Why must `saveAll` replace the message set rather than appending all messages every time?
+5. How do you preserve message roles and ordering when persisting to a document store?
+6. Why should a text-only codec reject tool messages/media instead of dropping unrecognized parts?
+7. How do `schemaVersion` and `revision` differ in purpose?
+8. If the backend replaces atomically, why can two concurrent requests for the same conversation still cause lost updates?
+9. What should `findByConversationId` do when an ID is missing versus when the backend times out?
+10. Who is responsible for checking owner/tenant before passing a conversation ID to an Advisor?
+11. When adding a custom repository to Spring Boot, what must you watch out for if a starter auto-configures another repository?
+12. Why are fake-store tests insufficient to claim a system is durable?
+13. Does `ChatMemory.clear(id)` delete transcripts, tool audits, media, and `VectorStore` entries?
+14. What must be verified when deleting a conversation while a model call is running?
+15. With `MessageWindowChatMemory.maxMessages(10)`, what determines the actual number of tokens sent to the model?
+16. By what criteria would you choose between building a custom adapter and using an officially supported repository?
 
-**Ghi nhớ:** custom `ChatMemoryRepository` không chỉ là cầu nối giữa Spring AI và database. Nó là một **hợp đồng dữ liệu**: đọc đúng ID/role/thứ tự, ghi **thay snapshot**, xóa đúng phạm vi, giữ định dạng có version và báo lỗi trung thực. Hãy tách backend client khỏi codec, kiểm thử round-trip và restart trước khi đưa vào `MessageWindowChatMemory` và Advisor; đồng thời thiết kế quyền truy cập, đồng thời, retry, retention và giới hạn chi phí ở tầng ứng dụng. Khi ranh giới giữa `ChatMemoryRepository`, `ChatMemory` và `ChatClient` rõ ràng, bạn có thể tích hợp hệ lưu trữ mới mà không đánh đổi tính đúng đắn và an toàn của ngữ cảnh hội thoại.
+**Key takeaway:** a custom `ChatMemoryRepository` is more than a bridge between Spring AI and a database. It is a **data contract**: reading exact IDs/roles/order, performing **snapshot-replacement writes**, deleting strictly within scope, maintaining a versioned format, and reporting errors honestly. Separate the backend client from the codec, test round-trips and restarts before wiring into `MessageWindowChatMemory` and Advisors, and design access control, concurrency, retries, retention, and cost bounds at the application layer. When boundaries between `ChatMemoryRepository`, `ChatMemory`, and `ChatClient` remain clear, you can integrate new storage systems without sacrificing conversational correctness or safety.

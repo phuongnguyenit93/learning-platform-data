@@ -1,14 +1,14 @@
-# Audit hypermedia response
+# Auditing Hypermedia Responses
 
-## Mục tiêu
+## Objectives
 
-Sau bài này, bạn có thể xác định những quyết định bảo mật được phản ánh trong hypermedia response, ghi nhận relation được công bố hoặc bị ẩn theo quyền và trạng thái nghiệp vụ, tương quan các quyết định đó với request và principal, tránh đưa dữ liệu nhạy cảm vào audit log, đồng thời kiểm thử cả việc ẩn link lẫn việc endpoint đích vẫn thực thi authorization.
+After this lesson, you will be able to identify security decisions reflected in hypermedia responses, record which relations are advertised or hidden by permission and business state, correlate those decisions with requests and principals, avoid placing sensitive data into audit logs, and test both link hiding and target-endpoint authorization enforcement.
 
-## 1. Vì sao cần audit hypermedia response?
+## 1. Why audit hypermedia responses?
 
-Một hypermedia response không chỉ chứa dữ liệu. Các link còn cho client biết tài nguyên nào có thể được khám phá và hành động nào được công bố tại thời điểm response được tạo.
+A hypermedia response contains more than data. Links also inform the client which resources can be discovered and which actions are advertised when the response is built.
 
-Ví dụ, một đơn hàng đang chờ thanh toán có thể cung cấp link hủy:
+For example, an order awaiting payment can provide a cancel link:
 
 ```json
 {
@@ -25,36 +25,36 @@ Ví dụ, một đơn hàng đang chờ thanh toán có thể cung cấp link h�
 }
 ```
 
-Nếu người dùng không có quyền hủy, link này không nên xuất hiện trong representation của họ. Việc audit hypermedia response giúp trả lời các câu hỏi:
+If a user lacks cancellation permission, this link should not appear in their representation. Auditing hypermedia responses helps answer questions such as:
 
-- Principal nào nhận được link của một hành động nhạy cảm?
-- Link nào được công bố và link nào bị ẩn?
-- Quy tắc quyền hoặc trạng thái nghiệp vụ nào quyết định kết quả?
-- Quyết định đó thuộc request và tài nguyên nào?
-- Sau khi link được công bố, request gọi endpoint đích có được kiểm tra quyền lại không?
+- Which principal received a link for a sensitive action?
+- Which links were advertised and which were hidden?
+- Which permission rule or business state determined the outcome?
+- Which request and resource did that decision belong to?
+- After the link was advertised, was authorization re-checked on the request calling the target endpoint?
 
-Audit này hữu ích khi điều tra quyền truy cập, xác minh chính sách, phát hiện lỗi assembler và chứng minh API chỉ công bố các khả năng phù hợp với ngữ cảnh.
+This auditing is useful when investigating access rights, verifying policies, catching assembler bugs, and demonstrating that the API only advertises contextually appropriate capabilities.
 
-## 2. Link visibility là một quyết định bảo mật
+## 2. Link visibility is a security decision
 
-Một link như `cancel`, `approve`, `refund` hoặc `download-invoice` có thể tiết lộ rằng một hành động tồn tại và cho biết URI để gọi hành động đó. Vì vậy, việc thêm link vào representation cần dựa trên quyền và trạng thái tài nguyên.
+A link such as `cancel`, `approve`, `refund`, or `download-invoice` can disclose that an action exists and reveal the URI to invoke it. Therefore, adding links to a representation must depend on permissions and resource state.
 
-Có thể phân loại quyết định thành:
+Decisions can be categorized as:
 
-| Quyết định | Ý nghĩa | Ví dụ |
+| Decision | Meaning | Example |
 |---|---|---|
-| `INCLUDED` | Link được đưa vào response | Người dùng có quyền hủy và đơn hàng còn ở trạng thái cho phép |
-| `OMITTED_NOT_AUTHORIZED` | Link bị ẩn vì principal không có quyền | Người dùng chỉ có quyền xem đơn hàng |
-| `OMITTED_INVALID_STATE` | Hành động không hợp lệ theo trạng thái nghiệp vụ | Đơn hàng đã giao nên không thể hủy |
-| `OMITTED_POLICY` | Link bị ẩn theo chính sách khác | Tính năng bị tắt cho tenant |
+| `INCLUDED` | Link was included in the response | User has cancel permission and the order is still in an eligible state |
+| `OMITTED_NOT_AUTHORIZED` | Link was hidden because the principal lacks permission | User only has permission to view the order |
+| `OMITTED_INVALID_STATE` | Action is invalid for the business state | Order is already shipped and cannot be canceled |
+| `OMITTED_POLICY` | Link was hidden due to another policy | Feature is disabled for the tenant |
 
-Phân biệt lý do bị ẩn giúp đội vận hành biết vấn đề nằm ở authorization hay ở state transition. Tuy nhiên, reason code là dữ liệu nội bộ của audit; không nhất thiết phải trả lý do chi tiết cho client vì điều đó có thể tiết lộ chính sách hoặc trạng thái nhạy cảm.
+Distinguishing omission reasons helps operations teams see whether an issue stems from authorization or from a state transition. However, reason codes are internal audit data; you do not necessarily return detailed reasons to the client because doing so can leak policies or sensitive state.
 
-Không nên coi sự vắng mặt của link là cơ chế bảo vệ duy nhất. Client có thể lưu URI từ response cũ, tự tạo request hoặc gọi endpoint trực tiếp. Server phải kiểm tra quyền trên mọi request đến endpoint đích.
+Do not treat the absence of a link as the sole protective mechanism. Clients can save URIs from old responses, craft requests themselves, or call endpoints directly. The server must check permissions on every request to the target endpoint.
 
-## 3. Luồng tạo response và audit
+## 3. Response-building and audit flow
 
-Một luồng xử lý có thể được tổ chức như sau:
+A processing flow can be organized as follows:
 
 ```mermaid
 flowchart TD
@@ -68,39 +68,39 @@ flowchart TD
     I[Client calls action link] --> J[Authorize target endpoint again]
 ```
 
-Các thành phần có trách nhiệm riêng:
+Each component has a distinct responsibility:
 
-- Spring Security xác thực principal và áp dụng authorization cho request.
-- Service hoặc policy component đánh giá quyền đối với tài nguyên và hành động.
-- Representation assembler chỉ thêm link khi chính sách cho phép và trạng thái nghiệp vụ phù hợp.
-- Audit component ghi nhận quyết định công bố hoặc ẩn relation.
-- HTTP filter hoặc request observability layer ghi nhận kết quả request, status và correlation ID.
-- Endpoint đích thực thi authorization độc lập khi client gọi link.
+- Spring Security authenticates the principal and applies request authorization.
+- A service or policy component evaluates permissions for the resource and action.
+- The representation assembler adds links only when policy permits and business state is suitable.
+- The audit component records decisions to advertise or hide relations.
+- An HTTP filter or request observability layer records request outcome, status, and correlation ID.
+- The target endpoint enforces authorization independently when the client calls the link.
 
-Audit quyết định tạo link và audit kết quả HTTP là hai sự kiện khác nhau. Assembler biết link nào nó định đưa vào model; filter biết request hoàn tất với status nào. Tương quan chúng bằng request ID giúp phát hiện trường hợp representation đã được tạo nhưng serialization hoặc xử lý HTTP thất bại.
+Auditing link-creation decisions and auditing HTTP outcomes are two separate events. The assembler knows which links it intends to place into the model; the filter knows which status code the request completed with. Correlating them by request ID helps detect cases where a representation was built but serialization or HTTP handling failed.
 
-## 4. Những trường nên có trong audit event
+## 4. Fields to include in an audit event
 
-Một audit event hữu ích cần đủ ngữ cảnh để điều tra mà không lưu cả representation.
+A useful audit event needs enough context for investigation without storing the entire representation.
 
-| Trường | Mục đích | Ví dụ |
+| Field | Purpose | Example |
 |---|---|---|
-| `occurredAt` | Thời điểm quyết định | Timestamp UTC |
-| `requestId` | Tương quan các sự kiện của request | Correlation ID |
-| `actorRef` | Principal thực hiện request | Subject ID đã chuẩn hóa hoặc pseudonymized |
-| `tenantRef` | Phạm vi tenant nếu có | Tenant key nội bộ |
-| `resourceType` | Loại tài nguyên | `Order` |
-| `resourceRef` | Tham chiếu tài nguyên | ID nội bộ hoặc mã đã che |
-| `relation` | Link relation được đánh giá | URI relation của `cancel` |
-| `decision` | Kết quả | `INCLUDED` hoặc `OMITTED_NOT_AUTHORIZED` |
-| `policyId` | Chính sách được áp dụng | `order.cancel` |
-| `reasonCode` | Mã lý do nội bộ | `MISSING_PERMISSION` |
-| `responseStatus` | Kết quả HTTP khi request hoàn tất | `200`, `403` |
-| `mediaType` | Định dạng response | `application/hal+json` |
+| `occurredAt` | Timestamp of the decision | UTC timestamp |
+| `requestId` | Correlates events of a request | Correlation ID |
+| `actorRef` | Principal executing the request | Normalized or pseudonymized subject ID |
+| `tenantRef` | Tenant scope if applicable | Internal tenant key |
+| `resourceType` | Resource type | `Order` |
+| `resourceRef` | Resource reference | Internal ID or masked identifier |
+| `relation` | Link relation evaluated | Relation URI for `cancel` |
+| `decision` | Outcome | `INCLUDED` or `OMITTED_NOT_AUTHORIZED` |
+| `policyId` | Applied policy | `order.cancel` |
+| `reasonCode` | Internal reason code | `MISSING_PERMISSION` |
+| `responseStatus` | HTTP outcome when request completed | `200`, `403` |
+| `mediaType` | Response format | `application/hal+json` |
 
-Không phải hệ thống nào cũng cần tất cả trường. Chọn schema dựa trên yêu cầu điều tra, retention và quy định dữ liệu của tổ chức.
+Not every system needs every field. Choose a schema based on your investigation requirements, retention rules, and organizational data policies.
 
-Một event tối thiểu có thể được biểu diễn bằng Java record:
+A minimal event can be represented as a Java record:
 
 ```java
 import java.time.Instant;
@@ -119,19 +119,19 @@ public record HypermediaLinkAuditEvent(
 }
 ```
 
-`actorRef` và `resourceRef` nên là định danh đã được kiểm soát. Nếu ID gốc có thể tiết lộ thông tin cá nhân hoặc bí mật nghiệp vụ, dùng giá trị pseudonymized hoặc mã tham chiếu nội bộ phù hợp.
+`actorRef` and `resourceRef` should be controlled identifiers. If the raw ID could disclose personal information or business secrets, use a pseudonymized value or an appropriate internal reference key.
 
-## 5. Không ghi toàn bộ href hoặc response body một cách mặc định
+## 5. Do not log full hrefs or response bodies by default
 
-Href có thể chứa thông tin nhạy cảm, chẳng hạn query parameter chứa email, mã hồ sơ, token tải xuống hoặc dữ liệu tìm kiếm. Response body có thể chứa PII, dữ liệu tài chính hoặc nội dung nghiệp vụ.
+An href can contain sensitive data, such as query parameters holding emails, case numbers, download tokens, or search terms. A response body can contain PII, financial data, or business content.
 
-Audit thường chỉ cần relation và loại target. Thay vì ghi:
+Audits usually need only the relation and target type. Instead of logging:
 
 ```text
 href=https://api.example.com/orders/42/invoice?access_token=eyJ...
 ```
 
-hãy ghi dữ liệu có cấu trúc:
+log structured data:
 
 ```json
 {
@@ -142,23 +142,23 @@ hãy ghi dữ liệu có cấu trúc:
 }
 ```
 
-Các nguyên tắc bảo vệ log:
+Log-protection principles:
 
-- Không ghi access token, refresh token, cookie, session ID hoặc header `Authorization`.
-- Tránh ghi query string và fragment của href.
-- Không ghi toàn bộ response body chỉ để biết link nào đã xuất hiện.
-- Không ghi dữ liệu cá nhân nếu không cần cho mục đích audit.
-- Dùng route template hoặc target type thay cho URL cụ thể khi có thể.
-- Hạn chế quyền đọc audit log, đặt retention và bảo vệ tính toàn vẹn của log.
-- Chuẩn hóa và giới hạn độ dài dữ liệu đầu vào để giảm nguy cơ log injection.
+- Never log access tokens, refresh tokens, cookies, session IDs, or the `Authorization` header.
+- Avoid logging query strings and fragments of hrefs.
+- Never log the entire response body just to find out which links appeared.
+- Do not log personal data when unnecessary for audit purposes.
+- Prefer route templates or target types over concrete URLs whenever possible.
+- Restrict read access to audit logs, enforce retention, and protect log integrity.
+- Normalize and bound the length of input data to reduce log injection risk.
 
-Nếu cần lưu URI để điều tra một trường hợp cụ thể, hãy dùng cơ chế masking hoặc allowlist các thành phần được phép. Không đưa token hoặc credential vào event kể cả khi log được lưu trong hệ thống nội bộ.
+If a URI must be stored to investigate a specific case, use masking or an allowlist of permitted components. Never place tokens or credentials into events even when logs are stored in an internal system.
 
-## 6. Đặt kiểm tra quyền ở policy component dùng chung
+## 6. Placing permission checks in a shared policy component
 
-Assembler cần biết có nên công bố một hành động hay không. Controller hoặc service thực hiện hành động cũng phải dùng cùng chính sách để tránh tình trạng link và endpoint có cách đánh giá quyền khác nhau.
+The assembler needs to know whether to advertise an action. The controller or service executing the action must also use the same policy so links and endpoints never evaluate permissions differently.
 
-Ví dụ interface policy:
+Example policy interface:
 
 ```java
 import java.util.UUID;
@@ -172,9 +172,9 @@ public interface OrderAccessPolicy {
 }
 ```
 
-Implementation có thể kiểm tra authority, chủ sở hữu tài nguyên, tenant và trạng thái nghiệp vụ. Không nên đặt toàn bộ quy tắc này rải rác trong controller và assembler.
+The implementation can check authorities, resource owner, tenant, and business state. Do not scatter all these rules across controllers and assemblers.
 
-Có thể dùng method security để bảo vệ endpoint thực hiện hành động:
+Method security can protect the action-executing endpoint:
 
 ```java
 import java.util.UUID;
@@ -191,13 +191,13 @@ public ResponseEntity<Void> cancel(@PathVariable UUID id) {
 }
 ```
 
-Ứng dụng cần bật method security bằng `@EnableMethodSecurity` và đăng ký bean `orderAccessPolicy`. Tên bean trong biểu thức `@PreAuthorize` phải khớp với tên bean thực tế.
+The application needs method security enabled via `@EnableMethodSecurity` and the `orderAccessPolicy` bean registered. The bean name in the `@PreAuthorize` expression must match the actual bean name.
 
-Nếu thao tác có thể được gọi từ nhiều controller, message handler hoặc service entry point, hãy bảo vệ ở tầng service thích hợp để mọi đường gọi đều được kiểm tra. Annotation trên controller không nên là lớp bảo vệ duy nhất nếu service còn được gọi trực tiếp từ nơi khác.
+If an operation can be invoked from multiple controllers, message handlers, or service entry points, protect the appropriate service layer so every call path is checked. Annotations on a controller must not be the sole protective layer if the service is also called directly from elsewhere.
 
-## 7. Ghi nhận link được công bố trong assembler
+## 7. Recording advertised links in the assembler
 
-Ví dụ dưới đây dùng relation URI riêng cho hành động hủy và hóa đơn. Nếu API dùng HAL CURIE, relation URI có thể được hiển thị dưới dạng prefix rút gọn đã cấu hình.
+The example below uses custom relation URIs for the cancel and invoice actions. If the API uses HAL CURIEs, relation URIs can be rendered using the configured shortened prefix.
 
 ```java
 import java.util.UUID;
@@ -275,21 +275,21 @@ public class OrderModelAssembler
 }
 ```
 
-Ví dụ giả định `OrderModel`, `OrderController`, `OrderAccessPolicy` và `HypermediaAuditRecorder` đã được định nghĩa trong ứng dụng.
+The example assumes `OrderModel`, `OrderController`, `OrderAccessPolicy`, and `HypermediaAuditRecorder` are defined in the application.
 
-Các điểm quan trọng:
+Key points:
 
-1. Link `self` được thêm theo chính sách đọc tài nguyên của endpoint.
-2. Link `cancel` chỉ được thêm khi cả trạng thái đơn hàng và authorization đều cho phép.
-3. Link `invoice` được đánh giá bằng quyền đọc hóa đơn.
-4. Mỗi quyết định được ghi nhận bằng relation, policy ID và reason code.
-5. Audit event không cần lưu href đầy đủ hoặc response body.
+1. The `self` link is added according to the endpoint's resource read policy.
+2. The `cancel` link is added only when both order state and authorization allow it.
+3. The `invoice` link is evaluated against invoice-reading permission.
+4. Every decision is recorded with relation, policy ID, and reason code.
+5. Audit events do not need to store full hrefs or response bodies.
 
-Trong ứng dụng thực tế, việc lấy principal có thể được đóng gói trong một `CurrentActor` hoặc `AuthenticationFacade` để assembler không phụ thuộc trực tiếp vào `SecurityContextHolder`. Ví dụ trên giữ cách truy xuất tường minh để dễ thấy ngữ cảnh authorization.
+In a real application, principal retrieval can be encapsulated in a `CurrentActor` or `AuthenticationFacade` so the assembler does not depend directly on `SecurityContextHolder`. The example above keeps retrieval explicit to highlight the authorization context.
 
-## 8. Định nghĩa audit recorder
+## 8. Defining an audit recorder
 
-Assembler chỉ nên gọi một abstraction chịu trách nhiệm ghi event. Nó không cần biết event được lưu trong database, gửi đến log collector hay chuyển vào message broker.
+The assembler should only call an abstraction responsible for recording events. It does not need to know whether events are stored in a database, shipped to a log collector, or published to a message broker.
 
 ```java
 import org.springframework.hateoas.LinkRelation;
@@ -306,7 +306,7 @@ public interface HypermediaAuditRecorder {
 }
 ```
 
-Implementation có thể xây event có cấu trúc và gửi đến `AuditSink`:
+An implementation can construct a structured event and forward it to an `AuditSink`:
 
 ```java
 public interface AuditSink {
@@ -315,42 +315,42 @@ public interface AuditSink {
 }
 ```
 
-Recorder có thể lấy request ID từ tracing context và actor reference từ security context, sau đó tạo event. Nên kiểm soát cách xử lý khi audit sink không sẵn sàng:
+The recorder can obtain the request ID from the tracing context and the actor reference from the security context, then construct the event. Handle audit sink unavailability deliberately:
 
-- Với audit bắt buộc cho yêu cầu tuân thủ, có thể cần ghi bền vững trước khi response được phát hành hoặc dùng transactional outbox.
-- Với telemetry hỗ trợ vận hành, có thể chấp nhận queue hoặc ghi bất đồng bộ, nhưng phải có metric cho event bị mất.
-- Không để exception ghi log vô tình làm lộ dữ liệu hoặc biến một quyết định authorization thành cho phép.
+- For mandatory compliance audits, durable persistence before emitting the response or a transactional outbox may be required.
+- For operational telemetry, queuing or asynchronous writes may be acceptable, provided metrics track dropped events.
+- Never allow a logging exception to accidentally leak data or turn an authorization decision into an allowance.
 
-Chính sách fail-open hay fail-closed phải được chọn theo yêu cầu hệ thống. Không được bỏ qua kiểm tra quyền chỉ vì audit sink gặp lỗi.
+Choose a fail-open or fail-closed policy according to system requirements. Never skip permission checks just because the audit sink encountered an error.
 
-## 9. Tương quan quyết định link với kết quả HTTP
+## 9. Correlating link decisions with HTTP outcomes
 
-Event do assembler tạo cho biết link đã được quyết định đưa vào model hay bị ẩn. Nó chưa chứng minh response cuối cùng đã được gửi thành công: serializer có thể lỗi, client có thể ngắt kết nối hoặc một exception có thể thay đổi status.
+Events emitted by the assembler indicate whether a link was slated for inclusion or omission. They do not prove the final response was sent successfully: serialization might fail, the client might disconnect, or an exception might change the status code.
 
-Vì vậy, nên có thêm request completion event ở tầng HTTP, dùng cùng request ID:
+Therefore, also emit a request-completion event at the HTTP layer using the same request ID:
 
-| Event | Thời điểm | Thông tin |
+| Event | Timing | Information |
 |---|---|---|
-| `hypermedia.link.decision` | Khi assembler đánh giá relation | Actor, resource, relation, decision, policy |
-| `http.request.completed` | Khi request kết thúc | Request ID, route template, status, response media type, duration |
+| `hypermedia.link.decision` | When the assembler evaluates a relation | Actor, resource, relation, decision, policy |
+| `http.request.completed` | When the request finishes | Request ID, route template, status, response media type, duration |
 
-Không cần capture response body để tương quan. Request completion event xác nhận request kết thúc; link decision events cho biết những relation assembler đã chọn.
+There is no need to capture the response body to correlate them. The request-completion event confirms the request finished; link-decision events show which relations the assembler selected.
 
-Nếu cần xác minh chính xác representation được gửi ra, hãy kiểm tra response trong integration test hoặc dùng instrumentation có kiểm soát. Tránh bật body logging toàn cục trên production chỉ để audit link.
+If you need to verify the exact serialized representation sent out, check the response in integration tests or use controlled instrumentation. Avoid enabling global body logging in production merely to audit links.
 
-## 10. Audit collection response mà không tạo log quá lớn
+## 10. Auditing collection responses without creating oversized logs
 
-Collection có thể chứa hàng trăm hoặc hàng nghìn item. Nếu ghi một event cho mọi `self` link, log sẽ rất lớn nhưng ít giá trị bảo mật.
+A collection can contain hundreds or thousands of items. Emitting an event for every `self` link produces huge logs with little security value.
 
-Có thể áp dụng các quy tắc:
+You can apply the following rules:
 
-- Chỉ audit relation nhạy cảm như `approve`, `cancel`, `refund`, `download` hoặc link chứa dữ liệu hạn chế.
-- Ghi event theo từng quyết định quan trọng, không audit mọi `self` link.
-- Với collection, ghi số item và số link nhạy cảm được công bố theo relation.
-- Khi cần điều tra một item cụ thể, ghi event chi tiết cho item đó theo policy.
-- Giới hạn kích thước event và tránh đưa danh sách href vào log.
+- Audit only sensitive relations such as `approve`, `cancel`, `refund`, `download`, or links exposing restricted data.
+- Emit events for significant decisions, rather than auditing every `self` link.
+- For collections, record the item count and how many sensitive links were advertised per relation.
+- When a specific item needs investigation, emit detailed events for that item per policy.
+- Bound event sizes and avoid putting lists of hrefs into logs.
 
-Ví dụ event tổng hợp:
+Example aggregate event:
 
 ```json
 {
@@ -365,11 +365,11 @@ Ví dụ event tổng hợp:
 }
 ```
 
-Chỉ dùng aggregate khi nó đáp ứng mục tiêu audit. Nếu cần truy vết quyết định của một item cụ thể, cần event chi tiết hoặc một cơ chế sampling có kiểm soát; không nên suy ra rằng mọi item đều có cùng kết quả từ một con số tổng.
+Use aggregates only when they satisfy your audit goals. If you must trace the decision for a specific individual item, detailed events or controlled sampling are required; do not infer every item's outcome from a single aggregate count.
 
-## 11. Kiểm thử link theo quyền
+## 11. Testing links by permission
 
-Kiểm thử cần xác nhận representation khác nhau theo principal và trạng thái. Ví dụ người có quyền hủy nhận được link:
+Tests should verify that representations vary by principal and state. For example, a user with cancel permission receives the link:
 
 ```java
 @Test
@@ -384,7 +384,7 @@ void includesCancelLinkForAuthorizedUser() throws Exception {
 }
 ```
 
-Người không có quyền hủy không nhận link:
+A user without cancel permission does not receive the link:
 
 ```java
 @Test
@@ -399,13 +399,13 @@ void omitsCancelLinkForReadOnlyUser() throws Exception {
 }
 ```
 
-Các test giả định HAL dùng relation URI đầy đủ. Nếu ứng dụng cấu hình CURIE, key trong JSON có thể là dạng prefix như `acme:cancel`; hãy kiểm tra đúng representation thực tế.
+These tests assume HAL uses full relation URIs. If the application configures CURIEs, the JSON key may use a shortened prefix such as `acme:cancel`; assert against the actual representation.
 
-Cần chuẩn bị dữ liệu và mock policy sao cho test phản ánh đúng trạng thái. Không chỉ kiểm tra role chung nếu quyết định còn phụ thuộc owner, tenant hoặc trạng thái đơn hàng.
+Prepare test fixtures and mock policies so tests reflect real states accurately. Do not test only broad roles if decisions also depend on owner, tenant, or order state.
 
-## 12. Kiểm thử endpoint đích độc lập với link visibility
+## 12. Testing target endpoints independently of link visibility
 
-Một test quan trọng là gọi trực tiếp endpoint hủy bằng principal không có quyền, dù link đã bị ẩn khỏi response:
+A critical test is invoking the cancel endpoint directly with an unauthorized principal, even though the link was hidden from the response:
 
 ```java
 @Test
@@ -416,17 +416,17 @@ void deniesDirectCancelRequestWithoutPermission() throws Exception {
 }
 ```
 
-Test này chứng minh endpoint thực thi authorization độc lập với assembler. Nếu chỉ kiểm tra link không xuất hiện, một client có URI cũ vẫn có thể gọi endpoint thành công và vượt qua chính sách mong muốn.
+This test proves the endpoint enforces authorization independently of the assembler. If you only verify that the link is absent, a client holding an old URI could still call the endpoint successfully and bypass the intended policy.
 
-Cũng nên kiểm tra người dùng có quyền nhận link thì endpoint đích thực sự cho phép hành động, với trạng thái và dữ liệu phù hợp. Điều đó giúp phát hiện lệch giữa policy dùng để tạo link và policy dùng để thực thi hành động.
+Also verify that a user who is allowed to receive the link can actually execute the action at the target endpoint under valid state and data conditions. This catches drift between the link-building policy and the action-execution policy.
 
-Nếu hệ thống cố ý trả `404 Not Found` thay vì `403 Forbidden` để che giấu sự tồn tại của tài nguyên, test phải phản ánh chính sách concealment đó.
+If the system intentionally returns `404 Not Found` instead of `403 Forbidden` to conceal resource existence, tests must reflect that concealment policy.
 
-## 13. Kiểm thử audit event
+## 13. Testing audit events
 
-Ngoài response, cần xác nhận audit recorder nhận đúng decision và reason code. Có thể mock recorder trong test assembler hoặc dùng test bean thu thập event.
+Beyond the response, verify that the audit recorder receives the right decision and reason code. You can mock the recorder in assembler tests or use a test bean that collects events.
 
-Ví dụ với Mockito:
+Example with Mockito:
 
 ```java
 verify(audit).record(
@@ -439,66 +439,65 @@ verify(audit).record(
 );
 ```
 
-Với trường hợp được phép, kiểm tra `INCLUDED` và `PERMITTED`. Với trạng thái không hợp lệ, kiểm tra `OMITTED_INVALID_STATE` và reason code tương ứng.
+For the permitted case, verify `INCLUDED` and `PERMITTED`. For invalid state, verify `OMITTED_INVALID_STATE` and the corresponding reason code.
 
-Nên kiểm tra thêm:
+Additional checks to include:
 
-1. Mỗi relation nhạy cảm được đánh giá đúng một lần cho một representation.
-2. Event có request ID để liên kết với request completion log.
-3. Actor reference đúng principal hoặc anonymous actor theo chính sách.
-4. Event không chứa token, cookie, authorization header hoặc query string.
-5. Audit sink lỗi được xử lý theo fail-open/fail-closed policy đã chọn.
-6. Event collection aggregate có số lượng phù hợp với representation.
-7. Link bị ẩn không xuất hiện trong response HAL.
-8. Endpoint đích vẫn từ chối request trái quyền.
+1. Each sensitive relation is evaluated once per representation.
+2. Events carry a request ID to link with request-completion logs.
+3. Actor references match the principal or anonymous actor per policy.
+4. Events contain no tokens, cookies, authorization headers, or query strings.
+5. Audit sink failures are handled according to the chosen fail-open/fail-closed policy.
+6. Collection aggregate events report counts consistent with the representation.
+7. Hidden links do not appear in HAL responses.
+8. Target endpoints still reject unauthorized requests.
 
-Không nên chỉ assert rằng recorder được gọi. Hãy kiểm tra nội dung event, vì sai relation hoặc reason code có thể làm audit trail không hữu ích.
+Do not merely assert that the recorder was called. Verify the event contents, because an incorrect relation or reason code renders the audit trail unhelpful.
 
-## 14. Những lỗi thường gặp
+## 14. Common pitfalls
 
-**Cho rằng ẩn link đã đủ bảo mật.** Client có thể giữ URI cũ hoặc gọi endpoint trực tiếp. Authorization phải được thực thi tại endpoint.
+**Assuming hiding links is enough security.** Clients can keep old URIs or call endpoints directly. Authorization must be enforced at the endpoint.
 
-**Ghi href đầy đủ vào log.** Query parameter hoặc path có thể chứa token và dữ liệu cá nhân. Ghi relation, target type và route template đã chuẩn hóa.
+**Logging full hrefs.** Query parameters or paths can contain tokens and personal data. Log normalized relations, target types, and route templates.
 
-**Chỉ audit link được thêm.** Việc link bị ẩn có thể là dấu hiệu policy thay đổi hoặc dữ liệu ở trạng thái không hợp lệ. Audit cả quyết định quan trọng bị omit cùng reason code nội bộ.
+**Auditing only included links.** Link omission can indicate policy changes or invalid state. Audit significant omissions with internal reason codes as well.
 
-**Không phân biệt bị từ chối quyền với sai trạng thái.** Hai nguyên nhân cần cách điều tra khác nhau. Dùng decision và reason code riêng.
+**Failing to distinguish permission denial from invalid state.** Both causes require different investigations. Use separate decisions and reason codes.
 
-**Dùng policy khác nhau trong assembler và endpoint.** Link có thể được công bố dù endpoint từ chối, hoặc bị ẩn dù endpoint cho phép. Dùng chung policy component và vẫn kiểm tra lại tại endpoint.
+**Using different policies in assembler and endpoint.** Links might be advertised while endpoints reject, or hidden while endpoints allow. Share one policy component and still re-check at the endpoint.
 
-**Ghi toàn bộ response body để tìm link.** Body có thể chứa PII và dữ liệu nhạy cảm. Ghi event có cấu trúc ngay tại nơi quyết định link.
+**Logging the entire response body to find links.** Bodies can contain PII and sensitive data. Emit structured events right where link decisions are made.
 
-**Không tương quan event với request.** Audit record khó đối chiếu với status và trace. Dùng request/correlation ID xuyên suốt.
+**Not correlating events with requests.** Audit records become hard to tie to status codes and traces. Use a request/correlation ID throughout.
 
-**Audit collection từng self link.** Log tăng nhanh và gây nhiễu. Chỉ audit relation nhạy cảm và aggregate khi phù hợp.
+**Auditing every self link in collections.** Logs grow rapidly and add noise. Audit only sensitive relations and aggregate when appropriate.
 
-**Để audit failure làm thay đổi quyết định authorization.** Không bao giờ cho phép hành động chỉ vì không ghi được audit event. Quy tắc xử lý lỗi audit phải độc lập với kết quả authorization.
+**Letting audit failures alter authorization decisions.** Never permit an action simply because an audit event failed to record. Audit error-handling rules must remain independent of authorization outcomes.
 
-**Tin rằng link được công bố có thể được dùng mãi.** Quyền và trạng thái có thể thay đổi sau khi response được tạo. Kiểm tra quyền và trạng thái lại khi client gọi endpoint.
+**Assuming an advertised link remains valid forever.** Permissions and state can change after the response is built. Re-check permissions and state when the client calls the endpoint.
 
-## 15. Nguyên tắc thiết kế
+## 15. Design principles
 
-- Xem việc công bố relation nhạy cảm là quyết định cần được kiểm soát.
-- Dùng policy component chung cho assembler và endpoint đích.
-- Ghi nhận link được include hoặc omit cùng policy ID và reason code.
-- Tương quan link decision với request completion bằng request ID.
-- Không ghi credential, query string hoặc response body vào audit log.
-- Chỉ audit relation có giá trị bảo mật; cân nhắc aggregate với collection lớn.
-- Bảo vệ audit sink, quyền đọc log, retention và tính toàn vẹn dữ liệu.
-- Quy định rõ hành vi khi audit sink không sẵn sàng.
-- Kiểm thử response theo principal và kiểm thử endpoint trực tiếp.
-- Kiểm thử nội dung event, không chỉ xác nhận recorder đã được gọi.
-- Luôn authorization lại khi request thực sự đến endpoint đích.
+- Treat advertising sensitive relations as an auditable, controlled decision.
+- Share a single policy component between assemblers and target endpoints.
+- Record included or omitted links alongside policy ID and reason code.
+- Correlate link decisions with request completion via a request ID.
+- Never write credentials, query strings, or response bodies into audit logs.
+- Audit only security-relevant relations; consider aggregates for large collections.
+- Protect the audit sink, log read access, retention, and data integrity.
+- Define explicit behavior when the audit sink is unavailable.
+- Test responses per principal and test endpoints directly.
+- Assert event contents, not merely that the recorder was invoked.
+- Always re-authorize when a request actually arrives at the target endpoint.
 
-## Kết luận
+## Conclusion
 
-Audit hypermedia response giúp theo dõi vì sao một relation được công bố hoặc bị ẩn cho một principal và tài nguyên cụ thể. Spring HATEOAS assembler là nơi phù hợp để ghi nhận quyết định tạo link; policy component cần được dùng chung với authorization tại endpoint đích. Audit event nên lưu actor reference, request ID, resource, relation, decision và reason code, đồng thời tránh ghi href nhạy cảm hoặc toàn bộ response body. Kiểm thử phải xác nhận cả link visibility, audit event và việc endpoint trực tiếp vẫn từ chối request trái quyền. Như vậy, audit trail phản ánh được khả năng mà API công bố và các quy tắc bảo vệ hành động thực tế.
+Auditing hypermedia responses makes it possible to trace why a relation was advertised or hidden for a given principal and resource. Spring HATEOAS assemblers are a natural place to record link-generation decisions; the policy component must be shared with target-endpoint authorization. Audit events should store actor reference, request ID, resource, relation, decision, and reason code while avoiding sensitive hrefs or entire response bodies. Tests must verify link visibility, audit events, and that direct endpoint calls still reject unauthorized requests. This ensures the audit trail reflects both the capabilities the API advertises and the rules protecting actual operations.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Security Reference – Authorization](https://docs.spring.io/spring-security/reference/servlet/authorization/index.html)
 - [Spring Security Reference – Method Security](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html)
 - [Spring HATEOAS Reference – Representation models](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#fundamentals.representation-models)
 - [Spring HATEOAS Reference – Building links](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#server.link-builder)
 - [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html)
-

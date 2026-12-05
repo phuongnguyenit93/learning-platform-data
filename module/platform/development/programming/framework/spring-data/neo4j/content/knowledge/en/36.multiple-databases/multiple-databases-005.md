@@ -1,34 +1,34 @@
-# Dùng nhiều Driver hoặc transaction manager khi kết nối nhiều hệ thống
+# Using Multiple Drivers or Transaction Managers When Connecting to Multiple Systems
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt nhiều database trong cùng một Neo4j server với nhiều Neo4j server hoặc endpoint độc lập.
-- Quyết định khi nào dùng một `Driver` với `DatabaseSelectionProvider`, khi nào cần nhiều `Driver`.
-- Khai báo nhiều bean `Driver`, `Neo4jClient`, `Neo4jTemplate` và `Neo4jTransactionManager` có tên riêng.
-- Gắn từng nhóm repository vào đúng template, mapping context và transaction manager.
-- Chọn transaction manager bằng `@Transactional` và tránh inject nhầm bean khi có nhiều đối tượng cùng kiểu.
-- Hiểu giới hạn atomicity khi một nghiệp vụ ghi vào nhiều database hoặc nhiều hệ thống.
-- Nhận biết cấu hình tương ứng cho reactive repository.
+- Distinguish between multiple databases inside the same Neo4j server and multiple independent Neo4j servers or endpoints.
+- Decide when to use a single `Driver` with `DatabaseSelectionProvider` versus when multiple `Driver` instances are needed.
+- Declare multiple named `Driver`, `Neo4jClient`, `Neo4jTemplate`, and `Neo4jTransactionManager` beans.
+- Bind each repository group to the right template, mapping context, and transaction manager.
+- Select a transaction manager via `@Transactional` and avoid injecting the wrong bean when multiple beans of the same type exist.
+- Understand atomicity limits when a business operation writes to multiple databases or multiple systems.
+- Identify the corresponding configuration for reactive repositories.
 
-## 1. Xác định đúng bài toán trước khi tạo nhiều Driver
+## 1. Identify the Right Problem Before Creating Multiple Drivers
 
-Một ứng dụng có thể truy cập nhiều graph database theo các cách khác nhau. Cần phân biệt ba tình huống:
+An application can access multiple graph databases in different ways. Distinguish between three scenarios:
 
-| Tình huống | Cấu hình thường phù hợp |
+| Scenario | Typical Appropriate Configuration |
 | --- | --- |
-| Nhiều database có tên khác nhau trên cùng một Neo4j server | Một `Driver`; chọn database bằng `spring.data.neo4j.database` hoặc `DatabaseSelectionProvider` |
-| Nhiều Neo4j server, cluster, endpoint hoặc bộ thông tin xác thực độc lập | Mỗi endpoint cần một `Driver` riêng; mỗi nhóm repository gắn với client, template và transaction manager tương ứng |
-| Neo4j cùng một hệ quản trị khác như PostgreSQL hoặc MongoDB | Dùng transaction manager riêng cho từng công nghệ; xác định rõ ranh giới giao dịch và cách phối hợp |
+| Multiple differently named databases on the same Neo4j server | One `Driver`; select database via `spring.data.neo4j.database` or `DatabaseSelectionProvider` |
+| Multiple Neo4j servers, clusters, endpoints, or independent credential sets | Each endpoint needs a separate `Driver`; each repository group binds to its corresponding client, template, and transaction manager |
+| Neo4j alongside another database system such as PostgreSQL or MongoDB | Use a separate transaction manager for each technology; clearly define transaction boundaries and coordination |
 
-Không nên tạo thêm Driver chỉ vì một Neo4j server có nhiều database. Driver kết nối tới server/cluster; tên database được chọn ở cấp session hoặc transaction.
+Do not create additional Drivers merely because one Neo4j server hosts multiple databases. A Driver connects to a server/cluster; the database name is selected at the session or transaction level.
 
-Ngược lại, nếu ứng dụng kết nối tới hai Neo4j endpoint độc lập, ví dụ một server chứa catalog và một server chứa dữ liệu đơn hàng, hai Driver giúp mỗi kết nối có URI, credential, pool và vòng đời riêng.
+Conversely, if the application connects to two independent Neo4j endpoints—for example, one server holding catalog data and another holding order data—two Drivers give each connection its own URI, credentials, pool, and lifecycle.
 
-## 2. Khi nào dùng một Driver với nhiều database?
+## 2. When to Use One Driver with Multiple Databases?
 
-Neo4j hỗ trợ nhiều database trong cùng một DBMS. Nếu toàn bộ repository và template trong ứng dụng dùng một database cố định, có thể cấu hình trong Spring Boot:
+Neo4j supports multiple databases within a single DBMS. If all repositories and templates in the application use one fixed database, you can configure it in Spring Boot:
 
 ```yaml
 spring:
@@ -42,11 +42,11 @@ spring:
       database: catalog
 ```
 
-Với cấu hình này, các repository và template của SDN dùng database `catalog`. SDN không tự tạo database; database phải được provision trước bằng công cụ quản trị hoặc migration.
+With this configuration, SDN repositories and templates use the `catalog` database. SDN does not auto-create the database; the database must be provisioned beforehand via administration tools or migrations.
 
-Nếu cần chọn database theo tenant hoặc theo request, có thể cung cấp `DatabaseSelectionProvider` imperative hoặc `ReactiveDatabaseSelectionProvider` reactive. Provider trả về `DatabaseSelection` tương ứng với database cần dùng.
+If you need to select a database per tenant or per request, you can provide an imperative `DatabaseSelectionProvider` or a reactive `ReactiveDatabaseSelectionProvider`. The provider returns the `DatabaseSelection` corresponding to the target database.
 
-Ví dụ provider chọn database cố định:
+Example provider selecting a fixed database:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -64,7 +64,7 @@ class CatalogDatabaseSelectionConfiguration {
 }
 ```
 
-Trong cấu hình client và transaction manager tùy chỉnh, cần dùng cùng một provider:
+In custom client and transaction manager configuration, pass the same provider:
 
 ```java
 @Bean("catalogClient")
@@ -88,23 +88,23 @@ Neo4jTransactionManager catalogTransactionManager(
 }
 ```
 
-Nếu có repository khác dùng database `orders` trên cùng server, có thể tạo provider, client và transaction manager riêng cho database đó nhưng vẫn dùng chung Driver. Client và transaction manager của cùng một repository group phải nhận cùng provider để database được chọn nhất quán trong transaction.
+If another repository group uses the `orders` database on the same server, you can create a separate provider, client, and transaction manager for that database while still sharing the same Driver. The client and transaction manager for the same repository group must receive the same provider so the database is chosen consistently within a transaction.
 
-Database được xác định khi transaction bắt đầu. Không thay đổi lựa chọn database giữa các lời gọi repository trong cùng một transaction. Cũng không trộn entity được tải từ database này với entity được persist sang database khác như thể chúng thuộc cùng một graph.
+The database is determined when the transaction starts. Do not change the database selection between repository calls within the same transaction. Also do not mix entities loaded from one database with entities persisted to another database as if they belonged to the same graph.
 
-## 3. Khi nào cần nhiều Driver?
+## 3. When Are Multiple Drivers Needed?
 
-Dùng nhiều Driver khi các kết nối thực sự khác nhau, chẳng hạn:
+Use multiple Drivers when the connections are genuinely distinct, such as:
 
-- Hai Neo4j server có URI khác nhau.
-- Hai cluster hoặc môi trường độc lập.
-- Hai bộ credential hoặc quyền truy cập tách biệt.
-- Một kết nối tới hệ thống production và một kết nối tới hệ thống lưu trữ lịch sử.
-- Ứng dụng cần tách pool, timeout, routing hoặc cấu hình TLS theo từng endpoint.
+- Two Neo4j servers with different URIs.
+- Two independent clusters or environments.
+- Two separate credential sets or access permission scopes.
+- One connection to a production system and another to a historical archive system.
+- The application needs separate connection pools, timeouts, routing, or TLS configuration per endpoint.
 
-Mỗi Driver quản lý kết nối và connection pool riêng. Driver được thiết kế để dùng lâu dài và chia sẻ giữa các component; không tạo mới Driver cho từng request hoặc từng repository method.
+Each Driver manages its own connections and connection pool. Drivers are designed to be long-lived and shared across components; never create a new Driver per request or per repository method.
 
-Ví dụ cấu hình hai kết nối:
+Example configuration for two connections:
 
 ```yaml
 app:
@@ -119,19 +119,19 @@ app:
       password: ${ORDERS_NEO4J_PASSWORD}
 ```
 
-Hai endpoint có thể cùng thuộc một môi trường hoặc nằm ở các hệ thống khác nhau. Tên cấu hình `catalog` và `orders` giúp nhận diện kết nối trong Spring context.
+The two endpoints may belong to the same environment or reside in different systems. Configuration names `catalog` and `orders` help identify each connection in the Spring context.
 
-## 4. Khai báo nhiều Driver và hạ tầng SDN
+## 4. Declaring Multiple Drivers and SDN Infrastructure
 
-Khi có nhiều bean cùng kiểu `Driver`, không inject theo kiểu đơn thuần nếu Spring không thể xác định bean duy nhất. Dùng `@Qualifier` để chỉ rõ Driver nào được truyền cho client và transaction manager.
+When there are multiple beans of type `Driver`, do not inject by type alone when Spring cannot resolve a unique bean. Use `@Qualifier` to specify which Driver is passed to the client and transaction manager.
 
-Ví dụ dưới đây minh họa hai graph server imperative. Mỗi nhóm có:
+The example below illustrates two imperative graph servers. Each group has:
 
-- Driver riêng.
-- Neo4jClient riêng.
-- Neo4jMappingContext riêng.
-- Neo4jTransactionManager riêng.
-- Neo4jTemplate riêng.
+- Its own Driver.
+- Its own Neo4jClient.
+- Its own Neo4jMappingContext.
+- Its own Neo4jTransactionManager.
+- Its own Neo4jTemplate.
 
 ```java
 import java.util.Set;
@@ -273,30 +273,30 @@ public class MultiNeo4jInfrastructureConfiguration {
 }
 ```
 
-Các entity `Product`, `Category`, `PurchaseOrder` và `OrderLine` là những class domain của ứng dụng, được ánh xạ bằng các annotation SDN tương ứng. Mỗi mapping context nên biết các entity thuộc graph domain mà nó quản lý.
+The `Product`, `Category`, `PurchaseOrder`, and `OrderLine` entities are application domain classes mapped with the corresponding SDN annotations. Each mapping context should know the entities belonging to the graph domain it manages.
 
-Một số nguyên tắc quan trọng trong cấu hình:
+Several important configuration rules:
 
-- `catalogClient` và `catalogTransactionManager` phải dùng cùng bean `catalogDriver`.
-- `ordersClient` và `ordersTransactionManager` phải dùng cùng bean `ordersDriver`.
-- Template phải nhận đúng client, mapping context và transaction manager trong cùng nhóm.
-- Không dùng chung một template cho hai Driver khác nhau.
-- `Neo4jConversions` có thể được chia sẻ nếu hai graph dùng cùng bộ converter; nếu mapping khác nhau, khai báo converter/context riêng.
-- Driver được Spring quản lý vòng đời và đóng khi application context dừng. Không tự đóng Driver sau mỗi truy vấn.
+- `catalogClient` and `catalogTransactionManager` must use the same `catalogDriver` bean.
+- `ordersClient` and `ordersTransactionManager` must use the same `ordersDriver` bean.
+- A template must receive the client, mapping context, and transaction manager from the same group.
+- Do not share a single template across two different Drivers.
+- `Neo4jConversions` can be shared if both graphs use the same converter set; if mappings differ, declare separate converters/contexts.
+- Driver lifecycle is managed by Spring and closed when the application context shuts down. Never close a Driver manually after each query.
 
-Trong ứng dụng có cấu hình phức tạp hơn, có thể tạo các bean bằng configuration class riêng cho từng hệ thống thay vì gom tất cả vào một class.
+In applications with more complex configuration, you can create beans in separate configuration classes per system instead of grouping everything into one class.
 
-## 5. Gắn repository package vào đúng template và transaction manager
+## 5. Binding Repository Packages to the Right Template and Transaction Manager
 
-Khai báo nhiều Driver thôi chưa đủ. Spring Data cần biết repository nào sử dụng hạ tầng nào.
+Declaring multiple Drivers is not enough. Spring Data needs to know which repositories use which infrastructure.
 
-Dùng nhiều cấu hình `@EnableNeo4jRepositories` và chỉ định ba reference:
+Use multiple `@EnableNeo4jRepositories` configurations and specify three references:
 
-- `neo4jTemplateRef`: template thực thi repository.
-- `neo4jMappingContextRef`: mapping context chứa metadata entity.
-- `transactionManagerRef`: transaction manager điều khiển thao tác repository.
+- `neo4jTemplateRef`: the template that executes repository operations.
+- `neo4jMappingContextRef`: the mapping context containing entity metadata.
+- `transactionManagerRef`: the transaction manager controlling repository operations.
 
-Cấu hình cho catalog:
+Configuration for catalog:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -313,7 +313,7 @@ public class CatalogRepositoryConfiguration {
 }
 ```
 
-Cấu hình cho orders:
+Configuration for orders:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -330,9 +330,9 @@ public class OrdersRepositoryConfiguration {
 }
 ```
 
-Hai package repository phải tách biệt để mỗi repository chỉ được đăng ký bởi một cấu hình. Nếu cùng một repository interface bị quét bởi hai registrar, ứng dụng có thể gặp bean trùng hoặc repository được gắn sai hạ tầng.
+The two repository packages must be kept separate so each repository is registered by only one configuration. If the same repository interface is scanned by two registrars, the application can encounter duplicate beans or repositories bound to the wrong infrastructure.
 
-Cách tổ chức package gợi ý:
+Suggested package layout:
 
 ```text
 com.example
@@ -346,13 +346,13 @@ com.example
         └── PurchaseOrderRepository.java
 ```
 
-Nhờ các reference rõ ràng, `ProductRepository` luôn dùng catalog graph, còn `PurchaseOrderRepository` luôn dùng orders graph.
+Thanks to explicit references, `ProductRepository` always uses the catalog graph, while `PurchaseOrderRepository` always uses the orders graph.
 
-## 6. Chọn đúng transaction manager trong service
+## 6. Selecting the Right Transaction Manager in Services
 
-Khi có nhiều bean `Neo4jTransactionManager`, không nên để `@Transactional` tự chọn một bean theo kiểu mặc định. Chỉ rõ transaction manager cần dùng bằng thuộc tính `transactionManager` hoặc `value`.
+When there are multiple `Neo4jTransactionManager` beans, do not let `@Transactional` pick a bean implicitly by default. Specify the transaction manager explicitly via the `transactionManager` or `value` attribute.
 
-Ví dụ service ghi catalog:
+Example catalog write service:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -379,7 +379,7 @@ public class CatalogService {
 }
 ```
 
-Service ghi orders chọn manager khác:
+The orders write service selects the other manager:
 
 ```java
 @Service
@@ -398,13 +398,13 @@ public class OrderService {
 }
 ```
 
-Tên transaction manager trong annotation phải trùng tên bean đã khai báo. Nếu bỏ qua lựa chọn khi có nhiều transaction manager, Spring có thể báo không xác định được manager hoặc dùng manager mặc định không đúng ý định.
+The transaction manager name in the annotation must match the declared bean name. If omitted when multiple transaction managers exist, Spring may fail to resolve a unique manager or use an unintended default manager.
 
-Repository cũng đã được gắn transaction manager qua `transactionManagerRef`. Tuy nhiên, ở service chứa nghiệp vụ ghi rõ ràng, khai báo manager tường minh giúp người đọc biết transaction đang bao phủ graph nào.
+Repositories are also bound to a transaction manager via `transactionManagerRef`. However, in business-layer services, declaring the manager explicitly makes it clear to readers which graph the transaction covers.
 
-## 7. Inject Neo4jClient hoặc Neo4jTemplate trực tiếp
+## 7. Injecting Neo4jClient or Neo4jTemplate Directly
 
-Một service có thể sử dụng client/template thay vì repository. Khi có nhiều bean cùng kiểu, vẫn cần `@Qualifier`.
+A service may use a client or template instead of a repository. When multiple beans of the same type exist, `@Qualifier` is still required.
 
 ```java
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -431,7 +431,7 @@ public class CatalogQueryService {
 }
 ```
 
-Tương tự, nếu cần thao tác mapping qua template:
+Similarly, if you need mapped operations via a template:
 
 ```java
 @Service
@@ -446,18 +446,18 @@ public class OrderGraphService {
 }
 ```
 
-Không inject `Neo4jClient` hoặc `Neo4jTemplate` chỉ theo type khi có nhiều bean cùng kiểu. Việc gắn nhầm client có thể khiến query chạy thành công nhưng đọc hoặc ghi nhầm hệ thống.
+Do not inject `Neo4jClient` or `Neo4jTemplate` by type alone when multiple beans of that type exist. Binding the wrong client can make queries succeed while reading from or writing to the wrong system.
 
-## 8. Nhiều database trong cùng server nhưng repository cần database cố định khác nhau
+## 8. Multiple Databases on the Same Server with Different Fixed Databases per Repository Group
 
-Có một biến thể nằm giữa hai cách trên: cùng một Driver nhưng mỗi nhóm repository luôn dùng một database khác nhau trên cùng server.
+There is an intermediate variant between the two approaches above: a single Driver where each repository group always targets a different database on the same server.
 
-Ví dụ:
+For example:
 
-- `catalog` dùng database `catalog`.
-- `orders` dùng database `orders`.
+- `catalog` uses the `catalog` database.
+- `orders` uses the `orders` database.
 
-Có thể tạo hai `DatabaseSelectionProvider` riêng, nhưng dùng chung Driver:
+You can create two separate `DatabaseSelectionProvider` beans while sharing one Driver:
 
 ```java
 @Bean("catalogSelection")
@@ -471,7 +471,7 @@ DatabaseSelectionProvider ordersSelection() {
 }
 ```
 
-Mỗi nhóm tạo client và transaction manager từ cùng Driver và cùng provider tương ứng:
+Each group builds its client and transaction manager from the shared Driver and its corresponding provider:
 
 ```java
 @Bean("catalogClient")
@@ -495,21 +495,21 @@ Neo4jTransactionManager catalogTransactionManager(
 }
 ```
 
-Nhóm `orders` được cấu hình tương tự với `ordersSelection`, `ordersClient` và `ordersTransactionManager`.
+The `orders` group is configured similarly with `ordersSelection`, `ordersClient`, and `ordersTransactionManager`.
 
-Cách này tránh tạo thêm connection pool khi chỉ khác tên database. Mỗi repository group vẫn có template và transaction manager riêng để chọn database tương ứng.
+This avoids creating extra connection pools when only the database name differs. Each repository group still has its own template and transaction manager to select its respective database.
 
-## 9. Kết hợp Neo4j với một hệ quản trị khác
+## 9. Combining Neo4j with Another Database System
 
-Ứng dụng có thể lưu graph trong Neo4j và dữ liệu nghiệp vụ khác trong PostgreSQL, MySQL hoặc một hệ thống khác. Khi đó, Spring thường có nhiều transaction manager, ví dụ:
+An application may store graphs in Neo4j and other business data in PostgreSQL, MySQL, or another system. In that case, Spring typically has multiple transaction managers, for example:
 
-- `catalogTransactionManager`: transaction của Neo4j catalog.
-- `ordersTransactionManager`: transaction của Neo4j orders.
-- `transactionManager`: transaction manager của JPA hoặc JDBC, tùy cấu hình.
+- `catalogTransactionManager`: Neo4j catalog transaction manager.
+- `ordersTransactionManager`: Neo4j orders transaction manager.
+- `transactionManager`: JPA or JDBC transaction manager, depending on configuration.
 
-Một method `@Transactional` chọn một manager cụ thể. Manager đó điều khiển tài nguyên mà nó quản lý; nó không tự động bao trọn mọi database mà service gọi đến.
+A `@Transactional` method selects one specific manager. That manager controls the resource it manages; it does not automatically span every database the service calls.
 
-Ví dụ một service JPA:
+Example JPA service:
 
 ```java
 @Transactional(transactionManager = "transactionManager")
@@ -518,7 +518,7 @@ public void updateCustomer(Customer customer) {
 }
 ```
 
-Ví dụ service Neo4j:
+Example Neo4j service:
 
 ```java
 @Transactional(transactionManager = "catalogTransactionManager")
@@ -527,36 +527,36 @@ public Product saveProduct(Product product) {
 }
 ```
 
-Nếu một use case vừa ghi Neo4j vừa ghi PostgreSQL, không nên giả định hai transaction manager độc lập sẽ tự commit hoặc rollback như một transaction phân tán duy nhất. Một transaction có thể commit thành công trong khi transaction còn lại thất bại.
+If a use case writes to both Neo4j and PostgreSQL, do not assume two independent transaction managers will automatically commit or roll back as a single distributed transaction. One transaction may commit while the other fails.
 
-Với nghiệp vụ cần nhất quán giữa nhiều hệ thống, hãy cân nhắc:
+For business workflows requiring cross-system consistency, consider:
 
-- Transactional outbox để ghi sự kiện cùng transaction của một nguồn dữ liệu, sau đó phát sự kiện cho hệ thống còn lại.
-- Saga hoặc quy trình bù trừ khi một bước sau thất bại.
-- Idempotency key để có thể thực hiện lại thao tác an toàn.
-- Tách quy trình thành các bước có trạng thái và có thể khôi phục.
+- A transactional outbox to write an event in the same transaction as one data source, then publish the event to the other system.
+- A saga or compensating workflow when a later step fails.
+- An idempotency key so operations can be safely retried.
+- Breaking the workflow into stateful, recoverable steps.
 
-Không dùng transaction manager của Neo4j để cố điều khiển transaction JDBC/JPA. Cũng không xem việc gọi hai service có `@Transactional` khác manager là một cam kết atomicity xuyên database.
+Do not use a Neo4j transaction manager to try to control JDBC/JPA transactions. Nor should you treat calling two services with `@Transactional` on different managers as a cross-database atomicity guarantee.
 
-## 10. Giới hạn transaction khi ghi vào nhiều Neo4j server
+## 10. Transaction Limits When Writing to Multiple Neo4j Servers
 
-Mỗi `Neo4jTransactionManager` gắn với một Driver và transaction/session thuộc kết nối đó. Nếu một method cần ghi cả catalog server và orders server, hai manager tạo hai local transaction riêng.
+Each `Neo4jTransactionManager` is bound to one Driver and the transactions/sessions of that connection. If a method needs to write to both the catalog server and the orders server, the two managers create two separate local transactions.
 
-Ví dụ luồng:
+Example flow:
 
-1. Ghi sản phẩm vào catalog.
-2. Ghi tham chiếu sản phẩm vào orders.
-3. Bước thứ hai thất bại.
+1. Write product to catalog.
+2. Write product reference to orders.
+3. The second step fails.
 
-Transaction catalog có thể đã commit trước khi transaction orders thất bại. Spring không tự rollback transaction đã commit trên server thứ nhất.
+The catalog transaction may already have committed before the orders transaction fails. Spring does not automatically roll back an already committed transaction on the first server.
 
-Nếu nghiệp vụ cần xử lý như một quy trình thống nhất, hãy thiết kế trạng thái trung gian, outbox, retry hoặc compensation. Đừng giữ transaction dài trên một server trong lúc chờ một server khác hoặc API ngoài.
+If the business flow must behave as a cohesive process, design intermediate states, an outbox, retries, or compensation. Do not hold a long transaction open on one server while waiting on another server or an external API.
 
-Nếu dữ liệu thực sự cần một transaction ACID chung, cần xem lại ranh giới lưu trữ và kiến trúc. Hai Neo4j server độc lập không trở thành một transaction chung chỉ vì cùng chạy trong một Spring application context.
+If the data genuinely requires a shared ACID transaction, re-evaluate storage boundaries and architecture. Two independent Neo4j servers do not become a single shared transaction merely because they run in the same Spring application context.
 
-## 11. Cấu hình reactive với nhiều kết nối
+## 11. Reactive Configuration with Multiple Connections
 
-Với reactive SDN, nguyên tắc phân tách vẫn giống imperative, nhưng các kiểu hạ tầng khác nhau:
+With reactive SDN, the separation principles remain the same as imperative, though the infrastructure types differ:
 
 | Imperative | Reactive |
 | --- | --- |
@@ -565,9 +565,9 @@ Với reactive SDN, nguyên tắc phân tách vẫn giống imperative, nhưng c
 | `Neo4jTransactionManager` | `ReactiveNeo4jTransactionManager` |
 | `@EnableNeo4jRepositories` | `@EnableReactiveNeo4jRepositories` |
 
-`@EnableReactiveNeo4jRepositories` có các thuộc tính `neo4jTemplateRef`, `neo4jMappingContextRef` và `transactionManagerRef`. Các reference cần trỏ tới bean reactive tương ứng.
+`@EnableReactiveNeo4jRepositories` has `neo4jTemplateRef`, `neo4jMappingContextRef`, and `transactionManagerRef` attributes. These references must point to the corresponding reactive beans.
 
-Ví dụ chọn transaction manager reactive:
+Example reactive transaction manager selection:
 
 ```java
 @Bean("catalogReactiveTransactionManager")
@@ -578,7 +578,7 @@ ReactiveNeo4jTransactionManager catalogReactiveTransactionManager(
 }
 ```
 
-Khi dùng reactive repository, method transactional cần trả về `Mono` hoặc `Flux` và sử dụng reactive transaction manager phù hợp:
+When using reactive repositories, transactional methods must return `Mono` or `Flux` and use the appropriate reactive transaction manager:
 
 ```java
 @Transactional(transactionManager = "catalogReactiveTransactionManager")
@@ -594,95 +594,95 @@ public Mono<Product> renameProduct(String id, String newName) {
 }
 ```
 
-Không dùng `Neo4jTransactionManager` imperative cho reactive repository. Mỗi nhóm repository reactive cũng phải được gắn đúng reactive template và reactive transaction manager.
+Do not use the imperative `Neo4jTransactionManager` for reactive repositories. Each reactive repository group must also be bound to the right reactive template and reactive transaction manager.
 
-## 12. Quản lý connection pool và vòng đời Driver
+## 12. Managing Connection Pools and Driver Lifecycle
 
-Một Driver duy trì connection pool và được thiết kế để tái sử dụng trong suốt vòng đời ứng dụng. Với nhiều Driver, mỗi Driver có pool và tài nguyên riêng.
+A Driver maintains a connection pool and is meant to be reused throughout the application lifecycle. With multiple Drivers, each Driver has its own pool and resources.
 
-Cần chú ý:
+Keep in mind:
 
-- Không tạo Driver trong controller hoặc service method.
-- Dùng bean singleton do Spring quản lý.
-- Đóng Driver khi application context dừng.
-- Cấu hình pool size, connection timeout và retry phù hợp với từng endpoint.
-- Theo dõi pool riêng của từng Driver; tổng số connection có thể tăng nhanh khi có nhiều server.
-- Dùng secret manager hoặc biến môi trường để cấp credential.
-- Chỉ cấp quyền database cần thiết cho từng Driver.
-- Đặt tên bean phản ánh hệ thống và mục đích sử dụng.
+- Never create a Driver inside a controller or service method.
+- Use Spring-managed singleton beans.
+- Close Drivers when the application context shuts down.
+- Configure pool size, connection timeouts, and retries appropriately per endpoint.
+- Monitor each Driver's pool separately; total connections can grow quickly when connecting to multiple servers.
+- Use a secret manager or environment variables to supply credentials.
+- Grant only the minimum required database privileges to each Driver.
+- Name beans to reflect the system and purpose they serve.
 
-Không đặt `@Primary` một cách tùy tiện chỉ để giải quyết lỗi nhiều bean cùng type. Nếu có một kết nối mặc định thực sự, có thể đánh dấu nó là primary, nhưng các repository và service vẫn nên dùng reference rõ ràng để tránh nhầm database.
+Do not add `@Primary` arbitrarily just to silence errors about multiple beans of the same type. If there is a true default connection, you can mark it primary, but repositories and services should still use explicit references to avoid hitting the wrong database.
 
-## 13. Kiểm thử cấu hình nhiều database
+## 13. Testing Multi-Database Configurations
 
-Kiểm thử tích hợp cần chứng minh repository thực sự kết nối đúng graph. Chỉ xác nhận Spring context khởi động thành công là chưa đủ.
+Integration tests must prove that repositories actually connect to the intended graph. Simply verifying that the Spring context starts up is not enough.
 
-Một số kiểm tra nên có:
+Checks to include:
 
-1. Khởi tạo hai Neo4j test database hoặc hai test container độc lập.
-2. Ghi một node qua repository catalog.
-3. Ghi một node khác qua repository orders.
-4. Đọc lại qua đúng repository và xác nhận dữ liệu có mặt.
-5. Truy vấn nhầm qua repository còn lại và xác nhận không thấy dữ liệu của graph kia.
-6. Kiểm tra service dùng `@Transactional` manager đúng bằng cách gây lỗi và xác minh rollback trên đúng database.
-7. Kiểm tra Driver được đóng khi context dừng nếu cấu hình vòng đời tùy chỉnh.
+1. Spin up two Neo4j test databases or two independent test containers.
+2. Write a node through the catalog repository.
+3. Write a different node through the orders repository.
+4. Read back through each repository and confirm the data is present.
+5. Query through the other repository and confirm the other graph's data is not visible.
+6. Test that services use the right `@Transactional` manager by triggering an error and verifying rollback on the target database.
+7. Verify Drivers are closed on context shutdown if custom lifecycle configuration is used.
 
-Nếu hai database nằm trên cùng một server, có thể dùng hai database name và một Driver với provider riêng. Nếu kiểm thử hai server độc lập, dùng hai test container hoặc endpoint cô lập để xác minh việc phân tách Driver.
+If both databases live on the same server, you can use two database names and one Driver with separate providers. If testing two independent servers, use two test containers or isolated endpoints to verify Driver separation.
 
-## 14. Những lỗi thường gặp
+## 14. Common Mistakes
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Mistake | Cause | Fix |
 | --- | --- | --- |
-| Tạo nhiều Driver cho nhiều database trên cùng server mà không cần thiết | Nhầm database name với server endpoint | Dùng một Driver và DatabaseSelectionProvider |
-| Nhiều Driver nhưng inject chỉ bằng type | Spring không xác định bean phù hợp | Dùng `@Qualifier` |
-| Client và transaction manager dùng hai Driver khác nhau | Tài nguyên transaction không khớp với client | Dùng cùng Driver bean trong một nhóm |
-| Hai repository config quét cùng package | Repository bị đăng ký trùng hoặc sai hạ tầng | Tách package và cấu hình basePackages rõ |
-| Quên `neo4jTemplateRef` | Repository có thể dùng template mặc định | Trỏ tới template của đúng Driver |
-| Quên `transactionManagerRef` | Repository có thể dùng transaction manager mặc định | Chỉ rõ manager theo repository group |
-| Mapping context không chứa entity liên quan | SDN không có đủ metadata để mapping graph | Khai báo đầy đủ initial entity set |
-| `@Transactional` không chỉ rõ manager | Dùng nhầm manager hoặc gặp lỗi ambiguity | Đặt `transactionManager` rõ ràng |
-| Dùng một manager cho hai Driver | Manager chỉ đồng bộ transaction của Driver được cấu hình | Tạo manager riêng cho từng Driver |
-| Nghĩ hai manager tạo atomic transaction xuyên server | Các local transaction commit độc lập | Dùng outbox, saga hoặc compensation |
-| Dùng imperative manager với reactive repository | Không tương thích execution model | Dùng reactive client/template/manager |
-| Tạo Driver mỗi request | Mở nhiều pool, tốn tài nguyên và kết nối | Dùng Driver bean singleton |
-| Dùng credential giống nhau cho mọi hệ thống | Quyền truy cập không được tách biệt | Cấp credential tối thiểu cho từng endpoint |
-| Database selection thay đổi giữa transaction | Các thao tác có thể trỏ đến graph khác nhau | Chọn database ổn định ở đầu transaction |
+| Unnecessarily creating multiple Drivers for databases on the same server | Confusing database name with server endpoint | Use one Driver and `DatabaseSelectionProvider` |
+| Multiple Drivers injected by type alone | Spring cannot resolve a unique bean | Use `@Qualifier` |
+| Client and transaction manager use two different Drivers | Transaction resources do not match the client | Share the same Driver bean within a group |
+| Two repository configs scan the same package | Repositories registered twice or bound to wrong infrastructure | Separate packages and set `basePackages` clearly |
+| Forgetting `neo4jTemplateRef` | Repository may fall back to default template | Point to the template for the right Driver |
+| Forgetting `transactionManagerRef` | Repository may fall back to default transaction manager | Specify the manager per repository group |
+| Mapping context missing relevant entities | SDN lacks metadata to map the graph | Declare the full initial entity set |
+| `@Transactional` omits manager name | Wrong manager used or ambiguity error | Set `transactionManager` explicitly |
+| Using one manager for two Drivers | Manager only synchronizes transactions of its configured Driver | Create a separate manager per Driver |
+| Assuming two managers create an atomic cross-server transaction | Local transactions commit independently | Use an outbox, saga, or compensation |
+| Using imperative manager with reactive repositories | Execution models are incompatible | Use reactive client/template/manager |
+| Creating a Driver per request | Opens multiple pools, wasting resources and connections | Use a singleton Driver bean |
+| Sharing identical credentials across all systems | Access permissions are not isolated | Grant least-privilege credentials per endpoint |
+| Changing database selection mid-transaction | Operations may target different graphs | Select a stable database at transaction start |
 
-## 15. Quy trình thiết kế nhiều kết nối
+## 15. Multi-Connection Design Workflow
 
-Khi cần thêm kết nối Neo4j thứ hai, hãy thực hiện theo thứ tự:
+When adding a second Neo4j connection, proceed in order:
 
-1. Xác định đó là database khác trong cùng server hay một endpoint độc lập.
-2. Nếu chỉ khác database name, ưu tiên một Driver và database selection.
-3. Nếu endpoint/credential/pool độc lập, tạo Driver riêng.
-4. Tạo Neo4jClient và Neo4jTransactionManager từ đúng Driver.
-5. Tạo mapping context và template cho nhóm entity tương ứng.
-6. Tách package repository và cấu hình `@EnableNeo4jRepositories` với đủ reference.
-7. Dùng `@Qualifier` trong service và `transactionManager` trong `@Transactional`.
-8. Xác định use case nào chỉ ghi một database và use case nào phối hợp nhiều resource.
-9. Nếu cần nhất quán xuyên resource, thiết kế outbox/saga hoặc compensation.
-10. Kiểm thử đúng endpoint, đúng database, đúng transaction manager và vòng đời Driver.
+1. Determine whether it is another database on the same server or an independent endpoint.
+2. If only the database name differs, prefer one Driver and database selection.
+3. If endpoint/credentials/pool are independent, create a dedicated Driver.
+4. Create `Neo4jClient` and `Neo4jTransactionManager` from the right Driver.
+5. Create the mapping context and template for the corresponding entity group.
+6. Separate repository packages and configure `@EnableNeo4jRepositories` with all required references.
+7. Use `@Qualifier` in services and `transactionManager` in `@Transactional`.
+8. Identify which use cases write to one database and which coordinate across multiple resources.
+9. If cross-resource consistency is needed, design an outbox/saga or compensation.
+10. Test the right endpoint, right database, right transaction manager, and Driver lifecycle.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. Khác biệt giữa nhiều database trong cùng Neo4j server và nhiều Neo4j server là gì?
-2. Khi nào chỉ cần một Driver với `DatabaseSelectionProvider`?
-3. Vì sao mỗi endpoint độc lập nên có Driver riêng?
-4. Những bean SDN nào cần được tạo riêng cho từng Driver?
-5. `neo4jTemplateRef` và `transactionManagerRef` trong `@EnableNeo4jRepositories` có vai trò gì?
-6. Vì sao cần `@Qualifier` khi có nhiều bean `Driver` hoặc `Neo4jClient`?
-7. Làm thế nào chọn đúng transaction manager bằng `@Transactional`?
-8. Vì sao client và transaction manager trong một nhóm phải dùng cùng Driver?
-9. Một transaction manager có thể điều khiển transaction của hai Driver độc lập không?
-10. Vì sao hai local transaction không tự tạo atomic commit xuyên database?
-11. Khi nào nên dùng transactional outbox hoặc saga?
-12. Reactive repository cần những loại client, template và transaction manager nào?
-13. Vì sao không nên tạo Driver mới cho từng request?
-14. Những kiểm tra nào chứng minh repository đang truy cập đúng database?
+1. What is the difference between multiple databases on the same Neo4j server and multiple Neo4j servers?
+2. When is a single Driver with `DatabaseSelectionProvider` sufficient?
+3. Why should each independent endpoint have its own Driver?
+4. Which SDN beans need to be created separately per Driver?
+5. What roles do `neo4jTemplateRef` and `transactionManagerRef` play in `@EnableNeo4jRepositories`?
+6. Why is `@Qualifier` needed when multiple `Driver` or `Neo4jClient` beans exist?
+7. How do you select the right transaction manager with `@Transactional`?
+8. Why must the client and transaction manager in the same group share the same Driver?
+9. Can one transaction manager control transactions for two independent Drivers?
+10. Why do two local transactions not automatically form an atomic cross-database commit?
+11. When should you use a transactional outbox or saga?
+12. Which client, template, and transaction manager types do reactive repositories require?
+13. Why should you not create a new Driver per request?
+14. What checks prove that a repository is accessing the right database?
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Data Neo4j 8.1 – FAQ: Multiple databases và database selection](https://docs.spring.io/spring-data/neo4j/reference/faq.html)
+- [Spring Data Neo4j 8.1 – FAQ: Multiple databases and database selection](https://docs.spring.io/spring-data/neo4j/reference/faq.html)
 - [Spring Data Neo4j – EnableNeo4jRepositories API](https://docs.spring.io/spring-data/neo4j/reference/api/java/org/springframework/data/neo4j/repository/config/EnableNeo4jRepositories.html)
 - [Spring Data Neo4j – AbstractNeo4jConfig API](https://docs.spring.io/spring-data/neo4j/reference/api/java/org/springframework/data/neo4j/config/AbstractNeo4jConfig.html)
 - [Spring Data Neo4j – Neo4jClient API](https://docs.spring.io/spring-data/neo4j/reference/api/java/org/springframework/data/neo4j/core/Neo4jClient.html)
@@ -690,10 +690,10 @@ Khi cần thêm kết nối Neo4j thứ hai, hãy thực hiện theo thứ tự:
 - [Spring Data Neo4j – EnableReactiveNeo4jRepositories API](https://docs.spring.io/spring-data/neo4j/reference/api/java/org/springframework/data/neo4j/repository/config/EnableReactiveNeo4jRepositories.html)
 - [Spring Framework – Declarative transaction management](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative.html)
 
-## Kết luận
+## Conclusion
 
-Khi kết nối nhiều hệ thống, trước tiên hãy phân biệt database khác tên trên cùng Neo4j server với các endpoint độc lập. Một Driver có thể phục vụ nhiều database thông qua database selection; nhiều server hoặc credential độc lập cần các Driver riêng.
+When connecting to multiple systems, first distinguish differently named databases on the same Neo4j server from independent endpoints. One Driver can serve multiple databases through database selection; multiple servers or independent credentials require separate Drivers.
 
-Trong SDN, mỗi nhóm repository phải được gắn đúng `Neo4jClient`, `Neo4jTemplate`, mapping context và `Neo4jTransactionManager`. Dùng `@Qualifier`, `neo4jTemplateRef`, `neo4jMappingContextRef`, `transactionManagerRef` và `@Transactional(transactionManager = ...)` để làm rõ lựa chọn. Với reactive, dùng các thành phần reactive tương ứng.
+In SDN, each repository group must be bound to the right `Neo4jClient`, `Neo4jTemplate`, mapping context, and `Neo4jTransactionManager`. Use `@Qualifier`, `neo4jTemplateRef`, `neo4jMappingContextRef`, `transactionManagerRef`, and `@Transactional(transactionManager = ...)` to make selections explicit. For reactive applications, use the corresponding reactive components.
 
-Mỗi transaction manager chỉ điều khiển transaction thuộc tài nguyên nó quản lý. Ghi vào nhiều database hoặc nhiều server không tự trở thành một transaction ACID chung. Hãy thiết kế outbox, saga hoặc compensation khi nghiệp vụ cần phối hợp nhiều resource. Phân tách bean rõ ràng, quản lý Driver lâu dài và kiểm thử đúng endpoint sẽ giúp tránh ghi nhầm dữ liệu và kiểm soát transaction trong ứng dụng Spring Data Neo4j.
+Each transaction manager controls transactions only for the resource it manages. Writing to multiple databases or multiple servers does not automatically become a shared ACID transaction. Design an outbox, saga, or compensation when business logic needs to coordinate multiple resources. Clear bean separation, long-lived Driver management, and endpoint-accurate testing prevent misdirected writes and keep transactions well-controlled in Spring Data Neo4j applications.

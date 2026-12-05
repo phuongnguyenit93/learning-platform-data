@@ -1,83 +1,83 @@
-# Phân biệt lỗi ứng dụng và lỗi hệ thống quan sát
+# Distinguishing Application Failures from Observability Failures
 
-Khi dashboard không có dữ liệu, trace biến mất hoặc một cảnh báo bất thường xuất hiện, đội vận hành phải xác định **ứng dụng đang gặp sự cố hay chính hệ thống quan sát đang gặp sự cố**. Hai loại lỗi có thể tạo ra biểu hiện giống nhau nhưng nguyên nhân, mức độ ảnh hưởng và cách khắc phục khác nhau.
+When a dashboard shows no data, traces vanish, or an unusual alert fires, the operations team must determine **whether the application is failing or the observability system itself is failing**. Both failure types can produce similar symptoms yet have different root causes, impact levels, and remediations.
 
-**Lỗi ứng dụng (application failure)** xảy ra khi chức năng hoặc luồng nghiệp vụ không đáp ứng yêu cầu: request trả lỗi, độ trễ vượt ngưỡng, database không truy cập được hoặc domain event bị listener xử lý thất bại. **Lỗi hệ thống quan sát (observability failure)** xảy ra khi metrics, logs hoặc traces không được thu thập, truyền, lưu trữ hay hiển thị đúng, trong khi ứng dụng có thể vẫn đang xử lý nghiệp vụ bình thường.
+An **application failure** occurs when business functionality or request handling fails to meet requirements: requests return errors, latency breaches thresholds, the database is unreachable, or domain event listeners fail. An **observability failure** occurs when metrics, logs, or traces are not collected, transported, stored, or displayed properly, even while the application continues processing business traffic normally.
 
-Hai nhóm lỗi cũng có thể xảy ra đồng thời. Ví dụ database bị quá tải khiến request lỗi, đồng thời OpenTelemetry Collector không gửi được trace vì exporter queue đã đầy. Vì vậy, một dashboard xanh hoặc trống không đủ để kết luận trạng thái dịch vụ.
+Both types of failures can also happen simultaneously. For example, an overloaded database causes requests to fail while the OpenTelemetry Collector stops exporting traces because its exporter queue is full. Therefore, a green or blank dashboard alone is never enough to conclude service health.
 
-Bài thuộc chương **Alerting** của mô-đun **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**. Mô-đun hướng dẫn dùng Spring Modulith để sinh tài liệu ranh giới application module và quan sát tương tác giữa các phần trong Spring Boot qua module graph, Actuator, event metrics, tracing và context propagation. Ta sẽ kết hợp các tín hiệu này với Prometheus, Alertmanager và telemetry nội bộ của Collector để phân loại sự cố.
+This lesson belongs to the **Alerting** chapter of the **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY** module. The module covers using Spring Modulith to document application module boundaries and observe interactions across parts of Spring Boot via the module graph, Actuator, event metrics, tracing, and context propagation. We will combine these signals with Prometheus, Alertmanager, and internal Collector telemetry to classify incidents.
 
-> Các ví dụ dùng Spring Boot 4.2, Spring Modulith 2.2, Micrometer, Prometheus và OpenTelemetry Collector. Tên metric sau khi scrape phụ thuộc registry, naming convention và phiên bản. Hãy xác nhận metric/label thực tế từ endpoint hoặc Prometheus trước khi đưa rule vào production.
+> Examples use Spring Boot 4.2, Spring Modulith 2.2, Micrometer, Prometheus, and OpenTelemetry Collector. Scraped metric names depend on the registry, naming conventions, and versions. Confirm actual metrics and labels from your endpoints or Prometheus before deploying rules to production.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt application failure, observability failure và sự cố đồng thời.
-2. Hiểu các tầng tạo, thu thập, vận chuyển, lưu trữ và truy vấn telemetry.
-3. Dùng health, request metrics, event publication registry, logs và traces để đánh giá ứng dụng.
-4. Theo dõi tình trạng Prometheus scrape, OpenTelemetry Collector và trace backend.
-5. Thiết kế alert riêng cho lỗi nghiệp vụ và lỗi telemetry pipeline.
-6. Viết Prometheus alerting rules với **for**, labels và annotations.
-7. Dùng Alertmanager grouping, routing, inhibition và silences để quản lý thông báo.
-8. Phân biệt giá trị metric bằng 0 với metric không có dữ liệu.
-9. Thiết kế kiểm tra độc lập để phát hiện khi cả hệ thống quan sát bị mất.
-10. Xây runbook giúp phân loại và xử lý sự cố mà không nhầm nguyên nhân.
+1. Distinguish application failures, observability failures, and simultaneous incidents.
+2. Understand the layers of telemetry generation, collection, transport, storage, and querying.
+3. Use health, request metrics, the event publication registry, logs, and traces to evaluate the application.
+4. Monitor the status of Prometheus scraping, the OpenTelemetry Collector, and trace backends.
+5. Design separate alerts for business/application failures and telemetry pipeline failures.
+6. Write Prometheus alerting rules with **`for`**, labels, and annotations.
+7. Use Alertmanager grouping, routing, inhibition, and silences to manage notifications.
+8. Distinguish a metric value of 0 from missing metric data.
+9. Design independent checks to detect when the entire observability stack goes dark.
+10. Build runbooks that classify and resolve incidents without misdiagnosing the root cause.
 
-## 2. Hai loại lỗi khác nhau
+## 2. Two Distinct Failure Types
 
-### 2.1. Application failure
+### 2.1. Application Failure
 
-Application failure là lỗi ở đường thực thi nghiệp vụ hoặc khả năng phục vụ của ứng dụng. Ví dụ:
+An application failure is a fault in the business execution path or the application's ability to serve traffic. Examples:
 
-- HTTP request trả 5xx tăng đột biến.
-- p95/p99 latency vượt SLO.
-- Database connection pool cạn hoặc query timeout.
-- Một module gọi module khác thất bại.
-- Listener nhận domain event nhưng ném exception.
-- Event publication bị tồn đọng, thất bại hoặc bị bỏ hẳn theo policy.
-- JVM hết memory, thread pool bão hòa hoặc ứng dụng không nhận traffic.
+- Sudden spike in HTTP 5xx responses.
+- p95/p99 latency breaching SLOs.
+- Exhausted database connection pools or query timeouts.
+- One module failing when calling another module.
+- A listener receiving a domain event and throwing an exception.
+- Event publications accumulating, failing, or being abandoned by policy.
+- JVM out-of-memory errors, saturated thread pools, or the application not receiving traffic.
 
-Trong trường hợp này, telemetry có thể vẫn hoạt động tốt: Prometheus scrape thành công, logs ghi đầy đủ stack trace, trace có span lỗi và dashboard hiển thị rõ nguyên nhân.
+In these cases, telemetry may still work cleanly: Prometheus scrapes succeed, logs capture full stack traces, traces show error spans, and dashboards clearly display the cause.
 
-### 2.2. Observability failure
+### 2.2. Observability Failure
 
-Observability failure là lỗi khiến đội vận hành không nhận được tín hiệu đáng tin cậy về ứng dụng. Ví dụ:
+An observability failure prevents the operations team from receiving reliable signals about the application. Examples:
 
-- Prometheus không scrape được **/actuator/prometheus**.
-- Endpoint Actuator bị đổi port, base path hoặc access policy.
-- OpenTelemetry Collector không nhận spans hoặc không export được tới backend.
-- Exporter queue đầy, retry kéo dài hoặc Collector drop telemetry.
-- Log agent ngừng đọc file hoặc gửi log.
-- Backend tracing/logging/metrics không ingest dữ liệu.
-- Dashboard truy vấn sai metric name, label hoặc time range.
-- Clock lệch làm timestamp khó truy vấn.
-- Sampling làm trace bị bỏ theo thiết kế, nhưng dashboard lại diễn giải nhầm là trace loss.
+- Prometheus cannot scrape **/actuator/prometheus**.
+- Actuator endpoint port, base path, or access policy changed.
+- OpenTelemetry Collector fails to receive spans or fails to export them to the backend.
+- Exporter queue fills up, retries drag on, or the Collector drops telemetry.
+- Log agent stops reading files or shipping logs.
+- Tracing/logging/metrics backend fails to ingest data.
+- Dashboards query the wrong metric name, labels, or time range.
+- Clock skew makes timestamps hard to query.
+- Sampling drops traces by design, yet dashboards misinterpret this as trace loss.
 
-Ứng dụng có thể vẫn trả HTTP 200 và xử lý event bình thường trong khi observability pipeline bị hỏng.
+The application may still return HTTP 200 and process events normally while the observability pipeline is broken.
 
-### 2.3. Hai loại lỗi có thể xảy ra cùng lúc
+### 2.3. Both Failure Types Can Happen Together
 
 ~~~mermaid
 flowchart TD
-    A["Sự cố được phát hiện"] --> B{"Có bằng chứng nghiệp vụ lỗi?"}
-    B -->|"Có"| C["Application failure"]
-    B -->|"Chưa rõ"| D{"Có bằng chứng telemetry pipeline lỗi?"}
-    D -->|"Có"| E["Observability failure"]
-    D -->|"Không rõ"| F["Chưa đủ dữ liệu"]
-    C --> G{"Telemetry pipeline có lỗi?"}
-    G -->|"Có"| H["Cả hai loại lỗi"]
-    G -->|"Không"| I["Ứng dụng lỗi, quan sát vẫn hoạt động"]
-    E --> J["Kiểm tra ứng dụng bằng nguồn độc lập"]
-    F --> K["Chạy synthetic probe / kiểm tra độc lập"]
+    A["Incident detected"] --> B{"Evidence of business/app failure?"}
+    B -->|"Yes"| C["Application failure"]
+    B -->|"Unclear"| D{"Evidence of telemetry pipeline failure?"}
+    D -->|"Yes"| E["Observability failure"]
+    D -->|"Unclear"| F["Insufficient data"]
+    C --> G{"Is the telemetry pipeline failing?"}
+    G -->|"Yes"| H["Both failure types"]
+    G -->|"No"| I["Application failing, observability working"]
+    E --> J["Check application via independent source"]
+    F --> K["Run synthetic probe / independent check"]
 ~~~
 
-Không có dữ liệu quan sát là một **dấu hiệu cần điều tra**, không phải bằng chứng rằng ứng dụng đang lỗi hoặc đang khỏe.
+Missing observability data is a **signal to investigate**, not proof that the application is either failing or healthy.
 
-## 3. Kiến trúc quan sát và các điểm có thể hỏng
+## 3. Observability Architecture and Possible Failure Points
 
-Một luồng quan sát điển hình:
+A typical observability flow:
 
 ~~~mermaid
 flowchart LR
@@ -97,44 +97,44 @@ flowchart LR
     N --> O["On-call / incident channel"]
 ~~~
 
-Mỗi đường có thể lỗi độc lập:
+Each path can fail independently:
 
-| Tầng | Lỗi điển hình | Tín hiệu kiểm tra |
+| Layer | Typical Failure | Verification Signal |
 | --- | --- | --- |
-| Application | Request hoặc listener thất bại | HTTP status, business metrics, Event Publication Registry |
-| Instrumentation | Không tạo meter/span hoặc thiếu tag | Actuator /metrics, log pattern, span attributes |
-| Scrape/agent | Không đọc được endpoint hoặc file | Prometheus **up**, agent health, scrape errors |
-| Collector | Receiver từ chối, processor drop, exporter lỗi | Collector internal metrics và logs |
-| Storage/backend | Ingest lỗi, quota đầy, query chậm | Backend health, ingest errors, query API |
-| Dashboard/alerting | Query sai, rule không evaluate, notification không route | Prometheus rule status, Grafana Explore, Alertmanager |
-| On-call delivery | Receiver không gửi được notification | Alertmanager logs, receiver status và kênh nhận |
+| Application | Request or listener fails | HTTP status, business metrics, Event Publication Registry |
+| Instrumentation | Fails to create meters/spans or missing tags | Actuator `/metrics`, log patterns, span attributes |
+| Scrape/agent | Cannot read endpoint or log file | Prometheus **`up`**, agent health, scrape errors |
+| Collector | Receiver refuses, processor drops, exporter errors | Collector internal metrics and logs |
+| Storage/backend | Ingest error, quota full, slow queries | Backend health, ingest errors, query API |
+| Dashboard/alerting | Wrong query, rule not evaluating, notification unrouted | Prometheus rule status, Grafana Explore, Alertmanager |
+| On-call delivery | Receiver fails to deliver notifications | Alertmanager logs, receiver status, and target channel |
 
-Đừng dùng một tín hiệu từ cùng pipeline để tự chứng minh toàn bộ pipeline đó đang khỏe. Ví dụ dashboard Grafana không thể là nguồn duy nhất xác nhận Grafana/Prometheus vẫn hoạt động.
+Never rely on a signal from the same pipeline to prove that entire pipeline is healthy. For instance, a Grafana dashboard cannot be the sole source confirming Grafana/Prometheus itself is operating.
 
-## 4. Bảng phân loại nhanh
+## 4. Quick Triage Matrix
 
-| Biểu hiện | Ứng dụng | Hệ thống quan sát | Nhận định ban đầu |
+| Symptom | Application | Observability System | Initial Assessment |
 | --- | --- | --- | --- |
-| HTTP 5xx tăng, Prometheus và traces vẫn có dữ liệu | Có dấu hiệu lỗi | Có vẻ hoạt động | Điều tra application |
-| HTTP 200 bình thường, metric **up** của target Prometheus bằng 0 | Chưa có bằng chứng lỗi nghiệp vụ | Có lỗi scrape hoặc target không reachable | Điều tra endpoint, network và process |
-| Synthetic probe từ bên ngoài thất bại, app metrics cũng ngừng cập nhật | Có thể lỗi | Có thể lỗi theo sau | Kiểm tra app và monitoring path độc lập |
-| HTTP 200, request counter tăng, nhưng trace backend không có trace | Có vẻ hoạt động | Có thể lỗi tracing hoặc sampling | Kiểm tra sampled decision, exporter, Collector |
-| Event publication tăng, listener publication bị FAILED | Có lỗi xử lý event | Có thể hoạt động | Điều tra listener và registry |
-| Dashboard trống nhưng /actuator/metrics vẫn trả dữ liệu | Chưa rõ | Prometheus scrape/query/dashboard có vấn đề | Điều tra metrics pipeline |
-| Log có lỗi nhưng không có trace tương ứng | Có lỗi được log | Có thể tracing bị sampling hoặc propagation/export lỗi | Dùng log và trace ID để phân tích riêng |
-| Prometheus và Collector đều healthy nhưng không có request | Có thể hệ thống nhàn rỗi | Có thể hoạt động | Xác minh traffic expectation trước khi alert |
+| HTTP 5xx rises; Prometheus and traces still have data | Signs of failure | Appears healthy | Investigate application |
+| HTTP 200 normal; Prometheus target **`up`** equals 0 | No evidence of business failure yet | Scrape error or unreachable target | Check endpoint, network, and process |
+| External synthetic probe fails; app metrics also stop updating | Likely failing | May be failing alongside | Check app and monitoring path independently |
+| HTTP 200, request counter rises, yet trace backend has no traces | Appears healthy | Likely tracing failure or sampling | Check sampled decision, exporter, Collector |
+| Event publications rise; listener publications show FAILED | Event processing failure | Likely healthy | Investigate listener and registry |
+| Dashboard blank while `/actuator/metrics` still returns data | Unclear | Prometheus scrape/query/dashboard issue | Investigate metrics pipeline |
+| Logs show errors without matching traces | Errors are being logged | Tracing may be sampled or propagation/export failing | Use logs and trace IDs to analyze separately |
+| Both Prometheus and Collector healthy yet zero requests | System may be idle | Likely healthy | Verify traffic expectation before alerting |
 
-Đây là phân loại ban đầu. Cần xác minh từ ít nhất một nguồn độc lập trước khi chốt nguyên nhân.
+This is an initial classification. Always confirm from at least one independent source before finalizing the root cause.
 
-## 5. Xác minh tình trạng ứng dụng bằng tín hiệu nghiệp vụ
+## 5. Verifying Application Health with Business Signals
 
-### 5.1. HTTP status và request metrics
+### 5.1. HTTP Status Codes and Request Metrics
 
-Spring Boot tự instrument request của Spring MVC và WebFlux bằng meter mặc định **http.server.requests**. Meter này có thể cung cấp số lượng request, thời gian xử lý và các tag như method, outcome, status, uri tùy convention.
+Spring Boot automatically instruments Spring MVC and WebFlux requests with the default **`http.server.requests`** meter. This meter provides request counts, processing duration, and tags such as method, outcome, status, and URI depending on conventions.
 
-Sau khi chuyển qua Prometheus naming convention, counter timer thường có dạng **http_server_requests_seconds_count**. Tuy nhiên, hãy kiểm tra **/actuator/prometheus** để xác nhận tên và label thực tế.
+After conversion via Prometheus naming conventions, the timer counter typically appears as **`http_server_requests_seconds_count`**. However, inspect **/actuator/prometheus** to confirm actual names and labels.
 
-Ví dụ query tỷ lệ HTTP 5xx:
+Example query for HTTP 5xx ratio:
 
 ~~~promql
 sum(rate(http_server_requests_seconds_count{job="shop-modulith", status=~"5.."}[5m]))
@@ -145,21 +145,21 @@ clamp_min(
 )
 ~~~
 
-Nếu kết quả tăng, đó là bằng chứng về lỗi HTTP ở ứng dụng hoặc upstream path được đo. Nó chưa tự chỉ ra nguyên nhân là code, database, dependency hay gateway.
+If the result rises, it proves HTTP errors along the measured application or upstream path. It does not by itself reveal whether the cause is code, database, dependency, or gateway.
 
-**Giới hạn:** một số exception đã được controller xử lý có thể không được ghi thành tag exception/status như người vận hành kỳ vọng. Business failure cũng có thể được trả về bằng HTTP 200 với response nghiệp vụ chứa trạng thái từ chối. Vì vậy, kết hợp request metrics với business metrics và logs.
+**Limitation:** exceptions handled inside controllers may not appear with the exception/status tags operators expect. Business failures may also return HTTP 200 with a rejection payload. Therefore, combine request metrics with business metrics and logs.
 
-### 5.2. Latency và saturation
+### 5.2. Latency and Saturation
 
-Latency tăng có thể do:
+Rising latency can stem from:
 
-- CPU throttling hoặc garbage collection kéo dài.
-- Database/query chậm.
-- HTTP dependency timeout.
-- Thread pool hoặc connection pool bão hòa.
-- Lock contention hoặc xử lý event backlog.
+- CPU throttling or prolonged garbage collection.
+- Slow database queries.
+- HTTP dependency timeouts.
+- Saturated thread pools or connection pools.
+- Lock contention or event backlog processing.
 
-Một latency alert cần dùng histogram bucket đã được bật. Ví dụ nếu ứng dụng xuất **http_server_requests_seconds_bucket**:
+A latency alert must use enabled histogram buckets. For example, if the application exports **`http_server_requests_seconds_bucket`**:
 
 ~~~promql
 histogram_quantile(
@@ -170,18 +170,18 @@ histogram_quantile(
 )
 ~~~
 
-Không có histogram buckets thì query này không thể hoạt động. Đừng thay bằng một percentile gauge không thể aggregate giữa nhiều replica rồi gọi đó là p95 toàn service.
+Without histogram buckets, this query will not work. Never substitute a non-aggregable per-instance percentile gauge and label it service-wide p95.
 
-### 5.3. Health, liveness và readiness
+### 5.3. Health, Liveness, and Readiness
 
-Actuator **health** trả trạng thái của ứng dụng và các health contributors được cấu hình. Với Kubernetes, Spring Boot hỗ trợ health groups:
+Actuator **health** reports the status of the application and configured health contributors. For Kubernetes, Spring Boot supports health groups:
 
-- **/actuator/health/liveness**: ứng dụng có còn ở trạng thái sống theo availability state hay không.
-- **/actuator/health/readiness**: ứng dụng đã sẵn sàng nhận traffic hay chưa.
+- **/actuator/health/liveness**: whether the application remains alive per availability state.
+- **/actuator/health/readiness**: whether the application is ready to accept traffic.
 
-Hai probe có mục đích khác nhau. **Liveness không nên phụ thuộc vào database hoặc service bên ngoài**; nếu dependency ngoài bị lỗi và liveness cũng chuyển DOWN, Kubernetes có thể restart hàng loạt instance, tạo cascading failure. Readiness có thể kiểm tra dependency nếu quyết định đó phù hợp với cách hệ thống phục vụ traffic.
+These two probes serve different purposes. **Liveness should not depend on external databases or services**; if an external dependency fails and flips liveness to DOWN, Kubernetes may restart instances en masse, triggering a cascading failure. Readiness can check dependencies if that matches how your system serves traffic.
 
-Nếu Actuator chạy trên management port riêng, health probe có thể thành công dù HTTP server chính không nhận request được. Spring Boot cho phép thêm đường dẫn probe lên main server port bằng:
+If Actuator runs on a separate management port, health probes may succeed even when the main HTTP server cannot accept requests. Spring Boot lets you expose probe paths on the main server port with:
 
 ~~~yaml
 management:
@@ -191,67 +191,67 @@ management:
         add-additional-paths: true
 ~~~
 
-Sau cấu hình này, các path mặc định **/livez** và **/readyz** có thể được phục vụ trên main port. Điều này giúp probe kiểm tra gần hơn với đường vào thực tế của ứng dụng.
+With this setting, default paths **/livez** and **/readyz** can be served on the main port. This keeps probes closer to the application's real ingress path.
 
 ### 5.4. Spring Modulith Event Publication Registry
 
-Publication counter trả lời event đã được publish bao nhiêu lần; nó không trả lời listener đã xử lý thành công hay chưa.
+The publication counter tells you how many times events were published; it does not tell you whether listeners succeeded.
 
-Spring Modulith Event Publication Registry theo dõi trạng thái publication tới transactional listener. Các trạng thái gồm:
+Spring Modulith's Event Publication Registry tracks publication states per transactional listener. Statuses include:
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 | --- | --- |
-| PUBLISHED | Publication được lưu và đang chờ xử lý hoặc chờ được lấy ra |
-| PROCESSING | Listener đã nhận publication và đang thực thi |
-| COMPLETED | Listener kết thúc thành công |
-| FAILED | Listener ném exception hoặc publication bị đánh dấu thất bại |
-| RESUBMITTED | Publication lỗi đã được gửi xử lý lại |
-| ABANDONED | Policy quyết định ngừng retry publication đã thất bại |
+| PUBLISHED | Publication persisted and waiting to be processed or picked up |
+| PROCESSING | Listener picked up the publication and is executing |
+| COMPLETED | Listener finished successfully |
+| FAILED | Listener threw an exception or publication was marked failed |
+| RESUBMITTED | Failed publication was sent for reprocessing |
+| ABANDONED | Policy decided to stop retrying a failed publication |
 
-Một publication bị treo ở PROCESSING hoặc PUBLISHED có thể liên quan tới crash, listener bị kẹt hoặc worker không chạy. Cần kiểm tra tuổi publication và completion attempts, không chỉ đếm event publish.
+Publications stuck in PROCESSING or PUBLISHED can point to crashes, wedged listeners, or non-running workers. Inspect publication age and completion attempts rather than merely counting published events.
 
-API EventPublicationRegistry cung cấp các thao tác tìm publication chưa hoàn tất, ví dụ **findIncompletePublications()** và **findIncompletePublicationsOlderThan(Duration)**. Có thể xây một health indicator hoặc gauge riêng dựa trên các truy vấn này; đó là instrumentation bổ sung của ứng dụng, không giả định có sẵn một Prometheus metric cho mọi trạng thái registry.
+The `EventPublicationRegistry` API provides operations to query incomplete publications, such as **`findIncompletePublications()`** and **`findIncompletePublicationsOlderThan(Duration)`**. You can build a dedicated health indicator or gauge on top of these queries; that is custom application instrumentation, so do not assume a built-in Prometheus metric exists for every registry status.
 
-## 6. Xác minh hệ thống quan sát
+## 6. Verifying the Observability System
 
-### 6.1. Kiểm tra Prometheus scrape
+### 6.1. Checking Prometheus Scrapes
 
-Prometheus tạo metric **up** cho mỗi scrape target:
+Prometheus generates the **`up`** metric for each scrape target:
 
-- **up = 1**: scrape thành công ở lần đánh giá gần nhất.
-- **up = 0**: scrape thất bại hoặc target không thể được scrape.
+- **`up = 1`**: the latest scrape succeeded.
+- **`up = 0`**: the scrape failed or the target was unreachable.
 
-Ví dụ:
+Example:
 
 ~~~promql
 up{job="shop-modulith"}
 ~~~
 
-**up = 0 không tự chứng minh process Spring Boot đã chết.** Nguyên nhân có thể là:
+**`up = 0` alone does not prove the Spring Boot process died.** Causes can include:
 
-- Process không chạy hoặc port không lắng nghe.
-- Network/firewall/DNS lỗi.
-- Actuator port hoặc base path thay đổi.
-- Endpoint không còn được expose.
-- Security yêu cầu authentication mà Prometheus chưa cung cấp.
-- TLS certificate hoặc scrape timeout lỗi.
+- Process stopped or port not listening.
+- Network/firewall/DNS failure.
+- Actuator port or base path changed.
+- Endpoint no longer exposed.
+- Security requires authentication that Prometheus is not providing.
+- TLS certificate or scrape timeout errors.
 
-Dùng thêm blackbox probe từ bên ngoài để kiểm tra URL mà client thật truy cập. Nếu scrape target down nhưng business URL vẫn trả thành công, nhiều khả năng vấn đề nằm ở management endpoint hoặc monitoring path.
+Pair with external blackbox probes hitting URLs real clients use. If scrape targets are down while business URLs succeed, the issue likely lies in the management endpoint or monitoring path.
 
-### 6.2. Kiểm tra OpenTelemetry Collector
+### 6.2. Checking OpenTelemetry Collector
 
-Collector có internal telemetry để tự quan sát. Tài liệu OpenTelemetry mô tả metrics cho:
+The Collector exposes internal telemetry for self-monitoring. OpenTelemetry documentation describes metrics for:
 
 - Receiver accepted/refused telemetry.
 - Processor input/output.
 - Exporter sent/failed telemetry.
-- Exporter queue size và capacity.
-- Request count, duration và size.
-- Process uptime, CPU và memory.
+- Exporter queue size and capacity.
+- Request count, duration, and size.
+- Process uptime, CPU, and memory.
 
-Mặc định Collector thường expose internal Prometheus metrics ở port **8888** tại **/metrics**; xác nhận địa chỉ và config theo phiên bản đang chạy.
+By default, the Collector commonly exposes internal Prometheus metrics on port **8888** at **/metrics**; verify exact addresses and config for your running version.
 
-Các metric thường gặp có dạng:
+Common metric names look like:
 
 ~~~text
 otelcol_receiver_accepted_spans
@@ -262,15 +262,15 @@ otelcol_exporter_queue_size
 otelcol_exporter_queue_capacity
 ~~~
 
-Tên và suffix thực tế có thể thay đổi theo Collector version/registry. Dùng **/metrics** của Collector làm nguồn chuẩn.
+Exact names and suffixes can vary by Collector version/registry. Treat the Collector's own **/metrics** endpoint as the source of truth.
 
-Ví dụ kiểm tra export failure:
+Example check for export failures:
 
 ~~~promql
 rate(otelcol_exporter_send_failed_spans[5m]) > 0
 ~~~
 
-Ví dụ theo dõi queue utilization:
+Example tracking queue utilization:
 
 ~~~promql
 otelcol_exporter_queue_size
@@ -278,46 +278,46 @@ otelcol_exporter_queue_size
 clamp_min(otelcol_exporter_queue_capacity, 1)
 ~~~
 
-Queue tăng liên tục kèm send failures là dấu hiệu exporter không theo kịp dữ liệu hoặc backend/network gặp vấn đề. Một lần send failure chưa chắc đồng nghĩa mất dữ liệu vì exporter có thể retry; hãy xem queue, retry, failure duration và Collector logs.
+A steadily rising queue alongside send failures signals the exporter cannot keep up or the backend/network is impaired. A single send failure does not automatically mean data loss because the exporter may retry; inspect queue depth, retries, failure duration, and Collector logs.
 
-### 6.3. Không so sánh accepted và sent một cách máy móc
+### 6.3. Do Not Compare Accepted and Sent Mechanically
 
-Số spans receiver accepted và exporter sent không nhất thiết bằng nhau trong cùng một cửa sổ vì pipeline có thể:
+Receiver accepted spans and exporter sent spans do not have to match in the same window because pipelines may involve:
 
-- Sampling hoặc filtering.
-- Routing tới nhiều exporter.
-- Batching và queue làm chậm egress.
-- Processor drop hoặc transform dữ liệu.
-- Replication tạo nhiều bản gửi.
-- Chỉ gửi một số signal type.
-- Có dữ liệu đang nằm trong queue.
+- Sampling or filtering.
+- Routing to multiple exporters.
+- Batching and queuing delaying egress.
+- Processors dropping or transforming data.
+- Replication creating multiple outbound copies.
+- Sending only selected signal types.
+- Data still buffered in queues.
 
-Để xác minh data loss, so sánh cùng signal type, cùng trace/path, cùng cửa sổ thời gian và hiểu rõ processors. Chênh lệch count tự nó không chứng minh dữ liệu bị mất.
+To verify data loss, compare matching signal types, traces/paths, and time windows while accounting for processors. A count mismatch alone does not prove data was lost.
 
-### 6.4. Kiểm tra backend và dashboard
+### 6.4. Checking the Backend and Dashboards
 
-Ngay cả khi Collector export thành công, backend có thể:
+Even when the Collector exports successfully, the backend may:
 
-- Từ chối ingest do quota.
-- Chậm index hoặc compact.
-- Không lưu dữ liệu do retention/configuration.
-- Query timeout hoặc giới hạn scan.
-- Có dữ liệu nhưng dashboard lọc sai service, environment, time range hoặc labels.
+- Reject ingestion due to quotas.
+- Lag on indexing or compaction.
+- Fail to retain data due to retention/configuration settings.
+- Hit query timeouts or scan limits.
+- Hold the data while dashboards filter the wrong service, environment, time range, or labels.
 
-Hãy kiểm tra từng tầng:
+Verify layer by layer:
 
-1. Dữ liệu có xuất hiện ở source endpoint không?
-2. Collector/agent có nhận được không?
-3. Exporter có gửi thành công không?
-4. Backend có xác nhận ingest không?
-5. Query trực tiếp backend có tìm thấy không?
-6. Dashboard có dùng đúng query và time range không?
+1. Does data appear at the source endpoint?
+2. Did the Collector/agent receive it?
+3. Did the exporter send it successfully?
+4. Did the backend confirm ingestion?
+5. Do direct backend queries find it?
+6. Does the dashboard use the right query and time range?
 
-## 7. Alert riêng cho application failure
+## 7. Dedicated Alerts for Application Failures
 
-Alert nên phản ánh tác động tới người dùng hoặc nghiệp vụ. Tránh tạo alert cho mọi exception kỹ thuật nếu chưa có ngưỡng hoặc hành động xử lý rõ.
+Alerts should reflect user or business impact. Avoid alerting on every technical exception without clear thresholds or remediation actions.
 
-### 7.1. Application target không scrape được
+### 7.1. Application Target Unscrapable
 
 ~~~yaml
 groups:
@@ -330,14 +330,14 @@ groups:
           severity: critical
           category: target-availability
         annotations:
-          summary: "Không scrape được shop-modulith"
-          description: "Prometheus không lấy được metrics từ {{ $labels.instance }} trong ít nhất 2 phút."
-          runbook: "Kiểm tra process, management port, endpoint exposure, auth và network."
+          summary: "Cannot scrape shop-modulith"
+          description: "Prometheus could not scrape metrics from {{ $labels.instance }} for at least 2 minutes."
+          runbook: "Check process, management port, endpoint exposure, auth, and network."
 ~~~
 
-Alert này phát hiện target scrape không khả dụng. Nó **chưa phân biệt** process down với management path/network lỗi. Để phân loại, đối chiếu blackbox probe và application logs.
+This alert detects an unavailable scrape target. It **does not yet distinguish** a dead process from a broken management path/network. To classify, cross-check blackbox probes and application logs.
 
-### 7.2. Tỷ lệ HTTP 5xx cao
+### 7.2. High HTTP 5xx Rate
 
 ~~~yaml
       - alert: ApplicationHigh5xxRate
@@ -352,14 +352,14 @@ Alert này phát hiện target scrape không khả dụng. Nó **chưa phân bi�
           severity: page
           category: application
         annotations:
-          summary: "Tỷ lệ HTTP 5xx vượt 5%"
-          description: "Tỷ lệ request lỗi 5xx duy trì trên 5% trong 10 phút."
-          runbook: "Đối chiếu logs, dependency spans, database và thay đổi triển khai gần đây."
+          summary: "HTTP 5xx ratio exceeds 5%"
+          description: "5xx error ratio stayed above 5% for 10 minutes."
+          runbook: "Check logs, dependency spans, database, and recent deployments."
 ~~~
 
-Ngưỡng 5% và thời gian 10 phút chỉ là ví dụ. Chọn ngưỡng theo SLO và baseline thực tế. Xác nhận metric name/label status trong Prometheus; nếu meter của ứng dụng dùng naming convention khác, điều chỉnh query.
+The 5% threshold and 10-minute duration are examples. Choose thresholds based on actual SLOs and baselines. Verify metric names and status labels in Prometheus; if your application meters use another naming convention, adjust the query.
 
-### 7.3. p95 latency vượt SLO
+### 7.3. p95 Latency Exceeds SLO
 
 ~~~yaml
       - alert: ApplicationHighP95Latency
@@ -375,34 +375,34 @@ Ngưỡng 5% và thời gian 10 phút chỉ là ví dụ. Chọn ngưỡng theo 
           severity: warning
           category: application
         annotations:
-          summary: "p95 HTTP latency vượt 1 giây"
-          description: "p95 latency duy trì trên 1 giây trong 10 phút."
-          runbook: "Kiểm tra JVM, thread pools, database và downstream spans."
+          summary: "p95 HTTP latency exceeds 1 second"
+          description: "p95 latency remained above 1 second for 10 minutes."
+          runbook: "Check JVM, thread pools, database, and downstream spans."
 ~~~
 
-Ví dụ này yêu cầu histogram buckets được xuất. Ngưỡng một giây cần được thay bằng SLO thực tế của API.
+This example requires histogram buckets to be exported. Replace the 1-second threshold with your API's real SLO.
 
-### 7.4. Publication lỗi trong Spring Modulith
+### 7.4. Publication Failures in Spring Modulith
 
-Không nên giả định **module.events.published** đo listener completion. Nếu cần alert theo publication status, có thể:
+Do not assume **`module.events.published`** measures listener completion. When alerting on publication status, you can:
 
-- Truy vấn Event Publication Registry theo chu kỳ.
-- Export gauge/counter riêng cho số publication FAILED, PROCESSING quá lâu hoặc ABANDONED.
-- Đặt labels hữu hạn như module và listener type.
-- Alert khi số lượng hoặc tuổi publication vượt ngưỡng nghiệp vụ.
+- Query the Event Publication Registry periodically.
+- Export dedicated gauges/counters for FAILED, overly old PROCESSING, or ABANDONED publications.
+- Attach bounded labels such as module and listener type.
+- Alert when publication count or age breaches business thresholds.
 
-Tên metric ví dụ do ứng dụng tự đăng ký:
+Example application-registered metric names:
 
 ~~~text
 spring_modulith_event_publications_incomplete{module="inventory"} 12
 spring_modulith_event_publications_failed{module="inventory"} 3
 ~~~
 
-Đây là **custom metrics minh họa**, không phải tên metric mặc định của Spring Modulith. Nếu registry lưu publication theo listener, metric cần định nghĩa rõ đang đếm publication hay listener-target pairs để không đếm sai.
+These are **illustrative custom metrics**, not default Spring Modulith metric names. Since the registry stores publications per listener, metrics must clearly define whether they count publications or listener-target pairs to avoid miscounting.
 
-## 8. Alert riêng cho observability failure
+## 8. Dedicated Alerts for Observability Failures
 
-### 8.1. Collector target không khả dụng
+### 8.1. Collector Target Unavailable
 
 ~~~yaml
 groups:
@@ -415,14 +415,14 @@ groups:
           severity: critical
           category: observability
         annotations:
-          summary: "Không scrape được OpenTelemetry Collector"
-          description: "Collector target {{ $labels.instance }} không phản hồi scrape."
-          runbook: "Kiểm tra Collector process, internal telemetry endpoint, network và deployment."
+          summary: "Cannot scrape OpenTelemetry Collector"
+          description: "Collector target {{ $labels.instance }} is not responding to scrapes."
+          runbook: "Check Collector process, internal telemetry endpoint, network, and deployment."
 ~~~
 
-Collector target down không chứng minh ứng dụng down. Nó có thể khiến trace pipeline mất dữ liệu hoặc queue ở SDK tăng lên; kiểm tra logs và các đường metrics độc lập.
+An unavailable Collector target does not prove the application is down. It can cause trace pipeline loss or SDK queue buildup; inspect logs and independent metric paths.
 
-### 8.2. Exporter liên tục gửi spans thất bại
+### 8.2. Continuous Exporter Span Send Failures
 
 ~~~yaml
       - alert: OpenTelemetrySpanExportFailures
@@ -432,14 +432,14 @@ Collector target down không chứng minh ứng dụng down. Nó có thể khi�
           severity: warning
           category: observability
         annotations:
-          summary: "Collector gặp lỗi gửi spans"
-          description: "Exporter có send failures kéo dài; kiểm tra queue, retry và backend."
-          runbook: "Kiểm tra backend endpoint, TLS, authentication, quota và Collector logs."
+          summary: "Collector experiencing span send failures"
+          description: "Exporter has sustained send failures; inspect queue, retries, and backend."
+          runbook: "Check backend endpoint, TLS, authentication, quotas, and Collector logs."
 ~~~
 
-Metric name ở đây là ví dụ theo internal telemetry của Collector. Xác nhận đúng tên và semantics trong phiên bản đang chạy.
+The metric name here follows Collector internal telemetry conventions. Confirm exact names and semantics in your running version.
 
-### 8.3. Exporter queue gần đầy
+### 8.3. Exporter Queue Nearly Full
 
 ~~~yaml
       - alert: OpenTelemetryExporterQueueNearCapacity
@@ -454,34 +454,34 @@ Metric name ở đây là ví dụ theo internal telemetry của Collector. Xác
           severity: warning
           category: observability
         annotations:
-          summary: "Exporter queue gần đầy"
-          description: "Queue sử dụng trên 80% capacity trong 10 phút."
-          runbook: "Kiểm tra send failures, backend throughput, queue configuration và Collector resources."
+          summary: "Exporter queue nearly full"
+          description: "Queue usage exceeded 80% of capacity for 10 minutes."
+          runbook: "Check send failures, backend throughput, queue configuration, and Collector resources."
 ~~~
 
-Ngưỡng 80% là ví dụ. Cần xác minh metric queue là gauge, labels có tương thích giữa size/capacity và backend exporter có đang retry hay không.
+The 80% threshold is illustrative. Verify that queue metrics are gauges, labels align between size and capacity, and whether the backend exporter is retrying.
 
-### 8.4. Dữ liệu telemetry không còn đến
+### 8.4. Telemetry Stops Arriving
 
-Có thể dùng **absent_over_time()** cho một series được kỳ vọng liên tục:
+You can use **`absent_over_time()`** on a series expected to exist continuously:
 
 ~~~promql
 absent_over_time(up{job="shop-modulith"}[10m])
 ~~~
 
-Tuy nhiên, up không tồn tại có thể do target bị xóa khỏi service discovery hoặc label selector sai. Với ứng dụng ít traffic, không nên dùng sự vắng mặt của request counter để kết luận lỗi. Hãy alert dựa trên **tín hiệu được kỳ vọng liên tục**, ví dụ scrape target, synthetic probe hoặc heartbeat metric do ứng dụng phát định kỳ.
+However, `up` may be absent if a target dropped out of service discovery or the label selector is wrong. For low-traffic applications, never conclude failure from an absent request counter. Alert on **continuously expected signals**, such as scrape targets, synthetic probes, or periodic application heartbeat metrics.
 
-Không nhầm:
-- Metric có giá trị **0**: series tồn tại và giá trị bằng 0.
-- Metric không có series: chưa có dữ liệu, series stale hoặc selector không khớp.
-- Scrape **up = 0**: target được biết tới nhưng lần scrape thất bại.
-- Không có up series: target có thể chưa được discovery hoặc đã bị loại.
+Do not confuse:
+- Metric value **0**: series exists and equals 0.
+- Metric has no series: no data yet, stale series, or mismatched selector.
+- Scrape **`up = 0`**: target is known, but scrape failed.
+- Missing `up` series: target was never discovered or was removed.
 
-## 9. Alerting rules và Alertmanager
+## 9. Alerting Rules and Alertmanager
 
-Prometheus alerting rules đánh giá PromQL expression. Khi expression trả về một hoặc nhiều series, alert tương ứng chuyển sang trạng thái active. Clause **for** yêu cầu điều kiện tồn tại liên tục trong một khoảng trước khi alert chuyển sang firing; **keep_firing_for** có thể giữ alert firing thêm một thời gian sau khi điều kiện hết để tránh flapping.
+Prometheus alerting rules evaluate PromQL expressions. When an expression returns one or more series, the corresponding alert becomes active. The **`for`** clause requires the condition to persist continuously before firing; **`keep_firing_for`** keeps the alert firing briefly after the condition clears to avoid flapping.
 
-Ví dụ file rule:
+Example rule file:
 
 ~~~yaml
 groups:
@@ -500,24 +500,24 @@ groups:
           severity: page
           team: shop
         annotations:
-          summary: "HTTP 5xx rate cao"
-          description: "Tỷ lệ 5xx là {{ $value }}."
+          summary: "High HTTP 5xx rate"
+          description: "5xx ratio is {{ $value }}."
           runbook_url: "https://runbooks.example/application-5xx"
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- **expr** xác định điều kiện.
-- **for** lọc các spike ngắn.
-- **keep_firing_for** giảm việc alert tắt/bật liên tục khi metric dao động quanh ngưỡng.
-- **labels** dùng để phân loại, route và group.
-- **annotations** cung cấp nội dung con người đọc được và liên kết runbook.
+- **`expr`** defines the condition.
+- **`for`** filters brief spikes.
+- **`keep_firing_for`** reduces rapid toggling when metrics hover near the threshold.
+- **`labels`** classify, route, and group alerts.
+- **`annotations`** supply human-readable text and runbook links.
 
-### 9.1. Alertmanager grouping
+### 9.1. Alertmanager Grouping
 
-Alertmanager nhận alerts từ Prometheus rồi deduplicate, group và route tới receiver như email, PagerDuty hoặc hệ thống thông báo khác.
+Alertmanager receives alerts from Prometheus, then deduplicates, groups, and routes them to receivers such as email, PagerDuty, or other notification systems.
 
-Ví dụ cấu hình ý tưởng:
+Conceptual configuration example:
 
 ~~~yaml
 route:
@@ -540,260 +540,260 @@ receivers:
   - name: on-call
 ~~~
 
-Receiver trên là tên logic minh họa; cấu hình thật cần khai báo integration tương ứng với hệ thống nhận thông báo.
+These receiver names are illustrative logical names; real configs must declare integrations matching your notification systems.
 
-### 9.2. Inhibition và silences
+### 9.2. Inhibition and Silences
 
-Khi cả cluster hoặc network lớn bị mất kết nối, hàng trăm alert instance có thể cùng firing. Alertmanager inhibition cho phép suppress alert thứ cấp khi alert nguyên nhân gốc đang firing. Ví dụ, khi **ClusterUnreachable** firing, có thể tạm suppress các alert **ApplicationScrapeUnavailable** cùng cluster để tránh spam.
+When an entire cluster or large network loses connectivity, hundreds of alert instances may fire simultaneously. Alertmanager inhibition suppresses secondary alerts when a root-cause alert is already firing. For example, while **ClusterUnreachable** fires, you can suppress **ApplicationScrapeUnavailable** alerts in the same cluster to prevent notification storms.
 
-Silence dùng để tạm ngừng notification theo matcher trong khoảng thời gian xác định, chẳng hạn bảo trì có kế hoạch. Silence không sửa trạng thái ứng dụng và không thay thế việc điều tra; ghi rõ người tạo, lý do và thời hạn.
+Silences pause notifications matching selectors for a defined window, such as planned maintenance. Silences do not fix application state or replace investigation; always document author, reason, and expiration.
 
-## 10. Thiết kế quan sát độc lập
+## 10. Designing Independent Observation
 
-Nếu cả ứng dụng và pipeline quan sát dùng chung một dependency, sự cố dependency đó có thể làm mất cả dữ liệu lẫn khả năng phát hiện. Nên có ít nhất một số kiểm tra độc lập:
+If both the application and the observability pipeline share a single dependency, a fault in that dependency can destroy both data and detection capability. Maintain at least some independent checks:
 
-### 10.1. Synthetic probe từ bên ngoài
+### 10.1. External Synthetic Probes
 
-Một blackbox probe chạy ngoài cluster gọi endpoint thực tế, ví dụ:
+An external blackbox probe running outside the cluster calls real endpoints, such as:
 
-- **GET /health** hoặc endpoint readiness đã được bảo vệ phù hợp.
-- Một API read-only kiểm tra luồng người dùng.
-- Một transaction synthetic nhẹ, có correlation ID riêng.
+- **GET /health** or properly secured readiness endpoints.
+- A read-only API testing a user flow.
+- A lightweight synthetic transaction with a dedicated correlation ID.
 
-Probe nên kiểm tra DNS, TLS, routing, authentication và response time từ góc nhìn client. Health endpoint nội bộ một mình không chứng minh public route hoặc gateway đang hoạt động.
+Probes should test DNS, TLS, routing, authentication, and response time from a client perspective. An internal health endpoint alone does not prove public routes or gateways work.
 
-### 10.2. Monitoring cho monitoring
+### 10.2. Monitoring the Monitoring
 
-Theo dõi:
+Monitor:
 
-- Prometheus target health và rule evaluation.
-- Alertmanager process/cluster và receiver errors.
-- Collector internal metrics, queue và exporter failures.
-- Log agent health và backlog.
-- Backend ingest/query availability.
+- Prometheus target health and rule evaluation.
+- Alertmanager process/cluster health and receiver errors.
+- Collector internal metrics, queues, and exporter failures.
+- Log agent health and backlogs.
+- Backend ingestion/query availability.
 - Grafana datasource/query failures.
 
-Các tín hiệu sức khỏe này nên được thu thập qua một đường độc lập hoặc ít nhất có cơ chế kiểm tra ngoài chính pipeline đang được kiểm tra.
+These health signals should be collected over an independent path or at least checked from outside the pipeline being monitored.
 
-### 10.3. Heartbeat có chủ đích
+### 10.3. Intentional Heartbeats
 
-Nếu cần phát hiện telemetry ngừng đến trong thời gian không có traffic, có thể tạo heartbeat metric định kỳ hoặc synthetic event. Alert dựa trên heartbeat chỉ có ý nghĩa khi lịch phát đã được xác định và có nguồn kiểm tra độc lập.
+If you need to detect telemetry stoppage during zero-traffic periods, emit a periodic heartbeat metric or synthetic event. Heartbeat-based alerts only make sense when the emission schedule is defined and verified independently.
 
-Ví dụ PromQL khái niệm:
+Conceptual PromQL example:
 
 ~~~promql
 time() - max(application_heartbeat_timestamp_seconds{job="shop-modulith"}) > 180
 ~~~
 
-Metric timestamp là custom gauge do ứng dụng hoặc agent phát. Đây không phải metric mặc định của Spring Boot. Nếu ứng dụng bị pause hoặc không chạy scheduler, heartbeat cũng dừng; cần phân tích cùng **up** và blackbox probe.
+The timestamp metric is a custom gauge emitted by the application or agent. It is not a built-in Spring Boot metric. If the application pauses or its scheduler stalls, the heartbeat stops too; analyze alongside **`up`** and blackbox probes.
 
-### 10.4. Kiểm tra log và trace bằng correlation ID
+### 10.4. Inspecting Logs and Traces via Correlation ID
 
-Khi request metrics cho thấy 5xx tăng:
+When request metrics show rising 5xx responses:
 
-1. Lấy traceId từ log nếu có.
-2. Tìm trace tương ứng trong backend.
-3. Đọc span lỗi và module.identifier, module.method, module.invocation-type.
-4. Nếu không có trace, kiểm tra sampled decision, parent context, exporter và Collector.
-5. Dùng logs và business metrics để tiếp tục điều tra ngay cả khi trace backend không có dữ liệu.
+1. Extract `traceId` from logs if present.
+2. Look up the matching trace in the backend.
+3. Inspect error spans along with `module.identifier`, `module.method`, and `module.invocation-type`.
+4. If no trace exists, check sampled decisions, parent context, exporter, and Collector.
+5. Continue investigating with logs and business metrics even when the trace backend has no data.
 
-Không dùng việc “không tìm thấy trace” làm bằng chứng duy nhất rằng request không xảy ra.
+Never treat "trace not found" as proof that a request never happened.
 
-## 11. Ma trận chẩn đoán theo tình huống
+## 11. Scenario-Based Triage Matrix
 
-| Tình huống | Dữ liệu kiểm tra | Hướng phân loại |
+| Scenario | Data to Check | Classification Direction |
 | --- | --- | --- |
-| Blackbox thất bại, up=0, logs app có startup/crash errors | External probe, scrape status, process logs | Application failure có thể kéo theo observability failure |
-| Blackbox thành công, request metrics có dữ liệu, trace backend trống | Probe, Prometheus, Collector internal metrics | Tracing pipeline/sampling/propagation |
-| Blackbox thành công, /actuator/metrics có data, Prometheus up=0 | Actuator local, target config, auth/network | Prometheus scrape failure |
-| Prometheus target UP, Grafana panel No data | Prometheus query trực tiếp, labels, time range | Dashboard/query failure |
-| Collector nhận spans, exporter failed và queue tăng | Collector accepted/refused/sent/failed/queue | Observability export failure |
-| Request 200, event publication counter tăng, registry có FAILED | Business response, event registry, listener logs | Application/domain processing failure |
-| Request 5xx, trace có span ERROR, Collector queue bình thường | Request metrics, trace, logs | Application failure, observability hoạt động |
-| Request 5xx, trace mất, Collector exporter failures tăng | Application logs, request metrics, Collector metrics | Cả hai loại lỗi |
-| Không có request metrics nhưng service có thể đang idle | Blackbox, up, traffic expectation | Chưa đủ dữ liệu để báo application failure |
-| Event publication counter đứng yên, request traffic cũng bằng 0 | Request metrics, synthetic traffic | Có thể là trạng thái idle bình thường |
+| Blackbox fails, `up=0`, app logs show startup/crash errors | External probe, scrape status, process logs | Application failure likely cascading into observability failure |
+| Blackbox succeeds, request metrics have data, trace backend empty | Probe, Prometheus, Collector internal metrics | Tracing pipeline/sampling/propagation issue |
+| Blackbox succeeds, `/actuator/metrics` has data, Prometheus `up=0` | Local Actuator, target config, auth/network | Prometheus scrape failure |
+| Prometheus target UP, Grafana panel shows No data | Direct Prometheus query, labels, time range | Dashboard/query failure |
+| Collector receives spans, exporter fails and queue grows | Collector accepted/refused/sent/failed/queue | Observability export failure |
+| Request 200, event publication counter rises, registry shows FAILED | Business response, event registry, listener logs | Application/domain processing failure |
+| Request 5xx, trace has ERROR span, Collector queue normal | Request metrics, traces, logs | Application failure, observability healthy |
+| Request 5xx, traces missing, Collector exporter failures rising | Application logs, request metrics, Collector metrics | Both failure types |
+| No request metrics while service may simply be idle | Blackbox, `up`, traffic expectation | Insufficient data to declare application failure |
+| Event publication counter flat while request traffic is also 0 | Request metrics, synthetic traffic | Likely normal idle state |
 
-## 12. Runbook phân loại sự cố
+## 12. Incident Triage Runbook
 
-Khi nhận alert hoặc người dùng báo lỗi, thực hiện theo trình tự:
+When an alert fires or users report errors, proceed in order:
 
-### Bước 1 — Xác nhận tác động tới người dùng
+### Step 1 — Confirm User Impact
 
-- Gọi synthetic probe từ vị trí độc lập.
-- Kiểm tra API nghiệp vụ quan trọng.
-- Xem status code và latency.
-- Xác định sự cố ảnh hưởng toàn service, một route hay một nhóm user.
+- Trigger a synthetic probe from an independent location.
+- Test key business APIs.
+- Check status codes and latency.
+- Scope whether the issue affects the whole service, one route, or a subset of users.
 
-Nếu probe thất bại, ưu tiên kiểm tra application path, gateway, DNS, TLS và dependency.
+If the probe fails, prioritize checking the application path, gateway, DNS, TLS, and dependencies.
 
-### Bước 2 — Xác nhận Prometheus scrape
+### Step 2 — Confirm Prometheus Scraping
 
-- Xem **up{job="shop-modulith"}**.
-- Kiểm tra target URL, port, path và authentication.
-- Gọi **/actuator/prometheus** trực tiếp từ network của Prometheus.
-- Kiểm tra target labels và service discovery.
+- Check **`up{job="shop-modulith"}`**.
+- Verify target URL, port, path, and authentication.
+- Call **/actuator/prometheus** directly from Prometheus's network.
+- Check target labels and service discovery.
 
-Nếu app URL thành công nhưng scrape thất bại, xử lý management endpoint hoặc scrape configuration.
+If app URLs succeed while scrapes fail, fix the management endpoint or scrape configuration.
 
-### Bước 3 — Xác nhận ứng dụng có thực sự phát tín hiệu
+### Step 3 — Confirm the Application Emits Signals
 
-- Gọi **/actuator/metrics** để kiểm tra meter.
-- Kiểm tra request counter, JVM, executor và database metrics.
-- Kiểm tra domain event publication counter.
-- Kiểm tra Event Publication Registry nếu cần listener status.
+- Query **/actuator/metrics** to inspect meters.
+- Check request counters, JVM, executor, and database metrics.
+- Check domain event publication counters.
+- Check the Event Publication Registry if listener status is needed.
 
-Nếu source có dữ liệu nhưng backend không có, điều tra từ scrape/collector trở đi.
+If the source has data while backends do not, investigate from scrape/collector onward.
 
-### Bước 4 — Kiểm tra telemetry pipeline
+### Step 4 — Inspect the Telemetry Pipeline
 
 - Collector receiver accepted/refused counts.
-- Processor pipeline và filtering/sampling.
+- Processor pipelines and filtering/sampling.
 - Exporter sent/failed counters.
-- Queue size/capacity, retry và Collector logs.
-- Backend ingest errors và query visibility.
+- Queue size/capacity, retries, and Collector logs.
+- Backend ingestion errors and query visibility.
 
-Nếu Collector nhận dữ liệu nhưng export thất bại, xử lý network, TLS, auth, quota hoặc backend availability.
+If the Collector receives data while exports fail, troubleshoot network, TLS, auth, quotas, or backend availability.
 
-### Bước 5 — Kết luận phạm vi và cập nhật incident
+### Step 5 — Classify Scope and Update Incident
 
-Phân loại một trong bốn trạng thái:
+Classify into one of four states:
 
 1. Application failure.
 2. Observability failure.
-3. Cả hai cùng xảy ra.
-4. Chưa đủ dữ liệu.
+3. Both occurring together.
+4. Insufficient data.
 
-Ghi lại bằng chứng, thời điểm bắt đầu, ảnh hưởng, nguyên nhân đã xác nhận và đường telemetry nào vẫn còn sử dụng được.
+Record evidence, start time, impact, confirmed root cause, and which telemetry paths remain trustworthy.
 
-## 13. Những lỗi suy luận thường gặp
+## 13. Common Reasoning Mistakes
 
-| Suy luận sai | Vì sao sai | Cách suy luận đúng |
+| Wrong Inference | Why It Is Wrong | Correct Reasoning |
 | --- | --- | --- |
-| “Dashboard trống nghĩa ứng dụng đã chết.” | Dashboard/query/backend có thể lỗi hoặc traffic đang idle | Kiểm tra blackbox, scrape và source metrics |
-| “Prometheus up=0 nghĩa process chắc chắn down.” | Network, auth, path và TLS cũng làm scrape thất bại | Kiểm tra endpoint từ đúng network và process logs |
-| “Không có trace nghĩa request không chạy.” | Sampling, propagation hoặc exporter có thể loại trace | Đối chiếu request metrics và logs |
-| “Collector process chạy nghĩa trace đã được lưu.” | Exporter có thể queue hoặc send failures | Kiểm tra internal telemetry và backend query |
-| “Exporter send thành công nghĩa backend query được ngay.” | Ingest/index/query có thể trễ hoặc lỗi | Xác minh ở backend |
-| “Event publication counter tăng nghĩa listener thành công.” | Counter đếm publication | Kiểm tra Event Publication Registry |
-| “Event metric không tăng nghĩa event publisher hỏng.” | Có thể không có traffic hoặc meter chưa được tạo | Đối chiếu request/business metrics |
-| “Liveness DOWN thì restart mọi instance.” | External dependency failure có thể gây restart storm nếu liveness phụ thuộc dependency | Giữ liveness tập trung vào process; dùng readiness cho traffic |
-| “Tăng sampling sẽ khôi phục trace đã bị drop.” | SDK/Collector không thể khôi phục dữ liệu chưa được gửi | Điều chỉnh policy cho lần chạy tiếp theo |
-| “Accepted spans ít hơn sent spans chắc chắn mất dữ liệu.” | Routing, replication, batching, filtering và sampling thay đổi count | So sánh đúng pipeline và signal type |
-| “Alert firing đồng nghĩa phải page ngay.” | Alert có thể warning, pending hoặc bị group/inhibit | Xác định severity, action và receiver |
+| "Blank dashboard means the app is dead." | Dashboard/query/backend may be broken or traffic is idle | Check blackbox, scrapes, and source metrics |
+| "Prometheus `up=0` definitely means the process is down." | Network, auth, path, and TLS also break scrapes | Test endpoint from the scrape network and check process logs |
+| "No trace means the request never ran." | Sampling, propagation, or exporters can drop traces | Cross-check request metrics and logs |
+| "Collector process running means traces were saved." | Exporters may queue or fail sends | Check internal telemetry and backend queries |
+| "Exporter send succeeded means backend queries see it immediately." | Ingest/indexing/querying may lag or fail | Verify directly in backend |
+| "Event publication counter rose means listener succeeded." | Counter measures publication | Inspect Event Publication Registry |
+| "Event metric flat means event publisher is broken." | There may be zero traffic or meter not initialized | Cross-check request/business metrics |
+| "Liveness DOWN so restart every instance." | External dependency outages can cause restart storms if liveness checks dependencies | Keep liveness process-focused; use readiness for traffic |
+| "Raising sampling will recover already-dropped traces." | SDK/Collector cannot recover unsent data | Adjust policy for future runs |
+| "Accepted spans != sent spans definitely means data loss." | Routing, replication, batching, filtering, and sampling change counts | Compare matching pipelines and signal types |
+| "Alert firing means page immediately." | Alert may be warning, pending, or grouped/inhibited | Check severity, action, and receiver |
 
-## 14. Thực hành xây dựng bộ alert hai nhóm
+## 14. Practice: Building a Two-Group Alert Suite
 
-### 14.1. Chuẩn bị metric và labels
+### 14.1. Prepare Metrics and Labels
 
-Xác nhận ứng dụng xuất:
+Verify the application exports:
 
-- HTTP request count/duration.
-- JVM memory, GC và process metrics.
-- Event publication counter.
-- Custom listener outcome metrics nếu cần.
+- HTTP request counts/durations.
+- JVM memory, GC, and process metrics.
+- Event publication counters.
+- Custom listener outcome metrics if needed.
 - Collector internal metrics.
-- Prometheus up và synthetic probe result.
+- Prometheus `up` and synthetic probe results.
 
-Không tạo rule dựa trên metric name chưa được kiểm tra. Nếu cần một metric chưa có, hãy instrument có chủ đích và định nghĩa owner.
+Never create rules on unverified metric names. If a needed metric is missing, instrument intentionally and assign an owner.
 
-### 14.2. Viết application alert
+### 14.2. Write Application Alerts
 
-Tạo rule cho 5xx rate và latency, dùng **for** để loại spike ngắn. Với event listener, bổ sung metric hoặc health indicator dựa trên publication registry.
+Create rules for 5xx rates and latency using **`for`** to filter brief spikes. For event listeners, add metrics or health indicators backed by the publication registry.
 
-### 14.3. Viết observability alert
+### 14.3. Write Observability Alerts
 
-Tạo rule cho:
+Create rules for:
 
 - Prometheus scrape target unavailable.
 - OpenTelemetry Collector unavailable.
-- Exporter send failures kéo dài.
-- Exporter queue gần đầy.
-- Backend ingest hoặc query failures.
-- Heartbeat/synthetic probe mất dữ liệu.
+- Sustained exporter send failures.
+- Exporter queue nearly full.
+- Backend ingestion or query failures.
+- Missing heartbeat/synthetic probe data.
 
-### 14.4. Kiểm thử alert
+### 14.4. Test the Alerts
 
-Trong môi trường staging:
+In staging:
 
-1. Tạo endpoint test trả 500 có kiểm soát.
-2. Xác nhận ApplicationHigh5xxRate chuyển pending rồi firing.
-3. Tạm làm sai scrape path để kiểm tra ApplicationScrapeUnavailable.
-4. Chặn Collector tới backend trong thời gian ngắn để kiểm tra send failures/queue.
-5. Khôi phục cấu hình và xác nhận alert resolved.
-6. Kiểm tra Alertmanager group, route, silence và receiver.
+1. Create a controlled test endpoint returning 500.
+2. Confirm `ApplicationHigh5xxRate` moves from pending to firing.
+3. Temporarily misconfigure the scrape path to test `ApplicationScrapeUnavailable`.
+4. Briefly block Collector-to-backend connectivity to test send failures/queue alerts.
+5. Restore configuration and confirm alerts resolve.
+6. Verify Alertmanager grouping, routing, silences, and receivers.
 
-Không thử làm hỏng production pipeline chỉ để kiểm tra rule.
+Never break production pipelines just to test alert rules.
 
-## 15. Bài thực hành
+## 15. Practice Exercises
 
-### Bài 1 — Phân loại bốn tình huống
+### Exercise 1 — Classify Four Scenarios
 
-Phân loại các trường hợp:
+Classify these cases:
 
-- API trả 500, Prometheus và trace vẫn hoạt động.
-- API trả 200, Collector không export được trace.
-- API trả 500, Collector cũng không gửi được spans.
-- Dashboard không có dữ liệu nhưng synthetic probe và API vẫn thành công.
+- API returns 500; Prometheus and traces still work.
+- API returns 200; Collector fails to export traces.
+- API returns 500; Collector also fails to send spans.
+- Dashboard has no data, yet synthetic probes and APIs succeed.
 
-Giải thích bằng ít nhất hai bằng chứng cho mỗi kết luận.
+Explain each conclusion using at least two pieces of evidence.
 
-### Bài 2 — Kiểm tra health groups
+### Exercise 2 — Test Health Groups
 
-Cấu hình **/actuator/health/liveness** và **/actuator/health/readiness**. Làm database unavailable trong môi trường lab và quan sát probe nào thay đổi. Giải thích vì sao không nên đưa mọi external dependency vào liveness.
+Configure **/actuator/health/liveness** and **/actuator/health/readiness**. Make the database unavailable in a lab environment and observe which probe changes. Explain why not every external dependency should be placed in liveness.
 
-### Bài 3 — Tạo alert HTTP 5xx
+### Exercise 3 — Create an HTTP 5xx Alert
 
-Dùng **http_server_requests_seconds_count** hoặc metric tương ứng trong ứng dụng. Viết PromQL tính tỷ lệ 5xx; đặt **for: 5m** và annotations có runbook.
+Use **`http_server_requests_seconds_count`** or your application's equivalent metric. Write PromQL computing the 5xx ratio; set **`for: 5m`** and add annotations with a runbook.
 
-### Bài 4 — Tạo alert Collector
+### Exercise 4 — Create Collector Alerts
 
-Scrape internal telemetry của Collector. Theo dõi exporter send failures và queue utilization. Tạo tình huống backend không nhận telemetry rồi quan sát alert.
+Scrape Collector internal telemetry. Monitor exporter send failures and queue utilization. Simulate a backend rejecting telemetry and observe alerts.
 
-### Bài 5 — Phân biệt publication và listener failure
+### Exercise 5 — Separate Publication from Listener Failure
 
-Publish một domain event với listener thành công, sau đó thử listener thất bại. So sánh publication counter với Event Publication Registry statuses. Giải thích vì sao cần hai tín hiệu.
+Publish a domain event with a succeeding listener, then test a failing listener. Compare the publication counter with Event Publication Registry statuses. Explain why both signals are necessary.
 
-### Bài 6 — Kiểm tra tình huống mất dashboard
+### Exercise 6 — Test Missing Dashboard Data
 
-Tạm đổi query label trong Grafana để panel trả No data, trong khi Prometheus có series. Dùng Explore và query trực tiếp để xác định lỗi nằm ở dashboard.
+Temporarily alter a query label in Grafana so a panel returns No data while Prometheus holds the series. Use Explore and direct queries to isolate the fault to the dashboard.
 
-### Bài 7 — Thiết kế Alertmanager routing
+### Exercise 7 — Design Alertmanager Routing
 
-Tạo route riêng cho category=application và category=observability. Group theo service/cluster; thiết lập inhibition để một cluster outage không tạo hàng trăm notification thứ cấp.
+Create separate routes for `category=application` and `category=observability`. Group by service/cluster; configure inhibition so one cluster outage does not spawn hundreds of secondary notifications.
 
-## 16. Câu hỏi ôn tập
+## 16. Review Questions
 
-1. Application failure và observability failure khác nhau ở đâu?
-2. Vì sao thiếu telemetry không chứng minh ứng dụng đang chết?
-3. Prometheus up=0 chưa đủ để kết luận process down vì sao?
-4. http.server.requests của Spring Boot giúp phát hiện những dạng lỗi nào?
-5. Vì sao business failure có thể không được phản ánh bằng HTTP 5xx?
-6. Liveness và readiness khác nhau thế nào?
-7. Vì sao liveness không nên phụ thuộc database?
-8. Spring Modulith Event Publication Registry cung cấp các trạng thái nào?
-9. module.events.published có đo listener completion không?
-10. Collector internal telemetry giúp chẩn đoán những vấn đề nào?
-11. Vì sao không so sánh accepted spans và sent spans như hai con số luôn phải bằng nhau?
-12. Prometheus for và keep_firing_for giải quyết vấn đề gì?
-13. Alertmanager grouping, inhibition và silence khác nhau thế nào?
-14. Vì sao cần synthetic probe độc lập với monitoring pipeline?
-15. Khi Grafana không có data, nên kiểm tra những tầng nào?
+1. How do application failures and observability failures differ?
+2. Why doesn't missing telemetry prove the application is dead?
+3. Why is Prometheus `up=0` insufficient on its own to conclude the process is down?
+4. What kinds of errors does Spring Boot's `http.server.requests` help detect?
+5. Why might business failures not show up as HTTP 5xx?
+6. How do liveness and readiness differ?
+7. Why shouldn't liveness depend on the database?
+8. Which statuses does the Spring Modulith Event Publication Registry provide?
+9. Does `module.events.published` measure listener completion?
+10. Which issues does Collector internal telemetry help diagnose?
+11. Why shouldn't accepted spans and sent spans be compared as numbers that must always match?
+12. What problems do Prometheus `for` and `keep_firing_for` solve?
+13. How do Alertmanager grouping, inhibition, and silences differ?
+14. Why do you need synthetic probes independent of the monitoring pipeline?
+15. When Grafana shows no data, which layers should you inspect?
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-**Application failure là lỗi trong khả năng phục vụ hoặc xử lý nghiệp vụ; observability failure là lỗi trong khả năng thu thập và trình bày tín hiệu về hệ thống.** Chúng có thể xảy ra độc lập hoặc đồng thời. Hãy dùng request metrics, health, business metrics và Event Publication Registry để xác minh nghiệp vụ; dùng Prometheus up, Collector internal telemetry, exporter queue và backend checks để xác minh pipeline quan sát.
+**An application failure is a fault in serving traffic or processing business logic; an observability failure is a fault in collecting and presenting signals about the system.** They can occur independently or simultaneously. Use request metrics, health checks, business metrics, and the Event Publication Registry to verify business execution; use Prometheus `up`, Collector internal telemetry, exporter queues, and backend checks to verify the observability pipeline.
 
-Trong Spring Modulith, publication count chỉ cho biết event đã được công bố; registry mới giúp kiểm tra listener đang chờ, xử lý, hoàn tất hay thất bại. Trong tracing, không thấy trace có thể do sampling hoặc export failure, không phải bằng chứng request không chạy.
+In Spring Modulith, publication counts only indicate events were published; the registry lets you check whether listeners are pending, processing, completed, or failed. In tracing, missing traces may reflect sampling or export failures, not proof that requests never ran.
 
-Thiết kế alert theo hai nhóm, đặt ngưỡng và thời gian duy trì theo SLO, cung cấp runbook và dùng Alertmanager để group/inhibit thông báo. Giữ một đường kiểm tra độc lập như synthetic probe để vẫn phát hiện được sự cố khi chính hệ thống quan sát gặp lỗi.
+Design alerts in two separate groups, align thresholds and hold durations with SLOs, provide runbooks, and use Alertmanager to group and inhibit notifications. Keep an independent verification path such as synthetic probes so you still detect incidents even when the observability system itself fails.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
-- [Spring Boot — Actuator Health, Liveness và Readiness Probes](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html).
-- [Spring Boot — Metrics và HTTP Server Request Instrumentation](https://docs.spring.io/spring-boot/reference/actuator/metrics.html).
-- [Spring Modulith 2.2 — Production-ready Features và Observability Metrics](https://docs.spring.io/spring-modulith/reference/2.2/production-ready.html).
-- [Spring Modulith — Working with Application Events: Event Publication Registry và lifecycle](https://docs.spring.io/spring-modulith/reference/events.html).
+- [Spring Boot — Actuator Health, Liveness and Readiness Probes](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html).
+- [Spring Boot — Metrics and HTTP Server Request Instrumentation](https://docs.spring.io/spring-boot/reference/actuator/metrics.html).
+- [Spring Modulith 2.2 — Production-ready Features and Observability Metrics](https://docs.spring.io/spring-modulith/reference/2.2/production-ready.html).
+- [Spring Modulith — Working with Application Events: Event Publication Registry and lifecycle](https://docs.spring.io/spring-modulith/reference/events.html).
 - [Spring Modulith — EventPublicationRegistry API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/events/core/EventPublicationRegistry.html).
 - [Prometheus — Alerting Rules](https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/).
 - [Prometheus — Alertmanager Concepts](https://prometheus.io/docs/alerting/latest/alertmanager/).

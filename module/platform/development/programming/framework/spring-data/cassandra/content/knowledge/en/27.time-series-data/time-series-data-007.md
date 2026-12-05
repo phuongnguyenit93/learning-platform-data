@@ -1,55 +1,55 @@
-# TTL theo chính sách lưu giữ và dữ liệu có tuổi khác nhau
+# Retention-Policy TTLs and Data of Varying Ages
 
-Dữ liệu chuỗi thời gian (*time-series data*) liên tục tăng theo từng phút, giây hoặc sự kiện. Một hệ thống học tập có thể ghi tiến độ, hoạt động của học viên, chỉ số thiết bị trong phòng học, nhật ký bài giảng và các tín hiệu vận hành. Không phải dữ liệu nào cũng phải tồn tại mãi mãi: bản ghi đo nhiệt độ có thể chỉ cần 30 ngày, payload chẩn đoán có thể chỉ cần 3 ngày, còn sự kiện phục vụ báo cáo có thể cần lưu 12 tháng hoặc lâu hơn.
+Time-series data grows continuously every minute, second, or event. A learning platform might record progress, learner activities, classroom device metrics, lecture logs, and operational signals. Not all data should live forever: temperature readings might only be needed for 30 days, diagnostic payloads for 3 days, while reporting events may need 12 months or longer.
 
-**Apache Cassandra** cung cấp **Time To Live (TTL)** để một giá trị tự hết hiệu lực sau số giây được chỉ định. Nhưng TTL **không phải** một cơ chế xóa vật lý ngay tức thì, cũng không tự đồng nhất với “tuổi của sự kiện” được lưu trong cột kiểu `timestamp`. Đặc biệt, khi dữ liệu có **tuổi khác nhau** — mới phát sinh, gửi trễ, backfill lịch sử, các cột có thời hạn riêng hoặc cùng bảng có nhiều chính sách retention — cách đặt TTL tác động đến cả tính đúng đắn của kết quả đọc, tombstone, compaction, chi phí lưu trữ và hiệu năng.
+**Apache Cassandra** provides **Time To Live (TTL)** so a value automatically expires after a specified number of seconds. However, TTL is **not** an immediate physical purge mechanism, nor does it automatically match the “age of an event” stored in a `timestamp` column. In particular, when data has **varying ages**—newly generated, late-arriving, historical backfills, columns with separate lifetimes, or multiple retention policies in the same table—how TTL is set impacts read correctness, tombstones, compaction, storage cost, and performance.
 
-Bài học thuộc chương **Dữ liệu thời gian** của module **SPRING_DATA_CASSANDRA**. Phạm vi module là truy cập Apache Cassandra bằng Spring Data Cassandra với entity mapping, repository, `CassandraTemplate` và CQL; học thiết kế bảng theo truy vấn, partition key, consistency, paging và kiểm soát hiệu năng trong hệ dữ liệu phân tán. Trọng tâm của bài là **“TTL theo chính sách lưu giữ và dữ liệu có tuổi khác nhau”**: chọn mốc tính hạn lưu, áp dụng TTL cho dữ liệu mới và dữ liệu lịch sử, lựa chọn schema/compaction phù hợp, quan sát và kiểm thử bằng Cassandra thật.
+This lesson belongs to the **Time-Series Data** chapter of the **SPRING_DATA_CASSANDRA** module. The module scope covers accessing Apache Cassandra with Spring Data Cassandra via entity mapping, repositories, `CassandraTemplate`, and CQL; learning query-driven table design, partition keys, consistency, paging, and performance control in distributed data systems. This lesson focuses on **“Retention-Policy TTLs and Data of Varying Ages”**: choosing the retention anchor timestamp, applying TTL to new and historical data, selecting suitable schemas/compaction, observing behavior, and testing against real Cassandra.
 
-> **Nguyên tắc chính:** phải tách rõ **thời điểm sự kiện xảy ra**, **thời điểm nhận/ghi vào Cassandra**, **write timestamp của mutation** và **thời điểm một giá trị hết TTL**. Chọn nhầm mốc thời gian có thể làm dữ liệu đến trễ sống lâu quá quy định hoặc dữ liệu còn cần bị xóa sớm.
+> **Core principle:** clearly separate **when the event occurred**, **when it was received/written to Cassandra**, **the mutation's write timestamp**, and **when a value's TTL expires**. Choosing the wrong timestamp anchor can cause late data to live past policy limits or still-needed data to expire prematurely.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích TTL là **thời hạn của giá trị được ghi**, không mặc nhiên là thời hạn dựa trên clustering column.
-2. Phân biệt `event_time`, `ingested_at`, `WRITETIME(column)` và `TTL(column)`.
-3. Định nghĩa chính sách giữ dữ liệu **theo lúc ghi nhận** và **theo thời điểm sự kiện**.
-4. Xử lý đúng các sự kiện **đến trễ**, **backfill** và **replay** mà không vô tình gia hạn dữ liệu.
-5. Viết `INSERT ... USING TTL`, `UPDATE ... USING TTL` và đọc `TTL(column)` từ CQL.
-6. Hiểu `default_time_to_live` của bảng, sự khác biệt với TTL tường minh và ý nghĩa của `TTL 0`.
-7. Phân biệt các regular columns trong cùng hàng có TTL khác nhau với TTL của toàn hàng.
-8. Thiết kế bảng theo **time bucket** và nhiều cấp độ retention, tránh partition quá lớn.
-9. Biết vai trò của **tombstone, gc_grace_seconds, repair, compaction** và TWCS.
-10. Triển khai ghi TTL bằng Java Driver trong ứng dụng Spring Data Cassandra.
-11. Tổ chức truy vấn/paging để không thường xuyên đi qua dữ liệu đã hết hạn.
-12. Tạo integration test và kế hoạch migration/rollout cho thay đổi retention.
+1. Explain TTL as **the lifetime of a written value**, not inherently a deadline computed from a clustering column.
+2. Distinguish `event_time`, `ingested_at`, `WRITETIME(column)`, and `TTL(column)`.
+3. Define retention policies **from ingest time** vs. **from event occurrence time**.
+4. Properly handle **late-arriving**, **backfill**, and **replay** events without accidentally extending data lifetimes.
+5. Write `INSERT ... USING TTL`, `UPDATE ... USING TTL`, and read `TTL(column)` in CQL.
+6. Understand table-level `default_time_to_live`, how it differs from explicit TTL, and the meaning of `TTL 0`.
+7. Distinguish regular columns in the same row having different TTLs vs. whole-row expiration.
+8. Design tables with **time buckets** and multiple retention tiers, avoiding oversized partitions.
+9. Understand the roles of **tombstones, `gc_grace_seconds`, repair, compaction**, and TWCS.
+10. Implement TTL writes via the Java Driver in a Spring Data Cassandra application.
+11. Structure queries/paging so reads do not repeatedly traverse expired data.
+12. Create integration tests and a migration/rollout plan for retention policy changes.
 
-## 2. Tình huống: dữ liệu đo từ thiết bị phòng học
+## 2. Scenario: Classroom Device Telemetry
 
-Một nền tảng vận hành phòng học nhận telemetry từ thiết bị theo từng phút. Mỗi sự kiện có:
+A classroom operations platform receives telemetry from devices every minute. Each event includes:
 
-- `tenant_id`: đơn vị sở hữu.
-- `device_id`: thiết bị.
-- `recorded_at`: lúc phép đo xảy ra tại nguồn.
-- `event_id`: định danh ổn định của phép đo.
-- `temperature_c`: nhiệt độ.
-- `battery_pct`: phần trăm pin.
-- `alert_code`: mã cảnh báo.
-- `raw_payload`: chuỗi payload chẩn đoán có thể lớn.
+- `tenant_id`: owning organization.
+- `device_id`: device.
+- `recorded_at`: when the measurement occurred at the source.
+- `event_id`: stable identifier for the measurement.
+- `temperature_c`: temperature.
+- `battery_pct`: battery percentage.
+- `alert_code`: alert code.
+- `raw_payload`: potentially large diagnostic payload string.
 
-Yêu cầu sản phẩm ví dụ:
+Example product requirements:
 
-| Dữ liệu | Chính sách | Mục đích |
+| Data | Policy | Purpose |
 | --- | --- | --- |
-| Payload chẩn đoán thô | Giữ tối đa **3 ngày từ lúc sự kiện xảy ra** | Điều tra lỗi vừa phát sinh |
-| Chỉ số đo tổng quan | Giữ **30 ngày từ lúc sự kiện xảy ra** | Biểu đồ và phân tích gần đây |
-| Tổng hợp theo ngày | Giữ **365 ngày** | Báo cáo dài hạn |
-| Danh mục thiết bị và quyền truy cập | Không áp dụng TTL này | Metadata vận hành |
+| Raw diagnostic payload | Retain at most **3 days from event occurrence** | Troubleshoot recent faults |
+| General telemetry metrics | Retain **30 days from event occurrence** | Recent charts and analytics |
+| Daily summaries | Retain **365 days** | Long-term reporting |
+| Device catalog and access permissions | Not subject to this TTL | Operational metadata |
 
-Các con số chỉ để minh họa cách thiết kế; chính sách thật phải được quyết định từ nhu cầu sản phẩm, pháp lý, bảo mật và chi phí.
+These numbers merely illustrate design trade-offs; real policies must be determined from product, legal, security, and cost requirements.
 
-### 2.1. Bảng time-series cho một thiết bị theo ngày
+### 2.1. Daily Device Time-Series Table
 
 ```sql
 CREATE TABLE IF NOT EXISTS learning.telemetry_by_device_day (
@@ -67,20 +67,20 @@ CREATE TABLE IF NOT EXISTS learning.telemetry_by_device_day (
 ) WITH CLUSTERING ORDER BY (recorded_at DESC, event_id ASC);
 ```
 
-Phân tích khóa:
+Key breakdown:
 
-| Cột | Vai trò | Lý do |
+| Column | Role | Reason |
 | --- | --- | --- |
-| `tenant_id` | Partition key 1 | Cô lập dữ liệu tenant |
-| `device_id` | Partition key 2 | Một hướng đọc cho thiết bị |
-| `bucket_day` | Partition key 3 | Phân vùng theo ngày, giới hạn kích thước partition |
-| `recorded_at` | Clustering 1 | Sắp xếp phép đo mới nhất trước |
-| `event_id` | Clustering 2 | Phân biệt phép đo cùng timestamp |
-| Các cột đo/cảnh báo | Regular columns | Có thể áp dụng TTL theo từng lần ghi |
+| `tenant_id` | Partition key 1 | Isolate tenant data |
+| `device_id` | Partition key 2 | Single-device read path |
+| `bucket_day` | Partition key 3 | Partition by day to bound partition size |
+| `recorded_at` | Clustering 1 | Order newest measurements first |
+| `event_id` | Clustering 2 | Distinguish measurements sharing a timestamp |
+| Measurement/alert columns | Regular columns | Can receive per-write TTLs |
 
-Với schema này, hai bản ghi của cùng thiết bị nhưng khác `bucket_day` thuộc **hai partition khác nhau**. Một query đọc một ngày phải bind đầy đủ `(tenant_id, device_id, bucket_day)`.
+With this schema, two records for the same device on different `bucket_day` values belong to **two different partitions**. A query reading one day must bind the full `(tenant_id, device_id, bucket_day)`.
 
-### 2.2. Câu query hợp lệ
+### 2.2. Valid Query
 
 ```sql
 SELECT recorded_at, event_id, temperature_c,
@@ -93,11 +93,11 @@ WHERE tenant_id = ?
   AND recorded_at < ?;
 ```
 
-Đây là truy vấn đã biết đường đọc theo partition + clustering range. Nó không phải scan toàn cluster. Nhưng **đúng partition key chưa đủ** để tránh mọi chi phí đọc nếu partition quá nóng hoặc có nhiều tombstone do TTL.
+This query follows a known partition + clustering range read path. It is not a cluster-wide scan. However, **having the right partition key alone does not eliminate read overhead** if partitions become too hot or accumulate heavy TTL tombstones.
 
-## 3. Bốn mốc thời gian không được trộn lẫn
+## 3. Four Timestamps Never to Mix Up
 
-Một telemetry event đến lúc 10:00 nhưng xảy ra lúc 09:00 có nhiều mốc khác nhau:
+A telemetry event arriving at 10:00 that occurred at 09:00 carries multiple distinct timestamps:
 
 ```text
 recorded_at / event time:
@@ -106,31 +106,31 @@ recorded_at / event time:
 received_at / ingestion time:
     2026-11-25 10:00:00 UTC
 
-write timestamp của temperature_c:
-    số microsecond từ Unix epoch dùng cho Cassandra LWW
+write timestamp of temperature_c:
+    microseconds since Unix epoch used for Cassandra LWW
 
 TTL / expiration:
-    thời hạn còn lại tính bằng giây cho giá trị đã ghi
+    remaining lifetime in seconds for the written value
 ```
 
-| Khái niệm | Lưu ở đâu? | Dùng làm gì? |
+| Concept | Where Stored? | Used For? |
 | --- | --- | --- |
-| **Event time** | Cột `recorded_at` | Sắp xếp/truy vấn theo thời điểm nghiệp vụ |
-| **Ingestion time** | Có thể ở metadata/log hoặc regular column khác | Quan sát độ trễ xử lý và policy giữ từ lúc nhận |
-| **Write timestamp** | Metadata mutation Cassandra; đọc được bằng `WRITETIME(column)` với cột hỗ trợ | Last-write-wins khi hòa giải replica/cell |
-| **TTL/expiration** | Metadata sống/hết hạn của giá trị | Xác định khi nào giá trị không còn được đọc như dữ liệu sống |
+| **Event time** | `recorded_at` column | Sorting/querying by business occurrence time |
+| **Ingestion time** | Metadata/logs or another regular column | Tracking processing lag and ingest-anchored retention |
+| **Write timestamp** | Cassandra mutation metadata; readable via `WRITETIME(column)` for supported columns | Last-write-wins reconciliation across replicas/cells |
+| **TTL/expiration** | Value liveness/expiration metadata | Determining when a value stops being readable as live data |
 
-Kiểu CQL `timestamp` biểu diễn một mốc thời gian dữ liệu (thông thường độ phân giải millisecond), còn `WRITETIME` trả một số **microsecond từ Unix epoch** cho regular column. `TTL(column)` trả **số giây còn lại**, không phải epoch timestamp.
+CQL `timestamp` represents a data point-in-time (typically millisecond resolution), whereas `WRITETIME` returns **microseconds since the Unix epoch** for a regular column. `TTL(column)` returns **remaining seconds**, not an epoch timestamp.
 
-### 3.1. Việc ghi lúc 10:00 không làm event time thành 10:00
+### 3.1. Writing at 10:00 Does Not Make Event Time 10:00
 
-Nếu một phép đo có `recorded_at=09:00` được gửi trễ và ghi lúc 10:00, clustering key vẫn là **09:00**. TTL theo mặc định của mutation ghi lúc 10:00 không tự biết policy “giữ 30 ngày tính từ 09:00”.
+If a measurement with `recorded_at=09:00` arrives late and is written at 10:00, its clustering key remains **09:00**. A default TTL attached to the 10:00 write does not automatically know about a “retain 30 days from 09:00” policy.
 
-Đây là khác biệt quan trọng nhất khi dữ liệu có tuổi khác nhau.
+This is the single most critical distinction when data has varying ages.
 
-### 3.2. Write timestamp không phải TTL
+### 3.2. Write Timestamp Is Not TTL
 
-Một cột có thể có:
+A column can have:
 
 ```text
 recorded_at = 2026-11-25T09:00:00Z
@@ -138,48 +138,48 @@ WRITETIME(temperature_c) = 1795597200000000
 TTL(temperature_c) = 2591990 seconds
 ```
 
-Các số chỉ là minh họa. `WRITETIME` biểu diễn phiên bản của mutation; `TTL` biểu diễn thời gian còn sống. Không suy ra policy retention chỉ bằng một trong hai giá trị.
+Numbers are illustrative only. `WRITETIME` reflects the mutation version; `TTL` reflects remaining lifetime. Never infer retention policy from only one of them.
 
-## 4. TTL của Cassandra hoạt động thế nào?
+## 4. How Cassandra TTL Works
 
-Khi thực hiện mutation hỗ trợ TTL, Cassandra lưu thời hạn sống cho các giá trị liên quan. Sau khi hết hạn, giá trị đó **không còn được xem là live data** trong truy vấn. Tuy nhiên, dữ liệu và dấu xóa có thể tiếp tục hiện diện trong SSTables cho đến khi đủ điều kiện thu gom.
+When executing a TTL-enabled mutation, Cassandra stores an expiration deadline alongside the written values. Once expired, those values **are no longer treated as live data** in queries. However, the data and expiration markers can persist in SSTables until eligible for cleanup.
 
-Luồng khái quát:
+General flow:
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng ghi giá trị với TTL=N giây"] --> B["Cassandra lưu giá trị và thông tin hết hạn"]
-    B --> C{"TTL còn hiệu lực?"}
-    C -->|Có| D["Giá trị còn sống khi đọc"]
-    C -->|Không| E["Giá trị hết hạn, xử lý theo deletion/tombstone semantics"]
-    E --> F["Read path phải hòa giải dữ liệu cũ/tombstone"]
-    F --> G["Compaction khi đủ điều kiện an toàn"]
-    G --> H["Có thể thu gom vật lý"]
+    A["App writes value with TTL=N seconds"] --> B["Cassandra stores value and expiration metadata"]
+    B --> C{"TTL still valid?"}
+    C -->|Yes| D["Value is live on read"]
+    C -->|No| E["Value expired; handled under deletion/tombstone semantics"]
+    E --> F["Read path reconciles old data/tombstones"]
+    F --> G["Compaction when safety conditions met"]
+    G --> H["Eligible for physical reclamation"]
 ```
 
-Ba điểm cần giữ:
+Three points to keep in mind:
 
-1. **TTL tính bằng giây**, không phải millisecond.
-2. TTL áp dụng cho **các giá trị/cell được ghi** theo statement, không phải toàn keyspace một cách tự động.
-3. **Hết hạn logic khác với thu hồi vật lý ngay.** Tombstone, replication, repair và compaction vẫn quan trọng.
+1. **TTL is in seconds**, not milliseconds.
+2. TTL applies to **the values/cells written** by a statement, not automatically to the whole keyspace.
+3. **Logical expiration differs from immediate physical reclamation.** Tombstones, replication, repair, and compaction still matter.
 
-### 4.1. Khi nào bắt đầu đếm TTL?
+### 4.1. When Does TTL Start Counting?
 
-Với cách dùng thông thường, TTL gắn với việc **ghi mutation**, không phải tự đếm từ cột `recorded_at`. Nếu cần retention theo event time, ứng dụng phải tính **remaining TTL** từ deadline nghiệp vụ trước khi ghi, hoặc chọn cách lưu khác.
+Normally, TTL begins at **mutation write time**, rather than counting automatically from `recorded_at`. When retention must follow event time, the application must compute **remaining TTL** from the business deadline before writing, or choose an alternative storage approach.
 
-### 4.2. Primary key không “tự có TTL”
+### 4.2. Primary Keys Do Not “Have TTLs on Their Own”
 
-`tenant_id`, `device_id`, `bucket_day`, `recorded_at` và `event_id` tạo danh tính/hướng truy vấn. Đừng suy ra rằng những cột khóa cũng được quản lý TTL như regular values.
+`tenant_id`, `device_id`, `bucket_day`, `recorded_at`, and `event_id` define row identity and query routing. Never assume key columns carry TTLs independently in the same way regular values do.
 
-Một row có thể chỉ còn một phần giá trị đang sống nếu các regular columns có thời hạn khác nhau. Việc một row còn hiện hay không còn tùy thông tin liveness và những mutation đã ghi; không nên chỉ dùng row count để đo chính xác số cell còn sống.
+A row can retain only a subset of its values if regular columns have different lifetimes. Whether a row remains visible depends on row liveness info and written mutations; avoid using row counts alone to measure exact live cell counts.
 
-### 4.3. TTL và counter là hai cơ chế khác nhau
+### 4.3. TTL and Counters Are Separate Mechanisms
 
-Counter columns không hỗ trợ TTL như regular data. Nếu muốn số sự kiện trong ngày và tự hết hạn, cần xem xét mô hình bảng thường/tổng hợp, time buckets, retention workflow; không ghi `UPDATE counter ... USING TTL`.
+Counter columns do not support TTLs like regular columns. If you need daily event counts that expire automatically, consider normal/summary table models, time buckets, and retention workflows; never run `UPDATE counter ... USING TTL`.
 
-## 5. CQL: ghi với TTL tường minh
+## 5. CQL: Writing with Explicit TTL
 
-Cú pháp `INSERT`:
+`INSERT` syntax:
 
 ```sql
 INSERT INTO learning.telemetry_by_device_day (
@@ -190,18 +190,18 @@ INSERT INTO learning.telemetry_by_device_day (
 USING TTL ?;
 ```
 
-Tham số cuối là **TTL giây**, ví dụ:
+The final parameter is **TTL in seconds**, e.g.:
 
 ```text
-3 ngày  = 3 * 24 * 3600  = 259200 giây
-30 ngày = 30 * 24 * 3600 = 2592000 giây
+3 days  = 3 * 24 * 3600  = 259200 seconds
+30 days = 30 * 24 * 3600 = 2592000 seconds
 ```
 
-Nếu một measurement event mới được gửi ngay khi phát sinh, `USING TTL 2592000` có thể tương đương gần đúng “giữ 30 ngày từ sự kiện”. Nhưng tương đương này mất đi khi **event đến trễ**.
+If a fresh measurement arrives right as it occurs, `USING TTL 2592000` roughly equals “retain 30 days from the event”. That equivalence breaks down whenever **events arrive late**.
 
-### 5.1. UPDATE với TTL
+### 5.1. `UPDATE` with TTL
 
-Có thể cập nhật một regular column kèm thời hạn riêng:
+A single regular column can be updated with its own lifetime:
 
 ```sql
 UPDATE learning.telemetry_by_device_day
@@ -214,9 +214,9 @@ WHERE tenant_id = ?
   AND event_id = ?;
 ```
 
-Chỉ các giá trị được mutation này cập nhật chịu chính sách TTL tương ứng; việc đổi `raw_payload` **không tự đặt lại** thời hạn của `temperature_c` nếu statement không ghi cột đó.
+Only the values written by this mutation receive that TTL policy; updating `raw_payload` **does not reset** the lifetime of `temperature_c` if that statement does not write `temperature_c`.
 
-### 5.2. Đọc TTL hiện tại
+### 5.2. Reading Current TTL
 
 ```sql
 SELECT recorded_at,
@@ -234,45 +234,45 @@ WHERE tenant_id = ?
   AND event_id = ?;
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `TTL(temperature_c)`: số giây còn lại nếu giá trị có TTL còn sống.
-- `TTL(raw_payload)`: TTL riêng của payload, có thể khác chỉ số đo.
-- `WRITETIME(temperature_c)`: write timestamp microsecond của giá trị đo còn đọc được.
-- Không lấy `TTL(recorded_at)` làm cách đo thời hạn từ primary key; `recorded_at` là clustering key.
-- Khi một cột không tồn tại, đã hết hạn hoặc không có TTL, **`NULL` cần được diễn giải theo tình huống**, không mặc định tất cả đều có cùng nguyên nhân.
+- `TTL(temperature_c)`: remaining seconds if the value is alive and has a TTL.
+- `TTL(raw_payload)`: the payload's own TTL, which may differ from the metric reading.
+- `WRITETIME(temperature_c)`: microsecond write timestamp of the readable metric value.
+- Do not call `TTL(recorded_at)` expecting to measure lifetime from a primary key; `recorded_at` is a clustering key.
+- When a column is absent, expired, or has no TTL, **`NULL` must be interpreted in context**, rather than assuming a single cause.
 
-Không dùng `TTL(column)` như một nhật ký lịch sử xóa: nó không liệt kê mọi mutation từng ghi, chỉ cho biết trạng thái TTL có thể quan sát ở lần đọc.
+Never use `TTL(column)` as a deletion audit log: it does not list historical mutations, only the observable TTL state at read time.
 
-### 5.3. Không dùng TTL để thay thế WHERE
+### 5.3. Never Use TTL to Substitute for `WHERE`
 
-TTL không phải access path. Câu query:
+TTL is not an access path. A query like:
 
 ```sql
--- Không tự trở thành truy vấn hiệu quả vì các row có TTL.
+-- Does not become efficient simply because rows have TTLs.
 SELECT *
 FROM learning.telemetry_by_device_day
 WHERE alert_code = 'OVERHEAT'
 ALLOW FILTERING;
 ```
 
-vẫn có thể quét rộng và tốn tài nguyên. Nếu cần xem cảnh báo theo trạng thái/tenant trong khoảng thời gian, thiết kế **bảng đọc riêng** theo query hoặc dùng công nghệ tìm kiếm phù hợp.
+can still scan broadly and consume heavy resources. To query alerts by status/tenant over time, design a **dedicated read table** for that query or use an appropriate search technology.
 
-## 6. Chính sách A: giữ từ lúc ghi nhận (ingestion-based retention)
+## 6. Policy A: Ingestion-Based Retention
 
-Đây là chính sách đơn giản:
+This is the simpler policy:
 
-> “Mỗi phép đo được giữ **30 ngày sau khi dịch vụ lưu vào Cassandra**.”
+> “Each measurement is retained for **30 days after the service stores it in Cassandra**.”
 
-Với event ghi lúc `2026-11-25T10:00Z`:
+For an event written at `2026-11-25T10:00Z`:
 
 ```text
 write/ingestion = 2026-11-25T10:00Z
-TTL = 30 ngày
-deadline xấp xỉ = 2026-12-25T10:00Z
+TTL = 30 days
+approx deadline = 2026-12-25T10:00Z
 ```
 
-Ứng dụng dùng TTL cố định:
+The application uses a fixed TTL:
 
 ```sql
 INSERT INTO learning.telemetry_by_device_day (
@@ -282,92 +282,92 @@ INSERT INTO learning.telemetry_by_device_day (
 USING TTL 2592000;
 ```
 
-### 6.1. Ưu điểm
+### 6.1. Advantages
 
-- Cấu hình tương đối đơn giản.
-- Mọi giá trị mới ghi có cùng thời hạn tính từ lúc nhập.
-- Dễ vận hành với workload append-only, độ trễ truyền nhận thấp.
-- Phù hợp nếu yêu cầu thật sự là “giữ N ngày sau khi hệ thống nhận”.
+- Relatively simple configuration.
+- Every newly written value shares the same lifetime from ingest.
+- Easy to operate for append-only workloads with low transmission lag.
+- Appropriate when the true requirement is “retain N days after system ingestion”.
 
-### 6.2. Hạn chế
+### 6.2. Limitations
 
-Sự kiện xảy ra **30 ngày trước** nhưng hôm nay mới backfill vẫn có thể tồn tại thêm **30 ngày nữa** kể từ khi nhập. Nếu policy pháp lý/nghiệp vụ là “không giữ dữ liệu quá 30 ngày kể từ lúc xảy ra”, đây là sai lệch.
+An event that occurred **30 days ago** but is backfilled today will still live another **30 days** from ingestion. If the legal/business policy is “never retain data longer than 30 days from occurrence”, this violates policy.
 
-Ví dụ:
+Example:
 
 ```text
 event time  = 2026-10-26
 ingest time = 2026-11-25
-TTL         = 30 ngày
+TTL         = 30 days
 
-Hết hạn xấp xỉ = 2026-12-25
-Tuổi sự kiện khi hết hạn xấp xỉ = 60 ngày.
+Approx expiration = 2026-12-25
+Approx event age at expiration = 60 days.
 ```
 
-Chính sách ingestion-based **không sai**, nhưng phải được đặt đúng tên và đúng yêu cầu.
+Ingestion-based policy **is not wrong**, provided it is named accurately and matches the real requirement.
 
-## 7. Chính sách B: giữ từ lúc sự kiện xảy ra (event-based retention)
+## 7. Policy B: Event-Based Retention
 
-Yêu cầu khác:
+A different requirement:
 
-> “Mỗi phép đo chỉ được truy cập trong **30 ngày kể từ `recorded_at`**, bất kể đến sớm hay muộn.”
+> “Each measurement is only accessible for **30 days from `recorded_at`**, regardless of whether it arrives early or late.”
 
-Định nghĩa:
+Definition:
 
 ```text
 expiresAt = recordedAt + retentionDuration
 remainingTTL = expiresAt - timeOfWrite
 ```
 
-Khi ghi vào Cassandra, tính **số giây TTL còn lại**. Nếu deadline đã qua, **không ghi giá trị đó** vào bảng retention này.
+When writing to Cassandra, compute **remaining TTL seconds**. If the deadline has already passed, **do not write that value** into this retention table.
 
-### 7.1. Ví dụ đến trễ 2 ngày
+### 7.1. Example: Arriving 2 Days Late
 
 ```text
 recorded_at = 2026-11-23T10:00:00Z
 ingested_at = 2026-11-25T10:00:00Z
-retention   = 30 ngày
+retention   = 30 days
 
 expires_at  = 2026-12-23T10:00:00Z
-remaining   = 28 ngày
-USING TTL   ≈ 2419200 giây
+remaining   = 28 days
+USING TTL   ≈ 2419200 seconds
 ```
 
-Dùng TTL 30 ngày nguyên vẹn cho event đến trễ sẽ gia hạn hai ngày ngoài policy.
+Using a full 30-day TTL on a late event extends retention two days beyond policy.
 
-### 7.2. Ví dụ sự kiện đã quá hạn
+### 7.2. Example: Already-Expired Event
 
 ```text
 recorded_at = 2026-10-01T10:00:00Z
 ingested_at = 2026-11-25T10:00:00Z
-retention   = 30 ngày
+retention   = 30 days
 
 expires_at  = 2026-10-31T10:00:00Z
-remaining   = âm
+remaining   = negative
 ```
 
-Nếu policy yêu cầu loại bỏ sau 30 ngày, ứng dụng **bỏ qua phép đo hết hạn** hoặc xử lý theo một kho lưu khác được cho phép, thay vì đặt TTL âm hoặc tự đổi sang một TTL mới lớn hơn.
+If policy requires dropping after 30 days, the application **skips the expired measurement** or routes it to an authorized archive store, instead of passing a negative TTL or substituting a fresh positive TTL.
 
-### 7.3. Vì sao phải tính ở tầng ứng dụng?
+### 7.3. Why Must This Be Calculated in the Application Layer?
 
-CQL `USING TTL` nhận số giây, không tự tham chiếu giá trị của clustering key `recorded_at` để suy ra hạn dùng. Ứng dụng, ingestion pipeline hoặc một batch processor phải chuyển chính sách nghiệp vụ thành TTL cụ thể.
+CQL `USING TTL` takes a number of seconds and cannot reference the clustering key `recorded_at` to calculate expiration automatically. The application, ingestion pipeline, or batch processor must translate business policy into concrete TTL seconds.
 
-### 7.4. Độ chính xác và sai lệch đồng hồ
+### 7.4. Precision and Clock Skew
 
-TTL nguyên giây, trong khi `Instant` có độ chính xác nano; khi quy đổi phải chọn chính sách làm tròn. Clock của app, coordinator và replicas cũng có thể lệch.
+TTL uses whole seconds while `Instant` has nanosecond precision; choose a rounding rule when converting. App, coordinator, and replica clocks can also drift.
 
-Do đó:
+Therefore:
 
-- Chọn một `Clock` được inject/testable.
-- Thống nhất timezone theo UTC cho xử lý mốc thời gian.
-- Xác định policy làm tròn lên/xuống đến giây.
-- Chừa tolerance phù hợp nếu nghiệp vụ cần thời điểm hết hạn chính xác.
-- Không hứa TTL tạo một SLA xóa vật lý đúng từng millisecond.
-- Nếu có quy định xóa nghiêm ngặt, thiết kế thêm lớp kiểm soát truy cập/physical deletion, backup và audit.
+- Inject a testable `Clock`.
+- Standardize timestamp handling on UTC.
+- Define rounding up/down to seconds explicitly.
+- Allow appropriate tolerance if the business needs exact expiration times.
+- Never promise TTL enforces millisecond-accurate physical deletion.
+- If strict deletion mandates apply, add access-control/physical-deletion layers, backup retention, and auditing.
 
-## 8. Hàm Java tính remaining TTL từ deadline
+## 8. Java Helper to Compute Remaining TTL from Deadline
 
-Một helper có thể dùng `java.time`:
+A helper using `java.time`:
 
 ```java
 import java.time.Clock;
@@ -381,10 +381,10 @@ public final class RetentionTtlPolicy {
     private RetentionTtlPolicy() {}
 
     /**
-     * TTL tính từ event time. Nếu đã quá hạn thì không ghi.
+     * TTL calculated from event time. If already expired, do not write.
      *
-     * policyMaxSeconds phải phù hợp Cassandra version và
-     * giới hạn retention đã cấu hình của sản phẩm.
+     * policyMaxSeconds must fit the Cassandra version and
+     * configured product retention limits.
      */
     public static OptionalInt remainingTtlSeconds(
             Instant recordedAt,
@@ -413,7 +413,7 @@ public final class RetentionTtlPolicy {
             return OptionalInt.empty();
         }
 
-        // Làm tròn lên nếu còn phần giây lẻ.
+        // Round up if there are fractional seconds.
         long seconds = remaining.getSeconds();
         if (remaining.getNano() != 0) {
             seconds = Math.addExact(seconds, 1L);
@@ -429,34 +429,34 @@ public final class RetentionTtlPolicy {
 }
 ```
 
-### 8.1. Tại sao không nhân số millisecond với 1.000?
+### 8.1. Why Not Multiply Milliseconds by 1,000?
 
-`USING TTL` nhận **giây**, khác với:
+`USING TTL` takes **seconds**, unlike:
 
-- `Instant.toEpochMilli()`: số millisecond Unix epoch.
-- `Statement.setQueryTimestamp(long)`: write timestamp microsecond.
-- `WRITETIME(column)`: microsecond.
-- `TTL(column)`: số giây còn lại.
+- `Instant.toEpochMilli()`: Unix epoch milliseconds.
+- `Statement.setQueryTimestamp(long)`: microsecond write timestamp.
+- `WRITETIME(column)`: microseconds.
+- `TTL(column)`: remaining seconds.
 
-Không truyền một giá trị epoch timestamp hoặc microsecond vào tham số TTL. Nếu lấy `expiresAt.toEpochMilli()` làm TTL, bạn sẽ yêu cầu một khoảng thời gian cực lớn và có thể bị server từ chối.
+Never pass an epoch timestamp or microseconds into a TTL parameter. Passing `expiresAt.toEpochMilli()` as TTL requests an enormous lifetime and may be rejected by the server.
 
-### 8.2. Vì sao OptionalInt.empty() không phải TTL=0?
+### 8.2. Why Is `OptionalInt.empty()` Not `TTL=0`?
 
-Trong helper, `OptionalInt.empty()` biểu diễn **deadline đã qua → bỏ mutation**. Nó không có nghĩa gửi `USING TTL 0`.
+In the helper, `OptionalInt.empty()` means **deadline already passed → skip mutation**. It does not mean sending `USING TTL 0`.
 
-Tùy phiên bản/config, `TTL 0` có ý nghĩa **xóa/override TTL để giá trị không hết hạn**, tức ngược hẳn mục tiêu “đã hết hạn, không lưu nữa”. Không dùng số 0 như một cách gửi event đã hết hạn cho Cassandra.
+Depending on version/configuration, `TTL 0` **clears/overrides TTL so the value never expires**, the exact opposite of “already expired, do not store”. Never use `0` as a way to send expired events to Cassandra.
 
-### 8.3. Giới hạn TTL thực tế
+### 8.3. Practical TTL Limits
 
-Cassandra có các giới hạn TTL/expiration liên quan thời gian lưu và phiên bản triển khai. Đặc biệt, những phiên bản/phân phối có xử lý giới hạn mốc thời gian (bao gồm các vấn đề/overflow theo mốc 2038) khác nhau.
+Cassandra enforces TTL/expiration bounds tied to retention limits and server versions. Notably, versions/distributions handle timestamp limits (including 2038-related overflow/bounds) differently.
 
-Hãy đặt `policyMaxSeconds` theo **hợp đồng dữ liệu và giới hạn của cluster thật**, không tin rằng mọi số `int` dương là TTL hợp lệ trên mọi phiên bản.
+Set `policyMaxSeconds` according to **your data contract and actual cluster limits** rather than assuming every positive `int` is valid across all versions.
 
-## 9. Ghi telemetry bằng Java Driver trong ứng dụng Spring
+## 9. Writing Telemetry with Java Driver in a Spring App
 
-Ví dụ DAO dùng `CqlSession` và `PreparedStatement` để bảo đảm TTL được bind rõ ràng.
+Example DAO using `CqlSession` and `PreparedStatement` so TTL is bound explicitly.
 
-### 9.1. Bản ghi sự kiện
+### 9.1. Event Record
 
 ```java
 import java.time.Instant;
@@ -473,9 +473,9 @@ public record TelemetryEvent(
 }
 ```
 
-`bucketDay` được tính từ `recordedAt` theo UTC, không lấy ngày của server lúc nhận nếu bảng có partition theo event day.
+`bucketDay` is derived from `recordedAt` in UTC, not from the server's receive date when the table partitions by event day.
 
-### 9.2. DAO với TTL tính theo event time
+### 9.2. DAO with Event-Time-Based TTL
 
 ```java
 import java.time.Clock;
@@ -512,7 +512,7 @@ public final class TelemetryRetentionDao {
             """);
     }
 
-    /** false = event đã quá retention, không ghi. */
+    /** false = event already past retention, not written. */
     public boolean insertIfWithinRetention(
             TelemetryEvent event) {
 
@@ -555,24 +555,24 @@ public final class TelemetryRetentionDao {
 }
 ```
 
-Đây là một DAO minh họa bên trong Spring Boot; `CqlSession` và `Clock` nên do dependency injection/lifecycle của ứng dụng quản lý. DTO cần authorization, validation và policy trường null ở service.
+This is an illustrative DAO inside Spring Boot; `CqlSession` and `Clock` should be managed via dependency injection/application lifecycle. DTOs need authorization, validation, and null-field policies in the service layer.
 
-### 9.3. Những chi tiết phải kiểm soát
+### 9.3. Details to Control
 
-1. `eventId` **ổn định giữa retry**; không sinh UUID mới khi cùng event được gửi lại.
-2. `bucket_day` dùng **event time UTC** thống nhất ở writer và reader.
-3. TTL tính tại lúc ghi từ **deadline không đổi**.
-4. Trước khi gửi, kiểm tra event **không quá hạn**.
-5. Nếu event đã có dữ liệu, một mutation replay có thể thay đổi write timestamp/TTL trên các cột được ghi.
-6. `null` trong các field optional không được hiểu máy móc là “không sửa” ở mọi CQL write path.
-7. Ghi vào nhiều bảng projection cần idempotency/reconciliation; TTL giống nhau không tạo transaction đa bảng.
-8. Ví dụ dùng API đồng bộ để minh họa rõ mutation; trong WebFlux/luồng async, thay bằng `executeAsync` hoặc adapter phù hợp, không chặn event loop.
+1. `eventId` is **stable across retries**; never generate a fresh UUID when the same event is resent.
+2. `bucket_day` uses **UTC event time** consistently across writers and readers.
+3. TTL is computed at write time from an **immutable deadline**.
+4. Before sending, verify the event is **not already expired**.
+5. If an event already exists, a replayed mutation can alter write timestamps/TTLs on the written columns.
+6. `null` in optional fields must not be blindly assumed to mean “leave untouched” across all CQL write paths.
+7. Writing to multiple projection tables requires idempotency/reconciliation; matching TTLs do not create a multi-table transaction.
+8. The example uses the synchronous API for clarity; in WebFlux/async pipelines, switch to `executeAsync` or an appropriate adapter so event loops are never blocked.
 
-### 9.4. Tại sao chỉ trả boolean chưa đủ cho production?
+### 9.4. Why Returning Only a Boolean Is Not Enough for Production
 
-`false` biểu diễn “event đã hết hạn và được bỏ qua theo policy”. Nhưng những lỗi Cassandra như timeout, unavailable, schema mismatch **không phải lý do tương đương** để trả false.
+`false` indicates “the event expired and was skipped per policy”. However, Cassandra errors such as timeouts, unavailability, or schema mismatches **are not equivalent reasons** to return `false`.
 
-Trong hệ thống thực nên dùng result type rõ hơn, ví dụ:
+In real systems, use a clearer result type, such as:
 
 ```java
 public enum IngestOutcome {
@@ -581,62 +581,62 @@ public enum IngestOutcome {
 }
 ```
 
-Còn exception cần được propagate/ghi nhận theo error policy; không nuốt lỗi thành “đã hết hạn”. Nếu có retry, giữ nguyên event ID và expiration deadline.
+Exceptions should propagate or be handled per error policy rather than swallowed as “expired”. On retries, preserve the event ID and expiration deadline.
 
-## 10. Dữ liệu có tuổi khác nhau: cùng TTL hay khác TTL?
+## 10. Data of Varying Ages: Same TTL or Different TTL?
 
-Hãy xét ba sự kiện cùng được nhận lúc `2026-11-25T10:00Z`:
+Consider three events all received at `2026-11-25T10:00Z`:
 
-| Event | `recorded_at` | Tuổi khi nhập | TTL theo ingestion 30 ngày | Remaining TTL theo event 30 ngày |
+| Event | `recorded_at` | Age at Ingest | 30-Day Ingest-Based TTL | 30-Day Event-Based Remaining TTL |
 | --- | --- | --- | --- | --- |
-| A | 2026-11-25T09:59Z | 1 phút | 30 ngày | ~29 ngày 23 giờ 59 phút |
-| B | 2026-11-20T10:00Z | 5 ngày | 30 ngày | 25 ngày |
-| C | 2026-10-01T10:00Z | Hơn 30 ngày | 30 ngày | **Đã hết hạn; bỏ qua** |
+| A | 2026-11-25T09:59Z | 1 minute | 30 days | ~29 days 23 hours 59 minutes |
+| B | 2026-11-20T10:00Z | 5 days | 30 days | 25 days |
+| C | 2026-10-01T10:00Z | Over 30 days | 30 days | **Already expired; skip** |
 
-Nếu hợp đồng là “giữ 30 ngày từ event time”, dùng TTL cố định 30 ngày cho cả A/B/C làm sai chính sách. Đặc biệt C sẽ tồn tại thêm 30 ngày dù đã quá hạn.
+If the contract is “retain 30 days from event time”, using a fixed 30-day TTL for A, B, and C breaks policy. Specifically, C would stay alive for 30 extra days despite already being past retention.
 
-### 10.1. Không sửa chính sách bằng cách đổi clustering key
+### 10.1. Do Not Fix Policy by Changing the Clustering Key
 
-Đổi `recorded_at` thành thời điểm ingestion sẽ làm sự kiện B/C đứng sai thứ tự trên biểu đồ, phá business semantics và khiến pagination khó hiểu. Nếu cần cả hai mốc, **lưu tách riêng**; đừng đánh tráo event time để TTL có vẻ đúng.
+Replacing `recorded_at` with ingestion time misplaces events B and C on charts, breaks business semantics, and confuses pagination. If both timestamps are needed, **store them separately**; never falsify event time just to make TTLs line up.
 
-### 10.2. Dữ liệu đến rất trễ nhưng vẫn trong hạn
+### 10.2. Very Late Data Still Within Retention
 
-Khi event còn vài giây trước khi hết hạn, bạn có thể:
+When an event has only a few seconds left before expiration, you can:
 
-- Ghi với TTL nhỏ nhất có chủ đích (ví dụ 1 giây) nếu vẫn cần quan sát.
-- Bỏ qua theo một **ngưỡng xử lý tối thiểu** (policy được tài liệu hóa) nếu chi phí ghi/tombstone không đáng.
-- Gửi sang pipeline audit riêng nếu có nghĩa vụ bắt buộc ghi nhận.
+- Write it with a deliberate minimum TTL (e.g., 1 second) if short-lived visibility is still needed.
+- Skip it below a **minimum processing threshold** (documented policy) if write/tombstone cost is unjustified.
+- Route it to a separate audit pipeline if recording is mandatory.
 
-Không tùy ý đặt TTL 30 ngày chỉ vì remaining TTL gần bằng 0. Đó là **gia hạn thời gian giữ** không được cho phép.
+Never arbitrarily set a 30-day TTL just because remaining TTL is near zero—that is an **unauthorized retention extension**.
 
-### 10.3. Backfill nhiều tháng
+### 10.3. Multi-Month Backfills
 
-Một job backfill nên phân loại:
+A backfill job should classify records:
 
 ```text
 eventTime >= now - 30 days:
-    tính remaining TTL rồi ghi.
+    compute remaining TTL and write.
 
 eventTime < now - 30 days:
-    không ghi vào bảng retention 30 ngày.
+    do not write to the 30-day retention table.
 
-eventTime thuộc chính sách báo cáo 365 ngày:
-    ghi sang bảng tổng hợp/nhóm retention khác nếu phù hợp.
+eventTime covered by 365-day reporting policy:
+    write to summary table / longer-retention tier if appropriate.
 ```
 
-**Không đồng nghĩa “đọc file lịch sử vào Cassandra” là phải nhập mọi row**. Pipeline cần áp dụng đúng chính sách retention trước khi gửi mutation.
+**“Importing a history file into Cassandra” does not mean inserting every row blindly.** The pipeline must enforce retention policies before sending mutations.
 
-## 11. TTL khác nhau giữa các cột trong cùng một hàng
+## 11. Different TTLs Across Columns in the Same Row
 
-Cassandra cho phép các regular values có thời hạn khác nhau khi chúng được ghi bởi những mutation khác nhau hoặc theo các statement khác nhau.
+Cassandra allows regular values to have distinct lifetimes when written by separate mutations or separate statements.
 
-Ví dụ:
+For example:
 
-- `temperature_c` và `battery_pct`: 30 ngày.
-- `raw_payload`: 3 ngày.
-- `alert_code`: 30 ngày.
+- `temperature_c` and `battery_pct`: 30 days.
+- `raw_payload`: 3 days.
+- `alert_code`: 30 days.
 
-### 11.1. INSERT phép đo với TTL 30 ngày
+### 11.1. INSERT Metrics with 30-Day TTL
 
 ```sql
 INSERT INTO learning.telemetry_by_device_day (
@@ -647,9 +647,9 @@ INSERT INTO learning.telemetry_by_device_day (
 USING TTL ?;
 ```
 
-Tham số TTL được tính **remaining TTL 30 ngày từ event time**, không phải luôn bằng `2592000`.
+The TTL parameter is the **remaining 30-day TTL from event time**, not always `2592000`.
 
-### 11.2. UPDATE payload với TTL 3 ngày
+### 11.2. UPDATE Payload with 3-Day TTL
 
 ```sql
 UPDATE learning.telemetry_by_device_day
@@ -662,42 +662,42 @@ WHERE tenant_id = ?
   AND event_id = ?;
 ```
 
-Tham số TTL là **remaining TTL 3 ngày từ cùng event time**. Nếu raw payload đã quá hạn lúc nhập, **không chạy UPDATE này**.
+The TTL parameter is the **remaining 3-day TTL from the same event time**. If `raw_payload` is already past expiration at ingest, **skip this UPDATE**.
 
-### 11.3. Đọc sau bốn ngày
+### 11.3. Reading After Four Days
 
-Giả sử tất cả được ghi đúng deadline policy và không bị cập nhật nữa:
+Assuming all columns were written under policy deadlines with no further updates:
 
 ```text
-Thời điểm T = event time + 4 ngày:
+Time T = event time + 4 days:
 
-temperature_c: còn sống (policy 30 ngày).
-battery_pct:    còn sống (policy 30 ngày).
-alert_code:     còn sống (policy 30 ngày).
-raw_payload:    đã hết hạn (policy 3 ngày).
+temperature_c: live (30-day policy).
+battery_pct:   live (30-day policy).
+alert_code:    live (30-day policy).
+raw_payload:   expired (3-day policy).
 ```
 
-Một query `SELECT *` có thể thấy cùng logical row với `raw_payload` không còn giá trị đọc được. **Đừng mặc định row biến mất ngay khi cột có TTL ngắn nhất hết hạn.**
+A `SELECT *` returns the same logical row with `raw_payload` no longer holding a readable value. **Never assume a row vanishes as soon as its shortest-TTL column expires.**
 
-### 11.4. Tại sao cần chú ý row liveness?
+### 11.4. Why Care About Row Liveness?
 
-Cassandra lưu thông tin liveness của hàng và các cell tùy loại mutation. Khi các cột không cùng TTL, một row có thể được nhìn thấy với tập giá trị khác trước.
+Cassandra tracks row and cell liveness depending on mutation types. When columns have differing TTLs, a row can return a partial subset of fields later on.
 
-Điều đó ảnh hưởng:
+This impacts:
 
-- DTO Java dùng primitive `double`/`int` không biểu diễn null.
-- Các API mặc định mọi field đều phải tồn tại.
-- Validation của mapper.
-- Các truy vấn projection chỉ chọn một vài cột.
-- Số row sống được quan sát và số tombstone/cell expired phải quét.
+- Java DTOs using primitive `double`/`int` unable to represent null.
+- APIs assuming every field is always present.
+- Mapper validation rules.
+- Narrow projection queries selecting only a few columns.
+- Observed live row counts and expired cells/tombstones scanned.
 
-Nên dùng wrapper `Double`/`Integer` ở các vị trí mà trường có thể vắng mặt và xác định contract rõ. Không dùng các giá trị `0` mặc định để che sự khác biệt giữa **“không có dữ liệu”** và **“đo được số 0”**.
+Use wrapper types `Double`/`Integer` wherever fields can expire and document the contract clearly. Never mask **“no data”** with default `0` values that look like **“measured 0”**.
 
-## 12. Phân biệt TTL khi dùng INSERT, UPDATE và ghi lại dữ liệu cũ
+## 12. TTL Behavior Across `INSERT`, `UPDATE`, and Re-Writes of Old Data
 
-TTL **gắn với các giá trị mà mutation ghi**, nên một thay đổi tưởng nhỏ cũng có thể gia hạn expiration.
+TTL **binds to the values written by each mutation**, so seemingly small updates can extend expiration.
 
-### 12.1. Cập nhật một cột có TTL mới
+### 12.1. Updating One Column with a New TTL
 
 ```sql
 UPDATE learning.telemetry_by_device_day
@@ -710,13 +710,13 @@ WHERE tenant_id = ?
   AND event_id = ?;
 ```
 
-Đoạn này làm giá trị `raw_payload` mới có TTL **3 ngày từ mutation mới**, không tự biết payload nguyên thủy đã được tạo từ ba ngày trước.
+This gives the new `raw_payload` value a TTL of **3 days from the new mutation**, unaware that the original payload was created three days earlier.
 
-Nếu mục tiêu là giữ theo event time, **phải tính TTL còn lại**. Không gọi một method `refreshPayload(...)` dùng TTL cố định mà không có chủ đích gia hạn.
+If retention follows event time, **recompute remaining TTL**. Never call a `refreshPayload(...)` helper with a hardcoded TTL unless extending retention is intended.
 
-### 12.2. UPDATE không đụng cột khác
+### 12.2. `UPDATE` Leaving Other Columns Untouched
 
-Ví dụ cập nhật `alert_code`:
+Updating `alert_code`:
 
 ```sql
 UPDATE learning.telemetry_by_device_day
@@ -729,11 +729,11 @@ WHERE tenant_id = ?
   AND event_id = ?;
 ```
 
-Nó không cần tự đổi TTL của `temperature_c` hoặc `raw_payload` nếu không ghi lại các cột đó.
+This does not alter the TTL of `temperature_c` or `raw_payload` because those columns are not rewritten.
 
-### 12.3. Ghi NULL có thể tạo tombstone
+### 12.3. Writing `NULL` Can Create Tombstones
 
-Một API PATCH không gửi `raw_payload` **khác** với request yêu cầu xóa `raw_payload`. Nếu code ghi:
+A PATCH request omitting `raw_payload` **differs** from a request deleting `raw_payload`. If code executes:
 
 ```sql
 UPDATE learning.telemetry_by_device_day
@@ -745,23 +745,23 @@ WHERE tenant_id = ?
   AND event_id = ?;
 ```
 
-đó là deletion semantics ở Cassandra, có thể tạo tombstone. Không dùng `NULL` để biểu thị “không thay đổi”. Khi cần bỏ qua cột, phát `UPDATE` chỉ những cột được sửa hoặc dùng UNSET qua API hỗ trợ.
+Cassandra treats that as deletion semantics and writes a tombstone. Never pass `NULL` to mean “unchanged”. When omitting fields, issue `UPDATE` for only modified columns or use UNSET via supported driver APIs.
 
-### 12.4. Replay cùng khóa không tự giữ nguyên TTL ban đầu
+### 12.4. Replaying the Same Key Does Not Automatically Preserve the Original TTL
 
-Nếu mỗi lần ingest lại dùng `USING TTL 2592000`, dữ liệu cùng event ID có thể được **gia hạn thêm 30 ngày** sau mỗi lần replay. Khi policy yêu cầu deadline bất biến:
+If every re-ingest runs `USING TTL 2592000`, rows sharing an event ID can get **extended by another 30 days** on every replay. When policy mandates an immutable deadline:
 
-- Tạo `expiresAt` từ `recordedAt` và retention.
-- Tính lại remaining TTL cho mỗi lần thực thi.
-- Giữ primary key/event ID ổn định.
-- Có dedup/checkpoint nếu retry/backfill có side effects.
-- Theo dõi update timestamp/TTL nếu nhiều writer cạnh tranh.
+- Compute `expiresAt` from `recordedAt` and retention.
+- Recompute remaining TTL on every execution.
+- Keep primary keys/event IDs stable.
+- Maintain dedup/checkpoints if retries/backfills have side effects.
+- Watch write timestamps/TTLs if multiple writers race.
 
-## 13. default_time_to_live ở mức bảng
+## 13. Table-Level `default_time_to_live`
 
-Cassandra hỗ trợ table option `default_time_to_live` để đặt TTL mặc định cho dữ liệu được ghi vào bảng.
+Cassandra supports the `default_time_to_live` table option to set a default TTL for values written into that table.
 
-Ví dụ bảng telemetry mà **mọi giá trị** mặc định giữ 30 ngày **từ lúc ghi**:
+Example telemetry table where **all values** default to 30 days **from write time**:
 
 ```sql
 CREATE TABLE IF NOT EXISTS learning.telemetry_30d_by_device_day (
@@ -778,33 +778,33 @@ CREATE TABLE IF NOT EXISTS learning.telemetry_30d_by_device_day (
   AND default_time_to_live = 2592000;
 ```
 
-Nếu một INSERT/UPDATE không chỉ định TTL, dữ liệu được ghi có thể nhận **TTL mặc định của bảng** theo rules/version Cassandra.
+When an INSERT/UPDATE omits a TTL, written values inherit the **table's default TTL** per Cassandra's rules/version.
 
-### 13.1. TTL table default không hiểu event time
+### 13.1. Table Default TTL Does Not Understand Event Time
 
-`default_time_to_live = 2592000` là một **số giây cố định**. Nó không so sánh `recorded_at` với ngày hiện tại để bỏ qua event quá hạn.
+`default_time_to_live = 2592000` is a **fixed number of seconds**. It does not compare `recorded_at` against today's date to reject overdue events.
 
-Nếu bảng nhận data trễ:
+If the table receives late data:
 
 ```text
 recordedAt = 2026-10-01
 writeAt    = 2026-11-25
 table default TTL = 30 days
 
-Giữ từ lúc ghi => có thể sống đến cuối tháng 12,
-dù theo event time đã quá 30 ngày.
+Retained from write => may stay alive until late December,
+even though by event time it is past 30 days.
 ```
 
-Vì vậy, với **retention theo event time**, thường phải tính TTL tường minh hoặc tách pipeline/schema sao cho semantics được duy trì.
+Thus, for **event-time retention**, compute TTL explicitly or separate pipelines/schemas so the semantics hold.
 
-### 13.2. Explicit TTL và default TTL
+### 13.2. Explicit TTL vs. Default TTL
 
-Một statement có `USING TTL N` có thể **ghi đè TTL mặc định** cho những giá trị được ghi theo statement đó, tùy quy tắc CQL và phiên bản. Cần kiểm tra hành vi thực tế khi dùng default TTL kết hợp nhiều loại writer.
+A statement with `USING TTL N` can **override the table default TTL** for values written by that statement, per CQL rules and version. Verify actual behavior when mixing default TTL with multiple writer types.
 
-### 13.3. TTL 0 không có nghĩa “hết hạn ngay”
+### 13.3. `TTL 0` Does Not Mean “Expire Immediately”
 
 ```sql
--- CẢNH BÁO: không sử dụng để đánh dấu event đã hết hạn.
+-- WARNING: never use this to mark an event as already expired.
 INSERT INTO learning.telemetry_30d_by_device_day (
     tenant_id, device_id, bucket_day,
     recorded_at, event_id, temperature_c
@@ -812,41 +812,41 @@ INSERT INTO learning.telemetry_30d_by_device_day (
 USING TTL 0;
 ```
 
-Theo semantics CQL trong các phiên bản Cassandra phổ biến, **TTL 0 dùng để không áp dụng/xóa TTL** cho các giá trị đang ghi, bao gồm khi muốn override default table TTL. Nó **không** đồng nghĩa giữ 0 giây rồi xóa ngay.
+In standard Cassandra CQL semantics, **`TTL 0` removes/disables TTL** on the written values, including overriding a table's default TTL. It **does not** mean retain for 0 seconds and delete immediately.
 
-Vì vậy:
+Therefore:
 
-- Event đã quá deadline → **bỏ mutation**.
-- Muốn dữ liệu vĩnh viễn → mới cân nhắc TTL 0 với policy xác thực.
-- Muốn thay đổi default TTL → migration config/DDL và kiểm tra write paths.
+- Event past deadline → **skip the mutation**.
+- Data intended to live forever → only then consider `TTL 0` with explicit policy approval.
+- Changing default TTL → migrate config/DDL and audit write paths.
 
-Đừng dùng `0` để thay thế `OptionalInt.empty()` của helper ở phần 8.
+Never substitute `0` for `OptionalInt.empty()` from Section 8's helper.
 
-### 13.4. Thay default TTL không sửa lại lịch sử
+### 13.4. Changing Default TTL Does Not Rewrite History
 
-Khi thay table option `default_time_to_live`, không giả định Cassandra đi qua và viết lại toàn bộ TTL của dữ liệu đã có. Nó ảnh hưởng chính sách mặc định cho những mutation liên quan về sau; TTL/expiration đã ghi trước đó cần được xem là metadata của từng giá trị.
+Altering `default_time_to_live` on a table does not cause Cassandra to scan and rewrite TTLs of existing data. It only affects the default for subsequent mutations; previously written TTLs/expirations remain per-value metadata.
 
-Muốn thay retention cho dữ liệu lịch sử là một **migration policy**, không chỉ một lệnh `ALTER TABLE`.
+Changing historical retention is a **migration policy**, not a single `ALTER TABLE` command.
 
-## 14. Nhiều nhóm tuổi dữ liệu: khi nào tách bảng?
+## 14. Multiple Data-Age Tiers: When to Split Tables?
 
-Có hai hướng chính.
+There are two main approaches.
 
-### 14.1. Một bảng có các cột TTL khác nhau
+### 14.1. Single Table with Per-Column TTLs
 
-Phù hợp khi:
+Suited when:
 
-- Thường xuyên đọc các cột cùng nhau.
-- Chênh lệch thời hạn không quá phức tạp.
-- Query theo cùng partition key và event time.
-- Chấp nhận cột hết hạn sớm thành null/missing.
-- Đã benchmark tombstone/compaction với TTL hỗn hợp.
+- Columns are frequently read together.
+- Lifetime differences are straightforward.
+- Queries share the same partition key and event time.
+- Short-lived columns turning null/missing is acceptable.
+- Tombstones/compaction with mixed TTLs have been benchmarked.
 
-Nhược điểm: cùng logical row có nhiều expiration deadlines, SSTables khó được xem là “expired hoàn toàn”, và read path có thể phải đi qua nhiều expired cells.
+Drawback: a single logical row holds multiple expiration deadlines, SSTables rarely become “fully expired” cleanly, and reads may traverse many expired cells.
 
-### 14.2. Tách thành bảng theo retention class
+### 14.2. Splitting Tables by Retention Class
 
-Ví dụ:
+Example:
 
 ```sql
 CREATE TABLE IF NOT EXISTS learning.telemetry_core_30d (
@@ -874,27 +874,27 @@ CREATE TABLE IF NOT EXISTS learning.telemetry_payload_3d (
 ) WITH CLUSTERING ORDER BY (recorded_at DESC, event_id ASC);
 ```
 
-Lợi ích:
+Benefits:
 
-- Mỗi bảng có chính sách TTL và vòng đời rõ hơn.
-- Query không cần payload không đọc bảng payload.
-- Dễ chọn compaction strategy phù hợp riêng.
-- Có thể giảm tình trạng expired payload xen vào read path của core data.
-- Dễ áp dụng retention/bảo mật khác nhau.
+- Each table has a cleaner TTL policy and lifecycle.
+- Queries that do not need payloads skip the payload table entirely.
+- Easier to tune compaction strategies per table.
+- Prevents expired payloads from cluttering core-data read paths.
+- Easier to enforce distinct retention/security rules.
 
-Đánh đổi:
+Trade-offs:
 
-- Write amplification: một event có thể ghi hai bảng.
-- API cần join ở application nếu muốn cả core và payload.
-- Hai bảng **không tự có transaction ACID** xuyên partition.
-- Cần idempotency/reconciliation khi chỉ một trong hai ghi thành công.
-- Có thêm schema, monitoring, migration và chi phí lưu trữ.
+- Write amplification: one event writes to two tables.
+- APIs must join in the application when both core fields and payload are needed.
+- Two tables **do not automatically form an ACID transaction** across partitions.
+- Requires idempotency/reconciliation when only one write succeeds.
+- Additional schemas, monitoring, migrations, and storage overhead.
 
-Không có quy tắc “cứ TTL khác nhau là luôn phải tách bảng”. Chọn theo **query pattern, khối lượng, độ chênh TTL và benchmark thực tế**.
+There is no rule saying “different TTLs always require splitting tables”. Decide from **query patterns, data volume, TTL gap, and real benchmarks**.
 
-### 14.3. Bảng tổng hợp 365 ngày là một read model khác
+### 14.3. A 365-Day Summary Table Is a Separate Read Model
 
-Bảng giữ số liệu dài hạn nên lưu **aggregate theo ngày/thiết bị** thay vì giữ payload raw 365 ngày nếu sản phẩm chỉ cần biểu đồ tổng quan:
+Long-term retention tables should store **daily/device aggregates** rather than keeping raw payloads for 365 days when the product only needs overview charts:
 
 ```sql
 CREATE TABLE IF NOT EXISTS learning.telemetry_daily_rollup (
@@ -909,21 +909,21 @@ CREATE TABLE IF NOT EXISTS learning.telemetry_daily_rollup (
 ) WITH CLUSTERING ORDER BY (day DESC);
 ```
 
-Đây là bảng thường chứa kết quả đã tổng hợp. `reading_count bigint` **không phải counter** và chỉ đúng nếu pipeline tính/toàn vẹn số liệu tương ứng. Một event nguồn đến trễ có thể yêu cầu tính lại aggregate hoặc cập nhật đúng version; việc dữ liệu gốc hết TTL không tự sửa rollup.
+This is a regular table holding pre-aggregated values. `reading_count bigint` is **not a counter** and is accurate only if the aggregation pipeline handles completeness properly. Late-arriving source events may require recomputing aggregates or bumping versions; raw data expiring via TTL does not automatically update rollups.
 
-## 15. Time bucket: dữ liệu mới và dữ liệu cũ thuộc partition nào?
+## 15. Time Buckets: Which Partition Holds New vs. Old Data?
 
-Schema `telemetry_by_device_day` đưa `bucket_day` vào partition key. Điều đó giúp:
+`telemetry_by_device_day` places `bucket_day` in the partition key. This helps:
 
-- Giới hạn số sự kiện trong một partition nếu event rate có thể dự đoán.
-- Query một ngày định vị đúng partition.
-- Không đọc toàn bộ lịch sử của thiết bị chỉ để hiển thị hôm nay.
-- Tách các partition cũ ít dùng khỏi hot partitions.
-- Có cơ sở xây API cursor xuyên các ngày.
+- Bound event counts per partition when event rates are predictable.
+- Target the exact partition for a single-day query.
+- Avoid reading a device's entire history just to render today.
+- Separate cold historical partitions from hot active partitions.
+- Build multi-day cursor APIs.
 
-Nhưng **TTL không quyết định bucket**. Bucket phải được tính từ mốc thời gian nghiệp vụ đã chọn.
+Still, **TTL does not decide the bucket**. Buckets must come from the chosen business timestamp.
 
-### 15.1. Chọn bucket từ event time
+### 15.1. Computing the Bucket from Event Time
 
 ```java
 import java.time.Instant;
@@ -935,133 +935,133 @@ public static LocalDate eventDayUtc(Instant recordedAt) {
 }
 ```
 
-Event xảy ra 23:58 UTC nhưng đến server ngày hôm sau vẫn được lưu trong **partition của ngày sự kiện**. Nếu lấy `LocalDate.now()` theo clock của server, dữ liệu đến trễ bị phân bố sai và UI đọc theo recordedAt có thể thiếu dữ liệu.
+An event occurring at 23:58 UTC that reaches the server the next day still belongs in **the event date's partition**. Using `LocalDate.now()` from the server clock misplaces late data and causes UI queries by `recordedAt` to miss events.
 
-### 15.2. Bucket theo ngày không luôn đủ nhỏ
+### 15.2. Daily Buckets Are Not Always Small Enough
 
-Nếu một thiết bị phát 1 triệu measurements trong một ngày, partition theo ngày có thể vẫn rất lớn. Có thể dùng:
+If a device emits 1 million measurements per day, a daily partition may still grow too large. Consider:
 
-- Bucket theo giờ.
-- Shard theo hash ID khi workload cực nóng.
-- Giảm tần suất sampling.
-- Tách raw feed và aggregate.
-- Giới hạn retention theo đúng nhu cầu.
+- Hourly buckets.
+- Hash-ID sharding for ultra-hot workloads.
+- Downsampling frequency.
+- Separating raw feeds from aggregates.
+- Tightening retention to actual business needs.
 
-Đừng chọn “một giờ” hay “một ngày” chỉ từ thói quen. Cần tính **event rate × row size × retention**, đồng thời đo partition size và p95/p99.
+Never pick “one hour” or “one day” out of habit. Calculate **event rate × row size × retention**, and measure partition sizes and p95/p99.
 
-### 15.3. Retention dài hơn có thể cần partition khác
+### 15.3. Longer Retention May Require Different Partitioning
 
-Một dashboard 30 ngày không nên query 30 partition mỗi lần nếu UI chỉ cần 20 phép đo gần nhất. Có thể đọc từ bucket mới nhất, nếu chưa đủ mới lùi về bucket trước, dừng khi đủ hoặc đạt budget. Một báo cáo dài hạn nên đọc **rollup table** thay vì truy hồi hàng triệu raw records.
+A 30-day dashboard should not query 30 partitions every time if the UI only wants the 20 latest readings. Read from the newest bucket first and step backward only if short, stopping once enough rows or budget is reached. Long-term reports should read a **rollup table** instead of scanning millions of raw records.
 
-## 16. Paging qua nhiều bucket và dữ liệu hết TTL
+## 16. Paging Across Buckets and TTL-Expired Data
 
-Một request:
+A request:
 
 ```http
 GET /tenants/T1/devices/D1/telemetry?limit=20&cursor=...
 ```
 
-có thể cần lấy 20 measurement gần nhất từ nhiều bucket ngày.
+may need to gather 20 recent measurements across multiple daily buckets.
 
-Quy trình:
+Flow:
 
-1. Xác định hôm nay hoặc ngày bắt đầu đã được xác thực.
-2. Query partition của ngày đó với `LIMIT`/page size hợp lý.
-3. Nếu thiếu dữ liệu sống, đọc page tiếp theo của **cùng bucket** bằng paging state tương ứng.
-4. Nếu bucket hết, chuyển sang bucket trước đó.
-5. Không đọc quá thời hạn retention đã được phép.
-6. Dừng khi đủ 20 results hoặc đạt cost/deadline budget.
-7. Trả cursor ứng dụng có ngày bucket, paging state và query identity.
+1. Determine today or the validated starting day.
+2. Query that day's partition with an appropriate `LIMIT`/page size.
+3. If more live rows are needed, fetch the next page of **the same bucket** using its paging state.
+4. Once that bucket is exhausted, move to the previous bucket.
+5. Do not read past the permitted retention horizon.
+6. Stop upon collecting 20 results or reaching the cost/deadline budget.
+7. Return an application cursor containing the bucket date, paging state, and query identity.
 
-### 16.1. Không dùng raw paging state giữa hai bucket
+### 16.1. Never Reuse Raw Paging State Across Two Buckets
 
-Cassandra paging state gắn với query và bind values. Khi `bucket_day` đổi từ `2026-11-25` sang `2026-11-24`, đó là **partition khác**.
+Cassandra paging state is bound to a specific query and bind values. When `bucket_day` shifts from `2026-11-25` to `2026-11-24`, that is **a different partition**.
 
-**Không truyền paging state của bucket A cho bucket B**. Cursor HTTP phải quản lý khi nào kết thúc một bucket rồi bắt đầu bucket kế tiếp.
+**Never pass bucket A's paging state to bucket B.** The HTTP cursor must explicitly manage finishing one bucket and starting the next.
 
-### 16.2. Page ít hàng sống không phải kết thúc
+### 16.2. Few Live Rows in a Page Does Not Mean End of Data
 
-TTL có thể khiến một page chỉ có ít hàng còn sống, trong khi Cassandra cần xử lý tombstones. Đừng suy ra:
+TTLs can leave a page with very few live rows while Cassandra skips tombstones. Never conclude:
 
 ```java
 boolean done = items.size() < pageSize;
 ```
 
-Cần dùng thông tin continuation của driver, ví dụ `AsyncResultSet.hasMorePages()` hoặc paging state trong API đồng bộ phù hợp. Nếu một page rỗng nhưng vẫn có continuation, phải tiếp tục có kiểm soát hoặc trả empty page với token; không cắt mất phần dữ liệu còn lại.
+Always check the driver's continuation state, such as `AsyncResultSet.hasMorePages()` or the paging state in synchronous APIs. If a page returns empty while continuation still exists, continue in a controlled loop or return an empty page with a continuation token rather than truncating remaining data.
 
-### 16.3. Không cắt giữa page rồi phát token page kế
+### 16.3. Never Slice Mid-Page and Emit the Next Page's Token
 
-Nếu page đã fetch 50 rows nhưng HTTP chỉ trả 20 và lấy raw paging state của page tiếp theo, 30 hàng còn lại trong page hiện tại có thể bị **bỏ qua**.
+If a page fetched 50 rows, yet the HTTP response returns 20 and saves the raw paging state for the *next* page, the remaining 30 rows in the current page are **skipped**.
 
-Phải thiết kế cursor ứng dụng có buffer/offset trong page hoặc dùng query/page size/contract không cắt giữa page. Đây là vấn đề quan trọng khi TTL làm số rows còn sống thay đổi theo thời gian.
+Build an application cursor that tracks an intra-page buffer/offset, or choose query/page sizes that do not slice mid-page. This is critical when TTL expiration causes live row counts per page to fluctuate.
 
-### 16.4. Paging không có snapshot kéo dài
+### 16.4. Paging Does Not Freeze a Snapshot
 
-Trong khi user xem trang 1 rồi 2:
+While a user steps from page 1 to page 2:
 
-- TTL của một số cột/hàng có thể hết hạn.
-- Event mới có thể được ghi.
-- Backfill có thể thêm dữ liệu vào bucket cũ.
-- Concurrent updates có thể thay giá trị.
+- Some columns/rows may expire via TTL.
+- New events may arrive.
+- Backfills may add rows to older buckets.
+- Concurrent updates may alter values.
 
-Paging state không tạo một ảnh chụp transaction bất biến. Nếu báo cáo yêu cầu snapshot lịch sử chính xác, cần một **read model/snapshot nghiệp vụ** khác.
+Paging state does not create an immutable transactional snapshot. When reports require exact historical snapshots, build a separate **business snapshot/read model**.
 
-## 17. Tombstone: hệ quả tự nhiên của TTL
+## 17. Tombstones: The Natural Consequence of TTL
 
-TTL không loại bỏ ngay byte dữ liệu trong SSTables. Khi giá trị hết hạn, Cassandra cần đối xử với nó như deleted data theo các quy tắc hòa giải.
+TTL does not erase bytes from SSTables immediately. Once a value expires, Cassandra treats it as deleted data under reconciliation rules.
 
-Ví dụ:
+Example:
 
 ```text
 Day 1:
-  10.000 telemetry values được ghi TTL 3 ngày.
+  10,000 telemetry values written with 3-day TTL.
 
 Day 4:
-  Các giá trị hết hạn logic.
-  Query không trả chúng như live values.
-  Nhưng SSTables/metadata xóa vẫn có thể tồn tại.
+  Values expire logically.
+  Queries no longer return them as live values.
+  Yet SSTables and deletion metadata may still exist on disk.
 
-Sau đó:
-  Compaction kiểm tra điều kiện an toàn mới thu gom vật lý.
+Later:
+  Compaction verifies safety conditions before physically reclaiming space.
 ```
 
-Điều này giải thích vì sao:
+This explains why:
 
-- TTL hết nhưng disk không giảm ngay.
-- Query `LIMIT 20` có thể chậm khi phải đi qua nhiều expired cells.
-- Một bảng nhiều TTL xen kẽ có thể giữ SSTables lâu hơn mong đợi.
-- Read latency p99 có thể tăng theo tuổi dữ liệu.
-- Tombstone warnings là tín hiệu cần điều tra, không phải một lỗi có thể giải quyết bằng cách nâng threshold.
+- Disk usage does not drop instantly when TTL expires.
+- `LIMIT 20` queries can still be slow when scanning across many expired cells.
+- Tables mixing multiple TTLs can keep SSTables alive longer than expected.
+- Read p99 latency can climb as data ages.
+- Tombstone warnings are signals to investigate, not bugs solved simply by raising thresholds.
 
-### 17.1. Ngưỡng cảnh báo và bảo vệ
+### 17.1. Warning and Failure Thresholds
 
-Các bản Cassandra phổ biến có những cấu hình như:
+Standard Cassandra releases configure thresholds such as:
 
 - `tombstone_warn_threshold`.
 - `tombstone_failure_threshold`.
 
-Giá trị mặc định/cách tính và hành vi phụ thuộc version/distribution. Không dùng một con số lấy từ tài liệu khác phiên bản làm mặc định production.
+Defaults, calculation details, and exact behavior depend on server version and distribution. Never copy numbers blindly from documentation of a different version as production defaults.
 
-Nếu cảnh báo tăng, hãy điều tra **partition size, TTL mix, compaction strategy, SSTables per read và access path** trước khi nâng ngưỡng.
+When warnings rise, inspect **partition sizes, TTL mixing, compaction strategy, SSTables per read, and access paths** before bumping thresholds.
 
-### 17.2. Không dùng DELETE thủ công sau khi hết TTL
+### 17.2. Do Not Run Manual `DELETE` Jobs After TTL Expiration
 
-Một scheduled job:
+A scheduled job doing:
 
 ```text
-SELECT tất cả row đã quá 30 ngày.
-DELETE từng row.
+SELECT all rows older than 30 days.
+DELETE row by row.
 ```
 
-không chắc giảm chi phí. Nó có thể tạo **thêm delete mutations/tombstones**, tăng scan và write amplification.
+rarely reduces cost. It generates **extra delete mutations/tombstones**, extra scans, and write amplification.
 
-Hãy thiết kế retention ở lúc ghi, phân bố dữ liệu theo bucket và để compaction thực hiện cleanup an toàn; chỉ dùng explicit DELETE khi có lý do nghiệp vụ/bảo mật và đã hiểu hậu quả.
+Enforce retention at write time, partition data into buckets, and let compaction clean up safely; only run explicit `DELETE`s when required by business/privacy rules and after evaluating the impact.
 
-## 18. gc_grace_seconds và repair: an toàn trước khi dọn vật lý
+## 18. `gc_grace_seconds` and Repair: Safety Before Physical Cleanup
 
-Trong Cassandra có replication, một replica có thể offline khi dữ liệu hết hạn/xóa. Nếu tombstone được thu gom quá sớm trong khi replica cũ chưa được đồng bộ, dữ liệu cũ có nguy cơ **xuất hiện trở lại** (*zombie data*).
+In replicated Cassandra clusters, a replica may be offline when data expires or is deleted. If tombstones are purged prematurely before an out-of-date replica syncs, deleted data can **reappear** (*zombie data*).
 
-Một kịch bản:
+Scenario:
 
 ```mermaid
 sequenceDiagram
@@ -1070,48 +1070,48 @@ sequenceDiagram
     participant B as Replica B
     participant C as Replica C
 
-    App->>A: Write event với TTL
+    App->>A: Write event with TTL
     A-->>B: Replicate
     A-->>C: Replicate
-    Note over C: C offline trong một giai đoạn
-    Note over A,B: Giá trị hết hạn, có deletion semantics
-    Note over A,B: Thu gom tombstone quá sớm là rủi ro
-    Note over C: C quay lại với dữ liệu cũ
-    Note over A,B,C: Cần chính sách repair/GC an toàn
+    Note over C: C is offline for a period
+    Note over A,B: Value expires under deletion semantics
+    Note over A,B: Dropping tombstones early is risky
+    Note over C: C returns holding stale data
+    Note over A,B,C: Safe repair/GC policy required
 ```
 
-`gc_grace_seconds` liên quan khoảng thời gian giữ deletion information trước khi có thể thu gom theo điều kiện nhất định. Nó **không** phải công tắc “xóa ngay khi TTL hết”.
+`gc_grace_seconds` governs how long deletion metadata is retained before becoming eligible for cleanup under certain conditions. It is **not** a switch meaning “delete immediately when TTL expires”.
 
-### 18.1. Repair khác compaction
+### 18.1. Repair Differs from Compaction
 
-- **Repair:** giúp đồng bộ dữ liệu giữa các replicas, đặc biệt để xử lý node vắng mặt.
-- **Compaction:** hợp nhất SSTables và có thể thu gom tombstone/dữ liệu cũ khi an toàn.
-- **TTL:** quy định khi giá trị không còn live theo thời hạn.
-- **gc_grace:** liên quan bảo vệ deletion reconciliation theo thời gian và điều kiện server.
+- **Repair:** synchronizes data across replicas, especially recovering missed updates/deletes on offline nodes.
+- **Compaction:** merges SSTables and reclaims tombstones/obsolete data when safe.
+- **TTL:** specifies when a value stops being live.
+- **gc_grace:** protects deletion reconciliation over time and server conditions.
 
-Bốn cơ chế này giải quyết **bốn câu hỏi khác nhau**.
+These four mechanisms solve **four distinct problems**.
 
-### 18.2. Không tự giảm gc_grace_seconds về 0
+### 18.2. Do Not Blindly Drop `gc_grace_seconds` to `0`
 
-Giảm `gc_grace_seconds` có thể thay đổi cơ hội cleanup, nhưng cũng làm tăng rủi ro khi replica bỏ lỡ deletion. Các cơ chế repair-based tombstone GC và những thay đổi theo phiên bản cần được đánh giá riêng.
+Lowering `gc_grace_seconds` changes cleanup eligibility while increasing risk whenever a replica misses deletions. Repair-based tombstone GC and version-specific improvements must be evaluated individually.
 
-**Không đưa giá trị `gc_grace_seconds = 0` như cấu hình khuyến nghị chung** cho tất cả time-series TTL tables. Cần xem replication factor, node downtime, repair schedule, backup/restore và server version.
+**Never recommend `gc_grace_seconds = 0` as a blanket setting** for all TTL time-series tables. Consider replication factor, node downtime, repair schedules, backup/restore procedures, and server version.
 
-### 18.3. TTL không thay retention trên backup
+### 18.3. TTL Does Not Purge Backups
 
-Ngay cả khi giá trị không còn được query từ bảng chính, snapshots, backups, CDC/event logs, external stores hoặc dữ liệu export có thể còn lưu bản sao. Nếu retention là nghĩa vụ pháp lý/bảo mật, cần áp dụng chính sách tới **toàn bộ vòng đời dữ liệu**, không chỉ CQL `USING TTL`.
+Even after values vanish from live table queries, snapshots, backups, CDC/event logs, external stores, or exported files can still hold copies. When retention is a legal/security obligation, enforce policies across the **entire data lifecycle**, not just CQL `USING TTL`.
 
-## 19. TimeWindowCompactionStrategy (TWCS) và dữ liệu có tuổi khác nhau
+## 19. `TimeWindowCompactionStrategy` (TWCS) and Varying-Age Data
 
-**TWCS** thường được cân nhắc cho dữ liệu time-series có đặc điểm:
+**TWCS** is commonly considered for time-series data when:
 
-- Append-heavy, ít update/delete lại dữ liệu cũ.
-- Write timestamps gần với thứ tự thời gian thực tế.
-- TTL tương đối đồng nhất trong mỗi bảng.
-- Expiration có thể gom theo các cửa sổ thời gian.
-- Ít late-arriving/out-of-order writes tạo overlap giữa nhiều thế hệ dữ liệu.
+- Workloads are append-heavy with few updates/deletes to old data.
+- Write timestamps track chronological order closely.
+- TTLs are fairly uniform per table.
+- Expirations align cleanly into time windows.
+- Few late-arriving/out-of-order writes overlap across multiple data generations.
 
-Ví dụ table option minh họa:
+Illustrative table options:
 
 ```sql
 CREATE TABLE IF NOT EXISTS learning.telemetry_twcs_example (
@@ -1132,62 +1132,62 @@ CREATE TABLE IF NOT EXISTS learning.telemetry_twcs_example (
   };
 ```
 
-Cú pháp/option phải được xác nhận trên **Cassandra version đang dùng** trước khi đưa vào migration production.
+Verify exact syntax and options against **your target Cassandra version** before applying in production migrations.
 
-### 19.1. TWCS giúp gì?
+### 19.1. How Does TWCS Help?
 
-TWCS nhóm các SSTables theo time windows. Với dữ liệu theo thời gian, TTL tương đồng và write pattern phù hợp, những SSTables chứa dữ liệu hết hạn hoàn toàn có thể dễ được xem xét để loại bỏ khi thỏa điều kiện an toàn.
+TWCS groups SSTables into time windows. For chronological data with uniform TTLs and matching write patterns, SSTables holding entirely expired data can be dropped much more cleanly once safety checks pass.
 
-Nó thường hiệu quả hơn một chiến lược không xét đặc tính thời gian **trong workload phù hợp**, nhưng không đảm bảo mọi TTL table sẽ tự sạch ngay sau đúng N ngày.
+It generally outperforms time-agnostic strategies **on matching workloads**, though it never guarantees every TTL table shrinks instantaneously after N days.
 
-### 19.2. “Tuổi” của SSTable không đơn thuần theo recorded_at
+### 19.2. SSTable “Age” Does Not Follow `recorded_at` Directly
 
-**Không tự giả định TWCS dùng cột `recorded_at` để xếp cửa sổ.** Compaction xem xét timestamps/metadata của các mutation/SSTables, không phải một scheduler đọc clustering key và tự phân loại mỗi event theo tuổi nghiệp vụ.
+**Never assume TWCS uses the `recorded_at` column to assign windows.** Compaction inspects mutation/SSTable write timestamps and metadata—it is not a scheduler reading clustering keys to group events by business age.
 
-Một job backfill event tháng trước nhưng ghi hôm nay có thể tác động khác một mutation có write timestamp tháng trước; khi dùng client-side custom timestamps còn cần kiểm tra tác động lên TWCS/expiration và LWW.
+Backfilling last month's events today behaves differently from mutations bearing last month's write timestamp; using client-side custom timestamps also requires testing effects on TWCS, expiration, and LWW.
 
-### 19.3. TTL khác nhau gây khó gì cho TWCS?
+### 19.3. How Do Mixed TTLs Hinder TWCS?
 
-Giả sử một SSTable chứa:
+Suppose an SSTable contains:
 
 ```text
-50% giá trị TTL 3 ngày
-50% giá trị TTL 30 ngày
+50% values with 3-day TTL
+50% values with 30-day TTL
 ```
 
-Khi qua ngày 4, một nửa giá trị hết hạn nhưng **nửa còn lại vẫn sống**. SSTable không phải “hoàn toàn expired”, làm khả năng thu gom trọn SSTable khác với trường hợp tất cả giá trị cùng 3 ngày.
+On day 4, half the values expire while **the other half remains live**. The SSTable is not “fully expired”, preventing whole-SSTable drops that would happen if everything shared a 3-day TTL.
 
-Đây là lý do một số workload nên tách **payload_3d** và **core_30d** ra hai bảng để TTL đồng nhất hơn.
+This is why some workloads split **`payload_3d`** and **`core_30d`** into two tables to keep TTLs homogeneous.
 
-### 19.4. Backfill và update dữ liệu cũ có thể phá kỳ vọng
+### 19.4. Backfills and Updates to Old Data Break Expectations
 
-- Event đến trễ được ghi vào partition ngày cũ.
-- UPDATE lên cell cũ tạo write timestamp mới.
-- Ghi dữ liệu non-TTL vào bảng chủ yếu TTL.
-- Các mutation với TTL khác nhau nằm cùng các SSTables.
-- Dữ liệu đến không đúng thứ tự nhiều ngày.
-- Xóa dữ liệu cũ bằng hàng loạt DELETE.
+- Late events written into older daily partitions.
+- `UPDATE`s on old cells creating fresh write timestamps.
+- Non-TTL rows mixed into a predominantly TTL table.
+- Mutations with wildly different TTLs landing in the same SSTables.
+- Out-of-order arrivals spanning multiple days.
+- Bulk `DELETE`s over old data.
 
-Những pattern trên có thể giảm lợi ích expected của TWCS. Đừng chỉ nhìn từ “TimeWindow” rồi kết luận đó là đáp án tối ưu.
+These patterns erode TWCS benefits. Never see “TimeWindow” in the name and assume it is automatically optimal.
 
-### 19.5. Chọn compaction strategy dựa trên phép đo
+### 19.5. Choose Compaction Strategies from Measurements
 
-So sánh TWCS với chiến lược đang dùng như STCS/LCS hay tùy chọn phù hợp phiên bản bằng:
+Compare TWCS against your current strategy (STCS/LCS or version-recommended options) using:
 
 - Read/write p95/p99.
 - SSTables per read.
-- Disk usage theo nhiều chu kỳ TTL.
-- Compaction pending tasks/I/O.
+- Disk usage across multiple TTL cycles.
+- Pending compaction tasks and I/O.
 - Tombstone-scanned distributions.
-- Repair duration/lag.
-- Late-arriving events rate.
-- Độ đồng nhất TTL trong SSTables.
+- Repair duration and lag.
+- Late-arrival event rates.
+- TTL uniformity inside SSTables.
 
-Không đổi strategy đồng loạt hoặc chạy major compaction bừa bãi trên production khi chưa có canary/rollback plan.
+Never switch strategies cluster-wide or trigger major compactions recklessly in production without a canary and rollback plan.
 
-## 20. Quan sát TTL và expiration trên Cassandra
+## 20. Observing TTL and Expiration in Cassandra
 
-CQL có thể quan sát TTL của regular columns:
+CQL can inspect TTLs on regular columns:
 
 ```sql
 SELECT recorded_at, event_id,
@@ -1202,36 +1202,36 @@ WHERE tenant_id = ?
   AND event_id = ?;
 ```
 
-### 20.1. Diễn giải đúng
+### 20.1. Interpreting Results Accurately
 
-| Kết quả | Có thể suy ra | Không được suy ra |
+| Result | Safe to Infer | Not Safe to Infer |
 | --- | --- | --- |
-| `temp_ttl = 100` | Giá trị đang có ~100 giây TTL còn lại tại lúc đọc | Dữ liệu vật lý sẽ bị xóa sau đúng 100 giây |
-| `temp_ttl = NULL` | Không quan sát thấy TTL còn lại cho cột ở query này | Chắc chắn giá trị chưa bao giờ có TTL |
-| `payload_ttl < temp_ttl` | Hai cột có thời hạn khác nhau hiện tại | Hai cột đã được ghi trong cùng mutation |
-| `WRITETIME` thay đổi | Version mutation thắng đã thay đổi | Event time nghiệp vụ đã thay đổi |
-| Query không có row | Không có hàng đang đọc được theo query | Không có tombstone/SSTable/backup nào tồn tại |
+| `temp_ttl = 100` | Value has ~100 seconds remaining at read time | Physical disk bytes will vanish in exactly 100 seconds |
+| `temp_ttl = NULL` | No remaining TTL observed for this column in this query | The value definitely never had a TTL |
+| `payload_ttl < temp_ttl` | The two columns currently have different lifetimes | Both columns were written in the same mutation |
+| `WRITETIME` changed | The winning mutation version changed | Business event time changed |
+| Query returns no row | No readable row exists for this query | No tombstones/SSTables/backups remain |
 
-### 20.2. Từ metric đến vấn đề thực tế
+### 20.2. From Metrics to Real Issues
 
-Quan sát:
+Track:
 
-| Chỉ số | Tình huống |
+| Metric | Situation |
 | --- | --- |
-| Retention-lag / expired-but-present in projections | Pipeline hoặc read model khác chưa áp dụng policy |
-| Late-arrival age histogram | Nhiều event đến trễ khiến remaining TTL ngắn |
-| Rejected-expired events | Có bao nhiêu event bị bỏ vì đã quá hạn |
-| TTL distribution theo bảng | Dữ liệu có tuổi/TTL rất khác nhau |
-| Tombstone warnings | Read quét quá nhiều expired/deleted values |
-| Read latency p95/p99 | TTL mix/partition có làm chậm hot query? |
-| SSTables per read | Có nhiều phiên bản/overlap cần hòa giải? |
-| Compaction backlog | TTL expired values chưa được thu gom hiệu quả |
-| Disk footprint theo tuổi dữ liệu | Retention/storage có đạt mục tiêu? |
-| Repair completion | Tombstone GC có nền tảng an toàn? |
+| Retention-lag / expired-but-present in projections | Another pipeline or read model failed to apply policy |
+| Late-arrival age histogram | Many late events leaving short remaining TTLs |
+| Rejected-expired events | How many events were skipped as already past retention |
+| Per-table TTL distribution | Data with widely varying ages/TTLs |
+| Tombstone warnings | Reads traversing excessive expired/deleted values |
+| Read latency p95/p99 | Whether mixed TTLs/partitions are slowing hot queries |
+| SSTables per read | Multiple overlapping versions requiring reconciliation |
+| Compaction backlog | Expired TTL values not being reclaimed efficiently |
+| Disk footprint by data age | Whether storage/retention meets targets |
+| Repair completion | Whether tombstone GC has a safe foundation |
 
-### 20.3. nodetool
+### 20.3. `nodetool`
 
-Trên Cassandra node, có thể dùng:
+On a Cassandra node, you can run:
 
 ```text
 nodetool tablestats learning.telemetry_by_device_day
@@ -1239,68 +1239,68 @@ nodetool tablehistograms learning telemetry_by_device_day
 nodetool compactionstats
 ```
 
-Các lệnh cung cấp thống kê ở mức node/table theo phiên bản hỗ trợ. Chúng không phải một bản ghi đầy đủ cho từng event; cần đối chiếu với query fingerprints, telemetry ingest và logs.
+These commands give node/table-level statistics depending on server version. They do not record per-event history; correlate them with query fingerprints, ingest metrics, and logs.
 
-### 20.4. Đừng log raw payload và raw paging state
+### 20.4. Never Log Raw Payloads or Raw Paging States
 
-Payload thiết bị/học viên có thể nhạy cảm, và paging token có thể chứa thông tin nội bộ. Để giám sát, dùng query ID có cardinality thấp, tenant category đã được ẩn danh nếu cần, TTL policy ID, độ trễ, số events và error class.
+Device/learner payloads may contain sensitive info, and paging tokens can leak internal state. For observability, log low-cardinality query IDs, anonymized tenant categories if needed, TTL policy IDs, latencies, event counts, and error classes.
 
-## 21. Time-series retention, consistency và retry
+## 21. Time-Series Retention, Consistency, and Retries
 
-### 21.1. Consistency không quyết định lúc hết hạn nghiệp vụ
+### 21.1. Consistency Does Not Govern Business Expiration
 
-`LOCAL_ONE`, `LOCAL_QUORUM` và các mức khác quy định số replica xác nhận/được tham gia theo replication factor/datacenter. Chúng **không chuyển** TTL ingestion-based thành event-based.
+`LOCAL_ONE`, `LOCAL_QUORUM`, and other consistency levels specify replica acknowledgment counts per replication factor and datacenter. They **do not turn** an ingestion-based TTL into an event-based TTL.
 
-Với clock skew giữa nodes, replica lag hoặc write timestamp khác nhau, dữ liệu có thể được quan sát khác nhau ở những thời điểm ngắn. Cần đồng bộ đồng hồ và chọn consistency theo SLA, nhưng **logic expiration deadline** vẫn phải rõ ở tầng ingestion.
+With inter-node clock skew, replica lag, or differing write timestamps, brief visibility differences can appear. Sync clocks and pick consistency per SLA, while keeping **expiration deadline logic** explicit at ingestion.
 
-### 21.2. Retry có thể gia hạn TTL
+### 21.2. Retries Can Extend TTL
 
-Nếu retry một `INSERT ... USING TTL 2592000` sau nhiều giờ, lần ghi lại có thể làm expiration mới khác so với mục tiêu ban đầu. Với event-based retention, tính lại **remaining TTL** mỗi lần dựa trên deadline bất biến.
+Retrying `INSERT ... USING TTL 2592000` hours later shifts the new expiration deadline relative to the original target. With event-based retention, recompute **remaining TTL** on every attempt from the immutable deadline.
 
-Tuy nhiên, nếu một mutation có timestamp mới cạnh tranh với mutation cũ hoặc tombstone, LWW và expiration vẫn có thể tạo tình huống phức tạp. Không suy ra rằng “cùng event ID + cùng giá trị” làm retry luôn hoàn toàn không có tác dụng phụ.
+Still, if a mutation with a fresh timestamp races an older mutation or tombstone, LWW and expiration can interact unexpectedly. Never assume “same event ID + same values” guarantees retries are completely free of side effects.
 
-### 21.3. Không tự dùng event time làm write timestamp
+### 21.3. Never Abuse Event Time as Write Timestamp
 
-Một giải pháp sai thường gặp:
+A common flawed shortcut:
 
 ```text
-"Muốn TTL tính từ thời điểm sự kiện:
- hãy đặt USING TIMESTAMP = eventTimeMicros
- và USING TTL = 30 ngày."
+"To make TTL count from event time:
+ set USING TIMESTAMP = eventTimeMicros
+ and USING TTL = 30 days."
 ```
 
-Không nên coi đây là cách chuẩn để thực thi retention từ event time. Write timestamp dùng **hòa giải LWW**, khác expiration policy; dùng timestamp lịch sử có thể làm dữ liệu backfill **thua một phiên bản mới hơn** mà không xuất hiện, hoặc tương tác bất ngờ với tombstone/compaction.
+Never treat this as a standard way to enforce event-time retention. Write timestamps drive **LWW conflict resolution**, which is separate from expiration policy; historical timestamps can cause backfills to **lose silently to newer versions** and disappear, or interact unpredictably with tombstones/compaction.
 
-Cách dễ kiểm soát hơn là tính **remaining TTL** từ `expiresAt` và giữ write timestamp policy phù hợp toàn hệ thống.
+A much safer approach is computing **remaining TTL** from `expiresAt` while keeping a clean cluster-wide write timestamp policy.
 
-### 21.4. Nếu cần một deadline lưu giữ có độ chính xác cao
+### 21.4. When High-Precision Retention Deadlines Are Required
 
-TTL được biểu diễn bằng giây và ảnh hưởng bởi clock/replication/compaction. Đối với yêu cầu “không được trả dữ liệu sau mốc X chính xác đến millisecond”, chỉ dựa vào Cassandra TTL có thể không đủ.
+TTLs operate in whole seconds and interact with clocks, replication, and compaction. For strict rules like “never return data past time X accurate to the millisecond”, Cassandra TTL alone may be insufficient.
 
-Có thể lưu/kiểm tra `expiresAt` ở tầng truy cập hoặc áp dụng một authorization/business filter, đồng thời có retention và physical deletion plan toàn hệ thống. Lớp này **bổ sung** cho TTL, không nên thay thế việc quản lý dữ liệu vật lý dài hạn nếu cần xóa thật.
+Store/check `expiresAt` in the access layer or apply an authorization/business filter alongside system-wide retention and physical deletion plans. That filter **supplements** TTL rather than replacing long-term physical data lifecycle management.
 
-## 22. Kiểm thử TTL với Cassandra thật
+## 22. Testing TTLs Against Real Cassandra
 
-Mock repository không mô phỏng được TTL expiry, tombstone, SSTables, compaction hoặc consistency của Cassandra. Cần **integration test** trên Cassandra thật, ví dụ Testcontainers.
+Mocking repositories cannot simulate Cassandra TTL expiration, tombstones, SSTables, compaction, or consistency. Write **integration tests** against real Cassandra, e.g., via Testcontainers.
 
-### 22.1. Test chức năng với TTL ngắn
+### 22.1. Functional Test with Short TTL
 
-Chuẩn bị một bảng fixture/test key:
+Prepare a test table/fixture key:
 
-1. Chọn `tenantId`, `deviceId`, `eventId` mới.
-2. Ghi `temperature_c` với TTL ngắn (ví dụ 3 giây).
-3. Ghi `raw_payload` với TTL ngắn hơn hoặc dài hơn.
-4. Đọc `TTL(column)` ngay sau ghi; xác minh còn thời hạn và đơn vị giây.
-5. Poll có timeout để kiểm tra cột đã hết hạn không còn live value.
-6. Kiểm tra cột khác còn sống khi TTL của nó chưa hết.
-7. Không kết luận dung lượng SSTable giảm ngay sau expiration.
-8. Dọn fixture có kiểm soát hoặc dùng keyspace/container test riêng.
+1. Generate fresh `tenantId`, `deviceId`, and `eventId`.
+2. Write `temperature_c` with a short TTL (e.g., 3 seconds).
+3. Write `raw_payload` with a shorter or longer TTL.
+4. Read `TTL(column)` immediately after writing; verify positive remaining seconds.
+5. Poll with a timeout to confirm the expired column no longer has a live value.
+6. Confirm the longer-TTL column remains live before its TTL expires.
+7. Do not assert SSTable disk size drops immediately on expiration.
+8. Clean up fixtures cleanly or use an isolated test keyspace/container.
 
-**Không để sleep vô hạn**. Nếu dùng Awaitility, đặt time budget, interval và không assert chính xác số TTL từng giây vì scheduling/network có dao động.
+**Never sleep indefinitely.** If using Awaitility, set bounded timeouts and poll intervals, and avoid asserting exact second-by-second TTL values since OS scheduling and network jitter vary.
 
-### 22.2. Java Driver test snippet
+### 22.2. Java Driver Test Snippet
 
-Đoạn thân integration test:
+Integration test body snippet:
 
 ```java
 import java.time.Instant;
@@ -1330,16 +1330,16 @@ session.execute(SimpleStatement.newInstance(
     24.5d, 3
 ));
 
-// Đọc TTL(temperature_c) từ khóa đầy đủ.
-// Poll với timeout đến khi regular value hết hiệu lực.
-// Không suy ra SSTable đã được compact chỉ từ SELECT.
+// Read TTL(temperature_c) using the full key.
+// Poll with timeout until the regular value expires.
+// Do not assume SSTables were compacted from SELECT alone.
 ```
 
-Đây là snippet trong class test đã có `session` và schema. Test cần imports/fixture/lifecycle phù hợp; không phải source Java đầy đủ.
+This snippet lives inside a test class providing `session` and schema. A full test needs proper imports, fixtures, and lifecycle hooks; this is not a standalone Java source file.
 
-### 22.3. Test helper với Clock cố định
+### 22.3. Testing the Helper with a Fixed `Clock`
 
-Helper `RetentionTtlPolicy` có thể được unit test không cần Cassandra:
+`RetentionTtlPolicy` can be unit-tested without Cassandra:
 
 ```java
 import java.time.Clock;
@@ -1350,7 +1350,7 @@ import java.time.ZoneOffset;
 Instant now = Instant.parse("2026-11-25T10:00:00Z");
 Clock fixed = Clock.fixed(now, ZoneOffset.UTC);
 
-// Event cách hiện tại 2 ngày => remaining TTL 28 ngày.
+// Event is 2 days old => 28 days remaining TTL.
 Instant eventTime = now.minus(Duration.ofDays(2));
 
 int ttl = RetentionTtlPolicy.remainingTtlSeconds(
@@ -1362,7 +1362,7 @@ int ttl = RetentionTtlPolicy.remainingTtlSeconds(
 
 assertThat(ttl).isEqualTo(28 * 24 * 3600);
 
-// Event đã quá 30 ngày => bỏ qua.
+// Event older than 30 days => skipped.
 assertThat(RetentionTtlPolicy.remainingTtlSeconds(
     now.minus(Duration.ofDays(31)),
     Duration.ofDays(30),
@@ -1371,125 +1371,125 @@ assertThat(RetentionTtlPolicy.remainingTtlSeconds(
 )).isEmpty();
 ```
 
-Đoạn này giả định có AssertJ và chạy trong test phù hợp. Dùng `Clock.fixed` làm phép kiểm tra deterministic; không nên dùng sleep để “đo” logic cộng thời gian của helper.
+This assumes AssertJ inside a test method. Using `Clock.fixed` keeps tests deterministic; never use `Thread.sleep` to verify date/duration arithmetic.
 
-### 22.4. Ma trận kiểm thử tối thiểu
+### 22.4. Minimum Test Matrix
 
-| Ca test | Kết quả cần xác minh |
+| Test Case | Outcome to Verify |
 | --- | --- |
-| Event mới, TTL 30 ngày | TTL được bind đúng đơn vị |
-| Event trễ 2 ngày | Remaining TTL xấp xỉ 28 ngày |
-| Event quá 30 ngày | Không ghi vào bảng retention |
-| Event chỉ còn vài trăm ms | Làm tròn giây theo policy rõ ràng |
-| Cột 3 ngày + cột 30 ngày | Cột ngắn hết trước, cột dài còn |
-| Update một cột | Không tự refresh TTL cột khác |
-| Replay cùng event ID | Không tạo row mới do primary key thay đổi |
-| Replay sau nhiều ngày | Không gia hạn deadline trái policy |
-| `TTL 0` với table default TTL | Kiểm chứng semantics theo server version |
-| `default_time_to_live` đổi | Không giả định rewrite lịch sử |
-| Query một bucket | Không đọc nhầm dữ liệu ngày khác |
-| Page ít live rows | Continuation được xử lý đúng |
-| Backfill out-of-order | Clustering theo event time, không theo ingest time |
-| TWCS + TTL đồng nhất | Đo SSTables/compaction qua chu kỳ hợp lý |
-| TWCS + TTL hỗn hợp | Đo tác động, không chỉ assert syntax |
-| Replica offline/repair | Chỉ test trên topology phù hợp |
-| Dữ liệu cá nhân/backup | Xem xét cả retention ngoài bảng Cassandra |
+| Fresh event, 30-day TTL | TTL bound in seconds accurately |
+| Event 2 days late | Remaining TTL roughly 28 days |
+| Event past 30 days | Not written to retention table |
+| Event with only hundreds of ms left | Rounded to seconds per explicit policy |
+| 3-day column + 30-day column | Short column expires first; long column stays live |
+| Update one column | Does not refresh other columns' TTLs |
+| Replay same event ID | No extra row created from shifted primary key |
+| Replay days later | Does not extend deadline past policy |
+| `TTL 0` with table default TTL | Semantics verified on target server version |
+| `default_time_to_live` changed | No assumption that history rewrites automatically |
+| Query one bucket | Never reads data from another day |
+| Page with few live rows | Continuation handled properly |
+| Out-of-order backfill | Clustered by event time, not ingest time |
+| TWCS + uniform TTL | Measure SSTables/compaction across realistic cycles |
+| TWCS + mixed TTLs | Measure real impact, not just DDL syntax |
+| Offline replica / repair | Only test on appropriate multi-node topology |
+| Personal data / backups | Review retention beyond Cassandra tables |
 
-### 22.5. Testcontainers một node có giới hạn
+### 22.5. Limits of Single-Node Testcontainers
 
-Testcontainers rất hữu ích cho CQL, TTL và entity mapping. Tuy nhiên, một node **không thể tái hiện đầy đủ**:
+Testcontainers is great for verifying CQL, TTLs, and entity mapping. Still, a single node **cannot fully reproduce**:
 
-- Replication factor > 1 và repair.
-- Clock skew giữa replica/coordinator.
+- Replication factor > 1 and repairs.
+- Clock skew between replicas and coordinators.
 - Network partitions.
 - Tombstone resurrection scenarios.
-- p99 của cluster production nhiều TB.
-- Tác động compaction qua nhiều tháng retention.
+- Multi-terabyte production cluster p99s.
+- Compaction behavior over months of retention.
 
-Cần benchmark/chaos test trên cluster cô lập có topology đại diện nếu mục tiêu là đánh giá hiệu năng và an toàn vận hành.
+Run benchmarks/chaos tests on an isolated cluster with representative topology when evaluating performance and operational safety.
 
-## 23. Migration khi thay đổi chính sách giữ dữ liệu
+## 23. Migrating When Retention Policies Change
 
-Giả sử hệ thống từng giữ raw telemetry **90 ngày từ ingestion**, nay muốn giữ **30 ngày từ event time**.
+Suppose a system previously retained raw telemetry for **90 days from ingest**, and now wants **30 days from event time**.
 
-Chỉ đổi hằng số `USING TTL` của writer mới sẽ **không làm toàn bộ dữ liệu cũ lập tức tuân thủ policy mới**.
+Simply updating the `USING TTL` constant in new writers **will not make existing data immediately comply with the new policy**.
 
-Một migration cần:
+A migration requires:
 
-1. Xác định phạm vi bảng, event types và nguồn sao chép dữ liệu.
-2. Chốt chính sách mới và effective date.
-3. Đánh giá dữ liệu cũ theo **event age**: cái nào quá 30 ngày?
-4. Tạo schema/bảng retention mới nếu cần tách class.
-5. Sửa writer/backfill/retry để tính remaining TTL từ event time.
-6. Sửa reader/cursor để không vô tình trả dữ liệu quá hạn đang còn sống vật lý.
-7. Đối soát dữ liệu giữa bảng cũ và bảng mới.
-8. Lập kế hoạch xóa/retire dữ liệu cũ an toàn, kể cả snapshots/backup.
-9. Kiểm thử compaction/repair trên topology phù hợp.
-10. Rollout theo canary, đo storage/read latency/warnings.
-11. Giữ rollback plan không làm vi phạm retention nghiêm ngặt.
-12. Tài liệu hóa chủ sở hữu policy và deadline.
+1. Identifying affected tables, event types, and downstream copies.
+2. Finalizing the new policy and effective date.
+3. Assessing existing data by **event age**: what is already past 30 days?
+4. Creating new schemas/retention tables if splitting retention classes.
+5. Updating writers/backfills/retries to calculate remaining TTL from event time.
+6. Updating readers/cursors so overdue data still physically alive is not returned accidentally.
+7. Reconciling data between old and new tables.
+8. Planning safe retirement/deletion of legacy data, including snapshots/backups.
+9. Testing compaction/repair on representative topology.
+10. Rolling out via canary while watching storage, read latency, and warnings.
+11. Keeping a rollback plan that does not violate strict retention rules.
+12. Documenting policy owners and deadlines.
 
-### 23.1. Đừng sửa retention bằng UPDATE tất cả hàng nếu không cần
+### 23.1. Do Not Migrate Retention by Updating Every Row Unless Necessary
 
-Một full-table scan rồi UPDATE TTL cho từng cell có thể gây:
+A full-table scan updating TTL on every cell can cause:
 
-- Write amplification khổng lồ.
-- Tombstone/compaction pressure.
-- Thay đổi write timestamps và kết quả LWW.
-- Tải cao trên hot partitions.
-- Không có transaction rollback giữa hàng triệu rows.
-- Phá hành vi TWCS mong muốn vì cập nhật lại dữ liệu cũ.
+- Massive write amplification.
+- Heavy tombstone/compaction pressure.
+- Altered write timestamps and LWW outcomes.
+- Severe load on hot partitions.
+- No transactional rollback across millions of rows.
+- Breaking TWCS behavior by rewriting old data.
 
-Cân nhắc mô hình **new table + dual-write có hạn + backfill có kiểm soát + cutover** khi quy mô đủ lớn. Không phải migration nào cũng cần phương án này; chọn dựa trên dữ liệu và rủi ro.
+Consider a **new table + bounded dual-write + controlled backfill + cutover** pattern at large scale. Not every migration needs this; choose based on volume and risk.
 
-### 23.2. Sửa reader trước khi dọn vật lý
+### 23.2. Fix Readers Before Physical Cleanup
 
-Nếu retention có ý nghĩa “không trả dữ liệu đã quá hạn cho client”, một giai đoạn chuyển đổi có thể cần reader thêm **giới hạn thời gian nghiệp vụ** để không lộ dữ liệu cũ còn live vì TTL cũ.
+If retention means “never return expired data to clients”, a transition period may require readers to apply a **business time-bound filter** so legacy live rows under the old TTL are not exposed.
 
-Đồng thời phải xử lý physical deletion theo policy, vì “không hiển thị qua API” **không đồng nghĩa đã xóa khỏi ổ đĩa/backups**.
+At the same time, handle physical deletion per policy, since “hidden in the API” **does not mean deleted from disk/backups**.
 
-## 24. Lỗi thường gặp và hướng xử lý
+## 24. Common Pitfalls and Fixes
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng xử lý |
+| Symptom | Possible Cause | Fix |
 | --- | --- | --- |
-| Event tháng trước vẫn còn sống 30 ngày sau backfill | Dùng TTL cố định từ ingestion | Tính remaining TTL từ event time |
-| Event đã quá hạn được insert | Không kiểm tra deadline trước ghi | Skip/route theo retention policy |
-| `TTL 0` làm giá trị tồn tại mãi | Hiểu nhầm 0 là hết hạn ngay | Không ghi nếu deadline đã qua |
-| Cột payload hết nhưng cột đo vẫn có | TTL khác nhau theo cell | Mapper/API xử lý partial row |
-| Payload được gia hạn khi replay | UPDATE TTL cố định mỗi lần | Dùng deadline bất biến/remaining TTL |
-| CQL `TTL(recorded_at)` không hợp lệ | Đọc TTL của primary key | Đọc TTL trên regular column |
-| `WRITETIME` bị dùng làm event time | Nhầm mutation version với business timestamp | Tách và ghi event/ingest time |
-| TTL hết nhưng disk không giảm | SSTables và compaction/gc-grace | Xem compaction/repair/tombstone |
-| Query `LIMIT 20` vẫn chậm | Quét nhiều expired cells/tombstones | Thu hẹp bucket/range, sửa retention |
-| Bật TWCS nhưng SSTables tồn tại lâu | TTL mix, non-TTL, late updates/backfill | Đánh giá workload/strategy |
-| Partition quá lớn dù có TTL | Bucket quá rộng hoặc event rate cao | Bucket nhỏ hơn/shard/read model |
-| Query không đủ partition key | Access path sai | Thiết kế query-driven table |
-| Paging mất dữ liệu giữa hai bucket | Dùng sai raw paging state | Cursor quản lý bucket + state |
-| Cùng event ở hai partition khác nhau | Bucket dựa ingest time khi retry | Dùng recordedAt + UTC thống nhất |
-| `repository.save` làm TTL không như kỳ vọng | Abstraction/write options khác policy | Kiểm tra CQL thực, dùng explicit TTL |
-| Đổi table default TTL mà dữ liệu cũ chưa biến mất | Default mới không rewrite lịch sử | Migration rõ ràng |
-| Giảm gc_grace để dọn sớm | Nguy cơ zombie data | Review repair, replica downtime và version |
-| Retention nghiêm ngặt nhưng backup vẫn giữ dữ liệu | Chỉ đặt TTL bảng chính | Chính sách backup/snapshot/delete |
-| Counter TTL bị từ chối | Counter không hỗ trợ TTL | Chọn bảng thường/bucket/aggregate |
-| Dùng custom write timestamp để backdate TTL | Nhầm timestamp LWW với expiration | Tính remaining TTL từ deadline |
-| Tăng tombstone thresholds cho hết warning | Che tải thực tế | Đo read path, sửa schema/lifecycle |
+| Month-old backfilled event lives 30 more days | Fixed ingest-based TTL used | Compute remaining TTL from event time |
+| Overdue event gets inserted | Deadline not checked before writing | Skip/route per retention policy |
+| `TTL 0` makes values live forever | Confused `0` with immediate expiry | Skip write when deadline passed |
+| Payload column expired while metrics remain | Per-cell TTLs differ | Mapper/API handles partial rows |
+| Payload lifetime extended on replay | Fixed-TTL `UPDATE` run on every retry | Use immutable deadline / remaining TTL |
+| CQL `TTL(recorded_at)` invalid | Calling `TTL` on primary key | Inspect `TTL` on regular columns |
+| `WRITETIME` treated as event time | Confused mutation version with business time | Store and query explicit event/ingest time |
+| TTL expired yet disk does not shrink | SSTables and compaction/gc-grace | Inspect compaction/repair/tombstones |
+| `LIMIT 20` query still slow | Scanning many expired cells/tombstones | Narrow buckets/ranges, fix retention |
+| TWCS enabled yet SSTables linger | Mixed TTLs, non-TTL rows, late updates/backfills | Evaluate workload/strategy |
+| Partition huge despite TTL | Bucket too wide or high event rate | Smaller buckets / shards / read models |
+| Query missing partition key | Wrong access path | Design query-driven table |
+| Paging drops rows across buckets | Misusing raw paging state | Cursor manages bucket + paging state |
+| Same event lands in two partitions | Bucket derived from ingest time on retry | Standardize on `recordedAt` + UTC |
+| `repository.save` applies unexpected TTL | Abstraction/write options diverge from policy | Check real CQL; use explicit TTL |
+| Changing default TTL leaves old data untouched | New default does not rewrite history | Plan explicit migration |
+| Lowered `gc_grace` to clean faster | Zombie data risk | Review repair, replica downtime, and version |
+| Strict retention yet backups keep old records | TTL applied only to main table | Add backup/snapshot deletion policies |
+| Counter TTL rejected | Counters do not support TTL | Use regular table / bucket / aggregate |
+| Custom write timestamp used to backdate TTL | Confused LWW timestamp with expiration | Compute remaining TTL from deadline |
+| Raised tombstone thresholds to silence warnings | Masks real load | Measure read path; fix schema/lifecycle |
 
-### 24.1. Quy trình debug
+### 24.1. Debugging Workflow
 
-1. Xác định policy thật là **từ event time hay ingestion time**.
-2. Đọc `recorded_at`, thời điểm ghi và retention class của một event cụ thể.
-3. Kiểm tra CQL có `USING TTL` hay chỉ dùng `default_time_to_live`.
-4. Kiểm tra `TTL(column)`, `WRITETIME(column)` ở một regular column còn sống.
-5. Kiểm tra retry/backfill có **gia hạn** expiration hay không.
-6. Xác định có các cột TTL khác nhau trong cùng row không.
-7. Đo partition size, read p95/p99 và tombstone warnings.
-8. Kiểm tra compaction strategy, SSTables, `gc_grace_seconds` và repair.
-9. Kiểm tra dữ liệu ở các bucket khác hoặc các bảng projection.
-10. Tái hiện với `Clock.fixed` và Cassandra test; chỉnh policy rồi đo lại.
+1. Confirm whether true policy is **from event time or ingestion time**.
+2. Inspect `recorded_at`, write time, and retention class of a concrete event.
+3. Check whether CQL uses `USING TTL` or relies on `default_time_to_live`.
+4. Query `TTL(column)` and `WRITETIME(column)` on a live regular column.
+5. Check whether retries/backfills **extend** expirations.
+6. Check whether columns in the same row carry differing TTLs.
+7. Measure partition sizes, read p95/p99, and tombstone warnings.
+8. Inspect compaction strategy, SSTables, `gc_grace_seconds`, and repairs.
+9. Check other buckets or projection tables.
+10. Reproduce using `Clock.fixed` and a test Cassandra instance; update policy and re-measure.
 
-## 25. Bài tập thực hành
+## 25. Practice Exercises
 
-Cho bảng:
+Given table:
 
 ```sql
 CREATE TABLE learning.activity_events_by_student_day (
@@ -1506,96 +1506,96 @@ CREATE TABLE learning.activity_events_by_student_day (
 ) WITH CLUSTERING ORDER BY (event_at DESC, event_id ASC);
 ```
 
-Yêu cầu:
+Requirements:
 
-- `raw_context` chỉ được lưu **2 ngày từ event time**.
-- `event_type` và `duration_ms` lưu **14 ngày từ event time**.
-- Báo cáo tổng hợp theo tuần lưu **1 năm**.
-- Event có thể đến trễ 1–20 ngày.
-- Một số events được replay do hệ thống message queue at-least-once.
+- `raw_context` may be retained for only **2 days from event time**.
+- `event_type` and `duration_ms` are retained **14 days from event time**.
+- Weekly summary reports are retained **1 year**.
+- Events may arrive 1–20 days late.
+- Some events are replayed by an at-least-once message queue.
 
-Hãy trả lời:
+Answer the following:
 
-1. Partition key của bảng là gì?
-2. Vì sao `event_day` phải được lấy từ `event_at` thay vì thời gian nhập?
-3. Nếu event hôm nay được nhập ngay, TTL cho `duration_ms` gần bằng bao nhiêu giây?
-4. Nếu event đã 3 ngày tuổi, `raw_context` nên có remaining TTL bao nhiêu?
-5. Nếu event đã 3 ngày tuổi, `duration_ms` còn sống theo policy bao lâu?
-6. Nếu event đã 18 ngày tuổi, có nên ghi nó vào bảng raw retention 14 ngày không?
-7. `USING TTL 1209600` có tự biết `event_at` đã qua 4 ngày không?
-8. So sánh ingestion-based và event-based retention với event đến trễ 10 ngày.
-9. `TTL(event_type)` trả đơn vị gì?
-10. `WRITETIME(duration_ms)` trả đơn vị gì và dùng làm gì?
-11. Tại sao `TTL(event_at)` không phù hợp cho thiết kế này?
-12. Có thể dùng `USING TTL 0` để “đánh dấu hết hạn ngay” không?
-13. Khi `raw_context` hết hạn nhưng `event_type` còn, row có thể được đọc như thế nào?
-14. Nếu entity Java dùng `long durationMs` mà cột đã hết hạn, cần thận trọng gì?
-15. Khi replay event sau một tuần, vì sao TTL 14 ngày cố định có thể làm sai policy?
-16. Dùng `Clock.fixed` giúp test remaining TTL như thế nào?
-17. Vì sao không nên tự dùng `USING TIMESTAMP = eventTimeMicros` để giải quyết TTL?
-18. `default_time_to_live` ở bảng có tự áp retention từ event time không?
-19. Khi sửa `default_time_to_live`, dữ liệu đã ghi có được rewrite tự động không?
-20. Khi nào nên tách bảng `raw_context_2d` khỏi bảng `activity_core_14d`?
-21. Nếu event rate rất cao, bucket theo ngày có thể vẫn gây vấn đề gì?
-22. Query qua nhiều ngày phải quản lý paging state thế nào?
-23. Vì sao `LIMIT 20` có thể vẫn quét nhiều tombstone?
-24. TWCS phù hợp khi dữ liệu có write pattern nào?
-25. TTL 2 ngày và 14 ngày lẫn trong một SSTable có thể ảnh hưởng cleanup ra sao?
-26. Vì sao hạ `gc_grace_seconds` quá thấp có thể nguy hiểm?
-27. Nếu dùng `LOCAL_QUORUM`, nó có biến retention ingestion thành event-based không?
-28. Backfill 100.000 event cũ nên phân loại dữ liệu theo tuổi trước khi ghi như thế nào?
-29. Báo cáo một năm có nên được xây từ toàn bộ raw event mỗi request không?
-30. Một integration test cần xác minh TTL của hai cột riêng như thế nào?
-31. Tại sao Testcontainers một node không đủ chứng minh repair/tombstone GC production?
-32. Nếu yêu cầu pháp lý là xóa dữ liệu, còn phải xét những nơi lưu nào ngoài bảng Cassandra?
-33. Khi chuyển retention 14 ngày xuống 7 ngày, vì sao chỉ đổi hằng số writer là chưa đủ?
-34. Dashboard nào giúp phát hiện nhiều event đến trễ hoặc bị skip do quá hạn?
-35. Các tiêu chí nào quyết định một hay nhiều bảng với TTL khác nhau?
+1. What is the table's partition key?
+2. Why must `event_day` come from `event_at` rather than ingest time?
+3. If today's event is ingested immediately, roughly how many seconds is the TTL for `duration_ms`?
+4. If an event is already 3 days old, what remaining TTL should `raw_context` get?
+5. If an event is 3 days old, how long should `duration_ms` remain live per policy?
+6. If an event is 18 days old, should it be written to the 14-day raw retention table?
+7. Does `USING TTL 1209600` automatically know `event_at` was 4 days ago?
+8. Compare ingestion-based vs. event-based retention for an event arriving 10 days late.
+9. What unit does `TTL(event_type)` return?
+10. What unit does `WRITETIME(duration_ms)` return and what is it used for?
+11. Why is `TTL(event_at)` invalid in this design?
+12. Can `USING TTL 0` be used to “mark as expired immediately”?
+13. When `raw_context` expires while `event_type` remains live, how does the row read back?
+14. If the Java entity uses primitive `long durationMs` and the column expires, what risk arises?
+15. When replaying an event a week later, why does a fixed 14-day TTL violate policy?
+16. How does `Clock.fixed` help test remaining TTL?
+17. Why should `USING TIMESTAMP = eventTimeMicros` not be used to solve TTL?
+18. Does table-level `default_time_to_live` enforce retention from event time automatically?
+19. When modifying `default_time_to_live`, is existing data rewritten automatically?
+20. When should `raw_context_2d` be split into a separate table from `activity_core_14d`?
+21. At very high event rates, what problem can daily buckets still cause?
+22. How must queries across multiple days manage paging state?
+23. Why might `LIMIT 20` still scan many tombstones?
+24. Which write patterns suit TWCS?
+25. How can mixing 2-day and 14-day TTLs inside one SSTable affect cleanup?
+26. Why is setting `gc_grace_seconds` too low dangerous?
+27. Does `LOCAL_QUORUM` turn ingestion-based retention into event-based retention?
+28. When backfilling 100,000 historical events, how should records be classified by age before writing?
+29. Should a 1-year report be built from all raw events on every request?
+30. How should an integration test verify separate TTLs on two columns?
+31. Why is a single-node Testcontainers setup insufficient to prove production repair/tombstone GC?
+32. When legal deletion is required, what storage locations beyond Cassandra tables must be checked?
+33. When tightening retention from 14 days to 7 days, why is updating the writer constant alone insufficient?
+34. Which dashboards help spot surges in late arrivals or expired-skipped events?
+35. Which criteria decide between one table vs. multiple tables for differing TTLs?
 
-**Hướng giải:** Policy tính từ event time phải dùng **`expiresAt = eventAt + retention`**, rồi tính `remainingTTL` khi ghi. Event quá deadline thì không ghi vào bảng retention ấy. `raw_context` 2 ngày có thể đã hết hạn khi event mới đến, trong khi `duration_ms` 14 ngày vẫn còn. TTL là giây của regular cell, không phải epoch của primary key. TTL hết không đồng nghĩa xóa vật lý; compaction/TWCS/repair và thiết kế bucket quyết định hiệu năng.
+**Solution guide:** Event-time retention policies must compute **`expiresAt = eventAt + retention`**, then compute `remainingTTL` at write time. Events past their deadline must not be written to that retention table. A 2-day `raw_context` may already be expired when a late event arrives while 14-day `duration_ms` remains valid. TTL applies in seconds to regular cells, not epochs on primary keys. Logical TTL expiration does not mean immediate physical deletion; compaction/TWCS/repair and bucket design govern performance.
 
-## 26. Checklist trước khi triển khai
+## 26. Pre-Deployment Checklist
 
-- [ ] Đã định nghĩa rõ **retention từ event time** hay **retention từ ingestion time**.
-- [ ] `event_time` và `ingestion_time` không bị đánh đồng.
-- [ ] Biết `WRITETIME` là mutation timestamp, không phải tuổi nghiệp vụ.
-- [ ] TTL được truyền bằng **giây** và đúng giới hạn phiên bản.
-- [ ] Với event-based policy, đã tính **expiresAt** và **remaining TTL**.
-- [ ] Event quá deadline không được gửi với `TTL 0`.
-- [ ] Có quy tắc làm tròn giây, clock skew và UTC.
-- [ ] Late-arriving events/backfill/replay đều áp đúng policy.
-- [ ] Primary key/event ID ổn định khi retry.
-- [ ] Bucket dùng event time thống nhất giữa writer và reader.
-- [ ] Không có partition lớn/hot vượt budget.
-- [ ] Các cột TTL khác nhau được xem xét ở mapper/API.
-- [ ] Dữ liệu nhạy cảm TTL ngắn có luồng ghi/đọc riêng khi phù hợp.
-- [ ] Không ghi NULL khi mục tiêu là giữ nguyên field.
-- [ ] Không dùng `save()` không kiểm soát để refresh TTL hàng loạt.
-- [ ] Phân biệt `default_time_to_live` với explicit TTL.
-- [ ] Đã kiểm tra semantics `TTL 0` theo Cassandra version.
-- [ ] Đã đánh giá retention khi thay đổi table default TTL.
-- [ ] Query có đầy đủ partition key và clustering range hợp lệ.
-- [ ] Cursor không tái dùng raw paging state ở bucket khác.
-- [ ] Không suy ra hết kết quả chỉ từ page nhỏ/rỗng.
-- [ ] Có metric về late arrival, expired skip, TTL distribution.
-- [ ] Đã theo dõi tombstone warnings, SSTables/read và p95/p99.
-- [ ] Compaction strategy phù hợp TTL mix/update pattern.
-- [ ] Nếu dùng TWCS, đã đánh giá out-of-order writes và SSTable expiration.
-- [ ] Không giảm `gc_grace_seconds` mà thiếu repair/offline risk assessment.
-- [ ] Có lifecycle retention cho snapshots/backups/external stores.
-- [ ] Migration thay retention có kế hoạch dữ liệu cũ.
-- [ ] Có unit test `Clock.fixed` và integration test Cassandra thật.
-- [ ] Không khẳng định đã QA vận hành chỉ vì CQL đã thực thi thành công.
+- [ ] Clearly defined **event-time retention** vs. **ingestion-time retention**.
+- [ ] `event_time` and `ingestion_time` are never conflated.
+- [ ] Understood `WRITETIME` is mutation timestamp metadata, not business age.
+- [ ] TTLs passed in **seconds** within server version limits.
+- [ ] Event-based policies compute **`expiresAt`** and **remaining TTL**.
+- [ ] Overdue events are never sent with `TTL 0`.
+- [ ] Second-rounding, clock skew, and UTC rules are explicit.
+- [ ] Late-arriving events, backfills, and replays all enforce policy.
+- [ ] Primary keys/event IDs remain stable across retries.
+- [ ] Buckets use event time consistently across writers and readers.
+- [ ] No oversized/hot partitions exceed budget.
+- [ ] Per-column TTL differences handled cleanly in mappers/APIs.
+- [ ] Sensitive short-TTL fields isolated into separate read/write paths where appropriate.
+- [ ] Never write `NULL` when intending to leave a field unchanged.
+- [ ] Never run uncontrolled `save()` calls that refresh TTLs en masse.
+- [ ] Distinguished `default_time_to_live` from explicit TTLs.
+- [ ] Verified `TTL 0` semantics on target Cassandra version.
+- [ ] Evaluated existing-data impact when changing table default TTL.
+- [ ] Queries supply full partition keys and valid clustering ranges.
+- [ ] Cursors never reuse raw paging states across different buckets.
+- [ ] Never infer end-of-results solely from a small or empty page.
+- [ ] Metrics track late arrivals, expired skips, and TTL distributions.
+- [ ] Tombstone warnings, SSTables/read, and p95/p99 monitored.
+- [ ] Compaction strategy matches TTL mix and update patterns.
+- [ ] If using TWCS, evaluated out-of-order writes and SSTable expiration.
+- [ ] Never lowered `gc_grace_seconds` without repair/offline risk assessment.
+- [ ] Lifecycle retention covers snapshots, backups, and external stores.
+- [ ] Retention migrations include a plan for legacy data.
+- [ ] `Clock.fixed` unit tests and real Cassandra integration tests exist.
+- [ ] Never claim operational QA completeness merely because CQL executed cleanly.
 
-## 27. Ghi nhớ
+## 27. Key Takeaways
 
-**TTL của Cassandra là thời hạn của giá trị được ghi, không tự là tuổi của sự kiện.** Khi yêu cầu giữ dữ liệu N ngày **từ event time**, ứng dụng cần tính `expiresAt` và **remaining TTL** tại thời điểm nhập; event đã quá hạn phải được bỏ qua hoặc xử lý theo chính sách khác. Dùng TTL cố định từ ingestion có thể làm dữ liệu đến trễ tồn tại quá lâu.
+**Cassandra TTL is the lifetime of a written value, not automatically the age of an event.** When required to retain data for N days **from event time**, the application must compute `expiresAt` and **remaining TTL** at write time; overdue events must be skipped or routed under another policy. Using a fixed TTL from ingestion lets late-arriving data live longer than allowed.
 
-**Các regular columns trong cùng row có thể có TTL khác nhau.** Một payload 3 ngày có thể hết hạn trước chỉ số đo 30 ngày, tạo partial rows và tombstones. Cân nhắc tách bảng theo retention class nếu điều đó làm read path, bảo mật và compaction dễ kiểm soát hơn; không phải mọi workload đều cần tách.
+**Regular columns in the same row can carry different TTLs.** A 3-day payload can expire ahead of 30-day metrics, producing partial rows and tombstones. Consider splitting tables by retention class when doing so simplifies read paths, security, and compaction—though not every workload requires splitting.
 
-**TTL hết hạn logic không đồng nghĩa dữ liệu biến mất vật lý.** Tombstone, gc_grace, repair, SSTables và compaction/TWCS tiếp tục ảnh hưởng đến hiệu năng và an toàn dữ liệu. Time bucket, clustering, paging và monitoring phải được thiết kế theo query; không dùng TTL hoặc Reactor/driver abstraction để che một read model không phù hợp.
+**Logical TTL expiration does not mean physical data vanishes.** Tombstones, `gc_grace`, repair, SSTables, and compaction/TWCS continue to affect performance and data safety. Time buckets, clustering, paging, and observability must be designed around queries; never use TTLs or Reactor/driver abstractions to mask a flawed read model.
 
-### Tài liệu tham khảo
+### References
 
 - [Apache Cassandra — Time To Live (TTL)](https://cassandra.apache.org/doc/stable/cassandra/managing/operating/ttl.html)
 - [Apache Cassandra — CQL Data Manipulation](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/dml.html)

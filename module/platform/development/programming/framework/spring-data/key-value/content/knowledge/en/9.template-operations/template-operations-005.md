@@ -1,14 +1,14 @@
-# Đọc toàn bộ đối tượng theo kiểu bằng findAll
+# Reading All Objects by Type with findAll
 
-Trong module **SPRING_DATA_KEY_VALUE**, `KeyValueTemplate` cung cấp API thao tác trực tiếp trên kho key-value, còn repository cung cấp cách truy cập theo kiểu entity. Khi cần đọc tất cả đối tượng thuộc một kiểu, có thể dùng `findAll` trên template hoặc repository. Thao tác này hữu ích khi cần hiển thị danh sách, xử lý batch nhỏ hoặc kiểm tra dữ liệu trong một keyspace.
+In the **SPRING_DATA_KEY_VALUE** module, `KeyValueTemplate` provides an API for operating directly on the key-value store, while repositories provide access per entity type. When you need to read all objects of a given type, you can use `findAll` on the template or the repository. This operation is useful for displaying lists, processing small batches, or inspecting data inside a keyspace.
 
-`findAll` đọc toàn bộ đối tượng thuộc kiểu được chỉ định trong phạm vi kho lưu trữ mà template hoặc repository đang sử dụng. Kết quả thường được trả dưới dạng `Iterable`, vì vậy ứng dụng nên duyệt tuần tự và tránh mặc định rằng dữ liệu đã được nạp thành một `List` hay được sắp xếp theo thứ tự nghiệp vụ.
+`findAll` reads all objects of the specified type within the scope of the storage backend used by the template or repository. Results are typically returned as an `Iterable`, so the application should iterate sequentially and avoid assuming that the data has already been materialized into a `List` or ordered by business criteria.
 
-## 1. `findAll` đọc những dữ liệu nào?
+## 1. What Data Does `findAll` Read?
 
-Mỗi entity trong Spring Data KeyValue được ánh xạ vào một keyspace và có ID riêng. Khi gọi `findAll` với một kiểu entity, Spring Data dùng metadata của kiểu đó để xác định phạm vi dữ liệu cần đọc.
+Each entity in Spring Data KeyValue is mapped to a keyspace and has its own ID. When calling `findAll` with an entity type, Spring Data uses that type's metadata to determine the scope of data to read.
 
-Ví dụ, một ứng dụng lưu khách hàng và sản phẩm trong cùng một adapter:
+For example, an application stores customers and products in the same adapter:
 
 ```text
 KeyValue store
@@ -20,11 +20,11 @@ KeyValue store
     └── "prd-002" -> Product
 ```
 
-Lời gọi `findAll(Customer.class)` đọc các đối tượng `Customer` trong keyspace tương ứng. Nó không có nghĩa là đọc mọi loại entity trong adapter. Muốn đọc sản phẩm, truyền `Product.class` hoặc gọi repository của Product.
+Calling `findAll(Customer.class)` reads the `Customer` objects in the corresponding keyspace. It does not mean reading every entity type in the adapter. To read products, pass `Product.class` or invoke the Product repository.
 
-## 2. Đọc toàn bộ đối tượng bằng KeyValueTemplate
+## 2. Reading All Objects with KeyValueTemplate
 
-Có thể dùng `KeyValueTemplate` trực tiếp khi service cần thao tác ở mức template. Ví dụ cấu hình template với Map adapter:
+You can use `KeyValueTemplate` directly when a service needs template-level operations. Example configuring the template with the Map adapter:
 
 ```java
 @Configuration
@@ -37,7 +37,7 @@ public class KeyValueConfiguration {
 }
 ```
 
-Giả sử entity được khai báo với keyspace và ID:
+Suppose the entity is declared with a keyspace and ID:
 
 ```java
 @KeySpace("customers")
@@ -48,11 +48,11 @@ public class Customer {
 
     private String name;
 
-    // Constructor, getter và setter
+    // Constructors, getters, and setters
 }
 ```
 
-Service có thể gọi `findAll` theo kiểu:
+A service can invoke `findAll` by type:
 
 ```java
 @Service
@@ -70,11 +70,11 @@ public class CustomerCatalogService {
 }
 ```
 
-Tham số `Customer.class` cung cấp kiểu đích để mapping context xác định metadata entity và keyspace. Template thực hiện đọc thông qua adapter đã được cấu hình. Nếu template đang dùng adapter Map, kết quả được lấy từ dữ liệu đang nằm trong Map của adapter đó.
+The `Customer.class` argument supplies the target type so the mapping context resolves the entity metadata and keyspace. The template executes the read through the configured adapter. If the template uses the Map adapter, results are retrieved from the data currently stored in that adapter's Map.
 
-## 3. Đọc toàn bộ đối tượng bằng Repository
+## 3. Reading All Objects with a Repository
 
-Nếu ứng dụng đã có repository, có thể dùng phương thức `findAll()` kế thừa từ Spring Data repository:
+If the application already has a repository, you can use the `findAll()` method inherited from Spring Data repository interfaces:
 
 ```java
 public interface CustomerRepository
@@ -82,7 +82,7 @@ public interface CustomerRepository
 }
 ```
 
-Service sử dụng repository:
+Service using the repository:
 
 ```java
 @Service
@@ -100,18 +100,18 @@ public class CustomerService {
 }
 ```
 
-Hai cách gọi có mục đích tương tự nhưng ở hai lớp API khác nhau:
+The two approaches serve similar purposes but sit at two different API layers:
 
-| Cách gọi | Phạm vi | Khi phù hợp |
+| Call | Scope | When Suitable |
 |---|---|---|
-| `keyValueTemplate.findAll(Customer.class)` | Template và kiểu entity được truyền vào | Service cần thao tác trực tiếp với KeyValueTemplate |
-| `customerRepository.findAll()` | Repository đã gắn với kiểu `Customer` | Mã nghiệp vụ muốn dùng repository theo entity |
+| `keyValueTemplate.findAll(Customer.class)` | Template and passed entity type | Services needing direct `KeyValueTemplate` operations |
+| `customerRepository.findAll()` | Repository bound to the `Customer` type | Business code preferring entity-specific repositories |
 
-Khi ứng dụng đã tổ chức nghiệp vụ qua repository, `findAll()` thường giúp mã gọi đơn giản hơn vì kiểu entity đã được xác định trong khai báo repository.
+When the application already organizes business logic around repositories, `findAll()` usually yields simpler calling code because the entity type is already declared in the repository definition.
 
-## 4. Kiểu kết quả và cách duyệt
+## 4. Return Type and Iteration
 
-`findAll` trả về `Iterable<T>` trong API KeyValueTemplate và các repository cơ bản. `Iterable` cho phép duyệt kết quả mà không buộc API phải tiết lộ cấu trúc collection nội bộ.
+`findAll` returns `Iterable<T>` in the `KeyValueTemplate` API and base repositories. `Iterable` lets callers traverse results without forcing the API to expose its internal collection structure.
 
 ```java
 Iterable<Customer> customers =
@@ -122,7 +122,7 @@ for (Customer customer : customers) {
 }
 ```
 
-Có thể dùng `forEach` khi chỉ cần xử lý từng phần tử:
+You can use `forEach` when you only need to process each element:
 
 ```java
 customers.forEach(customer ->
@@ -130,7 +130,7 @@ customers.forEach(customer ->
 );
 ```
 
-Không nên ép kết quả thành `List` nếu không cần truy cập theo chỉ số hoặc xử lý lại nhiều lần. Nếu cần một danh sách độc lập để sắp xếp hoặc phân trang trong bộ nhớ, có thể sao chép kết quả một cách tường minh:
+Avoid forcing the result into a `List` unless indexed access or multiple passes are required. If an independent list is needed for in-memory sorting or pagination, copy the results explicitly:
 
 ```java
 List<Customer> customerList = new ArrayList<>();
@@ -139,28 +139,28 @@ customers.forEach(customerList::add);
 customerList.sort(Comparator.comparing(Customer::getName));
 ```
 
-Việc sao chép sẽ tạo thêm collection và giữ các phần tử trong bộ nhớ. Với tập dữ liệu lớn, thao tác này làm tăng chi phí bộ nhớ và thời gian xử lý.
+Copying allocates an additional collection and holds elements in memory. For large datasets, this increases memory overhead and processing time.
 
-## 5. Xử lý trường hợp không có dữ liệu
+## 5. Handling Empty Data
 
-Nếu keyspace chưa có bản ghi phù hợp, `findAll` trả về một `Iterable` rỗng. Ứng dụng có thể duyệt kết quả mà không cần xử lý trường hợp `null` như một danh sách kết quả vắng mặt.
+If the keyspace has no matching records yet, `findAll` returns an empty `Iterable`. The application can iterate over the result without treating `null` as an absent result list.
 
 ```java
 Iterable<Customer> customers =
         customerRepository.findAll();
 
 if (!customers.iterator().hasNext()) {
-    log.info("Chưa có khách hàng nào được lưu");
+    log.info("No customers have been stored yet");
 }
 ```
 
-Nếu cần duyệt nhiều lần, không nên giả định mọi `Iterable` đều là collection có thể lặp lại an toàn hoặc có thể tạo iterator nhiều lần với cùng một snapshot. Có thể chuyển sang `List` một lần nếu kích thước dữ liệu nhỏ và cần tái sử dụng kết quả.
+If multiple iterations are needed, do not assume every `Iterable` is a safely repeatable collection or can produce multiple iterators over the same snapshot. You can convert to a `List` once if the dataset is small and the results need to be reused.
 
-Không nên dùng `null` để biểu thị kết quả rỗng. Hãy tuân theo hợp đồng API và kiểm tra phần tử bằng iterator hoặc chuyển thành collection khi có nhu cầu cụ thể.
+Do not use `null` to represent an empty result. Follow the API contract and check elements via the iterator or convert to a collection when specifically needed.
 
-## 6. `findAll` và phạm vi Keyspace
+## 6. `findAll` and Keyspace Scope
 
-`findAll(Customer.class)` đọc theo metadata của `Customer`, bao gồm keyspace được khai báo bằng `@KeySpace` hoặc được xác định theo chiến lược mapping mặc định. Ví dụ:
+`findAll(Customer.class)` reads according to `Customer`'s metadata, including the keyspace declared via `@KeySpace` or resolved by the default mapping strategy. Example:
 
 ```java
 @KeySpace("customers")
@@ -186,15 +186,15 @@ Iterable<Product> products =
         keyValueTemplate.findAll(Product.class);
 ```
 
-Hai lời gọi đọc hai nhóm entity riêng. Cùng một adapter có thể chứa nhiều keyspace; `findAll` không tự hợp nhất các kiểu entity khác nhau thành một danh sách chung.
+The two calls read two separate entity groups. The same adapter can hold multiple keyspaces; `findAll` does not merge different entity types into a single list.
 
-Nếu có nhiều `KeyValueTemplate` dùng các adapter riêng, mỗi template chỉ đọc dữ liệu từ adapter mà nó tham chiếu. Cùng gọi `findAll(Customer.class)` trên hai template không có nghĩa là đọc cùng một tập dữ liệu. Khi kết quả không như mong đợi, hãy kiểm tra cả tên keyspace và adapter của template/repository.
+If there are multiple `KeyValueTemplate` beans using separate adapters, each template only reads data from the adapter it references. Calling `findAll(Customer.class)` on two different templates does not imply reading the same dataset. When results are unexpected, check both the keyspace name and the template/repository's adapter.
 
-## 7. `findAll` không đồng nghĩa với truy vấn có lọc
+## 7. `findAll` Is Not Equivalent to Filtered Querying
 
-`findAll` lấy toàn bộ đối tượng của kiểu được yêu cầu. Nó không nhận điều kiện nghiệp vụ như trạng thái, khoảng ngày hoặc tenant. Nếu chỉ cần một phần dữ liệu, nên dùng API truy vấn mà adapter hỗ trợ hoặc lọc tại tầng ứng dụng khi tập dữ liệu nhỏ và việc duyệt toàn bộ là chấp nhận được.
+`findAll` fetches all objects of the requested type. It does not accept business criteria such as status, date range, or tenant. If only a subset of data is needed, use query APIs supported by the adapter, or filter at the application layer when the dataset is small and full scanning is acceptable.
 
-Ví dụ lọc sau khi đọc:
+Example filtering after reading:
 
 ```java
 List<Customer> activeCustomers = new ArrayList<>();
@@ -206,58 +206,58 @@ for (Customer customer : customerRepository.findAll()) {
 }
 ```
 
-Cách này đơn giản nhưng phải duyệt toàn bộ khách hàng. Khi số lượng bản ghi lớn, hãy đánh giá query method, `KeyValueQuery` hoặc khả năng truy vấn riêng của adapter để đưa điều kiện xuống tầng lưu trữ nếu được hỗ trợ.
+This approach is simple but scans all customers. When record counts grow large, evaluate query methods, `KeyValueQuery`, or adapter-specific query capabilities to push criteria down to the storage layer if supported.
 
-Đối với dữ liệu nhiều tenant, tuyệt đối không dựa vào `findAll()` rồi trả toàn bộ kết quả cho người dùng trước khi lọc quyền. Phải áp dụng phạm vi tenant và kiểm tra quyền truy cập ở tầng dịch vụ hoặc dùng truy vấn có điều kiện phù hợp với backend. Keyspace không phải cơ chế phân quyền.
+For multi-tenant data, never rely on `findAll()` and return all results to the caller before checking permissions. Apply tenant scoping and access control checks at the service layer or use conditional queries supported by the backend. A keyspace is not an authorization mechanism.
 
-## 8. Chi phí hiệu năng và bộ nhớ
+## 8. Performance and Memory Cost
 
-Đọc toàn bộ dữ liệu thường có chi phí tăng theo số lượng phần tử. Với Map adapter, thao tác này cần duyệt các giá trị trong keyspace của entity. Vì vậy, nếu keyspace chứa hàng trăm nghìn hoặc hàng triệu bản ghi, `findAll` có thể tiêu tốn đáng kể thời gian và bộ nhớ.
+Reading all data generally scales in cost with the number of elements. With the Map adapter, this operation traverses the values in the entity's keyspace. Therefore, if a keyspace contains hundreds of thousands or millions of records, `findAll` can consume significant time and memory.
 
-Các điểm cần xem xét:
+Points to consider:
 
-1. **Số lượng bản ghi:** ước lượng số entity lớn nhất có thể nằm trong keyspace.
-2. **Kích thước entity:** object có nhiều field, collection lồng nhau hoặc dữ liệu nhị phân có thể làm tăng chi phí.
-3. **Cách tiêu thụ kết quả:** duyệt từng phần tử thường tiết kiệm hơn sao chép toàn bộ sang List.
-4. **Tần suất gọi:** tránh gọi `findAll` lặp lại cho mỗi request nếu dữ liệu lớn và không thay đổi thường xuyên.
-5. **Truy vấn thay thế:** nếu chỉ cần một tập con, dùng query hoặc backend phù hợp thay vì tải toàn bộ.
+1. **Record count:** estimate the maximum number of entities that may reside in the keyspace.
+2. **Entity size:** objects with many fields, nested collections, or binary payloads increase overhead.
+3. **Result consumption:** iterating element by element is usually cheaper than copying everything into a List.
+4. **Call frequency:** avoid calling `findAll` repeatedly on every request if the data is large and rarely changes.
+5. **Alternative queries:** if only a subset is needed, use queries or an appropriate backend instead of loading everything.
 
-`Iterable` không bảo đảm dữ liệu được tải theo kiểu streaming từ backend. Với Map adapter, các object vốn đã nằm trong bộ nhớ của tiến trình; việc trả về `Iterable` không biến Map thành kho dữ liệu có phân trang hoặc streaming thực sự.
+`Iterable` does not guarantee that data is streamed from the backend. With the Map adapter, objects already reside in process memory; returning an `Iterable` does not turn a Map into a truly paginated or streaming data store.
 
-## 9. Tính nhất quán khi đọc đồng thời với ghi
+## 9. Consistency When Reading Concurrently with Writes
 
-Map adapter mặc định sử dụng cấu trúc Map hỗ trợ truy cập đồng thời. Điều đó giúp thao tác trên cấu trúc ánh xạ an toàn hơn khi nhiều thread cùng truy cập, nhưng không bảo đảm `findAll` tạo ra snapshot nguyên tử của toàn bộ keyspace.
+The default Map adapter uses a Map structure supporting concurrent access. That makes operations on the mapping structure safer when multiple threads access it simultaneously, but it does not guarantee `findAll` produces an atomic snapshot of the entire keyspace.
 
-Nếu thread khác thêm, cập nhật hoặc xóa bản ghi trong lúc đang duyệt, tập kết quả quan sát được phụ thuộc vào adapter và cấu trúc Map được sử dụng. Với `ConcurrentHashMap`, iterator có tính weakly consistent: nó có thể phản ánh một phần thay đổi xảy ra trong lúc duyệt và không đại diện cho ảnh chụp bất biến tại một thời điểm duy nhất.
+If another thread inserts, updates, or deletes records during iteration, the observed result set depends on the adapter and the underlying Map implementation. With `ConcurrentHashMap`, the iterator is weakly consistent: it may reflect some modifications occurring during traversal and does not represent an immutable point-in-time snapshot.
 
-Vì vậy:
+Therefore:
 
-- Không dùng `findAll` đồng thời với ghi để tạo báo cáo cần snapshot chính xác nếu chưa có cơ chế đồng bộ.
-- Không giả định thứ tự kết quả ổn định hoặc theo ID, thời gian tạo hay tên.
-- Nếu cần dữ liệu nhất quán tại một thời điểm, hãy thiết kế cơ chế khóa/chụp dữ liệu hoặc sử dụng backend hỗ trợ transaction và snapshot phù hợp.
-- Nếu kết quả chỉ phục vụ màn hình hiển thị thông thường, xác định rõ việc dữ liệu có thể thay đổi trong lúc đọc có được chấp nhận hay không.
+- Do not use `findAll` concurrently with writes to generate reports requiring an exact snapshot without a synchronization mechanism.
+- Do not assume stable ordering or ordering by ID, creation time, or name.
+- If consistent point-in-time data is required, design a locking/snapshotting mechanism or use a backend supporting transactions and appropriate snapshots.
+- If the results only serve a routine display screen, explicitly decide whether data changing mid-read is acceptable.
 
-## 10. Khi nào nên dùng `findAll`?
+## 10. When Should `findAll` Be Used?
 
-`findAll` phù hợp trong các trường hợp:
+`findAll` is suitable in these situations:
 
-- Tập dữ liệu nhỏ và có giới hạn rõ ràng.
-- Công cụ quản trị hoặc màn hình demo cần hiển thị toàn bộ bản ghi.
-- Kiểm thử cần kiểm tra nội dung hiện có trong keyspace.
-- Tác vụ batch nhỏ cần duyệt tất cả đối tượng của một kiểu.
-- Dữ liệu tạm trong Map adapter có thể được duyệt toàn bộ mà không gây áp lực bộ nhớ đáng kể.
+- The dataset is small and clearly bounded.
+- Admin tools or demo screens need to display all records.
+- Tests need to inspect the current contents of a keyspace.
+- Small batch jobs need to iterate over all objects of one type.
+- Temporary data in the Map adapter can be traversed in full without significant memory pressure.
 
-Hãy cân nhắc query có điều kiện, phân trang hoặc backend khác khi:
+Consider conditional queries, pagination, or another backend when:
 
-- Keyspace tăng lớn hoặc tăng không giới hạn.
-- Chỉ cần một phần bản ghi theo trạng thái, tenant hoặc thời gian.
-- Ứng dụng cần thứ tự ổn định, snapshot hoặc phân trang nhất quán.
-- Tải toàn bộ dữ liệu ảnh hưởng thời gian phản hồi hoặc heap.
-- Nhiều instance cần truy vấn cùng một kho dữ liệu có độ bền.
+- The keyspace grows large or unbounded.
+- Only a subset of records is needed by status, tenant, or time.
+- The application requires deterministic ordering, snapshots, or consistent pagination.
+- Loading all data impacts response times or heap usage.
+- Multiple instances need to query the same durable data store.
 
-## 11. Ví dụ tổng hợp trong Service
+## 11. Combined Service Example
 
-Ví dụ sau đọc toàn bộ khách hàng, chuyển thành DTO để trả về tầng API. Việc chuyển đổi giúp không đưa trực tiếp entity lưu trữ ra ngoài service:
+The following example reads all customers and maps them into DTOs to return to the API layer. Converting helps avoid exposing stored entities directly outside the service:
 
 ```java
 public record CustomerView(String id, String name) {
@@ -287,19 +287,19 @@ public class CustomerQueryService {
 }
 ```
 
-Service trên phù hợp khi tập dữ liệu có giới hạn. Nếu danh sách lớn, nên thiết kế API phân trang hoặc truy vấn có điều kiện thay vì tạo một `List` chứa tất cả kết quả cho mỗi request.
+The service above works well when the dataset is bounded. If the list is large, design a paginated API or conditional query rather than building a `List` containing every result on every request.
 
-## 12. Checklist trước khi gọi findAll
+## 12. Checklist Before Calling findAll
 
-| Câu hỏi | Điều cần xác định |
+| Question | What to Verify |
 |---|---|
-| Đang đọc kiểu entity nào? | Truyền đúng class cho template hoặc gọi đúng repository |
-| Keyspace nào được sử dụng? | Kiểm tra `@KeySpace` và mapping context |
-| Template dùng adapter nào? | Xác nhận đúng kho dữ liệu cần đọc |
-| Kết quả có thể lớn đến đâu? | Ước lượng số lượng và kích thước entity |
-| Có cần sắp xếp hoặc lọc không? | Dùng query hoặc xử lý rõ ràng thay vì giả định thứ tự |
-| Có cần duyệt nhiều lần không? | Chỉ materialize sang List khi thực sự cần |
-| Có ghi đồng thời không? | Xác định yêu cầu nhất quán khi duyệt |
-| Có phân vùng tenant không? | Áp dụng kiểm tra quyền và điều kiện tenant trước khi trả kết quả |
+| Which entity type is being read? | Pass the right class to the template or invoke the right repository |
+| Which keyspace is used? | Check `@KeySpace` and the mapping context |
+| Which adapter does the template use? | Confirm the right data store is being read |
+| How large can the result get? | Estimate entity count and size |
+| Is sorting or filtering needed? | Use a query or explicit processing instead of assuming order |
+| Are multiple passes needed? | Only materialize into a List when truly necessary |
+| Are there concurrent writes? | Define consistency requirements during traversal |
+| Is there tenant partitioning? | Apply permission checks and tenant filters before returning results |
 
-`findAll` là cách trực tiếp để đọc toàn bộ đối tượng theo một kiểu entity trong Spring Data KeyValue. Hãy dùng nó khi phạm vi dữ liệu nhỏ và việc duyệt toàn bộ là phù hợp; với tập dữ liệu lớn hoặc yêu cầu lọc, phân trang và snapshot, cần chọn API truy vấn hoặc backend có khả năng đáp ứng. Việc hiểu đúng kiểu entity, keyspace, template và adapter giúp tránh đọc nhầm phạm vi dữ liệu và kiểm soát tốt chi phí của thao tác.
+`findAll` is the direct way to read all objects of an entity type in Spring Data KeyValue. Use it when the data scope is small and full traversal is appropriate; for large datasets or requirements involving filtering, pagination, and snapshots, choose a query API or backend capable of supporting them. Understanding entity type, keyspace, template, and adapter properly prevents reading the wrong data scope and keeps operation costs under control.

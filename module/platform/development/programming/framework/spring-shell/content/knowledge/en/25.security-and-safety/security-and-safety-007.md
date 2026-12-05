@@ -1,34 +1,34 @@
-# Không ghép dữ liệu người dùng thành lệnh shell hệ điều hành
+# Never Concatenate User Input into Operating System Shell Commands
 
-Một command Spring Shell có thể nhận tên file, từ khóa tìm kiếm hoặc tên repository do người dùng nhập. Nếu command dùng dữ liệu đó để gọi chương trình bên ngoài, việc nối chuỗi trực tiếp thành lệnh shell có thể cho phép người dùng thay đổi câu lệnh mà ứng dụng định chạy. Đây là dạng lỗ hổng **OS command injection**.
+A Spring Shell command might accept a filename, search keyword, or repository name entered by the user. If the command uses that data to invoke an external program, directly concatenating strings into a shell command can allow the user to alter the command the application intended to run. This is an **OS command injection** vulnerability.
 
-Ví dụ, ứng dụng định chạy **grep** để tìm một từ khóa nhưng lại ghép từ khóa vào chuỗi **sh -c**. Nếu giá trị chứa dấu phân cách lệnh hoặc cú pháp shell, shell có thể thực thi thêm một lệnh khác. Kết quả có thể là đọc file ngoài phạm vi, sửa hoặc xóa dữ liệu, tải chương trình khác hay chạy thao tác dưới quyền của tài khoản đang chạy ứng dụng.
+For example, suppose an application intends to run **grep** to search for a keyword, but concatenates the keyword into a **sh -c** string. If the value contains command separators or shell syntax, the shell can execute an additional command. The result may be reading files outside the allowed scope, modifying or deleting data, downloading other programs, or executing operations under the privileges of the account running the application.
 
-Nguyên tắc quan trọng là **không biến dữ liệu người dùng thành cú pháp lệnh**. Nếu có thể, dùng API Java để xử lý file hoặc dữ liệu. Khi thật sự cần chạy chương trình ngoài, dùng **ProcessBuilder** với từng đối số tách biệt, giới hạn chương trình và tham số được phép, kiểm tra đường dẫn, đặt timeout và quản lý vòng đời process.
+The core principle is **never turn user data into command syntax**. Whenever possible, use Java APIs to process files or data. When you genuinely need to run an external program, use **ProcessBuilder** with separate arguments, restrict permitted programs and parameters, validate paths, enforce timeouts, and manage the process lifecycle.
 
-## 1. Phân biệt command Spring Shell và lệnh shell hệ điều hành
+## 1. Distinguishing Spring Shell commands from OS shell commands
 
-Spring Shell cung cấp parser và command registry để người dùng gọi các lệnh của ứng dụng, ví dụ:
+Spring Shell provides a parser and command registry for users to invoke application commands, for example:
 
 ~~~text
 repo status --path=./projects/demo
 log search --text="connection failed"
 ~~~
 
-Các chuỗi trên là cú pháp của ứng dụng Spring Shell. Bản thân việc người dùng nhập dấu chấm phẩy, dấu pipe hoặc dấu nháy trong một argument không có nghĩa Spring Shell tự chạy chúng như cú pháp của Bash hoặc PowerShell.
+The strings above follow Spring Shell application syntax. Simply entering a semicolon, pipe, or quotes inside an argument does not mean Spring Shell runs them as Bash or PowerShell syntax.
 
-Rủi ro xuất hiện khi code của command chuyển input sang một chương trình hệ điều hành, chẳng hạn:
+Risk arises when command code passes input to an operating system interpreter, such as:
 
-- **sh -c** hoặc **bash -c** trên Unix-like.
-- **cmd.exe /c** trên Windows.
-- **powershell -Command** hoặc **pwsh -Command**.
-- Một script hoặc executable khác có thể diễn giải đối số thành lệnh, biểu thức hoặc tùy chọn.
+- **sh -c** or **bash -c** on Unix-like systems.
+- **cmd.exe /c** on Windows.
+- **powershell -Command** or **pwsh -Command**.
+- Another script or executable that interprets arguments as commands, expressions, or options.
 
-Ví dụ, command Spring Shell gọi một service, service lại chạy **bash -c** với chuỗi được ghép từ input. Lúc đó input đã đi qua hai lớp parser: parser của Spring Shell và parser của shell hệ điều hành. Cần bảo vệ tại ranh giới gọi process, nơi dữ liệu được chuyển thành đối số thực tế.
+For example, a Spring Shell command calls a service, and that service executes **bash -c** with a string concatenated from input. At that point, input has crossed two parser layers: Spring Shell's parser and the OS shell's parser. Protection must be enforced at the process invocation boundary where data becomes actual arguments.
 
-## 2. Vì sao nối chuỗi thành lệnh rất nguy hiểm?
+## 2. Why is string concatenation into commands so dangerous?
 
-Đoạn code sau có lỗ hổng:
+The following code is vulnerable:
 
 ~~~java
 new ProcessBuilder(
@@ -38,36 +38,36 @@ new ProcessBuilder(
 ).start();
 ~~~
 
-Ứng dụng mong đợi **searchText** chỉ là từ khóa và **fileName** chỉ là tên file. Nhưng dữ liệu nhập có thể chứa dấu nháy, dấu chấm phẩy, pipe, command substitution hoặc cú pháp khác của shell. Khi chuỗi được chuyển cho shell phân tích, ký tự trong dữ liệu có thể trở thành cú pháp điều khiển.
+The application expects **searchText** to be only a keyword and **fileName** to be only a filename. However, input data may contain quotes, semicolons, pipes, command substitutions, or other shell syntax. When the string is passed to the shell for parsing, characters in the data can become control syntax.
 
-Một ví dụ payload vô hại để minh họa việc thay đổi luồng thực thi là:
+A benign example payload illustrating execution-flow alteration is:
 
 ~~~text
 error; echo injected
 ~~~
 
-Nếu được ghép trực tiếp vào vị trí lệnh trong chuỗi **sh -c**, shell có thể hiểu **echo injected** là một lệnh thứ hai. Trong ứng dụng thật, lệnh thứ hai có thể thực hiện hành động vượt ngoài chức năng tìm kiếm.
+If concatenated directly into the command position of a **sh -c** string, the shell can interpret **echo injected** as a second command. In a real application, the second command could perform actions far beyond searching.
 
-Các dạng cú pháp thường bị khai thác gồm:
+Commonly exploited syntax forms include:
 
-| Ký tự hoặc cú pháp | Ý nghĩa thường gặp trong shell |
+| Character or syntax | Typical meaning in shells |
 |---|---|
-| **;** | Kết thúc một lệnh và bắt đầu lệnh tiếp theo |
-| **&&** và **||** | Chạy lệnh tiếp theo theo kết quả lệnh trước |
-| **\|** | Nối output của tiến trình trước vào input của tiến trình sau |
-| **$()** và backtick | Thực thi command substitution |
-| **>** và **>>** | Chuyển hướng output vào file |
-| **&** | Chạy tiến trình nền trong nhiều shell |
-| **\***, **?**, **[]** | Mở rộng pattern tên file trong shell |
-| Dấu nháy | Thay đổi cách shell phân tích các token |
+| **;** | Ends one command and starts the next |
+| **&&** and **\|\|** | Runs the next command conditionally based on the prior command's result |
+| **\|** | Connects stdout of the previous process to stdin of the next process |
+| **$()** and backticks | Executes command substitution |
+| **>** and **>>** | Redirects output to a file |
+| **&** | Runs a process in the background in many shells |
+| **\***, **?**, **[]** | Expands filename glob patterns in the shell |
+| Quotes | Changes how the shell tokenizes arguments |
 
-Không nên cố loại bỏ một vài ký tự nguy hiểm rồi tiếp tục ghép chuỗi. Shell có nhiều quy tắc quoting, escaping, expansion và khác biệt giữa các nền tảng. Một bộ lọc thủ công rất dễ bỏ sót cú pháp hoặc xử lý sai dữ liệu hợp lệ.
+Do not try to strip a few dangerous characters and continue concatenating strings. Shells have complex quoting, escaping, expansion rules, and cross-platform differences. A manual filter easily misses syntax or corrupts valid data.
 
-## 3. Ưu tiên API Java thay cho chương trình ngoài
+## 3. Prefer Java APIs over external programs
 
-Nếu mục tiêu là đọc file, tìm chuỗi, đổi tên file, xóa file hoặc tạo thư mục, Java đã có API tương ứng. Không cần gọi **grep**, **find**, **mkdir**, **copy** hoặc **del** chỉ để thực hiện thao tác file thông thường.
+If the goal is reading files, searching text, renaming files, deleting files, or creating directories, Java already has corresponding APIs. There is no need to invoke **grep**, **find**, **mkdir**, **copy**, or **del** just to perform routine file operations.
 
-Ví dụ tìm một chuỗi trong file:
+Example of searching for a string in a file:
 
 ~~~java
 import java.io.IOException;
@@ -90,28 +90,28 @@ public class LogSearchService {
 }
 ~~~
 
-**Files.lines()** trả về một stream gắn với file. Khối **try-with-resources** bảo đảm stream được đóng kể cả khi việc xử lý phát sinh exception. Cách này không phụ thuộc shell, không cần escape chuỗi lệnh và dễ kiểm thử hơn.
+**Files.lines()** returns a stream backed by the file. The **try-with-resources** block ensures the stream closes even if processing throws an exception. This approach does not depend on a shell, requires no command string escaping, and is much easier to test.
 
-Một số API Java thay thế thao tác shell:
+Some Java APIs that replace shell operations:
 
-| Nhu cầu | API Java nên cân nhắc |
+| Need | Java API to consider |
 |---|---|
-| Đọc hoặc ghi file | **Files.readString()**, **Files.writeString()** |
-| Duyệt thư mục | **Files.list()**, **Files.walk()** |
-| Tạo thư mục | **Files.createDirectories()** |
-| Sao chép file | **Files.copy()** |
-| Di chuyển hoặc đổi tên | **Files.move()** |
-| Xóa file | **Files.delete()** hoặc **Files.deleteIfExists()** |
-| Tìm chuỗi trong văn bản | **String.contains()**, regex Java hoặc stream dòng |
-| Nén và giải nén ZIP | **ZipInputStream**, **ZipOutputStream** |
-| Tải nội dung HTTP | **HttpClient** |
-| Đọc biến môi trường | **System.getenv()** |
+| Reading or writing files | **Files.readString()**, **Files.writeString()** |
+| Traversing directories | **Files.list()**, **Files.walk()** |
+| Creating directories | **Files.createDirectories()** |
+| Copying files | **Files.copy()** |
+| Moving or renaming | **Files.move()** |
+| Deleting files | **Files.delete()** or **Files.deleteIfExists()** |
+| Searching text | **String.contains()**, Java regex, or line streams |
+| Compressing and extracting ZIPs | **ZipInputStream**, **ZipOutputStream** |
+| Fetching HTTP content | **HttpClient** |
+| Reading environment variables | **System.getenv()** |
 
-API Java không tự động làm cho mọi thao tác an toàn. Vẫn cần kiểm tra đường dẫn, giới hạn phạm vi thư mục, xác thực quyền và tránh path traversal. Nhưng nó loại bỏ một lớp diễn giải lệnh shell không cần thiết.
+Java APIs do not automatically make every operation safe. You still need to validate paths, restrict directory scope, verify permissions, and prevent path traversal. However, they eliminate an unnecessary shell command-interpretation layer.
 
-## 4. Dùng ProcessBuilder với danh sách đối số
+## 4. Using ProcessBuilder with an argument list
 
-Khi cần gọi chương trình ngoài, hãy truyền executable và từng đối số riêng:
+When you must invoke an external program, pass the executable and each argument separately:
 
 ~~~java
 ProcessBuilder processBuilder = new ProcessBuilder(
@@ -123,13 +123,13 @@ ProcessBuilder processBuilder = new ProcessBuilder(
 );
 ~~~
 
-Mỗi phần tử trong danh sách là một đối số riêng. **ProcessBuilder** khởi chạy chương trình trực tiếp; nó không tự gọi Bash, PowerShell hay **cmd.exe** để phân tích chuỗi. Dấu cách, dấu chấm phẩy hoặc dấu pipe nằm trong một phần tử sẽ được truyền như dữ liệu của đối số đó.
+Each element in the list is a distinct argument. **ProcessBuilder** launches the program directly; it does not automatically invoke Bash, PowerShell, or **cmd.exe** to parse a string. Spaces, semicolons, or pipes inside an element are passed as literal data for that argument.
 
-ProcessBuilder cũng không tự mở rộng wildcard như **\***, biến môi trường như **$HOME**, pipe hoặc redirect như **>**. Nếu cần nối hai process, Java có **ProcessBuilder.startPipeline()**; nếu cần đọc file hoặc chuyển hướng output, hãy dùng API Java hay cấu hình redirect tường minh.
+ProcessBuilder also does not expand wildcards like **\***, environment variables like **$HOME**, pipes, or redirects like **>**. If you need to connect two processes, Java provides **ProcessBuilder.startPipeline()**; if you need to read files or redirect output, use Java APIs or explicit redirect configuration.
 
-Không thêm dấu nháy shell quanh từng phần tử. Ví dụ, đối số có nội dung **"my file.txt"** đã là một đối số duy nhất. **ProcessBuilder** không cần shell quoting; nếu thêm dấu nháy vào chuỗi, các dấu đó sẽ được truyền như dữ liệu.
+Never wrap individual elements in shell quotes. For example, an argument whose content is **"my file.txt"** is already a single argument. **ProcessBuilder** does not need shell quoting; adding quote characters to the string passes those quotes literally as data.
 
-Ví dụ tìm file bằng **grep** với đối số tách biệt:
+Example searching a file with **grep** using separate arguments:
 
 ~~~java
 ProcessBuilder processBuilder = new ProcessBuilder(
@@ -140,24 +140,24 @@ ProcessBuilder processBuilder = new ProcessBuilder(
 );
 ~~~
 
-**--** là quy ước kết thúc danh sách option được nhiều chương trình Unix hỗ trợ. Nó giúp chương trình hiểu đối số tiếp theo là toán hạng ngay cả khi chuỗi bắt đầu bằng dấu **-**. Tuy nhiên, không phải executable nào cũng hỗ trợ **--**; cần đọc tài liệu của chương trình đích và kiểm tra riêng từng đối số.
+**--** is the end-of-options convention supported by many Unix programs. It tells the program to treat subsequent arguments as operands even if a string starts with **-**. However, not every executable supports **--**; check the target program's documentation and validate each argument individually.
 
-**ProcessBuilder loại bỏ việc shell phân tích dữ liệu, nhưng không loại bỏ mọi dạng argument injection.** Chương trình con vẫn có parser riêng và có thể diễn giải một đối số thành option, tên subcommand, biểu thức hoặc đường dẫn đặc biệt.
+**ProcessBuilder eliminates shell parsing of data, but does not eliminate all forms of argument injection.** The child program still has its own parser and may interpret an argument as an option, subcommand name, expression, or special path.
 
-## 5. Phân biệt shell injection và argument injection
+## 5. Distinguishing shell injection from argument injection
 
-Hai vấn đề này có liên quan nhưng không giống nhau:
+These two issues are related but not identical:
 
-| Loại | Cách xảy ra | Biện pháp chính |
+| Type | How it happens | Primary defense |
 |---|---|---|
-| Shell injection | Dữ liệu được ghép vào chuỗi cho shell như **sh -c** | Không gọi shell bằng chuỗi có dữ liệu; dùng ProcessBuilder list |
-| Argument injection | Chương trình đích diễn giải dữ liệu như option hoặc lệnh riêng | Allowlist, kiểm tra kiểu/giá trị, delimiter **--** nếu được hỗ trợ |
-| Path traversal | Đường dẫn thoát khỏi thư mục được phép qua **..** hoặc symlink | Chuẩn hóa, resolve real path và kiểm tra root |
-| Executable hijacking | Tên chương trình bị phân giải qua PATH không đáng tin | Dùng đường dẫn executable đáng tin cậy và môi trường được kiểm soát |
+| Shell injection | Data is concatenated into a string for a shell like **sh -c** | Never invoke a shell with strings containing data; use a ProcessBuilder list |
+| Argument injection | Target program interprets data as an option or internal command | Allowlists, type/value validation, **--** delimiter if supported |
+| Path traversal | Path escapes the allowed directory via **..** or symlinks | Normalize, resolve real path, and verify root |
+| Executable hijacking | Program name is resolved via an untrusted PATH | Use trusted executable paths and a controlled environment |
 
-Ví dụ, gọi **ProcessBuilder("grep", userInput, file)** không chạy shell. Nhưng nếu **userInput** là một option đặc biệt, **grep** có thể thay đổi hành vi. Hãy dùng **--** trước pattern nếu chương trình hỗ trợ, và chỉ cho phép những kiểu input mà nghiệp vụ cần.
+For example, calling **ProcessBuilder("grep", userInput, file)** does not invoke a shell. Yet if **userInput** is a special option, **grep** can change behavior. Place **--** before the pattern if the program supports it, and allow only the input shapes required by business logic.
 
-Nếu người dùng được phép chọn một chế độ chạy, không truyền tên tùy ý vào command. Hãy ánh xạ lựa chọn từ một allowlist:
+If users are allowed to pick an execution mode, never pass an arbitrary string to the command. Map choices from an allowlist:
 
 ~~~java
 import java.util.List;
@@ -170,37 +170,37 @@ Map<String, List<String>> modes = Map.of(
 
 List<String> modeArguments = modes.get(mode);
 if (modeArguments == null) {
-    throw new IllegalArgumentException("Chế độ không được hỗ trợ.");
+    throw new IllegalArgumentException("Unsupported mode.");
 }
 ~~~
 
-Sau đó thêm các đối số được ánh xạ vào **ProcessBuilder**. Người dùng chỉ chọn một giá trị nghiệp vụ đã biết; họ không thể cung cấp một option bất kỳ cho chương trình.
+Then append the mapped arguments to **ProcessBuilder**. Users can only pick a known business value; they cannot supply arbitrary flags to the program.
 
-## 6. Không gọi shell bằng chuỗi có input
+## 6. Never invoke a shell with strings containing input
 
-Các mẫu sau cần tránh:
+Avoid the following patterns:
 
 ~~~java
-// Không an toàn: dữ liệu được ghép vào lệnh shell
+// Insecure: data is concatenated into a shell command
 new ProcessBuilder("sh", "-c", "grep " + query + " " + file).start();
 
-// Không an toàn: PowerShell phân tích chuỗi command
+// Insecure: PowerShell parses the command string
 new ProcessBuilder("powershell", "-Command",
         "Get-Content " + file + " | Select-String " + query).start();
 
-// Không an toàn: cmd.exe phân tích chuỗi command
+// Insecure: cmd.exe parses the command string
 new ProcessBuilder("cmd.exe", "/c", "type " + file).start();
 ~~~
 
-Không khắc phục bằng cách thêm dấu nháy quanh input hoặc thay một số ký tự bằng backslash. Cách escape phụ thuộc shell, vị trí dữ liệu và ngữ cảnh cú pháp. Chuỗi an toàn trong một ngữ cảnh có thể không an toàn ở ngữ cảnh khác.
+Do not try to patch this by wrapping input in quotes or escaping a few characters with backslashes. Escaping rules depend on the shell, argument position, and syntactic context. A string safe in one context may be unsafe in another.
 
-**Runtime.exec(String)** cũng không phải giải pháp tốt. Overload nhận một chuỗi không tự động chạy shell trên mọi nền tảng; nó tách chuỗi thành token theo quy tắc riêng của Java, dễ làm sai ranh giới đối số và vẫn có thể gây argument injection. Hãy dùng **ProcessBuilder** với danh sách đối số để biểu diễn ý định rõ ràng.
+**Runtime.exec(String)** is not a good solution either. The single-string overload does not automatically launch a shell across all platforms; it tokenizes the string using Java's own rules, which easily breaks argument boundaries and can still allow argument injection. Use **ProcessBuilder** with an argument list to express intent unambiguously.
 
-### 6.1. Nếu thật sự cần shell script
+### 6.1. If a shell script is genuinely unavoidable
 
-Tốt nhất hãy thay shell bằng API Java hoặc gọi executable trực tiếp. Nếu một môi trường bắt buộc phải chạy script, script phải là nội dung cố định do ứng dụng kiểm soát; dữ liệu người dùng phải được truyền thành positional argument riêng và được trích dẫn đúng theo shell đó.
+The best approach is replacing the shell with Java APIs or calling executables directly. If an environment strictly requires running a script, the script must be a fixed string controlled by the application; user data must be passed as separate positional arguments and properly quoted inside that shell.
 
-Ví dụ Bash dưới đây chỉ minh họa nguyên tắc truyền tham số, không phải lựa chọn mặc định cho ứng dụng đa nền tảng:
+The Bash example below only illustrates parameter passing principles, not a default choice for cross-platform applications:
 
 ~~~java
 ProcessBuilder processBuilder = new ProcessBuilder(
@@ -213,15 +213,15 @@ ProcessBuilder processBuilder = new ProcessBuilder(
 );
 ~~~
 
-Chuỗi script là hằng số. Bash nhận **searchText** và đường dẫn dưới dạng **$1**, **$2**; dấu nháy kép giữ mỗi biến thành một đối số khi gọi **grep**. **--** ngăn pattern hoặc tên file bắt đầu bằng dấu **-** bị hiểu nhầm là option của **grep**.
+The script string is a constant. Bash receives **searchText** and the path as **$1** and **$2**; double quotes preserve each variable as a single argument when invoking **grep**. **--** prevents patterns or filenames starting with **-** from being mistaken for **grep** options.
 
-Mẫu này vẫn phụ thuộc Bash và cú pháp của **grep**; cần kiểm thử trên đúng nền tảng. Không tạo chuỗi script từ input, không dùng **eval**, không bỏ dấu nháy quanh biến và không giả định cú pháp Bash có thể chạy nguyên trạng trong PowerShell hoặc **cmd.exe**.
+This pattern still depends on Bash and **grep** syntax; test it on the exact target platform. Never construct script strings from input, never use **eval**, never drop quotes around variables, and never assume Bash syntax runs unchanged in PowerShell or **cmd.exe**.
 
-## 7. Kiểm tra đường dẫn trước khi truyền cho chương trình ngoài
+## 7. Validating paths before passing them to external programs
 
-Đường dẫn do người dùng nhập có thể chứa **..**, đường dẫn tuyệt đối hoặc symlink dẫn ra ngoài thư mục được phép. Dù không có shell injection, chương trình vẫn có thể đọc hoặc sửa file ngoài phạm vi.
+User-supplied paths can contain **..**, absolute paths, or symlinks pointing outside the allowed directory. Even without shell injection, the program could still read or modify out-of-scope files.
 
-Ví dụ kiểm tra repository nằm trong một thư mục gốc được cho phép:
+Example verifying that a repository resides inside an allowed root directory:
 
 ~~~java
 import java.io.IOException;
@@ -244,11 +244,11 @@ public class RepositoryPathPolicy {
         Path realPath = candidate.toRealPath();
 
         if (!realPath.startsWith(allowedRoot)) {
-            throw new SecurityException("Đường dẫn nằm ngoài vùng được phép.");
+            throw new SecurityException("Path is outside the allowed area.");
         }
 
         if (!Files.isDirectory(realPath)) {
-            throw new IllegalArgumentException("Đường dẫn không phải thư mục.");
+            throw new IllegalArgumentException("Path is not a directory.");
         }
 
         return realPath;
@@ -256,20 +256,20 @@ public class RepositoryPathPolicy {
 }
 ~~~
 
-**toRealPath()** giải quyết đường dẫn thành đường dẫn thực và xử lý symlink cho đối tượng tồn tại. So sánh với root đã chuẩn hóa giúp phát hiện đường dẫn thoát khỏi vùng cho phép. Không chỉ kiểm tra chuỗi có bắt đầu bằng tên thư mục hay không; phép so sánh chuỗi có thể nhầm **projects-safe** với **projects**.
+**toRealPath()** resolves the path to its canonical real path and resolves symlinks for existing targets. Comparing against the normalized root detects paths escaping the permitted area. Never rely on string prefix checks on directory names; string comparison can confuse **projects-safe** with **projects**.
 
-Nếu thao tác tạo file mới, file đích có thể chưa tồn tại nên không gọi **toRealPath()** trực tiếp trên file đó. Hãy chuẩn hóa thư mục cha, kiểm tra thư mục cha thực nằm trong root được phép, rồi tạo file trong thư mục đó. Cần cân nhắc symlink và race condition nếu thư mục có thể bị tiến trình khác thay đổi giữa lúc kiểm tra và sử dụng.
+If an operation creates a new file, the target file might not exist yet so **toRealPath()** cannot be called directly on it. Canonicalize the parent directory, verify the real parent directory is inside the allowed root, and then create the file inside that directory. Consider symlinks and race conditions if another process can modify the directory between validation and use.
 
-## 8. Chỉ cho phép executable và hành động đã định nghĩa
+## 8. Allow only predefined executables and actions
 
-Không để người dùng tự nhập executable hoặc subcommand tùy ý:
+Never let users enter arbitrary executables or subcommands:
 
 ~~~java
-// Không nên: người dùng kiểm soát executable
+// Avoid: user controls the executable
 new ProcessBuilder(executableFromUser, argument).start();
 ~~~
 
-Thay vào đó, cấu hình executable đáng tin cậy trong ứng dụng hoặc môi trường triển khai, rồi chọn hành động từ allowlist:
+Instead, configure trusted executables in the application or deployment environment, then select actions from an allowlist:
 
 ~~~java
 import java.util.List;
@@ -287,13 +287,13 @@ List<String> argumentsFor(RepositoryAction action) {
 }
 ~~~
 
-Không cho phép user truyền raw flags như **--upload**, **--delete**, **--config** hoặc đường dẫn output nếu nghiệp vụ không yêu cầu. Kiểm tra option của chương trình con theo allowlist có thể đọc và hiểu được; không cố xây một bộ lọc tổng quát cho mọi executable.
+Do not let users pass raw flags such as **--upload**, **--delete**, **--config**, or output paths unless business logic requires them. Validate child program options against a readable, understandable allowlist; do not try to build a universal filter for arbitrary executables.
 
-Chương trình ngoài chạy với quyền của tiến trình Spring Shell. Hãy chạy ứng dụng bằng tài khoản có quyền tối thiểu cần thiết; không chạy shell CLI với quyền administrator/root chỉ để tránh lỗi permission.
+External programs run with the Spring Shell process's privileges. Run the application under an account with least-privilege permissions; never run a CLI shell as administrator/root merely to avoid permission errors.
 
-## 9. Quản lý working directory và environment
+## 9. Managing working directory and environment
 
-**ProcessBuilder** cho phép cấu hình thư mục làm việc và biến môi trường của tiến trình con:
+**ProcessBuilder** lets you configure the child process's working directory and environment variables:
 
 ~~~java
 ProcessBuilder processBuilder = new ProcessBuilder(
@@ -308,18 +308,18 @@ processBuilder.directory(repository.toFile());
 processBuilder.environment().put("GIT_TERMINAL_PROMPT", "0");
 ~~~
 
-Các quyết định này ảnh hưởng đến chương trình con:
+These decisions affect the child process:
 
-- **Executable:** dùng đường dẫn đáng tin cậy, tránh phân giải một tên chương trình từ PATH không kiểm soát.
-- **Working directory:** đặt thư mục cụ thể; không dựa vào thư mục hiện tại tình cờ của tiến trình cha.
-- **Environment:** không chuyển secret hoặc biến điều khiển không cần thiết; tránh cho input người dùng ghi đè **PATH**, **HOME**, **JAVA_TOOL_OPTIONS** hoặc biến cấu hình của chương trình.
-- **Locale:** nếu cần output ổn định cho parser, cấu hình locale phù hợp theo nền tảng thay vì parse văn bản phụ thuộc ngôn ngữ.
+- **Executable:** use a trusted path rather than resolving a program name from an uncontrolled PATH.
+- **Working directory:** set an explicit directory rather than relying on whatever current directory the parent process happened to start in.
+- **Environment:** do not pass unnecessary secrets or control variables; prevent user input from overriding **PATH**, **HOME**, **JAVA_TOOL_OPTIONS**, or program configuration variables.
+- **Locale:** if deterministic output is needed for parsing, configure an appropriate platform locale instead of parsing localized text.
 
-**ProcessBuilder.environment()** bắt đầu từ môi trường được kế thừa của tiến trình cha. Chỉ thay đổi biến cần thiết; nếu xóa toàn bộ environment, một số chương trình trên Windows có thể không khởi chạy được vì thiếu biến hệ thống. Chính sách environment cần được kiểm thử trên nền tảng mục tiêu.
+**ProcessBuilder.environment()** starts with the inherited environment of the parent process. Modify only the necessary variables; wiping the entire environment can prevent some Windows programs from launching due to missing system variables. Environment policies must be tested on the target platform.
 
-## 10. Quản lý timeout, exit code và vòng đời process
+## 10. Managing timeouts, exit codes, and process lifecycles
 
-Không nên gọi **waitFor()** vô thời hạn cho một chương trình có thể bị treo. Đặt timeout và xử lý cả trường hợp bị ngắt:
+Never call **waitFor()** indefinitely for a program that could hang. Set a timeout and handle thread interruption:
 
 ~~~java
 import java.io.IOException;
@@ -351,35 +351,35 @@ public class GitStatusRunner {
                     process.destroyForcibly();
                     process.waitFor();
                 }
-                throw new IllegalStateException("Lệnh git vượt quá thời gian cho phép.");
+                throw new IllegalStateException("Git command exceeded the allowed timeout.");
             }
 
             if (process.exitValue() != 0) {
                 throw new IllegalStateException(
-                        "Lệnh git thất bại với exit code " + process.exitValue()
+                        "Git command failed with exit code " + process.exitValue()
                 );
             }
         }
         catch (InterruptedException ex) {
             process.destroyForcibly();
             Thread.currentThread().interrupt();
-            throw new IllegalStateException("Đã ngắt khi chờ lệnh git.", ex);
+            throw new IllegalStateException("Interrupted while waiting for git command.", ex);
         }
     }
 }
 ~~~
 
-Ví dụ này bỏ output vì command chỉ cần biết tiến trình thành công hay thất bại. Nếu cần hiển thị output, hãy đọc stdout và stderr một cách có kiểm soát. Khi dùng pipe, phải tiêu thụ stream trong lúc process chạy; nếu chờ process kết thúc rồi mới đọc, buffer đầy có thể làm tiến trình con bị block và gây deadlock.
+This example discards output because the command only needs to know whether the process succeeded or failed. If output must be displayed, read stdout and stderr in a controlled manner. When using pipes, drain streams while the process is running; waiting for the process to exit before reading can fill OS pipe buffers, blocking the child process and causing a deadlock.
 
-Không đọc toàn bộ output không giới hạn vào bộ nhớ. Giới hạn số byte hoặc số dòng, lọc thông tin nhạy cảm và không hiển thị nguyên văn output nếu chương trình con có thể in control character hoặc dữ liệu không tin cậy.
+Never read unbounded output into memory. Cap bytes or line counts, filter sensitive information, and avoid printing raw output verbatim if the child program can emit control characters or untrusted data.
 
-**destroyForcibly()** tác động lên process được tạo. Nếu chương trình đó sinh process con, cần có chiến lược quản lý process tree hoặc cơ chế containment của hệ điều hành; không giả định hủy process cha luôn hủy mọi hậu duệ.
+**destroyForcibly()** acts on the spawned process. If that program spawns child processes of its own, you need a process-tree management strategy or OS containment mechanism; never assume killing the parent process always terminates all descendants.
 
-## 11. Tích hợp an toàn trong command Spring Shell
+## 11. Integrating safely into Spring Shell commands
 
-Command chỉ nên nhận dữ liệu, kiểm tra sơ bộ và gọi một service chuyên trách. Service xác thực đường dẫn, chọn executable cố định và xây dựng danh sách đối số.
+The command should only accept data, perform preliminary checks, and call a dedicated service. The service validates paths, selects a fixed executable, and constructs the argument list.
 
-Ví dụ command Spring Shell 4:
+Spring Shell 4 command example:
 
 ~~~java
 import java.nio.file.Path;
@@ -399,7 +399,7 @@ public class RepositoryCommands {
 
     @Command(
             name = {"repo", "status"},
-            description = "Hiển thị trạng thái repository."
+            description = "Display repository status."
     )
     public String status(
             @Option(longName = "path", required = true) Path path) {
@@ -408,89 +408,89 @@ public class RepositoryCommands {
 }
 ~~~
 
-Service không ghép **path** vào một chuỗi shell. Nó kiểm tra root, gọi một executable đã cấu hình và truyền path thành một phần tử riêng trong danh sách đối số. Tách service như vậy giúp kiểm thử policy và process runner mà không cần khởi chạy toàn bộ shell.
+The service never concatenates **path** into a shell string. It validates the root, invokes a configured executable, and passes the path as a separate element in the argument list. Separating the service this way makes it easy to test path policies and the process runner without booting the entire shell.
 
-Không đặt **@Transactional** quanh command chỉ để chạy process. Một tiến trình ngoài không tham gia transaction JDBC của Spring; rollback database không thể hoàn tác file hoặc side effect do executable tạo ra. Nếu một nghiệp vụ phối hợp database và process, cần thiết kế trạng thái, retry và bù trừ rõ ràng.
+Never wrap a command in **@Transactional** just to run an external process. An external process does not participate in Spring's JDBC transactions; a database rollback cannot undo files or side effects created by an executable. When a workflow coordinates database changes and external processes, design explicit states, retries, and compensation steps.
 
-## 12. Kiểm soát output của chương trình ngoài
+## 12. Controlling external program output
 
-Output từ executable cũng là dữ liệu không tin cậy. Nó có thể chứa:
+Output from an executable is also untrusted data. It can contain:
 
-- Thông tin nhạy cảm như đường dẫn nội bộ, username hoặc token.
-- ANSI escape sequence có thể đổi màu, di chuyển con trỏ hoặc làm terminal hiển thị nội dung giả.
-- Chuỗi rất dài làm đầy bộ nhớ hoặc làm giao diện không sử dụng được.
-- Văn bản phụ thuộc locale, phiên bản chương trình hoặc hệ điều hành.
+- Sensitive details such as internal paths, usernames, or tokens.
+- ANSI escape sequences that change colors, move the cursor, or spoof terminal content.
+- Huge strings that exhaust memory or render the interface unusable.
+- Text varying by locale, program version, or operating system.
 
-Nếu command chỉ cần mã thoát, bỏ output hoặc chuyển hướng vào một nơi được kiểm soát. Nếu cần hiển thị, lọc thông tin nhạy cảm, giới hạn kích thước, loại bỏ control character không được phép và phân biệt stdout với stderr.
+If the command only needs the exit code, discard output or redirect it to a controlled destination. If output must be shown, filter sensitive data, bound size, strip disallowed control characters, and keep stdout separate from stderr.
 
-Không dùng output của chương trình ngoài để tạo lệnh shell tiếp theo. Nếu cần chạy bước tiếp theo, hãy dùng exit code và dữ liệu đã parse theo định dạng có cấu trúc, rồi ánh xạ sang một hành động allowlist.
+Never use an external program's output to build a subsequent shell command. If a follow-up step is needed, use the exit code and structured parsed data, then map to an allowlisted action.
 
-## 13. Những lỗi thường gặp
+## 13. Common mistakes
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 |---|---|---|
-| Input có dấu **;** làm chạy thêm lệnh | Nối input vào **sh -c** hoặc **cmd /c** | Không ghép chuỗi shell; dùng ProcessBuilder list |
-| Đối số có dấu cách bị tách | Dùng Runtime.exec(String) hoặc tự tokenize | Truyền mỗi đối số thành một phần tử |
-| Pattern bắt đầu bằng **-** làm đổi hành vi | Argument injection vào chương trình con | Dùng **--** nếu được hỗ trợ và kiểm tra input |
-| Đường dẫn đọc file ngoài root | Không chuẩn hóa path hoặc không xử lý symlink | Resolve real path và kiểm tra thư mục gốc |
-| Chạy nhầm executable | Dựa vào PATH không đáng tin | Cấu hình executable path đáng tin cậy |
-| Process treo vô thời hạn | Không có timeout | Dùng waitFor(timeout, unit) và hủy khi quá hạn |
-| Process không kết thúc sau khi hủy cha | Process sinh child process | Quản lý process tree hoặc OS containment |
-| Process bị deadlock khi ghi output | Không đọc pipe trong lúc process chạy | Drain stdout/stderr đồng thời hoặc redirect |
-| Log lộ dữ liệu | In toàn bộ command, argument hoặc output | Redact secret và chỉ log metadata cần thiết |
-| Windows chạy khác Linux | Cú pháp shell và parser đối số khác nhau | Tránh shell; kiểm thử executable trên từng nền tảng |
-| Tin rằng ProcessBuilder loại bỏ mọi injection | Quên parser riêng của executable đích | Kết hợp argument list với allowlist và validation |
+| Input containing **;** runs an extra command | Concatenated input into **sh -c** or **cmd /c** | Never build shell command strings; use a ProcessBuilder list |
+| Arguments with spaces get split | Used Runtime.exec(String) or custom tokenization | Pass each argument as a separate element |
+| Pattern starting with **-** alters behavior | Argument injection into the child program | Use **--** if supported and validate input |
+| Path reads files outside root | Did not canonicalize path or resolve symlinks | Resolve real path and verify root directory |
+| Wrong executable runs | Relied on an untrusted PATH | Configure a trusted executable path |
+| Process hangs indefinitely | Missing timeout | Use waitFor(timeout, unit) and destroy on expiration |
+| Process keeps running after parent destroyed | Process spawned child processes | Manage process tree or OS containment |
+| Process deadlocks while writing output | Did not drain pipes while process ran | Drain stdout/stderr concurrently or redirect |
+| Logs leak sensitive data | Printed entire command, arguments, or output | Redact secrets and log only required metadata |
+| Windows behaves differently from Linux | Different shell syntax and argument parsers | Avoid shells; test executables on each target OS |
+| Assuming ProcessBuilder prevents all injection | Overlooked target executable's own parser | Combine argument lists with allowlists and validation |
 
-## 14. Kiểm thử bảo mật cho lệnh ngoài
+## 14. Security testing for external commands
 
-Kiểm thử nên xác nhận cấu trúc đối số và giới hạn hành vi:
+Tests should verify argument structure and behavioral boundaries:
 
-| Ca kiểm thử | Kết quả cần xác nhận |
+| Test case | Expected verification |
 |---|---|
-| Input chứa dấu cách | Vẫn được truyền thành một đối số |
-| Input chứa **;**, **\|**, **$()** hoặc dấu nháy | Không tạo lệnh thứ hai |
-| Input bắt đầu bằng **-** | Không bị hiểu thành option ngoài dự kiến |
-| Path chứa **..** | Bị từ chối nếu thoát khỏi root được phép |
-| Path dùng symlink ra ngoài root | Bị từ chối |
-| Executable không nằm trong allowlist | Không được khởi chạy |
-| Option không được hỗ trợ | Bị từ chối trước khi tạo process |
-| Process vượt timeout | Bị hủy và command trả lỗi rõ ràng |
-| Thread bị interrupt | Process bị hủy và interrupt status được giữ |
-| Exit code khác 0 | Command không báo thành công |
-| Output rất lớn | Không làm đầy heap hoặc treo terminal |
-| Output chứa ANSI/control character | Được lọc hoặc hiển thị an toàn |
-| Chạy trên Windows và Linux | Đối số và đường dẫn hoạt động theo nền tảng mục tiêu |
+| Input containing spaces | Still passed as a single argument |
+| Input containing **;**, **\|**, **$()**, or quotes | Does not spawn a second command |
+| Input starting with **-** | Not interpreted as an unexpected option |
+| Path containing **..** | Rejected if it escapes the allowed root |
+| Path using a symlink outside root | Rejected |
+| Executable not in allowlist | Never launched |
+| Unsupported option | Rejected before creating a process |
+| Process exceeds timeout | Terminated and command returns a clear error |
+| Thread interrupted | Process terminated and interrupt status preserved |
+| Non-zero exit code | Command does not report success |
+| Very large output | Does not exhaust heap or hang the terminal |
+| Output containing ANSI/control characters | Filtered or safely rendered |
+| Running on Windows and Linux | Arguments and paths work on target platforms |
 
-Không cần gọi một shell thật trong unit test để chứng minh chuỗi đã an toàn. Có thể inject một process launcher abstraction và kiểm tra executable cùng danh sách đối số được tạo ra. Integration test chỉ nên chạy một executable giả lập hoặc một lệnh đọc an toàn, với thư mục tạm và dữ liệu test.
+You do not need to invoke a real shell in unit tests to prove strings are safe. Inject a process launcher abstraction and assert on the generated executable and argument list. Integration tests should run only a mock executable or a safe read-only command against temporary directories and test fixtures.
 
-## 15. Checklist trước khi gọi chương trình hệ điều hành
+## 15. Checklist before invoking OS programs
 
-- [ ] Đã xem xét API Java thay cho chương trình ngoài.
-- [ ] Không nối dữ liệu người dùng vào chuỗi **sh -c**, **bash -c**, **cmd /c** hoặc **powershell -Command**.
-- [ ] Dùng **ProcessBuilder** với executable và từng đối số tách biệt.
-- [ ] Executable được cấu hình đáng tin cậy và nằm trong allowlist.
-- [ ] Subcommand và option do ứng dụng kiểm soát.
-- [ ] Dùng **--** khi chương trình hỗ trợ để kết thúc option parsing.
-- [ ] Kiểm tra kiểu, độ dài, định dạng và giá trị đầu vào.
-- [ ] Chuẩn hóa đường dẫn, kiểm tra real path và giới hạn root.
-- [ ] Cấu hình working directory và environment có chủ đích.
-- [ ] Đặt timeout, xử lý exit code và interruption.
-- [ ] Quản lý stdout/stderr để tránh deadlock và giới hạn output.
-- [ ] Không log secret hoặc dữ liệu nhạy cảm.
-- [ ] Chạy ứng dụng với quyền hệ điều hành tối thiểu.
-- [ ] Có test cho shell metacharacter, option injection, path traversal và timeout.
-- [ ] Kiểm thử trên các hệ điều hành thực sự được hỗ trợ.
+- [ ] Evaluated Java APIs as an alternative to external programs.
+- [ ] Never concatenate user data into **sh -c**, **bash -c**, **cmd /c**, or **powershell -Command** strings.
+- [ ] Use **ProcessBuilder** with separate executable and argument elements.
+- [ ] Executables are configured from trusted sources and allowlisted.
+- [ ] Subcommands and options are controlled by the application.
+- [ ] Use **--** when supported to end option parsing.
+- [ ] Validate input types, lengths, formats, and values.
+- [ ] Normalize paths, verify real paths, and enforce root boundaries.
+- [ ] Configure working directory and environment intentionally.
+- [ ] Enforce timeouts, handle exit codes, and handle interruption.
+- [ ] Manage stdout/stderr to prevent deadlocks and cap output.
+- [ ] Never log secrets or sensitive data.
+- [ ] Run the application with minimal operating system privileges.
+- [ ] Include tests for shell metacharacters, option injection, path traversal, and timeouts.
+- [ ] Test on all actually supported operating systems.
 
-Spring Shell giúp tổ chức command cho người vận hành, nhưng khi command gọi chương trình ngoài, ranh giới bảo mật nằm ở cách ứng dụng tạo process. Hãy giữ dữ liệu ở dạng đối số, giới hạn executable và hành động được phép, xác minh đường dẫn, rồi quản lý timeout và tài nguyên process. Nếu Java có API làm được công việc đó, dùng API Java sẽ loại bỏ hẳn nhu cầu phân tích cú pháp shell.
+Spring Shell helps organize commands for operators, but whenever a command invokes an external program, the security boundary lies in how the application creates the process. Keep data strictly in argument slots, restrict permitted executables and actions, validate paths, and manage timeouts and process resources. Whenever a Java API can do the job, using the Java API eliminates shell parsing altogether.
 
-## Tài liệu tham khảo
+## References
 
-- [Java SE — ProcessBuilder](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/ProcessBuilder.html) — tạo process, truyền command và đối số riêng, cấu hình working directory, environment và redirect stream.
-- [Java SE — Process](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Process.html) — waitFor có timeout, exitValue, destroy, destroyForcibly và quản lý stream.
-- [Java SE — ProcessHandle](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/ProcessHandle.html) — thông tin process và quan hệ process cha/con.
-- [OWASP — OS Command Injection Defense Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/OS_Command_Injection_Defense_Cheat_Sheet.html) — tránh gọi OS command khi có API thay thế, parameterization và allowlist.
-- [OWASP — OS Command Injection](https://owasp.org/www-community/attacks/OS_Command_Injection) — mô tả lỗ hổng khi dữ liệu không tin cậy thay đổi cú pháp lệnh hệ điều hành.
-- [CWE-78 — Improper Neutralization of Special Elements used in an OS Command](https://cwe.mitre.org/data/definitions/78.html) — phân loại lỗi command injection.
-- [CWE-88 — Improper Neutralization of Argument Delimiters in a Command](https://cwe.mitre.org/data/definitions/88.html) — lỗi dữ liệu làm thay đổi cách chương trình nhận diện đối số.
-- [Spring Shell 4 — Command Registration](https://docs.spring.io/spring-shell/reference/commands/registration.html) — đăng ký command trong Spring-managed bean.
-- [Spring Shell 4 API — Option](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/annotation/Option.html) — khai báo option và chuyển dữ liệu đầu vào cho command.
+- [Java SE — ProcessBuilder](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/ProcessBuilder.html) — creating processes, passing commands and separate arguments, configuring working directories, environments, and redirecting streams.
+- [Java SE — Process](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Process.html) — waitFor with timeout, exitValue, destroy, destroyForcibly, and stream management.
+- [Java SE — ProcessHandle](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/ProcessHandle.html) — process metadata and parent/child process relationships.
+- [OWASP — OS Command Injection Defense Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/OS_Command_Injection_Defense_Cheat_Sheet.html) — avoiding OS commands when APIs exist, parameterization, and allowlists.
+- [OWASP — OS Command Injection](https://owasp.org/www-community/attacks/OS_Command_Injection) — overview of vulnerabilities when untrusted data alters OS command syntax.
+- [CWE-78 — Improper Neutralization of Special Elements used in an OS Command](https://cwe.mitre.org/data/definitions/78.html) — classification of command injection flaws.
+- [CWE-88 — Improper Neutralization of Argument Delimiters in a Command](https://cwe.mitre.org/data/definitions/88.html) — flaws where data alters how programs parse argument delimiters.
+- [Spring Shell 4 — Command Registration](https://docs.spring.io/spring-shell/reference/commands/registration.html) — registering commands in Spring-managed beans.
+- [Spring Shell 4 API — Option](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/annotation/Option.html) — declaring options and passing input data to commands.

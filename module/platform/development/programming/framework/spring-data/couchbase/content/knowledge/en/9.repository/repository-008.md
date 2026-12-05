@@ -1,27 +1,27 @@
-# exists, count và chi phí của các thao tác tổng hợp
+# `exists`, `count`, and the Cost of Aggregation Operations
 
-Trong chương **Repository** của **SPRING_DATA_COUCHBASE**, ứng dụng không phải lúc nào cũng cần lấy toàn bộ document. Nhiều yêu cầu chỉ hỏi **có tồn tại không** hoặc **có bao nhiêu document thỏa điều kiện**: một khách hàng đã được tạo chưa, tenant có bao nhiêu khách hàng đang hoạt động, hoặc mỗi trạng thái có bao nhiêu đơn hàng.
+In the **Repository** chapter of **SPRING_DATA_COUCHBASE**, applications do not always need to fetch entire documents. Many requests only ask **whether something exists** or **how many documents match criteria**: whether a customer has been created yet, how many active customers a tenant has, or how many orders are in each status.
 
-Spring Data Couchbase hỗ trợ những yêu cầu này thông qua `existsById`, `count` và phương thức truy vấn suy diễn như `countByTenantIdAndStatus`. Tuy nhiên, những tên phương thức trông đơn giản có thể dẫn tới **hai đường thực thi khác nhau**: kiểm tra một document bằng **KV (key-value)** hoặc chạy một **truy vấn SQL++** qua Query Service và chỉ mục. Chọn nhầm cách có thể khiến một phép kiểm tra tồn tại rẻ trở thành phép quét tốn tài nguyên, hoặc khiến số đếm không phản ánh ngay document vừa ghi.
+Spring Data Couchbase supports these requests through `existsById`, `count`, and derived query methods such as `countByTenantIdAndStatus`. However, seemingly simple method names can lead to **two different execution paths**: checking a single document via **KV (key-value)** or running a **SQL++ query** through the Query Service and indexes. Choosing the wrong approach can turn an inexpensive existence check into a resource-heavy scan, or cause counts not to reflect a newly written document immediately.
 
-Bài học giải thích ngữ nghĩa, hiệu năng và giới hạn nhất quán của các phép kiểm tra tồn tại, đếm và tổng hợp trong hệ thống Couchbase có bucket/scope/collection, chỉ mục, TTL, CAS, giao dịch và API reactive.
+This lesson explains the semantics, performance, and consistency limits of existence checks, counts, and aggregations in a Couchbase system with buckets/scopes/collections, indexes, TTL, CAS, transactions, and reactive APIs.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Dùng `existsById(id)` để kiểm tra một **document key chính xác** và giải thích vì sao nó khác truy vấn theo trường JSON.
-- Dùng `count()` và `countBy...` để đếm document, nhưng không giả định mọi phép đếm đều có chi phí hằng số.
-- Phân biệt câu hỏi “có ít nhất một?” với “chính xác có bao nhiêu?” và chọn API phù hợp.
-- Viết SQL++ sử dụng `COUNT(*)`, `COUNT(field)`, `COUNT(DISTINCT ...)` và `GROUP BY`; hiểu các khác biệt về ngữ nghĩa.
-- Chọn chỉ mục phù hợp, đọc `EXPLAIN` và nhận biết chi phí index scan, fetch, group, sort và consistency.
-- Xử lý kết quả `0` hoặc `false` đúng cách, không đánh đồng với lỗi hệ thống, index chưa cập nhật hay thiếu quyền.
-- Nhận biết race condition khi dùng `exists`/`count` như bước tiền kiểm trước khi ghi, và lựa chọn insert-only, CAS hoặc giao dịch.
-- Hiểu trường hợp cần thống kê gần đúng, phân trang hoặc duy trì document tổng hợp riêng thay vì đếm trực tiếp trên tập lớn.
+- Use `existsById(id)` to check an **exact document key** and explain how it differs from querying by JSON fields.
+- Use `count()` and `countBy...` to count documents, without assuming every count operation has constant cost.
+- Distinguish the question "is there at least one?" from "how many exactly?" and choose the right API.
+- Write SQL++ using `COUNT(*)`, `COUNT(field)`, `COUNT(DISTINCT ...)`, and `GROUP BY`; understand semantic differences.
+- Choose appropriate indexes, read `EXPLAIN`, and recognize costs of index scan, fetch, group, sort, and consistency.
+- Handle `0` or `false` results properly, without conflating them with system errors, stale indexes, or missing permissions.
+- Identify race conditions when using `exists`/`count` as a pre-check before writes, and choose insert-only, CAS, or transactions instead.
+- Understand when approximate statistics, pagination, or maintaining a dedicated summary document is better than counting directly over large sets.
 
-## 2. Bối cảnh: document key và dữ liệu nghiệp vụ
+## 2. Context: Document Keys and Business Data
 
-Giả sử ứng dụng đã cấu hình bucket `appdata`, scope `sales`, collection `customers`.
+Suppose the application is configured with bucket `appdata`, scope `sales`, collection `customers`.
 
 ```text
 Bucket       appdata
@@ -31,7 +31,7 @@ Collection   customers
 Document key: customer::tenant-a::C102
 ```
 
-Nội dung JSON:
+JSON content:
 
 ```json
 {
@@ -43,34 +43,34 @@ Nội dung JSON:
 }
 ```
 
-Từ cùng document trên, ứng dụng có thể đặt ra ba câu hỏi:
+From that same document, the application can ask three questions:
 
-1. **Có document với key `customer::tenant-a::C102` không?** Đây là bài toán KV theo key.
-2. **Có customer nào có `tenantId = "tenant-a"` và `customerCode = "C102"` không?** Đây là điều kiện trên nội dung JSON; nếu không tự xác định được key, thường cần SQL++.
-3. **Tenant A có bao nhiêu customer có `status = "ACTIVE"`?** Đây là phép đếm trên một tập document và thường cần SQL++ cùng chỉ mục phù hợp.
+1. **Is there a document with key `customer::tenant-a::C102`?** This is a key-based KV problem.
+2. **Is there any customer with `tenantId = "tenant-a"` and `customerCode = "C102"`?** This is a predicate on JSON content; if the key cannot be derived directly, SQL++ is usually needed.
+3. **How many customers in tenant A have `status = "ACTIVE"`?** This is a count over a document set and usually requires SQL++ with an appropriate index.
 
-Couchbase quản lý document key độc lập với các trường JSON. `@Id` trong entity ánh xạ đến key. Giá trị `customerCode` không tự biến thành key hay có ràng buộc duy nhất, trừ khi ứng dụng thiết kế và thực thi quy tắc tương ứng.
+Couchbase manages the document key independently from JSON fields. `@Id` in the entity maps to the key. The `customerCode` value does not automatically become a key or gain a uniqueness constraint unless the application designs and enforces that rule.
 
-Một document key là duy nhất **bên trong collection**, vì vậy cùng chuỗi key có thể tồn tại ở `sales.customers` và `sales.archived` mà không phải cùng một document.
+A document key is unique **within a collection**, so the same key string can exist in `sales.customers` and `sales.archived` without being the same document.
 
-## 3. Phân biệt `exists`, `count` và truy vấn lấy dữ liệu
+## 3. Distinguishing `exists`, `count`, and Data-Fetching Queries
 
-| Nhu cầu | Ví dụ Spring Data Couchbase | Kết quả | Cơ chế thường gặp |
+| Requirement | Spring Data Couchbase example | Result | Typical mechanism |
 | --- | --- | --- | --- |
-| Kiểm tra **key cụ thể** | `repository.existsById(id)` | `boolean` | KV theo key |
-| Đọc document có key cụ thể | `repository.findById(id)` | `Optional<Customer>` | KV theo key |
-| Đếm document thuộc repository | `repository.count()` | `long` | Truy vấn/tổng hợp do repository thực hiện, thường qua SQL++ |
-| Đếm theo JSON | `repository.countByTenantIdAndStatus(...)` | `long` | Derived query SQL++ |
-| Kiểm tra có ít nhất một document theo JSON | `repository.existsByTenantIdAndCustomerCode(...)` nếu phiên bản hỗ trợ | `boolean` | Derived query SQL++, không phải `existsById` |
-| Lấy danh sách theo JSON | `repository.findByTenantIdAndStatus(...)` | `List<Customer>` | Truy vấn SQL++ |
+| Check a **specific key** | `repository.existsById(id)` | `boolean` | KV by key |
+| Read document with a specific key | `repository.findById(id)` | `Optional<Customer>` | KV by key |
+| Count documents in the repository | `repository.count()` | `long` | Query/aggregation executed by the repository, typically via SQL++ |
+| Count by JSON fields | `repository.countByTenantIdAndStatus(...)` | `long` | Derived SQL++ query |
+| Check if at least one document matches JSON fields | `repository.existsByTenantIdAndCustomerCode(...)` if supported by version | `boolean` | Derived SQL++ query, not `existsById` |
+| Fetch list by JSON fields | `repository.findByTenantIdAndStatus(...)` | `List<Customer>` | SQL++ query |
 
-Tên `exists` không đồng nghĩa với một thuật toán cụ thể. Đối với **`existsById`**, đã có một key để kiểm tra bằng KV. Đối với **`existsBy...` theo thuộc tính**, Spring Data phải biểu diễn điều kiện tìm kiếm; SQL++ có thể cần quét index để xác định có hàng phù hợp. Tùy phiên bản/implementation, truy vấn tồn tại có thể được tối ưu để dừng sớm, nhưng không được mặc định mọi trường hợp đều làm vậy.
+The word `exists` does not imply one fixed algorithm. For **`existsById`**, a key is already provided for KV checking. For **`existsBy...` by attributes**, Spring Data must express search predicates; SQL++ may need to scan an index to determine if any row matches. Depending on version/implementation, an existence query may be optimized to stop early, but never assume every case does so.
 
-Tương tự, `count()` là phép đếm có vẻ đơn giản ở tầng Java, nhưng chi phí phía Couchbase phụ thuộc phạm vi đếm, điều kiện lọc, chỉ mục và kế hoạch truy vấn.
+Similarly, `count()` looks simple at the Java layer, yet its cost on Couchbase depends on counting scope, filter predicates, indexes, and the query plan.
 
-## 4. Khai báo entity và repository
+## 4. Declaring Entity and Repository
 
-### 4.1. Entity `Customer`
+### 4.1. The `Customer` Entity
 
 ```java
 package com.example.customer;
@@ -155,7 +155,7 @@ public class Customer {
 }
 ```
 
-`@Id String id` xác định key của document. `@Version Long version` cung cấp cơ chế kiểm tra cập nhật đồng thời dựa trên CAS khi ghi qua API Spring Data phù hợp, **không** phải một trường phục vụ việc đếm. Cấu hình bucket, scope, collection và quyền truy cập là điều kiện của môi trường chạy; annotation không tự tạo chúng.
+`@Id String id` defines the document key. `@Version Long version` provides CAS-based concurrent update checking on writes through supported Spring Data APIs, **not** a field used for counting. Bucket, scope, collection, and access permissions are runtime environment prerequisites; annotations do not create them automatically.
 
 ### 4.2. Repository
 
@@ -181,13 +181,13 @@ public interface CustomerRepository
 }
 ```
 
-Các phương thức `count()` và `existsById(String)` có sẵn từ hợp đồng repository. `countBy...` và `existsBy...` là các phương thức suy diễn tên (*derived query*). Cần đối chiếu và chạy kiểm tra tích hợp khi dùng một phiên bản Spring Data Couchbase cụ thể vì khả năng hỗ trợ từng biến thể query và cách tạo SQL++ có thể khác nhau.
+`count()` and `existsById(String)` are inherited from the repository contract. `countBy...` and `existsBy...` are *derived query* methods. Verify and run integration tests on your specific Spring Data Couchbase version because support for query variants and generated SQL++ can differ.
 
-`countByTenantIdAndStatus(...)` trả `long` vì số bản ghi có thể lớn hơn phạm vi `int`. Kết quả `0L` nghĩa là **không có bản ghi khớp điều kiện ở thời điểm/mức nhất quán truy vấn**, không tự chứng minh toàn bộ tenant không tồn tại.
+`countByTenantIdAndStatus(...)` returns `long` because record counts can exceed the `int` range. A result of `0L` means **no records matched the condition at the query's point in time/consistency level**, not proof that the entire tenant does not exist.
 
-## 5. `existsById`: kiểm tra một document bằng key
+## 5. `existsById`: Checking One Document by Key
 
-### 5.1. Cách dùng
+### 5.1. Usage
 
 ```java
 String key = "customer::tenant-a::C102";
@@ -195,45 +195,45 @@ String key = "customer::tenant-a::C102";
 boolean exists = repository.existsById(key);
 
 if (exists) {
-    System.out.println("Có document với key đã cho");
+    System.out.println("A document with the given key exists");
 } else {
-    System.out.println("Không tìm thấy document với key đã cho");
+    System.out.println("No document found with the given key");
 }
 ```
 
-Lời gọi này nhắm đến **đúng key** trong collection của entity; nó không tìm theo `customerCode`. Với ví dụ trên:
+This call targets **the exact key** in the entity's collection; it does not search by `customerCode`. With the example above:
 
 ```java
-repository.existsById("C102"); // Không phải key đầy đủ.
+repository.existsById("C102"); // Not the full key.
 ```
 
-không thể được dùng để kết luận khách hàng C102 có tồn tại trong dữ liệu nghiệp vụ hay không, bởi key thực tế có tiền tố `customer::tenant-a::`.
+cannot be used to conclude whether customer C102 exists in business data, because the real key has the `customer::tenant-a::` prefix.
 
-### 5.2. Vì sao kiểm tra theo key thường tiết kiệm hơn?
+### 5.2. Why Are Key-Based Checks Usually Cheaper?
 
-KV API của Couchbase được thiết kế để định vị một document theo key. Khi đã biết key hoàn chỉnh, hệ thống không cần SQL++ secondary index để xác định document. Thao tác tồn tại cũng không cần truyền toàn bộ JSON về ứng dụng nếu API tương ứng chỉ kiểm tra key.
+Couchbase's KV API is designed to locate a document by key. When the complete key is known, the system needs no SQL++ secondary index to locate the document. An existence check also does not need to transfer the entire JSON payload to the application if the underlying API only checks key existence.
 
-Tuy vậy, không nên gán cho `existsById` con số độ trễ cố định hoặc bảo đảm toán học rằng luôn nhanh hơn mọi SQL++. Thời gian thực tế còn tùy kết nối, tải, phân phối vBucket, trạng thái cluster và timeout. Ý nghĩa quan trọng là **không phải quét một tập document theo điều kiện JSON**.
+Still, do not assign `existsById` a fixed latency number or mathematical guarantee that it is always faster than every SQL++ query. Actual latency also depends on connections, load, vBucket distribution, cluster state, and timeouts. The important distinction is **not scanning a set of documents by JSON predicates**.
 
-### 5.3. Khi nào nên dùng `findById`?
+### 5.3. When Should You Use `findById`?
 
-Nếu ứng dụng **sắp cần chính nội dung document**, thường phù hợp hơn khi gọi `findById` một lần:
+If the application **is about to need the document content itself**, it is usually better to call `findById` once:
 
 ```java
 Customer customer = repository.findById(key)
         .orElseThrow(() ->
                 new IllegalArgumentException(
-                        "Customer không tồn tại"));
+                        "Customer does not exist"));
 System.out.println(customer.getDisplayName());
 ```
 
-Đừng gọi `existsById(key)` rồi luôn gọi tiếp `findById(key)` để lấy dữ liệu khi không có lý do riêng: cách đó tạo thêm một lượt truy cập, và document có thể bị thay đổi hoặc xóa **giữa hai lần gọi**.
+Do not always call `existsById(key)` followed by `findById(key)` to fetch data without a specific reason: that incurs an extra round trip, and the document can be modified or deleted **between the two calls**.
 
-`existsById` phù hợp khi ứng dụng **chỉ cần câu trả lời có/không**, ví dụ xác minh một bản ghi phụ trợ đã được tạo. Nhưng kết quả true không khóa document; nó vẫn có thể bị xóa ngay sau khi kiểm tra.
+`existsById` fits when the application **only needs a yes/no answer**, such as verifying an auxiliary record was created. However, returning `true` does not lock the document; it can still be deleted immediately after the check.
 
-## 6. `existsBy...` theo thuộc tính không giống `existsById`
+## 6. `existsBy...` by Attribute Is Not `existsById`
 
-Một yêu cầu khác:
+Another request:
 
 ```java
 boolean hasCustomer =
@@ -241,9 +241,9 @@ boolean hasCustomer =
                 "tenant-a", "C102");
 ```
 
-Ở đây điều kiện là **hai trường JSON**, nên thường phải sử dụng SQL++ và chỉ mục. Truy vấn kiểm tra tồn tại kiểu này có thể được tối ưu để chỉ cần tìm **một kết quả phù hợp**, không nhất thiết đếm chính xác mọi kết quả. Tuy nhiên, cần kiểm tra SQL++ được sinh và `EXPLAIN` trước khi kết luận chi phí thực tế.
+Here the condition involves **two JSON fields**, so it normally uses SQL++ and an index. An existence query of this kind can be optimized to find only **one matching result**, rather than counting every match. Still, inspect the generated SQL++ and `EXPLAIN` before drawing conclusions about real cost.
 
-Một mẫu SQL++ minh họa cho câu hỏi “có ít nhất một hàng khớp không?” là:
+An illustrative SQL++ query for the question "is there at least one matching row?" is:
 
 ```sql
 SELECT RAW 1
@@ -253,29 +253,29 @@ WHERE c.tenantId = $tenantId
 LIMIT 1;
 ```
 
-Nếu query trả về một hàng `1` thì có ít nhất một kết quả; trả về danh sách rỗng thì không có kết quả ở mức consistency của query. Câu trên là **ví dụ truy vấn trực tiếp trong Query Workbench/SDK**, không có nghĩa Spring Data sinh đúng cú pháp này cho mọi phương thức `existsBy...`.
+If the query returns one row `1`, at least one result exists; returning an empty list means no match at the query's consistency level. The statement above is **an example of a direct query in Query Workbench/SDK**, not a guarantee that Spring Data generates this exact syntax for every `existsBy...` method.
 
-### 6.1. Có thể tính ra key không?
+### 6.1. Can the Key Be Computed?
 
-Nếu quy tắc định danh của ứng dụng là:
+If the application's identifier convention is:
 
 ```text
 customer::<tenant-id>::<customer-code>
 ```
 
-thì từ `tenant-a` và `C102` có thể tính ra `customer::tenant-a::C102`. Khi nghiệp vụ bảo đảm customer luôn được lưu theo quy tắc đó, `existsById(fullKey)` thường là cách trực tiếp hơn để kiểm tra sự tồn tại.
+then from `tenant-a` and `C102` you can derive `customer::tenant-a::C102`. When business rules guarantee customers are always stored under that convention, `existsById(fullKey)` is typically the more direct way to check existence.
 
-Nếu mã nghiệp vụ không quyết định được document key, hoặc cần tìm theo email, trạng thái, thời gian tạo, các phép tìm theo JSON là chính đáng.
+If business codes do not determine the document key, or you need to check by email, status, or creation time, JSON-based queries are appropriate.
 
-### 6.2. `exists` không phải unique constraint
+### 6.2. `exists` Is Not a Unique Constraint
 
-Hai document có **key khác nhau** vẫn có thể cùng `tenantId = "tenant-a"` và `customerCode = "C102"`. `existsByTenantIdAndCustomerCode` chỉ trả lời “có ít nhất một?”; nó không phát hiện hoặc ngăn trùng giá trị nghiệp vụ.
+Two documents with **different keys** can still share `tenantId = "tenant-a"` and `customerCode = "C102"`. `existsByTenantIdAndCustomerCode` only answers "is there at least one?"; it does not detect or prevent duplicate business values.
 
-Ngay cả khi kết quả `existsBy...` là false, một request khác có thể chèn document phù hợp ngay sau đó. Không dùng phép kiểm tra tồn tại để thay thế ràng buộc ghi nguyên tử.
+Even if `existsBy...` returns false, another request can insert a matching document right afterward. Never use an existence check as a substitute for atomic write constraints.
 
-## 7. `count()` và `countBy...`: đếm tập document
+## 7. `count()` and `countBy...`: Counting Document Sets
 
-### 7.1. Đếm theo điều kiện
+### 7.1. Counting by Criteria
 
 ```java
 long activeCustomers =
@@ -286,7 +286,7 @@ long allCustomersInTenant =
         repository.countByTenantId("tenant-a");
 ```
 
-Kết quả là số lượng document thỏa điều kiện của query. Với SQL++ tương ứng ở mức ý tưởng:
+The result is the number of documents matching the query criteria. Conceptually equivalent SQL++:
 
 ```sql
 SELECT RAW COUNT(1)
@@ -295,37 +295,37 @@ WHERE c.tenantId = $tenantId
   AND c.status = $status;
 ```
 
-Với `tenantId = "tenant-a"` và `status = "ACTIVE"`, câu trên trả một giá trị số, kể cả `0` nếu không có hàng phù hợp.
+With `tenantId = "tenant-a"` and `status = "ACTIVE"`, the statement returns a numeric value, including `0` if no rows match.
 
-SQL++ do Spring Data sinh có thể khác câu ví dụ trên: framework có thể thêm các điều kiện phân loại entity (discriminator), alias hoặc metadata ánh xạ. Vì vậy, kết quả `repository.count()` của một loại entity không nên được mặc định là **đúng bằng** mọi document trong collection nếu collection chứa nhiều loại entity hoặc có bộ lọc mapping.
+SQL++ generated by Spring Data may differ from the example above: the framework can add entity type discrimination filters, aliases, or mapping metadata. Therefore, `repository.count()` for one entity type should not be assumed to equal **every document in the collection** if the collection stores multiple entity types or uses mapping filters.
 
-### 7.2. `count()` đếm phạm vi nào?
+### 7.2. What Scope Does `count()` Count?
 
 ```java
 long total = repository.count();
 ```
 
-`count()` là thao tác tổng hợp trên phạm vi entity mà repository quản lý. Muốn biết thực tế câu SQL++ nào chạy, cần kiểm tra log/query plan ở đúng phiên bản. Không mặc định nó đếm toàn bộ bucket, mọi scope hoặc mọi collection: entity mapping và repository quyết định keyspace và điều kiện có thể được áp dụng.
+`count()` is an aggregation operation over the entity scope managed by the repository. To see the exact SQL++ executed, inspect logs and query plans in your exact version. Do not assume it counts the entire bucket, all scopes, or all collections: entity mapping and repository configuration determine the keyspace and filters applied.
 
-Nếu cần số lượng **toàn bộ document trong một collection không phân biệt entity**, một truy vấn SQL++ tường minh có thể thích hợp hơn, với điều kiện tài khoản có quyền và index đủ dùng. Nhưng cần phân biệt mục tiêu vận hành của collection với phép đếm một tập entity nghiệp vụ.
+If you need the count of **all documents in a collection regardless of entity type**, an explicit SQL++ query may be more appropriate, provided the account has permissions and suitable indexes exist. Distinguish operational collection counts from counting a specific business entity set.
 
-### 7.3. Kết quả `0` không phải lỗi
+### 7.3. A Result of `0` Is Not an Error
 
-| Tình huống | Dạng kết quả | Ý nghĩa |
+| Situation | Result shape | Meaning |
 | --- | --- | --- |
-| Không có customer ACTIVE thuộc tenant A | `countByTenantIdAndStatus(...) == 0L` | Không có hàng khớp theo phạm vi/consistency |
-| Document key C999 không tồn tại | `existsById(key) == false` | Key không tìm được trong collection đã chọn |
-| Có ít nhất một customer ACTIVE | `countByTenantIdAndStatus(...) > 0L` | Có một hoặc nhiều hàng khớp |
-| Query SQL++ thiếu index, timeout, thiếu quyền | Exception | **Không** được chuyển thành `0L` |
-| Đọc JSON có lỗi ánh xạ | Exception hoặc lỗi truy cập dữ liệu | Cần xử lý lỗi, không coi là tập rỗng |
+| No ACTIVE customer in tenant A | `countByTenantIdAndStatus(...) == 0L` | No matching rows within scope/consistency |
+| Document key C999 does not exist | `existsById(key) == false` | Key not found in the selected collection |
+| At least one ACTIVE customer exists | `countByTenantIdAndStatus(...) > 0L` | One or more rows match |
+| SQL++ query missing index, timeout, insufficient permissions | Exception | **Must not** be converted into `0L` |
+| Reading JSON encounters mapping error | Exception or data access error | Must handle as error, not empty set |
 
-Việc trả `0` khi có exception làm báo cáo trở nên sai và có thể khiến hệ thống quyết định tạo dữ liệu trùng hoặc vượt hạn mức.
+Returning `0` when an exception occurs corrupts reports and can cause the system to create duplicate data or exceed quotas.
 
-## 8. `COUNT(*)`, `COUNT(1)`, `COUNT(field)` và `COUNT(DISTINCT ...)`
+## 8. `COUNT(*)`, `COUNT(1)`, `COUNT(field)`, and `COUNT(DISTINCT ...)`
 
-Trong SQL++, cách dùng biểu thức đếm ảnh hưởng trực tiếp tới **ý nghĩa thống kê**.
+In SQL++, the choice of count expression directly affects **statistical meaning**.
 
-### 8.1. Đếm số hàng đầu vào
+### 8.1. Counting Input Rows
 
 ```sql
 SELECT RAW COUNT(*)
@@ -333,9 +333,9 @@ FROM `appdata`.`sales`.`customers` AS c
 WHERE c.tenantId = "tenant-a";
 ```
 
-`COUNT(*)` đếm những hàng được tạo ra sau các bước `FROM`/`WHERE` tương ứng. `COUNT(1)` với hằng số khác `NULL`/`MISSING` thường cho cùng số hàng trong ví dụ này. Không nên khẳng định một cách máy móc rằng `COUNT(1)` luôn nhanh hơn `COUNT(*)`; optimizer có thể tối ưu chúng tương đương.
+`COUNT(*)` counts rows produced after the corresponding `FROM`/`WHERE` steps. `COUNT(1)` with a non-`NULL`/non-`MISSING` constant generally yields the same row count in this example. Avoid claiming mechanically that `COUNT(1)` is always faster than `COUNT(*)`; the optimizer can optimize them equivalently.
 
-### 8.2. Đếm số giá trị có mặt ở một trường
+### 8.2. Counting Present Values in a Field
 
 ```sql
 SELECT RAW COUNT(c.displayName)
@@ -343,9 +343,9 @@ FROM `appdata`.`sales`.`customers` AS c
 WHERE c.tenantId = "tenant-a";
 ```
 
-`COUNT(c.displayName)` không đếm các giá trị `NULL` hoặc `MISSING` của biểu thức. Vì vậy, kết quả có thể **nhỏ hơn** `COUNT(*)` nếu một số document chưa có tên hoặc chứa tên bằng `NULL`. Cần chọn biểu thức đúng mục tiêu: đếm customer hay đếm customer **có tên**.
+`COUNT(c.displayName)` excludes `NULL` or `MISSING` values of the expression. Consequently, the result can be **smaller than** `COUNT(*)` if some documents omit the name or have `NULL`. Choose the expression matching your goal: counting customers vs. counting customers **that have a name**.
 
-### 8.3. Đếm giá trị phân biệt
+### 8.3. Counting Distinct Values
 
 ```sql
 SELECT RAW COUNT(DISTINCT c.customerCode)
@@ -353,17 +353,17 @@ FROM `appdata`.`sales`.`customers` AS c
 WHERE c.tenantId = "tenant-a";
 ```
 
-`COUNT(DISTINCT ...)` đếm các giá trị phân biệt của biểu thức, sau khi loại giá trị không hợp lệ theo quy tắc của aggregate. Nó có thể cần nhiều công việc hơn đếm số hàng thông thường: duy trì tập giá trị khác nhau hoặc xử lý các bước tổng hợp tương ứng. Việc có hai document cùng `customerCode` không làm chúng thành cùng một document; chỉ **document key** có ràng buộc duy nhất trong collection.
+`COUNT(DISTINCT ...)` counts distinct values of the expression after excluding invalid values per aggregate rules. It can require more work than plain row counting: tracking a set of distinct values or executing corresponding aggregation stages. Having two documents with the same `customerCode` does not make them the same document; only the **document key** is constrained unique within a collection.
 
-### 8.4. Join, `UNNEST` và nguy cơ đếm lặp
+### 8.4. Joins, `UNNEST`, and Double-Counting Risks
 
-Khi SQL++ tạo thêm hàng bằng `JOIN` hoặc `UNNEST`, `COUNT(*)` đếm **hàng của kết quả trung gian**, không nhất thiết đếm số document gốc duy nhất.
+When SQL++ multiplies rows via `JOIN` or `UNNEST`, `COUNT(*)` counts **intermediate result rows**, not necessarily distinct source documents.
 
-Ví dụ mỗi customer có một mảng `tags`; `UNNEST` sẽ biến một customer có ba tag thành ba hàng. Nếu muốn đếm khách hàng duy nhất trong truy vấn như vậy, phải cân nhắc `COUNT(DISTINCT META(c).id)` hoặc thiết kế query khác phù hợp. Không lấy kết quả count sau join và mặc định đó là số document.
+For instance, if each customer has a `tags` array, `UNNEST` turns one customer with three tags into three rows. To count unique customers in such a query, consider `COUNT(DISTINCT META(c).id)` or an alternative query design. Never take a post-join count and assume it equals the document count.
 
-## 9. `GROUP BY`: tổng hợp theo nhóm
+## 9. `GROUP BY`: Grouping Aggregations
 
-Yêu cầu: “Trong tenant A, có bao nhiêu customer theo từng trạng thái?”
+Requirement: "In tenant A, how many customers are there in each status?"
 
 ```sql
 SELECT
@@ -375,7 +375,7 @@ GROUP BY c.status
 ORDER BY totalCustomers DESC;
 ```
 
-Kết quả minh họa:
+Illustrative result:
 
 | customerStatus | totalCustomers |
 | --- | ---: |
@@ -383,69 +383,69 @@ Kết quả minh họa:
 | INACTIVE | 210 |
 | SUSPENDED | 35 |
 
-Đây là dữ liệu **ví dụ để hiểu cấu trúc**, không phải số liệu thực của hệ thống.
+This is **sample data to illustrate structure**, not real system metrics.
 
-Đối với `GROUP BY`:
+For `GROUP BY`:
 
-- Mỗi nhóm cần duy trì thông tin tổng hợp. Chi phí phụ thuộc số hàng đầu vào và **số nhóm phân biệt**.
-- `ORDER BY totalCustomers DESC` có thể thêm bước sắp xếp.
-- Nếu chọn thêm trường không thuộc nhóm/aggregate, cần tuân thủ ngữ nghĩa SQL++ và xác định rõ cách tổng hợp.
-- Cần xử lý document thiếu trường `status` theo quy tắc dữ liệu mong muốn; không tự gán chúng là ACTIVE.
-- Một biểu đồ thống kê cập nhật liên tục cần xác định liệu kết quả cho phép chậm so với ghi mới hay phải dùng scan consistency mạnh hơn.
+- Each group requires maintaining aggregate state. Cost depends on input row count and **number of distinct groups**.
+- `ORDER BY totalCustomers DESC` can add a sorting stage.
+- Selecting non-grouped/non-aggregated fields must follow SQL++ rules and define aggregation semantics clearly.
+- Handle documents missing `status` according to business data rules; do not silently bucket them as ACTIVE.
+- Continuously refreshed charts must decide whether slight lag relative to new writes is acceptable or whether stronger scan consistency is needed.
 
-Nếu chỉ cần một số đếm cho `status = "ACTIVE"`, dùng `countByTenantIdAndStatus(...)` đơn giản hơn một query `GROUP BY` toàn bộ trạng thái.
+If you only need a single count for `status = "ACTIVE"`, `countByTenantIdAndStatus(...)` is simpler than a `GROUP BY` across all statuses.
 
-## 10. Chi phí: một giá trị trả về có thể đòi hỏi nhiều công việc
+## 10. Cost: Returning a Single Value Can Still Require Substantial Work
 
-Một `COUNT(*)` trả **một số duy nhất**, nhưng Query Service vẫn phải xác định **bao nhiêu hàng đủ điều kiện**. Số byte gửi về client nhỏ không có nghĩa công việc phía server rẻ.
+A `COUNT(*)` returns **one number**, yet the Query Service still has to determine **how many rows qualify**. Few bytes sent to the client does not mean server-side work is cheap.
 
 ```mermaid
 flowchart LR
     A["Repository countBy..."] --> B["SQL++ Query Service"]
-    B --> C["Optimizer chọn index"]
+    B --> C["Optimizer chooses index"]
     C --> D["Index scan / index aggregation"]
-    D --> E{"Index đủ dữ liệu?"}
-    E -->|Có| F["Tổng hợp từ index"]
-    E -->|Không| G["Fetch document nếu cần"]
+    D --> E{"Index covers data?"}
+    E -->|Yes| F["Aggregate from index"]
+    E -->|No| G["Fetch document if needed"]
     G --> F
-    F --> H["Trả một giá trị long"]
+    F --> H["Return a long value"]
 ```
 
-Sơ đồ mô tả các bước **có thể** xuất hiện trong một kế hoạch query, không cố định mọi truy vấn. Optimizer có thể dùng tối ưu hóa aggregate trên index khi phù hợp, hoặc phải quét nhiều mục index và fetch document.
+The diagram shows steps that **may** appear in a query plan, not a fixed shape for every query. The optimizer can apply index-level aggregation optimizations when eligible, or it may have to scan many index entries and fetch documents.
 
-| Cách làm | Dữ liệu tải về ứng dụng | Chi phí phía Couchbase cần lưu ý |
+| Approach | Data transferred to app | Couchbase-side cost to watch |
 | --- | --- | --- |
-| `existsById(key)` | `boolean` | Truy cập một key, không cần SQL++ index |
-| `findById(key)` | Một entity nếu có | Truy cập KV và truyền/ánh xạ JSON |
-| Derived `existsBy...` | `boolean` | SQL++ theo predicate; có thể dừng sớm nếu kế hoạch tối ưu |
-| `countBy...` | Một `long` | Phải xác định tập hàng khớp; chi phí index scan/aggregate |
-| `findBy...` rồi `list.size()` | Toàn bộ entity khớp | Fetch và truyền mọi document; có thể tốn nhiều hơn count |
-| `findAll()` rồi `stream().filter(...).count()` | Có thể toàn bộ tập entity | Rất tốn bộ nhớ, mạng và query; không nên dùng khi chỉ cần đếm |
-| `GROUP BY` nhiều trường | Nhiều hàng tổng hợp | Chi phí scan, nhóm, có thể sort/hash lớn |
-| `COUNT(DISTINCT field)` | Một số | Chi phí loại trùng và tính đa dạng giá trị |
+| `existsById(key)` | `boolean` | Single-key lookup, no SQL++ index required |
+| `findById(key)` | One entity if present | KV lookup and JSON transfer/mapping |
+| Derived `existsBy...` | `boolean` | SQL++ by predicates; may short-circuit if plan is optimal |
+| `countBy...` | One `long` | Must determine matching rows; index scan/aggregation cost |
+| `findBy...` then `list.size()` | All matching entities | Fetches and transfers every document; often far costlier than count |
+| `findAll()` then `stream().filter(...).count()` | Potentially the entire entity set | Very expensive in memory, network, and query load; avoid when only counting |
+| Multi-field `GROUP BY` | Multiple summary rows | Scan, grouping, and potentially large sort/hash cost |
+| `COUNT(DISTINCT field)` | One number | Deduplication and value-cardinality cost |
 
-**Quy tắc quan trọng:** khi chỉ cần **có ít nhất một** kết quả, không nên đếm tất cả hàng chỉ để kiểm tra `count > 0` nếu tồn tại đường lookup hoặc query tồn tại tối ưu hơn. Khi cần **đúng số lượng**, không nên tải toàn bộ entity vào ứng dụng chỉ để lấy `size()`.
+**Key rule:** when you only need **at least one** match, avoid counting all rows just to test `count > 0` if a key lookup or existence query is more efficient. When you need the **exact count**, avoid loading all entities into the application just to call `size()`.
 
-### 10.1. Không khẳng định `COUNT(*)` luôn quét mọi document
+### 10.1. Do Not Claim `COUNT(*)` Always Scans Every Document
 
-Nếu có index phù hợp, Query Service có thể đếm từ **các mục index**, thậm chí áp dụng tối ưu hóa aggregation, mà không fetch toàn bộ JSON. Vì vậy, cách diễn đạt đúng là: chi phí `count` phụ thuộc **số mục cần xét, index và execution plan**, chứ không mặc định phải đọc toàn bộ document.
+With a suitable index, the Query Service can count from **index entries**, and even apply aggregation pushdown, without fetching full JSON documents. Therefore, the accurate statement is: the cost of `count` depends on **entries inspected, indexes, and the execution plan**, rather than always reading every document.
 
-Ngược lại, một query count trên collection rất lớn, predicate thiếu tính chọn lọc hoặc index không phù hợp có thể vẫn đắt dù kết quả chỉ là một số.
+Conversely, a count query on a huge collection with low-selectivity predicates or an unsuitable index can still be expensive even though the result is a single number.
 
-### 10.2. Cardinality và selectivity
+### 10.2. Cardinality and Selectivity
 
-- **Cardinality:** số lượng giá trị phân biệt hoặc số hàng trong tập dữ liệu.
-- **Selectivity:** mức độ điều kiện WHERE thu hẹp tập dữ liệu.
+- **Cardinality:** number of distinct values or number of rows in a dataset.
+- **Selectivity:** how narrowly the WHERE predicate filters the dataset.
 
-Điều kiện `tenantId = "tenant-a"` trong một hệ thống có hàng nghìn tenant có thể chọn lọc tốt. Nhưng nếu tenant A chiếm 90% dữ liệu, việc đếm toàn bộ customer của tenant A vẫn phải xử lý một phạm vi lớn. Dự đoán chi phí cần dựa trên phân bố dữ liệu thực, không chỉ tên trường.
+The filter `tenantId = "tenant-a"` in a system with thousands of tenants can be highly selective. However, if tenant A accounts for 90% of all data, counting all customers of tenant A still processes a large range. Cost estimates must be based on actual data distribution, not just field names.
 
-### 10.3. Đếm lặp lại ở tần suất cao
+### 10.3. High-Frequency Repeated Counts
 
-Một dashboard có 100 ô thống kê, mỗi ô gọi `countBy...` riêng mỗi giây, có thể tạo tải lớn lên Query Service dù từng câu query khá nhanh. Cần cân nhắc gộp thống kê bằng một query có nhóm, cache ngắn hạn nếu cho phép, hoặc duy trì read model tổng hợp riêng khi cần tần suất đọc rất cao.
+A dashboard with 100 metric tiles, each running its own `countBy...` every second, can place heavy load on the Query Service even if each query is fairly fast. Consider consolidating metrics into one grouped query, short-lived caching where permitted, or maintaining a dedicated aggregated read model when read frequency is very high.
 
-## 11. Chọn index phù hợp cho `countBy...`
+## 11. Choosing Indexes for `countBy...`
 
-Giả sử truy vấn thường xuyên là:
+Suppose the frequent query is:
 
 ```sql
 SELECT RAW COUNT(1)
@@ -454,7 +454,7 @@ WHERE c.tenantId = $tenantId
   AND c.status = $status;
 ```
 
-Một chỉ mục minh họa:
+An illustrative index:
 
 ```sql
 CREATE INDEX ix_customers_tenant_status
@@ -464,9 +464,9 @@ ON `appdata`.`sales`.`customers`(
 );
 ```
 
-Với predicate theo `tenantId` và `status`, index có các trường này có thể giúp Query Service thu hẹp phạm vi quét. Nếu workload chủ yếu lọc tenant trước rồi status, thứ tự như trên thường là điểm khởi đầu hợp lý; cần đo và kiểm tra plan trên dữ liệu thực.
+With predicates on `tenantId` and `status`, an index containing these fields helps the Query Service narrow the scan range. If the workload filters by tenant first and then status, this field order is typically a reasonable starting point; measure and inspect plans on real data.
 
-Đối với truy vấn kiểm tra theo tenant và mã khách hàng:
+For existence checks by tenant and customer code:
 
 ```sql
 CREATE INDEX ix_customers_tenant_code
@@ -476,9 +476,9 @@ ON `appdata`.`sales`.`customers`(
 );
 ```
 
-Không bắt buộc tạo cả hai index ở mọi ứng dụng. Mỗi index làm tăng chi phí lưu trữ và duy trì khi insert, update, delete. Nếu có nhiều mẫu truy vấn, hãy chọn tập index dựa trên workload, thay vì tạo một index cho mỗi phương thức repository.
+You do not have to create both indexes in every application. Every index adds storage and write-maintenance cost on inserts, updates, and deletes. When there are many query patterns, design the index set around the overall workload rather than adding one index per repository method.
 
-### 11.1. Dùng `EXPLAIN` để kiểm tra
+### 11.1. Using `EXPLAIN` to Verify
 
 ```sql
 EXPLAIN
@@ -488,35 +488,35 @@ WHERE c.tenantId = "tenant-a"
   AND c.status = "ACTIVE";
 ```
 
-Những câu hỏi cần trả lời từ execution plan:
+Questions to answer from the execution plan:
 
-1. Query sử dụng index nào? Có phải index phù hợp với predicate?
-2. Có đang quét gần như toàn bộ index hoặc dùng primary index không?
-3. Có cần bước `Fetch` đọc nội dung document, hay phép đếm có thể được index cover?
-4. Có các bước aggregate, group, exchange hoặc sort gây chi phí lớn không?
-5. Độ trễ, số mục index xét và tải hệ thống thay đổi thế nào khi tập dữ liệu tăng?
+1. Which index does the query use? Is it the right index for the predicates?
+2. Is it scanning nearly the whole index or falling back to a primary index?
+3. Does it need a `Fetch` step to read document bodies, or can the index cover the count?
+4. Are there expensive aggregate, group, exchange, or sort operators?
+5. How do latency, scanned index entries, and system load scale as data grows?
 
-**Không chỉ nhìn thời gian của một lần chạy** trên dữ liệu vài trăm document; thử với số lượng, phân bố tenant/status, tải và topology gần production.
+**Do not look only at a single run's timing** over a few hundred documents; test with production-like volume, tenant/status distribution, load, and topology.
 
-### 11.2. Không lạm dụng primary index
+### 11.2. Do Not Overuse Primary Indexes
 
-Primary index giúp một số truy vấn được chạy mà không có secondary index theo thuộc tính, nhưng không phải giải pháp hiệu năng mặc định. Với thao tác count có điều kiện ổn định, secondary index phù hợp thường giảm số mục cần kiểm tra.
+A primary index allows some queries to run without attribute-specific secondary indexes, but it is not a default performance solution. For count operations with stable predicates, a targeted secondary index usually reduces inspected entries.
 
-### 11.3. Đúng keyspace
+### 11.3. Right Keyspace
 
-Index tạo trên `appdata.sales.customers` không dùng trực tiếp cho `appdata.sales.archived`. Nếu `countBy...` trả số bất ngờ hoặc SQL++ báo lỗi index, xác minh bucket/scope/collection đang được Spring Data map, không chỉ nhìn tên repository.
+An index created on `appdata.sales.customers` does not directly serve `appdata.sales.archived`. If `countBy...` returns surprising numbers or SQL++ reports a missing index, verify the bucket/scope/collection mapped by Spring Data, not just the repository name.
 
-## 12. Tính nhất quán: vừa ghi xong, `count` đã cập nhật chưa?
+## 12. Consistency: Right After Writing, Is `count` Updated Yet?
 
-### 12.1. KV và index có đường cập nhật khác nhau
+### 12.1. KV and Indexes Have Different Update Paths
 
-Ví dụ:
+Example:
 
 ```java
 Customer customer = new Customer(
         "customer::tenant-a::C105",
         "tenant-a", "C105",
-        "Hạnh", "ACTIVE", 0);
+        "Hanh", "ACTIVE", 0);
 
 Customer saved = repository.save(customer);
 
@@ -525,17 +525,17 @@ long activeCount = repository.countByTenantIdAndStatus(
         "tenant-a", "ACTIVE");
 ```
 
-`existsById` dùng đường KV theo key. `countByTenantIdAndStatus` thường thực thi SQL++ dựa trên index. Couchbase có thể cập nhật index **bất đồng bộ** so với mutation. Do đó, với scan consistency thấp, query count có thể chưa phản ánh ngay document vừa ghi, dù KV đã thấy key đó.
+`existsById` uses the key-based KV path. `countByTenantIdAndStatus` typically executes SQL++ over an index. Couchbase can update indexes **asynchronously** relative to mutations. Therefore, under low scan consistency, a count query may not yet reflect the newly written document even though KV already sees the key.
 
-### 12.2. Những mức scan consistency quan trọng
+### 12.2. Important Scan Consistency Levels
 
-| Mức | Ý nghĩa khái quát | Chi phí/giới hạn |
+| Level | General meaning | Cost / trade-off |
 | --- | --- | --- |
-| `NOT_BOUNDED` | Query không chờ index cập nhật đến một mốc mutation cụ thể; thường là mặc định | Có thể tạm chưa thấy ghi mới |
-| `REQUEST_PLUS` | Chờ index bắt kịp những thay đổi trước lúc yêu cầu theo ngữ nghĩa chế độ | Có thể tăng độ trễ, đặc biệt khi index đang chậm |
-| Nhất quán theo mutation state, ví dụ `AT_PLUS` | Chờ index đến những mutation đã ghi nhận | Cần có metadata mutation và API hỗ trợ |
+| `NOT_BOUNDED` | Query does not wait for indexes to catch up to a specific mutation point; typically the default | May temporarily miss recent writes |
+| `REQUEST_PLUS` | Waits for indexes to catch up to changes before the request per mode semantics | Can increase latency, especially when index lag is high |
+| Mutation-state consistency, e.g., `AT_PLUS` | Waits for indexes up to recorded mutations | Requires mutation metadata and supporting APIs |
 
-Ví dụ yêu cầu mức `REQUEST_PLUS` qua Couchbase Java SDK (minh họa độc lập với repository):
+Example requesting `REQUEST_PLUS` via the Couchbase Java SDK (illustrated independently of repositories):
 
 ```java
 import com.couchbase.client.java.Cluster;
@@ -545,7 +545,7 @@ import com.couchbase.client.java.query.QueryScanConsistency;
 
 import static com.couchbase.client.java.query.QueryOptions.queryOptions;
 
-// cluster đã được khởi tạo/cấu hình trước đó:
+// cluster was initialized/configured beforehand:
 QueryResult queryResult = cluster.query(
         "SELECT RAW COUNT(1) " +
         "FROM `appdata`.`sales`.`customers` AS c " +
@@ -559,15 +559,15 @@ QueryResult queryResult = cluster.query(
                 .scanConsistency(QueryScanConsistency.REQUEST_PLUS));
 ```
 
-Đoạn mã cho thấy nguyên tắc cấu hình query ở **SDK**, không có nghĩa mọi derived method `countBy...` tự động kế thừa mức `REQUEST_PLUS`. Cách cấu hình tính nhất quán cho Spring Data cụ thể cần đối chiếu phiên bản đang dùng.
+This snippet shows how to configure consistency in the **SDK**; it does not mean all derived `countBy...` methods automatically inherit `REQUEST_PLUS`. How consistency is configured in Spring Data must be checked against your specific version.
 
-**`REQUEST_PLUS` không biến COUNT thành transaction** và không đảm bảo rằng một tập document sẽ không tiếp tục thay đổi trong lúc ứng dụng xử lý kết quả. Nó giải quyết độ trễ của index theo ngữ nghĩa scan consistency, không phải vấn đề nhiều bước đọc–ghi hay toàn bộ hệ thống đứng yên.
+**`REQUEST_PLUS` does not turn COUNT into a transaction** and does not guarantee that the document set stays frozen while the application processes the result. It addresses index lag according to scan consistency semantics, not multi-step read–write races or system-wide isolation.
 
-## 13. TTL, soft delete và định nghĩa “đang tồn tại”
+## 13. TTL, Soft Deletes, and Defining "Existing"
 
-Một document Couchbase có thể được gán TTL. Khi hết hạn, `existsById(key)` có thể trả false; SQL++ query cũng không còn tính document đã hết hiệu lực vào tập kết quả theo trạng thái index/consistency. Do đó, một `count` giảm không nhất thiết do ứng dụng gọi `deleteById`.
+A Couchbase document may have a TTL assigned. Upon expiration, `existsById(key)` can return false; SQL++ queries will also stop including expired documents in results depending on index/consistency state. Thus, a decreasing `count` does not necessarily mean the application called `deleteById`.
 
-Ứng dụng cũng có thể dùng **soft delete**, ví dụ có trường:
+Applications may also use **soft deletes**, e.g., storing a field:
 
 ```json
 {
@@ -577,22 +577,22 @@ Một document Couchbase có thể được gán TTL. Khi hết hạn, `existsBy
 }
 ```
 
-Document vẫn tồn tại theo key, vì vậy `existsById(key)` vẫn có thể là true. Nhưng nếu định nghĩa “customer còn hoạt động” là `status = "ACTIVE"`, phương thức `countByTenantIdAndStatus("tenant-a", "ACTIVE")` sẽ không đếm nó.
+The document still exists by key, so `existsById(key)` remains true. Yet if "active customer" is defined as `status = "ACTIVE"`, `countByTenantIdAndStatus("tenant-a", "ACTIVE")` will not count it.
 
-| Câu hỏi | Cách định nghĩa |
+| Question | How to define it |
 | --- | --- |
-| Document có key trên storage không? | `existsById(fullKey)` |
-| Có customer nghiệp vụ đang hoạt động không? | Query lọc `status = "ACTIVE"` và tenant |
-| Có bao nhiêu customer không bị soft delete? | Query lọc trạng thái theo quy tắc nghiệp vụ |
-| Có bao nhiêu document đã từng tồn tại trong lịch sử? | Không thể suy trực tiếp từ document hiện tại; cần audit/event history hoặc số liệu lịch sử |
+| Does the document with that key exist in storage? | `existsById(fullKey)` |
+| Is there an active business customer? | Query filtering `status = "ACTIVE"` and tenant |
+| How many non-soft-deleted customers exist? | Query filtering status per business rules |
+| How many documents ever existed historically? | Cannot be inferred directly from current documents; requires audit/event history or historical metrics |
 
-Khi thiết kế thống kê, hãy ghi rõ điều kiện tenant, status, thời gian, TTL và collection; tránh đặt tên biến chung chung `total` mà không biết tổng của tập nào.
+When designing statistics, explicitly state tenant, status, time, TTL, and collection conditions; avoid generic variable names like `total` without knowing which set is being summed.
 
-## 14. Race condition: vì sao `exists`/`count` không đủ để bảo vệ thao tác ghi?
+## 14. Race Conditions: Why `exists`/`count` Cannot Guard Write Operations
 
-### 14.1. `existsById` rồi `save` có thể bị chen ngang
+### 14.1. `existsById` Followed by `save` Can Be Interleaved
 
-Mẫu dễ gây lỗi:
+Error-prone pattern:
 
 ```java
 String key = "customer::tenant-a::C102";
@@ -602,9 +602,9 @@ if (!repository.existsById(key)) {
 }
 ```
 
-Hai request A và B có thể cùng đọc “chưa tồn tại”, sau đó cùng ghi. Nếu đường `save` cho phép upsert hoặc mapping không thực hiện insert-only, dữ liệu có thể bị ghi đè. Thao tác kiểm tra tồn tại và ghi là **hai bước riêng**.
+Two requests A and B can both read "does not exist", then both write. If the `save` path permits upsert or mapping does not enforce insert-only, data can be overwritten. Checking existence and writing are **two separate steps**.
 
-Với yêu cầu “chỉ tạo nếu key chưa tồn tại”, hãy dùng thao tác insert-only nguyên tử mà Couchbase hỗ trợ, ví dụ:
+For "create only if the key does not exist", use an atomic insert-only operation supported by Couchbase, for example:
 
 ```java
 import org.springframework.data.couchbase.core.CouchbaseTemplate;
@@ -615,11 +615,11 @@ public Customer createOnly(
 }
 ```
 
-Khả năng và chữ ký của fluent API cần kiểm tra trên phiên bản Spring Data Couchbase sử dụng; ý nghĩa cốt lõi là **điều kiện key chưa tồn tại được kiểm tra tại thao tác ghi**, không phải ở một query tiền kiểm tách rời. Có thể dùng SDK `insert` tương ứng.
+Fluent API availability and signatures should be verified on your Spring Data Couchbase version; the core principle is that **key non-existence is checked atomically at write time**, not in a separate pre-check query. The SDK's `insert` can also be used.
 
-### 14.2. `count < limit` rồi tạo document không bảo đảm quota
+### 14.2. `count < limit` Followed by Creating a Document Does Not Enforce Quotas
 
-Giả sử tenant chỉ được phép có tối đa 100 customer ACTIVE:
+Suppose a tenant is allowed at most 100 ACTIVE customers:
 
 ```java
 long count = repository.countByTenantIdAndStatus(
@@ -630,35 +630,35 @@ if (count < 100) {
 }
 ```
 
-Đây **không phải** cơ chế thực thi hạn mức an toàn trong môi trường cạnh tranh:
+This is **not** a safe quota enforcement mechanism under concurrency:
 
-- Hai request có thể cùng đọc `count = 99` rồi cùng tạo customer mới, dẫn đến 101.
-- Nếu query dùng index chưa bắt kịp, giá trị đếm còn có thể cũ ngay trước khi có request đồng thời.
-- Một request khác có thể kích hoạt/xóa/đổi trạng thái customer giữa lúc đếm và ghi.
+- Two requests can both read `count = 99` and both create a new customer, resulting in 101.
+- If the query uses an index that lags behind, the count can already be stale even before concurrent requests arrive.
+- Another request can activate, delete, or change customer status between counting and writing.
 
-Nếu hạn mức là **bất biến bắt buộc**, cần thiết kế cơ chế đồng bộ ở thời điểm ghi: transaction cho những thao tác liên quan, document quản lý quota với CAS kết hợp cơ chế commit/khôi phục phù hợp, hoặc workflow phân bổ slot/idempotency có bảo đảm rõ ràng. Chỉ CAS trên document quota mà ghi customer ở một mutation độc lập vẫn có thể tạo trạng thái hoàn tất một phần nếu không có transaction hoặc phục hồi tương ứng.
+If the quota is a **strict invariant**, design synchronization at write time: transactions covering the related operations, a quota-tracking document with CAS combined with proper commit/recovery mechanics, or an explicit slot-allocation/idempotency workflow. Using CAS only on a quota document while writing the customer in an independent mutation can still leave partial state without a transaction or compensating recovery.
 
-### 14.3. Không dùng `count()+1` làm ID
+### 14.3. Never Use `count() + 1` as an ID
 
-`count() + 1` không phải bộ tạo ID an toàn. Document có thể bị xóa, TTL hết hạn hoặc nhiều request cùng đọc một count. Kết quả có thể trùng hoặc thấp hơn ID đã cấp trước đây.
+`count() + 1` is not a safe ID generator. Documents can be deleted, TTLs can expire, or concurrent requests can read the same count. Resulting IDs can collide or drop below previously issued IDs.
 
-Nên chọn document key bất biến dựa trên ID nghiệp vụ thật sự duy nhất, UUID, hoặc cơ chế cấp ID được thiết kế để tránh cạnh tranh. Không dùng thứ tự số lượng document hiện tại làm nguồn định danh.
+Choose immutable document keys derived from genuinely unique business IDs, UUIDs, or a contention-safe ID allocation mechanism. Never use current document count as an identifier source.
 
-## 15. Thống kê nhiều nhóm: truy vấn trực tiếp hay read model?
+## 15. Multi-Group Statistics: Direct Queries or Read Models?
 
-Đối với dashboard dùng nhiều chỉ số theo tenant, cách chạy query mỗi lần truy cập có thể không hiệu quả khi số document rất lớn hoặc lưu lượng đọc cao.
+For dashboards displaying many tenant metrics, running queries on every page load can become inefficient at high document counts or high read traffic.
 
-Có ba hướng chính:
+There are three main approaches:
 
-| Hướng | Phù hợp khi | Đánh đổi |
+| Approach | Best suited when | Trade-offs |
 | --- | --- | --- |
-| `countBy...`/SQL++ trực tiếp | Truy vấn không quá dày, cần số đếm linh hoạt theo điều kiện | Phụ thuộc index, Query Service, consistency |
-| SQL++ `GROUP BY` trong một query | Cần nhiều nhóm thống kê cùng lúc | Có thể tốn scan/aggregate nhưng giảm nhiều lời gọi riêng |
-| Document thống kê riêng (*materialized counter/read model*) | Chỉ số cố định, được đọc rất thường xuyên | Phải duy trì đồng bộ, xử lý trùng sự kiện, retry và sai lệch |
+| Direct `countBy...`/SQL++ | Moderate query frequency, flexible ad-hoc filters needed | Depends on indexes, Query Service, consistency |
+| Single SQL++ `GROUP BY` query | Multiple breakdown groups needed together | Can incur scan/aggregate cost, but reduces separate query calls |
+| Dedicated summary document (*materialized counter/read model*) | Fixed metrics read very frequently | Must maintain synchronization, handle duplicate events, retries, and drift |
 
-### 15.1. Ví dụ read model
+### 15.1. Read Model Example
 
-Có thể lưu một document:
+You can store a summary document:
 
 ```text
 Key: customer-stats::tenant-a
@@ -673,25 +673,25 @@ Key: customer-stats::tenant-a
 }
 ```
 
-Đọc một document thống kê bằng KV có thể tiết kiệm chi phí hơn chạy nhiều câu SQL++ COUNT trên tập dữ liệu lớn. Tuy nhiên, **tính đúng của số đếm phải được thiết kế**: thay đổi status, TTL, xóa, retry và ghi đồng thời đều có thể làm lệch counter.
+Reading a summary document via KV can be much cheaper than running multiple SQL++ COUNT queries over large datasets. However, **count accuracy must be designed intentionally**: status changes, TTLs, deletions, retries, and concurrent writes can all cause counters to drift.
 
-- **Eventual consistency chấp nhận được:** cập nhật read model bất đồng bộ, ghi rõ thời điểm `lastUpdated` và cơ chế tái đối soát.
-- **Cần exact count ở thời điểm commit:** dùng transaction/thiết kế nhất quán hỗ trợ cập nhật document nghiệp vụ và thống kê cùng một đơn vị.
-- **Counter tăng/giảm nguyên tử trên một key:** chỉ giải quyết cạnh tranh đối với chính counter; không tự đảm bảo mutation của customer và counter cùng commit.
-- **TTL và soft delete:** phải có chính sách giảm/điều chỉnh count khi document rời tập dữ liệu nghiệp vụ; không suy ra số lượng hiện tại chỉ từ tổng số lượt tạo.
+- **Eventual consistency acceptable:** update the read model asynchronously, record `lastUpdated`, and run periodic reconciliation.
+- **Exact count required at commit time:** use transactions or a consistency design that updates the business document and statistics as one unit.
+- **Atomic increment/decrement on a counter key:** resolves contention on the counter itself only; it does not automatically make the customer mutation and counter update commit together.
+- **TTL and soft deletes:** establish a policy to decrement/adjust counts when documents leave the active business set; never compute current totals solely from creation counts.
 
-Không cache count vô thời hạn nếu dữ liệu được dùng cho quyết định quan trọng. Hãy xác định rõ độ mới chấp nhận được cho từng mục đích: hiển thị dashboard, báo cáo kiểm toán, tính phí hoặc hạn mức.
+Do not cache counts indefinitely when numbers drive critical decisions. Define acceptable staleness per use case: dashboard display, audit reporting, billing, or quota enforcement.
 
-### 15.2. Chọn độ chính xác theo câu hỏi
+### 15.2. Choosing Precision by Question
 
-- **Giao diện tổng quan:** số đếm chậm vài giây có thể chấp nhận được nếu sản phẩm công bố rõ tính chất.
-- **Báo cáo vận hành định kỳ:** có thể chạy query theo đợt, lưu thời điểm snapshot và lưu thông tin bộ lọc.
-- **Kiểm toán, thanh toán hoặc quota chặt:** cần bất biến và mô hình giao dịch/đối soát; không dùng một phép COUNT tùy thời điểm như khóa đồng thời.
-- **Đếm danh sách dùng cho phân trang:** số total có thể biến động khi dữ liệu thay đổi; lựa chọn `Page` hay `Slice` phụ thuộc việc có thật sự cần tổng số chính xác không.
+- **Overview UI:** counts lagging by a few seconds may be acceptable if the product clearly communicates this behavior.
+- **Periodic operational reports:** can run batch queries, store snapshot timestamps, and record filter parameters.
+- **Auditing, billing, or strict quotas:** require invariants and transactional/reconciliation models; never use a point-in-time COUNT as a concurrency lock.
+- **Pagination totals:** total counts can shift as data changes; choosing `Page` vs. `Slice` depends on whether an exact total is truly needed.
 
-## 16. `Page` và chi phí count ẩn trong phân trang
+## 16. `Page` and Hidden Count Costs in Pagination
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.data.domain.Page;
@@ -706,7 +706,7 @@ public interface CustomerPageRepository
 }
 ```
 
-Khi trả `Page<Customer>`, ứng dụng có thể cần cả **dữ liệu của trang hiện tại** và **tổng số kết quả**. Tùy repository/implementation, total count có thể cần một truy vấn tổng hợp bổ sung. Với bảng lớn, phần lấy tổng có thể đóng góp đáng kể vào độ trễ dù trang chỉ có 20 hàng.
+When returning `Page<Customer>`, the application may need both **the current page's data** and **the total result count**. Depending on the repository/implementation, the total count can trigger an additional aggregation query. On large tables, computing the total can contribute substantially to latency even when a page only returns 20 rows.
 
 ```java
 import org.springframework.data.domain.PageRequest;
@@ -719,15 +719,15 @@ Page<Customer> page =
 long total = page.getTotalElements();
 ```
 
-`PageRequest.of(0, 20)` giới hạn **kích thước trang dữ liệu**, không có nghĩa phép đếm tổng chỉ xét 20 document. Nếu chỉ cần biết còn trang tiếp theo, có thể cân nhắc `Slice<T>` ở những phiên bản repository hỗ trợ, hoặc một thiết kế cursor/keyset phù hợp, để tránh yêu cầu tổng số mọi lần đọc.
+`PageRequest.of(0, 20)` limits **the page payload size**, not the number of documents examined for the total count. If you only need to know whether a next page exists, consider `Slice<T>` in supported repository versions, or a cursor/keyset design, to avoid requesting total counts on every read.
 
-Không giả định `Page` là snapshot nhất quán giữa dữ liệu trang và tổng số trong môi trường có ghi/xóa đồng thời. Nếu nghiệp vụ cần snapshot đúng một thời điểm, phải xem xét chiến lược nhất quán khác.
+Do not assume `Page` is a consistent snapshot between page items and total count under concurrent writes/deletes. If business logic requires a point-in-time snapshot, evaluate another consistency strategy.
 
-## 17. Reactive: Mono/Flux không làm count miễn phí
+## 17. Reactive: `Mono`/`Flux` Do Not Make Counting Free
 
-Trong ứng dụng reactive, `ReactiveCouchbaseRepository` thường biểu diễn một kết quả đơn bằng `Mono<T>` và tập kết quả bằng `Flux<T>`.
+In reactive applications, `ReactiveCouchbaseRepository` typically represents single results with `Mono<T>` and result streams with `Flux<T>`.
 
-Ví dụ:
+Example:
 
 ```java
 package com.example.customer;
@@ -747,7 +747,7 @@ public interface ReactiveCustomerRepository
 }
 ```
 
-Sử dụng:
+Usage:
 
 ```java
 Mono<Boolean> existsByKey =
@@ -763,15 +763,15 @@ Flux<Customer> activeCustomers =
                 "tenant-a", "ACTIVE");
 ```
 
-`Mono<Boolean>` có thể phát `false`, `Mono<Long>` có thể phát `0L`: đó vẫn là **giá trị hợp lệ**, không phải `Mono.empty()`. Nếu query không thực thi được, publisher phát tín hiệu lỗi `onError`; không nên biến mọi lỗi thành `0L`/`false`.
+`Mono<Boolean>` can emit `false` and `Mono<Long>` can emit `0L`: those are still **valid values**, not `Mono.empty()`. If the query fails to execute, the publisher emits an `onError` signal; never turn every error into `0L`/`false`.
 
-Reactive giúp điều phối thao tác bất đồng bộ và sử dụng thread hợp lý, nhưng SQL++ count vẫn cần index/aggregation và vẫn chịu ảnh hưởng consistency. Tránh tạo nhiều query tổng hợp song song không giới hạn chỉ vì các API đều trả `Mono`.
+Reactive helps coordinate asynchronous operations and utilize threads efficiently, yet SQL++ counts still require indexes/aggregation and remain subject to scan consistency. Avoid firing unbounded parallel aggregation queries merely because APIs return `Mono`.
 
-Nếu cần thống kê ngay sau mutation trong một luồng reactive, hãy làm rõ điểm phát mutation, consistency của query kế tiếp và điều kiện nghiệp vụ. Không gọi `block()` tùy tiện trong request pipeline reactive.
+If statistics are needed right after a mutation in a reactive flow, clarify mutation completion points, the subsequent query's scan consistency, and business requirements. Never call `block()` arbitrarily inside a reactive request pipeline.
 
-## 18. Thực hành: đo đúng đường truy cập và độ trễ
+## 18. Practice: Measuring the Right Access Path and Latency
 
-Tạo dữ liệu thử nghiệm trong `appdata.sales.customers`:
+Create test data in `appdata.sales.customers`:
 
 | Document key | tenantId | customerCode | status |
 | --- | --- | --- | --- |
@@ -780,55 +780,55 @@ Tạo dữ liệu thử nghiệm trong `appdata.sales.customers`:
 | `customer::tenant-a::C103` | tenant-a | C103 | INACTIVE |
 | `customer::tenant-b::C102` | tenant-b | C102 | ACTIVE |
 
-Thực hiện các bước:
+Perform the steps:
 
-1. **Key existence:** gọi `existsById("customer::tenant-a::C102")`, `existsById("customer::tenant-a::C999")` và `existsById("C102")`; giải thích từng kết quả.
-2. **Đếm theo JSON:** gọi `countByTenantIdAndStatus("tenant-a", "ACTIVE")`; với dữ liệu mẫu, dự kiến `2L`. Gọi thêm với `"SUSPENDED"` để quan sát `0L`.
-3. **Đếm đúng phạm vi:** so sánh `count()`, `countByTenantId("tenant-a")` và `SELECT RAW COUNT(*) FROM ...`. Nếu có thêm loại entity khác trong collection, phân tích ảnh hưởng của mapping/discriminator.
-4. **Index:** trước và sau khi tạo `ix_customers_tenant_status`, dùng `EXPLAIN` kiểm tra query count. Ghi lại index được chọn, số mục scan/fetch và độ trễ trên dữ liệu đại diện.
-5. **Nhất quán:** ghi thêm C104 ACTIVE rồi gọi `existsById` và `countByTenantIdAndStatus` gần nhau; thử mức `REQUEST_PLUS` khi cần nhìn thấy ghi mới.
-6. **`COUNT(field)`:** thêm một document không có `displayName` và so sánh `COUNT(*)` với `COUNT(c.displayName)`.
-7. **`GROUP BY`:** tính số customer theo `status` và đối chiếu tổng các nhóm với `COUNT(*)` khi các nhóm bao phủ mọi hàng.
-8. **Race condition:** mô phỏng hai request cùng thấy `count = 2` và cùng tạo customer dưới hạn mức 3; giải thích vì sao bộ đếm tiền kiểm không đảm bảo giới hạn.
-9. **Pagination:** lấy trang 2–3 phần tử và quan sát chi phí tính `totalElements` nếu `Page` yêu cầu truy vấn đếm.
-10. **Reactive:** thử `Mono<Long>` count khi không có kết quả; xác nhận nó phát `0L` chứ không hoàn tất rỗng.
+1. **Key existence:** call `existsById("customer::tenant-a::C102")`, `existsById("customer::tenant-a::C999")`, and `existsById("C102")`; explain each outcome.
+2. **Count by JSON:** call `countByTenantIdAndStatus("tenant-a", "ACTIVE")`; with sample data, expect `2L`. Also call with `"SUSPENDED"` to observe `0L`.
+3. **Count the right scope:** compare `count()`, `countByTenantId("tenant-a")`, and `SELECT RAW COUNT(*) FROM ...`. If another entity type exists in the collection, analyze the effect of mapping/discriminators.
+4. **Indexes:** before and after creating `ix_customers_tenant_status`, inspect the count query with `EXPLAIN`. Record the chosen index, scanned/fetched entries, and latency on representative data.
+5. **Consistency:** insert C104 ACTIVE and then call `existsById` and `countByTenantIdAndStatus` closely together; test `REQUEST_PLUS` when immediate visibility of recent writes is needed.
+6. **`COUNT(field)`:** add a document without `displayName` and compare `COUNT(*)` with `COUNT(c.displayName)`.
+7. **`GROUP BY`:** count customers by `status` and reconcile the sum of groups against `COUNT(*)` when groups cover all rows.
+8. **Race condition:** simulate two requests both seeing `count = 2` and both creating a customer under a limit of 3; explain why a pre-check counter does not enforce the limit.
+9. **Pagination:** fetch a page of 2–3 items and observe the cost of computing `totalElements` when `Page` triggers a count query.
+10. **Reactive:** test `Mono<Long>` count when no rows match; confirm it emits `0L` rather than completing empty.
 
-Chỉ dùng dữ liệu và collection thử nghiệm. Độ trễ và plan phụ thuộc phiên bản Couchbase, phân bố dữ liệu, topology, index và tải thực tế; không rút ra kết luận hiệu năng từ bốn document mẫu.
+Use test data and collections only. Latency and plans depend on Couchbase version, data distribution, topology, indexes, and real load; do not draw performance conclusions from four sample documents.
 
-## 19. Lỗi phổ biến và cách xử lý
+## 19. Common Errors and How to Handle Them
 
-| Dấu hiệu | Nguyên nhân thường gặp | Hướng kiểm tra/xử lý |
+| Symptom | Common cause | What to check / how to handle |
 | --- | --- | --- |
-| `existsById("C102")` trả false dù thấy khách hàng C102 | Truyền mã nghiệp vụ thay cho document key | Dùng key đầy đủ, kiểm tra collection |
-| `existsById(key)` true nhưng `countBy...` chưa tăng | SQL++ index chưa theo kịp mutation hoặc khác bộ lọc | Kiểm tra scan consistency, tenant/status và mapping |
-| `count()` khác truy vấn count thủ công | Khác keyspace, type discriminator hoặc điều kiện query | So sánh SQL++ thực tế, không giả định cùng phạm vi |
-| `countBy...` chạy chậm | Predicate kém chọn lọc hoặc index chưa phù hợp | Xem `EXPLAIN`, đo index scan, thiết kế index |
-| Query count báo “no index available” | Thiếu index SQL++ | Tạo/điều chỉnh index trên đúng collection |
-| Truy vấn trả `0` khi lẽ ra có dữ liệu | Keyspace sai, filter sai, index chưa cập nhật | Kiểm tra từng giả thuyết, phân biệt với lỗi |
-| `COUNT(field)` nhỏ hơn `COUNT(*)` | Có giá trị NULL/MISSING | Chọn biểu thức đếm theo mục tiêu |
-| `GROUP BY` cho tổng lớn hơn số document | Có JOIN/UNNEST nhân hàng | Xét lại tập hàng trung gian và DISTINCT |
-| Quota vượt giới hạn dù đã `count < limit` | Request cạnh tranh, query count cũ | Thực thi bất biến ở thao tác ghi/transaction |
-| ID trùng khi dùng `count()+1` | Xóa, TTL, race condition | Dùng chiến lược ID ổn định/duy nhất |
-| Dashboard làm Query Service quá tải | Quá nhiều truy vấn count liên tục | Gộp query, cache có TTL hoặc read model |
-| Reactive count phát lỗi | Lỗi truy vấn/hạ tầng | Xử lý `onError`, không tự trả `0L` |
+| `existsById("C102")` returns false even though customer C102 exists | Business code passed instead of document key | Pass the full key; verify collection |
+| `existsById(key)` is true but `countBy...` has not incremented | SQL++ index lags behind mutation or filter differs | Check scan consistency, tenant/status, and mapping |
+| `count()` differs from manual count query | Different keyspace, type discriminator, or query filter | Compare actual generated SQL++; do not assume identical scope |
+| `countBy...` runs slowly | Low-selectivity predicate or unsuitable index | Inspect `EXPLAIN`, measure index scan, design index |
+| Count query reports "no index available" | Missing SQL++ index | Create/adjust index on the right collection |
+| Query returns `0` when data should exist | Wrong keyspace, wrong filter, stale index | Check each hypothesis; distinguish from errors |
+| `COUNT(field)` is smaller than `COUNT(*)` | `NULL`/`MISSING` values present | Choose count expression matching the goal |
+| `GROUP BY` sum exceeds document count | `JOIN`/`UNNEST` multiplied rows | Re-examine intermediate rows and `DISTINCT` |
+| Quota exceeded despite `count < limit` | Concurrent requests, stale count query | Enforce invariant at write/transaction time |
+| Duplicate IDs when using `count() + 1` | Deletions, TTL, race conditions | Use a stable/unique ID generation strategy |
+| Dashboard overloads Query Service | Too many continuous count queries | Consolidate queries, cache with TTL, or use a read model |
+| Reactive count emits an error | Query/infrastructure failure | Handle `onError`; do not silently return `0L` |
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-Check Questions
 
-1. `existsById(id)` và `existsByTenantIdAndCustomerCode(...)` khác nhau ở đầu vào và đường thực thi thế nào?
-2. Vì sao `COUNT(*)` trả một số nhưng vẫn có thể cần quét một lượng lớn mục index?
-3. Khi chỉ cần biết có khách hàng ACTIVE nào không, vì sao không nhất thiết phải đếm toàn bộ khách hàng ACTIVE?
-4. `COUNT(c.displayName)` có thể nhỏ hơn `COUNT(*)` trong trường hợp nào?
-5. `COUNT(DISTINCT c.customerCode)` trả lời câu hỏi khác `COUNT(*)` ra sao?
-6. Vì sao không dùng `existsById` rồi `save` để bảo đảm key mới?
-7. Vì sao `countByTenantIdAndStatus(...) < limit` chưa đủ thực thi quota?
-8. Tại sao `REQUEST_PLUS` có thể giúp đếm phản ánh ghi mới, nhưng không biến một chuỗi thao tác thành transaction?
-9. `Page<Customer>` trả 20 document có đồng nghĩa chỉ phải xét 20 document khi tính `getTotalElements()` không?
-10. Một document có `status = "DELETED"` vẫn có thể khiến `existsById(key)` trả true vì sao?
-11. Khi nào read model thống kê phù hợp hơn SQL++ COUNT trực tiếp, và cần giải quyết vấn đề nhất quán nào?
-12. `Mono<Long>` phát `0L` khác `Mono.empty()` và `onError` như thế nào?
+1. How do `existsById(id)` and `existsByTenantIdAndCustomerCode(...)` differ in input and execution path?
+2. Why does `COUNT(*)` return a single number yet still potentially scan a large number of index entries?
+3. When you only need to know whether any ACTIVE customer exists, why is counting all ACTIVE customers not always necessary?
+4. Under what condition can `COUNT(c.displayName)` be smaller than `COUNT(*)`?
+5. How does `COUNT(DISTINCT c.customerCode)` answer a different question from `COUNT(*)`?
+6. Why should you not use `existsById` then `save` to guarantee a new key?
+7. Why is `countByTenantIdAndStatus(...) < limit` insufficient to enforce a quota?
+8. Why can `REQUEST_PLUS` make a count reflect recent writes without turning a sequence of operations into a transaction?
+9. Does `Page<Customer>` returning 20 documents mean only 20 documents are examined when computing `getTotalElements()`?
+10. Why can a document with `status = "DELETED"` still cause `existsById(key)` to return true?
+11. When is a summary read model better than direct SQL++ COUNT, and what consistency problems must it solve?
+12. How does a `Mono<Long>` emitting `0L` differ from `Mono.empty()` and `onError`?
 
-## 21. Ghi nhớ
+## 21. Key Takeaways
 
-**`existsById` là phép kiểm tra theo document key; các phép `count` và `existsBy...` trên trường JSON thường sử dụng SQL++ và chỉ mục.** Chi phí của một phép tổng hợp phụ thuộc số mục cần xét, tính chọn lọc của bộ lọc, index, bước fetch/group/sort và mức scan consistency, **không phụ thuộc vào việc kết quả chỉ chứa một số hay một boolean**.
+**`existsById` checks by document key; `count` and `existsBy...` over JSON fields typically use SQL++ and indexes.** The cost of an aggregation depends on inspected entries, filter selectivity, indexes, fetch/group/sort stages, and scan consistency—**not on the fact that the output is a single number or boolean**.
 
-Dùng `exists` khi chỉ cần câu trả lời có/không, dùng `count` khi cần số lượng chính xác theo phạm vi được định nghĩa rõ, và dùng `GROUP BY` khi cần phân tích nhiều nhóm. Đừng biến `exists`/`count` thành khóa đồng thời cho thao tác ghi: hãy dùng insert-only, CAS, transaction hoặc idempotency đúng với bất biến nghiệp vụ. Khi mở rộng sang `CouchbaseTemplate` và `ReactiveCouchbaseRepository`, những khác biệt giữa KV, SQL++, TTL và tính nhất quán vẫn giữ nguyên.
+Use `exists` when only a yes/no answer is needed, `count` when an exact count over a well-defined scope is required, and `GROUP BY` when breaking down multiple groups. Never turn `exists`/`count` into a concurrency lock for writes: use insert-only, CAS, transactions, or idempotency aligned with business invariants. When moving to `CouchbaseTemplate` and `ReactiveCouchbaseRepository`, these distinctions between KV, SQL++, TTL, and consistency still apply.

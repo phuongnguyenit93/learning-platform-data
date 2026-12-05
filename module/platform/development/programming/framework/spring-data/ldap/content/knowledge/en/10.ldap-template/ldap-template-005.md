@@ -1,24 +1,24 @@
-# Sử dụng DirContextAdapter để truy cập thuộc tính
+# Using DirContextAdapter to Access Attributes
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong **SPRING_DATA_LDAP**, ứng dụng Java thường truy cập LDAP directory theo hai cách: dùng **Spring Data LDAP repository** để ánh xạ entry thành object Java hoặc dùng **LdapTemplate** để đọc và ghi trực tiếp những thuộc tính LDAP. Khi làm việc ở mức LdapTemplate, lớp **DirContextAdapter** giúp việc đọc, thay đổi thuộc tính và quản lý thuộc tính đa giá trị gọn hơn so với thao tác trực tiếp trên **javax.naming.directory.Attributes**.
+In **SPRING_DATA_LDAP**, Java applications typically access an LDAP directory in two ways: using a **Spring Data LDAP repository** to map entries to Java objects, or using **LdapTemplate** to read and write LDAP attributes directly. When working at the LdapTemplate level, the **DirContextAdapter** class makes reading, modifying attributes, and managing multi-valued attributes cleaner than working directly with **javax.naming.directory.Attributes**.
 
-Bài thuộc chương **LdapTemplate**, tập trung vào câu hỏi: **DirContextAdapter đại diện cho gì, có thể dùng thế nào để truy cập thuộc tính, và vì sao nó hữu ích khi cập nhật LDAP entry?**
+This lesson in the **LdapTemplate** chapter focuses on the question: **What does DirContextAdapter represent, how can it be used to access attributes, and why is it useful when updating an LDAP entry?**
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của **DirContextAdapter**, **DirContextOperations**, **ContextMapper**, **AttributesMapper**, **LdapTemplate** và **ContextSource**.
-- Đọc thuộc tính một giá trị hoặc nhiều giá trị bằng **getStringAttribute**, **getStringAttributes**, **getObjectAttribute**, **getObjectAttributes**.
-- Tạo entry bằng **new DirContextAdapter(dn)**, **setAttributeValue(s)** và **ldapTemplate.bind(ctx)**.
-- Cập nhật entry bằng **ldapTemplate.lookupContext(dn)**, thay đổi thuộc tính và **ldapTemplate.modifyAttributes(ctx)**.
-- Hiểu **update mode**, **getModificationItems()**, **setAttributeValues**, **addAttributeValue**, **removeAttributeValue**.
-- Xử lý DN làm giá trị thành viên nhóm, thuộc tính bị thiếu, thuộc tính nhị phân, quyền LDAP và schema.
-- Truy vấn an toàn, giới hạn phạm vi/thuộc tính, và kiểm thử với directory thay vì chỉ mock Java object.
+- Explain the roles of **DirContextAdapter**, **DirContextOperations**, **ContextMapper**, **AttributesMapper**, **LdapTemplate**, and **ContextSource**.
+- Read single-valued or multi-valued attributes using **getStringAttribute**, **getStringAttributes**, **getObjectAttribute**, and **getObjectAttributes**.
+- Create entries with **new DirContextAdapter(dn)**, **setAttributeValue(s)**, and **ldapTemplate.bind(ctx)**.
+- Update entries with **ldapTemplate.lookupContext(dn)**, modify attributes, and call **ldapTemplate.modifyAttributes(ctx)**.
+- Understand **update mode**, **getModificationItems()**, **setAttributeValues**, **addAttributeValue**, and **removeAttributeValue**.
+- Handle DNs as group member values, missing attributes, binary attributes, LDAP permissions, and schemas.
+- Query safely, limit scope/attributes, and test against a directory instead of only mocking Java objects.
 
-## 1. Từ entry LDAP tới object Java
+## 1. From an LDAP Entry to a Java Object
 
-Ví dụ một LDAP directory có dữ liệu:
+Suppose an LDAP directory contains:
 
 ~~~text
 dc=example,dc=org
@@ -28,7 +28,7 @@ dc=example,dc=org
     └── cn=backend
 ~~~
 
-Entry người dùng An:
+User An's entry:
 
 ~~~ldif
 dn: uid=an,ou=people,dc=example,dc=org
@@ -41,53 +41,53 @@ cn: An Tran
 sn: Tran
 mail: an@example.org
 telephoneNumber: +84 28 1234 5678
-description: Ky su backend
+description: Backend engineer
 ~~~
 
-**DN** xác định vị trí entry trong cây; **objectClass** quy định loại entry và tập thuộc tính hợp lệ; các thuộc tính như **cn**, **sn**, **mail** chứa dữ liệu thực tế. Một thuộc tính có thể có một hoặc nhiều giá trị, và không phải giá trị nào cũng là String.
+**DN** specifies the entry's position in the tree; **objectClass** defines the entry type and valid attribute set; attributes such as **cn**, **sn**, and **mail** hold the actual data. An attribute can have one or multiple values, and not every value is a String.
 
-Với JNDI thuần, bạn thường gặp:
+With raw JNDI, you often write:
 
 ~~~java
 import javax.naming.directory.Attributes;
 import javax.naming.directory.Attribute;
 
-Attributes attrs = /* dữ liệu trả từ LDAP */;
+Attributes attrs = /* data returned from LDAP */;
 Attribute cnAttr = attrs.get("cn");
 String cn = cnAttr == null ? null : (String) cnAttr.get();
 ~~~
 
-Khi dùng **DirContextAdapter**, cách đọc thường gọn hơn:
+When using **DirContextAdapter**, reading is usually much cleaner:
 
 ~~~java
 import org.springframework.ldap.core.DirContextOperations;
 
-DirContextOperations ctx = /* nhận từ LdapTemplate */;
+DirContextOperations ctx = /* obtained from LdapTemplate */;
 String cn = ctx.getStringAttribute("cn");
 String[] objectClasses = ctx.getStringAttributes("objectClass");
 ~~~
 
-Đây không phải cơ chế tạo schema mới hay cache toàn bộ directory. Adapter là **lớp bọc ngữ nghĩa một entry LDAP**, giữ các attributes đã đọc cùng DN và cung cấp các phương thức thuận tiện để đọc/sửa chúng.
+This is not a mechanism that creates a new schema or caches the entire directory. The adapter is **a wrapper representing a single LDAP entry**, holding the loaded attributes alongside its DN and providing convenient methods to read and modify them.
 
-## 2. DirContextAdapter là gì?
+## 2. What Is DirContextAdapter?
 
-**org.springframework.ldap.core.DirContextAdapter** là một lớp của Spring LDAP, triển khai giao diện **DirContextOperations** và những giao diện thích hợp khác của JNDI/LDAP. Lớp này được thiết kế cho thao tác trên **entry và attributes**, đặc biệt khi tạo/cập nhật dữ liệu.
+**org.springframework.ldap.core.DirContextAdapter** is a Spring LDAP class implementing **DirContextOperations** and other relevant JNDI/LDAP interfaces. It is designed for working with **entries and attributes**, especially when creating or updating data.
 
-Khi Spring LDAP sử dụng **DefaultDirObjectFactory** (thông thường là mặc định của ContextSource), entry được lấy bằng những API context-oriented có thể được biểu diễn dưới dạng DirContextAdapter. Bạn thường lập trình dựa trên **DirContextOperations**, thay vì gắn chặt service với lớp triển khai cụ thể.
+When Spring LDAP uses **DefaultDirObjectFactory** (typically the default on ContextSource), entries retrieved via context-oriented APIs can be represented as a DirContextAdapter. You usually program against **DirContextOperations** rather than coupling services to the concrete implementation class.
 
-| Thành phần | Nhiệm vụ | Ví dụ |
+| Component | Responsibility | Example |
 | --- | --- | --- |
-| **ContextSource** | Tạo LDAP context với URL, base DN, credentials và cấu hình kết nối | **LdapContextSource** |
-| **LdapTemplate** | Thực hiện lookup/search/bind/modify và quản lý context | **lookupContext**, **modifyAttributes** |
-| **DirContextAdapter** | Biểu diễn entry, lưu thuộc tính, hỗ trợ tính thay đổi | **new DirContextAdapter(dn)** |
-| **DirContextOperations** | Giao diện đọc/sửa thuộc tính ở mức entry | **getStringAttribute**, **setAttributeValue** |
-| **ContextMapper<T>** | Ánh xạ một context/adapter sang object nghiệp vụ | Entry → **PersonView** |
-| **AttributesMapper<T>** | Ánh xạ **Attributes** sang object nghiệp vụ | Attributes → **PersonView** |
-| **Spring Data LDAP ODM** | Ánh xạ bằng **@Entry**, **@Id**, **@Attribute** | **PersonEntry** |
+| **ContextSource** | Creates LDAP contexts with URL, base DN, credentials, and connection settings | **LdapContextSource** |
+| **LdapTemplate** | Performs lookup/search/bind/modify and manages contexts | **lookupContext**, **modifyAttributes** |
+| **DirContextAdapter** | Represents an entry, stores attributes, tracks modifications | **new DirContextAdapter(dn)** |
+| **DirContextOperations** | Entry-level interface for reading/modifying attributes | **getStringAttribute**, **setAttributeValue** |
+| **ContextMapper<T>** | Maps a context/adapter to a business object | Entry → **PersonView** |
+| **AttributesMapper<T>** | Maps **Attributes** to a business object | Attributes → **PersonView** |
+| **Spring Data LDAP ODM** | Maps using **@Entry**, **@Id**, **@Attribute** | **PersonEntry** |
 
-**Cần phân biệt DirContextAdapter với DirContext của JNDI:** adapter **không phải một triển khai đầy đủ của mọi thao tác DirContext**. Một số phương thức JNDI không phù hợp với mục đích lớp này và có thể ném **UnsupportedOperationException**. Hãy dùng adapter cho dữ liệu entry và dùng **LdapTemplate** cho các thao tác với directory.
+**Distinguish DirContextAdapter from JNDI's DirContext:** the adapter is **not a full implementation of all DirContext operations**. Several JNDI methods do not fit this class's purpose and may throw **UnsupportedOperationException**. Use the adapter for entry data and use **LdapTemplate** for directory operations.
 
-### 2.1. Sơ đồ đường đi dữ liệu
+### 2.1. Data Flow Diagram
 
 ~~~mermaid
 flowchart TD
@@ -96,36 +96,36 @@ flowchart TD
     C --> D["LDAP server: entry, schema, ACL"]
     D --> C
     C --> E["DirContextAdapter / DirContextOperations"]
-    E --> F["ContextMapper: đọc các thuộc tính cần thiết"]
-    F --> G["DTO hoặc domain object"]
+    E --> F["ContextMapper: read required attributes"]
+    F --> G["DTO or domain object"]
     E --> H["setAttributeValue(s) / add-remove"]
     H --> I["getModificationItems()"]
     I --> B
 ~~~
 
-Sơ đồ chỉ diễn tả logic. Mỗi lời gọi không nhất thiết phải tạo mới adapter qua từng ô; đối với tạo entry, chính ứng dụng có thể gọi **new DirContextAdapter(dn)**.
+The diagram illustrates the logical flow. Not every call creates a new adapter across every box; when creating an entry, the application itself can call **new DirContextAdapter(dn)**.
 
-## 3. Đọc thuộc tính: kiểu dữ liệu và số lượng giá trị
+## 3. Reading Attributes: Data Types and Value Cardinality
 
-DirContextOperations có nhóm phương thức truy cập thuộc tính hữu ích:
+DirContextOperations provides a useful set of attribute accessor methods:
 
-| Phương thức | Kết quả | Lưu ý |
+| Method | Return Value | Notes |
 | --- | --- | --- |
-| **getStringAttribute("cn")** | String hoặc null | Chỉ trả **một** giá trị; nếu thuộc tính đa giá trị sẽ không trả tất cả |
-| **getStringAttributes("objectClass")** | String[] hoặc null | Dành cho nhiều giá trị kiểu chuỗi; không suy thứ tự có ý nghĩa |
-| **getObjectAttribute("jpegPhoto")** | Object hoặc null | Có thể là **byte[]**, cần kiểm tra kiểu |
-| **getObjectAttributes("member")** | Object[] hoặc null | Dùng khi cần xử lý giá trị không nhất thiết là chuỗi |
-| **attributeExists("mail")** | boolean | Kiểm tra tên thuộc tính có tồn tại trong dữ liệu adapter đã nhận |
-| **getAttributes()** | Attributes | Truy cập JNDI attributes thô khi cần |
-| **getDn()** | Name | DN mà adapter giữ, thông thường **tương đối với base của ContextSource** |
+| **getStringAttribute("cn")** | String or null | Returns only **one** value; on multi-valued attributes it will not return all values |
+| **getStringAttributes("objectClass")** | String[] or null | For multiple string values; do not assume meaningful ordering |
+| **getObjectAttribute("jpegPhoto")** | Object or null | May be **byte[]**; check the type |
+| **getObjectAttributes("member")** | Object[] or null | Used when values are not necessarily strings |
+| **attributeExists("mail")** | boolean | Checks whether the attribute exists in the data loaded into the adapter |
+| **getAttributes()** | Attributes | Accesses raw JNDI attributes when needed |
+| **getDn()** | Name | DN held by the adapter, typically **relative to the ContextSource base** |
 
-**Không gọi getStringAttribute trên thuộc tính đa giá trị rồi coi đó là toàn bộ dữ liệu.** Ví dụ objectClass có thể chứa **top**, **person**, **organizationalPerson** và **inetOrgPerson**; phải dùng **getStringAttributes** nếu muốn đọc tất cả.
+**Never call getStringAttribute on a multi-valued attribute and treat it as the entire dataset.** For instance, objectClass may hold **top**, **person**, **organizationalPerson**, and **inetOrgPerson**; use **getStringAttributes** if you need all of them.
 
-**Giá trị null có ngữ nghĩa cần thận trọng:** thuộc tính không có trong adapter có thể vì server không lưu nó, tài khoản không được đọc, hoặc truy vấn chỉ yêu cầu một tập thuộc tính con. Đừng tự động suy rằng entry gốc chắc chắn không chứa thuộc tính đó.
+**Handle null values carefully:** an attribute missing from the adapter may mean the server does not store it, the account lacks read permission, or the query requested only a subset of attributes. Do not automatically conclude the underlying entry lacks that attribute.
 
-### 3.1. Xử lý thuộc tính nhiều giá trị
+### 3.1. Handling Multi-Valued Attributes
 
-Một nhóm có thể lưu:
+A group entry may store:
 
 ~~~ldif
 dn: cn=backend,ou=groups,dc=example,dc=org
@@ -136,7 +136,7 @@ member: uid=an,ou=people,dc=example,dc=org
 member: uid=binh,ou=people,dc=example,dc=org
 ~~~
 
-Đọc danh sách DN thành viên:
+Reading the list of member DNs:
 
 ~~~java
 DirContextOperations group = ldapTemplate.lookupContext(groupDn);
@@ -149,28 +149,28 @@ if (members != null) {
 }
 ~~~
 
-Ví dụ này nằm trong service đã có **ldapTemplate** và **groupDn** (một **Name** tương đối với base DN của ContextSource). Không dựa vào thứ tự trả về của **member** để quyết định ai là thành viên đầu tiên; thuộc tính đa giá trị thông thường không phải danh sách có thứ tự.
+This snippet lives inside a service that already has **ldapTemplate** and **groupDn** (a **Name** relative to the ContextSource base DN). Do not rely on the returned order of **member** to determine who is the "first" member; multi-valued attributes are generally unordered.
 
-### 3.2. Thuộc tính nhị phân
+### 3.2. Binary Attributes
 
-Một thuộc tính LDAP như **jpegPhoto** có thể chứa dữ liệu nhị phân:
+An LDAP attribute such as **jpegPhoto** can contain binary data:
 
 ~~~java
 Object raw = ctx.getObjectAttribute("jpegPhoto");
 
 if (raw instanceof byte[] photoBytes) {
     if (photoBytes.length > 1_000_000) {
-        throw new IllegalArgumentException("Ảnh vượt giới hạn");
+        throw new IllegalArgumentException("Image exceeds size limit");
     }
-    // Xử lý byte[] theo logic ứng dụng, không ghi dữ liệu ảnh ra log.
+    // Process byte[] per application logic; do not log image data.
 }
 ~~~
 
-Không dùng **getStringAttribute("jpegPhoto")** rồi tự ép kiểu sang ảnh. Cũng không giả định mọi kiểu giá trị từ directory đáng tin: cần kiểm tra kiểu thực tế, độ dài, schema và quyền truy cập trước khi dùng dữ liệu ở tầng HTTP/UI.
+Do not call **getStringAttribute("jpegPhoto")** and try to convert it back into an image. Nor should you assume every value from the directory is trustworthy: check runtime type, length, schema, and permissions before using data in the HTTP/UI layer.
 
-## 4. Cấu hình Spring Boot cho các ví dụ
+## 4. Spring Boot Configuration for the Examples
 
-Giả sử ứng dụng dùng Spring Boot cùng Spring LDAP:
+Assume the application uses Spring Boot with Spring LDAP:
 
 ~~~groovy
 dependencies {
@@ -187,27 +187,27 @@ spring:
     password: ${LDAP_BIND_PASSWORD}
 ~~~
 
-Các ví dụ sau giả định:
+The following examples assume:
 
-1. Directory đã có suffix **dc=example,dc=org**, các nhánh **ou=people** và **ou=groups**.
-2. LDAP server hỗ trợ schema **inetOrgPerson** và **groupOfNames**.
-3. JVM tin CA của máy chủ LDAPS và xác minh **hostname SAN**; không dùng cách bỏ qua kiểm tra TLS.
-4. Bind account có quyền đọc/ghi **đúng những entry cần thiết**. Nên tách quyền read-only và writer theo yêu cầu ứng dụng thật.
-5. Mỗi **Name** truyền vào LdapTemplate là DN **tương đối với base=dc=example,dc=org**, trừ trường hợp API đã được thiết kế khác.
+1. The directory already has suffix **dc=example,dc=org**, and branches **ou=people** and **ou=groups**.
+2. The LDAP server supports the **inetOrgPerson** and **groupOfNames** schemas.
+3. The JVM trusts the LDAPS server's CA and verifies **hostname SAN**; never disable TLS verification.
+4. The bind account has read/write permissions **only on the necessary entries**. Separate read-only and writer privileges according to real application requirements.
+5. Every **Name** passed to LdapTemplate is a DN **relative to base=dc=example,dc=org**, unless an API is explicitly designed otherwise.
 
-Ví dụ:
+For example:
 
 ~~~text
 LDAP base:          dc=example,dc=org
-DN đầy đủ:          uid=an,ou=people,dc=example,dc=org
-DN truyền lookup:   uid=an,ou=people
+Full DN:            uid=an,ou=people,dc=example,dc=org
+DN passed to lookup: uid=an,ou=people
 ~~~
 
-Nếu cấu hình base đã có **dc=example,dc=org**, không ghép lặp nó vào DN tương đối rồi đưa thẳng vào **lookupContext**.
+If the configured base is already **dc=example,dc=org**, do not append it again to the relative DN passed to **lookupContext**.
 
-## 5. Đọc một entry bằng lookupContext
+## 5. Reading an Entry with lookupContext
 
-Khi biết DN của entry, dùng **LdapTemplate.lookupContext(Name)** để nhận một **DirContextOperations**:
+When the entry's DN is known, use **LdapTemplate.lookupContext(Name)** to receive a **DirContextOperations**:
 
 ~~~java
 package org.example.directory;
@@ -245,7 +245,7 @@ public class EntryInspector {
 
         if (actualUid == null || cn == null || sn == null) {
             throw new IllegalStateException(
-                    "Entry thiếu thuộc tính theo hợp đồng ứng dụng");
+                    "Entry is missing attributes required by application contract");
         }
 
         return new PersonView(
@@ -255,7 +255,7 @@ public class EntryInspector {
 
     private static void validateUid(String uid) {
         if (uid == null || !uid.matches("[A-Za-z0-9._-]{1,64}")) {
-            throw new IllegalArgumentException("uid không hợp lệ");
+            throw new IllegalArgumentException("Invalid uid");
         }
     }
 
@@ -265,13 +265,13 @@ public class EntryInspector {
 }
 ~~~
 
-Ở đây **LdapNameBuilder** bảo vệ cú pháp DN bằng cách tạo một **RDN uid** hợp lệ, thay vì nối chuỗi raw input. Code kiểm tra một số thuộc tính bắt buộc của hợp đồng ứng dụng; LDAP server có thể có schema và ACL khác khiến dữ liệu nhận về không như mong đợi.
+Here **LdapNameBuilder** protects DN syntax by building a valid **uid RDN** rather than concatenating raw input strings. The code validates certain required attributes per the application contract; an LDAP server may have different schemas or ACLs that cause returned data to differ from expectations.
 
-**Điều kiện quan trọng:** phương thức này chỉ đúng khi entry được đặt RDN theo **uid** ngay dưới **ou=people**. Nếu directory đặt RDN bằng **cn** hoặc người dùng nằm trong OU lồng nhau, cần tìm bằng filter để lấy DN thật, không đoán đường đi từ uid.
+**Important condition:** this method only works when entries have their RDN set to **uid** directly under **ou=people**. If the directory uses **cn** as the RDN or users live in nested OUs, search with a filter to discover the real DN instead of guessing the path from uid.
 
-### 5.1. Đọc chọn lọc qua ContextMapper
+### 5.1. Selective Reading via ContextMapper
 
-LdapTemplate có overload **lookup(Name, String[], ContextMapper<T>)** cho phép yêu cầu chỉ những thuộc tính cần đọc:
+LdapTemplate provides the **lookup(Name, String[], ContextMapper<T>)** overload to request only the attributes needed:
 
 ~~~java
 import java.util.List;
@@ -294,7 +294,7 @@ String cn = ldapTemplate.lookup(
         dn, new String[]{"cn"}, mapper);
 ~~~
 
-Với **ContextMapper**, tham số được ánh xạ từ một context, thường là **DirContextAdapter**. Khi chỉ cần attributes mà không cần các tiện ích của adapter, **AttributesMapper** là lựa chọn đơn giản hơn:
+With **ContextMapper**, the parameter is mapped from a context, typically a **DirContextAdapter**. When you only need attributes without the adapter's helpers, **AttributesMapper** is a simpler option:
 
 ~~~java
 import org.springframework.ldap.core.AttributesMapper;
@@ -306,11 +306,11 @@ String name = ldapTemplate.lookup(
                 (String) attrs.get("cn").get());
 ~~~
 
-Việc yêu cầu chỉ **cn** giúp tránh kéo những thuộc tính không cần cho danh sách hiển thị. Nếu dùng **ContextMapper** theo cách này, đừng coi các attribute không được yêu cầu là “không tồn tại trên server”.
+Requesting only **cn** avoids fetching unnecessary attributes for display lists. When using **ContextMapper** this way, do not treat unrequested attributes as "not existing on the server".
 
-## 6. Tìm nhiều entry bằng ContextMapper và LdapQueryBuilder
+## 6. Finding Multiple Entries with ContextMapper and LdapQueryBuilder
 
-Khi chưa biết DN, hãy tìm theo filter. **LdapTemplate.search(LdapQuery, ContextMapper<T>)** truyền từng entry tìm được cho mapper:
+When the DN is unknown, search by filter. **LdapTemplate.search(LdapQuery, ContextMapper<T>)** passes each matched entry to the mapper:
 
 ~~~java
 package org.example.directory;
@@ -334,7 +334,7 @@ public class PersonSearchService {
 
     public List<PersonSummary> searchByUid(String uid) {
         if (uid == null || !uid.matches("[A-Za-z0-9._-]{1,64}")) {
-            throw new IllegalArgumentException("uid không hợp lệ");
+            throw new IllegalArgumentException("Invalid uid");
         }
 
         ContextMapper<PersonSummary> mapper = rawContext -> {
@@ -366,21 +366,21 @@ public class PersonSearchService {
 }
 ~~~
 
-Điểm đáng chú ý:
+Notable points:
 
-- **ContextMapper** đọc được **ctx.getDn()** bên cạnh thuộc tính, hữu ích nếu ứng dụng phải biết tên entry thực tế.
-- **getDn()** của adapter được mô tả là DN tương đối với base đã thiết lập. Hãy kiểm tra quy ước base của ContextSource và cách mapper được gọi trước khi hiển thị hoặc dùng DN ở nơi khác.
-- **LdapQueryBuilder** mã hóa giá trị filter; không ghép **(uid=** với chuỗi do người dùng nhập.
-- **countLimit**, **timeLimit** và **attributes** giới hạn lượng dữ liệu/chi phí; chúng không thay thế quyền đọc, timeout kết nối hoặc kiểm thử hiệu năng.
-- Nếu directory có nhiều entry cùng uid dưới các OU khác nhau, phương thức trả **List** là chính xác hơn việc tự giả định uid duy nhất trên toàn cây.
+- **ContextMapper** can read **ctx.getDn()** alongside attributes, which is useful when the application needs the actual entry name.
+- **getDn()** on the adapter returns a DN relative to the configured base. Verify the ContextSource base convention and how the mapper is invoked before displaying or reusing the DN elsewhere.
+- **LdapQueryBuilder** encodes filter values; never concatenate **(uid=** with user-supplied strings.
+- **countLimit**, **timeLimit**, and **attributes** bound data volume/cost; they do not replace read permissions, connection timeouts, or performance testing.
+- If the directory contains multiple entries with the same uid under different OUs, returning a **List** is more accurate than assuming uid is globally unique across the tree.
 
-**ContextMapper và AttributesMapper là hai lựa chọn khác nhau**, không phải một cái luôn tốt hơn cái còn lại. Nếu chỉ đọc vài attribute để xây DTO, AttributesMapper thường đơn giản; nếu cần DN và các phương thức của DirContextOperations, ContextMapper rất thuận tiện.
+**ContextMapper and AttributesMapper are two distinct options**, not one universally better than the other. If you only read a few attributes to build a DTO, AttributesMapper is usually simpler; if you need the DN and DirContextOperations methods, ContextMapper is very convenient.
 
-## 7. Tạo entry mới với DirContextAdapter
+## 7. Creating a New Entry with DirContextAdapter
 
-Tạo entry LDAP không chỉ là đặt DN. Server kiểm tra **objectClass**, các thuộc tính **MUST/MAY**, schema và ACL. Với **inetOrgPerson**, thuộc tính **cn** và **sn** bắt buộc thông qua chuỗi kế thừa **person → organizationalPerson → inetOrgPerson**.
+Creating an LDAP entry is more than setting a DN. The server checks **objectClass**, **MUST/MAY** attributes, schema, and ACLs. With **inetOrgPerson**, **cn** and **sn** are required through the inheritance chain **person → organizationalPerson → inetOrgPerson**.
 
-Ví dụ dùng **new DirContextAdapter(dn)**:
+Example using **new DirContextAdapter(dn)**:
 
 ~~~java
 package org.example.directory;
@@ -404,11 +404,11 @@ public class PersonWriter {
             String uid, String commonName,
             String surname, String email) {
         if (uid == null || !uid.matches("[A-Za-z0-9._-]{1,64}")) {
-            throw new IllegalArgumentException("uid không hợp lệ");
+            throw new IllegalArgumentException("Invalid uid");
         }
         if (commonName == null || commonName.isBlank()
                 || surname == null || surname.isBlank()) {
-            throw new IllegalArgumentException("cn/sn bắt buộc");
+            throw new IllegalArgumentException("cn/sn are required");
         }
 
         Name dn = LdapNameBuilder.newInstance("ou=people")
@@ -432,22 +432,22 @@ public class PersonWriter {
 }
 ~~~
 
-Ở đây:
+Here:
 
-1. **DirContextAdapter(dn)** được tạo ở trạng thái dành cho entry mới, chứa DN cần bind.
-2. **setAttributeValues** phù hợp cho **objectClass** vì objectClass là thuộc tính đa giá trị.
-3. **setAttributeValue** đặt một giá trị cho **uid/cn/sn/mail**.
-4. **ldapTemplate.bind(ctx)** tạo entry trên LDAP server với DN/attributes mà adapter cung cấp.
+1. **DirContextAdapter(dn)** is created in a state for a new entry, holding the DN to bind.
+2. **setAttributeValues** suits **objectClass** because objectClass is multi-valued.
+3. **setAttributeValue** sets a single value for **uid/cn/sn/mail**.
+4. **ldapTemplate.bind(ctx)** creates the entry on the LDAP server with the DN and attributes supplied by the adapter.
 
-**Adapter không tự tạo các parent**: **ou=people,dc=example,dc=org** phải có trước. Nếu DN bị trùng, thao tác tạo thường thất bại với lỗi **entryAlreadyExists**. Nếu thiếu **sn**, sai objectClass hoặc không có ACL, server từ chối thao tác mặc dù class Java vẫn biên dịch.
+**The adapter does not create parent entries automatically:** **ou=people,dc=example,dc=org** must already exist. If the DN already exists, creation usually fails with **entryAlreadyExists**. If **sn** is missing, objectClass is wrong, or ACLs are lacking, the server rejects the operation even though the Java code compiles cleanly.
 
-**Không cần gọi setUpdateMode(true) cho adapter mới chỉ dùng để bind**. Update mode dành cho tính toán khác biệt khi cập nhật entry đã tồn tại.
+**Do not call setUpdateMode(true) on a new adapter used only for bind.** Update mode is for computing diffs when updating an existing entry.
 
-## 8. Cập nhật entry với lookupContext và modifyAttributes
+## 8. Updating an Entry with lookupContext and modifyAttributes
 
-**Đây là phần DirContextAdapter đặc biệt hữu ích.** Thay vì tự xây một mảng **ModificationItem[]** cho từng trường, ta tải adapter của entry đã tồn tại, sửa các thuộc tính cần thiết rồi để adapter tính ra các thay đổi.
+**This is where DirContextAdapter shines.** Instead of manually constructing a **ModificationItem[]** array for each field, you load the existing entry's adapter, modify the necessary attributes, and let the adapter compute the changes.
 
-Ví dụ chỉnh số điện thoại và mô tả:
+Example updating telephone number and description:
 
 ~~~java
 package org.example.directory;
@@ -469,86 +469,86 @@ public class PersonUpdater {
     public void updateContact(
             String uid, String phone, String description) {
         if (uid == null || !uid.matches("[A-Za-z0-9._-]{1,64}")) {
-            throw new IllegalArgumentException("uid không hợp lệ");
+            throw new IllegalArgumentException("Invalid uid");
         }
 
         Name dn = LdapNameBuilder.newInstance("ou=people")
                 .add("uid", uid)
                 .build();
 
-        // Đọc dữ liệu hiện tại: adapter ở update mode.
+        // Read current data: adapter is in update mode.
         DirContextOperations ctx = ldapTemplate.lookupContext(dn);
 
-        // Chỉ sửa những thuộc tính nghiệp vụ được phép thay đổi.
+        // Modify only business attributes permitted to change.
         ctx.setAttributeValue("telephoneNumber", phone);
         ctx.setAttributeValue("description", description);
 
-        // Spring LDAP tạo các ModificationItem dựa trên thay đổi.
+        // Spring LDAP creates ModificationItems based on the changes.
         ldapTemplate.modifyAttributes(ctx);
     }
 }
 ~~~
 
-**lookupContext** mang về entry đã tồn tại với trạng thái theo dõi thay đổi phù hợp. Khi gọi **setAttributeValue**, adapter so sánh với dữ liệu ban đầu và chuẩn bị các modification. **modifyAttributes(ctx)** dùng **ctx.getDn()** và **ctx.getModificationItems()** để gửi LDAP Modify operation.
+**lookupContext** retrieves the existing entry with change tracking enabled. When **setAttributeValue** is called, the adapter compares against the initial data and prepares modifications. **modifyAttributes(ctx)** uses **ctx.getDn()** and **ctx.getModificationItems()** to send an LDAP Modify operation.
 
-So với việc đọc rồi ghi lại toàn bộ entry qua rebind, **modifyAttributes** giúp giới hạn thay đổi vào những thuộc tính được sửa, giảm nguy cơ tác động ngoài ý muốn tới các trường khác. Tuy nhiên, đây không phải cơ chế khóa lạc quan tự động: **hai client đồng thời sửa cùng thuộc tính vẫn có thể ghi đè thay đổi của nhau**, trừ khi ứng dụng/server triển khai điều kiện cạnh tranh phù hợp.
+Compared to reading and rewriting the whole entry via rebind, **modifyAttributes** restricts changes to the modified attributes, reducing the risk of unintentionally affecting other fields. However, this is not automatic optimistic locking: **two concurrent clients updating the same attribute can still overwrite each other's changes**, unless the application/server implements appropriate concurrency checks.
 
-### 8.1. Adapter tính thay đổi như thế nào?
+### 8.1. How the Adapter Computes Changes
 
-Đoạn code minh họa:
+Illustrative code:
 
 ~~~java
 DirContextOperations ctx = ldapTemplate.lookupContext(dn);
 
-ctx.setAttributeValue("description", "Chuyen sang team platform");
+ctx.setAttributeValue("description", "Moved to platform team");
 ctx.setAttributeValue("telephoneNumber", "+84 28 2222 3333");
 
-// Có thể xem để chẩn đoán; thường không cần tự xây mảng này.
+// Can inspect for diagnostics; normally no need to build this array manually.
 javax.naming.directory.ModificationItem[] changes =
         ctx.getModificationItems();
 
 ldapTemplate.modifyAttributes(ctx);
 ~~~
 
-Các loại thay đổi LDAP có thể gồm **ADD_ATTRIBUTE**, **REPLACE_ATTRIBUTE**, **REMOVE_ATTRIBUTE**. Adapter tính các modification dựa trên trạng thái đã đọc và những cập nhật đã đặt, không phải lúc nào cũng phát sinh **REPLACE** cho toàn bộ entry.
+LDAP modification types include **ADD_ATTRIBUTE**, **REPLACE_ATTRIBUTE**, and **REMOVE_ATTRIBUTE**. The adapter calculates modifications based on the loaded state and applied setters; it does not always emit **REPLACE** for the entire entry.
 
-Hãy phân biệt:
+Distinguish clearly:
 
-- **setAttributeValue("description", "...")**: đặt một giá trị cho thuộc tính ở adapter.
-- **getModificationItems()**: lấy danh sách thay đổi dự kiến.
-- **ldapTemplate.modifyAttributes(ctx)**: **thực sự gửi thao tác thay đổi** tới server.
+- **setAttributeValue("description", "...")**: sets an attribute value in the adapter.
+- **getModificationItems()**: retrieves the pending modification list.
+- **ldapTemplate.modifyAttributes(ctx)**: **actually sends the modification operation** to the server.
 
-Chỉ gọi setter lên adapter **chưa cập nhật LDAP server**. Và chỉ đọc **getModificationItems()** cũng không thực thi thay đổi.
+Calling setters on the adapter alone **does not update the LDAP server**. Nor does merely reading **getModificationItems()** apply any change.
 
-### 8.2. Update mode và phương thức update()
+### 8.2. Update Mode and the update() Method
 
-**DirContextAdapter.setUpdateMode(boolean)** điều khiển việc adapter có theo dõi thay đổi tương đối với dữ liệu gốc hay không:
+**DirContextAdapter.setUpdateMode(boolean)** controls whether the adapter tracks changes relative to its original data:
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 | --- | --- |
-| **new DirContextAdapter(dn)** | Dành cho entry mới; đặt attributes để bind |
-| **lookupContext(dn)** | Entry đã tồn tại; adapter thường ở **update mode** |
-| **setUpdateMode(true)** | Cho phép tính modification của một adapter được khởi tạo phù hợp để cập nhật |
-| **getModificationItems()** | Trả các thay đổi mà adapter đang theo dõi |
-| **update()** của adapter | Cập nhật trạng thái nội bộ và **xóa danh sách modification đang theo dõi** |
+| **new DirContextAdapter(dn)** | For a new entry; sets attributes to bind |
+| **lookupContext(dn)** | Existing entry; adapter is typically in **update mode** |
+| **setUpdateMode(true)** | Enables modification tracking on a properly initialized adapter for updates |
+| **getModificationItems()** | Returns the modifications currently tracked by the adapter |
+| **update()** on the adapter | Updates internal baseline state and **clears the tracked modification list** |
 
-Đừng nhầm **ctx.update()** với **ldapTemplate.modifyAttributes(ctx)**. **ctx.update() không phải cách lưu dữ liệu lên LDAP server**; nó làm mới trạng thái/ghi nhận các thay đổi trong adapter và có thể khiến danh sách modification trở thành rỗng. Vì vậy không gọi **ctx.update()** ngay trước **modifyAttributes(ctx)** khi bạn muốn gửi những thay đổi vừa tính.
+Do not confuse **ctx.update()** with **ldapTemplate.modifyAttributes(ctx)**. **ctx.update() does not persist data to the LDAP server**; it refreshes/commits internal state inside the adapter and can leave the modification list empty. Therefore, never call **ctx.update()** right before **modifyAttributes(ctx)** when you intend to send the computed changes.
 
-Khi tự dựng adapter từ Attributes để cập nhật thay vì nhận từ lookup, phải thiết lập **DN**, dữ liệu gốc và **update mode** chính xác. Cách đơn giản và ít lỗi hơn là **lookupContext(dn)** rồi sửa các trường cần thiết.
+When manually building an adapter from Attributes for an update rather than obtaining it from lookup, you must configure **DN**, initial data, and **update mode** properly. The simpler, less error-prone pattern is **lookupContext(dn)** followed by modifying the desired fields.
 
-## 9. Thuộc tính đa giá trị: set, add và remove
+## 9. Multi-Valued Attributes: set, add, and remove
 
-Đối với **objectClass**, **member**, **uniqueMember** hoặc những thuộc tính đa giá trị khác, cần chọn đúng ý định của thao tác:
+For **objectClass**, **member**, **uniqueMember**, or other multi-valued attributes, choose the method matching your exact intent:
 
-| Phương thức | Ý định |
+| Method | Intent |
 | --- | --- |
-| **setAttributeValues(name, values)** | Đặt lại tập giá trị của thuộc tính |
-| **addAttributeValue(name, value)** | Bổ sung một giá trị |
-| **removeAttributeValue(name, value)** | Loại bỏ một giá trị cụ thể |
-| **getStringAttributes(name)** | Đọc các giá trị chuỗi hiện có |
-| **getObjectAttributes(name)** | Đọc các giá trị object hiện có |
+| **setAttributeValues(name, values)** | Reset the attribute's value set |
+| **addAttributeValue(name, value)** | Append a single value |
+| **removeAttributeValue(name, value)** | Remove a specific value |
+| **getStringAttributes(name)** | Read existing string values |
+| **getObjectAttributes(name)** | Read existing object values |
 
-Ví dụ một entry nhóm dùng **groupOfNames**:
+Example group entry using **groupOfNames**:
 
 ~~~ldif
 dn: cn=backend,ou=groups,dc=example,dc=org
@@ -559,7 +559,7 @@ member: uid=an,ou=people,dc=example,dc=org
 member: uid=binh,ou=people,dc=example,dc=org
 ~~~
 
-Nếu muốn thêm Chi vào nhóm mà không thay toàn bộ danh sách:
+To add Chi to the group without replacing the whole list:
 
 ~~~java
 import javax.naming.Name;
@@ -581,29 +581,29 @@ group.addAttributeValue("member", fullMemberDn);
 ldapTemplate.modifyAttributes(group);
 ~~~
 
-Chú ý **hai loại DN** trong ví dụ:
+Notice the **two types of DNs** in this example:
 
-- **groupDn** là DN **tương đối** để LdapTemplate định vị entry nhóm theo base đã cấu hình.
-- **fullMemberDn** là **DN đầy đủ** được lưu như một giá trị của thuộc tính **member**.
+- **groupDn** is a **relative DN** used by LdapTemplate to locate the group entry under the configured base.
+- **fullMemberDn** is a **full DN** stored as a value of the **member** attribute.
 
-Như vậy không được tự lược bỏ **dc=example,dc=org** khỏi DN tham chiếu thành viên chỉ vì ContextSource có base đó.
+Therefore, do not strip **dc=example,dc=org** from member reference DNs just because ContextSource has that base configured.
 
-### 9.1. Vì sao nên truyền Name thay vì String cho giá trị DN?
+### 9.1. Why Pass Name Instead of String for DN Values?
 
-**DirContextAdapter** hiểu các giá trị **javax.naming.Name** khi tính thay đổi thuộc tính chứa DN. Hai cách viết một DN khác nhau về chữ hoa/thường hoặc khoảng trắng giữa các RDN có thể đại diện cùng một tên LDAP. Sử dụng **Name** giúp adapter so sánh giá trị theo ngữ nghĩa DN khi phù hợp, tránh phát sinh thêm/xóa không cần thiết do so sánh chuỗi thuần túy.
+**DirContextAdapter** understands **javax.naming.Name** values when computing changes on DN-valued attributes. Two spellings of a DN differing in casing or spacing between RDNs can represent the same LDAP name. Using **Name** allows the adapter to compare values with DN semantics where appropriate, avoiding unnecessary add/remove operations caused by plain string comparison.
 
-Ví dụ:
+For example:
 
 ~~~text
 uid=an,ou=people,dc=example,dc=org
 UID=an, OU=people, DC=example, DC=org
 ~~~
 
-Hai chuỗi trên có thể tương ứng cùng một DN theo cú pháp và matching rule LDAP. Không sử dụng **String.equals(...)** làm tiêu chuẩn duy nhất để quyết định membership thay đổi.
+The two strings above can correspond to the same DN under LDAP syntax and matching rules. Never rely on **String.equals(...)** alone to decide whether membership changed.
 
-Đây là khả năng hỗ trợ tính modification của adapter, **không** có nghĩa mọi directory đều cho phép mọi giá trị DN, hoặc server tự kiểm tra tài khoản được tham chiếu tồn tại.
+This helps the adapter calculate modifications; it does **not** mean every directory allows any DN value, or that the server automatically validates that the referenced account exists.
 
-### 9.2. Xóa một thành viên, không xóa cả thuộc tính
+### 9.2. Removing One Member Without Deleting the Attribute
 
 ~~~java
 DirContextOperations group = ldapTemplate.lookupContext(groupDn);
@@ -611,29 +611,29 @@ group.removeAttributeValue("member", fullMemberDn);
 ldapTemplate.modifyAttributes(group);
 ~~~
 
-**removeAttributeValue** xóa một giá trị cụ thể khỏi thuộc tính trong adapter. Nó không phải yêu cầu xóa cả entry nhóm. Với **groupOfNames**, **member** là thuộc tính bắt buộc: nếu bạn xóa **thành viên cuối cùng**, server có thể từ chối do vi phạm schema.
+**removeAttributeValue** removes a specific value from the attribute in the adapter. It is not a request to delete the entire group entry. With **groupOfNames**, **member** is a required attribute: if you remove the **last remaining member**, the server may reject the request due to a schema violation.
 
-Khi nhiều client cùng sửa membership, nên cân nhắc thao tác LDAP Modify có kiểm tra điều kiện, quy tắc bảo toàn membership và việc đọc lại trạng thái. Adapter giúp so sánh giá trị nhưng không tự bảo đảm transaction hay concurrency cho hệ thống.
+When multiple clients modify membership concurrently, consider conditional LDAP Modify operations, membership preservation rules, and re-reading state. The adapter helps compare values, but does not provide transactions or concurrency control on its own.
 
-### 9.3. Khác nhau giữa setAttributeValues và addAttributeValue
+### 9.3. Difference Between setAttributeValues and addAttributeValue
 
 ~~~java
-// Thay tập giá trị dự kiến bằng hai DN:
+// Replace expected value set with two DNs:
 group.setAttributeValues("member", new Object[]{memberDn1, memberDn2});
 
-// Chỉ bổ sung một DN:
+// Add only one DN:
 group.addAttributeValue("member", memberDn3);
 ~~~
 
-**setAttributeValues** thường dùng khi ứng dụng quản lý **toàn bộ tập giá trị**; **addAttributeValue** thích hợp khi chỉ thêm một thành viên. Khi update mode hoạt động, adapter có thể tính các thao tác thêm/xóa riêng lẻ thay vì thay thế toàn bộ thuộc tính đa giá trị.
+**setAttributeValues** is typically used when the application manages the **entire value set**; **addAttributeValue** fits adding a single member. When update mode is active, the adapter can compute individual add/remove modifications instead of replacing the entire multi-valued attribute.
 
-**Đừng dựa vào thứ tự của thuộc tính đa giá trị** nếu schema không quy định thứ tự. Overload **setAttributeValues(name, values, orderMatters)** cho phép nêu rõ liệu đổi thứ tự có cần được coi là thay đổi; chỉ đặt **orderMatters=true** khi thuộc tính và nghiệp vụ thực sự có thứ tự.
+**Do not rely on multi-valued attribute ordering** if the schema does not define order. The **setAttributeValues(name, values, orderMatters)** overload lets you specify whether reordering counts as a change; set **orderMatters=true** only when both the attribute and business logic are genuinely ordered.
 
-Với thuộc tính **không có equality matching rule**, một số server không hỗ trợ thao tác xóa từng giá trị giống các thuộc tính thông thường. Trong các phiên bản Spring LDAP hỗ trợ, có thể tùy chỉnh chiến lược tính modification để buộc thay thế toàn bộ thuộc tính; cần kiểm tra API theo phiên bản và schema đích. Đừng tự động áp dụng cùng chiến lược sửa member cho mọi thuộc tính.
+For attributes **without an equality matching rule**, some servers do not support per-value removal like ordinary attributes. In Spring LDAP versions that support it, you can customize the modification calculation strategy to force replacing the whole attribute; check the API for your version and target schema. Do not blindly apply the same member modification strategy to every attribute.
 
-## 10. Chọn giữa ContextMapper, AttributesMapper và ODM
+## 10. Choosing Between ContextMapper, AttributesMapper, and ODM
 
-Một use case chỉ hiển thị tên/email thường không cần giữ toàn bộ DirContextAdapter:
+A use case that only displays names/emails generally does not need the full DirContextAdapter:
 
 ~~~java
 import org.springframework.ldap.core.AttributesMapper;
@@ -646,7 +646,7 @@ List<String> names = ldapTemplate.search(
                 (String) attrs.get("cn").get());
 ~~~
 
-Khi muốn dùng DN, đọc nhiều giá trị hoặc sửa dữ liệu có theo dõi thay đổi, **ContextMapper/DirContextOperations** thường phù hợp hơn:
+When you want the DN, multi-valued reads, or change-tracked updates, **ContextMapper/DirContextOperations** is usually a better fit:
 
 ~~~java
 import org.springframework.ldap.core.ContextMapper;
@@ -658,7 +658,7 @@ ContextMapper<String> mapper = raw -> {
 };
 ~~~
 
-Nếu ứng dụng chủ yếu CRUD đối tượng theo schema cố định, **Spring Data LDAP ODM/repository** giúp giảm mã ánh xạ thủ công:
+If the application mainly performs object CRUD against a fixed schema, **Spring Data LDAP ODM/repositories** reduce manual mapping code:
 
 ~~~java
 import javax.naming.Name;
@@ -686,28 +686,28 @@ public class PersonEntry {
     private String sn;
 
     public PersonEntry() {}
-    // Getter và setter phù hợp với ứng dụng.
+    // Getters and setters appropriate for the application.
 }
 ~~~
 
-| Tiêu chí | AttributesMapper | ContextMapper + DirContextAdapter | ODM / LdapRepository |
+| Criterion | AttributesMapper | ContextMapper + DirContextAdapter | ODM / LdapRepository |
 | --- | --- | --- | --- |
-| Đọc dữ liệu đơn giản | Tốt | Tốt | Tốt |
-| Lấy DN của entry trong mapper | Không trực tiếp từ Attributes | **ctx.getDn()** | **@Id** |
-| Thuộc tính nhiều giá trị | Tự xử lý Attributes/Attribute | **getStringAttributes/getObjectAttributes** | Mapping theo property |
-| Theo dõi thay đổi để modify | Không phải mục tiêu chính | **getModificationItems** | Hạ tầng ODM/repository xử lý |
-| Kiểm soát thao tác từng thuộc tính | Thường dùng LdapTemplate riêng | **set/add/remove attribute** | Ít tường minh hơn |
-| Mức phụ thuộc entity class | Không bắt buộc ODM | Không bắt buộc ODM | Cần ODM metadata |
+| Simple data reads | Good | Good | Good |
+| Getting entry DN in mapper | Not directly from Attributes | **ctx.getDn()** | **@Id** |
+| Multi-valued attributes | Manual Attributes/Attribute handling | **getStringAttributes/getObjectAttributes** | Property-based mapping |
+| Change tracking for modify | Not primary purpose | **getModificationItems** | Handled by ODM/repository infrastructure |
+| Fine-grained per-attribute control | Typically separate LdapTemplate calls | **set/add/remove attribute** | Less explicit |
+| Entity class coupling | ODM not required | ODM not required | Requires ODM metadata |
 
-Ba cách tiếp cận có thể cùng tồn tại trong một ứng dụng. Ví dụ: repository để đọc profile thường ngày, LdapTemplate + ContextMapper để kiểm tra DN/thuộc tính hiếm gặp, và DirContextAdapter để thay đổi thuộc tính nhóm một cách tường minh.
+All three approaches can coexist in one application. For example: repositories for everyday profile reads, LdapTemplate + ContextMapper for inspecting DNs or uncommon attributes, and DirContextAdapter for explicitly updating group attributes.
 
-## 11. Các giới hạn quan trọng của DirContextAdapter
+## 11. Important Limitations of DirContextAdapter
 
-### 11.1. Adapter chỉ biết thuộc tính đã được nạp
+### 11.1. The Adapter Only Knows Loaded Attributes
 
-LDAP server có những **operational attributes** như createTimestamp, modifyTimestamp hoặc thông tin đặc thù của nhà cung cấp. Nhiều operational attribute không được trả về trong search thông thường nếu client không yêu cầu.
+LDAP servers maintain **operational attributes** such as createTimestamp, modifyTimestamp, or vendor-specific metadata. Many operational attributes are not returned in normal searches unless explicitly requested by the client.
 
-Nếu adapter không được nạp thuộc tính ấy, **attributeExists** hoặc **removeAttributeValue** có thể không xử lý theo điều bạn hình dung, vì đối với adapter thuộc tính đang “không có”. Muốn đọc operational attribute hợp lệ cần dùng overload lookup/search có danh sách thuộc tính phù hợp, đồng thời kiểm tra server có trả về và account có quyền hay không.
+If an attribute was not loaded into the adapter, **attributeExists** or **removeAttributeValue** may behave unexpectedly because to the adapter the attribute appears "absent". To read operational attributes properly, use a lookup/search overload with an explicit attribute list, and verify that the server returns them and the account has permission.
 
 ~~~java
 import org.springframework.ldap.core.ContextMapper;
@@ -722,53 +722,53 @@ String modifiedAt = ldapTemplate.lookup(
         personDn, new String[]{"modifyTimestamp"}, mapper);
 ~~~
 
-Ví dụ nằm trong service đã có **personDn** và ldapTemplate. **modifyTimestamp** thường là thuộc tính do server quản lý; không viết logic cố cập nhật hoặc xóa nó như thuộc tính nghiệp vụ. Nếu server không hỗ trợ, không trả hoặc không cho đọc, kết quả có thể null.
+This snippet sits in a service that already has **personDn** and ldapTemplate. **modifyTimestamp** is usually server-managed; do not write logic attempting to update or delete it as a business attribute. If the server does not support, return, or allow reading it, the result may be null.
 
-### 11.2. Thay đổi objectClass và thuộc tính RDN không đơn giản
+### 11.2. Changing objectClass and RDN Attributes Is Not Trivial
 
-Ví dụ bạn đã tạo một **inetOrgPerson**; không thể biến entry ấy thành **organizationalUnit** chỉ bằng cách thay giá trị objectClass mà bỏ qua ràng buộc STRUCTURAL schema.
+For example, once you create an **inetOrgPerson**, you cannot turn that entry into an **organizationalUnit** simply by swapping objectClass values while ignoring STRUCTURAL schema constraints.
 
-Tương tự, **ctx.setAttributeValue("uid", "an2")** không mặc nhiên thực hiện **LDAP Modify DN** để đổi RDN từ **uid=an** sang **uid=an2**. Đổi tên/di chuyển entry cần quy trình rename/modify DN phù hợp, có thể kéo theo cập nhật tham chiếu nhóm và quy tắc ACL.
+Similarly, **ctx.setAttributeValue("uid", "an2")** does not automatically execute an **LDAP Modify DN** to rename the RDN from **uid=an** to **uid=an2**. Renaming/moving an entry requires a proper rename/modify DN workflow, which may entail updating group references and ACL rules.
 
-### 11.3. Không tự giải quyết concurrency
+### 11.3. It Does Not Solve Concurrency Automatically
 
-Giả sử:
+Suppose:
 
-1. Client A đọc **telephoneNumber=111**.
-2. Client B đọc **telephoneNumber=111**, rồi đổi thành **222**.
-3. Client A đổi thành **333** và ghi sau.
+1. Client A reads **telephoneNumber=111**.
+2. Client B reads **telephoneNumber=111**, then changes it to **222**.
+3. Client A changes it to **333** and writes afterward.
 
-Adapter giúp tính giá trị cần thay từ dữ liệu A đã đọc nhưng **không tự phát hiện** rằng B vừa cập nhật. Với dữ liệu có yêu cầu chặt về đồng thời, cần cơ chế kiểm tra phiên bản/điều kiện trên server nếu hỗ trợ, hoặc quy trình đối soát nghiệp vụ.
+The adapter computes modifications from the snapshot A read, but **does not detect** that B just updated the entry. For data with strict concurrency requirements, use server-supported version/assertion checks or business-level reconciliation.
 
-### 11.4. Adapter không thay thế server-side validation
+### 11.4. The Adapter Does Not Replace Server-Side Validation
 
-DirContextAdapter không xác nhận LDAP server có schema **inetOrgPerson**, liệu **mail** có hợp lệ theo cú pháp hay không, tài khoản có quyền sửa **member**, hoặc DN đích đã tồn tại. Những điều đó được kiểm tra ở LDAP server hoặc ứng dụng trước khi gửi request.
+DirContextAdapter does not verify whether the LDAP server has the **inetOrgPerson** schema, whether **mail** has valid syntax, whether the account has permission to modify **member**, or whether the target DN already exists. Those checks happen on the LDAP server or in the application before sending the request.
 
-### 11.5. Không dùng adapter như một Context JNDI đầy đủ
+### 11.5. Do Not Use the Adapter as a Full JNDI Context
 
-Một số phương thức của giao diện JNDI **Context/DirContext** có trên lớp nhằm tương thích kiểu, nhưng không nhất thiết được hỗ trợ đầy đủ. Lựa chọn đáng tin cậy khi tìm kiếm/đọc/ghi là các thao tác được Spring LDAP công bố trên **LdapTemplate/LdapOperations**.
+Some methods of the JNDI **Context/DirContext** interfaces exist on the class for type compatibility, but are not necessarily fully supported. The reliable choice for searching, reading, and writing is the set of operations exposed by Spring LDAP on **LdapTemplate/LdapOperations**.
 
-## 12. An toàn khi đọc và sửa thuộc tính
+## 12. Safety When Reading and Modifying Attributes
 
-Các nguyên tắc bảo mật vẫn áp dụng ngay cả khi dùng adapter:
+Security principles still apply when using the adapter:
 
-- **Giới hạn endpoint:** cấu hình LDAP URL/base DN thuộc nguồn tin cậy; không lấy URL tùy ý từ user rồi kết nối.
-- **Bảo vệ kết nối:** dùng LDAPS hoặc StartTLS với kiểm tra CA và hostname; không tắt xác minh certificate.
-- **Quyền tối thiểu:** tài khoản chỉ đọc không cần quyền modify, writer chỉ được sửa đúng OU và attribute được phép.
-- **DN an toàn:** dùng **LdapNameBuilder** và Name/Rdn; không ghép DN từ request.
-- **Filter an toàn:** dùng **LdapQueryBuilder** hoặc Filter API; không tự nối chuỗi filter.
-- **Allowlist trường có thể sửa:** client không được gửi trực tiếp tên attribute tùy ý rồi gọi **setAttributeValue(userAttributeName, rawValue)**.
-- **Dữ liệu không đáng tin cậy:** kiểm tra kiểu, độ dài, số lượng và cú pháp trước khi dùng; không dùng tên lớp/metadata lấy từ LDAP để dựng tùy ý Java object.
-- **Log có chọn lọc:** tránh ghi mật khẩu, binary attribute, PII và toàn bộ dữ liệu LDAP ra log.
-- **Giới hạn truy vấn:** giới hạn base/scope/attributes/count/time cho search rộng.
+- **Restrict endpoints:** configure LDAP URLs and base DNs from trusted configuration; never connect to arbitrary user-supplied URLs.
+- **Protect connections:** use LDAPS or StartTLS with CA and hostname verification; never disable certificate validation.
+- **Least privilege:** read-only accounts should have no modify permissions, and writers should only modify allowed OUs and attributes.
+- **Safe DNs:** use **LdapNameBuilder** and Name/Rdn; never concatenate DNs from request parameters.
+- **Safe filters:** use **LdapQueryBuilder** or the Filter API; never concatenate filter strings manually.
+- **Allowlist editable fields:** clients must never supply arbitrary attribute names passed directly into **setAttributeValue(userAttributeName, rawValue)**.
+- **Untrusted data:** validate types, lengths, counts, and syntax before use; never use class names/metadata read from LDAP to instantiate arbitrary Java objects.
+- **Selective logging:** avoid logging passwords, binary attributes, PII, and entire LDAP entries.
+- **Query limits:** cap base/scope/attributes/count/time on broad searches.
 
-**Lưu ý về JNDI object reconstruction:** DirContextAdapter là lớp bọc được Spring LDAP thiết kế để làm việc với attributes. Nó không phải giấy phép để gọi mọi biến thể **Context.lookup(...)** của JNDI trên dữ liệu không đáng tin cậy. Với luồng nghiệp vụ chỉ cần dữ liệu, dùng mapper cố định và chỉ đọc các trường được phê duyệt.
+**Note on JNDI object reconstruction:** DirContextAdapter is a Spring LDAP wrapper designed for working with attributes. It is not a license to call arbitrary JNDI **Context.lookup(...)** variants on untrusted data. For business flows that only need data, use fixed mappers and read only approved fields.
 
-## 13. Kiểm thử với LDAP directory
+## 13. Testing Against an LDAP Directory
 
-Nên có cả **unit test** của mapping và **integration test** với LDAP directory có schema tương đương môi trường đích. Một DirContextAdapter tự tạo trong unit test không kiểm chứng được thao tác bind/modify thật sự được server chấp nhận.
+Write both **unit tests** for mapping logic and **integration tests** against an LDAP directory with a schema matching the target environment. A manually constructed DirContextAdapter in a unit test cannot verify that bind/modify operations are actually accepted by the server.
 
-### 13.1. Unit test truy cập thuộc tính
+### 13.1. Unit Testing Attribute Access
 
 ~~~java
 package org.example.directory;
@@ -792,7 +792,7 @@ class DirContextAdapterTest {
         ctx.setAttributeValue("cn", "An Tran");
         ctx.setAttributeValues("objectClass",
                 new String[]{"top", "person", "inetOrgPerson"});
-        // Áp dụng thay đổi vào trạng thái nội bộ của adapter để đọc lại.
+        // Apply changes to adapter's internal state so they can be read back.
         ctx.update();
 
         assertEquals("An Tran", ctx.getStringAttribute("cn"));
@@ -808,24 +808,24 @@ class DirContextAdapterTest {
                 .add("uid", "an").build();
 
         DirContextAdapter ctx = new DirContextAdapter(dn);
-        ctx.setAttributeValue("description", "Cu");
+        ctx.setAttributeValue("description", "Old");
 
-        // Ghi nhận giá trị hiện tại như dữ liệu đã nạp.
+        // Record current values as loaded baseline data.
         ctx.update();
         ctx.setUpdateMode(true);
 
-        ctx.setAttributeValue("description", "Moi");
+        ctx.setAttributeValue("description", "New");
         assertTrue(ctx.getModificationItems().length > 0);
-        // Chỉ kiểm thử adapter; không có LDAP network I/O ở đây.
+        // Tests adapter only; no LDAP network I/O here.
     }
 }
 ~~~
 
-Trong test đầu, thuộc tính **objectClass** là nhiều giá trị. Tuy nhiên, nếu không cần quan tâm thứ tự, nên so sánh **tập giá trị** thay vì dựa vào thứ tự của getStringAttributes; môi trường directory thực tế có thể trả thứ tự khác nhau. Test thứ hai cho thấy adapter ghi nhận thay đổi, nhưng **không gửi LDAP Modify**.
+In the first test, **objectClass** is multi-valued. When order does not matter, compare **sets of values** rather than relying on the array order returned by getStringAttributes; real directory environments may return different orders. The second test shows the adapter recording changes, yet **no LDAP Modify is sent**.
 
-### 13.2. Integration test: tạo, đọc, cập nhật rồi đọc lại
+### 13.2. Integration Test: Create, Read, Update, and Re-read
 
-Chuẩn bị directory thử nghiệm có:
+Prepare a test directory with:
 
 ~~~ldif
 dn: dc=example,dc=org
@@ -839,102 +839,102 @@ objectClass: organizationalUnit
 ou: people
 ~~~
 
-Sau đó chạy các thao tác theo thứ tự:
+Then execute the steps in order:
 
 ~~~text
 1. PersonWriter.createPerson("test-an", "Test An", "An", "test@example.org")
 2. EntryInspector.getPerson("test-an")  -> cn=Test An, sn=An
-3. PersonUpdater.updateContact("test-an", "0123456789", "Da cap nhat")
-4. ldapTemplate.lookupContext(...) -> telephoneNumber, description mới
-5. Dọn entry test bằng ldapTemplate.unbind(dn) nếu có quyền
+3. PersonUpdater.updateContact("test-an", "0123456789", "Updated")
+4. ldapTemplate.lookupContext(...) -> new telephoneNumber, description
+5. Clean up test entry with ldapTemplate.unbind(dn) if permitted
 ~~~
 
-Đây là quy trình test, không phải lệnh script chạy tự động. Khi dọn dữ liệu phải giới hạn DN thuộc **OU kiểm thử**, không dùng thao tác unbind trên DN lấy tùy ý từ client.
+This is a test workflow, not an automated script command. When cleaning up data, restrict unbind DNs to the **test OU**; never run unbind on arbitrary client-supplied DNs.
 
-### 13.3. Ma trận kiểm thử
+### 13.3. Test Matrix
 
-| Ca kiểm thử | Thao tác | Kết quả cần xác minh |
+| Test Case | Action | Expected Verification |
 | --- | --- | --- |
-| **Thuộc tính một giá trị** | Đọc **cn** bằng getStringAttribute | Nhận đúng String hoặc null nếu không có |
-| **Thuộc tính đa giá trị** | Đọc **objectClass/member** | Nhận các giá trị, không làm mất phần tử |
-| **Thuộc tính nhị phân** | Đọc **jpegPhoto** | Kiểm tra kiểu **byte[]** và giới hạn kích thước |
-| **Tạo entry** | new adapter → bind(ctx) | Entry thật được tạo với DN/schema hợp lệ |
-| **Sửa một thuộc tính** | lookupContext → setAttributeValue → modifyAttributes | Chỉ trường mục tiêu được đổi |
-| **Không có thay đổi** | Đặt lại cùng giá trị | Modification không cần thiết được giảm thiểu nếu cơ chế so sánh hỗ trợ |
-| **Thêm member** | addAttributeValue với Name | Thành viên mới được thêm đúng, không ghi đè các giá trị cũ |
-| **Xóa member** | removeAttributeValue với Name | Chỉ giá trị mục tiêu bị loại bỏ |
-| **Xóa thành viên cuối** | GroupOfNames chỉ còn một member | LDAP server từ chối nếu vi phạm MUST |
-| **DN đặc biệt** | Username hoặc tên chứa ký tự cần escaping | Builder tạo DN đúng; không mở rộng phạm vi |
-| **Attribute thiếu** | Đọc trường không có/không được request | Mapper xử lý null rõ ràng |
-| **Sai schema** | Thêm inetOrgPerson thiếu sn | Server trả lỗi schema |
-| **ACL** | Dùng tài khoản read-only để modify | Server từ chối, dữ liệu không đổi |
-| **TLS** | Dùng certificate sai CA/hostname | Kết nối bị từ chối an toàn |
-| **Concurrent update** | Hai client sửa cùng field | Phát hiện khả năng ghi đè và áp chính sách nghiệp vụ |
+| **Single-valued attribute** | Read **cn** with getStringAttribute | Returns expected String or null if absent |
+| **Multi-valued attribute** | Read **objectClass/member** | Receives all values without losing elements |
+| **Binary attribute** | Read **jpegPhoto** | Checks **byte[]** type and size limit |
+| **Create entry** | new adapter → bind(ctx) | Real entry created with valid DN/schema |
+| **Modify one attribute** | lookupContext → setAttributeValue → modifyAttributes | Only target field changes |
+| **No changes** | Re-set identical value | Unnecessary modifications minimized if comparison supports it |
+| **Add member** | addAttributeValue with Name | New member added properly without overwriting existing values |
+| **Remove member** | removeAttributeValue with Name | Only target value removed |
+| **Remove last member** | GroupOfNames with one remaining member | LDAP server rejects if MUST is violated |
+| **Special DN** | Username or name with characters needing escaping | Builder constructs valid DN; scope does not widen |
+| **Missing attribute** | Read absent or unrequested field | Mapper handles null explicitly |
+| **Invalid schema** | Add inetOrgPerson missing sn | Server returns schema error |
+| **ACL** | Use read-only account to modify | Server rejects; data remains unchanged |
+| **TLS** | Use certificate with wrong CA/hostname | Connection rejected safely |
+| **Concurrent update** | Two clients edit same field | Potential overwrite detected and business policy applied |
 
-Khi chạy integration test, log **DN và LDAP result code** cùng thời điểm; tránh log password hoặc thuộc tính bí mật. Test với directory nhúng cần đối chiếu schema/ACL riêng trước khi kết luận giống OpenLDAP hoặc Active Directory thực tế.
+When running integration tests, log the **DN and LDAP result code** together; avoid logging passwords or secret attributes. Tests against an embedded directory must be verified against the real schema/ACLs before assuming parity with OpenLDAP or Active Directory.
 
-## 14. Lỗi thường gặp và cách xử lý
+## 14. Common Errors and How to Handle Them
 
-| Hiện tượng | Nguyên nhân có thể | Hướng giải quyết |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| **ClassCastException** khi ép Context | ContextSource không dùng DefaultDirObjectFactory hoặc API trả kiểu khác | Kiểm tra ContextSource/mapper và API lookup |
-| **NullPointerException** từ getStringAttributes | Thuộc tính không được trả hoặc không tồn tại | Kiểm tra null; yêu cầu đúng attributes |
-| **Chỉ đọc được một objectClass/member** | Dùng getStringAttribute cho thuộc tính đa giá trị | Dùng getStringAttributes/getObjectAttributes |
-| **Setter chạy nhưng LDAP không đổi** | Chưa gọi modifyAttributes(ctx) | Gửi LDAP Modify bằng LdapTemplate |
-| **getModificationItems rỗng bất ngờ** | Adapter không ở update mode, chưa nạp dữ liệu gốc hoặc gọi update() quá sớm | Ưu tiên lookupContext rồi sửa |
-| **entryAlreadyExists (68)** | Tạo trùng DN | Kiểm tra và xử lý xung đột thao tác bind |
-| **objectClassViolation (65)** | Thiếu cn/sn, member hoặc schema không hợp lệ | Kiểm tra MUST/MAY và objectClass |
-| **noSuchObject (32)** | Sai DN/base hoặc parent không tồn tại | Đối chiếu DN tương đối và đầy đủ |
-| **insufficientAccessRights (50)** | Bind account thiếu quyền | Kiểm tra ACL, phân tách read/write |
-| **invalidAttributeSyntax (21)** | Kiểu/cú pháp giá trị không phù hợp schema | Kiểm tra attribute type và giá trị |
-| **Lỗi TLS/PKIX/hostname** | CA/truststore/SAN chưa đúng | Sửa chứng chỉ/kết nối; không tắt xác minh |
-| **Mất update khi nhiều người cùng sửa** | Race condition giữa lookup và modify | Dùng quy trình kiểm soát đồng thời/đối soát |
+| **ClassCastException** casting Context | ContextSource does not use DefaultDirObjectFactory or API returns another type | Check ContextSource/mapper and lookup API |
+| **NullPointerException** from getStringAttributes | Attribute not returned or does not exist | Check for null; request required attributes |
+| **Only one objectClass/member read** | Used getStringAttribute on a multi-valued attribute | Use getStringAttributes/getObjectAttributes |
+| **Setter ran, but LDAP did not change** | Forgot to call modifyAttributes(ctx) | Send LDAP Modify via LdapTemplate |
+| **getModificationItems unexpectedly empty** | Adapter not in update mode, baseline not loaded, or update() called too early | Prefer lookupContext then edit |
+| **entryAlreadyExists (68)** | Duplicate DN creation | Detect and handle bind conflict |
+| **objectClassViolation (65)** | Missing cn/sn, member, or invalid schema | Check MUST/MAY and objectClass |
+| **noSuchObject (32)** | Wrong DN/base or missing parent | Compare relative and full DNs |
+| **insufficientAccessRights (50)** | Bind account lacks permission | Check ACLs, separate read/write accounts |
+| **invalidAttributeSyntax (21)** | Value type/syntax incompatible with schema | Check attribute type and value |
+| **TLS/PKIX/hostname error** | Misconfigured CA/truststore/SAN | Fix certificate/connection; do not disable verification |
+| **Lost update with concurrent editors** | Race condition between lookup and modify | Use concurrency/reconciliation controls |
 
-**Phân biệt lỗi trong Java và lỗi trên LDAP server:** ví dụ **ClassCastException** có thể phát sinh trong mapper trước khi gửi Modify, còn **objectClassViolation** đến từ directory khi server kiểm tra dữ liệu. Chẩn đoán phải xem root cause và bước thực sự đã được thực thi.
+**Distinguish Java-side errors from LDAP server errors:** for example, **ClassCastException** can occur inside the mapper before sending Modify, whereas **objectClassViolation** comes from the directory when the server validates data. Diagnosis must examine the root cause and which step actually executed.
 
-## 15. Những hiểu nhầm cần tránh
+## 15. Misconceptions to Avoid
 
-**“DirContextAdapter là ORM đầy đủ cho LDAP.”** Không. Nó là adapter mức entry/attributes; **Spring Data LDAP ODM** là mô hình ánh xạ declarative bằng @Entry/@Attribute và repository.
+**"DirContextAdapter is a full ORM for LDAP."** No. It is an entry/attribute-level adapter; **Spring Data LDAP ODM** is the declarative mapping model using @Entry/@Attribute and repositories.
 
-**“Thêm setAttributeValue là server đổi ngay.”** Không. Setter thay đổi trạng thái adapter; cần gọi **LdapTemplate.modifyAttributes** hoặc thao tác ghi phù hợp.
+**"Calling setAttributeValue immediately updates the server."** No. Setters change the adapter's state; you must call **LdapTemplate.modifyAttributes** or the appropriate write operation.
 
-**“ctx.update() sẽ gửi thay đổi đến LDAP.”** Không. Đây là cập nhật trạng thái nội bộ adapter, có thể xóa danh sách pending modifications.
+**"ctx.update() sends changes to LDAP."** No. It updates the adapter's internal state and can clear the pending modifications list.
 
-**“getStringAttribute lấy được toàn bộ giá trị của attribute.”** Không. Với thuộc tính nhiều giá trị, dùng **getStringAttributes**.
+**"getStringAttribute retrieves all values of an attribute."** No. For multi-valued attributes, use **getStringAttributes**.
 
-**“getDn luôn trả DN đầy đủ của directory.”** Không. Cần xem base DN/ContextSource; trong Spring LDAP, DN của adapter thường là dạng tương đối với base đã cấu hình.
+**"getDn always returns the full directory DN."** No. Check the base DN/ContextSource; in Spring LDAP, the adapter's DN is typically relative to the configured base.
 
-**“Có Name là không cần kiểm tra schema.”** Không. Name giúp tạo/so sánh DN; objectClass, syntax, ACL và ràng buộc của directory vẫn cần được kiểm tra.
+**"Having a Name means no schema checks are needed."** No. Name helps build/compare DNs; objectClass, syntax, ACLs, and directory constraints must still be respected.
 
-**“Adapter tự chống ghi đè đồng thời.”** Không. Nó tính thay đổi theo snapshot đã đọc, không tự khóa entry trên server.
+**"The adapter automatically prevents concurrent overwrites."** No. It computes diffs against the snapshot it read and does not lock entries on the server.
 
-**“Đọc Attributes qua adapter khiến dữ liệu LDAP tự động đáng tin cậy.”** Không. Giá trị trong directory vẫn có thể đến từ nguồn ít tin cậy; mapper phải kiểm soát trường/kiểu được sử dụng.
+**"Reading Attributes through the adapter makes LDAP data automatically trustworthy."** No. Directory values can still originate from less trusted sources; mappers must validate fields and types used.
 
-## 16. Tổng kết và bài tập
+## 16. Summary and Exercises
 
-**DirContextAdapter** giúp đơn giản hóa việc truy cập và chỉnh sửa các LDAP attributes trong **LdapTemplate**. Thay vì tự lặp qua JNDI Attribute/NamingEnumeration và tự xây mọi ModificationItem, bạn có thể dùng **getStringAttribute(s)**, **setAttributeValue(s)**, **addAttributeValue**, **removeAttributeValue**, sau đó để adapter hỗ trợ tính thay đổi và gọi **ldapTemplate.modifyAttributes(ctx)**.
+**DirContextAdapter** simplifies accessing and modifying LDAP attributes with **LdapTemplate**. Instead of iterating over JNDI Attributes/NamingEnumerations and building every ModificationItem by hand, you can use **getStringAttribute(s)**, **setAttributeValue(s)**, **addAttributeValue**, and **removeAttributeValue**, then let the adapter compute changes and call **ldapTemplate.modifyAttributes(ctx)**.
 
-Khi cần đọc dữ liệu, chọn **ContextMapper** nếu cần DN và các tiện ích của **DirContextOperations**, hoặc **AttributesMapper** nếu chỉ cần các trường từ Attributes. Với nghiệp vụ CRUD theo class Java cố định, **Spring Data LDAP repository/ODM** vẫn là lựa chọn tốt; các cách có thể kết hợp trong cùng ứng dụng.
+When reading data, choose **ContextMapper** if you need the DN and **DirContextOperations** helpers, or **AttributesMapper** if you only need fields from Attributes. For CRUD operations on fixed Java classes, **Spring Data LDAP repositories/ODM** remain a strong choice; these approaches can coexist in the same application.
 
-Trong mọi trường hợp, cần phân biệt **DN tương đối của thao tác** với **DN đầy đủ của thuộc tính tham chiếu**, dùng **LdapNameBuilder/LdapQueryBuilder** để tránh injection, kiểm tra **objectClass/schema**, quản lý ACL và kết nối LDAPS/StartTLS an toàn, đồng thời xác minh kết quả trên directory thật.
+In all cases, distinguish **relative operation DNs** from **full reference attribute DNs**, use **LdapNameBuilder/LdapQueryBuilder** to prevent injection, validate **objectClass/schema**, enforce ACLs and secure LDAPS/StartTLS connections, and verify behavior against a real directory.
 
-**Bài tập:**
+**Exercises:**
 
-1. Viết một ContextMapper đọc **uid**, **cn**, **sn** và **getDn()** của người dùng. Giải thích vì sao nó có thông tin khác với AttributesMapper.
-2. Dùng **new DirContextAdapter(dn)** tạo entry inetOrgPerson. Hãy liệt kê những thuộc tính bắt buộc và giải thích tại sao thiếu **sn** gây lỗi.
-3. Đọc một entry, gọi **setAttributeValue("description", "...")** rồi xem **getModificationItems()**. Điều gì xảy ra nếu chưa gọi modifyAttributes?
-4. Đọc **objectClass** và **member** bằng getStringAttributes. Vì sao không dựa vào thứ tự các phần tử?
-5. Viết chức năng thêm thành viên groupOfNames dùng **Name** và **addAttributeValue**. Vì sao phải phân biệt DN đầy đủ của member với DN tương đối của group?
-6. Dự đoán kết quả khi gọi **ctx.update()** trước **ldapTemplate.modifyAttributes(ctx)**. Tại sao đây là sai lầm khi muốn lưu thay đổi?
-7. Dùng ContextMapper để đọc **modifyTimestamp** khi server có hỗ trợ; vì sao cần yêu cầu operational attribute một cách tường minh?
-8. Thiết kế integration test với hai client cùng sửa **telephoneNumber**. Adapter có tự phát hiện lost update không? Bạn sẽ thêm cơ chế nào nếu dữ liệu yêu cầu tính nhất quán cao?
+1. Write a ContextMapper that reads **uid**, **cn**, **sn**, and **getDn()** for a user. Explain how the information available differs from AttributesMapper.
+2. Use **new DirContextAdapter(dn)** to create an inetOrgPerson entry. List the required attributes and explain why omitting **sn** fails.
+3. Read an entry, call **setAttributeValue("description", "...")**, and inspect **getModificationItems()**. What happens if you have not called modifyAttributes yet?
+4. Read **objectClass** and **member** with getStringAttributes. Why should you not rely on element ordering?
+5. Write a function to add a groupOfNames member using **Name** and **addAttributeValue**. Why must you distinguish the member's full DN from the group's relative DN?
+6. Predict what happens when calling **ctx.update()** before **ldapTemplate.modifyAttributes(ctx)**. Why is this a mistake when trying to save changes?
+7. Use ContextMapper to read **modifyTimestamp** when supported by the server; why must operational attributes be requested explicitly?
+8. Design an integration test with two clients concurrently editing **telephoneNumber**. Does the adapter detect lost updates on its own? What mechanism would you add if the data requires strong consistency?
 
-### Tài liệu tham khảo
+### References
 
-- [Spring LDAP — Simplifying Attribute Access and Manipulation with DirContextAdapter](https://docs.spring.io/spring-ldap/reference/dirobjectfactory.html) — ví dụ lookup/search, ContextMapper và tính toán modifications.
-- [Spring LDAP — DirContextAdapter API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/DirContextAdapter.html) — get/set/add/remove attributes, update mode và DN.
+- [Spring LDAP — Simplifying Attribute Access and Manipulation with DirContextAdapter](https://docs.spring.io/spring-ldap/reference/dirobjectfactory.html) — lookup/search examples, ContextMapper, and modification calculation.
+- [Spring LDAP — DirContextAdapter API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/DirContextAdapter.html) — get/set/add/remove attributes, update mode, and DN.
 - [Spring LDAP — LdapTemplate API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html) — lookupContext, bind, modifyAttributes, lookup/search.
-- [Spring LDAP — FAQ](https://docs.spring.io/spring-ldap/reference/faq.html) — operational attributes và giới hạn dữ liệu trong adapter.
-- [RFC 4512 — LDAP: Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512) — DN, attributes, schema và objectClasses.
-- [RFC 4514 — String Representation of Distinguished Names](https://www.rfc-editor.org/rfc/rfc4514) và [RFC 4515 — Search Filters](https://www.rfc-editor.org/rfc/rfc4515) — escaping DN/filter.
-- [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/) — ODM và repository song song với LdapTemplate.
+- [Spring LDAP — FAQ](https://docs.spring.io/spring-ldap/reference/faq.html) — operational attributes and attribute limitations in the adapter.
+- [RFC 4512 — LDAP: Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512) — DN, attributes, schema, and objectClasses.
+- [RFC 4514 — String Representation of Distinguished Names](https://www.rfc-editor.org/rfc/rfc4514) and [RFC 4515 — Search Filters](https://www.rfc-editor.org/rfc/rfc4515) — DN/filter escaping.
+- [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/) — ODM and repositories alongside LdapTemplate.

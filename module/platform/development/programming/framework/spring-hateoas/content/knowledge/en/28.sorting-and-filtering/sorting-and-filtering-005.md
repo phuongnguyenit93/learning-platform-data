@@ -1,14 +1,14 @@
-# Bộ lọc tùy chọn
+# Optional Filters
 
-Bộ lọc tùy chọn cho phép client truy vấn một tập hợp tài nguyên bằng một hoặc nhiều tiêu chí mà không phải cung cấp tất cả tiêu chí trong mọi request. Ví dụ, endpoint đơn hàng có thể lọc theo trạng thái, khách hàng, khoảng ngày tạo hoặc tổng tiền. Client có thể chỉ gửi trạng thái, kết hợp trạng thái với khách hàng, hoặc bỏ toàn bộ bộ lọc để lấy danh sách mặc định.
+Optional filters allow clients to query a resource collection using one or more criteria without having to supply every criterion on every request. For example, an orders endpoint might filter by status, customer, creation date range, or total amount. A client can send only the status, combine status with customer, or omit all filters to get the default list.
 
-Trong Spring HATEOAS, việc lọc được thực hiện bởi controller, tầng truy vấn và repository; HATEOAS đảm nhiệm việc công bố đường dẫn tìm kiếm và các liên kết điều hướng. Một API tốt cần giữ các tiêu chí lọc nhất quán giữa request hiện tại, link search và link phân trang. Khi client theo link next, nó phải tiếp tục xem cùng tập kết quả đã lọc, thay vì vô tình quay về danh sách không có bộ lọc.
+In Spring HATEOAS, filtering itself is handled by the controller, query layer, and repository; HATEOAS is responsible for advertising the search path and navigation links. A well-designed API keeps filter criteria consistent across the current request, the `search` link, and pagination links. When a client follows the `next` link, it must continue viewing the same filtered result set instead of accidentally falling back to an unfiltered list.
 
-Bài học này trình bày cách nhận tham số tùy chọn trong Spring MVC, phân biệt tham số vắng mặt với giá trị rỗng, chuẩn hóa và xác thực tiêu chí, ghép điều kiện truy vấn bằng Spring Data JPA Specification, công bố URI template tìm kiếm, giữ bộ lọc trong link phân trang và kiểm thử hợp đồng hypermedia.
+This lesson covers receiving optional parameters in Spring MVC, distinguishing missing parameters from empty values, normalizing and validating criteria, composing query predicates with Spring Data JPA `Specification`, advertising a search URI template, preserving filters in pagination links, and testing the hypermedia contract.
 
-## 1. Bộ lọc tùy chọn là gì?
+## 1. What Are Optional Filters?
 
-Một bộ lọc tùy chọn là tiêu chí truy vấn mà client có thể cung cấp hoặc bỏ qua. Ví dụ:
+An optional filter is a query criterion that a client may either supply or omit. Example:
 
 ~~~http
 GET /orders
@@ -18,54 +18,54 @@ GET /orders?status=PROCESSING&customerId=8f6b2c1a-4d6e-4a11-9b55-1c3a9d77e021
 GET /orders?createdFrom=2026-01-01&createdTo=2026-01-31
 ~~~
 
-Tất cả request đều truy cập cùng endpoint collection, nhưng mỗi request xác định một tập con khác nhau.
+All requests target the same collection endpoint, but each request defines a different subset.
 
-Ví dụ hợp đồng cho endpoint đơn hàng:
+Example contract for an orders endpoint:
 
-| Tham số | Kiểu | Ý nghĩa |
+| Parameter | Type | Meaning |
 |---|---|---|
-| status | OrderStatus | Lọc theo trạng thái đơn |
-| customerId | UUID | Lọc theo khách hàng |
-| createdFrom | LocalDate | Ngày tạo bắt đầu, tính cả ngày này |
-| createdTo | LocalDate | Ngày tạo kết thúc, tính cả ngày này |
-| minTotal | BigDecimal | Tổng tiền tối thiểu |
-| maxTotal | BigDecimal | Tổng tiền tối đa |
-| page | Integer | Trang kết quả |
-| size | Integer | Số phần tử mỗi trang |
-| sort | String | Trường và hướng sắp xếp |
+| status | OrderStatus | Filter by order status |
+| customerId | UUID | Filter by customer |
+| createdFrom | LocalDate | Start creation date, inclusive |
+| createdTo | LocalDate | End creation date, inclusive |
+| minTotal | BigDecimal | Minimum total amount |
+| maxTotal | BigDecimal | Maximum total amount |
+| page | Integer | Result page |
+| size | Integer | Number of items per page |
+| sort | String | Sort field and direction |
 
-Client chỉ gửi những tham số cần thiết. Server áp dụng các điều kiện đã nhận và trả về collection tương ứng.
+Clients only send the parameters they need. The server applies the received criteria and returns the corresponding collection.
 
-Bộ lọc tùy chọn khác với việc tạo nhiều endpoint cho từng tổ hợp điều kiện. Thay vì có endpoint riêng cho đơn hàng đang xử lý, đơn hàng của khách hàng, đơn hàng trong tháng và đơn hàng đang xử lý của một khách hàng, API có thể dùng một endpoint tìm kiếm với các tham số có thể kết hợp.
+Optional filters differ from creating separate endpoints for each combination of conditions. Instead of maintaining dedicated endpoints for processing orders, customer orders, monthly orders, and processing orders for a customer, the API can expose one search endpoint with composable parameters.
 
-## 2. Phân biệt tham số vắng mặt, rỗng và không hợp lệ
+## 2. Distinguishing Missing, Empty, and Invalid Parameters
 
-Một trong những quyết định quan trọng nhất là quy định ý nghĩa của các giá trị đầu vào.
+One of the most important design decisions is defining the meaning of input values.
 
-| Request | Cách hiểu nên quy định |
+| Request | Recommended interpretation |
 |---|---|
-| Không có status | Không áp dụng điều kiện trạng thái |
-| status=PROCESSING | Chỉ lấy đơn đang xử lý |
-| status= | Giá trị rỗng; có thể từ chối hoặc chuẩn hóa thành không lọc theo hợp đồng |
-| status=UNKNOWN | Giá trị enum không hợp lệ, thường trả 400 |
-| customerId không có | Không lọc theo khách hàng |
-| customerId=abc | UUID sai định dạng, trả 400 |
-| minTotal=100 và maxTotal=50 | Khoảng không hợp lệ, trả 400 |
+| No status | No status condition applied |
+| status=PROCESSING | Only return processing orders |
+| status= | Empty value; either reject or normalize to no filter per contract |
+| status=UNKNOWN | Invalid enum value, typically returns 400 |
+| No customerId | Do not filter by customer |
+| customerId=abc | Malformed UUID, returns 400 |
+| minTotal=100 and maxTotal=50 | Invalid range, returns 400 |
 
-Không nên để hành vi với chuỗi rỗng phụ thuộc ngẫu nhiên vào bộ chuyển đổi tham số. Hãy quy định rõ:
+Do not leave empty-string behavior up to chance in parameter converters. Specify clearly:
 
-- Tham số không xuất hiện có nghĩa là bỏ qua điều kiện.
-- Tham số có giá trị hợp lệ sẽ tạo predicate tương ứng.
-- Tham số rỗng được chuẩn hóa hoặc từ chối theo một quy tắc thống nhất.
-- Tham số sai định dạng hoặc mâu thuẫn được trả về như lỗi request, thường là 400 Bad Request.
+- An omitted parameter means the condition is ignored.
+- A parameter with a valid value produces the corresponding predicate.
+- An empty parameter is normalized or rejected according to a consistent rule.
+- A malformed or conflicting parameter returns a client error, typically `400 Bad Request`.
 
-Nếu API xem chuỗi rỗng tương đương với không cung cấp bộ lọc, cần chuẩn hóa trước khi xây dựng truy vấn. Nếu chuỗi rỗng là đầu vào không hợp lệ, hãy trả lỗi rõ ràng thay vì âm thầm bỏ qua.
+If the API treats an empty string as equivalent to omitting the filter, normalize it before building the query. If an empty string is invalid input, return an explicit error instead of silently ignoring it.
 
-### 2.1. Muốn lọc những bản ghi có giá trị null
+### 2.1. Filtering Records with Null Values
 
-Tham số bị bỏ qua thường có nghĩa là không áp dụng predicate. Vì vậy, không nên dùng một giá trị rỗng để đồng thời diễn đạt cả “không lọc” và “chỉ lấy bản ghi không có customer”. Nếu cần lọc quan hệ null, hãy công bố một tiêu chí riêng, chẳng hạn **customerAssigned=false** hoặc **customerIdIsNull=true**.
+An omitted parameter usually means no predicate is applied. Therefore, do not use an empty value to mean both "do not filter" and "only return records with no customer". If you need to filter for null relationships, publish an explicit criterion such as **customerAssigned=false** or **customerIdIsNull=true**.
 
-Ví dụ:
+Example:
 
 ~~~java
 if (Boolean.TRUE.equals(filter.customerAssigned())) {
@@ -75,11 +75,11 @@ if (Boolean.TRUE.equals(filter.customerAssigned())) {
 }
 ~~~
 
-Thêm thuộc tính **Boolean customerAssigned** vào filter object. Nhờ vậy, ba trạng thái được phân biệt rõ: null nghĩa là không lọc customer; true chỉ lấy bản ghi có customer; false chỉ lấy bản ghi không có customer.
+Add the **Boolean customerAssigned** property to the filter object. That clearly separates three states: `null` means do not filter by customer; `true` returns only records with a customer; `false` returns only records without a customer.
 
-## 3. Nhận tham số tùy chọn trong Spring MVC
+## 3. Receiving Optional Parameters in Spring MVC
 
-Với Spring MVC, dùng **@RequestParam(required = false)** để khai báo tham số không bắt buộc.
+In Spring MVC, use **@RequestParam(required = false)** to declare an optional parameter.
 
 ~~~java
 @GetMapping("/orders")
@@ -87,13 +87,13 @@ public CollectionModel<EntityModel<OrderRepresentation>> search(
         @RequestParam(required = false) OrderStatus status,
         @RequestParam(required = false) UUID customerId) {
 
-    // Tạo bộ lọc và truy vấn
+    // Create filter and execute query
 }
 ~~~
 
-Nếu client không gửi status hoặc customerId, Spring MVC cung cấp giá trị null cho tham số tương ứng. Controller có thể dùng các giá trị đó để quyết định điều kiện nào cần áp dụng.
+If the client omits `status` or `customerId`, Spring MVC passes `null` for the corresponding argument. The controller can use those values to decide which conditions to apply.
 
-Có thể đặt tên tham số tường minh:
+You can specify the parameter name explicitly:
 
 ~~~java
 @RequestParam(name = "createdFrom", required = false)
@@ -101,24 +101,24 @@ Có thể đặt tên tham số tường minh:
 LocalDate createdFrom
 ~~~
 
-Tên công khai của query parameter khi đó không phụ thuộc tên biến Java. Điều này hữu ích khi API cần giữ tên tham số ổn định qua các lần refactor.
+The public query parameter name then does not depend on the Java variable name. This is helpful when the API needs to keep parameter names stable across refactorings.
 
-### 3.3. Bộ lọc có nhiều giá trị
+### 3.3. Multi-Valued Filters
 
-Spring MVC có thể bind nhiều giá trị cùng tên vào List hoặc Collection:
+Spring MVC can bind multiple values with the same name into a `List` or `Collection`:
 
 ~~~java
 @RequestParam(name = "status", required = false)
 List<OrderStatus> statuses
 ~~~
 
-Client có thể gửi theo dạng lặp tham số:
+Clients can send repeated parameters:
 
 ~~~http
 GET /orders?status=NEW&status=PROCESSING
 ~~~
 
-Đây là cách composite mặc định. Spring HATEOAS cũng hỗ trợ cách non-composite, trong đó các giá trị được phân tách bằng dấu phẩy. Dùng **@NonComposite** nếu API chọn cách biểu diễn đó:
+This is the default composite style. Spring HATEOAS also supports non-composite style, where values are comma-separated. Use **@NonComposite** if the API chooses that representation:
 
 ~~~java
 import org.springframework.hateoas.NonComposite;
@@ -128,9 +128,9 @@ import org.springframework.hateoas.NonComposite;
 List<OrderStatus> statuses
 ~~~
 
-Request khi đó có thể có dạng **?status=NEW,PROCESSING**. Hãy chọn một quy ước và dùng nhất quán trong controller, URI template, client và kiểm thử. Với giá trị có chứa dấu phẩy, cần kiểm tra encoding và quy tắc parse thực tế.
+Requests can then look like **?status=NEW,PROCESSING**. Pick one convention and use it consistently across controllers, URI templates, clients, and tests. For values that may contain commas, verify encoding and actual parsing behavior.
 
-Đây là biến thể của hợp đồng filter dùng một status đơn lẻ ở các ví dụ trước. Nếu API hỗ trợ nhiều trạng thái, đổi trường status trong filter object thành Collection<OrderStatus> và dùng predicate IN:
+This is a variation of the single-`status` filter contract in earlier examples. If the API supports multiple statuses, change the `status` field in the filter object to `Collection<OrderStatus>` and use an `IN` predicate:
 
 ~~~java
 if (filter.statuses() != null && !filter.statuses().isEmpty()) {
@@ -138,9 +138,9 @@ if (filter.statuses() != null && !filter.statuses().isEmpty()) {
 }
 ~~~
 
-### 3.1. Dùng Optional<T>
+### 3.1. Using Optional<T>
 
-Có thể dùng java.util.Optional để thể hiện rõ tham số có thể vắng mặt:
+You can use `java.util.Optional` to express explicitly that a parameter may be absent:
 
 ~~~java
 @GetMapping("/orders")
@@ -159,29 +159,29 @@ public CollectionModel<EntityModel<OrderRepresentation>> search(
         null
     );
 
-    // Truy vấn theo filter
+    // Query using the filter
 }
 ~~~
 
-Với Spring MVC, tham số Optional được xem là không bắt buộc. Tuy nhiên, khi có nhiều tiêu chí và cần chuẩn hóa dữ liệu, một DTO bộ lọc thường dễ quản lý hơn việc truyền một danh sách dài tham số vào nhiều tầng.
+In Spring MVC, an `Optional` parameter is treated as optional. However, when there are many criteria and data normalization is needed, a filter DTO is usually easier to manage than passing a long parameter list across layers.
 
-Không nên dùng Optional như một cách thay thế validation. Giá trị được gửi lên vẫn phải được kiểm tra về định dạng, miền giá trị và quan hệ giữa các tiêu chí.
+Do not use `Optional` as a substitute for validation. Submitted values must still be checked for format, valid ranges, and cross-field consistency.
 
-### 3.2. Dùng defaultValue khi có mặc định thật sự
+### 3.2. Using defaultValue When a True Default Exists
 
-Có thể dùng defaultValue khi API định nghĩa một giá trị mặc định:
+You can use `defaultValue` when the API defines an actual default value:
 
 ~~~java
 @RequestParam(defaultValue = "20") int size
 ~~~
 
-Nếu client không gửi size, server dùng 20. Khi có defaultValue, tham số được xem là không bắt buộc.
+If the client omits `size`, the server uses `20`. When `defaultValue` is present, the parameter is treated as optional.
 
-Không nên dùng defaultValue để che giấu sự khác biệt giữa “không lọc” và “lọc theo một giá trị cụ thể”. Ví dụ, tự gán status mặc định là PROCESSING sẽ khiến request không có status chỉ trả đơn đang xử lý, dù client có thể kỳ vọng lấy mọi trạng thái.
+Do not use `defaultValue` to blur the distinction between "no filter" and "filter by a specific value". For example, defaulting `status` to `PROCESSING` makes a request without `status` return only processing orders, even though clients may expect all statuses.
 
-## 4. Gom tiêu chí vào một filter object
+## 4. Grouping Criteria into a Filter Object
 
-Khi endpoint có nhiều tham số, nên gom chúng thành một đối tượng để truyền qua các tầng ứng dụng.
+When an endpoint accepts many parameters, group them into a single object to pass across application layers.
 
 ~~~java
 public record OrderFilter(
@@ -195,7 +195,7 @@ public record OrderFilter(
 ) {}
 ~~~
 
-Controller nhận tham số HTTP rồi tạo filter object:
+The controller receives HTTP parameters and constructs the filter object:
 
 ~~~java
 @GetMapping("/orders")
@@ -224,19 +224,19 @@ public PagedModel<EntityModel<OrderRepresentation>> search(
         maxTotal
     );
 
-    // Xác thực filter, truy vấn và tạo PagedModel
+    // Validate filter, query, and build PagedModel
 }
 ~~~
 
-Filter object mang ý nghĩa ứng dụng, không phải đối tượng persistence. Nó có thể được dùng bởi service, query component và test mà không phụ thuộc trực tiếp vào HTTP request.
+A filter object belongs to the application layer, not the persistence layer. It can be used by services, query components, and tests without depending directly on an HTTP request.
 
-Nếu ứng dụng cần nhiều endpoint dùng chung một bộ lọc, hãy đặt filter object ở package phù hợp với tầng ứng dụng. Tránh để service nhận HttpServletRequest hoặc đọc query parameter trực tiếp từ web context.
+If multiple endpoints share the same filter, place the filter object in an appropriate application-layer package. Avoid having services accept `HttpServletRequest` or read query parameters directly from the web context.
 
-## 5. Chuẩn hóa và xác thực bộ lọc
+## 5. Normalizing and Validating Filters
 
-Trước khi truy vấn, hãy kiểm tra các điều kiện có thể gây ra kết quả vô nghĩa hoặc tốn tài nguyên.
+Before running a query, validate conditions that could produce nonsensical results or waste resources.
 
-Ví dụ:
+Example:
 
 ~~~java
 import org.springframework.stereotype.Component;
@@ -248,7 +248,7 @@ public class OrderFilterValidator {
         if (filter.customerId() != null
                 && Boolean.FALSE.equals(filter.customerAssigned())) {
             throw new InvalidOrderFilterException(
-                "Không thể chỉ định customerId khi customerAssigned=false"
+                "Cannot specify customerId when customerAssigned=false"
             );
         }
 
@@ -256,7 +256,7 @@ public class OrderFilterValidator {
                 && filter.createdTo() != null
                 && filter.createdFrom().isAfter(filter.createdTo())) {
             throw new InvalidOrderFilterException(
-                "createdFrom phải nhỏ hơn hoặc bằng createdTo"
+                "createdFrom must be less than or equal to createdTo"
             );
         }
 
@@ -264,49 +264,49 @@ public class OrderFilterValidator {
             && filter.maxTotal() != null
             && filter.minTotal().compareTo(filter.maxTotal()) > 0) {
             throw new InvalidOrderFilterException(
-                "minTotal không được lớn hơn maxTotal"
+                "minTotal must not be greater than maxTotal"
             );
         }
 
         if (filter.minTotal() != null
             && filter.minTotal().signum() < 0) {
             throw new InvalidOrderFilterException(
-                "minTotal không được âm"
+                "minTotal must not be negative"
             );
         }
 
         if (filter.maxTotal() != null
                 && filter.maxTotal().signum() < 0) {
             throw new InvalidOrderFilterException(
-                "maxTotal không được âm"
+                "maxTotal must not be negative"
             );
         }
     }
 }
 ~~~
 
-Các quy tắc xác thực nên bao gồm:
+Validation rules should cover:
 
-- Khoảng ngày có thứ tự hợp lệ.
-- customerId không mâu thuẫn với customerAssigned.
-- Giá trị min không lớn hơn max.
-- Số tiền nằm trong miền nghiệp vụ cho phép.
-- Tập giá trị enum hợp lệ.
-- Kích thước trang không vượt giới hạn.
-- Các chuỗi tìm kiếm có độ dài hợp lý.
-- Danh sách ID không vượt số lượng tối đa.
+- Valid ordering of date ranges.
+- No contradiction between `customerId` and `customerAssigned`.
+- Minimum values not exceeding maximum values.
+- Monetary amounts within allowed business bounds.
+- Valid enum values.
+- Page size within allowed limits.
+- Reasonable length limits on search strings.
+- Maximum element count on ID lists.
 
-Nếu tham số là chuỗi tự do, có thể trim khoảng trắng và chuẩn hóa chữ hoa/chữ thường theo semantics của trường. Không tự động chuyển đổi dữ liệu theo cách làm thay đổi ý nghĩa tìm kiếm, ví dụ loại bỏ dấu hoặc wildcard mà API chưa công bố.
+For free-text parameters, you can trim whitespace and normalize case according to field semantics. Do not silently transform values in ways that alter search meaning, such as stripping accents or adding wildcards that the API has not documented.
 
-Lỗi đầu vào nên được ánh xạ nhất quán thành 400 Bad Request với thông tin chỉ rõ tham số sai. Không trả collection rỗng cho một request sai định dạng, vì điều đó khiến client nhầm lẫn giữa “không có kết quả” và “bộ lọc không hợp lệ”.
+Input errors should be mapped consistently to `400 Bad Request` with details identifying the invalid parameter. Do not return an empty collection for a malformed request, as that causes clients to confuse "no results" with "invalid filter".
 
-## 6. Ghép điều kiện truy vấn bằng Spring Data JPA Specification
+## 6. Composing Query Predicates with Spring Data JPA Specification
 
-Khi số tiêu chí tăng, việc tạo một repository method cho từng tổ hợp bộ lọc sẽ khó duy trì. Spring Data JPA Specification cho phép ghép các predicate theo những tiêu chí thực sự được cung cấp.
+As the number of criteria grows, creating a separate repository method for every filter combination becomes hard to maintain. Spring Data JPA `Specification` lets you compose predicates dynamically for only the criteria actually supplied.
 
-Specification phù hợp khi bộ lọc cần được kết hợp động. Với một hoặc hai tiêu chí cố định, derived query method hoặc JPQL có thể đơn giản hơn. Chọn cách truy vấn theo độ phức tạp thực tế thay vì đưa mọi endpoint vào một query builder tổng quát.
+`Specification` fits well when filters must be combined dynamically. For one or two fixed criteria, a derived query method or JPQL may be simpler. Choose the querying mechanism based on actual complexity rather than forcing every endpoint into a generic query builder.
 
-Repository cần mở rộng JpaSpecificationExecutor:
+The repository must extend `JpaSpecificationExecutor`:
 
 ~~~java
 public interface OrderRepository
@@ -315,7 +315,7 @@ public interface OrderRepository
 }
 ~~~
 
-Tạo specification từ filter object:
+Building a specification from the filter object:
 
 ~~~java
 public final class OrderSpecifications {
@@ -396,7 +396,7 @@ public final class OrderSpecifications {
 }
 ~~~
 
-Các import chính:
+Key imports:
 
 ~~~java
 import java.time.LocalDateTime;
@@ -407,17 +407,17 @@ import jakarta.persistence.criteria.Predicate;
 import org.springframework.data.jpa.domain.Specification;
 ~~~
 
-Mỗi predicate chỉ được thêm khi tiêu chí tương ứng có giá trị. Khi filter không chứa tiêu chí nào, danh sách predicate rỗng và cb.and(...) tạo điều kiện không giới hạn, nên truy vấn trả tập hợp theo mặc định.
+Each predicate is added only when its corresponding criterion is present. When the filter has no criteria, the predicate list is empty and `cb.and(...)` yields an unrestricted condition, so the query returns the default set.
 
-Với createdTo, ví dụ dùng mốc đầu ngày kế tiếp và toán tử nhỏ hơn. Cách này bao gồm toàn bộ thời điểm trong ngày kết thúc mà không phải đoán độ chính xác của timestamp, chẳng hạn 23:59:59.999.
+For `createdTo`, the example uses the start of the following day with a less-than comparison. This includes every instant on the end date without guessing timestamp precision such as `23:59:59.999`.
 
-Ví dụ giả định createdAt là LocalDateTime theo cùng quy ước múi giờ của ứng dụng. Nếu hệ thống lưu Instant hoặc timestamp UTC, hãy chuyển ngày biên sang múi giờ nghiệp vụ được xác định rõ trước khi tạo predicate.
+The example assumes `createdAt` is a `LocalDateTime` in the application's consistent timezone convention. If the system stores `Instant` or UTC timestamps, convert boundary dates using the explicitly defined business timezone before building predicates.
 
-Tên thuộc tính trong root.get(...) phải khớp với mô hình JPA thực tế. Với dự án lớn, có thể dùng JPA static metamodel để giảm lỗi chính tả khi đổi tên field.
+Property names inside `root.get(...)` must match the actual JPA entity model. In larger projects, you can use the JPA static metamodel to prevent typos when renaming fields.
 
-## 7. Thực thi truy vấn có bộ lọc và phân trang
+## 7. Executing Filtered and Paginated Queries
 
-Service nhận filter và Pageable, sau đó gọi repository:
+The service receives the filter and `Pageable`, then delegates to the repository:
 
 ~~~java
 @Service
@@ -447,7 +447,7 @@ public class OrderQueryService {
 }
 ~~~
 
-Controller chuyển Page thành PagedModel:
+The controller converts `Page` into `PagedModel`:
 
 ~~~java
 Page<Order> page = queryService.search(filter, pageable);
@@ -455,22 +455,22 @@ Page<Order> page = queryService.search(filter, pageable);
 return pagedAssembler.toModel(page, orderModelAssembler);
 ~~~
 
-PagedResourcesAssembler tạo representation phân trang và các link điều hướng dựa trên request hiện tại. Khi dùng query parameter tùy chỉnh, hãy xác nhận các tham số lọc vẫn xuất hiện trong link next, prev, first và last. Nếu ứng dụng cung cấp link base tùy chỉnh cho assembler, link đó cần chứa đầy đủ filter đang áp dụng.
+`PagedResourcesAssembler` builds the paginated representation and navigation links based on the current request. When using custom query parameters, verify that filter parameters still appear in `next`, `prev`, `first`, and `last` links. If the application supplies a custom base link to the assembler, that link must contain all active filters.
 
-Bộ lọc và phân trang giải quyết hai việc khác nhau:
+Filtering and pagination solve two separate concerns:
 
-- Bộ lọc xác định tập kết quả.
-- Pageable xác định phần nào của tập kết quả được trả về và thứ tự hiển thị.
+- Filtering determines the matching result set.
+- `Pageable` determines which slice of that set is returned and in what order.
 
-Ngay cả khi không có filter nào, endpoint collection vẫn nên giới hạn kích thước trang và có thứ tự mặc định ổn định. Không để request GET /orders không tham số vô tình tải toàn bộ bảng.
+Even when no filters are supplied, a collection endpoint should still cap page size and enforce a stable default sort order. Never let an unparameterized `GET /orders` request accidentally load an entire table.
 
-Khi client theo link next, server phải áp dụng cùng tiêu chí lọc với trang trước. Nếu bỏ mất filter, client sẽ chuyển sang một tập kết quả khác giữa chừng.
+When a client follows the `next` link, the server must apply the exact same filter criteria as the previous page. Dropping filters causes the client to jump into a different result set mid-navigation.
 
-## 8. Công bố link tìm kiếm với URI template
+## 8. Publishing Search Links with URI Templates
 
-Một API hypermedia nên công bố khả năng tìm kiếm qua relation, thay vì yêu cầu client tự đoán tên endpoint và query parameter.
+A hypermedia API should advertise search capabilities through link relations rather than forcing clients to guess endpoint paths and query parameter names.
 
-Ví dụ HAL:
+HAL example:
 
 ~~~json
 {
@@ -486,9 +486,9 @@ Ví dụ HAL:
 }
 ~~~
 
-Relation search cho client biết link này hỗ trợ truy vấn. URI template liệt kê các biến mà client có thể cung cấp. Client không cần biết query string được ghép theo thứ tự nào hoặc server đang dùng page/size hay một cơ chế khác, miễn là template được công bố đúng.
+The `search` relation tells the client that this link supports querying. The URI template lists the variables the client can supply. The client does not need to know how query strings are ordered or whether the server uses `page`/`size` or another mechanism, provided the template is advertised accurately.
 
-Có thể tạo template tường minh:
+You can construct the template explicitly:
 
 ~~~java
 Link search = Link.of(
@@ -497,13 +497,13 @@ Link search = Link.of(
 );
 ~~~
 
-Trong ứng dụng thực tế, tránh lặp đường dẫn bằng chuỗi nếu mapping có thể thay đổi. Có thể tạo base URI từ controller mapping bằng WebMvcLinkBuilder rồi bổ sung template variables phù hợp. Cần kiểm thử link cuối cùng để xác nhận các biến được công bố đúng.
+In real applications, avoid hardcoding path strings if mappings can change. You can derive the base URI from the controller mapping with `WebMvcLinkBuilder` and then attach the appropriate template variables. Test the final link to confirm the expected variables are advertised.
 
-Nếu endpoint dùng tên tham số khác với tên field Java, template phải dùng tên query parameter công khai. Ví dụ annotation @RequestParam(name = "createdFrom") thì URI template cũng cần biến createdFrom.
+If an endpoint uses a parameter name that differs from the Java field name, the template must use the public query parameter name. For example, with `@RequestParam(name = "createdFrom")`, the URI template must declare `createdFrom`.
 
-## 9. Tạo search link từ controller mapping
+## 9. Building Search Links from Controller Mappings
 
-Với Spring MVC, WebMvcLinkBuilder có thể tạo link dựa trên mapping của controller. Ví dụ controller có method search:
+With Spring MVC, `WebMvcLinkBuilder` can generate links from controller mappings. Example controller with a `search` method:
 
 ~~~java
 @RestController
@@ -524,12 +524,12 @@ public class OrderController {
             @RequestParam(required = false) BigDecimal minTotal,
             @RequestParam(required = false) BigDecimal maxTotal,
             Pageable pageable) {
-        // Tìm kiếm
+        // Search
     }
 }
 ~~~
 
-Có thể tham chiếu handler method để tạo search link:
+You can reference the handler method to build the search link:
 
 ~~~java
 Link search = linkTo(
@@ -546,11 +546,11 @@ Link search = linkTo(
 ).withRel(IanaLinkRelations.SEARCH);
 ~~~
 
-Các giá trị null trong lời gọi giả lập thể hiện những query parameter tùy chọn chưa được cung cấp. Spring HATEOAS có thể biểu diễn chúng thành URI template dựa trên metadata của handler mapping và parameter annotations.
+The `null` values in the proxy call represent optional query parameters that have not been provided. Spring HATEOAS can render them as a URI template using the handler mapping metadata and parameter annotations.
 
-Hãy xác minh các biến thực tế qua Link.getVariableNames() hoặc response HAL. Đặc biệt, Pageable có thể được xử lý bởi Spring Data web integration; tên page, size và sort phụ thuộc cấu hình PageableHandlerMethodArgumentResolver. Không giả định cấu hình mặc định nếu ứng dụng đã đổi tên hoặc đổi định dạng tham số phân trang.
+Verify the actual variables via `Link.getVariableNames()` or the HAL response. In particular, `Pageable` may be handled by Spring Data web integration; the names for `page`, `size`, and `sort` depend on the `PageableHandlerMethodArgumentResolver` configuration. Do not assume default names if the application has renamed or reformatted pagination parameters.
 
-Ví dụ kiểm tra link trong unit test:
+Example link assertion in a unit test:
 
 ~~~java
 assertThat(search.isTemplated()).isTrue();
@@ -566,11 +566,11 @@ assertThat(search.getVariableNames())
     );
 ~~~
 
-Nếu API dùng URI template được tạo thủ công, test cần xác nhận đầy đủ cả filter variables lẫn pagination variables.
+If the API builds URI templates manually, tests should verify both the filter variables and the pagination variables.
 
-### 9.1. Khai báo query parameter tùy chọn trong affordance
+### 9.1. Declaring Optional Query Parameters in Affordances
 
-Nếu API công bố thao tác tìm kiếm qua một media type có hỗ trợ affordance, chẳng hạn HAL-FORMS, có thể mô tả từng query parameter bằng **QueryParameter.optional(...)**. Cách này thể hiện rõ tham số nào client có thể bỏ qua.
+If the API exposes search operations through an affordance-capable media type such as HAL-FORMS, you can describe each query parameter with **QueryParameter.optional(...)**. This clearly indicates which parameters clients may omit.
 
 ~~~java
 import org.springframework.hateoas.Affordances;
@@ -598,19 +598,19 @@ Link search = Affordances.of(collection)
     .toLink();
 ~~~
 
-Ở đây, affordance mô tả một thao tác GET trên collection và khai báo các tiêu chí tìm kiếm là tùy chọn. Media type hỗ trợ affordance có thể chuyển metadata này thành mô tả thao tác mà client đọc được. Với HAL JSON cơ bản, hãy công bố URI template trong link search như mục trước; không giả định HAL tự biểu diễn đầy đủ metadata affordance.
+Here, the affordance describes a GET operation on the collection and marks the search criteria as optional. Affordance-capable media types can translate this metadata into machine-readable operation descriptions for clients. For plain HAL JSON, publish the URI template in the `search` link as shown in the previous section; do not assume plain HAL renders full affordance metadata automatically.
 
-Hai cách phục vụ hai phần bổ sung cho nhau: URI template cho biết tên biến mà client có thể điền vào href; affordance mô tả thao tác HTTP và các tham số của thao tác cho media type có hỗ trợ.
+Both approaches complement each other: URI templates tell clients which variable names can fill the `href`, while affordances describe the HTTP operation and its parameters for media types that support them.
 
-## 10. Giữ bộ lọc trong link phân trang
+## 10. Preserving Filters in Pagination Links
 
-Giả sử client gọi:
+Suppose a client requests:
 
 ~~~http
 GET /orders?status=PROCESSING&customerId=CUS-7&page=0&size=20
 ~~~
 
-Link next cần tiếp tục chứa status và customerId:
+The `next` link must continue including `status` and `customerId`:
 
 ~~~json
 {
@@ -625,59 +625,59 @@ Link next cần tiếp tục chứa status và customerId:
 }
 ~~~
 
-Nếu link next chỉ chứa page=1&size=20, client sẽ mất ngữ cảnh tìm kiếm. Điều này tạo ra lỗi khó nhận ra vì response vẫn hợp lệ nhưng dữ liệu không còn thuộc cùng tập kết quả.
+If the `next` link only contains `page=1&size=20`, the client loses its search context. This produces a subtle bug because the response remains valid HTTP/HAL while the items no longer belong to the filtered set.
 
-PagedResourcesAssembler thường xây dựng pagination links dựa trên URI request hiện tại và cập nhật tham số trang. Nếu cần custom base link, hãy truyền link đã giữ lại filter. Khi dùng custom resolver hoặc đổi tên query parameter, cần kiểm thử cách assembler tạo URL theo cấu hình đó.
+`PagedResourcesAssembler` typically builds pagination links from the current request URI and updates the page parameter. If you supply a custom base link, pass one that retains the active filters. When using a custom resolver or renamed query parameters, test how the assembler constructs URLs under that configuration.
 
-Một nguyên tắc quan trọng: tất cả link điều hướng trong một trang kết quả phải mô tả cùng một truy vấn, chỉ khác phần điều hướng trang hoặc sắp xếp nếu client chủ động thay đổi.
+An important rule: every navigation link within a result page must describe the same underlying query, differing only in pagination position or in sorting if the client explicitly changes it.
 
-## 11. Bộ lọc kết hợp với sorting
+## 11. Combining Filters with Sorting
 
-Filtering và sorting thường xuất hiện cùng nhau. Bộ lọc xác định tập kết quả, còn sort xác định thứ tự của tập đó.
+Filtering and sorting commonly appear together. Filters define the result set, while sorting defines the ordering of that set.
 
-Ví dụ:
+Example:
 
 ~~~http
 GET /orders?status=PROCESSING&sort=createdAt,desc&sort=total,asc
 ~~~
 
-Spring Data Pageable có thể nhận nhiều tham số sort. Nếu dùng Sort riêng, controller có thể nhận:
+Spring Data `Pageable` can accept multiple `sort` parameters. If using `Sort` separately, the controller can accept:
 
 ~~~java
 @RequestParam(required = false) OrderStatus status,
 Sort sort
 ~~~
 
-Khi trả PagedModel, thứ tự sắp xếp phải được giữ trong link next và prev. Nếu link pagination bỏ mất sort, các trang có thể không còn ổn định hoặc client nhận dữ liệu theo thứ tự khác.
+When returning a `PagedModel`, the sort order must be preserved in `next` and `prev` links. If pagination links drop `sort`, pages can become unstable or return items in a different order.
 
-Nên định nghĩa whitelist các trường được phép sort. Không cho client tùy ý yêu cầu sắp xếp theo mọi thuộc tính entity, nhất là field nội bộ hoặc association có chi phí truy vấn cao. Nếu API công bố sort=createdAt,desc thì cần bảo đảm createdAt là tên thuộc tính được hỗ trợ ổn định.
+Define a whitelist of allowed sort fields. Never let clients sort arbitrarily by any entity property, especially internal fields or expensive associations. If the API advertises `sort=createdAt,desc`, ensure `createdAt` is a stably supported property name.
 
-Với dữ liệu có nhiều bản ghi trùng giá trị sort, nên bổ sung một khóa phụ ổn định, ví dụ ID, để giảm việc phần tử nhảy giữa các trang khi dữ liệu thay đổi.
+When datasets contain many records with duplicate sort values, add a stable secondary key such as `id` to reduce items shifting across pages when data changes.
 
-## 12. Giới hạn và bảo vệ bộ lọc
+## 12. Limiting and Protecting Filters
 
-Bộ lọc tùy chọn không có nghĩa client được phép truy vấn mọi field theo cách tùy ý.
+Optional filters do not mean clients may query every field arbitrarily.
 
-Các giới hạn thường cần thiết:
+Typical safeguards include:
 
-- Whitelist trường có thể lọc và sort.
-- Giới hạn độ dài chuỗi tìm kiếm.
-- Giới hạn số giá trị trong filter dạng danh sách.
-- Giới hạn page size.
-- Từ chối khoảng ngày quá rộng nếu truy vấn gây tải lớn.
-- Không công bố filter trên dữ liệu mà người dùng không được phép xem.
-- Dùng parameter binding và Criteria API thay vì nối chuỗi SQL từ input.
-- Kiểm tra quyền ở tầng truy vấn để không tải dữ liệu ngoài phạm vi người dùng.
+- Whitelisting filterable and sortable fields.
+- Capping search string lengths.
+- Capping the number of values in list-based filters.
+- Capping page size.
+- Rejecting overly wide date ranges if queries cause heavy load.
+- Never exposing filters over data the user is not authorized to view.
+- Using parameter binding and the Criteria API rather than concatenating SQL from input.
+- Enforcing authorization in the query layer so out-of-scope records are never loaded.
 
-Ví dụ, nếu endpoint chỉ hỗ trợ lọc theo status và customerId, client không thể tự thêm query parameter internalFlag rồi kỳ vọng server phải áp dụng. API chỉ hỗ trợ những filter đã được định nghĩa và tài liệu hóa.
+For example, if an endpoint only supports filtering by `status` and `customerId`, a client cannot append `internalFlag` and expect the server to apply it. The API only honors defined and documented filters.
 
-Không dùng query parameter để thay thế authorization. Một client có thể gửi customerId của người khác; service hoặc repository phải áp dụng phạm vi dữ liệu theo quyền người gọi.
+Never use query parameters as a substitute for authorization. A client can submit someone else's `customerId`; the service or repository must enforce data scoping according to the caller's permissions.
 
-## 13. Kiểm thử bộ lọc tùy chọn
+## 13. Testing Optional Filters
 
-Kiểm thử nên bao gồm từng tiêu chí riêng lẻ, tổ hợp nhiều tiêu chí, request không có filter và dữ liệu đầu vào không hợp lệ.
+Tests should cover individual criteria, combinations of multiple criteria, unfiltered requests, and invalid inputs.
 
-Ví dụ với MockMvc:
+Example with MockMvc:
 
 ~~~java
 mockMvc.perform(get("/orders")
@@ -691,7 +691,7 @@ mockMvc.perform(get("/orders")
     .andExpect(jsonPath("$._embedded.orders").isArray());
 ~~~
 
-Kiểm tra request không có filter:
+Testing an unfiltered request:
 
 ~~~java
 mockMvc.perform(get("/orders")
@@ -700,7 +700,7 @@ mockMvc.perform(get("/orders")
     .andExpect(jsonPath("$._links.self.href").exists());
 ~~~
 
-Kiểm tra đầu vào sai:
+Testing invalid input:
 
 ~~~java
 mockMvc.perform(get("/orders")
@@ -708,7 +708,7 @@ mockMvc.perform(get("/orders")
     .andExpect(status().isBadRequest());
 ~~~
 
-Kiểm tra khoảng ngày không hợp lệ:
+Testing an invalid date range:
 
 ~~~java
 mockMvc.perform(get("/orders")
@@ -717,11 +717,11 @@ mockMvc.perform(get("/orders")
     .andExpect(status().isBadRequest());
 ~~~
 
-Test cần xác nhận nội dung collection thực sự khớp tiêu chí, không chỉ xác nhận status 200. Dùng fixture có nhiều trạng thái và khách hàng khác nhau để phát hiện trường hợp server bỏ qua một predicate.
+Tests should verify that the collection contents actually match the criteria, not merely that the status is 200. Use fixtures with multiple distinct statuses and customers to catch cases where the server drops a predicate.
 
-## 14. Kiểm thử link phân trang có giữ filter
+## 14. Testing That Pagination Links Preserve Filters
 
-Đây là một test quan trọng đối với API có cả filter và pagination:
+This is a critical test for any API combining filtering and pagination:
 
 ~~~java
 mockMvc.perform(get("/orders")
@@ -743,44 +743,44 @@ mockMvc.perform(get("/orders")
         .value(org.hamcrest.Matchers.containsString("customerAssigned=true")));
 ~~~
 
-Test chỉ kiểm tra next link khi fixture có đủ kết quả để tạo trang tiếp theo. Nếu chỉ có một trang, relation next có thể không xuất hiện và đó là hành vi đúng.
+This test checks the `next` link only when the fixture contains enough results to produce a second page. If there is only one page, the `next` relation should not appear, which is the expected behavior.
 
-Nên gửi request tiếp theo bằng href của link next thay vì tự ghép page=1. Sau đó xác nhận các phần tử vẫn thỏa status và customerId. Đây là cách kiểm tra cả hợp đồng hypermedia lẫn hành vi thực tế của endpoint.
+Follow up by sending the next request using the `href` from the `next` link instead of manually building `page=1`. Then verify that the returned items still satisfy `status` and `customerId`. This tests both the hypermedia contract and the actual endpoint behavior.
 
-## 15. Các lỗi thường gặp
+## 15. Common Pitfalls
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Pitfall | Consequence | How to Fix |
 |---|---|---|
-| Dùng tham số bắt buộc cho filter không bắt buộc | Client phải gửi tiêu chí không cần thiết | Dùng required=false hoặc Optional |
-| Không phân biệt vắng mặt và chuỗi rỗng | Bộ lọc có hành vi khó đoán | Chuẩn hóa hoặc từ chối giá trị rỗng rõ ràng |
-| Gán default filter không được công bố | Request không filter lại bị thu hẹp kết quả | Chỉ đặt default khi đó là hợp đồng thật |
-| Tạo repository method cho mọi tổ hợp | Số method tăng nhanh | Ghép Specification hoặc query builder |
-| Nối chuỗi SQL từ input | Rủi ro injection và lỗi truy vấn | Dùng Criteria API/parameter binding |
-| Không xác thực quan hệ giữa min và max | Truy vấn trả kết quả vô nghĩa | Kiểm tra filter trước khi truy vấn |
-| Link next làm mất filter | Client chuyển sang tập kết quả khác | Giữ query parameters trong pagination links |
-| Search template thiếu tên biến | Client không biết filter được hỗ trợ | Kiểm tra variable names và HAL response |
-| Cho phép sort tùy ý | Lộ field hoặc tạo truy vấn đắt | Whitelist sort properties |
-| Chỉ test status HTTP | Không phát hiện predicate bị bỏ qua | Kiểm tra nội dung và link điều hướng |
-| Dùng filter để thay authorization | Client có thể truy vấn dữ liệu ngoài phạm vi | Áp dụng quyền ở server/service/query layer |
+| Making optional filters required | Clients must send unnecessary criteria | Use `required=false` or `Optional` |
+| Not distinguishing absent from empty string | Unpredictable filter behavior | Normalize or explicitly reject empty values |
+| Applying undocumented default filters | Unfiltered requests unexpectedly narrow results | Only set defaults when part of the contract |
+| Creating a repository method for every combination | Method count explodes quickly | Compose `Specification` or a query builder |
+| Concatenating SQL strings from input | Injection risk and query errors | Use Criteria API / parameter binding |
+| Not validating min vs. max relationships | Queries return meaningless results | Validate filters before querying |
+| `next` links dropping filters | Clients jump to a different result set | Preserve query parameters in pagination links |
+| Search template missing variable names | Clients do not know which filters are supported | Verify variable names and HAL response |
+| Allowing arbitrary sorting | Exposes fields or creates expensive queries | Whitelist sort properties |
+| Asserting only HTTP status | Fails to detect dropped predicates | Assert content and navigation links |
+| Using filters in place of authorization | Clients can query out-of-scope data | Enforce authorization at server/service/query layer |
 
-## 16. Quy trình triển khai bộ lọc tùy chọn
+## 16. Workflow for Implementing Optional Filters
 
-Khi thêm filter cho một collection endpoint, hãy thực hiện theo thứ tự:
+When adding filters to a collection endpoint, follow these steps in order:
 
-1. Xác định các tiêu chí được hỗ trợ và tên query parameter công khai.
-2. Quy định ý nghĩa của tham số vắng mặt, rỗng và không hợp lệ.
-3. Nhận tham số bằng @RequestParam(required = false) hoặc filter object.
-4. Chuẩn hóa và xác thực các tiêu chí, bao gồm quan hệ giữa min/max và from/to.
-5. Ghép predicate trong service hoặc query layer bằng Specification hay cơ chế truy vấn phù hợp.
-6. Áp dụng Pageable và whitelist các trường sort.
-7. Chuyển kết quả thành PagedModel bằng PagedResourcesAssembler.
-8. Công bố relation search với URI template liệt kê các filter được hỗ trợ.
-9. Bảo đảm link phân trang giữ nguyên các filter đang áp dụng.
-10. Kiểm thử request không filter, từng filter, tổ hợp filter, đầu vào sai và next/prev link.
+1. Define supported criteria and public query parameter names.
+2. Specify the meaning of absent, empty, and invalid parameters.
+3. Receive parameters via `@RequestParam(required = false)` or a filter object.
+4. Normalize and validate criteria, including min/max and from/to relationships.
+5. Compose predicates in the service or query layer using `Specification` or an appropriate query mechanism.
+6. Apply `Pageable` and whitelist sort fields.
+7. Convert results to `PagedModel` using `PagedResourcesAssembler`.
+8. Publish the `search` relation with a URI template listing supported filters.
+9. Ensure pagination links preserve active filters.
+10. Test unfiltered requests, single filters, filter combinations, invalid inputs, and `next`/`prev` links.
 
-Bộ lọc tùy chọn giúp một endpoint collection phục vụ nhiều nhu cầu truy vấn mà không làm client phụ thuộc vào các route riêng cho từng tổ hợp điều kiện. Khi tham số được chuẩn hóa rõ, truy vấn được ghép có kiểm soát và link hypermedia giữ nguyên ngữ cảnh lọc, client có thể khám phá và điều hướng qua các kết quả nhất quán. Spring HATEOAS công bố search relation và pagination links; Spring MVC cùng tầng truy vấn chịu trách nhiệm diễn giải và thực thi các tiêu chí lọc.
+Optional filters allow a single collection endpoint to serve many query needs without coupling clients to separate routes for every condition combination. When parameters are normalized clearly, queries are composed safely, and hypermedia links preserve filter context, clients can discover and navigate consistent results. Spring HATEOAS advertises search relations and pagination links, while Spring MVC and the query layer interpret and execute the filter criteria.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring HATEOAS Reference Documentation – URI templates and WebMvcLinkBuilder](https://docs.spring.io/spring-hateoas/docs/current/reference/html/)
 - [WebMvcLinkBuilder API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/server/mvc/WebMvcLinkBuilder.html)
@@ -790,4 +790,3 @@ Bộ lọc tùy chọn giúp một endpoint collection phục vụ nhiều nhu c
 - [Spring Framework @RequestParam](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-methods/requestparam.html)
 - [Spring HATEOAS QueryParameter API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/QueryParameter.html)
 - [Spring HATEOAS Affordances API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/Affordances.html)
-

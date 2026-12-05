@@ -1,87 +1,87 @@
-# Tránh tạo một metric hoặc span dư thừa cho mỗi token trong Spring AI
+# Avoiding Redundant Per-Token Metrics or Spans in Spring AI
 
-> **Chương:** Streaming và bất đồng bộ  
-> **Module:** `SPRING_AI_EVALUATION_OBSERVABILITY` — đánh giá chất lượng ứng dụng Spring AI bằng tập dữ liệu, relevance, fact checking, kiểm thử RAG và tool calling; đồng thời đo metrics, traces, token, chi phí và độ trễ để phát hiện nguyên nhân suy giảm giữa các phiên bản prompt, model và pipeline.
+> **Chapter:** Streaming and Asynchronous Processing  
+> **Module:** `SPRING_AI_EVALUATION_OBSERVABILITY` — evaluate Spring AI application quality using datasets, relevance, fact checking, RAG testing, and tool calling; simultaneously measure metrics, traces, tokens, cost, and latency to isolate root causes of regressions across prompt, model, and pipeline versions.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **tần suất ghi metric**, **cardinality của time series**, **số lượng span** và **số span event**; hiểu vì sao chúng tạo ra các loại chi phí khác nhau.
-2. Chọn granularity quan sát phù hợp ở mức request, model call, attempt và stream thay vì tạo metric/span cho từng token.
-3. Thu thập chunk count, output size, first-content latency, stream duration và token usage bằng cách **tích lũy cục bộ rồi ghi một lần ở terminal**.
-4. Thiết kế metric names, tags, histogram và exemplars với cardinality có kiểm soát.
-5. Dùng một span cho một operation có ý nghĩa, thêm event tại các mốc quan trọng và ghi số liệu tổng hợp khi stream kết thúc.
-6. Phân biệt token usage thực tế từ provider với ước lượng dựa trên ký tự/chunk; xử lý usage partial/unavailable và cost theo từng attempt.
-7. Kiểm thử rằng một stream nhiều chunks vẫn chỉ ghi một observation cho duration và một lần ghi summary ở boundary đã chọn.
-8. Liên kết telemetry gọn nhẹ với relevance, groundedness, evidence provenance, retry và regression chất lượng RAG.
+1. Distinguish **metric update frequency**, **time-series cardinality**, **span count**, and **span event count**; understand why they generate different kinds of overhead.
+2. Choose appropriate observability granularity at the request, model call, attempt, and stream levels instead of emitting a metric or span per token.
+3. Capture chunk count, output size, first-content latency, stream duration, and token usage by **accumulating locally and recording once at termination**.
+4. Design metric names, tags, histograms, and exemplars with bounded cardinality.
+5. Use one span for a meaningful operation, add events only at key milestones, and record aggregated statistics when the stream finishes.
+6. Distinguish real provider token usage from character/chunk estimates; handle partial/unavailable usage and per-attempt cost.
+7. Test that a multi-chunk stream still records a single duration observation and a single summary emission at the chosen boundary.
+8. Connect lightweight telemetry to relevance, groundedness, evidence provenance, retries, and RAG quality regressions.
 
-## 1. Vấn đề: stream càng dài, telemetry càng phình to
+## 1. Problem: The Longer the Stream, the More Telemetry Explodes
 
-Một model stream câu trả lời gồm hàng nghìn token. Nếu ứng dụng tạo một metric sample, log hoặc span event cho từng token, lượng telemetry tăng theo độ dài câu trả lời và số người dùng đồng thời. Nếu tạo một child span cho mỗi token, trace có thể có hàng nghìn spans cho một model call vốn chỉ là một operation.
+A model streams an answer of thousands of tokens. If an application emits a metric sample, log line, or span event for every token, telemetry volume scales with response length and concurrent users. If it creates a child span per token, a single trace can contain thousands of spans for one model call that represents a single logical operation.
 
-Hậu quả thường thấy:
+Common consequences:
 
-- Collector, exporter và tracing backend phải xử lý lượng record lớn hơn nhiều so với số request thực.
-- Chi phí lưu trữ và truy vấn tăng, trong khi phần lớn spans chỉ cho biết token đã tới.
-- Dashboard có nhiều mẫu nhưng khó nhìn thấy xu hướng first-content latency, timeout, retry hoặc cost.
-- Trace bị nhiễu bởi những spans/event lặp lại, làm khó tìm nguyên nhân thực sự.
-- Instrumentation tạo thêm CPU allocation và contention ngay trên đường xử lý stream.
+- Collectors, exporters, and tracing backends must process orders of magnitude more records than real requests.
+- Storage and query costs spike while most spans say nothing beyond "a token arrived."
+- Dashboards have huge sample counts yet obscure trends in first-content latency, timeouts, retries, or cost.
+- Traces are drowned in repetitive spans/events, making real root causes harder to spot.
+- Instrumentation adds CPU allocations and contention directly on the streaming hot path.
 
 ```mermaid
 flowchart TD
-    A["Một model stream"] --> B["N chunks / tokens"]
-    B --> C["Sai: metric/span cho từng token"]
-    C --> D["N records, nhiều export và storage"]
-    B --> E["Đúng: tích lũy cục bộ"]
-    E --> F["Một summary khi terminal"]
+    A["One model stream"] --> B["N chunks / tokens"]
+    B --> C["Wrong: metric/span per token"]
+    C --> D["N records, heavy export and storage"]
+    B --> E["Right: accumulate locally"]
+    E --> F["One summary at termination"]
     F --> G["Duration, TTFC, chunk count, usage"]
 ```
 
-Mục tiêu không phải là bỏ telemetry. Mục tiêu là giữ lại thông tin đủ để trả lời những câu hỏi vận hành quan trọng: request mất bao lâu, có nội dung đầu tiên khi nào, stream kết thúc ra sao, đã gọi model bao nhiêu lần, tiêu thụ bao nhiêu token và câu trả lời có đạt chất lượng hay không.
+The goal is not to drop telemetry. The goal is to retain enough data to answer key operational questions: how long did the request take, when did initial content arrive, how did the stream end, how many model calls occurred, how many tokens were consumed, and did the answer meet quality criteria?
 
-## 2. Bốn khái niệm khác nhau: metric update, cardinality, span và event
+## 2. Four Distinct Concepts: Metric Updates, Cardinality, Spans, and Events
 
-Các khái niệm này thường bị gộp thành “số lượng telemetry”, nhưng cần phân biệt:
+These concepts are often lumped together as "telemetry volume," yet they must be distinguished:
 
-| Khái niệm | Nghĩa | Chi phí chính |
+| Concept | Meaning | Primary Cost |
 | --- | --- | --- |
-| **Metric update/sample** | Một lần cập nhật Counter, Timer, Histogram hoặc DistributionSummary | CPU cập nhật, contention, export/aggregation |
-| **Time-series cardinality** | Số chuỗi metric khác nhau được tạo bởi metric name + tổ hợp tag/label | RAM, số series trong registry/backend, index và query |
-| **Span** | Một operation có start/end, trace ID, span ID, parent và attributes | Tạo object, export, lưu trữ và truy vấn |
-| **Span event** | Một sự kiện gắn vào span đang tồn tại | Payload/export và dung lượng trace |
+| **Metric update/sample** | One update to a Counter, Timer, Histogram, or DistributionSummary | Update CPU, contention, export/aggregation |
+| **Time-series cardinality** | Number of distinct metric series formed by metric name + tag/label combinations | RAM, series count in registry/backend, indexing, and queries |
+| **Span** | An operation with start/end, trace ID, span ID, parent, and attributes | Object allocation, export, storage, and queries |
+| **Span event** | An event attached to an existing span | Payload/export size and trace size |
 
-**Cardinality không đồng nghĩa với tần suất update.** Một Counter có cùng metric name và cùng tags được cập nhật một triệu lần vẫn có thể chỉ là một time series. Tuy nhiên, một triệu lần update vẫn tốn CPU và có thể tạo áp lực export/aggregation. Ngược lại, chỉ một update cho mỗi request nhưng tag `request_id` khác nhau sẽ tạo cardinality gần bằng số request.
+**Cardinality is not the same as update frequency.** A `Counter` with the same metric name and tags updated a million times still creates only one time series. However, a million updates still burn CPU and pressure export/aggregation. Conversely, updating once per request with a unique `request_id` tag creates cardinality roughly equal to request volume.
 
-Tạo một span cho mỗi token không trực tiếp tạo metric cardinality, nhưng tạo ra lượng spans rất lớn. Tạo một metric label `token_text` có thể vừa làm cardinality bùng nổ vừa làm lộ nội dung. Hai vấn đề này cần biện pháp khác nhau.
+Creating a span per token does not directly increase metric cardinality, yet it produces massive span counts. Creating a `token_text` metric label both explodes cardinality and leaks content. These two issues require separate solutions.
 
-### Ví dụ so sánh
+### Side-by-Side Comparison
 
-| Cách đo | Một câu trả lời 2.000 token | Nhận xét |
+| Approach | A 2,000-Token Answer | Remarks |
 | --- | ---: | --- |
-| Span cho mỗi token | 2.000 spans cho một model call | Thường không cần thiết |
-| Event cho mỗi token | 2.000 span events | Trace phình to |
-| Counter update cho mỗi token | 2.000 updates trên cùng series | Cardinality có thể thấp nhưng tần suất update cao |
-| Một summary cho cả stream | 1 lần ghi chunk/token totals ở terminal | Đủ cho phần lớn dashboard vận hành |
-| Một span cho model attempt | 1 span có duration và outcome | Thể hiện operation có ý nghĩa |
-| Event tại first content và terminal | Khoảng 1–2 events/attempt | Ghi mốc quan trọng mà không ghi từng token |
+| Span per token | 2,000 spans for one model call | Usually unnecessary |
+| Event per token | 2,000 span events | Bloats traces |
+| Counter update per token | 2,000 updates on one series | Cardinality can be low, update rate is high |
+| One summary per stream | 1 write of chunk/token totals at termination | Sufficient for most ops dashboards |
+| One span per model attempt | 1 span with duration and outcome | Represents a meaningful operation |
+| Events at first content and terminal | Roughly 1–2 events/attempt | Marks key milestones without logging every token |
 
-Không có con số cố định cho mọi hệ thống. Một hệ thống debug chuyên sâu có thể cần event-level detail trong thời gian ngắn, nhưng phải có sampling, giới hạn và retention phù hợp.
+There is no single fixed number for every system. Deep debugging may temporarily need event-level detail, provided sampling, limits, and retention are strictly bounded.
 
-## 3. Chọn granularity: request, call, attempt, stream và chunk
+## 3. Choosing Granularity: Request, Call, Attempt, Stream, and Chunk
 
-Trong Spring AI, một request không nhất thiết tương đương một model call. Một agent có thể gọi model để lập kế hoạch, gọi tool, rồi gọi model lần nữa. Một model call có thể retry nhiều attempts; mỗi attempt có thể phát nhiều chunks.
+In Spring AI, one request does not necessarily equal one model call. An agent may call the model to plan, invoke a tool, and call the model again. One model call may retry multiple attempts; each attempt may stream multiple chunks.
 
-| Đơn vị | Ví dụ | Telemetry nên ghi |
+| Unit | Example | Telemetry to Record |
 | --- | --- | --- |
-| **Request** | Người dùng hỏi một câu | End-to-end duration, outcome, request-level cost và quality |
-| **Model call** | Một lần orchestration gọi ChatModel | Model family, purpose, prompt/pipeline version ở nơi phù hợp |
-| **Attempt** | Một lần gọi provider, kể cả retry | Attempt duration, outcome, provider usage, retry reason |
-| **Stream** | Chuỗi response events của một attempt | TTFC, total duration, chunk count, output size, finish reason |
-| **Chunk** | Một delta nội dung | Cập nhật accumulator trong bộ nhớ; thường không cần span/metric riêng |
-| **Token** | Đơn vị token do tokenizer/provider tính | Usage aggregate từ metadata cuối hoặc billing record |
+| **Request** | User asks a question | End-to-end duration, outcome, request-level cost, and quality |
+| **Model call** | One orchestration call to `ChatModel` | Model family, purpose, prompt/pipeline version where appropriate |
+| **Attempt** | One provider invocation, including retries | Attempt duration, outcome, provider usage, retry reason |
+| **Stream** | Sequence of response events for one attempt | TTFC, total duration, chunk count, output size, finish reason |
+| **Chunk** | One content delta | Update in-memory accumulator; usually no dedicated span/metric |
+| **Token** | Token unit counted by tokenizer/provider | Aggregate usage from final metadata or billing record |
 
-Một cấu trúc quan sát hợp lý:
+A sensible observation hierarchy:
 
 ```text
 request span
@@ -95,106 +95,106 @@ request span
   evaluation span/job
 ```
 
-Mỗi attempt là một operation có thể thất bại độc lập, tiêu tốn token và có duration riêng. Các chunks/token bên trong attempt được tổng hợp thành số liệu của stream. Không cần một span con cho mỗi chunk để biết stream có phát 120 chunks hay 2.000 chunks.
+Each attempt is an independently failable operation that consumes tokens and has its own duration. Chunks and tokens within an attempt aggregate into stream-level metrics. You do not need a child span for every chunk to know whether a stream emitted 120 chunks or 2,000 chunks.
 
-### Khi nào một chunk cần được ghi riêng?
+### When Does an Individual Chunk Need Separate Recording?
 
-Chỉ khi có một câu hỏi sản phẩm/vận hành cụ thể cần event-level detail, ví dụ:
+Only when a specific product or operational question requires event-level detail, such as:
 
-- Xác định chunk đầu tiên mà UI thực sự render.
-- Điều tra một giao thức streaming có sequence number bị mất hoặc đảo thứ tự.
-- Chẩn đoán một lỗi parser xuất hiện ở đúng event type.
+- Determining the exact first chunk the UI actually rendered.
+- Investigating a streaming protocol with dropped or out-of-order sequence numbers.
+- Diagnosing a parser failure occurring on a specific event type.
 
-Ngay cả khi đó, hãy ưu tiên ghi **mốc đầu**, **mốc lỗi**, **mốc cuối** hoặc một mẫu có giới hạn. Không mặc định lưu mọi token vào trace.
+Even then, prefer recording the **first milestone**, **error milestone**, **final milestone**, or a strictly bounded sample. Never store every token in traces by default.
 
-## 4. Telemetry budget trước khi viết instrumentation
+## 4. Telemetry Budgeting Before Writing Instrumentation
 
-Trước khi thêm metric/span, xác định:
+Before adding metrics or spans, define:
 
-1. **Câu hỏi cần trả lời:** latency, throughput, lỗi, usage, cost hay quality?
-2. **Đơn vị cần quan sát:** request, call, attempt hay stream?
-3. **Mốc thời gian:** bắt đầu từ subscribe, provider request, first content hay client-visible?
-4. **Tần suất ghi:** một lần mỗi request/attempt hay theo từng event?
-5. **Cardinality:** mỗi metric có những tags nào và mỗi tag có bao nhiêu giá trị có thể có?
-6. **Sampling/retention:** trace bình thường, trace chậm/lỗi và debug tạm thời được giữ bao lâu?
-7. **Privacy:** telemetry có chứa prompt, answer, document text, tenant ID hoặc thông tin cá nhân không?
+1. **Question to answer:** latency, throughput, errors, usage, cost, or quality?
+2. **Unit to observe:** request, call, attempt, or stream?
+3. **Time boundaries:** starting from subscribe, provider request, first content, or client-visible?
+4. **Recording frequency:** once per request/attempt or per event?
+5. **Cardinality:** which tags does each metric carry, and how many distinct values can each tag take?
+6. **Sampling/retention:** how long are normal traces, slow/error traces, and temporary debug captures kept?
+7. **Privacy:** could telemetry leak prompts, answers, document text, tenant IDs, or personal data?
 
-### Ví dụ telemetry budget cho một model stream
+### Example Telemetry Budget for One Model Stream
 
-| Tín hiệu | Granularity | Số lần ghi điển hình |
+| Signal | Granularity | Typical Writes |
 | --- | --- | ---: |
-| `ai.stream.duration` | Một stream/attempt | 1 |
-| `ai.stream.time_to_first_content` | Một stream có content | 0 hoặc 1 |
-| `ai.stream.content.chunks` | Tổng chunks của stream | 1 update với tổng count |
-| `ai.stream.output.utf16_units` | Tổng kích thước output của stream | 0 hoặc 1 summary |
-| `ai.stream.usage.input_tokens` | Usage final của attempt | 0 hoặc 1 |
-| `ai.stream.usage.output_tokens` | Usage final của attempt | 0 hoặc 1 |
-| `ai.model.attempt` span | Một provider attempt | 1 span |
-| `first_content` span event | Mốc first content | 0 hoặc 1 |
-| `stream_terminal` span event | Mốc terminal | 1 nếu span được recording |
-| `token_received` event | Mỗi token | 0 trong thiết kế thông thường |
+| `ai.stream.duration` | One stream/attempt | 1 |
+| `ai.stream.time_to_first_content` | One stream with content | 0 or 1 |
+| `ai.stream.content.chunks` | Total chunks in stream | 1 increment by total count |
+| `ai.stream.output.utf16_units` | Total output size of stream | 0 or 1 summary |
+| `ai.stream.usage.input_tokens` | Attempt final usage | 0 or 1 |
+| `ai.stream.usage.output_tokens` | Attempt final usage | 0 or 1 |
+| `ai.model.attempt` span | One provider attempt | 1 span |
+| `first_content` span event | First content milestone | 0 or 1 |
+| `stream_terminal` span event | Terminal milestone | 1 if span is recording |
+| `token_received` event | Per token | 0 in normal design |
 
-Con số trên là budget tham khảo, không phải giới hạn framework. Nếu một request có ba model calls và bốn attempts, metrics/span được ghi theo từng attempt và request theo đúng ý nghĩa; vẫn không tăng theo số token.
+These figures are a reference budget, not a framework limit. If a request performs three model calls and four attempts, metrics/spans scale with attempts and requests as intended—still not with token count.
 
-## 5. Metric names và tags: giữ time-series cardinality có kiểm soát
+## 5. Metric Names and Tags: Keeping Time-Series Cardinality Controlled
 
-Một metric series thường được định danh bởi metric name và tổ hợp tags/labels. Nếu thêm một tag có hàng triệu giá trị như `request_id`, `trace_id`, `token_text` hoặc `document_id`, registry/backend có thể tạo rất nhiều series.
+A metric series is typically identified by metric name plus tag/label combination. Adding a tag with millions of values—such as `request_id`, `trace_id`, `token_text`, or `document_id`—causes registries and backends to create vast numbers of series.
 
-### Tags phù hợp
+### Appropriate Tags
 
-| Tag | Thường phù hợp? | Lý do |
+| Tag | Usually Suitable? | Reason |
 | --- | --- | --- |
-| `provider_family=openai/azure/bedrock/...` | Có | Tập giá trị nhỏ, hữu ích cho so sánh |
-| `model_family=small/medium/large` | Có | Nhóm model có kiểm soát |
-| `outcome=completed/error/cancelled/timeout` | Có | Tập giá trị nhỏ |
-| `stage=retrieval/model/tool/evaluation` | Có | Tập giá trị nhỏ |
-| `streaming=true/false` | Có | Boolean hữu hạn |
-| `request_id` | Không | Mỗi request có thể là một giá trị mới |
-| `trace_id` / `span_id` | Không | Identifier gần như duy nhất |
-| `prompt_text` / `token_text` | Không | Cardinality cực cao và rủi ro dữ liệu |
-| `document_id` / `chunk_id` | Thường không | Tập giá trị lớn, biến động |
-| `user_id` / raw `tenant_id` | Thường không | Cardinality và privacy |
-| `pipeline_version` | Có điều kiện | Chỉ nếu số version được giới hạn và có retention phù hợp |
+| `provider_family=openai/azure/bedrock/...` | Yes | Small value set, useful for comparison |
+| `model_family=small/medium/large` | Yes | Controlled model groups |
+| `outcome=completed/error/cancelled/timeout` | Yes | Small value set |
+| `stage=retrieval/model/tool/evaluation` | Yes | Small value set |
+| `streaming=true/false` | Yes | Bounded boolean |
+| `request_id` | No | Every request can introduce a new value |
+| `trace_id` / `span_id` | No | Nearly unique identifiers |
+| `prompt_text` / `token_text` | No | Extremely high cardinality and data leakage risk |
+| `document_id` / `chunk_id` | Usually no | Large, shifting value set |
+| `user_id` / raw `tenant_id` | Usually no | Cardinality and privacy |
+| `pipeline_version` | Conditional | Only if version count is bounded with appropriate retention |
 
-`prompt_version`, `corpus_version`, `dataset_version` và `judge_version` thường rất hữu ích cho phân tích chất lượng. Tuy nhiên, nếu các giá trị này thay đổi liên tục hoặc mỗi experiment tạo một version mới, hãy giữ chúng trong trace attributes, audit/evaluation store hoặc analytics warehouse thay vì đưa tất cả vào metric labels.
+`prompt_version`, `corpus_version`, `dataset_version`, and `judge_version` are very valuable for quality analysis. However, if these change constantly or every experiment generates a new version, store them in trace attributes, audit/evaluation stores, or an analytics warehouse instead of putting all of them into metric labels.
 
-### Không đưa dữ liệu định danh vào metric để tìm trace
+### Do Not Put Identifying Data in Metrics to Find Traces
 
-Nếu cần từ một metric bất thường đi tới trace cụ thể, dùng **exemplar** nếu metrics backend hỗ trợ, hoặc log/trace correlation qua trace ID. Exemplar liên kết một sample metric với trace tham chiếu mà không tạo một time series mới cho mỗi trace.
+To jump from an anomalous metric to a specific trace, use **exemplars** if your metrics backend supports them, or correlate logs/traces by trace ID. An exemplar attaches a trace reference to a metric sample without creating a separate time series per trace.
 
-## 6. Những metric nên đo cho streaming AI
+## 6. Metrics Worth Measuring for AI Streaming
 
-Các metric sau thường trả lời được nhiều câu hỏi vận hành mà không cần token-level telemetry:
+The following metrics answer most operational questions without per-token telemetry:
 
-| Metric | Loại | Ý nghĩa |
+| Metric | Type | Meaning |
 | --- | --- | --- |
-| `ai.stream.duration` | Timer/Histogram | Thời gian từ boundary stream start tới terminal |
-| `ai.stream.time_to_first_content` | Timer/Histogram | Thời gian tới content hữu ích đầu tiên |
-| `ai.stream.content.chunks` | Counter | Tổng số chunks, ghi tổng mỗi stream |
-| `ai.stream.output.utf16_units` | DistributionSummary | Kích thước output theo UTF-16 code units, không phải token |
-| `ai.stream.max_inter_chunk_gap` | Timer/Histogram | Khoảng im lặng dài nhất giữa content chunks |
-| `ai.model.attempts` | Counter | Số provider attempts |
-| `ai.model.retry` | Counter | Số retry |
-| `ai.model.usage.input_tokens` | Counter | Input tokens từ usage đáng tin |
-| `ai.model.usage.output_tokens` | Counter | Output tokens từ usage đáng tin |
-| `ai.model.usage.unavailable` | Counter | Attempts không có final usage |
-| `ai.request.cost` | DistributionSummary/Counter | Cost theo request hoặc attempt, theo pricing policy |
+| `ai.stream.duration` | Timer/Histogram | Time from stream boundary start to terminal |
+| `ai.stream.time_to_first_content` | Timer/Histogram | Time to first useful content |
+| `ai.stream.content.chunks` | Counter | Total chunk count, incremented once per stream |
+| `ai.stream.output.utf16_units` | DistributionSummary | Output length in UTF-16 code units, not tokens |
+| `ai.stream.max_inter_chunk_gap` | Timer/Histogram | Longest silence gap between content chunks |
+| `ai.model.attempts` | Counter | Provider attempt count |
+| `ai.model.retry` | Counter | Retry count |
+| `ai.model.usage.input_tokens` | Counter | Input tokens from reliable usage |
+| `ai.model.usage.output_tokens` | Counter | Output tokens from reliable usage |
+| `ai.model.usage.unavailable` | Counter | Attempts missing final usage |
+| `ai.request.cost` | DistributionSummary/Counter | Cost per request or attempt per pricing policy |
 
-Đặt tên theo convention của metrics backend đang dùng; ví dụ trên mô tả ý nghĩa, không bắt buộc là tên chuẩn của Spring AI.
+Follow your metrics backend's naming conventions; the examples above describe meaning and are not mandatory Spring AI standard names.
 
-### Không nhầm chunk count với token count
+### Do Not Confuse Chunk Count with Token Count
 
-Một chunk có thể chứa một phần token, nhiều token, metadata hoặc một chuỗi rỗng. Tokenization phụ thuộc model/tokenizer. Vì vậy:
+A chunk may contain a partial token, multiple tokens, metadata, or an empty string. Tokenization depends on the model and tokenizer. Therefore:
 
-- `chunk_count` đo số content events/chunks.
-- `output_utf16_units` đo độ dài chuỗi theo đơn vị UTF-16 của Java.
-- `output_tokens` lấy từ provider usage/tokenizer phù hợp.
+- `chunk_count` measures content events/chunks.
+- `output_utf16_units` measures string length in Java UTF-16 code units.
+- `output_tokens` comes from provider usage or a matching tokenizer.
 
-Không dùng chunk count hoặc số ký tự để báo token usage thực tế, trừ khi metric được đặt tên rõ là estimate và phương pháp ước lượng được công bố.
+Never report chunk counts or character lengths as actual token usage unless the metric is explicitly named as an estimate and the estimation method is documented.
 
-## 7. Tích lũy số liệu trong bộ nhớ, ghi metric ở terminal
+## 7. Accumulating Stats in Memory, Recording Metrics at Termination
 
-Một cách hiệu quả là tạo accumulator riêng cho mỗi stream subscription. Mỗi chunk chỉ cập nhật state cục bộ; khi stream complete/error/cancel, recorder ghi một summary.
+An effective pattern creates a dedicated accumulator per stream subscription. Each chunk updates local state only; on complete/error/cancel, the recorder writes one summary.
 
 ```java
 import java.util.concurrent.atomic.AtomicLong;
@@ -253,17 +253,17 @@ record StreamSnapshot(
         long outputUtf16Units) {}
 ```
 
-Đoạn accumulator không gọi MeterRegistry, exporter hoặc tracing API trong `onContent`. Nó chỉ cập nhật số liệu cục bộ. `System.nanoTime()` dùng để đo elapsed time trong cùng process; không dùng làm timestamp UTC. `String.length()` đếm UTF-16 code units, vì vậy tên field được đặt rõ là `outputUtf16Units`.
+The accumulator never calls `MeterRegistry`, exporters, or tracing APIs inside `onContent`. It only updates local numbers. `System.nanoTime()` measures elapsed time within the same process; never use it as a UTC timestamp. `String.length()` counts UTF-16 code units, so the field is explicitly named `outputUtf16Units`.
 
-Reactive Streams yêu cầu tín hiệu được serialize đối với một subscriber; `LongAdder` và atomic ở đây giúp ví dụ chịu được callback có phối hợp giữa nhiều threads. Nếu adapter đảm bảo single-thread serialization và cần tối ưu sâu hơn, có thể dùng state không đồng bộ hóa sau khi benchmark.
+Reactive Streams requires signals to a single subscriber to be serialized; `LongAdder` and atomics here ensure the example tolerates callbacks coordinated across threads. If your adapter guarantees single-thread serialization and further optimization is needed, you can use unsynchronized state after benchmarking.
 
-### Vì sao accumulator phải nằm trong `defer`?
+### Why Must the Accumulator Be Created Inside `defer`?
 
-Một publisher có thể được subscribe nhiều lần. Nếu tạo accumulator bên ngoài `Flux.defer`, nhiều subscribers có thể dùng chung counters, khiến số chunks và latency của request này lẫn sang request khác. Tạo state bên trong `defer` để mỗi subscription có một summary riêng.
+A publisher can be subscribed to multiple times. Creating the accumulator outside `Flux.defer` lets multiple subscribers share counters, mixing one request's chunks and latency with another's. Create state inside `defer` so each subscription gets its own isolated summary.
 
-## 8. Ghi Timer, Counter và DistributionSummary một lần
+## 8. Recording `Timer`, `Counter`, and `DistributionSummary` Once
 
-Recorder nhận summary khi stream kết thúc. Tags chỉ chứa nhóm giá trị có cardinality thấp:
+The recorder receives the summary when the stream ends. Tags contain only low-cardinality groups:
 
 ```java
 import java.util.concurrent.TimeUnit;
@@ -323,13 +323,13 @@ final class StreamMetricsRecorder {
 }
 ```
 
-Recorder được gọi một lần cho mỗi summary. `Counter.increment(amount)` cộng tổng số chunks trong một lần cập nhật; `DistributionSummary.record(amount)` ghi tổng kích thước output của stream. Mỗi Timer có một measurement cho stream, không phải một measurement cho mỗi token.
+The recorder is called once per summary. `Counter.increment(amount)` adds the total chunk count in a single update; `DistributionSummary.record(amount)` records the stream's total output size. Each `Timer` gets one measurement per stream, not one per token.
 
-Trong production, registry quản lý meter theo metric name và tags; đăng ký lại cùng một meter ID sẽ lấy meter hiện có. Hãy giữ tập tags hữu hạn, không thêm request ID hoặc token text vào `Tags`.
+In production, the registry caches meters by name and tags; re-registering the same meter ID returns the existing meter. Keep tag sets bounded—never put request IDs or token text into `Tags`.
 
-### Gắn recorder vào Reactor
+### Wiring the Recorder into Reactor
 
-Ví dụ một boundary đo stream:
+Example stream measurement boundary:
 
 ```java
 import java.util.concurrent.atomic.AtomicReference;
@@ -374,29 +374,29 @@ String outcomeOf(SignalType signal, Throwable error) {
 }
 ```
 
-Đặt `measured(...)` tại boundary mà bạn muốn đo. Nếu `source` đã nằm sau timeout/retry, đây có thể là summary request cuối; nếu đặt bên trong mỗi attempt, đây là summary attempt. Với timeout operator nằm **bên ngoài** publisher được đo, source có thể nhận `CANCEL` trong khi downstream nhận `TimeoutException`; hãy ghi outcome ở cả hai boundary nếu cần phân biệt attempt cancellation với request timeout.
+Place `measured(...)` at the boundary you want to measure. If `source` sits downstream of timeout/retry, this yields the final request summary; if placed inside each attempt, it yields an attempt summary. When a `timeout` operator sits **outside** the measured publisher, `source` may see `CANCEL` while downstream sees `TimeoutException`; record outcomes at both boundaries when you need to distinguish attempt cancellation from request timeout.
 
-Không gắn recorder ở cả adapter, ChatClient và controller nếu cả ba cùng đo một stream duration. Chọn một owner cho mỗi metric để tránh ghi trùng.
+Do not attach the same recorder at the adapter, `ChatClient`, and controller if all three measure the same stream duration. Pick one owner per metric to avoid double recording.
 
-## 9. Đo token usage một lần ở cuối attempt
+## 9. Recording Token Usage Once at Attempt End
 
-Token usage là dữ liệu billing/usage, không phải số lượng chunks. Provider có thể gửi usage trong final `ChatResponse`, response metadata hoặc API billing riêng. Với streaming:
+Token usage is billing/usage data, not chunk count. Providers may send usage in the final `ChatResponse`, response metadata, or a separate billing API. With streaming:
 
-- Một số provider chỉ gửi usage ở event cuối.
-- Một số adapter không expose usage khi dùng `.content()`.
-- Một số provider có thể trả cumulative usage snapshot; cần hiểu semantics trước khi cộng.
-- Khi cancel/timeout, usage cuối có thể thiếu dù provider đã tiêu tài nguyên.
+- Some providers send usage only on the final event.
+- Some adapters do not expose usage when calling `.content()`.
+- Some providers emit cumulative usage snapshots; verify semantics before summing.
+- On cancel or timeout, final usage may be missing even though the provider consumed resources.
 
-### Nguyên tắc ghi usage
+### Rules for Recording Usage
 
-1. Gắn usage với **provider call/attempt ID**, không gắn với từng token event.
-2. Chỉ đánh dấu `FINAL` khi provider/adapter xác nhận final usage.
-3. Nếu chỉ có snapshot tạm, lưu `PARTIAL` và nguồn dữ liệu.
-4. Nếu không có metadata, ghi `UNAVAILABLE`; không tự gán 0.
-5. Nếu có retry, tổng request cost là tổng các attempts thực sự phát sinh chi phí, nhưng không cộng lặp các cumulative snapshots trong cùng một attempt.
-6. Reconcile với billing record khi provider gửi số liệu trễ.
+1. Attach usage to the **provider call/attempt ID**, not to individual token events.
+2. Mark `FINAL` only when the provider/adapter confirms final usage.
+3. If only a provisional snapshot exists, store `PARTIAL` and the data source.
+4. If no metadata arrived, record `UNAVAILABLE`; never default to 0.
+5. On retries, total request cost sums attempts that actually incurred cost, without double-counting cumulative snapshots within one attempt.
+6. Reconcile against billing records when the provider delivers delayed usage data.
 
-Ví dụ adapter nhận response cuối:
+Example adapter receiving final response usage:
 
 ```java
 record TokenUsage(
@@ -434,35 +434,35 @@ void recordFinalUsage(
 }
 ```
 
-Đây là ví dụ recorder ở **một lần gọi cho mỗi attempt**. Trong ứng dụng thật, dùng usage object/field của provider adapter và kiểm tra null/negative values theo contract. Nếu usage state không phải `FINAL`, có thể ghi một counter theo trạng thái hữu hạn; không tạo metric label từ raw provider response.
+This example shows a recorder called **once per attempt**. In a real app, read the provider adapter's usage object/fields and validate against nulls or negatives per contract. When `usageState` is not `FINAL`, increment a counter with bounded state tags; never construct metric labels from raw provider responses.
 
-### content() và chatResponse()
+### `content()` vs. `chatResponse()`
 
-`ChatClient.stream().content()` thuận tiện khi chỉ cần text, nhưng có thể làm mất metadata như usage, finish reason hoặc response ID tùy phiên bản/adapter. Nếu evaluation, cost hoặc audit cần metadata cuối, dùng response stream phù hợp (ví dụ `chatResponse()` khi API/version hỗ trợ), hoặc một adapter giữ cả content lẫn metadata. Không mở một subscription thứ hai chỉ để lấy usage nếu điều đó làm provider thực hiện thêm một model call.
+`ChatClient.stream().content()` is convenient when only text is needed, yet it may strip metadata such as usage, finish reason, or response ID depending on version/adapter. If evaluation, cost tracking, or auditing needs end-of-stream metadata, use an appropriate response stream (such as `chatResponse()` where supported by your API/version) or an adapter that preserves both content and metadata. Never open a second subscription just for usage if doing so triggers a second model call at the provider.
 
-## 10. Một span cho operation, event cho mốc quan trọng
+## 10. One Span per Operation, Events for Key Milestones
 
-Span nên biểu diễn một operation có start/end rõ ràng, ví dụ:
+A span should represent an operation with a clear start and end, such as:
 
-- Một request AI.
-- Một model call/attempt.
-- Một retrieval hoặc tool operation.
-- Một background evaluation job.
+- One AI request.
+- One model call/attempt.
+- One retrieval or tool operation.
+- One background evaluation job.
 
-Không tạo span cho từng token/chunk. Một stream 3.000 chunks vẫn chỉ cần một span cho model attempt, với các attributes tổng hợp:
+Do not create a span per token or chunk. A 3,000-chunk stream still needs only one span for the model attempt, carrying aggregated attributes:
 
-| Attribute/event | Khi ghi |
+| Attribute / Event | When Recorded |
 | --- | --- |
-| `provider.family`, `model.family` | Lúc tạo span |
-| `stream.first_content` | Một lần khi content hữu ích đầu tiên xuất hiện |
-| `stream.retry` | Một lần tại ranh giới retry nếu attempt mới được tạo |
-| `stream.chunk_count` | Ghi số tổng hợp khi terminal |
-| `stream.output_utf16_units` | Ghi số tổng hợp khi terminal |
-| `stream.usage_state` | Khi có usage cuối hoặc terminal |
+| `provider.family`, `model.family` | At span creation |
+| `stream.first_content` | Once when the first useful content appears |
+| `stream.retry` | Once at the retry boundary when a new attempt starts |
+| `stream.chunk_count` | Aggregated count recorded at termination |
+| `stream.output_utf16_units` | Aggregated count recorded at termination |
+| `stream.usage_state` | When final usage arrives or at termination |
 | `stream.outcome` | Complete/error/cancel/timeout |
-| `stream.duration_ms` | Số liệu tổng hợp khi terminal nếu cần attribute |
+| `stream.duration_ms` | Aggregated duration at termination if needed as attribute |
 
-### Ví dụ OpenTelemetry span lifecycle
+### OpenTelemetry Span Lifecycle Example
 
 ```java
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -531,75 +531,75 @@ Flux<String> traced(
 }
 ```
 
-Đây là skeleton cho một span ở boundary stream; cần bổ sung dependency injection và cách phân loại timeout theo operator placement. `span.isRecording()` giúp bỏ qua event/attribute work không cần thiết khi span không được recording. Không ghi nội dung chunk/token vào span. Scope chỉ mở trong callback đồng bộ và đóng ngay tại callback; span được end đúng một lần trong `doFinally`.
+This is a skeleton for a span at the stream boundary; add dependency injection and operator-aware timeout classification. `span.isRecording()` avoids unnecessary event/attribute work when a span is unsampled. Never attach chunk or token text to spans. Scopes open only inside synchronous callbacks and close right away; `span.end()` is called once inside `doFinally`.
 
-### Event có giới hạn
+### Bounded Events
 
-Một span có thể ghi một vài event như `first_content`, `retry_scheduled`, `timeout` và `stream_terminal`. Tránh một event cho mọi chunk nếu mục tiêu chỉ là đo tổng lượng output. Nếu cần chẩn đoán stream bất thường, có thể ghi:
+A span may record a few events such as `first_content`, `retry_scheduled`, `timeout`, and `stream_terminal`. Avoid emitting an event on every chunk when you only need total output size. To diagnose anomalous streams, you can record:
 
-- Chunk đầu tiên.
-- Chunk đầu tiên sau một khoảng idle bất thường.
-- Một event khi vượt ngưỡng cảnh báo (ví dụ gap lớn hơn SLA).
-- Terminal outcome.
+- The first chunk.
+- The first chunk after an anomalous idle gap.
+- An event when crossing an alert threshold (e.g., gap exceeding SLA).
+- The terminal outcome.
 
-Giới hạn số event mỗi span và không gắn text payload.
+Cap events per span and never attach text payloads.
 
-## 11. Dùng Observation của Spring AI thay vì tự instrument trùng
+## 11. Use Spring AI's Built-In Observations Instead of Duplicating Them
 
-Spring AI/Spring Boot có thể đã cung cấp observations/metrics cho các thành phần như ChatClient, ChatModel, embedding hoặc vector store tùy phiên bản và cấu hình. Trước khi thêm span hoặc timer:
+Spring AI / Spring Boot may already provide observations and metrics for components such as `ChatClient`, `ChatModel`, embeddings, or vector stores depending on version and configuration. Before adding spans or timers:
 
-1. Kiểm tra observations hiện có và tên operation thực tế trong trace.
-2. Xác định observation đó đo request orchestration, model attempt hay transport.
-3. Xác định metric hiện có đã ghi duration/token usage hay chưa.
-4. Chỉ bổ sung boundary còn thiếu, ví dụ first visible content hoặc tổng chunks của stream.
-5. Không tạo một observation custom khác cho cùng một model call nếu chỉ để đếm tokens/chunks.
+1. Inspect existing observations and actual operation names in traces.
+2. Determine whether an observation measures request orchestration, model attempt, or transport.
+3. Determine whether built-in metrics already record duration or token usage.
+4. Add only missing boundaries, such as first visible content or total stream chunk counts.
+5. Never create a second custom observation for the exact same model call just to count tokens or chunks.
 
-Một thiết kế tốt có thể giữ observation chuẩn của ChatModel, thêm một span/metric ở cấp ứng dụng nếu boundary khác nhau, và ghi aggregate chunk summary tại terminal. Mỗi tín hiệu có owner và semantics rõ ràng.
+A clean design keeps `ChatModel`'s standard observation, adds an application-level span/metric only if the boundary differs, and writes aggregated chunk summaries at termination. Every signal has one clear owner and clear semantics.
 
-### Tránh đếm trùng token
+### Avoiding Double-Counted Tokens
 
-Nếu Spring AI/provider instrumentation đã ghi usage cuối, custom recorder không nên cộng lại cùng usage vào một metric cùng ý nghĩa. Có thể:
+If Spring AI or provider instrumentation already records final usage, a custom recorder should not add the same usage again into a metric with identical semantics. You can:
 
-- Dùng metric chuẩn đã có.
-- Thêm metric riêng có tên/namespace khác nếu mục đích thực sự khác (ví dụ usage đã reconcile).
-- Ghi provenance/usage state vào audit record.
+- Use the existing standard metric.
+- Add a separate metric with a distinct name/namespace if the purpose genuinely differs (such as reconciled usage).
+- Record provenance and usage state in the audit store.
 
-Không cộng usage mỗi khi nhận một response snapshot nếu snapshot là cumulative. Hãy xác định provider gửi delta hay cumulative trước khi cộng.
+Never add usage on every response snapshot if snapshots are cumulative. Verify whether the provider emits deltas or cumulatives before summing.
 
-## 12. Histogram, percentiles và exemplars
+## 12. Histograms, Percentiles, and Exemplars
 
-Timer/Histogram giúp xem phân phối latency thay vì chỉ một giá trị trung bình. Các chỉ số hữu ích:
+Timers and histograms reveal latency distributions instead of just averages. Useful metrics:
 
 - p50/p90/p95/p99 stream duration.
 - p50/p95 time-to-first-content.
 - p95 max inter-chunk gap.
-- Phân phối số chunks và kích thước output theo stream.
+- Distribution of chunk counts and output sizes per stream.
 
-Histogram bucket nên chọn theo SLA và dải latency thực tế. Quá nhiều buckets hoặc tags có thể làm backend tăng storage/query cost. Percentile được tính ở client-side hay backend-side tùy hệ thống; cần hiểu semantics trước khi so sánh giữa instance.
+Choose histogram buckets matching your SLA and real latency range. Too many buckets or tags inflate backend storage and query cost. Whether percentiles are computed client-side or backend-side depends on the system; understand the semantics before comparing across instances.
 
 ### Exemplars
 
-Exemplar cho phép một metric sample trỏ tới trace cụ thể, thường chứa trace ID/span ID. Khi p99 latency tăng, operator có thể mở một trace exemplar để xem attempt nào chậm, có retry hay tool call nào kéo dài.
+Exemplars let a metric sample point to a concrete trace, usually carrying `trace_id`/`span_id`. When p99 latency spikes, operators can open an exemplar trace to inspect which attempt was slow, whether retries fired, or which tool call dragged.
 
-Exemplar không phải một label thông thường. Không đưa trace ID thành tag metric để đạt mục đích tương tự, vì điều đó tạo series mới cho mỗi trace.
+An exemplar is not an ordinary label. Never add `trace_id` as a metric tag to achieve the same effect, as that creates a new time series for every trace.
 
-### Sampling spans
+### Span Sampling
 
-Không nhất thiết phải export mọi trace thành công ở production:
+You do not necessarily need to export every successful trace in production:
 
-| Loại trace | Chính sách gợi ý |
+| Trace Type | Recommended Policy |
 | --- | --- |
-| Request bình thường, latency thấp | Head sampling với tỷ lệ phù hợp |
-| Error/timeout/retry exhausted | Ưu tiên giữ qua tail sampling hoặc policy phù hợp |
-| p95/p99 latency bất thường | Giữ mẫu đại diện và exemplar |
-| Debug token/chunk protocol | Sampling tạm thời, giới hạn event và retention ngắn |
-| Dữ liệu nhạy cảm | Không ghi raw prompt/answer; sampling không thay thế privacy controls |
+| Normal, low-latency requests | Head sampling at an appropriate rate |
+| Errors / timeouts / exhausted retries | Prioritize keeping via tail sampling or matching policy |
+| Anomalous p95/p99 latency | Keep representative samples and exemplars |
+| Token/chunk protocol debugging | Temporary sampling, capped events, short retention |
+| Sensitive data | Never log raw prompts/answers; sampling does not replace privacy controls |
 
-Tail sampling cần collector có đủ khả năng giữ buffer và đưa ra quyết định sau khi trace kết thúc. Nếu span bị drop trước khi collector nhận được, tail policy không thể khôi phục nó.
+Tail sampling requires a collector able to buffer traces and decide after the trace finishes. If a span was dropped before reaching the collector, a tail policy cannot recover it.
 
-## 13. Log: một bản tổng kết thay vì một dòng cho mỗi token
+## 13. Logs: One Summary Entry Instead of One Line per Token
 
-Structured log ở terminal có thể chứa:
+A structured log at termination might look like:
 
 ```json
 {
@@ -620,58 +620,58 @@ Structured log ở terminal có thể chứa:
 }
 ```
 
-Đây là log summary minh họa; trace ID có thể được logging bridge thêm tự động. Giữ request/call/attempt IDs trong log/audit để tra cứu; không dùng chúng làm metric tags. Không ghi raw answer, prompt hoặc source document vào log thông thường.
+This is an illustrative summary log; trace IDs can be injected automatically by the logging bridge. Keep request/call/attempt IDs in logs and audits for lookup; never use them as metric tags. Never log raw answers, prompts, or source documents into standard logs.
 
-### Khi nào cần log từng chunk?
+### When Should You Log Individual Chunks?
 
-Chỉ trong debug có chủ đích, với:
+Only during targeted debugging, with:
 
-- Sampling rõ ràng (ví dụ chỉ một tỷ lệ rất nhỏ requests).
-- Giới hạn số chunks/bytes trên mỗi request.
-- Redaction và access control.
-- Retention ngắn.
-- Cờ bật/tắt có thời hạn và owner chịu trách nhiệm.
+- Explicit sampling (e.g., a tiny fraction of requests).
+- Caps on chunks/bytes per request.
+- Redaction and access controls.
+- Short retention.
+- Time-boxed feature flags with an accountable owner.
 
-Production dashboard thông thường nên dùng summary và traces ở granularity operation.
+Normal production dashboards should rely on summaries and operation-level traces.
 
-## 14. Token usage, cost và quality ở cấp attempt/request
+## 14. Token Usage, Cost, and Quality at the Attempt and Request Levels
 
-Một request có thể có nhiều attempts. Nếu attempt đầu timeout nhưng đã tiêu tokens, attempt hai hoàn tất, cost request không chỉ là usage attempt hai. Ngược lại, nếu provider gửi cumulative snapshot trong cùng attempt, cộng tất cả snapshot sẽ đếm trùng.
+One request can span multiple attempts. If attempt 1 timed out after consuming tokens and attempt 2 completed, request cost is not just attempt 2's usage. Conversely, if a provider emits cumulative snapshots within one attempt, summing every snapshot double-counts.
 
-| Cấp | Nên tổng hợp |
+| Level | What to Aggregate |
 | --- | --- |
 | **Attempt** | Final input/output tokens, provider request ID, pricing version, usage state, attempt cost |
-| **Model call** | Tổng cost các attempts thuộc call; retry count; terminal result |
-| **Request** | Tổng cost các model calls/tool calls liên quan; latency; outcome; answer quality |
-| **Dataset evaluation** | Relevance, groundedness, completeness, citation support theo case/version |
+| **Model call** | Sum of costs across attempts in that call; retry count; terminal result |
+| **Request** | Sum of costs across associated model/tool calls; latency; outcome; answer quality |
+| **Dataset evaluation** | Relevance, groundedness, completeness, citation support per case/version |
 
-### Cost không đồng nghĩa token count
+### Cost Is Not Equivalent to Token Count
 
-Cost có thể phụ thuộc:
+Cost can depend on:
 
-- Input tokens, output tokens và cached tokens.
+- Input tokens, output tokens, and cached tokens.
 - Model/provider pricing tier.
-- Tool usage, image/audio tokens hoặc compute riêng.
-- Batch/priority/region.
-- Discount, currency và thời điểm bảng giá có hiệu lực.
+- Tool usage, image/audio tokens, or dedicated compute.
+- Batch/priority/region tiers.
+- Discounts, currency, and effective date of the price table.
 
-Ghi `pricing_version` trong audit/evaluation record để tính lại cost có thể tái lập. Không tạo một metric series riêng cho từng giá trị request cost ID hoặc từng user.
+Record `pricing_version` in audit/evaluation records so cost calculations are reproducible. Never create a separate metric series per unique request cost ID or per user.
 
-### Liên hệ với chất lượng
+### Connecting to Quality
 
-Một câu trả lời có 1.000 tokens không tự động tốt hơn câu trả lời 300 tokens. Để tìm trade-off:
+A 1,000-token answer is not automatically better than a 300-token answer. To evaluate trade-offs:
 
-- So groundedness/relevance/completeness trên cùng dataset.
-- So token usage và cost trên cùng model/prompt/corpus versions.
-- So TTFC và stream duration cùng outcome/partial state.
-- Kiểm tra evidence manifest cuối cùng đã gửi vào model.
-- Theo dõi tỷ lệ câu trả lời partial, timeout và retry.
+- Compare groundedness, relevance, and completeness on the same dataset.
+- Compare token usage and cost on identical model/prompt/corpus versions.
+- Compare TTFC and stream duration alongside outcome and partial state.
+- Inspect the final evidence manifest sent to the model.
+- Track partial-response, timeout, and retry rates.
 
-Metric gọn nhẹ vẫn đủ để phát hiện regression nếu nó được gắn với version/provenance phù hợp trong trace hoặc evaluation store.
+Lightweight metrics are sufficient to catch regressions when linked to appropriate version/provenance metadata in traces or evaluation stores.
 
-## 15. Kiểm thử: nhiều chunks nhưng chỉ ghi một summary
+## 15. Testing: Many Chunks, Yet Only One Summary Recorded
 
-Test sau dùng `SimpleMeterRegistry` để kiểm tra recorder: một stream có nhiều chunks vẫn ghi một observation duration, một sample output size và tổng chunk count đúng. Đây là kiểm thử granularity, không phải benchmark tải.
+The test below uses `SimpleMeterRegistry` to verify the recorder: a multi-chunk stream still records one duration observation, one output-size sample, and the exact total chunk count. This is a granularity test, not a load benchmark.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -717,92 +717,92 @@ class StreamMetricsGranularityTest {
 }
 ```
 
-Test minh họa giả định các lớp `StreamAccumulator`, `StreamSnapshot`, `StreamMetricsRecorder`, `measured(...)` đã được đặt trong package test/production phù hợp. `Timer.count()` là số lần ghi duration; Counter total là tổng chunks; DistributionSummary count là số stream summaries. Một stream bốn chunks vẫn chỉ tạo một Timer record và một DistributionSummary record.
+This illustrative test assumes `StreamAccumulator`, `StreamSnapshot`, `StreamMetricsRecorder`, and `measured(...)` live in an accessible test/production package. `Timer.count()` is the number of duration recordings; the Counter total is total chunks; `DistributionSummary.count()` is the number of stream summaries. A four-chunk stream still creates only one `Timer` record and one `DistributionSummary` record.
 
-### Kiểm thử nhiều subscriptions không dùng chung accumulator
+### Testing That Multiple Subscriptions Do Not Share an Accumulator
 
-Thêm test với hai subscribers/cold publisher và xác nhận mỗi subscription tạo summary riêng. Nếu accumulator được tạo ngoài `Flux.defer`, hai subscribers có thể chia sẻ state và làm tổng chunks/duration sai.
+Add a test with two subscribers to a cold publisher and assert each subscription creates its own summary. If the accumulator was created outside `Flux.defer`, two subscribers share state and corrupt chunk counts and durations.
 
-### Kiểm thử terminal khác nhau
+### Testing Different Terminal Paths
 
-| Kịch bản | Kiểm tra |
+| Scenario | Check |
 | --- | --- |
-| Complete | Một summary với outcome completed |
-| Error | Một summary với outcome error, không có first content nếu chưa phát |
-| Cancel | Một summary với outcome cancelled ở boundary được đo |
-| Timeout downstream | Request boundary timeout; upstream attempt có thể thấy cancel |
-| Retry | Một summary cho mỗi attempt và một summary request nếu đo ở outer boundary |
-| Không có content | Không ghi TTFC; chunk count và output size bằng 0 |
-| Usage unavailable | Không ghi token count bằng 0; ghi trạng thái unavailable |
+| Complete | One summary with outcome `completed` |
+| Error | One summary with outcome `error`, no first content if none emitted |
+| Cancel | One summary with outcome `cancelled` at the measured boundary |
+| Downstream timeout | Request boundary `timeout`; upstream attempt may see `cancelled` |
+| Retry | One summary per attempt plus one request summary if measured at outer boundary |
+| No content | No TTFC recorded; chunk count and output size equal 0 |
+| Usage unavailable | Do not record token count as 0; record `unavailable` state |
 
-## 16. Chẩn đoán khi telemetry vẫn quá lớn
+## 16. Diagnosing Telemetry When Volume Is Still Too Large
 
-Nếu trace/metrics storage tăng bất thường, điều tra theo thứ tự:
+If trace or metric storage grows abnormally, investigate in order:
 
 1. **Span volume:** spans per request, spans per model attempt, span events per span.
-2. **Metric cardinality:** số series theo metric name và label combinations; tìm labels có ID/text.
-3. **Update frequency:** số metric updates/second; tìm `increment()` hoặc `record()` trong `onNext`/token callback.
+2. **Metric cardinality:** series counts by metric name and label combinations; look for labels containing IDs or text.
+3. **Update frequency:** metric updates/second; look for `increment()` or `record()` inside `onNext`/token callbacks.
 4. **Log volume:** log lines/request, bytes/request, raw content.
-5. **Sampling:** tỷ lệ trace được giữ, error/slow trace coverage.
-6. **Duplicate instrumentation:** Spring AI observation, Micrometer, OpenTelemetry agent và custom adapter có cùng đo một operation không.
-7. **Export pipeline:** queue saturation, batch size, exporter retries và collector drops.
+5. **Sampling:** fraction of traces kept, error/slow trace coverage.
+6. **Duplicate instrumentation:** check whether Spring AI observation, Micrometer, OpenTelemetry agent, and custom adapters measure the same operation.
+7. **Export pipeline:** queue saturation, batch size, exporter retries, and collector drops.
 
-### Bảng triệu chứng
+### Symptom Table
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Likely Cause | Resolution |
 | --- | --- | --- |
-| Một request có hàng nghìn spans | Span tạo trong mỗi token/chunk callback | Chuyển về một span mỗi attempt, events ở milestone |
-| Cardinality tăng theo request volume | `request_id`/`trace_id` nằm trong metric tags | Chuyển ID sang trace/log/exemplar |
-| Cardinality tăng theo prompt text | Raw prompt/label động làm tag | Dùng prompt version có tập giá trị giới hạn hoặc trace attribute |
-| CPU tăng dù series count ổn định | Counter/Timer update trên từng token | Tích lũy cục bộ, ghi một summary terminal |
-| Trace lớn dù spans count ít | Raw prompt/answer hoặc chunk payload trong attributes/events | Chỉ ghi aggregate metadata, redaction |
-| Token totals bị nhân nhiều lần | Cộng cumulative usage snapshot | Chỉ lấy final snapshot hoặc tính delta theo contract |
-| Usage không có ở cancelled stream | Provider không gửi final usage | Ghi unavailable/partial, reconcile billing |
-| Metrics chuẩn và custom metrics gấp đôi | Hai instrumentation owners cùng ghi một metric | Chọn một owner, đổi semantics/name nếu cần |
+| One request has thousands of spans | Span created inside token/chunk callback | Switch to one span per attempt with milestone events |
+| Cardinality grows with request volume | `request_id`/`trace_id` inside metric tags | Move IDs to traces/logs/exemplars |
+| Cardinality grows with prompt text | Raw prompt or dynamic label used as tag | Use bounded prompt version or trace attribute |
+| CPU spikes despite flat series count | `Counter`/`Timer` updated on every token | Accumulate locally, record one summary at termination |
+| Traces are huge despite few spans | Raw prompts/answers or chunk payloads in attributes/events | Keep aggregate metadata only; apply redaction |
+| Token totals multiplied several times | Summing cumulative usage snapshots | Keep final snapshot only or compute deltas per contract |
+| Cancelled streams lack usage | Provider omitted final usage | Record `unavailable`/`partial`; reconcile with billing |
+| Built-in and custom metrics doubled | Two instrumentation owners recording the same metric | Pick one owner; rename or adjust semantics if distinct |
 
-## 17. Bài thực hành
+## 17. Practice Exercise
 
-Một endpoint Spring AI trả lời câu hỏi RAG. Một stream có 1.500 chunks, khoảng 2.200 output tokens. Team đã thêm telemetry như sau:
+A Spring AI endpoint answers RAG questions. One stream emits 1,500 chunks and roughly 2,200 output tokens. The team added telemetry as follows:
 
-| Thành phần | Cách triển khai hiện tại |
+| Component | Current Implementation |
 | --- | --- |
-| Token callback | Mỗi token tạo một child span |
-| Metric | `ai.token.received{request_id, token_text}` tăng một lần mỗi token |
-| Log | Ghi toàn bộ token text ở mức INFO |
-| Stream timer | Ghi một duration khi complete |
-| Usage | Cộng mọi usage snapshot nhận được |
-| Evaluation | Ghi groundedness và completeness theo request |
+| Token callback | Creates one child span per token |
+| Metric | `ai.token.received{request_id, token_text}` increments once per token |
+| Logging | Logs full token text at INFO level |
+| Stream timer | Records one duration on completion |
+| Usage | Sums every usage snapshot received |
+| Evaluation | Records groundedness and completeness per request |
 
-Sau một ngày, tracing backend tăng mạnh span volume, metrics registry có hàng triệu series, log storage tăng và token totals cao gấp nhiều lần provider billing. Dashboard p95 duration vẫn xem được nhưng khó truy nguyên request chậm.
+After one day, tracing backend span volume surged, the metrics registry grew to millions of series, log storage ballooned, and token totals far exceeded provider billing. The p95 duration dashboard still renders, yet slow requests are hard to trace down.
 
-**Yêu cầu:**
+**Questions:**
 
-1. Chỉ ra vấn đề cardinality và vấn đề update frequency trong metric hiện tại.
-2. Đề xuất span hierarchy đủ để chẩn đoán model stream và retry.
-3. Những mốc nào đáng ghi thành span event?
-4. Thiết kế metric summary cho 1.500 chunks mà không ghi một sample mỗi token.
-5. Nên lấy token usage và cost từ đâu, xử lý snapshot cumulative thế nào?
-6. Dùng cơ chế nào để từ p95 metric mở một trace đại diện mà không thêm `trace_id` vào metric labels?
-7. Nêu cách giữ khả năng điều tra khi cần debug chunk protocol trong thời gian ngắn.
-8. Làm thế nào phát hiện instrumentation chuẩn của Spring AI đã ghi trùng custom metric/span?
+1. Identify both the cardinality issue and the update-frequency issue in the current metric.
+2. Propose a span hierarchy sufficient to diagnose model streams and retries.
+3. Which milestones are worth recording as span events?
+4. Design summary metrics for the 1,500 chunks without emitting one sample per token.
+5. Where should token usage and cost come from, and how should cumulative snapshots be handled?
+6. Which mechanism lets you jump from a p95 metric to a representative trace without adding `trace_id` to metric labels?
+7. How can you retain investigative capability when you briefly need to debug chunk protocols?
+8. How can you detect whether Spring AI's built-in instrumentation is duplicating a custom metric or span?
 
-### Đáp án gợi ý
+### Suggested Answers
 
-1. `request_id` và `token_text` tạo cardinality cực cao; Counter update trên từng token gây tần suất cập nhật lớn dù cùng series. Token text còn có nguy cơ lộ nội dung.
-2. Một request span, một span cho mỗi model call/attempt, thêm retrieval/tool spans nếu có. Stream chunks được tổng hợp thành attributes/metrics của attempt; không tạo child span cho mỗi token.
-3. First content, retry scheduled, timeout/error nếu có, terminal complete/cancel. Chỉ thêm event cho idle vượt ngưỡng nếu cần điều tra.
-4. Accumulator cục bộ đếm chunk count, output size, first-content timestamp, max gap; khi terminal ghi một Timer duration, một Counter increment tổng 1.500 chunks và một DistributionSummary record tổng output size.
-5. Lấy final usage từ provider/adapter hoặc billing reconciliation, gắn provider call/attempt ID. Nếu snapshot cumulative, dùng snapshot cuối hoặc tính delta theo contract; không cộng mọi snapshot.
-6. Dùng exemplar hỗ trợ trace ID/span ID hoặc structured log/trace correlation; trace ID không phải metric label.
-7. Bật debug sampling có tỷ lệ nhỏ, giới hạn số chunks/bytes và thời gian, redaction nội dung, retention ngắn; tắt sau điều tra.
-8. Kiểm tra observations/metrics đang được export từ Spring AI, Micrometer Tracing và Java Agent; so metric names, span names và boundary. Chọn một owner cho mỗi tín hiệu và không cộng usage trùng.
+1. `request_id` and `token_text` explode cardinality; updating the `Counter` on every token causes high update frequency even on a single series. `token_text` also risks leaking content.
+2. One request span, one span per model call/attempt, plus retrieval/tool spans if applicable. Stream chunks roll up into attempt attributes/metrics; never create a child span per token.
+3. First content, retry scheduled, timeout/error if any, and terminal complete/cancel. Add an idle-threshold-exceeded event only if needed for diagnosis.
+4. A local accumulator counts chunks, output size, first-content timestamp, and max gap; at termination it writes one `Timer` duration, one `Counter` increment of 1,500 chunks, and one `DistributionSummary` record of total output size.
+5. Read final usage from the provider/adapter or billing reconciliation, keyed by provider call/attempt ID. If snapshots are cumulative, take only the final snapshot or compute deltas per contract; never sum every snapshot.
+6. Use exemplars supporting `trace_id`/`span_id`, or structured log/trace correlation; `trace_id` is never a metric label.
+7. Enable low-rate debug sampling with strict chunk/byte and duration caps, content redaction, and short retention; turn it off after investigation.
+8. Inspect observations and metrics exported by Spring AI, Micrometer Tracing, and the Java Agent; compare metric names, span names, and boundaries. Designate one owner per signal and never double-count usage.
 
-## Ghi nhớ
+## Takeaways
 
-- **Metric update khác cardinality:** nhiều updates trên một series vẫn tốn CPU; tags chứa ID/text tạo nhiều series.
-- **Không tạo span/event cho mỗi token:** một span cho request/model attempt, event cho first content/retry/terminal và summary ở cuối stream thường đủ.
-- **Tích lũy cục bộ, ghi một lần:** đếm chunks, output size, TTFC và max gap trong accumulator riêng mỗi subscription; record metrics khi complete/error/cancel.
-- **Token usage đến từ metadata đáng tin:** chunk count/ký tự không phải token count; usage partial/unavailable không đồng nghĩa 0.
-- **Tags phải có cardinality thấp:** request/call/attempt/trace IDs nằm trong trace/log/audit; dùng exemplar để liên kết metric với trace.
-- **Tránh instrumentation trùng:** kiểm tra Spring AI/Micrometer/OTel hiện có trước khi thêm custom metrics hoặc spans.
-- **Telemetry phải hỗ trợ đánh giá chất lượng:** liên kết aggregate usage/cost/latency với attempt, evidence manifest, prompt/model/pipeline version, relevance và groundedness mà không lưu token text vào metric.
+- **Metric updates differ from cardinality:** many updates to one series still burn CPU; tags holding IDs or text create huge series counts.
+- **Never create spans or events per token:** one span per request/model attempt, events for first content/retries/terminal, and an end-of-stream summary are usually sufficient.
+- **Accumulate locally, record once:** count chunks, output size, TTFC, and max gap in a per-subscription accumulator; record metrics on complete/error/cancel.
+- **Token usage comes from reliable metadata:** chunk/character counts are not token counts; partial/unavailable usage does not mean 0.
+- **Tags must stay low-cardinality:** request/call/attempt/trace IDs belong in traces/logs/audits; use exemplars to link metrics to traces.
+- **Avoid duplicate instrumentation:** inspect existing Spring AI/Micrometer/OTel signals before adding custom metrics or spans.
+- **Telemetry must support quality evaluation:** link aggregated usage/cost/latency with attempts, evidence manifests, prompt/model/pipeline versions, relevance, and groundedness without putting token text into metrics.

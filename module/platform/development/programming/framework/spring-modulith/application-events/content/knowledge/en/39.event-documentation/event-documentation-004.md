@@ -1,79 +1,79 @@
-# Sơ đồ event flow
+# Event Flow Diagrams
 
-Trong module **SPRING_MODULITH_APPLICATION_EVENTS**, application events giúp các module trao đổi thông tin nghiệp vụ mà không cần phụ thuộc trực tiếp vào implementation của nhau. Khi hệ thống có nhiều producer, listener, transaction, publication registry và broker, chỉ đọc code từng class sẽ khó thấy toàn bộ đường đi của một event. **Sơ đồ event flow** mô tả event được tạo ở đâu, đi qua những boundary nào, ai xử lý, khi nào dữ liệu được commit và điều gì xảy ra khi một bước thất bại.
+In the **SPRING_MODULITH_APPLICATION_EVENTS** module, application events allow modules to exchange business information without directly depending on each other's implementation. When a system has many producers, listeners, transactions, publication registries, and brokers, reading individual classes alone makes it hard to see the full path of an event. An **event flow diagram** describes where an event is created, which boundaries it crosses, who handles it, when data is committed, and what happens when a step fails.
 
-Một sơ đồ tốt giúp developer, reviewer và người vận hành trả lời nhanh các câu hỏi: ai phát event, ai nhận event, listener chạy đồng bộ hay bất đồng bộ, event có chỉ được xử lý sau commit không, publication được lưu ở đâu, message có đi qua broker không, retry được thực hiện ở lớp nào và làm sao nhận biết một lần giao bị lặp.
+A good diagram helps developers, reviewers, and operators quickly answer key questions: who emits the event, who receives it, whether the listener runs synchronously or asynchronously, whether the event is processed only after commit, where publications are stored, whether messages pass through a broker, at which layer retries occur, and how duplicate deliveries are detected.
 
-Sơ đồ phải thể hiện đúng kiến trúc đang chạy. Nó là tài liệu về luồng và trách nhiệm, không phải hình minh họa chung cho mọi hệ thống event-driven. Hãy bắt đầu từ một use case cụ thể, vẽ các boundary có ý nghĩa và bổ sung các nhánh lỗi ảnh hưởng tới tính đúng đắn của nghiệp vụ.
+The diagram must accurately represent the running architecture. It is documentation of flows and responsibilities, not a generic illustration for all event-driven systems. Start from a specific use case, draw meaningful boundaries, and add the failure branches that affect business correctness.
 
-## 1. Sơ đồ event flow trả lời những câu hỏi nào?
+## 1. What questions does an event flow diagram answer?
 
-Một event flow thường cần thể hiện sáu nhóm thông tin:
+An event flow typically needs to present six groups of information:
 
-1. **Nguồn phát:** use case, domain operation hoặc adapter nào tạo event?
-2. **Đường đi:** event được publish trong application context, qua registry hay được externalize tới broker?
-3. **Thời điểm:** listener chạy ngay, sau commit hay trên executor riêng?
-4. **Người nhận:** module, listener hoặc consumer nào sở hữu xử lý?
-5. **Độ tin cậy:** lỗi được retry, lưu publication, redeliver hay chuyển DLQ thế nào?
-6. **Quan sát:** eventId, correlationId, trace và trạng thái nào giúp lần theo luồng?
+1. **Emission source:** Which use case, domain operation, or adapter creates the event?
+2. **Path:** Is the event published within the application context, via the registry, or externalized to a broker?
+3. **Timing:** Does the listener run immediately, after commit, or on a separate executor?
+4. **Receivers:** Which module, listener, or consumer owns processing?
+5. **Reliability:** How are failures retried, recorded as publications, redelivered, or routed to a DLQ?
+6. **Observability:** Which `eventId`, `correlationId`, traces, and states help track the flow?
 
-Không phải sơ đồ nào cũng cần tất cả chi tiết. Sơ đồ tổng quan có thể chỉ nêu module và hướng event. Sơ đồ sequence cho một use case cần thể hiện thứ tự tương tác. Sơ đồ vận hành cần tập trung vào retry, acknowledgement, backlog và điểm phục hồi.
+Not every diagram needs all details. An overview diagram might show only modules and event directions. A sequence diagram for a use case needs to show interaction order. An operational diagram should focus on retries, acknowledgments, backlogs, and recovery points.
 
-Trước khi vẽ, hãy viết một câu mô tả mục tiêu. Ví dụ: “Mô tả cách OrderConfirmed được phát sau khi đơn hàng commit, Inventory giữ hàng và Notification gửi thông báo qua broker.” Câu này xác định phạm vi và ngăn sơ đồ biến thành bản đồ của toàn bộ hệ thống.
+Before drawing, write a single sentence describing the goal. For example: "Describe how `OrderConfirmed` is emitted after an order commits, Inventory reserves stock, and Notification sends a notice via a broker." This sentence defines the scope and prevents the diagram from turning into a map of the entire system.
 
-## 2. Phân biệt event, command và message
+## 2. Distinguishing event, command, and message
 
-Sơ đồ phải dùng đúng thuật ngữ vì chúng đại diện cho trách nhiệm khác nhau:
+Diagrams must use accurate terminology because each term represents a different responsibility:
 
-| Thành phần | Ý nghĩa | Câu hỏi chính |
+| Element | Meaning | Primary question |
 |---|---|---|
-| Command | Yêu cầu một thành phần thực hiện hành động | Ai được yêu cầu làm gì? |
-| Domain event | Sự kiện đã xảy ra trong domain | Điều gì đã xảy ra? |
-| Application event | Thông báo trong application context | Thành phần nào trong ứng dụng cần biết? |
-| Integration event | Hợp đồng event được công bố qua boundary | Consumer độc lập nhận dữ liệu gì? |
-| Message | Đơn vị dữ liệu được transport giao nhận | Message đang ở queue/topic nào? |
-| Publication | Một lần giao event tới một listener hoặc adapter | Listener đã hoàn tất chưa? |
+| Command | Request for a component to perform an action | Who is asked to do what? |
+| Domain event | Fact that occurred within the domain | What happened? |
+| Application event | Notification inside the application context | Which components in the application need to know? |
+| Integration event | Event contract published across a boundary | What data does an independent consumer receive? |
+| Message | Unit of data delivered by a transport | Which queue/topic is the message on? |
+| Publication | A single event delivery to a listener or adapter | Has the listener completed? |
 
-Một domain event không nhất thiết được gửi ra broker. Một application event có thể chỉ được các listener nội bộ nhận. Một integration event có thể được tạo từ domain event thông qua mapper để tránh công bố entity hoặc dữ liệu nội bộ.
+A domain event is not necessarily sent to a broker. An application event may only be received by internal listeners. An integration event can be constructed from a domain event through a mapper to avoid exposing entities or internal data.
 
-Trong sơ đồ, hãy ghi rõ khi nào event được chuyển thành integration message. Không gộp publisher, event bus, externalization adapter và broker thành một khối duy nhất nếu chúng có transaction hoặc failure semantics khác nhau.
+In the diagram, explicitly show when an event is converted into an integration message. Do not merge the publisher, event bus, externalization adapter, and broker into a single block if they have different transaction or failure semantics.
 
-## 3. Chọn loại sơ đồ theo mục đích
+## 3. Choosing the diagram type for the purpose
 
-Mỗi loại sơ đồ trả lời một câu hỏi khác nhau:
+Each diagram type answers a different question:
 
-| Loại sơ đồ | Dùng để mô tả | Khi nên dùng |
+| Diagram type | Used to describe | When to use |
 |---|---|---|
-| Context/flowchart | Module và boundary trao đổi event | Giới thiệu kiến trúc hoặc ownership |
-| Sequence diagram | Thứ tự publish, commit, listener, ACK | Giải thích một use case cụ thể |
-| State diagram | Vòng đời publication/message | Retry, incomplete, DLQ và recovery |
-| Deployment/topology | Broker, exchange, queue, topic, consumer group | Vận hành và triển khai |
-| Data flow | Payload đi qua đâu, được lưu ở đâu | Bảo mật, retention và data lineage |
+| Context/flowchart | Modules and boundaries exchanging events | Introducing architecture or ownership |
+| Sequence diagram | Order of publish, commit, listener, and ACK | Explaining a specific use case |
+| State diagram | Publication/message lifecycle | Retries, incomplete state, DLQ, and recovery |
+| Deployment/topology | Brokers, exchanges, queues, topics, consumer groups | Operations and deployment |
+| Data flow | Where payloads travel and where they are stored | Security, retention, and data lineage |
 
-Đừng dùng một flowchart để diễn tả mọi thứ. Nếu thứ tự thời gian quan trọng, sequence diagram thường rõ hơn. Nếu trạng thái có thể chuyển qua retry hoặc quarantine, state diagram phù hợp hơn. Nếu cần mô tả exchange, queue và routing key, hãy thêm topology view.
+Do not use a single flowchart to express everything. If chronological order matters, a sequence diagram is usually clearer. If state can transition through retries or quarantine, a state diagram is better suited. If exchanges, queues, and routing keys must be shown, add a topology view.
 
-Có thể dùng một sơ đồ tổng quan và một hoặc hai sơ đồ chi tiết cho luồng quan trọng. Mỗi sơ đồ nên có tiêu đề, phạm vi, giả định và legend ngắn.
+You can use one overview diagram and one or two detailed diagrams for critical flows. Each diagram should have a title, scope, assumptions, and a brief legend.
 
-## 4. Các thành phần cơ bản trong event flow của Spring Modulith
+## 4. Basic components in a Spring Modulith event flow
 
-Một luồng event nội bộ có thể gồm các thành phần:
+An internal event flow may consist of the following components:
 
-- **Producer module:** module sở hữu use case và phát domain/application event.
-- **Application event publisher:** điểm publish event vào Spring application context.
-- **Event multicaster:** phân phối event tới các listener đã đăng ký.
-- **Transactional listener:** nhận event theo transaction phase được cấu hình.
-- **Application module listener:** listener theo cơ chế Spring Modulith, thường kết hợp xử lý bất đồng bộ và sau commit theo cấu hình/version.
-- **Event Publication Registry:** theo dõi publication tới transactional listeners và trạng thái hoàn tất.
-- **Externalization adapter:** chuyển event nội bộ thành message có contract và destination phù hợp.
-- **Broker:** transport như RabbitMQ hoặc Kafka.
-- **Consumer module/service:** nhận message và thực hiện use case thuộc ownership của nó.
-- **Observability:** log, metric và trace liên kết các bước.
+- **Producer module:** The module owning the use case and emitting the domain/application event.
+- **Application event publisher:** The entry point for publishing events into the Spring application context.
+- **Event multicaster:** Distributes events to registered listeners.
+- **Transactional listener:** Receives events according to the configured transaction phase.
+- **Application module listener:** A listener following Spring Modulith's mechanism, typically combining asynchronous and after-commit processing depending on configuration/version.
+- **Event Publication Registry:** Tracks publications to transactional listeners and their completion status.
+- **Externalization adapter:** Converts internal events into messages with the appropriate contract and destination.
+- **Broker:** A transport such as RabbitMQ or Kafka.
+- **Consumer module/service:** Receives messages and executes the use cases under its ownership.
+- **Observability:** Logs, metrics, and traces linking the steps together.
 
-Sơ đồ tổng quan:
+Overview diagram:
 
 ~~~mermaid
 flowchart LR
-    subgraph Order["Module Order"]
+    subgraph Order["Order module"]
         U["Confirm order use case"]
         P["Publish OrderConfirmed"]
     end
@@ -96,15 +96,15 @@ flowchart LR
     B --> C
 ~~~
 
-Đây là sơ đồ khái niệm. Trong ứng dụng thực tế, registry theo dõi các publication thuộc listener phù hợp; không nhất thiết mọi listener hoặc mọi event đều được lưu theo cùng cách. Hãy điều chỉnh các khối theo loại listener, adapter và persistence đang dùng.
+This is a conceptual diagram. In a real application, the registry tracks publications belonging to eligible listeners; not every listener or every event is necessarily persisted in the same way. Adjust the blocks to match the actual listener types, adapters, and persistence in use.
 
-## 5. Luồng publish và listener đồng bộ trong cùng application context
+## 5. Synchronous publish and listener flow in the same application context
 
-Khi listener thông thường được đăng ký với Spring event multicaster mặc định, listener có thể được gọi đồng bộ trong luồng publish. Điều này có nghĩa lời gọi publisher có thể chỉ hoàn tất sau khi listener trả về. Nếu listener ném exception, exception có thể lan ngược tới caller tùy cơ chế dispatch và cấu hình.
+When a standard listener is registered with the default Spring event multicaster, it may be invoked synchronously in the publishing thread. This means the publisher call may only return after the listener completes. If the listener throws an exception, the exception may propagate back to the caller depending on the dispatch mechanism and configuration.
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Use case Order
+    participant U as Order use case
     participant P as ApplicationEventPublisher
     participant M as Event multicaster
     participant L as Inventory listener
@@ -119,13 +119,13 @@ sequenceDiagram
     P-->>U: Return
 ~~~
 
-Trong luồng đồng bộ, thời gian xử lý listener ảnh hưởng trực tiếp tới latency của use case. Một listener chậm có thể kéo dài request hoặc transaction. Nếu listener thất bại, cần hiểu exception có làm transaction của producer rollback hay không; điều đó phụ thuộc vị trí publish, transaction boundary và listener semantics.
+In a synchronous flow, listener execution time directly affects use case latency. A slow listener can prolong the request or transaction. If a listener fails, it is important to understand whether the exception rolls back the producer's transaction; that depends on the publish site, transaction boundary, and listener semantics.
 
-Sơ đồ cần ghi rõ listener đồng bộ nếu đây là giả định quan trọng. Không suy luận rằng mọi application event đều đồng bộ; executor hoặc cấu hình multicaster có thể thay đổi hành vi.
+Diagrams should explicitly note synchronous listeners if this is an important assumption. Do not infer that every application event is synchronous; an executor or multicaster configuration can change the behavior.
 
-## 6. Luồng event sau khi transaction commit
+## 6. Event flow after transaction commit
 
-Với transactional event listener ở phase AFTER_COMMIT, event được publish trong transaction nhưng listener chỉ đủ điều kiện xử lý sau khi transaction commit thành công. Nếu transaction rollback, callback AFTER_COMMIT không được thực hiện.
+With a transactional event listener in the `AFTER_COMMIT` phase, the event is published within the transaction, but the listener becomes eligible to process it only after the transaction commits successfully. If the transaction rolls back, the `AFTER_COMMIT` callback is not executed.
 
 ~~~mermaid
 sequenceDiagram
@@ -147,22 +147,22 @@ sequenceDiagram
     L-->>R: Mark publication complete
 ~~~
 
-Sơ đồ này mô tả ý tưởng của transactional publication. Thứ tự và chi tiết persistence thực tế phụ thuộc cấu hình Spring Modulith, transaction manager và loại listener. Khi viết tài liệu cho ứng dụng cụ thể, hãy đối chiếu cấu hình thật thay vì giả định mọi listener đều dùng cùng phase.
+This diagram illustrates the concept of transactional publication. The actual ordering and persistence details depend on the Spring Modulith configuration, transaction manager, and listener type. When documenting a specific application, verify against the actual configuration rather than assuming all listeners use the same phase.
 
-Điểm cần làm rõ:
+Points to clarify:
 
-- Event được publish trước hay sau khi dữ liệu nguồn commit?
-- Publication có được lưu bền vững cùng transaction không?
-- Listener chạy sau commit trên thread hiện tại hay executor khác?
-- Listener thất bại thì publication được đánh dấu thế nào?
-- Có cơ chế resubmit publication incomplete không?
-- Consumer có idempotent khi publication được giao lại không?
+- Is the event published before or after the source data commits?
+- Is the publication durably persisted in the same transaction?
+- Does the listener run after commit on the current thread or a different executor?
+- How is the publication marked when the listener fails?
+- Is there a mechanism to resubmit incomplete publications?
+- Is the consumer idempotent when a publication is redelivered?
 
-Không mô tả listener AFTER_COMMIT như một phần của transaction nguồn. Khi transaction nguồn đã commit, lỗi ở listener không thể tự động rollback dữ liệu nguồn đã commit.
+Do not describe an `AFTER_COMMIT` listener as part of the source transaction. Once the source transaction has committed, a failure in the listener cannot automatically roll back the already committed source data.
 
-## 7. Luồng rollback
+## 7. Rollback flow
 
-Một sơ đồ event flow cần thể hiện nhánh transaction rollback, đặc biệt khi event chỉ được xử lý sau commit.
+An event flow diagram should show the transaction rollback branch, especially when events are processed only after commit.
 
 ~~~mermaid
 sequenceDiagram
@@ -175,19 +175,19 @@ sequenceDiagram
     U->>E: Publish OrderConfirmed
     U->>DB: Commit attempt
     DB-->>U: Rollback
-    Note over L: AFTER_COMMIT listener không chạy
-    Note over DB: Order change không được commit
+    Note over L: AFTER_COMMIT listener does not run
+    Note over DB: Order change is not committed
 ~~~
 
-Nếu test hoặc tài liệu chỉ vẽ đường thành công, người đọc có thể hiểu nhầm event luôn dẫn tới listener. Hãy thêm nhánh rollback khi nó ảnh hưởng tới invariant hoặc là một câu hỏi vận hành quan trọng.
+If tests or documentation draw only the happy path, readers may mistakenly assume an event always triggers its listeners. Add a rollback branch whenever it affects invariants or represents an important operational question.
 
-Cũng cần phân biệt rollback với listener failure sau commit. Rollback nghĩa transaction nguồn không commit; listener failure nghĩa dữ liệu nguồn đã commit nhưng publication chưa hoàn tất hoặc consumer chưa thực hiện xong.
+Also distinguish rollback from post-commit listener failure. Rollback means the source transaction did not commit; listener failure means source data committed, but the publication remains incomplete or the consumer did not finish processing.
 
-## 8. Event Publication Registry trong sơ đồ
+## 8. Event Publication Registry in diagrams
 
-Event Publication Registry giúp theo dõi publication tới transactional listeners và xác định publication đã hoàn tất hay còn incomplete. Sơ đồ nên biểu diễn registry ở đúng boundary và gắn nó với listener publication, không vẽ như một broker trung gian cho mọi event.
+The Event Publication Registry tracks publications to transactional listeners and determines whether a publication is completed or still incomplete. Diagrams should place the registry at the right boundary and tie it to listener publications rather than drawing it as a central broker for all events.
 
-Một vòng đời khái quát:
+A conceptual lifecycle:
 
 ~~~mermaid
 stateDiagram-v2
@@ -201,20 +201,20 @@ stateDiagram-v2
     Purged --> [*]
 ~~~
 
-Trạng thái trong sơ đồ là mô hình giải thích. Tên trạng thái, API quản lý, điều kiện resubmit và cleanup phụ thuộc phiên bản Spring Modulith cùng persistence adapter. Không gắn tên state minh họa vào database schema nếu ứng dụng không thực sự có các state đó.
+The states in the diagram are an explanatory model. Actual state names, management APIs, resubmit conditions, and cleanup depend on the Spring Modulith version and persistence adapter. Do not map illustrative state names onto a database schema if the application does not actually store those states.
 
-Khi vẽ registry, thể hiện ít nhất:
+When drawing the registry, show at least:
 
-- Publication được tạo cho listener nào.
-- Thời điểm listener đủ điều kiện nhận event.
-- Kết quả listener và cách publication được đánh dấu hoàn tất.
-- Nhánh incomplete khi listener ném exception hoặc process dừng.
-- Cơ chế quan sát và phục hồi publication chưa hoàn tất.
-- Retention và cleanup publication đã hoàn tất.
+- Which listener a publication is created for.
+- When the listener becomes eligible to receive the event.
+- The listener outcome and how the publication is marked completed.
+- The incomplete branch when a listener throws an exception or the process stops.
+- The mechanism for observing and recovering incomplete publications.
+- Retention and cleanup of completed publications.
 
-## 9. Luồng externalization qua broker
+## 9. Externalization flow via a broker
 
-Khi event cần tới hệ thống hoặc service độc lập, externalization adapter chuyển event nội bộ thành integration message. Message được gửi tới broker, sau đó consumer nhận, deserialize và gọi use case của nó.
+When an event needs to reach an independent system or service, an externalization adapter converts the internal event into an integration message. The message is sent to a broker, and the consumer then receives, deserializes, and invokes its own use case.
 
 ~~~mermaid
 sequenceDiagram
@@ -234,13 +234,13 @@ sequenceDiagram
     C-->>B: ACK/commit offset
 ~~~
 
-Đây là luồng khái quát. Với RabbitMQ, consumer thường ACK/NACK delivery theo cơ chế channel. Với Kafka, consumer thường quản lý offset commit; không nên dùng một ký hiệu ACK chung mà bỏ qua khác biệt semantics nếu tài liệu tập trung vào broker cụ thể.
+This is a general flow. With RabbitMQ, consumers typically ACK/NACK deliveries using channel semantics. With Kafka, consumers typically manage offset commits; do not use a single generic ACK label that obscures semantic differences if the documentation focuses on a specific broker.
 
-Nếu ứng dụng dùng transactional outbox, hãy thêm outbox store và dispatcher vào sơ đồ. Nếu dùng externalization listener được registry quản lý, thể hiện publication registry ở phía ứng dụng. Không gộp hai cơ chế thành một khối nếu implementation chỉ dùng một trong hai hoặc nếu chúng có transaction boundary khác nhau.
+If the application uses a transactional outbox, add the outbox store and dispatcher to the diagram. If it uses an externalization listener managed by the registry, show the publication registry on the application side. Do not merge the two mechanisms into one block if the implementation uses only one of them or if they have different transaction boundaries.
 
-## 10. Luồng transactional outbox
+## 10. Transactional outbox flow
 
-Transactional outbox lưu message cần gửi trong cùng transaction với thay đổi nghiệp vụ. Dispatcher gửi message sau commit. Cách này tránh tình huống database commit thành công nhưng process dừng trước khi publish message.
+A transactional outbox stores outbound messages in the same transaction as the business change. A dispatcher sends the message after commit. This avoids the scenario where the database commits successfully but the process stops before publishing the message.
 
 ~~~mermaid
 sequenceDiagram
@@ -260,13 +260,13 @@ sequenceDiagram
     W->>O: Mark sent
 ~~~
 
-Có một khoảng lỗi quan trọng: broker có thể đã nhận message nhưng dispatcher dừng trước khi đánh dấu outbox là SENT. Khi chạy lại, dispatcher có thể gửi lại cùng message. Vì vậy, outbox thường hỗ trợ giao ít nhất một lần và consumer cần deduplication/idempotency.
+There is a critical failure window: the broker may have received the message, yet the dispatcher stops before marking the outbox row as `SENT`. Upon restart, the dispatcher can send the same message again. Therefore, an outbox typically provides at-least-once delivery, and consumers require deduplication/idempotency.
 
-Nếu sơ đồ không dùng outbox, không thêm outbox table chỉ vì đó là pattern phổ biến. Hãy mô tả đúng cơ chế persistence thực tế của module.
+If a flow does not use an outbox, do not add an outbox table just because it is a popular pattern. Describe the module's actual persistence mechanism.
 
-## 11. Luồng retry, duplicate và phục hồi
+## 11. Retry, duplicate, and recovery flow
 
-Retry có thể xuất hiện ở nhiều lớp: listener invocation, publication resubmission, outbox dispatcher, broker redelivery hoặc consumer retry policy. Sơ đồ phải ghi rõ ai sở hữu retry và điều kiện dừng.
+Retries can happen at multiple layers: listener invocation, publication resubmission, outbox dispatcher, broker redelivery, or consumer retry policies. Diagrams must clearly show who owns retries and the stop condition.
 
 ~~~mermaid
 sequenceDiagram
@@ -279,31 +279,31 @@ sequenceDiagram
     I-->>C: First delivery
     C->>D: Apply business change
     D-->>C: Commit
-    Note over C,B: ACK bị mất hoặc process dừng
+    Note over C,B: ACK is lost or process stops
     B->>C: Redeliver event E-42
     C->>I: Check event identity
     I-->>C: Already completed
     C-->>B: ACK duplicate
 ~~~
 
-Khi duplicate delivery xảy ra, consumer dùng event identity và inbox/dedup store để tránh lặp tác dụng nghiệp vụ. Nếu không có inbox, cần một invariant hoặc idempotency key khác bảo vệ tác dụng phụ.
+When duplicate delivery occurs, the consumer uses the event identity and an inbox/dedup store to avoid repeating business side effects. Without an inbox, another invariant or idempotency key must protect side effects.
 
-Một sơ đồ retry nên thể hiện:
+A retry diagram should show:
 
-- Nguyên nhân retry: timeout, exception tạm thời, broker redelivery hoặc publication incomplete.
-- Backoff và giới hạn số lần thử nếu có.
-- Điểm lưu trạng thái attempt.
-- Điều kiện chuyển DLQ/quarantine/manual review.
-- Cách operator replay message.
-- Cơ chế idempotency ở consumer.
+- Retry triggers: timeout, transient exception, broker redelivery, or incomplete publication.
+- Backoff and max attempt limits, if any.
+- Where attempt state is stored.
+- Conditions for routing to a DLQ/quarantine/manual review.
+- How operators replay messages.
+- The consumer's idempotency mechanism.
 
-Không vẽ một vòng retry vô hạn mà không có chính sách dừng. Poison message hoặc lỗi contract không thể tự hết khi retry liên tục.
+Do not draw an infinite retry loop without a stopping policy. Poison messages or contract errors will not resolve themselves through endless retries.
 
-## 12. State diagram cho message và publication
+## 12. State diagram for messages and publications
 
-Message transport và publication registry có vòng đời khác nhau. Nên dùng hai state diagram nếu cần giải thích cả hai.
+Message transport and the publication registry have different lifecycles. Use two state diagrams if both need explanation.
 
-Vòng đời message ở một consumer có thể được mô hình hóa:
+The message lifecycle at a consumer can be modeled as:
 
 ~~~mermaid
 stateDiagram-v2
@@ -320,74 +320,74 @@ stateDiagram-v2
     Quarantined --> [*]
 ~~~
 
-Đây là trạng thái nghiệp vụ/consumer minh họa, không phải trạng thái chuẩn của RabbitMQ, Kafka hoặc Spring Modulith. Hãy đổi tên theo store và retry policy thực tế.
+These are illustrative business/consumer states, not built-in states of RabbitMQ, Kafka, or Spring Modulith. Rename them to match the actual store and retry policy.
 
-Không gộp message ACK với trạng thái Completed nếu hai bước có thể tách rời. Consumer có thể commit nghiệp vụ rồi ACK bị mất; khi đó message bị giao lại dù tác dụng nghiệp vụ đã hoàn tất. Đây là lý do deduplication cần được thể hiện riêng trong flow.
+Do not conflate message ACK with the `Completed` state if the two steps can happen separately. A consumer can commit business data and then lose the ACK; the message will then be redelivered even though the business effect already completed. This is why deduplication should be shown explicitly in the flow.
 
-## 13. Phân biệt các điểm commit và acknowledgement
+## 13. Distinguishing commit and acknowledgment points
 
-Trong sơ đồ event flow, các điểm commit cần được ghi rõ vì chúng quyết định dữ liệu nào đã bền vững khi lỗi xảy ra.
+In an event flow diagram, commit points must be clearly labeled because they determine which data is durable when a failure occurs.
 
-| Điểm | Điều được xác nhận | Điều chưa được bảo đảm |
+| Point | What is confirmed | What is not yet guaranteed |
 |---|---|---|
-| Producer DB commit | Thay đổi nghiệp vụ nguồn đã commit | Listener hoặc broker đã xử lý |
-| Publication persisted | Publication state đã được ghi theo cơ chế registry | Consumer đã hoàn tất tác dụng nghiệp vụ |
-| Outbox commit | Message cần gửi được lưu cùng nghiệp vụ | Broker đã nhận message |
-| Broker confirm | Broker đã xác nhận publish theo semantics của transport | Consumer đã xử lý |
-| Consumer DB commit | Tác dụng nghiệp vụ consumer đã commit | ACK/offset đã được broker ghi nhận |
-| ACK/offset commit | Broker có thể tiến tới message tiếp theo theo semantics transport | Mọi downstream consumer khác đã hoàn tất |
+| Producer DB commit | Source business change committed | Listener or broker has processed it |
+| Publication persisted | Publication state recorded per registry mechanism | Consumer has completed business effects |
+| Outbox commit | Outbound message saved alongside business data | Broker has received the message |
+| Broker confirm | Broker acknowledged publish per transport semantics | Consumer has processed it |
+| Consumer DB commit | Consumer business effects committed | ACK/offset recorded by broker |
+| ACK/offset commit | Broker can advance to next message per transport semantics | All other downstream consumers finished |
 
-Sơ đồ nên dùng các nhãn như “DB commit”, “broker confirm”, “consumer commit” và “ACK/offset commit” thay vì một nhãn chung “success”. Điều đó giúp người đọc xác định chính xác cửa sổ lỗi.
+Diagrams should use labels such as "DB commit", "broker confirm", "consumer commit", and "ACK/offset commit" instead of a generic "success" label. This helps readers pinpoint failure windows accurately.
 
-## 14. Vẽ failure path theo từng boundary
+## 14. Drawing failure paths per boundary
 
-Mỗi boundary có kiểu lỗi và cách phục hồi khác nhau. Bảng dưới đây giúp xác định nhánh cần đưa vào sơ đồ chi tiết:
+Each boundary has distinct failure modes and recovery mechanisms. The table below helps determine which branches belong in detailed diagrams:
 
-| Boundary | Failure ví dụ | Hành động hoặc trạng thái cần thể hiện |
+| Boundary | Example failure | Action or state to show |
 |---|---|---|
-| Producer → database | Transaction rollback | Không phát sinh thay đổi đã commit |
-| Publisher → listener | Listener exception | Exception propagation hoặc publication incomplete |
-| Registry → listener | Process dừng trước xử lý | Publication cần phục hồi theo cấu hình |
-| Outbox → broker | Broker unavailable | Giữ pending, retry dispatcher |
-| Broker → consumer | Consumer offline | Message còn trong queue/topic theo retention |
-| Deserialize | Schema không tương thích | Reject, quarantine hoặc DLQ |
-| Consumer → database | Constraint/deadlock | Rollback, retry nếu phù hợp |
-| Consumer commit → ACK | ACK mất | Redelivery và deduplication |
-| Consumer → external API | Timeout không rõ kết quả | Idempotency key và reconciliation |
+| Producer → database | Transaction rollback | No committed changes emitted |
+| Publisher → listener | Listener exception | Exception propagation or incomplete publication |
+| Registry → listener | Process stops before handling | Publication requires recovery per configuration |
+| Outbox → broker | Broker unavailable | Keep pending, dispatcher retries |
+| Broker → consumer | Consumer offline | Message remains in queue/topic per retention |
+| Deserialize | Incompatible schema | Reject, quarantine, or DLQ |
+| Consumer → database | Constraint/deadlock | Rollback, retry if appropriate |
+| Consumer commit → ACK | ACK lost | Redelivery and deduplication |
+| Consumer → external API | Timeout with unknown result | Idempotency key and reconciliation |
 
-Không cần đưa mọi lỗi hiếm vào sơ đồ tổng quan. Hãy chọn failure có ảnh hưởng tới dữ liệu, duplicate, mất message hoặc khả năng phục hồi. Những lỗi chi tiết có thể được ghi trong sơ đồ failure handling riêng.
+You do not need to put every rare failure into an overview diagram. Select failures that affect data correctness, duplicates, message loss, or recoverability. Detailed errors can be documented in a dedicated failure-handling diagram.
 
-## 15. Event identity, correlation và trace
+## 15. Event identity, correlation, and tracing
 
-Một luồng có nhiều module hoặc service cần định danh để nối các bước trong log và trace.
+A flow spanning multiple modules or services requires identifiers to connect steps across logs and traces.
 
-- **eventId:** định danh duy nhất của một event.
-- **correlationId:** liên kết các thao tác thuộc cùng một business flow.
-- **causationId:** chỉ ra message hoặc command gây ra event hiện tại.
-- **aggregateId:** đối tượng nghiệp vụ liên quan.
-- **aggregateVersion:** phiên bản aggregate tại thời điểm event.
-- **traceId/spanId:** liên kết các span trong distributed tracing.
+- **eventId:** Unique identifier of a single event.
+- **correlationId:** Links operations belonging to the same business flow.
+- **causationId:** Points to the message or command that caused the current event.
+- **aggregateId:** The business entity involved.
+- **aggregateVersion:** Aggregate version at the time of the event.
+- **traceId/spanId:** Connects spans in distributed tracing.
 
-Ví dụ OrderConfirmed tạo InventoryReserved, sau đó ReservationFailed. Các event có eventId riêng nhưng có thể dùng chung correlationId. CausationId của InventoryReserved có thể tham chiếu OrderConfirmed nếu contract và tracing policy quy định như vậy.
+For example, `OrderConfirmed` leads to `InventoryReserved`, then `ReservationFailed`. Each event has its own `eventId` while potentially sharing the same `correlationId`. The `causationId` of `InventoryReserved` may reference `OrderConfirmed` if contracts and tracing policies specify it.
 
-Trong sequence diagram, có thể ghi eventId và correlationId ở các message quan trọng. Không đưa customer email, token hoặc payload nhạy cảm vào label. Sơ đồ nên giúp truy vết bằng metadata ổn định mà không làm lộ dữ liệu.
+In sequence diagrams, you can annotate key messages with `eventId` and `correlationId`. Never include customer emails, tokens, or sensitive payloads in labels. Diagrams should assist tracing using stable metadata without exposing data.
 
-## 16. Vẽ module ownership và dependency direction
+## 16. Drawing module ownership and dependency direction
 
-Sơ đồ event flow phải cho thấy module nào sở hữu dữ liệu và use case. Producer không nên thao tác trực tiếp repository nội bộ của consumer. Consumer nhận event rồi gọi application service của chính module mình.
+An event flow diagram must show which module owns the data and use cases. A producer should not directly manipulate a consumer's internal repository. The consumer receives an event and invokes an application service in its own module.
 
-Ví dụ:
+Example:
 
 ~~~mermaid
 flowchart LR
-    subgraph Order["Module Order"]
+    subgraph Order["Order module"]
         O1["Confirm order"]
         O2["Order repository"]
         O3["OrderConfirmed"]
         O1 --> O2
         O1 --> O3
     end
-    subgraph Inventory["Module Inventory"]
+    subgraph Inventory["Inventory module"]
         I1["Inventory event listener"]
         I2["Reserve inventory use case"]
         I3["Inventory repository"]
@@ -397,81 +397,81 @@ flowchart LR
     O3 -. "Published event contract" .-> I1
 ~~~
 
-Mũi tên nét đứt thể hiện event contract, không phải lời gọi trực tiếp tới implementation. Sơ đồ này nhấn mạnh Inventory tự sở hữu quyết định giữ hàng và dữ liệu tồn kho.
+Dashed arrows represent event contracts, not direct calls to an implementation. This diagram emphasizes that Inventory owns the stock reservation decision and inventory data.
 
-Nếu module có dependency trực tiếp qua API công khai, hãy vẽ khác với event publication. Không dùng cùng một loại mũi tên cho method call, event và broker delivery mà không có legend.
+If a module has a direct dependency through a public API, draw it differently from event publication. Never use the same arrow style for method calls, events, and broker deliveries without a legend.
 
-## 17. Security và data flow trên sơ đồ
+## 17. Security and data flow on diagrams
 
-Event có thể đi qua nhiều boundary tin cậy. Sơ đồ nên đánh dấu khi payload rời application context, đi qua network, vào broker hoặc tới service khác.
+Events can cross multiple trust boundaries. Diagrams should highlight when payloads leave the application context, cross a network, enter a broker, or reach another service.
 
-Thể hiện các thông tin cần thiết:
+Include necessary details:
 
-- Vùng trust boundary và network boundary.
-- Producer identity và consumer authorization.
-- Event type hoặc destination được phép publish/subscribe.
-- Payload field nhạy cảm và cơ chế minimization.
-- Encryption in transit/at rest nếu có.
-- Quy trình redaction, retention và deletion.
-- Secret hoặc credential được quản lý ngoài payload.
+- Trust boundaries and network boundaries.
+- Producer identity and consumer authorization.
+- Event types or destinations permitted for publish/subscribe.
+- Sensitive payload fields and minimization mechanisms.
+- Encryption in transit/at rest, if applicable.
+- Redaction, retention, and deletion procedures.
+- Secrets or credentials managed outside the payload.
 
-Không vẽ token hoặc secret thật vào sơ đồ. Nếu consumer cần truy cập object storage, thể hiện service identity hoặc authorization boundary, không đưa signed URL dài hạn vào ví dụ.
+Never draw real tokens or secrets in a diagram. If a consumer needs to access object storage, show the service identity or authorization boundary rather than putting a long-lived signed URL in an example.
 
-Một sơ đồ security/data flow có thể tách riêng khỏi sequence nghiệp vụ để không quá tải. Tuy nhiên, nếu event rời khỏi module hoặc ứng dụng, ít nhất cần đánh dấu điểm externalization và consumer boundary.
+A security/data flow diagram can be separated from the business sequence diagram to avoid clutter. However, if an event leaves a module or application, at least mark the externalization point and consumer boundary.
 
-## 18. Observability gắn với từng bước trong flow
+## 18. Observability tied to each step in the flow
 
-Sơ đồ vận hành nên cho biết mỗi bước phát ra tín hiệu nào để người trực hệ thống lần theo event.
+Operational diagrams should show which signals each step emits so on-call engineers can trace an event.
 
-| Bước | Log/trace/metric nên có |
+| Step | Logs/traces/metrics to include |
 |---|---|
-| Producer tạo event | eventType, eventId, aggregateId, schemaVersion |
-| Publish vào context | publisher outcome, correlationId, trace context |
-| Registry ghi publication | listener identifier, publication age/state |
+| Producer creates event | `eventType`, `eventId`, `aggregateId`, `schemaVersion` |
+| Publish to context | publisher outcome, `correlationId`, trace context |
+| Registry records publication | listener identifier, publication age/state |
 | Externalization | destination, payload bytes, publish latency |
-| Broker nhận message | confirm/return, queue/topic, partition |
-| Consumer nhận message | delivery attempt, consumer version |
-| Consumer xử lý | handler duration, result, exception category |
-| Consumer hoàn tất | DB commit, ACK/offset outcome |
+| Broker receives message | confirm/return, queue/topic, partition |
+| Consumer receives message | delivery attempt, consumer version |
+| Consumer processes | handler duration, result, exception category |
+| Consumer completes | DB commit, ACK/offset outcome |
 | Retry/DLQ | attempt, delay, reason, quarantine count |
 
-Metrics nên dùng tag cardinality thấp như eventType, destination logic và consumerName đã kiểm soát. eventId và aggregateId phù hợp với log/trace, không phù hợp làm tag metric có cardinality cao.
+Metrics should use low-cardinality tags such as `eventType`, logical destination, and controlled `consumerName`. `eventId` and `aggregateId` belong in logs/traces, not as high-cardinality metric tags.
 
-Khi vẽ sequence diagram, có thể thêm một participant Observability ở cạnh để thể hiện trace span hoặc log correlation. Không để observability thành một bước nghiệp vụ làm thay đổi thứ tự xử lý; nó là tín hiệu đi kèm các boundary.
+When drawing a sequence diagram, you can add an `Observability` participant on the side to illustrate trace spans or log correlation. Do not turn observability into a business step that alters processing order; it is a signal accompanying boundaries.
 
-## 19. Kiểm thử để xác nhận sơ đồ đúng
+## 19. Testing to verify diagram accuracy
 
-Sơ đồ là một giả thuyết có thể kiểm chứng. Mỗi mũi tên hoặc transition quan trọng nên liên hệ được với một test hoặc bằng chứng vận hành.
+A diagram is a testable hypothesis. Every major arrow or transition should link to a test or operational evidence.
 
-| Phần sơ đồ | Test phù hợp |
+| Diagram part | Appropriate test |
 |---|---|
-| Domain tạo event | Unit test hoặc application service test |
-| Event dispatch tới listener | Module test với Spring context |
+| Domain creates event | Unit test or application service test |
+| Event dispatched to listener | Module test with Spring context |
 | Module dependency | Spring Modulith architecture verification |
-| AFTER_COMMIT | Transaction integration test có commit/rollback |
-| Publication registry | Test persistence và listener completion/recovery |
+| `AFTER_COMMIT` | Transaction integration test with commit/rollback |
+| Publication registry | Persistence and listener completion/recovery tests |
 | Externalization adapter | Component/adapter test |
 | Broker routing/ACK/redelivery | Broker integration test |
-| Inbox/idempotency | Integration test với database constraint |
-| Retry và DLQ | Test retry policy và transport topology |
-| End-to-end flow | Một số scenario test cho hành trình trọng yếu |
+| Inbox/idempotency | Integration test with database constraints |
+| Retry and DLQ | Retry policy and transport topology tests |
+| End-to-end flow | Selected scenario tests for critical journeys |
 
-Không lấy sơ đồ làm bằng chứng duy nhất rằng hệ thống đang chạy như vậy. Đối chiếu annotation listener, cấu hình executor, transaction manager, registry persistence, adapter và broker topology. Nếu implementation thay đổi, cập nhật sơ đồ cùng pull request hoặc thay đổi contract.
+Never treat a diagram as the sole proof that the system behaves that way. Cross-check listener annotations, executor configurations, transaction managers, registry persistence, adapters, and broker topology. When implementation changes, update the diagram in the same pull request or contract change.
 
-## 20. Quy ước trình bày Mermaid
+## 20. Mermaid presentation conventions
 
-Mermaid giúp sơ đồ nằm cùng tài liệu Markdown và dễ review qua Git. Dùng một số quy ước nhất quán:
+Mermaid keeps diagrams alongside Markdown docs and makes them easy to review in Git. Apply consistent conventions:
 
-- Flowchart: dùng khối cho module, database, broker và adapter; dùng mũi tên có nhãn cho loại tương tác.
-- Sequence diagram: participant là thành phần có trách nhiệm; message label bắt đầu bằng động từ rõ ràng.
-- State diagram: chỉ dùng cho trạng thái có chuyển đổi và điều kiện cụ thể.
-- Subgraph: nhóm theo module hoặc trust boundary.
-- Màu sắc: chỉ dùng khi có legend và có ý nghĩa ổn định.
-- Tên: dùng tên event contract hoặc use case, không dùng tên class implementation tạm thời.
-- Scope: một sơ đồ chỉ giải thích một use case hoặc một góc nhìn.
-- Failure path: dùng alt/opt hoặc nhánh có nhãn để phân biệt success, rollback, retry và DLQ.
+- Flowchart: use blocks for modules, databases, brokers, and adapters; use labeled arrows for interaction types.
+- Sequence diagram: participants are components with responsibilities; message labels start with a clear verb.
+- State diagram: use only for states with specific transitions and conditions.
+- Subgraph: group by module or trust boundary.
+- Colors: use only with a legend and stable meaning.
+- Naming: use event contract names or use cases, not temporary implementation class names.
+- Scope: one diagram explains one use case or one perspective.
+- Failure paths: use `alt`/`opt` or labeled branches to distinguish success, rollback, retry, and DLQ.
 
-Ví dụ sequence diagram với nhánh thành công và lỗi:
+Example sequence diagram with success and failure branches:
 
 ~~~mermaid
 sequenceDiagram
@@ -492,21 +492,21 @@ sequenceDiagram
     end
 ~~~
 
-Dùng label có nghĩa nghiệp vụ. Tránh đặt tên participant như Service1, Handler2 hoặc QueueA nếu không có legend giải thích. Nếu sơ đồ dài, chia thành context view và sequence view thay vì thu nhỏ font hoặc nhồi nhiều participant.
+Use business-meaningful labels. Avoid participant names like `Service1`, `Handler2`, or `QueueA` unless a legend explains them. If a diagram gets long, split it into a context view and a sequence view instead of shrinking fonts or cramming many participants together.
 
-## 21. Ví dụ hoàn chỉnh: OrderConfirmed tới Inventory và Notification
+## 21. Complete example: OrderConfirmed to Inventory and Notification
 
-Giả sử module Order xác nhận đơn hàng trong transaction. Sau commit, module Inventory nhận OrderConfirmed để giữ hàng; một externalization adapter gửi integration event tới Notification service.
+Suppose the Order module confirms an order within a transaction. After commit, the Inventory module receives `OrderConfirmed` to reserve stock; an externalization adapter sends an integration event to the Notification service.
 
-Luồng nghiệp vụ:
+Business flow:
 
-1. Order service kiểm tra điều kiện và lưu trạng thái CONFIRMED.
-2. Order publish OrderConfirmed trong transaction.
-3. Transaction commit thành công.
-4. Inventory listener xử lý event theo module boundary và ghi reservation.
-5. Externalization adapter chuyển event sang integration envelope.
-6. Broker nhận message và consumer Notification gửi thông báo.
-7. Mỗi consumer ghi nhận kết quả theo cơ chế idempotency phù hợp.
+1. Order service checks preconditions and saves the `CONFIRMED` state.
+2. Order publishes `OrderConfirmed` inside the transaction.
+3. The transaction commits successfully.
+4. Inventory listener handles the event across the module boundary and records the reservation.
+5. Externalization adapter converts the event into an integration envelope.
+6. Broker receives the message and the Notification consumer sends the notice.
+7. Each consumer records its outcome according to its appropriate idempotency mechanism.
 
 ~~~mermaid
 sequenceDiagram
@@ -535,44 +535,43 @@ sequenceDiagram
     N-->>B: ACK/commit offset
 ~~~
 
-Sơ đồ trên giả định Inventory listener và externalization publication được quản lý theo cấu hình transactional listener phù hợp. Nếu externalization thực tế dùng outbox riêng, thay participant Registry/Externalization bằng Outbox table và Dispatcher. Nếu Notification chỉ là listener nội bộ, bỏ broker khỏi sơ đồ.
+The diagram above assumes the Inventory listener and externalization publication are managed under an appropriate transactional listener configuration. If externalization actually uses a separate outbox, replace the `Registry`/`Externalization` participants with an `Outbox table` and `Dispatcher`. If Notification is only an internal listener, remove the broker from the diagram.
 
-Cũng cần vẽ failure path riêng: Inventory reservation có thể thất bại sau khi Order đã commit; Notification có thể được giao lại; broker confirm có thể mất; listener có thể được resubmit. Những tình huống đó không được giải quyết chỉ bằng sơ đồ success.
+Separate failure paths should also be drawn: Inventory reservation can fail after Order has committed; Notification can be redelivered; broker confirms can be lost; listeners can be resubmitted. Those scenarios are not addressed by a happy-path diagram alone.
 
-## 22. Checklist review sơ đồ event flow
+## 22. Event flow diagram review checklist
 
-Trước khi đưa sơ đồ vào tài liệu hoặc pull request, kiểm tra:
+Before adding a diagram to documentation or a pull request, check:
 
-- [ ] Tên event và module owner khớp với contract.
-- [ ] Producer, listener, adapter, registry và broker được phân biệt rõ.
-- [ ] Mũi tên thể hiện đúng loại tương tác: method call, event publish hay message delivery.
-- [ ] Transaction begin, commit và rollback được ghi đúng vị trí.
-- [ ] Listener sync/async và transaction phase được mô tả chính xác.
-- [ ] Publication registry chỉ xuất hiện ở những luồng thực sự sử dụng nó.
-- [ ] Outbox được vẽ khi implementation có outbox.
-- [ ] Broker-specific ACK/offset semantics không bị gộp làm một.
-- [ ] Retry, duplicate, DLQ hoặc recovery được thể hiện khi có liên quan.
-- [ ] eventId/correlationId/trace context đủ để truy vết.
-- [ ] Trust boundary và dữ liệu nhạy cảm được thể hiện phù hợp.
-- [ ] Sơ đồ có liên kết tới test hoặc cấu hình xác minh.
-- [ ] Phạm vi sơ đồ vừa đủ để người đọc theo dõi được.
+- [ ] Event names and module owners match the contract.
+- [ ] Producer, listener, adapter, registry, and broker are clearly distinguished.
+- [ ] Arrows accurately indicate the interaction type: method call, event publish, or message delivery.
+- [ ] Transaction begin, commit, and rollback are placed accurately.
+- [ ] Listener sync/async mode and transaction phase are described accurately.
+- [ ] Publication registry appears only in flows that actually use it.
+- [ ] Outbox is drawn only when the implementation has an outbox.
+- [ ] Broker-specific ACK/offset semantics are not conflated.
+- [ ] Retry, duplicates, DLQ, or recovery are shown where relevant.
+- [ ] `eventId`/`correlationId`/trace context are sufficient for tracing.
+- [ ] Trust boundaries and sensitive data are represented appropriately.
+- [ ] The diagram links to verifying tests or configurations.
+- [ ] The diagram's scope is focused enough for readers to follow.
 
-## 23. Duy trì sơ đồ cùng thay đổi kiến trúc
+## 23. Maintaining diagrams alongside architectural changes
 
-Sơ đồ sẽ nhanh chóng mất giá trị nếu chỉ được tạo một lần. Mỗi thay đổi về event contract, listener phase, module ownership, registry persistence, externalization adapter, broker topology hoặc retry policy đều có thể làm luồng thay đổi.
+Diagrams quickly lose value if created only once. Any change to event contracts, listener phases, module ownership, registry persistence, externalization adapters, broker topology, or retry policies can change the flow.
 
-Hãy cập nhật sơ đồ khi:
+Update the diagram when:
 
-- Thêm hoặc bỏ producer/consumer.
-- Đổi event type, schema version hoặc routing destination.
-- Chuyển listener từ đồng bộ sang bất đồng bộ.
-- Thay đổi transaction phase hoặc transaction manager.
-- Thêm outbox, inbox, deduplication hoặc DLQ.
-- Thay đổi broker, exchange, queue, topic hoặc consumer group.
-- Thay đổi cách retry, resubmit hoặc replay.
-- Bổ sung trust boundary hoặc thay đổi payload nhạy cảm.
+- Adding or removing a producer/consumer.
+- Changing event type, schema version, or routing destination.
+- Switching a listener from synchronous to asynchronous.
+- Changing a transaction phase or transaction manager.
+- Adding an outbox, inbox, deduplication, or DLQ.
+- Changing broker, exchange, queue, topic, or consumer group.
+- Changing retry, resubmit, or replay behavior.
+- Adding a trust boundary or modifying sensitive payload fields.
 
-Đặt sơ đồ gần phần mô tả contract hoặc use case mà nó giải thích. Ghi owner, ngày cập nhật và phiên bản event nếu cần. Tránh tạo một tài liệu sơ đồ tách rời không có liên kết tới event definition, listener hoặc test.
+Place the diagram near the contract or use case description it explains. Record the owner, update date, and event version if needed. Avoid creating an isolated diagram document with no links to event definitions, listeners, or tests.
 
-Sơ đồ event flow có giá trị khi người đọc nhìn thấy đúng đường đi, boundary, transaction và cách phục hồi của một event. Hãy phân biệt event nội bộ với integration message, thể hiện rõ commit và listener phase, đặt registry/outbox/broker đúng nơi chúng thực sự hoạt động, rồi bổ sung nhánh lỗi và metadata truy vết. Khi sơ đồ được kiểm chứng bằng test và cập nhật cùng contract, nó trở thành tài liệu kỹ thuật đáng tin cậy để phát triển, review và vận hành Spring Modulith application events.
-
+An event flow diagram is valuable when readers can see the true path, boundaries, transactions, and recovery behavior of an event. Distinguish internal events from integration messages, clearly show commit and listener phases, place the registry/outbox/broker where they actually operate, and add failure branches and tracing metadata. When verified by tests and updated alongside contracts, diagrams become reliable technical documentation for developing, reviewing, and operating Spring Modulith application events.

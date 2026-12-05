@@ -1,45 +1,45 @@
-# Chọn ApplicationModules.verify cho luật kiến trúc
+# Choosing ApplicationModules.verify for Architectural Rules
 
-Một pull request thêm chức năng giao hàng. Module `shipping` bắt đầu import `CheckoutService` của `checkout` để đọc thông tin đơn, dù thiết kế chỉ cho phép `shipping` tiêu thụ các sự kiện qua `checkout::events`. Một bài test end-to-end có thể PASS vì code vẫn chạy đúng dữ liệu. Tuy nhiên, **hợp đồng phụ thuộc giữa các application module đã bị phá**.
+A pull request adds a shipping feature. The `shipping` module starts importing `CheckoutService` from `checkout` to read order details, even though the design only allows `shipping` to consume events via `checkout::events`. An end-to-end test may still PASS because the code executes with valid data. However, **the dependency contract between application modules has been broken**.
 
-Đây là lúc chọn **`ApplicationModules.verify()`**: câu hỏi cần trả lời là **“Mã Java có tuân thủ luật kiến trúc module hay không?”**, không phải “một kịch bản nghiệp vụ có chạy được không?”. Spring Modulith có thể phân tích quan hệ tĩnh và báo vi phạm **ngay cả khi nhánh mã import trái phép chưa được thực thi**.
+This is when to choose **`ApplicationModules.verify()`**: the question to answer is **"Does the Java code still obey module architecture rules?"**, not "can a business scenario run?" Spring Modulith can analyze static relationships and report violations **even when the unauthorized import branch has never been executed**.
 
-Bài thuộc chương **Chọn chiến lược** trong **SPRING_MODULITH_VERIFICATION_TESTING**. Trọng tâm là hiểu chính xác các luật `verify()` kiểm tra, định nghĩa **closed-module boundary**, `@NamedInterface`, `@ApplicationModule(allowedDependencies = ...)`; tạo JUnit architecture gate; và cố ý tạo vi phạm để xác nhận test thật sự FAIL. `@ApplicationModuleTest`, event/DB tests và CI chỉ xuất hiện khi cần chứng minh **phạm vi áp dụng và giới hạn** của phép kiểm chứng kiến trúc.
+This lesson belongs to the **Choosing a Testing Strategy** chapter of **SPRING_MODULITH_VERIFICATION_TESTING**. The focus is on understanding the exact rules `verify()` checks, defining **closed-module boundaries**, `@NamedInterface`, and `@ApplicationModule(allowedDependencies = ...)`, creating a JUnit architecture gate, and intentionally injecting violations to verify the test genuinely FAILS. `@ApplicationModuleTest`, event/DB tests, and CI appear only as needed to demonstrate **the applicability and limits** of architectural verification.
 
-> **Quy tắc quyết định:** Dùng `ApplicationModules.verify()` khi invariant nói về **dependency giữa các application module, phần API được công bố, quyền phụ thuộc hoặc chu trình**. Nếu invariant nói về **giá trị trả về, event payload, transaction, listener hoặc database**, hãy viết một bài test hành vi khác. Với PR thay đổi cả hai, cần **hai loại bằng chứng độc lập**.
+> **Decision rule:** Use `ApplicationModules.verify()` when the invariant is about **dependencies between application modules, exposed APIs, dependency permissions, or cycles**. If the invariant is about **return values, event payloads, transactions, listeners, or databases**, write a separate behavioral test. For a PR that changes both, **two independent kinds of evidence** are required.
 
-## 1. Khi nào một yêu cầu nên trở thành luật `verify()`?
+## 1. When Should a Requirement Become a `verify()` Rule?
 
-Hãy diễn đạt mục tiêu thành câu có thể bị bác bỏ.
+Express the goal as a falsifiable statement.
 
-| Yêu cầu | Invariant cụ thể | `verify()` có phải công cụ chính? |
+| Requirement | Concrete invariant | Is `verify()` the primary tool? |
 | --- | --- | --- |
-| “Checkout chỉ được hỏi danh mục về offer” | Dependency từ `checkout` sang `catalog` chỉ đi qua `catalog::offers` | **Có** |
-| “Shipping không được gọi service checkout” | `shipping` chỉ được phụ thuộc `checkout::events` | **Có** |
-| “Không ai được dùng repository nội bộ catalog” | Application module khác không tham chiếu `catalog.internal` | **Có**, với closed modules |
-| “Không tạo vòng checkout ↔ shipping” | Đồ thị module không có cycle trái phép | **Có** |
-| “Offer không còn hàng phải bị từ chối” | Input cụ thể dẫn đến kết quả/exception đúng | **Không**, dùng behavior test |
-| “Event mang correlation ID của yêu cầu” | Payload event được publish đúng | **Không**, dùng event test |
-| “Listener retry không tạo hai shipment” | DB/side effect idempotent | **Không**, dùng integration test |
-| “Phải hoàn tất trong 500 ms” | Độ trễ trong môi trường/tải xác định | **Không**, dùng performance/observability |
+| "Checkout may only query catalog for offers" | Dependencies from `checkout` to `catalog` go only through `catalog::offers` | **Yes** |
+| "Shipping must not call checkout service" | `shipping` may only depend on `checkout::events` | **Yes** |
+| "No one may use catalog's internal repository" | Other application modules do not reference `catalog.internal` | **Yes**, with closed modules |
+| "No cycle between checkout ↔ shipping" | Module graph contains no unauthorized cycles | **Yes** |
+| "Out-of-stock offers must be rejected" | Specific input produces the right result/exception | **No**, use a behavioral test |
+| "Event carries the request correlation ID" | Published event payload is accurate | **No**, use an event test |
+| "Listener retry must not create two shipments" | DB/side effect is idempotent | **No**, use an integration test |
+| "Must complete within 500 ms" | Latency under defined environment/load | **No**, use performance/observability |
 
-Các thay đổi đáng để **chạy architecture gate** gồm: chuyển class sang module khác, thêm import xuyên module, công bố/thay đổi named interface, tạo facade, sửa `allowedDependencies`, đổi module visibility hoặc thêm một module mới. Không cần chờ đến khi integration test báo lỗi.
+Changes worth **running the architecture gate** include: moving a class to another module, adding cross-module imports, exposing/modifying a named interface, creating a facade, editing `allowedDependencies`, changing module visibility, or adding a new module. There is no need to wait for an integration test to fail.
 
-### Invariant tốt phải mô tả điều kiện FAIL
+### A good invariant must describe the FAIL condition
 
-Mô tả mơ hồ:
+Vague statement:
 
-> “Các module cần độc lập và sạch.”
+> "Modules should be independent and clean."
 
-Mô tả có thể kiểm tra:
+Testable statement:
 
-> “Không class nào trong `shipping` được giữ field, tham số, kiểu trả về hoặc lời gọi tới `checkout.CheckoutService`; shipping chỉ được dùng các kiểu của `checkout::events`.”
+> "No class in `shipping` may hold a field, parameter, return type, or call to `checkout.CheckoutService`; shipping may only use types from `checkout::events`."
 
-Với câu thứ hai, có thể tạo một **class vi phạm có thể biên dịch**, chạy `verify()` và yêu cầu JUnit FAIL. Nếu không thể nghĩ ra trường hợp làm test FAIL, ta có thể mới viết tài liệu định hướng thay vì một luật kiểm chứng hiệu quả.
+With the second statement, you can write a **compilable violating class**, run `verify()`, and require JUnit to FAIL. If you cannot think of a case that makes the test FAIL, you may only have written a guidance document rather than an enforceable rule.
 
-## 2. `ApplicationModules.of(...).verify()` kiểm chứng những gì?
+## 2. What Does `ApplicationModules.of(...).verify()` Verify?
 
-API trung tâm:
+Core API:
 
 ```java
 import org.springframework.modulith.core.ApplicationModules;
@@ -50,54 +50,54 @@ ApplicationModules modules =
 modules.verify();
 ```
 
-`ApplicationModules.of(ShopApplication.class)` tạo mô hình application modules dựa vào package của lớp ứng dụng và **chiến lược phát hiện module đang cấu hình**. `verify()` kiểm chứng các quy tắc kiến trúc được Spring Modulith hỗ trợ trên mô hình đó:
+`ApplicationModules.of(ShopApplication.class)` builds the application modules model based on the application class's package and **the configured module detection strategy**. `verify()` checks the architectural rules supported by Spring Modulith on that model:
 
-1. **Cycles:** các application modules không hình thành những chu trình phụ thuộc trái phép.
-2. **Published API boundaries:** module ngoài không được tham chiếu phần **không công bố** của một closed module.
-3. **Explicit dependencies:** nếu một module khai báo `allowedDependencies`, những quan hệ xuyên module của nó phải nằm trong danh sách cho phép.
+1. **Cycles:** application modules do not form unauthorized dependency cycles.
+2. **Published API boundaries:** external modules must not reference **unexposed** parts of a closed module.
+3. **Explicit dependencies:** if a module declares `allowedDependencies`, its cross-module references must belong to the allowlist.
 
-`verify()` đọc **quan hệ và metadata của mã**, không yêu cầu chạy use case hoặc tạo record trong database. Architecture test thường **không cần `@SpringBootTest`** hay khởi tạo toàn bộ Spring `ApplicationContext`.
+`verify()` reads **code relationships and metadata**, without requiring use cases to run or database records to be created. Architecture tests usually **do not need `@SpringBootTest`** or bootstrapping the full Spring `ApplicationContext`.
 
-Cần chú ý **phạm vi**: verifier chỉ có thể kiểm tra **những module mà mô hình thực tế phát hiện** và **những quy tắc hiện đã được khai báo**. Nếu một package bị bỏ khỏi model, module được mở thành `OPEN` hoặc `allowedDependencies` bị nới quá rộng, PASS vẫn có thể hợp lệ theo **cấu hình mới** nhưng không còn đúng ý định của đội. Vì vậy, review metadata vẫn cần thiết.
+Pay attention to **scope**: the verifier can only inspect **the modules actually detected by the model** and **the rules currently declared**. If a package is omitted from the model, a module is opened as `OPEN`, or `allowedDependencies` is overly broadened, a PASS may still be valid under **the new configuration** while violating the team's intent. Thus, metadata review remains necessary.
 
-### Những điều `verify()` không tự bảo đảm
+### What `verify()` does not guarantee on its own
 
-- Bean được Spring DI cung cấp đúng trong mọi profile.
-- Service trả đúng kết quả hoặc áp đúng business rule.
-- `ApplicationEventPublisher` phát đúng payload và event được listener xử lý.
-- Transaction đã commit, database có dữ liệu hay retry idempotent.
-- Reflection, tên class trong cấu hình động, HTTP/SQL tương tác theo mong muốn.
-- Thời gian xử lý, queue depth, throughput hoặc SLO production.
+- Beans are properly provided by Spring DI across all profiles.
+- Services return the right values or apply business rules properly.
+- `ApplicationEventPublisher` emits the right payload and listeners process events.
+- Transactions commit, the database holds data, or retries are idempotent.
+- Reflection, class names in dynamic configuration, or HTTP/SQL behave as expected.
+- Processing latency, queue depth, throughput, or production SLOs.
 
-Đó là ranh giới **structural verification**. Không sửa một behavior bug bằng cách nới `allowedDependencies`, và không cố dùng một behavior test làm bằng chứng toàn bộ dependency graph hợp lệ.
+That is the boundary of **structural verification**. Never fix a behavioral bug by loosening `allowedDependencies`, and never use a behavioral test as proof that the entire dependency graph is valid.
 
-## 3. Đồ thị ba module có luật rõ ràng
+## 3. A Three-Module Graph with Explicit Rules
 
-Giả sử `ShopApplication` nằm trong `com.example.shop`; các package con trực tiếp là application module theo cách phát hiện mặc định.
+Suppose `ShopApplication` is in `com.example.shop`; direct subpackages are application modules under default detection.
 
 ```text
 com.example.shop
 ├── ShopApplication.java
-├── catalog/                                  ← module catalog
+├── catalog/                                  ← catalog module
 │   ├── offers/
 │   │   ├── package-info.java                ← @NamedInterface("offers")
-│   │   └── OfferCatalog.java                ← hợp đồng công khai
+│   │   └── OfferCatalog.java                ← public contract
 │   └── internal/
-│       └── StaticOfferCatalog.java          ← implementation nội bộ
-├── checkout/                                 ← module checkout
+│       └── StaticOfferCatalog.java          ← internal implementation
+├── checkout/                                 ← checkout module
 │   ├── package-info.java                    ← allowedDependencies=catalog::offers
 │   ├── CheckoutService.java
 │   └── events/
 │       ├── package-info.java                ← @NamedInterface("events")
 │       └── CheckoutPlaced.java
-└── shipping/                                 ← module shipping
+└── shipping/                                 ← shipping module
     ├── package-info.java                    ← allowedDependencies=checkout::events
     ├── ShippingQueries.java
     └── internal/
         └── CheckoutPlacedListener.java
 ```
 
-Đồ thị **dependency Java** dự kiến:
+Expected **Java dependency** graph:
 
 ```mermaid
 flowchart LR
@@ -120,9 +120,9 @@ flowchart LR
     Listener -->|"checkout::events"| Event
 ```
 
-**Chiều phụ thuộc Java:** `checkout → catalog::offers` và `shipping → checkout::events`. **Chiều nghiệp vụ phát event:** checkout phát, shipping nhận. Nhận event **không có nghĩa** checkout import shipping; nếu không có kiểu shipping nào được checkout sử dụng, không có dependency ngược.
+**Java dependency direction:** `checkout → catalog::offers` and `shipping → checkout::events`. **Business event direction:** checkout publishes, shipping consumes. Consuming an event **does not mean** checkout imports shipping; as long as checkout uses no shipping types, there is no reverse dependency.
 
-### 3.1. Ứng dụng gốc để xây module model
+### 3.1. Root application for building the module model
 
 ```java
 // src/main/java/com/example/shop/ShopApplication.java
@@ -140,22 +140,22 @@ public class ShopApplication {
 }
 ```
 
-Không tự coi đường dẫn folder là bằng chứng đủ để kết luận model chứa đúng ba module; với module detection tùy biến hoặc classes không nằm trên classpath, phải kiểm tra mô hình được phát hiện so với thiết kế thực.
+Do not treat folder paths alone as sufficient evidence that the model contains exactly three modules; with custom module detection or classes absent from the classpath, verify the detected model against the intended design.
 
-## 4. Tạo một named interface có ý nghĩa
+## 4. Creating a Meaningful Named Interface
 
 File `src/main/java/com/example/shop/catalog/offers/package-info.java`:
 
 ```java
 /**
- * Hợp đồng tra cứu offer cho các module bên ngoài catalog.
- * Không công bố entity, repository hoặc cache implementation.
+ * Offer lookup contract for modules outside catalog.
+ * Does not expose entities, repositories, or cache implementations.
  */
 @org.springframework.modulith.NamedInterface("offers")
 package com.example.shop.catalog.offers;
 ```
 
-Interface trong package đã công bố:
+Interface in the exposed package:
 
 ```java
 // catalog/offers/OfferCatalog.java
@@ -168,7 +168,7 @@ public interface OfferCatalog {
 }
 ```
 
-Implementation thuộc module sở hữu:
+Implementation owned by the module:
 
 ```java
 // catalog/internal/StaticOfferCatalog.java
@@ -189,11 +189,11 @@ class StaticOfferCatalog implements OfferCatalog {
 }
 ```
 
-`StaticOfferCatalog` được Spring tạo bean, nhưng **class nằm ở subpackage internal**; các module khác chỉ cần sử dụng interface `OfferCatalog`. Class Java có thể là `public` mà **vẫn không thuộc API được Spring Modulith công bố** nếu nằm trong phần nội bộ của closed module.
+`StaticOfferCatalog` is registered as a Spring bean, yet **the class resides in an internal subpackage**; other modules only need to use the `OfferCatalog` interface. A Java class can be `public` and **still not belong to the API exposed by Spring Modulith** if it lives inside the internal part of a closed module.
 
-Phần này cho thấy vì sao `@NamedInterface` không đơn thuần là chú thích: nó là **điểm ràng buộc** để `verify()` phân biệt phép tham chiếu hợp lệ với kiểu implementation không được công bố.
+This illustrates why `@NamedInterface` is not merely documentation: it is a **constraint point** enabling `verify()` to distinguish valid references from unexposed implementation types.
 
-## 5. Khai báo quyền phụ thuộc chính xác
+## 5. Declaring Precise Dependency Permissions
 
 File `checkout/package-info.java`:
 
@@ -213,21 +213,21 @@ File `shipping/package-info.java`:
 package com.example.shop.shipping;
 ```
 
-Cú pháp `catalog::offers` gồm **tên module** và **tên named interface**, không phải Java import path. Mệnh đề thứ nhất không cho phép checkout dùng tất cả subpackage của catalog; mệnh đề thứ hai cũng không cho phép shipping dùng mọi class public trong package gốc checkout.
+The syntax `catalog::offers` combines a **module name** and a **named interface name**, not a Java import path. The first clause does not permit checkout to use all subpackages of catalog; the second clause does not permit shipping to use every public class in checkout's root package.
 
-Đây là hai câu hỏi **khác nhau**:
+These are two **distinct** questions:
 
-| Luật | Hỏi điều gì? |
+| Rule | What does it ask? |
 | --- | --- |
-| **Public API boundary** | “Kiểu này có được module sở hữu công bố không?” |
-| **`allowedDependencies`** | “Ngay cả khi kiểu đã công bố, module tiêu thụ **có được phép dùng** API đó không?” |
+| **Public API boundary** | "Is this type exposed by the owning module?" |
+| **`allowedDependencies`** | "Even if the type is exposed, **is the consuming module allowed** to use that API?" |
 
-Một kiểu có thể qua điều kiện đầu tiên nhưng bị từ chối ở điều kiện thứ hai. Ví dụ `CheckoutService` ở package gốc `checkout` có thể là default API, nhưng shipping chỉ được phép dùng `checkout::events`.
+A type may pass the first check yet be rejected by the second. For instance, `CheckoutService` in checkout's root package may belong to the default API, while shipping is only permitted to use `checkout::events`.
 
-Khi module cần **thêm** một named interface khác, phải có quyết định kiến trúc trước khi mở quyền:
+When a module needs an **additional** named interface, make an architectural decision before granting permission:
 
 ```java
-// Chỉ minh họa cú pháp nếu payments::api thực sự tồn tại:
+// Syntax illustration only, assuming payments::api actually exists:
 @org.springframework.modulith.ApplicationModule(
     allowedDependencies = {
         "catalog::offers",
@@ -237,13 +237,13 @@ Khi module cần **thêm** một named interface khác, phải có quyết đị
 package com.example.shop.checkout;
 ```
 
-**Đừng thêm `payments::api` chỉ để test xanh.** Nó phải là API/module có thật và được duyệt. Danh sách explicit dependency hiệu quả khi **hẹp**, phản ánh đúng những quan hệ dự định duy trì.
+**Do not add `payments::api` just to turn a test green.** It must be a real, approved module/API. An explicit dependency list is effective when kept **narrow**, faithfully reflecting the relationships meant to be maintained.
 
-Nếu không khai báo `allowedDependencies`, Spring Modulith vẫn có kiểm tra chu trình và closed-module boundaries, nhưng các phụ thuộc tới API **đã công bố** có thể rộng hơn chủ đích. Muốn ràng buộc “shipping chỉ nhận events, không gọi CheckoutService”, cần **explicit dependency policy**.
+Without declaring `allowedDependencies`, Spring Modulith still checks cycles and closed-module boundaries, but dependencies on **exposed** APIs may grow wider than intended. To enforce "shipping only receives events and does not call CheckoutService," an **explicit dependency policy** is needed.
 
-## 6. Các dependency hợp lệ trong mã Java
+## 6. Valid Dependencies in Java Code
 
-### 6.1. Checkout import đúng named interface của catalog
+### 6.1. Checkout imports the right catalog named interface
 
 File `checkout/events/package-info.java`:
 
@@ -252,7 +252,7 @@ File `checkout/events/package-info.java`:
 package com.example.shop.checkout.events;
 ```
 
-Kiểu event:
+Event type:
 
 ```java
 // checkout/events/CheckoutPlaced.java
@@ -274,7 +274,7 @@ public record CheckoutPlaced(
 }
 ```
 
-Service tại package gốc checkout:
+Service in checkout's root package:
 
 ```java
 // checkout/CheckoutService.java
@@ -319,13 +319,13 @@ public class CheckoutService {
 }
 ```
 
-**Ranh giới thực tế:** `CheckoutService` chỉ có cross-module dependency tới `catalog.offers.OfferCatalog`. Nó không import `catalog.internal.StaticOfferCatalog`, dù implementation đó có cung cấp bean.
+**Actual boundary:** `CheckoutService` has only one cross-module dependency, on `catalog.offers.OfferCatalog`. It never imports `catalog.internal.StaticOfferCatalog`, even though that implementation provides the bean.
 
-Đoạn minh họa không lưu checkout xuống database, không có transaction và không cung cấp bảo đảm durable event delivery. Mục đích là tạo ra một **dependency graph có thể phân tích**; runtime reliability phải có test riêng.
+This illustration does not persist checkout to a database, uses no transaction, and provides no durable event delivery guarantees. Its purpose is to establish an **analyzable dependency graph**; runtime reliability requires separate tests.
 
-### 6.2. Shipping import event, không gọi service checkout
+### 6.2. Shipping imports the event without calling checkout service
 
-API truy vấn thuộc package gốc của shipping:
+Query API in shipping's root package:
 
 ```java
 // shipping/ShippingQueries.java
@@ -338,7 +338,7 @@ public interface ShippingQueries {
 }
 ```
 
-Listener nội bộ:
+Internal listener:
 
 ```java
 // shipping/internal/CheckoutPlacedListener.java
@@ -370,13 +370,13 @@ class CheckoutPlacedListener implements ShippingQueries {
 }
 ```
 
-Ở đây `shipping` tham chiếu **`checkout.events.CheckoutPlaced`**, thuộc named interface được cho phép. Không có import nào tới `checkout.CheckoutService`.
+Here `shipping` references **`checkout.events.CheckoutPlaced`**, which belongs to the permitted named interface. There is no import of `checkout.CheckoutService`.
 
-`@EventListener` đồng bộ mặc định chỉ giúp ví dụ có một luồng sự kiện dễ quan sát mà không cần transaction. Nếu chuyển thành `@ApplicationModuleListener` sau commit, cần test transaction/listener riêng; **`verify()` không quan sát những thời điểm đó**.
+The default synchronous `@EventListener` simply gives the example an easily observable event flow without transactions. If switched to an after-commit `@ApplicationModuleListener`, dedicated transaction/listener tests are needed; **`verify()` does not observe runtime timing**.
 
-## 7. JUnit architecture test độc lập
+## 7. Standalone JUnit Architecture Test
 
-Đặt test tại package gốc để kiểm chứng **toàn bộ mô hình application module** thay vì chỉ một service:
+Place the test in the root package to verify **the entire application module model** rather than a single service:
 
 ```java
 // src/test/java/com/example/shop/ModulithArchitectureTest.java
@@ -394,27 +394,27 @@ class ModulithArchitectureTest {
 }
 ```
 
-Đây là JUnit 5 test tối thiểu. Không cần `@SpringBootTest`, `@Autowired` hoặc datasource khi chỉ kiểm tra module dependencies. Verifier đọc cấu trúc code và **báo lỗi** nếu gặp vi phạm được hỗ trợ; lời gọi kết thúc bình thường khi mô hình hợp lệ.
+This is a minimal JUnit 5 test. Neither `@SpringBootTest`, `@Autowired`, nor a datasource is required when solely checking module dependencies. The verifier analyzes the code structure and **fails** if any supported violation is found; the call finishes normally when the model is valid.
 
-Có thể bọc `verify()` trong `assertDoesNotThrow`, nhưng không cần thiết: gọi trực tiếp biểu thị rõ **thứ gì là oracle**. Không nên assert văn bản của `ApplicationModules.toString()` hay tìm log `"No violations"`.
+You could wrap `verify()` in `assertDoesNotThrow`, though it is unnecessary: calling it directly states clearly **what the oracle is**. Do not assert the text of `ApplicationModules.toString()` or search for `"No violations"` in logs.
 
-### Vì sao phải kiểm tra test discovery?
+### Why must test discovery be verified?
 
-Một architecture test **không được JUnit runner chạy** thì không bảo vệ được gì, dù file tồn tại trong repository. Khi xem kết quả CI:
+An architecture test **never executed by the JUnit runner** protects nothing, even though the file sits in the repository. When inspecting CI results:
 
-- Đảm bảo `ModulithArchitectureTest` có trong JUnit XML/report.
-- Kiểm tra không có `skipTests`, `-x test` hoặc filter làm mất bài kiểm tra.
-- Xác nhận lớp gốc `ShopApplication` dẫn đến **đúng các module dự định**.
-- Thử tạo một vi phạm có chủ đích và xác nhận **status của job chuyển thành FAIL**.
+- Ensure `ModulithArchitectureTest` appears in JUnit XML/reports.
+- Verify no `skipTests`, `-x test`, or filter drops the test.
+- Confirm the root class `ShopApplication` resolves to **the intended set of modules**.
+- Inject an intentional violation and verify **the job status turns FAIL**.
 
-## 8. Mutation 1: public Java nhưng vẫn vi phạm API nội bộ
+## 8. Mutation 1: Java `public` Yet Still Violating Internal API
 
-Đây là ca kiểm chứng mạnh cho luật **closed-module visibility**.
+This is a strong test case for **closed-module visibility**.
 
-Tạm tạo một kiểu công khai **bên trong** catalog:
+Temporarily create a public type **inside** catalog:
 
 ```java
-// catalog/internal/CatalogSnapshot.java — chỉ dùng trong thử nghiệm
+// catalog/internal/CatalogSnapshot.java — for testing only
 package com.example.shop.catalog.internal;
 
 public class CatalogSnapshot {
@@ -424,10 +424,10 @@ public class CatalogSnapshot {
 }
 ```
 
-Tạo class từ checkout có dependency thật tới kiểu ấy:
+Create a class in checkout with a real dependency on that type:
 
 ```java
-// checkout/internal/IllegalCatalogAccess.java — phản ví dụ
+// checkout/internal/IllegalCatalogAccess.java — counterexample
 package com.example.shop.checkout.internal;
 
 import com.example.shop.catalog.internal.CatalogSnapshot;
@@ -446,24 +446,24 @@ class IllegalCatalogAccess {
 }
 ```
 
-**Kết quả kỳ vọng:**
+**Expected outcome:**
 
-1. Java có thể compile vì `CatalogSnapshot` là `public`.
-2. `verify()` **FAIL** vì checkout dùng một phần của catalog không được công bố qua `catalog::offers`.
-3. Behavior test không đụng `IllegalCatalogAccess` có thể vẫn PASS — do đó nó không thay thế architecture gate.
+1. Java compiles because `CatalogSnapshot` is `public`.
+2. `verify()` **FAILS** because checkout uses a part of catalog not exposed via `catalog::offers`.
+3. Behavior tests that never touch `IllegalCatalogAccess` may still PASS — hence they cannot replace the architecture gate.
 
-**Chi tiết quan trọng:** chỉ thêm một dòng `import` mà không dùng class có thể không tạo dependency trong bytecode. Muốn thử verifier, phải thật sự sử dụng kiểu trong **field, method signature hoặc lời gọi**. Nếu class là package-private, compiler sẽ chặn import trước khi `verify()` chạy; như vậy không cô lập được luật Modulith.
+**Important detail:** merely adding an unused `import` statement might not create a dependency in bytecode. To exercise the verifier, genuinely use the type in a **field, method signature, or invocation**. If the class were package-private, the compiler would block the import before `verify()` ran, failing to isolate the Modulith rule.
 
-Sau mutation, khôi phục cả hai class tạm để trở lại baseline.
+After the mutation, remove both temporary classes to return to baseline.
 
-## 9. Mutation 2: kiểu đã public nhưng consumer chưa được cấp quyền
+## 9. Mutation 2: Already `public` Type, Yet Consumer Lacks Permission
 
-`CheckoutService` nằm tại package gốc `checkout`, là phần API mặc định của closed module. Tuy nhiên, `shipping` chỉ có quyền `checkout::events`.
+`CheckoutService` lives in checkout's root package, which is part of the closed module's default API. However, `shipping` only has permission for `checkout::events`.
 
-Thêm class tạm trong shipping:
+Add a temporary class in shipping:
 
 ```java
-// shipping/internal/IllegalServiceAccess.java — phản ví dụ
+// shipping/internal/IllegalServiceAccess.java — counterexample
 package com.example.shop.shipping.internal;
 
 import com.example.shop.checkout.CheckoutService;
@@ -478,20 +478,20 @@ class IllegalServiceAccess {
 }
 ```
 
-**Kết quả kỳ vọng:** Java compile. `verify()` **FAIL** theo `allowedDependencies`, dù `CheckoutService` thuộc API mặc định của module. Đây là điểm phân biệt:
+**Expected outcome:** Java compiles. `verify()` **FAILS** on `allowedDependencies`, even though `CheckoutService` belongs to the module's default API. This highlights the distinction:
 
-| Luật | `CheckoutService` tại root package | Kết luận |
+| Rule | `CheckoutService` in root package | Conclusion |
 | --- | --- | --- |
-| API boundary | Root class có thể được công bố mặc định | Không nhất thiết vi phạm visibility |
-| `shipping.allowedDependencies = "checkout::events"` | Không thuộc named interface events | **Vi phạm explicit dependency policy** |
+| API boundary | Root class may be exposed by default | Not necessarily a visibility violation |
+| `shipping.allowedDependencies = "checkout::events"` | Does not belong to the `events` named interface | **Violates explicit dependency policy** |
 
-Nếu bỏ `allowedDependencies`, quan hệ này **có thể** không còn bị chặn theo rule explicit dependencies; đó là lý do cần viết chính xác chính sách mà nhóm muốn bảo vệ.
+If `allowedDependencies` were removed, this reference **might** no longer be blocked by the explicit dependency rule; that is why you must specify the exact policy the team wants to protect.
 
-Đừng chữa bằng cách chuyển `shipping` thành `OPEN` hoặc xóa rule. Nếu shipping cần dữ liệu checkout, hãy thiết kế một **named interface mới có chủ đích** hoặc bổ sung event contract phù hợp, rồi review tác động trước khi cấp quyền.
+Do not fix this by turning `shipping` into `OPEN` or deleting the rule. If shipping needs checkout data, design a **deliberate new named interface** or add an appropriate event contract, then review the impact before granting permission.
 
-## 10. Mutation 3: chu trình vẫn sai khi từng cạnh được cấp quyền
+## 10. Mutation 3: Cycles Remain Illegal Even When Each Edge Is Permitted
 
-Trên baseline, shipping phụ thuộc checkout thông qua event type. Cố ý cho checkout tham chiếu ngược về shipping:
+In the baseline, shipping depends on checkout via the event type. Intentionally make checkout reference back into shipping:
 
 ```java
 // checkout/internal/IllegalShippingBackReference.java
@@ -514,17 +514,17 @@ class IllegalShippingBackReference {
 }
 ```
 
-Bây giờ graph có **hai chiều**:
+Now the graph has **both directions**:
 
 ```text
 shipping   --> checkout::events
 checkout   --> shipping
 ```
 
-Với `checkout.allowedDependencies = "catalog::offers"` ban đầu, quan hệ mới còn sai explicit dependency. Để **cô lập luật cycle** trong nhánh thực hành, tạm cấp phép cạnh thứ hai:
+With the original `checkout.allowedDependencies = "catalog::offers"`, the new relationship also violates explicit dependencies. To **isolate the cycle rule** in a practice branch, temporarily permit the second edge:
 
 ```java
-// CHỈ DÙNG TRONG THỬ NGHIỆM CYCLE, KHÔNG GIỮ LẠI.
+// ONLY FOR CYCLE EXPERIMENTATION; DO NOT KEEP.
 @org.springframework.modulith.ApplicationModule(
     allowedDependencies = {
         "catalog::offers",
@@ -534,52 +534,52 @@ Với `checkout.allowedDependencies = "catalog::offers"` ban đầu, quan hệ m
 package com.example.shop.checkout;
 ```
 
-Cả hai cạnh bây giờ đều được khai báo là **được phép** theo explicit dependencies, nhưng chúng vẫn hình thành **vòng module**, vì vậy `verify()` phải **FAIL do cycle**. Đây là minh chứng **cho phép một dependency không đồng nghĩa cho phép một chu trình**.
+Both edges are now declared **allowed** under explicit dependencies, yet they still form a **module cycle**, so `verify()` must **FAIL due to the cycle**. This proves that **allowing a dependency does not permit a cycle**.
 
-Sau khi quan sát FAIL, xóa class sai và khôi phục `allowedDependencies = "catalog::offers"`.
+After observing the FAIL, delete the invalid class and restore `allowedDependencies = "catalog::offers"`.
 
-## 11. Mutation 4: mất `@NamedInterface` làm sai hợp đồng
+## 11. Mutation 4: Removing `@NamedInterface` Breaks the Contract
 
-Tại baseline, package `catalog.offers` có:
+At baseline, package `catalog.offers` has:
 
 ```java
 @org.springframework.modulith.NamedInterface("offers")
 package com.example.shop.catalog.offers;
 ```
 
-Thử xóa annotation nhưng để nguyên:
+Try removing the annotation while keeping:
 
-- `CheckoutService` vẫn import `catalog.offers.OfferCatalog`;
-- `checkout/package-info.java` vẫn ghi `allowedDependencies = "catalog::offers"`.
+- `CheckoutService` still importing `catalog.offers.OfferCatalog`;
+- `checkout/package-info.java` still stating `allowedDependencies = "catalog::offers"`.
 
-Khi đó named interface `catalog::offers` **không còn được công bố như trước**. `verify()` hoặc bước dựng/kiểm chứng module model **không được PASS như baseline**; cách báo lỗi cụ thể phụ thuộc phiên bản và cấu hình.
+Then the named interface `catalog::offers` **is no longer exposed as before**. `verify()` or building/validating the module model **must not PASS as at baseline**; the exact error reporting depends on version and configuration.
 
-Thí nghiệm này quan trọng vì **Java interface `public` ở subpackage không tự biến thành named interface của Modulith**. Di chuyển `OfferCatalog` sang root package `catalog` cũng là một thay đổi API, dù vẫn có thể sửa import để compile.
+This experiment matters because **a `public` Java interface in a subpackage does not automatically become a Modulith named interface**. Moving `OfferCatalog` to the `catalog` root package is also an API change, even though imports could be adjusted to compile.
 
-### Một lưu ý về việc thay metadata
+### A note on modifying metadata
 
-Nếu team **cố ý** đưa một repository nội bộ ra package công bố, hoặc nới `allowedDependencies` để hợp thức hóa import, verifier có thể PASS vì nó đang kiểm tra **quy tắc mới**. Vì vậy, đừng chỉ hỏi “CI xanh chưa?”; hãy review **diff của `package-info.java`**, phạm vi public API và quyết định kiến trúc đằng sau thay đổi.
+If a team **intentionally** moves an internal repository into an exposed package, or widens `allowedDependencies` to legitimize an import, the verifier may PASS because it is enforcing **the new rules**. Therefore, do not merely ask "is CI green?"; review **`package-info.java` diffs**, public API scope, and the architectural decision behind the change.
 
-## 12. Ma trận kiểm chứng các loại vi phạm
+## 12. Violation Verification Matrix
 
-| Biến thể | Rule cần bảo vệ | `verify()` dự kiến | Có cần behavioral test? |
+| Variant | Rule protected | Expected `verify()` | Behavioral test needed? |
 | --- | --- | --- | --- |
-| Checkout dùng `catalog.offers.OfferCatalog` | Named interface được công bố + cấp quyền | PASS nếu mô hình còn lại đúng | Có, nếu kiểm tra offer availability |
-| Checkout dùng `catalog.internal.CatalogSnapshot` | Closed-module boundary + allowedDependencies | **FAIL** | Không cần để phát hiện import sai |
-| Shipping dùng `checkout.CheckoutService` | Explicit dependency chỉ cho events | **FAIL** | Behavior có thể vẫn PASS |
-| Shipping dùng `checkout.events.CheckoutPlaced` | Đúng named interface | PASS nếu mô hình còn lại đúng | Có, để kiểm tra xử lý event |
-| Checkout ↔ shipping với hai cạnh được cấp quyền tạm | Chu trình module | **FAIL** | Không cần để phát hiện cycle |
-| Xóa `@NamedInterface("offers")` | Module API không còn như khai báo | **FAIL / lỗi model** | Có thể còn cần wiring tests |
-| Event phát sai correlation ID | Payload runtime | Có thể PASS | **Có** |
-| Listener không tạo shipment | Side effect runtime | Có thể PASS | **Có** |
-| Transaction rollback sau publish | Transaction/data consistency | Có thể PASS | **Có** |
-| Chuyển module sang open / nới rules | Chính luật được thay đổi | Có thể PASS theo luật mới | **Cần architecture review** |
+| Checkout uses `catalog.offers.OfferCatalog` | Exposed named interface + permission | PASS if rest of model is valid | Yes, to verify offer availability |
+| Checkout uses `catalog.internal.CatalogSnapshot` | Closed-module boundary + allowedDependencies | **FAIL** | Not needed to catch bad import |
+| Shipping uses `checkout.CheckoutService` | Explicit dependency allows events only | **FAIL** | Behavior may still PASS |
+| Shipping uses `checkout.events.CheckoutPlaced` | Right named interface | PASS if rest of model is valid | Yes, to verify event handling |
+| Checkout ↔ shipping with both edges temporarily allowed | Module cycle | **FAIL** | Not needed to catch cycle |
+| Remove `@NamedInterface("offers")` | Module API no longer matches declaration | **FAIL / model error** | May still need wiring tests |
+| Event emitted with wrong correlation ID | Runtime payload | May PASS | **Yes** |
+| Listener fails to create shipment | Runtime side effect | May PASS | **Yes** |
+| Transaction rolls back after publish | Transaction/data consistency | May PASS | **Yes** |
+| Switch module to open / loosen rules | Rules themselves changed | May PASS under new rules | **Requires architecture review** |
 
-Đây là **kỳ vọng có căn cứ theo thiết kế**, không phải kết quả JUnit đã thực thi. Tên lớp exception và chuỗi thông báo cụ thể có thể thay đổi, nên không dùng regex trên log làm test chính.
+These are **design-grounded expectations**, not JUnit output run locally. Specific exception class names and message strings can vary, so avoid using log regexes as primary tests.
 
-## 13. `@ApplicationModuleTest` bổ sung chứ không thay thế `verify()`
+## 13. `@ApplicationModuleTest` Complements Rather Than Replaces `verify()`
 
-Một bài `@ApplicationModuleTest` khởi tạo Spring context của module và chạy hành vi. Nó phù hợp xác minh việc inject bean, điều kiện đầu vào và event payload. Ví dụ test `checkout` với module `catalog` thật:
+An `@ApplicationModuleTest` bootstraps the module's Spring context and exercises behavior. It is suited for verifying bean injection, input conditions, and event payloads. Example testing `checkout` with the real `catalog` module:
 
 ```java
 // src/test/java/com/example/shop/checkout/CheckoutBehaviorTest.java
@@ -629,44 +629,44 @@ class CheckoutBehaviorTest {
 }
 ```
 
-`DIRECT_DEPENDENCIES` giúp test checkout khởi tạo cả module catalog là dependency trực tiếp, nhờ đó `OfferCatalog` thật được cung cấp. Ở `STANDALONE` có thể cần stub cho interface ấy.
+`DIRECT_DEPENDENCIES` tells the checkout test to bootstrap the catalog module as a direct dependency, supplying the real `OfferCatalog`. In `STANDALONE`, a stub for that interface might be needed.
 
-**Nhưng test này không chủ động kiểm tra** xem class ở shipping có import trái phép `CheckoutService` hay không. Shipping là **consumer** của event, không mặc nhiên là dependency của checkout; test checkout có thể không khởi tạo shipping. `ApplicationEvents` chỉ ghi event được **publish trong Spring Test context**, không chứng minh shipping đã xử lý hoặc database đã commit.
+**However, this test does not actively verify** whether a class in shipping illegally imports `CheckoutService`. Shipping is an event **consumer**, not automatically a dependency of checkout; the checkout test may not bootstrap shipping at all. `ApplicationEvents` only records events **published within the Spring Test context**, without proving that shipping processed them or the database committed.
 
-| Claim | Phép kiểm tra chính |
+| Claim | Primary check |
 | --- | --- |
-| Không có import trái API module | `ApplicationModules.verify()` |
-| Checkout inject được OfferCatalog | `@ApplicationModuleTest(DIRECT_DEPENDENCIES)` |
-| Checkout publish đúng CheckoutPlaced | `ApplicationEvents` / `Scenario` |
-| Listener shipping đã cập nhật state | Integration test có cả publisher + consumer |
-| Transaction/order/shipment commit | DB/integration test có transaction thật |
-| Registry pending/completed/retry đúng | Test publication backend/API phù hợp |
+| No unauthorized cross-module imports | `ApplicationModules.verify()` |
+| Checkout injects `OfferCatalog` | `@ApplicationModuleTest(DIRECT_DEPENDENCIES)` |
+| Checkout publishes right `CheckoutPlaced` | `ApplicationEvents` / `Scenario` |
+| Shipping listener updated state | Integration test including publisher + consumer |
+| Transaction/order/shipment committed | DB/integration test with real transactions |
+| Registry pending/completed/retry is accurate | Appropriate publication backend/API test |
 
-Không nên đổi sang `@SpringBootTest` để “thử có lỗi architecture không”: Spring có thể wire được dependency trái ranh giới. Ngược lại, khi cần kiểm tra AFTER_COMMIT listener và JDBC/JPA, không thể dùng riêng `verify()`.
+Do not switch to `@SpringBootTest` to "check if there are architecture violations": Spring can happily wire boundary-breaking dependencies. Conversely, when verifying `AFTER_COMMIT` listeners and JDBC/JPA, `verify()` alone cannot be used.
 
-## 14. Đưa architecture gate vào CI
+## 14. Integrating the Architecture Gate into CI
 
-Vì `verify()` là **API Java**, cách triển khai thực tế là gọi nó trong JUnit rồi chạy test runner. Không mặc định tồn tại lệnh `./gradlew verify`.
+Because `verify()` is a **Java API**, the practical setup is invoking it from JUnit and running the test runner. There is no built-in `./gradlew verify` task by default.
 
-Ví dụ với Gradle:
+Example with Gradle:
 
 ```bash
-# Kiểm tra architecture test trong khi phát triển:
+# Run the architecture test during development:
 ./gradlew test --tests 'com.example.shop.ModulithArchitectureTest'
 
-# Chạy toàn bộ test được gắn với task test:
+# Run all tests attached to the test task:
 ./gradlew test
 ```
 
-Với Maven/Surefire được cấu hình:
+With configured Maven/Surefire:
 
 ```bash
 mvn -B -Dtest=ModulithArchitectureTest test
 ```
 
-Chỉ chạy `test` không đảm bảo mọi integration suite được tách sang Gradle `integrationTest` hoặc Maven Failsafe cũng chạy. **Architecture gate nên có trong một task/job bắt buộc**, còn các test giao dịch/event/DB được thêm vào các job thích hợp.
+Running only `test` does not guarantee that integration suites split into Gradle `integrationTest` or Maven Failsafe will execute. **The architecture gate should belong to a mandatory task/job**, while transaction/event/DB tests are added to appropriate jobs.
 
-### Ví dụ GitHub Actions
+### GitHub Actions example
 
 ```yaml
 name: Modulith architecture verification
@@ -707,120 +707,120 @@ jobs:
           if-no-files-found: warn
 ```
 
-Đây là **pipeline minh họa**, chưa được thực thi trên repository của bài học. Nó đòi hỏi Gradle wrapper, JDK tương thích và các dependency Spring Modulith/JUnit đã được quản lý phù hợp. Đối với test cần database, phải bổ sung hạ tầng và integration task riêng.
+This is an **illustrative pipeline**, not executed against the lesson repository. It requires a Gradle wrapper, compatible JDK, and properly managed Spring Modulith/JUnit dependencies. For tests requiring a database, separate infrastructure and integration tasks must be added.
 
-Để chặn merge, repository cần **branch protection/ruleset yêu cầu job `structural-gate` thành công**. Bước upload JUnit reports với `if: always()` phục vụ điều tra chứ không chuyển FAIL thành PASS.
+To block merges, the repository needs **branch protection/rulesets requiring the `structural-gate` job to succeed**. Uploading JUnit reports with `if: always()` aids investigation rather than turning FAIL into PASS.
 
-### Khi gate FAIL, ưu tiên đọc những thông tin gì?
+### When the gate FAILS, what should you read first?
 
-1. Module **nguồn** tạo dependency, ví dụ shipping.
-2. Module **đích**, package và kiểu đang được tham chiếu.
-3. Luật nào không đạt: boundary, explicit dependencies hay cycle.
-4. Commit/file nào thêm dependency.
-5. Giải pháp đúng là bỏ import nội bộ, xuất hợp đồng hẹp hoặc đảo lại hướng dependency — **không tự động nới rule**.
+1. The **source** module introducing the dependency, e.g., shipping.
+2. The **target** module, package, and type being referenced.
+3. Which rule failed: boundary, explicit dependencies, or cycle.
+4. Which commit/file added the dependency.
+5. The proper fix is removing the internal import, exposing a narrow contract, or reversing the dependency direction — **not automatically loosening rules**.
 
-Đừng dùng assertion trên chuỗi log `"Modules verified"`. `verify()` tự tạo điều kiện PASS/FAIL cho JUnit; log và sơ đồ chỉ giúp chẩn đoán.
+Do not assert on the log string `"Modules verified"`. `verify()` itself establishes the JUnit PASS/FAIL condition; logs and diagrams only assist diagnosis.
 
-## 15. Những cách “làm xanh” gate nhưng phá thiết kế
+## 15. Ways to Turn the Gate Green While Breaking Design
 
-| Cách xử lý vội | Hệ quả | Cách làm phù hợp hơn |
+| Hasty workaround | Consequence | Better approach |
 | --- | --- | --- |
-| Thêm mọi module vào `allowedDependencies` | Mất giới hạn quyền phụ thuộc | Chỉ cho phép named interface có mục đích |
-| Chuyển module thành open | Có thể công bố quá nhiều implementation | Giữ closed module và tạo API hẹp |
-| Đưa repository nội bộ ra root API | Làm lộ chi tiết persistence | Dùng facade/port/event contract |
-| Xóa architecture test khỏi CI | Không còn chặn hồi quy tĩnh | Required status check cho `verify()` |
-| Chỉ in `ApplicationModules.toString()` | Có sơ đồ nhưng không có assertion | Gọi `verify()` |
-| Bắt exception rồi chỉ log warning | Test PASS dù có vi phạm | Để exception làm JUnit FAIL |
-| Snapshot nguyên text lỗi verifier | Dễ vỡ do version | Kiểm chứng luật, review diagnostic |
-| Giả định mọi package là module | Có thể bỏ sót vùng mã | Kiểm tra scope của model |
-| Dùng `@SpringBootTest` thay luật kiến trúc | Wiring có thể tốt dù import sai | Kết hợp hai gate độc lập |
+| Add every module to `allowedDependencies` | Loses dependency restrictions | Permit only purposeful named interfaces |
+| Convert module to open | May expose too many implementation details | Keep closed module and create a narrow API |
+| Move internal repository to root API | Leaks persistence details | Use facade/port/event contract |
+| Remove architecture test from CI | Stops catching static regressions | Require status check for `verify()` |
+| Print `ApplicationModules.toString()` only | Produces diagram with no assertion | Call `verify()` |
+| Catch exception and log warning only | Test PASSES despite violations | Let exception FAIL JUnit |
+| Snapshot exact verifier error text | Brittle across versions | Verify rules, inspect diagnostics |
+| Assume every package is a module | May miss parts of codebase | Check model scope |
+| Use `@SpringBootTest` instead of architecture rules | Wiring may succeed despite bad imports | Combine two independent gates |
 
-Nếu shipping thực sự cần tra cứu trạng thái checkout, hãy cân nhắc liệu **event payload** có thiếu dữ liệu ổn định, hay cần công bố thêm một **named interface query hẹp**. Quyết định API phải xuất phát từ nhu cầu nghiệp vụ và mô hình phụ thuộc, không từ việc “thêm quyền cho test hết đỏ”.
+If shipping genuinely needs to query checkout state, evaluate whether the **event payload** lacks stable data or whether a **narrow query named interface** should be exposed. API decisions must stem from domain needs and the dependency model, not from "adding permissions to stop the test from being red."
 
-## 16. Giới hạn của `verify()` và các luật bổ sung
+## 16. Limitations of `verify()` and Complementary Rules
 
-`ApplicationModules.verify()` là baseline mạnh cho **application module model**, không phải bộ kiểm tra mọi quy tắc nội bộ của tổ chức.
+`ApplicationModules.verify()` is a strong baseline for the **application module model**, not a checker for every organizational rule.
 
-- **Runtime/dynamic references:** reflection hoặc tên class trong configuration có thể tạo liên kết runtime mà không lộ ra như dependency tĩnh thông thường.
-- **Layering bên trong một module:** quy tắc “controller không gọi repository trực tiếp” trong cùng module có thể cần ArchUnit/custom rules bổ sung.
-- **API đã được mở rộng:** verifier áp dụng luật **hiện tại**, không biết ý định lịch sử nếu PR mở rộng bề mặt public.
-- **Behavioral correctness:** dependency hợp lệ không bảo đảm các điều kiện nghiệp vụ, idempotency, transaction hoặc event listener hoạt động đúng.
-- **Operational correctness:** CPU, memory, latency, database locks và retries cần metrics, test tải hoặc tích hợp.
+- **Runtime/dynamic references:** reflection or class names in configuration can create runtime links without appearing as ordinary static dependencies.
+- **Layering inside a module:** rules such as "controllers must not call repositories directly" within the same module may need supplemental ArchUnit/custom rules.
+- **Already-widened APIs:** the verifier enforces **current** rules, unaware of historical intent if a PR expands the public surface.
+- **Behavioral correctness:** valid dependencies do not guarantee business conditions, idempotency, transactions, or event listeners work properly.
+- **Operational correctness:** CPU, memory, latency, database locks, and retries require metrics, load tests, or integration tests.
 
-Khi có invariant nội bộ nằm ngoài các luật mặc định, nên thêm **ArchUnit rule chuyên biệt** trong một JUnit architecture suite riêng. Nhưng không cần tự xây lại từ đầu mọi rule về application module boundary nếu Spring Modulith đã cung cấp `verify()`.
+When internal invariants fall outside default rules, add **dedicated ArchUnit rules** in a separate JUnit architecture suite. Yet there is no need to rebuild application module boundary rules from scratch when Spring Modulith already provides `verify()`.
 
-## 17. Bài thực hành: chứng minh gate phát hiện sai ranh giới
+## 17. Hands-On Exercise: Proving the Gate Catches Boundary Violations
 
-### Bối cảnh
+### Context
 
-Team đang review một thay đổi đưa `shipping` gọi trực tiếp `CheckoutService`. Yêu cầu kiến trúc ban đầu là shipping chỉ tiêu thụ `checkout::events`. Bạn cần tạo bằng chứng đủ rõ để một PR có phụ thuộc sai bị CI chặn, và một PR chỉ đổi payload event sai bị **behavior test** chặn.
+The team is reviewing a change that makes `shipping` call `CheckoutService` directly. The original architectural requirement is that shipping only consumes `checkout::events`. You need clear enough evidence so that a PR with an invalid dependency is blocked by CI, and a PR that only breaks the event payload is blocked by **behavioral tests**.
 
-### Các bước
+### Steps
 
-1. Tạo ba module `catalog`, `checkout`, `shipping` đúng cây package trong phần 3.
-2. Công bố `catalog::offers` và `checkout::events` bằng `@NamedInterface`.
-3. Khai báo `allowedDependencies = "catalog::offers"` và `allowedDependencies = "checkout::events"` ở module tiêu thụ tương ứng.
-4. Đặt `CheckoutService` dùng interface `OfferCatalog`, không dùng implementation `StaticOfferCatalog`.
-5. Viết `ModulithArchitectureTest` với `ApplicationModules.of(ShopApplication.class).verify()`.
-6. Chạy architecture test; đối chiếu JUnit report và phạm vi module được phát hiện.
-7. **Mutation A:** đưa kiểu public `CatalogSnapshot` vào `catalog.internal`, sử dụng thực sự từ checkout; kỳ vọng gate **FAIL**.
-8. Khôi phục. **Mutation B:** shipping giữ field kiểu `checkout.CheckoutService`; kỳ vọng gate **FAIL** dù target thuộc default API.
-9. Khôi phục. **Mutation C:** checkout tham chiếu `ShippingQueries`, tạm cấp quyền để cô lập cycle; kỳ vọng gate **FAIL** vì vòng checkout ↔ shipping.
-10. Khôi phục. **Mutation D:** xóa `@NamedInterface("offers")`; xác nhận mô hình không còn hợp đồng cũ.
-11. Viết test behavior checkout với `DIRECT_DEPENDENCIES` và `ApplicationEvents`, assert `CheckoutPlaced` cùng correlation ID.
-12. Thử làm payload sai; `verify()` có thể PASS nhưng event test phải **FAIL**.
-13. Đưa architecture test và module behavior tests vào CI; lưu JUnit XML; kiểm tra required status check.
-14. Hoàn nguyên toàn bộ mutation và metadata tạm. Không giữ thay đổi mở quyền chỉ để bộ test xanh.
+1. Create the three modules `catalog`, `checkout`, and `shipping` matching the package tree in section 3.
+2. Expose `catalog::offers` and `checkout::events` via `@NamedInterface`.
+3. Declare `allowedDependencies = "catalog::offers"` and `allowedDependencies = "checkout::events"` on the respective consuming modules.
+4. Make `CheckoutService` depend on the `OfferCatalog` interface rather than `StaticOfferCatalog`.
+5. Write `ModulithArchitectureTest` with `ApplicationModules.of(ShopApplication.class).verify()`.
+6. Run the architecture test; inspect the JUnit report and detected module scope.
+7. **Mutation A:** place public `CatalogSnapshot` inside `catalog.internal` and reference it for real from checkout; expect gate **FAIL**.
+8. Revert. **Mutation B:** give shipping a field of type `checkout.CheckoutService`; expect gate **FAIL** even though the target is in the default API.
+9. Revert. **Mutation C:** have checkout reference `ShippingQueries`, temporarily allowing the edge to isolate the cycle; expect gate **FAIL** due to checkout ↔ shipping cycle.
+10. Revert. **Mutation D:** remove `@NamedInterface("offers")`; confirm the model no longer honors the old contract.
+11. Write a checkout behavioral test with `DIRECT_DEPENDENCIES` and `ApplicationEvents`, asserting `CheckoutPlaced` with correlation ID.
+12. Corrupt the payload; `verify()` may PASS, yet the event test must **FAIL**.
+13. Add the architecture test and module behavior tests to CI; retain JUnit XML; verify required status checks.
+14. Revert all mutations and temporary metadata. Never keep permission-widening changes just to make the test suite green.
 
-### Ma trận nghiệm thu
+### Acceptance matrix
 
-| Thay đổi | Java compile | `verify()` | Behavior test |
+| Change | Java compile | `verify()` | Behavior test |
 | --- | --- | --- | --- |
-| Baseline đúng | PASS | PASS | PASS khi fixture phù hợp |
-| Checkout dùng public `catalog.internal.CatalogSnapshot` | Có thể PASS | **FAIL** | Có thể PASS |
-| Shipping dùng `checkout.CheckoutService` | PASS | **FAIL** theo explicit dependencies | Có thể PASS |
-| Cả hai cạnh cycle đều được cấp quyền tạm | PASS nếu type đúng | **FAIL** theo cycle | Không cần để phát hiện |
-| Xóa named interface offers | Có thể PASS | **FAIL / lỗi model** | Có thể PASS |
-| `CheckoutPlaced` mang sai correlation ID | PASS | Có thể PASS | **FAIL** |
-| Bean `OfferCatalog` không được đăng ký | PASS | Có thể PASS | **FAIL** khi bootstrap |
-| Nới rules để hợp thức hóa import | PASS | Có thể PASS theo luật mới | Có thể PASS; **cần review** |
+| Valid baseline | PASS | PASS | PASS with valid fixtures |
+| Checkout uses public `catalog.internal.CatalogSnapshot` | May PASS | **FAIL** | May PASS |
+| Shipping uses `checkout.CheckoutService` | PASS | **FAIL** on explicit dependencies | May PASS |
+| Both cycle edges temporarily permitted | PASS if types valid | **FAIL** on cycle | Not needed to detect |
+| Remove `offers` named interface | May PASS | **FAIL / model error** | May PASS |
+| `CheckoutPlaced` carries wrong correlation ID | PASS | May PASS | **FAIL** |
+| `OfferCatalog` bean not registered | PASS | May PASS | **FAIL** on bootstrap |
+| Loosen rules to legitimize import | PASS | May PASS under new rules | May PASS; **requires review** |
 
-Bảng mô tả **kỳ vọng thiết kế**, không phải kết quả kiểm thử đã được chạy trong workspace.
+The table reflects **design expectations**, not test results executed inside the workspace.
 
-### Câu hỏi tự đánh giá
+### Self-assessment questions
 
-**1. Vì sao chọn `verify()` thay vì chỉ chạy `@SpringBootTest` khi cần cấm import internal?** Vì invariant nói về dependency tĩnh, trong khi Spring có thể bootstrap và chạy đúng dù có phụ thuộc trái ranh giới.
+**1. Why choose `verify()` instead of only running `@SpringBootTest` when forbidding internal imports?** Because the invariant concerns static dependencies, whereas Spring can bootstrap and run properly despite boundary-violating dependencies.
 
-**2. Class Java `public` tại package gốc checkout có tự được shipping dùng không?** Không. Nó còn phải được chính sách `allowedDependencies` của shipping cho phép.
+**2. Is a Java `public` class in checkout's root package automatically usable by shipping?** No. It must also be permitted by shipping's `allowedDependencies` policy.
 
-**3. Vì sao mutation dùng kiểu public ở internal?** Để compiler có thể chấp nhận và luật Modulith — thay vì Java visibility — là thứ phát hiện quan hệ sai.
+**3. Why did the mutation use a public type in `internal`?** So the compiler accepts it and Modulith rules — rather than Java visibility — are what detect the invalid relationship.
 
-**4. `verify()` PASS nhưng listener không ghi dữ liệu thì sao?** Cần test transaction, event, database hoặc integration; không sửa luật kiến trúc khi lỗi là runtime.
+**4. What if `verify()` PASSES yet the listener fails to persist data?** Transaction, event, database, or integration tests are needed; do not alter architecture rules when the bug is runtime behavior.
 
-**5. Vì sao một dòng `import` thừa có thể không gây FAIL?** Vì dependency analysis dựa trên các quan hệ code thực sự tồn tại trong mô hình/bytecode; import không dùng có thể bị loại khỏi kết quả biên dịch.
+**5. Why might an unused `import` line fail to trigger FAIL?** Because dependency analysis examines actual code relationships present in the model/bytecode; unused imports may be elided during compilation.
 
-**6. Làm sao biết architecture gate được CI thực thi?** Kiểm tra test discovery, JUnit report, exit code/required check và một mutation có kiểm soát làm job FAIL.
+**6. How do you know the architecture gate is actually executed by CI?** Check test discovery, JUnit reports, exit codes / required checks, and a controlled mutation that forces the job to FAIL.
 
-## 18. Checklist trước khi chốt PR
+## 18. Checklist Before Finalizing a PR
 
-- [ ] Claim cần bảo vệ là **module boundary, API công bố, explicit dependency hoặc cycle**.
-- [ ] `ShopApplication` được dùng trong `ApplicationModules.of(...)` đại diện đúng cho toàn bộ module cần kiểm tra.
-- [ ] Các named interface công bố đúng contract; repository/implementation vẫn nằm trong internal.
-- [ ] `allowedDependencies` phản ánh quyền tối thiểu, không bị nới chỉ để né FAIL.
-- [ ] JUnit gọi thẳng `verify()`, không bắt exception rồi trả về PASS.
-- [ ] CI thật sự chạy `ModulithArchitectureTest` và báo FAIL khi thử import trái phép.
-- [ ] Metadata `package-info.java` thay đổi được reviewer xem như thay đổi API/kiến trúc.
-- [ ] Hành vi runtime — event payload, commit, listener, DB, retry — có test khác tương ứng khi cần.
-- [ ] Không dùng log, sơ đồ hoặc `toString()` để thay thế invariant có assertion.
-- [ ] Mutation thử nghiệm đã được hoàn nguyên hoàn toàn.
+- [ ] The claim being protected is a **module boundary, exposed API, explicit dependency, or cycle**.
+- [ ] `ShopApplication` passed to `ApplicationModules.of(...)` accurately covers all modules under check.
+- [ ] Named interfaces expose proper contracts; repositories/implementations remain internal.
+- [ ] `allowedDependencies` reflects least-privilege permissions, not widened merely to avoid FAIL.
+- [ ] JUnit calls `verify()` directly without catching exceptions and returning PASS.
+- [ ] CI genuinely runs `ModulithArchitectureTest` and FAILS when testing an unauthorized import.
+- [ ] Changes to `package-info.java` metadata are reviewed as API/architecture changes.
+- [ ] Runtime behavior — event payloads, commits, listeners, DB, retries — has matching tests where needed.
+- [ ] Logs, diagrams, or `toString()` are not used in place of assertions on invariants.
+- [ ] Experimental mutations have been completely reverted.
 
-## 19. Kết luận
+## 19. Conclusion
 
-**Chọn `ApplicationModules.verify()` khi câu hỏi là “mã Java của các application module có còn tuân thủ luật kiến trúc không?”.** Biến ý định thiết kế thành **closed-module boundaries, named interfaces, `allowedDependencies` và luật không có cycle**; chạy một **JUnit architecture gate độc lập**, rồi cố ý vi phạm để chứng minh nó thật sự FAIL. Đưa gate này vào CI giúp ngăn phụ thuộc sai ngay cả khi behavior test vẫn xanh.
+**Choose `ApplicationModules.verify()` when the question is "Does the application modules' Java code still comply with architectural rules?"** Turn design intent into **closed-module boundaries, named interfaces, `allowedDependencies`, and cycle-free rules**; run an **independent JUnit architecture gate**, then intentionally violate it to prove it truly FAILS. Putting this gate in CI blocks bad dependencies even when behavioral tests remain green.
 
-`verify()` không kiểm tra transaction, event payload, listener hay production latency. Với những mục tiêu đó, giữ `@ApplicationModuleTest`, event/DB/integration tests và observability làm **nguồn bằng chứng bổ sung**, thay vì dùng một phép kiểm tra để đưa ra kết luận vượt phạm vi.
+`verify()` does not verify transactions, event payloads, listeners, or production latency. For those goals, keep `@ApplicationModuleTest`, event/DB/integration tests, and observability as **complementary sources of evidence**, rather than stretching one check beyond its scope.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Modulith Reference — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)
 - [Spring Modulith Reference — Application Modules](https://docs.spring.io/spring-modulith/reference/fundamentals.html)

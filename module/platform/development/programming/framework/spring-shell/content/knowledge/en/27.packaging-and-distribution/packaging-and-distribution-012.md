@@ -1,148 +1,148 @@
-# Tài nguyên, reflection và thành phần JLine cần đối chiếu khi đóng gói native
+# Resources, Reflection, and JLine Components to Audit for Native Packaging
 
-Khi biên dịch ứng dụng Spring Shell thành executable bằng GraalVM Native Image, mã Java được phân tích tĩnh ở thời điểm build. Những lớp, phương thức và tài nguyên chỉ được truy cập động lúc chạy có thể không được đưa vào binary nếu thiếu reachability metadata phù hợp.
+When compiling a Spring Shell application into an executable with GraalVM Native Image, Java code is statically analyzed at build time. Classes, methods, and resources that are only accessed dynamically at runtime may be omitted from the binary unless appropriate reachability metadata is supplied.
 
-Với ứng dụng Spring Shell, cần kiểm tra ba nhóm:
+For a Spring Shell application, audit three areas:
 
-- **Tài nguyên:** service descriptor, dữ liệu terminfo, resource bundle, template và file cấu hình được đọc từ classpath.
-- **Reflection:** class, constructor, method hoặc field được tìm và gọi bằng tên ở runtime.
-- **JLine và terminal provider:** các module đọc input, điều khiển terminal, tải thư viện native và cung cấp khả năng tương tác.
+- **Resources:** service descriptors, terminfo data, resource bundles, templates, and configuration files read from the classpath.
+- **Reflection:** classes, constructors, methods, or fields looked up and invoked by name at runtime.
+- **JLine and terminal providers:** modules that read input, control the terminal, load native libraries, and provide interactive capabilities.
 
-Spring AOT và Spring Shell đã cung cấp một phần hint cho Native Image. Công việc đóng gói là xác định phần nào đã được framework và thư viện đăng ký, phần nào còn thiếu trong đúng phiên bản dependency của ứng dụng, rồi kiểm chứng executable trên môi trường đích.
+Spring AOT and Spring Shell already supply partial hints for Native Image. The packaging work consists of determining what has already been registered by the framework and libraries, identifying what is missing for your application's exact dependency versions, and verifying the executable in the target environment.
 
-Bài học dùng Spring Shell 3.3.4 làm mốc tham chiếu. Phiên bản này dựa trên Spring Boot 3.3.6, Spring Framework 6.1.15, yêu cầu JDK 17 và dùng JLine 3.26.3 trong `spring-shell-core`. Nếu ứng dụng dùng bản 3.x khác, hãy kiểm tra lại dependency graph và tài liệu của chính phiên bản đó.
+This lesson uses Spring Shell 3.3.4 as its reference baseline. This version is built on Spring Boot 3.3.6 and Spring Framework 6.1.15, requires JDK 17, and uses JLine 3.26.3 in `spring-shell-core`. If the application uses another 3.x release, re-check the dependency graph and documentation for that exact version.
 
-## 1. Vì sao native image cần metadata?
+## 1. Why Does a Native Image Need Metadata?
 
-Trên JVM thông thường, class loader có thể tải lớp và tài nguyên khi chương trình chạy. Reflection cũng có thể tìm constructor, method hoặc field dựa trên tên nhận được từ cấu hình. Native Image phân tích từ điểm vào của chương trình ở thời điểm build và chỉ giữ những thành phần mà nó xác định là có thể được sử dụng.
+On a standard JVM, class loaders can load classes and resources as the program runs. Reflection can also look up constructors, methods, or fields based on names read from configuration. Native Image analyzes the application starting from its entry points at build time and retains only the elements it determines can be reached.
 
-Điều này tạo ra mô hình *closed world*: classpath và tập thành phần có thể truy cập được xác định khi build. Nếu code gọi `Class.forName()` với tên lớp lấy từ file cấu hình, hoặc tải một resource bằng tên được ghép lúc chạy, bộ phân tích có thể không suy ra được thành phần cần giữ.
+This creates a *closed-world* model: the classpath and the set of reachable elements are fixed at build time. If code calls `Class.forName()` with a class name read from a configuration file, or loads a resource whose name is concatenated at runtime, the analyzer may fail to infer which elements must be kept.
 
 ~~~text
 Source code + dependencies
           |
           v
 Spring AOT
-  - Phân tích bean và cấu hình
-  - Sinh source/proxy cần thiết
-  - Sinh RuntimeHints
+  - Analyze beans and configuration
+  - Generate required sources/proxies
+  - Generate RuntimeHints
           |
           v
 GraalVM Native Image
   - Static reachability analysis
-  - Đọc reflection/resource metadata
-  - Liên kết native libraries
+  - Read reflection/resource metadata
+  - Link native libraries
           |
           v
 Platform-specific executable
           |
           v
 Runtime
-  - Tải resource đã được đóng gói
-  - Dùng reflection đã được đăng ký
-  - Khởi tạo terminal provider phù hợp
+  - Load packaged resources
+  - Use registered reflection
+  - Initialize appropriate terminal provider
 ~~~
 
-Khi metadata bị thiếu, ứng dụng có thể vẫn chạy tốt trên JVM nhưng thất bại trong native executable. Các lỗi thường gặp là không tìm thấy resource, `ClassNotFoundException`, lỗi đăng ký reflection, không tìm được provider hoặc không tải được thư viện native.
+When metadata is missing, the application may still run fine on the JVM yet fail in the native executable. Typical failures include missing resources, `ClassNotFoundException`, reflection registration errors, missing providers, or failure to load native libraries.
 
-Không phải mọi ứng dụng Spring Shell đều cần tự viết hint. Spring Framework, Spring Boot và Spring Shell đã đăng ký nhiều trường hợp phổ biến. Chỉ bổ sung metadata sau khi đã kiểm tra hint có sẵn và xác định được truy cập động còn thiếu.
+Not every Spring Shell application needs handwritten hints. Spring Framework, Spring Boot, and Spring Shell already register many common patterns. Only add metadata after inspecting existing hints and identifying missing dynamic accesses.
 
-## 2. Spring AOT và hint do Spring Shell cung cấp
+## 2. Spring AOT and Hints Provided by Spring Shell
 
-Spring Shell 3.3.4 có hướng dẫn native support riêng. Framework sử dụng AOT của Spring Framework và Spring Boot để chuẩn bị application context ở build time. Spring Shell bổ sung GraalVM configuration để khai báo các thành phần cần có trong binary.
+Spring Shell 3.3.4 includes a dedicated native support guide. The framework leverages Spring Framework and Spring Boot AOT to prepare the application context at build time. Spring Shell adds GraalVM configuration to declare components needed inside the binary.
 
-Spring Boot AOT có thể sinh:
+Spring Boot AOT can generate:
 
-| Thành phần | Vai trò |
+| Artifact | Role |
 |---|---|
-| Java source | Mã khởi tạo bean và cấu hình đã được phân tích ở build time |
-| Generated bytecode | Proxy hoặc lớp hỗ trợ được tạo trước |
-| Resource hints | Tài nguyên cần được đưa vào executable |
-| Reflection hints | Kiểu, constructor, method hoặc field được truy cập động |
-| Serialization hints | Kiểu được tuần tự hóa/giải tuần tự hóa |
-| Proxy hints | Interface cần tạo dynamic proxy |
-| JNI hints | Thành phần Java được native code truy cập |
+| Java sources | Bean initialization and configuration code analyzed at build time |
+| Generated bytecode | Pre-generated proxies or helper classes |
+| Resource hints | Resources to include in the executable |
+| Reflection hints | Types, constructors, methods, or fields accessed dynamically |
+| Serialization hints | Types serialized/deserialized |
+| Proxy hints | Interfaces requiring dynamic proxy generation |
+| JNI hints | Java elements accessed by native code |
 
-Các file JSON do AOT sinh được đặt dưới `META-INF/native-image`. Với Gradle, Spring Boot 3.3 ghi nhận output AOT ở `build/generated/aotResources`; với Maven, output thường ở `target/spring-aot/main/resources`. Hãy xem output thực tế của build để biết hint nào đã được sinh.
+AOT-generated JSON files are placed under `META-INF/native-image`. With Gradle, Spring Boot 3.3 writes AOT output under `build/generated/aotResources`; with Maven, output is typically under `target/spring-aot/main/resources`. Inspect the actual build output to see which hints were generated.
 
-Spring Shell 3.3.4 cũng khuyến nghị bật GraalVM Reachability Metadata Repository để nhận metadata của thư viện bên thứ ba. Đây là nguồn bổ sung cho những dependency chưa đóng gói đủ hint. Repository không thay thế kiểm thử native của ứng dụng.
+Spring Shell 3.3.4 also recommends enabling the GraalVM Reachability Metadata Repository to obtain metadata for third-party libraries. This supplements dependencies that do not bundle complete hints. The repository does not replace native testing of the application.
 
-## 3. Xác định đúng phiên bản JLine đang được đóng gói
+## 3. Identifying the Exact JLine Version Being Packaged
 
-Đừng suy luận thành phần JLine chỉ từ dependency khai báo trực tiếp. Spring Shell kéo theo một nhóm module JLine và có thể thêm terminal provider qua starter hoặc dependency khác.
+Do not infer JLine components solely from directly declared dependencies. Spring Shell pulls in a set of JLine modules and may add a terminal provider via starters or transitive dependencies.
 
-Với `spring-shell-core` 3.3.4, POM công bố các dependency JLine 3.26.3:
+For `spring-shell-core` 3.3.4, the POM declares JLine 3.26.3 dependencies:
 
-| Artifact | Vai trò |
+| Artifact | Role |
 |---|---|
-| `jline-console` | Thành phần console và tích hợp |
-| `jline-reader` | Đọc dòng lệnh, chỉnh sửa input và completion |
-| `jline-style` | Định dạng, style và nội dung có thuộc tính |
-| `jline-terminal` | Abstraction của terminal và screen/output |
+| `jline-console` | Console components and integration |
+| `jline-reader` | Line reading, input editing, and completion |
+| `jline-style` | Formatting, styles, and attributed text |
+| `jline-terminal` | Terminal abstraction and screen/output handling |
 
-Các provider có thể được bổ sung theo cấu hình ứng dụng:
+Providers can be added based on application configuration:
 
-| Provider | Artifact JLine thường gặp | Thành phần liên quan |
+| Provider | Common JLine Artifact | Related Components |
 |---|---|---|
-| Jansi | `jline-terminal-jansi` | Jansi và xử lý ANSI/native theo nền tảng |
-| JNA | `jline-terminal-jna` | JNA và truy cập API hệ điều hành |
-| JNI | `jline-terminal-jni`, `jline-native` | Thư viện native của JLine |
-| FFM | `jline-terminal-ffm` | Foreign Function and Memory API trên JDK 22+ |
+| Jansi | `jline-terminal-jansi` | Jansi and platform-specific ANSI/native handling |
+| JNA | `jline-terminal-jna` | JNA and OS API access |
+| JNI | `jline-terminal-jni`, `jline-native` | JLine's native libraries |
+| FFM | `jline-terminal-ffm` | Foreign Function and Memory API on JDK 22+ |
 
-Đối với Spring Shell 3.3.x, hãy kiểm tra provider thực tế trong dependency graph. Hỗ trợ provider FFM của Spring Shell bắt đầu từ nhánh 3.4.x và cần JDK 22 trở lên; không thêm cấu hình FFM của 3.4.x vào ứng dụng 3.3.x chạy JDK 17.
+For Spring Shell 3.3.x, check the actual provider in your dependency graph. Spring Shell's FFM provider support began in the 3.4.x line and requires JDK 22 or later; do not add 3.4.x FFM configuration to a 3.3.x application running on JDK 17.
 
-Một số phiên bản Spring Shell có starter riêng cho Jansi, JNA hoặc JNI. Starter quyết định provider dependency nào được thêm vào classpath. Nếu ứng dụng không cần terminal provider cụ thể, không thêm tất cả provider theo thói quen.
+Some Spring Shell versions provide separate starters for Jansi, JNA, or JNI. The starter determines which provider dependency is added to the classpath. Unless the application needs a specific terminal provider, do not add all providers indiscriminately.
 
-Ví dụ dùng Gradle để xem dependency runtime:
+Example using Gradle to inspect runtime dependencies:
 
 ~~~bash
 ./gradlew dependencies --configuration runtimeClasspath
 ~~~
 
-Hoặc lọc các module JLine trong dependency insight:
+Or filter JLine modules with dependency insight:
 
 ~~~bash
 ./gradlew dependencyInsight --dependency jline --configuration runtimeClasspath
 ~~~
 
-Với Maven:
+With Maven:
 
 ~~~bash
 ./mvnw dependency:tree -Dincludes=org.jline
 ~~~
 
-Ghi lại phiên bản của từng artifact và provider thực sự được chọn. Nếu nhiều phiên bản JLine cùng xuất hiện hoặc provider kéo một phiên bản khác với BOM, xử lý xung đột dependency trước khi điều tra hint.
+Record the version of each artifact and the actual selected provider. If multiple JLine versions appear or a provider pulls a version different from the BOM, resolve dependency conflicts before investigating hints.
 
-## 4. Kiểm tra tài nguyên trong classpath
+## 4. Auditing Resources on the Classpath
 
-Tài nguyên là file không phải class mà code đọc ở runtime. Với Spring Shell và JLine, các nhóm nên rà soát gồm:
+Resources are non-class files read by code at runtime. For Spring Shell and JLine, review these groups:
 
-- Service descriptor dùng để phát hiện terminal provider hoặc extension.
-- Cơ sở dữ liệu terminfo/capability và dữ liệu terminal mà JLine đọc theo tên.
-- Resource bundle dùng cho thông báo hoặc bản địa hóa.
-- Template, banner, script mẫu và file cấu hình của ứng dụng.
-- File nằm trong `META-INF/native-image` của các dependency, gồm native-image properties và JSON metadata.
-- Thư viện native hoặc dữ liệu nền tảng được đóng gói trong JLine provider artifact.
+- Service descriptors used to discover terminal providers or extensions.
+- Terminfo/capability databases and terminal data read by JLine by name.
+- Resource bundles used for messages or localization.
+- Application templates, banners, sample scripts, and configuration files.
+- Files inside `META-INF/native-image` of dependencies, including `native-image.properties` and JSON metadata.
+- Native libraries or platform data packaged inside JLine provider artifacts.
 
-Không phải resource nào cũng cần một hint riêng. GraalVM có thể tự nhận ra một số lời gọi `Class.getResourceAsStream()` khi class và tên resource là hằng số. Truy cập bằng tên được tạo động hoặc qua một thư viện dùng class loader có thể cần metadata.
+Not every resource needs an explicit hint. GraalVM can automatically detect certain `Class.getResourceAsStream()` calls when both the class and resource name are constants. Accesses using dynamically constructed names or custom class loaders may need metadata.
 
-### 4.1. Service descriptor và provider discovery
+### 4.1. Service Descriptors and Provider Discovery
 
-JLine có thể tìm terminal provider thông qua cơ chế service loading. Khi đóng gói native, kiểm tra:
+JLine can locate terminal providers via service loading. When packaging natively, verify:
 
-1. Provider cần dùng có nằm trong `runtimeClasspath` không?
-2. Artifact có chứa service descriptor tương ứng không?
-3. Descriptor có còn sau khi đóng gói fat JAR không?
-4. Native Image hoặc metadata của artifact đã giữ provider class cần thiết chưa?
-5. Provider có thể tải thư viện native tương ứng trên hệ điều hành đích không?
+1. Is the required provider present on `runtimeClasspath`?
+2. Does the artifact contain the corresponding service descriptor?
+3. Does the descriptor survive fat JAR packaging?
+4. Do Native Image or artifact metadata retain the required provider classes?
+5. Can the provider load its corresponding native library on the target OS?
 
-Service descriptor có thể nằm trong `META-INF/services`. Nếu build tool hoặc quá trình tạo fat JAR hợp nhất resource, kiểm tra descriptor không bị ghi đè bởi một dependency khác.
+Service descriptors may reside under `META-INF/services`. If a build tool or fat JAR assembly merges resources, ensure descriptors are not overwritten by another dependency.
 
-Đừng tự thêm toàn bộ class của mọi provider vào reflection config. Trước hết hãy xác nhận provider discovery là đường đi thực tế và kiểm tra metadata được cung cấp trong đúng JAR.
+Do not blindly add every class of every provider to reflection configuration. First confirm provider discovery is the actual code path and inspect the metadata shipped inside the exact JAR.
 
-### 4.2. Resource được tải bằng tên động
+### 4.2. Resources Loaded by Dynamic Names
 
-Ví dụ ứng dụng tự chọn template theo tên định dạng:
+For example, an application selects a template by format name:
 
 ~~~java
 public String loadTemplate(String format) throws IOException {
@@ -152,18 +152,18 @@ public String loadTemplate(String format) throws IOException {
             .getResourceAsStream(resourceName)) {
         if (input == null) {
             throw new IllegalArgumentException(
-                    "Không tìm thấy template: " + resourceName);
+                    "Template not found: " + resourceName);
         }
         return new String(input.readAllBytes(), StandardCharsets.UTF_8);
     }
 }
 ~~~
 
-Tên resource được ghép lúc runtime, nên AOT có thể không nhận ra tất cả file cần giữ. Có thể đăng ký một pattern hẹp cho thư mục template của ứng dụng.
+Because the resource name is constructed at runtime, AOT may not detect every file to retain. You can register a narrow pattern for the application's template directory.
 
-### 4.3. Đăng ký resource bằng RuntimeHints
+### 4.3. Registering Resources with RuntimeHints
 
-Spring Framework cung cấp `RuntimeHintsRegistrar` để khai báo tài nguyên và reflection cần thiết:
+Spring Framework provides `RuntimeHintsRegistrar` to declare required resources and reflection:
 
 ~~~java
 import org.springframework.aot.hint.RuntimeHints;
@@ -185,28 +185,28 @@ class NativeHintsConfiguration {
 }
 ~~~
 
-Pattern trong ví dụ chỉ dành cho template của ứng dụng. Khi đăng ký resource cho thư viện, dùng đúng đường dẫn đã xác minh trong artifact và chỉ thêm pattern cần thiết. Không đăng ký toàn bộ classpath vì binary có thể phình to và chứa nhiều dữ liệu không cần dùng.
+The pattern in the example applies only to the application's templates. When registering resources for a library, use the exact verified path from the artifact and add only necessary patterns. Do not register the entire classpath, as the binary can bloat and pull in unneeded data.
 
-Nếu dùng `ResourceBundle`, có thể đăng ký bundle cụ thể qua `hints.resources().registerResourceBundle("com.example.messages")`. Hãy đăng ký base name của bundle và kiểm tra các locale mà ứng dụng thực sự hỗ trợ.
+When using a `ResourceBundle`, register the specific bundle via `hints.resources().registerResourceBundle("com.example.messages")`. Register the bundle's base name and verify the locales actually supported by the application.
 
-## 5. Kiểm tra reflection và dynamic proxy
+## 5. Auditing Reflection and Dynamic Proxies
 
-Reflection xuất hiện khi ứng dụng tìm lớp hoặc thành phần bằng tên, đọc annotation hoặc gọi constructor/method không được tham chiếu trực tiếp trong mã. Native Image cần biết chính xác phần tử nào phải được giữ.
+Reflection occurs when an application looks up classes or members by name, reads annotations, or invokes constructors/methods not directly referenced in code. Native Image needs to know exactly which elements must be retained.
 
-Trong ứng dụng Spring Shell, các điểm nên kiểm tra:
+In a Spring Shell application, inspect:
 
-- Command hoặc plugin do ứng dụng tự nạp bằng `Class.forName()`.
-- Converter, formatter hoặc handler được chọn từ cấu hình.
-- Extension được tạo bằng tên lớp trong file cấu hình.
-- Constructor hoặc method được gọi bằng reflection.
-- Field được truy cập động bởi serializer hoặc framework bên thứ ba.
-- Proxy interface hoặc kiểu được tạo động.
+- Commands or plugins loaded by the application via `Class.forName()`.
+- Converters, formatters, or handlers selected from configuration.
+- Extensions instantiated from class names in configuration files.
+- Constructors or methods invoked via reflection.
+- Fields accessed dynamically by serializers or third-party frameworks.
+- Proxied interfaces or dynamically generated types.
 
-Spring AOT đã xử lý nhiều trường hợp bean và annotation. Không thêm reflection hint cho toàn bộ command chỉ vì ứng dụng dùng `@ShellComponent`/`@ShellMethod`. Trước tiên kiểm tra generated hints và log build.
+Spring AOT already handles many bean and annotation cases. Do not add reflection hints for every command simply because the app uses `@ShellComponent`/`@ShellMethod`. Inspect generated hints and build logs first.
 
-### 5.1. Đăng ký kiểu được tạo bằng reflection
+### 5.1. Registering Types Instantiated via Reflection
 
-Giả sử ứng dụng cho phép cấu hình formatter theo tên lớp:
+Suppose the application lets users configure a formatter by class name:
 
 ~~~java
 String formatterClass = properties.getFormatterClass();
@@ -214,9 +214,9 @@ Class<?> type = Class.forName(formatterClass);
 Object formatter = type.getDeclaredConstructor().newInstance();
 ~~~
 
-Native Image không thể suy ra mọi tên lớp có thể xuất hiện trong file cấu hình. Nếu tập formatter được biết trước, nên thay việc nạp lớp tùy ý bằng registry tĩnh hoặc đăng ký đúng các kiểu cần thiết.
+Native Image cannot infer every class name that might appear in a configuration file. If the set of formatters is known upfront, replace arbitrary class loading with a static registry or register the exact required types.
 
-Ví dụ đăng ký một formatter cụ thể:
+Example registering a specific formatter:
 
 ~~~java
 import org.springframework.aot.hint.MemberCategory;
@@ -227,11 +227,11 @@ hints.reflection().registerType(
         MemberCategory.INVOKE_PUBLIC_METHODS);
 ~~~
 
-Đăng ký đúng member category cần thiết. Nếu code cần gọi private method hoặc đọc field qua reflection, chỉ thêm quyền tương ứng sau khi xác định đường truy cập đó thực sự tồn tại.
+Register only the necessary member categories. If code must call private methods or read fields via reflection, grant those permissions only after confirming that access path actually exists.
 
-### 5.2. Ví dụ RuntimeHints cho reflection
+### 5.2. RuntimeHints Example for Reflection
 
-Có thể mở rộng registrar ở phần resource:
+You can extend the registrar from the resource section:
 
 ~~~java
 class ReportRuntimeHints implements RuntimeHintsRegistrar {
@@ -248,73 +248,73 @@ class ReportRuntimeHints implements RuntimeHintsRegistrar {
 }
 ~~~
 
-Nếu lớp được gọi trực tiếp bằng `new CsvReportFormatter()` và method được gọi trực tiếp bằng mã Java, static analysis thường đã thấy các lời gọi đó; hint reflection có thể không cần. Ví dụ trên dành cho trường hợp thật sự có dynamic lookup.
+If the class is instantiated directly with `new CsvReportFormatter()` and methods are called directly in Java code, static analysis typically sees those calls; reflection hints may be unnecessary. The example above applies when genuine dynamic lookup occurs.
 
-### 5.3. Dynamic proxy và serialization
+### 5.3. Dynamic Proxies and Serialization
 
-Reflection không phải loại metadata duy nhất. Nếu ứng dụng hoặc dependency tạo JDK dynamic proxy, serialize/deserialize kiểu theo tên hoặc gọi native code qua JNI, cần kiểm tra proxy, serialization và JNI hints tương ứng.
+Reflection is not the only metadata category. If the application or dependencies create JDK dynamic proxies, serialize/deserialize types by name, or invoke native code via JNI, check proxy, serialization, and JNI hints accordingly.
 
-Đừng xử lý mọi lỗi native bằng cách mở rộng reflection. Hãy xác định lỗi thuộc nhóm resource, reflection, proxy, serialization hay JNI rồi bổ sung metadata đúng loại.
+Do not fix every native error by broadening reflection. Identify whether the failure involves resources, reflection, proxies, serialization, or JNI, and add the right metadata category.
 
-## 6. JLine: những thành phần cần đối chiếu
+## 6. JLine: Components to Audit
 
-JLine có nhiều module. Chỉ một phần được sử dụng trong từng ứng dụng, tùy việc command có tương tác terminal, đọc input, dùng completion, style hoặc terminal provider.
+JLine comprises multiple modules. Only a subset is used in any given application, depending on whether commands interact with the terminal, read input, use completion, styles, or a terminal provider.
 
-| Thành phần | Nội dung cần kiểm tra khi build native |
+| Component | What to Audit for Native Builds |
 |---|---|
-| `jline-reader` | Reader, parser, completion và các extension được tải động |
-| `jline-console` | Console integration và service/provider discovery |
-| `jline-style` | Style, resource hoặc cấu hình được tải theo tên |
-| `jline-terminal` | Terminal abstraction, terminfo/capability và service descriptor |
-| `jline-terminal-jansi` | Jansi classes, resource và native access cần cho provider |
-| `jline-terminal-jna` | JNA reflection, platform classes và native library loading |
-| `jline-terminal-jni` | JLine native classes, JNI metadata và thư viện native theo nền tảng |
-| `jline-native` | Native library resources và cấu hình khởi tạo lớp liên quan |
+| `jline-reader` | Readers, parsers, completion, and dynamically loaded extensions |
+| `jline-console` | Console integration and service/provider discovery |
+| `jline-style` | Styles, resources, or configurations loaded by name |
+| `jline-terminal` | Terminal abstraction, terminfo/capabilities, and service descriptors |
+| `jline-terminal-jansi` | Jansi classes, resources, and native access needed by the provider |
+| `jline-terminal-jna` | JNA reflection, platform classes, and native library loading |
+| `jline-terminal-jni` | JLine native classes, JNI metadata, and platform-specific native libraries |
+| `jline-native` | Native library resources and related class initialization configuration |
 
-JAR của thư viện có thể tự đóng gói file dưới `META-INF/native-image`. GraalVM đọc các cấu hình này khi chúng có mặt trên classpath. Kiểm tra các file `native-image.properties`, `resource-config.json`, `reflect-config.json`, `jni-config.json` hoặc `reachability-metadata.json` trong đúng artifact thay vì sao chép thủ công một cấu hình từ phiên bản JLine khác.
+Library JARs may bundle files under `META-INF/native-image`. GraalVM reads these configurations when present on the classpath. Inspect `native-image.properties`, `resource-config.json`, `reflect-config.json`, `jni-config.json`, or `reachability-metadata.json` inside the exact artifact rather than copying configurations manually from another JLine version.
 
-Ví dụ, một artifact provider có thể đóng gói resource config và reflection config riêng. Nếu artifact đã cung cấp hint, không tạo một bản trùng trong ứng dụng trừ khi có một đường truy cập riêng còn thiếu.
+For instance, a provider artifact may ship its own resource config and reflection config. If the artifact already supplies hints, do not duplicate them in your application unless a distinct access path is still missing.
 
-## 7. Phân biệt Native Image và native terminal provider
+## 7. Distinguishing Native Image from Native Terminal Providers
 
-Hai khái niệm có chữ “native” nhưng giải quyết hai vấn đề khác nhau:
+Both terms contain "native" yet address two separate concerns:
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 |---|---|
-| GraalVM Native Image | Biên dịch ứng dụng Java thành executable độc lập với JVM |
-| JLine terminal provider | Cách JLine tương tác với terminal và API hệ điều hành |
-| JNI/JNA/Jansi library | Thành phần hỗ trợ truy cập native của provider tương ứng |
+| GraalVM Native Image | Compiling a Java application into a JVM-independent executable |
+| JLine terminal provider | How JLine interacts with the terminal and OS APIs |
+| JNI/JNA/Jansi library | Supporting components for native access by the chosen provider |
 
-Một ứng dụng có thể được biên dịch thành native executable nhưng vẫn không mở được terminal nếu provider không được đóng gói hoặc native library không phù hợp hệ điều hành. Ngược lại, một ứng dụng chạy trên JVM có thể dùng JLine native provider mà không cần GraalVM.
+An application can compile into a native executable yet still fail to open a terminal if the provider was omitted or the native library mismatches the OS. Conversely, an application running on the JVM can use a JLine native provider without GraalVM.
 
-Vì vậy, kiểm thử thành công lệnh `nativeCompile` chưa chứng minh tương tác terminal đã hoạt động. Cần chạy binary và kiểm tra provider thực sự khởi tạo được.
+Therefore, a passing `nativeCompile` build does not prove terminal interaction works. Run the binary and verify the provider actually initializes.
 
-## 8. Chọn và kiểm tra terminal provider
+## 8. Choosing and Verifying a Terminal Provider
 
-Trong Spring Shell 3.3.x, các lựa chọn provider thường gặp là Jansi, JNA và JNI. Chúng có thể cung cấp khả năng tương tác terminal tương tự nhưng khác cách truy cập hệ điều hành và tải thư viện.
+In Spring Shell 3.3.x, common provider choices are Jansi, JNA, and JNI. They can provide similar terminal interactivity while differing in how they access the OS and load libraries.
 
-Khi chọn provider:
+When selecting a provider:
 
-- Chỉ đưa provider cần dùng vào runtime dependency.
-- Kiểm tra provider đó có metadata cho phiên bản GraalVM và JLine đang dùng không.
-- Xác nhận native library có sẵn cho OS/architecture mục tiêu.
-- Kiểm tra quyền tải thư viện và các dependency hệ thống.
-- Chạy test trong terminal thật hoặc pseudo-terminal.
-- Kiểm tra chế độ không có TTY, nơi ứng dụng có thể cần fallback phù hợp.
+- Include only the required provider in runtime dependencies.
+- Check whether that provider has metadata for your GraalVM and JLine versions.
+- Confirm native libraries exist for the target OS/architecture.
+- Check library loading permissions and system dependencies.
+- Run tests in a real terminal or pseudo-terminal.
+- Test non-TTY mode, where the application may need an appropriate fallback.
 
-Danh sách thư viện được GraalVM công bố là đã kiểm thử có mức hỗ trợ và ngưỡng phiên bản khác nhau. Ví dụ danh sách hiện tại ghi nhận `jline`, `jline-console`, `jline-reader` và `jline-terminal` từ các phiên bản 3.x thấp hơn; trong khi `jline-native` và `jline-terminal-jni` có ngưỡng được liệt kê từ 3.27.1. Spring Shell 3.3.4 dùng JLine 3.26.3, vì vậy không nên mặc định metadata repository đã bao phủ đầy đủ provider JNI của phiên bản đó.
+GraalVM's published list of tested libraries reflects differing support levels and version thresholds. For example, the current list records `jline`, `jline-console`, `jline-reader`, and `jline-terminal` starting from earlier 3.x versions, whereas `jline-native` and `jline-terminal-jni` have listed thresholds starting at 3.27.1. Spring Shell 3.3.4 uses JLine 3.26.3, so do not assume the metadata repository fully covers the JNI provider at that version.
 
-Đây là thông tin tương thích để đối chiếu, không phải khẳng định JNI 3.26.3 chắc chắn thất bại. Hãy kiểm tra metadata đi kèm JAR thực tế, dependency graph, log build và smoke test của ứng dụng. Nếu cần dùng JNI, có thể cân nhắc nâng cấp lên phiên bản Spring Shell/JLine được hỗ trợ tương thích, hoặc bổ sung hint còn thiếu sau khi xác định cụ thể.
+This is compatibility reference information, not a claim that JNI 3.26.3 is guaranteed to fail. Inspect metadata inside the actual JARs, your dependency graph, build logs, and application smoke tests. If JNI is needed, consider upgrading to a compatible supported Spring Shell/JLine version or supplying verified missing hints.
 
-## 9. Đọc metadata đi kèm JLine JAR
+## 9. Inspecting Metadata Bundled in JLine JARs
 
-Có thể kiểm tra nội dung JAR bằng `jar tf`:
+You can inspect JAR contents using `jar tf`:
 
 ~~~bash
 jar tf ~/.m2/repository/org/jline/jline-terminal/3.26.3/jline-terminal-3.26.3.jar
 ~~~
 
-Tìm các đường dẫn liên quan:
+Look for relevant paths:
 
 ~~~text
 META-INF/services/
@@ -322,24 +322,24 @@ META-INF/native-image/
 org/jline/
 ~~~
 
-Nếu dùng Gradle cache hoặc một thư mục Maven khác, thay đường dẫn bằng vị trí artifact thực tế. Kiểm tra cả provider artifact đã được chọn, ví dụ `jline-terminal-jansi` hoặc `jline-terminal-jni`.
+If using a Gradle cache or another Maven directory, replace the path with the actual artifact location. Inspect the selected provider artifact as well, such as `jline-terminal-jansi` or `jline-terminal-jni`.
 
-Các câu hỏi khi rà soát:
+Questions to check during inspection:
 
-1. Có service descriptor cho provider cần dùng không?
-2. Provider có resource config hoặc reflection config riêng không?
-3. Có `native-image.properties` chỉ định runtime initialization hoặc native build arguments không?
-4. Resource cấu hình và dữ liệu terminal có được đưa vào executable không?
-5. Có thư viện `.so`, `.dll` hoặc `.dylib` theo nền tảng không?
-6. Phiên bản GraalVM có hiểu metadata schema và build argument trong JAR đó không?
+1. Is there a service descriptor for the required provider?
+2. Does the provider include its own resource config or reflection config?
+3. Is there a `native-image.properties` specifying runtime initialization or native build arguments?
+4. Are terminal configuration resources and data included in the executable?
+5. Are platform-specific `.so`, `.dll`, or `.dylib` libraries present?
+6. Does your GraalVM version understand the metadata schema and build arguments in that JAR?
 
-Không sửa trực tiếp nội dung JAR trong cache dependency. Nếu cần thêm hint, quản lý chúng trong source của ứng dụng hoặc nâng cấp dependency đã sửa metadata.
+Never modify JAR contents directly inside the dependency cache. If extra hints are needed, manage them in application source or upgrade to a dependency version with fixed metadata.
 
-## 10. Bật Reachability Metadata Repository
+## 10. Enabling the Reachability Metadata Repository
 
-Spring Shell 3.3.4 hướng dẫn bật GraalVM Reachability Metadata Repository trong plugin native của Gradle hoặc Maven. Repository cung cấp metadata do cộng đồng duy trì cho một số thư viện bên thứ ba.
+Spring Shell 3.3.4 instructs enabling the GraalVM Reachability Metadata Repository in the Gradle or Maven native plugin. The repository supplies community-maintained metadata for various third-party libraries.
 
-Ví dụ phần cấu hình Gradle:
+Example Gradle configuration snippet:
 
 ~~~groovy
 plugins {
@@ -353,27 +353,27 @@ graalvmNative {
 }
 ~~~
 
-Phiên bản plugin trong ví dụ là một mốc cấu hình minh họa. Chọn Native Build Tools version tương thích với Gradle, Spring Boot và GraalVM của dự án. Spring Shell 3.3.4 có tài liệu build native riêng; hãy đối chiếu hướng dẫn đó nếu build tool của ứng dụng khác.
+The plugin version in this example is an illustrative configuration baseline. Choose a Native Build Tools version compatible with your project's Gradle, Spring Boot, and GraalVM versions. Spring Shell 3.3.4 provides dedicated native build docs; consult that guide if your application uses a different build setup.
 
-Sau khi cấu hình, có thể build:
+After configuring, build with:
 
 ~~~bash
 ./gradlew nativeCompile
 ~~~
 
-Với Maven dùng Spring Boot parent và native profile:
+With Maven using the Spring Boot parent and native profile:
 
 ~~~bash
 ./mvnw native:compile -Pnative
 ~~~
 
-Đường dẫn binary thường là `build/native/nativeCompile` với Gradle và `target` với Maven, tùy cấu hình plugin.
+Binary output paths are typically `build/native/nativeCompile` for Gradle and `target` for Maven, depending on plugin configuration.
 
-Repository giúp lấy metadata cho dependency đã được hỗ trợ. Nếu một artifact hoặc version chưa có metadata phù hợp, build có thể cần hint riêng hoặc nâng cấp dependency.
+The repository fetches metadata for supported dependencies. If an artifact or version lacks suitable metadata, the build may require custom hints or a dependency upgrade.
 
-## 11. Thêm RuntimeHints cho phần còn thiếu
+## 11. Adding RuntimeHints for Missing Elements
 
-Khi log native build chỉ ra resource hoặc reflection của code ứng dụng bị thiếu, dùng `RuntimeHintsRegistrar` để đăng ký đúng phần tử.
+When native build logs indicate missing resources or reflection in application code, use `RuntimeHintsRegistrar` to register the exact elements.
 
 ~~~java
 import org.springframework.aot.hint.MemberCategory;
@@ -400,59 +400,59 @@ class NativeHintsConfiguration {
 }
 ~~~
 
-Ví dụ này minh họa resource và reflection của ứng dụng. Với JLine, chỉ thêm hint khi đã xác nhận JAR cụ thể thiếu cấu hình cần thiết. Nếu có thể nâng cấp lên bản JLine đã cung cấp metadata, đó thường là cách duy trì dễ hơn so với tự sao chép toàn bộ cấu hình upstream.
+This example demonstrates application resources and reflection. For JLine, only add hints once you have confirmed a specific JAR lacks required configuration. Whenever upgrading to a JLine version that already bundles metadata is feasible, that is usually easier to maintain than copying upstream configuration manually.
 
-Không dùng cấu hình quá rộng như đăng ký mọi constructor, method và field của tất cả class trong `org.jline`. Cấu hình rộng làm tăng kích thước binary, giảm lợi ích của reachability analysis và có thể che khuất vấn đề thực sự.
+Avoid overly broad configuration such as registering every constructor, method, and field of all classes in `org.jline`. Broad configurations bloat binary size, negate reachability analysis benefits, and mask underlying issues.
 
-## 12. Thu thập metadata bằng tracing agent
+## 12. Gathering Metadata with the Tracing Agent
 
-Nếu không xác định được code nào truy cập động, có thể chạy ứng dụng trên JVM cùng Native Image tracing agent. Agent ghi lại reflection, resource, proxy, serialization hoặc JNI access quan sát được trong quá trình chạy.
+If you cannot identify which code performs dynamic access, run the application on the JVM with the Native Image tracing agent. The agent records reflection, resource, proxy, serialization, or JNI accesses observed during execution.
 
-Ví dụ chạy ứng dụng:
+Example launch:
 
 ~~~bash
 java -agentlib:native-image-agent=config-output-dir=build/native/agent-metadata -jar build/libs/inventory-shell.jar
 ~~~
 
-Trong phiên chạy có agent, thực hiện các kịch bản thực tế:
+During an agent-attached session, exercise realistic scenarios:
 
-- Khởi động shell và hiển thị help.
-- Chạy command có completion và selector.
-- Chạy command đọc template, resource hoặc file cấu hình.
-- Kích hoạt formatter, converter hoặc plugin được nạp động.
-- Chạy luồng terminal tương tác dùng provider đang chọn.
-- Thực hiện các nhánh lỗi và các tính năng ít dùng nhưng vẫn được phát hành.
+- Start the shell and display help.
+- Run commands with completion and selectors.
+- Run commands reading templates, resources, or configuration files.
+- Trigger dynamically loaded formatters, converters, or plugins.
+- Exercise interactive terminal flows using the selected provider.
+- Exercise error branches and infrequently used released features.
 
-Sau khi kết thúc, xem metadata được tạo trong thư mục cấu hình. Agent chỉ ghi nhận đường đi đã chạy; tính năng chưa được kích hoạt sẽ không xuất hiện trong kết quả. Vì vậy, metadata do agent sinh không tự chứng minh toàn bộ ứng dụng đã được bao phủ.
+After exiting, inspect the generated metadata in the config output directory. The agent only records executed code paths; unexercised features will not appear in the output. Thus, agent-generated metadata alone does not prove full application coverage.
 
-Rà soát các file trước khi đưa vào source control:
+Audit generated files before committing to source control:
 
-- Loại bỏ entry không còn cần thiết.
-- Giữ metadata đúng với version dependency đang dùng.
-- Tránh ghi nhận các lớp test hoặc công cụ phát triển không nằm trong executable production.
-- Kiểm tra lại native build sau khi thay đổi metadata.
+- Remove unnecessary entries.
+- Keep metadata aligned with the active dependency versions.
+- Avoid recording test classes or dev tools absent from the production executable.
+- Re-test the native build after modifying metadata.
 
-## 13. Theo dõi lỗi thiếu metadata
+## 13. Tracking Missing Metadata Errors
 
-Khi native executable chạy lỗi, phân loại thông báo trước khi sửa:
+When the native executable fails at runtime, classify the error before applying a fix:
 
-| Dấu hiệu | Nhóm cần kiểm tra |
+| Symptom | Category to Inspect |
 |---|---|
-| Không tìm thấy resource hoặc resource stream trả `null` | Resource hints, đường dẫn resource, service descriptor |
-| `MissingReflectionRegistrationError` | Reflection hint cho class/member được truy cập động |
-| Không tìm thấy service provider | Service descriptor, provider artifact và classpath |
-| `UnsatisfiedLinkError` hoặc không tải được thư viện | JNI/JNA/Jansi artifact, native library và OS/architecture |
-| Lỗi khi khởi tạo static field/class | Runtime initialization trong metadata của dependency |
-| Terminal mở được nhưng không có màu hoặc capability | Provider, terminfo, `TERM` và khả năng của terminal |
-| Lỗi chỉ xảy ra khi chạy script | Non-interactive runner, stdin/stdout và cách command được gọi |
+| Resource not found or resource stream returns `null` | Resource hints, resource paths, service descriptors |
+| `MissingReflectionRegistrationError` | Reflection hints for dynamically accessed classes/members |
+| Service provider not found | Service descriptors, provider artifacts, and classpath |
+| `UnsatisfiedLinkError` or library failed to load | JNI/JNA/Jansi artifacts, native libraries, and OS/architecture |
+| Error initializing static field/class | Runtime initialization in dependency metadata |
+| Terminal opens without colors or capabilities | Provider, terminfo, `TERM`, and terminal capabilities |
+| Failure occurs only when running scripts | Non-interactive runner, stdin/stdout, and command invocation |
 
-Với GraalVM hỗ trợ exact reachability metadata, có thể bật `--exact-reachability-metadata` trong quá trình chẩn đoán để phát hiện thiếu đăng ký sớm hơn. Một số bản Native Image còn hỗ trợ `-XX:MissingRegistrationReportingMode=Warn` khi chạy. Kiểm tra cờ có tồn tại trong GraalVM version đang dùng trước khi thêm vào pipeline.
+With GraalVM versions supporting exact reachability metadata, you can enable `--exact-reachability-metadata` during diagnostics to catch missing registrations earlier. Some Native Image releases also support `-XX:MissingRegistrationReportingMode=Warn` at runtime. Verify whether the flag exists in your GraalVM version before adding it to pipelines.
 
-Không bắt `Throwable` rồi bỏ qua lỗi thiếu registration. Điều đó có thể khiến native executable tiếp tục chạy với trạng thái không đầy đủ và che mất nguyên nhân.
+Never catch `Throwable` and ignore missing registration errors. Doing so lets the native executable continue in an incomplete state and hides root causes.
 
-## 14. Kiểm tra output AOT và native build
+## 14. Inspecting AOT and Native Build Output
 
-Trước khi bổ sung metadata thủ công, kiểm tra output do AOT sinh:
+Before adding manual metadata, inspect AOT-generated outputs:
 
 ~~~text
 Gradle:
@@ -464,104 +464,104 @@ Maven:
   target/spring-aot/main/classes/
 ~~~
 
-Tìm `META-INF/native-image` và kiểm tra resource/reflection hints. Sau đó xem log native compile để xác định:
+Locate `META-INF/native-image` and examine resource/reflection hints. Then check native compile logs to determine:
 
-- Hint nào được đọc từ dependency JAR.
-- Hint nào do Spring AOT sinh.
-- Hint nào do ứng dụng đăng ký.
-- Resource hoặc reflection access nào vẫn bị báo thiếu.
-- Provider nào thực sự được đưa vào binary.
+- Which hints were read from dependency JARs.
+- Which hints were generated by Spring AOT.
+- Which hints were registered by the application.
+- Which resource or reflection accesses are still reported missing.
+- Which provider actually made it into the binary.
 
-Nếu GraalVM hỗ trợ build report, có thể bật `--emit build-report` để xem các resource và thành phần được đưa vào executable. Dùng báo cáo này để xác minh resource quan trọng đã được đóng gói, không chỉ dựa vào việc build kết thúc thành công.
+If your GraalVM version supports build reports, enable `--emit build-report` to see which resources and components were included in the executable. Use this report to verify critical resources were packaged rather than relying solely on build success.
 
-## 15. Kiểm thử executable trên môi trường đích
+## 15. Testing the Executable on Target Environments
 
-Native image là binary gắn với hệ điều hành và kiến trúc mục tiêu. Hãy build và kiểm thử trên môi trường tương ứng hoặc dùng toolchain cross-compilation đã được hỗ trợ.
+A native image is a binary tied to a target OS and architecture. Build and test on matching environments or use supported cross-compilation toolchains.
 
-Ma trận smoke test nên có:
+Recommended smoke-test matrix:
 
-| Kịch bản | Điều cần xác nhận |
+| Scenario | What to Confirm |
 |---|---|
-| Khởi động executable | Application context khởi tạo thành công |
-| `help` và completion | Command metadata và JLine reader hoạt động |
-| Command đọc resource | Template, banner và cấu hình có mặt |
-| Command dùng formatter/plugin | Reflection hoặc registry hoạt động |
-| Interactive terminal | Prompt, input editing, history và signal hoạt động |
-| ANSI/style | Màu và thuộc tính hiển thị đúng trong terminal hỗ trợ |
-| Terminal hẹp hoặc không có TTY | Ứng dụng có fallback hoặc thông báo phù hợp |
-| Non-interactive command | Input/output và exit code đúng |
-| Script nhiều command | Các command chạy theo đúng thứ tự và không bị chờ input tương tác |
-| Provider JNI/JNA/Jansi | Native library được tải trên OS/architecture đích |
-| Lỗi đầu vào | Lỗi được hiển thị và không tạo side effect ngoài dự kiến |
+| Start executable | Application context initializes successfully |
+| `help` and completion | Command metadata and JLine reader work |
+| Command reading resources | Templates, banners, and configs are present |
+| Command using formatters/plugins | Reflection or registry works |
+| Interactive terminal | Prompt, input editing, history, and signals work |
+| ANSI/styles | Colors and attributes render properly in supporting terminals |
+| Narrow terminal or non-TTY | Application falls back gracefully or outputs clear messages |
+| Non-interactive command | Input/output and exit codes are accurate |
+| Multi-command script | Commands execute in order without hanging on interactive input |
+| JNI/JNA/Jansi provider | Native library loads on target OS/architecture |
+| Invalid input | Errors are displayed without unintended side effects |
 
-Spring Shell 3.3.x chỉ bật `NonInteractiveShellRunner` mặc định. Nếu muốn kiểm thử REPL, bật `spring.shell.interactive.enabled=true` trong cấu hình phù hợp và chạy binary trong một terminal thật hoặc pseudo-terminal.
+Spring Shell 3.3.x enables only `NonInteractiveShellRunner` by default. To test the REPL, enable `spring.shell.interactive.enabled=true` in an appropriate configuration and run the binary inside a real terminal or pseudo-terminal.
 
-Một native binary chạy tốt trong terminal Linux không chứng minh binary Windows hoặc macOS hoạt động. Mỗi nền tảng có terminal provider, native library và quy tắc đóng gói riêng.
+A native binary working smoothly in a Linux terminal does not prove Windows or macOS binaries work. Each platform has its own terminal providers, native libraries, and packaging rules.
 
-## 16. Ví dụ checklist dependency và metadata
+## 16. Sample Dependency and Metadata Checklist
 
-Trước khi phát hành, có thể ghi lại bảng đối chiếu:
+Before releasing, record a verification table:
 
-| Hạng mục | Giá trị cần xác nhận |
+| Item | Value to Confirm |
 |---|---|
-| Spring Shell | Phiên bản runtime thực tế |
-| Spring Boot / Framework | Phiên bản được BOM quản lý |
-| JDK / GraalVM | Phiên bản dùng để AOT và native compile |
+| Spring Shell | Actual runtime version |
+| Spring Boot / Framework | BOM-managed versions |
+| JDK / GraalVM | Versions used for AOT and native compile |
 | JLine core modules | `jline-reader`, `jline-console`, `jline-style`, `jline-terminal` |
-| Terminal provider | Jansi, JNA, JNI hoặc lựa chọn khác |
-| Provider native library | Phiên bản và OS/architecture được hỗ trợ |
-| Reachability metadata | Metadata từ Spring, dependency JAR và repository |
-| App RuntimeHints | Chỉ các resource/reflection thực sự cần |
-| Runtime tests | Interactive, non-interactive, script và terminal provider |
+| Terminal provider | Jansi, JNA, JNI, or other selection |
+| Provider native library | Supported version and OS/architecture |
+| Reachability metadata | Metadata from Spring, dependency JARs, and repository |
+| App RuntimeHints | Only genuinely needed resources/reflection |
+| Runtime tests | Interactive, non-interactive, script, and terminal provider |
 
-Không nâng riêng một module JLine lên phiên bản khác chỉ để làm mất lỗi build. Hãy nâng đồng bộ theo BOM hoặc kiểm tra tương thích của cả nhóm module vì API, metadata và native library có thể phụ thuộc lẫn nhau.
+Do not bump a single JLine module to a different version just to silence a build error. Upgrade in lockstep via the BOM or verify compatibility across the entire module group, since APIs, metadata, and native libraries can depend on one another.
 
-## 17. Lỗi thường gặp
+## 17. Common Errors
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Error | Cause | Resolution |
 |---|---|---|
-| Chạy trên JVM tốt nhưng native thiếu file template | Resource được tải bằng tên động | Đăng ký pattern resource chính xác và kiểm tra build report |
-| Command/plugin không được tạo | Class được nạp bằng tên runtime | Dùng registry tĩnh hoặc đăng ký reflection cho kiểu cần thiết |
-| Bổ sung reflection cho toàn bộ JLine | Chưa phân loại lỗi và chưa kiểm tra hint upstream | Xác định class/member cụ thể, kiểm tra metadata trong JAR |
-| Build native thành công nhưng terminal không mở | Provider hoặc native library không có trong binary | Kiểm tra runtime dependency và OS/architecture |
-| Provider discovery thất bại | Service descriptor bị mất hoặc provider class không được giữ | Kiểm tra `META-INF/services` và metadata của provider |
-| Chỉ test một terminal | Khác biệt provider/OS chưa được phát hiện | Kiểm thử từng target platform |
-| Dùng JLine JNI nhưng metadata repository không khớp version | Version artifact thấp hơn mức được repository kiểm thử | Kiểm tra metadata đi kèm JAR hoặc nâng cấp phiên bản tương thích |
-| Copy metadata từ JLine phiên bản khác | Tên lớp, resource và native properties đã đổi | Dùng metadata của đúng dependency version |
-| Bật mọi provider | Binary lớn, nhiều native dependency và khó chẩn đoán | Chỉ đóng gói provider được chọn |
-| Dùng FFM trong Spring Shell 3.3.x/JDK 17 | FFM provider của Spring Shell bắt đầu ở 3.4.x và cần JDK 22+ | Dùng provider phù hợp với baseline hoặc nâng cấp có chủ đích |
-| Chỉ chạy `nativeCompile` | Chưa kiểm tra runtime behavior | Chạy binary với terminal thật và các luồng command đại diện |
+| Works on JVM yet template file missing in native | Resource loaded by dynamic name | Register exact resource pattern and check build report |
+| Command/plugin not instantiated | Class loaded by runtime name | Use a static registry or register reflection for needed types |
+| Added reflection for all of JLine | Did not classify error or inspect upstream hints | Identify exact class/member; inspect metadata inside JARs |
+| Native build succeeds yet terminal fails to open | Provider or native library missing from binary | Check runtime dependencies and OS/architecture |
+| Provider discovery fails | Service descriptor lost or provider class pruned | Check `META-INF/services` and provider metadata |
+| Tested only one terminal | Provider/OS differences went undetected | Test across each target platform |
+| Using JLine JNI but metadata repository mismatches version | Artifact version below repository's tested threshold | Inspect bundled JAR metadata or upgrade to compatible version |
+| Copied metadata from another JLine version | Class names, resources, and native properties changed | Use metadata matching the exact dependency version |
+| Enabled every provider | Bloated binary, multiple native dependencies, hard to diagnose | Package only the selected provider |
+| Using FFM in Spring Shell 3.3.x/JDK 17 | Spring Shell FFM provider starts in 3.4.x and requires JDK 22+ | Choose a provider matching the baseline or upgrade deliberately |
+| Only ran `nativeCompile` | Runtime behavior left unverified | Run the binary in a real terminal and across representative commands |
 
-## 18. Quy trình đóng gói native
+## 18. Native Packaging Workflow
 
-1. Chốt phiên bản Spring Shell, Spring Boot, JDK, GraalVM và JLine.
-2. Xuất dependency tree để biết chính xác provider và native artifact nào được dùng.
-3. Kiểm tra các JAR JLine/provider có `META-INF/native-image`, service descriptor và resource cần thiết.
-4. Chạy Spring AOT và xem hint được sinh.
-5. Bật GraalVM Reachability Metadata Repository cho dependency được hỗ trợ.
-6. Build native image lần đầu và phân loại cảnh báo/lỗi theo resource, reflection, proxy, serialization hoặc JNI.
-7. Bổ sung RuntimeHints hẹp cho code ứng dụng hoặc metadata còn thiếu đã xác minh.
-8. Nếu cần, dùng tracing agent với các kịch bản runtime đại diện rồi rà soát metadata sinh ra.
-9. Build lại executable cho từng OS/architecture mục tiêu.
-10. Chạy smoke test interactive, non-interactive, script, resource, reflection và terminal provider.
-11. Kiểm tra kích thước binary, dependency native, giấy phép thư viện và quy trình phân phối.
+1. Lock down Spring Shell, Spring Boot, JDK, GraalVM, and JLine versions.
+2. Export the dependency tree to confirm exact providers and native artifacts used.
+3. Inspect JLine/provider JARs for `META-INF/native-image`, service descriptors, and required resources.
+4. Run Spring AOT and examine generated hints.
+5. Enable the GraalVM Reachability Metadata Repository for supported dependencies.
+6. Run an initial native image build and classify warnings/errors by resource, reflection, proxy, serialization, or JNI.
+7. Add narrow `RuntimeHints` for verified missing application or dependency metadata.
+8. If needed, run the tracing agent across representative runtime scenarios and audit generated metadata.
+9. Rebuild executables for each target OS/architecture.
+10. Run smoke tests for interactive, non-interactive, script, resource, reflection, and terminal provider scenarios.
+11. Audit binary size, native dependencies, library licenses, and the distribution process.
 
-## 19. Tổng kết
+## 19. Summary
 
-Đóng gói Spring Shell thành native executable đòi hỏi kiểm tra những thành phần mà static analysis không thể tự suy ra. Spring AOT và Spring Shell cung cấp nhiều hint, còn GraalVM Reachability Metadata Repository hỗ trợ một số dependency bên thứ ba. Trước khi tự thêm cấu hình, hãy xem generated hints và metadata đi kèm đúng JAR.
+Packaging Spring Shell as a native executable requires auditing elements that static analysis cannot infer automatically. Spring AOT and Spring Shell supply many hints, while the GraalVM Reachability Metadata Repository supports various third-party dependencies. Before writing custom configurations, inspect generated hints and metadata bundled in the exact JARs.
 
-Với JLine, kiểm tra các module reader, console, style và terminal cùng provider Jansi/JNA/JNI được chọn. Rà soát service descriptor, terminfo/resource, reflection, native-image properties và native library theo OS/architecture. Spring Shell 3.3.4 dùng JLine 3.26.3 và JDK 17; provider FFM thuộc nhánh Spring Shell 3.4.x trở lên với JDK 22+. Không sao chép cấu hình provider giữa các phiên bản mà chưa đối chiếu.
+For JLine, inspect the `reader`, `console`, `style`, and `terminal` modules along with the chosen Jansi/JNA/JNI provider. Audit service descriptors, terminfo/resources, reflection, `native-image.properties`, and native libraries per OS/architecture. Spring Shell 3.3.4 uses JLine 3.26.3 and JDK 17; the FFM provider belongs to Spring Shell 3.4.x and later on JDK 22+. Never copy provider configurations across versions without cross-checking.
 
-Build thành công chỉ xác nhận quá trình biên dịch hoàn tất. Chạy executable trong terminal thật, kiểm tra cả interactive và non-interactive command, resource, plugin, completion, history, signal và native provider mới xác nhận gói phân phối hoạt động trên nền tảng mục tiêu.
+A passing build only confirms compilation finished. Running the executable in a real terminal and verifying interactive and non-interactive commands, resources, plugins, completion, history, signals, and native providers is what proves the distribution works on the target platform.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Shell 3.3.4 — Building / Native Support](https://docs.spring.io/spring-shell/reference/3.3/building.html) — AOT, GraalVM configuration và Reachability Metadata Repository.
-- [Spring Shell 3.3.4 — Getting Started](https://docs.spring.io/spring-shell/reference/3.3/getting-started.html) — baseline Spring Boot, Spring Framework, JDK và BOM.
-- [Spring Boot 3.3 — Introducing GraalVM Native Images](https://docs.spring.io/spring-boot/3.3/reference/packaging/native-image/introducing-graalvm-native-images.html) — closed-world, AOT và các hint JSON được sinh.
-- [Spring Framework 6.1 — Runtime Hints](https://docs.spring.io/spring-framework/reference/core/aot.html) — AOT processing và runtime hints trong Spring.
-- [GraalVM — Reachability Metadata](https://www.graalvm.org/latest/reference-manual/native-image/metadata/) — metadata reflection, resource, resource bundle, JNI và serialization.
-- [GraalVM — Libraries and Frameworks Tested with Native Image](https://www.graalvm.org/native-image/libraries-and-frameworks/) — danh sách artifact và phiên bản đã được kiểm thử.
-- [GraalVM — Reachability Metadata Repository with Gradle](https://www.graalvm.org/latest/reference-manual/native-image/guides/use-reachability-metadata-repository-gradle/) — bật metadata repository và dùng tracing agent.
-- [JLine — Terminal Providers](https://jline.org/docs/modules/terminal-providers/) — provider, native access và lựa chọn fallback.
-- [JLine 3 Repository](https://github.com/jline/jline3) — module, source và metadata được đóng gói trong các artifact JLine.
+- [Spring Shell 3.3.4 — Building / Native Support](https://docs.spring.io/spring-shell/reference/3.3/building.html) — AOT, GraalVM configuration, and Reachability Metadata Repository.
+- [Spring Shell 3.3.4 — Getting Started](https://docs.spring.io/spring-shell/reference/3.3/getting-started.html) — Spring Boot, Spring Framework, JDK baselines, and BOM.
+- [Spring Boot 3.3 — Introducing GraalVM Native Images](https://docs.spring.io/spring-boot/3.3/reference/packaging/native-image/introducing-graalvm-native-images.html) — closed-world model, AOT, and generated JSON hints.
+- [Spring Framework 6.1 — Runtime Hints](https://docs.spring.io/spring-framework/reference/core/aot.html) — AOT processing and runtime hints in Spring.
+- [GraalVM — Reachability Metadata](https://www.graalvm.org/latest/reference-manual/native-image/metadata/) — reflection, resource, resource bundle, JNI, and serialization metadata.
+- [GraalVM — Libraries and Frameworks Tested with Native Image](https://www.graalvm.org/native-image/libraries-and-frameworks/) — list of tested artifacts and versions.
+- [GraalVM — Reachability Metadata Repository with Gradle](https://www.graalvm.org/latest/reference-manual/native-image/guides/use-reachability-metadata-repository-gradle/) — enabling the metadata repository and using the tracing agent.
+- [JLine — Terminal Providers](https://jline.org/docs/modules/terminal-providers/) — providers, native access, and fallback selection.
+- [JLine 3 Repository](https://github.com/jline/jline3) — modules, source code, and metadata packaged in JLine artifacts.

@@ -1,12 +1,12 @@
-# Event phụ thuộc entity
+# Events Coupled to Entities
 
-Trong Spring Modulith, application event là hợp đồng thông báo giữa các module. Một anti-pattern thường gặp là publish trực tiếp JPA entity làm event, hoặc để event chứa tham chiếu tới entity và các quan hệ của nó. Cách làm này khiến listener phụ thuộc vào persistence model, có thể kích hoạt lazy loading ngoài transaction, làm lộ cấu trúc nội bộ của module và tạo payload khó serialize.
+In Spring Modulith, application events are communication contracts between modules. A common anti-pattern is publishing a JPA entity directly as an event, or letting an event hold references to an entity and its relationships. This makes listeners depend on the persistence model, can trigger lazy loading outside a transaction, exposes internal module structure, and produces payloads that are difficult to serialize.
 
-Event nên mô tả một sự kiện nghiệp vụ đã xảy ra bằng dữ liệu bất biến, có ý nghĩa rõ ràng với consumer. Thông thường, hãy tạo một event DTO riêng chứa định danh, version và những giá trị cần thiết; không dùng entity đang được Hibernate quản lý làm hợp đồng giao tiếp.
+An event should describe a business occurrence using immutable data with clear meaning for consumers. Typically, create a dedicated event DTO containing identifiers, version, and necessary values; do not use a Hibernate-managed entity as a communication contract.
 
-## 1. Anti-pattern: publish trực tiếp JPA entity
+## 1. Anti-pattern: publishing a JPA entity directly
 
-Ví dụ module Orders tải một đơn hàng, thay đổi trạng thái rồi publish chính entity đó:
+For example, the Orders module loads an order, changes its state, and publishes the entity itself:
 
 ~~~java
 @Transactional
@@ -18,50 +18,50 @@ public void confirm(UUID orderId) {
 }
 ~~~
 
-Listener nhận entity và đọc các quan hệ của nó:
+A listener receives the entity and reads its associations:
 
 ~~~java
 @ApplicationModuleListener
 void on(Order order) {
     String customerEmail = order.getCustomer().getEmail();
     var lines = order.getLines();
-    // Cập nhật projection hoặc gọi dịch vụ khác.
+    // Update projection or call another service.
 }
 ~~~
 
-Đoạn code có vẻ ngắn, nhưng biến entity `Order` thành hợp đồng giữa publisher và listener. Listener biết class persistence, tên association, cách Hibernate tải quan hệ và cấu trúc bảng của module Orders. Khi entity đổi vì yêu cầu lưu trữ, consumer cũng có thể phải đổi dù nghiệp vụ không thay đổi.
+The code looks short, yet it turns the `Order` entity into a contract between publisher and listener. The listener learns the persistence class, association names, how Hibernate loads relationships, and the table structure of the Orders module. When the entity changes for storage reasons, consumers may have to change even if the business logic has not changed.
 
-## 2. Vì sao event phụ thuộc entity nguy hiểm?
+## 2. Why entity-coupled events are dangerous
 
-### 2.1. Lazy loading và persistence context
+### 2.1. Lazy loading and the persistence context
 
-JPA thường tải association theo chiến lược lazy. Khi listener chạy bất đồng bộ sau khi transaction phát event commit, persistence context ban đầu có thể đã đóng. Truy cập `order.getCustomer()` hoặc `order.getLines()` khi đó có thể gây `LazyInitializationException`.
+JPA commonly loads associations lazily. When a listener runs asynchronously after the publishing transaction commits, the original persistence context may already be closed. Accessing `order.getCustomer()` or `order.getLines()` can then throw `LazyInitializationException`.
 
-Ngay cả khi listener chạy trong transaction riêng, entity được truyền qua event vẫn có thể là detached object hoặc proxy gắn với persistence context cũ. Việc truy cập association có thể thất bại hoặc kích hoạt truy vấn ngoài dự kiến.
+Even when the listener runs in its own transaction, an entity passed through an event can still be a detached object or a proxy bound to an old persistence context. Accessing associations can fail or trigger unexpected queries.
 
-### 2.2. Truy vấn ẩn và N+1
+### 2.2. Hidden queries and N+1
 
-Một listener xử lý danh sách event có thể chạm vào từng association lazy. Một lần xử lý ban đầu tưởng chỉ có một truy vấn lại phát sinh thêm nhiều truy vấn cho customer, lines, product hoặc address. Khi dữ liệu tăng, listener chậm, giữ connection lâu và tạo backlog.
+A listener processing a list of events might touch each lazy association. What initially looks like a single query ends up firing many more queries for customer, lines, product, or address. As data grows, the listener slows down, holds connections longer, and builds up a backlog.
 
-### 2.3. Chu kỳ tham chiếu và payload khó serialize
+### 2.3. Reference cycles and hard-to-serialize payloads
 
-Entity thường có quan hệ hai chiều, ví dụ `Order` tham chiếu `Customer`, còn `Customer` có danh sách `Order`. Serializer có thể gặp vòng lặp tham chiếu, tạo payload quá lớn hoặc cần cấu hình Jackson đặc biệt. Hibernate proxy và persistent collection cũng có thể không serialize theo định dạng mà consumer mong đợi.
+Entities often have bidirectional relationships—for example, `Order` references `Customer`, and `Customer` has a list of `Order`s. Serializers can hit reference cycles, generate huge payloads, or require special Jackson configuration. Hibernate proxies and persistent collections may also fail to serialize in the format consumers expect.
 
-### 2.4. Entity là mutable state
+### 2.4. Entities are mutable state
 
-Entity có thể tiếp tục thay đổi trong transaction hoặc được listener sửa ngoài dự kiến. Event cần biểu diễn sự thật đã xảy ra tại một thời điểm; nếu payload giữ tham chiếu tới mutable object, ý nghĩa của event không còn rõ ràng và khó tái hiện khi retry.
+An entity can continue changing within a transaction or be unexpectedly mutated by a listener. An event should represent a fact that occurred at a point in time; if the payload holds a reference to a mutable object, the event's meaning becomes unclear and hard to reproduce on retry.
 
-### 2.5. Rò rỉ ranh giới module
+### 2.5. Module boundary leakage
 
-Entity phản ánh mô hình lưu trữ và quy tắc nội bộ của module sở hữu nó. Consumer không nên phụ thuộc vào entity class, association hay repository nội bộ của module khác. Nếu entity thay đổi, các module tiêu thụ bị kéo theo, làm mất lợi ích giảm coupling của application events.
+Entities reflect the storage model and internal rules of their owning module. Consumers should not depend on entity classes, associations, or internal repositories of another module. If the entity changes, consuming modules are dragged along, losing the decoupling benefit of application events.
 
-### 2.6. Rủi ro dữ liệu và bảo mật
+### 2.6. Data and security risks
 
-Entity có thể chứa trường không dành cho consumer như thông tin cá nhân, dữ liệu thanh toán, ghi chú nội bộ hoặc thuộc tính phục vụ persistence. Publish nguyên entity dễ vô tình đưa dữ liệu thừa vào log, broker, retry topic hoặc hệ thống ngoài.
+Entities may contain fields not meant for consumers, such as personal details, payment data, internal notes, or persistence-specific attributes. Publishing the whole entity easily leaks unnecessary data into logs, brokers, retry topics, or external systems.
 
-## 3. Event DTO mô tả sự kiện nghiệp vụ
+## 3. Event DTOs describe business events
 
-Hãy định nghĩa một kiểu riêng cho event. Ví dụ, `OrderConfirmed` mô tả đơn hàng đã được xác nhận, không mô tả cách entity `Order` được lưu:
+Define a dedicated type for the event. For example, `OrderConfirmed` describes that an order has been confirmed, not how the `Order` entity is stored:
 
 ~~~java
 import java.math.BigDecimal;
@@ -79,13 +79,13 @@ public record OrderConfirmed(
 }
 ~~~
 
-Record giúp thể hiện dữ liệu bất biến ở mức tham chiếu: các component không thể được gán lại sau khi tạo. Hãy dùng kiểu giá trị bất biến như `UUID`, `Instant`, `String`, `BigDecimal` và value object bất biến. Với collection, tạo bản sao bất biến, ví dụ `List.copyOf(lines)`; không đưa `PersistentCollection` của Hibernate vào event.
+Records express immutability at the reference level: components cannot be reassigned after creation. Use immutable value types such as `UUID`, `Instant`, `String`, `BigDecimal`, and immutable value objects. For collections, create an immutable copy such as `List.copyOf(lines)`; do not put Hibernate's `PersistentCollection` into an event.
 
-Event nên chứa đủ dữ liệu để consumer thực hiện trách nhiệm của mình, nhưng không nên mang toàn bộ aggregate graph. Chỉ đưa field cần thiết, có ý nghĩa và được phép chia sẻ qua ranh giới module.
+An event should carry enough data for consumers to perform their responsibilities, without carrying the entire aggregate graph. Include only fields that are necessary, meaningful, and permitted to cross module boundaries.
 
-## 4. Tạo event từ aggregate trong transaction
+## 4. Creating events from aggregates inside the transaction
 
-Publisher có thể lấy các giá trị cần thiết từ aggregate khi persistence context còn hợp lệ, sau đó tạo event DTO:
+The publisher can extract the required values from the aggregate while the persistence context is still valid, then construct the event DTO:
 
 ~~~java
 import java.time.Clock;
@@ -128,11 +128,11 @@ class OrderApplicationService {
 }
 ~~~
 
-Event được tạo từ trạng thái nghiệp vụ trong transaction, nhưng không giữ tham chiếu tới entity. Với Spring Modulith, listener dùng `@ApplicationModuleListener` có thể xử lý bất đồng bộ sau khi transaction nguồn commit theo cơ chế của framework. Listener nhận một payload độc lập với persistence context của publisher.
+The event is built from business state inside the transaction, yet holds no reference to the entity. With Spring Modulith, listeners using `@ApplicationModuleListener` can process asynchronously after the source transaction commits according to the framework's semantics. The listener receives a payload independent of the publisher's persistence context.
 
-## 5. Listener xử lý DTO thay vì entity
+## 5. Listeners process DTOs instead of entities
 
-Consumer chỉ phụ thuộc vào event contract:
+The consumer depends only on the event contract:
 
 ~~~java
 import org.springframework.modulith.events.ApplicationModuleListener;
@@ -161,28 +161,28 @@ class OrderProjectionListener {
 }
 ~~~
 
-Listener không cần biết `Order` là entity, được lưu bằng bảng nào hoặc `Customer` được ánh xạ ra sao. Khi module Orders thay đổi quan hệ JPA nhưng vẫn giữ event contract, consumer không cần thay đổi.
+The listener does not need to know that `Order` is an entity, which table stores it, or how `Customer` is mapped. When the Orders module changes JPA relationships while preserving the event contract, the consumer needs no changes.
 
-## 6. Khi nào nên gửi ID, khi nào nên gửi snapshot?
+## 6. When to send an ID vs. when to send a snapshot
 
-Không có quy tắc rằng mọi event chỉ nên chứa ID. Chọn payload theo ý nghĩa nghiệp vụ và nhu cầu consumer:
+There is no rule that every event should contain only an ID. Choose the payload based on business meaning and consumer needs:
 
-| Kiểu dữ liệu | Dùng khi | Lưu ý |
+| Data style | When to use | Notes |
 | --- | --- | --- |
-| Chỉ aggregate ID | Consumer cần tra cứu trạng thái hiện tại qua API/module sở hữu dữ liệu | Dữ liệu đọc được có thể đã thay đổi so với thời điểm event phát sinh |
-| ID và snapshot các field cần thiết | Consumer cần biết chính xác giá trị tại thời điểm sự kiện xảy ra | Chỉ đưa field có ý nghĩa và được phép chia sẻ |
-| Value object nhỏ, bất biến | Giá trị là một phần của sự thật nghiệp vụ, ví dụ tiền tệ hoặc địa chỉ giao hàng tại lúc đặt hàng | Đảm bảo kiểu dữ liệu ổn định và serialize được |
-| Toàn bộ entity/aggregate graph | Không nên dùng làm event contract | Gây coupling, lazy loading, payload lớn và lộ mô hình lưu trữ |
+| Aggregate ID only | Consumer needs to look up current state via the data-owning module's API | Retrieved data may have changed since the event was emitted |
+| ID and snapshot of required fields | Consumer needs to know the exact values at the time the event occurred | Include only meaningful fields permitted to be shared |
+| Small, immutable value objects | Values are part of the business fact, e.g., currency or shipping address at order placement | Ensure stable data types that are serializable |
+| Full entity/aggregate graph | Should not be used as an event contract | Causes coupling, lazy loading, large payloads, and storage model leakage |
 
-Ví dụ, `OrderConfirmed` cần lưu `totalAmount` tại thời điểm xác nhận nếu consumer xây dựng báo cáo lịch sử. Nếu consumer chỉ cần trạng thái đơn hàng hiện tại, có thể gửi `orderId` rồi gọi API được công bố bởi module Orders để đọc dữ liệu mới nhất.
+For example, `OrderConfirmed` should include `totalAmount` at confirmation time if a consumer builds historical reports. If a consumer only needs the current order status, you can send `orderId` and have it call an API published by the Orders module to read the latest data.
 
-Đừng gửi ID rồi mặc định consumer sẽ nhận được trạng thái đúng với thời điểm event. Khi listener chạy trễ, aggregate có thể đã chuyển từ CONFIRMED sang CANCELLED. Nếu consumer cần dữ liệu lịch sử, payload phải mang snapshot hoặc tham chiếu tới một phiên bản bất biến có thể truy xuất.
+Do not send an ID and assume the consumer will see the exact state from when the event occurred. When a listener runs later, the aggregate may already have transitioned from CONFIRMED to CANCELLED. If the consumer needs historical data, the payload must carry a snapshot or a reference to a retrievable immutable version.
 
-## 7. Không truy cập repository nội bộ của module khác
+## 7. Do not access internal repositories of another module
 
-Event DTO giải quyết coupling với entity, nhưng consumer vẫn có thể vi phạm ranh giới module nếu inject trực tiếp repository nội bộ của module phát.
+An event DTO resolves entity coupling, but a consumer can still violate module boundaries by directly injecting an internal repository of the publishing module.
 
-Ví dụ không nên:
+Undesirable example:
 
 ~~~java
 @Component
@@ -194,12 +194,12 @@ class ShippingListener {
     void on(OrderConfirmed event) {
         Order order = orderJpaRepository.findById(event.orderId())
                 .orElseThrow();
-        // Dùng entity nội bộ của Orders.
+        // Uses internal Orders entity.
     }
 }
 ~~~
 
-Nếu cần trạng thái mới nhất, hãy dùng một application service hoặc query API được module sở hữu công bố rõ ràng. Consumer phụ thuộc vào contract công khai, không phụ thuộc vào repository hay entity implementation.
+If the latest state is needed, use an application service or query API explicitly published by the owning module. Consumers depend on public contracts, not repository or entity implementations.
 
 ~~~java
 import java.util.Optional;
@@ -210,16 +210,16 @@ public interface OrderQuery {
 }
 ~~~
 
-`OrderDetails` ở đây là read model/DTO công khai do module Orders định nghĩa. Consumer có thể dùng API đó để lấy dữ liệu hiện tại. Nếu cần snapshot lịch sử, hãy lấy thông tin từ event thay vì query trạng thái hiện tại.
+`OrderDetails` here is a public read model/DTO defined by the Orders module. Consumers can use that API to fetch current data. If a historical snapshot is needed, take the information from the event instead of querying current state.
 
-## 8. Event nội bộ và integration event
+## 8. Internal events and integration events
 
-Không phải event nội bộ nào cũng cần trở thành hợp đồng bên ngoài. Có thể tách domain/application event dùng trong nội bộ module khỏi integration event được công bố cho module khác hoặc hệ thống khác.
+Not every internal event needs to become an external contract. You can separate domain/application events used within a module from integration events published to other modules or external systems.
 
-- **Event nội bộ:** phục vụ điều phối trong module; có thể chứa kiểu nội bộ nếu không vượt ranh giới và không bị lưu/serialize theo cách làm lộ implementation.
-- **Integration event:** contract công khai, dùng DTO độc lập, có version, schema và chính sách tương thích.
+- **Internal events:** serve orchestration within a module; may use internal types if they do not cross boundaries and are not stored/serialized in a way that leaks implementation.
+- **Integration events:** public contracts using independent DTOs with versioning, schemas, and compatibility policies.
 
-Với event được externalize bằng Spring Modulith, hãy xem payload như một message contract có thể được lưu, serialize, retry và tiêu thụ bởi phiên bản ứng dụng khác. Tránh đưa JPA entity vào event được đánh dấu `@Externalized`.
+For events externalized with Spring Modulith, treat the payload as a message contract that can be stored, serialized, retried, and consumed by another application version. Avoid placing JPA entities inside events annotated with `@Externalized`.
 
 ~~~java
 import java.math.BigDecimal;
@@ -239,11 +239,11 @@ public record OrderConfirmedIntegrationEvent(
 }
 ~~~
 
-Đây là ví dụ contract integration riêng. Có thể ánh xạ từ domain event sang integration event tại ranh giới module để tránh lộ chi tiết nội bộ. `@Externalized` đánh dấu event cần externalize; adapter và cấu hình tích hợp vẫn quyết định cách serialize, định tuyến và gửi message.
+This is an example of a dedicated integration contract. You can map from a domain event to an integration event at the module boundary to avoid leaking internal details. `@Externalized` marks an event for externalization; adapters and integration configuration still govern how messages are serialized, routed, and sent.
 
-## 9. Tránh event mang collection entity
+## 9. Avoiding events that carry entity collections
 
-Một biến thể của anti-pattern là gửi danh sách entity hoặc association:
+A variant of this anti-pattern is sending a list of entities or associations:
 
 ~~~java
 import java.util.List;
@@ -253,9 +253,9 @@ public record OrderBatchConfirmed(
 }
 ~~~
 
-Payload này có thể chứa hàng trăm entity, quan hệ hai chiều, proxy lazy và collection do Hibernate quản lý. Nó làm message lớn, khó retry, khó versioning và khiến consumer phụ thuộc vào toàn bộ mô hình Orders.
+This payload can carry hundreds of entities, bidirectional relationships, lazy proxies, and Hibernate-managed collections. It makes messages huge, hard to retry, hard to version, and couples consumers to the entire Orders model.
 
-Nếu nghiệp vụ thực sự xác nhận nhiều đơn hàng, hãy xác định contract rõ:
+If the business process genuinely confirms multiple orders together, define an explicit contract:
 
 ~~~java
 import java.math.BigDecimal;
@@ -281,24 +281,24 @@ public record ConfirmedOrderSummary(
 }
 ~~~
 
-Chỉ đưa những giá trị cần thiết vào summary. Với batch lớn, cân nhắc phát event theo từng aggregate hoặc phát một event báo batch đã sẵn sàng kèm `batchId` để consumer lấy dữ liệu qua API được công bố.
+Include only the necessary values in the summary. For large batches, consider emitting one event per aggregate or emitting a batch-ready event with `batchId` so consumers fetch the data via a published API.
 
-## 10. Entity thay đổi không nên làm event contract thay đổi
+## 10. Entity changes should not change the event contract
 
-Giả sử entity `Order` được tái cấu trúc:
+Suppose the `Order` entity is refactored:
 
-- Đổi tên field `customer` thành `buyer`.
-- Tách `totalAmount` thành value object `Money`.
-- Chuyển quan hệ `lines` sang bảng riêng.
-- Thêm `@OneToMany`, `@ManyToOne` hoặc đổi fetch strategy.
+- Renaming the `customer` field to `buyer`.
+- Extracting `totalAmount` into a `Money` value object.
+- Moving the `lines` relationship to a separate table.
+- Adding `@OneToMany`, `@ManyToOne`, or changing the fetch strategy.
 
-Nếu event đang chứa entity, những thay đổi persistence này có thể làm consumer compile lỗi hoặc deserialize lỗi. Với event DTO độc lập, module có thể thay đổi mapping JPA mà vẫn giữ contract cũ.
+If the event contains the entity, these persistence changes can cause compile errors or deserialization failures in consumers. With an independent event DTO, the module can change JPA mappings while keeping the existing contract intact.
 
-Chỉ thay event DTO khi hợp đồng nghiệp vụ thực sự thay đổi. Khi đó, áp dụng versioning và migration có kế hoạch; không để thay đổi schema database tự động quyết định version event.
+Change the event DTO only when the business contract actually changes. When that happens, apply planned versioning and migration; do not let database schema changes automatically dictate event versions.
 
-## 11. Idempotency và event snapshot
+## 11. Idempotency and event snapshots
 
-Event DTO nên có `eventId` ổn định, aggregate ID và version nếu consumer cần phát hiện trùng hoặc sai thứ tự. Listener có thể ghi dấu event đã xử lý cùng transaction với cập nhật projection:
+Event DTOs should include a stable `eventId`, aggregate ID, and version when consumers need to detect duplicates or out-of-order delivery. A listener can record processed events in the same transaction as updating its projection:
 
 ~~~java
 @Transactional
@@ -312,52 +312,52 @@ public void apply(OrderConfirmed event) {
 }
 ~~~
 
-Ví dụ này giả định kiểm tra trùng, cập nhật projection và ghi processed event nằm trong cùng transaction; unique constraint trên `eventId` cần bảo vệ các lần xử lý đồng thời. Nếu listener gọi API ngoài, transaction database không thể rollback side effect từ xa; cần idempotency key ở hệ thống đích.
+This example assumes the duplicate check, projection update, and processed-event write occur in the same transaction; a unique constraint on `eventId` must guard against concurrent executions. If the listener calls an external API, the database transaction cannot roll back the remote side effect; an idempotency key is required on the target system.
 
-Snapshot trong event cũng cần có semantics rõ. `totalAmount` là số tiền tại thời điểm xác nhận, không phải số tiền hiện tại nếu đơn hàng sau đó được điều chỉnh. Tên field và tài liệu event nên chỉ rõ thời điểm, đơn vị, currency và ý nghĩa.
+Snapshots in events also require clear semantics. `totalAmount` is the amount at confirmation time, not the current amount if the order is adjusted later. Field names and event documentation should clearly specify the point in time, unit, currency, and meaning.
 
-## 12. Kiểm thử để ngăn event phụ thuộc entity
+## 12. Testing to prevent entity-coupled events
 
-Kiểm thử nên chứng minh event contract độc lập với entity:
+Tests should prove that the event contract is independent of entities:
 
-1. Publish event và xác minh listener nhận DTO với đúng dữ liệu.
-2. Đóng persistence context hoặc xử lý listener bất đồng bộ để xác minh payload không cần lazy loading.
-3. Serialize và deserialize event DTO để xác minh contract có thể lưu hoặc externalize.
-4. Thay đổi fetch strategy hoặc mapping entity trong test fixture và xác minh event contract không đổi.
-5. Kiểm tra event không chứa entity, Hibernate proxy hoặc persistent collection.
-6. Xác minh consumer chỉ dùng API/DTO công khai, không inject repository nội bộ của module phát.
-7. Giao cùng event nhiều lần và xác minh idempotency.
-8. Kiểm tra payload không chứa field nhạy cảm hoặc dữ liệu ngoài nhu cầu consumer.
+1. Publish the event and verify the listener receives a DTO with the expected data.
+2. Close the persistence context or process the listener asynchronously to verify the payload requires no lazy loading.
+3. Serialize and deserialize the event DTO to verify the contract can be stored or externalized.
+4. Change fetch strategies or entity mappings in test fixtures and verify the event contract remains unchanged.
+5. Verify the event contains no entities, Hibernate proxies, or persistent collections.
+6. Verify consumers only use public APIs/DTOs and do not inject internal repositories of the publishing module.
+7. Deliver the same event multiple times and verify idempotency.
+8. Verify the payload contains no sensitive fields or data beyond consumer needs.
 
-Test serialize nên dùng đúng serializer/converter của integration path khi event được externalize. Test một record Java bằng ObjectMapper mặc định chưa đủ chứng minh adapter production tạo đúng wire contract.
+Serialization tests should use the actual serializer/converter from the integration path when events are externalized. Testing a Java record with a default `ObjectMapper` is not enough to prove the production adapter generates the expected wire contract.
 
-## 13. Checklist thiết kế event an toàn
+## 13. Safe event design checklist
 
-Trước khi publish event, hãy kiểm tra:
+Before publishing an event, verify:
 
-- Event mô tả một sự thật nghiệp vụ đã xảy ra, không phải entity persistence.
-- Payload dùng DTO/record và các giá trị bất biến.
-- Không chứa JPA entity, Hibernate proxy hoặc persistent collection.
-- Không phụ thuộc vào lazy loading hay persistence context của publisher.
-- Chỉ chứa field consumer thực sự cần và được phép nhận.
-- Có event ID, aggregate ID/version và timestamp khi nghiệp vụ cần.
-- Snapshot và ID-reference có semantics rõ ràng.
-- Consumer không truy cập repository nội bộ của module phát.
-- Integration event có contract/version ổn định.
-- Retry, replay và serialization không phụ thuộc trạng thái Hibernate.
+- The event describes a business fact that occurred, not a persistence entity.
+- The payload uses DTOs/records and immutable values.
+- It contains no JPA entities, Hibernate proxies, or persistent collections.
+- It does not rely on lazy loading or the publisher's persistence context.
+- It contains only fields consumers actually need and are authorized to receive.
+- It includes event ID, aggregate ID/version, and timestamp when required by business logic.
+- Snapshots and ID references have clear semantics.
+- Consumers do not access internal repositories of the publishing module.
+- Integration events have stable contracts/versions.
+- Retries, replays, and serialization do not depend on Hibernate state.
 
-## 14. Những sai lầm cần tránh
+## 14. Mistakes to avoid
 
-- Publish trực tiếp entity bằng `events.publishEvent(order)`.
-- Để listener đọc association lazy sau khi transaction nguồn đã kết thúc.
-- Dùng `EAGER` cho mọi quan hệ chỉ để listener đọc được entity.
-- Serialize entity graph với annotation Jackson để che vòng lặp thay vì thiết kế event contract.
-- Đưa collection entity lớn vào một event.
-- Dùng entity class của module khác trong signature listener.
-- Chỉ gửi ID dù consumer cần snapshot lịch sử tại thời điểm event phát sinh.
-- Gửi quá nhiều field nhạy cảm vì entity đã có sẵn chúng.
-- Coi thay đổi mapping JPA là thay đổi event contract.
+- Publishing an entity directly with `events.publishEvent(order)`.
+- Letting listeners read lazy associations after the source transaction ends.
+- Setting `EAGER` on every relationship just so listeners can read the entity.
+- Serializing an entity graph with Jackson annotations to mask cycles instead of designing an event contract.
+- Putting a large collection of entities inside a single event.
+- Using another module's entity class in a listener signature.
+- Sending only an ID when consumers need a historical snapshot from when the event occurred.
+- Sending excessive sensitive fields simply because the entity already holds them.
+- Treating JPA mapping changes as event contract changes.
 
-## Kết luận
+## Conclusion
 
-Event phụ thuộc entity là anti-pattern vì nó gắn hợp đồng giao tiếp với persistence model, tạo rủi ro lazy loading, serialization, mutable state và vi phạm ranh giới module. Trong Spring Modulith, hãy tạo event DTO bất biến từ dữ liệu nghiệp vụ cần thiết trong transaction, để listener xử lý payload độc lập với JPA. Chọn ID hay snapshot theo ý nghĩa event, dùng API công khai khi cần trạng thái hiện tại và giữ integration event ổn định qua versioning. Nhờ vậy, entity có thể thay đổi bên trong module mà consumer vẫn hoạt động theo contract rõ ràng.
+Events coupled to entities are an anti-pattern because they tie communication contracts to persistence models, introduce lazy loading, serialization, and mutable-state risks, and violate module boundaries. In Spring Modulith, construct immutable event DTOs from the necessary business data inside the transaction so listeners process payloads independently of JPA. Choose between IDs and snapshots based on event semantics, use public APIs when current state is needed, and keep integration events stable through versioning. That way, entities can evolve inside a module while consumers continue operating against a clear contract.

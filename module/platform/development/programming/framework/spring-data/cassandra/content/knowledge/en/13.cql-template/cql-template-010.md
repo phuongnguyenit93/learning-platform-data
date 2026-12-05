@@ -1,36 +1,36 @@
-# Dùng chung CqlSession do Spring quản lý
+# Sharing a Spring-Managed CqlSession
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong ứng dụng **Spring Data Cassandra**, `CqlSession` là đối tượng trung tâm của Apache Cassandra Java Driver để gửi câu lệnh **CQL** tới cụm. Nó không phải một kết nối TCP đơn lẻ và cũng không phải “phiên giao dịch” kiểu Hibernate. Một ứng dụng Spring Boot thông thường nên để **Spring quản lý vòng đời một `CqlSession` dùng chung**, rồi tái sử dụng nó qua `CqlTemplate`, `CassandraTemplate`, repository hoặc các service cần thao tác trực tiếp với driver.
+In a **Spring Data Cassandra** application, `CqlSession` is the central object of the Apache Cassandra Java Driver for sending **CQL** statements to a cluster. It is not a single TCP connection, nor is it a Hibernate-style “transaction session.” A typical Spring Boot application should let **Spring manage the lifecycle of a single shared `CqlSession`**, and reuse it across `CqlTemplate`, `CassandraTemplate`, repositories, and services that interact directly with the driver.
 
-Bài học thuộc chương **CQL và CqlTemplate** của module `SPRING_DATA_CASSANDRA`. Đây là một chủ đề nền tảng khi học entity mapping, repository, truy vấn CQL, partition key, paging, consistency và hiệu năng trên mô hình dữ liệu phân tán.
+This lesson belongs to the **CQL and CqlTemplate** chapter of the `SPRING_DATA_CASSANDRA` module. It is a foundational topic when studying entity mapping, repositories, CQL queries, partition keys, paging, consistency, and performance in a distributed data model.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt `CqlSession` của driver với `SessionFactory`, `CqlTemplate`, `CassandraTemplate` và repository của Spring Data.
-- Giải thích lý do **không tạo hoặc đóng session mỗi khi có HTTP request**.
-- Cấu hình kết nối bằng Spring Boot, inject session bằng constructor injection và tái sử dụng prepared statements.
-- Nhận biết ranh giới ownership của session, cơ chế Spring đóng tài nguyên khi ứng dụng shutdown, và khi nào nên tạo cấu hình thủ công.
-- Tránh những lỗi với keyspace, nhiều session, chia sẻ dữ liệu mutable, transaction, timeout và retry.
-- Thiết kế kiểm thử và quan sát để xác nhận ứng dụng đang dùng cấu hình session nhất quán.
+- Distinguish the driver's `CqlSession` from Spring Data's `SessionFactory`, `CqlTemplate`, `CassandraTemplate`, and repositories.
+- Explain why **you should not create or close a session on every HTTP request**.
+- Configure connections in Spring Boot, inject the session via constructor injection, and reuse prepared statements.
+- Recognize session ownership boundaries, how Spring closes resources on application shutdown, and when manual configuration is warranted.
+- Avoid pitfalls with keyspaces, multiple sessions, shared mutable state, transactions, timeouts, and retries.
+- Design tests and observability checks to verify the application uses a consistent session configuration.
 
-## 1. CqlSession đại diện cho điều gì?
+## 1. What Does CqlSession Represent?
 
-Trong **Apache Cassandra Java Driver 4.x**, `com.datastax.oss.driver.api.core.CqlSession` đại diện cho một phiên làm việc logic với cụm Cassandra. Session cho phép ứng dụng:
+In **Apache Cassandra Java Driver 4.x**, `com.datastax.oss.driver.api.core.CqlSession` represents a logical working session with a Cassandra cluster. The session enables an application to:
 
-- Chuẩn bị câu lệnh qua `prepare(...)`.
-- Gửi truy vấn, thao tác ghi hoặc DDL qua `execute(...)`.
-- Thực thi bất đồng bộ qua API như `executeAsync(...)`.
-- Truy cập metadata của cụm và các khả năng khác mà driver cung cấp.
+- Prepare statements via `prepare(...)`.
+- Send queries, writes, or DDL via `execute(...)`.
+- Execute asynchronously via APIs such as `executeAsync(...)`.
+- Access cluster metadata and other capabilities provided by the driver.
 
-Driver quản lý các kết nối vật lý tới những node phù hợp, topology, load balancing, pooling, retry và phần lớn công việc phối hợp request. Vì vậy **một `CqlSession` không tương đương một socket mạng**.
+The driver manages physical connections to appropriate nodes, topology, load balancing, connection pooling, retries, and most request coordination work. Therefore, **a `CqlSession` is not equivalent to a single network socket**.
 
-Có thể hình dung:
+Visualize it like this:
 
 ```text
 HTTP request A ─> Service A ─┐
-HTTP request B ─> Service B ─┼──> CqlSession dùng chung
+HTTP request B ─> Service B ─┼──> Shared CqlSession
 Background job ─> Worker ───┘           |
                                         v
                              Java Driver: topology,
@@ -42,36 +42,36 @@ Background job ─> Worker ───┘           |
                            Node 1  Node 2   Node 3
 ```
 
-**CqlSession được thiết kế để được tái sử dụng và dùng từ nhiều luồng.** Dùng chung đúng cách tránh việc mỗi service phải tự xây dựng lại thông tin topology và các tài nguyên kết nối đến cluster.
+**`CqlSession` is designed to be reused and accessed from multiple threads.** Sharing it properly prevents every service from rebuilding cluster topology state and connection resources.
 
-### Một session dùng chung không có nghĩa “mọi request dùng một kết nối”
+### A Shared Session Does Not Mean “Every Request Uses One Connection”
 
-Driver có thể duy trì nhiều kết nối và gửi các request tới các node khác nhau tùy routing policy, partition key, topology và cấu hình. Mục tiêu của việc dùng chung là **chia sẻ một đối tượng điều phối và các tài nguyên driver sống lâu**, không phải buộc tất cả lưu lượng đi qua một đường truyền duy nhất.
+The driver can maintain multiple connections and send requests to different nodes depending on routing policies, partition keys, topology, and configuration. The goal of sharing is to **share one coordinator object and long-lived driver resources**, not to force all traffic through a single wire.
 
-### CqlSession không phải transaction scope
+### CqlSession Is Not a Transaction Scope
 
-Không nên suy luận:
+Do not infer that:
 
-- Cùng một `CqlSession` thì hai câu `INSERT` vào hai partition sẽ thành một giao dịch ACID.
-- Cùng session thì tất cả request sẽ nhìn thấy dữ liệu mới cùng thời điểm trên mọi replica.
-- Gọi `close()` nghĩa là “commit transaction”.
+- Two `INSERT` statements to two partitions on the same `CqlSession` form an ACID transaction.
+- Using the same session lets all requests see new data simultaneously across all replicas.
+- Calling `close()` means “commit transaction.”
 
-Cassandra cung cấp các ngữ nghĩa consistency, conditional update/LWT và batch riêng. Việc dùng chung session **không thay thế thiết kế đường ghi, xử lý lỗi giữa chừng và idempotency**.
+Cassandra provides its own consistency semantics, conditional updates/LWTs, and batches. Sharing a session **does not replace write-path design, partial-failure handling, and idempotency**.
 
-## 2. Bean graph: các lớp Spring Data cùng dùng tầng session
+## 2. Bean Graph: Spring Data Layers Sharing the Session Layer
 
-Trong ứng dụng cấu hình theo Spring Data Cassandra, đường truy cập dữ liệu có thể được mô tả khái niệm:
+In an application configured with Spring Data Cassandra, the data-access paths can be described conceptually:
 
 ```mermaid
 flowchart TD
     A["Service / Controller / Job"] --> B["CassandraRepository"]
     A --> C["CassandraTemplate"]
     A --> D["CqlTemplate"]
-    A --> E["Truy cập trực tiếp CqlSession"]
+    A --> E["Direct CqlSession access"]
     B --> C
     C --> F["Spring Data SessionFactory"]
     D --> F
-    E --> G["CqlSession do Spring quản lý"]
+    E --> G["Spring-managed CqlSession"]
     F --> G
     G --> H["Apache Cassandra Java Driver"]
     H --> I["Cassandra cluster"]
@@ -79,23 +79,23 @@ flowchart TD
     J --> K["CassandraMappingContext"]
 ```
 
-Sơ đồ diễn giải **trách nhiệm và quan hệ sử dụng**, không khẳng định tất cả phiên bản Spring Data đều có đúng cùng các bean trung gian hoặc constructor. Ý chính là **các API cấp cao và những service dùng driver trực tiếp đều có thể dựa trên cùng cấu hình kết nối**.
+This diagram illustrates **responsibilities and usage relationships**, without claiming every Spring Data version has the exact same intermediate beans or constructors. The core point is that **high-level APIs and services using the driver directly can both rely on the same connection configuration**.
 
-| Thành phần | Trách nhiệm | Khi nên dùng |
+| Component | Responsibility | When to Use |
 | --- | --- | --- |
-| **`CqlSession`** | API gốc của driver để prepare/execute CQL, truy cập metadata. | Khi cần điều khiển statement hoặc driver trực tiếp. |
-| **`SessionFactory`** | Abstraction Spring Data cho việc sử dụng session. | Hạ tầng để template và các thành phần Spring Data truy cập session thống nhất. |
-| **`CqlTemplate`** | Thao tác CQL ở tầng Spring Data với mapping kết quả dạng thấp, chẳng hạn row mapper. | Khi CQL cần viết rõ và không cần materialize một entity đầy đủ. |
-| **`CassandraTemplate`** | Thao tác với entity, mapping metadata và conversion. | CRUD/query theo các bảng và entity đã ánh xạ. |
-| **`CassandraRepository`** | API repository khai báo theo domain/khóa chính. | Các đường CRUD và truy vấn được tổ chức thành interface. |
+| **`CqlSession`** | Native driver API to prepare/execute CQL and access metadata. | When you need direct statement or driver control. |
+| **`SessionFactory`** | Spring Data abstraction for session usage. | Infrastructure so templates and Spring Data components access the session uniformly. |
+| **`CqlTemplate`** | Spring Data-layer CQL operations with low-level result mapping, such as row mappers. | When CQL should be explicit and full entity materialization is unneeded. |
+| **`CassandraTemplate`** | Operations with entities, mapping metadata, and conversions. | CRUD/queries against mapped tables and entities. |
+| **`CassandraRepository`** | Declarative repository API by domain/primary key. | Interface-organized CRUD and query paths. |
 
-**`CqlTemplate` và `CassandraTemplate` là hai mức abstraction khác nhau.** CqlTemplate thích hợp với thao tác CQL tương đối trực tiếp; CassandraTemplate dùng metadata ánh xạ entity của Spring Data. Chúng không cần mỗi cái tự tạo một driver session riêng.
+**`CqlTemplate` and `CassandraTemplate` sit at two different abstraction levels.** CqlTemplate fits relatively direct CQL operations; CassandraTemplate uses Spring Data's entity mapping metadata. They do not each need their own separate driver session.
 
-## 3. Cách mặc định: để Spring Boot tạo và quản lý CqlSession
+## 3. Default Approach: Let Spring Boot Create and Manage CqlSession
 
-Với Spring Boot và starter Spring Data Cassandra tương thích, ứng dụng thường chỉ cần khai báo thông số kết nối. Auto-configuration sẽ lắp ráp các thành phần phù hợp khi điều kiện cấu hình được đáp ứng.
+With Spring Boot and a compatible Spring Data Cassandra starter, an application typically only needs connection properties. Auto-configuration assembles the corresponding components when configuration conditions are met.
 
-Ví dụ `application.yml` cho môi trường phát triển:
+Example `application.yml` for development:
 
 ```yaml
 spring:
@@ -106,43 +106,43 @@ spring:
     keyspace-name: learning_app
 ```
 
-Giải thích:
+Explanation:
 
-| Thuộc tính | Vai trò | Lưu ý |
+| Property | Role | Notes |
 | --- | --- | --- |
-| `contact-points` | Các địa chỉ ban đầu để driver kết nối/khám phá cụm. | Không nhất thiết phải liệt kê toàn bộ node. |
-| `port` | Cổng native transport CQL. | Thường là 9042 nhưng phụ thuộc cụm. |
-| `local-datacenter` | Datacenter cục bộ dùng cho chính sách định tuyến. | Phải trùng tên datacenter thực của Cassandra. |
-| `keyspace-name` | Keyspace mặc định mà Spring/driver dự kiến sử dụng. | Keyspace phải tồn tại và tài khoản phải có quyền. |
+| `contact-points` | Initial addresses for the driver to connect and discover the cluster. | Does not necessarily need to list every node. |
+| `port` | CQL native transport port. | Typically 9042, depending on cluster. |
+| `local-datacenter` | Local datacenter used by routing policies. | Must match Cassandra's actual datacenter name. |
+| `keyspace-name` | Default keyspace Spring/driver expects to use. | Keyspace must exist and account must have permissions. |
 
-Các tên property thuộc namespace `spring.cassandra.*` thường gặp ở các thế hệ Spring Boot hiện đại; với phiên bản cũ, tên thuộc tính có thể khác. **Luôn xác nhận dựa trên phiên bản Spring Boot và Spring Data Cassandra đang sử dụng**, không ghép cấu hình từ nhiều thế hệ.
+Property names under `spring.cassandra.*` are standard in modern Spring Boot generations; in older versions, property names may differ. **Always verify against your exact Spring Boot and Spring Data Cassandra versions**, rather than mixing properties from different generations.
 
-Ví dụ giả định:
+Assumptions in the example:
 
-- Cluster Cassandra đã chạy ở `127.0.0.1:9042`.
-- Datacenter có tên `datacenter1`.
-- Keyspace `learning_app` đã tồn tại và người dùng ứng dụng được cấp quyền.
-- Dependency starter và các thư viện driver tương thích.
+- A Cassandra cluster is running at `127.0.0.1:9042`.
+- The datacenter is named `datacenter1`.
+- Keyspace `learning_app` already exists and the app user has permissions.
+- Starter dependencies and driver libraries are compatible.
 
-Ứng dụng production thường còn cần **TLS, authentication, cấu hình driver, credential secret** và kết nối qua network được kiểm soát. Không đưa username/password thật vào ví dụ hoặc hardcode trong class Java.
+Production applications also typically require **TLS, authentication, driver settings, credential secrets**, and controlled network connectivity. Never put real usernames/passwords in examples or hardcode them in Java classes.
 
-### Tác dụng của auto-configuration
+### Benefits of Auto-Configuration
 
-Khi không có yêu cầu đặc biệt, Spring có thể cung cấp bean `CqlSession` và các bean tầng dữ liệu dựa trên nó. Các service chỉ cần **inject bean được quản lý**. Nhờ đó:
+When there are no special requirements, Spring can provide the `CqlSession` bean and the data-layer beans built on top of it. Services simply **inject the managed bean**. As a result:
 
-1. Một nơi xác định contact points, datacenter, keyspace và chính sách driver.
-2. Tài nguyên kết nối được dùng lại.
-3. Các tầng Spring Data không vô tình truy cập những cụm hoặc keyspace khác nhau.
-4. Container quản lý khởi tạo, dependency và shutdown.
-5. Việc điều chỉnh TLS/credential/driver options không cần sửa từng repository.
+1. Contact points, datacenter, keyspace, and driver policies are defined in one place.
+2. Connection resources are reused.
+3. Spring Data layers do not accidentally hit different clusters or keyspaces.
+4. The container manages initialization, dependencies, and shutdown.
+5. Adjusting TLS, credentials, or driver options requires no edits per repository.
 
-Không nên tự tạo một session khác “cho chắc” nếu phần auto-configuration đã hoạt động đúng.
+Do not manually create another session “just in case” when auto-configuration is already working properly.
 
-## 4. Constructor injection: dùng session được Spring chia sẻ
+## 4. Constructor Injection: Using the Spring-Shared Session
 
-Service bên dưới dùng `CqlSession` do Spring cung cấp. Trong ví dụ, dữ liệu sự kiện được lưu theo thiết bị và ngày, phù hợp với truy vấn “lấy những sự kiện mới nhất của một thiết bị trong một ngày”.
+The service below uses the `CqlSession` provided by Spring. In this example, event data is stored by device and day, matching the query “fetch the newest events for a device on a given day.”
 
-### 4.1. Schema CQL
+### 4.1. CQL Schema
 
 ```sql
 CREATE TABLE events_by_device_day (
@@ -155,15 +155,15 @@ CREATE TABLE events_by_device_day (
 ) WITH CLUSTERING ORDER BY (event_time DESC, event_id ASC);
 ```
 
-Trong bảng:
+In this table:
 
-- `(device_id, event_day)` là **partition key**.
-- `event_time` và `event_id` là **clustering columns**.
-- `event_type` là regular column.
+- `(device_id, event_day)` is the **partition key**.
+- `event_time` and `event_id` are **clustering columns**.
+- `event_type` is a regular column.
 
-Câu truy vấn cần biết cả `device_id` lẫn `event_day` để tìm một partition; sắp xếp `event_time DESC` đã được định nghĩa ở schema.
+The query must know both `device_id` and `event_day` to locate a partition; ordering `event_time DESC` is already defined in the schema.
 
-### 4.2. Dịch vụ đọc sử dụng một session dùng chung
+### 4.2. A Read Service Using a Shared Session
 
 ```java
 import java.time.Instant;
@@ -188,7 +188,7 @@ public class DeviceEventReader {
     private final PreparedStatement findByDeviceAndDay;
 
     public DeviceEventReader(CqlSession session) {
-        this.session = session; // Bean do Spring quản lý
+        this.session = session; // Spring-managed bean
         this.findByDeviceAndDay = session.prepare("""
             SELECT event_time, event_id, event_type
             FROM events_by_device_day
@@ -220,44 +220,44 @@ public class DeviceEventReader {
 }
 ```
 
-Đây là ví dụ cho Java 17+ và Java Driver 4.x, giả định keyspace mặc định đã chọn, bảng đã được tạo, và Spring thực sự cấu hình `CqlSession`. Một dự án có thể đặt `EventView` vào file riêng; việc đó không ảnh hưởng bài học về session.
+This example targets Java 17+ and Java Driver 4.x, assuming the default keyspace is selected, the table exists, and Spring actually configures `CqlSession`. A project can place `EventView` in its own file; that does not affect the session concepts.
 
-Các điểm chính:
+Key points:
 
-1. Constructor chỉ **nhận session**, không gọi `CqlSession.builder()`.
-2. `PreparedStatement` được tạo một lần theo vòng đời bean, rồi tái sử dụng.
-3. Mỗi request gọi `bind(...)` để có **`BoundStatement` riêng** với tham số của nó.
-4. Mỗi câu truy vấn có đủ partition key và giới hạn `LIMIT` rõ ràng.
-5. **Không có `session.close()` trong phương thức `latest(...)`.**
+1. The constructor only **accepts the session**—it does not call `CqlSession.builder()`.
+2. `PreparedStatement` is created once for the bean's lifecycle and then reused.
+3. Each request calls `bind(...)` to obtain its own **`BoundStatement`** with its own parameters.
+4. Every query specifies the full partition key and an explicit `LIMIT`.
+5. **There is no `session.close()` inside `latest(...)`.**
 
-Lưu ý: chuẩn bị câu lệnh ngay trong constructor tạo **phụ thuộc lúc startup vào schema Cassandra**. Nếu bảng chưa tồn tại, bean có thể không khởi tạo được. Trong production, nên chạy migration và xác minh schema sẵn sàng trước khi deploy service mới; hoặc thiết kế cơ chế chuẩn bị statement phù hợp với thứ tự khởi động.
+Note: preparing statements inside the constructor creates a **startup dependency on the Cassandra schema**. If the table does not yet exist, the bean may fail to initialize. In production, run migrations and verify schema readiness before deploying new services, or design statement preparation to match startup ordering.
 
-### Không tạo session mới trong từng lần gọi
+### Never Create a New Session per Call
 
-Đây là **phản ví dụ**:
+This is an **anti-pattern**:
 
 ```java
-// Không làm như thế này trong một HTTP handler:
+// Do NOT do this inside an HTTP handler:
 public List<EventView> latestBad(UUID deviceId, LocalDate day) {
     try (CqlSession oneOff = CqlSession.builder()
             .withLocalDatacenter("datacenter1")
             .build()) {
-        // Mỗi request tự tạo và đóng một driver session.
-        // Còn dễ sai contact points, keyspace và authentication.
+        // Every request creates and closes a driver session.
+        // Also easy to misconfigure contact points, keyspace, and authentication.
         return List.of();
     }
 }
 ```
 
-Đoạn mã minh họa **anti-pattern** và cố ý không triển khai truy vấn thật. Mỗi lần tạo session có thể phát sinh chi phí bắt tay kết nối, khám phá topology, metadata, pooling và đóng tài nguyên; đồng thời service có thể âm thầm dùng cấu hình khác những repository khác.
+This snippet illustrates an **anti-pattern** and intentionally omits an actual query implementation. Every session creation incurs connection handshakes, topology discovery, metadata loading, pooling, and resource teardown; meanwhile, the service can silently use different settings from other repositories.
 
-Ở chương trình command-line độc lập hoặc bài thử nghiệm đơn lẻ, tạo session với `try-with-resources` có thể phù hợp **nếu chương trình tự sở hữu session đó**. Quy tắc quan trọng là **ai tạo và sở hữu tài nguyên thì chịu trách nhiệm đóng nó**; trong Spring Boot điển hình, chủ sở hữu là application context.
+In standalone command-line tools or isolated experiments, creating a session with `try-with-resources` can be appropriate **if the program owns that session**. The governing rule is **whoever creates and owns the resource is responsible for closing it**; in a typical Spring Boot app, the owner is the application context.
 
-## 5. CqlTemplate dùng chung cấu hình session như thế nào?
+## 5. How Does CqlTemplate Share the Session Configuration?
 
-`CqlTemplate` cung cấp thao tác CQL ở tầng Spring Data, giúp ứng dụng làm việc với kết quả hàng và các callback/mapper mà không phải tự thực hiện mọi công việc boilerplate ở service.
+`CqlTemplate` provides Spring Data-layer CQL operations, letting the application work with row results and callbacks/mappers without duplicating boilerplate across services.
 
-Một class có thể inject `CqlTemplate` qua constructor:
+A class can inject `CqlTemplate` via its constructor:
 
 ```java
 import java.util.List;
@@ -282,87 +282,87 @@ public class CassandraVersionReader {
 }
 ```
 
-Ví dụ chỉ minh họa **RowMapper và việc inject template**, không phải phép kiểm tra sức khỏe toàn cụm. Bảng `system.local` mô tả thông tin cục bộ của node trả lời; muốn kiểm tra cluster health cần thêm dữ liệu topology, node status và quan sát riêng.
+This example only illustrates **`RowMapper` and template injection**, not a cluster-wide health check. The `system.local` table describes local information for the responding node; checking cluster health requires topology, node status, and dedicated observability.
 
-**Một điểm kiến trúc quan trọng:** CqlTemplate và CassandraTemplate có thể được Spring cấu hình trên nền `SessionFactory`/`CqlSession` dùng chung. Chúng không cần tự mở một kết nối mới cho mỗi câu query. Khi ứng dụng đã có các bean do auto-configuration cung cấp, hãy inject bean đó thay vì tự lắp một template gắn với một session khác.
+**An important architectural point:** `CqlTemplate` and `CassandraTemplate` can be configured by Spring atop a shared `SessionFactory`/`CqlSession`. They do not need to open a new connection for each query. When auto-configuration already provides those beans, inject them instead of wiring a custom template bound to a separate session.
 
-### CqlTemplate so với CqlSession trực tiếp
+### CqlTemplate vs. Direct CqlSession
 
-| Tiêu chí | CqlTemplate | CqlSession trực tiếp |
+| Criterion | CqlTemplate | Direct CqlSession |
 | --- | --- | --- |
-| Mức abstraction | Spring Data CQL operations. | Java Driver. |
-| Nhận kết quả | Có thể dùng mapper/callback hoặc kiểu API Spring Data hỗ trợ. | Trực tiếp nhận `ResultSet`, `Row`, `AsyncResultSet`. |
-| Chuyển entity | Không phải nhiệm vụ cốt lõi của CqlTemplate. | Không tự biết `@Table` hoặc `@PrimaryKey` của Spring Data. |
-| Kết nối | Dùng hạ tầng session được Spring cấu hình. | Inject cùng bean `CqlSession` để dùng lại. |
-| Khi phù hợp | CQL rõ ràng, ánh xạ kết quả theo hàng. | Prepared CQL, tùy chọn driver, async hoặc nhu cầu đặc thù. |
+| Abstraction level | Spring Data CQL operations. | Java Driver. |
+| Receiving results | Can use mappers/callbacks or Spring Data-supported APIs. | Directly receives `ResultSet`, `Row`, `AsyncResultSet`. |
+| Entity conversion | Not CqlTemplate's core job. | Unaware of Spring Data's `@Table` or `@PrimaryKey`. |
+| Connection | Uses Spring-configured session infrastructure. | Injects the same `CqlSession` bean for reuse. |
+| When appropriate | Explicit CQL, row-by-row result mapping. | Prepared CQL, driver options, async, or specialized needs. |
 
-Chữ ký API và overload cụ thể phụ thuộc phiên bản Spring Data Cassandra. Trước khi đưa ví dụ vào production, hãy đối chiếu tài liệu phiên bản đang dùng, đặc biệt đối với callback, binding tham số và kiểu trả về.
+Specific API signatures and overloads depend on your Spring Data Cassandra version. Before using examples in production, consult the documentation for your version, especially for callbacks, parameter binding, and return types.
 
-## 6. CassandraTemplate và repository có cần một session khác không?
+## 6. Do CassandraTemplate and Repositories Need a Different Session?
 
-Không. Một cấu hình thông thường cho phép các tầng:
+No. A typical setup allows these layers to share:
 
 ```text
 Service A -> CqlTemplate ----------\
-Service B -> CassandraTemplate -----+-> Hạ tầng Spring Data -> CqlSession
+Service B -> CassandraTemplate -----+-> Spring Data infrastructure -> CqlSession
 Service C -> CassandraRepository ---/
-Service D -> CqlSession (inject trực tiếp)
+Service D -> CqlSession (directly injected)
 ```
 
-`CassandraTemplate` dựa vào metadata ánh xạ entity (ví dụ `@Table`, `@PrimaryKey`, `@Column`) và converter của Spring Data Cassandra. Repository thường xây trên hạ tầng template để cung cấp API CRUD/query theo entity. Trong khi đó, service dùng `CqlSession` trực tiếp tự diễn đạt CQL và cách đọc `Row`.
+`CassandraTemplate` relies on entity mapping metadata (such as `@Table`, `@PrimaryKey`, `@Column`) and Spring Data Cassandra converters. Repositories typically build on the template infrastructure to provide entity-based CRUD/query APIs. Meanwhile, services using `CqlSession` directly specify CQL and how to read `Row`s.
 
-Những thành phần này giải quyết **các mức abstraction khác nhau**, không phải **các cụm Cassandra khác nhau**. Nếu một service đọc dữ liệu trực tiếp qua driver và một service khác ghi qua repository, điều mong muốn là cả hai dùng cùng schema/keyspace và chính sách kết nối được kiểm soát.
+These components address **different levels of abstraction**, not **different Cassandra clusters**. If one service reads directly via the driver and another writes via a repository, both should operate against the same schema/keyspace and controlled connection policy.
 
-### Dùng session chung không làm query tự “hiểu entity”
+### Sharing a Session Does Not Make Queries “Entity-Aware”
 
-Ví dụ:
+Example:
 
 ```java
-// Driver thuần không đọc @Table hay @Column của entity:
+// Raw driver does not read entity @Table or @Column annotations:
 ResultSet rows = session.execute(
         "SELECT event_time, event_id FROM events_by_device_day " +
         "WHERE device_id = 11111111-1111-4111-8111-111111111111 " +
         "AND event_day = '2026-11-25'");
 ```
 
-Phép đọc trên nhận `ResultSet` của driver. Nếu muốn kết quả là một entity Java, bạn cần mapping thông qua tầng Spring Data hoặc tự lấy giá trị cột từ `Row`. **Cùng sử dụng một session không tự áp dụng MappingCassandraConverter cho mọi câu driver CQL.**
+The read above returns a driver `ResultSet`. If you want a Java entity result, map it through Spring Data's layer or extract column values from `Row` yourself. **Sharing one session does not automatically apply `MappingCassandraConverter` to raw driver CQL statements.**
 
-### Mỗi bảng vẫn phải phù hợp với truy vấn
+### Every Table Must Still Match Its Queries
 
-Session chung cũng không làm truy vấn sau được hỗ trợ hiệu quả:
+A shared session also does not make the following query efficient:
 
 ```sql
--- Bảng ví dụ dùng partition key (device_id, event_day).
--- Không thể tự nhiên truy vấn toàn bộ ngày chỉ bằng device_id:
+-- Example table uses partition key (device_id, event_day).
+-- Cannot naturally query all days using only device_id:
 -- SELECT * FROM events_by_device_day WHERE device_id = ...;
 ```
 
-Điểm đúng là request nên biết cả `device_id` và `event_day`, hoặc ứng dụng cần thiết kế thêm bảng/luồng truy vấn phục vụ trường hợp tìm xuyên nhiều bucket ngày. Đây là quyết định của mô hình dữ liệu Cassandra, không phải cấu hình session.
+The right approach is ensuring requests supply both `device_id` and `event_day`, or designing additional tables/query flows for scanning across multiple day buckets. That is a Cassandra data modeling decision, not a session configuration issue.
 
-## 7. Thread safety: chia sẻ session, không chia sẻ trạng thái request
+## 7. Thread Safety: Share the Session, Never Share Request State
 
-Một `CqlSession` được thiết kế để sử dụng từ nhiều thread. Nhưng **các đối tượng chứa trạng thái cho từng request vẫn phải được quản lý đúng phạm vi**.
+A `CqlSession` is designed to be used concurrently from multiple threads. However, **objects holding per-request state must still be scoped properly**.
 
-### 7.1. Mẫu an toàn với prepared statement
+### 7.1. Safe Pattern with Prepared Statements
 
 ```text
-Bean Service (singleton)
+Service Bean (singleton)
    |
-   +--> CqlSession dùng chung       : giữ suốt vòng đời ứng dụng
+   +--> Shared CqlSession           : kept for application lifetime
    |
-   +--> PreparedStatement          : có thể tái sử dụng
+   +--> PreparedStatement           : reusable
    |
-   +--> Request A -> BoundStatement A (device A, ngày X)
+   +--> Request A -> BoundStatement A (device A, day X)
    |
-   +--> Request B -> BoundStatement B (device B, ngày Y)
+   +--> Request B -> BoundStatement B (device B, day Y)
 ```
 
-`PreparedStatement` là phần định nghĩa câu truy vấn đã được prepare; mỗi lần `bind(...)` tạo statement với bộ giá trị riêng. Trong Java Driver 4.x, các statement/builder được thiết kế theo kiểu thích hợp cho việc xây dựng và sử dụng an toàn khi tránh chia sẻ trạng thái mutable không kiểm soát.
+`PreparedStatement` holds the prepared query definition; each `bind(...)` call creates a statement carrying its own parameter values. In Java Driver 4.x, statements/builders are designed for safe construction and execution as long as you avoid sharing uncontrolled mutable state.
 
-### 7.2. Anti-pattern: dùng một biến mutable chung cho tham số request
+### 7.2. Anti-Pattern: Storing Request Parameters in Shared Mutable Fields
 
 ```java
-// Phản ví dụ: không giữ tham số của request dưới dạng trạng thái chung.
+// Anti-pattern: never store per-request parameters as shared instance state.
 @Service
 public class BadEventReader {
     private UUID currentDeviceId;
@@ -375,9 +375,9 @@ public class BadEventReader {
 }
 ```
 
-Nếu bean singleton phục vụ nhiều request đồng thời, request B có thể ghi đè `currentDeviceId` trước khi request A thực thi. **Vấn đề ở mutable state của service**, không phải ở `CqlSession`.
+If a singleton bean serves concurrent requests, request B can overwrite `currentDeviceId` before request A executes. **The bug is mutable state on the service**, not `CqlSession`.
 
-Thiết kế tốt hơn là giữ `deviceId`, `day` và `BoundStatement` trong phạm vi method:
+A safer design keeps `deviceId`, `day`, and `BoundStatement` scoped locally within the method:
 
 ```java
 BoundStatement statement = findByDeviceAndDay.bind(
@@ -385,54 +385,54 @@ BoundStatement statement = findByDeviceAndDay.bind(
 ResultSet rows = session.execute(statement);
 ```
 
-Không dùng một builder mutable chung rồi thay bộ tham số cho từng request nếu không có đồng bộ hóa thích hợp. Với paging state, cũng không dùng chung cursor giữa hai client hoặc hai câu query khác nhau.
+Do not share a single mutable builder across threads and swap parameters per request without proper synchronization. Likewise, never share a paging state cursor between two clients or two different queries.
 
-## 8. Vòng đời của CqlSession: ai tạo, ai đóng?
+## 8. Lifecycle of CqlSession: Who Creates It, Who Closes It?
 
-Một bean Spring thường có vòng đời:
+A Spring bean typically follows this lifecycle:
 
 ```mermaid
 flowchart LR
-    A["ApplicationContext khởi tạo"] --> B["Tạo CqlSession bean"]
-    B --> C["Inject vào các bean phụ thuộc"]
-    C --> D["Phục vụ nhiều request"]
+    A["ApplicationContext starts"] --> B["Create CqlSession bean"]
+    B --> C["Inject into dependent beans"]
+    C --> D["Serve many requests"]
     D --> E["ApplicationContext shutdown"]
-    E --> F["Spring hủy bean / đóng session"]
+    E --> F["Spring destroys bean / closes session"]
 ```
 
-Điểm cần ghi nhớ:
+Key points:
 
-- Bean `CqlSession` thường sống lâu cùng ứng dụng.
-- Service/Repository được inject session **không sở hữu** việc đóng session đó.
-- Khi Spring context dừng, tài nguyên của bean session do Spring quản lý cần được giải phóng theo lifecycle của cấu hình đang sử dụng.
-- Không đóng session sau mỗi tác vụ vì các thành phần khác có thể đang dùng nó.
+- The `CqlSession` bean is typically long-lived for the entire application.
+- Services/Repositories receiving the session **do not own** closing it.
+- When the Spring context stops, the Spring-managed session bean's resources should be released according to your configuration's lifecycle.
+- Never close the session after a single task, because other components may actively depend on it.
 
-### Phản ví dụ: đóng bean được inject
+### Anti-Pattern: Closing an Injected Bean
 
 ```java
-// Không làm thế này với CqlSession được Spring quản lý:
+// Do NOT do this with a Spring-managed CqlSession:
 public void deleteSomething(UUID id) {
     try {
         session.execute(preparedDelete.bind(id));
     } finally {
-        session.close(); // Phá hỏng những request khác dùng chung session.
+        session.close(); // Breaks all other requests sharing the session.
     }
 }
 ```
 
-Sau `close()`, các thao tác gửi query qua session đó có thể thất bại; lỗi thường lan ra nhiều component, không chỉ request đang chạy.
+After `close()`, subsequent queries sent through that session can fail; failures ripple across many components, not just the currently running request.
 
-### Khi nào try-with-resources là phù hợp?
+### When Is try-with-resources Appropriate?
 
-Nếu một chương trình **tự tạo** session cho một tác vụ độc lập và **không đăng ký nó cho Spring quản lý**, `try (CqlSession session = ...)` là hợp lý vì chủ sở hữu biết chính xác thời điểm kết thúc tài nguyên.
+If a standalone program **creates** a session for an independent job and **does not register it for Spring management**, `try (CqlSession session = ...)` makes sense because the owner knows the exact resource lifetime.
 
-Nhưng nếu session được Spring inject từ application context, **không bọc nó bằng try-with-resources trong service method**. Đóng tài nguyên là nhiệm vụ của container khi ứng dụng ngừng hoạt động.
+However, when a session is injected by Spring from the application context, **never wrap it in `try-with-resources` inside a service method**. Closing resources belongs to the container on application shutdown.
 
-## 9. Khi nào mới nên tự định nghĩa bean CqlSession?
+## 9. When Should You Manually Define a CqlSession Bean?
 
-Có những trường hợp cần cấu hình không thể diễn đạt qua properties tiêu chuẩn, ví dụ một cơ chế xác thực/TLS chuyên biệt hoặc tùy chọn driver riêng. Khi đó bạn có thể dùng extension points do Spring Boot cung cấp, hoặc khai báo bean thủ công **một cách có chủ đích**.
+Some cases require settings that cannot be expressed through standard properties—for instance, custom authentication/TLS mechanisms or specialized driver options. In those cases, you can use extension points provided by Spring Boot or declare a bean manually **with clear intent**.
 
-Ví dụ minh họa cấu hình độc lập, không dùng song song với một bean `CqlSession` auto-configured khác:
+Example of a standalone configuration, not run alongside another auto-configured `CqlSession` bean:
 
 ```java
 import java.net.InetSocketAddress;
@@ -456,24 +456,24 @@ public class CustomCassandraSessionConfig {
 }
 ```
 
-Ví dụ dùng để **giải thích ownership**: Spring tạo một bean và gọi thao tác đóng phù hợp khi bean bị hủy. Nó chưa bao gồm TLS/credential, retry/timeout, observability, secret management hay các yêu cầu production.
+This example **illustrates ownership**: Spring creates one bean and invokes the close method when destroying the bean. It omits TLS/credentials, retries/timeouts, observability, secret management, and other production requirements.
 
-**Không sao chép nguyên cấu hình thủ công này vào một dự án đã dùng auto-configuration mà chưa kiểm tra điều kiện back-off và wiring.** Khi tự định nghĩa bean, bạn có thể làm Boot không tự tạo session như trước hoặc khiến hai cấu hình kết nối cạnh tranh nhau.
+**Do not copy this manual configuration verbatim into a project already using auto-configuration without checking back-off conditions and bean wiring.** Defining your own bean can suppress Boot's default session creation or cause competing connection configurations.
 
-### Quy trình tùy chỉnh an toàn
+### Safe Customization Workflow
 
-1. Xác định vì sao properties không đáp ứng.
-2. Kiểm tra extension points hiện có của phiên bản Spring Boot/driver; ưu tiên tùy biến builder/options mà vẫn giữ lifecycle chuẩn nếu được hỗ trợ.
-3. Xác định **một bean chính** cho nhu cầu kết nối ứng dụng.
-4. Đảm bảo `SessionFactory`, `CqlTemplate`, `CassandraTemplate` và repository sử dụng đúng bean đó.
-5. Cấu hình shutdown phù hợp, không để session bị đóng hai lần từ nhiều chủ sở hữu độc lập.
-6. Viết integration test để chứng minh truy vấn CQL đi tới đúng cluster/keyspace.
+1. Identify why standard properties are insufficient.
+2. Check extension points available in your Spring Boot/driver version; prefer customizing builders/options while retaining standard lifecycle if supported.
+3. Establish **one primary bean** for the application's connection needs.
+4. Ensure `SessionFactory`, `CqlTemplate`, `CassandraTemplate`, and repositories all wire to that same bean.
+5. Configure shutdown cleanly so the session is never closed twice by independent owners.
+6. Write integration tests proving CQL queries reach the right cluster/keyspace.
 
-## 10. Nhiều CqlSession trong cùng ứng dụng: ngoại lệ có chủ đích
+## 10. Multiple CqlSessions in One Application: Intentional Exceptions
 
-Không phải mọi ứng dụng đều chỉ có một session. Một hệ thống tích hợp **hai cụm Cassandra độc lập** hoặc hai cấu hình bảo mật khác biệt có thể cần nhiều bean.
+Not every application has only one session. A system integrating **two independent Cassandra clusters** or two distinct security profiles may require multiple beans.
 
-Nhưng trường hợp này phải được **định tuyến rõ ràng**. Ví dụ về ý tưởng:
+Such cases must be **explicitly routed**. Conceptual illustration:
 
 ```text
 Primary cluster:
@@ -482,30 +482,30 @@ Primary cluster:
 Analytics cluster:
   @Qualifier("analyticsCqlSession") CqlSession
 
-Repository/template của mỗi luồng phải được wiring tới đúng hạ tầng.
+Each flow's repository/template must be wired to the matching infrastructure.
 ```
 
-Nếu trong context có nhiều bean cùng kiểu, injection chỉ theo type có thể mơ hồ. Có thể dùng tên bean/`@Qualifier` và cấu hình repository/template riêng theo khả năng phiên bản Spring Data đang dùng.
+When multiple beans of the same type exist in the context, type-only injection becomes ambiguous. Use bean names/`@Qualifier` and separate repository/template configurations according to your Spring Data version's capabilities.
 
-Không tạo một `CqlSession` riêng cho **mỗi khách hàng** chỉ vì dữ liệu multi-tenant nếu tất cả dùng chung một cluster và cùng chính sách kết nối. Số session có thể tăng tài nguyên và khó vận hành; trước hết đánh giá thiết kế tenant keyspace, bảo mật, quotas và partition key.
+Do not create a dedicated `CqlSession` **per customer** merely because data is multi-tenant if everyone shares one cluster and connection policy. Session proliferation consumes resources and complicates operations; evaluate tenant keyspace design, security, quotas, and partition keys first.
 
-### Cẩn thận khi đổi keyspace theo request
+### Be Careful Switching Keyspaces per Request
 
-`CqlSession` có keyspace mặc định và các query có thể dùng tên bảng định tính nếu phiên bản/driver hỗ trợ. Không dùng:
+`CqlSession` has a default keyspace, and queries can use qualified table names when supported by the version/driver. Do not use:
 
 ```sql
--- Anti-pattern trong session chia sẻ giữa nhiều request:
+-- Anti-pattern in a session shared across multiple requests:
 USE tenant_a;
--- Sau đó request khác lại thử USE tenant_b;
+-- Then another request runs USE tenant_b;
 ```
 
-như một cơ chế chuyển tenant tùy tiện trên session dùng chung. Thay đổi trạng thái keyspace ở phạm vi session hoặc cách driver xử lý câu lệnh `USE` có thể ảnh hưởng chuẩn bị statement, metadata và an toàn khi chạy đồng thời; không được xem đây là context riêng cho từng HTTP request.
+as an arbitrary tenant-switching mechanism on a shared session. Mutating session-scoped keyspace state or relying on driver handling of `USE` can affect prepared statements, metadata, and concurrency safety; never treat it as per-HTTP-request context.
 
-Nếu thực sự cần nhiều keyspace, hãy chọn mô hình rõ ràng: định danh bảng đầy đủ trong CQL khi thích hợp, các cấu hình session/template tách biệt có chủ đích, và quy định security/tenant isolation được kiểm thử. Đồng thời, entity mapping và repository phải khớp bảng/keyspace mà chúng sử dụng.
+If multiple keyspaces are genuinely required, pick an explicit model: fully qualified table names in CQL where appropriate, intentionally separated session/template configurations, and tested security/tenant isolation rules. Likewise, entity mappings and repositories must match the tables/keyspaces they target.
 
-## 11. Session chung không có nghĩa chia sẻ transaction hay dữ liệu cache
+## 11. Sharing a Session Does Not Mean Sharing Transactions or Cached Data
 
-Hai service dùng chung session:
+Two services sharing a session:
 
 ```text
 OrderService
@@ -513,29 +513,29 @@ OrderService
    |
    |-- INSERT orders_by_customer_month
    |
-   +-- đều gọi qua cùng CqlSession
+   +-- both execute via the same CqlSession
 ```
 
-Vẫn phải xử lý khả năng:
+Still require handling scenarios where:
 
-- Ghi vào bảng thứ nhất thành công nhưng bảng thứ hai timeout.
-- Dữ liệu ở các replica chưa được quan sát với cùng consistency.
-- Retry một thao tác có thể cần kiểm tra version/logic nghiệp vụ.
-- Dữ liệu denormalized giữa nhiều bảng cần đối soát.
+- Writing to the first table succeeds while the second table times out.
+- Replicas do not yet expose the data at the same consistency.
+- Retrying an operation requires checking version/business logic.
+- Denormalized data across tables needs reconciliation.
 
-Không tồn tại tính chất “dùng cùng session thì tất cả ghi thành một transaction có rollback”. CQL `BATCH` và LWT có ngữ nghĩa riêng, không tương đương transaction ACID nhiều bảng tùy ý của RDBMS.
+There is no property like “using the same session turns all writes into a rollbackable transaction.” CQL `BATCH` and LWTs have their own semantics and do not equate to arbitrary multi-table ACID transactions in RDBMSs.
 
-Tương tự, `CqlSession` không phải cache business data do ứng dụng quản lý. Driver có thể cache metadata hoặc prepared statements, nhưng nó không phải nơi ứng dụng tùy tiện cất dữ liệu người dùng rồi kỳ vọng consistency tự được duy trì.
+Similarly, `CqlSession` is not an application-managed business data cache. The driver caches metadata and prepared statements, but it is not a place for the application to stash arbitrary user data expecting automatic consistency.
 
-## 12. Consistency, timeout, paging và prepared statements
+## 12. Consistency, Timeouts, Paging, and Prepared Statements
 
-### 12.1. Consistency level thuộc về thao tác dữ liệu
+### 12.1. Consistency Levels Belong to Data Operations
 
-Cassandra có các consistency level như `ONE`, `LOCAL_QUORUM` và những mức khác. Lựa chọn phụ thuộc replication, topology, độ trễ và nhu cầu nhất quán của nghiệp vụ.
+Cassandra supports consistency levels such as `ONE`, `LOCAL_QUORUM`, and others. Your choice depends on replication, topology, latency, and business consistency requirements.
 
-Một session có thể có cấu hình mặc định cho các statement, và các tùy chọn có thể được đặt trên từng statement theo khả năng của driver.
+A session can carry default statement settings, and options can also be overridden per statement via driver capabilities.
 
-Ví dụ dùng statement riêng:
+Example on an individual statement:
 
 ```java
 import com.datastax.oss.driver.api.core.DefaultConsistencyLevel;
@@ -547,43 +547,43 @@ BoundStatement statement = findByDeviceAndDay
 ResultSet rows = session.execute(statement);
 ```
 
-Đây là cách minh họa cấu hình **trên request CQL**, không phải thay đổi cấu hình của session dùng chung cho tất cả service. Khi sử dụng `LOCAL_QUORUM`, cluster và replication trong datacenter cần được thiết kế tương thích.
+This illustrates configuring **per-CQL-request**, without altering the shared session's configuration for all other services. When using `LOCAL_QUORUM`, cluster layout and datacenter replication must be designed compatibly.
 
-**Không có “consistency mạnh tuyệt đối” chỉ vì mọi query đi qua một `CqlSession`.** Mức nhất quán là đặc điểm của thao tác cùng cách bố trí replica và các ghi cạnh tranh.
+**There is no “automatic strong consistency” simply because every query flows through one `CqlSession`.** Consistency is a property of individual operations combined with replica placement and concurrent writes.
 
-### 12.2. Timeout và retry
+### 12.2. Timeouts and Retries
 
-Driver có timeout, chính sách retry và khả năng đánh dấu idempotence cho statement. Trong service production:
+The driver provides timeouts, retry policies, and statement idempotence flags. In production services:
 
-1. Xác định timeout hợp lý với SLA.
-2. Giới hạn số lần thử lại.
-3. Chỉ retry an toàn khi hiểu ngữ nghĩa thao tác.
-4. Theo dõi các request timeout và trường hợp thao tác có thể đã được server xử lý dù client không nhận phản hồi.
-5. Không tạo session mới mỗi khi timeout, vì có thể tăng tải và làm gián đoạn các request khác.
+1. Define timeouts aligned with SLAs.
+2. Bound retry attempts.
+3. Retry safely only when you understand operation semantics.
+4. Monitor request timeouts and cases where the server may have applied an operation despite no response reaching the client.
+5. Never create a new session on every timeout, as that spikes load and disrupts other requests.
 
-Đặc biệt, thao tác counter hoặc workflow gồm nhiều bước có thể **không idempotent**; retry tự động không được áp dụng mù quáng.
+In particular, counter operations or multi-step workflows may be **non-idempotent**; automatic retries must never be applied blindly.
 
 ### 12.3. Paging
 
-Driver hỗ trợ **paging** trên kết quả truy vấn. Khi đọc dữ liệu lớn:
+The driver supports **paging** over query results. When reading large datasets:
 
-- Đặt giới hạn kết quả và page size phù hợp.
-- Xử lý paging state nếu cần cursor cho UI.
-- Không giả định Cassandra có `OFFSET` hiệu quả để nhảy trực tiếp tới một trang sâu.
-- Không truyền paging state của query A sang query B hoặc của tenant khác.
+- Configure appropriate result limits and page sizes.
+- Handle paging state when UI cursors are needed.
+- Never assume Cassandra has an efficient `OFFSET` to jump straight to a deep page.
+- Never pass query A's paging state to query B or another tenant.
 
-Nếu bảng được bucket theo ngày, một paging state cho `(device_id, event_day)` **không tự chuyển sang ngày khác**. Session dùng chung không thay đổi quy tắc đó.
+If a table is bucketed by day, a paging state for `(device_id, event_day)` **does not automatically carry over to another day**. Sharing a session does not change that rule.
 
-### 12.4. Chuẩn bị query một lần, bind nhiều lần
+### 12.4. Prepare Once, Bind Many Times
 
-Trong hot path:
+On hot paths:
 
 ```text
-Startup hoặc bước khởi tạo hợp lệ:
-  CqlSession.prepare(CQL có marker ?)
+Startup or valid initialization step:
+  CqlSession.prepare(CQL with ? markers)
                 |
                 v
-        PreparedStatement (tái sử dụng)
+        PreparedStatement (reused)
                 |
      +----------+----------+
      |                     |
@@ -593,45 +593,45 @@ Request A               Request B
   execute(A)             execute(B)
 ```
 
-Việc này tách **cấu trúc query** khỏi **tham số mỗi request**, giảm lặp lại các bước không cần thiết và giúp driver sử dụng prepared statements đúng mục đích.
+This separates **query structure** from **per-request parameters**, cutting redundant work and letting the driver use prepared statements as intended.
 
-**Điều kiện:** schema CQL cần tồn tại trước lúc prepare; sau thay đổi schema, cần hiểu cơ chế cập nhật metadata/reprepare của driver. Không xử lý lỗi prepare bằng cách liên tục tạo session mới.
+**Precondition:** CQL schema must exist before preparing; after schema changes, understand the driver's metadata refresh and re-prepare mechanics. Never respond to prepare errors by repeatedly creating new sessions.
 
-## 13. Readiness: ứng dụng khởi động chưa chắc Cassandra đã sẵn sàng
+## 13. Readiness: Application Startup Does Not Guarantee Cassandra Is Ready
 
-Ứng dụng có thể tạo được bean nhưng chưa thực thi thành công query nghiệp vụ nếu:
+An application can construct its beans yet still fail business queries if:
 
-- Contact point có thể tiếp nhận kết nối nhưng keyspace chưa được tạo.
-- Tài khoản không có quyền vào bảng.
-- Schema migration chưa hoàn tất hoặc các node chưa đạt schema agreement.
-- Driver đang làm mới metadata sau DDL.
-- Chỉ một số node/replica đang hoạt động, gây lỗi ở consistency level đã chọn.
+- Contact points accept TCP connections, but the keyspace has not been created yet.
+- Credentials lack permissions on the table.
+- Schema migrations are incomplete or nodes have not reached schema agreement.
+- The driver is still refreshing metadata after DDL.
+- Only some nodes/replicas are up, failing the chosen consistency level.
 
-Do đó cần phân biệt:
+Therefore, distinguish carefully:
 
-| Tín hiệu | Nó chứng minh điều gì | Điều chưa chứng minh |
+| Signal | What It Proves | What It Does Not Prove |
 | --- | --- | --- |
-| `CqlSession` bean được tạo | Cấu hình ứng dụng đã đi qua bước khởi tạo tương ứng. | Mọi query nghiệp vụ đều đúng schema và có quyền. |
-| Một query `system.local` thành công | Có thể thực thi truy vấn với đường kết nối hiện tại. | Mọi replica của mọi partition đều khỏe. |
-| Schema agreement đạt trong phạm vi kiểm tra | Các node được kiểm tra cùng biết schema. | Backfill, index build và tất cả service tương thích. |
-| Query đại diện với partition key hợp lệ thành công | Đường truy cập cụ thể đang hoạt động. | Toàn bộ workload sẽ đạt latency hoặc nhất quán yêu cầu. |
+| `CqlSession` bean created | Application config completed that initialization step. | Every business query matches schema and permissions. |
+| A `system.local` query succeeds | Queries can run over the current connection path. | Every replica of every partition is healthy. |
+| Schema agreement reached within check scope | Checked nodes agree on the schema. | Backfills, index builds, and all services are compatible. |
+| Representative query with valid partition key succeeds | That specific access path is working. | The entire workload meets latency or consistency targets. |
 
-Với ứng dụng Spring Boot dùng Actuator, có thể sử dụng health checks liên quan đến Cassandra theo khả năng auto-configuration và phiên bản. Dù vậy, **health check nên đủ nhẹ**, tránh thường xuyên quét bảng lớn hoặc tạo prepared statement mới trên mỗi lần kiểm tra.
+In Spring Boot apps with Actuator, Cassandra health checks can be used depending on auto-configuration and version. Even so, **health checks should stay lightweight**, avoiding large table scans or creating fresh prepared statements on every probe.
 
-### Phân biệt lỗi session và lỗi mô hình dữ liệu
+### Distinguishing Session Errors from Data Model Errors
 
-- Không kết nối được cluster hoặc lỗi datacenter/TLS thường liên quan **driver/session configuration**.
-- Query thiếu partition key hoặc dùng regular column trái quy tắc CQL liên quan **schema/query design**.
-- Query hợp lệ nhưng chậm do hot partition, tombstone hoặc payload lớn liên quan **workload/data modeling**.
-- Sai tên cột trong entity hoặc conversion không phù hợp liên quan **Spring Data mapping**, không phải do số lượng session.
+- Failure to reach the cluster or datacenter/TLS errors typically point to **driver/session configuration**.
+- Queries missing a partition key or filtering regular columns against CQL rules point to **schema/query design**.
+- Valid queries that run slowly due to hot partitions, tombstones, or large payloads point to **workload/data modeling**.
+- Mismatched column names in entities or wrong conversions point to **Spring Data mapping**, not the number of sessions.
 
-Không nên khởi tạo lại `CqlSession` như phương án mặc định cho mọi loại lỗi.
+Never treat reinitializing `CqlSession` as a default remedy for every kind of error.
 
-## 14. Kiểm thử việc dùng chung session
+## 14. Testing Session Sharing
 
-### 14.1. Xác nhận Spring tạo bean như dự kiến
+### 14.1. Verifying Spring Creates the Expected Bean
 
-Nếu dự án chỉ dự kiến có **một** `CqlSession`, có thể viết integration test với Spring context:
+If the project expects **only one** `CqlSession`, you can write a Spring context integration test:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -656,90 +656,90 @@ class CassandraSessionWiringTest {
 }
 ```
 
-Test này kiểm tra **số bean CqlSession trong context**, không thể chỉ từ đó khẳng định mọi template đã được wiring đến đúng bean hoặc mọi node đang khỏe. Nếu kiến trúc cố ý có nhiều session, cần điều chỉnh kiểm tra theo tên bean/qualifier thay vì khăng khăng bằng 1.
+This test verifies the **number of `CqlSession` beans in the context**, which alone does not prove every template is wired to that bean or that every node is healthy. If your architecture intentionally defines multiple sessions, adjust the check by bean names/qualifiers rather than asserting a count of 1.
 
-### 14.2. Integration test dùng cùng dữ liệu
+### 14.2. Integration Tests Using the Same Data
 
-Một test tích hợp có thể:
+An integration test can:
 
-1. Tạo schema test trong keyspace riêng.
-2. Ghi một event qua prepared CQL sử dụng `CqlSession` được inject.
-3. Đọc lại bằng `CqlTemplate` hoặc `CassandraTemplate` được cấu hình cùng đường kết nối.
-4. Xác nhận khóa partition và dữ liệu trả về đúng.
-5. Kiểm tra `CqlTemplate` và repository không âm thầm đọc từ keyspace khác.
+1. Create a test schema in an isolated keyspace.
+2. Write an event via prepared CQL using the injected `CqlSession`.
+3. Read it back via `CqlTemplate` or `CassandraTemplate` configured on the same connection path.
+4. Verify the partition key and returned data match.
+5. Confirm `CqlTemplate` and repositories are not silently reading from a different keyspace.
 
-Việc kiểm tra cross-API này hữu ích hơn chỉ đếm bean, vì nó xác nhận **hành vi của các tầng truy cập dữ liệu**, bao gồm schema, quyền và mapping.
+Such cross-API checks are more informative than merely counting beans because they verify **end-to-end behavior across data-access layers**, including schema, permissions, and mapping.
 
-### 14.3. Kiểm thử cạnh tranh
+### 14.3. Concurrency Tests
 
-Thử gửi nhiều request đồng thời đến `DeviceEventReader.latest(...)` với các `deviceId` và `eventDay` khác nhau:
+Send multiple concurrent requests to `DeviceEventReader.latest(...)` with distinct `deviceId` and `eventDay` inputs:
 
-- Mỗi request nhận đúng dữ liệu của khóa nó truyền vào.
-- Không có biến tham số mutable ở bean singleton bị ghi đè.
-- Không service nào vô tình gọi `close()` trên session dùng chung.
-- Kết quả và độ trễ không bất thường khi tải tăng.
+- Each request receives data strictly matching the key it passed.
+- No mutable parameter fields on singleton beans are overwritten.
+- No service accidentally calls `close()` on the shared session.
+- Results and latency behave normally as load increases.
 
-Với bài kiểm tra tải, quan sát thêm driver metrics, lượng kết nối, request timeouts, p95/p99 latency và phân bố tải giữa các node. Không suy luận hiệu năng chỉ từ việc code sử dụng một bean.
+In load tests, also watch driver metrics, connection counts, request timeouts, p95/p99 latency, and load distribution across nodes. Never infer performance simply from code sharing one bean.
 
-## 15. Những lỗi thường gặp khi chia sẻ CqlSession
+## 15. Common Pitfalls When Sharing CqlSession
 
-| Triệu chứng | Nguyên nhân nên điều tra | Hướng xử lý |
+| Symptom | Cause to Investigate | Resolution |
 | --- | --- | --- |
-| Một service chạy được, service khác báo session đã đóng | Code ứng dụng gọi `close()` trên bean được inject. | Tìm vị trí đóng session; để Spring quản lý shutdown. |
-| Sau tăng traffic, số kết nối/session tăng nhanh | Tự `CqlSession.builder().build()` trong mỗi request/job. | Tái sử dụng bean sống lâu; theo dõi driver resources. |
-| CqlTemplate đọc từ keyspace khác repository | Cấu hình bean/template/session trùng hoặc không thống nhất. | Kiểm tra bean graph, qualifiers, keyspace và tên bảng. |
-| Startup lỗi do CQL prepare | Bảng chưa được tạo hoặc schema chưa sẵn sàng. | Chạy migration/schema gate trước service, kiểm tra câu CQL. |
-| Ứng dụng không kết nối được Cassandra | Contact point, local datacenter, network, TLS, credential sai. | Kiểm tra driver config và cluster health. |
-| Nhiều bean CqlSession gây injection mơ hồ | Định nghĩa nhiều bean cùng kiểu không có routing rõ. | Dùng `@Qualifier`/cấu hình tách biệt hoặc giảm còn một bean. |
-| Dữ liệu tenant A xuất hiện ở request tenant B | Trạng thái request/keyspace mutable hoặc khóa tenant thiếu. | Không thay session state per request; luôn bind tenant key đúng. |
-| Query có lúc bị lỗi `unknown column` sau deploy | DDL/schema agreement/driver metadata chưa sẵn sàng. | Phối hợp migration và kiểm tra schema trước rollout. |
-| Query chậm dù chỉ dùng một session | Partition quá lớn/nóng, tombstone, paging hoặc consistency chưa phù hợp. | Phân tích CQL và workload, không tạo thêm session để chữa lỗi. |
-| Retry gây tác dụng phụ lặp | Chưa phân loại idempotency của thao tác CQL. | Thiết kế retry riêng cho write/counter/workflow. |
+| One service works, another fails saying session is closed | Application code called `close()` on an injected bean. | Find where session is closed; let Spring manage shutdown. |
+| Connections/sessions spike as traffic rises | Calling `CqlSession.builder().build()` per request/job. | Reuse the long-lived bean; monitor driver resources. |
+| CqlTemplate reads from a different keyspace than repository | Duplicate or inconsistent bean/template/session configs. | Inspect bean graph, qualifiers, keyspace, and table names. |
+| Startup fails during CQL prepare | Table not yet created or schema not ready. | Run migrations/schema gates before starting service; check CQL. |
+| App cannot connect to Cassandra | Wrong contact point, local datacenter, network, TLS, or credentials. | Verify driver config and cluster health. |
+| Multiple CqlSession beans cause ambiguous injection | Multiple beans of same type without explicit routing. | Use `@Qualifier`/separated configs or consolidate to one bean. |
+| Tenant A's data appears in tenant B's request | Mutable request/keyspace state or missing tenant key. | Never mutate session state per request; always bind tenant key. |
+| Intermittent `unknown column` after deploy | DDL/schema agreement/driver metadata not yet ready. | Coordinate migrations and schema checks before rollout. |
+| Queries slow despite using one session | Large/hot partitions, tombstones, or suboptimal paging/consistency. | Analyze CQL and workload; do not spawn more sessions to fix it. |
+| Retries cause duplicate side effects | Unclassified idempotency of CQL operations. | Design operation-specific retries for writes/counters/workflows. |
 
-### Trình tự chẩn đoán gợi ý
+### Suggested Diagnostic Sequence
 
-1. **Xác định ownership:** bean nào tạo và đóng `CqlSession`?
-2. **Xác định số lượng session:** có vô tình nhiều instance hoặc nhiều cấu hình trùng không?
-3. **Đối chiếu connection config:** contact points, local datacenter, keyspace, TLS và credential.
-4. **Đối chiếu đường truy cập:** CqlTemplate, CassandraTemplate, repository và driver direct có dự kiến dùng cùng cluster/keyspace không?
-5. **Đối chiếu câu CQL:** partition key, clustering key, kiểu dữ liệu và quyền.
-6. **Xem concurrency:** tham số nào được lưu ở singleton, tham số nào thuộc phạm vi request?
-7. **Quan sát vận hành:** timeout, pool, throughput, consistency và latency tại các node.
+1. **Check ownership:** which bean creates and closes `CqlSession`?
+2. **Check session count:** are multiple instances or duplicate configs present accidentally?
+3. **Check connection config:** contact points, local datacenter, keyspace, TLS, and credentials.
+4. **Check access paths:** do `CqlTemplate`, `CassandraTemplate`, repositories, and direct driver calls target the same cluster/keyspace?
+5. **Check CQL statements:** partition key, clustering key, data types, and permissions.
+6. **Check concurrency:** which parameters live on singletons vs. per-request scope?
+7. **Check operations:** timeouts, pools, throughput, consistency, and per-node latency.
 
-Nếu một vấn đề xảy ra với một truy vấn cụ thể nhưng các truy vấn khác vẫn khỏe, hãy bắt đầu từ **CQL và schema** trước khi kết luận có vấn đề ở `CqlSession`.
+If an issue affects only one specific query while others stay healthy, start from **CQL and schema** before suspecting `CqlSession`.
 
-## 16. Bài tập vận dụng
+## 16. Practice Exercises
 
-**Bài 1 — Session theo request.** Một controller tự tạo `CqlSession` trong mỗi lần gọi và đóng nó khi trả response. Điều gì chưa phù hợp?
+**Exercise 1 — Per-request session.** A controller creates a `CqlSession` on every call and closes it when returning the response. What is wrong with this?
 
-**Gợi ý:** Chi phí tạo topology/connection pools và đóng tài nguyên lặp lại, nguy cơ cấu hình khác session chung. Nên inject bean do Spring quản lý và dùng lại.
+**Hint:** Repeated topology discovery, connection-pool initialization, and resource teardown overhead, plus risk of diverging from shared session configuration. Inject the Spring-managed bean and reuse it.
 
-**Bài 2 — Dùng nhiều abstraction.** Service A dùng `CqlTemplate`, service B dùng `CassandraTemplate`, service C dùng `CqlSession`. Có nhất thiết phải tạo ba kết nối/session riêng không?
+**Exercise 2 — Multiple abstractions.** Service A uses `CqlTemplate`, service B uses `CassandraTemplate`, and service C uses `CqlSession`. Must they create three separate connections/sessions?
 
-**Gợi ý:** Không. Các API này có thể cùng sử dụng hạ tầng session được Spring cấu hình; chúng khác nhau chủ yếu ở mức abstraction và mapping.
+**Hint:** No. These APIs can all share the Spring-configured session infrastructure; they differ mainly in abstraction and mapping level.
 
-**Bài 3 — Đóng session.** Một method nhận `CqlSession` được inject và gọi `session.close()` trong `finally`. Hệ quả gì?
+**Exercise 3 — Closing the session.** A method receives an injected `CqlSession` and calls `session.close()` in `finally`. What is the consequence?
 
-**Gợi ý:** Các service khác sử dụng cùng bean có thể thất bại vì session đã đóng. Không đóng tài nguyên do Spring sở hữu trong handler.
+**Hint:** Other services sharing that same bean can fail because the session is closed. Never close Spring-owned resources inside handlers.
 
-**Bài 4 — Prepared statement.** Tại sao nên giữ `PreparedStatement` để tái sử dụng nhưng tạo `BoundStatement` riêng theo từng request?
+**Exercise 4 — Prepared statements.** Why keep a `PreparedStatement` for reuse while creating a new `BoundStatement` per request?
 
-**Gợi ý:** Prepared statement thể hiện câu CQL dùng chung; bound statement mang bộ giá trị tham số của một lần thực thi, tránh lẫn dữ liệu giữa các request.
+**Hint:** The prepared statement represents the shared CQL query; the bound statement carries one execution's parameter values, preventing data mix-ups across requests.
 
-**Bài 5 — Chuyển tenant.** Một ứng dụng dùng một session chia sẻ và gọi `USE tenant_keyspace` tùy HTTP request. Đây có phải cơ chế tenant isolation rõ ràng không?
+**Exercise 5 — Tenant switching.** An app uses a shared session and runs `USE tenant_keyspace` based on the HTTP request. Is this a clean tenant isolation mechanism?
 
-**Gợi ý:** Không. Cần mô hình keyspace/schema, wiring và quyền truy cập có chủ đích; không dựa vào trạng thái session bị thay đổi tùy tiện giữa nhiều request.
+**Hint:** No. You need deliberate keyspace/schema modeling, bean wiring, and access controls; never rely on session state being mutated arbitrarily across concurrent requests.
 
-**Bài 6 — Cùng session nhưng hai bảng.** Tạo đơn gồm hai lần ghi `orders_by_id` và `orders_by_customer_month` qua cùng một `CqlSession`. Nếu lần ghi thứ hai lỗi, lần đầu có tự rollback không?
+**Exercise 6 — Same session, two tables.** Creating an order performs two writes to `orders_by_id` and `orders_by_customer_month` through the same `CqlSession`. If the second write fails, does the first automatically roll back?
 
-**Gợi ý:** Không. Cùng session không tạo transaction ACID nhiều bảng; cần retry/idempotency và đối soát cho dữ liệu denormalized.
+**Hint:** No. Sharing a session does not create a multi-table ACID transaction; denormalized tables require retry/idempotency and reconciliation.
 
-**Bài 7 — Query sai partition.** Bảng có partition key `(device_id, event_day)`. Dùng session chia sẻ và `LOCAL_QUORUM` có cho phép đọc hiệu quả chỉ với `device_id` không?
+**Exercise 7 — Querying the wrong partition.** A table has partition key `(device_id, event_day)`. Does using a shared session and `LOCAL_QUORUM` enable efficient reads with `device_id` alone?
 
-**Gợi ý:** Không. Cần đủ partition key hoặc một cách nhìn dữ liệu khác; consistency và session không thay đổi quy tắc CQL.
+**Hint:** No. You need the full partition key or another data view; consistency and session sharing do not alter CQL rules.
 
-## Tổng kết
+## Summary
 
-Trong ứng dụng Spring Data Cassandra, **`CqlSession` là tài nguyên driver nên được chia sẻ và quản lý vòng đời bởi Spring**. `CqlTemplate`, `CassandraTemplate`, repository và những service cần driver trực tiếp có thể sử dụng cùng hạ tầng kết nối, thay vì từng nơi tự tạo/đóng session. Session dùng chung hỗ trợ tái sử dụng kết nối, metadata và prepared statements, nhưng **không được chia sẻ trạng thái request mutable**.
+In a Spring Data Cassandra application, **`CqlSession` is a driver resource whose lifecycle should be shared and managed by Spring**. `CqlTemplate`, `CassandraTemplate`, repositories, and services needing direct driver access can all share the same connection infrastructure instead of creating/closing sessions independently. A shared session enables connection, metadata, and prepared statement reuse, while **mutable per-request state must never be shared**.
 
-Quy tắc triển khai: **cấu hình tập trung → inject session/template → prepare hợp lý → bind riêng từng request → không đóng session trong service → để container shutdown tài nguyên**. Dùng chung session không thay đổi đặc điểm phân tán của Cassandra: thiết kế partition key, consistency, paging, retry và hiệu năng vẫn phụ thuộc vào schema CQL và các yêu cầu nghiệp vụ.
+Implementation rule: **centralize configuration → inject session/template → prepare sensibly → bind per request → never close the session in services → let the container shut down resources**. Sharing a session does not alter Cassandra's distributed nature: partition key design, consistency, paging, retries, and performance still depend on your CQL schema and business requirements.

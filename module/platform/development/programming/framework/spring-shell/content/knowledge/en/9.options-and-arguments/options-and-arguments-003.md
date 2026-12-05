@@ -1,24 +1,24 @@
-# Giá trị bắt buộc, tùy chọn và giá trị mặc định
+# Required, Optional, and Default Values
 
-Khi thiết kế command cho Spring Shell, mỗi tham số cần có quy tắc rõ ràng: người dùng có bắt buộc phải cung cấp hay không, có thể bỏ qua trong trường hợp nào và ứng dụng sẽ dùng giá trị gì nếu tham số không xuất hiện. Spring Shell 4 hỗ trợ các quy tắc này qua `@Argument` và `@Option`. Các ví dụ và cú pháp boolean trong bài theo tài liệu Spring Shell 4.0.4.
+When designing commands for Spring Shell, each parameter needs clear rules: whether the user must provide it, when it can be omitted, and what value the application uses if the parameter is absent. Spring Shell 4 supports these rules through `@Argument` and `@Option`. The examples and boolean syntax in this lesson follow the Spring Shell 4.0.4 documentation.
 
-`@Argument` mô tả dữ liệu theo vị trí trong dòng lệnh. `@Option` mô tả dữ liệu có tên, thường được viết dưới dạng `--name value` hoặc `-n value`. Hai loại tham số có cách khai báo tính bắt buộc khác nhau, vì vậy cần chọn đúng annotation trước khi thiết lập giá trị mặc định.
+`@Argument` describes data by its position on the command line. `@Option` describes named data, typically written as `--name value` or `-n value`. The two parameter types have different ways of declaring whether they are required, so choose the right annotation before configuring default values.
 
-## 1. Phân biệt argument và option
+## 1. Distinguishing Arguments and Options
 
-Một command có thể nhận cả argument lẫn option:
+A command can accept both arguments and options:
 
 ```text
 deploy production --replicas 3 --region ap-southeast-1
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `production` là positional argument, được xác định bằng vị trí.
-- `--replicas 3` là named option có tên `replicas` và giá trị `3`.
-- `--region ap-southeast-1` là named option có tên `region`.
+- `production` is a positional argument, identified by position.
+- `--replicas 3` is a named option with name `replicas` and value `3`.
+- `--region ap-southeast-1` is a named option with name `region`.
 
-Khai báo tương ứng trong Spring Shell 4:
+Corresponding declaration in Spring Shell 4:
 
 ```java
 import org.springframework.shell.core.command.annotation.Argument;
@@ -29,173 +29,173 @@ import org.springframework.stereotype.Component;
 @Component
 class DeploymentCommands {
 
-    @Command(name = "deploy", description = "Triển khai ứng dụng")
+    @Command(name = "deploy", description = "Deploy the application")
     public String deploy(
-            @Argument(index = 0, description = "Môi trường triển khai") String environment,
-            @Option(longName = "replicas", required = true, description = "Số bản sao") Integer replicas,
-            @Option(longName = "region", defaultValue = "ap-southeast-1", description = "Vùng triển khai") String region) {
+            @Argument(index = 0, description = "Deployment environment") String environment,
+            @Option(longName = "replicas", required = true, description = "Number of replicas") Integer replicas,
+            @Option(longName = "region", defaultValue = "ap-southeast-1", description = "Deployment region") String region) {
         return "Deploy " + environment + " with " + replicas + " replicas in " + region;
     }
 }
 ```
 
-Argument có chỉ số bắt đầu từ `0`. Option được nhận diện bằng tên ngắn hoặc tên dài. Spring Shell cho phép đặt option và argument ở các vị trí khác nhau trong dòng lệnh; parser phân biệt chúng theo cú pháp thay vì chỉ dựa vào thứ tự xuất hiện.
+Arguments are indexed starting from `0`. Options are recognized by their short or long name. Spring Shell allows placing options and arguments at different positions on the command line; the parser distinguishes them by syntax rather than relying solely on order of appearance.
 
-## 2. Argument bắt buộc và argument có giá trị mặc định
+## 2. Required Arguments and Arguments with Default Values
 
-Trong API annotation 4.x, `@Argument` có các thuộc tính `index`, `description` và `defaultValue`. Annotation này **không có thuộc tính `required`**.
+In the 4.x annotation API, `@Argument` has the attributes `index`, `description`, and `defaultValue`. This annotation **does not have a `required` attribute**.
 
-Nếu không khai báo `defaultValue`, argument theo vị trí phải được cung cấp khi gọi command. Ví dụ:
+If `defaultValue` is not declared, the positional argument must be provided when invoking the command. For example:
 
 ```java
-@Command(name = "user show", description = "Xem thông tin người dùng")
+@Command(name = "user show", description = "Show user information")
 public String showUser(
-        @Argument(index = 0, description = "Mã người dùng") String userId) {
+        @Argument(index = 0, description = "User ID") String userId) {
     return "User ID: " + userId;
 }
 ```
 
-Lệnh hợp lệ:
+Valid command:
 
 ```text
 user show 42
 ```
 
-Nếu gọi `user show` mà không có mã người dùng, Spring Shell không có giá trị để bind vào argument bắt buộc và sẽ báo lỗi trước khi gọi method.
+If you invoke `user show` without a user ID, Spring Shell has no value to bind to the required argument and will report an error before invoking the method.
 
-### Làm cho argument có thể bỏ qua
+### Making an Argument Optional
 
-Để cho phép người dùng bỏ qua argument, khai báo `defaultValue`:
+To allow the user to omit an argument, declare `defaultValue`:
 
 ```java
-@Command(name = "greet", description = "Chào người dùng")
+@Command(name = "greet", description = "Greet the user")
 public String greet(
-        @Argument(index = 0, description = "Tên người dùng", defaultValue = "World") String name) {
+        @Argument(index = 0, description = "User name", defaultValue = "World") String name) {
     return "Hello " + name;
 }
 ```
 
-Hai cách gọi đều hợp lệ:
+Both invocations are valid:
 
 ```text
 greet
 greet Alice
 ```
 
-Khi người dùng gọi `greet`, tham số `name` nhận `World`. Khi gọi `greet Alice`, giá trị được cung cấp trực tiếp sẽ thay thế giá trị mặc định.
+When the user invokes `greet`, the `name` parameter receives `World`. When invoking `greet Alice`, the directly supplied value replaces the default value.
 
-Không có `@Argument(required = false)`. Với argument vị trí, `defaultValue` là cách khai báo một giá trị có thể được dùng khi người gọi không cung cấp token tương ứng.
+There is no `@Argument(required = false)`. For positional arguments, `defaultValue` is the way to declare a fallback value used when the caller does not provide the corresponding token.
 
-## 3. Option bắt buộc
+## 3. Required Options
 
-Trong `@Option`, thuộc tính `required` quyết định người dùng có phải cung cấp option đó hay không. Giá trị mặc định của `required` là `false`.
+In `@Option`, the `required` attribute determines whether the user must supply that option. The default value of `required` is `false`.
 
-Nếu một option là điều kiện để command hoạt động, hãy đặt `required = true`:
+If an option is a condition for the command to operate, set `required = true`:
 
 ```java
-@Command(name = "backup", description = "Tạo bản sao lưu")
+@Command(name = "backup", description = "Create a backup")
 public String backup(
         @Option(longName = "destination", required = true,
-                description = "Thư mục lưu bản sao lưu") String destination) {
+                description = "Directory to store the backup") String destination) {
     return "Backup destination: " + destination;
 }
 ```
 
-Lệnh cần có option `--destination`:
+The command requires the `--destination` option:
 
 ```text
 backup --destination ./backups
 ```
 
-Nếu bỏ option:
+If the option is omitted:
 
 ```text
 backup
 ```
 
-Spring Shell báo thiếu option bắt buộc và không gọi method `backup`. Đây là kiểm tra sự hiện diện của option ở tầng command binding, trước khi nghiệp vụ chạy.
+Spring Shell reports a missing required option and does not invoke the `backup` method. This presence check happens at the command binding layer before business logic runs.
 
-Có thể dùng tên ngắn và tên dài cho cùng option:
+You can use both a short name and a long name for the same option:
 
 ```java
 @Option(shortName = 'd', longName = "destination", required = true)
 String destination
 ```
 
-Khi đó người dùng có thể viết `-d ./backups` hoặc `--destination ./backups`.
+Then the user can write `-d ./backups` or `--destination ./backups`.
 
-## 4. Option tùy chọn
+## 4. Optional Options
 
-Vì `required` mặc định là `false`, option có thể bị bỏ qua nếu không khai báo thuộc tính này:
+Because `required` defaults to `false`, an option can be omitted if this attribute is not declared:
 
 ```java
-@Command(name = "report list", description = "Liệt kê báo cáo")
+@Command(name = "report list", description = "List reports")
 public String listReports(
-        @Option(longName = "status", description = "Lọc theo trạng thái") String status) {
+        @Option(longName = "status", description = "Filter by status") String status) {
     if (status == null) {
-        return "Liệt kê tất cả báo cáo";
+        return "Listing all reports";
     }
-    return "Liệt kê báo cáo có trạng thái " + status;
+    return "Listing reports with status " + status;
 }
 ```
 
-Hai cách gọi:
+Two invocations:
 
 ```text
 report list
 report list --status READY
 ```
 
-Khi không truyền option tùy chọn không có default, tham số kiểu tham chiếu như `String` có thể nhận `null`; vì vậy cần xử lý trường hợp vắng mặt trước khi sử dụng. Với tham số số hoặc boolean có thể vắng mặt, nên cân nhắc kiểu wrapper như `Integer` và `Boolean` để biểu diễn rõ trạng thái không có giá trị. Kiểu primitive như `int` và `boolean` không thể chứa `null`.
+When an optional option without a default is omitted, reference-type parameters such as `String` can receive `null`; therefore, handle the absent case before using it. For numeric or boolean parameters that may be absent, consider wrapper types like `Integer` and `Boolean` to clearly represent the absence of a value. Primitive types like `int` and `boolean` cannot hold `null`.
 
-### Tùy chọn không có giá trị mặc định khác với option có giá trị rỗng
+### Options Without a Default Differ from Options with an Empty Value
 
-Hai lệnh sau biểu thị hai tình huống khác nhau:
+The following two commands represent two different situations:
 
 ```text
 report list
 report list --status ""
 ```
 
-Lệnh thứ nhất bỏ qua option `status`. Lệnh thứ hai có truyền option nhưng giá trị là chuỗi rỗng. Nếu nghiệp vụ cần phân biệt hai tình huống, hãy kiểm tra giá trị sau binding và quy định rõ cách xử lý chuỗi rỗng.
+The first command omits the `status` option. The second command passes the option, but its value is an empty string. If business logic needs to distinguish between these two cases, check the value after binding and clearly define how empty strings are handled.
 
-## 5. Giá trị mặc định cho option
+## 5. Default Values for Options
 
-Khi option thường có một giá trị được dùng trong phần lớn trường hợp, khai báo `defaultValue` để người dùng không phải nhập lại:
+When an option usually takes a common value in most cases, declare `defaultValue` so users do not have to re-enter it:
 
 ```java
-@Command(name = "report export", description = "Xuất báo cáo")
+@Command(name = "report export", description = "Export report")
 public String exportReport(
-        @Option(longName = "format", description = "Định dạng file", defaultValue = "csv") String format,
-        @Option(longName = "output", description = "Đường dẫn file", defaultValue = "./report.csv") String output) {
+        @Option(longName = "format", description = "File format", defaultValue = "csv") String format,
+        @Option(longName = "output", description = "File path", defaultValue = "./report.csv") String output) {
     return "Export report as " + format + " to " + output;
 }
 ```
 
-Có thể gọi command mà không chỉ định option:
+The command can be called without specifying the options:
 
 ```text
 report export
 ```
 
-Spring Shell bind `format` thành `csv` và `output` thành `./report.csv`. Người dùng vẫn có thể ghi đè mặc định:
+Spring Shell binds `format` to `csv` and `output` to `./report.csv`. Users can still override the defaults:
 
 ```text
 report export --format json --output ./report.json
 ```
 
-Giá trị được truyền rõ ràng trên dòng lệnh sẽ được dùng thay cho giá trị mặc định.
+The value explicitly passed on the command line is used instead of the default value.
 
-Giá trị của `defaultValue` trong annotation có kiểu `String`. Nếu tham số method là `Integer`, `Boolean`, enum hoặc một kiểu khác có converter tương ứng, Spring Shell chuyển đổi chuỗi mặc định sang kiểu tham số khi binding. Vì vậy, giá trị mặc định phải có định dạng phù hợp với kiểu dữ liệu.
+The `defaultValue` attribute on the annotation is of type `String`. If the method parameter is `Integer`, `Boolean`, an enum, or another type with a corresponding converter, Spring Shell converts the default string to the parameter type during binding. Therefore, the default value must be formatted compatibly with the data type.
 
-Hãy chọn một chính sách rõ ràng cho mỗi option. `required = true` yêu cầu người dùng truyền option; `defaultValue` có ý nghĩa khi người dùng bỏ qua option. Tránh khai báo cả hai cùng lúc vì một thuộc tính yêu cầu sự hiện diện trong khi thuộc tính kia nhằm cung cấp giá trị khi vắng mặt.
+Choose a clear policy for each option. `required = true` requires the user to pass the option; `defaultValue` is meaningful when the user omits the option. Avoid declaring both at the same time because one attribute demands presence while the other provides a value when absent.
 
-## 6. Giá trị mặc định cho argument
+## 6. Default Values for Arguments
 
-`@Argument` cũng hỗ trợ `defaultValue`. Cách dùng giống option: khi người dùng không cung cấp argument ở vị trí đó, Spring Shell sử dụng giá trị mặc định.
+`@Argument` also supports `defaultValue`. Usage is the same as with options: when the user does not provide the argument at that position, Spring Shell uses the default value.
 
 ```java
-@Command(name = "server start", description = "Khởi động máy chủ")
+@Command(name = "server start", description = "Start the server")
 public String startServer(
         @Argument(index = 0, description = "Profile", defaultValue = "local") String profile,
         @Argument(index = 1, description = "Port", defaultValue = "8080") Integer port) {
@@ -203,97 +203,97 @@ public String startServer(
 }
 ```
 
-Ví dụ:
+Examples:
 
 ```text
 server start
 ```
 
-Sử dụng `profile=local` và `port=8080`.
+Uses `profile=local` and `port=8080`.
 
 ```text
 server start production 9090
 ```
 
-Sử dụng `profile=production` và `port=9090`.
+Uses `profile=production` and `port=9090`.
 
-Với argument vị trí, cần giữ đúng thứ tự index. Nếu muốn người dùng chỉ thay đổi một giá trị ở vị trí sau, hãy cân nhắc dùng option có tên để tránh phải truyền lại các argument trước đó.
+For positional arguments, the index order must be preserved. If you want users to change only a value at a later position, consider using a named option to avoid having to pass earlier arguments again.
 
-## 7. Bắt buộc, tùy chọn và mặc định: bảng đối chiếu
+## 7. Required, Optional, and Default: Comparison Table
 
-| Nhu cầu | Khai báo | Khi người dùng bỏ qua |
+| Need | Declaration | When omitted by user |
 |---|---|---|
-| Argument bắt buộc | `@Argument(index = 0)` | Thiếu argument, command không được gọi |
-| Argument có mặc định | `@Argument(index = 0, defaultValue = "local")` | Nhận `local` |
-| Option bắt buộc | `@Option(longName = "project", required = true)` | Thiếu option, command không được gọi |
-| Option tùy chọn | `@Option(longName = "verbose")` hoặc `required = false` | Không có giá trị do người dùng truyền; xử lý trường hợp vắng mặt |
-| Option có mặc định | `@Option(longName = "format", defaultValue = "json")` | Nhận `json` |
+| Required argument | `@Argument(index = 0)` | Missing argument, command is not invoked |
+| Argument with default | `@Argument(index = 0, defaultValue = "local")` | Receives `local` |
+| Required option | `@Option(longName = "project", required = true)` | Missing option, command is not invoked |
+| Optional option | `@Option(longName = "verbose")` or `required = false` | No user-supplied value; handle absent case |
+| Option with default | `@Option(longName = "format", defaultValue = "json")` | Receives `json` |
 
-Hãy nhớ rằng `required` chỉ có trên `@Option`. `@Argument` dùng `defaultValue` để cho phép bỏ qua vị trí đó.
+Remember that `required` only exists on `@Option`. `@Argument` uses `defaultValue` to allow omitting that position.
 
-## 8. Boolean option có thể hoạt động như một flag
+## 8. Boolean Options Can Act as Flags
 
-Trong Spring Shell 4.0.4, option kiểu `boolean` hoặc `Boolean` có thể được dùng như một flag không kèm giá trị. Khi người dùng chỉ ghi tên option, Spring Shell đặt giá trị thành `true`:
+In Spring Shell 4.0.4, options of type `boolean` or `Boolean` can be used as a flag without an accompanying value. When the user writes only the option name, Spring Shell sets the value to `true`:
 
 ```text
 deploy --dry-run
 ```
 
-Nếu muốn truyền tường minh, có thể dùng:
+If you want to pass it explicitly, you can use:
 
 ```text
 deploy --dry-run=false
 deploy --dry-run false
 ```
 
-Khi token tiếp theo sau một boolean option là `true` hoặc `false` (không phân biệt chữ hoa/thường), parser nhận token đó làm giá trị boolean. Nếu token tiếp theo là từ khác, parser giữ nó làm argument thay vì tự coi đó là giá trị boolean. Các option không phải boolean vẫn cần một giá trị khi xuất hiện.
+When the token immediately following a boolean option is `true` or `false` (case-insensitive), the parser takes that token as the boolean value. If the next token is any other word, the parser keeps it as an argument rather than treating it as a boolean value. Non-boolean options still require a value when present.
 
-Nếu muốn `dry-run` mặc định tắt và chỉ bật khi người dùng truyền giá trị, có thể viết:
+If you want `dry-run` off by default and enabled only when the user passes it, you can write:
 
 ```java
 @Option(longName = "dry-run", defaultValue = "false") Boolean dryRun
 ```
 
-Khi gọi `deploy`, `dryRun` là `false`. Khi gọi `deploy --dry-run`, giá trị là `true`; khi gọi `deploy --dry-run false`, giá trị là `false`.
+When invoking `deploy`, `dryRun` is `false`. When invoking `deploy --dry-run`, the value is `true`; when invoking `deploy --dry-run false`, the value is `false`.
 
-## 9. Chọn kiểu dữ liệu phù hợp cho tham số tùy chọn
+## 9. Choosing the Right Data Type for Optional Parameters
 
-Kiểu Java ảnh hưởng đến cách ứng dụng xử lý trường hợp tham số không xuất hiện:
+The Java type affects how the application handles cases where the parameter is absent:
 
-| Kiểu tham số | Khi phù hợp | Lưu ý |
+| Parameter type | When appropriate | Notes |
 |---|---|---|
-| `String` | Văn bản tùy chọn | Có thể kiểm tra `null` và chuỗi rỗng riêng biệt |
-| `Integer`, `Long`, `BigDecimal` | Số có thể vắng mặt | Wrapper cho phép biểu diễn `null` khi không có giá trị |
-| `int`, `long`, `double` | Giá trị luôn phải có hoặc đã có default | Primitive không biểu diễn được `null` |
-| `Boolean` | Trạng thái true/false có thể vắng mặt | Có thể phân biệt chưa cung cấp với true/false khi không đặt default |
-| `boolean` | Giá trị luôn có hoặc có default rõ ràng | Primitive không biểu diễn được `null` |
-| Enum | Một tập giá trị đã định nghĩa | Giá trị nhập hoặc default phải chuyển đổi được sang enum |
+| `String` | Optional text | Can check `null` and empty string separately |
+| `Integer`, `Long`, `BigDecimal` | Number that may be absent | Wrappers allow representing `null` when no value is given |
+| `int`, `long`, `double` | Value must always be present or has a default | Primitives cannot represent `null` |
+| `Boolean` | True/false state that may be absent | Can distinguish omitted from true/false when no default is set |
+| `boolean` | Value is always present or has an explicit default | Primitives cannot represent `null` |
+| Enum | A predefined set of values | Input or default value must be convertible to the enum |
 
-Ví dụ dùng `Boolean` để biểu diễn ba trạng thái:
+Example using `Boolean` to represent three states:
 
 ```java
-@Command(name = "cache inspect", description = "Kiểm tra cache")
+@Command(name = "cache inspect", description = "Inspect cache")
 public String inspectCache(
-        @Option(longName = "enabled", description = "Lọc theo trạng thái cache") Boolean enabled) {
+        @Option(longName = "enabled", description = "Filter by cache status") Boolean enabled) {
     if (enabled == null) {
-        return "Không lọc theo trạng thái";
+        return "Not filtering by status";
     }
-    return enabled ? "Chỉ cache đang bật" : "Chỉ cache đang tắt";
+    return enabled ? "Enabled caches only" : "Disabled caches only";
 }
 ```
 
-Với kiểu wrapper, method có thể phân biệt người dùng không đưa option với trường hợp người dùng truyền `true` hoặc `false`. Nếu đặt `defaultValue`, trạng thái vắng mặt sẽ được thay bằng giá trị mặc định và không còn biểu diễn thành `null`.
+With a wrapper type, the method can distinguish when the user omitted the option from when the user passed `true` or `false`. If `defaultValue` is set, the absent state is replaced by the default value and is no longer represented as `null`.
 
-## 10. Giá trị mặc định không thay thế validation
+## 10. Default Values Do Not Replace Validation
 
-`required` kiểm tra sự hiện diện của option. `defaultValue` cung cấp giá trị khi người dùng bỏ qua tham số. Cả hai không tự xác nhận dữ liệu có hợp lệ theo nghiệp vụ hay không.
+`required` checks the presence of the option. `defaultValue` provides a value when the user omits the parameter. Neither automatically verifies that the data is valid according to business rules.
 
-Ví dụ, `--replicas 0` vẫn có thể hiện diện đầy đủ nhưng không phù hợp nếu hệ thống yêu cầu ít nhất một replica. Có thể kết hợp Bean Validation để kiểm tra miền giá trị:
+For example, `--replicas 0` is fully present yet invalid if the system requires at least one replica. You can combine Bean Validation to check value ranges:
 
 ```java
 import jakarta.validation.constraints.Min;
 
-@Command(name = "deploy", description = "Triển khai ứng dụng")
+@Command(name = "deploy", description = "Deploy the application")
 public String deploy(
         @Option(longName = "replicas", required = true)
         @Min(1) Integer replicas) {
@@ -301,61 +301,61 @@ public String deploy(
 }
 ```
 
-Khi thiếu `--replicas`, kiểm tra required phát hiện option chưa được cung cấp. Khi truyền `--replicas 0`, option có mặt nhưng vi phạm `@Min(1)`. Hai lỗi này có nguyên nhân khác nhau và nên được trình bày rõ cho người dùng.
+When `--replicas` is missing, the `required` check detects that the option was not supplied. When `--replicas 0` is passed, the option is present but violates `@Min(1)`. These two errors have different causes and should be presented clearly to the user.
 
-Tương tự, nếu default là `-1` trong khi `@Min(1)` yêu cầu giá trị ít nhất bằng `1`, command có thể luôn thất bại khi người dùng bỏ qua option. Hãy bảo đảm giá trị mặc định cũng thỏa mãn mọi ràng buộc validation.
+Similarly, if the default is `-1` while `@Min(1)` requires a value of at least `1`, the command will always fail whenever the user omits the option. Make sure default values also satisfy all validation constraints.
 
-## 11. Thiết kế tham số dễ sử dụng
+## 11. Designing User-Friendly Parameters
 
-Khi quyết định tham số nào bắt buộc, tùy chọn hoặc có mặc định, hãy dựa trên ý nghĩa nghiệp vụ:
+When deciding which parameters should be required, optional, or have defaults, base the decision on business semantics:
 
-- **Bắt buộc** khi command không thể thực hiện đúng nếu thiếu dữ liệu, chẳng hạn mã người dùng cần xem hoặc thư mục đích khi xuất dữ liệu.
-- **Tùy chọn** khi có thể thực hiện hành động hợp lệ mà không cần tham số, chẳng hạn bộ lọc trạng thái hoặc từ khóa tìm kiếm.
-- **Có mặc định** khi ứng dụng có một lựa chọn hợp lý, an toàn và dễ hiểu cho phần lớn lần gọi, chẳng hạn định dạng CSV hoặc số lần thử mặc định.
+- **Required** when the command cannot execute properly without the data, such as the ID of the user to view or the destination directory when exporting data.
+- **Optional** when a valid action can be performed without the parameter, such as a status filter or search keyword.
+- **Defaulted** when the application has a sensible, safe, and intuitive choice for most invocations, such as CSV format or a default retry count.
 
-Không nên đặt default chỉ để tránh lỗi thiếu dữ liệu nếu giá trị đó có thể dẫn đến hành động sai. Ví dụ, không nên tự chọn một tài khoản hoặc một môi trường production khi người gọi chưa chỉ định đối tượng đích. Với thao tác có ảnh hưởng lớn, bắt buộc truyền đối tượng hoặc yêu cầu xác nhận rõ ràng thường dễ hiểu hơn.
+Do not set a default just to avoid missing-data errors if that value could lead to the wrong action. For instance, avoid automatically picking an account or a production environment when the caller has not specified a target. For high-impact operations, requiring the target explicitly or asking for explicit confirmation is clearer.
 
-Ưu tiên named option khi command có nhiều tham số hoặc các giá trị dễ bị nhầm thứ tự. Dùng positional argument cho một vài giá trị cốt lõi, có vị trí ổn định và dễ đọc.
+Prefer named options when a command has many parameters or values whose order is easy to mix up. Use positional arguments for a few core values with a stable, readable order.
 
-## 12. Bài tập thực hành
+## 12. Practice Exercise
 
-Xây dựng command `report generate` cho hệ thống báo cáo. Command cần nhận:
+Build a `report generate` command for a reporting system. The command should accept:
 
-- Mã báo cáo: bắt buộc.
-- Định dạng: tùy chọn, mặc định `csv`.
-- Số dòng tối đa: tùy chọn, mặc định `100`.
-- Chỉ xem trước: tùy chọn, mặc định `false`.
-- Thư mục xuất file: bắt buộc.
+- Report ID: required.
+- Format: optional, defaults to `csv`.
+- Maximum rows: optional, defaults to `100`.
+- Preview only: optional, defaults to `false`.
+- Output directory: required.
 
-Hãy thực hiện:
+Carry out the following steps:
 
-1. Khai báo mã báo cáo bằng `@Argument(index = 0)` không có default.
-2. Khai báo `format` bằng `@Option(defaultValue = "csv")`.
-3. Khai báo `limit` bằng `@Option(defaultValue = "100") Integer`.
-4. Khai báo `preview` bằng `@Option(defaultValue = "false") Boolean`.
-5. Khai báo `output` bằng `@Option(required = true)`.
-6. Chạy command với đầy đủ tham số và với các option được bỏ qua để quan sát default.
-7. Bỏ mã báo cáo hoặc `output` để quan sát lỗi thiếu tham số bắt buộc.
-8. Truyền `--limit 0` và bổ sung `@Min(1)` để phân biệt lỗi validation với lỗi thiếu option.
-9. Ghi lại giá trị method nhận được trong từng trường hợp.
+1. Declare the report ID with `@Argument(index = 0)` and no default.
+2. Declare `format` with `@Option(defaultValue = "csv")`.
+3. Declare `limit` with `@Option(defaultValue = "100") Integer`.
+4. Declare `preview` with `@Option(defaultValue = "false") Boolean`.
+5. Declare `output` with `@Option(required = true)`.
+6. Run the command with all parameters and with optional options omitted to observe the defaults.
+7. Omit the report ID or `output` to observe missing required parameter errors.
+8. Pass `--limit 0` and add `@Min(1)` to distinguish validation errors from missing-option errors.
+9. Record the values received by the method in each case.
 
-**Kết quả cần nộp:** source code command, bảng tham số và quy tắc bắt buộc/tùy chọn/default, các lệnh chạy thử và output tương ứng.
+**Deliverables:** command source code, a parameter table showing required/optional/default rules, test commands, and corresponding output.
 
-## 13. Checklist trước khi công bố command
+## 13. Pre-Release Command Checklist
 
-- [ ] Đã phân biệt argument vị trí với option có tên.
-- [ ] Argument bắt buộc có index và không có default không cần thiết.
-- [ ] Argument có thể bỏ qua đã được khai báo `defaultValue`.
-- [ ] Option bắt buộc dùng `required = true`.
-- [ ] Option tùy chọn có cách xử lý rõ ràng khi không được truyền.
-- [ ] Giá trị mặc định phù hợp với kiểu Java và quy tắc nghiệp vụ.
-- [ ] Kiểu wrapper được cân nhắc khi cần phân biệt giá trị vắng mặt với `false` hoặc `0`.
-- [ ] Đã kiểm tra quy tắc khi option xuất hiện: boolean có thể dùng như flag, các option khác cần giá trị.
-- [ ] Đã thử cả trường hợp người dùng bỏ qua và ghi đè giá trị mặc định.
-- [ ] Default cũng thỏa mãn các ràng buộc validation.
-- [ ] Thông báo lỗi giúp người dùng biết tham số nào còn thiếu hoặc không hợp lệ.
+- [ ] Positional arguments are separated from named options.
+- [ ] Required arguments have an index and no unnecessary defaults.
+- [ ] Skippable arguments declare `defaultValue`.
+- [ ] Required options use `required = true`.
+- [ ] Optional options handle the omitted case cleanly.
+- [ ] Default values match the Java type and business rules.
+- [ ] Wrapper types are considered when distinguishing absent values from `false` or `0`.
+- [ ] Presence rules are checked: booleans can act as flags, other options require values.
+- [ ] Tested both omitting and overriding default values.
+- [ ] Defaults also satisfy validation constraints.
+- [ ] Error messages clearly tell users which parameter is missing or invalid.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell Reference Documentation — Command Syntax](https://docs.spring.io/spring-shell/reference/commands/syntax.html)
 - [Spring Shell API — `@Argument`](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/annotation/Argument.html)

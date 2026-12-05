@@ -1,31 +1,31 @@
-# Chuẩn bị Resource âm thanh và kiểm tra định dạng đầu vào
+# Preparing Audio Resources and Validating Input Formats
 
-Trong module **SPRING_AI_CORE**, ứng dụng Spring Boot có thể dùng Spring AI để tích hợp các mô hình hội thoại và những năng lực AI liên quan. Với tác vụ âm thanh như chuyển giọng nói thành văn bản, dữ liệu đầu vào thường được biểu diễn dưới dạng `Resource` để tầng tích hợp có thể đọc nội dung file. `Resource` giúp tách cách lưu trữ file khỏi cách gọi model, nhưng bản thân nó không xác minh file có phải âm thanh hợp lệ, codec có được hỗ trợ hay thời lượng có nằm trong giới hạn hay không.
+In the **SPRING_AI_CORE** module, a Spring Boot application can use Spring AI to integrate conversational models and related AI capabilities. For audio tasks such as speech-to-text, input data is typically represented as a `Resource` so the integration layer can read the file content. `Resource` decouples how a file is stored from how a model is invoked, but by itself it does not verify whether a file is valid audio, whether the codec is supported, or whether the duration is within limits.
 
-Trước khi gửi audio đến provider, ứng dụng cần kiểm tra file, xác định container/codec thực tế, đo thời lượng và các thông số kỹ thuật, rồi tạo một `Resource` có vòng đời phù hợp với thao tác đọc. Việc kiểm tra này tránh gửi nhầm định dạng, giảm lỗi provider, kiểm soát chi phí và bảo vệ hệ thống trước file tải lên không đáng tin cậy.
+Before sending audio to a provider, the application needs to validate the file, determine the actual container/codec, measure duration and technical parameters, and create a `Resource` whose lifecycle matches the read operation. This validation avoids sending the wrong format, reduces provider errors, controls costs, and protects the system against untrusted uploads.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích vai trò của Spring `Resource` khi truyền dữ liệu âm thanh.
-- Chọn `FileSystemResource`, `ByteArrayResource`, `ClassPathResource` hoặc `InputStreamResource` theo vòng đời dữ liệu.
-- Phân biệt phần mở rộng, MIME type, container và codec âm thanh.
-- Kiểm tra kích thước, chữ ký file, thời lượng, sample rate, số kênh và codec.
-- Chuẩn hóa hoặc chuyển mã audio khi provider yêu cầu định dạng khác.
-- Quản lý file tạm, stream, quyền truy cập và dữ liệu nhạy cảm trước khi gọi provider.
+- Explain the role of Spring `Resource` when passing audio data.
+- Choose `FileSystemResource`, `ByteArrayResource`, `ClassPathResource`, or `InputStreamResource` based on data lifecycle.
+- Distinguish file extensions, MIME types, containers, and audio codecs.
+- Validate size, file signatures, duration, sample rate, channel count, and codec.
+- Normalize or transcode audio when a provider requires a different format.
+- Manage temporary files, streams, access permissions, and sensitive data before calling a provider.
 
-## 1. Vì sao phải chuẩn bị audio trước khi gọi model?
+## 1. Why Prepare Audio Before Calling a Model?
 
-Một file có tên `meeting.mp3` chưa chắc là MP3 hợp lệ. Phần mở rộng có thể bị đổi, MIME type do trình duyệt gửi có thể không chính xác, file có thể bị cắt cụt hoặc chứa codec mà endpoint không hỗ trợ. Nếu ứng dụng chỉ tạo `Resource` rồi gửi thẳng đến provider, lỗi có thể xuất hiện muộn trong quá trình gọi API, gây khó chẩn đoán và lãng phí thời gian hoặc chi phí.
+A file named `meeting.mp3` is not guaranteed to be a valid MP3. The extension may have been renamed, the MIME type sent by the browser may be inaccurate, or the file may be truncated or contain a codec unsupported by the endpoint. If an application merely wraps a `Resource` and sends it straight to the provider, errors may surface late during the API call, making diagnosis difficult and wasting time or cost.
 
-Quy trình chuẩn bị nên có các bước:
+The preparation workflow should include these steps:
 
-1. Xác thực người dùng và quyền tải lên/xử lý file.
-2. Kiểm tra file rỗng, kích thước và giới hạn upload.
-3. Nhận diện định dạng thực tế bằng nội dung file, không chỉ dựa vào tên hoặc header do client gửi.
-4. Phân tích container, codec, thời lượng, sample rate và số kênh.
-5. Đối chiếu với khả năng của model, provider API và Spring AI integration đang dùng.
-6. Chuyển mã hoặc chuẩn hóa nếu cần, sau đó tạo `Resource` phù hợp.
-7. Gửi đến provider trong thời gian file còn tồn tại và giải phóng tài nguyên sau khi hoàn tất.
+1. Authenticate the user and verify upload/processing permissions.
+2. Check for an empty file, file size, and upload limits.
+3. Detect the actual format from file contents rather than relying solely on the filename or client-sent headers.
+4. Inspect container, codec, duration, sample rate, and channel count.
+5. Cross-check against the capabilities of the model, provider API, and Spring AI integration in use.
+6. Transcode or normalize if needed, then create an appropriate `Resource`.
+7. Send to the provider while the file still exists and release resources once completed.
 
 ```mermaid
 flowchart TD
@@ -43,22 +43,22 @@ flowchart TD
     J --> K[Delete temporary files]
 ```
 
-## 2. Resource trong Spring biểu diễn dữ liệu âm thanh như thế nào?
+## 2. How Spring `Resource` Represents Audio Data
 
-`org.springframework.core.io.Resource` là abstraction của Spring để truy cập nội dung từ nhiều nguồn. Một API nhận `Resource` có thể đọc file mà không cần biết dữ liệu đến từ upload, classpath hay hệ thống tệp. Các implementation thường gặp:
+`org.springframework.core.io.Resource` is Spring's abstraction for accessing content from various sources. An API accepting `Resource` can read a file without knowing whether the data comes from an upload, the classpath, or the filesystem. Common implementations include:
 
-| Resource | Nguồn dữ liệu | Khi phù hợp | Lưu ý |
+| Resource | Data source | When appropriate | Notes |
 |---|---|---|---|
-| `FileSystemResource` | File trên hệ thống tệp. | File upload đã được staging hoặc file lớn cần đọc theo stream. | Có thể mở lại stream; file phải còn tồn tại trong suốt quá trình gọi. |
-| `ByteArrayResource` | Mảng byte trong bộ nhớ. | Audio nhỏ, giới hạn kích thước rõ ràng hoặc test. | Giữ toàn bộ file trong heap; không dùng tùy tiện cho file lớn. |
-| `InputStreamResource` | Một `InputStream` có sẵn. | Luồng dữ liệu chỉ đọc một lần trong một pipeline được kiểm soát. | Thường là one-shot; có thể không mở lại được và khó xác định content length. |
-| `ClassPathResource` | Tài nguyên đóng gói trong classpath/JAR. | Audio mẫu cho demo hoặc kiểm thử. | Không giả định resource nằm dưới dạng file vật lý; dùng `getInputStream()`. |
+| `FileSystemResource` | A file on the filesystem. | Staged upload files or large files that need streamed reading. | Stream can be reopened; the file must remain on disk throughout the call. |
+| `ByteArrayResource` | A byte array in memory. | Small audio, clearly bounded size, or tests. | Holds the entire file in heap; do not use indiscriminately for large files. |
+| `InputStreamResource` | An existing `InputStream`. | A data stream read only once in a controlled pipeline. | Often one-shot; may not be reopenable and makes content length hard to determine. |
+| `ClassPathResource` | Resources packaged on the classpath/JAR. | Sample audio for demos or testing. | Do not assume the resource is a physical file on disk; use `getInputStream()`. |
 
-`Resource` chỉ mô tả cách truy cập dữ liệu. Việc `resource.exists()` hoặc mở được `getInputStream()` không chứng minh nội dung là audio hợp lệ. Ứng dụng vẫn cần bước nhận diện và phân tích định dạng riêng.
+`Resource` only describes how to access the data. The fact that `resource.exists()` is true or `getInputStream()` succeeds does not prove the content is valid audio. The application still needs dedicated format detection and inspection steps.
 
-### 2.1. Tạo Resource từ MultipartFile
+### 2.1. Creating a `Resource` from `MultipartFile`
 
-Trong Spring MVC, file tải lên thường được nhận dưới dạng `MultipartFile`. Với file nhỏ và request được xử lý ngay, có thể lấy resource tương ứng:
+In Spring MVC, uploaded files are commonly received as `MultipartFile`. For small files and requests processed immediately, you can obtain the corresponding resource:
 
 ```java
 import org.springframework.core.io.Resource;
@@ -67,11 +67,11 @@ import org.springframework.web.multipart.MultipartFile;
 Resource audioResource = multipartFile.getResource();
 ```
 
-`MultipartFile.getResource()` cung cấp một `Resource` đại diện cho nội dung upload. Cách này tiện khi tầng xử lý tiêu thụ dữ liệu ngay trong vòng đời request. Nếu tác vụ chạy nền, cần retry, cần mở file nhiều lần hoặc file lớn, nên staging dữ liệu vào một file tạm có kiểm soát rồi dùng `FileSystemResource`.
+`MultipartFile.getResource()` provides a `Resource` representing the uploaded content. This is convenient when the processing layer consumes the data immediately within the request lifecycle. If the task runs in the background, needs retries, requires opening the file multiple times, or involves a large file, stage the data to a controlled temporary file and use `FileSystemResource`.
 
-Không giữ `MultipartFile` hoặc resource phụ thuộc vào request để xử lý bất đồng bộ sau khi request đã kết thúc, trừ khi ứng dụng đã sao chép dữ liệu sang vùng lưu trữ có vòng đời độc lập.
+Do not retain a `MultipartFile` or a request-scoped resource for asynchronous processing after the request completes unless the application has copied the data to storage with an independent lifecycle.
 
-### 2.2. ByteArrayResource cho dữ liệu nhỏ
+### 2.2. `ByteArrayResource` for Small Data
 
 ```java
 import org.springframework.core.io.ByteArrayResource;
@@ -86,83 +86,83 @@ Resource audioResource = new ByteArrayResource(audioBytes) {
 };
 ```
 
-`ByteArrayResource` hữu ích khi dữ liệu đã nằm trong bộ nhớ và kích thước được giới hạn trước. Việc override `getFilename()` có thể cần thiết nếu adapter/provider sử dụng tên file khi tạo multipart request. Tên file chỉ là metadata gợi ý, không thay thế kiểm tra định dạng thực tế.
+`ByteArrayResource` is useful when data is already in memory and size is bounded upfront. Overriding `getFilename()` may be necessary if the adapter/provider uses the filename when building a multipart request. The filename is only a metadata hint and does not replace real format validation.
 
-Tránh dùng `multipartFile.getBytes()` cho file lớn vì thao tác này nạp toàn bộ nội dung vào heap. Khi nhiều request tải file đồng thời, việc nhân bản audio vào bộ nhớ có thể gây áp lực GC hoặc `OutOfMemoryError`.
+Avoid calling `multipartFile.getBytes()` for large files because it loads the entire content into the heap. When multiple requests upload files concurrently, duplicating audio in memory can cause GC pressure or `OutOfMemoryError`.
 
-### 2.3. InputStreamResource và vấn đề đọc một lần
+### 2.3. `InputStreamResource` and the Single-Read Problem
 
-`InputStreamResource` phù hợp khi pipeline chắc chắn chỉ tiêu thụ stream một lần. Tuy nhiên, nhiều SDK hoặc HTTP client có thể cần biết kích thước, đọc lại nội dung khi retry hoặc mở stream trong một giai đoạn khác. Một resource one-shot có thể đã bị tiêu thụ trước khi request thực sự được gửi.
+`InputStreamResource` fits when a pipeline is guaranteed to consume the stream only once. However, many SDKs or HTTP clients need to know content length, re-read content on retry, or open the stream in a later stage. A one-shot resource may already be consumed before the actual request is sent.
 
-Với upload cần retry, tính toán hash, probe metadata và sau đó gửi provider, nên dùng file staging có thể mở lại. Nếu vẫn dùng `InputStreamResource`, cần xác định rõ ai sở hữu stream, ai đóng stream và có thể đọc bao nhiêu lần.
+For uploads requiring retries, hash calculation, metadata probing, and then sending to a provider, use a staged file that can be reopened. If you still use `InputStreamResource`, clearly define who owns the stream, who closes it, and how many times it can be read.
 
-## 3. Phân biệt phần mở rộng, MIME type, container và codec
+## 3. Distinguishing File Extensions, MIME Types, Containers, and Codecs
 
-Các khái niệm này liên quan nhưng không đồng nghĩa:
+These concepts are related but not synonymous:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Examples |
 |---|---|---|
-| Phần mở rộng | Hậu tố tên file do người tạo đặt. | `.wav`, `.mp3`, `.m4a`. |
-| MIME type | Nhãn loại nội dung được truyền qua HTTP hoặc metadata. | `audio/wav`, `audio/mpeg`, `audio/mp4`. |
-| Container | Cấu trúc đóng gói audio stream và có thể chứa metadata/nhiều track. | WAV, MP4/M4A, Ogg, WebM. |
-| Codec | Cách mã hóa/giải mã dữ liệu âm thanh bên trong container. | PCM, MP3, AAC, Opus, FLAC. |
+| File extension | Filename suffix set by the creator. | `.wav`, `.mp3`, `.m4a`. |
+| MIME type | Content type label transmitted over HTTP or metadata. | `audio/wav`, `audio/mpeg`, `audio/mp4`. |
+| Container | Structure wrapping the audio stream and potentially metadata/multiple tracks. | WAV, MP4/M4A, Ogg, WebM. |
+| Codec | Method used to encode/decode audio data inside the container. | PCM, MP3, AAC, Opus, FLAC. |
 
-Ví dụ, `.m4a` thường là file trong container MPEG-4 với audio codec như AAC hoặc ALAC. Hai file cùng MIME type `audio/mp4` có thể dùng codec khác nhau. Provider có thể chấp nhận container nhưng chỉ hỗ trợ một tập codec nhất định.
+For example, `.m4a` is typically a file in an MPEG-4 container with an audio codec such as AAC or ALAC. Two files with the same `audio/mp4` MIME type can use different codecs. A provider may accept a container while supporting only a specific set of codecs.
 
-Không dùng một trong ba thông tin phần mở rộng, MIME type hoặc codec để suy ra chắc chắn hai thông tin còn lại. Hãy kết hợp kiểm tra header file và công cụ phân tích media để xác định cấu trúc thực tế.
+Do not use any one of extension, MIME type, or codec to infer the other two with certainty. Combine file header checks with media inspection tools to determine the actual structure.
 
-## 4. Các định dạng âm thanh thường gặp
+## 4. Common Audio Formats
 
-Bảng sau là tham khảo về container/codec phổ biến. Khả năng nhận file phải được đối chiếu với endpoint và model cụ thể; không có một danh sách định dạng chung cho mọi provider.
+The following table is a reference for common containers/codecs. File acceptance must be checked against the specific endpoint and model; there is no universal format list across all providers.
 
-| Định dạng thường gặp | Container/codec thường thấy | MIME type thường gặp | Lưu ý |
+| Common format | Typical container/codec | Common MIME type | Notes |
 |---|---|---|---|
-| WAV | Container RIFF/WAVE; thường chứa PCM hoặc codec khác. | `audio/wav`, đôi khi `audio/x-wav`. | Dễ xử lý nhưng file PCM không nén có thể rất lớn. |
-| MP3 | MPEG audio layer III. | `audio/mpeg`. | Phổ biến; metadata ID3 có thể có hoặc không. |
-| M4A | Container MPEG-4; thường AAC hoặc ALAC. | `audio/mp4`. | Cần kiểm tra codec thực tế và giới hạn API. |
-| OGG | Container Ogg; có thể chứa Vorbis hoặc Opus. | `audio/ogg`. | Tên container không xác định codec duy nhất. |
-| WebM | Container WebM; thường dùng Opus hoặc Vorbis cho audio. | `audio/webm`. | Có thể xuất hiện trong bản ghi trình duyệt. |
-| FLAC | Audio lossless trong định dạng FLAC. | `audio/flac`. | Chất lượng cao nhưng không phải API nào cũng nhận. |
-| AAC | Luồng AAC hoặc nằm trong container khác. | `audio/aac`. | Cần xác định payload là elementary stream hay được đóng gói. |
+| WAV | RIFF/WAVE container; usually contains PCM or another codec. | `audio/wav`, sometimes `audio/x-wav`. | Easy to process, though uncompressed PCM files can be very large. |
+| MP3 | MPEG audio layer III. | `audio/mpeg`. | Widely supported; ID3 metadata may or may not be present. |
+| M4A | MPEG-4 container; usually AAC or ALAC. | `audio/mp4`. | Verify actual codec and API limits. |
+| OGG | Ogg container; may contain Vorbis or Opus. | `audio/ogg`. | Container name alone does not uniquely identify the codec. |
+| WebM | WebM container; typically uses Opus or Vorbis for audio. | `audio/webm`. | Commonly produced by browser recordings. |
+| FLAC | Lossless audio in the FLAC format. | `audio/flac`. | High quality, though not accepted by every API. |
+| AAC | AAC stream or wrapped inside another container. | `audio/aac`. | Must determine whether payload is an elementary stream or containerized. |
 
-Một số API transcription nhận một tập file mở rộng giới hạn, chẳng hạn WAV, MP3, M4A, WebM hoặc FLAC; giới hạn chính xác thay đổi theo provider, model và endpoint. Hãy kiểm tra tài liệu của endpoint đang gọi thay vì dựa vào bảng tham khảo này.
+Some transcription APIs accept a limited set of file extensions, such as WAV, MP3, M4A, WebM, or FLAC; exact limits vary by provider, model, and endpoint. Always check the documentation of the endpoint being called rather than relying on this reference table.
 
-## 5. Kiểm tra upload trước khi tạo Resource
+## 5. Validating Uploads Before Creating a `Resource`
 
-Trước hết, xác thực những điều kiện có thể kiểm tra ngay từ request:
+First, validate conditions that can be checked directly from the request:
 
-- File không `null` và không rỗng.
-- Kích thước không vượt giới hạn của ứng dụng.
-- Người dùng có quyền gửi file cho chức năng đang gọi.
-- Số file và tổng dung lượng của một request nằm trong quota.
-- Tên file được chuẩn hóa và không được dùng trực tiếp làm đường dẫn.
+- The file is not `null` and not empty.
+- Size does not exceed the application's limit.
+- The user is authorized to upload files for the requested feature.
+- File count and total request size stay within quota.
+- The filename is sanitized and never used directly as a filesystem path.
 
-Ví dụ kiểm tra cơ bản:
+Example basic validation:
 
 ```java
 import org.springframework.web.multipart.MultipartFile;
 
 public void validateUploadEnvelope(MultipartFile file) {
     if (file == null || file.isEmpty()) {
-        throw new InvalidAudioException("File âm thanh đang rỗng");
+        throw new InvalidAudioException("Audio file is empty");
     }
 
     long maxBytes = 25L * 1024 * 1024;
     if (file.getSize() > maxBytes) {
-        throw new InvalidAudioException("File vượt giới hạn dung lượng");
+        throw new InvalidAudioException("File exceeds size limit");
     }
 }
 ```
 
-`25 MiB` chỉ là giới hạn minh họa do ứng dụng chọn. Cần đặt giới hạn đồng bộ ở reverse proxy, servlet container, multipart configuration và service. Kiểm tra `getSize()` chưa đủ: khi copy dữ liệu sang staging, vẫn nên đếm byte thực tế để phòng trường hợp metadata không khớp hoặc cấu hình upload bị sai.
+`25 MiB` is only an illustrative limit chosen by the application. Consistent limits should be configured across the reverse proxy, servlet container, multipart configuration, and service layer. Checking `getSize()` alone is not enough: while copying data to staging, still count actual bytes to guard against mismatched metadata or misconfigured uploads.
 
-Không trả lại tên đường dẫn nội bộ hoặc stack trace cho client. API nên trả mã lỗi và thông báo an toàn, ví dụ `AUDIO_FILE_TOO_LARGE`, `UNSUPPORTED_AUDIO_FORMAT` hoặc `AUDIO_DURATION_EXCEEDED`.
+Do not return internal path names or stack traces to the client. The API should return safe error codes and messages, such as `AUDIO_FILE_TOO_LARGE`, `UNSUPPORTED_AUDIO_FORMAT`, or `AUDIO_DURATION_EXCEEDED`.
 
-## 6. Nhận diện định dạng thực tế
+## 6. Detecting the Actual Format
 
-### 6.1. Không tin MIME type do client gửi
+### 6.1. Do Not Trust Client-Sent MIME Types
 
-`MultipartFile.getContentType()` thường phản ánh header do client khai báo. Nó có thể là `null`, `application/octet-stream` hoặc bị giả mạo. Có thể dùng thư viện nhận diện nội dung như Apache Tika để phát hiện loại file dựa trên byte đầu vào, nhưng kết quả MIME vẫn chỉ là bước đầu.
+`MultipartFile.getContentType()` typically reflects the header declared by the client. It can be `null`, `application/octet-stream`, or spoofed. A content-detection library like Apache Tika can detect file types from leading bytes, though the MIME result is still only a first step.
 
 ```java
 import java.io.IOException;
@@ -179,37 +179,37 @@ public String detectMimeType(MultipartFile file) throws IOException {
 }
 ```
 
-Đoạn mã minh họa cách dùng Tika để nhận diện nội dung. Nếu đọc stream trực tiếp từ upload, cần bảo đảm thao tác tiếp theo có thể mở lại stream hoặc staging file trước khi phân tích. Không chỉ so sánh MIME do Tika trả về rồi kết luận codec và thời lượng đã hợp lệ.
+This snippet illustrates using Tika for content detection. If reading the stream directly from an upload, ensure subsequent operations can reopen the stream or stage the file before inspection. Do not merely check the MIME returned by Tika and conclude that codec and duration are valid.
 
-### 6.2. Kiểm tra chữ ký file
+### 6.2. Checking File Signatures
 
-Một số container có magic bytes nhận diện được, ví dụ:
+Certain containers have recognizable magic bytes, for example:
 
-| Định dạng | Chữ ký thường gặp |
+| Format | Typical signature |
 |---|---|
-| WAV | `RIFF` ở đầu file và `WAVE` tại vị trí định danh định dạng. |
+| WAV | `RIFF` at the beginning of the file and `WAVE` at the format identifier offset. |
 | FLAC | `fLaC`. |
 | Ogg | `OggS`. |
-| MP4/M4A | Có cấu trúc box, thường thấy `ftyp` ở vùng đầu file. |
-| WebM/Matroska | EBML header, thường bắt đầu bằng `1A 45 DF A3`. |
-| MP3 | Có thể có `ID3` hoặc frame sync MPEG; không phải mọi file đều có ID3. |
+| MP4/M4A | Box structure, commonly showing `ftyp` near the start of the file. |
+| WebM/Matroska | EBML header, typically starting with `1A 45 DF A3`. |
+| MP3 | May start with `ID3` or an MPEG frame sync; not all files have ID3. |
 
-Chữ ký chỉ giúp nhận diện container sơ bộ. File có thể có header hợp lệ nhưng payload bị hỏng, không chứa audio stream hoặc dùng codec không được hỗ trợ. Không viết một bộ kiểm tra magic bytes đơn giản rồi xem đó là parser hoàn chỉnh.
+Signatures only provide preliminary container identification. A file can have a valid header while having a corrupted payload, containing no audio stream, or using an unsupported codec. Do not write a simple magic-bytes check and treat it as a complete parser.
 
-## 7. Probe codec, thời lượng và thông số audio
+## 7. Probing Codec, Duration, and Audio Parameters
 
-Sau khi nhận diện loại file, cần đọc metadata media:
+After identifying the file type, read the media metadata:
 
-- **Container/format:** WAV, MP4, Ogg, WebM hoặc định dạng tương ứng.
-- **Codec:** PCM, MP3, AAC, Opus, FLAC...
-- **Duration:** thời lượng audio thực tế.
-- **Sample rate:** số mẫu mỗi giây, ví dụ 16 kHz, 44.1 kHz hoặc 48 kHz.
-- **Channels:** mono, stereo hoặc nhiều kênh.
-- **Bit depth:** độ sâu mẫu với audio PCM.
-- **Bitrate:** tốc độ dữ liệu, đặc biệt hữu ích với audio nén.
-- **Stream count:** số audio stream và có track video hay không.
+- **Container/format:** WAV, MP4, Ogg, WebM, or the corresponding format.
+- **Codec:** PCM, MP3, AAC, Opus, FLAC, etc.
+- **Duration:** Actual audio duration.
+- **Sample rate:** Samples per second, e.g., 16 kHz, 44.1 kHz, or 48 kHz.
+- **Channels:** Mono, stereo, or multichannel.
+- **Bit depth:** Sample depth for PCM audio.
+- **Bitrate:** Data rate, especially useful for compressed audio.
+- **Stream count:** Number of audio streams and whether a video track is present.
 
-Có thể dùng `ffprobe` (thuộc FFmpeg) hoặc thư viện media phù hợp để đọc metadata. Nên bọc công cụ này sau một interface do ứng dụng định nghĩa:
+You can use `ffprobe` (from FFmpeg) or an appropriate media library to inspect metadata. Wrap this tool behind an application-defined interface:
 
 ```java
 import java.io.IOException;
@@ -231,13 +231,13 @@ public record AudioMetadata(
 ) {}
 ```
 
-`AudioProbe` và `AudioMetadata` là kiểu do ứng dụng định nghĩa. Implementation có thể chạy `ffprobe` trong tiến trình riêng hoặc dùng thư viện media. Nếu gọi executable ngoài, hãy dùng đường dẫn executable được cấu hình, truyền từng đối số riêng qua `ProcessBuilder`, không ghép tên file vào chuỗi lệnh shell. Đặt timeout cho tiến trình, giới hạn output, kiểm tra exit code và kết thúc process khi quá hạn.
+`AudioProbe` and `AudioMetadata` are application-defined types. The implementation may run `ffprobe` in a separate process or use a media library. When invoking an external executable, use a configured executable path, pass each argument individually via `ProcessBuilder`, and never concatenate filenames into a shell command string. Set a process timeout, bound output size, check the exit code, and terminate the process if it times out.
 
-Không dựa vào `javax.sound.sampled.AudioSystem` như một bộ giải mã phổ quát: hỗ trợ codec phụ thuộc provider/implementation Java và thường không bao phủ đầy đủ MP3, AAC hoặc Opus. Chọn probe/decoder có hỗ trợ đúng định dạng cần xử lý.
+Do not rely on `javax.sound.sampled.AudioSystem` as a universal decoder: codec support depends on Java providers/implementations and often does not cover MP3, AAC, or Opus completely. Choose a probe/decoder that supports the exact formats you need to process.
 
-### 7.1. Xác thực metadata theo chính sách
+### 7.1. Validating Metadata Against Policy
 
-Sau khi probe, so sánh metadata với giới hạn của ứng dụng và provider đích:
+After probing, compare metadata against application and target provider limits:
 
 ```java
 import java.time.Duration;
@@ -246,7 +246,7 @@ import java.util.Set;
 
 public void validateAudioMetadata(AudioMetadata metadata) {
     if (metadata == null) {
-        throw new InvalidAudioException("Không đọc được metadata âm thanh");
+        throw new InvalidAudioException("Unable to read audio metadata");
     }
 
     Set<String> allowedCodecs = Set.of("pcm_s16le", "mp3", "aac", "opus");
@@ -254,37 +254,37 @@ public void validateAudioMetadata(AudioMetadata metadata) {
     if (metadata.duration() == null
             || metadata.duration().isZero()
             || metadata.duration().isNegative()) {
-        throw new InvalidAudioException("Không xác định được thời lượng audio hợp lệ");
+        throw new InvalidAudioException("Unable to determine a valid audio duration");
     }
 
     if (metadata.duration().compareTo(Duration.ofMinutes(20)) > 0) {
-        throw new InvalidAudioException("Audio vượt giới hạn thời lượng");
+        throw new InvalidAudioException("Audio exceeds duration limit");
     }
 
     if (metadata.codec() == null
             || !allowedCodecs.contains(metadata.codec().toLowerCase(Locale.ROOT))) {
-        throw new InvalidAudioException("Codec âm thanh chưa được hỗ trợ");
+        throw new InvalidAudioException("Audio codec is not supported");
     }
 
     if (metadata.sampleRate() < 8_000 || metadata.sampleRate() > 48_000) {
-        throw new InvalidAudioException("Sample rate nằm ngoài giới hạn");
+        throw new InvalidAudioException("Sample rate is out of bounds");
     }
 
     if (metadata.channels() < 1 || metadata.channels() > 2) {
-        throw new InvalidAudioException("Số kênh âm thanh không được hỗ trợ");
+        throw new InvalidAudioException("Audio channel count is not supported");
     }
 }
 ```
 
-Các giới hạn 20 phút, codec và sample rate trong ví dụ chỉ minh họa chính sách của một ứng dụng. Phải thay bằng giới hạn thực tế của model/provider và yêu cầu sản phẩm. Ví dụ đã kiểm tra trường hợp `metadata` không tồn tại trước khi đọc các thuộc tính.
+The 20-minute limit, codecs, and sample rates in this example only illustrate one application's policy. Replace them with the actual limits of your model/provider and product requirements. The example checks whether `metadata` is null before reading its properties.
 
-Một file có thời lượng hợp lệ vẫn có thể chỉ chứa im lặng, tiếng ồn hoặc dữ liệu không giải mã được. Nếu tác vụ yêu cầu lời nói, có thể bổ sung bước phát hiện audio rỗng/im lặng và kiểm tra chất lượng tín hiệu. Không tự động từ chối mọi đoạn im lặng vì một số tác vụ như phân tích tiếng động có thể cần chúng.
+A file with a valid duration may still contain only silence, noise, or undecodable data. If the task requires speech, you can add a step to detect empty/silent audio and check signal quality. Do not automatically reject every silent segment, as some tasks such as ambient sound analysis may need them.
 
-## 8. Staging file an toàn và tạo FileSystemResource
+## 8. Staging Files Safely and Creating `FileSystemResource`
 
-Với file upload cần probe và gửi provider, staging vào thư mục tạm do ứng dụng kiểm soát giúp mở lại dữ liệu nhiều lần. Không dùng `getOriginalFilename()` làm tên file trên đĩa; hãy sinh tên ngẫu nhiên và giữ phần mở rộng nội bộ theo định dạng đã xác định nếu cần.
+For uploaded files that must be probed and sent to a provider, staging into an application-controlled temporary directory lets the data be reopened multiple times. Never use `getOriginalFilename()` as the filename on disk; generate a random name and keep an internal extension based on the detected format if needed.
 
-Ví dụ copy theo stream và kiểm tra lại giới hạn byte:
+Example of streaming copy while re-checking the byte limit:
 
 ```java
 import java.io.IOException;
@@ -313,13 +313,13 @@ public Path stageUpload(MultipartFile upload, Path stagingDirectory)
         while ((count = input.read(buffer)) != -1) {
             copied += count;
             if (copied > maxBytes) {
-                throw new InvalidAudioException("File vượt giới hạn dung lượng");
+                throw new InvalidAudioException("File exceeds size limit");
             }
             output.write(buffer, 0, count);
         }
 
         if (copied == 0) {
-            throw new InvalidAudioException("File âm thanh đang rỗng");
+            throw new InvalidAudioException("Audio file is empty");
         }
 
         return staged;
@@ -331,9 +331,9 @@ public Path stageUpload(MultipartFile upload, Path stagingDirectory)
 }
 ```
 
-`InvalidAudioException` trong ví dụ là exception do ứng dụng định nghĩa và nên kế thừa `RuntimeException`; chữ ký hàm có thể bổ sung exception cụ thể theo quy ước của dự án. Trong production, thư mục staging cần quyền truy cập hạn chế, dung lượng quota, chính sách dọn file mồ côi và thời hạn lưu trữ ngắn. Có thể đặt thư mục trên volume riêng với giới hạn dung lượng.
+`InvalidAudioException` in this example is an application-defined exception and should extend `RuntimeException`; method signatures can declare specific exceptions according to project conventions. In production, the staging directory needs restricted access permissions, disk quotas, an orphaned-file cleanup policy, and a short retention window. It can be placed on a dedicated volume with a size limit.
 
-Sau khi staging và kiểm tra, tạo resource:
+After staging and validation, create the resource:
 
 ```java
 import org.springframework.core.io.FileSystemResource;
@@ -342,11 +342,11 @@ import org.springframework.core.io.Resource;
 Resource audioResource = new FileSystemResource(stagedPath);
 ```
 
-`FileSystemResource` có thể mở stream nhiều lần khi file vẫn còn tồn tại. Chỉ xóa file sau khi provider đã đọc xong và mọi thao tác cần thiết đã hoàn tất.
+`FileSystemResource` can reopen streams multiple times while the file remains on disk. Delete the file only after the provider has finished reading it and all required operations are complete.
 
-## 9. Quản lý vòng đời file tạm
+## 9. Managing Temporary File Lifecycles
 
-Không nên trả một `Resource` trỏ đến file tạm rồi quên ai chịu trách nhiệm xóa file. Có thể gói resource cùng đường dẫn vào một đối tượng `AutoCloseable`:
+Do not return a `Resource` pointing to a temporary file and forget who is responsible for deleting it. You can wrap the resource along with its path in an `AutoCloseable` object:
 
 ```java
 import java.io.IOException;
@@ -375,39 +375,39 @@ public final class StagedAudio implements AutoCloseable {
 }
 ```
 
-Service sử dụng `try-with-resources` để bảo đảm xóa file khi kết thúc:
+The service uses `try-with-resources` to guarantee file deletion when finished:
 
 ```java
 try (StagedAudio audio = new StagedAudio(stagedPath)) {
     Resource resource = audio.resource();
-    // Gọi adapter/provider transcription trong khi file còn tồn tại.
+    // Call the transcription adapter/provider while the file still exists.
     return transcriptionAdapter.transcribe(resource);
 }
 ```
 
-`transcriptionAdapter` là abstraction do ứng dụng định nghĩa hoặc adapter Spring AI/provider cụ thể. Nếu thao tác gọi là bất đồng bộ, không đóng `StagedAudio` ngay sau khi tạo `Mono`/`Flux`; phải giữ file đến khi publisher hoàn tất, lỗi hoặc bị hủy. Với tác vụ nền, quyền sở hữu file cần được chuyển rõ ràng sang worker và có cơ chế dọn dẹp khi worker thất bại.
+`transcriptionAdapter` is an application-defined abstraction or a specific Spring AI/provider adapter. If the call is asynchronous, do not close `StagedAudio` immediately after creating the `Mono`/`Flux`; keep the file until the publisher completes, errors, or is cancelled. For background jobs, file ownership must be explicitly transferred to the worker with a cleanup mechanism if the worker fails.
 
-## 10. Chuyển mã và chuẩn hóa audio
+## 10. Transcoding and Normalizing Audio
 
-Nếu định dạng đầu vào không được provider hỗ trợ, ứng dụng có thể chuyển mã sang một định dạng đã được endpoint chấp nhận. Trước khi chuyển mã, cần xác định lý do và chỉ thay đổi những gì cần thiết:
+If the input format is not supported by the provider, the application can transcode it to a format accepted by the endpoint. Before transcoding, identify why it is needed and change only what is necessary:
 
-- Đổi container hoặc codec sang định dạng được hỗ trợ.
-- Resample sang sample rate phù hợp nếu provider yêu cầu.
-- Downmix stereo sang mono khi tác vụ và endpoint yêu cầu.
-- Chuẩn hóa encoding/bit depth để giảm lỗi giải mã.
-- Chia file dài thành các đoạn nếu giới hạn thời lượng hoặc payload yêu cầu.
+- Convert the container or codec to a supported format.
+- Resample to an appropriate sample rate if required by the provider.
+- Downmix stereo to mono when required by the task and endpoint.
+- Normalize encoding/bit depth to reduce decoding errors.
+- Split long files into segments if duration or payload limits require it.
 
-Chuyển mã có thể làm mất thông tin hoặc giảm chất lượng. Không giảm sample rate hoặc bitrate tùy tiện; chọn cấu hình phù hợp với tác vụ nhận dạng lời nói và ngôn ngữ. Với tác vụ phân tích âm thanh môi trường, downmix hoặc resample không phù hợp có thể làm mất tín hiệu quan trọng.
+Transcoding can lose information or degrade quality. Do not arbitrarily lower sample rate or bitrate; choose settings suitable for speech recognition and the target language. For ambient sound analysis tasks, improper downmixing or resampling can discard important signals.
 
-Khi chia audio thành đoạn, cần giữ timestamp gốc và có thể thêm khoảng chồng lấn nhỏ để tránh cắt mất từ ở ranh giới. Khi ghép transcript, tránh lặp hoặc bỏ sót từ do vùng overlap. Tên file và metadata của bản chuyển mã phải phản ánh đúng định dạng mới.
+When splitting audio into segments, preserve original timestamps and optionally add a small overlap to avoid cutting off words at boundaries. When merging transcripts, avoid duplicate or missing words caused by overlap regions. The filename and metadata of the transcoded copy must reflect the new format accurately.
 
-Giữ bản gốc bất biến nếu cần đối chiếu hoặc xử lý lại. Bản chuyển mã nên được tạo thành file tạm riêng và xóa theo cùng chính sách vòng đời. Không ghi đè file gốc của người dùng.
+Keep the original immutable if cross-checking or reprocessing may be needed. The transcoded copy should be created as a separate temporary file and deleted under the same lifecycle policy. Never overwrite the user's original file.
 
-## 11. Đối chiếu định dạng với provider và Spring AI
+## 11. Cross-Checking Formats Against the Provider and Spring AI
 
-Danh sách định dạng chấp nhận phải được cấu hình theo đúng model/API. Một provider có thể hỗ trợ MP3 ở endpoint transcription nhưng endpoint chat thông thường chỉ nhận text và image. Một Spring AI starter có thể cung cấp abstraction transcription nhưng không expose mọi tùy chọn riêng của API gốc.
+The list of accepted formats must be configured per model/API. A provider might support MP3 on its transcription endpoint while its standard chat endpoint only accepts text and images. A Spring AI starter may provide a transcription abstraction without exposing every native option of the underlying API.
 
-Nên mô hình hóa yêu cầu định dạng thành cấu hình do ứng dụng quản lý:
+Model format requirements as application-managed configuration:
 
 ```java
 import java.time.Duration;
@@ -425,86 +425,86 @@ public record AudioInputPolicy(
 ) {}
 ```
 
-`AudioInputPolicy` không phải cấu hình chuẩn của Spring AI; đây là kiểu của ứng dụng để mô tả hợp đồng đầu vào của adapter. Mỗi provider/model có thể dùng policy khác nhau. Nếu thay model, deployment hoặc API version, hãy cập nhật policy cùng bộ kiểm thử tương ứng.
+`AudioInputPolicy` is not a standard Spring AI configuration class; it is an application type describing the adapter's input contract. Each provider/model can use a different policy. When changing models, deployments, or API versions, update the policy along with its corresponding test suite.
 
-Không giả định `AudioInputPolicy` chỉ cần dựa trên tên provider. Hãy cấu hình theo model và endpoint thực tế. Nếu API hỗ trợ file nhưng Spring AI adapter chưa có đường truyền tương ứng, dùng SDK/API chuyên biệt có kiểm soát hoặc bổ sung adapter; không cố ép audio thành `Media` ảnh trong `UserMessage`.
+Do not assume `AudioInputPolicy` depends solely on the provider name. Configure it according to the actual model and endpoint. If the API supports a file but the Spring AI adapter does not expose a corresponding path yet, use a dedicated SDK/API in a controlled manner or add an adapter; do not try to force audio into an image `Media` inside `UserMessage`.
 
-## 12. Bảo mật và quyền riêng tư của audio upload
+## 12. Security and Privacy of Audio Uploads
 
-Âm thanh có thể chứa lời nói, tên riêng, thông tin liên hệ, thông tin nội bộ hoặc nội dung cuộc họp. Trước khi gửi file ra provider, cần:
+Audio may contain speech, proper names, contact information, internal information, or meeting contents. Before sending a file to a provider:
 
-- Xác thực quyền của người tải lên và quyền xử lý nội dung.
-- Thông báo/áp dụng chính sách lưu trữ và xử lý dữ liệu phù hợp với sản phẩm.
-- Giới hạn định dạng, kích thước, thời lượng và số file.
-- Kiểm tra file hỏng, payload bất thường và giới hạn tài nguyên decoder.
-- Dùng thư mục staging không thể truy cập công khai và tên file ngẫu nhiên.
-- Không ghi audio bytes, transcript đầy đủ, URL có token hoặc thông tin nhạy cảm vào log.
-- Dùng credential server-side; không gửi API key provider về browser/mobile.
-- Xóa file tạm sau khi xử lý và dọn file còn sót sau sự cố/restart.
-- Kiểm tra chính sách lưu giữ và vùng xử lý của provider trước khi gửi dữ liệu.
+- Verify the uploader's permissions and authorization to process the content.
+- Disclose and enforce data storage and processing policies aligned with the product.
+- Restrict format, size, duration, and file count.
+- Guard against corrupted files, malformed payloads, and decoder resource limits.
+- Use a staging directory that is not publicly accessible and use randomized filenames.
+- Never write audio bytes, full transcripts, tokenized URLs, or sensitive information to logs.
+- Use server-side credentials; never send provider API keys to browser/mobile clients.
+- Delete temporary files after processing and clean up leftover files after crashes/restarts.
+- Review the provider's retention policies and processing regions before sending data.
 
-Không tin đường dẫn file hoặc URL do người dùng nhập. Nếu ứng dụng hỗ trợ tải audio từ URL, cần allowlist host/protocol, chặn địa chỉ IP nội bộ và giới hạn redirect để tránh SSRF. Nếu dùng file reference do provider cấp, cần bảo vệ quyền truy cập và thời hạn tồn tại của reference.
+Do not trust file paths or URLs entered by users. If the application supports fetching audio from a URL, allowlist hosts/protocols, block internal IP addresses, and limit redirects to prevent SSRF. If using provider-issued file references, protect access rights and reference expiration times.
 
-## 13. Xử lý lỗi đầu vào và phản hồi API
+## 13. Handling Input Errors and API Responses
 
-Nên phân loại lỗi để người dùng biết cách khắc phục và hệ thống có thể thống kê:
+Categorize errors so users know how to fix them and the system can track metrics:
 
-| Mã lỗi gợi ý | Điều kiện | Hành động phù hợp |
+| Suggested error code | Condition | Appropriate action |
 |---|---|---|
-| `AUDIO_EMPTY` | File rỗng hoặc không có audio stream. | Yêu cầu tải file khác. |
-| `AUDIO_FILE_TOO_LARGE` | Vượt giới hạn byte. | Yêu cầu file nhỏ hơn hoặc dùng luồng upload được hỗ trợ. |
-| `AUDIO_FORMAT_UNSUPPORTED` | Container/MIME type không được policy chấp nhận. | Trả danh sách định dạng được hỗ trợ theo endpoint. |
-| `AUDIO_CODEC_UNSUPPORTED` | Container hợp lệ nhưng codec không tương thích. | Chuyển mã hoặc yêu cầu file khác. |
-| `AUDIO_DURATION_EXCEEDED` | Thời lượng vượt giới hạn. | Cắt/chia đoạn theo hướng dẫn hoặc dùng quy trình xử lý dài. |
-| `AUDIO_CORRUPTED` | Probe/decoder không đọc được file. | Yêu cầu tải lại hoặc xuất lại file. |
-| `AUDIO_METADATA_INVALID` | Không xác định được thời lượng, sample rate hoặc số kênh cần thiết. | Từ chối an toàn và ghi nhận lỗi probe. |
+| `AUDIO_EMPTY` | Empty file or no audio stream present. | Prompt the user to upload another file. |
+| `AUDIO_FILE_TOO_LARGE` | Exceeds byte limit. | Request a smaller file or use a supported upload flow. |
+| `AUDIO_FORMAT_UNSUPPORTED` | Container/MIME type not accepted by policy. | Return the list of supported formats for the endpoint. |
+| `AUDIO_CODEC_UNSUPPORTED` | Valid container, but incompatible codec. | Transcode or request another file. |
+| `AUDIO_DURATION_EXCEEDED` | Duration exceeds limit. | Trim/split according to guidelines or use a long-running workflow. |
+| `AUDIO_CORRUPTED` | Probe/decoder cannot read the file. | Ask the user to re-upload or re-export the file. |
+| `AUDIO_METADATA_INVALID` | Unable to determine required duration, sample rate, or channel count. | Reject safely and log the probe failure. |
 
-Không trả stack trace hoặc lệnh FFmpeg đầy đủ cho người dùng. Log nội bộ có thể giữ loại lỗi, request ID, kích thước và metadata kỹ thuật cần thiết, nhưng không cần ghi nội dung âm thanh.
+Do not return stack traces or full FFmpeg commands to users. Internal logs can keep the error type, request ID, size, and necessary technical metadata without logging the audio content.
 
-## 14. Kiểm thử Resource và audio validation
+## 14. Testing `Resource` Handling and Audio Validation
 
-Nên kiểm thử riêng các phần sau:
+Test the following areas separately:
 
-| Nhóm kiểm thử | Trường hợp |
+| Test group | Cases |
 |---|---|
-| Resource lifecycle | Resource mở được, mở lại được khi cần, file tồn tại trong lúc provider đọc và được xóa sau xử lý. |
-| Upload envelope | File rỗng, null, vượt kích thước, nhiều file và tên file bất thường. |
-| Nhận diện | MIME khai báo sai, phần mở rộng sai, magic bytes không khớp và file không phải audio. |
-| Metadata | Codec không hỗ trợ, duration bằng 0, duration quá dài, sample rate hoặc channels ngoài policy. |
-| Chuyển mã | Đầu ra có đúng codec/container, thời lượng hợp lý và timestamp không bị sai lệch đáng kể. |
-| Failure handling | Probe timeout, decoder crash, hết dung lượng staging, provider từ chối định dạng. |
-| Security | File lớn bất thường, file lỗi, URL nội bộ, quyền truy cập sai và cleanup sau cancel. |
+| Resource lifecycle | Resource opens, can be reopened when needed, exists while the provider reads it, and is deleted after processing. |
+| Upload envelope | Empty file, null, oversized, multiple files, and unusual filenames. |
+| Detection | Spoofed MIME type, wrong extension, mismatched magic bytes, and non-audio files. |
+| Metadata | Unsupported codec, zero duration, excessive duration, and sample rate or channels outside policy. |
+| Transcoding | Output has expected codec/container, reasonable duration, and timestamps do not drift significantly. |
+| Failure handling | Probe timeout, decoder crash, staging disk full, and provider format rejection. |
+| Security | Unusually large files, malformed files, internal URLs, invalid permissions, and cleanup after cancellation. |
 
-Unit test có thể dùng file audio ngắn, không chứa dữ liệu cá nhân và metadata probe giả lập. Integration test nên có một số file mẫu cho từng codec/container được hỗ trợ. Không gọi provider thật trong mọi unit test; chỉ chạy test provider với credential riêng và giới hạn chi phí.
+Unit tests can use short audio files containing no personal data alongside mocked probe metadata. Integration tests should include sample files for each supported codec/container. Do not call real providers in every unit test; run provider tests only with dedicated credentials and cost limits.
 
-Đối với staging, kiểm tra cả trường hợp exception giữa lúc copy để chắc chắn file tạm được xóa. Với tác vụ reactive/asynchronous, kiểm tra cleanup khi complete, error và cancel, không chỉ khi thành công.
+For staging, also test exceptions thrown mid-copy to ensure temporary files are deleted. For reactive/asynchronous tasks, test cleanup on complete, error, and cancel—not only on success.
 
-## 15. Các lỗi thường gặp
+## 15. Common Pitfalls
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Provider báo unsupported media type | MIME type hoặc container không nằm trong danh sách hỗ trợ. | Probe file thực tế và đối chiếu policy của endpoint. |
-| File `.mp3` nhưng decode thất bại | Phần mở rộng không phản ánh nội dung hoặc file bị hỏng. | Nhận diện bằng byte và probe codec. |
-| Upload hoạt động nhưng tác vụ nền không đọc được | Resource phụ thuộc request hoặc InputStream đã bị tiêu thụ. | Stage thành file độc lập và dùng `FileSystemResource`. |
-| File lớn gây tăng heap | Dùng `getBytes()`/`ByteArrayResource` không giới hạn. | Copy theo stream vào staging có giới hạn byte. |
-| Thời lượng không xác định | File hỏng, container không được probe hỗ trợ hoặc không có audio stream. | Dùng probe phù hợp và từ chối khi metadata bắt buộc không xác định. |
-| Provider nhận file nhưng transcript lỗi | Codec/sample rate/kênh không tương thích hoặc audio quá dài. | Kiểm tra metadata, chuyển mã và chia đoạn nếu cần. |
-| File tạm tồn tại lâu dài | Không quản lý cleanup khi lỗi, cancel hoặc restart. | Dùng `AutoCloseable`, job dọn file mồ côi và quota staging. |
-| Chi phí tăng bất ngờ | Gửi file quá dài hoặc retry nhiều lần. | Giới hạn duration, chia đoạn có kiểm soát và ghi nhận usage. |
+| Provider reports unsupported media type | MIME type or container is not in the supported list. | Probe the actual file and compare against the endpoint policy. |
+| `.mp3` file fails to decode | Extension does not reflect content or file is corrupted. | Detect by bytes and probe the codec. |
+| Upload works, but background job cannot read it | Resource depends on the request or `InputStream` was already consumed. | Stage into an independent file and use `FileSystemResource`. |
+| Large files cause heap spikes | Unbounded use of `getBytes()`/`ByteArrayResource`. | Stream-copy into staging with a byte limit. |
+| Duration is unknown | Corrupted file, container unsupported by probe, or no audio stream. | Use an appropriate probe and reject when required metadata cannot be determined. |
+| Provider accepts file, but transcript fails | Incompatible codec/sample rate/channels or audio too long. | Inspect metadata, transcode, and split into segments if needed. |
+| Temporary files linger long-term | Cleanup not handled on errors, cancellation, or restarts. | Use `AutoCloseable`, an orphaned-file cleanup job, and staging quotas. |
+| Unexpected cost spikes | Sending overly long files or excessive retries. | Enforce duration limits, split controllably, and record usage. |
 
-## 16. Checklist trước khi gửi audio Resource đến provider
+## 16. Checklist Before Sending an Audio `Resource` to a Provider
 
-- [ ] Người dùng có quyền tải lên và xử lý file.
-- [ ] File không rỗng và kích thước được giới hạn ở cả upload lẫn lúc copy.
-- [ ] Phần mở rộng và MIME type không được xem là bằng chứng duy nhất.
-- [ ] Container và codec thực tế đã được nhận diện.
-- [ ] Duration, sample rate, channels và các thông số cần thiết đã được kiểm tra.
-- [ ] Định dạng được endpoint/model đích hỗ trợ.
-- [ ] Resource có thể được đọc trong suốt vòng đời gọi provider.
-- [ ] File lớn không bị nạp toàn bộ vào heap.
-- [ ] Chuyển mã chỉ thực hiện khi cần và bản gốc được giữ nguyên nếu cần đối chiếu.
-- [ ] File tạm được xóa khi complete, error hoặc cancel.
-- [ ] Log không chứa audio bytes, transcript nhạy cảm hoặc credential.
-- [ ] Có test cho file lỗi, codec không hỗ trợ, timeout probe và cleanup.
+- [ ] User is authorized to upload and process the file.
+- [ ] File is non-empty and size is bounded both at upload and during copy.
+- [ ] File extension and MIME type are not treated as sole proof.
+- [ ] Actual container and codec have been identified.
+- [ ] Duration, sample rate, channels, and required parameters have been validated.
+- [ ] Format is supported by the target endpoint/model.
+- [ ] `Resource` remains readable throughout the provider call lifecycle.
+- [ ] Large files are not loaded entirely into the heap.
+- [ ] Transcoding is performed only when needed, keeping the original if cross-checking is required.
+- [ ] Temporary files are deleted on completion, error, or cancellation.
+- [ ] Logs contain no audio bytes, sensitive transcripts, or credentials.
+- [ ] Tests cover malformed files, unsupported codecs, probe timeouts, and cleanup.
 
-Chuẩn bị `Resource` âm thanh đúng cách giúp ứng dụng Spring Boot tách việc lưu trữ file khỏi việc gọi mô hình. Kết hợp kiểm tra container, codec, MIME type, thời lượng và thông số tín hiệu với staging an toàn, ứng dụng có thể phát hiện sớm đầu vào không hợp lệ, đáp ứng giới hạn provider và quản lý vòng đời dữ liệu âm thanh có kiểm soát.
+Properly preparing audio `Resource` instances lets a Spring Boot application decouple file storage from model invocation. Combining container, codec, MIME type, duration, and signal-parameter validation with safe staging allows the application to detect invalid input early, meet provider constraints, and manage the audio data lifecycle cleanly.

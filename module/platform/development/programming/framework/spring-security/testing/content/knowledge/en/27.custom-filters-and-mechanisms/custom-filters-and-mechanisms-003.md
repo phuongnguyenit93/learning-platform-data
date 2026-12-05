@@ -1,48 +1,48 @@
-# Bộ lọc lấy token từ header, cookie hoặc nguồn tùy chỉnh
+# Token extraction filters from headers, cookies, or custom sources
 
-Khi một API dùng Spring Security để bảo vệ HTTP, thông tin xác thực thường được gửi trong header `Authorization: Bearer <token>`. Tuy nhiên, một số hệ thống nhận token từ **cookie**, **header nội bộ do gateway chuyển tiếp** hoặc nguồn đặc thù. Khi đó, câu hỏi không chỉ là “đọc được token ở đâu?” mà còn là “bộ lọc có chọn đúng một token, đưa token qua cùng cơ chế xác minh và từ chối các nguồn mâu thuẫn hay không?”.
+When an API uses Spring Security for HTTP protection, credentials are typically sent in the `Authorization: Bearer <token>` header. However, some systems receive tokens from **cookies**, **internal headers forwarded by a gateway**, or specialized sources. In those cases, the question is not just "where can the token be read?" but also "does the filter pick a single unambiguous token, pass it through the same verification mechanism, and reject conflicting sources?".
 
-Bài học thuộc chương **Filter và cơ chế tùy biến** của module **SPRING_SECURITY_TESTING**. Trọng tâm là kiểm chứng xác thực, phân quyền và HTTP protection bằng **spring-security-test** trên ứng dụng **Servlet** với **MockMvc**; phần sau đối chiếu với **Reactive / WebTestClient**. Ta sẽ đi từ `BearerTokenAuthenticationFilter` mặc định đến `BearerTokenResolver` tùy chỉnh, rồi viết các ca kiểm thử được phép hoặc bị từ chối.
+This lesson belongs to the **Custom Filters and Mechanisms** chapter of the **SPRING_SECURITY_TESTING** module. The focus is verifying authentication, authorization, and HTTP protection using **spring-security-test** in **Servlet** applications with **MockMvc**; a later section contrasts this with **Reactive / WebTestClient**. We will move from the default `BearerTokenAuthenticationFilter` to a custom `BearerTokenResolver`, and then write allowed and denied test cases.
 
-## 1. Tách ba trách nhiệm: tìm token, xác thực, phân quyền
+## 1. Separating three responsibilities: finding the token, authenticating, and authorizing
 
-Với OAuth2 Resource Server trên Servlet, luồng khái niệm như sau:
+For an OAuth2 Resource Server on Servlet, the conceptual flow is as follows:
 
 ```mermaid
 flowchart TD
     A["HTTP request"] --> B["BearerTokenAuthenticationFilter"]
-    B --> C["BearerTokenResolver đọc token từ nguồn được cho phép"]
-    C --> D{"Tìm thấy đúng một token?"}
-    D -- "Nguồn mâu thuẫn / cú pháp lỗi" --> E["400 Bad Request"]
-    D -- "Không có token" --> F["Tiếp tục chuỗi filter"]
-    F --> G{"Endpoint yêu cầu xác thực?"}
-    G -- "Có" --> H["401 Unauthorized"]
-    G -- "Không" --> I["Endpoint được phép công khai"]
-    D -- "Có" --> J["AuthenticationManager / JwtDecoder"]
-    J --> K{"Token hợp lệ?"}
-    K -- "Không" --> L["401 Unauthorized"]
-    K -- "Có" --> M["SecurityContext chứa Authentication"]
-    M --> N{"Có đủ quyền?"}
-    N -- "Không" --> O["403 Forbidden"]
-    N -- "Có" --> P["Controller được thực thi"]
+    B --> C["BearerTokenResolver reads token from allowed source"]
+    C --> D{"Found exactly one token?"}
+    D -- "Conflicting sources / malformed syntax" --> E["400 Bad Request"]
+    D -- "No token" --> F["Continue filter chain"]
+    F --> G{"Endpoint requires authentication?"}
+    G -- "Yes" --> H["401 Unauthorized"]
+    G -- "No" --> I["Publicly permitted endpoint"]
+    D -- "Yes" --> J["AuthenticationManager / JwtDecoder"]
+    J --> K{"Valid token?"}
+    K -- "No" --> L["401 Unauthorized"]
+    K -- "Yes" --> M["SecurityContext holds Authentication"]
+    M --> N{"Sufficient permissions?"}
+    N -- "No" --> O["403 Forbidden"]
+    N -- "Yes" --> P["Controller executes"]
 ```
 
-Đây là sơ đồ tư duy, không biểu diễn mọi nhánh xử lý lỗi hay thứ tự nội bộ của các filter.
+This is a conceptual diagram; it does not depict every error-handling branch or the exact internal ordering of all filters.
 
-| Thành phần | Nhiệm vụ | Điều không được suy diễn |
+| Component | Responsibility | What must not be assumed |
 | --- | --- | --- |
-| `BearerTokenResolver` | Tìm chuỗi bearer token trong request và xác định request có mâu thuẫn không | Đọc được token **không có nghĩa** token đáng tin |
-| `BearerTokenAuthenticationFilter` | Kết nối việc trích xuất token với authentication pipeline của Resource Server | Không tự cấp quyền chỉ vì request có header/cookie |
-| `JwtDecoder` hoặc `OpaqueTokenIntrospector` | Xác thực chữ ký, claim hoặc kết quả introspection theo cấu hình | Token hợp lệ chưa chắc có scope để gọi endpoint |
-| `AuthorizationFilter` / method security | Kiểm tra authority, role, scope của Authentication đã tạo | Thiếu quyền khác với token sai hoặc hết hạn |
+| `BearerTokenResolver` | Locates the bearer token string in the request and detects conflicting sources | Reading a token **does not mean** the token is trusted |
+| `BearerTokenAuthenticationFilter` | Connects token extraction to the Resource Server authentication pipeline | Does not grant access merely because a header/cookie exists |
+| `JwtDecoder` or `OpaqueTokenIntrospector` | Validates signatures, claims, or introspection results per configuration | A valid token does not necessarily have the scope to call an endpoint |
+| `AuthorizationFilter` / method security | Checks authorities, roles, and scopes on the created `Authentication` | Missing permissions differ from an invalid or expired token |
 
-Nếu nguồn token khác với `Authorization`, **ưu tiên cấu hình cách trích xuất cho Resource Server hiện có**. Không nên tự viết filter kiểu `request.getHeader("X-User")` rồi gắn `Authentication` đã xác thực mà không kiểm chứng token. Làm vậy bỏ qua phần xác minh mật mã hoặc introspection.
+If the token source differs from `Authorization`, **prefer configuring extraction on the existing Resource Server**. Do not write a custom filter like `request.getHeader("X-User")` that attaches an authenticated `Authentication` without verifying a token. Doing so skips cryptographic verification or introspection.
 
-## 2. Nguồn mặc định và chính sách cho nhiều nguồn
+## 2. Default source and policy for multiple sources
 
-Spring Security cung cấp `DefaultBearerTokenResolver`. Với cấu hình Resource Server thông thường, nó đọc `Authorization: Bearer ...`, áp dụng quy tắc cú pháp của Bearer token và mặc định không chấp nhận access token từ URI query parameter. API có thể cấu hình tên header khác khi có hợp đồng triển khai rõ ràng.
+Spring Security provides `DefaultBearerTokenResolver`. In a typical Resource Server configuration, it reads `Authorization: Bearer ...`, enforces Bearer token syntax rules, and by default rejects access tokens in URI query parameters. APIs can configure a different header name when there is an explicit deployment contract.
 
-Ví dụ request chuẩn:
+Standard request example:
 
 ```http
 GET /api/profile HTTP/1.1
@@ -50,7 +50,7 @@ Host: api.example.test
 Authorization: Bearer eyJhbGciOi...
 ```
 
-Một hệ thống có thể cần nhận thêm:
+A system might additionally need to accept:
 
 ```http
 GET /api/profile HTTP/1.1
@@ -58,7 +58,7 @@ Host: api.example.test
 Cookie: ACCESS_TOKEN=eyJhbGciOi...
 ```
 
-hoặc một header đặc thù của ứng dụng:
+or an application-specific header:
 
 ```http
 GET /api/profile HTTP/1.1
@@ -66,32 +66,32 @@ Host: api.example.test
 X-Service-Token: eyJhbGciOi...
 ```
 
-Trong bài, `X-Service-Token` chứa **chuỗi token cần được xác thực tiếp**, không phải username, role hay kết quả xác thực do client tự khai báo. Việc chấp nhận header tùy chỉnh là một quyết định thiết kế; nếu header do gateway tạo, gateway phải xóa giá trị cùng tên mà client bên ngoài tự gửi trước khi gán giá trị đáng tin cậy.
+In this lesson, `X-Service-Token` carries a **token string that still must be authenticated**, not a self-asserted username, role, or authentication result from the client. Accepting a custom header is a design decision; if a gateway sets that header, the gateway must strip any header of the same name sent by external clients before inserting its trusted value.
 
-Đề xuất quy tắc lựa chọn cho bài thực hành:
+Recommended selection rules for this practice exercise:
 
-1. Nhận token từ **chính xác một** trong ba nguồn: header Bearer chuẩn, cookie `ACCESS_TOKEN` hoặc header `X-Service-Token`.
-2. Nếu có token từ **hai nguồn trở lên**, trả lỗi `invalid_request`, thay vì ngầm ưu tiên một nguồn. Điều này tránh việc proxy, browser và client ứng dụng hiểu khác nhau về token đang được dùng.
-3. Nếu xuất hiện nhiều cookie `ACCESS_TOKEN` hoặc nhiều `X-Service-Token`, từ chối để không chọn ngẫu nhiên.
-4. Không lấy token từ `?access_token=...`, bởi URL thường đi vào browser history, log, referrer và hệ thống giám sát.
-5. Dù token lấy ở nguồn nào, vẫn đưa qua **cùng decoder/introspector** để kiểm tra hiệu lực và phân quyền.
+1. Accept a token from **exactly one** of three sources: the standard Bearer header, the `ACCESS_TOKEN` cookie, or the `X-Service-Token` header.
+2. If tokens appear in **two or more sources**, return an `invalid_request` error instead of silently preferring one source. This prevents proxies, browsers, and client apps from disagreeing on which token is active.
+3. If multiple `ACCESS_TOKEN` cookies or multiple `X-Service-Token` headers appear, reject the request rather than picking arbitrarily.
+4. Do not read tokens from `?access_token=...`, because URLs routinely enter browser history, logs, referrers, and monitoring systems.
+5. Regardless of which source provided the token, pass it through the **same decoder/introspector** to validate it and apply authorization.
 
-| Dữ liệu đầu vào | Kết quả từ resolver | Kết quả HTTP mong đợi trong ví dụ |
+| Input | Resolver outcome | Expected HTTP result in example |
 | --- | --- | --- |
-| Chỉ Bearer header hợp lệ | Trả chuỗi token | Tiếp tục xác thực; có thể 200 |
-| Chỉ `ACCESS_TOKEN` cookie hợp lệ | Trả chuỗi token | Tiếp tục xác thực; có thể 200 |
-| Chỉ `X-Service-Token` hợp lệ | Trả chuỗi token | Tiếp tục xác thực; có thể 200 |
-| Không có token | `null` | 401 nếu endpoint yêu cầu xác thực |
-| Bearer header và cookie cùng hiện diện | Ném lỗi `invalid_request` | 400 |
-| Cookie rỗng, trùng tên hoặc chứa ký tự điều khiển | Ném lỗi `invalid_request` | 400 |
-| Một chuỗi token sai chữ ký/hết hạn | Resolver vẫn có thể đọc được | 401 tại bước xác thực |
-| Token hợp lệ nhưng thiếu authority | Resolver và xác thực thành công | 403 tại bước phân quyền |
+| Valid Bearer header only | Returns token string | Proceeds to authentication; may return 200 |
+| Valid `ACCESS_TOKEN` cookie only | Returns token string | Proceeds to authentication; may return 200 |
+| Valid `X-Service-Token` only | Returns token string | Proceeds to authentication; may return 200 |
+| No token | `null` | 401 if endpoint requires authentication |
+| Both Bearer header and cookie present | Throws `invalid_request` error | 400 |
+| Empty cookie, duplicate names, or control characters | Throws `invalid_request` error | 400 |
+| Single token string with invalid signature / expired | Resolver may still extract it | 401 at authentication step |
+| Valid token lacking required authority | Resolver and authentication succeed | 403 at authorization step |
 
-Các mã phản hồi giả định `BearerTokenAuthenticationEntryPoint` và access rules như cấu hình bên dưới. Nếu ứng dụng thay exception handler, hãy kiểm tra hợp đồng HTTP đang dùng.
+These status codes assume `BearerTokenAuthenticationEntryPoint` and the access rules configured below. If the application customizes exception handlers, verify against the active HTTP contract.
 
-## 3. Triển khai BearerTokenResolver có kiểm soát
+## 3. Implementing a controlled BearerTokenResolver
 
-Ta khai báo một `BearerTokenResolver` trong phần code Servlet của ứng dụng. Nó tái sử dụng `DefaultBearerTokenResolver` cho header Bearer chuẩn, rồi mở rộng cách đọc cookie và header nội bộ.
+We declare a `BearerTokenResolver` in the Servlet application code. It reuses `DefaultBearerTokenResolver` for the standard Bearer header, then extends extraction to the cookie and internal header.
 
 ```java
 import java.util.ArrayList;
@@ -118,7 +118,7 @@ public final class MultiSourceBearerTokenResolver
         new DefaultBearerTokenResolver();
 
     public MultiSourceBearerTokenResolver() {
-        // Không vận chuyển bearer token trong URL hoặc form body.
+        // Do not transport bearer tokens in URLs or form bodies.
         standard.setAllowUriQueryParameter(false);
         standard.setAllowFormEncodedBodyParameter(false);
     }
@@ -134,7 +134,7 @@ public final class MultiSourceBearerTokenResolver
 
         List<String> tokens = new ArrayList<>();
 
-        // Resolver chuẩn kiểm tra cú pháp Bearer của Authorization header.
+        // Standard resolver validates Bearer syntax on the Authorization header.
         String headerToken = standard.resolve(request);
         if (headerToken != null) {
             tokens.add(headerToken);
@@ -161,7 +161,7 @@ public final class MultiSourceBearerTokenResolver
             throw invalidRequest("Duplicate custom token headers");
         }
         if (!customHeaders.isEmpty()) {
-            // X-Service-Token chứa giá trị raw, không có tiền tố Bearer.
+            // X-Service-Token holds the raw value without a Bearer prefix.
             tokens.add(requireToken(customHeaders.get(0)));
         }
 
@@ -191,19 +191,19 @@ public final class MultiSourceBearerTokenResolver
 }
 ```
 
-Giới hạn độ dài và kiểm tra ký tự ở đây bảo vệ lớp trích xuất trước các giá trị rỗng, control characters hoặc quá dài; các token còn lại **vẫn phải được decoder/introspector kiểm tra**. Với một nhà phát hành token cụ thể, có thể bổ sung giới hạn cú pháp phù hợp sau khi biết định dạng được cấp. Đừng coi biểu thức kiểm tra chuỗi là xác minh JWT.
+The length limit and character checks here protect the extraction layer from blank values, control characters, or oversized inputs; remaining tokens **must still be verified by the decoder/introspector**. For a specific token issuer, appropriate syntax constraints can be added once the issued format is known. Never treat string-format checks as JWT verification.
 
-Lưu ý hành vi khi request vừa có `Authorization: Basic ...` vừa có cookie token: resolver chuẩn không xem Basic là bearer; ví dụ dành riêng cho Resource Server, nên bạn phải quyết định rõ chính sách nếu ứng dụng thật chấp nhận **nhiều cơ chế xác thực** trên cùng route. Tránh tự động chuyển sang nguồn khác khi một nguồn credential đã được chỉ định nhưng không hợp lệ.
+Note the behavior when a request carries both `Authorization: Basic ...` and a cookie token: the standard resolver does not treat Basic as bearer; this example is specific to a Resource Server, so define an explicit policy if the real application accepts **multiple authentication mechanisms** on the same route. Avoid automatically falling back to another source when a supplied credential is invalid.
 
-### Tại sao ném BearerTokenErrors.invalidRequest?
+### Why throw BearerTokenErrors.invalidRequest?
 
-Khi token xuất hiện tại hai vị trí, request **mơ hồ về nguồn token**. `BearerTokenErrors.invalidRequest(...)` mang loại lỗi Bearer được Spring Security hiểu và có thể được `BearerTokenAuthenticationEntryPoint` chuyển thành HTTP **400 Bad Request**. Đây là lỗi yêu cầu, khác với một token đã được trích xuất nhưng bị `JwtDecoder` từ chối, thường được phản hồi **401 Unauthorized**.
+When a token appears in two places, the request is **ambiguous about the token source**. `BearerTokenErrors.invalidRequest(...)` carries a Bearer error type understood by Spring Security that `BearerTokenAuthenticationEntryPoint` can translate into HTTP **400 Bad Request**. This is a request error, distinct from an extracted token rejected by `JwtDecoder`, which typically responds with **401 Unauthorized**.
 
-Lỗi trả về có thể mang `WWW-Authenticate: Bearer` và các thông tin `error` theo RFC 6750. Không khẳng định nguyên văn toàn bộ header trong mọi phiên bản hoặc khi có custom entry point; test nên ưu tiên status và loại lỗi theo hợp đồng.
+The error response may include `WWW-Authenticate: Bearer` and RFC 6750 `error` details. Do not assert the exact verbatim header across all versions or when a custom entry point is used; tests should prioritize status codes and error types per the contract.
 
-## 4. Gắn resolver vào SecurityFilterChain của Resource Server
+## 4. Wiring the resolver into Resource Server's SecurityFilterChain
 
-Trong ứng dụng Servlet dùng JWT:
+In a Servlet application using JWT:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -241,7 +241,7 @@ class TokenSourceSecurityConfig {
 }
 ```
 
-Không tạo thủ công một `Authentication` đã xác thực từ giá trị cookie/header. Resource Server nhận token do resolver trả về và tiếp tục dùng `JwtDecoder`. Trong môi trường thật cần thiết lập decoder tin cậy, chẳng hạn:
+Do not manually build an authenticated `Authentication` from cookie/header values. Resource Server takes the token returned by the resolver and passes it to `JwtDecoder`. In a real environment, configure a trusted decoder, for example:
 
 ```yaml
 spring:
@@ -252,11 +252,11 @@ spring:
           issuer-uri: https://identity.example.test/realms/training
 ```
 
-Khi dùng `issuer-uri`, hãy cấu hình theo issuer được tin cậy và xác minh chữ ký, thời hạn, issuer, audience theo yêu cầu của API. Cơ chế lấy token từ cookie **không miễn trừ** bất cứ bước xác thực nào.
+When using `issuer-uri`, configure against a trusted issuer and verify signature, expiration, issuer, and audience per API requirements. Extracting a token from a cookie **does not exempt** any validation step.
 
-Nếu sản phẩm dùng opaque token, cấu hình `.opaqueToken(...)` với introspection URI, credentials và introspector phù hợp, vẫn có thể sử dụng nguyên tắc lựa chọn nguồn token. Việc chuyển JWT sang opaque token thay đổi **bước xác thực**, không thay đổi yêu cầu phải từ chối nguồn mơ hồ.
+If the product uses opaque tokens, configure `.opaqueToken(...)` with the appropriate introspection URI, credentials, and introspector, while keeping the same token-source selection rules. Switching from JWT to opaque tokens changes the **verification step**, not the requirement to reject ambiguous sources.
 
-### Controller dùng để quan sát kết quả
+### Controller for observing outcomes
 
 ```java
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -290,15 +290,15 @@ class TokenSourceController {
 }
 ```
 
-`/api/profile` yêu cầu xác thực; `/api/ops` cần thêm `SCOPE_ops:read`. `POST /api/change` sẽ giúp minh họa rủi ro **CSRF khi bearer token nằm trong cookie**.
+`/api/profile` requires authentication; `/api/ops` additionally requires `SCOPE_ops:read`. `POST /api/change` will help illustrate the **CSRF risk when a bearer token is stored in a cookie**.
 
-## 5. Kiểm thử resolver với MockMvc mà không phụ thuộc nhà cung cấp JWT
+## 5. Testing the resolver with MockMvc without depending on a JWT provider
 
-Để phân biệt lỗi **đọc nguồn token** với lỗi **xác minh JWT**, trước tiên ta cung cấp một `JwtDecoder` thử nghiệm. Decoder này chỉ chấp nhận các chuỗi token cố định `test-user-token` và `test-ops-token`, từ chối mọi chuỗi khác.
+To separate **token source extraction** bugs from **JWT verification** bugs, we first provide a test `JwtDecoder`. This decoder only accepts the fixed token strings `test-user-token` and `test-ops-token`, rejecting everything else.
 
-**Phạm vi của kỹ thuật này:** các ca test chứng minh filter lấy token từ đúng nơi, gọi decoder và áp dụng authorization. Chúng **không** xác minh chữ ký RSA, issuer hay audience; muốn kiểm chứng mật mã, phải có test riêng dùng JWT đã ký thực và decoder production/tương đương.
+**Scope of this technique:** these test cases prove that the filter extracts the token from the right place, invokes the decoder, and enforces authorization. They do **not** verify RSA signatures, issuer, or audience; to verify cryptography, write separate tests using real signed JWTs and the production (or equivalent) decoder.
 
-Tạo cấu hình **chỉ trong `src/test/java`**, không đưa bean decoder giả vào code production:
+Create this configuration **only in `src/test/java`**; never put a fake decoder bean into production code:
 
 ```java
 import java.time.Instant;
@@ -337,9 +337,9 @@ class TestJwtDecoderConfig {
 }
 ```
 
-`JwtAuthenticationConverter` mặc định thường ánh xạ claim `scope` hoặc `scp` sang authorities tiền tố `SCOPE_`, nên `scope = "ops:read"` thỏa rule `SCOPE_ops:read`.
+The default `JwtAuthenticationConverter` typically maps the `scope` or `scp` claim to `SCOPE_`-prefixed authorities, so `scope = "ops:read"` satisfies the `SCOPE_ops:read` rule.
 
-### Các ca kiểm thử HTTP qua SecurityFilterChain
+### HTTP test cases through SecurityFilterChain
 
 ```java
 import jakarta.servlet.http.Cookie;
@@ -460,95 +460,95 @@ class MultiSourceTokenTests {
 }
 ```
 
-Trong ví dụ này, `@AutoConfigureMockMvc` kích hoạt filter chain tương ứng. Mỗi `perform()` là một HTTP request được xử lý qua Spring Security; không gắn danh tính sẵn bằng `@WithMockUser` hay `jwt()`, vì mục tiêu là chứng minh **resolver lấy dữ liệu từ request**.
+In this example, `@AutoConfigureMockMvc` activates the security filter chain. Each `perform()` is an HTTP request processed through Spring Security; no pre-built identity is attached via `@WithMockUser` or `jwt()`, because the goal is to prove **the resolver extracts data from the request**.
 
-Cách đọc kết quả:
+How to read the results:
 
-- `bearerHeaderIsAccepted`, `accessTokenCookieIsAccepted`, `customHeaderIsAccepted`: cùng token được decoder test chấp nhận khi đặt ở ba nguồn.
-- `missingTokenIsUnauthorized`: request thiếu credential nên không qua được `.authenticated()`.
-- `invalidCookieTokenIsUnauthorized`: resolver tìm được token nhưng decoder test từ chối; khác với trường hợp không tìm được token.
-- `headerAndCookieTogetherAreRejected` và `duplicateCookieNamesAreRejected`: từ chối nguồn mơ hồ tại lớp resolver với HTTP 400.
-- `queryParameterDoesNotBecomeBearerToken`: query param không phải kênh chấp nhận token trong chính sách này.
-- `validTokenWithoutScopeIsForbiddenOnOps`: token đã qua decoder nhưng không có `SCOPE_ops:read`, nên bị chặn ở authorization.
-- Hai ca POST: nhắc rằng khi browser tự gửi cookie, phải kiểm tra CSRF thật sự chứ không bỏ bảo vệ chỉ vì API dùng OAuth2 Resource Server.
+- `bearerHeaderIsAccepted`, `accessTokenCookieIsAccepted`, `customHeaderIsAccepted`: the same token is accepted by the test decoder across all three sources.
+- `missingTokenIsUnauthorized`: the request lacks credentials and cannot pass `.authenticated()`.
+- `invalidCookieTokenIsUnauthorized`: the resolver finds a token, but the test decoder rejects it; distinct from finding no token.
+- `headerAndCookieTogetherAreRejected` and `duplicateCookieNamesAreRejected`: ambiguous sources are rejected at the resolver layer with HTTP 400.
+- `queryParameterDoesNotBecomeBearerToken`: query parameters are not an accepted token channel in this policy.
+- `validTokenWithoutScopeIsForbiddenOnOps`: the token passes the decoder but lacks `SCOPE_ops:read`, so authorization blocks it.
+- The two POST cases: remind us that when browsers automatically send cookies, CSRF must actually be checked rather than disabling protection just because the API uses OAuth2 Resource Server.
 
-Nếu ứng dụng tùy biến `AuthenticationEntryPoint` hoặc `AccessDeniedHandler`, mã HTTP và thông tin lỗi có thể khác. Hãy đặt assertion theo hợp đồng thực tế, nhưng vẫn giữ rõ ba nhánh lỗi **nguồn mơ hồ / token không hợp lệ / thiếu quyền**.
+If the application customizes `AuthenticationEntryPoint` or `AccessDeniedHandler`, status codes and error details may differ. Assert according to the real contract while keeping the three error branches clear: **ambiguous source / invalid token / missing permissions**.
 
-## 6. Cookie mang bearer token: CSRF, bảo vệ cookie và vòng đời token
+## 6. Cookies carrying bearer tokens: CSRF, cookie security, and token lifecycle
 
-Cookie có một khác biệt căn bản so với việc JavaScript chủ động đặt bearer header: **trình duyệt có thể tự gửi cookie** tới domain/đường dẫn tương ứng. Vì thế, một API nhận access token trong cookie có thể bị tấn công CSRF nếu request thay đổi trạng thái được gửi từ trang khác và server không có biện pháp chống CSRF phù hợp.
+Cookies have a fundamental difference compared to JavaScript explicitly setting a bearer header: **browsers can automatically send cookies** to matching domains and paths. Therefore, an API accepting access tokens in cookies can be vulnerable to CSRF if state-changing requests are sent from another site and the server lacks proper CSRF defenses.
 
-Các điểm cần thiết kế và kiểm thử:
+Points to design and test:
 
-| Vấn đề | Cách xử lý | Bài test tương ứng |
+| Issue | Mitigation | Corresponding test |
 | --- | --- | --- |
-| CSRF cho POST/PUT/PATCH/DELETE | Bật và cấu hình `CsrfTokenRepository`/quy tắc phù hợp | Thiếu CSRF bị chặn; CSRF hợp lệ được xử lý |
-| Cookie bị đọc bởi JavaScript | Sử dụng `HttpOnly` khi browser không cần đọc token | Kiểm tra `Set-Cookie` có `HttpOnly` |
-| Cookie đi qua HTTP không mã hóa | Đặt `Secure`, dùng HTTPS | Kiểm tra `Secure` trong môi trường triển khai |
-| Cross-site cookie | `SameSite` theo nhu cầu; không coi `SameSite` là lớp bảo vệ duy nhất | Test trình duyệt với cross-site navigation/submission |
-| Cookie có phạm vi quá rộng | Hạn chế `Domain` và `Path` | Test phạm vi cookie với những route liên quan |
-| Token hết hạn hoặc bị thu hồi | Decoder/introspection từ chối; cleanup cookie tùy chính sách | Test token hết hạn/bị thu hồi trả 401 |
-| Header và cookie cùng lúc | Chính sách một nguồn duy nhất | Test nhiều nguồn trả 400 |
+| CSRF for POST/PUT/PATCH/DELETE | Enable and configure `CsrfTokenRepository` / appropriate rules | Missing CSRF is blocked; valid CSRF succeeds |
+| Cookie read by JavaScript | Use `HttpOnly` when the browser does not need to read the token | Assert `Set-Cookie` includes `HttpOnly` |
+| Cookie sent over unencrypted HTTP | Set `Secure`, use HTTPS | Verify `Secure` in deployment environments |
+| Cross-site cookies | `SameSite` as required; do not treat `SameSite` as the sole defense | Browser tests with cross-site navigation/submission |
+| Overly broad cookie scope | Restrict `Domain` and `Path` | Test cookie scope against relevant routes |
+| Expired or revoked token | Decoder/introspection rejects; clean up cookie per policy | Test expired/revoked token returns 401 |
+| Both header and cookie sent | Single-source policy | Test multiple sources return 400 |
 
-Ví dụ một cookie được cấp an toàn hơn trong môi trường HTTPS:
+Example of a more securely issued cookie over HTTPS:
 
 ```http
 Set-Cookie: ACCESS_TOKEN=eyJhbGciOi...; Path=/api; Secure; HttpOnly; SameSite=Lax
 ```
 
-Thuộc tính `SameSite=Lax` chỉ minh họa và không tự động đáp ứng mọi luồng login, iframe hay cross-site API. Cấu hình thực tế phải được đánh giá theo domain, reverse proxy và hành vi browser. `HttpOnly` làm giảm khả năng script đọc cookie, nhưng **không chặn việc browser tự gửi cookie** trong yêu cầu CSRF.
+The `SameSite=Lax` attribute is illustrative and does not automatically fit every login, iframe, or cross-site API flow. Real configuration must be evaluated against domains, reverse proxies, and browser behavior. `HttpOnly` reduces the chance of scripts reading the cookie, yet **does not stop browsers from automatically attaching cookies** in CSRF requests.
 
-**Không nên tắt CSRF toàn ứng dụng chỉ vì token mang tên “Bearer”**. Nếu cùng một API cho phép cả bearer header do client tự gắn và bearer cookie tự động, cần xác định rõ chính sách CSRF cho cookie và các request trạng thái. Với API thuần bearer header không dùng cookie, một số kiến trúc stateless có thể cấu hình CSRF khác; đó là quyết định theo threat model, không phải kết luận từ tên filter.
+**Do not disable CSRF application-wide simply because the token is named "Bearer"**. If the same API accepts both client-attached bearer headers and auto-sent bearer cookies, define an explicit CSRF policy for cookies and state-changing requests. For pure bearer-header APIs without cookies, some stateless architectures configure CSRF differently; that is a threat-model decision, not a conclusion drawn from the filter's name.
 
-## 7. Vì sao không tự viết filter để đánh dấu người dùng đã đăng nhập?
+## 7. Why not write a custom filter to mark a user as logged in?
 
-Một cách làm dễ mắc lỗi:
+An error-prone approach:
 
 ```java
-// MÃ MINH HỌA SAI: không dùng trong ứng dụng thật.
+// INCORRECT EXAMPLE CODE: do not use in a real application.
 String user = request.getHeader("X-Authenticated-User");
 Authentication auth = UsernamePasswordAuthenticationToken
     .authenticated(user, null, List.of());
 SecurityContextHolder.getContext().setAuthentication(auth);
 ```
 
-Nếu bất kỳ client nào cũng có thể gửi `X-Authenticated-User: admin`, server đang **tin danh tính do người gửi tự khai báo**. Dù header đến từ gateway, filter này vẫn cần cơ chế xác thực gateway, bảo đảm header do gateway kiểm soát và không lọt vào từ client không đáng tin. Thường nên có mTLS, mạng tin cậy, kiểm tra chữ ký hoặc xác thực proxy theo thiết kế hệ thống.
+If any client can send `X-Authenticated-User: admin`, the server is **trusting a self-asserted identity from the sender**. Even if the header comes from a gateway, such a filter still requires gateway authentication, ensuring the header is controlled by the gateway and cannot arrive from untrusted clients. Typically this requires mTLS, trusted networking, signature checks, or proxy authentication per system design.
 
-Trong bài này, `X-Service-Token` vẫn phải đi qua `JwtDecoder`; bản thân header không có đặc quyền tạo `Authentication`. Nếu không dùng Bearer/JWT mà dùng API key hay cơ chế tùy biến riêng, có thể cần `OncePerRequestFilter` hoặc `AuthenticationFilter` cùng `AuthenticationManager`/`AuthenticationProvider` đặc thù. Khi đó cần:
+In this lesson, `X-Service-Token` still passes through `JwtDecoder`; the header itself has no privilege to mint an `Authentication`. If you are not using Bearer/JWT and instead use an API key or custom mechanism, you may need `OncePerRequestFilter` or `AuthenticationFilter` with a dedicated `AuthenticationManager`/`AuthenticationProvider`. In that case:
 
-1. Trích xuất credential một cách tường minh, kiểm tra trường hợp thiếu/đa nguồn.
-2. Chuyển credential tới provider **xác minh thật** (API-key store, mật mã, service tin cậy), không tự coi chuỗi tồn tại là hợp lệ.
-3. Chỉ tạo authenticated `Authentication` sau khi provider thành công; thiết lập/giải phóng `SecurityContext` theo lifecycle của Spring Security.
-4. Dùng failure handling đúng để không vô tình chuyển lỗi xác thực thành 500 hoặc tiếp tục với danh tính cũ.
-5. Đặt filter trong `SecurityFilterChain` ở vị trí phù hợp và tránh đăng ký trùng filter qua Servlet container.
+1. Extract credentials explicitly, checking for missing or multiple sources.
+2. Pass credentials to a provider that **actually verifies** them (API-key store, cryptography, trusted service), never assuming mere string presence means valid.
+3. Only build an authenticated `Authentication` after the provider succeeds; set and clear `SecurityContext` per Spring Security's lifecycle.
+4. Use proper failure handling so authentication failures do not turn into 500s or continue with a stale identity.
+5. Place the filter at the right spot in `SecurityFilterChain` and avoid duplicate registration via the Servlet container.
 
-Kiểm thử một filter tùy chỉnh nên đo **bộ lọc đã gọi provider**, hành vi khi credential thiếu/sai, và request sau đó không giữ authentication từ request trước. Nhưng nếu chỉ cần đổi nơi lấy bearer token, `BearerTokenResolver` thường là extension point gọn và an toàn hơn.
+Testing a custom filter should verify **that the filter calls the provider**, behavior when credentials are missing or invalid, and that subsequent requests do not retain authentication from prior requests. However, if you only need to change where a bearer token is read from, `BearerTokenResolver` is usually the cleaner and safer extension point.
 
-## 8. Kiểm thử có chữ ký thật và introspection thật
+## 8. Testing with real signatures and real introspection
 
-Decoder giả ở mục 5 phù hợp để cô lập behavior **token extraction**. Để xác minh toàn bộ hệ thống, bổ sung các kiểm thử tích hợp khác:
+The fake decoder in Section 5 is appropriate for isolating **token extraction** behavior. To verify the whole system, add other integration tests:
 
-| Mục tiêu | Kiểu test | Điều chứng minh |
+| Goal | Test type | What it proves |
 | --- | --- | --- |
-| `BearerTokenResolver` chọn header/cookie/custom header và từ chối xung đột | MockMvc + decoder giả kiểm soát đầu vào | Quy tắc lấy token và đường đi của filter |
-| JWT ký hợp lệ, issuer đúng, audience đúng được chấp nhận | MockMvc + JWT RS256 ký bằng khóa test + `NimbusJwtDecoder` | Xác minh chữ ký và validator thực |
-| JWT sai chữ ký/issuer/hết hạn bị từ chối | Gửi JWT thật đã ký với một điều kiện sai | 401 từ decoder/validator |
-| Opaque token `active=false` bị từ chối | Mock HTTP introspection và cấu hình `OpaqueTokenIntrospector` thật | 401 từ introspection |
-| Scope không đủ | Authentication hợp lệ nhưng thiếu `SCOPE_...` | 403 từ authorization |
-| Cookie cùng CSRF hợp lệ | MockMvc hoặc browser integration với `CsrfTokenRepository` | Rule CSRF hoạt động |
-| Cookie cross-site, `Secure`, `SameSite` trong browser | Test E2E/HTTP triển khai gần thực tế | Hành vi cookie trong trình duyệt |
+| `BearerTokenResolver` selects header/cookie/custom header and rejects conflicts | MockMvc + input-controlling fake decoder | Token extraction rules and filter routing |
+| Validly signed JWT with expected issuer and audience is accepted | MockMvc + RS256 JWT signed with test key + `NimbusJwtDecoder` | Real signature and validator checks |
+| JWT with bad signature/issuer/expired is rejected | Send real signed JWT with one failing condition | 401 from decoder/validator |
+| Opaque token with `active=false` is rejected | Mock HTTP introspection + real `OpaqueTokenIntrospector` | 401 from introspection |
+| Insufficient scope | Valid authentication lacking `SCOPE_...` | 403 from authorization |
+| Cookie with valid CSRF | MockMvc or browser integration with `CsrfTokenRepository` | CSRF rules work |
+| Cross-site cookie, `Secure`, `SameSite` in browser | Near-production E2E/HTTP tests | Cookie behavior in browsers |
 
-Đừng dùng `jwt()` của `SecurityMockMvcRequestPostProcessors` để khẳng định filter đã đọc đúng cookie. Helper đó **đưa Authentication giả vào mock request** mà không cần `BearerTokenResolver` tìm được token. Dùng nó để test role/scope một cách chủ đích, và dùng HTTP header/cookie thật trong các test resolver.
+Do not use `jwt()` from `SecurityMockMvcRequestPostProcessors` to assert that the filter read the cookie properly. That helper **injects a mocked Authentication into the mock request** without requiring `BearerTokenResolver` to locate a token. Use it intentionally to test roles/scopes, and use real HTTP headers/cookies when testing the resolver.
 
-## 9. Liên hệ Reactive / WebTestClient
+## 9. Reactive / WebTestClient counterpart
 
-Ứng dụng **Spring WebFlux** không dùng `HttpServletRequest` hay `BearerTokenResolver` của Servlet. Với Resource Server Reactive, một extension point tương ứng là `ServerBearerTokenAuthenticationConverter` hoặc một `ServerAuthenticationConverter` do ứng dụng cung cấp. Kiểu dữ liệu HTTP đầu vào khi đó là `ServerWebExchange`, và việc xác thực thuộc pipeline `SecurityWebFilterChain`.
+**Spring WebFlux** applications do not use Servlet's `HttpServletRequest` or `BearerTokenResolver`. For a Reactive Resource Server, the corresponding extension point is `ServerBearerTokenAuthenticationConverter` or a custom `ServerAuthenticationConverter`. The incoming HTTP abstraction is `ServerWebExchange`, and authentication runs inside the `SecurityWebFilterChain` pipeline.
 
-Đoạn khái niệm sau minh họa cách chọn một token từ cookie trên Reactive:
+The following conceptual snippet illustrates picking a token from a cookie in Reactive:
 
 ```java
-// Chỉ minh họa ý tưởng; cần bổ sung kiểm tra nhiều nguồn,
-// ký tự hợp lệ và chuyển lỗi sang AuthenticationException.
+// Conceptual illustration only; add multi-source checks,
+// character validation, and error translation to AuthenticationException.
 ServerAuthenticationConverter cookieConverter = exchange -> {
     HttpCookie cookie = exchange.getRequest()
         .getCookies()
@@ -563,42 +563,41 @@ ServerAuthenticationConverter cookieConverter = exchange -> {
 };
 ```
 
-Trong Spring Security WebFlux, cấu hình Resource Server có thể nhận converter qua nhánh `oauth2ResourceServer().bearerTokenConverter(...)` tùy API của phiên bản đang sử dụng. Khi triển khai thật, cần nối cùng cơ chế xác thực JWT/opaque và bảo đảm các trường hợp trùng header/cookie bị chặn; không dùng trực tiếp đoạn minh họa chưa có kiểm tra mâu thuẫn ở trên.
+In Spring Security WebFlux, Resource Server configuration can accept a converter via `oauth2ResourceServer().bearerTokenConverter(...)` depending on the version's API. In a real implementation, connect the same JWT/opaque verification pipeline and ensure simultaneous header/cookie conflicts are blocked; do not use the unvalidated illustration above directly.
 
-Với **WebTestClient**, có hai mức test:
+With **WebTestClient**, there are two testing levels:
 
-- **Mock server**: `WebTestClient.bindToApplicationContext(context).apply(springSecurity())` và request mang `Authorization`/cookie để kiểm tra converter; `mockJwt()` chỉ dùng khi muốn giả lập Authentication cho authorization.
-- **HTTP server chạy thật**: `WebTestClient.bindToServer().baseUrl(...)` và `headers.setBearerAuth(signedJwt)` hoặc gửi cookie thật. Mock mutator không chuyển `SecurityContext` Java sang server ngoài tiến trình.
+- **Mock server**: `WebTestClient.bindToApplicationContext(context).apply(springSecurity())` with requests carrying `Authorization`/cookies to test the converter; `mockJwt()` is only for mocking Authentication when testing authorization.
+- **Real running HTTP server**: `WebTestClient.bindToServer().baseUrl(...)` with `headers.setBearerAuth(signedJwt)` or real cookies. Mock mutators do not transfer Java `SecurityContext` across processes to an external server.
 
-Dùng đúng stack: `MockMvc` và `BearerTokenResolver` thuộc Servlet; `WebTestClient`, `ServerWebExchange` và reactive authentication converter thuộc WebFlux. Không trộn các filter của hai stack.
+Use the right stack: `MockMvc` and `BearerTokenResolver` belong to Servlet; `WebTestClient`, `ServerWebExchange`, and reactive authentication converters belong to WebFlux. Do not mix filters across stacks.
 
-## 10. Bài tập thực hành
+## 10. Practice exercises
 
-1. Cấu hình `MultiSourceBearerTokenResolver` vào ứng dụng Servlet. Gửi cùng token hợp lệ lần lượt ở `Authorization: Bearer`, cookie `ACCESS_TOKEN` và `X-Service-Token`. Giải thích vì sao cả ba đi tới cùng decoder.
-2. Gửi đồng thời header và cookie với **cùng một chuỗi token**. Kiểm tra request vẫn bị trả 400. Trả lời vì sao không nên tự động chọn header và bỏ qua cookie.
-3. Gửi token qua `?access_token=test-user-token`. Kiểm chứng request không được xác thực chỉ nhờ URL query parameter.
-4. Tạo ca `unknown-token` trong cookie, kiểm chứng 401. So sánh với ca có token hợp lệ nhưng thiếu `SCOPE_ops:read` trả 403.
-5. Thêm test trùng hai header `X-Service-Token` hoặc trùng hai cookie `ACCESS_TOKEN`. Bảo đảm resolver trả `invalid_request`.
-6. Dùng `POST /api/change` cùng cookie token nhưng không có CSRF, rồi thêm `.with(csrf())`. Giải thích khác biệt và lý do cookie có thể tạo nguy cơ CSRF.
-7. Tạo JWT thật có chữ ký RSA từ cặp khóa test và gửi qua cookie. Kiểm chứng `NimbusJwtDecoder` từ chối JWT sai chữ ký/hết hạn; so sánh với decoder giả ở mục 5.
-8. Thêm token từ header của gateway. Đề xuất cách gateway loại bỏ header mà client bên ngoài tự gửi và cách Resource Server vẫn xác minh token sau khi nhận được.
-9. Chuyển ví dụ sang WebFlux với `WebTestClient`, kiểm tra converter đọc đúng cookie và không bỏ qua tình huống có đồng thời header Bearer.
+1. Configure `MultiSourceBearerTokenResolver` in a Servlet application. Send the same valid token in `Authorization: Bearer`, the `ACCESS_TOKEN` cookie, and `X-Service-Token` one at a time. Explain why all three reach the same decoder.
+2. Send both the header and cookie simultaneously with the **same token string**. Verify the request still returns 400. Explain why you should not automatically pick the header and ignore the cookie.
+3. Send the token via `?access_token=test-user-token`. Verify that the request is not authenticated via a URL query parameter alone.
+4. Create a test case with `unknown-token` in the cookie and verify 401. Compare with a valid token missing `SCOPE_ops:read` returning 403.
+5. Add tests with duplicate `X-Service-Token` headers or duplicate `ACCESS_TOKEN` cookies. Ensure the resolver returns `invalid_request`.
+6. Call `POST /api/change` with a cookie token and no CSRF, then add `.with(csrf())`. Explain the difference and why cookies introduce CSRF risk.
+7. Generate a real RSA-signed JWT from a test key pair and send it in a cookie. Verify that `NimbusJwtDecoder` rejects invalid signatures/expired JWTs; compare with the fake decoder in Section 5.
+8. Add a token from a gateway header. Propose how the gateway strips client-supplied headers of that name and how Resource Server still verifies the token after receiving it.
+9. Port the example to WebFlux with `WebTestClient`, verifying that the converter reads the cookie properly and does not ignore cases where a Bearer header is also present.
 
-## 11. Ghi nhớ
+## 11. Takeaways
 
-- **Đọc token từ header, cookie hay nguồn tùy chỉnh chỉ là bước trích xuất**. Giá trị phải tiếp tục qua `JwtDecoder` hoặc `OpaqueTokenIntrospector` để được xác thực.
-- **`BearerTokenResolver` là điểm mở rộng tự nhiên trên Servlet Resource Server** khi muốn đổi nơi lấy bearer token. Không cần tự tạo authentication từ chuỗi chưa được xác minh.
-- **Nhiều nguồn là một quyết định bảo mật**, không chỉ là ưu tiên kỹ thuật. Hãy xác định chính sách rõ ràng và kiểm thử nguồn xung đột, trùng tên, giá trị sai.
-- **Cookie token đem đến trách nhiệm CSRF và cookie security**. `HttpOnly`, `Secure`, `SameSite` và chống CSRF giải quyết các rủi ro khác nhau.
-- **400, 401 và 403 kiểm tra những tầng khác nhau**: request mơ hồ hoặc sai cú pháp, credential không hợp lệ, và người dùng đã xác thực nhưng thiếu quyền.
-- **Mock principal và decoder giả có phạm vi hẹp**. Cần JWT ký thật hoặc introspection thật để kết luận về độ tin cậy của token trong hệ thống.
+- **Reading a token from a header, cookie, or custom source is only extraction**. The value must still pass through `JwtDecoder` or `OpaqueTokenIntrospector` to be authenticated.
+- **`BearerTokenResolver` is the natural extension point on Servlet Resource Server** when changing where bearer tokens are read from. There is no need to manually construct authentication from an unverified string.
+- **Multiple sources are a security decision**, not just a technical precedence rule. Define an explicit policy and test conflicting sources, duplicate names, and invalid values.
+- **Cookie tokens bring CSRF and cookie-security responsibilities**. `HttpOnly`, `Secure`, `SameSite`, and CSRF protection address different risks.
+- **400, 401, and 403 test different layers**: ambiguous or malformed requests, invalid credentials, and authenticated users lacking permissions.
+- **Mock principals and fake decoders have narrow scope**. Real signed JWTs or real introspection are required to conclude that token trust holds in the system.
 
-Trong **SPRING_SECURITY_TESTING**, một bộ kiểm thử có giá trị cần cho thấy **token đến từ đâu, có được xác thực bởi cùng cơ chế tin cậy hay không, và authority sau khi xác thực có đủ cho endpoint hay không**. Tách rõ ba câu hỏi này giúp tùy biến filter mà vẫn giữ nguyên ranh giới bảo mật của ứng dụng.
+In **SPRING_SECURITY_TESTING**, a valuable test suite needs to show **where the token comes from, whether it is verified by the same trusted mechanism, and whether post-authentication authorities suffice for the endpoint**. Separating these three questions lets you customize filters while keeping the application's security boundaries intact.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Security — Bearer Tokens (Servlet)](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/bearer-tokens.html)
 - [Spring Security — OAuth2 Resource Server JWT (Servlet)](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html)
 - [Spring Security — OAuth2 Resource Server Bearer Tokens (Reactive)](https://docs.spring.io/spring-security/reference/reactive/oauth2/resource-server/bearer-tokens.html)
 - [Spring Security — Testing OAuth2 Resource Server](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/oauth2.html)
-

@@ -1,38 +1,38 @@
-# Retry, recoverer và thông điệp lỗi trong một lô
+# Retry, Recoverer, and Failed Messages in a Batch
 
-## 1. Bài toán: một phần tử lỗi có thể ảnh hưởng cả lô
+## 1. Problem: One Failing Element Can Affect the Whole Batch
 
-Trong Spring AMQP, xử lý theo lô (batch processing) giúp gom nhiều message để giảm số lần gọi database hoặc dịch vụ ngoài. Ví dụ, một hệ thống hóa đơn nhận các yêu cầu cập nhật công nợ:
+In Spring AMQP, batch processing helps group multiple messages to reduce calls to databases or external services. For example, an invoicing system receives ledger update requests:
 
 ```text
-Lô nhận được: [INV-101, INV-102, INV-103, INV-104, INV-105]
+Received batch: [INV-101, INV-102, INV-103, INV-104, INV-105]
 
-INV-101 -> xử lý thành công
-INV-102 -> xử lý thành công
-INV-103 -> lỗi dữ liệu: số tiền âm
-INV-104 -> chưa xử lý
-INV-105 -> chưa xử lý
+INV-101 -> processed successfully
+INV-102 -> processed successfully
+INV-103 -> data error: negative amount
+INV-104 -> not yet processed
+INV-105 -> not yet processed
 ```
 
-Nếu listener ném exception ở `INV-103`, ứng dụng phải quyết định:
+If the listener throws an exception on `INV-103`, the application must decide:
 
-1. Retry **toàn bộ lô**, chỉ `INV-103`, hay những phần tử chưa hoàn tất?
-2. Hai phần tử đã thành công có được thực thi lại không?
-3. Khi retry hết lượt, **recoverer** sẽ nhận được dữ liệu gì và xử lý phần tử lỗi thế nào?
-4. Cần gửi thông tin lỗi vào dead-letter queue (DLQ), một error exchange, hay bảng lưu kết quả?
-5. Khi nào có thể ACK/NACK message mà không làm mất công việc hoặc xử lý trùng?
+1. Retry **the entire batch**, only `INV-103`, or only the unfinished elements?
+2. Will the two elements that already succeeded execute again?
+3. Once retries are exhausted, what data will the **recoverer** receive and how will it handle the failing element?
+4. Should error details go to a dead-letter queue (DLQ), an error exchange, or a results table?
+5. When is it safe to ACK/NACK messages without losing work or duplicating processing?
 
-**Không có một câu trả lời đúng cho mọi lô.** Cơ chế retry và phục hồi phụ thuộc trước hết vào việc lô được tạo ở **producer** hay ở **consumer**. Đây là điểm quyết định cách Spring AMQP nhìn thấy message trong RabbitMQ.
+**There is no single right answer for every batch.** The retry and recovery mechanism depends first on whether the batch was created on the **producer** or on the **consumer**. That determines how Spring AMQP sees the messages inside RabbitMQ.
 
-Bài học thuộc chủ đề **Xử lý theo lô** của module **SPRING_AMQP**: kết hợp `RabbitTemplate`, `@RabbitListener`, exchange, queue, binding, acknowledgment, retry, dead-letter và quan sát hệ thống để xử lý bất đồng bộ đáng tin cậy.
+This lesson belongs to the **Batch Processing** topic of the **SPRING_AMQP** module: combining `RabbitTemplate`, `@RabbitListener`, exchanges, queues, bindings, acknowledgments, retries, dead-lettering, and system observability for reliable asynchronous processing.
 
-## 2. Hai loại batch phải phân biệt trước khi cấu hình retry
+## 2. Two Batch Types to Distinguish Before Configuring Retry
 
-### 2.1. Consumer-created batch: nhiều message RabbitMQ độc lập
+### 2.1. Consumer-created batch: multiple independent RabbitMQ messages
 
-Producer gửi từng message riêng: `INV-101`, `INV-102`, `INV-103`. Listener container nhận các delivery rồi gom thành một `List<Message>` cho phương thức `@RabbitListener`.
+The producer sends each message separately: `INV-101`, `INV-102`, `INV-103`. The listener container receives the deliveries and aggregates them into a `List<Message>` for the `@RabbitListener` method.
 
-Ví dụ:
+Example:
 
 ```text
 RabbitMQ queue
@@ -41,51 +41,51 @@ RabbitMQ queue
     └── delivery C: INV-103
                       │
                       ▼
-@RabbitListener(List<Message>) nhận [A, B, C]
+@RabbitListener(List<Message>) receives [A, B, C]
 ```
 
-Ba phần tử tương ứng **ba delivery của broker**, có delivery tag và trạng thái ACK riêng ở tầng RabbitMQ. Nhưng khi lập trình một callback nhận `List<Message>`, framework không tự hiểu rằng tác vụ nghiệp vụ ở index 2 mới là phần tử duy nhất lỗi.
+The three elements correspond to **three broker deliveries**, with independent delivery tags and ACK states at the RabbitMQ layer. However, when writing a callback accepting `List<Message>`, the framework does not automatically know that the business operation at index 2 was the sole failing element.
 
-### 2.2. Producer-created batch: một message RabbitMQ chứa nhiều phần tử
+### 2.2. Producer-created batch: one RabbitMQ message containing multiple elements
 
-Producer dùng batching của Spring AMQP để gom nhiều payload thành **một bản ghi vật lý được gửi qua RabbitMQ**, thường sử dụng header `springBatchFormat`. Consumer có thể de-batch bản ghi thành nhiều phần tử Java để xử lý.
+The producer uses Spring AMQP batching to pack multiple payloads into **one physical record sent through RabbitMQ**, typically using the `springBatchFormat` header. The consumer can de-batch the record into multiple Java elements for processing.
 
 ```text
 RabbitMQ queue
-    └── một delivery vật lý, chứa [INV-101, INV-102, INV-103]
+    └── one physical delivery, containing [INV-101, INV-102, INV-103]
                                    │
                                    ▼
-@RabbitListener(List<Message>) nhận [A, B, C]
+@RabbitListener(List<Message>) receives [A, B, C]
 ```
 
-Trong trường hợp này, broker nhìn thấy **một delivery**, nên reject hoặc dead-letter theo broker tác động đến **toàn bộ batch vật lý**. Không thể yêu cầu broker NACK riêng phần tử `INV-103` bên trong payload đã được đóng gói thành một message vật lý.
+In this case, the broker sees **one delivery**, so broker-level rejection or dead-lettering affects **the entire physical batch**. You cannot ask the broker to NACK only element `INV-103` inside a payload already packed into one physical message.
 
-### 2.3. Bảng so sánh
+### 2.3. Comparison Table
 
-| Tiêu chí | Consumer-created batch | Producer-created batch |
+| Criterion | Consumer-created batch | Producer-created batch |
 |---|---|---|
-| Ở broker | Nhiều message/delivery độc lập | Một message vật lý chứa nhiều phần tử |
-| Cách gom | `consumerBatchEnabled=true` trên `SimpleMessageListenerContainer` | Producer sử dụng cơ chế batching; consumer nhận rồi de-batch |
-| Số phần tử vào listener | Tối đa theo `batchSize` và thời gian thu gom, có ngoại lệ khi trộn producer batches | Số phần tử trong message batch của producer |
-| ACK/NACK của broker | Có các delivery tag riêng, nhưng callback batch không mặc định tách riêng lỗi nghiệp vụ | Broker xác nhận hoặc từ chối message vật lý |
-| Retry/recoverer mặc định | **Không khuyến nghị** gắn retry interceptor cho batch listener để mong tự cô lập phần tử lỗi | Có thể retry/recover cả batch vật lý; recoverer phải hỗ trợ batch |
-| Rủi ro khi lô xử lý dở | Phần đã ghi DB có thể bị chạy lại | Các phần tử trong cùng message có thể bị xử lý lại |
+| At the broker | Multiple independent messages/deliveries | One physical message containing multiple elements |
+| How it is formed | `consumerBatchEnabled=true` on `SimpleMessageListenerContainer` | Producer uses batching mechanism; consumer receives and de-batches |
+| Elements passed to listener | Bounded by `batchSize` and collection wait time, with exceptions when mixed with producer batches | Number of elements inside the producer's batch message |
+| Broker ACK/NACK | Separate delivery tags exist, yet the batch callback does not isolate business errors by default | Broker acknowledges or rejects the physical message |
+| Default retry/recoverer | **Not recommended** to attach a retry interceptor to a batch listener expecting automatic per-element isolation | Can retry/recover the whole physical batch; recoverer must support batches |
+| Risk on partial batch failure | Items already written to DB may re-execute | Other elements in the same message may be reprocessed |
 
-**Quy tắc của Spring AMQP:** tài liệu chính thức không khuyến nghị cấu hình retry cho **consumer-created batch** vì sau khi retry hết lượt, framework không có đủ thông tin để tự động recover chính xác message gây lỗi. Với **producer-created batch**, có thể recover cả message vật lý; recoverer của batch listener phải triển khai giao diện `MessageBatchRecoverer`.
+**Spring AMQP rule:** official documentation does not recommend configuring retries for **consumer-created batches** because after retries are exhausted, the framework lacks sufficient information to automatically recover the exact offending message. For **producer-created batches**, the whole physical message can be recovered; a batch listener's recoverer must implement the `MessageBatchRecoverer` interface.
 
-Ngoài ra, `batchSize` dùng để điều khiển gom message ở container không đồng nghĩa với việc producer đã tạo một message batch vật lý. Trộn lẫn hai khái niệm dễ dẫn tới cấu hình retry sai.
+Also, `batchSize` used to control message aggregation on the container does not mean the producer created a physical batch message. Confusing the two concepts easily leads to misconfigured retries.
 
-## 3. Điều gì xảy ra khi một phần tử gây exception?
+## 3. What Happens When One Element Throws an Exception?
 
-Giả sử listener làm tuần tự:
+Suppose the listener iterates sequentially:
 
 ```java
 for (Message message : messages) {
-    invoiceService.apply(message); // ném lỗi ở phần tử thứ ba
+    invoiceService.apply(message); // throws error on the third element
 }
 ```
 
-Nếu `INV-101` và `INV-102` đã commit DB riêng trước khi `INV-103` lỗi, việc callback bị retry hoặc toàn bộ lô được giao lại có thể làm hai phần tử đầu chạy thêm lần nữa.
+If `INV-101` and `INV-102` committed to the DB individually before `INV-103` failed, retrying the callback or redelivering the whole batch can cause the first two elements to run a second time.
 
 ```mermaid
 sequenceDiagram
@@ -98,28 +98,28 @@ sequenceDiagram
     L->>D: Commit 102
     L->>D: Apply 103
     D--xL: ValidationException
-    L-->>Q: Listener thất bại
-    Note over Q,L: Requeue/reject theo ACK mode và chính sách lỗi
-    Q->>L: Có thể giao lại phần đã nằm trong lô lỗi
-    L->>D: 101 và 102 có thể bị chạy lại
+    L-->>Q: Listener fails
+    Note over Q,L: Requeue/reject per ACK mode and error policy
+    Q->>L: May redeliver items from the failed batch
+    L->>D: 101 and 102 may execute again
 ```
 
-**Retry không rollback các side effect đã commit**. Muốn có tính nguyên tử cho toàn bộ lô, các thay đổi phải nằm trong một transaction thực sự có cùng phạm vi và bảo đảm rollback, hoặc ứng dụng phải có cơ chế bù trừ. RabbitMQ acknowledgment và transaction DB không tự động tạo một giao dịch phân tán nguyên tử.
+**Retries do not roll back already-committed side effects.** To achieve atomicity across the whole batch, changes must share a real transaction with guaranteed rollback, or the application must provide compensation. RabbitMQ acknowledgments and DB transactions do not automatically create an atomic distributed transaction.
 
-Mỗi cách xử lý lỗi sẽ có đánh đổi:
+Each error-handling option carries trade-offs:
 
-| Lựa chọn | Điều đạt được | Rủi ro cần kiểm soát |
+| Choice | What it achieves | Risks to control |
 |---|---|---|
-| Ném exception để retry lô | Giữ xử lý “tất cả hoặc thất bại” ở tầng callback | Chạy lặp các phần tử đã có side effect; lô mắc kẹt vì một poison message |
-| Tiếp tục xử lý phần tử khác rồi ACK lô | Tránh để phần tử lỗi chặn tất cả | Phải lưu bền vững lỗi/chờ retry trước khi ACK; nếu chỉ log rồi bỏ qua sẽ mất dữ liệu |
-| Tách thành listener xử lý từng message | Retry/recoverer và DLQ có ranh giới từng delivery | Đổi cách tối ưu throughput; có thể batch ở tầng DB phía sau |
-| Định nghĩa cả lô là một đơn vị nghiệp vụ | Có thể retry/reject cả producer batch | Không thể broker NACK chỉ một phần tử bên trong message vật lý |
+| Throw exception to retry batch | Preserves "all-or-nothing" handling at the callback layer | Re-runs elements that already produced side effects; batch stalls on one poison message |
+| Continue other elements then ACK batch | Prevents one bad element from blocking all others | Must durably persist failures/pending retries before ACKing; merely logging and skipping loses data |
+| Split into a per-message listener | Retry/recoverer and DLQ align with individual delivery boundaries | Changes how throughput is optimized; can still batch at the downstream DB layer |
+| Treat the entire batch as one business unit | Can retry/reject the whole producer batch | Cannot ask broker to NACK just one element inside a physical message |
 
-## 4. Minh họa consumer-created batch và giới hạn của xử lý lỗi
+## 4. Illustrating Consumer-Created Batches and Error-Handling Limits
 
-### 4.1. Cấu hình listener nhận danh sách
+### 4.1. Configuring a list-receiving listener
 
-Ví dụ dùng Spring Boot với `spring-boot-starter-amqp`, kết nối RabbitMQ hợp lệ và một queue `invoice.batch.in` có sẵn. `SimpleRabbitListenerContainerFactory` dưới đây gom tối đa 10 delivery trước khi gọi listener (lô có thể nhỏ hơn nếu timeout).
+The example uses Spring Boot with `spring-boot-starter-amqp`, a valid RabbitMQ connection, and an existing `invoice.batch.in` queue. `SimpleRabbitListenerContainerFactory` below aggregates up to 10 deliveries before invoking the listener (batches may be smaller on timeout).
 
 ```java
 import org.springframework.amqp.core.AcknowledgeMode;
@@ -144,18 +144,18 @@ public class ConsumerBatchConfig {
         factory.setReceiveTimeout(1_000L);
         factory.setAcknowledgeMode(AcknowledgeMode.AUTO);
 
-        // Chỉ chọn requeue=false khi queue có DLX và chính sách lỗi thích hợp.
-        // Ví dụ này giữ hành vi mặc định của container để quan sát rủi ro.
+        // Only choose requeue=false when the queue has a DLX and matching error policy.
+        // This example keeps the container's default behavior to observe the risk.
         return factory;
     }
 }
 ```
 
-Trong `AcknowledgeMode.AUTO` của Spring, container ACK sau khi listener thành công hoặc xử lý exception theo chính sách lỗi. Đây không phải `AcknowledgeMode.NONE` (RabbitMQ auto-ack). Với callback batch, việc ACK/NACK thực tế có thể bao gồm nhiều delivery, phụ thuộc container và cấu hình.
+In Spring's `AcknowledgeMode.AUTO`, the container ACKs after the listener succeeds or handles exceptions per its error policy. This is not `AcknowledgeMode.NONE` (RabbitMQ auto-ack). With a batch callback, actual ACK/NACK operations may span multiple deliveries depending on container and configuration.
 
-Từ Spring AMQP 3.x, bật `consumerBatchEnabled` trên factory cũng bật `batchListener`; ví dụ đặt cả hai để ý định rõ ràng và dễ đọc. `consumerBatchEnabled` yêu cầu chế độ de-batching phù hợp; factory quản lý ràng buộc này.
+Since Spring AMQP 3.x, enabling `consumerBatchEnabled` on the factory also enables `batchListener`; the example sets both so the intent is clear and readable. `consumerBatchEnabled` requires a compatible de-batching mode; the factory enforces this constraint.
 
-### 4.2. Một listener rất dễ tạo lỗi trùng
+### 4.2. A listener that easily causes duplicate-processing bugs
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -188,17 +188,17 @@ public class InvoiceBatchListener {
 }
 ```
 
-Ví dụ `InvoiceService` là service nghiệp vụ cần tự triển khai; nếu có transaction, hãy xác định rõ phạm vi commit. Nếu `apply` của hai phần tử đầu đã commit và phần tử thứ ba ném exception, callback dừng tại đó. Việc message nào được giao lại, reject hoặc dead-letter tùy ACK mode, container và chính sách lỗi.
+`InvoiceService` is a business service you must implement yourself; if transactions are used, define commit scope clearly. If `apply` commits for the first two elements and the third throws an exception, the callback stops right there. Which messages get redelivered, rejected, or dead-lettered depends on ACK mode, container, and error policy.
 
-**Không** thêm một `RetryInterceptorBuilder.stateless()` vào factory consumer batch này với kỳ vọng framework biết `INV-103` là phần tử lỗi để riêng mình nó được đưa vào DLQ. Tài liệu Spring AMQP cảnh báo không thể thực hiện phục hồi chính xác như vậy theo cách mặc định.
+**Do not** attach a `RetryInterceptorBuilder.stateless()` to this consumer batch factory expecting the framework to know `INV-103` is the failing element and route only that element to the DLQ. Spring AMQP documentation warns that such precise automatic recovery is not possible out of the box.
 
-Đặc biệt, trong các tình huống cần bảo đảm tránh xử lý trùng, chỉ việc ghi log index lỗi rồi ném exception **không đủ** để broker tự phân tách trạng thái từng phần tử. Muốn retry từng bản ghi, hãy tổ chức lại ranh giới xử lý.
+In particular, where duplicate prevention is required, merely logging the failing index and throwing an exception **is not enough** for the broker to separate per-element states. If you need per-record retries, reorganize the processing boundary.
 
-## 5. Cách khuyến nghị khi mỗi message có số phận riêng: retry từng delivery
+## 5. Recommended Approach When Each Message Has Its Own Fate: Per-Delivery Retry
 
-Nếu các hóa đơn độc lập, thiết kế đơn giản và an toàn hơn là **mỗi RabbitMQ message được xử lý trong một callback riêng**. Có thể gom nhiều ghi DB trong tầng lưu trữ khi cần, nhưng lỗi và recovery trên đường nhận message phải có ranh giới rõ.
+If invoices are independent, a simpler and safer design is **handling each RabbitMQ message in its own callback**. You can still batch DB writes in the persistence layer when needed, while keeping errors and recovery on the message-receiving path cleanly bounded.
 
-### 5.1. Exchange, queue, dead-letter binding
+### 5.1. Exchange, Queue, Dead-Letter Binding
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -246,17 +246,17 @@ public class InvoiceTopology {
 }
 ```
 
-Ví dụ này tạo queue nguồn và queue lỗi. Có thể gửi message vào queue nguồn bằng default exchange, với routing key là `invoice.batch.in`:
+This example creates the inbound queue and the error queue. Messages can be sent to the inbound queue via the default exchange using routing key `invoice.batch.in`:
 
 ```java
 rabbitTemplate.convertAndSend("", "invoice.batch.in", "INV-103");
 ```
 
-Khi một message bị **reject không requeue**, RabbitMQ dead-letter về exchange và routing key đã khai báo. Nếu không có DLX/binding đích phù hợp thì không thể kết luận rằng message lỗi luôn còn trong một DLQ.
+When a message is **rejected without requeue**, RabbitMQ dead-letters it to the declared exchange and routing key. Without an appropriate DLX/binding target, you cannot guarantee failed messages remain in a DLQ.
 
-### 5.2. Cấu hình retry có giới hạn và recoverer
+### 5.2. Configuring Bounded Retries and Recoverer
 
-Ví dụ sau dành cho nhánh Spring AMQP 3.x. Nó dùng **stateless retry**: container thử gọi listener tối đa ba lần trong cùng chu trình xử lý; nếu vẫn thất bại, recoverer ném exception yêu cầu reject không requeue.
+The following example targets Spring AMQP 3.x. It uses **stateless retry**: the container retries calling the listener up to three times within the same processing cycle; if it still fails, the recoverer throws an exception requesting rejection without requeue.
 
 ```java
 import org.springframework.amqp.rabbit.config.RetryInterceptorBuilder;
@@ -290,18 +290,18 @@ public class InvoiceSingleMessageRetryConfig {
 }
 ```
 
-Để chạy ví dụ, dự án cần các thư viện Spring AMQP và Spring Retry tương thích; tên API cấu hình retry có thể thay đổi giữa các nhánh phiên bản, vì vậy cần kiểm tra phiên bản đang dùng.
+To run this example, the project needs compatible Spring AMQP and Spring Retry libraries; retry configuration API names can change across version lines, so check the version you use.
 
-Ý nghĩa cấu hình:
+Configuration meaning:
 
-- `maxAttempts(3)`: tối đa ba lần gọi listener, **bao gồm lần đầu tiên**; không phải ba lần retry cộng thêm lần đầu.
-- `backOffOptions(250, 2.0, 2_000)`: khoảng chờ tăng dần, đơn vị mili giây, có giới hạn.
-- `RejectAndDontRequeueRecoverer`: khi hết lượt, ném `AmqpRejectAndDontRequeueException` để container từ chối message không requeue; với DLX phù hợp, broker chuyển message sang DLQ.
-- Không dùng `consumerBatchEnabled=true` ở factory này; mục tiêu là quyết định retry/recover độc lập cho từng delivery.
+- `maxAttempts(3)`: at most three listener invocations, **including the initial attempt**; not three retries plus the initial call.
+- `backOffOptions(250, 2.0, 2_000)`: exponentially increasing wait intervals in milliseconds, capped at a maximum.
+- `RejectAndDontRequeueRecoverer`: once attempts are exhausted, throws `AmqpRejectAndDontRequeueException` so the container rejects the message without requeue; with a suitable DLX, the broker routes it to the DLQ.
+- Do not enable `consumerBatchEnabled=true` on this factory; the goal is independent retry/recovery decisions per delivery.
 
-**Lưu ý:** cấu hình mẫu retry exception theo cách đơn giản. Ở production cần phân loại lỗi: sai dữ liệu vĩnh viễn nên đến nơi xử lý lỗi sớm, lỗi hạ tầng tạm thời mới đáng retry. Cũng cần giới hạn tổng thời gian, giám sát backoff và cân nhắc tránh chặn thread consumer quá lâu.
+**Note:** the sample retries exceptions unconditionally for simplicity. In production, classify errors: permanent data defects should reach error handling early, while transient infrastructure errors deserve retries. Also cap total duration, monitor backoff, and avoid blocking consumer threads for too long.
 
-### 5.3. Listener xử lý từng message
+### 5.3. Listener Processing Each Message
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -330,38 +330,38 @@ public class InvoiceSingleMessageListener {
 }
 ```
 
-`applyIdempotently` là phương thức nghiệp vụ mẫu: cần implement thao tác DB với **ID duy nhất** và ràng buộc chống xử lý trùng. Với một hóa đơn không hợp lệ, chính delivery đó trải qua retry và cuối cùng có thể vào DLQ; các hóa đơn khác không phải tự động bị gắn chung số phận với nó.
+`applyIdempotently` is a sample business method: implement the DB write with a **unique ID** and duplicate-prevention constraint. For an invalid invoice, that delivery alone goes through retries and eventually enters the DLQ; other invoices do not automatically share its fate.
 
-**Hai listener ở mục 4 và mục 5 là hai phương án thay thế trên cùng queue.** Khi thực hành, chỉ bật một phương án tại một thời điểm, tránh việc RabbitMQ chia delivery giữa hai consumer có cách xử lý khác nhau.
+**The two listeners in section 4 and section 5 are alternatives on the same queue.** During practice, enable only one at a time so RabbitMQ does not split deliveries between two consumers with different handling logic.
 
-## 6. Recoverer: điều gì diễn ra sau khi retry đã hết?
+## 6. Recoverer: What Happens After Retries Are Exhausted?
 
-Trong Spring AMQP, retry interceptor thực hiện gọi lại listener theo chính sách. Khi số lần thử tối đa đã hết, **MessageRecoverer** quyết định cách kết thúc với message đang lỗi.
+In Spring AMQP, the retry interceptor re-invokes the listener per policy. Once max attempts are exhausted, **MessageRecoverer** decides how to finalize the failing message.
 
-| Cách recover | Ý nghĩa | Quan hệ với ACK/DLQ |
+| Recovery approach | Meaning | Relationship with ACK/DLQ |
 |---|---|---|
-| Recoverer mặc định của retry interceptor | Ghi cảnh báo rồi coi message đã được recover | Nếu recoverer trả về bình thường, message có thể được ACK; không tự đi qua DLX của broker |
-| `RejectAndDontRequeueRecoverer` | Ném exception không requeue | Broker reject; nếu queue có DLX thì có thể dead-letter |
-| `RepublishMessageRecoverer` | Publish message lỗi tới exchange/routing key đã chọn, kèm metadata exception | Khi publish recover được coi thành công, bản gốc được ACK; đây là **application republish**, không phải broker DLX |
-| `RepublishMessageRecovererWithConfirms` | Bản republish có theo dõi confirm từ broker | Giảm nguy cơ coi là recover thành công khi publish lỗi, nhưng vẫn cần xét ACK, returns và đường định tuyến |
-| `MessageBatchRecoverer` | Giao diện dành cho batch listener | Nhận `List<Message>` và cause; phục hồi cả lô theo logic ứng dụng |
+| Retry interceptor's default recoverer | Logs a warning and treats the message as recovered | If the recoverer returns normally, the message may be ACKed; it does not automatically traverse the broker's DLX |
+| `RejectAndDontRequeueRecoverer` | Throws a non-requeue exception | Broker rejects; if the queue has a DLX, it can dead-letter |
+| `RepublishMessageRecoverer` | Publishes the failed message to a chosen exchange/routing key with exception metadata | Once recovery publish is treated as successful, the original is ACKed; this is an **application republish**, not a broker DLX |
+| `RepublishMessageRecovererWithConfirms` | Republish variant that tracks broker confirms | Reduces risk of assuming recovery succeeded when publish fails, yet still requires checking ACK, returns, and routing |
+| `MessageBatchRecoverer` | Interface for batch listeners | Receives `List<Message>` and cause; recovers the entire batch per application logic |
 
-### 6.1. Default recoverer có thể khiến lỗi “biến mất” khỏi queue
+### 6.1. Default recoverer can make failures "vanish" from the queue
 
-Giả sử retry interceptor thử ba lần rồi gọi recoverer **ghi log và trả về bình thường**. Container có thể ACK message như đã recover, trong khi không có bản ghi lỗi bền vững để xử lý lại. Vì vậy **không dùng recoverer chỉ log** nếu hợp đồng nghiệp vụ yêu cầu mọi message hỏng phải được lưu vào DLQ hoặc kho lỗi.
+Suppose the retry interceptor tries three times and then calls a recoverer that **logs and returns normally**. The container may ACK the message as recovered, leaving no durable error record for reprocessing. Therefore, **never use a log-only recoverer** if your business contract requires every failed message to be saved to a DLQ or error store.
 
-Để broker dead-letter bản gốc, recoverer cần phát tín hiệu từ chối thích hợp (ví dụ `RejectAndDontRequeueRecoverer`) và queue phải có DLX.
+To have the broker dead-letter the original message, the recoverer must emit an appropriate rejection signal (e.g., `RejectAndDontRequeueRecoverer`) and the queue must have a DLX.
 
-### 6.2. RepublishMessageRecoverer là một nhánh khác
+### 6.2. RepublishMessageRecoverer is another branch
 
-Ví dụ minh họa cho **single-message listener**:
+Illustrative example for a **single-message listener**:
 
 ```java
 import org.springframework.amqp.rabbit.config.RetryInterceptorBuilder;
 import org.springframework.amqp.rabbit.retry.RepublishMessageRecoverer;
 
-// Dùng thay thế phần recoverer trong advice chain, không dùng đồng thời
-// với RejectAndDontRequeueRecoverer trên cùng interceptor.
+// Used to replace the recoverer in the advice chain; do not use simultaneously
+// with RejectAndDontRequeueRecoverer on the same interceptor.
 var republishRecoverer = new RepublishMessageRecoverer(
         rabbitTemplate,
         "invoice.error.exchange",
@@ -374,26 +374,26 @@ var advice = RetryInterceptorBuilder.stateless()
         .build();
 ```
 
-Exchange/routing key trên phải được khai báo và kiểm tra trước khi dùng; đoạn mã chỉ minh họa sự thay thế trong cấu hình, không tự tạo topology. Recoverer này có thể bổ sung những header như `x-exception-message`, `x-exception-stacktrace`, `x-original-exchange` và `x-original-routingKey` để phục vụ chẩn đoán.
+The exchange/routing key above must be declared and verified beforehand; the snippet only illustrates swapping the configuration, not creating topology. This recoverer can add headers such as `x-exception-message`, `x-exception-stacktrace`, `x-original-exchange`, and `x-original-routingKey` for diagnostics.
 
-Cần phân biệt rõ:
+Distinguish clearly:
 
-- **Broker DLX:** broker chuyển bản gốc đi khi bị reject, hết hạn hoặc đạt điều kiện dead-letter khác.
-- **Application republish:** ứng dụng chủ động gửi một message khác tới exchange lỗi; nếu recovery được coi thành công, original delivery có thể được ACK.
+- **Broker DLX:** the broker routes the original message away upon rejection, expiration, or other dead-letter conditions.
+- **Application republish:** the application actively sends another message to an error exchange; if recovery succeeds, the original delivery may be ACKed.
 
-Nếu yêu cầu không được mất bản ghi lỗi khi đường publish trục trặc, cần cấu hình publisher confirms/returns và xử lý thất bại. `RepublishMessageRecovererWithConfirms` hỗ trợ chờ xác nhận, nhưng **confirm không thay thế hoàn toàn việc xác minh binding/routing, ACK bản gốc và idempotency**.
+If losing error records during publish glitches is unacceptable, configure publisher confirms/returns and handle publish failures. `RepublishMessageRecovererWithConfirms` supports waiting for confirmations, though **confirms do not replace verifying bindings/routing, original ACKs, and idempotency**.
 
-## 7. Retry và MessageBatchRecoverer với producer-created batch
+## 7. Retry and MessageBatchRecoverer with Producer-Created Batches
 
-Với **producer-created batch**, broker chỉ thấy một delivery vật lý; retry cả lô có ý nghĩa khi các phần tử trong đó được coi là một đơn vị công việc, hoặc khi tất cả thao tác đều idempotent.
+With a **producer-created batch**, the broker only sees one physical delivery; retrying the whole batch makes sense when its elements form a single unit of work, or when all operations are idempotent.
 
-Spring AMQP quy định recoverer cho batch listener phải triển khai `org.springframework.amqp.rabbit.retry.MessageBatchRecoverer`, với callback:
+Spring AMQP requires a batch listener recoverer to implement `org.springframework.amqp.rabbit.retry.MessageBatchRecoverer`, with callback:
 
 ```java
 void recover(List<Message> messages, Throwable cause);
 ```
 
-Ví dụ dưới đây minh họa **một cấu hình khác**, dành riêng cho producer-created batch. Khi hết lượt, nó ghi nhận kích thước lô rồi từ chối bản ghi vật lý để RabbitMQ dead-letter **toàn bộ** batch. Giả định producer đã dùng định dạng batching mà Spring AMQP hỗ trợ và queue nguồn có DLX.
+The example below illustrates **another configuration**, tailored for producer-created batches. When attempts run out, it logs the batch size and rejects the physical record so RabbitMQ dead-letters **the entire** batch. This assumes the producer used a Spring AMQP-supported batching format and the inbound queue has a DLX.
 
 ```java
 import org.slf4j.Logger;
@@ -419,13 +419,13 @@ public class ProducerBatchRetryConfig {
                 new SimpleRabbitListenerContainerFactory();
         factory.setConnectionFactory(connectionFactory);
         factory.setBatchListener(true);
-        // Không bật consumerBatchEnabled: lô do producer tạo.
+        // Do not enable consumerBatchEnabled: batch is producer-created.
 
         MessageBatchRecoverer recoverer = (messages, cause) -> {
-            log.error("Producer batch thất bại, size={}",
+            log.error("Producer batch failed, size={}",
                     messages.size(), cause);
             throw new AmqpRejectAndDontRequeueException(
-                    "Producer batch không thể xử lý", cause);
+                    "Producer batch cannot be processed", cause);
         };
 
         factory.setAdviceChain(
@@ -440,7 +440,7 @@ public class ProducerBatchRetryConfig {
 }
 ```
 
-Listener tương ứng:
+Corresponding listener:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -472,23 +472,23 @@ public class ProducerBatchInvoiceListener {
 }
 ```
 
-**Ý nghĩa giới hạn:** Ví dụ trên không đưa riêng index lỗi vào DLQ. Toàn bộ message vật lý bị từ chối; producer batch cần được lưu hoặc tái xử lý như một đơn vị. Nếu chỉ muốn phục hồi phần tử thứ ba, bạn phải thiết kế thêm cơ chế tách, ghi trạng thái và phát message riêng theo bảo đảm giao nhận cần thiết.
+**Meaning of the limitation:** the example above does not put only the failing index into the DLQ. The whole physical message is rejected; the producer batch must be stored or reprocessed as a unit. If you want to recover only the third element, you must design an extra unpacking, state-tracking, and per-message republishing mechanism with the required delivery guarantees.
 
-Một cách tốt để ghi vị trí lỗi là ném **exception nghiệp vụ của chính ứng dụng** mang `index`, `recordId` và `batchId`. Recoverer đọc thông tin đó trong exception chain để ghi log hoặc tạo error report. Dữ liệu `index` phục vụ **chẩn đoán và recovery logic**; nó không làm RabbitMQ có khả năng NACK một phần tử bên trong delivery vật lý.
+A solid way to record the failure location is throwing an **application-defined business exception** carrying `index`, `recordId`, and `batchId`. The recoverer inspects that metadata in the exception chain to log or build an error report. The `index` field serves **diagnostics and recovery logic**; it does not give RabbitMQ the ability to NACK a single element inside a physical delivery.
 
-Không dùng nhầm `BatchListenerFailedException`/`DefaultErrorHandler` của **Spring Kafka** để suy diễn hành vi của Spring AMQP: hai nền tảng có mô hình nhận và xác nhận khác nhau.
+Do not confuse **Spring Kafka**'s `BatchListenerFailedException`/`DefaultErrorHandler` to extrapolate Spring AMQP behavior: the two platforms have different receive and acknowledgment models.
 
-## 8. Thiết kế “thông điệp lỗi trong một lô”
+## 8. Designing "Failed Messages in a Batch"
 
-Một log dạng `Batch failed` thường không đủ: khi lô có 500 phần tử, người vận hành cần biết phần tử nào hỏng, đã thử mấy lần và cần xử lý lại ra sao.
+A log like `Batch failed` is rarely enough: when a batch has 500 elements, operators need to know which element broke, how many attempts ran, and how to reprocess it.
 
-Nên phân biệt ba loại dữ liệu:
+Distinguish three kinds of data:
 
-1. **Message lỗi gốc:** payload và headers nhận từ RabbitMQ; giữ lại để khôi phục hoặc tái phát an toàn.
-2. **Error report:** mô tả lỗi nghiệp vụ đã chuẩn hóa, có `batchId`, `recordId`, `index`, `errorCode`, thời gian và khả năng retry.
-3. **Trạng thái từng phần tử:** thành công/chờ retry/lỗi vĩnh viễn; phải lưu bền vững nếu consumer định ACK cả batch dù còn phần tử lỗi.
+1. **Original failing message:** payload and headers received from RabbitMQ; retained for safe recovery or replay.
+2. **Error report:** standardized business error description containing `batchId`, `recordId`, `index`, `errorCode`, timestamp, and retryability.
+3. **Per-element status:** succeeded/pending retry/permanent failure; must be durably persisted if the consumer plans to ACK the batch despite failing elements.
 
-### Ví dụ JSON error report
+### Example JSON Error Report
 
 ```json
 {
@@ -507,23 +507,23 @@ Nên phân biệt ba loại dữ liệu:
 }
 ```
 
-Đây là **schema ví dụ do ứng dụng định nghĩa**, không phải JSON mà Spring AMQP tự sinh. `index` trong ví dụ là chỉ số bắt đầu từ 0 trong danh sách callback. `attempt` phải đến từ chính sách retry hoặc nguồn dữ liệu đáng tin cậy; **cờ `redelivered` của RabbitMQ không phải bộ đếm số lần retry**.
+This is an **application-defined example schema**, not JSON generated by Spring AMQP. `index` here is the 0-based index in the callback list. `attempt` must come from the retry policy or a reliable source; **RabbitMQ's `redelivered` flag is not a retry counter**.
 
-Bản ghi lỗi có thể bổ sung: lỗi có thể sửa hay không, message ID, đường trao đổi ban đầu, routing key, consumer instance và thời gian xử lý. Giới hạn dữ liệu cá nhân, token, full stack trace và payload nhạy cảm trong error event; chi tiết kỹ thuật có thể được lưu an toàn ở hệ thống quan sát.
+Error records can also include: whether the error is fixable, message ID, original exchange, routing key, consumer instance, and processing duration. Limit personal data, tokens, full stack traces, and sensitive payloads inside error events; technical details can be stored securely in observability systems.
 
-### Phân biệt các header lỗi
+### Distinguishing Error Headers
 
-| Nguồn | Dữ liệu cần biết | Lưu ý |
+| Source | Data to know | Notes |
 |---|---|---|
-| RabbitMQ dead-letter | `x-death` và metadata liên quan tới lý do/tuyến dead-letter | Chỉ có khi broker thực hiện dead-letter tương ứng; không mặc nhiên tồn tại nếu ứng dụng republish |
-| `RepublishMessageRecoverer` | `x-exception-message`, `x-exception-stacktrace`, `x-original-exchange`, `x-original-routingKey` | Dấu vết do Spring AMQP bổ sung khi republish; có giới hạn kích thước header |
-| Ứng dụng | `batchId`, `recordId`, `index`, mã lỗi nghiệp vụ, số lần retry, trạng thái | Phải định nghĩa và đảm bảo nhất quán khi gửi/ghi nhận |
+| RabbitMQ dead-letter | `x-death` and metadata on dead-letter reason/route | Present only when the broker performs dead-lettering; absent if the application republishes |
+| `RepublishMessageRecoverer` | `x-exception-message`, `x-exception-stacktrace`, `x-original-exchange`, `x-original-routingKey` | Trace metadata added by Spring AMQP on republish; subject to header size limits |
+| Application | `batchId`, `recordId`, `index`, business error code, attempt count, status | Must be defined and kept consistent across send/recording |
 
-Tránh dựa vào `deliveryTag` như ID toàn cục: delivery tag chỉ có ý nghĩa trên channel đang nhận, sẽ thay đổi khi delivery được giao lại.
+Avoid relying on `deliveryTag` as a global ID: delivery tags only have meaning on the receiving channel and change whenever a delivery is redelivered.
 
-### Nếu muốn “bỏ qua phần tử lỗi để chạy tiếp”
+### If You Want to "Skip Failing Elements and Keep Running"
 
-Có thể xử lý từng phần tử trong `try/catch` và tạo danh sách các phần tử lỗi:
+You can wrap each element in `try/catch` and collect failures:
 
 ```java
 List<Failure> failures = new ArrayList<>();
@@ -536,44 +536,44 @@ for (int i = 0; i < batch.size(); i++) {
     }
 }
 
-// CẢNH BÁO: return thành công ở đây khiến container có thể ACK cả batch.
-// Chỉ an toàn khi mọi Failure đã được ghi nhận bền vững và có đường
-// phục hồi độc lập trước khi callback kết thúc thành công.
+// WARNING: returning normally here lets the container ACK the entire batch.
+// Safe only when every Failure has been durably persisted with an independent
+// recovery path before the callback finishes successfully.
 ```
 
-Đoạn này **chỉ minh họa logic điều khiển**, các kiểu `Failure`, `PermanentBusinessException` và `process` do ứng dụng định nghĩa. Nếu chỉ gom lỗi trong bộ nhớ rồi return thành công, message lỗi sẽ bị ACK và không tự đến DLQ. Muốn tiếp tục xử lý mà không mất việc, phải lưu lỗi/chờ retry vào một kho bền vững; cần xét crash giữa bước lưu lỗi và ACK cùng khả năng ghi lặp. Transactional outbox, một inbox idempotent, hoặc xử lý từng message sẽ giúp thiết kế rõ ràng hơn.
+This snippet **only illustrates control logic**; types `Failure`, `PermanentBusinessException`, and `process` are application-defined. Merely collecting errors in memory and returning normally causes failed messages to be ACKed without reaching the DLQ. To keep processing without losing work, persist failures/pending retries to durable storage; account for crashes between persisting errors and ACKing, plus duplicate writes. A transactional outbox, idempotent inbox, or per-message processing will make the design much cleaner.
 
-## 9. Chọn chiến lược retry theo loại lỗi
+## 9. Choosing Retry Strategy by Error Type
 
-| Nhóm lỗi | Ví dụ | Chiến lược |
+| Error category | Examples | Strategy |
 |---|---|---|
-| Lỗi dữ liệu cố định | Thiếu trường bắt buộc, JSON sai schema, giá trị không hợp lệ | Không retry vô hạn; chuyển đến DLQ/error store, có cơ chế sửa rồi phát lại |
-| Lỗi hạ tầng tạm thời | DB timeout, mạng gián đoạn, HTTP 503 | Retry có giới hạn và backoff; sau ngưỡng chuyển sang luồng phục hồi |
-| Lỗi do hạn mức | HTTP 429, connection pool quá tải | Điều tiết tải, backoff/jitter, điều chỉnh concurrency/prefetch |
-| Lỗi xung đột có thể lặp | Optimistic locking, lock timeout | Retry ngắn có kiểm soát, idempotency |
-| Lỗi có side effect không chắc chắn | API thanh toán trả timeout sau khi có thể đã trừ tiền | Kiểm tra trạng thái bằng ID nghiệp vụ trước khi retry |
-| Lỗi do code/config | Converter sai, bean chưa cấu hình, binding không tồn tại | Dừng/alert, sửa cấu hình; retry mù quáng làm lặp sự cố |
+| Permanent data error | Missing required field, invalid JSON schema, invalid value | Do not retry indefinitely; route to DLQ/error store with a fix-and-replay mechanism |
+| Transient infrastructure error | DB timeout, network blip, HTTP 503 | Bounded retries with backoff; move to recovery flow after threshold |
+| Rate-limit / throttling error | HTTP 429, exhausted connection pool | Throttle load, backoff/jitter, tune concurrency/prefetch |
+| Retryable contention error | Optimistic locking, lock timeout | Short controlled retries, idempotency |
+| Uncertain side-effect error | Payment API times out after potentially charging | Check status by business ID before retrying |
+| Code/config bug | Wrong converter, missing bean, missing binding | Stop/alert, fix configuration; blind retries just repeat the failure |
 
-**Ba cấp độ cần phân biệt:**
+**Three levels to distinguish:**
 
-- **Listener retry:** gọi lại method xử lý trong cùng chu trình nhận, theo `RetryOperationsInterceptor`/Spring Retry.
-- **Broker redelivery:** broker giao lại message khi reject với requeue hoặc consumer mất kết nối trước ACK.
-- **Delayed retry:** message được chuyển qua một topology delay/TTL/DLX hoặc cơ chế lập lịch riêng.
+- **Listener retry:** re-invokes the handler method within the same receive cycle via `RetryOperationsInterceptor`/Spring Retry.
+- **Broker redelivery:** broker re-emits the message on reject with requeue or consumer disconnect prior to ACK.
+- **Delayed retry:** message routes through a delay/TTL/DLX topology or a dedicated scheduler.
 
-Số lần thử ở các cấp độ có thể cộng dồn. Đặt `maxAttempts=3` cho listener **không** ngăn broker giao lại nhiều lần nếu sau đó vẫn requeue. Thiết kế phải có giới hạn cuối cùng, tránh poison message chiếm tài nguyên vô hạn.
+Attempt counts across levels can multiply/compound. Setting `maxAttempts=3` on the listener **does not** prevent the broker from redelivering repeatedly if requeued afterward. The design must have a hard upper bound so poison messages cannot consume resources endlessly.
 
-## 10. ACK, NACK và vòng đời của lô
+## 10. ACK, NACK, and Batch Lifecycle
 
-Một số hiểu nhầm cần tránh:
+Misconceptions to avoid:
 
-- `AcknowledgeMode.AUTO` trong Spring AMQP nghĩa là **container quản lý consumer ACK** theo kết quả listener, không phải RabbitMQ auto-ack (ứng với `NONE`).
-- `basicAck(tag, true)` trong RabbitMQ xác nhận **nhiều delivery trên cùng channel** tới tag đã chỉ định. Không dùng tùy tiện khi các phần tử/lô đang hoàn tất ở thời điểm khác nhau.
-- Với **producer-created batch**, tất cả phần tử nằm trong một delivery broker; reject một phần của batch vật lý không có sẵn ở broker.
-- Với **consumer-created batch**, delivery có tag riêng, nhưng callback batch và retry/recoverer của framework không tự biến index lỗi thành cơ chế rollback/ACK per-record.
-- NACK với `requeue=false` chỉ dẫn đến DLQ khi queue có dead-letter configuration và message định tuyến được; nếu thiếu, message có thể bị loại.
-- ACK sau khi DB đã commit không ngăn được hoàn toàn xử lý trùng: consumer có thể crash **giữa DB commit và broker ACK**.
+- `AcknowledgeMode.AUTO` in Spring AMQP means **the container manages consumer ACKs** based on listener outcomes, not RabbitMQ auto-ack (which corresponds to `NONE`).
+- `basicAck(tag, true)` in RabbitMQ confirms **multiple deliveries on the same channel** up to the specified tag. Do not use it loosely when elements/batches complete at different times.
+- With **producer-created batches**, all elements live inside one broker delivery; rejecting part of a physical batch is not available at the broker.
+- With **consumer-created batches**, deliveries have separate tags, yet the framework's batch callback and retry/recoverer do not turn a failing index into per-record rollback/ACK.
+- NACK with `requeue=false` only leads to a DLQ when the queue has dead-letter configuration and the message can be routed; otherwise, the message can be dropped.
+- ACKing after DB commit does not completely eliminate duplicate processing: the consumer can crash **between DB commit and broker ACK**.
 
-### Dòng thời gian redelivery và idempotency
+### Redelivery and Idempotency Timeline
 
 ```mermaid
 sequenceDiagram
@@ -581,84 +581,84 @@ sequenceDiagram
     participant C as Consumer
     participant DB as Database
     Q->>C: Deliver INV-101
-    C->>DB: Apply INV-101 và commit
-    DB-->>C: Thành công
-    C--xQ: Consumer crash trước ACK
-    Q->>C: Redeliver INV-101 (consumer mới)
-    C->>DB: Kiểm tra idempotency key
-    DB-->>C: Đã xử lý
-    C->>Q: ACK an toàn
+    C->>DB: Apply INV-101 and commit
+    DB-->>C: Success
+    C--xQ: Consumer crashes before ACK
+    Q->>C: Redeliver INV-101 (new consumer)
+    C->>DB: Check idempotency key
+    DB-->>C: Already processed
+    C->>Q: Safe ACK
 ```
 
-Một `recordId` ổn định, unique constraint trong DB và thao tác idempotent là nền tảng. Không dùng vị trí `index` trong một lô làm định danh nghiệp vụ vì thứ tự có thể thay đổi khi lô được gom lại.
+A stable `recordId`, database unique constraints, and idempotent operations are foundational. Never use a batch `index` as a business identifier because ordering can shift when batches are re-formed.
 
-## 11. Quan sát hệ thống và xử lý sự cố
+## 11. System Observability and Troubleshooting
 
-Khi một lô có phần tử lỗi, log nên ghi **batch ID, số phần tử, phần tử lỗi, mã lỗi, loại batch, số lần thử, kết quả của recoverer, exchange/routing key và consumer instance**. Với consumer-created batch, cần nhớ một callback có thể gắn với nhiều delivery; thống kê số batch thất bại không phản ánh chính xác số message đã hỏng.
+When a batch contains failing elements, logs should capture **batch ID, element count, failing element, error code, batch type, attempt count, recoverer outcome, exchange/routing key, and consumer instance**. With consumer-created batches, remember one callback can correspond to multiple deliveries; counting failed batches does not accurately reflect how many messages failed.
 
-| Hiện tượng | Nguyên nhân có thể | Điều cần kiểm tra |
+| Symptom | Possible causes | What to inspect |
 |---|---|---|
-| Cả lô chạy lại vì một hóa đơn lỗi | Retry/requeue ở phạm vi lô | Producer batch hay consumer batch? Side effect đã commit? |
-| Một phần tử sai nhưng không thấy trong DLQ | Listener nuốt exception, recoverer chỉ log, hoặc thiếu DLX | Mã xử lý lỗi, recoverer, queue arguments/policy |
-| Sau khi bật retry, hóa đơn bị ghi trùng | Commit từng phần tử trước khi lô thất bại | Idempotency key, DB transaction, số lần delivery |
-| Lô cứ quay lại với cùng lỗi | Requeue mặc định hoặc retry không giới hạn ở cấp broker | `defaultRequeueRejected`, `x-death`, policy retry |
-| DLQ nhận một blob thay vì phần tử lỗi | Producer-created batch là một message vật lý | Header `springBatchFormat`, cách producer đóng gói |
-| Recoverer không nhận đúng kiểu dữ liệu | Dùng `MessageRecoverer` một message cho batch listener | `MessageBatchRecoverer` và phạm vi retry |
-| Error message không có lý do nghiệp vụ | Chỉ lưu payload gốc, không lưu error report | Schema `batchId/recordId/errorCode`, correlation |
-| Sau khi deploy thêm consumer xuất hiện lỗi khó tái hiện | Prefetch, concurrency, batch grouping làm thay đổi thứ tự | Số consumer, batch size, thứ tự nhận và commit |
+| Whole batch re-runs due to one failing invoice | Batch-scoped retry/requeue | Producer batch or consumer batch? Were side effects already committed? |
+| One bad element vanishes instead of entering DLQ | Listener swallowed exception, recoverer only logged, or missing DLX | Error-handling code, recoverer, queue arguments/policies |
+| After enabling retries, invoices are double-written | Per-element commits occurred before batch failed | Idempotency keys, DB transactions, delivery counts |
+| Same batch keeps returning with the same error | Default requeue or unbounded broker-level retry | `defaultRequeueRejected`, `x-death`, retry policy |
+| DLQ receives a binary blob instead of the bad element | Producer-created batch is one physical message | `springBatchFormat` header, how the producer packs batches |
+| Recoverer receives unexpected data type | Single-message `MessageRecoverer` attached to a batch listener | `MessageBatchRecoverer` and retry scope |
+| Error messages lack business reason | Only raw payload saved, no error report | `batchId/recordId/errorCode` schema, correlation |
+| Hard-to-reproduce errors appear after scaling consumers | Prefetch, concurrency, batch grouping alter ordering | Consumer count, batch size, receive and commit ordering |
 
-Các chỉ số nên theo dõi: `messages_ready`, `messages_unacknowledged`, throughput, độ trễ xử lý batch, số phần tử thành công/thất bại, tỉ lệ retry, số lần gọi recoverer, độ lớn DLQ, thời gian nằm trong DLQ và số lần replay thành công.
+Metrics to track: `messages_ready`, `messages_unacknowledged`, throughput, batch processing latency, succeeded/failed element counts, retry rate, recoverer invocation count, DLQ depth, DLQ dwell time, and successful replay counts.
 
-Cần đặt ngưỡng cảnh báo khi queue lỗi tăng liên tục hoặc một `recordId` gặp nhiều lần lỗi giống nhau. Không tự động đưa message từ DLQ trở lại queue nguồn vô hạn mà không sửa nguyên nhân hoặc giới hạn replay.
+Configure alerts when error queues grow steadily or when a single `recordId` hits repeated identical errors. Never automatically feed messages from a DLQ back into the inbound queue endlessly without fixing the root cause or bounding replays.
 
-## 12. Bài thực hành
+## 12. Hands-On Exercises
 
-### Bài 1 — Nhìn thấy retry toàn lô
+### Exercise 1 — Observing whole-batch retries
 
-Dùng `consumerBatchFactory` nhận năm message `INV-101` đến `INV-105`. Giả lập `INV-103` ném lỗi dữ liệu. Ghi số lần gọi `apply` theo `recordId`. Quan sát ảnh hưởng của requeue/lần xử lý lại lên các message đã thành công, rồi giải thích vì sao cần idempotency.
+Use `consumerBatchFactory` to receive five messages `INV-101` through `INV-105`. Simulate `INV-103` throwing a data error. Record how many times `apply` runs per `recordId`. Observe how requeuing/reprocessing affects already-succeeded messages, and explain why idempotency is required.
 
-### Bài 2 — Chuyển sang single-message retry
+### Exercise 2 — Switching to single-message retry
 
-Tắt consumer batch listener, bật `singleMessageRetryFactory` ở mục 5. Gửi lại các hóa đơn, trong đó `INV-103` luôn thất bại. Xác minh mỗi listener invocation chỉ xử lý một delivery và lỗi cuối cùng chuyển vào `invoice.batch.error` khi DLX hoạt động.
+Disable the consumer batch listener and enable `singleMessageRetryFactory` from section 5. Re-send the invoices with `INV-103` always failing. Verify each listener invocation handles one delivery and the final failure moves to `invoice.batch.error` when the DLX is active.
 
-### Bài 3 — Recoverer mặc định và recoverer reject
+### Exercise 3 — Default recoverer vs. reject recoverer
 
-Trong môi trường thử nghiệm, thay `RejectAndDontRequeueRecoverer` bằng recoverer chỉ ghi log rồi trả về bình thường. Quan sát message sau khi hết lượt retry. Đối chiếu với hành vi khi recoverer ném exception không requeue. Giải thích vì sao ghi log đơn thuần không thay thế lưu lỗi bền vững.
+In a test environment, replace `RejectAndDontRequeueRecoverer` with a recoverer that only logs and returns normally. Observe the message after retries exhaust. Contrast that with a recoverer throwing a non-requeue exception. Explain why logging alone cannot replace durable error persistence.
 
-### Bài 4 — Producer-created batch
+### Exercise 4 — Producer-created batch
 
-Dùng producer batching tạo một message vật lý chứa ba hóa đơn, cấu hình `producerBatchRetryFactory` rồi cho phần tử thứ hai thất bại. Quan sát retry tác động tới cả đơn vị message vật lý. Kiểm tra nội dung ở DLQ và giải thích vì sao không có thao tác NACK riêng một phần tử.
+Use producer batching to create one physical message holding three invoices, configure `producerBatchRetryFactory`, and fail the second element. Observe retries operating on the entire physical message unit. Inspect the DLQ content and explain why there is no per-element NACK operation.
 
-### Bài 5 — Error report có cấu trúc
+### Exercise 5 — Structured error report
 
-Định nghĩa bản ghi lỗi có `batchId`, `recordId`, `index`, `errorCode`, `retriable`, `attempt` và `occurredAt`. Lưu một record lỗi bền vững; kiểm tra không ghi thông tin nhạy cảm và không dùng delivery tag như ID nghiệp vụ.
+Define an error record with `batchId`, `recordId`, `index`, `errorCode`, `retriable`, `attempt`, and `occurredAt`. Persist an error record durably; verify no sensitive information is logged and delivery tags are not used as business IDs.
 
-### Bài 6 — Crash sau commit
+### Exercise 6 — Crash after commit
 
-Mô phỏng `INV-101` đã commit DB nhưng consumer ngắt trước ACK. Cho RabbitMQ giao lại message, rồi dùng unique constraint/idempotency key để bảo đảm DB không ghi trùng. So sánh kết quả trước và sau khi bật chống trùng.
+Simulate `INV-101` committing to the DB while the consumer disconnects before ACKing. Have RabbitMQ redeliver the message, then use a unique constraint/idempotency key to guarantee the DB does not double-write. Compare results before and after enabling deduplication.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-1. Vì sao hai callback đều nhận `List<Message>` nhưng một loại batch có nhiều delivery RabbitMQ, loại còn lại chỉ có một?
-2. Tại sao Spring AMQP không khuyến nghị retry interceptor cho **consumer-created batch**?
-3. Một recoverer chỉ log rồi trả về có chắc đưa message lỗi vào DLQ không?
-4. `RejectAndDontRequeueRecoverer` và `RepublishMessageRecoverer` khác nhau ở đường đi của message lỗi như thế nào?
-5. Nếu DB đã commit `INV-101` trước khi `INV-103` thất bại, retry cả lô cần bảo vệ gì?
-6. `index` trong danh sách batch có thể thay thế `recordId` để chống trùng không?
-7. Một message producer-created chứa 100 phần tử; khi reject ở broker có thể chỉ dead-letter phần tử thứ 57 không?
-8. Cần ghi những trường nào để người vận hành tìm đúng phần tử hỏng và biết có nên retry lại?
+1. Why do two callbacks both accept `List<Message>`, yet one batch type involves multiple RabbitMQ deliveries while the other has only one?
+2. Why does Spring AMQP discourage attaching a retry interceptor to a **consumer-created batch**?
+3. Does a recoverer that only logs and returns guarantee the failing message enters the DLQ?
+4. How do `RejectAndDontRequeueRecoverer` and `RepublishMessageRecoverer` differ in how the failing message is routed?
+5. If the DB already committed `INV-101` before `INV-103` failed, what protection does a batch-wide retry require?
+6. Can `index` inside a batch list replace `recordId` for deduplication?
+7. A producer-created message contains 100 elements; when rejecting at the broker, can you dead-letter only the 57th element?
+8. Which fields should be recorded so operators can locate the exact broken element and decide whether to retry it?
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Xác định loại batch trước khi chọn retry:** consumer-created batch có nhiều delivery; producer-created batch thường là một message broker chứa nhiều phần tử.
-- Spring AMQP **không khuyến nghị** cấu hình retry cho consumer-created batch với kỳ vọng recoverer tự nhận ra phần tử lỗi. Batch listener dùng retry cần `MessageBatchRecoverer` và chiến lược riêng phù hợp với đơn vị batch.
-- Nếu mỗi message cần retry/DLQ độc lập, ưu tiên **listener xử lý từng delivery**, kết hợp retry có giới hạn, recoverer ném reject không requeue và DLX.
-- Error report nên chứa **batchId, recordId, index, errorCode, loại lỗi, số lần thử và timestamp**; ghi log không thay thế lưu lỗi bền vững.
-- Đừng coi retry, ACK hay DLQ là bảo đảm exactly-once. Áp dụng idempotency, transaction, publisher confirms khi republish và quan sát đầy đủ để hệ thống Spring AMQP đáng tin cậy.
+- **Identify the batch type before choosing retries:** consumer-created batches have multiple deliveries; producer-created batches are typically one broker message holding multiple elements.
+- Spring AMQP **does not recommend** configuring retries on consumer-created batches expecting the recoverer to pinpoint the failing element automatically. Batch listeners using retries need `MessageBatchRecoverer` and a strategy aligned with the batch unit.
+- When each message needs independent retry/DLQ handling, prefer a **per-delivery listener**, combining bounded retries, a reject-and-don't-requeue recoverer, and a DLX.
+- Error reports should include **batchId, recordId, index, errorCode, error type, attempt count, and timestamp**; logging does not replace durable error storage.
+- Never treat retries, ACKs, or DLQs as an exactly-once guarantee. Apply idempotency, transactions, publisher confirms when republishing, and comprehensive observability for reliable Spring AMQP systems.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AMQP — Retry with Batch Listeners và MessageRecoverer](https://docs.spring.io/spring-amqp/reference/amqp/resilience-recovering-from-errors-and-broker-failures.html)
+- [Spring AMQP — Retry with Batch Listeners and MessageRecoverer](https://docs.spring.io/spring-amqp/reference/amqp/resilience-recovering-from-errors-and-broker-failures.html)
 - [Spring AMQP — @RabbitListener with Batching](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/batch.html)
 - [Spring AMQP — Batched Messages](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/de-batching.html)
 - [Spring AMQP — Container Attributes](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html)

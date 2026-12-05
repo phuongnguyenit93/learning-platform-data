@@ -1,98 +1,98 @@
-# Lập quy trình khôi phục khi dịch vụ embeddings hoặc kho vector ngừng đáp ứng
+# Establishing a Recovery Workflow When Embedding Services or Vector Stores Stop Responding
 
-Ứng dụng Spring AI phụ thuộc vào hai dịch vụ có thể gặp sự cố độc lập: dịch vụ tạo embedding và kho vector. Nếu nhà cung cấp embedding ngừng đáp ứng, ứng dụng không thể tạo vector cho tài liệu mới hoặc câu hỏi mới. Nếu vector store ngừng đáp ứng, ứng dụng có thể không ghi được tài liệu hoặc không truy xuất được ngữ cảnh cho RAG. Một quy trình khôi phục tốt phải nhận diện đúng thành phần lỗi, giới hạn ảnh hưởng, giữ dữ liệu chờ xử lý và khôi phục từng luồng theo thứ tự có thể kiểm chứng.
+A Spring AI application depends on two services that can fail independently: the embedding generation service and the vector store. If the embedding provider stops responding, the application cannot generate vectors for new documents or new queries. If the vector store stops responding, the application cannot persist documents or retrieve context for RAG. A sound recovery workflow must pinpoint the failing component, contain blast radius, preserve pending data, and restore each flow in a verifiable order.
 
-Bài này xây dựng runbook cho ứng dụng dùng Spring AI EmbeddingModel và VectorStore: phát hiện sự cố, đặt timeout và retry có giới hạn, dùng circuit breaker và bulkhead, chuyển sang chế độ suy giảm an toàn, phục hồi ingestion, kiểm tra tính toàn vẹn và đưa traffic trở lại. Các ngưỡng trong ví dụ là điểm khởi đầu để thử nghiệm; mỗi hệ thống cần xác định RTO, RPO và SLO theo nghiệp vụ.
+This article builds a runbook for applications using Spring AI `EmbeddingModel` and `VectorStore`: detecting faults, setting bounded timeouts and retries, applying circuit breakers and bulkheads, transitioning to safe degraded modes, recovering ingestion, verifying data integrity, and restoring traffic. Thresholds in examples serve as starting points for testing; every system must define its own RTO, RPO, and SLOs based on business needs.
 
-## 1. Xác định các luồng phụ thuộc
+## 1. Identifying Dependent Flows
 
-Một ứng dụng embeddings/vector store thường có ba luồng:
+An embeddings/vector store application typically has three flows:
 
-1. **Ingestion:** nhận tài liệu, chuẩn hóa/chunk, gọi EmbeddingModel, rồi ghi Document và vector vào VectorStore.
-2. **Retrieval:** nhận câu hỏi, gọi EmbeddingModel để tạo query vector, tìm kiếm qua VectorStore, rồi chuyển các Document liên quan vào bước tạo câu trả lời.
-3. **Reconciliation/rebuild:** đối chiếu nguồn dữ liệu gốc với vector store, nạp lại các tài liệu còn thiếu hoặc tạo lại embedding khi cần.
+1. **Ingestion:** receives documents, normalizes/chunks them, calls `EmbeddingModel`, and writes `Document` and vectors into `VectorStore`.
+2. **Retrieval:** receives queries, calls `EmbeddingModel` to generate query vectors, searches via `VectorStore`, and passes relevant `Document` items to answer generation.
+3. **Reconciliation/rebuild:** reconciles original data sources against the vector store, re-ingesting missing documents or regenerating embeddings when necessary.
 
-Hai dịch vụ có thể hỏng độc lập hoặc đồng thời:
+The two services can fail independently or simultaneously:
 
 ~~~mermaid
 flowchart TD
-    A["Nguồn tài liệu"] --> B["Chunking / metadata"]
+    A["Document source"] --> B["Chunking / metadata"]
     B --> C["EmbeddingModel"]
     C --> D["VectorStore"]
-    D --> E["Index và truy xuất"]
-    Q["Câu hỏi"] --> M["EmbeddingModel"]
+    D --> E["Index and retrieval"]
+    Q["Query"] --> M["EmbeddingModel"]
     M --> V["VectorStore search"]
     E --> V
     V --> R["RAG context"]
-    R --> G["LLM / câu trả lời"]
+    R --> G["LLM / answer"]
 ~~~
 
-Nếu embedding provider lỗi nhưng vector store vẫn hoạt động, dữ liệu đã index vẫn còn trong kho; tuy nhiên truy vấn bằng text vẫn có thể thất bại vì cần tạo query embedding. Nếu vector store lỗi nhưng embedding provider còn hoạt động, ứng dụng có thể tạo vector nhưng chưa có nơi lưu hoặc truy xuất. Hai tình huống cần cách suy giảm khác nhau.
+If the embedding provider fails while the vector store remains healthy, already-indexed data stays in the store; however, text queries may still fail because query embeddings are needed. If the vector store fails while the embedding provider remains healthy, the application can generate vectors but has nowhere to store or search them. Both situations demand different degradation behaviors.
 
-Đừng gộp cả hai thành một trạng thái chung như `AI_DOWN`. Hãy theo dõi riêng `embedding_provider` và `vector_store`, đồng thời ghi nhận lỗi theo thao tác: embed document, embed query, upsert, search và delete.
+Never lump both together under a generic status like `AI_DOWN`. Track `embedding_provider` and `vector_store` separately, and record errors per operation: embed document, embed query, upsert, search, and delete.
 
-## 2. Định nghĩa mức độ sự cố và mục tiêu khôi phục
+## 2. Defining Incident Severity and Recovery Objectives
 
-Trước khi viết runbook, nhóm vận hành cần thống nhất các mục tiêu:
+Before writing a runbook, operations teams must align on targets:
 
-- **RTO (Recovery Time Objective):** thời gian tối đa chấp nhận để khôi phục chức năng.
-- **RPO (Recovery Point Objective):** lượng dữ liệu hoặc thời gian cập nhật tối đa có thể mất sau sự cố.
-- **SLO:** mục tiêu độ sẵn sàng, latency và chất lượng retrieval.
-- **Degraded mode:** chức năng tối thiểu còn được cung cấp trong thời gian phụ thuộc chính bị lỗi.
+- **RTO (Recovery Time Objective):** maximum acceptable time to restore functionality.
+- **RPO (Recovery Point Objective):** maximum acceptable data or update window loss after an incident.
+- **SLO:** availability, latency, and retrieval quality targets.
+- **Degraded mode:** minimum functionality still served while a primary dependency is failing.
 
-Ví dụ bảng phân loại:
+Example classification table:
 
-| Mức | Triệu chứng | Ảnh hưởng | Hành động đầu tiên |
+| Severity | Symptom | Impact | First Action |
 |---|---|---|---|
-| SEV-1 | Cả embedding và vector store không truy cập được | RAG không thể truy xuất; ingestion dừng | Kích hoạt incident, bật chế độ không truy xuất và bảo toàn queue |
-| SEV-2 | Vector store lỗi trên diện rộng | Search và ghi vector thất bại | Mở circuit breaker, dừng retry dồn dập, giữ ingestion trong outbox |
-| SEV-2 | Embedding provider lỗi hoặc hết quota | Query embedding và ingestion mới thất bại | Giới hạn request, dùng cache/fallback phù hợp, giữ tài liệu chờ embed |
-| SEV-3 | Latency tăng, lỗi theo region/tenant | Một phần traffic bị ảnh hưởng | Giảm concurrency, chuyển endpoint/region nếu đã kiểm thử |
-| SEV-3 | Một batch ingestion thất bại | Tài liệu mới bị trễ | Retry có giới hạn và đưa item lỗi vào dead-letter queue |
+| SEV-1 | Both embedding and vector store unreachable | RAG cannot retrieve; ingestion halted | Declare incident, enable non-retrieval mode, and preserve queues |
+| SEV-2 | Widespread vector store failure | Search and vector writes fail | Open circuit breaker, halt aggressive retries, hold ingestion in outbox |
+| SEV-2 | Embedding provider failure or quota exhausted | Query embeddings and new ingestion fail | Throttle requests, use valid cache/fallback, queue documents awaiting embedding |
+| SEV-3 | Elevated latency, region/tenant-scoped errors | Partial traffic impacted | Reduce concurrency, shift endpoint/region if pre-tested |
+| SEV-3 | Single ingestion batch fails | New documents delayed | Bounded retry and route failed items to dead-letter queue |
 
-Không dùng bảng này thay cho quy trình phân loại incident của tổ chức. Hãy gán owner cho embedding provider, vector database, ứng dụng và dữ liệu nguồn để mỗi bước khôi phục có người chịu trách nhiệm.
+Do not use this table as a substitute for your organization's incident triage process. Assign clear owners for the embedding provider, vector database, application, and source data so every recovery step has an accountable owner.
 
-## 3. Phát hiện lỗi và phân biệt nguyên nhân
+## 3. Detecting Faults and Distinguishing Root Causes
 
-Các triệu chứng thường gặp:
+Common symptoms:
 
-| Thành phần | Dấu hiệu | Nguyên nhân có thể |
+| Component | Symptom | Possible Cause |
 |---|---|---|
-| Embedding provider | Timeout, HTTP 429, 5xx | Quá tải, quota, rate limit, sự cố provider hoặc mạng |
-| Embedding provider | HTTP 401/403 | API key hết hạn, sai quyền hoặc cấu hình |
-| Embedding provider | HTTP 400 / lỗi validation | Input quá dài, model không hợp lệ, request sai |
-| Vector store | Connection refused / timeout | Service down, DNS, firewall, TLS hoặc network |
-| Vector store | Authentication/authorization error | Credential, IAM hoặc role database |
-| Vector store | Dimension mismatch | Model hoặc cấu hình dimensions không khớp index |
-| Vector store | Search chậm, timeout | Index quá tải, thiếu tài nguyên, filter/index kém hiệu quả |
-| Ingestion | Ghi thành công một phần | Batch hoặc retry không có idempotency |
-| Retrieval | Kết quả rỗng bất thường | Index thiếu dữ liệu, filter sai, model/version lệch hoặc threshold quá cao |
+| Embedding provider | Timeout, HTTP 429, 5xx | Overload, quota, rate limit, provider or network outage |
+| Embedding provider | HTTP 401/403 | Expired API key, wrong permissions, or misconfiguration |
+| Embedding provider | HTTP 400 / validation error | Input too long, invalid model, malformed request |
+| Vector store | Connection refused / timeout | Service down, DNS, firewall, TLS, or network |
+| Vector store | Authentication/authorization error | Credentials, IAM, or database role |
+| Vector store | Dimension mismatch | Model or dimension config does not match index |
+| Vector store | Slow search, timeouts | Overloaded index, insufficient resources, inefficient filter/index |
+| Ingestion | Partial batch write success | Batching or retries lacking idempotency |
+| Retrieval | Unexpected empty results | Missing indexed data, wrong filter, model/version drift, or overly high threshold |
 
-Phân loại lỗi trước khi retry:
+Classify errors before retrying:
 
-- Lỗi tạm thời: timeout, kết nối bị reset, HTTP 429 hoặc 5xx theo chính sách provider.
-- Lỗi cấu hình/quyền: 401, 403, sai endpoint, TLS certificate không hợp lệ. Sửa cấu hình trước; retry liên tục không giải quyết được.
-- Lỗi dữ liệu: input vượt giới hạn, metadata sai kiểu, dimensions không khớp. Đưa item lỗi vào hàng chờ xử lý riêng, không retry vô hạn.
-- Lỗi tải: latency tăng, connection pool cạn, queue phình. Giảm concurrency và áp dụng backpressure.
+- Transient errors: timeouts, connection resets, HTTP 429 or 5xx per provider policy.
+- Configuration/permission errors: 401, 403, wrong endpoint, invalid TLS certificate. Fix configuration first; repeated retries will not resolve them.
+- Data errors: input exceeds limits, wrong metadata type, mismatched dimensions. Route faulty items to separate handling rather than retrying endlessly.
+- Load errors: rising latency, exhausted connection pools, growing queues. Reduce concurrency and apply backpressure.
 
-Không coi một kết quả search rỗng là bằng chứng vector store đã ngừng hoạt động. Cần phân biệt healthy-but-no-match với lỗi kết nối, lỗi truy vấn hoặc index chưa có dữ liệu.
+Never treat an empty search result as proof that the vector store is down. Distinguish healthy-but-no-match from connection failures, query failures, or an unpopulated index.
 
-## 4. Đặt timeout, retry và backoff có giới hạn
+## 4. Setting Bounded Timeouts, Retries, and Backoff
 
-Mỗi request ra ngoài cần timeout rõ ràng ở tầng HTTP/client và ở tầng xử lý nghiệp vụ. Nếu không có timeout, thread hoặc connection có thể bị giữ lâu, khiến lỗi ở một dịch vụ lan sang toàn bộ ứng dụng.
+Every outbound request needs explicit timeouts at both the HTTP/client layer and the business processing layer. Without timeouts, threads or connections can hang indefinitely, allowing one failing dependency to take down the entire application.
 
-Nguyên tắc:
+Principles:
 
-- Đặt connect timeout và response/read timeout cho client của embedding provider và vector store.
-- Giới hạn tổng thời gian của một request theo deadline phía caller.
-- Retry chỉ lỗi tạm thời; không retry lỗi xác thực, lỗi validation hoặc dimension mismatch.
-- Dùng exponential backoff kèm jitter để nhiều instance không retry cùng một thời điểm.
-- Tôn trọng Retry-After khi provider trả rate limit.
-- Giới hạn tổng số lần thử và tổng thời gian retry; sau đó trả lỗi có kiểm soát hoặc đưa tác vụ vào queue.
+- Configure connect timeout and response/read timeout on embedding provider and vector store clients.
+- Bound overall request duration by the caller's deadline.
+- Retry only transient failures; never retry authentication, validation, or dimension mismatch errors.
+- Apply exponential backoff with jitter so multiple instances do not retry at the exact same instant.
+- Respect `Retry-After` when a provider returns a rate-limit response.
+- Cap total attempts and total retry duration; afterward, return a controlled error or enqueue the task.
 
-Spring AI có cấu hình retry ở một số provider. Ví dụ tài liệu OpenAI Embeddings mô tả các thuộc tính spring.ai.retry.*, gồm số lần thử, backoff và cách phân loại HTTP error. Đây là cấu hình theo provider; không được giả định mọi EmbeddingModel hoặc VectorStore dùng chung chính sách retry giống nhau. Kiểm tra tài liệu adapter thực tế và tránh chồng nhiều lớp retry khiến tổng số request tăng theo cấp số nhân.
+Spring AI provides retry configuration on certain providers. For example, OpenAI Embeddings documentation describes `spring.ai.retry.*` properties covering max attempts, backoff, and HTTP error classification. These settings are provider-specific; never assume every `EmbeddingModel` or `VectorStore` shares an identical retry policy. Check actual adapter documentation and avoid stacking multiple retry layers that multiply total requests exponentially.
 
-Ví dụ cấu hình minh họa cho provider hỗ trợ prefix retry của Spring AI:
+Illustrative configuration for providers supporting Spring AI's retry prefix:
 
 ~~~yaml
 spring:
@@ -106,25 +106,25 @@ spring:
       on-client-errors: false
 ~~~
 
-Các giá trị trên chỉ là ví dụ khởi điểm, không phải cấu hình mặc định cho mọi provider. Với HTTP 429, cần kiểm tra adapter có hỗ trợ tôn trọng Retry-After hay phải tự triển khai chính sách.
+These values are starting examples only, not universal defaults across providers. For HTTP 429, verify whether the adapter respects `Retry-After` automatically or requires custom policy implementation.
 
-Một lần gọi embedding hoặc ghi vector có thể đã được server xử lý dù client hết timeout trước khi nhận response. Vì vậy, retry ghi dữ liệu cần có chiến lược idempotency ở tầng ứng dụng hoặc backend. Dùng ID ổn định theo nguồn tài liệu/chunk/version và xác minh semantics upsert của adapter; không giả định VectorStore.add() có cùng hành vi ghi trùng ở mọi backend.
+An embedding call or vector write may have been processed by the server even though the client timed out before receiving the response. Therefore, write retries require an idempotency strategy at the application or backend layer. Use deterministic IDs derived from document source/chunk/version and verify adapter upsert semantics; do not assume `VectorStore.add()` behaves identically on duplicate writes across all backends.
 
-## 5. Dùng circuit breaker và bulkhead để chặn lỗi lan rộng
+## 5. Using Circuit Breakers and Bulkheads to Contain Blast Radius
 
-Retry phù hợp với lỗi ngắn hạn. Nếu dịch vụ đã lỗi liên tục, tiếp tục gửi request sẽ làm tăng tải và kéo dài thời gian phục hồi.
+Retries suit brief glitches. When a dependency is failing continuously, continuing to send requests adds load and prolongs recovery.
 
-**Circuit breaker** có ba trạng thái thường gặp:
+A **circuit breaker** has three typical states:
 
-- CLOSED: cho phép request đi qua và ghi nhận kết quả.
-- OPEN: từ chối nhanh request mới khi tỷ lệ lỗi vượt ngưỡng.
-- HALF_OPEN: cho phép một số request thử để xác định dịch vụ đã phục hồi chưa.
+- `CLOSED`: allows requests through and records outcomes.
+- `OPEN`: fails fast on new requests once error rates exceed threshold.
+- `HALF_OPEN`: admits a few trial requests to test whether the service has recovered.
 
-**Bulkhead** giới hạn số request đồng thời đến một phụ thuộc. Khi provider bị chậm, bulkhead giúp tránh tất cả thread/connection của ứng dụng bị chiếm hết.
+A **bulkhead** caps concurrent requests to a dependency. When a provider slows down, bulkheads keep all application threads/connections from being exhausted.
 
-Resilience4j cung cấp các module CircuitBreaker, Retry, Bulkhead, RateLimiter và TimeLimiter; có thể kết hợp decorator theo đúng nhu cầu. Không bật tất cả chỉ vì thư viện hỗ trợ chúng. Bắt đầu với timeout, retry có giới hạn, circuit breaker và giới hạn concurrency; thêm rate limiter nếu quota provider yêu cầu.
+Resilience4j provides `CircuitBreaker`, `Retry`, `Bulkhead`, `RateLimiter`, and `TimeLimiter`; combine decorators deliberately as needed. Do not enable everything merely because the library offers it. Start with timeouts, bounded retries, circuit breakers, and concurrency limits; add rate limiters if provider quotas require them.
 
-Ví dụ cấu hình Resilience4j:
+Example Resilience4j configuration:
 
 ~~~yaml
 resilience4j:
@@ -154,85 +154,85 @@ resilience4j:
         maxWaitDuration: 100ms
 ~~~
 
-Các ngưỡng phải được điều chỉnh theo latency, throughput, quota, pool size và số instance. Nếu ứng dụng có nhiều replica, concurrency tổng bằng giới hạn mỗi replica nhân với số replica. Circuit breaker cũng nên tách theo phụ thuộc hoặc endpoint; một provider lỗi không nên mở circuit cho một vector store độc lập.
+Thresholds must be tuned to latency, throughput, quotas, pool sizes, and instance counts. With multiple replicas, aggregate concurrency equals per-replica limit multiplied by replica count. Separate circuit breakers per dependency or endpoint; one failing provider must not trip the circuit for an independent vector store.
 
-Với thao tác blocking, TimeLimiter không thay thế connect/read timeout của HTTP client. Hủy một future không bảo đảm request I/O bên dưới đã dừng. Luôn đặt timeout ở client thực thi network call.
+For blocking operations, `TimeLimiter` does not replace HTTP client connect/read timeouts. Canceling a future does not guarantee underlying I/O stopped. Always set timeouts directly on the client performing network calls.
 
-## 6. Giữ ingestion an toàn bằng outbox và hàng chờ
+## 6. Keeping Ingestion Safe with an Outbox and Queue
 
-Khi embedding provider hoặc vector store không sẵn sàng, không nên đánh dấu tài liệu đã index thành công. Tách trạng thái xử lý tài liệu khỏi request đồng bộ:
+When the embedding provider or vector store is unavailable, never mark documents as successfully indexed. Decouple document processing state from synchronous requests:
 
 ~~~mermaid
 flowchart TD
-    A["Nhận tài liệu"] --> B["Lưu nguồn + outbox record"]
-    B --> C["Worker lấy job"]
-    C --> D["Chunk và tạo embedding"]
-    D --> E["Ghi VectorStore"]
-    E --> F["Xác minh / đánh dấu INDEXED"]
-    D -->|Tạm lỗi| G["Retry queue với backoff"]
-    E -->|Tạm lỗi| G
+    A["Receive document"] --> B["Save source + outbox record"]
+    B --> C["Worker claims job"]
+    C --> D["Chunk and generate embeddings"]
+    D --> E["Write VectorStore"]
+    E --> F["Verify / mark INDEXED"]
+    D -->|Transient error| G["Retry queue with backoff"]
+    E -->|Transient error| G
     G --> C
-    D -->|Lỗi dữ liệu vĩnh viễn| H["Dead-letter queue"]
-    E -->|Lỗi không thể retry| H
+    D -->|Permanent data error| H["Dead-letter queue"]
+    E -->|Non-retryable error| H
 ~~~
 
-Một outbox record nên lưu tối thiểu:
+An outbox record should store at minimum:
 
-- ID tài liệu nguồn và version.
-- Trạng thái: PENDING, EMBEDDING, UPSERTING, INDEXED hoặc FAILED.
-- Số lần thử, thời điểm thử tiếp theo và mã lỗi gần nhất.
-- Model/provider/version dùng để tạo embedding.
-- Checksum hoặc version nội dung để nhận biết tài liệu đã thay đổi.
+- Source document ID and version.
+- Status: `PENDING`, `EMBEDDING`, `UPSERTING`, `INDEXED`, or `FAILED`.
+- Attempt count, next attempt timestamp, and most recent error code.
+- Model/provider/version used to generate embeddings.
+- Checksum or content version to detect document changes.
 
-Nguồn tài liệu gốc nên được giữ trong hệ thống lưu trữ có độ bền phù hợp. Vector store là chỉ mục phục vụ retrieval; không nên là bản sao duy nhất của nội dung nghiệp vụ nếu tổ chức cần khả năng rebuild.
+Original source documents must reside in durable storage. The vector store is a retrieval index; it should not serve as the sole copy of business content if the organization needs rebuild capability.
 
-Khi dịch vụ phục hồi, replay queue theo batch nhỏ, giới hạn concurrency và rate limit. Dùng ID ổn định để tránh tạo bản ghi trùng sau timeout không rõ kết quả. Job lỗi nhiều lần cần chuyển sang dead-letter queue và có công cụ replay sau khi sửa nguyên nhân.
+Once services recover, replay the queue in small batches with bounded concurrency and rate limits. Use stable IDs to avoid duplicates after ambiguous timeouts. Jobs failing repeatedly must route to a dead-letter queue with tooling to replay them after fixing the root cause.
 
-## 7. Chế độ suy giảm khi embedding provider ngừng đáp ứng
+## 7. Degraded Mode When the Embedding Provider Stops Responding
 
-Khi provider tạo embedding lỗi, cần xác định đường nào vẫn hoạt động:
+When the embedding provider fails, determine which paths remain viable:
 
-- Ingestion mới: giữ tài liệu ở trạng thái PENDING, không bỏ nội dung.
-- Retrieval bằng câu hỏi mới: nếu không tạo được query embedding, vector search bằng text không thể tiếp tục theo luồng thông thường.
-- Retrieval có vector đã cache: có thể dùng query embedding đã lưu nếu còn hợp lệ với đúng model, revision, dimensions và task type.
-- Keyword/full-text fallback: chỉ dùng nếu hệ thống đã triển khai và đánh giá đường tìm kiếm đó.
+- New ingestion: keep documents in `PENDING` state without discarding content.
+- Retrieval for new queries: without query embeddings, text-based vector search cannot follow the normal path.
+- Retrieval with cached vectors: cached query embeddings can be reused if still valid for the exact model, revision, dimensions, and task type.
+- Keyword/full-text fallback: use only if that search path has already been implemented and evaluated.
 
-Spring AI có overload tìm kiếm bằng query embedding do ứng dụng cung cấp, nhưng chỉ một số adapter hỗ trợ; implementation mặc định có thể ném UnsupportedOperationException. Chỉ dùng cache hoặc vector do ứng dụng cung cấp khi adapter cụ thể hỗ trợ và vector thuộc đúng embedding space. Vector cùng số chiều nhưng từ model khác vẫn có thể cho kết quả sai mà không báo lỗi.
+Spring AI provides search overloads accepting application-supplied query embeddings, though only certain adapters support them; the default implementation may throw `UnsupportedOperationException`. Use cached or application-supplied vectors only when the specific adapter supports them and vectors belong to the exact embedding space. Vectors of the same dimension from another model still produce wrong results silently without raising errors.
 
-Fallback phải minh bạch với lớp nghiệp vụ:
+Fallbacks must be transparent to the business layer:
 
-- Nếu lexical search có kết quả, trả về kết quả theo thứ hạng lexical và ghi nhận chế độ degraded.
-- Nếu không có fallback đáng tin cậy, thông báo tạm thời không thể truy xuất tri thức và không tạo câu trả lời như thể đã tìm được context.
-- Với câu hỏi cần dữ liệu mới hoặc có ràng buộc quyền truy cập, không dùng cache cũ nếu không thể chứng minh nó còn hợp lệ.
-- Không bỏ metadata filter, tenant scope hoặc authorization để cố trả về kết quả.
+- If lexical search returns results, return lexically ranked results and flag degraded mode.
+- If no reliable fallback exists, inform users that knowledge retrieval is temporarily unavailable rather than generating an answer as if context had been found.
+- For queries requiring fresh data or strict access checks, never use stale caches unless validity can be proven.
+- Never drop metadata filters, tenant scopes, or authorization checks just to return results.
 
-## 8. Chế độ suy giảm khi vector store ngừng đáp ứng
+## 8. Degraded Mode When the Vector Store Stops Responding
 
-Nếu vector store down nhưng embedding provider còn hoạt động:
+If the vector store is down while the embedding provider remains healthy:
 
-- Dừng hoặc giảm tốc ingestion, giữ job trong outbox.
-- Mở circuit breaker để search không chờ timeout lặp lại.
-- Chuyển retrieval sang lexical index hoặc cache đã được kiểm soát nếu có.
-- Không trả kết quả cache thuộc tenant khác hoặc vượt phạm vi quyền.
-- Không báo ingestion hoàn tất cho đến khi vector được ghi và xác minh.
-- Giữ các request ghi có thể replay; không giữ vô hạn request đồng bộ trong memory.
+- Halt or throttle ingestion, keeping jobs in the outbox.
+- Open the circuit breaker so searches do not wait repeatedly for timeouts.
+- Switch retrieval to a lexical index or controlled cache if available.
+- Never return cached results belonging to another tenant or outside authorized scope.
+- Never report ingestion complete until vectors are written and verified.
+- Keep write requests replayable; never buffer unbounded synchronous requests in memory.
 
-Nếu chỉ một shard, region hoặc tenant bị ảnh hưởng, cô lập phạm vi lỗi thay vì đánh dấu toàn bộ hệ thống down. Điều này yêu cầu health check và metric theo endpoint/cluster/shard nếu backend cung cấp.
+If only a single shard, region, or tenant is impacted, isolate the fault scope rather than marking the entire system down. This requires per-endpoint/cluster/shard health checks and metrics where supported by the backend.
 
-Không tự động chuyển sang một vector store khác chỉ vì nó đang trả lời. Backend dự phòng phải có dữ liệu tương thích, cùng model/vector space, cùng metadata và quyền truy cập. Nếu chưa đồng bộ, chuyển đổi có thể trả kết quả thiếu hoặc sai.
+Never automatically fail over to another vector store merely because it responds. A backup backend must hold compatible data, the exact same model/vector space, matching metadata, and matching permissions. If out of sync, failover can return incomplete or wrong results.
 
-## 9. Health check, readiness và liveness trong Spring Boot
+## 9. Health Checks, Readiness, and Liveness in Spring Boot
 
-Spring Boot Actuator cung cấp health endpoint và các probe liveness/readiness. Hai probe có mục đích khác nhau:
+Spring Boot Actuator provides health endpoints along with liveness/readiness probes. The two probes serve different purposes:
 
-- **Liveness:** ứng dụng process còn hoạt động và có thể tiếp tục chạy hay không.
-- **Readiness:** instance có thể nhận traffic theo chức năng mà nó cam kết cung cấp hay không.
+- **Liveness:** whether the application process is alive and able to keep running.
+- **Readiness:** whether the instance can accept traffic for the capabilities it commits to serve.
 
-Không đưa mọi external dependency vào liveness. Nếu vector database hoặc embedding provider bị lỗi và liveness chuyển sang DOWN, Kubernetes có thể restart đồng loạt tất cả instance, làm tăng tải lên dịch vụ đang gặp sự cố.
+Never put every external dependency into liveness. If the vector database or embedding provider fails and liveness flips to `DOWN`, Kubernetes can restart all instances simultaneously, amplifying load on the struggling services.
 
-Readiness cần được quyết định theo degraded mode. Nếu ứng dụng có lexical fallback và vẫn phục vụ được một phần chức năng, instance có thể vẫn READY. Nếu retrieval là chức năng bắt buộc và không có fallback, custom readiness indicator có thể từ chối traffic search cho instance đó.
+Readiness should reflect degraded-mode policy. If the application has a lexical fallback and still serves partial functionality, instances can remain `READY`. If retrieval is mandatory with no fallback, a custom readiness indicator can reject search traffic for that instance.
 
-Cấu hình probe cơ bản:
+Basic probe configuration:
 
 ~~~yaml
 management:
@@ -246,9 +246,9 @@ management:
         include: health,info,prometheus
 ~~~
 
-Spring Boot tự cung cấp các health group /actuator/health/liveness và /actuator/health/readiness khi probes được bật. Có thể thêm custom health indicator vào readiness group, nhưng không nên thêm external check vào liveness.
+Spring Boot automatically exposes `/actuator/health/liveness` and `/actuator/health/readiness` health groups when probes are enabled. Add custom health indicators to the readiness group, but avoid external checks in liveness.
 
-Ví dụ định nghĩa policy riêng cho readiness:
+Example custom readiness policy:
 
 ~~~yaml
 management:
@@ -261,167 +261,167 @@ management:
           include: livenessState
 ~~~
 
-retrievalCapability là custom HealthIndicator do ứng dụng triển khai; nó có thể đánh giá trạng thái circuit breaker, khả năng dùng fallback và một probe nhẹ tới vector store. VectorStore không có một health/ping method portable cho mọi adapter, vì vậy probe phải được triển khai theo backend và có timeout ngắn. Không chạy truy vấn embedding tốn phí hoặc mutation ghi dữ liệu trong mỗi lần Kubernetes probe.
+`retrievalCapability` is an application-implemented custom `HealthIndicator`; it can inspect circuit breaker states, fallback availability, and a lightweight probe against the vector store. `VectorStore` does not expose a portable health/ping method across all adapters, so probes must be backend-specific with short timeouts. Never run costly embedding calls or data-mutating writes on every Kubernetes probe.
 
-Nếu Actuator chạy trên management port riêng, probe có thể thành công trong khi HTTP server chính không nhận request. Spring Boot hỗ trợ thêm probe path trên main port bằng management.endpoint.health.probes.add-additional-paths=true; cân nhắc cấu hình này khi triển khai Kubernetes.
+If Actuator runs on a separate management port, probes may succeed while the main HTTP server is not accepting requests. Spring Boot supports exposing probe paths on the main port via `management.endpoint.health.probes.add-additional-paths=true`; consider this setting in Kubernetes deployments.
 
-## 10. Runbook khôi phục theo từng giai đoạn
+## 10. Phased Recovery Runbook
 
-### Giai đoạn A — Tuyên bố và khoanh vùng incident
+### Phase A — Declare and Contain the Incident
 
-1. Ghi thời điểm bắt đầu, region, tenant, endpoint và request ID bị ảnh hưởng.
-2. Xác định lỗi nằm ở embedding provider, vector store, mạng, credential, quota hay dữ liệu.
-3. Tạm dừng migration/schema change, xóa index và thao tác destructive.
-4. Chuyển ingestion sang queue/outbox; không nhận trạng thái INDEXED khi chưa ghi thành công.
-5. Thông báo trạng thái degraded và người chịu trách nhiệm điều phối.
+1. Record start time, affected regions, tenants, endpoints, and request IDs.
+2. Identify whether the failure lies in the embedding provider, vector store, network, credentials, quota, or data.
+3. Freeze migrations/schema changes, index deletions, and destructive operations.
+4. Route ingestion to queues/outboxes; never mark `INDEXED` without confirmed writes.
+5. Communicate degraded status and designate the incident coordinator.
 
-### Giai đoạn B — Ổn định hệ thống
+### Phase B — Stabilize the System
 
-1. Kiểm tra timeout, connection pool, DNS, TLS và network route.
-2. Kiểm tra quota/rate limit, API key, IAM và giới hạn region.
-3. Giữ circuit breaker mở trong khi dịch vụ đang lỗi liên tục.
-4. Giảm concurrency và tốc độ replay để tránh dồn tải.
-5. Bật lexical/cache fallback đã kiểm thử nếu có.
-6. Theo dõi queue depth, retry count, dead-letter count và p95 latency.
+1. Check timeouts, connection pools, DNS, TLS, and network routes.
+2. Check quotas/rate limits, API keys, IAM, and regional limits.
+3. Keep circuit breakers open while dependencies are failing continuously.
+4. Lower concurrency and replay rates to prevent load spikes.
+5. Enable pre-tested lexical/cache fallbacks if available.
+6. Monitor queue depth, retry counts, dead-letter counts, and p95 latency.
 
-### Giai đoạn C — Khôi phục phụ thuộc
+### Phase C — Restore Dependencies
 
-Với embedding provider:
+For the embedding provider:
 
-- Xác nhận endpoint/model/region và credential.
-- Kiểm tra quota, rate limit và response code.
-- Gửi một request canary nhỏ với input đã biết.
-- So sánh dimensions và model identifier với index hiện tại.
-- Chỉ mở circuit sau khi các probe thành công ổn định.
+- Verify endpoint/model/region and credentials.
+- Check quotas, rate limits, and response codes.
+- Send a small canary request with known input.
+- Compare returned dimensions and model identifier against the current index.
+- Re-enable circuits only after probes succeed steadily.
 
-Với vector store:
+For the vector store:
 
-- Xác nhận cluster/database đã sẵn sàng và endpoint đúng.
-- Kiểm tra credential, connection pool, index/collection và trạng thái shard.
-- Chạy truy vấn đọc nhẹ trên một tenant/collection canary.
-- Kiểm tra dimensions, metric, metadata filter và quyền.
-- Xác minh snapshot/backup trước khi chạy thao tác phục hồi có thể thay đổi dữ liệu.
+- Confirm the cluster/database is ready and endpoints are accurate.
+- Verify credentials, connection pools, indexes/collections, and shard health.
+- Run a lightweight read query against a canary tenant/collection.
+- Check dimensions, metrics, metadata filters, and permissions.
+- Verify snapshots/backups before running recovery actions that could mutate data.
 
-### Giai đoạn D — Replay và đối soát dữ liệu
+### Phase D — Replay and Reconcile Data
 
-1. Replay một batch nhỏ từ outbox.
-2. Xác minh ID, version, metadata và dimensions của vector.
-3. So sánh số job PENDING với số object đã index.
-4. Kiểm tra checksum/version của nguồn tài liệu để phát hiện bản ghi thiếu hoặc cũ.
-5. Tăng batch size và concurrency từ từ khi latency/error rate ổn định.
-6. Chuyển item lỗi vĩnh viễn sang dead-letter queue để xử lý riêng.
+1. Replay a small batch from the outbox.
+2. Verify vector IDs, versions, metadata, and dimensions.
+3. Compare `PENDING` job counts against indexed object counts.
+4. Check source document checksums/versions to detect missing or stale records.
+5. Increase batch size and concurrency gradually once latency and error rates stabilize.
+6. Route permanently failing items to the dead-letter queue for dedicated handling.
 
-Nếu vector store bị mất dữ liệu, ưu tiên restore snapshot theo quy trình backend, sau đó replay phần thay đổi sau thời điểm snapshot. Nếu không có backup vector nhưng còn nguồn tài liệu gốc, có thể rebuild bằng cách chunk và embed lại. Rebuild cần kiểm tra model version, chi phí token, quota và thời gian xử lý trước khi bắt đầu.
+If the vector store lost data, prioritize restoring snapshots per backend procedures, then replay changes occurring after the snapshot timestamp. If no vector backups exist while original source documents remain intact, rebuild by re-chunking and re-embedding. Before starting a rebuild, check model versions, token costs, quotas, and processing duration.
 
-### Giai đoạn E — Mở lại traffic
+### Phase E — Reopen Traffic
 
-1. Chạy smoke test ingestion và retrieval bằng credentials production.
-2. Kiểm tra tenant isolation, filter và quyền truy cập.
-3. Mở circuit ở HALF_OPEN hoặc gửi canary qua một tỷ lệ traffic nhỏ.
-4. Theo dõi lỗi, latency p95, queue depth và chất lượng Recall@k.
-5. Tăng traffic theo từng bước; dừng tăng nếu error rate hoặc latency vượt SLO.
-6. Chỉ tắt degraded mode khi cả search và ingestion đạt tiêu chí phục hồi.
+1. Run ingestion and retrieval smoke tests using production credentials.
+2. Verify tenant isolation, filters, and access permissions.
+3. Move circuits to `HALF_OPEN` or route a small canary percentage of traffic.
+4. Monitor error rates, p95 latency, queue depth, and `Recall@k` quality.
+5. Ramp traffic in stages; halt ramp-up if error rates or latency breach SLOs.
+6. Disable degraded mode only after both search and ingestion meet recovery criteria.
 
-## 11. Backup, restore và rebuild embedding
+## 11. Backup, Restore, and Rebuilding Embeddings
 
-Kế hoạch khôi phục phải xác định nguồn nào là source of truth:
+Recovery plans must define which store is the source of truth:
 
-| Dữ liệu | Nơi lưu bền vững | Cách khôi phục |
+| Data | Durable Storage | Recovery Method |
 |---|---|---|
-| Tài liệu gốc | Object storage, database nghiệp vụ hoặc kho tài liệu | Restore theo backup/PITR của hệ thống nguồn |
-| Metadata nghiệp vụ | Database nguồn | Restore và đối chiếu version |
-| Chunking configuration | Versioned config/code | Dùng lại đúng version đã phát hành |
-| Embedding model/version | Model registry hoặc deployment config | Dùng đúng model profile hoặc lập kế hoạch re-embed |
-| Vector/index | Snapshot của backend hoặc rebuild | Restore snapshot rồi replay; nếu không có thì re-embed từ nguồn |
-| Ingestion state/outbox | Database bền vững | Replay job chưa hoàn tất và đối soát |
+| Source documents | Object storage, business database, or document repository | Restore via source system backup/PITR |
+| Business metadata | Source database | Restore and reconcile versions |
+| Chunking configuration | Versioned config/code | Reuse the exact released version |
+| Embedding model/version | Model registry or deployment config | Use the exact model profile or plan a re-embed |
+| Vectors/indexes | Backend snapshots or rebuild | Restore snapshot then replay; if absent, re-embed from sources |
+| Ingestion state/outbox | Durable database | Replay unfinished jobs and reconcile |
 
-Snapshot vector store không thay thế backup tài liệu gốc. Ngược lại, chỉ có tài liệu gốc cũng không bảo đảm rebuild nhanh: embedding có thể tốn phí, bị quota giới hạn và phụ thuộc model provider.
+Vector store snapshots do not replace source document backups. Conversely, having source documents alone does not guarantee fast rebuilds: embedding incurs cost, faces quota limits, and depends on the model provider.
 
-Khi thay embedding model, không trộn vector cũ và mới trong cùng một không gian chỉ vì dimensions giống nhau. Tạo index/collection version mới, nạp lại toàn bộ vector, kiểm tra retrieval rồi chuyển traffic. Giữ index cũ cho đến khi quá trình cutover và rollback hoàn tất.
+When changing embedding models, never mix old and new vectors in the same space merely because dimensions match. Build a new index/collection version, ingest all vectors anew, validate retrieval, and then shift traffic. Keep the old index until cutover and rollback windows finish.
 
-Đặt lịch diễn tập restore. Một backup chưa từng được restore thử không chứng minh hệ thống có thể khôi phục trong RTO.
+Schedule restore drills. An untested backup does not prove the system can recover within its RTO.
 
-## 12. Đo lường và cảnh báo
+## 12. Observability and Alerting
 
-Theo dõi metric riêng cho hai phụ thuộc và từng thao tác:
+Track metrics separately for both dependencies and each operation:
 
-| Metric | Dùng để phát hiện |
+| Metric | Used to Detect |
 |---|---|
-| embedding_requests_total theo outcome/provider/model | Tỷ lệ lỗi hoặc provider/model cụ thể |
-| embedding_latency_seconds p50/p95/p99 | Provider chậm hoặc timeout |
-| embedding_tokens_total và quota/rate-limit count | Hết quota hoặc tăng chi phí |
-| vectorstore_requests_total theo operation/outcome | Lỗi add/search/delete |
-| vectorstore_latency_seconds theo operation | Search hoặc write chậm |
-| Circuit breaker state | Phụ thuộc đang OPEN/HALF_OPEN |
-| Bulkhead rejected calls | Quá tải concurrency |
-| Outbox queue depth và oldest age | Ingestion backlog tăng |
-| Retry count và dead-letter count | Tác vụ không thể tự phục hồi |
-| Index/document count và last successful ingest | Dữ liệu thiếu hoặc ingest dừng |
-| Retrieval Recall@k trên canary | Khôi phục hạ tầng nhưng chất lượng search suy giảm |
+| `embedding_requests_total` by outcome/provider/model | Error rates or provider/model-specific issues |
+| `embedding_latency_seconds` p50/p95/p99 | Slow provider or timeouts |
+| `embedding_tokens_total` and quota/rate-limit counts | Exhausted quotas or rising costs |
+| `vectorstore_requests_total` by operation/outcome | `add`/`search`/`delete` failures |
+| `vectorstore_latency_seconds` by operation | Slow searches or writes |
+| Circuit breaker state | Dependencies currently `OPEN`/`HALF_OPEN` |
+| Bulkhead rejected calls | Concurrency saturation |
+| Outbox queue depth and oldest age | Growing ingestion backlog |
+| Retry count and dead-letter count | Unrecoverable tasks |
+| Index/document count and last successful ingest | Missing data or stalled ingestion |
+| Canary retrieval `Recall@k` | Infrastructure recovered while search quality degraded |
 
-Cảnh báo nên dựa trên tỷ lệ và thời gian kéo dài, không chỉ một lỗi đơn lẻ. Ví dụ: cảnh báo khi tỷ lệ lỗi embedding vượt ngưỡng trong vài phút, queue oldest age vượt RTO của ingestion, hoặc vector search p95 liên tục vượt SLO.
+Alerts should trigger on sustained rates and durations rather than single isolated errors. For example, alert when embedding error rates exceed thresholds for several minutes, oldest queue age exceeds ingestion RTO, or p95 vector search latency breaches SLO continuously.
 
-Không ghi API key, nội dung nhạy cảm hoặc toàn bộ prompt vào log để điều tra. Dùng request ID, provider request ID, model/version, operation, status code và metadata đã được lọc.
+Never log API keys, sensitive content, or full prompts for troubleshooting. Use request IDs, provider request IDs, model/version, operation, status codes, and sanitized metadata.
 
-## 13. Kiểm thử tình huống sự cố
+## 13. Testing Incident Scenarios
 
-Tạo bài kiểm thử có kiểm soát trong staging hoặc môi trường fault injection:
+Create controlled tests in staging or fault-injection environments:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Result |
 |---|---|
-| Embedding provider trả 429 | Backoff, giới hạn concurrency, không retry vô hạn |
-| Embedding provider timeout | Circuit breaker mở theo ngưỡng, ingestion vào queue |
-| Embedding provider trả 401 | Báo lỗi cấu hình, không lặp retry |
-| Vector store mất kết nối | Search chuyển degraded mode, write được giữ trong outbox |
-| Vector store trả dimension mismatch | Item vào dead-letter; không retry liên tục |
-| Một batch ghi thành công một phần | Replay an toàn, không tạo duplicate ngoài ý muốn |
-| Cả hai phụ thuộc cùng down | Ứng dụng không crash-loop; trả trạng thái degraded có kiểm soát |
-| Dịch vụ phục hồi | Canary, replay có giới hạn, đối soát dữ liệu và tăng traffic dần |
-| Restore snapshot | Khôi phục trong RTO/RPO và truy vấn canary đạt chất lượng |
-| Thay model embedding | Index mới được xây và kiểm tra trước cutover |
+| Embedding provider returns 429 | Backoff, concurrency cap, no infinite retries |
+| Embedding provider times out | Circuit breaker opens per threshold, ingestion queued |
+| Embedding provider returns 401 | Configuration error raised, no repeated retries |
+| Vector store loses connectivity | Search enters degraded mode, writes preserved in outbox |
+| Vector store returns dimension mismatch | Item routed to dead-letter; no continuous retries |
+| Batch succeeds partially | Safe replay without unintended duplicates |
+| Both dependencies down simultaneously | Application avoids crash-loops; serves controlled degraded status |
+| Services recover | Canary checks, bounded replay, data reconciliation, gradual traffic ramp |
+| Snapshot restore | Recovers within RTO/RPO and canary queries pass quality checks |
+| Embedding model change | New index built and verified before cutover |
 
-Sau mỗi lần diễn tập, ghi lại thời gian phát hiện, thời gian khôi phục, số job replay, số bản ghi thiếu/trùng và mức suy giảm Recall@k. Cập nhật runbook nếu thao tác thực tế khác hướng dẫn.
+After every drill, record time to detect, time to recover, replayed job counts, missing/duplicate record counts, and any `Recall@k` regression. Update the runbook whenever actual steps diverge from documented instructions.
 
-## 14. Những lỗi khôi phục thường gặp
+## 14. Common Recovery Mistakes
 
-**Retry không giới hạn.** Nhiều instance cùng retry có thể tạo retry storm. Đặt max attempts, backoff, jitter và circuit breaker.
+**Unbounded retries.** Multiple instances retrying together trigger retry storms. Enforce max attempts, backoff, jitter, and circuit breakers.
 
-**Retry lỗi xác thực hoặc validation.** 401/403, input không hợp lệ và dimension mismatch cần sửa nguyên nhân; retry chỉ tăng tải và log.
+**Retrying authentication or validation errors.** 401/403, invalid inputs, and dimension mismatches require fixing root causes; retrying only adds load and log noise.
 
-**Không có outbox.** Khi dịch vụ down, request ingestion mất dữ liệu hoặc giữ job trong memory. Lưu job vào queue/database bền vững trước khi xác nhận tiếp nhận.
+**Missing outbox.** During outages, ingestion requests lose data or buffer jobs in memory. Persist jobs to a durable queue/database before acknowledging receipt.
 
-**Không xử lý kết quả ghi không rõ ràng.** Timeout có thể xảy ra sau khi backend đã ghi. Dùng ID ổn định, upsert semantics đã kiểm tra và reconciliation.
+**Ignoring ambiguous write outcomes.** Timeouts can happen after the backend already committed. Use stable IDs, verified upsert semantics, and reconciliation.
 
-**Đưa external service vào liveness.** Kubernetes có thể restart tất cả instance khi database down, gây cascading failure. Liveness chỉ phản ánh sức khỏe process; readiness phản ánh khả năng phục vụ.
+**Putting external services into liveness.** Kubernetes can restart every instance during a database outage, causing cascading failures. Liveness reflects process health only; readiness reflects serving capability.
 
-**Fallback làm mất ranh giới bảo mật.** Không bỏ tenant filter hoặc authorization khi chuyển sang lexical search/cache.
+**Fallbacks breaking security boundaries.** Never drop tenant filters or authorization when falling back to lexical search/cache.
 
-**Dùng vector từ model khác.** Cùng dimensions không có nghĩa cùng embedding space. Kiểm tra model/version/task type trước khi tái sử dụng query embedding.
+**Using vectors from another model.** Matching dimensions do not mean matching embedding spaces. Verify model/version/task type before reusing query embeddings.
 
-**Restore nhưng không replay dữ liệu sau snapshot.** Snapshot có thể cũ hơn source of truth. Đối chiếu outbox và version để bù phần thay đổi.
+**Restoring without replaying post-snapshot data.** Snapshots can lag behind the system of record. Reconcile outboxes and versions to recover delta changes.
 
-**Mở traffic ngay sau một probe thành công.** Một request thành công không chứng minh throughput hoặc index đã ổn định. Canary và mở tải từng bước.
+**Opening full traffic after one successful probe.** One succeeding request does not prove throughput or index stability. Run canaries and ramp traffic incrementally.
 
-## 15. Checklist vận hành và khôi phục
+## 15. Operations and Recovery Checklist
 
-- [ ] Có owner, escalation path, RTO, RPO và SLO cho embedding provider và vector store.
-- [ ] Có timeout kết nối và response cho mọi client network.
-- [ ] Retry chỉ áp dụng lỗi tạm thời, có backoff/jitter và giới hạn tổng thời gian.
-- [ ] Circuit breaker và bulkhead được cấu hình riêng cho từng dependency.
-- [ ] Ingestion có outbox/queue bền vững, retry state và dead-letter queue.
-- [ ] Ghi vector có ID/version ổn định và quy tắc xử lý kết quả timeout không rõ ràng.
-- [ ] Nguồn tài liệu gốc được backup độc lập với vector store.
-- [ ] Có snapshot/restore hoặc quy trình rebuild và replay đã được diễn tập.
-- [ ] Có degraded mode không bỏ tenant scope hoặc authorization.
-- [ ] Liveness không phụ thuộc external services; readiness phản ánh khả năng phục vụ thực tế.
-- [ ] Có canary và smoke test cho embedding, upsert, search, filter và tenant isolation.
-- [ ] Theo dõi error rate, latency, circuit state, queue age, retry và Recall@k.
-- [ ] Có quy trình re-embed khi model/version thay đổi.
-- [ ] Đã diễn tập incident, restore, replay và mở lại traffic theo từng bước.
+- [ ] Defined owners, escalation paths, RTO, RPO, and SLOs for embedding provider and vector store.
+- [ ] Configured connect and response timeouts for all network clients.
+- [ ] Retries apply only to transient errors, with backoff/jitter and total duration limits.
+- [ ] Circuit breakers and bulkheads configured separately per dependency.
+- [ ] Ingestion uses a durable outbox/queue, retry state, and dead-letter queue.
+- [ ] Vector writes use deterministic IDs/versions and rules for ambiguous timeout outcomes.
+- [ ] Source documents backed up independently of the vector store.
+- [ ] Snapshot/restore or rebuild and replay procedures have been rehearsed.
+- [ ] Degraded mode preserves tenant scopes and authorization.
+- [ ] Liveness does not depend on external services; readiness reflects real serving capability.
+- [ ] Canary and smoke tests cover embeddings, upserts, search, filters, and tenant isolation.
+- [ ] Monitoring tracks error rates, latency, circuit state, queue age, retries, and `Recall@k`.
+- [ ] Re-embedding workflow defined for model/version changes.
+- [ ] Rehearsed incidents, restores, replays, and staged traffic resumption.
 
-Khả năng phục hồi của hệ thống embeddings không chỉ là khởi động lại provider hoặc database. Ứng dụng cần giữ tài liệu nguồn và trạng thái ingestion bền vững, giới hạn retry để tránh khuếch đại sự cố, phân biệt liveness với readiness và xác minh dữ liệu sau restore. Với Spring AI, EmbeddingModel và VectorStore tạo abstraction thuận tiện cho luồng bình thường; runbook vẫn phải dựa trên timeout, health check, semantics ghi/xóa và khả năng native của từng adapter. Chỉ đưa traffic trở lại khi cả tính sẵn sàng lẫn chất lượng retrieval đã được kiểm chứng.
+Embeddings system resilience is not merely restarting a provider or database. Applications must persist source documents and ingestion state durably, bound retries to avoid amplifying incidents, separate liveness from readiness, and verify data after restores. With Spring AI, `EmbeddingModel` and `VectorStore` provide convenient abstractions for normal flows; runbooks still must rest on timeouts, health checks, write/delete semantics, and the native capabilities of each adapter. Restore full traffic only after both availability and retrieval quality are verified.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI 2.1.0 — Vector Databases](https://docs.spring.io/spring-ai/reference/api/vectordbs.html)
 - [Spring AI 2.1.0 — OpenAI Embeddings retry properties](https://docs.spring.io/spring-ai/reference/api/embeddings/openai-embeddings.html)

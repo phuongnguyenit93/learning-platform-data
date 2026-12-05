@@ -1,40 +1,40 @@
-# Khai báo Dead Letter Exchange bằng policy hoặc đối số queue trong Spring AMQP
+# Declaring a Dead Letter Exchange via policy or queue arguments in Spring AMQP
 
-## 1. Mục tiêu và bối cảnh
+## 1. Goal and context
 
-Khi tích hợp RabbitMQ bằng **Spring AMQP**, một message xử lý thất bại đôi khi không nên được đưa trở lại hàng đợi chính vô hạn. Ta có thể cấu hình **Dead Letter Exchange (DLX)** để RabbitMQ định tuyến message đó sang một exchange khác, thường đi tiếp đến **Dead Letter Queue (DLQ)** phục vụ điều tra, xử lý lại hoặc cảnh báo.
+When integrating RabbitMQ with **Spring AMQP**, a message that fails processing sometimes should not be put back onto the main queue indefinitely. We can configure a **Dead Letter Exchange (DLX)** so RabbitMQ routes that message to another exchange, typically leading to a **Dead Letter Queue (DLQ)** for investigation, reprocessing, or alerting.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **DLX** (exchange nhận message bị dead-letter) với **DLQ** (queue nhận message sau khi exchange định tuyến).
-- Khai báo DLX cho một queue bằng **RabbitMQ policy** hoặc bằng **optional arguments** lúc khai báo queue trong Spring AMQP.
-- Giải thích quy tắc ưu tiên khi policy và queue arguments cùng cấu hình DLX, và hệ quả đối với việc thay đổi cấu hình trên môi trường đang chạy.
-- Tạo topology, thử một trường hợp consumer từ chối message, xác minh kết quả và nhận diện những lỗi vận hành phổ biến.
+- Distinguish a **DLX** (the exchange receiving dead-lettered messages) from a **DLQ** (the queue receiving messages after exchange routing).
+- Declare a DLX for a queue using a **RabbitMQ policy** or **optional arguments** when declaring the queue in Spring AMQP.
+- Explain the precedence rule when both a policy and queue arguments configure a DLX, and the impact on changing configuration in a running environment.
+- Create the topology, test a case where a consumer rejects a message, verify the result, and recognize common operational errors.
 
-Ví dụ xuyên suốt: hệ thống xử lý đơn hàng nhận message từ `orders.events`, đưa vào `orders.work`. Message không thể xử lý sẽ qua `orders.dlx` để vào `orders.dead`.
+Running example: an order-processing system receives messages from `orders.events` into `orders.work`. Unprocessable messages go through `orders.dlx` into `orders.dead`.
 
 ```mermaid
 flowchart LR
     P["Producer / RabbitTemplate"] -->|"orders.created"| E["Direct exchange<br/>orders.events"]
     E -->|"orders.created"| W["Work queue<br/>orders.work"]
-    W -->|"Dead-letter: reject, TTL, giới hạn"| X["Direct DLX<br/>orders.dlx"]
+    W -->|"Dead-letter: reject, TTL, limits"| X["Direct DLX<br/>orders.dlx"]
     X -->|"orders.failed"| D["DLQ<br/>orders.dead"]
 ```
 
-**Điểm cần nhớ:** DLX **không tự động tạo DLQ**. DLX vẫn là một RabbitMQ exchange bình thường; cần khai báo exchange, queue đích và binding phù hợp. Chính **queue nguồn** `orders.work` mang cấu hình chỉ đến DLX.
+**Key takeaway:** A DLX **does not automatically create a DLQ**. A DLX is still a regular RabbitMQ exchange; you must declare the exchange, target queue, and appropriate binding. The **source queue** `orders.work` itself carries the configuration pointing to the DLX.
 
-## 2. Message được dead-letter khi nào?
+## 2. When is a message dead-lettered?
 
-RabbitMQ có thể dead-letter một message khi:
+RabbitMQ can dead-letter a message when:
 
-1. Consumer gọi `basic.reject` hoặc `basic.nack` với `requeue=false`.
-2. Message hết TTL (đặt theo từng message hoặc theo queue).
-3. Queue vượt giới hạn độ dài và một message bị loại bỏ theo cơ chế overflow tương ứng.
-4. Message trong **quorum queue** vượt giới hạn số lần delivery (`delivery-limit`).
+1. A consumer calls `basic.reject` or `basic.nack` with `requeue=false`.
+2. The message's TTL expires (set per message or per queue).
+3. The queue exceeds a length limit and a message is evicted according to the corresponding overflow policy.
+4. A message in a **quorum queue** exceeds its delivery limit (`delivery-limit`).
 
-**Không phải mọi exception đều tạo DLX:** với listener Spring AMQP, nếu lỗi khiến message được requeue (`requeue=true`), message có thể quay lại queue chính. Việc **một queue tự hết hạn** cũng không làm toàn bộ message bên trong nó được dead-letter.
+**Not every exception triggers a DLX:** in a Spring AMQP listener, if a failure causes the message to be requeued (`requeue=true`), the message returns to the main queue. An **entire queue expiring** also does not dead-letter the messages inside it.
 
-Ví dụ một listener cố ý từ chối message không hợp lệ:
+Example of a listener intentionally rejecting an invalid message:
 
 ```java
 import org.springframework.amqp.AmqpRejectAndDontRequeueException;
@@ -47,19 +47,19 @@ public class OrderListener {
     @RabbitListener(queues = "orders.work")
     public void consume(String payload) {
         if (payload.startsWith("FAIL:")) {
-            // Chế độ AUTO ack: Spring sẽ reject/nack và không requeue.
-            throw new AmqpRejectAndDontRequeueException("Đơn hàng không hợp lệ");
+            // AUTO ack mode: Spring will reject/nack without requeue.
+            throw new AmqpRejectAndDontRequeueException("Invalid order");
         }
-        System.out.println("Đã xử lý: " + payload);
+        System.out.println("Processed: " + payload);
     }
 }
 ```
 
-Mẫu trên giả định listener container sử dụng acknowledgment `AUTO` (cấu hình thông dụng). Nếu dùng `MANUAL`, ứng dụng phải tự xử lý ack/nack đúng cách; đừng giả định việc ném exception sẽ luôn có cùng hành vi. Trong ứng dụng thật, chỉ từ chối vĩnh viễn khi lỗi không thể phục hồi; lỗi tạm thời nên có chiến lược retry giới hạn.
+The pattern above assumes the listener container uses `AUTO` acknowledgment (the common setting). If using `MANUAL`, the application must handle ack/nack properly itself; do not assume throwing an exception will always behave identically. In real applications, reject permanently only for unrecoverable errors; transient errors should use a bounded retry strategy.
 
-## 3. Chuẩn bị topology chung với Spring AMQP
+## 3. Preparing the shared topology with Spring AMQP
 
-Với Spring Boot, sử dụng dependency `spring-boot-starter-amqp` và một RabbitMQ broker khả dụng. Ví dụ tạo **hai direct exchange**, **hai durable queue** và **hai binding**. Ở bước này, `orders.work` **chưa có hardcoded DLX arguments**, vì ta sẽ áp dụng policy ở phần tiếp theo.
+With Spring Boot, use the `spring-boot-starter-amqp` dependency and an available RabbitMQ broker. The example creates **two direct exchanges**, **two durable queues**, and **two bindings**. In this step, `orders.work` **does not yet have hard-coded DLX arguments**, because we will apply a policy in the next section.
 
 ```java
 import org.springframework.amqp.core.BindingBuilder;
@@ -80,7 +80,7 @@ public class OrderRabbitTopology {
         DirectExchange deadLetterExchange =
                 new DirectExchange("orders.dlx", true, false);
 
-        // Biến thể A: queue không khai báo DLX trong x-arguments.
+        // Variant A: queue does not declare DLX in x-arguments.
         Queue workQueue = QueueBuilder.durable("orders.work").build();
         Queue deadQueue = QueueBuilder.durable("orders.dead").build();
 
@@ -98,25 +98,25 @@ public class OrderRabbitTopology {
 }
 ```
 
-Với `RabbitAdmin` được cấu hình để tự khai báo (Spring Boot thường cấu hình tự động khi sử dụng starter), các đối tượng `Declarables` này sẽ được declare khi ứng dụng kết nối RabbitMQ.
+With `RabbitAdmin` configured for auto-declaration (Spring Boot usually configures this automatically when using the starter), these `Declarables` objects will be declared when the application connects to RabbitMQ.
 
-Từng thành phần có nhiệm vụ riêng:
+Each component has a dedicated role:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `orders.events` | Direct exchange nhận message nghiệp vụ ban đầu. |
-| `orders.work` | Queue được listener xử lý; **đây là nơi cấu hình DLX**. |
-| `orders.dlx` | Direct exchange nhận message bị dead-letter từ queue nguồn. |
-| `orders.dead` | DLQ giữ message thất bại, phục vụ kiểm tra hoặc xử lý sau. |
-| Binding `orders.failed` | Cho phép `orders.dlx` chuyển message đến `orders.dead`. |
+| `orders.events` | Direct exchange receiving initial business messages. |
+| `orders.work` | Queue processed by the listener; **this is where DLX is configured**. |
+| `orders.dlx` | Direct exchange receiving messages dead-lettered from the source queue. |
+| `orders.dead` | DLQ holding failed messages for inspection or later handling. |
+| Binding `orders.failed` | Allows `orders.dlx` to route messages to `orders.dead`. |
 
-Không cần viết thêm code publish sang DLQ trong `OrderListener`: khi broker nhận nack/reject với `requeue=false`, broker thực hiện dead-letter theo cấu hình của queue nguồn.
+There is no need to write extra code publishing to the DLQ inside `OrderListener`: when the broker receives a nack/reject with `requeue=false`, the broker performs dead-lettering according to the source queue's configuration.
 
-## 4. Cách A — Khai báo DLX bằng RabbitMQ policy
+## 4. Approach A — Declaring a DLX via a RabbitMQ policy
 
-**Policy** là cấu hình do RabbitMQ quản lý theo tên queue (biểu thức chính quy). Nó phù hợp khi muốn thay đổi DLX mà không phải chỉnh code hoặc tạo lại queue.
+A **policy** is configuration managed by RabbitMQ matching queue names (regular expressions). It is ideal when you want to change the DLX without modifying code or recreating queues.
 
-Trong shell Bash, chạy lệnh sau trên máy có quyền quản trị RabbitMQ:
+In a Bash shell, run the following command on a machine with RabbitMQ admin privileges:
 
 ```bash
 rabbitmqctl set_policy -p / \
@@ -127,65 +127,65 @@ rabbitmqctl set_policy -p / \
   '{"dead-letter-exchange":"orders.dlx","dead-letter-routing-key":"orders.failed"}'
 ```
 
-Giải thích từng phần:
+Explanation of each part:
 
-- `-p /`: áp dụng trong virtual host `/`; thay bằng vhost thật nếu khác.
-- `orders-work-dlx`: tên policy, độc lập với tên exchange.
-- `^orders\.work$`: chỉ khớp queue tên **chính xác** `orders.work`; dấu chấm được escape vì đây là regex.
-- `--apply-to queues`: giới hạn phạm vi áp dụng vào các queue.
-- `--priority 10`: thứ tự ưu tiên khi có nhiều **user policy** cùng khớp; policy có priority cao hơn sẽ được chọn.
-- `dead-letter-exchange`: exchange đích, ở đây là `orders.dlx`.
-- `dead-letter-routing-key`: routing key dùng khi broker republish message sang DLX, ở đây là `orders.failed`.
+- `-p /`: applies in virtual host `/`; replace with your actual vhost if different.
+- `orders-work-dlx`: policy name, independent of the exchange name.
+- `^orders\.work$`: matches **only** the exact queue name `orders.work`; the dot is escaped because this is a regex.
+- `--apply-to queues`: limits scope to queues.
+- `--priority 10`: precedence order when multiple **user policies** match; higher priority wins.
+- `dead-letter-exchange`: target exchange, here `orders.dlx`.
+- `dead-letter-routing-key`: routing key used when the broker republishes messages to the DLX, here `orders.failed`.
 
-**Lưu ý cú pháp:** trong **policy**, hai key **không** có tiền tố `x-`. Trong **queue arguments**, hai key tương ứng sẽ có tiền tố `x-`.
+**Syntax note:** in a **policy**, the two keys **do not** have the `x-` prefix. In **queue arguments**, the corresponding two keys have the `x-` prefix.
 
-Để xem policy đang có:
+To inspect existing policies:
 
 ```bash
 rabbitmqctl list_policies -p /
 ```
 
-Hoặc mở RabbitMQ Management UI → **Admin → Policies** để xem/sửa policy. RabbitMQ áp dụng policy cho các queue khớp mẫu; có thể chỉnh policy trong khi queue vẫn đang tồn tại:
+Or open the RabbitMQ Management UI → **Admin → Policies** to view/edit policies. RabbitMQ applies policies to matching queues; you can update a policy while the queue still exists:
 
 ```bash
-# Chuyển DLX sang một exchange khác (exchange mới phải có route hợp lệ):
+# Switch DLX to another exchange (the new exchange must have a valid route):
 rabbitmqctl set_policy -p / \
   --apply-to queues --priority 10 \
   orders-work-dlx '^orders\.work$' \
   '{"dead-letter-exchange":"orders.dlx.v2","dead-letter-routing-key":"orders.failed"}'
 
-# Trả về cấu hình minh họa ban đầu:
+# Restore the original example configuration:
 rabbitmqctl set_policy -p / \
   --apply-to queues --priority 10 \
   orders-work-dlx '^orders\.work$' \
   '{"dead-letter-exchange":"orders.dlx","dead-letter-routing-key":"orders.failed"}'
 ```
 
-Khi thay đổi exchange đích, phải khai báo exchange và binding đích trước khi phát sinh dead-letter, nếu không message có nguy cơ bị mất. Policy không tự tạo exchange/queue và không thể sửa những x-arguments đã được hardcode trên queue.
+When switching the target exchange, declare the exchange and destination binding before dead-lettering occurs, otherwise messages risk being lost. Policies do not automatically create exchanges/queues and cannot alter hard-coded x-arguments on a queue.
 
-### 4.1. Trường hợp không đặt dead-letter routing key
+### 4.1. When dead-letter routing key is omitted
 
-Có thể chỉ khai báo:
+You can declare only:
 
 ```json
 {"dead-letter-exchange": "orders.dlx"}
 ```
 
-Khi đó RabbitMQ dùng **routing key gốc** (hoặc các routing key gốc của message) để publish sang DLX. Ví dụ message ban đầu dùng `orders.created`, binding đích phải khớp `orders.created`; binding `orders.failed` ở topology phía trên sẽ **không nhận** được message. Đặt tường minh `dead-letter-routing-key=orders.failed` giúp ví dụ này ổn định, dễ quan sát.
+RabbitMQ then uses the **original routing key** (or original routing keys of the message) when publishing to the DLX. For instance, if the original message used `orders.created`, the destination binding must match `orders.created`; the `orders.failed` binding in the topology above would **not receive** the message. Explicitly setting `dead-letter-routing-key=orders.failed` keeps this example stable and easy to observe.
 
-## 5. Cách B — Khai báo DLX bằng optional arguments của queue
+## 5. Approach B — Declaring a DLX via queue optional arguments
 
-Với Spring AMQP, có thể khai báo DLX ngay trên `QueueBuilder`:
+With Spring AMQP, you can declare the DLX directly on `QueueBuilder`:
 
 ```java
-// Biến thể B: thay đúng dòng khai báo workQueue trong orderDeclarations().
+// Variant B: replace only the workQueue declaration inside orderDeclarations().
 Queue workQueue = QueueBuilder.durable("orders.work")
         .deadLetterExchange("orders.dlx")
         .deadLetterRoutingKey("orders.failed")
         .build();
 ```
 
-Các builder method trên tạo ra hai optional arguments khi declare queue:
+The builder methods above generate two optional arguments when declaring the queue:
 
 ```json
 {
@@ -194,7 +194,7 @@ Các builder method trên tạo ra hai optional arguments khi declare queue:
 }
 ```
 
-Nếu không dùng `QueueBuilder`, có thể tạo queue bằng `Map<String, Object>` tương đương:
+Without `QueueBuilder`, you can create the equivalent queue using a `Map<String, Object>`:
 
 ```java
 import java.util.Map;
@@ -212,95 +212,95 @@ Queue workQueue = new Queue(
 );
 ```
 
-Hai ví dụ trong mục này là **hai cú pháp tương đương**, chỉ chọn **một** để khai báo `orders.work`. Đồng thời, **Cách A và Cách B là hai cấu hình thay thế trong bài thực hành**: khi kiểm tra policy, dùng queue không có các đối số DLX; khi kiểm tra arguments, dùng queue mới được khai báo với các đối số DLX.
+The two examples in this section are **two equivalent syntaxes**—pick only **one** to declare `orders.work`. Likewise, **Approach A and Approach B are two alternative configurations in this exercise**: when testing policies, use a queue without DLX arguments; when testing arguments, use a fresh queue declared with DLX arguments.
 
-Điểm hạn chế lớn nhất của x-arguments: các giá trị DLX thuộc khai báo queue. Nếu `orders.work` đã tồn tại với arguments khác và ứng dụng cố declare lại cùng tên với bộ arguments không tương thích, broker có thể đóng channel với lỗi dạng `PRECONDITION_FAILED - inequivalent arg ...`. Chỉ sửa Java rồi restart **không đủ** để thay đổi DLX của queue hiện hữu. Cần có kế hoạch tạo queue mới/chuyển consumer và message, hoặc xóa rồi tạo lại queue sau khi xử lý an toàn dữ liệu.
+The biggest limitation of x-arguments: DLX values belong to the queue declaration. If `orders.work` already exists with different arguments and the app attempts to redeclare the same name with incompatible arguments, the broker can close the channel with an error like `PRECONDITION_FAILED - inequivalent arg ...`. Editing Java and restarting is **not enough** to change the DLX of an existing queue. You must plan to create a new queue/migrate consumers and messages, or delete and recreate the queue after safely handling existing data.
 
-Vì vậy, RabbitMQ khuyến nghị dùng **policy** cho các thông số DLX cần thay đổi linh hoạt trong vận hành.
+Therefore, RabbitMQ recommends using **policies** for DLX parameters that need flexible operational updates.
 
-## 6. Policy và queue arguments: cái nào có hiệu lực?
+## 6. Policy vs. queue arguments: which one takes effect?
 
-| Tiêu chí | RabbitMQ policy | Queue arguments trong Spring AMQP |
+| Criterion | RabbitMQ policy | Queue arguments in Spring AMQP |
 | --- | --- | --- |
-| Khai báo ở đâu? | RabbitMQ CLI, Management UI hoặc HTTP API. | Trong code Java khi khai báo `Queue`. |
-| Tên key | `dead-letter-exchange`, `dead-letter-routing-key`. | `x-dead-letter-exchange`, `x-dead-letter-routing-key`. |
-| Queue nào chịu ảnh hưởng? | Các queue khớp regex trong vhost, phạm vi và priority. | Queue được ứng dụng declare với arguments đó. |
-| Đổi cấu hình trên queue đang tồn tại | Có thể cập nhật policy và áp dụng động. | Thường phải dùng queue mới hoặc xóa/tạo lại theo kế hoạch. |
-| Khi cùng cấu hình một thuộc tính | **Thua giá trị khai báo tường minh bằng queue argument**. | **Ưu tiên hơn user policy** cho thuộc tính tương ứng. |
-| Trường hợp phù hợp | Vận hành production, nhiều queue, cần điều chỉnh tập trung. | Demo, bài tập, queue mới có cấu hình cố định. |
+| Where is it declared? | RabbitMQ CLI, Management UI, or HTTP API. | In Java code when declaring the `Queue`. |
+| Key names | `dead-letter-exchange`, `dead-letter-routing-key`. | `x-dead-letter-exchange`, `x-dead-letter-routing-key`. |
+| Which queues are affected? | Queues matching regex in vhost, scope, and priority. | The queue declared by the app with those arguments. |
+| Changing config on an existing queue | Can update policy and apply dynamically. | Usually requires a new queue or planned delete/recreate. |
+| When both configure the same property | **Loses to explicit value declared via queue argument**. | **Takes precedence over user policy** for that property. |
+| Best suited for | Production ops, many queues, centralized control. | Demos, exercises, new queues with fixed config. |
 
-**Quy tắc ưu tiên quan trọng:** nếu policy đặt `dead-letter-exchange=orders.dlx.v2` nhưng `orders.work` được khai báo với `x-dead-letter-exchange=orders.dlx`, cấu hình tường minh trong **queue arguments** sẽ thắng. Chỉnh policy không làm message chuyển sang `orders.dlx.v2` trong trường hợp này. Có thể có **operator policy** với quy tắc bổ sung ở cấp quản trị; bảng trên mô tả **user policy** thông thường.
+**Critical precedence rule:** if a policy sets `dead-letter-exchange=orders.dlx.v2` while `orders.work` was declared with `x-dead-letter-exchange=orders.dlx`, the explicit **queue arguments** configuration wins. Editing the policy will not move messages to `orders.dlx.v2` in this case. **Operator policies** may exist with additional admin-level rules; the table above describes standard **user policies**.
 
-Đừng nhầm **priority giữa các policy** với **độ ưu tiên giữa policy và x-arguments**. Tăng `--priority` không thể ghi đè x-argument đã được hardcode trên queue.
+Do not confuse **priority between policies** with **precedence between a policy and x-arguments**. Raising `--priority` cannot override an x-argument hard-coded on the queue.
 
-## 7. Kiểm thử end-to-end
+## 7. End-to-end testing
 
-Chọn **một** trong hai cấu hình của mục 4 hoặc 5; bảo đảm `orders.events`, `orders.dlx`, `orders.work`, `orders.dead` và các binding đã được khai báo trong cùng vhost.
+Choose **one** of the two setups from section 4 or 5; ensure `orders.events`, `orders.dlx`, `orders.work`, `orders.dead`, and the bindings are declared in the same vhost.
 
-1. Chạy ứng dụng Spring Boot có `OrderRabbitTopology` và `OrderListener`.
-2. Nếu chọn **policy**, chạy lệnh `set_policy` ở mục 4. Với **queue arguments**, tạo queue mới có các arguments ở mục 5 (tránh redeclare queue cũ với định nghĩa khác).
-3. Dùng `RabbitTemplate` gửi message hợp lệ và message cố ý gây lỗi:
+1. Run the Spring Boot app with `OrderRabbitTopology` and `OrderListener`.
+2. If you chose **policy**, run the `set_policy` command from section 4. For **queue arguments**, create a new queue with the arguments from section 5 (avoid redeclaring an old queue with a different definition).
+3. Use `RabbitTemplate` to send a valid message and an intentionally failing message:
 
    ```java
    rabbitTemplate.convertAndSend("orders.events", "orders.created", "ORDER-001");
    rabbitTemplate.convertAndSend("orders.events", "orders.created", "FAIL:ORDER-002");
    ```
 
-4. Listener xử lý `ORDER-001` thành công. Với `FAIL:ORDER-002`, listener ném `AmqpRejectAndDontRequeueException`; RabbitMQ dead-letter message qua `orders.dlx` với routing key `orders.failed` rồi đưa vào `orders.dead`.
-5. Xem **Queues and Streams → orders.dead → Get messages** trên RabbitMQ Management UI. Chọn chế độ xem message phù hợp và tránh ack/xóa message nếu cần giữ lại để điều tra. Quan sát payload `FAIL:ORDER-002` và header `x-death` để biết queue/reason liên quan (ví dụ `rejected`).
+4. The listener processes `ORDER-001` successfully. For `FAIL:ORDER-002`, the listener throws `AmqpRejectAndDontRequeueException`; RabbitMQ dead-letters the message through `orders.dlx` with routing key `orders.failed` into `orders.dead`.
+5. Check **Queues and Streams → orders.dead → Get messages** in the RabbitMQ Management UI. Choose a non-destructive viewing mode and avoid acking/removing messages if you need to keep them for investigation. Inspect the `FAIL:ORDER-002` payload and the `x-death` header to see the related queue/reason (e.g., `rejected`).
 
-Có thể quan sát số message bằng RabbitMQ CLI:
+You can check message counts with the RabbitMQ CLI:
 
 ```bash
 rabbitmqctl list_queues -p / name messages_ready messages_unacknowledged
 ```
 
-Kỳ vọng: `orders.dead` có message lỗi; `orders.work` không còn giữ message lỗi đó sau khi dead-letter thành công. Nếu hai queue đều trống, hãy kiểm tra listener có hoạt động, policy có thật sự áp dụng cho `orders.work`, routing key của DLX có binding tương ứng và có consumer khác đang lấy message khỏi DLQ hay không.
+Expected: `orders.dead` holds the failed message; `orders.work` no longer holds that failed message after dead-lettering succeeds. If both queues are empty, check whether the listener is active, whether the policy actually matches `orders.work`, whether the DLX routing key has a matching binding, and whether another consumer is draining the DLQ.
 
-### Thử khác biệt giữa policy và queue argument
+### Testing the difference between policy and queue argument
 
-Trên một **queue chỉ dùng policy**, đổi `dead-letter-exchange` sang exchange đích khác đã được khai báo/bind đúng; quan sát message bị dead-letter tiếp theo tới đích mới. Trên một **queue đã hardcode x-arguments**, đổi cùng policy sẽ không thay thế giá trị `x-dead-letter-exchange`. Để thực hành hai biến thể mà không xung đột khai báo, dùng môi trường/broker riêng hoặc tên queue khác nhau.
+On a **policy-only queue**, change `dead-letter-exchange` to another declared/bound target exchange; observe the next dead-lettered message arriving at the new target. On a **queue with hard-coded x-arguments**, changing the same policy will not replace `x-dead-letter-exchange`. To test both variants without declaration conflicts, use separate environments/brokers or different queue names.
 
-## 8. Lỗi thường gặp và cách chẩn đoán
+## 8. Common errors and diagnostics
 
-| Hiện tượng | Nguyên nhân khả dĩ | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| Message lỗi cứ quay lại `orders.work`. | Consumer nack với `requeue=true` hoặc listener container tự requeue sau exception. | Kiểm tra cơ chế ack; với lỗi không hồi phục, dùng `AmqpRejectAndDontRequeueException` hoặc cấu hình reject sau khi hết retry. |
-| `orders.dead` không nhận message. | DLX chưa tồn tại, binding/routing key không khớp, policy không match hoặc bị argument ghi đè. | Kiểm tra exchange, binding, policy trên queue nguồn và routing key thực tế. |
-| Restart app báo `PRECONDITION_FAILED - inequivalent arg`. | Khai báo lại queue đã tồn tại với arguments khác. | Không cố sửa bằng redeclare; thiết kế kế hoạch chuyển queue/dữ liệu trước khi đổi x-arguments. |
-| Có policy nhưng DLX vẫn là giá trị cũ. | `x-dead-letter-exchange` của queue đã khai báo tường minh. | Xem arguments hiện hữu; muốn quản trị động thì chuyển sang queue không hardcode DLX. |
-| Policy ảnh hưởng nhiều queue ngoài dự kiến. | Regex quá rộng, ví dụ `.*`. | Dùng regex có `^`, `$` và escape dấu `.`; xác nhận vhost và scope. |
-| Không khai báo được queue có DLX. | Thiếu quyền hoặc tên exchange không đúng vhost. | Kiểm tra `configure`/`read` trên queue và `write` trên DLX, cùng vhost. |
-| Message bị mất khi dead-letter. | DLX không tồn tại lúc dead-letter, không route được đến queue đích hoặc đích không sẵn sàng. | Khai báo và xác minh đích trước; giám sát DLQ và cân nhắc cơ chế tin cậy phù hợp. |
+| Failed message keeps returning to `orders.work`. | Consumer nacks with `requeue=true` or listener container requeues after exception. | Check ack mode; for unrecoverable errors, use `AmqpRejectAndDontRequeueException` or reject after retry exhaustion. |
+| `orders.dead` does not receive messages. | DLX does not exist yet, binding/routing key mismatch, policy doesn't match, or overridden by argument. | Check exchange, binding, source queue policy, and actual routing key. |
+| App restart fails with `PRECONDITION_FAILED - inequivalent arg`. | Redeclaring an existing queue with different arguments. | Don't try to force a redeclare; design a queue/data migration plan before changing x-arguments. |
+| Policy exists but DLX stays at old value. | Queue explicitly declared `x-dead-letter-exchange`. | Inspect existing arguments; to manage dynamically, migrate to a queue without hard-coded DLX. |
+| Policy affects more queues than intended. | Overly broad regex, e.g., `.*`. | Use regex with `^`, `$`, and escaped `.`; verify vhost and scope. |
+| Cannot declare queue with DLX. | Missing permissions or exchange name in wrong vhost. | Check `configure`/`read` on queue and `write` on DLX, within the same vhost. |
+| Message lost during dead-lettering. | DLX did not exist at dead-letter time, unroutable to destination queue, or destination unavailable. | Declare and verify destination first; monitor DLQ and consider appropriate reliability mechanisms. |
 
-Về quyền truy cập: khi declare queue có cấu hình DLX, RabbitMQ kiểm tra quyền `read` trên queue nguồn và `write` trên DLX, bên cạnh quyền `configure` cần thiết cho việc khai báo queue.
+Regarding permissions: when declaring a queue with a DLX configuration, RabbitMQ checks `read` permission on the source queue and `write` permission on the DLX, in addition to the `configure` permission required to declare the queue.
 
-Về độ tin cậy: mặc định, broker republish message sang DLX **không dùng publisher confirms nội bộ**. Vì vậy, DLX thông thường không tự bảo đảm giao nhận tuyệt đối khi đích không sẵn sàng. Với nhu cầu chặt chẽ hơn, cần nghiên cứu cơ chế **at-least-once dead-lettering của quorum queue** và các điều kiện cấu hình của nó; đây là vấn đề khác với lựa chọn policy hay x-arguments.
+Regarding reliability: by default, the broker republishing a message to a DLX **does not use internal publisher confirms**. Thus, a standard DLX does not inherently guarantee zero-loss delivery when the destination is unavailable. For stricter requirements, study **quorum queue at-least-once dead-lettering** and its configuration prerequisites; that is separate from choosing policy vs. x-arguments.
 
-## 9. Liên hệ với TTL, delayed retry và vận hành an toàn
+## 9. Relation to TTL, delayed retry, and safe operations
 
-DLX không tự tạo độ trễ. Để trì hoãn, có thể đưa message qua một retry queue có TTL; khi hết TTL, queue đó dead-letter về work exchange. Nhưng chuỗi retry cần **giới hạn số lần thử**, backoff, theo dõi header `x-death` và tuyến cuối về DLQ để tránh lặp vô hạn. RabbitMQ cũng có cơ chế phát hiện một số vòng dead-letter khép kín và có thể loại message nếu vòng lặp không có lần reject, do đó không nên dùng vòng lặp tự do làm retry strategy.
+A DLX does not create delay by itself. To introduce delay, you can send messages through a retry queue with a TTL; when the TTL expires, that queue dead-letters back to the work exchange. However, the retry chain needs an **attempt limit**, backoff, `x-death` header tracking, and a final route to a DLQ to prevent infinite loops. RabbitMQ also detects certain closed dead-letter cycles and may drop messages if a cycle lacks consumer rejections, so you should never rely on an unbounded loop as a retry strategy.
 
-Trong hệ thống xử lý bất đồng bộ đáng tin cậy, nên kết hợp:
+In a reliable asynchronous processing system, combine:
 
-- **Phân loại lỗi**: lỗi tạm thời được retry có giới hạn; lỗi dữ liệu/không thể phục hồi đưa sang DLQ.
-- **Idempotency**: consumer chịu được việc xử lý lại cùng message mà không tạo tác dụng phụ trùng lặp.
-- **Quan sát**: theo dõi số lượng message trong DLQ, thời gian tồn đọng, lý do trong `x-death` và cảnh báo vượt ngưỡng.
-- **Vận hành DLQ**: có quy trình xem, sửa dữ liệu, replay có kiểm soát hoặc loại bỏ message sau điều tra.
-- **Kiểm chứng định tuyến**: exchange, binding và routing key được khai báo đúng trước khi message bị dead-letter.
+- **Error classification**: transient errors get bounded retries; malformed/unrecoverable errors go to the DLQ.
+- **Idempotency**: consumers tolerate reprocessing the same message without duplicate side effects.
+- **Observability**: track DLQ message counts, message age, `x-death` reasons, and threshold alerts.
+- **DLQ operations**: maintain procedures to inspect, fix data, replay safely, or discard messages after investigation.
+- **Routing verification**: ensure exchanges, bindings, and routing keys are properly declared before dead-lettering occurs.
 
-## 10. Tự kiểm tra
+## 10. Self-check
 
-1. Một queue có policy `dead-letter-exchange=orders.dlx.v2` nhưng khi declare có `x-dead-letter-exchange=orders.dlx`. Message lỗi đi tới DLX nào? Vì sao?
-2. Một message ban đầu dùng routing key `orders.created`. Nếu cấu hình DLX không đặt `dead-letter-routing-key`, binding chỉ nhận `orders.failed` có nhận được message không?
-3. Tại sao không thể chuyển từ x-arguments sang policy bằng cách đơn giản xóa `deadLetterExchange(...)` trong code rồi restart với cùng queue đã tồn tại?
-4. Khi consumer ném exception nhưng message liên tục quay lại, cần kiểm tra `requeue` ở đâu trước khi kiểm tra DLX?
-5. Bạn sẽ thêm những chỉ số và quy trình xử lý nào để DLQ hữu ích trong môi trường production?
+1. A queue has policy `dead-letter-exchange=orders.dlx.v2` but was declared with `x-dead-letter-exchange=orders.dlx`. Which DLX does a failed message go to? Why?
+2. A message originally used routing key `orders.created`. If the DLX configuration omits `dead-letter-routing-key`, will a binding accepting only `orders.failed` receive the message?
+3. Why can't you switch from x-arguments to a policy by simply removing `deadLetterExchange(...)` in code and restarting against the same existing queue?
+4. When a consumer throws an exception and the message keeps coming back, what should you check around `requeue` before checking the DLX?
+5. What metrics and procedures would you add to make a DLQ genuinely useful in production?
 
-**Gợi ý đáp án:** (1) `orders.dlx` vì queue argument ưu tiên hơn user policy; (2) không, nếu không có binding khác khớp routing key gốc; (3) arguments của queue hiện hữu không tự biến mất khi code thay đổi, có thể gặp lỗi redeclare; (4) listener acknowledgment/requeue/retry; (5) DLQ depth, thời gian chờ, `x-death`, cảnh báo và replay có kiểm soát.
+**Answer hints:** (1) `orders.dlx` because queue arguments take precedence over user policies; (2) no, unless another binding matches the original routing key; (3) existing queue arguments don't disappear automatically when code changes, and redeclaring can fail; (4) listener acknowledgment/requeue/retry settings; (5) DLQ depth, age/wait time, `x-death`, alerting, and controlled replay.
 
-## Tài liệu tham khảo
+## References
 
-- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): cơ chế dead-letter, policy, x-arguments, routing và giới hạn an toàn.
-- [RabbitMQ — Policies](https://www.rabbitmq.com/docs/policies): cách policy khớp queue, ưu tiên và cập nhật động.
-- [Spring AMQP — Resilience: Recovering from Errors and Broker Failures](https://docs.spring.io/spring-amqp/reference/amqp/resilience-recovering-from-errors-and-broker-failures.html): auto declaration, xử lý lỗi listener và `AmqpRejectAndDontRequeueException`.
+- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): dead-lettering mechanics, policies, x-arguments, routing, and safety limits.
+- [RabbitMQ — Policies](https://www.rabbitmq.com/docs/policies): how policies match queues, precedence, and dynamic updates.
+- [Spring AMQP — Resilience: Recovering from Errors and Broker Failures](https://docs.spring.io/spring-amqp/reference/amqp/resilience-recovering-from-errors-and-broker-failures.html): auto declaration, listener error handling, and `AmqpRejectAndDontRequeueException`.

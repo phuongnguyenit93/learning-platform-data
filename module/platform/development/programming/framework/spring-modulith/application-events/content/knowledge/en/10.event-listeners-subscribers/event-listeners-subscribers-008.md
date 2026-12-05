@@ -1,51 +1,51 @@
-# Listener theo package trong Spring Modulith
+# Listeners by Package in Spring Modulith
 
-Trong Spring Boot, một phương thức có `@EventListener` hoặc `@ApplicationModuleListener` có thể nhận application event mà không cần module phát gọi trực tiếp phương thức đó. Nhưng **đặt class listener ở package nào** lại ảnh hưởng tới kiến trúc: ai sở hữu hành vi, module nào được phép phụ thuộc vào module nào, class nào thuộc API công khai, và Spring có phát hiện bean listener lúc khởi động hay không.
+In Spring Boot, a method annotated with `@EventListener` or `@ApplicationModuleListener` can receive an application event without the publishing module directly calling that method. Yet **which package the listener class lives in** affects the architecture: who owns the behavior, which modules are allowed to depend on which, which classes belong to the public API, and whether Spring discovers the listener bean at startup.
 
-Ví dụ, module `ordering` phát `OrderPlaced`. Module `notification` cần gửi email và module `analytics` cần cập nhật báo cáo. Đưa tất cả listener vào package `ordering` chỉ vì chúng nhận `OrderPlaced` sẽ làm mờ ranh giới trách nhiệm. Cách tổ chức phù hợp là **đặt listener ở module tiêu thụ, trong package triển khai của chính module đó**, rồi cho nó chỉ phụ thuộc vào hợp đồng sự kiện được `ordering` công bố.
+For example, the `ordering` module publishes `OrderPlaced`. The `notification` module needs to send emails and the `analytics` module needs to update reports. Putting all listeners into the `ordering` package simply because they receive `OrderPlaced` blurs responsibility boundaries. The proper structure is to **place each listener in the consuming module, inside that module's implementation package**, and let it depend only on the event contract exposed by `ordering`.
 
-Bài **“Listener theo package”** thuộc chương **Listener và subscriber** của `SPRING_MODULITH_APPLICATION_EVENTS`. Trọng tâm là bố trí, phát hiện và kiểm tra listener trong modular monolith, kết hợp nguyên tắc giảm phụ thuộc, listener sau commit, event publication registry, retry và khả năng quan sát quá trình xử lý.
+This lesson **"Listeners by Package"** belongs to the **Listeners and subscribers** chapter of `SPRING_MODULITH_APPLICATION_EVENTS`. It focuses on organizing, discovering, and verifying listeners in a modular monolith, combining reduced coupling, post-commit listeners, the Event Publication Registry, retries, and processing observability.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **Java package**, **application module**, **API công khai của module** và **package nội bộ**.
-- Giải thích vì sao package chứa listener nên phản ánh **module sở hữu phản ứng**, không chỉ tên event mà nó nhận.
-- Bố trí publisher, event contract và listener ở các package khác nhau nhưng tuân thủ ranh giới Spring Modulith.
-- Hiểu vai trò của `@Component`, component scanning và annotation listener trong việc Spring đăng ký handler.
-- Viết listener theo `@EventListener`, `@TransactionalEventListener` hoặc `@ApplicationModuleListener` đúng ngữ nghĩa transaction.
-- Giới hạn phụ thuộc bằng `@NamedInterface` và `@ApplicationModule(allowedDependencies = ...)`.
-- Kiểm tra cấu trúc bằng `ApplicationModules.verify()` và kiểm thử các tình huống publish, commit, rollback, lỗi và xử lý lặp.
+- Distinguish **Java package**, **application module**, **public module API**, and **internal package**.
+- Explain why the package containing a listener should reflect **the module owning the reaction**, not merely the name of the event it receives.
+- Place publishers, event contracts, and listeners in separate packages while honoring Spring Modulith boundaries.
+- Understand the role of `@Component`, component scanning, and listener annotations in how Spring registers handlers.
+- Write listeners with `@EventListener`, `@TransactionalEventListener`, or `@ApplicationModuleListener` using accurate transaction semantics.
+- Restrict dependencies via `@NamedInterface` and `@ApplicationModule(allowedDependencies = ...)`.
+- Verify structure with `ApplicationModules.verify()` and test publish, commit, rollback, failure, and duplicate-delivery scenarios.
 
-## 2. “Theo package” nghĩa là tổ chức listener theo quyền sở hữu
+## 2. "By package" means organizing listeners by ownership
 
-Một Java package tập hợp các kiểu có liên quan. Trong Spring Modulith, với cách phát hiện module theo quy ước mặc định, các package con trực tiếp dưới package ứng dụng là **application modules**.
+A Java package groups related types. In Spring Modulith, under default module detection conventions, direct subpackages under the application package are **application modules**.
 
-Giả sử class khởi động nằm ở `com.example.shop.ShopApplication`. Các package `com.example.shop.ordering`, `com.example.shop.notification` và `com.example.shop.analytics` tương ứng với ba application module. Các package con như `notification.internal` vẫn thuộc `notification`.
+Suppose the main class resides at `com.example.shop.ShopApplication`. The packages `com.example.shop.ordering`, `com.example.shop.notification`, and `com.example.shop.analytics` correspond to three application modules. Subpackages such as `notification.internal` still belong to `notification`.
 
-**Quy tắc cốt lõi:**
+**Core rule:**
 
-> Listener xử lý trách nhiệm nghiệp vụ của module nào thì được đặt trong package của module đó. Module nhận chỉ cần biết contract event mà module nguồn đã công bố.
+> A listener implementing a module's business responsibility belongs in a package of that module. The receiving module only needs to know the event contract published by the source module.
 
-Điều này dẫn đến ba vị trí khác nhau:
+This leads to distinct locations:
 
-| Thành phần | Package ví dụ | Lý do |
+| Component | Example package | Reason |
 | --- | --- | --- |
-| Hợp đồng event `OrderPlaced` | `ordering.events`, được công bố thành named interface | Module `ordering` sở hữu sự thật “đơn hàng đã được đặt” |
-| Publisher `OrderingService` | `ordering.internal` | Module `ordering` quyết định khi nào sự thật được phát |
-| Listener gửi thông báo | `notification.internal.listener` | `notification` sở hữu việc gửi email và trạng thái thông báo |
-| Listener cập nhật chỉ số | `analytics.internal.listener` | `analytics` sở hữu thuật toán tính chỉ số và dữ liệu thống kê |
+| `OrderPlaced` event contract | `ordering.events`, exposed as a named interface | The `ordering` module owns the fact "an order was placed" |
+| `OrderingService` publisher | `ordering.internal` | The `ordering` module decides when that fact is emitted |
+| Notification listener | `notification.internal.listener` | `notification` owns sending emails and notification state |
+| Metrics listener | `analytics.internal.listener` | `analytics` owns metrics formulas and analytics data |
 
-Đặt tên package `listener` hoặc `subscribers` chỉ để phân loại code là lựa chọn tổ chức; **tên package không tự đăng ký một phương thức nhận event**. Việc nhận sự kiện vẫn cần bean được Spring quản lý và listener annotation hoặc cơ chế đăng ký tương đương.
+Naming a package `listener` or `subscribers` purely to organize code is an organizational choice; **a package name does not automatically register a method to receive events**. Event reception still requires a Spring-managed bean and a listener annotation or equivalent registration mechanism.
 
-## 3. Cấu trúc package mẫu
+## 3. Sample package layout
 
 ~~~text
 com.example.shop
 ├── ShopApplication.java
-├── ordering/                              # Module sở hữu nghiệp vụ đặt hàng
-│   ├── OrderFacade.java                   # API công khai mặc định
+├── ordering/                              # Module owning order placement
+│   ├── OrderFacade.java                   # Default public API
 │   ├── events/
 │   │   ├── package-info.java              # @NamedInterface("events")
 │   │   └── OrderPlaced.java               # Event contract
@@ -53,27 +53,27 @@ com.example.shop
 │       ├── OrderingService.java           # Publisher
 │       ├── OrderRepository.java
 │       └── OrderEntity.java
-├── notification/                          # Module sở hữu thông báo
+├── notification/                          # Module owning notifications
 │   ├── package-info.java                  # allowedDependencies
 │   └── internal/
 │       ├── listener/
 │       │   └── OrderNotificationListener.java
 │       ├── ConfirmationSender.java
 │       └── NotificationRepository.java
-└── analytics/                             # Module sở hữu thống kê
+└── analytics/                             # Module owning analytics
     └── internal/
         ├── listener/
         │   └── OrderAnalyticsListener.java
         └── SalesMetrics.java
 ~~~
 
-Ở cách bố trí này, mỗi listener nằm trong module xử lý phản ứng. Nếu sau này thay email bằng push notification, sửa đổi chủ yếu nằm trong `notification`; nếu thay công thức báo cáo, sửa trong `analytics`. `ordering` không phải import bất cứ implementation nào của hai module kia.
+In this layout, each listener lives in the module handling the reaction. If email is later replaced by push notifications, changes stay primarily in `notification`; if reporting formulas change, changes stay in `analytics`. `ordering` does not import any implementation from either module.
 
 ~~~mermaid
 flowchart LR
     subgraph O["ordering"]
         P["internal/OrderingService"]
-        E["events/OrderPlaced<br/>Hợp đồng công khai"]
+        E["events/OrderPlaced<br/>Public contract"]
         P -->|"publish"| E
     end
     subgraph N["notification"]
@@ -90,22 +90,22 @@ flowchart LR
     AL -->|"import event contract"| E
 ~~~
 
-Sơ đồ thể hiện cả **phụ thuộc mã nguồn** và vị trí xử lý: `notification` và `analytics` import `OrderPlaced`; `ordering` không import listener. Tại runtime, Spring event infrastructure chuyển sự kiện từ publisher đến các listener tương ứng. Luồng publish không hàm ý consumer đã xử lý thành công.
+The diagram illustrates both **source-code dependencies** and processing ownership: `notification` and `analytics` import `OrderPlaced`; `ordering` does not import any listener. At runtime, Spring's event infrastructure routes events from the publisher to matching listeners. Publishing does not imply consumers have finished processing successfully.
 
-## 4. API công khai và package nội bộ quyết định phụ thuộc nào hợp lệ
+## 4. Public APIs and internal packages determine valid dependencies
 
-Trong mô hình application module mặc định của Spring Modulith:
+In Spring Modulith's default application module model:
 
-- Các kiểu phù hợp nằm trực tiếp trong **root package của module** thuộc bề mặt API mặc định.
-- Các **subpackage** là chi tiết nội bộ trừ khi được công bố có chủ đích, chẳng hạn qua `@NamedInterface`.
-- Kiểu Java `public` trong subpackage nội bộ không đương nhiên trở thành API được phép cho module khác import.
+- Eligible types placed directly in the **module root package** belong to the default API surface.
+- **Subpackages** are internal details unless intentionally exposed, for example via `@NamedInterface`.
+- A Java `public` type in an internal subpackage does not automatically become an API that other modules are allowed to import.
 
-Vì event được dùng ở module khác, cần đặt contract trong API được công bố. Có hai cách thường gặp:
+Because the event is consumed by other modules, place its contract in an exposed API. Two common options exist:
 
-1. Đặt `OrderPlaced` ngay trong `com.example.shop.ordering`.
-2. Đặt `OrderPlaced` trong `com.example.shop.ordering.events` và công bố package đó thành named interface.
+1. Place `OrderPlaced` directly in `com.example.shop.ordering`.
+2. Place `OrderPlaced` in `com.example.shop.ordering.events` and expose that package as a named interface.
 
-Ví dụ cách thứ hai:
+Example of the second option:
 
 ~~~java
 // com/example/shop/ordering/events/OrderPlaced.java
@@ -127,9 +127,9 @@ public record OrderPlaced(
 package com.example.shop.ordering.events;
 ~~~
 
-`OrderPlaced` là một Java record thông thường; Spring có thể publish nó làm application event mà không yêu cầu kế thừa `ApplicationEvent`. Ba trường nhận diện sự kiện, đơn hàng và thời điểm xảy ra sự kiện theo nghiệp vụ. Trong thực tế nên xác nhận dữ liệu bắt buộc không null và định nghĩa rõ khi nào `OrderPlaced` được phát.
+`OrderPlaced` is a plain Java record; Spring can publish it as an application event without requiring it to extend `ApplicationEvent`. Its three fields identify the event, the order, and when the business event occurred. In practice, validate required fields as non-null and define clearly when `OrderPlaced` is published.
 
-Module `notification` chỉ cần contract này có thể khai báo:
+The `notification` module needing only this contract can declare:
 
 ~~~java
 // com/example/shop/notification/package-info.java
@@ -139,13 +139,13 @@ Module `notification` chỉ cần contract này có thể khai báo:
 package com.example.shop.notification;
 ~~~
 
-Chuỗi `ordering::events` mô tả named interface mà `notification` được phép phụ thuộc. Vì vậy, import `com.example.shop.ordering.events.OrderPlaced` là một phụ thuộc có chủ đích, còn import `com.example.shop.ordering.internal.OrderRepository` là vi phạm ranh giới theo quy tắc mặc định.
+The string `ordering::events` specifies the named interface `notification` is allowed to depend on. Thus importing `com.example.shop.ordering.events.OrderPlaced` is an intentional dependency, whereas importing `com.example.shop.ordering.internal.OrderRepository` is a boundary violation under default rules.
 
-`@NamedInterface` và `allowedDependencies` tạo ra **quy tắc kiến trúc**, không tạo sandbox bảo mật ở JVM. Java compiler có thể vẫn cho phép import class `public` từ package nội bộ; kiểm tra kiến trúc sẽ phát hiện vi phạm khi được chạy.
+`@NamedInterface` and `allowedDependencies` establish **architectural rules**, not a JVM security sandbox. The Java compiler may still allow importing a `public` class from an internal package; architecture verification catches violations when run.
 
-## 5. Publisher ở package nguồn, listener ở package đích
+## 5. Publisher in the source package, listener in the target package
 
-### 5.1. Module đặt hàng công bố sự kiện
+### 5.1. Ordering module publishes the event
 
 ~~~java
 // com/example/shop/ordering/internal/OrderingService.java
@@ -177,7 +177,7 @@ class OrderingService {
 
     @Transactional
     public UUID placeOrder(OrderDraft draft) {
-        // Repository và draft là kiểu nghiệp vụ giả định của ordering.
+        // OrderRepository and OrderDraft are illustrative domain types in ordering.
         UUID id = repository.create(draft);
 
         events.publishEvent(new OrderPlaced(
@@ -190,9 +190,9 @@ class OrderingService {
 }
 ~~~
 
-Đoạn mã minh họa vị trí phát sự kiện. `OrderRepository`, `OrderDraft` và bean `Clock` phải được định nghĩa trong dự án thực. Event được tạo sau thao tác lưu đơn nhưng **bên trong transaction hiện tại**; nó chưa chứng minh transaction đã commit.
+This snippet illustrates where the event is emitted. `OrderRepository`, `OrderDraft`, and the `Clock` bean must be defined in a real project. The event is created after saving the order, yet **inside the active transaction**; it does not yet prove the transaction committed.
 
-### 5.2. Module thông báo nhận event tại package của nó
+### 5.2. Notification module receives the event in its package
 
 ~~~java
 // com/example/shop/notification/internal/listener/OrderNotificationListener.java
@@ -222,11 +222,11 @@ class OrderNotificationListener {
 }
 ~~~
 
-`ConfirmationSender` là interface/service của module `notification`; method `sendConfirmation(eventId, orderId)` do ứng dụng định nghĩa, **không phải method có sẵn của Spring Modulith**. Trong cấu trúc ví dụ, kiểu `ConfirmationSender` cần được khai báo `public` nếu listener ở subpackage `internal.listener` import nó từ `internal`. Việc `public` bên trong cùng một module không đồng nghĩa nó phải được công bố làm API cho module khác.
+`ConfirmationSender` is an interface/service of the `notification` module; `sendConfirmation(eventId, orderId)` is application-defined, **not a built-in Spring Modulith method**. In this example layout, `ConfirmationSender` must be `public` if a listener in subpackage `internal.listener` imports it from `internal`. Being `public` within the same module does not mean exposing it as an API to other modules.
 
-Đặt `OrderNotificationListener` là class **package-private** giúp hạn chế khả năng code Java ngoài package phụ thuộc trực tiếp vào class listener. Spring vẫn có thể phát hiện bean được gắn `@Component` nếu package nằm trong phạm vi component scanning, dù cần bảo đảm yêu cầu reflection/proxy của môi trường triển khai. Nếu muốn đơn giản hóa quyền truy cập nội bộ, có thể đặt listener và `ConfirmationSender` trong cùng package `notification.internal`.
+Making `OrderNotificationListener` **package-private** limits Java code outside the package from depending directly on the listener class. Spring can still detect beans annotated with `@Component` when the package falls under component scanning, though reflection/proxy requirements of the target runtime should be verified. To simplify internal visibility, you can place both the listener and `ConfirmationSender` in the same `notification.internal` package.
 
-### 5.3. Module thống kê đăng ký subscriber độc lập
+### 5.3. Analytics module registers an independent subscriber
 
 ~~~java
 // com/example/shop/analytics/internal/listener/OrderAnalyticsListener.java
@@ -253,17 +253,17 @@ class OrderAnalyticsListener {
 }
 ~~~
 
-`SalesMetrics` là service thuộc `analytics`, cần có mức truy cập Java phù hợp với package chứa listener. Thêm listener này không đòi hỏi `OrderingService` biết nó tồn tại. Mỗi module sở hữu logic và trạng thái xử lý sự kiện riêng.
+`SalesMetrics` is a service in `analytics` requiring Java visibility compatible with the listener's package. Adding this listener does not require `OrderingService` to know it exists. Each module owns its own event-processing logic and state.
 
-## 6. Điều kiện để Spring thực sự đăng ký listener
+## 6. Conditions for Spring to actually register a listener
 
-**Đặt file đúng package không đủ để Spring gọi listener.** Cần phân biệt ba điều:
+**Putting a file in the right package is not enough for Spring to invoke the listener.** Three things must hold:
 
-1. **Class nằm trên classpath và trong phạm vi component scanning:** Spring phát hiện bean ứng với `@Component` hoặc một cách khai báo bean tương đương.
-2. **Method được nhận diện là listener:** đặt `@EventListener`, `@TransactionalEventListener` hoặc `@ApplicationModuleListener` đúng vào handler.
-3. **Event được publish đúng kiểu và đúng điều kiện:** listener nhận event theo kiểu tham số và quy tắc của annotation; listener transaction còn phụ thuộc trạng thái transaction.
+1. **The class is on the classpath and within component-scan scope:** Spring discovers the bean via `@Component` or an equivalent bean declaration.
+2. **The method is recognized as a listener:** `@EventListener`, `@TransactionalEventListener`, or `@ApplicationModuleListener` is placed properly on the handler.
+3. **The event is published with matching type and conditions:** the listener matches by parameter type and annotation rules; transactional listeners also depend on transaction state.
 
-Ví dụ class khởi động:
+Example main application class:
 
 ~~~java
 package com.example.shop;
@@ -280,68 +280,68 @@ public class ShopApplication {
 }
 ~~~
 
-Với `ShopApplication` ở `com.example.shop`, component scanning mặc định bao phủ các package con như `ordering.internal`, `notification.internal.listener` và `analytics.internal.listener`. Do vậy một `@Component` listener ở những package này có thể được đăng ký trong ApplicationContext.
+With `ShopApplication` in `com.example.shop`, default component scanning covers subpackages such as `ordering.internal`, `notification.internal.listener`, and `analytics.internal.listener`. Thus `@Component` listeners in those packages are registered in the `ApplicationContext`.
 
-### Khi listener không được phát hiện
+### When a listener is not discovered
 
-| Hiện tượng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | How to check |
 | --- | --- | --- |
-| Không thấy bean listener trong context | Package nằm ngoài phạm vi scan, thiếu `@Component`, cấu hình profile/conditional loại trừ bean | Kiểm tra base package, cấu hình bean, profile |
-| Bean có nhưng method không chạy | Thiếu listener annotation hoặc event type không phù hợp | Kiểm tra chữ ký handler và event được publish |
-| `@TransactionalEventListener` không chạy | Publish không có transaction, hoặc transaction rollback | Kiểm tra transaction boundary và phase |
-| Listener chạy đồng bộ dù mong muốn async | Hạ tầng `@Async` chưa được kích hoạt/cấu hình như dự kiến | Kiểm tra `@EnableAsync`, executor và annotation đang dùng |
-| Listener chạy nhưng không ghi được dữ liệu | Transaction sau commit không có transaction ghi mới phù hợp, hoặc quyền dữ liệu sai | Xác định transaction của listener, ví dụ `REQUIRES_NEW` |
+| Listener bean not found in context | Package outside scan scope, missing `@Component`, profile/conditional excludes the bean | Check base packages, bean configuration, profiles |
+| Bean exists yet method never runs | Missing listener annotation or mismatched event type | Check handler signature and published event type |
+| `@TransactionalEventListener` does not run | Published without a transaction, or transaction rolled back | Check transaction boundaries and phase |
+| Listener runs synchronously despite expecting async | `@Async` infrastructure not enabled/configured as expected | Check `@EnableAsync`, executor, and annotation used |
+| Listener runs yet fails to persist data | Post-commit listener lacks an appropriate new write transaction, or bad data permissions | Define listener transaction, e.g., `REQUIRES_NEW` |
 
-Đừng sửa lỗi “không nhận event” bằng cách chuyển listener sang package của publisher một cách tùy tiện. Trước tiên hãy xác minh scanning, registration, event type, transaction và cấu hình runtime.
+Never fix "event not received" by arbitrarily moving a listener into the publisher's package. First verify scanning, registration, event type, transactions, and runtime configuration.
 
-## 7. Package và annotation là hai trục độc lập
+## 7. Package and annotation are two independent axes
 
-**Package** trả lời câu hỏi: *Ai sở hữu mã nguồn và các phụ thuộc của listener?* **Annotation** trả lời câu hỏi: *Listener được kích hoạt theo cơ chế nào?*
+**Package** answers: *Who owns the listener's source code and dependencies?* **Annotation** answers: *By what mechanism is the listener triggered?*
 
-| Annotation | Thời điểm điển hình | Đặc điểm cần hiểu |
+| Annotation | Typical timing | Key traits to understand |
 | --- | --- | --- |
-| `@EventListener` | Theo mặc định chạy đồng bộ khi `publishEvent(...)` được gọi | Có thể chạy trước commit; exception của listener đồng bộ thường lan về publisher |
-| `@TransactionalEventListener` | Mặc định ở pha `AFTER_COMMIT` khi event phát trong transaction | Không tự tạo transaction mới để ghi dữ liệu; nếu không có transaction thì mặc định bỏ qua |
-| `@ApplicationModuleListener` | Kết hợp listener sau commit, `@Async` và transaction mới theo semantics Spring Modulith | Phù hợp phản ứng độc lập giữa module; cần quản lý hạ tầng async, registry và lỗi |
+| `@EventListener` | Synchronously when `publishEvent(...)` is called by default | May run before commit; exceptions from sync listeners usually propagate to the publisher |
+| `@TransactionalEventListener` | Defaults to `AFTER_COMMIT` when published in a transaction | Does not automatically open a new write transaction; skips if there is no transaction by default |
+| `@ApplicationModuleListener` | Combines post-commit listener, `@Async`, and a new transaction per Spring Modulith semantics | Suits independent cross-module reactions; requires managing async infrastructure, registry, and errors |
 
-Ba lựa chọn này đều có thể được đặt trong `notification.internal.listener`. Không có quy định rằng `@EventListener` phải ở root package hay `@ApplicationModuleListener` phải ở package `events`. Cách đặt package phục vụ ownership và giới hạn phụ thuộc, không thay thế ngữ nghĩa listener.
+All three choices can live in `notification.internal.listener`. There is no rule that `@EventListener` must sit in the root package or `@ApplicationModuleListener` in `events`. Package placement serves ownership and dependency control; it does not replace listener semantics.
 
-### 7.1. Dùng `@EventListener` khi cần phản ứng trong luồng publish
+### 7.1. Using `@EventListener` when reacting in the publish flow
 
 ~~~java
 @EventListener
 void on(OrderPlaced event) {
-    // Có thể chạy đồng bộ ngay khi publisher phát event.
+    // May execute synchronously as soon as the publisher emits the event.
 }
 ~~~
 
-Đây có thể là lựa chọn chủ đích cho một số phản ứng trong tiến trình. Nhưng nếu handler gửi email ngay, event được publish trong transaction và transaction sau đó rollback, hệ thống có thể gửi xác nhận cho đơn không được lưu.
+This can be intentional for certain in-process reactions. Yet if the handler immediately sends an email while the event was published inside a transaction that later rolls back, the system may send confirmations for unsaved orders.
 
-### 7.2. Dùng `@TransactionalEventListener` để phản ứng sau commit
+### 7.2. Using `@TransactionalEventListener` to react after commit
 
 ~~~java
 @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
 void on(OrderPlaced event) {
-    // Chỉ xử lý khi transaction phát event commit thành công.
+    // Processes only when the publishing transaction commits successfully.
 }
 ~~~
 
-`@TransactionalEventListener` mặc định cần có transaction đang hoạt động tại thời điểm publish. Khi không có transaction, listener không chạy trừ khi sử dụng `fallbackExecution = true`. Vì callback `AFTER_COMMIT` chạy sau khi transaction nguồn đã hoàn thành, việc ghi thêm dữ liệu cần transaction mới thích hợp.
+`@TransactionalEventListener` requires an active transaction at publish time by default. Without one, the listener does not run unless `fallbackExecution = true` is specified. Because `AFTER_COMMIT` callbacks run after the source transaction finishes, writing additional data requires an appropriate new transaction.
 
-### 7.3. Dùng `@ApplicationModuleListener` cho phản ứng module độc lập
+### 7.3. Using `@ApplicationModuleListener` for independent module reactions
 
 ~~~java
 @ApplicationModuleListener
 void on(OrderPlaced event) {
-    // Xử lý sau commit trong ngữ cảnh listener phù hợp.
+    // Handles after commit within the appropriate listener context.
 }
 ~~~
 
-Spring Modulith cung cấp annotation này để kết hợp cơ chế listener giao dịch ở pha sau commit, thực thi bất đồng bộ và transaction độc lập (`REQUIRES_NEW`). **Cần kiểm tra phiên bản và cấu hình thực tế của ứng dụng**, bao gồm việc kích hoạt xử lý async và executor thích hợp. Không suy ra rằng annotation tự đảm bảo lưu bền sự kiện, retry vô hạn hoặc xử lý đúng một lần.
+Spring Modulith provides this annotation to combine post-commit transactional listener mechanics, async execution, and an independent transaction (`REQUIRES_NEW`). **Verify your actual application version and setup**, including enabling async processing and configuring a suitable executor. Do not assume the annotation alone guarantees durable event storage, infinite retries, or exactly-once processing.
 
-## 8. Một package có thể chứa nhiều listener, một event có thể có nhiều subscriber
+## 8. One package can hold multiple listeners; one event can have multiple subscribers
 
-Không cần tạo một package riêng cho mỗi event. Các cách tổ chức đều có thể hợp lệ nếu ownership rõ:
+You do not need a separate package per event. Both layouts below can be valid when ownership is clear:
 
 ~~~text
 notification/internal/listener/
@@ -350,7 +350,7 @@ notification/internal/listener/
     ShipmentDeliveredListener.java
 ~~~
 
-Hoặc gom các handler liên quan theo một use case:
+Or group related handlers by use case:
 
 ~~~text
 notification/internal/orderconfirmation/
@@ -359,11 +359,11 @@ notification/internal/orderconfirmation/
     ConfirmationRepository.java
 ~~~
 
-Tiêu chí chọn package nên là **khả năng hiểu và thay đổi cùng nhau**. Khi cùng nghiệp vụ xác nhận đơn có cả listener và service xử lý, đặt cùng package giảm độ phức tạp truy cập Java. Khi số lượng subscriber tăng, chia theo nhóm use case có thể rõ ràng hơn chia theo công nghệ vận chuyển.
+Choose package boundaries for **understandability and co-change**. When order confirmation has both a listener and a handling service, keeping them in the same package reduces Java visibility friction. As subscribers grow, grouping by business use case can be clearer than grouping by technical transport mechanism.
 
-### Tránh chia package theo nơi phát khi làm mất ownership
+### Avoid grouping packages by publisher when it breaks ownership
 
-Đặt các class sau trong `ordering.listeners` là thiết kế cần xem lại:
+Placing these classes in `ordering.listeners` is a design flaw to revisit:
 
 ~~~text
 ordering/listeners/
@@ -372,15 +372,15 @@ ordering/listeners/
     AwardLoyaltyPointsListener.java
 ~~~
 
-Nếu ba handler thực hiện nghiệp vụ và phụ thuộc vào dữ liệu của `notification`, `analytics` và `loyalty`, việc đặt tại `ordering` khiến module đặt hàng phụ thuộc ngược vào các implementation này. Nó còn làm cho ranh giới module trở nên vô nghĩa dù dùng event thay vì lời gọi trực tiếp.
+If those three handlers run business logic and depend on data from `notification`, `analytics`, and `loyalty`, placing them in `ordering` forces the ordering module to depend back on those implementations. It also defeats module boundaries even though events replaced direct calls.
 
-**Sửa:** di chuyển từng handler về module sở hữu side effect. Hợp đồng `OrderPlaced` vẫn do `ordering` công bố. Khi listener ở module tiêu thụ, phụ thuộc mã nguồn đi từ consumer tới contract, không từ publisher tới consumer.
+**Fix:** move each handler back to the module owning its side effect. The `OrderPlaced` contract stays published by `ordering`. With listeners inside consuming modules, source dependencies flow from consumers to the contract, never from publisher to consumers.
 
-## 9. Package-private, `public` và khả năng kiểm thử
+## 9. Package-private, `public`, and testability
 
-Spring event listener là bean được framework gọi; các module khác thường không cần gọi thẳng method `on(...)`. Vì vậy một cách bố trí tốt là **class listener package-private**, constructor/method có phạm vi vừa đủ, còn contract event là `public` trong API được công bố.
+Spring event listeners are beans invoked by the framework; other modules do not need to call `on(...)` directly. A clean design uses **package-private listener classes** with minimal constructor/method visibility, while keeping event contracts `public` in the exposed API.
 
-Ví dụ tối giản khi listener và service nằm cùng package:
+Minimal example when listener and service live in the same package:
 
 ~~~java
 package com.example.shop.notification.internal;
@@ -405,13 +405,13 @@ class OrderNotificationListener {
 }
 ~~~
 
-Nếu `ConfirmationSender` cũng là package-private trong `notification.internal`, không cần mở rộng quyền truy cập class đó chỉ để handler ở subpackage khác import nó. Spring có hỗ trợ method listener không public trong những cấu hình thông thường, nhưng với proxy/JDK interface, native image và các chế độ runtime đặc biệt cần kiểm chứng thực tế.
+If `ConfirmationSender` is also package-private in `notification.internal`, there is no need to widen its visibility just so a handler in another subpackage can import it. Spring supports non-public listener methods in typical setups, though JDK interface proxies, native images, and specialized runtime modes should be verified in practice.
 
-**Không dùng modifier Java như lớp kiểm soát kiến trúc duy nhất.** Một service `public` trong `notification.internal` vẫn là chi tiết nội bộ Spring Modulith. Test module boundary bảo vệ quy tắc ở cấp module.
+**Do not rely on Java access modifiers as your sole architectural enforcement.** A `public` service in `notification.internal` is still an internal detail in Spring Modulith. Module boundary tests enforce rules at the module level.
 
-## 10. Kiểm tra phụ thuộc bằng `ApplicationModules.verify()`
+## 10. Verifying dependencies with `ApplicationModules.verify()`
 
-Một test kiến trúc giữ ranh giới ổn định dù số listener tăng:
+An architecture test keeps boundaries intact as the number of listeners grows:
 
 ~~~java
 package com.example.shop;
@@ -428,28 +428,28 @@ class ApplicationModuleBoundaryTest {
 }
 ~~~
 
-Theo mô hình module và cấu hình hiện hành, `verify()` có thể phát hiện:
+Depending on the module model and active configuration, `verify()` detects:
 
-- `notification.internal.listener` import `ordering.internal.OrderRepository`.
-- `analytics` dùng API không nằm trong `allowedDependencies`.
-- Đồ thị module tạo vòng phụ thuộc khi một listener gọi ngược implementation của module khác.
+- `notification.internal.listener` importing `ordering.internal.OrderRepository`.
+- `analytics` using an API not included in `allowedDependencies`.
+- Module graphs forming dependency cycles when a listener calls back into another module's implementation.
 
-Ví dụ lỗi:
+Violation example:
 
 ~~~java
-// Vi phạm ranh giới trong module notification:
+// Boundary violation inside the notification module:
 import com.example.shop.ordering.internal.OrderEntity;
 ~~~
 
-Nếu `OrderEntity` là `public`, Java compiler có thể chấp nhận import, nhưng Spring Modulith có thể bác bỏ khi xác minh ranh giới. Thay bằng `OrderPlaced` hoặc API truy vấn được công bố có chủ đích.
+If `OrderEntity` is `public`, the Java compiler accepts the import, yet Spring Modulith rejects it during boundary verification. Replace it with `OrderPlaced` or an intentionally exposed query API.
 
-Kiểm tra kiến trúc **không chứng minh runtime có bean listener**, event được publish đúng, transaction commit hay email đã gửi. Đó là lý do cần thêm test hành vi.
+Architecture checks **do not prove the listener bean exists at runtime**, events publish properly, transactions commit, or emails are sent. Behavioral tests are required for those.
 
-## 11. Kiểm thử listener ở đúng package
+## 11. Testing listeners in the right package
 
-### 11.1. Unit test logic của handler
+### 11.1. Unit testing handler logic
 
-Đặt test trong cùng Java package với listener package-private giúp gọi trực tiếp method mà không cần làm class `public`:
+Placing the test in the same Java package as a package-private listener lets you call its method directly without making the class `public`:
 
 ~~~java
 package com.example.shop.notification.internal;
@@ -481,13 +481,13 @@ class OrderNotificationListenerTest {
 }
 ~~~
 
-Test này sử dụng **phiên bản listener nằm tại `notification.internal` ở mục 9**. Nếu dùng cấu trúc `notification.internal.listener` của mục 5, đặt test cùng package đó và sử dụng implementation tương ứng. Hai class cùng tên ở hai mục là **hai phương án bố trí**, không nên tạo đồng thời trong một dự án.
+This test targets **the listener version located in `notification.internal` from section 9**. If using the `notification.internal.listener` layout from section 5, place the test in that same package and use the corresponding implementation. The two identically named classes in those two sections are **alternative layouts**, not intended to coexist in one project.
 
-Unit test trên chứng minh logic chuyển giao dữ liệu cho service nội bộ, **không chứng minh** annotation được Spring phát hiện, listener chạy sau commit hoặc xử lý bất đồng bộ.
+This unit test verifies delegation to the internal service; it **does not prove** Spring discovered the annotation, the listener runs after commit, or execution is asynchronous.
 
-### 11.2. Kiểm tra publisher qua `PublishedEvents`
+### 11.2. Verifying the publisher with `PublishedEvents`
 
-Spring Modulith có công cụ `PublishedEvents` để thu thập sự kiện trong module test:
+Spring Modulith offers `PublishedEvents` to collect events during a module test:
 
 ~~~java
 package com.example.shop.ordering;
@@ -517,31 +517,31 @@ class OrderingEventTest {
     }
 
     private PlaceOrderRequest validRequest() {
-        // Viết test fixture đúng với domain và repository của dự án.
+        // Write a test fixture matching your project's domain and repository.
         throw new UnsupportedOperationException("Provide valid fixture");
     }
 }
 ~~~
 
-`OrderFacade`, `PlaceOrderRequest` và `validRequest()` là các thành phần minh họa cần có implementation/fixture thực trước khi chạy. Test cho thấy cách kiểm tra event được phát, chưa chứng minh subscriber xử lý xong.
+`OrderFacade`, `PlaceOrderRequest`, and `validRequest()` are illustrative components requiring real implementations and fixtures before execution. This test demonstrates verifying event publication, not proving subscribers finished processing.
 
-### 11.3. Integration test cần chứng minh listener thật sự hoạt động
+### 11.3. Integration tests must prove listeners actually work
 
-Với `@ApplicationModuleTest` hoặc integration test Spring phù hợp, kiểm tra bean, ngữ nghĩa transaction và side effect của listener. Cần đặc biệt chú ý:
+Using `@ApplicationModuleTest` or an appropriate Spring integration test, verify bean wiring, transaction semantics, and listener side effects. Focus on:
 
-1. **Commit:** tạo đơn bằng service có transaction thật; xác nhận listener `AFTER_COMMIT` thực hiện side effect phù hợp.
-2. **Rollback:** làm transaction của publisher rollback sau khi publish; listener sau commit không được thực hiện side effect.
-3. **Async:** chờ một điều kiện có thể kiểm chứng thay vì mặc định side effect hoàn tất ngay lúc method publisher trả về.
-4. **Lỗi:** mô phỏng sender thất bại; xác định publication và trạng thái lỗi theo hạ tầng được cấu hình.
-5. **Retry:** gửi lại cùng event ID; kiểm tra không tạo side effect trùng.
+1. **Commit:** create an order via a service with a real transaction; confirm the `AFTER_COMMIT` listener executes its side effect.
+2. **Rollback:** roll back the publisher's transaction after publishing; confirm the post-commit listener executes no side effects.
+3. **Async:** wait on a verifiable condition rather than assuming side effects finish the moment the publisher method returns.
+4. **Failure:** simulate sender failure; check publications and error states per configured infrastructure.
+5. **Retry:** redeliver the same event ID; verify no duplicate side effects are created.
 
-Một bẫy phổ biến là gắn `@Transactional` lên chính method test rồi để Spring Test rollback khi kết thúc. Khi không có commit thật, listener `AFTER_COMMIT` không chạy, dù cấu hình ứng dụng đúng. Hãy tạo ranh giới transaction có commit rõ, ví dụ service được quản lý bởi Spring hoặc `TransactionTemplate` và cơ chế chờ async thích hợp.
+A common pitfall is annotating the test method itself with `@Transactional` and letting Spring Test roll back at the end. Without a real commit, `AFTER_COMMIT` listeners do not run even when the application is configured properly. Establish a committing transaction boundary—such as a Spring-managed service or `TransactionTemplate`—and use proper async waiting.
 
-## 12. Hướng phụ thuộc giữa listener và service nội bộ
+## 12. Dependency direction between listeners and internal services
 
-Listener nên là **adapter mỏng**: nhận event, kiểm tra đầu vào hợp đồng cần thiết, gọi service nghiệp vụ trong cùng module và ghi nhận kết quả. Đặt toàn bộ xử lý SQL, email, HTTP và retry trong method `on(...)` sẽ khiến việc kiểm thử và kiểm soát transaction khó khăn.
+A listener should be a **thin adapter**: receive the event, check required contract inputs, call an internal business service in the same module, and record the outcome. Putting raw SQL, email, HTTP, and retry logic directly inside `on(...)` makes testing and transaction control hard.
 
-Ví dụ:
+Example:
 
 ~~~text
 notification/internal/
@@ -571,13 +571,13 @@ class OrderNotificationListener {
 }
 ~~~
 
-`ConfirmationService` có thể chịu trách nhiệm kiểm tra trùng, truy vấn dữ liệu qua API hợp lệ, tạo notification record và gọi gateway gửi phù hợp. Cách này giúp listener gắn với package của module nhận, trong khi phần logic có thể được dùng lại và kiểm thử độc lập.
+`ConfirmationService` can handle deduplication, query allowed APIs, persist notification records, and invoke the appropriate gateway. This keeps the listener tied to the receiving module's package while business logic remains reusable and independently testable.
 
-**Không tạo package `common.listeners` ở cấp ứng dụng chỉ để chứa tất cả event handlers.** Package “chung” thường làm khó xác định module nào sở hữu dữ liệu và luồng phản ứng, đồng thời dễ dẫn tới phụ thuộc vòng hoặc import implementation chéo.
+**Never create an application-wide `common.listeners` package just to hold all event handlers.** A "shared" package obscures which module owns the data and reaction flow, and easily invites dependency cycles or cross-module internal imports.
 
-## 13. Transaction và registry gắn với listener thực tế
+## 13. Transactions and registry tied to real listeners
 
-Vì `@ApplicationModuleListener` là một cơ chế nhận sự kiện có điều kiện transaction, vị trí package chỉ là một phần thiết kế. Cần hiểu cách sự kiện được xử lý:
+Because `@ApplicationModuleListener` is a transaction-conditional event receiver, package placement is only half the design. Understand how events flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -585,146 +585,146 @@ sequenceDiagram
     participant DB as Database
     participant E as Spring events
     participant N as notification listener
-    O->>DB: Lưu đơn trong transaction
+    O->>DB: Save order in transaction
     O->>E: publish OrderPlaced
-    alt Commit thành công
+    alt Commit succeeds
         O->>DB: Commit
-        E-->>N: Kích hoạt AFTER_COMMIT
-        N->>N: Xử lý thông báo
+        E-->>N: Trigger AFTER_COMMIT
+        N->>N: Process notification
     else Rollback
         O->>DB: Rollback
-        Note over E,N: AFTER_COMMIT không được gọi
+        Note over E,N: AFTER_COMMIT is not invoked
     end
 ~~~
 
-Sơ đồ mô tả điều kiện kích hoạt listener sau commit. Trong thực tế listener bất đồng bộ có thể bắt đầu ở thời điểm khác với việc trả phản hồi của service phát.
+The diagram depicts the post-commit listener trigger condition. In practice, an async listener may start at a different time than when the publishing service returns its response.
 
-### 13.1. Sau commit không phải là giao nhận chắc chắn
+### 13.1. Post-commit does not mean guaranteed delivery
 
-Nếu process dừng giữa lúc publisher commit và listener hoàn thành, handler có thể chưa xử lý xong. Nếu handler gửi email thành công rồi crash trước khi ghi nhận hoàn tất, lần khôi phục có thể gửi email lại.
+If the process stops between publisher commit and listener completion, the handler may not have finished. If the handler sends an email and crashes before recording completion, recovery may send the email again.
 
-Spring Modulith có **Event Publication Registry** để theo dõi publication của các listener được hỗ trợ khi cấu hình persistence tương ứng. Nó giúp nhận diện publication chưa hoàn tất và phục vụ chiến lược khôi phục/chạy lại. Tuy nhiên, **annotation listener và cách đặt package không tự cung cấp bảo đảm exactly-once hoặc retry vô hạn**.
+Spring Modulith includes the **Event Publication Registry** to track publications for supported listeners when appropriate persistence is configured. It helps detect incomplete publications and supports recovery/resubmission strategies. However, **listener annotations and package placement do not by themselves provide exactly-once guarantees or infinite retries**.
 
-### 13.2. Mỗi module chịu trách nhiệm idempotency của side effect
+### 13.2. Each module owns idempotency for its side effects
 
-`notification` có thể dùng `eventId` để tránh gửi thông báo trùng; `analytics` có thể ghi nhận `eventId` trong cùng transaction cập nhật số liệu. Vì cùng một event có thể được nhận bởi nhiều listener, trạng thái xử lý nên được xét theo **consumer/listener và event**, tránh coi xử lý thành công ở module này là hoàn tất ở module khác.
+`notification` can use `eventId` to avoid duplicate notifications; `analytics` can record `eventId` in the same transaction that updates metrics. Because one event can be received by multiple listeners, track processing state per **consumer/listener and event**, avoiding treating success in one module as completion in another.
 
-Một mô hình đơn giản:
+A simple model:
 
 ~~~text
 OrderPlaced(eventId=E100, orderId=O200)
    |
-   +--> notification: đã xử lý E100? => gửi hoặc bỏ qua
+   +--> notification: E100 already processed? => send or skip
    |
-   +--> analytics: đã xử lý E100?    => cộng chỉ số hoặc bỏ qua
+   +--> analytics: E100 already processed?    => increment metrics or skip
 ~~~
 
-Ghi dấu đã xử lý cùng transaction với cập nhật dữ liệu nội bộ nếu có thể. Với API ngoài như email, cần đánh giá idempotency key hoặc chính sách chống trùng vì transaction database local không bao phủ side effect bên ngoài.
+Record processed markers in the same transaction as internal data updates whenever possible. For external APIs like email, evaluate idempotency keys or deduplication policies because local database transactions do not cover external side effects.
 
-## 14. Khi có nhiều listener cùng nghe một loại event
+## 14. When multiple listeners subscribe to the same event type
 
-Việc listener ở nhiều package khác nhau có nghĩa **mỗi bean đủ điều kiện có thể được kích hoạt**, không có nghĩa chúng tạo thành một nhóm consumer có cơ chế chia tải giống queue trên broker.
+Having listeners across multiple packages means **each eligible bean can be triggered**, not that they form a competing-consumer queue group like a message broker.
 
-| Mô hình | Cách hoạt động | Điều cần lưu ý |
+| Pattern | How it behaves | What to note |
 | --- | --- | --- |
-| Hai `@EventListener` cùng nhận `OrderPlaced` | Hai handler đủ điều kiện đều được gọi theo cơ chế dispatcher | Không mặc định tách công việc để chỉ một handler nhận |
-| Hai `@ApplicationModuleListener` nhận `OrderPlaced` | Mỗi listener là một phản ứng sau commit theo cấu hình | Có thể có hai publication/trạng thái xử lý riêng khi registry hỗ trợ |
-| Nhiều consumer của cùng một queue broker | Phân phối tùy mô hình broker/consumer group | Không được suy ra semantics của broker từ Spring event |
-| Một listener có nhiều phiên bản cùng active | Có thể xử lý cùng event hai lần nếu vô tình đăng ký hai bean | Kiểm tra bean registration và mục đích mỗi subscriber |
+| Two `@EventListener` methods receiving `OrderPlaced` | Both eligible handlers are invoked by the dispatcher | Does not split work so only one handler runs |
+| Two `@ApplicationModuleListener` methods receiving `OrderPlaced` | Each listener is a configured post-commit reaction | Can have two separate publications/processing states when supported by the registry |
+| Multiple consumers on a single broker queue | Delivered per broker/consumer-group semantics | Never infer broker semantics from Spring events |
+| Two active instances of the same listener | May process the same event twice if two beans were registered accidentally | Check bean registration and each subscriber's purpose |
 
-Đừng dùng `@Order` hoặc tên package như cách đảm bảo thứ tự nghiệp vụ giữa các module xử lý bất đồng bộ. Nếu bước B bắt buộc chờ bước A, hãy mô hình hóa dependency/workflow đó rõ ràng qua kết quả nghiệp vụ, trạng thái hoặc event tiếp theo. Đơn thuần có nhiều listener của một event không tạo guarantee thứ tự hoặc tính nguyên tử xuyên module.
+Never use `@Order` or package naming to guarantee business ordering across asynchronous modules. If step B must wait for step A, model that dependency/workflow explicitly via business outcomes, state, or a follow-up event. Simply having multiple listeners on one event gives neither ordering nor cross-module atomicity.
 
-## 15. Một số sai lầm thường gặp
+## 15. Common mistakes
 
-| Sai lầm | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Đặt listener gửi email trong `ordering` vì event phát từ `ordering` | Module phát phụ thuộc implementation thông báo | Đưa listener về `notification.internal` |
-| Đặt `OrderPlaced` trong `ordering.internal` | Consumer phải import internal package | Công bố event tại API hoặc named interface của `ordering` |
-| Chuyển listener ra root package để Spring nhìn thấy | Tình cờ biến class triển khai thành API mặc định | Giữ ở subpackage nội bộ, sửa component scan/bean registration |
-| Chỉ tạo package `listeners` mà không khai báo bean | Spring không đăng ký handler | Dùng `@Component` hoặc khai báo bean phù hợp |
-| Nhầm `public` Java với API công khai module | Phụ thuộc nội bộ khó kiểm soát | Chạy `ApplicationModules.verify()` |
-| Sử dụng `@EventListener` để gửi email trước commit | Có thể phát side effect cho đơn rollback | Dùng listener sau commit khi nghiệp vụ yêu cầu |
-| Dùng `@Async` và mặc định sự kiện đã bền vững | Mất việc chưa xử lý khi process dừng | Cấu hình registry/persistence và recovery khi cần |
-| Để listener trực tiếp gọi repository module khác | Rò rỉ quyền sở hữu dữ liệu | Dùng event payload hoặc public query API |
-| Tạo nhiều handler trùng chức năng do scan hai lần | Xử lý side effect hai lần | Kiểm tra bean definitions và trách nhiệm mỗi listener |
-| Test chỉ gọi thẳng `on(event)` | Không phát hiện lỗi scan/transaction | Thêm integration test với Spring context và commit thật |
+| Putting an email listener in `ordering` because `ordering` emits the event | Publisher depends on notification implementation | Move listener to `notification.internal` |
+| Putting `OrderPlaced` in `ordering.internal` | Consumers must import an internal package | Expose the event in `ordering`'s API or named interface |
+| Moving a listener to the root package so Spring sees it | Accidentally turns an implementation class into default API | Keep it in an internal subpackage and fix component scan/bean registration |
+| Creating a `listeners` package without declaring a bean | Spring never registers the handler | Add `@Component` or an appropriate bean declaration |
+| Confusing Java `public` with public module API | Hard-to-control internal dependencies | Run `ApplicationModules.verify()` |
+| Using `@EventListener` to send emails before commit | May emit side effects for rolled-back orders | Use a post-commit listener when business rules require it |
+| Using `@Async` and assuming events are durable | Pending work lost on process stop | Configure registry/persistence and recovery when needed |
+| Letting a listener directly call another module's repository | Leaks data ownership | Use event payloads or public query APIs |
+| Creating duplicate handlers from double scanning | Side effects execute twice | Check bean definitions and each listener's responsibility |
+| Tests only calling `on(event)` directly | Misses scanning and transaction bugs | Add integration tests with Spring context and real commits |
 
-## 16. Quy trình thiết kế listener theo package
+## 16. Workflow for designing listeners by package
 
-Một quy trình thực tế để thêm phản ứng mới vào modular monolith:
+A practical workflow for adding a new reaction in a modular monolith:
 
-1. **Xác định nghiệp vụ sở hữu phản ứng.** Ví dụ gửi xác nhận thuộc `notification`, không thuộc `ordering`.
-2. **Chọn hợp đồng nguồn.** Kiểm tra sự kiện thực sự diễn đạt điều cần phản ứng; `OrderPlaced` không đồng nghĩa `PaymentCaptured`.
-3. **Kiểm tra API được công bố.** Đặt event trong root API hoặc named interface; khai báo giới hạn dependency nếu cần.
-4. **Tạo listener trong package nội bộ của consumer.** Thêm `@Component` và annotation phù hợp; giữ handler mỏng.
-5. **Xác định transaction.** Phản ứng chỉ sau commit hay cần chạy đồng bộ trong transaction nguồn?
-6. **Thiết kế xử lý lỗi.** Listener lỗi có cần retry? Có registry/persistence chưa? Idempotency key là gì?
-7. **Kiểm tra Spring registration và ranh giới.** Chạy test kiến trúc, test module và integration test khi có side effect.
-8. **Bổ sung quan sát.** Log/metric theo `eventId`, listener, trạng thái xử lý và số lần thử; không log dữ liệu nhạy cảm không cần thiết.
+1. **Identify the module owning the reaction.** For example, sending confirmations belongs to `notification`, not `ordering`.
+2. **Select the source contract.** Verify the event genuinely states what to react to; `OrderPlaced` is not the same as `PaymentCaptured`.
+3. **Check the exposed API.** Place the event in the root API or a named interface; declare dependency constraints if needed.
+4. **Create the listener in the consumer's internal package.** Add `@Component` and the appropriate annotation; keep the handler thin.
+5. **Determine transaction semantics.** Should the reaction wait until after commit or run synchronously in the source transaction?
+6. **Design error handling.** Does a failed listener need retries? Is registry/persistence configured? What is the idempotency key?
+7. **Verify Spring registration and boundaries.** Run architecture tests, module tests, and integration tests when side effects exist.
+8. **Add observability.** Log/measure by `eventId`, listener, processing status, and attempt count; avoid unnecessary sensitive data in logs.
 
-## 17. Bài thực hành
+## 17. Practice exercise
 
-**Bối cảnh:** Ứng dụng có `ordering`, `notification` và `analytics`. Module đặt hàng phát `OrderPlaced` khi nhận đơn hàng thành công; hai module còn lại cần phản ứng sau khi dữ liệu được commit.
+**Scenario:** An application has `ordering`, `notification`, and `analytics`. The ordering module publishes `OrderPlaced` when an order succeeds; the other two modules must react after the data commits.
 
-### Phần A — Tổ chức package
+### Part A — Package organization
 
-Tạo `ordering.events.OrderPlaced` và `ordering.events.package-info.java` khai báo `@NamedInterface("events")`. Trong `notification`, tạo listener ở `notification.internal` (hoặc `notification.internal.listener` nếu service nội bộ có mức truy cập phù hợp). Trong `analytics`, tạo listener tương ứng ở package nội bộ của module.
+Create `ordering.events.OrderPlaced` and `ordering.events.package-info.java` declaring `@NamedInterface("events")`. In `notification`, create a listener in `notification.internal` (or `notification.internal.listener` if internal services have matching visibility). In `analytics`, create the corresponding listener in its internal package.
 
-Kiểm tra xem `ordering.internal.OrderingService` có import class từ `notification` hoặc `analytics` hay không. Mục tiêu là **không có phụ thuộc mã nguồn từ publisher đến consumer**.
+Verify whether `ordering.internal.OrderingService` imports any classes from `notification` or `analytics`. The goal is **zero source-code dependencies from publisher to consumers**.
 
-### Phần B — Kiểm chứng đăng ký listener
+### Part B — Verifying listener registration
 
-Thử lần lượt các tình huống:
+Test these cases in sequence:
 
-1. Bỏ `@Component` khỏi một listener không được khai báo bean ở nơi khác; kiểm tra nó không được Spring đăng ký.
-2. Đưa listener ra ngoài phạm vi component scan; xác định vì sao nó không nhận event.
-3. Khôi phục vị trí dưới `com.example.shop` và annotation thích hợp; xác minh bean được đăng ký.
-4. Thêm một listener analytics vào module riêng; chứng minh publisher không phải thay đổi.
+1. Remove `@Component` from a listener not declared as a bean elsewhere; verify Spring does not register it.
+2. Move the listener outside component-scan scope; identify why it does not receive events.
+3. Restore its location under `com.example.shop` and the appropriate annotation; verify the bean registers.
+4. Add an analytics listener in its own module; prove the publisher requires no changes.
 
-### Phần C — Kiểm thử transaction và lỗi
+### Part C — Testing transactions and failures
 
-Viết test đảm bảo event được publish khi tạo đơn thành công. Sau đó cố tình rollback transaction nguồn và xác minh listener `AFTER_COMMIT` không gửi email. Giả lập email lỗi sau commit, theo dõi publication theo registry đã cấu hình và thử xử lý lại cùng `eventId` để chứng minh cơ chế chống gửi trùng.
+Write a test ensuring the event is published when order creation succeeds. Then intentionally roll back the source transaction and verify the `AFTER_COMMIT` listener does not send an email. Simulate an email failure after commit, track the publication in the configured registry, and reprocess the same `eventId` to prove duplicate-sending protection.
 
-### Phần D — Checklist nghiệm thu
+### Part D — Acceptance checklist
 
-| Tiêu chí | Bằng chứng |
+| Criterion | Evidence |
 | --- | --- |
-| Listener nằm trong đúng module sở hữu side effect | Cấu trúc package và review kiến trúc |
-| Event contract thuộc API công khai | `@NamedInterface` hoặc root API; `verify()` PASS |
-| Spring phát hiện handler | Spring context chứa bean và listener được kích hoạt theo tình huống |
-| Publisher không biết consumer | Không import implementation consumer vào module phát |
-| Rollback không kích hoạt side effect sau commit | Integration test transaction PASS |
-| Retry không tạo tác vụ trùng | Test idempotency theo event ID |
-| Có thể điều tra lỗi | Metrics/log/registry xác định event và listener liên quan |
+| Listener resides in the module owning the side effect | Package layout and architecture review |
+| Event contract belongs to public API | `@NamedInterface` or root API; `verify()` PASS |
+| Spring discovers the handler | Spring context contains the bean and listener triggers in scenarios |
+| Publisher is unaware of consumers | No consumer implementation imports in the publishing module |
+| Rollback does not trigger post-commit side effects | Transaction integration test PASS |
+| Retry does not duplicate work | Idempotency test by event ID |
+| Failures can be investigated | Metrics/logs/registry identify the affected event and listener |
 
-## 18. Tự kiểm tra kiến thức
+## 18. Self-check questions
 
-**Câu 1. Nếu `OrderPlaced` được phát từ `ordering`, listener gửi email nên nằm ở đâu?**
+**Q1. If `OrderPlaced` is published by `ordering`, where should the email-sending listener live?**
 
-Ở `notification`, tốt nhất trong một package triển khai nội bộ như `notification.internal`. Hợp đồng `OrderPlaced` vẫn thuộc API được công bố của `ordering`.
+In `notification`, ideally inside an internal implementation package like `notification.internal`. The `OrderPlaced` contract remains in `ordering`'s exposed API.
 
-**Câu 2. Chỉ cần tạo package `notification.listener` thì Spring tự nhận event không?**
+**Q2. Does simply creating a `notification.listener` package make Spring receive events automatically?**
 
-Không. Class phải được Spring quản lý làm bean và method phải được đăng ký theo cơ chế listener. Package chỉ tổ chức mã nguồn và ảnh hưởng tới phạm vi scan.
+No. The class must be managed by Spring as a bean and the method registered via a listener mechanism. Packages only organize source code and affect component scanning scope.
 
-**Câu 3. Vì sao nên giữ listener triển khai trong subpackage nội bộ của module?**
+**Q3. Why should listener implementations stay inside a module's internal subpackage?**
 
-Vì listener không phải hợp đồng mà module khác cần gọi trực tiếp. Đặt nó ở nội bộ giúp giữ bề mặt API nhỏ và dễ thay đổi triển khai.
+Because a listener is not a contract other modules call directly. Keeping it internal preserves a small API surface and makes implementation changes easy.
 
-**Câu 4. `ApplicationModules.verify()` có chứng minh listener đã gửi email thành công không?**
+**Q4. Does `ApplicationModules.verify()` prove the listener sent an email successfully?**
 
-Không. Nó kiểm tra phụ thuộc kiến trúc; cần integration test hoặc test tác dụng phụ để chứng minh hành vi runtime.
+No. It verifies architectural dependencies; integration tests or side-effect tests are needed to prove runtime behavior.
 
-**Câu 5. Có hai listener nhận cùng một event thì chỉ một listener được chạy như consumer group trên queue không?**
+**Q5. If two listeners subscribe to the same event, does only one run like a queue consumer group?**
 
-Không. Spring application event thông thường có thể phát tới tất cả handler đủ điều kiện. Consumer group là khái niệm của hạ tầng messaging, có cơ chế phân phối khác.
+No. Standard Spring application events dispatch to all eligible handlers. Consumer groups are a messaging broker concept with a different delivery model.
 
-**Câu 6. Dùng `@ApplicationModuleListener` thì có chắc chắn mỗi event được xử lý đúng một lần không?**
+**Q6. Does using `@ApplicationModuleListener` guarantee every event is processed exactly once?**
 
-Không. Cần thiết kế registry, recovery và idempotency theo yêu cầu; hệ thống có thể xử lý lại một publication sau lỗi.
+No. Design the registry, recovery, and idempotency per requirements; the system may reprocess a publication after failures.
 
-## 19. Kết luận
+## 19. Conclusion
 
-**“Listener theo package” là đặt phản ứng sự kiện vào module thực sự sở hữu hành vi đó.** Trong Spring Modulith, publisher và event contract thuộc module phát; mỗi consumer cài đặt listener trong package nội bộ của mình và chỉ import API sự kiện đã được công bố. Cách tổ chức này giảm phụ thuộc trực tiếp, giữ ranh giới module dễ kiểm tra và giúp từng phản ứng phát triển độc lập.
+**"Listeners by package" means placing each event reaction in the module that truly owns that behavior.** In Spring Modulith, the publisher and event contract belong to the publishing module; each consumer implements its listener in its own internal package and imports only the exposed event API. This structure minimizes direct coupling, keeps module boundaries verifiable, and lets each reaction evolve independently.
 
-Package chỉ xác định ownership và góp phần vào component scanning. Khả năng tiếp nhận event còn phụ thuộc bean registration, listener annotation và transaction boundary. Để các listener đáng tin cậy trong thực tế, hãy kết hợp **xử lý sau commit**, **Event Publication Registry khi được cấu hình**, **retry/idempotency**, kiểm thử kiến trúc cùng kiểm thử runtime và quan sát theo từng consumer.
+Packages alone only define ownership and influence component scanning. Event reception also depends on bean registration, listener annotations, and transaction boundaries. To make listeners reliable in practice, combine **post-commit handling**, the **Event Publication Registry when configured**, **retries and idempotency**, architectural tests alongside runtime tests, and per-consumer observability.

@@ -1,28 +1,28 @@
-# Kiểm thử đọc phiên được tạo bởi phiên bản ứng dụng cũ
+# Testing Reading Sessions Created by Older Application Versions
 
-Session của Spring Session thường tồn tại lâu hơn một request và có thể tồn tại qua nhiều lần triển khai ứng dụng. Khi một phiên bản mới được phát hành, repository Redis hoặc JDBC vẫn có thể chứa session được ghi bởi phiên bản trước. Instance mới phải đọc được dữ liệu đó nếu người dùng chưa đăng xuất và session chưa hết hạn.
+Spring Session sessions often outlive a single request and can span multiple application deployments. When a new version is released, the Redis or JDBC repository may still hold sessions written by the previous version. The new instance must be able to read that data if the user has not logged out and the session has not expired.
 
-Vấn đề này không chỉ nằm ở việc Java có thể tuần tự hóa một lớp hay không. Session có thể chứa nhiều loại thuộc tính: DTO của ứng dụng, principal và Authentication của Spring Security, collection, enum, dữ liệu do thư viện tạo ra hoặc các kiểu đã thay đổi giữa hai bản phát hành. Nếu serializer, tên lớp, cấu trúc trường hoặc dependency thay đổi, request đầu tiên sau khi triển khai có thể gặp lỗi deserialize.
+This problem is not merely about whether Java can serialize a class. A session can hold many kinds of attributes: application DTOs, Spring Security principals and `Authentication`, collections, enums, library-generated data, or types that changed between two releases. If the serializer, class name, field layout, or dependencies change, the first request after deployment can fail with deserialization errors.
 
-Bài này trình bày cách kiểm thử khả năng đọc session cũ trước khi phát hành phiên bản mới. Trọng tâm là tạo dữ liệu kiểm thử từ đúng phiên bản cũ, kiểm tra serializer và cấu trúc thuộc tính, thử nghiệm rolling deployment, xác định chính sách tương thích và xử lý session không thể đọc một cách an toàn.
+This article explains how to test reading legacy sessions before releasing a new version. The focus is on generating test data from the actual old version, verifying serializers and attribute structures, testing rolling deployments, defining compatibility policies, and handling unreadable sessions safely.
 
-## 1. Vì sao session cũ có thể không đọc được?
+## 1. Why Might Old Sessions Become Unreadable?
 
-Session được lưu trong repository dưới dạng metadata và các thuộc tính đã được tuần tự hóa. Metadata như ID, thời điểm tạo, lần truy cập gần nhất và thời gian không hoạt động do Spring Session quản lý. Các thuộc tính ứng dụng có thể chứa object Java hoặc dữ liệu được chuyển đổi theo serializer đang cấu hình.
+Sessions are stored in the repository as metadata and serialized attributes. Metadata such as ID, creation time, last accessed time, and max inactive interval is managed by Spring Session. Application attributes can contain Java objects or data converted by the configured serializer.
 
-Một phiên bản mới có thể không đọc được session cũ vì:
+A new version can fail to read an old session because:
 
-- Lớp của thuộc tính đã đổi package hoặc tên đầy đủ.
-- Kiểu dữ liệu của một trường đã đổi, chẳng hạn String thành UUID hoặc int thành một kiểu khác.
-- Cấu trúc kế thừa, tên lớp hoặc serialVersionUID không còn tương thích với Java serialization.
-- Enum bị xóa hoặc đổi tên giá trị mà session cũ đang lưu.
-- Một lớp principal hoặc Authentication của Spring Security thay đổi giữa các phiên bản dependency.
-- Serializer được đổi, ví dụ từ Java serialization sang JSON, trong khi dữ liệu cũ vẫn còn ở định dạng trước.
-- Cấu hình Jackson hoặc metadata kiểu thay đổi khiến JSON cũ không còn được ánh xạ về đúng kiểu.
-- Phiên bản mới không còn class hoặc thư viện cần thiết để giải mã thuộc tính cũ.
-- Một instance cũ và một instance mới cùng đọc/ghi session trong giai đoạn rolling deployment nhưng không hiểu cùng một định dạng.
+- An attribute's class changed package or fully qualified name.
+- A field's data type changed, such as `String` to `UUID` or `int` to another type.
+- Inheritance hierarchy, class name, or `serialVersionUID` is no longer compatible with Java serialization.
+- An enum value stored in an old session was deleted or renamed.
+- A Spring Security principal or `Authentication` class changed across dependency versions.
+- The serializer was changed—for example, from Java serialization to JSON—while old data remains in the previous format.
+- Jackson configuration or type metadata changed so old JSON no longer maps to the right type.
+- The new version no longer includes a class or library required to decode an old attribute.
+- An old instance and a new instance read/write sessions concurrently during a rolling deployment without understanding the same format.
 
-Ví dụ, phiên bản 1 lưu thuộc tính:
+For example, version 1 stores the attribute:
 
 ~~~java
 public class CheckoutDraft implements Serializable {
@@ -31,7 +31,7 @@ public class CheckoutDraft implements Serializable {
 }
 ~~~
 
-Phiên bản 2 đổi shippingCode thành một kiểu khác:
+Version 2 changes `shippingCode` to another type:
 
 ~~~java
 public class CheckoutDraft implements Serializable {
@@ -40,48 +40,48 @@ public class CheckoutDraft implements Serializable {
 }
 ~~~
 
-Nếu session cũ chứa chuỗi như "EXPRESS", phiên bản mới có thể không chuyển đổi được giá trị đó thành ShippingMethod, tùy serializer và cách class được tuần tự hóa. Việc ứng dụng biên dịch thành công không chứng minh session đã lưu trước đó có thể đọc được.
+If an old session holds a string like `"EXPRESS"`, the new version may fail to convert that value into `ShippingMethod`, depending on the serializer and how the class is serialized. Compiling cleanly does not prove previously persisted sessions can be read.
 
-## 2. Phân biệt tương thích của repository, serializer và lớp thuộc tính
+## 2. Distinguishing Compatibility of Repository, Serializer, and Attribute Classes
 
-Khi điều tra lỗi, hãy chia vấn đề thành các lớp riêng:
+When investigating errors, separate the problem into distinct layers:
 
-| Lớp | Nội dung cần tương thích | Ví dụ lỗi |
+| Layer | What Must Be Compatible | Example Failure |
 |---|---|---|
-| Repository | Cùng cách tìm và lưu session, schema/keyspace và namespace phù hợp | Phiên bản mới tìm trong namespace Redis khác hoặc schema JDBC không khớp |
-| Serializer | Định dạng byte hoặc JSON dùng để mã hóa/giải mã thuộc tính | Dữ liệu Java serialization bị đọc bằng JSON serializer |
-| Kiểu dữ liệu | Class, field, enum, collection và quan hệ giữa các lớp | Không tìm thấy class cũ hoặc đổi kiểu field |
-| Framework/security | Các kiểu do Spring Security hoặc thư viện lưu trong session | SecurityContext hoặc principal không deserialize được |
-| Chính sách phiên | TTL, cookie, session ID và quy tắc xác thực | Cookie còn nhưng session đã hết hạn hoặc bị thu hồi |
+| Repository | Same lookup/save mechanism, matching schema/keyspace and namespace | New version queries a different Redis namespace or mismatched JDBC schema |
+| Serializer | Byte or JSON format used to encode/decode attributes | Java-serialized bytes read by a JSON serializer |
+| Data types | Classes, fields, enums, collections, and class relationships | Old class missing or field type changed |
+| Framework/security | Types stored in session by Spring Security or libraries | `SecurityContext` or principal fails to deserialize |
+| Session policy | TTL, cookies, session ID, and authentication rules | Cookie remains, yet session expired or was revoked |
 
-Một lỗi đọc session có thể xuất hiện ở bất kỳ lớp nào. Không nên chỉ kiểm tra repository kết nối được Redis/JDBC rồi kết luận tương thích. Repository có thể tìm thấy dữ liệu nhưng serializer thất bại khi giải mã một thuộc tính.
+A session read error can occur at any layer. Do not merely check that the repository connects to Redis/JDBC and conclude compatibility. The repository may locate the record while the serializer fails when decoding an attribute.
 
-Ngược lại, một session ID không còn tồn tại thường được repository xử lý như không tìm thấy session. Đây khác với lỗi deserialize: key có thể vẫn tồn tại, nhưng nội dung không thể được chuyển thành object hiện tại.
+Conversely, a non-existent session ID is normally treated by the repository as session not found. That differs from a deserialization failure: the key may still exist, yet its contents cannot be converted into current objects.
 
-## 3. Xác định dữ liệu session thực sự cần giữ qua lần triển khai
+## 3. Identifying Session Data That Truly Needs to Survive Deployment
 
-Trước khi viết kiểm thử, hãy lập danh sách các thuộc tính có thể tồn tại trong session đang hoạt động:
+Before writing tests, inventory the attributes that may exist in active sessions:
 
-| Thuộc tính | Nguồn | Mức độ quan trọng khi nâng cấp | Hành vi nếu không đọc được |
+| Attribute | Source | Upgrade Importance | Behavior if Unreadable |
 |---|---|---|---|
-| SPRING_SECURITY_CONTEXT | Spring Security | Rất cao đối với phiên đăng nhập | Yêu cầu xác thực lại; không bỏ qua lỗi rồi cấp quyền |
-| app.activeCartId | Ứng dụng | Có thể khôi phục từ dữ liệu nghiệp vụ | Xóa tham chiếu không hợp lệ hoặc tải lại giỏ hàng |
-| app.checkoutDraft | Ứng dụng | Tùy luồng thanh toán | Chuyển đổi định dạng hoặc yêu cầu tiếp tục lại bước |
-| app.uiLocale | Ứng dụng | Thấp | Dùng locale mặc định |
-| app.recentItems | Ứng dụng | Thường thấp | Có thể khởi tạo lại |
-| Thuộc tính do thư viện thêm | Dependency | Phụ thuộc thư viện và phiên bản | Kiểm thử với đúng phiên bản framework |
+| `SPRING_SECURITY_CONTEXT` | Spring Security | Very high for logged-in sessions | Require re-authentication; never ignore error and grant access |
+| `app.activeCartId` | Application | Recoverable from business data | Clear invalid reference or reload cart |
+| `app.checkoutDraft` | Application | Depends on checkout flow | Convert format or prompt user to resume step |
+| `app.uiLocale` | Application | Low | Fall back to default locale |
+| `app.recentItems` | Application | Usually low | Re-initialize |
+| Library-added attributes | Dependencies | Depends on library and version | Test with exact framework versions |
 
-Không nên lưu toàn bộ entity JPA, object chứa proxy hoặc đồ thị object lớn vào session. Những object này làm tăng rủi ro tương thích khi schema, mapping hoặc dependency thay đổi. Session nên giữ các giá trị nhỏ và ổn định như ID, mã trạng thái, lựa chọn giao diện hoặc DTO được thiết kế có chủ đích.
+Avoid storing full JPA entities, proxy-bearing objects, or large object graphs in sessions. Those objects heighten compatibility risk whenever schemas, mappings, or dependencies change. Sessions should hold small, stable values like IDs, status codes, UI preferences, or deliberately designed DTOs.
 
-Đối với dữ liệu nghiệp vụ cần tồn tại lâu hơn vòng đời triển khai, hãy lưu trong database nghiệp vụ và chỉ giữ ID tham chiếu trong session. Điều này giảm lượng dữ liệu phải chuyển đổi khi nâng cấp.
+For business data that must survive beyond deployment lifecycles, persist it in the business database and keep only reference IDs in the session. This minimizes the data that must be migrated during upgrades.
 
-## 4. Java serialization và thay đổi lớp
+## 4. Java Serialization and Class Changes
 
-Nếu serializer dùng Java serialization, khả năng đọc dữ liệu cũ phụ thuộc class được nạp ở phiên bản mới và các quy tắc tương thích của Java serialization.
+If the serializer uses Java serialization, reading old data depends on the classes loaded in the new version and Java serialization's compatibility rules.
 
 ### serialVersionUID
 
-Serializable class có thể khai báo serialVersionUID rõ ràng:
+A `Serializable` class can declare `serialVersionUID` explicitly:
 
 ~~~java
 public class CheckoutDraft implements Serializable {
@@ -93,36 +93,36 @@ public class CheckoutDraft implements Serializable {
 }
 ~~~
 
-Khai báo serialVersionUID ổn định giúp tránh việc Java tự tính UID mới chỉ vì một số thay đổi cấu trúc. Tuy nhiên, giữ nguyên UID không bảo đảm mọi thay đổi đều tương thích. Nếu thay kiểu field, thay cấu trúc lớp hoặc thay ý nghĩa dữ liệu, việc deserialize vẫn có thể lỗi hoặc tạo object không còn đúng về nghiệp vụ.
+Declaring a stable `serialVersionUID` prevents Java from computing a new UID due to minor structural edits. However, keeping the same UID does not guarantee all changes are compatible. Changing a field type, class structure, or data semantics can still break deserialization or produce business-invalid objects.
 
-Một số nguyên tắc:
+Key principles:
 
-- Thêm field mới có thể tương thích; field mới thường nhận giá trị mặc định khi đọc stream cũ nếu không có cơ chế chuyển đổi riêng.
-- Xóa field thường khiến dữ liệu cũ của field đó bị bỏ qua, nhưng ứng dụng phải chấp nhận việc mất thông tin đó.
-- Đổi kiểu field có thể gây InvalidClassException hoặc lỗi chuyển đổi.
-- Đổi tên class hoặc package làm tên lớp trong stream không còn khớp với class mới.
-- Thay đổi class hierarchy hoặc enum cần được kiểm thử với dữ liệu thật từ bản cũ.
-- Không thay serialVersionUID một cách tùy tiện nếu muốn đọc stream cũ; cũng không giữ UID một cách máy móc khi cấu trúc mới không còn tương thích.
+- Adding a new field can be compatible; the new field normally receives its default value when reading an old stream if no custom conversion exists.
+- Removing a field normally discards the old field's data, provided the application tolerates losing that information.
+- Changing a field type can cause `InvalidClassException` or conversion errors.
+- Renaming a class or package causes the class name in the stream to no longer match the new class.
+- Changing a class hierarchy or enum must be tested with real payloads from the old version.
+- Do not change `serialVersionUID` arbitrarily if you still want to read old streams; likewise, do not keep the UID mechanically when the new structure is incompatible.
 
-Không dùng việc compile thành công làm tiêu chí duy nhất. Hãy deserialize fixture được tạo bởi artifact cũ trong test chạy với classpath của phiên bản mới.
+Never treat compilation success as the sole criterion. Deserialize fixtures produced by the old artifact in tests running on the new version's classpath.
 
-### readObject và readResolve
+### readObject and readResolve
 
-Java serialization có các hook như readObject hoặc readResolve để kiểm soát quá trình đọc object. Chúng có thể hỗ trợ migration ở mức class, nhưng cần thận trọng:
+Java serialization provides hooks like `readObject` or `readResolve` to control object reading. They can assist with class-level migration, with caution:
 
-- Hook phải xử lý dữ liệu thiếu hoặc giá trị mặc định từ stream cũ.
-- Không thực hiện truy vấn mạng hoặc truy cập database trong readObject.
-- Không phụ thuộc bean Spring trong quá trình deserialize.
-- Kiểm tra bất biến object sau khi đọc.
-- Không dùng hook để âm thầm bỏ qua dữ liệu không hợp lệ rồi tạo object có trạng thái bảo mật sai.
+- Hooks must handle missing fields or default values from old streams.
+- Never execute network calls or database queries inside `readObject`.
+- Never depend on Spring beans during deserialization.
+- Validate object invariants after reading.
+- Never use hooks to silently swallow invalid data and construct objects in an insecure state.
 
-Nếu migration cần gọi service hoặc tra cứu dữ liệu nghiệp vụ, hãy thực hiện sau khi deserialize ở tầng ứng dụng, nơi có dependency và xử lý lỗi rõ ràng.
+If migration requires calling services or querying business data, perform it after deserialization at the application layer, where dependencies and error handling are explicit.
 
-## 5. JSON serializer và schema evolution
+## 5. JSON Serializers and Schema Evolution
 
-Một số ứng dụng chọn JSON để dễ quan sát, hỗ trợ nhiều ngôn ngữ hoặc giảm phụ thuộc vào Java class name. JSON vẫn cần quy tắc tương thích.
+Some applications choose JSON for observability, multi-language support, or reduced coupling to Java class names. JSON still requires compatibility rules.
 
-Ví dụ một DTO có thể lưu:
+Example stored DTO:
 
 ~~~json
 {
@@ -132,7 +132,7 @@ Ví dụ một DTO có thể lưu:
 }
 ~~~
 
-Phiên bản mới có thể bổ sung field:
+The new version might introduce nested structure:
 
 ~~~json
 {
@@ -144,7 +144,7 @@ Phiên bản mới có thể bổ sung field:
 }
 ~~~
 
-Nếu phiên bản mới chỉ biết schemaVersion 2, nó có thể không đọc hoặc không hiểu đúng dữ liệu version 1. Một chiến lược tốt là có lớp chuyển đổi rõ ràng:
+If the new version understands only `schemaVersion` 2, it may fail to read or misinterpret version 1 data. A solid strategy uses an explicit converter:
 
 ~~~java
 CheckoutDraftV2 upgrade(CheckoutDraftV1 oldValue) {
@@ -155,25 +155,25 @@ CheckoutDraftV2 upgrade(CheckoutDraftV1 oldValue) {
 }
 ~~~
 
-Đoạn code minh họa cho thấy việc chuyển đổi được thực hiện rõ ràng và có thể kiểm thử. Cần xác định hành vi với mã cũ không nhận diện được: từ chối bản nháp, đặt trạng thái cần người dùng xác nhận hoặc yêu cầu khởi tạo lại.
+This snippet shows explicit, testable conversion. Define behavior for unrecognized legacy codes: reject the draft, mark it for user confirmation, or require restarting the step.
 
-Khi dùng Jackson:
+When using Jackson:
 
-- Quyết định rõ cách xử lý field không biết và field bị thiếu.
-- Đặt giá trị mặc định có chủ đích cho field mới.
-- Kiểm soát enum và tên property.
-- Tránh bật polymorphic default typing rộng cho dữ liệu không tin cậy.
-- Nếu cần metadata kiểu, dùng allowlist type an toàn và kiểm thử với dữ liệu cũ.
-- Gắn schema version cho DTO có vòng đời dài.
-- Không coi việc bỏ qua unknown property là đủ để bảo đảm tương thích nghiệp vụ.
+- Decide explicitly how unknown and missing properties are handled.
+- Set deliberate default values for new fields.
+- Control enum values and property names.
+- Avoid enabling broad polymorphic default typing on untrusted data.
+- If type metadata is required, use a safe type allowlist and test with legacy payloads.
+- Attach a schema version to long-lived DTOs.
+- Never treat ignoring unknown properties as sufficient for business compatibility.
 
-Một JSON deserialize thành công vẫn có thể mang giá trị sai nghĩa. Ví dụ field cũ shippingCode bị bỏ qua mà không chuyển đổi, object mới vẫn tạo được nhưng mất lựa chọn vận chuyển. Kiểm thử phải xác nhận cả giá trị và ý nghĩa sau chuyển đổi.
+JSON that deserializes cleanly can still carry wrong semantics. For instance, if the old `shippingCode` field is ignored without conversion, the new object instantiates yet loses the shipping choice. Tests must verify both values and meaning after conversion.
 
-## 6. Thiết kế thuộc tính session ổn định qua nhiều phiên bản
+## 6. Designing Session Attributes That Stay Stable Across Versions
 
-Có thể giảm rủi ro bằng cách định nghĩa các DTO session nhỏ, ít thay đổi và tách khỏi entity nghiệp vụ.
+Risk can be reduced by defining small, rarely changing session DTOs decoupled from business entities.
 
-Ví dụ:
+Example:
 
 ~~~java
 public record ActiveCartReference(
@@ -183,42 +183,42 @@ public record ActiveCartReference(
 }
 ~~~
 
-Nếu dùng Java record hoặc kiểu dữ liệu mới, cần xác nhận serializer và phiên bản Java/framework hỗ trợ. Với Java serialization, record cũng cần được kiểm thử thực tế; đừng giả định mọi thay đổi record đều tương thích.
+When using Java records or newer language types, confirm support across your serializer and Java/framework versions. With Java serialization, records must also be tested empirically; do not assume every record modification stays compatible.
 
-Một số hướng thiết kế:
+Design guidelines:
 
-- Lưu ID tham chiếu thay vì toàn bộ object nghiệp vụ.
-- Dùng String hoặc kiểu vô hướng có định dạng ổn định khi phù hợp.
-- Dùng mã trạng thái ổn định thay vì ordinal của enum.
-- Không lưu object từ thư viện nếu không kiểm soát vòng đời và phiên bản.
-- Đặt namespace cho tên thuộc tính như app.checkoutDraft.
-- Nếu cần migration, có thể version hóa tên thuộc tính hoặc payload.
-- Giữ logic chuyển đổi ở một lớp mapper riêng và kiểm thử bằng fixture cũ.
+- Store reference IDs instead of full business objects.
+- Use `String` or scalar types with stable formats where suitable.
+- Use stable status codes rather than enum ordinals.
+- Avoid storing library objects whose lifecycle and versioning you do not control.
+- Namespace attribute names such as `app.checkoutDraft`.
+- If migration is needed, version the attribute name or payload.
+- Keep conversion logic in a dedicated mapper class and test it against legacy fixtures.
 
-Không sử dụng enum ordinal làm dữ liệu bền vững. Nếu thứ tự enum thay đổi, cùng một số nguyên có thể mang ý nghĩa khác. Lưu tên hoặc mã ổn định, đồng thời có quy tắc ánh xạ giá trị cũ.
+Never persist enum ordinals as durable data. If enum order changes, the same integer takes on a different meaning. Store names or stable codes, paired with rules mapping legacy values.
 
-## 7. Kiểm thử bằng fixture do phiên bản cũ tạo ra
+## 7. Testing with Fixtures Created by the Old Version
 
-Một trong những cách đáng tin cậy nhất là giữ fixture session được tạo bởi đúng artifact cũ. Fixture phải phản ánh dữ liệu thực tế của serializer và dependency ở phiên bản đó.
+One of the most reliable methods is preserving session fixtures created by the actual old artifact. Fixtures must reflect real output from that version's serializer and dependencies.
 
-Có hai cách phổ biến:
+Two common approaches exist:
 
-### Cách A: Chạy hai phiên bản ứng dụng tuần tự
+### Approach A: Running Two Application Versions Sequentially
 
-1. Khởi chạy phiên bản cũ với Redis/JDBC test store riêng.
-2. Tạo session qua luồng đăng nhập hoặc API test.
-3. Lưu các thuộc tính đại diện cho dữ liệu production, nhưng dùng dữ liệu giả.
-4. Ghi lại session ID và giữ nguyên dữ liệu trong store.
-5. Dừng phiên bản cũ.
-6. Khởi chạy phiên bản mới với cùng repository, namespace/schema và serializer tương thích.
-7. Gửi request với cookie/session ID cũ hoặc gọi repository findById.
-8. Xác nhận session và các thuộc tính quan trọng đọc được đúng.
+1. Start the old version with a dedicated test Redis/JDBC store.
+2. Create a session via the login flow or test API.
+3. Save attributes representative of production data, using synthetic values.
+4. Record the session ID and keep data intact in the store.
+5. Stop the old version.
+6. Start the new version against the same repository, namespace/schema, and compatible serializer.
+7. Send a request with the old cookie/session ID or invoke repository `findById`.
+8. Verify the session and critical attributes read accurately.
 
-Cách này kiểm tra cả quá trình ghi ở phiên bản cũ và đọc ở phiên bản mới, bao gồm framework, serializer và repository.
+This tests both writing on the old version and reading on the new version, including framework, serializer, and repository behavior.
 
-### Cách B: Lưu fixture serialized
+### Approach B: Saving Serialized Fixtures
 
-Phiên bản cũ có thể tạo fixture byte hoặc JSON đại diện cho thuộc tính session. Fixture được lưu trong test resources kèm thông tin nguồn:
+The old version can output byte or JSON fixtures representing session attributes. Fixtures are stored in test resources alongside provenance metadata:
 
 ~~~text
 src/test/resources/session-fixtures/
@@ -227,25 +227,25 @@ src/test/resources/session-fixtures/
     fixture-metadata.json
 ~~~
 
-Metadata fixture nên ghi:
+Fixture metadata should record:
 
-- Phiên bản ứng dụng tạo fixture.
-- Phiên bản Java.
-- Phiên bản Spring Session và Spring Security.
-- Serializer và cấu hình liên quan.
-- Tên class/thuộc tính được lưu.
-- Mục đích test và schema version.
-- Dữ liệu đã được làm giả hoặc loại bỏ thông tin cá nhân.
+- Application version that generated the fixture.
+- Java version.
+- Spring Session and Spring Security versions.
+- Serializer and relevant configuration.
+- Stored class/attribute names.
+- Test purpose and schema version.
+- Confirmation that data is synthetic or stripped of personal info.
 
-Không lấy trực tiếp cookie/session ID hoặc dữ liệu người dùng thật từ production để đưa vào repository. Fixture nên dùng ID giả và dữ liệu tổng hợp, không chứa token, mật khẩu, thông tin cá nhân hoặc SecurityContext thật.
+Never take production cookies/session IDs or real user data and commit them to the repository. Fixtures must use synthetic IDs and synthetic data without real tokens, passwords, personal data, or production `SecurityContext` payloads.
 
-Fixture serialized phải được tạo bởi artifact cũ thực sự. Nếu dùng class mới để tạo object rồi serialize, test chỉ chứng minh phiên bản mới đọc dữ liệu của chính nó, không chứng minh khả năng tương thích ngược.
+Serialized fixtures must be produced by the real old artifact. Constructing objects with new classes and serializing them only tests the new version reading its own output—it does not prove backward compatibility.
 
-## 8. Kiểm thử repository với session cũ
+## 8. Testing the Repository with Legacy Sessions
 
-Với Spring Session Redis, có thể kiểm thử repository bằng cách dùng cùng Redis test instance và cùng namespace. Với JDBC, cần dùng schema và bảng session tương ứng của ứng dụng.
+With Spring Session Redis, test the repository using the same test Redis instance and namespace. With JDBC, use the application's matching session schema and tables.
 
-Một test khái niệm:
+Conceptual test:
 
 ~~~java
 @Test
@@ -260,155 +260,155 @@ void readsSessionWrittenByPreviousRelease() {
 }
 ~~~
 
-Đây là ví dụ khái niệm; cách nạp fixture phụ thuộc serializer và repository. Với Redis, fixture có thể được nạp bởi phiên bản cũ hoặc bằng một test utility sử dụng chính serializer cũ. Với JDBC, fixture phải tương thích với schema và cách serialize thuộc tính của phiên bản cũ.
+This is a conceptual example; loading fixtures depends on serializer and repository. With Redis, fixtures can be seeded by the old version or a test utility running the old serializer. With JDBC, fixtures must match the old version's schema and attribute serialization.
 
-Đừng chỉ kiểm tra session khác null. Hãy xác nhận:
+Do not merely assert that the session is non-null. Verify:
 
-- Thuộc tính bảo mật cần thiết đọc được và có kiểu đúng.
-- Principal vẫn có tên và authority mong đợi.
-- Các ID tham chiếu vẫn hợp lệ theo dữ liệu nghiệp vụ test.
-- Giá trị enum/mã trạng thái được chuyển đổi đúng.
-- Field mới có default đúng.
-- Field đã bỏ không làm hỏng logic.
-- TTL và lastAccessedTime vẫn có ý nghĩa.
-- Session có thể được cập nhật và lưu lại bởi phiên bản mới.
+- Required security attributes read cleanly and have the expected types.
+- The principal retains the expected name and authorities.
+- Reference IDs remain valid against test business data.
+- Enum/status code values map accurately.
+- New fields receive proper defaults.
+- Removed fields do not break logic.
+- TTL and `lastAccessedTime` remain valid.
+- The session can be updated and re-saved by the new version.
 
-Nếu phiên bản mới đọc session thành công nhưng lần lưu tiếp theo làm hỏng dữ liệu đối với node cũ, rolling deployment vẫn chưa an toàn. Cần kiểm tra cả chiều ghi và đọc trong giai đoạn hai phiên bản cùng chạy.
+If the new version reads a session cleanly yet the next save corrupts data for older nodes, rolling deployment is still unsafe. Test both reading and writing while both versions run together.
 
-## 9. Kiểm thử Spring Security và principal cũ
+## 9. Testing Legacy Spring Security and Principals
 
-Session đăng nhập thường chứa SecurityContext. Nội dung có thể bao gồm Authentication, principal, authorities và chi tiết xác thực. Các class này có thể thay đổi khi nâng cấp Spring Security hoặc class principal của ứng dụng.
+Authenticated sessions normally carry `SecurityContext`. Contents may include `Authentication`, principal, authorities, and authentication details. These classes can change when upgrading Spring Security or application principal classes.
 
-Một bộ kiểm thử cần xác nhận:
+A test suite should verify:
 
-1. Phiên bản cũ tạo session sau khi đăng nhập.
-2. Session chứa SecurityContext đúng như cấu hình hiện hành.
-3. Phiên bản mới đọc session và xác định đúng principal.
-4. Authorities vẫn được diễn giải đúng.
-5. Request được bảo vệ vẫn yêu cầu xác thực như mong đợi.
-6. Logout và invalidation hoạt động với session cũ.
-7. Nếu principal class đã thay đổi, migration hoặc yêu cầu đăng nhập lại được thực hiện có chủ đích.
+1. The old version creates a session upon login.
+2. The session holds `SecurityContext` matching the active configuration.
+3. The new version reads the session and identifies the principal accurately.
+4. Authorities remain interpreted accurately.
+5. Protected requests still enforce authentication as expected.
+6. Logout and invalidation work on legacy sessions.
+7. If the principal class changed, migration or forced re-login executes deliberately.
 
-Không chỉ kiểm tra rằng SecurityContext deserialize được. Hãy xác minh quyền thực tế sau khi đọc. Một Authentication có thể deserialize thành công nhưng authority bị thiếu hoặc sai, gây ra lỗi cấp quyền nghiêm trọng.
+Do not check only that `SecurityContext` deserializes. Verify effective permissions after reading. An `Authentication` might deserialize without error while authorities are missing or malformed, causing severe authorization defects.
 
-Nếu principal là class tùy chỉnh, hãy giữ cấu trúc serialization ổn định hoặc chuyển sang một DTO principal nhỏ với định danh ổn định. Không lưu toàn bộ entity người dùng vào principal nếu không cần thiết.
+If the principal is a custom class, keep its serialization layout stable or adopt a small principal DTO with stable identifiers. Avoid placing entire user entities into the principal unnecessarily.
 
-## 10. Rolling deployment: kiểm tra cả hai chiều đọc và ghi
+## 10. Rolling Deployments: Testing Both Read and Write Directions
 
-Trong rolling deployment, node cũ và node mới có thể cùng nhận request trong một khoảng thời gian. Vì vậy, kiểm thử chỉ có phiên bản mới đọc dữ liệu cũ là chưa đủ.
+During rolling deployments, old nodes and new nodes serve traffic concurrently for a window. Testing only the new version reading old data is therefore insufficient.
 
-Cần xem xét ma trận:
+Evaluate the matrix:
 
-| Writer | Reader | Mục tiêu |
+| Writer | Reader | Goal |
 |---|---|---|
-| Phiên bản cũ | Phiên bản mới | Bắt buộc nếu session cũ còn tồn tại sau deploy |
-| Phiên bản mới | Phiên bản mới | Bắt buộc cho hoạt động bình thường |
-| Phiên bản mới | Phiên bản cũ | Cần nếu node cũ còn phục vụ trong rolling window |
-| Phiên bản cũ | Phiên bản cũ | Bảo đảm rollback vẫn hoạt động trong giai đoạn cho phép |
+| Old version | New version | Mandatory if old sessions survive deployment |
+| New version | New version | Mandatory for normal operation |
+| New version | Old version | Required if old nodes still serve during rolling window |
+| Old version | Old version | Ensures rollback keeps working during the allowed window |
 
-Một quy trình expand-contract thường an toàn hơn:
+An expand-contract process is usually safer:
 
-**Giai đoạn 1 — Expand reader:** phát hành phiên bản có thể đọc cả định dạng cũ và mới, nhưng vẫn ghi định dạng cũ tương thích với các node còn lại.
+**Phase 1 — Expand reader:** release a version capable of reading both old and new formats, while still writing the old format compatible with remaining nodes.
 
-**Giai đoạn 2 — Drain old nodes:** chờ node cũ rời khỏi load balancer và không còn request nào có thể ghi session theo định dạng cũ.
+**Phase 2 — Drain old nodes:** wait until old nodes leave the load balancer and no request can write sessions in the old format.
 
-**Giai đoạn 3 — Switch writer:** bật ghi định dạng mới sau khi mọi node đang hoạt động đều đọc được định dạng mới.
+**Phase 3 — Switch writer:** enable writing the new format once every active node can read the new format.
 
-**Giai đoạn 4 — Contract:** sau khi session cũ hết TTL hoặc đã được chuyển đổi, loại bỏ code đọc định dạng cũ trong một lần phát hành sau.
+**Phase 4 — Contract:** after old sessions expire by TTL or are migrated, remove legacy-format reading code in a later release.
 
-Không nên phát hành phiên bản ghi định dạng mới ngay khi node cũ vẫn còn hoạt động nếu node cũ không thể đọc dữ liệu mới. Một request có thể ghi session ở node mới rồi request kế tiếp được định tuyến tới node cũ và gây lỗi.
+Never deploy a version writing a new format while old nodes remain active if old nodes cannot read the new data. A request can write a session on a new node and the next request route to an old node, causing errors.
 
-### Rollback cũng cần được tính đến
+### Rollback Must Also Be Planned
 
-Nếu phiên bản mới đã ghi dữ liệu session theo format mới, rollback về phiên bản cũ có thể làm session không đọc được. Trước khi phát hành, quyết định:
+If the new version has written session data in the new format, rolling back to the old version may render those sessions unreadable. Before releasing, decide:
 
-- Rollback có cần giữ session hiện tại không?
-- Phiên bản cũ có đọc được dữ liệu mà phiên bản mới ghi không?
-- Có thể tạm thời giữ writer ở format cũ không?
-- Nếu không thể tương thích, có chấp nhận yêu cầu người dùng đăng nhập lại sau rollback không?
+- Does rollback need to preserve current sessions?
+- Can the old version read data written by the new version?
+- Can the writer temporarily remain on the old format?
+- If compatibility is impossible, is requiring users to re-login after rollback acceptable?
 
-Rollback ứng dụng không tự rollback dữ liệu session đã ghi vào Redis/JDBC.
+Rolling back application binaries does not roll back session payloads already written into Redis/JDBC.
 
-## 11. Thay đổi serializer và namespace
+## 11. Changing Serializers and Namespaces
 
-Đổi serializer là thay đổi định dạng lưu trữ. Ví dụ, phiên bản cũ dùng Java serialization, phiên bản mới chuyển sang JSON. Nếu dữ liệu cũ vẫn còn, serializer mới có thể không đọc được byte cũ.
+Switching serializers changes the storage format. For instance, the old version uses Java serialization while the new version switches to JSON. If old data remains, the new serializer cannot read old bytes.
 
-Có ba chiến lược thường gặp:
+Three common strategies apply:
 
-| Chiến lược | Mô tả | Khi phù hợp |
+| Strategy | Description | When Appropriate |
 |---|---|---|
-| Giữ serializer cũ | Không đổi định dạng session | Khi cần giữ session qua nâng cấp và không cần chuyển format |
-| Đọc hai định dạng, chỉ ghi định dạng mới sau khi rollout | Serializer chuyển tiếp nhận dữ liệu cũ và mới | Khi có kế hoạch migration rõ và kiểm soát được hai định dạng |
-| Dùng namespace mới | Tách keyspace và yêu cầu session mới | Khi chấp nhận thu hồi session cũ hoặc không thể tương thích |
+| Keep old serializer | Leave session format unchanged | When preserving sessions across upgrades without format change |
+| Read two formats, write new format only after rollout | Transitional serializer accepts old and new data | When a clear migration plan exists and both formats are controlled |
+| Use a new namespace | Separate keyspace and require fresh sessions | When revoking old sessions is acceptable or compatibility is impossible |
 
-Nếu đổi namespace, repository mới sẽ không tìm session trong keyspace cũ. Đây có thể là cách cắt phiên có chủ đích, nhưng thường khiến người dùng phải đăng nhập lại. Namespace mới không tự chuyển đổi dữ liệu cũ.
+If you change namespaces, the new repository will not find sessions in the old keyspace. This can serve as an intentional session cutover, though it usually forces users to log in again. A new namespace does not automatically convert old data.
 
-Nếu dùng serializer chuyển tiếp, cần kiểm tra format marker hoặc schema version để chọn decoder. Không thử deserialize tuần tự mọi serializer một cách tùy tiện; cách đó có thể che giấu lỗi dữ liệu, tạo hành vi không xác định và mở rộng bề mặt tấn công.
+If using a transitional serializer, check a format marker or schema version to pick the decoder. Never arbitrarily try deserializing with every serializer in sequence; that masks data corruption, creates non-deterministic behavior, and widens the attack surface.
 
-## 12. Khi session cũ không thể đọc được
+## 12. When Old Sessions Cannot Be Read
 
-Không nên biến mọi lỗi deserialize thành session anonymous một cách âm thầm. Cần phân biệt:
+Do not silently turn every deserialization failure into an anonymous session. Distinguish:
 
-- Session không tồn tại hoặc đã hết hạn: repository không tìm thấy session hợp lệ.
-- Session tồn tại nhưng một thuộc tính không đọc được: lỗi dữ liệu/serializer.
-- Repository không kết nối được: lỗi hạ tầng.
-- Session đọc được nhưng dữ liệu nghiệp vụ tham chiếu đã mất: lỗi trạng thái nghiệp vụ hoặc tham chiếu cũ.
+- Non-existent or expired session: repository finds no valid session.
+- Session exists but an attribute fails to read: data/serializer error.
+- Repository unreachable: infrastructure error.
+- Session reads cleanly yet referenced business data is missing: business state or stale-reference error.
 
-Chính sách xử lý phụ thuộc loại thuộc tính:
+Handling policy depends on the attribute type:
 
-| Thuộc tính lỗi | Hành động có thể chọn |
+| Failing Attribute | Possible Action |
 |---|---|
-| Locale hoặc tùy chọn giao diện | Bỏ thuộc tính và dùng mặc định |
-| Danh sách gần đây | Khởi tạo lại nếu dữ liệu không quan trọng |
-| Giỏ hàng tham chiếu bằng ID | Tải lại từ nguồn nghiệp vụ hoặc yêu cầu người dùng chọn lại |
-| Checkout draft | Chuyển đổi có kiểm soát hoặc yêu cầu bắt đầu lại |
-| SecurityContext/Authentication | Không cấp quyền; yêu cầu xác thực lại theo chính sách |
-| Token hoặc dữ liệu xác thực | Thu hồi/đăng nhập lại theo cơ chế bảo mật; không tự khôi phục từ dữ liệu lỗi |
+| Locale or UI preference | Drop attribute and use default |
+| Recent items list | Re-initialize if non-critical |
+| Cart referenced by ID | Reload from business source or ask user to re-select |
+| Checkout draft | Convert cleanly or ask user to restart |
+| `SecurityContext`/`Authentication` | Do not grant access; require re-authentication per policy |
+| Tokens or credentials | Revoke/re-login per security policy; never auto-recover from corrupted data |
 
-Nếu deserialize toàn bộ session thất bại trong repository, ứng dụng có thể không truy cập được từng thuộc tính riêng lẻ. Không bắt exception chung trong filter rồi tiếp tục request như anonymous nếu điều đó che giấu lỗi Redis/JDBC hoặc làm sai luồng bảo mật. Hãy để lỗi được ghi nhận rõ, trả phản hồi phù hợp và có quy trình thu hồi session bị hỏng.
+If deserializing the entire session fails inside the repository, the app may not be able to inspect individual attributes. Never catch a broad exception in a filter and proceed as anonymous if doing so masks Redis/JDBC outages or subverts security flows. Let errors be recorded clearly, return appropriate responses, and run a defined procedure to revoke broken sessions.
 
-Nếu quyết định xóa session lỗi, cần xác định chính xác session ID và bảo đảm chỉ xóa session đó qua API repository sau khi phân biệt với lỗi hạ tầng tạm thời. Không dùng thao tác xóa wildcard key để xử lý hàng loạt lỗi deserialize.
+If deciding to delete a broken session, identify the exact session ID and delete only that session via the repository API after distinguishing transient infrastructure errors. Never run wildcard key deletions to clear bulk deserialization errors.
 
-## 13. Bộ kiểm thử tương thích nên có những trường hợp nào?
+## 13. What Cases Should a Compatibility Test Suite Cover?
 
-Một ma trận kiểm thử trước release có thể gồm:
+A pre-release test matrix can include:
 
-| Ca kiểm thử | Dữ liệu đầu vào | Điều cần xác nhận |
+| Test Case | Input Data | What to Verify |
 |---|---|---|
-| Session cũ tối thiểu | Chỉ có metadata và một thuộc tính đơn giản | Repository mới tìm và đọc được |
-| Session cũ đầy đủ | Có các thuộc tính thường dùng trong production | Tất cả thuộc tính quan trọng deserialize đúng |
-| SecurityContext cũ | Authentication/principal từ phiên bản trước | Principal và authority được khôi phục đúng |
-| Field mới được thêm | Payload cũ không có field mới | Default mới hợp lệ |
-| Field bị xóa | Payload cũ có field không còn dùng | Không gây lỗi hoặc sai nghiệp vụ |
-| Enum thay đổi | Payload chứa mã enum cũ | Mapping giá trị cũ rõ ràng |
-| Class đổi package | Payload tham chiếu tên class cũ | Migration hoặc fallback có chủ đích |
-| Serializer thay đổi | Byte/JSON theo format cũ | Reader chuyển tiếp xử lý đúng hoặc từ chối có kiểm soát |
-| Session hết hạn | Dữ liệu cũ đã quá TTL | Không khôi phục session đã hết hạn |
-| Session bị logout | ID cũ đã bị xóa | Request không còn được xác thực |
-| Rolling deployment | Node cũ và mới cùng đọc/ghi | Không có node nào ghi format mà node khác không đọc được |
-| Rollback | Phiên bản cũ đọc dữ liệu đã ghi sau nâng cấp | Rollback có thể tiếp tục hoặc buộc đăng nhập lại theo kế hoạch |
+| Minimal legacy session | Only metadata and one simple attribute | New repository locates and reads it |
+| Full legacy session | Typical production attributes | All critical attributes deserialize accurately |
+| Legacy `SecurityContext` | Authentication/principal from previous version | Principal and authorities restore accurately |
+| Added field | Old payload lacking new field | New default is valid |
+| Removed field | Old payload with obsolete field | Causes no error or business bug |
+| Changed enum | Payload containing legacy enum code | Legacy value maps cleanly |
+| Package-moved class | Payload referencing old class name | Deliberate migration or fallback |
+| Changed serializer | Bytes/JSON in old format | Transitional reader handles cleanly or rejects deterministically |
+| Expired session | Legacy data past TTL | Expired session is not restored |
+| Logged-out session | Deleted legacy ID | Request is no longer authenticated |
+| Rolling deployment | Old and new nodes reading/writing concurrently | No node writes a format another cannot read |
+| Rollback | Old version reading data written post-upgrade | Rollback continues or forces re-login as planned |
 
-Ngoài kiểm thử dữ liệu, cần kiểm thử qua HTTP filter chain. Một test chỉ gọi ObjectMapper hoặc ObjectInputStream không chứng minh Spring Session repository và Spring Security có thể đọc session thực tế.
+Beyond data-layer tests, test through the HTTP filter chain. A test invoking only `ObjectMapper` or `ObjectInputStream` does not prove Spring Session's repository and Spring Security can read live sessions.
 
-## 14. Ví dụ kiểm thử hai phiên bản bằng Redis test store
+## 14. Example Two-Version Test Using a Redis Test Store
 
-Một quy trình integration test có thể được tổ chức như sau:
+An integration test workflow can be organized as follows:
 
 ~~~text
-1. Start Redis test container với namespace riêng.
-2. Chạy helper hoặc artifact của release cũ.
-3. Đăng nhập bằng test principal và tạo session.
-4. Lưu session ID cùng fixture metadata.
-5. Dừng helper cũ, giữ Redis không bị xóa.
-6. Khởi động ứng dụng phiên bản mới với cùng Redis/namespace.
-7. Gửi request với cookie session cũ.
-8. Xác nhận principal, authority và thuộc tính ứng dụng.
-9. Cập nhật một thuộc tính bằng phiên bản mới.
-10. Nếu còn hỗ trợ rollback, chạy reader cũ và xác nhận format vẫn đọc được.
-11. Xóa test store sau khi hoàn tất.
+1. Start a Redis test container with a dedicated namespace.
+2. Run the helper or artifact of the old release.
+3. Log in with a test principal and create a session.
+4. Save the session ID along with fixture metadata.
+5. Stop the old helper while keeping Redis intact.
+6. Start the new application version with the same Redis/namespace.
+7. Send a request with the old session cookie.
+8. Verify principal, authorities, and application attributes.
+9. Update an attribute with the new version.
+10. If rollback is supported, run the old reader and confirm the format remains readable.
+11. Tear down the test store after completion.
 ~~~
 
-Mẫu kiểm thử HTTP:
+Sample HTTP test:
 
 ~~~java
 mockMvc.perform(get("/account")
@@ -417,44 +417,44 @@ mockMvc.perform(get("/account")
     .andExpect(authenticated().withUsername("test-user"));
 ~~~
 
-Ví dụ này chỉ minh họa cách gửi cookie cũ qua filter chain. Test cần ứng dụng đã cấu hình Spring Session, repository thật trong test và endpoint bảo vệ phù hợp. Nếu dùng MockHttpSession trực tiếp, test có thể bỏ qua quá trình deserialize từ Redis/JDBC và không chứng minh tương thích dữ liệu cũ.
+This snippet only illustrates sending an old cookie through the filter chain. The test requires an application configured with Spring Session, a real test repository, and an appropriately protected endpoint. Using `MockHttpSession` directly bypasses Redis/JDBC deserialization and fails to prove legacy data compatibility.
 
-Với JDBC, quy trình tương tự nhưng phải giữ schema session và dữ liệu thuộc tính do phiên bản cũ tạo. Nếu schema thay đổi, cần kiểm thử migration schema riêng với migration dữ liệu thuộc tính.
+With JDBC, the workflow is similar, preserving the session schema and attribute data created by the old version. If the schema changes, test schema migration separately from attribute data migration.
 
-## 15. Tự động hóa kiểm tra trước khi phát hành
+## 15. Automating Pre-Release Checks
 
-Nên lưu fixture cho các release quan trọng và chạy chúng như một phần của pipeline kiểm thử nâng cấp:
+Retain fixtures for major releases and execute them as part of your upgrade test pipeline:
 
-- Mỗi release có thể tạo fixture session đại diện.
-- Pipeline của release mới chạy test đọc tất cả fixture còn nằm trong khoảng hỗ trợ.
-- Kiểm thử cả serializer và HTTP authentication flow.
-- Kiểm tra log không chứa session ID hoặc thông tin xác thực.
-- Đặt ngưỡng lỗi: fixture quan trọng không đọc được thì chặn phát hành hoặc yêu cầu quyết định thu hồi session.
-- Ghi lại phiên bản fixture và serializer để biết dữ liệu nào đang được kiểm tra.
-- Loại bỏ fixture cũ khi thời hạn session tối đa đã qua và chính sách hỗ trợ không còn yêu cầu đọc chúng.
+- Each release can generate representative session fixtures.
+- The new release's pipeline runs tests reading all fixtures still within the support window.
+- Test both serializers and HTTP authentication flows.
+- Verify logs contain no session IDs or credentials.
+- Set a failure gate: unreadable critical fixtures block release or require an explicit session-revocation decision.
+- Record fixture version and serializer metadata so it is clear what data is tested.
+- Retire old fixtures once maximum session lifetimes pass and support policy no longer requires reading them.
 
-Không cần giữ fixture của mọi commit. Hãy chọn các mốc release có thay đổi serializer, class principal, Spring Security, Java hoặc cấu trúc thuộc tính session. Fixture càng đại diện cho dữ liệu thực tế thì test càng có giá trị.
+You do not need fixtures for every commit. Select release milestones that alter serializers, principal classes, Spring Security, Java, or session attribute structures. The more realistic the fixtures, the more valuable the tests.
 
-## 16. Checklist nâng cấp an toàn
+## 16. Safe Upgrade Checklist
 
-Trước khi triển khai phiên bản mới, xác nhận:
+Before deploying a new version, verify:
 
-- Đã liệt kê các thuộc tính session có thể còn tồn tại từ release trước.
-- Đã biết serializer và dependency thực tế của phiên bản cũ.
-- Đã có fixture được tạo bởi artifact cũ, không phải chỉ tạo bằng class mới.
-- Đã kiểm tra Java serialization UID, class name, field type và enum.
-- Đã kiểm tra JSON schema, type metadata và giá trị mặc định.
-- Đã kiểm thử SecurityContext, principal và authorities cũ.
-- Đã thử đọc session cũ qua repository và HTTP filter chain.
-- Đã kiểm thử ghi mới rồi đọc lại, và đọc chéo giữa node cũ/mới khi rolling deployment.
-- Đã xác định rollback có đọc được dữ liệu session mới hay cần buộc đăng nhập lại.
-- Đã có chính sách cho session lỗi: khôi phục, bỏ thuộc tính không quan trọng, yêu cầu xác thực lại hoặc thu hồi.
-- Đã có metric/log để phân biệt missing session, deserialize failure và repository outage.
-- Không dùng dữ liệu người dùng thật làm fixture hoặc ghi session ID vào log.
+- Session attributes that may still exist from the prior release are inventoried.
+- The old version's actual serializer and dependencies are known.
+- Fixtures generated by the old artifact exist, not just fixtures created by new classes.
+- Java serialization UIDs, class names, field types, and enums are checked.
+- JSON schemas, type metadata, and default values are checked.
+- Legacy `SecurityContext`, principals, and authorities are tested.
+- Reading legacy sessions is tested through the repository and HTTP filter chain.
+- Writing new data and reading it back—plus cross-reading between old/new nodes in rolling deployments—are tested.
+- Whether rollback can read new session data or requires forced re-login is decided.
+- A policy for broken sessions is defined: recover, drop non-critical attributes, prompt re-authentication, or revoke.
+- Metrics/logs exist to distinguish missing sessions, deserialization failures, and repository outages.
+- No real user data is used in fixtures and no session IDs are logged.
 
-Một session cũ đọc được chỉ khi repository, serializer, class thuộc tính và framework cùng hiểu định dạng đã lưu. Hãy kiểm thử bằng dữ liệu do phiên bản cũ thực sự tạo ra, xác nhận cả nội dung nghiệp vụ lẫn quyền xác thực, rồi thử tình huống hai phiên bản cùng chạy và rollback. Nếu không thể duy trì tương thích, hãy chọn thời điểm thu hồi session và yêu cầu đăng nhập lại một cách có chủ đích thay vì để lỗi deserialize xuất hiện ngẫu nhiên trong production.
+An old session stays readable only when the repository, serializer, attribute classes, and framework all agree on the stored format. Test with payloads genuinely created by the old version, verify both business data and security authorities, and rehearse mixed-version rolling windows and rollbacks. When compatibility cannot be preserved, pick an intentional moment to revoke sessions and prompt re-authentication instead of letting deserialization errors surface randomly in production.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Session — Redis Configuration](https://docs.spring.io/spring-session/reference/configuration/redis.html)
 - [Spring Session — JDBC Configuration](https://docs.spring.io/spring-session/reference/configuration/jdbc.html)
@@ -462,4 +462,3 @@ Một session cũ đọc được chỉ khi repository, serializer, class thuộ
 - [Java Object Serialization Specification](https://docs.oracle.com/en/java/javase/21/docs/specs/serialization/)
 - [Jackson Databind — Deserialization Features](https://javadoc.io/doc/com.fasterxml.jackson.core/jackson-databind/latest/com/fasterxml/jackson/databind/DeserializationFeature.html)
 - [Spring Security — Session Management](https://docs.spring.io/spring-security/reference/servlet/authentication/session-management.html)
-

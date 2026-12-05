@@ -1,12 +1,12 @@
-# Tính đồng bộ của lời gọi embeddings và cách bố trí luồng thực thi
+# Synchronicity of Embedding Calls and Execution Threading
 
-Trong Spring AI, `EmbeddingModel` cung cấp API để biến văn bản thành vector. Các phương thức phổ biến như `embed(text)`, `embed(texts)` hoặc `embedForResponse(texts)` là lời gọi đồng bộ: luồng đang gọi chờ cho đến khi model trả kết quả hoặc phát sinh lỗi. Đặc điểm này ảnh hưởng trực tiếp đến cách tổ chức service, controller, tác vụ nạp dữ liệu và giới hạn tải của ứng dụng.
+In Spring AI, `EmbeddingModel` provides an API for turning text into vectors. Common methods such as `embed(text)`, `embed(texts)`, or `embedForResponse(texts)` are synchronous calls: the calling thread blocks until the model returns a result or throws an error. This characteristic directly shapes how you structure services, controllers, ingestion jobs, and application concurrency limits.
 
-Với module `SPRING_AI_EMBEDDINGS_VECTOR_STORE`, cần hiểu rõ điểm chờ này vì `VectorStore.add(...)` và `VectorStore.similaritySearch(...)` thường gọi embedding model bên trong. Nếu gọi các phương thức đó trong một request HTTP, luồng xử lý request sẽ chờ cả bước gọi model từ xa và bước truy cập vector store. Muốn tăng khả năng xử lý đồng thời, ứng dụng phải chủ động chọn batch, executor, giới hạn concurrency và cơ chế backpressure phù hợp.
+With the `SPRING_AI_EMBEDDINGS_VECTOR_STORE` module, understanding this blocking point is essential because `VectorStore.add(...)` and `VectorStore.similaritySearch(...)` typically invoke the embedding model internally. Calling those methods inside an HTTP request causes the request thread to wait for both the remote model call and vector store access. To scale concurrency safely, applications must intentionally select appropriate batching, executors, concurrency limits, and backpressure mechanisms.
 
-## 1. Lời gọi EmbeddingModel là đồng bộ
+## 1. EmbeddingModel Calls Are Synchronous
 
-`EmbeddingModel` là abstraction của Spring AI cho mô hình embedding. Ứng dụng truyền văn bản hoặc danh sách văn bản vào model và nhận vector tương ứng. Với API đồng bộ, trình tự thực thi có dạng:
+`EmbeddingModel` is Spring AI's abstraction for embedding models. The application passes a text or list of texts to the model and receives corresponding vectors. Under the synchronous API, the execution sequence looks like this:
 
 ```mermaid
 sequenceDiagram
@@ -14,14 +14,14 @@ sequenceDiagram
     participant Model as EmbeddingModel
     participant API as Embedding Provider
     App->>Model: embed(text)
-    Model->>API: Gửi yêu cầu HTTP
-    Note over App,API: Luồng gọi đang chờ phản hồi
-    API-->>Model: Vector embedding
+    Model->>API: Send HTTP request
+    Note over App,API: Calling thread waiting for response
+    API-->>Model: Embedding vector
     Model-->>App: float[]
-    Note over App: Tiếp tục xử lý
+    Note over App: Continue processing
 ```
 
-Ví dụ gọi trực tiếp:
+Direct invocation example:
 
 ```java
 import java.util.List;
@@ -48,40 +48,40 @@ public class EmbeddingService {
 }
 ```
 
-Trong ví dụ, `embedOne` chỉ trả về sau khi lời gọi embedding hoàn tất. `embedBatch` nhận nhiều văn bản trong một lần gọi API Java; adapter/provider quyết định cách chia lô và gọi dịch vụ bên dưới. Không nên mặc định rằng một lần gọi `embed(List<String>)` luôn tương ứng chính xác với một HTTP request duy nhất.
+In this example, `embedOne` returns only after the embedding call completes. `embedBatch` accepts multiple texts in a single Java API call; the adapter/provider decides how to batch and invoke the underlying service. Do not assume one `embed(List<String>)` call always maps to a single HTTP request.
 
-Đồng bộ không có nghĩa là toàn bộ ứng dụng chỉ chạy được một tác vụ tại một thời điểm. Nhiều request vẫn có thể được xử lý trên nhiều luồng khác nhau. Tuy nhiên, mỗi luồng gọi `EmbeddingModel` sẽ bị giữ trong thời gian chờ kết quả. Nếu số request đồng thời tăng cao, các luồng và kết nối có thể bị chiếm dụng, làm tăng độ trễ hoặc gây quá tải dịch vụ embedding.
+Synchronous does not mean the entire application can execute only one task at a time. Multiple requests can still run concurrently across separate threads. However, every thread calling `EmbeddingModel` remains occupied while waiting for results. When concurrent requests surge, threads and connections can become exhausted, increasing latency or overloading the embedding service.
 
-## 2. Điểm chờ trong pipeline VectorStore
+## 2. Blocking Points in the VectorStore Pipeline
 
-Khi dùng `VectorStore`, ứng dụng thường không cần gọi `EmbeddingModel` trực tiếp. Adapter vector store dùng model đã cấu hình để tạo vector cho tài liệu lúc nạp và tạo vector cho câu hỏi lúc truy xuất.
+When using `VectorStore`, applications typically do not need to call `EmbeddingModel` directly. The vector store adapter uses the configured model to generate vectors for documents during ingestion and for queries during retrieval.
 
 ```mermaid
 flowchart TD
-    subgraph ADD[Thêm tài liệu]
-        A[Service gọi VectorStore.add] --> B[EmbeddingModel tạo embedding cho tài liệu]
-        B --> C[VectorStore ghi nội dung, vector và metadata]
+    subgraph ADD[Add documents]
+        A[Service calls VectorStore.add] --> B[EmbeddingModel generates embeddings for documents]
+        B --> C[VectorStore writes content, vectors, and metadata]
     end
-    subgraph SEARCH[Tìm kiếm]
-        D[Service gọi similaritySearch] --> E[EmbeddingModel tạo embedding cho câu hỏi]
-        E --> F[Vector store truy vấn vector database]
-        F --> G[Trả về Document phù hợp]
+    subgraph SEARCH[Search]
+        D[Service calls similaritySearch] --> E[EmbeddingModel generates embedding for query]
+        E --> F[Vector store queries vector database]
+        F --> G[Return matching Documents]
     end
 ```
 
-| Thao tác | Các bước chính | Điểm chờ có thể xuất hiện |
+| Operation | Main Steps | Potential Blocking Points |
 |---|---|---|
-| `vectorStore.add(documents)` | Tạo embedding cho nội dung, sau đó lưu tài liệu và vector | Gọi dịch vụ embedding; ghi vào database |
-| `vectorStore.similaritySearch(request)` | Tạo embedding câu hỏi, sau đó tìm vector gần nhất | Gọi dịch vụ embedding; truy vấn database |
-| `embeddingModel.embed(text)` | Gửi văn bản đến model và nhận vector | Gọi dịch vụ embedding |
+| `vectorStore.add(documents)` | Generate embeddings for content, then persist documents and vectors | Calling the embedding service; writing to the database |
+| `vectorStore.similaritySearch(request)` | Generate embedding for the query, then search nearest vectors | Calling the embedding service; querying the database |
+| `embeddingModel.embed(text)` | Send text to the model and receive a vector | Calling the embedding service |
 
-Vì vậy, khi một controller gọi `vectorStore.add(...)`, luồng request thường chờ cho đến khi cả bước embedding và thao tác lưu hoàn tất. Tương tự, tìm kiếm chờ model tạo vector câu hỏi rồi chờ database trả kết quả. Thời gian phản hồi tổng thể bao gồm các bước này và phần xử lý ứng dụng.
+Therefore, when a controller invokes `vectorStore.add(...)`, the request thread usually waits until both the embedding step and the persistence operation finish. Similarly, search waits for the model to generate the query vector and then waits for the database to return results. Overall response time encompasses these steps plus application processing.
 
-Không nên gọi `embeddingModel.embed(text)` trước rồi tiếp tục gọi `vectorStore.add(document)` với cùng văn bản nếu adapter vector store tự tạo embedding. Làm như vậy thường tạo embedding hai lần, tăng độ trễ và chi phí. Chỉ tự gọi `EmbeddingModel` khi ứng dụng cần dùng vector cho một quy trình riêng hoặc tự quản lý bước lưu vector.
+Do not call `embeddingModel.embed(text)` first and then pass the same text inside `vectorStore.add(document)` when the vector store adapter generates embeddings automatically. Doing so typically generates embeddings twice, increasing latency and cost. Call `EmbeddingModel` directly only when the application needs the vectors for a separate flow or manages persistence itself.
 
-## 3. Bố trí luồng đồng bộ cho ứng dụng Spring MVC
+## 3. Threading Synchronous Calls in a Spring MVC Application
 
-Với ứng dụng Spring MVC có lưu lượng vừa phải, gọi trực tiếp từ service là cách đơn giản và dễ kiểm soát. Servlet request thread sẽ chờ lời gọi embedding hoàn tất rồi trả response.
+For Spring MVC applications with moderate traffic, calling synchronously from a service is simple and easy to reason about. The servlet request thread waits for the embedding call to complete and then returns the response.
 
 ```java
 @RestController
@@ -105,64 +105,64 @@ public class EmbeddingController {
 }
 ```
 
-Controller trả về số chiều để minh họa kết quả, tránh gửi toàn bộ vector ra client nếu nghiệp vụ không cần. Trong ứng dụng thực tế, nên kiểm tra nội dung đầu vào, giới hạn độ dài văn bản và xử lý ngoại lệ từ provider.
+The controller returns dimensions to illustrate the result, avoiding sending the full vector to the client unless required by business logic. In production applications, validate input content, enforce text length limits, and handle provider exceptions.
 
-**Các trường hợp phù hợp với lời gọi đồng bộ trực tiếp:**
+**Cases suitable for direct synchronous calls:**
 
-- Request chỉ xử lý một lượng văn bản nhỏ và người dùng cần kết quả ngay.
-- Số request đồng thời nằm trong giới hạn thread pool, connection pool và hạn mức provider.
-- Có timeout rõ ràng và ứng dụng có cách trả lỗi khi model không phản hồi.
+- The request processes only a small amount of text and the user needs an immediate result.
+- Concurrent requests fit within thread pool, connection pool, and provider quota limits.
+- Clear timeouts are configured and the application handles unresponsive models gracefully.
 
-Không nên để một request HTTP kéo dài để embedding hàng nghìn tài liệu. Với công việc nạp dữ liệu lớn, thường nên tạo job, xử lý ở background worker và cho client theo dõi trạng thái thay vì giữ kết nối HTTP mở suốt quá trình.
+Do not keep an HTTP request open to embed thousands of documents. For large ingestion workloads, create a job, process it on background workers, and let clients poll status rather than holding HTTP connections open throughout.
 
-## 4. Batch embeddings để giảm overhead
+## 4. Batching Embeddings to Reduce Overhead
 
-Khi có nhiều văn bản độc lập, ưu tiên gom chúng thành batch thay vì gọi `embed` riêng lẻ từng phần tử. Batch có thể giảm số lần gọi mạng và tận dụng khả năng xử lý nhiều input của provider.
+When processing multiple independent texts, prefer grouping them into batches instead of calling `embed` individually per item. Batching reduces network round-trips and leverages the provider's multi-input processing capability.
 
 ```java
 List<String> texts = List.of(
-    "Chính sách hoàn tiền trong vòng 30 ngày.",
-    "Sản phẩm được bảo hành theo điều kiện của nhà sản xuất.",
-    "Khách hàng có thể theo dõi trạng thái đơn hàng trên ứng dụng."
+    "30-day refund policy.",
+    "Products are covered by the manufacturer's warranty terms.",
+    "Customers can track order status in the app."
 );
 
 List<float[]> vectors = embeddingModel.embed(texts);
 ```
 
-Kết quả chứa vector tương ứng với các văn bản đầu vào theo thứ tự được API hỗ trợ. Khi tự xử lý batch, hãy giữ mối liên hệ giữa từng văn bản, mã tài liệu và vector để lưu đúng bản ghi.
+Results contain vectors corresponding to the input texts in the order supported by the API. When managing batches manually, preserve the association between each text, document ID, and vector so records are persisted accurately.
 
-Nếu dùng `VectorStore`, có thể truyền nhiều `Document` vào `add`:
+With `VectorStore`, you can pass multiple `Document` instances to `add`:
 
 ```java
 List<Document> documents = List.of(
-    new Document("Chính sách hoàn tiền trong vòng 30 ngày.",
+    new Document("30-day refund policy.",
         Map.of("sourceId", "refund-01", "category", "policy")),
-    new Document("Sản phẩm được bảo hành theo điều kiện của nhà sản xuất.",
+    new Document("Products are covered by the manufacturer's warranty terms.",
         Map.of("sourceId", "warranty-01", "category", "support"))
 );
 
 vectorStore.add(documents);
 ```
 
-Adapter vector store có thể dùng chiến lược batching riêng để gửi nội dung tới model. Kích thước lô tối đa, giới hạn token, số input trong một request và cách chia batch phụ thuộc model/provider cùng phiên bản adapter. Cần kiểm tra giới hạn thực tế và cấu hình tương ứng; batch quá lớn có thể bị từ chối, vượt thời gian chờ hoặc tiêu tốn nhiều bộ nhớ.
+The vector store adapter may apply its own batching strategy when sending content to the model. Maximum batch size, token limits, inputs per request, and batch partitioning depend on the model/provider and adapter version. Verify actual limits and configure accordingly; oversized batches can be rejected, time out, or consume excessive memory.
 
-Một quy trình nạp tài liệu dài thường gồm các bước:
+A long-document ingestion workflow typically follows these steps:
 
-1. Đọc và chuẩn hóa nguồn dữ liệu.
-2. Chia tài liệu thành các chunk có kích thước phù hợp.
-3. Gom các chunk thành batch theo giới hạn model.
-4. Gọi `VectorStore.add(batch)` hoặc tạo embedding rồi lưu theo quy trình tùy chỉnh.
-5. Ghi nhận kết quả, lỗi và trạng thái của từng nguồn.
+1. Read and normalize the data source.
+2. Split documents into appropriately sized chunks.
+3. Group chunks into batches within model limits.
+4. Call `VectorStore.add(batch)` or generate embeddings and persist via a custom flow.
+5. Record outcomes, errors, and status for each source.
 
-Batching và chunking giải quyết hai vấn đề khác nhau. Chunking quyết định đơn vị nội dung nào được embedding; batching quyết định có bao nhiêu đơn vị được gửi trong một đợt xử lý. Một tài liệu có thể tạo ra nhiều chunk, sau đó các chunk được gom thành nhiều batch.
+Batching and chunking solve two different problems. Chunking decides which unit of content gets embedded; batching decides how many units are sent in a single processing round. One document can yield many chunks, which are then grouped into multiple batches.
 
-## 5. Xử lý đồng thời có giới hạn bằng TaskExecutor
+## 5. Bounded Concurrency with TaskExecutor
 
-Khi có nhiều tác vụ embedding độc lập, có thể chuyển lời gọi đồng bộ sang một executor chuyên dụng. Các lời gọi vẫn đồng bộ bên trong worker thread, nhưng request thread hoặc luồng điều phối có thể tiếp tục xử lý công việc khác.
+When handling many independent embedding tasks, synchronous calls can be offloaded to a dedicated executor. Calls remain synchronous inside worker threads, freeing request threads or orchestrator threads to handle other work.
 
-Không nên tạo một thread mới cho mỗi văn bản hoặc dùng `parallelStream()` không giới hạn. Hãy dùng thread pool có số luồng và hàng đợi hữu hạn để kiểm soát lượng công việc đang chờ.
+Never spawn a new thread per text or use an unbounded `parallelStream()`. Use a bounded thread pool with a bounded queue to control pending work.
 
-Ví dụ cấu hình executor:
+Example executor configuration:
 
 ```java
 import java.util.concurrent.ThreadPoolExecutor;
@@ -193,9 +193,9 @@ public class EmbeddingExecutionConfig {
 }
 ```
 
-Các con số `4`, `8` và `100` chỉ là cấu hình khởi đầu để minh họa. Cần điều chỉnh theo độ trễ provider, giới hạn request, số kết nối database, CPU, bộ nhớ và tải thực tế. `AbortPolicy` từ chối tác vụ khi worker và hàng đợi đều đã đầy; service hoặc tầng API phải xử lý tình huống bị từ chối thay vì để yêu cầu biến mất không được ghi nhận.
+The numbers `4`, `8`, and `100` are illustrative starting values. Tune them based on provider latency, request limits, database connection pool size, CPU, memory, and real traffic. `AbortPolicy` rejects tasks when both workers and the queue are full; the service or API layer must handle rejections rather than letting requests vanish unrecorded.
 
-Service chạy tác vụ nền:
+Background task service:
 
 ```java
 import java.util.List;
@@ -223,15 +223,15 @@ public class AsyncIndexingService {
 }
 ```
 
-`@Async` cần được bật bằng `@EnableAsync` và phương thức phải được gọi qua Spring proxy, thường là từ một bean khác. Gọi một phương thức `@Async` từ phương thức khác trong cùng object (self-invocation) sẽ không đi qua proxy và có thể khiến lời gọi vẫn chạy đồng bộ. Nếu cần báo trạng thái job, hãy lưu trạng thái trước khi gửi tác vụ và cập nhật thành công/thất bại trong worker.
+`@Async` must be enabled with `@EnableAsync`, and the method must be invoked through the Spring proxy—typically from another bean. Calling an `@Async` method from another method on the same object (self-invocation) bypasses the proxy and causes the call to execute synchronously. If job status reporting is needed, persist the initial status before dispatching the task and update success/failure inside the worker.
 
-`CompletableFuture` ở đây giúp người gọi theo dõi kết quả bất đồng bộ. Bản thân `VectorStore.add` vẫn là lời gọi đồng bộ và chiếm một worker thread trong suốt thời gian embedding cùng ghi database. Khi executor đầy, cần trả phản hồi phù hợp, chẳng hạn từ chối tiếp nhận job hoặc yêu cầu thử lại sau; không tăng vô hạn kích thước hàng đợi.
+`CompletableFuture` here allows callers to track asynchronous completion. `VectorStore.add` itself remains synchronous and holds a worker thread for the full duration of embedding and database writes. When the executor is saturated, return an appropriate response—such as rejecting the job or asking the caller to retry later—rather than expanding the queue indefinitely.
 
-## 6. Dùng trong ứng dụng WebFlux mà không chặn event-loop
+## 6. Using in WebFlux Applications Without Blocking the Event Loop
 
-WebFlux sử dụng event-loop để xử lý nhiều kết nối với số lượng luồng nhỏ. Nếu gọi `EmbeddingModel` đồng bộ hoặc gọi PGvector adapter dùng JDBC trực tiếp trên event-loop, luồng này sẽ bị giữ trong khi chờ mạng hoặc database. Một request chậm có thể ảnh hưởng đến nhiều request khác được xử lý trên cùng event-loop.
+WebFlux uses an event loop to handle many connections with a small number of threads. Calling a synchronous `EmbeddingModel` or a JDBC-backed PGvector adapter directly on the event loop blocks that thread while waiting on network or database I/O. One slow request can degrade many other requests sharing the same event loop.
 
-Nếu provider adapter hoặc vector store đang dùng là blocking, hãy chuyển toàn bộ đoạn blocking sang scheduler/executor dành riêng. Ví dụ với Reactor:
+If the active provider adapter or vector store is blocking, offload the entire blocking section to a dedicated scheduler/executor. Example with Reactor:
 
 ```java
 import java.util.List;
@@ -269,7 +269,7 @@ public class ReactiveSearchService {
 }
 ```
 
-Tạo scheduler có giới hạn:
+Creating a bounded scheduler:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -290,84 +290,84 @@ public class ReactorEmbeddingConfig {
 }
 ```
 
-Ví dụ trên chuyển cả lời gọi embedding lẫn truy vấn PGvector sang scheduler vì `similaritySearch` thực hiện hai bước blocking. Controller WebFlux có thể trả `Mono<List<Document>>` mà không gọi `.block()` trên event-loop.
+The example offloads both the embedding call and the PGvector query to the scheduler because `similaritySearch` performs both blocking steps. A WebFlux controller can return `Mono<List<Document>>` without calling `.block()` on the event loop.
 
-Đóng gói một lời gọi blocking trong `Mono` không biến provider thành API non-blocking. Nó chỉ chuyển điểm chờ sang worker thread để event-loop không bị chặn. Nếu dùng driver reactive và provider có API bất đồng bộ thực sự, có thể thiết kế pipeline reactive xuyên suốt; cần xác nhận khả năng cụ thể của adapter đang sử dụng.
+Wrapping a blocking call in `Mono` does not turn the provider into a non-blocking API. It merely shifts the waiting point onto a worker thread so the event loop stays unblocked. If using a reactive driver and a provider with a genuinely asynchronous API, an end-to-end reactive pipeline can be designed; confirm the exact capabilities of the adapter in use.
 
-## 7. Chọn cách chạy theo loại công việc
+## 7. Choosing Execution Strategy by Workload
 
-| Loại công việc | Cách bố trí phù hợp | Lý do |
+| Workload Type | Recommended Arrangement | Rationale |
 |---|---|---|
-| Tạo embedding cho một câu ngắn trong request MVC | Gọi đồng bộ trong service | Luồng đơn giản, độ trễ dễ quan sát và trả kết quả ngay |
-| Tạo embedding cho danh sách nhỏ | Batch `embed(List<String>)` | Giảm overhead gọi riêng từng input |
-| Nạp nhiều tài liệu vào vector store | `VectorStore.add(batch)` với batch size phù hợp | Adapter có thể tận dụng batching và lưu theo nhóm |
-| Nạp dữ liệu lớn hoặc chạy định kỳ | Background worker với executor hữu hạn hoặc job queue | Không giữ request HTTP lâu và có thể quản lý tiến độ |
-| WebFlux gọi adapter đồng bộ/JDBC | Offload toàn bộ đoạn blocking sang scheduler riêng | Bảo vệ event-loop khỏi thao tác chờ |
-| Nhiều request embedding đồng thời | Executor có giới hạn, rate limit và backpressure | Kiểm soát tải lên provider và database |
+| Embedding one short query in an MVC request | Synchronous call in service | Simple flow, observable latency, immediate response |
+| Embedding a small list of texts | Batch `embed(List<String>)` | Reduces per-input call overhead |
+| Ingesting many documents into a vector store | `VectorStore.add(batch)` with appropriate batch size | Adapter can leverage batching and grouped writes |
+| Large ingestion or scheduled runs | Background worker with bounded executor or job queue | Avoids long-lived HTTP requests and enables progress tracking |
+| WebFlux calling synchronous/JDBC adapters | Offload entire blocking section to a dedicated scheduler | Protects the event loop from blocking I/O |
+| High concurrent embedding traffic | Bounded executor, rate limiting, and backpressure | Controls load on the provider and database |
 
-Không có một cấu hình duy nhất phù hợp mọi hệ thống. Hãy bắt đầu bằng batch vừa phải và concurrency thấp, đo thời gian phản hồi, tỷ lệ lỗi và giới hạn provider rồi mới tăng dần.
+No single configuration fits every system. Start with moderate batch sizes and low concurrency, measure p50/p95 latency, error rates, and provider limits, and scale up gradually.
 
-## 8. Giới hạn concurrency, backpressure và rate limit
+## 8. Concurrency Limits, Backpressure, and Rate Limits
 
-Thread pool hữu hạn là lớp bảo vệ đầu tiên. Nếu số tác vụ đang chạy và số tác vụ chờ vượt khả năng xử lý, ứng dụng cần có hành vi rõ ràng: từ chối, trì hoãn, hoặc ghi nhận vào hàng đợi bền vững. Hàng đợi vô hạn chỉ chuyển quá tải thành tăng bộ nhớ và thời gian chờ.
+A bounded thread pool is the first line of defense. When running and queued tasks exceed processing capacity, the application needs explicit behavior: reject, defer, or enqueue into a durable queue. Unbounded queues simply trade overload for memory growth and long wait times.
 
-- **Giới hạn worker:** đặt số luồng tối đa dựa trên quota của provider và khả năng kết nối database. Nhiều worker hơn không luôn làm tăng throughput; có thể gây rate limit hoặc tranh chấp tài nguyên.
-- **Giới hạn hàng đợi:** chọn dung lượng đủ hấp thụ dao động ngắn. Khi đầy, từ chối hoặc tạo backpressure để caller biết hệ thống đang quá tải.
-- **Giới hạn tốc độ:** nếu provider quy định số request hoặc token mỗi phút, dùng rate limiter hoặc cơ chế điều tiết tương ứng. Giới hạn concurrency và giới hạn tốc độ là hai cơ chế khác nhau.
-- **Batch vừa phải:** tăng batch có thể giảm overhead nhưng cũng làm tăng thời gian xử lý, bộ nhớ và mức độ ảnh hưởng khi một batch thất bại.
-- **Timeout:** cấu hình timeout kết nối và phản hồi của HTTP client theo provider adapter. Không để worker chờ vô hạn khi dịch vụ bên ngoài không phản hồi.
-- **Retry có kiểm soát:** chỉ retry lỗi tạm thời như timeout, giới hạn tốc độ hoặc lỗi dịch vụ phù hợp; dùng exponential backoff và jitter. Không retry vô hạn lỗi xác thực, input không hợp lệ hoặc lỗi cấu hình.
+- **Worker limits:** set max threads based on provider quotas and database connection capacity. More workers do not always increase throughput; they can trigger rate limits or resource contention.
+- **Queue limits:** size capacity to absorb short bursts. When full, reject or apply backpressure so callers know the system is overloaded.
+- **Rate limits:** if the provider enforces requests or tokens per minute, apply a matching rate limiter or throttling mechanism. Concurrency limits and rate limits are distinct mechanisms.
+- **Moderate batch sizes:** larger batches reduce overhead but increase processing time, memory usage, and blast radius when a batch fails.
+- **Timeouts:** configure HTTP client connect and read timeouts per provider adapter. Never let workers wait indefinitely when an external service stops responding.
+- **Controlled retries:** retry only transient errors such as timeouts, rate limits, or appropriate service failures, using exponential backoff and jitter. Never retry authentication failures, invalid inputs, or configuration errors indefinitely.
 
-Nếu một tác vụ nền có giá trị nghiệp vụ và không được mất khi ứng dụng restart, không nên chỉ dựa vào `@Async` và hàng đợi trong bộ nhớ. Hãy lưu job trong database hoặc dùng message broker, có trạng thái, số lần thử, thời điểm thử lại và dead-letter handling. Executor trong ứng dụng phù hợp với công việc ngắn và có thể khôi phục; queue bền vững phù hợp với ingestion quan trọng hoặc kéo dài.
+If a background task has business value and must not be lost across application restarts, do not rely solely on `@Async` and an in-memory queue. Persist jobs in a database or use a message broker with status tracking, retry counts, retry schedules, and dead-letter handling. In-process executors suit short, recoverable tasks; durable queues suit critical or long-running ingestion.
 
-## 9. Quản lý lỗi và tính nhất quán dữ liệu
+## 9. Error Management and Data Consistency
 
-Lời gọi đồng bộ thường truyền exception về caller khi provider không thể tạo embedding. Trong tác vụ bất đồng bộ, lỗi có thể được giữ trong `CompletableFuture` và chỉ xuất hiện khi caller kiểm tra hoặc kết hợp future. Do đó, cần có nơi xử lý lỗi rõ ràng cho cả hai kiểu.
+Synchronous calls propagate exceptions directly to the caller when the provider fails to generate embeddings. In asynchronous tasks, exceptions may be captured inside `CompletableFuture` and surface only when the caller checks or joins the future. Ensure explicit error handling exists for both models.
 
-Với pipeline nạp dữ liệu, nên ghi nhận `sourceId`, batch ID, số lượng chunk, trạng thái và thông tin lỗi có thể dùng để chẩn đoán. Khi một batch thất bại, xác định liệu có thể thử lại toàn bộ batch hay cần chia nhỏ để tìm input lỗi. Tránh log API key, nội dung nhạy cảm hoặc toàn bộ dữ liệu người dùng.
+For ingestion pipelines, record `sourceId`, batch ID, chunk count, status, and diagnostic error details. When a batch fails, determine whether the whole batch can be retried or needs splitting to isolate failing inputs. Avoid logging API keys, sensitive content, or full user data.
 
-Không nên mở một transaction database dài trước khi gọi embedding provider từ xa. Thời gian chờ mạng có thể kéo dài và giữ connection/lock không cần thiết. Nếu tự điều khiển các bước, có thể tạo embedding trước rồi mở transaction ngắn để lưu vector và metadata. Khi dùng `VectorStore.add`, transaction nội bộ và cách adapter kết hợp embedding với ghi dữ liệu phụ thuộc implementation; hãy kiểm tra hành vi của adapter và không giả định có một transaction phân tán bao trùm cả provider lẫn database.
+Do not open a long database transaction before calling a remote embedding provider. Network wait times can stretch and hold database connections or locks unnecessarily. When orchestrating steps manually, generate embeddings first and then open a short transaction to persist vectors and metadata. When using `VectorStore.add`, internal transactions and how embedding combines with persistence depend on the implementation; verify adapter behavior and never assume a distributed transaction spans both provider and database.
 
-Để tránh lưu trùng khi retry, nên có định danh ổn định cho tài liệu và chunk, cùng chiến lược upsert hoặc xóa phiên bản cũ phù hợp với vector store. Nếu xử lý song song, thứ tự hoàn thành có thể khác thứ tự đầu vào; dùng ID để liên kết kết quả thay vì dựa vào thứ tự hoàn thành của thread.
+To prevent duplicate writes on retry, maintain stable identifiers for documents and chunks alongside an upsert strategy or stale-version deletion appropriate for your vector store. When running in parallel, completion order may differ from submission order; correlate results by ID rather than thread completion order.
 
-## 10. Theo dõi hiệu năng và chọn cấu hình
+## 10. Performance Monitoring and Tuning
 
-Đo riêng thời gian của các giai đoạn để biết nút thắt nằm ở provider, executor hay database. Các chỉ số hữu ích gồm:
+Measure stage durations separately to pinpoint whether bottlenecks lie in the provider, executor, or database. Useful metrics include:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Embedding latency | Thời gian từ lúc gửi yêu cầu đến khi nhận vector |
-| Queue wait time | Thời gian tác vụ chờ được worker xử lý |
-| Active workers | Số worker đang thực thi lời gọi embedding hoặc vector store |
-| Queue depth | Số tác vụ đang chờ trong executor |
-| Batch size và token count | Khối lượng dữ liệu xử lý trong mỗi đợt |
-| Provider error / 429 rate | Tần suất lỗi và bị giới hạn tốc độ |
-| Vector store latency | Thời gian ghi hoặc truy vấn PGvector |
-| Cost per document / query | Chi phí embedding theo đơn vị nghiệp vụ |
+| Embedding latency | Time from sending request to receiving vectors |
+| Queue wait time | Time a task waits for a worker thread |
+| Active workers | Number of workers executing embedding or vector store calls |
+| Queue depth | Number of tasks waiting in the executor |
+| Batch size and token count | Data volume processed per round |
+| Provider error / 429 rate | Frequency of failures and rate limiting |
+| Vector store latency | Time to write to or query PGvector |
+| Cost per document / query | Embedding cost per business unit |
 
-Một cách tinh chỉnh an toàn là chạy thử với batch nhỏ và ít worker, ghi nhận latency p50/p95, throughput, tỷ lệ lỗi và queue depth. Sau đó tăng một tham số mỗi lần. Nếu tăng worker làm queue wait giảm nhưng lỗi 429 tăng, cần giảm concurrency hoặc thêm rate limiter. Nếu embedding nhanh nhưng lưu PGvector chậm, kiểm tra index, batch ghi và connection pool thay vì tăng worker gọi model.
+A safe tuning approach is running tests with small batches and few workers, recording p50/p95 latency, throughput, error rate, and queue depth, then adjusting one parameter at a time. If adding workers reduces queue wait but spikes 429 errors, lower concurrency or add a rate limiter. If embedding is fast while PGvector writes are slow, inspect indices, batch writes, and connection pools instead of adding model-calling workers.
 
-Không nên log toàn bộ vector trong production. Vector thường lớn, khó đọc và ít hữu ích hơn metadata vận hành; hãy log mã nguồn, batch ID, số chiều, model, thời gian, số lượng input và trạng thái xử lý.
+Avoid logging full vectors in production. Vectors are large, unreadable, and far less useful than operational metadata; log source IDs, batch IDs, dimensions, model, duration, input counts, and processing status instead.
 
-## 11. Lỗi thường gặp khi bố trí luồng thực thi
+## 11. Common Mistakes in Execution Threading
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Remediation |
 |---|---|---|
-| Request HTTP phản hồi chậm | Luồng request đang chờ embedding và database | Đo riêng từng bước; dùng batch hoặc chuyển ingestion dài sang background job |
-| WebFlux bị giảm throughput | Lời gọi `EmbeddingModel`/JDBC chạy trên event-loop | Offload toàn bộ đoạn blocking sang scheduler có giới hạn hoặc dùng adapter non-blocking thực sự |
-| Nhiều lỗi 429 | Concurrency hoặc tốc độ gửi vượt quota provider | Giảm worker, giới hạn tốc độ, batch hợp lý và retry có backoff |
-| Bộ nhớ tăng liên tục | Hàng đợi quá lớn hoặc nạp quá nhiều tài liệu cùng lúc | Giới hạn queue, batch size và số job đồng thời |
-| Embedding bị tạo hai lần | Gọi `embed` thủ công rồi gọi `VectorStore.add` cho cùng nội dung | Để vector store tạo embedding hoặc dùng vector tự tạo cho một quy trình lưu tùy chỉnh |
-| Kết quả batch gắn sai tài liệu | Ghép kết quả dựa trên thứ tự hoàn thành của các task song song | Giữ ID ổn định và liên kết từng vector với input tương ứng |
-| Job mất khi ứng dụng restart | Chỉ dùng executor trong bộ nhớ cho công việc quan trọng | Lưu job bền vững hoặc dùng message broker và cơ chế khôi phục |
+| Slow HTTP request responses | Request thread blocks on embedding and database | Measure each stage separately; batch or move long ingestion to background jobs |
+| Degraded WebFlux throughput | `EmbeddingModel`/JDBC calls running on the event loop | Offload blocking sections to a bounded scheduler or use truly non-blocking adapters |
+| Frequent 429 errors | Concurrency or request rate exceeds provider quota | Reduce workers, throttle rate, size batches reasonably, and retry with backoff |
+| Steadily growing memory | Oversized queues or loading too many documents at once | Bound queues, batch sizes, and concurrent jobs |
+| Embeddings generated twice | Calling `embed` manually and then calling `VectorStore.add` for the same content | Let vector store generate embeddings or use custom vectors in a custom persistence flow |
+| Batch results attached to wrong documents | Matching results by completion order of parallel tasks | Keep stable IDs and map each vector to its corresponding input |
+| Jobs lost on application restart | Relying solely on an in-memory executor for critical work | Persist jobs durably or use a message broker with recovery |
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-- API `EmbeddingModel` thông thường là đồng bộ; luồng gọi chờ kết quả từ provider.
-- `VectorStore.add` và `similaritySearch` thường gọi embedding model bên trong, nên cũng có điểm chờ đồng bộ.
-- Batch giúp giảm overhead; chunking quyết định đơn vị nội dung được embedding, còn batching quyết định số input gửi trong một đợt.
-- Executor hữu hạn và rate limiter giúp kiểm soát concurrency, queue và quota của provider.
-- Trong WebFlux, phải chuyển lời gọi đồng bộ và JDBC ra khỏi event-loop.
-- Tác vụ nền quan trọng cần trạng thái và hàng đợi bền vững; `@Async` đơn thuần không bảo đảm job được giữ qua lần restart.
+- The standard `EmbeddingModel` API is synchronous; the calling thread waits for provider results.
+- `VectorStore.add` and `similaritySearch` typically invoke the embedding model internally, introducing synchronous blocking points.
+- Batching reduces overhead; chunking determines the content unit embedded, while batching determines how many inputs are sent together.
+- Bounded executors and rate limiters keep concurrency, queues, and provider quotas under control.
+- In WebFlux, offload synchronous calls and JDBC operations off the event loop.
+- Critical background tasks require durable state and queues; `@Async` alone does not guarantee jobs survive restarts.
 
-Khi bố trí đúng luồng thực thi, ứng dụng có thể tận dụng API đơn giản của `EmbeddingModel` mà vẫn kiểm soát được độ trễ, tải đồng thời, chi phí và độ tin cậy của pipeline embeddings trong Spring AI.
+With proper execution threading, applications can leverage `EmbeddingModel`'s straightforward API while keeping latency, concurrent load, cost, and reliability of the Spring AI embeddings pipeline under control.

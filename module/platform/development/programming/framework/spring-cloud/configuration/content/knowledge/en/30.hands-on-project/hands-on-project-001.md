@@ -1,22 +1,22 @@
-# Dựng Config Server cùng hai client dùng cấu hình chung và riêng
+# Building a Config Server with Two Clients Using Shared and Service-Specific Configuration
 
-Trong bài thực hành này, bạn sẽ dựng một hệ thống nhỏ gồm một Spring Cloud Config Server và hai Spring Boot Config Client: `order-service` và `inventory-service`. Hai service cùng nhận cấu hình nền từ `application.yml`, sau đó nhận cấu hình riêng theo tên ứng dụng và profile. Tất cả dữ liệu được lưu trong một Git repository để có thể review, commit và chọn phiên bản bằng label.
+In this hands-on lab, you will build a small system consisting of one Spring Cloud Config Server and two Spring Boot Config Clients: `order-service` and `inventory-service`. Both services receive baseline configuration from `application.yml`, then receive their own configuration by application name and profile. All configuration data is stored in a Git repository so it can be reviewed, committed, and version-selected using labels.
 
-Kết quả cuối cùng là hai service chạy ở hai cổng khác nhau, cùng hiển thị banner và môi trường từ cấu hình chung nhưng có owner, giới hạn đơn hàng và ngưỡng tồn kho riêng. Bạn cũng sẽ thay đổi Git, yêu cầu từng client refresh và quan sát giá trị mới mà không phải dừng ứng dụng.
+The end result is two services running on different ports, displaying the same banner and environment from shared configuration while having their own owner, order limit, and inventory threshold. You will also modify Git, instruct each client to refresh, and observe the new values without stopping the applications.
 
-## 1. Mục tiêu và kiến trúc
+## 1. Objectives and Architecture
 
-Sau khi hoàn thành, bạn có thể:
+After completing this lab, you will be able to:
 
-- Tạo Config Server bằng `@EnableConfigServer` và cấu hình Git backend.
-- Tạo hai Config Client dùng `spring.config.import`.
-- Tổ chức cấu hình dùng chung, cấu hình riêng theo application và profile.
-- Hiểu precedence giữa `order-service-dev.yml`, `application-dev.yml`, `order-service.yml` và `application.yml`.
-- Xác minh cấu hình bằng HTTP Environment API và endpoint của từng client.
-- Thay đổi Git, commit và refresh từng client bằng Actuator.
-- Chọn profile và Git label khác nhau để tái lập một phiên bản cấu hình.
+- Create a Config Server with `@EnableConfigServer` and configure a Git backend.
+- Create two Config Clients using `spring.config.import`.
+- Organize shared configuration and per-application, per-profile configuration.
+- Understand precedence among `order-service-dev.yml`, `application-dev.yml`, `order-service.yml`, and `application.yml`.
+- Verify configuration via the HTTP Environment API and each client's endpoint.
+- Update Git, commit changes, and refresh each client using Actuator.
+- Select different profiles and Git labels to reproduce a configuration version.
 
-Kiến trúc lab:
+Lab architecture:
 
 ```text
                          Git config-repo
@@ -41,33 +41,33 @@ Kiến trúc lab:
           +----------------+  +--------------------+
 ```
 
-Config Server đọc Git và trả một `Environment` theo application/profile/label. Mỗi client dùng `spring.application.name` để yêu cầu đúng cấu hình của mình. Client không cần biết cấu trúc Git repository; nó chỉ cần địa chỉ Config Server và selector cần dùng.
+Config Server reads Git and returns an `Environment` for a given application/profile/label. Each client uses `spring.application.name` to request its own configuration. The client does not need to know the Git repository structure; it only needs the Config Server address and the selectors to use.
 
-## 2. Phiên bản và công cụ
+## 2. Versions and Tools
 
-Ví dụ sử dụng các bản GA hiện hành tại thời điểm biên soạn:
+The example uses the current GA releases at the time of writing:
 
-| Thành phần | Phiên bản |
+| Component | Version |
 |---|---:|
 | Java | 21 |
 | Spring Boot | 4.2.0 |
 | Spring Cloud release train | 2026.0.0 (Paddington) |
-| Spring Cloud Config | 5.1.0, do BOM quản lý |
-| Maven | 3.9 trở lên |
-| Git | Phiên bản hỗ trợ `git init -b main` |
+| Spring Cloud Config | 5.1.0, managed by BOM |
+| Maven | 3.9 or later |
+| Git | Version supporting `git init -b main` |
 
-Spring Cloud 2026.0.0 tương thích với Spring Boot 4.2.0. Giữ Spring Cloud BOM để các module dùng cùng release train; không tự gán version riêng cho `spring-cloud-config-server` hoặc `spring-cloud-starter-config`.
+Spring Cloud 2026.0.0 is compatible with Spring Boot 4.2.0. Keep the Spring Cloud BOM so modules use the same release train; do not specify an explicit version for `spring-cloud-config-server` or `spring-cloud-starter-config`.
 
-Máy thực hành cần có JDK 21, Maven, Git, `jq` (cho các API assertion trong Bash) và một terminal. Các lệnh có ví dụ PowerShell cho Windows và Bash cho Linux/macOS ở bước cấu hình Git URI.
+The lab machine requires JDK 21, Maven, Git, `jq` (for Bash API assertions), and a terminal. Commands include both Windows PowerShell and Linux/macOS Bash examples for configuring the Git URI.
 
-## 3. Tạo cấu trúc Maven multi-module
+## 3. Create the Multi-Module Maven Structure
 
-Tạo thư mục dự án `spring-cloud-config-lab` với cấu trúc:
+Create the project directory `spring-cloud-config-lab` with the following structure:
 
 ```text
 spring-cloud-config-lab/
 ├── pom.xml
-├── config-repo/                 # Git repository chứa cấu hình
+├── config-repo/                 # Git repository containing configuration
 │   ├── application.yml
 │   ├── application-dev.yml
 │   ├── application-prod.yml
@@ -90,11 +90,11 @@ spring-cloud-config-lab/
     └── src/main/java/com/example/inventory/...
 ```
 
-`config-repo` là một Git repository độc lập với repository chứa source code ứng dụng. Trong production, config repo thường được host trên Git server nội bộ. Với lab, dùng local Git repository để không cần tài khoản Git từ xa.
+`config-repo` is a Git repository independent from the application source code repository. In production, the config repo is typically hosted on an internal Git server. For this lab, use a local Git repository so no remote Git account is needed.
 
-### POM ở thư mục gốc
+### Root POM
 
-Tạo `spring-cloud-config-lab/pom.xml`:
+Create `spring-cloud-config-lab/pom.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -140,13 +140,13 @@ Tạo `spring-cloud-config-lab/pom.xml`:
 </project>
 ```
 
-Parent POM quản lý Spring Boot, Java và Spring Cloud BOM. Ba module kế thừa các version này và không khai báo version lặp lại cho dependency Spring Cloud.
+The parent POM manages Spring Boot, Java, and the Spring Cloud BOM. The three modules inherit these versions and do not repeat version declarations for Spring Cloud dependencies.
 
-## 4. Tạo Config Server
+## 4. Create the Config Server
 
-### Dependency
+### Dependencies
 
-Tạo `config-server/pom.xml`:
+Create `config-server/pom.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -184,9 +184,9 @@ Tạo `config-server/pom.xml`:
 </project>
 ```
 
-### Main class
+### Main Class
 
-Tạo `config-server/src/main/java/com/example/configserver/ConfigServerApplication.java`:
+Create `config-server/src/main/java/com/example/configserver/ConfigServerApplication.java`:
 
 ```java
 package com.example.configserver;
@@ -205,11 +205,11 @@ public class ConfigServerApplication {
 }
 ```
 
-`@EnableConfigServer` bật HTTP API và các Environment Repository backend của Spring Cloud Config Server.
+`@EnableConfigServer` enables the HTTP API and Environment Repository backends of Spring Cloud Config Server.
 
-### Cấu hình Git backend
+### Configure the Git Backend
 
-Tạo `config-server/src/main/resources/application.yml`:
+Create `config-server/src/main/resources/application.yml`:
 
 ```yaml
 server:
@@ -233,17 +233,17 @@ management:
         include: health,info
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `server.port=8888`: cổng mặc định quen thuộc của Config Server.
-- `spring.cloud.config.server.git.uri`: Git repository mà server sẽ đọc; giá trị được truyền từ biến môi trường để URI không phụ thuộc máy.
-- `default-label=main`: dùng branch `main` khi client không gửi label.
-- `refresh-rate=0`: với remote Git, server fetch mỗi lần có request; giá trị dương giới hạn tần suất fetch theo giây và giá trị âm tắt refresh repository. Lab này dùng `file:` URI nên Config Server đọc working tree local trực tiếp, không clone/fetch; do đó `refresh-rate` và `clone-on-start` không được thực hành ở đây.
-- `health,info`: chỉ expose các endpoint Actuator cơ bản của Config Server trong lab.
+- `server.port=8888`: the standard default port for Config Server.
+- `spring.cloud.config.server.git.uri`: the Git repository the server will read; the value is passed via an environment variable so the URI is machine-independent.
+- `default-label=main`: uses branch `main` when the client does not specify a label.
+- `refresh-rate=0`: with remote Git, the server fetches on every request; positive values throttle fetch frequency in seconds and negative values disable repository refresh. This lab uses a `file:` URI so Config Server reads the local working tree directly without cloning or fetching; therefore `refresh-rate` and `clone-on-start` are not exercised here.
+- `health,info`: exposes only basic Actuator endpoints on Config Server for the lab.
 
-## 5. Tạo Git config repository
+## 5. Create the Git Config Repository
 
-Từ thư mục gốc dự án, tạo repository và branch `main`:
+From the project root directory, create the repository and `main` branch:
 
 ```bash
 mkdir config-repo
@@ -251,25 +251,25 @@ cd config-repo
 git init -b main
 ```
 
-Nếu Git quá cũ chưa hỗ trợ `git init -b`, chạy `git init` rồi tạo branch bằng `git switch -c main`.
+If your Git version is too old to support `git init -b`, run `git init` and then create the branch with `git switch -c main`.
 
-### Cấu hình chung cho mọi application
+### Shared Configuration for All Applications
 
-Tạo `config-repo/application.yml`:
+Create `config-repo/application.yml`:
 
 ```yaml
 platform:
-  banner: "Cấu hình dùng chung cho toàn hệ thống"
+  banner: "Shared configuration for the entire system"
   support-email: "support@example.test"
   environment: "default"
   audit-enabled: true
 ```
 
-Tên `application` là context chung. Cả `order-service` và `inventory-service` đều có thể nhận các thuộc tính `platform.*` từ file này.
+The name `application` is the shared context. Both `order-service` and `inventory-service` can receive the `platform.*` properties from this file.
 
-### Cấu hình chung theo profile
+### Shared Configuration by Profile
 
-Tạo `config-repo/application-dev.yml`:
+Create `config-repo/application-dev.yml`:
 
 ```yaml
 platform:
@@ -278,7 +278,7 @@ platform:
   precedence-probe: "from-shared-dev"
 ```
 
-Tạo `config-repo/application-prod.yml`:
+Create `config-repo/application-prod.yml`:
 
 ```yaml
 platform:
@@ -286,11 +286,11 @@ platform:
   audit-enabled: true
 ```
 
-Hai file này ghi đè một phần cấu hình chung khi client dùng profile tương ứng. Chúng không cần lặp lại `banner` hoặc `support-email` vì các khóa đó vẫn được lấy từ `application.yml`.
+These two files partially override the shared configuration when clients use the corresponding profile. They do not need to repeat `banner` or `support-email` because those keys are still loaded from `application.yml`.
 
-### Cấu hình riêng cho order-service
+### Service-Specific Configuration for order-service
 
-Tạo `config-repo/order-service.yml`:
+Create `config-repo/order-service.yml`:
 
 ```yaml
 service:
@@ -305,7 +305,7 @@ orders:
   reservation-window: 15m
 ```
 
-Tạo `config-repo/order-service-dev.yml`:
+Create `config-repo/order-service-dev.yml`:
 
 ```yaml
 orders:
@@ -313,7 +313,7 @@ orders:
   reservation-window: 30m
 ```
 
-Tạo `config-repo/order-service-prod.yml`:
+Create `config-repo/order-service-prod.yml`:
 
 ```yaml
 orders:
@@ -321,9 +321,9 @@ orders:
   reservation-window: 5m
 ```
 
-### Cấu hình riêng cho inventory-service
+### Service-Specific Configuration for inventory-service
 
-Tạo `config-repo/inventory-service.yml`:
+Create `config-repo/inventory-service.yml`:
 
 ```yaml
 service:
@@ -334,7 +334,7 @@ inventory:
   reservation-ttl: 15m
 ```
 
-Tạo `config-repo/inventory-service-dev.yml`:
+Create `config-repo/inventory-service-dev.yml`:
 
 ```yaml
 inventory:
@@ -342,7 +342,7 @@ inventory:
   reservation-ttl: 30m
 ```
 
-Tạo `config-repo/inventory-service-prod.yml`:
+Create `config-repo/inventory-service-prod.yml`:
 
 ```yaml
 inventory:
@@ -350,24 +350,24 @@ inventory:
   reservation-ttl: 10m
 ```
 
-### Sơ đồ precedence của các file
+### File Precedence Diagram
 
-Khi `order-service` yêu cầu profile `dev`, Config Server tìm các nguồn theo mức độ cụ thể:
+When `order-service` requests the `dev` profile, Config Server looks up sources in order of specificity:
 
 ```text
-Ưu tiên cao
+High precedence
   order-service-dev.yml   (application + profile)
   application-dev.yml     (shared + profile)
   order-service.yml       (application)
   application.yml         (shared)
-Ưu tiên thấp
+Low precedence
 ```
 
-Với `inventory-service`, thứ tự tương ứng là `inventory-service-dev.yml`, `application-dev.yml`, `inventory-service.yml`, rồi `application.yml`. Nếu nhiều nguồn khai báo cùng một key, nguồn đứng trước thắng. Bài lab cố ý khai báo `platform.precedence-probe` trong cả `application-dev.yml` (`from-shared-dev`) và `order-service.yml` (`from-order-default`). Khi `order-service` chạy profile `dev`, giá trị `from-shared-dev` phải thắng vì shared profile-specific source có độ ưu tiên cao hơn application-specific default source.
+For `inventory-service`, the corresponding order is `inventory-service-dev.yml`, `application-dev.yml`, `inventory-service.yml`, then `application.yml`. If multiple sources declare the same key, the source appearing earlier wins. The lab intentionally defines `platform.precedence-probe` in both `application-dev.yml` (`from-shared-dev`) and `order-service.yml` (`from-order-default`). When `order-service` runs with the `dev` profile, `from-shared-dev` must win because the shared profile-specific source has higher precedence than the application-specific default source.
 
-### Commit cấu hình ban đầu
+### Commit Initial Configuration
 
-Trong thư mục `config-repo`, commit các file:
+Inside `config-repo`, commit the files:
 
 ```bash
 git config --local user.name "Config Lab"
@@ -377,9 +377,9 @@ git commit -m "Add shared and service configuration"
 git tag v1.0.0
 ```
 
-Đặt `user.name` và `user.email` ở cấp repository để Git có thông tin tác giả khi commit; thay bằng tên/email phù hợp với môi trường thực hành. Tag `v1.0.0` được tạo ngay sau commit ban đầu nên giữ snapshot cấu hình trước các thay đổi tiếp theo.
+Set `user.name` and `user.email` at the repository level so Git has author information for commits; replace them with values suited to your lab environment. Tag `v1.0.0` is created immediately after the initial commit so it preserves a configuration snapshot before subsequent changes.
 
-Kiểm tra branch, commit và tag:
+Verify the branch, commit, and tag:
 
 ```bash
 git branch --show-current
@@ -388,11 +388,11 @@ git rev-parse HEAD
 git rev-parse v1.0.0
 ```
 
-Kết quả branch cần là `main`; ngay sau commit đầu, hai lệnh `rev-parse` phải trả cùng một commit ID.
+The branch must be `main`; right after the first commit, both `rev-parse` commands must return the same commit ID.
 
-## 6. Trỏ Config Server tới local Git repository
+## 6. Point Config Server to the Local Git Repository
 
-Config Server cần một Git URI tuyệt đối có thể đọc từ tiến trình đang chạy. Mở terminal mới tại thư mục gốc `spring-cloud-config-lab`.
+Config Server needs an absolute Git URI readable from the running process. Open a new terminal at the `spring-cloud-config-lab` root directory.
 
 ### Windows PowerShell
 
@@ -402,7 +402,7 @@ $env:CONFIG_REPO_URI = ([System.Uri]::new($repoPath)).AbsoluteUri
 mvn -pl config-server spring-boot:run
 ```
 
-`System.Uri.AbsoluteUri` tạo URI file hợp lệ và percent-encode khoảng trắng cùng ký tự dành riêng trong path, ví dụ `#` thành `%23` và `?` thành `%3F`.
+`System.Uri.AbsoluteUri` produces a valid file URI and percent-encodes spaces and reserved path characters, such as `#` to `%23` and `?` to `%3F`.
 
 ### Linux/macOS Bash
 
@@ -415,35 +415,35 @@ export CONFIG_REPO_URI="file://${repo_path}"
 mvn -pl config-server spring-boot:run
 ```
 
-Ví dụ Bash yêu cầu đường dẫn không có khoảng trắng, `#` hoặc `?`; nếu cần dùng các ký tự này, hãy percent-encode chúng trong URI (ví dụ `%20`, `%23`, `%3F`). Giữ terminal này mở. Nếu biến `CONFIG_REPO_URI` không tồn tại hoặc URI sai, Config Server không thể đọc Git repository.
+The Bash example requires a path without spaces, `#`, or `?`; if you must use those characters, percent-encode them in the URI (for example `%20`, `%23`, `%3F`). Keep this terminal open. If `CONFIG_REPO_URI` is missing or the URI is invalid, Config Server cannot read the Git repository.
 
-Với URI `file:`, Config Server đọc trực tiếp Git repository tại đường dẫn local và không clone repository sang working copy riêng. Commit mới trên local repo được thấy ở request tiếp theo. Vì vậy lab này không kiểm chứng clone ban đầu, `clone-on-start` hay chu kỳ fetch `refresh-rate`; muốn thực hành các hành vi đó, hãy chuyển `uri` sang remote Git qua HTTPS/SSH. Local `file:` repository chỉ phù hợp cho lab; production nên dùng remote Git với credential được quản lý.
+With a `file:` URI, Config Server reads the Git repository directly at the local path and does not clone the repository into a separate working copy. New commits on the local repo are visible on the next request. Therefore this lab does not verify initial cloning, `clone-on-start`, or the `refresh-rate` fetch interval; to practice those behaviors, switch `uri` to a remote Git repository over HTTPS/SSH. A local `file:` repository is only suitable for labs; production should use a remote Git repository with managed credentials.
 
-## 7. Kiểm tra Config Server trước khi chạy client
+## 7. Verify Config Server Before Running Clients
 
-Gọi trực tiếp Environment API:
+Call the Environment API directly:
 
 ```bash
 curl http://localhost:8888/order-service/dev/main
 curl http://localhost:8888/inventory-service/dev/main
 ```
 
-Nếu dùng PowerShell:
+In PowerShell:
 
 ```powershell
 Invoke-RestMethod http://localhost:8888/order-service/dev/main |
     ConvertTo-Json -Depth 10
 ```
 
-Response là JSON có `name`, `profiles`, `label`, `version` và `propertySources`. Kiểm tra:
+The response is JSON containing `name`, `profiles`, `label`, `version`, and `propertySources`. Verify:
 
-- Request order trả `name=order-service` và profile `dev`.
-- Request inventory trả `name=inventory-service` và profile `dev`.
-- Cả hai có property source dùng chung từ `application.yml` và `application-dev.yml`.
-- Mỗi response có property source riêng của service tương ứng.
-- `orders.max-items` và `inventory.low-stock-threshold` có giá trị riêng theo service/profile.
+- The order request returns `name=order-service` and profile `dev`.
+- The inventory request returns `name=inventory-service` and profile `dev`.
+- Both include the shared property sources from `application.yml` and `application-dev.yml`.
+- Each response includes the dedicated property sources of the respective service.
+- `orders.max-items` and `inventory.low-stock-threshold` have values specific to each service/profile.
 
-Có thể kiểm tra chính xác các giá trị trong `propertySources[].source` bằng `jq`. Ví dụ dưới đây lấy giá trị đầu tiên của một key theo thứ tự property source, đồng thời xác nhận cả hai nguồn xung đột đều có mặt:
+You can assert exact values in `propertySources[].source` with `jq`. The example below takes the first value of a key according to property source order while confirming both conflicting sources are present:
 
 ```bash
 curl --fail --silent --show-error http://localhost:8888/order-service/dev/main \
@@ -452,7 +452,7 @@ curl --fail --silent --show-error http://localhost:8888/order-service/dev/main \
       .name == "order-service"
       and .profiles == ["dev"]
       and .label == "main"
-      and effective("platform.banner") == "Cấu hình dùng chung cho toàn hệ thống"
+      and effective("platform.banner") == "Shared configuration for the entire system"
       and effective("orders.max-items") == 50
       and any(.propertySources[]; (.name | contains("application-dev.yml")) and .source["platform.precedence-probe"] == "from-shared-dev")
       and any(.propertySources[]; (.name | contains("order-service.yml")) and .source["platform.precedence-probe"] == "from-order-default")
@@ -460,7 +460,7 @@ curl --fail --silent --show-error http://localhost:8888/order-service/dev/main \
     '
 ```
 
-Với inventory-service, có thể xác nhận cấu hình riêng và giá trị dùng chung:
+For `inventory-service`, you can verify its specific configuration and shared values:
 
 ```bash
 curl --fail --silent --show-error http://localhost:8888/inventory-service/dev/main \
@@ -473,7 +473,7 @@ curl --fail --silent --show-error http://localhost:8888/inventory-service/dev/ma
     '
 ```
 
-Git backend đặt commit được đọc vào trường `Environment.version`. So sánh nó với `HEAD` của local config repository để xác nhận Config Server đang trả đúng commit:
+The Git backend populates the commit it read in `Environment.version`. Compare it against `HEAD` of the local config repository to confirm Config Server is returning the expected commit:
 
 ```bash
 expected_version="$(git -C config-repo rev-parse HEAD)"
@@ -481,15 +481,15 @@ actual_version="$(curl --fail --silent --show-error http://localhost:8888/order-
 test "$actual_version" = "$expected_version" && echo "Config Server version matches Git HEAD"
 ```
 
-Nếu endpoint trả HTTP 200 nhưng `propertySources` rỗng, kiểm tra `name`, profile, label và repository. Mặc định `spring.cloud.config.server.accept-empty=true`, nên application không tồn tại thường trả Environment rỗng với HTTP 200. Chỉ khi đặt `spring.cloud.config.server.accept-empty=false`, application không tồn tại mới được trả HTTP 404. Label không tồn tại và lỗi backend là các trường hợp riêng; xem response và log để xác định nguyên nhân, không quy mọi HTTP 404 cho cùng một lỗi.
+If the endpoint returns HTTP 200 with empty `propertySources`, check `name`, profile, label, and repository. By default `spring.cloud.config.server.accept-empty=true`, so a non-existent application normally returns an empty `Environment` with HTTP 200. Only when `spring.cloud.config.server.accept-empty=false` is set does a non-existent application return HTTP 404. A non-existent label and backend errors are separate cases; inspect the response and logs to determine the cause instead of attributing every HTTP 404 to the same error.
 
-Nếu Config Server chưa khởi động, xem log đọc repository thay vì tiếp tục chạy client.
+If Config Server has not started properly, inspect the repository-reading logs rather than continuing to run the clients.
 
-## 8. Tạo order-service
+## 8. Create order-service
 
 ### POM
 
-Tạo `order-service/pom.xml`:
+Create `order-service/pom.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -531,9 +531,9 @@ Tạo `order-service/pom.xml`:
 </project>
 ```
 
-### Main class
+### Main Class
 
-Tạo `order-service/src/main/java/com/example/orders/OrderServiceApplication.java`:
+Create `order-service/src/main/java/com/example/orders/OrderServiceApplication.java`:
 
 ```java
 package com.example.orders;
@@ -552,9 +552,9 @@ public class OrderServiceApplication {
 }
 ```
 
-### Class nhận cấu hình dùng chung
+### Class Binding Shared Configuration
 
-Tạo `order-service/src/main/java/com/example/orders/config/PlatformProperties.java`:
+Create `order-service/src/main/java/com/example/orders/config/PlatformProperties.java`:
 
 ```java
 package com.example.orders.config;
@@ -580,9 +580,9 @@ public class PlatformProperties {
 }
 ```
 
-### Class nhận cấu hình riêng của service
+### Classes Binding Service-Specific Configuration
 
-Tạo `order-service/src/main/java/com/example/orders/config/ServiceProperties.java`:
+Create `order-service/src/main/java/com/example/orders/config/ServiceProperties.java`:
 
 ```java
 package com.example.orders.config;
@@ -599,7 +599,7 @@ public class ServiceProperties {
 }
 ```
 
-Tạo `order-service/src/main/java/com/example/orders/config/OrderProperties.java`:
+Create `order-service/src/main/java/com/example/orders/config/OrderProperties.java`:
 
 ```java
 package com.example.orders.config;
@@ -625,11 +625,11 @@ public class OrderProperties {
 }
 ```
 
-Các class trên dùng JavaBean getter/setter để Spring Boot bind và Spring Cloud có thể rebind cấu hình khi refresh.
+These classes use JavaBean getters/setters so Spring Boot can bind properties and Spring Cloud can rebind configuration upon refresh.
 
-### Controller hiển thị cấu hình đã bind
+### Controller Exposing Bound Configuration
 
-Tạo `order-service/src/main/java/com/example/orders/OrderConfigController.java`:
+Create `order-service/src/main/java/com/example/orders/OrderConfigController.java`:
 
 ```java
 package com.example.orders;
@@ -674,11 +674,11 @@ public class OrderConfigController {
 }
 ```
 
-Controller đọc trực tiếp các bean cấu hình. Endpoint chỉ trả các giá trị không nhạy cảm để bạn quan sát kết quả của Config Client.
+The controller reads the configuration beans directly. The endpoint returns only non-sensitive values so you can observe the Config Client result.
 
-### Cấu hình local của order-service
+### Local Configuration for order-service
 
-Tạo `order-service/src/main/resources/application.yml`:
+Create `order-service/src/main/resources/application.yml`:
 
 ```yaml
 server:
@@ -702,13 +702,13 @@ management:
         include: health,refresh
 ```
 
-`spring.config.import` không có tiền tố `optional:` nên Config Server là dependency bắt buộc trong lab: nếu không lấy được cấu hình, ứng dụng sẽ fail khi khởi động. `spring.application.name` xác định file riêng mà Config Server tìm. `spring.profiles.active=dev` kích hoạt file profile-specific. `spring.cloud.config.label=main` chọn branch `main` trong Git.
+`spring.config.import` has no `optional:` prefix, making Config Server a required dependency in the lab: if configuration cannot be retrieved, the application fails at startup. `spring.application.name` determines the service-specific files Config Server looks up. `spring.profiles.active=dev` activates profile-specific files. `spring.cloud.config.label=main` selects the `main` branch in Git.
 
-## 9. Tạo inventory-service
+## 9. Create inventory-service
 
 ### POM
 
-Tạo `inventory-service/pom.xml`:
+Create `inventory-service/pom.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -750,9 +750,9 @@ Tạo `inventory-service/pom.xml`:
 </project>
 ```
 
-### Main class
+### Main Class
 
-Tạo `inventory-service/src/main/java/com/example/inventory/InventoryServiceApplication.java`:
+Create `inventory-service/src/main/java/com/example/inventory/InventoryServiceApplication.java`:
 
 ```java
 package com.example.inventory;
@@ -771,9 +771,9 @@ public class InventoryServiceApplication {
 }
 ```
 
-### Các class cấu hình
+### Configuration Classes
 
-Tạo `inventory-service/src/main/java/com/example/inventory/config/PlatformProperties.java`:
+Create `inventory-service/src/main/java/com/example/inventory/config/PlatformProperties.java`:
 
 ```java
 package com.example.inventory.config;
@@ -799,7 +799,7 @@ public class PlatformProperties {
 }
 ```
 
-Tạo `inventory-service/src/main/java/com/example/inventory/config/ServiceProperties.java`:
+Create `inventory-service/src/main/java/com/example/inventory/config/ServiceProperties.java`:
 
 ```java
 package com.example.inventory.config;
@@ -816,7 +816,7 @@ public class ServiceProperties {
 }
 ```
 
-Tạo `inventory-service/src/main/java/com/example/inventory/config/InventoryProperties.java`:
+Create `inventory-service/src/main/java/com/example/inventory/config/InventoryProperties.java`:
 
 ```java
 package com.example.inventory.config;
@@ -841,9 +841,9 @@ public class InventoryProperties {
 }
 ```
 
-### Controller hiển thị cấu hình đã bind
+### Controller Exposing Bound Configuration
 
-Tạo `inventory-service/src/main/java/com/example/inventory/InventoryConfigController.java`:
+Create `inventory-service/src/main/java/com/example/inventory/InventoryConfigController.java`:
 
 ```java
 package com.example.inventory;
@@ -887,9 +887,9 @@ public class InventoryConfigController {
 }
 ```
 
-### Cấu hình local của inventory-service
+### Local Configuration for inventory-service
 
-Tạo `inventory-service/src/main/resources/application.yml`:
+Create `inventory-service/src/main/resources/application.yml`:
 
 ```yaml
 server:
@@ -913,21 +913,21 @@ management:
         include: health,refresh
 ```
 
-Hai client dùng cùng Config Server, profile và label. Tên ứng dụng khác nhau khiến chúng nhận các property source riêng khác nhau.
+Both clients use the same Config Server, profile, and label. Their different application names cause them to receive different service-specific property sources.
 
-## 10. Khởi động toàn bộ hệ thống
+## 10. Start the Entire System
 
-Bạn cần ba terminal. Đảm bảo Config Server đã chạy ở terminal thứ nhất.
+You need three terminals. Make sure Config Server is already running in the first terminal.
 
 ### Terminal 2: order-service
 
-Tại thư mục gốc Maven project:
+At the Maven project root directory:
 
 ```bash
 mvn -pl order-service spring-boot:run
 ```
 
-Service lắng nghe tại `http://localhost:8081`.
+The service listens on `http://localhost:8081`.
 
 ### Terminal 3: inventory-service
 
@@ -935,13 +935,13 @@ Service lắng nghe tại `http://localhost:8081`.
 mvn -pl inventory-service spring-boot:run
 ```
 
-Service lắng nghe tại `http://localhost:8082`.
+The service listens on `http://localhost:8082`.
 
-Nếu một client dừng ở giai đoạn Config Data, kiểm tra log để biết nó không kết nối được Config Server, sai profile/label hay không tìm thấy cấu hình. Vì import đang bắt buộc, client sẽ không âm thầm chạy với một bộ cấu hình thiếu.
+If a client stops during the Config Data phase, check the logs to see whether it failed to connect to Config Server, had the wrong profile/label, or could not find configuration. Because the import is mandatory, the client will not silently start with a missing configuration set.
 
-## 11. Kiểm tra kết quả của hai client
+## 11. Verify the Output of Both Clients
 
-Gọi hai endpoint:
+Call both endpoints:
 
 ```bash
 curl http://localhost:8081/demo/config
@@ -957,11 +957,11 @@ Invoke-RestMethod http://localhost:8082/demo/config |
     ConvertTo-Json -Depth 5
 ```
 
-Kết quả mong đợi của order-service tương tự:
+Expected output for `order-service` looks like:
 
 ```json
 {
-  "banner": "Cấu hình dùng chung cho toàn hệ thống",
+  "banner": "Shared configuration for the entire system",
   "supportEmail": "support@example.test",
   "environment": "development",
   "auditEnabled": false,
@@ -972,11 +972,11 @@ Kết quả mong đợi của order-service tương tự:
 }
 ```
 
-Kết quả mong đợi của inventory-service tương tự:
+Expected output for `inventory-service` looks like:
 
 ```json
 {
-  "banner": "Cấu hình dùng chung cho toàn hệ thống",
+  "banner": "Shared configuration for the entire system",
   "supportEmail": "support@example.test",
   "environment": "development",
   "auditEnabled": false,
@@ -986,18 +986,18 @@ Kết quả mong đợi của inventory-service tương tự:
 }
 ```
 
-`PT30M` là cách `java.time.Duration` biểu diễn 30 phút theo ISO-8601. Cả hai service có cùng banner, email, environment và audit flag vì chúng đến từ cấu hình chung. `owner`, giới hạn đơn hàng và ngưỡng tồn kho khác nhau vì chúng đến từ file riêng của từng application.
+`PT30M` is the ISO-8601 representation of 30 minutes used by `java.time.Duration`. Both services share the same banner, email, environment, and audit flag because those come from shared configuration. `owner`, the order limit, and the low-stock threshold differ because they come from each application's own files.
 
-## 12. Quan sát thứ tự property source
+## 12. Observe Property Source Ordering
 
-Gọi Config Server cho từng client:
+Query Config Server for each client:
 
 ```bash
 curl http://localhost:8888/order-service/dev/main
 curl http://localhost:8888/inventory-service/dev/main
 ```
 
-Trong `propertySources`, bạn sẽ thấy các nguồn cụ thể của service và các nguồn dùng chung. Với order-service, thứ tự thường có dạng:
+In `propertySources`, you will see service-specific sources and shared sources. For `order-service`, the order typically looks like:
 
 ```text
 order-service-dev.yml
@@ -1006,7 +1006,7 @@ order-service.yml
 application.yml
 ```
 
-Với inventory-service:
+For `inventory-service`:
 
 ```text
 inventory-service-dev.yml
@@ -1015,42 +1015,42 @@ inventory-service.yml
 application.yml
 ```
 
-Nguồn đứng trước có độ ưu tiên cao hơn. `orders.max-items` có trong `order-service-dev.yml` và `order-service.yml`, nên giá trị `50` từ application-profile source thắng giá trị `25` từ application-default source. Quan trọng hơn, `platform.precedence-probe` có trong cả `application-dev.yml` và `order-service.yml`; giá trị `from-shared-dev` từ shared-profile source thắng `from-order-default` từ application-default source. Trong khi đó `platform.banner` không có ở các file riêng nên được lấy từ `application.yml`.
+An earlier source has higher precedence. `orders.max-items` appears in both `order-service-dev.yml` and `order-service.yml`, so the value `50` from the application-profile source overrides `25` from the application-default source. More importantly, `platform.precedence-probe` appears in both `application-dev.yml` and `order-service.yml`; the value `from-shared-dev` from the shared-profile source overrides `from-order-default` from the application-default source. Meanwhile, `platform.banner` is absent from the service-specific files, so it is resolved from `application.yml`.
 
-Hãy kiểm tra response thực tế để xác nhận thứ tự property source của phiên bản/backend đang chạy.
+Inspect the actual response to confirm the property source ordering of your running version/backend.
 
-## 13. Thay đổi cấu hình và refresh client
+## 13. Modify Configuration and Refresh Clients
 
-### Thay đổi cấu hình chung
+### Update Shared Configuration
 
-Mở `config-repo/application.yml` và đổi banner:
+Open `config-repo/application.yml` and change the banner:
 
 ```yaml
 platform:
-  banner: "Cấu hình chung đã được cập nhật"
+  banner: "Shared configuration has been updated"
   support-email: "support@example.test"
   environment: "default"
   audit-enabled: true
 ```
 
-Commit thay đổi trong `config-repo`:
+Commit the change in `config-repo`:
 
 ```bash
 git add application.yml
 git commit -m "Update shared platform banner"
 ```
 
-Vì lab dùng `file:` URI, Config Server đọc trực tiếp local repository nên request kế tiếp sẽ thấy commit mới mà không cần fetch. `refresh-rate: 0` chỉ có ý nghĩa với remote Git. Xác minh server trước:
+Because the lab uses a `file:` URI, Config Server reads the local repository directly, so the next request sees the new commit without needing to fetch. `refresh-rate: 0` only applies to remote Git. Verify the server first:
 
 ```bash
 curl http://localhost:8888/order-service/dev/main
 ```
 
-Tìm banner mới trong response. Nếu server chưa thấy thay đổi, kiểm tra commit, branch `main`, URI Git và log Config Server.
+Look for the new banner in the response. If the server does not reflect the change yet, check the commit, `main` branch, Git URI, and Config Server logs.
 
-### Refresh từng client
+### Refresh Each Client
 
-Actuator đã được thêm vào hai client và endpoint `refresh` đã được expose. Gửi POST rỗng:
+Actuator has been added to both clients and the `refresh` endpoint is exposed. Send an empty POST request:
 
 ```bash
 curl -X POST http://localhost:8081/actuator/refresh
@@ -1064,11 +1064,11 @@ Invoke-RestMethod -Method Post -Uri http://localhost:8081/actuator/refresh
 Invoke-RestMethod -Method Post -Uri http://localhost:8082/actuator/refresh
 ```
 
-Gọi lại hai endpoint `/demo/config`. Cả hai service cần hiển thị banner mới. Trong lab này, bạn gọi refresh riêng từng client. Khi có nhiều instance, Spring Cloud Bus có thể phát một refresh event đến nhiều client thông qua broker; Bus là bước mở rộng tiếp theo, không cần thiết cho project cơ bản này.
+Call both `/demo/config` endpoints again. Both services should display the new banner. In this lab, you trigger refresh on each client individually. When multiple instances exist, Spring Cloud Bus can broadcast a refresh event to many clients via a message broker; Bus is a follow-on extension and is unnecessary for this basic project.
 
-## 14. Thử profile `prod`
+## 14. Try the `prod` Profile
 
-Hai client hiện đang dùng profile `dev`. Để thấy cấu hình profile khác, dừng order-service hiện tại và chạy lại với profile `prod`.
+Both clients are currently using the `dev` profile. To see a different profile's configuration, stop the running `order-service` and restart it with the `prod` profile.
 
 PowerShell:
 
@@ -1083,24 +1083,24 @@ Bash:
 SPRING_PROFILES_ACTIVE=prod mvn -pl order-service spring-boot:run
 ```
 
-Gọi endpoint order-service. Các giá trị mong đợi:
+Call the `order-service` endpoint. Expected values:
 
-- `environment=production` và `auditEnabled=true` từ `application-prod.yml`.
-- `maxItems=100` và `reservationWindow=PT5M` từ `order-service-prod.yml`.
-- `owner=order-team` và `currency=VND` vẫn lấy từ `order-service.yml`.
-- `banner` và `supportEmail` vẫn lấy từ `application.yml`.
+- `environment=production` and `auditEnabled=true` from `application-prod.yml`.
+- `maxItems=100` and `reservationWindow=PT5M` from `order-service-prod.yml`.
+- `owner=order-team` and `currency=VND` still come from `order-service.yml`.
+- `banner` and `supportEmail` still come from `application.yml`.
 
-Sau khi thử, dừng service và xóa biến môi trường trong PowerShell:
+After testing, stop the service and clear the environment variable in PowerShell:
 
 ```powershell
 Remove-Item Env:SPRING_PROFILES_ACTIVE
 ```
 
-Profile chọn tập hợp cấu hình theo môi trường. Nó không phải label và không tạo một Git branch mới.
+A profile selects an environment-specific configuration variant. It is not a label and does not create a new Git branch.
 
-## 15. Thử Git label để tái lập cấu hình
+## 15. Try a Git Label to Reproduce Configuration
 
-Label của Git backend có thể là branch, tag hoặc commit ID. Tag `v1.0.0` đã được tạo ngay sau commit cấu hình ban đầu ở bước 5. Không tạo lại tag sau khi thay đổi banner. Sau khi commit bản mới trên branch `main`, xác nhận tag vẫn trỏ tới snapshot cũ:
+A Git backend label can be a branch, tag, or commit ID. Tag `v1.0.0` was created right after the initial configuration commit in step 5. Do not re-create the tag after changing the banner. After committing the new banner on branch `main`, verify that the tag still points to the old snapshot:
 
 ```bash
 git rev-parse v1.0.0
@@ -1109,82 +1109,82 @@ curl http://localhost:8888/order-service/dev/main
 curl http://localhost:8888/order-service/dev/v1.0.0
 ```
 
-Sau commit banner mới, `git rev-parse v1.0.0` và `git rev-parse HEAD` phải khác nhau. Response dùng `main` nhận cấu hình mới; response dùng `v1.0.0` vẫn nhận snapshot tại commit ban đầu. Để client dùng tag, đặt `spring.cloud.config.label: v1.0.0` trong cấu hình local hoặc truyền property tương ứng khi khởi chạy.
+After committing the new banner, `git rev-parse v1.0.0` and `git rev-parse HEAD` must differ. The response using `main` receives the new configuration; the response using `v1.0.0` still receives the snapshot from the initial commit. To make a client use the tag, set `spring.cloud.config.label: v1.0.0` in local configuration or pass the corresponding property at startup.
 
-Profile `dev` xác định biến thể môi trường; label `v1.0.0` xác định revision Git. Có thể kết hợp cả hai để tái lập cấu hình của một ứng dụng ở một môi trường và một phiên bản repository.
+Profile `dev` selects the environment variant; label `v1.0.0` selects the Git revision. Both can be combined to reproduce an application's configuration for a specific environment and repository version.
 
 ## 16. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Config Server không đọc được repository | `CONFIG_REPO_URI` thiếu/sai, thư mục chưa phải Git repo hoặc branch không tồn tại | Kiểm tra biến môi trường, `git status`, branch `main` và URI `file:///...` |
-| Config Server trả HTTP 200 nhưng Environment rỗng | Application không tồn tại và `accept-empty` đang mặc định `true`, hoặc không có property source khớp | Kiểm tra `name`, profile, label và repository; đặt `spring.cloud.config.server.accept-empty=false` nếu muốn application không tồn tại trả 404 |
-| Config Server trả 404 | Có thể đã đặt `accept-empty=false`, label/backend không hợp lệ hoặc request path sai | Kiểm tra `accept-empty`, URL `/{application}/{profile}/{label}`, log backend và tên file |
-| Client không khởi động | Config Server chưa chạy hoặc import bắt buộc không kết nối được | Khởi động Config Server trước, kiểm tra `localhost:8888` và log client |
-| Client gọi nhầm `localhost:8888` | Client chạy trong container khác hoặc máy khác | Dùng hostname/service name có thể truy cập từ môi trường client |
-| Cấu hình chung có nhưng cấu hình riêng không có | `spring.application.name` sai hoặc file application-specific đặt sai tên | Dùng đúng `order-service`/`inventory-service` và đúng dấu gạch nối |
-| Profile không ghi đè giá trị | Profile chưa active hoặc file profile-specific sai tên | Kiểm tra `spring.profiles.active` và tên `*-dev.yml`/`*-prod.yml` |
-| Client nhận giá trị cũ sau Git commit | Config Server chưa đọc revision mới hoặc client chưa refresh | Với `file:` URI, kiểm tra local HEAD và server response; sau đó POST `/actuator/refresh` |
-| Một client đổi nhưng client kia chưa đổi | Chỉ một client được refresh | Gửi refresh đến client còn lại; Bus chưa được bật trong lab này |
-| `Duration` không bind được | Value không đúng cú pháp thời lượng | Dùng dạng `15m`, `30s`, `2h` hoặc ISO-8601 hợp lệ |
-| `application.yml` ghi đè file riêng | Tên file hoặc thứ tự property source không đúng dự kiến | Xem `propertySources` trong response Config Server và sửa tên/context |
-| Tag label trả 404 | Tag chưa được tạo hoặc server không nhìn thấy tag | Chạy `git tag --list` trong config repo và kiểm tra URI/branch |
+| Config Server cannot read repository | `CONFIG_REPO_URI` is missing/incorrect, directory is not a Git repo, or branch does not exist | Check the environment variable, `git status`, `main` branch, and `file:///...` URI |
+| Config Server returns HTTP 200 with empty Environment | Application does not exist and `accept-empty` defaults to `true`, or no matching property sources | Check `name`, profile, label, and repository; set `spring.cloud.config.server.accept-empty=false` if non-existent applications should return 404 |
+| Config Server returns 404 | `accept-empty=false` may be set, invalid label/backend, or wrong request path | Check `accept-empty`, `/{application}/{profile}/{label}` URL, backend logs, and filenames |
+| Client fails to start | Config Server is not running or mandatory import cannot connect | Start Config Server first, verify `localhost:8888`, and check client logs |
+| Client calls wrong `localhost:8888` | Client runs in a different container or host | Use a hostname/service name reachable from the client environment |
+| Shared configuration works but service-specific configuration is missing | Incorrect `spring.application.name` or misnamed application-specific file | Use exact `order-service`/`inventory-service` names with proper hyphens |
+| Profile does not override values | Profile is not active or profile-specific file is misnamed | Check `spring.profiles.active` and `*-dev.yml`/`*-prod.yml` filenames |
+| Client receives stale values after Git commit | Config Server has not read the new revision or client has not refreshed | With a `file:` URI, check local HEAD and server response; then POST `/actuator/refresh` |
+| One client updates while the other does not | Only one client was refreshed | Send refresh to the remaining client; Bus is not enabled in this lab |
+| `Duration` fails to bind | Value uses invalid duration syntax | Use valid forms such as `15m`, `30s`, `2h`, or ISO-8601 |
+| `application.yml` overrides service-specific file | Unexpected filename or property source order | Inspect `propertySources` in Config Server's response and fix filenames/context |
+| Tag label returns 404 | Tag was not created or server cannot see the tag | Run `git tag --list` in the config repo and verify URI/branch |
 
-## 17. Mở rộng và đưa mô hình vào production
+## 17. Extending and Moving the Pattern to Production
 
-Lab dùng local Git repository và Config Server không xác thực để tập trung vào luồng cấu hình. Trước khi triển khai thật:
+The lab uses a local Git repository and an unauthenticated Config Server to focus on the configuration flow. Before deploying to production:
 
-- Đưa config repo lên Git server có backup, audit và review thay đổi.
-- Dùng HTTPS hoặc SSH; xác minh TLS/SSH host key và cấp credential read-only cho Config Server.
-- Không commit password, token, private key hoặc dữ liệu nhạy cảm dạng rõ. Dùng Vault/secret manager hoặc cơ chế mã hóa phù hợp.
-- Bảo vệ Config Server API bằng authentication và authorization theo application/profile/label.
-- Bảo vệ Actuator `/refresh`; chỉ mở trong management network và yêu cầu xác thực/phân quyền.
-- Dùng `clone-on-start=true` với remote Git nếu muốn phát hiện lỗi repository ngay lúc Config Server khởi động.
-- Triển khai nhiều Config Server instance khi cần HA; mỗi instance phải dùng cùng Git repository và cấu hình backend tương thích.
-- Theo dõi Git revision, request lỗi, thời gian lấy cấu hình và trạng thái refresh của từng client.
-- Khi cần refresh nhiều client cùng lúc, bổ sung Spring Cloud Bus và broker; kiểm tra event delivery thay vì giả định một request đã cập nhật mọi instance.
+- Move the config repo to a Git server with backups, auditing, and change review.
+- Use HTTPS or SSH; verify TLS/SSH host keys and grant read-only credentials to Config Server.
+- Never commit plaintext passwords, tokens, private keys, or sensitive data. Use Vault/a secret manager or an appropriate encryption mechanism.
+- Protect the Config Server API with authentication and authorization per application/profile/label.
+- Protect Actuator `/refresh`; expose it only on the management network and require authentication/authorization.
+- Use `clone-on-start=true` with remote Git if you want repository errors detected immediately when Config Server starts.
+- Deploy multiple Config Server instances when HA is needed; every instance must use the same Git repository and compatible backend settings.
+- Monitor Git revisions, failed requests, configuration fetch latency, and per-client refresh status.
+- When multiple clients must be refreshed simultaneously, add Spring Cloud Bus and a broker; verify event delivery instead of assuming one request updated every instance.
 
-Không dùng local `file:` Git URI làm backend production cho nhiều Config Server replica. Tài liệu Spring Cloud Config khuyến nghị dùng remote Git qua HTTPS/SSH để mỗi server có working copy riêng.
+Do not use a local `file:` Git URI as a production backend for multiple Config Server replicas. Spring Cloud Config documentation recommends using remote Git over HTTPS/SSH so each server maintains its own working copy.
 
-## 18. Checklist hoàn thành lab
+## 18. Lab Completion Checklist
 
-| Hạng mục | Kết quả cần đạt |
+| Item | Expected Result |
 |---|---|
-| Maven parent | Có ba module và Spring Cloud BOM 2026.0.0 |
-| Config Server | Khởi động cổng 8888 và đọc Git branch `main` |
-| Config repository | Có shared, service-specific và profile-specific YAML |
-| Order client | Dùng application `order-service`, profile `dev`, port 8081 |
-| Inventory client | Dùng application `inventory-service`, profile `dev`, port 8082 |
-| Config Data import | Hai client dùng `configserver:http://localhost:8888` |
-| Shared values | Hai client nhận cùng banner, email và môi trường |
-| Private values | Mỗi client nhận owner và tham số nghiệp vụ riêng |
-| Precedence | Application-profile > shared-profile > application-default > shared-default; đã kiểm tra key trùng |
-| Refresh | Git commit mới được server nhìn thấy và cả hai client nhận sau refresh |
-| Profile | Có thể chuyển từ `dev` sang `prod` |
-| Label | Có thể đọc cùng profile từ branch/tag khác nhau |
+| Maven parent | Contains three modules and Spring Cloud BOM 2026.0.0 |
+| Config Server | Starts on port 8888 and reads Git branch `main` |
+| Config repository | Contains shared, service-specific, and profile-specific YAML |
+| Order client | Uses application `order-service`, profile `dev`, port 8081 |
+| Inventory client | Uses application `inventory-service`, profile `dev`, port 8082 |
+| Config Data import | Both clients use `configserver:http://localhost:8888` |
+| Shared values | Both clients receive the same banner, email, and environment |
+| Private values | Each client receives its own owner and business parameters |
+| Precedence | Application-profile > shared-profile > application-default > shared-default; tested with conflicting keys |
+| Refresh | New Git commit is visible on server and received by both clients after refresh |
+| Profile | Can switch from `dev` to `prod` |
+| Label | Can read the same profile from different branches/tags |
 
-## 19. Nguyên tắc cần ghi nhớ
+## 19. Key Takeaways
 
-- Config Server cung cấp API cấu hình tập trung; Git là nguồn lưu trữ và version control trong project này.
-- `spring.config.import=configserver:...` kích hoạt Config Client trong Config Data mode.
-- `spring.application.name` chọn cấu hình riêng của service; active profile chọn biến thể môi trường; label chọn revision Git.
-- `application.yml` là cấu hình dùng chung; `<application>.yml` và `<application>-<profile>.yml` chứa cấu hình riêng và override.
-- Thứ tự một profile: application-profile, shared-profile, application-default, shared-default; source đứng trước thắng khi trùng key.
-- Config Server có thể trả Environment JSON để kiểm tra trước khi khởi động client.
-- Với Git backend, `Environment.version` cho biết revision đã đọc và có thể đối chiếu với `git rev-parse HEAD` khi dùng local repository.
-- Sau khi Git thay đổi, kiểm tra Config Server trước rồi refresh từng client qua `/actuator/refresh`.
-- `@ConfigurationProperties` giúp bind các nhóm thuộc tính vào Java bean có kiểu rõ ràng.
-- Actuator refresh là endpoint quản trị; phải bảo vệ nó trong production.
-- Git label và Spring profile là hai selector khác nhau, có thể kết hợp để tái lập cấu hình.
+- Config Server provides a centralized configuration API; Git is the storage and version control backend in this project.
+- `spring.config.import=configserver:...` enables the Config Client in Config Data mode.
+- `spring.application.name` selects service-specific configuration; active profiles select environment variants; labels select Git revisions.
+- `application.yml` holds shared configuration; `<application>.yml` and `<application>-<profile>.yml` hold service-specific settings and overrides.
+- Single-profile order: application-profile, shared-profile, application-default, shared-default; earlier sources win on key conflicts.
+- Config Server can return Environment JSON for verification before starting clients.
+- With the Git backend, `Environment.version` indicates the revision read and can be compared against `git rev-parse HEAD` when using a local repository.
+- After Git changes, verify Config Server first, then refresh each client via `/actuator/refresh`.
+- `@ConfigurationProperties` binds groups of properties into strongly typed Java beans.
+- Actuator refresh is an administrative endpoint; it must be secured in production.
+- Git labels and Spring profiles are distinct selectors that can be combined to reproduce configurations.
 
-Project này hoàn tất luồng tập trung cấu hình cơ bản: một Git repository lưu phần chung và phần riêng, một Config Server phục vụ chúng qua HTTP, và hai client độc lập nạp đúng cấu hình theo tên ứng dụng/profile. Khi bạn có thể thay đổi Git, xác minh Environment response, refresh hai client và tái lập một tag cũ, bạn đã nắm được vòng đời cơ bản của cấu hình tập trung bằng Spring Cloud Config.
+This project completes the core centralized configuration flow: one Git repository stores shared and service-specific settings, one Config Server serves them over HTTP, and two independent clients load their configuration by application name and profile. Once you can modify Git, verify the Environment response, refresh both clients, and reproduce an older tag, you have mastered the basic lifecycle of centralized configuration with Spring Cloud Config.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Cloud 2026.0.0 — Release notes và Boot compatibility](https://spring.io/blog/2026/11/20/spring-cloud-2026-0-0-has-been-released/)
+- [Spring Cloud 2026.0.0 — Release notes and Boot compatibility](https://spring.io/blog/2026/11/20/spring-cloud-2026-0-0-has-been-released/)
 - [Spring Boot 4.2.0 — Release announcement](https://spring.io/blog/2026/11/19/spring-boot-4-2-0-available-now/)
 - [Spring Cloud Config 5.1 — Quick Start](https://docs.spring.io/spring-cloud-config/reference/quickstart.html)
 - [Spring Cloud Config 5.1 — Config Server](https://docs.spring.io/spring-cloud-config/reference/server.html)
 - [Spring Cloud Config 5.1 — Git Backend](https://docs.spring.io/spring-cloud-config/reference/server/environment-repository/git-backend.html)
 - [Spring Cloud Config 5.1 — Config Client](https://docs.spring.io/spring-cloud-config/reference/client.html)
-- [Spring Cloud Commons — Refresh Scope và `/actuator/refresh`](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/application-context-services.html)
+- [Spring Cloud Commons — Refresh Scope and `/actuator/refresh`](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/application-context-services.html)

@@ -1,18 +1,18 @@
-# Liên kết cho log drain và volume mount theo khả năng nền tảng
+# Bindings for log drain and volume mount by platform capability
 
-Trong Open Service Broker API (OSB API), binding không chỉ dùng để cấp username, password hoặc URI kết nối cho ứng dụng. Một số nền tảng còn hỗ trợ các kiểu liên kết đặc biệt, chẳng hạn chuyển log của ứng dụng tới một dịch vụ log bên ngoài (log drain) hoặc gắn một volume vào filesystem của ứng dụng (volume mount).
+In the Open Service Broker API (OSB API), binding is not limited to issuing a username, password, or connection URI to an application. Some platforms also support specialized binding types, such as forwarding an application's logs to an external logging service (log drain) or attaching a volume to an application's filesystem (volume mount).
 
-Service broker có thể mô tả khả năng này trong catalog và trả về thông tin tương ứng khi platform gọi endpoint tạo binding. Với log drain, response có thể chứa URL nhận log. Với volume mount, response có thể chứa driver, thư mục mount, chế độ truy cập và thông tin thiết bị. Platform sử dụng dữ liệu đó để cấu hình việc chuyển log hoặc gắn volume theo cơ chế mà nó hỗ trợ.
+The service broker can advertise these capabilities in the catalog and return the corresponding details when the platform calls the binding creation endpoint. For log drain, the response can contain a log destination URL. For volume mount, the response can contain the driver, mount directory, access mode, and device details. The platform uses that data to configure log forwarding or mount volumes through mechanisms it supports.
 
-Các khả năng này phụ thuộc nền tảng. Cloud Foundry có cơ chế tích hợp cho log drain và volume services. Kubernetes không tự động hiểu toàn bộ hợp đồng binding mở rộng này chỉ vì broker tuân thủ OSB API; cần một controller, operator hoặc integration layer chuyển thông tin binding thành cấu hình logging hoặc volume phù hợp với cluster.
+These capabilities are platform-dependent. Cloud Foundry has built-in integration mechanisms for log drains and volume services. Kubernetes does not automatically understand this extended binding contract merely because a broker conforms to the OSB API; a controller, operator, or integration layer is required to translate binding information into logging or volume configurations appropriate for the cluster.
 
-Bài học trình bày cách công bố capability trong catalog, cách tạo binding cho log drain và volume mount, cấu trúc response, vòng đời bind/unbind, bảo mật và các điểm cần kiểm tra khi tích hợp Spring Cloud service broker với Cloud Foundry hoặc Kubernetes.
+This lesson explains how to advertise capabilities in the catalog, how to create bindings for log drain and volume mount, response structures, the bind/unbind lifecycle, security, and verification points when integrating a Spring Cloud service broker with Cloud Foundry or Kubernetes.
 
-## 1. Binding có thể cấp nhiều loại khả năng
+## 1. Bindings can grant multiple types of capabilities
 
-Binding là mối liên kết giữa một service instance và một consumer, thường là ứng dụng. Với kiểu binding thông thường, broker trả về credentials hoặc thông tin kết nối để ứng dụng truy cập backing service.
+A binding is an association between a service instance and a consumer, typically an application. For standard binding types, the broker returns credentials or connection details for the application to access the backing service.
 
-Ví dụ binding database có thể trả:
+For example, a database binding might return:
 
 ~~~json
 {
@@ -26,33 +26,33 @@ Ví dụ binding database có thể trả:
 }
 ~~~
 
-Platform có thể cung cấp credentials cho ứng dụng dưới dạng biến môi trường hoặc một cơ chế cấu hình tương đương.
+The platform can supply credentials to the application as environment variables or an equivalent configuration mechanism.
 
-Với log drain và volume mount, ứng dụng không nhất thiết phải đọc một credential rồi tự gọi dịch vụ. Platform thực hiện phần tích hợp hạ tầng dựa trên metadata mà broker trả về:
+With log drain and volume mount, the application does not necessarily read a credential and invoke the service directly. The platform handles infrastructure integration based on the metadata returned by the broker:
 
-- **Log drain:** platform lấy URL từ binding response và cấu hình luồng log của ứng dụng chuyển tới endpoint đó.
-- **Volume mount:** platform lấy thông tin volume mount và cấu hình runtime để gắn storage vào đường dẫn trong container hoặc workload.
-- **Credentials:** broker vẫn có thể trả credentials cùng với các metadata đặc biệt nếu backing service yêu cầu ứng dụng sử dụng thêm thông tin xác thực.
+- **Log drain:** the platform takes the URL from the binding response and configures the application's log stream to forward to that endpoint.
+- **Volume mount:** the platform takes the volume mount information and configures the runtime to attach storage at a path inside the container or workload.
+- **Credentials:** the broker can still return credentials alongside specialized metadata if the backing service requires the application to use additional authentication information.
 
-Những kiểu response này mở rộng cách platform tiêu thụ dịch vụ. Broker phải công bố đúng capability và chỉ trả metadata mà platform có thể hiểu, thực thi.
+These response types extend how the platform consumes services. The broker must advertise accurate capabilities and return only metadata that the platform can understand and execute.
 
-## 2. Khai báo capability trong catalog
+## 2. Declaring capabilities in the catalog
 
-Service definition trong catalog có thể dùng trường requires để cho biết service cần những capability đặc biệt của platform. Các giá trị thường gặp gồm:
+A service definition in the catalog can use the `requires` field to indicate that the service needs specific platform capabilities. Common values include:
 
-| Capability | Ý nghĩa |
+| Capability | Meaning |
 |---|---|
-| syslog_drain | Service có thể nhận log do platform chuyển tiếp |
-| volume_mount | Service có thể cung cấp volume để platform gắn vào ứng dụng |
-| route_forwarding | Service có thể tham gia luồng chuyển tiếp route theo khả năng platform |
+| syslog_drain | The service can receive logs forwarded by the platform |
+| volume_mount | The service can provide a volume for the platform to mount into an app |
+| route_forwarding | The service can participate in route forwarding flows per platform capability |
 
-Ví dụ service log drain:
+Example log drain service:
 
 ~~~json
 {
   "id": "central-log-service-id",
   "name": "central-log-drain",
-  "description": "Chuyển log ứng dụng tới hệ thống log tập trung",
+  "description": "Forward application logs to a centralized logging system",
   "bindable": true,
   "requires": [
     "syslog_drain"
@@ -61,19 +61,19 @@ Ví dụ service log drain:
     {
       "id": "log-standard-plan-id",
       "name": "standard",
-      "description": "Log retention theo chính sách tiêu chuẩn"
+      "description": "Log retention under standard policy"
     }
   ]
 }
 ~~~
 
-Ví dụ service volume:
+Example volume service:
 
 ~~~json
 {
   "id": "shared-volume-service-id",
   "name": "shared-volume",
-  "description": "Cung cấp volume dùng chung cho ứng dụng",
+  "description": "Provide a shared volume for applications",
   "bindable": true,
   "requires": [
     "volume_mount"
@@ -82,28 +82,28 @@ Ví dụ service volume:
     {
       "id": "volume-10g-plan-id",
       "name": "10g",
-      "description": "Volume dung lượng 10 GiB"
+      "description": "10 GiB capacity volume"
     }
   ]
 }
 ~~~
 
-Trường bindable cho biết service hỗ trợ tạo binding. Trường requires mô tả capability mà service cần platform hỗ trợ để sử dụng đúng cách. Khai báo requires không tự tạo log drain hoặc volume; broker vẫn phải triển khai logic provision, bind, unbind và tích hợp provider.
+The `bindable` field indicates that the service supports creating bindings. The `requires` field describes capabilities the service needs the platform to support in order to be used properly. Declaring `requires` does not automatically create a log drain or volume; the broker must still implement provision, bind, unbind, and provider integration logic.
 
-Chỉ công bố capability khi platform mục tiêu thực sự hỗ trợ. Nếu service cần cả log drain và volume mount, có thể khai báo cả hai nếu đặc tả và platform hỗ trợ cách kết hợp đó. Cần kiểm tra catalog thực tế và hành vi của từng platform thay vì suy ra chỉ từ việc framework serialize được trường requires.
+Only advertise a capability when the target platform actually supports it. If a service requires both log drain and volume mount, both can be declared if the specification and platform support that combination. Inspect the actual catalog and each platform's behavior rather than assuming support merely because the framework can serialize the `requires` field.
 
-## 3. Luồng binding với platform
+## 3. Binding flow with the platform
 
-Một luồng binding tổng quát:
+A general binding flow:
 
-1. Người dùng hoặc platform chọn service instance đã được provision.
-2. Platform gửi yêu cầu bind với service instance ID và binding ID.
-3. Request có thể mang context hoặc bind_resource mô tả consumer, tùy platform.
-4. Broker xác thực request, kiểm tra instance, plan, tenant và capability.
-5. Broker tạo cấu hình hoặc tài nguyên binding ở hệ thống phía sau.
-6. Broker trả binding response gồm credentials, syslog_drain_url, volume_mounts hoặc các trường phù hợp.
-7. Platform sử dụng response để cấu hình ứng dụng hoặc runtime.
-8. Khi không còn sử dụng, platform gọi unbind và broker thu hồi liên kết tương ứng.
+1. The user or platform selects a provisioned service instance.
+2. The platform sends a bind request with the service instance ID and binding ID.
+3. The request may carry `context` or `bind_resource` describing the consumer, depending on the platform.
+4. The broker authenticates the request and checks instance, plan, tenant, and capability.
+5. The broker creates the configuration or binding resource in the backing system.
+6. The broker returns a binding response containing `credentials`, `syslog_drain_url`, `volume_mounts`, or appropriate fields.
+7. The platform uses the response to configure the application or runtime.
+8. When no longer needed, the platform calls unbind and the broker revokes the corresponding link.
 
 ~~~mermaid
 sequenceDiagram
@@ -112,31 +112,31 @@ sequenceDiagram
     participant S as Backing Service
     participant A as Application
     P->>B: PUT service_bindings
-    B->>B: Kiểm tra instance, tenant, capability
-    B->>S: Tạo endpoint log hoặc volume attachment
+    B->>B: Validate instance, tenant, capability
+    B->>S: Create log endpoint or volume attachment
     S-->>B: Binding metadata
     B-->>P: Binding response
-    P->>A: Cấu hình log drain hoặc volume mount
-    A-->>P: Log stream hoặc truy cập filesystem
+    P->>A: Configure log drain or volume mount
+    A-->>P: Log stream or filesystem access
     P->>B: DELETE service_bindings
-    B->>S: Thu hồi binding
-    S-->>B: Xác nhận
-    B-->>P: Unbind hoàn tất
+    B->>S: Revoke binding
+    S-->>B: Confirmation
+    B-->>P: Unbind complete
 ~~~
 
-Platform là thành phần thực thi tích hợp ở runtime. Broker cung cấp metadata và quản lý tài nguyên phía sau. Vì vậy, binding response cần đúng cấu trúc và có đủ thông tin để platform thực hiện cấu hình.
+The platform is the component that executes runtime integration. The broker supplies metadata and manages backing resources. Therefore, the binding response must be properly structured and contain enough information for the platform to perform configuration.
 
-## 4. Request bind và bind_resource
+## 4. Bind request and bind_resource
 
-Endpoint binding của OSB API có dạng:
+The OSB API binding endpoint has the form:
 
 ~~~http
 PUT /v2/service_instances/{instance_id}/service_bindings/{binding_id}
 Content-Type: application/json
-X-Broker-API-Version: <phiên-bản-OSB-API-được-hỗ-trợ>
+X-Broker-API-Version: <supported-OSB-API-version>
 ~~~
 
-Request có thể chứa service ID, plan ID, context, bind_resource và parameters. Ví dụ rút gọn:
+The request can contain service ID, plan ID, `context`, `bind_resource`, and `parameters`. Condensed example:
 
 ~~~json
 {
@@ -156,27 +156,27 @@ Request có thể chứa service ID, plan ID, context, bind_resource và paramet
 }
 ~~~
 
-Trong Cloud Foundry, bind_resource có thể cung cấp app_guid để xác định ứng dụng được bind. Các trường cụ thể phụ thuộc loại binding và platform. Broker nên đọc đúng những trường đã được định nghĩa trong hợp đồng, kiểm tra tính hợp lệ và không mặc định request nào cũng có app_guid.
+In Cloud Foundry, `bind_resource` can provide `app_guid` to identify the bound application. Specific fields depend on the binding type and platform. The broker should read the exact fields defined in the contract, validate them, and never assume every request includes `app_guid`.
 
-Context và bind_resource hỗ trợ broker xác định consumer và môi trường triển khai. Chúng không thay thế xác thực. Broker phải xác minh platform client, tenant ownership và quyền thao tác trước khi tạo endpoint log hoặc volume attachment.
+`context` and `bind_resource` help the broker identify the consumer and deployment environment. They do not replace authentication. The broker must verify the platform client, tenant ownership, and operation permissions before creating a log endpoint or volume attachment.
 
-Binding ID là định danh của liên kết. Nếu một instance được bind với nhiều ứng dụng, mỗi binding cần được quản lý riêng để unbind một consumer không ảnh hưởng các consumer còn lại.
+Binding ID is the identifier of the link. If an instance is bound to multiple applications, each binding must be managed separately so unbinding one consumer does not affect the remaining consumers.
 
-## 5. Log drain là gì?
+## 5. What is a log drain?
 
-Log drain là cơ chế chuyển log do ứng dụng phát ra tới một hệ thống nhận log bên ngoài. Ví dụ, ứng dụng ghi log ra stdout/stderr; platform thu thập log từ runtime rồi chuyển tiếp tới endpoint của dịch vụ log.
+A log drain is a mechanism for forwarding logs emitted by an application to an external log ingestion system. For example, the application writes logs to stdout/stderr; the platform collects logs from the runtime and forwards them to the logging service's endpoint.
 
-Một service broker cung cấp log drain thường tạo hoặc xác định một đích nhận log, sau đó trả URL để platform cấu hình việc chuyển tiếp.
+A service broker providing log drain typically creates or identifies a log destination, then returns the URL so the platform can configure forwarding.
 
-Các thành phần:
+Components:
 
-- Ứng dụng tạo log.
-- Platform thu thập log từ container hoặc runtime.
-- Platform gửi log tới endpoint được chỉ định.
-- Dịch vụ log tiếp nhận, phân loại, lưu trữ và lập chỉ mục.
-- Người vận hành truy vấn log qua hệ thống quan sát.
+- The application generates logs.
+- The platform collects logs from the container or runtime.
+- The platform sends logs to the designated endpoint.
+- The logging service ingests, classifies, stores, and indexes them.
+- Operators query logs through an observability system.
 
-Broker không nhất thiết nằm trên đường truyền của từng bản ghi log. Broker thường tạo, quản lý endpoint, credential hoặc cấu hình đích nhận. Luồng log thực tế được platform chuyển trực tiếp tới endpoint.
+The broker does not necessarily sit in the path of every individual log record. The broker typically creates and manages the endpoint, credentials, or destination configuration. The actual log stream is forwarded directly by the platform to the endpoint.
 
 ~~~mermaid
 flowchart LR
@@ -184,17 +184,17 @@ flowchart LR
     P -->|Syslog stream| D[syslog_drain_url]
     D --> L[Log ingestion service]
     L --> I[(Log storage and index)]
-    B[Service Broker] -->|Tạo và quản lý log destination| L
-    B -->|Trả URL trong binding| P
+    B[Service Broker] -->|Create and manage log destination| L
+    B -->|Return URL in binding| P
 ~~~
 
-Cách tách control plane và data plane giúp broker quản lý vòng đời đích nhận log mà không cần proxy mọi log event.
+This separation of control plane and data plane lets the broker manage the log destination lifecycle without proxying every log event.
 
-## 6. Response binding cho log drain
+## 6. Binding response for log drain
 
-Khi tạo binding cho service có capability syslog_drain, broker có thể trả trường syslog_drain_url.
+When creating a binding for a service with the `syslog_drain` capability, the broker can return the `syslog_drain_url` field.
 
-Ví dụ:
+Example:
 
 ~~~http
 HTTP/1.1 201 Created
@@ -207,48 +207,48 @@ Content-Type: application/json
 }
 ~~~
 
-Platform dùng URL này để chuyển tiếp log theo cơ chế mà nó hỗ trợ. Scheme, hostname, port và yêu cầu TLS phải phù hợp với log receiver cũng như platform. Ví dụ trên chỉ minh họa một endpoint Syslog TLS; không phải mọi platform đều hỗ trợ mọi scheme hoặc cấu hình giống nhau.
+The platform uses this URL to forward logs via the mechanism it supports. Scheme, hostname, port, and TLS requirements must match both the log receiver and the platform. The example above illustrates only a Syslog TLS endpoint; not every platform supports the exact same schemes or configurations.
 
-Broker có thể trả credentials bổ sung nếu contract và platform hỗ trợ cách sử dụng đó. Tuy nhiên, cần tránh đặt secret trực tiếp trong URL nếu URL có thể xuất hiện trong log hoặc thông tin chẩn đoán. Nếu cần token, nên dùng cơ chế xác thực an toàn phù hợp với platform và receiver.
+The broker can return additional credentials if the contract and platform support that usage. However, avoid placing secrets directly inside URLs if URLs may appear in logs or diagnostic output. If a token is needed, use a secure authentication mechanism compatible with both the platform and the receiver.
 
-Một URL log drain cần:
+A log drain URL must:
 
-- Có thể truy cập từ mạng của platform.
-- Dùng giao thức mà platform hỗ trợ.
-- Có TLS khi log chứa dữ liệu nhạy cảm hoặc chính sách yêu cầu.
-- Ánh xạ được về đúng tenant, instance hoặc binding.
-- Có khả năng thu hồi hoặc vô hiệu hóa khi unbind.
-- Có giới hạn lưu lượng và cơ chế chống lạm dụng.
+- Be reachable from the platform's network.
+- Use a protocol supported by the platform.
+- Use TLS when logs contain sensitive data or policy requires it.
+- Map back to the correct tenant, instance, or binding.
+- Be revocable or disableable on unbind.
+- Have traffic limits and anti-abuse controls.
 
-Không nên trả URL chỉ tồn tại trong mạng nội bộ của broker nếu log agent của platform không thể truy cập.
+Do not return a URL that exists only on the broker's internal network if the platform's log agent cannot reach it.
 
-## 7. Thiết kế log destination theo binding
+## 7. Designing per-binding log destinations
 
-Một service instance log có thể phục vụ nhiều ứng dụng. Broker cần quyết định đích log được tạo ở cấp instance hay cấp binding.
+A single log service instance can serve multiple applications. The broker must decide whether log destinations are created at the instance level or the binding level.
 
-Ví dụ:
+Example:
 
-- Provision tạo một log tenant hoặc một namespace lưu trữ.
-- Bind tạo một endpoint hoặc token riêng cho từng ứng dụng.
-- Mỗi binding có thể gắn nhãn source/app để phân biệt log.
-- Unbind thu hồi token hoặc xóa route của ứng dụng đó.
-- Deprovision xóa cấu hình log instance và xử lý dữ liệu theo chính sách retention.
+- Provision creates a log tenant or storage namespace.
+- Bind creates a dedicated endpoint or token for each application.
+- Each binding can attach source/app labels to distinguish logs.
+- Unbind revokes the token or removes that application's route.
+- Deprovision removes the log instance configuration and handles data per retention policy.
 
-Tạo endpoint hoặc credential riêng cho mỗi binding giúp cô lập quyền truy cập và thu hồi độc lập. Nếu dùng một URL chung cho tất cả binding, broker cần có cách xác định nguồn log và kiểm soát việc một ứng dụng không thể giả mạo danh tính ứng dụng khác.
+Creating a dedicated endpoint or credential per binding isolates access permissions and allows independent revocation. If a shared URL is used for all bindings, the broker needs a way to identify the log source and prevent one application from spoofing another application's identity.
 
-Nên gắn metadata như tenant ID, service instance ID và binding ID vào cấu hình phía log receiver. Không nên tin cậy các nhãn do ứng dụng tự gửi nếu chúng được dùng làm cơ sở phân quyền hoặc tính phí; broker và receiver cần xác minh nguồn.
+Attach metadata such as tenant ID, service instance ID, and binding ID to the log receiver's configuration. Do not trust self-reported labels sent by applications if those labels are used for authorization or billing; the broker and receiver must verify the source.
 
-### 7.1. Phân biệt log drain với credentials binding
+### 7.1. Distinguishing log drain from credentials binding
 
-Credentials thường được ứng dụng dùng để chủ động kết nối tới một dịch vụ. Log drain lại là luồng do platform chuyển tiếp. Nếu broker chỉ trả một URL trong credentials, platform có thể không hiểu đó là đích log.
+Credentials are typically used by an application to actively connect to a service. A log drain, by contrast, is a stream forwarded by the platform. If the broker merely returns a URL inside `credentials`, the platform may not recognize it as a log destination.
 
-Với OSB, trường syslog_drain_url thể hiện rõ semantics log drain. Hãy dùng đúng trường response khi platform hỗ trợ capability này.
+With OSB, the `syslog_drain_url` field explicitly conveys log drain semantics. Use the proper response field when the platform supports this capability.
 
-## 8. Volume mount là gì?
+## 8. What is a volume mount?
 
-Volume mount cho phép platform gắn một vùng lưu trữ vào một đường dẫn bên trong container hoặc môi trường chạy ứng dụng. Ứng dụng thao tác với file qua filesystem path, trong khi platform và volume driver xử lý việc kết nối storage phía dưới.
+A volume mount allows the platform to attach a storage volume to a path inside a container or application runtime environment. The application interacts with files through a filesystem path, while the platform and volume driver handle connecting the underlying storage.
 
-Ví dụ, ứng dụng cần lưu file tải lên tại /var/app/uploads. Broker cung cấp volume 10 GiB. Khi binding, broker trả thông tin mount; platform cấu hình runtime để volume xuất hiện tại đường dẫn mà ứng dụng yêu cầu.
+For example, an application needs to store uploaded files at `/var/app/uploads`. The broker provisions a 10 GiB volume. During binding, the broker returns mount information; the platform configures the runtime so the volume appears at the path requested by the application.
 
 ~~~mermaid
 flowchart LR
@@ -260,15 +260,15 @@ flowchart LR
     P -->|Configure mount| M
 ~~~
 
-Khác với credentials binding, ứng dụng không nhất thiết phải gọi API của storage provider. Ứng dụng có thể đọc/ghi file như thao tác filesystem thông thường.
+Unlike credentials binding, the application does not necessarily have to call the storage provider's API. The application can read and write files like normal filesystem operations.
 
-Volume mount đặc biệt phụ thuộc platform và runtime. Platform cần có cơ chế gọi driver, gắn thiết bị hoặc mount filesystem, kiểm soát quyền và xử lý vòng đời storage.
+Volume mount is especially dependent on the platform and runtime. The platform must have a mechanism to invoke the driver, attach the device or mount the filesystem, enforce permissions, and handle storage lifecycle.
 
-## 9. Response binding cho volume mount
+## 9. Binding response for volume mount
 
-OSB API có trường volume_mounts trong binding response. Một phần tử volume mount thường mô tả driver, container directory, mode, device type và device-specific data.
+The OSB API includes the `volume_mounts` field in the binding response. A volume mount entry typically describes the driver, container directory, mode, device type, and device-specific data.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~json
 {
@@ -290,76 +290,76 @@ Ví dụ minh họa:
 }
 ~~~
 
-Ý nghĩa các trường:
+Field meanings:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| driver | Tên driver volume mà platform có thể sử dụng |
-| container_dir | Đường dẫn mount bên trong container |
-| mode | Quyền truy cập, ví dụ read-only hoặc read-write theo contract platform |
-| device_type | Loại thiết bị theo semantics mà platform/driver hỗ trợ |
-| device | Thông tin riêng của thiết bị hoặc driver |
+| driver | Name of the volume driver that the platform can use |
+| container_dir | Mount path inside the container |
+| mode | Access mode, such as read-only or read-write per platform contract |
+| device_type | Device type per semantics supported by platform/driver |
+| device | Device-specific or driver-specific information |
 
-Cấu trúc device có thể chứa metadata riêng của driver, chẳng hạn volume ID hoặc mount configuration. Nội dung cụ thể phải khớp với driver và platform. Không nên đưa password, private key hoặc credential dạng rõ vào device object nếu response có thể được lưu hoặc hiển thị rộng rãi.
+The `device` structure can contain driver-specific metadata, such as volume ID or mount configuration. Specific contents must match the driver and platform. Do not place plaintext passwords, private keys, or credentials inside the `device` object if the response may be stored or broadly visible.
 
-Ví dụ trên chỉ mang tính minh họa. Giá trị hợp lệ của driver, device_type, mode và các trường device phụ thuộc hợp đồng OSB, platform và volume driver đang dùng. Cần kiểm tra tài liệu tích hợp cụ thể trước khi công bố plan.
+The example above is illustrative only. Valid values for `driver`, `device_type`, `mode`, and `device` fields depend on the OSB contract, platform, and volume driver in use. Consult specific integration documentation before advertising plans.
 
-## 10. Thiết kế volume theo instance và binding
+## 10. Designing volumes across instances and bindings
 
-Cần xác định rõ tài nguyên storage được tạo ở bước nào và binding tạo ra điều gì.
+Clearly define at which step storage resources are created and what binding creates.
 
-Một cách thiết kế thường gặp:
+A common design approach:
 
-- Provision tạo volume hoặc storage allocation theo plan.
-- Broker lưu provider volume ID và các thuộc tính dung lượng, region, driver.
-- Bind tạo attachment hoặc thông tin mount cho consumer.
-- Binding response mô tả cách platform gắn volume vào container.
-- Unbind tháo attachment hoặc thu hồi quyền sử dụng của consumer.
-- Deprovision xóa volume theo chính sách lưu giữ dữ liệu.
+- Provision creates the volume or storage allocation according to the plan.
+- The broker stores the provider volume ID along with capacity, region, and driver attributes.
+- Bind creates an attachment or mount metadata for the consumer.
+- The binding response describes how the platform mounts the volume into the container.
+- Unbind detaches the attachment or revokes the consumer's access.
+- Deprovision deletes the volume according to the data retention policy.
 
-Có thể có nhiều binding cùng truy cập một volume nếu driver và plan cho phép. Nhưng việc chia sẻ cần được thiết kế rõ ràng: filesystem có hỗ trợ nhiều writer không, có cơ chế locking không, dữ liệu có thể bị ghi đè không, và platform có hỗ trợ mount đồng thời hay không.
+Multiple bindings can access the same volume if the driver and plan allow it. However, sharing must be designed explicitly: does the filesystem support multiple writers, is there a locking mechanism, can data be overwritten, and does the platform support concurrent mounts?
 
-Nếu mỗi ứng dụng cần volume riêng, broker có thể tạo volume hoặc attachment riêng cho từng binding. Nếu nhiều ứng dụng cần cùng một vùng dữ liệu, broker phải kiểm soát quyền truy cập và tính nhất quán dữ liệu.
+If each application needs its own volume, the broker can create a separate volume or attachment per binding. If multiple applications need the same data area, the broker must control access permissions and data consistency.
 
-### 10.1. Read-only và read-write
+### 10.1. Read-only and read-write
 
-Mode xác định kiểu truy cập mà platform yêu cầu hoặc được broker công bố trong response theo contract hỗ trợ. Ví dụ:
+`mode` specifies the access type requested by the platform or advertised by the broker in the response per the supported contract. For example:
 
-- Read-only: ứng dụng có thể đọc file nhưng không được ghi.
-- Read-write: ứng dụng có thể đọc và ghi file.
+- Read-only: the application can read files but cannot write.
+- Read-write: the application can read and write files.
 
-Không nên chỉ dựa vào mode trong response để bảo đảm bảo mật. Provider và driver cần thực thi quyền tương ứng ở filesystem, volume attachment hoặc storage policy. Nếu chỉ platform che nút ghi nhưng backend vẫn cho phép ghi, dữ liệu chưa được bảo vệ đúng cách.
+Do not rely solely on `mode` in the response to guarantee security. The provider and driver must enforce the corresponding permissions at the filesystem, volume attachment, or storage policy level. If only the platform hides write access while the backend still permits writes, data is not properly protected.
 
-### 10.2. Persistent và shared semantics
+### 10.2. Persistent and shared semantics
 
-Một volume có thể tồn tại qua lần restart hoặc reschedule của ứng dụng, nhưng khả năng đó phụ thuộc loại storage và platform. Volume dùng chung giữa nhiều consumer cũng có semantics riêng.
+A volume may persist across application restarts or reschedules, though that capability depends on the storage type and platform. Volumes shared among multiple consumers also have distinct semantics.
 
-Broker cần mô tả đúng:
+The broker must accurately describe:
 
-- Dữ liệu có tồn tại sau khi ứng dụng restart hay không.
-- Volume có thể được gắn trên nhiều instance đồng thời hay không.
-- Có giới hạn region/zone hoặc node affinity hay không.
-- Có hỗ trợ read-only, read-write hoặc multi-writer hay không.
-- Điều gì xảy ra với volume khi unbind hoặc deprovision.
-- Có snapshot, backup hoặc retention policy nào không.
+- Whether data persists after application restarts.
+- Whether the volume can be mounted across multiple instances simultaneously.
+- Whether there are region/zone or node affinity constraints.
+- Whether read-only, read-write, or multi-writer modes are supported.
+- What happens to the volume on unbind or deprovision.
+- Whether snapshots, backups, or retention policies exist.
 
-Không nên suy ra volume persistent chỉ vì service plan có dung lượng storage. Cần xác minh backing service và driver thực sự hỗ trợ persistence.
+Do not assume a volume is persistent merely because a service plan specifies storage capacity. Verify that the backing service and driver actually support persistence.
 
-## 11. Spring Cloud broker xử lý binding như thế nào?
+## 11. How does a Spring Cloud broker handle bindings?
 
-Spring Cloud Open Service Broker cung cấp abstraction cho service binding. Ứng dụng thường triển khai handler hoặc service tương ứng để tạo binding response. Cấu trúc model và builder cụ thể phụ thuộc phiên bản framework.
+Spring Cloud Open Service Broker provides abstractions for service bindings. Applications typically implement the corresponding handler or service to construct binding responses. Exact model and builder structures depend on the framework version.
 
-Có thể tách nghiệp vụ theo các thành phần:
+Business logic can be separated into components:
 
-- Binding handler nhận request OSB và chuyển thành command.
-- Binding service xác minh service instance, tenant và consumer.
-- Log destination service tạo endpoint hoặc token nhận log.
-- Volume service tạo attachment hoặc lấy thông tin mount.
-- Binding repository lưu trạng thái liên kết.
-- Provider adapter gọi hệ thống log hoặc storage.
-- Response mapper chuyển kết quả thành model binding của framework.
+- Binding handler receives the OSB request and converts it into a command.
+- Binding service verifies service instance, tenant, and consumer.
+- Log destination service creates the log-receiving endpoint or token.
+- Volume service creates the attachment or retrieves mount details.
+- Binding repository persists association state.
+- Provider adapter calls the logging or storage system.
+- Response mapper converts the result into the framework's binding model.
 
-Luồng xử lý khái niệm:
+Conceptual processing flow:
 
 ~~~java
 public Mono<BindingResult> createBinding(BindCommand command) {
@@ -374,35 +374,35 @@ public Mono<BindingResult> createBinding(BindCommand command) {
 }
 ~~~
 
-Đây là ví dụ kiến trúc ở tầng nghiệp vụ, không phải chữ ký handler có thể dùng nguyên trạng cho mọi release. Cần đối chiếu interface, request model và response model của phiên bản Spring Cloud Open Service Broker đang sử dụng.
+This is an architectural example at the business layer, not a verbatim handler signature usable across all releases. Check the interfaces, request models, and response models of the Spring Cloud Open Service Broker version in use.
 
-Khi tạo response:
+When constructing the response:
 
-- Log drain phải được ánh xạ vào trường syslog drain tương ứng.
-- Volume mount phải được ánh xạ vào danh sách volume mounts.
-- Credentials chỉ được trả khi cần thiết và theo đúng contract.
-- Không trả trường đặc biệt nếu service hoặc platform không hỗ trợ capability đó.
+- Log drain must be mapped to the corresponding syslog drain field.
+- Volume mount must be mapped to the volume mounts list.
+- Credentials should be returned only when necessary and according to the contract.
+- Do not return specialized fields if the service or platform does not support that capability.
 
-Không nên gộp toàn bộ logic tạo log endpoint, mount volume và lưu binding vào một method dài. Tách provider adapter giúp dễ thay đổi hệ thống log hoặc storage mà không thay đổi phần nhận request OSB.
+Do not bundle log endpoint creation, volume mounting, and binding persistence into a single long method. Separating provider adapters makes it easier to swap logging or storage systems without changing the OSB request handling layer.
 
-## 12. Lưu trạng thái binding bền vững
+## 12. Persisting binding state durably
 
-Một binding cần được lưu để broker có thể xử lý retry và unbind sau khi restart. Bản ghi binding có thể gồm:
+A binding must be persisted so the broker can handle retries and unbinds after restarts. A binding record can include:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| binding_id | ID do platform gửi |
-| service_instance_id | Instance được bind |
-| tenant_id | Chủ sở hữu liên kết |
-| consumer_id | Consumer hoặc app được bind nếu có |
-| binding_type | CREDENTIALS, LOG_DRAIN hoặc VOLUME_MOUNT |
-| provider_binding_id | ID liên kết phía provider nếu có |
-| endpoint_reference | Tham chiếu tới endpoint log hoặc cấu hình mount |
-| secret_reference | Tham chiếu tới secret store, không phải secret dạng rõ |
-| state | Trạng thái binding |
-| created_at / updated_at | Thời điểm tạo và cập nhật |
+| binding_id | ID sent by the platform |
+| service_instance_id | Bound instance |
+| tenant_id | Association owner |
+| consumer_id | Bound consumer or app, if applicable |
+| binding_type | CREDENTIALS, LOG_DRAIN, or VOLUME_MOUNT |
+| provider_binding_id | Provider-side link ID, if any |
+| endpoint_reference | Reference to log endpoint or mount configuration |
+| secret_reference | Reference to secret store, not plaintext secret |
+| state | Binding state |
+| created_at / updated_at | Creation and update timestamps |
 
-Ví dụ SQL:
+SQL example:
 
 ~~~sql
 CREATE TABLE service_binding (
@@ -422,108 +422,108 @@ CREATE TABLE service_binding (
 );
 ~~~
 
-Endpoint reference có thể là ID cấu hình phía log receiver hoặc volume attachment. Secret reference là khóa tham chiếu tới secret manager. Không nên lưu log token, password hoặc private key dạng rõ trong bảng binding.
+`endpoint_reference` can be a configuration ID on the log receiver or a volume attachment ID. `secret_reference` is a key referencing the secret manager. Do not store plaintext log tokens, passwords, or private keys in the binding table.
 
-Nếu service hỗ trợ nhiều loại binding, có thể dùng binding_type hoặc một bảng metadata chuyên biệt. Thiết kế cần bảo đảm mỗi binding được tra cứu và thu hồi độc lập.
+If a service supports multiple binding types, you can use `binding_type` or a dedicated metadata table. The design must ensure each binding can be looked up and revoked independently.
 
-## 13. Unbind log drain
+## 13. Unbinding a log drain
 
-Khi platform gọi DELETE service binding, broker cần thu hồi liên kết tương ứng.
+When the platform calls `DELETE` service binding, the broker must revoke the corresponding association.
 
-Với log drain, thao tác unbind có thể gồm:
+For log drain, the unbind operation can include:
 
-1. Tra cứu binding theo binding ID và service instance ID.
-2. Xác minh tenant và trạng thái.
-3. Ngăn nhận thêm log qua endpoint hoặc token của binding nếu chính sách yêu cầu.
-4. Thu hồi token, route hoặc subscription phía log receiver.
-5. Lưu trạng thái UNBOUND hoặc REVOKED.
-6. Trả kết quả theo hợp đồng OSB.
+1. Look up the binding by binding ID and service instance ID.
+2. Verify tenant and state.
+3. Stop accepting additional logs via the binding's endpoint or token if required by policy.
+4. Revoke the token, route, or subscription on the log receiver side.
+5. Persist the `UNBOUND` or `REVOKED` state.
+6. Return the result per the OSB contract.
 
-Nếu log receiver dùng endpoint chung cho nhiều ứng dụng, unbind chỉ nên xóa route hoặc credential thuộc binding đó. Không xóa toàn bộ log destination nếu các binding khác vẫn sử dụng.
+If the log receiver uses a shared endpoint across multiple applications, unbind should delete only the route or credentials belonging to that binding. Do not delete the entire log destination if other bindings are still using it.
 
-Cần xác định chính sách retention sau unbind. Log đã nhận trước đó có thể cần được giữ theo quy định lưu trữ, audit hoặc compliance. Unbind thường dừng luồng log mới; không nhất thiết xóa dữ liệu log đã được lưu.
+Define a post-unbind retention policy. Previously ingested logs may need to be retained for storage, audit, or compliance requirements. Unbind typically stops the new log stream; it does not necessarily delete already-stored log data.
 
-## 14. Unbind volume mount
+## 14. Unbinding a volume mount
 
-Với volume mount, unbind thường thu hồi attachment hoặc quyền truy cập của consumer. Nó không nhất thiết xóa volume và dữ liệu bên trong.
+For volume mount, unbind typically revokes the attachment or consumer's access permissions. It does not necessarily delete the volume and the data inside it.
 
-Quy trình có thể gồm:
+The workflow can include:
 
-1. Tra cứu binding và volume attachment.
-2. Xác minh consumer không còn sử dụng hoặc platform đã tháo mount theo quy trình.
-3. Gọi provider/driver để detach volume hoặc thu hồi access.
-4. Xác nhận attachment đã được giải phóng.
-5. Cập nhật trạng thái binding.
-6. Giữ volume nếu service instance còn tồn tại và chính sách cho phép tái bind.
+1. Look up the binding and volume attachment.
+2. Verify the consumer is no longer using it or the platform has unmounted it per workflow.
+3. Call the provider/driver to detach the volume or revoke access.
+4. Confirm the attachment has been released.
+5. Update the binding state.
+6. Retain the volume if the service instance still exists and policy allows rebinding.
 
-Nếu volume được chia sẻ giữa nhiều ứng dụng, broker phải kiểm tra các attachment khác trước khi thay đổi hoặc xóa tài nguyên. Deprovision service instance mới là bước xử lý vòng đời volume gốc theo chính sách của broker.
+If a volume is shared across multiple applications, the broker must check other attachments before modifying or deleting the resource. Deprovisioning the service instance is the step that handles the underlying volume lifecycle according to the broker's policy.
 
-Không nên xóa volume ngay khi nhận DELETE binding nếu volume có thể chứa dữ liệu dùng chung hoặc cần tồn tại để một ứng dụng khác bind lại.
+Do not delete the volume immediately upon receiving `DELETE` binding if the volume may contain shared data or needs to remain available for another application to bind later.
 
-## 15. Phân biệt unbind và deprovision
+## 15. Distinguishing unbind and deprovision
 
-| Thao tác | Log drain | Volume mount |
+| Operation | Log drain | Volume mount |
 |---|---|---|
-| Bind | Tạo endpoint/token hoặc route nhận log | Tạo attachment hoặc metadata mount |
-| Unbind | Dừng luồng log của consumer và thu hồi quyền | Detach volume hoặc thu hồi attachment |
-| Deprovision | Xóa cấu hình log instance, áp dụng retention | Xóa volume hoặc giải phóng allocation theo chính sách |
-| Dữ liệu sau unbind | Log đã lưu có thể vẫn được giữ | Dữ liệu volume thường vẫn tồn tại nếu volume chưa bị xóa |
+| Bind | Create log-receiving endpoint/token or route | Create attachment or mount metadata |
+| Unbind | Stop consumer's log stream and revoke permissions | Detach volume or revoke attachment |
+| Deprovision | Remove log instance configuration, apply retention | Delete volume or release allocation per policy |
+| Data after unbind | Stored logs may still be retained | Volume data typically remains if the volume is not deleted |
 
-Ranh giới này rất quan trọng. Nếu broker xóa tài nguyên gốc trong unbind, một service instance có nhiều consumer có thể bị hỏng khi chỉ một ứng dụng ngừng sử dụng dịch vụ.
+This boundary is critical. If the broker deletes the underlying resource during unbind, a service instance with multiple consumers can break when just one application stops using the service.
 
-Deprovision cần xử lý cả các binding còn tồn tại theo quy tắc của platform và OSB API. Broker nên có chính sách rõ ràng cho binding còn hoạt động, volume đang được mount hoặc log receiver đang nhận dữ liệu.
+Deprovision must also handle remaining bindings according to platform and OSB API rules. The broker should have clear policies for active bindings, currently mounted volumes, or log receivers still ingesting data.
 
-## 16. Cloud Foundry và capability log drain
+## 16. Cloud Foundry and the log drain capability
 
-Cloud Foundry có cơ chế service binding dành cho log drain. Khi service được công bố với capability syslog_drain và binding response chứa syslog_drain_url, Cloud Foundry có thể cấu hình việc chuyển log của ứng dụng tới endpoint đó.
+Cloud Foundry has a service binding mechanism for log drains. When a service is advertised with the `syslog_drain` capability and the binding response contains `syslog_drain_url`, Cloud Foundry can configure application log forwarding to that endpoint.
 
-Các điểm cần kiểm tra khi triển khai:
+Items to verify during deployment:
 
-- Service definition có khai báo requires chứa syslog_drain.
-- Service có bindable phù hợp.
-- Broker trả syslog_drain_url hợp lệ trong binding response.
-- URL có thể truy cập từ mạng log agent của Cloud Foundry.
-- Giao thức và TLS phù hợp với phiên bản, cấu hình platform.
-- Unbind thu hồi đúng endpoint hoặc token của ứng dụng.
-- Log receiver có khả năng phân tách tenant, app và binding.
+- The service definition declares `requires` containing `syslog_drain`.
+- The service has appropriate `bindable` settings.
+- The broker returns a valid `syslog_drain_url` in the binding response.
+- The URL is reachable from Cloud Foundry's log agent network.
+- Protocol and TLS match the platform version and configuration.
+- Unbind revokes the exact endpoint or token of the application.
+- The log receiver can isolate tenants, apps, and bindings.
 
-Không phải mọi loại service binding trong Cloud Foundry đều có cùng semantics. Cần kiểm tra phiên bản Cloud Foundry và cấu hình operator thực tế, đặc biệt khi sử dụng log drain qua mạng riêng hoặc endpoint yêu cầu TLS.
+Not every service binding type in Cloud Foundry has identical semantics. Verify the actual Cloud Foundry version and operator configuration, especially when using log drains over private networks or TLS-required endpoints.
 
-## 17. Cloud Foundry và volume services
+## 17. Cloud Foundry and volume services
 
-Cloud Foundry hỗ trợ tích hợp volume services thông qua volume service broker và driver phù hợp. Khi service công bố capability volume_mount, broker có thể trả volume_mounts để platform biết driver và cấu hình mount cần áp dụng.
+Cloud Foundry supports volume service integration through a volume service broker and appropriate drivers. When a service advertises the `volume_mount` capability, the broker can return `volume_mounts` so the platform knows which driver and mount configuration to apply.
 
-Một số điều kiện:
+Conditions:
 
-- Platform phải bật và cấu hình hỗ trợ volume services.
-- Volume driver phải được cài đặt, đăng ký và có thể truy cập.
-- Driver name trong response phải khớp với driver platform nhận diện.
-- Container directory phải là đường dẫn hợp lệ trong ứng dụng.
-- Mode và device data phải khớp contract của driver.
-- Provider storage phải đáp ứng khả năng attach/detach, persistence và sharing mà plan mô tả.
+- The platform must enable and configure volume services support.
+- The volume driver must be installed, registered, and reachable.
+- The driver name in the response must match the driver recognized by the platform.
+- The container directory must be a valid path within the application.
+- Mode and device data must match the driver's contract.
+- The storage provider must fulfill the attach/detach, persistence, and sharing capabilities described by the plan.
 
-Broker chỉ trả mount metadata không có nghĩa volume đã được gắn thành công. Việc mount là trách nhiệm của platform và driver. Nếu driver không có hoặc không hoạt động, ứng dụng có thể không khởi động hoặc không truy cập được dữ liệu.
+Merely having the broker return mount metadata does not mean the volume is successfully attached. Mounting is the responsibility of the platform and driver. If the driver is missing or malfunctioning, the application may fail to start or fail to access data.
 
-## 18. Kubernetes: cần lớp tích hợp cho log và volume
+## 18. Kubernetes: an integration layer is required for logs and volumes
 
-Kubernetes cung cấp các primitive như PersistentVolumeClaim, PersistentVolume, StorageClass, CSI driver, Pod volume và hệ thống logging. Tuy nhiên, một Kubernetes cluster tiêu chuẩn không tự động tiêu thụ OSB binding response chứa syslog_drain_url hoặc volume_mounts.
+Kubernetes provides primitives such as PersistentVolumeClaim, PersistentVolume, StorageClass, CSI drivers, Pod volumes, and logging systems. However, a standard Kubernetes cluster does not automatically consume OSB binding responses containing `syslog_drain_url` or `volume_mounts`.
 
-Nếu muốn dùng OSB broker với Kubernetes, cần một lớp tích hợp có trách nhiệm chuyển đổi:
+To use an OSB broker with Kubernetes, an integration layer responsible for translation is required:
 
-**Với log drain:**
+**For log drain:**
 
-- Controller nhận thông tin binding từ broker.
-- Tạo hoặc cập nhật cấu hình cho logging agent, sidecar hoặc collector.
-- Cấu hình endpoint syslog hoặc sink tương ứng.
-- Bảo vệ token và TLS secret.
-- Thu hồi cấu hình khi unbind.
+- A controller receives binding details from the broker.
+- Creates or updates configuration for a logging agent, sidecar, or collector.
+- Configures the corresponding syslog endpoint or sink.
+- Protects tokens and TLS secrets.
+- Revokes configuration on unbind.
 
-**Với volume mount:**
+**For volume mount:**
 
-- Controller chuyển thông tin storage thành PVC hoặc resource phù hợp.
-- StorageClass/CSI driver thực hiện cấp phát và attach volume.
-- Pod spec tham chiếu volume và mountPath.
-- Controller xử lý detach, retain hoặc delete theo vòng đời binding và instance.
+- A controller translates storage information into a PVC or appropriate resource.
+- StorageClass/CSI driver provisions and attaches the volume.
+- Pod spec references the volume and `mountPath`.
+- The controller handles detach, retain, or delete according to the binding and instance lifecycle.
 
 ~~~mermaid
 flowchart TD
@@ -536,73 +536,73 @@ flowchart TD
     V --> A
 ~~~
 
-Kubernetes có nhiều lựa chọn logging và storage. Không có một cách chuyển đổi duy nhất phù hợp mọi cluster. Adapter cần xác định rõ driver, namespace, security context, access mode, storage class, logging backend và chính sách dữ liệu.
+Kubernetes has many logging and storage options. There is no single translation approach suitable for every cluster. The adapter must explicitly specify the driver, namespace, security context, access mode, storage class, logging backend, and data policies.
 
-Không nên đưa các trường volume_mounts vào broker rồi cho rằng Kubernetes sẽ tự tạo PVC. Cần có controller hoặc operator đọc binding metadata và thực hiện tài nguyên Kubernetes tương ứng.
+Do not place `volume_mounts` fields in the broker and assume Kubernetes will automatically create a PVC. A controller or operator is needed to read binding metadata and reconcile the corresponding Kubernetes resources.
 
-## 19. Bảo mật log drain và volume mount
+## 19. Securing log drains and volume mounts
 
-Log có thể chứa dữ liệu cá nhân, token hoặc thông tin nghiệp vụ. Volume có thể chứa dữ liệu lâu dài của ứng dụng. Binding đặc biệt vì vậy cần chính sách bảo mật rõ ràng.
+Logs can contain personal data, tokens, or business information. Volumes can hold long-lived application data. Specialized bindings therefore require explicit security policies.
 
-Với log drain:
+For log drain:
 
-- Dùng TLS khi truyền log qua mạng không tin cậy.
-- Cấp endpoint hoặc token riêng theo binding khi cần cô lập.
-- Giới hạn nguồn gửi log và tốc độ nhận.
-- Tránh ghi credential vào URL hoặc log ứng dụng.
-- Phân quyền truy vấn log theo tenant và retention policy.
-- Thu hồi endpoint/token khi unbind hoặc khi credential bị lộ.
+- Use TLS when transmitting logs over untrusted networks.
+- Issue per-binding endpoints or tokens when isolation is needed.
+- Restrict log sender sources and ingestion rates.
+- Avoid putting credentials into URLs or application logs.
+- Enforce tenant-based access control and retention policies on log queries.
+- Revoke the endpoint/token on unbind or when credentials are compromised.
 
-Với volume mount:
+For volume mount:
 
-- Chỉ cấp mount path và quyền truy cập cần thiết.
-- Dùng read-only khi ứng dụng không cần ghi.
-- Kiểm tra quyền filesystem, UID/GID và security context.
-- Không để nhiều tenant mount nhầm cùng volume.
-- Mã hóa dữ liệu khi lưu nếu yêu cầu.
-- Kiểm soát snapshot, backup, retention và xóa dữ liệu.
-- Thu hồi attachment khi unbind và xác minh volume không còn được sử dụng trước khi xóa.
+- Grant only the mount path and access permissions required.
+- Use read-only when the application does not need to write.
+- Verify filesystem permissions, UID/GID, and security context.
+- Never let multiple tenants accidentally mount the same volume.
+- Encrypt data at rest when required.
+- Control snapshots, backups, retention, and data deletion.
+- Revoke attachments on unbind and verify the volume is no longer in use before deletion.
 
-Thông tin trả về trong binding response có thể được lưu trong platform hoặc chuyển tới runtime. Vì vậy, chỉ trả các trường cần thiết và tránh để lộ thông tin quản trị provider.
+Information returned in the binding response may be stored in the platform or forwarded to the runtime. Therefore, return only required fields and avoid exposing provider administrative details.
 
-## 20. Idempotency và xử lý lỗi binding
+## 20. Idempotency and binding error handling
 
-Platform có thể retry bind hoặc unbind khi timeout. Broker cần xử lý lặp an toàn.
+The platform may retry bind or unbind on timeout. The broker must handle retries safely.
 
-Với bind:
+For bind:
 
-- Cùng binding ID và cùng instance nên trả lại binding đã tạo hoặc tiếp tục operation hiện tại.
-- Không tạo endpoint log hoặc volume attachment trùng lặp khi retry.
-- Nếu binding ID đã tồn tại nhưng request thuộc instance hoặc tenant khác, từ chối xung đột.
-- Lưu provider binding ID hoặc resource reference trước khi trả response.
+- Same binding ID and same instance should return the already-created binding or continue the current operation.
+- Do not create duplicate log endpoints or volume attachments on retry.
+- If the binding ID already exists but the request belongs to a different instance or tenant, reject the conflict.
+- Persist the provider binding ID or resource reference before returning the response.
 
-Với unbind:
+For unbind:
 
-- Nếu binding đã được thu hồi, retry không được xóa nhầm tài nguyên khác.
-- Nếu provider detach hoặc revoke timeout, tra cứu trạng thái trước khi gọi lại.
-- Nếu endpoint hoặc volume đã bị xóa ngoài hệ thống, hoàn tất trạng thái nội bộ theo chính sách idempotency.
-- Không giải phóng volume gốc khi chỉ một binding được unbind nếu các consumer khác còn sử dụng.
+- If the binding has already been revoked, retries must not accidentally delete other resources.
+- If provider detach or revoke times out, inspect status before retrying.
+- If the endpoint or volume was already deleted externally, complete internal state per idempotency policy.
+- Do not release the underlying volume when only one binding is unbound if other consumers are still using it.
 
-Các lỗi có thể xuất hiện:
+Possible errors:
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Platform không cấu hình log drain | Thiếu requires syslog_drain hoặc thiếu syslog_drain_url | Kiểm tra catalog và binding response |
-| Log agent không truy cập endpoint | DNS, firewall, TLS hoặc route không đúng | Kiểm tra connectivity từ platform tới receiver |
-| Log của nhiều app bị trộn | Endpoint chung không có định danh binding hoặc tenant | Tách endpoint/token hoặc gắn metadata đã xác minh |
-| Volume không mount được | Driver chưa cài hoặc driver name sai | Đối chiếu driver với platform |
-| Container không thấy mount path | container_dir hoặc Pod mountPath không khớp | Kiểm tra binding response và runtime config |
-| Ứng dụng không ghi được file | Mode, filesystem permission hoặc UID/GID sai | Kiểm tra quyền thực tế trên volume |
-| Unbind làm mất dữ liệu | Xóa volume gốc cùng lúc detach | Tách attachment lifecycle khỏi volume lifecycle |
-| Retry bind tạo nhiều attachment | Không lưu binding state hoặc không idempotent | Dùng binding ID làm khóa và đối chiếu provider |
-| Kubernetes không tạo PVC từ volume_mounts | Không có OSB integration controller | Xây dựng controller chuyển đổi metadata sang PVC/CSI |
-| Unbind không dừng log | Receiver token/route chưa được thu hồi | Thu hồi binding-specific configuration |
+| Platform does not configure log drain | Missing `requires` `syslog_drain` or missing `syslog_drain_url` | Check catalog and binding response |
+| Log agent cannot reach endpoint | Incorrect DNS, firewall, TLS, or route | Verify connectivity from platform to receiver |
+| Logs from multiple apps are mixed | Shared endpoint without binding or tenant identifier | Separate endpoints/tokens or attach verified metadata |
+| Volume fails to mount | Driver not installed or wrong driver name | Verify driver against platform |
+| Container does not see mount path | Mismatch between `container_dir` and Pod `mountPath` | Check binding response and runtime config |
+| Application cannot write files | Wrong mode, filesystem permissions, or UID/GID | Check actual permissions on volume |
+| Unbind causes data loss | Deleting underlying volume simultaneously with detach | Separate attachment lifecycle from volume lifecycle |
+| Bind retry creates multiple attachments | Binding state not saved or non-idempotent | Use binding ID as key and reconcile with provider |
+| Kubernetes does not create PVC from `volume_mounts` | Missing OSB integration controller | Build a controller translating metadata to PVC/CSI |
+| Unbind does not stop logs | Receiver token/route not revoked | Revoke binding-specific configuration |
 
-## 21. Ví dụ thiết kế hai service riêng
+## 21. Example designing two separate services
 
-Một broker có thể cung cấp hai service độc lập: central-log-drain và shared-volume. Cả hai đều có binding nhưng dùng capability và response khác nhau.
+A single broker can provide two independent services: `central-log-drain` and `shared-volume`. Both support bindings, yet use different capabilities and responses.
 
-### 21.1. Service log drain
+### 21.1. Log drain service
 
 Catalog:
 
@@ -617,7 +617,7 @@ Catalog:
     {
       "id": "log-standard-plan-id",
       "name": "standard",
-      "description": "Retention 30 ngày"
+      "description": "30-day retention"
     }
   ]
 }
@@ -631,9 +631,9 @@ Binding response:
 }
 ~~~
 
-Broker lưu binding ID, tenant, app reference và log endpoint/token reference. Khi unbind, broker thu hồi route hoặc token của binding.
+The broker stores binding ID, tenant, app reference, and log endpoint/token reference. On unbind, the broker revokes the binding's route or token.
 
-### 21.2. Service volume mount
+### 21.2. Volume mount service
 
 Catalog:
 
@@ -648,7 +648,7 @@ Catalog:
     {
       "id": "volume-10g-plan-id",
       "name": "10g",
-      "description": "Volume 10 GiB"
+      "description": "10 GiB volume"
     }
   ]
 }
@@ -672,26 +672,26 @@ Binding response:
 }
 ~~~
 
-Broker lưu binding và attachment reference. Khi unbind, broker tháo attachment theo contract. Khi deprovision, broker mới áp dụng chính sách xóa hoặc giữ volume gốc.
+The broker stores the binding and attachment reference. On unbind, the broker detaches the attachment per contract. Only on deprovision does the broker apply the policy to delete or retain the underlying volume.
 
-Hai service có thể dùng chung một database lưu mapping, nhưng provider adapter và lifecycle policy nên tách biệt vì log destination và volume có semantics khác nhau.
+The two services can share a database for storing mappings, but provider adapters and lifecycle policies should remain separate because log destinations and volumes have different semantics.
 
-## 22. Checklist trước khi công bố capability
+## 22. Pre-advertisement capability checklist
 
-- [ ] Service definition có bindable phù hợp.
-- [ ] requires chỉ khai báo capability mà platform mục tiêu thực sự hỗ trợ.
-- [ ] Log drain trả syslog_drain_url theo đúng response contract.
-- [ ] Volume service trả volume_mounts với driver, container_dir, mode, device_type và device phù hợp.
-- [ ] Đã xác minh URL log receiver có thể truy cập từ platform.
-- [ ] Đã xác minh volume driver có mặt và hoạt động trên platform.
-- [ ] Binding ID được lưu bền vững và gắn đúng service instance/tenant.
-- [ ] Consumer/app context được xác minh trước khi tạo binding.
-- [ ] Log endpoint và volume attachment được cô lập theo binding khi cần.
-- [ ] Unbind thu hồi đúng liên kết và không xóa tài nguyên gốc ngoài ý muốn.
-- [ ] Deprovision có chính sách retention và xử lý dữ liệu rõ ràng.
-- [ ] Retry bind/unbind không tạo endpoint hoặc attachment trùng lặp.
-- [ ] Secret và credential không bị lộ trong URL, response không cần thiết hoặc log.
-- [ ] Đã kiểm thử trên đúng phiên bản Cloud Foundry hoặc integration layer Kubernetes.
-- [ ] Đã kiểm thử trường hợp platform không hỗ trợ capability và cách broker phản hồi.
+- [ ] Service definition has appropriate `bindable` setting.
+- [ ] `requires` declares only capabilities actually supported by the target platform.
+- [ ] Log drain returns `syslog_drain_url` conforming to the response contract.
+- [ ] Volume service returns `volume_mounts` with appropriate `driver`, `container_dir`, `mode`, `device_type`, and `device`.
+- [ ] Verified that the log receiver URL is reachable from the platform.
+- [ ] Verified that the volume driver is present and operational on the platform.
+- [ ] Binding ID is durably persisted and linked to the right service instance/tenant.
+- [ ] Consumer/app context is verified before creating a binding.
+- [ ] Log endpoints and volume attachments are isolated per binding when needed.
+- [ ] Unbind revokes the exact link without accidentally deleting underlying resources.
+- [ ] Deprovision has clear retention and data-handling policies.
+- [ ] Retries of bind/unbind do not create duplicate endpoints or attachments.
+- [ ] Secrets and credentials are not leaked in URLs, unnecessary responses, or logs.
+- [ ] Tested on the exact Cloud Foundry version or Kubernetes integration layer.
+- [ ] Tested how the broker responds when the platform does not support a capability.
 
-Log drain và volume mount mở rộng mô hình binding của OSB API để platform có thể tích hợp dịch vụ với luồng log hoặc filesystem của ứng dụng. Broker công bố capability trong catalog, tạo binding và trả đúng metadata; platform cùng driver hoặc integration controller thực hiện phần cấu hình runtime. Việc triển khai cần bám sát khả năng của nền tảng, tách vòng đời binding khỏi tài nguyên gốc, đồng thời bảo đảm bảo mật, idempotency và xử lý unbind đúng cách.
+Log drain and volume mount extend the OSB API binding model so platforms can integrate services into an application's log stream or filesystem. The broker advertises capabilities in the catalog, creates bindings, and returns the right metadata; the platform along with drivers or integration controllers performs the runtime configuration. Implementations must stay aligned with platform capabilities, separate binding lifecycles from underlying resources, and ensure security, idempotency, and proper unbind handling.

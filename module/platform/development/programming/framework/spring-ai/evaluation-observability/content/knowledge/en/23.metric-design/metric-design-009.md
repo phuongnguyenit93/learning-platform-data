@@ -1,59 +1,59 @@
-# Liên kết metric vận hành với mục tiêu nghiệp vụ
+# Linking Operational Metrics to Business Goals
 
-Một dashboard Spring AI có thể cho thấy model latency giảm, tool execution thành công và tỷ lệ HTTP 5xx gần bằng không. Những tín hiệu đó cho biết hệ thống đang vận hành ổn định, nhưng chưa trả lời câu hỏi sản phẩm quan tâm: người dùng có hoàn thành công việc nhanh hơn, tìm được thông tin chính xác hơn hoặc giảm số lần phải liên hệ nhân viên hỗ trợ không?
+A Spring AI dashboard might show model latency dropping, tool executions succeeding, and HTTP 5xx rates near zero. Those signals show the system is running stably, yet they do not answer what the product actually cares about: are users finishing tasks faster, finding more accurate information, or contacting human support less often?
 
-Muốn trả lời, cần liên kết **metric vận hành** với **kết quả nghiệp vụ** qua một chuỗi nguyên nhân có thể kiểm tra. Ví dụ, latency của retrieval có thể ảnh hưởng thời gian hoàn thành tác vụ; retrieval relevance có thể ảnh hưởng tỷ lệ trả lời đúng; tỷ lệ tool execution thành công có thể ảnh hưởng tỷ lệ tra cứu đơn hàng hoàn tất. Các mối liên hệ này cần được đo ở đúng đơn vị và xác minh bằng sự kiện nghiệp vụ có thẩm quyền.
+To answer that, you must link **operational metrics** to **business outcomes** through a testable causal chain. For instance, retrieval latency can affect task completion time; retrieval relevance can affect answer accuracy; tool execution success rate can affect completed order lookup rate. These links must be measured in the right units and verified via authoritative business events.
 
-Bài học thuộc chương **Thiết kế metric** của module **SPRING_AI_EVALUATION_OBSERVABILITY**. Module đánh giá chất lượng ứng dụng Spring AI bằng dataset, tiêu chí relevance, fact checking và kiểm thử RAG/tool calling; đồng thời đo metrics, traces, chi phí và độ trễ để tìm nguyên nhân suy giảm qua các phiên bản prompt, model và pipeline.
+This lesson belongs to the **Metric Design** chapter of the **SPRING_AI_EVALUATION_OBSERVABILITY** module. The module evaluates Spring AI application quality using datasets, relevance and fact-checking criteria, and RAG/tool-calling tests; while measuring metrics, traces, cost, and latency to uncover regression causes across prompt, model, and pipeline versions.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Chuyển một mục tiêu sản phẩm thành KPI và các metric vận hành có liên quan.
-2. Xây dựng KPI tree để nối business outcome với task, quality và system signals.
-3. Phân biệt leading indicators, lagging indicators và guardrail metrics.
-4. Chọn đúng đơn vị đo: task, session, conversation, user action, tool call hoặc evaluation case.
-5. Thiết kế metric contract cho task completion, resolution time, verified success và cost per successful task.
-6. Phân biệt technical success với business success có xác nhận từ source of truth.
-7. Dùng cohort, funnel và segmentation có kiểm soát để tìm điểm nghẽn.
-8. Viết PromQL để theo dõi tỷ lệ hoàn thành, thời gian xử lý, lỗi và chi phí trên kết quả thành công.
-9. Thiết kế SLO/guardrail để không tối ưu một KPI bằng cách làm giảm chất lượng, an toàn hoặc độ tin cậy.
-10. Diễn giải tương quan và attribution thận trọng khi đánh giá tác động của thay đổi model, prompt hoặc pipeline.
+1. Translate a product goal into KPIs and relevant operational metrics.
+2. Build a KPI tree connecting business outcomes with task, quality, and system signals.
+3. Distinguish leading indicators, lagging indicators, and guardrail metrics.
+4. Choose the right measurement unit: task, session, conversation, user action, tool call, or evaluation case.
+5. Design metric contracts for task completion, resolution time, verified success, and cost per successful task.
+6. Distinguish technical success from business success confirmed by a source of truth.
+7. Use controlled cohorts, funnels, and segmentation to locate bottlenecks.
+8. Write PromQL to track completion rate, resolution duration, errors, and cost per successful outcome.
+9. Design SLOs/guardrails so optimizing one KPI never degrades quality, safety, or reliability.
+10. Interpret correlations and attribution cautiously when assessing the impact of model, prompt, or pipeline changes.
 
-## 2. Bắt đầu từ mục tiêu nghiệp vụ
+## 2. Start from Business Goals
 
-Metric tốt bắt đầu bằng câu hỏi nghiệp vụ cụ thể, có người chịu trách nhiệm và có cách xác minh kết quả.
+Good metrics start with a concrete business question, a clear owner, and a way to verify outcomes.
 
-Ví dụ các mục tiêu của một trợ lý Spring AI:
+Example goals for a Spring AI assistant:
 
-| Mục tiêu nghiệp vụ | Kết quả cần quan sát | Đơn vị có thể đo |
+| Business goal | Outcome to observe | Measurable unit |
 | --- | --- | --- |
-| Giảm thời gian tra cứu đơn hàng | Người dùng nhận được trạng thái đúng trong thời gian ngắn hơn | Một order lookup task |
-| Tăng tỷ lệ tự phục vụ | Người dùng hoàn thành yêu cầu mà không cần chuyển nhân viên | Một support task đủ điều kiện |
-| Giảm chi phí mỗi tác vụ thành công | Tổng chi phí model/tool/evaluator trên một task được xác minh | Một completed task |
-| Tăng chất lượng câu trả lời chính sách | Câu trả lời đúng, có căn cứ và phù hợp câu hỏi | Một answer task hoặc criterion |
-| Giảm thao tác thất bại | Ít yêu cầu phải thử lại hoặc cần xử lý thủ công | Một business operation |
+| Reduce order lookup time | Users receive the accurate status in less time | One order lookup task |
+| Increase self-service rate | Users finish requests without escalating to an agent | One eligible support task |
+| Reduce cost per successful task | Total model/tool/evaluator cost per verified task | One completed task |
+| Improve policy answer quality | Accurate, grounded answers relevant to the question | One answer task or criterion |
+| Reduce failed operations | Fewer requests requiring retries or manual handling | One business operation |
 
-Không nên bắt đầu bằng “hãy đo token, latency và tool calls”. Hãy bắt đầu bằng “người dùng cần hoàn thành việc gì, thế nào là hoàn tất, và hệ thống có thể xác minh điều đó ở đâu?”.
+Do not start with "let's measure tokens, latency, and tool calls." Start with "what must the user accomplish, what counts as done, and where can the system verify it?".
 
-### 2.1. Viết mục tiêu thành outcome có thể kiểm chứng
+### 2.1. Turn Goals into Verifiable Outcomes
 
-Một mục tiêu mơ hồ:
+A vague goal:
 
-> Cải thiện trải nghiệm trợ lý AI.
+> Improve the AI assistant experience.
 
-Một mục tiêu có thể đo:
+A measurable goal:
 
-> Tăng tỷ lệ yêu cầu tra cứu đơn hàng được xác minh hoàn tất trong một lượt hỗ trợ, trong khi tỷ lệ trả sai trạng thái không tăng và p95 thời gian xử lý nằm trong ngân sách đã chọn.
+> Increase the share of order lookup requests verified as resolved in a single support interaction, while keeping wrong-status rate from rising and keeping p95 resolution time within the chosen budget.
 
-Mục tiêu thứ hai xác định phạm vi task, kết quả được xác minh, hiệu quả một lượt hỗ trợ, guardrail chất lượng và ngân sách thời gian.
+The second goal specifies task scope, verified outcome, single-contact efficiency, quality guardrails, and a time budget.
 
-## 3. KPI tree: từ business outcome đến operational signals
+## 3. KPI Tree: From Business Outcome to Operational Signals
 
-KPI tree là cách phân rã một mục tiêu cấp cao thành những kết quả và yếu tố vận hành có thể đo. Nó không khẳng định mọi nhánh có quan hệ nhân quả; nó giúp đặt ra giả thuyết và chỉ ra dữ liệu cần thu thập.
+A KPI tree breaks a top-level goal down into measurable outcomes and operational drivers. It does not claim every branch is strictly causal; it helps form hypotheses and pinpoint what data to collect.
 
-Ví dụ mục tiêu “tăng tỷ lệ task được giải quyết đúng ngay lần đầu”:
+Example goal "increase first-contact verified resolution rate":
 
 ~~~mermaid
 flowchart TD
@@ -72,99 +72,99 @@ flowchart TD
     J --> N["Model / retrieval / tool latency"]
 ~~~
 
-Ở cây này, verified resolution là outcome cấp sản phẩm; task completion và business verification là các bước trực tiếp tạo nên outcome; groundedness, tool selection và user effort là yếu tố chất lượng/effort; latency, retrieval và dependency availability là tín hiệu vận hành có thể giải thích một phần thay đổi.
+In this tree, verified resolution is the product-level outcome; task completion and business verification are the direct steps forming the outcome; groundedness, tool selection, and user effort are quality/effort factors; latency, retrieval, and dependency availability are operational signals that may partly explain shifts.
 
-### 3.1. Không nhầm KPI với mọi metric trong cây
+### 3.1. Do Not Mistake Every Node in the Tree for a KPI
 
-Không phải tất cả node đều là KPI cấp điều hành:
+Not every node is an executive KPI:
 
 - KPI: verified resolution rate.
 - Supporting metric: tool selection accuracy.
 - Diagnostic metric: p95 vector-store latency.
 - Guardrail: unsupported answer rate.
 
-Giữ ít KPI cấp cao để định hướng quyết định; giữ đủ metric chẩn đoán để tìm nguyên nhân.
+Keep few top-level KPIs to guide decisions; keep enough diagnostic metrics to locate root causes.
 
-### 3.2. Mỗi nhánh cần một giả thuyết
+### 3.2. Every Branch Needs a Hypothesis
 
-Ví dụ: nếu retrieval p95 tăng mạnh, task resolution time có thể tăng vì người dùng phải chờ context. Nếu retrieval relevance giảm, groundedness và verified resolution có thể giảm.
+For example: if retrieval p95 spikes, task resolution time may rise because users wait longer for context. If retrieval relevance drops, groundedness and verified resolution may drop.
 
-Giả thuyết cần được kiểm tra bằng cùng cohort, cùng thời gian, cùng loại task và trace/evaluation records. Một đường biểu đồ cùng tăng hoặc giảm chưa chứng minh quan hệ nhân quả.
+Hypotheses must be tested within the same cohort, timeframe, and task type using traces and evaluation records. Two charts moving up or down together do not by themselves prove causality.
 
-## 4. Phân biệt leading indicators, lagging indicators và guardrails
+## 4. Leading Indicators, Lagging Indicators, and Guardrails
 
-Các loại chỉ số đóng vai trò khác nhau khi ra quyết định.
+Different indicator types play different roles in decision-making.
 
-| Loại | Ý nghĩa | Ví dụ Spring AI |
+| Type | Meaning | Spring AI example |
 | --- | --- | --- |
-| Leading indicator | Tín hiệu sớm có thể dự báo kết quả sau đó | Retrieval relevance, tool argument validation |
-| Lagging indicator | Kết quả nghiệp vụ đã xảy ra | Verified task completion, support escalation |
-| Guardrail | Điều kiện phải giữ khi tối ưu outcome | Unsupported answer rate, p95 latency, cost ceiling |
+| Leading indicator | Early signal predictive of downstream outcomes | Retrieval relevance, tool argument validation |
+| Lagging indicator | Business outcome that has already occurred | Verified task completion, support escalation |
+| Guardrail | Constraint that must hold while optimizing outcomes | Unsupported answer rate, p95 latency, cost ceiling |
 
-### 4.1. Leading indicator
+### 4.1. Leading Indicators
 
-Leading indicator thường nằm gần pipeline:
+Leading indicators typically sit closer to the pipeline:
 
-- Retrieval recall@k trên dataset có ground truth.
-- Tỷ lệ tool selection đúng.
-- Tỷ lệ arguments hợp lệ.
-- Tỷ lệ answer groundedness PASS.
-- Tỷ lệ evaluator có verdict hợp lệ.
+- Retrieval recall@k on a dataset with ground truth.
+- Tool selection accuracy rate.
+- Argument validity rate.
+- Answer groundedness PASS rate.
+- Rate of evaluator runs yielding valid verdicts.
 
-Các chỉ số này có thể cảnh báo sớm khi một prompt/model version thay đổi, trước khi tác động tích lũy xuất hiện trong business outcomes.
+These metrics provide early warnings when a prompt/model version changes, before cumulative effects show up in business outcomes.
 
-### 4.2. Lagging indicator
+### 4.2. Lagging Indicators
 
-Lagging indicator cần sự kiện nghiệp vụ hoàn tất:
+Lagging indicators require completed business events:
 
-- Order lookup được xác minh đúng.
-- Yêu cầu hỗ trợ được giải quyết và không phải mở lại trong cửa sổ định nghĩa.
-- Người dùng hoàn thành quy trình mà không cần handoff.
-- Một transaction được backend xác nhận COMMITTED.
+- Order lookup verified accurate.
+- Support request resolved without reopening within a defined window.
+- User completes the workflow without a handoff.
+- A transaction confirmed COMMITTED by the backend.
 
-Lagging indicators thường đáng tin hơn để đo kết quả, nhưng chậm hơn và bị ảnh hưởng bởi nhiều yếu tố bên ngoài.
+Lagging indicators are usually more trustworthy for measuring outcomes, yet slower and influenced by external factors.
 
-### 4.3. Guardrail
+### 4.3. Guardrails
 
-Không tối ưu một KPI bằng cách làm xấu đi các yếu tố quan trọng khác. Ví dụ tăng containment rate bằng cách không cho người dùng gặp nhân viên có thể làm tăng unresolved rate.
+Never optimize one KPI by degrading other vital dimensions. For example, boosting containment rate by blocking users from reaching human agents can spike unresolved rates.
 
-Guardrails cho trợ lý AI có thể gồm unsupported/contradicted answer rate, business action error rate, policy violation rate, p95/p99 end-to-end latency, cost per verified successful task, handoff failure rate và privacy/security incident count.
+Guardrails for an AI assistant may include unsupported/contradicted answer rate, business action error rate, policy violation rate, p95/p99 end-to-end latency, cost per verified successful task, handoff failure rate, and privacy/security incident count.
 
-Guardrail phải có owner, ngưỡng và hành động khi vi phạm.
+Every guardrail must have an owner, threshold, and action upon breach.
 
-## 5. Chọn đơn vị nghiệp vụ và mẫu số
+## 5. Choosing Business Units and Denominators
 
-Một tỷ lệ chỉ có nghĩa khi numerator và denominator cùng đơn vị, cùng phạm vi và cùng cửa sổ.
+A ratio is meaningful only when numerator and denominator share the same unit, scope, and window.
 
-### 5.1. Task khác conversation và turn
+### 5.1. Task Differs from Conversation and Turn
 
-Một conversation có thể chứa nhiều tasks. Một task có thể cần nhiều model turns, retrieval queries và tool calls.
+One conversation can contain multiple tasks. One task can require multiple model turns, retrieval queries, and tool calls.
 
-Ví dụ người dùng mở một conversation:
+For example, a user opens one conversation:
 
-1. Hỏi trạng thái đơn hàng A.
-2. Hỏi đổi địa chỉ giao hàng cho đơn A.
-3. Hỏi chính sách hoàn tiền.
+1. Asks for the status of order A.
+2. Asks to change the delivery address for order A.
+3. Asks about the refund policy.
 
-Đây có thể là ba tasks dù chỉ có một conversation. Nếu lấy số conversations thành công chia cho số tasks, tỷ lệ sẽ sai.
+This may represent three tasks inside a single conversation. Dividing successful conversations by task count yields a broken ratio.
 
-### 5.2. Định nghĩa task lifecycle
+### 5.2. Defining the Task Lifecycle
 
-Một task có thể có trạng thái:
+A task may have states:
 
-- started: task được tạo và đủ điều kiện tính.
-- in_progress: pipeline đang xử lý.
-- completed: task kết thúc theo workflow.
-- verified_success: source of truth xác nhận hậu điều kiện.
-- failed: task kết thúc và không đạt hậu điều kiện.
-- abandoned: người dùng rời đi hoặc hết thời hạn mà không có kết luận.
-- not_applicable: loại task không nằm trong KPI.
+- `started`: task created and eligible to be counted.
+- `in_progress`: pipeline is processing.
+- `completed`: task finished per workflow.
+- `verified_success`: source of truth confirmed postconditions.
+- `failed`: task finished without meeting postconditions.
+- `abandoned`: user left or timed out without conclusion.
+- `not_applicable`: task type outside KPI scope.
 
-completed và verified_success khác nhau. Một câu trả lời đã gửi không chứng minh business operation đã thành công.
+`completed` and `verified_success` are different. Sending an answer does not prove the business operation succeeded.
 
-### 5.3. Mẫu số có điều kiện eligibility
+### 5.3. Eligibility-Conditioned Denominators
 
-Ví dụ verified resolution rate:
+Example verified resolution rate:
 
 \[
 \text{Verified resolution rate}
@@ -172,107 +172,107 @@ Ví dụ verified resolution rate:
 {\text{Eligible tasks in that cohort with a terminal outcome}}
 \]
 
-Nếu KPI cần dùng tất cả eligible tasks đã bắt đầu làm mẫu số, hãy đợi cohort đủ thời gian để task chuyển terminal hoặc áp dụng phương pháp xử lý censoring đã định nghĩa. Không coi task còn in-progress là failure ngay lập tức. Công thức PromQL ở phần sau minh họa tỷ lệ trên terminal outcomes.
+If a KPI requires all started eligible tasks as the denominator, wait until the cohort is mature enough for tasks to reach terminal states or apply a defined censoring policy. Never treat still `in_progress` tasks as failures immediately. PromQL formulas later in this lesson illustrate ratios over terminal outcomes.
 
-### 5.4. Cửa sổ đo và delayed outcomes
+### 5.4. Measurement Windows and Delayed Outcomes
 
-Một số outcome đến sau request: refund được xử lý sau vài phút, người dùng mở lại ticket sau 24 giờ, hoặc giao dịch chỉ được xác nhận sau khi backend reconciliation chạy.
+Some outcomes arrive after the request: refunds settle minutes later, users reopen tickets 24 hours later, or transactions confirm only after backend reconciliation runs.
 
-Định nghĩa cửa sổ outcome trước khi tính KPI. “Reopen trong 7 ngày” khác “không reopen trong 24 giờ”. Đừng thay đổi cửa sổ giữa hai phiên bản rồi so sánh trực tiếp.
+Define the outcome window before computing KPIs. "No reopen within 7 days" differs from "no reopen within 24 hours." Never change the window between two versions and compare them directly.
 
-## 6. Metric contract cho business outcome
+## 6. Metric Contract for Business Outcomes
 
-Trước khi ghi metric, mô tả event và source of truth.
+Before recording metrics, specify the event and source of truth.
 
-| Trường | Ý nghĩa | Lưu ở đâu |
+| Field | Meaning | Where stored |
 | --- | --- | --- |
-| task_type | Nhóm task hữu hạn | Event và metric label |
-| outcome | verified_success/failed/abandoned | Event và metric label |
-| verification_source | Hệ thống xác nhận outcome | Event; metric label nếu tập hữu hạn |
-| task_id | ID duy nhất của task | Business event store |
-| conversation_id | Conversation chứa task | Trace/store theo policy |
-| started_at | Thời điểm task bắt đầu | Event store |
-| verified_at | Thời điểm xác minh outcome | Event store |
-| duration | Thời gian đến outcome theo định nghĩa | Timer hoặc event store |
-| model_version | Model/pipeline version | Run metadata hoặc bounded release cohort |
-| prompt_version | Prompt version | Run metadata |
+| `task_type` | Bounded task category | Event and metric label |
+| `outcome` | `verified_success`/`failed`/`abandoned` | Event and metric label |
+| `verification_source` | System confirming outcome | Event; metric label if bounded set |
+| `task_id` | Unique task ID | Business event store |
+| `conversation_id` | Conversation containing task | Trace/store per policy |
+| `started_at` | When task began | Event store |
+| `verified_at` | When outcome was verified | Event store |
+| `duration` | Time to outcome per definition | Timer or event store |
+| `model_version` | Model/pipeline version | Run metadata or bounded release cohort |
+| `prompt_version` | Prompt version | Run metadata |
 
-### 6.1. Source of truth
+### 6.1. Source of Truth
 
-Chỉ thành phần có thẩm quyền mới được phát business outcome:
+Only authoritative components may emit business outcomes:
 
-- Order service xác nhận trạng thái đơn hàng.
-- Payment/refund service xác nhận giao dịch.
-- Ticketing system xác nhận ticket được giải quyết hoặc mở lại.
-- Workflow engine xác nhận bước quy trình đã commit.
+- Order service confirms order status.
+- Payment/refund service confirms transactions.
+- Ticketing system confirms ticket resolution or reopening.
+- Workflow engine confirms step commitment.
 
-Model tự nói “đã hoàn tất” không phải source of truth. Tool trả HTTP 200 cũng có thể chỉ có nghĩa request đã được nhận.
+The model saying "completed" is not a source of truth. A tool returning HTTP 200 may only mean the request was received.
 
-### 6.2. Event một lần và idempotency
+### 6.2. Single-Event Recording and Idempotency
 
-Một task có thể được retry, queue redelivery hoặc kiểm tra lại trạng thái nhiều lần. Business outcome counter chỉ tăng khi task chuyển sang terminal state theo contract, không phải mỗi lần nhận webhook.
+A task may undergo retries, queue redeliveries, or repeated status polls. The business outcome counter must increment only when the task transitions into a terminal state per contract, not on every webhook delivery.
 
-Dùng unique key/idempotency ở event store. Metric chỉ phản ánh event đã được commit. Không dùng Prometheus Counter để deduplicate event.
+Use unique keys/idempotency in the event store. Metrics reflect committed events only. Never use a Prometheus Counter to deduplicate events.
 
-### 6.3. Outcome chưa biết
+### 6.3. Unknown Outcomes
 
-Nếu backend timeout và chưa thể xác minh transaction, trạng thái là unknown/pending_verification, không phải verified failure hoặc verified success. Đo pending/verification latency riêng và theo dõi backlog.
+If the backend times out and the transaction cannot yet be verified, the state is `unknown`/`pending_verification`, not verified failure or verified success. Measure pending/verification latency separately and monitor the backlog.
 
-## 7. Kết nối operational signals với business outcome
+## 7. Connecting Operational Signals to Business Outcomes
 
-Một bảng mapping giúp xác định metric nào giải thích được outcome và metric nào chỉ mô tả hệ thống.
+A mapping table clarifies which metrics explain outcomes and which merely describe system behavior.
 
 | Business outcome | Quality/flow signals | Operational signals |
 | --- | --- | --- |
 | Verified order lookup | Answer correctness, tool selection, fact-check PASS | Model latency, order API latency, timeout rate |
 | Self-service resolution | Resolution verdict, handoff decision, user effort | Token usage, tool latency, retrieval latency |
-| Correct policy answer | Relevance, groundedness, citation correctness | Vector-store latency, model error, context size |
+| Correct policy answer | Relevance, groundedness, citation correctness | Vector-store latency, model errors, context size |
 | Successful refund workflow | Argument validity, policy decision, verified transaction | Tool execution latency, dependency availability |
 | Cost per successful task | Quality PASS and verified success counts | Model/token cost, retrieval cost, evaluator cost |
 
-### 7.1. Diagnostic chain cho một task
+### 7.1. Diagnostic Chain for One Task
 
-Ví dụ một task không được xác minh hoàn tất:
+Example of a task that failed verification:
 
-1. Business event cho biết task failed hoặc pending.
-2. Trace cho biết task đi qua ChatClient, retriever và tool nào.
-3. Evaluation result cho biết answer relevance/groundedness.
-4. Operational metrics cho biết model/tool latency, timeout và token usage.
-5. Business source of truth cho biết hậu điều kiện có commit hay chưa.
+1. Business event indicates task `failed` or `pending`.
+2. Trace shows which `ChatClient`, retriever, and tools the task passed through.
+3. Evaluation result shows answer relevance/groundedness.
+4. Operational metrics show model/tool latency, timeouts, and token usage.
+5. Business source of truth shows whether postconditions committed.
 
-Mỗi nguồn trả lời một phần. Metric tổng hợp chỉ ra nhóm cần điều tra; trace và event record giải thích một task cụ thể.
+Each source answers one piece. Aggregate metrics point to which group to investigate; traces and event records explain a specific task.
 
-### 7.2. Không gán nguyên nhân bằng một metric đơn
+### 7.2. Never Attribute Causality from a Single Metric
 
-Nếu verified resolution rate giảm cùng lúc với model latency tăng, có thể latency góp phần nhưng cũng có thể traffic mix thay đổi, backend nghiệp vụ lỗi hoặc rubric được cập nhật. Cần phân đoạn và kiểm tra trace trước khi kết luận.
+If verified resolution rate drops at the same time model latency rises, latency may contribute, yet traffic mix shifts, backend business errors, or rubric updates might also be responsible. Segment and inspect traces before concluding.
 
-## 8. KPI ví dụ cho trợ lý tra cứu đơn hàng
+## 8. Example KPIs for an Order Lookup Assistant
 
-Giả sử mục tiêu là giúp người dùng biết trạng thái đơn hàng chính xác, nhanh và ít cần nhân viên hỗ trợ.
+Suppose the goal is helping users learn accurate order statuses quickly with minimal agent assistance.
 
-### 8.1. KPI chính
+### 8.1. Primary KPI
 
 **Verified order lookup success rate**
 
 \[
-\frac{\text{Tasks có trạng thái đơn hàng được xác minh đúng trong cohort mature}}
-{\text{Eligible order lookup tasks trong cohort có terminal outcome}}
+\frac{\text{Tasks with order status verified accurate in a mature cohort}}
+{\text{Eligible order lookup tasks in cohort with a terminal outcome}}
 \]
 
-Định nghĩa “đúng” bằng cách đối chiếu answer với order service tại thời điểm query, có quy tắc cho trạng thái thay đổi trong lúc xử lý.
+Define "accurate" by comparing the answer against the order service at query time, with explicit rules for statuses changing mid-flight.
 
-### 8.2. Supporting metrics
+### 8.2. Supporting Metrics
 
-- Tool selection accuracy: model chọn đúng order lookup tool.
-- Argument validity rate: order ID và filter hợp lệ.
-- Business verification rate: kết quả trả về khớp source of truth.
-- Answer factual correctness: nội dung cuối không mâu thuẫn với tool result.
-- First-contact resolution: task không cần follow-up/handoff theo contract.
-- Turns per task: số lượt trao đổi để hoàn tất.
+- Tool selection accuracy: model picks the right order lookup tool.
+- Argument validity rate: order ID and filters are valid.
+- Business verification rate: returned result matches the source of truth.
+- Answer factual correctness: final text does not contradict tool results.
+- First-contact resolution: task needs no follow-up/handoff per contract.
+- Turns per task: interaction turns to completion.
 
-### 8.3. Operational diagnostics
+### 8.3. Operational Diagnostics
 
-- order_api latency p95.
+- `order_api` latency p95.
 - Tool timeout/error rate.
 - Model request latency p95.
 - Prompt + completion tokens per task.
@@ -287,79 +287,79 @@ Giả sử mục tiêu là giúp người dùng biết trạng thái đơn hàng
 - p95 end-to-end latency.
 - Cost per verified successful lookup.
 
-Một release chỉ cải thiện nếu KPI chính tăng hoặc đạt mục tiêu mà guardrails vẫn trong ngưỡng.
+A release improves the system only if the primary KPI increases or meets its target while all guardrails stay within bounds.
 
-## 9. KPI ví dụ cho trợ lý hỗ trợ chính sách
+## 9. Example KPIs for a Policy Support Assistant
 
-Mục tiêu là tăng self-service resolution nhưng vẫn bảo đảm câu trả lời chính xác và có căn cứ.
+The goal is increasing self-service resolution while keeping answers accurate and grounded.
 
-### 9.1. Self-service resolution rate
+### 9.1. Self-Service Resolution Rate
 
 \[
-\frac{\text{Eligible support tasks trong cohort mature được xác minh giải quyết mà không handoff}}
-{\text{Eligible support tasks trong cohort đã mature và có terminal outcome}}
+\frac{\text{Eligible support tasks in mature cohort verified resolved without handoff}}
+{\text{Eligible support tasks in mature cohort with a terminal outcome}}
 \]
 
-Phải định nghĩa task được coi là giải quyết: user confirmation, workflow state hoặc không reopen trong một cửa sổ quan sát. Không mặc định im lặng sau câu trả lời là thành công.
+Define what counts as resolved: user confirmation, workflow state, or no reopen within an observation window. Never assume silence after an answer equals success.
 
-### 9.2. Supporting quality metrics
+### 9.2. Supporting Quality Metrics
 
-- Retrieval recall@k trên dataset có relevant-document ground truth.
+- Retrieval recall@k on a dataset with gold relevant documents.
 - Context relevance.
 - Answer relevance.
 - Groundedness/faithfulness.
 - Citation correctness.
 - Unsupported answer rate.
-- Correct handoff rate khi evidence không đủ.
+- Correct handoff rate when evidence is insufficient.
 
-### 9.3. Operational metrics
+### 9.3. Operational Metrics
 
-- Retrieval latency và vector-store error rate.
-- Model latency, token usage và provider errors.
+- Retrieval latency and vector-store error rate.
+- Model latency, token usage, and provider errors.
 - Context tokens per task.
-- Tool call count và tool execution duration.
+- Tool call count and tool execution duration.
 
 ### 9.4. Guardrail
 
-Không tối ưu containment bằng cách ép trả lời mọi câu hỏi. Nếu evidence yếu hoặc policy yêu cầu escalation, handoff đúng là kết quả an toàn. Theo dõi unsupported answer và incorrect refusal/handoff riêng.
+Never optimize containment by forcing answers to every question. When evidence is weak or policy requires escalation, proper handoff is the safe outcome. Track unsupported answers and incorrect refusals/handoffs separately.
 
-## 10. Tính efficiency metrics theo kết quả thành công
+## 10. Computing Efficiency Metrics by Successful Outcome
 
-Chi phí trung bình mỗi request không trả lời được chi phí để tạo ra một kết quả nghiệp vụ có ích.
+Average cost per request does not tell you the cost of producing one useful business outcome.
 
-### 10.1. Cost per verified successful task
+### 10.1. Cost per Verified Successful Task
 
 \[
 \text{Cost per verified success}
-=\frac{\text{Tổng chi phí của các task trong cohort}}
-{\text{Số task verified successful trong cohort}}
+=\frac{\text{Total cost of tasks in cohort}}
+{\text{Number of verified successful tasks in cohort}}
 \]
 
-Tử số có thể gồm model input/output token cost, tool/API usage cost, retrieval/vector database cost phân bổ theo chính sách và evaluator/judge cost nếu tính vào cost-to-serve.
+The numerator can include model input/output token cost, tool/API usage cost, retrieval/vector database cost allocated per policy, and evaluator/judge cost if included in cost-to-serve.
 
-Phải định nghĩa cost allocation. Nếu một shared retrieval query phục vụ nhiều tasks, cách phân bổ chi phí cần nhất quán.
+Define cost allocation clearly. If a shared retrieval query serves multiple tasks, allocate cost consistently.
 
-### 10.2. Cost per successful task không phải cost per request
+### 10.2. Cost per Successful Task Is Not Cost per Request
 
-Một task có thể tạo nhiều model calls và tool calls. Nếu một task cần 3 model calls nhưng chỉ hoàn tất sau lần thứ ba, chi phí của cả 3 attempts thuộc task đó.
+One task may generate multiple model calls and tool calls. If a task takes 3 model calls and succeeds only on the third, the cost of all 3 attempts belongs to that task.
 
-Không lấy chi phí của final call chia cho task count nếu muốn đo end-to-end cost.
+Do not take the cost of the final call divided by task count when measuring end-to-end cost.
 
-### 10.3. Cost với zero verified successes
+### 10.3. Cost with Zero Verified Successes
 
-Nếu cohort có chi phí nhưng không có verified success, cost per success không xác định vì mẫu số bằng 0. Không hiển thị cost per success bằng 0 hoặc một số vô hạn được diễn giải sai. Hiển thị N/A và đồng thời xem failure rate/cost incurred.
+If a cohort incurs cost with zero verified successes, cost per success is undefined because the denominator is 0. Never display cost per success as 0 or an arbitrary misleading infinity. Display N/A while also inspecting failure rate and incurred cost.
 
-### 10.4. Time per verified successful task
+### 10.4. Time per Verified Successful Task
 
-Có thể đo từ task started đến verified_at. Không chỉ cộng model latency; thời gian chờ user, tool, queue và business verification có thể chiếm phần lớn.
+This can be measured from `task started` to `verified_at`. Do not sum model latency alone; user wait time, tools, queues, and business verification often dominate.
 
-Báo p50/p95 để tránh mean che giấu tail. Cần thống nhất có tính thời gian người dùng chờ phản hồi hay chỉ server processing time.
+Report p50/p95 so the mean does not hide the tail. Agree explicitly on whether user think/wait time is included or only server processing time.
 
-## 11. Phân tích funnel và điểm rơi trong task lifecycle
+## 11. Funnel Analysis and Drop-Offs in the Task Lifecycle
 
-Funnel giúp xác định task thất bại ở bước nào. Mỗi bước phải có event rõ ràng và cùng một cohort.
+Funnels pinpoint which step causes tasks to fail. Every step must have a clear event and belong to the same cohort.
 
-Ví dụ funnel order lookup:
+Example order-lookup funnel:
 
 ~~~text
 Eligible task started           10,000
@@ -370,35 +370,35 @@ Answer verified correct          8,850
 Task verified successful         8,600
 ~~~
 
-Các tỷ lệ chuyển bước:
+Step conversion rates:
 
 - Response production / started = 97%.
 - Correct tool selection / started = 93%.
-- Order service response / correct selection ≈ 97,85%.
-- Correct answer / service response ≈ 97,25%.
+- Order service response / correct selection ≈ 97.85%.
+- Correct answer / service response ≈ 97.25%.
 - Verified task success / started = 86%.
 
-Các số liệu chỉ minh họa. Khi tính funnel thực tế, dùng task ID trong event store để nối bước và xử lý nhiều attempts; đừng cộng các Counter độc lập rồi giả định mỗi event thuộc một task duy nhất.
+These figures are illustrative only. For real funnels, join steps by `task_id` in the event store and handle multiple attempts; never sum independent Counters assuming each event belongs to a unique task.
 
-### 11.1. Funnel không nhất thiết là một chuỗi tuyến tính
+### 11.1. Funnels Are Not Always Linear Sequences
 
-Một task có thể:
+A task might:
 
-- Không cần tool.
-- Gọi nhiều tools.
-- Retry một tool.
-- Handoff sang nhân viên.
-- Được xác minh sau khi request đã kết thúc.
+- Need no tool.
+- Call multiple tools.
+- Retry a tool.
+- Hand off to an agent.
+- Be verified after the HTTP request finishes.
 
-Vì vậy, định nghĩa các nhánh hợp lệ và điều kiện eligibility. Với task không cần tool, không tính thiếu tool call là failure.
+Define valid branches and eligibility conditions. For no-tool tasks, do not count missing tool calls as failures.
 
-### 11.2. Tách task attempts và terminal outcomes
+### 11.2. Separate Task Attempts from Terminal Outcomes
 
-Đo attempts để biết pipeline retry bao nhiêu lần. Đo terminal outcome một lần cho mỗi task để biết kết quả cuối. Không dùng attempt count làm mẫu số cho task success rate.
+Measure attempts to see how often the pipeline retries. Measure terminal outcomes once per task to know final results. Never use attempt count as the denominator for task success rate.
 
-### 11.3. Thời gian ở từng bước
+### 11.3. Duration at Each Step
 
-Đo:
+Measure:
 
 - Time to first response.
 - Retrieval duration.
@@ -408,93 +408,93 @@ Vì vậy, định nghĩa các nhánh hợp lệ và điều kiện eligibility.
 - Time to business verification.
 - End-to-end time to verified resolution.
 
-Các duration phải có ranh giới bắt đầu/kết thúc rõ ràng. Tổng các component durations có thể lớn hơn wall-clock task duration nếu có xử lý song song.
+Every duration must have crisp start/end boundaries. The sum of component durations can exceed wall-clock task duration when steps run in parallel.
 
-## 12. Phân đoạn và cohort để so sánh công bằng
+## 12. Segmentation and Cohorts for Fair Comparison
 
-Business outcomes thay đổi theo loại task, traffic source, độ khó và thời điểm. Một aggregate rate có thể thay đổi chỉ vì mix task thay đổi.
+Business outcomes vary by task type, traffic source, difficulty, and time of day. An aggregate rate can shift solely because the task mix shifted.
 
-### 12.1. Cohort theo task type
+### 12.1. Cohort by Task Type
 
-Phân đoạn theo taxonomy hữu hạn:
+Segment using a bounded taxonomy:
 
-- order_lookup.
-- policy_question.
-- refund_request.
-- account_support.
-- other.
+- `order_lookup`.
+- `policy_question`.
+- `refund_request`.
+- `account_support`.
+- `other`.
 
-So sánh model/prompt theo từng nhóm giúp tránh một nhóm task dễ hơn che lấp regression ở nhóm khó.
+Comparing models/prompts per group prevents an easier task group from masking regressions in a harder group.
 
-### 12.2. Cohort theo release
+### 12.2. Cohort by Release
 
-Để đánh giá rollout, có thể so sánh:
+To evaluate rollouts, compare:
 
-- baseline release.
-- canary release.
-- stable release.
+- `baseline` release.
+- `canary` release.
+- `stable` release.
 
-Release cohort phải là một tập nhỏ và có thời hạn. Lưu build/prompt/model version chi tiết trong evaluation run metadata; chỉ đưa release channel hoặc version có cardinality được kiểm soát vào metric label khi thực sự cần.
+Release cohorts must be a small, time-bounded set. Keep detailed build/prompt/model versions in evaluation run metadata; place only cardinality-controlled release channels or versions into metric labels when truly needed.
 
-### 12.3. Cohort theo thời gian
+### 12.3. Cohort by Time
 
-So sánh cùng weekday/hour nếu traffic có tính mùa vụ. Đối với ticket reopen hoặc task resolution delayed, chỉ so những cohort đã đủ cửa sổ quan sát.
+Compare matching weekdays/hours if traffic has seasonality. For ticket reopens or delayed task resolutions, compare only cohorts that have completed their full observation window.
 
-### 12.4. Tránh Simpson's paradox
+### 12.4. Avoiding Simpson's Paradox
 
-Giả sử release B cải thiện success rate trong cả hai nhóm task đơn giản và phức tạp, nhưng tỷ trọng task phức tạp tăng mạnh. Aggregate success rate của B vẫn có thể thấp hơn A. Xem breakdown theo task_type và cân nhắc chuẩn hóa theo một task mix cố định trước khi kết luận.
+Suppose release B improves success rates in both simple and complex task groups, yet the share of complex tasks spikes. Release B's aggregate success rate can still be lower than A's. Check breakdowns by `task_type` and consider normalizing to a fixed task mix before concluding.
 
-### 12.5. Không đưa cohort ID vô hạn vào Prometheus
+### 12.5. Do Not Put Unbounded Cohort IDs into Prometheus
 
-Mỗi campaign, user, conversation hoặc experiment assignment có thể tạo một label value mới. Những ID này thuộc event store/analytics warehouse. Metric backend nên giữ dimensions có cardinality thấp và được quản lý.
+Every campaign, user, conversation, or experiment assignment could create a new label value. Those IDs belong in event stores/analytics warehouses. Metrics backends should keep low-cardinality, governed dimensions.
 
-## 13. Attribution: nối task với model, prompt và pipeline
+## 13. Attribution: Connecting Tasks to Models, Prompts, and Pipelines
 
-Khi business outcome thay đổi, cần biết task đã đi qua phiên bản nào. Nhưng attribution phải có contract và không làm nổ cardinality.
+When business outcomes shift, you need to know which versions a task traversed. Attribution must follow a contract without exploding cardinality.
 
-### 13.1. Lưu lineage ở task/run record
+### 13.1. Store Lineage in Task/Run Records
 
-Một task record có thể lưu:
+A task record can store:
 
-- model provider/model family và model version.
-- prompt template/version.
-- retrieval index/config version.
-- embedding model version.
-- reranker version.
-- tool schema/policy version.
-- application build/release.
-- evaluator model/rubric version.
+- Model provider/model family and model version.
+- Prompt template/version.
+- Retrieval index/config version.
+- Embedding model version.
+- Reranker version.
+- Tool schema/policy version.
+- Application build/release.
+- Evaluator model/rubric version.
 
-Các giá trị chi tiết thuộc evaluation/business event store hoặc trace attributes. Metric chỉ giữ release cohort/version có kiểm soát nếu cần dashboard so sánh.
+Detailed values belong in the evaluation/business event store or trace attributes. Metrics retain only controlled release cohorts/versions when dashboard comparison requires them.
 
-### 13.2. Task có nhiều model calls
+### 13.2. Tasks with Multiple Model Calls
 
-Một task có thể gọi nhiều model versions hoặc prompt variants. Đừng gán một model version duy nhất nếu task thực sự dùng nhiều phiên bản.
+One task might invoke multiple model versions or prompt variants. Do not assign a single model version if the task actually used several.
 
-Có thể:
+You can:
 
-- Lưu danh sách attempts trong trace/run record.
-- Xác định version chịu trách nhiệm cho final answer theo quy tắc rõ.
-- Dùng attempt-level metrics cho từng model call.
-- Dùng task-level outcome cho business success.
+- Store the list of attempts in trace/run records.
+- Identify the version responsible for the final answer per explicit rules.
+- Use attempt-level metrics for each model call.
+- Use task-level outcomes for business success.
 
-Không trộn model-call denominator với task-level numerator.
+Never mix a model-call denominator with a task-level numerator.
 
-### 13.3. Correlation ID để drill down
+### 13.3. Correlation IDs for Drill-Down
 
-Dùng trace ID/task reference để liên kết business event, evaluation record, logs và traces. Những ID này không phải metric labels. Dashboard có thể dẫn đến query/log explorer theo trace reference nếu hệ thống hỗ trợ.
+Use trace IDs/task references to join business events, evaluation records, logs, and traces. These IDs are not metric labels. Dashboards can link to query/log explorers by trace reference if supported.
 
-### 13.4. Attribution không đồng nghĩa causal proof
+### 13.4. Attribution Is Not Causal Proof
 
-Nếu release mới có verified success thấp hơn, chưa đủ để kết luận model mới gây ra regression. Traffic mix, backend dependencies, user behavior, policy changes và evaluator calibration đều có thể thay đổi.
+If a new release has lower verified success, that alone does not prove the new model caused the regression. Traffic mix, backend dependencies, user behavior, policy changes, and evaluator calibration could all have shifted.
 
-Muốn ước lượng tác động nhân quả, dùng canary/randomized assignment hoặc thiết kế quasi-experiment phù hợp, giữ các điều kiện khác ổn định và kiểm tra sample size. Theo dõi guardrails trong suốt thử nghiệm.
+To estimate causal impact, use canaries/randomized assignment or appropriate quasi-experiments, hold other conditions steady, and check sample sizes. Monitor guardrails throughout the test.
 
-## 14. Instrumentation Java cho business outcomes
+## 14. Java Instrumentation for Business Outcomes
 
-Business metric nên được ghi ở điểm outcome đã được xác minh. Ví dụ dưới đây dùng MeterRegistry và taxonomy enum hữu hạn.
+Business metrics should be recorded once outcomes are verified. The example below uses `MeterRegistry` and bounded enum taxonomies.
 
-### 14.1. BusinessOutcomeMetrics
+### 14.1. `BusinessOutcomeMetrics`
 
 ~~~java
 import java.time.Duration;
@@ -574,28 +574,28 @@ public final class BusinessOutcomeMetrics {
 }
 ~~~
 
-### 14.2. Ghi ở business verification boundary
+### 14.2. Recording at the Business Verification Boundary
 
-Gọi recordTerminalOutcome(VERIFIED_SUCCESS) sau khi source of truth xác nhận trạng thái cuối. Nếu backend chỉ trả ACCEPTED/PENDING, không ghi verified success; theo dõi trạng thái pending bằng Gauge/backlog snapshot hoặc một transition metric riêng nếu contract yêu cầu.
+Call `recordTerminalOutcome(VERIFIED_SUCCESS)` after the source of truth confirms the final state. If the backend returns only ACCEPTED/PENDING, do not record verified success; track pending state with a Gauge/backlog snapshot or a separate transition metric if required by contract.
 
-Nếu một task được kiểm tra lại nhiều lần, event store phải bảo đảm chỉ có một terminal transition hợp lệ. Meter recorder nên được gọi sau khi transaction/event commit thành công hoặc qua transactional outbox để tránh mất event khi process crash.
+If a task is checked multiple times, the event store must guarantee only one valid terminal transition occurs. Call the meter recorder after the transaction/event commits or via a transactional outbox to avoid dropping events on process crashes.
 
-### 14.3. Đừng dùng enum outcome cho trạng thái chưa terminal như terminal failure
+### 14.3. Do Not Treat Non-Terminal States as Terminal Failures in Outcome Enums
 
-Trạng thái đang chờ xác minh không thuộc enum terminal outcome ở ví dụ. Nếu cần đo số task pending hiện tại, dùng Gauge/backlog snapshot hoặc query event store. Nếu dùng Counter, đặt tên là transition/event counter và chỉ tăng theo mỗi transition; không gọi nó là terminal outcomes.
+Pending-verification state does not belong in the example's terminal outcome enum. If you need current pending task counts, use a Gauge/backlog snapshot or query the event store. If using a Counter, name it a transition/event counter and increment only per transition; never call it terminal outcomes.
 
-Để giữ ví dụ rõ ràng, production implementation nên tách:
+To keep the example clear, production implementations should separate:
 
-- task started Counter.
-- task terminal outcome Counter chỉ cho verified_success/failed/abandoned.
-- pending verification Gauge hoặc transition Counter.
-- Timer từ started đến verified terminal outcome.
+- Task `started` Counter.
+- Task terminal outcome Counter strictly for `verified_success`/`failed`/`abandoned`.
+- Pending-verification Gauge or transition Counter.
+- Timer from `started` to verified terminal outcome.
 
-## 15. PromQL nối business outcomes với operational signals
+## 15. PromQL Connecting Business Outcomes with Operational Signals
 
-Tên metric Prometheus dưới đây là ví dụ theo quy tắc chuẩn hóa phổ biến của Micrometer. Kiểm tra exposition của registry thực tế, vì tên và hậu tố có thể thay đổi theo registry/configuration.
+Prometheus metric names below follow common Micrometer normalization rules. Inspect your actual registry exposition, as names and suffixes can vary by registry/configuration.
 
-### 15.1. Verified success rate
+### 15.1. Verified Success Rate
 
 ~~~promql
 sum by (task_type) (
@@ -611,9 +611,9 @@ sum by (task_type) (
 )
 ~~~
 
-Mẫu số chỉ gồm task đã đi đến trạng thái cuối theo contract. Không đưa pending verification vào mẫu số như failure. Nếu chưa có terminal task trong cửa sổ, kết quả phải là No data/N/A chứ không phải 100%.
+The denominator includes only tasks reaching a terminal state per contract. Never fold pending verification into the denominator as failure. If no terminal tasks occurred in the window, show No data/N/A rather than 100%.
 
-### 15.2. Task outcome volume
+### 15.2. Task Outcome Volume
 
 ~~~promql
 sum by (task_type, outcome) (
@@ -621,11 +621,11 @@ sum by (task_type, outcome) (
 )
 ~~~
 
-Giúp xem số task theo outcome trong một giờ. Chỉ dùng increase khi có đủ samples và series được export ổn định.
+Helps view hourly task counts by outcome. Use `increase` only with sufficient samples and stably exported series.
 
-### 15.3. Time to verified success p95
+### 15.3. Time to Verified Success p95
 
-Nếu Timer histogram được bật:
+When Timer histograms are enabled:
 
 ~~~promql
 histogram_quantile(
@@ -636,9 +636,9 @@ histogram_quantile(
 )
 ~~~
 
-Chỉ Timer này mới đo khoảng từ task start đến verified success nếu code ghi đúng duration. Nó không tương đương model latency hoặc server request latency.
+This Timer measures from task start to verified success only if code records that exact duration. It is not equivalent to model latency or server request latency.
 
-### 15.4. Operational tool error rate
+### 15.4. Operational Tool Error Rate
 
 ~~~promql
 sum by (tool_family) (
@@ -650,11 +650,11 @@ sum by (tool_family) (
 )
 ~~~
 
-Metric này giúp giải thích một phần business failure. Tool error rate tăng không đồng nghĩa business failure tăng cùng tỷ lệ; có thể retry hoặc fallback thành công.
+This metric helps explain part of business failures. Rising tool error rates do not imply business failures rise by the same ratio; retries or fallbacks may succeed.
 
-### 15.5. Cost per verified success
+### 15.5. Cost per Verified Success
 
-Giả sử ứng dụng có Counter tổng cost đã quy đổi sang cùng currency/unit cho từng task cohort:
+Suppose the application has a Counter for total cost converted to the same currency/unit per task cohort:
 
 ~~~promql
 sum by (task_type) (
@@ -668,135 +668,135 @@ sum by (task_type) (
 )
 ~~~
 
-Chỉ hợp lệ nếu numerator và denominator đã được tổng hợp trên cùng cohort task đã hoàn tất, cùng task_type và cùng currency. Một cửa sổ rate theo thời gian phát sinh cost và một cửa sổ rate theo thời điểm verification có thể không cùng cohort khi outcome đến trễ; hai Counter độc lập trong Prometheus không tự tạo được quan hệ task-level. Với billing chính xác hoặc phân bổ theo run phức tạp, tính KPI bằng join task records trong warehouse/evaluation store thường phù hợp hơn Prometheus.
+This is valid only if numerator and denominator aggregate over the exact same completed task cohort, `task_type`, and currency. A rate window at cost-incurrence time and a rate window at verification time may belong to different cohorts when outcomes arrive late; two independent Counters in Prometheus cannot natively establish task-level joins. For exact billing or complex per-run allocation, computing KPIs by joining task records in a warehouse/evaluation store is usually better suited than Prometheus.
 
-### 15.6. So sánh business outcome với retrieval latency
+### 15.6. Comparing Business Outcomes with Retrieval Latency
 
-Có thể hiển thị verified success rate cạnh retrieval p95 theo cùng task_type và cohort. Tránh join trực tiếp các series có labels khác nhau nếu không có mapping rõ; PromQL vector matching không thay thế mô hình attribution trong event store.
+You can display verified success rate alongside retrieval p95 for the same `task_type` and cohort. Avoid directly joining series with mismatched labels without clear mappings; PromQL vector matching does not replace an event-store attribution model.
 
-## 16. SLO và guardrail từ mục tiêu nghiệp vụ
+## 16. SLOs and Guardrails from Business Goals
 
-SLO nên mô tả trải nghiệm/kết quả có ý nghĩa, nhưng cần dữ liệu đủ tin cậy để đo.
+SLOs should describe meaningful experiences/outcomes while relying on data trustworthy enough to measure.
 
-### 16.1. Ví dụ SLO
+### 16.1. Example SLOs
 
-Một trợ lý order lookup có thể đặt mục tiêu nội bộ:
+An order lookup assistant might set internal targets:
 
-- 99% request được xử lý trong ngân sách latency kỹ thuật.
-- 95% eligible tasks trong cohort mature được xác minh trạng thái đúng trong cửa sổ đã định.
-- Unsupported answer rate dưới ngưỡng rủi ro đã duyệt.
-- Cost per verified success không vượt ngân sách.
+- 99% of requests processed within the technical latency budget.
+- 95% of eligible tasks in mature cohorts verified with accurate status within the defined window.
+- Unsupported answer rate below the approved risk threshold.
+- Cost per verified success within budget.
 
-Các con số trên chỉ là ví dụ. Chọn target dựa trên baseline, nhu cầu người dùng, rủi ro nghiệp vụ và khả năng vận hành.
+These numbers are examples only. Pick targets based on baselines, user needs, business risk, and operational capability.
 
-### 16.2. Business SLI và operational SLI
+### 16.2. Business SLIs vs. Operational SLIs
 
-| SLI | Đo lường | Nguồn |
+| SLI | Measures | Source |
 | --- | --- | --- |
-| Verified success | Task verified_success / eligible terminal tasks | Business event store |
-| Correctness | Correct answers / evaluated answers có kết luận | Evaluation store |
-| Latency | Task start đến verified outcome | Timer/event timestamps |
-| Availability | Request thành công / request hợp lệ | HTTP/Actuator metrics |
+| Verified success | `verified_success` tasks / eligible terminal tasks | Business event store |
+| Correctness | Accurate answers / conclusive evaluated answers | Evaluation store |
+| Latency | Task start to verified outcome | Timer/event timestamps |
+| Availability | Successful requests / valid requests | HTTP/Actuator metrics |
 | Cost efficiency | Cost / verified successful task | Cost ledger + business events |
 
-Business SLI có thể chậm do delayed outcomes. Operational SLI cung cấp tín hiệu sớm và điều tra nguyên nhân.
+Business SLIs can lag due to delayed outcomes. Operational SLIs provide early signals and root-cause diagnostics.
 
-### 16.3. Error budget và quality budget
+### 16.3. Error Budget vs. Quality Budget
 
-Nếu verified success SLO bị vi phạm, release có thể cần dừng rollout dù latency kỹ thuật vẫn tốt. Nếu evaluator coverage thấp, quality SLI chưa đủ tin cậy để đánh giá release; cần khôi phục evaluator hoặc giảm tốc độ rollout.
+If the verified success SLO is breached, a release may need to halt rollout even if technical latency looks great. If evaluator coverage is low, quality SLIs are not reliable enough to judge a release; restore the evaluator or slow down rollout.
 
-Không dùng một error budget kỹ thuật duy nhất để đại diện cho quality risk.
+Never use a single technical error budget to represent quality risk.
 
-### 16.4. Guardrail phải đo cả hành động an toàn
+### 16.4. Guardrails Must Measure Safe Actions Too
 
-Một handoff đúng policy không nên tính là model failure. Một từ chối an toàn khi thiếu evidence có thể là outcome tốt. Hãy phân biệt:
+A policy-compliant handoff must not count as a model failure. A safe refusal when evidence is lacking can be a good outcome. Distinguish:
 
-- correct refusal.
-- correct handoff.
-- incorrect refusal.
-- failed handoff.
-- unsupported answer.
+- Correct refusal.
+- Correct handoff.
+- Incorrect refusal.
+- Failed handoff.
+- Unsupported answer.
 
-Điều này ngăn KPI tự phục vụ khuyến khích hệ thống trả lời bừa thay vì chuyển người phù hợp.
+This prevents a self-service KPI from incentivizing the system to hallucinate answers instead of escalating appropriately.
 
-## 17. Sampling, representativeness và missing outcomes
+## 17. Sampling, Representativeness, and Missing Outcomes
 
-Online evaluation thường chỉ chấm một phần traffic để giới hạn cost. Kết quả sample không tự động đại diện toàn bộ traffic.
+Online evaluation usually grades only a fraction of traffic to control cost. Sampled results do not automatically represent all traffic.
 
-### 17.1. Ghi tỷ lệ sampling
+### 17.1. Record Sampling Rates
 
-Lưu sampling policy/version và sample rate trong evaluation run metadata. Nếu sampling phụ thuộc task type hoặc risk score, báo cáo theo từng strata.
+Store sampling policy/version and sample rate in evaluation run metadata. If sampling depends on task type or risk score, report by strata.
 
-Ví dụ chỉ chấm 10% tasks thông thường nhưng 100% refund tasks. Aggregate quality score không thể coi như random sample đơn giản nếu chưa điều chỉnh weighting.
+For instance, grading 10% of routine tasks yet 100% of refund tasks: an aggregate quality score cannot be treated as a simple random sample without proper weighting.
 
 ### 17.2. Coverage
 
-Theo dõi:
+Track:
 
 \[
 \text{Evaluation coverage}
-=\frac{\text{Eligible tasks có verdict hợp lệ}}
-{\text{Eligible tasks được chọn để đánh giá}}
+=\frac{\text{Eligible tasks with a valid verdict}}
+{\text{Eligible tasks selected for evaluation}}
 \]
 
-Phân biệt selected-for-evaluation với completed-evaluation. Evaluator timeout làm coverage giảm; nó không làm quality verdict tự động FAIL.
+Distinguish selected-for-evaluation from completed-evaluation. Evaluator timeouts reduce coverage; they do not make quality verdicts automatically FAIL.
 
-### 17.3. Delayed verification và censoring
+### 17.3. Delayed Verification and Censoring
 
-Nếu cohort mới chưa đủ 7 ngày để biết ticket có reopen không, cohort đó chưa mature. Không so nó với cohort cũ đã đủ cửa sổ 7 ngày như thể cả hai có cùng dữ liệu.
+If a new cohort is not yet 7 days old to observe whether tickets reopen, that cohort is immature. Do not compare it against an older cohort that completed its full 7-day window as if both had complete data.
 
-Có thể hiển thị:
+You can display:
 
-- mature cohort outcomes.
-- pending verification.
-- evaluator incomplete.
-- not eligible/not sampled.
+- Mature cohort outcomes.
+- Pending verification.
+- Evaluator incomplete.
+- Not eligible/not sampled.
 
-Đừng loại bỏ missing outcome mà không công bố coverage.
+Never drop missing outcomes without publishing coverage.
 
-### 17.4. Weighting khi task mix khác nhau
+### 17.4. Weighting When Task Mixes Differ
 
-Nếu muốn so hai release trên cùng task mix, xác định trọng số chuẩn theo business mix hoặc dataset chuẩn. Tính tỷ lệ theo strata trước, sau đó mới tổng hợp có trọng số. Công bố weighting method vì nó thay đổi ý nghĩa KPI.
+To compare two releases on a standardized task mix, define standard weights by business mix or a standard dataset. Compute rates per stratum first, then combine with weights. Disclose the weighting method since it changes KPI interpretation.
 
-## 18. Tương quan, attribution và thử nghiệm rollout
+## 18. Correlation, Attribution, and Rollout Experiments
 
-Metric liên kết giúp hình thành giả thuyết; thử nghiệm giúp đánh giá thay đổi.
+Linked metrics help form hypotheses; experiments evaluate changes.
 
-### 18.1. Trước/sau không đủ để kết luận
+### 18.1. Before/After Is Not Enough to Conclude
 
-Ví dụ sau khi đổi model:
+For example, after switching models:
 
-- Verified success rate tăng.
-- Token cost giảm.
-- Traffic chuyển sang nhiều task đơn giản hơn.
+- Verified success rate increases.
+- Token cost drops.
+- Traffic shifts toward simpler tasks.
 
-Không thể kết luận model mới tạo ra toàn bộ cải thiện nếu không kiểm soát task mix.
+You cannot conclude the new model produced all the gains without controlling for task mix.
 
-### 18.2. Canary hoặc randomized assignment
+### 18.2. Canary or Randomized Assignment
 
-Nếu phù hợp, phân bổ một phần eligible tasks vào baseline và candidate:
+Where appropriate, split eligible tasks between baseline and candidate:
 
-- Cùng task taxonomy.
-- Cùng eligibility rules.
-- Cùng business verification.
-- Cùng rubric/evaluator version.
-- Cùng thời gian/cửa sổ quan sát.
+- Same task taxonomy.
+- Same eligibility rules.
+- Same business verification.
+- Same rubric/evaluator version.
+- Same timeframe/observation window.
 
-So sánh primary KPI và guardrails. Với task có delayed outcomes, chỉ chốt kết luận sau khi cohort đủ mature.
+Compare primary KPIs and guardrails. For tasks with delayed outcomes, finalize conclusions only after cohorts mature.
 
-### 18.3. Không để evaluator version thay đổi cùng lúc nếu đang đo model
+### 18.3. Do Not Change Evaluator Version Simultaneously While Measuring the Model
 
-Nếu đổi cả answer model lẫn judge model, business/quality metric có thể thay đổi do judge calibration. Cố định evaluator/rubric hoặc chạy calibration bridge trên human-labeled set.
+If you change both the answer model and the judge model, business/quality metrics can shift due to judge calibration. Hold evaluator/rubric steady or run a calibration bridge on a human-labeled set.
 
-### 18.4. Statistical uncertainty
+### 18.4. Statistical Uncertainty
 
-Một thay đổi nhỏ trên sample size thấp có thể chỉ là nhiễu. Báo numerator, denominator, confidence interval hoặc uncertainty phù hợp; tránh chỉ hiển thị phần trăm đã làm tròn.
+A small shift on a small sample size may simply be noise. Report numerators, denominators, confidence intervals, or appropriate uncertainty; avoid showing only rounded percentages.
 
-## 19. Kiểm thử metric contract
+## 19. Testing Metric Contracts
 
-Test cần xác minh metric chỉ tăng khi event có thẩm quyền được commit và đúng đơn vị.
+Tests must verify that metrics increment only when authoritative events commit and in the right unit.
 
-### 19.1. Unit test với SimpleMeterRegistry
+### 19.1. Unit Tests with `SimpleMeterRegistry`
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -814,7 +814,7 @@ class BusinessOutcomeMetricsTest {
         var registry = new SimpleMeterRegistry();
         var metrics = new BusinessOutcomeMetrics(registry);
 
-        // Chỉ gọi sau khi source of truth đã xác minh task.
+        // Call only after the source of truth verifies the task.
         metrics.recordTerminalOutcome(
                 BusinessOutcomeMetrics.TaskType.ORDER_LOOKUP,
                 BusinessOutcomeMetrics.Outcome.VERIFIED_SUCCESS);
@@ -853,123 +853,123 @@ class BusinessOutcomeMetricsTest {
 }
 ~~~
 
-Test giả định class metrics cùng package hoặc đã import; thêm import java.time.Duration cho fixture duration.
+This test assumes the metrics class is in the same package or imported; keep `import java.time.Duration` for the duration fixture.
 
-### 19.2. Integration test với business event store
+### 19.2. Integration Tests with the Business Event Store
 
-1. Tạo một task và phát event started.
-2. Giả lập tool trả ACCEPTED/PENDING.
-3. Xác nhận chưa có verified_success.
-4. Giả lập source of truth chuyển sang terminal success.
-5. Xác nhận business outcome counter tăng đúng một.
-6. Gửi lại cùng webhook/event.
-7. Xác nhận idempotency ngăn metric tăng lần thứ hai.
-8. Kiểm tra trace/task record liên kết được operational metrics và evaluation evidence.
+1. Create a task and emit a `started` event.
+2. Simulate the tool returning ACCEPTED/PENDING.
+3. Verify `verified_success` has not recorded yet.
+4. Simulate the source of truth transitioning to terminal success.
+5. Verify the business outcome counter increments by exactly one.
+6. Re-send the same webhook/event.
+7. Verify idempotency prevents incrementing the metric a second time.
+8. Verify trace/task records link operational metrics and evaluation evidence.
 
-### 19.3. Test task không cần tool
+### 19.3. Testing Tasks Requiring No Tool
 
-Tạo task chat-only không có tool expected. Xác nhận task có thể verified success mà không tăng tool execution count và không bị tính tool-selection failure.
+Create a chat-only task with no expected tool. Verify the task can reach `verified_success` without incrementing tool execution counts and without being counted as a tool-selection failure.
 
-### 19.4. Test delayed outcome
+### 19.4. Testing Delayed Outcomes
 
-Giả lập task còn pending verification. Xác nhận dashboard không coi nó là failed terminal task và không đưa vào denominator terminal success rate nếu contract định nghĩa như vậy.
+Simulate a task still in pending verification. Verify dashboards do not treat it as a failed terminal task and exclude it from the terminal success rate denominator if defined that way by contract.
 
-## 20. Bài thực hành
+## 20. Hands-On Exercise
 
-**Bối cảnh:** một trợ lý Spring AI xử lý ba loại tác vụ: tra cứu đơn hàng, hỏi chính sách và yêu cầu hoàn tiền. Sản phẩm muốn tăng tỷ lệ tự phục vụ, giảm thời gian giải quyết và giữ chi phí ở mức hợp lý.
+**Context:** A Spring AI assistant handles three task types: order lookup, policy question, and refund request. Product wants to increase self-service rate, cut resolution time, and keep costs reasonable.
 
-### Phần A — Chọn business outcome
+### Part A — Choose Business Outcomes
 
-1. Định nghĩa eligible task cho từng task type.
-2. Xác định source of truth để xác nhận thành công.
-3. Định nghĩa terminal states và pending verification.
-4. Chọn cửa sổ để xác định task được giải quyết hay bị mở lại.
-5. Xác định ai sở hữu KPI và ai chịu trách nhiệm về source event.
+1. Define eligible tasks for each task type.
+2. Identify the source of truth confirming success.
+3. Define terminal states and pending verification.
+4. Pick the window determining whether a task is resolved or reopened.
+5. Identify who owns the KPI and who owns the source events.
 
-### Phần B — Xây KPI tree
+### Part B — Build a KPI Tree
 
-1. Chọn một primary KPI.
-2. Chọn 3–5 supporting metrics.
-3. Chọn operational diagnostics cho model, retriever, tool và queue.
-4. Chọn ít nhất ba guardrails.
-5. Vẽ Mermaid KPI tree và ghi giả thuyết cho từng nhánh.
+1. Choose one primary KPI.
+2. Choose 3–5 supporting metrics.
+3. Choose operational diagnostics for model, retriever, tool, and queue.
+4. Choose at least three guardrails.
+5. Draw a Mermaid KPI tree and write a hypothesis for each branch.
 
-### Phần C — Metric contract
+### Part C — Metric Contract
 
-1. Chọn đơn vị task/conversation/turn.
-2. Định nghĩa numerator và denominator.
-3. Chọn event ghi một lần và idempotency key.
-4. Quy định label taxonomy hữu hạn.
-5. Xác định dữ liệu nào lưu trong event store/trace thay vì metric labels.
+1. Choose task/conversation/turn units.
+2. Define numerator and denominator.
+3. Choose the single-write event and idempotency key.
+4. Specify bounded label taxonomies.
+5. Specify which data belongs in the event store/traces instead of metric labels.
 
-### Phần D — PromQL
+### Part D — PromQL
 
-1. Tính verified success rate theo task_type.
-2. Tính terminal outcome volume theo giờ.
-3. Tính p95 time to verified success.
-4. Tính tool error rate.
-5. Tính cost per verified success và xử lý mẫu số bằng 0.
+1. Compute verified success rate by `task_type`.
+2. Compute hourly terminal outcome volume.
+3. Compute p95 time to verified success.
+4. Compute tool error rate.
+5. Compute cost per verified success and handle zero denominators.
 
-### Phần E — Đọc kết quả rollout
+### Part E — Reading Rollout Results
 
-Candidate release cho kết quả:
+A candidate release yields:
 
-- Verified success tăng từ 84% lên 88%.
-- Tool error rate giảm từ 3% xuống 2%.
-- p95 task resolution time tăng từ 4,2 giây lên 5,1 giây.
-- Cost per verified success giảm 8%.
-- Unsupported answer rate tăng từ 0,7% lên 1,4%.
-- Candidate có tỷ trọng task chính sách cao hơn baseline.
+- Verified success increases from 84% to 88%.
+- Tool error rate drops from 3% to 2%.
+- p95 task resolution time rises from 4.2 seconds to 5.1 seconds.
+- Cost per verified success drops 8%.
+- Unsupported answer rate rises from 0.7% to 1.4%.
+- The candidate has a higher share of policy tasks than baseline.
 
-Hãy trả lời:
+Answer:
 
-1. Có thể kết luận candidate tốt hơn không?
-2. Guardrail nào cần điều tra trước khi rollout rộng?
-3. Cần chuẩn hóa task mix thế nào?
-4. Cần xem trace/evaluation record nào để tìm nguyên nhân p95 tăng?
-5. Cần bao nhiêu dữ liệu và cửa sổ quan sát nào trước khi quyết định?
+1. Can we conclude the candidate is better?
+2. Which guardrail must be investigated before broader rollout?
+3. How should task mix be normalized?
+4. Which traces/evaluation records should be inspected to find why p95 rose?
+5. How much data and what observation window are needed before deciding?
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-- Vì sao latency thấp không chứng minh business outcome tốt?
-- KPI tree giúp ích gì khi điều tra regression?
-- Leading indicator khác lagging indicator thế nào?
-- Vì sao task khác conversation và model turn?
-- Source of truth nào được quyền phát verified_success?
-- Khi nào pending verification không nên nằm trong denominator?
-- Cost per successful task khác cost per request ở đâu?
-- Làm sao tránh Simpson's paradox khi task mix thay đổi?
-- Vì sao run ID không nên là Prometheus label?
-- Correlation giữa retrieval latency và resolution rate có chứng minh nhân quả không?
-- Tại sao phải giữ unsupported answer rate làm guardrail?
-- Làm sao xử lý delayed outcomes và evaluator coverage thấp?
+- Why does low latency not prove a good business outcome?
+- How does a KPI tree help when investigating regressions?
+- How do leading indicators differ from lagging indicators?
+- Why does a task differ from a conversation and a model turn?
+- Which source of truth is authorized to emit `verified_success`?
+- When should pending verification be excluded from the denominator?
+- How does cost per successful task differ from cost per request?
+- How do you avoid Simpson's paradox when task mix shifts?
+- Why should `run_id` not be a Prometheus label?
+- Does correlation between retrieval latency and resolution rate prove causality?
+- Why must unsupported answer rate be kept as a guardrail?
+- How do you handle delayed outcomes and low evaluator coverage?
 
-## 21. Những điều cần ghi nhớ
+## 21. Key Takeaways
 
-1. **Bắt đầu từ outcome nghiệp vụ.** Định nghĩa việc người dùng cần hoàn thành và cách source of truth xác minh.
-2. **Dùng KPI tree để nối outcome với quality và operational signals.** Các nhánh là giả thuyết cần kiểm tra, không phải quan hệ nhân quả mặc định.
-3. **Tách leading indicators, lagging indicators và guardrails.** Một KPI tốt không được cải thiện bằng cách làm xấu đi correctness, safety hoặc cost.
-4. **Chọn đúng đơn vị và mẫu số.** Task, conversation, turn, attempt và evaluation case không thể thay thế cho nhau.
-5. **Business success phải có bằng chứng.** Model response hoặc HTTP 200 không đủ để xác nhận hậu điều kiện nghiệp vụ.
-6. **Ghi outcome đúng một lần.** Dùng idempotency/event store hoặc transactional outbox; metric không phải nguồn deduplicate.
-7. **Nối metric với trace và event record.** Metrics tổng hợp để phát hiện; trace/evaluation record để giải thích.
-8. **Cost per success tính toàn bộ chi phí của task.** Khi denominator bằng zero, kết quả là N/A.
-9. **Cohort và task mix ảnh hưởng aggregate KPI.** Phân đoạn và chuẩn hóa trước khi so sánh release.
-10. **Attribution không tự chứng minh causal impact.** Dùng canary/randomized assignment hoặc thiết kế thử nghiệm phù hợp.
-11. **Sampling và delayed outcomes phải công khai.** Theo dõi coverage, maturity và uncertainty.
-12. **Giữ guardrails trong suốt rollout.** Verified success, quality, latency, safety và cost cần được xem cùng nhau.
+1. **Start from business outcomes.** Define what the user must complete and how the source of truth verifies it.
+2. **Use a KPI tree to connect outcomes with quality and operational signals.** Branches are hypotheses to test, not assumed causal links.
+3. **Separate leading indicators, lagging indicators, and guardrails.** A higher KPI must not come at the expense of correctness, safety, or cost.
+4. **Choose the right unit and denominator.** Task, conversation, turn, attempt, and evaluation case are not interchangeable.
+5. **Business success requires evidence.** Model responses or HTTP 200 are insufficient to confirm business postconditions.
+6. **Record outcomes exactly once.** Use idempotency/event stores or transactional outboxes; metrics are not deduplication sources.
+7. **Link metrics to traces and event records.** Aggregate metrics detect issues; traces/evaluation records explain them.
+8. **Cost per success counts the full cost of the task.** When the denominator is zero, the result is N/A.
+9. **Cohorts and task mix affect aggregate KPIs.** Segment and normalize before comparing releases.
+10. **Attribution does not automatically prove causal impact.** Use canaries/randomized assignment or suitable experiment designs.
+11. **Sampling and delayed outcomes must be disclosed.** Track coverage, maturity, and uncertainty.
+12. **Maintain guardrails throughout rollouts.** Verified success, quality, latency, safety, and cost must be reviewed together.
 
-## Tài liệu tham khảo
+## References
 
-- [Google SRE Workbook — Implementing SLOs](https://sre.google/workbook/implementing-slos/): chuyển mục tiêu reliability thành SLI/SLO.
-- [Google SRE Book — Service Level Objectives](https://sre.google/sre-book/service-level-objectives/): lựa chọn chỉ số và mục tiêu dịch vụ.
-- [Prometheus — Instrumentation](https://prometheus.io/docs/practices/instrumentation/): chọn metric và instrumentation.
-- [Prometheus — Histograms and Summaries](https://prometheus.io/docs/practices/histograms/): phân vị và histogram.
-- [Micrometer Reference — Counters](https://docs.micrometer.io/micrometer/reference/concepts/counters.html): đếm event tích lũy.
-- [Micrometer Reference — Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html): đo thời gian và số lần thực thi.
-- [Micrometer Reference — Gauges](https://docs.micrometer.io/micrometer/reference/concepts/gauges.html): đo trạng thái tức thời.
-- [Spring Boot Reference — Actuator Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): registry và custom metrics.
-- [Spring AI Reference — Observability](https://docs.spring.io/spring-ai/reference/observability/): traces và metrics của ChatClient/model/tool.
-- [OpenTelemetry — Metrics Data Model](https://opentelemetry.io/docs/specs/otel/metrics/data-model/): semantics và aggregation của measurements.
+- [Google SRE Workbook — Implementing SLOs](https://sre.google/workbook/implementing-slos/): turning reliability goals into SLIs/SLOs.
+- [Google SRE Book — Service Level Objectives](https://sre.google/sre-book/service-level-objectives/): selecting indicators and service targets.
+- [Prometheus — Instrumentation](https://prometheus.io/docs/practices/instrumentation/): choosing metrics and instrumentation.
+- [Prometheus — Histograms and Summaries](https://prometheus.io/docs/practices/histograms/): quantiles and histograms.
+- [Micrometer Reference — Counters](https://docs.micrometer.io/micrometer/reference/concepts/counters.html): counting cumulative events.
+- [Micrometer Reference — Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html): measuring duration and execution counts.
+- [Micrometer Reference — Gauges](https://docs.micrometer.io/micrometer/reference/concepts/gauges.html): measuring instantaneous state.
+- [Spring Boot Reference — Actuator Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): registries and custom metrics.
+- [Spring AI Reference — Observability](https://docs.spring.io/spring-ai/reference/observability/): traces and metrics for `ChatClient`/models/tools.
+- [OpenTelemetry — Metrics Data Model](https://opentelemetry.io/docs/specs/otel/metrics/data-model/): measurement semantics and aggregation.
 
-**Lưu ý phiên bản:** tên metric Prometheus, histogram export, Spring AI observations và Micrometer APIs phụ thuộc phiên bản/configuration. Các metric app.ai trong bài là custom examples. Trước khi triển khai, xác minh scrape exposition, event contract, source of truth và cửa sổ đo trong môi trường thực tế.
+**Version note:** Prometheus metric names, histogram exports, Spring AI observations, and Micrometer APIs depend on version/configuration. `app.ai` metrics in this lesson are custom examples. Before deploying, verify scrape exposition, event contracts, sources of truth, and measurement windows in your real environment.

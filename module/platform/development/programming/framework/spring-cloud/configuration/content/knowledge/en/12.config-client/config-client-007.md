@@ -1,41 +1,41 @@
-# Giới hạn thời gian kết nối và thời gian đọc phản hồi
+# Limiting Connection Time and Response Read Time
 
-Spring Cloud Config Client lấy cấu hình từ Config Server trong quá trình khởi động hoặc nạp cấu hình. Nếu server không phản hồi, kết nối mạng chậm hoặc backend phía server xử lý lâu, ứng dụng có thể phải chờ trước khi báo lỗi. Hai giới hạn thời gian quan trọng giúp kiểm soát việc chờ này là **connect timeout** và **read timeout**.
+Spring Cloud Config Client fetches configuration from Config Server during startup or configuration loading. If the server does not respond, the network connection is slow, or the server-side backend takes long to process, the application may have to wait before reporting an error. Two important time limits that help control this waiting are **connect timeout** and **read timeout**.
 
-Connect timeout giới hạn thời gian thiết lập kết nối đến Config Server. Read timeout giới hạn thời gian client chờ dữ liệu phản hồi sau khi kết nối đã được thiết lập. Hai giá trị giải quyết hai giai đoạn khác nhau của một HTTP request; cấu hình chúng hợp lý giúp ứng dụng khởi động có thể dự đoán và phát hiện lỗi kết nối sớm hơn.
+Connect timeout limits the time allowed to establish a connection to Config Server. Read timeout limits the time the client waits for response data after the connection has been established. The two values address two different stages of an HTTP request; configuring them properly makes application startup predictable and helps detect connection errors earlier.
 
-## 1. Vòng đời một request từ Config Client
+## 1. Lifecycle of a Request from Config Client
 
-Khi ứng dụng yêu cầu cấu hình từ xa, client thực hiện một số bước chính:
+When an application requests remote configuration, the client performs several main steps:
 
-1. Phân giải hostname của Config Server và chuẩn bị kết nối.
-2. Thiết lập kết nối TCP, và thực hiện TLS handshake nếu dùng HTTPS.
-3. Gửi HTTP request chứa thông tin application, profile và label.
-4. Chờ Config Server xử lý request, đọc backend cấu hình và tạo phản hồi.
-5. Đọc HTTP response và đưa các property source vào Environment của ứng dụng.
+1. Resolve the Config Server hostname and prepare the connection.
+2. Establish a TCP connection, and perform a TLS handshake if using HTTPS.
+3. Send the HTTP request containing application, profile, and label information.
+4. Wait for Config Server to process the request, read the configuration backend, and build the response.
+5. Read the HTTP response and add property sources into the application's Environment.
 
 ```mermaid
 sequenceDiagram
     participant App as Spring Boot Client
     participant Server as Config Server
     participant Repo as Git / Native backend
-    App->>Server: Mở kết nối TCP/TLS
+    App->>Server: Open TCP/TLS connection
     Note over App,Server: Connect timeout
     App->>Server: HTTP request (application/profile/label)
-    Server->>Repo: Đọc cấu hình
+    Server->>Repo: Read configuration
     Repo-->>Server: Property sources
     Server-->>App: HTTP response
-    Note over App,Server: Read timeout khi chờ dữ liệu
-    App->>App: Nạp cấu hình vào Environment
+    Note over App,Server: Read timeout while waiting for data
+    App->>App: Load configuration into Environment
 ```
 
-Connect timeout tác động đến bước thiết lập kết nối. Read timeout tác động đến thời gian chờ đọc response. Nếu Config Server đã nhận request nhưng đang chờ Git backend, client có thể hết read timeout dù kết nối TCP vẫn hoạt động.
+Connect timeout affects the connection establishment step. Read timeout affects the time spent waiting to read the response. If Config Server has received the request but is waiting on the Git backend, the client can hit the read timeout even while the TCP connection remains open.
 
-## 2. Connect timeout là gì?
+## 2. What Is Connect Timeout?
 
-Connect timeout là khoảng thời gian tối đa client chờ để thiết lập kết nối đến Config Server. Nếu server không lắng nghe, route mạng bị lỗi, firewall chặn kết nối hoặc endpoint không thể tiếp cận, client sẽ dừng chờ khi vượt giới hạn này và báo lỗi kết nối.
+Connect timeout is the maximum duration the client waits to establish a connection to Config Server. If the server is not listening, the network route is broken, a firewall blocks the connection, or the endpoint is unreachable, the client stops waiting once this limit is exceeded and reports a connection error.
 
-Ví dụ, đặt connect timeout là 3.000 mili giây:
+For example, setting connect timeout to 3,000 milliseconds:
 
 ```yaml
 spring:
@@ -44,23 +44,23 @@ spring:
       request-connect-timeout: 3000
 ```
 
-Trong ví dụ này, client chờ tối đa khoảng 3 giây cho giai đoạn kết nối theo cơ chế HTTP client đang sử dụng. Giá trị được tính bằng mili giây.
+In this example, the client waits up to roughly 3 seconds for the connection phase according to the HTTP client mechanism in use. The value is specified in milliseconds.
 
-Connect timeout hữu ích khi:
+Connect timeout is useful when:
 
-- Config Server tạm thời không hoạt động.
-- DNS hoặc mạng nội bộ gặp sự cố khiến endpoint không thể kết nối.
-- Firewall, network policy hoặc service routing chặn kết nối.
-- Config Server vừa khởi động và chưa sẵn sàng nhận request.
-- Ứng dụng cần giới hạn thời gian chờ trước khi thử endpoint khác hoặc áp dụng retry.
+- Config Server is temporarily down.
+- DNS or internal networking has an outage making the endpoint unreachable.
+- A firewall, network policy, or service routing blocks the connection.
+- Config Server has just started and is not yet ready to accept requests.
+- The application needs to bound wait time before trying another endpoint or applying retry.
 
-Connect timeout không phải giới hạn tổng thời gian khởi động ứng dụng. DNS lookup, proxy, TLS handshake hoặc các bước trước/sau khi mở socket có thể có cơ chế timeout riêng tùy HTTP transport. Hãy kiểm tra log và HTTP client thực tế khi cần xác định chính xác giai đoạn bị chậm.
+Connect timeout is not a limit on total application startup time. DNS lookup, proxies, TLS handshakes, or steps before/after opening the socket may have separate timeout mechanisms depending on the HTTP transport. Inspect logs and the actual HTTP client when pinpointing which stage is slow.
 
-## 3. Read timeout là gì?
+## 3. What Is Read Timeout?
 
-Read timeout là khoảng thời gian client chờ dữ liệu phản hồi từ Config Server sau khi kết nối đã được thiết lập và request đã được gửi. Nếu server không gửi dữ liệu trong khoảng thời gian được phép, thao tác đọc có thể kết thúc bằng timeout.
+Read timeout is the duration the client waits for response data from Config Server after the connection is established and the request has been sent. If the server does not send data within the allowed window, the read operation can terminate with a timeout.
 
-Ví dụ, đặt read timeout là 8.000 mili giây:
+For example, setting read timeout to 8,000 milliseconds:
 
 ```yaml
 spring:
@@ -69,36 +69,36 @@ spring:
       request-read-timeout: 8000
 ```
 
-Giá trị được tính bằng mili giây. Read timeout phù hợp để giới hạn thời gian chờ khi:
+The value is specified in milliseconds. Read timeout is suitable for bounding wait time when:
 
-- Config Server xử lý request lâu.
-- Git backend phải clone, fetch hoặc đọc repository chậm.
-- Backend Native hoặc backend khác bị chậm do filesystem hay dịch vụ phụ thuộc.
-- Mạng giữ kết nối nhưng response không đến hoặc không tiếp tục truyền dữ liệu.
-- Server quá tải và không thể tạo response trong thời gian dự kiến.
+- Config Server takes long to process requests.
+- The Git backend has to clone, fetch, or read the repository slowly.
+- Native or other backends are slow due to the filesystem or dependent services.
+- The network holds the connection open, but the response does not arrive or stops transferring data.
+- The server is overloaded and cannot produce the response in the expected time.
 
-Read timeout thường là giới hạn cho thao tác chờ đọc dữ liệu của HTTP client, không nhất thiết là deadline tổng thể cho toàn bộ request. Cách tính timeout giữa các lần đọc dữ liệu có thể phụ thuộc thư viện HTTP và phiên bản Spring Cloud đang dùng. Không nên mặc định rằng mọi HTTP transport đều áp dụng read timeout theo cùng một cách.
+Read timeout is typically a limit on the HTTP client's read wait operation, not necessarily an overall deadline for the entire request. How timeout is calculated between data reads can depend on the HTTP library and the Spring Cloud version in use. Do not assume every HTTP transport applies read timeout in the exact same way.
 
-## 4. Phân biệt connect timeout và read timeout
+## 4. Distinguishing Connect Timeout and Read Timeout
 
-| Tiêu chí | Connect timeout | Read timeout |
+| Criterion | Connect timeout | Read timeout |
 |---|---|---|
-| Giai đoạn | Thiết lập kết nối đến Config Server. | Chờ đọc dữ liệu phản hồi sau khi gửi request. |
-| Lỗi thường gặp | Connection refused, không thể kết nối, kết nối mạng không hoàn tất. | Server xử lý lâu, backend chậm, response không gửi dữ liệu kịp thời. |
-| Câu hỏi chẩn đoán | Client có mở được kết nối đến endpoint không? | Sau khi gửi request, client có nhận được dữ liệu đúng hạn không? |
-| Cấu hình | `spring.cloud.config.request-connect-timeout` | `spring.cloud.config.request-read-timeout` |
-| Đơn vị | Mili giây | Mili giây |
+| Phase | Establishing a connection to Config Server. | Waiting to read response data after sending the request. |
+| Common errors | Connection refused, unable to connect, network connection did not complete. | Slow server processing, slow backend, response not sending data in time. |
+| Diagnostic question | Can the client open a connection to the endpoint? | After sending the request, does the client receive data on time? |
+| Configuration | `spring.cloud.config.request-connect-timeout` | `spring.cloud.config.request-read-timeout` |
+| Unit | Milliseconds | Milliseconds |
 
-Ví dụ:
+Examples:
 
-- Nếu hostname không phân giải hoặc cổng Config Server bị firewall chặn, hãy điều tra giai đoạn kết nối và connect timeout.
-- Nếu kết nối thành công nhưng Config Server mất 15 giây để đọc Git rồi mới trả response, read timeout 5 giây có thể khiến client thất bại trước khi server hoàn tất.
+- If the hostname fails to resolve or the Config Server port is blocked by a firewall, investigate the connection phase and connect timeout.
+- If the connection succeeds but Config Server takes 15 seconds to read Git before returning the response, a 5-second read timeout can cause the client to fail before the server finishes.
 
-Tăng cả hai giá trị một cách máy móc có thể làm ứng dụng chờ lâu hơn khi có lỗi. Hãy xác định giai đoạn bị chậm trước khi thay đổi timeout.
+Mechanically increasing both values can make the application wait longer when failures occur. Identify the slow phase before changing timeouts.
 
-## 5. Cấu hình timeout với Config Data API
+## 5. Configuring Timeouts with the Config Data API
 
-Với Spring Boot hiện đại, Config Data API là cách khai báo Config Server được khuyến nghị. Client có thể dùng `spring.config.import` và đặt hai timeout trong cùng cấu hình:
+With modern Spring Boot, the Config Data API is the recommended way to declare Config Server. The client can use `spring.config.import` and set both timeouts in the same configuration:
 
 ```yaml
 spring:
@@ -112,26 +112,26 @@ spring:
       request-read-timeout: 10000
 ```
 
-Trong ví dụ:
+In this example:
 
-- `spring.config.import` chỉ định Config Server mà client cần truy cập.
-- `request-connect-timeout: 3000` giới hạn thời gian thiết lập kết nối ở khoảng 3 giây.
-- `request-read-timeout: 10000` giới hạn thời gian chờ đọc response ở khoảng 10 giây.
+- `spring.config.import` specifies the Config Server the client needs to access.
+- `request-connect-timeout: 3000` caps connection establishment time at about 3 seconds.
+- `request-read-timeout: 10000` caps response read wait time at about 10 seconds.
 
-Có thể truyền các thuộc tính bằng biến môi trường:
+These properties can be passed via environment variables:
 
 ```bash
 SPRING_CLOUD_CONFIG_REQUEST_CONNECT_TIMEOUT=3000
 SPRING_CLOUD_CONFIG_REQUEST_READ_TIMEOUT=10000
 ```
 
-Spring Boot relaxed binding ánh xạ tên biến môi trường sang các thuộc tính tương ứng. Cách này hữu ích khi cùng một image được triển khai ở nhiều môi trường nhưng cần timeout khác nhau.
+Spring Boot relaxed binding maps environment variable names to the corresponding properties. This is useful when the same image is deployed across multiple environments that need different timeouts.
 
-Nếu Config Server sử dụng HTTPS, URL import sẽ dùng `https://`. Khi đó, ngoài timeout, cần cấu hình truststore/chứng chỉ và kiểm tra TLS. Timeout không khắc phục được chứng chỉ không tin cậy hoặc hostname certificate không khớp.
+If Config Server uses HTTPS, the import URL will use `https://`. In that case, besides timeouts, configure the truststore/certificates and verify TLS. Timeouts will not fix untrusted certificates or certificate hostname mismatches.
 
-## 6. Cấu hình với cơ chế bootstrap cũ
+## 6. Configuring with the Legacy Bootstrap Mechanism
 
-Một số ứng dụng Spring Cloud cũ dùng bootstrap context và `spring.cloud.config.uri` thay cho Config Data import. Ví dụ:
+Some older Spring Cloud applications use the bootstrap context and `spring.cloud.config.uri` instead of Config Data import. Example:
 
 ```yaml
 spring:
@@ -145,15 +145,15 @@ spring:
       fail-fast: true
 ```
 
-Trong mô hình bootstrap, cần bảo đảm bootstrap được bật và các thuộc tính được nạp ở đúng giai đoạn. Không trộn cấu hình legacy với Config Data API một cách tùy tiện vì thứ tự nạp và cơ chế xử lý có thể khác nhau.
+In the bootstrap model, ensure bootstrap is enabled and properties are loaded at the proper phase. Do not arbitrarily mix legacy configuration with the Config Data API because loading order and processing mechanisms can differ.
 
-Hai thuộc tính timeout có cùng mục đích dù ứng dụng dùng Config Data API hay bootstrap. Tuy nhiên, hành vi cụ thể có thể phụ thuộc phiên bản Spring Cloud Config, HTTP client được chọn và cách ứng dụng khởi tạo Config Client. Khi nâng cấp release train, hãy kiểm tra lại reference documentation và log khởi tạo để xác nhận các thuộc tính đã được bind.
+Both timeout properties serve the same purpose whether the application uses Config Data API or bootstrap. However, exact behavior can depend on the Spring Cloud Config version, the chosen HTTP client, and how the application initializes Config Client. When upgrading the release train, re-check the reference documentation and startup logs to verify that the properties were bound.
 
-## 7. Chọn giá trị timeout phù hợp
+## 7. Choosing Appropriate Timeout Values
 
-Không có một bộ timeout phù hợp cho mọi ứng dụng. Giá trị nên dựa trên độ trễ bình thường của Config Server, thời gian backend cần để trả cấu hình, đặc điểm mạng và ngân sách khởi động của ứng dụng.
+There is no single set of timeouts suitable for every application. Values should be based on normal Config Server latency, the time the backend needs to return configuration, network characteristics, and the application's startup budget.
 
-Một bộ giá trị minh họa:
+An illustrative set of values:
 
 ```yaml
 spring:
@@ -163,22 +163,22 @@ spring:
       request-read-timeout: 10000
 ```
 
-Đây chỉ là điểm bắt đầu để thử nghiệm, không phải giá trị chuẩn cho mọi hệ thống. Khi lựa chọn:
+This is only a starting point for experimentation, not a standard value for every system. When choosing values:
 
-1. Đo thời gian kết nối trong điều kiện bình thường và khi mạng tải cao.
-2. Đo thời gian Config Server đọc backend và tạo response.
-3. Xác định thời gian khởi động tối đa mà nền tảng cho phép.
-4. Dành ngân sách cho số lần retry và khoảng nghỉ giữa các lần thử.
-5. Đặt timeout đủ lớn cho các request hợp lệ nhưng đủ nhỏ để phát hiện sự cố trong thời gian chấp nhận được.
-6. Kiểm tra lại với từng môi trường, vì mạng nội bộ, VPN, service mesh và backend có độ trễ khác nhau.
+1. Measure connection time under normal conditions and under high network load.
+2. Measure the time Config Server takes to read the backend and build the response.
+3. Determine the maximum startup time allowed by the platform.
+4. Reserve budget for retry attempts and intervals between attempts.
+5. Set timeouts large enough for valid requests yet small enough to detect outages within an acceptable window.
+6. Re-verify per environment, because internal networks, VPNs, service meshes, and backends have different latencies.
 
-Connect timeout thường ngắn hơn read timeout vì việc mở kết nối nội bộ thường nhanh hơn thời gian server truy xuất cấu hình. Tuy vậy, số đo thực tế và đặc điểm hệ thống mới là căn cứ quyết định.
+Connect timeout is usually shorter than read timeout because opening an internal connection is typically faster than the server retrieving configuration. Even so, actual measurements and system characteristics should be the deciding basis.
 
-## 8. Timeout, retry và fail-fast
+## 8. Timeout, Retry, and Fail-Fast
 
-Timeout quyết định một lần thử có thể chờ bao lâu. Retry quyết định có thử lại sau khi một lần gọi thất bại hay không. Fail-fast quyết định ứng dụng có dừng khởi động khi không lấy được cấu hình bắt buộc hay không.
+Timeout determines how long a single attempt can wait. Retry determines whether to try again after a call fails. Fail-fast determines whether the application aborts startup when mandatory configuration cannot be fetched.
 
-Ví dụ cấu hình retry cho Config Client:
+Example retry configuration for Config Client:
 
 ```yaml
 spring:
@@ -193,90 +193,90 @@ spring:
         multiplier: 1.5
 ```
 
-Các thuộc tính retry điều khiển số lần thử và khoảng nghỉ tăng dần. Để sử dụng retry, ứng dụng cần có các dependency và cấu hình phù hợp với phiên bản Spring Cloud Config đang dùng; kiểm tra tài liệu release tương ứng trước khi áp dụng.
+The retry properties control the attempt count and increasing backoff intervals. To use retry, the application needs the dependencies and configuration matching the Spring Cloud Config version in use; check the corresponding release documentation before applying.
 
-Thời gian chờ tổng cộng có thể lớn hơn nhiều so với một connect timeout hoặc read timeout. Ví dụ, nếu một lần thử có thể mất tối đa khoảng 3 giây kết nối cộng 10 giây đọc response, năm lần thử cùng backoff có thể kéo dài thời gian khởi động đáng kể. Đây chỉ là phép ước lượng ngân sách; tổng thời gian thực tế còn phụ thuộc số request Config Data, DNS, TLS, HTTP transport và cách retry được triển khai.
+Total wait time can be much larger than a single connect timeout or read timeout. For example, if one attempt can take up to roughly 3 seconds to connect plus 10 seconds to read the response, five attempts with backoff can noticeably extend startup time. This is only a budget estimate; actual total time also depends on the number of Config Data requests, DNS, TLS, HTTP transport, and how retry is implemented.
 
-Không nên đặt retry quá nhiều cùng timeout quá dài. Sự kết hợp này có thể làm nhiều instance khởi động chờ lâu, tạo tải lặp lại lên Config Server đang gặp sự cố và kéo dài thời gian phục hồi.
+Avoid configuring excessive retries combined with overly long timeouts. This combination can make many starting instances wait for a long time, create repeated load on an unhealthy Config Server, and prolong recovery time.
 
-Với Config Data API, `optional:configserver:` cho phép ứng dụng tiếp tục khởi động khi Config Server không truy cập được. Chỉ dùng khi ứng dụng có thể hoạt động an toàn với các nguồn cấu hình còn lại. Nếu cấu hình tập trung là bắt buộc, hãy dùng import không có tiền tố `optional:` để lỗi lấy cấu hình được phát hiện trong quá trình khởi động. Với cơ chế bootstrap cũ, `spring.cloud.config.fail-fast` điều khiển hành vi dừng sớm khi không lấy được cấu hình.
+With Config Data API, `optional:configserver:` allows the application to continue starting up when Config Server is unreachable. Use it only when the application can operate safely with the remaining configuration sources. If centralized configuration is mandatory, use an import without the `optional:` prefix so configuration retrieval errors are caught during startup. With the legacy bootstrap mechanism, `spring.cloud.config.fail-fast` controls early failure behavior when configuration cannot be retrieved.
 
-## 9. Phân biệt timeout phía client và timeout phía server
+## 9. Distinguishing Client-Side Timeouts from Server-Side Timeouts
 
-Config Client và Config Server có các timeout thuộc những chặng khác nhau. Không nhầm hai nhóm này:
+Config Client and Config Server have timeouts at different stages. Do not confuse these two groups:
 
-| Thuộc tính | Nơi cấu hình | Phạm vi |
+| Property | Where configured | Scope |
 |---|---|---|
-| `spring.cloud.config.request-connect-timeout` | Config Client | Thời gian thiết lập kết nối HTTP từ client đến Config Server. |
-| `spring.cloud.config.request-read-timeout` | Config Client | Thời gian client chờ đọc HTTP response từ Config Server. |
-| `spring.cloud.config.server.git.timeout` | Config Server | Timeout cho thao tác Git backend theo cấu hình server. |
+| `spring.cloud.config.request-connect-timeout` | Config Client | Time to establish the HTTP connection from client to Config Server. |
+| `spring.cloud.config.request-read-timeout` | Config Client | Time the client waits to read the HTTP response from Config Server. |
+| `spring.cloud.config.server.git.timeout` | Config Server | Timeout for Git backend operations per server configuration. |
 
-Ví dụ: client đặt read timeout 5 giây, nhưng Config Server cần 8 giây để đọc repository Git. Client có thể kết thúc request trước khi server trả response. Tăng Git timeout phía server không giúp client chờ lâu hơn; cần điều chỉnh ngân sách timeout ở cả hai phía sao cho tương thích.
+For example: the client sets a 5-second read timeout, while Config Server needs 8 seconds to read the Git repository. The client may terminate the request before the server returns a response. Increasing the server-side Git timeout does not make the client wait longer; timeout budgets on both sides must be tuned compatibly.
 
-Ngược lại, nếu Git backend có timeout 3 giây nhưng client read timeout 30 giây, request có thể thất bại do backend trước khi client hết thời gian chờ. Khi điều tra, hãy đối chiếu log và timeout ở từng thành phần.
+Conversely, if the Git backend has a 3-second timeout while the client read timeout is 30 seconds, the request may fail due to the backend before the client's wait time expires. When investigating, cross-reference logs and timeouts across each component.
 
-## 10. Chẩn đoán lỗi timeout
+## 10. Diagnosing Timeout Errors
 
-Khi Config Client không lấy được cấu hình, hãy phân loại lỗi theo giai đoạn:
+When Config Client fails to fetch configuration, classify the error by stage:
 
-| Triệu chứng | Nhóm vấn đề | Hướng kiểm tra |
+| Symptom | Problem category | What to check |
 |---|---|---|
-| `Connection refused` | Kết nối | Config Server có chạy không, cổng có đúng không, service routing/firewall có cho phép không? |
-| `Connect timed out` | Kết nối | DNS, route, network policy, proxy và connect timeout. |
-| `UnknownHostException` | DNS | Tên host, DNS trong container/pod và service discovery. |
-| `SocketTimeoutException: Read timed out` | Đọc response | Thời gian xử lý server, Git/backend, tải hệ thống và read timeout. |
-| `SSLHandshakeException` | TLS | Chứng chỉ, truststore, hostname và cấu hình TLS; tăng timeout không sửa lỗi xác thực chứng chỉ. |
-| HTTP `401` hoặc `403` | Xác thực/phân quyền | Credential và quyền truy cập Config Server. |
-| HTTP `5xx` | Server/backend | Log Config Server, Git/native repository, timeout phía server và exception gốc. |
+| `Connection refused` | Connection | Is Config Server running, is the port right, and do service routing/firewalls allow it? |
+| `Connect timed out` | Connection | DNS, routing, network policy, proxy, and connect timeout. |
+| `UnknownHostException` | DNS | Hostname, DNS inside container/pod, and service discovery. |
+| `SocketTimeoutException: Read timed out` | Reading response | Server processing time, Git/backend, system load, and read timeout. |
+| `SSLHandshakeException` | TLS | Certificates, truststore, hostname, and TLS config; increasing timeouts does not fix certificate validation errors. |
+| HTTP `401` or `403` | Authentication/authorization | Credentials and Config Server access permissions. |
+| HTTP `5xx` | Server/backend | Config Server logs, Git/native repository, server-side timeouts, and root exception. |
 
-Quy trình kiểm tra:
+Inspection workflow:
 
-1. Xác nhận URL Config Server, application, profile và label.
-2. Gọi health endpoint hoặc endpoint cấu hình từ đúng môi trường mạng của client.
-3. Đo riêng thời gian kết nối và thời gian chờ response.
-4. Kiểm tra log client để biết lỗi xảy ra trước khi gửi request hay trong lúc đọc response.
-5. Đối chiếu timestamp với log Config Server và backend để tìm bước chậm.
-6. Kiểm tra timeout, retry và fail-fast có phù hợp ngân sách khởi động không.
-7. Thay đổi từng giá trị có căn cứ, sau đó đo lại thay vì tăng đồng thời tất cả giới hạn.
+1. Verify Config Server URL, application, profile, and label.
+2. Call the health endpoint or configuration endpoint from the client's exact network environment.
+3. Measure connection time and response wait time separately.
+4. Check client logs to see whether the error happened before sending the request or while reading the response.
+5. Correlate timestamps with Config Server and backend logs to find the slow step.
+6. Verify whether timeout, retry, and fail-fast fit within the startup budget.
+7. Adjust one value at a time with evidence, then re-measure instead of raising all limits simultaneously.
 
-Có thể dùng `curl` để kiểm tra sơ bộ endpoint từ môi trường tương tự client:
+You can use `curl` for a quick endpoint check from an environment similar to the client:
 
 ```bash
 curl -v --connect-timeout 3 --max-time 13 \
   http://config-server:8888/orders-service/prod/main
 ```
 
-Trong lệnh này, `--connect-timeout` giới hạn giai đoạn kết nối và `--max-time` giới hạn tổng thời gian thao tác của curl. `--max-time` không tương đương trực tiếp với read timeout của Spring Cloud Config Client, nhưng hữu ích để đo tổng thời gian một request từ môi trường kiểm tra.
+In this command, `--connect-timeout` caps the connection phase and `--max-time` caps the total curl operation time. `--max-time` is not directly equivalent to Spring Cloud Config Client's read timeout, but it is useful for measuring the total duration of a request from a test environment.
 
-## 11. Theo dõi và kiểm thử timeout
+## 11. Monitoring and Testing Timeouts
 
-Timeout nên được kiểm tra trong cả điều kiện bình thường và tình huống lỗi có kiểm soát. Một số tình huống có thể mô phỏng trong môi trường test:
+Timeouts should be tested under both normal conditions and controlled failure scenarios. Some scenarios that can be simulated in a test environment:
 
-- Config Server không chạy hoặc cổng bị chặn để kiểm tra connect timeout.
-- Server nhận request nhưng trì hoãn response để kiểm tra read timeout.
-- Git backend phản hồi chậm để đo ảnh hưởng tới thời gian đọc response.
-- DNS không phân giải được hoặc trỏ đến endpoint không hợp lệ.
-- TLS certificate không được tin cậy để xác nhận lỗi TLS được phân loại đúng, không bị nhầm với timeout.
-- Config Server phục hồi sau một khoảng gián đoạn để kiểm tra retry và thời gian khởi động.
+- Config Server stopped or port blocked to test connect timeout.
+- Server accepts the request but delays the response to test read timeout.
+- Slow Git backend response to measure impact on response read time.
+- Unresolvable DNS or pointing to an invalid endpoint.
+- Untrusted TLS certificate to confirm TLS errors are classified properly and not mistaken for timeouts.
+- Config Server recovering after a disruption to test retry and startup duration.
 
-Ghi nhận các chỉ số:
+Metrics to record:
 
-- Thời gian kết nối đến Config Server.
-- Thời gian từ lúc gửi request đến byte phản hồi đầu tiên.
-- Thời gian hoàn thành request.
-- Số lần retry và tổng thời gian backoff.
-- Tỷ lệ khởi động thành công/thất bại khi Config Server không sẵn sàng.
-- Số lượng request đồng thời dồn về Config Server sau khi hệ thống phục hồi.
+- Time to connect to Config Server.
+- Time from sending the request to the first response byte.
+- Time to complete the request.
+- Retry count and total backoff duration.
+- Startup success/failure rate when Config Server is unavailable.
+- Number of concurrent requests hitting Config Server after the system recovers.
 
-Nếu nhiều instance khởi động cùng lúc, retry đồng loạt có thể tạo đợt tải lớn lên Config Server. Hãy xem xét khoảng nghỉ có jitter hoặc chính sách retry được hỗ trợ trong phiên bản đang dùng, đồng thời giới hạn số lần thử để tránh tạo thêm áp lực khi server đang phục hồi.
+If many instances start up at the same time, simultaneous retries can create a large load spike on Config Server. Consider jittered intervals or retry policies supported in your version, and cap retry attempts to avoid adding pressure while the server is recovering.
 
-## 12. Tổng kết
+## 12. Summary
 
-- Connect timeout giới hạn thời gian thiết lập kết nối từ Config Client đến Config Server.
-- Read timeout giới hạn thời gian client chờ đọc dữ liệu response sau khi gửi request.
-- Dùng `spring.cloud.config.request-connect-timeout` và `spring.cloud.config.request-read-timeout`; các giá trị được khai báo bằng mili giây.
-- Config Data API dùng `spring.config.import`; ứng dụng legacy có thể dùng `spring.cloud.config.uri` trong bootstrap context.
-- Timeout, retry và fail-fast là ba cơ chế khác nhau; cần phối hợp để không vượt ngân sách khởi động.
-- Timeout phía client khác timeout Git/backend phía Config Server; hãy kiểm tra cả hai khi request chậm.
-- Phân loại lỗi DNS, kết nối, đọc response, TLS, xác thực và backend trước khi thay đổi timeout.
-- Đo độ trễ thực tế và kiểm thử khi server/backend chậm để chọn giới hạn phù hợp cho từng môi trường.
+- Connect timeout limits the time to establish a connection from Config Client to Config Server.
+- Read timeout limits the time the client waits to read response data after sending a request.
+- Use `spring.cloud.config.request-connect-timeout` and `spring.cloud.config.request-read-timeout`; values are declared in milliseconds.
+- Config Data API uses `spring.config.import`; legacy applications may use `spring.cloud.config.uri` in the bootstrap context.
+- Timeout, retry, and fail-fast are three distinct mechanisms; coordinate them so the startup budget is not exceeded.
+- Client-side timeouts differ from Git/backend timeouts on Config Server; check both when requests are slow.
+- Classify DNS, connection, response read, TLS, authentication, and backend errors before changing timeouts.
+- Measure actual latency and test when the server/backend is slow to pick suitable limits for each environment.

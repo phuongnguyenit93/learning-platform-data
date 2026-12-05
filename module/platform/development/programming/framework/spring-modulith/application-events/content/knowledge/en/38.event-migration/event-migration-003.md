@@ -1,14 +1,14 @@
-# Chuyển đổi event giữa phiên bản
+# Converting Events Between Versions
 
-Khi application event được nhiều module hoặc hệ thống bên ngoài tiêu thụ, cấu trúc và ý nghĩa của event trở thành một hợp đồng cần được duy trì qua nhiều lần triển khai. Nghiệp vụ thay đổi có thể khiến payload V1 không còn đủ dữ liệu, một field đổi kiểu hoặc ý nghĩa cũ cần được diễn đạt chính xác hơn. Chuyển đổi event giữa phiên bản là quá trình đưa publisher và consumer từ hợp đồng cũ sang hợp đồng mới mà không làm mất event, xử lý trùng hoặc khiến các phiên bản đang chạy hiểu sai dữ liệu.
+When application events are consumed by multiple modules or external systems, their structure and meaning become a contract that must be maintained across multiple deployments. Changing business requirements can leave a V1 payload lacking fields, change a field's type, or require a more accurate expression of prior semantics. Converting events between versions is the process of moving publishers and consumers from an old contract to a new one without losing events, processing duplicates, or causing running versions to misinterpret data.
 
-Trong Spring Modulith, application events có thể được dùng trong nội bộ ứng dụng và được externalize sang broker. Khi migration, cần xem xét cả listener nội bộ, Event Publication Registry, serializer, integration adapter, consumer bên ngoài và các message cũ còn nằm trong broker.
+In Spring Modulith, application events can be used internally within the application and externalized to a broker. During migration, consider internal listeners, the Event Publication Registry, serializers, integration adapters, external consumers, and old messages still sitting in the broker.
 
-## 1. Vì sao phải chuyển đổi event?
+## 1. Why must events be converted?
 
-Một hợp đồng event thường sống lâu hơn một lần deploy. Consumer có thể được triển khai chậm hơn publisher; message có thể nằm trong broker hoặc retry topic nhiều giờ; publication chưa hoàn tất có thể được phục hồi sau khi ứng dụng restart. Vì vậy, thay đổi event cần có giai đoạn chuyển tiếp.
+An event contract typically outlives any single deployment. Consumers may deploy later than publishers; messages may sit in brokers or retry topics for hours; incomplete publications may be recovered after an application restart. Therefore, changing an event requires a transition period.
 
-Ví dụ V1 chỉ công bố mã đơn hàng và thời điểm xác nhận:
+For example, V1 only publishes the order ID and confirmation timestamp:
 
 ~~~java
 public record OrderConfirmedV1(
@@ -18,7 +18,7 @@ public record OrderConfirmedV1(
 }
 ~~~
 
-Sau này, consumer cần kênh bán hàng và phiên bản aggregate để cập nhật read model đúng thứ tự. V2 có thể bổ sung hai trường đó:
+Later, consumers need the sales channel and aggregate version to update read models in the right order. V2 can add those two fields:
 
 ~~~java
 public record OrderConfirmedV2(
@@ -30,41 +30,41 @@ public record OrderConfirmedV2(
 }
 ~~~
 
-Consumer chỉ hiểu V1 sẽ không tự động biết cách xử lý V2. Migration phải cho consumer thời gian nâng cấp và xác định cách xử lý message V1 còn tồn tại.
+A consumer that only understands V1 will not automatically know how to handle V2. Migration must give consumers time to upgrade and define how existing V1 messages are handled.
 
-## 2. Xác định ranh giới phiên bản
+## 2. Defining version boundaries
 
-Trước khi chuyển đổi, cần phân biệt các loại version:
+Before converting, distinguish the different kinds of versions:
 
-| Loại | Ý nghĩa |
+| Type | Meaning |
 | --- | --- |
-| Event contract version | Phiên bản hợp đồng nghiệp vụ mà consumer nhận, ví dụ `OrderConfirmedV2` |
-| Schema version | Cấu trúc dữ liệu dùng để serialize/deserialize payload |
-| Aggregate version | Thứ tự thay đổi của một đơn hàng, ví dụ `aggregateVersion=42` |
-| Application version | Phiên bản phần mềm đang triển khai |
+| Event contract version | The business contract version received by consumers, e.g., `OrderConfirmedV2` |
+| Schema version | The data structure used to serialize/deserialize the payload |
+| Aggregate version | The change sequence of an order, e.g., `aggregateVersion=42` |
+| Application version | The deployed software release version |
 
-Migration event contract không đồng nghĩa với nâng phiên bản ứng dụng. Một ứng dụng mới có thể tiếp tục phát V1; một consumer mới có thể hỗ trợ cả V1 và V2. Aggregate version cũng không được dùng thay event contract version: V2 không có nghĩa đây là thay đổi nghiệp vụ thứ hai.
+Migrating an event contract is not synonymous with bumping the application version. A new application release may continue emitting V1; a new consumer may support both V1 and V2. Nor should aggregate version stand in for event contract version: V2 does not mean the second business mutation of an entity.
 
-Cần xác định rõ phần nào thay đổi: tên event, field, kiểu dữ liệu, đơn vị đo, nullability, quy tắc nghiệp vụ hay cách diễn giải. Thay đổi ngữ nghĩa có thể phá vỡ tương thích ngay cả khi JSON vẫn parse được.
+Identify clearly what is changing: event name, fields, data types, measurement units, nullability, business rules, or interpretation. Semantic changes can break compatibility even when JSON still parses.
 
-## 3. Đánh giá mức độ tương thích
+## 3. Assessing compatibility
 
-Không phải thay đổi nào cũng cần tạo event type mới. Đánh giá tác động trên tất cả consumer đang được hỗ trợ:
+Not every change requires creating a new event type. Assess impact across all supported consumers:
 
-| Thay đổi | Tác động thường gặp | Hướng migration |
+| Change | Typical impact | Migration direction |
 | --- | --- | --- |
-| Thêm field tùy chọn có default rõ ràng | Consumer cũ thường có thể bỏ qua | Có thể giữ version nếu schema policy cho phép |
-| Thêm field bắt buộc mà consumer cũ không biết | Consumer cũ có thể không xử lý đúng | Tạo version mới hoặc giai đoạn chuyển tiếp có default hợp lệ |
-| Đổi kiểu field hoặc cấu trúc lồng nhau | Có thể lỗi deserialize | Tạo version mới và chuyển đổi rõ ràng |
-| Đổi đơn vị hoặc ý nghĩa field | Payload vẫn đọc được nhưng kết quả nghiệp vụ sai | Tạo version mới hoặc field mới với ngữ nghĩa riêng |
-| Xóa field đang được sử dụng | Consumer cũ có thể lỗi hoặc mất dữ liệu | Chỉ xóa sau khi consumer đã chuyển đổi |
-| Đổi quy tắc nghiệp vụ | Consumer có thể diễn giải sai dù schema không đổi | Công bố contract/event type mới nếu ngữ nghĩa khác |
+| Add optional field with clear default | Old consumers can usually ignore it | May keep version if schema policy allows |
+| Add required field unknown to old consumers | Old consumers may fail to process properly | Create new version or transition phase with valid defaults |
+| Change field type or nested structure | May fail deserialization | Create new version with explicit conversion |
+| Change field unit or meaning | Payload still reads, but business results are wrong | Create new version or new field with distinct semantics |
+| Remove a field still in use | Old consumers may fail or lose data | Remove only after consumers have migrated |
+| Change business rules | Consumers may misinterpret even if schema is unchanged | Publish new contract/event type if semantics differ |
 
-Backward compatibility nghĩa là consumer mới vẫn đọc được dữ liệu cũ. Forward compatibility nghĩa là consumer cũ có thể bỏ qua hoặc xử lý an toàn dữ liệu mới. Hai thuộc tính phụ thuộc serializer, schema policy và cách consumer được viết; không thể suy ra chỉ từ việc thêm một field.
+Backward compatibility means new consumers can still read old data. Forward compatibility means old consumers can safely ignore or handle new data. Both properties depend on serializers, schema policies, and how consumers are implemented; they cannot be assumed merely from adding a field.
 
-## 4. Dùng adapter để cô lập phiên bản
+## 4. Using adapters to isolate versions
 
-Một cách tổ chức dễ bảo trì là chuyển từng wire version thành một mô hình nội bộ chuẩn (canonical model). Business logic chỉ làm việc với mô hình nội bộ; adapter chịu trách nhiệm đọc V1, V2 và ánh xạ chúng.
+A maintainable way to organize code is converting each wire version into a canonical internal model. Business logic works solely with the internal model; adapters are responsible for reading V1 and V2 and mapping them.
 
 ~~~java
 record ConfirmedOrder(
@@ -97,38 +97,38 @@ final class OrderEventMapper {
 }
 ~~~
 
-Giá trị `UNKNOWN` và version `0` chỉ minh họa việc chuyển đổi. Trong nghiệp vụ thật, chỉ dùng default khi nó có ý nghĩa và không làm sai quyết định. Nếu không thể suy ra dữ liệu mới từ V1, consumer cần biểu diễn rõ trạng thái thiếu thông tin, tra cứu nguồn chuẩn hoặc từ chối xử lý theo quy trình có quan sát.
+`UNKNOWN` and version `0` merely illustrate conversion. In real business logic, use defaults only when meaningful and safe for decisions. If new fields cannot be inferred from V1, consumers must explicitly represent missing information, look up an authoritative source, or reject processing under an observable workflow.
 
-Adapter giúp các handler không phải rải điều kiện `if (version == 1)` trong toàn bộ business logic. Khi V1 hết vòng đời, có thể loại bỏ adapter V1 mà không phải thay đổi phần xử lý canonical.
+Adapters prevent handlers from scattering `if (version == 1)` conditionals throughout business logic. When V1 reaches end of life, the V1 adapter can be removed without changing the canonical handler logic.
 
-## 5. Chiến lược expand-and-contract
+## 5. Expand-and-contract strategy
 
-Expand-and-contract là cách triển khai theo nhiều giai đoạn để publisher và consumer không cần nâng cấp cùng lúc.
+Expand-and-contract is a multi-phase rollout approach so publishers and consumers do not need to upgrade simultaneously.
 
 ~~~mermaid
 flowchart TD
-    A[1. Công bố hợp đồng V2] --> B[2. Nâng consumer hiểu V1 và V2]
-    B --> C[3. Bắt đầu phát V2 hoặc dual-publish]
-    C --> D[4. Theo dõi consumer và message tồn đọng]
-    D --> E[5. Chuyển toàn bộ consumer sang V2]
-    E --> F[6. Ngừng phát V1]
-    F --> G[7. Chờ hết replay/retention window]
-    G --> H[8. Gỡ handler và schema V1]
+    A[1. Publish V2 contract] --> B[2. Upgrade consumers for V1 and V2]
+    B --> C[3. Emit V2 or dual-publish]
+    C --> D[4. Monitor consumers and backlog]
+    D --> E[5. Migrate all consumers to V2]
+    E --> F[6. Stop emitting V1]
+    F --> G[7. Wait for replay/retention window]
+    G --> H[8. Remove V1 handlers and schema]
 ~~~
 
-**Giai đoạn expand:** thêm V2 và cập nhật consumer để nhận cả V1 lẫn V2. Publisher vẫn giữ khả năng phát V1. Triển khai consumer mới trước để không có message V2 nào đến một consumer chưa hiểu nó.
+**Expand phase:** introduce V2 and update consumers to accept both V1 and V2. Publishers retain the ability to emit V1. Deploy new consumers first so no V2 message reaches a consumer that does not understand it.
 
-**Giai đoạn chuyển đổi:** publisher bắt đầu phát V2. Tùy yêu cầu, publisher có thể chỉ phát V2 sau khi tất cả consumer sẵn sàng, hoặc dual-publish trong thời gian ngắn. Theo dõi lỗi deserialize, số message theo version và trạng thái các consumer.
+**Transition phase:** publishers start emitting V2. Depending on requirements, publishers can emit only V2 once all consumers are ready, or dual-publish briefly. Monitor deserialization errors, message counts by version, and consumer status.
 
-**Giai đoạn contract:** dừng phát V1 khi consumer bắt buộc đã chuyển đổi và message V1 tồn đọng đã được xử lý. Sau khi hết thời hạn retention, retry và replay, mới gỡ handler V1, schema cũ và code chuyển đổi không còn cần thiết.
+**Contract phase:** stop emitting V1 once required consumers have migrated and existing V1 backlogs have been processed. Only after retention, retry, and replay windows expire should you remove V1 handlers, old schemas, and obsolete conversion code.
 
-Không xóa V1 ngay khi V2 chạy thành công ở môi trường thử nghiệm. Message cũ có thể vẫn nằm trong broker, DLT, backup hoặc Event Publication Registry.
+Do not delete V1 immediately after V2 succeeds in a test environment. Old messages may still reside in brokers, DLTs, backups, or the Event Publication Registry.
 
-## 6. Dual-publish khi cần giai đoạn tương thích
+## 6. Dual-publishing when a compatibility period is needed
 
-Dual-publish nghĩa là publisher phát cả V1 và V2 cho cùng một thay đổi nghiệp vụ. Cách này hữu ích khi có consumer chưa thể chuyển đổi đồng thời, nhưng tạo hai message đại diện cho cùng một sự thật.
+Dual-publishing means a publisher emits both V1 and V2 for the same business change. This helps when some consumers cannot migrate at the same time, though it produces two messages representing the same fact.
 
-Ví dụ, use case có thể tạo hai biểu diễn từ cùng dữ liệu nghiệp vụ:
+For example, a use case can emit two representations from the same business data:
 
 ~~~java
 @Transactional
@@ -148,21 +148,21 @@ public void confirm(UUID orderId) {
 }
 ~~~
 
-Ví dụ giả định hai event được publish trong cùng transaction và persistence publication được cấu hình phù hợp. Nếu V1 và V2 được externalize độc lập, cần bảo đảm cả hai publication được ghi nhận trong cùng ranh giới transaction/outbox để tránh chỉ gửi được một phiên bản.
+This example assumes both events are published in the same transaction with publication persistence properly configured. If V1 and V2 are externalized independently, ensure both publications are recorded within the same transaction/outbox boundary to avoid sending only one version.
 
-Khi dual-publish:
+When dual-publishing:
 
-- Dùng một `businessEventId` ổn định để liên kết hai biểu diễn của cùng sự kiện nghiệp vụ.
-- Nếu cần định danh message riêng, dùng thêm `messageId`; không nhầm message ID với business event ID.
-- Xác định consumer nào nhận V1, consumer nào nhận V2.
-- Ngăn consumer xử lý cả hai phiên bản như hai thay đổi nghiệp vụ độc lập.
-- Đặt thời điểm kết thúc dual-publish và đo adoption của V1.
+- Use a stable `businessEventId` to link the two representations of the same business event.
+- If distinct message identifiers are needed, use an additional `messageId`; do not confuse message ID with business event ID.
+- Define which consumers receive V1 and which receive V2.
+- Prevent consumers from treating both versions as two independent business changes.
+- Set an end date for dual-publishing and measure V1 adoption decline.
 
-Dual-publish không phải lựa chọn mặc định. Nó làm tăng lưu lượng, publication cần theo dõi và khả năng side effect trùng. Nếu tất cả consumer có thể nâng cấp trước khi publisher chuyển, chỉ phát V2 sau giai đoạn expand thường đơn giản hơn.
+Dual-publishing is not the default choice. It increases traffic, tracked publications, and the risk of duplicate side effects. If all consumers can upgrade before the publisher switches, emitting only V2 after the expand phase is usually simpler.
 
-## 7. Consumer hỗ trợ song song nhiều phiên bản
+## 7. Consumers supporting multiple versions concurrently
 
-Trong Spring Modulith, listener có thể nhận các kiểu event khác nhau và ánh xạ chúng về cùng service:
+In Spring Modulith, a listener can accept different event types and map them to the same service:
 
 ~~~java
 @Component
@@ -190,15 +190,15 @@ class OrderProjectionListener {
 }
 ~~~
 
-Đây là ví dụ về listener nội bộ; cần import `ApplicationModuleListener`, `Component` và các kiểu event/service tương ứng trong ứng dụng. Với external consumer, cùng ý tưởng được triển khai ở message deserializer/router: đọc type identifier, chọn DTO tương ứng rồi chuyển về mô hình nội bộ.
+This is an internal listener example; import `ApplicationModuleListener`, `Component`, and the corresponding event/service types in your application. For external consumers, the same idea is implemented in the message deserializer/router: read the type identifier, select the matching DTO, and convert it to the internal model.
 
-Consumer cần từ chối version không hỗ trợ theo cách có thể quan sát, chẳng hạn ghi nhận lỗi schema và đưa message vào quarantine/DLT theo chính sách. Không deserialize một payload lạ thành `Object` rồi đoán kiểu bằng chuỗi hoặc ép kiểu tùy tiện.
+Consumers must reject unsupported versions observably, such as logging a schema error and routing the message to quarantine/DLT per policy. Do not deserialize an unknown payload to `Object` and guess its type via string matching or unsafe casting.
 
-## 8. Upcasting và chuyển đổi message cũ
+## 8. Upcasting and converting old messages
 
-Upcasting là bước chuyển đổi event cũ sang cấu trúc mà code hiện tại hiểu, thường khi replay hoặc đọc dữ liệu event đã lưu. Upcaster nên là hàm xác định: cùng payload V1 luôn tạo cùng kết quả canonical, không gọi dependency ngoài và không tạo side effect.
+Upcasting converts old events into the structure understood by current code, typically during replay or when reading stored event data. An upcaster should be deterministic: the same V1 payload always produces the same canonical output, calls no external dependencies, and produces no side effects.
 
-Luồng có thể là:
+The flow can look like:
 
 ~~~mermaid
 flowchart LR
@@ -208,135 +208,135 @@ flowchart LR
     D --> E[Current projection handler]
 ~~~
 
-Upcasting phù hợp khi:
+Upcasting is appropriate when:
 
-- Cần replay event lịch sử bằng code mới.
-- Muốn gom logic tương thích cũ tại một ranh giới.
-- Có thể chuyển đổi đầy đủ từ dữ liệu V1 sang mô hình hiện tại.
+- Historical events must be replayed with new code.
+- Legacy compatibility logic should be centralized at a single boundary.
+- All fields required by the current model can be converted from V1 data.
 
-Nếu V1 thiếu dữ liệu không thể suy ra, upcaster không nên bịa giá trị. Có thể giữ field ở trạng thái unknown, tra cứu nguồn dữ liệu chuẩn hoặc yêu cầu xử lý thủ công tùy quy tắc nghiệp vụ.
+If V1 lacks fields that cannot be inferred, the upcaster must not fabricate values. It can keep the field in an unknown state, look up an authoritative source, or flag it for manual resolution according to business rules.
 
-Giữ payload lịch sử gốc nếu cần audit. Upcaster tạo biểu diễn mới để xử lý, không nhất thiết phải ghi đè event cũ. Với Event Publication Registry, phải phân biệt publication chưa hoàn tất cần deserialize để retry với event history dài hạn; registry không mặc nhiên là event store.
+Retain original historical payloads if required for audit. Upcasters produce a new representation for processing without necessarily overwriting old events. With the Event Publication Registry, distinguish incomplete publications requiring deserialization for retry from long-term event history; the registry is not a general event store by default.
 
-## 9. Xử lý publication cũ trong Spring Modulith
+## 9. Handling old publications in Spring Modulith
 
-Event Publication Registry theo dõi publication tới listener. Nếu ứng dụng lưu publication bền vững, event chưa hoàn tất có thể cần được deserialize sau khi code đã chuyển sang version mới.
+The Event Publication Registry tracks publications to listeners. If the application persists publications durably, incomplete events may need to be deserialized after the code moves to a new version.
 
-Trong giai đoạn migration:
+During migration:
 
-- Giữ class V1 và serializer cần thiết khi còn publication V1 chưa hoàn tất.
-- Không đổi tên hoặc xóa type V1 khi registry vẫn có thể cần đọc payload cũ.
-- Xác định cách consumer/listener xử lý publication V1 sau khi logic nội bộ đã thay đổi.
-- Theo dõi publication incomplete theo listener và tuổi của publication.
-- Chỉ dọn publication completed theo retention policy; không coi registry là nơi lưu toàn bộ lịch sử để replay lâu dài.
+- Keep V1 classes and necessary serializers while incomplete V1 publications may still exist.
+- Do not rename or delete V1 types while the registry might still need to read old payloads.
+- Define how consumers/listeners process V1 publications once internal logic has changed.
+- Monitor incomplete publications by listener and publication age.
+- Clean up completed publications only per retention policy; do not treat the registry as full history storage for long-term replay.
 
-Nếu cần chuyển đổi dữ liệu publication đã lưu, thực hiện migration có kiểm soát, có backup và cách quay lui. Không sửa trực tiếp dữ liệu persistence nội bộ của registry nếu chưa có cơ chế migration được hỗ trợ bởi adapter đang dùng.
+If stored publication data must be converted, execute a controlled migration with backups and a rollback path. Do not directly alter internal registry persistence tables unless a migration mechanism supported by your adapter exists.
 
-## 10. Externalization và broker trong quá trình migration
+## 10. Externalization and brokers during migration
 
-Khi event được externalize, migration có thêm các yếu tố:
+When events are externalized, migration introduces additional factors:
 
-- Wire type/header phải cho consumer biết message là V1 hay V2.
-- Serializer và schema registry phải hỗ trợ schema tương ứng.
-- Topic, routing key và partition key cần giữ quy tắc tương thích.
-- Retry topic và DLT có thể còn message V1 sau khi publisher đã phát V2.
-- Consumer cần giữ khả năng đọc V1 ít nhất trong thời gian message cũ có thể được replay.
+- Wire types/headers must tell consumers whether a message is V1 or V2.
+- Serializers and schema registries must support the corresponding schemas.
+- Topics, routing keys, and partition keys must preserve compatibility rules.
+- Retry topics and DLTs may still contain V1 messages after publishers start emitting V2.
+- Consumers must retain V1 readability at least as long as old messages can be replayed.
 
-`@Externalized` trong Spring Modulith đánh dấu event cần externalize và cung cấp target logic cho adapter. Nó không tự định nghĩa chiến lược versioning, schema registry hoặc tạo topic riêng cho V1/V2. Cần kiểm tra adapter và cấu hình tích hợp để bảo đảm type information được truyền qua message theo hợp đồng đã chọn.
+`@Externalized` in Spring Modulith marks an event for externalization and provides a logical target to the adapter. It does not define a versioning strategy, schema registry integration, or separate topics for V1/V2. Check your adapter and integration configuration to ensure type information travels with messages according to your chosen contract.
 
-Không đổi topic chỉ vì đổi event version nếu không có lý do về routing hoặc vận hành. Có thể cùng một topic chứa nhiều event type/version nếu consumer phân biệt được type; nếu tách topic, cần kế hoạch chuyển subscription và xử lý backlog cũ.
+Do not switch topics solely for an event version change unless routing or operational needs require it. One topic can carry multiple event types/versions if consumers distinguish types; if splitting topics, plan subscription migration and old backlog draining.
 
-## 11. Ordering, idempotency và side effect trùng
+## 11. Ordering, idempotency, and duplicate side effects
 
-Migration có thể khiến một aggregate phát V1 và V2, hoặc message cũ và mới cùng tồn tại trong broker. Consumer phải phân biệt:
+Migration can cause an aggregate to emit both V1 and V2, or old and new messages to coexist in a broker. Consumers must distinguish:
 
-- `businessEventId`: định danh sự thật nghiệp vụ, dùng để nhận biết các biểu diễn V1/V2 của cùng một sự kiện.
-- `messageId`: định danh một message cụ thể trên transport nếu cần.
-- `aggregateVersion`: thứ tự thay đổi của aggregate.
-- `eventType/version`: hợp đồng payload cần deserialize.
+- `businessEventId`: identifies the business fact, used to recognize V1/V2 representations of the same event.
+- `messageId`: identifies a specific transport message if needed.
+- `aggregateVersion`: change ordering of the aggregate.
+- `eventType/version`: payload contract to deserialize.
 
-Projection có thể lưu `lastAppliedAggregateVersion` và chỉ áp dụng event phù hợp với version tiếp theo. Với event dạng delta, nếu phát hiện gap thì cần chờ hoặc lấy lại dữ liệu; với event snapshot đầy đủ, có thể áp dụng snapshot mới nhất theo version.
+Projections can store `lastAppliedAggregateVersion` and apply only events matching the next expected version. For delta events, wait or refetch data if a gap appears; for full snapshot events, apply the newest snapshot by version.
 
-Idempotency phải tồn tại ở nơi side effect được thực hiện. Ghi event ID vào database của consumer có thể ngăn cập nhật database trùng, nhưng không tự ngăn API ngoài tạo hai vận đơn nếu server đã thực hiện request rồi response bị mất. Với side effect từ xa, dùng idempotency key mà hệ thống đích hiểu hoặc tra cứu trạng thái trước khi gửi lại.
+Idempotency must live where side effects occur. Recording event IDs in a consumer database prevents duplicate database updates, but does not automatically stop an external API from creating two shipping labels if the server processed a request whose response was lost. For remote side effects, use an idempotency key understood by the target system or check current state before resending.
 
-## 12. Rollback và xử lý khi migration gặp lỗi
+## 12. Rollback and handling migration failures
 
-Rollback event contract không đơn giản là deploy lại binary cũ. Sau khi publisher đã phát V2, message V2 có thể đã nằm trong broker hoặc được consumer xử lý.
+Rolling back an event contract is not as simple as redeploying the old binary. Once the publisher has emitted V2, V2 messages may already sit in the broker or have been processed by consumers.
 
-Trước khi migration, xác định:
+Before migrating, determine:
 
-- Consumer cũ có thể đọc V2 hay không.
-- Có thể quay publisher về phát V1 mà không mất dữ liệu mới hay không.
-- V1 có biểu diễn được thông tin chỉ tồn tại trong V2 không.
-- Message V2 đã phát có thể tiếp tục được consumer mới xử lý hay phải giữ lại.
-- Publication V1/V2 nào đang pending trong registry.
+- Whether old consumers can read V2.
+- Whether the publisher can revert to V1 without losing new data.
+- Whether V1 can express information that exists only in V2.
+- Whether already-emitted V2 messages can still be processed by new consumers or must be held.
+- Which V1/V2 publications are pending in the registry.
 
-Nếu V2 chứa dữ liệu không thể biểu diễn trong V1, rollback publisher về V1 có thể làm mất thông tin. Khi đó, lựa chọn an toàn hơn có thể là giữ publisher V2, sửa consumer bằng forward fix hoặc tạm dừng xử lý message có kiểm soát. Không chuyển đổi ngược bằng cách bỏ field mà không đánh giá tác động nghiệp vụ.
+If V2 carries data that V1 cannot represent, rolling the publisher back to V1 may lose information. In that case, a safer option may be keeping the V2 publisher, shipping a forward fix for consumers, or pausing message processing in a controlled manner. Do not convert backward by dropping fields without assessing business impact.
 
-Với dual-publish, có thể dừng phát V2 nếu consumer V1 vẫn hoạt động và V1 vẫn đủ dữ liệu. Nhưng cần xử lý V2 đã gửi hoặc đã được consumer nhận; không xóa message đang tồn tại chỉ để quay về trạng thái trước migration.
+With dual-publishing, you can stop emitting V2 if V1 consumers remain active and V1 still carries sufficient data. However, handle V2 messages already sent or received; never delete existing messages just to return to a pre-migration state.
 
-## 13. Kế hoạch migration thực tế
+## 13. Practical migration plan
 
-Một checklist theo thứ tự triển khai:
+An ordered rollout checklist:
 
-1. **Inventory:** liệt kê publisher, consumer, event type, destination, schema, retry/DLT và retention.
-2. **Contract design:** định nghĩa V2, trường mới, ý nghĩa, default, type identifier và quy tắc tương thích.
-3. **Consumer expand:** triển khai handler V1/V2 hoặc adapter/upcaster trước khi publisher phát V2.
-4. **Test fixtures:** chuẩn bị payload V1/V2 đã loại bỏ dữ liệu nhạy cảm và contract test cho từng consumer.
-5. **Publisher rollout:** phát V2; chỉ dual-publish nếu cần, cùng business event ID và transaction boundary phù hợp.
-6. **Observe:** theo dõi message count, parse error, consumer lag, pending publication, retry và DLT theo version.
-7. **Drain old messages:** xử lý backlog, retry topic và DLT V1; xác nhận không còn consumer phụ thuộc V1.
-8. **Stop V1:** dừng dual-publish hoặc dừng phát V1 sau khi các điều kiện migration đạt.
-9. **Retention window:** giữ code/schema V1 đủ lâu cho publication pending, broker retention, replay và backup.
-10. **Contract:** gỡ handler/upcaster V1 và schema cũ khi không còn dữ liệu hoặc consumer cần chúng.
+1. **Inventory:** list publishers, consumers, event types, destinations, schemas, retry/DLT, and retention.
+2. **Contract design:** define V2, new fields, semantics, defaults, type identifiers, and compatibility rules.
+3. **Consumer expand:** deploy V1/V2 handlers or adapters/upcasters before the publisher emits V2.
+4. **Test fixtures:** prepare sanitized V1/V2 sample payloads and contract tests for each consumer.
+5. **Publisher rollout:** emit V2; dual-publish only if needed, with a shared business event ID and proper transaction boundaries.
+6. **Observe:** track message counts, parse errors, consumer lag, pending publications, retries, and DLT by version.
+7. **Drain old messages:** process backlogs, V1 retry topics, and DLTs; confirm no consumer still depends on V1.
+8. **Stop V1:** stop dual-publishing or stop emitting V1 once migration criteria are satisfied.
+9. **Retention window:** keep V1 code/schemas long enough for pending publications, broker retention, replay, and backups.
+10. **Contract:** remove V1 handlers/upcasters and obsolete schemas when no data or consumer requires them.
 
-Migration cần owner cho publisher và từng consumer, thời điểm cutover, tiêu chí thành công và kế hoạch xử lý nếu một consumer chưa sẵn sàng.
+Migrations need owners for the publisher and each consumer, a cutover window, success criteria, and a fallback plan if any consumer is not ready.
 
-## 14. Kiểm thử chuyển đổi giữa các phiên bản
+## 14. Testing conversion between versions
 
-Kiểm thử cần chứng minh publisher và consumer tương thích trong mọi giai đoạn:
+Tests must prove publisher and consumer compatibility across every phase:
 
-- Consumer mới deserialize và xử lý được payload V1 cũ.
-- Consumer mới deserialize và xử lý đúng payload V2.
-- Publisher không phát V2 trước khi consumer bắt buộc đã hỗ trợ.
-- Dual-publish tạo hai biểu diễn nhưng chỉ một side effect nghiệp vụ.
-- Upcaster chuyển V1 sang canonical model một cách xác định.
-- Event cũ trong retry topic/DLT có thể được xử lý sau deploy mới.
-- Publication V1 pending trong registry vẫn deserialize và resubmit được.
-- Aggregate ordering được giữ khi V1 và V2 cùng tồn tại.
-- Rollback publisher không làm mất dữ liệu chỉ có ở V2.
-- Version không hỗ trợ được ghi nhận và chuyển theo quy trình lỗi rõ ràng.
+- New consumers deserialize and process old V1 payloads.
+- New consumers deserialize and process V2 payloads accurately.
+- Publishers do not emit V2 before required consumers support it.
+- Dual-publishing produces two representations but only one business side effect.
+- Upcasters convert V1 to the canonical model deterministically.
+- Old events in retry topics/DLTs can be processed after the new deployment.
+- Pending V1 publications in the registry still deserialize and resubmit.
+- Aggregate ordering is preserved when V1 and V2 coexist.
+- Publisher rollback does not drop data exclusive to V2.
+- Unsupported versions are logged and routed through an explicit error workflow.
 
-Ưu tiên contract test với payload mẫu thực tế của từng version và integration test qua serializer/adapter đang dùng. Unit test mapper không chứng minh wire type, header hoặc broker converter được cấu hình đúng.
+Prioritize contract tests using realistic sample payloads for each version and integration tests across the actual serializers/adapters in use. Mapper unit tests alone do not prove wire types, headers, or broker converters are configured properly.
 
-## 15. Quan sát migration
+## 15. Observing the migration
 
-Dashboard và log cần phân biệt version trong toàn bộ giai đoạn chuyển đổi:
+Dashboards and logs must distinguish versions throughout the transition period:
 
-| Chỉ số | Mục đích |
+| Metric | Purpose |
 | --- | --- |
-| Published count theo event type/version | Biết publisher đang phát V1 hay V2 |
-| Consumer success/failure theo version | Xác định consumer chưa hỗ trợ version mới |
-| Deserialization/schema errors | Phát hiện lỗi contract hoặc serializer |
-| Pending publication theo event type | Phát hiện publication cũ chưa hoàn tất |
-| Retry/DLT count theo version | Theo dõi message cũ còn tồn đọng |
-| Consumer lag theo destination | Xác định consumer có bắt kịp backlog không |
+| Published count by event type/version | Know whether publishers emit V1 or V2 |
+| Consumer success/failure by version | Identify consumers not yet supporting the new version |
+| Deserialization/schema errors | Detect contract or serializer failures |
+| Pending publications by event type | Spot incomplete old publications |
+| Retry/DLT count by version | Monitor lingering legacy messages |
+| Consumer lag by destination | Determine whether consumers are keeping up with backlogs |
 
-Event type/version là tag có tập giá trị giới hạn. Không dùng event ID, order ID hoặc correlation ID làm metric label; dùng structured log và trace để tìm từng message. Chỉ kết thúc V1 khi metrics và kiểm kê consumer cùng xác nhận không còn nhu cầu.
+Event type/version are bounded-cardinality tags. Do not use event IDs, order IDs, or correlation IDs as metric labels; use structured logs and traces to locate individual messages. End V1 only when metrics and consumer inventories both confirm no remaining usage.
 
-## 16. Những sai lầm cần tránh
+## 16. Mistakes to avoid
 
-- Chỉ đổi tên class mà không xác định wire type và serializer.
-- Nhầm event contract version với aggregate version hoặc application version.
-- Triển khai publisher V2 trước khi consumer sẵn sàng.
-- Dual-publish mà không có business event ID chung và idempotency.
-- Xóa handler V1 trong khi broker, DLT hoặc registry còn message cũ.
-- Giả định schema registry tự giải quyết thay đổi ý nghĩa nghiệp vụ.
-- Dùng default giả tạo khi V1 không có dữ liệu cần thiết cho V2.
-- Coi Event Publication Registry là event store lưu lịch sử vô hạn.
-- Rollback publisher về V1 dù V2 đã phát dữ liệu không thể biểu diễn trong V1.
-- Bỏ qua ordering và side effect trùng khi replay.
+- Renaming classes without checking wire types and serializers.
+- Confusing event contract version with aggregate version or application version.
+- Deploying a V2 publisher before consumers are ready.
+- Dual-publishing without a shared business event ID and idempotency.
+- Deleting V1 handlers while brokers, DLTs, or the registry still hold old messages.
+- Assuming a schema registry automatically resolves semantic business changes.
+- Using fabricated defaults when V1 lacks data required by V2.
+- Treating the Event Publication Registry as an infinite-history event store.
+- Rolling a publisher back to V1 even after V2 emitted data V1 cannot represent.
+- Ignoring ordering and duplicate side effects during replay.
 
-## Kết luận
+## Conclusion
 
-Chuyển đổi event giữa phiên bản cần một kế hoạch phối hợp publisher, consumer, serializer, broker và dữ liệu đã lưu. Dùng expand-and-contract để consumer hiểu V2 trước khi publisher chuyển đổi; dùng adapter/upcaster để cô lập V1; chỉ dual-publish khi có lý do và phải bảo đảm idempotency. Với Spring Modulith, giữ khả năng deserialize publication cũ trong thời gian retry/recovery, đồng thời theo dõi externalization và consumer riêng biệt. Chỉ loại bỏ V1 sau khi backlog, retention và replay window đã được xử lý, nhờ đó migration không làm mất event hoặc tạo side effect trùng.
+Converting events between versions requires coordinated planning across publishers, consumers, serializers, brokers, and stored data. Use expand-and-contract so consumers understand V2 before publishers switch; use adapters/upcasters to isolate V1; dual-publish only with clear justification and guaranteed idempotency. With Spring Modulith, preserve the ability to deserialize old publications during retry/recovery while monitoring externalization and consumers separately. Remove V1 only after backlogs, retention, and replay windows are resolved so migration neither loses events nor triggers duplicate side effects.

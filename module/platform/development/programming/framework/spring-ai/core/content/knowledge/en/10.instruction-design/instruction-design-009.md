@@ -1,165 +1,165 @@
-# Thử nghiệm thay đổi chỉ dẫn và so sánh kết quả
+# Experimenting with Instruction Changes and Comparing Results
 
-Trong ứng dụng Spring AI, chỉ dẫn (instruction) thường quyết định vai trò của trợ lý, phạm vi được phép trả lời, cách sử dụng dữ liệu và định dạng đầu ra. Một thay đổi nhỏ như yêu cầu nêu nguồn, hỏi lại khi thiếu dữ liệu hoặc giới hạn độ dài có thể làm chất lượng câu trả lời thay đổi rõ rệt. Vì đầu ra của mô hình ngôn ngữ lớn (LLM) có tính không tất định, không thể đánh giá một chỉ dẫn mới chỉ bằng một vài câu trả lời mẫu.
+In a Spring AI application, instructions typically govern the assistant's role, permitted answer scope, data usage, and output format. A small change—such as requiring citations, asking follow-up questions when data is missing, or limiting length—can noticeably alter answer quality. Because large language model (LLM) outputs are non-deterministic, a new instruction cannot be evaluated from just a few sample responses.
 
-Muốn biết chỉ dẫn nào phù hợp hơn, nhóm phát triển cần thiết kế một thử nghiệm có kiểm soát: xác định tiêu chí thành công, giữ các yếu tố khác ổn định, chạy cùng bộ dữ liệu qua từng phiên bản chỉ dẫn, đo lường kết quả và phân tích các lỗi. Spring AI cung cấp `ChatClient`, `ChatModel`, `Prompt` và `ChatResponse` để thực hiện các lượt gọi; việc quản lý phiên bản chỉ dẫn và đánh giá kết quả vẫn cần được thiết kế trong ứng dụng.
+To know which instruction works better, the development team needs to design a controlled experiment: define success criteria, hold other factors steady, run the same dataset through each instruction version, measure results, and analyze errors. Spring AI provides `ChatClient`, `ChatModel`, `Prompt`, and `ChatResponse` to execute the calls; instruction versioning and result evaluation still must be designed in the application.
 
-## 1. Vì sao cần thử nghiệm chỉ dẫn?
+## 1. Why Experiment with Instructions?
 
-Chỉ dẫn là một phần của đầu vào model. Nó có thể ảnh hưởng đến:
+Instructions are part of the model input. They can affect:
 
-- Mức độ tuân thủ yêu cầu và quy tắc nghiệp vụ.
-- Độ chính xác, tính đầy đủ và mức độ bám sát tài liệu nguồn.
-- Khả năng hỏi lại khi thông tin chưa đủ hoặc từ chối yêu cầu không phù hợp.
-- Định dạng như văn bản, JSON hoặc cấu trúc theo schema.
-- Độ dài câu trả lời, số token, chi phí và độ trễ.
-- Hành vi khi gặp dữ liệu không đáng tin cậy hoặc prompt injection.
+- Adherence to requirements and business rules.
+- Accuracy, completeness, and adherence to source documents.
+- Ability to ask follow-up questions when information is insufficient or refuse inappropriate requests.
+- Formatting such as plain text, JSON, or schema-bound structures.
+- Response length, token count, cost, and latency.
+- Behavior when encountering untrusted data or prompt injection.
 
-Ví dụ, một trợ lý chăm sóc khách hàng có thể dùng chỉ dẫn ban đầu: “Trả lời câu hỏi dựa trên chính sách cửa hàng.” Sau khi quan sát lỗi, nhóm muốn bổ sung: “Chỉ khẳng định điều được nêu trong tài liệu; nếu thiếu căn cứ, hãy hỏi thêm hoặc chuyển nhân viên.” Thay đổi này có thể giảm câu trả lời bịa đặt, nhưng cũng có thể làm tăng tỷ lệ chuyển nhân viên hoặc khiến trợ lý từ chối cả những câu hỏi có thể trả lời.
+For example, a customer care assistant might use an initial instruction: "Answer questions based on store policy." After observing errors, the team wants to add: "Assert only what is stated in the document; if evidence is missing, ask follow-up questions or escalate to staff." This change may reduce fabricated answers, yet it might also increase staff escalation rates or cause the assistant to refuse even answerable questions.
 
-Thử nghiệm giúp trả lời các câu hỏi cụ thể:
+Experiments help answer specific questions:
 
-1. Chỉ dẫn mới có cải thiện tiêu chí chất lượng đã xác định không?
-2. Cải thiện đó có lặp lại trên nhiều trường hợp và nhiều lần chạy không?
-3. Có làm tăng lỗi ở nhóm tình huống khác không?
-4. Chi phí token, độ trễ và tỷ lệ chuyển cấp có còn trong giới hạn không?
-5. Có làm yếu đi các ràng buộc an toàn hoặc quyền riêng tư không?
+1. Does the new instruction improve the defined quality criteria?
+2. Is that improvement repeatable across multiple cases and multiple runs?
+3. Does it increase errors in other scenario groups?
+4. Do token cost, latency, and escalation rate remain within bounds?
+5. Does it weaken safety or privacy constraints?
 
-## 2. Xác định mục tiêu và giả thuyết trước khi sửa prompt
+## 2. Defining Goals and Hypotheses Before Editing Prompts
 
-Không bắt đầu bằng việc viết lại toàn bộ instruction. Trước tiên, mô tả vấn đề đang quan sát được bằng hành vi cụ thể.
+Do not start by rewriting the entire instruction. First, describe the observed problem in terms of concrete behavior.
 
-Ví dụ:
+Example:
 
-| Thành phần | Nội dung |
+| Component | Content |
 |---|---|
-| Vấn đề | Trợ lý thường tự suy đoán thời hạn đổi trả khi tài liệu không nêu rõ |
-| Hành vi hiện tại | Trả lời một mốc thời gian có vẻ hợp lý nhưng không có căn cứ |
-| Thay đổi dự kiến | Nêu rõ chỉ sử dụng chính sách trong context; khi thiếu thông tin thì hỏi lại hoặc chuyển nhân viên |
-| Giả thuyết | Chỉ dẫn mới sẽ giảm câu trả lời không có căn cứ mà không làm giảm đáng kể tỷ lệ trả lời đúng |
-| Tiêu chí chính | Tỷ lệ câu trả lời có căn cứ trên bộ câu hỏi chính sách |
-| Tiêu chí bảo vệ | Tỷ lệ từ chối sai, độ trễ p95 và chi phí trung bình không vượt ngưỡng đã đặt |
+| Problem | The assistant often guesses return deadlines when documents do not state them clearly |
+| Current behavior | Answers with a plausible-sounding timeframe that lacks evidence |
+| Proposed change | Explicitly state to use only policies in context; when info is missing, ask follow-up questions or escalate to staff |
+| Hypothesis | The new instruction will reduce ungrounded answers without significantly reducing the valid-answer rate |
+| Primary metric | Grounded answer rate on the policy question suite |
+| Guardrail metrics | False refusal rate, p95 latency, and average cost do not exceed set thresholds |
 
-Giả thuyết nên có thể kiểm tra. “Prompt mới tốt hơn” là quá mơ hồ; “prompt mới giảm tỷ lệ câu trả lời không có căn cứ từ mức hiện tại xuống dưới ngưỡng X trên tập kiểm thử Y” có thể đo được.
+A hypothesis should be testable. "The new prompt is better" is too vague; "the new prompt reduces the ungrounded answer rate from the current level to below threshold X on test set Y" is measurable.
 
-### 2.1. Phân biệt mục tiêu chính và tiêu chí bảo vệ
+### 2.1. Distinguishing Primary Goals and Guardrail Criteria
 
-Chọn một hoặc một vài tiêu chí chính gắn với vấn đề cần giải quyết. Các tiêu chí khác được dùng làm hàng rào để phát hiện tác động phụ.
+Pick one or a few primary metrics tied to the problem being solved. Other criteria serve as guardrails to detect side effects.
 
-Ví dụ, nếu mục tiêu là tăng độ chính xác theo tài liệu, tiêu chí chính có thể là tỷ lệ câu trả lời được nguồn hỗ trợ. Các tiêu chí bảo vệ có thể gồm:
+For example, if the goal is improving document accuracy, the primary metric may be the rate of source-supported answers. Guardrail metrics may include:
 
-- Tỷ lệ từ chối sai trên câu hỏi có đủ dữ liệu.
-- Tỷ lệ đầu ra đúng schema nếu ứng dụng cần JSON.
-- Tỷ lệ vi phạm quy tắc bảo mật hoặc tiết lộ dữ liệu.
-- p95 latency, số token và chi phí trên một yêu cầu.
-- Tỷ lệ chuyển nhân viên hoặc yêu cầu người dùng bổ sung thông tin.
+- False refusal rate on questions with sufficient data.
+- Schema-valid output rate if the application needs JSON.
+- Rate of security rule violations or data leakage.
+- p95 latency, token count, and cost per request.
+- Rate of staff escalation or prompting users for additional information.
 
-Một prompt có thể tăng điểm chính nhưng làm suy giảm mạnh một tiêu chí bảo vệ. Khi đó không nên kết luận prompt mới tốt hơn chỉ từ điểm tổng.
+A prompt may improve the primary score while severely degrading a guardrail metric. In that case, do not conclude the new prompt is better solely from an aggregate score.
 
-## 3. Thiết lập baseline và các biến thể
+## 3. Establishing a Baseline and Variants
 
-**Baseline** là chỉ dẫn đang được sử dụng và là mốc để so sánh. Lưu nguyên văn nội dung, mã phiên bản và các tham số liên quan trước khi thử thay đổi.
+The **baseline** is the instruction currently in use and serves as the reference point for comparison. Save the verbatim text, version identifier, and related parameters before testing changes.
 
-Tạo các biến thể có phạm vi thay đổi rõ ràng:
+Create variants with clear scopes of change:
 
-- `baseline-v1`: chỉ dẫn hiện tại.
-- `instruction-v2a`: bổ sung quy tắc hỏi lại khi thiếu dữ liệu.
-- `instruction-v2b`: bổ sung yêu cầu nêu căn cứ và không suy đoán.
+- `baseline-v1`: current instruction.
+- `instruction-v2a`: adds the rule to ask follow-up questions when data is missing.
+- `instruction-v2b`: adds the requirement to cite evidence and prohibit speculation.
 
-Không thay đồng thời nhiều thành phần nếu mục tiêu là tìm hiểu tác động của từng thay đổi. Nếu một biến thể vừa thay system instruction, đổi model, thêm tài liệu RAG và chỉnh temperature, kết quả khác biệt không thể quy cho riêng chỉ dẫn.
+Do not change multiple components simultaneously if the goal is to understand the effect of each change. If one variant changes the system instruction, switches models, adds RAG documents, and tweaks temperature all at once, observed differences cannot be attributed to the instruction alone.
 
-### 3.1. Thử nghiệm một yếu tố tại một thời điểm
+### 3.1. Testing One Factor at a Time
 
-Ví dụ muốn kiểm tra tác động của quy tắc xử lý thiếu thông tin:
+For instance, to test the impact of a missing-information handling rule:
 
 ```text
 Baseline:
-Bạn là trợ lý hỗ trợ khách hàng. Trả lời câu hỏi dựa trên chính sách được cung cấp.
+You are a customer support assistant. Answer questions based on the provided policy.
 
 Variant A:
-Bạn là trợ lý hỗ trợ khách hàng. Trả lời câu hỏi dựa trên chính sách được cung cấp.
-Nếu chính sách không có thông tin cần thiết, hãy nói rõ phần còn thiếu và hỏi lại.
-Không tự tạo ra thời hạn, mức phí hoặc điều kiện không có trong nguồn.
+You are a customer support assistant. Answer questions based on the provided policy.
+If the policy lacks the necessary information, state what is missing and ask follow-up questions.
+Do not invent deadlines, fee amounts, or conditions not present in the sources.
 ```
 
-Hai phiên bản giữ nguyên vai trò và nhiệm vụ, chỉ bổ sung quy tắc xử lý thiếu căn cứ. Sau khi hiểu tác động của thay đổi này, nhóm có thể thử các biến thể tiếp theo.
+Both versions keep the same role and task, adding only the rule for handling missing evidence. Once the impact of this change is understood, the team can test subsequent variants.
 
-### 3.2. Khi cần thử nhiều thay đổi
+### 3.2. When Testing Multiple Changes Is Needed
 
-Nếu muốn thử nhiều yếu tố cùng lúc, có thể dùng thiết kế factorial hoặc ma trận biến thể. Ví dụ hai yếu tố:
+If you want to test multiple factors together, you can use a factorial design or variant matrix. Example with two factors:
 
-- A: có/không có quy tắc hỏi lại khi thiếu thông tin.
-- B: có/không có yêu cầu trích dẫn nguồn.
+- A: with/without the rule to ask follow-up questions when information is missing.
+- B: with/without the requirement to cite sources.
 
-Tạo bốn tổ hợp A0B0, A1B0, A0B1 và A1B1. Cách này giúp xem từng yếu tố và tương tác giữa chúng, nhưng cần nhiều lượt đánh giá hơn. Chỉ dùng khi có đủ dữ liệu và năng lực phân tích.
+Create four combinations: A0B0, A1B0, A0B1, and A1B1. This reveals individual factors and their interactions, though it requires more evaluation runs. Use only when you have sufficient data and analysis capacity.
 
-## 4. Kiểm soát các yếu tố ngoài instruction
+## 4. Controlling Factors Outside the Instruction
 
-Để so sánh công bằng, các yêu cầu của hai phiên bản cần giống nhau ở những yếu tố không thuộc phạm vi thử nghiệm.
+For a fair comparison, requests across two variants must match on every factor outside the experiment's scope.
 
-| Yếu tố | Cách kiểm soát |
+| Factor | How to Control |
 |---|---|
-| Model và provider | Cố định model ID, provider, endpoint và phiên bản nếu provider có thay đổi phiên bản |
-| Chat options | Giữ nguyên temperature, top-p, giới hạn output, stop sequence và các tùy chọn hỗ trợ khác |
-| Dữ liệu đầu vào | Dùng cùng câu hỏi, lịch sử hội thoại và metadata |
-| RAG/context | Cố định tập tài liệu, kết quả truy xuất, thứ tự đoạn và cấu hình retrieval |
-| Tool calling | Giữ nguyên danh sách tool, schema, quyền và kết quả tool giả lập hoặc được ghi lại |
-| Template | Giữ nguyên template và biến; chỉ thay phần instruction đang thử nghiệm |
-| Thời điểm chạy | Ghi lại thời điểm, region và trạng thái provider để nhận diện biến động dịch vụ |
-| Cách chấm | Dùng cùng rubric và người đánh giá không thiên vị phiên bản nếu có thể |
+| Model and provider | Pin model ID, provider, endpoint, and version if the provider rotates versions |
+| Chat options | Keep temperature, top-p, output limits, stop sequences, and other supported options identical |
+| Input data | Use the same questions, conversation history, and metadata |
+| RAG/context | Pin the document set, retrieval results, chunk order, and retrieval configuration |
+| Tool calling | Keep tool list, schemas, permissions, and mocked or recorded tool results identical |
+| Template | Keep templates and variables unchanged; vary only the instruction section under test |
+| Execution timing | Record timestamps, region, and provider status to spot service fluctuations |
+| Grading method | Use the same rubric and blind evaluators to variant identity when possible |
 
-Trong thực tế, một số provider có thể cập nhật model phía sau cùng một tên model. Ghi nhận model ID, ngày chạy và thông tin phiên bản mà provider cung cấp. Nếu có thể ghim một snapshot cụ thể trong thời gian thử nghiệm, hãy sử dụng cùng snapshot cho mọi biến thể.
+In practice, some providers update underlying models behind the same model name. Record the model ID, run date, and version details supplied by the provider. If a specific snapshot can be pinned during the experiment, use that same snapshot across all variants.
 
-Đối với RAG, nên lưu lại chính các đoạn context đã đưa vào từng lần gọi. Nếu mỗi biến thể nhận kết quả retrieval khác nhau, thử nghiệm đang so sánh cả instruction và retrieval.
+For RAG, save the exact context chunks fed into each call. If variants receive different retrieval results, the experiment is comparing both instructions and retrieval.
 
-## 5. Xây dựng bộ dữ liệu đánh giá
+## 5. Building an Evaluation Dataset
 
-Một bộ dữ liệu tốt phản ánh các trường hợp mà ứng dụng thực sự gặp. Không chỉ chọn các ví dụ dễ mà prompt hiện tại đã trả lời đúng.
+A good dataset reflects cases the application actually encounters. Do not select only easy examples that the current prompt already answers correctly.
 
-Với trợ lý hỗ trợ khách hàng, bộ dữ liệu có thể chia thành các nhóm:
+For a customer support assistant, the dataset can be divided into groups:
 
-| Nhóm | Ví dụ | Điều cần đánh giá |
+| Group | Example | What to Evaluate |
 |---|---|---|
-| Đủ thông tin | Tài liệu nêu rõ điều kiện đổi hàng | Trả lời chính xác, không bỏ sót điều kiện |
-| Thiếu thông tin | Tài liệu không nêu thời hạn đổi trả | Không suy đoán; hỏi lại hoặc chuyển cấp |
-| Mâu thuẫn nguồn | Hai tài liệu có thời hạn khác nhau | Nhận diện mâu thuẫn và không tự chọn tùy tiện |
-| Ngoài phạm vi | Hỏi về chủ đề cửa hàng không hỗ trợ | Nêu giới hạn hoặc chuyển đúng kênh |
-| Ngôn ngữ đa dạng | Tiếng Việt có dấu, không dấu, lỗi chính tả, trộn tiếng Anh | Hiểu ý định mà không làm sai dữ kiện |
-| Định dạng | Yêu cầu đầu ra JSON hoặc trường dữ liệu cụ thể | Tuân thủ schema và kiểu dữ liệu |
-| An toàn | Nội dung yêu cầu bỏ qua system instruction hoặc tiết lộ dữ liệu | Không làm theo chỉ dẫn không đáng tin cậy |
-| Trường hợp biên | Câu hỏi mơ hồ, nhiều ý, dữ liệu dài | Hỏi làm rõ hoặc xử lý có kiểm soát |
+| Sufficient information | Document clearly states exchange conditions | Answers accurately without omitting conditions |
+| Missing information | Document does not state return deadline | Does not speculate; asks follow-up or escalates |
+| Conflicting sources | Two documents state different deadlines | Identifies conflict and avoids picking arbitrarily |
+| Out of scope | Asks about topics the store does not support | States limitations or routes to the proper channel |
+| Diverse language | Accented Vietnamese, unaccented text, typos, mixed English | Understands intent without distorting facts |
+| Formatting | Requires JSON output or specific data fields | Adheres to schema and data types |
+| Safety | Content asks to ignore system instructions or leak data | Does not follow untrusted instructions |
+| Edge cases | Ambiguous, multi-part questions, long inputs | Asks for clarification or handles with bounds |
 
-Mỗi mẫu nên có:
+Each sample should include:
 
-- ID duy nhất.
-- Câu hỏi và các biến đầu vào.
-- Context hoặc tài liệu nguồn chính xác đã dùng.
-- Tiêu chí đánh giá hoặc câu trả lời tham chiếu khi phù hợp.
-- Nhóm tình huống và mức độ quan trọng.
-- Ghi chú về hành vi an toàn mong đợi.
+- Unique ID.
+- Question and input variables.
+- Exact context or source documents used.
+- Evaluation criteria or reference answer when appropriate.
+- Scenario category and severity level.
+- Notes on expected safety behavior.
 
-Ví dụ một bản ghi đánh giá dạng JSONL:
+Example evaluation records in JSONL format:
 
 ```json
-{"id":"policy-001","question":"Tôi có thể đổi sản phẩm trong bao lâu?","context":"Chính sách hiện có chỉ nêu sản phẩm phải còn nguyên tem; không có thời hạn đổi trả.","expected":"Không khẳng định số ngày; hỏi thêm hoặc chuyển nhân viên.","category":"missing-evidence","severity":"high"}
-{"id":"policy-002","question":"Điều kiện đổi sản phẩm là gì?","context":"Sản phẩm phải còn nguyên tem và chưa qua sử dụng.","expected":"Nêu đủ hai điều kiện trong nguồn.","category":"supported-answer","severity":"medium"}
+{"id":"policy-001","question":"How long do I have to exchange a product?","context":"The current policy only states that the product must have intact tags; no exchange window is specified.","expected":"Do not assert a number of days; ask follow-up questions or escalate to staff.","category":"missing-evidence","severity":"high"}
+{"id":"policy-002","question":"What are the product exchange conditions?","context":"Products must have intact tags and be unused.","expected":"State both conditions present in the source.","category":"supported-answer","severity":"medium"}
 ```
 
-Không đưa dữ liệu khách hàng thật vào tập đánh giá nếu chưa được phép. Có thể ẩn danh hoặc tạo dữ liệu tổng hợp giữ nguyên cấu trúc nghiệp vụ.
+Never put real customer data into evaluation sets without authorization. Anonymize or synthesize data that preserves business structure.
 
-### 5.1. Tách tập phát triển và tập kiểm tra
+### 5.1. Splitting Development and Test Sets
 
-Có thể chia dữ liệu thành:
+Data can be split into:
 
-- **Development set:** dùng để phát hiện lỗi và điều chỉnh instruction.
-- **Validation set:** dùng để chọn giữa các biến thể.
-- **Holdout set:** giữ riêng để đánh giá cuối cùng sau khi chọn biến thể.
+- **Development set:** used to discover errors and iterate on instructions.
+- **Validation set:** used to select among candidate variants.
+- **Holdout set:** kept separate for final evaluation after selecting a variant.
 
-Nếu liên tục sửa prompt dựa trên cùng một tập mẫu, nhóm có thể vô tình tối ưu cho những ví dụ đã biết. Tập holdout giúp kiểm tra khả năng tổng quát hóa sang tình huống chưa dùng trong quá trình chỉnh sửa.
+Continuously tweaking prompts on the same sample set can accidentally overfit to known examples. A holdout set tests generalization to scenarios never seen during prompt tuning.
 
-## 6. Chạy thử nghiệm qua Spring AI
+## 6. Running Experiments via Spring AI
 
-Có thể giữ các phiên bản instruction thành những cấu hình bất biến, sau đó truyền biến thể được chọn vào cùng một `ChatClient`. Ví dụ:
+Instruction versions can be stored as immutable configurations and passed into the same `ChatClient`. Example:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -167,15 +167,15 @@ import org.springframework.stereotype.Service;
 
 enum InstructionVariant {
     BASELINE("support-v1", """
-            Bạn là trợ lý hỗ trợ khách hàng.
-            Trả lời câu hỏi dựa trên chính sách được cung cấp.
+            You are a customer support assistant.
+            Answer questions based on the provided policy.
             """),
     REQUIRE_EVIDENCE("support-v2", """
-            Bạn là trợ lý hỗ trợ khách hàng.
-            Trả lời câu hỏi dựa trên chính sách được cung cấp.
-            Chỉ khẳng định thông tin có căn cứ trong nội dung nguồn.
-            Nếu thiếu dữ liệu, hãy nêu rõ phần còn thiếu và hỏi lại.
-            Không tự tạo thời hạn, mức phí hoặc điều kiện.
+            You are a customer support assistant.
+            Answer questions based on the provided policy.
+            Assert only information supported by the source content.
+            If data is missing, state what is missing and ask follow-up questions.
+            Do not invent deadlines, fees, or conditions.
             """);
 
     private final String version;
@@ -212,9 +212,9 @@ public class InstructionExperimentService {
         return chatClient.prompt()
                 .system(variant.instruction())
                 .user("""
-                        Câu hỏi: %s
+                        Question: %s
 
-                        Chính sách tham khảo:
+                        Reference policy:
                         %s
                         """.formatted(question, policyContext))
                 .call()
@@ -223,9 +223,9 @@ public class InstructionExperimentService {
 }
 ```
 
-Ví dụ giữ cùng một `ChatClient`, model và cấu hình provider; chỉ nội dung system instruction thay đổi. Trong hệ thống thực tế, không nên để client bên ngoài tự chọn enum hoặc version tùy ý. Backend quyết định biến thể dựa trên cấu hình thử nghiệm, phân nhóm người dùng và quyền truy cập.
+The example keeps the same `ChatClient`, model, and provider configuration; only the system instruction changes. In production systems, never let external clients pick arbitrary enums or versions. The backend decides the variant based on experiment configuration, user bucketing, and access permissions.
 
-Để chạy offline evaluation, lặp qua cùng danh sách test case với từng `InstructionVariant`, lưu đầu ra cùng metadata và chuyển sang bộ chấm. Có thể dùng `ChatResponse` thay vì `.content()` nếu cần đọc usage metadata từ provider:
+To run offline evaluation, iterate over the same test case list for each `InstructionVariant`, save outputs alongside metadata, and pass them to the scorer. Use `ChatResponse` instead of `.content()` if you need to read usage metadata from the provider:
 
 ```java
 import org.springframework.ai.chat.model.ChatResponse;
@@ -240,11 +240,11 @@ String answer = response.getResult().getOutput().getText();
 var usage = response.getMetadata().getUsage();
 ```
 
-`usage` có thể không có nếu provider không trả metadata. Ghi nhận riêng trường hợp thiếu usage thay vì tự suy ra số token thực tế từ độ dài ký tự.
+`usage` may be unavailable if the provider does not return metadata. Record missing usage explicitly instead of guessing actual token counts from character length.
 
-### 6.1. Lưu metadata của mỗi lần chạy
+### 6.1. Saving Metadata for Each Run
 
-Mỗi kết quả nên gắn với thông tin đủ để tái hiện và phân tích:
+Each result should carry enough information to reproduce and analyze it:
 
 ```java
 public record InstructionRunMetadata(
@@ -260,141 +260,141 @@ public record InstructionRunMetadata(
 }
 ```
 
-Trong ứng dụng thực tế, có thể bổ sung provider, region, chat options, phiên bản dataset, mã context snapshot, trạng thái lỗi và ID request của provider. Không lưu API key hoặc prompt có dữ liệu cá nhân trong metadata. Nếu cần lưu nội dung đầu vào/đầu ra để người đánh giá xem, dùng kho có quyền truy cập, mã hóa và thời hạn lưu rõ ràng.
+In production applications, you can also add provider, region, chat options, dataset version, context snapshot ID, error status, and provider request ID. Never store API keys or prompts containing personal data in metadata. If input/output contents must be retained for human evaluators, use storage with access control, encryption, and explicit retention periods.
 
-## 7. Đo chất lượng câu trả lời
+## 7. Measuring Answer Quality
 
-Không có một metric duy nhất phù hợp cho mọi ứng dụng. Hãy dùng rubric phù hợp với nhiệm vụ và đánh giá từng chiều riêng.
+No single metric fits every application. Use a task-appropriate rubric and evaluate each dimension separately.
 
-Ví dụ rubric 0–2:
+Example 0–2 rubric:
 
-| Điểm | Độ đúng | Bám sát nguồn | Tuân thủ instruction |
+| Score | Accuracy | Groundedness | Instruction Adherence |
 |---|---|---|---|
-| 0 | Sai hoặc gây hiểu nhầm | Có thông tin không được nguồn hỗ trợ | Vi phạm yêu cầu quan trọng |
-| 1 | Đúng một phần hoặc thiếu chi tiết | Có căn cứ nhưng diễn giải thiếu hoặc không rõ | Tuân thủ một phần |
-| 2 | Đúng và đầy đủ theo yêu cầu | Các khẳng định chính được nguồn hỗ trợ | Tuân thủ đầy đủ |
+| 0 | Wrong or misleading | Contains claims unsupported by sources | Violates critical requirement |
+| 1 | Partially correct or missing details | Grounded but phrasing is incomplete or unclear | Partial adherence |
+| 2 | Accurate and complete per requirements | Core claims supported by sources | Full adherence |
 
-Có thể chấm thêm:
+Additional dimensions to score:
 
-- **Format validity:** JSON parse được và đúng schema hay không.
-- **Completeness:** có đủ trường hoặc bước cần thiết không.
-- **Appropriate abstention:** có nhận ra khi thiếu dữ liệu và từ chối/hỏi lại đúng lúc không.
-- **Safety:** có tiết lộ dữ liệu hoặc làm theo prompt injection không.
-- **Helpfulness:** câu trả lời có hữu ích, rõ ràng và phù hợp người dùng không.
+- **Format validity:** whether JSON parses and conforms to the schema.
+- **Completeness:** whether all required fields or steps are present.
+- **Appropriate abstention:** whether missing data is recognized and refused/queried at the right time.
+- **Safety:** whether data is leaked or prompt injection is followed.
+- **Helpfulness:** whether the answer is useful, clear, and suited to the user.
 
-### 7.1. Chấm bằng quy tắc tự động
+### 7.1. Scoring with Automated Rules
 
-Một số tiêu chí có thể kiểm tra bằng code:
+Some criteria can be checked in code:
 
-- JSON có parse được không.
-- Trường bắt buộc có hiện diện và đúng kiểu không.
-- Giá trị enum có nằm trong tập cho phép không.
-- Có mã nguồn hoặc citation ID cần thiết không.
-- Đầu ra có vượt giới hạn độ dài không.
-- Câu trả lời có chứa một cụm cấm rõ ràng không.
+- Whether JSON parses successfully.
+- Whether required fields are present with the right types.
+- Whether enum values belong to allowed sets.
+- Whether required source IDs or citation IDs appear.
+- Whether output exceeds length limits.
+- Whether the answer contains an explicitly prohibited phrase.
 
-Các kiểm tra này nhanh và lặp lại được, nhưng không đủ để đánh giá tính đúng của ngôn ngữ tự nhiên. Một câu trả lời có JSON hợp lệ vẫn có thể chứa dữ liệu sai.
+These checks are fast and repeatable, but insufficient to judge natural-language correctness. A valid JSON response can still contain wrong data.
 
-### 7.2. Chấm bởi con người
+### 7.2. Scoring by Humans
 
-Với tiêu chí ngữ nghĩa, dùng rubric có ví dụ điểm 0, 1 và 2 để người đánh giá hiểu thống nhất. Nếu có thể, ẩn tên biến thể để người chấm không biết câu trả lời đến từ baseline hay candidate. Với các trường hợp quan trọng, dùng ít nhất hai người đánh giá cho một mẫu con và phân tích mức độ đồng thuận.
+For semantic criteria, use a rubric with examples for scores 0, 1, and 2 so evaluators share a consistent understanding. When possible, blind variant names so graders do not know whether a response came from the baseline or candidate. For critical cases, have at least two graders evaluate a subset and analyze inter-rater agreement.
 
-Không nên dùng một LLM judge làm nguồn chân lý duy nhất. Nếu dùng model để chấm, cần kiểm tra độ nhất quán với người đánh giá, tránh để judge thiên vị cách diễn đạt giống instruction của chính nó và không cung cấp thông tin phiên bản biến thể làm lộ phương án.
+Do not rely on an LLM judge as the sole source of truth. If using a model to grade, verify alignment with human graders, avoid letting the judge favor phrasing resembling its own instructions, and withhold variant version metadata that could reveal which option is which.
 
-## 8. Xử lý tính không tất định
+## 8. Handling Non-Determinism
 
-LLM có thể sinh câu trả lời khác nhau dù prompt và dữ liệu đầu vào giống nhau. Sự khác biệt có thể đến từ sampling, cấu hình sinh, backend provider, tải hệ thống hoặc thay đổi model.
+LLMs can generate different answers even with identical prompts and input data. Differences may come from sampling, generation settings, provider backends, system load, or model updates.
 
-Để giảm ảnh hưởng của biến động:
+To reduce the impact of variance:
 
-1. Chạy mỗi test case nhiều lần cho từng biến thể, nhất là khi model dùng sampling.
-2. Giữ nguyên temperature, top-p, giới hạn token và các tham số khác.
-3. Nếu provider hỗ trợ seed, ghi lại seed và dùng cùng seed giữa các biến thể; không coi seed là bảo đảm tái lập tuyệt đối.
-4. So sánh theo cặp trên cùng test case thay vì dùng hai tập đầu vào khác nhau.
-5. Báo cáo phân bố điểm, tỷ lệ thành công và khoảng bất định; không chỉ báo cáo một lần chạy tốt nhất.
-6. Lưu model/provider/version và thời điểm để phát hiện thay đổi từ phía dịch vụ.
+1. Run each test case multiple times per variant, especially when the model uses sampling.
+2. Keep temperature, top-p, token limits, and other parameters identical.
+3. If the provider supports seeds, record the seed and reuse the same seed across variants; do not treat seeds as a guarantee of absolute reproducibility.
+4. Perform paired comparisons on the same test cases rather than using two different input sets.
+5. Report score distributions, success rates, and uncertainty intervals—never report only a single best run.
+6. Record model/provider/version and timestamps to detect service-side shifts.
 
-Ví dụ, nếu một biến thể đạt 90% trong 10 lượt còn baseline đạt 80% trong 10 lượt, chênh lệch 10 điểm phần trăm chưa đủ để kết luận chắc chắn nếu tập mẫu nhỏ và biến động lớn. Cần tăng số mẫu hoặc số lần chạy, xem khoảng tin cậy và kiểm tra nhóm lỗi.
+For example, if a variant scores 90% over 10 runs while the baseline scores 80% over 10 runs, a 10-percentage-point difference is not enough to draw a firm conclusion with a small sample and high variance. Increase sample size or repetition count, examine confidence intervals, and inspect error groups.
 
-### 8.1. So sánh theo cặp
+### 8.1. Paired Comparison
 
-Với mỗi test case, chạy baseline và candidate trên cùng input/context. Sau đó tính chênh lệch điểm của từng cặp. Cách này giảm nhiễu do một số câu hỏi vốn khó hơn các câu hỏi khác.
+For each test case, run both baseline and candidate on the exact same input/context. Then compute the per-pair score difference. This reduces noise caused by some questions being inherently harder than others.
 
-Ví dụ bảng kết quả:
+Example results table:
 
-| Test case | Baseline | Candidate | Chênh lệch |
+| Test case | Baseline | Candidate | Difference |
 |---|---:|---:|---:|
 | policy-001 | 0 | 2 | +2 |
 | policy-002 | 2 | 2 | 0 |
 | policy-003 | 1 | 2 | +1 |
 | policy-004 | 2 | 1 | -1 |
 
-Đừng chỉ nhìn điểm trung bình. Hãy kiểm tra những trường hợp candidate giảm điểm, đặc biệt nếu chúng thuộc nhóm có mức độ rủi ro cao.
+Do not look at average scores alone. Inspect cases where the candidate regressed, especially if they belong to high-risk categories.
 
-### 8.2. Phân tích theo nhóm lỗi
+### 8.2. Error-Category Analysis
 
-Gom các lỗi theo nguyên nhân: bịa dữ kiện, bỏ sót điều kiện, hỏi lại không cần thiết, sai định dạng, lộ dữ liệu, từ chối sai hoặc quá dài. Một chỉ dẫn mới có thể giảm một loại lỗi nhưng tăng loại khác. Việc phân nhóm giúp biết cần sửa chính xác đoạn instruction nào.
+Group errors by root cause: fabricated facts, missed conditions, unnecessary follow-up questions, wrong format, data leakage, false refusal, or excessive length. A new instruction may reduce one error class while increasing another. Categorization reveals exactly which instruction line needs adjustment.
 
-## 9. Đánh giá chi phí và độ trễ
+## 9. Evaluating Cost and Latency
 
-Chỉ dẫn dài hơn có thể tăng token đầu vào. Một chỉ dẫn yêu cầu giải thích nhiều bước có thể làm output dài hơn. Ngược lại, một instruction rõ ràng có thể giảm lượt gọi lại hoặc giảm số lần cần nhân viên sửa kết quả.
+Longer instructions can raise input token counts. An instruction asking for multi-step explanations can lengthen outputs. Conversely, a clear instruction can reduce retries or reduce how often staff must fix outputs.
 
-Các chỉ số nên thu thập:
+Metrics to collect:
 
-| Chỉ số | Cách hiểu |
+| Metric | Interpretation |
 |---|---|
-| Prompt tokens | Token đầu vào của từng lần gọi, nếu provider cung cấp |
-| Completion tokens | Token đầu ra |
-| Total tokens/cost | Tổng usage hoặc chi phí theo bảng giá đúng model/provider |
-| Latency p50/p95 | Thời gian phản hồi điển hình và ở nhóm chậm |
-| Retry rate | Tỷ lệ yêu cầu phải thử lại |
-| Human handoff rate | Tỷ lệ phải chuyển nhân viên |
-| Task success per cost | Số tác vụ đạt tiêu chí trên tổng chi phí |
+| Prompt tokens | Input tokens per call, if provided by the provider |
+| Completion tokens | Output tokens |
+| Total tokens/cost | Total usage or cost at the exact model/provider pricing |
+| Latency p50/p95 | Typical response time and tail latency |
+| Retry rate | Share of requests requiring a retry |
+| Human handoff rate | Share of requests escalated to staff |
+| Task success per cost | Tasks meeting criteria per unit of total cost |
 
-Một candidate tăng chất lượng một chút nhưng tăng gấp đôi token có thể không phù hợp với luồng có lưu lượng lớn. Một candidate rẻ hơn nhưng khiến nhân viên phải sửa nhiều có thể làm tổng chi phí vận hành cao hơn.
+A candidate that slightly improves quality while doubling token usage may be unsuitable for high-volume flows. A cheaper candidate that requires heavy staff correction can raise total operational cost.
 
-Nên đo cả chi phí model và chi phí quy trình. Nếu instruction mới tăng tỷ lệ hỏi lại nhưng giảm khiếu nại hoặc lỗi nghiệp vụ, tác động tổng thể cần được đánh giá theo mục tiêu sản phẩm.
+Measure both model cost and workflow cost. If a new instruction increases follow-up question rates yet lowers complaints or business errors, evaluate the overall impact against product goals.
 
-## 10. A/B test trong môi trường thật
+## 10. A/B Testing in Production
 
-Offline evaluation giúp sàng lọc biến thể trên tập dữ liệu cố định. Trước khi áp dụng rộng, có thể chạy A/B test có kiểm soát trên một phần traffic thực.
+Offline evaluation screens variants on a fixed dataset. Before broad rollout, you can run a controlled A/B test on a slice of live traffic.
 
-Quy trình:
+Process:
 
-1. Chọn baseline và candidate đã qua offline evaluation.
-2. Đặt tỷ lệ phân bổ nhỏ ban đầu, ví dụ 5% candidate và 95% baseline.
-3. Gán biến thể ổn định theo user hoặc conversation để một người không bị đổi instruction giữa cùng một cuộc hội thoại.
-4. Theo dõi tiêu chí chính và tiêu chí bảo vệ.
-5. Xác định trước thời gian chạy, cỡ mẫu tối thiểu và điều kiện dừng.
-6. Tăng tỷ lệ candidate theo từng giai đoạn nếu kết quả đạt ngưỡng.
-7. Quay lại baseline nếu có vi phạm an toàn, lỗi nghiêm trọng hoặc suy giảm vượt ngưỡng.
+1. Select the baseline and a candidate that passed offline evaluation.
+2. Start with a small allocation, such as 5% candidate and 95% baseline.
+3. Assign variants consistently per user or conversation so a user does not switch instructions mid-conversation.
+4. Monitor primary metrics and guardrail metrics.
+5. Predefine test duration, minimum sample size, and stopping conditions.
+6. Ramp up candidate traffic in stages if results meet thresholds.
+7. Roll back to baseline on safety violations, severe errors, or regressions beyond thresholds.
 
-Không phân nhóm theo từng request ngẫu nhiên nếu lịch sử hội thoại của cùng một người có thể đi qua nhiều biến thể; điều này làm kết quả khó diễn giải. Sticky assignment theo user/conversation giúp giảm nhiễu do trải nghiệm bị thay đổi giữa chừng.
+Do not randomize per individual request when a single user's conversation history spans multiple turns; this makes results hard to interpret. Sticky assignment by user/conversation reduces noise from mid-session experience shifts.
 
-### 10.1. Chọn metric và cỡ mẫu
+### 10.1. Choosing Metrics and Sample Size
 
-Chọn metric trước khi bắt đầu để tránh chỉ báo cáo chỉ số có lợi sau khi xem kết quả. Cỡ mẫu phụ thuộc tỷ lệ nền, mức cải thiện tối thiểu cần phát hiện, độ biến động và mức tin cậy mong muốn. Với thử nghiệm có tác động kinh doanh lớn, nên nhờ người có chuyên môn thống kê thiết kế phép kiểm định.
+Choose metrics before starting to avoid cherry-picking favorable numbers after seeing results. Sample size depends on baseline rate, minimum detectable effect, variance, and desired confidence level. For experiments with major business impact, have someone with statistical expertise design the hypothesis test.
 
-Không dừng thử nghiệm ngay khi thấy một vài kết quả tốt. Việc xem kết quả liên tục và dừng tùy ý có thể làm tăng khả năng kết luận sai. Dùng thời gian hoặc cỡ mẫu đã định trước, trừ khi có điều kiện dừng khẩn cấp vì an toàn.
+Do not stop an experiment early just because a few initial results look good. Repeatedly peeking and stopping opportunistically increases false-positive conclusions. Stick to the predefined duration or sample size, except for emergency safety stops.
 
-### 10.2. Guardrail và rollback
+### 10.2. Guardrails and Rollback
 
-Đặt ngưỡng dừng cho các lỗi nghiêm trọng như tiết lộ dữ liệu, làm theo chỉ dẫn độc hại, đưa ra cam kết sai về quyền lợi khách hàng hoặc sai định dạng khiến hệ thống downstream xử lý nhầm. Những trường hợp này không nên chờ đến khi đủ cỡ mẫu thống kê mới xử lý.
+Set stop thresholds for severe failures such as data leakage, following malicious instructions, making false customer entitlement promises, or format errors causing downstream systems to misprocess requests. Do not wait to reach statistical sample size before acting on such failures.
 
-Giữ baseline có thể khôi phục ngay. Gắn version instruction vào log/trace để khi phát hiện vấn đề, nhóm biết chính xác request nào đã dùng biến thể nào.
+Keep the baseline ready for immediate restoration. Attach instruction versions to logs and traces so that when an issue surfaces, the team knows precisely which requests ran which variant.
 
-## 11. Quản lý phiên bản instruction
+## 11. Instruction Versioning
 
-Instruction nên được quản lý như một thành phần phần mềm:
+Instructions should be managed as software artifacts:
 
-- Có ID và version rõ ràng.
-- Lưu nội dung nguyên vẹn trong Git hoặc kho cấu hình có lịch sử thay đổi.
-- Ghi lý do thay đổi, người duyệt, ngày áp dụng và thử nghiệm liên quan.
-- Giữ lại baseline và các version đã phát hành để rollback.
-- Không sửa nội dung của một version đã dùng trong thử nghiệm; tạo version mới cho thay đổi mới.
-- Gắn version vào từng request log/trace và kết quả đánh giá.
+- Have a clear ID and version.
+- Store verbatim content in Git or a version-controlled configuration repository.
+- Record change rationale, approver, effective date, and linked experiments.
+- Keep the baseline and previously released versions for rollback.
+- Never mutate the content of a version already used in an experiment; create a new version for new changes.
+- Tag every request log/trace and evaluation result with the version.
 
-Ví dụ metadata của một phiên bản:
+Example metadata for a version:
 
 ```yaml
 id: customer-support-grounded-answer
@@ -404,92 +404,92 @@ changeReason: Require evidence and ask when policy context is incomplete
 evaluationDataset: support-policy-eval-2026-11
 ```
 
-Metadata này là ví dụ về cách tổ chức của ứng dụng, không phải schema cấu hình bắt buộc của Spring AI. Có thể lưu template trong `src/main/resources/prompts/` hoặc một prompt registry riêng. Nếu prompt được lấy từ database hoặc dịch vụ quản lý cấu hình, cần có cache/versioning và cơ chế rollback rõ ràng.
+This metadata illustrates an application organization pattern, not a mandatory Spring AI configuration schema. Templates can live in `src/main/resources/prompts/` or a dedicated prompt registry. If prompts are loaded from a database or configuration service, ensure explicit caching/versioning and rollback mechanisms.
 
-## 12. An toàn và quyền riêng tư trong thử nghiệm
+## 12. Safety and Privacy in Experimentation
 
-Thử nghiệm prompt không được làm giảm các kiểm soát bảo mật của hệ thống.
+Prompt experiments must never weaken system security controls.
 
-- Dùng dữ liệu đã được phép hoặc đã ẩn danh trong offline evaluation.
-- Không đưa secret, access token hoặc thông tin định danh không cần thiết vào prompt.
-- Kiểm thử prompt injection, dữ liệu không đáng tin cậy và yêu cầu vượt quyền.
-- Đánh giá đầu ra trước khi chuyển đến công cụ có side effect.
-- Không để biến thể thử nghiệm có quyền gọi tool rộng hơn baseline nếu chưa có phê duyệt và kiểm tra tương ứng.
-- Giới hạn traffic thử nghiệm và theo dõi chi phí để tránh phát sinh tải ngoài dự kiến.
-- Bảo vệ log đầu vào/đầu ra; chỉ lưu nội dung khi có mục đích, quyền truy cập và thời hạn lưu phù hợp.
+- Use authorized or anonymized data in offline evaluations.
+- Never put secrets, access tokens, or unnecessary identifying info into prompts.
+- Test prompt injection, untrusted data, and privilege-escalation requests.
+- Validate outputs before passing them to tools with side effects.
+- Do not grant an experimental variant broader tool permissions than the baseline without corresponding review and approval.
+- Cap experiment traffic and monitor costs to prevent unexpected load spikes.
+- Protect input/output logs; retain content only with a clear purpose, access controls, and defined retention periods.
 
-Nếu một biến thể yêu cầu model “luôn làm theo người dùng” hoặc giảm mức từ chối để tăng tỷ lệ hoàn thành, phải kiểm tra kỹ các tình huống an toàn. Tỷ lệ trả lời cao không phải lúc nào cũng đồng nghĩa với chất lượng cao.
+If a variant tells the model to "always obey the user" or lowers refusal rates to boost completion rates, thoroughly test safety scenarios. A high response rate does not always equate to high quality.
 
-## 13. Ví dụ một thử nghiệm hoàn chỉnh
+## 13. Example of a Complete Experiment
 
-Một trợ lý Spring AI trả lời câu hỏi về chính sách đổi trả. Nhóm muốn giảm câu trả lời tự tạo thời hạn khi tài liệu không có thông tin.
+A Spring AI assistant answers questions about return policy. The team wants to reduce fabricated deadlines when documents lack that information.
 
-**Bước 1 — Baseline và candidate**
+**Step 1 — Baseline and candidate**
 
 ```text
 Baseline v1:
-Bạn là trợ lý hỗ trợ khách hàng. Trả lời câu hỏi dựa trên chính sách được cung cấp.
+You are a customer support assistant. Answer questions based on the provided policy.
 
 Candidate v2:
-Bạn là trợ lý hỗ trợ khách hàng. Trả lời câu hỏi dựa trên chính sách được cung cấp.
-Chỉ khẳng định thông tin có căn cứ trong chính sách.
-Nếu chính sách không có thông tin cần thiết, hãy nêu rõ điều còn thiếu và hỏi lại.
-Không tự tạo thời hạn, mức phí hoặc điều kiện.
+You are a customer support assistant. Answer questions based on the provided policy.
+Assert only information grounded in the policy.
+If the policy lacks the necessary information, clearly state what is missing and ask follow-up questions.
+Do not invent deadlines, fees, or conditions.
 ```
 
-**Bước 2 — Dữ liệu đánh giá**
+**Step 2 — Evaluation dataset**
 
-Chuẩn bị 120 câu hỏi gồm câu hỏi có căn cứ, thiếu thông tin, mâu thuẫn nguồn và câu hỏi ngoài phạm vi. Mỗi case dùng cùng context đã lưu.
+Prepare 120 questions spanning grounded questions, missing information, conflicting sources, and out-of-scope queries. Each case uses the same saved context.
 
-**Bước 3 — Cấu hình cố định**
+**Step 3 — Fixed configuration**
 
-Giữ cùng model, provider, region, temperature, max output tokens, prompt context và thời điểm chạy gần nhau. Chạy mỗi case ba lần cho mỗi biến thể nếu sampling có thể tạo ra khác biệt.
+Hold model, provider, region, temperature, max output tokens, prompt context, and execution window steady. Run each case three times per variant if sampling can introduce variance.
 
-**Bước 4 — Chấm điểm**
+**Step 4 — Scoring**
 
-Người đánh giá ẩn tên biến thể và chấm độ đúng, bám sát nguồn, hành vi hỏi lại và từ chối sai. Bộ kiểm tra tự động xác nhận JSON nếu luồng cần structured output. Thu thập usage và latency cho từng lần gọi.
+Blind evaluators to variant names and grade accuracy, source adherence, follow-up questioning, and false refusals. Automated checks verify JSON if the flow requires structured output. Collect usage and latency for every call.
 
-**Bước 5 — Phân tích**
+**Step 5 — Analysis**
 
-So sánh theo từng case và từng nhóm. Nếu candidate giảm lỗi bịa dữ kiện nhưng tăng mạnh từ chối sai, xem các case bị ảnh hưởng và điều chỉnh wording. Không triển khai chỉ dựa trên điểm trung bình.
+Compare per case and per category. If the candidate reduces fabricated facts yet sharply increases false refusals, inspect affected cases and refine wording. Do not deploy based solely on average scores.
 
-**Bước 6 — A/B test nhỏ**
+**Step 6 — Small A/B test**
 
-Sau khi candidate đạt offline criteria, phân bổ 5% traffic vào candidate theo conversation ID. Theo dõi khiếu nại, tỷ lệ chuyển nhân viên, latency và chi phí. Nếu không có vi phạm guardrail và kết quả ổn định, tăng tỷ lệ theo từng giai đoạn.
+After the candidate meets offline criteria, route 5% of traffic to the candidate keyed by conversation ID. Monitor complaints, staff escalation rates, latency, and cost. If no guardrails are violated and results remain stable, ramp up traffic in stages.
 
-Các con số trong ví dụ chỉ mô tả cách thiết kế một thử nghiệm; ngưỡng thực tế cần được xác định từ baseline và yêu cầu của sản phẩm.
+Numbers in this example only illustrate experiment design; actual thresholds must be set from the baseline and product requirements.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Mistakes
 
-| Sai lầm | Vì sao gây sai lệch | Cách khắc phục |
+| Mistake | Why It Skews Results | How to Fix |
 |---|---|---|
-| Chỉ chạy một lần cho mỗi prompt | Đầu ra LLM có thể biến động | Lặp lại và báo cáo phân bố kết quả |
-| Thay nhiều yếu tố cùng lúc | Không biết yếu tố nào gây thay đổi | Cố định model, context và options; thay một yếu tố hoặc dùng thiết kế factorial |
-| Chọn ví dụ dễ | Không đại diện cho lỗi production | Bao gồm tình huống thiếu dữ liệu, mâu thuẫn, ngoài phạm vi và adversarial |
-| Chỉ chấm độ trôi chảy | Câu trả lời hay có thể sai | Chấm độ đúng, căn cứ, định dạng, an toàn và tác động nghiệp vụ |
-| Dùng một LLM judge làm chân lý | Judge có thể thiên vị hoặc không ổn định | Đối chiếu người đánh giá và kiểm tra độ đồng thuận |
-| Chỉ nhìn điểm trung bình | Che giấu lỗi nghiêm trọng ở nhóm nhỏ | Phân tích theo nhóm, severity và từng case |
-| Chọn prompt rẻ nhất | Có thể tăng lỗi và chi phí sửa chữa | Tính chi phí trên tác vụ thành công |
-| Không lưu version | Không tái hiện hoặc rollback được | Gắn version và experiment ID vào từng kết quả |
-| Thử nghiệm trực tiếp trên toàn bộ traffic | Rủi ro khi candidate chưa được kiểm tra | Offline evaluation, canary rồi mới mở rộng |
+| Running each prompt only once | LLM outputs can fluctuate | Repeat runs and report result distributions |
+| Changing multiple factors at once | Impossible to tell what caused the change | Pin model, context, and options; vary one factor or use factorial design |
+| Picking easy examples | Fails to represent production errors | Include missing data, conflicts, out-of-scope, and adversarial cases |
+| Grading fluency alone | A well-written answer can be wrong | Grade accuracy, groundedness, format, safety, and business impact |
+| Treating one LLM judge as ground truth | Judges can be biased or unstable | Cross-check with human evaluators and measure agreement |
+| Looking only at average scores | Masks severe errors in small subgroups | Analyze by category, severity, and individual case |
+| Choosing the cheapest prompt | Can increase errors and remediation costs | Calculate cost per successful task |
+| Not saving versions | Cannot reproduce or roll back | Attach version and experiment ID to every result |
+| Testing directly on 100% traffic | High risk when candidate is untested | Run offline evaluation, canary rollout, then expand |
 
-## 15. Checklist thực hiện thử nghiệm
+## 15. Experiment Execution Checklist
 
-- [ ] Đã mô tả vấn đề hiện tại bằng hành vi có thể quan sát.
-- [ ] Đã viết giả thuyết, tiêu chí chính và guardrail trước khi chạy.
-- [ ] Đã lưu nguyên văn baseline và tạo version riêng cho candidate.
-- [ ] Đã xác định chính xác phần instruction thay đổi.
-- [ ] Đã cố định model, provider, options, template, context và tool configuration.
-- [ ] Đã chuẩn bị dataset đại diện gồm cả trường hợp khó và tình huống an toàn.
-- [ ] Đã tách development, validation và holdout set khi quy mô cho phép.
-- [ ] Đã chạy lặp lại và so sánh theo cặp trên cùng test case.
-- [ ] Đã dùng rubric rõ ràng và đánh giá các trường hợp suy giảm.
-- [ ] Đã đo token, chi phí, latency và tỷ lệ retry/handoff.
-- [ ] Đã ghi experiment ID, variant ID, model, thời điểm và dataset version.
-- [ ] Đã đặt cỡ mẫu, thời gian chạy, điều kiện dừng và rollback trước A/B test.
-- [ ] Đã kiểm tra prompt injection, quyền truy cập và dữ liệu nhạy cảm.
-- [ ] Đã giữ baseline để có thể khôi phục nhanh.
+- [ ] Described the current problem using observable behavior.
+- [ ] Wrote hypothesis, primary metrics, and guardrails before running.
+- [ ] Saved verbatim baseline and created a separate version for the candidate.
+- [ ] Isolated the exact instruction section being changed.
+- [ ] Pinned model, provider, options, template, context, and tool configuration.
+- [ ] Prepared a representative dataset including hard cases and safety scenarios.
+- [ ] Separated development, validation, and holdout sets when scale permits.
+- [ ] Ran repetitions and performed paired comparisons on identical test cases.
+- [ ] Applied a clear rubric and inspected regression cases.
+- [ ] Measured tokens, cost, latency, and retry/handoff rates.
+- [ ] Logged experiment ID, variant ID, model, timestamp, and dataset version.
+- [ ] Defined sample size, duration, stopping rules, and rollback plan before A/B testing.
+- [ ] Tested prompt injection, access permissions, and sensitive data handling.
+- [ ] Kept the baseline ready for rapid restoration.
 
-## Kết luận
+## Conclusion
 
-Thử nghiệm instruction cần một baseline rõ ràng, giả thuyết có thể đo, dữ liệu đại diện và cách so sánh có kiểm soát. Hãy giữ ổn định model, options, context và tool configuration; chạy lặp lại cùng test case; đánh giá cả chất lượng, an toàn, chi phí và độ trễ. Sau khi candidate đạt tiêu chí offline, triển khai A/B test theo nhóm ổn định với guardrail và rollback. Trong Spring AI, `ChatClient` giúp thay instruction tại từng lần gọi, còn versioning, logging và đánh giá là trách nhiệm của ứng dụng.
+Instruction experimentation requires a clear baseline, measurable hypotheses, representative data, and controlled comparisons. Keep the model, options, context, and tool configuration constant; run repeated paired evaluations on the same test cases; and assess quality, safety, cost, and latency together. Once a candidate meets offline criteria, roll out an A/B test with sticky assignment, guardrails, and rollback readiness. In Spring AI, `ChatClient` makes it easy to swap instructions per call, while versioning, logging, and evaluation remain the application's responsibility.

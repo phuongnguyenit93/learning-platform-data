@@ -1,71 +1,71 @@
-# Serial consistency và phân biệt với mức nhất quán thông thường
+# Serial Consistency and How It Differs from Regular Consistency Levels
 
-Khi truy cập Apache Cassandra, một câu lệnh có thể mang **consistency level thông thường** như `ONE`, `LOCAL_QUORUM` hoặc `QUORUM`. Nhưng với câu lệnh **có điều kiện** như `INSERT ... IF NOT EXISTS` hoặc `UPDATE ... IF state = 'HELD'`, Cassandra còn có **serial consistency level**, thường là `SERIAL` hoặc `LOCAL_SERIAL`. Hai nhóm tùy chọn này không thay thế nhau: chúng giải quyết **những giai đoạn và mục tiêu nhất quán khác nhau**.
+When accessing Apache Cassandra, a statement can carry a **regular consistency level** such as `ONE`, `LOCAL_QUORUM`, or `QUORUM`. However, for **conditional** statements like `INSERT ... IF NOT EXISTS` or `UPDATE ... IF state = 'HELD'`, Cassandra also has a **serial consistency level**, typically `SERIAL` or `LOCAL_SERIAL`. These two groups of options do not replace each other: they address **different phases and consistency goals**.
 
-Đây là bài học thuộc chương **Tính nhất quán** của module **`SPRING_DATA_CASSANDRA`**. Trong module, chúng ta sử dụng entity mapping, Repository, `CassandraTemplate` và CQL để truy cập Cassandra; đồng thời thiết kế bảng theo truy vấn, partition key, paging và hiệu năng trên cơ sở dữ liệu phân tán. Bài này tập trung vào việc **chọn đúng serial consistency khi dùng lightweight transaction (LWT)**, kiểm tra kết quả điều kiện và tránh ngộ nhận rằng một consistency level cao tự tạo được giao dịch.
+This is a lesson in the **Consistency** chapter of the **`SPRING_DATA_CASSANDRA`** module. In this module, we use entity mapping, Repositories, `CassandraTemplate`, and CQL to access Cassandra, while also designing query-driven tables, partition keys, paging, and performance for a distributed database. This lesson focuses on **choosing the right serial consistency when using lightweight transactions (LWT)**, checking conditional outcomes, and avoiding the misconception that a high regular consistency level automatically creates a transaction.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-1. Phân biệt consistency thông thường với serial consistency về mục tiêu, phạm vi và thời điểm áp dụng.
-2. Hiểu liên hệ giữa **Paxos/LWT**, `SERIAL`, `LOCAL_SERIAL` và các mức `ONE`, `LOCAL_QUORUM`, `QUORUM`.
-3. Viết `INSERT ... IF NOT EXISTS` và `UPDATE ... IF`, rồi xử lý cột `[applied]` một cách đúng nghiệp vụ.
-4. Chỉ định **cả hai mức consistency** trên `BoundStatement` của Java Driver 4.x.
-5. Chọn phạm vi phù hợp cho hệ **một datacenter** và **nhiều datacenter**, nhận biết rủi ro khi trộn chính sách.
-6. Nhận diện ảnh hưởng đến độ trễ, retry, timeout, hot partition và dữ liệu cập nhật đồng thời.
-7. Biết khi nào Repository/`CassandraTemplate` đủ dùng và khi nào nên xuống `CqlSession` để kiểm soát phản hồi LWT.
+1. Distinguish regular consistency from serial consistency in purpose, scope, and when each applies.
+2. Understand the relationship among **Paxos/LWT**, `SERIAL`, `LOCAL_SERIAL`, and `ONE`, `LOCAL_QUORUM`, `QUORUM`.
+3. Write `INSERT ... IF NOT EXISTS` and `UPDATE ... IF`, then handle the `[applied]` column properly in business logic.
+4. Specify **both consistency levels** on a Java Driver 4.x `BoundStatement`.
+5. Choose the right scope for **single-datacenter** and **multi-datacenter** systems, recognizing risks of mixing policies.
+6. Identify impacts on latency, retries, timeouts, hot partitions, and concurrent updates.
+7. Know when Repository/`CassandraTemplate` suffices and when to drop down to `CqlSession` to control LWT responses.
 
-## 1. Hai câu hỏi khác nhau về nhất quán
+## 1. Two different questions about consistency
 
-Hãy tưởng tượng hệ thống có ba replica của cùng một partition.
+Imagine a system with three replicas of the same partition.
 
-**Consistency thông thường** trả lời: **“Có bao nhiêu replica phải tham gia phản hồi để thao tác đọc/ghi đạt điều kiện hoàn tất?”** Ví dụ, trong một datacenter có replication factor (RF) bằng 3, `LOCAL_QUORUM` thường cần **2 replica của DC đó** phản hồi.
+**Regular consistency** answers: **"How many replicas must participate in responding for the read/write operation to satisfy its completion condition?"** For instance, in a datacenter with replication factor (RF) 3, `LOCAL_QUORUM` typically requires **2 replicas in that DC** to respond.
 
-**Serial consistency** trong ngữ cảnh LWT trả lời: **“Phạm vi các replica nào tham gia vào pha đồng thuận cho thao tác có điều kiện?”** Nó liên quan đến việc nhiều writer cạnh tranh có được thống nhất cùng một quyết định cập nhật hay không; không phải chỉ là số replica xác nhận một `UPDATE` thông thường.
+**Serial consistency** in the context of LWT answers: **"Which scope of replicas participates in the consensus phase for a conditional operation?"** It concerns whether competing writers agree on a single update decision—not merely how many replicas acknowledge a regular `UPDATE`.
 
-| Câu hỏi | Consistency thông thường | Serial consistency |
+| Question | Regular consistency | Serial consistency |
 | --- | --- | --- |
-| Mục đích chính | Mức phản hồi cho **read/write** thông thường và pha áp dụng của LWT | Mức nhất quán cho **pha Paxos/conditional transaction** |
-| Giá trị điển hình | `ONE`, `LOCAL_ONE`, `QUORUM`, `LOCAL_QUORUM`, `ALL` | `SERIAL`, `LOCAL_SERIAL` |
-| Khi nào quan trọng? | Mọi truy vấn có yêu cầu mức nhất quán cụ thể | LWT như `IF NOT EXISTS`, `IF column = value`; một số đọc serial theo CQL/driver |
-| Có tự tạo CAS không? | **Không** | **Không**, cần câu lệnh có điều kiện/phương thức phù hợp |
-| Đảm bảo toàn bộ cluster là một giao dịch đa bảng? | Không | Không |
-| Cách đặt trong Java Driver 4.x | `setConsistencyLevel(...)` | `setSerialConsistencyLevel(...)` |
+| Primary purpose | Response threshold for normal **reads/writes** and the apply phase of LWT | Consistency level for the **Paxos/conditional transaction phase** |
+| Typical values | `ONE`, `LOCAL_ONE`, `QUORUM`, `LOCAL_QUORUM`, `ALL` | `SERIAL`, `LOCAL_SERIAL` |
+| When does it matter? | Any query with a specific consistency requirement | LWTs such as `IF NOT EXISTS`, `IF column = value`; certain serial reads per CQL/driver |
+| Does it create CAS by itself? | **No** | **No**, requires a conditional statement/appropriate API |
+| Guarantees whole cluster is a multi-table transaction? | No | No |
+| How to set in Java Driver 4.x | `setConsistencyLevel(...)` | `setSerialConsistencyLevel(...)` |
 
-**Kết luận ban đầu:** `LOCAL_QUORUM` và `LOCAL_SERIAL` **không phải hai mức thay thế trực tiếp**; một conditional statement có thể được cấu hình với **cả hai**.
+**Initial takeaway:** `LOCAL_QUORUM` and `LOCAL_SERIAL` **are not direct substitutes**; a conditional statement can be configured with **both**.
 
-## 2. Nhắc lại cách Cassandra ghi và đọc thông thường
+## 2. Recap: how Cassandra performs normal writes and reads
 
-Cassandra phân phối dữ liệu theo **partition key**. Một partition có nhiều replica tùy **replication factor** và topology/keyspace strategy. Khi client gửi một query:
+Cassandra distributes data by **partition key**. A partition has multiple replicas depending on **replication factor** and topology/keyspace strategy. When a client sends a query:
 
-1. Driver chọn coordinator phù hợp, ưu tiên token-aware routing nếu có thông tin khóa.
-2. Coordinator liên hệ replica theo hoạt động đọc/ghi.
-3. Thao tác hoàn tất phía client khi đạt yêu cầu của consistency level hoặc hết hạn/lỗi.
+1. The driver picks a suitable coordinator, preferring token-aware routing when key information is available.
+2. The coordinator contacts replicas for the read/write work.
+3. The operation completes on the client side when the consistency level requirement is met or a timeout/error occurs.
 
-Trong một datacenter có `RF = 3`:
+In a single datacenter with `RF = 3`:
 
-| Consistency level | Ý nghĩa ở ví dụ RF = 3 |
+| Consistency level | Meaning in the RF = 3 example |
 | --- | --- |
-| `ONE` | Một replica phản hồi theo quy tắc consistency của thao tác |
-| `LOCAL_ONE` | Một replica ở datacenter cục bộ |
-| `QUORUM` | Quorum replica theo tổng RF của cấu hình replication liên quan |
-| `LOCAL_QUORUM` | Quorum trong DC cục bộ, ở đây là **2/3** |
-| `ALL` | Mọi replica liên quan phải đáp ứng; nhạy với sự cố hơn |
+| `ONE` | One replica responds per the operation's consistency rules |
+| `LOCAL_ONE` | One replica in the local datacenter |
+| `QUORUM` | Quorum of replicas over the total RF of the relevant replication config |
+| `LOCAL_QUORUM` | Quorum in the local DC, here **2/3** |
+| `ALL` | Every involved replica must respond; more sensitive to outages |
 
-Với **NetworkTopologyStrategy nhiều DC**, cách tính quorum `LOCAL_QUORUM` dựa trên RF ở **DC cục bộ**. `QUORUM` và `LOCAL_QUORUM` có phạm vi khác nhau; không dùng chúng thay thế nhau mà không xét RF từng DC và nhu cầu phối hợp xuyên DC.
+With multi-DC `NetworkTopologyStrategy`, `LOCAL_QUORUM` quorum calculation uses the RF in the **local DC**. `QUORUM` and `LOCAL_QUORUM` have different scopes; do not swap them without evaluating each DC's RF and cross-DC coordination needs.
 
-### Quorum đọc và ghi không phải CAS
+### Read and write quorum is not CAS
 
-Đối với một partition được sao chép với RF = 3, điều kiện giao nhau quen thuộc `R + W > RF` giúp suy luận về sự giao nhau giữa read quorum và write quorum trong những giả định thích hợp. Tuy nhiên:
+For a partition replicated with RF = 3, the familiar overlap rule `R + W > RF` helps reason about intersection between read quorum and write quorum under suitable assumptions. However:
 
-- Giao nhau giữa quorum **không biến một chuỗi đọc → tính toán → ghi thành một thao tác atomic có điều kiện**.
-- Hai client cùng đọc giá trị cũ rồi ghi giá trị mới vẫn có thể **lost update**.
-- Last-write-wins theo timestamp và quá trình reconcile giữa replica không đồng nghĩa với một **trình tự cập nhật nghiệp vụ**.
+- Quorum overlap **does not turn a read → compute → write sequence into an atomic conditional operation**.
+- Two clients reading the same old value and writing new values can still suffer a **lost update**.
+- Last-write-wins by timestamp and replica reconciliation do not equate to a **business update ordering**.
 
-Nếu nghiệp vụ đòi **“chỉ ghi khi giá trị vẫn là X”**, bạn cần xem xét **conditional update/LWT**, không chỉ tăng `ONE` lên `QUORUM`.
+If business logic demands **"write only if the value is still X,"** evaluate **conditional updates/LWT**, rather than merely raising `ONE` to `QUORUM`.
 
-## 3. Bài toán minh họa: hai khách cùng giữ một slot
+## 3. Illustrative problem: two guests reserving the same slot
 
-Giả sử mỗi slot đặt phòng chỉ được cấp cho một booking tại một thời điểm. Bảng được thiết kế theo **slot ID** để mọi writer cạnh tranh trên cùng một partition:
+Suppose a booking slot may only be granted to one booking at a time. The table is designed around **slot ID** so all competing writers hit the same partition:
 
 ```sql
 CREATE TABLE IF NOT EXISTS reservations_by_slot (
@@ -76,9 +76,9 @@ CREATE TABLE IF NOT EXISTS reservations_by_slot (
 );
 ```
 
-**Vì sao chọn `slot_id` làm partition key?** Vì câu hỏi nghiệp vụ là “slot này đã được giữ chưa?” và tất cả writer cho cùng slot phải đi tới cùng đối tượng cạnh tranh. Nếu mỗi request ghi một partition khác nhau theo `booking_id` rồi truy vấn kiểm tra riêng, một LWT trên mỗi partition **không bảo đảm** chỉ có một booking cho cùng slot trên toàn hệ thống.
+**Why choose `slot_id` as the partition key?** Because the business question is "has this slot been held?" and all writers for the same slot must target the same contested entity. If each request wrote to a different partition keyed by `booking_id` and ran separate check queries, a per-partition LWT **would not guarantee** only one booking per slot across the whole system.
 
-Khi hai khách cùng cố tạo reservation:
+When two guests attempt to create a reservation concurrently:
 
 ```sql
 INSERT INTO reservations_by_slot (
@@ -87,35 +87,35 @@ INSERT INTO reservations_by_slot (
 IF NOT EXISTS;
 ```
 
-Nếu cả hai thao tác có cùng `slot_id`, điều kiện `IF NOT EXISTS` yêu cầu Cassandra đạt đồng thuận theo giao thức LWT để một thao tác không âm thầm ghi đè thao tác kia theo kiểu upsert thông thường.
+If both operations share the same `slot_id`, `IF NOT EXISTS` requires Cassandra to reach consensus via LWT so one operation does not silently overwrite the other like a normal upsert.
 
-### Điều gì xảy ra nếu bỏ IF NOT EXISTS?
+### What happens if you omit IF NOT EXISTS?
 
 ```sql
--- Câu lệnh này là upsert thông thường.
+-- This statement is a regular upsert.
 INSERT INTO reservations_by_slot (
     slot_id, booking_id, state, updated_at
 ) VALUES (?, ?, 'HELD', ?);
 ```
 
-Hai request đều có thể nhận thành công, dù cuối cùng giá trị lưu lại chỉ phản ánh một bản ghi theo reconciliation/timestamp. Kết quả đó **không đáp ứng hợp đồng “chỉ một người được chấp nhận giữ slot”** nếu cả hai client đều đã được thông báo thành công.
+Both requests can receive success, even though the final stored value reflects only one record via reconciliation/timestamps. That outcome **violates the contract "only one party may hold the slot"** if both clients were told they succeeded.
 
-## 4. Lightweight transaction và Paxos
+## 4. Lightweight transactions and Paxos
 
-**Lightweight transaction (LWT)** là cơ chế Cassandra sử dụng **Paxos** để hỗ trợ các thao tác có điều kiện, như:
+**Lightweight transaction (LWT)** is Cassandra's mechanism using **Paxos** to support conditional operations, such as:
 
 ```sql
--- Chỉ tạo nếu hàng/partition mục tiêu chưa có dữ liệu theo điều kiện:
+-- Insert only if the target row/partition does not yet have data matching the condition:
 INSERT ... IF NOT EXISTS;
 
--- Chỉ đổi trạng thái khi vẫn đúng giá trị kỳ vọng:
+-- Change state only while it still matches the expected value:
 UPDATE ... SET state = 'CONFIRMED' WHERE slot_id = ? IF state = 'HELD';
 
--- Chỉ xóa nếu điều kiện cho phép (theo cú pháp CQL/version):
+-- Delete only if the condition allows (per CQL syntax/version):
 DELETE ... WHERE slot_id = ? IF state = 'EXPIRED';
 ```
 
-Ở mức khái niệm, Paxos cho phép các bên tham gia đạt một quyết định đồng thuận khi có cạnh tranh, thay vì chỉ áp dụng hai mutation độc lập rồi để kết quả thắng/thua theo timestamp.
+Conceptually, Paxos lets participants reach an agreed decision under contention instead of applying two independent mutations and letting timestamps pick a winner afterward.
 
 ```mermaid
 sequenceDiagram
@@ -125,57 +125,57 @@ sequenceDiagram
     participant R as Paxos replicas
     A->>C: INSERT slot=42 IF NOT EXISTS
     B->>C: INSERT slot=42 IF NOT EXISTS
-    C->>R: Pha đồng thuận (Paxos)
-    R-->>C: Quyết định điều kiện/giá trị
-    C-->>A: [applied] = true (ví dụ)
-    C-->>B: [applied] = false (ví dụ)
-    Note over C,R: Thứ tự thắng có thể ngược; chỉ minh họa
+    C->>R: Consensus phase (Paxos)
+    R-->>C: Decide condition/value
+    C-->>A: [applied] = true (example)
+    C-->>B: [applied] = false (example)
+    Note over C,R: Winning order can be reversed; illustrative only
 ```
 
-**Lưu ý:** đây là sơ đồ khái niệm, không phải bản ghi chi tiết mọi round trip. Chi tiết Paxos/đường tối ưu phụ thuộc phiên bản Cassandra và giao thức được triển khai; không lấy một số vòng network cố định làm hằng số cho mọi release.
+**Note:** this is a conceptual diagram, not a detailed trace of every wire-level round trip. Exact Paxos/optimization details depend on the Cassandra version and protocol implementation; never treat a fixed network round-trip count as constant across all releases.
 
-### LWT không phải transaction SQL tổng quát
+### LWT is not a general SQL transaction
 
 LWT:
 
-- Không cung cấp **JOIN**, foreign key hoặc transaction ACID đa bảng theo nghĩa RDBMS.
-- Không thay thế thiết kế partition key; phạm vi điều kiện và dữ liệu phải phù hợp với **partition/câu lệnh CQL được hỗ trợ**.
-- Có chi phí coordination cao hơn ghi thường, đặc biệt ở workload cạnh tranh và nhiều datacenter.
-- Có thể bị **contention**, timeout hoặc điều kiện `IF` thất bại; ứng dụng phải xử lý tất cả những kết quả đó.
+- Does not provide **JOINs**, foreign keys, or multi-table ACID transactions in the RDBMS sense.
+- Does not replace partition key design; conditions and data scope must fit **supported partitions/CQL statements**.
+- Incurs higher coordination cost than normal writes, especially under heavy contention and across multiple datacenters.
+- Can encounter **contention**, timeouts, or failed `IF` conditions; the application must handle all of those outcomes.
 
-Không biến mọi `INSERT` trong hệ thống thành LWT chỉ vì muốn “nhất quán hơn”. Hãy dành LWT cho các **invariant** quan trọng mà cơ chế ghi thường không đáp ứng.
+Do not turn every `INSERT` in your system into an LWT just to "be more consistent." Reserve LWT for critical **invariants** that normal writes cannot satisfy.
 
-## 5. SERIAL và LOCAL_SERIAL quyết định điều gì?
+## 5. What do SERIAL and LOCAL_SERIAL decide?
 
-Hai giá trị serial consistency phổ biến là:
+The two common serial consistency values are:
 
-| Giá trị | Phạm vi pha Paxos/LWT | Khi cân nhắc |
+| Value | Paxos/LWT phase scope | When to consider |
 | --- | --- | --- |
-| **`SERIAL`** | Pha đồng thuận có phạm vi **quorum serial trên các replica tham gia theo chiến lược replication**, không giới hạn chỉ một DC cục bộ | Khi cần bảo đảm phối hợp LWT trên các DC theo mô hình replication và yêu cầu toàn cục |
-| **`LOCAL_SERIAL`** | Pha đồng thuận **giới hạn ở DC cục bộ** | Khi các writer/đường nghiệp vụ được kiểm soát hoạt động trong cùng DC và muốn tránh chi phí đồng thuận xuyên DC |
+| **`SERIAL`** | Consensus phase scoped to a **serial quorum across participating replicas per the replication strategy**, not restricted to one local DC | When LWT coordination must span DCs under the replication model and global requirements |
+| **`LOCAL_SERIAL`** | Consensus phase **restricted to the local DC** | When controlled writers/business flows operate within the same DC and want to avoid cross-DC consensus cost |
 
-Với **một DC**, khác biệt vận hành có thể không lớn vì local và global cùng phạm vi replica có liên quan. Với **nhiều DC**, lựa chọn rất quan trọng:
+With a **single DC**, the operational difference may be minor because local and global share the same relevant replicas. With **multiple DCs**, the choice is critical:
 
-- `SERIAL` có thể kéo theo phối hợp và độ trễ giữa các DC.
-- `LOCAL_SERIAL` tập trung pha đồng thuận trong DC cục bộ.
-- Hai yêu cầu cạnh tranh dùng **LOCAL_SERIAL ở hai DC khác nhau** không nên được giả định có cùng một thứ tự tuyến tính toàn cục như khi tất cả writer tham gia một phạm vi đồng thuận nhất quán.
+- `SERIAL` can incur cross-DC coordination and latency.
+- `LOCAL_SERIAL` confines the consensus phase to the local DC.
+- Two competing requests using **`LOCAL_SERIAL` in two different DCs** must not be assumed to share one global linear order as when all writers participate in a single consensus scope.
 
-**Cảnh báo kiến trúc:** nếu nghiệp vụ cần invariant toàn cục “một slot chỉ được giữ một lần” trên nhiều vùng địa lý, đừng cấu hình `LOCAL_SERIAL` độc lập ở từng DC rồi coi đó là CAS toàn hệ thống. Cần lựa chọn phạm vi đồng thuận và chiến lược phân vùng/định tuyến writer theo thiết kế.
+**Architectural warning:** if business logic requires a global invariant like "a slot can only be held once" across multiple geographic regions, do not configure `LOCAL_SERIAL` independently in each DC and treat it as a system-wide CAS. Choose the consensus scope and writer partitioning/routing strategy by design.
 
-### Không suy ra LOCAL_SERIAL là một biến thể của LOCAL_QUORUM
+### Do not infer that LOCAL_SERIAL is a variant of LOCAL_QUORUM
 
-Hai tên đều có tiền tố `LOCAL` nhưng một tên là **serial consistency cho LWT**, tên kia là **regular consistency**:
+Both names share the `LOCAL` prefix, yet one is **serial consistency for LWT** and the other is **regular consistency**:
 
 ```text
-LOCAL_SERIAL  -> phạm vi Paxos/điều kiện LWT trong local DC
-LOCAL_QUORUM  -> mức replica phản hồi cho regular phase / regular read-write
+LOCAL_SERIAL  -> Paxos/LWT condition scope in the local DC
+LOCAL_QUORUM  -> replica response threshold for regular phase / regular read-write
 ```
 
-Một câu LWT có thể dùng **`LOCAL_SERIAL` + `LOCAL_QUORUM`**. Không phải đặt một trong hai là đã cấu hình đủ cả hai.
+An LWT statement can use **`LOCAL_SERIAL` + `LOCAL_QUORUM`**. Setting one of them does not configure both.
 
-## 6. Vì sao LWT có hai consistency levels?
+## 6. Why does LWT have two consistency levels?
 
-Đối với câu CQL có `IF`, Cassandra cần xử lý **pha điều kiện/Paxos** và **pha ghi/áp dụng thông thường** theo giao thức thực thi. Java Driver cho phép khai báo riêng:
+For a CQL statement with `IF`, Cassandra handles the **conditional/Paxos phase** and the **regular write/apply phase** according to its execution protocol. The Java Driver lets you declare both separately:
 
 ```java
 bound
@@ -183,30 +183,30 @@ bound
     .setConsistencyLevel(DefaultConsistencyLevel.LOCAL_QUORUM);
 ```
 
-**Cách hiểu:**
+**How to read this:**
 
-1. `setSerialConsistencyLevel(...)` định hướng **serial phase** của lightweight transaction.
-2. `setConsistencyLevel(...)` cấu hình **regular consistency** cho hoạt động áp dụng/đọc ghi theo statement.
-3. Các giá trị thực tế còn phải phù hợp topology, RF, cách coordinator/driver dùng local DC và chính sách nghiệp vụ.
+1. `setSerialConsistencyLevel(...)` governs the **serial phase** of the lightweight transaction.
+2. `setConsistencyLevel(...)` configures **regular consistency** for the statement's apply/read-write activity.
+3. Actual values must also align with topology, RF, how the coordinator/driver uses the local DC, and business policies.
 
-Sơ đồ trách nhiệm:
+Responsibility diagram:
 
 ```mermaid
 flowchart TD
     A["UPDATE ... IF state = 'HELD'"] --> B["Serial phase / Paxos"]
-    B --> C{"Điều kiện được chấp nhận?"}
-    C -->|"Không"| D["[applied] = false"]
-    C -->|"Có"| E["Commit / ghi dữ liệu theo cơ chế LWT"]
+    B --> C{"Condition accepted?"}
+    C -->|"No"| D["[applied] = false"]
+    C -->|"Yes"| E["Commit / write data per LWT mechanism"]
     E --> F["Regular consistency: ONE / LOCAL_QUORUM / ..."]
-    F --> G["[applied] = true nếu request hoàn tất thành công"]
+    F --> G["[applied] = true if request completes successfully"]
     H["SERIAL / LOCAL_SERIAL"] --> B
 ```
 
-Sơ đồ trên mô tả **các vai trò cấu hình**, không phải mô phỏng thứ tự wire-level của Paxos ở mọi phiên bản. Trong thực tế, timeout ở bất kỳ giai đoạn nào có thể khiến client **không biết chắc kết quả cuối**, nên `[applied]` chỉ được tin khi nhận response thành công.
+This diagram shows **configuration roles**, not a simulation of wire-level Paxos ordering across every version. In practice, a timeout at any stage can leave the client **uncertain of the final outcome**, so `[applied]` should only be trusted upon receiving a successful response.
 
-## 7. Ví dụ Java Driver 4.x: cả serial và regular consistency
+## 7. Java Driver 4.x example: both serial and regular consistency
 
-Đây là cách minh bạch nhất để thấy hai tùy chọn tách biệt. Giả sử ứng dụng Spring đã cung cấp một bean `CqlSession` dùng chung.
+This is the clearest way to see the two options side by side. Assume the Spring application already provides a shared `CqlSession` bean.
 
 ```java
 package example.booking.data;
@@ -255,19 +255,19 @@ public class SlotReservationGateway {
 }
 ```
 
-Đoạn code giả định schema tồn tại, CQL được cấp quyền, keyspace đã chọn đúng và `LOCAL_SERIAL` được chấp thuận theo thiết kế triển khai. Nếu **nhiều DC đều được phép nhận writer cạnh tranh cho cùng slot**, cần đánh giá lại serial level: dùng `SERIAL` hoặc định tuyến tất cả cạnh tranh vào một phạm vi phù hợp trước khi chạy production.
+This code assumes the schema exists, CQL permissions are granted, the right keyspace is selected, and `LOCAL_SERIAL` is approved by the deployment design. If **multiple DCs are allowed to accept competing writers for the same slot**, re-evaluate the serial level: use `SERIAL` or route all contention into an appropriate scope before running in production.
 
-### Tại sao không close session trong phương thức?
+### Why not close the session inside the method?
 
-`CqlSession` là tài nguyên dùng chung, quản lý connection pool/metadata/routing. Không tạo/đóng session cho mỗi lần `tryReserve`. `PreparedStatement` được chuẩn bị và dùng lại theo query shape; `BoundStatement` được tạo với giá trị và options cho **một thao tác**.
+`CqlSession` is a shared resource managing connection pools, metadata, and routing. Do not create/close a session on every `tryReserve` call. `PreparedStatement` is prepared and reused per query shape; `BoundStatement` is created with values and options for **a single operation**.
 
-### PreparedStatement không tự biến truy vấn thành LWT
+### PreparedStatement does not turn a query into an LWT
 
-`session.prepare(...)` giúp bind tham số và reuse CQL. Câu lệnh thành LWT vì có **`IF NOT EXISTS` hoặc `IF ...`**, không phải vì đã prepare, cũng không phải chỉ vì bạn gọi `setSerialConsistencyLevel(...)`.
+`session.prepare(...)` enables parameter binding and CQL reuse. A statement becomes an LWT because it contains **`IF NOT EXISTS` or `IF ...`**, not because it was prepared and not solely because you called `setSerialConsistencyLevel(...)`.
 
-## 8. Đổi state bằng CAS: UPDATE ... IF
+## 8. Changing state with CAS: UPDATE ... IF
 
-Sau khi giữ chỗ, một worker muốn chuyển `HELD` sang `CONFIRMED`. Nếu dữ liệu đã bị hủy/hết hạn/chuyển trạng thái bởi tác vụ khác, worker không được ghi đè:
+After holding a slot, a worker wants to move `HELD` to `CONFIRMED`. If the record was canceled, expired, or transitioned by another task, the worker must not overwrite it:
 
 ```sql
 UPDATE reservations_by_slot
@@ -277,7 +277,7 @@ WHERE slot_id = ?
 IF state = 'HELD' AND booking_id = ?;
 ```
 
-`booking_id` trong điều kiện giúp hạn chế một booking khác vô tình chiếm quyền cập nhật trạng thái của slot. Trong CQL, những điều kiện `IF` chỉ áp dụng theo cú pháp, kiểu cột và các hạn chế của phiên bản server; ví dụ này dùng các cột không thuộc primary key.
+Including `booking_id` in the condition prevents another booking from accidentally claiming the slot's state transition. In CQL, `IF` conditions apply only according to server syntax, column types, and version constraints; this example uses non-primary-key columns.
 
 Java Driver:
 
@@ -299,78 +299,78 @@ boolean applied = response != null
         && response.getBoolean("[applied]");
 ```
 
-**Cần xử lý kết quả:**
+**Handling the result:**
 
-- `applied == true`: điều kiện đã được đáp ứng và thao tác được xác nhận theo giao thức request.
-- `applied == false`: điều kiện **không đạt**; không có nghĩa driver bị timeout.
-- Có **exception/timeout**: không đồng nhất với `false`; request có thể đã thành công ở cluster nhưng client không nhận được kết quả chắc chắn.
+- `applied == true`: the condition was met and the operation was confirmed per request protocol.
+- `applied == false`: the condition **was not met**; this does not mean the driver timed out.
+- **Exception/timeout**: not equivalent to `false`; the request may have succeeded on the cluster while the client failed to get a definite response.
 
-Nếu một conditional update thất bại, response có thể mang **giá trị hiện tại** ở những cột nhất định để hỗ trợ chẩn đoán. Không giả định lúc nào response cũng có cùng đầy đủ field/kiểu dữ liệu khi `[applied]` là `true` và `false`; hãy dựa vào contract/result metadata thực tế.
+When a conditional update fails, the response may include **current values** in certain columns to aid diagnostics. Never assume the response always contains the exact same fields/data types for both `[applied] = true` and `false`; rely on the actual contract and result metadata.
 
-## 9. Phân biệt ba kết quả: applied, not applied và uncertain
+## 9. Distinguishing three outcomes: applied, not applied, and uncertain
 
-| Kết quả phía client | Ý nghĩa | Hành động ứng dụng |
+| Client-side outcome | Meaning | Application action |
 | --- | --- | --- |
-| `[applied] = true` | Conditional mutation đã được áp dụng | Tiếp tục bước nghiệp vụ được cho phép |
-| `[applied] = false` | Điều kiện tại thời điểm quyết định **không thỏa** | Báo conflict/state changed; đọc lại nếu cần; không coi là network failure |
-| Timeout/unknown outcome | Client không có xác nhận đáng tin cậy về kết quả cuối | Đọc kiểm chứng, áp dụng idempotency/reconciliation; không retry mù quáng |
-| Syntax/schema/type error | Query hoặc mapping không hợp lệ | Sửa schema/code; retry tức thì không có ích |
-| Overload/contention | Khối xử lý hoặc partition đang chịu cạnh tranh/tải | Giới hạn request, backoff, metrics, xem lại data model |
+| `[applied] = true` | Conditional mutation was applied | Proceed with the permitted business step |
+| `[applied] = false` | Condition at decision time **was not satisfied** | Report conflict/state changed; re-read if needed; do not treat as network failure |
+| Timeout/unknown outcome | Client has no reliable confirmation of final outcome | Read to verify, apply idempotency/reconciliation; do not blindly retry |
+| Syntax/schema/type error | Invalid query or mapping | Fix schema/code; immediate retry will not help |
+| Overload/contention | Processing tier or partition is experiencing contention/load | Throttle requests, backoff, metrics, review data model |
 
-Một API có thể biểu diễn:
+An API can model this as:
 
 ```text
 RESERVED           : [applied] = true
 ALREADY_RESERVED   : [applied] = false
-UNKNOWN_RECONCILE  : client timeout/không rõ kết quả
-ERROR              : lỗi khác không thể tiếp tục
+UNKNOWN_RECONCILE  : client timeout/uncertain outcome
+ERROR              : other unrecoverable error
 ```
 
-**Đừng viết** `catch (Exception e) { return false; }`, vì nó trộn **thua điều kiện** với **không biết kết quả**. Một hệ thống thanh toán/booking xử lý sai sự khác biệt này có thể cấp quyền giữ chỗ hai lần hoặc gửi thông báo sai.
+**Never write** `catch (Exception e) { return false; }`, because it mixes **losing a condition** with **not knowing the outcome**. A payment/booking system mishandling that distinction can grant a slot twice or send wrong notifications.
 
-### Cơ chế idempotency ở tầng ứng dụng
+### Application-layer idempotency
 
-Khi request có thể được gửi lại sau timeout:
+When a request may be replayed after a timeout:
 
-1. Gán `booking_id` ổn định cho một ý định đặt chỗ, không tạo UUID hoàn toàn mới khi retry cùng nghiệp vụ.
-2. Sau timeout, đọc trạng thái hiện tại theo `slot_id` với consistency phù hợp.
-3. Nếu `booking_id` hiện có trùng ý định đang xử lý, trả kết quả theo chính sách idempotency.
-4. Nếu slot thuộc booking khác, báo conflict.
-5. Nếu vẫn không xác định được, đưa vào reconciliation/đợi theo chính sách thay vì retry không giới hạn.
+1. Assign a stable `booking_id` for a reservation intent rather than generating a brand-new UUID when retrying the same business action.
+2. After a timeout, read the current state by `slot_id` at an appropriate consistency level.
+3. If the stored `booking_id` matches the in-flight intent, return success per the idempotency policy.
+4. If the slot belongs to another booking, report a conflict.
+5. If still undetermined, send to reconciliation/wait per policy rather than retrying endlessly.
 
-LWT không tự thực thi toàn bộ quy trình idempotency và side effects bên ngoài Cassandra như gửi email, gọi cổng thanh toán hoặc phân bổ tồn kho ở hệ khác.
+LWT does not automatically enforce end-to-end idempotency or external side effects outside Cassandra such as sending emails, calling payment gateways, or allocating inventory in another system.
 
-## 10. Ví dụ so sánh: UPDATE không IF và UPDATE có IF
+## 10. Comparison example: UPDATE without IF vs. UPDATE with IF
 
-Hai lệnh trông gần giống nhau nhưng semantics khác:
+Two statements that look similar but have different semantics:
 
 ```sql
--- A. Ghi thông thường: không thực thi điều kiện state cũ.
+-- A. Regular write: enforces no condition on prior state.
 UPDATE reservations_by_slot
 SET state = 'CONFIRMED'
 WHERE slot_id = ?;
 
--- B. LWT: chỉ ghi khi state vẫn là HELD.
+-- B. LWT: writes only when state is still HELD.
 UPDATE reservations_by_slot
 SET state = 'CONFIRMED'
 WHERE slot_id = ?
 IF state = 'HELD';
 ```
 
-| Tiêu chí | A: UPDATE thường | B: UPDATE ... IF |
+| Criterion | A: Regular UPDATE | B: UPDATE ... IF |
 | --- | --- | --- |
-| Dùng Paxos/serial phase | Không | Có |
-| `setSerialConsistencyLevel` có tạo điều kiện CAS? | **Không** | Cấu hình phạm vi pha đồng thuận |
-| Có `[applied]` để biết điều kiện? | Không có contract conditional applied | Có |
-| Chi phí coordination | Thường thấp hơn | Thường cao hơn |
-| Có tự bảo đảm multi-table transaction? | Không | Không |
-| Mục tiêu | Ghi state khi không cần kiểm tra giá trị cũ | Bảo vệ chuyển trạng thái/invariant |
+| Uses Paxos/serial phase | No | Yes |
+| Does `setSerialConsistencyLevel` create CAS? | **No** | Configures the consensus phase scope |
+| Has `[applied]` to check the condition? | No conditional applied contract | Yes |
+| Coordination cost | Typically lower | Typically higher |
+| Automatically guarantees multi-table transactions? | No | No |
+| Goal | Write state when old value needs no check | Protect state transitions/invariants |
 
-Ngay cả khi A dùng `ConsistencyLevel.ALL`, nó **vẫn không trở thành B**. Mức phản hồi từ replica không phải điều kiện so sánh và cập nhật atomic.
+Even if A uses `ConsistencyLevel.ALL`, it **still does not become B**. Replica response thresholds do not perform atomic compare-and-update.
 
-## 11. SERIAL và LOCAL_SERIAL trong một DC, nhiều DC
+## 11. SERIAL and LOCAL_SERIAL in single-DC and multi-DC
 
-Giả sử keyspace dùng NetworkTopologyStrategy:
+Suppose a keyspace uses `NetworkTopologyStrategy`:
 
 ```sql
 CREATE KEYSPACE IF NOT EXISTS booking_demo
@@ -381,120 +381,120 @@ WITH replication = {
 };
 ```
 
-**Lưu ý:** tên `dc_east`, `dc_west` chỉ là ví dụ. Phải đặt tên DC **đúng topology cluster** và chính sách replication của môi trường; không chạy DDL này trên production như một cấu hình mặc định.
+**Note:** `dc_east` and `dc_west` are only examples. Name DCs **to match your actual cluster topology** and environment replication policy; do not run this DDL in production as a default setup.
 
-### Phương án A: writer tập trung một DC
+### Option A: writers concentrated in one DC
 
-Nếu ứng dụng chỉ cho phép các thao tác LWT cạnh tranh với cùng slot trong `dc_east`, có thể cân nhắc `LOCAL_SERIAL` (serial phase trong DC đó) và `LOCAL_QUORUM` (regular phase trong DC đó). Cần thiết kế failover: **không tự chuyển writer sang DC khác rồi giả định cùng phạm vi đồng thuận**.
+If the application permits competing LWT operations for the same slot only in `dc_east`, you can consider `LOCAL_SERIAL` (serial phase in that DC) and `LOCAL_QUORUM` (regular phase in that DC). Design failover carefully: **never shift writers to another DC and assume the same consensus scope**.
 
-### Phương án B: writer cạnh tranh ở nhiều DC
+### Option B: competing writers in multiple DCs
 
-Nếu hai DC đều có thể nhận `IF NOT EXISTS` cho cùng `slot_id` và invariant phải đúng **toàn cục**, `LOCAL_SERIAL` ở mỗi DC độc lập không phải lựa chọn an toàn mặc định. Cân nhắc `SERIAL` theo replication/topology hoặc một kiến trúc **single-writer ownership** cho mỗi slot/tenant. Đánh đổi là round trip xuyên DC và độ trễ cao hơn.
+If both DCs can receive `IF NOT EXISTS` for the same `slot_id` and the invariant must hold **globally**, independent `LOCAL_SERIAL` in each DC is not a safe default. Consider `SERIAL` per replication/topology or a **single-writer ownership** architecture per slot/tenant. The trade-off is cross-DC round trips and higher latency.
 
-### Bảng quyết định
+### Decision table
 
-| Yêu cầu | Serial consistency gợi ý | Điều kiện bổ sung |
+| Requirement | Suggested serial consistency | Additional conditions |
 | --- | --- | --- |
-| Cluster chỉ có một DC | `LOCAL_SERIAL` hoặc `SERIAL` theo chính sách/khả năng | RF và regular CL phù hợp |
-| Multi-DC, **chỉ một DC sở hữu writer cho mỗi key** | Có thể dùng `LOCAL_SERIAL` | Phải enforce ownership và failover an toàn |
-| Multi-DC, writer có thể cạnh tranh trên cùng key từ nhiều DC | Ưu tiên đánh giá `SERIAL`/thiết kế đồng thuận toàn cục | Kiểm thử latency, topology, failure |
-| Muốn giảm latency bằng mọi giá nhưng vẫn đòi CAS toàn cục | Không có lựa chọn miễn phí | Cân bằng SLA/consistency/kiến trúc |
-| Chỉ đọc/ghi thường, không có `IF` | Không dùng serial level thay regular CL | Chọn `ONE`/`LOCAL_QUORUM`/v.v. theo yêu cầu |
+| Single-DC cluster | `LOCAL_SERIAL` or `SERIAL` per policy/capabilities | Appropriate RF and regular CL |
+| Multi-DC, **only one DC owns writers for each key** | Can use `LOCAL_SERIAL` | Must enforce ownership and safe failover |
+| Multi-DC, writers may compete on the same key from multiple DCs | Prefer evaluating `SERIAL`/global consensus design | Test latency, topology, and failures |
+| Want minimal latency at all costs while still demanding global CAS | No free option exists | Balance SLAs, consistency, and architecture |
+| Normal reads/writes only, no `IF` | Do not use serial level instead of regular CL | Pick `ONE`/`LOCAL_QUORUM`/etc. per requirements |
 
-**Không trộn tùy tiện `SERIAL` và `LOCAL_SERIAL` trên các writer cùng tác động một invariant** mà chưa phân tích toàn bộ lịch sử giao dịch và phạm vi Paxos. Một hệ thống có thể hoạt động tốt ở điều kiện bình thường nhưng bộc lộ vấn đề khi failover DC hoặc có request đồng thời.
+**Do not arbitrarily mix `SERIAL` and `LOCAL_SERIAL` across writers enforcing the same invariant** without analyzing the full transaction history and Paxos scope. A system may run fine in normal times yet expose bugs during DC failover or concurrent requests.
 
-## 12. Điều kiện toán học của quorum không giải thích hết LWT
+## 12. Quorum math alone does not explain LWT
 
-Với regular operations, một số mô hình giải thích bằng `R + W > RF` để nói các tập replica đọc/ghi có khả năng giao nhau. Nhưng LWT dùng **một giao thức đồng thuận** để bảo vệ điều kiện, không chỉ đếm các xác nhận ghi.
+For regular operations, some models use `R + W > RF` to reason that read and write replica sets can intersect. However, LWT uses a **consensus protocol** to protect conditions rather than merely counting write acknowledgments.
 
-Ví dụ:
+Example:
 
 ```text
-RF trong một DC = 3
-LOCAL_QUORUM = 2 replica
-LOCAL_SERIAL = phạm vi serial/Paxos ở local DC
+RF in one DC = 3
+LOCAL_QUORUM = 2 replicas
+LOCAL_SERIAL = serial/Paxos scope in the local DC
 ```
 
-Chúng không giống nhau:
+They are not the same:
 
-- `LOCAL_QUORUM` không phải tên của pha Paxos.
-- `LOCAL_SERIAL` không phải một cách nói khác của “đọc từ hai replica thông thường”.
-- `SERIAL` không được dùng như một “regular consistency cao hơn `ALL`”.
+- `LOCAL_QUORUM` is not the name of the Paxos phase.
+- `LOCAL_SERIAL` is not another way of saying "read from two normal replicas."
+- `SERIAL` is not a "regular consistency stronger than `ALL`."
 
-Tùy mục tiêu, có thể cấu hình **regular `LOCAL_QUORUM`** và **serial `LOCAL_SERIAL`** trên **cùng** conditional statement. Đây là cơ chế driver/Cassandra được thiết kế để tách biệt hai trách nhiệm.
+Depending on goals, you can configure **regular `LOCAL_QUORUM`** and **serial `LOCAL_SERIAL`** on the **same** conditional statement. This is how the driver and Cassandra separate the two responsibilities.
 
-## 13. Có dùng SERIAL cho SELECT không?
+## 13. Should SERIAL be used for SELECT?
 
-Tài liệu CQL mô tả **serial consistency** đặc biệt đối với LWT; trong một số đường đọc được hỗ trợ, `SELECT` ở mức `SERIAL`/`LOCAL_SERIAL` có thể tham gia giải quyết trạng thái của transaction Paxos đang thực hiện trước khi trả kết quả.
+CQL documentation describes **serial consistency** specifically in connection with LWT; in supported read paths, a `SELECT` at `SERIAL`/`LOCAL_SERIAL` can help resolve the state of an in-progress Paxos transaction before returning results.
 
-Tuy nhiên:
+However:
 
-- Đây **không phải cách đọc thường xuyên mặc định** cho mọi API.
-- Câu `SELECT` thông thường thường dùng regular consistency như `ONE`, `LOCAL_ONE`, `LOCAL_QUORUM` hoặc `QUORUM`.
-- API/version driver quyết định cách chỉ định serial consistency cho read; không suy ra việc `setSerialConsistencyLevel` lên bất kỳ query nào cũng khiến nó trở thành một serial read.
-- Serial read có thể tăng chi phí/độ trễ nếu cần hoàn tất trạng thái LWT đang diễn ra.
+- This is **not a normal default read mode** for every API.
+- Normal `SELECT` queries typically use regular consistency like `ONE`, `LOCAL_ONE`, `LOCAL_QUORUM`, or `QUORUM`.
+- Driver APIs/versions determine how serial consistency is specified for reads; do not assume calling `setSerialConsistencyLevel` on just any query makes it a serial read.
+- Serial reads can add cost/latency when resolving pending LWT state.
 
-Nếu cần đọc lại sau LWT để xác minh kết quả, hãy xác định **mức nhất quán đọc**, phạm vi DC và liệu cần giải quyết giao dịch đang chờ hay không. Không dùng `SERIAL` như một “mẹo bắt buộc để lúc nào cũng đọc mới nhất” cho toàn hệ thống.
+If you need to read back after an LWT to verify an outcome, specify the **read consistency level**, DC scope, and whether pending transactions must be resolved. Never use `SERIAL` system-wide as a "trick to always read the latest."
 
-## 14. Spring Data Cassandra: Repository và Template có gì khác?
+## 14. Spring Data Cassandra: how do Repository and Template differ?
 
-Spring Data Cassandra cung cấp:
+Spring Data Cassandra provides:
 
-- **Repository** cho CRUD, query methods và `@Query`.
-- **`CassandraTemplate`** cho entity mapping và thao tác qua `Query`/`Update`/options.
-- **`CqlOperations`/`CqlTemplate`** cho CQL, bind arguments và `RowMapper`/callback.
-- **`CqlSession`** của Java Driver cho thao tác statement/response trực tiếp.
+- **Repository** for CRUD, query methods, and `@Query`.
+- **`CassandraTemplate`** for entity mapping and operations via `Query`/`Update`/options.
+- **`CqlOperations`/`CqlTemplate`** for CQL, bound arguments, and `RowMapper`/callbacks.
+- **`CqlSession`** from the Java Driver for direct statement/response handling.
 
-Một số API Spring Data có hỗ trợ conditional operations hoặc consistency options, nhưng mức độ thể hiện **serial consistency và kết quả LWT** có thể khác nhau giữa phiên bản.
+Some Spring Data APIs support conditional operations or consistency options, though the degree to which **serial consistency and LWT results** are surfaced can vary across versions.
 
-### Khi nào ở lại với Repository?
+### When to stay with Repository?
 
-Nếu đường dữ liệu chỉ là `findById`, `save` hoặc truy vấn cố định không cần CAS, Repository thường đủ rõ ràng. Một `@Query` chứa `IF` **không đồng nghĩa** với việc mọi kiểu return của repository tự biểu diễn chính xác cột `[applied]` và toàn bộ metadata response; cần kiểm tra contract/version.
+If a data path is just `findById`, `save`, or fixed queries needing no CAS, Repository is usually clear enough. A `@Query` containing `IF` **does not imply** every repository return type automatically represents the `[applied]` column and full response metadata accurately; verify the version contract.
 
-### Khi nào dùng CassandraTemplate?
+### When to use CassandraTemplate?
 
-Khi cần query builder/criteria, mapping entity hoặc các options per-operation đã được Spring Data hỗ trợ. Với conditional statements, hãy kiểm tra:
+When you need query builders/criteria, entity mapping, or per-operation options supported by Spring Data. For conditional statements, check:
 
-1. Có chỉ định được **regular CL** và **serial CL** đúng ý định không?
-2. API có trả về **thông tin applied** rõ ràng không?
-3. Timeout/conditional failure được phân biệt như thế nào?
-4. Custom conversion, entity mapping và query shape có tương thích không?
+1. Can both **regular CL** and **serial CL** be specified as intended?
+2. Does the API clearly return **applied status**?
+3. How are timeouts distinguished from conditional failures?
+4. Are custom conversions, entity mapping, and query shape compatible?
 
-Nếu thiếu một khả năng quan trọng, dùng **custom DAO** dựa trên `CqlSession` là lựa chọn hợp lý hơn ép `save(...)` trở thành thao tác CAS.
+If an essential capability is missing, a **custom DAO** built on `CqlSession` is a better choice than forcing `save(...)` to act as CAS.
 
-### Khi nào đi thẳng Java Driver?
+### When to go straight to the Java Driver?
 
-Khi cần **`setSerialConsistencyLevel`, `setConsistencyLevel` và `[applied]` rõ ngay trong code**, hoặc cần xử lý exception/metadata của Paxos chi tiết. Bạn vẫn có thể dùng **cùng bean `CqlSession` của Spring**, không phải tự tạo connection pool thứ hai.
+When you need **`setSerialConsistencyLevel`, `setConsistencyLevel`, and `[applied]` explicit in code**, or detailed Paxos exception/metadata handling. You can still reuse **the same Spring `CqlSession` bean** without creating a second connection pool.
 
-## 15. Kiến trúc kết hợp: Repository cho đọc, Driver cho CAS
+## 15. Combined architecture: Repository for reads, Driver for CAS
 
-Một service có thể sử dụng:
+A service can combine:
 
 ```text
 ReservationService
     |
     +-- ReservationRepository
-    |       findById(slotId)          -> đọc theo khóa
+    |       findById(slotId)          -> key-based read
     |
     +-- SlotReservationGateway
             CqlSession.prepare(...)
-            INSERT ... IF NOT EXISTS  -> CAS để giữ slot
-            UPDATE ... IF state = ... -> CAS chuyển trạng thái
+            INSERT ... IF NOT EXISTS  -> CAS to reserve slot
+            UPDATE ... IF state = ... -> CAS state transition
 ```
 
-Lợi ích:
+Benefits:
 
-1. CRUD/query không cần điều kiện vẫn gọn và dễ bảo trì.
-2. CAS được đặt vào một gateway có **chính sách nhất quán, timeout và retry riêng**.
-3. Service có thể biểu diễn rõ ba kết quả `APPLIED`/`NOT_APPLIED`/`UNKNOWN`.
-4. Đọc/ghi đều tuân đúng partition key `slot_id`.
-5. Không cần để mọi controller nắm API driver và tự gắn serial consistency.
+1. Unconditional CRUD/queries remain concise and maintainable.
+2. CAS lives in a dedicated gateway with **explicit consistency, timeout, and retry policies**.
+3. The service can clearly represent the three outcomes `APPLIED`/`NOT_APPLIED`/`UNKNOWN`.
+4. Both reads and writes follow the `slot_id` partition key.
+5. Controllers do not need direct driver APIs or manual serial consistency wiring.
 
-**Cảnh báo:** điều này không có nghĩa an toàn khi dùng repository `save` thông thường **để cập nhật chính hàng cần CAS**. Nếu một số writer bỏ `IF`, invariant mà LWT đang bảo vệ có thể không còn đúng. **Mọi đường ghi liên quan đến cùng quy tắc cạnh tranh** phải được kiểm soát nhất quán, bao gồm job backfill, admin tools, retry workers và đường failover.
+**Warning:** this does not mean it is safe to use a normal repository `save` **to update the exact same row guarded by CAS**. If any writer omits `IF`, the invariant protected by LWT can break. **Every write path touching the same contention rule** must be governed consistently, including backfill jobs, admin tools, retry workers, and failover paths.
 
-## 16. Tránh trộn conditional và unconditional writes
+## 16. Avoid mixing conditional and unconditional writes
 
-Giả sử writer A dùng:
+Suppose writer A uses:
 
 ```sql
 UPDATE reservations_by_slot
@@ -503,7 +503,7 @@ WHERE slot_id = ?
 IF state = 'HELD';
 ```
 
-Nhưng writer B lại dùng:
+Yet writer B uses:
 
 ```sql
 UPDATE reservations_by_slot
@@ -511,67 +511,67 @@ SET state = 'CANCELLED'
 WHERE slot_id = ?;
 ```
 
-B không tham gia giao thức CAS cho điều kiện state, nên lịch sử cập nhật **không nên được xem như toàn bộ đã được serialize theo LWT**. Một conditional write đúng riêng lẻ không thể bảo đảm mọi writer còn lại tôn trọng invariant nếu họ ghi trực tiếp không có điều kiện.
+B does not participate in the CAS protocol for the state condition, so the update history **cannot be treated as fully serialized by LWT**. A single correct conditional write cannot force other writers to respect the invariant if they write directly without conditions.
 
-Biện pháp kiến trúc:
+Architectural measures:
 
-- Đưa các trạng thái quan trọng vào **state machine** với phép chuyển hợp lệ.
-- Quy định **mọi thay đổi state của một slot** đều đi qua cùng gateway có kiểm tra điều kiện (khi invariant yêu cầu).
-- Không cho batch/admin job bypass gateway mà không có quy trình bảo toàn invariant.
-- Kiểm tra idempotency cho các side effects ngoài Cassandra.
-- Test concurrency trong cùng DC và kịch bản failover/multi-DC nếu có.
+- Model critical states as a **state machine** with valid transitions.
+- Require **all state changes for a slot** to pass through the same conditionally checked gateway (when invariants demand it).
+- Do not allow batch/admin jobs to bypass the gateway without invariant-preserving workflows.
+- Verify idempotency for side effects outside Cassandra.
+- Test concurrency within the same DC as well as failover/multi-DC scenarios where applicable.
 
-**Không giải quyết được vấn đề trộn write bằng cách nâng regular CL lên ALL**. Đó vẫn là lệnh ghi không có điều kiện.
+**Mixed-write issues cannot be solved by raising regular CL to ALL.** An unconditional write remains unconditional.
 
-## 17. LWT có thể khóa được bao nhiêu dữ liệu?
+## 17. How much data can LWT lock?
 
-Một LWT không phải **distributed lock server tổng quát** để đảm bảo nguyên tử cho mọi bảng trong Cassandra.
+An LWT is not a **general-purpose distributed lock server** making every table in Cassandra atomic.
 
-Ví dụ có hai bảng phục vụ hai query shapes:
+For example, given two tables serving two query shapes:
 
 ```text
 reservations_by_slot        (partition key = slot_id)
 reservations_by_customer    (partition key = customer_id)
 ```
 
-Nếu ứng dụng:
+If the application:
 
-1. LWT `INSERT ... IF NOT EXISTS` vào `reservations_by_slot`.
-2. Sau đó ghi thông thường vào `reservations_by_customer`.
+1. Runs LWT `INSERT ... IF NOT EXISTS` into `reservations_by_slot`.
+2. Then performs a normal write into `reservations_by_customer`.
 
-thì hai bước **không tự trở thành giao dịch ACID đa bảng**. Nếu bước hai thất bại, cần cơ chế **retry, outbox/event, reconciliation hoặc bù trừ** để hai bảng cuối cùng nhất quán theo nghiệp vụ.
+the two steps **do not automatically become a multi-table ACID transaction**. If step 2 fails, you need **retries, outbox/events, reconciliation, or compensation** so both tables eventually become business-consistent.
 
-Tương tự, LWT trên **slot A** không tự đồng thuận với LWT trên **slot B** nếu là hai partition khác nhau. Nếu invariant đòi “một booking không được giữ hai slot cùng lúc”, phải thiết kế ownership/idempotency và giao thức nghiệp vụ ở phạm vi phù hợp, không chỉ dựa vào một row CAS.
+Likewise, an LWT on **slot A** does not automatically coordinate with an LWT on **slot B** if they are in different partitions. If an invariant requires "one booking cannot hold two slots simultaneously," design ownership/idempotency and business protocols at the appropriate scope rather than relying on a single-row CAS.
 
-### Cassandra BATCH không thay thế transaction quan hệ
+### Cassandra BATCH does not replace relational transactions
 
-CQL `BATCH` chủ yếu giúp nhóm mutations ghi, với các giới hạn về atomicity/semantics tùy phạm vi partition và loại batch. Không coi `BATCH` nhiều partition là một cách biến mọi điều kiện `IF` thành giao dịch global chi phí thấp. Hãy xác định chính xác invariant và ranh giới đồng thuận cần thiết.
+CQL `BATCH` primarily groups write mutations, with atomicity/semantic limits depending on partition scope and batch type. Never treat multi-partition `BATCH` as a cheap way to turn arbitrary `IF` conditions into global transactions. Identify the exact invariants and consensus boundaries required.
 
-## 18. Serial consistency và lựa chọn latency/availability
+## 18. Serial consistency and latency/availability trade-offs
 
-LWT thường đắt hơn ghi thường vì phải phối hợp đồng thuận. Ở tải thấp, overhead có thể chấp nhận được; ở tải cao hoặc multi-DC, chi phí trở nên rõ rệt:
+LWT is usually costlier than normal writes because it coordinates consensus. At low load, the overhead may be acceptable; at high load or across DCs, the cost becomes pronounced:
 
-| Yếu tố | Tác động có thể có |
+| Factor | Potential impact |
 | --- | --- |
-| `SERIAL` trên multi-DC | Có thể tăng độ trễ do đồng thuận xuyên DC |
-| `LOCAL_SERIAL` | Có thể giảm độ trễ liên DC, nhưng phạm vi bảo đảm bị giới hạn |
-| Hot partition | Nhiều CAS tranh cùng key, tăng contention và tail latency |
-| Quá nhiều LWT trên mọi CRUD | Tăng coordination dù nghiệp vụ không cần CAS |
-| Replica chậm/down | Paxos/regular phase có thể timeout hoặc không đạt điều kiện phản hồi |
-| Retry không giới hạn | Khuếch đại tải và tranh chấp; làm p99 tệ hơn |
-| Paxos state trong lúc lỗi | Client có thể không biết chắc thao tác đã hoàn tất hay chưa |
+| `SERIAL` across multiple DCs | Can raise latency due to cross-DC consensus |
+| `LOCAL_SERIAL` | Can lower cross-DC latency, but narrows guarantee scope |
+| Hot partition | Many CAS ops contending on the same key raise contention and tail latency |
+| Too many LWTs on every CRUD | Adds coordination overhead even where business logic needs no CAS |
+| Slow/down replica | Paxos/regular phase may time out or fail response requirements |
+| Unbounded retries | Amplifies load and contention; worsens p99 |
+| Paxos state during failures | Client may not know for sure whether the operation finished |
 
-Độ trễ thực tế không chỉ phụ thuộc serial consistency. Còn có request routing, RF, topology, năng lực node, GC/compaction, network, số request đồng thời và tỷ lệ cạnh tranh trên cùng partition.
+Actual latency depends on more than serial consistency alone: request routing, RF, topology, node capacity, GC/compaction, network, concurrent request count, and contention rate on the same partition all play a role.
 
-### Đánh đổi nhất quán – độ trễ – tính sẵn sàng
+### Consistency – latency – availability trade-offs
 
-Chọn `SERIAL`/`LOCAL_SERIAL` là **quyết định kiến trúc**. Nếu không đủ replica hợp lệ để hoàn thành pha đồng thuận, request có thể thất bại thay vì bỏ qua điều kiện để ghi. Đây là một phần của đánh đổi trong hệ phân tán, không phải bug của Spring Data.
+Choosing `SERIAL`/`LOCAL_SERIAL` is an **architectural decision**. If too few eligible replicas exist to complete consensus, requests fail rather than ignoring the condition and writing anyway. That is part of distributed systems trade-offs, not a Spring Data bug.
 
-Nếu sản phẩm thực sự cần global uniqueness trên nhiều DC, phải chấp nhận chi phí/độ phức tạp tương ứng hoặc thiết kế **quyền sở hữu writer theo vùng/key**. Không có tổ hợp consistency nào tự loại bỏ mọi độ trễ và mọi failure mode.
+If the product genuinely requires global uniqueness across multiple DCs, accept the corresponding cost/complexity or design **writer ownership by region/key**. No combination of consistency levels eliminates all latency and all failure modes.
 
-## 19. Timeout của LWT có thể để lại kết quả không rõ
+## 19. LWT timeouts can leave an uncertain outcome
 
-Một lỗi thường gặp là:
+A common mistake is:
 
 ```java
 try {
@@ -581,28 +581,28 @@ try {
     }
     return "RESERVED";
 } catch (RuntimeException ex) {
-    // Không được suy ra chắc chắn rằng chưa có ghi nào xảy ra!
+    // Never conclude with certainty that no write occurred!
     throw ex;
 }
 ```
 
-Khi timeout, request có thể đã chạm replica hoặc thậm chí được áp dụng nhưng client chưa nhận được response. Vì vậy:
+On timeout, the request may have reached replicas or even been applied while the client failed to receive the response. Therefore:
 
-1. **Không** mặc định báo `[applied] = false`.
-2. **Không** gửi side effect cấp phát/hoàn tiền hai lần chỉ vì một retry.
-3. Dùng `booking_id` ổn định, read-after-timeout/reconciliation và state machine.
-4. Có policy backoff, hạn mức retry và circuit breaker phù hợp.
-5. Phân biệt exception timeout, unavailable, overload và lỗi CQL/schema.
+1. **Never** default to reporting `[applied] = false`.
+2. **Never** trigger side effects like provisioning or refunds twice due to a retry.
+3. Use a stable `booking_id`, read-after-timeout/reconciliation, and a state machine.
+4. Enforce proper backoff policies, retry caps, and circuit breakers.
+5. Distinguish timeout, unavailable, overload, and CQL/schema exceptions.
 
-Một số phiên bản driver có các exception cụ thể cho **CAS write timeout/contention**. Trước khi bắt theo type, hãy xem đúng Java Driver version. Quan trọng hơn tên lớp exception là **phân loại kết quả uncertain** và cách khôi phục theo nghiệp vụ.
+Some driver versions define specific exceptions for **CAS write timeouts/contention**. Before catching by exception class, check your exact Java Driver version. More important than class names is **classifying uncertain outcomes** and recovering according to business rules.
 
-### Retry có thể an toàn hay không?
+### Can retries be safe?
 
-LWT làm rõ điều kiện cập nhật, nhưng không tự bảo đảm mọi retry có ý nghĩa giống nhau. Ví dụ retry cùng `INSERT ... IF NOT EXISTS` sau lần đầu thực sự applied sẽ nhận `false`; đó có thể là **cùng booking đang sở hữu slot**, không phải một khách khác. Muốn trả kết quả idempotent, ứng dụng phải so `booking_id` đã lưu với ý định gốc.
+LWT clarifies conditional updates, yet does not guarantee all retries carry identical meaning. For instance, retrying the same `INSERT ... IF NOT EXISTS` after the first attempt actually applied will return `false`; that could mean **the very same booking owns the slot**, not another customer. To return an idempotent outcome, the application must compare the stored `booking_id` with the original intent.
 
-## 20. Tách kết quả business conflict khỏi lỗi hạ tầng
+## 20. Separating business conflicts from infrastructure errors
 
-Một DAO tốt nên biểu diễn outcome rõ:
+A clean DAO should represent outcomes explicitly:
 
 ```java
 public enum ReservationOutcome {
@@ -612,27 +612,27 @@ public enum ReservationOutcome {
 }
 ```
 
-Ví dụ ánh xạ trong service:
+Example mapping in the service:
 
 ```text
 Driver response [applied]=true
     -> RESERVED
 
 Driver response [applied]=false
-    -> ALREADY_RESERVED (sau khi xem xét owner/idempotency)
+    -> ALREADY_RESERVED (after checking owner/idempotency)
 
-Timeout không xác định
-    -> UNKNOWN_RECONCILE (đọc xác minh hoặc xử lý hậu kỳ)
+Uncertain timeout
+    -> UNKNOWN_RECONCILE (read to verify or handle asynchronously)
 
-Schema / permission / transport error không thể khôi phục tức thì
-    -> ERROR theo chính sách API
+Non-immediately-recoverable schema / permission / transport error
+    -> ERROR per API policy
 ```
 
-Chọn HTTP semantics phù hợp (ví dụ `201 Created` hoặc `200 OK` cho nghiệp vụ idempotent thành công; `409 Conflict` cho slot đã có owner khác; `503`/retry advice cho outage có kiểm soát). Mã HTTP cụ thể phụ thuộc API contract; không bao giờ đánh đồng việc driver không ném lỗi với `[applied] = true`.
+Choose appropriate HTTP semantics (for instance `201 Created` or `200 OK` for idempotent business success; `409 Conflict` when the slot belongs to another owner; `503`/retry advice for controlled outages). Exact HTTP codes depend on the API contract; never equate "driver threw no exception" with `[applied] = true`.
 
-## 21. Quản lý consistency qua configuration và per-statement
+## 21. Managing consistency via configuration and per-statement
 
-Trong một dự án Spring Boot, driver/session có thể nhận **default consistency** và **default serial consistency** qua cấu hình driver/execution profile. Nhưng tên property và khả năng Spring Boot bind chúng có thể khác theo phiên bản Boot/Driver. Vì vậy ví dụ tối giản, tường minh nhất là **per-statement**:
+In a Spring Boot project, the driver/session can receive **default consistency** and **default serial consistency** via driver config or execution profiles. However, property names and Spring Boot binding support vary across Boot/Driver versions. Thus, the most minimal and explicit pattern is **per-statement**:
 
 ```java
 BoundStatement lwt = prepared.bind(slotId, bookingId, now)
@@ -640,67 +640,67 @@ BoundStatement lwt = prepared.bind(slotId, bookingId, now)
         .setSerialConsistencyLevel(DefaultConsistencyLevel.LOCAL_SERIAL);
 ```
 
-Nếu dùng `ExecutionProfile`, hãy xác nhận profile thực sự áp dụng cho statement và serial level không bị override bởi nơi khác. Đặc biệt với Repository hoặc `CassandraTemplate`, **không mặc định rằng mọi method kế thừa đúng profile chuyên dụng cho LWT** chỉ vì project có một cấu hình chung.
+When using an `ExecutionProfile`, verify that the profile actually applies to the statement and its serial level is not overridden elsewhere. Especially with Repository or `CassandraTemplate`, **do not assume every method inherits a specialized LWT profile** just because the project has a global config.
 
-### Kiểm tra cài đặt
+### Configuration checks
 
-- Log/metrics ở tầng driver để xem **regular CL** và **serial CL** thực sự được gắn trên request.
-- Xác nhận local DC của driver đúng topology; `LOCAL_*` phụ thuộc khái niệm DC cục bộ.
-- Test kịch bản nhiều writer cạnh tranh và failover.
-- Kiểm tra phản hồi `[applied]`, không chỉ HTTP status.
-- Giữ quyền sở hữu session/close thuộc Spring application context.
+- Driver-level logs/metrics to confirm **regular CL** and **serial CL** actually attached to requests.
+- Verify the driver's local DC matches topology; `LOCAL_*` depends on the local DC definition.
+- Test competing-writer and failover scenarios.
+- Check `[applied]` responses, not just HTTP status codes.
+- Keep session ownership/closing with the Spring application context.
 
-Một cấu hình **default serial level** sai có thể ảnh hưởng toàn bộ đường LWT mà application team không chú ý. Tùy mức độ quan trọng, gateway LWT nên gắn tường minh hai giá trị hoặc dùng execution profile riêng có kiểm thử.
+A misconfigured **default serial level** can silently affect all LWT paths without the application team noticing. Depending on criticality, an LWT gateway should set both values explicitly or use a dedicated, tested execution profile.
 
-## 22. Monitoring và benchmark LWT
+## 22. Monitoring and benchmarking LWT
 
-Không đánh giá serial consistency chỉ bằng thời gian chạy một câu CQL trong môi trường nhàn rỗi.
+Do not evaluate serial consistency solely by timing a single CQL statement in an idle environment.
 
-| Nhóm chỉ số | Cần theo dõi |
+| Metric group | What to track |
 | --- | --- |
-| Latency | p50/p95/p99 của LWT, tách với write thường |
-| Conditional outcome | Tỷ lệ `[applied] = true`/`false` |
-| Contention | Nhiều thao tác CAS cùng `slot_id`, retry vì cạnh tranh |
-| Timeout/unavailable | Lỗi Paxos/regular phase, số lần không rõ outcome |
-| Replication/topology | RF, local DC, độ trễ giữa DC, replica health |
-| Request concurrency | In-flight, queueing, hot key, backpressure |
-| Network | RTT intra-DC/inter-DC nếu dùng `SERIAL` |
-| Storage | Tombstone, compaction, CPU và I/O của node |
-| Recovery | Số request phải reconciliation sau timeout |
+| Latency | p50/p95/p99 of LWT, separate from regular writes |
+| Conditional outcome | Ratio of `[applied] = true` / `false` |
+| Contention | Multiple CAS ops on the same `slot_id`, retries due to contention |
+| Timeouts/unavailable | Paxos/regular-phase errors, count of uncertain outcomes |
+| Replication/topology | RF, local DC, inter-DC latency, replica health |
+| Request concurrency | In-flight, queueing, hot keys, backpressure |
+| Network | Intra-DC/inter-DC RTT if using `SERIAL` |
+| Storage | Tombstones, compaction, node CPU and I/O |
+| Recovery | Requests requiring reconciliation after timeouts |
 
-### Cách benchmark công bằng
+### How to benchmark fairly
 
-1. Tạo dữ liệu đại diện và xác định các partition nóng/lạnh.
-2. So sánh **write thường** và **LWT** trên cùng loại khóa, nhưng nhớ chúng có **semantics khác nhau**, không chỉ overhead khác nhau.
-3. Với LWT, thử cả **ít contention** và **nhiều writer cùng key**.
-4. So sánh `SERIAL` và `LOCAL_SERIAL` chỉ khi topology/mô hình writer cho phép và nêu rõ **phạm vi bảo đảm khác nhau**.
-5. Cố định regular CL, RF, kích thước request, concurrency và đường network nếu muốn đo riêng tác động serial CL.
-6. Ghi cả tỷ lệ conflict/unknown outcome, không chỉ throughput thành công.
+1. Generate representative data and identify hot/cold partitions.
+2. Compare **regular writes** and **LWT** on similar keys, remembering they have **different semantics**, not merely different overhead.
+3. For LWT, test both **low contention** and **many writers on the same key**.
+4. Compare `SERIAL` and `LOCAL_SERIAL` only when topology/writer models permit, explicitly noting their **different guarantee scopes**.
+5. Hold regular CL, RF, payload size, concurrency, and network path constant when isolating the impact of serial CL.
+6. Record conflict/unknown-outcome rates, not just successful throughput.
 
-**Không kết luận `LOCAL_SERIAL` “tốt hơn” `SERIAL` chỉ vì latency thấp** nếu invariant yêu cầu đồng thuận xuyên DC mà cấu hình local không đáp ứng.
+**Never conclude `LOCAL_SERIAL` is "better" than `SERIAL` just because of lower latency** if the invariant requires cross-DC consensus that local configuration cannot satisfy.
 
-## 23. Các ngộ nhận thường gặp
+## 23. Common misconceptions
 
-| Ngộ nhận | Thực tế |
+| Misconception | Reality |
 | --- | --- |
-| “`LOCAL_QUORUM` là đủ để tránh hai khách cùng giữ một slot.” | Không. Quorum không tạo điều kiện `IF NOT EXISTS` hoặc CAS. |
-| “`SERIAL` chỉ là consistency level mạnh hơn `ALL`.” | Sai. Serial level dành cho Paxos/LWT, khác regular CL. |
-| “Đặt `setSerialConsistencyLevel` trên UPDATE thường là có LWT.” | Sai. Cần cú pháp/operation conditional hợp lệ. |
-| “`LOCAL_SERIAL` và `LOCAL_QUORUM` là cùng một cấu hình.” | Sai. Một cái cho serial phase, một cái cho regular phase. |
-| “`LOCAL_SERIAL` ở mọi DC luôn bảo vệ uniqueness toàn cục.” | Không được giả định; phạm vi đồng thuận local cần chính sách writer/ownership. |
-| “`[applied] = false` tức Cassandra lỗi mạng.” | Sai. Điều kiện không đạt là kết quả nghiệp vụ, không phải transport failure. |
-| “Timeout thì chắc chắn chưa ghi.” | Sai. Kết quả có thể chưa xác định phía client. |
-| “PreparedStatement làm câu lệnh thành LWT.” | Sai. LWT đến từ `IF`/CAS CQL. |
-| “Mọi write trên hàng có LWT đều đã tham gia Paxos.” | Sai. Unconditional writes có thể bypass invariant. |
-| “LWT bảo đảm mọi bảng cùng commit.” | Sai. Không phải transaction ACID đa partition/bảng. |
-| “Đổi từ Repository sang Template sẽ sửa contention.” | Không. Contention gắn với key/workload, không phải API. |
-| “Thấy QUORUM nghĩa là ứng dụng luôn đọc một snapshot bất biến.” | Không. Read quorum khác snapshot/transaction. |
+| "`LOCAL_QUORUM` is enough to stop two guests from holding the same slot." | No. Quorum does not enforce `IF NOT EXISTS` or CAS. |
+| "`SERIAL` is just a consistency level stronger than `ALL`." | False. Serial level is for Paxos/LWT, separate from regular CL. |
+| "Setting `setSerialConsistencyLevel` on a normal UPDATE enables LWT." | False. Valid conditional syntax/operation is required. |
+| "`LOCAL_SERIAL` and `LOCAL_QUORUM` are the same setting." | False. One governs the serial phase, the other the regular phase. |
+| "`LOCAL_SERIAL` in every DC always protects global uniqueness." | Cannot be assumed; local consensus scope requires writer/ownership policies. |
+| "`[applied] = false` means Cassandra hit a network error." | False. An unmet condition is a business outcome, not a transport failure. |
+| "A timeout means the write definitely did not happen." | False. The outcome can be uncertain on the client side. |
+| "`PreparedStatement` turns a statement into an LWT." | False. LWT comes from `IF`/CAS CQL. |
+| "Every write to a row with LWT participates in Paxos." | False. Unconditional writes can bypass the invariant. |
+| "LWT guarantees all tables commit together." | False. It is not a multi-partition/multi-table ACID transaction. |
+| "Switching from Repository to Template fixes contention." | No. Contention stems from keys and workload, not the API. |
+| "Seeing QUORUM means the app always reads an immutable snapshot." | No. A quorum read is not a snapshot/transaction. |
 
-## 24. Bài thực hành: chứng minh khác biệt regular và serial CL
+## 24. Lab exercise: proving the difference between regular and serial CL
 
-Thực hành trên **keyspace test** đã cấu hình đúng RF/topology. Không chạy tranh chấp LWT trên dữ liệu booking production.
+Practice on a **test keyspace** properly configured for RF/topology. Never run LWT contention tests against production booking data.
 
-### Bước 1 — Tạo bảng
+### Step 1 — Create the table
 
 ```sql
 CREATE TABLE IF NOT EXISTS reservations_by_slot (
@@ -711,9 +711,9 @@ CREATE TABLE IF NOT EXISTS reservations_by_slot (
 );
 ```
 
-### Bước 2 — Ghi thường: hai writer có thể được chấp nhận
+### Step 2 — Regular write: two writers can both be accepted
 
-Giả sử hai request đồng thời ghi cùng `slot_id` bằng:
+Suppose two concurrent requests write the same `slot_id` using:
 
 ```sql
 INSERT INTO reservations_by_slot (
@@ -721,11 +721,11 @@ INSERT INTO reservations_by_slot (
 ) VALUES (?, ?, 'HELD', ?);
 ```
 
-Quan sát rằng đây là upsert, không có điều kiện tạo mới. Không cần thử xác suất race không xác định trong production; có thể dùng integration test với hai client/concurrency để phân tích.
+Observe that this is an upsert with no create-if-absent condition. There is no need to test non-deterministic races in production; use integration tests with two concurrent clients to analyze it.
 
-### Bước 3 — Dùng IF NOT EXISTS
+### Step 3 — Use IF NOT EXISTS
 
-Xóa sạch slot test hoặc tạo `slot_id` mới, rồi chạy hai request:
+Clear the test slot or create a new `slot_id`, then run two requests:
 
 ```sql
 INSERT INTO reservations_by_slot (
@@ -734,9 +734,9 @@ INSERT INTO reservations_by_slot (
 IF NOT EXISTS;
 ```
 
-Hai request phải dùng **cùng slot ID** nhưng **booking IDs khác nhau**. Khi thực thi thành công và điều kiện cạnh tranh được xử lý bởi cùng phạm vi LWT, kỳ vọng một request applied, request còn lại not applied; winner có thể tùy thứ tự xử lý.
+Both requests must use the **same slot ID** and **different booking IDs**. When execution succeeds and contention is handled within the same LWT scope, expect one request applied and the other not applied; which wins depends on execution order.
 
-### Bước 4 — Chỉ định hai mức consistency
+### Step 4 — Specify both consistency levels
 
 ```java
 BoundStatement request = prepared.bind(slotId, bookingId, now)
@@ -744,9 +744,9 @@ BoundStatement request = prepared.bind(slotId, bookingId, now)
     .setSerialConsistencyLevel(DefaultConsistencyLevel.LOCAL_SERIAL);
 ```
 
-Đọc lại `[applied]`. Xác nhận rằng kết quả `false` là business conflict, không phải exception. Với cluster multi-DC, **không thử đồng thời từ hai DC ở LOCAL_SERIAL rồi coi đó là bằng chứng unique toàn cục**.
+Read `[applied]`. Confirm that `false` is a business conflict, not an exception. On a multi-DC cluster, **never run concurrent writes from two DCs at `LOCAL_SERIAL` and treat that as proof of global uniqueness**.
 
-### Bước 5 — Thay đổi state có điều kiện
+### Step 5 — Conditional state transition
 
 ```sql
 UPDATE reservations_by_slot
@@ -755,116 +755,116 @@ WHERE slot_id = ?
 IF state = 'HELD';
 ```
 
-Thử gọi hai lần theo thứ tự. Nếu lần đầu thành công, lần sau sẽ không còn state `HELD`, nên nhận `[applied] = false`, trừ khi có writer khác thay state giữa hai lần.
+Call it twice sequentially. If the first succeeds, the state is no longer `HELD`, so the second gets `[applied] = false` unless another writer changed the state in between.
 
-### Bước 6 — Mô phỏng retry/timeout
+### Step 6 — Simulate retry/timeout
 
-Trong integration test có kiểm soát, tạo tình huống client không nhận được kết quả cuối (ví dụ timeout client có chủ đích), sau đó đọc lại bằng khóa `slot_id` và đối chiếu `booking_id` ổn định. Mục tiêu là viết xử lý **UNKNOWN_RECONCILE**, không vội trả “đã thất bại” hoặc tự cấp booking mới.
+In a controlled integration test, create a scenario where the client receives no final outcome (for example, an intentional client timeout), then read back by `slot_id` and compare against the stable `booking_id`. The goal is to implement **`UNKNOWN_RECONCILE`** handling rather than prematurely returning "failed" or issuing a new booking.
 
-### Bước 7 — Benchmark contention
+### Step 7 — Benchmark contention
 
-So sánh nhóm request cạnh tranh **cùng một slot** với nhóm request dùng **slot IDs khác nhau**, giữ concurrency, RF và consistency cố định. Đo p95/p99, conditional false rate, timeout, request throughput. Kết quả giúp thấy chi phí cạnh tranh trên partition cụ thể.
+Compare a group of requests contending on the **same slot** against requests using **distinct slot IDs**, keeping concurrency, RF, and consistency fixed. Measure p95/p99, conditional false rate, timeouts, and request throughput. The results highlight contention costs on a hot partition.
 
-### Bước 8 — Kiểm tra chính sách DC
+### Step 8 — Verify DC policy
 
-Với môi trường multi-DC, viết rõ **writer ownership**: chỉ một DC xử lý CAS cho cùng slot, hay nhiều DC cùng được phép ghi? Từ đó chọn `LOCAL_SERIAL` hoặc `SERIAL` và xác nhận bằng test failover/độ trễ phù hợp.
+In multi-DC environments, document **writer ownership**: does only one DC handle CAS for a given slot, or can multiple DCs write? Choose `LOCAL_SERIAL` or `SERIAL` accordingly and validate with appropriate failover/latency tests.
 
-## 25. Câu hỏi tự kiểm tra
+## 25. Self-check questions
 
-**Câu 1.** `LOCAL_QUORUM` và `LOCAL_SERIAL` có cùng chức năng không?
-
-<details>
-<summary>Gợi ý trả lời</summary>
-
-Không. `LOCAL_QUORUM` là regular consistency cho read/write/pha áp dụng; `LOCAL_SERIAL` là serial consistency cho pha Paxos/LWT trong DC cục bộ.
-</details>
-
-**Câu 2.** Tăng `UPDATE` từ `ONE` lên `ALL` có tự biến nó thành CAS không?
+**Question 1.** Do `LOCAL_QUORUM` and `LOCAL_SERIAL` serve the same function?
 
 <details>
-<summary>Gợi ý trả lời</summary>
+<summary>Suggested answer</summary>
 
-Không. CAS cần thao tác có điều kiện `IF` và cơ chế LWT. `ALL` chỉ thay đổi điều kiện replica phản hồi cho thao tác thường, không kiểm tra giá trị cũ một cách atomic.
+No. `LOCAL_QUORUM` is regular consistency for reads/writes/apply phase; `LOCAL_SERIAL` is serial consistency for the Paxos/LWT phase within the local DC.
 </details>
 
-**Câu 3.** Khi nào chọn `SERIAL` thay cho `LOCAL_SERIAL`?
+**Question 2.** Does raising an `UPDATE` from `ONE` to `ALL` automatically turn it into CAS?
 
 <details>
-<summary>Gợi ý trả lời</summary>
+<summary>Suggested answer</summary>
 
-Khi cần đánh giá đồng thuận LWT vượt một DC, nhất là có writer cạnh tranh ở nhiều DC trên cùng key. `LOCAL_SERIAL` chỉ giới hạn phạm vi local; không mặc nhiên bảo vệ invariant toàn cục.
+No. CAS requires a conditional `IF` operation and LWT. `ALL` only changes the replica response threshold for a regular operation; it does not atomically check the prior value.
 </details>
 
-**Câu 4.** Một conditional `UPDATE` trả `[applied] = false`. Có phải lỗi Cassandra không?
+**Question 3.** When do you choose `SERIAL` over `LOCAL_SERIAL`?
 
 <details>
-<summary>Gợi ý trả lời</summary>
+<summary>Suggested answer</summary>
 
-Không. Đó là kết quả điều kiện không được đáp ứng. Ứng dụng xử lý conflict/state changed và có thể đọc trạng thái hiện tại để đưa ra quyết định.
+When LWT consensus must span beyond a single DC, especially with competing writers across multiple DCs on the same key. `LOCAL_SERIAL` restricts scope locally and does not automatically protect global invariants.
 </details>
 
-**Câu 5.** Một LWT timeout có chắc chắn không được thực hiện trên server không?
+**Question 4.** A conditional `UPDATE` returns `[applied] = false`. Is that a Cassandra error?
 
 <details>
-<summary>Gợi ý trả lời</summary>
+<summary>Suggested answer</summary>
 
-Không. Kết quả có thể chưa xác định đối với client. Cần idempotency key, read verification/reconciliation và retry có giới hạn, không đồng nhất timeout với `false`.
+No. It means the condition was not satisfied. The application handles the conflict/state change and may read the current state to decide what to do next.
 </details>
 
-**Câu 6.** Tại sao một `INSERT ... IF NOT EXISTS` theo `booking_id` có thể không ngăn hai booking cho cùng slot?
+**Question 5.** Does an LWT timeout guarantee nothing was executed on the server?
 
 <details>
-<summary>Gợi ý trả lời</summary>
+<summary>Suggested answer</summary>
 
-Vì hai booking IDs là hai partition khác nhau; điều kiện chỉ kiểm tra sự tồn tại theo mỗi booking ID, không bảo vệ invariant chung theo slot. Nên mô hình hóa partition/khóa đồng thuận theo `slot_id` hoặc thiết kế cơ chế ownership khác.
+No. The outcome can be uncertain for the client. You need an idempotency key, read verification/reconciliation, and bounded retries rather than equating timeout with `false`.
 </details>
 
-**Câu 7.** Vì sao không nên dùng repository `save` thường để đổi `state` nếu các worker khác đang dùng LWT để bảo vệ state machine?
+**Question 6.** Why might an `INSERT ... IF NOT EXISTS` keyed by `booking_id` fail to stop two bookings for the same slot?
 
 <details>
-<summary>Gợi ý trả lời</summary>
+<summary>Suggested answer</summary>
 
-Vì write thường không tham gia kiểm tra điều kiện CAS; nó có thể phá invariant mà LWT đang bảo vệ. Cần mọi đường ghi liên quan tuân chính sách state transition.
+Because two booking IDs are two separate partitions; the condition checks existence only per booking ID and does not guard the shared slot invariant. Model the partition/consensus key by `slot_id` or design another ownership mechanism.
 </details>
 
-**Câu 8.** LWT hoàn tất giữ slot nhưng ghi vào bảng `reservations_by_customer` thất bại. Có phải hai bảng đã rollback không?
+**Question 7.** Why should you avoid using regular repository `save` to change `state` when other workers use LWT to guard a state machine?
 
 <details>
-<summary>Gợi ý trả lời</summary>
+<summary>Suggested answer</summary>
 
-Không. LWT không tự biến hai thao tác ở hai bảng/partition thành transaction quan hệ. Cần retry, reconciliation hoặc bù trừ để duy trì các bảng phục vụ query.
+Because regular writes do not participate in CAS condition checks and can break the invariant LWT protects. All relevant write paths must obey the state-transition policy.
 </details>
 
-**Câu 9.** Tại sao benchmark `SERIAL` và `LOCAL_SERIAL` phải ghi rõ topology/mô hình writer?
+**Question 8.** The LWT reserves the slot, yet writing to `reservations_by_customer` fails. Did both tables roll back?
 
 <details>
-<summary>Gợi ý trả lời</summary>
+<summary>Suggested answer</summary>
 
-Vì hai mức có **phạm vi bảo đảm khác nhau** trong multi-DC. So latency khi bỏ qua yêu cầu uniqueness/invariant toàn cục có thể dẫn đến lựa chọn sai dù p99 thấp hơn.
+No. LWT does not turn two operations on two tables/partitions into a relational transaction. Retries, reconciliation, or compensation are needed to maintain query tables.
 </details>
 
-**Câu 10.** `PreparedStatement` có đảm bảo `[applied] = true` không?
+**Question 9.** Why must benchmarks of `SERIAL` and `LOCAL_SERIAL` explicitly specify topology and writer model?
 
 <details>
-<summary>Gợi ý trả lời</summary>
+<summary>Suggested answer</summary>
 
-Không. Prepared statement chỉ chuẩn bị CQL và hỗ trợ bind. LWT điều kiện có đạt hay không phụ thuộc trạng thái dữ liệu và cạnh tranh thực tế; phải đọc phản hồi `[applied]`.
+Because the two levels have **different guarantee scopes** in multi-DC setups. Comparing latency while ignoring global uniqueness/invariant requirements can lead to the wrong choice despite lower p99.
 </details>
 
-## 26. Ghi nhớ
+**Question 10.** Does `PreparedStatement` guarantee `[applied] = true`?
 
-- **Consistency thông thường** (`ONE`, `LOCAL_QUORUM`, `QUORUM`, ...) quyết định mức replica phản hồi cho read/write; **serial consistency** (`SERIAL`/`LOCAL_SERIAL`) dành cho pha Paxos/conditional transaction.
-- **LWT bắt nguồn từ câu CQL có `IF`**, không phải từ việc chọn quorum lớn hay gọi `PreparedStatement`.
-- Một LWT có thể cần **cả regular CL và serial CL**. Java Driver phân biệt `setConsistencyLevel` với `setSerialConsistencyLevel`.
-- **`SERIAL` và `LOCAL_SERIAL` không thay thế nhau trong multi-DC**: local chỉ đồng thuận trong DC cục bộ; yêu cầu invariant toàn cục phải được thiết kế theo đúng phạm vi writer/Paxos.
-- **`[applied] = true`** là điều kiện đã được áp dụng; **`false`** là conflict/điều kiện không đạt; **timeout** có thể để lại kết quả chưa rõ đối với client.
-- **Quorum không bảo vệ read-modify-write atomic**. Nếu cần so sánh state cũ rồi cập nhật, dùng LWT và state machine được thiết kế đúng.
-- **Không trộn write thường với conditional write trên cùng invariant** một cách tùy tiện; các đường admin/job/failover cũng cần tuân chính sách.
-- **LWT không cung cấp transaction ACID đa partition/bảng**; các bảng denormalized cần cơ chế đồng bộ và reconciliation riêng.
-- **Độ trễ, contention và availability** là đánh đổi thực tế. Đo p95/p99, tỷ lệ applied/failed, timeout, hot partition và độ trễ liên DC trước khi quyết định.
-- Repository, `CassandraTemplate` và `CqlSession` chỉ là các mức API. **Data model và semantics của Cassandra** mới quyết định bảo đảm nhất quán có đúng với nghiệp vụ hay không.
+<details>
+<summary>Suggested answer</summary>
 
-### Tài liệu tham khảo
+No. A prepared statement only prepares CQL and supports parameter binding. Whether an LWT condition succeeds depends on actual data state and contention; you must read `[applied]`.
+</details>
+
+## 26. Key takeaways
+
+- **Regular consistency** (`ONE`, `LOCAL_QUORUM`, `QUORUM`, ...) sets replica response thresholds for reads/writes; **serial consistency** (`SERIAL`/`LOCAL_SERIAL`) is for the Paxos/conditional transaction phase.
+- **LWT originates from CQL `IF` clauses**, not from choosing a high quorum or calling `PreparedStatement`.
+- An LWT can require **both regular CL and serial CL**. The Java Driver distinguishes `setConsistencyLevel` from `setSerialConsistencyLevel`.
+- **`SERIAL` and `LOCAL_SERIAL` are not interchangeable in multi-DC**: local consensus stays in the local DC; global invariants must be designed with the proper writer/Paxos scope.
+- **`[applied] = true`** means the condition was applied; **`false`** means conflict/unmet condition; **timeout** can leave the client with an uncertain outcome.
+- **Quorum does not protect atomic read-modify-write.** When you need to compare old state and update, use LWT and a properly designed state machine.
+- **Do not arbitrarily mix regular writes and conditional writes on the same invariant**; admin, job, and failover paths must follow the same policy.
+- **LWT does not provide multi-partition/multi-table ACID transactions**; denormalized tables require separate synchronization and reconciliation mechanisms.
+- **Latency, contention, and availability** are real trade-offs. Measure p95/p99, applied/failed ratios, timeouts, hot partitions, and cross-DC latency before deciding.
+- Repository, `CassandraTemplate`, and `CqlSession` are just API layers. **Your data model and Cassandra's semantics** determine whether consistency guarantees align with business needs.
+
+### References
 
 - [Apache Cassandra – CQL consistency levels](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/consistency.html)
 - [Apache Cassandra – Lightweight transactions](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/dml.html)

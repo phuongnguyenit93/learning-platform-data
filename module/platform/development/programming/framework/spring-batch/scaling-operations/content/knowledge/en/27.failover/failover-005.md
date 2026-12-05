@@ -1,42 +1,42 @@
-# Database failover trong Spring Batch: khôi phục kết nối mà vẫn đúng dữ liệu
+# Database Failover in Spring Batch: Restoring Connectivity Without Losing Data Correctness
 
-## 1. Bài toán và mục tiêu
+## 1. Problem and Objectives
 
-Một Spring Batch job đọc 5 triệu giao dịch, chia thành 16 partition chạy trên 4 worker. Giữa lúc job đang ghi dữ liệu, **database primary** mất điện và hệ thống HA chuyển vai trò sang một standby. Sau vài chục giây, ứng dụng có thể kết nối lại. Tuy nhiên, không ai chắc transaction cuối cùng của worker **đã commit trên primary cũ hay chưa**, và metadata `JobRepository` có còn phản ánh đúng trạng thái đã xử lý hay không.
+A Spring Batch job reads 5 million transactions, split into 16 partitions running across 4 workers. While the job is writing data, the **primary database** loses power and the HA system fails over to a standby. Within tens of seconds, the application can connect again. However, nobody knows whether a worker's final transaction **committed on the old primary**, or whether `JobRepository` metadata still reflects the true processed state.
 
-Đó là vấn đề **database failover** trong hệ thống batch phân tán: không chỉ cần endpoint DB hoạt động trở lại, mà còn phải bảo toàn **tính đúng của kết quả, khả năng restart và sự nhất quán giữa các tài nguyên**.
+That is the challenge of **database failover** in distributed batch systems: it is not enough for the DB endpoint to come back online—you must also preserve **result correctness, restartability, and cross-resource consistency**.
 
-Bài thuộc chương **Failover** của module `SPRING_BATCH_SCALING_OPERATIONS`. Module hướng tới mở rộng Spring Batch cho workload dữ liệu lớn bằng multi-threaded step, parallel steps, partitioning và các mô hình xử lý phân tán; đo nút thắt, bảo đảm thread safety, retry/restart và lựa chọn kiến trúc theo tài nguyên thực tế. Trong bối cảnh đó, failover là một bài toán kiến trúc và vận hành xuyên **database, JDBC pool, `JobRepository`, worker, middleware và scheduler**.
+This lesson belongs to the **Failover** chapter of module `SPRING_BATCH_SCALING_OPERATIONS`. The module focuses on scaling Spring Batch for large workloads using multi-threaded steps, parallel steps, partitioning, and distributed processing models, while measuring bottlenecks, ensuring thread safety, handling retry/restart, and selecting architectures within real resource budgets. In this context, failover is an architectural and operational problem spanning **the database, JDBC pools, `JobRepository`, workers, middleware, and schedulers**.
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **database failover** với **failback**, **restart JobInstance**, **retry SQL** và **worker failover**.
-2. Xác định các cửa sổ lỗi khi mất primary, nhất là tình huống **commit outcome unknown**.
-3. Thiết kế metadata DB và business DB với RPO/RTO, replication, leader fencing và một endpoint chỉ nhận ghi vào primary hợp lệ.
-4. Cấu hình kết nối PostgreSQL JDBC + HikariCP theo hướng tự phục hồi **kết nối mới**, không kỳ vọng transaction cũ tự tiếp tục.
-5. Thiết kế Spring Batch restart, reader checkpoint, idempotent writer và reconciliation sau sự cố.
-6. Xây runbook và các bài thử failover có thể đánh giá bằng số liệu thực tế.
+1. Distinguish **database failover** from **failback**, **`JobInstance` restart**, **SQL retry**, and **worker failover**.
+2. Identify failure windows when losing the primary, especially **commit outcome unknown**.
+3. Design metadata and business DBs with explicit RPO/RTO, replication, leader fencing, and an endpoint routing writes strictly to a valid primary.
+4. Configure PostgreSQL JDBC + HikariCP to recover via **new connections**, without expecting old transactions to continue.
+5. Design Spring Batch restarts, reader checkpoints, idempotent writers, and post-incident reconciliation.
+6. Build a runbook and failover test suite verifiable with concrete metrics.
 
-> **Phạm vi phiên bản:** ví dụ áp dụng cho Spring Batch **5.2.x**, Spring Boot 3.x, Java 17+, PostgreSQL và pgJDBC. Nguyên tắc transaction/failover áp dụng cho nhiều RDBMS, nhưng câu lệnh SQL, cơ chế leader election, tên property JDBC và RPO/RTO phụ thuộc sản phẩm cụ thể. Các đoạn lệnh quản trị PostgreSQL trong bài chỉ nhằm minh họa/quan sát; việc **promote/fence** phải do cơ chế HA được ủy quyền thực hiện.
+> **Version scope:** examples target Spring Batch **5.2.x**, Spring Boot 3.x, Java 17+, PostgreSQL, and pgJDBC. Transaction and failover principles apply across many RDBMSs, though SQL statements, leader election, JDBC property names, and RPO/RTO depend on the specific product. PostgreSQL administrative snippets here are for illustration and observation only; **promote/fence** actions must be executed by an authorized HA mechanism.
 
-## 2. Năm khái niệm dễ nhầm
+## 2. Five Easily Confused Concepts
 
-| Khái niệm | Điều xảy ra | Không tự bảo đảm |
+| Concept | What Happens | What Is Not Automatically Guaranteed |
 | --- | --- | --- |
-| **Database failover** | Primary cũ ngừng phục vụ, standby phù hợp được promote thành primary mới | Transaction JDBC đang chạy được di chuyển hoặc kết quả commit chắc chắn đã biết |
-| **Database failback** | Đưa workload về node cũ/sau bảo trì, theo một quy trình HA | Node cũ có thể quay lại làm primary khi chưa đồng bộ |
-| **JDBC reconnect** | Connection pool/driver tạo kết nối **mới** tới endpoint còn hoạt động | Transaction cũ tiếp tục, session state hoặc prepared cursor được phục hồi |
-| **Spring Batch restart** | Một `JobExecution` mới tiếp tục cùng `JobInstance` từ trạng thái metadata hợp lệ | Không có side effect ngoài metadata bị lặp |
-| **Business retry/reconciliation** | Kiểm tra kết quả rồi thử lại công việc chưa xác nhận | Database hoặc broker tự tạo exactly-once end-to-end |
+| **Database failover** | Old primary stops serving; an eligible standby is promoted to new primary | In-flight JDBC transactions migrate or commit outcomes become known |
+| **Database failback** | Returning workload to the previous node after maintenance via an HA procedure | That the old node can safely resume primary role before syncing |
+| **JDBC reconnect** | Connection pool/driver opens a **new** connection to an active endpoint | Old transactions continue, or session state/prepared cursors survive |
+| **Spring Batch restart** | A new `JobExecution` resumes the same `JobInstance` from valid metadata state | That external non-metadata side effects are never repeated |
+| **Business retry/reconciliation** | Verifying outcomes then retrying unconfirmed work | That the DB or broker automatically provides end-to-end exactly-once |
 
-Hai câu hỏi phải trả lời riêng sau failover:
+Two separate questions must be answered post-failover:
 
-- **Availability:** có thể tạo connection mới và ghi an toàn vào primary hợp lệ chưa?
-- **Correctness:** dữ liệu nghiệp vụ và checkpoint có nhất quán, nhất là những transaction bị đứt kết nối đúng lúc `COMMIT`?
+- **Availability:** can the application open new connections and write safely to a valid primary?
+- **Correctness:** are business data and checkpoints consistent—especially for transactions disconnected right at `COMMIT`?
 
-Không coi việc health check DB thành công là câu trả lời cho cả hai.
+Never treat a passing DB health check as answering both.
 
-## 3. Kiến trúc Spring Batch gặp database failover
+## 3. Spring Batch Architecture Under Database Failover
 
 ```mermaid
 flowchart TB
@@ -62,107 +62,107 @@ flowchart TB
     H -.-> R2
 ```
 
-Đây là **sơ đồ logic**, không yêu cầu metadata và business DB phải là hai cluster riêng. Trong thực tế có ba phương án:
+This is a **logical diagram**; it does not require metadata and business DBs to live on separate clusters. In practice, three layouts exist:
 
-| Bố trí | Ưu điểm | Rủi ro/chú ý |
+| Layout | Advantages | Risks / Caveats |
 | --- | --- | --- |
-| **Metadata và business tables trên cùng DB/cluster** | Cùng HA domain, có khả năng sử dụng một transaction cục bộ nếu cùng DataSource và thật sự tham gia cùng TX | Metadata và workload ghi tranh tài nguyên; vẫn cần kiểm chứng transaction boundary |
-| **Hai DB/cluster tách biệt** | Tách tải, giới hạn sự cố/permissions, scale độc lập | Failover không đồng thời, RPO khác nhau; commit metadata và business data không tự atomic |
-| **Metadata DB dùng chung, nhiều business DB/shard** | Phù hợp multi-tenant/partitioned workload | Worker phải biết shard owner, mỗi DB có trạng thái failover riêng; reconciliation nhiều nguồn |
+| **Metadata and business tables on the same DB/cluster** | Shared HA domain; can share a local transaction if using the same `DataSource` and truly participating in one TX | Metadata and write workload contend for resources; transaction boundaries still need verification |
+| **Two separate DBs/clusters** | Isolates load, blast radius, and permissions; scales independently | Non-simultaneous failovers, differing RPOs; metadata and business commits are not atomic |
+| **Shared metadata DB, multiple business DBs/shards** | Fits multi-tenant or partitioned workloads | Workers must resolve shard ownership; each DB has its own failover state; multi-source reconciliation |
 
-Trong **remote partitioning**, worker có `StepExecution` và cần truy cập cùng `JobRepository` logic theo thiết kế. Trong **remote chunking**, manager thường giữ metadata Batch và trao `ChunkRequest`/`ChunkResponse` với worker qua broker; worker vẫn có business DB transaction riêng. Failover metadata DB và failover business DB có tác động khác nhau tới hai mô hình.
+In **remote partitioning**, workers own `StepExecution`s and access the shared logical `JobRepository` by design. In **remote chunking**, the manager typically holds Batch metadata and exchanges `ChunkRequest`/`ChunkResponse` with workers via a broker, while workers run their own business DB transactions. Metadata DB failover and business DB failover affect these two models differently.
 
-### 3.1. Ranh giới hệ thống quan trọng
+### 3.1. Critical System Boundaries
 
 ```text
 Manager:
     JobRepository TX     -> BATCH_JOB_EXECUTION / BATCH_STEP_EXECUTION
-    ChunkRequest publish -> Broker request queue (nếu remote chunking)
+    ChunkRequest publish -> Broker request queue (if remote chunking)
 
 Worker:
-    Business DB TX       -> bảng đích / operation ledger
-    Broker request ACK   -> xác nhận một delivery
+    Business DB TX       -> target tables / operation ledger
+    Broker request ACK   -> confirms a delivery
     ChunkResponse publish-> Broker reply queue
 
-Không có một local transaction mặc định bao trùm cả bốn bước.
+No default local transaction spans all four steps.
 ```
 
-Ngay cả khi cả hai kết nối đều có tên `dataSource`, transaction của worker process và manager process vẫn là những transaction độc lập. `@Transactional` ở manager không quay ngược lại được một `COMMIT` đã thành công ở worker.
+Even when both connections share the bean name `dataSource`, transactions in worker processes and the manager process remain independent. `@Transactional` on the manager cannot roll back a `COMMIT` that already succeeded on a worker.
 
-## 4. Các dạng sự cố cần phân biệt
+## 4. Failure Modes to Distinguish
 
-| Sự cố | Điều client có thể thấy | Kết quả phù hợp |
+| Failure | What the Client Sees | Appropriate Outcome |
 | --- | --- | --- |
-| DB primary chết trước khi nhận transaction | Connection error ngay lúc begin/query | Transaction chưa bắt đầu; cần kết nối mới |
-| Primary chết **đang thực thi** SQL | `SQLException`, timeout, kết nối bị reset | Transaction có thể rollback; xác minh theo ranh giới thực tế |
-| Primary chết **sau khi xử lý COMMIT nhưng trước khi trả ACK** | Client thấy socket/timeout ở `commit()` | **Commit outcome unknown**; không mặc định rollback |
-| Replica trễ rồi được promote | Primary mới thiếu một số WAL đã commit ở primary cũ | **Mất dữ liệu trong phạm vi RPO thực tế** nếu replication async |
-| Hai node cùng cho phép ghi | Hai nhánh lịch sử dữ liệu khác nhau, split-brain | Cần fencing và chọn một primary hợp lệ; không tự merge ngầm |
-| DB lên lại nhưng pool giữ socket cũ | Query đầu tiên lỗi, connection validation thất bại | Evict/recreate connection, retry ở ranh giới an toàn |
-| Metadata DB lỗi, business DB còn tốt | Worker có thể đã ghi nhưng `JobRepository` không lưu checkpoint | Audit, idempotency và recovery execution |
-| Business DB lỗi, metadata DB còn tốt | Step có thể fail/rollback nhưng status cập nhật được | Restart sau khi xác minh transaction và nguồn |
+| Primary DB dies before receiving transaction | Connection error right at begin/query | Transaction never started; needs a new connection |
+| Primary dies **mid-SQL execution** | `SQLException`, timeout, connection reset | Transaction likely rolls back; verify against actual boundaries |
+| Primary dies **after processing COMMIT but before returning ACK** | Client hits socket error/timeout on `commit()` | **Commit outcome unknown**; do not assume rollback |
+| Lagging replica gets promoted | New primary lacks some WAL committed on old primary | **Data loss within actual RPO** under async replication |
+| Two nodes both accept writes | Divergent data histories, split-brain | Requires fencing and selecting one valid primary; never silently auto-merge |
+| DB recovers while pool holds stale sockets | First query fails, connection validation fails | Evict/recreate connections, retry at a safe boundary |
+| Metadata DB fails while business DB stays healthy | Workers may have written while `JobRepository` missed checkpoints | Audit, idempotency, and execution recovery |
+| Business DB fails while metadata DB stays healthy | Step may fail/rollback while status still updates | Restart after verifying transaction and input state |
 
-**Commit outcome unknown** là trường hợp không thể kết luận dựa vào exception. Một driver ném `SQLTransientConnectionException` hoặc `SQLRecoverableException` (tùy driver/tình huống) không cho biết `COMMIT` đã được primary cũ chấp nhận bền hay chưa. Chỉ **business operation ID + kiểm tra trạng thái commit** mới tạo cơ sở quyết định có thể replay hay cần điều tra.
+**Commit outcome unknown** cannot be resolved from exception types alone. Receiving `SQLTransientConnectionException` or `SQLRecoverableException` (depending on driver/context) does not reveal whether the old primary durably committed `COMMIT`. Only **business operation IDs + commit-state inspection** provide grounds to decide between replay and investigation.
 
-## 5. RPO, RTO và replication: cần chọn trước khi scale
+## 5. RPO, RTO, and Replication: Choose Before Scaling
 
-- **RPO (Recovery Point Objective):** tối đa bao nhiêu dữ liệu có thể mất sau failover, tính theo thời điểm checkpoint/commit đã xác nhận và cách replicate dữ liệu.
-- **RTO (Recovery Time Objective):** thời gian mục tiêu để dịch vụ có thể tiếp tục an toàn, bao gồm phát hiện lỗi, promote, đổi route, reconnect và khôi phục job.
-- **Replication lag:** lượng WAL/commit chưa được standby replay hoặc xác nhận ở mốc cần thiết.
+- **RPO (Recovery Point Objective):** maximum acceptable data loss after failover, governed by confirmed checkpoint/commit points and replication mode.
+- **RTO (Recovery Time Objective):** target time until service safely resumes, including failure detection, promotion, routing switchover, reconnect, and job recovery.
+- **Replication lag:** WAL/commits not yet replayed or confirmed by the standby at a given instant.
 
-Ví dụ một job ghi 2.000 bản ghi/giây vào business DB. Nếu RPO thực tế là 8 giây khi promote standby bất đồng bộ, **có thể mất xấp xỉ 16.000 bản ghi mới** theo tốc độ đó — chỉ là một phép ước tính nguy cơ, không phải kết quả chắc chắn. Trong thực tế transaction size, commit batch, WAL position và replication lag quyết định chính xác dữ liệu còn/mất.
+Suppose a job writes 2,000 rows/second into the business DB. If effective RPO during an async standby promotion is 8 seconds, **roughly 16,000 recent records could be lost** at that rate—merely a risk estimate, not a deterministic figure. In reality, transaction size, commit batching, WAL position, and replication lag determine exact loss.
 
-### 5.1. PostgreSQL streaming replication bất đồng bộ
+### 5.1. Asynchronous PostgreSQL Streaming Replication
 
-PostgreSQL streaming replication thường **asynchronous** nếu không cấu hình synchronous standby phù hợp. Primary có thể xác nhận `COMMIT` trước khi standby nhận/replay đủ WAL; khi failover bất ngờ, các transaction được client báo thành công có thể không xuất hiện trên primary mới.
+PostgreSQL streaming replication defaults to **asynchronous** unless synchronous standbys are configured. The primary can acknowledge `COMMIT` before standbys receive or replay WAL; upon an abrupt failover, client-acknowledged transactions may be absent from the new primary.
 
-Vì vậy không được khẳng định “primary mới hoạt động thì mọi `COMMIT` cũ chắc chắn còn”. Với metadata DB, mất một vài lần checkpoint có thể làm `JobRepository` lùi trạng thái; với business DB, có thể mất các thay đổi đã được downstream quan sát.
+Thus, never assume "once the new primary is up, all prior `COMMIT`s are intact." On the metadata DB, losing recent checkpoints can roll `JobRepository` backward; on the business DB, changes already observed downstream can disappear.
 
-### 5.2. Synchronous replication
+### 5.2. Synchronous Replication
 
-Chế độ synchronous có thể yêu cầu commit đợi một hay nhiều standby xác nhận WAL theo chính sách `synchronous_standby_names`/`synchronous_commit`. Mức `remote_write` và `remote_apply` có ý nghĩa bảo đảm khác nhau; không suy ra RPO=0 vô điều kiện chỉ vì bật một cờ “sync”.
+Synchronous mode can require commits to wait until one or more standbys acknowledge WAL per `synchronous_standby_names`/`synchronous_commit`. Levels like `remote_write` and `remote_apply` carry different guarantees; never assume unconditional RPO=0 just because a "sync" flag is turned on.
 
-Đánh đổi: tăng latency commit và phụ thuộc tình trạng standby. Nếu không có standby synchronous phù hợp, các transaction ghi có thể bị chặn theo cấu hình — đôi khi hệ thống ưu tiên **đúng và bền** hơn khả năng luôn nhận ghi.
+Trade-off: higher commit latency and dependence on standby availability. If no eligible synchronous standby is available, write transactions can block per configuration—sometimes systems intentionally prioritize **correctness and durability** over always accepting writes.
 
-### 5.3. Split-brain là lỗi dữ liệu, không chỉ lỗi uptime
+### 5.3. Split-Brain Is a Data Corruption Bug, Not Just an Uptime Issue
 
-Khi promote standby, phải **fence primary cũ** (thu hồi write access, cách ly mạng/storage hoặc biện pháp quản trị có hiệu lực), đảm bảo không có hai primary cùng nhận ghi. Nếu primary cũ quay lại tự phục vụ, hai lịch sử WAL có thể phân kỳ. Chỉ đổi DNS hoặc đợi timeout JDBC không đủ giải quyết split-brain.
+When promoting a standby, you must **fence the old primary** (revoke write access, isolate network/storage, or enforce administrative isolation) so two primaries never accept writes concurrently. If the old primary resumes serving, two WAL histories diverge. DNS updates or JDBC timeouts alone do not prevent split-brain.
 
-Một hệ HA thường cần controller/consensus/quorum hoặc dịch vụ quản lý phù hợp để quyết định leader và thực hiện fencing. Spring Batch **không thực hiện leader election hay PostgreSQL promote** thay cho hạ tầng database.
+An HA setup typically relies on a controller/consensus/quorum or managed service to handle leader election and fencing. Spring Batch **does not perform leader election or PostgreSQL promotion** on behalf of database infrastructure.
 
-## 6. Thiết kế endpoint DB an toàn cho manager và worker
+## 6. Designing Safe DB Endpoints for Manager and Workers
 
-Một mô hình HA tốt không ép mọi ứng dụng biết “node nào là primary” qua file cấu hình sửa tay. Có thể dùng:
+A sound HA model avoids hardcoding "which node is primary" in manually edited configs. Options include:
 
-- **Một write endpoint** do HA proxy/service quản lý, chỉ route tới primary hợp lệ sau fencing.
-- **Multi-host pgJDBC URL** với `targetServerType=primary` để driver chọn máy hiện nhận ghi khi tạo kết nối mới.
-- **Một cluster manager** (ví dụ giải pháp HA PostgreSQL phù hợp tổ chức) kiểm soát promote, leader lease, fencing và cập nhật endpoint.
+- **A single write endpoint** managed by an HA proxy/service, routing strictly to the valid primary post-fencing.
+- **Multi-host pgJDBC URL** with `targetServerType=primary` so the driver selects the writable host when opening new connections.
+- **A cluster manager** (such as an organization-approved PostgreSQL HA solution) controlling promotion, leader leases, fencing, and endpoint updates.
 
-Khi một ứng dụng yêu cầu ghi metadata hoặc business data, **không để nó kết nối tùy ý vào standby read-only**. Không chuyển `JobRepository` sang read-only replica chỉ vì replica còn hoạt động: repository cần `INSERT/UPDATE` cho `JobExecution`, `StepExecution`, `ExecutionContext` và sequence.
+Whenever an application writes metadata or business data, **never let it connect arbitrarily to a read-only standby**. Never point `JobRepository` at a read-only replica just because the replica is reachable: the repository requires `INSERT/UPDATE` access for `JobExecution`, `StepExecution`, `ExecutionContext`, and sequences.
 
-### 6.1. pgJDBC nhiều host
+### 6.1. Multi-Host pgJDBC URL
 
-Ví dụ URL cho một cluster PostgreSQL hai node:
+Example URL for a two-node PostgreSQL cluster:
 
 ```text
 jdbc:postgresql://pg-a.internal:5432,pg-b.internal:5432/batchdb?targetServerType=primary&connectTimeout=5&socketTimeout=60&hostRecheckSeconds=5
 ```
 
-Ý nghĩa các tham số:
+Parameter breakdown:
 
-| Thành phần | Ý nghĩa / hạn chế |
+| Component | Meaning / Limitation |
 | --- | --- |
-| `pg-a,pg-b` | Driver thử các endpoint được liệt kê khi mở **kết nối mới** |
-| `targetServerType=primary` | Chỉ chọn endpoint hiện cho phép ghi theo kiểm tra của driver; **không fallback** sang standby read-only |
-| `connectTimeout=5` | Giới hạn thao tác thiết lập kết nối (giây, theo pgJDBC), không phải giới hạn thời gian phục hồi toàn job |
-| `socketTimeout=60` | Timeout các thao tác socket (giây), có thể cắt truy vấn dài; phải điều chỉnh theo workload |
-| `hostRecheckSeconds=5` | Thời gian driver cache trạng thái host trước khi kiểm tra lại; không có nghĩa failover hoàn tất trong 5 giây |
+| `pg-a,pg-b` | Driver tries listed endpoints when opening **new connections** |
+| `targetServerType=primary` | Selects only a host verified writable by the driver; **never falls back** to read-only standby |
+| `connectTimeout=5` | Timeout for establishing connection (in seconds, per pgJDBC), not full job recovery time |
+| `socketTimeout=60` | Socket operation timeout (seconds); can abort long queries—tune to workload |
+| `hostRecheckSeconds=5` | Duration the driver caches host role before rechecking; does not mean failover finishes in 5 seconds |
 
-Trong pgJDBC, nếu không bật `loadBalanceHosts`, các host thường được xét theo thứ tự URL. Driver có cơ chế kiểm tra primary/secondary cho kết nối mới. **Connection đang hoạt động không được “dịch chuyển” sang primary mới** khi đứt; JDBC transaction/cursor/session của nó bị mất và phải mở connection mới.
+In pgJDBC, unless `loadBalanceHosts` is enabled, hosts are generally tried in URL order. The driver verifies primary/secondary status for new connections. **An already-active connection is never "migrated" to the new primary** when it drops; its JDBC transaction, cursors, and session state are lost and a new connection must be opened.
 
-Driver chọn host **không thay thế fencing**. Nếu primary cũ vẫn cho phép ghi trong một sự cố split-brain, client nhìn từ một mạng khác có thể vô tình kết nối vào primary sai. Chỉ mở lại Batch sau khi HA controller xác nhận **một write primary**.
+Driver-side host selection **does not replace fencing**. If an old primary still accepts writes during split-brain, clients on another network segment might connect to the wrong primary. Resume Batch only after the HA controller confirms **one single write primary**.
 
-### 6.2. Spring Boot 3.x + HikariCP: cấu hình tham khảo
+### 6.2. Spring Boot 3.x + HikariCP: Reference Configuration
 
 ```yaml
 spring:
@@ -184,87 +184,87 @@ spring:
       initialize-schema: never
 ```
 
-Đây là cấu hình **một DataSource** minh họa, phù hợp khi metadata sử dụng `spring.datasource`. Nếu ứng dụng có **hai datasource** (metadata và nghiệp vụ), phải tạo/config từng pool, chọn `@BatchDataSource` hoặc cấu hình `JobRepository` phù hợp, và gắn đúng transaction manager cho từng phần. Không copy block trên rồi tin rằng cả hai database đều đã được bảo vệ.
+This illustrates a **single `DataSource`**, appropriate when metadata uses `spring.datasource`. If the application uses **two `DataSource`s** (metadata and business), configure separate pools, wire `@BatchDataSource` or `JobRepository` explicitly, and bind the right transaction manager to each. Do not copy the block above and assume both databases are protected.
 
-Giải thích những tham số HikariCP:
+HikariCP parameter notes:
 
-- `connection-timeout`: thời gian chờ lấy một connection từ pool, tính theo **milli-giây**. Nó không phải JDBC connect timeout.
-- `validation-timeout`: thời gian chờ kiểm tra connection sống, phải nhỏ hơn connection timeout.
-- `max-lifetime`: giới hạn vòng đời connection trong pool; connection **đang sử dụng** không bị giật khỏi transaction chỉ vì hết tuổi.
-- `keepalive-time`: thử giữ các **connection idle** còn sống; không thay cho reconnect khi DB đã failover.
-- `initialization-fail-timeout`: điều chỉnh hành vi pool khi khởi tạo. Giá trị này chỉ mang tính minh họa; nếu Batch **không thể hoạt động khi metadata DB vắng**, nhiều hệ thống chọn fail startup/readiness hơn là chạy “degraded” giả.
-- `maximum-pool-size`: phải cân với giới hạn kết nối PostgreSQL của **mọi ứng dụng/worker**, không đặt càng lớn càng tốt.
+- `connection-timeout`: time to wait for a connection from the pool, in **milliseconds**. This is not the JDBC connect timeout.
+- `validation-timeout`: timeout for connection liveness validation; must be shorter than `connection-timeout`.
+- `max-lifetime`: maximum lifetime of a pooled connection; **in-use** connections are not yanked out of active transactions solely upon aging out.
+- `keepalive-time`: probes **idle connections** to keep them alive; does not substitute for reconnecting after DB failover.
+- `initialization-fail-timeout`: governs pool behavior at startup. This value is illustrative; if Batch **cannot operate without the metadata DB**, most systems prefer failing startup/readiness rather than running in a fake "degraded" mode.
+- `maximum-pool-size`: must fit within PostgreSQL's connection limit across **all apps and workers**—do not simply maximize it.
 
-**Các giá trị trên không phải “bộ số chuẩn HA”.** Ví dụ `socketTimeout=60` có thể cắt một câu SQL dài hơn 60 giây; workload chạy `COPY`/đọc cursor lâu cần hiệu chỉnh phù hợp. Tạo timeout theo ngân sách RTO/latency mà vẫn tránh cắt transaction hợp lệ.
+**These values are not a "universal HA preset."** For example, `socketTimeout=60` aborts SQL statements running longer than 60 seconds; workloads running `COPY` or long cursors need appropriate tuning. Align timeouts with your RTO/latency budget while avoiding premature aborts of valid transactions.
 
-Trong môi trường hỗn hợp, `spring.batch.jdbc.initialize-schema=never` giúp tránh việc nhiều node cùng chạy DDL khi startup. Schema metadata phải được deploy bằng migration đúng version; `DB availability` không có nghĩa schema đã tương thích.
+In multi-node deployments, `spring.batch.jdbc.initialize-schema=never` prevents multiple nodes from racing DDL at startup. Deploy metadata schemas via versioned migrations; `DB availability` does not mean schema compatibility.
 
-### 6.3. Khi nào làm mới pool?
+### 6.3. When Should the Pool Be Refreshed?
 
-Sau khi HA controller đã promote và route tới primary hợp lệ:
+After the HA controller promotes and routes to a valid primary:
 
-1. Các connection cũ từng trỏ đến primary chết có thể trả lỗi ngay khi được dùng.
-2. HikariCP thường kiểm tra và loại connection hỏng; tạo connection mới qua pgJDBC/endpoint.
-3. Hệ thống có thể cần **soft eviction/refresh pool** nếu hạ tầng routing giữ connection lỗi hoặc đổi role giữa phiên (thực hiện theo cơ chế vận hành có kiểm soát).
-4. Không xóa session/connection đang hoạt động một cách tùy tiện khi chưa xác nhận primary cũ đã bị fence; có thể làm tăng số transaction outcome unknown.
+1. Stale connections pointing to the dead primary may error immediately upon use.
+2. HikariCP normally validates and evicts broken connections, creating fresh ones via pgJDBC/endpoint.
+3. The system may require **soft eviction / pool refresh** if routing infrastructure holds stale sessions or flips roles mid-session (executed through controlled operational tooling).
+4. Never forcibly purge active sessions/connections before confirming the old primary is fenced; doing so increases `commit outcome UNKNOWN` transactions.
 
-Sau khi kết nối lại, hãy kiểm tra **read-write thực tế** bằng truy vấn giám sát từ cùng đường kết nối và thử một giao dịch ghi kiểm soát phù hợp quyền; không chỉ kiểm tra TCP port đang mở.
+After reconnecting, verify **actual read-write capability** using a probe query over the same connection path and a controlled permission-appropriate write—not merely an open TCP port.
 
-### 6.4. Health check không phải kết quả nghiệp vụ
+### 6.4. Health Checks Are Not Business Outcomes
 
-Các mức độ kiểm tra:
+Verification levels:
 
-| Check | Nó chứng minh | Nó không chứng minh |
+| Check | What It Proves | What It Does Not Prove |
 | --- | --- | --- |
-| TCP connect tới DB endpoint | Có service trả lời trên cổng | Đây là primary đúng hoặc DB cho ghi |
-| `SELECT 1` | Có thể thực hiện một truy vấn đọc | Metadata schema writable, transaction cũ đã biết kết quả |
-| `SELECT pg_is_in_recovery()` | Node PostgreSQL đang trong recovery/standby hay primary tại thời điểm query | Không có split-brain ở node khác |
-| Kiểm tra quyền ghi + schema + sequence | App có thể thực hiện đường ghi metadata mới | Business operations cũ không bị lặp/mất |
-| Đối soát operation ledger + `JobRepository` | Có bằng chứng về các commit đã bền và checkpoint | Các hệ thống bên ngoài DB chưa chắc nhất quán |
+| TCP connect to DB endpoint | Something listens on that port | That it is the right primary or writable |
+| `SELECT 1` | A read query can execute | That the metadata schema is writable or prior TX outcomes are known |
+| `SELECT pg_is_in_recovery()` | Whether the PostgreSQL node is in standby/recovery vs. primary at query time | That no split-brain exists elsewhere |
+| Write privilege + schema + sequence check | App can perform fresh metadata writes | That prior business operations weren't lost or duplicated |
+| Reconciling operation ledger + `JobRepository` | Evidence of durable commits and checkpoints | That systems outside the DB are consistent |
 
-Vì failover còn có giai đoạn role-change chưa ổn định, readiness của manager nên chỉ bật khi đã có **primary hợp lệ, metadata schema truy cập đúng và các phụ thuộc tối thiểu sẵn sàng**. Không cho scheduler phóng job mới chỉ vì một probe ngắn ngủi trả `SELECT 1` thành công.
+Because failover includes transitional role changes, enable manager readiness only once **a valid primary, accessible metadata schema, and minimum dependencies are ready**. Never let a scheduler launch new jobs purely because a brief probe succeeded with `SELECT 1`.
 
-## 7. `JobRepository` khi database primary mất kết nối
+## 7. `JobRepository` When the Primary Database Disconnects
 
-Spring Batch lưu `JobInstance`, `JobExecution`, `StepExecution` và `ExecutionContext` trong JDBC `JobRepository`. Đây là **metadata dùng để restart**, không phải cache có thể xóa khi DB lỗi.
+Spring Batch stores `JobInstance`, `JobExecution`, `StepExecution`, and `ExecutionContext` in the JDBC `JobRepository`. This is **restart metadata**, not an expendable cache to wipe during a DB outage.
 
-Một số điểm commit cần chú ý:
+Key commit points to note:
 
-1. Repository tạo `JobExecution` khi launch job.
-2. Step được tạo và cập nhật `STATUS`/counters và context ở các mốc của vòng đời/chunk.
-3. Repository sử dụng transaction và cơ chế optimistic locking thông qua `VERSION` để phát hiện cập nhật cạnh tranh.
-4. Khi manager/worker process chết đột ngột, có thể còn `JobExecution` hoặc `StepExecution` ở trạng thái `STARTED` vì không ai kịp cập nhật trạng thái cuối.
+1. The repository creates a `JobExecution` on job launch.
+2. Steps are created and update `STATUS`, counters, and contexts at lifecycle and chunk boundaries.
+3. The repository uses transactions and optimistic locking via `VERSION` to detect concurrent updates.
+4. When a manager or worker process dies abruptly, a `JobExecution` or `StepExecution` may remain `STARTED` because nothing updated its terminal status.
 
-Nếu metadata DB bị failover **asynchronous và mất WAL**, một checkpoint đã được báo thành công trước đó có thể không tồn tại ở primary mới. Khi job restart, reader có thể bắt đầu từ vị trí cũ; nếu writer không idempotent, side effect có thể xảy ra lần hai.
+If the metadata DB fails over **asynchronously with WAL loss**, a previously reported checkpoint may not exist on the new primary. On job restart, readers may resume from an earlier offset; if writers aren't idempotent, side effects can run twice.
 
-### 7.1. Các bảng cần xem
+### 7.1. Tables to Inspect
 
-| Bảng | Lý do kiểm tra sau failover |
+| Table | Why Inspect After Failover |
 | --- | --- |
-| `BATCH_JOB_INSTANCE` | Xác định job logic theo identifying `JobParameters` |
-| `BATCH_JOB_EXECUTION` | Biết attempt trước có `FAILED`, `STARTED`, `STOPPED` hay `COMPLETED` |
-| `BATCH_STEP_EXECUTION` | Số read/write/commit/rollback và trạng thái từng step/partition |
-| `BATCH_JOB_EXECUTION_PARAMS` | Tránh restart sai JobInstance do đổi identifying params |
-| `BATCH_JOB_EXECUTION_CONTEXT` | Kiểm tra state cấp job như manifest/watermark |
-| `BATCH_STEP_EXECUTION_CONTEXT` | Kiểm tra reader checkpoint, partition bounds, state step |
+| `BATCH_JOB_INSTANCE` | Identify logical job via identifying `JobParameters` |
+| `BATCH_JOB_EXECUTION` | See whether prior attempt ended `FAILED`, `STARTED`, `STOPPED`, or `COMPLETED` |
+| `BATCH_STEP_EXECUTION` | Read/write/commit/rollback counts and per-step/partition status |
+| `BATCH_JOB_EXECUTION_PARAMS` | Avoid restarting the wrong `JobInstance` due to changed identifying params |
+| `BATCH_JOB_EXECUTION_CONTEXT` | Inspect job-level state such as manifest/watermarks |
+| `BATCH_STEP_EXECUTION_CONTEXT` | Inspect reader checkpoints, partition bounds, and step state |
 
-**Không có `BATCH_CHUNK` mặc định** ghi nhận mọi chunk. Metadata không tự xác nhận một khoản thanh toán đã trừ tiền đúng một lần, và `READ_COUNT/WRITE_COUNT` có thể không bằng số thay đổi nghiệp vụ thực sự sau replay.
+**There is no built-in `BATCH_CHUNK` table** tracking every chunk. Metadata alone never proves a payment was debited strictly once, and `READ_COUNT/WRITE_COUNT` may diverge from real business mutations after replays.
 
-### 7.2. `STARTED` còn sót sau crash: đừng restart mù
+### 7.2. Leftover `STARTED` After Crash: Never Blind-Restart
 
-Spring Batch **5.2** mô tả: khi process bị kill hoặc máy chết, repository có thể không biết job đã kết thúc và tiếp tục giữ `STATUS=STARTED`; trạng thái này không tự restart được như execution đã `FAILED`. Runbook khôi phục cần:
+Spring Batch **5.2** documents that when a process is killed or a machine crashes, the repository may not know the job terminated and leave `STATUS=STARTED`; such an execution cannot simply restart like a `FAILED` execution. Your recovery runbook must:
 
-- Xác định process/controller cũ **chắc chắn không còn chạy**; fence scheduler/manager cũ nếu cần.
-- Xác minh business DB đã commit đến đâu và request/reply nào còn in-flight.
-- Kiểm tra `ExecutionContext` còn hợp lệ và nguồn đọc vẫn là snapshot/manifest ban đầu.
-- Sau khi có quyền phê duyệt và bằng chứng, **chọn chính sách recovery cho execution cũ** theo công cụ/quy trình Spring Batch 5.2; tài liệu 5.2 nêu việc đánh dấu `FAILED` hoặc `ABANDONED` là quyết định vận hành/nghiệp vụ, không thể tự động tùy tiện.
-- Chỉ restart **cùng `JobInstance`** khi dữ liệu restart được xác minh; nếu không, cần một quy trình rerun/compensate riêng thay vì tạo JobInstance mới để “vượt lỗi”.
+- Confirm the old process/controller is **definitely no longer running**; fence old schedulers/managers if needed.
+- Verify how far the business DB committed and which requests/replies remain in flight.
+- Confirm `ExecutionContext` remains valid and the read source still matches the original snapshot/manifest.
+- With proper authorization and evidence, **select the recovery policy for the stale execution** using Spring Batch 5.2 tooling/procedures; the 5.2 docs note that marking `FAILED` or `ABANDONED` is an operational/business decision, not something to automate recklessly.
+- Restart **the same `JobInstance`** only once restartability data is verified; otherwise run a dedicated rerun/compensation workflow instead of creating a new `JobInstance` to "bypass the error."
 
-**Không sửa bừa `STATUS`, `VERSION`, `WRITE_COUNT` hoặc serialized context bằng SQL để job chạy lại.** Nếu buộc có sửa metadata được hỗ trợ bởi runbook, phải kiểm tra đồng thời job/step state, archive bản gốc và đảm bảo không có writer sống; thao tác cần được kiểm soát bởi người chịu trách nhiệm vận hành.
+**Never arbitrarily edit `STATUS`, `VERSION`, `WRITE_COUNT`, or serialized context in SQL to force a rerun.** If metadata adjustment is ever required by an approved runbook, inspect job and step states together, archive originals, confirm zero live writers exist, and keep execution under accountable operational control.
 
-### 7.3. `JobParameters` là một phần của quyết định restart
+### 7.3. `JobParameters` Are Part of the Restart Decision
 
-Ví dụ job `settleOrders` có identifying parameters:
+Suppose job `settleOrders` has identifying parameters:
 
 ```text
 businessDate=2026-11-26
@@ -272,19 +272,19 @@ tenantId=7
 snapshotId=manifest-v3
 ```
 
-Restart **cùng** ba giá trị nhận dạng nếu chúng đã được chọn làm identifying `JobParameters`. Nếu scheduler tự sinh `runId=UUID` mới và đánh dấu nó identifying mỗi lần khởi động, Spring Batch có thể tạo `JobInstance` mới, **không đọc checkpoint cũ**. Một job mới có thể xử lý lại mọi record dù job cũ đã commit một phần.
+Restart with the **exact same** three identifying values if they were configured as identifying `JobParameters`. If a scheduler generates a fresh identifying `runId=UUID` on every launch, Spring Batch creates a brand-new `JobInstance` and **ignores old checkpoints**. The new job may reprocess every record even though the prior run already committed part of them.
 
-Khi cần chạy lại một nghiệp vụ đã `COMPLETED`, phải xác định đó là rerun/version mới hay reconciliation/compensate; không dùng đổi parameter ngẫu nhiên làm cơ chế failover.
+When business truly requires rerunning a `COMPLETED` workload, treat it explicitly as a new rerun/version or reconciliation/compensation—never misuse random parameter changes as a failover mechanism.
 
-### 7.4. Hai launch song song sau failover
+### 7.4. Two Parallel Launches After Failover
 
-Nếu scheduler A và B đều thấy DB phục hồi rồi cùng launch `settleOrders` với cùng identifying parameters, có thể xuất hiện tranh chấp JobInstance/JobExecution. `JobRepository` dùng transaction và isolation cho các thao tác tạo metadata; song **hai scheduler vẫn cần tránh duplicate business effects**, nhất là khi một process cũ chưa bị dừng hoàn toàn.
+If schedulers A and B both notice the DB recover and launch `settleOrders` with identical identifying parameters, `JobInstance`/`JobExecution` contention can occur. `JobRepository` uses transactions and isolation during metadata creation; however, **two schedulers must still be prevented from causing duplicate business effects**, especially if an old process hasn't fully stopped.
 
-Không chỉ dựa vào distributed mutex trong RAM mỗi JVM. Dùng hạ tầng scheduler/leader election có fencing hoặc quy trình launch có tính đơn nhất, cộng với idempotency ở tầng writer.
+Do not rely solely on an in-RAM mutex per JVM. Use scheduler/leader election infrastructure with fencing or single-owner launch semantics, backed by writer-level idempotency.
 
-## 8. Cửa sổ khó nhất: `COMMIT` không rõ thành công hay thất bại
+## 8. The Hardest Window: `COMMIT` Status Unknown
 
-Giả sử worker gửi các câu SQL cập nhật rồi gọi `Connection.commit()`:
+Suppose a worker executes SQL updates and calls `Connection.commit()`:
 
 ```text
 Worker                          PostgreSQL primary
@@ -295,39 +295,39 @@ Worker                          PostgreSQL primary
    |  COMMIT                         |
    |-------------------------------->|
    |                          WAL flush / commit
-   |                             X  primary / network lỗi
+   |                             X  primary / network failure
    |  Socket timeout / connection reset
    |<--------------------------------|
    |
-   |  Worker không nhận ACK COMMIT
-   |  => Chưa biết transaction đã commit hay rollback.
+   |  Worker never receives COMMIT ACK
+   |  => Unknown whether transaction committed or rolled back.
 ```
 
-Lúc này có ít nhất ba khả năng:
+At this moment, at least three possibilities exist:
 
-1. Primary chết **trước khi** commit bền; không có business write.
-2. Primary commit thành công, nhưng response mất; nếu WAL liên quan đã được standby nhận theo điều kiện HA, primary mới có thể có thay đổi đó.
-3. Primary commit nhưng dữ liệu **chưa kịp replicate**; với async failover, primary mới có thể không chứa transaction, dù primary cũ đã từng xác nhận commit cho một client.
+1. Primary died **before** committing durably; no business write occurred.
+2. Primary committed, yet the response was lost; if that WAL reached a standby per HA guarantees, the new primary holds the change.
+3. Primary committed, yet data **had not replicated**; under async failover, the new primary may lack the transaction even if the old primary confirmed commit to a client.
 
-Không thể suy ra chắc chắn từ loại exception hoặc thời điểm log của worker. Một retry nguyên `UPDATE balance = balance + 100` có thể cộng hai lần; không retry lại có thể bỏ sót một khoản ghi.
+You cannot determine the truth from exception class or worker log timestamps. Retrying a raw `UPDATE balance = balance + 100` risks double-crediting; skipping retry risks dropping a posting.
 
-### 8.1. Hợp đồng kết quả có ba trạng thái
+### 8.1. Three-State Outcome Contract
 
-Với mỗi business operation cần phân biệt:
+For each business operation, distinguish:
 
-| Trạng thái | Ý nghĩa | Hành động |
+| State | Meaning | Action |
 | --- | --- | --- |
-| **CONFIRMED_COMMITTED** | Có bằng chứng bền vững rằng operation đã commit trên hệ dữ liệu hiện được công nhận | Không áp dụng lại side effect |
-| **CONFIRMED_NOT_APPLIED** | Theo quy tắc nghiệp vụ và nguồn chân lý đã kiểm tra, operation chắc chắn chưa được áp dụng | Có thể thực hiện lần đầu/tiếp tục |
-| **UNKNOWN** | Không thể xác minh vì failover, replication gap hoặc external side effect | Dừng replay mù; reconcile, quarantine hoặc yêu cầu quyết định nghiệp vụ |
+| **CONFIRMED_COMMITTED** | Durable proof exists that the operation committed on the currently recognized data store | Do not reapply the side effect |
+| **CONFIRMED_NOT_APPLIED** | Per verified business rules and authoritative source, the operation definitely has not been applied | Safe to execute initially / proceed |
+| **UNKNOWN** | Unverifiable due to failover, replication gap, or external side effect | Halt blind replay; reconcile, quarantine, or escalate for business decision |
 
-**Một câu `SELECT COUNT(*)` không phải lúc nào cũng đủ**. Nếu transaction cũ ghi trên primary đã mất nhưng từng gọi API ngân hàng bên ngoài, việc ledger trên primary mới không có row **không chứng minh API chưa thực hiện**. Phải truy vấn hệ thống ngoài theo idempotency key hoặc có audit độc lập.
+**A simple `SELECT COUNT(*)` is not always sufficient.** If the old transaction wrote to a lost primary and also called an external banking API, the absence of a ledger row on the new primary **does not prove the API wasn't called**. Query the external system by idempotency key or consult an independent audit log.
 
-### 8.2. Idempotent writer và ledger trong cùng transaction
+### 8.2. Idempotent Writer and Ledger in the Same Transaction
 
-Với logic DB-only, thiết kế tốt là lưu **operation marker và side effect trong cùng database transaction**. Khi request được xử lý lại trên primary hiện hành, khóa unique khiến lần replay không làm thay đổi dữ liệu lần nữa nếu transaction cũ còn tồn tại.
+For DB-only logic, a strong design persists **an operation marker and the side effect inside the same database transaction**. When replayed on the active primary, the unique key blocks re-applying the mutation if the earlier transaction persisted.
 
-Giả sử nghiệp vụ cộng/trừ một khoản `delta` vào số dư tài khoản, dùng PostgreSQL:
+Suppose business logic adds/subtracts `delta` on an account balance in PostgreSQL:
 
 ```sql
 CREATE TABLE account_balance (
@@ -345,11 +345,11 @@ CREATE TABLE applied_delta (
 );
 ```
 
-`operation_id` là **logical business ID ổn định** do ứng dụng xác định (ví dụ ID sự kiện nguồn đã chốt), không phải `STEP_EXECUTION_ID` hoặc `JMSMessageID`. Một event cùng business meaning phải giữ cùng operation ID qua retry/restart/failover. Nếu operation ID bị dùng lại với amount/tài khoản khác, đó là **vi phạm hợp đồng**, không được âm thầm coi là duplicate hợp lệ.
+`operation_id` is a **stable logical business ID** assigned by the application (such as a fixed source event ID)—not `STEP_EXECUTION_ID` or `JMSMessageID`. An event with the same business meaning must preserve the same operation ID across retries, restarts, and failovers. Reusing an operation ID with a different amount or account is a **contract violation**, never silently treated as a valid duplicate.
 
-### 8.3. Spring Batch worker writer dùng `TransactionTemplate`
+### 8.3. Spring Batch Worker Writer Using `TransactionTemplate`
 
-Mẫu sau dùng Spring Batch 5.2, Spring JDBC, Java 17. `businessJdbcTemplate` và `businessTransactionManager` phải sử dụng **cùng DataSource PostgreSQL**. Processor ở ví dụ phải **không phát sinh side effect**; transaction bao trọn mọi thay đổi dữ liệu trong writer.
+The example below uses Spring Batch 5.2, Spring JDBC, and Java 17. `businessJdbcTemplate` and `businessTransactionManager` must share **the same PostgreSQL `DataSource`**. The processor in this example must **produce zero side effects**; the transaction encompasses all data mutations inside the writer.
 
 ```java
 import java.io.Serializable;
@@ -429,7 +429,7 @@ public class SafeBusinessWriterConfig {
                         throw new IllegalStateException(
                             "Same operation ID with different payload");
                     }
-                    // Duplicate hợp lệ: không cộng/trừ số dư lần nữa.
+                    // Valid duplicate: skip updating balance again.
                 }
             }
         });
@@ -437,39 +437,39 @@ public class SafeBusinessWriterConfig {
 }
 ```
 
-**Vì sao mẫu này chịu được replay?**
+**Why does this pattern tolerate replay?**
 
-- `applied_delta.operation_id` có unique constraint, nên nhiều worker không thể cùng commit hai marker cho một operation.
-- Mỗi transaction mới cố insert marker trước. Nếu marker đã commit, code kiểm tra payload gốc và **không cập nhật account balance**.
-- Nếu marker được insert nhưng cập nhật tài khoản thất bại, **cùng transaction rollback**, không để lại marker “đã làm” cho công việc chưa hoàn tất.
-- Nếu mất kết nối **sau DB commit nhưng trước JDBC nhận ACK**, worker không biết outcome. Khi kết nối mới và replay, unique marker (nếu còn tồn tại trên primary hiện hành) bảo vệ khỏi cộng/trừ lần hai.
-- Nếu async failover **làm mất cả marker lẫn thay đổi account** ở cùng database, replay có thể khôi phục operation trên primary mới; nhưng với **external side effect đã diễn ra**, mẫu này **không đủ** — phải reconcile nguồn ngoài.
+- `applied_delta.operation_id` has a unique constraint, so concurrent workers cannot commit two markers for the same operation.
+- Every new transaction attempts to insert the marker first. If already committed, the code verifies the original payload and **skips updating `account_balance`**.
+- If the marker inserts yet the balance update fails, **the whole transaction rolls back**, leaving no "done" marker for unfinished work.
+- If connectivity drops **after DB commit but before JDBC receives ACK**, the worker doesn't know the outcome. On reconnect and replay, the unique marker (if present on the active primary) prevents double-applying the delta.
+- If async failover **lost both the marker and the account update** in that database, replay cleanly recovers the operation on the new primary; however, for **external side effects that already ran**, this pattern **is insufficient**—reconcile the external system.
 
-Đây là mẫu giáo dục tập trung transaction, chưa tích hợp toàn bộ `Job`/`Step`. Các bean business datasource/transaction manager phải được định nghĩa chính xác trong ứng dụng. Nếu chạy dưới chunk-oriented `Step` vốn đã mở transaction **cùng resource**, `TransactionTemplate` mặc định `REQUIRED` thường tham gia transaction sẵn có thay vì tự mở một transaction tách biệt; phải hiểu propagation và không thêm `REQUIRES_NEW` vô ý.
+This is a transaction-focused teaching snippet rather than a complete `Job`/`Step` setup. Define business datasource/transaction manager beans accurately in your app. When running inside a chunk-oriented `Step` that already opens a transaction on **the same resource**, `TransactionTemplate` with default `REQUIRED` joins the existing transaction rather than opening an isolated one; understand propagation and do not carelessly add `REQUIRES_NEW`.
 
-Trong snippet, `AccountDelta` là record package-private để có thể minh họa cạnh class cấu hình. Khi manager và worker dùng DTO ở nhiều module/package, đặt record này vào **`AccountDelta.java` riêng với `public`** và giữ phiên bản payload/serializer tương thích.
+In this snippet, `AccountDelta` is a package-private record alongside the configuration class for illustration. When managers and workers share DTOs across modules/packages, place the record in a **`public` `AccountDelta.java` file** and keep payload/serializer versions compatible.
 
-### 8.4. Không retry lệnh `COMMIT` trên connection đã hỏng
+### 8.4. Never Retry `COMMIT` on a Broken Connection
 
-Một connection đã đứt không còn là transaction context hợp lệ. Không gọi lại `commit()` trên socket đó rồi suy ra outcome. Cách xử lý:
+A broken connection no longer holds a valid transaction context. Never call `commit()` again on that socket or guess the outcome. Handle it as follows:
 
-1. Đánh dấu kết quả operation là **UNKNOWN** nếu lỗi xảy ra gần mốc commit.
-2. Để connection hỏng được pool loại bỏ; kết nối mới chỉ tới primary được HA controller xác nhận.
-3. Tra cứu operation marker và dữ liệu nghiệp vụ dưới một snapshot nhất quán trên primary mới.
-4. Chỉ **retry toàn logical operation** theo writer idempotent khi chính sách đảm bảo an toàn.
-5. Nếu có external side effects hoặc replication loss không thể đối soát, đưa vào queue kiểm tra thủ công/compensation thay vì phỏng đoán.
+1. Mark the operation outcome **UNKNOWN** if failure occurs near commit time.
+2. Let the pool evict the broken connection; open new connections strictly to the primary confirmed by the HA controller.
+3. Look up the operation marker and business data under a consistent snapshot on the new primary.
+4. **Retry the entire logical operation** through the idempotent writer only when policy guarantees safety.
+5. If external side effects or unverified replication loss exist, route to manual inspection/compensation rather than guessing.
 
-**Không dùng retry vô hạn cho tất cả `SQLException`.** Một số lỗi là syntax/constraint/data-quality lỗi cố định; một số là network/lock timeout tạm thời; trường hợp outcome unknown cần một **decision protocol** chứ không chỉ backoff.
+**Never enable blind infinite retries on all `SQLException`s.** Some errors are permanent syntax/constraint/data-quality failures; some are transient network/lock timeouts; commit-outcome-unknown requires a **decision protocol**, not backoff alone.
 
-## 9. Failover và tính đúng của reader/checkpoint
+## 9. Failover and Reader/Checkpoint Correctness
 
-Ngoài writer, reader cũng bị ảnh hưởng:
+Beyond writers, readers are affected too:
 
-- `JdbcCursorItemReader` giữ cursor/connection trong khi đọc. DB failover có thể cắt cursor, làm step fail; **không có cơ chế chuẩn để giữ cursor JDBC sống qua primary promotion**.
-- `JdbcPagingItemReader` có thể mở lại query, nhưng nếu dataset thay đổi hoặc ordering không ổn định, checkpoint cũ có thể trỏ sai key/offset.
-- Reader theo file có thể không phụ thuộc business DB, nhưng checkpoint nằm trong `JobRepository` vẫn có thể bị lùi hoặc mất vì metadata failover.
+- `JdbcCursorItemReader` holds an open cursor/connection while reading. DB failover breaks the cursor and fails the step; **no standard mechanism keeps a JDBC cursor alive across primary promotion**.
+- `JdbcPagingItemReader` can reopen queries, yet if the dataset mutates or ordering isn't deterministic, old checkpoints can point to wrong keys/offsets.
+- File-based readers may not query the business DB, yet their checkpoints in `JobRepository` can still roll back or disappear on metadata failover.
 
-### 9.1. Đầu vào phải ổn định để restart
+### 9.1. Inputs Must Be Stable for Restart
 
 Anti-pattern:
 
@@ -480,9 +480,9 @@ WHERE processed = FALSE
 ORDER BY id;
 ```
 
-Nếu worker đã đánh dấu các row `processed=TRUE`, tập nguồn của reader sẽ thay đổi sau failover. Restore checkpoint `currentItemCount=1000` và bỏ qua 1000 dòng đầu của **tập kết quả mới** có thể bỏ sót hàng nghìn record.
+If workers already marked rows `processed=TRUE`, the reader's source set shifts after failover. Restoring checkpoint `currentItemCount=1000` and skipping the first 1,000 rows of **the new result set** skips thousands of records.
 
-Đổi sang một phạm vi được chốt giúp dễ lý luận hơn:
+Switching to a fixed boundary makes reasoning deterministic:
 
 ```sql
 SELECT id
@@ -494,114 +494,114 @@ WHERE tenant_id = :tenantId
 ORDER BY id;
 ```
 
-Ở đây `snapshot_id` cần là một **snapshot/manifest thực sự được tạo và quản lý**, không chỉ một nhãn giả. Nếu dữ liệu trong snapshot vẫn sửa/xóa được thì query trên chưa bảo đảm tính bất biến. Với paging theo keyset, checkpoint theo khóa cuối cùng có thể phù hợp, nhưng vẫn cần xác định logic khi ID mới được chèn trong cửa sổ.
+Here `snapshot_id` must represent an **actually created and managed snapshot/manifest**, not a nominal label. If rows inside the snapshot can still be edited or deleted, immutability is broken. For keyset paging, checkpointing by the last seen key works well, though rules are still needed if new IDs can be inserted inside the window.
 
-### 9.2. Mất metadata checkpoint nhưng business data không mất
+### 9.2. Metadata Checkpoint Lost While Business Data Survives
 
-Nếu JobRepository và business DB **hai cluster riêng**:
-
-```text
-T1 Business DB COMMIT item 1..1000.
-T2 Metadata DB ghi checkpoint = 1000.
-T3 Metadata primary chết; standby async chưa nhận checkpoint T2.
-T4 Manager restart; checkpoint trên primary mới chỉ là 900.
-T5 Worker có thể xử lý lại item 901..1000.
-```
-
-Đây là nguyên nhân cần **writer idempotent** ngay cả khi reader/step config restart đúng. Không thể kết luận metadata “hỏng” chỉ vì nó đứng sau business DB; RPO khác nhau có thể tạo chênh lệch. Trước restart, đối soát và chấp nhận replay có kiểm soát.
-
-### 9.3. Mất business data nhưng metadata còn checkpoint mới
-
-Chiều ngược lại nghiêm trọng hơn:
+If `JobRepository` and business DB run on **two separate clusters**:
 
 ```text
-T1 Business DB COMMIT item 1..1000 ở primary cũ.
-T2 Metadata checkpoint = 1000 được lưu bền ở cluster khác.
-T3 Business primary chết; standby async chỉ có data tới item 900.
-T4 Manager restart từ checkpoint 1000.
-T5 Item 901..1000 có thể bị bỏ sót hoàn toàn.
+T1 Business DB COMMITs items 1..1000.
+T2 Metadata DB writes checkpoint = 1000.
+T3 Metadata primary dies; async standby missed checkpoint T2.
+T4 Manager restarts; checkpoint on new metadata primary is only 900.
+T5 Worker may reprocess items 901..1000.
 ```
 
-**Idempotency không tự sửa gap này**, vì item 901..1000 không còn được replay. Cần **reconciliation độc lập** giữa source manifest và dữ liệu/operation ledger trên primary mới, cùng cơ chế bù/lập job phục hồi các item thiếu. Nếu RPO nghiệp vụ không chấp nhận trường hợp này, kiến trúc phải tăng bảo đảm durability/đồng bộ commit hoặc dùng phương án phát hành dữ liệu theo phiên bản.
+This is why **idempotent writers** are mandatory even when readers/steps are configured cleanly for restart. Do not conclude metadata is "corrupt" merely because it lags behind the business DB; differing RPOs cause divergence. Reconcile before restart and permit controlled replay.
 
-## 10. Ảnh hưởng tới từng mô hình scale Spring Batch
+### 9.3. Business Data Lost While Metadata Keeps the Newer Checkpoint
 
-### 10.1. Multi-threaded step trên một JVM
+The reverse direction is far more severe:
 
-Nhiều thread cùng dùng một pool và một `StepExecution` logic. Khi DB failover, các thread có thể nhận lỗi đồng thời; một số đã commit chunk trước đó, một số đang rollback, một số mất kết nối đúng lúc commit.
+```text
+T1 Business DB COMMITs items 1..1000 on old primary.
+T2 Metadata checkpoint = 1000 persists durably on another cluster.
+T3 Business primary dies; async standby holds data only through item 900.
+T4 Manager restarts from checkpoint 1000.
+T5 Items 901..1000 may be silently skipped altogether.
+```
 
-- Không để mỗi thread tự khởi chạy **một JobInstance mới** để tiếp tục, vì checkpoint/chunk ownership có thể bị phân mảnh.
-- Reader/processor/writer phải thread-safe nếu dùng chung instance; stateful reader có thể mất tính đúng restart khi nhiều thread cập nhật thứ tự đọc.
-- Pool cạn trong thời gian HA chuyển vai trò có thể làm nhiều thread đồng loạt timeout; retry cần backoff/jitter và hạn mức đồng thời để tránh **reconnect storm**.
+**Idempotency cannot fix this gap**, because items 901..1000 are never replayed. You need **independent reconciliation** between the source manifest and the data/operation ledger on the new primary, plus a repair/backfill job for missing items. If business RPO cannot tolerate this risk, strengthen durability/synchronous commit guarantees or adopt versioned dataset publishing.
 
-### 10.2. Parallel steps
+## 10. Impact Across Spring Batch Scaling Models
 
-Các step chạy song song có transaction và trạng thái riêng. Nếu step A đã `COMPLETED` còn step B fail khi DB chuyển vai trò, retry toàn job không có nghĩa step A tự rollback. Spring Batch flow/restart có thể bỏ qua step hoàn tất theo metadata còn hiệu lực, nhưng những side effect đã commit cần đối soát nếu RPO của metadata/business DB khác nhau.
+### 10.1. Single-JVM Multi-Threaded Step
 
-### 10.3. Local/remote partitioning
+Multiple threads share one pool and one logical `StepExecution`. During DB failover, threads fail concurrently: some committed earlier chunks, some are rolling back, and some drop mid-commit.
 
-Manager phân chia `ExecutionContext` thành các partition ổn định (ID range, file, tenant). Worker step có transaction/chunk checkpoint riêng trong `JobRepository`.
+- Never let individual threads launch **new `JobInstance`s** to continue, as that fragments checkpoints and chunk ownership.
+- Readers, processors, and writers must be thread-safe when shared; stateful readers can lose restart correctness when concurrent threads mutate read positions.
+- Pool exhaustion during HA role switchover can trigger simultaneous thread timeouts; retries need backoff/jitter and concurrency caps to avoid a **reconnect storm**.
 
-Khi failover:
+### 10.2. Parallel Steps
 
-1. Worker đang ghi có thể mất connection và fail chunk.
-2. `StepExecution` có thể vẫn `STARTED` nếu worker chết trước khi repository lưu trạng thái lỗi.
-3. Worker/manager khác không được tự chạy lại **cùng partition** khi chưa xác định owner trước đã dừng/fenced.
-4. Khi restart, giữ nguyên mapping `partitionName → scope` và snapshot nguồn. **Không tính lại `MIN/MAX` hoặc thay gridSize tùy ý** để bù máy bị lỗi.
-5. Nếu worker commit business DB rồi mất checkpoint, replay có thể xảy ra; writer idempotent là lớp bảo vệ bắt buộc cho side effect nhạy cảm.
+Parallel steps run independent transactions and state. If Step A reached `COMPLETED` while Step B failed during DB role switchover, retrying the job does not automatically roll back Step A. Spring Batch restart flows skip completed steps per valid metadata, yet already-committed side effects require reconciliation if metadata and business DB RPOs differ.
 
-Với remote partitioning, metadata repository phải được tất cả thành phần **nhìn thấy nhất quán** theo mô hình framework. Mỗi worker tự dùng H2 in-memory riêng không phải là một JobRepository phân tán bền vững.
+### 10.3. Local/Remote Partitioning
 
-### 10.4. Remote chunking
+The manager slices `ExecutionContext` into stable partitions (ID ranges, files, tenants). Worker steps maintain their own transaction/chunk checkpoints in `JobRepository`.
 
-Manager gửi `ChunkRequest<T>` qua request queue; worker ghi DB và gửi `ChunkResponse`. Có thêm các mốc **broker delivery ACK**, **DB commit**, **reply publish** và **manager reply ACK**. Database failover ở phía worker có thể gây:
+During failover:
+
+1. Active workers can lose connections and fail chunks.
+2. `StepExecution` may remain `STARTED` if a worker dies before persisting failure status.
+3. No other worker or manager may rerun **the same partition** until the previous owner is confirmed stopped/fenced.
+4. On restart, keep the exact `partitionName → scope` mapping and source snapshot. **Never recompute `MIN/MAX` or change `gridSize` arbitrarily** to compensate for a failed node.
+5. If a worker commits to the business DB and loses its checkpoint, replay can happen; idempotent writers are mandatory for sensitive side effects.
+
+With remote partitioning, the metadata repository must be **consistently visible** to all components per framework design. Each worker using its own private in-memory H2 is not a durable distributed `JobRepository`.
+
+### 10.4. Remote Chunking
+
+The manager dispatches `ChunkRequest<T>` over a request queue; workers write to the DB and return `ChunkResponse`. This introduces additional checkpoints: **broker delivery ACK**, **DB commit**, **reply publish**, and **manager reply ACK**. Worker-side DB failover can cause:
 
 ```text
 Broker -> Worker A: ChunkRequest(seq=17)
-Worker A -> Business DB: COMMIT (kết quả chưa rõ vì failover)
-Worker A -> Broker: chưa ACK / chưa gửi reply
-Broker -> Worker B: redeliver seq=17
-Worker B -> Business DB mới: kiểm tra idempotency rồi xử lý
+Worker A -> Business DB: COMMIT (outcome unclear due to failover)
+Worker A -> Broker: unACKed / reply not yet sent
+Broker -> Worker B: redelivers seq=17
+Worker B -> New Business DB: checks idempotency then handles
 Worker B -> Manager: ChunkResponse(seq=17)
 ```
 
-Một request có thể được giao lại **dù worker A đã commit**. Nếu `ChunkResponse` bị mất hoặc reply đi vào `QueueChannel` RAM rồi manager chết, metadata `JobRepository` cũng có thể không biết outcome. Thiết kế cần durable reply/recovery, correlation đúng manager/run, idempotent writer và kiểm soát stale request/reply sau failover.
+A request can be redelivered **even though Worker A committed**. If `ChunkResponse` is lost or lands in an in-memory `QueueChannel` before the manager crashes, `JobRepository` misses the outcome too. Design for durable replies/recovery, accurate job/run correlation, idempotent writers, and stale request/reply filtering post-failover.
 
-**Không để hai manager cạnh tranh nhận reply cùng một queue chung** nếu thiếu selector/router bảo đảm response thuộc đúng job. `JMSCorrelationID` hay header `correlationId` không tự chọn đúng consumer khi middleware chỉ dùng cơ chế competing consumers.
+**Never let two managers compete on one shared reply queue** without selectors/routers ensuring responses reach the owning job. `JMSCorrelationID` or a `correlationId` header does not automatically target the right consumer when middleware runs competing consumers.
 
-### 10.5. Remote chunking không tự chịu được RPO mismatch
+### 10.5. Remote Chunking Does Not Automatically Survive RPO Mismatch
 
-Nếu request/reply queue được lưu bền trên broker riêng nhưng **business DB failover làm mất một số commit**, manager có thể đã nhận `ChunkResponse(success=true)` cho dữ liệu không còn trên primary mới. Trong trường hợp này, **replay chỉ các request chưa nhận response không đủ**. Reconciliation nguồn–đích sau failover là bước bắt buộc khi RPO của business DB cho phép mất dữ liệu.
+If request/reply queues persist durably on a separate broker while **a business DB failover loses some commits**, the manager may have already received `ChunkResponse(success=true)` for data no longer present on the new primary. In this case, **replaying only requests without responses is insufficient**. Post-failover source-to-target reconciliation is mandatory whenever the business DB's RPO allows data loss.
 
-## 11. Thiết kế restart theo ba trạng thái dữ liệu
+## 11. Designing Restarts Around Three Data Truths
 
-Tại thời điểm recovery, hãy xét ba nguồn chân lý:
+At recovery time, consult three sources of truth:
 
-1. **Source manifest/snapshot:** những logical operations *phải* có.
-2. **Business DB/operation ledger:** những logical operations hiện *đã commit* trên primary hợp lệ.
-3. **JobRepository/broker:** framework và message infrastructure *tin rằng* những công việc nào đã hoàn thành hoặc còn pending.
+1. **Source manifest/snapshot:** logical operations that *should* exist.
+2. **Business DB/operation ledger:** logical operations currently *committed* on the valid primary.
+3. **JobRepository/broker:** what the framework and messaging layer *believe* is finished or pending.
 
-Ví dụ bảng đối soát:
+Example reconciliation table:
 
-| Source manifest | Ledger trên primary mới | Batch metadata | Quyết định gợi ý |
+| Source Manifest | Ledger on New Primary | Batch Metadata | Recommended Decision |
 | --- | --- | --- | --- |
-| Có op-001 | Có op-001, payload khớp | `COMPLETED` | Không làm lại |
-| Có op-002 | Có op-002, payload khớp | `FAILED`/checkpoint cũ | Cho phép replay **idempotent** để cập nhật metadata |
-| Có op-003 | Không có op-003 | `FAILED`/chưa checkpoint | Có thể chạy lại nếu không có side effect ngoài DB chưa đối soát |
-| Có op-004 | Không có op-004 | `COMPLETED`/checkpoint đã qua | **Phát hiện gap**; cần job repair/reconciliation, không chỉ restart từ checkpoint |
-| Không có op-005 | Có op-005 | Bất kỳ | Có thể là operation ngoài scope hoặc manifest cũ; điều tra ownership |
-| Có op-006 | Không chắc vì external API timeout | Bất kỳ | `UNKNOWN`; đối soát với external system bằng operation key |
+| Has op-001 | Has op-001, payload matches | `COMPLETED` | Do nothing |
+| Has op-002 | Has op-002, payload matches | `FAILED` / older checkpoint | Allow **idempotent** replay to catch up metadata |
+| Has op-003 | Missing op-003 | `FAILED` / uncheckpointed | Safe to rerun if no unreconciled external side effects exist |
+| Has op-004 | Missing op-004 | `COMPLETED` / checkpoint passed | **Gap detected**; run repair/reconciliation job rather than checkpoint restart alone |
+| Lacks op-005 | Has op-005 | Any | Possibly out-of-scope op or stale manifest; investigate ownership |
+| Has op-006 | Uncertain due to external API timeout | Any | `UNKNOWN`; reconcile against external system via operation key |
 
-**Đừng tự suy luận từ một trong ba nguồn độc lập.** Sau RPO mismatch, metadata có thể đứng trước hoặc sau business data. Thiết kế tốt lưu logical operation ID ổn định, cho phép rebuild/so sánh manifest với ledger và thực hiện repair có kiểm soát.
+**Never draw conclusions from just one of the three sources.** After an RPO mismatch, metadata can lead or lag behind business data. Sound designs store stable logical operation IDs, support comparing manifests against ledgers, and run controlled repairs.
 
-### 11.1. SQL đối soát minh họa (PostgreSQL)
+### 11.1. Illustrative Reconciliation SQL (PostgreSQL)
 
-Giả sử có `batch_manifest(batch_key, operation_id)` và `applied_delta(operation_id,...)`. Đây là **bảng nghiệp vụ riêng**, không phải schema chuẩn Spring Batch:
+Assume `batch_manifest(batch_key, operation_id)` and `applied_delta(operation_id,...)`. These are **custom business tables**, not built-in Spring Batch tables:
 
 ```sql
--- Những operation được yêu cầu nhưng không có marker trên
--- primary business DB hiện tại. Chưa đủ để kết luận bên ngoài
--- (ví dụ API ngân hàng) chưa nhận side effect.
+-- Operations required by manifest but missing markers on the
+-- current primary business DB. Not sufficient alone to prove
+-- external systems (e.g. banking APIs) never received side effects.
 SELECT m.operation_id
 FROM batch_manifest m
 LEFT JOIN applied_delta a
@@ -611,67 +611,67 @@ WHERE m.batch_key = :batchKey
 ORDER BY m.operation_id;
 ```
 
-Nếu manifest và ledger nằm trên **hai DB khác nhau**, truy vấn join trực tiếp không còn đúng hạ tầng; cần xuất snapshot/đối soát qua service hoặc một kho dữ liệu riêng với consistency rules được định nghĩa. Không hứa transaction cross-database chỉ bằng việc viết một câu JOIN.
+If manifest and ledger live in **two separate databases**, a direct SQL JOIN no longer spans the infrastructure; export snapshots or reconcile via a service/data store with explicit consistency rules. Never imply cross-database transactions simply by writing a JOIN.
 
-### 11.2. Staging + publish khi không thể chấp nhận dữ liệu nửa vời
+### 11.2. Staging + Publish When Partial Data Cannot Be Exposed
 
-Một hướng thiết kế là worker ghi vào **staging dataset gắn `batchRunId`**, kiểm tra completeness/uniqueness sau khi mọi worker hoàn tất, rồi chuyển con trỏ “current published version” bằng **một thao tác công bố có transaction/atomicity phù hợp**.
+One design writes worker outputs into a **staging dataset tagged with `batchRunId`**, verifies completeness and uniqueness once all workers finish, and flips a "current published version" pointer via **an appropriately atomic/transactional publish step**.
 
-Khi failover giữa job, dữ liệu staging có thể dở dang nhưng người tiêu dùng chưa thấy phiên bản mới. Restart/reconcile staging trước khi publish. Cách này không miễn trừ yêu cầu failover của DB hay idempotency, nhưng **giảm rủi ro công bố một tập kết quả thiếu**.
+If failover occurs mid-job, staging data may be partial while consumers never see the incomplete version. Restart/reconcile staging before publishing. This does not eliminate DB failover or idempotency requirements, yet **greatly lowers the risk of exposing partial datasets**.
 
-## 12. Runbook database failover dành cho đội vận hành Batch
+## 12. Database Failover Runbook for Batch Operations
 
-Một runbook tốt cần phân biệt **phản ứng ngay khi sự cố diễn ra** với **khởi chạy lại job sau khi dữ liệu đã được xác minh**. Các bước dưới đây là khung tham khảo, điều chỉnh theo RPO/RTO và hệ HA của tổ chức.
+A good runbook separates **immediate incident containment** from **relaunching jobs after data verification**. The steps below provide a reference framework—adapt them to your RPO/RTO and HA architecture.
 
-### Pha A — Phát hiện và giới hạn tác động
+### Phase A — Detect and Limit Blast Radius
 
-1. Bật cảnh báo khi DB writer endpoint không nhận ghi, connection errors tăng, replication lag cao hoặc `JobRepository` transaction thất bại.
-2. Tạm **đóng luồng launch job mới** (scheduler gate). Đừng để nhiều scheduler đồng thời start/restart một JobInstance khi HA còn chuyển vai trò.
-3. Ghi lại mốc thời gian, các job/partition đang chạy, `jobExecutionId`, container/node đang hoạt động, các chunk/request pending.
-4. Không tự kill toàn bộ cluster ngay nếu runbook chưa xác định ranh giới — kill không chọn lọc có thể tạo thêm nhiều `commit outcome UNKNOWN`.
-5. Phân loại: metadata DB lỗi, business DB lỗi, cả hai hay chỉ một network partition phía ứng dụng.
+1. Alert when DB writer endpoints stop accepting writes, connection errors surge, replication lag spikes, or `JobRepository` transactions fail.
+2. Temporarily **close the new-job launch gate** (scheduler gate). Never let multiple schedulers start/restart a `JobInstance` concurrently while HA transitions roles.
+3. Record timestamps, running jobs/partitions, `jobExecutionId`s, active containers/nodes, and pending chunks/requests.
+4. Never blindly kill the entire cluster before the runbook scopes the boundary—indiscriminate kills create more `commit outcome UNKNOWN` transactions.
+5. Classify: metadata DB failure, business DB failure, both, or an application-side network partition.
 
-### Pha B — DB HA controller phục hồi quyền ghi
+### Phase B — DB HA Controller Restores Write Authority
 
-1. DBA/HA controller xác nhận primary cũ không còn quyền nhận ghi (**fencing**).
-2. Đánh giá replica candidate, WAL/replication position và mức mất dữ liệu tối đa có thể xảy ra.
-3. Promote candidate theo quy trình được phê duyệt; **không tự chạy `pg_promote()` chỉ vì một app timeout**.
-4. Chuyển write endpoint/route sang primary mới. Kiểm tra không còn split-brain.
-5. Xác nhận schema metadata, sequence, migrations và quyền ứng dụng còn đủ.
-6. Bảo đảm backup/WAL/archive và phương án tạo standby mới; failover một lần có thể để hệ chỉ còn **một primary không có dự phòng**.
+1. DBA/HA controller confirms the old primary can no longer accept writes (**fencing**).
+2. Evaluate candidate replicas, WAL/replication positions, and maximum possible data loss.
+3. Promote candidate via approved procedures; **never run `pg_promote()` manually just because an app timed out**.
+4. Switch write endpoints/routes to the new primary. Verify zero split-brain.
+5. Verify metadata schemas, sequences, migrations, and app privileges remain intact.
+6. Restore backups/WAL archiving and provision a new standby; a single failover often leaves **a lone primary with no redundancy**.
 
-### Pha C — Ổn định kết nối trước khi mở Batch
+### Phase C — Stabilize Connectivity Before Reopening Batch
 
-1. Kiểm tra JDBC tạo connection mới từ chính network/container của manager và worker.
-2. Xác nhận node phục vụ hiện là primary; không cho repository write qua replica.
-3. Chờ HikariCP evict các connection cũ hoặc thực hiện pool refresh có kiểm soát.
-4. Kiểm tra error rate, pool waiting threads, DB locks, CPU, WAL và replication state.
-5. Chỉ bật lại traffic vừa đủ để kiểm tra, không mở đồng thời toàn bộ worker nếu DB mới đang phục hồi cache/index hoặc thiếu standby.
+1. Verify JDBC opens new connections from actual manager and worker networks/containers.
+2. Confirm the serving node is primary; never allow repository writes against a replica.
+3. Wait for HikariCP to evict stale connections or trigger a controlled pool refresh.
+4. Monitor error rates, pool waiting threads, DB locks, CPU, WAL, and replication state.
+5. Re-enable minimal verification traffic first; do not unleash full worker concurrency while the new DB warms caches/indexes or lacks a standby.
 
-### Pha D — Đối soát và quyết định restart
+### Phase D — Reconcile and Decide on Restart
 
-1. Lấy danh sách JobInstance/JobExecution/StepExecution bị ảnh hưởng và trạng thái metadata hiện có.
-2. Xác minh **execution cũ thực sự dừng**; kiểm soát leader/scheduler/worker ownership trước khi restart.
-3. Xem các `STARTED` còn treo và xác định quy trình xử lý metadata theo Spring Batch 5.2; không sửa `STATUS` ngẫu hứng.
-4. So manifest nguồn với operation ledger và dữ liệu đích. Gắn nhãn committed/not-applied/unknown.
-5. Phân loại request/reply cũ trong broker, redelivery và DLQ nếu dùng remote chunking.
-6. Nếu checkpoint còn hợp lệ và writer idempotent, restart **đúng JobInstance**; nếu ledger thiếu operation đã vượt checkpoint, chạy repair/reconciliation riêng.
-7. Không để các operation **UNKNOWN** được tự động replay gây trùng side effect ngoài DB.
+1. List affected `JobInstance`/`JobExecution`/`StepExecution` records and current metadata statuses.
+2. Confirm **old executions truly stopped**; enforce leader/scheduler/worker ownership before restarting.
+3. Inspect stale `STARTED` records and apply Spring Batch 5.2 metadata recovery procedures—never flip `STATUS` ad-hoc.
+4. Compare source manifest against operation ledger and target data. Label items committed/not-applied/unknown.
+5. Classify old broker requests/replies, redeliveries, and DLQs if using remote chunking.
+6. If checkpoints are valid and writers are idempotent, restart **the exact `JobInstance`**; if the ledger lacks operations past the checkpoint, run dedicated repair/reconciliation.
+7. Never auto-replay **UNKNOWN** operations if doing so risks duplicate external non-DB side effects.
 
-### Pha E — Mở lại workload và hoàn tất sự cố
+### Phase E — Reopen Workload and Close Incident
 
-1. Khôi phục worker concurrency từ thấp lên cao; giám sát pool, lock wait, WAL và broker backlog.
-2. Kiểm tra job hoàn tất theo metadata và **đối soát số logical operations duy nhất**.
-3. Ghi nhận RTO thực tế, RPO quan sát được, số operation recovered/unknown, số lần worker retry.
-4. Tạo lại standby, chạy backup kiểm tra và chốt postmortem: nguyên nhân gốc, thiếu sót fencing, timeout, runbook.
+1. Ramp worker concurrency gradually from low to target; monitor pools, lock waits, WAL, and broker backlogs.
+2. Confirm job completion in metadata and **reconcile unique logical operation counts**.
+3. Record actual RTO, observed RPO, recovered/unknown operation counts, and worker retry counts.
+4. Rebuild standby capacity, run backup checks, and write the postmortem: root cause, fencing gaps, timeouts, and runbook updates.
 
-**Điểm quyết định:** trạng thái “DB healthy” kết thúc pha C, **không thay thế pha D**. Đưa job chạy lại khi chưa biết business commits có thể tạo lỗi khó phục hồi hơn sự cố mất kết nối ban đầu.
+**Decision gate:** "DB healthy" concludes Phase C; it **never replaces Phase D**. Relaunching jobs before knowing business commit state can cause harder-to-fix corruption than the original outage.
 
-## 13. SQL giám sát PostgreSQL và Spring Batch sau failover
+## 13. PostgreSQL and Spring Batch Monitoring SQL Post-Failover
 
-Các truy vấn dưới đây chỉ dùng để **quan sát**, không tự thực hiện failover. Với DB production, truy vấn phải chạy qua role có quyền phù hợp và ứng dụng giám sát cần biết đang kết nối vào primary hay standby nào.
+The queries below are strictly for **observation**, not executing failover. On production DBs, run queries under appropriately scoped roles, and ensure monitoring tools know whether they are querying a primary or standby.
 
-### 13.1. Kiểm tra vai trò node
+### 13.1. Check Node Role
 
 ```sql
 SELECT pg_is_in_recovery() AS is_standby,
@@ -681,9 +681,9 @@ SELECT pg_is_in_recovery() AS is_standby,
        inet_server_port() AS server_port;
 ```
 
-`pg_is_in_recovery() = true` thường có nghĩa node đang đóng vai standby/recovery. `false` nghĩa là node **không trong recovery tại thời điểm query**, nhưng chưa đủ xác nhận đây là **primary hợp lệ duy nhất trên toàn cluster**: fencing/quorum thuộc hệ HA. Một node đọc `transaction_read_only=off` nhưng nằm trong network partition vẫn có thể là primary cũ không được phép nhận ghi.
+`pg_is_in_recovery() = true` normally indicates a standby/recovery node. `false` means the node **is not in recovery at query time**, yet does not alone prove it is the **sole valid cluster-wide primary**: fencing/quorum belong to the HA layer. A node reporting `transaction_read_only=off` inside a network partition may still be an isolated old primary forbidden from taking writes.
 
-### 13.2. Xem tình trạng các standby từ primary
+### 13.2. Inspect Standbys from Primary
 
 ```sql
 SELECT application_name,
@@ -701,9 +701,9 @@ FROM pg_stat_replication
 ORDER BY application_name;
 ```
 
-`pg_stat_replication` thường được đọc trên **primary** để xem các replication connections. Các cột `*_lag` có thể `NULL` và không phải mọi kết nối đều báo đầy đủ số đo theo thời gian; không diễn giải `NULL` là “lag bằng 0”. Khi node vừa được promote và chưa có standby mới, kết quả có thể **không có hàng**.
+`pg_stat_replication` is typically queried on the **primary** to inspect replication connections. `*_lag` columns can be `NULL` and not every connection reports full timing metrics; never interpret `NULL` as "zero lag." Right after promotion before a new standby connects, the query may return **zero rows**.
 
-### 13.3. Xem WAL nhận/replay trên standby
+### 13.3. Inspect WAL Receive/Replay on Standby
 
 ```sql
 SELECT pg_is_in_recovery() AS is_standby,
@@ -712,11 +712,11 @@ SELECT pg_is_in_recovery() AS is_standby,
        pg_last_xact_replay_timestamp() AS last_replayed_commit_at;
 ```
 
-`pg_last_xact_replay_timestamp()` có thể `NULL` hoặc trông “rất cũ” khi **không có transaction mới nào được replay trong một khoảng thời gian**, ngay cả khi standby đã bắt kịp. Dùng cùng WAL LSN, replication state, traffic thực tế và HA controller để xác định độ trễ; không alert chỉ theo một timestamp.
+`pg_last_xact_replay_timestamp()` can be `NULL` or look "very old" when **no new transactions have replayed recently**, even though the standby is fully caught up. Combine WAL LSNs, replication state, actual traffic, and HA controller signals to measure lag; never alert on timestamp alone.
 
-Không gọi `pg_promote()` hoặc sửa `synchronous_standby_names` bằng tay từ một dashboard Batch thông thường. Đó là thao tác có tác động tới toàn cluster, phải nằm trong quy trình DBA/HA được ủy quyền.
+Never invoke `pg_promote()` or manually edit `synchronous_standby_names` from an ordinary Batch dashboard. Those are cluster-wide actions belonging strictly inside authorized DBA/HA procedures.
 
-### 13.4. Xem JobExecution còn `STARTED`
+### 13.4. Find `JobExecution`s Still `STARTED`
 
 ```sql
 SELECT ji.JOB_NAME,
@@ -733,9 +733,9 @@ WHERE je.STATUS IN ('STARTING', 'STARTED', 'STOPPING')
 ORDER BY je.LAST_UPDATED, je.JOB_EXECUTION_ID;
 ```
 
-Đây là **danh sách điều tra**, không phải danh sách mặc định được phép restart. Job vẫn có thể chạy nhưng `LAST_UPDATED` chưa thay đổi vì một tasklet dài. Phải kiểm tra process thực, node owner, scheduler và broker trước khi coi execution stale.
+This is an **investigation list**, not a list of runs automatically cleared for restart. A job may still be alive with unchanged `LAST_UPDATED` during a long tasklet. Check actual processes, node owners, schedulers, and brokers before treating an execution as stale.
 
-### 13.5. Kiểm tra các step/partition bị ảnh hưởng
+### 13.5. Inspect Affected Steps/Partitions
 
 ```sql
 SELECT STEP_EXECUTION_ID,
@@ -752,163 +752,163 @@ WHERE JOB_EXECUTION_ID = :jobExecutionId
 ORDER BY STEP_NAME, STEP_EXECUTION_ID;
 ```
 
-Với remote partitioning, `STEP_NAME` có thể gồm tên dạng `workerStep:partition0003`. Với remote chunking, manager có thể tổng hợp số liệu từ `ChunkResponse`; không mặc định một `StepExecution` mới cho mỗi chunk request.
+In remote partitioning, `STEP_NAME` includes entries like `workerStep:partition0003`. In remote chunking, the manager aggregates counts from `ChunkResponse`s—do not expect a separate `StepExecution` per chunk request.
 
-### 13.6. Các chỉ số cần lên dashboard
+### 13.6. Dashboard Metrics to Track
 
-| Nhóm | Metrics | Dấu hiệu đáng chú ý |
+| Group | Metrics | Warning Signs |
 | --- | --- | --- |
-| DB HA | Primary role, leader epoch, replication lag, standby count, WAL/disk | Không có standby, lag/RPO vượt ngưỡng, không nhất quán role |
-| JDBC pool | Active/idle/pending connections, timeouts, validation failures | Reconnect storm, pool exhausted sau promote |
-| Batch repository | Job/step `STARTED` lâu, update latency, optimistic lock failures | Metadata bị treo hoặc nhiều process cùng sở hữu execution |
-| Business DB | Commit/rollback, deadlock, lock wait, connection wait | Scale worker vượt năng lực primary mới |
-| Messaging | Request/reply ready/unacked, redelivery, DLQ, reply timeout | Remote chunking mất response hoặc worker retry liên tục |
-| Correctness | Unique operation count, duplicate suppression, missing manifest keys, unknown outcomes | Có gap hoặc side effect lặp sau failover |
-| Recovery | Time to detect, fence, promote, reconnect, reconcile, resume | Phân tách RTO kỹ thuật khỏi RTO an toàn của Batch |
+| DB HA | Primary role, leader epoch, replication lag, standby count, WAL/disk | Zero standbys, lag/RPO over threshold, role mismatch |
+| JDBC pool | Active/idle/pending connections, timeouts, validation failures | Reconnect storms, pool exhaustion post-promotion |
+| Batch repository | Long-`STARTED` jobs/steps, update latency, optimistic lock failures | Hung metadata or competing execution owners |
+| Business DB | Commits/rollbacks, deadlocks, lock waits, connection waits | Worker scale exceeding new primary capacity |
+| Messaging | Request/reply ready/unacked, redeliveries, DLQ, reply timeouts | Remote chunking dropping responses or workers retrying endlessly |
+| Correctness | Unique operation count, duplicate suppressions, missing manifest keys, unknown outcomes | Gaps or duplicate side effects post-failover |
+| Recovery | Time to detect, fence, promote, reconnect, reconcile, resume | Distinguishing technical DB RTO from safe Batch RTO |
 
-Một DB chuyển vai trò thành công không có nghĩa mọi metric trở lại bình thường: primary mới có thể có **cache lạnh**, index maintenance chưa ổn định, thiếu standby và giới hạn connection khác trước.
+A successful DB role switchover does not mean all metrics instantly normalize: the new primary may start with **cold caches**, unstabilized index maintenance, missing standbys, and tighter connection limits.
 
-## 14. Quy tắc retry cho lỗi kết nối và giao dịch
+## 14. Retry Rules for Connection and Transaction Errors
 
-### 14.1. Phân loại lỗi trước khi retry
+### 14.1. Classify Errors Before Retrying
 
-| Loại lỗi | Ví dụ | Chính sách |
+| Error Class | Example | Policy |
 | --- | --- | --- |
-| **Trước transaction** | Không mở được connection mới | Có thể retry kết nối với backoff/jitter và giới hạn |
-| **Rollback đã xác nhận** | Constraint/deadlock/serialization failure được DB xác nhận rollback | Retry **toàn transaction** khi lỗi tạm thời và policy cho phép |
-| **Commit outcome UNKNOWN** | Mất socket khi `commit()` | Đối soát logical operation; không retry blind SQL |
-| **Lỗi dữ liệu cố định** | Khóa sai, schema sai, payload không hợp lệ | Fail/skip theo policy, không retry vô hạn |
-| **DB không có write primary hợp lệ** | Split-brain chưa được fence hoặc standby chưa promote | Dừng ghi; không tự fallback sang replica |
-| **Metadata state không restart được** | `JobExecution` cũ vẫn `STARTED` | Recovery operator và kiểm tra state trước restart |
+| **Pre-transaction** | Cannot open a new connection | Retry connection with bounded backoff/jitter |
+| **Confirmed rollback** | Constraint/deadlock/serialization failure rolled back by DB | Retry **the full transaction** when transient and allowed by policy |
+| **Commit outcome UNKNOWN** | Socket dropped during `commit()` | Reconcile logical operation; never blind-retry SQL |
+| **Permanent data error** | Bad key, schema mismatch, invalid payload | Fail/skip per policy; never retry indefinitely |
+| **No valid write primary** | Unfenced split-brain or unpromoted standby | Stop writing; never auto-fallback to replica |
+| **Unrestartable metadata state** | Old `JobExecution` still `STARTED` | Operator recovery and state check before restart |
 
-Không chỉ dựa vào SQLState class `08` (connection exception) để tự quyết định safe retry; connection error tại **commit boundary** vẫn có outcome không chắc chắn.
+Never rely solely on SQLState class `08` (connection exception) to deem a retry safe; connection drops right at the **commit boundary** still leave uncertain outcomes.
 
-### 14.2. Backoff và hạn chế reconnect storm
+### 14.2. Backoff and Avoiding Reconnect Storms
 
-Khi primary lỗi, 100 worker cùng mỗi worker có 20 thread có thể tạo hàng nghìn connection attempts trong vài giây. Điều đó gây quá tải primary vừa promote.
+When a primary fails, 100 workers running 20 threads each can fire thousands of connection attempts within seconds, overwhelming the newly promoted primary.
 
-Một chính sách tham khảo:
+Reference policy:
 
-- Backoff tăng dần với **jitter** và số lần thử hữu hạn.
-- Circuit breaker/readiness gate ngăn bắt đầu chunk mới khi không có primary hợp lệ.
-- Đưa in-flight operations vào trạng thái **needs reconciliation** nếu không biết commit outcome.
-- Resume worker count dần, kiểm tra DB `max_connections` và pool pending.
-- Tách **retry kết nối** khỏi **retry business operation**: có thể thử mở connection lại mà không nhất thiết phát lại khoản trừ tiền.
+- Exponential backoff with **jitter** and bounded attempt limits.
+- Circuit breaker / readiness gate halting new chunks whenever no valid primary exists.
+- Route in-flight operations with unknown commit outcomes to **needs reconciliation**.
+- Ramp worker concurrency gradually while monitoring DB `max_connections` and pool queues.
+- Separate **connection retry** from **business operation retry**: reconnecting to the DB must not implicitly replay a monetary debit.
 
-Nếu dùng Spring Retry hoặc retry của Spring Batch, hãy đặt chính sách ở đúng ranh giới. Một lời gọi `@Retryable` bao cả “ghi DB + gửi email” không an toàn nếu email đã gửi nhưng DB báo lỗi. Giữ external effects idempotent hoặc đưa vào outbox.
+When using Spring Retry or Spring Batch retry, place policies at the right boundary. A `@Retryable` wrapping "DB write + send email" is unsafe if the email sends and then the DB errors. Keep external effects idempotent or behind an outbox.
 
-### 14.3. Vì sao restart bằng `JobOperator` không phải retry SQL
+### 14.3. Why `JobOperator` Restart Is Not SQL Retry
 
-`JobOperator.restart(executionId)` (trên các trạng thái đủ điều kiện) yêu cầu Spring Batch tạo một lần thực thi mới cho **JobInstance hiện có** dựa trên metadata. Nó không replay một câu SQL thất bại trong cùng JDBC transaction cũ. Nếu metadata không phản ánh một commit cuối vì failover, job restart có thể xử lý lại item.
+`JobOperator.restart(executionId)` (on eligible statuses) instructs Spring Batch to create a new execution for an **existing `JobInstance`** from metadata. It does not replay a failed SQL statement inside the old JDBC transaction. If metadata missed a final commit due to failover, restarting the job may reprocess items.
 
-Muốn restart an toàn cần:
+Safe restarts require:
 
-1. Execution cũ có trạng thái được framework chấp nhận hoặc đã được recovery theo runbook.
-2. Reader checkpoint/input context còn đúng.
-3. Writer idempotent, đặc biệt khi transaction outcome uncertain.
-4. Broker pending/reply được đối soát nếu có remote chunking.
-5. Các operation thiếu do RPO mismatch được repair; không coi restart một mình là hoàn tất.
+1. Prior execution has a framework-eligible status or was recovered per runbook.
+2. Reader checkpoints and input contexts remain valid.
+3. Writers are idempotent, especially when transaction outcomes are uncertain.
+4. Pending broker requests/replies are reconciled if using remote chunking.
+5. Operations missing due to RPO mismatch are repaired; never treat restart alone as complete.
 
-## 15. Kiểm thử database failover có kiểm soát
+## 15. Controlled Database Failover Testing
 
-Không chỉ thử **stop/start database**. Bài kiểm thử phải gây lỗi đúng **thời điểm transaction** và so sánh dữ liệu sau khi failover.
+Do not test only **stop/start database**. Tests must inject faults at exact **transaction instants** and compare data post-failover.
 
-### 15.1. Thiết lập bài thử
+### 15.1. Test Setup
 
-Môi trường staging gồm:
+Staging environment includes:
 
-- Hai PostgreSQL node có HA controller/replication giống production ở mức cần thiết.
-- Một metadata JDBC `JobRepository`, một business DB và cấu hình network/connection pool gần thực tế.
-- Một job xử lý **1.000 logical operations** từ manifest bất biến, chia thành 10 chunk hoặc các partition theo hợp đồng.
-- Writer sử dụng `operationId` duy nhất và bảng ledger cùng transaction như mục 8.
-- Log/tracing nối `JobInstanceId`, `JobExecutionId`, `chunkSequence` hoặc `partitionName` với `operationId` và mốc transaction.
+- Two PostgreSQL nodes with an HA controller/replication approximating production behavior.
+- A JDBC metadata `JobRepository`, a business DB, and realistic network/connection pool settings.
+- A job processing **1,000 logical operations** from an immutable manifest, divided into 10 chunks or partitions per contract.
+- A writer using unique `operationId`s and a transactional ledger table as in Section 8.
+- Logging/tracing linking `JobInstanceId`, `JobExecutionId`, `chunkSequence` or `partitionName` to `operationId` and transaction milestones.
 
-Không làm failure injection trên business DB production. Kiểm tra backup/restore, dữ liệu giả lập và khả năng kiểm soát replication/promotion trước khi chạy thử.
+Never run failure injection on a production business DB. Verify backups/restores, synthetic datasets, and controllable replication/promotion beforehand.
 
-### 15.2. Ma trận lỗi bắt buộc
+### 15.2. Mandatory Fault Matrix
 
-| Ca thử | Tác động giả lập | Kết quả bắt buộc kiểm tra |
+| Test Case | Simulated Fault | Mandatory Verification |
 | --- | --- | --- |
-| **A. Lỗi trước BEGIN** | Ngắt primary trước khi worker mở connection | Có retry kết nối có giới hạn; chưa tạo operation marker |
-| **B. Lỗi giữa SQL trước COMMIT** | Dừng connection khi chunk ghi nửa số item | Transaction rollback hoặc được phân loại UNKNOWN theo bằng chứng; không xuất hiện partial committed chunk trái hợp đồng |
-| **C. Lỗi sau COMMIT, trước response** | Chặn ACK commit hoặc cắt network đúng mốc | Replay không áp dụng operation lần hai |
-| **D. Metadata DB failover** | Cho business DB còn sống, mất checkpoint cuối | Restart/idempotency không tạo duplicate, phát hiện metadata lag |
-| **E. Business DB RPO lag** | Promote standby async trước khi nhận đủ WAL | So manifest/ledger, phát hiện operation thiếu dù Batch đã `COMPLETED` |
-| **F. Hikari giữ connection cũ** | Đổi primary khi pool có idle/active sessions | Kết nối mới vào đúng primary, connection cũ bị loại; không giả định transaction cũ tiếp tục |
-| **G. Manager crash cùng lúc** | Kill manager giữa chờ reply | Stale execution/reply được phát hiện, không nhận nhầm message |
-| **H. Worker crash khi request unacked** | Dừng worker sau DB commit trước JMS ACK | Redelivery idempotent, correlation và reply đúng |
-| **I. Hai scheduler cùng resume** | Cả hai launch cùng identifying parameters | Không có hai manager chạy cùng một logical job ngoài quy tắc và không nhân đôi business effect |
-| **J. Standby không khả dụng** | Mất replica synchronous | Hệ thống giữ đúng durability policy thay vì âm thầm hạ RPO |
-| **K. Replica chưa fence primary cũ** | Mô phỏng network partition ở cluster test | HA controller ngăn hai write leaders; không kiểm thử split-brain trên dữ liệu thật |
-| **L. Rollout với primary mới lạnh cache** | Resume tăng worker 2→4→8 | Latency/DB pool không vượt ngưỡng, job throughput ổn định |
+| **A. Fail before BEGIN** | Cut primary before worker opens connection | Bounded connection retry occurs; no operation marker written |
+| **B. Fail mid-SQL before COMMIT** | Drop connection halfway through chunk writes | Transaction rolls back or is classified UNKNOWN per evidence; no partial chunk violates contract |
+| **C. Fail after COMMIT, before response** | Block commit ACK or cut network at that exact instant | Replay never applies the operation twice |
+| **D. Metadata DB failover** | Keep business DB alive, lose final checkpoint | Restart/idempotency creates zero duplicates; metadata lag detected |
+| **E. Business DB RPO lag** | Promote async standby before full WAL arrives | Manifest vs. ledger check detects missing ops even if Batch reports `COMPLETED` |
+| **F. Hikari holds stale connections** | Switch primary while pool holds idle/active sessions | New connections hit right primary; stale ones evicted; no assumption old TX continues |
+| **G. Simultaneous manager crash** | Kill manager while awaiting replies | Stale execution/replies detected without miscorrelating messages |
+| **H. Worker crash while request unacked** | Stop worker after DB commit, before JMS ACK | Redelivery is idempotent; correlation and reply succeed |
+| **I. Two schedulers resume together** | Both launch identical identifying parameters | No two managers run the same logical job improperly; zero duplicate effects |
+| **J. Synchronous standby unavailable** | Lose synchronous replica | System preserves durability policy instead of silently degrading RPO |
+| **K. Unfenced old primary** | Simulate network partition in test cluster | HA controller blocks dual write leaders; never test split-brain on real data |
+| **L. Resume onto cold-cache new primary** | Ramp workers 2→4→8 | Latency and DB pool stay within limits; throughput stabilizes |
 
-### 15.3. Phép kiểm sau mỗi lần thử
+### 15.3. Verification After Every Run
 
-Xác minh tối thiểu:
+Minimum checks:
 
-1. **Count:** số logical operations committed bằng số item hợp lệ trong manifest, trừ skip đã được phê duyệt.
-2. **Uniqueness:** không có hai side effects committed cho cùng `operationId`.
-3. **Payload:** cùng `operationId` luôn có cùng tenant/account/amount hoặc mismatch bị cách ly.
-4. **Coverage:** không mất operation mặc dù metadata nói step `COMPLETED`.
-5. **Metadata:** JobInstance/JobExecution/StepExecution, context và trạng thái restart khớp kết quả quan sát.
-6. **Broker:** không còn request/reply/DLQ không có người sở hữu hoặc chưa được đánh giá.
-7. **RPO/RTO:** đo số operations thực tế mất/phải recover và thời gian từ phát hiện đến resume **an toàn**, không chỉ thời gian promote.
+1. **Count:** committed logical operations equal valid manifest items minus approved skips.
+2. **Uniqueness:** zero duplicate committed side effects per `operationId`.
+3. **Payload:** identical `operationId` always has identical tenant/account/amount, or mismatches are quarantined.
+4. **Coverage:** zero lost operations even when metadata says step `COMPLETED`.
+5. **Metadata:** `JobInstance`/`JobExecution`/`StepExecution`, contexts, and restart status match observed reality.
+6. **Broker:** zero unowned or unassessed leftover requests/replies/DLQs.
+7. **RPO/RTO:** measure actual operations lost/needing recovery and time from detection to **safe** resume—not just promotion time.
 
-Một test pass chỉ vì `spring.datasource.hikari.connection-timeout` không ném lỗi nữa **không đủ**. Kết quả cần là **dữ liệu đúng sau failover**.
+A test passing merely because `spring.datasource.hikari.connection-timeout` stops throwing exceptions **is insufficient**. True success is **data correctness after failover**.
 
-### 15.4. Ví dụ test idempotency độc lập với failover
+### 15.4. Example Failover-Independent Idempotency Test
 
-Trước khi gây lỗi cluster, kiểm tra writer chống replay theo transaction:
+Before faulting the cluster, verify transactional replay safety of the writer:
 
 ```java
-// Pseudocode test với PostgreSQL staging và Spring context đã
-// cấu hình accountDeltaWriter + businessJdbcTemplate.
+// Pseudocode test against staging PostgreSQL and a Spring context
+// configured with accountDeltaWriter + businessJdbcTemplate.
 AccountDelta operation =
     new AccountDelta("payment-event-123", 7L, 9001L,
                      new BigDecimal("10.00"));
 
 writer.write(Chunk.of(operation));
-writer.write(Chunk.of(operation)); // Mô phỏng một lần replay.
+writer.write(Chunk.of(operation)); // Simulate a replay.
 
-// assert balance chỉ tăng 10.00, không phải 20.00
+// assert balance increased by 10.00 only, not 20.00
 // assert COUNT(*) applied_delta WHERE operation_id = ... == 1
-// assert cùng ID nhưng amount khác gây IllegalStateException
+// assert same ID with different amount throws IllegalStateException
 ```
 
-Ở test thật, dùng JUnit assertion, transaction/fixture rõ ràng và **hai connection/worker đồng thời** để kiểm tra unique constraint khi race. Đừng đặt toàn test trong một transaction sẽ rollback tự động, rồi suy rằng đã kiểm chứng được commit/reconnect của writer.
+In real tests, use proper JUnit assertions, explicit transaction/fixture management, and **two concurrent connections/workers** to verify the unique constraint under race conditions. Never wrap the entire test in an auto-rolling-back test transaction and assume you verified writer commits/reconnects.
 
-## 16. Hiệu năng và giới hạn connection trong thời gian failover
+## 16. Performance and Connection Limits During Failover
 
-Giả sử 4 worker JVM, mỗi JVM Hikari pool tối đa 15 connections, manager pool 10, dashboard/other services tối đa 20:
+Suppose 4 worker JVMs each run a Hikari pool of max 15 connections, manager pool takes 10, and dashboards/other services take up to 20:
 
 \[
 \text{Maximum planned connections}
 =4 \times 15+10+20=90
 \]
 
-Nếu primary mới chỉ cho ứng dụng dùng 80 connections sau khi trừ phần dành cho superuser/HA/maintenance, **hệ thống sẽ đụng trần ngay khi resume**. Việc nhiều pool cùng khởi tạo connection tối đa có thể làm quá tải trước khi bất kỳ chunk nào hoàn tất.
+If the new primary allows only 80 application connections after reserving slots for superusers, HA, and maintenance, **the system hits the ceiling immediately on resume**. Multiple pools ramping to max connections simultaneously can overload the DB before a single chunk finishes.
 
-### 16.1. Quy tắc sizing thực tế
+### 16.1. Practical Sizing Rules
 
-- Không đặt `maximumPoolSize` theo số CPU duy nhất; cân với DB `max_connections`, connection reserved, concurrency và thời gian giữ transaction.
-- Transaction quá dài giữ lock/connection khi DB đang chuyển vai trò, làm tăng rollback/retry cost.
-- Chunk quá lớn tạo cửa sổ `COMMIT UNKNOWN` tốn đối soát hơn; chunk quá nhỏ tăng overhead metadata và commit/WAL.
-- Nếu dùng synchronous replication, latency commit của chunk có thể tăng theo RTT/standby I/O. Đo cả throughput và **durability target**, không đổi sang async chỉ để đạt benchmark đẹp.
-- Resume worker theo ramp-up và ghi nhận p95 DB commit latency, lock wait, pool acquire wait, replication lag, WAL disk.
+- Do not size `maximumPoolSize` by CPU count alone; balance against DB `max_connections`, reserved slots, concurrency, and transaction hold time.
+- Overly long transactions hold locks/connections across DB role switchovers, inflating rollback and retry costs.
+- Overly large chunks widen the `COMMIT UNKNOWN` window and reconciliation burden; overly tiny chunks increase metadata and commit/WAL overhead.
+- Under synchronous replication, chunk commit latency rises with RTT and standby I/O. Measure both throughput and **durability targets**—never switch to async merely to chase pretty benchmarks.
+- Ramp workers gradually while tracking p95 DB commit latency, lock waits, pool acquire waits, replication lag, and WAL disk usage.
 
-### 16.2. RTO kỹ thuật khác RTO của Batch
+### 16.2. Technical RTO Differs from Batch RTO
 
 ```text
-T_detect    : phát hiện primary lỗi
-T_fence     : chặn write primary cũ
-T_promote   : standby thành primary
-T_route     : cập nhật endpoint/routing
-T_reconnect : driver/pool thiết lập kết nối hợp lệ
-T_reconcile : kiểm tra commit/metadata/broker
-T_resume    : restart và đưa worker về năng lực cần thiết
+T_detect    : detect primary failure
+T_fence     : fence old primary writes
+T_promote   : promote standby to primary
+T_route     : update endpoint/routing
+T_reconnect : driver/pool establishes valid connections
+T_reconcile : inspect commits/metadata/broker
+T_resume    : restart and scale workers back to target capacity
 ```
 
-Ước tính:
+Estimate:
 
 \[
 RTO_{\mathrm{safeBatch}}
@@ -918,107 +918,107 @@ T_{\mathrm{reconnect}}+T_{\mathrm{reconcile}}+
 T_{\mathrm{resume}}
 \]
 
-Các bước có thể chồng lấp, vì vậy đây là công thức **lập ngân sách**, không phải cam kết thời gian cộng chính xác. Cần đo **RTO đến lúc job có thể tiếp tục an toàn**, không chỉ thời điểm proxy báo DB primary mới healthy.
+Steps may overlap, making this a **budgeting formula** rather than a strict additive guarantee. Measure **RTO until the job can safely resume**, not merely until the proxy reports the new primary healthy.
 
-## 17. Những anti-pattern cần tránh
+## 17. Anti-Patterns to Avoid
 
-### 17.1. Tự động replay mọi SQL khi connection lỗi
+### 17.1. Auto-Replaying Every SQL Statement on Connection Failure
 
-`SocketTimeoutException`/`SQLException` trong lúc `COMMIT` không xác nhận rằng transaction đã rollback. Replay một lệnh cộng tiền có thể làm sai số dư. Thay thế bằng **logical operation ID + idempotent writer + reconciliation**.
+`SocketTimeoutException`/`SQLException` during `COMMIT` does not prove the transaction rolled back. Replaying a balance increment can corrupt balances. Replace with **logical operation ID + idempotent writer + reconciliation**.
 
-### 17.2. Dùng `targetServerType=preferPrimary` cho writer rồi fallback vào standby
+### 17.2. Using `targetServerType=preferPrimary` on Writers and Falling Back to Standby
 
-`preferPrimary` có thể cho phép driver kết nối tới secondary khi không còn primary phù hợp; nó hữu ích trong một số ứng dụng đọc, nhưng **không phù hợp với đường bắt buộc ghi metadata và business data**. Với writer, thường phải yêu cầu strict `targetServerType=primary` hoặc write endpoint chỉ route tới leader có quyền ghi.
+`preferPrimary` allows the driver to connect to a secondary when no primary is reachable; useful for certain read workloads, yet **wrong for paths that must write metadata and business data**. Writers generally require strict `targetServerType=primary` or a write endpoint routing strictly to the authorized leader.
 
-### 17.3. Promote standby mà chưa fence primary cũ
+### 17.3. Promoting a Standby Without Fencing the Old Primary
 
-Đây là rủi ro split-brain. Hai primary có thể chấp nhận các transaction khác nhau. Không có một câu SQL merge chung nào tự sửa được lịch sử business effects. Phải có quy trình HA được phê duyệt, fencing và xác thực leader.
+This invites split-brain. Two primaries can accept divergent transactions, and no generic SQL merge heals divergent business history. Require an approved HA workflow with fencing and leader verification.
 
-### 17.4. Coi DB có kết nối là job có thể chạy lại
+### 17.4. Assuming DB Connectivity Means the Job Can Rerun
 
-Pool mở connection và `SELECT 1` hoạt động không chứng minh checkpoint còn hợp lệ, replication không mất dữ liệu hoặc external API đã xử lý tới đâu. Dùng **readiness nhiều tầng** và runbook đối soát.
+A pool opening connections and running `SELECT 1` does not prove checkpoints are valid, replication suffered zero data loss, or how far external APIs progressed. Use **multi-layer readiness** and a reconciliation runbook.
 
-### 17.5. Tự thay `JobExecution.STATUS='FAILED'` để vượt lỗi
+### 17.5. Manually Changing `JobExecution.STATUS='FAILED'` to Bypass Errors
 
-Một `STARTED` cũ có thể đại diện process còn chạy hoặc chưa hoàn tất cập nhật. Nếu tự sửa metadata giữa khi job cũ vẫn hoạt động, hai process có thể ghi trùng. Chỉ thực hiện recovery state sau khi đã **xác minh owner chết/fenced**, đối soát và theo quy trình Spring Batch 5.2.
+An old `STARTED` record may belong to a still-running or mid-update process. Editing metadata while the old job runs lets two processes double-write. Transition recovery state only after **confirming the owner is dead/fenced**, reconciling, and following Spring Batch 5.2 procedures.
 
-### 17.6. Restart với identifying parameters mới để “tránh conflict”
+### 17.6. Restarting with New Identifying Parameters to "Avoid Conflicts"
 
-Việc đổi `runId` identifying tạo JobInstance mới có thể khiến job xử lý lại từ đầu, bỏ qua checkpoint cũ. Giữ đúng JobInstance khi restart hợp lệ; muốn rerun là **một quyết định nghiệp vụ khác**, cần idempotency/cơ chế phiên bản riêng.
+Changing an identifying `runId` creates a brand-new `JobInstance` that reprocesses from scratch, ignoring old checkpoints. Keep the exact `JobInstance` for valid restarts; requesting a full rerun is a **separate business decision** requiring versioning and idempotency.
 
-### 17.7. Tách business DB và metadata DB mà không có phép đối soát
+### 17.7. Splitting Business DB and Metadata DB Without Reconciliation
 
-Failover hai cluster độc lập có thể làm metadata đi trước hoặc đi sau business data. Nếu không có manifest/operation ledger, job có thể **bỏ sót** hoặc **lặp** hàng loạt record. Thêm nguồn dữ liệu kiểm chứng độc lập và kế hoạch repair thay vì chỉ tin `COMPLETED`.
+Independent failovers across two clusters let metadata lead or lag business data. Without a manifest/operation ledger, jobs can silently **drop** or **duplicate** batches of records. Add an independent verification source and repair plan instead of trusting `COMPLETED` blindly.
 
-### 17.8. Để nhiều worker/manager tự “chữa” job khi DB vừa lên lại
+### 17.8. Letting Multiple Workers/Managers Auto-"Heal" Jobs Simultaneously on DB Recovery
 
-Tất cả node đồng thời connect, query, reset status và launch jobs có thể gây **connection storm**, duplicate manager và tranh chấp `JobRepository`. Dùng **gate** ở scheduler, một owner cho recovery và tăng tải có kiểm soát.
+All nodes connecting, querying, resetting statuses, and launching jobs at once cause **connection storms**, duplicate managers, and `JobRepository` contention. Gate launches at the scheduler, enforce a single recovery owner, and ramp load gradually.
 
-### 17.9. Bật retry vô hạn cho poison data
+### 17.9. Enabling Infinite Retries for Poison Data
 
-Constraint/serialization schema mismatch và lỗi dữ liệu cố định không được giải quyết bằng việc failover thêm lần nữa. Phân loại exception, giới hạn số retry, DLQ/quarantine rõ ràng và cảnh báo.
+Constraint/serialization mismatches and permanent data defects are never fixed by another failover. Classify exceptions, cap retries, route clearly to DLQ/quarantine, and alert.
 
-### 17.10. Dùng Hikari keepalive như bằng chứng kết nối không bao giờ chết
+### 17.10. Treating Hikari Keepalive as Proof Connections Never Die
 
-`keepaliveTime` chỉ giúp kiểm tra một số idle connections. Nó không khiến transaction đang chạy trở thành durable hoặc chuyển sang node mới. Nếu DB chết, ứng dụng phải chấp nhận transaction đang hoạt động sẽ lỗi và phục hồi ở **cấp business operation/job**.
+`keepaliveTime` only probes idle connections. It does not make active transactions durable or migrate them to a new node. When the DB fails, accept that active transactions fail and recover at the **business operation/job level**.
 
-### 17.11. Sửa `ExecutionContext` hoặc `WRITE_COUNT` thủ công theo dữ liệu đích
+### 17.11. Hand-Editing `ExecutionContext` or `WRITE_COUNT` to Match Target Rows
 
-Counters và serialized checkpoint là state của Spring Batch. Sửa một field có thể tạo mâu thuẫn với ID/`VERSION`/reader state. Xác minh nghiệp vụ và dùng quy trình recovery/migration có quản lý, không “đồng bộ” bằng một `UPDATE BATCH_STEP_EXECUTION` tự phát.
+Counters and serialized checkpoints are Spring Batch internal state. Tweaking one field can break `ID`/`VERSION`/reader state consistency. Verify business state and use managed recovery/migration procedures instead of ad-hoc `UPDATE BATCH_STEP_EXECUTION`.
 
-### 17.12. Chọn RPO=0 trên slide nhưng vẫn dùng async replication không đối soát
+### 17.12. Promising RPO=0 on Slides While Running Async Replication Without Reconciliation
 
-Nếu primary có thể xác nhận commit trước khi standby nhận WAL, failover vẫn có khả năng mất commit. Phải thiết kế durability tương ứng với RPO đã cam kết và **diễn tập khả năng mất data**. Một backup có từ đêm trước không thay thế synchronous replication hoặc PITR/recovery policy.
+If the primary confirms commits before standbys receive WAL, failover can still lose commits. Engineer durability to match committed RPO and **rehearse data-loss scenarios**. Last night's backup never replaces synchronous replication or PITR/recovery policies.
 
-## 18. Checklist database failover trước production
+## 18. Pre-Production Database Failover Checklist
 
-- [ ] Phân biệt rõ metadata DB, business DB, broker và external services; có kiến trúc HA từng thành phần.
-- [ ] RPO/RTO được định nghĩa theo **nghiệp vụ batch**, không chỉ theo uptime endpoint PostgreSQL.
-- [ ] Chính sách async/sync replication và mức `synchronous_commit` phù hợp durability target, đã thử trên staging.
-- [ ] HA controller có leader election/fencing; **không cho hai write primary** cùng hoạt động.
-- [ ] Write endpoint hoặc pgJDBC strict `targetServerType=primary`; không fallback read-only standby cho `JobRepository`.
-- [ ] HikariCP/JDBC timeouts được hiệu chỉnh theo transaction/query latency; không kỳ vọng transaction sống qua failover.
-- [ ] Tất cả manager/worker dùng đúng schema/version của `JobRepository`; database và sequence bền vững, có backup.
-- [ ] Metadata `JobInstance`/`JobExecution`/`StepExecution` và `ExecutionContext` còn được đọc sau promote/restore.
-- [ ] Scheduler có cơ chế gate/owner khi failover, tránh hai manager restart cùng một logical job.
-- [ ] Có quy trình xử lý `STARTED` stale được phê duyệt; không tự sửa metadata khi chưa xác nhận process cũ dừng.
-- [ ] Identifying `JobParameters` và snapshot/manifest nguồn ổn định qua restart.
-- [ ] Worker writer dùng transaction rõ ràng, có unique logical operation key và kiểm tra payload duplicate.
-- [ ] Không retry lệnh ghi **không idempotent** khi kết quả commit UNKNOWN.
-- [ ] External side effects dùng idempotency key/outbox/reconciliation, không chỉ dựa vào ledger cùng DB.
-- [ ] Có cách phát hiện cả **duplicate** lẫn **missing operation** khi metadata và business DB có RPO khác nhau.
-- [ ] Với remote partitioning, worker giữ đúng partition scope và repository consistency; không mở rộng range khi restart.
-- [ ] Với remote chunking, request/reply/broker ACK được phân biệt với DB commit; có durable reply và stale message policy.
-- [ ] Không có pool/worker count vượt connection budget của primary mới; có ramp-up và jitter khi reconnect.
-- [ ] Có dashboard primary role, replication lag, JDBC pool, JobRepository state, broker queue và business ledger.
-- [ ] Đã thử lỗi trước/during/sau `COMMIT`, metadata-only failover, business-only failover và crash manager/worker.
-- [ ] Đã thử lỗi schema/serializer, connection timeout, pool eviction và đồng thời hai scheduler launch.
-- [ ] Có runbook A–E (phát hiện → fencing/promote → kết nối → đối soát → resume) được diễn tập định kỳ.
-- [ ] Báo cáo postmortem phân biệt RTO của DB, RTO resume Batch, số operation recovered và số outcome UNKNOWN.
+- [ ] Clearly separated metadata DB, business DB, broker, and external services, with HA design per component.
+- [ ] RPO/RTO defined in terms of **batch business correctness**, not PostgreSQL endpoint uptime alone.
+- [ ] Async/sync replication mode and `synchronous_commit` matched to durability targets and validated on staging.
+- [ ] HA controller enforces leader election/fencing; **two write primaries cannot coexist**.
+- [ ] Write endpoint or strict pgJDBC `targetServerType=primary`; zero fallback to read-only standby for `JobRepository`.
+- [ ] HikariCP/JDBC timeouts calibrated to transaction/query latency; zero expectation that transactions survive failover.
+- [ ] All managers and workers share the exact `JobRepository` schema/version; database and sequences are durable and backed up.
+- [ ] `JobInstance`/`JobExecution`/`StepExecution` and `ExecutionContext` remain readable after promotion/restore.
+- [ ] Schedulers enforce gating/ownership on failover so two managers never restart the same logical job.
+- [ ] Approved procedure exists for stale `STARTED` executions; metadata is never edited before confirming old processes stopped.
+- [ ] Identifying `JobParameters` and source snapshots/manifests stay stable across restarts.
+- [ ] Worker writers use explicit transactions, unique logical operation keys, and duplicate-payload validation.
+- [ ] **Non-idempotent** writes are never retried when commit outcomes are UNKNOWN.
+- [ ] External side effects use idempotency keys/outboxes/reconciliation rather than relying on a local DB ledger alone.
+- [ ] Detection covers both **duplicates** and **missing operations** when metadata and business DBs have different RPOs.
+- [ ] For remote partitioning, workers preserve partition scopes and repository consistency; bounds never widen on restart.
+- [ ] For remote chunking, request/reply/broker ACKs are separated from DB commits, with durable replies and stale-message rules.
+- [ ] Combined pools/worker counts fit within the new primary's connection budget, with ramp-up and reconnect jitter.
+- [ ] Dashboards cover primary role, replication lag, JDBC pools, `JobRepository` state, broker queues, and business ledgers.
+- [ ] Tested faults before/during/after `COMMIT`, metadata-only failover, business-only failover, and manager/worker crashes.
+- [ ] Tested schema/serializer mismatches, connection timeouts, pool eviction, and dual-scheduler launch races.
+- [ ] Runbook Phases A–E (detect → fence/promote → reconnect → reconcile → resume) rehearsed regularly.
+- [ ] Postmortem templates separate DB RTO, Batch resume RTO, recovered operations, and UNKNOWN outcomes.
 
-## 19. Kết luận
+## 19. Conclusion
 
-**Database failover** trong Spring Batch không kết thúc khi PostgreSQL có primary mới hoặc HikariCP tạo được connection. Với workload song song/phân tán, vấn đề chính là **transaction cuối cùng đã commit chưa, metadata còn đúng checkpoint không, và có những side effects nào được ghi ở hệ khác mà DB mới không biết?**
+**Database failover** in Spring Batch does not finish when PostgreSQL elects a new primary or HikariCP opens a socket. For parallel and distributed workloads, the decisive questions are: **did the last transaction commit, are metadata checkpoints still accurate, and were external side effects written that the new DB doesn't know about?**
 
-Hãy thiết kế theo bốn lớp:
+Architect across four layers:
 
-1. **HA database đúng:** replication theo RPO, fencing, promotion và routing về một primary hợp lệ.
-2. **Kết nối có giới hạn:** pgJDBC/HikariCP phục hồi **connection mới**, tránh reconnect storm, không giả định khôi phục transaction cũ.
-3. **Spring Batch restart đúng:** `JobRepository` bền, `JobInstance`/input snapshot ổn định, xử lý stale execution và partition ownership có kiểm soát.
-4. **Business correctness:** operation ID, writer idempotent, ledger/outbox và đối soát manifest–business DB–metadata để phát hiện cả duplicate lẫn gap.
+1. **Sound DB HA:** RPO-aligned replication, fencing, promotion, and routing strictly to one valid primary.
+2. **Bounded connectivity:** pgJDBC/HikariCP recovering via **new connections**, preventing reconnect storms, never assuming old transactions survive.
+3. **Correct Spring Batch restarts:** durable `JobRepository`, stable `JobInstance`/input snapshots, controlled handling of stale executions and partition ownership.
+4. **Business correctness:** operation IDs, idempotent writers, ledgers/outboxes, and manifest–business DB–metadata reconciliation catching both duplicates and gaps.
 
-Khi đã kiểm chứng các lớp đó bằng failure injection **trước, trong và sau `COMMIT`**, việc tăng số thread, worker hoặc partition mới thực sự cải thiện throughput mà không biến một sự cố database thành sai lệch dữ liệu kéo dài.
+Only after validating all four layers with failure injection **before, during, and after `COMMIT`** does adding threads, workers, or partitions truly boost throughput without turning a database incident into lingering data corruption.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
-- [Spring Batch 5.2 — Configuring a JobRepository](https://docs.spring.io/spring-batch/reference/5.2/job/configuring-repository.html) — repository transaction, isolation, metadata.
-- [Spring Batch 5.2 — Advanced Metadata Usage](https://docs.spring.io/spring-batch/reference/5.2/job/advanced-meta-data.html) — `JobOperator`, restart, stale executions và trạng thái `ABANDONED`.
-- [Spring Batch 5.2 — Configuring a Job: Restartability](https://docs.spring.io/spring-batch/reference/5.2/job/configuring.html) — restart trong cùng `JobInstance` và `preventRestart`.
+- [Spring Batch 5.2 — Configuring a JobRepository](https://docs.spring.io/spring-batch/reference/5.2/job/configuring-repository.html) — repository transactions, isolation, metadata.
+- [Spring Batch 5.2 — Advanced Metadata Usage](https://docs.spring.io/spring-batch/reference/5.2/job/advanced-meta-data.html) — `JobOperator`, restarts, stale executions, and `ABANDONED` status.
+- [Spring Batch 5.2 — Configuring a Job: Restartability](https://docs.spring.io/spring-batch/reference/5.2/job/configuring.html) — restarting within the same `JobInstance` and `preventRestart`.
 - [Spring Batch 5.2 — The Domain Language of Batch](https://docs.spring.io/spring-batch/reference/5.2/domain.html) — `JobInstance`, `JobExecution`, `StepExecution`, `ExecutionContext`.
-- [Spring Batch 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html) — remote chunking và partitioning.
-- [PostgreSQL — Log-Shipping Standby Servers](https://www.postgresql.org/docs/current/warm-standby.html) — streaming/synchronous replication, WAL và độ bền.
-- [PostgreSQL — Failover](https://www.postgresql.org/docs/current/warm-standby-failover.html) — promote/fencing và ngăn split-brain.
-- [pgJDBC — Connection Fail-over and Connection Parameters](https://jdbc.postgresql.org/documentation/use/) — URL nhiều host, `targetServerType` và connection timeouts.
-- [HikariCP — Configuration Options](https://github.com/brettwooldridge/HikariCP) — pool sizing, `connectionTimeout`, `validationTimeout`, `maxLifetime` và `keepaliveTime`.
-- [Spring Framework — Programmatic Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction/programmatic.html) — `TransactionTemplate` và transaction scope.
-- [PostgreSQL — INSERT / ON CONFLICT](https://www.postgresql.org/docs/current/sql-insert.html) — unique key và idempotent insert.
+- [Spring Batch 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html) — remote chunking and partitioning.
+- [PostgreSQL — Log-Shipping Standby Servers](https://www.postgresql.org/docs/current/warm-standby.html) — streaming/synchronous replication, WAL, and durability.
+- [PostgreSQL — Failover](https://www.postgresql.org/docs/current/warm-standby-failover.html) — promote/fencing and split-brain prevention.
+- [pgJDBC — Connection Fail-over and Connection Parameters](https://jdbc.postgresql.org/documentation/use/) — multi-host URLs, `targetServerType`, and connection timeouts.
+- [HikariCP — Configuration Options](https://github.com/brettwooldridge/HikariCP) — pool sizing, `connectionTimeout`, `validationTimeout`, `maxLifetime`, and `keepaliveTime`.
+- [Spring Framework — Programmatic Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction/programmatic.html) — `TransactionTemplate` and transaction scope.
+- [PostgreSQL — INSERT / ON CONFLICT](https://www.postgresql.org/docs/current/sql-insert.html) — unique keys and idempotent inserts.

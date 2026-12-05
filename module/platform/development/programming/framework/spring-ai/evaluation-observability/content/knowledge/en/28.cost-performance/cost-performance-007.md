@@ -1,43 +1,43 @@
-# Tối ưu cache, batching và lượng ngữ cảnh dựa trên số liệu
+# Optimizing Caching, Batching, and Context Size Based on Metrics
 
-## 1. Vì sao phải tối ưu từ số liệu?
+## 1. Why Optimize Based on Metrics?
 
-Một ứng dụng Spring AI có thể tốn chi phí và phản hồi chậm vì cùng một nội dung được embedding nhiều lần, cùng một truy vấn lặp lại, model phải đọc lịch sử dài, retrieval trả quá nhiều chunks hoặc evaluator xử lý từng item riêng lẻ. Cache, batching và tối ưu context có thể giảm usage, latency và tải hạ tầng.
+A Spring AI application can incur high costs and respond slowly because the same content gets embedded repeatedly, identical queries repeat, the model has to read long histories, retrieval returns too many chunks, or evaluators process every item one by one. Caching, batching, and context optimization can cut usage, latency, and infrastructure load.
 
-Nhưng tối ưu mù có thể làm chất lượng giảm: response cache trả dữ liệu cũ, semantic cache nhầm câu hỏi gần nghĩa, batching làm tăng thời gian chờ, context compression loại bỏ evidence quan trọng hoặc top-k thấp khiến RAG bỏ sót tài liệu.
+However, blind optimization can degrade quality: response caches serve stale data, semantic caches confuse similar-looking questions, batching adds wait time, context compression drops key evidence, or low top-k causes RAG to miss documents.
 
-Vì vậy, cần bắt đầu từ telemetry và evaluation:
+Therefore, start from telemetry and evaluations:
 
-- Xác định operation nào chiếm nhiều cost/latency.
-- Đo tần suất lặp lại và khả năng tái sử dụng.
-- Tách cache hit, cache miss và cache bypass.
-- Đo batch size, queue wait, throughput và lỗi.
-- Đo token count theo từng phần context.
-- Kiểm tra quality, groundedness, factual correctness và task success sau mỗi thay đổi.
+- Identify which operations dominate cost and latency.
+- Measure repetition frequency and reusability.
+- Separate cache hits, cache misses, and cache bypasses.
+- Measure batch size, queue wait, throughput, and errors.
+- Measure token counts across each context section.
+- Check quality, groundedness, factual correctness, and task success after every change.
 
-Trong module SPRING_AI_EVALUATION_OBSERVABILITY, mục tiêu là giảm cost per successful task và latency trong khi giữ các quality gates. Cache, batching và context budget cần được version hóa, quan sát và kiểm thử như một phần của pipeline.
+In the `SPRING_AI_EVALUATION_OBSERVABILITY` module, the goal is reducing cost per successful task and latency while preserving quality gates. Caching, batching, and context budgets must be versioned, observed, and tested as part of the pipeline.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt application response cache, semantic cache, embedding/retrieval cache và provider prompt cache.
-2. Thiết kế cache key, TTL, versioning, invalidation và tenant isolation.
-3. Đo cache hit rate, avoided cost, stale hit và cache correctness.
-4. Tránh cache stampede, cache poisoning và trả dữ liệu cũ.
-5. Thiết kế batching cho embedding, evaluation và provider batch APIs.
-6. Cân bằng batch size, queue delay, throughput và partial failures.
-7. Phân bổ context budget cho system prompt, history, tools, retrieval và output.
-8. Tối ưu chunking, top-k, reranking, deduplication và history compression.
-9. Thực hiện benchmark/ablation có quality guardrails trước rollout.
+1. Distinguish application response caches, semantic caches, embedding/retrieval caches, and provider prompt caches.
+2. Design cache keys, TTLs, versioning, invalidation, and tenant isolation.
+3. Measure cache hit rate, avoided cost, stale hits, and cache correctness.
+4. Prevent cache stampedes, cache poisoning, and stale responses.
+5. Design batching for embeddings, evaluations, and provider batch APIs.
+6. Balance batch size, queue delay, throughput, and partial failures.
+7. Allocate context budgets across system prompts, history, tools, retrieval, and outputs.
+8. Optimize chunking, top-k, reranking, deduplication, and history compression.
+9. Run benchmarks/ablations with quality guardrails prior to rollout.
 
-## 2. Ba đòn bẩy và tác động khác nhau
+## 2. Three Levers and Their Distinct Effects
 
-| Đòn bẩy | Giảm chủ yếu | Rủi ro chính |
+| Lever | Primarily reduces | Primary risks |
 |---|---|---|
-| Cache | Tính toán/usage lặp lại, latency cho dữ liệu có thể tái sử dụng | Stale data, sai scope, cache miss/poisoning |
-| Batching | Overhead request, scheduling và chi phí xử lý theo item | Queue delay, batch failure, memory spike |
-| Context optimization | Input tokens, attention load và thời gian xử lý | Mất evidence, thiếu history, sai câu trả lời |
+| Caching | Repeated computation/usage, latency for reusable data | Stale data, wrong scope, cache misses/poisoning |
+| Batching | Request overhead, scheduling, and per-item processing costs | Queue delay, batch failures, memory spikes |
+| Context optimization | Input tokens, attention load, and processing time | Dropped evidence, missing history, wrong answers |
 
 ~~~mermaid
 flowchart TD
@@ -55,76 +55,76 @@ flowchart TD
     I -->|No| K["Rollback or refine"]
 ~~~
 
-Không mặc định cả ba tối ưu cùng lúc. Thay đổi từng nhóm hoặc dùng ablation để biết cải thiện đến từ đâu và phát hiện trade-off.
+Do not enable all three optimizations simultaneously by default. Change one group at a time or run ablations to isolate where gains come from and catch trade-offs.
 
-## 3. Đo baseline trước khi thêm cache hoặc batching
+## 3. Measure a Baseline Before Adding Caching or Batching
 
-Ghi baseline theo cùng dataset, workload và version:
+Record a baseline on the same dataset, workload, and version:
 
-| Nhóm | Chỉ số |
+| Group | Metrics |
 |---|---|
 | Usage | Input/output/cached tokens, embedding tokens, model calls/task |
-| Cost | Cost/attempt, cost/successful task, cost theo operation |
+| Cost | Cost/attempt, cost/successful task, cost by operation |
 | Latency | End-to-end p50/p95/p99, TTFT, retrieval/model/tool latency |
-| Cache | Hit/miss chưa có baseline thì đo tỷ lệ lặp lại tiềm năng |
-| Batch | Items/request, batch wait, throughput và error rate |
-| Context | System/tool/history/retrieval/output token budget |
+| Cache | Hit/miss, or potential repetition rate if no baseline cache exists |
+| Batch | Items/request, batch wait, throughput, and error rate |
+| Context | System/tool/history/retrieval/output token budgets |
 | Quality | Relevance, groundedness, factual correctness, retrieval recall, tool correctness |
 
-Đo theo cohort simple, RAG, tool, long-context và high-risk. Average toàn hệ thống có thể che giấu việc cache chỉ hữu ích cho một loại task hoặc context optimization làm hại nhóm long-context.
+Measure across simple, RAG, tool, long-context, and high-risk cohorts. A system-wide average can hide the fact that caching helps only one task type or that context optimization hurts long-context cases.
 
-### Phân rã token theo nguồn
+### Break Down Tokens by Source
 
-Ít nhất nên phân biệt:
+At minimum, separate:
 
 - System/developer instructions.
-- Tool definitions/schema.
+- Tool definitions/schemas.
 - Conversation history.
 - Retrieved documents/chunks.
 - User input.
-- Output allowance và actual output.
+- Output allowance and actual output.
 
-Nếu chỉ theo dõi tổng input tokens, không biết nên rút gọn history, tool schema hay retrieval context.
+Tracking only total input tokens does not tell you whether to trim history, tool schemas, or retrieval context.
 
-## 4. Phân biệt các loại cache
+## 4. Distinguishing Cache Types
 
-Từ “cache” thường chỉ nhiều cơ chế khác nhau. Chúng không có cùng semantics:
+The word "cache" covers very different mechanisms with different semantics:
 
-| Loại | Lưu gì? | Cache hit có bỏ qua model generation không? |
+| Type | What is stored? | Does a cache hit skip model generation? |
 |---|---|---|
-| Exact response cache | Kết quả hoàn chỉnh cho input/key giống nhau | Có |
-| Semantic response cache | Kết quả cho câu hỏi đủ gần về ngữ nghĩa | Có, nếu policy cho phép |
-| Embedding cache | Vector embedding của nội dung đã xử lý | Chỉ bỏ qua embedding call |
-| Retrieval cache | Kết quả tìm kiếm/chunks cho query và filter | Chỉ bỏ qua retrieval tương ứng |
-| Reranking cache | Thứ tự/chấm điểm tài liệu cho query-document set | Chỉ bỏ qua reranker |
-| Tool result cache | Kết quả tool read-only có thể tái sử dụng | Bỏ qua tool call |
-| Provider prompt cache | Prefix prompt provider đã lưu/tái sử dụng | Không; model vẫn generate |
+| Exact response cache | Complete result for identical input/key | Yes |
+| Semantic response cache | Result for semantically close questions | Yes, if policy permits |
+| Embedding cache | Computed vector for processed content | Skips only the embedding call |
+| Retrieval cache | Search results/chunks for a query and filter | Skips only the corresponding retrieval |
+| Reranking cache | Document ranking/scores for a query-document set | Skips only the reranker |
+| Tool result cache | Reusable read-only tool outputs | Skips the tool call |
+| Provider prompt cache | Provider-stored/reused prompt prefix | No; the model still generates |
 
-Một request có thể dùng nhiều cache layers. Ghi layer nào hit và operation nào được bỏ qua để tính avoided cost đúng.
+One request can hit multiple cache layers. Record which layer hit and which operations were skipped to compute avoided costs accurately.
 
-## 5. Exact response cache
+## 5. Exact Response Cache
 
-Exact response cache trả lại output đã lưu khi request mới có cùng cache key. Phù hợp với:
+An exact response cache returns a stored output when a new request produces the exact same cache key. It fits:
 
-- Câu hỏi FAQ có nội dung/version ổn định.
-- Kết quả tra cứu công khai, ít thay đổi.
-- Output deterministic hoặc được chấp nhận tái sử dụng.
-- Evaluation fixture có input và candidate version cố định.
+- FAQs with stable content/versions.
+- Public lookup results that rarely change.
+- Deterministic outputs or outputs safe to reuse.
+- Evaluation fixtures with fixed inputs and candidate versions.
 
-Không nên cache mọi câu trả lời chỉ dựa trên text câu hỏi. Kết quả có thể phụ thuộc tenant, authorization, thời gian, dữ liệu đơn hàng, locale, tool state hoặc prompt/model version.
+Do not cache every answer solely by question text. Outputs can depend on tenant, authorization, time, order data, locale, tool state, or prompt/model versions.
 
-### Điều kiện cache an toàn
+### Conditions for Safe Caching
 
-- Input và mọi biến ảnh hưởng output đều nằm trong key hoặc version.
-- User/tenant/permission scope được phân biệt.
-- TTL phù hợp freshness của nguồn.
-- Có invalidation khi dữ liệu hoặc policy thay đổi.
-- Có thể bypass cache cho high-risk/current-state queries.
-- Lưu cache metadata để audit version và hit/miss.
+- Inputs and every variable affecting output are included in the key or version.
+- User/tenant/permission scopes are isolated.
+- TTL matches source freshness.
+- Invalidation runs when source data or policies change.
+- High-risk/current-state queries can bypass the cache.
+- Cache metadata is recorded to audit versions and hits/misses.
 
-### Cache key phải đại diện ngữ nghĩa đầy đủ
+### Cache Keys Must Capture Full Semantics
 
-Ví dụ key logic:
+Example logical key:
 
 ~~~text
 response-cache:v4:
@@ -138,63 +138,63 @@ response-cache:v4:
   responseSchemaVersion
 ~~~
 
-Không đưa raw prompt hoặc PII trực tiếp vào key nếu không cần. Có thể dùng HMAC/hash có secret và canonicalization ổn định. Hash không thay thế encryption hoặc access control cho cached value.
+Do not put raw prompts or PII directly in keys unnecessarily. Use a keyed HMAC/hash with a managed secret and deterministic canonicalization. Hashing does not replace encryption or access control for cached values.
 
-## 6. Semantic cache
+## 6. Semantic Cache
 
-Semantic cache tìm kết quả cũ có embedding đủ gần với query mới. Nó hữu ích khi người dùng diễn đạt khác nhau nhưng intent và câu trả lời thực sự tương đương.
+A semantic cache looks up previous results whose embeddings are sufficiently close to a new query. It helps when users phrase the same intent differently and the true answer is genuinely equivalent.
 
-Ví dụ:
+Example:
 
-- “Giờ làm việc của bộ phận hỗ trợ là khi nào?”
-- “Support team làm việc tới mấy giờ?”
+- "What are support team hours?"
+- "When does customer support close?"
 
-Hai câu có thể dùng chung câu trả lời nếu policy, locale, tenant và thời điểm không làm thay đổi kết quả.
+Both queries can share an answer if policy, locale, tenant, and timing do not alter the outcome.
 
-### Semantic similarity không chứng minh câu trả lời tương đương
+### Semantic Similarity Does Not Guarantee Equivalent Answers
 
-Hai câu có embedding gần nhau nhưng có thể khác ở:
+Two sentences can have nearly identical embeddings yet differ critically in:
 
-- Phủ định: “được hoàn tiền” và “không được hoàn tiền”.
-- Entity: mã đơn hàng/tên khách hàng khác nhau.
-- Thời gian: “hôm nay” và “hôm qua”.
-- Quyền truy cập: cùng câu hỏi nhưng tenant/user khác.
-- Số lượng/đơn vị: 10 ngày và 10 giờ.
-- Trạng thái hiện tại: đơn hàng đã giao hay đang vận chuyển.
+- Negation: "eligible for refund" vs. "not eligible for refund."
+- Entities: different order IDs or customer names.
+- Time: "today" vs. "yesterday."
+- Permissions: identical question from different tenants/users.
+- Quantities/units: 10 days vs. 10 hours.
+- Current state: order delivered vs. in transit.
 
-Vì vậy, semantic cache cần threshold được hiệu chuẩn trên tập dữ liệu, kiểm tra entity/slot, freshness và authorization. Với câu hỏi trạng thái cá nhân hoặc dữ liệu thay đổi nhanh, thường phải bypass hoặc revalidate qua source of truth.
+Consequently, semantic caches need dataset-calibrated thresholds, entity/slot checks, freshness checks, and authorization checks. Queries about personal state or fast-changing data usually must bypass the cache or revalidate against the source of truth.
 
-### Policy cho semantic hit
+### Policy for Semantic Hits
 
-1. Tạo query embedding bằng model/version được ghi nhận.
-2. Tìm candidate cache entries trong đúng tenant/security scope.
-3. Kiểm tra similarity threshold và các hard constraints.
-4. Kiểm tra TTL, knowledge/prompt/policy version.
-5. Nếu cần, xác minh slot/entity và freshness.
-6. Chỉ trả cached answer khi policy cho phép; nếu không thì gọi pipeline bình thường.
+1. Compute query embedding with the recorded model/version.
+2. Search candidate cache entries within the matching tenant/security scope.
+3. Check the similarity threshold and hard constraints.
+4. Check TTL and knowledge/prompt/policy versions.
+5. Verify slots/entities and freshness if required.
+6. Return the cached answer only when policy allows; otherwise run the normal pipeline.
 
-Không chọn threshold chỉ để tăng hit rate. Tối ưu phải dựa trên false-hit rate và task success.
+Do not tune thresholds purely to boost hit rate. Optimize against false-hit rate and task success.
 
-## 7. Embedding cache
+## 7. Embedding Cache
 
-Embedding cache lưu vector đã tính cho một nội dung. Có thể giảm chi phí và latency khi:
+An embedding cache stores computed vectors for content. It reduces cost and latency when:
 
-- Document được ingest lại nhưng content không đổi.
-- Nhiều cases dùng chung query/template.
-- Evaluation dataset lặp qua nhiều candidate.
-- Batch ingestion bị retry.
+- Documents are re-ingested with unchanged content.
+- Multiple cases share identical queries/templates.
+- An evaluation dataset iterates across multiple candidates.
+- Batch ingestion retries after partial failure.
 
-Cache key nên bao gồm:
+Cache keys should include:
 
 - Provider/model/deployment.
-- Embedding dimensions và output format.
+- Embedding dimensions and output format.
 - Preprocessing/normalization version.
 - Content hash.
-- Tenant/data classification scope nếu vector chứa dữ liệu riêng.
+- Tenant/data-classification scope if vectors represent private data.
 
-Nếu đổi embedding model hoặc dimensions, vector cũ không thể mặc nhiên dùng lại. Nếu đổi chunking, content hash theo chunk sẽ thay đổi. Version key giúp tránh trộn vector space khác nhau.
+If you change the embedding model or dimensions, old vectors cannot be reused automatically. If chunking changes, chunk content hashes change too. Versioned keys prevent mixing incompatible vector spaces.
 
-### Cache document embedding theo content hash
+### Caching Document Embeddings by Content Hash
 
 ~~~yaml
 embeddingCacheEntry:
@@ -209,157 +209,157 @@ embeddingCacheEntry:
   expiresAt: null
 ~~~
 
-Schema minh họa. Không lưu raw document trong cache metadata; vector store/data store phải có ACL, encryption và retention phù hợp.
+Illustrative schema. Do not store raw documents in cache metadata; the vector/data store must enforce proper ACLs, encryption, and retention.
 
-## 8. Retrieval và reranking cache
+## 8. Retrieval and Reranking Caches
 
-Retrieval cache lưu kết quả tìm kiếm cho query/filter/index state cụ thể. Cache key cần xem xét:
+A retrieval cache stores search results for a specific query/filter/index state. Cache keys should consider:
 
 - Tenant/ACL scope.
-- Query hash hoặc query embedding version.
+- Query hash or query embedding version.
 - Vector index/collection version.
 - Metadata filters.
-- Top-k và search mode.
+- Top-k and search mode.
 - Embedding model/version.
-- Reranker model/version và rerank parameters nếu cache kết quả rerank.
-- Knowledge snapshot hoặc index generation.
+- Reranker model/version and rerank parameters if caching reranked results.
+- Knowledge snapshot or index generation.
 
-Nếu ACL hoặc metadata filter bị bỏ khỏi key, cache có thể trả tài liệu tenant khác hoặc tài liệu người dùng không còn quyền xem.
+Omitting ACLs or metadata filters from the key can leak another tenant's documents or documents a user is no longer authorized to view.
 
-### Invalidation khi index thay đổi
+### Invalidation When the Index Changes
 
-Khi ingest/update/delete tài liệu:
+When ingesting/updating/deleting documents:
 
-- Tăng index generation/version.
-- Invalidate cache theo collection/tenant nếu cần.
-- Hoặc dùng key có generation để cache cũ tự mất hiệu lực.
-- Với deletion/permission revocation, invalidation phải đủ nhanh theo policy.
+- Increment the index generation/version.
+- Invalidate caches by collection/tenant if needed.
+- Or embed the generation in keys so stale entries automatically miss.
+- For deletions or permission revocations, invalidation must meet policy timeliness requirements.
 
-Không chỉ dựa vào TTL dài khi quyền truy cập hoặc nội dung có thể bị thu hồi.
+Do not rely solely on long TTLs when access permissions or content can be revoked.
 
-## 9. Tool result cache
+## 9. Tool Result Cache
 
-Tool result cache chỉ an toàn khi hiểu semantics của tool.
+Tool result caching is safe only when you understand the tool's semantics.
 
 | Tool | Cache suitability |
 |---|---|
-| Lookup danh mục công khai | Có thể cache theo version/TTL |
-| Đọc cấu hình ít thay đổi | Có thể cache với invalidation |
-| Tra cứu tồn kho | TTL ngắn hoặc revalidate |
-| Tra cứu số dư tài khoản | Thường cần dữ liệu mới và authorization |
-| Tạo đơn hàng/gửi email | Không cache để bỏ qua side effect |
-| Thanh toán/cập nhật trạng thái | Không cache execution result để replay như một write mới |
+| Public catalog lookup | Cacheable by version/TTL |
+| Rarely changing config read | Cacheable with invalidation |
+| Inventory lookup | Short TTL or revalidate |
+| Account balance lookup | Usually requires fresh data and authorization |
+| Create order / send email | Never cache to skip side effects |
+| Payment / state update | Never cache execution results to replay as a new write |
 
-Với read tool, key cần gồm tenant, authorization scope, resource ID, filters và data version. Với write tool, dùng idempotency key để chống thực hiện trùng; đó là cơ chế idempotency, không phải response cache thay thế side effect.
+For read tools, keys must include tenant, authorization scope, resource ID, filters, and data version. For write tools, use idempotency keys to prevent duplicate execution; that is an idempotency safeguard, not a response cache substituting for side effects.
 
-## 10. Provider prompt caching
+## 10. Provider Prompt Caching
 
-Một số provider hỗ trợ cache prompt prefix hoặc cached input tokens. Khi prefix ổn định được tái sử dụng, provider có thể tính cached input theo rate riêng hoặc giảm latency. Model vẫn thực hiện generation cho request hiện tại.
+Some providers support caching prompt prefixes or cached input tokens. When a stable prefix is reused, the provider may bill cached input at a lower rate or reduce latency. The model still runs generation for the current request.
 
-Phân biệt:
+Distinguish:
 
-- Application response cache hit: trả output cũ, thường không gọi model.
-- Provider prompt cache hit: vẫn gọi model và nhận output mới; chỉ một phần input được provider tái sử dụng/định giá khác.
+- Application response cache hit: returns a stored output, usually without calling the model.
+- Provider prompt cache hit: still calls the model and receives a newly generated output; only part of the input is reused/billed differently by the provider.
 
-### Tổ chức prompt để tăng khả năng cache
+### Structuring Prompts to Maximize Cacheability
 
-- Đặt system instructions và nội dung ổn định ở đầu nếu provider yêu cầu prefix matching.
-- Giữ thứ tự prefix ổn định giữa requests.
-- Đưa dữ liệu biến thiên như current user query, timestamp và request-specific facts về phần sau.
-- Tránh chèn random IDs/timestamps vào phần prefix ổn định.
-- Kiểm tra minimum prefix length, cache retention và provider-specific rules.
+- Place system instructions and static content at the beginning if the provider requires prefix matching.
+- Keep prefix ordering consistent across requests.
+- Put variable data like the current user query, timestamps, and request-specific facts at the end.
+- Avoid injecting random IDs or timestamps inside the stable prefix.
+- Verify minimum prefix length, cache retention, and provider-specific rules.
 
-Prompt caching behavior khác nhau theo provider/model/API. Xác minh documentation và usage metadata của deployment thực tế; không giả định Spring AI tự động bật hoặc mọi provider dùng cùng semantics.
+Prompt caching behavior varies across providers, models, and APIs. Verify documentation and usage metadata for your actual deployment; do not assume Spring AI enables it automatically or that every provider shares identical semantics.
 
-## 11. Cache key, canonicalization và versioning
+## 11. Cache Keys, Canonicalization, and Versioning
 
-Cache key là hợp đồng xác định khi nào hai computations được xem là có thể dùng chung kết quả. Key thiếu một input ảnh hưởng output sẽ tạo false hit; key chứa quá nhiều giá trị không ổn định sẽ làm cache miss liên tục.
+A cache key is the contract defining when two computations can share a result. A key missing an output-affecting input causes false hits; a key packed with unstable values causes perpetual cache misses.
 
 ### Canonicalization
 
-Trước khi hash:
+Before hashing:
 
-- Chuẩn hóa encoding và Unicode theo một policy nhất quán.
-- Chuẩn hóa whitespace nếu whitespace không ảnh hưởng semantics.
-- Giữ nguyên phân biệt chữ hoa/thường nếu nghiệp vụ yêu cầu.
-- Sắp xếp map/filter fields theo thứ tự xác định.
-- Chuẩn hóa số, ngày giờ và locale.
-- Không xóa dấu câu hoặc stop words một cách tùy tiện vì có thể đổi nghĩa.
+- Normalize encoding and Unicode consistently.
+- Normalize whitespace when whitespace does not alter semantics.
+- Preserve case sensitivity when required by the domain.
+- Sort map/filter fields deterministically.
+- Normalize numbers, dates, and locales.
+- Do not strip punctuation or stop words arbitrarily, as doing so can change meaning.
 
-Canonicalization phải được version hóa. Khi thuật toán normalize thay đổi, tăng key version để tránh đọc entries được tạo theo semantics cũ.
+Canonicalization must be versioned. Whenever normalization logic changes, bump the key version to avoid reading entries created under old semantics.
 
-### Cache key không phải authorization
+### Cache Keys Are Not Authorization
 
-Key có tenant ID giúp phân tách namespace nhưng không chứng minh caller hiện tại có quyền đọc value. Khi cache hit, vẫn phải thực hiện authorization theo request hiện tại hoặc chỉ truy cập namespace đã được bảo vệ bằng ACL phù hợp.
+Including a tenant ID in a key partitions namespaces, but it does not prove the current caller is authorized to read the value. On a cache hit, still enforce authorization for the current request or restrict access to a properly ACL-protected namespace.
 
-Không tin tenant ID/role do client tự gửi nếu chưa xác thực ở server. Không dùng cache key để thay thế access control.
+Never trust a client-supplied tenant ID or role without server-side authentication. Never use cache keys as a substitute for access control.
 
-## 12. TTL, invalidation và freshness
+## 12. TTL, Invalidation, and Freshness
 
-TTL là giới hạn tuổi tối đa của cache entry. TTL phù hợp phụ thuộc tốc độ thay đổi và hậu quả khi trả dữ liệu cũ.
+TTL is the maximum age of a cache entry. Appropriate TTLs depend on data volatility and the consequences of serving stale data.
 
-| Dữ liệu | TTL/policy gợi ý |
+| Data | Recommended TTL/policy |
 |---|---|
-| Public FAQ theo version | Dài hơn, invalidate khi publish nội dung |
-| Product catalog | Theo catalog version hoặc TTL ngắn |
-| Query embedding | Có thể dài nếu model/preprocessing không đổi |
-| Retrieval result | Ngắn hơn, phụ thuộc index freshness và ACL |
-| Inventory/status | Rất ngắn hoặc revalidate |
-| Account balance/permissions | Tránh stale cache; kiểm tra source of truth |
-| Tool write operation | Không dùng cache để bỏ qua thực thi |
+| Versioned public FAQ | Longer TTL; invalidate when content publishes |
+| Product catalog | By catalog version or short TTL |
+| Query embedding | Longer if model/preprocessing are unchanged |
+| Retrieval result | Shorter, governed by index freshness and ACLs |
+| Inventory/status | Very short or revalidate |
+| Account balance/permissions | Avoid stale caches; verify source of truth |
+| Tool write operations | Never cache to skip execution |
 
-TTL là safety net, không phải invalidation strategy đầy đủ. Khi có content update, deletion hoặc permission revocation, event-driven invalidation hoặc generation version có thể cần thiết.
+TTL is a safety net, not a complete invalidation strategy. For content updates, deletions, or permission revocations, event-driven invalidation or generation versions may be required.
 
-### TTL jitter
+### TTL Jitter
 
-Nếu hàng nghìn entries cùng được tạo lúc deploy và cùng hết hạn, cache có thể tạo expiry storm. Thêm jitter ngẫu nhiên có giới hạn vào TTL giúp phân tán refresh.
+If thousands of entries are populated together at deploy time and expire simultaneously, the cache can trigger an expiry storm. Adding bounded random jitter to TTLs spreads out refreshes.
 
-### Stale-while-revalidate
+### Stale-While-Revalidate
 
-Với dữ liệu cho phép stale trong một khoảng ngắn:
+For data that tolerates brief staleness:
 
-1. Trả entry còn trong stale window.
-2. Chỉ một worker refresh entry ở background.
-3. Lưu bản mới sau khi validate.
-4. Dừng dùng stale entry khi vượt max stale age.
+1. Return the entry if still within the stale window.
+2. Have a single worker refresh the entry asynchronously in the background.
+3. Store the updated entry after validation.
+4. Stop serving stale entries past the maximum stale age.
 
-Không áp dụng cho authorization, số dư, thanh toán hoặc trạng thái có hậu quả cao nếu nghiệp vụ yêu cầu freshness tuyệt đối.
+Do not apply this to authorization, balances, payments, or high-consequence state where business rules demand strict freshness.
 
-## 13. Cache stampede, single-flight và negative caching
+## 13. Cache Stampedes, Single-Flight, and Negative Caching
 
-Cache stampede xảy ra khi một key phổ biến hết hạn và nhiều requests cùng lúc gọi nguồn gốc để tính lại. Hệ quả là model/provider/database nhận burst tải đúng lúc cache không còn bảo vệ.
+A cache stampede occurs when a popular key expires and many concurrent requests hit the origin simultaneously to recompute it. The model/provider/database absorbs a load burst right when the cache stops protecting it.
 
-Biện pháp:
+Mitigations:
 
-- Single-flight: chỉ một computation cho một key đang được refresh; requests khác chờ cùng kết quả.
-- Distributed lock/lease nếu nhiều instances cùng refresh.
-- TTL jitter để tránh hết hạn đồng thời.
-- Pre-warm các keys phổ biến khi deploy nếu an toàn.
-- Stale-while-revalidate cho dữ liệu cho phép stale.
-- Bounded refresh concurrency và timeout.
+- Single-flight: only one computation runs for a refreshing key while concurrent requests await the same result.
+- Distributed locks/leases when multiple instances refresh.
+- TTL jitter to avoid synchronized expirations.
+- Pre-warming popular keys on deployment when safe.
+- Stale-while-revalidate for staleness-tolerant data.
+- Bounded refresh concurrency and timeouts.
 
-### Negative caching
+### Negative Caching
 
-Có thể cache kết quả “không tìm thấy” trong thời gian ngắn để tránh lặp truy vấn không tồn tại. Nhưng negative cache cần TTL ngắn và invalidation khi resource được tạo.
+You can briefly cache "not found" outcomes to avoid repeating queries for nonexistent items. However, negative caches need short TTLs and invalidation when the resource is created.
 
-Không cache lỗi transient, timeout, 429 hoặc authorization failure như thể đó là kết quả hợp lệ. Nếu cache error, một sự cố tạm thời có thể bị kéo dài sau khi provider đã phục hồi.
+Never cache transient errors, timeouts, 429s, or authorization failures as valid results. Caching errors prolongs a temporary outage long after the provider recovers.
 
-### Phân biệt cache miss với source failure
+### Distinguish Cache Misses from Source Failures
 
-Ghi rõ:
+Record explicitly:
 
-- Miss: key chưa có entry.
-- Expired: entry quá TTL.
-- Invalidated: entry bị vô hiệu hóa.
-- Bypass: policy không cho cache.
-- Load error: nguồn gốc không trả được dữ liệu.
-- Serialization error: không đọc/ghi được cache value.
+- Miss: no entry exists for the key.
+- Expired: entry exceeded TTL.
+- Invalidated: entry was explicitly invalidated.
+- Bypass: policy disallowed caching.
+- Load error: origin failed to return data.
+- Serialization error: failed to read/write cached value.
 
-Không gộp mọi trường hợp thành cache miss vì sẽ khó nhận diện cache backend đang lỗi.
+Do not lump every non-hit into `miss`, or you will struggle to notice when the cache backend itself is failing.
 
-## 14. Đo hiệu quả cache
+## 14. Measuring Cache Effectiveness
 
-Hit rate cơ bản:
+Basic hit rate:
 
 \[
 \mathrm{Hit\ rate} =
@@ -367,33 +367,33 @@ Hit rate cơ bản:
 {\mathrm{hits}+\mathrm{misses}}
 \]
 
-Hit rate cao chưa chắc tốt. Nếu cache hit trả dữ liệu sai hoặc cũ, tối ưu đã thất bại.
+A high hit rate is not automatically good. If cache hits serve wrong or stale data, the optimization has failed.
 
-Theo dõi thêm:
+Also track:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Hit rate theo cache layer | Biết layer nào có lợi |
-| Miss reason | cold, expired, invalidated, bypass |
-| Hit latency | Thời gian lấy value |
-| Origin latency avoided | Latency nguồn gốc đã tránh |
-| Avoided tokens/calls | Model/embedding/tool calls được bỏ qua |
-| Avoided cost | Cost ước tính đã tránh |
-| Stale hit rate | Tỷ lệ trả entry stale trong policy |
-| False-hit/correction rate | Cache hit bị phát hiện sai |
-| Eviction rate | Entries bị loại do memory/size |
-| Refresh failures | Không cập nhật được entry |
+| Hit rate by cache layer | Shows which layer pays off |
+| Miss reason | `cold`, `expired`, `invalidated`, `bypass` |
+| Hit latency | Time to fetch cached value |
+| Origin latency avoided | Upstream latency saved |
+| Avoided tokens/calls | Skipped model/embedding/tool calls |
+| Avoided cost | Estimated spend avoided |
+| Stale hit rate | Share of stale entries served within policy |
+| False-hit/correction rate | Cache hits later found incorrect |
+| Eviction rate | Entries evicted due to memory/size limits |
+| Refresh failures | Failed background/origin refreshes |
 
-### Tính avoided cost
+### Calculating Avoided Cost
 
-Nếu response cache hit thay thế một pipeline có cost trung bình C_origin:
+If a response cache hit replaces a pipeline with average cost `C_origin`:
 
 \[
 C_{\mathrm{avoided}} =
 N_{\mathrm{valid\ hits}} \times C_{\mathrm{origin}}
 \]
 
-Trừ chi phí cache infrastructure và refresh:
+Subtract cache infrastructure and refresh costs:
 
 \[
 \mathrm{Net\ savings} =
@@ -402,39 +402,39 @@ C_{\mathrm{cache\ infra}} -
 C_{\mathrm{refresh}}
 \]
 
-Đây là estimate; cần dùng usage/cost ledger để đo chính xác các operation đã bỏ qua. Provider prompt cache có cách tính khác: vẫn có generation cost, chỉ bucket cached input có rate khác.
+This is an estimate; use the usage/cost ledger to measure skipped operations accurately. Provider prompt caching works differently: generation still runs and incurs cost, with only the cached input bucket billed at a distinct rate.
 
-## 15. Ví dụ cache economics
+## 15. Cache Economics Example
 
-Giả sử một cohort có 100.000 requests/ngày. Response cache hit hợp lệ 30%; mỗi origin pipeline trung bình 0,004 USD; cache infrastructure và refresh cost 20 USD/ngày.
+Suppose a cohort receives 100,000 requests/day. Valid response cache hit rate is 30%; average origin pipeline cost is 0.004 USD; cache infrastructure and refresh cost is 20 USD/day.
 
-Requests được phục vụ từ cache:
+Requests served from cache:
 
 \[
 100{,}000 \times 0.30 = 30{,}000
 \]
 
-Origin cost tránh được:
+Avoided origin cost:
 
 \[
 30{,}000 \times 0.004 = 120\ \mathrm{USD/day}
 \]
 
-Net saving ước tính:
+Estimated net savings:
 
 \[
 120 - 20 = 100\ \mathrm{USD/day}
 \]
 
-Nếu false-hit rate là 0,5%, có thể có khoảng 150 responses sai trong 30.000 hits. Với workflow rủi ro cao, chi phí chất lượng này có thể lớn hơn 100 USD savings. Vì vậy, cần đo false-hit/correction và quality gates song song với hit rate.
+If the false-hit rate is 0.5%, roughly 150 wrong responses occur among those 30,000 hits. In a high-risk workflow, that quality cost can outweigh the 100 USD savings. Therefore, track false-hit/correction rates and quality gates alongside hit rate.
 
-Các số liệu trên là giả định để minh họa, không phải provider pricing.
+The numbers above are hypothetical illustrations, not provider pricing.
 
-## 16. Spring caching và cache abstraction
+## 16. Spring Caching and the Cache Abstraction
 
-Trong ứng dụng Spring, có thể dùng Spring Cache abstraction để tách business logic khỏi cache provider. Cache backend có thể là Caffeine, Redis hoặc implementation khác tùy kiến trúc.
+In Spring applications, you can use the Spring Cache abstraction to decouple business logic from the cache provider. The backend can be Caffeine, Redis, or another implementation suited to your architecture.
 
-Ví dụ một service cache kết quả tra cứu danh mục công khai:
+Example service caching public catalog lookups:
 
 ~~~java
 import org.springframework.cache.annotation.Cacheable;
@@ -458,9 +458,9 @@ class PublicCatalogService {
 }
 ~~~
 
-Đây là ví dụ minh họa. Cần cấu hình CacheManager, TTL, serialization, eviction và metrics theo backend. Với method có side effects hoặc phụ thuộc security context không nằm trong key, không dùng annotation cache một cách máy móc.
+This is an illustrative example. Configure `CacheManager`, TTLs, serialization, eviction, and metrics for your backend. Never apply cache annotations mechanically to methods with side effects or security-context dependencies omitted from the key.
 
-### Cache configuration
+### Cache Configuration
 
 ~~~yaml
 spring:
@@ -468,46 +468,46 @@ spring:
     type: caffeine
 ~~~
 
-Property và behavior cụ thể phụ thuộc Spring Boot/Spring Framework version cùng cache provider. Cấu hình production cần giới hạn maximum size/weight, expiration, serialization compatibility và observability.
+Exact properties and behavior depend on Spring Boot/Spring Framework versions and the cache provider. Production configurations should bound maximum size/weight, expiration, serialization compatibility, and observability.
 
-### Lưu ý về proxy
+### Note on Proxies
 
-Spring caching annotation thường được áp dụng qua proxy. Self-invocation trong cùng bean có thể không đi qua proxy nên cache advice không chạy như mong đợi. Kiểm tra invocation path và integration tests thay vì chỉ thấy annotation rồi kết luận cache đang hoạt động.
+Spring caching annotations are typically applied via proxies. Self-invocation within the same bean can bypass the proxy so cache advice does not run as expected. Verify invocation paths and integration tests rather than seeing an annotation and assuming caching works.
 
-## 17. Batching là gì và khi nào nên dùng?
+## 17. What Is Batching and When Should You Use It?
 
-Batching gom nhiều items tương thích thành một operation để giảm request overhead hoặc tận dụng API batch của provider.
+Batching groups multiple compatible items into a single operation to cut request overhead or leverage provider batch APIs.
 
-Phù hợp với:
+Good fits:
 
-- Document embeddings khi ingest nhiều chunks.
-- Evaluation cases có cùng evaluator/configuration.
-- Reranking nhiều query-document pairs nếu API hỗ trợ batch.
-- Database/vector writes theo batch.
-- Provider batch API cho workload offline chấp nhận latency cao hơn.
+- Document embeddings when ingesting many chunks.
+- Evaluation cases sharing the same evaluator/configuration.
+- Reranking multiple query-document pairs when the API supports batching.
+- Batched database/vector writes.
+- Provider batch APIs for offline workloads that tolerate higher latency.
 
-Không gom nhiều câu hỏi độc lập vào một prompt chỉ để giảm số HTTP requests nếu điều đó làm thay đổi semantics, privacy boundary hoặc khả năng đánh giá từng output.
+Do not pack multiple unrelated user questions into one prompt solely to cut HTTP requests if that breaks semantics, privacy boundaries, or per-output evaluation.
 
-### Lợi ích và trade-off
+### Benefits and Trade-offs
 
-| Lợi ích | Trade-off |
+| Benefit | Trade-off |
 |---|---|
-| Ít request overhead hơn | Chờ gom batch làm tăng latency |
-| Throughput cao hơn | Memory/buffer lớn hơn |
-| Tận dụng provider batch pricing | Batch API có thể xử lý async/chậm |
-| Ít scheduling/connection overhead | Một batch lỗi có thể ảnh hưởng nhiều items |
-| Vector store write hiệu quả | Retry/partial result phức tạp hơn |
+| Lower request overhead | Waiting to form a batch adds latency |
+| Higher throughput | Larger memory/buffers |
+| Access to provider batch pricing | Batch APIs may run asynchronously/slower |
+| Less scheduling/connection overhead | A single batch failure can impact many items |
+| Efficient vector store writes | Retries and partial results become more complex |
 
-Batch size phải được đo trên workload thực tế. Batch lớn nhất không nhất thiết tối ưu.
+Batch size must be measured on real workloads. The largest batch is not necessarily optimal.
 
-## 18. Micro-batching và batch window
+## 18. Micro-Batching and Batch Windows
 
-Micro-batching gom items trong một cửa sổ ngắn hoặc tới khi đạt batch size:
+Micro-batching collects items over a short window or until reaching batch capacity:
 
-- Flush khi đạt max items.
-- Flush khi đạt max tokens/bytes.
-- Flush khi batch window hết.
-- Flush sớm khi deadline của item gần đến.
+- Flush when max items are reached.
+- Flush when max tokens/bytes are reached.
+- Flush when the batch window expires.
+- Flush early when an item's deadline approaches.
 
 ~~~mermaid
 flowchart TD
@@ -522,83 +522,83 @@ flowchart TD
     G --> H["Persist per-item outcome"]
 ~~~
 
-### Batch window ảnh hưởng latency
+### Batch Windows Affect Latency
 
-Batch window dài tăng cơ hội gom đủ items nhưng làm item đầu tiên chờ lâu nhất. Với online user-facing requests, window thường phải rất ngắn hoặc chỉ batch operation có deadline đủ rộng. Với offline embedding/evaluation, có thể chấp nhận batch window dài hơn.
+Longer batch windows improve batch packing but force the first item to wait the longest. For online user-facing requests, windows must usually be tiny or limited to operations with generous deadlines. For offline embedding/evaluation, longer windows are acceptable.
 
-Ghi queue wait riêng với provider processing time. Nếu chỉ đo total batch latency, không biết thời gian tăng đến từ chờ gom batch hay từ provider.
+Record queue wait separately from provider processing time. Measuring only total batch latency hides whether delays come from batch assembly or the provider.
 
-## 19. Embedding batching
+## 19. Embedding Batching
 
-Embedding là ứng viên batching phổ biến vì nhiều documents/chunks độc lập có thể được xử lý trong một request batch nếu provider hỗ trợ.
+Embeddings are a common batching candidate because many independent documents/chunks can be processed in a single batch request when supported by the provider.
 
-Trước khi batch:
+Before batching:
 
-- Kiểm tra max inputs per request.
-- Kiểm tra max tokens per input và tổng batch.
-- Chuẩn hóa text và metadata.
-- Gắn stable item ID để map output đúng document/chunk.
-- Tách items thuộc tenant/security domains khác nhau nếu policy yêu cầu.
-- Deduplicate theo content hash trước khi gọi provider.
+- Check max inputs per request.
+- Check max tokens per input and across the entire batch.
+- Normalize text and metadata.
+- Attach a stable item ID to map outputs back to the right document/chunk.
+- Separate items belonging to different tenant/security domains when required by policy.
+- Deduplicate by content hash before calling the provider.
 
-### Không nhầm batch size với concurrency
+### Do Not Confuse Batch Size with Concurrency
 
-Batch size là số items trong một request. Concurrency là số batch requests đang in-flight. Nếu batch size = 100 và concurrency = 10, có thể có 1.000 items đang được xử lý.
+Batch size is the number of items inside one request. Concurrency is the number of batch requests in-flight. With batch size = 100 and concurrency = 10, up to 1,000 items may be processing simultaneously.
 
-Giới hạn cả:
+Cap all of:
 
 - Max items/batch.
 - Max tokens/batch.
 - Max batches in-flight.
 - Max total tokens in-flight.
-- Max buffer bytes và queue wait.
+- Max buffer bytes and queue wait.
 
-### Partial failures
+### Partial Failures
 
-Nếu provider trả lỗi cho toàn batch, retry cả batch có thể tính lại items đã xử lý ở provider. Nếu API trả kết quả từng item, lưu outcome theo item và chỉ retry phần lỗi. Dùng idempotency/request IDs nếu provider hỗ trợ.
+If a provider fails an entire batch, retrying the whole batch can re-bill items the provider already processed. If the API returns per-item results, persist outcomes per item and retry only failed items. Use idempotency/request IDs when supported by the provider.
 
-## 20. Batching evaluation và judge
+## 20. Batching Evaluations and Judges
 
-Evaluation cases có thể batch khi evaluator API hỗ trợ nhiều inputs độc lập. Lợi ích là giảm overhead và tăng throughput, nhưng cần bảo đảm:
+Evaluation cases can be batched when the evaluator API supports multiple independent inputs. This lowers overhead and boosts throughput, provided you ensure:
 
-- Output vẫn map được về từng case ID.
-- Một case lỗi không làm mất kết quả các case khác nếu API hỗ trợ partial result.
-- Context của case này không rò sang case khác.
-- Prompt/rubric/evaluator version giống nhau trong một batch.
-- Output schema có validation cho từng item.
-- Judge không bị ảnh hưởng bởi việc nhìn thấy câu trả lời của case khác.
+- Outputs still map back to each individual case ID.
+- One failing case does not discard results for other cases if the API supports partial results.
+- Context from one case never leaks into another case.
+- Prompt/rubric/evaluator versions match across the batch.
+- Output schemas validate each individual item.
+- Judges are not biased by seeing other cases' answers alongside the target case.
 
-Với LLM judge dùng một prompt chứa nhiều cases, kiểm tra nguy cơ cross-case contamination. Nếu judge trả JSON array, validate item count, unique IDs và schema trước khi ghi kết quả.
+When an LLM judge evaluates multiple cases in a single prompt, watch for cross-case contamination. If the judge returns a JSON array, validate item count, unique IDs, and schema before persisting results.
 
-### Batch API offline
+### Offline Batch APIs
 
-Một số provider có batch API bất đồng bộ, phù hợp evaluation/offline workloads:
+Some providers offer asynchronous batch APIs suited to evaluation/offline workloads:
 
-- Chi phí có thể khác synchronous API.
-- Completion time có thể lâu hơn.
-- Job có thể cần polling hoặc webhook.
-- Cancellation và partial failures có semantics riêng.
-- Kết quả có thể đến muộn sau deadline của run.
+- Pricing may differ from synchronous APIs.
+- Completion times can be much longer.
+- Jobs may require polling or webhooks.
+- Cancellations and partial failures carry distinct semantics.
+- Results might arrive after the run's deadline.
 
-Chỉ dùng khi latency SLA của evaluation cho phép. Không chuyển user-facing synchronous request sang batch API mà không thay đổi product contract.
+Use them only when evaluation latency SLAs allow. Never route synchronous user-facing requests onto an async batch API without changing the product contract.
 
-## 21. Đo hiệu quả batching
+## 21. Measuring Batching Effectiveness
 
-Không chỉ đo số items trong batch. Theo dõi:
+Do not measure only items per batch. Track:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Batch size | Số items thực tế mỗi batch |
+| Batch size | Actual items per batch |
 | Batch fill ratio | Batch size / configured maximum |
-| Batch wait | Thời gian item chờ được gom |
-| Provider processing time | Thời gian provider xử lý batch |
-| Throughput | Items hoàn tất mỗi giây/phút |
-| Cost per item | Tổng cost chia số items hợp lệ |
-| Partial failure rate | Tỷ lệ items lỗi trong batch |
-| Retry amplification | Số operations phát sinh do retry |
-| Memory/buffer utilization | Bộ nhớ dùng cho pending batch |
+| Batch wait | Time an item waits to be batched |
+| Provider processing time | Time provider spends processing the batch |
+| Throughput | Items completed per second/minute |
+| Cost per item | Total cost divided by valid items |
+| Partial failure rate | Share of failed items inside batches |
+| Retry amplification | Extra operations generated by retries |
+| Memory/buffer utilization | Memory consumed by pending batches |
 
-### Batch fill ratio
+### Batch Fill Ratio
 
 \[
 \mathrm{Fill\ ratio} =
@@ -606,43 +606,43 @@ Không chỉ đo số items trong batch. Theo dõi:
 {\mathrm{configured\ max\ items}}
 \]
 
-Fill ratio thấp có thể do batch window quá ngắn hoặc traffic phân tán. Fill ratio cao chưa chắc tốt nếu queue wait và tail latency tăng.
+Low fill ratios can stem from overly short batch windows or sparse traffic. High fill ratios are not automatically good if queue wait and tail latency degrade.
 
-### So sánh batch size
+### Comparing Batch Sizes
 
-Chạy thử nhiều batch sizes, ví dụ 8, 16, 32, 64 items, cùng workload và provider tier. So throughput, p95 wait, cost/item, error rate và memory. Chọn operating point đáp ứng latency/SLO, không nhất thiết batch lớn nhất.
+Test several batch sizes—such as 8, 16, 32, and 64 items—under the same workload and provider tier. Compare throughput, p95 wait, cost/item, error rates, and memory. Pick the operating point meeting latency/SLOs, not necessarily the largest batch.
 
-## 22. Xử lý lỗi và retry trong batch
+## 22. Error Handling and Retries in Batches
 
-Batch có thể thất bại ở nhiều cấp:
+Batches can fail at multiple levels:
 
-- Request-level failure: toàn batch không được xử lý.
-- Item-level failure: một số items lỗi, số còn lại thành công.
-- Partial response: thiếu một số item IDs hoặc output không hợp lệ.
-- Timeout/unknown: không biết provider đã xử lý bao nhiêu.
-- Persistence failure: provider trả kết quả nhưng app không ghi được.
+- Request-level failure: the entire batch is rejected.
+- Item-level failure: some items fail while others succeed.
+- Partial response: missing item IDs or invalid outputs.
+- Timeout/unknown: unclear how much the provider processed.
+- Persistence failure: provider returned results, yet the app failed to store them.
 
-### Quy tắc retry
+### Retry Rules
 
-1. Lưu batch ID và danh sách item IDs trước khi dispatch.
-2. Lưu provider request/job ID.
-3. Parse và validate kết quả từng item.
-4. Đánh dấu success/failure/pending riêng cho mỗi item.
-5. Retry chỉ phần retryable khi provider semantics cho phép.
-6. Không retry write operations nếu chưa có idempotency key.
-7. Reconcile unknown outcomes trước khi tạo batch mới nếu có thể bị tính phí hai lần.
+1. Persist the batch ID and list of item IDs before dispatching.
+2. Persist the provider request/job ID.
+3. Parse and validate each item's output.
+4. Mark `success`/`failure`/`pending` per item.
+5. Retry only retryable subsets when provider semantics permit.
+6. Never retry write operations without an idempotency key.
+7. Reconcile unknown outcomes before forming a new batch if double-billing is possible.
 
-Nếu provider chỉ hỗ trợ all-or-nothing, retry cả batch có thể cần thiết nhưng phải dùng idempotency/job status API nếu có. Đừng giả định batch request bị timeout là chưa được provider xử lý.
+If a provider only supports all-or-nothing batches, retrying the whole batch may be necessary, using idempotency/job status APIs if available. Never assume a timed-out batch request went unprocessed by the provider.
 
-### Batch size và blast radius
+### Batch Size and Blast Radius
 
-Batch càng lớn, một request-level failure có thể ảnh hưởng càng nhiều items. Với workflow quan trọng, có thể dùng batch nhỏ hơn hoặc checkpoint theo sub-batches để giới hạn blast radius.
+Larger batches expand the blast radius of a single request-level failure. For critical workflows, use smaller batches or sub-batch checkpoints to contain blast radius.
 
-## 23. Phân bổ context window
+## 23. Allocating the Context Window
 
-Context window là giới hạn tổng token mà model có thể xử lý cho một request, theo semantics của model/API. Không được dùng toàn bộ context window cho input vì còn cần output allowance và có thể có token/metadata overhead.
+The context window is the total token ceiling a model can process in one request according to model/API semantics. Never consume the entire context window with input, because you also need an output allowance and potentially token/metadata overhead.
 
-Một budget tổng quát:
+A general budget:
 
 \[
 T_{\mathrm{input\ budget}} =
@@ -652,7 +652,7 @@ T_{\mathrm{context\ limit}}
 - T_{\mathrm{safety\ margin}}
 \]
 
-Input budget được phân bổ:
+Input budget allocation:
 
 \[
 T_{\mathrm{input}} =
@@ -663,11 +663,11 @@ T_{\mathrm{retrieval}} +
 T_{\mathrm{user}}
 \]
 
-Các thành phần cần được đo bằng tokenizer phù hợp với model hoặc usage metadata sau request. Character count không phải token count chính xác.
+Measure each component using a model-appropriate tokenizer or post-request usage metadata. Character count is not an accurate token count.
 
-### Ví dụ
+### Example
 
-Giả sử model context limit 32.000 tokens, output reserve 2.000, provider overhead 500 và safety margin 1.500:
+Suppose a model has a 32,000-token context limit, output reserve of 2,000, provider overhead of 500, and safety margin of 1,500:
 
 \[
 T_{\mathrm{input\ budget}} =
@@ -675,195 +675,195 @@ T_{\mathrm{input\ budget}} =
 = 28{,}000
 \]
 
-Nếu system/tool definitions dùng 3.000 tokens và user input dùng 1.000, còn 24.000 tokens cho history và retrieval. Đây là budget minh họa; giới hạn thật phải lấy theo model/deployment/API.
+If system/tool definitions use 3,000 tokens and user input uses 1,000, 24,000 tokens remain for history and retrieval. This is an illustrative budget; real limits depend on the model, deployment, and API.
 
-## 24. Đo token breakdown theo từng phần
+## 24. Measuring Token Breakdown by Section
 
-Ghi token estimate trước khi gọi model và actual usage sau response:
+Log token estimates before calling the model and actual usage after the response:
 
-| Thành phần | Chỉ số |
+| Component | Metrics |
 |---|---|
-| System/developer prompt | Tokens và version |
-| Tool schemas | Tokens, số tools và schema version |
-| Conversation history | Tokens trước/sau compression |
+| System/developer prompt | Tokens and version |
+| Tool schemas | Tokens, tool count, and schema version |
+| Conversation history | Tokens before/after compression |
 | Retrieved context | Tokens, chunks, documents, source IDs |
 | User input | Tokens |
-| Output | Reserved và actual output tokens |
+| Output | Reserved and actual output tokens |
 | Total | Estimated input, actual input/output |
 
-So estimated và actual usage để hiệu chỉnh tokenizer/counter. Một số provider có hidden/system overhead hoặc cách đếm tool schema riêng; ghi rõ nguồn usage.
+Compare estimated vs. actual usage to calibrate tokenizers/counters. Some providers add hidden/system overhead or count tool schemas separately; record the usage source explicitly.
 
-### Token budget phải có policy theo task
+### Token Budgets Need Task-Specific Policies
 
-Simple answer có thể không cần retrieval. RAG có thể dành phần lớn budget cho evidence. Tool workflow cần dành token cho tool schemas và tool results. Không dùng một phân bổ cố định cho mọi task type.
+Simple answers may need zero retrieval. RAG tasks may allocate most of the budget to evidence. Tool workflows must reserve tokens for tool schemas and tool results. Do not enforce one rigid split across every task type.
 
-## 25. Tối ưu retrieval context bằng số liệu
+## 25. Optimizing Retrieval Context from Metrics
 
-Retrieval context thường là phần input tăng nhanh khi top-k lớn hoặc chunks chồng lặp. Đo:
+Retrieval context is often the fastest-growing input segment when top-k is large or chunks overlap. Measure:
 
 - Number of retrieved documents/chunks.
-- Tokens per chunk và total retrieval tokens.
-- Recall@k/expected evidence recall.
+- Tokens per chunk and total retrieval tokens.
+- Recall@k / expected evidence recall.
 - Context precision/relevance.
 - Duplicate/overlap ratio.
 - Reranker score distribution.
 - Groundedness/factual correctness.
-- Retrieval latency và reranking latency.
+- Retrieval latency and reranking latency.
 
-### Chọn top-k bằng quality-cost curve
+### Choosing Top-k with a Quality-Cost Curve
 
-Chạy cùng dataset với k = 2, 4, 6, 8, 12 hoặc các giá trị phù hợp. Với mỗi k, đo evidence recall, groundedness, answer correctness, input tokens, cost và latency.
+Run the same dataset across `k = 2, 4, 6, 8, 12` or other suitable values. For each `k`, measure evidence recall, groundedness, answer correctness, input tokens, cost, and latency.
 
-Không giảm k chỉ vì input tokens giảm. Chọn k nhỏ nhất vẫn đáp ứng retrieval/quality gates cho từng cohort. Một số task cần nhiều evidence hơn các task khác.
+Do not shrink `k` solely because input tokens drop. Pick the smallest `k` that still clears retrieval/quality gates across every cohort. Some tasks naturally require more evidence than others.
 
-### Dynamic top-k
+### Dynamic Top-k
 
-Có thể điều chỉnh k theo:
+You can adapt `k` based on:
 
-- Retrieval confidence và score gap.
-- Số evidence sources cần thiết.
+- Retrieval confidence and score gaps.
+- Number of evidence sources needed.
 - Query/task type.
 - Risk level.
-- Context budget còn lại.
+- Remaining context budget.
 
-Nếu confidence thấp, có thể mở rộng retrieval hoặc hỏi clarification. Không tự động tăng k vô hạn; đặt max chunks/tokens và deadline.
+When confidence is low, you can broaden retrieval or ask for clarification. Never grow `k` unboundedly; enforce max chunks/tokens and deadlines.
 
-## 26. Chunking và overlap
+## 26. Chunking and Overlap
 
-Chunking ảnh hưởng cả recall lẫn context cost:
+Chunking impacts both recall and context cost:
 
-- Chunk quá nhỏ: thiếu ngữ cảnh, tăng số chunks và metadata overhead.
-- Chunk quá lớn: nhiều nội dung không liên quan, token cost cao.
-- Overlap quá lớn: lặp nội dung, tăng context tokens.
-- Overlap quá nhỏ: mất quan hệ giữa câu/đoạn ở ranh giới.
+- Chunks too small: lack surrounding context, increase chunk count and metadata overhead.
+- Chunks too large: pack irrelevant text, raise token costs.
+- Overlap too large: duplicate text, inflate context tokens.
+- Overlap too small: sever relationships between boundary sentences/paragraphs.
 
-### Đánh giá chunking bằng dataset
+### Evaluating Chunking on a Dataset
 
-Tạo các candidate chunking configs:
+Create candidate chunking configs:
 
-- Chunk size theo token.
-- Overlap theo token hoặc tỷ lệ.
-- Boundary theo paragraph/heading/semantic sections.
+- Chunk size in tokens.
+- Overlap in tokens or percentage.
+- Boundaries by paragraph/heading/semantic sections.
 - Metadata fields.
 - Parent-child retrieval strategy.
 
-Đo:
+Measure:
 
 - Expected evidence recall.
 - Context precision.
-- Number of chunks/query.
+- Chunks per query.
 - Total retrieved tokens.
 - Duplicate token ratio.
 - Answer groundedness/correctness.
-- Index size và ingestion cost.
+- Index size and ingestion cost.
 
-Không chọn chunk size theo một con số phổ biến mà không benchmark trên tài liệu thật. Code, bảng, policy và văn bản tự nhiên có cấu trúc khác nhau.
+Do not pick chunk sizes from a rule-of-thumb number without benchmarking on your real documents. Code, tables, policies, and prose have distinct structures.
 
-### Parent-child retrieval
+### Parent-Child Retrieval
 
-Có thể retrieve chunk nhỏ để định vị chính xác, sau đó lấy parent section hoặc neighboring chunks để bổ sung ngữ cảnh. Phải giới hạn tổng tokens và deduplicate nội dung. Giữ source IDs/offsets để citation và audit.
+You can retrieve small chunks for precise matching, then fetch the parent section or neighboring chunks to restore context. Cap total tokens and deduplicate content. Retain source IDs/offsets for citations and auditing.
 
-## 27. Reranking, deduplication và context compression
+## 27. Reranking, Deduplication, and Context Compression
 
-Một pipeline thường:
+A typical pipeline:
 
-1. Retrieve candidate chunks với recall đủ rộng.
-2. Rerank theo query relevance.
-3. Deduplicate các chunks trùng/overlap.
-4. Chọn chunks theo token budget và evidence coverage.
-5. Có thể compress/summarize nếu rubric cho phép.
+1. Retrieve candidate chunks with broad recall.
+2. Rerank by query relevance.
+3. Deduplicate identical/overlapping chunks.
+4. Select chunks within token budget and evidence coverage.
+5. Optionally compress/summarize if permitted by the rubric.
 
 ### Reranking
 
-Reranker có thể tăng precision ở top-k nhưng thêm latency/cost. Đo gain về evidence recall/answer correctness trên từng cohort và chi phí reranker. Không rerank nếu retrieval đơn giản đã đủ hoặc latency budget quá chặt.
+Rerankers can raise precision in the final top-k while adding latency and cost. Measure gains in evidence recall/answer correctness per cohort alongside reranker costs. Skip reranking if simple retrieval already suffices or latency budgets are too tight.
 
 ### Deduplication
 
-Có thể deduplicate theo document ID, chunk ID, content hash hoặc overlap similarity. Không gộp các đoạn giống chữ nhưng thuộc phiên bản/tenant/nguồn khác nhau nếu provenance khác nhau.
+Deduplicate by document ID, chunk ID, content hash, or overlap similarity. Do not merge identically worded passages from different versions/tenants/sources when provenance matters.
 
-### Context compression
+### Context Compression
 
-Compression có thể:
+Compression can:
 
-- Bỏ boilerplate/navigation.
-- Trích các đoạn liên quan với source reference.
-- Tóm tắt history dài.
-- Nén nội dung tài liệu có cấu trúc.
+- Strip boilerplate/navigation.
+- Extract relevant passages with source references.
+- Summarize long histories.
+- Condense structured documents.
 
-Compression bằng model có thể tạo hallucination hoặc loại bỏ điều kiện/ngoại lệ. Lưu original source reference và kiểm tra claims sau compression. Với high-risk workflows, dùng extractive selection hoặc giữ nguyên evidence cần thiết.
+Model-based compression can introduce hallucinations or drop conditions/exceptions. Keep original source references and verify claims post-compression. For high-risk workflows, prefer extractive selection or keep required evidence verbatim.
 
-## 28. Quản lý conversation history
+## 28. Managing Conversation History
 
-History dài làm tăng input tokens và có thể đưa thông tin lỗi thời vào context. Không nên chỉ giữ N messages gần nhất nếu các messages cũ chứa constraints hoặc facts vẫn còn hiệu lực.
+Long histories inflate input tokens and can reintroduce stale information into context. Do not simply keep the last `N` messages if older messages contain still-active constraints or facts.
 
-Các chiến lược:
+Strategies:
 
-- Sliding window theo tokens thay vì số messages.
-- Summary có cấu trúc theo facts, decisions, unresolved questions.
-- Entity/state store cho thông tin cần cập nhật.
-- Loại bỏ tool outputs đã được xử lý hoặc có thể truy xuất lại.
-- Giữ system instructions và safety constraints ở vị trí ổn định.
-- Đánh dấu timestamp/source cho facts có thể thay đổi.
+- Token-based sliding windows instead of message counts.
+- Structured summaries tracking facts, decisions, and unresolved questions.
+- Entity/state stores for mutable facts.
+- Pruning stale tool outputs that were already processed or can be re-fetched.
+- Pinning system instructions and safety constraints in stable positions.
+- Tagging mutable facts with timestamps/sources.
 
-### Summary không phải source of truth
+### Summaries Are Not the Source of Truth
 
-Conversation summary có thể mất chi tiết hoặc ghi sai. Với dữ liệu quan trọng như order status, account balance, permissions hoặc policy version, truy xuất lại source of truth thay vì tin summary cũ.
+Conversation summaries can drop details or introduce errors. For critical data such as order status, account balances, permissions, or policy versions, re-query the source of truth instead of trusting an old summary.
 
-### Đo history compression
+### Measuring History Compression
 
-So:
+Compare:
 
-- Tokens trước/sau.
-- Fact retention và constraint retention.
+- Tokens before/after.
+- Fact retention and constraint retention.
 - Contradiction rate.
-- Task success và user correction.
+- Task success and user corrections.
 - Latency/cost.
 
-Nếu summary ngắn hơn nhưng làm mất deadline, negation, entity ID hoặc exception, tối ưu đã gây regression.
+If a shorter summary drops deadlines, negations, entity IDs, or exceptions, the optimization caused a regression.
 
-## 29. Prompt structure và cache-friendly context
+## 29. Prompt Structure and Cache-Friendly Context
 
-Nếu provider prompt caching dựa trên prefix, tổ chức prompt theo vùng ổn định và vùng biến thiên:
+If provider prompt caching relies on prefixes, organize prompts into stable and variable zones:
 
-1. System instructions/version cố định.
-2. Tool definitions/schema version ổn định.
+1. Fixed system instructions/version.
+2. Stable tool definitions/schema versions.
 3. Stable policy/reference instructions.
-4. Conversation summary/history biến thiên.
-5. Retrieved context biến thiên.
+4. Variable conversation summary/history.
+5. Variable retrieved context.
 6. Current user input.
 
-Thứ tự thực tế phải tuân theo API/provider semantics và prompt design. Không chuyển dữ liệu nhạy cảm hoặc tool results sang shared prefix chỉ để tăng cache hit.
+Actual ordering must follow API/provider semantics and prompt design. Never move sensitive data or tool results into a shared prefix merely to boost cache hits.
 
-### Đo provider prompt cache
+### Measuring Provider Prompt Caching
 
-Theo dõi:
+Track:
 
-- Cached input tokens và uncached input tokens.
-- Cache hit/creation metadata nếu provider trả.
-- Cached input price và standard input price.
+- Cached input tokens and uncached input tokens.
+- Cache hit/creation metadata if returned by the provider.
+- Cached input price vs. standard input price.
 - Prefix length/eligibility.
-- Cost per request và latency.
+- Cost per request and latency.
 
-Provider cache có thể yêu cầu prefix tối thiểu, TTL hoặc cache-control marker. Kiểm tra docs và response metadata của provider; không suy luận cache hit chỉ từ prompt giống nhau.
+Provider caches may enforce minimum prefix lengths, TTLs, or cache-control markers. Check provider docs and response metadata; never assume a cache hit solely because prompts look identical.
 
-## 30. Kết hợp cache và context budget
+## 30. Combining Caching and Context Budgets
 
-Cache có thể giảm chi phí cho các thành phần context:
+Caching can cut costs across multiple context pieces:
 
-- Embedding cache tránh embed lại query/document.
-- Retrieval cache tránh vector search lặp lại trong cùng index/ACL state.
-- Summary cache tránh summarize lại cùng history snapshot.
-- Provider prompt cache có thể giảm rate cho stable prefix.
+- Embedding cache avoids re-embedding queries/documents.
+- Retrieval cache avoids repeated vector searches within the same index/ACL state.
+- Summary cache avoids re-summarizing the same history snapshot.
+- Provider prompt cache lowers rates on stable prefixes.
 
-Nhưng context budget vẫn cần được áp dụng sau cache. Một retrieval cache hit có thể trả nhiều chunks hơn budget hiện tại nếu top-k/config đã đổi; phải validate size và version trước khi đưa vào prompt.
+However, context budgets still must be enforced after cache lookups. A retrieval cache hit might return more chunks than the current budget allows if `top-k` or configs changed; validate size and version before assembling the prompt.
 
-### Tránh cache làm cố định một context tệ
+### Avoid Locking In Bad Context via Caching
 
-Nếu cache retrieval result được tạo với top-k lớn hoặc ranking kém, cache sẽ lặp lại lỗi đó. Key cần gồm retriever/reranker version và retrieval parameters. Sau khi tối ưu, bump version hoặc invalidate entries cũ.
+If you cache retrieval results produced under an oversized `top-k` or poor ranking, the cache keeps replaying that flaw. Keys must include retriever/reranker versions and retrieval parameters. After tuning, bump versions or invalidate stale entries.
 
-## 31. Ví dụ Java: gom embedding items theo batch
+## 31. Java Example: Batching Embedding Items
 
-Đoạn code minh họa batching ở application layer. API embedding cụ thể phụ thuộc Spring AI/provider version; adapter nên map output về đúng item ID.
+This snippet illustrates application-layer batching. Exact embedding APIs depend on Spring AI and provider versions; the adapter should map outputs back to the proper item IDs.
 
 ~~~java
 import java.util.List;
@@ -904,11 +904,11 @@ final class EmbeddingBatchService {
 }
 ~~~
 
-Production code cần kiểm tra max batch items/tokens, empty input, null vectors, provider partial errors, retry theo item, timeout và cancellation. Với batch lớn, chia thành bounded sub-batches thay vì giữ toàn bộ documents trong memory.
+Production code must check max batch items/tokens, empty inputs, null vectors, provider partial errors, per-item retries, timeouts, and cancellation. For large workloads, split into bounded sub-batches instead of holding entire document sets in memory.
 
-## 32. Ví dụ cấu hình cache và batch policy
+## 32. Example Cache and Batch Policy Configuration
 
-Schema minh họa cho một pipeline:
+Illustrative schema for a pipeline:
 
 ~~~yaml
 optimizationPolicy:
@@ -940,53 +940,53 @@ optimizationPolicy:
     compression: extractive
 ~~~
 
-Các giá trị là ví dụ, không phải defaults của Spring AI. Validate giới hạn provider/model và task SLO trước khi áp dụng.
+Values are illustrative, not Spring AI defaults. Validate provider/model limits and task SLOs before applying.
 
-## 33. Đo context quality sau mỗi lần tối ưu
+## 33. Measuring Context Quality After Every Optimization
 
-Context ngắn hơn không đồng nghĩa tốt hơn. Mỗi thay đổi cần được đánh giá trên cùng dataset và rubric:
+Shorter context does not automatically mean better context. Every change must be evaluated on the same dataset and rubric:
 
-| Thay đổi | Quality cần kiểm tra |
+| Change | Quality dimensions to verify |
 |---|---|
-| Giảm top-k | Evidence recall, groundedness, factual correctness |
-| Giảm chunk size | Context precision, boundary evidence recall |
-| Tăng chunk size | Irrelevant context, answer completeness |
-| Deduplicate | Evidence coverage, provenance và source diversity |
-| Rerank | Recall ở top-k cuối, ranking quality, latency |
-| Compress documents | Claim preservation, conditions/exceptions retained |
-| Summarize history | Entity, negation, constraints, unresolved tasks |
-| Semantic cache | False-hit, freshness, authorization và task success |
-| Response cache | Stale answer, tenant isolation, correctness |
+| Lower `top-k` | Evidence recall, groundedness, factual correctness |
+| Smaller chunk size | Context precision, boundary evidence recall |
+| Larger chunk size | Irrelevant context, answer completeness |
+| Deduplication | Evidence coverage, provenance, and source diversity |
+| Reranking | Recall in final `top-k`, ranking quality, latency |
+| Document compression | Claim preservation, retained conditions/exceptions |
+| History summarization | Entities, negations, constraints, unresolved tasks |
+| Semantic cache | False hits, freshness, authorization, and task success |
+| Response cache | Stale answers, tenant isolation, correctness |
 
-### Quality gates cho cache
+### Quality Gates for Caching
 
-- Cache hit không được bypass authorization.
-- High-risk/current-state queries phải tuân theo bypass/revalidation policy.
-- False-hit rate phải dưới ngưỡng được phê duyệt.
-- Cache result phải thuộc đúng prompt/model/index/policy version.
-- User correction hoặc source mismatch phải có đường ghi nhận và điều tra.
+- Cache hits must never bypass authorization.
+- High-risk/current-state queries must obey bypass/revalidation policies.
+- False-hit rates must stay below approved thresholds.
+- Cached results must match the active prompt/model/index/policy versions.
+- User corrections or source mismatches must have a logging and investigation path.
 
-### Quality gates cho context
+### Quality Gates for Context
 
-- Evidence cần thiết vẫn xuất hiện trong context.
-- Required facts/constraints không bị compression loại bỏ.
-- Groundedness và factual correctness không suy giảm quá tolerance.
-- Critical cases không bị mất source citation/provenance.
-- Task success giữ trong confidence bounds đã định.
+- Essential evidence remains present in the context.
+- Required facts/constraints are not stripped by compression.
+- Groundedness and factual correctness do not regress beyond tolerance.
+- Critical cases retain source citations/provenance.
+- Task success stays within defined confidence bounds.
 
-Không dùng average score để cho phép critical case fail.
+Never use an average score to excuse critical case failures.
 
-## 34. Thiết kế experiment cho cache, batch và context
+## 34. Designing Experiments for Caching, Batching, and Context
 
-Một experiment nên thay đổi ít yếu tố để biết nguyên nhân:
+An experiment should vary few factors at a time to isolate causality:
 
-1. Baseline: cache off, batch hiện tại, context config hiện tại.
-2. Cache experiment: chỉ bật một cache layer với key/TTL policy rõ.
-3. Batch experiment: chỉ thay batch size/window/concurrency.
-4. Context experiment: thay một tham số như top-k hoặc history budget.
-5. Combined experiment: chỉ kết hợp các thay đổi đã được xác nhận riêng.
+1. Baseline: caches off, current batching, current context config.
+2. Cache experiment: enable one cache layer with explicit key/TTL policies.
+3. Batch experiment: adjust only batch size/window/concurrency.
+4. Context experiment: adjust one parameter such as `top-k` or history budget.
+5. Combined experiment: combine only changes validated individually.
 
-### Experiment manifest
+### Experiment Manifest
 
 ~~~yaml
 optimizationExperiment:
@@ -1011,25 +1011,25 @@ optimizationExperiment:
   startedAt: 2026-11-27T12:00:00Z
 ~~~
 
-Schema chỉ minh họa. Ghi checksum/config reference nếu cần tái lập chính xác; không lưu secrets hoặc raw customer prompts trong manifest.
+Schema is illustrative. Record checksums/config references for exact reproducibility; never store secrets or raw customer prompts in the manifest.
 
-### So sánh paired
+### Paired Comparison
 
-Chạy cùng cases trên baseline và candidate. Giữ task type, tenant scope test, cache warm/cold mode, region, concurrency và price catalog tương đương. Báo:
+Run the exact same cases on baseline and candidate. Keep task types, test tenant scopes, warm/cold cache states, region, concurrency, and price catalog aligned. Report:
 
-- Quality delta theo dimension.
+- Quality deltas by dimension.
 - Cost per successful task.
-- Input tokens/request và model calls/task.
-- Cache hit/false-hit/stale-hit.
-- Batch fill ratio và queue wait.
-- End-to-end p50/p95/p99 và TTFT.
-- Failure, retry và timeout rates.
+- Input tokens/request and model calls/task.
+- Cache hits/false hits/stale hits.
+- Batch fill ratio and queue wait.
+- End-to-end p50/p95/p99 and TTFT.
+- Failure, retry, and timeout rates.
 
-Nếu cache làm kết quả phụ thuộc thứ tự chạy (cold/warm), cần báo hai điều kiện riêng.
+If caching makes results order-dependent (cold vs. warm), report both conditions separately.
 
-## 35. Ablation và phân tích lợi ích thực
+## 35. Ablation and Net Benefit Analysis
 
-Ablation giúp tách tác động của từng tối ưu:
+Ablation isolates the impact of each optimization:
 
 | Run | Response cache | Embedding cache | Batch | Context compression |
 |---|---|---|---|---|
@@ -1040,9 +1040,9 @@ Ablation giúp tách tác động của từng tối ưu:
 | D | Off | Off | Off | On |
 | Combined | On | On | On | On |
 
-Không nhất thiết phải chạy mọi tổ hợp nếu cost lớn. Chọn ablation theo giả thuyết từ baseline telemetry.
+You do not need to run every combination if costs are high. Pick ablations driven by hypotheses from baseline telemetry.
 
-### Đo net savings
+### Measuring Net Savings
 
 \[
 \mathrm{Net\ savings} =
@@ -1051,9 +1051,9 @@ Không nhất thiết phải chạy mọi tổ hợp nếu cost lớn. Chọn ab
 - \mathrm{Optimization\ overhead}
 \]
 
-Candidate cost cần cùng scope và cùng số successful tasks. Nếu candidate có ít successes hơn, cost tổng thấp hơn có thể chỉ do xử lý ít việc thành công.
+Candidate costs must cover the same scope and comparable successful task counts. If the candidate succeeds on fewer tasks, lower total cost may simply reflect completing less useful work.
 
-### Cost per successful task
+### Cost per Successful Task
 
 \[
 C_{\mathrm{success}} =
@@ -1061,21 +1061,21 @@ C_{\mathrm{success}} =
 {\mathrm{Successful\ tasks}}
 \]
 
-Tính cả failed attempts, retries và operation bị provider tính phí. Nếu không có successful tasks, metric không xác định.
+Include failed attempts, retries, and operations billed by providers. If there are zero successful tasks, the metric is undefined.
 
-## 36. Ví dụ đo lợi ích sau tối ưu
+## 36. Example: Measuring Gains After Optimization
 
-Giả sử cùng 10.000 RAG tasks:
+Assume the same 10,000 RAG tasks:
 
 | Metric | Baseline | Optimized |
 |---|---:|---:|
-| Successful tasks | 9.600 | 9.620 |
+| Successful tasks | 9,600 | 9,620 |
 | Total candidate cost | 48 USD | 39 USD |
-| Embedding calls | 10.000 | 2.000 |
-| Average retrieved tokens | 5.000 | 3.600 |
-| End-to-end p95 | 3,2 s | 2,5 s |
-| Groundedness pass | 97,5% | 97,7% |
-| Factual correctness | 98,2% | 98,1% |
+| Embedding calls | 10,000 | 2,000 |
+| Average retrieved tokens | 5,000 | 3,600 |
+| End-to-end p95 | 3.2 s | 2.5 s |
+| Groundedness pass | 97.5% | 97.7% |
+| Factual correctness | 98.2% | 98.1% |
 
 Cost per successful task:
 
@@ -1088,170 +1088,170 @@ C_{\mathrm{optimized}} = 39/9620
 \approx 0.00405\ \mathrm{USD}
 \]
 
-Candidate optimized giảm cost per success khoảng 19%, p95 giảm và groundedness tăng nhẹ. Factual correctness giảm 0,1 điểm phần trăm; cần kiểm tra confidence interval và hard-gate cohorts trước khi kết luận không có regression.
+The optimized candidate reduces cost per success by roughly 19%, lowers p95, and slightly raises groundedness. Factual correctness dipped by 0.1 percentage points; check confidence intervals and hard-gate cohorts before concluding there is no regression.
 
-Các số liệu là giả định để minh họa cách đọc kết quả, không phải benchmark Spring AI hoặc provider pricing.
+These figures are hypothetical to demonstrate how to interpret results, not a Spring AI benchmark or provider pricing.
 
-## 37. Dashboard và telemetry cho cache/batch/context
+## 37. Dashboards and Telemetry for Caching, Batching, and Context
 
-Dashboard nên phân biệt từng layer và giữ dimension cardinality có kiểm soát.
+Dashboards should separate each layer and keep dimension cardinality bounded.
 
-### Cache
+### Caching
 
-- Cache requests/hits/misses/bypass.
-- Hit rate theo layer và cohort.
+- Cache requests/hits/misses/bypasses.
+- Hit rate by layer and cohort.
 - Cache load latency.
-- Evictions, expirations và refresh failures.
+- Evictions, expirations, and refresh failures.
 - Stale/false-hit/correction events.
 - Estimated avoided model calls/tokens/cost.
 
 ### Batching
 
-- Items per batch và fill ratio.
-- Batch queue wait và provider duration.
-- Batches in-flight.
-- Items success/partial failure.
+- Items per batch and fill ratio.
+- Batch queue wait and provider duration.
+- In-flight batches.
+- Item successes/partial failures.
 - Retry amplification.
-- Buffer size và rejected items.
+- Buffer size and rejected items.
 
 ### Context
 
-- Tokens theo system/tools/history/retrieval/user.
-- Retrieved chunks và duplicate ratio.
+- Tokens by system/tools/history/retrieval/user.
+- Retrieved chunks and duplicate ratio.
 - Context compression ratio.
 - Evidence recall/groundedness.
-- Output tokens và context-window headroom.
+- Output tokens and context-window headroom.
 
-### Metric names gợi ý
+### Suggested Metric Names
 
-Đây là tên metric do ứng dụng tự thiết kế:
+These are application-designed metric names:
 
-- ai_cache_requests_total với labels cache_layer và outcome.
-- ai_cache_load_duration_seconds.
-- ai_cache_false_hit_total.
-- ai_cache_avoided_cost_usd.
-- ai_batch_items.
-- ai_batch_wait_seconds.
-- ai_batch_processing_seconds.
-- ai_context_input_tokens với labels context_section và model_family.
-- ai_context_compression_ratio.
-- ai_retrieval_chunks_per_query.
-- ai_retrieval_duplicate_ratio.
+- `ai_cache_requests_total` with labels `cache_layer` and `outcome`.
+- `ai_cache_load_duration_seconds`.
+- `ai_cache_false_hit_total`.
+- `ai_cache_avoided_cost_usd`.
+- `ai_batch_items`.
+- `ai_batch_wait_seconds`.
+- `ai_batch_processing_seconds`.
+- `ai_context_input_tokens` with labels `context_section` and `model_family`.
+- `ai_context_compression_ratio`.
+- `ai_retrieval_chunks_per_query`.
+- `ai_retrieval_duplicate_ratio`.
 
-Không đưa raw query, document ID, tenant ID, request ID hoặc cache key vào metric labels. Dùng trace/log có phân quyền để drill down.
+Never place raw queries, document IDs, tenant IDs, request IDs, or cache keys in metric labels. Use access-controlled traces/logs to drill down.
 
-## 38. Runbook khi cache hoặc batching gây regression
+## 38. Runbook When Caching or Batching Causes Regressions
 
-### Cache hit tăng nhưng quality giảm
+### Cache Hit Rate Rises While Quality Drops
 
-1. Tạm bypass cache ở cohort bị ảnh hưởng.
-2. Kiểm tra key có thiếu tenant/ACL/entity/time/version không.
-3. Kiểm tra TTL và invalidation events.
-4. Kiểm tra semantic threshold/false-hit examples.
-5. Kiểm tra cache entries có trộn prompt/model/index versions không.
-6. Xác minh nguồn gốc và authorization.
-7. Invalidate affected namespace và chạy regression cases.
+1. Temporarily bypass caching for the affected cohort.
+2. Check whether keys omit tenant/ACL/entity/time/version dimensions.
+3. Check TTLs and invalidation events.
+4. Inspect semantic thresholds and false-hit examples.
+5. Check whether cached entries mix prompt/model/index versions.
+6. Verify data provenance and authorization.
+7. Invalidate the affected namespace and run regression cases.
 
-### Cache hit thấp hoặc origin load tăng
+### Cache Hit Rate Is Low or Origin Load Rises
 
-1. Phân loại miss: cold, expired, invalidated, key mismatch, bypass.
-2. Kiểm tra canonicalization và key version.
-3. Kiểm tra TTL quá ngắn hoặc entries bị eviction.
-4. Kiểm tra stampede/refresh concurrency.
-5. Kiểm tra traffic mix và reuse potential.
-6. Chỉ tăng TTL sau khi đánh giá freshness risk.
+1. Classify misses: `cold`, `expired`, `invalidated`, `key_mismatch`, `bypass`.
+2. Inspect canonicalization and key versions.
+3. Check for overly short TTLs or memory evictions.
+4. Check for stampedes/refresh concurrency.
+5. Inspect traffic mix and actual reuse potential.
+6. Increase TTLs only after assessing freshness risk.
 
-### Batch throughput tăng nhưng latency xấu
+### Batch Throughput Rises While Latency Degrades
 
-1. Tách batch wait khỏi provider processing time.
-2. Giảm batch window hoặc batch size.
-3. Kiểm tra queue backlog và memory pressure.
-4. Kiểm tra provider max items/tokens và throttling.
-5. Kiểm tra partial failures và retry cả batch.
-6. Chạy lại benchmark theo online/offline SLO.
+1. Separate batch wait from provider processing time.
+2. Shrink batch windows or batch sizes.
+3. Check queue backlogs and memory pressure.
+4. Check provider max items/tokens and throttling.
+5. Check for partial failures triggering full-batch retries.
+6. Re-benchmark against online/offline SLOs.
 
-### Context tokens giảm nhưng answer quality giảm
+### Context Tokens Drop While Answer Quality Drops
 
-1. So expected evidence recall và retrieved chunks.
-2. Kiểm tra chunk boundary, top-k và reranker.
-3. Kiểm tra deduplication loại nhầm source.
-4. So sánh original/compressed context trên failure cases.
-5. Bổ sung source-preserving compression hoặc tăng budget có chọn lọc.
+1. Compare expected evidence recall against retrieved chunks.
+2. Inspect chunk boundaries, `top-k`, and rerankers.
+3. Check whether deduplication stripped distinct sources.
+4. Compare original vs. compressed context on failure cases.
+5. Switch to source-preserving compression or selectively expand budgets.
 
-## 39. Bài thực hành: tối ưu pipeline RAG bằng số liệu
+## 39. Practice Exercise: Data-Driven RAG Pipeline Optimization
 
-Chuẩn bị:
+Preparation:
 
-- Dataset RAG có expected evidence và factual correctness labels.
-- Pipeline Spring AI có EmbeddingModel, VectorStore, ChatModel và evaluator.
-- Usage/cost ledger, traces và cache metrics.
-- Baseline với cache disabled và batch size hiện tại.
-- Cấu hình candidate có thể thay top-k, chunking, history budget và reranker.
+- A RAG dataset with expected evidence and factual correctness labels.
+- A Spring AI pipeline with `EmbeddingModel`, `VectorStore`, `ChatModel`, and evaluators.
+- Usage/cost ledger, traces, and cache metrics.
+- A baseline with caching disabled and current batch sizes.
+- Candidate configs capable of tuning `top-k`, chunking, history budget, and reranking.
 
-Thực hiện:
+Steps:
 
-1. Chạy baseline và lưu dataset/rubric/model/price versions.
-2. Đo repeated query/document rate để xác định embedding cache potential.
-3. Bật embedding cache với key chứa model/dimensions/preprocessing/content hash.
-4. Kiểm tra tenant/ACL và invalidation cho retrieval cache.
-5. Chạy embedding micro-batching với nhiều batch sizes và windows.
-6. Đo batch fill ratio, queue wait, throughput, partial failure và cost/item.
-7. Phân rã input tokens theo system/tools/history/retrieval/user.
-8. Chạy top-k/chunking/reranking ablation trên cùng cases.
-9. Thử history compression trên long-context cohort.
-10. So quality gates, cost per successful task, p95 và false-hit rate.
-11. Inject content update/ACL revoke để test cache invalidation.
-12. Inject provider 429/timeout để test batch retry và idempotency.
-13. Canary policy mới trên traffic nhỏ với rollback thresholds.
-14. Ghi lại kết quả và cập nhật regression cases nếu phát hiện lỗi.
+1. Run the baseline and save dataset/rubric/model/price versions.
+2. Measure repeated query/document rates to gauge embedding cache potential.
+3. Enable an embedding cache keyed by model/dimensions/preprocessing/content hash.
+4. Verify tenant/ACL isolation and invalidation for the retrieval cache.
+5. Run embedding micro-batching across multiple batch sizes and windows.
+6. Measure batch fill ratio, queue wait, throughput, partial failures, and cost/item.
+7. Break down input tokens across system/tools/history/retrieval/user.
+8. Run `top-k`/chunking/reranking ablations on the same cases.
+9. Test history compression on the long-context cohort.
+10. Compare quality gates, cost per successful task, p95, and false-hit rates.
+11. Inject content updates/ACL revocations to test cache invalidation.
+12. Inject provider 429s/timeouts to test batch retries and idempotency.
+13. Canary the new policy on a small slice of traffic with rollback thresholds.
+14. Document results and add regression cases for any discovered failures.
 
-### Câu hỏi tự kiểm
+### Self-Check Questions
 
-**Câu 1:** Provider prompt cache hit có nghĩa model không chạy generation không?
+**Question 1:** Does a provider prompt cache hit mean the model skips generation?
 
-Không. Provider có thể tái sử dụng prefix/cached input, nhưng request vẫn chạy generation và trả output mới.
+No. The provider may reuse a prefix/cached input, but the request still runs generation and produces new output.
 
-**Câu 2:** Semantic cache có similarity cao. Có thể bỏ qua tenant/ACL check không?
+**Question 2:** Semantic cache similarity is high. Can we skip the tenant/ACL check?
 
-Không. Similarity không chứng minh quyền truy cập hoặc freshness; authorization vẫn phải được áp dụng.
+No. Similarity does not prove access permissions or freshness; authorization must still be enforced.
 
-**Câu 3:** Batch size tăng gấp đôi nhưng p95 tăng. Cần xem metric nào?
+**Question 3:** Batch size doubled, yet p95 increased. Which metrics should be examined?
 
-Tách batch wait, provider processing time, queue backlog, memory và partial failure; throughput riêng không đủ.
+Separate batch wait, provider processing time, queue backlog, memory, and partial failures; throughput alone is insufficient.
 
-**Câu 4:** Top-k giảm làm token cost giảm nhưng groundedness cũng giảm. Có thể rollout không?
+**Question 4:** Lowering `top-k` reduced token cost, yet groundedness also fell. Can we roll it out?
 
-Chỉ khi quality gates vẫn đạt trong từng cohort và risk policy cho phép. Nếu hard gate fail thì rollback/refine.
+Only if quality gates still pass across every cohort and risk policy permits. If any hard gate fails, roll back or refine.
 
-**Câu 5:** Embedding cache key có cần model version và dimensions không?
+**Question 5:** Does an embedding cache key need the model version and dimensions?
 
-Có. Vector spaces khác nhau không thể trộn an toàn; preprocessing và content version cũng ảnh hưởng vector.
+Yes. Different vector spaces cannot be mixed safely; preprocessing and content versions also alter vectors.
 
-## 40. Checklist trước khi rollout tối ưu
+## 40. Pre-Rollout Optimization Checklist
 
-- [ ] Baseline cost, latency, quality và usage đã được đo theo cohort.
-- [ ] Cache layer và operation được bỏ qua đã được xác định.
-- [ ] Cache key chứa mọi dimension ảnh hưởng semantics, tenant và version.
-- [ ] Authorization được kiểm tra độc lập với cache key.
-- [ ] TTL, invalidation, freshness và deletion policy được định nghĩa.
-- [ ] Semantic cache threshold được hiệu chuẩn bằng false-hit examples.
-- [ ] Cache stampede, negative caching và refresh failure được xử lý.
-- [ ] Cache hit/miss/bypass/eviction/stale/false-hit được đo.
-- [ ] Provider prompt caching được phân biệt với application response cache.
-- [ ] Batch size, max tokens, concurrency và batch window có giới hạn.
-- [ ] Queue wait được đo riêng với provider processing time.
-- [ ] Partial failures, retries và idempotency được kiểm tra.
-- [ ] Context window có output reserve và safety margin.
-- [ ] Token breakdown theo system/tools/history/retrieval/user được ghi.
-- [ ] Top-k/chunking/reranking/dedup được benchmark với evidence recall.
-- [ ] History/document compression giữ facts, constraints và provenance.
-- [ ] Quality gates không suy giảm ngoài tolerance đã duyệt.
-- [ ] Cost per successful task và p95/p99 đáp ứng mục tiêu.
-- [ ] Cache/batch/context policy có version và experiment manifest.
-- [ ] Có canary, rollback và runbook cho regression.
-- [ ] Privacy, tenant isolation, retention và data deletion được kiểm tra.
+- [ ] Baseline cost, latency, quality, and usage were measured by cohort.
+- [ ] Cache layers and skipped operations are explicitly tracked.
+- [ ] Cache keys include every dimension affecting semantics, tenant, and version.
+- [ ] Authorization is enforced independently of cache keys.
+- [ ] TTL, invalidation, freshness, and deletion policies are defined.
+- [ ] Semantic cache thresholds are calibrated with false-hit examples.
+- [ ] Cache stampedes, negative caching, and refresh failures are handled.
+- [ ] Cache hits/misses/bypasses/evictions/stale hits/false hits are measured.
+- [ ] Provider prompt caching is distinguished from application response caching.
+- [ ] Batch size, max tokens, concurrency, and batch windows are bounded.
+- [ ] Queue wait is measured separately from provider processing time.
+- [ ] Partial failures, retries, and idempotency are tested.
+- [ ] Context windows include output reserves and safety margins.
+- [ ] Token breakdowns across system/tools/history/retrieval/user are recorded.
+- [ ] Top-k/chunking/reranking/dedup are benchmarked with evidence recall.
+- [ ] History/document compression preserves facts, constraints, and provenance.
+- [ ] Quality gates do not degrade beyond approved tolerances.
+- [ ] Cost per successful task and p95/p99 meet targets.
+- [ ] Cache/batch/context policies are versioned with experiment manifests.
+- [ ] Canary plans, rollbacks, and runbooks exist for regressions.
+- [ ] Privacy, tenant isolation, retention, and data deletion are verified.
 
-### Tài liệu chính thức để triển khai
+### Official Documentation for Implementation
 
 - Spring Framework Cache Abstraction: https://docs.spring.io/spring-framework/reference/integration/cache.html
 - Spring Boot Caching: https://docs.spring.io/spring-boot/reference/io/caching.html
@@ -1261,4 +1261,4 @@ Có. Vector spaces khác nhau không thể trộn an toàn; preprocessing và co
 - Spring AI Observability: https://docs.spring.io/spring-ai/reference/observability/
 - OpenTelemetry GenAI semantic conventions: https://opentelemetry.io/docs/specs/semconv/gen-ai/
 
-**Kết luận:** cache, batching và context optimization chỉ có giá trị khi giảm cost/latency mà vẫn giữ quality gates. Đo baseline theo cohort, version hóa policy, bảo vệ tenant/ACL và freshness, kiểm soát queue/retry, rồi benchmark từng thay đổi trên cùng dataset. Theo dõi hit quality, batch wait, token breakdown và cost per successful task để quyết định rollout bằng bằng chứng thay vì chỉ nhìn hit rate hoặc throughput.
+**Conclusion:** caching, batching, and context optimization are valuable only when they reduce cost/latency while preserving quality gates. Measure cohort baselines, version policies, protect tenant/ACL isolation and freshness, control queues and retries, and benchmark each change on the same dataset. Track hit quality, batch wait, token breakdowns, and cost per successful task so rollout decisions rest on evidence rather than hit rate or throughput alone.

@@ -1,29 +1,29 @@
-# Tối ưu truy vấn bằng index và điểm bắt đầu phù hợp
+# Optimizing Queries with Indexes and Selective Anchor Points
 
-Một truy vấn Cypher có thể trả về rất ít kết quả nhưng vẫn tốn nhiều thời gian nếu database phải quét quá nhiều node, kiểm tra nhiều property hoặc mở rộng những nhánh graph có độ lớn cao. Trong Spring Data Neo4j (SDN), repository và Neo4jClient gửi Cypher tới Neo4j; query planner của database quyết định cách tìm điểm bắt đầu, duyệt relationship và lọc kết quả.
+A Cypher query can return very few results and still take a long time if the database has to scan too many nodes, check many properties, or expand high-degree graph branches. In Spring Data Neo4j (SDN), repositories and Neo4jClient send Cypher to Neo4j; the database's query planner decides how to pick starting points, traverse relationships, and filter results.
 
-Hai yếu tố thường quyết định chi phí truy vấn là **index phù hợp** và **điểm bắt đầu có tính chọn lọc**. Index giúp tìm nhanh các node hoặc relationship thỏa điều kiện trên property. Điểm bắt đầu tốt giới hạn số graph element cần duyệt trước khi mở rộng các relationship tiếp theo. Chỉ tạo index mà không kiểm tra query plan chưa đủ để bảo đảm truy vấn nhanh.
+Two factors typically govern query cost: **suitable indexes** and **selective anchor points**. Indexes quickly locate nodes or relationships matching property predicates. Good anchor points bound the number of graph elements traversed before expanding subsequent relationships. Creating an index alone without checking the query plan is not enough to guarantee a fast query.
 
-Bài học này trình bày cách chọn anchor node, lựa chọn loại index, thiết kế composite index, đọc EXPLAIN/PROFILE và viết query thân thiện với index trong ứng dụng SDN.
+This lesson covers how to choose anchor nodes, select index types, design composite indexes, read EXPLAIN/PROFILE, and write index-friendly queries in SDN applications.
 
-## Query planner chọn điểm bắt đầu như thế nào?
+## How Does the Query Planner Choose a Starting Point?
 
-Khi nhận Cypher, Neo4j phân tích pattern và predicate, ước lượng số hàng trung gian rồi chọn execution plan. Với một truy vấn graph, planner cần tìm một tập node hoặc relationship ban đầu, sau đó mở rộng các cạnh để tìm phần còn lại của pattern.
+Upon receiving Cypher, Neo4j parses the patterns and predicates, estimates intermediate row counts, and chooses an execution plan. For a graph query, the planner must find an initial set of nodes or relationships, then expand edges to match the rest of the pattern.
 
-Ví dụ hệ thống quản lý nhân viên và phòng ban:
+Consider an employee and department management system:
 
 ~~~text
 (Person) -[:WORKS_IN]-> (Department)
 ~~~
 
-Giả sử có:
+Suppose there are:
 
-- 2.000.000 node Person.
-- 4.000 node Department.
-- Mỗi nhân viên có một employeeCode duy nhất.
-- Mỗi phòng ban có một departmentCode duy nhất.
+- 2,000,000 Person nodes.
+- 4,000 Department nodes.
+- Each employee has a unique employeeCode.
+- Each department has a unique departmentCode.
 
-Truy vấn tìm nhân viên theo mã và phòng ban:
+Query to find an employee by code and their department:
 
 ~~~cypher
 MATCH (p:Person {employeeCode: $employeeCode})
@@ -32,25 +32,25 @@ MATCH (p:Person {employeeCode: $employeeCode})
 RETURN p, d;
 ~~~
 
-Nếu có index hoặc uniqueness constraint trên Person.employeeCode, database có thể tìm trực tiếp một Person bằng index seek rồi đi theo relationship WORKS_IN. Đây thường là điểm bắt đầu hiệu quả vì predicate chỉ khớp một node.
+If an index or uniqueness constraint exists on Person.employeeCode, the database can locate a single Person directly via an index seek and then follow the WORKS_IN relationship. This is usually an effective starting point because the predicate matches only one node.
 
-Nếu query bắt đầu từ toàn bộ Person mà không có index hữu ích, database có thể phải quét label rồi kiểm tra property. Nếu bắt đầu từ một node có hàng trăm nghìn relationship, bước mở rộng cũng có thể tạo ra nhiều hàng trung gian trước khi lọc.
+If the query starts from all Person nodes without a helpful index, the database may have to scan the label and filter properties. If it starts from a node with hundreds of thousands of relationships, the expansion step can still generate many intermediate rows before filtering.
 
-**Anchor point** là node hoặc relationship được dùng làm điểm xuất phát để truy vấn tiếp tục duyệt graph. Một anchor tốt thường có các đặc điểm:
+An **anchor point** is the node or relationship used as the starting point from which the query continues traversing the graph. A good anchor typically has these traits:
 
-- Có label hoặc relationship type cụ thể.
-- Có predicate trên property đã được index.
-- Predicate có tính chọn lọc cao, tạo ra ít kết quả.
-- Từ anchor có đường đi ngắn và có hướng rõ ràng tới phần graph cần lấy.
-- Không phải mở rộng một node có degree quá lớn nếu có thể chọn điểm bắt đầu hẹp hơn.
+- Has a specific label or relationship type.
+- Has a predicate on an indexed property.
+- Has a highly selective predicate, yielding few matches.
+- Offers a short, clearly directed path from the anchor to the target subgraph.
+- Avoids expanding a node with massive degree if a narrower starting point exists.
 
-Không phải cứ chọn label có ít node nhất là tốt. Planner cân nhắc cardinality, index, statistics, chi phí mở rộng và các predicate khác. Cũng không thể ép điểm bắt đầu chỉ bằng cách viết pattern trước trong câu Cypher; planner có thể sắp xếp lại các bước thực thi. Hãy kiểm tra plan thực tế.
+Simply picking the label with the fewest nodes is not always best. The planner weighs cardinality, indexes, statistics, expansion costs, and other predicates. You also cannot force a starting point merely by writing a pattern first in Cypher; the planner may reorder execution steps. Always inspect the actual plan.
 
-## Index giúp tìm anchor nhanh hơn
+## Indexes Help Locate Anchors Faster
 
-Index là cấu trúc phụ trợ để tìm graph element theo label/type và giá trị property. Nếu không có index phù hợp, Neo4j có thể phải quét các node thuộc label rồi lọc property.
+An index is an auxiliary structure for finding graph elements by label/type and property values. Without an appropriate index, Neo4j may have to scan nodes carrying a label and then filter properties.
 
-Ví dụ query:
+Example query:
 
 ~~~cypher
 MATCH (p:Person)
@@ -58,9 +58,9 @@ WHERE p.email = $email
 RETURN p;
 ~~~
 
-Nếu có range index hoặc uniqueness constraint trên Person.email, planner có thể dùng index để tìm node thỏa điều kiện. Nếu không có, plan có thể chứa NodeByLabelScan và Filter.
+If a range index or uniqueness constraint exists on Person.email, the planner can use the index to find matching nodes. Without one, the plan may show NodeByLabelScan and Filter.
 
-Tạo range index:
+Creating a range index:
 
 ~~~cypher
 CREATE RANGE INDEX person_email_range
@@ -69,7 +69,7 @@ FOR (p:Person)
 ON (p.email);
 ~~~
 
-Với thuộc tính định danh nghiệp vụ phải duy nhất, nên dùng uniqueness constraint thay vì chỉ tạo index thường:
+For business identifier properties that must be unique, use a uniqueness constraint rather than a plain index:
 
 ~~~cypher
 CREATE CONSTRAINT person_email_unique
@@ -78,28 +78,28 @@ FOR (p:Person)
 REQUIRE p.email IS UNIQUE;
 ~~~
 
-Uniqueness constraint bảo vệ tính toàn vẹn và Neo4j tạo index hỗ trợ constraint. Không cần tạo thêm một range index trùng lặp trên cùng label/property chỉ để tăng tốc query.
+A uniqueness constraint enforces integrity, and Neo4j automatically creates a backing index for it. Do not create an extra duplicate range index on the same label/property just to speed up queries.
 
-Index không phải cache miễn phí. Neo4j cần lưu và cập nhật index khi property được thêm, sửa hoặc xóa. Mỗi index làm tăng dung lượng lưu trữ và chi phí ghi; chỉ tạo index phục vụ những pattern truy vấn có thật.
+Indexes are not free caches. Neo4j must store and update indexes whenever properties are added, updated, or deleted. Every index increases storage footprint and write overhead; only create indexes serving real query patterns.
 
-## Các loại index thường gặp
+## Common Index Types
 
-Neo4j cung cấp nhiều loại index cho các dạng tìm kiếm khác nhau. Chọn index theo predicate và kiểu dữ liệu trong Cypher.
+Neo4j offers several index types for different search patterns. Choose an index based on Cypher predicates and data types.
 
-| Loại index | Mục đích chính | Ví dụ use case |
+| Index Type | Primary Purpose | Example Use Case |
 |---|---|---|
-| Token lookup | Tìm node theo label hoặc relationship theo type | MATCH (p:Person) hoặc MATCH ()-[:WORKS_IN]->() |
-| Range | Equality, range, prefix và các truy vấn có thứ tự trên property phù hợp | email = $email, age >= $minAge, createdAt |
-| Text | Tìm kiếm chuỗi theo nội dung như CONTAINS hoặc ENDS WITH | Tìm tên chứa một từ |
-| Point | Truy vấn không gian dựa trên tọa độ | Tìm địa điểm trong bán kính |
-| Full-text | Tìm kiếm từ/cụm từ có analyzer và relevance score | Tìm tài liệu hoặc tên gần với cụm từ |
-| Vector | Tìm vector tương đồng | Tìm sản phẩm hoặc nội dung gần embedding |
+| Token lookup | Locate nodes by label or relationships by type | MATCH (p:Person) or MATCH ()-[:WORKS_IN]->() |
+| Range | Equality, range, prefix, and ordered lookups on supported properties | email = $email, age >= $minAge, createdAt |
+| Text | String content searches like CONTAINS or ENDS WITH | Finding names containing a word |
+| Point | Spatial queries based on coordinates | Finding places within a radius |
+| Full-text | Word/phrase search with analyzers and relevance scores | Searching documents or names close to a phrase |
+| Vector | Vector similarity search | Finding products or content near an embedding |
 
-Neo4j tự tạo token lookup indexes trong các database thông thường để hỗ trợ tra label và relationship type. Token lookup index không thay thế property index: nó tìm node mang label Person, nhưng không tự tìm nhanh một node theo Person.email.
+Neo4j creates token lookup indexes automatically in standard databases to speed up label and relationship type lookups. Token lookup indexes do not replace property indexes: they find nodes labeled Person, but do not quickly look up a node by Person.email.
 
-### Range index
+### Range Index
 
-Range index là lựa chọn phổ biến cho equality, so sánh khoảng và một số predicate trên property:
+A range index is the standard choice for equality, range comparisons, and several property predicates:
 
 ~~~cypher
 CREATE RANGE INDEX person_age_range
@@ -108,7 +108,7 @@ FOR (p:Person)
 ON (p.age);
 ~~~
 
-Query có thể sử dụng index:
+Queries that can leverage the index:
 
 ~~~cypher
 MATCH (p:Person)
@@ -117,11 +117,11 @@ WHERE p.age >= $minimumAge
 RETURN p.employeeCode, p.fullName, p.age;
 ~~~
 
-Range index cũng hữu ích với các truy vấn theo thời gian, mã, trạng thái hoặc số lượng có thể so sánh. Để biết predicate cụ thể có được index hỗ trợ hay không, kiểm tra query plan thay vì suy ra chỉ từ tên index.
+Range indexes are also helpful for queries on timestamps, codes, statuses, or comparable quantities. To verify whether a specific predicate uses the index, inspect the query plan rather than guessing from the index name.
 
-### Text index
+### Text Index
 
-Text index tối ưu các predicate tìm kiếm chuỗi như CONTAINS và ENDS WITH:
+Text indexes optimize string search predicates such as CONTAINS and ENDS WITH:
 
 ~~~cypher
 CREATE TEXT INDEX person_name_text
@@ -137,13 +137,13 @@ RETURN p.employeeCode, p.fullName
 LIMIT 50;
 ~~~
 
-Range index thường phù hợp hơn với equality hoặc prefix lookup. Text index phù hợp hơn với tìm kiếm substring. Hãy so sánh plan và dữ liệu thực tế; một text index không tự giải quyết yêu cầu tìm kiếm ngôn ngữ tự nhiên, stemming, ranking hoặc fuzzy matching.
+Range indexes are generally better suited for equality or prefix lookups. Text indexes are better suited for substring searches. Compare plans against actual data; a text index alone does not solve natural-language search, stemming, ranking, or fuzzy matching requirements.
 
-### Full-text index
+### Full-Text Index
 
-Full-text index dùng analyzer để tách và xử lý từ, đồng thời trả về điểm relevance. Khác với range/text index được planner chọn trong query plan thông thường, full-text index thường được gọi tường minh qua procedure.
+Full-text indexes use analyzers to tokenize and process words and return relevance scores. Unlike range/text indexes chosen automatically by the planner in regular queries, full-text indexes are typically invoked explicitly via procedures.
 
-Tạo full-text index:
+Creating a full-text index:
 
 ~~~cypher
 CREATE FULLTEXT INDEX person_name_fulltext
@@ -152,7 +152,7 @@ FOR (p:Person)
 ON EACH [p.fullName];
 ~~~
 
-Truy vấn:
+Querying:
 
 ~~~cypher
 CALL db.index.fulltext.queryNodes(
@@ -167,11 +167,11 @@ ORDER BY score DESC
 LIMIT 20;
 ~~~
 
-Full-text index phù hợp với tìm kiếm theo từ và điểm liên quan. Nó không thay thế uniqueness constraint hoặc range index dùng để tra cứu chính xác theo khóa.
+Full-text indexes suit word search and relevance scoring. They do not replace uniqueness constraints or range indexes used for exact key lookups.
 
-### Point index
+### Point Index
 
-Point index hỗ trợ truy vấn dữ liệu không gian. Ví dụ node Place có property location kiểu point:
+Point indexes accelerate spatial queries. For example, if a Place node has a point-typed location property:
 
 ~~~cypher
 CREATE POINT INDEX place_location
@@ -180,7 +180,7 @@ FOR (p:Place)
 ON (p.location);
 ~~~
 
-Có thể tìm địa điểm trong khoảng cách:
+You can find places within a distance:
 
 ~~~cypher
 MATCH (p:Place)
@@ -190,37 +190,37 @@ ORDER BY point.distance(p.location, $origin)
 LIMIT 50;
 ~~~
 
-Point index hữu ích khi truy vấn dùng các predicate không gian được hỗ trợ. Kiểm tra query plan để xác nhận index thực sự được sử dụng.
+Point indexes are valuable when queries use supported spatial predicates. Check the query plan to confirm the index is actually used.
 
-### Vector index
+### Vector Index
 
-Vector index phục vụ tìm kiếm tương đồng giữa embedding, chẳng hạn tìm nội dung có vector gần với vector truy vấn. Đây là loại index chuyên biệt, phụ thuộc phiên bản Neo4j và cấu hình vector dimensions/similarity function. Không dùng vector index cho tra cứu equality theo ID hoặc thay thế range index.
+Vector indexes support similarity searches over embeddings, such as finding content whose vector is closest to a query vector. This is a specialized index depending on Neo4j version and vector dimensions/similarity function settings. Do not use vector indexes for ID equality lookups or as a substitute for range indexes.
 
-Khi dùng vector search, hãy theo tài liệu đúng phiên bản Neo4j về cách tạo vector index, truy vấn top-k và xử lý kết quả. Đừng giả định vector index tự động được dùng cho mọi câu MATCH; cần dùng API/procedure/vector query tương ứng của phiên bản.
+When using vector search, follow your specific Neo4j version's documentation on creating vector indexes, querying top-k results, and processing outputs. Do not assume vector indexes are automatically picked up by arbitrary MATCH clauses; use the version's corresponding vector API/procedure/query syntax.
 
-## Chọn index theo predicate
+## Choosing an Index by Predicate
 
-Một số pattern thường gặp:
+Common patterns:
 
-| Predicate trong Cypher | Index thường phù hợp |
+| Cypher Predicate | Usually Suitable Index |
 |---|---|
-| p.email = $email | Range hoặc uniqueness constraint |
+| p.email = $email | Range or uniqueness constraint |
 | p.age >= $minAge | Range |
 | p.createdAt < $cutoff | Range |
-| p.name STARTS WITH $prefix | Range hoặc text tùy query/version |
+| p.name STARTS WITH $prefix | Range or text depending on query/version |
 | p.name CONTAINS $fragment | Text |
 | p.name ENDS WITH $suffix | Text |
 | point.distance(p.location, $point) < $radius | Point |
-| Tìm từ/cụm từ và relevance score | Full-text |
-| Tìm embedding gần nhất | Vector |
+| Word/phrase search with relevance score | Full-text |
+| Nearest embedding search | Vector |
 
-Predicate có thể trông tương tự nhưng khả năng sử dụng index khác nhau theo loại index, phiên bản và cách viết query. Hãy kiểm tra execution plan. Một index tồn tại không có nghĩa mọi predicate trên property đó đều dùng được index.
+Predicates may look similar while index eligibility differs by index type, version, and query phrasing. Inspect the execution plan. An index existing does not mean every predicate on that property can use it.
 
-## Composite index và thứ tự property
+## Composite Indexes and Property Ordering
 
-Nếu ứng dụng thường truy vấn theo nhiều điều kiện cùng lúc, composite index có thể giúp planner tìm đúng nhóm record ngay từ đầu.
+If the application frequently filters on multiple conditions together, a composite index can help the planner pinpoint the right subset of records immediately.
 
-Ví dụ phần lớn truy vấn danh sách nhân viên đều lọc theo tenant, trạng thái và sắp xếp theo ngày tạo:
+For instance, most employee list queries filter by tenant and status, and sort by creation date:
 
 ~~~cypher
 MATCH (p:Person)
@@ -231,7 +231,7 @@ ORDER BY p.createdAt DESC
 LIMIT 50;
 ~~~
 
-Có thể tạo composite range index:
+You can create a composite range index:
 
 ~~~cypher
 CREATE RANGE INDEX person_tenant_status_created
@@ -240,17 +240,17 @@ FOR (p:Person)
 ON (p.tenantId, p.status, p.createdAt);
 ~~~
 
-Thứ tự property có ý nghĩa. Composite index thường được sử dụng hiệu quả khi query có predicate trên property đứng đầu index; các property tiếp theo có thể tiếp tục thu hẹp phạm vi. Nếu query chỉ lọc theo status mà index bắt đầu bằng tenantId, index đó có thể không phải lựa chọn phù hợp.
+Property order matters. A composite index is generally effective when the query has predicates on the leading properties of the index; trailing properties can narrow the range further. If a query filters only by status while the index leads with tenantId, that index may not be suitable.
 
-Một số quy tắc thiết kế:
+Design guidelines:
 
-1. Đặt property thường xuất hiện trong điều kiện equality và có tính chọn lọc phù hợp ở đầu index.
-2. Sắp xếp property theo các pattern truy vấn thực tế, không theo thứ tự field trong entity.
-3. Nếu query chỉ tìm theo tenantId, index composite bắt đầu bằng tenantId có thể đáp ứng.
-4. Nếu query chỉ tìm theo status, cân nhắc index riêng bắt đầu bằng status nếu đây là workload quan trọng.
-5. Đo plan trước khi tạo thêm index; tránh tạo nhiều composite index chỉ khác thứ tự mà không có truy vấn tương ứng.
+1. Place properties frequently used in equality predicates with good selectivity first in the index.
+2. Order properties according to real query patterns, not entity field declaration order.
+3. If queries search solely by tenantId, a composite index leading with tenantId can serve them.
+4. If queries search solely by status, consider a separate index leading with status if that workload is important.
+5. Inspect plans before adding more indexes; avoid creating multiple composite indexes differing only in property order without matching queries.
 
-Ví dụ uniqueness constraint trên composite business key:
+Example uniqueness constraint on a composite business key:
 
 ~~~cypher
 CREATE CONSTRAINT person_tenant_employee_unique
@@ -259,11 +259,11 @@ FOR (p:Person)
 REQUIRE (p.tenantId, p.employeeCode) IS UNIQUE;
 ~~~
 
-Constraint này vừa bảo vệ tổ hợp business key không trùng vừa tạo index hỗ trợ tra cứu theo tổ hợp. Nếu nghiệp vụ yêu cầu mỗi property phải tồn tại, cần thêm existence hoặc dùng node key constraint ở edition/phiên bản hỗ trợ; uniqueness không tự bắt buộc property xuất hiện.
+This constraint both prevents duplicate composite business keys and provides an index supporting composite lookups. If business rules also require every property to exist, add existence constraints or use a node key constraint on supported editions/versions; uniqueness alone does not require properties to be present.
 
-## Chọn điểm bắt đầu có tính chọn lọc
+## Choosing a Selective Anchor Point
 
-Giả sử cần tìm nhân viên trong một phòng ban theo mã nhân viên. Có hai cách mô tả pattern:
+Suppose we need to find an employee in a department by employee code. There are two ways to write the pattern:
 
 ~~~cypher
 MATCH (p:Person {employeeCode: $employeeCode})
@@ -280,27 +280,27 @@ WHERE p.employeeCode = $employeeCode
 RETURN p, d;
 ~~~
 
-Cả hai biểu diễn cùng pattern quan hệ. Planner có thể chọn Person hoặc Department làm điểm bắt đầu dựa trên index và statistics. Nếu employeeCode duy nhất, bắt đầu từ Person thường tạo một hàng. Nếu departmentCode chỉ có vài giá trị và mỗi phòng ban có hàng chục nghìn nhân viên, bắt đầu từ Department có thể tạo tập lớn hơn trước khi lọc Person.
+Both express the same relationship pattern. The planner can choose either Person or Department as the starting point based on indexes and statistics. If employeeCode is unique, starting from Person usually yields one row. If departmentCode has only a few values and each department has tens of thousands of employees, starting from Department can build a much larger set before filtering Person.
 
-Tối ưu anchor point theo quy trình:
+Anchor optimization workflow:
 
-- Xác định predicate nào thu hẹp kết quả nhiều nhất.
-- Đảm bảo label/type và property được viết rõ trong pattern.
-- Tạo index phù hợp với predicate đó.
-- Giữ hướng relationship và loại relationship cụ thể để hạn chế mở rộng.
-- Dùng EXPLAIN hoặc PROFILE xem planner đã chọn anchor nào.
-- Kiểm tra số hàng trung gian sau từng operator; nếu số hàng tăng đột biến, xem lại anchor hoặc đường duyệt graph.
+- Identify which predicate narrows results down the most.
+- Ensure labels/types and properties are explicitly stated in the pattern.
+- Create an index suited to that predicate.
+- Keep relationship direction and type explicit to curb expansion.
+- Use EXPLAIN or PROFILE to see which anchor the planner chose.
+- Check intermediate row counts after each operator; if rows spike abruptly, revisit the anchor or traversal path.
 
-Index giúp tìm anchor nhưng không làm cho mọi bước sau trở nên miễn phí. Nếu một node có hàng triệu relationship, việc mở rộng từ node đó vẫn tốn chi phí. Có thể cần thêm điều kiện trên relationship, giới hạn độ sâu traversal, hoặc chọn một node đầu vào hẹp hơn.
+Indexes help locate the anchor, but do not make subsequent steps free. If a node has millions of relationships, expanding from it remains expensive. You may need extra relationship predicates, bounded traversal depths, or a narrower input node.
 
-## Đọc EXPLAIN và PROFILE
+## Reading EXPLAIN and PROFILE
 
-Hai lệnh này giúp hiểu cách Neo4j thực thi query:
+These two commands reveal how Neo4j executes a query:
 
-- EXPLAIN lập execution plan và ước lượng chi phí, nhưng không chạy query.
-- PROFILE thực thi query và thu thập số liệu thực tế của các operator.
+- EXPLAIN builds the execution plan and estimates cost without running the query.
+- PROFILE executes the query and collects actual per-operator metrics.
 
-Ví dụ:
+Example:
 
 ~~~cypher
 EXPLAIN
@@ -309,7 +309,7 @@ WHERE p.email = $email
 RETURN p;
 ~~~
 
-Sau khi kiểm tra plan ước lượng, dùng PROFILE trên dữ liệu test hoặc staging:
+After checking the estimated plan, run PROFILE on test or staging data:
 
 ~~~cypher
 PROFILE
@@ -318,43 +318,43 @@ WHERE p.email = $email
 RETURN p;
 ~~~
 
-Một số operator thường gặp:
+Common operators:
 
-| Operator | Ý nghĩa |
+| Operator | Meaning |
 |---|---|
-| NodeIndexSeek | Tìm node bằng index predicate |
-| NodeUniqueIndexSeek | Tìm node bằng unique index/constraint |
-| NodeByLabelScan | Quét các node có label rồi xử lý tiếp |
-| AllNodesScan | Quét toàn bộ node |
-| Expand(All) | Mở rộng relationship từ node đầu vào |
-| Filter | Kiểm tra predicate trên các hàng đầu vào |
-| Sort | Sắp xếp hàng kết quả |
-| EagerAggregation | Gom dữ liệu trước khi tổng hợp trong trường hợp cần materialize |
-| NodeIndexContainsScan | Dùng text index cho predicate substring được hỗ trợ |
+| NodeIndexSeek | Locates nodes using an index predicate |
+| NodeUniqueIndexSeek | Locates nodes using a unique index/constraint |
+| NodeByLabelScan | Scans nodes carrying a label for further processing |
+| AllNodesScan | Scans every node |
+| Expand(All) | Expands relationships from input nodes |
+| Filter | Evaluates predicates on input rows |
+| Sort | Sorts result rows |
+| EagerAggregation | Buffers data before aggregating when materialization is needed |
+| NodeIndexContainsScan | Uses a text index for supported substring predicates |
 
-Khi đọc plan, tập trung vào:
+When reading a plan, focus on:
 
-- **Rows:** số hàng được operator nhận và phát ra.
-- **DB Hits:** số lần operator truy cập dữ liệu trong store/index.
-- **Estimated Rows:** số hàng planner dự đoán.
-- **Memory:** lượng bộ nhớ một số operator sử dụng.
-- **Page cache hits/misses:** dấu hiệu dữ liệu được đọc từ page cache hay phải nạp từ storage.
+- **Rows:** rows received and emitted by the operator.
+- **DB Hits:** storage/index data structure accesses by the operator.
+- **Estimated Rows:** row count predicted by the planner.
+- **Memory:** memory used by certain operators.
+- **Page cache hits/misses:** whether data was served from page cache or had to be loaded from storage.
 
-Tên operator và số liệu có thể thay đổi theo phiên bản Neo4j và runtime. Không so sánh trực tiếp hai plan nếu dataset, tham số, cache state hoặc phiên bản khác nhau.
+Operator names and metrics can vary across Neo4j versions and runtimes. Do not compare two plans directly if datasets, parameters, cache states, or versions differ.
 
-### Nhận biết anchor chưa tốt
+### Spotting a Poor Anchor
 
-Một plan có thể bắt đầu bằng NodeByLabelScan trên label rất lớn, sau đó mới dùng Filter để giữ lại vài node. Nếu query thường xuyên chạy theo một property có tính chọn lọc cao, cân nhắc index trên property đó.
+A plan might start with NodeByLabelScan over a huge label and then apply Filter to retain just a few nodes. If the query runs frequently on a highly selective property, consider indexing that property.
 
-Một plan khác có thể bắt đầu bằng NodeIndexSeek, nhưng sau đó Expand(All) tạo ra hàng trăm nghìn hàng. Trong trường hợp này index đã giúp tìm anchor, nhưng pattern relationship hoặc độ phân nhánh mới là phần tốn chi phí.
+Another plan might start with NodeIndexSeek, only for Expand(All) to produce hundreds of thousands of rows afterward. Here the index located the anchor, while the relationship pattern or high fan-out caused the real cost.
 
-Không phải NodeByLabelScan luôn xấu. Nếu query cần phần lớn node của một label, label scan có thể rẻ hơn index seek rồi truy cập từng record. Mục tiêu là giảm tổng chi phí, không phải ép mọi query phải có NodeIndexSeek.
+NodeByLabelScan is not always bad. If a query needs most nodes of a label, a label scan can be cheaper than index seeks followed by record lookups. The goal is lowering total cost, not forcing every query to display NodeIndexSeek.
 
-## Viết predicate để planner dùng index
+## Writing Predicates So the Planner Can Use Indexes
 
-Hãy giữ property được index ở dạng predicate mà index hỗ trợ.
+Keep indexed properties in predicate forms supported by the index.
 
-Dùng so sánh trực tiếp:
+Use direct comparisons:
 
 ~~~cypher
 MATCH (p:Person)
@@ -362,7 +362,7 @@ WHERE p.email = $email
 RETURN p;
 ~~~
 
-Tránh bọc property trong function nếu không cần thiết:
+Avoid wrapping properties in functions unnecessarily:
 
 ~~~cypher
 MATCH (p:Person)
@@ -370,7 +370,7 @@ WHERE toLower(p.email) = toLower($email)
 RETURN p;
 ~~~
 
-Biểu thức biến đổi property như toLower(p.email) có thể ngăn range index thông thường được dùng cho seek. Nếu cần so sánh không phân biệt hoa thường, có thể lưu thêm property đã chuẩn hóa, chẳng hạn emailNormalized, index property đó và chuẩn hóa giá trị đầu vào ở tầng ứng dụng:
+Transforming a property such as `toLower(p.email)` can prevent a standard range index from being used for seeks. If case-insensitive matching is needed, store a normalized property such as `emailNormalized`, index it, and normalize inputs at the application layer:
 
 ~~~cypher
 MATCH (p:Person)
@@ -378,7 +378,7 @@ WHERE p.emailNormalized = $normalizedEmail
 RETURN p;
 ~~~
 
-Với điều kiện thời gian, biến đổi tham số thay vì property:
+For time predicates, transform the parameter instead of the property:
 
 ~~~cypher
 MATCH (p:Person)
@@ -387,9 +387,9 @@ WHERE p.createdAt >= datetime($from)
 RETURN p;
 ~~~
 
-Điều này giữ property createdAt trực tiếp trong range predicate. Hãy thống nhất kiểu dữ liệu được lưu và kiểu tham số truyền vào.
+This keeps the `createdAt` property directly inside the range predicate. Ensure stored types match passed parameter types.
 
-Sử dụng parameter thay vì nối chuỗi giá trị vào Cypher. Parameter giúp tái sử dụng query plan và tránh lỗi escaping/injection:
+Use parameters rather than concatenating values into Cypher strings. Parameters enable query plan reuse and avoid escaping/injection bugs:
 
 ~~~java
 client.query("""
@@ -402,11 +402,11 @@ client.query("""
     .one();
 ~~~
 
-Không thể parameter hóa label, relationship type hoặc tên property theo cách giống value parameter trong mọi ngữ cảnh Cypher. Nếu cần chọn động cấu trúc query, hãy dùng allowlist các identifier hợp lệ và không nối trực tiếp input không tin cậy.
+You cannot parameterize labels, relationship types, or property names like value parameters in arbitrary Cypher positions. If query structure must be chosen dynamically, use an allowlist of valid identifiers and never concatenate untrusted input directly.
 
-## Kết hợp index với relationship traversal
+## Combining Indexes with Relationship Traversal
 
-Trong graph, index thường giúp tìm node đầu vào; sau đó Neo4j đi theo relationship từ node đó. Nếu đã biết employeeCode, query sau có thể tìm một nhân viên rồi lấy phòng ban:
+In a graph, indexes usually locate the starting node, after which Neo4j follows relationships from it. Given an employeeCode, this query finds an employee and their department:
 
 ~~~cypher
 MATCH (p:Person {employeeCode: $employeeCode})
@@ -415,7 +415,7 @@ MATCH (p:Person {employeeCode: $employeeCode})
 RETURN p.employeeCode, d.departmentCode, r.role;
 ~~~
 
-Nếu cần tìm các nhân viên thuộc một phòng ban, có thể bắt đầu từ Department có mã được index:
+If you need all employees in a department, start from the Department using its indexed code:
 
 ~~~cypher
 MATCH (d:Department {departmentCode: $departmentCode})
@@ -425,7 +425,7 @@ RETURN p.employeeCode, p.fullName, r.role
 ORDER BY p.employeeCode;
 ~~~
 
-Khi truy vấn cần bắt đầu trực tiếp từ relationship property, có thể tạo index trên relationship type:
+When queries need to start directly from a relationship property, you can index the relationship type:
 
 ~~~cypher
 CREATE RANGE INDEX works_on_since_range
@@ -440,21 +440,21 @@ WHERE r.since >= date($fromDate)
 RETURN p.employeeCode, d.departmentCode, r.since;
 ~~~
 
-Relationship property index hữu ích khi predicate trên property cạnh là điểm tìm kiếm. Nếu query đã bắt đầu từ một node được chọn lọc và chỉ mở rộng vài relationship, traversal adjacency có thể hiệu quả hơn việc tìm relationship qua index; hãy so sánh hai plan trên dữ liệu thực tế.
+Relationship property indexes help when edge property predicates serve as the search entry point. If a query already starts from a selective node and expands only a few relationships, adjacency traversal can outperform looking up relationships via an index; compare both plans on real data.
 
-Khi lựa chọn hướng:
+When choosing traversal direction:
 
-- Dùng relationship type cụ thể thay cho pattern relationship không giới hạn nếu nghiệp vụ đã biết loại cạnh.
-- Chỉ định hướng nếu quan hệ có hướng nghiệp vụ rõ ràng.
-- Tránh traversal không giới hạn độ sâu khi chỉ cần một hoặc hai bước.
-- Nếu lọc theo property của relationship, cân nhắc index trên relationship type/property và xác nhận bằng PROFILE.
-- Trả về đúng các property cần dùng thay vì toàn bộ graph nếu không cần ánh xạ entity graph đầy đủ.
+- Use a specific relationship type instead of untyped relationship patterns whenever the domain type is known.
+- Specify direction if the relationship has clear business directionality.
+- Avoid unbounded-depth traversals when only one or two hops are needed.
+- If filtering on relationship properties, consider indexing the relationship type/property and verify with PROFILE.
+- Return only required properties instead of the entire graph when full entity hydration is unnecessary.
 
-Index không thay thế mô hình graph hợp lý. Một anchor chọn lọc và đường relationship rõ ràng thường quan trọng hơn việc tạo hàng loạt index.
+Indexes do not substitute for a sound graph model. A selective anchor and clear relationship path often matter more than creating numerous indexes.
 
-## Dùng index trong Spring Data Neo4j
+## Using Indexes in Spring Data Neo4j
 
-Repository method được dẫn xuất từ tên method có thể tạo predicate tương ứng. Ví dụ:
+Derived repository methods generate corresponding predicates from method names. Example:
 
 ~~~java
 import java.util.List;
@@ -469,9 +469,9 @@ public interface PersonRepository extends Neo4jRepository<Person, String> {
 }
 ~~~
 
-Nếu database có index phù hợp với Person.email hoặc query theo age, planner có thể dùng index. Tên method repository không tự tạo index; schema cần được quản lý riêng bằng Cypher migration hoặc công cụ quản trị.
+If the database has matching indexes on Person.email or age queries, the planner can leverage them. Repository method names do not create indexes automatically; schemas must be managed separately via Cypher migrations or administrative tools.
 
-Với custom query, giữ label và property predicate rõ ràng:
+With custom queries, keep labels and property predicates explicit:
 
 ~~~java
 @Query("""
@@ -483,9 +483,9 @@ Với custom query, giữ label và property predicate rõ ràng:
 Optional<Person> findPersonWorkingInDepartment(String employeeCode);
 ~~~
 
-Ví dụ trên dùng pattern relationship để giới hạn Person phù hợp, nhưng chỉ trả node p. Nó không yêu cầu SDN ánh xạ Department thành một trường kết quả riêng. Nếu muốn nhận cả hai đối tượng, hãy dùng DTO/projection phù hợp và trả các trường tương ứng.
+This example uses the relationship pattern to restrict matching Person nodes while returning only node `p`. It does not ask SDN to map Department into a separate result field. If both objects are needed, use an appropriate DTO/projection and return the matching fields.
 
-Neo4jClient phù hợp khi cần kiểm soát Cypher và ánh xạ kết quả:
+Neo4jClient fits well when you need full control over Cypher and result mapping:
 
 ~~~java
 import org.springframework.data.neo4j.core.ReactiveNeo4jClient;
@@ -521,11 +521,11 @@ Flux<PersonDepartment> findDepartmentForEmployee(String employeeCode) {
 }
 ~~~
 
-Index được tạo ở Neo4j database, không phải bằng cách thêm annotation tùy ý vào repository method. Hãy version hóa các lệnh CREATE INDEX hoặc CREATE CONSTRAINT trong quy trình migration để môi trường development, staging và production có cùng schema.
+Indexes are created in the Neo4j database, not by adding arbitrary annotations to repository methods. Version your CREATE INDEX or CREATE CONSTRAINT statements in a migration workflow so development, staging, and production share the same schema.
 
-## Index và ORDER BY, LIMIT, pagination
+## Indexes and ORDER BY, LIMIT, Pagination
 
-Một range index có thể giúp một số query trả kết quả theo thứ tự property đã index mà không cần operator Sort, nếu điều kiện lọc và thứ tự sắp xếp phù hợp với index. Ví dụ:
+A range index can allow some queries to emit results ordered by the indexed property without a Sort operator, provided filter predicates and sort order align with the index. Example:
 
 ~~~cypher
 MATCH (p:Person)
@@ -536,11 +536,11 @@ ORDER BY p.createdAt DESC
 LIMIT 50;
 ~~~
 
-Composite index (tenantId, status, createdAt) có thể giúp tìm tập con và cung cấp thứ tự phù hợp sau khi các property đứng trước được cố định bằng equality. Cần kiểm tra plan xem Sort có còn hay không.
+A composite index `(tenantId, status, createdAt)` can help locate the subset and supply matching order once leading properties are pinned by equality predicates. Inspect the plan to verify whether Sort disappears.
 
-LIMIT giới hạn số hàng được trả về, nhưng không tự động làm query rẻ nếu database vẫn phải quét hoặc sắp xếp lượng dữ liệu rất lớn trước khi chọn các hàng đầu tiên. Kết hợp index, predicate chọn lọc và thứ tự ổn định.
+LIMIT caps returned rows, yet does not automatically make a query cheap if the database still scans or sorts huge datasets before picking the first few rows. Combine indexes, selective predicates, and deterministic ordering.
 
-Với pagination sâu, SKIP lớn có thể yêu cầu database bỏ qua nhiều hàng. Có thể dùng keyset pagination với property có index:
+For deep pagination, a large SKIP forces the database to skip over many rows. You can use keyset pagination on an indexed property:
 
 ~~~cypher
 MATCH (p:Person)
@@ -551,34 +551,34 @@ ORDER BY p.employeeCode
 LIMIT $pageSize;
 ~~~
 
-Điều kiện employeeCode > $lastEmployeeCode cần phù hợp với thứ tự sort và index. Nếu business key không duy nhất, thêm tie-breaker ổn định như id vào điều kiện và thứ tự. Đừng dùng cursor từ tenant này cho tenant khác; cursor phải gắn với filter và scope ban đầu.
+The `employeeCode > $lastEmployeeCode` condition must align with the sort order and index. If the business key is not unique, add a stable tie-breaker like id to both the predicate and sort order. Never reuse a cursor from one tenant for another; cursors must remain bound to the original filter and scope.
 
-## Index có chi phí: không tạo quá nhiều
+## Indexes Have a Cost: Do Not Over-Index
 
-Mỗi index tiêu thụ dung lượng và cần được cập nhật khi dữ liệu thay đổi. Nếu một node có nhiều property index, thao tác ghi có thể phải duy trì nhiều cấu trúc phụ trợ.
+Every index consumes storage and must be updated whenever data changes. If a node has many indexed properties, write operations must maintain numerous auxiliary structures.
 
-Trước khi tạo index, hãy trả lời:
+Before creating an index, ask:
 
-- Query nào sẽ sử dụng index?
-- Query có đủ thường xuyên hoặc đủ quan trọng không?
-- Predicate có tính chọn lọc không?
-- Có thể dùng uniqueness/key constraint thay cho index thường không?
-- Đã có composite index hoặc constraint bao phủ cùng pattern chưa?
-- Index có làm tăng chi phí ghi đáng kể với workload hiện tại không?
+- Which query will use this index?
+- Is that query frequent or critical enough?
+- Is the predicate selective?
+- Can a uniqueness/key constraint replace a plain index?
+- Does an existing composite index or constraint already cover this pattern?
+- Will the index noticeably slow down writes under the current workload?
 
-Tránh tạo index cho mọi property của entity. Một field hiếm khi được lọc, có ít giá trị khác nhau hoặc chỉ được trả về trong kết quả có thể không cần index.
+Avoid indexing every property on an entity. Fields rarely filtered on, low-cardinality fields, or fields only returned in projections rarely warrant indexes.
 
-Index có tính chọn lọc thấp, ví dụ boolean active, có thể không giúp nhiều nếu phần lớn node đều có cùng giá trị. Nếu query luôn lọc tenantId và status, composite index theo đúng pattern có thể hữu ích hơn nhiều index riêng lẻ; hãy xác nhận bằng dữ liệu thực tế.
+A low-selectivity index, such as a boolean `active` flag, may offer little benefit if most nodes share the same value. If queries always filter by `tenantId` and `status`, a composite index tailored to that pattern can outperform multiple single-property indexes; verify with real data.
 
-## Theo dõi trạng thái và quản lý index
+## Monitoring Status and Managing Indexes
 
-Sau khi tạo index, kiểm tra trạng thái:
+After creating an index, check its status:
 
 ~~~cypher
 SHOW INDEXES;
 ~~~
 
-Có thể xem các trường cần thiết:
+You can project just the needed columns:
 
 ~~~cypher
 SHOW INDEXES YIELD
@@ -587,21 +587,21 @@ SHOW INDEXES YIELD
 RETURN *;
 ~~~
 
-Index mới tạo cần thời gian population. Chỉ khi trạng thái sẵn sàng thì planner mới có thể sử dụng đầy đủ index. Nếu index ở trạng thái POPULATING trong thời gian dài, kiểm tra log, tải hệ thống và tiến trình population.
+Newly created indexes take time to populate. Only once online and populated can the planner utilize the index fully. If an index stays in the POPULATING state for a long time, check logs, system load, and population progress.
 
-Xóa index không còn cần thiết:
+Drop indexes that are no longer needed:
 
 ~~~cypher
 DROP INDEX person_email_range IF EXISTS;
 ~~~
 
-Không drop index đang được constraint sở hữu; index của uniqueness/key constraint được quản lý cùng constraint. Trước khi xóa index, kiểm tra query plan của workload liên quan và xác nhận không còn query quan trọng phụ thuộc vào nó.
+Do not drop an index owned by a constraint; indexes backing uniqueness/key constraints are managed alongside the constraint. Before dropping an index, inspect query plans of related workloads to confirm no critical query depends on it.
 
-Sau khi thay đổi schema hoặc dữ liệu đáng kể, theo dõi query plan và thống kê index. Không cần tạo lại index theo lịch nếu chưa có bằng chứng vấn đề; để Neo4j quản lý lifecycle index theo cơ chế của phiên bản.
+After significant schema or data changes, monitor query plans and index statistics. Do not rebuild indexes on a fixed schedule without evidence of an issue; let Neo4j manage index lifecycles using its built-in mechanisms.
 
-## Khi nào cân nhắc index hint?
+## When to Consider Index Hints
 
-Neo4j có query planner dựa trên cost và statistics. Thông thường nên để planner tự chọn index. Cypher có hỗ trợ index hint như:
+Neo4j has a cost- and statistics-based query planner. Normally, you should let the planner choose indexes automatically. Cypher does support index hints such as:
 
 ~~~cypher
 MATCH (p:Person)
@@ -610,70 +610,69 @@ WHERE p.email = $email
 RETURN p;
 ~~~
 
-Hint yêu cầu planner sử dụng index chỉ định nếu hợp lệ. Chỉ cân nhắc hint khi đã đo bằng PROFILE, hiểu vì sao planner chọn plan kém và xác nhận index đó tốt ổn định trên workload thực tế.
+A hint instructs the planner to use the specified index if valid. Only consider hints after measuring with PROFILE, understanding why the planner picked a suboptimal plan, and verifying that the hinted index performs consistently well on real workloads.
 
-Hint có thể làm query kém đi khi dữ liệu, phân bố giá trị hoặc schema thay đổi. Không dùng hint để che giấu index thiết kế sai, statistics cũ hoặc query có predicate không chọn lọc.
+Hints can hurt query performance as data, value distributions, or schemas evolve. Do not use hints to mask poorly designed indexes, stale statistics, or unselective predicates.
 
-## Quy trình tối ưu một query thực tế
+## Workflow for Optimizing a Real Query
 
-Khi một repository method hoặc Cypher query chạy chậm, thực hiện theo thứ tự:
+When a repository method or Cypher query runs slowly, follow these steps in order:
 
-1. **Đo baseline:** ghi lại p50/p95 latency, số lần gọi, số record và tham số đại diện.
-2. **Kiểm tra query:** xác định label/type, predicate, relationship traversal, sort và aggregation.
-3. **EXPLAIN:** xem planner ước lượng anchor, operator và cardinality.
-4. **PROFILE trên môi trường phù hợp:** xem Rows, DB Hits, memory và page cache.
-5. **Chọn index:** range, text, point hoặc full-text/vector theo predicate.
-6. **Chọn anchor:** ưu tiên predicate có tính chọn lọc và đường graph có degree phù hợp.
-7. **Viết lại predicate:** tránh biến đổi property đã index nếu có thể chuẩn hóa trước.
-8. **Đo lại:** dùng cùng dataset, tham số, concurrency và trạng thái cache tương đương.
-9. **Kiểm tra write overhead:** đo tốc độ ghi và dung lượng sau khi thêm index.
-10. **Version hóa schema:** đưa index/constraint vào migration và kiểm tra trạng thái ở từng môi trường.
+1. **Measure baseline:** record p50/p95 latency, call frequency, record counts, and representative parameters.
+2. **Inspect the query:** identify labels/types, predicates, relationship traversals, sorting, and aggregations.
+3. **EXPLAIN:** examine the planner's estimated anchor, operators, and cardinality.
+4. **PROFILE in an appropriate environment:** inspect Rows, DB Hits, memory, and page cache.
+5. **Select an index:** range, text, point, or full-text/vector matching the predicate.
+6. **Choose an anchor:** favor selective predicates and graph paths with manageable degree.
+7. **Rewrite predicates:** avoid transforming indexed properties if pre-normalization is feasible.
+8. **Re-measure:** use identical datasets, parameters, concurrency, and comparable cache state.
+9. **Check write overhead:** measure write throughput and storage footprint after adding indexes.
+10. **Version the schema:** put index/constraint statements into migrations and verify status across environments.
 
-Không chỉ tối ưu thời gian query đơn lẻ. Một query nhanh khi chạy một lần có thể trở thành nút thắt khi hàng trăm request đồng thời, vì vậy cần đo cả tải và độ trễ tail.
+Do not tune only single-run query duration. A query that is fast on a single execution can become a bottleneck under hundreds of concurrent requests, so measure load and tail latency too.
 
-## Những lỗi thường gặp
+## Common Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Tạo index nhưng không kiểm tra plan | Query có thể vẫn scan hoặc không dùng index | Dùng EXPLAIN/PROFILE để xác nhận |
-| Bắt đầu từ label quá rộng | Nhiều node được kiểm tra trước khi lọc | Chọn predicate có tính chọn lọc và index phù hợp |
-| Cho rằng pattern viết đầu tiên là anchor | Planner có thể sắp xếp lại execution plan | Đọc plan thực tế |
-| Dùng range index cho substring search | Predicate CONTAINS có thể không được tối ưu như mong đợi | Cân nhắc text index |
-| Nhầm text index với full-text index | Không có analyzer hoặc relevance score như yêu cầu | Dùng full-text index và procedure phù hợp |
-| Tạo nhiều index riêng lẻ cho query nhiều điều kiện | Tăng chi phí ghi nhưng không cải thiện plan như mong muốn | Thiết kế composite index theo workload |
-| Sắp xếp property composite index không phù hợp | Query không dùng được prefix index mong muốn | Đặt property đầu theo pattern equality thường dùng |
-| Bọc property bằng toLower() hoặc function | Index seek thông thường có thể không được dùng | Lưu property đã chuẩn hóa và index property đó |
-| Dùng index cho property ít chọn lọc | Index seek có thể tốn hơn scan | Đo cardinality và so sánh plan |
-| Cho rằng index làm traversal luôn nhanh | Expand từ node degree lớn vẫn tạo nhiều hàng | Chọn anchor và relationship path phù hợp |
-| Dùng LIMIT nhưng query vẫn scan/sort toàn bộ | Ít kết quả trả về nhưng DB Hits vẫn cao | Kết hợp predicate chọn lọc, index và ordering |
-| Tạo index trùng constraint | Dư thừa hoặc xung đột schema | Kiểm tra index do uniqueness/key constraint sở hữu |
-| PROFILE truy vấn ghi trên production | Thao tác thật có thể được thực thi | Dùng EXPLAIN hoặc môi trường staging an toàn |
-| Dùng index hint mà không đo | Plan bị cố định có thể kém khi dữ liệu đổi | Chỉ dùng hint sau khi đo và theo dõi |
+| Creating an index without checking the plan | Query may still scan or ignore the index | Confirm with EXPLAIN/PROFILE |
+| Starting from an overly broad label | Many nodes inspected before filtering | Pick a selective predicate and matching index |
+| Assuming the first pattern written is the anchor | Planner can reorder execution steps | Read the actual plan |
+| Using a range index for substring search | CONTAINS predicate may not optimize as expected | Consider a text index |
+| Confusing text index with full-text index | Lacks analyzers or relevance scoring as needed | Use a full-text index and appropriate procedure |
+| Creating separate single indexes for multi-predicate queries | Raises write cost without yielding the desired plan | Design composite indexes around the workload |
+| Ordering composite index properties poorly | Query cannot use the expected index prefix | Lead with properties used in frequent equality predicates |
+| Wrapping properties in toLower() or functions | Standard index seek may be bypassed | Store and index a normalized property |
+| Indexing low-selectivity properties | Index seek can cost more than a scan | Measure cardinality and compare plans |
+| Assuming indexes make traversals automatically fast | Expanding high-degree nodes still produces huge row sets | Choose better anchors and relationship paths |
+| Using LIMIT while query still scans/sorts everything | Few rows returned yet DB Hits remain high | Combine selective predicates, indexes, and ordering |
+| Creating an index duplicating a constraint | Redundant structures or schema conflict | Check indexes owned by uniqueness/key constraints |
+| Running PROFILE on write queries in production | Real mutations can execute | Use EXPLAIN or a safe staging environment |
+| Using index hints without measuring | Pinned plan can degrade as data shifts | Only use hints after measuring and monitoring |
 
-## Bài tập thực hành
+## Hands-On Exercises
 
-Với graph Person, Department và WORKS_IN, hãy thực hiện:
+Using the Person, Department, and WORKS_IN graph, complete the following:
 
-1. Tạo ít nhất 100.000 Person và 1.000 Department với phân bố dữ liệu thực tế.
-2. Viết query tìm Person theo employeeCode; chạy EXPLAIN trước khi có index.
-3. Tạo range index hoặc uniqueness constraint cho employeeCode, chạy lại EXPLAIN và PROFILE.
-4. So sánh NodeByLabelScan với NodeIndexSeek và ghi lại Rows/DB Hits.
-5. Viết query tìm Person theo age trong một khoảng và tạo range index.
-6. Viết query tìm tên có chứa chuỗi, tạo text index và xác nhận operator tương ứng.
-7. Tạo composite index (tenantId, status, createdAt) cho query danh sách nhân viên theo tenant.
-8. Thay đổi thứ tự property composite index trong database test và quan sát query nào còn dùng index.
-9. So sánh query bắt đầu từ Person có employeeCode duy nhất với query bắt đầu từ Department có nhiều nhân viên.
-10. Tìm một query có Expand(All) tạo nhiều hàng và thử chọn anchor hoặc hướng relationship khác.
-11. Dùng keyset pagination với property có index và so sánh với SKIP lớn.
-12. Đo read latency, write latency và dung lượng index trước/sau khi thêm index; chọn cấu hình dựa trên workload.
+1. Create at least 100,000 Person nodes and 1,000 Department nodes with realistic data distribution.
+2. Write a query finding Person by employeeCode; run EXPLAIN before adding any index.
+3. Create a range index or uniqueness constraint on employeeCode, then re-run EXPLAIN and PROFILE.
+4. Compare NodeByLabelScan against NodeIndexSeek and record Rows/DB Hits.
+5. Write a query finding Person nodes by an age range and create a range index.
+6. Write a query searching names containing a substring, create a text index, and verify the resulting operator.
+7. Create a composite index `(tenantId, status, createdAt)` for tenant employee list queries.
+8. Change the property order in the composite index on a test database and observe which queries still use it.
+9. Compare a query starting from a unique Person employeeCode against one starting from a Department with many employees.
+10. Find a query whose Expand(All) emits many rows and try picking a different anchor or relationship direction.
+11. Implement keyset pagination on an indexed property and compare it against a large SKIP.
+12. Measure read latency, write latency, and index storage before and after adding indexes; choose a configuration suited to the workload.
 
-Khi tối ưu SDN với Neo4j, hãy chọn index theo predicate thực tế và điểm bắt đầu có tính chọn lọc. Dùng EXPLAIN để hiểu kế hoạch, PROFILE để đo dữ liệu thực tế, rồi kiểm tra cả chi phí mở rộng relationship lẫn chi phí duy trì index khi ghi. Index tốt giúp tìm anchor nhanh; query tốt giữ số hàng trung gian nhỏ và chỉ đọc phần graph mà nghiệp vụ cần.
+When tuning SDN with Neo4j, select indexes aligned with real predicates and selective anchor points. Use EXPLAIN to understand the plan, PROFILE to measure real data, and inspect both relationship expansion costs and index maintenance overhead on writes. Good indexes find anchors quickly; good queries keep intermediate row counts low and read only the portion of the graph required by business logic.
 
-Tài liệu tham khảo chính thức:
+Official References:
 
 - [Neo4j Cypher Manual - Search-performance indexes](https://neo4j.com/docs/cypher-manual/current/indexes/search-performance-indexes/)
 - [Neo4j Cypher Manual - Indexes for search performance](https://neo4j.com/docs/cypher-manual/current/indexes/)
 - [Neo4j Cypher Manual - EXPLAIN and PROFILE](https://neo4j.com/docs/cypher-manual/current/planning-and-tuning/execution-plans/)
 - [Neo4j Cypher Manual - Query tuning](https://neo4j.com/docs/cypher-manual/current/planning-and-tuning/query-tuning/)
 - [Spring Data Neo4j - Repository query methods](https://docs.spring.io/spring-data/neo4j/reference/repositories/query-methods-details.html)
-

@@ -1,41 +1,41 @@
-# DTO và resource model
+# DTO and Resource Model
 
-Trong một REST API dùng Spring HATEOAS, dữ liệu trả về cho client thường đi qua nhiều lớp trước khi được serialize thành JSON. Đối tượng domain biểu diễn quy tắc nghiệp vụ; DTO xác định dữ liệu API cần nhận hoặc trả; resource model kết hợp dữ liệu công khai với các liên kết hypermedia. Phân biệt ba khái niệm này giúp API có hợp đồng rõ ràng, tránh phụ thuộc trực tiếp vào cấu trúc cơ sở dữ liệu và cho phép client khám phá tài nguyên qua link.
+In a REST API built with Spring HATEOAS, data returned to clients typically passes through multiple layers before being serialized into JSON. Domain objects express business rules; DTOs define the data the API accepts or returns; resource models combine public data with hypermedia links. Distinguishing these three concepts gives the API a clear contract, avoids direct coupling to database structure, and lets clients discover resources via links.
 
-Ví dụ, hệ thống bán hàng có entity `Order` với quan hệ đến khách hàng, dòng sản phẩm, thanh toán và lịch sử xử lý. Client xem danh sách đơn hàng có thể chỉ cần mã, trạng thái, tổng tiền và link đến chi tiết. Nếu serialize entity trực tiếp, response có thể để lộ trường nội bộ, kéo theo quan hệ không cần thiết hoặc tạo vòng lặp JSON. Một DTO giới hạn dữ liệu công khai, còn resource model gắn thêm link `self`, `customer` hay `cancel` tùy ngữ cảnh.
+For example, a sales system has an `Order` entity with relationships to customers, product lines, payments, and processing history. A client viewing an order list may only need the ID, status, total amount, and a link to details. Serializing the entity directly can leak internal fields, pull in unnecessary relationships, or trigger JSON serialization cycles. A DTO constrains exposed data, while a resource model attaches links such as `self`, `customer`, or `cancel` depending on context.
 
-## Phân biệt domain entity, DTO và resource model
+## Distinguishing Domain Entity, DTO, and Resource Model
 
-Các đối tượng này có mục đích khác nhau dù đôi khi chứa một số trường giống nhau:
+These objects serve different purposes even when they share some fields:
 
-| Khái niệm | Vai trò | Ví dụ |
+| Concept | Role | Example |
 | --- | --- | --- |
-| Domain entity / aggregate | Biểu diễn trạng thái và quy tắc nghiệp vụ trong miền ứng dụng. | `Order`, có trạng thái, dòng hàng và hành vi `cancel()`. |
-| Request DTO | Mô tả dữ liệu client gửi lên để yêu cầu một thao tác. | `CreateOrderRequest`, gồm địa chỉ giao hàng và danh sách mặt hàng. |
-| Response DTO | Mô tả các trường dữ liệu ứng dụng muốn công bố. | `OrderDto`, gồm mã đơn, trạng thái và tổng tiền. |
-| Resource model / representation model | Biểu diễn tài nguyên API, thường gồm dữ liệu và link hypermedia. | `EntityModel<OrderDto>` hoặc lớp riêng kế thừa `RepresentationModel`. |
+| Domain entity / aggregate | Represents state and business rules in the application domain. | `Order`, containing status, line items, and `cancel()` behavior. |
+| Request DTO | Describes data sent by a client to request an operation. | `CreateOrderRequest`, containing shipping address and list of items. |
+| Response DTO | Describes the data fields the application chooses to expose. | `OrderDto`, containing order ID, status, and total amount. |
+| Resource model / representation model | Represents an API resource, typically combining data and hypermedia links. | `EntityModel<OrderDto>` or a custom class extending `RepresentationModel`. |
 
-DTO là viết tắt của *Data Transfer Object*. Nó gom dữ liệu qua ranh giới giữa các tầng hoặc qua mạng. DTO không tự mang ý nghĩa hypermedia. Resource model mô tả cách tài nguyên được công bố cho client và có thể thêm link để client đi tiếp từ response.
+DTO stands for *Data Transfer Object*. It bundles data across layer boundaries or over the network. A DTO carries no hypermedia semantics on its own. A resource model describes how a resource is published to clients and can attach links so clients can continue from the response.
 
-Trong Spring HATEOAS, từ *representation* chỉ cách tài nguyên được biểu diễn trong response. Representation không nhất thiết giống entity trong cơ sở dữ liệu. Một resource có thể tổng hợp dữ liệu từ nhiều aggregate, ẩn một số thuộc tính hoặc trình bày một góc nhìn riêng cho client. Vì thế, không nên xem mỗi bảng hoặc mỗi JPA entity là một resource API bắt buộc.
+In Spring HATEOAS, *representation* refers to how a resource is expressed in a response. A representation does not have to mirror a database entity. A resource can aggregate data from multiple aggregates, hide certain attributes, or present a tailored view for clients. Therefore, do not treat every table or JPA entity as a mandatory API resource.
 
-## Vì sao không trả trực tiếp entity?
+## Why Not Return Entities Directly?
 
-Trả entity JPA trực tiếp có thể có vẻ nhanh ở bước đầu, nhưng làm API phụ thuộc vào mô hình lưu trữ. Những thay đổi như tách bảng, đổi quan hệ hoặc thêm trường nội bộ có thể vô tình làm thay đổi JSON công khai. Entity cũng có thể chứa proxy lazy-loading, quan hệ hai chiều gây vòng lặp serialize, hoặc dữ liệu nhạy cảm không dành cho client.
+Returning JPA entities directly may seem fast initially, but it couples the API to the storage model. Changes such as splitting tables, altering relationships, or adding internal fields can unintentionally change public JSON. Entities can also contain lazy-loading proxies, bidirectional relationships causing serialization cycles, or sensitive data not meant for clients.
 
-Một ranh giới API riêng mang lại các lợi ích sau:
+A dedicated API boundary brings these benefits:
 
-- **Kiểm soát dữ liệu công bố:** chỉ đưa trường mà client cần đọc, chẳng hạn `id`, `status`, `totalAmount`.
-- **Tách vòng đời:** có thể thay đổi entity hoặc schema lưu trữ mà vẫn giữ response DTO ổn định.
-- **Tối ưu theo use case:** danh sách, trang chi tiết và màn hình quản trị có thể dùng các projection khác nhau.
-- **Gắn hành vi điều hướng:** resource model có thể chứa link theo trạng thái và quyền hiện tại.
-- **Kiểm soát dữ liệu đầu vào:** request DTO xác định rõ trường được phép gửi và áp dụng validation.
+- **Control over exposed data:** include only fields clients need to read, such as `id`, `status`, `totalAmount`.
+- **Lifecycle decoupling:** entities or storage schemas can change while keeping response DTOs stable.
+- **Use-case optimization:** list views, detail pages, and admin screens can use different projections.
+- **Attached navigation behavior:** resource models can include links based on current state and permissions.
+- **Input data control:** request DTOs explicitly define allowed input fields and enforce validation.
 
-DTO cũng cần được thiết kế có chủ đích. Không nên tạo một DTO khổng lồ dùng chung cho mọi request và response nếu các use case có nhu cầu khác nhau. Ví dụ, client có thể gửi `CreateOrderRequest` để tạo đơn, nhưng response của đơn hàng còn chứa `id`, `status`, `totalAmount` và các link mà client không được tự quyết định.
+DTOs must also be designed intentionally. Avoid creating one giant DTO shared across all requests and responses when use cases have different needs. For example, a client sends `CreateOrderRequest` to place an order, whereas the order response includes `id`, `status`, `totalAmount`, and links that the client must not set directly.
 
-## Thiết kế DTO cho tài nguyên
+## Designing DTOs for Resources
 
-Giả sử domain có một đơn hàng. DTO phản hồi chỉ công bố những trường cần thiết:
+Suppose the domain has an order. The response DTO exposes only the necessary fields:
 
 ```java
 import java.math.BigDecimal;
@@ -52,9 +52,9 @@ public record OrderDto(
 }
 ```
 
-`OrderDto` là dữ liệu của response. Annotation `@Relation` cho Spring HATEOAS biết tên relation dùng khi loại model này được nhúng trong collection HAL: `orders` cho collection và `order` cho từng item. Annotation này không tạo link và cũng không thay thế các thuộc tính dữ liệu của DTO.
+`OrderDto` holds the response data. The `@Relation` annotation tells Spring HATEOAS which relation names to use when this model type is embedded in a HAL collection: `orders` for the collection and `order` for individual items. This annotation does not create links and does not replace the DTO's data attributes.
 
-Một request DTO có thể được thiết kế riêng cho thao tác tạo đơn:
+A separate request DTO can be designed for creating an order:
 
 ```java
 import java.util.List;
@@ -76,24 +76,24 @@ public record OrderLineRequest(
 }
 ```
 
-Trong ứng dụng thực tế, nên dùng các constraint phù hợp hơn cho địa chỉ, mã sản phẩm và số lượng, chẳng hạn `@NotBlank` và `@Positive`. Ví dụ tập trung vào ranh giới dữ liệu: client chỉ gửi những trường cần cho thao tác tạo đơn. Server vẫn phải kiểm tra quyền, tồn kho, giá và các quy tắc domain trong tầng nghiệp vụ; validation DTO không thay thế kiểm tra nghiệp vụ.
+In a real application, use stricter constraints for address, product code, and quantity, such as `@NotBlank` and `@Positive`. This example focuses on the data boundary: clients send only the fields required to create an order. The server must still verify permissions, inventory, pricing, and domain rules in the business layer; DTO validation does not replace business validation.
 
-## Các kiểu resource model trong Spring HATEOAS
+## Resource Model Types in Spring HATEOAS
 
-Spring HATEOAS cung cấp một số abstraction để tạo representation có link:
+Spring HATEOAS provides several abstractions for creating representations with links:
 
-| Kiểu | Cách dùng | Khi phù hợp |
+| Type | Usage | When it fits |
 | --- | --- | --- |
-| `RepresentationModel<T>` | Lớp cơ sở cho model do ứng dụng tự định nghĩa; model có thể thêm `Link`. | Khi muốn có kiểu resource riêng và kiểm soát cấu trúc dữ liệu ở cấp gốc. |
-| `EntityModel<T>` | Bọc một nội dung `T` và các link. | Khi đã có DTO rõ ràng và chỉ cần thêm link vào nội dung đó. |
-| `CollectionModel<T>` | Bọc một collection các model cùng các link của collection. | Khi trả danh sách tài nguyên. |
-| `PagedModel<T>` | Biểu diễn collection có thông tin phân trang. | Khi API trả kết quả theo trang và cần metadata phân trang. |
+| `RepresentationModel<T>` | Base class for application-defined models; models can attach `Link` instances. | When you want a dedicated resource type and control over root-level data structure. |
+| `EntityModel<T>` | Wraps content `T` along with links. | When you already have a clear DTO and simply need to attach links to that payload. |
+| `CollectionModel<T>` | Wraps a collection of models along with collection-level links. | When returning a list of resources. |
+| `PagedModel<T>` | Represents a collection with pagination metadata. | When the API returns paged results and needs pagination metadata. |
 
-`EntityModel<T>` và `CollectionModel<T>` sử dụng cơ chế link của `RepresentationModel`. Tham số generic là kiểu nội dung/model được bọc, không có nghĩa đó phải là entity JPA. Trong nhiều API, `EntityModel<OrderDto>` là lựa chọn đơn giản: dữ liệu tách riêng, link được thêm ở lớp bọc.
+`EntityModel<T>` and `CollectionModel<T>` reuse the link mechanism of `RepresentationModel`. The generic parameter is the wrapped content/model type—it does not mean that type must be a JPA entity. In many APIs, `EntityModel<OrderDto>` is a straightforward choice: data remains separate, and links are added at the wrapper layer.
 
-### Cách 1: Bọc DTO bằng EntityModel
+### Option 1: Wrapping a DTO with EntityModel
 
-Một assembler chuyển domain entity thành DTO, rồi bọc DTO trong `EntityModel` và thêm link:
+An assembler converts a domain entity into a DTO, then wraps the DTO in an `EntityModel` and adds links:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -130,13 +130,13 @@ class OrderModelAssembler
 }
 ```
 
-`RepresentationModelAssembler` đặt phép chuyển đổi domain-to-resource ở một nơi. `linkTo(...)` và `methodOn(...)` tạo URI từ mapping của controller, tránh nối chuỗi URL bằng tay. Relation `cancel` chỉ xuất hiện nếu trạng thái hiện tại cho phép thao tác. Trong hệ thống có phân quyền, điều kiện này còn phải xét quyền của người dùng đang thực hiện request.
+`RepresentationModelAssembler` keeps the domain-to-resource conversion in one place. `linkTo(...)` and `methodOn(...)` derive URIs from controller mappings, avoiding manual URL string concatenation. The `cancel` relation appears only if the current state permits the action. In systems with authorization, this condition should also check the permissions of the user making the request.
 
-`Order`, `OrderStatus` và `OrderService` trong ví dụ là các kiểu nghiệp vụ của ứng dụng. Phương thức `canBeCancelled()` đại diện cho quy tắc domain, không phải API có sẵn của Spring. Nếu quy tắc cần dữ liệu người dùng hoặc chính sách phân quyền, assembler có thể nhận thêm một collaborator chuyên kiểm tra khả năng thao tác.
+`Order`, `OrderStatus`, and `OrderService` in the example are application business types. The `canBeCancelled()` method represents a domain rule, not a built-in Spring API. If the rule requires user context or authorization policy, the assembler can inject a collaborator dedicated to checking action eligibility.
 
-### Cách 2: Tạo resource model riêng kế thừa RepresentationModel
+### Option 2: Creating a Custom Resource Model Extending RepresentationModel
 
-Khi resource có cấu trúc riêng, cần thêm thuộc tính tổng hợp hoặc cần một kiểu rõ ràng cho hợp đồng API, có thể định nghĩa model riêng:
+When a resource has a custom structure, requires derived properties, or benefits from an explicit type in the API contract, you can define a dedicated model:
 
 ```java
 import java.math.BigDecimal;
@@ -172,7 +172,7 @@ public class OrderResource extends RepresentationModel<OrderResource> {
 }
 ```
 
-Assembler của model riêng trả về `OrderResource` và gắn link trực tiếp:
+The custom model's assembler returns `OrderResource` and attaches links directly:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -200,13 +200,13 @@ class OrderResourceAssembler
 }
 ```
 
-Ở cách này, các thuộc tính dữ liệu và link cùng nằm trên resource model. `RepresentationModel<OrderResource>` dùng generic self type để các thao tác trên model giữ kiểu cụ thể. Model có thể thêm các trường được tính toán như `displayStatus`, `canReview` hoặc thông tin tổng hợp mà không cần để lộ cấu trúc domain.
+With this approach, data properties and links live directly on the resource model. `RepresentationModel<OrderResource>` uses a generic self type so fluent operations on the model retain the concrete type. The model can add computed fields such as `displayStatus`, `canReview`, or aggregated summaries without exposing internal domain structure.
 
-Hai cách trên là các lựa chọn thiết kế. `EntityModel<DTO>` phù hợp khi DTO đã mô tả đầy đủ dữ liệu và muốn thêm link bằng một wrapper. Model riêng kế thừa `RepresentationModel` hữu ích khi resource có danh tính và cấu trúc công khai riêng, hoặc cần được tái sử dụng ở nhiều endpoint. Tránh tạo model riêng chỉ để đổi tên một wrapper mà không mang lại lợi ích rõ ràng.
+Both approaches are valid design choices. `EntityModel<DTO>` fits well when a DTO already describes all data and you want to add links via a wrapper. A dedicated model extending `RepresentationModel` is useful when a resource has its own public identity and structure or needs to be reused across multiple endpoints. Avoid creating a custom model purely to rename a wrapper when it brings no clear benefit.
 
-## Kết hợp resource model với controller
+## Combining Resource Models with Controllers
 
-Controller nên điều phối HTTP và gọi service/assembler. Nó không cần tự chuyển entity thành JSON hay tự ghép từng URL:
+Controllers should coordinate HTTP and delegate to services and assemblers. They do not need to convert entities into JSON manually or assemble individual URLs by hand:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -271,31 +271,31 @@ class OrderController {
 }
 ```
 
-`create` dùng link `self` của resource vừa tạo làm URI trong header `Location`. Cách này giúp response và header trỏ đến cùng một địa chỉ. Trong một ứng dụng thực tế, service có thể nhận một command object được ánh xạ từ request DTO; ví dụ dùng trực tiếp request để làm rõ luồng, nhưng tầng domain không nên phụ thuộc vào kiểu HTTP.
+`create` uses the newly created resource's `self` link as the URI in the `Location` header. This keeps the response body and header pointing to the exact same address. In a real application, the service might accept a command object mapped from the request DTO; the example passes the request directly for clarity, though the domain layer should not depend on HTTP types.
 
-`CollectionModel` giúp response danh sách có link của collection và từng phần tử. Nếu dùng phân trang, có thể trả về `PagedModel` để biểu diễn metadata trang cùng các link điều hướng như `first`, `prev`, `self`, `next` và `last`. Client nên đi theo các relation được công bố thay vì tự tính URL trang tiếp theo.
+`CollectionModel` enables list responses to carry collection-level links as well as links for each item. When pagination is needed, return `PagedModel` to express page metadata alongside navigation links such as `first`, `prev`, `self`, `next`, and `last`. Clients should follow advertised relations rather than computing the next page's URL manually.
 
-## Dữ liệu nhúng và liên kết tài nguyên
+## Embedded Data and Resource Links
 
-Resource model có thể biểu diễn quan hệ giữa các tài nguyên bằng link. Ví dụ, đơn hàng có thể có link `customer` đến khách hàng và link `items` đến các dòng hàng. Nếu API chọn nhúng một tài nguyên liên quan trong response, HAL biểu diễn nó dưới `_embedded` với relation tương ứng.
+A resource model can express relationships between resources using links. For example, an order can have a `customer` link to the customer and an `items` link to the line items. If the API chooses to embed a related resource in the response, HAL represents it under `_embedded` with the corresponding relation.
 
-Nên chọn giữa link và embedded resource theo nhu cầu của client:
+Choose between links and embedded resources based on client needs:
 
-- Dùng link khi client có thể truy cập tài nguyên liên quan qua endpoint riêng, hoặc dữ liệu liên quan thay đổi độc lập.
-- Dùng embedded resource khi client thường cần dữ liệu đó cùng lúc và việc nhúng giúp giảm số lần gọi API.
-- Dùng cả hai khi client cần dữ liệu tóm tắt ngay lập tức nhưng vẫn cần link đến representation đầy đủ.
+- Use a link when the client can access the related resource via its own endpoint or when related data changes independently.
+- Use an embedded resource when the client usually needs that data at the same time and embedding reduces API round-trips.
+- Use both when the client needs summary data immediately while still needing a link to the full representation.
 
-Không nên nhúng toàn bộ đồ thị entity chỉ vì các quan hệ tồn tại trong database. Việc nhúng cần được thiết kế ở cấp API, có giới hạn độ sâu và dữ liệu rõ ràng. Điều này tránh response quá lớn, lặp dữ liệu và tạo hợp đồng khó tiến hóa.
+Do not embed an entire entity graph just because relationships exist in the database. Embedding must be designed at the API level with clear depth and data limits. This avoids bloated responses, duplicate data, and hard-to-evolve contracts.
 
-## Resource model và khả năng thao tác
+## Resource Models and Action Capabilities
 
-Một resource model có thể chứa link điều hướng và link hành động. Link `self` trỏ đến tài nguyên hiện tại; `orders` dẫn về collection; `cancel` thể hiện thao tác có thể thực hiện trong ngữ cảnh hiện tại. Với thao tác có dữ liệu đầu vào hoặc cần mô tả HTTP method, có thể dùng affordance và định dạng như HAL-FORMS để mô tả thêm biểu mẫu.
+A resource model can contain navigation links and action links. The `self` link points to the current resource; `orders` leads back to the collection; `cancel` expresses an operation available in the current context. For operations requiring input data or HTTP method descriptions, use affordances and a format such as HAL-FORMS to include form metadata.
 
-Sự xuất hiện của link hành động nên phản ánh trạng thái nghiệp vụ và quyền hiện tại. Tuy nhiên, link không phải hàng rào bảo mật: endpoint vẫn phải xác thực, kiểm tra quyền và xác minh trạng thái khi client gửi request. Client cũng phải chấp nhận rằng khả năng thao tác có thể thay đổi giữa lúc đọc representation và lúc gửi lệnh.
+The presence of an action link should reflect current business state and permissions. However, links are not a security barrier: the endpoint must still authenticate, authorize, and re-verify state when a client sends a request. Clients must also accept that action availability may change between reading a representation and sending a command.
 
-## Kiểm thử ranh giới DTO và resource model
+## Testing the DTO and Resource Model Boundary
 
-Kiểm thử API nên xác minh dữ liệu công khai, link và media type. Ví dụ với MockMvc:
+API tests should verify exposed data, links, and media types. Example using MockMvc:
 
 ```java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -341,22 +341,22 @@ class OrderResourceTest {
 }
 ```
 
-Các UUID trong ví dụ cần tồn tại trong dữ liệu kiểm thử. Tên thuộc tính JSON phụ thuộc cấu hình Jackson; nếu ứng dụng dùng naming strategy như `SNAKE_CASE`, hãy điều chỉnh JSONPath tương ứng. Khi kiểm thử, nên xác nhận thêm những trường nội bộ không được công bố, relation chỉ xuất hiện ở trạng thái phù hợp và response tạo mới có header `Location` trỏ đến link `self`.
+The UUIDs in the example must exist in the test data. JSON property names depend on Jackson configuration; if the application uses a naming strategy such as `SNAKE_CASE`, adjust the JSONPath expressions accordingly. In tests, also verify that internal fields are not exposed, relations appear only in appropriate states, and creation responses include a `Location` header pointing to the `self` link.
 
-Một số lỗi thiết kế thường gặp:
+Some common design mistakes:
 
-| Vấn đề | Hệ quả | Cách xử lý |
+| Issue | Consequence | How to address |
 | --- | --- | --- |
-| Trả thẳng JPA entity | Lộ trường nội bộ, lazy loading hoặc vòng lặp serialize. | Ánh xạ entity sang DTO trước khi tạo resource model. |
-| Dùng một DTO cho mọi endpoint | Response chứa nhiều trường thừa hoặc request cho phép gửi trường không cần thiết. | Thiết kế DTO theo use case và hướng dữ liệu. |
-| DTO tự chứa URL ghép bằng chuỗi | Client và server phụ thuộc vào cấu trúc route. | Để assembler thêm link bằng `linkTo` và `methodOn`. |
-| Nhầm DTO với `EntityModel` | Không rõ phần nào là dữ liệu, phần nào là hypermedia. | Dùng DTO cho payload; dùng model HATEOAS để thêm link. |
-| Nhúng toàn bộ quan hệ domain | Response lớn và hợp đồng phụ thuộc sâu vào schema lưu trữ. | Chọn link hoặc embedded resource theo nhu cầu client. |
+| Returning JPA entities directly | Leaks internal fields, lazy loading errors, or serialization cycles. | Map entities to DTOs before constructing resource models. |
+| Using one DTO for every endpoint | Responses include extra fields or requests permit sending unneeded fields. | Design DTOs per use case and data direction. |
+| DTO holding string-concatenated URLs | Client and server couple to route structures. | Let assemblers attach links using `linkTo` and `methodOn`. |
+| Confusing DTOs with `EntityModel` | Unclear separation between payload and hypermedia. | Use DTOs for payload; use HATEOAS models to add links. |
+| Embedding all domain relationships | Large responses and deep contract coupling to storage schemas. | Choose links or embedded resources based on client needs. |
 
-## Giữ hợp đồng tài nguyên có thể tiến hóa
+## Keeping the Resource Contract Evolvable
 
-Resource model là một phần của hợp đồng công khai. Khi đổi cấu trúc database, có thể giữ nguyên DTO và relation để client không cần biết chi tiết lưu trữ. Khi bổ sung trường tùy chọn, client cũ thường có thể bỏ qua nếu được thiết kế đúng. Khi đổi tên thuộc tính, xóa trường bắt buộc hoặc đổi ý nghĩa relation, cần xem đó là thay đổi tương thích và có chiến lược phiên bản hoặc chuyển tiếp phù hợp.
+The resource model is part of the public contract. When changing the database structure, you can keep DTOs and relations intact so clients stay insulated from storage details. When adding optional fields, older clients can usually ignore them if designed properly. When renaming properties, removing required fields, or changing relation semantics, treat those as compatibility-impacting changes and apply an appropriate versioning or migration strategy.
 
-Hãy giữ relation ổn định theo ý nghĩa nghiệp vụ. URI nên được tạo từ mapping của server và được client lấy từ link. Đặt quy tắc chuyển đổi domain-to-DTO trong mapper hoặc assembler để các endpoint không tạo ra những biến thể response khác nhau ngoài dự kiến. Kiểm thử JSON, media type và relation quan trọng như kiểm thử bất kỳ phần nào khác của hợp đồng API.
+Keep relations stable by business semantics. URIs should be generated from server mappings and obtained by clients from links. Place domain-to-DTO conversion rules inside mappers or assemblers so endpoints do not produce inconsistent response variants unintentionally. Test JSON payloads, media types, and relations just as rigorously as any other part of the API contract.
 
-Khi phân chia rõ entity, DTO và resource model, ứng dụng có thể thay đổi mô hình nội bộ mà vẫn cung cấp một representation nhất quán. DTO kiểm soát dữ liệu đi qua ranh giới API; resource model bổ sung các quan hệ hypermedia để client khám phá tài nguyên và hành động tiếp theo.
+When entities, DTOs, and resource models are cleanly separated, an application can evolve its internal model while still delivering consistent representations. DTOs govern the data crossing the API boundary; resource models add hypermedia relations so clients can discover resources and next actions.

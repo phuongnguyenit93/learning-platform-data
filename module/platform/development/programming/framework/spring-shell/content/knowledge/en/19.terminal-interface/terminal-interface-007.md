@@ -1,39 +1,39 @@
-# Lịch sử lệnh, phím tắt và chỉnh sửa dòng với JLine
+# Command History, Key Bindings, and Line Editing with JLine
 
-Khi làm việc với một CLI tương tác, người dùng thường chạy lại lệnh cũ, sửa một tham số, di chuyển con trỏ trong dòng hoặc tìm một lệnh đã nhập trước đó. Nếu phải xóa toàn bộ dòng và gõ lại mỗi lần, shell sẽ khó sử dụng khi command dài hoặc có nhiều option.
+When working with an interactive CLI, users frequently re-run previous commands, edit a parameter, move the cursor within a line, or search for an earlier command. Having to delete the entire line and retype it every time makes the shell frustrating to use when commands are long or have many options.
 
-Spring Shell tích hợp JLine để đọc và chỉnh sửa đầu vào trong terminal. JLine cung cấp lịch sử lệnh, tìm kiếm lịch sử, các phím tắt điều hướng, thao tác xóa/cắt/dán và nhiều kiểu keymap. Spring Shell tự cấu hình `LineReader` và `History` cho shell; người dùng có thể tận dụng các thao tác mặc định và tùy chỉnh sâu hơn khi ứng dụng có yêu cầu riêng.
+Spring Shell integrates JLine to read and edit input in the terminal. JLine provides command history, history search, navigation shortcuts, kill/cut/yank operations, and multiple keymap modes. Spring Shell automatically configures `LineReader` and `History` for the shell; users can rely on the default operations and customize them further when the application has specific needs.
 
-## 1. JLine đứng ở đâu trong Spring Shell?
+## 1. Where Does JLine Fit in Spring Shell?
 
-Khi shell hiển thị prompt, JLine đọc từng phím, quản lý nội dung dòng đang nhập và chuyển dòng hoàn chỉnh cho Spring Shell xử lý. `LineReader` là thành phần trung tâm của JLine:
+When the shell displays the prompt, JLine reads individual keypresses, manages the current input buffer, and hands the completed line off to Spring Shell for processing. `LineReader` is the central component of JLine:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| `Terminal` | Giao tiếp với terminal, nhận phím và hiển thị ký tự |
-| `LineReader` | Đọc dòng, quản lý con trỏ và thao tác chỉnh sửa |
-| `History` | Lưu, duyệt và tìm kiếm những dòng đã nhập |
-| `KeyMap` | Ánh xạ tổ hợp phím sang hành động |
-| `Widget` | Hành động chỉnh sửa như xóa từ, di chuyển con trỏ hoặc chèn nội dung |
+| `Terminal` | Interacts with the terminal, reads keys, and renders characters |
+| `LineReader` | Reads lines, manages the cursor, and handles editing operations |
+| `History` | Stores, navigates, and searches previously entered lines |
+| `KeyMap` | Maps key sequences to actions |
+| `Widget` | Editing actions such as deleting a word, moving the cursor, or inserting text |
 
-Trong Spring Shell 4.x, `JLineShellAutoConfiguration` tạo các bean `Terminal`, `LineReader`, `History`, parser, completer và highlighter. `JLineInputProvider` dùng `LineReader` để lấy dòng nhập và đưa vào shell. Vì vậy, lịch sử và thao tác sửa dòng là một phần của trải nghiệm REPL.
+In Spring Shell 4.x, `JLineShellAutoConfiguration` creates the `Terminal`, `LineReader`, `History`, parser, completer, and highlighter beans. `JLineInputProvider` uses `LineReader` to capture input lines and pass them into the shell. Thus, history and line-editing actions are part of the REPL experience.
 
-JLine được thiết kế để hoạt động với nhiều terminal và có các keymap tương tự GNU Readline. Một số phím có thể hoạt động khác nhau tùy terminal emulator, hệ điều hành hoặc cấu hình bàn phím.
+JLine is designed to work across many terminals and provides GNU Readline–like keymaps. Some keys may behave differently depending on the terminal emulator, operating system, or keyboard layout.
 
-## 2. Duyệt lịch sử bằng phím mũi tên
+## 2. Navigating History with Arrow Keys
 
-Sau khi nhập một command và nhấn Enter, dòng lệnh có thể được đưa vào history. Trong prompt, người dùng thường dùng:
+After typing a command and pressing Enter, the command line can be added to history. At the prompt, users commonly use:
 
-| Phím | Hành động |
+| Key | Action |
 |---|---|
-| Mũi tên lên (`↑`) | Lấy command trước đó trong lịch sử |
-| Mũi tên xuống (`↓`) | Chuyển đến command mới hơn |
-| `Ctrl+R` | Tìm ngược trong lịch sử theo chuỗi đang gõ |
-| `Ctrl+S` | Tìm xuôi trong lịch sử nếu terminal hỗ trợ tổ hợp này |
-| `Alt+<` | Chuyển đến mục đầu tiên trong lịch sử |
-| `Alt+>` | Chuyển đến mục cuối cùng trong lịch sử |
+| Up arrow (`↑`) | Retrieve the previous command in history |
+| Down arrow (`↓`) | Move to a newer command |
+| `Ctrl+R` | Reverse search through history matching the typed string |
+| `Ctrl+S` | Forward search through history if supported by the terminal |
+| `Alt+<` | Jump to the first entry in history |
+| `Alt+>` | Jump to the last entry in history |
 
-Ví dụ, sau khi đã chạy:
+For example, after running:
 
 ~~~text
 user create linh --email=linh@example.com --role=reader
@@ -41,34 +41,34 @@ user list --status=active
 report export monthly --output=reports/monthly.csv
 ~~~
 
-Nhấn `↑` một lần sẽ đưa dòng `report export` trở lại vùng nhập. Người dùng có thể sửa `monthly` thành `quarterly`, thay đổi đường dẫn output rồi nhấn Enter. Dòng cũ trong history vẫn được giữ như một lần thực thi trước đó.
+Pressing `↑` once brings the `report export` line back into the input buffer. The user can change `monthly` to `quarterly`, update the output path, and press Enter. The older line in history remains preserved as a previous execution.
 
-`Ctrl+R` hữu ích khi lịch sử có nhiều lệnh. Gõ một phần tên command hoặc option để tìm lần xuất hiện gần nhất, sau đó tiếp tục tìm hoặc chấp nhận kết quả tùy key binding của JLine.
+`Ctrl+R` is useful when history has many commands. Type part of a command name or option to find the most recent match, then continue searching or accept the result depending on JLine's key bindings.
 
-## 3. Lệnh history tích hợp
+## 3. Built-in History Command
 
-Ngoài thao tác bằng phím, Spring Shell cung cấp command `history` để hiển thị lịch sử các lệnh đã chạy. Trong Spring Shell 4.x, command này được đăng ký mặc định khi thuộc tính `spring.shell.command.history.enabled` không bị tắt.
+In addition to keyboard navigation, Spring Shell provides the `history` command to display previously executed commands. In Spring Shell 4.x, this command is registered by default unless `spring.shell.command.history.enabled` is disabled.
 
-Ví dụ:
+Example:
 
 ~~~text
 shell:> history
 ~~~
 
-Lệnh này cho phép xem lại các dòng đã thực thi. API history của Spring Shell cũng hỗ trợ ghi các mục lịch sử ra file để dùng với command `script`.
+This command lets users review executed lines. Spring Shell's history API also supports writing history entries to a file for use with the `script` command.
 
-Có hai cấu hình cần phân biệt:
+There are two settings to distinguish:
 
-| Property | Tác dụng |
+| Property | Effect |
 |---|---|
-| `spring.shell.history.enabled` | Bật hoặc tắt việc lưu lịch sử JLine |
-| `spring.shell.command.history.enabled` | Bật hoặc tắt command `history` trong command registry |
+| `spring.shell.history.enabled` | Enables or disables saving JLine history |
+| `spring.shell.command.history.enabled` | Enables or disables the `history` command in the command registry |
 
-Nếu chỉ tắt `spring.shell.command.history.enabled`, command `history` không còn xuất hiện trong danh sách trợ giúp, nhưng điều đó không đồng nghĩa với việc đã tắt lưu lịch sử. Nếu muốn ngừng ghi history xuống file, hãy cấu hình `spring.shell.history.enabled=false`.
+If you only disable `spring.shell.command.history.enabled`, the `history` command disappears from the help list, but that does not stop history from being saved. If you want to stop writing history to disk, configure `spring.shell.history.enabled=false`.
 
-## 4. Cấu hình nơi lưu và tên file lịch sử
+## 4. Configuring History Storage Location and Filename
 
-Spring Shell có thể lưu history ra file để người dùng tiếp tục duyệt lệnh sau khi khởi động shell ở phiên mới. Có thể cấu hình việc lưu, tên file và vị trí cấu hình người dùng:
+Spring Shell can persist history to a file so users can keep browsing commands after restarting the shell in a new session. You can configure persistence, filename, and the user configuration location:
 
 ~~~yaml
 spring:
@@ -83,9 +83,9 @@ spring:
       location: "{userconfig}"
 ~~~
 
-`spring.shell.history.name` đặt tên file history. `spring.shell.config.location` điều chỉnh vị trí cấu hình người dùng; placeholder `{userconfig}` đại diện cho thư mục cấu hình dùng chung của người dùng. Nếu không cần tùy chỉnh, có thể giữ cấu hình mặc định của Spring Shell.
+`spring.shell.history.name` sets the history filename. `spring.shell.config.location` adjusts the user configuration directory; the `{userconfig}` placeholder represents the shared user configuration directory. If no customization is needed, you can keep Spring Shell's defaults.
 
-Để tắt lưu lịch sử:
+To disable history persistence:
 
 ~~~yaml
 spring:
@@ -94,7 +94,7 @@ spring:
       enabled: false
 ~~~
 
-Để chỉ ẩn command `history` khỏi danh sách lệnh:
+To only hide the `history` command from the command list:
 
 ~~~yaml
 spring:
@@ -104,20 +104,20 @@ spring:
         enabled: false
 ~~~
 
-Hãy chọn tên file và vị trí lưu phù hợp với cách triển khai ứng dụng. Nếu nhiều môi trường dùng chung một thư mục làm việc, nên cân nhắc cấu hình một vị trí riêng cho từng ứng dụng hoặc từng người dùng để tránh trộn lịch sử.
+Choose a filename and storage location appropriate for how the application is deployed. If multiple environments share the same working directory, consider configuring a separate location per application or per user to avoid mixing histories.
 
-## 5. Lọc những dòng không nên đưa vào history
+## 5. Filtering Lines That Should Not Enter History
 
-History tiện lợi nhưng cũng có thể lưu những dữ liệu không nên xuất hiện trong file văn bản, chẳng hạn token, mật khẩu hoặc giá trị bí mật truyền qua option.
+History is convenient, yet it can also record data that should not appear in plain text files, such as tokens, passwords, or secret values passed through options.
 
-JLine cung cấp một số cơ chế lọc:
+JLine provides several filtering mechanisms:
 
-- `HISTORY_IGNORE_DUPS`: bỏ qua những dòng trùng lặp theo quy tắc của history.
-- `HISTORY_IGNORE_SPACE`: bỏ qua dòng bắt đầu bằng dấu cách.
-- `HISTORY_IGNORE`: khai báo các pattern cần bỏ qua trong history.
-- `HISTORY_REDUCE_BLANKS`: chuẩn hóa khoảng trắng trong dòng được lưu.
+- `HISTORY_IGNORE_DUPS`: skips duplicate lines according to history rules.
+- `HISTORY_IGNORE_SPACE`: skips lines starting with a space.
+- `HISTORY_IGNORE`: declares patterns to exclude from history.
+- `HISTORY_REDUCE_BLANKS`: normalizes whitespace in stored lines.
 
-Ví dụ với JLine `LineReader`:
+Example with JLine `LineReader`:
 
 ~~~java
 import org.jline.reader.LineReader;
@@ -127,59 +127,59 @@ reader.setOpt(LineReader.Option.HISTORY_IGNORE_SPACE);
 reader.setVariable(LineReader.HISTORY_IGNORE, "*--token=*:*--password=*");
 ~~~
 
-`HISTORY_IGNORE_SPACE` chỉ hữu ích khi người dùng biết phải thêm dấu cách ở đầu dòng; đây không phải biện pháp bảo vệ bí mật. Pattern lọc cũng cần được kiểm tra với phiên bản JLine và cách viết command thực tế. Không nên dựa hoàn toàn vào history filter để bảo vệ thông tin xác thực.
+`HISTORY_IGNORE_SPACE` is only helpful when the user remembers to type a leading space; it is not a secret protection mechanism. Filter patterns also need to be tested against your JLine version and actual command syntax. Do not rely solely on history filters to protect credentials.
 
-Thiết kế command nên tránh nhận mật khẩu hoặc token trực tiếp trên dòng lệnh. Hãy dùng cơ chế nhập bí mật có che ký tự hoặc lấy thông tin từ kho lưu trữ bí mật của môi trường triển khai.
+Command design should avoid accepting passwords or tokens directly on the command line. Use masked secret prompts or fetch credentials from the deployment environment's secret store.
 
-Không nhận pattern `HISTORY_IGNORE` tùy ý từ người dùng hoặc file cấu hình không đáng tin cậy. JLine từng có lỗ hổng tiêu thụ CPU khi xử lý một số pattern có biểu thức lồng nhau trong history; hãy dùng phiên bản JLine đã được vá và kiểm tra dependency thực tế của ứng dụng. Spring Shell 4.0.4 cập nhật JLine lên 3.30.17.
+Do not accept arbitrary `HISTORY_IGNORE` patterns from untrusted users or configuration files. JLine previously had a vulnerability causing excessive CPU consumption when evaluating certain nested patterns in history; use a patched JLine version and verify your application's actual dependencies. Spring Shell 4.0.4 updates JLine to 3.30.17.
 
-## 6. Các phím tắt chỉnh sửa dòng thường dùng
+## 6. Common Line-Editing Shortcuts
 
-JLine hỗ trợ nhiều thao tác theo kiểu Emacs/Readline. Trong keymap Emacs mặc định, các phím thường gặp gồm:
+JLine supports many Emacs/Readline-style editing operations. In the default Emacs keymap, common shortcuts include:
 
-| Phím | Hành động |
+| Key | Action |
 |---|---|
-| `Ctrl+A` | Đưa con trỏ về đầu dòng |
-| `Ctrl+E` | Đưa con trỏ về cuối dòng |
-| `Ctrl+B` | Di chuyển con trỏ lùi một ký tự |
-| `Ctrl+F` | Di chuyển con trỏ tiến một ký tự |
-| `Alt+B` | Di chuyển lùi một từ |
-| `Alt+F` | Di chuyển tiến một từ |
-| `Ctrl+K` | Xóa phần từ con trỏ đến cuối dòng |
-| `Ctrl+U` | Xóa phần từ đầu dòng đến con trỏ |
-| `Ctrl+W` | Xóa từ đứng trước con trỏ |
-| `Ctrl+Y` | Dán lại phần văn bản vừa cắt (yank) |
-| `Ctrl+T` | Đổi chỗ hai ký tự cạnh con trỏ |
-| `Ctrl+L` | Làm mới hoặc xóa nội dung hiển thị trên màn hình |
+| `Ctrl+A` | Move cursor to the beginning of the line |
+| `Ctrl+E` | Move cursor to the end of the line |
+| `Ctrl+B` | Move cursor backward one character |
+| `Ctrl+F` | Move cursor forward one character |
+| `Alt+B` | Move backward one word |
+| `Alt+F` | Move forward one word |
+| `Ctrl+K` | Delete from the cursor to the end of the line |
+| `Ctrl+U` | Delete from the beginning of the line to the cursor |
+| `Ctrl+W` | Delete the word before the cursor |
+| `Ctrl+Y` | Paste (yank) the most recently cut text |
+| `Ctrl+T` | Transpose the two characters at the cursor |
+| `Ctrl+L` | Refresh or clear the screen display |
 
-Ví dụ, người dùng đang nhập:
+For example, if the user is typing:
 
 ~~~text
 report export monthly --output=reports/monthly.csv
 ~~~
 
-Đặt con trỏ ở giữa dòng, dùng `Ctrl+W` để xóa từ đứng trước con trỏ hoặc `Alt+B` để lùi theo từ. Người dùng có thể sửa một phần command mà không phải xóa toàn bộ dòng.
+Place the cursor in the middle of the line and use `Ctrl+W` to delete the word before the cursor or `Alt+B` to step back by word. Users can edit part of a command without deleting the entire line.
 
-Một số tổ hợp Alt được terminal gửi dưới dạng ký tự Escape rồi đến ký tự tiếp theo. Nếu `Alt+B` hoặc `Alt+F` không hoạt động, hãy kiểm tra cấu hình terminal hoặc thử phím mũi tên.
+Some Alt combinations are sent by terminals as an Escape character followed by the character. If `Alt+B` or `Alt+F` does not work, check terminal settings or try arrow keys.
 
-## 7. Hai kiểu chỉnh sửa: Emacs và Vi
+## 7. Two Editing Modes: Emacs and Vi
 
-JLine hỗ trợ hai kiểu keymap phổ biến:
+JLine supports two common keymap styles:
 
-| Kiểu | Đặc điểm |
+| Style | Characteristics |
 |---|---|
-| Emacs | Chỉnh sửa trực tiếp bằng các tổ hợp Ctrl/Alt; phù hợp với người quen GNU Readline |
-| Vi | Có chế độ nhập và chế độ lệnh; thao tác điều hướng và chỉnh sửa gần với vi/vim |
+| Emacs | Direct editing with Ctrl/Alt combinations; familiar to GNU Readline users |
+| Vi | Has insert mode and command mode; navigation and editing close to vi/vim |
 
-Emacs là chế độ mặc định của `LineReader` trong JLine. Trong chế độ Vi:
+Emacs is the default mode of `LineReader` in JLine. In Vi mode:
 
-- Nhấn `Esc` để chuyển sang command mode.
-- Nhấn `i` để vào insert mode.
-- Dùng `h`, `j`, `k`, `l` để di chuyển.
-- Dùng `w` để tiến đến từ kế tiếp và `b` để lùi về từ trước.
-- Dùng `d` để xóa, `y` để copy (yank) và `p` để dán (put).
+- Press `Esc` to switch to command mode.
+- Press `i` to enter insert mode.
+- Use `h`, `j`, `k`, `l` to navigate.
+- Use `w` to jump to the next word and `b` to jump back to the previous word.
+- Use `d` to delete, `y` to copy (yank), and `p` to paste (put).
 
-Khi tạo `LineReader` độc lập bằng JLine, có thể chọn editing mode qua biến `LineReader.EDITING_MODE`:
+When creating a standalone `LineReader` with JLine, you can choose the editing mode via the `LineReader.EDITING_MODE` variable:
 
 ~~~java
 import org.jline.reader.LineReader;
@@ -191,22 +191,22 @@ LineReader reader = LineReaderBuilder.builder()
         .build();
 ~~~
 
-Để chọn Emacs một cách tường minh, dùng `LineReader.EMACS`. Trong Spring Shell, `LineReader` được tạo bởi auto-configuration; thay đổi editing mode trong ứng dụng Spring Shell cần tùy chỉnh reader đang được shell sử dụng, đồng thời giữ nguyên terminal, parser, completer, highlighter và history được Spring Shell cấu hình.
+To explicitly select Emacs, use `LineReader.EMACS`. In Spring Shell, `LineReader` is created by auto-configuration; changing the editing mode in a Spring Shell application requires customizing the reader used by the shell while preserving the terminal, parser, completer, highlighter, and history configured by Spring Shell.
 
-## 8. JLine dùng KeyMap và Widget như thế nào?
+## 8. How Does JLine Use KeyMap and Widget?
 
-JLine không gắn cứng mỗi phím với một thao tác. `KeyMap` ánh xạ chuỗi phím thành một `Binding`, thường là tham chiếu đến `Widget`. Widget thực hiện hành động chỉnh sửa.
+JLine does not hardcode each key to a single action. `KeyMap` maps a key sequence to a `Binding`, typically a reference to a `Widget`. The widget performs the editing action.
 
-Một số widget có sẵn:
+Some built-in widgets:
 
-- `BEGINNING_OF_LINE`: chuyển con trỏ về đầu dòng.
-- `END_OF_LINE`: chuyển con trỏ về cuối dòng.
-- `UP_HISTORY` và `DOWN_HISTORY`: duyệt lịch sử.
-- `BACKWARD_KILL_WORD`: xóa từ trước con trỏ.
-- `KILL_WORD`: xóa từ sau con trỏ.
-- `CLEAR_SCREEN`: làm mới màn hình.
+- `BEGINNING_OF_LINE`: move the cursor to the start of the line.
+- `END_OF_LINE`: move the cursor to the end of the line.
+- `UP_HISTORY` and `DOWN_HISTORY`: browse history.
+- `BACKWARD_KILL_WORD`: delete the word before the cursor.
+- `KILL_WORD`: delete the word after the cursor.
+- `CLEAR_SCREEN`: refresh the screen.
 
-Có thể truy cập keymap chính và gắn một widget có sẵn vào phím khác:
+You can access the main keymap and bind a built-in widget to another key:
 
 ~~~java
 import org.jline.keymap.Binding;
@@ -223,13 +223,13 @@ mainKeyMap.bind(
 );
 ~~~
 
-Ví dụ trên minh họa API JLine. Trong thực tế, `Ctrl+A` thường đã được gắn với thao tác về đầu dòng ở Emacs mode, vì vậy chỉ cần thêm binding khi muốn đổi hoặc khôi phục hành vi đã chọn.
+The example above illustrates the JLine API. In practice, `Ctrl+A` is usually already bound to beginning-of-line in Emacs mode, so you only need to add a binding when changing or restoring a chosen behavior.
 
-## 9. Tạo phím tắt riêng bằng Widget
+## 9. Creating Custom Shortcuts with Widgets
 
-Nếu ứng dụng cần một thao tác riêng, có thể tạo `Widget`, đăng ký nó với `LineReader` rồi gắn vào `KeyMap`.
+If the application needs a custom action, you can create a `Widget`, register it with `LineReader`, and bind it in `KeyMap`.
 
-Ví dụ, chèn ngày hiện tại tại vị trí con trỏ:
+For example, inserting the current date at the cursor position:
 
 ~~~java
 import java.time.LocalDate;
@@ -250,125 +250,125 @@ KeyMap<Binding> mainKeyMap =
 mainKeyMap.bind(insertDate, KeyMap.alt('d'));
 ~~~
 
-Sau khi binding được cài đặt, nhấn `Alt+D` sẽ chèn ngày hiện tại vào dòng đang soạn. Ví dụ này dành cho một JLine `LineReader` mà ứng dụng có quyền cấu hình.
+Once the binding is installed, pressing `Alt+D` inserts the current date into the line being edited. This example applies to a JLine `LineReader` that the application can configure.
 
-Khi tùy chỉnh key binding, cần:
+When customizing key bindings, you should:
 
-- Chọn phím ít xung đột với binding mặc định.
-- Giữ nguyên những thao tác phổ biến như Enter, Ctrl+C và điều hướng.
-- Công bố phím tắt mới trong tài liệu hoặc trợ giúp của ứng dụng.
-- Kiểm thử trong những terminal emulator mà người dùng thực tế sử dụng.
+- Choose keys with minimal conflict with default bindings.
+- Preserve common actions such as Enter, Ctrl+C, and navigation.
+- Document new shortcuts in your application's docs or help output.
+- Test in the terminal emulators your actual users run.
 
-## 10. History expansion và tìm kiếm lệnh
+## 10. History Expansion and Command Search
 
-JLine hỗ trợ history expansion theo kiểu Bash. Một số biểu thức thường gặp:
+JLine supports Bash-style history expansion. Some common expressions:
 
-| Biểu thức | Ý nghĩa |
+| Expression | Meaning |
 |---|---|
-| `!!` | Tham chiếu command gần nhất |
-| `!n` | Tham chiếu mục history có số thứ tự `n` |
-| `!-n` | Tham chiếu command cách đây `n` mục |
-| `!string` | Tìm command gần nhất bắt đầu bằng chuỗi |
-| `^old^new^` | Thay chuỗi `old` bằng `new` trong command trước theo cú pháp expansion |
+| `!!` | Reference the most recent command |
+| `!n` | Reference history entry number `n` |
+| `!-n` | Reference the command `n` entries ago |
+| `!string` | Find the most recent command starting with string |
+| `^old^new^` | Replace `old` with `new` in the previous command using expansion syntax |
 
-History expansion có thể hữu ích khi chạy lại command dài và chỉ thay đổi một phần nhỏ. Tuy nhiên, ký tự `!` cũng thường xuất hiện trong biểu thức hoặc dữ liệu đầu vào. Đường dẫn Windows chứa dấu gạch chéo ngược cũng có thể bị ảnh hưởng bởi cách xử lý escape.
+History expansion can be handy when re-running a long command with a minor change. However, the `!` character also commonly appears in expressions or input data. Windows paths containing backslashes can also be affected by escape processing.
 
-JLine có tùy chọn `DISABLE_EVENT_EXPANSION` để tắt history expansion và diễn giải escape:
+JLine has the `DISABLE_EVENT_EXPANSION` option to turn off history expansion and escape interpretation:
 
 ~~~java
 reader.setOpt(LineReader.Option.DISABLE_EVENT_EXPANSION);
 ~~~
 
-Nếu muốn bật lại, bỏ tùy chọn:
+To re-enable it, unset the option:
 
 ~~~java
 reader.unsetOpt(LineReader.Option.DISABLE_EVENT_EXPANSION);
 ~~~
 
-Hãy kiểm tra hành vi thực tế trong shell của ứng dụng trước khi hướng dẫn người dùng dựa vào `!!` hoặc `!n`, vì cấu hình parser và expander có thể thay đổi cách xử lý đầu vào.
+Verify actual behavior in your application's shell before instructing users to rely on `!!` or `!n`, as parser and expander settings can alter how input is processed.
 
-## 11. Phân biệt history, script và command history
+## 11. Distinguishing History, Scripts, and the History Command
 
-Ba khái niệm có liên quan nhưng không giống nhau:
+These three concepts are related but distinct:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| JLine `History` | Lưu các dòng người dùng đã nhập trong phiên tương tác và hỗ trợ duyệt/tìm kiếm |
-| Spring Shell command `history` | Hiển thị lịch sử và có thể ghi ra file để dùng lại |
-| Spring Shell script | Đọc file chứa các command và thực thi theo thứ tự |
+| JLine `History` | Records lines typed by the user in an interactive session and supports browsing/searching |
+| Spring Shell `history` command | Displays history and can write it to a file for reuse |
+| Spring Shell script | Reads a file containing commands and executes them sequentially |
 
-History ghi lại những dòng đã nhập; script là nguồn đầu vào được chuẩn bị trước để chạy một chuỗi command. Nếu cần tự động hóa lặp lại, hãy lưu các bước ổn định vào script thay vì phụ thuộc vào lịch sử tương tác của một người dùng.
+History records what was typed; a script is a prepared input source for executing a sequence of commands. When repeatable automation is needed, save stable steps into a script rather than relying on an individual user's interactive history.
 
-Không nên coi file history là file script an toàn để chạy lại. History có thể chứa command thử nghiệm, tham số cũ hoặc dữ liệu nhạy cảm. Hãy xem lại nội dung trước khi chuyển nó thành script.
+Do not treat a history file as a safe script to replay blindly. History may contain experimental commands, outdated parameters, or sensitive data. Review the contents before turning them into a script.
 
-## 12. Tùy chỉnh LineReader trong Spring Shell
+## 12. Customizing LineReader in Spring Shell
 
-Spring Shell 4.x tự tạo `LineReader` thông qua `JLineShellAutoConfiguration`. Bean này được cấu hình với:
+Spring Shell 4.x automatically creates `LineReader` via `JLineShellAutoConfiguration`. This bean is configured with:
 
-- `Terminal` để đọc và hiển thị dữ liệu.
-- `Parser` để xử lý dòng nhập.
-- `CommandCompleter` để hoàn thành command và option.
-- `CommandHighlighter` để tô sáng dòng nhập.
-- `History` để lưu và duyệt command.
+- `Terminal` to read and display data.
+- `Parser` to parse input lines.
+- `CommandCompleter` to complete commands and options.
+- `CommandHighlighter` to highlight input lines.
+- `History` to store and browse commands.
 
-Nếu ứng dụng cần thay đổi keymap hoặc editing mode, cần tùy chỉnh đúng `LineReader` được `JLineInputProvider` sử dụng. Khi thay thế bean mặc định, hãy giữ các thành phần parser, completer, highlighter, terminal và history của Spring Shell. Nếu tạo một reader độc lập nhưng shell vẫn dùng reader mặc định, phím tắt mới sẽ không tác động đến prompt.
+If your application needs to change the keymap or editing mode, customize the exact `LineReader` used by `JLineInputProvider`. When replacing the default bean, preserve Spring Shell's parser, completer, highlighter, terminal, and history components. If you create a standalone reader while the shell still uses the default reader, new shortcuts will not affect the prompt.
 
-Với nhu cầu đơn giản, ưu tiên dùng các phím tắt có sẵn của JLine và cấu hình history. Chỉ thay thế hoặc tùy chỉnh sâu `LineReader` khi thực sự cần một bộ keymap riêng.
+For simple needs, prefer JLine's built-in shortcuts and history configuration. Only replace or deeply customize `LineReader` when a custom keymap is truly necessary.
 
-## 13. Lỗi thường gặp và cách xử lý
+## 13. Common Errors and How to Handle Them
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | How to Fix |
 |---|---|---|
-| Nhấn `↑` nhưng không thấy command cũ | History bị tắt hoặc terminal không gửi đúng phím mũi tên | Kiểm tra `spring.shell.history.enabled` và terminal emulator |
-| Lịch sử mất sau khi khởi động lại | History chỉ được giữ trong bộ nhớ hoặc không ghi được file | Kiểm tra cấu hình history, tên file và quyền ghi thư mục |
-| `history` không xuất hiện trong `help` | Built-in command bị tắt | Kiểm tra `spring.shell.command.history.enabled` |
-| Command chứa token xuất hiện trong history | Bí mật được truyền trực tiếp trên dòng lệnh | Dùng prompt có che ký tự hoặc kho bí mật; cấu hình lọc history bổ sung |
-| `Ctrl+R` không hoạt động | Terminal hoặc keymap đang dùng không chuyển đúng tổ hợp phím | Thử terminal khác hoặc kiểm tra keymap `SEARCH` |
-| `Alt+B`/`Alt+F` không hoạt động | Terminal gửi Escape sequence khác hoặc Alt bị hệ điều hành chiếm | Dùng phím mũi tên hoặc cấu hình terminal |
-| Phím tắt mới không có tác dụng trong Spring Shell | Binding được gắn vào một `LineReader` khác với reader của shell | Tùy chỉnh reader được `JLineInputProvider` sử dụng |
-| Phím tắt mới làm hỏng thao tác cũ | Ghi đè key binding quan trọng | Chọn tổ hợp khác và kiểm tra toàn bộ thao tác cơ bản |
-| Chỉnh sửa dòng lỗi trong IDE | Console của IDE không hỗ trợ đầy đủ terminal mode | Chạy ứng dụng trong terminal thực hoặc cấu hình terminal ngoài |
-| Tab, history và key binding đều không hoạt động | Terminal chưa ở raw mode hoặc không khởi tạo được terminal thật | Kiểm tra terminal provider và chế độ terminal |
+| Pressing `↑` does not show old commands | History is disabled or terminal does not send arrow keys properly | Check `spring.shell.history.enabled` and the terminal emulator |
+| History is lost after restart | History is only kept in memory or file cannot be written | Check history configuration, filename, and directory write permissions |
+| `history` does not appear in `help` | Built-in command is disabled | Check `spring.shell.command.history.enabled` |
+| Command with token appears in history | Secret was passed directly on the command line | Use masked prompts or a secret store; configure additional history filters |
+| `Ctrl+R` does not work | Terminal or active keymap does not forward the key combination properly | Try another terminal or check the `SEARCH` keymap |
+| `Alt+B`/`Alt+F` do not work | Terminal sends a different Escape sequence or OS intercepts Alt | Use arrow keys or configure the terminal |
+| New shortcut has no effect in Spring Shell | Binding was attached to a different `LineReader` than the shell's | Customize the reader used by `JLineInputProvider` |
+| New shortcut breaks existing actions | Overrode an important key binding | Pick another key combination and test all basic operations |
+| Line editing fails inside an IDE | IDE console lacks full terminal mode support | Run the app in a real terminal or configure an external terminal |
+| Tab, history, and key bindings all fail | Terminal is not in raw mode or failed to initialize a real terminal | Check the terminal provider and terminal mode |
 
-## 14. Checklist kiểm thử trải nghiệm dòng lệnh
+## 14. Checklist for Testing the Command-Line Experience
 
-Trước khi phát hành shell, kiểm tra:
+Before releasing the shell, verify:
 
-1. Nhập vài command rồi dùng `↑` và `↓` để duyệt lại.
-2. Dùng `Ctrl+R` để tìm một command cũ theo chuỗi.
-3. Đưa con trỏ vào giữa command và sửa argument hoặc option.
-4. Dùng các thao tác xóa từ, xóa phần cuối dòng và dán lại nội dung đã cắt.
-5. Thoát ứng dụng, khởi động lại và xác nhận history còn được lưu nếu tính năng này bật.
-6. Xác nhận command `history` bật/tắt độc lập với việc lưu file history.
-7. Kiểm tra các dòng chứa token hoặc mật khẩu không bị lưu ngoài ý muốn.
-8. Kiểm tra phím tắt trong Windows Terminal, terminal Linux/macOS và console IDE nếu các môi trường đó được hỗ trợ.
-9. Nếu có key binding riêng, xác nhận nó không ghi đè Enter, Ctrl+C, Ctrl+D hoặc các phím điều hướng thiết yếu.
+1. Enter several commands and use `↑` and `↓` to navigate back through them.
+2. Use `Ctrl+R` to search for an older command by substring.
+3. Move the cursor into the middle of a command and edit an argument or option.
+4. Use word-kill, end-of-line kill, and yank operations on cut text.
+5. Exit the application, restart it, and verify history is still preserved if persistence is enabled.
+6. Confirm the `history` command toggles independently of history file persistence.
+7. Verify lines containing tokens or passwords are not unintentionally saved.
+8. Test shortcuts in Windows Terminal, Linux/macOS terminals, and IDE consoles if those environments are supported.
+9. If custom key bindings exist, confirm they do not override Enter, Ctrl+C, Ctrl+D, or essential navigation keys.
 
-## 15. Bài tập thực hành
+## 15. Hands-On Exercise
 
-Tạo một CLI quản lý tài khoản với các command:
+Create an account management CLI with the following commands:
 
-- `user list`: liệt kê tài khoản.
-- `user show <username>`: hiển thị chi tiết một tài khoản.
-- `user disable <username>`: vô hiệu hóa tài khoản.
+- `user list`: list accounts.
+- `user show <username>`: display details for an account.
+- `user disable <username>`: disable an account.
 
-Thực hiện:
+Perform the following steps:
 
-1. Bật lưu history và đặt tên file `account-cli-history.log`.
-2. Chạy ba command trên theo nhiều thứ tự khác nhau.
-3. Dùng `↑` để gọi lại `user disable`, sửa username rồi thực thi.
-4. Dùng `Ctrl+R` để tìm command `user show`.
-5. Dùng `Ctrl+A`, `Ctrl+E`, `Alt+B` và `Alt+F` để sửa dòng dài.
-6. Mở command `history` và xem lại những dòng đã nhập.
-7. Khởi động lại ứng dụng và kiểm tra history có được nạp lại không.
-8. Tạo một key binding JLine riêng để chèn ngày hiện tại vào dòng nhập.
-9. Thử tắt command `history` nhưng giữ lưu history, sau đó thử tắt lưu history.
+1. Enable history persistence and set the filename to `account-cli-history.log`.
+2. Run the three commands above in several different orders.
+3. Use `↑` to recall `user disable`, edit the username, and execute it.
+4. Use `Ctrl+R` to find the `user show` command.
+5. Use `Ctrl+A`, `Ctrl+E`, `Alt+B`, and `Alt+F` to edit a long line.
+6. Run the `history` command and review the entered lines.
+7. Restart the application and verify whether the history is reloaded.
+8. Create a custom JLine key binding to insert the current date into the input line.
+9. Try disabling the `history` command while keeping history persistence, then try disabling history persistence.
 
-Sau bài tập, hãy giải thích được vai trò của `LineReader`, `History`, `KeyMap` và `Widget`; đồng thời phân biệt thao tác duyệt history với việc chạy một script.
+After the exercise, you should be able to explain the roles of `LineReader`, `History`, `KeyMap`, and `Widget`, as well as distinguish browsing history from executing a script.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Shell 4.0.4 – Exit và lịch sử JLine](https://docs.spring.io/spring-shell/reference/commands/builtin/exit.html)
+- [Spring Shell 4.0.4 – Exit and JLine History](https://docs.spring.io/spring-shell/reference/commands/builtin/exit.html)
 - [Spring Shell 4.0.3 API – JLineShellAutoConfiguration](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/autoconfigure/JLineShellAutoConfiguration.html)
 - [Spring Shell 4.0.3 API – SpringShellProperties](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/autoconfigure/SpringShellProperties.html)
 - [Spring Shell 4.0.3 API – SpringShellProperties.History](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/autoconfigure/SpringShellProperties.History.html)

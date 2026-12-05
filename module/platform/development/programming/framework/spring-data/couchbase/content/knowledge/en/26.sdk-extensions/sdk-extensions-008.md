@@ -1,33 +1,33 @@
-# Thao tác nhiều tài liệu với giới hạn đồng thời
+# Bounded Concurrency for Multi-Document Operations
 
-Khi xây dựng tầng truy cập **Spring Data Couchbase**, Repository và `CouchbaseTemplate` thuận tiện cho CRUD entity, mapping document và truy vấn SQL++. Tuy nhiên, có những tác vụ cần **đọc hàng trăm document theo danh sách key**, **nhập dữ liệu nhiều nghìn hồ sơ** hoặc **cập nhật hàng loạt những document độc lập**. Vòng lặp gọi `collection.get(...)` hay `upsert(...)` tuần tự dễ hiểu nhưng có thể bị chi phối bởi tổng thời gian chờ network. Ngược lại, khởi tạo hàng chục nghìn thao tác bất đồng bộ cùng lúc lại có thể làm client, node dữ liệu và bộ nhớ quá tải.
+When building a **Spring Data Couchbase** access layer, Repository and `CouchbaseTemplate` work well for entity CRUD, document mapping, and SQL++ queries. However, some tasks must **read hundreds of documents by a list of keys**, **ingest thousands of profiles**, or **update batches of independent documents**. A sequential loop calling `collection.get(...)` or `upsert(...)` is easy to follow, yet can become dominated by cumulative network round-trip latency. Conversely, launching tens of thousands of async operations all at once can overwhelm the client, data nodes, and memory.
 
-Couchbase Java SDK cung cấp ba mặt API — blocking, `CompletableFuture` qua `async()` và Project Reactor qua `reactive()`. Để kiểm soát số thao tác đang chờ hoàn tất (**in-flight operations**), ta thường phối hợp `Flux` với `flatMap(..., concurrency)` hoặc `flatMapSequential(..., concurrency)`. Đây là **chiến lược điều phối phía ứng dụng**, không phải một “bulk transaction” của Couchbase.
+The Couchbase Java SDK provides three API surfaces—blocking, `CompletableFuture` via `async()`, and Project Reactor via `reactive()`. To cap **in-flight operations**, we commonly pair `Flux` with `flatMap(..., concurrency)` or `flatMapSequential(..., concurrency)`. This is an **application-side orchestration strategy**, not a Couchbase "bulk transaction."
 
-> **Điểm cốt lõi:** Giới hạn đồng thời giúp cân bằng throughput, latency và tài nguyên. Nó **không** bảo đảm các document cùng commit/rollback, các lần ghi lên cùng key đúng thứ tự, retry không bị lặp, hoặc kết quả luôn xuất hiện theo thứ tự input.
+> **Core Point:** Bounded concurrency balances throughput, latency, and resource usage. It **does not** guarantee that documents commit or roll back together, that writes to the same key execute in order, that retries never duplicate effects, or that results always arrive in input order.
 
-Bài thuộc chương **Mở rộng bằng SDK** của module **SPRING_DATA_COUCHBASE**: xây dựng tầng truy cập Couchbase với document mapping, Repository, `CouchbaseTemplate`, SQL++, thiết kế bucket/scope/collection, chỉ mục, TTL, CAS, giao dịch và lựa chọn reactive API cho hiệu năng, tính nhất quán và vận hành.
+This lesson belongs to the **Extending with the SDK** chapter of the **SPRING_DATA_COUCHBASE** module: building a Couchbase access layer with document mapping, Repository, `CouchbaseTemplate`, SQL++, bucket/scope/collection design, indexes, TTL, CAS, transactions, and reactive APIs for performance, consistency, and operability.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt thao tác tuần tự, gọi đồng thời vô giới hạn, **bounded concurrency** và transaction nhiều document.
-2. Lấy `ReactiveCollection`/`AsyncCollection` từ `Collection` được Spring quản lý.
-3. Giới hạn số KV operations in-flight bằng `Flux.flatMap(mapper, maxConcurrency)`.
-4. Chọn `flatMap`, `flatMapSequential` hoặc `concatMap` theo thứ tự **kết quả** và **thứ tự side effect**.
-5. Biểu diễn kết quả riêng từng key; phân biệt `FOUND`, `NOT_FOUND`, `APPLIED`, `CONFLICT`, `FAILED` và `UNKNOWN`.
-6. Chặn việc mất lỗi khi dùng `onErrorResume`, `collectList` và `retry` không đúng chỗ.
-7. Hiểu `AmbiguousTimeoutException`, `DocumentExistsException`, `CasMismatchException` và xử lý idempotency.
-8. Dùng CAS/`@Version` và sub-document operations theo đúng phạm vi nguyên tử của một document.
-9. Tính ngân sách concurrency **theo batch, HTTP request, pod và toàn hệ thống**.
-10. Dùng chunking, streaming, checkpoint và backpressure khi input quá lớn.
-11. So sánh bounded KV fan-out với SQL++ DML, Repository bulk methods và Couchbase transactions.
-12. Xây dựng kiểm thử concurrency, lỗi từng phần, replay, bảo mật tenant và benchmark có ý nghĩa.
+1. Distinguish sequential execution, unbounded concurrent calls, **bounded concurrency**, and multi-document transactions.
+2. Obtain `ReactiveCollection`/`AsyncCollection` from a Spring-managed `Collection`.
+3. Bound in-flight KV operations with `Flux.flatMap(mapper, maxConcurrency)`.
+4. Choose `flatMap`, `flatMapSequential`, or `concatMap` based on **output ordering** vs. **side-effect ordering**.
+5. Model per-key outcomes; distinguish `FOUND`, `NOT_FOUND`, `APPLIED`, `CONFLICT`, `FAILED`, and `UNKNOWN`.
+6. Prevent silent error loss caused by misplaced `onErrorResume`, `collectList`, and `retry`.
+7. Understand `AmbiguousTimeoutException`, `DocumentExistsException`, `CasMismatchException`, and idempotency handling.
+8. Apply CAS/`@Version` and sub-document operations within their true single-document atomicity scope.
+9. Budget concurrency **per batch, per HTTP request, per pod, and system-wide**.
+10. Use chunking, streaming, checkpoints, and backpressure when inputs grow large.
+11. Compare bounded KV fan-out with SQL++ DML, Repository bulk methods, and Couchbase transactions.
+12. Build meaningful tests for concurrency, partial failures, replay, tenant security, and benchmarks.
 
-## 2. Bài toán: nhập và tra cứu hồ sơ khách hàng
+## 2. Problem Statement: Bulk Customer Profile Ingestion and Lookup
 
-Giả sử dữ liệu ở:
+Suppose data lives at:
 
 ~~~text
 Bucket     shop
@@ -40,7 +40,7 @@ customer::tenant-01::1003
 ...
 ~~~
 
-Document mẫu:
+Sample document:
 
 ~~~json
 {
@@ -52,27 +52,27 @@ Document mẫu:
 }
 ~~~
 
-Có ba use case:
+Three use cases:
 
-- Màn hình quản trị nhận 100 IDs, trả các hồ sơ tìm được, chỉ ra ID không tồn tại.
-- Job đồng bộ tạo 50.000 Customers mới. Mỗi key có thể thành công, đã tồn tại hoặc chưa rõ kết quả sau timeout.
-- Job thay đổi `segment` của hàng nghìn Customers nhưng phải tránh ghi đè sửa đổi của user khác.
+- An admin screen receives 100 IDs, returns found profiles, and flags missing IDs.
+- A sync job creates 50,000 new Customers. Each key may succeed, already exist, or end in an unknown state after a timeout.
+- A job updates `segment` on thousands of Customers without overwriting edits from active users.
 
-**Hợp đồng thành công khác nhau**:
+**Different success contracts**:
 
-| Tác vụ | Đơn vị thành công | Có phải tất cả-or-không? | Thứ tự |
+| Task | Unit of Success | All-or-Nothing? | Ordering |
 | --- | --- | --- | --- |
-| Bulk GET | Một document key | Không nhất thiết | Có thể cần theo input |
-| Bulk INSERT | Một document key | Không nếu best-effort import | Thường không cần |
-| CAS REPLACE | Một document key với expected CAS | Không cho các key khác nhau | Quan trọng nếu trùng key |
-| Một command cập nhật ba document gắn cùng invariant | Cả tập document | **Có**, nếu nghiệp vụ yêu cầu | Transaction context |
-| Replay event trên cùng key | Chuỗi trạng thái của key | Tùy hợp đồng | **Rất quan trọng** |
+| Bulk GET | Single document key | Not necessarily | May need input order |
+| Bulk INSERT | Single document key | No if best-effort import | Usually unnecessary |
+| CAS REPLACE | Single document key with expected CAS | No across distinct keys | Critical if keys repeat |
+| One command updating three documents under a shared invariant | Whole document set | **Yes**, if business rules require | Transaction context |
+| Event replay on the same key | State sequence of that key | Depends on contract | **Crucial** |
 
-Đừng chọn concurrency trước khi xác định câu hỏi: **“Nếu 20 item đã ghi, item thứ 21 lỗi thì hệ thống phải làm gì?”**
+Never pick concurrency settings before answering: **"If 20 items succeeded and the 21st failed, what must the system do?"**
 
-## 3. Đọc tuần tự và giới hạn network latency
+## 3. Sequential Reads and Network Latency Limits
 
-Code blocking:
+Blocking code:
 
 ~~~java
 List<JsonObject> data = new ArrayList<>();
@@ -83,7 +83,7 @@ for (String id : ids) {
 }
 ~~~
 
-Nếu mỗi call phải đợi mạng/server, các calls sau chỉ bắt đầu khi call trước hoàn tất:
+When each call waits for network and server turnaround, subsequent calls start only after the previous call completes:
 
 ~~~text
 get(A): [send------wait------receive]
@@ -91,7 +91,7 @@ get(B):                          [send------wait------receive]
 get(C):                                                    [send------wait------receive]
 ~~~
 
-Reactive fan-out cho phép chồng thời gian đợi:
+Reactive fan-out overlaps wait times:
 
 ~~~text
 get(A): [send------wait------receive]
@@ -100,9 +100,9 @@ get(C): [send--wait--receive]
 get(D):       [send------wait------receive]
 ~~~
 
-Nhưng **không phải mọi ứng dụng đều cần reactive**: đọc vài keys trong một batch nhỏ bằng blocking code có thể dễ hiểu và đủ nhanh. Hãy đo workload thật; áp dụng bounded concurrency khi latency hoặc throughput tạo ra lợi ích đáng kể.
+Yet **not every use case needs reactive**: reading a handful of keys in a small batch via blocking code can be clear and fast enough. Measure real workloads; introduce bounded concurrency when latency or throughput shows substantial benefit.
 
-## 4. Ba mặt API của Couchbase Java SDK
+## 4. Three API Surfaces of the Couchbase Java SDK
 
 ~~~java
 import com.couchbase.client.java.Collection;
@@ -117,17 +117,17 @@ AsyncCollection async = customers.async();
 ReactiveCollection reactive = customers.reactive();
 ~~~
 
-| API | Kết quả của GET | Thế mạnh |
+| API | GET Return Type | Strength |
 | --- | --- | --- |
-| `customers.get(id)` | `GetResult`, blocking | Đơn giản, call ít |
-| `customers.async().get(id)` | `CompletableFuture<GetResult>` | Phối hợp với Java futures |
-| `customers.reactive().get(id)` | `Mono<GetResult>` | Stream, operator, error/retry và backpressure |
+| `customers.get(id)` | `GetResult`, blocking | Simple, low call counts |
+| `customers.async().get(id)` | `CompletableFuture<GetResult>` | Integrating with Java futures |
+| `customers.reactive().get(id)` | `Mono<GetResult>` | Streams, operators, error/retry, backpressure |
 
-Ba mặt API dùng **cùng hạ tầng SDK**; không tạo một Cluster độc lập cho mỗi call.
+All three surfaces share **the same SDK infrastructure**; never spin up a separate `Cluster` per call.
 
-Couchbase Java SDK không cung cấp một **bulk API tổng quát** tự động gom mọi operation thành một atomic request. Tài liệu SDK hướng dẫn tận dụng asynchronous/reactive primitives để ghép các calls theo yêu cầu riêng. <https://docs.couchbase.com/java-sdk/current/howtos/concurrent-async-apis.html>
+The Couchbase Java SDK does not expose a **universal bulk API** that automatically bundles arbitrary operations into a single atomic request. SDK docs recommend composing asynchronous/reactive primitives to coordinate calls per your requirements. <https://docs.couchbase.com/java-sdk/current/howtos/concurrent-async-apis.html>
 
-## 5. Lấy `Cluster`/`Collection` do Spring quản lý
+## 5. Obtaining Spring-Managed `Cluster`/`Collection`
 
 ~~~java
 import com.couchbase.client.java.Cluster;
@@ -147,13 +147,13 @@ public final class CustomerBatchSdkAdapter {
 }
 ~~~
 
-Trong production, bucket/scope/collection nên lấy từ **trusted configuration** và thống nhất với mapping entity (ví dụ `@Scope("crm")`, `@Collection("customers")`).
+In production, read bucket/scope/collection from **trusted configuration** and keep them aligned with entity mappings (such as `@Scope("crm")`, `@Collection("customers")`).
 
-Không gọi `Cluster.connect(...)` trong từng batch, không gọi `cluster.disconnect()` khi batch kết thúc. Spring sở hữu lifecycle của Cluster bean dùng chung với Repository/Template. Nếu có nhiều clusters có chủ đích, dùng `@Qualifier` và định tuyến rõ ràng.
+Never call `Cluster.connect(...)` per batch, and never call `cluster.disconnect()` when a batch finishes. Spring owns the lifecycle of the shared `Cluster` bean alongside Repository/Template. With intentional multi-cluster setups, use `@Qualifier` and explicit routing.
 
-Đừng để tên collection do user nhập trực tiếp điều khiển SDK. Có cùng Cluster không chứng minh đã chọn đúng keyspace.
+Never allow user-supplied collection names to drive SDK calls directly. Sharing a `Cluster` does not prove you targeted the right keyspace.
 
-## 6. `flatMap(mapper, concurrency)` giới hạn điều gì?
+## 6. What Does `flatMap(mapper, concurrency)` Bound?
 
 ~~~java
 ReactiveCollection reactive = customers.reactive();
@@ -163,20 +163,20 @@ Flux<GetResult> results =
                 .flatMap(id -> reactive.get(id), 16);
 ~~~
 
-Ở mức operator này, Reactor giới hạn tối đa **16 inner publishers được subscribe đồng thời**. Với mỗi inner là một `Mono` đại diện một GET, đó thường tương ứng tối đa 16 KV operations đang chờ kết quả tại đoạn pipeline này.
+At this operator level, Reactor caps **concurrently subscribed inner publishers at 16**. Since each inner is a `Mono` representing one GET, this typically corresponds to at most 16 in-flight KV operations at this pipeline stage.
 
-Không suy ra:
+Do not infer that:
 
-- Cluster chỉ có tối đa 16 requests từ mọi user.
-- Server tự dùng 16 threads riêng cho batch.
-- Có một transaction chứa 16 documents.
-- Kết quả phát theo thứ tự input.
-- Lệnh GET chắc chắn hoàn tất trong budget.
-- Nhiều HTTP requests dùng chung giới hạn 16.
+- The cluster receives at most 16 requests across all users.
+- The server dedicates 16 threads exclusively to this batch.
+- A 16-document transaction is formed.
+- Results emit in input order.
+- Every GET is guaranteed to finish within budget.
+- Multiple HTTP requests share the same limit of 16.
 
-**Con số 16 là giá trị minh họa**, không phải tiêu chuẩn bất biến. Chọn bằng benchmark trên deployment, payload, latency, durability và số batch đồng thời.
+**The number 16 is illustrative**, not a universal constant. Tune it by benchmarking your deployment, payload sizes, latency, durability, and concurrent batch count.
 
-## 7. Vì sao `flatMap` không giới hạn tường minh là một thiếu sót?
+## 7. Why `flatMap` Without Explicit Bounds Is Incomplete
 
 ~~~java
 Flux.fromIterable(ids)
@@ -184,18 +184,18 @@ Flux.fromIterable(ids)
         .collectList();
 ~~~
 
-Ví dụ ngắn nhưng thiếu chính sách:
+Short snippet, missing essential policies:
 
-1. Dùng concurrency mặc định của Reactor, không phải thông số đã chọn theo khả năng hệ thống.
-2. Nếu một GET lỗi, `Flux` có thể phát `onError` và kết thúc stream.
-3. `collectList()` giữ mọi result trong heap.
-4. Kết quả về theo thứ tự hoàn thành, không theo input.
-5. Không có trạng thái riêng cho các keys không tồn tại.
-6. Nếu đem cấu trúc đó sang write, nó không có rollback hoặc idempotency.
+1. Relies on Reactor's default concurrency rather than a limit tuned to system capacity.
+2. If one GET fails, `Flux` can emit `onError` and abort the entire stream.
+3. `collectList()` buffers every result on the JVM heap.
+4. Results emit in completion order, not input order.
+5. No distinct status for missing keys.
+6. Carried over to writes, it provides neither rollback nor idempotency.
 
-Nên luôn xác định **input cap, explicit concurrency, outcome policy, memory cap, retry policy và tổng tải**.
+Always define **input caps, explicit concurrency, outcome policies, memory caps, retry policies, and aggregate load limits**.
 
-## 8. Mô hình input/output giữ cả document key
+## 8. Input/Output Model Preserving Document Keys
 
 ~~~java
 public record LookupRequest(
@@ -214,11 +214,11 @@ public record LookupOutcome(
         String errorCategory) {}
 ~~~
 
-`position` giúp khôi phục thứ tự input nếu cần. `documentId` cho phép đối soát một kết quả hoặc lỗi với key đã yêu cầu. `status` tránh nhầm **không tồn tại** với **SDK không đọc được**.
+`position` lets you restore input ordering if required. `documentId` correlates every outcome or failure back to the requested key. `status` prevents confusing **missing document** with **SDK read failure**.
 
-Không trả raw `error.message`, `ErrorContext` hoặc document body chứa PII ra public API nếu không có quyền. Dùng mã lỗi ở mức ứng dụng và log chi tiết đã redaction theo chính sách.
+Never leak raw `error.message`, `ErrorContext`, or PII-containing document bodies in public APIs without authorization. Return application-level error codes and log redacted details per policy.
 
-## 9. Bulk GET có bounded concurrency và per-key outcomes
+## 9. Bulk GET with Bounded Concurrency and Per-Key Outcomes
 
 ~~~java
 import com.couchbase.client.core.error.CouchbaseException;
@@ -260,19 +260,19 @@ public Flux<LookupOutcome> readMany(
 }
 ~~~
 
-Giải thích:
+Explanation:
 
-- `readMany` chưa subscribe; Flux được thực thi khi caller **subscribe**, giúp gắn lifecycle với request/job.
-- `DocumentNotFoundException` trở thành `NOT_FOUND` nếu contract cho phép partial.
-- Những `CouchbaseException` khác trở thành `FAILED`, không giả làm 404.
-- Lỗi bug/mapping ngoài nhóm đã xử lý vẫn có thể terminate stream — đúng hướng fail-fast với lỗi không được dự kiến.
-- `flatMap` có thể phát kết quả **đảo thứ tự**.
-- Body JSON từ SDK không tự qua `CouchbaseConverter` của Spring Data.
-- Vẫn phải thực thi authorization tenant trước khi trả dữ liệu.
+- `readMany` does not subscribe yet; the `Flux` runs when the caller **subscribes**, binding lifecycle to the request or job.
+- `DocumentNotFoundException` maps to `NOT_FOUND` when the contract permits partial responses.
+- Other `CouchbaseException` subtypes map to `FAILED` instead of masquerading as 404.
+- Programming or mapping bugs outside the handled hierarchy still terminate the stream—fail-fast on unexpected bugs.
+- `flatMap` can emit outcomes **out of order**.
+- SDK JSON bodies do not pass through Spring Data's `CouchbaseConverter`.
+- Tenant authorization must still be enforced before returning data.
 
-Nếu app yêu cầu **fail closed khi sai RBAC**, nên điều chỉnh nhánh lỗi để exception quyền không được đổi thành một “failed item” có thể bị caller bỏ qua. Policy phải rõ cho từng use case.
+If the application requires **fail-closed on RBAC failures**, adjust the error branch so authorization exceptions are not downgraded into a "failed item" a caller might overlook. Policy must fit each use case.
 
-## 10. Đừng nuốt lỗi bằng `Mono.empty()` không kiểm soát
+## 10. Never Swallow Errors with Unchecked `Mono.empty()`
 
 ~~~java
 Flux<JsonObject> bodies =
@@ -284,19 +284,19 @@ Flux<JsonObject> bodies =
                         16);
 ~~~
 
-Nếu 100 GET có 8 failures, pipeline có thể chỉ phát 92 bodies. Nếu caller không có per-key outcomes, 8 keys biến mất mà không được giải thích.
+If 8 out of 100 GETs fail, the pipeline silently emits 92 bodies. Without per-key outcomes, 8 keys vanish with no explanation.
 
-Điều này có thể chấp nhận với một best-effort widget chỉ cần “những item còn đọc được”, nhưng **không** phù hợp cho:
+That might be acceptable for a best-effort UI widget showing "whichever items loaded," but **never** for:
 
-- Báo cáo nhập liệu cần audit.
-- Xóa dữ liệu theo yêu cầu người dùng.
-- Cập nhật giá/tồn kho/quyền.
-- Job phải replay chính xác failed items.
-- API trả theo vị trí đầu vào.
+- Ingestion reports requiring audit trails.
+- User-requested data deletions.
+- Price, inventory, or permission updates.
+- Jobs that must replay failed items accurately.
+- APIs returning positional outputs matching inputs.
 
-Hãy dùng per-key outcome hoặc fail-fast một cách **có chủ đích**, không coi stream không ném lỗi là “cả batch thành công”.
+Use per-key outcomes or fail-fast **intentionally**—never interpret a non-throwing stream as "the whole batch succeeded."
 
-## 11. Thứ tự output: `flatMap`, `flatMapSequential`, `concatMap`
+## 11. Output Ordering: `flatMap`, `flatMapSequential`, `concatMap`
 
 Input:
 
@@ -304,19 +304,19 @@ Input:
 [A, B, C, D]
 ~~~
 
-Do các GET có độ trễ khác nhau, `flatMap` có thể phát:
+Because GET latencies vary, `flatMap` may emit:
 
 ~~~text
 [C, A, D, B]
 ~~~
 
-| Operator | IO đồng thời | Thứ tự output | Cái giá |
+| Operator | Concurrent IO | Output Order | Cost |
 | --- | --- | --- | --- |
-| `flatMap(fn, N)` | N inner publishers | Không bảo đảm | Thông lượng tốt khi không cần order |
-| `flatMapSequential(fn, N)` | N inner publishers | Theo input | Buffer output đã xong để đợi item trước |
-| `concatMap(fn)` | Một inner publisher mỗi lần | Theo input | Ít song song, có thể chậm hơn |
+| `flatMap(fn, N)` | N inner publishers | Unordered | Good throughput when order is unneeded |
+| `flatMapSequential(fn, N)` | N inner publishers | Matches input | Buffers finished outputs waiting on earlier items |
+| `concatMap(fn)` | One inner publisher at a time | Matches input | Minimal parallelism, potentially slower |
 
-Ví dụ:
+Example:
 
 ~~~java
 Flux<LookupOutcome> ordered = input.flatMapSequential(
@@ -324,13 +324,13 @@ Flux<LookupOutcome> ordered = input.flatMapSequential(
         16);
 ~~~
 
-`getOneOutcome` là helper **ứng dụng minh họa** trả `Mono<LookupOutcome>` và có phân loại lỗi giống mục trước.
+`getOneOutcome` is an **illustrative application helper** returning `Mono<LookupOutcome>` with error classification like the previous section.
 
-Nếu không cần thứ tự, `flatMap` thường đơn giản hơn. Nếu cần output theo input nhưng tốc độ vẫn quan trọng, `flatMapSequential` hợp lý nhưng phải tránh response/buffer quá lớn khi item đầu chậm.
+When order does not matter, `flatMap` is simpler. When input order is required and speed still matters, `flatMapSequential` works well—just beware buffer buildup if early items stall.
 
-## 12. Thứ tự output không phải thứ tự side effects
+## 12. Output Ordering Is Not Side-Effect Ordering
 
-Hai changes trên cùng key:
+Two updates to the same key:
 
 ~~~java
 Flux.fromIterable(List.of(
@@ -339,41 +339,41 @@ Flux.fromIterable(List.of(
     .flatMapSequential(change -> updateReactive(change), 2);
 ~~~
 
-`flatMapSequential` **không hứa** server ghi STANDARD trước VIP; nó chỉ phát outcomes theo thứ tự input sau khi các inner operations hoàn thành.
+`flatMapSequential` **does not promise** the server writes `STANDARD` before `VIP`; it merely emits outcomes in input order once inner operations complete.
 
-Nếu domain cần event order trên cùng key:
+When the domain requires per-key event ordering:
 
-1. `concatMap` xử lý tuần tự các mutation trong batch khi số phần tử ít.
-2. Dùng keyed queue/partition để chỉ một writer đang xử lý một key tại một thời điểm.
-3. Sử dụng event sequence và CAS để từ chối bản cũ.
-4. Dùng durable event log partition theo key khi yêu cầu restart/replay.
-5. Nếu invariant gồm nhiều keys, xem transaction.
+1. `concatMap` runs mutations sequentially within a small batch.
+2. Use keyed queues/partitions so at most one writer processes a given key at a time.
+3. Combine event sequence numbers with CAS to reject stale updates.
+4. Use a durable key-partitioned event log when restarts/replays are required.
+5. When invariants span multiple keys, use a transaction.
 
-Đừng mở `groupBy(key)` cho vô số key mà không giới hạn cardinality; Reactor cảnh báo có tình huống backpressure/buffering treo khi số groups cao và downstream concurrency thấp.
+Avoid `groupBy(key)` over unbounded keys without cardinality limits; Reactor warns about backpressure/buffering stalls when group counts are high and downstream concurrency is low.
 
-## 13. Duplicate input keys: read và write có ngữ nghĩa khác
+## 13. Duplicate Input Keys: Reads and Writes Have Different Semantics
 
-Ví dụ:
+Example:
 
 ~~~text
 Input IDs: [customer::42, customer::99, customer::42]
 ~~~
 
-Với bulk GET, có thể giữ ba outcomes theo ba input positions, hoặc deduplicate hai KV gets rồi phân phối kết quả về ba positions.
+For bulk GET, you can preserve three outcomes for the three input positions, or deduplicate into two KV gets and fan the result back out to all three positions.
 
-Với bulk mutations:
+For bulk mutations:
 
-- Hai `upsert` cùng key có thể ghi đè nhau.
-- Hai `insert` cùng key có thể tạo `DocumentExistsException`.
-- Hai `increment` cùng key có thể tăng **hai lần**.
-- Hai `replace` dùng expected CAS giống nhau có thể gây conflict.
-- Hai events khác nhau trên cùng key có thể phải xử lý **cả hai**, không phải chỉ một.
+- Two `upsert` calls on the same key can overwrite each other.
+- Two `insert` calls on the same key can trigger `DocumentExistsException`.
+- Two `increment` calls on the same key will increment **twice**.
+- Two `replace` calls carrying the same expected CAS will collide.
+- Two distinct events on the same key may **both** need processing, not just one.
 
-**Không gọi `distinct()` cho stream writes chỉ vì muốn giảm tải.** Deduplicate logical commands theo `eventId`/idempotency policy, không chỉ theo document key.
+**Never call `distinct()` on a write stream merely to reduce load.** Deduplicate logical commands by `eventId`/idempotency policy, not solely by document key.
 
-## 14. Giới hạn input bên cạnh concurrency
+## 14. Input Limits Alongside Concurrency
 
-Một endpoint:
+An endpoint:
 
 ~~~http
 POST /customers/bulk-get
@@ -382,19 +382,19 @@ Content-Type: application/json
 {"ids": ["customer::1001", "customer::1002"]}
 ~~~
 
-Cần giới hạn:
+Enforce bounds on:
 
-- Số IDs mỗi request và tổng request body.
-- Độ dài key/byte UTF-8, định dạng tenant và duplicates.
-- Kích thước response, đặc biệt body JSON lớn.
-- Số HTTP bulk requests đồng thời.
-- Tổng operation in-flight trên mỗi pod.
-- Rate theo tenant/service account.
-- Timeout/deadline cả per-item và toàn batch.
-- Lỗi/partial outcomes phải được công bố rõ.
-- Không nhận trực tiếp bucket/scope/collection từ user nếu không có allowlist.
+- Maximum IDs per request and total request body size.
+- Key/UTF-8 byte length, tenant formatting, and duplicates.
+- Response payload size, especially for large JSON bodies.
+- Concurrent bulk HTTP requests.
+- Total in-flight operations per pod.
+- Rate limits per tenant/service account.
+- Timeouts/deadlines per item and per batch.
+- Explicit reporting of errors and partial outcomes.
+- Never accept raw bucket/scope/collection names from users without an allowlist.
 
-Ví dụ một giới hạn **chính sách ứng dụng**:
+Example **application-policy** validation:
 
 ~~~java
 public static void validateBatch(List<String> ids) {
@@ -411,9 +411,9 @@ public static void validateBatch(List<String> ids) {
 }
 ~~~
 
-Không suy ra đây là giới hạn tối đa Couchbase Server; dự án phải kiểm tra document-key constraints và schema thật theo version.
+Do not mistake this for a Couchbase Server ceiling; verify real document-key constraints and schemas for your version.
 
-## 15. `collectList()` hợp lý khi batch đã bounded
+## 15. `collectList()` Makes Sense Only When the Batch Is Bounded
 
 ~~~java
 Mono<List<LookupOutcome>> smallBatch =
@@ -421,24 +421,24 @@ Mono<List<LookupOutcome>> smallBatch =
                 .collectList();
 ~~~
 
-Nếu API đã validate tối đa 200 keys, memory cap rõ ràng và body không quá lớn, `collectList` có thể phù hợp.
+When an API validates a 200-key cap, enforces memory limits, and handles reasonable body sizes, `collectList` is fine.
 
-Ngược lại:
+Conversely:
 
 ~~~java
-// Không nên gom hàng triệu JSON bodies vào một danh sách.
+// Never collect millions of JSON bodies into a single list.
 Mono<List<LookupOutcome>> all =
         readMany(customers, millionsOfRequests)
                 .collectList();
 ~~~
 
-Giới hạn `flatMap(...,16)` khống chế số IO đang chạy, **không** khống chế kích thước list tích lũy khi tất cả hoàn thành.
+`flatMap(..., 16)` caps concurrent I/O—it does **not** cap the size of the list accumulated once everything finishes.
 
-Với job lớn, ưu tiên stream/chunk, tổng kết bằng `reduce` hoặc ghi outcomes/checkpoints bền vững theo từng lô.
+For large jobs, stream or chunk, aggregate via `reduce`, or persist outcomes/checkpoints batch by batch.
 
-## 16. Bulk INSERT: lưu trạng thái riêng mỗi key
+## 16. Bulk INSERT: Recording Per-Key Outcomes
 
-Dùng `insert` khi nghiệp vụ **không được ghi đè key đã có**.
+Use `insert` when business rules **forbid overwriting an existing key**.
 
 ~~~java
 public record InsertRequest(
@@ -456,7 +456,7 @@ public record WriteOutcome(
         String errorCategory) {}
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 import com.couchbase.client.core.error.AmbiguousTimeoutException;
@@ -503,31 +503,31 @@ public Flux<WriteOutcome> insertMany(
 }
 ~~~
 
-`APPLIED` nghĩa là client nhận xác nhận thành công. `ALREADY_EXISTS` nghĩa key đã có — **không chứng minh** đó là dữ liệu của cùng business event. `UNKNOWN` giữ trạng thái chưa rõ nếu server có thể đã áp dụng mutation. Lỗi cấu hình/phân quyền cần chính sách dừng hoặc báo nghiêm trọng, không bị bỏ qua chỉ vì pipeline hoàn thành.
+`APPLIED` means the client received confirmation of success. `ALREADY_EXISTS` means the key already existed—**it does not prove** the existing document came from the same business event. `UNKNOWN` preserves uncertainty when the server may have applied the mutation. Configuration or permission failures need stop/alert policies rather than getting ignored just because the pipeline completed.
 
-**Cách bắt exception rộng ở cuối là lựa chọn để lưu per-key status**, không phải một fallback mặc định cho tất cả nghiệp vụ. Caller phải kiểm tra outcomes và có phương án xử lý từng loại lỗi.
+**Catching broad exceptions at the end is a deliberate choice for per-key status tracking**, not a universal fallback. Callers must inspect outcomes and handle each failure class appropriately.
 
-## 17. Vì sao `upsert` không phải giải pháp conflict mặc định?
+## 17. Why `upsert` Is Not a Default Conflict Solution
 
 ~~~java
 Mono<MutationResult> result =
         customers.reactive().upsert(documentId, fullBody);
 ~~~
 
-`upsert` tạo mới hoặc thay thế body của key. Nhưng trong batch:
+`upsert` inserts or replaces the key's body. Yet inside batches:
 
-- Dữ liệu input có thể cũ hơn document đang lưu.
-- Một writer khác có thể cập nhật giữa các lần retry.
-- `upsert` raw không tự dùng Spring Data `@Version` hoặc auditing.
-- Thay document bằng body thiếu field có thể làm mất thông tin.
-- TTL/expiry/durability của SDK operation có thể khác Repository.
-- Duplicate command có thể ghi lại desired state sau khi writer khác sửa đổi.
+- Input data may be older than the currently stored document.
+- Another writer may update the document between retries.
+- Raw `upsert` skips Spring Data `@Version` and auditing.
+- Replacing a document with a body missing fields loses data.
+- SDK operation TTL/expiry/durability may differ from Repository defaults.
+- Duplicate commands can re-apply desired state after another writer modified the document.
 
-Khi business cho phép overwrite theo trạng thái đích có versioning rõ, `upsert` có thể đúng. Khi cần bảo vệ cập nhật của writer khác, dùng `replace` kèm CAS/logic merge hoặc transaction tùy invariant.
+When business logic allows overwriting with a versioned target state, `upsert` can fit. When concurrent writers must be protected, use `replace` with CAS/merge logic or transactions per your invariants.
 
-Đừng gọi mọi `upsert` là “idempotent” trong mọi môi trường có concurrent writers chỉ vì cùng body được gửi hai lần.
+Never label every `upsert` "idempotent" under concurrent writers simply because sending the exact same body twice looks harmless.
 
-## 18. `replace` kèm CAS cho một document
+## 18. `replace` with CAS for a Single Document
 
 ~~~java
 public record ReplaceRequest(
@@ -552,21 +552,21 @@ Mono<MutationResult> replaceOne(
 }
 ~~~
 
-Nếu document đã bị writer khác cập nhật, expected CAS cũ sẽ bị từ chối với `CasMismatchException` thay vì âm thầm ghi đè.
+If another writer modified the document, the stale `expectedCas` is rejected with `CasMismatchException` instead of silently overwriting.
 
-Trong batch, hãy phân loại conflict riêng và xử lý:
+In batches, classify conflicts explicitly and resolve them:
 
-1. Đọc lại document từ active.
-2. Xem version và invariant của nghiệp vụ.
-3. Merge hoặc từ chối theo chính sách, không ghi đè bừa.
-4. Nếu còn phù hợp, replace lại với **CAS mới**.
-5. Giới hạn retry và ghi log conflict/reconciliation.
+1. Re-read the document from active.
+2. Evaluate current version and business invariants.
+3. Merge or reject per policy—never overwrite blindly.
+4. If still valid, replace using the **new CAS**.
+5. Cap retries and log conflicts/reconciliations.
 
-Một CAS check chỉ bảo vệ **một document**. Nó không làm mọi `replace` trong batch cùng thành công hoặc cùng rollback.
+One CAS check protects **one document**. It does not cause all `replace` operations in a batch to succeed or roll back together.
 
-## 19. Sub-document mutation vẫn nguyên tử theo từng document
+## 19. Sub-Document Mutations Remain Single-Document Atomic
 
-Nếu chỉ muốn đổi JSON field `segment`:
+When only updating the JSON field `segment`:
 
 ~~~java
 import com.couchbase.client.java.kv.MutateInResult;
@@ -580,9 +580,9 @@ Mono<MutateInResult> mutation =
                         "segment", "LOYAL")));
 ~~~
 
-`mutateIn` dùng JSON path thật, phù hợp khi không muốn thay toàn body. Một lệnh `mutateIn` có thể bao gồm nhiều specs và giữ atomicity trên **một document**.
+`mutateIn` targets actual JSON paths and avoids replacing the whole body. Multiple specs in one `mutateIn` execute atomically on **a single document**.
 
-Nếu chạy `mutateIn` cho A, B, C trong một Flux:
+If you run `mutateIn` for A, B, and C inside a `Flux`:
 
 ~~~text
 A -> success
@@ -590,49 +590,49 @@ B -> error
 C -> success
 ~~~
 
-A, C **không tự rollback** khi B lỗi. SDK raw mutation cũng không tự chạy Spring Data converter/auditing, và phải khớp field mapping thật (`@Field`).
+A and C **do not automatically roll back** when B fails. Raw SDK mutations also skip Spring Data converters/auditing and must match actual field names (`@Field`).
 
-## 20. Batch KV khác transaction nhiều document
+## 20. KV Batching Differs from Multi-Document Transactions
 
-| Thuộc tính | Fan-out KV reactive | Transaction |
+| Property | Reactive KV Fan-Out | Transaction |
 | --- | --- | --- |
-| Đơn vị nguyên tử | Mỗi KV operation/document | Nhiều operations theo transaction context |
-| Nhiều documents cùng commit/rollback | **Không** | Theo semantics transaction |
-| Failure ở item thứ 5 | Các item trước có thể đã ghi | Có protocol rollback/commit |
-| CAS riêng từng item | Có thể | Theo transaction integration |
-| Timeout/commit ambiguity | Có thể xảy ra | Có semantics/error contract riêng |
-| Mức overhead | Thường thấp hơn | Tốn thêm coordination |
-| Phù hợp | Import, batch read, best-effort independent updates | Chuyển tiền, tồn kho và order cùng invariant |
+| Atomic unit | Each KV operation / document | Multiple operations within transaction context |
+| Multiple documents commit/roll back together | **No** | Per transaction semantics |
+| Failure on item 5 | Prior items may already be persisted | Supports rollback/commit protocol |
+| Per-item CAS | Supported | Handled per transaction integration |
+| Timeout / commit ambiguity | Can occur | Dedicated semantics and error contract |
+| Overhead | Typically lower | Higher coordination cost |
+| Best fit | Imports, batch reads, best-effort independent writes | Transfers, inventory + order sharing an invariant |
 
-Một quy trình:
+A workflow like:
 
 ~~~text
-1. Trừ tồn kho document A
-2. Tạo Order document B
-3. Ghi Payment record document C
+1. Deduct inventory document A
+2. Create Order document B
+3. Write Payment record document C
 ~~~
 
-Nếu cần “ba thay đổi cùng có hoặc cùng không”, **không** viết ba `Mono` độc lập rồi chạy `flatMap`. Dùng Couchbase Transactions/Spring integration theo phiên bản, có transaction context nhất quán.
+If all three must succeed or fail together, **never** fire three independent `Mono` calls through `flatMap`. Use Couchbase Transactions / Spring transaction integration for your version inside a unified transaction context.
 
-## 21. Fail-fast không rollback những writes đã phát
+## 21. Fail-Fast Does Not Roll Back Dispatched Writes
 
 ~~~java
 Flux.fromIterable(changes)
         .flatMap(change -> applyWrite(change), 16);
 ~~~
 
-Nếu một inner operation phát `onError` mà không được phục hồi, Flux có thể cancel những inner khác. Nhưng:
+If one inner operation emits an unhandled `onError`, `Flux` cancels remaining inner subscriptions. However:
 
-- Những writes đã thành công vẫn thành công.
-- Những requests đã gửi có thể tiếp tục xử lý.
-- Một số outcomes chưa rõ khi client cancel.
-- Không có rollback cho cả batch.
+- Writes that already succeeded remain persisted.
+- Dispatched requests already in flight may still finish on the server.
+- Some operations end up with unknown outcomes due to client cancellation.
+- There is no batch-wide rollback.
 
-**Fail-fast là hành vi điều khiển stream**, không phải cơ chế transaction. Với job dài, thường cần outcomes + checkpoint hơn là đánh dấu “batch failed” rồi retry toàn bộ.
+**Fail-fast is stream flow control**, not a transaction mechanism. Long-running jobs generally need per-item outcomes and checkpoints rather than declaring "batch failed" and replaying everything.
 
-## 22. Partial success là một hợp đồng nghiệp vụ
+## 22. Partial Success Is a Business Contract
 
-Ví dụ 100 inputs:
+Example with 100 inputs:
 
 ~~~text
 APPLIED          87
@@ -643,7 +643,7 @@ UNKNOWN           2
 TOTAL           100
 ~~~
 
-Một summary:
+A summary type:
 
 ~~~java
 public record BatchSummary(
@@ -654,7 +654,7 @@ public record BatchSummary(
         long unknown) {}
 ~~~
 
-Hoặc response minh họa:
+Or illustrative response:
 
 ~~~json
 {
@@ -668,46 +668,45 @@ Hoặc response minh họa:
 }
 ~~~
 
-Đây là **format ứng dụng tự thiết kế**, không phải SDK bulk response. Không trả `success: true` chỉ vì Flux kết thúc bình thường khi đã có per-key FAILED/UNKNOWN.
+This is an **application-designed format**, not a built-in SDK bulk response. Never return `success: true` solely because the `Flux` completed without throwing when per-key `FAILED` or `UNKNOWN` items exist.
 
-Với nhiều triệu items, lưu per-key outcomes ở nơi có quyền truy cập phù hợp và trả job ID/tổng kết qua API; không nhồi mọi trạng thái vào một JSON response quá lớn.
+With millions of items, persist per-key outcomes in authorized storage and return a job ID and summary via the API rather than cramming millions of statuses into one massive JSON payload.
 
+## 23. Ambiguous Timeouts: `UNKNOWN` Items Are Not `FAILED` Items
 
-## 23. Ambiguous timeout: item `UNKNOWN` không phải item `FAILED`
-
-Tình huống điển hình:
+Typical scenario:
 
 ~~~text
-Client gửi insert(key-A).
-Server đã ghi key-A.
-Response bị mất trên mạng.
-Client gặp AmbiguousTimeoutException.
+Client sends insert(key-A).
+Server writes key-A.
+Response is lost on the network.
+Client gets AmbiguousTimeoutException.
 ~~~
 
-Ở phía client, **không biết chắc mutation đã xảy ra hay chưa**. Nếu retry:
+On the client side, **it is uncertain whether the mutation executed or not**. On retry:
 
-- `insert` có thể trả `DocumentExistsException`, nhưng key có sẵn chưa chứng minh **cùng business event**.
-- `upsert` có thể ghi đè một bản cập nhật mới của writer khác.
-- `increment` có thể tăng **lần thứ hai**.
-- `mutateIn` có thể lặp lại mutation không idempotent.
-- `replace` CAS có thể gặp conflict vì lần đầu đã thành công.
+- `insert` may throw `DocumentExistsException`, yet the existing key does not prove **the same business event** wrote it.
+- `upsert` may overwrite a newer edit from another writer.
+- `increment` may increment **a second time**.
+- `mutateIn` may replay a non-idempotent mutation.
+- CAS `replace` may hit a conflict because the first attempt actually succeeded.
 
-Java SDK phân biệt `AmbiguousTimeoutException` và `UnambiguousTimeoutException` trong nhóm timeout. Cần xem loại lỗi và `ErrorContext` tương ứng, không biến mọi timeout thành trạng thái chắc chắn “chưa ghi”.
+The Java SDK distinguishes `AmbiguousTimeoutException` from `UnambiguousTimeoutException`. Inspect error types and `ErrorContext`—never treat every timeout as guaranteed "not written."
 
-### Chính sách xử lý
+### Handling Policy
 
-1. Lưu `UNKNOWN` hoặc một trạng thái “cần đối soát” khi outcome ambiguous.
-2. Có `batchId`, `eventId`/`itemId` ổn định.
-3. Đọc lại key và so với payload fingerprint/version/idempotency marker.
-4. Retry chỉ sau khi xác định action có thể lặp an toàn theo contract.
-5. Có deadline, budget, jitter và giới hạn retry.
-6. Không tự retry toàn batch khi chỉ vài keys UNKNOWN.
+1. Record `UNKNOWN` or "needs reconciliation" when outcomes are ambiguous.
+2. Assign stable `batchId` and `eventId`/`itemId` identifiers.
+3. Re-read the key and compare against payload fingerprints, versions, or idempotency markers.
+4. Retry only after confirming the action can safely repeat under contract.
+5. Enforce deadlines, budgets, jitter, and retry caps.
+6. Never blindly retry the whole batch when only a few keys are `UNKNOWN`.
 
-**Mỗi write riêng lẻ nguyên tử không có nghĩa một logical command luôn được áp dụng đúng một lần qua timeout/replay.**
+**Individual atomic writes do not mean a logical command executes exactly once across timeouts and replays.**
 
-## 24. Không đặt `retry(3)` ngoài toàn batch writes
+## 24. Never Put `retry(3)` Around an Entire Write Batch
 
-Nguy hiểm:
+Dangerous:
 
 ~~~java
 Flux.fromIterable(changes)
@@ -715,15 +714,15 @@ Flux.fromIterable(changes)
         .retry(3);
 ~~~
 
-Nếu một item lỗi, `retry` có thể **resubscribe từ đầu**, chạy lại cả các items đã thành công. Điều này có thể gây:
+If a single item errors, outer `retry` **resubscribes from the beginning**, re-running items that already succeeded. This can cause:
 
-- Duplicate event, tăng counter lần hai.
-- Upsert một body cũ sau khi writer khác sửa.
-- `DocumentExistsException` ở lần lặp.
-- Ghi đè dữ liệu do retry theo thứ tự khác.
-- Tăng tải cấp số nhân trong giờ cluster đang yếu.
+- Duplicate events and double-incremented counters.
+- Upserting stale payloads over newer concurrent writes.
+- Spurious `DocumentExistsException` errors on replay.
+- Out-of-order overwrites across retries.
+- Exponential traffic amplification when the cluster is already degraded.
 
-Hướng đúng là chính sách từng item:
+The right pattern is a per-item policy:
 
 ~~~java
 Flux.fromIterable(changes)
@@ -732,9 +731,9 @@ Flux.fromIterable(changes)
                 16);
 ~~~
 
-`applyOneWithExplicitRetryPolicy` là **hàm ứng dụng minh họa**; phải phân loại exception và độ idempotent của từng operation.
+`applyOneWithExplicitRetryPolicy` is an **illustrative application function**; classify exceptions and idempotency per operation type.
 
-### Ví dụ retry cho GET idempotent
+### Retry Example for Idempotent GET
 
 ~~~java
 import reactor.util.retry.Retry;
@@ -748,13 +747,13 @@ Mono<GetResult> read = customers.reactive()
                                 UnambiguousTimeoutException));
 ~~~
 
-Đây chỉ là mẫu cho **read-only GET**, không phải policy tốt nhất mặc định cho mọi deployment. SDK đã có retry strategy; một lớp retry bổ sung phải giữ **total time budget** và tránh retry storm.
+This illustrates **read-only GETs** only, not a universal default policy. The SDK already has internal retry strategies; any extra retry layer must respect the **total time budget** and avoid retry storms.
 
-Không sao chép cùng `retryWhen` sang `increment` hoặc mọi `upsert` khi chưa có idempotency.
+Never copy this `retryWhen` onto `increment` or `upsert` without genuine idempotency.
 
-## 25. Idempotency key và checkpoint cho job lâu dài
+## 25. Idempotency Keys and Checkpoints for Long-Running Jobs
 
-Với một job nhập một triệu events:
+For a job ingesting one million events:
 
 ~~~text
 batchId = import-20261125
@@ -764,72 +763,72 @@ batchId = import-20261125
   ...
 ~~~
 
-Cần có:
+You need:
 
-- Event identity ổn định giữa các lần chạy.
-- Checkpoint đã áp dụng/chưa áp dụng theo chunk hoặc partition.
-- Trạng thái `PENDING`, `APPLIED`, `CONFLICT`, `UNKNOWN`, `FAILED` đúng nghĩa.
-- Khả năng resume chỉ các item chưa giải quyết.
-- Reconciliation cho outcome ambiguous.
-- Cơ chế deduplication dựa trên **logical event ID** chứ không chỉ document key.
-- Deadline và backoff cho items lỗi tạm thời.
-- Giới hạn số parallel workers và tài nguyên khi restart.
+- Stable event identities across runs.
+- Applied/unapplied checkpoints per chunk or partition.
+- Clear `PENDING`, `APPLIED`, `CONFLICT`, `UNKNOWN`, and `FAILED` states.
+- Resumability targeting only unresolved items.
+- Reconciliation for ambiguous outcomes.
+- Deduplication keyed by **logical event ID**, not merely document key.
+- Deadlines and backoff for transient failures.
+- Bounded parallel workers and resource limits upon restart.
 
-**Cảnh báo:** Ghi “processed-event marker” ở một document rồi sửa Customer ở document khác **không tự nguyên tử**. Nếu marker và mutation cần cùng commit, dùng transaction hoặc thiết kế idempotent khác với invariants chứng minh được.
+**Warning:** Writing a "processed-event marker" in one document and modifying a `Customer` in another **is not automatically atomic**. If marker and mutation must commit together, use a transaction or an idempotent design with verifiable invariants.
 
-### `DocumentExistsException` không tự bằng “event đã áp dụng”
+### `DocumentExistsException` Does Not Automatically Equal "Event Applied"
 
-Nếu `insert(customerId, body)` trả exists sau retry, đọc lại và kiểm tra `eventId`/payload digest/canonical version. Key có thể tồn tại vì một event khác. Không gán mọi exists thành `APPLIED` mà bỏ bước xác minh.
+If `insert(customerId, body)` reports exists after a retry, re-read and verify `eventId`/payload digest/canonical version. The key might already exist from a different event. Never mark every exists error as `APPLIED` without verification.
 
-## 26. Bounded concurrency theo batch khác giới hạn toàn service
+## 26. Per-Batch Bounded Concurrency Differs from Service-Wide Limits
 
-Giả sử:
+Suppose:
 
 ~~~text
-Một HTTP request: flatMap(...,16)
-40 HTTP requests đang chạy song song
-=> Có thể có khoảng 40 × 16 = 640 inner operations in-flight
-   tại những operators đó, chưa kể jobs và các pod khác.
+One HTTP request: flatMap(...,16)
+40 concurrent HTTP requests running
+=> Roughly 40 × 16 = 640 in-flight inner operations
+   at those operators alone, excluding background jobs and other pods.
 ~~~
 
-Cần **nhiều lớp giới hạn**:
+You need **layered limits**:
 
-1. `maxConcurrency` cho từng batch.
-2. `maxBatchSize` cho số keys/request.
-3. Bulkhead/admission limit cho số batch requests đang chạy.
-4. Rate limiter theo tenant/API operation.
-5. Giới hạn tổng KV operations in-flight ở pod nếu cần.
-6. Distributed quota/concurrency khi có nhiều pods.
-7. Hàng chờ hữu hạn với timeout/backpressure.
-8. Bộ lập lịch cho jobs dài và priority nếu cần.
-9. Cơ chế fail fast khi overload thay vì giữ queue vô hạn.
-10. Monitoring theo operation và outcome.
+1. `maxConcurrency` per batch.
+2. `maxBatchSize` for keys per request.
+3. Bulkhead/admission caps on concurrent batch requests.
+4. Rate limiters per tenant/API operation.
+5. Pod-wide in-flight KV operation limits if needed.
+6. Distributed quotas/concurrency controls across pods.
+7. Bounded queues with timeouts and backpressure.
+8. Job schedulers and priorities for long-running background batches.
+9. Fail-fast load shedding instead of unbounded queues.
+10. Monitoring by operation and outcome.
 
-**`flatMap(...,16)` không phải global semaphore, cũng không phải distributed rate limiter.**
+**`flatMap(..., 16)` is neither a global semaphore nor a distributed rate limiter.**
 
-Nếu các HTTP requests đồng thời tăng mạnh, hãy định nghĩa số lượng tối đa được phép chạy song song hoặc trả 429/503 theo chính sách API, không tin mỗi batch đã giới hạn là đủ.
+When concurrent HTTP traffic spikes, enforce max concurrent executions or return `429`/`503` per API policy rather than assuming per-batch caps suffice.
 
-## 27. Giới hạn số in-flight không đồng nghĩa QPS cap
+## 27. Capping In-Flight Count Is Not a QPS Cap
 
-- **Concurrency**: có bao nhiêu operations chưa hoàn tất cùng lúc.
-- **Rate**: có bao nhiêu operations được bắt đầu trong một giây.
+- **Concurrency**: how many operations are simultaneously unfinished.
+- **Rate**: how many operations start per second.
 
-Ví dụ 16 in-flight operations với latency thấp có thể tạo QPS lớn; với latency cao thì QPS nhỏ hơn. Do đó:
+For instance, 16 in-flight operations at low latency yield very high QPS; at high latency they yield lower QPS. Thus:
 
-| Mục tiêu | Công cụ phù hợp |
+| Goal | Suitable Mechanism |
 | --- | --- |
-| Tránh có quá nhiều KV requests đang chờ | `flatMap(...,N)`/bulkhead |
-| Hạn chế 500 new writes/s | Rate limiter theo đơn vị thời gian |
-| Giới hạn mỗi client tối đa 200 IDs | API validation |
-| Tránh hàng chờ vô hạn | Bounded queue/admission |
-| Hạn chế jobs cùng chạy | Job scheduler/concurrency gate |
-| Giảm áp lực hot key | Keyed serialization hoặc phân phối key theo thiết kế |
+| Prevent excessive pending KV requests | `flatMap(..., N)` / bulkhead |
+| Cap at 500 new writes/s | Time-window rate limiter |
+| Restrict each client to at most 200 IDs | API validation |
+| Prevent unbounded queues | Bounded queue / admission control |
+| Limit concurrent jobs | Job scheduler / concurrency gate |
+| Relieve hot-key contention | Keyed serialization or key partitioning by design |
 
-`delayElements(...)` có thể làm chậm một stream, nhưng **không** là distributed global rate limiter khi có hàng trăm subscriptions và nhiều pods.
+`delayElements(...)` slows a single stream, yet **is not** a distributed global rate limiter across hundreds of subscriptions and multiple pods.
 
-## 28. Dùng `buffer` theo chunk thay vì gom toàn bộ
+## 28. Use Chunked `buffer` Instead of Collecting Everything
 
-Nếu nguồn IDs là `Flux<String>` có thể stream:
+When the ID source is a streamable `Flux<String>`:
 
 ~~~java
 Flux<BatchSummary> summaries =
@@ -838,16 +837,16 @@ Flux<BatchSummary> summaries =
                 .concatMap(chunk -> processOneChunk(chunk, 16));
 ~~~
 
-`processOneChunk(...)` là hàm ứng dụng trả `Mono<BatchSummary>`, dùng bounded KV fan-out bên trong chunk, lưu checkpoint trước khi hoàn tất.
+`processOneChunk(...)` is an application function returning `Mono<BatchSummary>`, running bounded KV fan-out inside the chunk and persisting a checkpoint before completing.
 
-Diễn giải:
+Breakdown:
 
-- `buffer(200)` chỉ nhóm tối đa 200 phần tử trong Reactor.
-- `concatMap` xử lý lần lượt từng chunk ở tầng này.
-- Bên trong mỗi chunk có tối đa 16 operations đang chờ nếu dùng `flatMap(...,16)`.
-- Chuyển chunk sau sau khi chunk trước đã xử lý/log outcome theo policy.
+- `buffer(200)` groups up to 200 elements in Reactor.
+- `concatMap` processes chunks sequentially at this level.
+- Inside each chunk, up to 16 operations run concurrently when using `flatMap(..., 16)`.
+- Advances to the next chunk only after the prior chunk finishes and records outcomes/checkpoints per policy.
 
-Nếu muốn 4 chunks xử lý đồng thời:
+To process 4 chunks concurrently:
 
 ~~~java
 sourceIds.buffer(200)
@@ -856,13 +855,13 @@ sourceIds.buffer(200)
                 4);
 ~~~
 
-Về mặt cấu trúc, số KV inner ops có thể lên tới **4 × 16 = 64** trong pipeline đó. Chọn concurrency ở **từng cấp** mà không tính tổng có thể gây oversubscription.
+Structurally, inner KV ops can reach **4 × 16 = 64** in that pipeline. Picking concurrency at **each tier** without multiplying totals causes oversubscription.
 
-**`buffer(200)` không biến 200 KV calls thành một network command atomic hoặc giảm số round trips như một bulk protocol.**
+**`buffer(200)` does not turn 200 KV calls into one atomic network command or cut round trips like a wire-level bulk protocol.**
 
-## 29. `reduce` kết quả mà không giữ mọi document trong memory
+## 29. `reduce` Results Without Holding Every Document in Memory
 
-Một job chỉ cần thống kê:
+When a job only needs summary counts:
 
 ~~~java
 public record OutcomeCounts(
@@ -883,7 +882,7 @@ public record OutcomeCounts(
 }
 ~~~
 
-Tính summary:
+Computing the summary:
 
 ~~~java
 Mono<OutcomeCounts> counts = readMany(customers, requests)
@@ -892,13 +891,13 @@ Mono<OutcomeCounts> counts = readMany(customers, requests)
                 OutcomeCounts::add);
 ~~~
 
-`reduce` giữ accumulator nhỏ và không gom mọi JSON body. Nhưng nếu cần resume failures, **chỉ có summary không đủ**: phải ghi trạng thái từng key hoặc checkpoint lên storage bền vững.
+`reduce` keeps a tiny accumulator without retaining every JSON body. Yet if failures must be resumable, **summary counts alone are insufficient**: persist per-key statuses or checkpoints to durable storage.
 
-Nếu consumer thực sự cần dữ liệu từng row, hãy xử lý stream/batch, không `collectList()` trên hàng triệu bodies.
+If consumers genuinely need each row's data, stream or batch them rather than calling `collectList()` on millions of bodies.
 
-## 30. `CompletableFuture.allOf` không giới hạn concurrency
+## 30. `CompletableFuture.allOf` Does Not Bound Concurrency
 
-Một mẫu dễ gây overload:
+An overload-prone pattern:
 
 ~~~java
 List<CompletableFuture<GetResult>> futures = ids.stream()
@@ -909,32 +908,32 @@ CompletableFuture<Void> all = CompletableFuture.allOf(
         futures.toArray(new CompletableFuture[0]));
 ~~~
 
-Đoạn đầu có thể khởi tạo **mọi GET ngay** khi tạo list. `allOf` chỉ phối hợp chờ completions, **không** khống chế in-flight count.
+The stream launches **every GET immediately** while constructing the list. `allOf` only awaits completions—it **does not** cap in-flight requests.
 
-Nếu dùng async API:
+If using the async API:
 
-- Chia input thành window/chunk với số lượng hữu hạn.
-- Chỉ khởi tạo futures của window hiện tại khi còn capacity.
-- Không `join()` hoặc `get()` trên thread callback IO của SDK.
-- Phân loại errors theo từng future thay vì chỉ một failure của `allOf`.
-- Quản lý cancellation, ambiguity và memory.
-- Dùng chung `AsyncCollection`/Cluster đã có.
-- Không tạo một executor thread cho từng document chỉ để bọc blocking API.
+- Partition inputs into finite windows/chunks.
+- Launch futures for the next window only as capacity frees up.
+- Never call `join()` or `get()` on SDK I/O callback threads.
+- Classify errors per future rather than relying solely on `allOf` failing as a whole.
+- Manage cancellation, ambiguity, and memory.
+- Reuse the shared `AsyncCollection` and `Cluster`.
+- Never spin up one executor thread per document just to wrap blocking calls.
 
-Với fan-out và xử lý lỗi linh hoạt, tài liệu Couchbase Java SDK gợi ý **reactive API** là lựa chọn tiện hơn trong đa số trường hợp.
+For flexible fan-out and error handling, Couchbase Java SDK docs suggest the **reactive API** is usually cleaner.
 
-## 31. WebFlux: `Mono.just(blockingCall())` vẫn blocking
+## 31. WebFlux: `Mono.just(blockingCall())` Still Blocks
 
-Sai:
+Wrong:
 
 ~~~java
 Mono<GetResult> bad = Mono.just(
         customers.get(documentId));
 ~~~
 
-`customers.get(documentId)` được thực thi **ngay trước** khi `Mono.just` nhận argument, vẫn chặn thread hiện tại.
+`customers.get(documentId)` executes **eagerly right before** `Mono.just` receives the argument, blocking the caller thread.
 
-Nếu bắt buộc bridge một thư viện blocking:
+If forced to bridge a blocking library:
 
 ~~~java
 Mono<GetResult> bridge =
@@ -942,22 +941,22 @@ Mono<GetResult> bridge =
                 .subscribeOn(Schedulers.boundedElastic());
 ~~~
 
-Đây vẫn là **blocking IO**, chỉ đưa lên scheduler khác, tiêu thụ thread/queue. Khi SDK đã có reactive, ưu tiên:
+That is still **blocking I/O**, merely offloaded to another scheduler and consuming threads/queues. When the SDK offers reactive APIs, prefer:
 
 ~~~java
 Mono<GetResult> nonBlocking =
         customers.reactive().get(documentId);
 ~~~
 
-Không gọi `block()` trong WebFlux event-loop. Không gọi `subscribe()` trong service rồi trả “success” trước khi các writes hoàn tất; trả publisher gắn với lifecycle request hoặc job.
+Never call `block()` on a WebFlux event-loop thread. Never call `subscribe()` inside a service and return "success" before writes finish; return the publisher tied to the request or job lifecycle.
 
-### `Flux.parallel()` không phải lựa chọn mặc định
+### `Flux.parallel()` Is Not the Default Choice
 
-SDK reactive đã xử lý IO nonblocking. `parallel().runOn(Schedulers.parallel())` không tự làm Data Service nhanh hơn và có thể làm concurrency/ordering khó đo hơn. Bắt đầu với `flatMap(...,N)`; nếu có xử lý CPU nặng riêng, profiling và tách scheduler cho **CPU stage** sau đó.
+The reactive SDK already performs non-blocking I/O. `parallel().runOn(Schedulers.parallel())` does not speed up the Data Service and makes concurrency/ordering harder to reason about. Start with `flatMap(..., N)`; if heavy CPU work exists downstream, profile first and offload only the **CPU stage** to an appropriate scheduler.
 
-## 32. Cancellation và overall timeout không rollback operations
+## 32. Cancellation and Overall Timeouts Do Not Roll Back Operations
 
-Một giới hạn cho cả batch:
+Applying a batch-wide timeout:
 
 ~~~java
 Flux<WriteOutcome> batch =
@@ -965,21 +964,21 @@ Flux<WriteOutcome> batch =
                 .timeout(Duration.ofSeconds(5));
 ~~~
 
-Khi Reactor timeout/cancel subscription:
+When Reactor times out or cancels the subscription:
 
-- Những operations đã hoàn tất vẫn áp dụng.
-- Requests đã dispatch có thể đang thực thi.
-- Không phải key nào chưa có outcome cũng “chưa được ghi”.
-- Một response có thể mất, tạo trạng thái UNKNOWN.
-- Không có rollback như transaction.
+- Already completed operations remain applied.
+- Already dispatched requests may still execute on the server.
+- Unreported keys cannot be assumed "not written."
+- Lost responses leave `UNKNOWN` states.
+- There is no transaction-style rollback.
 
-**Đặt timeout theo hai cấp:** per-KV operation và overall batch/job budget. Một batch deadline cần tính tới số items, concurrency, retry và SLA thực tế, không lấy `N × perItemTimeout` làm công thức mặc định.
+**Set two-tier timeouts:** per-KV operation and overall batch/job budget. Batch deadlines must account for item count, concurrency, retries, and real SLAs rather than blindly multiplying `N × perItemTimeout`.
 
-Nếu timeout khi bulk write, hướng đúng là checkpoint + reconciliation, không replay vô điều kiện cả danh sách input.
+If a bulk write times out, recover via checkpoints and reconciliation—never unconditionally replay the whole input list.
 
-## 33. Spring Data mapping, `@Version` và SDK raw
+## 33. Spring Data Mapping, `@Version`, and Raw SDK
 
-Entity Spring Data:
+Spring Data entity:
 
 ~~~java
 @Document
@@ -1000,7 +999,7 @@ public class Customer {
 }
 ~~~
 
-Repository `save(...)` đi qua mapping, converter, optimistic locking và callbacks theo cấu hình.
+Repository `save(...)` runs configured mappings, converters, optimistic locking, and callbacks.
 
 Raw SDK:
 
@@ -1008,19 +1007,19 @@ Raw SDK:
 customers.reactive().upsert(documentId, rawJson);
 ~~~
 
-**Không tự chạy** Spring Data:
+**Does not automatically run** Spring Data's:
 
-- `@Field`/custom converter từ Java property sang JSON field.
-- `@Version` CAS check.
-- Auditing/lifecycle callbacks.
-- Entity expiry policy nếu raw operation có TTL options khác.
-- Bảo mật tenant/business invariants.
+- `@Field` and custom converters mapping Java properties to JSON fields.
+- `@Version` CAS checks.
+- Auditing and lifecycle callbacks.
+- Entity expiry policies if the raw operation sets different TTL options.
+- Tenant security and business invariants.
 
-Nếu cùng document được ghi qua Repository và SDK batch, hãy có **document contract** thống nhất và integration test chéo. Sử dụng SDK direct khi cần per-key options/outcomes, reactive orchestration hoặc thấp tầng KV mà Repository/Template chưa cung cấp thuận tiện; không chuyển mọi entity mutation sang SDK chỉ vì có batch.
+When the same documents are written by both Repository and SDK batches, enforce a unified **document contract** and cross-path integration tests. Use the direct SDK when per-key options/outcomes, reactive orchestration, or low-level KV operations are needed beyond Repository/Template convenience—do not migrate every entity mutation to raw SDK just because batching is used somewhere.
 
-## 34. TTL và durability là lựa chọn từng mutation
+## 34. TTL and Durability Are Per-Mutation Options
 
-Ví dụ expiry:
+Expiry example:
 
 ~~~java
 import java.time.Duration;
@@ -1032,7 +1031,7 @@ Mono<MutationResult> write = customers.reactive().insert(
         insertOptions().expiry(Duration.ofDays(30)));
 ~~~
 
-Ví dụ durability:
+Durability example:
 
 ~~~java
 import com.couchbase.client.java.durability.DurabilityLevel;
@@ -1044,15 +1043,15 @@ Mono<MutationResult> durable = customers.reactive().upsert(
         upsertOptions().durability(DurabilityLevel.MAJORITY));
 ~~~
 
-- TTL có semantics khác tùy insert/replace/upsert, maxTTL và preserve-expiry options; cần kiểm chứng cho version.
-- Durability chỉ áp dụng với operation đã cấu hình, **không làm cả batch atomic**.
-- Durability cao có thể tăng latency, khiến `maxConcurrency` tối ưu thay đổi.
-- Không suy ra UNKNOWN là không đạt durability hay chưa ghi.
-- Cùng Cluster không làm Repository/Template và SDK direct có cùng mutation options.
+- TTL semantics differ across insert/replace/upsert, `maxTTL`, and preserve-expiry options; verify for your version.
+- Durability applies only to the configured operation—**it does not make a batch atomic**.
+- Higher durability can increase latency, shifting the optimal `maxConcurrency`.
+- Never infer from `UNKNOWN` that durability failed or the write did not occur.
+- Sharing `Cluster` does not give Repository/Template and direct SDK calls identical mutation options.
 
-## 35. Khi nào SQL++ DML phù hợp hơn fan-out KV?
+## 35. When Is SQL++ DML Better Than KV Fan-Out?
 
-Nếu cần cập nhật **mọi document khớp một predicate**:
+When updating **every document matching a predicate**:
 
 ~~~sql
 UPDATE `shop`.`crm`.`customers` AS c
@@ -1061,41 +1060,41 @@ WHERE c.tenantId = $tenantId
   AND c.loyaltyPoints >= $minPoints;
 ~~~
 
-SQL++ DML có thể tránh vòng “query hàng nghìn ID rồi get/replace từng document”. Tuy nhiên phải đánh giá:
+SQL++ DML avoids "query thousands of IDs, then get/replace each document." Still evaluate:
 
-1. Index và `EXPLAIN` cho predicate.
-2. Có nguy cơ cập nhật nhầm tenant/collection không?
-3. Mutation count/timeout có đủ cho reconciliation không?
-4. Điều kiện CAS/transaction/business invariants cần gì?
-5. Cần per-key outcomes hay chỉ report tổng?
-6. Workload đẩy sang Query Service có ảnh hưởng OLTP không?
-7. Có idempotency và rollback plan khi lỗi?
+1. Indexes and `EXPLAIN` for the predicate.
+2. Risk of updating the wrong tenant or collection.
+3. Whether `mutationCount` and timeouts suffice for reconciliation.
+4. CAS, transaction, and business invariant requirements.
+5. Whether per-key outcomes or only a total count is needed.
+6. Whether pushing bulk load onto the Query Service hurts OLTP traffic.
+7. Idempotency and rollback/recovery plans on failure.
 
-**Một câu SQL++ UPDATE không phải cách thay thế mặc định cho một transaction nhiều document**. Nếu invariant yêu cầu all-or-nothing, dùng transaction API phù hợp.
+**A SQL++ `UPDATE` statement is not a default replacement for a multi-document transaction.** When invariants demand all-or-nothing, use the appropriate transaction API.
 
-Với **danh sách key xác định** và từng mutation độc lập, bounded KV fan-out có thể dễ kiểm soát per-key errors hơn.
+With an **explicit list of keys** and independent mutations, bounded KV fan-out often offers cleaner per-key error control.
 
-## 36. Đo hiệu năng theo cả throughput lẫn tail latency
+## 36. Measuring Both Throughput and Tail Latency
 
-Theo dõi:
+Monitor:
 
-| Chỉ số | Cần quan sát |
+| Metric | What to Watch |
 | --- | --- |
-| KV operations in-flight | Budget có được giữ không? |
-| Items/s và batch completion time | Throughput và latency tổng |
-| KV p50/p95/p99 | Tail latency của mỗi operation |
-| Batch p95/p99 | Độ trễ user/job chờ cả lô |
-| RequestCanceled/timeout | SDK/server bị quá tải không? |
-| Ambiguous/unknown outcomes | Cần bao nhiêu reconciliation? |
-| CAS conflicts/DocumentExists | Đụng contention/data quality không? |
-| Retry attempts | Có retry storm không? |
-| JVM heap/GC | Buffer/`collectList` có tạo memory pressure không? |
-| Pending queue | Có tăng vô hạn không? |
-| Data Service CPU/disk/vBucket | Có hot node/key không? |
-| Tenant throughput | Có tenant chiếm hết capacity không? |
-| Completed vs unresolved items | Job có backlog chưa đối soát không? |
+| In-flight KV operations | Is the concurrency budget respected? |
+| Items/s and batch completion time | Overall throughput and latency |
+| KV p50/p95/p99 | Per-operation tail latency |
+| Batch p95/p99 | End-to-end wait per caller/job |
+| `RequestCanceled`/timeouts | Are SDK or server overloaded? |
+| Ambiguous/`UNKNOWN` outcomes | How much reconciliation is triggered? |
+| CAS conflicts / `DocumentExists` | Contention or data-quality issues? |
+| Retry attempts | Signs of a retry storm? |
+| JVM heap/GC | Memory pressure from buffers/`collectList`? |
+| Pending queue depth | Unbounded queue growth? |
+| Data Service CPU/disk/vBuckets | Hot nodes or hot keys? |
+| Per-tenant throughput | One tenant starving others? |
+| Completed vs. unresolved items | Unreconciled job backlog? |
 
-Benchmark một workload đại diện:
+Benchmark a representative workload:
 
 ~~~text
 Concurrency:   1, 4, 8, 16, 32, 64
@@ -1105,45 +1104,45 @@ Payloads:      small, medium, large
 Durability:    default, MAJORITY
 ~~~
 
-Không chọn concurrency chỉ vì p50 thấp nhất. Cần xem **p99, error rate, memory và tác động lên những query/transaction OLTP chạy chung cluster**.
+Never pick concurrency purely from the lowest p50. Evaluate **p99, error rates, memory, and impact on OLTP queries/transactions sharing the cluster**.
 
-## 37. Chọn `maxConcurrency` dựa trên bằng chứng
+## 37. Choosing `maxConcurrency` Based on Evidence
 
-Các câu hỏi tuning:
+Tuning questions:
 
-- Tải read-only hay write?
-- Payload size/encoding có lớn không?
-- Key phân phối đều hay cùng hot key?
-- Có yêu cầu durability/số replica cao không?
-- Số HTTP requests và jobs đồng thời là bao nhiêu?
-- Có bao nhiêu pods cùng dùng Cluster?
-- Network latency và timeout budget thế nào?
-- P95/p99 tăng ra sao khi từ 16 lên 32?
-- Rate retry/timeout có tăng không?
-- Có service khác cần được ưu tiên?
-- Khi queue đầy, trả 429/503 hay chờ hữu hạn?
-- Có SLO cho reconciliation, không chỉ request thành công?
+- Is the workload read-only or mutating?
+- Are payloads and serialization costs large?
+- Are keys evenly distributed or hitting a hot key?
+- Are high durability or replica counts required?
+- How many HTTP requests and background jobs run concurrently?
+- How many pods share the `Cluster`?
+- What are network latency and timeout budgets?
+- How much do p95/p99 climb when moving from 16 to 32?
+- Do retry/timeout rates increase?
+- Must other services retain priority?
+- When queues fill up, return `429`/`503` or wait boundedly?
+- Is there an SLO for reconciliation, not just request success?
 
-**Không có một mức `maxConcurrency=16` lý tưởng cho mọi hệ thống**. Tăng theo benchmark đến khi throughput không còn cải thiện tương xứng hoặc latency/errors/resource quá mức.
+**There is no universal ideal `maxConcurrency=16`.** Increase in benchmarked steps until throughput stops scaling proportionally or latency/errors/resources breach acceptable limits.
 
-## 38. Bảo mật multi-tenant ở cấp từng item
+## 38. Per-Item Multi-Tenant Security
 
-Bulk endpoint có thể truy cập dữ liệu của nhiều users/tenants chỉ trong một request. Vì vậy:
+A bulk endpoint can touch data for many users or records in a single call. Therefore:
 
-1. Lấy tenant từ principal/context xác thực.
-2. Validate **mọi key**, không chỉ key đầu batch.
-3. Chặn việc chọn bucket/scope/collection tự do theo request.
-4. Không cho phép một key có prefix tenant khác vượt ranh giới; prefix check không thay full authorization khi key format không đáng tin.
-5. Giới hạn số IDs, write amount, rate và concurrency theo tenant.
-6. Đọc/hydrate document vẫn phải kiểm tra authorization khi cần.
-7. Log outcomes với IDs được che/hashed theo policy.
-8. Không đưa raw `ErrorContext`, token hoặc PII vào response.
-9. Audit quyền và nguồn của bulk mutations.
-10. Giới hạn quyền service account/RBAC đúng keyspace và operation.
+1. Obtain the tenant from the authenticated principal/context.
+2. Validate **every key**, not just the first key in the batch.
+3. Block arbitrary request-supplied bucket/scope/collection selection.
+4. Prevent cross-tenant key prefixes from crossing boundaries; prefix checks alone never replace full authorization when key formats are untrusted.
+5. Cap ID counts, write sizes, rates, and concurrency per tenant.
+6. Re-verify authorization when reading/hydrating documents as needed.
+7. Log outcomes with masked/hashed IDs per policy.
+8. Never return raw `ErrorContext`, tokens, or PII in responses.
+9. Audit authorization and origin of bulk mutations.
+10. Restrict service-account RBAC to exact keyspaces and operations.
 
-**Concurrency cap không phải cơ chế bảo mật.** Một batch với N=1 vẫn có thể gây lộ dữ liệu nếu tenant validation sai.
+**A concurrency cap is not a security boundary.** Even a batch of `N=1` leaks data if tenant validation fails.
 
-## 39. Integration test cho bounded bulk read
+## 39. Integration Tests for Bounded Bulk Reads
 
 Seed:
 
@@ -1155,245 +1154,245 @@ customer::C -> body C
 Input [A, missing, B, A]
 ~~~
 
-Kỳ vọng:
+Expectations:
 
-- **4 outcomes** nếu contract giữ duplicate positions.
-- **3 FOUND**, **1 NOT_FOUND**.
-- Mỗi outcome giữ đúng key/position.
-- Không giả định `flatMap` theo thứ tự input.
-- Chọn `flatMapSequential` thì output theo input.
-- Không có body tenant khác lọt qua.
-- Concurrency 1/4/16 cho cùng tập results (không assert thứ tự completion).
-- Không gọi `Cluster.connect(...)` theo mỗi key.
+- **4 outcomes** if the contract preserves duplicate positions.
+- **3 `FOUND`**, **1 `NOT_FOUND`**.
+- Every outcome carries its matching key and position.
+- Do not assert `flatMap` emits in input order.
+- With `flatMapSequential`, output matches input order.
+- Zero cross-tenant bodies leak through.
+- Concurrency 1, 4, and 16 yield the same result set (do not assert completion order).
+- Never call `Cluster.connect(...)` per key.
 
-### Test max concurrency
+### Testing Max Concurrency
 
-Với một nguồn `Mono` giả có instrumentation:
+Using an instrumented stub `Mono` source:
 
 ~~~text
-active += 1 khi inner subscribe
-active -= 1 khi inner terminate/cancel
+active += 1 on inner subscribe
+active -= 1 on inner terminate/cancel
 maxActive = max(maxActive, active)
 assert maxActive <= maxConcurrency
 ~~~
 
-Test operator semantics này không thay integration test trên Couchbase thật, nhưng giúp xác nhận **giới hạn trong một subscription**. Một test tổng service cần tạo nhiều subscriptions và kiểm tra global admission policy.
+This operator-semantics test does not replace real Couchbase integration tests, yet verifies **the bound within one subscription**. Service-level tests must fire multiple concurrent subscriptions to verify global admission policies.
 
-## 40. Integration test cho writes, CAS và idempotency
+## 40. Integration Tests for Writes, CAS, and Idempotency
 
 **A. Insert conflicts**
 
 ~~~text
-Seed: A đã tồn tại, B chưa có, C chưa có
+Seed: A already exists, B is missing, C is missing
 Batch: insert(A), insert(B), insert(C)
 Expect: ALREADY_EXISTS, APPLIED, APPLIED
 ~~~
 
-Xác minh A không bị overwrite. Nếu retry sau timeout và B đã tồn tại, chỉ coi “event B đã xử lý” khi current body/event ID khớp.
+Verify A is not overwritten. If retried after a timeout and B now exists, mark "event B applied" only after verifying the current body/event ID matches.
 
 **B. CAS**
 
-1. Đọc A lấy CAS1.
-2. Writer khác cập nhật A sinh CAS2.
-3. Batch gửi `replace(A, expectedCas=CAS1)`.
-4. Xác minh `CasMismatchException`/conflict.
-5. Không ghi đè update của writer khác.
-6. Không retry CAS1 vô hạn.
+1. Read A to obtain `CAS1`.
+2. Another writer updates A, producing `CAS2`.
+3. Batch sends `replace(A, expectedCas=CAS1)`.
+4. Verify `CasMismatchException` / conflict outcome.
+5. Verify the other writer's update is preserved.
+6. Verify `CAS1` is not retried indefinitely.
 
-**C. Cùng key**
+**C. Same key**
 
-Gửi hai changes liên tiếp trên A, thử `flatMapSequential` và `concatMap`. Chứng minh cái đầu **chỉ giữ output order**, cái sau có thể giữ thứ tự execution vì inner publisher được subscribe tuần tự.
+Send two sequential changes on A, comparing `flatMapSequential` and `concatMap`. Demonstrate that the former **preserves output order only**, whereas the latter can preserve execution order because inner publishers subscribe sequentially.
 
 **D. Replay**
 
-Mô phỏng job restart, chỉ replay pending/unknown theo policy; không tăng counter hoặc upsert toàn bộ items mà không kiểm tra.
+Simulate a job restart and replay only pending/unknown items per policy; never blindly re-increment counters or re-upsert everything without checking.
 
-**E. Cấu hình dữ liệu**
+**E. Data configuration**
 
-Xác minh đúng bucket/scope/collection, JSON mapping `@Field`, TTL, CAS, auditing và quyền tenant khi Repository/SDK cùng ghi.
+Verify matching bucket/scope/collection, `@Field` JSON mapping, TTL, CAS, auditing, and tenant authorization when Repository and SDK share writes.
 
-## 41. Fault injection và kiểm tra khả năng khôi phục
+## 41. Fault Injection and Recovery Testing
 
-| Tình huống | Điều cần chứng minh |
+| Scenario | What to Prove |
 | --- | --- |
-| DocumentNotFound trên một item | Không mất dấu item |
-| DocumentExists khi insert | Không upsert ghi đè |
-| CAS mismatch | Không mất cập nhật cạnh tranh |
-| Timeout ambiguous | Có UNKNOWN/reconciliation |
-| RequestCanceled do quá tải | Có telemetry, không trả thành 404 |
-| Cluster failover/rebalance | Partial outcomes và restart đúng |
-| Batch cancellation | Không khẳng định in-flight writes rollback |
-| Process crash giữa chunk | Checkpoint phục hồi an toàn |
-| 100 bulk HTTP requests song song | Global in-flight budget |
-| 100.000 IDs | Không giữ mọi bodies trong một list |
-| Wrong scope/collection | Test phát hiện keyspace sai |
-| Missing RBAC | Không tự fallback credential quyền cao |
-| TTL/durability khác mặc định | Không phá chính sách entity |
-| Duplicate event/key | Có quy tắc idempotency/order |
-| Mạng chậm, high tail latency | Bounded concurrency giữ tài nguyên ổn định |
+| `DocumentNotFound` on one item | Item is tracked, not silently dropped |
+| `DocumentExists` during insert | Existing record is not overwritten by upsert |
+| CAS mismatch | Concurrent update is not lost |
+| Ambiguous timeout | Recorded as `UNKNOWN` and reconciled |
+| `RequestCanceled` under load | Telemetry recorded; never disguised as 404 |
+| Cluster failover/rebalance | Partial outcomes captured and safely resumable |
+| Batch cancellation | Never claims in-flight writes rolled back |
+| Process crash mid-chunk | Checkpoint resumes safely |
+| 100 concurrent bulk HTTP requests | Global in-flight budget enforced |
+| 100,000 IDs | Bodies never accumulated in a single list |
+| Wrong scope/collection | Tests catch keyspace mismatch |
+| Missing RBAC | Never falls back to high-privilege credentials |
+| Non-default TTL/durability | Entity policies remain intact |
+| Duplicate event/key | Idempotency and ordering rules hold |
+| Slow network, high tail latency | Bounded concurrency keeps resources stable |
 
-Dùng cluster/test deployment cô lập; không gây fault trên production để kiểm thử.
+Use isolated test clusters—never inject faults in production to test behavior.
 
-## 42. Những lỗi thường gặp
+## 42. Common Mistakes
 
-| Anti-pattern | Hậu quả | Thay thế |
+| Anti-Pattern | Consequence | Replacement |
 | --- | --- | --- |
-| Blocking KV trong WebFlux event-loop | Chặn request threads | SDK reactive |
-| `flatMap` không có concurrency policy | Dễ quá tải hoặc không dự đoán được | `flatMap(...,N)` |
-| Phát mọi futures rồi `allOf` | Không có in-flight cap | Windows/reactive |
-| Nghĩ `flatMap(...,N)` giới hạn toàn cluster | N áp dụng cho mỗi subscription | Global bulkhead/rate limiting |
-| `flatMapSequential` để giữ thứ tự write | Chỉ bảo đảm output order | `concatMap`/keyed serialization |
-| `collectList` cho triệu bodies | OOM/GC | Streaming/chunks |
-| `onErrorResume(e -> Mono.empty())` mọi lỗi | Che partial failures | Per-key outcomes |
-| `retry(3)` ngoài batch writes | Replay items đã thành công | Per-item policy + idempotency |
-| `upsert` thay mọi conflict | Ghi đè cập nhật mới | `insert`/CAS/merge |
-| Ambiguous timeout coi chắc chắn failed | Duplicate side effects | UNKNOWN + reconciliation |
-| `DocumentExists` coi chắc chắn cùng event | Có thể key khác payload | Verify event/payload |
-| Batch KV coi là transaction | Partial commits | Transaction khi cần |
-| `buffer(200)` coi như bulk network atomic | Sai semantics | Xem nó như client-side chunk |
-| SDK raw map như entity Spring | Sai `@Field`, CAS, TTL | Document contract |
-| Chỉ giới hạn per-batch không giới hạn HTTP | Overload khi nhiều callers | Global admission |
-| Không kiểm tra tenant từng key | Bulk data leak | Trusted auth/routing |
+| Blocking KV on WebFlux event loop | Blocks request threads | Reactive SDK |
+| `flatMap` with no concurrency policy | Easy overload or unpredictable fan-out | `flatMap(..., N)` |
+| Launching all futures then `allOf` | No in-flight cap | Windowing / reactive |
+| Thinking `flatMap(..., N)` caps cluster-wide load | `N` applies per subscription only | Global bulkhead / rate limiting |
+| `flatMapSequential` to enforce write order | Guarantees output order only | `concatMap` / keyed serialization |
+| `collectList` on millions of bodies | OOM / GC pauses | Streaming / chunks |
+| `onErrorResume(e -> Mono.empty())` on all errors | Hides partial failures | Per-key outcomes |
+| Outer `retry(3)` around batch writes | Replays already succeeded items | Per-item policy + idempotency |
+| `upsert` to resolve all conflicts | Overwrites newer updates | `insert` / CAS / merge |
+| Treating ambiguous timeout as definite failure | Duplicate side effects | `UNKNOWN` + reconciliation |
+| Treating `DocumentExists` as same event | Key may hold a different payload | Verify event/payload |
+| Treating KV batching as a transaction | Partial commits | Transactions when required |
+| Treating `buffer(200)` as an atomic wire bulk | Wrong semantics | Treat as client-side chunking |
+| Mapping raw SDK like Spring entities | Breaks `@Field`, CAS, TTL | Explicit document contract |
+| Per-batch cap without HTTP admission limits | Overload with many callers | Global admission control |
+| Skipping per-key tenant validation | Bulk data leak | Trusted auth and routing |
 
-## 43. Ma trận chọn kỹ thuật
+## 43. Technique Selection Matrix
 
-| Use case | Công cụ khởi đầu | Lý do |
+| Use Case | Starting Choice | Reason |
 | --- | --- | --- |
-| Đọc 50 keys độc lập | `flatMap(...,N)` | Concurrent KV với budget |
-| Đọc 50 keys theo input order | `flatMapSequential(...,N)` | Ordered output |
-| Hai mutations phải đúng thứ tự cùng key | `concatMap`/keyed queue | Ordered side effects |
-| Nhập 10.000 docs mới, không ghi đè | `insert` + chunks + per-key outcome | Phát hiện conflict/replay |
-| Đồng bộ desired state được phép replace | `upsert` với version/idempotency policy | Overwrite có chủ ý |
-| Chỉnh sửa theo optimistic lock | `replace` kèm CAS | Chặn lost update |
-| Sửa vài fields trong một document | `mutateIn` | Atomic theo document |
-| Ba documents cùng commit/rollback | Transaction | Nhiều-document atomicity |
-| Update mọi docs khớp predicate | SQL++ DML nếu phù hợp | Tránh enumerate IDs |
-| Stream hàng triệu IDs | Bounded stream/chunk/checkpoint | Giữ memory và restart |
-| Cần batch progress/audit | Per-key results + job store | Biết partial successes |
-| Logical event exactly-once qua retry | Idempotency/transaction/event log | Concurrency cap không đủ |
-| Hot key | Keyed serialization/partition | Bảo vệ thứ tự và contention |
-| 100 HTTP batches chạy cùng lúc | Global bulkhead/rate limiter | Per-batch N không đủ |
+| Read 50 independent keys | `flatMap(..., N)` | Concurrent KV within budget |
+| Read 50 keys in input order | `flatMapSequential(..., N)` | Ordered output |
+| Two mutations must execute sequentially on one key | `concatMap` / keyed queue | Ordered side effects |
+| Ingest 10,000 new docs without overwriting | `insert` + chunks + per-key outcomes | Detects conflicts and supports replay |
+| Sync desired state allowed to replace | `upsert` with version/idempotency policy | Intentional overwrite |
+| Optimistically locked edit | `replace` with CAS | Prevents lost updates |
+| Update a few fields in one document | `mutateIn` | Single-document atomicity |
+| Three documents commit/roll back together | Transaction | Multi-document atomicity |
+| Update all docs matching a predicate | SQL++ DML when appropriate | Avoids enumerating IDs |
+| Stream millions of IDs | Bounded stream / chunks / checkpoints | Bounds memory and enables restart |
+| Need batch progress/auditing | Per-key outcomes + job store | Visibility into partial successes |
+| Logical event exactly-once across retries | Idempotency / transaction / event log | Concurrency caps alone are insufficient |
+| Hot key | Keyed serialization / partitioning | Protects order and reduces contention |
+| 100 concurrent HTTP bulk callers | Global bulkhead / rate limiter | Per-batch `N` is insufficient |
 
-## 44. Checklist code review
+## 44. Code Review Checklist
 
-### Semantics và concurrency
+### Semantics and Concurrency
 
-- [ ] Hợp đồng partial success và all-or-nothing được viết rõ.
-- [ ] `maxConcurrency` và input cap có số cụ thể, đã benchmark.
-- [ ] Có global request/job admission khi traffic lớn.
-- [ ] Chọn `flatMap`/`flatMapSequential`/`concatMap` theo **thứ tự thực tế cần**.
-- [ ] Key trùng không bị `distinct` vô ý hoặc ghi đè ngoài hợp đồng.
-- [ ] Không gọi blocking SDK trong WebFlux event-loop.
-- [ ] Không `collectList` không giới hạn.
-- [ ] Chunking/checkpoint đối với job lớn.
+- [ ] Partial-success vs. all-or-nothing contract is stated explicitly.
+- [ ] `maxConcurrency` and input caps have concrete, benchmarked values.
+- [ ] Global request/job admission controls exist for high traffic.
+- [ ] Choice of `flatMap`/`flatMapSequential`/`concatMap` matches **actual ordering requirements**.
+- [ ] Duplicate keys are not accidentally dropped by `distinct` or overwritten outside contract.
+- [ ] Blocking SDK calls never run on WebFlux event-loop threads.
+- [ ] No unbounded `collectList()` calls.
+- [ ] Large jobs use chunking and checkpoints.
 
 ### Correctness
 
-- [ ] `NOT_FOUND` khác `FAILED` và `UNKNOWN`.
-- [ ] Không retry cả batch mutation vô điều kiện.
-- [ ] Ambiguous timeout được đối soát.
-- [ ] `DocumentExists` phải xác minh event identity trước khi coi là idempotent.
-- [ ] CAS được dùng khi cần chống lost update.
-- [ ] Nhiều document cần all-or-nothing dùng transaction.
-- [ ] SDK raw tuân thủ `@Field`/`@Version`/TTL/durability contract.
-- [ ] Có tenant authorization cho từng item.
+- [ ] `NOT_FOUND` is kept distinct from `FAILED` and `UNKNOWN`.
+- [ ] Whole write batches are never blindly retried.
+- [ ] Ambiguous timeouts go through reconciliation.
+- [ ] `DocumentExists` verifies event identity before being treated as idempotent success.
+- [ ] CAS is applied wherever lost updates must be prevented.
+- [ ] Multi-document all-or-nothing invariants use transactions.
+- [ ] Raw SDK paths honor `@Field`/`@Version`/TTL/durability contracts.
+- [ ] Every item passes tenant authorization.
 
-### Vận hành và test
+### Operations and Testing
 
-- [ ] Cluster/Collection là Spring-managed, không connect từng key.
-- [ ] Theo dõi throughput, p95/p99, in-flight, retry, conflict, unknown.
-- [ ] Có test Couchbase thật với insert conflict/CAS/TTL/tenant.
-- [ ] Có fault injection timeout/cancellation tại môi trường test.
-- [ ] Có queue/bulkhead và rate limit theo tenant/operation.
-- [ ] Không log body, token hoặc ErrorContext nhạy cảm công khai.
-- [ ] Job có thể resume sau crash không duplicate blindly.
+- [ ] `Cluster`/`Collection` are Spring-managed, never reconnected per key.
+- [ ] Metrics track throughput, p95/p99, in-flight count, retries, conflicts, and unknowns.
+- [ ] Integration tests against real Couchbase cover insert conflicts, CAS, TTL, and tenants.
+- [ ] Fault injection tests timeouts and cancellations in test environments.
+- [ ] Queues/bulkheads and per-tenant/operation rate limits are in place.
+- [ ] Bodies, tokens, and sensitive `ErrorContext` details are never logged publicly.
+- [ ] Jobs resume safely after crashes without blind duplication.
 
-## 45. Bài tập thực hành
+## 45. Hands-On Exercise
 
-**A. Bounded bulk GET**
+**A. Bounded Bulk GET**
 
-1. Seed 500 Customers trong `shop.crm.customers`.
-2. Inject Spring-managed `Cluster`, giữ `Collection` ở adapter.
-3. Viết `readMany` bằng `flatMap(...,16)` với `LookupOutcome`.
-4. Thử 10 IDs không có, xác nhận `NOT_FOUND`.
-5. Thử ID trùng và kiểm tra `position`.
-6. So với `flatMapSequential`.
-7. Benchmark concurrency 1/4/8/16/32.
-8. Giới hạn input API 200 IDs.
-9. Kiểm tra không đọc dữ liệu tenant khác.
+1. Seed 500 Customers in `shop.crm.customers`.
+2. Inject the Spring-managed `Cluster` and hold `Collection` in the adapter.
+3. Implement `readMany` with `flatMap(..., 16)` returning `LookupOutcome`.
+4. Include 10 missing IDs and verify `NOT_FOUND`.
+5. Include duplicate IDs and verify `position` tracking.
+6. Compare behavior with `flatMapSequential`.
+7. Benchmark concurrency levels 1, 4, 8, 16, and 32.
+8. Cap API input at 200 IDs.
+9. Verify cross-tenant data cannot be read.
 
-**B. Bulk INSERT có per-key outcomes**
+**B. Bulk INSERT with Per-Key Outcomes**
 
-1. Dùng `InsertRequest` với key ổn định.
-2. Viết `insertMany` dựa trên `customers.reactive().insert`.
-3. Seed 5 keys trùng để tạo `DocumentExistsException`.
-4. Ghi outcome từng key, tổng kết `APPLIED/CONFLICT/UNKNOWN/FAILED`.
-5. Giả lập ambiguous timeout rồi thiết kế reconciliation.
-6. Tạo chunk 200 items, lưu checkpoint sau chunk.
-7. Test restart mà không replay bừa cả batch.
+1. Use `InsertRequest` with stable keys.
+2. Implement `insertMany` over `customers.reactive().insert`.
+3. Pre-seed 5 colliding keys to trigger `DocumentExistsException`.
+4. Record per-key outcomes and summarize `APPLIED`/`CONFLICT`/`UNKNOWN`/`FAILED`.
+5. Simulate an ambiguous timeout and design reconciliation.
+6. Process in 200-item chunks, saving checkpoints after each chunk.
+7. Test crash recovery without blindly replaying the whole batch.
 
-**C. CAS và thứ tự trên cùng key**
+**C. CAS and Same-Key Ordering**
 
-1. Đọc Customer để lấy CAS1.
-2. Writer khác thay đổi Customer.
-3. Thử replace với CAS1, nhận conflict.
-4. Gửi hai mutations trên cùng key bằng `flatMap(...,2)`.
-5. Thử `flatMapSequential`, quan sát nó chỉ giữ output order.
-6. Sửa bằng `concatMap`/keyed queue.
-7. Kiểm tra Spring Data `@Version` và raw JSON mapping.
+1. Read a Customer to obtain `CAS1`.
+2. Have another writer modify that Customer.
+3. Attempt a replace with `CAS1` and verify conflict handling.
+4. Send two mutations on the same key with `flatMap(..., 2)`.
+5. Test `flatMapSequential` and observe it preserves output order only.
+6. Fix execution order with `concatMap` or a keyed queue.
+7. Verify Spring Data `@Version` and raw JSON field mappings match.
 
-**D. Kiến trúc và vận hành**
+**D. Architecture and Operations**
 
-1. Đo 1000 KV writes so với SQL++ `UPDATE WHERE` trên workload tương đương.
-2. Mô tả tình huống cần transaction 3 documents.
-3. Thiết kế global bulkhead cho 50 HTTP bulk requests.
-4. Thử high latency, cancellation và retry.
-5. Vẽ timeline server đã commit nhưng client không nhận ack.
-6. Viết ADR giải thích concurrency, rate cap và partial failure policy.
+1. Benchmark 1,000 KV writes vs. SQL++ `UPDATE WHERE` on an equivalent workload.
+2. Describe a scenario requiring a 3-document transaction.
+3. Design a global bulkhead for 50 concurrent bulk HTTP requests.
+4. Test high latency, cancellation, and retries.
+5. Diagram the timeline where the server commits yet the client misses the ack.
+6. Write an ADR explaining chosen concurrency, rate caps, and partial-failure policy.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Couchbase Java SDK có một bulk API chung tự động transaction nhiều KV writes không?
-2. `Collection.get`, `async().get` và `reactive().get` khác nhau ở đâu?
-3. `flatMap(...,16)` giới hạn chính xác điều gì?
-4. Vì sao 40 HTTP requests có thể vượt tổng 16 KV ops?
-5. `flatMapSequential` có bảo đảm thứ tự ghi cùng key không?
-6. Khi nào `concatMap` phù hợp hơn `flatMap`?
-7. Vì sao `onErrorResume(e -> Mono.empty())` có thể nguy hiểm?
-8. `collectList` có làm mất lợi ích memory của bounded concurrency không?
-9. `buffer(200)` có tạo một network command atomic không?
-10. `CompletableFuture.allOf` có giới hạn số futures được tạo không?
-11. Lỗi item 5 có rollback các mutations item 1-4 không?
-12. `DocumentExistsException` đủ chứng minh event xử lý đúng không?
-13. `AmbiguousTimeoutException` có nghĩa chắc chắn chưa ghi không?
-14. Vì sao retry cả Flux writes có thể gây duplicate?
-15. CAS bảo vệ loại xung đột nào, và có bảo vệ nhiều docs cùng lúc không?
-16. SDK `upsert` có tự dùng Spring Data `@Version` không?
-17. Concurrency cap và rate limit khác nhau thế nào?
-18. Khi nào SQL++ UPDATE phù hợp hơn fan-out KV?
-19. Khi nào phải dùng transaction?
-20. Test nào chứng minh in-flight cap?
-21. Test nào chứng minh partial outcomes và replay?
-22. Vì sao fail-fast không bảo đảm những writes in-flight đã rollback?
-23. Job dài cần checkpoint/idempotency vì lý do gì?
-24. Metrics nào cảnh báo bạn đã tăng concurrency quá cao?
+1. Does the Couchbase Java SDK provide a generic bulk API that automatically wraps multiple KV writes in a transaction?
+2. How do `Collection.get`, `async().get`, and `reactive().get` differ?
+3. What exactly does `flatMap(..., 16)` limit?
+4. Why can 40 HTTP requests exceed 16 total in-flight KV operations?
+5. Does `flatMapSequential` guarantee same-key write execution order?
+6. When is `concatMap` preferable to `flatMap`?
+7. Why can `onErrorResume(e -> Mono.empty())` be dangerous?
+8. Can `collectList` defeat the memory benefits of bounded concurrency?
+9. Does `buffer(200)` create an atomic network command?
+10. Does `CompletableFuture.allOf` bound how many futures are created?
+11. Does a failure on item 5 roll back mutations 1–4?
+12. Is `DocumentExistsException` alone proof that an event already succeeded?
+13. Does `AmbiguousTimeoutException` prove a write never occurred?
+14. Why can retrying an entire write `Flux` cause duplicates?
+15. What kind of conflict does CAS prevent, and does it span multiple documents?
+16. Does raw SDK `upsert` automatically apply Spring Data `@Version`?
+17. How do a concurrency cap and a rate limit differ?
+18. When is SQL++ `UPDATE` better than KV fan-out?
+19. When must a transaction be used?
+20. Which test proves your per-subscription in-flight cap?
+21. Which test verifies partial outcomes and safe replay?
+22. Why does fail-fast not guarantee in-flight writes rolled back?
+23. Why do long-running jobs need checkpoints and idempotency?
+24. Which metrics warn that concurrency has been pushed too high?
 
-## 46. Tài liệu chính thức và kiểm chứng phiên bản
+## 46. Official Documentation and Version Verification
 
-- [Couchbase Java SDK — Async and Reactive APIs](https://docs.couchbase.com/java-sdk/current/howtos/concurrent-async-apis.html): `async()`, `reactive()`, batching qua Reactor và per-key error handling.
-- [Couchbase Java SDK — KV Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): `get`, `insert`, `upsert`, `replace`, CAS, expiry, durability.
-- [Couchbase Java SDK — Handling Errors](https://docs.couchbase.com/java-sdk/current/howtos/error-handling.html): ambiguous/unambiguous timeouts, RequestCanceled, ErrorContext và idempotency.
-- [Couchbase Java SDK — Transactions](https://docs.couchbase.com/java-sdk/current/howtos/distributed-acid-transactions-from-the-sdk.html): atomicity nhiều document theo transaction context.
-- [Couchbase Java SDK — Sub-Document Operations](https://docs.couchbase.com/java-sdk/current/howtos/subdocument-operations.html): `mutateIn` theo một document.
-- [Java SDK API — ReactiveCollection](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/ReactiveCollection.html): kiểu `Mono` cho các KV operations.
+- [Couchbase Java SDK — Async and Reactive APIs](https://docs.couchbase.com/java-sdk/current/howtos/concurrent-async-apis.html): `async()`, `reactive()`, Reactor batching, and per-key error handling.
+- [Couchbase Java SDK — KV Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): `get`, `insert`, `upsert`, `replace`, CAS, expiry, and durability.
+- [Couchbase Java SDK — Handling Errors](https://docs.couchbase.com/java-sdk/current/howtos/error-handling.html): ambiguous/unambiguous timeouts, `RequestCanceled`, `ErrorContext`, and idempotency.
+- [Couchbase Java SDK — Transactions](https://docs.couchbase.com/java-sdk/current/howtos/distributed-acid-transactions-from-the-sdk.html): multi-document atomicity under transaction contexts.
+- [Couchbase Java SDK — Sub-Document Operations](https://docs.couchbase.com/java-sdk/current/howtos/subdocument-operations.html): single-document `mutateIn`.
+- [Java SDK API — ReactiveCollection](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/ReactiveCollection.html): `Mono` signatures for KV operations.
 - [Java SDK API — AsyncCollection](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/AsyncCollection.html): `CompletableFuture` variants.
-- [Project Reactor — Flux API](https://projectreactor.io/docs/core/release/api/reactor/core/publisher/Flux.html): `flatMap`, `flatMapSequential`, `concatMap`, prefetch và concurrency.
-- [Project Reactor — Batching, Grouping, Windowing](https://projectreactor.io/docs/core/release/reference/advancedFeatures/advanced-three-sorts-batching.html): `buffer`/`groupBy` và caveats.
-- [Project Reactor — Error Handling](https://projectreactor.io/docs/core/release/reference/coreFeatures/error-handling.html): `onErrorResume`, `retryWhen` và termination.
-- [Spring Data Couchbase — Repository](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): entity CRUD/mapping.
-- [Spring Data Couchbase — Template](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html): thao tác entity và mở rộng bằng SDK.
-- [Couchbase Server — SQL++ UPDATE](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/update.html): DML theo predicate.
+- [Project Reactor — Flux API](https://projectreactor.io/docs/core/release/api/reactor/core/publisher/Flux.html): `flatMap`, `flatMapSequential`, `concatMap`, prefetch, and concurrency.
+- [Project Reactor — Batching, Grouping, Windowing](https://projectreactor.io/docs/core/release/reference/advancedFeatures/advanced-three-sorts-batching.html): `buffer`/`groupBy` and caveats.
+- [Project Reactor — Error Handling](https://projectreactor.io/docs/core/release/reference/coreFeatures/error-handling.html): `onErrorResume`, `retryWhen`, and termination.
+- [Spring Data Couchbase — Repository](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): entity CRUD and mapping.
+- [Spring Data Couchbase — Template](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html): entity operations and SDK extension options.
+- [Couchbase Server — SQL++ UPDATE](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/update.html): predicate-based DML.
 
-**Lưu ý theo phiên bản:** Các ví dụ sử dụng hướng API **Couchbase Java SDK 3.x** và **Project Reactor 3.x**. Cần kiểm tra kiểu/method/options, exception hierarchy, TTL/durability behavior, Spring mapping và policy retry theo dependencies thực tế. `LookupOutcome`, `WriteOutcome`, batch summary, bulkhead, checkpoint là **kiểu kiến trúc ứng dụng**, không phải một API bulk transaction do SDK cung cấp. Vòng QA chuyên môn/biên dịch/integration test thuộc bước sau soạn nội dung.
+**Version notes:** Examples reflect **Couchbase Java SDK 3.x** and **Project Reactor 3.x** APIs. Verify types/methods/options, exception hierarchies, TTL/durability behavior, Spring mapping, and retry policies against your actual pinned dependencies. `LookupOutcome`, `WriteOutcome`, batch summaries, bulkheads, and checkpoints are **application architecture types**, not a built-in SDK bulk transaction API. Technical/editorial Content QA and integration testing occur after authoring.
 
-> **Ghi nhớ:** Bounded concurrency là cách **bảo vệ hệ thống khi xử lý nhiều document**, không phải cách tạo một giao dịch. Dùng `flatMap(...,N)` cho IO độc lập; `flatMapSequential` khi cần thứ tự kết quả; `concatMap`/keyed serialization khi cần thứ tự **side effects**. Có input/global limits, outcome từng key, idempotency/reconciliation cho timeout ambiguous, CAS cho một document và transaction cho bất biến nhiều documents. Một batch nhanh nhưng không thể đối soát không phải một batch đáng tin cậy.
+> **Key Takeaway:** Bounded concurrency **protects your system when processing many documents**—it does not create a transaction. Use `flatMap(..., N)` for independent I/O, `flatMapSequential` when ordered results are needed, and `concatMap`/keyed serialization when **side-effect** ordering matters. Enforce input and global limits, track per-key outcomes, reconcile ambiguous timeouts with idempotency, use CAS for single documents, and use transactions for multi-document invariants. A fast batch that cannot be reconciled is not a reliable batch.

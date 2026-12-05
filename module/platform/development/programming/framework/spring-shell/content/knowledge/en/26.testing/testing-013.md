@@ -1,27 +1,27 @@
-# Chờ có điều kiện thay vì phụ thuộc khoảng dừng cố định
+# Waiting on Conditions Instead of Relying on Fixed Delays
 
-Trong kiểm thử ứng dụng Spring Shell, một command có thể khởi chạy tác vụ nền, gửi message, cập nhật dữ liệu bất đồng bộ hoặc tạo output sau khi một thành phần khác hoàn tất. Nếu test dùng Thread.sleep(1000) rồi mới kiểm tra, kết quả phụ thuộc vào tốc độ máy, tải CI và lịch chạy thread. Máy nhanh làm test chờ lâu không cần thiết; máy chậm có thể khiến test kiểm tra quá sớm.
+When testing a Spring Shell application, a command might start a background job, send a message, update data asynchronously, or produce output after another component finishes. If a test calls Thread.sleep(1000) before asserting, its outcome depends on machine speed, CI load, and thread scheduling. Fast machines waste time waiting unnecessarily; slow machines may assert too early.
 
-Thay vì đoán tác vụ cần bao nhiêu mili giây, hãy đợi đến khi điều kiện mong đợi thực sự đúng, đồng thời đặt giới hạn thời gian rõ ràng. Với Spring Shell 3.4, tài liệu kiểm thử dùng Awaitility để đợi shell session hiển thị prompt hoặc output. Với Spring Shell 4.x, ShellTestClient cung cấp kết quả sau khi command đồng bộ hoàn tất; nếu command khởi chạy công việc nền, test vẫn cần đợi trạng thái nghiệp vụ hoặc kết quả bất đồng bộ riêng.
+Instead of guessing how many milliseconds a task takes, wait until the expected condition actually becomes true within a clear time limit. In Spring Shell 3.4, the testing documentation uses Awaitility to wait for a shell session to display prompts or output. In Spring Shell 4.x, ShellTestClient returns results after a synchronous command finishes; if the command triggers background work, the test still needs to wait separately for the business state or asynchronous result.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao khoảng dừng cố định làm test chậm và không ổn định.
-- Phân biệt chờ theo điều kiện, chờ theo tín hiệu và chờ theo thời gian.
-- Dùng Awaitility để đợi một điều kiện hoặc assertion đạt được trong giới hạn thời gian.
-- Đặt timeout, poll interval và poll delay phù hợp.
-- Kiểm thử output của interactive shell session trong Spring Shell 3.4.
-- Dùng ShellTestClient, ShellScreen và ShellInputProvider trong Spring Shell 4.x.
-- Phân biệt command hoàn tất đồng bộ với tác vụ nền do command khởi chạy.
-- Chọn CountDownLatch hoặc CompletableFuture khi có tín hiệu hoàn tất trực tiếp.
-- Tránh polling có tác dụng phụ, điều kiện không thread-safe và việc bỏ qua exception quá rộng.
-- Tạo thông báo lỗi hữu ích khi điều kiện không đạt trước timeout.
+- Explain why fixed sleeps make tests slow and flaky.
+- Distinguish condition-based waiting, signal-based waiting, and time-based waiting.
+- Use Awaitility to wait for a condition or assertion within a bounded timeout.
+- Choose appropriate timeouts, poll intervals, and poll delays.
+- Test interactive shell session output in Spring Shell 3.4.
+- Use ShellTestClient, ShellScreen, and ShellInputProvider in Spring Shell 4.x.
+- Distinguish synchronous command completion from background jobs launched by the command.
+- Choose CountDownLatch or CompletableFuture when a direct completion signal exists.
+- Avoid polling with side effects, non-thread-safe conditions, and overly broad exception ignoring.
+- Produce helpful failure diagnostics when conditions fail to pass before timing out.
 
-## 1. Vì sao Thread.sleep() làm test không ổn định?
+## 1. Why Does Thread.sleep() Make Tests Flaky?
 
-Một test thường gặp:
+A common test anti-pattern:
 
 ~~~java
 @Test
@@ -34,24 +34,24 @@ void importsCustomer() throws Exception {
 }
 ~~~
 
-Test này giả định import luôn hoàn tất trong một giây. Nếu máy chạy nhanh, test vẫn chờ hết một giây dù dữ liệu đã sẵn sàng từ trước. Nếu CI đang tải cao hoặc database phản hồi chậm, import có thể cần hơn một giây và assertion thất bại dù hệ thống vẫn hoạt động đúng.
+This test assumes the import always finishes within one second. On a fast machine, the test sits idle for the full second even if the data finished importing earlier. When CI is under heavy load or the database responds slowly, the import may exceed one second and the assertion fails even though the system works properly.
 
-Tăng sleep lên năm hoặc mười giây chỉ làm test chậm hơn; nó không chứng minh công việc đã hoàn tất. Một khoảng dừng chỉ cho biết test thread đã ngừng chạy trong một khoảng thời gian. Nó không đồng bộ với thread xử lý nền, không xác nhận trạng thái hệ thống và không bảo đảm dữ liệu đã được ghi.
+Increasing the sleep to five or ten seconds only slows down the suite; it never proves the work finished. A sleep only guarantees the test thread paused for a fixed duration. It does not synchronize with background threads, inspect system state, or ensure data was persisted.
 
-| Cách chờ | Hành vi | Hạn chế |
+| Waiting Strategy | Behavior | Limitations |
 |---|---|---|
-| Thread.sleep(1000) | Dừng test thread trong một giây | Không kiểm tra trạng thái; có thể chờ thừa hoặc kiểm tra quá sớm |
-| Vòng lặp polling tự viết | Đọc lại điều kiện cho đến khi đúng | Dễ quên timeout, gây busy loop hoặc tạo thông báo lỗi kém |
-| Awaitility | Poll điều kiện với timeout và interval có cấu hình | Cần điều kiện an toàn khi gọi lặp và có thể quan sát được |
-| CountDownLatch / CompletableFuture | Chờ tín hiệu hoàn tất cụ thể | Cần có callback hoặc future đại diện đúng công việc |
+| Thread.sleep(1000) | Pauses the test thread for one second | Checks no state; either wastes time or asserts too early |
+| Hand-rolled polling loop | Re-reads condition until true | Easy to forget timeouts, create busy loops, or emit poor failure messages |
+| Awaitility | Polls a condition with configurable timeout and interval | Requires conditions safe for repeated calls and observable state |
+| CountDownLatch / CompletableFuture | Waits on a specific completion signal | Requires a callback or future representing the exact unit of work |
 
-Mục tiêu là đồng bộ với điều mà test cần xác nhận. Nếu cần biết import đã ghi đủ 100 bản ghi, hãy đợi trạng thái repository đạt 100. Nếu công việc phát ra callback hoàn tất, hãy chờ callback đó. Không chọn một con số thời gian rồi hy vọng tác vụ đã xong.
+The goal is synchronizing on what the test needs to verify. If you need to know the import persisted 100 records, wait until the repository count reaches 100. If the task fires a completion callback, wait on that callback. Never pick an arbitrary duration and hope the task is done.
 
-## 2. Chờ theo điều kiện là gì?
+## 2. What Is Condition-Based Waiting?
 
-Chờ theo điều kiện là lặp lại việc đánh giá một điều kiện cho đến khi điều kiện đúng hoặc hết thời gian cho phép. Test không cần biết chính xác tác vụ hoàn tất sau bao nhiêu mili giây.
+Condition-based waiting repeatedly evaluates a condition until it becomes true or a timeout expires. The test does not need to know the exact number of milliseconds the work takes.
 
-Ví dụ:
+Example:
 
 ~~~java
 import static java.util.concurrent.TimeUnit.SECONDS;
@@ -66,13 +66,13 @@ void importsCustomer() {
 }
 ~~~
 
-Test bắt đầu import rồi kiểm tra repository nhiều lần. Khi số lượng bản ghi đạt 100, Awaitility kết thúc ngay. Nếu điều kiện không đạt trong năm giây, test thất bại bằng timeout exception thay vì chờ vô hạn.
+The test starts the import and checks the repository repeatedly. Once the count hits 100, Awaitility exits immediately. If the condition is not met within five seconds, the test fails with a timeout exception instead of hanging forever.
 
-Điều kiện cần thể hiện chính xác kết quả cuối cùng mà test quan tâm. Một điều kiện như “thread đã chạy” hoặc “command đã trả về” có thể chưa đủ nếu mục tiêu là xác nhận dữ liệu đã được ghi hoặc message đã được xử lý.
+The condition should express the exact end state the test cares about. A condition such as "the thread started" or "the command returned" is insufficient when the goal is verifying that records were written or messages were processed.
 
-## 3. Awaitility và cách đọc điều kiện
+## 3. Awaitility and Condition Expressions
 
-Awaitility là thư viện Java hỗ trợ chờ có điều kiện trong test. Cấu trúc cơ bản:
+Awaitility is a Java library for condition-based waiting in tests. Basic structure:
 
 ~~~java
 await()
@@ -80,31 +80,31 @@ await()
         .until(() -> repository.count() == 100);
 ~~~
 
-Các thành phần:
+Building blocks:
 
-- **await():** bắt đầu một thao tác chờ.
-- **atMost(...):** giới hạn tổng thời gian chờ.
-- **until(...):** điều kiện boolean hoặc supplier/matcher cần đạt.
-- **pollInterval(...):** khoảng cách giữa các lần kiểm tra.
-- **pollDelay(...):** thời gian trì hoãn trước lần kiểm tra đầu tiên.
-- **untilAsserted(...):** chạy assertion lặp lại cho đến khi assertion thành công hoặc timeout.
+- **await():** begins a wait specification.
+- **atMost(...):** caps the total wait duration.
+- **until(...):** boolean condition or supplier/matcher to satisfy.
+- **pollInterval(...):** delay between consecutive checks.
+- **pollDelay(...):** initial delay before the first check.
+- **untilAsserted(...):** re-runs an assertion block until it passes or times out.
 
-Awaitility 4.x mặc định dùng timeout 10 giây và poll interval/poll delay 100 mili giây nếu không cấu hình khác. Trong test quan trọng, nên khai báo timeout rõ ràng để người đọc hiểu kỳ vọng của tác vụ và tránh phụ thuộc cấu hình mặc định. [Awaitility — Usage](https://github.com/awaitility/awaitility/wiki/Usage).
+Awaitility 4.x defaults to a 10-second timeout and 100-millisecond poll interval/poll delay unless configured otherwise. In critical tests, declare explicit timeouts so readers understand task expectations and avoid relying on implicit defaults. [Awaitility — Usage](https://github.com/awaitility/awaitility/wiki/Usage).
 
-### 3.1. Đợi bằng predicate
+### 3.1. Waiting with a Predicate
 
-Khi điều kiện đơn giản, dùng lambda trả về boolean:
+When the condition is simple, use a lambda returning boolean:
 
 ~~~java
 await().atMost(5, SECONDS)
         .until(() -> jobRepository.findStatus(jobId) == JobStatus.COMPLETED);
 ~~~
 
-Điều kiện chỉ trả true khi job đã hoàn tất. Nếu trạng thái có nhiều bước như CREATED, RUNNING, COMPLETED và FAILED, hãy đợi trạng thái kết thúc cụ thể theo mục tiêu của test.
+The condition returns true only once the job reaches completion. If statuses include multiple steps such as CREATED, RUNNING, COMPLETED, and FAILED, wait for the exact terminal status targeted by the test.
 
-### 3.2. Đợi bằng assertion
+### 3.2. Waiting with an Assertion
 
-Khi cần kiểm tra nhiều thuộc tính, dùng untilAsserted:
+When verifying multiple properties, use untilAsserted:
 
 ~~~java
 await().atMost(5, SECONDS).untilAsserted(() -> {
@@ -114,31 +114,31 @@ await().atMost(5, SECONDS).untilAsserted(() -> {
 });
 ~~~
 
-Mỗi lần assertion chưa đạt, Awaitility sẽ tiếp tục chờ và đánh giá lại cho đến timeout. Cách này thường dễ đọc hơn khi cần kiểm tra object hoặc nhiều giá trị liên quan.
+Whenever an assertion fails, Awaitility keeps waiting and retrying until the timeout expires. This style reads much more clearly when inspecting objects or multiple related values.
 
-### 3.3. Dùng method reference hoặc matcher
+### 3.3. Using Method References or Matchers
 
-Có thể tách supplier để tái sử dụng:
+You can separate the supplier for reuse:
 
 ~~~java
 await().atMost(5, SECONDS)
         .until(customerRepository::count, count -> count == 100);
 ~~~
 
-Nếu dự án dùng Hamcrest:
+If the project uses Hamcrest:
 
 ~~~java
 await().atMost(5, SECONDS)
         .until(customerRepository::count, is(100L));
 ~~~
 
-Chọn cách viết giúp điều kiện dễ hiểu và không lặp logic trong nhiều test.
+Choose the style that keeps conditions clear without duplicating logic across tests.
 
-## 4. Chọn timeout và poll interval
+## 4. Choosing Timeouts and Poll Intervals
 
-Timeout là giới hạn tối đa test chấp nhận chờ. Poll interval là khoảng thời gian giữa hai lần đánh giá điều kiện. Poll delay là thời gian trước lần đánh giá đầu tiên.
+The timeout is the maximum duration a test is willing to wait. The poll interval is the pause between evaluations. The poll delay is the wait before the first evaluation.
 
-Ví dụ:
+Example:
 
 ~~~java
 await()
@@ -149,19 +149,19 @@ await()
                 assertThat(jobRepository.isCompleted(jobId)).isTrue());
 ~~~
 
-Chọn các giá trị dựa trên đặc tính của hệ thống:
+Select values based on system characteristics:
 
-- Tác vụ nội bộ trong cùng JVM thường có thể dùng timeout ngắn.
-- Tác vụ qua message broker, database hoặc process bên ngoài cần tính đến độ trễ của dependency.
-- Poll interval quá nhỏ có thể tạo nhiều truy vấn và tăng tải.
-- Poll interval quá lớn làm test phát hiện điều kiện đạt chậm hơn.
-- Timeout quá ngắn gây lỗi giả khi CI tải cao; timeout quá dài làm lỗi thật mất nhiều thời gian mới được phát hiện.
+- In-JVM tasks can usually use short timeouts.
+- Tasks crossing message brokers, databases, or external processes must account for dependency latency.
+- Overly tiny poll intervals can generate excessive queries and extra load.
+- Overly large poll intervals delay test completion after the condition is met.
+- Overly short timeouts cause spurious CI failures under load; overly long timeouts delay feedback on real bugs.
 
-Không dùng một timeout rất lớn để che việc hệ thống không tiến triển. Nếu tác vụ dự kiến hoàn tất trong vài giây nhưng thường xuyên chạm timeout, hãy điều tra deadlock, dependency chậm hoặc lỗi xử lý nền.
+Never mask a stalled system behind an enormous timeout. If a task expected to finish in a couple of seconds routinely hits timeouts, investigate deadlocks, slow dependencies, or background processing bugs.
 
-### 4.1. Đặt tên cho thao tác chờ
+### 4.1. Naming the Wait Operation
 
-Khi test có nhiều điều kiện chờ, đặt alias để thông báo timeout dễ hiểu:
+When a test waits on multiple conditions, assign an alias so timeout errors are clear:
 
 ~~~java
 await()
@@ -171,21 +171,21 @@ await()
                 assertThat(importRepository.countByJob(jobId)).isEqualTo(100));
 ~~~
 
-Alias giúp xác định điều kiện nào hết thời gian khi test có nhiều lần await.
+Aliases pinpoint which wait timed out when a test contains several await blocks.
 
-### 4.2. Polling phải quan sát, không gây tác dụng phụ
+### 4.2. Polling Must Observe, Never Mutate
 
-Lambda trong until hoặc untilAsserted có thể được gọi nhiều lần. Không đặt hành động chỉ được phép chạy một lần trong lambda:
+The lambda inside until or untilAsserted may execute many times. Never place actions intended to run once inside the polling lambda:
 
 ~~~java
-// Sai: mỗi lần polling lại gửi thêm một request.
+// Wrong: each polling attempt sends another request.
 await().atMost(5, SECONDS).until(() -> {
     paymentService.charge(orderId);
     return paymentRepository.isPaid(orderId);
 });
 ~~~
 
-Thực hiện hành động một lần trước, sau đó chỉ quan sát trạng thái:
+Trigger the action once beforehand, then observe state only:
 
 ~~~java
 paymentService.charge(orderId);
@@ -194,13 +194,13 @@ await().atMost(5, SECONDS)
         .until(() -> paymentRepository.isPaid(orderId));
 ~~~
 
-Điều kiện nên nhẹ, có thể gọi lặp và không thay đổi trạng thái của hệ thống.
+Polling conditions should be lightweight, idempotent on repeated calls, and free of state mutations.
 
-## 5. Kiểm thử interactive shell session trong Spring Shell 3.4
+## 5. Testing Interactive Shell Sessions in Spring Shell 3.4
 
-Spring Shell 3.4 có test client hỗ trợ tạo interactive session. Test có thể khởi chạy shell, gửi chuỗi phím và kiểm tra màn hình sau khi shell xử lý input. Vì session có vòng lặp riêng, output có thể xuất hiện sau khi test gửi lệnh; đây là tình huống phù hợp để đợi theo điều kiện.
+Spring Shell 3.4 provides a test client supporting interactive sessions. Tests can boot the shell, send key sequences, and inspect the screen after the shell handles input. Because the session runs its own loop, output can arrive after the test writes input—making this a prime case for condition-based waiting.
 
-Ví dụ theo tài liệu Spring Shell 3.4.1:
+Example based on Spring Shell 3.4.1 documentation:
 
 ~~~java
 @ShellTest
@@ -231,15 +231,15 @@ class InteractiveShellTests {
 }
 ~~~
 
-Test đợi shell screen thể hiện prompt trước khi gửi command. Sau khi gửi help, test tiếp tục đợi output xuất hiện trên screen. Nó không giả định rằng shell luôn xử lý lệnh trong một khoảng thời gian cố định.
+The test waits for the shell screen to display the prompt before sending the command. After sending help, the test waits for output to appear on screen. It never assumes the shell finishes processing within a fixed sleep window.
 
-@DirtiesContext được dùng trong ví dụ để tạo context mới sau mỗi test method, tránh session tương tác còn trạng thái từ test trước ảnh hưởng test sau. Có thể chọn chiến lược quản lý context khác nếu test suite có cách đóng session và cô lập trạng thái phù hợp.
+@DirtiesContext is used in this example to rebuild the context after each test method, preventing interactive session state from previous tests from affecting subsequent tests. You can pick another context management strategy if your test suite cleanly closes sessions and isolates state.
 
-Tài liệu Spring Shell 3.4.1 dùng chính Awaitility để chờ output của interactive và non-interactive session. Xem [Spring Shell 3.4.1 — Testing Basics](https://docs.spring.io/spring-shell/reference/testing/basics.html).
+The Spring Shell 3.4.1 documentation itself uses Awaitility to wait on interactive and non-interactive session output. See [Spring Shell 3.4.1 — Testing Basics](https://docs.spring.io/spring-shell/reference/testing/basics.html).
 
-## 6. Kiểm thử command không tương tác trong Spring Shell 3.4
+## 6. Testing Non-Interactive Commands in Spring Shell 3.4
 
-Test non-interactive cũng có thể trả về session có màn hình được cập nhật sau khi runner xử lý command. Ví dụ tài liệu 3.4.1:
+Non-interactive tests can also return a session whose screen updates after the runner executes the command. Example from 3.4.1 documentation:
 
 ~~~java
 @ShellTest
@@ -262,13 +262,13 @@ class NonInteractiveShellTests {
 }
 ~~~
 
-Tên method nonInterative trong ví dụ API của tài liệu 3.4.1 được viết như vậy. Khi sử dụng, hãy đối chiếu đúng minor version và IDE autocomplete của dependency đang cài.
+The method name nonInterative is written that way in the 3.4.1 API example. When using it, check the exact minor version and IDE autocomplete for your installed dependency.
 
-Chờ output có ý nghĩa khi test đang tương tác với session bất đồng bộ. Nếu API thực thi command đã trả kết quả hoàn chỉnh đồng bộ, hãy assert trực tiếp thay vì thêm một lần chờ không cần thiết.
+Waiting for output makes sense when interacting with an asynchronous session. When an execution API already returns a complete result synchronously, assert directly instead of adding an unnecessary wait.
 
-## 7. Spring Shell 4.x: phân biệt command hoàn tất và tác vụ nền hoàn tất
+## 7. Spring Shell 4.x: Distinguishing Command Completion from Background Task Completion
 
-Spring Shell 4.0.3 cung cấp @ShellTest, ShellTestClient, ShellScreen, ShellAssertions và ShellInputProvider. Với command đồng bộ, ShellTestClient.sendCommand(...) thực thi command và trả về ShellScreen sau khi command kết thúc:
+Spring Shell 4.0.3 provides @ShellTest, ShellTestClient, ShellScreen, ShellAssertions, and ShellInputProvider. For synchronous commands, ShellTestClient.sendCommand(...) executes the command and returns ShellScreen once the command finishes:
 
 ~~~java
 @ShellTest
@@ -288,9 +288,9 @@ class CustomerCommandTests {
 }
 ~~~
 
-Trong trường hợp này, command trả kết quả đồng bộ nên assertion trên screen có thể thực hiện ngay sau sendCommand.
+In this case, the command returns its result synchronously, so screen assertions can run immediately after sendCommand.
 
-Tình huống khác là command chỉ gửi yêu cầu rồi trả về ngay:
+A different scenario arises when a command merely submits a request and returns right away:
 
 ~~~java
 @Command(command = "report refresh")
@@ -300,7 +300,7 @@ public String refreshReport(@Option String reportId) {
 }
 ~~~
 
-sendCommand chỉ bảo đảm command đã chạy và trả thông báo “Refresh started”. Nó không có nghĩa tác vụ refresh nền đã hoàn tất. Test cần đợi trạng thái report ở repository hoặc một điều kiện nghiệp vụ tương đương:
+sendCommand only proves the command executed and printed "Refresh started". It does not mean the background refresh job has finished. The test must still wait on report status in the repository or an equivalent business condition:
 
 ~~~java
 @ShellTest
@@ -326,15 +326,15 @@ class ReportCommandTests {
 }
 ~~~
 
-Điều kiện cuối kiểm tra kết quả công việc nền, không chỉ kiểm tra output của command. Đây là khác biệt quan trọng khi command khởi chạy một job, publish message hoặc giao việc cho executor.
+The final condition checks the background work's outcome rather than just the command's immediate output. That distinction is crucial whenever commands enqueue jobs, publish messages, or hand work off to an executor.
 
-Tài liệu Spring Shell 4.0.3: [Testing](https://docs.spring.io/spring-shell/reference/testing.html), [ShellTestClient API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/test/ShellTestClient.html).
+Spring Shell 4.0.3 documentation: [Testing](https://docs.spring.io/spring-shell/reference/testing.html), [ShellTestClient API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/test/ShellTestClient.html).
 
-## 8. Mô phỏng input bằng ShellInputProvider
+## 8. Simulating Input with ShellInputProvider
 
-Một command có thể yêu cầu người dùng nhập thêm dữ liệu sau khi command bắt đầu. Spring Shell 4.0.3 có ShellInputProvider để cung cấp input và password trong test.
+A command may prompt the user for additional data after starting. Spring Shell 4.0.3 provides ShellInputProvider to supply inputs and passwords in tests.
 
-Ví dụ command đọc input:
+Example command reading input:
 
 ~~~java
 @Bean
@@ -350,7 +350,7 @@ Command ask() {
 }
 ~~~
 
-Test cung cấp input:
+Test supplying input:
 
 ~~~java
 @Test
@@ -366,28 +366,28 @@ void readsInput() throws Exception {
 }
 ~~~
 
-ShellInputProvider giúp test tái hiện input tương tác mà không cần đọc từ bàn phím thật. Nếu command đọc nhiều giá trị hoặc password, thêm các giá trị theo thứ tự mà command yêu cầu. Không ghi password thật vào fixture hoặc log test.
+ShellInputProvider lets tests replay interactive input without reading from a physical keyboard. If a command reads multiple values or passwords, append values in the order requested by the command. Never put real passwords into test fixtures or logs.
 
-Nếu command khởi chạy tác vụ nền sau khi nhận input, việc input đã được cung cấp và command đã trả screen vẫn không chứng minh tác vụ nền hoàn tất. Tiếp tục đợi điều kiện nghiệp vụ sau lệnh gửi.
+If the command launches a background job after receiving input, supplying the input and receiving ShellScreen still do not prove the background job completed. Continue waiting on the downstream business condition after sendCommand returns.
 
-Tài liệu: [ShellInputProvider API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/test/ShellInputProvider.html) và [ShellInputProvider.Builder API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/test/ShellInputProvider.Builder.html).
+Documentation: [ShellInputProvider API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/test/ShellInputProvider.html) and [ShellInputProvider.Builder API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/test/ShellInputProvider.Builder.html).
 
-## 9. Khi nào dùng Awaitility, khi nào dùng tín hiệu hoàn tất?
+## 9. When to Use Awaitility vs Completion Signals?
 
-Polling không phải lựa chọn duy nhất. Nếu test kiểm soát được API bất đồng bộ và API cung cấp tín hiệu hoàn tất, chờ tín hiệu thường rõ ràng và ít truy vấn hơn.
+Polling is not the only option. When a test controls an asynchronous API that exposes a completion signal, waiting on the signal is clearer and generates fewer queries.
 
-| Tình huống | Cách chờ phù hợp |
+| Scenario | Suitable Waiting Approach |
 |---|---|
-| Đợi repository cập nhật sau message | Awaitility kiểm tra trạng thái repository |
-| Đợi output xuất hiện trên interactive screen | Awaitility kiểm tra ShellScreen |
-| Tác vụ trả CompletableFuture | future.get(timeout) hoặc assert future hoàn tất |
-| Worker báo hoàn tất qua callback | CountDownLatch hoặc CompletableFuture |
-| Đợi service ngoài chuyển trạng thái | Poll health/status endpoint với timeout và interval phù hợp |
-| Đợi một khoảng thời gian tối thiểu là hành vi cần kiểm thử | Dùng clock/scheduler giả nếu có thể; nếu không, kiểm tra thời lượng với timeout phù hợp |
+| Waiting for repository update after a message | Awaitility checking repository state |
+| Waiting for output on an interactive screen | Awaitility checking ShellScreen |
+| Operation returns a CompletableFuture | future.get(timeout) or assert future completion |
+| Worker signals completion via callback | CountDownLatch or CompletableFuture |
+| Waiting for an external service state change | Poll health/status endpoint with bounded timeout and interval |
+| Minimum elapsed duration is the behavior under test | Use a fake clock/scheduler if possible; otherwise verify duration with bounded timeouts |
 
 ### 9.1. CompletableFuture
 
-Nếu service trả về future, test có thể chờ chính future:
+If a service returns a future, the test can wait directly on that future:
 
 ~~~java
 CompletableFuture<ImportResult> result =
@@ -398,11 +398,11 @@ ImportResult completed = result.get(5, SECONDS);
 assertThat(completed.importedCount()).isEqualTo(100);
 ~~~
 
-get(timeout, unit) giới hạn thời gian chờ và ném TimeoutException nếu future chưa hoàn tất. Nếu future hoàn tất bằng exception, test nhận được ExecutionException và có thể kiểm tra nguyên nhân.
+get(timeout, unit) bounds the wait and throws TimeoutException if the future fails to complete. If the future completes exceptionally, the test receives an ExecutionException and can inspect the cause.
 
 ### 9.2. CountDownLatch
 
-Nếu API báo hoàn tất qua callback:
+If an API signals completion via callback:
 
 ~~~java
 CountDownLatch completed = new CountDownLatch(1);
@@ -412,15 +412,15 @@ importService.startImport("customers.csv", result -> completed.countDown());
 assertThat(completed.await(5, SECONDS)).isTrue();
 ~~~
 
-Latch giúp test chờ một sự kiện cụ thể. Nếu cần kiểm tra kết quả, lưu kết quả callback vào một cấu trúc thread-safe hoặc dùng future chứa kết quả.
+A latch lets the test wait for a concrete event. If you also need to inspect the callback payload, store it in a thread-safe structure or complete a future carrying the result.
 
-Không tạo latch chỉ để đợi một thời gian. Latch cần được giảm count khi sự kiện thật sự xảy ra.
+Never create a latch solely to wait out a fixed duration. A latch should only count down when the real event occurs.
 
-## 10. Đợi trạng thái ổn định, không chỉ đạt đúng một lần
+## 10. Waiting for Stable State, Not Just a Single Transient Match
 
-Một số điều kiện có thể đúng trong thời gian rất ngắn rồi thay đổi lại. Ví dụ, trạng thái worker chuyển READY trước khi một bước cleanup tiếp tục đặt nó về STOPPING. Nếu yêu cầu của test là trạng thái phải duy trì, chỉ đợi điều kiện đúng một lần là chưa đủ.
+Some conditions can hold true momentarily before changing again. For example, a worker transitions to READY before a cleanup step immediately moves it to STOPPING. If a test requires a state to remain stable, matching it once is insufficient.
 
-Awaitility 4.x có during(...) để xác nhận điều kiện được duy trì trong một khoảng thời gian nằm trong giới hạn tổng:
+Awaitility 4.x provides during(...) to confirm a condition stays true for a duration inside the overall timeout:
 
 ~~~java
 await()
@@ -430,13 +430,13 @@ await()
                 assertThat(service.health()).isEqualTo(Health.UP));
 ~~~
 
-Dùng cách này khi hợp đồng thật sự yêu cầu điều kiện ổn định trong khoảng thời gian. Không thêm during vào mọi test vì nó làm test phải chờ lâu hơn và có thể che mất một thiết kế test chưa đúng.
+Use this when the contract genuinely requires stability over a window. Do not add during to every test, as it lengthens test runs and can mask flawed test designs.
 
-Nếu trạng thái chỉ là một mốc chuyển tiếp, hãy lưu một terminal state hoặc event có thể truy vấn thay vì cố quan sát một giá trị thoáng qua bằng polling.
+If a state is merely a transient milestone, persist a queryable terminal state or event instead of trying to catch a fleeting value via polling.
 
-## 11. Xử lý điều kiện chưa sẵn sàng và exception tạm thời
+## 11. Handling Not-Yet-Ready States and Transient Exceptions
 
-Một số hệ thống trả exception trong giai đoạn khởi động hoặc trong khi dữ liệu chưa được tạo. Awaitility có thể bỏ qua một exception được xác định rõ trong lúc đánh giá điều kiện:
+Some systems throw exceptions during startup or before a record is created. Awaitility can ignore a clearly identified exception while evaluating the condition:
 
 ~~~java
 await()
@@ -445,9 +445,9 @@ await()
         .until(() -> repository.loadStatus(jobId) == JobStatus.COMPLETED);
 ~~~
 
-Chỉ bỏ qua exception mà test biết là trạng thái tạm thời và có thể phục hồi. Không dùng ignoreExceptions() cho tất cả exception nếu điều đó có thể che lỗi lập trình, lỗi kết nối vĩnh viễn hoặc lỗi dữ liệu.
+Only ignore exceptions that tests recognize as recoverable transient states. Never call ignoreExceptions() for all exceptions if doing so could hide programming bugs, permanent connection errors, or corrupted data.
 
-Nếu trạng thái chưa sẵn sàng được biểu diễn bằng Optional, null hoặc trạng thái PENDING, nên kiểm tra trực tiếp thay vì dùng exception làm tín hiệu:
+When a not-ready state is modeled via Optional, null, or a PENDING status, assert on that state directly instead of relying on exceptions as control signals:
 
 ~~~java
 await().atMost(5, SECONDS).untilAsserted(() -> {
@@ -457,19 +457,19 @@ await().atMost(5, SECONDS).untilAsserted(() -> {
 });
 ~~~
 
-## 12. Timeout phải làm test thất bại với thông tin hữu ích
+## 12. Timeouts Should Fail with Useful Diagnostics
 
-Timeout không nên chỉ cho biết “test chờ quá lâu”. Điều kiện cần đủ rõ để người đọc hiểu điều gì chưa xảy ra.
+A timeout should say more than "the test waited too long." The condition should make clear to readers what failed to happen.
 
-Nên:
+Best practices:
 
-- Đặt alias có ý nghĩa cho lần await.
-- Dùng assertion mô tả trạng thái mong đợi.
-- Đưa job ID, command hoặc resource ID vào thông báo khi phù hợp.
-- Giữ log của worker hoặc message consumer để điều tra.
-- Phân biệt timeout chờ kết quả với exception thực sự từ tác vụ.
+- Assign a descriptive alias to the await block.
+- Use assertions describing the expected state.
+- Include job IDs, command names, or resource IDs in messages where helpful.
+- Preserve worker or message consumer logs for diagnosis.
+- Distinguish waiting timeouts from actual task exceptions.
 
-Ví dụ:
+Example:
 
 ~~~java
 await()
@@ -481,34 +481,34 @@ await()
                         .isEqualTo(ReportStatus.READY));
 ~~~
 
-Khi timeout, kiểm tra trạng thái hiện tại và log của worker để biết công việc chưa được nhận, đang chạy, bị retry hay đã thất bại. Không tăng timeout một cách máy móc nếu điều kiện không bao giờ có khả năng đạt.
+On timeout, inspect the current state and worker logs to see whether the job was never picked up, is still running, is retrying, or failed. Never raise timeouts blindly when the condition can never be satisfied.
 
-## 13. Điều kiện polling phải thread-safe
+## 13. Polling Conditions Must Be Thread-Safe
 
-Awaitility đánh giá điều kiện trên thread do thư viện quản lý theo cấu hình. Nó không tự bảo đảm các biến được đọc có visibility hoặc synchronization đúng. Tài liệu Awaitility nhấn mạnh trách nhiệm đồng bộ thuộc về ứng dụng và test.
+Awaitility evaluates conditions on a library-managed thread according to its configuration. It does not automatically guarantee memory visibility or synchronization for variables being read. Awaitility's documentation emphasizes that thread synchronization remains the responsibility of the application and test.
 
-Nếu thread nền cập nhật một biến dùng chung, hãy dùng:
+When a background thread updates shared state, use:
 
-- AtomicInteger, AtomicBoolean hoặc cấu trúc atomic tương ứng.
-- ConcurrentHashMap hoặc collection thread-safe.
-- volatile cho trạng thái đơn giản khi phù hợp.
-- Future, latch hoặc cơ chế đồng bộ đã được thiết kế cho luồng đó.
-- Repository hoặc API đọc trạng thái có bảo đảm nhất quán phù hợp.
+- AtomicInteger, AtomicBoolean, or matching atomic types.
+- ConcurrentHashMap or thread-safe collections.
+- volatile for simple state flags where appropriate.
+- Futures, latches, or synchronization primitives designed for that flow.
+- Repositories or status APIs with proper consistency guarantees.
 
-Không dùng một ArrayList hoặc field thường được nhiều thread đọc/ghi mà không có đồng bộ rồi kỳ vọng Awaitility làm cho dữ liệu an toàn.
+Never let multiple threads read and write a plain ArrayList or unsynchronized field and expect Awaitility to make it thread-safe.
 
-Điều kiện polling cũng không nên sửa dữ liệu. Việc đọc trạng thái cần có tính lặp lại và không tạo ra race condition mới.
+Polling conditions must also avoid mutating data. Reading state should be repeatable without introducing new race conditions.
 
-## 14. Không dùng polling cho mọi bài toán thời gian
+## 14. Do Not Use Polling for Every Time-Based Problem
 
-Có những test cần kiểm tra một quy tắc thời gian cụ thể, ví dụ:
+Some tests verify explicit time-based rules, such as:
 
-- Một thao tác không được phép chạy trước thời điểm mở khóa.
-- Debounce phải chờ khoảng im lặng sau lần input cuối.
-- Retry chỉ được phép sau backoff.
-- Cache phải hết hạn sau TTL.
+- An action must not run before an unlock timestamp.
+- Debouncing must wait for a quiet period after the last input.
+- Retries are permitted only after a backoff interval.
+- Cache entries expire after a TTL.
 
-Nếu có thể, inject Clock, Scheduler hoặc TimeSource để test tiến thời gian giả lập mà không phải chờ thật:
+Whenever possible, inject Clock, Scheduler, or TimeSource so tests can advance simulated time without waiting in real time:
 
 ~~~java
 class TokenService {
@@ -524,106 +524,106 @@ class TokenService {
 }
 ~~~
 
-Test có thể dùng Clock cố định hoặc clock có thể điều khiển để kiểm tra trước/sau thời điểm hết hạn. Cách này nhanh và xác định hơn việc sleep cho đến khi TTL trôi qua.
+Tests can use a fixed or controllable Clock to test just before and after expiration. This is faster and far more deterministic than sleeping until a TTL elapses.
 
-Nếu mục tiêu là xác nhận một tác vụ bất đồng bộ cuối cùng hoàn tất, hãy đợi trạng thái cuối cùng. Nếu mục tiêu là xác nhận thời gian thực tế đã trôi qua hoặc một timer được kích hoạt đúng lúc, hãy kiểm soát clock/scheduler hoặc dùng kiểm thử thời gian có chủ đích.
+When the goal is confirming an asynchronous task eventually finishes, wait on the final state. When the goal is proving elapsed time or timer triggers, control the clock/scheduler or write targeted timing tests.
 
-## 15. Những lỗi thường gặp
+## 15. Common Pitfalls
 
-### Dùng Thread.sleep() trước mọi assertion
+### Calling Thread.sleep() Before Every Assertion
 
-Thay sleep bằng điều kiện có timeout. Nếu command đồng bộ và đã trả kết quả hoàn chỉnh, assert trực tiếp; nếu tác vụ nền còn chạy, đợi trạng thái nền.
+Replace sleeps with bounded condition waits. If a command runs synchronously and returns its full result, assert directly; if background work continues, wait on the background state.
 
-### Chờ output của command nhưng bỏ qua công việc nền
+### Waiting Only on Command Output While Ignoring Background Work
 
-Thông báo “Job started” chỉ chứng minh command đã khởi chạy job. Đợi trạng thái COMPLETED hoặc kết quả nghiệp vụ, không dừng ở output khởi chạy.
+A "Job started" message only proves the command launched the job. Wait for the COMPLETED status or business outcome rather than stopping at the launch message.
 
-### Timeout quá ngắn
+### Overly Short Timeouts
 
-Test có thể thất bại ngẫu nhiên trên CI. Chọn timeout dựa trên độ trễ hợp lý của dependency và quan sát lịch sử thời gian chạy.
+Tests can flake randomly in CI. Choose timeouts based on realistic dependency latency and observed execution times.
 
-### Timeout quá dài
+### Overly Long Timeouts
 
-Lỗi thật mất nhiều thời gian mới xuất hiện. Đặt timeout theo hợp đồng của test và cung cấp diagnostics.
+Genuine failures take too long to surface. Set timeouts matching the test contract and attach clear diagnostics.
 
-### Poll interval quá nhỏ
+### Overly Small Poll Intervals
 
-Test có thể tạo tải lớn lên database hoặc service. Chọn interval vừa đủ để phát hiện chuyển trạng thái mà không liên tục gọi hệ thống.
+Tests can hammer the database or service with queries. Choose an interval balanced to detect state changes without saturating the system.
 
-### Điều kiện polling thực hiện mutation
+### Polling Conditions Performing Mutations
 
-Lambda được gọi nhiều lần và có thể lặp tác động. Chuyển hành động ra ngoài await; lambda chỉ đọc trạng thái.
+The lambda runs repeatedly and can trigger duplicate side effects. Move mutating actions outside await; keep the lambda read-only.
 
-### Bỏ qua mọi exception
+### Ignoring Every Exception
 
-Lỗi thật có thể bị xem như trạng thái chưa sẵn sàng. Chỉ ignore exception tạm thời đã xác định.
+Real failures get masked as not-yet-ready states. Only ignore explicitly identified transient exceptions.
 
-### Đọc field không thread-safe
+### Reading Non-Thread-Safe Fields
 
-Test có thể không nhìn thấy cập nhật của thread nền hoặc gặp data race. Dùng atomic, concurrent collection, volatile hoặc cơ chế đồng bộ phù hợp.
+Tests can miss background thread updates or hit data races. Use atomics, concurrent collections, volatile fields, or proper synchronization.
 
-### Dùng Awaitility để đo performance chính xác
+### Using Awaitility for Accurate Performance Benchmarks
 
-Polling không phải công cụ benchmark độ trễ chính xác. Dùng công cụ đo hiệu năng phù hợp; Awaitility phục vụ kiểm tra điều kiện cuối cùng.
+Polling is not a precision latency benchmark tool. Use proper benchmarking tools for performance; Awaitility is for verifying eventual conditions.
 
-### Chờ điều kiện thoáng qua
+### Waiting on Fleeting Transient Conditions
 
-Polling có thể bỏ lỡ trạng thái chỉ tồn tại giữa hai lần kiểm tra. Hãy đợi terminal state, event bền vững hoặc dùng latch/future khi cần nhận đúng tín hiệu.
+Polling can miss a state that only exists between two poll checks. Wait on terminal states, durable events, or use a latch/future when capturing exact signals.
 
-## 16. Checklist cho test có tác vụ bất đồng bộ
+## 16. Checklist for Asynchronous Tests
 
-- [ ] Đã xác định test cần chờ command kết thúc hay tác vụ nền kết thúc.
-- [ ] Đã chọn điều kiện có thể quan sát và thể hiện đúng kết quả mong đợi.
-- [ ] Đã dùng timeout hữu hạn.
-- [ ] Poll interval phù hợp với tải của dependency.
-- [ ] Điều kiện polling chỉ đọc, không tạo side effect.
-- [ ] Điều kiện và dữ liệu chia sẻ giữa thread có đồng bộ/visibility đúng.
-- [ ] Chỉ bỏ qua exception tạm thời đã xác định.
-- [ ] Có thông tin job/resource ID trong assertion hoặc alias.
-- [ ] Với Spring Shell 3.4 interactive session, đã đợi output trên screen trước khi thao tác tiếp.
-- [ ] Với Spring Shell 4.x, đã phân biệt sendCommand hoàn tất với công việc nền hoàn tất.
-- [ ] Input bổ sung được mô phỏng bằng test input provider phù hợp.
-- [ ] Đã dùng latch/future khi có tín hiệu hoàn tất trực tiếp.
-- [ ] Đã cân nhắc fake clock/scheduler cho logic phụ thuộc thời gian.
-- [ ] Không dùng Awaitility như công cụ benchmark.
+- [ ] Distinguished whether the test needs to wait for command completion or background task completion.
+- [ ] Selected an observable condition representing the true expected outcome.
+- [ ] Applied a bounded timeout.
+- [ ] Tuned the poll interval to match dependency load.
+- [ ] Ensured polling conditions are read-only with zero side effects.
+- [ ] Verified proper synchronization and visibility for cross-thread shared state.
+- [ ] Ignored only explicitly identified transient exceptions.
+- [ ] Included job or resource IDs in assertions or wait aliases.
+- [ ] For Spring Shell 3.4 interactive sessions, waited for screen output before subsequent input.
+- [ ] For Spring Shell 4.x, separated sendCommand completion from background work completion.
+- [ ] Simulated supplementary input using an appropriate test input provider.
+- [ ] Used latches or futures when direct completion signals exist.
+- [ ] Considered fake clocks or schedulers for time-dependent logic.
+- [ ] Avoided using Awaitility as a benchmarking tool.
 
-## 17. Tự kiểm tra
+## 17. Self-Check
 
-**Câu 1.** Vì sao Thread.sleep(1000) không chứng minh tác vụ nền đã hoàn tất?
+**Question 1.** Why does Thread.sleep(1000) fail to prove a background task completed?
 
-**Gợi ý trả lời:** Nó chỉ dừng test thread trong một giây. Tốc độ xử lý có thể thay đổi và test không kiểm tra trạng thái của tác vụ.
+**Suggested answer:** It only pauses the test thread for one second. Processing speed varies, and the test never inspects the task's actual state.
 
-**Câu 2.** Khi nào nên dùng untilAsserted thay vì until?
+**Question 2.** When should you use untilAsserted instead of until?
 
-**Gợi ý trả lời:** Khi cần chạy một hoặc nhiều assertion cho đến khi tất cả đạt, ví dụ kiểm tra trạng thái và số lượng bản ghi.
+**Suggested answer:** When you need to evaluate one or more assertions until all pass, such as checking both job status and persisted record count.
 
-**Câu 3.** Trong Spring Shell 4.x, sendCommand trả về screen có nghĩa job nền đã hoàn tất không?
+**Question 3.** In Spring Shell 4.x, does sendCommand returning a screen mean a background job finished?
 
-**Gợi ý trả lời:** Không. Nó xác nhận command đã thực thi và trả screen; nếu command chỉ khởi chạy job, test phải đợi trạng thái nghiệp vụ của job.
+**Suggested answer:** No. It confirms the command executed and returned a screen; if the command merely launched a job, the test must wait separately for the job's business state.
 
-**Câu 4.** Vì sao lambda trong until không nên gọi mutation?
+**Question 4.** Why should a lambda inside until avoid mutating state?
 
-**Gợi ý trả lời:** Awaitility có thể gọi lambda nhiều lần; mutation có thể bị thực hiện lặp và làm thay đổi kết quả test.
+**Suggested answer:** Awaitility can invoke the lambda repeatedly; mutations would execute multiple times and corrupt test results.
 
-**Câu 5.** Khi API cung cấp CompletableFuture, nên chờ gì?
+**Question 5.** When an API returns a CompletableFuture, what should you wait on?
 
-**Gợi ý trả lời:** Chờ future bằng get với timeout hữu hạn hoặc kiểm tra trạng thái future; sau đó xác nhận kết quả.
+**Suggested answer:** Wait on the future using get with a bounded timeout or assert on future completion, then verify the result.
 
-**Câu 6.** Awaitility có tự bảo đảm thread safety cho biến được polling không?
+**Question 6.** Does Awaitility automatically guarantee thread safety for polled variables?
 
-**Gợi ý trả lời:** Không. Test và ứng dụng phải dùng atomic, volatile, concurrent collection hoặc cơ chế đồng bộ phù hợp.
+**Suggested answer:** No. Both the application and tests must use atomics, volatile fields, concurrent collections, or proper synchronization primitives.
 
-**Câu 7.** Khi cần kiểm tra TTL, cách nào có thể tốt hơn việc chờ thật?
+**Question 7.** When testing TTL expiration, what approach is often better than real waiting?
 
-**Gợi ý trả lời:** Inject Clock hoặc Scheduler để test điều khiển thời gian và kiểm tra trước/sau mốc hết hạn.
+**Suggested answer:** Inject a Clock or Scheduler so tests control time directly and verify behavior before and after expiration.
 
-## Kết luận
+## Conclusion
 
-Test nên chờ điều kiện cần xác nhận thay vì đoán một khoảng thời gian đủ dài. Awaitility giúp đợi trạng thái, assertion hoặc output đạt được trong timeout hữu hạn. Spring Shell 3.4 dùng cách này để kiểm tra interactive session và output bất đồng bộ; Spring Shell 4.x có ShellTestClient để thực thi command và trả ShellScreen, nhưng tác vụ nền do command khởi chạy vẫn cần được kiểm tra riêng.
+Tests should wait on the exact condition they verify rather than guessing a "long enough" sleep duration. Awaitility helps wait for states, assertions, or outputs within a bounded timeout. Spring Shell 3.4 uses this approach for interactive sessions and asynchronous output; Spring Shell 4.x provides ShellTestClient to run commands and return ShellScreen, while background jobs triggered by commands still require dedicated state checks.
 
-Khi có callback hoặc future, hãy chờ tín hiệu hoàn tất trực tiếp. Khi phải quan sát trạng thái bên ngoài, dùng polling có timeout, interval hợp lý và điều kiện chỉ đọc. Bảo đảm dữ liệu thread-safe, không bỏ qua exception quá rộng và cung cấp thông tin hữu ích khi timeout. Cách làm này giúp test nhanh hơn trên máy bình thường, ổn định hơn trên CI và chỉ thất bại khi điều kiện thực sự không đạt.
+When callbacks or futures are available, wait directly on the completion signal. When observing external state, use bounded polling with sensible intervals and read-only conditions. Ensure thread safety, avoid overly broad exception ignoring, and emit clear diagnostics on timeout. Doing so keeps tests fast on local machines, reliable in CI, and ensures failures occur only when expected conditions truly fail.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell 3.4.1 — Testing Basics](https://docs.spring.io/spring-shell/reference/testing/basics.html)
 - [Spring Shell 4.0.3 — Testing](https://docs.spring.io/spring-shell/reference/testing.html)

@@ -1,31 +1,31 @@
-# Bộ đếm nguyên tử theo khóa và phạm vi sử dụng
+# Key-Scoped Atomic Counters and Usage Boundaries
 
-Trong **Spring Data Couchbase**, nhiều nghiệp vụ cần tăng hoặc giảm một giá trị dùng chung: lượt truy cập, số yêu cầu đã xử lý, bộ cấp số tham chiếu hoặc thống kê theo từng tenant/ngày. Cách đọc giá trị bằng Repository rồi cộng một trong Java và `save(...)` lại có thể gây **lost update** khi hai request thực hiện đồng thời.
+In **Spring Data Couchbase**, many business workflows need to increment or decrement a shared value: page views, processed request counts, reference number generators, or per-tenant/daily statistics. Reading the value via Repository, adding one in Java, and calling `save(...)` again can cause a **lost update** when two requests execute concurrently.
 
-Couchbase Java SDK cung cấp **KV atomic counter** qua `collection.binary().increment(...)` và `decrement(...)`. Server xử lý mỗi thao tác tăng/giảm nguyên tử trên **một counter document được xác định bằng key trong một collection**. Đây là công cụ đơn giản và hữu ích, nhưng có phạm vi bảo đảm cụ thể.
+The Couchbase Java SDK provides **KV atomic counters** through `collection.binary().increment(...)` and `decrement(...)`. The server handles each increment/decrement atomically on **a counter document identified by key within a collection**. This is a simple and useful tool, but it has specific guarantee boundaries.
 
-**Một phép tăng nguyên tử không mặc nhiên bảo đảm một business event được tính đúng một lần, không tạo ra dãy ID không có lỗ hổng, không bảo đảm quota hay số dư, không giao dịch đồng thời với document khác và không cung cấp bộ đếm nguyên tử toàn cầu giữa các datacenter XDCR hai chiều.**
+**An atomic increment does not automatically guarantee that a business event is counted exactly once, does not produce a gapless ID sequence, does not enforce quotas or balances, does not execute in a transaction with another document, and does not provide a global atomic counter across bidirectional XDCR datacenters.**
 
-Bài thuộc chương **Mở rộng bằng SDK** của module **SPRING_DATA_COUCHBASE**: xây dựng tầng truy cập Couchbase bằng document mapping, Repository, `CouchbaseTemplate`, SQL++, thiết kế bucket/scope/collection, TTL, CAS, giao dịch và reactive API để bảo đảm hiệu năng, nhất quán và khả năng vận hành.
+This lesson belongs to the **Extending with the SDK** chapter of the **SPRING_DATA_COUCHBASE** module: building a Couchbase data access layer with document mapping, Repository, `CouchbaseTemplate`, and SQL++, while designing buckets/scopes/collections, TTL, CAS, transactions, and reactive APIs for performance, consistency, and operability.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích atomicity ở cấp document key và những giới hạn vượt ngoài một key.
-2. Sử dụng `BinaryCollection.increment` và `decrement`, đọc `CounterResult.content()`.
-3. Phân biệt `initial` với `delta`, kể cả khi nhiều writer cùng tạo key.
-4. Xử lý unsigned 64-bit, giới hạn Java `long`, việc giảm về 0 và wrap-around.
-5. Phân biệt **counter document non-JSON** và **counter field trong JSON** bằng `mutateIn`.
-6. Chọn đúng cơ chế cho metrics, sequence, quota, inventory, thống kê materialized và dữ liệu cần transaction.
-7. Thiết kế key theo tenant, khoảng thời gian, shard và phạm vi cluster.
-8. Hiểu expiry chỉ áp dụng khi tạo counter qua counter operation, cùng tác động của durability và timeout.
-9. Đối phó retry ambiguous, duplicate event, idempotency và lệch dữ liệu nguồn.
-10. Viết SDK adapter được Spring quản lý, phiên bản reactive và integration test đồng thời.
+1. Explain atomicity at the document-key level and its limits beyond a single key.
+2. Use `BinaryCollection.increment` and `decrement`, and read `CounterResult.content()`.
+3. Distinguish `initial` from `delta`, including when multiple writers create the key concurrently.
+4. Handle unsigned 64-bit values, Java `long` limits, clamping at 0 on decrement, and wrap-around.
+5. Distinguish a **non-JSON counter document** from a **counter field inside JSON** updated with `mutateIn`.
+6. Choose the right mechanism for metrics, sequences, quotas, inventory, materialized statistics, and transactional data.
+7. Design keys by tenant, time window, shard, and cluster scope.
+8. Understand that expiry only applies when creating a counter via counter operations, along with the impact of durability and timeouts.
+9. Handle ambiguous retries, duplicate events, idempotency, and source-data drift.
+10. Write a Spring-managed SDK adapter, a reactive variant, and concurrent integration tests.
 
-## 2. Race condition của vòng đọc–cộng–ghi
+## 2. Race Condition in the Read–Add–Write Loop
 
-Giả sử document JSON có:
+Suppose a JSON document contains:
 
 ~~~json
 {
@@ -34,37 +34,37 @@ Giả sử document JSON có:
 }
 ~~~
 
-Hai request cùng muốn tăng lượt xem:
+Two requests simultaneously want to increment the view count:
 
 ~~~text
-Thời điểm      Request A               Request B
+Time           Request A               Request B
 ----------     --------------------    ---------------------
-T0             đọc views = 10
-T1                                     đọc views = 10
-T2             tính 10 + 1 = 11
-T3                                     tính 10 + 1 = 11
-T4             ghi views = 11
-T5                                     ghi views = 11
+T0             read views = 10
+T1                                     read views = 10
+T2             compute 10 + 1 = 11
+T3                                     compute 10 + 1 = 11
+T4             write views = 11
+T5                                     write views = 11
 
-Kỳ vọng: 12
-Kết quả khi ghi đè vô điều kiện: 11
+Expected: 12
+Result on unconditional overwrite: 11
 ~~~
 
-Đổi `repository.findById(...)` và `save(...)` sang SDK `get(...)` rồi `upsert(...)` **không tự làm thao tác nguyên tử**. Vấn đề không nằm ở kiểu API, mà là việc kiểm tra và cập nhật bị tách thành nhiều bước không có điều kiện cạnh tranh.
+Switching `repository.findById(...)` and `save(...)` to SDK `get(...)` then `upsert(...)` **does not make the operation atomic**. The problem is not the API style—it is that reading and updating are split into multiple steps without a concurrency guard.
 
-Các cơ chế thay thế:
+Alternative mechanisms:
 
-| Cơ chế | Đơn vị thao tác | Khi nào phù hợp |
+| Mechanism | Unit of Operation | When It Fits |
 | --- | --- | --- |
-| KV `binary().increment` | Toàn bộ **counter document** | Giá trị số độc lập, tăng/giảm theo key |
-| `mutateIn` increment | Field số trong **một JSON document** | Cần giữ thêm metadata ở cùng document |
-| Replace kèm CAS | Một document | Có điều kiện “chỉ ghi nếu phiên bản chưa đổi” |
-| Transaction | Nhiều thao tác/document trong phạm vi hỗ trợ | Bất biến cần nguyên tử qua nhiều đối tượng |
-| SQL++ `COUNT` | Tập row đang khớp query | Muốn đếm hiện trạng dữ liệu theo bộ lọc |
+| KV `binary().increment` | Entire **counter document** | Standalone numeric value incremented/decremented by key |
+| `mutateIn` increment | Numeric field inside **one JSON document** | Metadata must live in the same document |
+| Replace with CAS | Single document | Condition "write only if version has not changed" |
+| Transaction | Multiple operations/documents within supported scope | Invariant must hold atomically across multiple objects |
+| SQL++ `COUNT` | Rows currently matching a query | Counting live dataset state by filter |
 
-## 3. “Nguyên tử theo khóa” nghĩa là gì?
+## 3. What Does "Atomic per Key" Mean?
 
-Một counter có địa chỉ:
+A counter has an address:
 
 ~~~text
 Cluster/deployment
@@ -75,29 +75,29 @@ Cluster/deployment
                      └── Value: 142
 ~~~
 
-Các thao tác đồng thời vào **cùng document key, trong cùng collection và cùng miền writer của cluster** được server thực hiện nguyên tử theo semantics KV counter.
+Concurrent operations targeting **the same document key, in the same collection, within the same cluster writer domain** are executed atomically by the server under KV counter semantics.
 
-Những điều **không** suy ra từ đó:
+Things that do **not** follow from this:
 
-- Increment trên hai key khác nhau không tự thành một transaction chung.
-- Increment counter rồi insert Order là hai thay đổi độc lập nếu không có transaction/phối hợp.
-- Timeout không cho biết chắc server đã tăng hay chưa.
-- Retry cùng event có thể tạo thêm một lần tăng.
-- Hai collection cùng chuỗi key có hai counter độc lập.
-- Key hết hạn TTL rồi tạo lại không giữ lịch sử cũ.
-- Hai clusters ghi cùng key rồi đồng bộ XDCR không tạo phép cộng toàn cục nguyên tử.
+- Incrementing two different keys does not automatically form a shared transaction.
+- Incrementing a counter and inserting an Order are two independent changes without a transaction or coordination.
+- A timeout does not tell you whether the server incremented the counter or not.
+- Retrying the same event can produce an extra increment.
+- Two collections sharing the same key string hold two independent counters.
+- A key that expires via TTL and is recreated does not retain its old history.
+- Two clusters writing the same key and syncing via XDCR do not perform a global atomic addition.
 
-Phân biệt **atomicity của một mutation**, **durability của mutation**, **idempotency của một command** và **snapshot của một tập dữ liệu**. Chúng giải quyết những câu hỏi khác nhau.
+Distinguish **atomicity of a single mutation**, **durability of a mutation**, **idempotency of a command**, and **snapshot of a dataset**. They answer different questions.
 
-## 4. KV counter document không phải JSON entity
+## 4. A KV Counter Document Is Not a JSON Entity
 
-Một KV counter lưu giá trị số theo định dạng đặc biệt (ASCII numeric):
+A KV counter stores a numeric value in a special format (ASCII numeric):
 
 ~~~text
 142
 ~~~
 
-Nó **không phải** JSON object như:
+It is **not** a JSON object like:
 
 ~~~json
 {
@@ -106,19 +106,19 @@ Nó **không phải** JSON object như:
 }
 ~~~
 
-Điều đó có nghĩa:
+This means:
 
-- Không coi counter là entity Spring Data Couchbase có `@Document`/`@Id`/`@Version` như bình thường.
-- Không ghi `repository.save(new CounterEntity(...))` vào cùng key rồi mong `binary().increment` tiếp tục hoạt động.
-- Không kỳ vọng SQL++ có thể index/query counter non-JSON theo các field như document JSON.
-- Nếu cần thêm tenant, tên metric, timestamp và nhiều số đếm **trong body**, cân nhắc JSON document với sub-document counter.
-- Nên có collection `shop.metrics.counters` riêng, tránh trùng đường ghi với `Customer`, `Order` và converter.
+- Do not treat a counter as an ordinary Spring Data Couchbase entity with `@Document`/`@Id`/`@Version`.
+- Do not call `repository.save(new CounterEntity(...))` on the same key and expect `binary().increment` to keep working.
+- Do not expect SQL++ to index or query non-JSON counters by fields the way it does JSON documents.
+- If you need tenant, metric name, timestamp, and multiple counts **in the body**, consider a JSON document with sub-document counters.
+- Use a dedicated collection such as `shop.metrics.counters` to avoid mixing write paths with `Customer`, `Order`, and converters.
 
-Repository/`CouchbaseTemplate` vẫn là lựa chọn phù hợp cho entity JSON. Java SDK direct counter là trường hợp mở rộng thấp tầng khi cần một thao tác KV chuyên biệt.
+Repository/`CouchbaseTemplate` remain the right choice for JSON entities. Direct Java SDK counters are a low-level extension when a specialized KV operation is needed.
 
-## 5. Sử dụng `Cluster` do Spring quản lý
+## 5. Using the Spring-Managed `Cluster`
 
-Ví dụ Spring Boot/Spring Data đã tạo bean `Cluster` dùng chung. SDK adapter lấy đúng collection:
+Assume Spring Boot/Spring Data already creates a shared `Cluster` bean. The SDK adapter obtains the proper collection:
 
 ~~~java
 import com.couchbase.client.java.Cluster;
@@ -136,17 +136,17 @@ public final class CounterSdkAdapter {
                 .collection("counters");
     }
 
-    // Các method dùng counters.binary().
+    // Methods using counters.binary().
 }
 ~~~
 
-Trong production, tên bucket/scope/collection nên được lấy từ **trusted application configuration**, không hard-code rải rác hoặc để client chọn tùy ý.
+In production, bucket/scope/collection names should come from **trusted application configuration**, not scattered hard-coded strings or arbitrary client input.
 
-Không gọi `Cluster.connect(...)` trong mỗi request, không đóng `Cluster.disconnect()` trong một method nghiệp vụ và không tạo client thứ hai khi Repository/Template đã có hạ tầng được Spring quản lý. Với multi-cluster có chủ đích, cần bean `@Qualifier` và ownership/lifecycle tường minh.
+Do not call `Cluster.connect(...)` per request, do not call `Cluster.disconnect()` inside a business method, and do not create a second client when Repository/Template already have Spring-managed infrastructure. In intentional multi-cluster setups, use `@Qualifier` beans and explicit ownership/lifecycle.
 
-## 6. Tăng một counter đã tồn tại
+## 6. Incrementing an Existing Counter
 
-SDK có `BinaryCollection` thông qua `Collection.binary()`:
+The SDK exposes `BinaryCollection` through `Collection.binary()`:
 
 ~~~java
 import com.couchbase.client.java.Collection;
@@ -161,11 +161,11 @@ public long incrementExisting(
 }
 ~~~
 
-Giả sử giá trị cũ là 41. Nếu mutation thành công, `result.content()` trả **42**, tức giá trị **sau** phép tăng.
+Suppose the previous value is 41. If the mutation succeeds, `result.content()` returns **42**, i.e., the value **after** the increment.
 
-Nếu document key chưa tồn tại và không có `initial`, thao tác có thể trả `DocumentNotFoundException`. Nó không tự tạo counter 1 trong mọi trường hợp.
+If the document key does not yet exist and no `initial` is provided, the operation can throw `DocumentNotFoundException`. It does not automatically initialize the counter to 1 in all cases.
 
-Muốn cộng một lượng cụ thể:
+To add a specific amount:
 
 ~~~java
 import static com.couchbase.client.java.kv.IncrementOptions.incrementOptions;
@@ -186,11 +186,11 @@ public long addExisting(
 }
 ~~~
 
-Giới hạn `amount <= 1000` chỉ là **ví dụ chính sách ứng dụng**, không phải giới hạn SDK. Nếu key cũ là 100 và `delta(5)`, giá trị mới là 105.
+The `amount <= 1000` check is only an **example application policy**, not an SDK limit. If the existing value is 100 and `delta(5)` is passed, the new value is 105.
 
-## 7. `initial` không phải `delta` của lần gọi đầu
+## 7. `initial` Is Not the `delta` of the First Call
 
-Để tạo counter khi key thiếu:
+To create the counter when the key is missing:
 
 ~~~java
 long result = counters.binary().increment(
@@ -201,29 +201,29 @@ long result = counters.binary().increment(
         .content();
 ~~~
 
-Semantics quan trọng:
+Key semantics:
 
-- **Key chưa tồn tại:** counter được tạo bằng **giá trị `initial`**; `delta` không cộng thêm vào `initial` ngay trong lần tạo.
-- **Key đã tồn tại:** `initial` bị bỏ qua; `delta` được cộng vào giá trị hiện tại.
-- Việc tạo và tăng của các writer cùng key do server xử lý với semantics counter nguyên tử.
+- **Key does not exist:** the counter is created with the **`initial` value**; `delta` is not added on top of `initial` during creation.
+- **Key already exists:** `initial` is ignored; `delta` is added to the current value.
+- Creation and incrementing across concurrent writers on the same key are handled by the server with atomic counter semantics.
 
-| Trước khi gọi | `initial` | `delta` | Kết quả |
+| Before Call | `initial` | `delta` | Result |
 | --- | ---: | ---: | --- |
-| Key chưa có | 1 | 1 | **1** |
-| Đang có 1 | 1 | 1 | **2** |
-| Đang có 2 | 1 | 1 | **3** |
-| Key chưa có | 100 | 5 | **100** |
-| Đang có 100 | 100 | 5 | **105** |
-| Key chưa có | 0 | 1 | **0**, không phải 1 |
-| Key chưa có, không truyền initial | — | 1 | Lỗi không tìm thấy document |
+| Key missing | 1 | 1 | **1** |
+| Currently 1 | 1 | 1 | **2** |
+| Currently 2 | 1 | 1 | **3** |
+| Key missing | 100 | 5 | **100** |
+| Currently 100 | 100 | 5 | **105** |
+| Key missing | 0 | 1 | **0**, not 1 |
+| Key missing, no initial passed | — | 1 | Document not found error |
 
-Nếu mỗi request đại diện một sự kiện mới và counter chưa có, `initial(1)` là cách đơn giản để sự kiện đầu tiên được tính. Nếu muốn một mốc ban đầu cố định 100, hãy chủ động chọn `initial(100)` theo nghiệp vụ.
+If each request represents a new event and the counter does not exist yet, `initial(1)` is a simple way to ensure the first event is counted. If you want a fixed starting baseline of 100, choose `initial(100)` intentionally per business rules.
 
-**Đừng dùng “check exists → insert → increment”** như giải pháp tạo counter mặc định: nó gây race không cần thiết. Khi cần kiểm soát điều kiện khởi tạo đặc biệt, thiết kế rõ các trường hợp key tồn tại, tạo đồng thời và yêu cầu nhất quán.
+**Do not use "check exists → insert → increment"** as the default counter-creation pattern: it introduces unnecessary races. When special initialization conditions must be controlled, explicitly design for existing keys, concurrent creation, and consistency requirements.
 
-## 8. Giảm bằng `decrement`
+## 8. Decrementing with `decrement`
 
-Ví dụ:
+Example:
 
 ~~~java
 import static com.couchbase.client.java.kv.DecrementOptions.decrementOptions;
@@ -234,63 +234,63 @@ long after = counters.binary().decrement(
     .content();
 ~~~
 
-Nếu giá trị cũ là 10, giá trị mới là 7.
+If the old value was 10, the new value is 7.
 
-**KV full-document counter là unsigned**, không âm. Nếu giảm dưới 0, kết quả **được chặn tại 0**. Ví dụ giảm 5 từ 2 không trả -3, cũng không tự báo “không đủ 5 suất” theo nghĩa nghiệp vụ.
+**KV full-document counters are unsigned** and non-negative. Decrementing below 0 **clamps the result at 0**. For example, subtracting 5 from 2 does not return -3, nor does it automatically report "fewer than 5 slots remaining" in business terms.
 
-Vì vậy `decrement(delta=5)` không thể dùng trực tiếp như một thao tác “trừ năm sản phẩm nếu còn đủ”. Muốn giữ bất biến tồn kho, quota hoặc số dư, cần **conditional mutation** được thực thi nguyên tử với điều kiện.
+Therefore `decrement(delta=5)` cannot be used directly as a "deduct 5 items if enough remain" operation. Preserving inventory, quota, or balance invariants requires an atomic **conditional mutation**.
 
-`DecrementOptions` có thể dùng `initial(...)` để khởi tạo khi key thiếu. Như với increment, initial áp dụng ở lúc tạo; delta áp dụng khi key đã có. Hãy xác định rõ thiếu counter là lỗi, 0, hay một mốc khởi tạo hợp lệ.
+`DecrementOptions` can accept `initial(...)` to initialize a missing key. Just as with increment, `initial` applies at creation time while `delta` applies when the key already exists. Define clearly whether a missing counter should be an error, 0, or a valid baseline.
 
-## 9. Unsigned 64-bit và Java `long`
+## 9. Unsigned 64-Bit and Java `long`
 
-Giá trị KV counter Couchbase có miền:
+Couchbase KV counter values span:
 
 ~~~text
 0 ... 18446744073709551615
     = 0 ... (2^64 - 1)
 ~~~
 
-Java `long` lại là **signed 64-bit**:
+Java `long`, however, is **signed 64-bit**:
 
 ~~~text
 -9223372036854775808 ... 9223372036854775807
 ~~~
 
-`CounterResult.content()` trả `long`. Nếu giá trị unsigned vượt `Long.MAX_VALUE`, biểu diễn signed trong Java có thể trông như giá trị âm. Có thể định dạng bằng:
+`CounterResult.content()` returns `long`. If the unsigned value exceeds `Long.MAX_VALUE`, its signed representation in Java can appear negative. You can format it via:
 
 ~~~java
 long rawBits = result.content();
 String asUnsigned = Long.toUnsignedString(rawBits);
 ~~~
 
-Nhưng không nên để hệ thống định danh nghiệp vụ phụ thuộc khả năng giải mã unsigned đó mà không thiết kế toàn bộ JSON/API/database path tương ứng.
+However, business identifier systems should not depend on decoding unsigned bits unless the entire JSON/API/database path is designed for it.
 
-Một khác biệt quan trọng khác:
+Another crucial distinction:
 
-- KV full-document `decrement` **không âm**, chặn tại 0.
-- KV full-document `increment` có thể **wrap-around** khi vượt giá trị tối đa unsigned 64-bit.
-- Số sau wrap có thể quay về thấp, gây trùng ID nếu key dùng cấp định danh.
+- KV full-document `decrement` is **non-negative**, clamping at 0.
+- KV full-document `increment` can **wrap around** when exceeding the maximum unsigned 64-bit value.
+- Post-wrap numbers drop back to low values, causing ID collisions if the key allocates identifiers.
 
-Nếu sản phẩm cần sequence lâu dài, chủ động giới hạn miền an toàn (thường không vượt `Long.MAX_VALUE` ở Java), giám sát ngưỡng và thiết kế phương án thay thế trước khi xảy ra wrap. Không “xử lý” overflow bằng cách reset counter đang được dùng để cấp ID.
+If a product requires long-lived sequences, proactively cap the safe range (typically below `Long.MAX_VALUE` in Java), monitor thresholds, and plan a replacement strategy before wrap-around happens. Never "fix" overflow by resetting a counter that is still allocating IDs.
 
-## 10. CAS và atomic increment giải quyết hai việc khác nhau
+## 10. CAS and Atomic Increment Solve Different Problems
 
-Đối với yêu cầu “tăng thêm một đơn vị”, counter không cần vòng get–replace có CAS:
+For the requirement "increment by one," a counter does not need a CAS get–replace loop:
 
 ~~~java
 long next = counters.binary().increment(key).content();
 ~~~
 
-Ngược lại, yêu cầu “tăng **chỉ nếu** vẫn còn dưới quota” không được bảo vệ chỉ bởi atomic increment.
+Conversely, the requirement "increment **only if** still under quota" is not protected by atomic increment alone.
 
-`CounterResult` kế thừa thông tin mutation như CAS, nhưng **không vì thế mà `binary().increment(...)` là một thao tác có điều kiện CAS của nghiệp vụ**. CAS dùng để kiểm tra rằng phiên bản document chưa đổi trước khi replace/mutate.
+`CounterResult` inherits mutation metadata such as CAS, but **that does not make `binary().increment(...)` a business-level CAS-conditional operation**. CAS checks that a document's version has not changed before a replace or mutation.
 
-Với JSON document, Spring Data `@Version` hoặc SDK `replaceOptions().cas(expected)` có thể giúp tránh lost update ở mức document. Chúng không tự giữ atomicity khi nghiệp vụ cần cập nhật **nhiều document**.
+With JSON documents, Spring Data `@Version` or SDK `replaceOptions().cas(expected)` can prevent lost updates at the single-document level. They do not automatically preserve atomicity when business rules require updating **multiple documents**.
 
-## 11. Counter ở field JSON bằng sub-document mutation
+## 11. Counter in a JSON Field via Sub-Document Mutation
 
-Nếu số đếm cần nằm chung với metadata:
+If the count must live alongside metadata:
 
 ~~~json
 {
@@ -301,7 +301,7 @@ Nếu số đếm cần nằm chung với metadata:
 }
 ~~~
 
-Dùng `mutateIn` với `MutateInSpec.increment`:
+Use `mutateIn` with `MutateInSpec.increment`:
 
 ~~~java
 import com.couchbase.client.java.Collection;
@@ -321,37 +321,37 @@ public long incrementViews(
 }
 ~~~
 
-Lệnh này tăng field `views` trên server mà không thực hiện một full-document read–modify–replace trong Java.
+This command increments the `views` field on the server without performing a full-document read–modify–replace in Java.
 
-Các điểm cần biết:
+Things to know:
 
-1. Document này là **JSON**, không phải full-document binary counter.
-2. `"views"` là JSON field name/path thực tế, không nhất thiết giống tên property Java nếu có `@Field`.
-3. Nhiều sub-document mutation specs trong **một** `mutateIn` có semantics nguyên tử **một document**.
-4. Nếu field chưa có, việc tạo field/parent path có quy tắc cụ thể của sub-document API; cần kiểm thử schema.
-5. Không dùng `mutateIn` trên một counter document non-JSON như thể nó có field JSON.
-6. SDK raw mutation không tự chạy auditing/lifecycle converter của Spring Data.
-7. Nếu Repository còn full-replace cùng document, dùng CAS/`@Version` phù hợp để tránh ghi đè thay đổi của SDK.
+1. This document is **JSON**, not a full-document binary counter.
+2. `"views"` is the actual JSON field name/path, which may differ from the Java property name if `@Field` is used.
+3. Multiple sub-document mutation specs in **one** `mutateIn` execute with **single-document** atomic semantics.
+4. If the field does not exist yet, field/parent path creation follows specific sub-document API rules; test your schema.
+5. Never run `mutateIn` on a non-JSON counter document as though it had JSON fields.
+6. Raw SDK mutations do not automatically execute Spring Data auditing/lifecycle converters.
+7. If Repository also performs full replaces on the same document, use CAS/`@Version` properly to avoid overwriting SDK updates.
 
-## 12. KV counter và sub-document counter có miền số khác nhau
+## 12. KV Counters and Sub-Document Counters Have Different Numeric Ranges
 
-| Khía cạnh | KV counter | Sub-document JSON counter |
+| Aspect | KV Counter | Sub-Document JSON Counter |
 | --- | --- | --- |
-| Lệnh | `binary().increment/decrement` | `mutateIn(...increment/decrement...)` |
-| Body | Scalar non-JSON | JSON object |
-| Miền | Unsigned 64-bit | Signed 64-bit theo semantics sub-document |
-| Giảm dưới 0 | Chặn về 0 | Có thể âm trong miền hợp lệ |
-| Overflow | Có thể wrap | Lỗi khi vượt miền cho phép |
-| Field metadata cùng body | Không | Có |
-| Mapping entity | Không nên coi là entity JSON | Có thể map JSON, nhưng raw SDK không tự dùng converter |
-| Kết quả | `CounterResult.content()` | `MutateInResult.contentAs(index, ...)` |
-| Nhiều thay đổi trong một document | Không theo cấu trúc field | Có thể kết hợp sub-doc specs |
+| Command | `binary().increment/decrement` | `mutateIn(...increment/decrement...)` |
+| Body | Non-JSON scalar | JSON object |
+| Range | Unsigned 64-bit | Signed 64-bit per sub-document semantics |
+| Decrement below 0 | Clamped to 0 | Can become negative within valid range |
+| Overflow | Can wrap around | Error when exceeding allowed range |
+| Metadata fields in same body | No | Yes |
+| Entity mapping | Should not be treated as a JSON entity | Can map JSON, though raw SDK does not auto-run converters |
+| Result | `CounterResult.content()` | `MutateInResult.contentAs(index, ...)` |
+| Multiple updates in one document | Not structured by fields | Can combine multiple sub-doc specs |
 
-Sub-document counter có các quy tắc giới hạn signed và lỗi overflow/underflow cần đọc theo phiên bản SDK. Không tự thay một loại counter bằng loại khác rồi kỳ vọng kết quả âm/overflow giữ nguyên.
+Sub-document counters have signed bounds and overflow/underflow errors you must check for your SDK version. Never swap one counter type for another and expect negative or overflow behavior to stay identical.
 
-## 13. KV counter không phải SQL++ `COUNT(1)`
+## 13. A KV Counter Is Not SQL++ `COUNT(1)`
 
-Muốn đếm số Order đang ở trạng thái PAID:
+To count Orders currently in `PAID` status:
 
 ~~~sql
 SELECT COUNT(1) AS totalPaidOrders
@@ -360,28 +360,28 @@ WHERE o.tenantId = $tenantId
   AND o.status = "PAID";
 ~~~
 
-Câu `COUNT` tính trên **dữ liệu nguồn đang khớp predicate** theo khả năng index và scan consistency của query. Nó không đọc một counter materialized mà ứng dụng duy trì.
+The `COUNT` query computes over **source data matching the predicate** subject to the query's index and scan consistency. It does not read a materialized counter maintained by the application.
 
-Một counter được cập nhật bằng event:
+An event-updated counter:
 
 ~~~text
 paid-count::tenant-01 = 178392
 ~~~
 
-có thể khác `COUNT(1)` nếu:
+can differ from `COUNT(1)` if:
 
-- Event bị mất hoặc đến trễ.
-- Event bị xử lý hai lần.
-- Order chuyển khỏi PAID nhưng không decrement.
-- Có order bị xóa/TTL mà counter không điều chỉnh.
-- Counter bị xóa/reset hoặc thay đổi writer.
-- Data query và counter được đọc ở hai thời điểm khác nhau.
+- Events are lost or arrive late.
+- Events are processed twice.
+- An Order transitions out of `PAID` without decrementing.
+- An Order is deleted or expires via TTL without adjusting the counter.
+- The counter is deleted, reset, or modified by another writer.
+- The data query and counter are read at two different moments.
 
-Không nói KV counter “đếm đúng hơn” chỉ vì mutation nguyên tử. Nó cho biết **giá trị hiện tại của chính counter key**. Sự phù hợp với dataset là trách nhiệm của kiến trúc duy trì counter.
+Do not claim a KV counter "counts more accurately" just because its mutation is atomic. It tells you **the current value of that counter key**. Staying accurate relative to the dataset is the responsibility of the counter-maintenance architecture.
 
-## 14. Dùng counter làm sequence ID: chỉ khi chấp nhận được khoảng trống
+## 14. Using Counters as Sequence IDs: Only When Gaps Are Acceptable
 
-Ví dụ cấp số tham chiếu Order:
+Example Order reference allocator:
 
 ~~~java
 import static com.couchbase.client.java.kv.IncrementOptions.incrementOptions;
@@ -405,50 +405,50 @@ public String allocateOrderRef(
 }
 ~~~
 
-`tenantId` cần validation và xuất phát từ authenticated context. Trong ví dụ này, quy tắc ID đơn giản chỉ để minh họa; production phải kiểm soát encoding, separator và chính sách sequence.
+`tenantId` requires validation and must originate from an authenticated context. In this example, the simple ID rule is illustrative only; production code must control encoding, separators, and sequence policy.
 
-Điều cần chấp nhận:
+What you must accept:
 
-- Request cấp được số nhưng tạo Order thất bại → **mất một số**.
-- Client timeout sau increment và xin số lại → có thể cấp thêm một số.
-- Một số đã cấp không đồng nghĩa một entity đã tồn tại.
-- Không dùng TTL cho sequence phải tồn tại lâu dài.
-- Không reset, restore hoặc wrap counter khi hệ thống còn cấp ID trên cùng miền.
-- Dùng `insert` khi tạo Order theo ID mới để phát hiện trùng, thay vì `upsert` ghi đè document cũ.
+- A request allocates a number but creating the Order fails → **a number is lost**.
+- A client times out after the increment and requests a new number → an extra number may be allocated.
+- An allocated number does not prove an entity actually exists.
+- Never apply TTL to a sequence that must persist long-term.
+- Never reset, restore, or wrap a counter while the system continues allocating IDs in that space.
+- Use `insert` when creating the Order under the new ID to detect collisions rather than `upsert` overwriting an old document.
 
-Nếu chỉ cần ID duy nhất mà không cần thứ tự liên tiếp, UUID/ULID có thể phù hợp hơn vì không tạo hot counter key tập trung.
+If you only need unique IDs without sequential ordering, UUID/ULID may fit better because they avoid a centralized hot counter key.
 
-### Dãy số không hở là yêu cầu khác
+### Gapless Sequences Are a Different Requirement
 
 ~~~text
 increment(order-seq) -> 105
-insert(order::105)   -> lỗi
+insert(order::105)   -> error
 increment(order-seq) -> 106
 ~~~
 
-Số 105 bị hở là **hành vi có thể xảy ra**, không phải bug atomic counter. Để đáp ứng quy định số chứng từ đặc biệt, cần đặc tả nghiệp vụ và cơ chế phát số/ghi nhận có thể kiểm chứng; một KV counter đơn lẻ không tự cung cấp điều đó.
+Skipping 105 is **expected possible behavior**, not an atomic-counter bug. Satisfying strict sequential document-numbering regulations requires a dedicated business specification and auditable allocation/recording mechanism; a standalone KV counter does not provide that on its own.
 
-## 15. Quota/tồn kho: không dùng increment rồi kiểm tra
+## 15. Quotas and Inventory: Never Increment Then Check
 
-Giả sử quota là 100 và counter `used=99`:
+Suppose quota is 100 and counter `used=99`:
 
 ~~~java
 long after = counters.binary().increment(key).content();
 
 if (after > 100) {
-    // Đã tăng quá giới hạn rồi.
+    // Already incremented past the limit.
 }
 ~~~
 
-Nếu hai request đồng thời, chỉ kiểm tra sau increment không ngăn counter vượt quota. Decrement “bù” sau khi phát hiện vượt có thể thất bại, bị retry hoặc đan xen với request khác.
+With two concurrent requests, checking only after incrementing does not stop the counter from exceeding the quota. A compensating decrement after detecting overflow can fail, be retried, or interleave with other requests.
 
-Tương tự, `decrement` từ 2 xuống 0 khi yêu cầu trừ 5 không chứng minh hệ thống còn đủ năm sản phẩm.
+Similarly, calling `decrement` from 2 down to 0 when attempting to deduct 5 does not prove five units were available.
 
-Yêu cầu **“chỉ cập nhật nếu điều kiện vẫn đúng”** cần conditional mutation được thực hiện atomically trong cùng document hoặc transaction/phương án khác nếu liên quan nhiều document.
+The requirement **"update only if the condition still holds"** needs an atomic conditional mutation on the same document, or a transaction/alternative design if multiple documents are involved.
 
-## 16. Mẫu CAS cho quota trong một JSON document
+## 16. CAS Pattern for Quotas in a Single JSON Document
 
-Thay counter non-JSON bằng document JSON:
+Replace the non-JSON counter with a JSON document:
 
 ~~~json
 {
@@ -458,7 +458,7 @@ Thay counter non-JSON bằng document JSON:
 }
 ~~~
 
-Ví dụ CAS loop có giới hạn thử:
+Example bounded-retry CAS loop:
 
 ~~~java
 import com.couchbase.client.core.error.CasMismatchException;
@@ -494,29 +494,29 @@ public boolean reserveOne(
                     replaceOptions().cas(current.cas()));
             return true;
         } catch (CasMismatchException conflict) {
-            // Writer khác thắng; thử đọc lại trạng thái mới.
+            // Another writer won; re-read the new state.
         }
     }
     throw new IllegalStateException("Quota too contended");
 }
 ~~~
 
-Đối với **một JSON document**, replace chỉ thành công nếu CAS vẫn khớp phiên bản đã đọc. Nếu writer khác cập nhật trước, code đọc lại và kiểm tra quota trên dữ liệu mới.
+For **a single JSON document**, `replace` succeeds only if CAS still matches the read version. If another writer updated first, the loop re-reads and checks the quota against the latest data.
 
-Nhưng nếu cần vừa giữ quota **vừa tạo Invitation document**, đó là bất biến **hai document**. CAS loop này vẫn không tạo transaction cho Invitation; cần idempotency/transaction hoặc thiết kế khác.
+However, if you must both reserve quota **and create an Invitation document**, that is a **two-document** invariant. This CAS loop still does not make creating the Invitation transactional; you need idempotency, a transaction, or another design.
 
-Khi replace full document, chú ý TTL, schema, auditing, quyền tenant và mọi writer Spring Data khác. Không lặp vô hạn khi CAS mismatch và không nuốt lỗi timeout/quyền như một CAS conflict bình thường.
+When replacing a full document, account for TTL, schema, auditing, tenant permissions, and any other Spring Data writers. Do not retry infinitely on CAS mismatch, and do not swallow timeout or permission errors as ordinary CAS conflicts.
 
-## 17. TTL: thời hạn counter áp dụng lúc tạo
+## 17. TTL: Counter Expiry Applies at Creation Time
 
-Ví dụ một key đếm lượt truy cập theo ngày:
+Example of a daily page-view counter key:
 
 ~~~text
 visits::tenant-01::2026-11-25
 visits::tenant-01::2026-11-26
 ~~~
 
-SDK có thể đặt expiry:
+The SDK can set expiry:
 
 ~~~java
 import java.time.Duration;
@@ -531,33 +531,33 @@ long dayCount = counters.binary().increment(
     .content();
 ~~~
 
-**Quan trọng:** Theo SDK `IncrementOptions`, `expiry(...)` được áp dụng khi counter **mới được tạo**. Nếu key **đã tồn tại**, option expiry bị bỏ qua và thời hạn hiện có được giữ. Increment không tự biến TTL thành “8 ngày kể từ lần tăng gần nhất”.
+**Important:** Per SDK `IncrementOptions`, `expiry(...)` applies when the counter is **newly created**. If the key **already exists**, the expiry option is ignored and the existing expiration is kept. Increment does not automatically turn TTL into "8 days from the latest increment."
 
-Hệ quả:
+Consequences:
 
-1. TTL có thể tính từ thời điểm key được tạo, không phải từ đầu ngày báo cáo.
-2. Nếu cần hết hạn tại một mốc cố định, cân nhắc `expiry(Instant)` theo phiên bản hỗ trợ.
-3. Late event sau khi key đã hết hạn có thể **tạo lại** counter từ initial, mất giá trị cũ.
-4. Bucket/collection `maxTTL` và các operation khác có thể ảnh hưởng expiry.
-5. Nếu cần đổi TTL của counter đã tồn tại, xem API `touch` phù hợp; không trông chờ increment làm mới.
-6. Không dùng TTL trên counter cấp số lâu dài nếu reset làm mất tính duy nhất.
+1. TTL may count from when the key was created, not from the start of the reporting day.
+2. If expiration must occur at a fixed timestamp, consider `expiry(Instant)` where supported by your version.
+3. Late events arriving after key expiration can **recreate** the counter from `initial`, losing the prior value.
+4. Bucket/collection `maxTTL` and other operations can affect effective expiry.
+5. If you need to change the TTL of an existing counter, inspect the appropriate `touch` API rather than expecting increment to refresh it.
+6. Never put TTL on long-lived ID sequence counters if expiration/reset would break uniqueness.
 
-Với `DecrementOptions.expiry(...)` cũng cần hiểu caveat tương tự khi counter đã tồn tại.
+`DecrementOptions.expiry(...)` carries the same caveat when the counter already exists.
 
-## 18. Time bucket phải có định nghĩa nghiệp vụ
+## 18. Time Buckets Must Have a Business Definition
 
-Key `2026-11-25` có thể chỉ ngày UTC hoặc ngày theo timezone cửa hàng. Hai nghĩa khác nhau khi sự kiện xảy ra sát nửa đêm.
+The key `2026-11-25` might mean UTC date or store-local date. Those two meanings diverge for events near midnight.
 
-Nên quy định:
+Define explicitly:
 
-- Dùng timestamp event hay timestamp xử lý?
-- Chọn timezone nào, ví dụ `UTC` hay `Asia/Ho_Chi_Minh`?
-- Chấp nhận sự kiện đến trễ trong bao lâu?
-- Event sau thời hạn đóng sổ có được làm thay đổi counter cũ không?
-- Khi đổi chính sách timezone, có thêm version của key schema không?
-- Có bao nhiêu ngày dữ liệu phải được giữ trước khi TTL dọn?
+- Do you bucket by event timestamp or processing timestamp?
+- Which timezone applies—for example, `UTC` or `Asia/Ho_Chi_Minh`?
+- How long are late-arriving events accepted?
+- Should an event arriving after period close modify an old counter?
+- When changing timezone policy, do you version the key schema?
+- How many days of data must be retained before TTL cleanup?
 
-Ví dụ key format:
+Example key format:
 
 ~~~text
 metric :: tenant-id :: yyyy-MM-dd :: timezone/version
@@ -565,11 +565,11 @@ metric :: tenant-id :: yyyy-MM-dd :: timezone/version
 visits::tenant-01::2026-11-25::UTC
 ~~~
 
-Không dùng timezone mặc định của server bất kỳ để phân loại ngày trong hệ thống nhiều instance có timezone khác nhau. Cần phân biệt **TTL dọn dữ liệu** với **quy tắc event-time của phép đếm**.
+Do not rely on an arbitrary server's default timezone for date bucketing in multi-instance deployments across timezones. Distinguish **data-cleanup TTL** from **event-time counting rules**.
 
-## 19. Durability làm mạnh hơn xác nhận ghi, không thêm transaction
+## 19. Durability Strengthens Write Acknowledgment, Not Transactions
 
-KV counter hỗ trợ durability option:
+KV counters support durability options:
 
 ~~~java
 import com.couchbase.client.java.durability.DurabilityLevel;
@@ -584,55 +584,55 @@ long next = counters.binary().increment(
     .content();
 ~~~
 
-`DurabilityLevel.MAJORITY` là yêu cầu xác nhận sao chép theo semantics durable writes, có thể tăng latency/chi phí.
+`DurabilityLevel.MAJORITY` requires replication acknowledgment per durable write semantics, which can increase latency and cost.
 
-Không đồng nhất:
+Do not conflate guarantees:
 
-| Thuộc tính | Atomic counter tự bảo đảm? |
+| Property | Automatically Guaranteed by Atomic Counter? |
 | --- | --- |
-| Hai increments cùng key không bị lost update như get–upsert | Có trong phạm vi single-cluster KV operation |
-| Đạt mức durability yêu cầu | Theo option và kết quả mutation |
-| Counter và Order cùng commit | Không |
-| Business request retry không bị tính hai lần | Không |
-| Không có gap trong số sequence | Không |
-| Không mất dữ liệu trong mọi thảm họa/restore | Không |
-| Giữa hai datacenter XDCR luôn cùng tổng | Không |
+| Two increments on same key do not lose updates like get–upsert | Yes, within single-cluster KV operation scope |
+| Reaches requested durability level | Per option and mutation outcome |
+| Counter and Order commit together | No |
+| Retried business request is not counted twice | No |
+| No gaps in sequence numbers | No |
+| Zero data loss across all disasters/restores | No |
+| Identical sum across two XDCR datacenters | No |
 
-Khi chọn durability, đo p95/p99 latency và xử lý lỗi/timeout ambiguous. Nếu một counter mang giá trị kế toán hoặc ID quan trọng, còn cần phương án backup/restore, audit và đối soát, không chỉ tăng durability.
+When enabling durability, measure p95/p99 latency and handle ambiguous errors/timeouts. If a counter carries accounting values or critical IDs, you also need backup/restore plans, auditing, and reconciliation—not merely higher durability.
 
-## 20. Timeout và retry: mutation nguyên tử vẫn có thể bị nhân đôi
+## 20. Timeouts and Retries: An Atomic Mutation Can Still Be Doubled
 
-Kịch bản:
+Scenario:
 
 ~~~text
-Client gửi increment(+1).
-Server tăng 40 -> 41 thành công.
-Phản hồi bị mất / client timeout.
-Client không biết thao tác đã thực hiện hay chưa.
-Client retry increment(+1).
-Server có thể tăng 41 -> 42.
+Client sends increment(+1).
+Server increments 40 -> 41 successfully.
+Response is lost / client times out.
+Client does not know whether the operation executed.
+Client retries increment(+1).
+Server may increment 41 -> 42.
 ~~~
 
-Mỗi phép tăng độc lập **đều nguyên tử**, nhưng **một logical event đã bị tính hai lần**.
+Each individual increment **is atomic**, yet **one logical event has been counted twice**.
 
-Phải tách:
+Separate outcomes cleanly:
 
-- **Success:** nhận `CounterResult` và giá trị mới.
-- **Failure rõ ràng trước mutation:** đánh giá retry theo nguyên nhân.
-- **Ambiguous timeout:** không thể suy ra chưa tăng; retry mù nguy hiểm.
-- **Durability ambiguity:** trạng thái mutation chưa chắc đạt yêu cầu; cần chính sách đối soát.
+- **Success:** received `CounterResult` and the new value.
+- **Clear failure before mutation:** evaluate retry based on cause.
+- **Ambiguous timeout:** cannot assume the increment did not happen; blind retry is dangerous.
+- **Durability ambiguity:** uncertain whether the mutation reached required durability; apply a reconciliation policy.
 
-Đừng dùng `onErrorResume(... -> Mono.just(0L))` hay `catch (Exception) { return 0; }` để giấu sự bất định: trả 0 có thể khiến downstream tin nhầm đây là số thật.
+Never use `onErrorResume(... -> Mono.just(0L))` or `catch (Exception) { return 0; }` to mask uncertainty: returning 0 misleads downstream consumers into thinking 0 is the real count.
 
-### Khi cần exactly-once theo business event
+### When Business-Event Exactly-Once Is Required
 
-Cần idempotency key/event ID và trạng thái đã xử lý được lưu bền vững. Nếu phải cập nhật event marker **và** counter ở hai document, chuỗi “kiểm tra marker rồi increment” **không nguyên tử**; có race/partial failure.
+You need an idempotency key/event ID and durably persisted processing state. If you must update an event marker **and** a counter across two documents, "check marker then increment" is **not atomic** and suffers from races/partial failures.
 
-Cân nhắc transaction/thiết kế event log và materialized view có deduplication, hoặc xử lý lại từ nguồn có khả năng đối soát. Exactly-once ở cấp nghiệp vụ phức tạp hơn atomicity của một phép tăng.
+Consider transactions, or an event-log and deduplicated materialized-view design, or reprocessing from a reconcilable source. Business-level exactly-once is harder than atomicity of a single increment.
 
-## 21. Một counter được duy trì từ dữ liệu nguồn có thể bị lệch
+## 21. A Counter Maintained from Source Data Can Drift
 
-Giả sử `paid-count::tenant-01` tăng khi Order chuyển sang PAID. Có hai thao tác:
+Suppose `paid-count::tenant-01` increments when an Order becomes `PAID`. There are two operations:
 
 ~~~text
 Order.status -> PAID
@@ -640,59 +640,59 @@ Order.status -> PAID
               +--> Increment paid-count
 ~~~
 
-Nếu không có cơ chế phối hợp:
+Without coordination:
 
-- Lưu Order thành công nhưng increment thất bại → thiếu.
-- Increment thành công nhưng lưu Order thất bại → thừa.
-- Duplicate event → thừa.
-- Chuyển PAID sang CANCELLED không decrement → thừa.
-- TTL/xóa Order không phản ánh vào counter → lệch.
-- Late event làm counter trễ so với trạng thái hiện tại.
+- Saving Order succeeds while increment fails → undercount.
+- Increment succeeds while saving Order fails → overcount.
+- Duplicate event → overcount.
+- Transitioning `PAID` to `CANCELLED` without decrementing → overcount.
+- Order TTL/deletion not reflected in counter → drift.
+- Late events leave the counter lagging behind current state.
 
-Một dashboard chấp nhận eventual consistency có thể dùng materialized counter và định kỳ **reconciliation** bằng SQL++ `COUNT(1)`/aggregation trên dữ liệu nguồn.
+A dashboard accepting eventual consistency can use a materialized counter with periodic **reconciliation** via SQL++ `COUNT(1)`/aggregation over source data.
 
-Nếu số liệu phục vụ thanh toán/kiểm kê yêu cầu mạnh, phải thiết kế source-of-truth, outbox/transaction/idempotency và lịch sử thay đổi phù hợp. Counter per key không tự trở thành sổ cái.
+If metrics drive billing or strict inventory, design an appropriate source of truth, outbox/transaction/idempotency, and change history. A per-key counter does not turn into a ledger on its own.
 
-## 22. XDCR: đừng ghi cùng counter tại hai datacenter
+## 22. XDCR: Do Not Write the Same Counter in Two Datacenters
 
-Couchbase XDCR có thể đồng bộ document giữa các clusters. Nhưng **hai clusters ghi cùng một counter key đồng thời không biến hai increments thành phép cộng toàn cục**.
+Couchbase XDCR replicates documents between clusters. However, **two clusters concurrently writing the same counter key do not combine two increments into a global addition**.
 
-Ví dụ:
+Example:
 
 ~~~text
-Cluster A có x = 10
-Cluster B có x = 10
+Cluster A has x = 10
+Cluster B has x = 10
 
-A increment x -> 11
-B increment x -> 11
+A increments x -> 11
+B increments x -> 11
 
-XDCR đồng bộ: không bảo đảm x cuối = 12.
+XDCR syncs: final x = 12 is not guaranteed.
 ~~~
 
-Mô hình an toàn hơn:
+Safer patterns:
 
-1. Chọn **single-writer** cho mỗi miền counter quan trọng.
-2. Hoặc tách key theo datacenter, ví dụ `visits::dc-a` và `visits::dc-b`, rồi tổng hợp kết quả theo chính sách.
-3. Thiết kế failover để tránh hai writers cùng cấp số trong thời gian chuyển vùng.
-4. Không dùng sequence per-key active-active cho ID phải duy nhất toàn cục nếu chưa có điều phối bổ sung.
+1. Designate a **single-writer** per critical counter domain.
+2. Or split keys by datacenter—for example `visits::dc-a` and `visits::dc-b`—and aggregate totals per policy.
+3. Design failover carefully so two writers do not allocate numbers simultaneously during region switchover.
+4. Never use active-active per-key sequences for globally unique IDs without additional coordination.
 
-**Atomic per-key trong một cluster không suy ra atomic global counter xuyên XDCR.**
+**Per-key atomicity within one cluster does not imply a global atomic counter across XDCR.**
 
-## 23. Hot key: một khóa không scale vô hạn
+## 23. Hot Keys: One Key Does Not Scale Infinitely
 
-Nếu mọi request đều gọi:
+If every request calls:
 
 ~~~text
 increment("visits::global")
 ~~~
 
-thì toàn bộ lưu lượng mutation tập trung lên **một key**. Có thể xuất hiện queueing, latency tail cao, timeout hoặc áp lực lên node/vBucket phục vụ key đó.
+all mutation traffic concentrates on **one key**. Queueing, high tail latency, timeouts, or pressure on the node/vBucket owning that key can follow.
 
-Không có một ngưỡng increments/giây chung cho mọi deployment. Phải đo thực tế theo topology, replication, durability, network và tải khác.
+There is no universal increments/second threshold valid across all deployments. Measure on your actual topology, replication, durability, network, and concurrent load.
 
-### Sharded counters
+### Sharded Counters
 
-Phân phối event lên nhiều key:
+Spread events across multiple keys:
 
 ~~~text
 visits::global::shard-00
@@ -701,21 +701,21 @@ visits::global::shard-01
 visits::global::shard-31
 ~~~
 
-Mỗi event tăng một shard, khi đọc tổng thì cộng các shard.
+Each event increments one shard; reading the total sums the shards.
 
-**Đổi lại:**
+**Tradeoffs:**
 
-- Có thể tăng throughput ghi do giảm hot key.
-- Đọc tổng phải thực hiện nhiều KV gets hoặc đường aggregate được thiết kế.
-- Không có snapshot nguyên tử của mọi shard chỉ bằng việc đọc tuần tự.
-- Chuyển số shard cần version/migration policy.
-- Timeout, duplicate event, XDCR và độ đúng vẫn phải xử lý.
+- Can raise write throughput by relieving hot-key contention.
+- Reading the total requires multiple KV gets or a dedicated aggregation path.
+- Sequential reads across shards do not produce an atomic point-in-time snapshot.
+- Changing the shard count requires a versioning/migration policy.
+- Timeouts, duplicate events, XDCR, and correctness still require handling.
 
-Chỉ sharding khi có benchmark chứng minh hot key là nút thắt, thay vì mặc định thêm phức tạp.
+Shard only when benchmarks prove a hot key is the bottleneck rather than adding complexity prematurely.
 
-## 24. Key design và multi-tenancy
+## 24. Key Design and Multi-Tenancy
 
-Một cấu trúc thường dùng:
+A common structure:
 
 ~~~text
 type :: tenant :: time-window :: optional-shard
@@ -726,22 +726,22 @@ order-seq::tenant-01
 likes::post-abc123
 ~~~
 
-Quy tắc:
+Rules:
 
-- Tenant lấy từ **authenticated context**, không tin nguyên chuỗi client gửi.
-- Chuẩn hóa các key components, delimiter, Unicode và độ dài UTF-8.
-- Không cho phép client chọn tùy ý bucket/scope/collection.
-- Không đưa PII/secret vào key và logs nếu không cần.
-- Định nghĩa rõ ngày theo timezone nào.
-- Chọn collection riêng để phân quyền và lifecycle counters khi hợp lý.
-- Bổ sung validation/rate limit cho endpoint tăng số, đặc biệt nếu số dùng cho billing/quota.
-- Phân biệt cùng chuỗi ID trong hai collections là hai document khác nhau.
+- Take the tenant from the **authenticated context**—never trust raw client-supplied strings.
+- Normalize key components, delimiters, Unicode, and UTF-8 byte lengths.
+- Never allow clients to pick arbitrary buckets/scopes/collections.
+- Omit PII/secrets from keys and logs unless strictly required.
+- Explicitly define which timezone governs date keys.
+- Use a dedicated collection to isolate RBAC permissions and counter lifecycles where appropriate.
+- Add validation and rate limiting on incrementing endpoints, especially when counts affect billing or quotas.
+- Remember that identical key strings in two collections are two distinct documents.
 
-Biết counter key **không đồng nghĩa** có quyền increment/decrement key đó. SDK credential của service có thể có RBAC rộng; application phải áp dụng authorization theo tenant và nghiệp vụ.
+Knowing a counter key **does not mean** the caller is authorized to increment or decrement it. The service's SDK credentials may have broad RBAC; the application must enforce tenant and business authorization.
 
-## 25. SDK adapter sau domain port
+## 25. SDK Adapter Behind a Domain Port
 
-Không phát tán `BinaryCollection` và tên collection vào controller. Tạo port thể hiện ý định:
+Do not scatter `BinaryCollection` and collection names into controllers. Define a port expressing intent:
 
 ~~~java
 public interface VisitCounterPort {
@@ -772,8 +772,8 @@ public final class CouchbaseVisitCounterAdapter
 
     @Override
     public long recordVisit(String tenantId, String dayUtc) {
-        // Minh họa: tenantId và dayUtc đã được xác thực,
-        // chuẩn hóa tại application boundary.
+        // Illustrative: tenantId and dayUtc have already been authenticated
+        // and normalized at the application boundary.
         String key = "visits::" + tenantId + "::" + dayUtc;
 
         return counters.binary().increment(
@@ -784,13 +784,13 @@ public final class CouchbaseVisitCounterAdapter
 }
 ~~~
 
-Đây là ví dụ cấu trúc, chưa phải endpoint production đầy đủ: cần auth, key-validation, expiry, durability, timeout, monitoring và chính sách retry.
+This is a structural example, not a complete production endpoint: add authorization, key validation, expiry, durability, timeouts, monitoring, and retry policy.
 
-Lợi ích: mọi nơi dùng cùng initial/key format, đổi thiết kế sharding dễ hơn, unit test có thể mock port và integration test tập trung vào Couchbase thật.
+Benefits: every caller shares the same `initial` and key format, changing sharding strategy is easier, unit tests can mock the port, and integration tests target real Couchbase.
 
-## 26. Reactive atomic counter
+## 26. Reactive Atomic Counters
 
-Java SDK có API reactive trên collection:
+The Java SDK exposes a reactive API on the collection:
 
 ~~~java
 import com.couchbase.client.java.Collection;
@@ -811,25 +811,25 @@ public Mono<Long> recordVisitReactive(
 }
 ~~~
 
-`Mono<Long>` phát giá trị counter sau mutation nếu thành công. Reactive không thay đổi tính nguyên tử của server và **không bổ sung idempotency**.
+`Mono<Long>` emits the post-mutation counter value on success. Reactive execution does not alter server atomicity and **does not add idempotency**.
 
-### Tránh blocking trong WebFlux
+### Avoid Blocking in WebFlux
 
 ~~~java
-// SAI: Mono.just thực thi biểu thức blocking ngay lúc tạo Mono.
+// WRONG: Mono.just executes the blocking expression eagerly when creating the Mono.
 Mono<Long> bad = Mono.just(
         counters.binary().increment(key).content());
 ~~~
 
 ~~~java
-// SAI trong event-loop: block một thao tác reactive.
+// WRONG on the event loop: blocking a reactive operation.
 Long bad = counters.reactive().binary()
         .increment(key)
         .map(result -> result.content())
         .block();
 ~~~
 
-Nếu cần nhiều mutations:
+If multiple mutations are needed:
 
 ~~~java
 Flux.fromIterable(counterKeys)
@@ -838,227 +838,227 @@ Flux.fromIterable(counterKeys)
                 16);
 ~~~
 
-`flatMap(..., 16)` giới hạn số publisher con đang thực thi đồng thời, **không** biến nhiều increments thành một transaction, không tự giữ thứ tự kết quả và không giải quyết duplicate event. Cần quản lý subscription/lifecycle, kết quả và lỗi trong pipeline của ứng dụng.
+`flatMap(..., 16)` bounds concurrent inner publishers; it does **not** turn multiple increments into a transaction, preserve result ordering, or deduplicate events. Manage subscriptions, lifecycle, results, and errors cleanly in the application pipeline.
 
-## 27. Lỗi cần phân biệt trong SDK counter
+## 27. Errors to Distinguish in SDK Counters
 
-| Tình huống | Phản ứng nên thiết kế |
+| Situation | Response to Design |
 | --- | --- |
-| Key thiếu, không truyền initial | Not found; xác định khởi tạo hay lỗi dữ liệu |
-| Key chứa JSON/sai định dạng counter | Báo lỗi schema, không tự overwrite |
-| `delta`/`initial` sai policy | Validate trước khi gửi mutation |
-| Timeout/ambiguous | Không retry mù, dùng idempotency/đối soát |
-| Durability không đạt | Phân loại theo operation và policy |
-| Không đủ quyền | Trả lỗi/audit, không fallback sang quyền rộng |
-| Counter bị TTL reset | Xác minh time-window lifecycle |
-| Giá trị gần overflow | Chặn/đổi chiến lược |
-| Hot key | Benchmark rồi cân nhắc shard |
-| Writer đa datacenter | Single-writer hoặc key riêng |
-| Counter lệch COUNT nguồn | Reconciliation/materialized projection repair |
+| Missing key, no `initial` passed | Not found; decide between initializing vs. data error |
+| Key contains JSON or invalid counter format | Report schema error; never overwrite blindly |
+| `delta`/`initial` violates policy | Validate before sending mutation |
+| Timeout/ambiguous | Never blindly retry; use idempotency/reconciliation |
+| Durability unmet | Classify by operation and policy |
+| Insufficient permissions | Return error/audit; never fall back to broader privileges |
+| Counter reset by TTL | Verify time-window lifecycle |
+| Value approaching overflow | Block or switch strategy |
+| Hot key | Benchmark, then consider sharding |
+| Multi-datacenter writers | Single-writer or per-DC keys |
+| Counter diverges from source `COUNT` | Reconciliation / materialized projection repair |
 
-Không đổi mọi lỗi thành “0 lượt” hoặc “không có dữ liệu”, vì điều đó che một mutation ambiguous có thể đã thành công.
+Never turn all errors into "0 views" or "no data," because doing so hides an ambiguous mutation that may already have succeeded.
 
-## 28. Integration test atomicity với nhiều writer
+## 28. Integration Testing Atomicity Across Concurrent Writers
 
-Seed một key test mới, gửi `N=100` increments đồng thời và đợi **tất cả** hoàn tất thành công:
+Seed a fresh test key, fire `N=100` concurrent increments, and wait for **all** to succeed:
 
 ~~~text
 Given:
-  test key chưa tồn tại
-  N=100 calls với initial=1, delta=1
+  test key does not exist yet
+  N=100 calls with initial=1, delta=1
 
 When:
-  chạy đồng thời N calls và đợi mọi call thành công
+  run N calls concurrently and wait for all calls to succeed
 
 Then:
-  kết quả cuối của counter là N
-  N kết quả trả về phân biệt nhau
+  final counter value is N
+  N returned values are all distinct
 ~~~
 
-Không assert task A “phải nhận 1” hay task B “phải nhận 2”: thứ tự **completion** khác thứ tự server thực hiện.
+Do not assert that task A "must receive 1" or task B "must receive 2": **completion** order differs from server execution order.
 
-Điều kiện kiểm thử:
+Test conditions:
 
-1. Key riêng mỗi lần chạy, không bị writer ngoài test sử dụng.
-2. Không có timeout được bỏ qua.
-3. Chạy trên Couchbase thật/Testcontainers/cụm thử nghiệm đúng phiên bản.
-4. Không đọc số cuối khi publisher/future còn đang chạy.
-5. Cleanup key test an toàn, không xóa dữ liệu production.
+1. Dedicated key per run, untouched by writers outside the test.
+2. No ignored timeouts.
+3. Run against real Couchbase / Testcontainers / a test cluster matching pinned versions.
+4. Do not read the final value while publishers/futures are still in flight.
+5. Clean up test keys safely without touching production data.
 
-Test thêm: hai request cùng tạo key, delta lớn hơn 1, counter missing, key ở hai collections, counter sai định dạng, underflow về 0, ttl expire/tái tạo và policy durability.
+Also test: two requests racing to create the key, delta greater than 1, missing counter, same key in two collections, malformed counter value, underflow clamping at 0, TTL expiration/recreation, and durability policies.
 
-## 29. Test những bất biến mà counter không bảo đảm
+## 29. Testing Invariants That Counters Do Not Guarantee
 
 ### Test A — Quota
 
 ~~~text
 Given used=99, capacity=100
-When  hai request cùng reserve một slot
-Then  chỉ một request thành công
-And   used không vượt 100
+When  two requests concurrently reserve one slot
+Then  only one request succeeds
+And   used never exceeds 100
 ~~~
 
-Dùng CAS conditional mutation/transaction phù hợp, **không** raw increment rồi chỉ trả lỗi khi vượt 100.
+Use CAS conditional mutation or an appropriate transaction—**never** raw increment that merely errors after exceeding 100.
 
-### Test B — Sequence gap
+### Test B — Sequence Gaps
 
 ~~~text
 When  increment order-seq -> 105
-And   tạo Order thất bại
-Then  số 105 có thể bị hở
+And   creating the Order fails
+Then  number 105 may remain skipped
 ~~~
 
-Nếu yêu cầu không cho phép gap, kỹ thuật này **chưa đáp ứng**.
+If requirements forbid gaps, this technique is **insufficient**.
 
-### Test C — Retry cùng event
+### Test C — Retrying the Same Event
 
 ~~~text
 Given eventId="evt-42"
-When  gửi cùng event hai lần
-Then  chỉ tính một lần nếu hợp đồng yêu cầu
+When  the same event is sent twice
+Then  count only once if required by contract
 ~~~
 
-Atomic increment riêng lẻ **không tạo được Then**; kiểm thử idempotency/transaction của tầng nghiệp vụ.
+Atomic increment alone **cannot satisfy Then**; test idempotency/transactions at the business layer.
 
 ### Test D — XDCR
 
-Hai clusters ghi cùng key trong XDCR hai chiều. Không giả định hai increments được hợp nhất thành tổng cộng hai đơn vị.
+Two clusters write the same key under bidirectional XDCR. Do not assume two increments merge into a sum of two units.
 
-### Test E — Đồng bộ với nguồn
+### Test E — Sync with Source Data
 
-Seed Order PAID, so `COUNT(1)` với materialized counter; tạo duplicate event, order cancel, TTL/delete và kiểm tra cơ chế reconciliation.
+Seed `PAID` Orders, compare `COUNT(1)` with the materialized counter; simulate duplicate events, order cancellations, and TTL/deletions, and verify the reconciliation mechanism.
 
-## 30. Benchmark và quan sát vận hành
+## 30. Benchmarks and Operational Observability
 
-Nên theo dõi:
+Metrics to track:
 
-| Chỉ số | Mục đích |
+| Metric | Purpose |
 | --- | --- |
-| Increments/s trên key nóng | Nhận ra nút thắt per-key |
-| p50/p95/p99 mutation latency | Tail latency theo tải |
-| Timeout/ambiguity rate | Rủi ro retry không chắc chắn |
-| Durability overhead | Chi phí của `MAJORITY` |
-| CPU/heap/network | Tài nguyên client và server |
-| Shard skew | Tải shard có đều không? |
-| TTL resets | Key hết hạn/tái tạo trái chính sách |
-| Chênh với SQL++ COUNT nguồn | Phát hiện materialized counter lệch |
-| Duplicate event rate | Kiểm tra idempotency |
-| Giá trị gần ngưỡng số | Ngăn overflow/wrap |
+| Increments/s on hot keys | Detect per-key bottlenecks |
+| p50/p95/p99 mutation latency | Tail latency under load |
+| Timeout/ambiguity rate | Risk of uncertain retries |
+| Durability overhead | Cost of `MAJORITY` |
+| CPU/heap/network | Client and server resource usage |
+| Shard skew | Is load distributed evenly across shards? |
+| TTL resets | Keys expiring/recreating against policy |
+| Drift vs. source SQL++ `COUNT` | Detect materialized counter divergence |
+| Duplicate event rate | Verify idempotency |
+| Values nearing numeric limits | Prevent overflow/wrap-around |
 
-Không so throughput một phép tăng đơn với transaction nhiều document rồi kết luận kỹ thuật có atomic counter “tốt hơn”: chúng đáp ứng yêu cầu độ đúng khác nhau.
+Never benchmark throughput of a single increment against a multi-document transaction and conclude the atomic counter approach is "better": they satisfy different correctness requirements.
 
-## 31. Ma trận lựa chọn
+## 31. Selection Matrix
 
-| Yêu cầu | Lựa chọn khởi đầu | Giới hạn |
+| Requirement | Starting Choice | Limitation |
 | --- | --- | --- |
-| Metrics lượt xem gần realtime | KV counter | Cần duplicate policy/đối soát |
-| Lượt truy cập theo ngày | KV counter có time-bucket + TTL | Expiry chỉ lúc tạo, late event có thể reset |
-| Field views trong JSON entity | Sub-document increment | Không phải KV full-document counter |
-| Dãy số nội bộ chấp nhận gap | KV counter không TTL | Quản lý overflow, restore, timeout |
-| Mã chứng từ bắt buộc không gap | Thiết kế nghiệp vụ riêng | Counter đơn lẻ không đủ |
-| Quota không vượt N | CAS/transaction | Raw increment không check-and-set |
-| Trừ tồn kho khi đủ hàng | CAS/transaction/inventory model | Decrement về 0 không chứng minh đủ lượng |
-| Count document hiện tại theo filter | SQL++ COUNT | Chi phí index/query; semantics hiện trạng |
-| Số liệu dashboard nhanh | Materialized counter/projection | Phải duy trì và reconcile |
-| Counter global trên XDCR active-active | Single-writer/key per DC | Không có global atomic increment mặc định |
-| Write throughput per-key cực cao | Benchmark/sharded counters | Tổng đọc không snapshot nguyên tử |
-| Logical event đúng một lần qua retry | Idempotency + transaction/log | Atomic mutation chỉ một phần |
+| Near-real-time view metrics | KV counter | Requires duplicate policy and reconciliation |
+| Daily visit counts | KV counter with time-bucket + TTL | Expiry only at creation; late events can reset |
+| `views` field in a JSON entity | Sub-document increment | Not a KV full-document counter |
+| Internal ID sequence tolerating gaps | KV counter without TTL | Must manage overflow, restore, timeouts |
+| Gapless regulatory document numbers | Dedicated business design | Single counter is insufficient |
+| Quota not exceeding N | CAS/transaction | Raw increment is not check-and-set |
+| Deducting inventory only when sufficient | CAS/transaction/inventory model | Decrementing to 0 does not prove stock |
+| Counting current documents matching a filter | SQL++ `COUNT` | Index/query cost; live state semantics |
+| Fast dashboard counts | Materialized counter/projection | Must be maintained and reconciled |
+| Global counter on active-active XDCR | Single-writer / per-DC keys | No default global atomic increment |
+| Extremely high per-key write throughput | Benchmark / sharded counters | Sum reads are not atomic snapshots |
+| Logical event counted once across retries | Idempotency + transaction/log | Atomic mutation is only one piece |
 
-## 32. Checklist code review
+## 32. Code Review Checklist
 
-### API, dữ liệu và miền số
+### API, Data, and Numeric Range
 
-- [ ] Counter key/collection tách biệt với JSON entity cần Repository mapping.
-- [ ] `initial` và `delta` có semantics được ghi rõ.
-- [ ] Giá trị `CounterResult.content()` được giới hạn theo miền nghiệp vụ.
-- [ ] Có chính sách tránh unsigned wrap nếu dùng để cấp ID.
-- [ ] Không dùng decrement floor-zero làm phép “trừ khi đủ”.
-- [ ] Không dùng get–upsert không CAS để mô phỏng tăng nguyên tử.
-- [ ] Khi muốn JSON field, chọn `mutateIn` và hiểu signed/overflow.
+- [ ] Counter keys/collections are separated from JSON entities using Repository mapping.
+- [ ] `initial` and `delta` semantics are documented clearly.
+- [ ] `CounterResult.content()` values are validated against business range limits.
+- [ ] Policy prevents unsigned wrap-around if used for ID allocation.
+- [ ] Floor-zero decrement is never used as "deduct if sufficient."
+- [ ] Unconditional get–upsert without CAS is never used to simulate atomic increment.
+- [ ] When targeting a JSON field, `mutateIn` is used with signed/overflow behavior understood.
 
-### Phạm vi và lifecycle
+### Scope and Lifecycle
 
-- [ ] Sử dụng Spring-managed `Cluster`/`Collection`.
-- [ ] Key có tenant/time-window/shard khi cần; tenant được xác thực.
-- [ ] Không cho client chọn keyspace hoặc amount vô giới hạn.
-- [ ] Không dùng TTL cho sequence phải tồn tại lâu dài.
-- [ ] Biết expiry counter operation chỉ áp dụng khi tạo.
-- [ ] Có chiến lược XDCR single-writer/failover.
-- [ ] Hot key có benchmark và monitoring.
+- [ ] Uses Spring-managed `Cluster`/`Collection`.
+- [ ] Keys include tenant/time-window/shard where needed; tenant is authenticated.
+- [ ] Clients cannot pick arbitrary keyspaces or unbounded amounts.
+- [ ] No TTL on sequences that must persist long-term.
+- [ ] Team understands counter operation expiry applies only at creation.
+- [ ] XDCR single-writer/failover strategy is defined.
+- [ ] Hot keys are benchmarked and monitored.
 
-### Tính đúng và vận hành
+### Correctness and Operations
 
-- [ ] Durability option phù hợp.
-- [ ] Timeout/ambiguous không retry mù.
-- [ ] Business events quan trọng có idempotency.
-- [ ] Materialized counter có đối soát/rebuild.
-- [ ] Quota/inventory không chỉ dùng increment/decrement thô.
-- [ ] Có concurrency tests, lỗi, TTL và security tests.
-- [ ] Reactive không `block()` trong event-loop.
+- [ ] Appropriate durability option chosen.
+- [ ] Ambiguous timeouts are never retried blindly.
+- [ ] Critical business events enforce idempotency.
+- [ ] Materialized counters have reconciliation/rebuild mechanisms.
+- [ ] Quotas/inventory never rely solely on raw increment/decrement.
+- [ ] Concurrency, error, TTL, and security tests exist.
+- [ ] Reactive code never calls `block()` on the event loop.
 
-## 33. Bài tập thực hành
+## 33. Hands-On Exercise
 
-**A. Đếm lượt xem theo ngày**
+**A. Daily Visit Counter**
 
-1. Tạo collection `shop.metrics.counters`.
-2. Định nghĩa key `visits::{tenant}::{dayUtc}`.
-3. Inject Spring-managed `Cluster`.
-4. Tăng bằng `incrementOptions().initial(1).delta(1)`.
-5. Đặt TTL tám ngày, kiểm tra increment sau đó không refresh expiry.
-6. Gửi 100 increments đồng thời, kiểm tra tổng khi tất cả thành công.
-7. Viết variant reactive với `counters.reactive().binary().increment`.
-8. Giả lập timeout rồi retry, mô tả vì sao có thể đếm hai lần.
+1. Create collection `shop.metrics.counters`.
+2. Define keys as `visits::{tenant}::{dayUtc}`.
+3. Inject the Spring-managed `Cluster`.
+4. Increment with `incrementOptions().initial(1).delta(1)`.
+5. Set an 8-day TTL and verify subsequent increments do not refresh expiry.
+6. Fire 100 concurrent increments and verify the total once all succeed.
+7. Write a reactive variant using `counters.reactive().binary().increment`.
+8. Simulate a timeout followed by a retry and explain why double-counting can occur.
 
-**B. Cấp số tham chiếu đơn hàng**
+**B. Order Reference Allocation**
 
-1. Dùng key `order-seq::tenant-01` không TTL.
-2. Tăng và tạo Order với `insert` theo ID mới.
-3. Giả lập lỗi insert sau increment: ghi nhận gap.
-4. Thiết kế idempotency cho create command.
-5. Mô tả cách nhận biết counter bị reset sau restore/failover.
-6. So sánh với UUID/ULID nếu chỉ cần ID duy nhất.
+1. Use key `order-seq::tenant-01` with no TTL.
+2. Increment and create the Order using `insert` with the new ID.
+3. Simulate an insert failure after increment and observe the gap.
+4. Design idempotency for the create command.
+5. Describe how to detect if the counter was reset after a restore/failover.
+6. Compare with UUID/ULID when only uniqueness is required.
 
-**C. Quota và điều kiện**
+**C. Quotas and Conditions**
 
-1. Tạo JSON document có `used`, `capacity`.
-2. Viết CAS loop hữu hạn để reserve một suất.
-3. Gửi hai request đồng thời lúc `used=capacity-1`.
-4. Chỉ một request được chấp nhận.
-5. Thêm yêu cầu tạo Invitation document, chỉ rõ cần cơ chế gì để quota và Invitation nhất quán.
-6. Giải thích vì sao raw decrement không thay thế check-and-set.
+1. Create a JSON document with `used` and `capacity`.
+2. Write a bounded CAS loop to reserve one slot.
+3. Fire two concurrent requests when `used = capacity - 1`.
+4. Verify only one request succeeds.
+5. Add the requirement to create an `Invitation` document and specify what mechanism keeps quota and `Invitation` consistent.
+6. Explain why raw decrement cannot replace check-and-set.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. “Atomic theo khóa” có tự đảm bảo hai document commit cùng nhau không?
-2. KV counter khác JSON sub-document counter thế nào?
-3. Khi key thiếu, `initial(100).delta(5)` trả bao nhiêu?
-4. Khi key đã có 100, lời gọi đó trả bao nhiêu?
-5. Decrement 5 từ giá trị 2 có trả -3 không?
-6. Vì sao Java `long` có thể hiển thị giá trị unsigned lớn như số âm?
-7. CAS có cần cho increment đơn giản không?
-8. Vì sao increment rồi kiểm tra quota có thể sai?
-9. TTL trong `IncrementOptions` có refresh ở mọi increment không?
-10. Vì sao timeout rồi retry có thể đếm hai lần?
-11. Counter sequence vì sao có gap?
-12. `COUNT(1)` SQL++ và KV counter khác nhau ở nguồn sự thật nào?
-13. Việc chia shards cải thiện write throughput bằng cách nào, đổi lại điều gì?
-14. Vì sao XDCR hai chiều không có global atomic counter tự động?
-15. Những kiểm thử nào chứng minh atomicity mà không đánh đồng exactly-once?
+1. Does "atomic per key" automatically ensure two documents commit together?
+2. How does a KV counter differ from a JSON sub-document counter?
+3. When a key is missing, what does `initial(100).delta(5)` return?
+4. When the key already holds 100, what does that same call return?
+5. Does decrementing 5 from a value of 2 return -3?
+6. Why can a Java `long` display large unsigned values as negative numbers?
+7. Is CAS required for a simple increment?
+8. Why can incrementing first and checking quota afterward fail?
+9. Does TTL in `IncrementOptions` refresh on every increment?
+10. Why can a timeout followed by a retry double-count?
+11. Why can a counter-based sequence have gaps?
+12. How do SQL++ `COUNT(1)` and a KV counter differ in source of truth?
+13. How does sharding improve write throughput, and what are the tradeoffs?
+14. Why does bidirectional XDCR lack automatic global atomic counters?
+15. Which tests prove atomicity without confusing it with exactly-once processing?
 
-## 34. Tài liệu chính thức và đối chiếu phiên bản
+## 34. Official Documentation and Version Cross-Check
 
-- [Couchbase Java SDK — KV Data Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): atomic counters, expiry, durability và XDCR.
-- [Couchbase Java SDK — Documents/Counters](https://docs.couchbase.com/java-sdk/current/concept-docs/documents.html): định dạng counter, unsigned range và semantics increment/decrement.
-- [Couchbase Java SDK — Sub-Document Operations](https://docs.couchbase.com/java-sdk/current/howtos/subdocument-operations.html): field counter, atomicity trong document và signed range.
+- [Couchbase Java SDK — KV Data Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): atomic counters, expiry, durability, and XDCR.
+- [Couchbase Java SDK — Documents/Counters](https://docs.couchbase.com/java-sdk/current/concept-docs/documents.html): counter format, unsigned range, and increment/decrement semantics.
+- [Couchbase Java SDK — Sub-Document Operations](https://docs.couchbase.com/java-sdk/current/howtos/subdocument-operations.html): field counters, intra-document atomicity, and signed ranges.
 - [Java SDK API — BinaryCollection](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/BinaryCollection.html): `increment/decrement`.
-- [Java SDK API — IncrementOptions](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/kv/IncrementOptions.html): `initial`, `delta`, `expiry` và durability.
-- [Java SDK API — DecrementOptions](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/kv/DecrementOptions.html): `delta`, `initial` và expiry.
-- [Java SDK API — CounterResult](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/kv/CounterResult.html): `content()` trả giá trị sau mutation.
-- [Java SDK API — ReactiveBinaryCollection](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/ReactiveBinaryCollection.html): `Mono<CounterResult>` cho reactive counter.
-- [Spring Data Couchbase — Template](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html): mapping/entity operations và khả năng mở rộng SDK.
-- [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): CRUD entity và optimistic locking.
-- [Couchbase Server — SQL++ Aggregate Functions](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/aggregatefun.html): `COUNT`/aggregation trên dữ liệu nguồn.
+- [Java SDK API — IncrementOptions](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/kv/IncrementOptions.html): `initial`, `delta`, `expiry`, and durability.
+- [Java SDK API — DecrementOptions](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/kv/DecrementOptions.html): `delta`, `initial`, and expiry.
+- [Java SDK API — CounterResult](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/kv/CounterResult.html): `content()` returning post-mutation value.
+- [Java SDK API — ReactiveBinaryCollection](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/ReactiveBinaryCollection.html): `Mono<CounterResult>` for reactive counters.
+- [Spring Data Couchbase — Template](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html): entity mapping/operations and SDK extension capabilities.
+- [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): entity CRUD and optimistic locking.
+- [Couchbase Server — SQL++ Aggregate Functions](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/aggregatefun.html): `COUNT` and aggregations over source data.
 
-Các ví dụ dùng API phổ biến của **Couchbase Java SDK 3.x**. Khi triển khai, kiểm chứng chữ ký API, converter, option durability/expiry và kết quả tích hợp trên phiên bản Couchbase Server, Java SDK và Spring Data Couchbase đã khóa. Vòng QA học thuật/biên dịch tích hợp đầy đủ thuộc giai đoạn kiểm thử sau bước viết nội dung.
+Examples use common **Couchbase Java SDK 3.x** APIs. When implementing, verify API signatures, converters, durability/expiry options, and integration results against your pinned Couchbase Server, Java SDK, and Spring Data Couchbase versions. Full academic/compilation integration QA belongs to the testing phase following content authoring.
 
-> **Ghi nhớ:** **KV atomic counter bảo vệ phép tăng/giảm trên một key khỏi lost update, không bảo vệ toàn bộ quy trình nghiệp vụ.** Chọn KV counter cho số đơn giản theo key, sub-document counter cho field JSON, CAS khi cần điều kiện, transaction/idempotency khi phải giữ bất biến nhiều thao tác. Luôn hiểu `initial`, `delta`, unsigned range, TTL chỉ lúc tạo, rủi ro XDCR và retry ambiguous trước khi sử dụng counter cho quota, tồn kho hoặc định danh quan trọng.
+> **Key Takeaway:** **KV atomic counters protect increments/decrements on a single key from lost updates—they do not protect an entire business workflow.** Choose KV counters for simple per-key numbers, sub-document counters for JSON fields, CAS when conditional checks are needed, and transactions/idempotency when invariants span multiple operations. Always understand `initial`, `delta`, unsigned ranges, creation-only TTL, XDCR risks, and ambiguous retries before using counters for quotas, inventory, or critical identifiers.

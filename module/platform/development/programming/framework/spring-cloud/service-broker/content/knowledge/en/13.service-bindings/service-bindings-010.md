@@ -1,18 +1,18 @@
-# Tạo binding đồng bộ, bất đồng bộ và phản hồi yêu cầu tạo lặp
+# Synchronous binding, asynchronous binding, and responding to duplicate creation requests
 
-Trong Open Service Broker API (OSB API), thao tác binding cấp thông tin kết nối và quyền truy cập để một consumer sử dụng service instance đã được provision. Nền tảng gửi yêu cầu tạo binding đến broker, broker tạo hoặc xác định danh tính truy cập ở nhà cung cấp rồi trả credentials cho consumer.
+In the Open Service Broker API (OSB API), the binding operation grants connection information and access permissions so a consumer can use a provisioned service instance. The platform sends a binding creation request to the broker, the broker creates or identifies an access identity at the provider, and then returns credentials to the consumer.
 
-Khi triển khai bằng Spring Cloud Open Service Broker, cần phân biệt hai khái niệm: **cách xử lý bên trong ứng dụng** và **hợp đồng phản hồi của OSB API**. Handler có thể dùng Reactor, gọi provider bằng I/O bất đồng bộ, phối hợp nhiều bước hoặc chờ một provider operation. Tuy nhiên, thao tác tạo binding theo hợp đồng OSB API thông thường phải trả kết quả binding hoàn chỉnh trong request hiện tại; không thể tùy tiện trả một response chấp nhận bất đồng bộ rồi yêu cầu nền tảng gọi last operation như đối với provision, update hoặc deprovision.
+When implementing with Spring Cloud Open Service Broker, distinguish two concepts: **how processing works inside the application** and **the OSB API response contract**. The handler can use Reactor, call providers with asynchronous I/O, coordinate multiple steps, or wait for a provider operation. However, the binding creation operation under the standard OSB API contract must return the complete binding result within the current request; you cannot arbitrarily return an async-accepted response and expect the platform to call last operation as with provision, update, or deprovision.
 
-Bài học này trình bày cách tạo binding đồng bộ, tổ chức công việc bất đồng bộ ở bên trong broker, xử lý timeout và request lặp, đồng thời bảo đảm cùng một binding ID không tạo ra nhiều credentials hoặc quyền truy cập ngoài ý muốn.
+This lesson explains synchronous binding creation, organizing asynchronous work inside the broker, handling timeouts and duplicate requests, and ensuring the same binding ID does not generate multiple unintended credentials or access grants.
 
-## 1. Luồng tạo binding và hợp đồng phản hồi
+## 1. Binding creation flow and response contract
 
-Sau khi provision thành công, service instance có thể được nhiều consumer sử dụng. Mỗi consumer cần một binding riêng để broker cấp đúng quyền truy cập và có thể thu hồi độc lập.
+After provisioning succeeds, a service instance can be used by multiple consumers. Each consumer needs its own binding so the broker can grant the right access permissions and revoke them independently.
 
-Ví dụ, một PostgreSQL instance phục vụ ba ứng dụng. Broker tạo các role riêng cho order-service, reporting-service và migration-job. Mỗi role có quyền khác nhau; khi reporting-service bị gỡ, broker chỉ thu hồi binding của ứng dụng đó.
+For example, a PostgreSQL instance serves three applications. The broker creates separate roles for `order-service`, `reporting-service`, and `migration-job`. Each role has different permissions; when `reporting-service` is removed, the broker revokes only that application's binding.
 
-OSB API v2 dùng endpoint:
+OSB API v2 uses the endpoint:
 
 ~~~http
 PUT /v2/service_instances/{instance_id}/service_bindings/{binding_id}
@@ -20,7 +20,7 @@ Content-Type: application/json
 Accept: application/json
 ~~~
 
-Request minh họa:
+Illustrative request:
 
 ~~~json
 {
@@ -42,67 +42,67 @@ Request minh họa:
 }
 ~~~
 
-Broker đọc instance theo instance_id, xác thực service và plan, kiểm tra consumer cùng parameters, sau đó tạo quyền truy cập ở provider. Response chứa credentials hoặc các trường binding phù hợp với loại dịch vụ.
+The broker looks up the instance by `instance_id`, validates the service and plan, checks the consumer and parameters, and creates access permissions at the provider. The response contains credentials or binding fields appropriate for the service type.
 
-Với lần tạo đầu tiên thành công, broker trả response tạo binding theo OSB API, thông thường là HTTP 201 Created. Khi cùng binding đã tồn tại và request lặp có cùng ý nghĩa, broker trả HTTP 200 OK cùng kết quả binding ban đầu. Nếu binding_id đã được dùng cho một yêu cầu có parameters hoặc consumer không tương thích, broker trả xung đột HTTP 409 Conflict theo hợp đồng OSB API.
+On the first successful creation, the broker returns a binding creation response per OSB API, typically HTTP `201 Created`. When the same binding already exists and the duplicate request has the same semantics, the broker returns HTTP `200 OK` with the original binding result. If `binding_id` has already been used for a request with incompatible parameters or consumer, the broker returns an HTTP `409 Conflict` per the OSB API contract.
 
-Điểm quan trọng là response lặp phải đại diện cho chính binding đã tạo. Không tạo một user mới hoặc password mới chỉ vì nền tảng gửi lại request sau khi mất response đầu tiên.
+The crucial point is that the duplicate response must represent the exact binding already created. Never create a new user or a new password simply because the platform resent the request after losing the initial response.
 
-## 2. Đồng bộ ở cấp giao thức và bất đồng bộ bên trong ứng dụng
+## 2. Protocol-level synchronicity vs. application-internal asynchronicity
 
-Từ “bất đồng bộ” có thể chỉ hai hành vi khác nhau.
+The word "asynchronous" can refer to two different behaviors.
 
-**Bất đồng bộ ở cấp giao thức** nghĩa là broker trả lời rằng thao tác đã được tiếp nhận nhưng chưa hoàn tất, kèm operation identifier để nền tảng truy vấn trạng thái sau đó. OSB API có cơ chế này cho một số thao tác vòng đời như provision, update và deprovision thông qua accepts_incomplete và last_operation.
+**Protocol-level asynchronicity** means the broker replies that the operation was accepted but is not yet complete, along with an operation identifier for the platform to query status later. The OSB API has this mechanism for certain lifecycle operations such as provision, update, and deprovision via `accepts_incomplete` and `last_operation`.
 
-**Bất đồng bộ ở cấp triển khai** nghĩa là ứng dụng sử dụng I/O non-blocking, Reactor, CompletableFuture, message queue hoặc worker để thực hiện các bước nội bộ. Request HTTP vẫn chỉ hoàn tất khi handler trả về response binding hợp lệ.
+**Implementation-level asynchronicity** means the application uses non-blocking I/O, Reactor, `CompletableFuture`, message queues, or workers to carry out internal steps. The HTTP request still completes only when the handler returns a valid binding response.
 
-Với create binding chuẩn OSB API, hãy giữ hợp đồng phản hồi đồng bộ. Spring handler có thể trả Mono nhưng Mono không tự biến binding thành một thao tác OSB bất đồng bộ. Framework chờ Mono phát ra CreateServiceInstanceBindingResponse hoặc lỗi rồi mới hoàn tất response HTTP.
+For standard OSB API create binding, keep the response contract synchronous. A Spring handler can return `Mono`, yet `Mono` does not automatically turn binding into an async OSB operation. The framework waits for `Mono` to emit `CreateServiceInstanceBindingResponse` or an error before completing the HTTP response.
 
-| Cách xử lý | Ví dụ | Hành vi đối với nền tảng |
+| Approach | Example | Behavior toward platform |
 |---|---|---|
-| Đồng bộ hoàn toàn | Provider tạo user nhanh và trả credentials ngay | Handler trả response khi đã có binding |
-| Reactive/non-blocking | Gọi API provider qua WebClient và ghép Mono | Vẫn trả response binding trong request hiện tại |
-| Provider có operation riêng | Provider trả operation ID; broker poll hoặc nhận callback nội bộ | Handler chờ đến khi có kết quả binding hoặc lỗi trong giới hạn request |
-| Worker nội bộ | Đưa các bước phụ vào queue nhưng handler vẫn chờ bước cần thiết để có credentials | Không trả một response thành công giả khi binding chưa sẵn sàng |
-| Extension riêng | Nền tảng và broker thỏa thuận một giao thức khác | Chỉ dùng khi cả hai phía hỗ trợ rõ ràng; không xem là hành vi OSB portable |
+| Fully synchronous | Provider creates user quickly and returns credentials immediately | Handler returns response once binding is ready |
+| Reactive/non-blocking | Calls provider API via WebClient and composes `Mono` | Still returns binding response within the current request |
+| Provider has its own operation | Provider returns an operation ID; broker polls or receives internal callback | Handler waits until binding result or error within request bounds |
+| Internal worker | Offloads sub-steps to a queue while handler waits for the step required to obtain credentials | Does not return a fake success response when binding is not ready |
+| Custom extension | Platform and broker agree on a different protocol | Use only when both sides explicitly support it; do not treat as portable OSB behavior |
 
-Không được lấy mô hình async của provision áp thẳng sang binding. Nếu broker trả 202 Accepted hoặc một operation ID tùy ý cho binding rồi kỳ vọng nền tảng gọi last_operation, nền tảng OSB thông thường có thể không biết phải xử lý response đó như thế nào.
+Never transplant the async model of provision directly onto binding. If the broker returns `202 Accepted` or an arbitrary operation ID for binding and expects the platform to call `last_operation`, a standard OSB platform may have no idea how to handle that response.
 
-## 3. Các bước trong một binding request
+## 3. Steps in a binding request
 
-Một quy trình create binding nên được chia thành các bước rõ ràng:
+A create binding workflow should be divided into clear steps:
 
-1. Đọc instance và xác nhận trạng thái đã provision thành công.
-2. Đối chiếu service_id, plan_id và khả năng bindable.
-3. Xác thực app_guid, bind_resource, context và parameters.
-4. Chuẩn hóa request và tính fingerprint.
-5. Reserve cặp instance_id và binding_id một cách nguyên tử.
-6. Nếu binding đã tồn tại, kiểm tra fingerprint và trả lại kết quả hiện có.
-7. Nếu là binding mới, gọi provider adapter để tạo principal hoặc quyền truy cập.
-8. Lưu provider binding ID và credentials an toàn.
-9. Chuyển binding sang trạng thái ACTIVE.
-10. Tạo response chứa credentials cần thiết và trả về nền tảng.
+1. Read the instance and confirm it has provisioned successfully.
+2. Match `service_id`, `plan_id`, and `bindable` capability.
+3. Validate `app_guid`, `bind_resource`, `context`, and `parameters`.
+4. Normalize the request and compute a fingerprint.
+5. Atomically reserve the `(instance_id, binding_id)` pair.
+6. If the binding already exists, check the fingerprint and return the existing result.
+7. If it is a new binding, call the provider adapter to create the principal or access grant.
+8. Save the provider binding ID and store credentials securely.
+9. Transition the binding to the `ACTIVE` state.
+10. Build the response containing required credentials and return it to the platform.
 
-Các bước reserve, lưu kết quả và gọi provider phải được thiết kế để chịu được request lặp, request đồng thời và lỗi giữa chừng. Không nên chỉ kiểm tra binding có tồn tại rồi mới tạo user, vì hai request đồng thời có thể cùng vượt qua bước kiểm tra.
+The reservation, result persistence, and provider invocation steps must be designed to withstand duplicate requests, concurrent requests, and mid-flight failures. Do not simply check whether a binding exists before creating a user, as two concurrent requests can both pass the check.
 
-## 4. Thiết kế trạng thái và dữ liệu binding
+## 4. Designing binding state and data
 
-Broker cần lưu trạng thái bền vững để phục hồi sau khi tiến trình khởi động lại. Một model nội bộ có thể gồm:
+The broker needs durable state persistence to recover after process restarts. An internal model may include:
 
-| Thuộc tính | Mục đích |
+| Attribute | Purpose |
 |---|---|
-| instanceId | Service instance được bind |
-| bindingId | Định danh binding do nền tảng gửi |
-| serviceId, planId | Service và plan đã được xác thực |
-| consumerId | App hoặc consumer tương ứng |
-| requestFingerprint | Phát hiện request lặp và xung đột |
-| providerBindingId | ID user, role hoặc quyền ở provider |
-| credentialSecretRef | Tham chiếu secret trong secret manager |
-| state | Trạng thái xử lý nội bộ |
-| createdAt, updatedAt | Thời điểm tạo và cập nhật |
-| failureCode | Mã lỗi an toàn để đối soát |
+| instanceId | Bound service instance |
+| bindingId | Binding identifier sent by the platform |
+| serviceId, planId | Validated service and plan |
+| consumerId | Corresponding app or consumer |
+| requestFingerprint | Detects duplicate requests and conflicts |
+| providerBindingId | User, role, or permission ID at the provider |
+| credentialSecretRef | Secret reference in the secret manager |
+| state | Internal processing state |
+| createdAt, updatedAt | Creation and update timestamps |
+| failureCode | Safe error code for reconciliation |
 
-Có thể dùng các trạng thái nội bộ sau:
+The following internal states can be used:
 
 ~~~mermaid
 stateDiagram-v2
@@ -118,79 +118,79 @@ stateDiagram-v2
     REVOKING --> REVOKED
 ~~~
 
-Đây là state machine của ứng dụng broker, không phải các trạng thái chuẩn bắt buộc trong response OSB API. Nền tảng chỉ nhận kết quả binding cuối cùng hoặc lỗi của request hiện tại; các trạng thái trung gian được broker dùng để điều phối.
+This is the broker application's state machine, not mandatory standard states in the OSB API response. The platform receives only the final binding result or an error for the current request; intermediate states are used by the broker for coordination.
 
-Đặt unique constraint trên cặp instanceId và bindingId. Nếu hệ thống quy định binding ID duy nhất trên toàn broker thì có thể dùng constraint rộng hơn, nhưng phải thống nhất với cách nền tảng định danh. Với mô hình phổ biến, khóa tổng hợp theo instance giúp thể hiện đúng phạm vi endpoint.
+Place a unique constraint on the `(instanceId, bindingId)` pair. If the system mandates globally unique binding IDs across the entire broker, a broader constraint can be used, provided it aligns with how the platform identifies bindings. In the common model, a composite key scoped by instance accurately reflects the endpoint scope.
 
-Không lưu password plaintext trong bảng binding. Lưu credentialSecretRef trỏ đến secret manager hoặc dữ liệu đã mã hóa bằng cơ chế quản lý khóa. Metadata và secret cần có quyền truy cập, audit và vòng đời riêng.
+Do not store plaintext passwords in the binding table. Store `credentialSecretRef` pointing to a secret manager or data encrypted via key management. Metadata and secrets should have separate access controls, audits, and lifecycles.
 
-## 5. Idempotency: nhận diện request lặp
+## 5. Idempotency: recognizing duplicate requests
 
-Nền tảng có thể retry khi response bị mất, gateway timeout hoặc kết nối bị ngắt. Broker phải nhận ra request lặp và trả lại cùng kết quả.
+The platform may retry when responses are lost, gateways time out, or connections drop. The broker must recognize duplicate requests and return the same result.
 
-Tạo fingerprint từ dữ liệu có ảnh hưởng đến binding:
+Compute the fingerprint from data that affects the binding:
 
-- instanceId và bindingId.
-- serviceId và planId.
-- consumer identity như appGuid nếu có.
-- bind_resource đã chuẩn hóa.
-- parameters đã chuẩn hóa.
-- context chỉ gồm những thuộc tính thực sự ảnh hưởng đến quyền hoặc cấu hình.
+- `instanceId` and `bindingId`.
+- `serviceId` and `planId`.
+- Consumer identity such as `appGuid` if present.
+- Normalized `bind_resource`.
+- Normalized `parameters`.
+- `context` including only attributes that genuinely affect permissions or configuration.
 
-Không đưa trace ID, request timestamp hoặc header thay đổi theo mỗi lần retry vào fingerprint. Nếu có giá trị mặc định, hãy chuẩn hóa trước khi băm để hai request có cùng ý nghĩa tạo ra cùng fingerprint.
+Do not include trace IDs, request timestamps, or headers that change per retry in the fingerprint. If defaults apply, normalize them before hashing so two semantically identical requests produce the same fingerprint.
 
-Quy tắc xử lý:
+Processing rules:
 
-| Tình huống | Hành vi |
+| Scenario | Behavior |
 |---|---|
-| Binding chưa tồn tại | Reserve và bắt đầu tạo |
-| Binding ACTIVE, fingerprint giống nhau | Trả lại response đã lưu, HTTP 200 |
-| Binding ACTIVE, fingerprint khác | Trả HTTP 409 Conflict |
-| Binding đang CREATING, fingerprint giống nhau | Tham gia chờ kết quả hiện tại trong giới hạn request; không gọi provider lần hai |
-| Binding đang CREATING, fingerprint khác | Trả xung đột; không thay đổi binding đang chạy |
-| Binding FAILED | Reconcile rồi mới quyết định retry an toàn |
-| Binding REVOKED | Không tự tái kích hoạt quyền cũ; xử lý theo chính sách ID và vòng đời |
+| Binding does not exist | Reserve and begin creation |
+| Binding `ACTIVE`, same fingerprint | Return stored response, HTTP 200 |
+| Binding `ACTIVE`, different fingerprint | Return HTTP 409 Conflict |
+| Binding `CREATING`, same fingerprint | Join waiting on the current result within request bounds; do not call provider a second time |
+| Binding `CREATING`, different fingerprint | Return conflict; do not alter the running binding |
+| Binding `FAILED` | Reconcile before deciding on a safe retry |
+| Binding `REVOKED` | Do not auto-reactivate old permissions; handle per ID and lifecycle policy |
 
-Nếu cùng binding ID được gửi với parameters khác, không được ghi đè binding hiện có. Nền tảng cần dùng binding ID mới nếu muốn tạo một binding khác với cấu hình mới.
+If the same binding ID is sent with different parameters, do not overwrite the existing binding. The platform must use a new binding ID if it wants to create another binding with a different configuration.
 
-### Tại sao phải giữ nguyên credentials khi retry?
+### Why preserve the exact credentials on retry?
 
-Giả sử lần đầu provider tạo user db_orders_01 và password P1. Broker đã lưu secret nhưng response bị mất trên đường truyền. Nền tảng gửi lại cùng request.
+Suppose on the first attempt the provider creates user `db_orders_01` and password `P1`. The broker saved the secret, but the response was lost in transit. The platform resends the same request.
 
-Nếu broker tạo user mới với password P2, nền tảng có thể nhận P2 trong khi một consumer khác đã nhận P1 hoặc provider vẫn còn user cũ. Kết quả là hai quyền truy cập cùng tồn tại cho một binding ID.
+If the broker creates a new user with password `P2`, the platform might receive `P2` while another consumer already received `P1` or the provider still retains the old user. As a result, two access grants coexist for a single binding ID.
 
-Cách đúng là truy xuất secret đã lưu cho binding hiện tại và trả lại response tương đương với lần đầu. Nếu secret không thể truy xuất, broker cần xử lý lỗi nội bộ và reconciliation; không tự tạo credential mới dưới cùng binding ID.
+The right approach is to retrieve the stored secret for the current binding and return a response equivalent to the first attempt. If the secret cannot be retrieved, the broker must handle the internal error and reconciliation; never silently generate new credentials under the same binding ID.
 
-## 6. Xử lý hai request đồng thời
+## 6. Handling two concurrent requests
 
-Kiểm tra tồn tại bằng hai thao tác riêng không bảo đảm an toàn:
+Checking existence as two separate steps is unsafe:
 
 ~~~text
-Request A: SELECT binding -> không có
-Request B: SELECT binding -> không có
+Request A: SELECT binding -> not found
+Request B: SELECT binding -> not found
 Request A: CREATE provider user
 Request B: CREATE provider user
 Request A: INSERT binding
 Request B: INSERT binding -> duplicate key
 ~~~
 
-Dù database cuối cùng chỉ có một bản ghi, provider có thể đã tạo hai user. Do đó phải reserve ID trước khi gọi provider.
+Even though the database ultimately has only one record, the provider may have created two users. Therefore, reserve the ID before calling the provider.
 
-Một chiến lược:
+One strategy:
 
-1. Mở transaction ngắn.
-2. Insert binding ở trạng thái RESERVED với fingerprint.
-3. Unique constraint bảo đảm chỉ một request thắng.
-4. Commit reservation.
-5. Request thắng gọi provider.
-6. Request thua đọc bản ghi hiện có và so sánh fingerprint.
-7. Nếu cùng fingerprint và đang xử lý, request thua chờ kết quả hiện tại trong thời gian hữu hạn.
-8. Nếu đã ACTIVE, request thua lấy secret và trả response lặp.
-9. Nếu khác fingerprint, trả 409.
+1. Open a short transaction.
+2. Insert the binding in `RESERVED` state with the fingerprint.
+3. Unique constraint guarantees only one request wins.
+4. Commit the reservation.
+5. Winning request calls the provider.
+6. Losing request reads the existing record and compares fingerprints.
+7. If same fingerprint and still processing, losing request waits for the current result within a bounded window.
+8. If already `ACTIVE`, losing request retrieves the secret and returns a duplicate response.
+9. If different fingerprint, return 409.
 
-Không giữ database transaction hoặc row lock trong suốt lời gọi HTTP đến provider. Việc đó làm tăng thời gian giữ lock và có thể gây nghẽn khi provider chậm.
+Do not hold a database transaction or row lock open across the HTTP call to the provider. Doing so increases lock hold times and can cause contention when the provider is slow.
 
-Sơ đồ trình tự:
+Sequence diagram:
 
 ~~~mermaid
 sequenceDiagram
@@ -221,13 +221,13 @@ sequenceDiagram
     B-->>P: 200 + equivalent response
 ~~~
 
-Nếu request B không thể chờ request A hoàn tất trong timeout cho phép, broker có thể trả lỗi tạm thời để nền tảng retry cùng binding ID. Không trả response thành công khi credentials chưa sẵn sàng và không bắt đầu lần tạo provider thứ hai.
+If request B cannot wait for request A to finish within the allowed timeout, the broker can return a transient error so the platform retries with the same binding ID. Do not return a success response when credentials are not yet ready, and do not start a second provider creation.
 
-## 7. Triển khai đồng bộ bằng Spring Cloud Open Service Broker
+## 7. Synchronous implementation with Spring Cloud Open Service Broker
 
-Spring Cloud Open Service Broker cung cấp ServiceInstanceBindingService để xử lý yêu cầu tạo binding. Handler thường trả Mono<CreateServiceInstanceBindingResponse>. Mono là kiểu reactive; framework sẽ đợi publisher hoàn tất để tạo response HTTP.
+Spring Cloud Open Service Broker provides `ServiceInstanceBindingService` to handle binding creation requests. The handler typically returns `Mono<CreateServiceInstanceBindingResponse>`. `Mono` is a reactive type; the framework waits for the publisher to complete in order to produce the HTTP response.
 
-Một skeleton minh họa:
+An illustrative skeleton:
 
 ~~~java
 @Service
@@ -255,15 +255,15 @@ public class DatabaseBindingService
 }
 ~~~
 
-Đây là skeleton định hướng. Chữ ký interface, accessor của request và builder response cần đối chiếu đúng phiên bản Spring Cloud Open Service Broker trong dự án. BindingCoordinator, BindingResult và các repository là abstraction do ứng dụng định nghĩa.
+This is a directional skeleton. Interface signatures, request accessors, and response builders must be verified against the exact Spring Cloud Open Service Broker version in the project. `BindingCoordinator`, `BindingResult`, and repositories are application-defined abstractions.
 
-Handler không nên chứa SQL, logic sinh password, lệnh tạo database role hoặc xử lý retry phức tạp. Những việc đó thuộc coordinator và provider adapter.
+The handler should not contain SQL, password generation logic, database role creation commands, or complex retry handling. Those belong in the coordinator and provider adapter.
 
-Không gọi subscribe() bên trong handler. Khi tự subscribe, handler có thể trả response trước khi công việc hoàn tất, lỗi bị tách khỏi request và framework mất quyền quản lý vòng đời reactive. Hãy trả Mono để framework thực thi chuỗi xử lý.
+Do not call `subscribe()` inside the handler. Subscribing manually can cause the handler to return a response before work finishes, detaches errors from the request, and strips the framework of reactive lifecycle control. Return `Mono` for the framework to execute the processing chain.
 
-## 8. Tổ chức I/O bất đồng bộ bên trong binding
+## 8. Organizing asynchronous I/O inside binding
 
-Provider adapter có thể dùng WebClient hoặc SDK reactive để thực hiện I/O không chặn. Ví dụ:
+The provider adapter can use `WebClient` or a reactive SDK to perform non-blocking I/O. Example:
 
 ~~~java
 public Mono<ProviderBinding> createPrincipal(
@@ -280,11 +280,11 @@ public Mono<ProviderBinding> createPrincipal(
 }
 ~~~
 
-Ví dụ trên minh họa WebClient; endpoint, header và response là API giả định của provider. Timeout cần dựa trên SLA và ngân sách thời gian của request, không nên sao chép con số minh họa vào production.
+The example above illustrates `WebClient`; the endpoint, header, and response are hypothetical provider APIs. Timeouts must be based on SLAs and the request time budget; do not copy illustrative numbers into production.
 
-Nếu SDK provider chỉ có API blocking, cô lập lời gọi đó trong adapter và chạy trên scheduler dành cho blocking I/O. Không gọi block() trên event-loop thread. Nếu có nhiều bước I/O, ghép chúng bằng Mono/Flux và giữ luồng lỗi rõ ràng.
+If the provider SDK has only a blocking API, isolate that call in the adapter and run it on a scheduler dedicated to blocking I/O. Do not call `block()` on an event-loop thread. If there are multiple I/O steps, compose them with `Mono`/`Flux` and keep error flows explicit.
 
-Ví dụ coordinator:
+Coordinator example:
 
 ~~~java
 public Mono<BindingResult> create(
@@ -318,54 +318,54 @@ public Mono<BindingResult> create(
 }
 ~~~
 
-Đây là pseudocode thể hiện thứ tự nghiệp vụ. Trong triển khai thật, cần xử lý transaction reserve, trạng thái CREATING, lưu provider result và secret sao cho có thể phục hồi nếu một bước thất bại.
+This is pseudocode showing the business sequence. In a real implementation, handle the reservation transaction, `CREATING` state, and saving the provider result and secret so recovery is possible if one step fails.
 
-### Khi provider trả operation ID
+### When the provider returns an operation ID
 
-Một số provider không tạo principal ngay mà trả operation ID cho tác vụ nội bộ của họ. Broker có thể poll provider hoặc nhận callback để chờ credentials.
+Some providers do not create a principal immediately, instead returning an operation ID for their internal task. The broker can poll the provider or receive a callback to wait for credentials.
 
-Có thể triển khai:
+Possible implementation:
 
-1. Gọi provider tạo binding.
-2. Nhận providerOperationId và lưu vào bản ghi binding.
-3. Poll trạng thái bằng backoff có giới hạn hoặc chờ callback đã xác thực.
-4. Khi provider báo hoàn tất, lấy credentials.
-5. Lưu secret và đánh dấu binding ACTIVE.
-6. Trả response OSB cho request đang chờ nếu vẫn trong thời hạn.
-7. Nếu vượt timeout, chuyển binding sang trạng thái cần reconciliation và trả lỗi tạm thời phù hợp; không trả thành công giả.
+1. Call the provider to create the binding.
+2. Receive `providerOperationId` and save it on the binding record.
+3. Poll status with bounded backoff or wait for an authenticated callback.
+4. When the provider reports completion, retrieve credentials.
+5. Store the secret and mark the binding `ACTIVE`.
+6. Return the OSB response to the waiting request if still within the time limit.
+7. If timeout is exceeded, transition the binding to a state requiring reconciliation and return an appropriate transient error; do not return fake success.
 
-Đây là bất đồng bộ nội bộ. Nền tảng OSB vẫn nhận kết quả cuối cùng của binding qua request hiện tại hoặc nhận lỗi để retry.
+This is internal asynchronicity. The OSB platform still receives the final binding outcome through the current request or receives an error to retry.
 
-## 9. Timeout và kết quả không xác định
+## 9. Timeouts and indeterminate outcomes
 
-Timeout không chứng minh provider chưa tạo binding. Có thể provider đã tạo user nhưng response bị mất. Nếu broker gửi lại lệnh tạo mà không tra cứu, một binding có thể tạo ra nhiều principal.
+A timeout does not prove the provider failed to create the binding. The provider may have created the user while the response was lost. If the broker resends the creation command without looking it up, a single binding could create multiple principals.
 
-Khi gặp timeout:
+When encountering a timeout:
 
-- Giữ binding ở trạng thái CREATING hoặc UNKNOWN.
-- Tra cứu provider theo external reference ổn định gắn với instanceId và bindingId.
-- Nếu provider resource đã tồn tại, lấy kết quả và tiếp tục lưu secret.
-- Nếu provider xác nhận chưa tạo, retry bằng idempotency key cũ.
-- Nếu không thể xác định, giữ trạng thái để reconciliation và không tạo một binding mới bằng ID khác một cách âm thầm.
+- Keep the binding in `CREATING` or `UNKNOWN` state.
+- Look up the provider by a stable external reference tied to `instanceId` and `bindingId`.
+- If the provider resource already exists, fetch the result and continue saving the secret.
+- If the provider confirms it was not created, retry with the old idempotency key.
+- If indeterminate, retain the state for reconciliation and do not silently create a new binding with a different ID.
 
-Nếu provider tạo principal thành công nhưng secret manager lỗi, broker phải có quy trình bù trừ. Có thể thử lưu lại credentials nếu vẫn còn trong bộ nhớ an toàn hoặc provider cho phép đọc lại. Nếu không thể khôi phục, revoke principal vừa tạo và đánh dấu lỗi sau khi xác nhận đã thu hồi. Không ghi secret vào log để phục hồi thủ công.
+If the provider creates the principal successfully but the secret manager fails, the broker must have a compensating workflow. You can retry storing the credentials if still in secure memory or if the provider allows re-reading them. If unrecoverable, revoke the newly created principal and mark failed after confirming revocation. Never write secrets to logs for manual recovery.
 
-## 10. Lưu và phát lại response an toàn
+## 10. Storing and replaying responses safely
 
-OSB yêu cầu request tạo binding lặp phải nhận kết quả tương ứng với binding đã tạo. Vì response có thể chứa password hoặc token, broker cần chuẩn bị cách phát lại.
+OSB requires duplicate binding creation requests to receive the result corresponding to the already-created binding. Because the response can contain passwords or tokens, the broker must plan how to replay it.
 
-Một thiết kế thường dùng:
+A common design:
 
-- Metadata binding lưu trong database.
-- Credentials lưu trong secret manager hoặc dạng mã hóa bằng envelope encryption.
-- Database chỉ lưu credentialSecretRef và metadata cần thiết.
-- Secret manager phân quyền đọc theo service identity và binding ownership.
-- Mỗi lần phát lại response đều kiểm tra instance, binding và tenant.
-- Secret có audit event khi được đọc để trả response.
+- Binding metadata is stored in the database.
+- Credentials are stored in a secret manager or encrypted via envelope encryption.
+- The database stores only `credentialSecretRef` and necessary metadata.
+- The secret manager authorizes reads by service identity and binding ownership.
+- Every response replay verifies instance, binding, and tenant.
+- Secrets emit an audit event when read to serve a response.
 
-Không thể dùng password hash để dựng lại response có password gốc. Nếu provider chỉ hiển thị secret một lần, broker cần lưu secret an toàn trước khi trả response lần đầu. Nếu không lưu được secret và provider không cho truy xuất lại, cần có cơ chế khôi phục hoặc revoke; không được trả một password mới dưới cùng binding ID như thể đó là kết quả cũ.
+A password hash cannot reconstruct a response containing the original password. If the provider shows the secret only once, the broker must store the secret securely before returning the initial response. If storing the secret fails and the provider does not allow retrieval, a recovery or revocation mechanism is needed; never return a brand-new password under the same binding ID as if it were the original result.
 
-Response minh họa:
+Illustrative response:
 
 ~~~json
 {
@@ -378,91 +378,90 @@ Response minh họa:
 }
 ~~~
 
-Credentials là object do broker định nghĩa cho service. Không ghi response nguyên vẹn vào log, tracing span, metric label hoặc exception. Khi cần log, chỉ ghi bindingId, instanceId, provider request ID và mã lỗi đã làm sạch.
+`credentials` is a broker-defined object for the service. Do not write the full response into logs, tracing spans, metric labels, or exceptions. When logging is needed, log only `bindingId`, `instanceId`, provider request ID, and sanitized error codes.
 
-## 11. Phản hồi cho các trường hợp request lặp
+## 11. Responses for duplicate request scenarios
 
-Các trường hợp phổ biến:
+Common cases:
 
-| Trường hợp | Response/hành vi |
+| Scenario | Response/behavior |
 |---|---|
-| Binding mới và tạo thành công | HTTP 201 với binding response |
-| Binding đã ACTIVE, cùng request | HTTP 200 và response tương đương kết quả ban đầu |
-| Binding ID đã tồn tại, request khác parameters/consumer | HTTP 409 Conflict |
-| Instance không tồn tại | Lỗi theo hợp đồng OSB, không gọi provider |
-| Instance chưa sẵn sàng | Lỗi phù hợp với trạng thái instance |
-| Hai request giống nhau đồng thời | Chỉ một lần tạo provider; request còn lại chờ hoặc replay |
-| Request lặp đến khi binding đang tạo | Tham gia cùng tiến trình hoặc trả lỗi tạm thời để retry |
-| Provider timeout, kết quả chưa rõ | Reconcile; không tạo thêm principal |
-| Binding đã bị revoke | Không phát lại credentials cũ; áp dụng policy vòng đời và ID |
+| New binding and created successfully | HTTP 201 with binding response |
+| Binding already `ACTIVE`, same request | HTTP 200 and response equivalent to original result |
+| Binding ID exists, request has different parameters/consumer | HTTP 409 Conflict |
+| Instance does not exist | Error per OSB contract, do not call provider |
+| Instance not ready | Error matching instance state |
+| Two identical concurrent requests | Only one provider creation; the other waits or replays |
+| Duplicate request arrives while binding is creating | Join same progress or return transient error to retry |
+| Provider timeout, unclear outcome | Reconcile; do not create another principal |
+| Binding already revoked | Do not replay old credentials; apply lifecycle and ID policy |
 
-Mã HTTP cụ thể phải được ánh xạ theo OSB API version và framework đang dùng. Bảng này nêu hành vi mong đợi ở mức hợp đồng, không thay thế kiểm tra response mapping của phiên bản thư viện.
+Exact HTTP status codes must be mapped according to the OSB API version and framework in use. This table outlines expected contract-level behavior and does not replace verifying response mapping for your library version.
 
-## 12. Bảo mật và quyền truy cập trong binding
+## 12. Security and access control in bindings
 
-Binding cấp quyền cho consumer, vì vậy credentials phải tuân theo least privilege:
+Binding grants permissions to a consumer, so credentials must follow least privilege:
 
-- Tạo principal riêng cho mỗi binding nếu provider hỗ trợ.
-- Giới hạn quyền theo database, schema, bucket, queue, vhost hoặc resource scope.
-- Dùng password/token sinh từ nguồn ngẫu nhiên mật mã an toàn.
-- Truyền secret qua TLS và lưu trong secret manager.
-- Không dùng tài khoản quản trị provider làm credentials cho ứng dụng.
-- Xác thực consumer và tenant theo danh tính tin cậy của nền tảng.
-- Không xem app_guid hoặc context trong request là bằng chứng phân quyền độc lập.
-- Thu hồi principal ở provider khi unbind.
-- Xóa hoặc vô hiệu hóa secret sau khi quyền đã được thu hồi theo policy.
-- Ghi audit cho tạo, đọc lại và thu hồi credentials.
+- Create a dedicated principal per binding if the provider supports it.
+- Restrict permissions by database, schema, bucket, queue, vhost, or resource scope.
+- Use passwords/tokens generated from a cryptographically secure random source.
+- Transmit secrets over TLS and store them in a secret manager.
+- Do not use provider administrative accounts as application credentials.
+- Authenticate consumer and tenant using the platform's trusted identity.
+- Do not treat `app_guid` or `context` in the request as standalone proof of authorization.
+- Revoke the principal at the provider on unbind.
+- Delete or disable secrets after permissions have been revoked per policy.
+- Audit creation, retrieval, and revocation of credentials.
 
-Nếu service hỗ trợ nhiều kiểu binding như application binding, route service hoặc volume binding, cần kiểm tra capability và response fields tương ứng. Chỉ trả credentials hoặc metadata mà consumer và nền tảng cần.
+If the service supports multiple binding types such as application binding, route service, or volume binding, validate capabilities and corresponding response fields. Return only the credentials or metadata needed by the consumer and platform.
 
-## 13. Kiểm thử đồng bộ, bất đồng bộ và idempotency
+## 13. Testing synchronous, asynchronous, and idempotency behavior
 
-Một bộ kiểm thử nên xác nhận cả HTTP contract, database state, secret store và side effect ở provider.
+A test suite should verify HTTP contracts, database state, secret store, and provider side effects.
 
-| Tình huống | Kết quả cần xác nhận |
+| Scenario | Outcome to verify |
 |---|---|
-| Binding hợp lệ | Trả 201 và credentials hợp lệ |
-| Retry cùng binding ID và fingerprint | Trả 200, cùng provider principal và credentials |
-| Retry với parameters khác | Trả 409, không thay đổi binding cũ |
-| Hai request đồng thời giống nhau | Chỉ một provider create được thực hiện |
-| Hai request đồng thời khác fingerprint | Một request reserve; request kia bị xung đột |
-| Provider I/O reactive hoàn tất nhanh | Mono phát response cuối cùng |
-| Provider trả operation ID | Handler chờ kết quả theo timeout nội bộ |
-| Provider timeout trước khi tạo | Retry có kiểm soát |
-| Provider timeout sau khi có thể đã tạo | Reconcile trước khi retry |
-| Secret manager lỗi | Phục hồi kết quả hoặc revoke principal bù trừ |
-| Broker restart khi CREATING | Reconciliation tiếp tục hoặc xác định kết quả |
-| Binding đã ACTIVE nhưng response bị mất | Retry trả lại response tương đương |
-| Binding đã REVOKED | Không phát lại secret cũ |
-| Log và trace | Không chứa password/token |
+| Valid binding | Returns 201 and valid credentials |
+| Retry same binding ID and fingerprint | Returns 200, same provider principal and credentials |
+| Retry with different parameters | Returns 409, does not alter existing binding |
+| Two identical concurrent requests | Only one provider creation is executed |
+| Two concurrent requests with different fingerprints | One request reserves; the other gets conflict |
+| Fast reactive provider I/O completes | `Mono` emits final response |
+| Provider returns operation ID | Handler waits for result within internal timeout |
+| Provider timeout before creation | Controlled retry |
+| Provider timeout after possible creation | Reconcile before retrying |
+| Secret manager failure | Recovers result or compensatingly revokes principal |
+| Broker restart while `CREATING` | Reconciliation continues or determines outcome |
+| Binding `ACTIVE` but response lost | Retry returns equivalent response |
+| Binding `REVOKED` | Does not replay old secret |
+| Logs and traces | Contain no passwords/tokens |
 
-Dùng test double cho provider để mô phỏng response thành công, rate limit, timeout trước và sau side effect. Với kiểm thử concurrency, chạy nhiều request đồng thời với cùng binding ID và xác nhận số principal thực tế ở provider chỉ là một.
+Use provider test doubles to simulate success responses, rate limits, and timeouts before and after side effects. For concurrency tests, run multiple simultaneous requests with the same binding ID and assert that the actual number of principals at the provider is only one.
 
-Ngoài unit test, nên có contract test kiểm tra status code, response body, header và lỗi theo OSB API version mà broker tuyên bố hỗ trợ. Kiểm tra replay cần xác nhận credentials trả về khớp secret ban đầu, không chỉ so sánh HTTP status.
+Beyond unit tests, include contract tests verifying status codes, response bodies, headers, and errors per the OSB API version the broker claims to support. Replay tests must assert that returned credentials match the original secret, rather than merely comparing HTTP status codes.
 
-## 14. Những lỗi thường gặp
+## 14. Common mistakes
 
-**Nhầm Mono với OSB asynchronous operation.** Mono là cơ chế lập trình reactive. Framework vẫn chờ Mono hoàn tất để trả response HTTP của binding.
+**Confusing `Mono` with an OSB asynchronous operation.** `Mono` is a reactive programming mechanism. The framework still waits for `Mono` to complete to return the binding's HTTP response.
 
-**Trả 202 rồi chờ nền tảng gọi last_operation.** Binding chuẩn không dùng chung luồng async provision/update/deprovision. Chỉ triển khai kiểu phản hồi riêng khi có extension và thỏa thuận tương thích rõ ràng.
+**Returning `202` and waiting for the platform to call `last_operation`.** Standard binding does not share the async provision/update/deprovision flow. Implement custom response styles only when an extension and explicit compatibility agreement exist.
 
-**Tạo credentials mới cho request retry.** Điều này làm một binding ID gắn với nhiều quyền truy cập. Hãy lưu và phát lại cùng kết quả.
+**Creating new credentials for retry requests.** This ties one binding ID to multiple access grants. Persist and replay the exact same result.
 
-**Chỉ kiểm tra tồn tại mà không reserve.** Hai request đồng thời có thể cùng tạo principal. Dùng unique constraint và reservation trước side effect.
+**Checking existence without reserving.** Two concurrent requests can both create principals. Use a unique constraint and reservation before side effects.
 
-**Trả thành công khi provider mới tiếp nhận operation.** Credentials có thể chưa tồn tại. Handler chỉ trả response binding khi dữ liệu cần thiết đã sẵn sàng.
+**Returning success when the provider has only accepted the operation.** Credentials may not exist yet. The handler returns the binding response only once required data is ready.
 
-**Coi timeout là thất bại chắc chắn.** Provider có thể đã tạo user. Tra cứu theo external reference và reconcile trước khi gửi lệnh mới.
+**Treating timeouts as guaranteed failures.** The provider may already have created the user. Look up by external reference and reconcile before sending a new command.
 
-**Không lưu secret trước response đầu tiên.** Nếu response bị mất và provider chỉ trả secret một lần, broker không thể phát lại kết quả ban đầu. Lưu secret an toàn trước khi đánh dấu binding ACTIVE.
+**Not storing the secret before the first response.** If the response is lost and the provider returns the secret only once, the broker cannot replay the original result. Save the secret securely before marking the binding `ACTIVE`.
 
-**Gọi subscribe() trong handler.** Việc này tách side effect khỏi lifecycle của request và khiến lỗi khó kiểm soát. Trả Mono cho framework quản lý.
+**Calling `subscribe()` inside the handler.** This detaches side effects from the request lifecycle and makes errors hard to control. Return `Mono` for the framework to manage.
 
-## 15. Nguyên tắc triển khai trong Spring Cloud Service Broker
+## 15. Implementation principles in Spring Cloud Service Broker
 
-Hãy giữ createServiceInstanceBinding() làm điểm tiếp nhận request OSB và chuyển nghiệp vụ sang BindingCoordinator. Coordinator xác thực instance và consumer, chuẩn hóa fingerprint, reserve binding ID, xử lý request đã tồn tại, gọi provider adapter và lưu credentials an toàn. Repository cần unique constraint để bảo vệ trước concurrency; secret manager cần hỗ trợ truy xuất an toàn khi phát lại response.
+Keep `createServiceInstanceBinding()` as the entry point receiving OSB requests and delegate business logic to `BindingCoordinator`. The coordinator validates the instance and consumer, normalizes the fingerprint, reserves the binding ID, handles existing requests, calls the provider adapter, and stores credentials securely. The repository needs a unique constraint to protect against concurrency; the secret manager must support secure retrieval when replaying responses.
 
-Dùng Reactor hoặc SDK bất đồng bộ để tránh chặn thread khi gọi provider, nhưng vẫn hoàn thành hợp đồng binding trong request hiện tại. Nếu provider có operation dài, broker có thể poll hoặc nhận callback nội bộ trong giới hạn thời gian; nếu không thể hoàn tất, giữ trạng thái cần reconciliation và trả lỗi retryable phù hợp. Không trả thành công khi chưa có credentials.
+Use Reactor or an async SDK to avoid blocking threads when calling the provider, while still completing the binding contract within the current request. If the provider has a long-running operation, the broker can poll or receive an internal callback within a time limit; if it cannot finish, keep a state requiring reconciliation and return an appropriate retryable error. Never return success without credentials.
 
-Với request lặp, cùng binding ID và cùng fingerprint phải nhận lại kết quả đã tạo; cùng ID nhưng nội dung khác phải bị từ chối xung đột. Với request đồng thời, chỉ một tiến trình được tạo side effect tại provider. Những nguyên tắc này giúp binding có thể retry an toàn, bảo vệ credentials và giữ cho trạng thái giữa nền tảng, broker và nhà cung cấp nhất quán.
-
+For duplicate requests, the same binding ID and same fingerprint must receive the created result; the same ID with different content must be rejected with a conflict. For concurrent requests, only one execution may create side effects at the provider. These principles keep bindings safely retryable, protect credentials, and preserve state consistency across the platform, broker, and provider.

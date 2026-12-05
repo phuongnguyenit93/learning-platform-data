@@ -1,48 +1,48 @@
-# Đặt tên handler trong Spring Modulith application events
+# Naming Handlers in Spring Modulith Application Events
 
-## 1. Vì sao tên handler quan trọng?
+## 1. Why do handler names matter?
 
-Trong một **modular monolith**, module `order` có thể phát `OrderPlaced` và nhiều module khác tự quyết định phản ứng: `inventory` giữ hàng, `notification` thông báo tiếp nhận đơn, `analytics` ghi nhận số liệu. Tên class và method nhận event là nơi developer nhìn thấy đầu tiên để biết **ai phản ứng trước sự kiện nào và thực hiện hành vi gì**.
+In a **modular monolith**, the `order` module might publish `OrderPlaced` while several other modules decide how to react: `inventory` reserves stock, `notification` announces order receipt, and `analytics` records metrics. Event-receiving class and method names are the first place developers look to learn **who reacts to which event and what action they perform**.
 
-Bài học thuộc chương **Listener và subscriber**, chủ đề **Đặt tên handler**, trong phạm vi **SPRING_MODULITH_APPLICATION_EVENTS**. Mục tiêu của module học là tổ chức giao tiếp giữa các module Spring Modulith bằng application events để giảm phụ thuộc, giữ ranh giới nghiệp vụ và xử lý giao sự kiện đáng tin cậy với publisher, listener sau commit, Event Publication Registry, retry, kiểm thử và quan sát.
+This lesson belongs to the **Listeners and subscribers** chapter, topic **Naming handlers**, within **SPRING_MODULITH_APPLICATION_EVENTS**. The module's goal is organizing cross-module communication in Spring Modulith with application events to reduce coupling, preserve business boundaries, and ensure reliable delivery with publishers, post-commit listeners, the Event Publication Registry, retries, testing, and observability.
 
-Tên như `EventHandler`, `process()`, `doWork()` hay `onEvent()` quá chung chung khi dự án có hàng chục consumer. Nhưng một tên kỹ thuật kiểu `AsyncTransactionAfterCommitEventListener` lại mô tả cách chạy nhiều hơn mục đích nghiệp vụ. **Tên tốt phải làm nổi bật hành vi, ngữ cảnh sự kiện và trách nhiệm sở hữu**, trong khi annotation và cấu hình ghi rõ cơ chế thực thi.
+Names like `EventHandler`, `process()`, `doWork()`, or `onEvent()` are far too vague once a project has dozens of consumers. Conversely, a purely technical name like `AsyncTransactionAfterCommitEventListener` describes how it executes rather than its business purpose. **Good names highlight the behavior, event context, and ownership**, while annotations and configuration specify the execution mechanics.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt tên **event**, **listener/subscriber**, **handler method** và **domain/application service**.
-2. Chọn quy ước đặt tên nhất quán cho class, method, package và kiểm thử.
-3. Đặt tên phản ánh hành vi, không nhầm event “đã xảy ra” với command “yêu cầu thực hiện”.
-4. Thiết kế nhiều handler cho cùng một event mà vẫn xác định rõ trách nhiệm của từng module.
-5. Đánh giá tác động của đổi tên handler tới vận hành, log, registry, retry và các bài kiểm thử.
+1. Distinguish names of **events**, **listeners/subscribers**, **handler methods**, and **domain/application services**.
+2. Choose a consistent naming convention across classes, methods, packages, and tests.
+3. Name handlers after behaviors without confusing "already happened" events with "please execute" commands.
+4. Design multiple handlers for the same event while keeping each module's responsibility clear.
+5. Assess the impact of renaming a handler on operations, logs, the registry, retries, and tests.
 
-## 2. Phân biệt những khái niệm thường có tên giống nhau
+## 2. Distinguishing concepts that often get similar names
 
-| Thành phần | Nhiệm vụ | Ví dụ tên |
+| Component | Role | Example name |
 | --- | --- | --- |
-| **Event type** | Thông báo sự thật nghiệp vụ đã xảy ra | `OrderPlaced`, `PaymentCaptured` |
-| **Publisher** | Công bố sự kiện sau khi thực hiện nghiệp vụ thuộc module mình | `CheckoutService.placeOrder(...)` |
-| **Listener/subscriber class** | Nhận một hoặc nhiều loại event và kết nối chúng với use case của module sở hữu | `ReserveStockWhenOrderPlaced` |
-| **Handler method** | Điểm vào được annotation đánh dấu để gọi khi có event | `on(OrderPlaced event)` |
-| **Application/domain service** | Thực thi quy tắc, transaction và cập nhật dữ liệu của module | `StockReservationService.reserveOnce(...)` |
-| **Listener target/định danh vận hành** | Mục tiêu thực thi dùng trong theo dõi publication tùy cấu hình | Phụ thuộc class và method listener thực tế |
+| **Event type** | Announces a business fact that occurred | `OrderPlaced`, `PaymentCaptured` |
+| **Publisher** | Emits the event after performing its own module's business work | `CheckoutService.placeOrder(...)` |
+| **Listener/subscriber class** | Receives one or more event types and bridges them to a use case in the owning module | `ReserveStockWhenOrderPlaced` |
+| **Handler method** | Annotated entry point invoked when an event arrives | `on(OrderPlaced event)` |
+| **Application/domain service** | Executes module rules, transactions, and data updates | `StockReservationService.reserveOnce(...)` |
+| **Listener target / operational identifier** | Execution target used in publication tracking depending on configuration | Depends on the actual listener class and method |
 
-Trong ngữ cảnh Spring, `listener`, `subscriber` và `handler` có thể được dùng gần nghĩa nhau, nhưng **không phải ba annotation riêng biệt bắt buộc**. Spring có `@EventListener`, `@TransactionalEventListener`, còn Spring Modulith cung cấp `@ApplicationModuleListener`; một handler method được annotation sẽ nhận event theo cơ chế tương ứng.
+In Spring, `listener`, `subscriber`, and `handler` are often used interchangeably, yet **they do not mandate three separate annotations**. Spring offers `@EventListener` and `@TransactionalEventListener`, while Spring Modulith provides `@ApplicationModuleListener`; an annotated handler method receives events under the corresponding semantics.
 
-Nên thống nhất một từ trong từng codebase. Ví dụ, toàn dự án gọi các lớp adapter nhận event là `...Listener`, còn động từ nghiệp vụ nằm trong application service. Hoặc chọn tên hành vi `ReserveStockWhenOrderPlaced` cho class và phương thức `on(...)` làm entry point. Cả hai cách có thể tốt nếu tài liệu và cấu trúc package giúp người đọc nhận biết rõ vai trò.
+Standardize on one term per codebase. For example, name event-adapter classes `...Listener` across the project while keeping business verbs in application services—or name classes by behavior like `ReserveStockWhenOrderPlaced` with `on(...)` as the entry point. Both approaches work well when documentation and package structure clarify roles.
 
-**Quan trọng:** Sự kiện là **sự thật ở thì quá khứ**; handler biểu thị **phản ứng của consumer**; service nội bộ biểu thị **năng lực nghiệp vụ được consumer sở hữu**.
+**Important:** An event is a **past-tense fact**; a handler expresses **a consumer's reaction**; an internal service expresses **a business capability owned by the consumer**.
 
-## 3. Quy tắc đề xuất: tên phản ánh “hành vi khi sự kiện xảy ra”
+## 3. Recommended rule: name reflects "behavior when an event occurs"
 
-Có hai dạng tên hữu ích, chọn một dạng chủ đạo cho dự án:
+Two naming patterns work well—pick one primary pattern for your project:
 
-| Dạng | Ví dụ | Điểm mạnh | Lưu ý |
+| Pattern | Example | Strength | Note |
 | --- | --- | --- | --- |
-| `<Action>When<Event>` | `ReserveStockWhenOrderPlaced` | Nhìn ngay thấy **hành động và nguyên nhân** | Tên có thể dài nếu event quá dài |
-| `<Event><BusinessContext>Listener` | `OrderPlacedInventoryListener` | Tìm kiếm theo event và tách consumer rõ ràng | Cần xem method để biết hành động cụ thể |
+| `<Action>When<Event>` | `ReserveStockWhenOrderPlaced` | Immediately shows **action and cause** | Names can grow long if the event name is long |
+| `<Event><BusinessContext>Listener` | `OrderPlacedInventoryListener` | Easy to search by event and cleanly separates consumers | Must inspect the method to see the concrete action |
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
 order.OrderPlaced
@@ -51,9 +51,9 @@ order.OrderPlaced
     └── analytics.internal.RecordOrderMetricWhenOrderPlaced
 ```
 
-Ở đây `OrderPlaced` có cùng một ý nghĩa cho mọi consumer. `inventory` giữ hàng; `notification` gửi **thông báo đã tiếp nhận đơn**, không mặc định nói “đơn đã xác nhận thanh toán hoặc giao hàng”. Tên handler phải phản ánh chính xác điều consumer có quyền làm.
+Here `OrderPlaced` carries the same meaning for every consumer. `inventory` reserves stock; `notification` sends an **order-received receipt**, never falsely claiming "payment or shipment is confirmed". Handler names must accurately reflect what the consumer is authorized to do.
 
-Quy ước mẫu:
+Sample convention:
 
 ```text
 Event:           OrderPlaced
@@ -63,55 +63,55 @@ Domain service:  StockReservationService.reserveOnce(...)
 Package:         com.example.shop.inventory.internal
 ```
 
-Một lựa chọn khác:
+An alternative option:
 
 ```text
 Handler class:   OrderPlacedInventoryListener
 Handler method:  reserveStock(OrderPlaced event)
 ```
 
-Không cần ép mọi handler có cả `Listener` lẫn `Handler` trong tên như `OrderPlacedEventListenerHandler`. Loại bỏ các từ thừa giúp tên ngắn và dễ tìm hơn.
+There is no need to cram both `Listener` and `Handler` into every name like `OrderPlacedEventListenerHandler`. Dropping redundant words keeps names concise and searchable.
 
-### 3.1. Ưu tiên hành vi nghiệp vụ thay cho chi tiết kỹ thuật
+### 3.1. Prefer business behavior over technical details
 
-| Tên mơ hồ hoặc dễ sai | Tên nên cân nhắc | Lý do |
+| Vague or misleading name | Better candidate | Reason |
 | --- | --- | --- |
-| `GenericEventHandler` | `ReserveStockWhenOrderPlaced` | Xác định được cả sự kiện lẫn hành vi |
-| `ProcessOrderEventListener` | `SendOrderReceiptWhenOrderPlaced` | Tránh từ `process` quá rộng |
-| `AsyncOrderEventHandler` | `OrderPlacedInventoryListener` | Đặt async ở annotation/cấu hình, không nhầm ý định nghiệp vụ |
-| `OrderPlacedListener1` | `RecordOrderMetricWhenOrderPlaced` | Tách listener theo trách nhiệm chứ không đánh số |
-| `UpdateEverythingOnOrderPlaced` | Các listener độc lập cho từng use case | Tránh class làm quá nhiều việc |
-| `SendOrderConfirmedEmailOnOrderPlaced` | `SendOrderReceiptWhenOrderPlaced` | Không tuyên bố đơn đã xác nhận khi event chỉ nói đã đặt |
-| `OrderRepositoryListener` | `ReserveStockWhenOrderPlaced` | Adapter nhận event không phải repository |
+| `GenericEventHandler` | `ReserveStockWhenOrderPlaced` | Identifies both the event and the behavior |
+| `ProcessOrderEventListener` | `SendOrderReceiptWhenOrderPlaced` | Avoids the overly broad word `process` |
+| `AsyncOrderEventHandler` | `OrderPlacedInventoryListener` | Put async in annotations/config rather than obscuring business intent |
+| `OrderPlacedListener1` | `RecordOrderMetricWhenOrderPlaced` | Split listeners by responsibility rather than numbering them |
+| `UpdateEverythingOnOrderPlaced` | Independent listeners per use case | Avoids god classes doing too much |
+| `SendOrderConfirmedEmailOnOrderPlaced` | `SendOrderReceiptWhenOrderPlaced` | Never claim an order is confirmed when the event only means placed |
+| `OrderRepositoryListener` | `ReserveStockWhenOrderPlaced` | An event adapter is not a repository |
 
-Không coi các từ `handle`, `on`, `process` là tuyệt đối sai. Chúng phù hợp với **tên method ngắn trong class có tên rõ**. Vấn đề là **tổng thể tên class + method + package** có cho người đọc hiểu chính xác trách nhiệm hay không.
+Words like `handle`, `on`, or `process` are not strictly forbidden. They work nicely as **short method names inside a clearly named class**. What matters is whether **class + method + package together** clearly communicate responsibility to readers.
 
-## 4. Tên event và tên handler không được đánh đồng
+## 4. Event names and handler names must not be conflated
 
-Event thường ở thì quá khứ vì mô tả điều **đã xảy ra**; handler là tên một **phản ứng**. Từ đó nên tránh:
+Events are usually past-tense because they describe something that **already happened**; handlers name a **reaction**. Accordingly, avoid:
 
-- `CreateOrderEvent`: nghe như command “hãy tạo đơn”, không phải sự thật; cân nhắc `OrderPlaced`.
-- `ReserveStockEvent`: chưa rõ là yêu cầu giữ hàng hay việc đã giữ thành công; phân biệt `ReserveStock` (command) và `StockReserved` (event).
-- `StockReservedListener` xử lý `OrderPlaced`: tên class nói nhầm loại event mà listener nhận.
-- `ConfirmPaymentOnOrderPlaced`: tên ám chỉ việc xác nhận thanh toán chỉ dựa trên một đơn vừa đặt; thường không đúng nghiệp vụ.
+- `CreateOrderEvent`: sounds like a command ("create an order") rather than a fact; consider `OrderPlaced`.
+- `ReserveStockEvent`: ambiguous between a reservation request and completed reservation; distinguish `ReserveStock` (command) from `StockReserved` (event).
+- `StockReservedListener` handling `OrderPlaced`: the class name misstates which event type the listener subscribes to.
+- `ConfirmPaymentOnOrderPlaced`: implies confirming payment solely because an order was placed; usually wrong domain semantics.
 
-Một chuỗi sự kiện có thể mang những ngữ nghĩa khác nhau:
+An event chain can carry distinct semantics:
 
 ```mermaid
 flowchart TD
-    A["OrderPlaced (đã đặt)"] --> B["Inventory giữ hàng"]
-    B --> C{"Kết quả"}
-    C -->|Đủ hàng| D["StockReserved (đã giữ)"]
-    C -->|Thiếu hàng| E["StockReservationRejected (đã từ chối)"]
+    A["OrderPlaced (placed)"] --> B["Inventory reserves stock"]
+    B --> C{"Outcome"}
+    C -->|In stock| D["StockReserved (reserved)"]
+    C -->|Out of stock| E["StockReservationRejected (rejected)"]
 ```
 
-Khi `inventory` sở hữu quyết định giữ hàng, tên `ReserveStockWhenOrderPlaced` thể hiện hành vi nó thực hiện. Nếu muốn phát `StockReserved`, tên sự kiện đó thể hiện **kết quả nghiệp vụ đã hoàn tất**, không được dùng thay thế cho `ReserveStock` trước khi ghi reservation thành công.
+When `inventory` owns the reservation decision, `ReserveStockWhenOrderPlaced` expresses the action it takes. If it later emits `StockReserved`, that event name expresses a **completed business outcome** and must not substitute for `ReserveStock` before the reservation is persisted.
 
-Lưu ý ranh giới Spring Modulith: `inventory` import kiểu event công khai của `order`; module phát không cần biết listener. Nếu cả hai module cùng import event từ nhau, vẫn có thể hình thành **phụ thuộc vòng tĩnh** dù trao đổi qua event. Tên hay không chữa được chiều phụ thuộc sai; cần thiết kế contract và module điều phối phù hợp.
+Spring Modulith boundary note: `inventory` imports the public event type of `order`; the publisher does not know listeners exist. If both modules import events from each other, a **static circular dependency** still forms even when communicating via events. Good naming cannot fix inverted dependencies; design proper contracts and coordination modules.
 
-## 5. Tên class, method và package phải bổ trợ nhau
+## 5. Class, method, and package names should reinforce each other
 
-Với ứng dụng `com.example.shop`, một cấu trúc thuận tiện:
+For `com.example.shop`, a clean structure looks like:
 
 ```text
 com.example.shop
@@ -135,9 +135,9 @@ com.example.shop
         └── RecordOrderMetricWhenOrderPlaced.java
 ```
 
-Trong cấu trúc nhận diện mặc định của Spring Modulith, các package trực tiếp dưới package ứng dụng thường là **application module**; các package con như `internal` chứa chi tiết triển khai. Event class `order.OrderPlaced` nằm ở API công khai; listener trong `inventory` không import trực tiếp `order.internal`.
+Under Spring Modulith's default discovery structure, packages directly under the application package are **application modules**, while subpackages like `internal` hold implementation details. `order.OrderPlaced` lives in the public API; listeners in `inventory` never import `order.internal` directly.
 
-### 5.1. Khi method có thể chỉ tên `on`
+### 5.1. When the method can simply be named `on`
 
 ```java
 @Component
@@ -145,14 +145,14 @@ class ReserveStockWhenOrderPlaced {
 
     @ApplicationModuleListener
     void on(OrderPlaced event) {
-        // Gọi use case giữ hàng thuộc inventory.
+        // Calls inventory's stock-reservation use case.
     }
 }
 ```
 
-Tổ hợp tên class `ReserveStockWhenOrderPlaced` và method `on(OrderPlaced event)` đã rõ. Với mỗi class chuyên một listener, `on(...)` ngắn gọn và dễ quét. Nếu class tên `OrderPlacedInventoryListener`, có thể đặt method `reserveStock(...)` để thêm thông tin.
+The combination of `ReserveStockWhenOrderPlaced` and `on(OrderPlaced event)` is crystal clear. With one listener per class, `on(...)` is concise and easy to scan. If the class is named `OrderPlacedInventoryListener`, naming the method `reserveStock(...)` adds helpful detail.
 
-### 5.2. Khi method nên gọi tên sự kiện
+### 5.2. When the method should name the event
 
 ```java
 @Component
@@ -160,29 +160,29 @@ class InventoryEventListeners {
 
     @ApplicationModuleListener
     void onOrderPlaced(OrderPlaced event) {
-        // Tạo reservation.
+        // Create reservation.
     }
 
     @ApplicationModuleListener
     void onOrderCancelled(OrderCancelled event) {
-        // Giải phóng reservation nếu nghiệp vụ cho phép.
+        // Release reservation if business rules allow.
     }
 }
 ```
 
-Đoạn này chỉ minh họa **quy ước tên**; `OrderCancelled` là event công khai giả định của `order`. Khi một class xử lý nhiều loại sự kiện, `onOrderPlaced` và `onOrderCancelled` giúp phân biệt entry point trong log và review. Tuy nhiên class gom nhiều listener sẽ khó bảo trì nếu các handler có trách nhiệm hoặc vòng đời lỗi khác nhau. Khi đó tách thành `ReserveStockWhenOrderPlaced` và `ReleaseReservationWhenOrderCancelled` là lựa chọn rõ ràng hơn.
+This snippet illustrates **naming conventions** only; `OrderCancelled` is an assumed public event of `order`. When one class handles multiple event types, `onOrderPlaced` and `onOrderCancelled` distinguish entry points in logs and code reviews. However, grouping multiple listeners into one class becomes harder to maintain if handlers have different responsibilities or failure lifecycles. Splitting into `ReserveStockWhenOrderPlaced` and `ReleaseReservationWhenOrderCancelled` is then cleaner.
 
-### 5.3. Đừng lặp lại quá nhiều ngữ cảnh trong tên
+### 5.3. Avoid repeating excessive context in names
 
-Package `inventory.internal` đã cho biết module sở hữu hành vi. Tên `InventoryOrderPlacedInventoryStockReservationEventListenerHandler` quá dài và vẫn không có ý nghĩa hơn `ReserveStockWhenOrderPlaced`.
+The `inventory.internal` package already indicates which module owns the behavior. A name like `InventoryOrderPlacedInventoryStockReservationEventListenerHandler` is bloated without adding clarity over `ReserveStockWhenOrderPlaced`.
 
-Tránh đổi tên theo sở thích cá nhân mỗi khi gặp code mới: nhất quán trong từng module và toàn dự án thường quan trọng hơn chọn ra một “cú pháp tên hoàn hảo”.
+Avoid renaming styles by personal preference whenever touching new code: consistency within each module and across the codebase usually matters more than picking a "perfect naming syntax".
 
-## 6. Ví dụ xuyên suốt: event, publisher và hai handler độc lập
+## 6. End-to-end example: event, publisher, and two independent handlers
 
-Giả sử `order` tiếp nhận đơn và lưu trạng thái `PENDING_STOCK`; `inventory` cố giữ hàng, `notification` gửi thông báo **đã nhận đơn**. Bên phát không cần biết lớp listener nào tồn tại. Ví dụ sau minh họa cách tên class và method truyền đạt đúng quyền sở hữu nghiệp vụ.
+Suppose `order` accepts an order and stores `PENDING_STOCK`; `inventory` attempts to reserve stock, while `notification` sends an **order-received** notice. The publisher need not know which listener classes exist. The following example shows how class and method names communicate business ownership cleanly.
 
-### 6.1. Hợp đồng sự kiện công khai của order
+### 6.1. Public event contract owned by order
 
 ```java
 // com/example/shop/order/OrderPlaced.java
@@ -220,12 +220,12 @@ public record OrderPlaced(
 }
 ```
 
-`OrderPlaced` thuộc API công khai của `order`, mô tả **sự thật đơn đã được tiếp nhận**. `eventId` định danh sự kiện, `orderId` định danh đơn, `occurredAt` chỉ thời điểm nghiệp vụ, `lines` là snapshot dòng hàng để consumer xử lý. Những kiểu dữ liệu ở đây không chứa entity JPA nội bộ.
+`OrderPlaced` belongs to `order`'s public API and states **the fact that an order was accepted**. `eventId` identifies the event, `orderId` identifies the order, `occurredAt` captures business time, and `lines` provides a line-item snapshot for consumers. None of these types expose internal JPA entities.
 
-### 6.2. Publisher đặt tên theo use case của order
+### 6.2. Publisher named after order's use case
 
 ```java
-// Trích method trong com.example.shop.order.internal.PlaceOrderService
+// Excerpt from com.example.shop.order.internal.PlaceOrderService
 @Transactional
 public UUID place(PlaceOrderCommand command) {
     Order order = Order.placePendingStock(command);
@@ -243,9 +243,9 @@ public UUID place(PlaceOrderCommand command) {
 }
 ```
 
-`Order`, `PlaceOrderCommand`, `orders`, `publisher` và `clock` là thành phần minh họa của ứng dụng; `publisher` có kiểu `ApplicationEventPublisher` và `clock` là `java.time.Clock` được inject. Tên `PlaceOrderService.place(...)` nói về **hành động do order sở hữu**, không phải `DispatchOrderPlacedToInventoryService`. Publisher không nên biết danh sách listener.
+`Order`, `PlaceOrderCommand`, `orders`, `publisher`, and `clock` are illustrative application components; `publisher` has type `ApplicationEventPublisher` and `clock` is an injected `java.time.Clock`. The name `PlaceOrderService.place(...)` reflects **an action owned by order**, never `DispatchOrderPlacedToInventoryService`. The publisher must not know the list of listeners.
 
-### 6.3. Inventory đặt tên handler theo việc giữ hàng
+### 6.3. Inventory names its handler after stock reservation
 
 ```java
 // com/example/shop/inventory/internal/ReserveStockWhenOrderPlaced.java
@@ -278,11 +278,11 @@ class ReserveStockWhenOrderPlaced {
 }
 ```
 
-`ReservationItem` và `StockReservationService` là các kiểu **nội bộ của inventory** do ứng dụng định nghĩa. Listener chuyển dữ liệu event sang use case của module; `reserveOnce` sở hữu chính sách tồn kho, transaction, idempotency và kết quả. Tên class nói rõ việc giữ hàng khi đơn được đặt; method `on` chỉ là điểm vào adapter.
+`ReservationItem` and `StockReservationService` are **inventory-internal** types defined by the application. The listener translates event data into the module's use case; `reserveOnce` owns inventory policy, transactions, idempotency, and outcomes. The class name clearly states reserving stock when an order is placed; `on` is purely the adapter entry point.
 
-Tên như `OrderStockManager` dễ gây hiểu nhầm rằng listener chứa mọi logic tồn kho. Trong thiết kế có ranh giới, hành vi cốt lõi được đặt trong `StockReservationService` của module sở hữu.
+A name like `OrderStockManager` misleads readers into thinking the listener holds all inventory logic. In a well-bounded design, core behavior lives in the owning module's `StockReservationService`.
 
-### 6.4. Notification đặt tên phù hợp sự thật nghiệp vụ
+### 6.4. Notification names its handler accurately for the business fact
 
 ```java
 // com/example/shop/notification/internal/SendOrderReceiptWhenOrderPlaced.java
@@ -310,9 +310,9 @@ class SendOrderReceiptWhenOrderPlaced {
 }
 ```
 
-`NotificationService` là service do `notification` tự định nghĩa. Tên `SendOrderReceiptWhenOrderPlaced` thể hiện thông báo **đã nhận đơn**, không khẳng định đơn đã giữ hàng hay thanh toán. Nếu muốn gửi thư xác nhận giữ hàng, cần phản ứng với sự thật nghiệp vụ tương ứng, thay vì dùng `OrderPlaced` sai nghĩa.
+`NotificationService` is defined by `notification`. `SendOrderReceiptWhenOrderPlaced` conveys sending an **order-received** notice, without claiming the order has reserved stock or been paid. To email confirmation of stock reservation, react to the corresponding business fact rather than misusing `OrderPlaced`.
 
-### 6.5. Đọc trách nhiệm từ luồng xử lý
+### 6.5. Reading responsibilities from the flow
 
 ```mermaid
 flowchart LR
@@ -323,22 +323,22 @@ flowchart LR
     N --> NS["NotificationService.sendOrderReceivedOnce"]
 ```
 
-Đây là luồng sự kiện runtime. Về **dependency Java**, các listener ở `inventory` và `notification` import event công khai từ `order`, còn module `order` không import implementation của các listener. Tên lớp giúp nhìn ra trách nhiệm, nhưng kiến trúc vẫn phải được kiểm tra bằng dependency thực tế.
+This shows the runtime event flow. In terms of **Java dependencies**, listeners in `inventory` and `notification` import the public event from `order`, while `order` imports no listener implementations. Class names reveal responsibilities, though architecture must still be verified against actual dependencies.
 
-## 7. Khi một event có nhiều handler
+## 7. When one event has multiple handlers
 
-Mỗi handler nên có **một mục đích nghiệp vụ có thể kiểm thử và xử lý lỗi độc lập**, ngay cả khi tất cả cùng nhận một kiểu event.
+Each handler should have **one business purpose that can be tested and recovered independently**, even when all subscribe to the same event type.
 
-| Event nhận | Module sở hữu handler | Tên class | Trách nhiệm |
+| Event received | Owning module | Class name | Responsibility |
 | --- | --- | --- | --- |
-| `OrderPlaced` | `inventory` | `ReserveStockWhenOrderPlaced` | Giữ tồn kho |
-| `OrderPlaced` | `notification` | `SendOrderReceiptWhenOrderPlaced` | Gửi xác nhận tiếp nhận |
-| `OrderPlaced` | `analytics` | `RecordOrderMetricWhenOrderPlaced` | Cập nhật thống kê |
-| `PaymentCaptured` | `accounting` | `RecordRevenueWhenPaymentCaptured` | Ghi nhận nghiệp vụ kế toán |
-| `OrderCancelled` | `inventory` | `ReleaseReservationWhenOrderCancelled` | Giải phóng reservation hợp lệ |
-| `ShipmentDispatched` | `notification` | `NotifyCustomerWhenShipmentDispatched` | Gửi thông báo vận chuyển |
+| `OrderPlaced` | `inventory` | `ReserveStockWhenOrderPlaced` | Reserve stock |
+| `OrderPlaced` | `notification` | `SendOrderReceiptWhenOrderPlaced` | Send receipt acknowledgment |
+| `OrderPlaced` | `analytics` | `RecordOrderMetricWhenOrderPlaced` | Update statistics |
+| `PaymentCaptured` | `accounting` | `RecordRevenueWhenPaymentCaptured` | Record accounting entries |
+| `OrderCancelled` | `inventory` | `ReleaseReservationWhenOrderCancelled` | Release valid reservations |
+| `ShipmentDispatched` | `notification` | `NotifyCustomerWhenShipmentDispatched` | Send shipping notification |
 
-Ví dụ thiết kế cần tránh nếu các bước thuộc những module khác nhau:
+Design to avoid when steps belong to different modules:
 
 ```java
 @ApplicationModuleListener
@@ -349,19 +349,19 @@ void on(OrderPlaced event) {
 }
 ```
 
-Một lỗi gửi email có thể khiến **toàn bộ callback** bị chạy lại, kéo theo nguy cơ giữ hàng và cập nhật số liệu lần thứ hai. Nếu các hành vi có chính sách transaction và retry riêng, nên tách thành listener độc lập, tên class rõ ràng. Tuy nhiên trong **một use case và cùng một transaction nội bộ**, service có thể cần nhiều bước để bảo vệ bất biến; tiêu chí tách là trách nhiệm và tính phục hồi, không phải số dòng code.
+An email failure could cause **the entire callback** to rerun, risking double-reserving stock and double-counting analytics. When behaviors have separate transaction and retry policies, split them into independent, cleanly named listeners. Within **one use case and one internal transaction**, a service may still perform multiple steps to protect invariants; the split criterion is responsibility and recoverability, not line count.
 
-## 8. Annotation quyết định cách chạy, không phải tên class
+## 8. Annotations determine execution, not class names
 
-Spring và Spring Modulith cung cấp nhiều cơ chế gọi handler:
+Spring and Spring Modulith offer multiple invocation mechanisms:
 
-| Cách đăng ký | Đặc điểm thường gặp | Cạm bẫy đặt tên |
+| Registration style | Typical characteristics | Naming pitfall |
 | --- | --- | --- |
-| `@EventListener` | Mặc định đồng bộ với lời gọi publish, trừ khi cấu hình bất đồng bộ riêng | Tên có `Async` dù vẫn đồng bộ gây hiểu nhầm |
-| `@TransactionalEventListener` | Kích hoạt theo giai đoạn transaction; mặc định là `AFTER_COMMIT` | Không tự suy ra callback chạy ở thread khác |
-| `@ApplicationModuleListener` | Listener transactional bất đồng bộ sau commit, thường với transaction riêng | Không suy ra `publishEvent` tức là mọi handler đã thành công |
+| `@EventListener` | Synchronous with publish call by default unless async is configured separately | Putting `Async` in the name when it still runs synchronously misleads readers |
+| `@TransactionalEventListener` | Triggered by transaction phase; defaults to `AFTER_COMMIT` | Do not infer the callback runs on another thread |
+| `@ApplicationModuleListener` | Post-commit async transactional listener, typically with a dedicated transaction | Do not infer `publishEvent` means every handler already succeeded |
 
-Ví dụ với event nội bộ đồng bộ:
+Example with a synchronous internal event:
 
 ```java
 @Component
@@ -369,12 +369,12 @@ class RefreshReadModelOnOrderPlaced {
 
     @EventListener
     void on(OrderPlaced event) {
-        // Theo semantics @EventListener và cấu hình hiện hành.
+        // Follows @EventListener semantics and active configuration.
     }
 }
 ```
 
-Ví dụ với Spring Modulith:
+Example with Spring Modulith:
 
 ```java
 @Component
@@ -382,42 +382,42 @@ class ReserveStockWhenOrderPlaced {
 
     @ApplicationModuleListener
     void on(OrderPlaced event) {
-        // Xử lý sau commit theo semantics của annotation.
+        // Post-commit processing per annotation semantics.
     }
 }
 ```
 
-Hai đoạn code là minh họa **cách đăng ký**, không phải hai class cùng tồn tại trong một package với tên trùng nhau. Khi đã dùng annotation, không nhất thiết đặt tất cả tên class thành `AsyncAfterCommitTransactional...`. Những từ này mô tả hạ tầng và dễ lỗi thời khi cấu hình đổi, trong khi tên hành vi nghiệp vụ thường bền vững hơn.
+These two snippets illustrate **registration styles**, not two classes coexisting in one package with overlapping roles. Once annotations declare execution semantics, there is no reason to name every class `AsyncAfterCommitTransactional...`. Technical prefixes describe infrastructure and go stale when configuration changes, whereas business-behavior names endure.
 
-`Listener`, `Subscriber` và `Handler` trong tên class là quy ước ngôn ngữ của đội ngũ; không buộc phải tạo ba lớp riêng cho cùng một tác vụ. Chọn một quy ước ổn định và review theo ngữ nghĩa thực tế.
+Using `Listener`, `Subscriber`, or `Handler` in class names is a team language convention; you never need three separate classes for the same task. Pick one consistent convention and review against actual semantics.
 
-## 9. Tên handler đi cùng idempotency và chính sách lỗi
+## 9. Handler names go hand-in-hand with idempotency and failure policies
 
-Một tên `ReserveStockWhenOrderPlaced` đưa ra kỳ vọng: handler phải **xử lý yêu cầu giữ hàng tới một trạng thái nghiệp vụ rõ ràng**. Với cơ chế bất đồng bộ sau commit, công việc có thể thất bại và phải chạy lại. Tên handler không thể thay thế quy tắc idempotency hoặc báo lỗi.
+A name like `ReserveStockWhenOrderPlaced` sets an expectation: the handler must **drive stock reservation to a clear business state**. With post-commit async execution, work can fail and rerun. Handler names cannot replace idempotency or failure reporting rules.
 
-**Nguyên tắc:** Đặt tên adapter theo “khi event nào, thực hiện phản ứng gì”; còn chính sách bền vững phải nằm trong nghiệp vụ của module sở hữu:
+**Principle:** Name the adapter after "on which event, perform what reaction"; keep durability policies inside the owning module's business logic:
 
 ```text
 Adapter:
   ReserveStockWhenOrderPlaced.on(event)
 
-Use case của inventory:
+Inventory use case:
   StockReservationService.reserveOnce(eventId, orderId, items)
 
-Bất biến:
-  Với cùng business key (orderId, reservationPurpose),
-  không được giữ hàng hai lần.
+Invariant:
+  For the same business key (orderId, reservationPurpose),
+  stock must never be reserved twice.
 ```
 
-Trong triển khai thật, chỉ kiểm tra `existsByOrderId(...)` rồi `save(...)` **chưa đủ** chống hai lượt retry chạy song song. Cần giao dịch, unique constraint và cơ chế locking hoặc kiểm tra phiên bản phù hợp để bảo vệ số lượng tồn.
+In production implementations, checking `existsByOrderId(...)` then calling `save(...)` is **insufficient** against two concurrent retries. Enforce transactions, unique constraints, and appropriate locking or version checks to protect stock counts.
 
-### 9.1. Lỗi kỹ thuật và kết quả nghiệp vụ phải khác nhau
+### 9.1. Technical errors and business outcomes must differ
 
-- **Lỗi kỹ thuật có thể phục hồi:** Cơ sở dữ liệu không kết nối, transaction rollback hoặc hạ tầng bị gián đoạn. Listener cần phản ánh lỗi thay vì nuốt exception rồi trả về như đã thành công.
-- **Kết quả nghiệp vụ hợp lệ nhưng không đạt kỳ vọng:** Ví dụ không đủ hàng. `inventory` có thể lưu kết quả từ chối và để callback kết thúc bình thường, vì yêu cầu đã được **xử lý đúng quy tắc**, dù không giữ hàng.
-- **Tác vụ ngoài hệ thống:** Gửi email hoặc gọi payment gateway có thể thành công nhưng việc ghi nhận completion thất bại. Retry phải đi qua cơ chế chống trùng/outbox/đối soát tương ứng.
+- **Recoverable technical errors:** database unreachable, transaction rollback, or infrastructure interruption. Listeners must surface the error rather than swallowing exceptions and returning as if successful.
+- **Valid but negative business outcomes:** e.g., insufficient stock. `inventory` can persist the rejection and let the callback finish normally, because the request was **processed per business rules** even though no stock was reserved.
+- **External actions:** sending email or calling a payment gateway may succeed while completion recording fails. Retries must pass through corresponding deduplication/outbox/reconciliation logic.
 
-Ví dụ **không nên** dùng cho lỗi kỹ thuật cần retry:
+Example **to avoid** for technical errors requiring retry:
 
 ```java
 @ApplicationModuleListener
@@ -426,57 +426,57 @@ void on(OrderPlaced event) {
         reservations.reserveOnce(event.eventId(), event.orderId(), items);
     } catch (RuntimeException failure) {
         log.error("Reservation failed", failure);
-        // Không ném lỗi trở lại: callback có thể bị coi là đã hoàn tất.
+        // Not rethrowing: the callback may be treated as completed.
     }
 }
 ```
 
-Đây là đoạn **giả mã** để minh họa chống nuốt exception; `items` và `log` là thành phần giả định. Với listener được hạ tầng theo dõi, một callback trở về bình thường có thể dẫn tới publication được ghi nhận hoàn tất dù nghiệp vụ chưa thực hiện xong.
+This is **pseudocode** illustrating why swallowing exceptions is dangerous; `items` and `log` are assumed placeholders. For infrastructure-tracked listeners, returning normally can mark a publication complete even though the business task failed.
 
-### 9.2. Một tên “đúng” nhưng nội dung “sai”
+### 9.2. A "right" name with the "wrong" implementation
 
-Tên `SendOrderReceiptWhenOrderPlaced` không có giá trị nếu implementation gửi thư xác nhận rằng **đã giao hàng**. Tên, event contract, nội dung side effect và test phải thống nhất với nhau.
+`SendOrderReceiptWhenOrderPlaced` has little value if the implementation emails a **shipping confirmation**. Names, event contracts, side-effect content, and tests must align.
 
-Điều tương tự xảy ra nếu `ReserveStockWhenOrderPlaced` chỉ đưa yêu cầu giữ hàng vào một task bất đồng bộ trong bộ nhớ rồi trả về. Với cách đó, hoàn tất callback chỉ nói **đã đặt lịch công việc**, không nói **đã giữ hàng**. Nếu muốn chủ động tách tác vụ, tên handler và contract nên phản ánh **việc ghi nhận yêu cầu bền vững**, ví dụ `EnqueueStockReservationWhenOrderPlaced`, đi kèm outbox và vòng đời xử lý riêng.
+The same happens if `ReserveStockWhenOrderPlaced` only puts a reservation request onto an in-memory task and returns immediately. In that case, callback completion only means **work was scheduled**, not **stock was reserved**. When intentionally staging work, name the handler and contract after **durable request recording**—such as `EnqueueStockReservationWhenOrderPlaced`—paired with an outbox and dedicated processing lifecycle.
 
-## 10. Đổi tên handler và Event Publication Registry
+## 10. Renaming handlers and the Event Publication Registry
 
-Khi dự án bật **Event Publication Registry** với cách lưu trữ thích hợp, Spring Modulith có thể theo dõi publication dành cho từng transactional listener và ghi nhận những lần xử lý hoàn tất. Các publication chưa hoàn tất có thể cần được phục hồi sau khi sửa lỗi hoặc triển khai phiên bản mới.
+When a project enables the **Event Publication Registry** with appropriate storage, Spring Modulith tracks publications for each transactional listener and records completions. Incomplete publications may need recovery after bug fixes or new deployments.
 
-Điều này khiến đổi tên handler **không luôn chỉ là thay đổi thẩm mỹ**. Tùy phiên bản và cơ chế định danh listener đích, class/method hoặc dạng định danh tương ứng có thể liên quan tới bản ghi publication đang lưu. Nếu triển khai một bản mới ngay khi registry còn publication chưa hoàn tất, đổi tên class/method hoặc di chuyển package có thể ảnh hưởng khả năng ánh xạ publication cũ về đúng listener để chạy lại.
+Consequently, renaming a handler **is not always purely cosmetic**. Depending on the version and target-listener identification mechanism, class/method names or derived identifiers can relate to stored publication records. Deploying a new release while incomplete publications exist—and simultaneously renaming classes/methods or moving packages—can affect how old publications map back to listeners for reprocessing.
 
-Ví dụ trước refactor:
+Before refactoring:
 
 ```text
 com.example.shop.inventory.internal.OrderPlacedListener.on(OrderPlaced)
 ```
 
-Sau refactor:
+After refactoring:
 
 ```text
 com.example.shop.inventory.internal.ReserveStockWhenOrderPlaced.on(OrderPlaced)
 ```
 
-Hai tên có thể cùng biểu diễn một trách nhiệm, nhưng **không mặc định rằng publication cũ sẽ tự được chuyển sang listener mới**. Cần xem cách lưu target identifier và khả năng replay của phiên bản Spring Modulith đang sử dụng.
+Both names represent the same responsibility, yet **do not assume old publications automatically migrate to the new listener**. Check how your Spring Modulith version stores target identifiers and handles replay.
 
-### Checklist trước khi đổi tên/di chuyển handler
+### Checklist before renaming or moving a handler
 
-1. Xác định ứng dụng có bật registry hay không, dùng loại lưu trữ nào và có publication chưa hoàn tất không.
-2. Kiểm tra cơ chế xác định target listener của phiên bản thư viện thực tế, tránh suy đoán từ tên cột SQL.
-3. Đánh giá các publication còn tồn đọng trước thời điểm deploy; lập phương án xử lý chúng an toàn.
-4. Xem log, metric, alert và dashboard có đang phân nhóm theo tên class hoặc method cũ không.
-5. Giữ nguyên **hợp đồng nghiệp vụ của event** và kiểm thử idempotency khi replay; đừng phát một event mới chỉ để thay tên handler.
-6. Thực hiện integration test cho tình huống publication tạo bởi phiên bản cũ nhưng được khôi phục bởi phiên bản mới nếu hệ thống có yêu cầu hỗ trợ trạng thái đó.
+1. Determine whether the application enables the registry, which storage backend it uses, and whether incomplete publications exist.
+2. Check how your actual library version identifies target listeners instead of guessing from SQL column names.
+3. Assess backlogged publications before deployment and plan how to handle them safely.
+4. Check whether logs, metrics, alerts, and dashboards group by the old class or method name.
+5. Keep **the business event contract unchanged** and verify replay idempotency; never emit a new event just because you renamed a handler.
+6. Run integration tests for publications created by the old version and recovered by the new version if your system requires upgrade continuity.
 
-Đây là lưu ý quan trọng trong **vòng đời publication**: một refactor an toàn về phía trình biên dịch chưa chắc an toàn với trạng thái xử lý sự kiện đang lưu trong database. Không nên tuyên bố tên method luôn là khóa registry trong mọi phiên bản; **phải kiểm chứng theo phiên bản thực tế**.
+This is a key point in the **publication lifecycle**: a compiler-safe refactor is not automatically safe against persisted event-processing state in the database. Never claim method names are always the registry key in every version; **verify against your actual version**.
 
-## 11. Đặt tên log, metric và test theo handler
+## 11. Naming logs, metrics, and tests around handlers
 
-Tên handler rõ ràng là công cụ giúp vận hành hệ thống bất đồng bộ. Khi một event có ba consumer, log `OrderPlaced failed` không cho biết thất bại ở bước giữ hàng, gửi thông báo hay ghi số liệu.
+Clear handler names are vital for operating asynchronous systems. When an event has three consumers, a log saying `OrderPlaced failed` fails to show whether failure happened during reservation, notification, or analytics.
 
-### 11.1. Log có định danh và kết quả xử lý
+### 11.1. Logs with identifiers and outcomes
 
-Ví dụ log có cấu trúc về mặt ý tưởng:
+Conceptual structured log example:
 
 ```text
 eventType=OrderPlaced
@@ -487,22 +487,22 @@ outcome=RETRYABLE_FAILURE
 cause=DATABASE_TIMEOUT
 ```
 
-Nên kết hợp các thuộc tính:
+Combine these attributes:
 
-| Thuộc tính | Mục đích |
+| Attribute | Purpose |
 | --- | --- |
-| `eventType` | Xác định sự kiện từ module phát |
-| `eventId`, `aggregateId` | Theo dõi một sự kiện và đối tượng nghiệp vụ qua nhiều lần xử lý |
-| `handler`/`listener` | Xác định chính xác consumer chịu tác vụ |
-| `outcome` | Phân biệt `SUCCESS`, `BUSINESS_REJECTED`, `RETRYABLE_FAILURE` |
-| `attempt` nếu được theo dõi | Phân biệt các lần thử của cùng publication |
-| `duration` | Đo thời gian xử lý của từng handler |
+| `eventType` | Identifies the event from the publishing module |
+| `eventId`, `aggregateId` | Tracks one event and business entity across attempts |
+| `handler`/`listener` | Pinpoints the exact consumer handling the task |
+| `outcome` | Distinguishes `SUCCESS`, `BUSINESS_REJECTED`, `RETRYABLE_FAILURE` |
+| `attempt` if tracked | Distinguishes attempts for the same publication |
+| `duration` | Measures per-handler execution latency |
 
-Tên class giúp tìm code, nhưng **đừng sử dụng tên class làm định danh nghiệp vụ duy nhất**. Nó có thể thay đổi khi refactor. `eventId` và business key là các khóa quan trọng để kiểm tra idempotency; `handler` là thông tin định tuyến/quan sát phụ thuộc phiên bản triển khai.
+Class names help locate code, yet **never use a class name as a sole business identifier**. It can change during refactors. `eventId` and business keys enforce idempotency; `handler` is a deployment-dependent routing and observability attribute.
 
-### 11.2. Tên metric nên ổn định hơn tên class
+### 11.2. Metric names should be more stable than class names
 
-Ví dụ metric khái niệm:
+Conceptual metric example:
 
 ```text
 application_event_handler_total{
@@ -513,11 +513,11 @@ application_event_handler_total{
 }
 ```
 
-Đây là **quy ước metric do ứng dụng tự đặt**, không phải metric mặc định bắt buộc của Spring Modulith. Khi đặt tên metric, nên tránh trường có cardinality cao như `eventId` hay `orderId` trong label: một metric với hàng triệu label sẽ gây tốn bộ nhớ và làm dashboard khó dùng. ID riêng phù hợp hơn với log và trace.
+This is an **application-defined metric convention**, not a mandatory default metric from Spring Modulith. Avoid high-cardinality fields like `eventId` or `orderId` in metric labels: a metric with millions of label values exhausts memory and degrades dashboards. Individual IDs belong in logs and traces.
 
-### 11.3. Tên test phản ánh hành vi, không chỉ annotation
+### 11.3. Test names reflect behavior, not just annotations
 
-| Tên test quá yếu | Tên test mang tiêu chí rõ |
+| Weak test name | Behavior-driven test name |
 | --- | --- |
 | `testListener()` | `reservesStockWhenOrderPlaced()` |
 | `testEvent()` | `doesNotReserveStockTwiceForSameOrder()` |
@@ -525,19 +525,19 @@ application_event_handler_total{
 | `testEmail()` | `sendsOrderReceiptNotShippingConfirmation()` |
 | `testRollback()` | `doesNotHandleOrderPlacedAfterSourceRollback()` |
 
-Không cần copy nguyên tên method handler vào tất cả test. Mỗi test nên mô tả **một cam kết**: phản ứng đúng sự kiện, giữ bất biến, xử lý lỗi hoặc phối hợp transaction.
+You do not need to copy the handler method name verbatim into every test. Each test should state **one behavioral guarantee**: reacting to the right event, preserving invariants, handling failures, or coordinating transactions.
 
-## 12. Kiểm thử tên handler và hợp đồng thực thi
+## 12. Testing handler names and execution contracts
 
-Tên hay phải được bảo vệ bằng kiểm thử, không chỉ dựa trên review. Ví dụ các lớp kiểm thử phù hợp:
+Good names must be backed by tests, not just code reviews. Suitable test layers include:
 
-1. **Unit test adapter:** Gọi `ReserveStockWhenOrderPlaced.on(event)` và xác minh service nhận đúng `eventId`, `orderId`, danh sách dòng hàng. Test này chưa chứng minh after-commit.
-2. **Unit/integration test nghiệp vụ:** `StockReservationService.reserveOnce(...)` nhận cùng business key hai lần vẫn chỉ có một reservation; kiểm thử concurrency với database thật nếu dùng unique constraint/locking.
-3. **Spring integration test:** Phát event trong transaction, commit, đợi hành vi listener hoàn tất và kiểm tra kết quả; rollback không kích hoạt tác vụ after-commit như giao dịch đã thành công.
-4. **Failure/retry test:** Listener ném lỗi kỹ thuật, publication chưa được ghi nhận hoàn tất nếu registry có cấu hình, sau khi phục hồi chạy lại không nhân đôi side effect.
-5. **Architecture test:** Kiểm tra handler ở `inventory.internal` chỉ dùng API công khai của `order`, không truy cập `order.internal`.
+1. **Adapter unit test:** invoke `ReserveStockWhenOrderPlaced.on(event)` and verify the service receives the expected `eventId`, `orderId`, and line items. This does not prove post-commit execution.
+2. **Business unit/integration test:** `StockReservationService.reserveOnce(...)` given the same business key twice still leaves one reservation; test concurrency against a real database when relying on unique constraints or locking.
+3. **Spring integration test:** publish an event inside a transaction, commit, wait for listener completion, and check results; rollback must not trigger post-commit tasks as if succeeded.
+4. **Failure/retry test:** listener throws a technical error, publication remains incomplete if registry is configured, and recovery reruns without duplicating side effects.
+5. **Architecture test:** verify handlers in `inventory.internal` use only `order`'s public API and never touch `order.internal`.
 
-Ví dụ kiểm tra ranh giới module:
+Module boundary verification example:
 
 ```java
 package com.example.shop;
@@ -554,12 +554,12 @@ class ModuleArchitectureTests {
 }
 ```
 
-`ShopApplication` là lớp `@SpringBootApplication` giả định ở package gốc `com.example.shop`. `verify()` giúp phát hiện phụ thuộc vòng hoặc tham chiếu vào implementation nội bộ theo mô hình Spring Modulith; **không phải** kiểm thử mọi semantics event hoặc xem tên handler có diễn đạt đúng nghiệp vụ hay không.
+`ShopApplication` is the assumed `@SpringBootApplication` class in root package `com.example.shop`. `verify()` detects circular dependencies and internal implementation references according to Spring Modulith's model; it does **not** verify all event semantics or whether a handler name accurately reflects business logic.
 
-### Kiểm thử handler với một event cụ thể
+### Testing a handler with a concrete event
 
 ```java
-// Ví dụ kiểm tra mapping adapter; tên class/service do ứng dụng định nghĩa.
+// Example adapter mapping test; class/service names are application-defined.
 @Test
 void forwardsOrderLinesToReservationUseCase() {
     var event = new OrderPlaced(
@@ -580,49 +580,49 @@ void forwardsOrderLinesToReservationUseCase() {
 }
 ```
 
-Đoạn code minh họa JUnit/Mockito; các import `UUID`, `Instant`, `List`, `verify`, `eq`, `anyList` và fixture mock `reservations` được lược bớt. Nó kiểm tra **adapter chuyển đúng dữ liệu**, không kiểm tra listener đã được Spring đăng ký, after-commit, registry hoặc transaction. Cần integration test riêng cho những hợp đồng đó.
+This snippet illustrates JUnit/Mockito; imports for `UUID`, `Instant`, `List`, `verify`, `eq`, `anyList`, and mock fixture `reservations` are omitted. It verifies **the adapter maps data correctly**, not whether Spring registered the listener, post-commit behavior, the registry, or transactions. Write separate integration tests for those contracts.
 
-Trong test bất đồng bộ, tránh kết luận thành công chỉ dựa trên `Thread.sleep(...)` cố định. Nên dùng cơ chế chờ điều kiện với timeout và kiểm tra kết quả nghiệp vụ; các test rollback cần transaction thật sự commit/rollback đúng thời điểm.
+In async tests, avoid asserting success solely after a fixed `Thread.sleep(...)`. Wait on conditions with a timeout and assert business outcomes; rollback tests need transactions that genuinely commit or roll back at the right time.
 
-## 13. Checklist review khi tạo hoặc đổi tên handler
+## 13. Review checklist when creating or renaming handlers
 
-Trước khi merge một handler mới, người review có thể dùng bảng sau:
+Before merging a new handler, reviewers can use this table:
 
-| Câu hỏi | Nếu câu trả lời là “không” |
+| Question | If the answer is "no" |
 | --- | --- |
-| Tên event có diễn đạt đúng một sự thật nghiệp vụ đã xảy ra? | Xem lại ngữ nghĩa event/command và hợp đồng công khai |
-| Tên handler cho biết consumer **làm gì** khi event xảy ra? | Đổi `GenericHandler`, `ProcessEvent` sang tên có hành vi cụ thể |
-| Package cho biết **module sở hữu** tác vụ? | Di chuyển listener về module nhận trách nhiệm hoặc thiết kế lại module |
-| Method và class có bổ trợ nhau, không trùng lặp vô ích? | Chọn dạng `<Action>When<Event>` + `on`, hoặc `<Event><Context>Listener` + method có hành vi |
-| Hành vi thuộc đúng nghiệp vụ của consumer? | Đưa quy tắc trở về service/module sở hữu |
-| Một handler có chính sách transaction/retry nhất quán? | Tách khi tác vụ độc lập cần phục hồi riêng |
-| Tên có khẳng định một kết quả chưa xảy ra? | Phân biệt `OrderPlaced`, `StockReserved`, `OrderConfirmed` |
-| Có tiêu chí idempotency cho side effect? | Thêm business key, transaction và kiểm thử xử lý trùng |
-| Đổi tên có thể ảnh hưởng publication chưa hoàn tất? | Kiểm tra registry/target identifier và kế hoạch migration |
-| Log, metric và test tìm được đúng handler? | Bổ sung event ID, consumer, operation, outcome và test theo hành vi |
+| Does the event name accurately express a business fact that occurred? | Revisit event/command semantics and the public contract |
+| Does the handler name state **what** the consumer does when the event occurs? | Rename `GenericHandler` or `ProcessEvent` to a concrete behavioral name |
+| Does the package show **which module owns** the task? | Move the listener to the responsible module or redesign modules |
+| Do method and class names complement each other without useless repetition? | Pick `<Action>When<Event>` + `on`, or `<Event><Context>Listener` + behavioral method |
+| Does the behavior truly belong to the consumer's domain? | Move rules back to the owning service/module |
+| Does a single handler have a consistent transaction/retry policy? | Split when independent tasks need separate recovery |
+| Does the name assert an outcome that has not happened yet? | Distinguish `OrderPlaced`, `StockReserved`, and `OrderConfirmed` |
+| Are idempotency criteria defined for side effects? | Add business keys, transactions, and duplicate-handling tests |
+| Could renaming affect incomplete publications? | Check registry/target identifiers and migration plans |
+| Can logs, metrics, and tests locate the right handler? | Add event IDs, consumer, operation, outcome, and behavior-driven tests |
 
-### Quy trình chọn tên trong 4 bước
+### Four-step naming workflow
 
 ```mermaid
 flowchart TD
-    A["Event nào xảy ra?"] --> B["Module nào phản ứng?"]
-    B --> C["Hành vi nghiệp vụ cụ thể là gì?"]
-    C --> D{"Class chuyên một event?"}
-    D -->|Có| E["<Action>When<Event> + on(event)"]
-    D -->|Không| F["<Context>EventListeners + on<Event>(event)"]
-    E --> G["Kiểm tra trách nhiệm, retry và test"]
+    A["Which event occurred?"] --> B["Which module reacts?"]
+    B --> C["What is the concrete business behavior?"]
+    C --> D{"Class dedicated to one event?"}
+    D -->|Yes| E["<Action>When<Event> + on(event)"]
+    D -->|No| F["<Context>EventListeners + on<Event>(event)"]
+    E --> G["Check responsibilities, retries, and tests"]
     F --> G
 ```
 
-Sơ đồ là **quy trình đặt tên đề xuất**, không phải quy tắc bắt buộc của Spring Modulith. Nếu nhiều event khác nhau cùng hướng tới một use case, có thể chọn tên class theo use case, với method nêu rõ sự kiện. Điều quan trọng là tập hợp tên **class + method + package + event type** không còn mơ hồ.
+This diagram shows a **suggested naming workflow**, not a mandatory Spring Modulith rule. When multiple distinct events feed one use case, you may name the class after the use case and name methods after each event. What matters is that **class + method + package + event type** leave no ambiguity.
 
-## 14. Bài tập thực hành
+## 14. Practice exercises
 
-**Bối cảnh:** Ứng dụng có các module `order`, `inventory`, `payment`, `notification`, `analytics`. Khi `OrderPlaced` được phát, hệ thống cần giữ hàng, gửi thông báo đã tiếp nhận và ghi metric. Khi `PaymentCaptured`, hệ thống ghi nhận thanh toán thành công và gửi biên nhận; có thể cần cập nhật trạng thái quy trình sau commit.
+**Scenario:** An application has `order`, `inventory`, `payment`, `notification`, and `analytics` modules. When `OrderPlaced` is published, the system must reserve stock, send an order-received notice, and record metrics. When `PaymentCaptured` is published, it records successful payment and sends a receipt, potentially updating workflow state after commit.
 
-### Bài 1 — Đổi tên các handler chưa rõ
+### Exercise 1 — Renaming unclear handlers
 
-Hãy đánh giá những tên:
+Evaluate these names:
 
 ```text
 GenericListener.onEvent(OrderPlaced)
@@ -632,11 +632,11 @@ OrderConfirmedEmailListener.on(OrderPlaced)
 PaymentService.on(PaymentCaptured)
 ```
 
-Với mỗi trường hợp, hãy xác định module sở hữu và hành vi thực sự; sau đó đề xuất class/method tốt hơn. Ví dụ, `OrderConfirmedEmailListener` là tên **sai ngữ nghĩa** nếu `OrderPlaced` chỉ nghĩa “đã tiếp nhận”. Một phương án đúng là `notification.internal.SendOrderReceiptWhenOrderPlaced.on`.
+For each case, identify the owning module and true behavior, then propose better class/method names. For example, `OrderConfirmedEmailListener` is **semantically wrong** if `OrderPlaced` only means "received". A proper alternative is `notification.internal.SendOrderReceiptWhenOrderPlaced.on`.
 
-### Bài 2 — Một event, ba listener
+### Exercise 2 — One event, three listeners
 
-Đề xuất ba class:
+Given three classes:
 
 ```text
 inventory.internal.ReserveStockWhenOrderPlaced
@@ -644,43 +644,43 @@ notification.internal.SendOrderReceiptWhenOrderPlaced
 analytics.internal.RecordOrderMetricWhenOrderPlaced
 ```
 
-Mỗi class có đúng một method `@ApplicationModuleListener void on(OrderPlaced event)`. Hãy vẽ chiều phụ thuộc Java và giải thích vì sao publisher thuộc `order` không cần biết tên các class trên. Đề xuất các use case nội bộ mà mỗi adapter gọi, cùng khóa idempotency cho từng side effect.
+Each class has exactly one `@ApplicationModuleListener void on(OrderPlaced event)` method. Sketch the Java dependency direction and explain why the publisher in `order` does not need to know those class names. Propose the internal use cases each adapter calls along with idempotency keys for each side effect.
 
-### Bài 3 — Đặt tên khi có sự kiện kết quả
+### Exercise 3 — Naming when a result event is emitted
 
-Sau khi giữ hàng thành công, `inventory` tạo một sự thật mới: `StockReserved`. Hãy đặt tên handler phù hợp để gửi email báo giữ hàng thành công. Bạn cần phân biệt rõ:
+After reserving stock successfully, `inventory` produces a new fact: `StockReserved`. Name an appropriate handler to email a successful stock-reservation notice. Distinguish clearly:
 
-- Tên event nghiệp vụ: `StockReserved`.
-- Tên phản ứng của `notification`, ví dụ `SendStockReservedNoticeWhenStockReserved`.
-- Tên use case thực thi gửi, ví dụ `NotificationService.sendStockReservationNoticeOnce(...)`.
+- Business event name: `StockReserved`.
+- Reaction name in `notification`, e.g., `SendStockReservedNoticeWhenStockReserved`.
+- Sending use case name, e.g., `NotificationService.sendStockReservationNoticeOnce(...)`.
 
-Nếu module `order` cũng cần phản ứng với `StockReserved`, hãy kiểm tra **đồ thị import**: `inventory` đã import `OrderPlaced` của `order` có thể tạo vòng tĩnh nếu `order` lại import `StockReserved` của `inventory`. Một module điều phối hoặc thiết kế hợp đồng khác có thể cần thiết; **đặt tên handler không loại bỏ được vòng dependency**.
+If `order` also needs to react to `StockReserved`, check the **import graph**: `inventory` already importing `order`'s `OrderPlaced` creates a static cycle if `order` imports `inventory`'s `StockReserved`. A coordinator module or redesigned contracts may be required; **handler naming alone cannot eliminate dependency cycles**.
 
-### Bài 4 — Refactor và publication chưa hoàn tất
+### Exercise 4 — Refactoring with incomplete publications
 
-Giả sử registry vẫn còn publication dành cho `inventory.internal.OrderPlacedListener.on`. Bạn muốn đổi class thành `ReserveStockWhenOrderPlaced`. Hãy liệt kê cách kiểm tra định danh listener trong registry, cách xử lý publication chưa hoàn tất và phép thử sau khi triển khai. Không mặc định mọi phiên bản Spring Modulith tự map tên cũ sang tên mới.
+Suppose the registry still holds publications targeting `inventory.internal.OrderPlacedListener.on`. You want to rename the class to `ReserveStockWhenOrderPlaced`. List how to inspect listener identifiers in the registry, handle incomplete publications, and verify after deployment. Never assume every Spring Modulith version maps old names to new names automatically.
 
-### Bài 5 — Kiểm thử hành vi chứ không chỉ tên
+### Exercise 5 — Testing behavior, not just names
 
-Viết các test đáp ứng:
+Write tests fulfilling:
 
-1. `forwardsOrderLinesToReservationUseCase`: listener ánh xạ đúng các dòng hàng từ event.
-2. `doesNotReserveStockTwiceForSameOrder`: cùng business key xử lý hai lần vẫn có một reservation.
-3. `doesNotSendShippingConfirmationOnOrderPlaced`: thông báo chỉ nói đã tiếp nhận, không nói đã giao.
-4. `doesNotCompletePublicationWhenTechnicalFailureOccurs`: với registry phù hợp, lỗi kỹ thuật không biến thành completed giả.
-5. `applicationModulesRespectBoundaries`: `ApplicationModules.of(ShopApplication.class).verify()` không có vòng hoặc import nội bộ bất hợp lệ.
+1. `forwardsOrderLinesToReservationUseCase`: listener maps line items from the event accurately.
+2. `doesNotReserveStockTwiceForSameOrder`: processing the same business key twice leaves one reservation.
+3. `doesNotSendShippingConfirmationOnOrderPlaced`: notification states order received, not shipped.
+4. `doesNotCompletePublicationWhenTechnicalFailureOccurs`: with an appropriate registry, technical failures do not become fake completions.
+5. `applicationModulesRespectBoundaries`: `ApplicationModules.of(ShopApplication.class).verify()` has no cycles or invalid internal imports.
 
-**Tự đánh giá:** Người chưa đọc code trong method có thể nhìn tên handler và biết event nào làm nó chạy, module nào sở hữu và tác vụ cụ thể là gì không? Khi gặp lỗi hoặc retry, họ có tìm đúng listener và giải thích được side effect liên quan không? Nếu câu trả lời là “có”, tên đã phục vụ tốt việc phát triển và vận hành.
+**Self-assessment:** Without reading the method body, can a developer look at a handler's name and tell which event triggers it, which module owns it, and what specific task it performs? During failures or retries, can operators locate the right listener and explain its side effects? If the answer is "yes", the name serves development and operations well.
 
-## 15. Ghi nhớ
+## 15. Key takeaways
 
-- **Event** đặt theo sự thật đã xảy ra (`OrderPlaced`); **handler** đặt theo phản ứng mà consumer sở hữu (`ReserveStockWhenOrderPlaced`).
-- Có thể dùng `<Action>When<Event>` cùng method `on(event)`, hoặc `<Event><Context>Listener` cùng method mang tên hành vi. Chọn **một quy ước nhất quán** thay vì trộn tùy tiện.
-- `@ApplicationModuleListener`, `@TransactionalEventListener` và `@EventListener` mang semantics thực thi khác nhau; **tên class không thay thế annotation**.
-- Tên handler phải phù hợp trạng thái nghiệp vụ: nhận `OrderPlaced` không có nghĩa đã giữ hàng, thanh toán hay giao hàng.
-- Mỗi module giữ quy tắc và side effect của mình; publisher không import listener và handler không đọc/ghi trực tiếp repository nội bộ module khác.
-- Nếu cần retry, handler và service phải hỗ trợ idempotency. Nuốt lỗi hoặc trả về trước khi tác vụ được bảo đảm dễ khiến publication được hiểu là đã hoàn tất sai.
-- Refactor tên class/method có thể ảnh hưởng cách khôi phục publication còn tồn đọng, tùy registry và phiên bản; cần kiểm chứng trước khi triển khai.
-- Duy trì log, metric, kiểm thử hành vi và `ApplicationModules.verify()` để giữ tên, trách nhiệm và ranh giới module nhất quán theo thời gian.
+- Name **events** after facts that occurred (`OrderPlaced`); name **handlers** after reactions owned by consumers (`ReserveStockWhenOrderPlaced`).
+- You can use `<Action>When<Event>` with `on(event)`, or `<Event><Context>Listener` with a behavior-named method. Pick **one consistent convention** rather than mixing arbitrarily.
+- `@ApplicationModuleListener`, `@TransactionalEventListener`, and `@EventListener` carry different execution semantics; **class names never replace annotations**.
+- Handler names must match business reality: receiving `OrderPlaced` does not mean stock is reserved, paid, or shipped.
+- Each module owns its rules and side effects; publishers never import listeners and handlers never read or write another module's internal repositories directly.
+- When retries are needed, handlers and services must support idempotency. Swallowing errors or returning before work is secured easily causes publications to be falsely marked complete.
+- Refactoring class/method names can affect recovery of backlogged publications depending on the registry and version; verify before deploying.
+- Maintain logs, metrics, behavioral tests, and `ApplicationModules.verify()` to keep names, responsibilities, and module boundaries aligned over time.
 
-Đặt tên handler tốt không chỉ là vấn đề thẩm mỹ của Java code. Đó là cách biểu đạt **hợp đồng trách nhiệm giữa các module**, giúp developer hiểu luồng application events và giúp người vận hành xác định đúng nơi xử lý khi sự kiện đến trễ, bị xử lý lại hoặc thất bại.
+Good handler naming is not merely Java code aesthetics. It expresses the **responsibility contract between modules**, helping developers understand application event flows and helping operators pinpoint where to investigate when events arrive late, replay, or fail.

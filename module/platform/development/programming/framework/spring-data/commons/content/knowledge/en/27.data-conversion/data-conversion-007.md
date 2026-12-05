@@ -1,40 +1,40 @@
-# Ngày giờ, múi giờ và converter JSR-310
+# Dates, Times, Time Zones, and JSR-310 Converters
 
-## 1. Chuyển đổi được kiểu chưa có nghĩa là giữ đúng thời gian
+## 1. Being Able to Convert a Type Does Not Mean Preserving the Right Time
 
-Trong chương **Chuyển đổi dữ liệu** của module **SPRING_DATA_COMMONS**, ngày giờ là một ví dụ cho thấy sự khác nhau giữa đổi biểu diễn và giữ nguyên ý nghĩa nghiệp vụ.
+In the **Data Conversion** chapter of the **SPRING_DATA_COMMONS** module, date and time are an example showing the difference between changing representation and preserving business meaning.
 
-Một ứng dụng có thể nhận `2025-01-15T09:00`, chuyển thành `java.util.Date`, lưu xuống database rồi đọc lại mà không gặp ngoại lệ. Tuy vậy, nếu máy ghi và máy đọc dùng múi giờ mặc định khác nhau, giá trị người dùng nhìn thấy có thể bị lệch nhiều giờ.
+An application might receive `2025-01-15T09:00`, convert it to `java.util.Date`, save it to the database, and read it back without throwing an exception. Yet if the writing machine and reading machine use different default time zones, the value the user sees could be off by several hours.
 
-Để thiết kế đúng, cần trả lời ba câu hỏi:
+To design properly, three questions must be answered:
 
-1. Giá trị biểu diễn một thời điểm trên dòng thời gian, một ngày lịch hay một giờ địa phương?
-2. Nếu cần múi giờ, múi giờ đó được lấy từ đâu?
-3. Converter, driver và store có giữ được độ chính xác và thông tin cần thiết không?
+1. Does the value represent an instant on the timeline, a calendar date, or a local time?
+2. If a time zone is needed, where does that time zone come from?
+3. Do the converter, driver, and store preserve the required precision and information?
 
-Bài học tập trung vào `java.time`, các converter JSR-310 trong Spring Data Commons và cách áp dụng chúng khi xây repository, truy vấn, phân trang và auditing. Việc đăng ký converter vào hạ tầng persistence vẫn phụ thuộc module Spring Data và store cụ thể.
+This lesson focuses on `java.time`, JSR-310 converters in Spring Data Commons, and how to apply them when building repositories, queries, pagination, and auditing. Registering converters into the persistence infrastructure still depends on the specific Spring Data module and store.
 
-## 2. Chọn kiểu theo ý nghĩa nghiệp vụ
+## 2. Choosing Types by Business Meaning
 
-JSR-310 là nền tảng của API ngày giờ `java.time` trong Java. Tên “JSR-310 converter” không có nghĩa mọi kiểu trong `java.time` đều tự động được mọi store hỗ trợ.
+JSR-310 is the foundation of the `java.time` date and time API in Java. The name "JSR-310 converter" does not mean every type in `java.time` is automatically supported by every store.
 
-| Kiểu | Thông tin chính | Ví dụ nghiệp vụ | Điều không nên tự suy ra |
+| Type | Primary information | Business example | What not to infer automatically |
 | --- | --- | --- | --- |
-| `Instant` | Một thời điểm trên dòng thời gian | Thời điểm tạo đơn, nhận sự kiện | Không chứa múi giờ hiển thị của người dùng |
-| `LocalDate` | Ngày theo lịch ISO, không có giờ và múi giờ | Ngày sinh, ngày nghỉ | Không phải nửa đêm UTC |
-| `LocalTime` | Giờ trong ngày, không có ngày và múi giờ | Giờ mở cửa | Chưa xác định một thời điểm cụ thể |
-| `LocalDateTime` | Ngày và giờ địa phương, không có offset hoặc zone | Giờ hẹn do người dùng nhập | Chưa biết nó tương ứng với `Instant` nào |
-| `OffsetDateTime` | Ngày giờ kèm độ lệch UTC | Dữ liệu trao đổi có `+07:00` | Offset không mô tả quy tắc của một vùng |
-| `ZonedDateTime` | Ngày giờ kèm zone và offset đã phân giải | Lịch hẹn gắn với một vùng | Store chưa chắc giữ lại toàn bộ thông tin này |
-| `ZoneId` | Định danh vùng và tập quy tắc múi giờ | `Asia/Ho_Chi_Minh` | Không phải một thời điểm |
-| `Duration` | Một khoảng thời gian theo giây và nano giây | Timeout, thời lượng xử lý | Không đồng nghĩa số ngày lịch |
-| `Period` | Khoảng theo năm, tháng, ngày của lịch | Chu kỳ gia hạn theo tháng | Không có độ dài cố định tính bằng giây |
+| `Instant` | A point on the timeline | Order creation time, event receipt time | Does not contain the user's display time zone |
+| `LocalDate` | ISO calendar date, without time or zone | Date of birth, holiday | Not UTC midnight |
+| `LocalTime` | Time of day, without date or zone | Opening hours | Does not identify a specific instant |
+| `LocalDateTime` | Local date and time, without offset or zone | User-entered appointment time | Unknown which `Instant` it corresponds to |
+| `OffsetDateTime` | Date and time with UTC offset | Exchange data with `+07:00` | An offset does not describe a region's rules |
+| `ZonedDateTime` | Date and time with zone and resolved offset | Appointment tied to a region | Store is not guaranteed to retain all of this information |
+| `ZoneId` | Region identifier and time zone rule set | `Asia/Ho_Chi_Minh` | Not a point in time |
+| `Duration` | Time span in seconds and nanoseconds | Timeout, processing duration | Not synonymous with calendar days |
+| `Period` | Span in calendar years, months, days | Monthly renewal cycle | Does not have a fixed length in seconds |
 
-Các kiểu ngày giờ cốt lõi trong `java.time` là immutable. Điều này thuận lợi khi chia sẻ giá trị giữa các luồng và viết converter không có trạng thái thay đổi.
+The core date/time types in `java.time` are immutable. This helps when sharing values across threads and writing stateless converters.
 
-### 2.1. Instant dành cho thời điểm, không dành cho mọi dữ liệu ngày giờ
+### 2.1. Instant Is for Points in Time, Not Every Date/Time Datum
 
-Một sự kiện “đơn hàng được tạo” cần trả lời: nó xảy ra lúc nào trên dòng thời gian?
+An "order created" event needs to answer: when did it occur on the timeline?
 
 ~~~java
 import java.time.Instant;
@@ -42,7 +42,7 @@ import java.time.Instant;
 Instant createdAt = Instant.parse("2025-01-15T02:00:00Z");
 ~~~
 
-Cùng thời điểm đó có thể được hiển thị ở nhiều nơi:
+That same instant can be displayed in multiple places:
 
 ~~~java
 import java.time.ZoneId;
@@ -55,11 +55,11 @@ ZonedDateTime utcTime =
         createdAt.atZone(ZoneId.of("UTC"));
 ~~~
 
-Việc đổi múi giờ hiển thị không tạo ra một sự kiện mới. Các giá trị trên vẫn có cùng `toInstant()`.
+Changing the display time zone does not create a new event. The values above still share the same `toInstant()`.
 
-### 2.2. LocalDate giữ nguyên ý nghĩa ngày lịch
+### 2.2. LocalDate Preserves Calendar Date Meaning
 
-Ngày sinh `1995-07-12` không tự mang ý nghĩa “một thời điểm tại đầu ngày ở UTC”:
+A birth date `1995-07-12` does not inherently mean "a point in time at the start of the day in UTC":
 
 ~~~java
 import java.time.LocalDate;
@@ -67,26 +67,26 @@ import java.time.LocalDate;
 LocalDate birthday = LocalDate.of(1995, 7, 12);
 ~~~
 
-Nếu ép ngày này thành timestamp rồi hiển thị ở múi giờ khác, ngày trên màn hình có thể đổi. Với dữ liệu chỉ có ngày, nên dùng khả năng lưu ngày lịch của store hoặc một biểu diễn được quy định rõ, thay vì mặc định biến mọi thứ thành `Instant`.
+If this date is forced into a timestamp and displayed in another time zone, the date on screen could shift. For date-only data, use the store's calendar date capability or a clearly specified representation, rather than converting everything to `Instant` by default.
 
-### 2.3. LocalDateTime cần thêm ngữ cảnh
+### 2.3. LocalDateTime Needs Additional Context
 
-Hai giá trị sau chưa cung cấp cùng lượng thông tin:
+The following two values do not provide the same amount of information:
 
 ~~~text
 2025-01-15T09:00
 2025-01-15T09:00+07:00
 ~~~
 
-Dòng đầu là giờ địa phương. Dòng sau có offset, nên có thể suy ra thời điểm tương ứng.
+The first line is a local date-time. The second line has an offset, so the corresponding instant can be determined.
 
-Tên field như `appointmentTime` không thay thế được hợp đồng dữ liệu. Cần biết nó là giờ người dùng nhập ở vùng nào, có cần giữ vùng đó cho tương lai hay không và cách xử lý khi giờ địa phương nhập vào bị nhập nhằng.
+A field name like `appointmentTime` cannot replace a data contract. You need to know which region the user entered the time in, whether that region needs to be preserved for the future, and how to handle ambiguous local times.
 
-## 3. ZoneId và ZoneOffset giải quyết hai vấn đề khác nhau
+## 3. ZoneId and ZoneOffset Solve Two Different Problems
 
-`ZoneOffset` là một độ lệch cố định so với UTC, chẳng hạn `+07:00`.
+`ZoneOffset` is a fixed offset from UTC, such as `+07:00`.
 
-`ZoneId` như `Europe/Berlin` trỏ đến các quy tắc múi giờ, bao gồm thay đổi offset theo ngày và giờ, khi vùng đó có áp dụng.
+`ZoneId` such as `Europe/Berlin` points to time zone rules, including offset changes by date and time, when applicable for that region.
 
 ~~~java
 import java.time.ZoneId;
@@ -96,17 +96,17 @@ ZoneId businessZone = ZoneId.of("Asia/Ho_Chi_Minh");
 ZoneOffset fixedOffset = ZoneOffset.ofHours(7);
 ~~~
 
-Hai đối tượng có thể cho cùng offset tại một thời điểm nhưng không phải cùng một khái niệm.
+Two objects may give the same offset at one point in time but are not the same concept.
 
-Đối với lịch hẹn tương lai hoặc lịch lặp, “09:00 tại vùng X” có thể cần giữ cả ngày giờ địa phương lẫn `ZoneId`. Chỉ lưu offset đang có tại thời điểm tạo lịch có thể làm mất ý định nghiệp vụ.
+For future appointments or recurring schedules, "09:00 in region X" may require keeping both the local date-time and the `ZoneId`. Storing only the offset active at schedule creation time can lose business intent.
 
-Đối với một sự kiện đã xảy ra, `Instant` thường là giá trị chính để so sánh và sắp thứ tự. Nếu cần tái hiện múi giờ gốc hoặc phục vụ nghiệp vụ, có thể lưu thêm zone hoặc offset như dữ liệu riêng.
+For an event that has already occurred, `Instant` is usually the primary value for comparison and ordering. If the original time zone is needed for reconstruction or business purposes, the zone or offset can be stored as separate data.
 
-Quy tắc của các vùng đến từ cơ sở dữ liệu múi giờ của runtime. Với lịch tương lai, việc runtime cập nhật quy tắc là một yếu tố cần đưa vào thiết kế, không phải thứ một converter đơn lẻ có thể quyết định thay ứng dụng.
+Region rules come from the runtime's time zone database. For future schedules, runtime rule updates are a factor to account for in design, not something a single converter can decide on the application's behalf.
 
-## 4. java.util.Date là cầu nối, không phải múi giờ
+## 4. java.util.Date Is a Bridge, Not a Time Zone
 
-Tên `Date` dễ gây hiểu nhầm. `java.util.Date` biểu diễn một thời điểm với độ chính xác mili giây; nó không chứa một `ZoneId` nghiệp vụ.
+The name `Date` is misleading. `java.util.Date` represents an instant with millisecond precision; it does not contain a business `ZoneId`.
 
 ~~~java
 import java.time.Instant;
@@ -118,11 +118,11 @@ Date legacy = Date.from(original);
 Instant restored = legacy.toInstant();
 ~~~
 
-Trong ví dụ này, `restored.equals(original)` là `true` vì giá trị ban đầu không có phần nhỏ hơn mili giây.
+In this example, `restored.equals(original)` is `true` because the initial value has no sub-millisecond fraction.
 
-Ngược lại, `Date.toString()` định dạng giá trị theo múi giờ mặc định của môi trường. Hai máy có thể in chuỗi khác nhau cho cùng một giá trị epoch.
+Conversely, `Date.toString()` formats the value using the environment's default time zone. Two machines may print different strings for the exact same epoch value.
 
-Khi chẩn đoán, nên quan sát đồng thời:
+When diagnosing, inspect all three together:
 
 ~~~java
 System.out.println(legacy.getTime());
@@ -130,32 +130,32 @@ System.out.println(legacy.toInstant());
 System.out.println(java.time.ZoneId.systemDefault());
 ~~~
 
-Ba dòng lần lượt cho biết epoch mili giây, biểu diễn thời điểm và múi giờ mặc định. Chúng giúp phân biệt thay đổi cách hiển thị với thay đổi thời điểm thực sự.
+The three lines show epoch milliseconds, the instant representation, and the default time zone respectively. They help distinguish a display change from an actual instant change.
 
-Ví dụ ở đây dùng `java.util.Date`. Không nên áp dụng mọi giả định này một cách máy móc cho các kiểu `java.sql.Date`, `java.sql.Time` hoặc `java.sql.Timestamp`; các kiểu JDBC có hợp đồng và cách tương tác với driver riêng.
+The example here uses `java.util.Date`. Do not mechanically apply all these assumptions to `java.sql.Date`, `java.sql.Time`, or `java.sql.Timestamp`; JDBC types have their own contracts and driver interactions.
 
-## 5. Vai trò của Jsr310Converters trong Spring Data Commons
+## 5. Role of Jsr310Converters in Spring Data Commons
 
-`org.springframework.data.convert.Jsr310Converters` cung cấp các converter dùng chung liên quan đến API ngày giờ Java.
+`org.springframework.data.convert.Jsr310Converters` provides shared converters related to Java's date and time API.
 
-Một nhóm quan trọng là cầu nối giữa `java.util.Date` và một số kiểu `java.time`. Hai trường hợp cần phân biệt:
+An important group bridges `java.util.Date` and several `java.time` types. Two cases must be distinguished:
 
-| Cặp chuyển đổi | Có cần chọn múi giờ? | Ý nghĩa chính |
+| Conversion pair | Need to choose a time zone? | Primary meaning |
 | --- | --- | --- |
-| `Instant` ↔ `Date` | Không | Hai biểu diễn của thời điểm, có khác biệt độ chính xác |
-| `LocalDateTime` ↔ `Date` | Có | Cần gắn hoặc tách ngữ cảnh giờ địa phương |
-| `LocalDate` ↔ `Date` | Có | Phải quy ước một thời điểm đại diện cho ngày, chiều đọc lấy ngày theo zone |
-| `LocalTime` ↔ `Date` | Cần thêm ngữ cảnh ngày và zone | Không thể coi là phép chuyển đổi khôi phục đầy đủ thời điểm |
+| `Instant` ↔ `Date` | No | Two representations of an instant, with a precision difference |
+| `LocalDateTime` ↔ `Date` | Yes | Needs attaching or detaching local time context |
+| `LocalDate` ↔ `Date` | Yes | Must establish a representative instant for the date; read side derives date by zone |
+| `LocalTime` ↔ `Date` | Needs additional date and zone context | Cannot be considered a conversion that restores a full instant |
 
-Các converter Commons tiêu chuẩn nối `Date` với `LocalDateTime` hoặc `LocalDate` sử dụng múi giờ mặc định hệ thống khi cần diễn giải giờ địa phương. Điều này khác với việc ứng dụng đã có một múi giờ nghiệp vụ được cấu hình rõ ràng.
+Standard Commons converters bridging `Date` with `LocalDateTime` or `LocalDate` use the system default time zone when interpreting local time. This differs from an application having an explicitly configured business time zone.
 
-Các converter cho kiểu local không biến dữ liệu thiếu zone thành dữ liệu tự có zone. Chúng thực hiện phép chuyển đổi theo một quy ước cụ thể.
+Converters for local types do not turn zone-less data into data that inherently carries a zone. They perform conversion according to a specific convention.
 
-Không nên xem bảng trên là danh mục toàn bộ converter hoặc cam kết hỗ trợ kiểu cho mọi store. Bộ converter khả dụng và cách hạ tầng store chọn sử dụng chúng phải được đối chiếu với phiên bản và cấu hình thực tế của dự án.
+Do not treat the table above as a complete catalog of all converters or a guarantee of type support across every store. Available converters and how the store infrastructure chooses to use them must be checked against the project's actual version and configuration.
 
-### 5.1. Quan sát bộ chuyển đổi trong một ConversionService độc lập
+### 5.1. Observing the Converters in a Standalone ConversionService
 
-Ví dụ sau chỉ minh họa cơ chế chuyển đổi trong bộ nhớ:
+The following example only illustrates the in-memory conversion mechanism:
 
 ~~~java
 import java.time.Instant;
@@ -188,20 +188,20 @@ public final class Jsr310ConversionDemo {
 }
 ~~~
 
-Với phép chuyển đổi qua `Date` trong ví dụ, phần nhỏ hơn mili giây không còn:
+With conversion through `Date` in the example, the sub-millisecond fraction is lost:
 
 ~~~text
 2025-01-15T02:00:00.123456789Z
 2025-01-15T02:00:00.123Z
 ~~~
 
-Đây là khác biệt về độ chính xác, không phải lỗi múi giờ.
+This is a precision difference, not a time zone bug.
 
-Việc tạo `GenericConversionService` và đăng ký converter như trên không tự cấu hình MongoDB, JDBC, JPA hay bất kỳ repository nào. Muốn tác động đến persistence, converter phải được hạ tầng tương ứng sử dụng.
+Creating a `GenericConversionService` and registering converters as above does not automatically configure MongoDB, JDBC, JPA, or any repository. To affect persistence, the converters must be used by the corresponding infrastructure.
 
-## 6. Vì sao múi giờ mặc định có thể làm dữ liệu bị lệch?
+## 6. Why Can the Default Time Zone Skew Data?
 
-Xét giá trị:
+Consider the value:
 
 ~~~java
 import java.time.LocalDateTime;
@@ -210,37 +210,37 @@ LocalDateTime value =
         LocalDateTime.of(2025, 1, 15, 9, 0);
 ~~~
 
-Khi gắn zone để tạo thời điểm, hai lựa chọn cho hai kết quả:
+When attaching a zone to create an instant, two choices yield two results:
 
-| Cách diễn giải | Thời điểm tương ứng |
+| Interpretation | Corresponding instant |
 | --- | --- |
-| 09:00 tại `UTC` | `2025-01-15T09:00:00Z` |
-| 09:00 tại `Asia/Ho_Chi_Minh` | `2025-01-15T02:00:00Z` |
+| 09:00 in `UTC` | `2025-01-15T09:00:00Z` |
+| 09:00 in `Asia/Ho_Chi_Minh` | `2025-01-15T02:00:00Z` |
 
-Nếu converter lấy `ZoneId.systemDefault()`, môi trường chạy trở thành một phần ngầm của hợp đồng dữ liệu.
+If the converter uses `ZoneId.systemDefault()`, the runtime environment becomes an implicit part of the data contract.
 
-Một tình huống điển hình:
+A typical scenario:
 
-1. Máy A dùng múi giờ Việt Nam, ghi `LocalDateTime` 09:00 thành thời điểm 02:00Z.
-2. Máy B dùng UTC, đọc thời điểm đó thành `LocalDateTime` 02:00.
-3. Ứng dụng nhận được giá trị local khác với giá trị đã nhập.
+1. Machine A uses Vietnam time, writing `LocalDateTime` 09:00 as instant 02:00Z.
+2. Machine B uses UTC, reading that instant as `LocalDateTime` 02:00.
+3. The application receives a local value different from the one entered.
 
-Có hai mức bảo toàn khác nhau:
+There are two distinct levels of preservation:
 
-- **Bảo toàn thời điểm:** `Instant` trước và sau giống nhau trong giới hạn độ chính xác đã thỏa thuận.
-- **Bảo toàn ý nghĩa local:** ngày giờ địa phương trước và sau vẫn mang đúng ý nghĩa trong zone nghiệp vụ.
+- **Preserving the instant:** `Instant` before and after are identical within the agreed precision limit.
+- **Preserving local meaning:** local date and time before and after retain the right meaning in the business zone.
 
-Một round trip thành công trên cùng máy chưa chứng minh hoạt động đúng khi đổi môi trường.
+A successful round trip on the same machine does not prove it behaves correctly when the environment changes.
 
-Cấu hình mọi JVM chạy UTC có thể làm môi trường nhất quán hơn. Tuy nhiên, ứng dụng vẫn phải gắn đúng zone khi tiếp nhận một giờ địa phương. Nếu đầu vào nghĩa là “09:00 ở Việt Nam”, diễn giải nó thành “09:00 UTC” ngay từ đầu vẫn cho sai thời điểm.
+Configuring every JVM to run in UTC can make the environment more consistent. However, the application still must attach the right zone when receiving a local time. If the input means "09:00 in Vietnam", interpreting it as "09:00 UTC" from the start still yields the wrong instant.
 
-Không nên dùng `TimeZone.setDefault(...)` trong converter để giải quyết từng yêu cầu. Đây là trạng thái toàn cục của JVM, có thể ảnh hưởng các luồng và thành phần khác.
+Do not use `TimeZone.setDefault(...)` inside a converter to handle individual requests. That is global JVM state and can affect other threads and components.
 
-## 7. Mất thông tin khi biến kiểu local thành thời điểm
+## 7. Information Loss When Turning Local Types into Instants
 
-### 7.1. LocalDate không có thời điểm duy nhất
+### 7.1. LocalDate Has No Unique Instant
 
-Một cách chuyển đổi thường gặp:
+A common conversion approach:
 
 ~~~java
 import java.time.LocalDate;
@@ -253,45 +253,45 @@ ZoneId zone = ZoneId.of("Asia/Ho_Chi_Minh");
 Instant start = date.atStartOfDay(zone).toInstant();
 ~~~
 
-Kết quả là `2025-01-14T17:00:00Z`.
+The result is `2025-01-14T17:00:00Z`.
 
-Ngày UTC của thời điểm này là ngày 14, dù ngày nghiệp vụ ban đầu là ngày 15. Điều đó không mâu thuẫn: hai giá trị đang được nhìn trong hai ngữ cảnh khác nhau.
+The UTC date of this instant is the 14th, even though the original business date is the 15th. There is no contradiction: the two values are being viewed in two different contexts.
 
-`atStartOfDay(zone)` lấy thời điểm bắt đầu ngày hợp lệ theo quy tắc của zone; không nên giả định mọi ngày tại mọi vùng đều bắt đầu bằng một giờ 00:00 tồn tại bình thường.
+`atStartOfDay(zone)` obtains the valid start-of-day instant according to the zone's rules; do not assume every day in every region begins with a normally existing 00:00 hour.
 
-### 7.2. LocalTime thiếu cả ngày
+### 7.2. LocalTime Also Lacks a Date
 
-Giờ mở cửa `08:30` không xác định được epoch. Muốn biến thành `Date` hoặc `Instant` phải bổ sung ngày và zone.
+Opening time `08:30` cannot determine an epoch. To turn it into a `Date` or `Instant`, both a date and a zone must be supplied.
 
-Nếu ngày được lấy ngầm từ “hôm nay”, kết quả có thể khác giữa các lần chạy. Nếu ngày được cố định tùy ý, đó là một quy ước mã hóa cần được ghi nhận và xử lý nhất quán.
+If the date is implicitly taken from "today", the result can differ across runs. If the date is fixed arbitrarily, that is an encoding convention that must be documented and handled consistently.
 
-Với dữ liệu chỉ có giờ, nên dùng cách lưu được thiết kế cho giờ trong ngày, hoặc biểu diễn riêng có hợp đồng rõ ràng. Không dùng một timestamp giả làm thời điểm thực tế trong truy vấn hay auditing.
+For time-only data, use storage designed for time of day, or a dedicated representation with an explicit contract. Do not use a synthetic timestamp as a real point in time in queries or auditing.
 
-### 7.3. Offset và zone có thể bị mất khi lưu thành Date
+### 7.3. Offset and Zone Can Be Lost When Stored as Date
 
-Hai giá trị `ZonedDateTime` ở hai vùng khác nhau có thể cùng `Instant`. Khi chỉ lưu phần thời điểm, thông tin vùng gốc không còn.
+Two `ZonedDateTime` values in two different regions can share the same `Instant`. When storing only the instant part, the original region information is gone.
 
-Đọc lại `Instant` rồi gắn một `ZoneId` tùy chọn chỉ tạo cách nhìn mới về thời điểm đó. Nó không khôi phục được zone mà người dùng đã chọn nếu zone chưa từng được lưu.
+Reading back `Instant` and attaching a chosen `ZoneId` only creates a new view of that instant. It cannot restore the zone the user selected if the zone was never persisted.
 
-## 8. DST: một giờ địa phương có thể không tồn tại hoặc có hai cách hiểu
+## 8. DST: A Local Time May Not Exist or May Have Two Interpretations
 
-Khi có thay đổi giờ theo mùa, ánh xạ từ `LocalDateTime` sang `Instant` không phải lúc nào cũng một-một.
+When seasonal clock changes occur, the mapping from `LocalDateTime` to `Instant` is not always one-to-one.
 
-- **Khoảng trống:** đồng hồ nhảy tới trước, một số giờ địa phương không tồn tại.
-- **Khoảng chồng:** đồng hồ lùi lại, cùng một giờ địa phương xảy ra hai lần.
+- **Gap:** the clock jumps forward; certain local times do not exist.
+- **Overlap:** the clock falls back; the same local time occurs twice.
 
-Ví dụ lịch sử với `Europe/Berlin`:
+Historical example with `Europe/Berlin`:
 
-| Giá trị local | Trạng thái |
+| Local value | Status |
 | --- | --- |
-| `2025-03-30T02:30` | Nằm trong khoảng trống |
-| `2025-10-26T02:30` | Có hai offset hợp lệ |
+| `2025-03-30T02:30` | Falls inside a gap |
+| `2025-10-26T02:30` | Has two valid offsets |
 
-`local.atZone(zone)` có cơ chế mặc định để phân giải các trường hợp này; nó không mặc nhiên từ chối mọi giá trị nhập nhằng hoặc không tồn tại. Vì vậy, cần chọn chính sách nghiệp vụ thay vì trông chờ một ngoại lệ luôn xuất hiện.
+`local.atZone(zone)` has default mechanisms to resolve these cases; it does not reject every ambiguous or non-existent value by default. Therefore, choose a business policy instead of expecting an exception to always be thrown.
 
-### 8.1. Ví dụ phân giải nghiêm ngặt
+### 8.1. Strict Resolution Example
 
-Utility dưới đây từ chối giờ không tồn tại và yêu cầu cung cấp offset khi giờ bị nhập nhằng:
+The utility below rejects non-existent times and requires an offset when the time is ambiguous:
 
 ~~~java
 import java.time.DateTimeException;
@@ -345,7 +345,7 @@ public final class StrictLocalTimeResolver {
 }
 ~~~
 
-Cách dùng:
+Usage:
 
 ~~~java
 Instant selected = StrictLocalTimeResolver.resolve(
@@ -354,17 +354,17 @@ Instant selected = StrictLocalTimeResolver.resolve(
         ZoneOffset.ofHours(1));
 ~~~
 
-Với bộ quy tắc tương ứng, kết quả là `2025-10-26T01:30:00Z`.
+Under the corresponding rule set, the result is `2025-10-26T01:30:00Z`.
 
-Đây là một chính sách minh họa. Ứng dụng cũng có thể cho phép dịch giờ, chọn lần xuất hiện đầu hoặc yêu cầu người dùng chọn. Điều quan trọng là chính sách phải được quyết định rõ và được giữ nhất quán giữa lúc ghi, đọc và truy vấn.
+This is an illustrative policy. An application might also choose to shift the time, pick the earlier occurrence, or ask the user to choose. What matters is that the policy is clearly decided and kept consistent across writes, reads, and queries.
 
-## 9. Viết converter có zone tường minh
+## 9. Writing Converters with an Explicit Zone
 
-Khi store thực sự dùng `Date` làm kiểu trung gian, ứng dụng có thể cần một cặp converter theo zone nghiệp vụ.
+When a store actually uses `Date` as an intermediate type, the application may need a converter pair using the business zone.
 
-Các ví dụ sau sử dụng `Converter` của Spring và annotation định hướng của Spring Data Commons. Mỗi public type được đặt trong một file Java riêng khi áp dụng vào dự án.
+The following examples use Spring's `Converter` and Spring Data Commons' direction annotations. Each public type is placed in its own Java file when applied to a project.
 
-### 9.1. Chiều ghi: LocalDateTime sang Date
+### 9.1. Write Direction: LocalDateTime to Date
 
 ~~~java
 import java.time.LocalDateTime;
@@ -393,11 +393,11 @@ public final class BusinessLocalDateTimeWriteConverter
 }
 ~~~
 
-Converter này dùng chính sách nghiêm ngặt ở phần trước. Khi gặp giờ nhập nhằng, nó từ chối vì `LocalDateTime` không mang offset để chọn một trong hai thời điểm.
+This converter uses the strict policy from the previous section. When encountering an ambiguous time, it rejects it because `LocalDateTime` does not carry an offset to choose between the two instants.
 
-Nếu nghiệp vụ cần chấp nhận cả hai khả năng, nên tiếp nhận thêm offset hoặc đổi kiểu đầu vào. Không nên để converter đoán bằng múi giờ máy chủ.
+If business logic needs to accept both possibilities, accept an offset as well or change the input type. Do not let the converter guess using the server time zone.
 
-### 9.2. Chiều đọc: Date sang LocalDateTime
+### 9.2. Read Direction: Date to LocalDateTime
 
 ~~~java
 import java.time.LocalDateTime;
@@ -425,7 +425,7 @@ public final class BusinessLocalDateTimeReadConverter
 }
 ~~~
 
-Hai chiều cần dùng cùng zone và cùng hợp đồng độ chính xác:
+Both directions must use the same zone and the same precision contract:
 
 ~~~java
 ZoneId businessZone = ZoneId.of("Asia/Ho_Chi_Minh");
@@ -449,70 +449,70 @@ System.out.println(restored);
 // 2025-01-15T09:00
 ~~~
 
-Đoạn mã mô tả việc gọi converter trực tiếp, chưa đăng ký chúng với store.
+This code snippet shows calling the converters directly, before registering them with a store.
 
-### 9.3. Những giới hạn cần giữ rõ
+### 9.3. Limits to Keep Clear
 
-Cặp converter trên có các giới hạn có chủ đích:
+The converter pair above has intentional limits:
 
-- Không giữ nano giây nhỏ hơn một mili giây khi ghi qua `Date`.
-- Không lưu `ZoneId` trong giá trị `Date`; zone nằm trong cấu hình converter.
-- Chiều đọc chỉ giữ ngày giờ local, không giữ offset.
-- Một thời điểm đọc vào khoảng chồng DST có thể trở thành local nhập nhằng; ghi lại local đó bằng writer nghiêm ngặt sẽ bị từ chối.
-- Nếu đăng ký cho toàn bộ cặp `LocalDateTime` ↔ `Date`, ảnh hưởng có thể rộng hơn một thuộc tính.
+- Does not preserve sub-millisecond nanoseconds when writing through `Date`.
+- Does not store `ZoneId` inside the `Date` value; the zone resides in converter configuration.
+- The read direction only preserves local date-time, not offset.
+- An instant read during a DST overlap can become an ambiguous local time; writing that local time back with the strict writer will be rejected.
+- If registered for the entire `LocalDateTime` ↔ `Date` pair, the impact can be broader than a single property.
 
-Vì thế, cặp này phù hợp khi toàn bộ phạm vi áp dụng cùng có một hợp đồng zone và chính sách thời gian tương ứng. Nó không phải một phép chuyển đổi hai chiều không mất thông tin cho mọi giá trị.
+Therefore, this pair is suitable when the entire scope of application shares a single zone contract and corresponding time policy. It is not a lossless bidirectional conversion for every value.
 
-Nếu các field có ý nghĩa khác nhau, có thể cân nhắc dùng `Instant` cho thời điểm, kiểu miền riêng cho dữ liệu nghiệp vụ, hoặc cơ chế chuyển đổi theo thuộc tính nếu store hỗ trợ.
+If fields have different meanings, consider using `Instant` for instants, dedicated domain types for business data, or per-property conversion mechanisms if supported by the store.
 
-Converter nên tập trung vào chuyển đổi giá trị, không truy vấn repository hoặc thực hiện I/O để tìm zone của từng bản ghi. Nếu zone phụ thuộc người dùng hoặc bản ghi, cần đưa ngữ cảnh đó vào mô hình và xử lý ở tầng thích hợp.
+Converters should focus on value conversion, not querying repositories or performing I/O to look up each record's zone. If the zone depends on the user or record, put that context into the model and handle it at the appropriate layer.
 
-## 10. Đăng ký converter đúng với hạ tầng persistence
+## 10. Registering Converters Properly with Persistence Infrastructure
 
-`@ReadingConverter` và `@WritingConverter` giúp Spring Data nhận diện hướng sử dụng converter. Chúng không tự đăng ký đối tượng với tất cả store.
+`@ReadingConverter` and `@WritingConverter` help Spring Data identify the converter's usage direction. They do not automatically register the object with all stores.
 
-Khi tích hợp, cần thực hiện theo cơ chế của module đang dùng:
+When integrating, follow the mechanism of the active module:
 
-1. Xác định store coi kiểu nào là kiểu lưu trữ hoặc kiểu đơn giản.
-2. Tạo converter và đưa vào cấu hình custom conversions của store đó.
-3. Kiểm tra converter có được mapping converter hoặc pipeline persistence thực sự sử dụng.
-4. Kiểm tra cả lưu entity, đọc entity và chuyển đổi tham số truy vấn cần thiết.
+1. Determine which types the store treats as storage types or simple types.
+2. Create the converters and add them to that store's custom conversions configuration.
+3. Verify that the converters are actually used by the mapping converter or persistence pipeline.
+4. Test saving entities, reading entities, and converting required query parameters.
 
-Không nên suy ra thứ tự ưu tiên chỉ từ việc converter được tạo thành Spring bean. Quan hệ giữa converter mặc định, converter tùy chỉnh và codec của driver phụ thuộc hạ tầng đang dùng.
+Do not infer priority order solely from a converter being created as a Spring bean. The relationship between default converters, custom converters, and driver codecs depends on the active infrastructure.
 
-| Hạ tầng | Ranh giới cần chú ý |
+| Infrastructure | Boundary to watch |
 | --- | --- |
-| Spring Data Commons | Cung cấp abstraction và converter dùng chung; không quyết định một định dạng lưu trữ chung cho mọi store |
-| Spring Data MongoDB | Mapping converter, custom conversions và codec của driver có thể tham gia những đường chuyển đổi khác nhau |
-| Spring Data JDBC | Cần xét kiểu cột, driver, dialect và cơ chế chuyển đổi của module |
-| Spring Data JPA | Mapping ngày giờ thường đi qua JPA provider và JDBC; Spring `Converter` không thay thế `AttributeConverter` của JPA |
-| HTTP/JSON | Serializer và deserializer có cấu hình riêng; định dạng JSON không tự quyết định định dạng database |
+| Spring Data Commons | Provides shared abstractions and converters; does not dictate a single common storage format across all stores |
+| Spring Data MongoDB | Mapping converter, custom conversions, and driver codecs may participate in different conversion paths |
+| Spring Data JDBC | Must consider column types, driver, dialect, and the module's conversion mechanism |
+| Spring Data JPA | Date/time mapping typically goes through the JPA provider and JDBC; Spring `Converter` does not replace JPA's `AttributeConverter` |
+| HTTP/JSON | Serializers and deserializers have separate configuration; JSON format does not determine database format |
 
-Đặc biệt, không nên mặc định rằng các codec ngày giờ native của driver sử dụng cùng quy tắc zone với converter Commons nối `Date` và kiểu local.
+In particular, do not assume a driver's native date/time codecs use the same zone rules as Commons converters bridging `Date` and local types.
 
-Nếu chuyển từ cơ chế này sang cơ chế khác, cần kiểm tra dữ liệu đã lưu và ý nghĩa của các field trước khi đổi cấu hình. Một thay đổi converter có thể thay đổi cách đọc bản ghi cũ dù schema không đổi.
+If migrating from one mechanism to another, inspect existing stored data and field semantics before changing configuration. A converter change can alter how legacy records are read even when the schema is unchanged.
 
-## 11. Độ chính xác là một phần của hợp đồng
+## 11. Precision Is Part of the Contract
 
-`Instant` và `LocalDateTime` có thể giữ phần nano giây. Điều này không có nghĩa store cũng lưu được toàn bộ phần đó.
+`Instant` and `LocalDateTime` can hold nanosecond fractions. That does not mean the store can also persist the entire fraction.
 
-Ví dụ:
+For example:
 
 ~~~text
-Giá trị vào:         2025-01-15T02:00:00.123456789Z
-Sau Date.from(...):  2025-01-15T02:00:00.123Z
+Input value:          2025-01-15T02:00:00.123456789Z
+After Date.from(...): 2025-01-15T02:00:00.123Z
 ~~~
 
-Ngoài converter, kiểu cột và driver có thể cắt hoặc làm tròn phần lẻ theo quy tắc riêng.
+Beyond the converter, column types and drivers may truncate or round fractional seconds according to their own rules.
 
-Cần quyết định:
+Decide:
 
-- Độ chính xác mà API chấp nhận.
-- Độ chính xác mà persistence bảo toàn.
-- Cách chuẩn hóa trước khi so sánh và truy vấn.
-- Có chấp nhận mất độ chính xác trong round trip hay không.
+- What precision the API accepts.
+- What precision persistence preserves.
+- How to normalize before comparisons and queries.
+- Whether precision loss during a round trip is acceptable.
 
-Nếu hợp đồng lưu bằng mili giây, ví dụ sau thể hiện phép so sánh tương ứng cho giá trị `Instant`:
+If the storage contract uses milliseconds, the following example shows the corresponding comparison for an `Instant` value:
 
 ~~~java
 import java.time.Instant;
@@ -528,21 +528,21 @@ boolean preservedAtMillis =
         restored.equals(source.truncatedTo(ChronoUnit.MILLIS));
 ~~~
 
-Không nên dùng cách chuẩn hóa này để che lỗi nếu nghiệp vụ thực sự yêu cầu độ chính xác cao hơn.
+Do not use this normalization to hide bugs if the business logic genuinely requires higher precision.
 
-Độ chính xác cũng ảnh hưởng thứ tự. Khi nhiều sự kiện có cùng timestamp sau khi lưu, phân trang cần thêm khóa phân biệt ổn định, chẳng hạn ID phù hợp với hợp đồng sắp xếp của ứng dụng.
+Precision also affects ordering. When multiple events share the same persisted timestamp, pagination needs a stable tie-breaker key, such as an ID aligned with the application's sorting contract.
 
-## 12. Truy vấn theo ngày phải chuyển cả khoảng thời gian
+## 12. Querying by Date Must Convert the Full Time Range
 
-Giả sử người dùng muốn xem các đơn trong ngày `2025-01-15` theo giờ Việt Nam, còn hệ thống lưu thời điểm bằng `Instant`.
+Suppose a user wants to view orders on `2025-01-15` in Vietnam time, while the system stores instants using `Instant`.
 
-Cần tính khoảng nửa kín:
+Compute a half-open interval:
 
 ~~~text
 [startInclusive, endExclusive)
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.time.Instant;
@@ -559,53 +559,53 @@ Instant endExclusive =
         requestedDate.plusDays(1).atStartOfDay(userZone).toInstant();
 ~~~
 
-Hai mốc tương ứng:
+The two corresponding bounds:
 
 ~~~text
 startInclusive = 2025-01-14T17:00:00Z
 endExclusive   = 2025-01-15T17:00:00Z
 ~~~
 
-Điều kiện truy vấn mong muốn:
+Desired query condition:
 
 ~~~text
 createdAt >= startInclusive
 AND createdAt < endExclusive
 ~~~
 
-Không nên tạo mốc cuối ngày bằng `23:59:59.999`. Cách đó gắn logic truy vấn với một độ chính xác cụ thể và dễ bỏ sót dữ liệu khi độ chính xác thay đổi.
+Do not build the end-of-day bound using `23:59:59.999`. That ties query logic to a specific precision and easily misses records when precision changes.
 
-Cũng không nên luôn tính `endExclusive` bằng `startInclusive` cộng 24 giờ. Một ngày lịch ở vùng có thay đổi offset có thể không dài đúng 24 giờ. Tính đầu ngày kế tiếp theo cùng zone thể hiện đúng câu hỏi “thuộc ngày địa phương nào”.
+Nor should you always compute `endExclusive` as `startInclusive` plus 24 hours. A calendar day in a region with offset transitions may not be exactly 24 hours long. Computing the start of the next day in the same zone accurately expresses "which local date it belongs to."
 
-Đối với derived queries, cần chọn các toán tử thể hiện đúng điều kiện `>=` và `<` mà store hỗ trợ. Không mặc định một phương thức chứa `Between` có cùng hợp đồng biên với khoảng nửa kín đang cần.
+For derived queries, choose operators that accurately express `>=` and `<` as supported by the store. Do not assume a method containing `Between` shares the exact boundary contract of the required half-open interval.
 
-Sau khi dựng được khoảng, vẫn phải xác minh pipeline của store chuyển đổi tham số theo cùng quy tắc với dữ liệu đã lưu.
+After constructing the interval, still verify that the store's pipeline converts parameters under the same rules as the stored data.
 
-## 13. Liên hệ với repository, sort, projection và auditing
+## 13. Relationship with Repositories, Sorting, Projections, and Auditing
 
-### 13.1. Repository và sort
+### 13.1. Repositories and Sorting
 
-Nếu cần sắp thứ tự theo thời điểm thực tế, trường sort nên có ý nghĩa thời điểm nhất quán.
+If ordering by actual points in time is required, the sort field should carry consistent instant semantics.
 
-So sánh chuỗi ngày giờ không đồng nhất định dạng hoặc trộn nhiều offset có thể không cho cùng thứ tự với so sánh `Instant`.
+Comparing date/time strings with inconsistent formats or mixed offsets may not yield the same order as comparing `Instant`.
 
-`Pageable` và `Sort` chỉ mô tả yêu cầu. Chúng không sửa được dữ liệu đã bị diễn giải sai zone trước khi lưu.
+`Pageable` and `Sort` only describe the request. They cannot fix data that was interpreted with the wrong zone before being saved.
 
-Khi timestamp có thể trùng, cần quy định thứ tự bổ sung ổn định để việc phân trang không phụ thuộc vào thứ tự ngẫu nhiên giữa các bản ghi có cùng giá trị thời gian.
+When timestamps can tie, specify a stable secondary sort order so pagination does not depend on arbitrary ordering among records sharing the same timestamp value.
 
-### 13.2. Projection
+### 13.2. Projections
 
-DTO có `LocalDateTime` trong khi entity có `Instant` cần có quy ước zone rõ ràng cho bước chuyển đổi.
+A DTO with `LocalDateTime` while the entity has `Instant` needs an explicit zone convention for the conversion step.
 
-Không nên cho rằng converter persistence sẽ tự áp dụng vào mọi constructor projection hoặc mọi bước ánh xạ DTO. Tùy loại projection và store, đường xử lý có thể khác.
+Do not assume persistence converters will automatically apply to every projection constructor or every DTO mapping step. Depending on the projection type and store, the processing path may differ.
 
-Có thể giữ `Instant` trong DTO dữ liệu và chuyển sang zone ở biên hiển thị, hoặc xây DTO theo zone người dùng bằng một mapper được cấu hình tường minh.
+You can keep `Instant` in the data DTO and convert to a zone at the presentation boundary, or build the DTO in the user's zone using an explicitly configured mapper.
 
 ### 13.3. Auditing
 
-Các field như `createdAt` và `updatedAt` thường biểu diễn thời điểm. `Instant` là lựa chọn rõ nghĩa khi store hỗ trợ cách lưu tương ứng.
+Fields such as `createdAt` and `updatedAt` usually represent instants. `Instant` is a clear choice when the store supports the corresponding storage format.
 
-Ví dụ khai báo:
+Example declaration:
 
 ~~~java
 import java.time.Instant;
@@ -623,9 +623,9 @@ public class AuditedRecord {
 }
 ~~~
 
-Annotation không tự bật toàn bộ auditing. Cần cấu hình hạ tầng auditing của store, nguồn thời gian và các callback hoặc listener liên quan.
+Annotations do not automatically enable all of auditing. You must configure the store's auditing infrastructure, time source, and related callbacks or listeners.
 
-Nguồn thời gian nên có thể kiểm soát khi kiểm thử:
+The time source should be controllable in tests:
 
 ~~~java
 import java.time.Clock;
@@ -639,82 +639,82 @@ Clock fixedClock = Clock.fixed(
 Instant now = fixedClock.instant();
 ~~~
 
-Nếu dùng `DateTimeProvider` của Spring Data, có thể xây nguồn thời gian từ `Clock` rồi cấu hình provider đó theo cơ chế auditing của module.
+If using Spring Data's `DateTimeProvider`, build the time source from `Clock` and configure that provider according to the module's auditing mechanism.
 
-Một `Clock` cố định giúp kiểm soát “bây giờ”. Nó không tự thay đổi `ZoneId.systemDefault()` bên trong một converter khác. Nguồn thời gian và cách diễn giải zone vẫn là hai quyết định riêng.
+A fixed `Clock` controls "now." It does not automatically change `ZoneId.systemDefault()` inside another converter. Time source and zone interpretation remain two separate decisions.
 
 ### 13.4. Query by Example
 
-Query by Example không tự diễn giải “trong ngày của người dùng” thành một khoảng thời gian.
+Query by Example does not automatically interpret "within the user's day" as a time range.
 
-Probe chứa một timestamp hoặc ngày giờ cụ thể vẫn phải tuân theo matcher và khả năng query của store. Với yêu cầu khoảng ngày, cần chọn API truy vấn hỗ trợ điều kiện biên rõ ràng thay vì kỳ vọng converter suy ra ý định nghiệp vụ.
+A probe containing a specific timestamp or date-time still must follow the store's matcher and query capabilities. For date range requirements, choose a query API that supports explicit boundary conditions rather than expecting a converter to infer business intent.
 
-## 14. Kiểm chứng theo hợp đồng dữ liệu
+## 14. Verifying Against the Data Contract
 
-Việc kiểm chứng cần bao gồm ý nghĩa, độ chính xác và đường persistence thực tế.
+Verification must cover semantics, precision, and the actual persistence path.
 
-| Kịch bản | Điều cần xác minh |
+| Scenario | What to verify |
 | --- | --- |
-| `Instant` đi qua `Date` | Giữ thời điểm theo độ chính xác mili giây đã quy định |
-| Ghi và đọc trên hai môi trường có zone mặc định khác nhau | Không xuất hiện thay đổi ý nghĩa ngoài hợp đồng |
-| `LocalDate` như ngày sinh | Không đổi ngày khi đổi zone hiển thị |
-| Giờ local trong khoảng trống DST | Được từ chối hoặc điều chỉnh đúng chính sách |
-| Giờ local trong khoảng chồng DST | Chọn offset rõ ràng hoặc báo nhập nhằng |
-| Ghi entity rồi đọc lại qua repository | Hạ tầng store thực sự sử dụng cấu hình mong muốn |
-| Truy vấn theo ngày | Đúng zone và đúng biên `>=`, `<` |
-| Hai timestamp trùng sau khi giảm độ chính xác | Thứ tự và phân trang vẫn ổn định theo hợp đồng |
-| Bản ghi cũ sau khi đổi converter | Cách đọc vẫn đúng hoặc có kế hoạch chuyển đổi dữ liệu |
-| JSON và database | Phân biệt lỗi định dạng hiển thị với lỗi lưu trữ |
+| `Instant` going through `Date` | Preserves the instant at the specified millisecond precision |
+| Writing and reading on two environments with different default zones | No out-of-contract shift in meaning occurs |
+| `LocalDate` such as birth date | Date does not shift when display zone changes |
+| Local time in a DST gap | Rejected or adjusted according to policy |
+| Local time in a DST overlap | Explicit offset chosen or ambiguity reported |
+| Writing an entity then reading back via repository | Store infrastructure actually uses the intended configuration |
+| Querying by date | Correct zone and correct `>=`, `<` boundaries |
+| Two timestamps colliding after precision reduction | Ordering and pagination remain stable per contract |
+| Legacy records after changing converter | Read path remains valid or a data migration plan exists |
+| JSON and database | Distinguish display formatting bugs from storage bugs |
 
-Một kiểm tra chỉ gọi `converter.convert(...)` không chứng minh driver, mapping converter và repository đều chạy đúng.
+A test that only calls `converter.convert(...)` does not prove the driver, mapping converter, and repository all work properly.
 
-Ngược lại, nếu kết quả chỉ khác chuỗi hiển thị nhưng epoch và `Instant` giống nhau, cần xem lại lớp trình bày trước khi sửa dữ liệu.
+Conversely, if results only differ in the display string while epoch and `Instant` are identical, review the presentation layer before modifying stored data.
 
-Các đoạn mã trong bài là ví dụ minh họa để đưa vào dự án. Chúng không phải báo cáo đã chạy kiểm thử hoặc xác nhận một cấu hình database cụ thể.
+The code snippets in this lesson are illustrative examples to integrate into a project. They are not test execution reports or confirmations of a specific database configuration.
 
-## 15. Chẩn đoán các lỗi thường gặp
+## 15. Diagnosing Common Issues
 
-| Biểu hiện | Khả năng cần xem xét | Hướng xử lý |
+| Symptom | Possibilities to check | Direction to resolve |
 | --- | --- | --- |
-| Lệch đúng một số giờ giữa máy local và server | Dùng zone mặc định khi chuyển kiểu local | Xác định zone nghiệp vụ và đường converter thực sự được dùng |
-| Ngày sinh lùi hoặc tiến một ngày | Ngày lịch bị mã hóa thành timestamp rồi nhìn ở zone khác | Khôi phục hợp đồng ngày lịch và kiểm tra mapping của store |
-| Mất phần nano giây | Đi qua `Date` hoặc kiểu lưu có độ chính xác thấp hơn | Quy định độ chính xác và kiểm tra giá trị lưu thực |
-| Một số giờ hẹn bị dịch sang giờ khác | Chính sách phân giải khoảng trống DST | Kiểm tra quy tắc zone và chính sách nhận đầu vào |
-| Hai lần hẹn có cùng giờ local | Khoảng chồng DST hoặc thiếu offset | Lưu đủ thông tin để phân biệt thời điểm |
-| Custom converter không được gọi | Chưa đăng ký đúng store hoặc đang dùng đường codec khác | Kiểm tra cấu hình custom conversions và đường mapping |
-| JSON đúng nhưng truy vấn sai | Lớp JSON và persistence dùng quy tắc khác nhau | Kiểm tra riêng chuyển đổi tham số và dữ liệu trong store |
-| Bản ghi cũ đổi cách hiển thị sau triển khai | Thay zone, converter hoặc quy tắc đọc | Phân tích biểu diễn cũ trước khi sửa hoặc di trú dữ liệu |
+| Off by an exact number of hours between local machine and server | Default zone used when converting local types | Identify the business zone and actual converter path used |
+| Birth date shifts backward or forward by one day | Calendar date encoded as timestamp then viewed in another zone | Restore calendar date contract and inspect store mapping |
+| Nanosecond fraction lost | Went through `Date` or lower-precision storage type | Define precision and check actual persisted value |
+| Some appointment times shift to another hour | DST gap resolution policy | Check zone rules and input acceptance policy |
+| Two appointments have the same local time | DST overlap or missing offset | Store enough information to distinguish instants |
+| Custom converter is not called | Not registered in right store or using another codec path | Check custom conversions config and mapping path |
+| JSON is right but query is wrong | JSON layer and persistence use different rules | Separately inspect parameter conversion and stored data |
+| Legacy records change display after deployment | Zone, converter, or read rule changed | Analyze legacy representation before fixing or migrating data |
 
-Không nên sửa dữ liệu hàng loạt chỉ dựa trên quan sát “lệch bảy giờ”. Trước hết cần xác định dữ liệu hiện lưu một thời điểm đúng nhưng hiển thị khác, hay đã bị gắn sai zone từ lúc ghi.
+Do not bulk-modify data based solely on an observation of "seven hours off." First determine whether the data currently stores the right instant displayed differently, or had the wrong zone attached at write time.
 
-Nếu ý nghĩa zone chưa từng được lưu và không còn nguồn thông tin đáng tin cậy, converter mới không thể tự khôi phục thông tin đã mất.
+If zone semantics were never saved and no reliable source of truth remains, a new converter cannot recover the lost information automatically.
 
-## 16. Tự kiểm tra kiến thức
+## 16. Knowledge Self-Check
 
-**Vì sao LocalDateTime không thể tự xác định một Instant?**
+**Why cannot LocalDateTime alone determine an Instant?**
 
-Vì nó thiếu zone hoặc offset. Ở vùng có thay đổi giờ, ngay cả khi thêm zone vẫn cần chính sách cho giờ không tồn tại hoặc có nhiều offset hợp lệ.
+Because it lacks a zone or offset. In regions with clock changes, even adding a zone still requires a policy for non-existent times or times with multiple valid offsets.
 
-**Date có lưu múi giờ của người dùng không?**
+**Does Date store the user's time zone?**
 
-Không. `java.util.Date` giữ thời điểm ở độ chính xác mili giây. Cách in giá trị có thể sử dụng zone mặc định mà không biến zone đó thành dữ liệu nằm trong `Date`.
+No. `java.util.Date` holds an instant at millisecond precision. Printing the value may use the default zone without turning that zone into data stored inside `Date`.
 
-**Đăng ký converter vào một ConversionService có tự thay đổi repository không?**
+**Does registering a converter in a ConversionService automatically change repositories?**
 
-Không. Hạ tầng persistence phải thực sự sử dụng converter đó qua cơ chế của module và store.
+No. The persistence infrastructure must actually use that converter via the module and store's mechanism.
 
-**Vì sao cần kiểm tra cả chiều đọc lẫn chiều ghi?**
+**Why must both the read direction and write direction be tested?**
 
-Vì hai chiều có thể dùng zone khác nhau, mất độ chính xác hoặc làm mất thông tin offset và zone. Có hai converter không có nghĩa mọi giá trị đều khôi phục nguyên vẹn.
+Because the two directions may use different zones, lose precision, or drop offset and zone information. Having two converters does not mean every value is restored intact.
 
-**Có nên lưu mọi giá trị ngày giờ bằng UTC không?**
+**Should every date/time value be stored in UTC?**
 
-Cần chọn theo ý nghĩa. Thời điểm có thể được biểu diễn nhất quán bằng `Instant`. Ngày sinh, giờ mở cửa và lịch hẹn theo vùng có thông tin nghiệp vụ khác, cần kiểu và cách lưu tương ứng.
+Choose based on meaning. Instants can be represented consistently with `Instant`. Birth dates, opening hours, and regional appointments carry different business information and require corresponding types and storage approaches.
 
-**Tại sao truy vấn ngày nên dùng đầu ngày kế tiếp thay cho cộng 24 giờ?**
+**Why should date queries use the start of the next day instead of adding 24 hours?**
 
-Vì câu hỏi dựa trên ngày lịch trong một zone. Độ dài ngày theo dòng thời gian có thể thay đổi khi offset thay đổi.
+Because the question is based on a calendar date in a zone. The length of a day on the timeline can change when offsets change.
 
-**Bài học áp dụng cho Spring Data Commons như thế nào?**
+**How does this lesson apply to Spring Data Commons?**
 
-Dùng converter chung để hiểu và kiểm soát phép chuyển đổi giá trị; dùng cấu hình của store để nối phép chuyển đổi đó vào persistence. Trước khi dựa vào repository, sort, projection hay auditing, cần xác định rõ ý nghĩa thời gian, nguồn zone và độ chính xác mà toàn bộ đường đi dữ liệu bảo toàn.
+Use shared converters to understand and control value transformations; use store configuration to connect those conversions to persistence. Before relying on repositories, sorting, projections, or auditing, clearly define the temporal semantics, zone source, and precision preserved across the entire data path.

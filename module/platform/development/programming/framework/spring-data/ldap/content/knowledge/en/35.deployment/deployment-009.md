@@ -1,152 +1,152 @@
-# Kiểm chứng phục hồi, đối soát dữ liệu và quy trình xử lý sự cố
+# Recovery Verification, Data Reconciliation, and Incident Response Procedures
 
-Triển khai một ứng dụng dùng **Spring Data LDAP** không kết thúc ở thời điểm service khởi động và kết nối được tới directory. Trong vận hành, LDAP server có thể mất node, hỏng database, nhận nhầm thay đổi schema, bị xóa nhầm entry, mất chứng thư TLS hoặc bị gián đoạn replication. Sau khi khôi phục dịch vụ, ứng dụng vẫn có thể gặp dữ liệu thiếu, group membership sai hoặc workflow provisioning bị dở dang.
+Deploying an application using **Spring Data LDAP** does not end when the service boots and connects to the directory. In operations, an LDAP server can lose a node, suffer database corruption, receive an unintended schema change, have entries deleted accidentally, expire TLS certificates, or experience replication interruptions. After restoring service, the application may still encounter missing data, incorrect group memberships, or incomplete provisioning workflows.
 
-Một kế hoạch triển khai đáng tin cậy cần trả lời ba câu hỏi:
+A reliable deployment plan must answer three questions:
 
-1. **Có thể phục hồi dịch vụ và dữ liệu tới thời điểm nào?** Đây là phạm vi của backup, restore và mục tiêu RPO/RTO.
-2. **Làm sao chứng minh dữ liệu sau phục hồi đúng?** Đây là phạm vi của kiểm chứng phục hồi và reconciliation.
-3. **Ai làm gì khi sự cố xảy ra?** Đây là phạm vi của incident runbook, phân quyền, điều phối và bằng chứng vận hành.
+1. **To what point in time can service and data be recovered?** This is the scope of backups, restores, and RPO/RTO targets.
+2. **How do you prove data is accurate after recovery?** This is the scope of recovery verification and reconciliation.
+3. **Who does what when an incident occurs?** This is the scope of incident runbooks, authorization, coordination, and operational evidence.
 
-Bài học này hướng dẫn xây dựng quy trình phục hồi cho Spring Data LDAP trong môi trường production. Nội dung bao gồm lập mục tiêu phục hồi, bảo vệ dữ liệu và cấu hình directory, phân biệt cách khôi phục OpenLDAP với Active Directory, kiểm chứng sau restore, đối soát với nguồn dữ liệu có thẩm quyền, chuyển endpoint an toàn và xử lý sự cố từ lúc phát hiện tới khi đóng incident.
+This lesson guides you through building a recovery workflow for Spring Data LDAP in production. It covers setting recovery targets, protecting directory data and configuration, distinguishing OpenLDAP vs. Active Directory recovery, post-restore verification, reconciliation with authoritative data sources, safe endpoint cutover, and end-to-end incident handling from detection through incident closure.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định RPO, RTO, phạm vi dữ liệu và dependency cần bảo vệ.
-- Thiết kế backup cho cả dữ liệu LDAP, schema, cấu hình, chứng thư và thông tin vận hành.
-- Phân biệt backup nhất quán ở mức database với trạng thái nhất quán của một workflow nghiệp vụ.
-- Lập quy trình backup/restore riêng cho OpenLDAP và Active Directory.
-- Phân biệt authoritative restore, nonauthoritative restore và phục hồi một domain controller mới.
-- Khôi phục trong môi trường cô lập trước khi đưa node trở lại production.
-- Kiểm chứng Root DSE, naming context, bind, ACL, TLS, schema, entry và replication.
-- Đối soát LDAP với HR, identity provider hoặc nguồn dữ liệu có thẩm quyền.
-- Thiết kế cutover/failover tránh split-brain và ghi đồng thời lên hai writer.
-- Tích hợp Spring Data LDAP với endpoint phục hồi, health check và connection lifecycle.
-- Thực hiện incident runbook, ghi audit và lưu bằng chứng phục hồi.
+- Define RPO, RTO, data scope, and dependencies that must be protected.
+- Design backups covering LDAP data, schemas, configuration, certificates, and operational state.
+- Distinguish database-level consistent backups from consistent states of a business workflow.
+- Establish separate backup/restore procedures for OpenLDAP and Active Directory.
+- Distinguish authoritative restore, nonauthoritative restore, and rebuilding a new domain controller.
+- Restore in an isolated environment before returning a node to production.
+- Verify Root DSE, naming contexts, binds, ACLs, TLS, schemas, entries, and replication.
+- Reconcile LDAP against HR, identity providers, or authoritative data sources.
+- Design cutovers/failovers that avoid split-brain and concurrent writes to two writers.
+- Integrate Spring Data LDAP with recovered endpoints, health checks, and connection lifecycles.
+- Execute an incident runbook, capture audit trails, and preserve recovery evidence.
 
-## 2. Xác định phạm vi phục hồi
+## 2. Defining Recovery Scope
 
-Trước khi chọn công cụ backup, hãy xác định hệ thống cần phục hồi gồm những thành phần nào. Một LDAP service production thường có nhiều dependency ngoài file database.
+Before picking backup tools, identify every component in the system that needs recovery. A production LDAP service typically has many dependencies beyond database files.
 
-### 2.1. Danh mục thành phần
+### 2.1. Component Inventory
 
-| Thành phần | Nội dung cần bảo vệ | Hậu quả nếu thiếu |
+| Component | What Must Be Protected | Consequence If Missing |
 | --- | --- | --- |
-| Directory data | Entry, attribute, DN, group membership, operational attributes | Người dùng, group hoặc quan hệ directory bị mất. |
-| Schema | Attribute type, object class, OID, syntax, matching rule | Entry không được đọc/ghi đúng hoặc server không khởi động. |
-| Server configuration | Database suffix, backend, module, overlay, ACL, limits, replication | Directory chạy sai hành vi hoặc từ chối request hợp lệ. |
-| TLS material | Server certificate, private key, CA chain, truststore | Client không xác thực được endpoint hoặc TLS handshake thất bại. |
-| Service credentials | Bind account, secret, password policy, credential rotation state | Ứng dụng không thể bind hoặc dùng sai quyền. |
-| DNS và network | LDAP/LDAPS hostname, SRV record, firewall, load balancer | Client kết nối nhầm node hoặc không tìm thấy endpoint. |
-| Replication metadata | Sync cookie, context CSN, invocation/USN metadata tùy server | Replica không hội tụ hoặc cần khởi tạo lại. |
-| Application configuration | Base DN, URL, timeout, pool, secret reference | Spring Data LDAP không thể kết nối hoặc truy vấn sai phạm vi. |
-| Workflow state | Operation ID, checkpoint, outbox/inbox, trạng thái provisioning | Khôi phục directory nhưng không biết thao tác nghiệp vụ nào đã hoàn tất. |
-| Audit và monitoring | Access/audit log, backup log, incident timeline | Khó xác định thời điểm sai lệch và chứng minh kết quả phục hồi. |
+| Directory data | Entries, attributes, DNs, group memberships, operational attributes | Users, groups, or directory relationships are lost. |
+| Schema | Attribute types, object classes, OIDs, syntaxes, matching rules | Entries cannot be read/written properly or the server fails to start. |
+| Server configuration | Database suffixes, backends, modules, overlays, ACLs, limits, replication | Directory behaves incorrectly or rejects valid requests. |
+| TLS material | Server certificates, private keys, CA chains, truststores | Clients cannot authenticate endpoints or TLS handshakes fail. |
+| Service credentials | Bind accounts, secrets, password policies, credential rotation state | Applications fail to bind or run with wrong permissions. |
+| DNS and networking | LDAP/LDAPS hostnames, SRV records, firewalls, load balancers | Clients connect to the wrong node or cannot find endpoints. |
+| Replication metadata | Sync cookies, context CSNs, server-specific invocation/USN metadata | Replicas fail to converge or require reinitialization. |
+| Application configuration | Base DNs, URLs, timeouts, pools, secret references | Spring Data LDAP cannot connect or queries the wrong scope. |
+| Workflow state | Operation IDs, checkpoints, outbox/inbox, provisioning states | Directory is restored yet completed business steps are unknown. |
+| Audit and monitoring | Access/audit logs, backup logs, incident timelines | Hard to pinpoint divergence time and prove recovery outcomes. |
 
-Không phải mọi thành phần đều nằm trong cùng một backup. Hãy lập manifest chỉ rõ nguồn, chủ sở hữu, lịch backup, cách restore và nơi lưu.
+Not every component lives in the same backup. Maintain a manifest specifying source, owner, backup schedule, restore procedure, and storage location.
 
-### 2.2. RPO và RTO
+### 2.2. RPO and RTO
 
-- **RPO (Recovery Point Objective):** lượng dữ liệu tối đa tổ chức chấp nhận mất, tính theo thời gian. RPO 15 phút nghĩa là sau sự cố, dữ liệu được phục hồi không cũ hơn quá 15 phút so với thời điểm sự cố theo mục tiêu đã thống nhất.
-- **RTO (Recovery Time Objective):** thời gian tối đa cho phép để khôi phục dịch vụ về mức vận hành đã định nghĩa.
+- **RPO (Recovery Point Objective):** the maximum acceptable data loss measured in time. A 15-minute RPO means recovered data should be no older than 15 minutes prior to the incident per agreed targets.
+- **RTO (Recovery Time Objective):** the maximum allowed time to restore service to the defined operational level.
 
-Ví dụ:
+Examples:
 
-| Thành phần | RPO mục tiêu | RTO mục tiêu | Cách đạt mục tiêu |
+| Component | Target RPO | Target RTO | How to Achieve |
 | --- | --- | --- | --- |
-| LDAP authentication | 5 phút | 30 phút | Replication đa node, backup định kỳ, endpoint failover. |
-| Directory profile | 15 phút | 2 giờ | Backup nhất quán, restore rehearsal và reconciliation. |
-| Audit log | 1 giờ | 4 giờ | Export log sang kho lưu trữ độc lập. |
-| Workflow provisioning | 1 phút | 30 phút | Database backup, transaction log và outbox bền vững. |
+| LDAP authentication | 5 minutes | 30 minutes | Multi-node replication, scheduled backups, endpoint failover. |
+| Directory profiles | 15 minutes | 2 hours | Consistent backups, restore rehearsals, and reconciliation. |
+| Audit logs | 1 hour | 4 hours | Export logs to an independent archive store. |
+| Provisioning workflows | 1 minute | 30 minutes | Database backups, transaction logs, and durable outboxes. |
 
-Đây chỉ là ví dụ. RPO/RTO phải do chủ hệ thống và nghiệp vụ xác nhận. Replication có thể giảm thời gian chuyển node, nhưng không thay thế backup vì thao tác xóa nhầm hoặc dữ liệu hỏng cũng có thể được replicate.
+These are examples only; RPO/RTO must be approved by system and business owners. Replication reduces node-switch time, yet never replaces backups because accidental deletions and corrupted data also replicate.
 
-### 2.3. Xác định mức độ sự cố
+### 2.3. Classifying Incident Severity
 
-| Mức | Ví dụ | Hướng xử lý |
+| Scope | Example | Remediation Direction |
 | --- | --- | --- |
-| Một ứng dụng không bind được | Sai secret, DNS cache, certificate hết hạn | Kiểm tra từ ứng dụng tới endpoint; không restore directory ngay. |
-| Một LDAP node hỏng, replica còn khỏe | Disk failure, service crash | Fencing node hỏng; failover hoặc dựng node mới và đồng bộ. |
-| Một naming context bị sai lệch | Xóa nhầm entry, ghi sai group membership | Khôi phục dữ liệu có chọn lọc hoặc reconcile từ source of truth. |
-| Toàn bộ directory bị mất | Hỏng storage, ransomware, mất site | Kích hoạt disaster recovery plan và phục hồi từ backup sạch. |
-| Cấu hình/schema bị hỏng | slapd không start, schema OID sai | Phục hồi config/schema tương thích trước khi nạp data. |
-| Compromise identity | Bind credential hoặc quyền quản trị bị lộ | Cô lập, điều tra, khôi phục từ nguồn tin cậy và rotate credential. |
+| Single app cannot bind | Wrong secret, stale DNS cache, expired certificate | Troubleshoot from app to endpoint; do not immediately restore the directory. |
+| One LDAP node down, replicas healthy | Disk failure, service crash | Fence failed node; fail over or provision a new node and resync. |
+| One naming context corrupted | Accidental entry deletion, wrong group memberships | Selective data restore or reconcile from source of truth. |
+| Entire directory lost | Storage failure, ransomware, site outage | Trigger disaster recovery plan and restore from clean backups. |
+| Broken config/schema | `slapd` fails to start, bad schema OID | Restore compatible config/schema before loading data. |
+| Compromised identity | Bind credentials or admin rights leaked | Isolate, investigate, restore from trusted sources, and rotate credentials. |
 
-Không chọn quy trình restore toàn bộ chỉ vì một ứng dụng báo lỗi LDAP. Trước hết phải phân biệt lỗi client, lỗi mạng, lỗi server, lỗi dữ liệu và lỗi replication.
+Never jump into a full directory restore simply because one app reports LDAP errors. Separate client, network, server, data, and replication failures first.
 
-## 3. Thiết kế backup nhất quán
+## 3. Designing Consistent Backups
 
-Backup chỉ có giá trị khi có thể khôi phục và chứng minh được dữ liệu sau restore. Một file LDIF tạo thành công chưa đủ chứng minh backup bao phủ toàn bộ directory hoặc phản ánh một trạng thái nghiệp vụ nhất quán.
+A backup is only valuable when it can be restored and proven accurate afterward. Generating an LDIF file cleanly does not prove the backup covers the full directory or reflects a consistent business state.
 
-### 3.1. Directory backup và application consistency
+### 3.1. Directory Backups vs. Application Consistency
 
-Giả sử một workflow tạo người dùng bằng nhiều thao tác:
+Suppose a user-creation workflow executes multiple operations:
 
-1. Tạo entry uid=alice.
-2. Thêm Alice vào group cn=engineering.
-3. Cập nhật trạng thái provisioning.
+1. Create entry `uid=alice`.
+2. Add Alice to group `cn=engineering`.
+3. Update provisioning status.
 
-Nếu backup được tạo sau bước 1 nhưng trước bước 2, dữ liệu backup có thể hợp lệ theo LDAP nhưng không phản ánh trạng thái workflow hoàn chỉnh. Sau restore, Alice tồn tại nhưng thiếu group membership.
+If a backup runs after step 1 and before step 2, the backup is valid at the LDAP level yet reflects an incomplete workflow state. After restore, Alice exists without group membership.
 
-Đây là khác biệt giữa:
+This is the difference between:
 
-- **Database-consistent backup:** backend có thể được phục hồi về một trạng thái dữ liệu hợp lệ.
-- **Application-consistent recovery point:** trạng thái phản ánh một ranh giới nghiệp vụ đã được phối hợp hoặc có đủ journal/checkpoint để tiếp tục.
+- **Database-consistent backup:** the backend restores to a valid directory data state.
+- **Application-consistent recovery point:** the state aligns with a coordinated business boundary or includes sufficient journals/checkpoints to resume cleanly.
 
-Để giảm rủi ro:
+To reduce risk:
 
-- Có thể đưa provisioning vào maintenance/read-only window khi tạo backup quan trọng.
-- Hoặc dùng workflow journal/outbox và checkpoint để biết thao tác nào đã hoàn tất.
-- Ghi timestamp, server/node, suffix và trạng thái replication vào backup manifest.
-- Sau restore, chạy reconciliation để hoàn tất hoặc sửa workflow dở dang.
+- Place provisioning into a maintenance/read-only window during critical backups if appropriate.
+- Or use workflow journals/outboxes and checkpoints to track which operations completed.
+- Record timestamps, server/node, suffixes, and replication state in the backup manifest.
+- After restore, run reconciliation to finish or fix incomplete workflows.
 
-Không giả định một snapshot filesystem tự động đồng bộ với trạng thái của các hệ thống khác.
+Never assume a filesystem snapshot automatically aligns with external systems' states.
 
-### 3.2. Lịch backup
+### 3.2. Backup Schedule
 
-Một lịch mẫu:
+Sample schedule:
 
-| Loại backup | Tần suất minh họa | Mục đích |
+| Backup Type | Illustrative Frequency | Purpose |
 | --- | --- | --- |
-| Full backup dữ liệu | Hằng ngày | Khôi phục cơ sở dữ liệu directory. |
-| Incremental/log backup nếu backend hỗ trợ | Theo RPO | Giảm mất dữ liệu giữa hai full backup. |
-| Backup cấu hình và schema | Sau mỗi thay đổi; kèm backup định kỳ | Khôi phục đúng cấu hình tương thích. |
-| Export audit/access log | Liên tục hoặc theo batch ngắn | Điều tra và xác định thay đổi. |
-| Backup certificate/secret metadata | Khi rotate và theo chính sách | Khôi phục TLS/bind integration. |
-| Restore rehearsal | Theo lịch định kỳ và sau thay đổi lớn | Chứng minh quy trình phục hồi thực sự chạy được. |
+| Full data backup | Daily | Restore the directory database. |
+| Incremental/log backups if supported by backend | Aligned to RPO | Reduce data loss between full backups. |
+| Config and schema backups | After every change, plus periodic backups | Restore matching, compatible configuration. |
+| Audit/access log export | Continuous or short batches | Investigate and identify mutations. |
+| Certificate/secret metadata backup | Upon rotation and per policy | Restore TLS/bind integration. |
+| Restore rehearsal | Periodic schedule and after major changes | Prove the recovery process actually works. |
 
-Điều chỉnh tần suất theo RPO, dung lượng, tốc độ thay đổi và khả năng restore. Không chỉ lưu bản mới nhất; cần retention đủ để quay về trước thời điểm corruption hoặc compromise được phát hiện.
+Tune frequencies to RPO, data size, churn rate, and restore speed. Never keep only the latest backup; retain enough history to roll back prior to when corruption or compromise occurred.
 
-### 3.3. Bảo vệ backup
+### 3.3. Protecting Backups
 
-- Mã hóa khi truyền và khi lưu.
-- Lưu bản sao ngoài failure domain của LDAP server.
-- Dùng immutable/object-lock retention nếu phù hợp chính sách chống ransomware.
-- Phân quyền đọc/ghi backup tách biệt với quyền quản trị LDAP.
-- Lưu checksum và manifest cho mỗi artifact.
-- Kiểm tra dung lượng, tuổi backup, thời gian tạo và kết quả job.
-- Không đặt private key, bind password hoặc secret dạng plaintext trong cùng thư mục backup không được bảo vệ.
-- Thử khôi phục bằng tài khoản có quyền phù hợp, không chỉ kiểm tra file tồn tại.
+- Encrypt in transit and at rest.
+- Store copies outside the LDAP server's failure domain.
+- Use immutable/object-lock retention where aligned with anti-ransomware policies.
+- Separate backup read/write permissions from LDAP administrative rights.
+- Record checksums and a manifest per artifact.
+- Monitor backup size, age, duration, and job outcomes.
+- Never place plaintext private keys, bind passwords, or secrets in unprotected backup directories.
+- Test restoring with appropriately scoped accounts rather than merely checking that files exist.
 
-Backup cần được bảo vệ như dữ liệu production vì LDIF có thể chứa thông tin cá nhân, group membership và thuộc tính xác thực.
+Backups require production-grade protection because LDIFs can hold personal details, group memberships, and authentication attributes.
 
-## 4. Backup và restore OpenLDAP
+## 4. OpenLDAP Backup and Restore
 
-OpenLDAP có thể dùng backend khác nhau, chẳng hạn MDB. Cách backup phải phù hợp backend và phiên bản. Với OpenLDAP, cần bảo vệ riêng **database directory** và **configuration database cn=config**.
+OpenLDAP supports different backends, such as MDB. Backup methods must match your backend and version. For OpenLDAP, protect both the **directory database** and the **configuration database `cn=config`** separately.
 
-### 4.1. Backup bằng slapcat
+### 4.1. Backing Up with `slapcat`
 
-slapcat xuất database thành LDIF. Với back-mdb, tài liệu OpenLDAP cho phép chạy slapcat khi slapd đang hoạt động. Tuy nhiên, nếu ứng dụng thực hiện nhiều thao tác LDAP để hoàn tất một workflow, bản export có thể nằm giữa các thao tác đó và không nhất quán theo góc nhìn nghiệp vụ.
+`slapcat` exports a database to LDIF. With `back-mdb`, OpenLDAP documentation allows running `slapcat` while `slapd` is running. Still, if applications perform multi-operation workflows, an online export can catch a mid-workflow state that is business-inconsistent.
 
-Ví dụ export cấu hình cn=config:
+Example exporting `cn=config`:
 
 ~~~bash
 slapcat -F /etc/ldap/slapd.d -n 0 -l backup-cn-config.ldif
 ~~~
 
-Export database theo suffix:
+Exporting a database by suffix:
 
 ~~~bash
 slapcat -F /etc/ldap/slapd.d \
@@ -154,52 +154,52 @@ slapcat -F /etc/ldap/slapd.d \
   -l backup-directory.ldif
 ~~~
 
-Tham số -n 0 chọn configuration database trong cách cài đặt OpenLDAP dùng cn=config. Tham số -b chọn database theo suffix. Xác minh số database và suffix trên máy mục tiêu trước khi chạy; không mặc định database đầu tiên luôn là dữ liệu người dùng.
+`-n 0` selects the configuration database in `cn=config` OpenLDAP setups. `-b` selects a database by suffix. Verify database numbers and suffixes on the target host before running; never assume database 0 or 1 is always user data.
 
-Nếu cần application-consistent backup, hãy quiesce các workflow ghi hoặc đưa database vào chế độ read-only trong cửa sổ backup theo quy trình đã thử nghiệm. OpenLDAP Admin Guide lưu ý slapcat online có thể tạo ra trạng thái không nhất quán đối với ứng dụng đang thực hiện chuỗi nhiều thao tác.
+If application-consistent backups are required, quiesce write workflows or switch the database to read-only during the backup window per tested procedure. The OpenLDAP Admin Guide notes that online `slapcat` can yield application-inconsistent states during multi-step operations.
 
-### 4.2. Backup backend MDB
+### 4.2. Backing Up the MDB Backend
 
-OpenLDAP mô tả hai phương pháp cơ bản:
+OpenLDAP documents two primary approaches:
 
-- Sao chép database LMDB bằng công cụ mdb_copy, có thể thực hiện khi database đang hoạt động theo hướng dẫn của backend.
-- Export LDIF bằng slapcat.
+- Copying the LMDB database using `mdb_copy`, which can run live per backend documentation.
+- Exporting LDIF using `slapcat`.
 
-Không copy trực tiếp các file database đang được ghi bằng một lệnh filesystem thông thường rồi coi đó là backup hợp lệ. Nếu dùng snapshot storage, phải theo hướng dẫn nhất quán của backend, filesystem và nền tảng lưu trữ.
+Never copy active database files with an ordinary filesystem copy command and treat that as a valid backup. If using storage snapshots, follow consistency guidelines for your backend, filesystem, and storage platform.
 
-### 4.3. Manifest cho OpenLDAP
+### 4.3. Manifest for OpenLDAP
 
-Mỗi backup nên ghi:
+Each backup should record:
 
-- Phiên bản OpenLDAP và hệ điều hành.
-- Backend và đường dẫn database.
-- Suffix của từng database.
-- File export cn=config.
-- Schema chuẩn và custom schema/OID.
-- Module, overlay và dependency.
-- ACL, limits, replication directives và server ID.
-- TLS certificate, CA chain và vị trí private key (không đưa private key plaintext vào manifest).
-- Thời điểm bắt đầu/kết thúc backup.
-- Trạng thái read-only/quiesce.
-- Checksum, kích thước và kết quả kiểm tra LDIF.
+- OpenLDAP and OS versions.
+- Backend type and database paths.
+- Suffix of each database.
+- `cn=config` export file.
+- Standard schemas and custom schemas/OIDs.
+- Modules, overlays, and dependencies.
+- ACLs, limits, replication directives, and server ID.
+- TLS certificates, CA chain, and private key location (never put plaintext private keys in the manifest).
+- Backup start/end timestamps.
+- Read-only/quiesce status.
+- Checksums, file sizes, and LDIF validation results.
 
-Không chỉ backup dữ liệu người dùng. Nếu thiếu cn=config hoặc custom schema, server có thể không khởi động được hoặc không hiểu các attribute đã lưu.
+Never back up only user data. Missing `cn=config` or custom schemas can prevent the server from starting or understanding stored attributes.
 
-### 4.4. Restore OpenLDAP trong môi trường cô lập
+### 4.4. Restoring OpenLDAP in an Isolated Environment
 
-Quy trình khái quát:
+General procedure:
 
-1. Tạo máy phục hồi riêng, chặn kết nối từ ứng dụng production và không cho replica cũ ghi vào node này.
-2. Cài phiên bản OpenLDAP tương thích với backup và backend cần dùng.
-3. Khôi phục cn=config, schema, module và cấu hình backend.
-4. Dừng slapd trước khi nạp dữ liệu offline.
-5. Nạp LDIF bằng slapadd vào database đúng suffix/backend.
-6. Sửa owner/group và permission của file database theo service account thực tế.
-7. Chạy kiểm tra cấu hình, kiểm tra index nếu cần, rồi mới khởi động slapd.
-8. Xác minh Root DSE, naming context, bind, search, ACL và dữ liệu.
-9. Kiểm tra replication trước khi cho node tham gia topology.
+1. Provision an isolated recovery host, blocking production app connections and preventing old replicas from writing to it.
+2. Install an OpenLDAP version compatible with the backup and backend.
+3. Restore `cn=config`, schemas, modules, and backend configuration.
+4. Stop `slapd` before loading offline data.
+5. Load the LDIF with `slapadd` into the database matching the suffix/backend.
+6. Fix database file ownership/group and permissions for the service account.
+7. Validate configuration, rebuild/check indexes if needed, and then start `slapd`.
+8. Verify Root DSE, naming contexts, binds, searches, ACLs, and data.
+9. Verify replication before rejoining the topology.
 
-Ví dụ lệnh nạp data LDIF offline:
+Example offline LDIF data import:
 
 ~~~bash
 systemctl stop slapd
@@ -211,292 +211,292 @@ slapadd -F /etc/ldap/slapd.d \
 chown -R openldap:openldap /var/lib/ldap
 ~~~
 
-Đây là ví dụ minh họa cho một layout Linux/OpenLDAP cụ thể. Tên service, user/group, config path, database path và cách chọn database phụ thuộc bản phân phối và cấu hình. Hãy dùng đúng đường dẫn đã ghi trong manifest.
+This illustrates one specific Linux/OpenLDAP layout. Service names, users/groups, config paths, database paths, and database selectors depend on distribution and setup. Use the exact paths recorded in your manifest.
 
-Nếu phục hồi cn=config bằng slapadd, phải dùng đúng config directory và database số 0 theo tài liệu phiên bản đang chạy. Chỉ nạp config vào config directory sạch/đã chuẩn bị cho restore; không nạp chồng lên database cấu hình đang hoạt động. Không nạp data trước khi schema và backend tương ứng sẵn sàng.
+When restoring `cn=config` via `slapadd`, specify the exact config directory and database `0` per your version's documentation. Load config only into a clean/prepared restore config directory—never overwrite an active live config database. Never load data before the corresponding schemas and backends are in place.
 
-### 4.5. Kiểm tra sau slapadd
+### 4.5. Post-`slapadd` Checks
 
-- Xác minh tiến trình slapd khởi động và không báo lỗi schema/backend.
-- Xác minh owner/group của database và config directory.
-- Xác minh custom object class và attribute xuất hiện trong schema.
-- Kiểm tra slapindex nếu quá trình restore/migration yêu cầu xây dựng lại index.
-- Kiểm tra contextCSN/entryCSN và server ID nếu node sẽ tham gia replication.
-- Không đưa node vào multi-provider topology với server ID trùng hoặc metadata replication không hợp lệ.
+- Verify `slapd` starts with zero schema/backend errors.
+- Verify ownership/group on database and config directories.
+- Verify custom object classes and attributes appear in the schema.
+- Run `slapindex` if restore/migration requires rebuilding indexes.
+- Verify `contextCSN`/`entryCSN` and server ID if the node will participate in replication.
+- Never rejoin a multi-provider topology with duplicate server IDs or invalid replication metadata.
 
-Đặc biệt với syncrepl/multi-provider, cần làm theo hướng dẫn về contextCSN, entryCSN, serverID và tùy chọn slapadd tương ứng. Không tự xóa replication metadata chỉ để server start được.
+Especially with `syncrepl`/multi-provider setups, follow documentation for `contextCSN`, `entryCSN`, `serverID`, and matching `slapadd` flags. Never strip replication metadata just to force the server to start.
 
-## 5. Backup và restore Active Directory
+## 5. Active Directory Backup and Restore
 
-Active Directory Domain Services (AD DS) có cơ chế backup/restore riêng, gắn với domain controller, System State, SYSVOL, Directory Services Restore Mode (DSRM) và replication topology. Không dùng quy trình slapcat/slapadd của OpenLDAP cho Active Directory.
+Active Directory Domain Services (AD DS) uses its own backup/restore mechanisms tied to domain controllers, System State, SYSVOL, Directory Services Restore Mode (DSRM), and replication topology. Never use OpenLDAP `slapcat`/`slapadd` procedures on Active Directory.
 
-### 5.1. Backup domain controller
+### 5.1. Backing Up Domain Controllers
 
-Với domain controller on-premises, backup thường bao gồm **System State** theo hướng dẫn Microsoft. Với domain controller chạy trên VM/cloud, cần theo hướng dẫn backup/restore được hỗ trợ cho nền tảng đó và bảo đảm các safeguard dành cho virtualized domain controller.
+For on-premises domain controllers, backups typically include **System State** per Microsoft guidance. For VM/cloud-hosted domain controllers, follow supported platform backup/restore procedures and virtualized domain controller safeguards.
 
-Backup plan phải ghi:
+The backup plan must record:
 
-- Domain, forest và site.
-- Domain controller nào được backup.
-- Thời điểm backup và tuổi backup.
+- Domain, forest, and site.
+- Which domain controllers are backed up.
+- Backup timestamps and age.
 - System State/full server backup type.
-- DSRM recovery credential được quản lý ở secret vault.
-- DNS/SYSVOL dependency.
-- FSMO role holder và Global Catalog topology.
-- Quy trình forest recovery và metadata cleanup.
+- DSRM recovery credentials stored in a secret vault.
+- DNS/SYSVOL dependencies.
+- FSMO role holders and Global Catalog topology.
+- Forest recovery and metadata cleanup procedures.
 
-### 5.2. Nonauthoritative và authoritative restore
+### 5.2. Nonauthoritative vs. Authoritative Restore
 
-Hai chế độ này giải quyết tình huống khác nhau:
+These two modes solve different problems:
 
-| Chế độ | Hành vi | Tình huống thường gặp |
+| Mode | Behavior | Common Scenario |
 | --- | --- | --- |
-| Nonauthoritative restore | Domain controller được restore nhận lại thay đổi từ các domain controller còn khỏe qua replication. | Dựng lại một DC trong domain vẫn còn DC hoạt động. |
-| Authoritative restore | Dữ liệu/object được chọn được đánh dấu để trở thành bản có thẩm quyền và replicate sang DC khác. | Khôi phục object bị xóa nhầm hoặc dữ liệu cần được phục hồi trên toàn domain/forest. |
+| Nonauthoritative restore | Restored domain controller pulls subsequent updates from healthy domain controllers via replication. | Rebuilding one DC in a domain with surviving healthy DCs. |
+| Authoritative restore | Selected data/objects are marked authoritative and replicate outward to other DCs. | Recovering accidentally deleted objects or restoring data domain/forest-wide. |
 
-Với domain controller bị mất trong một domain vẫn còn DC khỏe, Microsoft thường khuyến nghị dựng domain controller mới và để replication đồng bộ, thay vì restore backup cũ nếu không có lý do đặc biệt. Khi cần restore, phải chọn đúng mode và làm theo forest recovery guide.
+When one DC is lost in a domain with healthy surviving DCs, Microsoft generally recommends promoting a new DC and letting replication sync rather than restoring an old backup without special cause. When restoring, choose the right mode and follow the forest recovery guide.
 
-### 5.3. DSRM và System State
+### 5.3. DSRM and System State
 
-Khôi phục AD DS trên domain controller thường yêu cầu khởi động vào Directory Services Restore Mode (DSRM). DSRM dùng credential quản trị riêng của domain controller.
+Restoring AD DS on a domain controller normally requires booting into Directory Services Restore Mode (DSRM). DSRM uses a dedicated DC recovery admin credential.
 
-Không coi một bản copy file NTDS database hoặc một VM snapshot tùy ý là phương án restore được hỗ trợ. Thực hiện theo hướng dẫn Microsoft cho phiên bản Windows Server và kiểu backup đang dùng.
+Never treat copying NTDS database files or taking an arbitrary VM snapshot as a supported restore method. Follow Microsoft's guidance for your exact Windows Server version and backup type.
 
-### 5.4. Tombstone lifetime
+### 5.4. Tombstone Lifetime
 
-Backup AD phải đủ mới so với tombstone lifetime được cấu hình trong forest/domain. Một bản backup quá cũ có thể khiến object đã bị xóa và tombstone đã hết hạn xuất hiện trở lại trên node phục hồi, gây sai lệch replication.
+AD backups must be newer than the forest/domain tombstone lifetime. An overly old backup can cause deleted objects whose tombstones expired to reappear on the restored node, causing replication inconsistencies.
 
-Không hard-code một số ngày mặc định trong runbook. Hãy đọc giá trị tombstoneLifetime thực tế của domain và đặt retention/alert backup sao cho phù hợp.
+Never hardcode a default day count in runbooks. Read the domain's actual `tombstoneLifetime` and configure backup retention and alerts accordingly.
 
-### 5.5. Forest recovery
+### 5.5. Forest Recovery
 
-Nếu không còn domain controller khỏe hoặc phải phục hồi toàn bộ forest, đây là quy trình forest recovery chuyên biệt. Nó có thể bao gồm:
+If no healthy domain controllers remain or the entire forest must be rebuilt, execute a formal forest recovery procedure. It may include:
 
-- Chọn backup tin cậy và domain controller đầu tiên để phục hồi.
-- Cô lập các DC chưa phục hồi để tránh replication không mong muốn.
-- Phục hồi AD DS và SYSVOL theo đúng trình tự.
-- Kiểm tra DNS, Global Catalog, FSMO role và replication.
-- Làm sạch metadata của DC đã bị loại bỏ.
-- Thay đổi các secret quan trọng theo forest recovery plan, bao gồm KRBTGT theo hướng dẫn Microsoft khi tình huống yêu cầu.
-- Dựng lại các DC còn lại theo thứ tự được phê duyệt.
+- Choosing a trusted backup and the first domain controller to restore.
+- Isolating unrecovered DCs to prevent unwanted replication.
+- Restoring AD DS and SYSVOL in the proper order.
+- Verifying DNS, Global Catalog, FSMO roles, and replication.
+- Performing metadata cleanup for retired DCs.
+- Rotating critical secrets per the forest recovery plan, including KRBTGT per Microsoft guidance when warranted.
+- Rebuilding remaining DCs in the approved sequence.
 
-Không tự ứng biến forest recovery trong incident. Runbook phải trỏ tới hướng dẫn Microsoft tương ứng với Windows Server version và topology cụ thể.
+Never improvise forest recovery during an incident. Runbooks must link directly to Microsoft instructions matching your Windows Server version and topology.
 
-## 6. Khôi phục không đồng nghĩa với failover
+## 6. Recovery Is Not the Same as Failover
 
-Hai thao tác thường bị nhầm:
+Two commonly confused actions:
 
-- **Failover:** chuyển traffic sang một node/replica đã có dữ liệu đủ mới và đủ quyền phục vụ.
-- **Restore:** nạp dữ liệu từ backup hoặc dựng lại node từ trạng thái đã lưu.
+- **Failover:** shifting traffic to a healthy node/replica that already holds sufficiently recent data and authority.
+- **Restore:** reloading data from backups or rebuilding a node from saved state.
 
-Nếu một replica khỏe, cập nhật gần nhất và được phép ghi, failover có thể đáp ứng RTO nhanh hơn. Nếu dữ liệu đã bị xóa nhầm và deletion được replicate, failover sang replica khác có thể chỉ đưa ứng dụng tới cùng trạng thái sai. Khi đó cần phục hồi dữ liệu hoặc authoritative recovery.
+If a healthy, up-to-date replica with write authority exists, failover meets RTO faster. If data was deleted accidentally and the deletion replicated, failing over to another replica simply moves the app to the same broken state. That requires data restore or authoritative recovery.
 
-### 6.1. Bảng quyết định
+### 6.1. Decision Table
 
-| Tình huống | Hướng xử lý ưu tiên |
+| Scenario | Preferred Action |
 | --- | --- |
-| Một node chết, replica khỏe và đã hội tụ | Fencing node hỏng, failover sang replica khỏe. |
-| Một node chết, replica chưa hội tụ | Đánh giá mức mất dữ liệu; có thể restore hoặc đồng bộ lại từ provider. |
-| Xóa nhầm entry đã replicate khắp topology | Phục hồi object từ backup/Recycle Bin hoặc quy trình authoritative restore tùy server. |
-| Schema/config hỏng trên mọi node | Phục hồi schema/config tương thích trước, sau đó kiểm chứng data. |
-| Ransomware/compromise đã lan sang replica | Cô lập topology, xác định backup sạch và thực hiện recovery plan. |
-| Một DC mất nhưng domain còn DC khỏe | Cân nhắc dựng DC mới và replicate thay vì restore backup cũ. |
+| One node dies; replicas are healthy and converged | Fence dead node; fail over to healthy replica. |
+| One node dies; replicas lag behind | Assess data loss; restore or resync from provider. |
+| Accidental deletion replicated topology-wide | Recover object from backup/Recycle Bin or authoritative restore per server. |
+| Corrupted schema/config across all nodes | Restore compatible schema/config first, then verify data. |
+| Ransomware/compromise spread to replicas | Isolate topology, identify clean backups, and execute recovery plan. |
+| One DC lost while healthy DCs remain in domain | Consider building a new DC and replicating instead of restoring an old backup. |
 
-## 7. Kiểm chứng backup trước khi có sự cố
+## 7. Verifying Backups Before an Incident Happens
 
-Một backup job báo thành công chỉ chứng minh công cụ hoàn thành thao tác theo cách nó hiểu. Nó chưa chứng minh file backup đầy đủ, không hỏng, schema tương thích, restore khởi động được, ACL/TLS hoạt động hoặc workflow nghiệp vụ không bị mất trạng thái.
+A passing backup job only proves the tool finished as it defines completion. It does not prove the backup is complete, uncorrupted, schema-compatible, bootable, ACL/TLS-functional, or workflow-consistent.
 
-### 7.1. Kiểm tra tính toàn vẹn
+### 7.1. Integrity Checks
 
-Với mỗi backup:
+For every backup:
 
-1. Tính checksum cho artifact.
-2. Lưu kích thước, timestamp và server identity.
-3. Kiểm tra LDIF có thể đọc/parse.
-4. Kiểm tra backup bao gồm đúng suffix và cn=config/System State.
-5. Xác minh bản sao đã được đẩy tới storage độc lập.
-6. Đối chiếu backup manifest với danh mục schema/config mong đợi.
-7. Ghi kết quả job vào monitoring.
+1. Compute artifact checksums.
+2. Record size, timestamp, and server identity.
+3. Verify LDIF files parse cleanly.
+4. Confirm backups include expected suffixes and `cn=config`/System State.
+5. Confirm copies replicated to independent storage.
+6. Compare the backup manifest against expected schema/config inventories.
+7. Emit job outcomes to monitoring.
 
-Checksum chỉ xác minh file không đổi so với lúc tính checksum; nó không chứng minh nội dung backup đúng. Restore rehearsal vẫn cần thiết.
+Checksums only prove a file did not change after checksum generation; they do not prove valid contents. Restore rehearsals remain mandatory.
 
-### 7.2. Restore rehearsal
+### 7.2. Restore Rehearsal
 
-Theo lịch, chọn một backup và khôi phục vào môi trường cô lập:
+Periodically pick a backup and restore it into an isolated environment:
 
-- Không cho ứng dụng production ghi vào môi trường test.
-- Dùng hostname/DNS riêng.
-- Dùng credential test hoặc credential được cấp quyền tối thiểu.
-- Xác minh cấu hình, schema, dữ liệu và TLS.
-- Chạy các truy vấn đại diện.
-- Chạy integration smoke test từ một instance ứng dụng.
-- Ghi thời gian restore thực tế để so sánh với RTO.
+- Block production applications from writing to the test environment.
+- Use isolated hostnames/DNS.
+- Use test credentials or least-privilege verification accounts.
+- Verify configuration, schema, data, and TLS.
+- Run representative queries.
+- Run integration smoke tests from an application instance.
+- Measure real restore duration against RTO.
 
-Restore rehearsal phải dùng cùng phiên bản server/backend hoặc ghi rõ khác biệt. Nếu production nâng cấp OpenLDAP/Windows Server, cần thử khôi phục với đúng phiên bản đích trước khi thay đổi production.
+Restore rehearsals must use the same server/backend version or explicitly note differences. Before upgrading OpenLDAP/Windows Server in production, rehearse restoring onto the exact target version first.
 
-## 8. Kiểm chứng directory sau restore
+## 8. Post-Restore Directory Verification
 
-Không cutover chỉ vì service process đang chạy. Cần một bộ kiểm tra nhiều lớp.
+Do not cut over merely because the service process is running. Run a multi-layer verification suite.
 
-### 8.1. Kiểm tra server và Root DSE
+### 8.1. Server and Root DSE Checks
 
-Xác minh:
+Verify:
 
-- TCP port/LDAPS port mở từ subnet ứng dụng.
-- TLS handshake và certificate chain hợp lệ.
-- Root DSE trả về namingContexts, supportedLDAPVersion, supportedControl và capability cần thiết.
-- Naming context mong đợi có mặt.
-- Server identity/endpoint đúng node đã phục hồi.
-- Không có cảnh báo schema/backend nghiêm trọng trong log.
+- TCP/LDAPS ports are reachable from application subnets.
+- TLS handshakes and certificate chains validate.
+- Root DSE returns `namingContexts`, `supportedLDAPVersion`, `supportedControl`, and needed capabilities.
+- Expected naming contexts are present.
+- Server identity/endpoint matches the recovered node.
+- No critical schema/backend warnings appear in logs.
 
-Có thể truy vấn Root DSE bằng ldapsearch để kiểm tra naming context và capability:
+You can query Root DSE with `ldapsearch` to check naming contexts and capabilities:
 
 ~~~bash
 ldapsearch -x -H ldaps://ldap-vip.example.org:636 \
   -b "" -s base namingContexts supportedLDAPVersion supportedControl
 ~~~
 
-Đây là truy vấn đọc Root DSE; dùng endpoint và CA trust phù hợp với môi trường. Không đưa bind password vào command line hoặc shell history.
+This is a Root DSE read query; use your environment's endpoint and CA trust. Never put bind passwords on the command line or into shell history.
 
-### 8.2. Kiểm tra bind và ACL
+### 8.2. Bind and ACL Checks
 
-Thực hiện bind bằng từng loại service account thực tế:
+Bind using each real service account tier:
 
-- Read-only account có thể đọc các attribute cần thiết.
-- Provisioning account có thể tạo/update đúng OU được phép.
-- Account không thể ghi vào vùng ngoài phạm vi.
-- Password policy và bind mechanism hoạt động đúng.
-- TLS certificate được client tin cậy.
+- Read-only accounts can read required attributes.
+- Provisioning accounts can create/update inside authorized OUs.
+- Accounts cannot write outside permitted scopes.
+- Password policies and bind mechanisms behave accurately.
+- TLS certificates are trusted by clients.
 
-Đừng kiểm tra chỉ bằng cn=admin hoặc root DN. Quyền quản trị có thể che giấu lỗi ACL mà ứng dụng production sẽ gặp.
+Never test solely with `cn=admin` or root DNs. Administrative privileges mask ACL errors that production apps will hit.
 
-### 8.3. Kiểm tra dữ liệu đại diện
+### 8.3. Representative Data Checks
 
-Chọn tập entry đại diện:
+Sample representative entries:
 
-- Người dùng đang hoạt động.
-- Người dùng đã disabled.
-- Group có ít và nhiều member.
-- Entry có custom object class.
-- Entry có binary attribute nếu ứng dụng sử dụng.
-- Entry có DN/attribute chứa ký tự cần escaping.
-- Entry ở OU/base DN mà repository đang truy vấn.
+- Active users.
+- Disabled users.
+- Groups with small and large member lists.
+- Entries using custom object classes.
+- Entries with binary attributes if used by the app.
+- Entries whose DNs/attributes require escaping.
+- Entries under OUs/base DNs queried by repositories.
 
-So sánh số lượng entry chỉ là kiểm tra sơ bộ. Hai directory có cùng số entry nhưng attribute hoặc membership khác nhau vẫn có thể sai.
+Comparing entry counts alone is only a sanity check. Two directories with identical counts can still differ in attributes or memberships.
 
-### 8.4. Kiểm tra ứng dụng Spring Data LDAP
+### 8.4. Spring Data LDAP Application Checks
 
-Ứng dụng cần xác minh:
+Verify the application layer:
 
-- LdapContextSource kết nối đúng URL/base DN.
-- Bind DN/secret đã được inject đúng.
-- LdapTemplate lookup được entry test.
-- Repository query trả đúng kết quả theo filter và base.
-- ODM mapping @Entry, @Id, @Attribute không phát sinh converter/schema error.
-- Connection pool không giữ context cũ hoặc credential hết hạn.
-- Timeout và retry policy không biến outage thành tải retry không giới hạn.
+- `LdapContextSource` connects to the right URL/base DN.
+- Bind DN/secret injected properly.
+- `LdapTemplate` looks up test entries.
+- Repository queries return expected counts and attributes under filters and bases.
+- ODM mappings (`@Entry`, `@Id`, `@Attribute`) trigger no converter/schema errors.
+- Connection pools hold no stale contexts or expired credentials.
+- Timeouts and retry policies do not turn outages into unbounded retry loads.
 
-Chạy smoke test bằng cùng cấu hình và quyền như production nhưng trên dữ liệu test/read-only khi có thể.
+Run smoke tests with production-like config and permissions against test/read-only data whenever possible.
 
-## 9. Kiểm tra replication sau phục hồi
+## 9. Verifying Replication After Recovery
 
-Một node được restore có thể chạy bình thường nhưng chưa hội tụ với topology.
+A restored node may run smoothly yet still be out of sync with the topology.
 
-### 9.1. OpenLDAP syncrepl
+### 9.1. OpenLDAP `syncrepl`
 
-OpenLDAP syncrepl là cơ chế replication theo LDAP Content Synchronization. Consumer giữ trạng thái đồng bộ và trao đổi synchronization cookie với provider. Khi nạp consumer từ backup LDIF, syncrepl có thể đồng bộ các thay đổi mới hơn từ provider.
+OpenLDAP `syncrepl` implements LDAP Content Synchronization replication. Consumers track sync state and exchange synchronization cookies with providers. When loading a consumer from an LDIF backup, `syncrepl` can pull newer updates from the provider.
 
-Kiểm tra:
+Verify:
 
-- Provider URL và search base đúng.
-- Bind identity của replication account còn hợp lệ.
-- Consumer có thể kết nối và đọc dữ liệu cần thiết.
-- contextCSN và trạng thái sync tiến triển.
-- Không có lỗi schema hoặc ACL làm một số entry không được replicate.
-- Server ID/replication ID hợp lệ với topology, đặc biệt multi-provider.
+- Provider URL and search base are accurate.
+- Replication account bind identity remains valid.
+- Consumer connects and reads required data.
+- `contextCSN` and sync status advance properly.
+- No schema or ACL errors prevent specific entries from replicating.
+- Server IDs/replication IDs are valid for the topology, especially multi-provider.
 
-Không xóa cookie/contextCSN hoặc tái sử dụng server ID tùy tiện. Thao tác đó có thể làm replication phải full refresh hoặc gây xung đột.
+Never delete cookies/`contextCSN` or reuse server IDs casually; doing so can force full refreshes or create conflicts.
 
-### 9.2. Active Directory replication
+### 9.2. Active Directory Replication
 
-Sau khi restore/rebuild DC, kiểm tra:
+After restoring/rebuilding a DC, inspect:
 
-- Replication partner và naming context.
-- DNS/SRV record và site topology.
-- SYSVOL/NETLOGON share.
-- Global Catalog nếu DC có vai trò đó.
-- FSMO roles nếu có thay đổi.
-- Replication error và thời điểm last successful replication.
-- Metadata cleanup cho DC đã loại bỏ.
+- Replication partners and naming contexts.
+- DNS/SRV records and site topology.
+- `SYSVOL`/`NETLOGON` shares.
+- Global Catalog if the DC hosts that role.
+- FSMO roles if changed.
+- Replication errors and last successful replication timestamp.
+- Metadata cleanup for retired DCs.
 
-Dùng công cụ/command Microsoft phù hợp với Windows Server version và forest recovery plan. Không chỉ kiểm tra một lệnh trả success; cần xác minh các naming context và partner thực tế.
+Use Microsoft tools/commands matching your Windows Server version and forest recovery plan. Do not check only one passing command; verify actual naming contexts and partners.
 
-### 9.3. Không đưa node vào phục vụ trước khi đạt điều kiện
+### 9.3. Never Serve Traffic Before Gates Pass
 
-Node chỉ được đưa vào load balancer khi:
+Only add a node to the load balancer once:
 
-- Dữ liệu cần thiết đã có.
-- Replication state đạt ngưỡng chấp nhận.
-- TLS, bind và ACL đúng.
-- Không có nguy cơ split-brain hoặc hai writer ngoài ý muốn.
-- Health check từ subnet ứng dụng đạt.
+- Required data is present.
+- Replication state meets acceptable thresholds.
+- TLS, binds, and ACLs validate.
+- Zero risk of split-brain or unintended dual writers exists.
+- Health checks pass from application subnets.
 
-Nếu node chỉ được phép đọc trong giai đoạn catch-up, hãy cấu hình read-only hoặc không route write traffic cho tới khi được phê duyệt.
+If a node is only allowed to serve reads during catch-up, configure it read-only or hold write routing until approved.
 
-## 10. Đối soát dữ liệu với nguồn có thẩm quyền
+## 10. Reconciling Data with Authoritative Sources
 
-Sau restore, dữ liệu LDAP có thể cũ hơn HR database, identity provider hoặc workflow database. Reconciliation so sánh trạng thái mong đợi với trạng thái thực tế và phân loại sai lệch trước khi sửa.
+After a restore, LDAP data may lag behind the HR database, identity provider, or workflow database. Reconciliation compares expected vs. actual state and classifies drifts before repairing anything.
 
-### 10.1. Xác định source of truth
+### 10.1. Identify Sources of Truth
 
-Ví dụ:
+Examples:
 
-| Thuộc tính | Nguồn có thẩm quyền | LDAP đóng vai trò |
+| Attribute | Authoritative Source | Role of LDAP |
 | --- | --- | --- |
-| employeeId | HR | Lưu khóa liên kết. |
-| department | HR | Bản sao phục vụ search/access policy. |
-| mail | HR hoặc mail service theo quy định | Bản sao cho directory lookup. |
-| member/uniqueMember | Identity governance hoặc group owner | Quan hệ thành viên được đồng bộ. |
-| Password/hash | Hệ thống xác thực được chỉ định | Chỉ lưu nếu kiến trúc và policy yêu cầu. |
-| appProvisioningState | Workflow service | Trạng thái tích hợp, không tự thay thế HR state. |
+| `employeeId` | HR | Stores linking key. |
+| `department` | HR | Copy supporting search/access policies. |
+| `mail` | HR or mail service per policy | Copy for directory lookups. |
+| `member`/`uniqueMember` | Identity governance or group owners | Synchronized membership relations. |
+| Password/hash | Designated authentication system | Stored only if architecture and policy require. |
+| `appProvisioningState` | Workflow service | Integration state; never overrides HR state. |
 
-Không dùng modifyTimestamp của LDAP để quyết định nguồn nào đúng nếu timestamp không đại diện cho quyền sở hữu dữ liệu. Một admin có thể sửa LDAP sau khi HR đã phát hành trạng thái chuẩn mới.
+Never rely on LDAP `modifyTimestamp` to decide which source is right if timestamps do not reflect data ownership. An admin may edit LDAP after HR already published an authoritative update.
 
-### 10.2. Dùng khóa định danh ổn định
+### 10.2. Use Stable Identity Keys
 
-DN có thể thay đổi khi rename/move entry. Đối soát nên dùng immutable identity key như employeeId hoặc external identity ID, sau đó tìm DN hiện tại để thao tác.
+DNs can change when entries are renamed/moved. Reconcile using immutable identity keys such as `employeeId` or an external identity ID, then resolve the current DN for operations.
 
-Nếu dùng entryUUID hoặc objectGUID, phải xác nhận thuộc tính tương ứng tồn tại trên server mục tiêu. Không giả định mọi LDAP vendor có cùng thuộc tính hoặc cùng semantics.
+If using `entryUUID` or `objectGUID`, verify the attribute exists on your target server. Never assume all LDAP vendors share identical attributes or semantics.
 
-### 10.3. Phân loại sai lệch
+### 10.3. Classifying Drifts
 
-| Loại sai lệch | Ví dụ | Hành động ban đầu |
+| Drift Type | Example | Initial Action |
 | --- | --- | --- |
-| Missing entry | HR có employee active nhưng LDAP không có | Kiểm tra OU/search scope và restore point, sau đó tạo lại nếu hợp lệ. |
-| Orphan entry | LDAP có employee ID không còn trong HR | Kiểm tra trạng thái nghỉ việc, retention và ownership trước khi disable. |
-| Attribute drift | Department/mail khác nguồn chuẩn | Tạo repair plan theo source of truth. |
-| Membership drift | Group thiếu/thừa member | Kiểm tra managed group và nguồn cấp quyền. |
-| Duplicate identity | Hai DN cùng employee ID | Dừng auto-repair; xử lý conflict thủ công. |
-| Stale replica | Writer có entry, replica chưa thấy | Chờ hội tụ hoặc đọc authoritative endpoint. |
-| Permission gap | Search không trả entry vì ACL | Sửa quyền/đường đọc; không kết luận entry bị mất. |
-| Schema mismatch | Entry có attribute mà schema restore không nhận | Phục hồi schema/config tương thích trước khi sửa dữ liệu. |
+| Missing entry | HR shows active employee missing in LDAP | Check OU/search scope and restore point, then recreate if valid. |
+| Orphan entry | LDAP has an employee ID no longer in HR | Check termination status, retention, and ownership before disabling. |
+| Attribute drift | `department`/`mail` differs from source of truth | Generate repair plan from source of truth. |
+| Membership drift | Group misses or retains extra members | Inspect managed groups and entitlement sources. |
+| Duplicate identity | Two DNs share one employee ID | Halt auto-repair; resolve conflict manually. |
+| Stale replica | Writer has entry while replica does not | Wait for convergence or read authoritative endpoint. |
+| Permission gap | Search misses entries due to ACLs | Fix permissions/read paths; do not assume entries are lost. |
+| Schema mismatch | Entry holds attributes unrecognized by restored schema | Restore compatible schema/config before repairing data. |
 
-### 10.4. Quy trình reconciliation an toàn
+### 10.4. Safe Reconciliation Workflow
 
-1. Chạy **audit-only** để tạo mismatch report.
-2. Đối chiếu source of truth, endpoint, search base, ACL và replication state.
-3. Phân loại từng mismatch và mức độ ảnh hưởng.
-4. Sinh repair plan có operation ID và batch giới hạn.
-5. Yêu cầu phê duyệt cho delete, disable hàng loạt hoặc thay đổi quyền.
-6. Chạy repair idempotent cho các trường hợp rõ ràng.
-7. Đọc lại entry và xác minh kết quả.
-8. Ghi audit, số lượng thành công/thất bại và các trường hợp chuyển manual review.
+1. Run **audit-only** mode to produce a mismatch report.
+2. Cross-check sources of truth, endpoints, search bases, ACLs, and replication state.
+3. Classify every mismatch and its blast radius.
+4. Generate a bounded-batch repair plan with operation IDs.
+5. Require approval for deletions, mass disables, or permission changes.
+6. Execute idempotent repairs for unambiguous cases.
+7. Read back entries and confirm outcomes.
+8. Record audit logs, success/failure counts, and items escalated to manual review.
 
-Không tự động xóa entry chỉ vì không tìm thấy trong một search. Có thể search base sai, referral không được theo dõi, ACL không đủ quyền hoặc replica chưa hội tụ.
+Never auto-delete an entry solely because one search missed it. The search base could be wrong, referrals unfollowed, ACLs insufficient, or a replica lagging.
 
-## 11. Ví dụ reconciliation theo employee ID
+## 11. Employee-ID Reconciliation Example
 
-Một service có thể lấy danh sách employee active từ HR, tìm entry LDAP theo employeeId, rồi so sánh một số attribute do HR sở hữu.
+A service can pull active employees from HR, look up LDAP entries by `employeeId`, and compare HR-owned attributes.
 
 Pseudocode:
 
@@ -527,98 +527,98 @@ for (EmployeeRecord expected : hrClient.findActiveEmployees(batchCursor)) {
 }
 ~~~
 
-Đây là pseudocode minh họa; PersonRepository, EmployeeRecord, client HR và report model thuộc ứng dụng. Hãy chuẩn hóa giá trị theo matching rule/nghiệp vụ trước khi so sánh. Không so sánh DN hoặc chuỗi đa trị bằng thứ tự trả về của server.
+This is illustrative pseudocode; `PersonRepository`, `EmployeeRecord`, the HR client, and report models belong to your application. Normalize values per matching/business rules before comparing. Never compare DNs or multi-valued attributes by server return order.
 
-### 11.1. Repair có điều kiện
+### 11.1. Conditional Repair
 
-Sau audit-only, nếu HR thực sự sở hữu department, repair có thể cập nhật attribute đó. Nhưng nếu department bị quản trị viên LDAP chỉnh sửa theo một quy trình được phê duyệt, phải giải quyết ownership trước.
+After audit-only checks, if HR genuinely owns `department`, repair can update that attribute. If an LDAP admin edited `department` under an approved process, resolve ownership first.
 
-Với group membership:
+For group memberships:
 
-- Chỉ tự động sửa group do provisioning service quản lý.
-- Không xóa membership thủ công hoặc do hệ thống khác cấp.
-- Thêm/xóa từng giá trị có chủ đích thay vì replace toàn bộ tập nếu không sở hữu toàn bộ collection.
-- Lưu operation ID để retry và audit.
+- Only auto-repair groups owned by the provisioning service.
+- Never wipe manual memberships or grants from other systems.
+- Add/remove individual values deliberately instead of replacing the entire set unless you own the whole collection.
+- Persist operation IDs for retries and audits.
 
-## 12. Incident runbook
+## 12. Incident Runbook
 
-Runbook giúp người trực vận hành hành động theo thứ tự có thể kiểm chứng. Một incident nên có Incident Commander (IC), người điều phối kỹ thuật và người phụ trách nghiệp vụ/dữ liệu.
+Runbooks keep responders executing in an auditable order. Incidents should designate an Incident Commander (IC), technical coordinator, and business/data owner.
 
-### 12.1. Giai đoạn 1 — Phát hiện và phân loại
+### 12.1. Phase 1 — Detection and Triage
 
-Ghi nhận:
+Record:
 
-- Thời điểm bắt đầu và thời điểm phát hiện.
-- Ứng dụng/service nào bị ảnh hưởng.
-- Endpoint LDAP và node/site đang được sử dụng.
-- Lỗi bind, search, modify hay TLS.
-- Phạm vi người dùng/OU/naming context.
-- Có thay đổi schema, ACL, certificate hoặc network gần đây không.
-- Có dấu hiệu compromise hoặc thao tác xóa/sửa ngoài dự kiến không.
+- Start time and detection time.
+- Affected applications/services.
+- Active LDAP endpoints and nodes/sites.
+- Whether errors occur in bind, search, modify, or TLS.
+- Affected users/OUs/naming contexts.
+- Recent schema, ACL, certificate, or network changes.
+- Any signs of compromise or unexpected deletions/modifications.
 
-Phân loại lỗi trước khi chọn failover/restore. Nếu chỉ một app không kết nối được, kiểm tra DNS, secret, truststore và network từ đúng runtime trước khi kết luận LDAP server hỏng.
+Triage before choosing failover or restore. If only one app cannot connect, check DNS, secrets, truststore, and networking from that exact runtime before declaring the LDAP server down.
 
-### 12.2. Giai đoạn 2 — Cô lập và bảo toàn bằng chứng
+### 12.2. Phase 2 — Containment and Evidence Preservation
 
-- Chỉ định IC và người có quyền quyết định restore/cutover.
-- Lưu log, audit record, backup manifest và thời điểm thay đổi.
-- Nếu nghi ngờ compromise, cô lập node/credential bị ảnh hưởng theo security incident plan.
-- Ngăn node lỗi tiếp tục nhận write nếu có nguy cơ corruption.
-- Không xóa log hoặc thay đổi nhiều cấu hình cùng lúc trước khi thu thập bằng chứng.
-- Không đưa replica nghi ngờ bị compromise vào làm writer chỉ vì nó còn online.
+- Appoint an IC and decision-makers for restore/cutover.
+- Preserve logs, audit records, backup manifests, and change timestamps.
+- If compromise is suspected, isolate affected nodes/credentials per your security incident plan.
+- Block compromised/failing nodes from accepting further writes if corruption is possible.
+- Avoid deleting logs or changing multiple configs simultaneously before collecting evidence.
+- Never promote a potentially compromised replica to writer just because it is online.
 
-### 12.3. Giai đoạn 3 — Chọn recovery path
+### 12.3. Phase 3 — Selecting the Recovery Path
 
-Quyết định:
+Decide among:
 
-- Failover sang replica khỏe.
-- Dựng node mới và đồng bộ từ provider.
-- Restore toàn bộ database/config.
-- Restore một phần object hoặc naming context theo khả năng server.
-- Phục hồi forest AD.
-- Chạy reconciliation từ HR/identity governance.
+- Failover to a healthy replica.
+- Build a new node and sync from a provider.
+- Full database/config restore.
+- Selective object or naming-context restore as supported by the server.
+- AD forest recovery.
+- Reconciliation from HR/identity governance.
 
-Ghi rõ lý do chọn recovery point, dữ liệu có thể mất và người phê duyệt. Nếu nghi ngờ deletion đã replicate, không failover sang replica khác mà chưa kiểm tra trạng thái dữ liệu.
+Document why the recovery point was chosen, potential data loss, and approver. If accidental deletions may have replicated, never fail over to another replica without checking data state first.
 
-### 12.4. Giai đoạn 4 — Phục hồi trong môi trường cô lập
+### 12.4. Phase 4 — Isolated Recovery
 
-- Dùng backup đã xác minh checksum.
-- Phục hồi đúng server version/backend/schema.
-- Giữ node ở trạng thái không nhận production traffic.
-- Kiểm tra data, ACL, TLS, bind và các query đại diện.
-- Kiểm tra replication metadata và khả năng catch-up.
-- Ghi thời gian thực tế của từng bước.
+- Use a checksum-verified backup.
+- Restore matching server version, backend, and schema.
+- Keep the node isolated from production traffic.
+- Verify data, ACLs, TLS, binds, and representative queries.
+- Inspect replication metadata and catch-up capability.
+- Record actual elapsed duration per step.
 
-### 12.5. Giai đoạn 5 — Cutover có kiểm soát
+### 12.5. Phase 5 — Controlled Cutover
 
-Trước cutover:
+Before cutover:
 
-1. Xác định writer duy nhất hoặc topology multi-writer đã được kiểm soát.
-2. Fencing node cũ nếu có nguy cơ hai writer cùng nhận update.
-3. Cập nhật DNS/load balancer/config endpoint theo change plan.
-4. Đóng hoặc làm mới connection pool/context cũ trong ứng dụng theo cơ chế triển khai.
-5. Chạy readiness check từ subnet và service account thực tế.
-6. Mở write traffic theo từng nhóm ứng dụng hoặc canary.
+1. Confirm a single authoritative writer or controlled multi-writer topology.
+2. Fence old nodes if dual-writer risk exists.
+3. Update DNS/load balancers/endpoint configs per change plan.
+4. Close or refresh stale connection pools/contexts in applications per deployment design.
+5. Run readiness checks from production subnets using real service accounts.
+6. Gradually enable write traffic by app group or canary.
 
-Không để node cũ tiếp tục nhận write sau khi node phục hồi đã trở thành writer nếu replication/topology chưa được cấu hình an toàn.
+Never leave an old node accepting writes after the recovered node becomes writer unless topology/replication is safely configured for it.
 
-### 12.6. Giai đoạn 6 — Đối soát và theo dõi tăng cường
+### 12.6. Phase 6 — Reconciliation and Heightened Monitoring
 
-- Chạy audit-only reconciliation.
-- So sánh count, key set và attribute quan trọng.
-- Kiểm tra các workflow provisioning pending.
-- Xác minh group membership và quyền truy cập.
-- Theo dõi bind/search/modify error rate, latency và replication lag.
-- Chạy repair theo batch đã được phê duyệt.
-- Chỉ kết thúc incident khi các tiêu chí phục hồi đã đạt.
+- Run audit-only reconciliation.
+- Compare counts, key sets, and critical attributes.
+- Inspect pending provisioning workflows.
+- Verify group memberships and access rights.
+- Monitor bind/search/modify error rates, latency, and replication lag.
+- Execute approved repair batches.
+- Close the incident only once recovery criteria are satisfied.
 
-## 13. Tích hợp Spring Data LDAP trong môi trường phục hồi
+## 13. Integrating Spring Data LDAP in Recovery Environments
 
-Ứng dụng cần cấu hình endpoint, base DN, bind credential và TLS theo môi trường. Secret phải được inject từ secret manager hoặc cơ chế quản lý cấu hình an toàn.
+Applications must configure endpoints, base DNs, bind credentials, and TLS per environment. Secrets must be injected from a secret manager or secure configuration mechanism.
 
-### 13.1. Cấu hình endpoint
+### 13.1. Endpoint Configuration
 
-Ví dụ cấu hình Spring Boot:
+Spring Boot configuration example:
 
 ~~~yaml
 spring:
@@ -629,43 +629,43 @@ spring:
     password: ${LDAP_BIND_PASSWORD}
 ~~~
 
-Các placeholder phải được inject từ secret manager hoặc environment của deployment. Không commit bind password vào file cấu hình.
+Placeholders must be injected from a secret manager or deployment environment. Never commit bind passwords in config files.
 
-Ví dụ dùng một virtual IP/load balancer làm endpoint ổn định. Nếu triển khai nhiều URL LDAP trực tiếp, hãy xác minh behavior failover của JNDI provider, Spring LDAP version và connection pool trong môi trường thực tế; không giả định chỉ khai báo nhiều URL đã tạo health-aware failover hoặc bảo đảm đọc/ghi nhất quán.
+The example uses a virtual IP/load balancer for a stable endpoint. When configuring multiple LDAP URLs directly, verify actual failover behavior across your JNDI provider, Spring LDAP version, and connection pool; never assume listing multiple URLs automatically provides health-aware failover or read/write consistency.
 
-Với phiên bản Spring Boot hỗ trợ SSL bundles, có thể cấu hình trust material bằng thuộc tính spring.ldap.ssl.bundle và trỏ tới bundle đã khai báo. Nếu dùng phiên bản cũ hơn, có thể quản lý truststore qua JVM hoặc cấu hình SSL trên ContextSource riêng. SSL bundle của auto-configuration không tự áp dụng cho ContextSource do ứng dụng tự tạo. Thuộc tính này dành cho LDAPS; StartTLS cần cấu hình DirContextAuthenticationStrategy tương ứng.
+On Spring Boot versions supporting SSL bundles, configure trust material with `spring.ldap.ssl.bundle` pointing to a declared bundle. On older versions, manage truststores via JVM properties or custom `ContextSource` SSL setup. Auto-configuration SSL bundles do not automatically apply to custom `ContextSource` beans. This setting is for LDAPS; StartTLS requires configuring an appropriate `DirContextAuthenticationStrategy`.
 
-### 13.2. Connection pool và context cũ
+### 13.2. Connection Pools and Stale Contexts
 
-Sau failover hoặc rotate credential:
+After failover or credential rotation:
 
-- Context đang mở có thể vẫn trỏ tới endpoint cũ.
-- Connection pool có thể giữ connection chết hoặc connection đã bind bằng credential cũ.
-- DNS cache có thể giữ địa chỉ cũ.
-- TLS truststore/certificate có thể chưa được reload trong JVM.
+- Open contexts may still point to an old endpoint.
+- Connection pools may retain dead connections or contexts bound with old credentials.
+- DNS caches may hold stale addresses.
+- TLS truststores/certificates may not yet have reloaded in the JVM.
 
-Runbook cần chỉ rõ cách refresh/restart instance ứng dụng hoặc recreate ContextSource/pool. Tránh xóa connection pool hoặc restart toàn bộ fleet cùng lúc nếu có thể triển khai theo từng nhóm.
+Runbooks must specify how to refresh/restart app instances or recreate `ContextSource`/pools. Avoid draining pools or restarting the entire fleet simultaneously when rolling restarts by group are possible.
 
-### 13.3. Readiness và liveness
+### 13.3. Readiness and Liveness
 
-Phân biệt:
+Distinguish:
 
-- **Liveness:** tiến trình ứng dụng còn hoạt động; không nên restart liên tục chỉ vì LDAP tạm thời unavailable.
-- **Readiness:** ứng dụng có thể nhận traffic yêu cầu LDAP hay chưa; có thể phản ánh dependency bắt buộc theo chính sách.
+- **Liveness:** application process is alive; avoid restarting continuously just because LDAP is temporarily unavailable.
+- **Readiness:** whether the app can accept LDAP-dependent traffic; may reflect required dependencies per policy.
 
-Health check nên:
+Health checks should:
 
-- Dùng service account phù hợp.
-- Thực hiện bind và một lookup/search nhỏ trên base DN cần thiết.
-- Có timeout ngắn và không tạo write side effect.
-- Không trả bind DN, password, full exception hoặc topology nhạy cảm ra endpoint công khai.
-- Có trạng thái degraded nếu tính năng phụ thuộc LDAP bị hạn chế nhưng ứng dụng vẫn phục vụ phần không cần directory.
+- Use an appropriate service account.
+- Perform a bind and a tiny lookup/search under the required base DN.
+- Enforce short timeouts with zero write side effects.
+- Never expose bind DNs, passwords, full exceptions, or sensitive topology on public endpoints.
+- Report degraded status if LDAP-dependent features are limited while directory-independent parts keep serving.
 
-## 14. Kiểm tra readiness bằng Spring
+## 14. Readiness Checking in Spring
 
-Một health indicator có thể kiểm tra lookup tới một entry ổn định hoặc search base health riêng. Ví dụ khái niệm:
+A health indicator can look up a stable entry or dedicated health base. Conceptual example:
 
-Ví dụ yêu cầu Spring Boot Actuator có trên classpath. Chỉ expose endpoint health theo chính sách bảo mật của deployment.
+The example requires Spring Boot Actuator on the classpath. Expose health endpoints strictly per your deployment security policy.
 
 ~~~java
 import org.springframework.boot.actuate.health.Health;
@@ -696,229 +696,229 @@ public class DirectoryHealthIndicator implements HealthIndicator {
 }
 ~~~
 
-Ví dụ giả định base DN của LdapContextSource là dc=example,dc=org và entry ou=people tồn tại, được service account đọc. Trong ứng dụng thực tế, dùng một health entry chuyên dụng và timeout phù hợp; không đưa exception message hoặc thông tin xác thực ra response.
+This example assumes `LdapContextSource` has base DN `dc=example,dc=org` and `ou=people` exists and is readable by the service account. In production apps, use a dedicated health entry and proper timeouts; never include exception messages or credentials in the response.
 
-Health indicator này chỉ xác minh một lookup tại thời điểm kiểm tra. Nó không chứng minh mọi repository query, mọi replica hoặc write permission đều hoạt động. Kiểm tra sâu hơn nên nằm trong deployment verification/synthetic test riêng.
+This indicator verifies only a single lookup at check time. It does not prove every repository query, every replica, or write permissions work. Deeper checks belong in dedicated deployment verification/synthetic tests.
 
-## 15. Kiểm chứng sau cutover
+## 15. Post-Cutover Verification
 
-Sau khi chuyển traffic, chạy kiểm tra theo thứ tự từ ít rủi ro tới có tác động:
+After shifting traffic, execute checks ordered from lowest risk to highest impact:
 
-| Bước | Kiểm tra | Điều kiện đạt |
+| Step | Check | Passing Criteria |
 | --- | --- | --- |
-| 1 | DNS/TLS/connectivity | Client tới đúng endpoint và certificate hợp lệ. |
-| 2 | Bind read-only | Service account đọc được base DN cần thiết. |
-| 3 | Lookup mẫu | Tìm thấy entry ổn định. |
-| 4 | Repository search | Query thực tế trả đúng số lượng và attribute. |
-| 5 | ACL boundary | Không đọc/ghi vượt quyền dự kiến. |
-| 6 | Replication | Node đạt trạng thái hội tụ theo topology. |
-| 7 | Synthetic write trên fixture riêng | Add/modify/delete test entry thành công nếu được phép. |
-| 8 | Reconciliation audit | Không có mismatch nghiêm trọng chưa giải thích. |
-| 9 | Canary application traffic | Error rate và latency trong ngưỡng. |
-| 10 | Mở traffic đầy đủ | IC và owner nghiệp vụ phê duyệt. |
+| 1 | DNS/TLS/connectivity | Clients reach the right endpoint and certificates validate. |
+| 2 | Read-only bind | Service account reads the required base DN. |
+| 3 | Sample lookup | Stable entry is found. |
+| 4 | Repository searches | Real queries return expected counts and attributes. |
+| 5 | ACL boundaries | No reads or writes exceed expected permissions. |
+| 6 | Replication | Nodes reach topology convergence targets. |
+| 7 | Synthetic write on dedicated fixture | Add/modify/delete on test entry succeeds if permitted. |
+| 8 | Reconciliation audit | Zero unexplained critical mismatches. |
+| 9 | Canary application traffic | Error rates and latencies stay within thresholds. |
+| 10 | Full traffic open | Approved by IC and business owner. |
 
-Không chạy synthetic write lên entry người dùng thật. Dùng OU/entry test được bảo vệ và cleanup có kiểm soát.
+Never run synthetic writes against real user entries. Use a protected test OU/entry and clean up carefully.
 
-## 16. Các kịch bản sự cố và hướng xử lý
+## 16. Incident Scenarios and Remediation
 
-| Kịch bản | Dấu hiệu | Hướng xử lý |
+| Scenario | Symptom | Remediation |
 | --- | --- | --- |
-| LDAP service down | Connection refused/timeout trên nhiều client | Kiểm tra node/network; failover nếu replica khỏe. |
-| TLS certificate hết hạn | Handshake/certificate validation lỗi | Xác minh chain, rotate cert, reload truststore/context. |
-| Bind account hết hạn/disabled | Invalid credentials hoặc account locked | Kiểm tra secret/identity policy, rotate theo quy trình. |
-| Search trả thiếu dữ liệu | Không thấy entry hoặc attribute | Kiểm tra ACL, base DN, scope, referral và replica. |
-| Schema mismatch sau deploy | objectClassViolation/undefinedAttributeType | Khôi phục schema/config tương thích hoặc rollback schema migration. |
-| Xóa nhầm entry | Entry mất trên nhiều replica | Chọn object recovery/authoritative restore phù hợp; reconciliation. |
-| Restore OpenLDAP lỗi permission | slapd không đọc được database | Sửa owner/group/mode theo service account; kiểm tra path. |
-| AD restore lỗi replication | DC không hội tụ hoặc SYSVOL lỗi | Theo forest recovery guide, DSRM và replication validation. |
-| Replica lag | Writer thấy update, reader không thấy | Chờ hội tụ, đọc authoritative node, tránh repair nhầm. |
-| Credential compromise | Bind bất thường, quyền bị lạm dụng | Cô lập, preserve evidence, rotate secret/cert và restore sạch khi cần. |
-| Workflow dở dang | LDAP có entry nhưng thiếu group/account ngoài | Đọc workflow journal, chạy retry/compensation/reconciliation. |
+| LDAP service down | Connection refused/timeout across clients | Check node/network; fail over if healthy replica exists. |
+| TLS certificate expired | Handshake/certificate validation failures | Check chain, rotate cert, reload truststore/context. |
+| Bind account expired/disabled | Invalid credentials or locked account | Check secret/identity policy; rotate per procedure. |
+| Search returns incomplete data | Missing entries or attributes | Check ACLs, base DN, scope, referrals, and replicas. |
+| Schema mismatch after deploy | `objectClassViolation`/`undefinedAttributeType` | Restore compatible schema/config or roll back schema migration. |
+| Accidental entry deletion | Entry missing across replicas | Choose object recovery/authoritative restore; reconcile. |
+| OpenLDAP restore permission error | `slapd` cannot read database | Fix owner/group/mode for service account; check paths. |
+| AD restore replication failure | DC fails to converge or SYSVOL broken | Follow forest recovery guide, DSRM, and replication validation. |
+| Replica lag | Writer sees update, reader does not | Wait for convergence; read authoritative node; avoid premature repairs. |
+| Credential compromise | Anomalous binds or privilege abuse | Isolate, preserve evidence, rotate secrets/certs, clean restore if needed. |
+| Incomplete workflow | Entry exists in LDAP while external group/account missing | Inspect workflow journal; run retry/compensation/reconciliation. |
 
-## 17. Dữ liệu và workflow sau khi phục hồi
+## 17. Data and Workflows After Recovery
 
-Restore directory không tự phục hồi trạng thái của database HR, identity provider hoặc message broker. Sau restore, cần nối lại các hệ thống bằng workflow state và nguồn dữ liệu có thẩm quyền.
+Restoring the directory does not automatically restore HR databases, identity providers, or message brokers. Afterward, reconnect systems using workflow state and authoritative sources.
 
-### 17.1. Phân loại workflow theo checkpoint
+### 17.1. Classifying Workflows by Checkpoint
 
-| Trạng thái trước sự cố | Xử lý sau restore |
+| Pre-Incident State | Post-Restore Action |
 | --- | --- |
-| Chưa gửi thao tác LDAP | Tiếp tục từ bước LDAP sau khi xác minh source of truth. |
-| LDAP đã ghi, workflow state chưa cập nhật | Tra cứu theo business key/operation ID trước khi retry. |
-| LDAP đã ghi, identity provider chưa hoàn tất | Tiếp tục provisioning hoặc compensation theo policy. |
-| Outbox event chưa publish | Publisher gửi lại; consumer phải deduplicate. |
-| Event đã publish, consumer chưa xử lý | Broker redelivery hoặc replay theo event ID. |
-| Compensation đang dở | Xác minh side effect thực tế rồi tiếp tục compensation. |
+| LDAP operation not yet sent | Resume from LDAP step after checking source of truth. |
+| LDAP written, workflow state not updated | Look up by business key/operation ID before retrying. |
+| LDAP written, identity provider incomplete | Resume provisioning or compensate per policy. |
+| Outbox event unpublished | Publisher resends; consumers must deduplicate. |
+| Event published, consumer unprocessed | Broker redelivery or replay by event ID. |
+| Compensation incomplete | Verify actual side effects before resuming compensation. |
 
-Không replay toàn bộ message hoặc workflow một cách mù quáng. Mỗi bước phải idempotent hoặc có cơ chế xác minh trạng thái.
+Never blindly replay all messages or workflows. Every step must be idempotent or verify current state first.
 
-### 17.2. Xác định dữ liệu nào được phục hồi từ backup và dữ liệu nào được tái tạo
+### 17.2. Distinguishing Backed-Up Data from Regenerated Data
 
-Một số dữ liệu có thể được tạo lại từ nguồn có thẩm quyền:
+Some data can be regenerated from authoritative sources:
 
-- department, title, mail từ HR hoặc mail service.
-- Group membership được tính từ identity governance.
-- Cache và projection có thể được rebuild.
+- `department`, `title`, `mail` from HR or mail systems.
+- Group memberships computed by identity governance.
+- Caches and projections can be rebuilt.
 
-Một số dữ liệu cần được phục hồi chính xác:
+Some data must be restored accurately:
 
-- Identity key và operational attribute.
-- Custom schema/config.
-- Security ACL và password policy.
-- Audit history theo retention requirement.
+- Identity keys and operational attributes.
+- Custom schemas/configs.
+- Security ACLs and password policies.
+- Audit history per retention requirements.
 
-Không tái tạo password/hash hoặc credential bằng cách copy tùy tiện giữa hệ thống. Tuân thủ chính sách xác thực và rotation.
+Never regenerate passwords/hashes or credentials by copying arbitrarily across systems. Follow authentication and rotation policies.
 
-## 18. Bảo mật trong quá trình phục hồi
+## 18. Security During Recovery
 
-Recovery environment thường có quyền cao hơn runtime bình thường. Cần kiểm soát:
+Recovery environments typically wield higher privileges than normal runtime. Enforce controls:
 
-- Dùng tài khoản restore riêng, chỉ cấp trong thời gian thực hiện.
-- Tách quyền backup operator, LDAP administrator và application service account.
-- Bảo vệ DSRM credential, root DN secret, replication credential và private key.
-- Không mở LDAP admin endpoint ra mạng ứng dụng trong quá trình restore.
-- Mã hóa backup và giới hạn quyền tải xuống.
-- Thu hồi quyền tạm thời sau khi kết thúc.
-- Rotate credential nếu có dấu hiệu compromise hoặc secret bị lộ trong incident.
-- Ghi lại ai phê duyệt restore, ai thực hiện và thời điểm từng bước.
+- Use dedicated restore accounts granted only for the recovery window.
+- Separate backup operator, LDAP administrator, and application service accounts.
+- Protect DSRM credentials, root DN secrets, replication credentials, and private keys.
+- Keep LDAP admin endpoints closed to application networks during restore.
+- Encrypt backups and restrict download access.
+- Revoke temporary privileges once recovery ends.
+- Rotate credentials if compromise is suspected or secrets were exposed during the incident.
+- Log who approved the restore, who executed it, and timestamps for every step.
 
-Nếu sự cố có dấu hiệu compromise, không đưa backup chưa xác minh nguồn gốc hoặc replica đã bị ảnh hưởng trở lại production chỉ để đạt RTO.
+If compromise is suspected, never bring unverified backups or affected replicas back into production merely to meet RTO.
 
-## 19. Monitoring và bằng chứng vận hành
+## 19. Monitoring and Operational Evidence
 
-Theo dõi các metric:
+Track these metrics:
 
-| Metric | Mục đích |
+| Metric | Purpose |
 | --- | --- |
-| Backup age | Phát hiện backup quá cũ so với RPO. |
-| Backup duration/size | Phát hiện backup bất thường hoặc thiếu dữ liệu. |
-| Restore rehearsal duration | So sánh với RTO. |
-| Checksum/restore validation result | Xác minh integrity và khả năng phục hồi. |
-| LDAP bind/search/modify error rate | Phát hiện lỗi dịch vụ sau cutover. |
-| TLS certificate expiry | Cảnh báo trước khi certificate hết hạn. |
-| Replication lag/state | Theo dõi hội tụ giữa node. |
-| Entry count/key reconciliation | Phát hiện thiếu/trùng dữ liệu. |
-| Workflow pending age | Phát hiện provisioning bị dở dang. |
-| Outbox backlog | Phát hiện event chưa được phát. |
+| Backup age | Detect backups older than RPO. |
+| Backup duration/size | Detect abnormal backups or missing data. |
+| Restore rehearsal duration | Measure against RTO. |
+| Checksum/restore validation outcomes | Verify integrity and recoverability. |
+| LDAP bind/search/modify error rates | Spot service errors after cutover. |
+| TLS certificate expiry | Alert before certificates expire. |
+| Replication lag/state | Track convergence across nodes. |
+| Entry count/key reconciliation | Detect missing or duplicate data. |
+| Workflow pending age | Spot stalled provisioning workflows. |
+| Outbox backlog | Spot unpublished events. |
 
-Lưu recovery evidence:
+Preserve recovery evidence:
 
-- Backup ID, checksum và manifest.
-- Recovery point được chọn và lý do.
-- Server/version/backend được restore.
-- Thời điểm bắt đầu/kết thúc từng bước.
-- Kết quả Root DSE, TLS, bind, ACL và sample queries.
-- Replication status trước/sau cutover.
-- Mismatch report và repair operation ID.
-- Người phê duyệt và người thực hiện.
-- Tiêu chí nào đã đạt/chưa đạt khi đóng incident.
+- Backup ID, checksums, and manifest.
+- Selected recovery point and rationale.
+- Restored server/version/backend details.
+- Start/end timestamps of each step.
+- Root DSE, TLS, bind, ACL, and sample query results.
+- Pre-/post-cutover replication status.
+- Mismatch reports and repair operation IDs.
+- Approver and executor identities.
+- Which criteria passed or remained open at incident closure.
 
-## 20. Lỗi thường gặp khi phục hồi
+## 20. Common Recovery Mistakes
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Xem replication là backup | Xóa nhầm hoặc corruption được replicate | Duy trì backup độc lập và restore rehearsal. |
-| Chỉ backup user data | Thiếu schema/config, server không hiểu entry | Backup cn=config, schema, module, ACL và TLS material. |
-| Copy trực tiếp file database đang ghi | Backup có thể không nhất quán/hỏng | Dùng công cụ backend hỗ trợ hoặc export theo hướng dẫn. |
-| Chạy slapcat online khi workflow nhiều bước đang ghi | Snapshot hợp lệ ở LDAP nhưng lệch trạng thái nghiệp vụ | Quiesce writes/read-only hoặc reconcile từ workflow journal. |
-| Restore AD như một LDAP server thông thường | Replication/USN/SYSVOL/forest state sai | Dùng System State, DSRM và Microsoft forest recovery guidance. |
-| Restore DC backup quá cũ | Tombstone/replication inconsistency | Kiểm tra tombstone lifetime cấu hình và tuổi backup. |
-| Đưa node restore vào load balancer ngay | Client đọc dữ liệu chưa hội tụ | Validate data, ACL, TLS và replication trước cutover. |
-| Để node cũ và node restore cùng nhận write | Split-brain hoặc xung đột dữ liệu | Fencing và xác định writer/topology. |
-| Chỉ kiểm tra process đang chạy | Ứng dụng vẫn có thể bind/search sai | Chạy smoke test bằng service account và query thật. |
-| Auto-delete entry không có trong HR | Xóa nhầm do ACL, scope hoặc replica lag | Audit-only, ownership và manual review. |
-| Replay mọi workflow sau restore | Tạo trùng account/membership hoặc xóa nhầm | Dùng checkpoint, operation ID và idempotency. |
+| Treating replication as backup | Accidental deletions or corruption replicate | Maintain independent backups and restore rehearsals. |
+| Backing up only user data | Missing schema/config prevents reading entries | Back up `cn=config`, schemas, modules, ACLs, and TLS material. |
+| Directly copying live database files | Backup may be inconsistent/corrupted | Use backend-supported tools or documented exports. |
+| Running online `slapcat` during multi-step writes | Valid LDAP snapshot yet business-inconsistent | Quiesce writes/read-only or reconcile via workflow journal. |
+| Restoring AD like an ordinary LDAP server | Corrupts replication/USN/SYSVOL/forest state | Use System State, DSRM, and Microsoft forest recovery guidance. |
+| Restoring an overly old DC backup | Tombstone/replication inconsistencies | Check configured `tombstoneLifetime` and backup age. |
+| Placing a restored node behind LB immediately | Clients read unconverged data | Verify data, ACLs, TLS, and replication before cutover. |
+| Letting old and restored nodes both accept writes | Split-brain or data conflicts | Fence old nodes and confirm writer/topology. |
+| Checking only whether the process is running | App can still fail binds/searches | Run smoke tests with service accounts and real queries. |
+| Auto-deleting entries absent from HR | Accidental deletions from ACL, scope, or replica lag | Use audit-only mode, ownership checks, and manual review. |
+| Replaying all workflows post-restore | Duplicate accounts/memberships or wrong deletes | Use checkpoints, operation IDs, and idempotency. |
 
-## 21. Bài tập thực hành
+## 21. Practice Exercises
 
-**Bài 1.** Một OpenLDAP backup chỉ có LDIF dữ liệu người dùng, không có cn=config và custom schema. Rủi ro là gì?
+**Exercise 1.** An OpenLDAP backup contains only user data LDIF without `cn=config` and custom schemas. What is the risk?
 
-**Đáp án:** Server có thể thiếu backend, suffix, module, ACL hoặc schema cần thiết để đọc/ghi entry. Cần backup và restore cấu hình/schema tương thích cùng dữ liệu.
+**Answer:** The server may lack required backends, suffixes, modules, ACLs, or schemas to read/write entries. Always back up and restore compatible config/schemas alongside data.
 
-**Bài 2.** Có thể chạy slapcat khi slapd đang hoạt động không?
+**Exercise 2.** Can `slapcat` run while `slapd` is active?
 
-**Đáp án:** Với back-mdb, OpenLDAP cho phép chạy slapcat online. Tuy nhiên, nếu provisioning workflow thực hiện nhiều LDAP operation, snapshot có thể nằm giữa các bước và không nhất quán theo nghiệp vụ. Cần quiesce writes hoặc reconciliation.
+**Answer:** With `back-mdb`, OpenLDAP permits online `slapcat`. However, if provisioning workflows issue multiple LDAP operations, the snapshot may land mid-workflow and be business-inconsistent. Quiesce writes or reconcile afterward.
 
-**Bài 3.** Một domain controller bị mất nhưng domain vẫn còn DC khỏe. Có nhất thiết restore System State không?
+**Exercise 3.** A domain controller is lost while healthy DCs remain in the domain. Must you restore System State?
 
-**Đáp án:** Không. Có thể dựng domain controller mới và để replication đồng bộ theo hướng dẫn Microsoft; chọn restore khi recovery scenario yêu cầu.
+**Answer:** No. You can promote a new domain controller and let replication sync per Microsoft guidance; restore only when the recovery scenario requires it.
 
-**Bài 4.** Khi nào dùng authoritative restore trong Active Directory?
+**Exercise 4.** When is an authoritative restore used in Active Directory?
 
-**Đáp án:** Khi cần làm cho object/dữ liệu đã phục hồi trở thành bản có thẩm quyền, ví dụ khôi phục object bị xóa nhầm để thay đổi được replicate. Nonauthoritative restore thường dùng khi rebuild DC trong domain còn khỏe.
+**Answer:** When restored objects/data must be marked authoritative—such as recovering accidentally deleted objects so the restoration replicates outward. Nonauthoritative restore is typical when rebuilding a DC in a healthy domain.
 
-**Bài 5.** Một backup AD cũ hơn tombstone lifetime có thể gây điều gì?
+**Exercise 5.** What can an AD backup older than the tombstone lifetime cause?
 
-**Đáp án:** Object đã xóa và tombstone hết hạn có thể xuất hiện trở lại trên DC được restore và tạo replication inconsistency. Phải kiểm tra giá trị tombstone lifetime thực tế của domain.
+**Answer:** Deleted objects whose tombstones expired can reappear on the restored DC and cause replication inconsistencies. Always check the domain's actual `tombstoneLifetime`.
 
-**Bài 6.** Vì sao không nên failover sang replica khác khi phát hiện xóa nhầm entry?
+**Exercise 6.** Why should you avoid failing over to another replica when an accidental deletion is detected?
 
-**Đáp án:** Deletion có thể đã replicate sang mọi replica. Cần xác minh dữ liệu trên topology và chọn object recovery/authoritative restore phù hợp.
+**Answer:** The deletion may have already replicated to all replicas. Inspect data state across the topology and choose appropriate object recovery or authoritative restore.
 
-**Bài 7.** Sau restore, service account admin bind được nhưng ứng dụng không đọc được mail. Điều gì cần kiểm tra?
+**Exercise 7.** After a restore, an admin service account binds cleanly while the application fails to read `mail`. What should you check?
 
-**Đáp án:** ACL, quyền đọc attribute, search base/scope, referral, endpoint/replica và mapping của ứng dụng bằng đúng bind account production.
+**Answer:** ACLs, attribute read permissions, search base/scope, referrals, endpoint/replica, and application mappings using the exact production bind account.
 
-**Bài 8.** Reconciliation tìm thấy LDAP thiếu entry nhưng read replica chưa hội tụ. Có nên tạo lại entry ngay không?
+**Exercise 8.** Reconciliation detects missing LDAP entries while a read replica lags. Should missing entries be recreated immediately?
 
-**Đáp án:** Không. Xác minh writer, ACL, search scope và replication lag trước; chỉ repair sau khi xác nhận dữ liệu thực sự thiếu.
+**Answer:** No. Check the writer, ACLs, search scope, and replication lag first; repair only after confirming entries are genuinely missing.
 
-## 22. Checklist triển khai và phục hồi
+## 22. Deployment and Recovery Checklists
 
-### Trước khi đưa production vào vận hành
+### Before Going Live in Production
 
-- [ ] RPO/RTO được nghiệp vụ phê duyệt.
-- [ ] Backup bao gồm data, schema, config, TLS, replication và workflow state cần thiết.
-- [ ] Backup được mã hóa, checksum và lưu ngoài failure domain.
-- [ ] Có manifest và retention policy.
-- [ ] Có runbook OpenLDAP hoặc AD đúng vendor/version.
-- [ ] Có restore rehearsal với kết quả đo được.
-- [ ] Có nguồn dữ liệu có thẩm quyền và quy tắc reconciliation.
-- [ ] Có owner và escalation path cho incident.
+- [ ] RPO/RTO approved by the business.
+- [ ] Backups include data, schemas, config, TLS, replication, and required workflow state.
+- [ ] Backups encrypted, checksummed, and stored outside the failure domain.
+- [ ] Manifest and retention policy defined.
+- [ ] Vendor/version-specific OpenLDAP or AD runbooks in place.
+- [ ] Restore rehearsals executed with measured timings.
+- [ ] Authoritative data sources and reconciliation rules defined.
+- [ ] Incident owners and escalation paths documented.
 
-### Khi phục hồi
+### During Recovery
 
-- [ ] Phân loại failover, rebuild, object restore hay disaster recovery.
-- [ ] Cô lập node lỗi và bảo toàn evidence.
-- [ ] Xác minh backup/recovery point.
-- [ ] Restore trong môi trường cô lập.
-- [ ] Kiểm tra schema, config, TLS, bind, ACL và dữ liệu.
-- [ ] Kiểm tra replication và xác định writer.
-- [ ] Fencing node cũ trước cutover khi cần.
-- [ ] Chạy canary và readiness check.
-- [ ] Chạy reconciliation audit-only trước auto-repair.
-- [ ] Xác minh workflow pending, outbox và consumer state.
-- [ ] Ghi recovery evidence và thông báo hoàn tất.
+- [ ] Classify as failover, rebuild, object restore, or disaster recovery.
+- [ ] Isolate failed nodes and preserve evidence.
+- [ ] Verify backup/recovery point.
+- [ ] Restore in an isolated environment.
+- [ ] Verify schema, config, TLS, binds, ACLs, and data.
+- [ ] Check replication and confirm the authoritative writer.
+- [ ] Fence old nodes before cutover where needed.
+- [ ] Run canary and readiness checks.
+- [ ] Run audit-only reconciliation before any auto-repair.
+- [ ] Verify pending workflows, outboxes, and consumer states.
+- [ ] Record recovery evidence and communicate completion.
 
-### Sau khi đóng incident
+### After Closing the Incident
 
-- [ ] Thu hồi quyền restore tạm thời.
-- [ ] Rotate credential/certificate nếu cần.
-- [ ] Kiểm tra backup mới sau phục hồi.
-- [ ] Cập nhật manifest và runbook theo thay đổi thực tế.
-- [ ] Ghi post-incident review, nguyên nhân gốc và action item.
-- [ ] Lên lịch restore rehearsal tiếp theo.
+- [ ] Revoke temporary restore privileges.
+- [ ] Rotate credentials/certificates if needed.
+- [ ] Verify fresh backups post-recovery.
+- [ ] Update manifests and runbooks with actual changes.
+- [ ] Document post-incident review, root cause, and action items.
+- [ ] Schedule the next restore rehearsal.
 
-## 23. Ghi nhớ
+## 23. Key Takeaways
 
-- RPO xác định mức dữ liệu có thể mất; RTO xác định thời gian cần khôi phục dịch vụ.
-- Replication hỗ trợ availability nhưng không thay thế backup độc lập.
-- Backup cần bảo vệ cả directory data, schema, cn=config, ACL, TLS, replication và workflow state.
-- Với OpenLDAP, phân biệt export cn=config và data suffix; slapcat online có thể không nhất quán theo workflow nhiều thao tác.
-- Với Active Directory, dùng System State/DSRM và chọn authoritative hay nonauthoritative restore theo recovery scenario.
-- Kiểm tra tombstone lifetime thực tế khi đánh giá tuổi backup AD.
-- Không đưa node phục hồi vào traffic trước khi kiểm tra TLS, bind, ACL, dữ liệu và replication.
-- Reconciliation phải dựa trên source of truth, identity key ổn định, ownership và audit trail.
-- Spring Data LDAP cần làm mới endpoint/context/pool sau failover theo behavior đã kiểm thử.
-- Incident chỉ được đóng khi tiêu chí phục hồi, reconciliation và bằng chứng vận hành đã đạt.
+- RPO defines acceptable data loss; RTO defines acceptable service recovery time.
+- Replication supports availability yet never replaces independent backups.
+- Backups must protect directory data, schemas, `cn=config`, ACLs, TLS, replication, and workflow state.
+- For OpenLDAP, separate `cn=config` and suffix data exports; online `slapcat` can be inconsistent across multi-operation workflows.
+- For Active Directory, use System State/DSRM and pick authoritative vs. nonauthoritative restore per recovery scenario.
+- Check actual `tombstoneLifetime` when evaluating AD backup age.
+- Never route traffic to a restored node before verifying TLS, binds, ACLs, data, and replication.
+- Reconciliation must rely on sources of truth, stable identity keys, ownership rules, and audit trails.
+- Spring Data LDAP must refresh endpoints/contexts/pools after failover per tested behavior.
+- Close incidents only once recovery criteria, reconciliation, and operational evidence are complete.
 
-## Tài liệu tham khảo
+## References
 
-- [OpenLDAP Software 2.5 Administrator's Guide — Maintenance and Directory Backups](https://www.openldap.org/doc/admin25/OpenLDAP-Admin-Guide.pdf): slapcat, mdb_copy, backup LDIF, consistency và maintenance.
-- [OpenLDAP Administrator's Guide — Replication](https://www.openldap.org/doc/admin25/OpenLDAP-Admin-Guide.pdf): phần replication, syncrepl, provider/consumer, synchronization cookie và khởi tạo replica từ backup.
-- [OpenLDAP Administrator's Guide — Recovering from a broken configuration](https://www.openldap.org/doc/admin25/OpenLDAP-Admin-Guide.pdf): export/restore cn=config, slapadd và slaptest.
-- [Microsoft Learn — Back up and restore Active Directory domain controllers](https://learn.microsoft.com/en-us/azure/backup/active-directory-backup-restore): System State, authoritative/nonauthoritative restore, DSRM và tombstone lifetime.
-- [Microsoft Learn — Active Directory Forest Recovery procedures](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/manage/forest-recovery-guide/ad-forest-recovery-procedures): forest recovery, SYSVOL, FSMO, DNS, metadata cleanup và replication verification.
-- [Microsoft Learn — Restoring an Active Directory server](https://learn.microsoft.com/en-us/windows/win32/ad/restoring-an-active-directory-server): quy trình restore AD DS trong DSRM.
-- [Spring LDAP — Reference Documentation](https://docs.spring.io/spring-ldap/reference/): LdapContextSource, LdapTemplate, repository và cấu hình kết nối.
-- [Spring Boot — LDAP](https://docs.spring.io/spring-boot/reference/data/nosql.html): cấu hình LDAP trong ứng dụng Spring Boot.
+- [OpenLDAP Software 2.5 Administrator's Guide — Maintenance and Directory Backups](https://www.openldap.org/doc/admin25/OpenLDAP-Admin-Guide.pdf): `slapcat`, `mdb_copy`, LDIF backups, consistency, and maintenance.
+- [OpenLDAP Administrator's Guide — Replication](https://www.openldap.org/doc/admin25/OpenLDAP-Admin-Guide.pdf): replication, `syncrepl`, provider/consumer, synchronization cookies, and initializing replicas from backup.
+- [OpenLDAP Administrator's Guide — Recovering from a broken configuration](https://www.openldap.org/doc/admin25/OpenLDAP-Admin-Guide.pdf): exporting/restoring `cn=config`, `slapadd`, and `slaptest`.
+- [Microsoft Learn — Back up and restore Active Directory domain controllers](https://learn.microsoft.com/en-us/azure/backup/active-directory-backup-restore): System State, authoritative/nonauthoritative restore, DSRM, and tombstone lifetime.
+- [Microsoft Learn — Active Directory Forest Recovery procedures](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/manage/forest-recovery-guide/ad-forest-recovery-procedures): forest recovery, SYSVOL, FSMO, DNS, metadata cleanup, and replication verification.
+- [Microsoft Learn — Restoring an Active Directory server](https://learn.microsoft.com/en-us/windows/win32/ad/restoring-an-active-directory-server): restoring AD DS in DSRM.
+- [Spring LDAP — Reference Documentation](https://docs.spring.io/spring-ldap/reference/): `LdapContextSource`, `LdapTemplate`, repositories, and connection configuration.
+- [Spring Boot — LDAP](https://docs.spring.io/spring-boot/reference/data/nosql.html): configuring LDAP in Spring Boot applications.

@@ -1,216 +1,216 @@
-# Đối chiếu giới hạn đầu vào, số chiều và tùy chọn theo từng mô hình
+# Comparing Input Limits, Dimensions, and Options Across Models
 
-Các mô hình embedding không có cùng giới hạn đầu vào, số chiều vector hoặc tập tùy chọn. Hai mô hình cùng nhận văn bản và trả về vector vẫn có thể khác nhau về giới hạn token cho mỗi input, số input trong một request, cách chọn chiều, yêu cầu instruction cho truy vấn/tài liệu và cách xử lý văn bản vượt giới hạn. Những khác biệt này ảnh hưởng trực tiếp đến chunking, schema của VectorStore, chi phí và chất lượng tìm kiếm.
+Embedding models do not share the same input limits, vector dimensions, or option sets. Two models that both accept text and return vectors can still differ in per-input token limits, inputs per request, dimension selection, query/document instruction requirements, and how oversized inputs are handled. These differences directly impact chunking, VectorStore schemas, cost, and search quality.
 
-Trong ứng dụng Spring AI, EmbeddingModel cung cấp hợp đồng chung để tạo vector, còn implementation của từng nhà cung cấp ánh xạ request và options sang Model API cụ thể. Vì vậy, việc lựa chọn model cần dựa trên đúng tên model, revision hoặc deployment cùng các giới hạn được công bố cho phiên bản đang dùng. Không nên suy ra giới hạn từ tên nhà cung cấp hoặc từ một model khác trong cùng họ.
+In a Spring AI application, EmbeddingModel provides a unified contract for generating vectors, while each provider integration maps requests and options to a specific Model API. Therefore, model selection must be grounded in the exact model name, revision, or deployment alongside the published limits for the version in use. Do not infer limits from the provider name alone or from another model in the same family.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt giới hạn token trên mỗi input, giới hạn batch và quota vận hành.
-- So sánh số chiều cố định với số chiều có thể cấu hình.
-- Nhận diện các tùy chọn riêng của từng họ model và vai trò query/document.
-- Lập bảng đối chiếu model/provider trước khi chọn EmbeddingModel.
-- Ánh xạ lựa chọn model vào cấu hình Spring AI và schema VectorStore.
-- Kiểm tra giới hạn thực tế, xử lý input vượt giới hạn và đánh giá tác động khi đổi model.
+- Distinguish per-input token limits, batch limits, and operational quotas.
+- Compare fixed dimensions with configurable dimensions.
+- Identify model-family-specific options and query/document roles.
+- Build a model/provider comparison matrix before choosing an EmbeddingModel.
+- Map model choices into Spring AI configuration and VectorStore schemas.
+- Verify real-world limits, handle oversized inputs, and assess the impact of model changes.
 
-## 1. Ba nhóm thông số cần đối chiếu
+## 1. Three Groups of Parameters to Compare
 
-Khi chọn một model embedding, hãy tách thông số thành ba nhóm. Chúng thường bị nhầm lẫn với nhau nhưng giải quyết những vấn đề khác nhau.
+When choosing an embedding model, separate parameters into three groups. They are frequently confused with one another, yet each addresses a different concern.
 
-### 1.1. Giới hạn đầu vào
+### 1.1. Input Limits
 
-Giới hạn đầu vào mô tả lượng nội dung model chấp nhận trong một lần mã hóa. Cần kiểm tra ít nhất:
+Input limits describe how much content a model accepts in a single encoding pass. Verify at least:
 
-- **Token tối đa trên mỗi input:** độ dài lớn nhất của một chuỗi sau khi tokenizer của model chuyển văn bản thành token.
-- **Số input tối đa trong một request:** số chuỗi có thể gửi cùng lúc trong một batch.
-- **Tổng token hoặc kích thước payload của request:** một batch có thể bị giới hạn tổng lượng token hoặc kích thước JSON dù từng input vẫn hợp lệ.
-- **Quota và tốc độ gọi:** request/minute, token/minute, concurrency hoặc giới hạn theo tài khoản, deployment và khu vực.
-- **Cách xử lý input quá dài:** từ chối, cắt bớt, tự chia đoạn hay báo lỗi tùy model/API.
+- **Maximum tokens per input:** the longest sequence allowed after the model's tokenizer converts text into tokens.
+- **Maximum inputs per request:** how many strings can be sent together in one batch.
+- **Total tokens or request payload size:** a batch may hit a total token limit or JSON payload size cap even when each individual input is valid.
+- **Quotas and rate limits:** requests per minute, tokens per minute, concurrency, or limits scoped by account, deployment, and region.
+- **Oversized input handling:** rejected, truncated, automatically split, or throwing an error depending on the model/API.
 
-Token không đồng nghĩa với từ, ký tự hay byte UTF-8. Cùng một câu tiếng Việt có thể tạo ra số token khác câu tiếng Anh hoặc khác kết quả của tokenizer khác. Không nên dùng số ký tự làm phép đo thay thế chính xác cho giới hạn token.
+Tokens are not synonymous with words, characters, or UTF-8 bytes. The same Vietnamese sentence can produce a different token count than an English sentence or another tokenizer's output. Never use character counts as an exact proxy for token limits.
 
-### 1.2. Số chiều embedding
+### 1.2. Embedding Dimensions
 
-Số chiều là số thành phần của vector đầu ra. Một số model có số chiều cố định theo kiến trúc; một số model hỗ trợ chọn số chiều đầu ra trong một tập giá trị hoặc trong một khoảng nhất định.
+Dimensionality is the number of components in the output vector. Some models have fixed dimensions dictated by their architecture; others let you choose output dimensions from a supported set or range.
 
-Số chiều ảnh hưởng đến:
+Dimensions affect:
 
-- Kích thước dữ liệu vector phải lưu.
-- Dung lượng index và chi phí bộ nhớ.
-- Thời gian tính toán khoảng cách và chi phí truy vấn.
-- Kiểu cột và cấu hình index của VectorStore.
-- Khả năng tương thích giữa vector tài liệu và vector truy vấn.
+- The storage footprint of vector data.
+- Index size and memory overhead.
+- Distance computation time and query cost.
+- VectorStore column types and index configuration.
+- Compatibility between document vectors and query vectors.
 
-Với vector float32, phần dữ liệu thô cần xấp xỉ 4 byte cho mỗi chiều, chưa tính metadata, overhead lưu trữ và index. Giảm số chiều có thể giảm dung lượng và chi phí tính toán, nhưng cũng có thể làm giảm chất lượng biểu diễn. Cần đánh giá bằng tập truy vấn thực tế.
+For float32 vectors, raw vector storage requires roughly 4 bytes per dimension, excluding metadata, storage overhead, and index structures. Reducing dimensions can lower storage and compute costs, though it can also reduce representation quality. Evaluate the trade-off using real query sets.
 
-### 1.3. Tùy chọn riêng của model
+### 1.3. Model-Specific Options
 
-Options có thể thay đổi cách model xử lý input hoặc định dạng vector:
+Options can alter how a model processes input or formats vectors:
 
-- Chọn model hoặc deployment.
-- Chọn số chiều đầu ra.
-- Chỉ định task type hoặc vai trò query/document.
-- Chọn loại embedding hoặc encoding format.
-- Quy định cách cắt nội dung khi vượt giới hạn.
-- Bật/tắt chuẩn hóa hoặc điều chỉnh tham số inference nếu model hỗ trợ.
+- Selecting the model or deployment.
+- Selecting output dimensions.
+- Specifying task type or query/document role.
+- Choosing embedding type or encoding format.
+- Controlling how content is truncated when exceeding limits.
+- Enabling/disabling normalization or adjusting inference parameters if supported.
 
-Tên option và ý nghĩa của chúng phụ thuộc API. Ví dụ, một provider có thể gọi vai trò tài liệu là passage, provider khác dùng search_document; một provider có tham số dimensions, provider khác dùng output_dimensionality. Không được giả định các option có tên gần giống sẽ có cùng ngữ nghĩa.
+Option names and semantics depend on the API. For example, one provider might call the document role `passage` while another uses `search_document`; one provider exposes `dimensions` while another uses `output_dimensionality`. Never assume similarly named options share identical semantics.
 
-## 2. Phân biệt giới hạn model và quota của dịch vụ
+## 2. Distinguishing Model Limits from Service Quotas
 
-Một model có thể chấp nhận input dài, nhưng tài khoản hoặc deployment vẫn có quota thấp. Ngược lại, quota request cao không có nghĩa một input có thể dài tùy ý.
+A model may support long inputs while your account or deployment still enforces a low quota. Conversely, a high request quota does not mean a single input can be arbitrarily long.
 
-| Loại giới hạn | Phạm vi | Ví dụ biểu hiện | Cách xử lý |
+| Limit type | Scope | Example symptom | Mitigation |
 |---|---|---|---|
-| Token/input | Một chuỗi đầu vào | Input vượt context/token limit | Chunk hoặc từ chối có kiểm soát |
-| Input/request | Một batch | Batch chứa quá nhiều chuỗi | Chia batch nhỏ hơn |
-| Token/request | Tổng batch | Tổng token vượt giới hạn payload | Giảm batch theo token, không chỉ theo số phần tử |
-| Rate limit | Tài khoản/deployment/khu vực | HTTP 429 hoặc thông báo throttling | Backoff, jitter và giới hạn concurrency |
-| Quota | Gói dịch vụ hoặc kỳ thanh toán | Hết quota hoặc ngân sách | Theo dõi usage, đặt cảnh báo và dự trù chi phí |
-| Output dimension | Model hoặc request | Số chiều không được hỗ trợ | Chọn giá trị hợp lệ và đồng bộ schema |
+| Tokens/input | Single input string | Input exceeds context/token limit | Chunk or reject cleanly |
+| Inputs/request | Single batch | Batch contains too many strings | Split into smaller batches |
+| Tokens/request | Total batch | Combined tokens exceed payload limit | Size batches by token count, not item count alone |
+| Rate limit | Account/deployment/region | HTTP 429 or throttling responses | Apply backoff, jitter, and concurrency caps |
+| Quota | Plan or billing cycle | Exhausted quota or budget | Monitor usage, configure alerts, and forecast spend |
+| Output dimension | Model or request | Unsupported dimension count | Pick a valid value and sync schema |
 
-Một lỗi phổ biến là cấu hình batch chỉ dựa trên số lượng văn bản. Mười đoạn ngắn và mười tài liệu rất dài có thể có tổng token khác nhau nhiều lần. Pipeline ingestion nên theo dõi cả số phần tử lẫn ước lượng token của batch.
+A common mistake is sizing batches solely by string count. Ten short snippets and ten long documents can differ by an order of magnitude in total tokens. Ingestion pipelines should track both item counts and estimated batch token counts.
 
-## 3. So sánh các họ provider và model
+## 3. Comparing Provider and Model Families
 
-Bảng dưới đây nêu những điểm cần kiểm tra ở các họ model thường gặp. Tên model là ví dụ để định hướng việc tra cứu; giới hạn và khả năng cụ thể phải được xác nhận trong tài liệu của đúng model, revision, khu vực và phiên bản API trước khi triển khai. Các con số giới hạn không nên được đóng cứng trong mã nguồn vì nhà cung cấp có thể thay đổi chúng.
+The table below highlights points to check across common model families. Model names serve as lookup examples; specific limits and capabilities must be verified in documentation for the exact model, revision, region, and API version before deployment. Never hardcode limit numbers in source code, as providers may revise them.
 
-| Provider / họ model | Giới hạn đầu vào cần xác minh | Số chiều cần xác minh | Options thường gặp cần xem |
+| Provider / model family | Input limits to verify | Dimensions to verify | Common options to inspect |
 |---|---|---|---|
-| OpenAI embeddings, ví dụ text-embedding-3-small và text-embedding-3-large | Token tối đa mỗi input, số input trong một request, tổng token và giới hạn theo project | Model có số chiều mặc định; một số model thế hệ mới hỗ trợ yêu cầu số chiều thấp hơn | model, dimensions, encoding format và các tham số được endpoint hỗ trợ |
-| Azure OpenAI embeddings | Giới hạn của model nền, API version, deployment, khu vực và quota của resource | Phụ thuộc model được triển khai; xác minh khả năng chọn chiều của đúng model/API version | deployment name, API version, dimensions nếu hỗ trợ, endpoint và xác thực Azure |
-| Google Vertex AI text embeddings | Token tối đa mỗi instance, số instance trong request, giới hạn theo model và quota theo project/khu vực | Số chiều mặc định và output dimensionality nếu model hỗ trợ | task type, title cho một số tác vụ tài liệu, output dimensionality và cách xử lý input dài |
-| Cohere Embed, ví dụ các model Embed v3 hoặc thế hệ mới hơn | Token tối đa, số input mỗi request và quy tắc truncation | Số chiều do model quy định; một số dòng model có thể cung cấp lựa chọn biểu diễn/định dạng | input_type cho query/document, truncate và embedding_types nếu model hỗ trợ |
-| Amazon Titan Text Embeddings | Giới hạn token mỗi input, batch/invocation và quota theo tài khoản/khu vực | Model cụ thể quy định chiều; một số phiên bản hỗ trợ nhiều mức chiều | dimensions, normalize hoặc tham số riêng của model nếu được hỗ trợ |
-| Model chạy cục bộ qua Ollama hoặc runtime tương tự | Context/token limit theo model, cấu hình runtime, bộ nhớ và số request đồng thời | Thường gắn với kiến trúc model; kiểm tra model tag và metadata runtime | truncate, keep-alive, tham số runtime và tùy chọn riêng của model |
-| Model từ Hugging Face hoặc ONNX | max sequence length của tokenizer/model, giới hạn batch và tài nguyên máy chạy | Thường được quyết định bởi kiến trúc và pooling; kiểm tra cấu hình model | tokenizer, pooling, normalization, truncation, batch size và thiết bị thực thi |
+| OpenAI embeddings, e.g., text-embedding-3-small and text-embedding-3-large | Max tokens per input, inputs per request, total tokens, and project-level limits | Models have default dimensions; newer models support requesting fewer dimensions | model, dimensions, encoding format, and endpoint-supported parameters |
+| Azure OpenAI embeddings | Underlying model limits, API version, deployment, region, and resource quotas | Depends on deployed model; verify dimension selection for exact model/API version | deployment name, API version, dimensions if supported, endpoint, and Azure auth |
+| Google Vertex AI text embeddings | Max tokens per instance, instances per request, model limits, and project/region quotas | Default dimensions and output dimensionality if supported by model | task type, title for certain document tasks, output dimensionality, and long-input handling |
+| Cohere Embed, e.g., Embed v3 or newer | Max tokens, inputs per request, and truncation rules | Model-defined dimensions; some families offer representation/format options | input_type for query/document, truncate, and embedding_types if supported |
+| Amazon Titan Text Embeddings | Token limit per input, batch/invocation limits, and account/region quotas | Specific model dictates dimensions; some versions support multiple dimension levels | dimensions, normalize, or model-specific parameters where supported |
+| Local models via Ollama or similar runtimes | Context/token limit per model, runtime config, memory, and concurrent requests | Usually tied to model architecture; check model tag and runtime metadata | truncate, keep-alive, runtime parameters, and model-specific options |
+| Hugging Face or ONNX models | Tokenizer/model max sequence length, batch limits, and host machine resources | Usually determined by architecture and pooling; check model config | tokenizer, pooling, normalization, truncation, batch size, and execution device |
 
-### Cách đọc bảng so sánh
+### How to Read the Comparison Table
 
-**OpenAI và Azure OpenAI:** không nên xem hai cách triển khai là hoàn toàn giống nhau về vận hành. Azure dùng deployment và có thể gắn với API version, khu vực cùng quota của resource. Khi dùng một model nền trên Azure, phải kiểm tra deployment thực tế và giới hạn của endpoint được triển khai.
+**OpenAI and Azure OpenAI:** do not treat the two deployments as operationally identical. Azure uses deployments tied to specific API versions, regions, and resource quotas. When using an underlying model on Azure, check the actual deployment and deployed endpoint limits.
 
-**Vertex AI:** ngoài số chiều và giới hạn token, cần xem model có yêu cầu task type hay title cho loại input cụ thể không. Task type có thể làm thay đổi cách embedding được tối ưu cho truy vấn hoặc tài liệu. Không tự thêm task type nếu model không yêu cầu.
+**Vertex AI:** beyond dimensions and token limits, verify whether the model expects a task type or title for specific input types. Task type can alter how embeddings are optimized for queries versus documents. Do not add a task type arbitrarily if the model does not expect one.
 
-**Cohere:** cần chú ý input type vì một số model phân biệt nội dung để lập chỉ mục và câu truy vấn. Truncation quyết định cách xử lý văn bản vượt giới hạn; chọn sai có thể âm thầm bỏ mất phần nội dung quan trọng.
+**Cohere:** pay close attention to input type because several models distinguish indexed content from search queries. Truncation dictates how oversized text is handled; choosing the wrong mode can silently drop critical content.
 
-**Amazon Titan:** kiểm tra đúng phiên bản model vì khả năng chọn chiều và tham số đầu ra có thể khác giữa các phiên bản. Quota và giới hạn request thuộc dịch vụ triển khai, không chỉ thuộc kiến trúc model.
+**Amazon Titan:** check the exact model version, since dimension selection and output parameters vary across versions. Quotas and request limits belong to the deployment service, not solely the model architecture.
 
-**Ollama, Hugging Face và ONNX:** giới hạn có thể phụ thuộc cấu hình chạy, tokenizer và tài nguyên máy. Với model cục bộ, throughput còn bị ảnh hưởng bởi RAM/VRAM, kích thước batch và số request đồng thời.
+**Ollama, Hugging Face, and ONNX:** limits can depend on runtime settings, tokenizer configuration, and host resources. For local models, throughput is also constrained by RAM/VRAM, batch size, and request concurrency.
 
-Điểm quan trọng là so sánh model theo cấu hình triển khai thực tế, không chỉ so sánh tên provider.
+The key takeaway is to compare models using their actual deployment configurations, not merely provider names.
 
-## 4. Lập ma trận đối chiếu cho dự án
+## 4. Building a Project Comparison Matrix
 
-Trước khi chọn model, hãy tạo một ma trận có đủ thông tin để nhóm phát triển, vận hành và dữ liệu cùng kiểm tra. Ví dụ cấu trúc:
+Before choosing a model, build a matrix complete enough for development, operations, and data teams to review together. Example structure:
 
-| Thuộc tính | Model A | Model B | Model C |
+| Attribute | Model A | Model B | Model C |
 |---|---|---|---|
-| Provider và model ID | Ghi đúng ID | Ghi đúng ID | Ghi đúng ID |
-| Revision/API version | Ghi revision | Ghi revision | Ghi revision |
-| Khu vực/deployment | Nếu có | Nếu có | Nếu có |
-| Token tối đa mỗi input | Tra tài liệu | Tra tài liệu | Tra tài liệu |
-| Số input tối đa/request | Tra tài liệu | Tra tài liệu | Tra tài liệu |
-| Tổng token/request | Tra tài liệu | Tra tài liệu | Tra tài liệu |
-| Rate limit/quota | Theo tài khoản | Theo tài khoản | Theo tài khoản |
-| Số chiều mặc định | Ghi số chiều | Ghi số chiều | Ghi số chiều |
-| Số chiều tùy chỉnh | Có/không và giá trị hợp lệ | Có/không và giá trị hợp lệ | Có/không và giá trị hợp lệ |
-| Query/document task | Cùng hay khác | Cùng hay khác | Cùng hay khác |
-| Truncation | Reject/cắt/tự xử lý | Reject/cắt/tự xử lý | Reject/cắt/tự xử lý |
-| Options quan trọng | Liệt kê | Liệt kê | Liệt kê |
-| Giá và usage unit | Theo bảng giá hiện hành | Theo bảng giá hiện hành | Theo bảng giá hiện hành |
-| Kết quả đánh giá | Recall@k, nDCG, latency | Recall@k, nDCG, latency | Recall@k, nDCG, latency |
+| Provider and model ID | Record exact ID | Record exact ID | Record exact ID |
+| Revision/API version | Record revision | Record revision | Record revision |
+| Region/deployment | If applicable | If applicable | If applicable |
+| Max tokens per input | Check docs | Check docs | Check docs |
+| Max inputs/request | Check docs | Check docs | Check docs |
+| Total tokens/request | Check docs | Check docs | Check docs |
+| Rate limit/quota | Per account | Per account | Per account |
+| Default dimensions | Record dimensions | Record dimensions | Record dimensions |
+| Custom dimensions | Yes/no and valid values | Yes/no and valid values | Yes/no and valid values |
+| Query/document task | Same or separate | Same or separate | Same or separate |
+| Truncation | Reject/truncate/auto-handle | Reject/truncate/auto-handle | Reject/truncate/auto-handle |
+| Key options | List | List | List |
+| Pricing and usage unit | Per current pricing | Per current pricing | Per current pricing |
+| Evaluation results | Recall@k, nDCG, latency | Recall@k, nDCG, latency | Recall@k, nDCG, latency |
 
-Không điền một giá trị chưa xác minh vào ma trận. Nếu nhà cung cấp không công bố một giới hạn rõ ràng, ghi “chưa công bố” và xác minh bằng thử nghiệm có kiểm soát hoặc với bộ phận hỗ trợ của nhà cung cấp. Ghi thêm ngày kiểm tra và URL tài liệu trong hồ sơ kỹ thuật của dự án để biết thông tin đã cũ hay chưa.
+Never populate unverified values into the matrix. If a provider does not publicly document a limit, mark it as “undisclosed” and verify via controlled testing or provider support. Record the verification date and documentation URL in the project's technical records so you know whether details are stale.
 
-### Chọn model theo yêu cầu ứng dụng
+### Choosing a Model Based on Application Requirements
 
-- **Tài liệu dài:** ưu tiên model có giới hạn input phù hợp, nhưng vẫn chunk theo đơn vị ngữ nghĩa để retrieval có thể trả về đoạn hữu ích.
-- **Nhiều tài liệu ngắn:** batch lớn có thể tăng throughput, miễn là tổng token/request và quota vẫn trong giới hạn.
-- **Kho vector lớn:** cân nhắc số chiều thấp hơn nếu model hỗ trợ và chất lượng đánh giá vẫn đạt yêu cầu.
-- **Tìm kiếm đa ngôn ngữ:** kiểm tra chất lượng riêng trên tiếng Việt và các ngôn ngữ thực tế, không chỉ dựa vào nhãn “multilingual”.
-- **Truy xuất bất đối xứng:** kiểm tra model có task hoặc input type riêng cho query và document hay không.
-- **Hạ tầng nội bộ:** tính đến bộ nhớ, GPU/CPU, concurrency và chi phí vận hành model cục bộ.
+- **Long documents:** favor models with suitable input limits, while still chunking into semantic units so retrieval returns focused passages.
+- **Many short documents:** larger batches can increase throughput, provided total tokens/request and quotas stay within bounds.
+- **Large vector stores:** consider lower dimensions if supported by the model and evaluation quality remains acceptable.
+- **Multilingual search:** validate quality specifically on Vietnamese and your actual target languages rather than trusting a “multilingual” label.
+- **Asymmetric retrieval:** verify whether the model uses distinct tasks or input types for queries versus documents.
+- **On-premises infrastructure:** account for memory, GPU/CPU, concurrency, and operational costs of local models.
 
-## 5. Ánh xạ options vào Spring AI
+## 5. Mapping Options into Spring AI
 
-Spring AI cung cấp EmbeddingModel và các kiểu options chung, đồng thời từng provider integration có thể cung cấp options riêng. Ở mức khái niệm:
+Spring AI provides `EmbeddingModel` and common option types, while individual provider integrations can expose provider-specific options. Conceptually:
 
 ~~~java
 float[] vector = embeddingModel.embed(text);
 
 List<float[]> vectors = embeddingModel.embed(
-    List.of("Tài liệu thứ nhất", "Tài liệu thứ hai")
+    List.of("First document", "Second document")
 );
 ~~~
 
-Các phương thức tiện ích phù hợp khi chỉ cần vector. Khi cần truyền tham số theo provider hoặc lấy thông tin response, dùng request/options tương ứng với implementation của model đang cấu hình.
+Convenience methods fit cases where you only need vectors. When you need to pass provider-specific parameters or inspect response metadata, use the request and options classes matching your configured model implementation.
 
-Ví dụ dưới đây minh họa ý tưởng chọn model và số chiều trong một integration có hỗ trợ các options đó. Tên lớp, builder và khả năng thực tế cần đối chiếu với phiên bản Spring AI và provider starter của dự án:
+The example below illustrates selecting a model and dimensions in an integration supporting those options. Exact class names, builders, and capabilities must be checked against your project's Spring AI version and provider starter:
 
 ~~~java
-// Ví dụ minh họa cho provider integration hỗ trợ model và dimensions.
+// Illustrative example for a provider integration supporting model and dimensions.
 EmbeddingOptions options = providerEmbeddingOptions()
     .model("example-embedding-model")
     .dimensions(1024)
     .build();
 
 EmbeddingRequest request = new EmbeddingRequest(
-    List.of("Nội dung cần embedding"),
+    List.of("Content to embed"),
     options
 );
 
 EmbeddingResponse response = embeddingModel.call(request);
 ~~~
 
-Đây là mã giả thể hiện cấu trúc cấu hình, không phải lời khẳng định rằng mọi implementation Spring AI đều có builder hoặc method cùng tên. Trong dự án thật, hãy dùng kiểu options của đúng integration. Nếu một option không được implementation hỗ trợ, không truyền nó như thể đó là option chung.
+This is pseudocode illustrating configuration structure, not a guarantee that every Spring AI implementation exposes identically named builders or methods. In real projects, use the exact options class of your chosen integration. If an option is unsupported by an implementation, do not pass it as if it were a universal option.
 
-### Nguyên tắc cấu hình
+### Configuration Principles
 
-1. Đặt provider, model ID và revision ở cấu hình ứng dụng thay vì rải rác trong mã nghiệp vụ.
-2. Đặt dimensions trong một embedding profile và dùng cùng giá trị cho ingestion, query và schema.
-3. Chỉ bật task type, input type, truncation hoặc normalization khi model hỗ trợ và tài liệu yêu cầu.
-4. Ghi lại các giá trị mặc định quan trọng; không dựa vào default ngầm nếu việc thay đổi default có thể làm sai schema.
-5. Kiểm tra cấu hình lúc khởi động hoặc trước ingestion để phát hiện số chiều không phù hợp.
-6. Tách options chung của Spring AI khỏi options đặc thù của provider trong cấu hình và tài liệu vận hành.
+1. Centralize provider, model ID, and revision in application configuration rather than scattering them across business code.
+2. Define dimensions inside an embedding profile and reuse the exact same value across ingestion, querying, and schema definitions.
+3. Enable task type, input type, truncation, or normalization only when supported by the model and recommended by documentation.
+4. Document critical defaults; do not rely on implicit defaults if a default change could break your schema.
+5. Validate configuration at startup or prior to ingestion to catch mismatched dimensions early.
+6. Separate shared Spring AI options from provider-specific options in configuration files and runbooks.
 
-## 6. Chunking theo giới hạn đầu vào
+## 6. Chunking Within Input Limits
 
-Chunking là cách chia tài liệu thành các đoạn nhỏ trước khi embedding. Mục tiêu là tạo ra đơn vị nội dung có đủ ngữ cảnh, có thể tìm kiếm độc lập và nằm trong giới hạn model.
+Chunking splits documents into smaller passages before embedding. The goal is to produce self-contained, searchable units of content that fit well within model limits.
 
-Không nên đặt chunk size bằng đúng giới hạn tối đa của model. Một chunk quá dài có thể:
+Do not set chunk size equal to the model's hard maximum limit. Overly long chunks can:
 
-- Chứa nhiều chủ đề khiến vector biểu diễn nội dung kém tập trung.
-- Khiến kết quả retrieval khó trích xuất bằng chứng cụ thể.
-- Không còn chỗ cho tiêu đề, metadata hoặc instruction được ghép vào input.
-- Dễ vượt giới hạn sau khi tokenizer tính token thực tế.
+- Cover multiple topics, diluting vector focus.
+- Make it harder for retrieval to pinpoint concrete evidence.
+- Leave no room for titles, metadata, or instructions prepended to the input.
+- Exceed limits once the model's tokenizer computes exact token counts.
 
-Hãy chọn kích thước mục tiêu thấp hơn giới hạn cứng, có khoảng dự phòng cho nội dung bổ sung và khác biệt tokenizer. Kích thước tốt nhất cần được đánh giá trên tài liệu và câu hỏi thực tế.
+Choose a target size below the hard limit, leaving headroom for supplementary text and tokenizer variance. Optimal chunk size should be evaluated against real documents and queries.
 
-### Ví dụ tính ngân sách token
+### Token Budget Example
 
-Giả sử giới hạn mỗi input của model là L token. Pipeline có tiêu đề, nội dung chunk và instruction. Có thể biểu diễn ngân sách:
+Suppose a model's per-input limit is L tokens. The pipeline combines a title, chunk body, and instruction. The budget can be expressed as:
 
     tokens(title) + tokens(chunk) + tokens(instruction) <= L
 
-Vì tokenizer có thể khác với cách đếm ký tự, hãy dùng tokenizer của model hoặc công cụ đếm token do provider cung cấp khi có thể. Nếu chỉ có bộ ước lượng, đặt ngưỡng an toàn và xử lý trường hợp provider từ chối input.
+Because tokenizers differ from character counts, use the model's actual tokenizer or a provider-supplied token counter whenever possible. If you only have an estimator, apply a conservative safety margin and handle provider input-rejection errors gracefully.
 
-### Xử lý văn bản vượt giới hạn
+### Handling Oversized Text
 
-Có ba chính sách phổ biến:
+Three common policies exist:
 
-| Chính sách | Cách hoạt động | Rủi ro |
+| Policy | How it works | Risk |
 |---|---|---|
-| Reject | Từ chối input vượt giới hạn | Pipeline cần ghi nhận và xử lý tài liệu lỗi |
-| Truncate | Cắt bớt phần vượt giới hạn | Có thể mất kết luận hoặc thông tin nằm ở cuối tài liệu |
-| Chunk | Chia thành nhiều input hợp lệ | Cần giữ thứ tự, overlap và metadata của từng đoạn |
+| Reject | Rejects inputs exceeding the limit | Pipeline must record and handle failed documents |
+| Truncate | Drops content beyond the limit | Can lose conclusions or critical details near the end |
+| Chunk | Splits into multiple valid inputs | Must preserve order, overlap, and per-chunk metadata |
 
-Với hệ thống RAG, chunking thường cho phép tìm kiếm từng đoạn và giữ bằng chứng cụ thể. Truncation chỉ nên dùng khi đã hiểu rõ vị trí thông tin có thể bị mất và model/provider khuyến nghị cách đó.
+For RAG systems, chunking generally enables passage-level search and preserves concrete evidence. Truncation should only be used when you understand where information may be dropped and the model/provider recommends it.
 
-## 7. Số chiều và tác động đến VectorStore
+## 7. Dimensions and VectorStore Impact
 
-Số chiều phải đồng nhất giữa vector tài liệu, vector truy vấn và schema lưu trữ. Nếu model hỗ trợ chọn chiều, lựa chọn đó phải được xem như một phần của embedding profile.
+Dimensions must be uniform across document vectors, query vectors, and storage schemas. When a model supports configurable dimensions, treat that selection as part of the embedding profile.
 
-Ví dụ, profile có thể ghi:
+For example, a profile might record:
 
 ~~~yaml
 embeddingProfile:
@@ -226,95 +226,95 @@ embeddingProfile:
   chunkingVersion: chunks-v3
 ~~~
 
-Các giá trị trên chỉ là ví dụ cấu trúc. Model ID, revision, dimensions và task phải thay bằng thông tin đã xác minh. Trường normalization nên mô tả chính xác hành vi thực tế, kể cả khi không có bước chuẩn hóa bổ sung.
+The values above illustrate structure only. Replace model ID, revision, dimensions, and task settings with verified values. The normalization field should accurately describe actual behavior, even when no extra normalization step is applied.
 
-### Chọn số chiều
+### Choosing Dimensions
 
-Khi model hỗ trợ nhiều mức chiều, hãy so sánh:
+When a model supports multiple dimension sizes, compare:
 
-- Recall@k và nDCG@k trên cùng tập đánh giá.
-- Dung lượng vector và index.
-- Thời gian ingestion và truy vấn.
-- Bộ nhớ cần cho index trong môi trường vận hành.
-- Chi phí truyền dữ liệu và lưu trữ.
+- Recall@k and nDCG@k on the same evaluation dataset.
+- Vector and index storage size.
+- Ingestion and query latency.
+- Memory required for the index in production.
+- Network transfer and storage costs.
 
-Số chiều lớn hơn không tự động tạo retrieval tốt hơn. Số chiều nhỏ hơn cũng không bảo đảm tiết kiệm tổng chi phí nếu chất lượng giảm khiến hệ thống phải tăng top-k, gọi reranker hoặc truy vấn nhiều lần hơn.
+Higher dimensions do not automatically yield better retrieval. Nor do lower dimensions guarantee lower total cost if degraded quality forces higher top-k, extra reranking, or repeated queries.
 
-### Thay đổi số chiều
+### Changing Dimensions
 
-Không đổi dimensions của query trong khi kho vẫn lưu vector tài liệu ở dimensions cũ. Nếu model cho phép yêu cầu số chiều khác, hãy tạo profile/index mới, embedding lại dữ liệu và đánh giá trước khi chuyển traffic.
+Never change query dimensions while the store still holds document vectors at the old dimension count. If a model supports requesting a different dimension count, create a new profile/index, re-embed the corpus, and evaluate before shifting traffic.
 
-Trong PostgreSQL/pgvector, kiểu cột vector thường khai báo số chiều. Index cũng được xây dựng theo operator class tương ứng với metric. Khi thay đổi số chiều, cần thiết kế schema và index phù hợp; không giả định chỉ đổi một tham số ở ứng dụng là đủ.
+In PostgreSQL/pgvector, vector columns typically declare an explicit dimension count. Indexes are also built with operator classes tied to the chosen metric. When changing dimensions, update schemas and indexes accordingly; do not assume changing one application parameter is enough.
 
-## 8. Kiểm tra giới hạn bằng thử nghiệm có kiểm soát
+## 8. Verifying Limits with Controlled Testing
 
-Tài liệu provider là nguồn chính để xác định giới hạn được hỗ trợ. Thử nghiệm giúp xác minh cách cấu hình cụ thể hoạt động trong môi trường của ứng dụng.
+Provider documentation is the primary authority for supported limits. Testing confirms how a specific configuration behaves inside your application environment.
 
-Một quy trình thử nghiệm:
+A verification workflow:
 
-1. Chọn đúng model ID, revision, deployment và khu vực.
-2. Gửi một input ngắn để xác minh xác thực, endpoint và response.
-3. Kiểm tra vector có số chiều như dự kiến.
-4. Tăng dần số token trên mỗi input đến gần giới hạn được công bố.
-5. Tăng số input và tổng token của batch riêng biệt.
-6. Ghi lại mã lỗi, thông báo lỗi và thời gian phản hồi khi vượt giới hạn.
-7. Thử options quan trọng như dimensions, task type hoặc truncation.
-8. Thử concurrency và theo dõi rate limit trong quota được cấp.
+1. Select the exact model ID, revision, deployment, and region.
+2. Send a short input to verify authentication, endpoint, and response structure.
+3. Verify the returned vector has the expected dimension count.
+4. Gradually increase tokens per input toward the published limit.
+5. Separately scale up batch item count and total batch tokens.
+6. Record error codes, messages, and response times when limits are exceeded.
+7. Test critical options such as dimensions, task type, or truncation.
+8. Test concurrency and observe rate-limiting behavior within your provisioned quota.
 
-Không nên thử vượt giới hạn trên production hoặc tạo tải lớn ngoài quota được phép. Dùng tài khoản, deployment hoặc môi trường kiểm thử phù hợp.
+Do not probe limit boundaries in production or generate excessive load beyond authorized quotas. Use a dedicated test account, deployment, or staging environment.
 
-### Kiểm tra response trong ứng dụng
+### Validating Responses in the Application
 
-Sau mỗi lần embedding, xác minh:
+After each embedding call, verify:
 
-- Số vector đầu ra khớp số input thành công theo hợp đồng.
-- Vector không rỗng và có số chiều đúng.
-- Không có giá trị NaN hoặc vô cực.
-- Kết quả được ghép đúng với document ID và chunk ID.
-- Model profile, dimensions và task type được ghi nhận.
-- Nếu có usage, lưu số liệu tổng hợp để tính chi phí.
+- The number of output vectors matches the number of successful inputs per contract.
+- Vectors are non-empty and match the expected dimensions.
+- No NaN or infinite values appear.
+- Results map accurately back to document IDs and chunk IDs.
+- Model profile, dimensions, and task type are logged/recorded.
+- When usage metrics are returned, aggregate them for cost tracking.
 
-Nếu response thiếu vector hoặc không thể ghép kết quả với input, không ghi một phần dữ liệu vào index như thể batch đã hoàn tất. Hãy lưu trạng thái lỗi để có thể retry hoặc xử lý lại chính xác.
+If a response is missing vectors or cannot be mapped back to inputs, do not commit partial data to the index as if the batch succeeded. Record the failure state so retries or reprocessing can run accurately.
 
-## 9. Chi phí và hiệu năng
+## 9. Cost and Performance
 
-Chi phí embedding thường chịu ảnh hưởng bởi số token đầu vào, model được chọn, số lần gọi và điều khoản giá của provider. Với model chạy cục bộ, chi phí chuyển thành tài nguyên máy, điện năng, thời gian vận hành và công sức bảo trì.
+Embedding costs are typically driven by input token volume, chosen model, call count, and provider pricing terms. For locally hosted models, costs shift to compute hardware, power, operational overhead, and maintenance effort.
 
-Những cách tối ưu có thể đánh giá:
+Optimization tactics worth evaluating:
 
-- Batch hợp lý để giảm overhead request nhưng không vượt giới hạn token/request.
-- Loại bỏ nội dung trùng lặp trước khi embedding.
-- Cache embedding theo nội dung đã chuẩn hóa và embedding profile.
-- Chỉ embedding lại những tài liệu thay đổi.
-- Chọn dimensions thấp hơn nếu model hỗ trợ và chất lượng vẫn đạt yêu cầu.
-- Điều tiết concurrency để tránh rate limit và quá tải.
-- Theo dõi token usage, chi phí theo model và chi phí trên mỗi tài liệu được lập chỉ mục.
+- Batch sensibly to reduce request overhead without exceeding token/request limits.
+- Deduplicate content before embedding.
+- Cache embeddings keyed by normalized content and embedding profile.
+- Re-embed only documents that actually changed.
+- Use lower dimensions if supported by the model without hurting target quality.
+- Throttle concurrency to avoid rate limits and overload.
+- Track token usage, per-model spend, and cost per indexed document.
 
-Cache key phải bao gồm embedding profile hoặc các thông số quyết định vector. Không dùng lại vector chỉ vì nội dung giống nhau nếu model, revision, task type, preprocessing hoặc dimensions đã thay đổi.
+Cache keys must include the embedding profile or all parameters that determine the vector. Never reuse a cached vector solely because text matches if the model, revision, task type, preprocessing, or dimensions changed.
 
-## 10. Quy trình chọn và thay đổi model
+## 10. Workflow for Selecting and Switching Models
 
-Khi chọn model mới, nhóm dự án có thể thực hiện theo trình tự:
+When adopting a new model, teams can follow this sequence:
 
-1. Xác định ngôn ngữ, loại tài liệu, độ dài input và nhu cầu truy xuất.
-2. Lập ma trận giới hạn đầu vào, batch, dimensions và options cho các model ứng viên.
-3. Xác minh giới hạn của đúng model/revision/deployment và quota tài khoản.
-4. Tạo embedding profile có thể tái tạo.
-5. Chạy ingestion thử và kiểm tra số chiều, lỗi, throughput, usage.
-6. Đánh giá retrieval bằng cùng tập query và nhãn liên quan.
-7. So sánh chất lượng, latency, bộ nhớ, dung lượng index và tổng chi phí.
-8. Tạo index mới và re-embed nếu profile thay đổi.
-9. Chuyển traffic có kiểm soát và giữ khả năng quay lui.
+1. Define languages, document types, input lengths, and retrieval needs.
+2. Build a comparison matrix of input limits, batch limits, dimensions, and options for candidate models.
+3. Verify limits for the exact model/revision/deployment and account quotas.
+4. Define a reproducible embedding profile.
+5. Run pilot ingestion and verify dimensions, error behavior, throughput, and usage.
+6. Evaluate retrieval using the same query set and relevance judgments.
+7. Compare quality, latency, memory, index size, and total cost.
+8. Build a new index and re-embed if the profile changed.
+9. Shift traffic in a controlled rollout while preserving rollback capability.
 
-Không trộn vector được tạo từ những profile không tương thích trong cùng một phép tìm kiếm. Nếu cần chạy nhiều model song song, hãy phân vùng collection/index và định tuyến truy vấn theo profile tương ứng.
+Never mix vectors produced by incompatible profiles within the same search operation. If multiple models must run concurrently, partition collections/indexes and route queries by matching profile.
 
-## Ghi nhớ
+## Key Takeaways
 
-- Đối chiếu model phải bao gồm token mỗi input, số input mỗi request, tổng token/request, quota và concurrency.
-- Số chiều có thể cố định hoặc tùy chỉnh; lựa chọn dimensions ảnh hưởng schema, index, bộ nhớ và chất lượng retrieval.
-- Options như task type, input type, truncation và encoding format phụ thuộc provider và model cụ thể.
-- OpenAI, Azure OpenAI, Vertex AI, Cohere, Amazon Titan và model cục bộ có cách đặt tên options và giới hạn khác nhau.
-- Spring AI cung cấp hợp đồng chung, nhưng không làm cho mọi provider hỗ trợ cùng options.
-- Chunking và batch phải dựa trên tokenizer, giới hạn input và tổng token của request.
-- Cache và index phải gắn với embedding profile để tránh dùng vector được tạo bởi cấu hình khác.
-- Khi đổi model hoặc dimensions, hãy đánh giá lại retrieval và chuyển đổi dữ liệu có kiểm soát.
+- Model comparison must cover tokens per input, inputs per request, total tokens/request, quotas, and concurrency.
+- Dimensions may be fixed or configurable; dimension choice affects schema, index size, memory, and retrieval quality.
+- Options such as task type, input type, truncation, and encoding format depend on the specific provider and model.
+- OpenAI, Azure OpenAI, Vertex AI, Cohere, Amazon Titan, and local models differ in option naming and limits.
+- Spring AI provides a common contract, but does not make every provider support identical options.
+- Chunking and batching must respect the model's tokenizer, per-input limit, and total request token limit.
+- Caches and indexes must be tied to an embedding profile to prevent reusing vectors created under a different setup.
+- When changing models or dimensions, re-evaluate retrieval and migrate data in a controlled manner.

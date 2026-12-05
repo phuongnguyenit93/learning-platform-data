@@ -1,25 +1,25 @@
-# Không gửi PII trong chunk message
+# Do Not Send PII in Chunk Messages
 
-> **Chương:** Bảo mật  
-> **Module:** `SPRING_BATCH_SCALING_OPERATIONS` — vận hành và mở rộng Spring Batch với multi-threaded step, parallel steps, partitioning và các mô hình phân tán, đồng thời bảo đảm tính đúng đắn của dữ liệu, retry/restart, thread safety và hiệu năng.
+> **Chapter:** Security  
+> **Module:** `SPRING_BATCH_SCALING_OPERATIONS` — operating and scaling Spring Batch with multi-threaded steps, parallel steps, partitioning, and distributed models while guaranteeing data correctness, retry/restart, thread safety, and performance.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nhận diện dữ liệu định danh cá nhân (PII) trong **request, reply, error, log và dead-letter queue** của Spring Batch remote chunking.
-2. Giải thích vì sao mã hóa kênh truyền không thay thế yêu cầu **giảm thiểu dữ liệu gửi qua broker**.
-3. Thiết kế `ItemReader` chỉ tạo **tham chiếu công việc** và để worker truy xuất thuộc tính cần dùng từ nguồn dữ liệu được phân quyền.
-4. Bảo vệ ranh giới xác thực/phân quyền khi worker lấy dữ liệu, đồng thời xử lý idempotency, retry, restart và tính nhất quán snapshot.
-5. Xây dựng kiểm thử phát hiện PII lọt vào payload, trace, message lỗi hoặc lưu trữ vận hành, kể cả dưới tải lớn.
+1. Identify Personally Identifiable Information (PII) across **requests, replies, errors, logs, and dead-letter queues** in Spring Batch remote chunking.
+2. Explain why transport encryption does not replace the requirement for **minimizing data sent through the broker**.
+3. Design an `ItemReader` that emits only **work references** and lets workers fetch needed attributes from an authorized data source.
+4. Protect authentication/authorization boundaries when workers retrieve data, while handling idempotency, retries, restarts, and snapshot consistency.
+5. Build tests that detect PII leaking into payloads, traces, error messages, or operational storage, even under high load.
 
-## 1. Vì sao PII trong chunk message là rủi ro?
+## 1. Why Is PII in Chunk Messages a Risk?
 
-**PII (Personally Identifiable Information)** là thông tin có thể dùng để nhận diện một người trực tiếp hoặc gián tiếp, tự nó hoặc khi kết hợp với dữ liệu khác. Ví dụ: họ tên kèm địa chỉ, email, số điện thoại, số giấy tờ tùy thân, ngày sinh, hồ sơ sức khỏe, vị trí cá nhân và định danh tài khoản gắn với một người cụ thể. Phạm vi pháp lý của dữ liệu cá nhân khác nhau tùy quy định áp dụng; đối với thiết kế kỹ thuật, nên xử lý cả các giá trị **có thể liên kết lại với cá nhân** như dữ liệu cần bảo vệ.
+**PII (Personally Identifiable Information)** is information that can be used to identify an individual directly or indirectly, on its own or combined with other data. Examples include full name with address, email, phone number, national ID number, date of birth, health records, personal location, and account identifiers tied to a specific person. Legal definitions of personal data vary by applicable regulation; for engineering design, treat values **re-linkable to an individual** as data requiring protection.
 
-Với **remote chunking**, manager thường đọc một nhóm `Item` rồi đưa chúng vào message request để worker xử lý và ghi kết quả. Nếu `Item` là đối tượng khách hàng chứa email, số giấy tờ hoặc thông tin tài chính, những trường đó có thể đi qua broker dù worker chỉ cần một vài thuộc tính.
+With **remote chunking**, the manager typically reads a batch of `Item`s and places them into request messages for workers to process and write. If an `Item` is a customer object containing email, ID numbers, or financial details, all those fields travel through the broker even if the worker only needs a couple of attributes.
 
-Ví dụ, một item tưởng như tiện dụng:
+For example, a seemingly convenient item:
 
 ```java
 public record CustomerItem(
@@ -32,52 +32,52 @@ public record CustomerItem(
 ) {}
 ```
 
-Khi `CustomerItem` được serialize vào chunk request, **toàn bộ trường được serializer hỗ trợ** có thể đi theo message. Những nơi có thể giữ bản sao gồm:
+When `CustomerItem` is serialized into a chunk request, **every field supported by the serializer** can travel inside the message. Places that may retain copies include:
 
-| Vị trí | Điều có thể xảy ra | Hậu quả |
+| Location | What Can Happen | Consequence |
 |---|---|---|
-| Broker, queue hoặc topic | Message được ghi bền vững, replicate hoặc lưu bản sao | Phạm vi truy cập PII rộng hơn nguồn dữ liệu |
-| Consumer bị chậm, retry hoặc redelivery | Payload tồn tại lâu hơn dự tính | Tăng thời gian phơi lộ dữ liệu |
-| Dead-letter queue (DLQ) | Request lỗi nằm trong queue phục vụ điều tra | Người vận hành có thể đọc PII ngoài nhu cầu công việc |
-| Log của manager/worker/integration | In payload, exception hoặc header | PII phát tán sang log aggregation |
-| Distributed tracing/APM | Thu thập message body hoặc baggage | PII nằm trong hệ thống quan sát có nhiều người truy cập |
-| Backup và snapshot broker | Payload lưu trong bản sao lưu | Khó xóa triệt để khi hết thời hạn lưu trữ |
-| Công cụ debug hoặc dashboard | Xem nội dung message để xử lý sự cố | Tăng số người có khả năng truy cập dữ liệu |
+| Broker, queue, or topic | Messages persisted, replicated, or copied | PII access scope becomes wider than the source database |
+| Slow consumer, retry, or redelivery | Payloads survive longer than expected | Lengthens data exposure window |
+| Dead-letter queue (DLQ) | Failed requests sit in queues for investigation | Operators may read PII beyond job needs |
+| Manager/worker/integration logs | Printing payloads, exceptions, or headers | PII spreads into log aggregation |
+| Distributed tracing/APM | Capturing message bodies or baggage | PII enters observability tools accessible to many users |
+| Broker backups and snapshots | Payloads stored in backups | Hard to purge completely upon retention expiry |
+| Debug tools or dashboards | Inspecting message contents during incidents | Expands the set of people able to access the data |
 
-**Nguyên tắc thiết kế:** nếu broker chỉ cần biết *công việc nào cần làm*, đừng gửi toàn bộ *hồ sơ của người liên quan*. Việc broker nằm trong mạng nội bộ không loại bỏ những rủi ro trên.
+**Design principle:** if the broker only needs to know *what work to perform*, never ship the entire *personal profile*. Placing the broker on an internal network does not eliminate the risks above.
 
-### Phân biệt PII trực tiếp, tham chiếu và bí mật truy cập
+### Distinguishing Direct PII, References, and Access Secrets
 
-| Loại dữ liệu | Ví dụ | Cách xử lý |
+| Data Category | Examples | How to Handle |
 |---|---|---|
-| PII trực tiếp | Email, số điện thoại, số giấy tờ, địa chỉ | **Không đưa vào chunk payload** nếu worker có thể lấy an toàn khi cần |
-| Thuộc tính nhạy cảm | Thu nhập, số dư, thông tin sức khỏe | Chỉ truy xuất theo phạm vi xử lý được phép |
-| Định danh có thể liên kết | Customer ID, order ID, UUID ánh xạ tới cá nhân | Vẫn phải bảo vệ; ưu tiên token khó đoán, ngắn hạn và giới hạn phạm vi |
-| Metadata vận hành | Job/step execution ID, loại thao tác, schema version | Kiểm tra khả năng liên kết trước khi ghi ra log/metric |
-| Credential | Access token, API key, mật khẩu, secret | **Không gửi trong message**; worker lấy danh tính qua workload identity/secret store |
+| Direct PII | Email, phone number, national ID, address | **Keep out of chunk payloads** whenever workers can fetch safely as needed |
+| Sensitive attributes | Income, balance, health information | Retrieve strictly within authorized processing scope |
+| Linkable identifiers | Customer ID, order ID, UUID mapped to a person | Still requires protection; prefer unpredictable, short-lived, scope-limited tokens |
+| Operational metadata | Job/step execution ID, operation type, schema version | Check linkability before emitting to logs/metrics |
+| Credentials | Access tokens, API keys, passwords, secrets | **Never send in messages**; workers obtain identity via workload identity/secret store |
 
-Một UUID ngẫu nhiên không chứa họ tên, nhưng nếu hệ thống có bảng đối chiếu UUID → khách hàng thì nó là **dữ liệu giả danh (pseudonymous)**, chưa phải dữ liệu vô danh tuyệt đối. Tránh tuyên bố “không còn dữ liệu cá nhân” chỉ vì đã thay email bằng một ID.
+A random UUID contains no name, yet if the system maintains a UUID → customer lookup table, it is **pseudonymous data**, not strictly anonymous data. Avoid claiming "no personal data remains" merely because an email was swapped for an ID.
 
-## 2. Ranh giới dữ liệu của remote chunking
+## 2. Data Boundaries of Remote Chunking
 
-Sơ đồ cơ bản:
+Basic diagram:
 
 ```mermaid
 flowchart LR
-    DB[(Nguồn dữ liệu)] --> Reader[Manager\nItemReader]
-    Reader --> Chunk[Chunk request\nqua broker]
+    DB[(Data source)] --> Reader[Manager\nItemReader]
+    Reader --> Chunk[Chunk request\nvia broker]
     Chunk --> WP[Worker\nItemProcessor]
     WP --> WW[Worker\nItemWriter]
-    WW --> OUT[(Kết quả nghiệp vụ)]
+    WW --> OUT[(Business output)]
     WW -. Chunk response .-> MR[Manager]
     MR --> JR[(JobRepository)]
 ```
 
-Trong Spring Batch remote chunking, **manager đọc item**, tạo chunk và gửi đến worker; **worker xử lý và ghi** rồi trả phản hồi theo cấu hình tích hợp messaging. Vì vậy, nếu manager đọc nguyên `CustomerItem`, tính riêng tư đã bị ảnh hưởng **ngay ở khâu tạo chunk**, trước khi worker có cơ hội lọc bỏ trường không cần thiết.
+In Spring Batch remote chunking, **the manager reads items**, builds chunks, and sends them to workers; **workers process and write**, then return replies per the messaging integration config. Consequently, if the manager reads a full `CustomerItem`, privacy is already compromised **at chunk creation time**, before a worker ever has a chance to strip unneeded fields.
 
-Một số triển khai dùng `ChunkRequest<T>` / `ChunkResponse` của Spring Batch và các adapter Spring Integration. Không nên giả định framework tự động loại bỏ trường nhạy cảm, tự redaction exception hoặc tự cung cấp chính sách phân quyền dữ liệu. Cần kiểm soát **kiểu item T**, serializer, header, đường trả lời và error channel.
+Some implementations use Spring Batch's `ChunkRequest<T>` / `ChunkResponse` and Spring Integration adapters. Do not assume the framework automatically strips sensitive fields, redacts exceptions, or enforces data authorization policies. You must control **item type `T`**, serializers, headers, reply channels, and error channels.
 
-### Luồng thường gặp chứa rủi ro
+### Common High-Risk Flow
 
 ```mermaid
 sequenceDiagram
@@ -85,46 +85,46 @@ sequenceDiagram
     participant B as Broker
     participant W as Worker
     participant D as Business DB
-    M->>B: ChunkRequest chứa PII thô
-    B->>W: Chuyển cả chunk chứa PII
-    W->>D: Xử lý và ghi kết quả
+    M->>B: ChunkRequest containing raw PII
+    B->>W: Delivers full chunk with PII
+    W->>D: Processes and writes result
     W-->>B: ChunkResponse / exception
     B-->>M: Reply
-    Note over B,W: Retry, DLQ hoặc logging có thể giữ PII
+    Note over B,W: Retries, DLQs, or logging may retain PII
 ```
 
-Ngay cả khi hệ thống đã dùng TLS và encryption at rest, người có quyền đọc message, backup, log hoặc DLQ vẫn có thể tiếp cận PII. **Mã hóa là lớp phòng vệ bổ sung; tối thiểu hóa dữ liệu là quyết định kiến trúc.**
+Even when the system uses TLS and encryption at rest, anyone permitted to inspect messages, backups, logs, or DLQs can still access PII. **Encryption is an extra layer of defense; data minimization is an architectural decision.**
 
-## 3. Thiết kế đích: gửi work reference, truy xuất PII tại worker
+## 3. Target Design: Send Work References, Fetch PII on Workers
 
-Thay vì truyền `CustomerItem`, manager chỉ gửi một **tham chiếu công việc**. Worker có danh tính dịch vụ và quyền cần thiết để lấy **những trường được phép** từ một nguồn dữ liệu được bảo vệ, xử lý trong bộ nhớ, sau đó chỉ ghi kết quả tối thiểu.
+Instead of passing `CustomerItem`, the manager sends only a **work reference**. Workers hold the service identity and required permissions to fetch **only permitted fields** from a protected data source, process them in memory, and write only minimal output.
 
 ```mermaid
 flowchart LR
-    IDX[(Work index\nkhông chứa hồ sơ)] --> MG[Manager\nReader&lt;WorkRef&gt;]
+    IDX[(Work index\nwithout profiles)] --> MG[Manager\nReader&lt;WorkRef&gt;]
     MG --> Q[(Broker\nwork refs)]
     Q --> W[Worker\nProcessor]
-    W -->|mTLS + workload identity\ntra cứu theo scope| PD[(Protected data service)]
-    PD -->|Chỉ field cần thiết| W
-    W -->|Kết quả không chứa PII thô| BD[(Business DB)]
+    W -->|mTLS + workload identity\nscoped lookup| PD[(Protected data service)]
+    PD -->|Only required fields| W
+    W -->|Result without raw PII| BD[(Business DB)]
     W -. Status / counts .-> MQ[(Reply channel)]
     MQ -.-> MG
 ```
 
-**Dòng dữ liệu:**
+**Data flow:**
 
-1. Manager lấy `workId` ngẫu nhiên cùng `scopeId` và `sourceVersion` đã được lưu trong chỉ mục công việc. Manager **không cần đọc hồ sơ PII**.
-2. Manager gửi danh sách tham chiếu trong chunk request, không gửi email, tên, địa chỉ hay thuộc tính nhạy cảm.
-3. Worker xác thực với protected data service bằng **danh tính workload**, không nhận credential qua message.
-4. Data service kiểm tra worker có được xử lý `scopeId`, `workId` và phiên bản dữ liệu đó không; chỉ trả các trường mà nghiệp vụ cần.
-5. Worker xử lý trong bộ nhớ, tránh log raw object; writer lưu kết quả theo idempotency key ổn định.
-6. Reply chỉ truyền trạng thái, số lượng/metadata cần thiết, không đính kèm hồ sơ gốc hoặc stack trace chứa giá trị nhạy cảm.
+1. Manager reads a random `workId` along with `scopeId` and `sourceVersion` stored in a work index. The manager **never needs to read PII profiles**.
+2. Manager sends the list of references in chunk requests—no emails, names, addresses, or sensitive attributes.
+3. Worker authenticates to the protected data service via **workload identity**, never receiving credentials inside messages.
+4. The data service verifies whether the worker is authorized for that `scopeId`, `workId`, and data version, returning strictly the fields business logic needs.
+5. Worker processes in memory, avoiding logging raw objects; writer saves results under a stable idempotency key.
+6. Replies carry only statuses and required counts/metadata, never attaching source profiles or stack traces holding sensitive values.
 
-### Trước và sau
+### Before and After
 
-Ví dụ **payload minh họa**; đây không phải biểu diễn wire format cố định của `ChunkRequest` Spring Batch.
+**Illustrative payloads**; this is not the fixed wire format of Spring Batch's `ChunkRequest`.
 
-**Không nên gửi:**
+**Should NOT send:**
 
 ```json
 {
@@ -142,7 +142,7 @@ Ví dụ **payload minh họa**; đây không phải biểu diễn wire format c
 }
 ```
 
-**Nên hướng tới:**
+**Should aim for:**
 
 ```json
 {
@@ -160,13 +160,13 @@ Ví dụ **payload minh họa**; đây không phải biểu diễn wire format c
 }
 ```
 
-`workId` cần được sinh ngẫu nhiên, khó đoán và không mã hóa trực tiếp tên, số giấy tờ hay số điện thoại. Tuy nhiên, **tham chiếu vẫn có thể liên kết lại với cá nhân**, vì thế cần bảo vệ queue, message và khả năng tra cứu tương ứng. `scopeId` giới hạn nhóm công việc có thể truy xuất; nó **không thay thế xác thực và phân quyền** tại data service.
+`workId` should be randomly generated, unpredictable, and never directly encode names, ID numbers, or phone numbers. Nevertheless, **references remain linkable to individuals**, so queues, messages, and lookup endpoints still require appropriate protection. `scopeId` bounds the batch of work eligible for lookup; it **does not replace authentication and authorization** at the data service.
 
-## 4. Ví dụ mã Java theo cấu trúc Spring Batch
+## 4. Java Code Example Following Spring Batch Structure
 
-### 4.1. Hợp đồng item tối thiểu
+### 4.1. Minimal Item Contract
 
-Worker chỉ nhận tham chiếu:
+Workers receive only references:
 
 ```java
 import java.io.Serializable;
@@ -186,11 +186,11 @@ public record EligibilityDecision(
 ) {}
 ```
 
-`WorkRef` là kiểu item logic mà manager reader cung cấp và remote chunking serializer phải hỗ trợ. Việc triển khai thực tế còn cần cấu hình reader, manager step, request/reply channel, worker step và serializer phù hợp với phiên bản Spring Batch/Spring Integration đang dùng.
+`WorkRef` is the logical item type emitted by the manager reader and supported by the remote chunking serializer. A full implementation still requires configuring the reader, manager step, request/reply channels, worker step, and serializer matching your Spring Batch/Spring Integration version.
 
-### 4.2. Manager chỉ truy vấn chỉ mục tham chiếu
+### 4.2. Manager Queries Only the Reference Index
 
-Một truy vấn kiểu:
+A query such as:
 
 ```sql
 SELECT work_id, scope_id, source_version
@@ -200,11 +200,11 @@ WHERE batch_scope = :current_scope
 ORDER BY work_id;
 ```
 
-Tài khoản DB của manager chỉ cần quyền đọc chỉ mục công việc; không cần quyền đọc bảng chứa email, số giấy tờ hoặc hồ sơ chi tiết. Trong môi trường đa tenant, phải áp dụng bộ lọc tenant/scope ngay ở tầng truy vấn và quyền truy cập dữ liệu.
+The manager's DB account needs only read access to the work index; it needs zero permissions on tables holding emails, ID numbers, or detailed profiles. In multi-tenant environments, enforce tenant/scope filters at both the query layer and data-access layer.
 
-`batch_work_index` là bảng ví dụ do ứng dụng thiết kế, **không phải bảng mặc định của Spring Batch**. Dữ liệu chỉ mục có thể vẫn là dữ liệu cá nhân gián tiếp nên cũng phải được quản lý vòng đời.
+`batch_work_index` is an application-designed example table, **not a default Spring Batch table**. Index rows may still constitute indirect personal data and must also undergo lifecycle management.
 
-### 4.3. Worker fetch theo quyền, xử lý PII trong bộ nhớ
+### 4.3. Worker Fetches Under Authorization, Processes PII in Memory
 
 ```java
 import org.springframework.batch.item.ItemProcessor;
@@ -219,16 +219,16 @@ class SecureWorkerConfig {
             EligibilityPolicy policy
     ) {
         return ref -> {
-            // Client dùng workload identity / mTLS ở cấu hình riêng.
-            // Server phải authorize workId trong scopeId; không tin ID trong message.
+            // Client uses workload identity / mTLS configured separately.
+            // Server must authorize workId within scopeId; never trust IDs from messages blindly.
             ProfileProjection profile = profiles.fetchAllowedFields(
                     ref.scopeId(),
                     ref.workId(),
                     ref.sourceVersion()
             );
 
-            // Chỉ chuyển kết quả nghiệp vụ cần thiết sang writer.
-            // Không ghi profile hoặc toàn bộ object vào log.
+            // Forward only the needed business decision to the writer.
+            // Never log the profile or entire object.
             boolean allowed = policy.isEligible(profile);
             return new EligibilityDecision(
                     ref.workId(),
@@ -241,13 +241,13 @@ class SecureWorkerConfig {
 }
 ```
 
-`ProtectedProfileClient`, `ProfileProjection` và `EligibilityPolicy` là abstraction minh họa cần được hiện thực trong dự án. `ProfileProjection` chỉ nên có những trường phục vụ `isEligible`; tránh endpoint kiểu `GET /customers/{id}` trả nguyên hồ sơ nếu worker chỉ dùng hai thuộc tính.
+`ProtectedProfileClient`, `ProfileProjection`, and `EligibilityPolicy` are illustrative abstractions to implement in your project. `ProfileProjection` should carry strictly the fields used by `isEligible`; avoid endpoints like `GET /customers/{id}` returning the full profile when the worker needs only two attributes.
 
-**Không chuyển `ProfileProjection` vào `ExecutionContext`, JobParameters, task log hoặc chunk reply**. Nó nên tồn tại trong bộ nhớ của worker theo thời gian xử lý ngắn nhất có thể. Với lỗi, sử dụng mã lỗi an toàn và correlation ID, không nối `profile.toString()` vào exception.
+**Never place `ProfileProjection` into `ExecutionContext`, JobParameters, task logs, or chunk replies.** It should live in worker memory for the shortest processing window possible. On errors, use safe error codes and correlation IDs—never append `profile.toString()` to exceptions.
 
-### 4.4. Writer có tính idempotent
+### 4.4. Idempotent Writer
 
-Worker có thể xử lý lại một tham chiếu khi broker redeliver sau timeout hoặc crash. Writer phải xác định **khóa nghiệp vụ ổn định qua các lần retry**, ví dụ `scope_id + work_id + policy_version`, và lưu kết quả theo ràng buộc duy nhất.
+A worker may reprocess a reference when the broker redelivers after a timeout or crash. The writer must define a **business key stable across retries**, such as `scope_id + work_id + policy_version`, and persist results under a unique constraint.
 
 ```sql
 CREATE TABLE eligibility_result (
@@ -268,63 +268,63 @@ ON CONFLICT (scope_id, work_id, policy_version)
 DO NOTHING;
 ```
 
-Đây là SQL **minh họa cho PostgreSQL**. `DO NOTHING` chỉ phù hợp khi xử lý lại cùng operation có kết quả tương đương; nếu `source_version` hoặc kết quả khác, ứng dụng phải **phát hiện xung đột và điều tra**, không âm thầm chấp nhận dữ liệu không nhất quán. Trạng thái transaction của business DB, broker acknowledgment và `JobRepository` có thể có ranh giới khác nhau.
+This is **illustrative SQL for PostgreSQL**. `DO NOTHING` fits only when re-running the same operation yields an identical outcome; if `source_version` or the result differs, the application must **detect the conflict and investigate**, never silently accept inconsistent data. Business DB transactions, broker acknowledgments, and `JobRepository` updates may have separate boundaries.
 
-## 5. Phân quyền lookup, giới hạn quyền và chống lạm dụng tham chiếu
+## 5. Lookup Authorization, Least Privilege, and Reference Abuse Prevention
 
-Thay `CustomerItem` bằng `WorkRef` giảm lượng dữ liệu trên broker nhưng mở ra một API tra cứu. Nếu API cho phép bất kỳ worker nào đổi `workId` để lấy mọi hồ sơ, thiết kế vẫn không an toàn.
+Replacing `CustomerItem` with `WorkRef` reduces data on the broker but introduces a lookup API. If that API lets any worker swap `workId` to fetch any profile, the design remains insecure.
 
-Một lượt lookup nên kiểm tra đồng thời:
+Each lookup should check simultaneously:
 
-1. **Xác thực service identity:** ví dụ workload identity có thể cấp token ngắn hạn hoặc mTLS; credential được worker lấy từ môi trường được bảo vệ.
-2. **Ủy quyền theo vai trò và phạm vi:** worker của batch A chỉ được đọc các `workId` thuộc `scopeId` A, các tenant được cấp quyền và đúng loại trường cần dùng.
-3. **Ủy quyền theo trạng thái công việc:** lookup gắn với lứa job hợp lệ, không cho tra cứu tùy ý dữ liệu bên ngoài batch.
-4. **Giới hạn projection:** endpoint chỉ xuất trả trường cần thiết; tránh phản hồi toàn bộ object và giảm khả năng bị ghi log nhầm.
-5. **Kiểm soát tần suất và audit:** có rate limit/bulk access policy; audit sự kiện truy xuất, principal, purpose, outcome và ID đã được bảo vệ, không ghi raw PII vào audit log.
-6. **Phiên bản/snapshot:** kiểm tra `sourceVersion` để tránh xử lý dữ liệu đã thay đổi giữa lúc manager dispatch và lúc worker fetch.
+1. **Service identity authentication:** e.g., workload identity issuing short-lived tokens or mTLS; workers acquire credentials from a protected environment.
+2. **Role and scope authorization:** workers for batch A may read only `workId`s belonging to `scopeId` A, authorized tenants, and the exact required field set.
+3. **Job-state authorization:** tie lookups to valid active job batches rather than allowing arbitrary ad-hoc lookups outside batch windows.
+4. **Projection restrictions:** endpoints return only needed fields; avoid returning full objects and reduce accidental logging risks.
+5. **Rate limiting and auditing:** enforce rate limits/bulk access policies; audit lookup events, principal, purpose, outcome, and protected IDs without recording raw PII in audit logs.
+6. **Version/snapshot checks:** verify `sourceVersion` to avoid processing data that changed between manager dispatch and worker fetch.
 
-### Không mang quyền truy cập trong payload
+### Never Carry Access Privileges Inside Payloads
 
-Không nhúng JWT bearer token, API key, database password hoặc URL ký sẵn có thời hạn dài trong chunk message. Broker có thể lưu lại message để retry, DLQ hoặc backup; credential có thể sống lâu hơn dự tính hoặc bị replay. Nếu ứng dụng buộc phải dùng token truy cập một lần, cần ràng buộc tenant/work item, audience, TTL, chống replay và chính sách lưu trữ chặt; vẫn ưu tiên worker tự xác thực bằng workload identity.
+Never embed JWT bearer tokens, API keys, database passwords, or long-lived signed URLs inside chunk messages. Brokers can retain messages for retries, DLQs, or backups; credentials could outlive expectations or get replayed. If an application is forced to use one-time access tokens, bind them to tenant/work item, audience, short TTL, anti-replay, and strict storage policies; still prefer workers authenticating via workload identity.
 
-### Snapshot consistency và quyền xóa
+### Snapshot Consistency and Erasure Rights
 
-Ví dụ: manager dispatch `sourceVersion=7`, trong lúc chờ worker thì khách hàng cập nhật dữ liệu thành version 8. Hệ thống phải quyết định rõ:
+Example: the manager dispatches `sourceVersion=7`, and while waiting for the worker, the customer updates data to version 8. The system must explicitly define behavior:
 
-- **Snapshot semantics:** worker đọc dữ liệu của version 7 từ nguồn hỗ trợ version/snapshot.
-- **Latest semantics:** worker đọc version mới nhất và ghi nhận kết quả phụ thuộc version đó, nếu nghiệp vụ cho phép.
-- **Fail and retry:** nếu version không còn hợp lệ thì báo lỗi có mã an toàn, không tự ý lấy bản mới mà bỏ qua checkpoint.
+- **Snapshot semantics:** worker reads version 7 data from a versioned/snapshot-capable source.
+- **Latest semantics:** worker reads the latest version and records results tied to that version, if business rules allow.
+- **Fail and retry:** if the version is no longer valid, fail with a safe error code instead of silently grabbing a newer version and bypassing checkpoints.
 
-Khi có yêu cầu xóa hoặc hạn chế xử lý dữ liệu, cần bảo đảm chính sách đó được thực thi tại protected data service; token/reference còn trong queue không được tự động vượt qua quyền riêng tư đã bị thu hồi.
+When erasure or processing-restriction requests arrive, enforce those policies at the protected data service; stale references sitting in a queue must never bypass revoked privacy permissions.
 
-## 6. Message request, response và các đường lỗi đều phải sạch PII
+## 6. Requests, Responses, and Error Paths Must All Be PII-Free
 
-Chỉ kiểm tra request thành công là chưa đủ. PII có thể rò rỉ qua **exception** do driver DB, HTTP client, mapper, business validation hoặc serialization:
+Checking only the happy path is insufficient. PII can leak through **exceptions** thrown by DB drivers, HTTP clients, mappers, business validators, or serializers:
 
 ```text
 BAD:  Failed processing CustomerItem(email=..., phone=..., nationalId=...)
 GOOD: BATCH_ITEM_REJECTED correlationId=... reasonCode=POLICY_INPUT_INVALID
 ```
 
-Thiết kế cần kiểm tra:
+Design checks across all paths:
 
-| Thành phần | Cần làm |
+| Component | Required Action |
 |---|---|
-| Request body | Chỉ serialize các field được allowlist trong `WorkRef` |
-| Request headers | Không dùng email/customer name làm `correlationId`, routing key, partition key, trace baggage |
-| Reply body | Chỉ trả code, trạng thái hoặc count thực sự cần; không echo item chứa PII |
-| Exception | Ánh xạ lỗi sang mã an toàn; không expose thông điệp từ DB/HTTP chứa giá trị PII |
-| Error channel | Kiểm tra liệu payload gốc có nằm trong `ErrorMessage`/exception chain không |
-| DLQ/quarantine | Không giả định hệ thống tự xóa payload gốc; phải có ACL, retention, redaction/quarantine policy |
-| Log & tracing | Tắt log toàn bộ message; không đưa workId/customer ID vào metric label có cardinality cao |
-| JobRepository | Tránh raw PII trong `JobParameters`, `ExecutionContext`, `ExitStatus` và thông điệp lỗi |
+| Request body | Serialize only allowlisted fields in `WorkRef` |
+| Request headers | Never use email/customer name as `correlationId`, routing key, partition key, or trace baggage |
+| Reply body | Return only codes, statuses, or counts truly needed; never echo PII-bearing items |
+| Exceptions | Map failures to safe codes; never expose DB/HTTP messages carrying PII values |
+| Error channel | Verify whether original payloads ride inside `ErrorMessage`/exception chains |
+| DLQ/quarantine | Never assume the system strips original payloads automatically; enforce ACLs, retention, redaction/quarantine policies |
+| Logs & tracing | Disable full message logging; never put `workId`/customer ID in high-cardinality metric labels |
+| JobRepository | Keep raw PII out of `JobParameters`, `ExecutionContext`, `ExitStatus`, and error messages |
 
-**Lưu ý:** lỗi framework có thể đóng gói request gốc trong failure object, ngay cả khi reply bình thường chỉ chứa status. Hãy kiểm tra serializer, error handler, retry advice và cách đưa message vào DLQ trên broker cụ thể. Việc chỉ sửa phương thức `toString()` của item **không ngăn** serializer gửi các trường PII.
+**Note:** framework errors may wrap the original request inside a failure object even when normal replies carry only statuses. Inspect serializers, error handlers, retry advice, and broker DLQ routing for your specific stack. Simply overriding an item's `toString()` method **does not stop** serializers from emitting PII fields.
 
-### Mẫu log nên dùng
+### Recommended Log Pattern
 
 ```java
-// Log số lượng, loại lỗi và correlation an toàn.
+// Log counts, error types, and safe correlation metadata.
 log.warn(
     "remote_chunk_failed release={} jobExecutionId={} chunkId={} reasonCode={}",
     release,
@@ -333,16 +333,16 @@ log.warn(
     "PROFILE_LOOKUP_TIMEOUT"
 );
 
-// Tránh:
+// Avoid:
 // log.error("Failed customer {}", customerProfile, exception);
 // log.debug("requestPayload={}", entireChunkRequest);
 ```
 
-Correlation ID hoặc workId vẫn có thể bị liên kết với một người trong hệ thống nội bộ, nên cần giới hạn quyền truy cập và thời hạn lưu log. Với metric tổng hợp, ưu tiên label như job type, step, release, error code thay vì ID của từng item.
+Even a `correlationId` or `workId` may still be linkable to an individual in internal systems, so restrict log read access and retention. For aggregated metrics, prefer labels like job type, step, release, and error code over per-item IDs.
 
-## 7. Retry, restart và đặc tính at-least-once
+## 7. Retries, Restarts, and At-Least-Once Semantics
 
-Broker và framework có thể phát lại công việc trong nhiều tình huống; đừng giả định một work reference được xử lý đúng một lần vật lý. Điều cần bảo đảm là **kết quả nghiệp vụ đúng** khi có duplicate, crash hoặc restart.
+Brokers and frameworks can replay work in many scenarios; never assume a work reference is processed physically once. What must be guaranteed is **correct business outcomes** across duplicates, crashes, and restarts.
 
 ```mermaid
 sequenceDiagram
@@ -351,88 +351,88 @@ sequenceDiagram
     participant W as Worker
     participant S as Protected data service
     participant D as Result DB
-    M->>Q: Chunk chỉ chứa WorkRef
+    M->>Q: Chunk containing only WorkRef
     Q->>W: Dispatch chunk
-    W->>S: Lookup theo scope, version, identity
-    S-->>W: Trường cần thiết qua TLS
-    W->>D: Ghi idempotent trong transaction
+    W->>S: Lookup by scope, version, identity
+    S-->>W: Required fields over TLS
+    W->>D: Idempotent write in transaction
     D-->>W: Commit
-    Note over W,Q: Worker crash trước ack / reply
-    Q->>W: Redelivery cùng WorkRef
-    W->>S: Lookup lại và kiểm tra version
-    W->>D: Upsert / dedup cùng operation key
-    W-->>M: Reply status và count an toàn
+    Note over W,Q: Worker crashes before ack / reply
+    Q->>W: Redelivery of same WorkRef
+    W->>S: Lookup again and verify version
+    W->>D: Upsert / dedup with same operation key
+    W-->>M: Reply safe status and count
 ```
 
-### Tình huống và chính sách khôi phục
+### Scenarios and Recovery Policies
 
-| Sự kiện | Rủi ro | Cách xử lý |
+| Event | Risk | Mitigation |
 |---|---|---|
-| Worker chết trước khi commit | Chunk chưa có kết quả | Retry/restart từ trạng thái hợp lệ |
-| Worker commit DB rồi chết trước reply/ack | Message bị giao lại, nguy cơ ghi trùng | Idempotent writer và reconciliation |
-| Lookup timeout hoặc 503 | Sự cố tạm thời | Retry có giới hạn, backoff, tránh quá tải dịch vụ PII |
-| WorkRef không hợp lệ hoặc ngoài scope | Truy cập dữ liệu trái quyền | Reject, audit không chứa PII, không retry vô hạn |
-| Version dữ liệu không khớp | Kết quả có thể phụ thuộc snapshot khác | Dừng/kiểm soát retry theo quy tắc snapshot |
-| Dữ liệu đã bị xóa/hạn chế | Không thể hoặc không được xử lý | Mã lỗi nghiệp vụ rõ ràng, không khôi phục từ queue cũ |
-| Chunk response thất lạc | Manager không nhận được trạng thái cuối | Correlate, retry an toàn, kiểm tra metadata và kết quả |
-| Restart từ `ExecutionContext` cũ | Schema/checkpoint đã thay đổi | Giữ hợp đồng reference và chính sách version tương thích |
+| Worker dies before commit | Chunk has no result yet | Retry/restart from valid state |
+| Worker commits DB then dies before reply/ack | Message redelivered, duplicate write risk | Idempotent writer and reconciliation |
+| Lookup timeout or 503 | Transient failure | Bounded retry with backoff, avoid overloading PII service |
+| Invalid or out-of-scope WorkRef | Unauthorized data access | Reject, audit without PII, never retry infinitely |
+| Data version mismatch | Outcome could depend on a different snapshot | Stop/control retries per snapshot rules |
+| Data erased/restricted | Cannot or must not process | Explicit business error code; never resurrect from stale queue |
+| Chunk response lost | Manager misses final status | Correlate, safe retry, verify metadata and results |
+| Restart from old `ExecutionContext` | Schema/checkpoint changed | Keep reference contracts and version compatibility policies |
 
-**Checkpoint không nên chứa PII.** Trong Spring Batch, các giá trị trong `ExecutionContext` có thể được lưu vào bảng metadata để phục vụ restart. Reader nên lưu con trỏ/index hoặc khóa tham chiếu phù hợp; tránh lưu nguyên bản `CustomerItem`, `ProfileProjection` hoặc JSON chứa hồ sơ.
+**Checkpoints must never store PII.** In Spring Batch, `ExecutionContext` entries are persisted into metadata tables for restarts. Readers should store cursors/indices or appropriate reference keys; avoid storing raw `CustomerItem`, `ProfileProjection`, or JSON profiles.
 
-**Một lưu ý về idempotency:** khóa chống trùng phải ổn định qua cả restart của cùng công việc logic. Nếu lấy `jobExecutionId` làm thành phần duy nhất cho khóa, một lần restart có thể có ID execution mới và bỏ qua phát hiện trùng. Chọn business operation key hoặc `JobInstance`/scope ổn định theo nghiệp vụ.
+**Idempotency note:** deduplication keys must remain stable across restarts of the same logical job. Using `jobExecutionId` alone as part of the uniqueness key causes restarts to mint a new execution ID and bypass duplicate detection. Choose business operation keys or a business-stable `JobInstance`/scope.
 
-## 8. Trade-off hiệu năng khi chỉ gửi tham chiếu
+## 8. Performance Trade-Offs of Reference-Only Messages
 
-Giảm PII trên broker có thể khiến worker phải thực hiện thêm lookup. Với workload hàng triệu item và nhiều worker, thiết kế này cần được đo và tune như một phần của **Spring Batch Scaling Operations**, không chỉ đánh giá bảo mật.
+Keeping PII off the broker can introduce additional worker lookups. With millions of items and many workers, this design must be measured and tuned as part of **Spring Batch Scaling Operations**, not evaluated solely for security.
 
-### Tác động tài nguyên
+### Resource Impact
 
-Giả sử có 12 worker, mỗi worker xử lý đồng thời 4 chunk. Nếu mỗi chunk gây một lượt truy vấn kết nối DB, có thể có tới **48 tác vụ tra cứu song song** trước khi tính thêm request từ nơi khác. Nếu mỗi item gây một request riêng, số request có thể tăng theo `chunkSize × chunksInFlight`, gây nghẽn data service.
+Suppose 12 workers each process 4 chunks concurrently. If each chunk triggers one DB lookup query, that yields up to **48 parallel lookups** before counting other traffic. If every item triggers its own request, request rates scale as `chunkSize × chunksInFlight`, risking overloading the data service.
 
-Biện pháp kiểm soát:
+Controls:
 
-- **Bulk lookup theo danh sách `WorkRef`** khi chính sách phân quyền cho phép, thay vì N+1 API call; vẫn kiểm tra scope từng item.
-- Giới hạn thread pool, concurrency và connection pool theo throughput thực đo, không tăng workers chỉ vì queue lag cao.
-- Dùng projection nhỏ và index trên `work_id + scope_id + source_version` để giảm truy vấn và network.
-- Thiết kế timeout, rate limit, circuit breaker và exponential backoff; tránh retry storm vào nguồn PII.
-- Chọn kích thước chunk dựa trên latency xử lý, memory và khả năng restart. Chunk quá lớn kéo dài transaction và làm redelivery tốn kém.
-- Chỉ cache nội bộ khi có lý do, TTL ngắn, mã hóa/giới hạn memory dump phù hợp; **không cache PII vào broker, log, JobRepository**.
+- **Bulk lookup per `WorkRef` batch** when authorization policies permit, avoiding N+1 API calls while still validating scope per item.
+- Bound thread pools, concurrency, and connection pools to measured throughput—never add workers blindly just because queue lag is high.
+- Use narrow projections and composite indices on `(work_id, scope_id, source_version)` to minimize query and network overhead.
+- Configure timeouts, rate limits, circuit breakers, and exponential backoff; prevent retry storms against the PII source.
+- Tune chunk size based on processing latency, memory, and restart granularity. Overly large chunks stretch transactions and make redeliveries expensive.
+- Cache internally only with clear justification, short TTLs, and memory-dump protections; **never cache PII in the broker, logs, or JobRepository**.
 
-### Chỉ số nên theo dõi
+### Metrics to Track
 
-| Metric | Mục đích |
+| Metric | Purpose |
 |---|---|
-| `chunk_requests_total`, `chunk_replies_total` | Phát hiện request chưa có reply |
-| `work_refs_per_chunk` | Đánh giá kích thước chunk |
-| `profile_lookup_latency` và tỉ lệ lỗi | Đo nút thắt của protected data service |
-| `worker_inflight`, `broker_unacked`, `dlq_count` | Phát hiện backlog và redelivery |
-| `batch_retry_total`, `batch_skip_total` | Theo dõi retry/skip bất thường |
-| `privacy_payload_rejection_total` | Số message bị schema gate chặn vì chứa trường không được phép |
-| `data_reconciliation_mismatch` | Phát hiện thiếu/trùng kết quả |
+| `chunk_requests_total`, `chunk_replies_total` | Detect requests missing replies |
+| `work_refs_per_chunk` | Evaluate chunk sizing |
+| `profile_lookup_latency` and error rate | Measure bottlenecks at the protected data service |
+| `worker_inflight`, `broker_unacked`, `dlq_count` | Spot backlogs and redeliveries |
+| `batch_retry_total`, `batch_skip_total` | Monitor abnormal retries/skips |
+| `privacy_payload_rejection_total` | Count messages blocked by schema gates for forbidden fields |
+| `data_reconciliation_mismatch` | Detect missing or duplicate results |
 
-Không gắn `workId`, email, số điện thoại hay ID khách hàng vào metric labels. Dùng histogram/summary và counters theo job type, release, step, error code; correlation ID chỉ lưu ở trace/log có kiểm soát khi thật cần.
+Never put `workId`, email, phone number, or customer ID into metric labels. Use histograms/summaries and counters keyed by job type, release, step, and error code; store correlation IDs strictly in access-controlled traces/logs when truly needed.
 
-## 9. Phòng vệ nhiều lớp cho hệ thống messaging
+## 9. Defense in Depth for Messaging Systems
 
-**Không gửi PII thô** là mục tiêu dữ liệu. Đồng thời vẫn cần bảo vệ message tham chiếu và hệ thống truy xuất:
+**"Do not send raw PII"** is the data goal. You still need to protect reference messages and lookup systems:
 
-1. **Transport:** TLS cho broker và data service; cân nhắc mTLS để xác thực workload giữa các thành phần.
-2. **Broker authorization:** ACL riêng cho producer, consumer, reply queue, DLQ và admin; worker chỉ tiêu thụ route được phân công.
-3. **Storage:** mã hóa dữ liệu lưu trữ, backup và hạn chế quyền đọc dump; có chính sách retention cho queue, DLQ và retry topic.
-4. **Serialization:** allowlist field, type-safe DTO, schema version; không dùng serializer phản chiếu toàn bộ entity ORM vào message.
-5. **Secrets:** workload identity, secret manager hoặc cơ chế cấp phát an toàn; rotation; không đính kèm bearer token vào request.
-6. **Application:** projection nhỏ, authorization server-side, idempotent writer, redaction và exception mapping.
-7. **Operations:** RBAC dashboard/log/APM, cảnh báo khi payload có field cấm, quy trình xử lý sự cố và xóa dữ liệu.
+1. **Transport:** TLS for both broker and data service; consider mTLS to authenticate workload identities across components.
+2. **Broker authorization:** separate ACLs for producers, consumers, reply queues, DLQs, and admins; workers consume only assigned routes.
+3. **Storage:** encrypt data at rest, backups, and restrict dump access; enforce retention policies on queues, DLQs, and retry topics.
+4. **Serialization:** field allowlists, type-safe DTOs, schema versioning; never use serializers that reflectively dump whole ORM entities into messages.
+5. **Secrets:** workload identity, secret managers, or secure provisioning; rotation; never attach bearer tokens inside requests.
+6. **Application:** narrow projections, server-side authorization, idempotent writers, redaction, and exception mapping.
+7. **Operations:** RBAC on dashboards/logs/APM, alerts when forbidden fields appear in payloads, incident response and data erasure procedures.
 
-Nếu cần tuân thủ chế độ lưu giữ/xóa dữ liệu cá nhân, phải xét cả **data service, result DB, `JobRepository`, audit, backup và log**. Việc chuyển PII khỏi chunk body chỉ giảm một tuyến lưu trữ; nó không tự giải quyết mọi nghĩa vụ xử lý dữ liệu.
+If personal data retention/erasure compliance applies, account for **the data service, result DB, `JobRepository`, audits, backups, and logs**. Removing PII from chunk bodies reduces one storage surface; it does not automatically satisfy all data governance obligations.
 
-## 10. Kiểm thử bắt buộc trước khi triển khai
+## 10. Mandatory Pre-Deployment Testing
 
-Mỗi lớp kiểm thử nên kiểm tra cả **happy path** lẫn **failure path**, vì dữ liệu có thể chỉ xuất hiện trong error message.
+Every test layer should cover both the **happy path** and **failure paths**, because sensitive data often leaks only inside error messages.
 
-### 10.1. Contract test: chỉ cho phép tham chiếu
+### 10.1. Contract Test: Allow References Only
 
-Với JSON minh họa, bộ kiểm thử có thể kiểm tra schema cho phép đúng `workId`, `scopeId`, `sourceVersion` trong mỗi item và từ chối field lạ:
+For the illustrative JSON, a test suite can validate a schema permitting strictly `workId`, `scopeId`, and `sourceVersion` per item while rejecting extra fields:
 
 ```json
 {
@@ -447,87 +447,87 @@ Với JSON minh họa, bộ kiểm thử có thể kiểm tra schema cho phép �
 }
 ```
 
-Schema trên chỉ áp dụng cho **item DTO mẫu**, không thay thế schema của toàn bộ `ChunkRequest` do framework serialize. Khi dùng Java serialization hoặc serializer khác, kiểm thử cần giải mã message thực tế và xác nhận không chứa entity hồ sơ/tham chiếu không mong muốn.
+The schema above applies only to the **sample item DTO**, not the entire framework-serialized `ChunkRequest`. When using Java serialization or another serializer, tests must deserialize actual broker messages and confirm no profile entities or unwanted references exist.
 
-### 10.2. Kiểm tra dữ liệu bí mật có chủ đích
+### 10.2. Deliberate Sentinel Data Checks
 
-Tạo dữ liệu thử chứa chuỗi sentinel dễ nhận biết (ví dụ `TEST_PERSON_PRIVATE_9e42`) ở mọi field nhạy cảm. Cho manager tạo chunk, để worker xử lý thành công, rồi chủ động gây timeout, serialization error, database error, retry và DLQ. Kiểm tra:
+Seed test records containing easily recognizable sentinel strings (e.g., `TEST_PERSON_PRIVATE_9e42`) in every sensitive field. Have the manager emit chunks, let workers succeed, and then deliberately inject timeouts, serialization errors, database errors, retries, and DLQ routing. Inspect:
 
-- Request bytes thực tế và header đi qua broker.
-- Chunk reply, error channel, DLQ và retry topic.
-- Log của manager/worker, trace, APM event, audit và metadata Batch.
-- Không có chuỗi sentinel xuất hiện ngoài nguồn dữ liệu hợp lệ.
+- Actual request bytes and headers crossing the broker.
+- Chunk replies, error channels, DLQs, and retry topics.
+- Manager/worker logs, traces, APM events, audits, and Batch metadata.
+- Confirm the sentinel string never appears outside the authorized data source.
 
-Chỉ scan chuỗi thô có thể bỏ sót dữ liệu đã mã hóa base64, chuyển dạng hoặc tách trường; vì vậy phải kết hợp **schema allowlist, kiểm tra object graph và decoded payload**. Không sử dụng PII thật làm fixture hoặc upload dump chứa PII lên hệ thống CI không có quyền phù hợp.
+Raw string scanning alone can miss base64-encoded, transformed, or split data; combine **schema allowlists, object-graph checks, and decoded payload inspections**. Never use real PII in test fixtures or upload PII-bearing dumps to CI systems lacking authorization.
 
-### 10.3. Kiểm thử phân quyền và recovery
+### 10.3. Authorization and Recovery Test Matrix
 
-| Test case | Kỳ vọng |
+| Test Case | Expected Result |
 |---|---|
-| Worker đọc `workId` thuộc scope khác | Từ chối, audit có mã lỗi an toàn |
-| Message bị sửa `scopeId` hoặc `sourceVersion` | Không cho lấy hồ sơ ngoài quyền hoặc snapshot sai |
-| Worker chết sau DB commit, trước ack | Redelivery không tạo duplicate business result |
-| Protected data service trả 503 | Retry có backoff, không lộ response body nhạy cảm |
-| Xử lý lỗi có input PII tại nguồn | Error/reply/log/DLQ chỉ chứa mã lỗi và metadata tối thiểu |
-| Restart job từ checkpoint | Không cần khôi phục `ProfileProjection` trong `ExecutionContext` |
-| Tăng worker từ 2 lên 16 | Không làm cạn pool DB hoặc vượt rate limit |
-| Dữ liệu bị thu hồi quyền truy cập | Worker không xử lý trái quyền dù WorkRef vẫn tồn tại trong queue |
+| Worker requests `workId` from another scope | Rejected; audit records safe error code |
+| Message tampers with `scopeId` or `sourceVersion` | Blocked from fetching out-of-scope profiles or wrong snapshots |
+| Worker dies after DB commit, before ack | Redelivery produces zero duplicate business results |
+| Protected data service returns 503 | Retries with backoff; leaks no sensitive response bodies |
+| Error handling when source input triggers failure with PII | Errors/replies/logs/DLQs contain only safe error codes and minimal metadata |
+| Restart job from checkpoint | Does not require restoring `ProfileProjection` from `ExecutionContext` |
+| Scale workers from 2 to 16 | Does not exhaust DB pools or trip rate limits uncontrollably |
+| Access revoked on source record | Worker cannot process unauthorized record even if `WorkRef` remains queued |
 
-## 11. Tình huống thực tế: tính điều kiện duyệt hồ sơ
+## 11. Real-World Scenario: Evaluating Application Eligibility
 
-Một hệ thống cần đánh giá **5 triệu hồ sơ** mỗi đêm. Trước đây manager đọc `CustomerProfile` với email, số điện thoại, ngày sinh và dữ liệu thu nhập, rồi gửi cả object qua broker cho 16 worker. Khi một worker lỗi, toàn bộ request gốc xuất hiện trong DLQ và debug log. Thực tế, phép tính chỉ cần ba thuộc tính nghiệp vụ từ dữ liệu nguồn.
+A system evaluates **5 million profiles** nightly. Previously, the manager read `CustomerProfile` containing email, phone number, date of birth, and income data, sending full objects over the broker to 16 workers. Whenever a worker failed, the entire original request landed in the DLQ and debug logs. In reality, the calculation needed only three business attributes from the source.
 
-### Thiết kế thay đổi
+### Redesigned Architecture
 
-**Manager:** đọc 5 triệu `WorkRef` từ bảng chỉ mục, theo trang/chunk; broker chỉ nhận các tham chiếu, scope và version. `ItemReader` không truy cập bảng hồ sơ đầy đủ.
+**Manager:** reads 5 million `WorkRef` items from an index table by page/chunk; the broker carries only references, scope, and version. `ItemReader` has zero access to the full profile table.
 
-**Worker:** nhận chunk, xác thực tới protected data service, batch fetch đúng ba thuộc tính được phép cho các `WorkRef` trong scope, tính quyết định, chỉ ghi decision/result code. Giữ PII trong bộ nhớ theo thời gian xử lý, không gắn vào reply hoặc exception.
+**Worker:** receives chunks, authenticates to the protected data service, batch-fetches strictly the three authorized attributes for in-scope `WorkRef`s, computes decisions, and writes only decision/result codes. Keeps PII in memory only during processing, never attaching it to replies or exceptions.
 
-**Business DB:** dùng unique constraint theo operation key để retry/redelivery không tạo thêm kết quả. JobRepository lưu checkpoint dạng con trỏ và trạng thái xử lý, không giữ hồ sơ gốc.
+**Business DB:** uses a unique constraint on the operation key so retries/redeliveries produce no extra results. JobRepository stores pointer-style checkpoints and execution status, never source profiles.
 
-**Vận hành:** giám sát lookup latency, broker unacked, số lần retry, mismatched output và các sự kiện schema gate reject. DLQ chứa tham chiếu và mã lỗi đã redaction; truy cập DLQ có ACL riêng và retention phù hợp.
+**Operations:** monitors lookup latency, broker unacked counts, retry counts, mismatched outputs, and schema-gate rejections. DLQs hold references and redacted error codes; DLQ access has separate ACLs and proper retention.
 
-### Trường hợp không thể fetch lại dữ liệu
+### When Source Data Cannot Be Re-Fetched Live
 
-Nếu nguồn dữ liệu được bảo vệ không thể truy xuất theo reference vào thời điểm worker chạy, cần **thiết kế nguồn trung gian được kiểm soát**, chẳng hạn một staging store mã hóa, ACL theo job/scope, TTL rõ ràng và dữ liệu được giảm thiểu. Worker đọc từ staging store bằng workload identity; message vẫn chỉ mang tham chiếu. Không chuyển dữ liệu nhạy cảm sang JSON message như một cách “đơn giản hóa” vì staging tạm thời chưa sẵn sàng.
+If the protected source cannot serve reference lookups while workers run, **design a controlled intermediate store**, such as an encrypted staging store with job/scope-bound ACLs, strict TTLs, and minimized fields. Workers read from the staging store via workload identity; messages still carry only references. Never fall back to shoving sensitive data into JSON messages to "simplify" things just because staging isn't ready yet.
 
-## 12. Checklist khi review code và vận hành
+## 12. Code Review and Operations Checklist
 
-- [ ] `ItemReader` phía manager chỉ trả DTO tối thiểu, không serialize entity chứa PII.
-- [ ] Đã kiểm tra cả request **và reply**, header, error channel, retry và DLQ.
-- [ ] `WorkRef` dùng định danh khó đoán, hạn chế liên kết; biết rằng tham chiếu vẫn cần bảo vệ.
-- [ ] Không có email/số điện thoại/tên người trong routing key, log, trace baggage hoặc metric label.
-- [ ] Worker xác thực bằng workload identity; mọi lookup được authorize theo scope, tenant và quyền trường.
-- [ ] Không đưa credential hay token dài hạn vào message.
-- [ ] Có chính sách source version/snapshot khi nguồn dữ liệu thay đổi.
-- [ ] Writer idempotent và có đối soát sau retry/redelivery.
-- [ ] `JobParameters`, `ExecutionContext` và `ExitStatus` không chứa raw PII.
-- [ ] Broker, DLQ, log, backup có ACL, encryption, retention và cơ chế xử lý sự cố.
-- [ ] Đã đo tác động tới protected data service, pool DB, chunk throughput và retry storm.
-- [ ] Kiểm thử sentinel và schema allowlist đạt yêu cầu cho cả happy/failure path.
+- [ ] Manager `ItemReader` returns strictly minimal DTOs, never serializing PII-bearing entities.
+- [ ] Inspected requests **and replies**, headers, error channels, retries, and DLQs.
+- [ ] `WorkRef` uses unpredictable identifiers limiting linkability, recognizing references still need protection.
+- [ ] Zero emails/phone numbers/names in routing keys, logs, trace baggage, or metric labels.
+- [ ] Workers authenticate via workload identity; every lookup authorizes scope, tenant, and allowed fields.
+- [ ] Zero credentials or long-lived tokens embedded in messages.
+- [ ] Source version/snapshot policy defined for concurrent source updates.
+- [ ] Writers are idempotent with reconciliation after retries/redeliveries.
+- [ ] `JobParameters`, `ExecutionContext`, and `ExitStatus` contain zero raw PII.
+- [ ] Brokers, DLQs, logs, and backups enforce ACLs, encryption, retention, and incident response.
+- [ ] Measured impact on the protected data service, DB pools, chunk throughput, and retry storms.
+- [ ] Sentinel checks and schema allowlists pass across both happy and failure paths.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-**Câu 1.** Chỉ dùng TLS và mã hóa broker có đáp ứng mục tiêu “không gửi PII trong chunk message” không?
+**Question 1.** Does using TLS and broker encryption alone satisfy "do not send PII in chunk messages"?
 
-*Gợi ý:* Không. PII vẫn có mặt trong payload khi được giải mã hợp lệ, có thể đi vào DLQ, log, backup và hệ thống giám sát. Thiết kế message phải giảm thiểu dữ liệu từ đầu.
+*Hint:* No. PII still sits inside payloads once legitimately decrypted, and can enter DLQs, logs, backups, and monitoring tools. Message design must minimize data upfront.
 
-**Câu 2.** Thay email bằng `customerId` tuần tự có làm message chắc chắn vô danh không?
+**Question 2.** Does replacing emails with sequential `customerId` values make messages truly anonymous?
 
-*Gợi ý:* Không. ID tuần tự dễ bị dò; ngay cả UUID ngẫu nhiên vẫn là dữ liệu có thể liên kết khi tồn tại bảng ánh xạ. Cần kiểm soát quyền và vòng đời của tham chiếu.
+*Hint:* No. Sequential IDs are easily enumerated; even random UUIDs remain linkable data when a mapping table exists. Reference access and lifecycles still require controls.
 
-**Câu 3.** Worker nhận `WorkRef` nhưng data service cho phép mọi worker truy cập mọi hồ sơ theo ID. Điều gì còn thiếu?
+**Question 3.** A worker receives `WorkRef`, yet the data service lets any worker fetch any profile by ID. What is missing?
 
-*Gợi ý:* Xác thực principal, authorization theo scope/tenant/purpose, projection theo trường, rate limit và audit. Một work reference không được coi là bằng chứng được phép truy cập.
+*Hint:* Principal authentication, scope/tenant/purpose authorization, field-level projection, rate limiting, and auditing. A work reference must never serve as proof of authorization.
 
-**Câu 4.** Chunk được xử lý thành công, DB đã commit nhưng worker mất kết nối trước ack. Kết quả cần có tính chất gì?
+**Question 4.** A chunk succeeds and commits to the DB, then the worker disconnects before acking. What property must the output guarantee?
 
-*Gợi ý:* Có thể xử lý lại cùng công việc mà không tạo side effect trùng; dùng khóa nghiệp vụ ổn định, writer idempotent và kiểm tra đối soát.
+*Hint:* Reprocessing the same work must create no duplicate side effects; use stable business keys, idempotent writers, and reconciliation checks.
 
-**Câu 5.** Vì sao không nên đặt JSON hồ sơ khách hàng vào `ExecutionContext` cho tiện restart?
+**Question 5.** Why shouldn't customer profile JSON be placed in `ExecutionContext` for restart convenience?
 
-*Gợi ý:* `ExecutionContext` được lưu vào JobRepository; PII sẽ tồn tại ở metadata và backup. Hãy lưu con trỏ/version hoặc tham chiếu được bảo vệ và phục hồi dữ liệu theo chính sách.
+*Hint:* `ExecutionContext` is persisted to JobRepository; PII will linger in metadata and backups. Store cursors/versions or protected references and restore data per policy.
 
-## Kết luận
+## Conclusion
 
-Đối với Spring Batch remote chunking, dữ liệu trong `ItemReader` của manager chính là ứng viên được truyền qua broker. Vì vậy, **không gửi PII trong chunk message** cần được giải quyết ngay ở thiết kế item: manager phát `WorkRef`, worker dùng danh tính được cấp quyền để lấy projection tối thiểu từ nguồn bảo vệ, xử lý trong bộ nhớ và ghi kết quả idempotent. Sau đó phải kiểm chứng toàn bộ đường request, response, retry, exception, DLQ và metadata. Cách tiếp cận này vừa giảm phạm vi phơi lộ dữ liệu khi mở rộng hàng loạt worker, vừa giữ được khả năng đo hiệu năng, restart và xử lý lỗi của Spring Batch.
+In Spring Batch remote chunking, whatever the manager's `ItemReader` emits becomes the candidate payload sent through the broker. Therefore, **keeping PII out of chunk messages** must be solved directly in item design: the manager emits `WorkRef`, workers use authorized identities to fetch minimal projections from a protected source, process in memory, and write idempotent results. You must then verify the entire request, response, retry, exception, DLQ, and metadata pipeline. This approach shrinks data exposure across scaled-out workers while preserving Spring Batch's observability, restartability, and error handling.

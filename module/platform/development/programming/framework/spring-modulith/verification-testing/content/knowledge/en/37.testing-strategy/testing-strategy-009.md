@@ -1,76 +1,76 @@
-# Cân bằng độ cô lập với bằng chứng tích hợp
+# Balancing Isolation with Integration Evidence
 
-## 1. Cân bằng là chọn đủ thành phần thật để chứng minh đúng tuyên bố
+## 1. Balance Means Selecting Enough Real Components to Prove the Exact Claim
 
-Một test chạy xanh có thể rất nhanh nhưng **không chứng minh điều bạn tưởng**. Ví dụ test service `orders` dùng mock event publisher, gọi `placeOrder(...)`, rồi `verify(publisher).publishEvent(...)`. Test đã chứng minh service **có ý định phát event**; nó chưa chứng minh Spring Modulith nhận diện đúng module, event contract công khai hợp lệ, listener `inventory` được đăng ký, hay dữ liệu tồn kho được commit.
+A green test can be very fast yet **fail to prove what you assume**. For example, a test for the `orders` service mocks the event publisher, calls `placeOrder(...)`, and runs `verify(publisher).publishEvent(...)`. The test proves the service **intended to publish an event**; it does not prove Spring Modulith detects the modules properly, the public event contract is valid, the `inventory` listener is registered, or inventory data committed.
 
-Ngược lại, khởi động cả ứng dụng với PostgreSQL, Kafka và HTTP sandbox cho **mọi** phép kiểm “số lượng đặt phải lớn hơn 0” sẽ tốn tài nguyên, tăng số nguyên nhân thất bại và làm lỗi domain khó định vị. Đó cũng là chọn chiến lược không tốt.
+Conversely, booting the entire application with PostgreSQL, Kafka, and an HTTP sandbox for **every** "quantity must be greater than 0" check wastes resources, increases failure causes, and makes domain bugs harder to pinpoint. That is also a poor strategy choice.
 
-Trong chương **Chọn chiến lược** của học phần `SPRING_MODULITH_VERIFICATION_TESTING`, mục tiêu là rèn cách kiểm chứng **ranh giới kiến trúc** bằng `ApplicationModules`, quy tắc phụ thuộc module và `@ApplicationModuleTest`; kiểm thử event, database và tích hợp, rồi thiết kế quality gate CI chống phụ thuộc sai/hồi quy. Vì vậy, **độ cô lập** và **bằng chứng tích hợp** là hai biến phải được tối ưu cùng lúc, không phải hai mục tiêu đối lập tuyệt đối.
+In the **Choosing a Testing Strategy** chapter of the `SPRING_MODULITH_VERIFICATION_TESTING` track, the goal is mastering how to verify **architectural boundaries** with `ApplicationModules`, module dependency rules, and `@ApplicationModuleTest`; test events, databases, and integration; and design CI quality gates blocking bad dependencies/regressions. Thus, **isolation** and **integration evidence** are two variables to optimize together, not absolute opposites.
 
-Một quyết định test cần trả lời bốn câu hỏi:
+Every test decision must answer four questions:
 
-1. **Tuyên bố:** Khi test PASS, nhóm phát triển được quyền kết luận chính xác điều gì?
-2. **Thành phần thật:** Những phần nào **phải chạy thật** để kết luận đó không sai? Domain service, Spring event dispatcher, listener, transaction, database engine, broker hay HTTP adapter?
-3. **Điểm cắt:** Những phần nào có thể thay bằng fake/mock mà **không làm mất bằng chứng thiết yếu**?
-4. **Rủi ro nhiễm:** Những state nào vượt ngoài test method, như singleton Spring, transaction đã commit, Event Publication Registry, broker offsets, retry jobs hoặc container dùng chung?
+1. **Claim:** When the test PASSES, what exact statement is the team entitled to conclude?
+2. **Real components:** Which parts **must run for real** so that conclusion is sound? Domain services, Spring event dispatcher, listeners, transactions, database engine, brokers, or HTTP adapters?
+3. **Cut point:** Which parts can be replaced by fakes/mocks **without losing essential evidence**?
+4. **Contamination risk:** What state outlives a single test method, such as Spring singletons, committed transactions, Event Publication Registry rows, broker offsets, retry jobs, or shared containers?
 
-### 1.1. Hai lựa chọn cực đoan đều không đủ
+### 1.1. Both extremes fall short
 
-| Lựa chọn | Được gì | Mất gì nếu dùng không đúng |
+| Choice | What you gain | What you lose when misused |
 | --- | --- | --- |
-| Mock gần như mọi dependency | Test nhanh, một lỗi dễ gắn với một method | Có thể bỏ sót bean wiring, event listener, SQL mapping, module boundary, transaction |
-| Chạy toàn bộ ứng dụng cho mọi assertion | Gần runtime hơn, thấy nhiều tương tác thật | Khởi động lâu, flaky do hạ tầng, khó phân biệt nguyên nhân, lỗi thường xuất hiện muộn |
-| Kết hợp các test theo ranh giới chứng cứ | Lỗi định vị gần nguồn, vẫn kiểm tra đường tích hợp quan trọng | Cần nêu rõ **mỗi test bảo vệ hợp đồng nào** và duy trì các lớp bằng chứng |
+| Mock nearly every dependency | Fast tests; each failure points cleanly to a method | Misses bean wiring, event listeners, SQL mappings, module boundaries, transactions |
+| Run the full application for every assertion | Closer to runtime; exercises real interactions | Slow startup, infrastructure flakiness, blurry root causes, late feedback |
+| Combine tests along evidence boundaries | Failures localize near source while key integration paths are verified | Requires stating **which contract each test guards** and maintaining evidence tiers |
 
-**Quy tắc hành động:** chỉ kéo thêm một thành phần thật vào test nếu có **một loại lỗi cụ thể** mà test hiện tại chưa thể phát hiện. Nếu không thể nêu loại lỗi đó, cân nhắc giữ test ở scope nhỏ.
+**Actionable rule:** only pull another real component into a test if there is **a concrete bug class** the current test cannot catch. If you cannot name that bug class, consider keeping the test scope narrow.
 
-## 2. Lập bản đồ “bằng chứng → phạm vi” trước khi chọn annotation
+## 2. Mapping "Evidence → Scope" Before Choosing Annotations
 
-Không nên phân loại chỉ bằng tên test `unit`/`integration`; phải đối chiếu **hợp đồng cần kiểm chứng**.
+Do not classify tests solely by names like `unit`/`integration`; match against **the contract under verification**.
 
-| Tuyên bố cần chứng minh | SUT thật tối thiểu | Thứ có thể cô lập | Bằng chứng hợp lệ | Bằng chứng còn thiếu |
+| Claim to prove | Minimal real SUT | What can be isolated | Valid evidence | Missing evidence |
 | --- | --- | --- | --- | --- |
-| Kiểm tra quantity dương | Domain policy | Tất cả adapter | Input bị từ chối với exception/domain result đúng | Spring wiring, DB, event |
-| Use case phát đúng `OrderSubmitted` | Order service + Spring event publisher | External payment/notification port | `PublishedEvents` đúng event ID, order ID và payload | Listener inventory nhận và commit |
-| Inventory listener cập nhật reservation từ event | Listener + repository/query + transaction | Producer orders; external gateway | `Scenario` chờ đúng reservation state | Producer thật phát đúng contract |
-| Orders thực sự nối được với inventory | Producer + Spring dispatcher + consumer + DB | External PSP/email, nếu ngoài mục tiêu | Gọi producer public API, thấy reservation cùng correlation ID | Broker adapter nếu luồng chỉ là Spring event |
-| PostgreSQL unique constraint được áp dụng | DB migration + SQL adapter | HTTP/broker | Insert trùng bị từ chối trong PostgreSQL thật | Use case orchestrate đúng |
-| Kafka/RabbitMQ vận chuyển event đúng | Producer/consumer adapter + broker | Các module không liên quan | Topic/queue/group/routing/ack và payload đúng | Hợp đồng domain của cả workflow nếu chỉ test transport |
-| Modules tuân thủ dependency rules | `ApplicationModules` trên application class | DB, HTTP, broker | `verify()` PASS và mutation trái boundary FAIL | Runtime event, transaction và network |
-| Recovery từ incomplete event publication | Registry provider + storage + retry/listener | Adapter ngoài không liên quan | Publication đúng event/target được hoàn tất hoặc retry hợp đồng | Bản triển khai ở provider khác nếu không được chạy |
+| Validate positive quantity | Domain policy | All adapters | Invalid input rejected with right exception/domain result | Spring wiring, DB, events |
+| Use case emits right `OrderSubmitted` | Order service + Spring event publisher | External payment/notification ports | `PublishedEvents` with right event ID, order ID, payload | Inventory listener receiving and committing |
+| Inventory listener updates reservation from event | Listener + repository/query + transaction | `orders` producer; external gateways | `Scenario` awaiting exact reservation state | Real producer emitting right contract |
+| Orders genuinely connects to inventory | Producer + Spring dispatcher + consumer + DB | External PSP/email, if out of scope | Call producer public API, observe reservation with matching correlation ID | Broker adapters if flow is Spring events only |
+| PostgreSQL unique constraint is enforced | DB migrations + SQL adapter | HTTP/broker | Duplicate insert rejected in real PostgreSQL | Use-case orchestration correctness |
+| Kafka/RabbitMQ transports events properly | Producer/consumer adapters + broker | Unrelated modules | Topic/queue/group/routing/ack and payload match | Full workflow domain contract if testing transport only |
+| Modules obey dependency rules | `ApplicationModules` on application class | DB, HTTP, broker | `verify()` PASSES and cross-boundary mutation FAILS | Runtime events, transactions, network |
+| Recovery from incomplete event publications | Registry provider + storage + retry/listener | Unrelated external adapters | Publication for event/target completes or retries per contract | Other providers if not executed |
 
-Từ bảng này, dựng **danh mục bằng chứng** (*evidence portfolio*) thay vì viết nhiều bài test cùng assert một trạng thái và bỏ trống transaction/broker.
+From this table, build an **evidence portfolio** instead of writing multiple tests asserting the exact same state while leaving transactions or brokers uncovered.
 
-### 2.1. Ba trục chọn phạm vi
+### 2.1. Three axes for choosing scope
 
-**Trục kiến trúc:** chỉ một module, module và direct dependencies, hay nhiều module thực sự giao tiếp?
+**Architecture axis:** single module, module plus direct dependencies, or multiple actively collaborating modules?
 
-**Trục hạ tầng:** object local/fake, Spring context và database nhẹ, hay database/broker/API thật?
+**Infrastructure axis:** local objects/fakes, lightweight Spring context and database, or real databases/brokers/APIs?
 
-**Trục vòng đời:** phép kiểm đồng bộ trong method, hay có after-commit, `@Async`, registry retry hoặc redelivery có thể tiếp tục sau method?
+**Lifecycle axis:** synchronous within the test method, or after-commit, `@Async`, registry retries, or redelivery that may continue after the method exits?
 
-Một test có thể **module-scoped nhưng dùng PostgreSQL thật**, hoặc **multi-module nhưng mock PSP bên ngoài**. Không đánh đồng “có Testcontainers” với “đã tích hợp đủ module”, hay “dùng `@SpringBootTest`” với “đã có DB/broker thật”.
+A test can be **module-scoped yet use real PostgreSQL**, or **multi-module yet mock an external PSP**. Never equate "uses Testcontainers" with "verified full module integration," or "uses `@SpringBootTest`" with "uses real DB/brokers."
 
-### 2.2. Điểm cắt phải tôn trọng kiến trúc
+### 2.2. Cut points must respect architecture
 
-Mock port tới dependency ngoài module; đừng mock chính listener, event bus hoặc repository nếu chúng là **hành vi được kiểm tra**. Nếu chọn stub cho module khác trong test cô lập producer, vẫn cần một test khác xác minh contract giao tiếp thực giữa hai module. Không tạo import từ `inventory.internal` sang `orders` chỉ để “dễ setup fixture”.
+Mock ports to out-of-module dependencies; never mock the listener, event bus, or repository when they are **the behavior under test**. If you stub another module while testing a producer in isolation, keep a separate test verifying the real communication contract between both modules. Never add an import from `inventory.internal` into `orders` just to "make fixture setup easier."
 
-## 3. Một luồng mẫu dùng chung cho ba mức kiểm thử
+## 3. A Shared Sample Flow Across Three Test Tiers
 
-Xét ứng dụng có hai module:
+Consider an application with two modules:
 
-- **`orders`:** nhận lệnh đặt hàng, lưu order và công bố Spring application event `OrderSubmitted`.
-- **`inventory`:** lắng nghe `OrderSubmitted`, giữ hàng và ghi reservation trong transaction riêng; cung cấp public query API cho người dùng/đối tác đọc.
-- **Dependency ngoài:** email/PSP/broker adapter có thể tồn tại, nhưng **không là trọng tâm** khi chỉ kiểm tra handoff nội bộ orders → inventory.
+- **`orders`:** accepts order commands, persists orders, and publishes the Spring application event `OrderSubmitted`.
+- **`inventory`:** listens for `OrderSubmitted`, reserves stock, and persists reservations in its own transaction; exposes a public query API for callers/partners.
+- **External dependencies:** email/PSP/broker adapters may exist, yet stay **out of focus** when testing the internal `orders → inventory` handoff.
 
-Hợp đồng kiểm chứng là:
+The contract to verify is:
 
-> Khi lệnh đặt hàng hợp lệ được commit, inventory phải tạo **đúng reservation cho order/event đó**, với SKU và quantity phù hợp, và không được lấy state tồn dư của scenario trước làm kết quả.
+> When a valid order command commits, inventory must create **the exact reservation for that order/event**, with matching SKU and quantity, and never pass using leftover state from a previous scenario.
 
-### 3.1. Event contract và public API minh họa
+### 3.1. Illustrative event contract and public APIs
 
-Các kiểu dưới đây **do ứng dụng ví dụ tự định nghĩa**, không phải Spring Modulith tạo sẵn. Mỗi kiểu `public` cần đặt vào file Java riêng như phần chú thích.
+The types below are **defined by the sample application**, not generated by Spring Modulith. Each `public` type belongs in its own Java file as annotated.
 
 ```java
 // File: com/example/shop/orders/events/OrderSubmitted.java
@@ -141,9 +141,9 @@ public interface ReservationQueries {
 }
 ```
 
-`PlaceOrderResult` có `eventId` để bài kiểm thử tích hợp truy vết **đúng logical event**. Đây là lựa chọn thiết kế minh họa; dự án khác có thể dùng correlation ID từ command/API hoặc một cách quan sát event đã publish, không buộc mọi use case production phải công khai UUID event.
+`PlaceOrderResult` includes `eventId` so integration tests can trace **the exact logical event**. That is an illustrative design choice; other projects may pass a correlation ID from the command/API or observe published events without exposing event UUIDs on every production use case.
 
-### 3.2. Công bố boundary qua named interface
+### 3.2. Exposing boundaries via named interfaces
 
 ```java
 // File: com/example/shop/orders/events/package-info.java
@@ -158,21 +158,21 @@ package com.example.shop.orders.events;
 package com.example.shop.inventory;
 ```
 
-`inventory` chỉ được dựa vào event contract công khai, không import repository hay entity nội bộ của `orders`. Nếu module còn phụ thuộc interface công khai khác, danh sách `allowedDependencies` thực tế phải khai báo đúng tất cả dependency hợp lệ; ví dụ này giả định chỉ có dependency nêu trên.
+`inventory` may rely only on the exposed event contract, without importing `orders`'s internal repositories or entities. If a module depends on additional public interfaces, its real `allowedDependencies` must list every valid dependency; this example assumes only the one above.
 
-Trong implementation thực tế, một listener có thể dùng `@TransactionalEventListener(phase = AFTER_COMMIT)` hoặc listener đồng bộ theo thiết kế. Các test dưới đây **không giả định** mọi loại listener có cùng transaction semantics.
+In real implementations, a listener may use `@TransactionalEventListener(phase = AFTER_COMMIT)` or be synchronous by design. The tests below **do not assume** all listener styles share identical transaction semantics.
 
-### 3.3. Ba phép kiểm phải có ba kết luận khác nhau
+### 3.3. Three checks must establish three distinct conclusions
 
-1. **Producer module test:** có phát event đúng payload hay không?
-2. **Consumer module test:** khi nhận event hợp lệ, inventory có ghi state đúng không?
-3. **Cross-module integration test:** khi đi qua producer thật và Spring dispatch, inventory có nhận/commit đúng không?
+1. **Producer module test:** does it emit the event with the right payload?
+2. **Consumer module test:** upon receiving a valid event, does inventory record the right state?
+3. **Cross-module integration test:** going through the real producer and Spring dispatch, does inventory receive/commit properly?
 
-Một bộ chỉ có (1) và (2) vẫn có thể bỏ sót lỗi wiring, event listener registration hoặc producer gọi sai overload/loại event. Bộ chỉ có (3) thì lỗi dễ khó khoanh vùng: listener, producer, DB, transaction, config và hạ tầng cùng nằm trong một lần chạy.
+A suite with only (1) and (2) can still miss wiring errors, missing listener registration, or a producer calling the wrong overload/event type. A suite with only (3) makes failures hard to isolate: listener, producer, DB, transactions, configuration, and infrastructure are all tangled in one run.
 
-## 4. Test producer cô lập: giữ Spring event publication thật, không kéo toàn inventory vào
+## 4. Isolated Producer Test: Keep Real Spring Event Publication, Leave Out Inventory
 
-Trong bài `orders`, ta chỉ muốn chứng minh **lệnh đặt hàng phát đúng event**. Test `@ApplicationModuleTest` chạy module producer và quan sát `PublishedEvents`, không cần bootstrap cả `inventory`.
+In `orders`, we only want to prove **placing an order emits the right event**. An `@ApplicationModuleTest` runs the producer module and observes `PublishedEvents` without bootstrapping `inventory`.
 
 ```java
 package com.example.shop.orders;
@@ -217,27 +217,27 @@ class OrderPublisherModuleTests {
 }
 ```
 
-Ở ví dụ này, `OrderPlacement` cần implementation thật đã được bean-scan trong module, và repository/test datasource phù hợp. Không tự mock `OrderPlacement` hoặc `ApplicationEventPublisher` khi muốn kiểm chứng Spring publication thật. Tên API `PublishedEvents` lấy theo Spring Modulith test support; xác minh dependency/version chính xác trong dự án khi triển khai.
+In this example, `OrderPlacement` needs its real bean-scanned implementation inside the module plus a suitable repository/test datasource. Never mock `OrderPlacement` or `ApplicationEventPublisher` when verifying real Spring publication. The `PublishedEvents` API comes from Spring Modulith test support; verify exact dependencies/versions in your project when implementing.
 
-**Bằng chứng sau PASS:** từ public command của module `orders`, một `OrderSubmitted` với correlation/aggregate/payload mong đợi đã được publish trong Spring test context.
+**Evidence upon PASS:** via the `orders` module's public command, one `OrderSubmitted` with expected correlation/aggregate/payload was published in the Spring test context.
 
-**Không được kết luận:** inventory listener đã chạy, reservation đã commit, Event Publication Registry completed, RabbitMQ/Kafka đã nhận message, hay có idempotency khi broker redelivery.
+**Not proven:** that the inventory listener ran, the reservation committed, the Event Publication Registry completed, RabbitMQ/Kafka received a message, or broker redelivery is idempotent.
 
-### 4.1. Vì sao không dùng `@SpringBootTest` cho mọi producer event test?
+### 4.1. Why not use `@SpringBootTest` for every producer event test?
 
-Nếu chỉ kiểm tra publication payload, khởi tạo toàn bộ `inventory` cùng email/PSP adapter có thể làm test fail vì dependency ngoài **không liên quan** tới tuyên bố. Module scope giúp lỗi được khoanh gần code publisher và chạy nhanh hơn.
+When only checking publication payloads, booting all of `inventory` alongside email/PSP adapters can cause tests to fail due to external dependencies **unrelated** to the claim. Module scope keeps failures close to publisher code and runs faster.
 
-Nếu producer phụ thuộc PSP, có thể thay **external port** bằng `@MockitoBean` trong test configuration tương thích Spring Framework/Boot; không thay Spring publisher thật bằng mock. Mock port dùng ở đây để **cắt nhiễu**, không để diễn giải sai rằng giao thức PSP đã được kiểm chứng.
+If the producer depends on a PSP, override **the external port** with `@MockitoBean` in compatible Spring Framework/Boot test config; never mock the real Spring publisher. Port mocking here **cuts noise**, not to falsely claim PSP protocol compliance is verified.
 
-### 4.2. Khi nào một producer module test vẫn cần DB thật?
+### 4.2. When does a producer module test still need a real DB?
 
-Nếu test có yêu cầu “sự kiện chỉ được phát khi **order transaction commit**”, database/transaction semantics có thể là một phần chứng cứ. Chọn DB phù hợp với mục tiêu; một in-memory database không luôn có cùng isolation/locking hoặc SQL dialect với production PostgreSQL.
+If the test claims "the event is published only when **the order transaction commits**," database/transaction semantics are part of the evidence. Pick a DB matching that goal; an in-memory database does not always share production PostgreSQL's isolation/locking or SQL dialect.
 
-Nhưng nếu test chỉ assert số lượng và payload publication, dùng cả broker và HTTP service thật thường không tăng nhiều bằng chứng.
+Yet when tests only assert publication count and payload, spinning up real brokers and HTTP services rarely adds meaningful evidence.
 
-## 5. Test consumer cô lập: chạy listener thật và chờ state qua `Scenario`
+## 5. Isolated Consumer Test: Run Real Listener and Await State via `Scenario`
 
-Khi mục tiêu là **inventory xử lý event**, không cần đặt hàng qua producer `orders` thật. Test có thể publish một event contract trực tiếp, giữ listener và persistence/query của `inventory` thật, rồi chờ state bằng `Scenario`.
+When the goal is **inventory handling the event**, there is no need to place orders through the real `orders` producer. The test can publish the contract event directly, keep `inventory`'s listener and persistence/queries real, and await state via `Scenario`.
 
 ```java
 package com.example.shop.inventory;
@@ -266,7 +266,7 @@ class InventoryEventConsumerModuleTests {
         UUID orderId = UUID.randomUUID();
         UUID eventId = UUID.randomUUID();
 
-        // Test-support do inventory sở hữu: tạo stock và commit.
+        // Test support owned by inventory: create stock and commit.
         fixture.createStockAndCommit(sku, 10);
 
         assertThat(reservations.forOrder(orderId)).isEmpty();
@@ -293,10 +293,10 @@ class InventoryEventConsumerModuleTests {
 }
 ```
 
-`InventoryFixture` là test fixture **do dự án cung cấp**, cần là bean phù hợp với module test, chẳng hạn:
+`InventoryFixture` is a **project-provided** test fixture bean compatible with the module test, such as:
 
 ```java
-// Test-support API minh họa, không phải Spring Modulith API.
+// Illustrative test-support API, not a Spring Modulith API.
 package com.example.shop.inventory;
 
 public interface InventoryFixture {
@@ -304,42 +304,42 @@ public interface InventoryFixture {
 }
 ```
 
-Test này yêu cầu listener `inventory` thực sự nhận `OrderSubmitted`, có repository/query adapter, DB/test transaction và stock fixture commit. Dự án cần định nghĩa cách cleanup theo SKU/order/event ID; không dùng `deleteAll()` toàn DB khi test song song.
+This test requires the real `inventory` listener receiving `OrderSubmitted`, repository/query adapters, DB/test transactions, and committed stock fixtures. Projects must define cleanup by SKU/order/event ID; never run whole-DB `deleteAll()` during parallel tests.
 
-**Bằng chứng sau PASS:** listener thật trong module `inventory` xử lý đúng event và đưa public state tới reservation mong đợi.
+**Evidence upon PASS:** the real listener inside `inventory` processed the event and moved public state to the expected reservation.
 
-**Không được kết luận:** producer `orders` thực sự publish event; producer/consumer modules có được khởi động cùng nhau trong runtime không; broker adapter có serialize/route đúng; hoặc mọi retry đã hoàn tất.
+**Not proven:** that the `orders` producer actually emits the event, that producer and consumer modules boot together at runtime, that broker adapters serialize/route properly, or that all retries completed.
 
-### 5.1. Chi tiết transaction có thể biến test xanh thành fail giả
+### 5.1. Transaction details can turn a green test into a false failure
 
-Một listener dùng `@TransactionalEventListener(AFTER_COMMIT)` chỉ thực hiện theo phase khi event được phát trong transaction phù hợp **và transaction đó commit**. Nếu test phát event trong một test-managed `@Transactional` mặc định rollback, `AFTER_COMMIT` sẽ không chạy như mong đợi. Ngược lại, publish ngoài transaction hoạt động ra sao phụ thuộc cấu hình listener như `fallbackExecution` và đường code thực.
+A listener using `@TransactionalEventListener(AFTER_COMMIT)` only runs at that phase when the event is emitted inside a matching transaction **and that transaction commits**. If a test publishes inside a default-rollback test-managed `@Transactional`, `AFTER_COMMIT` will not run as expected. Conversely, how an event published outside a transaction behaves depends on listener settings such as `fallbackExecution` and actual code paths.
 
-Vì vậy cần xây đường stimulus có **publisher transaction commit thật** khi listener contract đòi after-commit. `Scenario.publish(...)` là API tiện lợi để diễn đạt kích hoạt/chờ nhưng **không thay thế việc hiểu transaction của producer/listener**. Trong test triển khai, nếu cấu hình listener cần transaction, hãy cho một command/transactional fixture publish và commit đúng như ứng dụng. Không chữa timeout bằng một `Thread.sleep(...)` hoặc tăng chờ vô hạn.
+Therefore, build a stimulus path with **a genuinely committing publisher transaction** whenever the listener contract requires after-commit. `Scenario.publish(...)` is a convenient API for expressing trigger/wait, yet **does not replace understanding producer/listener transactions**. In real tests, if the listener requires a transaction, have a command/transactional fixture publish and commit just like the application. Never mask timeouts with `Thread.sleep(...)` or unbounded waits.
 
-### 5.2. Điều kiện để một predicate đáng tin
+### 5.2. Conditions for a trustworthy predicate
 
-- Đọc trạng thái bằng `ReservationQueries.forOrder(orderId)` qua một reader thấy **committed data mới**, không reuse JPA entity cached.
-- Lọc theo `sourceEventId` để không pass nhờ reservation của scenario trước.
-- Assert SKU và quantity, không chỉ `reserved == true`.
-- Đặt timeout hữu hạn để có dấu vết lỗi.
-- Nếu listener còn tạo side effect sau commit state, chờ completion của side effect đó **trước cleanup**; state đạt đích không chứng minh mọi công việc đã kết thúc.
+- Read state via `ReservationQueries.forOrder(orderId)` through a reader observing **fresh committed data**, never reusing cached JPA entities.
+- Filter by `sourceEventId` so you cannot pass using a reservation from an earlier scenario.
+- Assert SKU and quantity, not merely `reserved == true`.
+- Set a finite timeout so failures leave clear diagnostics.
+- If the listener triggers extra side effects after committing state, wait for those side effects to finish **before cleanup**; reaching the target state does not prove all background work stopped.
 
-## 6. Cross-module integration: gọi producer thật và quan sát consumer thật
+## 6. Cross-Module Integration: Call Real Producer and Observe Real Consumer
 
-Hai bài test ở mục 4–5 chưa chứng minh rằng **wiring thật** kết nối hai module. Ta cần một bài kiểm chứng thêm đường đi:
+The two tests in sections 4–5 have not yet proved that **real wiring** connects both modules. We need one additional test covering the full chain:
 
 ```text
 OrderPlacement.place(...)
     ├── Orders repository COMMIT
-    └── OrderSubmitted được publish đúng phase
-          └── Inventory listener được đăng ký thật
+    └── OrderSubmitted published in proper phase
+          └── Real inventory listener registered
                 └── Inventory reservation COMMIT
-                      └── ReservationQueries thấy đúng eventId
+                      └── ReservationQueries observes matching eventId
 ```
 
-Một integration test có thể bootstrap những module cần thiết qua cấu hình tích hợp được kiểm soát; ví dụ dưới đây dùng `@SpringBootTest` trên ứng dụng minh họa, đồng thời PostgreSQL Testcontainers để có transaction/schema thật.
+An integration test can bootstrap the needed modules via controlled integration config; the example below uses `@SpringBootTest` on the sample application alongside PostgreSQL Testcontainers for real transactions and schema.
 
-### 6.1. JUnit + Spring Boot + PostgreSQL: bằng chứng từ lệnh đến read model
+### 6.1. JUnit + Spring Boot + PostgreSQL: evidence from command to read model
 
 ```java
 package com.example.shop.integration;
@@ -382,10 +382,10 @@ class OrderToInventoryIntegrationIT {
         String sku = "SKU-" + UUID.randomUUID();
         int requested = 2;
 
-        // Tạo tồn kho riêng, transaction fixture đã COMMIT.
+        // Create isolated stock; fixture transaction COMMITS.
         fixture.createStockAndCommit(sku, 10);
 
-        // Public API thật phát event khi transaction commit.
+        // Real public API emits event upon transaction commit.
         PlaceOrderResult placed = orders.place(sku, requested);
 
         await()
@@ -408,148 +408,148 @@ class OrderToInventoryIntegrationIT {
 }
 ```
 
-**Phạm vi và điều kiện thực thi:**
+**Scope and execution prerequisites:**
 
-- Class `OrderPlacement`/`PlaceOrderResult`/`ReservationQueries` cùng listener, fixture và migration phải được ứng dụng thật triển khai. `InventoryFixture` là test-support bean thuộc `inventory` (package/import có thể điều chỉnh cho project).
-- `@SpringBootTest` cần Spring Boot application class và bean graph hợp lệ; external adapter ngoài phạm vi (PSP/email) cần test profile/stub/fake **đúng port** nếu chúng cản trở khởi động hoặc tạo side effect ngoài ý muốn.
-- `@ServiceConnection` phụ thuộc Spring Boot hỗ trợ Testcontainers connection details và dependency tương thích, gồm `spring-boot-testcontainers`, module Testcontainers PostgreSQL, JDBC driver và Docker runtime test. Với stack khác, `@DynamicPropertySource` có thể cấu hình datasource thay thế.
-- PostgreSQL image cần đi kèm migration/schema thật. Chỉ khai báo container không chứng minh migration đã chạy.
-- Test method **không** đánh dấu `@Transactional` rollback, vì listener `AFTER_COMMIT` và reader ở transaction khác có thể cần commit thực của `orders.place(...)`.
-- `orders.place(...)` cần phát event đúng phase; transaction callback thực sự hoàn tất trước khi kết luận về consumer.
-- Dùng timeout hữu hạn với Awaitility; không `Thread.sleep(...)`, không đọc một entity cached trước stimulus.
+- `OrderPlacement`/`PlaceOrderResult`/`ReservationQueries`, plus listeners, fixtures, and migrations must be implemented by the real application. `InventoryFixture` is a test-support bean owned by `inventory` (packages/imports adaptable per project).
+- `@SpringBootTest` needs a Spring Boot application class and a valid bean graph; out-of-scope external adapters (PSP/email) need test profiles/stubs/fakes **at their ports** if they hinder startup or cause unwanted side effects.
+- `@ServiceConnection` requires Spring Boot Testcontainers connection details support and matching dependencies, including `spring-boot-testcontainers`, the Testcontainers PostgreSQL module, JDBC driver, and a test Docker runtime. On other stacks, `@DynamicPropertySource` configures the datasource instead.
+- The PostgreSQL image must be paired with real migrations/schema. Declaring the container alone does not prove migrations ran.
+- The test method is **not** marked `@Transactional` rollback, because `AFTER_COMMIT` listeners and cross-transaction readers need `orders.place(...)` to commit for real.
+- `orders.place(...)` must publish in the right phase; transaction callbacks actually complete before drawing conclusions about the consumer.
+- Use a finite timeout with Awaitility; avoid `Thread.sleep(...)` and avoid reading an entity cached before the stimulus.
 
-**Bằng chứng sau PASS:** public command từ module producer, Spring event dispatch/listener consumer và PostgreSQL persistence hoạt động cùng nhau để tạo **đúng reservation của event đã phát**.
+**Evidence upon PASS:** the producer module's public command, Spring event dispatch/consumer listener, and PostgreSQL persistence collaborate to create **the exact reservation for the emitted event**.
 
-**Không được kết luận:** RabbitMQ/Kafka routing đã đúng nếu event này chỉ đi qua Spring application event; HTTP PSP thực chạy; registry replay/idempotency khi consumer fail; hoặc cleanup của toàn bộ suite.
+**Not proven:** RabbitMQ/Kafka routing if this event uses only Spring application events; real HTTP PSP calls; registry replay/idempotency on consumer failure; or full-suite cleanup.
 
-### 6.2. Vì sao không dựa vào `BootstrapMode.ALL_DEPENDENCIES` một cách máy móc?
+### 6.2. Why not rely mechanically on `BootstrapMode.ALL_DEPENDENCIES`?
 
-`@ApplicationModuleTest` có các bootstrap modes như `STANDALONE`, `DIRECT_DEPENDENCIES` và `ALL_DEPENDENCIES`. Các mode mở rộng **dependency của module test**; chúng không mặc nhiên có nghĩa sẽ khởi động mọi **consumer downstream** mà module hiện tại phát event tới. Nếu `inventory` phụ thuộc `orders.events`, test `orders` với `ALL_DEPENDENCIES` không thể tự được coi là test của cả `inventory`.
+`@ApplicationModuleTest` provides bootstrap modes such as `STANDALONE`, `DIRECT_DEPENDENCIES`, and `ALL_DEPENDENCIES`. These modes expand **dependencies of the tested module**; they do not automatically boot every **downstream consumer** receiving events from the module. Because `inventory` depends on `orders.events`, running an `orders` test with `ALL_DEPENDENCIES` cannot automatically serve as a test of `inventory`.
 
-Với mục tiêu liên module, phải xác định bean/module nào thực sự được bootstrap. Có thể dùng một integration slice có các module yêu cầu hoặc `@SpringBootTest` nếu phù hợp; không chỉ nhìn tên annotation để suy rằng toàn bộ chain đã chạy.
+For cross-module goals, verify which beans/modules actually bootstrap. Use an integration slice covering the required modules or `@SpringBootTest` as appropriate; never assume from an annotation name alone that the entire chain ran.
 
-### 6.3. Context cache và Testcontainers lifecycle
+### 6.3. Context cache and Testcontainers lifecycle
 
-`static @Container` do JUnit Testcontainers extension quản lý thường có vòng đời theo **test class**. Spring TestContext có thể cache `ApplicationContext` và `DataSource` qua nhiều classes. Nếu context được reuse sau khi container nguồn đã dừng, datasource có thể trỏ endpoint không còn sống.
+`static @Container` managed by the JUnit Testcontainers extension is usually scoped to **the test class**. Spring TestContext can cache `ApplicationContext` and `DataSource` across multiple classes. If a context is reused after its source container stopped, the datasource points at a dead endpoint.
 
-Bài kiểm chứng này cần chọn cách tổ chức container/context phù hợp: suite/context-scoped container, test configuration tách biệt, hoặc evict context có chủ đích khi resource thật đã hết lifetime. Đừng dùng `@DirtiesContext` vô điều kiện cho mọi method, và cũng đừng gọi container start/stop trong test body khi client/listerners còn dùng.
+This requires matching container/context organization: suite/context-scoped containers, separate test configurations, or deliberate context eviction when real resources expire. Never put `@DirtiesContext` unconditionally on every method, and never start/stop containers mid-test while clients/listeners still use them.
 
-## 7. Tăng hạ tầng thật ở đúng rủi ro: database, broker, registry và contract
+## 7. Adding Real Infrastructure at the Exact Risk: Database, Broker, Registry, and Contracts
 
-Không phải mọi integration test đều cần tất cả dependency thật. Hãy chọn theo **bug có thể lọt nếu dùng substitute**.
+Not every integration test needs every real dependency. Choose according to **the bug that would slip past a substitute**.
 
-| Rủi ro không muốn lọt | Điểm cắt đang quá cao | Thử nghiệm bổ sung cần có |
+| Risk we refuse to miss | Cut point placed too high | Required complementary test |
 | --- | --- | --- |
-| Migration thiếu unique constraint; dialect khác PostgreSQL | Repository mock/H2 | DB adapter/integration dùng PostgreSQL container, migration thật |
-| Publisher transaction rollback làm listener `AFTER_COMMIT` không chạy | Mock event publisher | Spring integration với transaction commit và listener thật |
-| Consumer insert đúng nhưng transaction bị rollback | Mock repository hoặc state in-memory | DB integration + reader thấy committed state |
-| Event Publication Registry lưu incomplete publication và resubmit sai | Mock listener/registry | Provider storage thật, failure injection và recovery theo event/target |
-| RabbitMQ exchange/binding/routing/ack sai | Mock sender | RabbitMQ container và queue riêng cho transport test |
-| Kafka consumer group/offset/rebalance/DLT sai | Fake in-memory bus | Kafka integration với topic, group và correlation ID |
-| HTTP adapter serialize sai field hoặc xử lý 409 sai | Mock port caller | HTTP stub server xác minh method/header/body/status |
-| PSP/remote sandbox xử lý nghiệp vụ khác giả định | Stub quá đơn giản | Sandbox/contract integration job riêng, không dùng production accounts |
-| Cross-module event type/package sai | Producer và consumer được test trực tiếp, riêng | Cross-module integration thật + `ApplicationModules.verify()` |
+| Migration lacks unique constraint; dialect differs from PostgreSQL | Mock repository / H2 | DB adapter/integration using PostgreSQL container and real migrations |
+| Publisher rollback skips `AFTER_COMMIT` listener | Mock event publisher | Spring integration with real commit and real listener |
+| Consumer inserts right data yet transaction rolls back | Mock repository or in-memory state | DB integration + reader seeing committed state |
+| Event Publication Registry stores incomplete publication and mis-retries | Mock listener/registry | Real provider storage, failure injection, and per-event/target recovery |
+| Wrong RabbitMQ exchange/binding/routing/ack | Mock sender | RabbitMQ container and dedicated queue for transport tests |
+| Wrong Kafka consumer group/offset/rebalance/DLT | In-memory fake bus | Kafka integration with topics, groups, and correlation IDs |
+| HTTP adapter serializes wrong field or mishandles 409 | Mock caller port | HTTP stub server verifying method/headers/body/status |
+| PSP/remote sandbox behaves differently from assumptions | Over-simplified stub | Dedicated sandbox/contract integration job, never production accounts |
+| Cross-module event type/package mismatch | Producer and consumer tested only in isolation | Real cross-module integration + `ApplicationModules.verify()` |
 
-### 7.1. Giá trị của mock phụ thuộc vị trí mock
+### 7.1. A mock's value depends on where it sits
 
-Mock `PaymentGateway` khi test quy tắc “PSP từ chối → order không PAID” là hợp lý nếu hợp đồng đã rõ. Mock `ApplicationEventPublisher` **trong bài đang kiểm chứng publisher/consumer integration** sẽ phá điều cần chứng minh. Mock `ReservationQueries` rồi `when(...).thenReturn(reserved)` trong cross-module integration còn nguy hiểm hơn: test có thể PASS dù listener không ghi DB.
+Mocking `PaymentGateway` when testing "PSP declines → order not PAID" makes sense once the contract is clear. Mocking `ApplicationEventPublisher` **inside a test verifying publisher/consumer integration** destroys the very link under proof. Mocking `ReservationQueries` with `when(...).thenReturn(reserved)` inside cross-module integration is even worse: the test can PASS even if the listener never touched the DB.
 
-**Đặt mock sau ranh giới bằng chứng**, không đặt nó vào chính mắt xích mà test đang tuyên bố hoạt động.
+**Place mocks beyond the evidence boundary**, never inside the link the test claims to prove.
 
-### 7.2. Một adapter contract test có thể rẻ hơn cả hệ thống thật
+### 7.2. An adapter contract test can be cheaper than the full real system
 
-Để chứng minh HTTP client gửi idempotency header và JSON đúng, HTTP stub server có kiểm tra request thường đủ; không nhất thiết cần PSP sandbox và network. Nhưng nếu production correctness phụ thuộc PostgreSQL lock, mock JDBC không tái hiện được. Vì vậy “integration evidence” là **chọn thực thi phần có semantics quan trọng**, không phải đồng nghĩa “mọi dependency phải thật”.
+To prove an HTTP client sends the right idempotency header and JSON, an HTTP stub server with request verification usually suffices; a PSP sandbox and live network are unnecessary. Yet if production correctness depends on PostgreSQL locking, mocking JDBC cannot reproduce it. Thus "integration evidence" means **executing the parts whose semantics matter**, not "every dependency must be live."
 
-### 7.3. Event Publication Registry là một chiều bằng chứng riêng
+### 7.3. Event Publication Registry is an independent evidence dimension
 
-Spring Modulith có thể tracking publication theo listener target và provider. Một event có thể tạo nhiều tracked publications và completed retention khác nhau tùy provider. `PublishedEvents` cho thấy event đã publish; reservation read model cho thấy business state; registry provider kiểm chứng incomplete/completed và replay.
+Spring Modulith can track publications per listener target and provider. One event can produce multiple tracked publications, and completed retention varies by provider. `PublishedEvents` shows an event was published; the reservation read model shows business state; the registry provider verifies incomplete/completed states and replay.
 
-Một recovery test có thể cố ý giữ publication incomplete qua restart, rồi resubmit **cùng logical event**, xác minh idempotency và completion. Hãy cấp registry database/schema riêng cho nhóm này để retry worker không quét publication của test khác. Không kết luận “registry sạch” chỉ từ `PublishedEvents` hoặc `reservation.reserved()`.
+A recovery test may intentionally keep a publication incomplete across a restart, then resubmit **the same logical event** and verify idempotency and completion. Give this group an isolated registry database/schema so retry workers do not sweep publications from other tests. Never conclude "registry clean" from `PublishedEvents` or `reservation.reserved()` alone.
 
-## 8. Giữ isolation khi tăng phạm vi: tránh PASS giả và flaky
+## 8. Preserving Isolation as Scope Grows: Avoiding False PASSES and Flakiness
 
-Càng nhiều thành phần thật, càng nhiều state nằm ngoài test method. **Integration test mạnh về bằng chứng chỉ khi dữ liệu và điểm quan sát thuộc chính scenario**.
+The more real components involved, the more state lives outside the test method. **Wide integration tests deliver strong evidence only when data and observation points belong exclusively to the scenario.**
 
-### 8.1. Ma trận state vượt scope
+### 8.1. Cross-scope state matrix
 
-| State | Nguy cơ khi dùng chung | Biện pháp |
+| State | Risk when shared | Mitigation |
 | --- | --- | --- |
-| Spring singleton fake/recorder | Event của test trước còn trong list | Per-test recorder hoặc filter correlation ID |
-| Cached `ApplicationContext` | Listener/bean mock đã bị test khác mutate/stop | Không stop production bean; config/ownership phù hợp |
-| PostgreSQL committed rows | Lượt sau thấy SKU/reservation cũ | ID/SKU riêng, cleanup theo scope hoặc schema riêng |
-| Database transaction | Listener async không thấy fixture chưa commit | Commit fixture trước publish; reader fresh |
-| Event Publication Registry | Incomplete event cũ bị retry trong test mới | Provider-aware isolation/recovery suite riêng |
-| Kafka topic/group/offset | Observer đọc message cũ hoặc tranh partition | Topic/group riêng; chờ assignment; filter event ID |
-| RabbitMQ queue/ack/DLQ | Redelivery message cũ, competing consumers | Queue observer riêng; xử lý ack/retry đúng scope |
-| Executor/scheduler | Task từ test A còn chạy khi B cleanup | Completion/quiescence trước teardown |
-| Testcontainers | Context giữ client tới container đã dừng | Lifecycle context/container tương thích |
-| Static JVM state | Cache/clock/ThreadLocal rò giữa methods | Object local/immutable, `ThreadLocal.remove()` ở worker |
+| Spring singleton fake/recorder | Events from prior test linger in list | Per-test recorder or correlation ID filtering |
+| Cached `ApplicationContext` | Listener/mock bean mutated/stopped by another test | Never stop production beans; clean config/ownership |
+| PostgreSQL committed rows | Later run sees old SKU/reservation | Unique ID/SKU, scoped cleanup, or dedicated schema |
+| Database transactions | Async listener misses uncommitted fixture | Commit fixture before publish; fresh reader |
+| Event Publication Registry | Old incomplete events retried during new test | Provider-aware isolation / dedicated recovery suite |
+| Kafka topic/group/offset | Observer reads stale messages or contends for partitions | Dedicated topic/group; wait for assignment; filter event ID |
+| RabbitMQ queue/ack/DLQ | Redelivery of old messages, competing consumers | Dedicated observer queue; scoped ack/retry handling |
+| Executor/scheduler | Task from test A still running during B's cleanup | Completion/quiescence before teardown |
+| Testcontainers | Context holds client to stopped container | Compatible context/container lifecycles |
+| Static JVM state | Cache/clock/ThreadLocal leaks across methods | Local/immutable objects, `ThreadLocal.remove()` in workers |
 
-### 8.2. Ba loại false positive cần thử phá
+### 8.2. Three false positives to break intentionally
 
-**PASS giả vì state cũ:** assertion `findAnyReserved()` có thể pass nhờ reservation của test khác. Sửa bằng `forOrder(orderId)` và kiểm tra `sourceEventId`.
+**False PASS from stale state:** `findAnyReserved()` can pass from another test's reservation. Fix with `forOrder(orderId)` and checking `sourceEventId`.
 
-**PASS giả vì mock:** test cấu hình `ReservationQueries` mock trả `Optional.of(reserved)` rồi kết luận listener đã commit. Sửa bằng query adapter thật cùng database thật khi persistence thuộc phạm vi.
+**False PASS from mocking:** a test stubs mocked `ReservationQueries` to return `Optional.of(reserved)` and concludes the listener committed. Fix with a real query adapter and real database when persistence is in scope.
 
-**PASS giả vì async chưa chạy:** test publish event rồi assert “không có receipt trùng” ngay. Listener thứ hai có thể chưa chạy. Cần chờ completion của **attempt thứ hai** trước khi assert bất biến âm.
+**False PASS because async hasn't run yet:** a test publishes an event and immediately asserts "no duplicate receipt." The second listener may simply not have run yet. Wait for completion of **the second attempt** before asserting negative invariants.
 
-### 8.3. Cleanup phải chờ đúng terminal signal
+### 8.3. Cleanup must wait for the right terminal signal
 
-Nếu listener đã commit reservation nhưng còn publish `StockReserved` hoặc đánh dấu registry completed, việc quan sát `reserved == true` chưa chắc đủ để dọn broker/registry. Resource nào được cleanup thì phải chờ **phần công việc tương ứng** đã hoàn tất hoặc đã được cô lập an toàn.
+If a listener already committed a reservation yet still emits `StockReserved` or marks a registry entry completed, observing `reserved == true` may not be enough before cleaning up brokers/registries. Whichever resource you clean up, wait until **its corresponding work** finishes or is safely isolated.
 
-Tránh `Thread.sleep(1000)` và global `deleteAll()`. Với test timeout khi worker còn sống, không dọn dữ liệu dùng chung trước khi quiescent; ghi lỗi và có thể hủy môi trường test riêng sau khi worker/consumer đã stop.
+Avoid `Thread.sleep(1000)` and global `deleteAll()`. When a test times out with live workers, never purge shared data before quiescence; report the failure and tear down isolated test environments after workers/consumers stop.
 
-### 8.4. Chạy song song phải xét cả bên ngoài JVM
+### 8.4. Parallel runs must account for boundaries outside the JVM
 
-JUnit `@ResourceLock` giúp phối hợp các test trong phạm vi scheduler; nó không khóa hai Gradle JVM forks, hai CI agents hoặc một Kafka consumer ở process khác. Database/queue/topic namespace và lifecycle thực mới là ranh giới cho cross-process isolation.
+JUnit `@ResourceLock` coordinates tests within one scheduler; it does not lock across two Gradle JVM forks, two CI agents, or an external Kafka consumer process. Dedicated database/queue/topic namespaces and lifecycles are the true boundaries for cross-process isolation.
 
-## 9. Thiết kế quality gate theo “bằng chứng không trùng, lỗ hổng không bỏ sót”
+## 9. Designing Quality Gates for "Zero Duplicate Effort, Zero Blind Spots"
 
-Không nên lấy tỷ lệ test integration cao làm thước đo chất lượng. Hãy xây một **evidence portfolio** cho đường đi có rủi ro, với từng test trả lời **một câu hỏi khác biệt**.
+Never measure quality by sheer percentage of integration tests. Build an **evidence portfolio** along risky paths, where each test answers **one distinct question**.
 
-| Gate | Test tối thiểu | Bắt lỗi gì? | Thời điểm khuyến nghị |
+| Gate | Minimal test | What bugs does it catch? | Recommended timing |
 | --- | --- | --- | --- |
-| **Architecture** | `ApplicationModules.of(...).verify()` | Import nội bộ, cycles, sai `allowedDependencies` | Mọi PR, rất sớm |
-| **Domain** | Unit test OrderPlacement policy/stock rule | Invariant, input invalid | Mọi PR, nhanh |
-| **Producer module** | `@ApplicationModuleTest` + `PublishedEvents` | Missing/wrong event, sai payload | Mọi PR |
-| **Consumer module** | `@ApplicationModuleTest` + `Scenario` | Listener không đổi state, sai mapping | Mọi PR nếu ổn định |
-| **Cross-module** | Public command → real listener → public query | Wiring/commit giữa orders và inventory | Mọi PR hoặc nhóm integration chính |
-| **DB semantics** | PostgreSQL migration/constraint/locking | Unique/transaction/dialect bugs | Integration gate |
-| **Adapter contract** | HTTP stub hoặc serializer test | Header/status/JSON drift | Khi adapter thay đổi, ideally mọi PR |
-| **Broker** | Kafka/RabbitMQ real topology | Routing/offset/ack/retry | Integration gate phù hợp |
-| **Registry recovery** | Incomplete publication → retry → completed | Durability/replay/idempotency | Job tích hợp riêng nếu tốn thời gian |
-| **Isolation/repeatability** | Rerun, random order, parallel subset | Test pollution, race, cleanup | PR có chọn lọc + nightly/stress |
+| **Architecture** | `ApplicationModules.of(...).verify()` | Internal imports, cycles, wrong `allowedDependencies` | Every PR, very early |
+| **Domain** | Unit tests for `OrderPlacement` policy/stock rules | Invariants, invalid inputs | Every PR, fast |
+| **Producer module** | `@ApplicationModuleTest` + `PublishedEvents` | Missing/wrong event, bad payload | Every PR |
+| **Consumer module** | `@ApplicationModuleTest` + `Scenario` | Listener fails to update state, bad mapping | Every PR when stable |
+| **Cross-module** | Public command → real listener → public query | Wiring/commit between orders and inventory | Every PR or core integration group |
+| **DB semantics** | PostgreSQL migrations/constraints/locking | Unique/transaction/dialect bugs | Integration gate |
+| **Adapter contract** | HTTP stub or serializer test | Header/status/JSON drift | Whenever adapters change, ideally every PR |
+| **Broker** | Real Kafka/RabbitMQ topology | Routing/offset/ack/retry | Appropriate integration gate |
+| **Registry recovery** | Incomplete publication → retry → completed | Durability/replay/idempotency | Separate integration job if slow |
+| **Isolation/repeatability** | Reruns, random order, parallel subset | Test pollution, races, cleanup | Selected PRs + nightly/stress |
 
-Cách xác định “đủ bằng chứng”: với mỗi failure mode rủi ro cao, phải chỉ ra **test nào sẽ đỏ nếu lỗi xuất hiện**, và vì sao nó không bị một mock che mất.
+How to confirm "enough evidence": for every high-risk failure mode, point to **which test turns red if that bug occurs**, and explain why no mock masks it.
 
-### 9.1. Kiểm thử mutation trong nhánh học tập
+### 9.1. Mutation checks in a learning branch
 
-Không cần chạy chaos tooling phức tạp để biết một bài test có giá trị:
+You do not need complex chaos tooling to tell whether a test has value:
 
-- **Mutation A:** đổi `OrderSubmitted.quantity` từ 2 thành 3 khi publish. Producer module test phải đỏ.
-- **Mutation B:** không đăng ký listener inventory trong context cross-module. Producer module test vẫn có thể xanh, nhưng cross-module integration phải đỏ.
-- **Mutation C:** listener lưu `sourceEventId` sai. Consumer/module hoặc integration state-specific assertion phải đỏ.
-- **Mutation D:** bỏ unique index trên DB. Unit mock có thể xanh; PostgreSQL constraint test phải đỏ.
-- **Mutation E:** đổi Kafka consumer group/AMQP routing key. Spring application-event module tests có thể xanh, broker integration test cần đỏ.
-- **Mutation F:** import `orders.internal.OrderRepository` trong inventory. Business integration có thể xanh, architecture gate phải đỏ.
+- **Mutation A:** change `OrderSubmitted.quantity` from 2 to 3 when publishing. The producer module test must turn red.
+- **Mutation B:** omit registering the inventory listener in the cross-module context. The producer module test may stay green, while cross-module integration must turn red.
+- **Mutation C:** listener persists the wrong `sourceEventId`. Consumer module or state-specific integration assertions must turn red.
+- **Mutation D:** drop the DB unique index. Unit mocks stay green; the PostgreSQL constraint test must turn red.
+- **Mutation E:** change Kafka consumer group or AMQP routing key. Spring application-event module tests stay green; the broker integration test must turn red.
+- **Mutation F:** import `orders.internal.OrderRepository` inside inventory. Business integration may stay green; the architecture gate must turn red.
 
-Đó là cách kiểm tra trực tiếp xem **mỗi tầng có đúng nhiệm vụ**. Tất cả mutation chỉ thực hiện trên nhánh học tập rồi hoàn nguyên, không để lỗi cố ý trong production.
+This directly verifies **each tier fulfills its mission**. Apply all mutations only on a learning branch and revert them; never leave deliberate defects in production.
 
-### 9.2. Ngân sách thời gian và môi trường CI
+### 9.2. CI time budgets and environments
 
-Một nguyên tắc vận hành:
+An operational discipline:
 
-1. Chạy **architecture/unit** trước, không cần Docker.
-2. Chạy **module tests** với phạm vi Spring nhỏ và fixture hợp đồng rõ.
-3. Chạy một số **cross-module smoke paths** có giá trị cao với DB thật nếu transaction/schema là rủi ro.
-4. Chạy **adapter/broker/recovery tests** theo suite riêng có resource ownership, namespace và startup budget.
-5. Chạy random order/parallel stress ở nhóm đủ cô lập; lưu seed, correlation IDs, transaction/ack timeline khi lỗi.
-6. Không bỏ qua test hạ tầng do Docker thiếu rồi báo chung là “mọi integration tests PASS”; trạng thái NOT_RUN/FAILED phải rõ.
-7. Nếu một test flaky, phân biệt lỗi data isolation, async tail, connection pool, broker group hoặc context/container lifecycle trước khi tăng timeout.
+1. Run **architecture/unit** tests first, without Docker.
+2. Run **module tests** with narrow Spring scopes and clear contract fixtures.
+3. Run a small set of high-value **cross-module smoke paths** against a real DB when transactions/schemas pose risk.
+4. Run **adapter/broker/recovery tests** in dedicated suites with explicit resource ownership, namespaces, and startup budgets.
+5. Run randomized order / parallel stress checks on sufficiently isolated subsets; preserve seeds, correlation IDs, and transaction/ack timelines on failure.
+6. Never skip infrastructure tests due to missing Docker and report "all integration tests PASSED"; `NOT_RUN`/`FAILED` status must be explicit.
+7. When a test flakes, separate data isolation, async tails, connection pools, broker groups, or context/container lifecycles before raising timeouts.
 
-Test integration được chọn ít hơn nhưng **oracle mạnh, deterministic và tái hiện được** thường có giá trị hơn một danh sách dài test khởi động toàn ứng dụng rồi chỉ assert HTTP 200.
+Fewer integration tests with **strong, deterministic, reproducible oracles** usually beat a long list of full-app tests that only assert HTTP 200.
 
-### 9.3. Architecture gate độc lập với hạ tầng
+### 9.3. Infrastructure-independent architecture gate
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -564,71 +564,71 @@ class ShopModuleArchitectureTests {
 }
 ```
 
-`ShopApplication` là class ứng dụng Spring Boot ví dụ. Test này không cần PostgreSQL/broker để xác minh dependency graph. Nó **không tự phát hiện** listener chưa nhận event, migration thiếu hay transaction visibility sai; các test hành vi bổ sung chứng cứ đó.
+`ShopApplication` is the sample Spring Boot application class. This test needs no PostgreSQL/broker to verify the dependency graph. It **does not automatically detect** dropped events, missing migrations, or wrong transaction visibility; behavioral tests provide that evidence.
 
-## 10. Checklist đánh giá chiến lược và bài tập tự kiểm tra
+## 10. Strategy Evaluation Checklist and Self-Check Exercises
 
-### 10.1. Checklist chọn scope trước khi viết test
+### 10.1. Scope-selection checklist before writing a test
 
-- [ ] Tôi đã viết được **một câu tuyên bố** test cần bảo vệ?
-- [ ] Có nêu rõ loại bug cụ thể mà mock/module test hiện tại sẽ bỏ sót?
-- [ ] Thành phần **đang được xác minh** có chạy thật, thay vì bị mock ngay trong SUT?
-- [ ] Boundary thay bằng fake/mock là external port hoặc thành phần ngoài trách nhiệm test?
-- [ ] Producer event test có dùng `PublishedEvents` với event ID/payload đúng?
-- [ ] Consumer test có listener và state query thật, dùng `Scenario` với predicate theo event/aggregate ID?
-- [ ] Cross-module test có thực sự bootstrap cả producer và consumer, không chỉ `ALL_DEPENDENCIES` theo phỏng đoán?
-- [ ] Nếu cần after-commit listener, transaction publisher/fixture đã commit thực?
-- [ ] Reader có thấy state đã commit mới, không reuse JPA entity cached?
-- [ ] Nếu dùng DB thật, migration/dialect/constraint cần kiểm chứng có thực sự chạy?
-- [ ] Nếu dùng Kafka/RabbitMQ thật, topic/queue/group/ack/routing đúng và observer không tranh consumer nghiệp vụ?
-- [ ] Event Publication Registry và business state được kiểm chứng riêng theo hợp đồng?
-- [ ] Có cleanup theo ID/namespace sau quiescence, không global purge resource dùng chung?
-- [ ] Testcontainers và Spring TestContext cache có lifecycle tương thích?
-- [ ] Test vẫn PASS khi chạy lại, đổi thứ tự hoặc chạy song song **trong phạm vi đã cam kết**?
-- [ ] `ApplicationModules.verify()` vẫn bảo vệ package `internal`/named interfaces?
-- [ ] CI phân biệt test PASS với integration suite chưa chạy do thiếu Docker/migration?
-- [ ] Có một mutation nhỏ khiến đúng test tầng tương ứng đỏ?
+- [ ] Have I written **a single clear claim** the test must protect?
+- [ ] Did I name the specific bug class current mocks/module tests would miss?
+- [ ] Do the components **being verified** run for real rather than getting mocked inside the SUT?
+- [ ] Are boundaries replaced by fakes/mocks strictly external ports or components outside the test's responsibility?
+- [ ] Do producer event tests use `PublishedEvents` with exact event ID/payload?
+- [ ] Do consumer tests use real listeners and state queries via `Scenario` with event/aggregate ID predicates?
+- [ ] Do cross-module tests genuinely bootstrap both producer and consumer, not just assume `ALL_DEPENDENCIES`?
+- [ ] When after-commit listeners are needed, do publisher/fixture transactions commit for real?
+- [ ] Do readers observe fresh committed state instead of reusing cached JPA entities?
+- [ ] When using a real DB, do the migrations/dialects/constraints under test actually execute?
+- [ ] When using real Kafka/RabbitMQ, are topics/queues/groups/acks/routing right and observers kept separate from business consumers?
+- [ ] Are Event Publication Registry state and business state verified independently per contract?
+- [ ] Is cleanup scoped by ID/namespace after quiescence, avoiding global purges on shared resources?
+- [ ] Are Testcontainers and Spring TestContext cache lifecycles compatible?
+- [ ] Do tests still PASS when rerun, reordered, or parallelized **within committed scope**?
+- [ ] Does `ApplicationModules.verify()` still guard `internal` packages and named interfaces?
+- [ ] Does CI distinguish real test PASSES from integration suites skipped due to missing Docker/migrations?
+- [ ] Does a small targeted mutation make the exact matching test tier turn red?
 
-### 10.2. Bài tập A–H
+### 10.2. Exercises A–H
 
-**Bài A — lập bản đồ bằng chứng:** với luồng orders → inventory, viết ba câu “producer phát đúng event”, “consumer xử lý đúng event” và “hai module kết nối thật”. Chỉ định **một oracle khác nhau** cho từng câu. Không dùng cùng một mock để tự chứng minh cả ba.
+**Exercise A — Evidence mapping:** for the `orders → inventory` flow, write three claims: "producer emits right event," "consumer handles event properly," and "both modules wire together for real." Assign **a different oracle** to each claim. Never use the same mock to claim all three.
 
-**Bài B — producer module:** triển khai `OrderPublisherModuleTests`, sửa tạm `quantity` event khác request. Xác nhận `PublishedEvents` assertion đỏ. Giữ inventory ngoài scope.
+**Exercise B — Producer module:** implement `OrderPublisherModuleTests`, temporarily emit a different event `quantity` than requested. Confirm the `PublishedEvents` assertion turns red. Keep inventory out of scope.
 
-**Bài C — consumer module:** cho `InventoryEventConsumerModuleTests` nhận `OrderSubmitted` với event ID mới. Thử listener ghi `sourceEventId` cố định; predicate phải fail. Kiểm tra fixture stock đã commit và reader fresh.
+**Exercise C — Consumer module:** feed `InventoryEventConsumerModuleTests` an `OrderSubmitted` with a fresh event ID. Make the listener persist a hardcoded `sourceEventId`; the predicate must fail. Verify stock fixture commits and fresh reads.
 
-**Bài D — wiring tích hợp:** chạy `OrderToInventoryIntegrationIT`. Tạm vô hiệu hóa consumer listener trong test configuration; module producer vẫn có thể PASS, integration phải FAIL. Trả listener về đúng cấu hình.
+**Exercise D — Integration wiring:** run `OrderToInventoryIntegrationIT`. Temporarily disable the consumer listener in test config; the producer module test may still PASS, while integration must FAIL. Restore the listener config.
 
-**Bài E — chứng cứ hạ tầng:** mock repository thì unique key vẫn có thể trả success. Bổ sung PostgreSQL Testcontainers với migration thật để xác nhận duplicate key bị từ chối. Không cần broker thật cho phép kiểm này.
+**Exercise E — Infrastructure evidence:** with a mocked repository, duplicate keys can still return success. Add PostgreSQL Testcontainers with real migrations to prove duplicate keys are rejected. No real broker is needed for this check.
 
-**Bài F — ranh giới transport:** giả định orders gửi Kafka thay vì Spring application event. So sánh một `@ApplicationModuleTest` publish in-process với broker integration kiểm tra group/offset; giải thích vì sao cái trước không chứng minh cái sau.
+**Exercise F — Transport boundary:** suppose `orders` sends via Kafka instead of Spring application events. Compare an in-process `@ApplicationModuleTest` publish against a broker integration test checking groups/offsets; explain why the former does not prove the latter.
 
-**Bài G — transaction và retry:** tạo listener `AFTER_COMMIT`, dùng test-managed `@Transactional` rollback. Quan sát listener không chạy như kỳ vọng; sửa publisher stimulus để commit đúng. Sau đó thử incomplete registry publication trong storage riêng, chờ replay và idempotency.
+**Exercise G — Transactions and retries:** create an `AFTER_COMMIT` listener and use default-rollback test `@Transactional`. Observe the listener not running as expected; fix the publisher stimulus to commit properly. Then force an incomplete registry publication in isolated storage and verify replay and idempotency.
 
-**Bài H — CI quality gate:** chia danh mục kiểm thử thành architecture/unit, module producer/consumer, cross-module, adapter, broker/registry. Cho mỗi nhóm một failure mode và một mutation làm test đỏ. Chỉ tăng scope nếu có khoảng trống bằng chứng.
+**Exercise H — CI quality gates:** organize the test portfolio into architecture/unit, producer/consumer module, cross-module, adapter, and broker/registry tiers. Give each tier one failure mode and one red-making mutation. Expand scope only where an evidence gap exists.
 
-### 10.3. Tự kiểm tra nhanh, kèm đáp án
+### 10.3. Quick self-check, with answers
 
-1. **Producer module test PASS có chứng minh inventory đã reserve hàng?** Không; nó chỉ chứng minh publication theo hợp đồng test. Cần consumer state hoặc cross-module integration.
-2. **Consumer test nhận event trực tiếp có chứng minh producer phát event đúng runtime?** Không; producer cần test riêng và một test nối thực sự.
-3. **`@SpringBootTest` luôn có nghĩa là DB và broker production-like?** Không; nó bootstrap Spring context, còn dependency có thật hay không do cấu hình/adapters.
-4. **`@ApplicationModuleTest(mode = ALL_DEPENDENCIES)` trên orders tự khởi động mọi consumer downstream?** Không thể kết luận như vậy; scope chủ yếu theo dependencies của module, phải xác minh bean/listener thật được bootstrap.
-5. **Mockito gateway là sai trong cross-module integration orders → inventory?** Không nhất thiết. Nếu gateway nằm **ngoài đường chứng cứ đang kiểm tra**, mock để cô lập side effect có thể hợp lý; không mock publisher/consumer/reader của chain đó.
-6. **Reservation đã xuất hiện có chứng minh RabbitMQ ack?** Không. Public state và broker acknowledgement là hai hợp đồng khác nhau.
-7. **Một integration test xanh nhưng đọc `findAnyReserved()` có đáng tin?** Không; có thể pass nhờ row cũ. Phải đọc theo order và event IDs.
-8. **Vì sao cần `ApplicationModules.verify()` khi test runtime đã xanh?** Runtime behavior xanh không bảo đảm không import internal package hay không có dependency cycle trái ranh giới.
+1. **Does a passing producer module test prove inventory reserved stock?** No; it only proves publication under the test contract. Consumer state or cross-module integration is required.
+2. **Does a consumer test receiving an event directly prove the producer emits it at runtime?** No; the producer needs its own test plus a real connecting integration test.
+3. **Does `@SpringBootTest` always mean production-like DB and broker?** No; it bootstraps the Spring context, while whether dependencies are real depends on configuration/adapters.
+4. **Does `@ApplicationModuleTest(mode = ALL_DEPENDENCIES)` on `orders` automatically start all downstream consumers?** No; scope primarily follows the module's dependencies, so confirm real consumer beans/listeners bootstrap.
+5. **Is mocking a gateway wrong in `orders → inventory` cross-module integration?** Not necessarily. If the gateway sits **outside the evidence path under test**, mocking to isolate side effects makes sense; never mock the chain's publisher, consumer, or reader.
+6. **Does an appearing reservation prove RabbitMQ ack?** No. Public business state and broker acknowledgement are two separate contracts.
+7. **Is a green integration test reading `findAnyReserved()` trustworthy?** No; it can pass on stale rows. Query by order and event IDs.
+8. **Why is `ApplicationModules.verify()` still needed when runtime tests are green?** Green runtime behavior does not guarantee zero `internal` package imports or cycle-free boundaries.
 
-### 10.4. Tài liệu tham khảo
+### 10.4. References
 
 - [Spring Modulith — Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `@ApplicationModuleTest`, `PublishedEvents`, `Scenario`.
-- [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): `ApplicationModules.verify()` và module boundaries.
-- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): event processing, Event Publication Registry và retry.
-- [Spring Framework — TestContext Framework](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework.html): context, transaction và test isolation.
-- [Spring Framework — Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html): `@TransactionalEventListener` và `AFTER_COMMIT`.
-- [Spring Boot — Testing](https://docs.spring.io/spring-boot/reference/testing/index.html): `@SpringBootTest`, test configurations và test slices.
-- [Spring Boot — Testcontainers](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html): `@ServiceConnection`, integration với container.
+- [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): `ApplicationModules.verify()` and module boundaries.
+- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): event processing, Event Publication Registry, and retries.
+- [Spring Framework — TestContext Framework](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework.html): contexts, transactions, and test isolation.
+- [Spring Framework — Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html): `@TransactionalEventListener` and `AFTER_COMMIT`.
+- [Spring Boot — Testing](https://docs.spring.io/spring-boot/reference/testing/index.html): `@SpringBootTest`, test configurations, and test slices.
+- [Spring Boot — Testcontainers](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html): `@ServiceConnection`, container integrations.
 - [Testcontainers for Java](https://java.testcontainers.org/): PostgreSQL/Kafka/RabbitMQ test infrastructure.
-- [Awaitility](https://github.com/awaitility/awaitility/wiki/Usage): bounded await cho async assertion.
-- [JUnit 5 User Guide](https://junit.org/junit5/docs/current/user-guide/): test lifecycle, repetitions và parallel execution.
+- [Awaitility](https://github.com/awaitility/awaitility/wiki/Usage): bounded waits for async assertions.
+- [JUnit 5 User Guide](https://junit.org/junit5/docs/current/user-guide/): test lifecycles, repetitions, and parallel execution.
 
-**Chốt chiến lược:** **cô lập để tìm đúng lỗi, tích hợp để chứng minh đúng điểm nối**. Một bộ kiểm thử tốt không chọn “mock hoặc tất cả thật” một lần duy nhất; nó chọn **những lát cắt bổ trợ nhau**, gắn mỗi lát với một failure mode và một oracle đủ mạnh để kết luận trong phạm vi bằng chứng của nó.
+**Strategy takeaway:** **isolate to pinpoint bugs accurately, integrate to prove real connection points**. A strong test suite does not make a binary choice between "all mocks" and "all real"; it selects **complementary slices**, tying each slice to a failure mode and an oracle strong enough to support conclusions within its scope of evidence.

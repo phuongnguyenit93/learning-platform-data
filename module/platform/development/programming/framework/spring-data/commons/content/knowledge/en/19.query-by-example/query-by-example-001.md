@@ -1,35 +1,35 @@
-# Đối tượng mẫu, Example và ExampleMatcher
+# Probe, Example, and ExampleMatcher
 
-## 1. Query by Example giải quyết nhu cầu nào?
+## 1. What Need Does Query by Example Solve?
 
-Một màn hình tìm kiếm thường có nhiều ô tùy chọn: họ khách hàng, thành phố, trạng thái hoạt động. Người dùng có thể nhập một, hai hoặc không nhập ô nào. Nếu mỗi tổ hợp đều cần một tên derived query riêng, repository dễ xuất hiện nhiều phương thức gần giống nhau.
+A search screen often has many optional fields: customer last name, city, active status. Users may fill in one, two, or none of the fields. If every combination required its own derived query method name, the repository would easily end up with many nearly identical methods.
 
-Query by Example, viết tắt là QBE, cho phép mô tả một phần nhu cầu này bằng một đối tượng mẫu và các quy tắc so khớp. Ứng dụng đặt giá trị cần tìm vào đối tượng, tạo Example, rồi giao Example cho repository có hỗ trợ thực thi QBE.
+Query by Example, abbreviated as QBE, lets you describe part of this need using a probe object and matching rules. The application populates the target values into the object, creates an Example, and passes the Example to a repository that supports QBE execution.
 
-Ba thành phần cốt lõi là:
+The three core components are:
 
-| Thành phần | Vai trò | Câu hỏi nó trả lời |
+| Component | Role | Question It Answers |
 | --- | --- | --- |
-| Probe, tức đối tượng mẫu | Chứa các giá trị dùng làm đầu vào so khớp | Tìm theo giá trị nào? |
-| ExampleMatcher | Quy định cách diễn giải các giá trị và thuộc tính | So khớp như thế nào? |
-| Example<T> | Kết hợp probe với matcher thành đầu vào truy vấn | Giao cấu hình tìm kiếm nào cho executor? |
+| Probe (the example object) | Holds the values used as matching inputs | Which values to match? |
+| ExampleMatcher | Defines how values and properties are interpreted | How to match them? |
+| Example<T> | Combines the probe with the matcher into a query input | Which search configuration to hand to the executor? |
 
-Trong phạm vi **SPRING_DATA_COMMONS**, các abstraction này thuộc hạ tầng chung. Mô-đun kho dữ liệu chịu trách nhiệm chuyển Example thành truy vấn cụ thể. Không mặc định mọi mô-đun hỗ trợ QBE hoặc mọi kiểu so khớp đều có cùng khả năng trên mọi kho dữ liệu.
+Within the scope of **SPRING_DATA_COMMONS**, these abstractions belong to the shared infrastructure. Each data store module is responsible for translating an Example into a concrete query. Do not assume that every module supports QBE or that every matching mode has the same capabilities across all data stores.
 
-## 2. Mô hình tư duy của một truy vấn QBE
+## 2. Mental Model of a QBE Query
 
-Có thể hình dung quy trình:
+You can picture the flow as:
 
 ```text
-Đầu vào tìm kiếm
-    → đặt giá trị vào probe
-    → chọn quy tắc bằng ExampleMatcher
+Search input
+    → set values on probe
+    → choose rules via ExampleMatcher
     → Example.of(probe, matcher)
-    → QueryByExampleExecutor thực thi
-    → kết quả theo hợp đồng repository
+    → QueryByExampleExecutor executes
+    → results per repository contract
 ```
 
-Ví dụ, probe chứa:
+For example, the probe contains:
 
 ```text
 lastName = "ng"
@@ -37,31 +37,31 @@ city     = "HCM"
 active   = true
 ```
 
-Matcher quy định:
+The matcher specifies:
 
 ```text
-lastName: bắt đầu bằng, không phân biệt hoa thường
-city:    so khớp chuỗi chính xác
-active:  so khớp giá trị
-null:    bỏ qua
-kết hợp: tất cả điều kiện phải đúng
+lastName: starts with, case-insensitive
+city:     exact string match
+active:   value match
+null:     ignore
+combine:  all conditions must match
 ```
 
-Ý định truy vấn là:
+The query intent is:
 
 ```text
-lastName bắt đầu bằng "ng" theo quy tắc ignoreCase
-AND city khớp "HCM"
+lastName starts with "ng" under ignoreCase rule
+AND city matches "HCM"
 AND active = true
 ```
 
-Đây là mô tả logic để hiểu Example, không phải một chuỗi SQL mà Commons luôn sinh ra nguyên văn. Cách diễn đạt bằng SQL, query tài liệu hoặc cơ chế khác do mô-đun và kho dữ liệu quyết định.
+This is a logical description to understand Example, not a literal SQL string that Commons always generates verbatim. How it is expressed in SQL, a document query, or another mechanism is decided by the module and data store.
 
-## 3. Đối tượng mẫu là domain object chứa giá trị tìm kiếm
+## 3. A Probe Is a Domain Object Holding Search Values
 
-Giả sử domain type `Customer` đã được mapping với các thuộc tính và accessor tương ứng:
+Suppose the domain type `Customer` is mapped with corresponding properties and accessors:
 
-| Thuộc tính | Kiểu minh họa | Giá trị ban đầu giả định |
+| Property | Illustrative Type | Assumed Initial Value |
 | --- | --- | --- |
 | `id` | `Long` | `null` |
 | `firstName` | `String` | `null` |
@@ -70,9 +70,9 @@ Giả sử domain type `Customer` đã được mapping với các thuộc tính
 | `active` | `Boolean` | `null` |
 | `age` | `Integer` | `null` |
 
-Trong ví dụ, kiểu wrapper Boolean và Integer cho phép phân biệt chưa chỉ định điều kiện với những giá trị cụ thể như false hoặc 0.
+In the example, wrapper types Boolean and Integer make it possible to distinguish an unspecified condition from concrete values such as false or 0.
 
-Tạo probe:
+Creating a probe:
 
 ```java
 Customer probe = new Customer();
@@ -81,15 +81,15 @@ probe.setCity("HCM");
 probe.setActive(Boolean.TRUE);
 ```
 
-Probe là một instance Customer dùng làm mẫu. Tạo probe và đặt giá trị không tự gọi `save`, không tự thêm bản ghi vào database và không tự chạy query.
+A probe is a Customer instance used as a template. Creating a probe and setting values does not call `save`, does not insert a record into the database, and does not run a query on its own.
 
-QBE xét giá trị của các thuộc tính theo matcher. Nó không biết người dùng đã nhập một ô hay giá trị đó do constructor tự khởi tạo, trừ khi ứng dụng chủ động biểu đạt sự khác nhau bằng model và quy tắc bỏ qua.
+QBE evaluates property values according to the matcher. It does not know whether a user typed into a field or whether a constructor initialized that value, unless the application explicitly expresses the difference through the model and ignore rules.
 
-Không cần tải một Customer có thật từ database để dùng làm probe. Với màn hình tìm kiếm, tạo một instance mới và đặt rõ những thuộc tính được phép tìm thường dễ kiểm soát hơn dùng lại một entity đầy trạng thái.
+You do not need to load a real Customer from the database to use as a probe. For a search screen, creating a fresh instance and explicitly setting only the searchable properties is usually easier to control than reusing a stateful entity.
 
-## 4. Example<T> gắn probe với matcher
+## 4. Example<T> Binds a Probe with a Matcher
 
-Các kiểu chính nằm trong `org.springframework.data.domain`:
+The main types live in `org.springframework.data.domain`:
 
 ```java
 import org.springframework.data.domain.Example;
@@ -99,41 +99,41 @@ ExampleMatcher matcher = ExampleMatcher.matchingAll();
 Example<Customer> example = Example.of(probe, matcher);
 ```
 
-Có thể dùng matcher mặc định:
+You can also use the default matcher:
 
 ```java
 Example<Customer> example = Example.of(probe);
 ```
 
-Khi đó cần hiểu hành vi mặc định thay vì cho rằng mọi giá trị sẽ được diễn giải giống một bộ lọc tùy ý.
+In that case, you need to understand the default behavior rather than assuming every value will be interpreted like an arbitrary filter.
 
-Những điểm quan trọng:
+Key points:
 
-- Mặc định bỏ qua thuộc tính có giá trị null.
-- Các thuộc tính được xét thường được kết hợp theo yêu cầu tất cả cùng khớp.
-- Giá trị khác null, kể cả false, 0 hoặc chuỗi rỗng, không tự có nghĩa là “không chọn điều kiện”.
-- Chiến lược chuỗi mặc định và mức hỗ trợ phụ thuộc mô-đun. Nếu cần một kiểu so khớp cụ thể, nên khai báo rõ và xác nhận nó được hỗ trợ.
+- By default, properties with null values are ignored.
+- Evaluated properties are typically combined requiring all of them to match.
+- Non-null values, including false, 0, or an empty string, do not automatically mean "no condition selected."
+- The default string strategy and level of support depend on the module. If you need a specific matching style, declare it explicitly and verify that it is supported.
 
-Example là một mô tả đầu vào; lệnh thực thi nằm ở repository. Việc tạo Example không chứng minh có dữ liệu phù hợp và không xác nhận query đã chạy thành công.
+An Example is an input descriptor; execution happens in the repository. Creating an Example neither proves that matching data exists nor confirms that a query ran successfully.
 
-### 4.1. Không coi Example là bản sao sâu của probe
+### 4.1. Do Not Treat Example as a Deep Copy of the Probe
 
-Example giữ tham chiếu tới probe; không nên giả định `Example.of` đã sao chép sâu toàn bộ domain object và đóng băng những giá trị đó.
+Example holds a reference to the probe; do not assume `Example.of` deep-copies the entire domain object and freezes its values.
 
 ```java
 Example<Customer> example = Example.of(probe, matcher);
 
-// Không nên làm sau khi đã chốt đầu vào truy vấn.
+// Do not do this after finalizing the query input.
 probe.setCity("HN");
 ```
 
-Việc thay đổi probe có thể làm đầu vào của lần thực thi sau khác với ý định lúc tạo Example. Nên tạo và hoàn thiện probe cho từng yêu cầu, rồi giữ nó ổn định trong quá trình sử dụng Example.
+Mutating the probe can make the input of a later execution differ from the intent when the Example was created. Create and finalize the probe per request, then keep it stable while the Example is in use.
 
-Matcher có thể được tái sử dụng theo hợp đồng bất biến của nó; probe mutable thì không nên được chia sẻ tùy tiện giữa các yêu cầu đồng thời.
+A matcher can be reused according to its immutable contract; a mutable probe should not be shared arbitrarily across concurrent requests.
 
-## 5. ExampleMatcher quy định cách so khớp
+## 5. ExampleMatcher Defines How Matching Works
 
-Một matcher cho ví dụ tìm khách hàng:
+A matcher for the customer search example:
 
 ```java
 import org.springframework.data.domain.ExampleMatcher;
@@ -149,37 +149,37 @@ ExampleMatcher matcher = ExampleMatcher.matchingAll()
                         .ignoreCase());
 ```
 
-Ý nghĩa từng bước:
+Step-by-step meaning:
 
-| Cấu hình | Ý nghĩa |
+| Configuration | Meaning |
 | --- | --- |
-| `matchingAll()` | Các điều kiện được đưa vào phải cùng khớp |
-| `withIgnorePaths("id")` | Không dùng id làm điều kiện, dù probe có giá trị id |
-| `withIgnoreNullValues()` | Bỏ qua các thuộc tính null |
-| `withStringMatcher(EXACT)` | Đặt quy tắc chuỗi chung là so khớp chính xác theo khả năng mô-đun |
-| `withMatcher("lastName", ...)` | Tùy chỉnh riêng lastName thành bắt đầu bằng và ignoreCase |
+| `matchingAll()` | Included conditions must all match together |
+| `withIgnorePaths("id")` | Do not use id as a condition, even if the probe has an id value |
+| `withIgnoreNullValues()` | Ignore null properties |
+| `withStringMatcher(EXACT)` | Set the global string rule to exact matching per module capabilities |
+| `withMatcher("lastName", ...)` | Customize lastName specifically to starts-with and ignoreCase |
 
-Cấu hình riêng cho thuộc tính có thể ghi đè các tùy chọn tương ứng ở mức chung. Vì vậy city vẫn dùng quy tắc chuỗi chung, còn lastName có cách so khớp riêng.
+Per-property configuration can override the corresponding global options. Therefore, city still uses the global string rule, while lastName has its own matching behavior.
 
-Tên đường dẫn thuộc tính cần phù hợp domain model. Dùng tên cột SQL hoặc tên field của một DTO tìm kiếm khác chưa chắc là đường dẫn hợp lệ cho probe Customer.
+Property path names must match the domain model. Using a SQL column name or a field name from a different search DTO is not necessarily a valid path for the Customer probe.
 
-### 5.1. Matcher là bất biến
+### 5.1. Matcher Is Immutable
 
-Các phương thức `with...` trả về matcher mới. Cần giữ lại kết quả:
+The `with...` methods return a new matcher. You must retain the returned instance:
 
 ```java
 ExampleMatcher base = ExampleMatcher.matchingAll();
 
-base.withIgnoreCase(); // Matcher mới bị bỏ qua.
+base.withIgnoreCase(); // The new matcher is discarded.
 
 ExampleMatcher caseInsensitive = base.withIgnoreCase();
 ```
 
-Biến base vẫn tham chiếu cấu hình trước đó. Quy tắc này giúp có thể tạo nhiều biến thể từ một matcher chung mà không vô tình sửa matcher đang dùng ở nơi khác.
+The base variable still references the previous configuration. This rule makes it possible to derive multiple variants from a shared matcher without accidentally modifying a matcher used elsewhere.
 
-## 6. Thực thi bằng QueryByExampleExecutor
+## 6. Executing with QueryByExampleExecutor
 
-Nếu implementation repository của mô-đun có hỗ trợ QBE, có thể kết hợp executor vào interface:
+If the module's repository implementation supports QBE, you can mix the executor into the interface:
 
 ```java
 import org.springframework.data.repository.CrudRepository;
@@ -191,9 +191,9 @@ public interface CustomerRepository
 }
 ```
 
-Khai báo interface không làm một mô-đun không hỗ trợ QBE tự có implementation. Cần xác nhận khả năng của mô-đun đang dùng.
+Declaring the interface does not give a module that lacks QBE support an implementation on its own. You must confirm the capabilities of the module in use.
 
-Ví dụ sử dụng đầy đủ các thành phần:
+A complete example using all components:
 
 ```java
 import org.springframework.data.domain.Example;
@@ -223,11 +223,11 @@ for (Customer customer : customers) {
 }
 ```
 
-Theo hợp đồng QueryByExampleExecutor, `findAll(example)` trả Iterable. Một repository cụ thể có thể cung cấp kiểu trả về thuận tiện hơn theo interface của mô-đun, nhưng không nên mặc định mọi executor đều trả List.
+According to the QueryByExampleExecutor contract, `findAll(example)` returns Iterable. A specific repository may provide a more convenient return type via a module-specific interface, but you should not assume every executor returns List.
 
-## 7. Đối chiếu kết quả bằng một tập dữ liệu nhỏ
+## 7. Checking Results Against a Small Dataset
 
-Giả sử có các bản ghi:
+Suppose we have these records:
 
 | id | firstName | lastName | city | active | age |
 | --- | --- | --- | --- | --- | --- |
@@ -237,36 +237,36 @@ Giả sử có các bản ghi:
 | 104 | Dũng | Trần | HCM | true | 40 |
 | 105 | Lan | Nguyễn | HN | true | 22 |
 
-Với probe và matcher ở trên, ý định là nhận bản ghi 101:
+With the probe and matcher above, the intent is to receive record 101:
 
-- 101 khớp tiền tố họ, thành phố và active.
-- 102 không khớp active.
-- 103 và 105 không khớp city.
-- 104 không khớp tiền tố lastName.
+- 101 matches the last name prefix, city, and active.
+- 102 does not match active.
+- 103 and 105 do not match city.
+- 104 does not match the lastName prefix.
 
-Ví dụ giả định mô-đun thực hiện được so khớp bắt đầu bằng và ignoreCase theo yêu cầu. Quy tắc collation và xử lý chuỗi thực tế vẫn cần được kiểm tra với kho dữ liệu đang dùng.
+The example assumes the module can execute starts-with and ignoreCase as requested. Actual collation and string handling rules still need to be checked against the data store in use.
 
-`ignoreCase` không đồng nghĩa bỏ dấu tiếng Việt hoặc chuẩn hóa mọi dạng Unicode. Không suy ra rằng tìm `nguyen` sẽ tự khớp `Nguyễn` chỉ vì đã bật ignoreCase.
+`ignoreCase` is not synonymous with stripping Vietnamese diacritics or normalizing every Unicode form. Do not infer that searching `nguyen` will automatically match `Nguyễn` just because ignoreCase is enabled.
 
-## 8. Null, chuỗi rỗng và giá trị mặc định khác nhau
+## 8. Null, Empty Strings, and Default Values Differ
 
-### 8.1. Null mặc định được bỏ qua
+### 8.1. Null Is Ignored by Default
 
-Trong probe chính, firstName và age null nên không trở thành điều kiện theo matcher đã chọn. Chúng không được hiểu là yêu cầu `firstName IS NULL` hoặc `age IS NULL`.
+In the main probe, firstName and age are null so they do not become conditions under the chosen matcher. They are not interpreted as requiring `firstName IS NULL` or `age IS NULL`.
 
-Đây là cách thuận tiện để biểu đạt ô tìm kiếm không được chọn, miễn là domain object không tự tạo thêm giá trị mặc định ngoài ý muốn.
+This is a convenient way to represent unselected search fields, provided the domain object does not assign unintended default values on its own.
 
-### 8.2. Chuỗi rỗng không tự được bỏ qua
+### 8.2. Empty Strings Are Not Automatically Ignored
 
 ```java
 probe.setCity("");
 ```
 
-Đây là một giá trị khác null. Với matcher EXACT, ý định so khớp có thể trở thành tìm city rỗng theo cách mô-đun diễn giải, chứ không phải bỏ điều kiện thành phố.
+This is a non-null value. With the EXACT matcher, the matching intent can become finding an empty city as interpreted by the module, rather than omitting the city condition.
 
-Vì vậy đầu vào form nên có bước quyết định rõ ràng: chuỗi trắng được bỏ qua, được giữ nguyên hay được coi là không hợp lệ.
+Therefore, form inputs should go through an explicit decision step: blank strings are ignored, kept as-is, or treated as invalid.
 
-Ví dụ chuẩn hóa trước khi đặt vào probe:
+Example of normalizing before setting on the probe:
 
 ```java
 String normalizedCity = cityInput == null ? null : cityInput.trim();
@@ -276,40 +276,40 @@ if (normalizedCity != null && !normalizedCity.isEmpty()) {
 }
 ```
 
-Đây là chính sách của ứng dụng, không phải hành vi tự động của Example.
+This is an application policy, not automatic behavior of Example.
 
-### 8.3. Primitive không có trạng thái chưa chọn
+### 8.3. Primitives Have No Unselected State
 
-Nếu domain dùng:
+If the domain uses:
 
 ```java
 private boolean active;
 private int age;
 ```
 
-Một instance mới thường đã có active bằng false và age bằng 0. Chúng không phải null, nên có thể tham gia so khớp dù người dùng chưa chọn hai tiêu chí này.
+A new instance normally starts with active equal to false and age equal to 0. They are not null, so they can participate in matching even when the user has not selected those two criteria.
 
-Các hướng xử lý gồm:
+Ways to handle this include:
 
-- Bỏ qua đường dẫn tương ứng khi không muốn lọc thuộc tính đó.
-- Thiết kế model với wrapper nếu phù hợp ý nghĩa dữ liệu và mapping.
-- Dùng một DTO đầu vào riêng để theo dõi tiêu chí được chọn, rồi xây probe và matcher có chủ đích.
+- Ignoring the corresponding paths when you do not want to filter on those properties.
+- Designing the model with wrapper types if it fits the data semantics and mapping.
+- Using a separate input DTO to track selected criteria, then building the probe and matcher intentionally.
 
-`withIgnoreNullValues()` không làm false hoặc 0 biến thành null.
+`withIgnoreNullValues()` does not turn false or 0 into null.
 
-### 8.4. Constructor và field initializer cũng có thể tạo điều kiện
+### 8.4. Constructors and Field Initializers Can Also Create Conditions
 
-Nếu entity tự gán city, trạng thái hoặc thời điểm khi tạo mới, giá trị ấy có thể xuất hiện trong probe. QBE không tự phân biệt đâu là giá trị do người dùng nhập và đâu là giá trị khởi tạo phục vụ thao tác tạo entity.
+If an entity assigns city, status, or a timestamp on instantiation, those values can appear in the probe. QBE does not automatically distinguish between user-entered values and initialization values meant for entity creation.
 
-Đặc biệt, không nên dùng nguyên một entity đã tải hoặc một đối tượng đầu vào chứa nhiều metadata làm probe mà chưa xem xét các thuộc tính sẽ tham gia.
+In particular, do not use an already-loaded entity or an input object containing various metadata fields directly as a probe without reviewing which properties will participate.
 
-## 9. Khi muốn so khớp giá trị null
+## 9. When You Want to Match Null Values
 
-Có thể dùng `withIncludeNullValues()` để yêu cầu đưa các thuộc tính null vào logic so khớp. Trong mô-đun hỗ trợ, điều này tương ứng ý định kiểm tra giá trị thiếu hoặc null theo ngữ nghĩa của kho dữ liệu.
+You can use `withIncludeNullValues()` to request that null properties be included in matching logic. In supporting modules, this corresponds to checking for missing or null values according to the data store's semantics.
 
-Cần nhớ đây là cấu hình rộng, không chỉ áp dụng cho một field mà người viết đang nghĩ đến.
+Keep in mind this is a broad setting, not scoped only to the single field the author happens to have in mind.
 
-Ví dụ với đúng model sáu thuộc tính trong bài:
+Example using the same six-property model in this guide:
 
 ```java
 Customer probe = new Customer();
@@ -323,59 +323,59 @@ ExampleMatcher matcher = ExampleMatcher.matchingAll()
 Example<Customer> example = Example.of(probe, matcher);
 ```
 
-Các đường dẫn đã bỏ qua không tham gia. Hai thuộc tính còn lại là city có giá trị HCM và active đang null. Ý định là:
+Ignored paths do not participate. The remaining two properties are city with value HCM and active currently null. The intent is:
 
 ```text
-city khớp "HCM"
-AND active là null
+city matches "HCM"
+AND active is null
 ```
 
-Nếu không bỏ qua các thuộc tính khác, chúng có thể trở thành điều kiện null bổ sung. Trong kho tài liệu, còn cần hiểu cách mô-đun và database phân biệt hoặc kết hợp field không tồn tại với field có giá trị null.
+If you do not ignore the other properties, they can become additional null conditions. In document stores, you also need to understand how the module and database distinguish or combine a missing field with a field whose value is null.
 
-Không bật include-null chỉ để “tìm kiếm đầy đủ hơn” mà chưa xác định rõ ý nghĩa những null trong probe.
+Do not turn on include-null merely to "search more thoroughly" without clearly determining what every null in the probe means.
 
-## 10. Kết hợp điều kiện: matchingAll và matchingAny
+## 10. Combining Conditions: matchingAll and matchingAny
 
-`matchingAll()` yêu cầu tất cả điều kiện được đưa vào đều khớp. `matching()` là cách tạo matcher thông thường theo ý nghĩa khớp tất cả.
+`matchingAll()` requires all included conditions to match. `matching()` is the standard way to create a matcher with match-all semantics.
 
-`matchingAny()` yêu cầu ít nhất một điều kiện khớp.
+`matchingAny()` requires at least one condition to match.
 
-Vẫn dùng probe có lastName, city và active:
+Still using the probe with lastName, city, and active:
 
-| Cách kết hợp | Ý định logic |
+| Combination Mode | Logical Intent |
 | --- | --- |
-| matchingAll | Họ có tiền tố ng AND city HCM AND active true |
-| matchingAny | Họ có tiền tố ng OR city HCM OR active true |
+| matchingAll | Last name has prefix ng AND city HCM AND active true |
+| matchingAny | Last name has prefix ng OR city HCM OR active true |
 
-Với bộ dữ liệu mẫu, matchingAny có thể nhận cả năm bản ghi: mỗi bản ghi đều khớp ít nhất một trong ba tiêu chí. Nó không có nghĩa là chỉ thay AND bằng OR cho một nhóm field do người gọi tự nghĩ ra.
+With the sample dataset, matchingAny can return all five records: each record matches at least one of the three criteria. It does not mean swapping AND for OR only across a subset of fields the caller has in mind.
 
-QBE không phải một bộ xây biểu thức Boolean tùy ý. Không dùng một matcher để mặc định biểu đạt:
+QBE is not an arbitrary Boolean expression builder. Do not use a single matcher assuming it can express:
 
 ```text
 active = true
-AND (lastName bắt đầu bằng "ng" OR city = "HCM")
+AND (lastName starts with "ng" OR city = "HCM")
 ```
 
-Cấu trúc có nhóm điều kiện như trên cần cơ chế truy vấn phù hợp khác, chẳng hạn query tường minh hoặc API predicate mà mô-đun hỗ trợ.
+A structure with grouped conditions like the above requires another suitable query mechanism, such as an explicit query or a predicate API supported by the module.
 
-Nếu một điều kiện bắt buộc luôn phải đúng, không được giả định `matchingAny()` sẽ vẫn giữ riêng điều kiện đó ở dạng AND với các điều kiện còn lại.
+If a mandatory condition must always be true, do not assume `matchingAny()` will still keep that condition ANDed with the remaining ones.
 
-## 11. Các lựa chọn so khớp chuỗi
+## 11. String Matching Options
 
-ExampleMatcher cung cấp các chiến lược chuỗi để mô tả ý định tìm kiếm:
+ExampleMatcher provides string strategies to describe search intent:
 
-| Chiến lược | Ý định |
+| Strategy | Intent |
 | --- | --- |
-| DEFAULT | Dùng cách xử lý mặc định do mô-đun quyết định |
-| EXACT | So khớp toàn bộ giá trị chuỗi |
-| STARTING | Chuỗi bắt đầu bằng giá trị probe |
-| ENDING | Chuỗi kết thúc bằng giá trị probe |
-| CONTAINING | Chuỗi chứa giá trị probe |
-| REGEX | So khớp theo biểu thức chính quy nếu mô-đun hỗ trợ |
+| DEFAULT | Use the default handling decided by the module |
+| EXACT | Match the entire string value |
+| STARTING | String starts with the probe value |
+| ENDING | String ends with the probe value |
+| CONTAINING | String contains the probe value |
+| REGEX | Match by regular expression if supported by the module |
 
-Không phải mọi store hỗ trợ toàn bộ bảng. Chẳng hạn, khả năng regex không được suy ra từ việc enum có giá trị REGEX.
+Not every store supports the entire table. For instance, regex capability cannot be inferred merely from the enum having a REGEX value.
 
-Có thể cấu hình chung cho các thuộc tính chuỗi hoặc tùy chỉnh riêng từng đường dẫn. Cần chọn phạm vi phù hợp:
+You can configure string properties globally or customize individual paths. Choose the appropriate scope:
 
 ```java
 ExampleMatcher matcher = ExampleMatcher.matchingAll()
@@ -385,13 +385,13 @@ ExampleMatcher matcher = ExampleMatcher.matchingAll()
                 ExampleMatcher.GenericPropertyMatchers.contains().ignoreCase());
 ```
 
-Trong ví dụ này, lastName dùng chứa và ignoreCase; các thuộc tính chuỗi khác vẫn theo cấu hình chung. Cách này thường rõ hơn bật CONTAINING cho mọi chuỗi khi một vài field như mã hoặc trạng thái cần so khớp chính xác.
+In this example, lastName uses contains and ignoreCase; other string properties still follow the global configuration. This approach is usually clearer than enabling CONTAINING for every string when a few fields such as codes or statuses require exact matching.
 
-Collation, khả năng dùng index và cách xử lý ký tự của kho dữ liệu có thể ảnh hưởng kết quả và hiệu năng. Một matcher linh hoạt hơn không mặc định là truy vấn rẻ hơn.
+Collation, index usability, and character handling in the data store can affect results and performance. A more flexible matcher does not mean a cheaper query by default.
 
-## 12. Đọc một, đọc nhiều, đếm và kiểm tra tồn tại
+## 12. Reading One, Reading Many, Counting, and Checking Existence
 
-QueryByExampleExecutor cung cấp các thao tác có ý nghĩa khác nhau:
+QueryByExampleExecutor provides operations with distinct meanings:
 
 ```java
 Iterable<Customer> matches = repository.findAll(example);
@@ -403,20 +403,20 @@ boolean exists = repository.exists(example);
 Optional<Customer> single = repository.findOne(example);
 ```
 
-`Optional` thuộc `java.util.Optional`. Mỗi dòng trên là một lời gọi thực thi riêng; không phải bốn cách xem miễn phí trên cùng một kết quả đã tải.
+`Optional` belongs to `java.util.Optional`. Each line above is a separate execution call; they are not four free views over a single already-loaded result.
 
-| Thao tác | Khi phù hợp | Điều cần nhớ |
+| Operation | When Appropriate | Things to Remember |
 | --- | --- | --- |
-| findAll | Cần các bản ghi phù hợp | Kết quả có thể lớn |
-| count | Chỉ cần số lượng | Không cần tải toàn bộ entity chỉ để đếm ở ứng dụng |
-| exists | Chỉ cần biết có bản ghi phù hợp không | Không thay thế hợp đồng đọc dữ liệu |
-| findOne | Điều kiện được kỳ vọng khớp tối đa một bản ghi | Nhiều kết quả là lỗi về số lượng, không tự lấy phần tử đầu |
+| findAll | Need the matching records | Result set may be large |
+| count | Only need the count | No need to load full entities just to count in the application |
+| exists | Only need to know whether a matching record exists | Does not replace a data-reading contract |
+| findOne | Condition is expected to match at most one record | Multiple results cause a cardinality error, rather than silently picking the first element |
 
-`findOne` có thể ném `IncorrectResultSizeDataAccessException` nếu có nhiều hơn một kết quả. Tạo probe không tự làm điều kiện trở thành duy nhất.
+`findOne` may throw `IncorrectResultSizeDataAccessException` if there is more than one result. Creating a probe does not make a condition unique by itself.
 
-## 13. Thêm sort và phân trang
+## 13. Adding Sorting and Pagination
 
-Example mô tả điều kiện so khớp. Sort và Pageable là các đầu vào riêng để điều khiển thứ tự và phân trang.
+Example describes matching conditions. Sort and Pageable are separate inputs for controlling ordering and pagination.
 
 ```java
 import org.springframework.data.domain.Page;
@@ -435,22 +435,22 @@ Pageable pageable = PageRequest.of(
 Page<Customer> page = repository.findAll(example, pageable);
 ```
 
-Ví dụ giả định mô-đun hỗ trợ dạng thực thi này. Khóa id làm tiêu chí phụ giúp thứ tự rõ hơn khi nhiều khách hàng có cùng họ và tên.
+The example assumes the module supports this execution form. Using id as a secondary key makes the ordering deterministic when multiple customers share the same last and first names.
 
-Cần phân biệt:
+Keep these distinctions clear:
 
-- Matcher không tự định nghĩa thứ tự kết quả.
-- `withIgnorePaths("id")` chỉ bỏ id khỏi điều kiện so khớp; không tự cấm dùng id trong sort và không xóa id khỏi dữ liệu trả về.
-- Page chứa metadata phân trang, có thể đi kèm chi phí truy vấn đếm tùy implementation.
-- Example không phải projection. Bỏ qua email hoặc tuổi trong điều kiện không có nghĩa chỉ lấy những trường còn lại từ database.
+- A matcher does not define result ordering on its own.
+- `withIgnorePaths("id")` only removes id from matching conditions; it does not forbid using id in sort and does not strip id from returned data.
+- Page contains pagination metadata, which may incur a count query cost depending on the implementation.
+- Example is not a projection. Ignoring email or age in matching conditions does not mean only the remaining fields are fetched from the database.
 
-Nếu cần projection kết hợp QBE, phải sử dụng cơ chế mà mô-đun và phiên bản hỗ trợ, chẳng hạn khả năng fluent query tương ứng. Không đổi kiểu probe sang một DTO tùy ý rồi giả định QBE sẽ tự truy vấn entity bằng DTO đó.
+If you need projections combined with QBE, you must use a mechanism supported by the module and version, such as the corresponding fluent query capability. Do not switch the probe type to an arbitrary DTO and assume QBE will query the entity using that DTO.
 
-## 14. Xây probe từ đầu vào tìm kiếm
+## 14. Building a Probe from Search Input
 
-Một cách tổ chức rõ ràng là tách dữ liệu tìm kiếm của giao diện khỏi domain object. DTO tìm kiếm biểu đạt tiêu chí được chọn; service chuyển nó thành probe và matcher.
+A clean way to organize code is to separate UI search data from the domain object. A search DTO expresses the chosen criteria; a service translates it into a probe and matcher.
 
-Ngay cả khi không tạo DTO riêng trong ví dụ, có thể gom logic thành một hàm:
+Even without creating a separate DTO in the example, you can encapsulate the logic in a helper method:
 
 ```java
 import org.springframework.data.domain.Example;
@@ -493,111 +493,111 @@ public Example<Customer> customerExample(
 }
 ```
 
-Hàm giả định các thuộc tính còn lại của Customer có trạng thái ban đầu như bảng model. Nó chủ động chọn ba tiêu chí tìm kiếm, thay vì đưa mọi field từ một đối tượng đầu vào vào query.
+The method assumes the remaining properties of Customer have their initial states as shown in the model table. It deliberately selects three search criteria instead of feeding every field from an input object into the query.
 
-`active = false` vẫn là một tiêu chí hợp lệ và được đặt vào probe. `active = null` có nghĩa không lọc trạng thái trong hợp đồng hàm này.
+`active = false` is still a valid criterion and is set on the probe. `active = null` means do not filter by status under this method's contract.
 
-Nếu cả ba tiêu chí đều không được chọn, Example có thể không có điều kiện giới hạn nào theo cấu hình này. Ứng dụng phải quyết định đó là yêu cầu xem tất cả có phân trang hay là đầu vào chưa hợp lệ. QBE không tự áp đặt chính sách sản phẩm cho trường hợp form trống.
+If none of the three criteria are selected, the Example may contain no restricting conditions under this configuration. The application must decide whether that represents a paginated view-all request or invalid input. QBE does not impose a product policy for an empty form.
 
-## 15. Ranh giới khả năng của QBE
+## 15. Capability Boundaries of QBE
 
-QBE phù hợp với các điều kiện dựa trên giá trị thuộc tính, đặc biệt là tìm kiếm có nhiều tiêu chí tùy chọn đơn giản. Nó không thay thế toàn bộ ngôn ngữ truy vấn.
+QBE fits conditions based on property values, especially searches with many simple optional criteria. It does not replace a full query language.
 
-Các giới hạn cần hiểu:
+Limits to keep in mind:
 
-1. **Không có biểu thức nhóm Boolean tùy ý.** matchingAll và matchingAny không phải một cây AND/OR có thể lồng tự do.
-2. **Không tự biểu đạt khoảng giá trị.** Đặt age bằng 18 không có nghĩa age lớn hơn hoặc bằng 18. Các kiểu không phải chuỗi thường được so khớp giá trị chính xác theo khả năng mô-đun.
-3. **Không tự tạo IN từ mọi collection.** So khớp collection và map không phải khả năng tổng quát của QBE.
-4. **Không có một bộ API join và aggregation đầy đủ.** Yêu cầu nhóm, tổng hợp, join đặc biệt hoặc điều kiện phức tạp có thể cần công cụ khác.
-5. **Khả năng chuỗi phụ thuộc store.** Bắt đầu bằng, chứa, ignoreCase và regex phải được xác nhận cụ thể.
+1. **No arbitrary grouped Boolean expressions.** matchingAll and matchingAny are not a freely nestable AND/OR tree.
+2. **No automatic range expressions.** Setting age to 18 does not mean age greater than or equal to 18. Non-string types are typically matched for exact values according to module capabilities.
+3. **No automatic IN generation from arbitrary collections.** Matching collections and maps is not a general QBE capability.
+4. **No full join and aggregation API.** Requirements for grouping, aggregations, special joins, or complex conditions may need another tool.
+5. **String capabilities depend on the store.** Starts-with, contains, ignoreCase, and regex must be verified explicitly.
 
-Một số mô-đun hỗ trợ truy cập thuộc tính lồng qua đường dẫn như `address.city` với quan hệ hoặc cấu trúc thích hợp. Điều này không đồng nghĩa hỗ trợ mọi phép duyệt collection hoặc nhóm logic lồng nhau. Cũng cần đánh giá dữ liệu được lấy và cách query thực hiện khi có thuộc tính lồng.
+Some modules support nested property access via paths such as `address.city` for suitable relationships or structures. This does not imply support for arbitrary collection traversal or nested logical groups. You also need to evaluate what data is fetched and how the query executes when nested properties are involved.
 
-Khi yêu cầu vượt các giới hạn trên, nên chuyển sang cơ chế query phù hợp với mô-đun, thay vì gán giá trị giả vào probe hoặc cố diễn giải matcher thành toán tử mà nó không cung cấp.
+When requirements go beyond these limits, move to a query mechanism suited to the module rather than putting dummy values into the probe or trying to interpret a matcher as an operator it does not provide.
 
-## 16. Các lỗi thường gặp
+## 16. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân có thể có | Hướng kiểm tra |
+| Symptom | Possible Cause | Where to Check |
 | --- | --- | --- |
-| Không có kết quả dù dữ liệu tưởng như đúng | Primitive, initializer hoặc field khác đã thành điều kiện | Liệt kê toàn bộ giá trị probe và đường dẫn không bị bỏ qua |
-| Form trống lại trả rất nhiều bản ghi | Các giá trị đều bị bỏ qua nên không còn điều kiện | Xác định chính sách form trống và giới hạn kết quả |
-| Muốn bỏ thành phố nhưng query tìm chuỗi rỗng | Đặt city bằng chuỗi rỗng thay vì null hoặc ignore path | Chuẩn hóa đầu vào và quy tắc chọn tiêu chí |
-| Bật include-null rồi mất kết quả | Nhiều field null cùng trở thành điều kiện | Kiểm tra toàn bộ thuộc tính null và ignore paths |
-| Bật ignoreCase nhưng không có tác dụng như mong muốn | Bỏ qua matcher mới hoặc kỳ vọng cả bỏ dấu | Kiểm tra phép gán, cấu hình theo property và collation |
-| matchingAny cho kết quả quá rộng | Mọi tiêu chí tham gia OR | Viết lại biểu thức logic mong muốn trước khi chọn matcher |
-| findOne báo nhiều kết quả | Điều kiện không bảo đảm duy nhất | Chọn findAll hoặc bổ sung tiêu chí đúng nghiệp vụ |
-| Bỏ field khỏi matcher nhưng dữ liệu vẫn có field đó | Nhầm điều kiện so khớp với projection | Tách thiết kế query condition và hình dạng kết quả |
-| Thay probe làm lần query sau đổi kết quả | Dùng chung đối tượng mutable | Tạo probe theo từng yêu cầu và giữ ổn định |
-| REGEX không chạy | Mô-đun không hỗ trợ chiến lược đó | Kiểm tra khả năng store hoặc dùng cơ chế query khác |
+| No results even though data looks right | Primitives, initializers, or other fields became conditions | List all probe values and non-ignored paths |
+| Empty form returns huge number of records | All values were ignored so no conditions remain | Define empty-form policy and result limits |
+| Wanted to skip city, but query searches empty string | Set city to empty string instead of null or ignore path | Input normalization and criterion-selection rules |
+| Enabled include-null and lost all results | Multiple null fields became conditions together | Check all null properties and ignore paths |
+| Enabled ignoreCase but no effect as expected | Discarded new matcher or expected diacritic stripping | Check assignment, per-property config, and collation |
+| matchingAny returns overly broad results | Every criterion participates in OR | Write out desired logical expression before choosing matcher |
+| findOne reports multiple results | Condition does not guarantee uniqueness | Choose findAll or add business-correct criteria |
+| Ignored field in matcher but data still includes it | Confused matching condition with projection | Separate query condition design from result shape |
+| Changing probe alters later query results | Shared mutable object | Create probe per request and keep it stable |
+| REGEX does not run | Module does not support that strategy | Check store capabilities or use another query mechanism |
 
-## 17. Các ca kiểm chứng khi tích hợp
+## 17. Integration Verification Cases
 
-Một bộ dữ liệu đại diện nên có cả giá trị null, false, 0, chuỗi rỗng, tên có dấu và nhiều bản ghi cùng khớp một phần tiêu chí.
+A representative dataset should include null values, false, 0, empty strings, accented names, and multiple records matching only part of the criteria.
 
-| Ca | Điều cần xác nhận |
+| Case | What to Verify |
 | --- | --- |
-| Một tiêu chí có giá trị | Query chỉ áp dụng đúng tiêu chí đã chọn |
-| Nhiều tiêu chí với matchingAll | Các điều kiện được kết hợp AND |
-| Cùng probe với matchingAny | Kết quả thể hiện OR theo đúng phạm vi |
-| Thuộc tính null với ignore-null | Thuộc tính đó không làm điều kiện |
-| Thuộc tính null với include-null | So khớp giá trị null theo ngữ nghĩa store |
-| active false và age 0 | Không bị bỏ qua như giá trị chưa chọn |
-| Chuỗi trắng từ form | Tuân thủ chính sách chuẩn hóa đầu vào |
-| Giá trị id có trong probe nhưng bị ignore | Không vô tình lọc theo id |
-| Phương thức with được gọi | Matcher mới thực sự được sử dụng |
-| Nhiều kết quả với findOne | Không âm thầm lấy một kết quả bất kỳ |
-| Có sort và nhiều trang | Nội dung, thứ tự và metadata phù hợp |
-| Store có quy tắc chuỗi riêng | Kết quả đúng với collation và hỗ trợ thực tế |
+| One criterion has a value | Query applies only the selected criterion |
+| Multiple criteria with matchingAll | Conditions are combined with AND |
+| Same probe with matchingAny | Results reflect OR across the exact scope |
+| Null property with ignore-null | That property does not become a condition |
+| Null property with include-null | Null value matched per store semantics |
+| active false and age 0 | Not skipped as unselected values |
+| Blank string from form | Follows input normalization policy |
+| id present in probe but ignored | Does not accidentally filter by id |
+| with method called | New matcher is actually used |
+| Multiple results with findOne | Does not silently return an arbitrary result |
+| With sorting and multiple pages | Content, order, and metadata match expectations |
+| Store with custom string rules | Results match actual collation and support |
 
-Một đoạn mã chỉ tạo Example thành công trong bộ nhớ chưa chứng minh query của mô-đun đúng. Cần kiểm chứng thực thi với kho dữ liệu và cấu hình đại diện khi đưa vào ứng dụng.
+Code that only builds an Example in memory does not prove the module's query is correct. You must verify execution against a representative data store and configuration before deploying in an application.
 
-## 18. Tình huống tự đánh giá
+## 18. Self-Assessment Scenarios
 
-### A. Vì sao chỉ tìm khách hàng không hoạt động?
+### A. Why Are Only Inactive Customers Returned?
 
-Domain dùng boolean active, instance probe mới có active bằng false. Người dùng chỉ nhập thành phố nhưng kết quả toàn là khách hàng không hoạt động.
+The domain uses primitive boolean active, so a new probe instance has active equal to false. The user only enters a city, yet all results are inactive customers.
 
-Giải thích cách giá trị mặc định trở thành điều kiện và nêu hai cách biểu đạt trường hợp chưa chọn active.
+Explain how the default value became a condition and give two ways to represent an unselected active filter.
 
-### B. Include-null làm truy vấn quá chặt
+### B. Include-Null Makes the Query Too Strict
 
-Nhóm muốn tìm khách hàng chưa có tuổi nên bật withIncludeNullValues, nhưng đồng thời probe còn nhiều thuộc tính null khác.
+The team wants to find customers without an age so they enable withIncludeNullValues, while the probe still has several other null properties.
 
-Liệt kê các điều kiện có thể đã được thêm ngoài ý muốn. Thiết kế matcher hoặc cơ chế query phù hợp để thể hiện đúng yêu cầu.
+List the conditions that may have been added unintentionally. Design a matcher or suitable query mechanism to express the requirement accurately.
 
-### C. Muốn AND với một nhóm OR
+### C. Wanting AND with an OR Group
 
-Yêu cầu là khách hàng active và có họ bắt đầu bằng ng hoặc ở HCM. Người viết chọn matchingAny cho cả ba field.
+The requirement is active customers whose last name starts with ng or who live in HCM. The author selects matchingAny for all three fields.
 
-Viết biểu thức thực tế mà matcher đang mô tả. Giải thích vì sao cần một cơ chế khác nếu muốn active luôn là điều kiện bắt buộc.
+Write the actual expression the matcher describes. Explain why another mechanism is needed if active must always be a mandatory condition.
 
-### D. Chuỗi tìm kiếm không được bỏ qua
+### D. Search String Not Ignored
 
-Giao diện gửi city bằng ba dấu cách. Service đặt nguyên giá trị vào probe rồi dùng EXACT.
+The UI sends city as three spaces. The service puts the raw value into the probe and uses EXACT.
 
-Xác định chính sách đầu vào cần được quyết định trước khi tạo Example và sự khác nhau giữa null, chuỗi trắng với một thành phố thật.
+Identify the input policy that must be decided before creating the Example and the difference between null, a blank string, and a real city.
 
-### E. Probe bị dùng lại
+### E. Reused Probe
 
-Một service giữ probe trong một field dùng chung và thay các thuộc tính theo từng yêu cầu tìm kiếm.
+A service stores a probe in a shared field and mutates its properties per search request.
 
-Phân tích tác động của trạng thái mutable và việc Example giữ probe. Đề xuất cách tạo đầu vào truy vấn ổn định cho từng yêu cầu.
+Analyze the impact of mutable state and the fact that Example holds the probe. Propose a way to construct stable query inputs for each request.
 
-### F. Muốn tìm tuổi từ 18 đến 30
+### F. Wanting Age Between 18 and 30
 
-Nhóm đặt age bằng 18 và kỳ vọng ExampleMatcher tự hiểu đó là giá trị cận dưới.
+The team sets age to 18 and expects ExampleMatcher to interpret it as a lower bound.
 
-Giải thích ý nghĩa thực tế của giá trị probe và chọn loại cơ chế query cần xem xét cho khoảng tuổi.
+Explain the actual meaning of the probe value and choose the type of query mechanism to consider for an age range.
 
-## 19. Quy trình thực hành
+## 19. Practical Workflow
 
-1. Xác định tiêu chí tìm kiếm được phép và ý nghĩa của giá trị chưa chọn.
-2. Tạo probe mới với những giá trị nguồn có chủ đích.
-3. Chọn matchingAll hoặc matchingAny theo biểu thức logic thực sự cần.
-4. Cấu hình null, ignore paths và so khớp chuỗi ở đúng phạm vi.
-5. Tạo Example và giữ probe ổn định trong quá trình sử dụng.
-6. Thực thi bằng QueryByExampleExecutor mà mô-đun hỗ trợ.
-7. Thêm sort, phân trang hoặc cơ chế kết quả khác theo hợp đồng riêng.
-8. Đối chiếu kết quả với dữ liệu có null, giá trị mặc định và các trường hợp chỉ khớp một phần.
+1. Identify allowed search criteria and the meaning of an unselected value.
+2. Create a fresh probe with deliberate source values.
+3. Choose matchingAll or matchingAny according to the logical expression actually required.
+4. Configure null handling, ignore paths, and string matching at the right scope.
+5. Create the Example and keep the probe stable while in use.
+6. Execute using a QueryByExampleExecutor supported by the module.
+7. Add sorting, pagination, or another result mechanism per its own contract.
+8. Verify results against data containing nulls, default values, and partial matches.
 
-Probe cung cấp giá trị, ExampleMatcher cung cấp quy tắc, còn Example gắn hai phần đó thành đầu vào truy vấn. Hiểu rõ ba vai trò này giúp dùng QBE đúng cho tìm kiếm đơn giản và nhận ra lúc yêu cầu cần một công cụ truy vấn khác.
+The probe supplies the values, ExampleMatcher supplies the rules, and Example binds those two parts into a query input. Understanding these three roles clearly helps you use QBE properly for simple searches and recognize when a requirement calls for a different query tool.

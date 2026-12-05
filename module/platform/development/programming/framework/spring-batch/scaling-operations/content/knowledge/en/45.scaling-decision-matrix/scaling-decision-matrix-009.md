@@ -1,145 +1,145 @@
-# Ma trận lựa chọn scaling Spring Batch theo độ tin cậy middleware
+# Spring Batch Scaling Decision Matrix by Middleware Reliability
 
-Khi cần xử lý 50 triệu bản ghi mỗi đêm, nhóm phát triển thường bắt đầu bằng câu hỏi: “Dùng multi-threaded step, partitioning hay remote chunking để nhanh hơn?”. Câu trả lời không chỉ phụ thuộc CPU và số worker. Nếu kiến trúc phân tán dùng message broker có khả năng mất message, chậm phản hồi hoặc không redeliver đúng cách, việc thêm worker có thể biến một Job đang chạy chậm thành hệ thống **kẹt JobExecution, xử lý trùng hoặc bỏ sót dữ liệu**.
+When processing 50 million records nightly, development teams often start with the question: "Should we use a multi-threaded step, partitioning, or remote chunking to go faster?" The answer depends on more than CPU and worker counts. If a distributed architecture relies on a message broker that can drop messages, delay replies, or fail to redeliver properly, adding workers can turn a slow job into a system with **stuck `JobExecution`s, duplicate processing, or missing records**.
 
-Bài học thuộc chương **Ma trận lựa chọn** của module **SPRING_BATCH_SCALING_OPERATIONS**. Mục tiêu là xây dựng cách lựa chọn kiến trúc Spring Batch dựa trên **độ tin cậy đã được kiểm chứng của middleware**, đồng thời xét thread safety, giới hạn tài nguyên, transaction, retry/restart, khả năng quan sát và chi phí vận hành. Các lựa chọn gồm multi-threaded step, parallel steps, local partitioning, remote partitioning và remote chunking.
+This lesson belongs to the **Scaling Decision Matrix** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module. Its goal is building a Spring Batch architecture selection process grounded in **verified middleware reliability**, alongside thread safety, resource limits, transactions, retry/restart semantics, observability, and operational cost. Options include multi-threaded steps, parallel steps, local partitioning, remote partitioning, and remote chunking.
 
-Điểm cần nhớ ngay từ đầu: **middleware đáng tin cậy không có nghĩa mọi item chỉ được xử lý đúng một lần**. Độ bền message, xác nhận, giao dịch database và hiệu ứng nghiệp vụ thuộc các lớp khác nhau; phải thiết kế và kiểm thử từng lớp.
+Keep this clear from the start: **reliable middleware does not mean every item is processed exactly once**. Message durability, acknowledgments, database transactions, and business side effects belong to separate layers; each layer must be designed and tested.
 
-## 1. Middleware làm gì trong kiến trúc scaling?
+## 1. What Does Middleware Do in a Scaling Architecture?
 
-Ở đây, *middleware* chủ yếu chỉ hệ thống trung gian truyền công việc và phản hồi giữa manager và worker: message broker, queue, topic, adapter của Spring Integration và các cơ chế truyền nhận liên quan. Database chứa `JobRepository` cũng là một phụ thuộc quan trọng, nhưng vai trò khác broker: nó lưu metadata Job/Step/ExecutionContext để kiểm soát lifecycle và restart.
+Here, *middleware* primarily refers to the intermediary layer transporting work and replies between manager and workers: message brokers, queues, topics, Spring Integration adapters, and related transport mechanisms. The database hosting `JobRepository` is also a critical dependency, though its role differs from a broker: it stores Job/Step/`ExecutionContext` metadata to govern lifecycle and restarts.
 
-| Kiến trúc | Công việc qua middleware | Thành phần quyết định tiến độ | Rủi ro nếu middleware lỗi |
+| Architecture | Work crossing middleware | What drives progress | Risk if middleware fails |
 |---|---|---|---|
-| Single-threaded step | Không cần broker để phân phối Step | Một Step trong JVM | Không có rủi ro message giữa các worker; vẫn có rủi ro DB/I/O |
-| Multi-threaded step | Không bắt buộc dùng broker | Executor cùng JVM, nhiều chunk | Thread safety, transaction, CPU/connection contention |
-| Parallel steps | Không bắt buộc dùng broker | Flow/Split trong JVM | Các Step tranh tài nguyên với nhau |
-| Local partitioning | Không bắt buộc dùng broker | Manager và worker Step trong cùng JVM | Pool/heap/metadata; một JVM chết ảnh hưởng nhiều partition |
-| Remote partitioning | Request giao `StepExecution` và phản hồi qua middleware | Manager, worker, `JobRepository` | Request/reply thất lạc, phân vùng chồng lấn, kết quả đã commit nhưng manager chưa biết |
-| Remote chunking | Chunk request/reply qua middleware | Manager đọc/chia chunk; worker xử lý và ghi | Message chunk mất/trùng, reply thất lạc, checkpoint và hiệu ứng bên ngoài lệch nhau |
+| Single-threaded step | No broker needed to distribute Step | One Step inside JVM | No inter-worker messaging risk; DB/I/O risks remain |
+| Multi-threaded step | Broker not required | In-JVM executor, multiple chunks | Thread safety, transactions, CPU/connection contention |
+| Parallel steps | Broker not required | In-JVM Flow/Split | Steps compete for shared resources |
+| Local partitioning | Broker not required | Manager and worker Steps in same JVM | Pool/heap/metadata load; one JVM crash hits multiple partitions |
+| Remote partitioning | `StepExecution` requests and replies over middleware | Manager, workers, `JobRepository` | Lost requests/replies, overlapping partitions, committed work unknown to manager |
+| Remote chunking | Chunk requests/replies over middleware | Manager reads/chunks; workers process and write | Lost/duplicated chunk messages, lost replies, checkpoint vs. external side-effect drift |
 
-Với remote partitioning, mỗi worker thường chạy một Step gần như hoàn chỉnh, có transaction/checkpoint tại worker và truy cập `JobRepository` dùng chung theo thiết kế. Với remote chunking, manager thường sở hữu reader và điều phối chunk; worker xử lý phần chunk được gửi qua messaging. Vì vậy **remote chunking thường chuyển nhiều dữ liệu qua broker hơn**, còn remote partitioning chủ yếu chuyển lệnh thực thi partition và thông tin phản hồi. Kết luận này cần được kiểm tra theo triển khai thực tế: payload/serializer lớn có thể làm băng thông trở thành nút thắt ở cả hai.
+In remote partitioning, each worker typically runs an almost self-contained Step with its own transactions/checkpoints and accesses a shared `JobRepository` by design. In remote chunking, the manager normally owns the reader and coordinates chunks while workers process chunks delivered via messaging. Consequently, **remote chunking usually sends far more data across the broker**, whereas remote partitioning mainly sends partition execution commands and status replies. Verify this in your actual implementation: large payloads or serializers can make bandwidth a bottleneck in either model.
 
-### Ba ranh giới phải tách biệt
+### Three Boundaries That Must Stay Separate
 
-1. **Giao vận:** broker nhận, giữ, phát, xác nhận và có thể redeliver message.
-2. **Xử lý:** worker thực hiện transaction, gọi API, ghi bảng nghiệp vụ hoặc phát sự kiện khác.
-3. **Điều phối và trạng thái:** manager và `JobRepository` đánh dấu StepExecution, chunk/partition nào hoàn tất, thất bại, có thể restart.
+1. **Transport:** the broker receives, stores, delivers, acknowledges, and potentially redelivers messages.
+2. **Processing:** the worker executes transactions, calls APIs, writes business tables, or emits other events.
+3. **Coordination and state:** the manager and `JobRepository` record which `StepExecution`, chunk, or partition succeeded, failed, or is restartable.
 
-Không thể lấy một ACK ở tầng 1 để suy ra tầng 2 đã commit và tầng 3 đã ghi checkpoint. Ngược lại, việc worker commit thành công không bảo đảm reply đến manager. Mọi mô hình phân tán đều phải nêu rõ điểm mà hệ thống coi một đơn vị công việc là hoàn thành.
+Never treat an ACK in layer 1 as proof that layer 2 committed and layer 3 checkpointed. Conversely, a successful worker commit does not guarantee its reply reaches the manager. Every distributed design must state unambiguously when a unit of work is considered complete.
 
-## 2. Đánh giá “độ tin cậy middleware” bằng bằng chứng nào?
+## 2. Which Evidence Measures "Middleware Reliability"?
 
-Độ tin cậy không chỉ là uptime của broker. Một cluster broker đạt availability cao vẫn có thể cấu hình queue không bền vững, acknowledgment quá sớm hoặc correlation header bị mất do adapter/serializer.
+Reliability is more than broker uptime. A high-availability broker cluster can still have non-durable queues, premature acknowledgments, or correlation headers stripped by an adapter/serializer.
 
-| Tiêu chí | Câu hỏi cần trả lời | Cách xác minh |
+| Criterion | Question to answer | How to verify |
 |---|---|---|
-| **Durability** | Message đã được xác nhận gửi có còn sau khi broker/pod khởi động lại không? | Test restart broker, disk/node failure, publisher confirms và cơ chế lưu bền |
-| **Delivery/ack** | Khi worker chết trước/sau commit, message được phát lại như thế nào? | Kill worker ở nhiều điểm; theo dõi ack/nack, offset, redelivery |
-| **High availability** | Mất một node broker có mất khả năng nhận/phát message không? | Failover test, đo recovery time, kiểm tra replica/quorum |
-| **Ordering** | Có bảo đảm thứ tự nào, trên queue/partition/key nào? | Gửi request xen kẽ, chạy nhiều consumer và so sánh thứ tự |
-| **Correlation** | Reply có quay về đúng chunk/partition dù retry và đổi worker? | Test requestId, correlationId, reply headers, timeout |
-| **Backpressure** | Khi worker chậm, manager/queue phản ứng thế nào? | Đo queue depth, unacked, consumer lag, memory/disk |
-| **DLQ và replay** | Message lỗi vĩnh viễn được cô lập, truy vết và replay có kiểm soát không? | Gây poison message, kiểm tra policy, replay và dedup |
-| **Observability** | Có đo lag, backlog, throughput, retry, dead-letter, broker state không? | Dashboard, alert, trace theo JobExecution/partition |
-| **An toàn rollout** | Manager và worker cũ/mới đọc được payload/header còn tồn không? | Contract test giữa version, broker message fixture |
-| **Khả năng vận hành** | Có runbook, owner trực, backup, quota và capacity không? | Diễn tập incident, khôi phục node và dữ liệu |
+| **Durability** | Do confirmed messages survive broker or pod restarts? | Test broker restarts, disk/node failures, publisher confirms, and persistence settings |
+| **Delivery/ack** | When a worker dies before/after commit, how are messages redelivered? | Kill workers at multiple points; inspect ack/nack, offsets, redeliveries |
+| **High availability** | Does losing one broker node break sending or receiving? | Failover tests, measure recovery time, inspect replicas/quorums |
+| **Ordering** | What ordering guarantees exist, and per queue, partition, or key? | Send interleaved requests across multiple consumers and compare order |
+| **Correlation** | Do replies return to the right chunk/partition across retries and worker switches? | Test `requestId`, `correlationId`, reply headers, and timeouts |
+| **Backpressure** | When workers slow down, how do manager and queues react? | Measure queue depth, unacked counts, consumer lag, memory/disk |
+| **DLQ and replay** | Are poison messages isolated, traced, and replayed under control? | Inject poison messages; test policies, replay, and deduplication |
+| **Observability** | Are lag, backlog, throughput, retries, DLQs, and broker health measured? | Dashboards, alerts, traces keyed by `JobExecution`/partition |
+| **Rollout safety** | Can old/new managers and workers read in-flight payloads and headers? | Cross-version contract tests using broker message fixtures |
+| **Operability** | Do runbooks, on-call owners, backups, quotas, and capacity exist? | Run incident drills, node recovery, and data recovery exercises |
 
-**Durable queue khác durable message.** Ví dụ với RabbitMQ, độ bền của queue và chế độ persistent của message cần được cấu hình/đánh giá cùng chính sách replication và publisher confirms. Với Kafka, durability phụ thuộc replication, producer acknowledgment, cấu hình topic, retention và cơ chế commit offset. Với JMS, mức persistence, session acknowledgment và transaction do provider và adapter quyết định. Không áp chung một lệnh cấu hình cho mọi broker.
+**A durable queue differs from a durable message.** For example, in RabbitMQ, queue durability and persistent delivery mode must be configured and evaluated together with replication policies and publisher confirms. In Kafka, durability depends on replication, producer acknowledgments, topic configuration, retention, and offset commit mechanics. In JMS, persistence, session acknowledgment, and transactions depend on the provider and adapter. Never copy one configuration command blindly across brokers.
 
-Đặc biệt, các thuật ngữ “at-most-once”, “at-least-once” và “exactly-once” cần ghi rõ phạm vi:
+Specifically, clarify the exact scope of "at-most-once," "at-least-once," and "exactly-once":
 
-- **At-most-once delivery:** có thể mất công việc nếu không xử lý được; hạn chế duplicate nhưng không phù hợp khi mất dữ liệu là không thể chấp nhận.
-- **At-least-once delivery:** message có thể gửi lại; worker phải chịu được duplicate. Đây là điểm xuất phát thực tế của nhiều hệ thống batch phân tán.
-- **Exactly-once trong phạm vi broker/stream processor:** có thể áp dụng cho một số workflow/transaction được broker hỗ trợ; **không suy ra exactly-once từ broker sang bất kỳ database hoặc HTTP API ngoài nào**.
+- **At-most-once delivery:** work can be lost on failure; curbs duplicates, yet unsuitable whenever data loss is unacceptable.
+- **At-least-once delivery:** messages may be redelivered; workers must tolerate duplicates. This is the realistic baseline for most distributed batch systems.
+- **Exactly-once within a broker/stream processor scope:** may apply to specific broker-supported workflows/transactions; **never infer end-to-end exactly-once from a broker to an external database or HTTP API**.
 
-Nếu người cung cấp middleware nói “không mất message”, cần hỏi **sau điểm xác nhận nào**, dưới lỗi gì, khi còn bao nhiêu node, và dữ liệu có thể phục hồi sau bao lâu. Một cam kết uptime 99,9% tự nó không trả lời những câu hỏi này.
+If a middleware provider claims "zero message loss," ask **after which acknowledgment point**, under which failures, with how many surviving nodes, and what the recovery time is. A 99.9% uptime SLA alone answers none of those questions.
 
-## 3. Phân mức độ tin cậy để ra quyết định
+## 3. Tiering Reliability to Drive Decisions
 
-Phân mức dưới đây là **khung đánh giá nội bộ**, không phải cấp chứng nhận chính thức của RabbitMQ, Kafka, JMS hoặc Spring Integration.
+The tiers below form an **internal evaluation framework**, not an official certification from RabbitMQ, Kafka, JMS, or Spring Integration.
 
-| Mức | Điều kiện thực tế | Hướng kiến trúc ưu tiên |
+| Tier | Observed reality | Preferred architectural direction |
 |---|---|---|
-| **M0 — Chưa được kiểm chứng** | Không có thử nghiệm mất node/message; chỉ thấy broker hoạt động trong happy path; thiếu cảnh báo và runbook | Single-thread, multi-threaded step, parallel steps hoặc local partitioning nếu tài nguyên một node còn đáp ứng |
-| **M1 — Có khôi phục nhưng còn lỗ hổng** | Có persistence và retry cơ bản; chưa chứng minh failover, correlation, dedup hoặc replay đúng | Giữ công việc trong phạm vi quản lý có checkpoint bền; thử nghiệm có giới hạn cho worker phân tán, chưa dùng cho tác vụ không thể đối soát |
-| **M2 — Bền vững và quan sát được** | Đã chứng minh durable publish/consume, redelivery, timeout, DLQ, metrics và recovery khi worker/broker lỗi | Có thể cân nhắc remote partitioning; remote chunking cần thêm kiểm chứng request/reply và side effect |
-| **M3 — Đã kiểm chứng toàn đường đi** | Test cả manager/worker restart, mất reply, message trùng, restart đúng JobInstance, schema rollout, DB/API idempotency; có SLO/runbook | Có cơ sở chọn remote partitioning hoặc remote chunking theo profile dữ liệu và tài nguyên |
+| **M0 — Unverified** | No node/message-loss tests; broker only seen working on happy path; lacks alerts and runbooks | Single-thread, multi-threaded step, parallel steps, or local partitioning if one node suffices |
+| **M1 — Recoverable with gaps** | Basic persistence and retries exist; failover, correlation, deduplication, or accurate replay unproven | Keep work under durable checkpoints; run only bounded trials of distributed workers, never for unreconcilable tasks |
+| **M2 — Durable and observable** | Proven durable publish/consume, redelivery, timeouts, DLQs, metrics, and recovery on worker/broker faults | Can evaluate remote partitioning; remote chunking needs extra request/reply and side-effect checks |
+| **M3 — End-to-end verified** | Tested manager/worker restarts, lost replies, duplicate messages, exact `JobInstance` restarts, schema rollouts, DB/API idempotency; SLOs/runbooks exist | Sound basis to choose remote partitioning or remote chunking per data and resource profile |
 
-Mức M3 **không có nghĩa không bao giờ lỗi**. Nó cho biết nhóm có bằng chứng rằng hệ thống chịu và phục hồi được các failure mode đã định nghĩa, với thời gian RTO, giới hạn mất dữ liệu RPO và kết quả nghiệp vụ phù hợp. Độ tin cậy thực tế luôn phụ thuộc cấu hình và quy trình vận hành tại thời điểm chạy.
+Tier M3 **does not mean failures never happen**. It means the team has evidence the system withstands and recovers from defined failure modes within target RTO, RPO, and business correctness bounds. Real reliability always depends on runtime configuration and operational discipline.
 
-### Điều kiện bắt buộc trước khi cân nhắc phân tán
+### Mandatory Hard Gates Before Considering Distribution
 
-Trước khi chấm điểm, kiểm tra các *hard gate* sau:
+Before scoring options, verify these *hard gates*:
 
-1. Có **JobRepository bền vững**, truy cập đúng từ manager/worker, schema hỗ trợ phiên bản đang chạy.
-2. Có **định danh ổn định** cho JobInstance, StepExecution, partition hoặc chunk; không tự đổi `run.id` để né guard về Job đang chạy.
-3. Có chính sách **idempotency, dedup hoặc đối soát** khi message redeliver sau commit.
-4. Có thể xác minh request/reply và timeout qua middleware thật; không chỉ test `DirectChannel` trong một JVM.
-5. Có cách **dừng nhận việc mới, drain, restart và xác định owner cũ đã chết** trước khi phát lại công việc.
-6. Có giới hạn tải cho broker, database và dịch vụ đích; số worker không được tăng vô hạn.
+1. A **durable `JobRepository`**, properly accessible from manager and workers with a schema matching the running version.
+2. **Stable identities** for `JobInstance`, `StepExecution`, partitions, or chunks; never rotate `run.id` just to bypass running-job guards.
+3. **Idempotency, deduplication, or reconciliation policies** for messages redelivered after commit.
+4. Ability to verify request/reply and timeouts over **real middleware**; never test solely with an in-JVM `DirectChannel`.
+5. A procedure to **stop admitting new work, drain, restart, and confirm stale owners are dead** before replaying work.
+6. Load caps for the broker, database, and target services; worker counts must never grow unbounded.
 
-Nếu một điều kiện trọng yếu chưa đạt, nên hoàn thiện cơ chế đó trước khi đưa workload quan trọng sang mô hình từ xa. Việc tăng đồng thời tài nguyên và độ phức tạp phân tán không thay thế cơ chế phục hồi.
+If any critical gate is unmet, close that gap before moving vital workloads onto a remote model. Adding distributed complexity never substitutes for missing recovery mechanics.
 
-## 4. Ma trận chọn kiến trúc theo mức tin cậy và nhu cầu mở rộng
+## 4. Architecture Selection Matrix by Reliability Tier and Scaling Need
 
-Ma trận ưu tiên sau giúp **lọc lựa chọn**, không phải chứng nhận rằng một kiến trúc luôn nhanh hơn kiến trúc khác.
+This preference matrix helps **filter candidates**, not certify that one architecture is universally faster than another.
 
-| Bối cảnh | Multi-threaded / parallel steps | Local partitioning | Remote partitioning | Remote chunking |
+| Context | Multi-threaded / parallel steps | Local partitioning | Remote partitioning | Remote chunking |
 |---|---|---|---|---|
-| Middleware M0, một JVM có thể xử lý kịp SLA | **Ưu tiên** nếu thread-safe và đủ tài nguyên | **Ưu tiên** nếu dữ liệu chia range tốt | Chưa phù hợp nếu dựa vào broker đó | Chưa phù hợp |
-| Middleware M1, cần nhiều CPU trên một node | **Khả thi** | **Ưu tiên** khi partition độc lập | Chỉ thử có giới hạn, cần khắc phục reliability gap | Tránh cho workload không thể phát lại an toàn |
-| Middleware M2, cần nhiều node, dữ liệu phân vùng được | Hạn chế bởi tài nguyên một JVM | Hạn chế bởi một JVM | **Ứng viên mạnh** nếu repository và worker đủ an toàn | Chỉ chọn nếu việc gửi chunk qua broker có lợi và reply path được chứng minh |
-| Middleware M3, input ở manager và writer nằm trên worker | Không tận dụng worker đa node | Không tận dụng worker đa node | Phù hợp nếu worker tự đọc phần dữ liệu được giao | **Ứng viên** nếu chuyển chunk qua broker đáp ứng throughput/latency |
-| Middleware M3, partition có dữ liệu độc lập và kích thước lớn | Có thể không đủ node | Có thể không đủ node | **Thường ưu tiên** vì message chỉ điều phối phạm vi | Có thể tạo băng thông/serialization lớn không cần thiết |
-| Broker có downtime kéo dài, nhưng DB đáng tin cậy | Thường dễ vận hành hơn | Thường dễ vận hành hơn | Cần queue bền, timeout dài và cơ chế recovery đã thử | Rất nhạy với backlog/chunk reply; cân nhắc lại |
-| Yêu cầu hoàn thành đúng dữ liệu, không có idempotency/reconciliation | Chưa an toàn nếu Step có side effect ngoài transaction | Chưa an toàn khi restart | **Chưa đạt điều kiện** | **Chưa đạt điều kiện** |
+| Middleware M0, single JVM can meet SLA | **Preferred** if thread-safe with sufficient resources | **Preferred** if data splits cleanly by range | Unsuitable if relying on that broker | Unsuitable |
+| Middleware M1, needs more CPU on one node | **Feasible** | **Preferred** when partitions are independent | Limited trials only; close reliability gaps first | Avoid for workloads unsafe to replay |
+| Middleware M2, needs multiple nodes, partitionable data | Capped by single-JVM resources | Capped by single JVM | **Strong candidate** if repository and workers are safe | Choose only if chunk shipping helps and reply path is proven |
+| Middleware M3, input on manager, writer on workers | Does not utilize multi-node workers | Does not utilize multi-node workers | Fits if workers can read assigned slices themselves | **Candidate** if broker chunk transport meets throughput/latency |
+| Middleware M3, independent partitions with large payloads | May lack nodes | May lack nodes | **Usually preferred** since messages only coordinate scopes | Can introduce unnecessary bandwidth/serialization load |
+| Broker suffers long outages while DB is reliable | Usually simpler to operate | Usually simpler to operate | Needs durable queues, long timeouts, tested recovery | Highly sensitive to backlog/chunk replies; reconsider |
+| Strict data accuracy needed without idempotency/reconciliation | Unsafe if Step has non-transactional side effects | Unsafe on restart | **Does not meet prerequisites** | **Does not meet prerequisites** |
 
-**Điểm phân biệt quan trọng:** Remote partitioning vẫn cần độ tin cậy của middleware. Việc mỗi worker có transaction riêng làm giảm lượng payload chuyển qua broker nhưng **không tự chống được mất request, reply hay phân công trùng**. Local partitioning cũng không tự động an toàn nếu reader/writer không thread-safe hoặc partition range chồng lấn.
+**Key distinction:** Remote partitioning still depends on middleware reliability. Giving each worker its own transaction shrinks broker payload size, yet **does not by itself prevent lost requests, lost replies, or duplicate assignments**. Likewise, local partitioning is not automatically safe if readers/writers lack thread safety or partition ranges overlap.
 
-### Luồng quyết định
+### Decision Flow
 
 ```mermaid
 flowchart TD
-    A[Đã đo bottleneck và SLA chưa?] -->|Chưa| B[Đo CPU, DB, I/O, memory, chunk latency]
+    A[Bottleneck and SLA measured?] -->|No| B[Measure CPU, DB, I/O, memory, chunk latency]
     B --> A
-    A -->|Rồi| C{Một JVM/Pod đáp ứng SLA?}
-    C -->|Có| D[Chọn multi-threaded, parallel steps hoặc local partitioning]
-    C -->|Không| E{Dữ liệu chia partition độc lập được?}
-    E -->|Có| F{Broker và repository đạt hard gate?}
-    E -->|Không| G{Cần chuyển chunk từ manager sang worker?}
-    F -->|Có| H[Thử remote partitioning]
-    F -->|Không| I[Cải thiện broker/recovery hoặc thiết kế work leasing khác]
-    G -->|Có| J{Request/reply, dedup, throughput đã test?}
-    G -->|Không| K[Xem lại data model và điểm nghẽn]
-    J -->|Có| L[Thử remote chunking]
-    J -->|Không| I
-    H --> M[Benchmark và fault injection]
+    A -->|Yes| C{Single JVM/Pod meets SLA?}
+    C -->|Yes| D[Choose multi-threaded, parallel steps, or local partitioning]
+    C -->|No| E{Data splittable into independent partitions?}
+    E -->|Yes| F{Broker and repository pass hard gates?}
+    E -->|No| G{Need to ship chunks from manager to workers?}
+    F -->|Yes| H[Trial remote partitioning]
+    F -->|No| I[Improve broker/recovery or design alternative work leasing]
+    G -->|Yes| J{Request/reply, dedup, throughput tested?}
+    G -->|No| K[Revisit data model and bottlenecks]
+    J -->|Yes| L[Trial remote chunking]
+    J -->|No| I
+    H --> M[Benchmark and fault injection]
     L --> M
     D --> M
-    M --> N{Đạt SLA và correctness?}
-    N -->|Có| O[Triển khai có giám sát]
-    N -->|Không| P[Giảm concurrency hoặc đổi mô hình]
+    M --> N{Meets SLA and correctness?}
+    N -->|Yes| O[Deploy with monitoring]
+    N -->|No| P[Lower concurrency or switch model]
     P --> A
 ```
 
-Một giải pháp “work leasing qua database” có thể được xem xét khi không muốn phụ thuộc broker, nhưng đó là **thiết kế điều phối riêng**: phải quản lý atomic claim, lease expiration, fencing token, phân vùng, tránh hai worker xử lý cùng dữ liệu và recovery. Không mặc nhiên coi nó là remote partitioning có sẵn của Spring Batch.
+A "work leasing via database" pattern may be considered when avoiding broker dependencies, yet that is a **custom orchestration design**: it must manage atomic claims, lease expiration, fencing tokens, partitioning, prevention of two workers processing the same data, and recovery. Never treat it as out-of-the-box Spring Batch remote partitioning.
 
-## 5. Tại sao ACK và commit không thể dùng thay nhau?
+## 5. Why ACK and Commit Cannot Substitute for Each Other
 
-Một worker nhận message qua broker rồi thực hiện transaction ở database. Thứ tự ACK và commit quyết định cửa sổ lỗi.
+A worker receives a message from the broker and executes a database transaction. The ordering of ACK vs. commit defines the failure window.
 
-| Thứ tự | Khi crash xảy ra | Rủi ro |
+| Ordering | When a crash occurs | Risk |
 |---|---|---|
-| **ACK trước commit** | Broker coi message đã hoàn thành, DB chưa commit | **Mất công việc** nếu không có nguồn phát lại khác |
-| **Commit rồi ACK** | DB commit thành công, ACK chưa đến broker | Broker có thể **redeliver**; worker cần idempotency |
-| **Commit DB, gửi reply rồi crash** | Broker/manager có thể chưa nhận hoặc chưa ghi trạng thái | Manager chờ, xử lý lại hoặc hiểu thiếu kết quả |
-| **Gửi reply trước commit** | Manager nghĩ xong nhưng DB rollback | Sai trạng thái, có thể bỏ sót |
+| **ACK before commit** | Broker marks message done before DB commits | **Lost work** if no other replay source exists |
+| **Commit then ACK** | DB commit succeeds, ACK never reaches broker | Broker may **redeliver**; worker needs idempotency |
+| **Commit DB, send reply, then crash** | Broker/manager may miss or not persist status | Manager waits, retries, or undercounts results |
+| **Send reply before commit** | Manager thinks work succeeded while DB rolls back | Corrupted state, possible silent skips |
 
-Không có một thứ tự đơn giản nào tạo ra atomic commit xuyên broker và database trong mọi hệ thống. Với thiết kế at-least-once, hướng phổ biến là **commit dữ liệu và dấu vết xử lý bền vững trước khi xác nhận hoàn tất**, sau đó chịu được redelivery bằng idempotency và dedup. Nếu dùng broker transaction/XA hoặc công nghệ stream processing có hỗ trợ transaction, phải đọc kỹ **phạm vi bảo đảm** và kiểm thử với database nghiệp vụ thực.
+No simple ordering yields an atomic commit across both broker and database in all systems. Under at-least-once designs, the common pattern is to **commit business data and durable progress markers before acknowledging completion**, then absorb redeliveries via idempotency and deduplication. If using broker transactions/XA or transactional stream processors, read the **exact guarantee scope** carefully and test against your real business database.
 
-Ví dụ về cửa sổ mất phản hồi:
+Example of a lost-reply window:
 
 ```mermaid
 sequenceDiagram
@@ -147,27 +147,27 @@ sequenceDiagram
     participant Q as Broker
     participant W as Worker
     participant D as Database
-    M->>Q: Gửi partition A
+    M->>Q: Send partition A
     Q->>W: Deliver request A
     W->>D: BEGIN / UPSERT A / COMMIT
-    D-->>W: COMMIT thành công
-    W-xQ: Reply bị mất do lỗi network
-    Note over M,Q: Manager chưa nhận completion
-    M->>Q: Retry A khi timeout
+    D-->>W: COMMIT succeeded
+    W-xQ: Reply lost due to network error
+    Note over M,Q: Manager never receives completion
+    M->>Q: Retry A on timeout
     Q->>W: Redeliver request A
-    W->>D: Kiểm tra workId A đã hoàn thành
-    D-->>W: Trả kết quả cũ, không ghi trùng
+    W->>D: Check workId A already completed
+    D-->>W: Return prior result, skip duplicate write
     W-->>Q: ACK / Reply A
     Q-->>M: Completion A
 ```
 
-Sơ đồ là thiết kế idempotent được mong muốn, không phải hành vi tự động của mọi adapter hoặc worker Spring Batch. Worker phải có cơ chế nhận diện work ID, trạng thái commit và cách phát lại reply phù hợp.
+This diagram shows the desired idempotent design, not automatic behavior of every adapter or Spring Batch worker. Workers must explicitly handle work IDs, commit state tracking, and proper reply re-emission.
 
-## 6. Cách thiết kế idempotency bền vững
+## 6. Designing Durable Idempotency
 
-Để hỗ trợ retry, mỗi đơn vị công việc phải có **khóa định danh ổn định**. Với remote partitioning, ví dụ sử dụng `JobInstance ID + step name + partition name` hoặc key nghiệp vụ tương đương, nhưng phải cân nhắc trường hợp cùng partition được phép có nhiều lần chạy hợp lệ. Với remote chunking, cần định danh chunk/request từ protocol và idempotency ở **từng hiệu ứng nghiệp vụ** nếu message chứa nhiều item.
+To support retries, every unit of work needs a **stable identifier**. In remote partitioning, you might combine `JobInstance ID + step name + partition name` or an equivalent business key, while accounting for legitimate multiple executions of a partition if allowed. In remote chunking, derive chunk/request identity from the protocol and enforce idempotency on **each individual business effect** if a message carries multiple items.
 
-Ví dụ bảng kết quả đã áp dụng của một worker PostgreSQL:
+Example applied-work table on a PostgreSQL worker:
 
 ```sql
 CREATE TABLE processed_work (
@@ -177,7 +177,7 @@ CREATE TABLE processed_work (
 );
 ```
 
-Phác thảo xử lý trong **một local transaction**:
+Processing sketch inside **a single local transaction**:
 
 ```sql
 BEGIN;
@@ -186,324 +186,324 @@ INSERT INTO processed_work (work_id, business_key)
 VALUES (:work_id, :business_key)
 ON CONFLICT (work_id) DO NOTHING;
 
--- CHỈ chạy business UPDATE/INSERT khi lượt INSERT ở trên
--- thật sự tạo dòng mới. Nếu work_id đã tồn tại,
--- đọc trạng thái đã commit và bỏ qua hoặc trả kết quả cũ.
+-- ONLY execute the business UPDATE/INSERT when the INSERT above
+-- actually created a new row. If work_id already exists,
+-- read the committed state and skip or return the prior outcome.
 
 COMMIT;
 ```
 
-Ở đây, `:work_id` và `:business_key` là bind parameters. **Đoạn SQL trên cố ý là pseudocode giao dịch**; nếu luôn chạy câu lệnh update bất kể insert có tạo dòng mới hay không, nó **không chống trùng**. Trong ứng dụng thật phải kiểm tra số dòng affected hoặc dùng cơ chế `INSERT ... RETURNING`, cùng isolation/locking phù hợp, và thực hiện business update trong chính transaction đó.
+Here `:work_id` and `:business_key` are bind parameters. **The SQL above is intentionally transactional pseudocode**; blindly running the business update regardless of whether the insert created a row **does not prevent duplicates**. Real code must check affected row count or use `INSERT ... RETURNING`, with proper isolation/locking, and execute the business update within that exact transaction.
 
-Một số điều kiện khác:
+Additional requirements:
 
-- Unique key phải trỏ đúng **hiệu ứng nghiệp vụ** cần có đúng một lần. Nếu dùng ID ngẫu nhiên mới cho mỗi retry, cơ chế chống trùng vô hiệu.
-- Với payment/API bên ngoài, idempotency chỉ nằm trong DB của worker là chưa đủ nếu remote đã xử lý rồi worker chết trước khi lưu dấu. Cần **remote idempotency key**, outbox hoặc khả năng truy vấn/đối soát trạng thái.
-- Với các thao tác không idempotent, phải định nghĩa compensation hoặc quy trình xét duyệt trước khi tự động retry.
-- Cần lưu kết quả hoặc checksum thích hợp để phát hiện cùng work ID nhưng payload thay đổi giữa các lần chạy.
-- Cần chính sách retention cho bảng dedup ít nhất tương xứng với **cửa sổ replay có thể xảy ra**; xóa dấu xử lý trước khi message được phát lại có thể tạo duplicate muộn.
+- The unique key must identify the exact **business effect** intended to occur once. Generating a fresh random ID per retry renders deduplication useless.
+- For payments or external APIs, worker-DB idempotency alone is insufficient if the remote service executes before the worker crashes prior to recording its marker. Use a **remote idempotency key**, outbox, or status lookup/reconciliation.
+- For non-idempotent operations, define compensation or manual review procedures before enabling automatic retries.
+- Store results or checksums to catch cases where the same work ID arrives with a modified payload across runs.
+- Retain deduplication rows at least as long as the **maximum possible replay window**; purging markers before a message redelivers creates late duplicates.
 
-**Không mở transaction DB qua thời gian chờ broker/network.** Ghi nhận kết quả trong transaction ngắn, commit rồi mới xác nhận/gửi reply theo thiết kế. Nếu cần phát message gắn với thay đổi DB, cân nhắc transactional outbox; outbox cũng thường có khả năng phát lại nên consumer vẫn phải idempotent.
+**Never hold DB transactions open across broker/network waits.** Persist outcomes in a short transaction, commit, and only then ACK/send replies per design. When emitting messages alongside DB mutations, evaluate a transactional outbox; outbox relays can also redeliver, so consumers must remain idempotent.
 
-## 7. Những tình huống lỗi cần tính vào ma trận
+## 7. Failure Scenarios to Include in the Matrix
 
-| Tình huống | Dấu hiệu quan sát | Phản ứng/recovery cần được thử |
+| Scenario | Observable symptom | Recovery / response to test |
 |---|---|---|
-| Publisher crash **trước** broker xác nhận | Không rõ request đã được lưu hay chưa | Retry theo stable request ID, không tạo partition trùng |
-| Broker nhận nhưng crash trước khi ghi bền | Message mất khi thiết lập durability sai | Test persistent publish, confirms, replica/quorum |
-| Worker crash trước khi commit DB | Request được nhận nhưng dữ liệu chưa commit | Redelivery và rollback đúng, checkpoint không nhảy sai |
-| Worker crash sau commit, trước ACK | Database đã thay đổi, message có thể phát lại | Idempotency/dedup hoặc truy vấn trạng thái theo work ID |
-| Reply thất lạc | Manager `STARTED`/`STOPPING` lâu, worker có thể đã xong | Query JobRepository/work status, replay reply/timeout hợp lệ |
-| Broker partition hoặc network split | Manager/worker không nhìn thấy nhau, có retry trễ | Deadline, fencing/lease nếu có, xác minh owner trước khi chạy lại |
-| Poison message | Một request lỗi mãi, retry liên tục | Bounded retry, DLQ, phân loại lỗi và replay có kiểm soát |
-| Queue backlog lớn | Job duration tăng, broker disk/memory pressure | Backpressure, giới hạn in-flight, tăng worker khi downstream còn capacity |
-| Trộn worker cũ/mới trong rollout | Không deserialize được payload, header correlation mất | Version contract, drain/blue-green, thử payload cũ |
-| JobRepository tạm mất | Worker có thể đã commit nhưng metadata chưa cập nhật | Giám sát repository, restart có đối soát, không sửa status mù quáng |
+| Publisher crashes **before** broker confirm | Unclear whether request was persisted | Retry with stable request ID; avoid duplicate partitions |
+| Broker receives then crashes before durable flush | Messages vanish when durability is misconfigured | Test persistent publish, confirms, replicas/quorum |
+| Worker crashes before DB commit | Request received yet data uncommitted | Clean rollback and redelivery; checkpoint does not advance |
+| Worker crashes after commit, before ACK | DB mutated; message may redeliver | Idempotency/dedup or status lookup by work ID |
+| Lost reply | Manager stays `STARTED`/`STOPPING` while worker may be done | Query `JobRepository`/work status; replay reply or timeout properly |
+| Broker partition or network split | Manager/worker lose sight of each other; delayed retries | Deadlines, fencing/leases if available, verify owner before rerun |
+| Poison message | One request fails forever, looping retries | Bounded retries, DLQ, error classification, controlled replay |
+| Large queue backlog | Job duration climbs; broker disk/memory pressure | Backpressure, in-flight caps, add workers if downstream has headroom |
+| Mixed old/new workers in rollout | Payload deserialization errors, lost correlation headers | Version contracts, drain/blue-green, test old payload fixtures |
+| `JobRepository` brief outage | Worker may have committed while metadata missed update | Monitor repository, restart with reconciliation, never force status blindly |
 
-### Cẩn thận với liveness và trạng thái `STARTED`
+### Be Careful with Liveness and `STARTED` Status
 
-Sau sự cố, metadata `BATCH_JOB_EXECUTION.STATUS='STARTED'` có thể vẫn tồn tại dù manager/worker cũ đã chết. Không tự đổi status sang `FAILED` rồi chạy lại khi chưa xác minh rõ các worker cũ, transaction, message in-flight và side effect. Với remote partitioning, cần kiểm tra **từng StepExecution**. Với remote chunking, kiểm tra cả message chưa ACK và reply chưa được gom.
+After an outage, `BATCH_JOB_EXECUTION.STATUS='STARTED'` may remain in metadata even though the old manager or worker is dead. Never flip status to `FAILED` and rerun without verifying old workers, active transactions, in-flight messages, and side effects. In remote partitioning, inspect **each `StepExecution`**. In remote chunking, check unacked messages and uncollected replies as well.
 
-Stop một Job qua `JobOperator.stop(executionId)` là **yêu cầu bất đồng bộ**, không bảo đảm mọi worker đã ngừng ngay lập tức. Nếu hệ thống đang mất broker, manager có thể chưa truyền được tín hiệu dừng. Quy trình restart phải có bằng chứng rằng không còn executor xử lý cùng work ID.
+Stopping a Job via `JobOperator.stop(executionId)` is an **asynchronous request** and does not guarantee every worker halts immediately. During a broker outage, the manager may fail to deliver the stop signal at all. Restart procedures must prove no stale executor is still processing the same work ID.
 
-## 8. Ma trận failure mode theo kiểu middleware
+## 8. Failure-Mode Matrix by Middleware Type
 
-Tên sản phẩm không tự quyết định reliability; đánh giá dưới đây chỉ chỉ ra **điểm cần kiểm tra** khi triển khai:
+Product names do not automatically grant reliability; the matrix below flags **what to verify** when deploying:
 
-| Middleware | Điều kiện để dùng an toàn | Những điều dễ bỏ sót |
+| Middleware | Conditions for safe use | Commonly overlooked pitfalls |
 |---|---|---|
-| **RabbitMQ/AMQP** | Durable/quorum queue hoặc cơ chế HA phù hợp, persistent message, publisher confirm, consumer manual ack, dead-letter/retry policy | Queue bền nhưng message không persistent; ACK trước commit; requeue vô hạn; TTL/DLQ khiến request thất lạc với manager |
-| **Kafka** | Replication/producer acks, offset commit theo checkpoint, retention đủ dài, partition key/order đã xác định, retry và DLQ phù hợp | Offset commit trước khi DB commit; lag quá retention; Kafka transaction không bao phủ DB/API ngoài |
-| **JMS provider** | Persistent delivery, transaction/ack session phù hợp, failover và redelivery có bằng chứng, correlation headers nhất quán | Mất JMS header mapping ở adapter, rollback/redelivery khác giữa provider, selector/reply destination sai |
-| **In-memory channel** | Chỉ dùng nội bộ một process khi có thể chấp nhận mất in-flight message lúc process crash | Không có durability xuyên restart; không thay broker phân tán |
-| **HTTP request/reply tự xây** | Request ID bền vững, timeout, retry, idempotency, tracking completion và queue/work store riêng | HTTP 200/timeout không đại diện commit nghiệp vụ, không có cơ chế giao việc bền vững mặc định |
+| **RabbitMQ/AMQP** | Durable/quorum queues or suitable HA, persistent messages, publisher confirms, manual consumer ACKs, DLQ/retry policies | Durable queue with non-persistent messages; ACK before commit; infinite requeue; TTL/DLQ dropping requests silently from manager |
+| **Kafka** | Replication/producer acks, checkpoint-aligned offset commits, ample retention, clear partition key/ordering, retries and DLQ | Committing offsets before DB commit; lag exceeding retention; Kafka transactions do not cover external DBs/APIs |
+| **JMS provider** | Persistent delivery, proper transaction/ack sessions, proven failover/redelivery, consistent correlation headers | Adapter dropping JMS header mappings; rollback/redelivery differences across providers; bad selectors/reply destinations |
+| **In-memory channel** | Strictly single-process use when losing in-flight messages on crash is acceptable | Zero durability across restarts; never substitutes for a distributed broker |
+| **Custom HTTP request/reply** | Durable request IDs, timeouts, retries, idempotency, completion tracking, dedicated work store | HTTP 200/timeout does not equal business commit; no durable work dispatch out of the box |
 
-Với Spring Integration, cần kiểm tra **header mapping**: `correlationId`, `sequenceNumber`, `sequenceSize` hoặc các header của protocol phải tồn tại ở cả hai phía broker. Khi nâng phiên bản adapter/JMS, có thể xuất hiện lỗi aggregator không ghép reply dù worker đã hoàn thành. Do đó test trực tiếp channel trong một JVM chưa đủ để phê duyệt remote chunking hoặc remote partitioning.
+With Spring Integration, verify **header mapping**: `correlationId`, `sequenceNumber`, `sequenceSize`, and protocol headers must survive both sides of the broker. Upgrading an adapter or JMS client can break reply aggregators even when workers finish cleanly. Thus, in-JVM channel tests never suffice to approve remote chunking or remote partitioning.
 
-Chỉ định nghĩa lựa chọn khi có **độ tin cậy của cấu hình đang sử dụng**, không chỉ “broker này nổi tiếng là bền vững”. Một broker không có replica hoặc disk đầy có thể đáng tin cậy thấp hơn một hệ thống tưởng như đơn giản nhưng được vận hành và diễn tập chặt chẽ.
+Base decisions on **verified reliability of your actual configuration**, never on "this broker is famous for durability." A broker without replicas or with a full disk can be less reliable than a simpler setup operated and drilled rigorously.
 
-## 9. Chấm điểm có trọng số sau khi vượt các điều kiện bắt buộc
+## 9. Weighted Scoring After Passing Mandatory Gates
 
-Không nên chọn hệ thống phân tán chỉ vì bảng ưu nhược điểm mang tính định tính. Sau khi ứng viên vượt các *hard gate* ở mục 3, có thể dùng bảng chấm điểm từ **0 đến 5** theo kết quả benchmark và fault injection. Mức 5 biểu thị đáp ứng tốt hơn yêu cầu cụ thể, không phải “phương án hoàn hảo”.
+Do not pick a distributed architecture from qualitative pros/cons lists alone. Once candidates pass the *hard gates* in Section 3, score them from **0 to 5** using benchmark and fault-injection results. A 5 means meeting a specific requirement better, not "perfection."
 
-Ví dụ một doanh nghiệp cần xử lý dữ liệu trên nhiều node, đã đo rằng một JVM không đạt SLA, đồng thời có broker đạt M3:
+Example: an organization must process data across multiple nodes, has measured that one JVM misses SLA, and operates an M3 broker:
 
-| Tiêu chí | Trọng số | Local partitioning (điểm) | Remote partitioning (điểm) |
+| Criterion | Weight | Local partitioning (score) | Remote partitioning (score) |
 |---|---:|---:|---:|
-| Throughput đáp ứng SLA | 25% | 2 | 5 |
-| Recoverability và tính đúng dữ liệu | 30% | 4 | 5 |
-| Dễ vận hành/runbook | 15% | 5 | 3 |
-| Số phụ thuộc hạ tầng và độ ổn định | 20% | 5 | 3 |
-| Độ linh hoạt khi cần tăng worker | 10% | 4 | 5 |
-| **Điểm có trọng số** | **100%** | **3,85/5** | **4,30/5** |
+| Throughput meets SLA | 25% | 2 | 5 |
+| Recoverability and data accuracy | 30% | 4 | 5 |
+| Ease of operations / runbooks | 15% | 5 | 3 |
+| Infrastructure dependencies & stability | 20% | 5 | 3 |
+| Flexibility to scale workers | 10% | 4 | 5 |
+| **Weighted score** | **100%** | **3.85/5** | **4.30/5** |
 
-Phép tính:
+Calculation:
 
 ```text
 Score = Σ(weight_i × score_i)
 
-Local  = 0,25×2 + 0,30×4 + 0,15×5 + 0,20×5 + 0,10×4
-       = 3,85
+Local  = 0.25×2 + 0.30×4 + 0.15×5 + 0.20×5 + 0.10×4
+       = 3.85
 
-Remote = 0,25×5 + 0,30×5 + 0,15×3 + 0,20×3 + 0,10×5
-       = 4,30
+Remote = 0.25×5 + 0.30×5 + 0.15×3 + 0.20×3 + 0.10×5
+       = 4.30
 ```
 
-**Diễn giải đúng:** Trong tình huống giả định, remote partitioning được chọn để thử production vì vượt điều kiện bắt buộc và có tổng điểm cao hơn. Nếu broker thực tế chỉ đạt M0, remote partitioning **bị loại trước khi chấm điểm**, dù các mục throughput dự kiến cao. Trọng số phải xuất phát từ mục tiêu nghiệp vụ; một hệ thống thanh toán cần trọng số correctness/recoverability lớn hơn một pipeline thử nghiệm có thể chạy lại từ đầu.
+**Correct interpretation:** In this hypothetical scenario, remote partitioning is selected for production trials because it passed all mandatory gates and scored higher. If the actual broker only reached M0, remote partitioning is **disqualified before scoring**, regardless of projected throughput. Weights must reflect business priorities; a payment system weights correctness/recoverability much higher than a re-runnable experimental pipeline.
 
-Không tự chấm điểm độ tin cậy bằng “có cấu hình retry”. Các mức điểm phải có bằng chứng: log chaos test, thời gian phục hồi thực tế, tỷ lệ duplicate, data reconciliation và năng lực đội vận hành.
+Never self-score reliability as high merely because "retries are configured." Scores require evidence: chaos test logs, measured recovery times, duplicate rates, data reconciliations, and operational readiness.
 
-### Phải tính cả chi phí điều hành
+### Always Factor In Operational Cost
 
-Remote partitioning/chunking cần quan sát broker, manager, worker, `JobRepository`, database, message schema và hoạt động của từng deployment. Nếu chỉ một nhóm nhỏ vận hành, độ phức tạp này có thể vượt lợi ích throughput. Có thể chấp nhận Job chạy dài hơn đôi chút nhưng đơn giản, restart được và đáp ứng SLA.
+Remote partitioning/chunking requires observing the broker, manager, workers, `JobRepository`, database, message schemas, and every deployment. For a small operations team, that complexity can outweigh throughput gains. Accepting a slightly longer runtime that stays simple, restartable, and within SLA is often the smarter call.
 
-## 10. Ví dụ sizing để thấy ảnh hưởng của middleware
+## 10. Sizing Example Showing Middleware Impact
 
-Một Job phải xử lý **24 triệu bản ghi trong 4 giờ**, mỗi remote partition worker đạt khoảng **250 item/giây** trên dữ liệu đại diện. Database có hạn mức kết nối và broker có giới hạn message throughput.
+A Job must process **24 million records within 4 hours**, and each remote partition worker achieves ~**250 items/second** on representative data. The database caps connections and the broker caps message throughput.
 
-Thông lượng tối thiểu:
+Minimum required rate:
 
 ```text
-24.000.000 / (4 × 60 × 60) ≈ 1.667 item/giây
+24,000,000 / (4 × 60 × 60) ≈ 1,667 items/second
 
-Số worker lý thuyết = ceil(1.667 / 250) = 7 worker
-Nếu thử 9 worker  → công suất lý thuyết = 9 × 250 = 2.250 item/giây
+Theoretical worker count = ceil(1,667 / 250) = 7 workers
+Testing 9 workers → theoretical capacity = 9 × 250 = 2,250 items/second
 ```
 
-Đây **chỉ là ước lượng tuyến tính**. Nếu 9 worker tạo lock contention, bị CPU throttling hoặc tăng độ trễ API, throughput thực có thể thấp hơn 7 worker. Nếu mỗi worker cấu hình pool 10 connection, tổng tối đa cấu hình riêng của nhóm đã là **90 kết nối**, chưa tính manager và ứng dụng khác. Phải đo số kết nối active/pending thực tế.
+This is **strictly a linear estimate**. If 9 workers trigger lock contention, CPU throttling, or higher API latency, real throughput can fall below 7 workers. If each worker configures a 10-connection pool, worker pool ceiling alone reaches **90 connections**, before counting the manager and other apps. Measure live active/pending connections.
 
-So sánh lượng dữ liệu qua middleware:
+Comparing data crossing middleware:
 
-**Remote partitioning:** Manager thường phát request điều phối partition; worker tự đọc phần dữ liệu của mình từ nguồn chung. Nếu chỉ gửi partition bounds, metadata có thể nhỏ hơn rất nhiều payload 24 triệu item. Tuy nhiên, số lượng partition có thể lớn hơn số worker: ví dụ 90 partition được phân cho 9 worker nhằm cân bằng dữ liệu skew, với điều kiện định danh và checkpoint luôn ổn định khi restart.
+**Remote partitioning:** The manager typically sends partition coordination requests; workers read their own slices from the shared source. Sending only partition bounds keeps metadata tiny compared to shipping 24 million items. Partition count can exceed worker count—for example, 90 partitions across 9 workers to smooth skew—provided partition identities and checkpoints stay fixed across restarts.
 
-**Remote chunking:** Giả sử một chunk chứa 500 item, payload đã serialize trung bình 2 KiB/item, chưa kể header/overhead:
+**Remote chunking:** Suppose each chunk holds 500 items with an average serialized size of 2 KiB/item, excluding headers/overhead:
 
 ```text
-24.000.000 / 500 = 48.000 chunk requests
-500 × 2 KiB ≈ 1.000 KiB payload mỗi request (~0,98 MiB)
-48.000 × 1.000 KiB ≈ 45,8 GiB request payload một lượt
-Nếu duy trì 1.667 item/giây:
-1.667 × 2 KiB ≈ 3,26 MiB/giây dữ liệu request thuần
+24,000,000 / 500 = 48,000 chunk requests
+500 × 2 KiB ≈ 1,000 KiB payload per request (~0.98 MiB)
+48,000 × 1,000 KiB ≈ 45.8 GiB one-way request payload
+To sustain 1,667 items/second:
+1,667 × 2 KiB ≈ 3.26 MiB/second raw request data
 ```
 
-Tổng truyền thực tế còn có framing, metadata, request/reply, replica traffic, retry và serialization overhead. Dung lượng này chưa nói broker đủ tải hay không: phải đo **message size limit, disk/network throughput, độ trễ publish→consume→reply, batch size và số in-flight chunk**. Nếu một item chứa object lớn, remote chunking có thể chuyển dữ liệu nhiều lần không cần thiết so với remote partitioning.
+Actual traffic also includes framing, metadata, requests/replies, replica traffic, retries, and serialization overhead. These numbers alone do not prove the broker can keep up: measure **max message limits, disk/network throughput, publish→consume→reply latency, batch sizes, and in-flight chunks**. When items contain large objects, remote chunking can move the same data needlessly compared to remote partitioning.
 
-### Một phép tính trực giác về xác suất lỗi
+### An Intuitive Probability Check on Failures
 
-Giả sử *để minh họa* mỗi message có xác suất độc lập `p = 0,00001` bị mất hoặc cần xử lý sự cố không tự phục hồi. Sau 100.000 message, xác suất gặp **ít nhất một** trường hợp là:
+Suppose *for illustration* each message has an independent `p = 0.00001` chance of being lost or hitting an unrecovered failure. Over 100,000 messages, the probability of seeing **at least one** such event is:
 
 ```text
-P(ít nhất 1 lỗi) = 1 - (1 - p)^N
-                 = 1 - (1 - 0,00001)^100.000
-                 ≈ 63,2%
+P(at least 1 failure) = 1 - (1 - p)^N
+                      = 1 - (1 - 0.00001)^100,000
+                      ≈ 63.2%
 ```
 
-Đây **không phải** ước tính độ tin cậy của một broker cụ thể. Lỗi thực tế có tương quan, nhiều lớp retry che được lỗi tạm thời và không phải mọi request đều có cùng rủi ro. Ví dụ chỉ giúp thấy rằng ngay cả tỷ lệ lỗi thấp cũng có thể gây nhiều incident ở workload có rất nhiều message. Vì thế remote chunking cần kiểm chứng redelivery và dedup nghiêm ngặt khi số chunk lớn.
+This is **not** a reliability estimate for any specific broker. Real faults correlate, retries mask transient glitches, and requests carry unequal risk. The calculation simply shows why even tiny error rates produce frequent incidents at high message counts—making rigorous redelivery and deduplication checks essential for high-chunk remote chunking.
 
-## 11. Thiết kế backpressure để broker không biến thành nút thắt
+## 11. Designing Backpressure So the Broker Never Becomes a Bottleneck
 
-Giả sử manager có thể đọc và gửi 20.000 item/giây nhưng tất cả worker chỉ ghi ổn định 8.000 item/giây. Nếu không giới hạn tốc độ phát, queue sẽ tăng khoảng 12.000 item/giây, có thể lấp đầy disk/buffer và làm Job thiếu khả năng phục hồi.
+Suppose the manager reads and emits 20,000 items/second while all workers combined write only 8,000 items/second steadily. Without dispatch limits, the queue grows by ~12,000 items/second, risking disk/buffer exhaustion and unrecoverable jobs.
 
-Các biện pháp:
+Countermeasures:
 
-- **Giới hạn in-flight:** manager không phát vô hạn request đang chờ reply. Dùng giới hạn concurrency/queue và lưu trạng thái của công việc đang chờ.
-- **Điều tiết consumer:** thiết lập prefetch, consumer concurrency hoặc poll batch phù hợp; không để một consumer giữ hàng nghìn message mà chưa commit.
-- **Giới hạn kích thước payload:** tránh chunk lớn vượt max message size hoặc làm một retry lãng phí thời gian.
-- **Bảo vệ downstream:** tổng worker × số transaction DB/HTTP request đồng thời phải nằm trong ngưỡng đo được.
-- **Retry có backoff:** không requeue lập tức một poison message vô hạn làm các request bình thường đói tài nguyên.
-- **Theo dõi queue age:** queue depth một mình không đủ; backlog 1.000 message có thể bình thường ở một hệ thống và gây trễ SLA ở hệ khác.
-- **Giữ metadata bền vững:** khi dừng/rollout, cần biết các request nào đã giao, đã hoàn tất, đã timeout và có thể phát lại.
+- **Cap in-flight work:** never let the manager fire unbounded un-replied requests. Enforce concurrency/queue caps and track pending work state.
+- **Throttle consumers:** size prefetch, consumer concurrency, and poll batches sensibly; never let one consumer hoard thousands of uncommitted messages.
+- **Bound payload size:** prevent oversized chunks from hitting max message limits or making retries expensive.
+- **Protect downstream:** `total workers × concurrent DB transactions or HTTP calls` must stay within measured thresholds.
+- **Retry with backoff:** never immediately requeue a poison message in an infinite loop starving healthy traffic.
+- **Watch queue age:** queue depth alone misleads; a 1,000-message backlog might be normal in one system and an SLA breach in another.
+- **Persist metadata:** on stop/rollout, know exactly which requests were sent, completed, timed out, and eligible for replay.
 
-Trong remote chunking, nếu worker xử lý nhanh nhưng reply aggregator của manager chậm, request vẫn có thể tích tụ dù broker request queue đã rỗng. Do đó phải quan sát **cả đường request lẫn reply**.
+In remote chunking, if workers finish fast while the manager's reply aggregator lags, requests can still pile up or stall even when the request queue looks empty. Always monitor **both request and reply paths**.
 
-## 12. Chiến lược nâng cấp middleware và worker
+## 12. Middleware and Worker Upgrade Strategy
 
-Tính tương thích của manager/worker là một phần của độ tin cậy. Có thể sử dụng broker HA nhưng vẫn làm mất các reply khi nâng thư viện Spring Integration khiến header correlation không được map đầy đủ.
+Manager/worker compatibility is part of reliability. Even an HA broker can lose replies if a Spring Integration library upgrade breaks correlation header mapping.
 
-Một trình tự phát hành có thể dùng:
+A practical release sequence:
 
-1. Xác định version thực tế của Spring Batch, Spring Integration, broker adapter và serializer ở manager và **từng worker image**.
-2. Thu thập danh sách JobInstance đang chạy, partition chưa hoàn tất và message tồn đọng trước khi phát hành.
-3. Thử message fixture của bản cũ với worker/manager bản mới. Kiểm tra payload, header, correlation, ack, lỗi và retry.
-4. Với các thay đổi lớn về protocol/schema, **drain workflow cũ** rồi triển khai đồng bộ; hoặc blue-green với queue/consumer group/metadata tách bạch khi kiến trúc cho phép.
-5. Nếu bắt buộc chạy chung phiên bản cũ và mới trong rolling deployment, chỉ cho phép sau khi thử contract hai chiều và đảm bảo cả hai cùng hiểu message đang nằm trong broker.
-6. Khởi động canary với số partition/chunk giới hạn, theo dõi backlog, unmatched reply, duplicate, throughput, database lock và JobRepository.
-7. Chuẩn bị rollback cho **message, serializer và metadata**, không chỉ rollback container image.
+1. Inventory exact versions of Spring Batch, Spring Integration, broker adapters, and serializers on the manager and **every worker image**.
+2. List running `JobInstance`s, incomplete partitions, and queued messages before deploying.
+3. Test old-version message fixtures against new workers and managers—verifying payloads, headers, correlation, ACKs, errors, and retries.
+4. For breaking protocol/schema changes, **drain existing workflows** before upgrading together, or isolate via blue-green queues/consumer groups/metadata where supported.
+5. If old and new versions must coexist during a rolling deploy, permit it only after bidirectional contract tests confirm both versions understand in-flight broker messages.
+6. Run a canary with bounded partitions/chunks while monitoring backlog, unmatched replies, duplicates, throughput, DB locks, and `JobRepository`.
+7. Maintain rollback readiness for **messages, serializers, and metadata**, not merely container images.
 
-### Kiểm soát partition identity khi thay số worker
+### Guarding Partition Identity When Changing Worker Counts
 
-Một JobInstance đang chạy dở với 8 partition không nên được phân lại thành 32 range chồng lên dữ liệu cũ chỉ vì deployment mới có thêm Pod. Phải bảo toàn partition name/range đã lưu, hoặc hoàn tất/đối soát trước khi thay thuật toán partition. Tăng **số worker phục vụ** các partition đang có có thể phù hợp hơn thay danh tính của chúng.
+An active `JobInstance` halfway through 8 partitions must not be re-sliced into 32 overlapping ranges simply because a new deploy added Pods. Preserve stored partition names and ranges, or finish and reconcile before changing partitioning logic. Scaling **how many workers serve** existing partitions is safer than mutating partition identities.
 
-### Không đồng nhất restart của Kubernetes với restart của Spring Batch
+### Never Equate Kubernetes Restarts with Spring Batch Restarts
 
-Kubernetes có thể tạo Pod mới sau sự cố, nhưng Pod mới không tự động resume đúng `JobExecution`. Muốn khôi phục đúng cần xác định JobParameters định danh, trạng thái repository, execution đang dở và những phần việc đã commit. Với JobRepository còn `STARTED` do crash, cần một runbook xác minh old worker đã chết, side effects và metadata trước khi cho chạy lại; thay `run.id` để tạo JobInstance mới có thể nhân đôi dữ liệu.
+Kubernetes may spin up a new Pod after a crash, yet the new Pod does not automatically resume the right `JobExecution`. Proper recovery requires identifying `JobParameters`, repository state, in-flight executions, and committed work. When `JobRepository` still shows `STARTED` after a crash, follow a runbook verifying old workers are dead, checking side effects, and inspecting metadata before restarting; changing `run.id` to mint a new `JobInstance` risks duplicating data.
 
-## 13. Bộ kiểm thử độ tin cậy tối thiểu trước production
+## 13. Minimum Pre-Production Reliability Test Suite
 
-**Đừng chỉ chạy integration test bằng channel trong memory.** Test nên đi qua chính broker, adapter, serializer, JobRepository và database mà hệ thống định dùng. Testcontainers hoặc môi trường staging có cấu hình gần production có thể hỗ trợ, nhưng một container broker đơn lẻ không chứng minh failover của cluster HA.
+**Never rely solely on in-memory channel integration tests.** Tests should exercise the exact broker, adapter, serializer, `JobRepository`, and database planned for production. Testcontainers or production-like staging helps, though a single-container broker never proves HA cluster failover.
 
-| Kịch bản fault injection | Cách tạo lỗi (staging) | Điều kiện PASS |
+| Fault injection scenario | How to trigger (staging) | PASS criteria |
 |---|---|---|
-| Manager chết sau khi publish | Kill manager giữa request và phản hồi | Không mất partition/chunk; restart đúng JobInstance và không ghi trùng |
-| Worker chết trước DB commit | Kill worker trong transaction | Transaction rollback/không tạo dữ liệu bán phần; request được xử lý lại |
-| Worker chết sau commit trước ACK | Tiêm lỗi đúng ranh giới | Redelivery không nhân đôi side effect |
-| Reply thất lạc | Chặn reply channel hoặc làm mất consumer reply | Manager không đánh dấu hoàn tất sai; có recovery khi worker đã commit |
-| Broker mất một node | Failover node có kiểm soát | Request đã xác nhận không mất ngoài ngưỡng đã công bố; hệ thống phục hồi trong RTO |
-| Broker restart | Dừng/khởi động theo kịch bản | Message durable còn nguyên và được xử lý lại hợp lệ |
-| Poison message | Payload sai schema hoặc lỗi nghiệp vụ cố định | Bounded retry, DLQ/incident, không block cả queue |
-| Thêm worker khi đang chạy | Scale 2→4→8 worker | Không phân công trùng, throughput/lag phù hợp với DB và broker |
-| Manager cũ + worker mới | Chạy contract test theo ma trận version | Request/reply, headers, checkpoint và error path còn hợp lệ |
-| Thiếu DB hoặc JobRepository | Tạm ngắt repository | Không tự đánh dấu success giả; recovery nhất quán sau khi repository quay lại |
-| API bên ngoài timeout sau khi thành công | Server xử lý rồi bỏ response | Retry với cùng idempotency key, kết quả nghiệp vụ chỉ xảy ra một lần |
+| Manager dies after publishing | Kill manager between request and reply | Zero lost partitions/chunks; exact `JobInstance` restarts without duplicates |
+| Worker dies before DB commit | Kill worker mid-transaction | Transaction rolls back cleanly with zero partial data; request reprocessed |
+| Worker dies after commit, before ACK | Inject failure at the boundary | Redelivery produces zero duplicate side effects |
+| Lost reply | Block reply channel or drop reply consumer | Manager never marks false completion; recovers cleanly when worker already committed |
+| Broker loses one node | Controlled node failover | Confirmed requests stay within declared loss bounds; system recovers within RTO |
+| Broker restart | Planned stop/start | Durable messages survive intact and process cleanly |
+| Poison message | Malformed payload or deterministic business error | Bounded retry, DLQ/incident alert, healthy queue continues flowing |
+| Add workers mid-run | Scale 2→4→8 workers | Zero duplicate assignments; throughput/lag match DB and broker limits |
+| Old manager + new worker | Version-matrix contract tests | Requests/replies, headers, checkpoints, and error paths remain valid |
+| DB or `JobRepository` outage | Briefly cut repository connectivity | No false success reported; consistent recovery once repository returns |
+| External API times out after success | Server executes then drops response | Retry with same idempotency key produces business effect exactly once |
 
-Sau mỗi test, đối soát **key nghiệp vụ đầu vào với đầu ra** và `StepExecution`/`ExecutionContext`, không dừng ở việc Pod `Running` hoặc Job `COMPLETED`. Nếu dùng API không hỗ trợ idempotency, phải có khả năng tra cứu và đối soát hoặc quy trình xử lý thủ công trước replay.
+After every test, reconcile **input vs. output business keys** alongside `StepExecution`/`ExecutionContext`, rather than stopping at `Pod Running` or `Job COMPLETED`. When using APIs without idempotency support, ensure status lookup and reconciliation or manual handling exist before enabling replays.
 
-### Mẫu tiêu chí chấp nhận
+### Sample Acceptance Criteria
 
 ```text
-Giới hạn lỗi dữ liệu hợp lệ: 0 bản ghi thiếu hoặc trùng theo business key
-Tỷ lệ message chưa xác định trạng thái sau recovery: 0
-RTO cho worker crash: <= 10 phút (ví dụ)
-RTO cho broker failover: <= 5 phút (ví dụ)
-Backlog drain: hoàn tất trước SLA ban đêm
-Thời gian chờ một message: có deadline và cơ chế xử lý quá hạn
+Valid data error budget: 0 missing or duplicate records by business key
+Messages in indeterminate state after recovery: 0
+RTO for worker crash: <= 10 minutes (example)
+RTO for broker failover: <= 5 minutes (example)
+Backlog drain: completes ahead of nightly SLA
+Single-message wait time: bounded deadline with timeout handling
 ```
 
-Các RTO ở trên chỉ là **ví dụ để nhóm tự điền từ yêu cầu kinh doanh**. Không tuyên bố đạt RPO=0 hoặc exactly-once khi chưa có bằng chứng từ thử nghiệm và đối soát đầy đủ.
+These RTO numbers are **illustrative placeholders for your team to fill from business requirements**. Never claim RPO=0 or exactly-once without end-to-end fault testing and reconciliation proof.
 
-## 14. Bốn tình huống ra quyết định
+## 14. Four Decision Scenarios
 
-### Tình huống A: Broker chưa có HA, một Pod đủ SLA
+### Scenario A: Broker Lacks HA, One Pod Meets SLA
 
-Nhóm đang chạy 4 triệu bản ghi mỗi đêm. Một Pod với 8 thread xử lý hết trong 70 phút, SLA cho phép 120 phút. Broker hiện tại chỉ chạy một instance, queue cấu hình in-memory và chưa có thử nghiệm restart.
+A team processes 4 million records nightly. One Pod with 8 threads finishes in 70 minutes against a 120-minute SLA. The current broker runs single-instance with in-memory queues and zero restart testing.
 
-**Quyết định:** Ưu tiên giữ processing trong một JVM và tối ưu reader/writer, transaction, executor hoặc local partitioning nếu cần. Đo CPU, I/O và connection pool để bảo đảm chạy ổn định. Chưa có lý do đủ mạnh để chuyển dữ liệu sang remote chunking và chịu thêm failure mode message.
+**Decision:** Keep processing inside one JVM and optimize readers/writers, transactions, executors, or local partitioning if needed. Measure CPU, I/O, and connection pools to ensure stability. There is no strong case for moving to remote chunking and taking on messaging failure modes.
 
-**Điều kiện thay đổi quyết định:** SLA thắt chặt hoặc một node không còn đủ tài nguyên, đồng thời broker được cải thiện và chứng minh độ bền/recovery.
+**Trigger to revisit:** SLA tightens or a single node runs out of capacity, alongside upgrading and proving broker durability and recovery.
 
-### Tình huống B: Dữ liệu có range độc lập, broker M2/M3
+### Scenario B: Independent Ranges, M2/M3 Broker
 
-Job nhập 24 triệu item, dữ liệu chia được theo `customer_id` hoặc khoảng khóa không giao nhau. Worker cần nhiều CPU/DB bandwidth, manager có thể phân việc bằng các request nhỏ. Broker đã thử redelivery, failover và các execution được lưu bền vững.
+A job imports 24 million items splittable by `customer_id` or disjoint key ranges. Workers need substantial CPU/DB bandwidth, while the manager can dispatch lightweight range requests. The broker has proven redeliveries, failover, and durable execution state.
 
-**Quyết định:** Thử **remote partitioning** trước vì worker tự đọc phạm vi dữ liệu, hạn chế chuyển toàn bộ item qua middleware. Kiểm tra skew, phân chia range, idempotency writer, JobRepository và rollback một partition bị kill.
+**Decision:** Pilot **remote partitioning** first so workers read their own ranges directly, avoiding shipping every item through middleware. Verify skew, range boundaries, writer idempotency, `JobRepository`, and rollback of a killed partition.
 
-**Rủi ro còn lại:** Nếu partition lớn không cân bằng, tăng worker không giúp partition cuối nhanh hơn. Cần đo độ phân bố và có thiết kế chia range phù hợp ngay từ đầu.
+**Remaining risk:** If huge partitions are unbalanced, adding workers cannot speed up the straggler partition. Measure distribution and design balanced ranges upfront.
 
-### Tình huống C: Reader chỉ có thể chạy tập trung, cần worker xử lý
+### Scenario C: Centralized Reader Required, Remote Processing Needed
 
-Một nguồn dữ liệu độc quyền cho phép duy nhất một reader kết nối; processor cần nhiều CPU và writer nằm ở worker. Broker có durability, request/reply correlation, consumer retry và backpressure đã kiểm thử trên message cỡ thực tế.
+A proprietary data source permits only one reader connection; the processor is CPU-heavy and writers live on workers. The broker has durability, request/reply correlation, consumer retries, and backpressure tested at realistic message sizes.
 
-**Quyết định:** Cân nhắc **remote chunking**. Manager đọc theo chunk, worker xử lý và phản hồi. Đặt giới hạn số chunk in-flight, kiểm thử worker chết sau commit trước ACK, timeout reply và xử lý redelivery.
+**Decision:** Evaluate **remote chunking**. The manager reads chunks while workers process and reply. Cap in-flight chunks, and test worker death after commit before ACK, reply timeouts, and redelivery handling.
 
-**Rủi ro còn lại:** Nếu serialized item lớn, broker băng thông/latency có thể giới hạn tốc độ trước CPU. Benchmark payload thực và cân nhắc thay đổi data locality hoặc mô hình partition nếu có thể.
+**Remaining risk:** If serialized items are large, broker bandwidth/latency can bottleneck before CPU. Benchmark real payloads and reconsider data locality or partitioning if feasible.
 
-### Tình huống D: Broker sẵn sàng cao, API nghiệp vụ không có idempotency
+### Scenario D: Highly Reliable Broker, Non-Idempotent Business API
 
-Nhóm muốn chuyển sang 20 remote worker để gửi yêu cầu tạo giao dịch qua HTTP. Broker có cluster HA, confirm, manual ack và DLQ. API bên ngoài không cung cấp idempotency key hoặc cách tra trạng thái khi timeout.
+A team wants 20 remote workers posting HTTP transactions. The broker has an HA cluster, confirms, manual ACKs, and DLQs. The external API offers neither idempotency keys nor a status lookup endpoint after timeouts.
 
-**Quyết định:** Chưa thể phê duyệt tự động retry/replay cho giao dịch không thể ghi trùng. Độ tin cậy broker chỉ giải quyết message transport, **không giải quyết “remote đã xử lý nhưng response mất”**. Cần thỏa thuận idempotency/lookup với API, hoặc thiết kế reconciliation và kiểm soát thao tác chưa chắc chắn trước khi đưa vào production.
+**Decision:** Do not approve automatic retries/replays for transactions that cannot tolerate duplicates. Broker reliability covers message transport only—**it does not solve "remote executed, response lost."** Negotiate idempotency/lookup with the API, or build reconciliation and safe handling for uncertain outcomes before production.
 
-## 15. Quan sát, cảnh báo và runbook khi middleware suy giảm
+## 15. Observability, Alerting, and Runbook for Middleware Degradation
 
-Hệ thống chỉ được coi là vận hành được nếu có thể phát hiện và xử lý lỗi trước khi hết SLA. Dashboard nên liên kết **JobExecution ID, StepExecution/partition name, message correlation ID và business key** (ở mức không lộ dữ liệu nhạy cảm) để nhìn được đầu-cuối.
+A system is only operable if issues can be detected and resolved before breaching SLA. Dashboards should link **`JobExecution` ID, `StepExecution`/partition name, message correlation ID, and business key** (without exposing sensitive data) for end-to-end visibility.
 
-| Lớp | Metrics/cảnh báo ưu tiên | Hành động khi bất thường |
+| Layer | Priority metrics / alerts | Action on anomaly |
 |---|---|---|
-| Spring Batch | Job duration, read/write/commit, rollback, retry, `STARTED/STOPPING` quá lâu | So sánh progress theo partition, xác minh old worker |
-| Request queue | Publish confirm failures, unacked, queue age, retry, DLQ | Dừng tăng producer, kiểm tra broker và consumer |
-| Reply path | Reply latency, unmatched correlation, timeout, orphan replies | Đối chiếu commit tại worker, kiểm tra header mapping |
-| Broker cluster | Node availability, replica/quorum health, disk/memory, network, rebalance | Thực hiện runbook failover, giảm tải nếu cần |
-| Worker | Active/idle threads, in-flight chunks, JVM heap/GC, CPU throttling | Điều chỉnh concurrency dựa trên bottleneck |
-| Database | Active connections, pool pending, lock waits, transaction duration | Giảm tải/throttle worker, điều tra truy vấn |
-| Nghiệp vụ | Output reconciliation, duplicate key, missed key, external side effects | Dừng replay không an toàn, xử lý theo operation ID |
+| Spring Batch | Job duration, read/write/commit, rollbacks, retries, `STARTED/STOPPING` stuck long | Compare per-partition progress; verify old workers |
+| Request queue | Publish confirm failures, unacked, queue age, retries, DLQ | Pause producer ramp-up; inspect broker and consumers |
+| Reply path | Reply latency, unmatched correlation, timeouts, orphan replies | Reconcile worker commits; check header mappings |
+| Broker cluster | Node availability, replica/quorum health, disk/memory, network, rebalances | Execute failover runbook; shed load if needed |
+| Worker | Active/idle threads, in-flight chunks, JVM heap/GC, CPU throttling | Tune concurrency based on true bottleneck |
+| Database | Active connections, pool pending, lock waits, transaction duration | Throttle workers; inspect slow queries |
+| Business | Output reconciliation, duplicate keys, missing keys, external side effects | Halt unsafe replays; resolve by operation ID |
 
-Một runbook khi Job kẹt vì middleware nên đi theo trình tự:
+A runbook for a job stalled by middleware should follow this sequence:
 
-1. **Nhận diện:** Xác định đúng JobInstance và execution đang bị ảnh hưởng, partition/chunk nào không phản hồi.
-2. **Khoanh vùng:** Tạm ngừng phát thêm work cùng scope nếu cần; tránh retry storm khi broker xuống cấp.
-3. **Chụp bằng chứng:** Broker request/reply queue, dead-letter, metadata StepExecution, worker logs, CPU/DB metrics.
-4. **Kiểm tra owner:** Worker còn sống/đang commit hay đã chết? Có message đã giao nhưng chưa ACK không?
-5. **Khôi phục transport:** Xử lý broker HA/connection/consumer theo runbook, nhưng không tự replay độc lập với metadata.
-6. **Đối soát:** Với từng work ID chưa rõ trạng thái, xác minh kết quả DB/API và checkpoint.
-7. **Resume/restart:** Tiếp tục đúng JobInstance, giữ partition identity, idempotency và giới hạn worker phù hợp.
-8. **Đóng incident:** Kiểm chứng output đầy đủ, không trùng, cập nhật RTO, sơ đồ nguyên nhân và các cảnh báo cần bổ sung.
+1. **Identify:** pinpoint the affected `JobInstance`, execution, and unresponsive partitions/chunks.
+2. **Contain:** pause dispatching additional work in the same scope if needed; avoid retry storms during broker degradation.
+3. **Capture evidence:** broker request/reply queues, DLQs, `StepExecution` metadata, worker logs, and CPU/DB metrics.
+4. **Verify ownership:** are workers still alive/committing or dead? Are delivered messages sitting unacked?
+5. **Restore transport:** execute broker HA/connection/consumer recovery runbooks without blindly replaying independently of metadata.
+6. **Reconcile:** for every indeterminate work ID, verify DB/API outcomes and checkpoints.
+7. **Resume/restart:** resume the exact `JobInstance`, preserving partition identities, idempotency, and sensible worker caps.
+8. **Close incident:** confirm full duplicate-free output, document RTO, root-cause timeline, and missing alerts.
 
-Đặc biệt, không dùng việc metadata `STARTED` lâu làm lý do tự đánh dấu `FAILED`. Manager có thể đang mất reply trong khi worker đã commit thành công. Xử lý sai tình huống này có thể gây trùng giao dịch dù broker đã sẵn sàng trở lại.
+Specifically, never treat long-running `STARTED` metadata as grounds to mark `FAILED` automatically. The manager may simply have lost a reply after a worker already committed. Mishandling this risks duplicating transactions as soon as the broker recovers.
 
-## 16. Bài tập thực hành: Chọn kiến trúc với dữ kiện có kiểm chứng
+## 16. Practical Exercise: Choosing Architecture with Verified Facts
 
-Bạn có Job ETL xử lý 18 triệu item trong cửa sổ 3 giờ. Một Pod có 6 thread đạt 900 item/giây, DB còn capacity, CPU gần 100%. Dữ liệu có thể chia thành 36 partition độc lập. Nhóm có hai lựa chọn hạ tầng:
+You have an ETL job processing 18 million items inside a 3-hour window. One Pod with 6 threads reaches 900 items/second; the DB has spare capacity, while CPU sits near 100%. Data splits into 36 independent partitions. The team has two infrastructure options:
 
-- **Phương án X:** Broker một node, queue chưa được xác minh persistence; không có DLQ/replay runbook; monitor chỉ có CPU và độ dài queue.
-- **Phương án Y:** Broker nhiều node đã kiểm thử failover, durable message, ack/redelivery, DLQ, correlation, có tracing manager/worker; writer idempotent, JobRepository bền vững và đã thử restart.
+- **Option X:** Single-node broker, queue persistence unverified; no DLQ/replay runbook; monitoring shows only CPU and queue depth.
+- **Option Y:** Multi-node broker with tested failover, durable messages, ACK/redelivery, DLQs, correlation, and manager/worker tracing; idempotent writer, durable `JobRepository`, and tested restarts.
 
-**Bước 1 — Tính mục tiêu**
+**Step 1 — Calculate the Target**
 
 ```text
-18.000.000 / (3 × 60 × 60) ≈ 1.667 item/giây
-Pod hiện tại: 900 item/giây, chưa đáp ứng SLA
-Nếu có thể mở rộng tuyến tính: 2 Pod × 900 = 1.800 item/giây
-Nhưng phải benchmark DB/broker và dành headroom khi retry/failover.
+18,000,000 / (3 × 60 × 60) ≈ 1,667 items/second
+Current Pod: 900 items/second, misses SLA
+If scaling linearly: 2 Pods × 900 = 1,800 items/second
+Still must benchmark DB/broker and keep headroom for retries/failover.
 ```
 
-**Bước 2 — Chọn kiến trúc**
+**Step 2 — Choose the Architecture**
 
-Với X, chưa đủ căn cứ chuyển workload không thể mất dữ liệu sang remote partitioning/chunking dựa trên broker đó. Có thể thử tăng CPU cho một Pod, chia Step song song trong JVM hoặc cải thiện middleware rồi đo lại; một JVM vẫn có thể thiếu tài nguyên để đạt SLA.
+With X, there is insufficient foundation to move lossless workloads onto remote partitioning/chunking backed by that broker. You can test raising single-Pod CPU, splitting independent in-JVM Steps, or hardening the middleware first and re-measuring; a single JVM may still lack enough resources for the SLA.
 
-Với Y, **remote partitioning** là ứng viên hợp lý vì dữ liệu có 36 partition độc lập và worker có thể tự đọc. Bắt đầu 2–3 worker, benchmark partition skew, throughput, DB pool, queue age; nếu cần thử 4–6 worker. Tách mục tiêu “thêm worker” khỏi việc thay danh tính của 36 partition khi Job đang chạy.
+With Y, **remote partitioning** is a sensible candidate since data splits into 36 independent partitions that workers can read themselves. Start with 2–3 workers and benchmark partition skew, throughput, DB pools, and queue age; test 4–6 workers if needed. Separate "adding workers" from altering the identities of those 36 partitions mid-job.
 
-**Bước 3 — Câu hỏi kiểm chứng**
+**Step 3 — Verification Questions**
 
-1. Khi worker chết ngay sau khi ghi DB nhưng trước khi gửi reply, có partition nào được ghi hai lần không?
-2. Nếu manager mất kết nối 2 phút, broker và JobRepository bảo toàn những gì?
-3. Nếu một partition mất 20 phút còn phần còn lại 2 phút, tăng worker có giúp hoàn thành SLA không?
-4. Khi dữ liệu có 18 triệu item, memory/connection của mỗi worker và tổng cluster là bao nhiêu?
-5. Nếu phải rollback phiên bản worker, serializer và dữ liệu checkpoint hiện có có tương thích không?
+1. If a worker dies right after writing the DB but before sending its reply, could any partition be written twice?
+2. If the manager loses connectivity for 2 minutes, what do the broker and `JobRepository` preserve?
+3. If one partition takes 20 minutes while the others take 2 minutes, will adding workers meet the SLA?
+4. Across 18 million items, what are per-worker and cluster-total memory and connection budgets?
+5. If a worker release must roll back, are existing serializers and checkpoints backward-compatible?
 
-### Tiêu chí nghiệm thu
+### Acceptance Criteria
 
-| Hạng mục | PASS khi |
+| Item | PASS when |
 |---|---|
-| Quyết định dựa trên dữ liệu | Có đo baseline, bottleneck và số worker cần thiết |
-| Middleware | Chứng minh publish/ack/redelivery, failover và correlation |
-| Correctness | Đối soát được đủ 18 triệu business key, không duplicate |
-| Restart | Giữ JobParameters, partition name/range và checkpoint |
-| Tải hệ thống | Broker/DB/API còn headroom, không xuất hiện retry storm |
-| Runbook | Có thể tìm execution kẹt, khôi phục và xác minh kết quả |
+| Evidence-based choice | Baseline, bottlenecks, and required worker count measured |
+| Middleware | Publish/ACK/redelivery, failover, and correlation proven |
+| Correctness | All 18 million business keys reconciled with zero duplicates |
+| Restart | `JobParameters`, partition names/ranges, and checkpoints preserved |
+| System load | Broker/DB/API retain headroom with no retry storms |
+| Runbook | Can locate stuck executions, recover, and verify outputs |
 
-## 17. Checklist trước khi chốt kiến trúc scaling
+## 17. Checklist Before Locking In a Scaling Architecture
 
-1. Biết CPU/IO/DB/broker đang là bottleneck thật sự; đã đo throughput ở dữ liệu đại diện.
-2. Đánh giá middleware bằng durability, ACK/redelivery, HA, ordering, DLQ, backpressure, observability và fault injection.
-3. Xác định mức M0–M3 theo bằng chứng, không theo thương hiệu broker hoặc một con số uptime.
-4. Chọn local scaling khi một JVM đáp ứng SLA; thử distributed scaling khi thực sự cần nhiều node hoặc data locality khác.
-5. Nếu dùng remote partitioning, có partition identity độc lập, JobRepository dùng chung và worker có transaction/checkpoint an toàn.
-6. Nếu dùng remote chunking, đo request/reply bandwidth, correlation, in-flight limit và độ bền chunk message.
-7. Định nghĩa ACK/commit/reply ordering, idempotency key và khả năng xử lý response bị mất.
-8. Giữ thời gian transaction ngắn; tránh chờ broker/HTTP trong transaction đang giữ lock.
-9. Tính tổng resources của worker Pod, DB pool, broker quota và API rate limit khi tăng song song.
-10. Kiểm tra restart đúng JobInstance sau Pod/broker failure; không tạo JobInstance mới để che stuck metadata.
-11. Test crash trước/sau commit và ACK, reply thất lạc, broker restart/failover, poison message và rolling deploy.
-12. Có dashboard/runbook đo RTO, backlog, Job duration, dữ liệu thiếu/trùng và cách đối soát.
+1. Know whether CPU, I/O, DB, or broker is the true bottleneck; measure throughput on representative data.
+2. Evaluate middleware via durability, ACK/redelivery, HA, ordering, DLQs, backpressure, observability, and fault injection.
+3. Assign tier M0–M3 from evidence, never from broker brand names or a bare uptime number.
+4. Choose local scaling when one JVM meets SLA; test distributed scaling when multiple nodes or data locality are genuinely required.
+5. For remote partitioning, enforce independent partition identities, a shared `JobRepository`, and worker-safe transactions/checkpoints.
+6. For remote chunking, measure request/reply bandwidth, correlation, in-flight caps, and chunk message durability.
+7. Define ACK/commit/reply ordering, idempotency keys, and handling for lost replies.
+8. Keep DB transactions short; avoid waiting on brokers or HTTP inside lock-holding transactions.
+9. Sum cluster-wide resources across worker Pods, DB pools, broker quotas, and API rate limits as concurrency scales.
+10. Verify restarts on the exact `JobInstance` after Pod/broker failures; never mint a new `JobInstance` to mask stuck metadata.
+11. Test crashes before/after commits and ACKs, lost replies, broker restarts/failovers, poison messages, and rolling deploys.
+12. Maintain dashboards/runbooks tracking RTO, backlog, Job duration, missing/duplicate data, and reconciliation procedures.
 
-Một kiến trúc scaling được chọn đúng khi **middleware có thể bảo toàn hoặc phục hồi công việc theo giao thức đã chứng minh, Spring Batch biết chính xác phần nào cần tiếp tục và dữ liệu đầu ra vẫn đúng sau mọi lỗi được đưa vào kiểm thử**. Nếu chưa có bằng chứng đó, tối ưu scaling trong một JVM hoặc củng cố middleware thường là quyết định vận hành an toàn hơn việc tăng số worker từ xa.
+A scaling architecture is chosen well when **middleware preserves or recovers work under a proven protocol, Spring Batch knows accurately what to resume, and output remains exact across every injected failure**. Without that proof, optimizing within one JVM or hardening the middleware is usually a safer operational choice than adding remote workers.

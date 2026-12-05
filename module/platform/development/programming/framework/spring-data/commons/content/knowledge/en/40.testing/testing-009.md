@@ -1,46 +1,46 @@
-# Kiểm thử QBE, Querydsl và bộ lọc nhiều điều kiện
+# Testing QBE, Querydsl, and Multi-Condition Filters
 
-Một bộ lọc động có thể trả về những bản ghi nhìn qua đều hợp lý nhưng vẫn sai nghiệp vụ: một điều kiện bị bỏ qua, một nhóm OR làm rộng phạm vi tenant, hoặc giá trị `false` bị hiểu nhầm thành không lọc. Chỉ kiểm tra truy vấn chạy không lỗi hoặc kết quả không rỗng thường không phát hiện được các lỗi này.
+A dynamic filter can return records that look reasonable at a glance yet still violate business rules: one condition was skipped, an `OR` group widened the tenant scope, or `false` was mistaken for “do not filter.” Checking only that the query executes without error or returns a non-empty result usually fails to catch these bugs.
 
-Trong chương **Kiểm thử** của module **SPRING_DATA_COMMONS**, bài học này trình bày cách kiểm thử Query by Example, Querydsl và bộ lọc nhiều điều kiện bằng dữ liệu đối chứng và kết quả kỳ vọng rõ ràng. Các abstraction truy vấn, phân trang, sắp xếp và metadata của Spring Data cần được kiểm chứng trên đúng store hỗ trợ chúng; không giả định rằng mọi module đều cung cấp cùng khả năng QBE hoặc Querydsl.
+In the **Testing** chapter of the **SPRING_DATA_COMMONS** module, this lesson shows how to test Query by Example, Querydsl, and multi-condition filters using counter-example data and explicit expected results. Spring Data's query, pagination, sorting, and metadata abstractions must be verified on the exact store that supports them; do not assume every module offers identical QBE or Querydsl capabilities.
 
-## 1. Viết hợp đồng bộ lọc trước khi viết assertion
+## 1. Write the Filter Contract Before Writing Assertions
 
-Một hợp đồng tìm kiếm cần trả lời:
+A search contract should answer:
 
-- Điều kiện nào luôn bắt buộc?
-- Điều kiện nào được bỏ qua khi không có đầu vào?
-- Các điều kiện kết hợp bằng AND hay OR, có nhóm ngoặc nào?
-- `null`, chuỗi rỗng, chuỗi toàn khoảng trắng và `false` có ý nghĩa gì?
-- Các cận khoảng có bao gồm giá trị bằng cận không?
-- Kết quả có thứ tự nào và được phân trang ra sao?
+- Which conditions are always mandatory?
+- Which conditions are ignored when no input is provided?
+- Are conditions combined with `AND` or `OR`, and are there parenthesized groups?
+- What do `null`, empty strings, whitespace-only strings, and `false` mean?
+- Are range bounds inclusive?
+- What order and pagination apply to the results?
 
-Ví dụ trong bài chọn quy tắc:
+The example in this lesson chooses these rules:
 
 ```text
-Phạm vi bắt buộc:
-    tenantId = tenant hiện tại
+Mandatory scope:
+    tenantId = current tenant
 
-Các bộ lọc tùy chọn:
-    name: chứa chuỗi sau khi trim, không phân biệt hoa thường
-    city: bằng chính xác giá trị sau khi trim
-    active: null là không lọc; true và false đều là giá trị lọc
-    minAge, maxAge: cận bao gồm nếu được cung cấp
+Optional filters:
+    name: contains substring after trim, case-insensitive
+    city: exact match after trim
+    active: null means no filter; both true and false are filter values
+    minAge, maxAge: inclusive bounds if provided
 
-Một chế độ lựa chọn:
-    khi activeOrVip = true, thêm nhóm (active = true OR vip = true)
+Optional mode:
+    when activeOrVip = true, add group (active = true OR vip = true)
 
-Mọi điều kiện được cung cấp kết hợp bằng AND,
-riêng activeOrVip có một nhóm OR nằm bên trong.
+All provided conditions are combined with AND,
+except activeOrVip introduces an inner OR group.
 ```
 
-`tenantId` được truyền riêng từ ngữ cảnh phạm vi đã xác định của ứng dụng. Không để một bộ lọc tùy chọn rỗng làm biến mất điều kiện này.
+`tenantId` is passed separately from the application's established scope context. Never allow an empty optional filter to erase this condition.
 
-Đây là hợp đồng của ứng dụng minh họa, không phải các quy tắc chuẩn hóa đầu vào mà Spring Data tự động áp dụng cho mọi truy vấn.
+This is the contract of the illustrative application, not input-normalization rules that Spring Data automatically applies to every query.
 
-## 2. Chọn fixture có khả năng phân biệt đúng và sai
+## 2. Choose Fixtures That Separate Right from Wrong
 
-Dùng một bảng dữ liệu nhỏ, có chủ đích. `code` là nhãn duy nhất trong fixture để đọc kết quả dễ hơn; ID persistence vẫn được quản lý theo mapping của entity.
+Use a small, purposeful data table. `code` is a unique label in the fixture to make results easier to read; persistence IDs remain managed by the entity mapping.
 
 | code | tenantId | name | city | active | vip | age |
 | --- | ---: | --- | --- | --- | --- | ---: |
@@ -55,23 +55,23 @@ Dùng một bảng dữ liệu nhỏ, có chủ đích. `code` là nhãn duy nh�
 | I | 7 | Khach ngoai | Hue | false | true | 45 |
 | J | 42 | Thanh Lan | Hanoi | true | false | 60 |
 
-Các bản ghi được chọn để bắt những lỗi khác nhau:
+Records are chosen to catch distinct bugs:
 
-- E gần giống một kết quả hợp lệ theo tên và thành phố nhưng thuộc tenant khác.
-- I thỏa điều kiện VIP ở tenant khác, giúp phát hiện OR đặt sai nhóm.
-- F có `active = false`, phân biệt lọc false với bỏ qua bộ lọc.
-- H có `active = null`, phân biệt null với false.
-- B nằm dưới cận 18, G bằng đúng cận, H nằm ngay phía trên.
-- A và C có cùng tuổi, giúp kiểm tra khóa sắp xếp phụ.
-- J có chuỗi Lan ở cuối, giúp phân biệt contains với startsWith.
+- E closely resembles a valid match on name and city but belongs to another tenant.
+- I satisfies the VIP condition in another tenant, catching misplaced `OR` grouping.
+- F has `active = false`, distinguishing filtering on `false` from skipping the filter.
+- H has `active = null`, distinguishing `null` from `false`.
+- B is below the 18 bound, G equals the bound, and H is just above it.
+- A and C share the same age, exercising the secondary sort key.
+- J has `"Lan"` at the end, distinguishing `contains` from `startsWith`.
 
-Nếu tất cả fixture đều active, cùng tenant và cùng thành phố, một bộ lọc bỏ quên nửa số điều kiện vẫn có thể vượt qua test.
+If all fixture rows were active, in the same tenant, and in the same city, a filter omitting half its conditions could still pass tests.
 
-### 2.1. Môi trường chạy ví dụ
+### 2.1. Example Execution Environment
 
-Ví dụ code chọn **Spring Data JPA trên cơ sở dữ liệu quan hệ** có hỗ trợ các thao tác được dùng. Entity `Customer` có các thuộc tính trong bảng, cùng ID và version nếu mapping dùng version. `active` và `vip` dùng `Boolean`, `age` dùng `Integer`, `tenantId` dùng `Long`, để probe có thể biểu diễn giá trị không được cung cấp bằng `null`.
+The code examples choose **Spring Data JPA on a relational database** supporting the operations used. The `Customer` entity has the properties shown in the table, plus ID and version if mapping uses versioning. `active` and `vip` use `Boolean`, `age` uses `Integer`, and `tenantId` uses `Long` so probes can represent omitted values with `null`.
 
-Repository minh họa:
+Illustrative repository:
 
 ```java
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -83,19 +83,19 @@ public interface CustomerRepository
 }
 ```
 
-Trong ví dụ JPA này, repository có khả năng thực thi QBE qua các interface được `JpaRepository` kế thừa, đồng thời bổ sung Querydsl executor. Không suy ra rằng việc thêm cùng các interface vào repository của một store bất kỳ sẽ luôn hoạt động.
+In this JPA example, the repository can execute QBE via interfaces inherited by `JpaRepository` while also adding the Querydsl executor. Do not infer that adding the same interfaces to an arbitrary store's repository will always work.
 
-Các đoạn test phía dưới giả định repository thật đã được inject, fixture được nạp vào kho test riêng và thay đổi đã được đồng bộ trước truy vấn. Nếu dùng JPA, cần flush rồi clear khi phù hợp để tránh chỉ quan sát các entity trong persistence context. Entity mapping, cấu hình test và generated Q-type không được triển khai thành một dự án hoàn chỉnh trong bài.
+The test snippets below assume the real repository is injected, fixtures are loaded into an isolated test store, and changes are synchronized before querying. With JPA, flush and clear when appropriate to avoid observing only entities in the persistence context. Entity mapping, test configuration, and generated Q-types are not expanded into a full runnable project in this lesson.
 
-## 3. QBE: kiểm thử probe và matcher cùng với kết quả
+## 3. QBE: Test Both Probe and Matcher Together with Outcomes
 
-QBE gồm probe mang dữ liệu và `ExampleMatcher` diễn đạt cách khớp. Các giá trị `null` thường được bỏ qua theo cấu hình mặc định, còn thuộc tính primitive có giá trị mặc định vẫn có thể bị đưa vào tiêu chí nếu không bị bỏ qua.
+QBE consists of a probe carrying data and an `ExampleMatcher` expressing how to match. `null` values are typically ignored under default settings, while primitive properties holding default values can still enter criteria if not ignored.
 
-QBE cũng không biểu diễn tùy ý các nhóm điều kiện lồng nhau như `x AND (y OR z)`. Khả năng so khớp chuỗi phụ thuộc store. Xem [các khái niệm và giới hạn QBE](https://docs.spring.io/spring-data/commons/reference/query-by-example.html).
+QBE also cannot express arbitrary nested condition groups such as `x AND (y OR z)`. String-matching capabilities depend on the store. See [QBE concepts and limitations](https://docs.spring.io/spring-data/commons/reference/query-by-example.html).
 
-### 3.1. Tạo Example chỉ từ các trường được phép lọc
+### 3.1. Build an Example Only from Filterable Fields
 
-Ví dụ bộ tạo QBE cho tập điều kiện đơn giản: tenant, tên, thành phố và active.
+Example QBE builder for the simple condition set: tenant, name, city, and active.
 
 ```java
 import org.springframework.data.domain.Example;
@@ -112,7 +112,7 @@ public final class CustomerExamples {
             String city,
             Boolean active) {
         if (tenantId <= 0) {
-            throw new IllegalArgumentException("tenantId không hợp lệ");
+            throw new IllegalArgumentException("Invalid tenantId");
         }
 
         Customer probe = new Customer();
@@ -141,11 +141,11 @@ public final class CustomerExamples {
 }
 ```
 
-Đoạn này giả định constructor và setter của entity dùng được cho probe, các trường chưa đặt không tự nhận giá trị nghiệp vụ khác. Các đường dẫn bị ignore phải đúng với entity cụ thể. Nếu entity không có version hoặc có thêm auditing metadata, điều chỉnh danh sách theo mapping thực tế.
+This snippet assumes the entity's constructor and setters are usable for a probe and unset fields do not receive other business defaults. Ignored paths must match the concrete entity. If the entity lacks `version` or includes auditing metadata, adjust the list to match actual mapping.
 
-Không dùng trực tiếp một entity vừa đọc từ database làm probe tìm kiếm rồi vô tình mang cả ID, version, thời điểm tạo hoặc các cờ mặc định vào điều kiện.
+Never reuse an entity just read from the database as a search probe and accidentally carry ID, version, creation timestamp, or default flags into the criteria.
 
-### 3.2. Kiểm thử trường hợp false được giữ lại
+### 3.2. Test That `false` Is Preserved
 
 ```java
 Example<Customer> example = CustomerExamples.search(
@@ -157,9 +157,9 @@ assertEquals(1, actual.size());
 assertEquals(Set.of("F"), new HashSet<>(actual));
 ```
 
-Theo fixture, F là bản ghi duy nhất thỏa tenant 42, tên chứa Lan, thành phố Hanoi và active false. Nếu bộ tạo lọc nhầm `false` thành “không cung cấp”, các bản ghi A, H hoặc J có thể xuất hiện ngoài ý muốn.
+Per the fixture, F is the only record matching tenant 42, name containing `"Lan"`, city `"Hanoi"`, and `active = false`. If the filter builder mistakes `false` for “not provided,” records A, H, or J may appear unexpectedly.
 
-Các assertion dùng JUnit Jupiter. Hàm hỗ trợ chuyển kết quả thành nhãn fixture có thể viết:
+Assertions use JUnit Jupiter. A helper turning results into fixture labels can be written as:
 
 ```java
 private static List<String> codes(Iterable<Customer> customers) {
@@ -169,9 +169,9 @@ private static List<String> codes(Iterable<Customer> customers) {
 }
 ```
 
-Các kiểu collection sử dụng import từ `java.util`. Vừa kiểm tra kích thước vừa so sánh tập nhãn giúp không che mất kết quả lặp. Nếu ứng dụng không có mã nghiệp vụ duy nhất phù hợp, dùng tập ID trả về từ fixture thay vì ép thêm một thuộc tính chỉ để phục vụ assertion.
+Collection types use imports from `java.util`. Asserting both size and the set of labels avoids hiding duplicate results. If the application has no suitable unique business code, use the set of IDs returned by the fixture rather than forcing an extra property solely for assertions.
 
-### 3.3. Khi active không được cung cấp
+### 3.3. When `active` Is Not Provided
 
 ```java
 Example<Customer> example = CustomerExamples.search(
@@ -183,15 +183,15 @@ assertEquals(4, actual.size());
 assertEquals(Set.of("A", "F", "H", "J"), new HashSet<>(actual));
 ```
 
-H được đưa vào vì không có điều kiện active, không phải vì null được coi bằng false hoặc true. J được đưa vào vì hợp đồng tên là contains, không phải chỉ khớp tiền tố.
+H is included because there is no `active` condition, not because `null` is treated as equal to `false` or `true`. J is included because the name contract is `contains`, not prefix-only matching.
 
-Test này cũng kiểm chứng hành vi không phân biệt hoa thường cho những chuỗi ASCII đã chọn trên store của ví dụ. Nó chưa chứng minh tự động bỏ dấu tiếng Việt hoặc đáp ứng mọi quy tắc Unicode và collation.
+This test also verifies case-insensitive matching for the chosen ASCII strings on the example store. It does not automatically prove diacritic stripping or compliance with all Unicode and collation rules.
 
-### 3.4. Null trong đầu vào không mặc định là tìm cột null
+### 3.4. Null in Input Does Not Default to Matching Null Columns
 
-Trong helper trên, city null có nghĩa bỏ qua điều kiện city. Nếu muốn tìm bản ghi có city null, cần một hợp đồng khác, chẳng hạn một chế độ tìm giá trị thiếu.
+In the helper above, a null `city` means skipping the `city` condition. To find records with a null `city`, you need a different contract, such as a missing-value lookup mode.
 
-Một QBE riêng cho mục tiêu đó có thể dùng:
+A dedicated QBE for that goal can use:
 
 ```java
 Customer probe = new Customer();
@@ -207,39 +207,39 @@ Example<Customer> cityIsNull = Example.of(probe, matcher);
 assertEquals(List.of("D"), codes(repository.findAll(cityIsNull)));
 ```
 
-Ở đây, những thuộc tính null không định dùng làm điều kiện được ignore rõ ràng; city vẫn nằm trong phần được xét. Nếu chỉ bật include-null trên một probe gần như rỗng, có thể vô tình yêu cầu nhiều cột khác cùng null.
+Here, null properties not intended as criteria are explicitly ignored; `city` remains under evaluation. Enabling include-null on a nearly empty probe without ignoring other fields can inadvertently require multiple other columns to be null too.
 
-### 3.5. Primitive và giá trị mặc định cần fixture đối chứng
+### 3.5. Primitives and Default Values Need Counter-Example Fixtures
 
-Nếu một phiên bản entity dùng `boolean active`, probe mặc định đã có `false`; nó không biểu diễn được “chưa chọn active” giống `Boolean null`. Nếu có `int age`, giá trị 0 cũng có thể tham gia QBE khi không bị ignore.
+If a version of the entity used `boolean active`, a default probe would already hold `false`; it could not express “active not selected” the way `Boolean null` does. If `int age` existed, `0` could also enter QBE when not ignored.
 
-Một ca không cung cấp các điều kiện tùy chọn phải xác nhận toàn bộ dữ liệu trong tenant được trả về theo chính sách đã chọn, thay vì chỉ xác nhận kết quả không rỗng.
+A case supplying no optional conditions should assert that all records in the tenant are returned per the chosen policy, rather than asserting only that results are non-empty.
 
-Với helper này, tên toàn khoảng trắng, city null và active null phải trả A, B, C, D, F, G, H, J: đúng 8 bản ghi của tenant 42.
+With this helper, a whitespace-only name, null city, and null active must return A, B, C, D, F, G, H, J: all 8 records of tenant 42.
 
-## 4. Đừng dùng matchingAny để thay cho nhóm OR tùy ý
+## 4. Do Not Use `matchingAny` as a Substitute for Arbitrary `OR` Groups
 
-Giả sử probe mang tenant 42 và tên Lan. Dùng `matchingAny()` làm các tiêu chí đó kết hợp theo ý nghĩa “khớp bất kỳ”, gần với:
-
-```text
- tenantId = 42 OR name chứa Lan
-```
-
-Nó không có nghĩa:
+Suppose a probe carries tenant 42 and name `"Lan"`. Using `matchingAny()` combines those criteria under “match any,” akin to:
 
 ```text
- tenantId = 42 AND một nhóm điều kiện tùy chọn nào đó
+ tenantId = 42 OR name contains Lan
 ```
 
-Bản ghi E thuộc tenant 7 nhưng có tên Lan là đối chứng để bắt lỗi mở rộng phạm vi. Chỉ có fixture trong tenant 42 thì lỗi này rất khó lộ ra.
+It does not mean:
 
-Khi nghiệp vụ yêu cầu nhóm `(active OR vip)` bên trong phạm vi tenant, nên dùng cơ chế truy vấn biểu diễn đúng nhóm đó và được store hỗ trợ, chẳng hạn Querydsl ở ví dụ JPA này. Không viết test mong QBE cung cấp một khả năng mà abstraction không cam kết.
+```text
+ tenantId = 42 AND some optional group of conditions
+```
 
-## 5. Querydsl: kiểm thử ý nghĩa biểu thức, không dựa vào chuỗi debug
+Record E belongs to tenant 7 yet has `"Lan"` in its name, serving as a counter-example to catch scope-widening bugs. With fixtures only in tenant 42, this bug is very hard to spot.
 
-Giả định dự án đã cấu hình Querydsl phù hợp bộ phiên bản và có generated type `QCustomer`. Q-type biểu diễn các thuộc tính của entity và phải được tạo từ mapping đúng; nó không tự xuất hiện chỉ vì repository kế thừa `QuerydslPredicateExecutor`.
+When business rules require an `(active OR vip)` group inside a tenant scope, use a query mechanism that expresses that exact grouping and is supported by the store, such as Querydsl in this JPA example. Do not write tests expecting QBE to provide a capability the abstraction does not promise.
 
-Bộ lọc đầu vào:
+## 5. Querydsl: Test Expression Semantics, Not Debug Strings
+
+Assume the project has Querydsl configured for its dependency versions and has the generated `QCustomer` type. The Q-type represents the entity's properties and must be generated from the right mapping; it does not appear automatically simply because the repository extends `QuerydslPredicateExecutor`.
+
+Input filter:
 
 ```java
 public record CustomerFilter(
@@ -252,7 +252,7 @@ public record CustomerFilter(
 }
 ```
 
-Bộ tạo predicate:
+Predicate builder:
 
 ```java
 import com.querydsl.core.types.Predicate;
@@ -265,11 +265,11 @@ public final class CustomerPredicates {
 
     public static Predicate search(long tenantId, CustomerFilter filter) {
         if (tenantId <= 0 || filter == null) {
-            throw new IllegalArgumentException("Thiếu phạm vi hoặc bộ lọc");
+            throw new IllegalArgumentException("Missing scope or filter");
         }
         if (filter.minAge() != null && filter.maxAge() != null
                 && filter.minAge() > filter.maxAge()) {
-            throw new IllegalArgumentException("Khoảng tuổi không hợp lệ");
+            throw new IllegalArgumentException("Invalid age range");
         }
 
         QCustomer customer = QCustomer.customer;
@@ -313,9 +313,9 @@ public final class CustomerPredicates {
 }
 ```
 
-Các chính sách khác, ví dụ tuổi không được âm hoặc null có nghĩa là một trạng thái đặc biệt, có thể cần validation riêng. Không coi bộ tạo minh họa là validation đầy đủ của mọi domain.
+Other policies, such as disallowing negative ages or treating null as a special state, may require separate validation. Do not treat this illustrative builder as complete validation for every domain.
 
-### 5.1. Ca bắt lỗi nhóm AND/OR
+### 5.1. Case Catching `AND`/`OR` Grouping Bugs
 
 ```java
 CustomerFilter filter = new CustomerFilter(
@@ -329,7 +329,7 @@ assertEquals(Set.of("A", "C", "G", "H", "J"),
         new HashSet<>(actual));
 ```
 
-Biểu thức cần đúng:
+The expression must match:
 
 ```text
  tenantId = 42
@@ -337,63 +337,63 @@ Biểu thức cần đúng:
  AND (active = true OR vip = true)
 ```
 
-Trong tập này:
+In this set:
 
-- C và H được chọn nhờ VIP.
-- G được chọn vì bằng đúng cận tuổi 18.
-- B bị loại do tuổi 17.
-- D và F bị loại vì không active cũng không VIP.
-- E và I bị loại do tenant khác.
+- C and H are selected via VIP.
+- G is selected because it equals the exact age bound 18.
+- B is excluded due to age 17.
+- D and F are excluded because they are neither active nor VIP.
+- E and I are excluded due to belonging to a different tenant.
 
-Nếu viết nhầm chuỗi theo dạng `(tenant AND age AND active) OR vip`, các bản ghi E, I và B có thể lọt qua nhánh VIP. Fixture cho phép quan sát lỗi đó bằng kết quả, thay vì cố so sánh dấu ngoặc trong `predicate.toString()`.
+If chained mistakenly as `(tenant AND age AND active) OR vip`, records E, I, and B could leak through the VIP branch. The fixture lets you observe that bug via outcomes rather than trying to compare parentheses in `predicate.toString()`.
 
-Chuỗi debug của predicate không phải hợp đồng ổn định về SQL hoặc kết quả. Nó cũng không chứng minh được cách store xử lý null, collation hay mapping.
+A predicate's debug string is not a stable contract for SQL or results. Nor does it prove how the store handles nulls, collation, or mapping.
 
-### 5.2. Ca biên cho khoảng tuổi
+### 5.2. Boundary Cases for Age Range
 
-Với tenant 42 và không có nhóm active/VIP:
+For tenant 42 without the active/VIP group:
 
-| minAge | maxAge | Kết quả theo fixture | Mục tiêu |
+| minAge | maxAge | Result per fixture | Goal |
 | ---: | ---: | --- | --- |
-| 18 | 18 | G | Hai cận bao gồm |
-| 17 | 18 | B, G | Kiểm tra đúng giá trị bằng từng cận |
-| 19 | 25 | A, C, F, H | Không nhầm `>` với `>=` hoặc `<` với `<=` |
-| null | 18 | B, G | Chỉ có cận trên |
-| 60 | null | J | Chỉ có cận dưới |
-| 25 | 18 | Từ chối đầu vào | Không âm thầm tạo truy vấn vô nghĩa |
+| 18 | 18 | G | Both bounds inclusive |
+| 17 | 18 | B, G | Verify exact equality at each bound |
+| 19 | 25 | A, C, F, H | Do not confuse `>` with `>=` or `<` with `<=` |
+| null | 18 | B, G | Upper bound only |
+| 60 | null | J | Lower bound only |
+| 25 | 18 | Reject input | Do not silently build a nonsensical query |
 
-Có thể viết các ca này dưới dạng parameterized test. Dữ liệu kỳ vọng phải được đưa vào từ bảng hợp đồng, không được tính bằng cách gọi lại chính helper tạo predicate.
+These cases can be written as a parameterized test. Expected data must come from the contract table, not by calling the same predicate-building helper.
 
-### 5.3. Boolean false vẫn là điều kiện được cung cấp
+### 5.3. Boolean `false` Is Still a Provided Condition
 
-Điều kiện cần kiểm tra là `filter.active() != null`, không phải chỉ kiểm tra nó có giá trị true.
+The check must be `filter.active() != null`, not merely checking whether it is true.
 
-Với active false và mọi bộ lọc khác bỏ trống trong tenant 42, tập kết quả là B, C, D, F. H không thuộc tập này, vì null khác false.
+With `active = false` and all other filters omitted in tenant 42, the expected result set is B, C, D, F. H does not belong in this set because `null` is not `false`.
 
-## 6. Kiểm thử phối hợp điều kiện theo lớp rủi ro
+## 6. Testing Filter Combinations by Risk Class
 
-Với nhiều bộ lọc tùy chọn, không phải lúc nào cũng cần vét cạn toàn bộ tổ hợp. Có thể bắt đầu bằng ma trận có mục tiêu:
+With multiple optional filters, exhaustive combinations are not always necessary. Start with a targeted matrix:
 
-| Nhóm ca | Dữ liệu đầu vào | Điều được bảo vệ |
+| Case group | Input data | What is protected |
 | --- | --- | --- |
-| Cơ sở | Không có bộ lọc tùy chọn | Điều kiện tenant vẫn tồn tại |
-| Đơn lẻ | Mỗi lần chỉ có một điều kiện | Không quên nhánh hoặc đọc nhầm thuộc tính |
-| Phối hợp | Hai điều kiện có kết quả giao khác từng tập riêng | AND không bị thay bằng OR |
-| Nhóm | Tenant và khoảng tuổi cùng `(active OR vip)` | Dấu ngoặc không làm rộng phạm vi |
-| Giá trị đặc biệt | active false, null, chuỗi trắng | Không nhầm giá trị với sự vắng mặt |
-| Cận | Dưới, bằng và trên cận | Đúng toán tử khoảng |
-| Không khớp | Bộ lọc hợp lệ nhưng không có entity | Trả kết quả rỗng đúng kiểu |
-| Lặp và phân trang | Có giá trị sort bằng nhau | Thứ tự ổn định và không lặp kết quả ngoài hợp đồng |
+| Baseline | No optional filters | The tenant condition remains intact |
+| Single | One condition at a time | No omitted branch or misread property |
+| Combined | Two conditions whose intersection differs from each alone | `AND` was not replaced by `OR` |
+| Grouped | Tenant and age range plus `(active OR vip)` | Parentheses do not widen scope |
+| Special values | `active = false`, `null`, blank strings | Value is not confused with absence |
+| Bounds | Below, equal to, and above bounds | Right range operators |
+| No match | Valid filter matching no entities | Empty result of the right type |
+| Ties and paging | Equal sort values | Stable order and no out-of-contract duplicates |
 
-Nếu mở rộng bộ lọc bằng danh sách thành phố, phải quyết định rõ danh sách rỗng có nghĩa bỏ qua điều kiện hay không có kết quả. Không để hành vi mặc định của một phép `in(emptyList)` tình cờ trở thành chính sách nghiệp vụ.
+If extending the filter with a list of cities, decide explicitly whether an empty list means “ignore the condition” or “match nothing.” Never let the default behavior of an `in(emptyList)` call accidentally become business policy.
 
-Tương tự, nếu ký tự `%` hoặc `_` trong chuỗi tìm kiếm phải được hiểu là ký tự thường, cần một ca riêng trên store thật có fixture chứa ký tự đó và một fixture gần giống. Đừng suy ra chính sách escape của mọi store từ một test với tên chỉ có chữ cái.
+Similarly, if `%` or `_` characters in a search string must be treated as literal characters, write a dedicated test against the real store with fixtures containing those characters and near-matches. Never infer every store's escaping policy from a test using purely alphabetic names.
 
-## 7. Đối chiếu QBE và Querydsl trong phần hợp đồng tương đương
+## 7. Cross-Checking QBE and Querydsl on the Equivalent Subset
 
-Có thể dùng cùng một yêu cầu đơn giản để kiểm tra hai cách thực thi, nhưng chỉ khi các điều kiện tương đương và đều được store hỗ trợ.
+You can use the same simple requirement to verify both execution mechanisms, but only when the conditions are equivalent and supported by the store.
 
-Ví dụ: tenant 42, name chứa Lan không phân biệt hoa thường, city Hanoi, active false.
+Example: tenant 42, name containing `"lan"` case-insensitively, city `"Hanoi"`, `active = false`.
 
 ```java
 Example<Customer> example = CustomerExamples.search(
@@ -411,28 +411,28 @@ assertEquals(Set.of("F"), new HashSet<>(qbeCodes));
 assertEquals(Set.of("F"), new HashSet<>(querydslCodes));
 ```
 
-Chỉ so sánh `qbeCodes` với `querydslCodes` là chưa đủ: cả hai helper có thể cùng mắc một lỗi chuẩn hóa hoặc cùng bỏ quên active. Tập kỳ vọng F là điểm đối chiếu độc lập từ yêu cầu và fixture.
+Comparing `qbeCodes` only against `querydslCodes` is not enough: both helpers could share a normalization bug or both drop `active`. The expected set `F` is the independent reference point from requirements and fixtures.
 
-Không dùng test tương đương để ép QBE hỗ trợ khoảng tuổi hoặc nhóm OR lồng nhau. Khi hợp đồng khác nhau, hãy có bộ test riêng cho từng khả năng.
+Do not use equivalence tests to force QBE into supporting age ranges or nested `OR` groups. When contracts differ, maintain dedicated tests for each capability.
 
-## 8. Kiểm thử count, exists và cardinality
+## 8. Testing `count`, `exists`, and Cardinality
 
-Với predicate đã chọn được A, C, G, H, J, có thể kiểm tra:
+With the predicate selecting A, C, G, H, J, you can verify:
 
 ```java
 assertEquals(5L, repository.count(predicate));
 assertTrue(repository.exists(predicate));
 ```
 
-Với một điều kiện hợp lệ không khớp fixture, cần xác nhận count bằng 0, exists false và kết quả findAll rỗng. Không lấy kích thước từ cùng một truy vấn làm nguồn kỳ vọng duy nhất cho mọi assertion; nên có số lượng xác định từ fixture.
+For a valid condition matching no fixture rows, verify `count` is 0, `exists` is false, and `findAll` returns empty. Do not take the size from the same query as the sole source of expectation for every assertion; use counts derived independently from the fixture.
 
-`findOne` không có nghĩa là chọn tùy ý một kết quả đầu tiên. Cần ba ca:
+`findOne` does not mean arbitrarily picking a first result. Three cases are needed:
 
-1. Không có kết quả: `Optional.empty()`.
-2. Đúng một kết quả: trả entity đó.
-3. Có nhiều kết quả: báo lỗi cardinality theo API.
+1. Zero results: `Optional.empty()`.
+2. Exactly one result: returns that entity.
+3. Multiple results: reports a cardinality error per API.
 
-Ví dụ Querydsl trên fixture:
+Querydsl example on the fixture:
 
 ```java
 QCustomer customer = QCustomer.customer;
@@ -449,13 +449,13 @@ assertThrows(IncorrectResultSizeDataAccessException.class, () ->
         repository.findOne(customer.tenantId.eq(42L)));
 ```
 
-`IncorrectResultSizeDataAccessException` thuộc `org.springframework.dao`. Cùng nguyên tắc cardinality áp dụng cho `QueryByExampleExecutor.findOne` khi Example có nhiều kết quả, theo [QBE executor API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/query/QueryByExampleExecutor.html) và [Querydsl executor API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/querydsl/QuerydslPredicateExecutor.html).
+`IncorrectResultSizeDataAccessException` is in `org.springframework.dao`. The same cardinality principle applies to `QueryByExampleExecutor.findOne` when an `Example` matches multiple results, per the [QBE executor API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/query/QueryByExampleExecutor.html) and [Querydsl executor API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/querydsl/QuerydslPredicateExecutor.html).
 
-Nếu ứng dụng thật sự cần “kết quả đầu”, phải có API và thứ tự lựa chọn rõ ràng; không chuyển sang `findOne` rồi dựa vào dữ liệu test tình cờ chỉ có một dòng.
+If the application genuinely wants “the first result,” use an explicit API and ordering; do not switch to `findOne` and rely on test data happening to have only one row.
 
-## 9. Phân trang và sort phải giữ nguyên bộ lọc
+## 9. Pagination and Sorting Must Preserve the Filter
 
-Dùng predicate nhóm ở phần trên và sort theo tuổi tăng dần, sau đó code tăng dần:
+Use the grouped predicate from above and sort by ascending age, then ascending code:
 
 ```java
 import org.springframework.data.domain.Page;
@@ -481,53 +481,53 @@ assertTrue(first.hasNext());
 assertFalse(third.hasNext());
 ```
 
-A và C cùng tuổi 25, nên code là khóa phụ quyết định thứ tự. Không kiểm thử thứ tự hai entity có cùng giá trị sort chính mà thiếu quy tắc phân xử.
+A and C share age 25, so `code` acts as the tie-breaker deciding order. Do not test the order of two entities sharing the primary sort value without a tie-breaking rule.
 
-Ngoài nội dung từng trang, kiểm tra rằng tổng số phần tử tính theo đúng bộ lọc, không phải toàn bộ tenant hoặc toàn bộ bảng. Nếu truy vấn có join tới quan hệ nhiều phần tử, cần fixture làm xuất hiện nguy cơ trùng entity và kiểm tra cả dữ liệu lẫn count theo hợp đồng truy vấn cụ thể.
+Beyond page content, verify that `totalElements` is computed under the exact filter rather than the entire tenant or entire table. If the query joins to a to-many relationship, include fixtures exposing duplicate-entity risks and verify both data and counts under the concrete query contract.
 
-Trong các test phân trang tĩnh này, fixture không thay đổi giữa các lần đọc. Việc dữ liệu đồng thời bị thêm hoặc sửa giữa các trang là một yêu cầu nhất quán khác, cần thiết kế và kiểm thử riêng.
+In these static pagination tests, the fixture does not change between reads. Concurrent insertions or updates between pages represent a separate consistency requirement that must be designed and tested independently.
 
-## 10. Phân chia unit test và integration test
+## 10. Splitting Unit Tests and Integration Tests
 
-### 10.1. Unit test cho chính sách xây dựng đầu vào
+### 10.1. Unit Tests for Input-Construction Policy
 
-Những quy tắc có thể kiểm tra nhanh mà không cần store:
+Rules that can be verified fast without a store:
 
-- Chuỗi toàn khoảng trắng được chuẩn hóa thành không lọc.
-- Min lớn hơn max bị từ chối.
-- Thiếu phạm vi tenant hợp lệ bị từ chối.
-- active false được giữ như giá trị được cung cấp.
-- Chế độ “tìm city null” tách biệt với “không lọc city”.
+- Whitespace-only strings normalize to no filter.
+- `min` greater than `max` is rejected.
+- Missing valid tenant scope is rejected.
+- `active = false` is preserved as a provided value.
+- “Find null city” mode stays separate from “do not filter city.”
 
-Không cần khóa unit test vào toàn bộ biểu diễn chuỗi của Querydsl. Nếu mục tiêu là kiểm tra kết quả lọc thật, unit test một object predicate khác null không đủ.
+Do not lock unit tests onto Querydsl's exact string representation. If the goal is checking real filtering outcomes, unit-testing that a predicate object is non-null is insufficient.
 
-### 10.2. Integration test cho ngữ nghĩa trên store
+### 10.2. Integration Tests for Store Semantics
 
-Cần repository thật để kiểm chứng:
+A real repository is needed to verify:
 
-- Matcher được dịch và thực thi đúng trên mapping của entity.
-- Null, Boolean và kiểu số có ngữ nghĩa mong muốn.
-- Các điều kiện AND/OR phối hợp đúng.
-- So khớp chuỗi đáp ứng chính sách case, collation và ký tự đặc biệt đã chọn.
-- Sort, page, count và cardinality nhất quán.
+- Matchers are translated and executed properly against the entity mapping.
+- Nulls, Booleans, and numeric types have the intended semantics.
+- `AND`/`OR` conditions combine properly.
+- String matching honors the chosen casing, collation, and special-character policy.
+- Sorting, paging, counts, and cardinality are consistent.
 
-Mock trả về danh sách mong muốn cho `findAll(any(Predicate.class))` chỉ kiểm tra cách tầng dịch vụ tiêu thụ danh sách. Nó không kiểm tra việc predicate lọc đúng dữ liệu.
+A mock returning a desired list for `findAll(any(Predicate.class))` only tests how the service layer consumes a list. It does not test whether the predicate filters data properly.
 
-Cũng không nên dùng chính bộ tạo predicate để lọc fixture trong bộ nhớ rồi lấy kết quả đó làm oracle duy nhất. Khi cả kỳ vọng lẫn truy vấn dựa vào cùng một logic lỗi, test có thể vẫn xanh.
+Nor should you use the predicate builder itself to filter fixtures in memory and treat that output as the sole oracle. When both expectation and query share the same buggy logic, tests can still pass.
 
-## 11. Những dấu hiệu cho thấy bộ test đang bỏ sót lỗi
+## 11. Signs Your Test Suite Is Missing Bugs
 
-| Dấu hiệu | Lỗi có thể bị che | Cải thiện fixture hoặc assertion |
+| Symptom | Bug that can stay hidden | Fixture or assertion improvement |
 | --- | --- | --- |
-| Chỉ có dữ liệu thuộc một tenant | Quên điều kiện phạm vi hoặc OR làm rộng phạm vi | Thêm E và I ở tenant khác |
-| Chỉ có active true | Bỏ qua active false | Thêm false và null, kiểm tra riêng từng chế độ |
-| Chỉ kiểm tra kết quả không rỗng | Trả quá nhiều hoặc thiếu một phần dữ liệu | So sánh tập ID hoặc code kỳ vọng cùng số lượng |
-| Tên chỉ xuất hiện ở đầu | Dùng startsWith thay contains vẫn qua | Thêm J với Lan ở cuối |
-| Không có dữ liệu bằng cận | Dùng toán tử khoảng sai | Có tuổi 17, 18 và 19 quanh cận 18 |
-| Không có giá trị sort bằng nhau | Thiếu khóa phụ vẫn khó lộ | Thêm A và C cùng tuổi |
-| Dùng entity đã lưu làm probe | ID hoặc metadata làm truy vấn quá hẹp | Tạo probe mới và quản lý ignore paths |
-| Chỉ so sánh QBE với Querydsl | Hai cách cùng sai vẫn khớp | Có kết quả kỳ vọng độc lập |
-| So sánh predicate.toString | Phụ thuộc biểu diễn và chưa quan sát store | Chạy repository thật trên fixture đối chứng |
-| Chỉ kiểm tra page content | Count query có thể bỏ sót điều kiện | Assertion totalElements và những trang tiếp theo |
+| Data belongs to only one tenant | Missing scope condition or `OR` widening scope | Add E and I in another tenant |
+| Only `active = true` records | `active = false` ignored | Add `false` and `null`; test each mode separately |
+| Only asserting non-empty results | Returning too much or missing part of data | Compare expected ID or code set plus count |
+| Name only appears at the start | `startsWith` passes instead of `contains` | Add J with `"Lan"` at the end |
+| No boundary data | Wrong range operator | Include ages 17, 18, and 19 around bound 18 |
+| No equal sort values | Missing tie-breaker stays hidden | Add A and C with the same age |
+| Persisted entity reused as probe | ID or metadata makes query overly narrow | Create a fresh probe and manage ignored paths |
+| Only comparing QBE to Querydsl | Both wrong in the same way still match | Use independent expected results |
+| Comparing `predicate.toString` | Couples to representation without observing store | Run real repository on counter-example fixtures |
+| Only checking page content | Count query may drop conditions | Assert `totalElements` and subsequent pages |
 
-Một bộ kiểm thử có ích phải cho thấy bản ghi nào được chọn và bản ghi nào phải bị loại, cùng lý do của từng nhóm. Khi QBE, Querydsl hoặc bộ lọc động được thay đổi, các đối chứng này giữ cho điều kiện nghiệp vụ, phạm vi truy vấn và kiểu kết quả tiếp tục thống nhất trên đúng store mà ứng dụng sử dụng.
+A useful test suite must show which records are selected and which must be excluded, along with why for each group. Whenever QBE, Querydsl, or dynamic filters change, these counter-examples keep business conditions, query scope, and return types aligned on the exact store the application uses.

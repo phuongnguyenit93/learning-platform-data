@@ -1,22 +1,22 @@
-# CreateServiceInstanceResponse, dashboard_url và metadata được hỗ trợ
+# CreateServiceInstanceResponse, dashboard_url, and Supported Metadata
 
-## Bối cảnh
+## Context
 
-Trong Open Service Broker API (OSB API), Platform gửi yêu cầu provision để broker tạo một service instance theo `service_id`, `plan_id` và các tham số đã chọn. Sau khi xử lý, broker phải trả response đúng hợp đồng để Platform biết instance đã được tạo, thao tác còn chạy nền hay request đang tham chiếu tới một instance đã tồn tại.
+In the Open Service Broker API (OSB API), the Platform sends a provision request for the broker to create a service instance according to the selected `service_id`, `plan_id`, and parameters. After processing, the broker must return a contract-compliant response so the Platform knows whether the instance was created, the operation is still running in the background, or the request refers to an already existing instance.
 
-Trong Spring Cloud Open Service Broker, `CreateServiceInstanceResponse` là kiểu kết quả mà ứng dụng broker trả về từ xử lý tạo service instance. Framework dùng kết quả này để tạo HTTP response theo OSB API. Các thông tin thường cần quan tâm gồm:
+In Spring Cloud Open Service Broker, `CreateServiceInstanceResponse` is the result type that the broker application returns from service instance creation handling. The framework uses this result to construct the HTTP response per the OSB API. The fields typically of interest include:
 
-- `dashboard_url`: URL để người dùng truy cập giao diện quản trị của service instance, nếu broker cung cấp dashboard.
-- `async` và `operation`: cho biết thao tác được chấp nhận xử lý bất đồng bộ và mã để Platform theo dõi operation.
-- `instanceExisted`: biểu thị trường hợp provision lặp hợp lệ mà instance đã tồn tại, khi được hỗ trợ bởi phiên bản thư viện đang dùng.
+- `dashboard_url`: the URL for users to access the service instance's management UI, if the broker provides a dashboard.
+- `async` and `operation`: indicate that the operation was accepted for asynchronous processing and provide the code for the Platform to track the operation.
+- `instanceExisted`: indicates a valid duplicate provision case where the instance already existed, when supported by the library version in use.
 
-Một điểm quan trọng là `metadata` trong catalog không đồng nghĩa với metadata tùy ý trong response provision. OSB API định nghĩa metadata cho service và plan nhằm mô tả sản phẩm. `CreateServiceInstanceResponse` chủ yếu mô tả kết quả của thao tác provision; không nên tự thêm trường JSON không thuộc schema response và kỳ vọng mọi Platform đều hiểu hoặc lưu lại.
+An important point is that `metadata` in the catalog is not synonymous with arbitrary metadata in a provision response. The OSB API defines metadata for services and plans to describe product offerings. `CreateServiceInstanceResponse` primarily describes the outcome of the provision operation; you should not add custom JSON fields outside the response schema and expect every Platform to understand or store them.
 
-## 1. Vai trò của CreateServiceInstanceResponse
+## 1. Role of CreateServiceInstanceResponse
 
-`CreateServiceInstanceResponse` là kết quả ở ranh giới giữa service nghiệp vụ và HTTP controller/framework. Service xử lý việc cấp phát, lưu trạng thái và gọi provider. Khi hoàn tất hoặc quyết định chuyển sang xử lý nền, service trả một response object. Framework dựa trên object đó để chọn HTTP status và serialize body theo OSB API.
+`CreateServiceInstanceResponse` is the result at the boundary between the business service and the HTTP controller/framework. The service handles provisioning, state persistence, and calling the provider. When finished or when deciding to hand off to background processing, the service returns a response object. The framework inspects that object to select the HTTP status and serialize the body per the OSB API.
 
-Luồng tổng quát:
+General flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -28,21 +28,21 @@ sequenceDiagram
 
     P->>C: PUT /v2/service_instances/{instance_id}
     C->>S: CreateServiceInstanceRequest
-    S->>R: Kiểm tra instance và idempotency
-    S->>I: Provision tài nguyên
+    S->>R: Check instance and idempotency
+    S->>I: Provision resource
     I-->>S: Resource result
-    S->>R: Lưu trạng thái instance
+    S->>R: Save instance state
     S-->>C: CreateServiceInstanceResponse
     C-->>P: 201 Created + response body
 ~~~
 
-Controller không nên tự tạo dashboard URL, tự quyết định operation ID hoặc tự gọi provider. Những giá trị này phải đến từ service nghiệp vụ hoặc một thành phần chuyên trách được service điều phối. Controller/framework chịu trách nhiệm chuyển kết quả sang HTTP.
+The controller should not construct dashboard URLs, decide operation IDs, or call the provider itself. Those values must come from the business service or a dedicated component orchestrated by the service. The controller/framework is responsible for translating the result to HTTP.
 
-## 2. Response đồng bộ và dashboard_url
+## 2. Synchronous Response and dashboard_url
 
-Khi broker hoàn tất provision trong thời gian xử lý request, Platform nhận response `201 Created`. Nếu broker cung cấp giao diện quản trị cho instance, body có thể chứa `dashboard_url`.
+When the broker finishes provisioning within the request processing window, the Platform receives a `201 Created` response. If the broker provides a management interface for the instance, the body may include `dashboard_url`.
 
-Ví dụ response:
+Example response:
 
 ~~~http
 HTTP/1.1 201 Created
@@ -53,20 +53,20 @@ Content-Type: application/json
 }
 ~~~
 
-`dashboard_url` là URL mà người dùng có thể mở để xem hoặc quản lý service instance thông qua dashboard của nhà cung cấp. URL này có thể dẫn tới trang chi tiết instance, trang quản trị database hoặc giao diện điều khiển dịch vụ tương ứng.
+`dashboard_url` is a URL that users can open to view or manage the service instance through the provider's dashboard. This URL can point to an instance details page, a database management page, or the corresponding service console.
 
-Broker không bắt buộc phải có dashboard. Nếu sản phẩm không cung cấp giao diện như vậy, có thể bỏ trường này khỏi response. Không trả chuỗi rỗng, URL giả hoặc một địa chỉ không thể truy cập chỉ để lấp đầy response.
+A broker is not required to have a dashboard. If the product does not offer such a UI, omit this field from the response. Never return an empty string, a dummy URL, or an unreachable address just to populate the response.
 
-### Yêu cầu thiết kế dashboard URL
+### Dashboard URL Design Requirements
 
-- **Đúng instance:** URL phải trỏ tới đúng service instance mà Platform vừa provision.
-- **Có thể truy cập:** hostname, route và TLS phải hoạt động từ môi trường mà người dùng sử dụng.
-- **Không chứa bí mật:** không nhúng password, access token, connection string hoặc credential dài hạn vào query string hay path.
-- **Có xác thực riêng:** dashboard tự thực hiện đăng nhập hoặc kiểm tra quyền. Biết URL không đồng nghĩa với được quyền quản trị instance.
-- **Ổn định:** nếu dashboard URL được lưu lại bởi Platform, URL nên tiếp tục trỏ tới instance trong vòng đời mà broker hỗ trợ; khi đổi domain hoặc route cần có kế hoạch chuyển tiếp.
-- **Không thay thế binding:** URL dashboard dành cho giao diện người dùng, còn thông tin kết nối ứng dụng được trả qua service binding theo hợp đồng riêng.
+- **Correct instance:** the URL must point to the exact service instance the Platform just provisioned.
+- **Reachable:** the hostname, route, and TLS must work from the environment the user operates in.
+- **No secrets:** never embed passwords, access tokens, connection strings, or long-lived credentials in query strings or paths.
+- **Independent authentication:** the dashboard performs its own login or permission checks. Knowing the URL must not equal permission to administer the instance.
+- **Stable:** if the dashboard URL is persisted by the Platform, the URL should continue pointing to the instance for the lifecycle supported by the broker; domain or route changes require a migration plan.
+- **Not a replacement for binding:** the dashboard URL is for the user interface, whereas application connection details are returned via service bindings under a separate contract.
 
-Ví dụ trong Spring Cloud Open Service Broker:
+Example in Spring Cloud Open Service Broker:
 
 ~~~java
 return CreateServiceInstanceResponse.builder()
@@ -74,26 +74,26 @@ return CreateServiceInstanceResponse.builder()
         .build();
 ~~~
 
-Đây là ví dụ minh họa API builder; cần đối chiếu chữ ký chính xác với phiên bản dependency đang sử dụng. `instanceId` phải được mã hóa an toàn khi đưa vào URL path, và dashboard phải kiểm tra quyền người dùng ở phía server.
+This example illustrates the builder API; verify the exact signature against the dependency version in use. `instanceId` must be safely encoded when placed into a URL path, and the dashboard must enforce user authorization server-side.
 
-### Dashboard URL và thông tin kết nối
+### Dashboard URL vs. Connection Details
 
-Không dùng `dashboard_url` để chuyển endpoint database, username hoặc password cho ứng dụng. Các thông tin kết nối thuộc response của thao tác tạo binding. Dashboard URL phục vụ người dùng hoặc operator; binding credentials phục vụ ứng dụng tiêu thụ dịch vụ.
+Do not use `dashboard_url` to pass a database endpoint, username, or password to an application. Connection details belong in the binding creation response. The dashboard URL serves users or operators; binding credentials serve consuming applications.
 
-| Thông tin | Nơi trả về | Người/Thành phần sử dụng |
+| Information | Where returned | Consumer/Component |
 |---|---|---|
-| URL dashboard | Provision response (`dashboard_url`) | Người dùng hoặc operator |
-| Database host, port, database name | Binding response (`credentials` hoặc cấu trúc binding phù hợp) | Ứng dụng |
-| Username/password hoặc token kết nối | Binding response, được bảo vệ như secret | Ứng dụng |
-| Service/plan display name, icon, mô tả | Catalog metadata | Platform UI và người dùng khi chọn dịch vụ |
+| Dashboard URL | Provision response (`dashboard_url`) | User or operator |
+| Database host, port, database name | Binding response (`credentials` or appropriate binding structure) | Application |
+| Username/password or connection token | Binding response, protected as a secret | Application |
+| Service/plan display name, icon, description | Catalog metadata | Platform UI and users when selecting a service |
 
-## 3. Response bất đồng bộ và operation
+## 3. Asynchronous Response and operation
 
-Một số thao tác provision cần tạo hạ tầng lâu hơn timeout HTTP, chẳng hạn tạo database cluster, cấp namespace, cấu hình network hoặc chờ provider hoàn tất. Khi Platform cho phép incomplete operation qua query `accepts_incomplete=true`, broker có thể nhận request, lưu operation và tiếp tục xử lý ở worker.
+Some provision operations need to create infrastructure that takes longer than an HTTP timeout, such as creating a database cluster, provisioning a namespace, configuring networking, or waiting for a provider to finish. When the Platform allows incomplete operations via the `accepts_incomplete=true` query parameter, the broker can accept the request, persist the operation, and continue processing in a worker.
 
-Trong trường hợp này, broker trả `202 Accepted`. Trường `operation` là mã tham chiếu để Platform gửi các request `last_operation` tiếp theo. Mã operation thường là một chuỗi opaque do broker quản lý; Platform không nên suy diễn cấu trúc nội bộ của nó.
+In this case, the broker returns `202 Accepted`. The `operation` field is a reference token for the Platform to send subsequent `last_operation` requests. The operation value is typically an opaque string managed by the broker; the Platform should not infer its internal structure.
 
-Ví dụ:
+Example:
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -104,17 +104,17 @@ Content-Type: application/json
 }
 ~~~
 
-Luồng xử lý:
+Processing flow:
 
-1. Broker xác thực request, kiểm tra service/plan, tenant và tính idempotent.
-2. Broker ghi instance ở trạng thái `PROVISIONING` và tạo operation bền vững.
-3. Broker ghi sự kiện outbox hoặc đưa công việc vào cơ chế điều phối đã được bảo đảm.
-4. Broker trả `202 Accepted` cùng operation ID theo response contract.
-5. Worker gọi provider, cập nhật trạng thái và lưu kết quả.
-6. Platform gọi `GET /v2/service_instances/{instance_id}/last_operation` để đọc tiến trình.
-7. Khi operation kết thúc, Platform nhận `succeeded` hoặc `failed` theo hợp đồng OSB API.
+1. The broker validates the request, checks the service/plan, tenant, and idempotency.
+2. The broker persists the instance in `PROVISIONING` state and creates a durable operation.
+3. The broker writes an outbox event or submits the work to a guaranteed orchestration mechanism.
+4. The broker returns `202 Accepted` with the operation ID per the response contract.
+5. A worker calls the provider, updates state, and persists the result.
+6. The Platform calls `GET /v2/service_instances/{instance_id}/last_operation` to read progress.
+7. When the operation finishes, the Platform receives `succeeded` or `failed` per the OSB API contract.
 
-Ví dụ Spring:
+Spring example:
 
 ~~~java
 return CreateServiceInstanceResponse.builder()
@@ -123,30 +123,30 @@ return CreateServiceInstanceResponse.builder()
         .build();
 ~~~
 
-Không đặt `async(true)` chỉ vì service sử dụng `Mono`, `CompletableFuture` hoặc một thread pool. Reactive/non-blocking mô tả cách thực thi I/O; OSB asynchronous operation mô tả hợp đồng HTTP trong đó công việc tiếp tục sau response ban đầu. Nếu thao tác đã hoàn tất trước khi trả response, hãy trả kết quả đồng bộ phù hợp.
+Do not set `async(true)` merely because the service uses `Mono`, `CompletableFuture`, or a thread pool. Reactive/non-blocking describes how I/O executes; an OSB asynchronous operation describes an HTTP contract where work continues after the initial response. If the work has already finished before returning the response, return the appropriate synchronous result.
 
-### Khi nào cần operation ID?
+### When Is an Operation ID Needed?
 
-Operation ID hữu ích khi Platform cần theo dõi một công việc có thể kéo dài sau request ban đầu. Mã này phải:
+An operation ID is useful when the Platform needs to track work that may extend beyond the initial request. This token must be:
 
-- Duy nhất trong phạm vi mà broker dùng để tra cứu operation.
-- Được lưu bền vững cùng `instance_id` và loại operation.
-- Không tiết lộ credential, tenant secret hoặc thông tin nội bộ nhạy cảm.
-- Có thể được dùng an toàn trong request `last_operation`.
-- Gắn với trạng thái cuối cùng và thông tin lỗi đã chuẩn hóa.
+- Unique within the scope the broker uses to look up operations.
+- Persisted durably alongside `instance_id` and the operation type.
+- Free of credentials, tenant secrets, or sensitive internal details.
+- Safe to use in `last_operation` requests.
+- Linked to the final state and normalized error information.
 
-Nếu broker xử lý đồng bộ, không cần tạo operation giả chỉ để trả một chuỗi trong response. Nếu xử lý bất đồng bộ, không trả `202` mà không có khả năng tra cứu trạng thái và phục hồi công việc.
+If the broker processes synchronously, do not fabricate a dummy operation just to return a string in the response. If processing asynchronously, never return `202` without the ability to query status and recover the work.
 
-## 4. Provision lặp và instanceExisted
+## 4. Duplicate Provisioning and instanceExisted
 
-Platform có thể gửi lại request provision sau timeout hoặc mất kết nối. Broker phải phân biệt hai trường hợp:
+The Platform may resend a provision request after a timeout or dropped connection. The broker must distinguish two cases:
 
-1. Instance đã tồn tại với cùng ý định provision, request mới là retry hợp lệ.
-2. Instance đã tồn tại nhưng service, plan hoặc tham số khác với request mới.
+1. The instance already exists with the same provision intent; the new request is a valid retry.
+2. The instance already exists, but the service, plan, or parameters differ from the new request.
 
-Với trường hợp đầu, broker cần trả kết quả phù hợp theo quy tắc idempotency của OSB API. Với trường hợp thứ hai, broker trả `409 Conflict` vì cùng `instance_id` đang đại diện cho một cấu hình khác.
+In the first case, the broker must return a response consistent with OSB API idempotency rules. In the second case, the broker returns `409 Conflict` because the same `instance_id` already represents a different configuration.
 
-Một số phiên bản Spring Cloud Open Service Broker hỗ trợ cờ `instanceExisted` trên `CreateServiceInstanceResponse` để framework biểu diễn trường hợp instance đã tồn tại. Ví dụ minh họa:
+Some versions of Spring Cloud Open Service Broker support an `instanceExisted` flag on `CreateServiceInstanceResponse` so the framework can represent the case where the instance already existed. Illustrative example:
 
 ~~~java
 return CreateServiceInstanceResponse.builder()
@@ -155,9 +155,9 @@ return CreateServiceInstanceResponse.builder()
         .build();
 ~~~
 
-Kiểm tra API của dependency thực tế trước khi dùng builder method này. Cờ `instanceExisted` không thay thế việc kiểm tra dữ liệu. Broker vẫn phải so sánh fingerprint của service ID, plan ID, tenant và parameters đã chuẩn hóa để xác nhận request lặp có cùng ý định.
+Check the API of your actual dependency before using this builder method. The `instanceExisted` flag does not replace data validation. The broker must still compare the fingerprint of the service ID, plan ID, tenant, and normalized parameters to confirm the duplicate request shares the same intent.
 
-Một cách xử lý khái quát:
+A general handling pattern:
 
 ~~~java
 var existing = repository.findByPlatformAndInstanceId(platformId, instanceId);
@@ -174,27 +174,27 @@ if (existing != null) {
 }
 ~~~
 
-Đoạn mã trên là pseudocode để giải thích quy tắc; tên exception, repository và builder method phụ thuộc phiên bản framework và cách tổ chức ứng dụng. Việc tạo instance mới cần được bảo vệ bằng unique constraint hoặc thao tác insert có kiểm soát để hai request đồng thời không cùng tạo tài nguyên.
+The snippet above is pseudocode to explain the rule; exact exception, repository, and builder method names depend on the framework version and application structure. Creating a new instance must be protected by a unique constraint or controlled insert so two concurrent requests cannot both create the resource.
 
-## 5. Metadata được hỗ trợ trong OSB API
+## 5. Supported Metadata in the OSB API
 
-OSB API có trường `metadata` trong mô hình catalog để broker cung cấp thông tin mô tả service và plan. Metadata này giúp Platform hiển thị danh mục dễ hiểu hơn, ví dụ tên hiển thị, hình ảnh, mô tả dài, nhà cung cấp, tài liệu và chi phí.
+The OSB API includes a `metadata` field in the catalog model so the broker can provide descriptive information about services and plans. This metadata helps the Platform display a clearer catalog, such as display names, images, long descriptions, provider names, documentation, and pricing.
 
-Các key phổ biến trong metadata catalog gồm:
+Common keys in catalog metadata include:
 
-| Key | Ý nghĩa |
+| Key | Meaning |
 |---|---|
-| `displayName` | Tên thân thiện để hiển thị |
-| `imageUrl` | URL hình ảnh đại diện cho service hoặc plan |
-| `longDescription` | Mô tả chi tiết hơn so với trường `description` ngắn |
-| `providerDisplayName` | Tên nhà cung cấp hiển thị |
-| `documentationUrl` | URL tài liệu hướng dẫn |
-| `supportUrl` | URL trang hỗ trợ |
-| `bullets` | Danh sách điểm nổi bật |
-| `costs` | Thông tin chi phí theo cấu trúc schema được OSB API định nghĩa |
-| `shareable` | Thông tin về khả năng chia sẻ service instance theo mô hình được hỗ trợ |
+| `displayName` | Friendly name for display |
+| `imageUrl` | URL of an image representing the service or plan |
+| `longDescription` | More detailed description than the short `description` field |
+| `providerDisplayName` | Provider display name |
+| `documentationUrl` | URL to documentation |
+| `supportUrl` | URL to support page |
+| `bullets` | List of feature highlights |
+| `costs` | Cost information following the schema structure defined by the OSB API |
+| `shareable` | Information on service instance shareability per supported model |
 
-Ví dụ metadata trên một service plan trong catalog:
+Example metadata on a service plan in the catalog:
 
 ~~~json
 {
@@ -218,30 +218,30 @@ Ví dụ metadata trên một service plan trong catalog:
 }
 ~~~
 
-Metadata có thể được đặt ở service hoặc plan theo schema catalog. Các key chuẩn giúp Platform UI có thể hiểu và hiển thị nhất quán. Một số Platform có thể bỏ qua key không biết; do đó metadata mở rộng không được dùng làm kênh truyền dữ liệu bắt buộc cho logic provision.
+Metadata can be placed on a service or plan according to the catalog schema. Standard keys help Platform UIs interpret and display offerings consistently. Some Platforms may ignore unknown keys; therefore, extended metadata must not be used as a required channel to pass data for provisioning logic.
 
-### Metadata không phải response provision tùy ý
+### Metadata Is Not an Arbitrary Provision Response
 
-Không nhầm `metadata` trong catalog với body của `CreateServiceInstanceResponse`:
+Do not confuse `metadata` in the catalog with the body of `CreateServiceInstanceResponse`:
 
-| Dữ liệu | Vị trí hợp đồng | Mục đích |
+| Data | Contract location | Purpose |
 |---|---|---|
-| `metadata.displayName`, `metadata.imageUrl`, `metadata.bullets` | Service/plan trong `GET /v2/catalog` | Mô tả sản phẩm khi người dùng chọn plan |
-| `dashboard_url` | Response của provision | Mở dashboard quản trị instance |
-| `operation` | Response bất đồng bộ | Theo dõi công việc provision |
-| `credentials` | Response tạo binding | Cấp thông tin kết nối cho ứng dụng |
-| `parameters` | Request provision/update | Cấu hình riêng cho instance |
-| `context` | Request từ Platform | Ngữ cảnh nền tảng hoặc tenant |
+| `metadata.displayName`, `metadata.imageUrl`, `metadata.bullets` | Service/plan in `GET /v2/catalog` | Product description when users select a plan |
+| `dashboard_url` | Provision response | Open the instance management dashboard |
+| `operation` | Asynchronous response | Track the provisioning job |
+| `credentials` | Binding creation response | Supply connection details to the application |
+| `parameters` | Provision/update request | Instance-specific configuration |
+| `context` | Request from Platform | Platform or tenant context |
 
-OSB API không định nghĩa một trường `metadata` tùy ý trong response provision chuẩn để broker gửi mọi thuộc tính nội bộ của instance. Nếu cần lưu metadata riêng như region thực tế, provider resource ID hoặc phiên bản engine, hãy lưu trong database của broker hoặc metadata của tài nguyên provider. Chỉ đưa dữ liệu ra ngoài qua trường OSB API được định nghĩa rõ và có mục đích phù hợp.
+The OSB API does not define an arbitrary `metadata` field in the standard provision response for the broker to return every internal attribute of an instance. If you need to store internal metadata such as actual region, provider resource ID, or engine version, store it in the broker's database or on the provider resource's metadata. Only expose data externally through well-defined OSB API fields that fit their intended purpose.
 
-Không đưa credential, token, password hoặc connection string vào catalog metadata. Catalog thường được nhiều thành phần đọc và có thể được cache; bí mật chỉ được trả cho caller có quyền trong luồng binding thích hợp.
+Do not place credentials, tokens, passwords, or connection strings into catalog metadata. The catalog is read by many components and may be cached; secrets must only be returned to authorized callers in the appropriate binding flow.
 
-## 6. Mapping sang Spring Cloud Open Service Broker
+## 6. Mapping to Spring Cloud Open Service Broker
 
-Spring Cloud Open Service Broker cung cấp abstraction để ứng dụng triển khai service instance lifecycle. Trong luồng create, service implementation nhận request model và trả `CreateServiceInstanceResponse` hoặc kiểu reactive tương ứng tùy stack ứng dụng.
+Spring Cloud Open Service Broker provides abstractions for applications to implement the service instance lifecycle. In the create flow, the service implementation receives the request model and returns `CreateServiceInstanceResponse` or the corresponding reactive type depending on the application stack.
 
-Ví dụ service đồng bộ rút gọn:
+Simplified synchronous service example:
 
 ~~~java
 @Service
@@ -271,89 +271,89 @@ class DatabaseServiceInstanceService implements ServiceInstanceService {
 }
 ~~~
 
-Đây là ví dụ định hướng; method signature và request accessor có thể khác theo phiên bản thư viện. Mục tiêu là giữ việc gọi provider, lưu trạng thái và tạo dashboard URL trong application service, còn implementation OSB chuyển kết quả sang response type của framework.
+This is an illustrative example; method signatures and request accessors may vary by library version. The goal is to keep calling the provider, saving state, and building the dashboard URL inside the application service, while the OSB implementation converts the result into the framework's response type.
 
-### Ranh giới trách nhiệm
+### Responsibility Boundaries
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| `ServiceInstanceService` implementation | Nhận request model và trả response model |
-| Provisioning application service | Kiểm tra plan, parameters, tenant, idempotency và trạng thái |
-| Repository | Lưu instance, fingerprint, dashboard URL và operation |
-| Infrastructure adapter | Tạo tài nguyên trên database provider hoặc Kubernetes |
-| Catalog service/configuration | Công bố metadata của service và plan |
-| Spring Cloud Open Service Broker | Ánh xạ response model thành HTTP status/body OSB API |
+| `ServiceInstanceService` implementation | Receives the request model and returns the response model |
+| Provisioning application service | Validates plan, parameters, tenant, idempotency, and state |
+| Repository | Stores instance, fingerprint, dashboard URL, and operation |
+| Infrastructure adapter | Creates resources on the database provider or Kubernetes |
+| Catalog service/configuration | Publishes service and plan metadata |
+| Spring Cloud Open Service Broker | Maps response model to OSB API HTTP status/body |
 
-Không tạo controller thủ công trùng với endpoint do framework quản lý. Nếu framework có sẵn cơ chế serialize response, hãy trả đúng response type thay vì tự tạo JSON hoặc set status ở service.
+Do not create manual controllers that overlap with endpoints managed by the framework. When the framework provides response serialization, return the proper response type instead of constructing raw JSON or setting HTTP status manually in the service.
 
-## 7. Lỗi và response không thành công
+## 7. Errors and Unsuccessful Responses
 
-Nếu provision thất bại, broker không trả một `CreateServiceInstanceResponse` giả vờ thành công. Hãy chuyển lỗi nghiệp vụ thành lỗi OSB API phù hợp để Platform hiểu và có thể retry hoặc báo người dùng.
+If provisioning fails, the broker must not return a `CreateServiceInstanceResponse` pretending it succeeded. Translate business errors into appropriate OSB API errors so the Platform understands and can retry or notify the user.
 
-Các trường hợp thường gặp:
+Common cases:
 
-| Tình huống | Response thường dùng | Ý nghĩa |
+| Scenario | Commonly used response | Meaning |
 |---|---|---|
-| Request không hợp lệ hoặc thiếu dữ liệu | `400 Bad Request` | Platform cần sửa request |
-| Caller không được xác thực | `401 Unauthorized` | Kiểm tra credential |
-| Caller không có quyền | `403 Forbidden` | Kiểm tra authorization |
-| Service hoặc plan không tồn tại | `404 Not Found` theo điều kiện endpoint | Catalog hoặc ID không hợp lệ |
-| Instance ID đã tồn tại với cấu hình khác | `409 Conflict` | Không thể tạo instance trùng ID |
-| Provider tạm thời không sẵn sàng | `5xx` hoặc lỗi phù hợp theo hợp đồng và retry policy | Có thể cần thử lại |
+| Invalid request or missing data | `400 Bad Request` | Platform needs to fix the request |
+| Unauthenticated caller | `401 Unauthorized` | Check credentials |
+| Unauthorized caller | `403 Forbidden` | Check authorization |
+| Service or plan does not exist | `404 Not Found` per endpoint rules | Invalid catalog or ID |
+| Instance ID already exists with different config | `409 Conflict` | Cannot create duplicate instance ID |
+| Provider temporarily unavailable | `5xx` or appropriate error per contract and retry policy | Retry may be needed |
 
-Không trả `201 Created` nếu provider mới chỉ nhận lệnh mà chưa hoàn tất provision đồng bộ. Nếu broker đã chấp nhận xử lý nền hợp lệ, dùng `202 Accepted` và operation để theo dõi. Nếu worker thất bại sau đó, trạng thái `last_operation` phải phản ánh `failed` cùng mô tả đã chuẩn hóa.
+Do not return `201 Created` if the provider only accepted the command and has not completed synchronous provisioning. If the broker legitimately accepted background processing, use `202 Accepted` and an operation for tracking. If the worker fails later, `last_operation` status must reflect `failed` with a normalized description.
 
-Error description không được tiết lộ stack trace, SQL, credential, nội dung secret hoặc địa chỉ nội bộ. Log nội bộ có thể giữ provider error code và trace ID để điều tra với quyền truy cập phù hợp.
+Error descriptions must not expose stack traces, SQL, credentials, secret contents, or internal addresses. Internal logs can retain provider error codes and trace IDs for investigation with appropriate access controls.
 
-## 8. Bảo mật dashboard và metadata
+## 8. Securing Dashboard and Metadata
 
-Dashboard URL và catalog metadata thường được lưu hoặc hiển thị bởi Platform. Vì vậy, cần xem chúng là dữ liệu có thể đi qua nhiều thành phần:
+Dashboard URLs and catalog metadata are often stored or displayed by the Platform. Therefore, treat them as data that may traverse multiple components:
 
-- Chỉ trả dashboard URL khi broker thực sự cung cấp dashboard và URL được tạo từ nguồn tin cậy.
-- Không ghép host từ header `Host` chưa được xác thực hoặc từ input tùy ý của người dùng.
-- Dùng allowlist hostname hoặc cấu hình base URL đáng tin cậy để tạo link.
-- Không tạo URL chứa bearer token dài hạn hoặc mật khẩu trong query string.
-- Dashboard tự xác thực và phân quyền; có thể yêu cầu đăng nhập SSO hoặc luồng token ngắn hạn an toàn.
-- Metadata catalog chỉ chứa thông tin công khai, không chứa secret hoặc dữ liệu tenant-specific.
-- Kiểm tra URL hình ảnh và tài liệu để tránh công bố link không tin cậy hoặc nội dung không phù hợp.
-- Không ghi response body chứa dữ liệu nhạy cảm vào log một cách mặc định.
+- Only return a dashboard URL when the broker actually provides a dashboard and the URL is built from a trusted source.
+- Do not assemble hosts from unvalidated `Host` headers or arbitrary user input.
+- Use a hostname allowlist or trusted base URL configuration to construct links.
+- Do not generate URLs containing long-lived bearer tokens or passwords in the query string.
+- The dashboard must authenticate and authorize independently; it may require SSO login or a secure short-lived token flow.
+- Catalog metadata must contain only public information, never secrets or tenant-specific data.
+- Validate image and documentation URLs to avoid publishing untrusted links or inappropriate content.
+- Do not log response bodies containing sensitive data by default.
 
-Nếu URL dashboard có token dùng một lần, cần thiết kế thời hạn ngắn, giới hạn phạm vi và cơ chế thu hồi; tuy nhiên, cách an toàn hơn thường là URL ổn định tới dashboard có xác thực độc lập.
+If a dashboard URL includes a one-time token, design it with a short TTL, narrow scope, and revocation mechanism; however, a stable URL to an independently authenticated dashboard is usually safer.
 
-## 9. Kiểm thử CreateServiceInstanceResponse
+## 9. Testing CreateServiceInstanceResponse
 
-Kiểm thử nên xác nhận cả response object của framework lẫn HTTP response cuối cùng mà Platform nhìn thấy.
+Tests should verify both the framework's response object and the final HTTP response observed by the Platform.
 
-| Ca kiểm thử | Điều cần xác minh |
+| Test case | What to verify |
 |---|---|
-| Provision đồng bộ có dashboard | HTTP `201`; `dashboard_url` đúng instance |
-| Broker không có dashboard | Response không chứa URL giả hoặc rỗng |
-| Provision bất đồng bộ | HTTP `202`; operation ID được trả và lưu bền vững |
-| Platform polling operation | Trạng thái `in progress`, `succeeded`, `failed` đúng với worker |
-| Retry cùng request | Không tạo tài nguyên lần hai; trả kết quả idempotent phù hợp |
-| Cùng ID nhưng parameters khác | Trả conflict theo hợp đồng |
-| Metadata catalog | Metadata nằm ở service/plan và serialize đúng schema |
-| Provision response | Không có trường metadata tùy ý ngoài hợp đồng |
-| Dashboard URL | HTTPS, đúng host, không chứa credential |
-| Provider thất bại | Không trả response thành công và không ghi instance thành READY |
+| Synchronous provision with dashboard | HTTP `201`; `dashboard_url` matches the instance |
+| Broker without a dashboard | Response contains no dummy or empty URL |
+| Asynchronous provision | HTTP `202`; operation ID is returned and durably persisted |
+| Platform polling operation | `in progress`, `succeeded`, `failed` states match the worker |
+| Retry same request | Does not create resource a second time; returns appropriate idempotent result |
+| Same ID with different parameters | Returns conflict per contract |
+| Catalog metadata | Metadata resides on service/plan and serializes per schema |
+| Provision response | No arbitrary out-of-contract metadata fields |
+| Dashboard URL | HTTPS, valid host, no credentials |
+| Provider failure | Does not return success response and does not mark instance READY |
 
-Nên dùng integration test qua HTTP endpoint thực của Spring Cloud Open Service Broker để kiểm tra mapping status/body. Unit test có thể kiểm tra application service, fingerprint và cách tạo dashboard URL. Adapter test xác nhận provider resource ID và trạng thái được chuẩn hóa trước khi lưu.
+Use integration tests through the actual Spring Cloud Open Service Broker HTTP endpoint to verify status/body mapping. Unit tests can verify the application service, fingerprinting, and dashboard URL generation. Adapter tests confirm provider resource IDs and statuses are normalized before saving.
 
-## 10. Checklist triển khai
+## 10. Implementation Checklist
 
-- [ ] `CreateServiceInstanceResponse` chỉ biểu diễn kết quả provision theo hợp đồng OSB API.
-- [ ] Provision hoàn tất đồng bộ trả status/body phù hợp.
-- [ ] Provision bất đồng bộ chỉ trả `202` khi Platform chấp nhận incomplete operation.
-- [ ] Operation ID được lưu bền vững và có thể truy vấn qua `last_operation`.
-- [ ] `dashboard_url` chỉ xuất hiện khi broker thực sự có dashboard.
-- [ ] Dashboard URL đúng instance, ổn định, dùng HTTPS và không chứa secret.
-- [ ] Dashboard tự xác thực và kiểm tra quyền truy cập.
-- [ ] Provision retry được xử lý idempotent; cấu hình khác nhau trả conflict.
-- [ ] `instanceExisted` chỉ được dùng nếu phiên bản framework hỗ trợ và điều kiện idempotency đã được xác minh.
-- [ ] Metadata công khai được đặt ở service/plan catalog theo schema OSB API.
-- [ ] Không thêm metadata tùy ý vào response provision và không dùng metadata để truyền credential.
-- [ ] Có integration test xác nhận response HTTP thực tế và các nhánh lỗi.
+- [ ] `CreateServiceInstanceResponse` represents only the provision result per the OSB API contract.
+- [ ] Synchronously completed provisions return the appropriate status/body.
+- [ ] Asynchronous provisions return `202` only when the Platform accepts incomplete operations.
+- [ ] Operation ID is durably stored and queryable via `last_operation`.
+- [ ] `dashboard_url` is present only when the broker genuinely provides a dashboard.
+- [ ] Dashboard URL points to the right instance, is stable, uses HTTPS, and contains no secrets.
+- [ ] Dashboard authenticates and enforces access control on its own.
+- [ ] Provision retries are handled idempotently; differing configurations return a conflict.
+- [ ] `instanceExisted` is used only if supported by the framework version and idempotency conditions are verified.
+- [ ] Public metadata is placed in service/plan catalog definitions per the OSB API schema.
+- [ ] No arbitrary metadata is added to provision responses, and metadata is not used to pass credentials.
+- [ ] Integration tests verify actual HTTP responses and error branches.
 
-## Kết luận
+## Conclusion
 
-`CreateServiceInstanceResponse` là hợp đồng kết quả provision giữa service implementation và Spring Cloud Open Service Broker. `dashboard_url` cung cấp đường dẫn tới giao diện quản trị instance nếu broker có dashboard; `operation` hỗ trợ theo dõi provision bất đồng bộ; `instanceExisted` có thể biểu diễn trường hợp provision lặp theo khả năng của phiên bản thư viện. Metadata mô tả service và plan thuộc catalog, không phải một túi dữ liệu tùy ý trong response provision. Khi tách đúng các loại dữ liệu, kiểm tra idempotency và bảo vệ dashboard, broker có thể trả kết quả nhất quán cho Cloud Foundry, Kubernetes và các Platform OSB API khác.
+`CreateServiceInstanceResponse` is the provision result contract between the service implementation and Spring Cloud Open Service Broker. `dashboard_url` provides a link to the instance management UI when the broker offers a dashboard; `operation` supports tracking asynchronous provisioning; `instanceExisted` can represent duplicate provision cases depending on library version capabilities. Metadata describing services and plans belongs in the catalog, not as an arbitrary property bag inside the provision response. By properly separating data types, verifying idempotency, and securing the dashboard, the broker can return consistent results to Cloud Foundry, Kubernetes, and other OSB API Platforms.

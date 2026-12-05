@@ -1,29 +1,29 @@
-# Đăng ký resolver vào nơi sử dụng phù hợp
+# Registering a Resolver in the Right Place
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong **SPRING_LDAP**, một ứng dụng có thể đọc entry LDAP bằng `LdapTemplate` hoặc `LdapClient`, chuyển các thuộc tính thành DTO, rồi dùng biểu thức hoặc quy tắc hiển thị để lấy thông tin cần thiết. Khi có một **resolver** tùy chỉnh, câu hỏi quan trọng không chỉ là *viết resolver như thế nào*, mà còn là **đăng ký resolver vào đúng đối tượng sử dụng nó**. Một `MethodResolver` của Spring Expression chỉ phát huy tác dụng trong `EvaluationContext` được dùng khi đánh giá biểu thức; đặt nó trong Spring container dưới dạng `@Component` không tự khiến mọi truy vấn LDAP hoặc mọi biểu thức SpEL sử dụng resolver đó.
+In **SPRING_LDAP**, an application can read LDAP entries using `LdapTemplate` or `LdapClient`, map attributes into DTOs, and then use expressions or display rules to extract needed information. When you have a custom **resolver**, the key question is not just *how to write the resolver*, but also **registering the resolver on the exact object that uses it**. A Spring Expression `MethodResolver` only takes effect inside the `EvaluationContext` used when evaluating an expression; placing it in the Spring container as a `@Component` does not automatically cause every LDAP query or every SpEL expression to use that resolver.
 
-Bài nằm trong chương **Resolver và accessor**, tập trung vào ba ranh giới:
+This lesson belongs to the **Resolvers and Accessors** chapter and focuses on three boundaries:
 
-1. **Spring Expression (SpEL):** `MethodResolver`, `MethodExecutor`, `PropertyAccessor`, `BeanResolver`, `EvaluationContext`, `SimpleEvaluationContext` và `StandardEvaluationContext`. Đây là nơi đăng ký resolver để xử lý biểu thức.
-2. **Spring LDAP:** `ContextSource`, `LdapTemplate`/`LdapClient`, `AttributesMapper`, `ContextMapper`, `DirContextAdapter` và ODM. Đây là nơi xử lý kết nối, truy vấn, ánh xạ và thay đổi LDAP entry; **không phải nơi mặc định đăng ký một SpEL MethodResolver**.
-3. **Bảo mật và vận hành:** authorization của ứng dụng, LDAP ACL, filter/DN escaping, TLS, pooling, error handling và kiểm thử. **Không resolver nào tự thay thế quyền truy cập directory server.**
+1. **Spring Expression (SpEL):** `MethodResolver`, `MethodExecutor`, `PropertyAccessor`, `BeanResolver`, `EvaluationContext`, `SimpleEvaluationContext`, and `StandardEvaluationContext`. This is where resolvers are registered to handle expressions.
+2. **Spring LDAP:** `ContextSource`, `LdapTemplate`/`LdapClient`, `AttributesMapper`, `ContextMapper`, `DirContextAdapter`, and ODM. This is where connections, queries, mapping, and LDAP entry modifications are handled; **it is not the default place to register a SpEL MethodResolver**.
+3. **Security and Operations:** application authorization, LDAP ACLs, filter/DN escaping, TLS, pooling, error handling, and testing. **No resolver automatically replaces directory server access permissions.**
 
-Tên “resolver” là một thuật ngữ dùng ở nhiều API khác nhau. Trong bài, ví dụ chính là **`org.springframework.expression.MethodResolver`**. Bài cũng nêu `BeanResolver` và phân biệt các loại mapper/resolver khác để tránh đăng ký sai vị trí.
+The name “resolver” is a term used across multiple APIs. In this lesson, the primary example is **`org.springframework.expression.MethodResolver`**. The lesson also covers `BeanResolver` and distinguishes other mappers/resolvers to prevent registering in the wrong place.
 
-Sau bài này, bạn sẽ:
+After this lesson, you will:
 
-- Chọn đúng đối tượng `EvaluationContext` để đăng ký `MethodResolver` và `PropertyAccessor`.
-- Phân biệt `SimpleEvaluationContext.forPropertyAccessors(...).withMethodResolvers(...)` với `StandardEvaluationContext.addMethodResolver(...)` và `setMethodResolvers(...)`.
-- Viết một custom resolver chỉ hỗ trợ method rõ ràng cho DTO LDAP, không mở reflection tùy ý.
-- Hiểu việc đặt Spring bean, parser, mapper và LDAP context **không tự đăng ký resolver vào nơi khác**.
-- Tránh fallback resolver quyền rộng, biểu thức không đáng tin, state chia sẻ giữa tenant/request và nguy cơ cached expression dùng chéo mức quyền.
-- Thiết kế unit test cho cấu hình resolver và integration test cho toàn luồng đọc LDAP theo ACL/TLS.
+- Choose the right `EvaluationContext` instance to register `MethodResolver` and `PropertyAccessor`.
+- Distinguish `SimpleEvaluationContext.forPropertyAccessors(...).withMethodResolvers(...)` from `StandardEvaluationContext.addMethodResolver(...)` and `setMethodResolvers(...)`.
+- Write a custom resolver that only supports explicit methods for an LDAP DTO without opening arbitrary reflection.
+- Understand that defining a Spring bean, parser, mapper, and LDAP context **does not automatically register the resolver elsewhere**.
+- Avoid overly permissive fallback resolvers, untrusted expressions, state shared across tenants/requests, and the risk of cached expressions being reused across privilege levels.
+- Design unit tests for resolver configuration and integration tests for the full LDAP read flow under ACLs/TLS.
 
-## 1. Tình huống: từ LDAP entry đến biểu thức nghiệp vụ
+## 1. Scenario: From an LDAP Entry to a Business Expression
 
-Giả sử directory có base `dc=example,dc=org` và entry:
+Suppose the directory has base `dc=example,dc=org` and the entry:
 
 ```ldif
 dn: uid=lan,ou=People,dc=example,dc=org
@@ -35,26 +35,26 @@ uid: lan
 cn: Lan Nguyen
 sn: Nguyen
 mail: lan@example.org
-description: Nhân viên bộ phận kỹ thuật
+description: Engineering department employee
 ```
 
-Một API đọc danh bạ chỉ cần DTO chứa `uid` và tên hiển thị:
+A directory-reading API only needs a DTO containing `uid` and display name:
 
 ```java
 public record DirectoryCard(String uid, String displayName) {}
 ```
 
-Ứng dụng có một quy tắc *do developer kiểm soát*:
+The application has a *developer-controlled* rule:
 
 ```text
 label()  -> "lan — Lan Nguyen"
 ```
 
-Ở đây `label()` là **tên method logic trong biểu thức**, không phải LDAP attribute hay lời gọi sẵn có trên `DirContextAdapter`. Để diễn giải cú pháp này trong SpEL, developer viết một `MethodResolver` trả về `MethodExecutor` cụ thể.
+Here `label()` is a **logical method name in an expression**, not an LDAP attribute or a built-in call on `DirContextAdapter`. To interpret this syntax in SpEL, the developer writes a `MethodResolver` returning a specific `MethodExecutor`.
 
-Nếu đăng ký đúng chỗ, biểu thức `label()` được giải quyết trên `DirectoryCard`. Nếu chỉ có `@Component CardLabelResolver` nhưng `EvaluationContext` được dùng khi đánh giá **không có resolver này**, lời gọi biểu thức sẽ thất bại hoặc rơi vào cơ chế resolver khác theo cấu hình.
+If registered in the right place, the expression `label()` is resolved against `DirectoryCard`. If you only define `@Component CardLabelResolver` while the `EvaluationContext` used during evaluation **does not contain this resolver**, the expression call will fail or fall back to another resolver mechanism depending on configuration.
 
-### 1.1. Sơ đồ đường dữ liệu
+### 1.1. Data Flow Diagram
 
 ```mermaid
 flowchart LR
@@ -64,30 +64,30 @@ flowchart LR
     D --> E["SpelExpressionParser: parse label()"]
     F["EvaluationContext: CardLabelResolver"] --> G["Expression.getValue(context, DTO)"]
     E --> G
-    G --> H["String label cho giao diện"]
+    G --> H["String label for UI"]
 ```
 
-Nhìn sơ đồ sẽ thấy `LdapTemplate.search()` không tự biết về `CardLabelResolver`. `EvaluationContext` là một cấu hình độc lập cho **đường biểu thức**, và mapper là một callback riêng cho **đường LDAP**.
+Looking at the diagram, `LdapTemplate.search()` has no knowledge of `CardLabelResolver`. `EvaluationContext` is an independent configuration for the **expression path**, and the mapper is a separate callback for the **LDAP path**.
 
-### 1.2. Ba khái niệm thường bị gọi nhầm là “resolver”
+### 1.2. Three Concepts Often Mistakenly Called “Resolvers”
 
-| Thành phần | Package/API | Đầu vào | Đầu ra/vai trò | Đăng ký ở đâu? |
+| Component | Package/API | Input | Output/Role | Where Registered? |
 | --- | --- | --- | --- | --- |
-| `MethodResolver` | `org.springframework.expression` | Target Java, method name, arg types | Tìm `MethodExecutor` | `EvaluationContext` của biểu thức |
-| `PropertyAccessor` | `org.springframework.expression` | Target và property name | Đọc/ghi property Java | `EvaluationContext` |
-| `BeanResolver` | `org.springframework.expression` | Bean reference trong biểu thức | Tìm object bean | `StandardEvaluationContext.setBeanResolver(...)` khi có nhu cầu tin cậy |
-| `AttributesMapper<T>` | `org.springframework.ldap.core` | `javax.naming.directory.Attributes` | DTO một entry | Truyền vào `ldapTemplate.search(..., mapper)` |
-| `ContextMapper<T>` | `org.springframework.ldap.core` | Object từ `DirObjectFactory` (thường adapter) | DTO một entry, có thể lấy DN | Truyền vào `search(..., mapper)` hoặc `lookup(...)` |
-| `ContextSource` | `org.springframework.ldap.core` | Cấu hình kết nối/bind | Tạo LDAP `DirContext` | Inject vào `LdapTemplate`/`LdapClient` |
+| `MethodResolver` | `org.springframework.expression` | Java target, method name, arg types | Finds a `MethodExecutor` | The expression's `EvaluationContext` |
+| `PropertyAccessor` | `org.springframework.expression` | Target and property name | Reads/writes Java properties | `EvaluationContext` |
+| `BeanResolver` | `org.springframework.expression` | Bean reference in expression | Looks up a bean object | `StandardEvaluationContext.setBeanResolver(...)` when trusted |
+| `AttributesMapper<T>` | `org.springframework.ldap.core` | `javax.naming.directory.Attributes` | Single-entry DTO | Passed to `ldapTemplate.search(..., mapper)` |
+| `ContextMapper<T>` | `org.springframework.ldap.core` | Object from `DirObjectFactory` (usually adapter) | Single-entry DTO, can read DN | Passed to `search(..., mapper)` or `lookup(...)` |
+| `ContextSource` | `org.springframework.ldap.core` | Connection/bind configuration | Creates LDAP `DirContext` | Injected into `LdapTemplate`/`LdapClient` |
 
-**Lưu ý tên:** `ContextSource` là factory kết nối; nó **không đồng nghĩa** với `EvaluationContext` của SpEL. `ContextMapper` có chữ *Context* nhưng không thực thi `MethodResolver`. LDAP server có cơ chế DN/referral hoặc filter riêng; chúng cũng không phải SpEL method resolution.
+**Naming note:** `ContextSource` is a connection factory; it is **not synonymous** with SpEL's `EvaluationContext`. `ContextMapper` contains the word *Context* but does not execute `MethodResolver`. LDAP servers have their own DN/referral or filter mechanisms; those are not SpEL method resolution either.
 
-## 2. MethodResolver giải quyết method ở đâu?
+## 2. Where Does MethodResolver Resolve Methods?
 
-Spring Framework định nghĩa:
+Spring Framework defines:
 
 ```java
-// Hợp đồng cốt lõi của org.springframework.expression.MethodResolver:
+// Core contract of org.springframework.expression.MethodResolver:
 MethodExecutor resolve(
         EvaluationContext context,
         Object targetObject,
@@ -97,13 +97,13 @@ MethodExecutor resolve(
         throws AccessException;
 ```
 
-Đây là đoạn **trích dạng chữ ký API**, không phải một method khai báo trực tiếp ở top level Java. Resolver trả:
+This is an **API signature excerpt**, not a top-level Java method declaration. The resolver returns:
 
-- Một `MethodExecutor` nếu nó **nhận trách nhiệm** xử lý method yêu cầu trên target và số/kiểu tham số tương thích.
-- `null` nếu nó **không giải quyết** method ấy để SpEL cân nhắc resolver khác (nếu có).
-- `AccessException` khi quá trình resolution thất bại theo contract.
+- A `MethodExecutor` if it **takes responsibility** for handling the requested method on a compatible target and parameter count/types.
+- `null` if it **does not resolve** that method, allowing SpEL to consider other resolvers (if any).
+- `AccessException` when resolution fails under the contract.
 
-`MethodExecutor` sau đó thực thi:
+`MethodExecutor` then executes:
 
 ```java
 TypedValue execute(
@@ -111,54 +111,54 @@ TypedValue execute(
         throws AccessException;
 ```
 
-**Điểm an toàn quan trọng:** Một resolver custom trả `null` không phải một chính sách **deny**. Nếu evaluation context còn `ReflectiveMethodResolver`, method có thể được tìm bằng reflection. Muốn hạn chế, cần kiểm soát **cả tập resolver** đăng ký vào context.
+**Important security point:** Returning `null` from a custom resolver is not a **deny** policy. If the evaluation context still contains `ReflectiveMethodResolver`, the method can still be found via reflection. To restrict access, you must control **the entire set of resolvers** registered in the context.
 
-### 2.1. PropertyAccessor khác MethodResolver
+### 2.1. PropertyAccessor Differs from MethodResolver
 
-Trong SpEL:
+In SpEL:
 
 ```text
 displayName           -> property access -> PropertyAccessor
 label()               -> method call     -> MethodResolver
 #selectedName          -> variable        -> EvaluationContext variables
-@directoryService      -> bean reference  -> BeanResolver (nếu cấu hình)
+@directoryService      -> bean reference  -> BeanResolver (if configured)
 ```
 
-Một `PropertyAccessor` chỉ hỗ trợ `getStringAttribute("cn")` hoặc field Java **không tự giải quyết** biểu thức `label()`. Cũng không nên gọi một method resolver để thay thế mọi mapper LDAP: mapper nhận attribute của entry, còn resolver làm việc trên target của expression.
+A `PropertyAccessor` that only supports `getStringAttribute("cn")` or Java fields **does not automatically resolve** the expression `label()`. Nor should you invoke a method resolver to replace every LDAP mapper: a mapper receives entry attributes, whereas a resolver operates on the expression's target.
 
-### 2.2. Parser không phải nơi giữ danh sách resolver
+### 2.2. The Parser Is Not Where the Resolver List Lives
 
-`SpelExpressionParser` phân tích chuỗi expression thành một `Expression`. Việc truy cập property/method trong lúc `getValue()` được quyết định bởi `EvaluationContext` truyền vào, không phải một resolver được “cài toàn cục” trong parser.
+`SpelExpressionParser` parses an expression string into an `Expression`. Property/method access during `getValue()` is determined by the `EvaluationContext` passed in, not by a resolver “installed globally” on the parser.
 
 ```text
 SpelExpressionParser.parseExpression(...)
     -> Expression
-       + EvaluationContext (chứa resolvers/accessors)
+       + EvaluationContext (contains resolvers/accessors)
        + root object / variables
     -> getValue(...)
 ```
 
-**Đăng ký đúng điểm thực thi:** Nếu một service tự gọi `expression.getValue(context, root)`, hãy cấu hình **chính context đó**. Cấu hình một context khác ở bean không được truyền vào phép đánh giá sẽ không có tác dụng.
+**Register at the exact execution point:** If a service calls `expression.getValue(context, root)`, configure **that exact context**. Configuring a different context in a bean that is never passed to the evaluation has no effect.
 
-## 3. Chọn nơi đăng ký resolver
+## 3. Choosing Where to Register the Resolver
 
-Một cách ra quyết định:
+A decision guide:
 
-| Nhu cầu | Nơi nên cấu hình | Điều cần tránh |
+| Requirement | Where to Configure | What to Avoid |
 | --- | --- | --- |
-| Biểu thức chỉ dùng DTO hiển thị danh bạ, tên method được duyệt | `SimpleEvaluationContext.forPropertyAccessors(...).withMethodResolvers(...)` | `StandardEvaluationContext` có reflection mặc định |
-| Biểu thức cấu hình nội bộ phức tạp, tin cậy, cần đủ tính năng SpEL | `StandardEvaluationContext` của **chính evaluator đó** | Áp dụng cùng context quyền rộng cho HTTP input |
-| Resolver được dùng trong một component/service | Tạo `DirectoryExpressionEvaluator` sở hữu parser/context | Chỉ `@Component` resolver rồi tưởng tự được sử dụng |
-| Mapping LDAP attributes sang DTO | `ldapTemplate.search(query, attributesMapper)` | Đăng ký `MethodResolver` vào `ContextSource` |
-| Mapping LDAP entry cần DN | `ldapTemplate.search(query, contextMapper)` | Thay `ContextMapper` bằng SpEL `MethodResolver` |
-| ODM cho domain entity | Metadata `@Entry`, `@Attribute` và `ObjectDirectoryMapper` | Kỳ vọng custom SpEL resolver làm LDAP ODM hiểu schema |
-| LDAP connection/TLS/pooling | `ContextSource` và config hạ tầng | Dùng `EvaluationContext` như LDAP connection |
+| Expression only uses directory display DTO and approved method names | `SimpleEvaluationContext.forPropertyAccessors(...).withMethodResolvers(...)` | `StandardEvaluationContext` with default reflection |
+| Complex internal configuration expression, trusted, needing full SpEL features | `StandardEvaluationContext` belonging to **that specific evaluator** | Applying the same broad-privilege context to HTTP input |
+| Resolver used inside a component/service | Create a `DirectoryExpressionEvaluator` owning the parser/context | Only annotating `@Component` on the resolver and assuming automatic usage |
+| Mapping LDAP attributes to DTO | `ldapTemplate.search(query, attributesMapper)` | Registering `MethodResolver` on `ContextSource` |
+| Mapping LDAP entry needing DN | `ldapTemplate.search(query, contextMapper)` | Replacing `ContextMapper` with SpEL `MethodResolver` |
+| ODM for domain entities | `@Entry`, `@Attribute` metadata and `ObjectDirectoryMapper` | Expecting a custom SpEL resolver to make LDAP ODM understand schemas |
+| LDAP connection/TLS/pooling | `ContextSource` and infrastructure config | Using `EvaluationContext` as an LDAP connection |
 
-**Không có một “resolver registry” toàn cục mặc định phù hợp mọi bài toán.** Đường đăng ký phụ thuộc vào **ai tạo evaluation context và ai thực sự đánh giá expression**.
+**There is no single default global “resolver registry” suited for every problem.** The registration path depends on **who creates the evaluation context and who actually evaluates the expression**.
 
-## 4. Ví dụ: custom MethodResolver chỉ hỗ trợ một phép hiển thị
+## 4. Example: Custom MethodResolver Supporting Only One Display Operation
 
-Ta xây `CardLabelResolver` để một expression tin cậy `label()` tạo chuỗi từ DTO:
+We build `CardLabelResolver` so a trusted `label()` expression produces a string from the DTO:
 
 ```text
 root = new DirectoryCard("lan", "Lan Nguyen")
@@ -166,9 +166,9 @@ expression = label()
 result = lan — Lan Nguyen
 ```
 
-**Phạm vi:** Phép tính chỉ làm việc trên đối tượng Java **đã được mapper đọc và authorization cho phép**. Resolver không gọi LDAP search, không có quyền sửa entry và không chạm trực tiếp vào `DirContextAdapter`.
+**Scope:** The computation operates solely on a Java object **already read by the mapper and permitted by authorization**. The resolver does not invoke LDAP searches, has no permission to modify entries, and does not directly touch `DirContextAdapter`.
 
-### 4.1. Cài CardLabelResolver
+### 4.1. Implementing CardLabelResolver
 
 ```java
 import java.util.List;
@@ -189,15 +189,15 @@ public final class CardLabelResolver implements MethodResolver {
             List<TypeDescriptor> argumentTypes)
             throws AccessException {
 
-        // Không phục vụ mọi loại object hoặc mọi method.
+        // Do not serve arbitrary object types or arbitrary methods.
         if (!(targetObject instanceof DirectoryCard)
                 || !"label".equals(name)
                 || !argumentTypes.isEmpty()) {
             return null;
         }
 
-        // Executor có thể được cache, nên PHẢI dùng target thực tế
-        // của lần execute; không capture targetObject ở resolve().
+        // Executor may be cached, so MUST use the actual target
+        // from execute(); do not capture targetObject in resolve().
         return (executionContext, target, arguments) -> {
             if (!(target instanceof DirectoryCard card)
                     || arguments.length != 0) {
@@ -211,19 +211,19 @@ public final class CardLabelResolver implements MethodResolver {
 }
 ```
 
-Phân tích:
+Breakdown:
 
-1. `resolve()` kiểm tra **loại root**, tên method và số lượng argument. Đây là quy tắc allowlist, không phải “tự động hỗ trợ mọi method của object”.
-2. Trả `null` cho method khác để báo resolver **không xử lý**; nếu muốn method ấy chắc chắn bị chặn, context không được có resolver khác có thể xử lý nó.
-3. `MethodExecutor` chỉ tạo chuỗi từ hai field DTO. Nó không dùng reflection hay gọi repository.
-4. `execute()` kiểm tra lại target và arguments vì Spring có thể **cache executor** để dùng lại cho nhiều root object tương thích.
-5. Resolver không giữ user ID, tenant, LDAP connection hoặc DTO trong field mutable. Một instance stateless có thể tái sử dụng trong **cùng nhóm evaluation contexts có mức quyền tương đương**.
+1. `resolve()` checks the **root type**, method name, and argument count. This is an allowlist rule, not “automatically support every method on the object.”
+2. Returns `null` for other methods to indicate the resolver **does not handle** them; to guarantee those methods are blocked, the context must not have other resolvers capable of handling them.
+3. `MethodExecutor` only constructs a string from two DTO fields. It does not use reflection or call a repository.
+4. `execute()` re-validates the target and arguments because Spring can **cache the executor** for reuse across multiple compatible root objects.
+5. The resolver does not store user IDs, tenants, LDAP connections, or DTOs in mutable fields. A stateless instance can be reused within **the same group of evaluation contexts sharing equivalent privilege levels**.
 
-**Tính năng mở rộng không đồng nghĩa quyền bảo mật:** Bất kỳ đoạn Java khác nào đã cầm DTO vẫn có thể gọi `card.uid()` hoặc `card.displayName()`. Custom resolver chỉ giới hạn một **đường expression cụ thể**.
+**Extensibility does not equal security authorization:** Any other Java code holding the DTO can still call `card.uid()` or `card.displayName()`. A custom resolver only constrains a **specific expression evaluation path**.
 
-### 4.2. Đăng ký PropertyAccessor chỉ đọc trên cùng root
+### 4.2. Registering a Read-Only PropertyAccessor on the Same Root
 
-Nếu expression cũng cần đọc các property `uid` và `displayName` trực tiếp, viết `PropertyAccessor` tối giản. Không tạo một reflective accessor rộng rồi hi vọng resolver sẽ chặn các property khác.
+If the expression also needs to read the `uid` and `displayName` properties directly, write a minimal `PropertyAccessor`. Do not enable a broad reflective accessor hoping a resolver will block other properties.
 
 ```java
 import org.springframework.expression.AccessException;
@@ -276,11 +276,11 @@ public final class CardPropertyAccessor
 }
 ```
 
-Lớp này là **accessor của Java DTO**, không phải cơ chế lấy `cn` trực tiếp từ LDAP. Nếu kết quả truy vấn LDAP thiếu `cn`, mapper phải xử lý điều đó **trước** khi biểu thức được đánh giá; accessor không tự tìm lại field bị thiếu.
+This class is an **accessor for a Java DTO**, not a mechanism for reading `cn` directly from LDAP. If the LDAP query result lacks `cn`, the mapper must handle that **before** the expression is evaluated; the accessor will not fetch missing fields itself.
 
-### 4.3. Đăng ký vào SimpleEvaluationContext của evaluator
+### 4.3. Registering in the Evaluator's SimpleEvaluationContext
 
-Đây là **bước quan trọng nhất** của bài:
+This is the **most important step** in the lesson:
 
 ```java
 import org.springframework.expression.Expression;
@@ -294,7 +294,7 @@ public final class DirectoryExpressionEvaluator {
     private final Expression nameExpression;
 
     public DirectoryExpressionEvaluator() {
-        // Context của chính đường hiển thị danh bạ.
+        // Context dedicated to the directory display path.
         this.context = SimpleEvaluationContext
                 .forPropertyAccessors(new CardPropertyAccessor())
                 .withMethodResolvers(new CardLabelResolver())
@@ -302,7 +302,7 @@ public final class DirectoryExpressionEvaluator {
                 .build();
 
         ExpressionParser parser = new SpelExpressionParser();
-        // Hai biểu thức hằng do developer kiểm soát.
+        // Two constant expressions controlled by the developer.
         this.labelExpression = parser.parseExpression("label()");
         this.nameExpression =
                 parser.parseExpression("displayName");
@@ -320,7 +320,7 @@ public final class DirectoryExpressionEvaluator {
 }
 ```
 
-Sử dụng:
+Usage:
 
 ```java
 DirectoryExpressionEvaluator evaluator =
@@ -336,19 +336,19 @@ String name = evaluator.displayName(card);
 // "Lan Nguyen"
 ```
 
-Chính `context` **nằm trong `DirectoryExpressionEvaluator`** là nơi đăng ký resolver. Từng lời gọi `getValue(context, card, ...)` dùng context đó, nên Spring có thể tìm `CardLabelResolver`.
+The `context` **inside `DirectoryExpressionEvaluator`** is where the resolver is registered. Each call to `getValue(context, card, ...)` uses that context, so Spring can locate `CardLabelResolver`.
 
-`SimpleEvaluationContext` ở đây được tạo với **custom property accessor** và **custom method resolver**, không tự bật reflective method resolution tùy ý. `withAssignmentDisabled()` còn chặn các toán tử assignment trong phạm vi biểu thức của context này. Các mức chặn đó **không làm SpEL thành sandbox tuyệt đối**, và ví dụ **chỉ** đánh giá biểu thức hằng do developer chọn.
+`SimpleEvaluationContext` here is built with a **custom property accessor** and **custom method resolver**, without enabling arbitrary reflective method resolution. `withAssignmentDisabled()` also blocks assignment operators within expressions evaluated with this context. Those restrictions **do not turn SpEL into an absolute sandbox**, and the example **only** evaluates constant developer-selected expressions.
 
-### 4.4. Vì sao không dùng withInstanceMethods() vô điều kiện?
+### 4.4. Why Not Use withInstanceMethods() Unconditionally?
 
-`SimpleEvaluationContext.Builder.withInstanceMethods()` cho phép đăng ký `DataBindingMethodResolver` để gọi những instance methods phù hợp. Nó thuận tiện cho **một số biểu thức data binding do developer kiểm soát**, nhưng trong use case hiện tại chỉ cần một method logic `label()`. Dùng `withMethodResolvers(new CardLabelResolver())` thể hiện rõ tập method có thể được giải quyết.
+`SimpleEvaluationContext.Builder.withInstanceMethods()` registers `DataBindingMethodResolver` to call matching instance methods. It is convenient for **certain developer-controlled data-binding expressions**, whereas the current use case only needs one logical method `label()`. Using `withMethodResolvers(new CardLabelResolver())` explicitly states the exact set of resolvable methods.
 
-Đừng coi “chỉ instance methods” có nghĩa **chỉ những method an toàn**: một instance method có thể thực hiện network, xóa file hoặc gửi LDAP Modify. Muốn giữ khả năng gọi method ở phạm vi hẹp, cần một resolver chuyên trách và các object root được thiết kế cẩn thận.
+Do not assume “instance methods only” means **safe methods only**: an instance method can perform network I/O, delete files, or send an LDAP Modify. To keep method invocation narrowly scoped, use a dedicated resolver and carefully designed root objects.
 
-## 5. Đăng ký qua Spring Bean nhưng giữ đúng nơi sử dụng
+## 5. Registering as a Spring Bean While Keeping the Right Usage Site
 
-Một resolver có thể là bean dùng chung nếu không giữ mutable state. Tuy nhiên, việc khai báo bean **không tự thay đổi mọi EvaluationContext**.
+A resolver can be a shared bean if it holds no mutable state. However, declaring a bean **does not automatically alter every EvaluationContext**.
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -376,7 +376,7 @@ public class DirectoryExpressionConfig {
 }
 ```
 
-Trong `DirectoryRuleEngine`, **constructor** phải nhận các dependency và **gắn chúng vào context** dùng khi evaluate:
+In `DirectoryRuleEngine`, the **constructor** must accept the dependencies and **attach them to the context** used during evaluation:
 
 ```java
 import org.springframework.expression.Expression;
@@ -407,9 +407,9 @@ public final class DirectoryRuleEngine {
 }
 ```
 
-Ở đây `@Bean` chỉ có vai trò **quản lý instance và injection**. Hành động đăng ký SpEL thực sự nằm trong `SimpleEvaluationContext.forPropertyAccessors(...).withMethodResolvers(...)` của `DirectoryRuleEngine`.
+Here `@Bean` only handles **instance management and injection**. The actual SpEL registration happens in `SimpleEvaluationContext.forPropertyAccessors(...).withMethodResolvers(...)` inside `DirectoryRuleEngine`.
 
-**Không nhầm:**
+**Do not confuse this:**
 
 ```java
 @Bean
@@ -417,18 +417,18 @@ CardLabelResolver cardLabelResolver() {
     return new CardLabelResolver();
 }
 
-// Không có lệnh nào ở trên tự đăng ký resolver
-// vào LdapTemplate, SpelExpressionParser, mọi
-// StandardEvaluationContext hoặc các Spring bean khác.
+// Nothing above automatically registers the resolver
+// into LdapTemplate, SpelExpressionParser, any
+// StandardEvaluationContext, or other Spring beans.
 ```
 
-Nếu một subsystem khác tự tạo `EvaluationContext`, bạn cần kiểm tra API extension/configuration **của chính subsystem đó**. Không có lý do kỹ thuật để áp resolver hiển thị danh bạ cho tất cả expression trong toàn hệ thống.
+If another subsystem creates its own `EvaluationContext`, you must inspect **that subsystem's** extension/configuration API. There is no technical reason to apply a directory-card display resolver to every expression across the entire system.
 
-## 6. Khi nào dùng StandardEvaluationContext?
+## 6. When to Use StandardEvaluationContext?
 
-`StandardEvaluationContext` cung cấp tập tính năng đầy đủ hơn: property/method resolution dựa trên reflection, constructor resolution, type lookup, bean references (nếu cài `BeanResolver`), converters, variables và functions. Phù hợp với **biểu thức nội bộ tin cậy, được developer/administrator quản lý theo một quy trình an toàn**, khi các tính năng bổ sung thực sự cần thiết.
+`StandardEvaluationContext` provides the full feature set: reflection-based property/method resolution, constructor resolution, type lookup, bean references (if a `BeanResolver` is configured), converters, variables, and functions. It fits **trusted internal expressions managed by developers/administrators under a secure process** when those extra capabilities are genuinely required.
 
-### 6.1. addMethodResolver khác setMethodResolvers
+### 6.1. addMethodResolver vs. setMethodResolvers
 
 ```java
 import org.springframework.expression.spel.support.StandardEvaluationContext;
@@ -436,13 +436,13 @@ import org.springframework.expression.spel.support.StandardEvaluationContext;
 StandardEvaluationContext trusted =
         new StandardEvaluationContext();
 
-// Thêm một resolver nhưng giữ nguyên các resolver đang có.
+// Adds a resolver while keeping existing resolvers intact.
 trusted.addMethodResolver(new CardLabelResolver());
 ```
 
-`addMethodResolver()` **bổ sung** chứ không thay thế. `StandardEvaluationContext` mặc định sử dụng `ReflectiveMethodResolver` nếu không được thay cấu hình; vì vậy custom resolver trả `null` cho method khác **không tự chặn** phép gọi qua reflection còn tồn tại.
+`addMethodResolver()` **appends** rather than replaces. `StandardEvaluationContext` uses `ReflectiveMethodResolver` by default unless reconfigured; therefore, a custom resolver returning `null` for other methods **does not block** remaining reflection-based calls.
 
-Nếu chỉ muốn một danh sách method resolver tùy chỉnh cho một context cụ thể:
+If you only want a custom list of method resolvers for a specific context:
 
 ```java
 import java.util.List;
@@ -454,24 +454,24 @@ StandardEvaluationContext context =
 context.setMethodResolvers(
         List.of(new CardLabelResolver()));
 
-// Đây là tập method resolvers bạn đã chọn cho context này.
-// Không còn mặc định coi những resolver khác được giữ lại.
+// This is the exact set of method resolvers you chose for this context.
+// Other default resolvers are no longer retained.
 ```
 
-**Không kết luận context này đủ an toàn cho expression không đáng tin.** `StandardEvaluationContext` vẫn có các tính năng của SpEL toàn phần, bao gồm đường truy cập property, type/constructor và khả năng mở rộng khác tùy cấu hình. Chặn reflection method resolution **không** đồng nghĩa khóa toàn bộ expression engine.
+**Do not conclude this context is safe for untrusted expressions.** `StandardEvaluationContext` still retains full SpEL features, including property access paths, type/constructor access, and other extensibility points depending on configuration. Blocking reflection method resolution does **not** lock down the entire expression engine.
 
-Nếu cần một tập property accessor tùy chỉnh ở `StandardEvaluationContext`, có:
+If you need a custom set of property accessors on `StandardEvaluationContext`, there is:
 
 ```java
 context.setPropertyAccessors(
         List.of(new CardPropertyAccessor()));
 ```
 
-`setPropertyAccessors()` **thay thế** danh sách accessor của context; `addPropertyAccessor()` **bổ sung** vào danh sách, nên accessor mặc định khác có thể vẫn còn. Dù bạn cấu hình lại cả hai tập, không dùng `StandardEvaluationContext` làm “sandbox” cho chuỗi SpEL từ HTTP/client.
+`setPropertyAccessors()` **replaces** the context's accessor list; `addPropertyAccessor()` **appends** to the list, so default accessors may remain. Even when you reconfigure both sets, never use `StandardEvaluationContext` as a “sandbox” for SpEL strings from HTTP/clients.
 
-### 6.2. Quan sát cấu hình thay vì đoán
+### 6.2. Inspect Configuration Instead of Guessing
 
-Khi debug một component tin cậy, có thể kiểm tra:
+When debugging a trusted component, you can inspect:
 
 ```java
 System.out.println(
@@ -486,51 +486,51 @@ System.out.println(
                 .toList());
 ```
 
-Kết quả là **danh sách resolver/accessor được cấu hình trên instance context này**, không phải danh sách resolver trong toàn bộ JVM. Không log nội dung LDAP attributes, session tokens hoặc root object chứa PII để “debug” resolver.
+The output shows **the resolver/accessor list configured on this context instance**, not a JVM-wide list. Do not log LDAP attribute contents, session tokens, or root objects containing PII to “debug” a resolver.
 
-Trong bài thực hành, hãy test:
+In practice, verify via tests that:
 
-1. Context được truyền cho `Expression.getValue()` thực sự là context vừa cấu hình.
-2. Danh sách resolver không chứa fallback không được phép.
-3. Field không thuộc allowlist không thể được truy cập qua context đó.
-4. Không dùng một parsed `Expression` đã từng đánh giá với quyền rộng hơn để đánh giá bằng context hẹp hơn.
+1. The context passed to `Expression.getValue()` is indeed the newly configured context.
+2. The resolver list contains no unintended fallback resolvers.
+3. Fields outside the allowlist cannot be accessed through that context.
+4. A parsed `Expression` previously evaluated with broader privileges is never reused in a more restricted context.
 
-### 6.3. BeanResolver: đăng ký nếu thực sự cần bean reference
+### 6.3. BeanResolver: Register Only If Bean References Are Genuinely Needed
 
-`BeanResolver` không giống `MethodResolver`. Nó xử lý bean reference trong biểu thức như `@someService`, thường qua `StandardEvaluationContext.setBeanResolver(...)`. Ví dụ trong ứng dụng tin cậy có thể sử dụng `BeanFactoryResolver`:
+`BeanResolver` is not the same as `MethodResolver`. It handles bean references in expressions such as `@someService`, typically via `StandardEvaluationContext.setBeanResolver(...)`. For instance, a trusted internal application might use `BeanFactoryResolver`:
 
 ```java
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.expression.BeanFactoryResolver;
 import org.springframework.expression.spel.support.StandardEvaluationContext;
 
-// CHỈ cho một evaluator chạy biểu thức nội bộ đã tin cậy.
+// ONLY for an evaluator running trusted internal expressions.
 StandardEvaluationContext trustedContext =
         new StandardEvaluationContext();
 trustedContext.setBeanResolver(
         new BeanFactoryResolver(applicationContext));
 ```
 
-Trong đoạn ví dụ, `applicationContext` là instance `ApplicationContext` được inject tại tầng cấu hình (không phải biến toàn cục hoặc dữ liệu lấy từ request). Đăng ký `BeanFactoryResolver` có thể cho expression truy cập các bean Spring mà resolver tìm được, kể cả bean có khả năng thao tác LDAP; **không dùng cho biểu thức từ người dùng, form hoặc API**.
+In the snippet above, `applicationContext` is an `ApplicationContext` instance injected at the configuration layer (not a global variable or request-derived data). Registering `BeanFactoryResolver` lets expressions access Spring beans found by the resolver, including beans capable of LDAP operations; **never use it for expressions from users, forms, or APIs**.
 
-`SimpleEvaluationContext` cố ý **không hỗ trợ bean references**. Nếu ứng dụng chỉ cần hiển thị tên từ DTO, không có lý do đăng ký `BeanResolver`. Nếu nghiệp vụ thực sự cần một “danh sách chức năng” được phép, hãy thiết kế các phương thức an toàn/command tường minh thay vì cấp quyền tham chiếu mọi bean.
+`SimpleEvaluationContext` intentionally **does not support bean references**. If the application only needs to format names from a DTO, there is no reason to register a `BeanResolver`. If business rules genuinely need an approved “function list,” design explicit safe methods/commands rather than granting reference access to arbitrary beans.
 
-### 6.4. Phân biệt với các loại resolver khác
+### 6.4. Distinguishing Other Resolver Types
 
-| Tên trong Spring Expression | Trách nhiệm | Khi nào cân nhắc |
+| Name in Spring Expression | Responsibility | When to Consider |
 | --- | --- | --- |
-| `MethodResolver` | Chọn `MethodExecutor` cho method invocation | Có custom method syntax rõ ràng, code tin cậy |
-| `ConstructorResolver` | Chọn cách khởi tạo object khi SpEL cho phép | Chỉ với expression nội bộ, xem kỹ loại type |
-| `BeanResolver` | Tìm bean qua tên | Rất hạn chế; thường không cần trong LDAP DTO formatting |
-| `PropertyAccessor` | Truy cập property, không phải method invocation | DTO/special map-like data hoặc property policy riêng |
-| `TypeLocator` | Giải quyết type reference `T(...)` | Không dùng để mở rộng expression từ người dùng |
-| `TypeConverter` | Chuyển kiểu trong lúc đánh giá expression | Khi cần conversion hẹp, kiểm tra side effects |
+| `MethodResolver` | Selects `MethodExecutor` for method invocations | Clear custom method syntax in trusted code |
+| `ConstructorResolver` | Selects how objects are instantiated when SpEL allows it | Internal expressions only; carefully inspect target types |
+| `BeanResolver` | Looks up beans by name | Very restricted; usually unnecessary in LDAP DTO formatting |
+| `PropertyAccessor` | Accesses properties, not method invocations | DTOs/map-like data or custom property policies |
+| `TypeLocator` | Resolves `T(...)` type references | Do not use to expand user-supplied expressions |
+| `TypeConverter` | Converts types during expression evaluation | When narrow conversions are needed; check for side effects |
 
-Không đăng ký tất cả các resolver chỉ vì một biểu thức không resolve được. **Đầu tiên xác định cú pháp bị lỗi thuộc loại nào**, rồi mở đúng khả năng tối thiểu trong một context gắn với người tiêu thụ cụ thể.
+Never register all resolvers just because an expression failed to resolve. **First identify which syntax category failed**, then enable the minimal required capability in a context bound to the specific consumer.
 
-## 7. Tích hợp đúng với Spring LDAP
+## 7. Proper Integration with Spring LDAP
 
-Giả sử ứng dụng lấy danh bạ LDAP và dùng `DirectoryExpressionEvaluator` ở tầng service/response formatter. Đường LDAP sử dụng **mapper**, còn đường SpEL sử dụng **resolver**:
+Suppose the application reads a directory and uses `DirectoryExpressionEvaluator` in the service/response-formatting layer. The LDAP path uses a **mapper**, while the SpEL path uses a **resolver**:
 
 ```mermaid
 sequenceDiagram
@@ -550,7 +550,7 @@ sequenceDiagram
     E-->>S: String label
 ```
 
-### 7.1. Một repository chỉ làm việc với LDAP
+### 7.1. A Repository Dealing Strictly with LDAP
 
 ```java
 import static org.springframework.ldap.query.LdapQueryBuilder.query;
@@ -608,15 +608,15 @@ public final class DirectoryCardRepository {
 }
 ```
 
-Trong code:
+In the code:
 
-- `LdapTemplate.search(query, mapper)` là API **đăng ký mapper theo từng lời gọi LDAP**. Nó không dùng `MethodResolver`.
-- `LdapQueryBuilder.where(...).is(uid)` giúp escape giá trị filter theo ngữ cảnh LDAP; không nối input trực tiếp vào filter.
-- `.attributes("uid","cn")` giới hạn attribute được yêu cầu. Nếu không có trong kết quả, phải phân biệt projection, schema, ACL và lỗi dữ liệu.
-- Nếu dùng DN để lookup/modify, dùng `LdapNameBuilder` và quy ước `ContextSource.base`, không lấy chuỗi DN từ một biểu thức SpEL không tin cậy.
-- Search trả `0, 1 hoặc nhiều entry`. Hợp đồng uniqueness của UID cần được service kiểm tra; không mặc định lấy phần tử đầu rồi trả nhầm một người.
+- `LdapTemplate.search(query, mapper)` is the API for **registering a mapper per LDAP call**. It does not use `MethodResolver`.
+- `LdapQueryBuilder.where(...).is(uid)` escapes filter values in the LDAP context; never concatenate input directly into filters.
+- `.attributes("uid","cn")` limits requested attributes. If absent from the result, distinguish projection, schema, ACLs, and data errors.
+- If using a DN for lookup/modify, use `LdapNameBuilder` and `ContextSource.base` conventions; never take a DN string from an untrusted SpEL expression.
+- Search returns `0, 1, or more entries`. UID uniqueness contracts must be verified by the service; do not blindly grab the first element and return the wrong person.
 
-### 7.2. Service kết hợp repository và evaluator
+### 7.2. Service Combining Repository and Evaluator
 
 ```java
 import java.util.List;
@@ -636,7 +636,7 @@ public final class DirectoryCardService {
     }
 
     public List<DirectoryCardResponse> findCards(String uid) {
-        // Ứng dụng phải kiểm tra quyền caller trước thao tác này.
+        // The application must verify caller permissions before this operation.
         return repository.findByUid(uid).stream()
                 .map(card -> new DirectoryCardResponse(
                         card.uid(), ruleEngine.renderLabel(card)))
@@ -645,18 +645,18 @@ public final class DirectoryCardService {
 }
 ```
 
-**Trách nhiệm được tách rõ:**
+**Responsibilities are clearly separated:**
 
-1. Repository chịu trách nhiệm LDAP query, mapping và lỗi directory.
-2. Rule engine chịu trách nhiệm biểu thức **do developer kiểm soát** và resolver của chính nó.
-3. Application service/controller chịu trách nhiệm authorization, chỉ chọn dữ liệu được phép trả ra, giới hạn số entry và hợp đồng HTTP.
-4. LDAP server quyết định quyền đọc thực tế qua **bind identity/ACL**.
+1. Repository handles LDAP queries, mapping, and directory errors.
+2. Rule engine handles **developer-controlled** expressions and its own resolvers.
+3. Application service/controller handles authorization, selecting only permitted response fields, entry limits, and HTTP contracts.
+4. LDAP server enforces actual read permissions via **bind identity/ACLs**.
 
-**Không nên:** gọi LDAP search từ `MethodExecutor.execute()` cho từng row, hoặc để `CardLabelResolver` giữ một `LdapTemplate` rồi truy vấn thêm bất kỳ attribute do expression yêu cầu. Đó là thiết kế dễ sinh **N+1 LDAP queries**, khó giới hạn scope/quyền và thời gian chờ.
+**Avoid:** calling LDAP searches from `MethodExecutor.execute()` per row, or letting `CardLabelResolver` hold an `LdapTemplate` to fetch any arbitrary attribute requested by an expression. That design breeds **N+1 LDAP queries** and makes scope, permissions, and timeouts hard to control.
 
-### 7.3. Khi dữ liệu cần DN thay vì chỉ attributes
+### 7.3. When Data Needs the DN Instead of Just Attributes
 
-Nếu nghiệp vụ cần DN của entry, dùng `ContextMapper<T>`/`DirContextOperations` ở tầng repository, ví dụ:
+If business logic requires the entry's DN, use `ContextMapper<T>`/`DirContextOperations` at the repository layer, for example:
 
 ```java
 import org.springframework.ldap.core.ContextMapper;
@@ -666,32 +666,32 @@ ContextMapper<String> dnMapper = raw ->
         ((DirContextOperations) raw).getDn().toString();
 ```
 
-`DirContextOperations.getDn()` thường trả DN **tương đối** với base của `ContextSource`, không phải chuỗi định danh tùy ý để công bố cho browser. `ContextMapper` có thể nhận adapter do `DefaultDirObjectFactory` tạo; nếu có factory tùy chỉnh, kiểm tra object được chuyển đúng kiểu.
+`DirContextOperations.getDn()` typically returns a DN **relative** to the `ContextSource` base, not an arbitrary identifier safe to expose to browsers. `ContextMapper` receives the adapter created by `DefaultDirObjectFactory`; if a custom factory is used, verify the object is cast to the proper type.
 
-Việc chọn `ContextMapper` **không thay đổi** nơi phải đăng ký `MethodResolver`: nếu sau đó muốn đánh giá biểu thức trên DTO, resolver vẫn thuộc `EvaluationContext` của expression evaluator.
+Choosing `ContextMapper` **does not change** where `MethodResolver` must be registered: if you later evaluate expressions over the DTO, the resolver still belongs in the expression evaluator's `EvaluationContext`.
 
-### 7.4. ODM và LdapClient không tự lấy resolver của SpEL
+### 7.4. ODM and LdapClient Do Not Automatically Pick Up SpEL Resolvers
 
-`LdapTemplate.find(..., Entry.class)` dùng ODM metadata như `@Entry`, `@Id`, `@Attribute`, `@DnAttribute`. `LdapClient` có API fluent cho các thao tác LDAP và mapping tùy phiên bản. **Không có bước nào đương nhiên sử dụng `CardLabelResolver`** trừ khi ứng dụng chủ động tổ chức một bước expression evaluation sau khi đã lấy dữ liệu.
+`LdapTemplate.find(..., Entry.class)` uses ODM metadata such as `@Entry`, `@Id`, `@Attribute`, and `@DnAttribute`. `LdapClient` offers a fluent API for LDAP operations and mapping depending on version. **No step automatically uses `CardLabelResolver`** unless the application explicitly organizes an expression evaluation step after fetching data.
 
-Khi thấy một phương thức “resolver” trong một thư viện khác, phải xem **interface và API tiêu thụ cụ thể** của nó. Không lấy tên giống nhau làm lý do inject Spring Expression resolver vào LDAP mapper hoặc ngược lại.
+When you see a “resolver” method in another library, check **its specific interface and consuming API**. Do not let similar names lead you to inject a Spring Expression resolver into an LDAP mapper or vice versa.
 
-## 8. Thiết kế EvaluationContext theo phạm vi sử dụng
+## 8. Designing EvaluationContext by Usage Scope
 
-Một hệ thống có thể có các biểu thức khác nhau: hiển thị danh bạ, quy tắc quản trị, biến đổi dữ liệu ở batch job. Các trường hợp đó **không nhất thiết có cùng tập resolver**.
+A system may have different kinds of expressions: directory display, administrative rules, batch job transformations. Those cases **do not necessarily share the same resolver set**.
 
-| Phạm vi | Root Object | Resolver/accessor tối thiểu | Có nên dùng StandardEvaluationContext? |
+| Scope | Root Object | Minimal Resolver/Accessor | Should Use StandardEvaluationContext? |
 | --- | --- | --- | --- |
-| Danh bạ chỉ đọc | `DirectoryCard` đã được phép hiển thị | `CardPropertyAccessor` + `CardLabelResolver` | Không cần |
-| Mapping dữ liệu LDAP sang DTO | `Attributes` hoặc `DirContextOperations` | `AttributesMapper` hoặc `ContextMapper` | Không cần SpEL |
-| Form chỉnh sửa hồ sơ | DTO/command đã validate | Setter/validator rõ ràng; có thể không cần SpEL | Tránh nếu input không tin cậy |
-| Quy tắc vận hành nội bộ cố định | DTO chỉ chứa dữ liệu cần thiết | Resolver cụ thể theo contract | Chỉ khi cần SpEL toàn phần và biểu thức **đáng tin cậy** |
-| Batch đồng bộ LDAP | Entity/DTO qua mapper | Mapping/transform service tường minh | Không cần SpEL nếu dùng Java đủ rõ |
-| Directory permission check | Actor + entry ID + field | Authorization service và LDAP ACL | **Không** dùng MethodResolver làm ACL |
+| Read-only directory | Authorized `DirectoryCard` | `CardPropertyAccessor` + `CardLabelResolver` | Not needed |
+| Mapping LDAP data to DTO | `Attributes` or `DirContextOperations` | `AttributesMapper` or `ContextMapper` | SpEL not needed |
+| Profile edit form | Validated DTO/command | Explicit setters/validators; SpEL likely unnecessary | Avoid if input is untrusted |
+| Fixed internal operational rules | Minimal DTO containing needed data | Contract-specific resolver | Only if full SpEL is needed and expressions are **trusted** |
+| LDAP sync batch | Entity/DTO via mapper | Explicit mapping/transform service | SpEL not needed if plain Java is clear |
+| Directory permission check | Actor + entry ID + field | Authorization service and LDAP ACLs | Do **not** use MethodResolver as an ACL |
 
-### 8.1. Mỗi use case có thể có một context factory riêng
+### 8.1. Each Use Case Can Have Its Own Context Factory
 
-Thay vì một singleton `StandardEvaluationContext` với các resolvers không kiểm soát, hãy đóng gói cấu hình trong một factory hoặc evaluator theo use case:
+Instead of one singleton `StandardEvaluationContext` loaded with uncontrolled resolvers, encapsulate configuration inside a per-use-case factory or evaluator:
 
 ```text
 DirectoryCardService
@@ -700,48 +700,48 @@ DirectoryCardService
 
 ProfileUpdateService
   -> Validation + authorization + explicit LDAP Modify
-       -> Không cần SpEL MethodResolver
+       -> No SpEL MethodResolver needed
 
-InternalAdminRuleService (nếu có)
-  -> Context riêng cho biểu thức developer-managed
-       -> Các resolver được review và test
+InternalAdminRuleService (if any)
+  -> Dedicated context for developer-managed expressions
+       -> Reviewed and tested resolvers
 ```
 
-Các object cấu hình có thể tái sử dụng trong đúng **một profile quyền**, nhưng **không giữ mutable actorId, tenantId hoặc LDAP password trong resolver singleton**. Thông tin quyền của request phải đến từ policy/context có vòng đời phù hợp; thường an toàn hơn nếu authorization được thực hiện **trước khi DTO đến evaluator**.
+Configuration objects can be reused within **the same privilege profile**, but **never store mutable actorId, tenantId, or LDAP passwords in a singleton resolver**. Request permission context must come from policies/contexts with appropriate lifecycles; it is usually safer when authorization executes **before the DTO ever reaches the evaluator**.
 
-### 8.2. Không tái sử dụng parsed Expression giữa các mức quyền
+### 8.2. Do Not Reuse a Parsed Expression Across Privilege Levels
 
-Spring Framework cảnh báo rằng parsed `Expression` có thể cache `PropertyAccessor`, `MethodExecutor`, `ConstructorExecutor` và một số đường truy cập khác từng được giải quyết. Vì vậy:
+Spring Framework warns that a parsed `Expression` can cache resolved `PropertyAccessor`, `MethodExecutor`, `ConstructorExecutor`, and certain other access paths. Therefore:
 
-**Không nên:**
+**Avoid:**
 
 ```java
-// Ví dụ ý tưởng KHÔNG NÊN dùng cho hai security profiles.
+// Conceptual example you SHOULD NOT use across two security profiles.
 Expression shared = parser.parseExpression("label()");
 
 shared.getValue(adminEvaluationContext, adminRoot);
 shared.getValue(viewerEvaluationContext, viewerRoot);
 ```
 
-Nếu hai context khác **security implications**, Spring Framework không hỗ trợ tái sử dụng một parsed expression instance theo cách này; cache từ lần evaluate quyền rộng có thể bị dùng lại ở context hạn chế. Với cùng string expression, **parse thành các `Expression` riêng biệt cho từng security profile**.
+When two contexts have different **security implications**, Spring Framework does not support reusing a single parsed expression instance in this way; caches populated during a privileged evaluation could be reused in a restricted context. Even for the same expression string, **parse separate `Expression` instances per security profile**.
 
-Có thể cache cùng một instance expression cho nhiều root object và các context **có cấu hình tương đương, cùng mức tin cậy**. Đừng hiểu điều này là cấm mọi caching; vấn đề là không vượt qua **ranh giới quyền**.
+You can cache the same expression instance across multiple root objects and contexts **with equivalent configuration and the same trust level**. Do not interpret this as banning all caching; the rule is never to cross **privilege boundaries**.
 
-### 8.3. Không đánh giá biểu thức SpEL lấy từ nguồn không đáng tin
+### 8.3. Do Not Evaluate SpEL Expressions from Untrusted Sources
 
-`SimpleEvaluationContext` giới hạn nhiều tính năng SpEL, nhưng Spring Framework nhấn mạnh đó **không phải sandbox đầy đủ**. Một method hay getter có thể mang side effect, và một root object có thể chứa dịch vụ/connection nhạy cảm.
+`SimpleEvaluationContext` restricts many SpEL features, yet Spring Framework emphasizes it is **not a complete sandbox**. Methods or getters can carry side effects, and root objects can hold sensitive services/connections.
 
-**Cấm mẫu thiết kế:**
+**Forbidden pattern:**
 
 ```java
-// Không an toàn: biểu thức thô do HTTP client gửi.
+// Unsafe: raw expression sent by an HTTP client.
 String expressionText = request.getParameter("expression");
 Object result = new SpelExpressionParser()
         .parseExpression(expressionText)
         .getValue(standardEvaluationContext, rootObject);
 ```
 
-Nếu API cho người dùng chọn một trường hiển thị, chỉ nhận **enum hoặc allowlist token**, ví dụ:
+If an API lets users choose a display field, accept only an **enum or allowlisted token**, for example:
 
 ```java
 enum CardDisplayField {
@@ -763,65 +763,65 @@ public final class CardFieldSelector {
 }
 ```
 
-Ở đây Spring Expression chỉ chạy **biểu thức `label()` đã được developer tạo**. Client chọn một enum đã được API xác nhận hợp lệ, không thể gửi cú pháp SpEL tùy ý. Thậm chí, nếu phép tính đơn giản, có thể bỏ hẳn SpEL và tính nhãn bằng Java.
+Here Spring Expression only runs the **developer-created `label()` expression**. Clients select an enum validated by the API and cannot inject arbitrary SpEL syntax. In fact, if the computation is trivial, you can omit SpEL altogether and compute the label in Java.
 
-### 8.4. Không đưa DirContextOperations làm root object
+### 8.4. Do Not Pass DirContextOperations as the Root Object
 
-`DirContextOperations` và `DirContextAdapter` chứa các method như `getStringAttribute()`, `setAttributeValue()` và thông tin DN. Đưa chúng làm root cho một `StandardEvaluationContext` có reflection sẽ mở rộng đáng kể đường truy cập:
+`DirContextOperations` and `DirContextAdapter` expose methods like `getStringAttribute()`, `setAttributeValue()`, and DN information. Passing them as the root to a reflection-enabled `StandardEvaluationContext` dramatically widens the access surface:
 
 ```text
-Không nên:
-LDAP adapter -> StandardEvaluationContext -> expression từ user
+Avoid:
+LDAP adapter -> StandardEvaluationContext -> user-supplied expression
 
-Nên:
+Prefer:
 LDAP adapter -> mapper -> DirectoryCard DTO
-                         -> context hẹp + expression tin cậy
-                         -> chuỗi được phép hiển thị
+                         -> narrow context + trusted expression
+                         -> permitted display string
 ```
 
-Một custom resolver được kiểm soát không biến `StandardEvaluationContext` thành môi trường an toàn tuyệt đối, nhất là khi root object có các reference đến service/connection/credential.
+A constrained custom resolver does not make `StandardEvaluationContext` completely safe, especially if the root object holds references to services, connections, or credentials.
 
-## 9. Giới hạn quyền thực tế ở LDAP và ứng dụng
+## 9. Real-World Permission Boundaries in LDAP and the Application
 
-`CardLabelResolver` có thể trả chuỗi cho mọi `DirectoryCard`. Nó **không biết** caller đang là ai, có được đọc entry này không hoặc `cn` có bị LDAP ACL che không.
+`CardLabelResolver` can return a string for any `DirectoryCard`. It **does not know** who the caller is, whether they are allowed to read this entry, or whether `cn` is hidden by an LDAP ACL.
 
-### 9.1. Authorization có hai tầng
+### 9.1. Authorization Has Two Layers
 
 ```text
 HTTP caller + tenant
-  -> Application authorization: được tìm những entry nào?
+  -> Application authorization: which entries may be searched?
   -> LdapTemplate + ContextSource identity:
-       LDAP server ACL: được đọc DN/attribute nào?
-  -> AttributesMapper -> DirectoryCard (chỉ field cần)
-  -> DirectoryRuleEngine (resolver theo use case)
-  -> HTTP response được kiểm soát
+       LDAP server ACL: which DNs/attributes may be read?
+  -> AttributesMapper -> DirectoryCard (needed fields only)
+  -> DirectoryRuleEngine (per-use-case resolver)
+  -> Controlled HTTP response
 ```
 
-Nếu `svc-reader` được đọc `cn` của tất cả nhân viên, điều đó không có nghĩa mọi HTTP caller được phép xem toàn bộ danh bạ. Service phải kiểm tra actor/tenant/scope và giới hạn truy vấn.
+Just because `svc-reader` is allowed to read `cn` for all employees does not mean every HTTP caller is allowed to view the entire directory. The service must verify actor/tenant/scope and constrain queries.
 
-Nếu `cn` bị ACL ẩn, mapper có thể nhận dữ liệu thiếu. **Không dùng resolver để tự đi tìm lại bằng tài khoản quyền cao hơn** hoặc ngụy trang lỗi thành tên rỗng. Phải xử lý nguyên nhân: projection, ACL, entry/schema hay mapping.
+If `cn` is hidden by an ACL, the mapper may receive incomplete data. **Never use a resolver to re-query using a higher-privilege account** or disguise errors as empty names. Address the actual cause: projection, ACLs, entry/schema, or mapping.
 
-### 9.2. Filter, DN và resolver phải đúng ngữ cảnh
+### 9.2. Filters, DNs, and Resolvers Must Match Their Contexts
 
-Khi xây search từ input:
+When building a search from input:
 
 ```java
-// Nên:
+// Prefer:
 var filterQuery = query()
         .base("ou=People")
         .where("uid").is(userSuppliedUid);
 
-// Không nên nối filter từ input chưa escape:
+// Avoid concatenating filters from unescaped input:
 String unsafeFilter = "(uid=" + userSuppliedUid + ")";
 ```
 
-`LdapQueryBuilder` xử lý **LDAP filter value**; `LdapNameBuilder` xử lý **DN/RDN**. Đây là cú pháp khác nhau (RFC 4515 và RFC 4514). `MethodResolver` không thay thế cả hai bộ builder; một method hẹp ở tầng SpEL cũng không sửa được LDAP injection của search ở tầng repository.
+`LdapQueryBuilder` handles **LDAP filter values**; `LdapNameBuilder` handles **DNs/RDNs**. These are different syntaxes (RFC 4515 and RFC 4514). `MethodResolver` replaces neither builder; nor does a narrow method at the SpEL layer fix LDAP filter injection at the repository layer.
 
-Nếu nghiệp vụ cần `update()` hoặc `modifyAttributes()`, hãy thực hiện qua **service riêng được phân quyền**. Không để `CardLabelResolver` hoặc biểu thức hiển thị phát sinh LDAP write.
+If business logic needs `update()` or `modifyAttributes()`, perform it through a **dedicated authorized service**. Never let `CardLabelResolver` or a display expression trigger LDAP writes.
 
-### 9.3. TLS, pooling và timeout vẫn thuộc ContextSource
+### 9.3. TLS, Pooling, and Timeouts Still Belong to ContextSource
 
-Ví dụ Spring Boot cấu hình LDAP (minh họa):
+Illustrative Spring Boot LDAP configuration:
 
 ```properties
 spring.ldap.urls=ldaps://ldap.example.org:636
@@ -830,13 +830,13 @@ spring.ldap.username=cn=svc-reader,ou=Services,dc=example,dc=org
 spring.ldap.password=${LDAP_BIND_PASSWORD}
 ```
 
-Không dùng credential thật trong tài liệu hoặc source code; lấy từ secret manager/biến môi trường được bảo vệ. Dùng **LDAPS hoặc StartTLS có xác minh certificate/hostname**. Pooling và connect/read timeouts được quản lý ở hạ tầng LDAP client/context, **không ở EvaluationContext của SpEL**.
+Never place real credentials in documentation or source code; load them from a secret manager or protected environment variables. Use **LDAPS or StartTLS with certificate/hostname verification**. Pooling and connect/read timeouts are managed at the LDAP client/context infrastructure layer, **not in SpEL's EvaluationContext**.
 
-Nếu một LDAP search timeout, lỗi ấy **không nên bị chuyển thành** “resolver không tìm thấy method”. Nếu SpEL không resolve được method, lỗi thuộc **cấu hình biểu thức/context**; nếu LDAP không trả entry/attribute do schema/ACL/network, lỗi thuộc **repository/connection**. Phân loại lỗi theo tầng giúp xử lý và vận hành chính xác.
+If an LDAP search times out, that failure **must not be turned into** “resolver could not find method.” If SpEL fails to resolve a method, the fault lies in **expression/context configuration**; if LDAP fails to return entries/attributes due to schema/ACL/network issues, the fault lies in **repository/connection**. Layer-accurate error classification enables proper handling and operations.
 
-### 9.4. Log/metrics: chỉ lưu thông tin cần thiết
+### 9.4. Logs/Metrics: Record Only Necessary Information
 
-Không log raw LDAP password, toàn bộ attributes, LDAP cookie, root object chứa dữ liệu nhạy cảm hoặc các biểu thức untrusted. Có thể ghi:
+Never log raw LDAP passwords, full attribute sets, LDAP cookies, root objects containing sensitive data, or untrusted expressions. You may record:
 
 ```text
 event=EXPRESSION_EVALUATION
@@ -850,61 +850,61 @@ operation=SEARCH_PEOPLE
 status=TIMEOUT
 ```
 
-Ở tầng audit bảo vệ, có thể cần actor/entry ID theo chính sách, nhưng không đưa UID/DN vào metrics label vì dễ tăng cardinality và rò rỉ thông tin. Giữ trace ID để nối được **LDAP operation** với **expression evaluation** khi phân tích sự cố, mà không làm rối hai nguồn lỗi.
+In a protected audit layer, actor/entry IDs may be logged per policy, but avoid placing UIDs/DNs into metric labels because they inflate cardinality and leak information. Keep a trace ID to correlate an **LDAP operation** with **expression evaluation** during incident analysis without conflating the two error sources.
 
-## 10. Chẩn đoán lỗi: đăng ký nhầm chỗ hay chính resolver sai?
+## 10. Troubleshooting: Misregistered or Broken Resolver?
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra và sửa |
+| Symptom | Common Cause | How to Check and Fix |
 | --- | --- | --- |
-| Biểu thức `label()` không tìm được method | Không truyền `EvaluationContext` chứa resolver vào `getValue()` | Kiểm tra chính instance context ở nơi evaluate |
-| Có bean `CardLabelResolver` nhưng SpEL vẫn không gọi | Spring Bean không tự trở thành MethodResolver toàn cục | Inject vào evaluator và gọi `withMethodResolvers(...)` |
-| `resolve()` trả `null` nhưng method lạ vẫn gọi được | Còn `ReflectiveMethodResolver`/resolver khác | Kiểm tra `getMethodResolvers()`, dùng context hẹp |
-| Đã dùng `setMethodResolvers()` mà property vẫn đọc được | Method resolution khác property access | Kiểm tra và hạn chế `getPropertyAccessors()` riêng |
-| SpEL không đọc được `displayName` | Chưa đăng ký `PropertyAccessor` hoặc property name sai | `forPropertyAccessors(...)`, kiểm tra target class |
-| `getValue(context, root)` vẫn dùng dữ liệu root cũ | Executor cache/capture target trong `resolve()` | Trong `execute()` dùng tham số `target` thực tế |
-| Một method được tìm nhầm overload | Không kiểm tra `argumentTypes` hoặc conversion | Match tên, số lượng và kiểu tham số rõ ràng |
-| Khi dùng Standard context, method ngoài allowlist vẫn được gọi | Thêm resolver nhưng giữ reflection mặc định | Xem lại nhu cầu dùng Standard, dùng Simple khi phù hợp |
-| `@service` thất bại | Không có `BeanResolver`, hoặc đang dùng Simple context | Đừng mở bean access trừ use case internal đáng tin |
-| `LdapTemplate.search()` trả DTO sai | Lỗi mapper, filter, projection, schema/ACL | Sửa `AttributesMapper`/`ContextMapper`, không sửa SpEL resolver |
-| LDAP access denied | Account bind/ACL không đủ quyền | Kiểm tra danh tính kết nối và server ACL |
-| TLS handshake lỗi | Certificate, truststore, hostname hoặc endpoint | Sửa TLS, không chuyển sang LDAP plaintext |
-| Request thấy kết quả người khác | Authorization thiếu, tenant/request state rò rỉ | Tách quyền ứng dụng, không dùng resolver singleton mutable |
-| Biểu thức ở viewer dùng lại kết quả/cache của admin | Tái sử dụng `Expression` giữa security profiles | Parse instance riêng cho mỗi profile |
-| Biểu thức tạo quá nhiều truy vấn LDAP | Resolver gọi repository/network trên từng row | Mapping theo batch, pure DTO resolver |
+| Expression `label()` cannot find method | `EvaluationContext` containing the resolver was not passed to `getValue()` | Verify the exact context instance at the evaluation site |
+| `CardLabelResolver` bean exists, yet SpEL never calls it | A Spring Bean does not automatically become a global MethodResolver | Inject it into the evaluator and call `withMethodResolvers(...)` |
+| `resolve()` returns `null`, yet an unexpected method still runs | `ReflectiveMethodResolver`/another resolver remains present | Check `getMethodResolvers()`, use a narrow context |
+| Used `setMethodResolvers()`, yet properties can still be read | Method resolution is separate from property access | Inspect and restrict `getPropertyAccessors()` separately |
+| SpEL cannot read `displayName` | `PropertyAccessor` not registered or wrong property name | Use `forPropertyAccessors(...)`, check target class |
+| `getValue(context, root)` still returns old root's data | Executor cached/captured target in `resolve()` | Use the runtime `target` parameter inside `execute()` |
+| Wrong method overload selected | Failed to check `argumentTypes` or conversions | Match name, parameter count, and parameter types explicitly |
+| With Standard context, non-allowlisted methods are still callable | Added a resolver while keeping default reflection | Re-evaluate needing Standard; use Simple where suitable |
+| `@service` fails | No `BeanResolver`, or using Simple context | Do not enable bean access except for trusted internal use cases |
+| `LdapTemplate.search()` returns wrong DTO | Mapper, filter, projection, or schema/ACL bug | Fix `AttributesMapper`/`ContextMapper`, not the SpEL resolver |
+| LDAP access denied | Bind account/ACL lacks permission | Check bind identity and server ACLs |
+| TLS handshake error | Certificate, truststore, hostname, or endpoint issue | Fix TLS; never downgrade to plaintext LDAP |
+| Request sees another user's results | Missing authorization, or tenant/request state leak | Enforce application authorization; avoid mutable singleton resolvers |
+| Viewer expression reuses admin cache/result | Shared `Expression` across security profiles | Parse separate instances per profile |
+| Expressions trigger excessive LDAP queries | Resolver calls repository/network per row | Batch map first, keep DTO resolver pure |
 
-### 10.1. Bốn câu hỏi debug theo thứ tự
+### 10.1. Four Debugging Questions in Order
 
-Khi một biểu thức được viết đúng nhưng resolver không được gọi, kiểm tra:
+When an expression is syntactically valid but the resolver is not invoked, check:
 
-1. **Ai đánh giá?** Đoạn code nào gọi `getValue()` hoặc `setValue()`? Có dùng `EvaluationContext` không hay overload không truyền context?
-2. **Context nào?** Chính instance được truyền có `CardLabelResolver` và `CardPropertyAccessor` chưa? Có tạo một `StandardEvaluationContext` mới sau khi cấu hình context khác không?
-3. **Cú pháp nào?** `label()` là method invocation, `displayName` là property. Một `MethodResolver` không thay thế cho `PropertyAccessor`.
-4. **Target nào?** Đối tượng root có phải `DirectoryCard`? Method name và argument types có được resolver cho phép không? Có code lưu target cũ trong executor không?
+1. **Who evaluates?** Which code calls `getValue()` or `setValue()`? Does it pass an `EvaluationContext` or call an overload without a context?
+2. **Which context?** Does the exact instance passed in have `CardLabelResolver` and `CardPropertyAccessor`? Was a new `StandardEvaluationContext` created after configuring another context?
+3. **Which syntax?** `label()` is a method invocation; `displayName` is a property. A `MethodResolver` does not substitute for a `PropertyAccessor`.
+4. **Which target?** Is the root object a `DirectoryCard`? Are the method name and argument types permitted by the resolver? Is code capturing an old target inside the executor?
 
-Chỉ sau khi bốn câu hỏi này được giải quyết mới kiểm tra lỗi tầng LDAP. Đừng thấy tên người trống rồi mặc định “MethodResolver không được đăng ký” nếu LDAP query thực tế không trả `cn`.
+Only after resolving these four questions should you investigate the LDAP layer. Do not see an empty person name and assume “MethodResolver is unregistered” if the LDAP query never returned `cn`.
 
-### 10.2. Trả lỗi đúng tầng
+### 10.2. Returning Errors at the Right Layer
 
-Một service có thể phân loại:
+A service can categorize failures:
 
-| Tầng | Ví dụ | Hướng phản hồi |
+| Layer | Example | Response Handling |
 | --- | --- | --- |
-| Input HTTP | UID hoặc enum field không hợp lệ | Validation error |
-| Authorization ứng dụng | Caller không được phép xem entry | Forbidden hoặc not-found theo disclosure policy |
-| LDAP search | No matching entries | Kết quả rỗng hợp lệ nếu search đã thành công |
-| LDAP hạ tầng | Connection timeout, TLS fail | Dependency error, không trả “không có người dùng” |
-| LDAP schema/ACL | Attribute thiếu, quyền bị hạn chế | Phân loại lỗi và xử lý hợp đồng dữ liệu |
-| LDAP mapping | DTO thiếu field bắt buộc | Data/mapping error; không tự gọi bằng quyền admin |
-| SpEL configuration | `label()` không resolve | Lỗi lập trình/cấu hình evaluator |
-| SpEL runtime | MethodExecutor không hỗ trợ target/arguments | Lỗi contract biểu thức; không biến thành LDAP error |
+| HTTP input | Invalid UID or enum field | Validation error |
+| Application authorization | Caller not permitted to view entry | Forbidden or not-found per disclosure policy |
+| LDAP search | No matching entries | Valid empty result if search succeeded |
+| LDAP infrastructure | Connection timeout, TLS failure | Dependency error; do not return “user not found” |
+| LDAP schema/ACL | Missing attribute, restricted access | Classify error and enforce data contract |
+| LDAP mapping | DTO missing required field | Data/mapping error; do not escalate to admin credentials |
+| SpEL configuration | `label()` fails to resolve | Programming/evaluator configuration bug |
+| SpEL runtime | MethodExecutor rejects target/arguments | Expression contract error; do not convert into an LDAP error |
 
-Trong log, ghi operation ID/correlation ID, loại lỗi và evaluator ID. Không log toàn bộ input biểu thức không đáng tin hoặc những `Attributes` mà application service không được phép công bố.
+In logs, record the operation ID/correlation ID, error category, and evaluator ID. Do not log raw untrusted expression inputs or `Attributes` that the application service is not authorized to disclose.
 
-## 11. Unit test: đăng ký đúng và khóa resolver ngoài ý định
+## 11. Unit Tests: Proper Registration and Locking Out Unintended Resolvers
 
-Ví dụ dùng JUnit 5 với Java 17+, các class `DirectoryCard`, `CardLabelResolver`, `CardPropertyAccessor` và `DirectoryRuleEngine` đã trình bày ở trên.
+The examples use JUnit 5 with Java 17+ and the `DirectoryCard`, `CardLabelResolver`, `CardPropertyAccessor`, and `DirectoryRuleEngine` classes shown earlier.
 
-### 11.1. Test evaluator có đúng resolver
+### 11.1. Testing That the Evaluator Has the Right Resolver
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -927,9 +927,9 @@ class DirectoryRuleEngineTest {
 }
 ```
 
-Test với **hai root objects khác nhau** quan trọng vì `MethodExecutor` có thể được SpEL cache. Nếu resolver vô tình capture instance đầu tiên ở `resolve()`, lần evaluate thứ hai có thể trả dữ liệu của người đầu tiên — một lỗi nghiêm trọng khi xử lý danh bạ và người dùng/tenant khác nhau.
+Testing with **two different root objects** is critical because SpEL can cache `MethodExecutor`. If a resolver accidentally captures the first instance inside `resolve()`, the second evaluation may return the first person's data — a severe bug when handling directories and multiple users/tenants.
 
-### 11.2. Test resolver không phục vụ method lạ
+### 11.2. Testing That the Resolver Rejects Unrecognized Methods
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -964,11 +964,11 @@ class CardLabelResolverTest {
 }
 ```
 
-Ở đây `null` cho `EvaluationContext` trong test trực tiếp phù hợp vì resolver minh họa **không dùng context** để quyết định kết quả. Với resolver có sử dụng context, hãy truyền instance thật và kiểm tra đầy đủ hợp đồng.
+Passing `null` for `EvaluationContext` in this direct unit test is fine because the sample resolver **does not use the context** to determine the outcome. For resolvers that inspect the context, pass a real instance and test the full contract.
 
-**Không kết luận từ `resolve()==null` rằng method bị cấm trong mọi SpEL context.** Unit test này chỉ kiểm tra một resolver; cần test context tổng hợp để phát hiện fallback.
+**Do not infer from `resolve()==null` that a method is forbidden across all SpEL contexts.** This unit test checks only a single resolver; a full context test is needed to catch fallbacks.
 
-### 11.3. Test SimpleEvaluationContext chặn fallback
+### 11.3. Testing That SimpleEvaluationContext Blocks Fallbacks
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1023,14 +1023,14 @@ class LimitedContextTest {
 
         assertThrows(EvaluationException.class,
                 () -> parser.parseExpression("displayName")
-                        .setValue(context, card, "Tên khác"));
+                        .setValue(context, card, "Another name"));
     }
 }
 ```
 
-`DirectoryCard` record có Java method `uid()`, nhưng trong context đã khai báo **chỉ có custom MethodResolver** cho `label()`, biểu thức `uid()` không được giải quyết như một method invocation. Property `uid` vẫn đọc được qua `CardPropertyAccessor` nếu ứng dụng chọn biểu thức property tương ứng.
+The `DirectoryCard` record has a Java method `uid()`, yet in a context configured **solely with the custom MethodResolver** for `label()`, the expression `uid()` cannot be resolved as a method invocation. The property `uid` remains readable via `CardPropertyAccessor` if the application uses the corresponding property expression.
 
-### 11.4. Test add khác set trên StandardEvaluationContext
+### 11.4. Testing add vs. set on StandardEvaluationContext
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1053,7 +1053,7 @@ class StandardContextRegistrationTest {
 
         DirectoryCard card = new DirectoryCard("lan", "Lan");
 
-        // Method uid() có thật trên record, reflection vẫn có thể gọi.
+        // Method uid() exists on the record, so reflection can still invoke it.
         assertEquals("lan",
                 parser.parseExpression("uid()")
                         .getValue(context, card, String.class));
@@ -1074,11 +1074,11 @@ class StandardContextRegistrationTest {
 }
 ```
 
-**Giới hạn kết luận:** Test cho thấy sự khác biệt về **method resolution** trong hai context trên, **không chứng minh** `StandardEvaluationContext` với `setMethodResolvers` là nơi an toàn cho biểu thức từ người dùng. Các đường tính năng khác của SpEL toàn phần vẫn tồn tại.
+**Scope of conclusion:** These tests demonstrate the difference in **method resolution** between the two contexts; they **do not prove** that `StandardEvaluationContext` with `setMethodResolvers` is safe for user-supplied expressions. Other features of full SpEL remain active.
 
-### 11.5. Test Spring bean configuration sử dụng resolver thật
+### 11.5. Testing Spring Bean Configuration Using the Real Resolver
 
-Nếu service dùng `@Configuration/@Bean` ở phần 5, có thể viết test chạy Spring context:
+If the service uses `@Configuration/@Bean` from Section 5, you can write a test running a Spring context:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1101,21 +1101,21 @@ class DirectoryBeanConfigTest {
 }
 ```
 
-Ví dụ Spring bean test cần dependency `spring-context` và JUnit phù hợp; `spring-test` không bắt buộc cho chính cách khởi tạo `AnnotationConfigApplicationContext` thủ công ở trên. Trong cấu trúc vừa nêu, `DirectoryExpressionConfig` đã đăng ký `DirectoryRuleEngine` và các resolver qua constructor injection, không cần LDAP server để chứng minh resolver được kết nối vào đúng evaluator.
+This Spring bean test requires `spring-context` and a suitable JUnit dependency; `spring-test` is not required for manually instantiating `AnnotationConfigApplicationContext` as above. In this structure, `DirectoryExpressionConfig` wires `DirectoryRuleEngine` and the resolvers via constructor injection, proving without an LDAP server that the resolver is connected to the right evaluator.
 
-## 12. Integration test: từ LDAP đến một evaluator thực sự sử dụng resolver
+## 12. Integration Testing: From LDAP to an Evaluator Actually Using the Resolver
 
-Unit test xác nhận cấu hình SpEL đúng nhưng chưa chứng minh:
+Unit tests confirm SpEL configuration is valid, but do not verify that:
 
-- Query dùng đúng `ContextSource.base`, filter, scope, attribute projection.
-- LDAP server có dữ liệu phù hợp và service account được phép đọc `uid/cn`.
-- LDAP TLS/truststore, bind identity và connection timeout hoạt động.
-- HTTP caller không xem được entry ngoài tenant hoặc phân quyền.
-- Runtime thực sự gọi `DirectoryRuleEngine` đã được inject, không tạo `StandardEvaluationContext` khác rồi quên cấu hình.
+- The query uses the right `ContextSource.base`, filter, scope, and attribute projection.
+- The LDAP server holds valid data and the service account is allowed to read `uid/cn`.
+- LDAP TLS/truststore, bind identity, and connection timeouts work.
+- HTTP callers cannot view entries outside their tenant or authorization scope.
+- Runtime actually calls the injected `DirectoryRuleEngine` rather than creating another `StandardEvaluationContext` and forgetting to configure it.
 
-Vì vậy phải kiểm tra **toàn luồng** trên directory thử nghiệm có schema và ACL thực tế.
+Therefore, you must test **end-to-end** against a test directory with realistic schema and ACLs.
 
-### 12.1. Chuẩn bị fixture
+### 12.1. Preparing Fixtures
 
 ```text
 dc=example,dc=org
@@ -1124,44 +1124,44 @@ dc=example,dc=org
     └── uid=mai  (cn=Mai Tran, sn=Tran)
 ```
 
-Khởi động app với `DirectoryCardRepository`, `DirectoryCardService`, `DirectoryExpressionConfig` đúng bean graph, service account chỉ đọc và endpoint dành cho caller có quyền truy vấn `ou=People`.
+Start the app with `DirectoryCardRepository`, `DirectoryCardService`, and `DirectoryExpressionConfig` wired properly, a read-only service account, and an endpoint for callers authorized to query `ou=People`.
 
-### 12.2. Ma trận kiểm thử tích hợp
+### 12.2. Integration Test Matrix
 
-| Mã ca | Tình huống | Kết quả mong đợi |
+| Case ID | Scenario | Expected Outcome |
 | --- | --- | --- |
-| **REG-01** | App khởi tạo `DirectoryExpressionConfig` | Bean `DirectoryRuleEngine` thực sự có resolver được inject |
-| **REG-02** | LDAP tìm `uid=lan` | DTO có `lan` và `Lan Nguyen` |
-| **REG-03** | Service chạy `renderLabel(card)` | Response label đúng `lan — Lan Nguyen` |
-| **REG-04** | Một resolver bean được đăng ký Spring nhưng evaluator khác không dùng nó | Không kỳ vọng method được giải quyết trên evaluator kia |
-| **REG-05** | `label()` được evaluate trong context Simple đã cấu hình | Thành công |
-| **REG-06** | `uid()` được gọi như method trên context Simple hẹp | Bị từ chối (không có resolver tương ứng) |
-| **REG-07** | `uid` được đọc như property qua custom accessor | Thành công |
-| **REG-08** | Expression cố đọc `class` | Bị từ chối qua custom accessor đã cấu hình |
-| **REG-09** | Expression cố assignment `displayName` | Bị từ chối theo read-only/assignment policy |
-| **REG-10** | `StandardEvaluationContext.addMethodResolver(...)` | Test chứng minh reflection fallback vẫn có thể tồn tại |
-| **REG-11** | `StandardEvaluationContext.setMethodResolvers(...)` | Method ngoài resolver đã set không được giải quyết qua method resolver khác |
-| **REG-12** | `StandardEvaluationContext.setPropertyAccessors(...)` | Property accessor mặc định được thay theo contract |
-| **REG-13** | Client gửi tên field không có trong allowlist | API trả validation error, không parse SpEL |
-| **REG-14** | Client gửi một chuỗi SpEL thô | API không chuyển thành `parseExpression()` |
-| **REG-15** | Hai root DTO khác nhau được dùng với cùng expression trong cùng profile | Resolver/executor không dùng lại dữ liệu người trước |
-| **REG-16** | Context khác mức quyền có parsed expression riêng | Không chia sẻ cached executor giữa admin/viewer |
-| **REG-17** | Account LDAP không được đọc `cn` | Mapper báo dữ liệu thiếu/quyền theo contract, không tự nâng quyền |
-| **REG-18** | LDAP search thành công nhưng không có entry | Service xử lý tập rỗng, không coi là method resolver error |
-| **REG-19** | LDAP server timeout | Báo dependency error, không trả danh bạ rỗng như full success |
-| **REG-20** | Certificate LDAPS không tin cậy | Kết nối thất bại; không downgrade |
-| **REG-21** | UID do caller cung cấp chứa ký tự filter như `*` | Filter builder escape giá trị, không mở rộng search ngoài ý định |
-| **REG-22** | Caller ngoài tenant cố truy vấn DN/UID của tenant khác | Authorization ứng dụng chặn |
-| **REG-23** | Service account read-only cố Modify | LDAP server ACL từ chối |
-| **REG-24** | Xử lý 500 DTO trong batch | Không có thêm một LDAP search cho mỗi lần `label()` |
-| **REG-25** | Hai HTTP requests chạy đồng thời | Không trộn root/actor/tenant và không rò rỉ context |
-| **REG-26** | Resolver bean không được inject vào evaluator | Test phát hiện lỗi cấu hình thay vì âm thầm fallback |
+| **REG-01** | App initializes `DirectoryExpressionConfig` | `DirectoryRuleEngine` bean actually receives the injected resolver |
+| **REG-02** | LDAP finds `uid=lan` | DTO contains `lan` and `Lan Nguyen` |
+| **REG-03** | Service runs `renderLabel(card)` | Response label is `lan — Lan Nguyen` |
+| **REG-04** | A resolver bean is registered in Spring, but another evaluator does not use it | Do not expect the method to resolve on that other evaluator |
+| **REG-05** | `label()` evaluated in the configured Simple context | Succeeds |
+| **REG-06** | `uid()` invoked as a method on the narrow Simple context | Rejected (no matching resolver) |
+| **REG-07** | `uid` read as a property via the custom accessor | Succeeds |
+| **REG-08** | Expression attempts to read `class` | Rejected by the configured custom accessor |
+| **REG-09** | Expression attempts assignment to `displayName` | Rejected per read-only/assignment policy |
+| **REG-10** | `StandardEvaluationContext.addMethodResolver(...)` | Test proves reflection fallback may still exist |
+| **REG-11** | `StandardEvaluationContext.setMethodResolvers(...)` | Methods outside configured resolvers are not resolved via another method resolver |
+| **REG-12** | `StandardEvaluationContext.setPropertyAccessors(...)` | Default property accessors are replaced per contract |
+| **REG-13** | Client sends a field name not in the allowlist | API returns validation error; does not parse SpEL |
+| **REG-14** | Client sends a raw SpEL string | API does not pass it to `parseExpression()` |
+| **REG-15** | Two different DTO roots evaluated with the same expression in the same profile | Resolver/executor does not reuse the previous person's data |
+| **REG-16** | Contexts with different privilege levels have separate parsed expressions | No cached executor shared between admin/viewer |
+| **REG-17** | LDAP account not permitted to read `cn` | Mapper reports missing data/permission per contract; does not escalate privilege |
+| **REG-18** | LDAP search succeeds with zero entries | Service handles empty set; does not treat as a method resolver error |
+| **REG-19** | LDAP server times out | Reports dependency error; does not return empty directory as full success |
+| **REG-20** | Untrusted LDAPS certificate | Connection fails; does not downgrade |
+| **REG-21** | Caller-supplied UID contains filter characters such as `*` | Filter builder escapes value; does not unintentionally widen search |
+| **REG-22** | Cross-tenant caller tries to query another tenant's DN/UID | Blocked by application authorization |
+| **REG-23** | Read-only service account attempts Modify | Rejected by LDAP server ACL |
+| **REG-24** | Batch processing 500 DTOs | No extra LDAP search issued per `label()` call |
+| **REG-25** | Two concurrent HTTP requests | No mixing of root/actor/tenant and no context leaks |
+| **REG-26** | Resolver bean omitted from evaluator injection | Test catches misconfiguration instead of silently falling back |
 
-**Thực hiện chỉ trên OU/dữ liệu kiểm thử được phép.** Những ca đặc thù, như thử ACL hoặc TLS lỗi, cần account/certificate fixture được quản trị tạo riêng; không làm giảm bảo mật hoặc phá quyền hệ thống production để khiến test PASS.
+**Run only against authorized test OUs/data.** Specialized cases, such as testing ACL denials or TLS errors, require administrator-created fixture accounts/certificates; never weaken security or break production permissions just to make tests PASS.
 
-### 12.3. Kiểm tra dữ liệu LDAP bằng ldapsearch
+### 12.3. Verifying LDAP Data with ldapsearch
 
-Khi cần đối chiếu mapper, chạy công cụ LDAP với cùng server, identity, base/scope và quyền:
+When cross-checking a mapper, run the LDAP CLI tool with the same server, identity, base/scope, and permissions:
 
 ```bash
 ldapsearch -LLL -x \
@@ -1172,213 +1172,213 @@ ldapsearch -LLL -x \
   uid cn
 ```
 
-`-W` nhập password qua prompt. Cần tin cậy chứng chỉ server và xác minh hostname, không tắt kiểm tra TLS. Nếu `ldapsearch` trả `uid/cn` nhưng repository không có, kiểm tra **cùng LDAP endpoint/replica**, identity bind, filter và danh sách attributes được yêu cầu trước khi kết luận lỗi SpEL resolver.
+`-W` prompts for the password interactively. Trust the server certificate and verify hostname matching; do not disable TLS verification. If `ldapsearch` returns `uid/cn` while the repository does not, verify **the same LDAP endpoint/replica**, bind identity, filter, and requested attribute list before blaming the SpEL resolver.
 
-### 12.4. Cách chứng minh resolver không gây N+1 queries
+### 12.4. Proving the Resolver Does Not Cause N+1 Queries
 
-Test tích hợp có thể dùng spy/instrumentation ở repository:
+Integration tests can use spies/instrumentation on the repository:
 
-1. Thực hiện search để lấy 100 DTO trong **một hoặc một số request LDAP được xác định**.
-2. Gọi `DirectoryRuleEngine.renderLabel()` trên toàn bộ 100 DTO.
-3. Xác minh số lời gọi LDAP **không tăng** trong vòng format, vì resolver chỉ làm việc với Java DTO.
-4. Đo latency và bộ nhớ; không cho resolver tạo network connection hoặc giữ LDAP context qua các request.
+1. Execute a search to fetch 100 DTOs in **one or a known number of LDAP requests**.
+2. Call `DirectoryRuleEngine.renderLabel()` across all 100 DTOs.
+3. Verify the LDAP call count **does not increase** during formatting, because the resolver only operates on Java DTOs.
+4. Measure latency and memory; never allow the resolver to open network connections or retain LDAP contexts across requests.
 
-Nếu nhu cầu hiển thị cần thêm thông tin như group membership, nên thiết kế một bước truy vấn/batch hoặc projection riêng ở tầng service theo quyền và chi phí, không nhét LDAP search vào `MethodExecutor.execute()` cho từng row.
+If display requirements need additional data such as group membership, design a separate batch query or projection at the service layer consistent with permissions and cost — do not embed LDAP searches inside `MethodExecutor.execute()` per row.
 
-## 13. Checklist đăng ký resolver đúng nơi
+## 13. Checklist for Registering a Resolver in the Right Place
 
-Trước khi chấp nhận một pull request có custom resolver, kiểm tra:
+Before approving a pull request containing a custom resolver, check:
 
-| Câu hỏi | Tiêu chí PASS |
+| Question | PASS Criterion |
 | --- | --- |
-| **Resolver thuộc API nào?** | Phân biệt rõ `MethodResolver`/`BeanResolver` với LDAP mapper/context |
-| **Ai tạo EvaluationContext?** | Code hoặc framework consumer được xác định |
-| **Ai gọi getValue()?** | Lời gọi dùng đúng context đã đăng ký |
-| **Có auto-registration không?** | Không nhầm Spring `@Component/@Bean` với đăng ký SpEL |
-| **Custom resolver có hẹp không?** | Match target type, method name, argument types và kiểm tra lại khi execute |
-| **Có fallback resolver không?** | Không còn đường reflection/bean/method ngoài policy |
-| **Có property accessor tương ứng không?** | Property và method được cấu hình đúng loại |
-| **Expression có đáng tin cậy không?** | Chỉ dùng biểu thức do developer cấu hình; input client là enum/allowlist |
-| **Có cache chéo quyền không?** | Expression instance tách theo security profile |
-| **Root object có an toàn không?** | DTO hẹp, không chứa repository/connection/password |
-| **Có quyền application/LDAP không?** | AuthN/AuthZ và LDAP ACL được kiểm tra riêng |
-| **Có giới hạn truy vấn không?** | Base/scope/filter/attributes đúng và kết quả được giới hạn |
-| **Có quản lý hạ tầng không?** | TLS, bind identity, pooling và timeout ở ContextSource |
-| **Có negative tests không?** | Method/property ngoài allowlist bị từ chối thực sự |
-| **Có integration test không?** | Đường LDAP → mapper → evaluator → response được kiểm tra |
+| **Which API does the resolver belong to?** | Clearly distinguishes `MethodResolver`/`BeanResolver` from LDAP mappers/contexts |
+| **Who creates the EvaluationContext?** | Consuming code or framework is explicitly identified |
+| **Who calls getValue()?** | Call uses the exact registered context |
+| **Any false auto-registration?** | Does not confuse Spring `@Component/@Bean` with SpEL registration |
+| **Is the custom resolver narrow?** | Matches target type, method name, argument types, and re-checks on execute |
+| **Are there fallback resolvers?** | No reflection/bean/method paths outside policy |
+| **Is a matching property accessor present?** | Properties and methods are configured under the right mechanisms |
+| **Are expressions trusted?** | Only developer-configured expressions; client inputs are enums/allowlists |
+| **Any cross-privilege caching?** | Expression instances separated per security profile |
+| **Is the root object safe?** | Narrow DTO containing no repository/connection/password |
+| **Are application/LDAP permissions enforced?** | AuthN/AuthZ and LDAP ACLs verified independently |
+| **Are queries bounded?** | Correct base/scope/filter/attributes and bounded result counts |
+| **Is infrastructure managed?** | TLS, bind identity, pooling, and timeouts handled at ContextSource |
+| **Are negative tests present?** | Non-allowlisted methods/properties are genuinely rejected |
+| **Are integration tests present?** | Path LDAP → mapper → evaluator → response is verified |
 
-### 13.1. Quy trình ra quyết định nhanh
+### 13.1. Quick Decision Workflow
 
 ```mermaid
 flowchart TD
-    A["Cần mở rộng chức năng nào?"] --> B{"Lấy dữ liệu LDAP hay gọi method SpEL?"}
-    B -->|LDAP attributes -> DTO| C["AttributesMapper hoặc ContextMapper"]
-    B -->|Đánh giá method trong expression| D{"Expression có đáng tin cậy không?"}
-    D -->|Không| E["Không chạy SpEL; dùng enum/allowlist + Java"]
-    D -->|Có| F{"Cần full SpEL không?"}
-    F -->|Không| G["SimpleEvaluationContext + custom resolver"]
-    F -->|Có, nội bộ| H["StandardEvaluationContext riêng"]
-    G --> I["Đăng ký trong context mà evaluator dùng"]
+    A["What needs extending?"] --> B{"Fetching LDAP data or calling a SpEL method?"}
+    B -->|LDAP attributes -> DTO| C["AttributesMapper or ContextMapper"]
+    B -->|Evaluating a method in an expression| D{"Is the expression trusted?"}
+    D -->|No| E["Do not run SpEL; use enum/allowlist + Java"]
+    D -->|Yes| F{"Need full SpEL?"}
+    F -->|No| G["SimpleEvaluationContext + custom resolver"]
+    F -->|Yes, internal| H["Dedicated StandardEvaluationContext"]
+    G --> I["Register in the context used by the evaluator"]
     H --> I
-    I --> J["Kiểm tra fallback, root, cache, quyền và tests"]
-    C --> K["Tách mapper khỏi expression"]
+    I --> J["Verify fallbacks, root, cache, permissions, and tests"]
+    C --> K["Keep mapper separate from expressions"]
     K --> J
 ```
 
-Quyết định trọng tâm không phải **“đặt class resolver ở package nào?”**, mà là **“component nào sở hữu chính evaluation context dùng cho expression này?”**. Với LDAP mapper, câu trả lời lại là **“phương thức `search/lookup/find` nào tiêu thụ callback hoặc ODM metadata?”**.
+The central decision is not **“which package should the resolver class live in?”**, but **“which component owns the exact evaluation context used for this expression?”**. For LDAP mappers, the corresponding question is **“which `search/lookup/find` call consumes the callback or ODM metadata?”**.
 
-## 14. Bài tập tổng hợp: resolver cho màn hình danh bạ
+## 14. Capstone Exercise: Resolver for a Directory Screen
 
-**Bối cảnh:** Một ứng dụng Spring LDAP đọc nhân viên trong `ou=People,dc=example,dc=org`. Giao diện hiển thị UID và tên nhân viên. Developer muốn tái sử dụng một phép định dạng `label()` trong biểu thức cấu hình **nội bộ**. Người dùng HTTP chỉ có thể chọn một trong ba giá trị: `UID`, `DISPLAY_NAME`, `LABEL`; họ **không** được gửi raw SpEL.
+**Context:** A Spring LDAP application reads employees in `ou=People,dc=example,dc=org`. The UI displays employee UIDs and names. Developers want to reuse a `label()` formatter in **internal** configuration expressions. HTTP users may select only one of three values: `UID`, `DISPLAY_NAME`, `LABEL`; they **cannot** submit raw SpEL.
 
-### Phần A — Xác định đúng ranh giới
+### Part A — Define the Right Boundaries
 
-1. Viết sơ đồ phân biệt `ContextSource`, `LdapTemplate`, `AttributesMapper`, `DirectoryCard`, `MethodResolver`, `EvaluationContext`.
-2. Giải thích vì sao `@Component CardLabelResolver` không tự đăng ký vào một `SpelExpressionParser` hoặc `LdapTemplate` bất kỳ.
-3. Cho biết `label()` được xử lý qua `MethodResolver` hay `PropertyAccessor`, còn `displayName` được xử lý qua thành phần nào.
-4. Đề xuất một root DTO không chứa LDAP DN, mật khẩu hay connection.
-5. Viết policy phân quyền: ai được xem entry nào và field nào, độc lập với SpEL.
+1. Draw a diagram distinguishing `ContextSource`, `LdapTemplate`, `AttributesMapper`, `DirectoryCard`, `MethodResolver`, and `EvaluationContext`.
+2. Explain why `@Component CardLabelResolver` does not automatically register itself into any `SpelExpressionParser` or `LdapTemplate`.
+3. Identify whether `label()` is handled by `MethodResolver` or `PropertyAccessor`, and which component handles `displayName`.
+4. Propose a root DTO containing no LDAP DNs, passwords, or connections.
+5. Write an authorization policy defining who can view which entries and fields, independent of SpEL.
 
-### Phần B — Cài resolver và nơi đăng ký
+### Part B — Implement the Resolver and Registration Site
 
-6. Tạo `CardLabelResolver implements MethodResolver` chỉ chấp nhận target `DirectoryCard`, method `label` và **không tham số**.
-7. Trả `MethodExecutor` tạo chuỗi `uid + " — " + displayName` mà không gọi LDAP.
-8. Trong `MethodExecutor.execute()`, dùng target được truyền vào tại thời điểm thực thi; không giữ DTO đầu tiên trong closure.
-9. Tạo `CardPropertyAccessor` chỉ đọc `uid` và `displayName`, không hỗ trợ ghi.
-10. Xây `SimpleEvaluationContext.forPropertyAccessors(...).withMethodResolvers(...).withAssignmentDisabled().build()`.
-11. Dùng `SpelExpressionParser` parse hằng `label()` và `displayName`, gọi `getValue(context, card)` trong một evaluator rõ ràng.
-12. Tạo Spring `@Configuration/@Bean` để inject resolver/accessor vào **chính evaluator**, không khai báo bean xong để đó.
+6. Create `CardLabelResolver implements MethodResolver` accepting only target `DirectoryCard`, method `label`, and **zero arguments**.
+7. Return a `MethodExecutor` producing `uid + " — " + displayName` without calling LDAP.
+8. Inside `MethodExecutor.execute()`, use the target passed at execution time; do not capture the first DTO in a closure.
+9. Create `CardPropertyAccessor` reading only `uid` and `displayName`, with writing disabled.
+10. Build `SimpleEvaluationContext.forPropertyAccessors(...).withMethodResolvers(...).withAssignmentDisabled().build()`.
+11. Use `SpelExpressionParser` to parse constant `label()` and `displayName`, invoking `getValue(context, card)` inside an explicit evaluator.
+12. Create a Spring `@Configuration/@Bean` setup injecting the resolver/accessor into **the evaluator itself**, rather than declaring orphan beans.
 
-### Phần C — So sánh cách đăng ký
+### Part C — Compare Registration Methods
 
-13. Thử `StandardEvaluationContext.addMethodResolver(new CardLabelResolver())`; chứng minh `ReflectiveMethodResolver` có thể còn hoạt động.
-14. Thử `setMethodResolvers(List.of(new CardLabelResolver()))`; nhận diện sự khác biệt giữa **bổ sung** và **thay thế**.
-15. Thực hiện điều tương tự với `addPropertyAccessor()` và `setPropertyAccessors()`.
-16. Giải thích vì sao ngay cả khi đã thay method resolvers, `StandardEvaluationContext` vẫn không phải sandbox cho expression không đáng tin.
-17. Không dùng chung parsed `Expression` giữa viewer/admin evaluation contexts có mức quyền khác nhau.
+13. Try `StandardEvaluationContext.addMethodResolver(new CardLabelResolver())`; demonstrate that `ReflectiveMethodResolver` can still execute.
+14. Try `setMethodResolvers(List.of(new CardLabelResolver()))`; observe the difference between **appending** and **replacing**.
+15. Repeat the same comparison with `addPropertyAccessor()` and `setPropertyAccessors()`.
+16. Explain why even after replacing method resolvers, `StandardEvaluationContext` is still not a sandbox for untrusted expressions.
+17. Never share parsed `Expression` instances between viewer/admin evaluation contexts with different privilege levels.
 
-### Phần D — Tích hợp Spring LDAP
+### Part D — Spring LDAP Integration
 
-18. Viết `DirectoryCardRepository` tìm `inetOrgPerson` theo UID với `LdapQueryBuilder`, chỉ yêu cầu `uid,cn`.
-19. Dùng `AttributesMapper<DirectoryCard>` tạo DTO. Nếu cần DN, thiết kế `ContextMapper<T>` riêng ở repository.
-20. Tạo `DirectoryCardService` kết hợp repository và evaluator. Đường format không được gửi thêm LDAP request.
-21. Dùng `CardDisplayField` enum nhận từ HTTP, không chạy expression tự do đến từ client.
-22. Đảm bảo `ContextSource` chỉ đọc dữ liệu cho phép qua LDAPS/StartTLS được xác minh; policy ứng dụng vẫn chặn các entry khác quyền.
+18. Write `DirectoryCardRepository` finding `inetOrgPerson` by UID with `LdapQueryBuilder`, requesting only `uid,cn`.
+19. Use `AttributesMapper<DirectoryCard>` to build DTOs. If the DN is needed, design a separate `ContextMapper<T>` in the repository.
+20. Create `DirectoryCardService` combining the repository and evaluator. The formatting path must issue no additional LDAP requests.
+21. Accept the `CardDisplayField` enum from HTTP; never evaluate arbitrary client-supplied expressions.
+22. Ensure `ContextSource` reads only permitted data over verified LDAPS/StartTLS; application policy still blocks unauthorized entries.
 
-### Phần E — Kiểm thử
+### Part E — Testing
 
-23. Unit test hai root DTO khác nhau với cùng resolver để phát hiện cache capture target.
-24. Unit test method `uid()` và property `class` bị chặn trong context hẹp.
-25. Unit test Spring bean có inject `DirectoryRuleEngine` thật và thực sự dùng resolver.
-26. Integration test với LDAP fixture, ACL, filter input đặc biệt và TLS certificate sai.
-27. Đo số lần search khi format 100/500 DTO; việc định dạng không được gây N+1 LDAP queries.
-28. Tài liệu hóa nơi đăng ký resolver và quy tắc bảo mật, để một team khác không vô tình thêm `ReflectiveMethodResolver` hoặc `BeanFactoryResolver` ngoài ý định.
+23. Unit test two distinct root DTOs with the same resolver to detect target-capturing cache bugs.
+24. Unit test that `uid()` method and `class` property are blocked in the narrow context.
+25. Unit test that the Spring bean wiring injects a real `DirectoryRuleEngine` that actually uses the resolver.
+26. Integration test with LDAP fixtures, ACLs, special filter inputs, and invalid TLS certificates.
+27. Count search invocations when formatting 100/500 DTOs; formatting must not trigger N+1 LDAP queries.
+28. Document where the resolver is registered and the security rules so another team does not accidentally add `ReflectiveMethodResolver` or `BeanFactoryResolver`.
 
-### Tiêu chí nghiệm thu
+### Acceptance Criteria
 
-| Nhóm | Bằng chứng |
+| Category | Evidence |
 | --- | --- |
-| **Đăng ký đúng nơi** | `DirectoryRuleEngine` dùng context có `CardLabelResolver` |
-| **API đúng loại** | `MethodResolver` cho `label()`, `PropertyAccessor` cho `displayName` |
-| **Không auto-register nhầm** | Spring `@Bean` chỉ tạo instance, evaluator phải inject và đăng ký |
-| **Không fallback** | Context hẹp không chạy method ngoài allowlist |
-| **Đúng cache** | Hai root khác nhau không lấy dữ liệu của nhau |
-| **Đúng LDAP boundary** | `AttributesMapper` xử lý entry trước khi resolver chạy |
-| **Bảo mật** | Không raw SpEL từ user; DTO hẹp, AuthN/AuthZ và LDAP ACL |
-| **Vận hành** | TLS, timeout, pooling, lỗi LDAP và lỗi SpEL được phân biệt |
-| **Kiểm thử** | Negative tests, JUnit và integration test phù hợp |
+| **Registered in the right place** | `DirectoryRuleEngine` uses a context containing `CardLabelResolver` |
+| **Right API type** | `MethodResolver` for `label()`, `PropertyAccessor` for `displayName` |
+| **No false auto-registration** | Spring `@Bean` only creates instances; evaluator injects and registers them |
+| **No fallback** | Narrow context rejects methods outside the allowlist |
+| **Safe caching** | Two distinct roots never leak each other's data |
+| **Clean LDAP boundary** | `AttributesMapper` processes entries before the resolver runs |
+| **Security** | No raw user SpEL; narrow DTO, AuthN/AuthZ, and LDAP ACLs |
+| **Operations** | TLS, timeouts, pooling, LDAP errors, and SpEL errors are cleanly separated |
+| **Testing** | Negative tests, JUnit, and suitable integration tests |
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Knowledge Self-Check
 
-**1. Viết `@Component` cho một `MethodResolver` có khiến `SpelExpressionParser` tự dùng nó không?**
+**1. Does annotating a `MethodResolver` with `@Component` make `SpelExpressionParser` use it automatically?**
 
-Không. `@Component` làm resolver có thể được Spring container quản lý. Phải gắn instance vào `EvaluationContext` mà evaluator thực sự dùng khi gọi `getValue()`.
+No. `@Component` lets the Spring container manage the resolver bean. You must attach the instance to the `EvaluationContext` that the evaluator actually passes to `getValue()`.
 
-**2. Với biểu thức `label()`, nơi đăng ký resolver thích hợp là đâu?**
+**2. For the `label()` expression, where is the right place to register the resolver?**
 
-Là `EvaluationContext` phục vụ phép đánh giá `label()`, ví dụ `SimpleEvaluationContext` bên trong `DirectoryRuleEngine`.
+In the `EvaluationContext` serving the `label()` evaluation — for instance, the `SimpleEvaluationContext` inside `DirectoryRuleEngine`.
 
-**3. `LdapTemplate.search(query, mapper)` dùng `MethodResolver` không?**
+**3. Does `LdapTemplate.search(query, mapper)` use `MethodResolver`?**
 
-Không. API đó dùng `AttributesMapper` hoặc `ContextMapper` để chuyển dữ liệu LDAP thành object Java. MethodResolver chỉ tham gia khi ứng dụng có một bước đánh giá SpEL riêng.
+No. That API uses `AttributesMapper` or `ContextMapper` to turn LDAP data into Java objects. `MethodResolver` only participates when the application runs a separate SpEL evaluation step.
 
-**4. `addMethodResolver()` có tự loại bỏ `ReflectiveMethodResolver` mặc định của StandardEvaluationContext không?**
+**4. Does `addMethodResolver()` automatically remove `StandardEvaluationContext`'s default `ReflectiveMethodResolver`?**
 
-Không. Nó bổ sung resolver. Nếu muốn thay danh sách, dùng `setMethodResolvers()` và hiểu rằng Standard context còn nhiều tính năng khác không được chặn bởi việc thay method resolvers.
+No. It appends the resolver. To replace the list, use `setMethodResolvers()`, and remember that the Standard context retains other capabilities not disabled by replacing method resolvers.
 
-**5. `PropertyAccessor` có xử lý biểu thức `label()` không?**
+**5. Does `PropertyAccessor` handle the `label()` expression?**
 
-Không. `label()` là method invocation. `PropertyAccessor` xử lý property access như `displayName`.
+No. `label()` is a method invocation. `PropertyAccessor` handles property access such as `displayName`.
 
-**6. Vì sao custom resolver trả `null` cho `uid()` chưa chắc chặn method?**
+**6. Why does returning `null` from a custom resolver for `uid()` not guarantee the method is blocked?**
 
-Vì context có thể đăng ký resolver khác, chẳng hạn resolver dựa trên reflection. Muốn bảo đảm một method không được dùng qua đường expression, phải kiểm soát toàn bộ tập resolvers.
+Because the context may have other resolvers registered, such as a reflection-based resolver. To ensure a method cannot be invoked through expressions, control the entire set of resolvers.
 
-**7. Vì sao MethodExecutor không nên capture DirectoryCard trong `resolve()`?**
+**7. Why shouldn't `MethodExecutor` capture `DirectoryCard` inside `resolve()`?**
 
-Vì executor có thể được cache. Khi evaluate root khác, nó có thể tiếp tục trả dữ liệu root cũ nếu closure lưu target ban đầu. Hãy dùng tham số `target` của `execute()`.
+Because the executor may be cached. When evaluating a different root, it could keep returning the old root's data if the closure captured the initial target. Always use the `target` parameter of `execute()`.
 
-**8. `SimpleEvaluationContext` có cho phép tự đánh giá mọi SpEL từ HTTP user không?**
+**8. Does `SimpleEvaluationContext` make it safe to evaluate arbitrary SpEL from HTTP users?**
 
-Không. Spring cảnh báo nó chỉ giảm phạm vi ngôn ngữ trên cơ sở best-effort, không phải sandbox. Nên nhận enum/allowlist rồi thực hiện phép tính cụ thể do developer quản lý.
+No. Spring warns that it narrows language scope on a best-effort basis and is not a sandbox. Accept an enum/allowlist and run specific developer-managed computations instead.
 
-**9. Có thể tái sử dụng cùng parsed `Expression` giữa context admin và viewer không?**
+**9. Can the same parsed `Expression` be reused between admin and viewer contexts?**
 
-Không nên nếu hai context có **security implications khác nhau**. Spring Framework cảnh báo cached accessor/executor từ context quyền rộng có thể ảnh hưởng phép đánh giá trong context hạn chế. Parse thành các instances riêng theo profile.
+You should not if the two contexts have **different security implications**. Spring Framework warns that cached accessors/executors from a broader-privilege context can affect evaluations in a restricted context. Parse separate instances per profile.
 
-**10. Khi muốn truy cập Spring bean qua `@beanName`, dùng MethodResolver hay BeanResolver?**
+**10. When accessing a Spring bean via `@beanName`, do you use `MethodResolver` or `BeanResolver`?**
 
-`BeanResolver`. Chỉ cấu hình trong một context nội bộ đáng tin cậy nếu thực sự cần, vì nó có thể mở quyền truy cập tới các Spring beans nhạy cảm.
+`BeanResolver`. Configure it only in a trusted internal context when genuinely needed, since it can expose access to sensitive Spring beans.
 
-**11. `SimpleEvaluationContext.withInstanceMethods()` có đồng nghĩa chỉ gọi method an toàn không?**
+**11. Does `SimpleEvaluationContext.withInstanceMethods()` mean only safe methods can be called?**
 
-Không. Instance method cũng có thể thực hiện side effects. Với một use case hẹp nên dùng custom MethodResolver cho đúng các method đã được cho phép.
+No. Instance methods can still cause side effects. For a narrow use case, use a custom `MethodResolver` limited to the exact allowed methods.
 
-**12. Nếu SpEL hiển thị tên rỗng, nên sửa MethodResolver hay AttributesMapper trước?**
+**12. If SpEL displays an empty name, should you fix `MethodResolver` or `AttributesMapper` first?**
 
-Phải xác định tầng lỗi. Nếu LDAP query không trả `cn` do projection/ACL hoặc mapper có lỗi, cần sửa repository/mapping. Nếu DTO đúng nhưng `label()` không resolve, xem cấu hình EvaluationContext và resolver.
+Identify the failing layer first. If the LDAP query did not return `cn` due to projection/ACL or a mapper bug, fix the repository/mapping. If the DTO is correct but `label()` fails to resolve, inspect `EvaluationContext` and resolver configuration.
 
-**13. `ContextSource` của LDAP có phải `EvaluationContext` của SpEL không?**
+**13. Is LDAP's `ContextSource` the same as SpEL's `EvaluationContext`?**
 
-Không. `ContextSource` quản lý việc tạo LDAP DirContext/kết nối, còn `EvaluationContext` quản lý resolution của property/method/type/bean khi chạy expression.
+No. `ContextSource` manages creating LDAP `DirContext`/connections, whereas `EvaluationContext` manages resolving properties/methods/types/beans while evaluating expressions.
 
-**14. Vì sao không để MethodExecutor tự gọi LDAP search mỗi khi render nhãn?**
+**14. Why shouldn't `MethodExecutor` execute an LDAP search every time a label is rendered?**
 
-Vì dễ gây N+1 queries, làm chậm ứng dụng, khó kiểm soát quyền và che lỗi hạ tầng. Hãy đọc/mapping dữ liệu trước trong repository, sau đó áp phép tính thuần trên DTO.
+Because it causes N+1 queries, slows down the application, complicates permission checks, and masks infrastructure errors. Read/map data up front in the repository, then run pure computations on the DTO.
 
-**15. Resolver chạy đúng có chứng minh caller được đọc một entry không?**
+**15. Does a properly running resolver prove the caller is authorized to read an entry?**
 
-Không. Nó chỉ chứng minh expression được xử lý. Quyền của caller do application authorization quyết định, quyền LDAP operation do bind identity và ACL server quyết định.
+No. It only proves the expression was processed. Caller rights are determined by application authorization; LDAP operational rights are determined by bind identity and server ACLs.
 
-**16. Nếu một subsystem khác của Spring tự tạo EvaluationContext, có dùng resolver này tự động không?**
+**16. If another Spring subsystem creates its own `EvaluationContext`, will it automatically use this resolver?**
 
-Không được giả định. Phải xác định **extension point/cơ chế cấu hình của chính subsystem đó** và kiểm tra liệu nó có dùng context bạn tạo không. Không tự gắn mọi resolver vào application context rồi cho rằng áp dụng toàn cục.
+Never assume so. Check **that subsystem's own extension/configuration point** to verify whether it uses a context you supply. Never register resolvers in the application context assuming global effect.
 
-## Tổng kết
+## Summary
 
-**Đăng ký resolver vào nơi sử dụng phù hợp** có nghĩa:
+**Registering a resolver in the right place** means:
 
 ```text
-Resolver của Spring Expression
-    -> EvaluationContext thuộc đúng use case
+Spring Expression Resolver
+    -> EvaluationContext for the right use case
        -> Expression.getValue(context, root)
 
-Mapper của Spring LDAP
+Spring LDAP Mapper
     -> LdapTemplate.search(query, mapper)
        -> LDAP entry -> DTO
 
-ContextSource của Spring LDAP
-    -> Cấu hình kết nối, bind identity, TLS/pooling
-       -> LDAP server ACL và schema
+Spring LDAP ContextSource
+    -> Connection configuration, bind identity, TLS/pooling
+       -> LDAP server ACLs and schema
 ```
 
-Với biểu thức định dạng trên DTO danh bạ, dùng `SimpleEvaluationContext.forPropertyAccessors(...).withMethodResolvers(...)` và chỉ những expression **do developer kiểm soát**. Nếu buộc phải dùng `StandardEvaluationContext` cho tác vụ nội bộ, hiểu sự khác biệt giữa `addMethodResolver()` và `setMethodResolvers()`, đồng thời kiểm soát reflection, property/bean/constructor access và các đường fallback khác.
+For formatting expressions over directory DTOs, use `SimpleEvaluationContext.forPropertyAccessors(...).withMethodResolvers(...)` with only **developer-controlled** expressions. If you must use `StandardEvaluationContext` for internal tasks, understand the difference between `addMethodResolver()` and `setMethodResolvers()`, and lock down reflection, property/bean/constructor access, and fallback paths.
 
-**Quy tắc cốt lõi:** Spring Bean chỉ giúp sở hữu và inject resolver; **đúng context tại điểm đánh giá** mới khiến resolver tham gia. Resolver không thay thế `AttributesMapper`, `ContextMapper`, LDAP schema, authorization, ACL, TLS hoặc giới hạn dữ liệu được phép truy cập. Hãy kiểm thử đường chạy thật từ directory tới DTO và expression, bao gồm các **trường hợp bị từ chối**.
+**Core rule:** Spring Beans only help own and inject a resolver; **the exact context at the evaluation site** is what brings the resolver into play. Resolvers do not replace `AttributesMapper`, `ContextMapper`, LDAP schemas, authorization, ACLs, TLS, or data access bounds. Test the real path from directory to DTO and expression, including **rejection cases**.
 
-### Tài liệu tham khảo
+### References
 
-- **Spring Framework Reference — EvaluationContext và Security Considerations**: https://docs.spring.io/spring-framework/reference/core/expressions/evaluation.html.
+- **Spring Framework Reference — EvaluationContext and Security Considerations**: https://docs.spring.io/spring-framework/reference/core/expressions/evaluation.html.
 - **Spring Framework Javadoc — MethodResolver**: https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/expression/MethodResolver.html.
 - **Spring Framework Javadoc — MethodExecutor**: https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/expression/MethodExecutor.html.
 - **Spring Framework Javadoc — PropertyAccessor**: https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/expression/PropertyAccessor.html.
@@ -1386,9 +1386,9 @@ Với biểu thức định dạng trên DTO danh bạ, dùng `SimpleEvaluationC
 - **Spring Framework Javadoc — SimpleEvaluationContext.Builder**: https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/expression/spel/support/SimpleEvaluationContext.Builder.html.
 - **Spring Framework Javadoc — StandardEvaluationContext**: https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/expression/spel/support/StandardEvaluationContext.html.
 - **Spring Framework Javadoc — ReflectiveMethodResolver**: https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/expression/spel/support/ReflectiveMethodResolver.html.
-- **Spring LDAP Javadoc — ContextMapper và AttributesMapper**: https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/ContextMapper.html và https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/AttributesMapper.html.
+- **Spring LDAP Javadoc — ContextMapper and AttributesMapper**: https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/ContextMapper.html and https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/AttributesMapper.html.
 - **Spring LDAP Javadoc — LdapTemplate**: https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html.
 - **Spring LDAP Reference — ODM**: https://docs.spring.io/spring-ldap/reference/odm.html.
 - **Spring LDAP Reference — DirContextAdapter**: https://docs.spring.io/spring-ldap/reference/dirobjectfactory.html.
-- **RFC 4511/4512 — LDAP Protocol và Directory Information Models**: https://www.rfc-editor.org/rfc/rfc4511 và https://www.rfc-editor.org/rfc/rfc4512.
-- **RFC 4514/4515 — Distinguished Names và Search Filters**: https://www.rfc-editor.org/rfc/rfc4514 và https://www.rfc-editor.org/rfc/rfc4515.
+- **RFC 4511/4512 — LDAP Protocol and Directory Information Models**: https://www.rfc-editor.org/rfc/rfc4511 and https://www.rfc-editor.org/rfc/rfc4512.
+- **RFC 4514/4515 — Distinguished Names and Search Filters**: https://www.rfc-editor.org/rfc/rfc4514 and https://www.rfc-editor.org/rfc/rfc4515.

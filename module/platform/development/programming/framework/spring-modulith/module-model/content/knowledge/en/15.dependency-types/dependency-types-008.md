@@ -1,12 +1,12 @@
-# Dependency cùng module và dependency ra ngoài
+# Intra-Module Dependencies and Outgoing Dependencies
 
-Bài này thuộc chương **Dependency types** của module **SPRING_MODULITH_MODULE_MODEL**. Spring Modulith mô hình hóa ứng dụng Spring Boot thành các application module, giúp nhóm nhìn thấy ranh giới nghiệp vụ, API công khai và hướng phụ thuộc giữa các capability. Khi đọc mô hình này, cần phân biệt hai phạm vi: **dependency giữa các lớp trong cùng một module** và **dependency đi từ module này sang module khác**.
+This lesson belongs to the **Dependency types** chapter of the **SPRING_MODULITH_MODULE_MODEL** module. Spring Modulith models a Spring Boot application as application modules, helping the team see business boundaries, public APIs, and dependency directions between capabilities. When reading this model, you need to distinguish two scopes: **dependencies between classes within the same module** and **dependencies going from one module to another**.
 
-Cả hai đều có thể tồn tại trong mã nguồn, nhưng ý nghĩa ở cấp kiến trúc khác nhau. Dependency cùng module là quan hệ nội bộ trong một ranh giới sở hữu; dependency ra ngoài tạo ra một cạnh trong đồ thị application module và cần tuân thủ API cùng quy tắc phụ thuộc đã thiết kế.
+Both can exist in the codebase, yet their significance at the architectural level differs. An intra-module dependency is an internal relationship inside one ownership boundary; an outgoing dependency creates an edge in the application module graph and must comply with the designed API and dependency rules.
 
-## 1. Hai phạm vi dependency
+## 1. Two Dependency Scopes
 
-Giả sử ứng dụng bán hàng có các module order và inventory:
+Suppose a sales application has the modules `order` and `inventory`:
 
 ~~~text
 com.acme.shop
@@ -26,39 +26,39 @@ com.acme.shop
         └── StockRepository.java
 ~~~
 
-Các package con trực tiếp `order` và `inventory` là application module theo chiến lược phát hiện mặc định. Những package lồng bên trong `order` thuộc cấu trúc nội bộ của cùng module order.
+The direct subpackages `order` and `inventory` are application modules under the default detection strategy. Packages nested inside `order` belong to the internal structure of the same `order` module.
 
-Trong cấu trúc này có hai loại quan hệ:
+In this structure, there are two kinds of relationships:
 
-- **Dependency cùng module:** `PlaceOrderHandler` sử dụng `Order` hoặc `OrderRepository`. Cả hai đầu đều thuộc module order.
-- **Dependency ra ngoài:** `PlaceOrderHandler` sử dụng `StockAvailability`. Lớp nguồn thuộc order, còn kiểu đích thuộc inventory.
+- **Intra-module dependency:** `PlaceOrderHandler` uses `Order` or `OrderRepository`. Both ends belong to the `order` module.
+- **Outgoing dependency:** `PlaceOrderHandler` uses `StockAvailability`. The source class belongs to `order`, while the target type belongs to `inventory`.
 
-Có thể hình dung:
+You can visualize this as:
 
 ~~~text
-             Module order
+             order module
        ┌──────────────────────┐
        │ PlaceOrderHandler    │
        │       │              │
-       │       ├──> Order     │  dependency cùng module
+       │       ├──> Order     │  intra-module dependency
        │       │              │
        │       └──────────────┼──────────┐
        └──────────────────────┘          │
                                          v
-                               Module inventory
+                               inventory module
                                ┌──────────────────┐
                                │ StockAvailability│
                                └──────────────────┘
-                                  dependency ra ngoài
+                                  outgoing dependency
 ~~~
 
-Cả hai quan hệ đều là tham chiếu giữa các kiểu. Điểm phân biệt là hai kiểu được sở hữu bởi cùng một application module hay bởi hai module khác nhau.
+Both relationships are references between types. The distinction is whether the two types are owned by the same application module or by two different modules.
 
-## 2. Dependency cùng module là gì?
+## 2. What Is an Intra-Module Dependency?
 
-Dependency cùng module xuất hiện khi một kiểu trong module tham chiếu đến kiểu khác cũng thuộc module đó.
+An intra-module dependency arises when a type in a module references another type that also belongs to that module.
 
-Ví dụ:
+Example:
 
 ~~~java
 package com.acme.shop.order.internal.application;
@@ -82,17 +82,17 @@ class PlaceOrderHandler {
 }
 ~~~
 
-`PlaceOrderHandler`, `Order` và `OrderRepository` nằm trong các package con của `com.acme.shop.order`. Theo mô hình mặc định, chúng đều thuộc application module order.
+`PlaceOrderHandler`, `Order`, and `OrderRepository` live in subpackages of `com.acme.shop.order`. Under the default model, they all belong to the `order` application module.
 
-Quan hệ giữa các lớp vẫn tồn tại và có thể được phân tích ở cấp class. Tuy nhiên, khi tổng hợp thành đồ thị application module, nó không tạo ra một cạnh từ order sang một module khác, vì source type và target type cùng thuộc order.
+The relationships between these classes still exist and can be analyzed at the class level. However, when aggregated into the application module graph, they do not create an edge from `order` to another module, because both source type and target type belong to `order`.
 
-Điều này cho phép module tổ chức nội bộ thành nhiều lớp và package: application service có thể gọi domain object, domain service có thể phối hợp các kiểu trong cùng module, adapter persistence có thể triển khai repository mà module sở hữu.
+This allows a module to organize internally into multiple classes and packages: an application service can call domain objects, a domain service can coordinate types within the same module, and a persistence adapter can implement a repository owned by the module.
 
-## 3. Dependency ra ngoài là gì?
+## 3. What Is an Outgoing Dependency?
 
-Dependency ra ngoài xuất hiện khi một kiểu thuộc module A tham chiếu đến kiểu thuộc module B.
+An outgoing dependency arises when a type belonging to module A references a type belonging to module B.
 
-Ví dụ, order cần kiểm tra khả năng cung ứng hàng từ inventory:
+For example, `order` needs to check stock availability from `inventory`:
 
 ~~~java
 package com.acme.shop.inventory;
@@ -103,7 +103,7 @@ public interface StockAvailability {
 }
 ~~~
 
-Lớp xử lý đơn hàng sử dụng hợp đồng này:
+The order-handling class uses this contract:
 
 ~~~java
 package com.acme.shop.order.internal.application;
@@ -124,35 +124,35 @@ class PlaceOrderHandler {
 }
 ~~~
 
-Ở đây, source type thuộc order và target type thuộc inventory. Vì hai kiểu nằm trong hai application module khác nhau, Spring Modulith ghi nhận dependency ra ngoài:
+Here, the source type belongs to `order` and the target type belongs to `inventory`. Because the two types reside in two different application modules, Spring Modulith records an outgoing dependency:
 
 ~~~text
 order  ─────────>  inventory
        StockAvailability
 ~~~
 
-Mũi tên đi từ module sử dụng kiểu sang module sở hữu kiểu. Nó không tự tạo ra chiều ngược lại: inventory không phụ thuộc order chỉ vì order đang gọi inventory.
+The arrow points from the module using the type to the module owning the type. It does not automatically create the reverse direction: `inventory` does not depend on `order` merely because `order` calls `inventory`.
 
-## 4. So sánh dependency cùng module và dependency ra ngoài
+## 4. Comparing Intra-Module Dependencies and Outgoing Dependencies
 
-| Tiêu chí | Cùng module | Ra ngoài |
+| Criterion | Intra-Module | Outgoing |
 |---|---|---|
-| Source và target | Thuộc cùng application module. | Thuộc hai application module khác nhau. |
-| Phạm vi | Nội bộ một ranh giới module. | Đi qua ranh giới module. |
-| Đồ thị module | Không tạo cạnh giữa hai module khác nhau. | Tạo cạnh từ module nguồn tới module đích. |
-| API công khai | Không cần mở API module cho chính các lớp nội bộ đó. | Cần dùng API mặc định hoặc named interface được công khai. |
-| Quy tắc phụ thuộc | Không phải dependency giữa hai module. | Có thể cần khai báo trong `allowedDependencies`. |
-| Rủi ro chính | Liên kết nội bộ quá chặt, trách nhiệm không rõ. | Phụ thuộc chéo, vi phạm encapsulation hoặc tạo chu trình. |
+| Source and target | Belong to the same application module. | Belong to two different application modules. |
+| Scope | Internal to one module boundary. | Crosses a module boundary. |
+| Module graph | Does not create an edge between two different modules. | Creates an edge from the source module to the target module. |
+| Public API | Does not require opening module APIs for those internal classes themselves. | Must use the default API or an exposed named interface. |
+| Dependency rules | Not a dependency between two modules. | May need to be declared in `allowedDependencies`. |
+| Main risk | Overly tight internal coupling, unclear responsibilities. | Cross-coupling, encapsulation violations, or creating cycles. |
 
-Không nên hiểu “cùng module” là không có dependency. Quan hệ giữa các lớp vẫn có thật; chỉ là nó không vượt qua ranh giới application module.
+“Intra-module” should not be mistaken for having no dependencies. Class-level relationships are still real; they simply do not cross the application module boundary.
 
-Ngược lại, dependency ra ngoài không tự động là sai. Một modular monolith cần các module phối hợp với nhau. Điều cần kiểm soát là module sử dụng phụ thuộc vào hợp đồng nào, theo hướng nào và có được phép hay không.
+Conversely, an outgoing dependency is not automatically wrong. A modular monolith requires modules to collaborate with one another. What must be controlled is which contract the consuming module depends on, in which direction, and whether it is permitted.
 
-## 5. Package lồng nhau không tự tạo module mới
+## 5. Nested Packages Do Not Automatically Create New Modules
 
-Với chiến lược phát hiện mặc định, các package con trực tiếp của application base package là module cấp cao. Package lồng sâu hơn thuộc module chứa nó, trừ khi ứng dụng dùng chiến lược phát hiện khác để xác định ranh giới.
+Under the default detection strategy, direct subpackages of the application base package are top-level modules. Deeper nested packages belong to their enclosing module, unless the application uses a different detection strategy to define boundaries.
 
-Ví dụ:
+Example:
 
 ~~~text
 com.acme.shop
@@ -168,35 +168,35 @@ com.acme.shop
     └── availability
 ~~~
 
-Nếu `order` và `inventory` là module cấp cao, các package `order.internal.domain`, `order.reporting` và `inventory.internal.persistence` vẫn thuộc module cha tương ứng.
+If `order` and `inventory` are top-level modules, the packages `order.internal.domain`, `order.reporting`, and `inventory.internal.persistence` still belong to their respective parent modules.
 
-Do đó:
+Therefore:
 
-- `order.internal.application.PlaceOrderHandler` sử dụng `order.internal.domain.Order`: dependency cùng module.
-- `order.internal.application.PlaceOrderHandler` sử dụng `inventory.availability.StockAvailability`: dependency ra ngoài.
-- `inventory.internal.persistence.StockRepository` sử dụng `inventory.availability.StockAvailability`: dependency cùng module.
+- `order.internal.application.PlaceOrderHandler` using `order.internal.domain.Order`: intra-module dependency.
+- `order.internal.application.PlaceOrderHandler` using `inventory.availability.StockAvailability`: outgoing dependency.
+- `inventory.internal.persistence.StockRepository` using `inventory.availability.StockAvailability`: intra-module dependency.
 
-Tên package như `internal`, `domain` hoặc `persistence` không tự xác định một application module mới. Hãy dựa vào module base package được Spring Modulith phát hiện.
+Package names like `internal`, `domain`, or `persistence` do not define a new application module on their own. Rely on the module base package detected by Spring Modulith.
 
-## 6. Dependency cùng module không bị ràng buộc bởi API công khai của module
+## 6. Intra-Module Dependencies Are Not Restricted by the Module's Public API
 
-API mặc định của module thường nằm ở package gốc; package con được xem là nội bộ trừ khi được công khai bằng named interface. Quy tắc này chủ yếu kiểm soát việc module khác truy cập vào module.
+A module's default API typically lives in its root package; subpackages are considered internal unless exposed with a named interface. This rule primarily governs how other modules access the module.
 
-Các lớp bên trong cùng module có thể phối hợp với nhau qua các package nội bộ theo thiết kế của module. Ví dụ, `PlaceOrderHandler` có thể dùng `OrderRepository` trong `order.internal.persistence` mà không cần biến repository đó thành named interface cho toàn ứng dụng.
+Classes inside the same module can collaborate across internal packages according to the module's internal design. For example, `PlaceOrderHandler` can use `OrderRepository` in `order.internal.persistence` without turning that repository into a named interface for the entire application.
 
-Điều này không có nghĩa mọi lớp nội bộ nên truy cập tùy ý mọi lớp khác. Nhóm vẫn cần giữ cấu trúc bên trong dễ hiểu:
+This does not mean every internal class should arbitrarily access every other class. The team still needs to keep the internal structure easy to understand:
 
-- Application layer điều phối use case.
-- Domain layer giữ quy tắc nghiệp vụ.
-- Persistence adapter thực hiện lưu trữ.
-- Web adapter xử lý giao thức HTTP.
-- Các package nội bộ trao đổi qua hợp đồng phù hợp với thiết kế của module.
+- The application layer orchestrates use cases.
+- The domain layer holds business rules.
+- Persistence adapters handle storage.
+- Web adapters handle the HTTP protocol.
+- Internal packages communicate via contracts suited to the module's design.
 
-Spring Modulith giúp bảo vệ ranh giới giữa các application module. Việc tổ chức chi tiết bên trong một module có thể cần thêm quy ước hoặc kiểm tra kiến trúc ở cấp package nếu nhóm muốn giới hạn sâu hơn.
+Spring Modulith helps protect boundaries between application modules. Detailed internal organization within a module may require separate package conventions or additional architecture checks if the team wants stricter internal constraints.
 
-## 7. Dependency ra ngoài phải đi qua API được công khai
+## 7. Outgoing Dependencies Must Go Through an Exposed API
 
-Giả sử inventory có cấu trúc:
+Suppose `inventory` has the structure:
 
 ~~~text
 com.acme.shop.inventory
@@ -206,16 +206,16 @@ com.acme.shop.inventory
         └── StockRepository.java
 ~~~
 
-Order nên phụ thuộc vào `StockAvailability` ở package gốc hoặc một named interface được công khai. Order không nên tham chiếu trực tiếp `StockRepository` trong package nội bộ.
+`order` should depend on `StockAvailability` in the root package or an exposed named interface. `order` should not directly reference `StockRepository` in the internal package.
 
-Nếu hợp đồng nằm trong package con, provider có thể công khai bằng `@NamedInterface`:
+If the contract resides in a subpackage, the provider can expose it using `@NamedInterface`:
 
 ~~~java
 @org.springframework.modulith.NamedInterface("availability")
 package com.acme.shop.inventory.availability;
 ~~~
 
-Consumer khai báo dependency được phép tại package gốc của module order:
+The consumer declares the allowed dependency on the root package of the `order` module:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -224,16 +224,16 @@ Consumer khai báo dependency được phép tại package gốc của module or
 package com.acme.shop.order;
 ~~~
 
-Chuỗi `inventory::availability` biểu thị named interface availability của module inventory. Cấu hình này ghi lại chủ đích rằng order chỉ cần capability kiểm tra khả năng cung ứng.
+The string `inventory::availability` denotes the `availability` named interface of the `inventory` module. This configuration documents the intent that `order` only needs the stock availability capability.
 
-Nếu consumer truy cập package nội bộ, quan hệ module vẫn là order → inventory, nhưng có thể vi phạm quy tắc API boundary. Vì vậy, cần phân biệt hai câu hỏi:
+If the consumer accesses an internal package, the module relationship is still `order → inventory`, but it may violate the API boundary rule. Therefore, separate two questions:
 
-1. Dependency đi tới module nào?
-2. Kiểu được tham chiếu có thuộc phần API mà module đó công khai không?
+1. Which module does the dependency point to?
+2. Does the referenced type belong to the part of the API that module exposes?
 
-## 8. Thư viện bên ngoài không phải application module
+## 8. External Libraries Are Not Application Modules
 
-Một lớp có thể tham chiếu kiểu của JDK hoặc thư viện ngoài:
+A class can reference types from the JDK or external libraries:
 
 ~~~java
 package com.acme.shop.order.internal;
@@ -248,35 +248,35 @@ class OrderIdentity {
 }
 ~~~
 
-Các tham chiếu tới `UUID` và `Instant` là dependency ở cấp lớp. Tuy nhiên, chúng không tạo cạnh tới application module trong ứng dụng, vì JDK không phải module nghiệp vụ được Spring Modulith khám phá trong mô hình này.
+References to `UUID` and `Instant` are class-level dependencies. However, they do not create edges to an application module in the application, because the JDK is not a business module discovered by Spring Modulith in this model.
 
-Tương tự, kiểu từ thư viện ngoài như logging, persistence framework hoặc HTTP client có thể xuất hiện trong bytecode mà không trở thành dependency giữa hai application module của ứng dụng.
+Similarly, types from external libraries such as logging, persistence frameworks, or HTTP clients can appear in bytecode without becoming dependencies between two application modules in the application.
 
-Khi đọc đồ thị module, hãy tập trung vào quan hệ giữa các module nội bộ được phát hiện. Đồ thị đó không phải danh sách toàn bộ thư viện mà mỗi lớp đang sử dụng.
+When reading the module graph, focus on the relationships between discovered internal modules. That graph is not an inventory of every library each class uses.
 
-## 9. Dependency cùng module vẫn có thể là dấu hiệu thiết kế cần xem lại
+## 9. Intra-Module Dependencies Can Still Be a Design Smell Worth Reviewing
 
-Dù không tạo cạnh module dependency, các quan hệ nội bộ vẫn ảnh hưởng đến khả năng bảo trì.
+Even though they do not create module dependency edges, internal relationships still affect maintainability.
 
-Ví dụ, một lớp application service phụ thuộc trực tiếp vào nhiều entity và repository có thể làm luồng use case khó kiểm thử. Một package domain phụ thuộc vào adapter persistence có thể khiến quy tắc nghiệp vụ bị gắn với công nghệ lưu trữ.
+For example, an application service class depending directly on many entities and repositories can make use-case flows hard to test. A domain package depending on a persistence adapter can couple business rules to storage technology.
 
-Những vấn đề này không nhất thiết được thể hiện như vi phạm ranh giới giữa hai application module. Nhóm có thể cần quy ước package riêng hoặc kiểm tra ArchUnit bổ sung để bảo vệ hướng phụ thuộc bên trong module.
+These issues do not necessarily appear as boundary violations between two application modules. The team may need separate package conventions or additional ArchUnit checks to protect dependency directions inside a module.
 
-Một số dấu hiệu cần review:
+Some signs worth reviewing:
 
-- Domain layer phụ thuộc vào web hoặc persistence adapter.
-- Nhiều lớp gọi trực tiếp repository của nhau và bỏ qua use case.
-- Một package nội bộ trở thành nơi chứa mọi trách nhiệm.
-- Một module có quá nhiều kiểu phụ thuộc vòng ở cấp lớp.
-- Các package con không thể giải thích bằng một trách nhiệm rõ ràng.
+- The domain layer depends on web or persistence adapters.
+- Multiple classes call each other's repositories directly, bypassing use cases.
+- One internal package becomes a dumping ground for every responsibility.
+- A module has too many cyclic dependencies at the class level.
+- Subpackages cannot be explained by a clear responsibility.
 
-Mục tiêu là giữ module có cấu trúc nội bộ dễ hiểu, ngay cả khi Spring Modulith không biểu diễn từng quan hệ đó thành cạnh giữa module.
+The goal is to keep the module's internal structure understandable, even when Spring Modulith does not represent those individual relationships as edges between modules.
 
-## 10. Chu trình dependency chỉ có ý nghĩa ở đúng phạm vi
+## 10. Dependency Cycles Only Have Meaning at the Right Scope
 
-Một module có thể có nhiều dependency nội bộ giữa các lớp. Những tham chiếu này không tạo thành chu trình giữa các application module nếu cả hai đầu vẫn thuộc cùng module.
+A module can have many internal dependencies between classes. These references do not form a cycle between application modules if both ends still belong to the same module.
 
-Ví dụ:
+Example:
 
 ~~~text
 order.internal.application.PlaceOrderHandler
@@ -290,9 +290,9 @@ order.internal.policy.OrderPolicy
                  └────────> PlaceOrderHandler
 ~~~
 
-Đây có thể là một chu trình ở cấp lớp nếu các kiểu tham chiếu quay lại nhau. Tuy nhiên, ở cấp application module, tất cả các kiểu đều thuộc order, nên không có chu trình giữa order và một module khác được tạo ra từ các cạnh đó.
+This can be a cycle at the class level if the types reference each other back around. However, at the application module level, all types belong to `order`, so no cycle between `order` and another module is created by those edges.
 
-Ngược lại, nếu order phụ thuộc inventory và inventory phụ thuộc order, đồ thị application module có chu trình:
+Conversely, if `order` depends on `inventory` and `inventory` depends on `order`, the application module graph has a cycle:
 
 ~~~text
 order  ─────>  inventory
@@ -300,11 +300,11 @@ order  ─────>  inventory
   └─────────────────┘
 ~~~
 
-Chu trình giữa các module thường là dấu hiệu cần xem lại quyền sở hữu và hướng phối hợp. Có thể một hợp đồng đang được đặt sai module, hai module đang biết quá nhiều chi tiết của nhau hoặc cần một cách phối hợp khác như application event.
+Cycles between modules are usually a sign to revisit ownership and coordination direction. Perhaps a contract is placed in the wrong module, two modules know too many details about each other, or a different coordination style such as application events is needed.
 
-## 11. Kiểm tra module dependency bằng ApplicationModules.verify()
+## 11. Checking Module Dependencies with ApplicationModules.verify()
 
-Có thể yêu cầu Spring Modulith xác minh các quy tắc kiến trúc:
+You can ask Spring Modulith to verify architectural rules:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -319,27 +319,27 @@ class ModularityTests {
 }
 ~~~
 
-Kiểm tra này tập trung vào mô hình application module: các module có phụ thuộc vào package nội bộ của module khác hay không, các dependency có được phép không và có chu trình giữa các module hay không theo quy tắc được áp dụng.
+This check focuses on the application module model: whether modules depend on internal packages of other modules, whether dependencies are permitted, and whether there are cycles between modules under the applied rules.
 
-Một dependency cùng module không phải lý do để khai báo `allowedDependencies` giữa hai module, vì nó không vượt ranh giới application module. Ngược lại, dependency ra ngoài cần được xem xét theo API và quy tắc phụ thuộc.
+An intra-module dependency is not a reason to declare `allowedDependencies` between two modules, because it does not cross an application module boundary. Conversely, outgoing dependencies must be reviewed against APIs and dependency rules.
 
-Nếu muốn kiểm tra sâu hơn cấu trúc bên trong module, nhóm có thể bổ sung các quy tắc ArchUnit riêng. Không nên kỳ vọng `ApplicationModules.verify()` thay thế mọi kiểm tra về layering nội bộ.
+If you want deeper checks on internal module structure, the team can add dedicated ArchUnit rules. Do not expect `ApplicationModules.verify()` to replace all checks on internal layering.
 
-## 12. Quy trình phân loại một dependency
+## 12. Workflow for Classifying a Dependency
 
-Khi thấy lớp A tham chiếu lớp B, hãy thực hiện:
+When you see class A referencing class B, follow these steps:
 
-1. **Tìm package của lớp A và B.** Dùng package đầy đủ để tránh nhầm package con với module riêng.
-2. **Xác định module base package.** Xem module nào sở hữu từng lớp theo chiến lược detection đang dùng.
-3. **So sánh hai module sở hữu.** Nếu cùng module, đó là dependency nội bộ; nếu khác module, đó là dependency ra ngoài.
-4. **Nếu ra ngoài, kiểm tra API boundary.** Target type nằm trong package gốc, named interface hay package nội bộ?
-5. **Kiểm tra hướng phụ thuộc.** Module nguồn có nên sử dụng capability của module đích không?
-6. **Đối chiếu quy tắc cho phép.** Xem khai báo `allowedDependencies` có thể hiện đúng chủ đích không.
-7. **Kiểm tra chu trình.** Xem dependency có tạo vòng giữa các application module không.
-8. **Chạy verification.** Dùng `ApplicationModules.verify()` để kiểm tra mô hình sau khi điều chỉnh.
+1. **Find the packages of classes A and B.** Use full package names to avoid mistaking a subpackage for a separate module.
+2. **Identify module base packages.** Check which module owns each class according to the active detection strategy.
+3. **Compare the two owning modules.** If they are the same module, it is an internal dependency; if different modules, it is an outgoing dependency.
+4. **If outgoing, check the API boundary.** Is the target type in the root package, a named interface, or an internal package?
+5. **Check the dependency direction.** Should the source module be using the capability of the target module?
+6. **Check against permission rules.** Verify whether the `allowedDependencies` declaration accurately reflects the architectural intent.
+7. **Check for cycles.** See whether the dependency creates a cycle between application modules.
+8. **Run verification.** Use `ApplicationModules.verify()` to verify the model after adjustments.
 
-## Ghi nhớ
+## Key Takeaways
 
-Dependency cùng module là tham chiếu giữa các lớp thuộc một application module; nó góp phần tạo cấu trúc nội bộ nhưng không tạo cạnh giữa các module khác nhau. Dependency ra ngoài nối một lớp của module nguồn tới kiểu thuộc module đích và tạo quan hệ có hướng trong đồ thị application module.
+An intra-module dependency is a reference between classes belonging to the same application module; it contributes to internal structure without creating edges between different modules. An outgoing dependency connects a class in a source module to a type in a target module and creates a directed relationship in the application module graph.
 
-Khi phân tích một tham chiếu, trước hết xác định module sở hữu hai kiểu. Nếu cùng module, review cấu trúc nội bộ theo quy ước của nhóm. Nếu khác module, kiểm tra API công khai, named interface, hướng phụ thuộc và `allowedDependencies`, sau đó dùng `ApplicationModules.verify()` để bảo vệ ranh giới modular monolith.
+When analyzing a reference, first determine which modules own the two types. If they belong to the same module, review the internal structure according to the team's conventions. If they belong to different modules, inspect the public API, named interfaces, dependency direction, and `allowedDependencies`, then use `ApplicationModules.verify()` to protect modular monolith boundaries.

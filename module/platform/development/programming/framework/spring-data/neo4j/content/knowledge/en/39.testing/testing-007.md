@@ -1,73 +1,73 @@
-# Chuẩn bị fixture, constraint, index và dữ liệu kiểm thử
+# Preparing Fixtures, Constraints, Indexes, and Test Data
 
-Một bài kiểm thử Spring Data Neo4j có giá trị khi nó chạy trên graph có trạng thái xác định, schema đúng với ứng dụng và dữ liệu đủ đại diện cho quy tắc nghiệp vụ. Nếu fixture không ổn định, constraint chưa được tạo hoặc index vẫn đang populate, kết quả kiểm thử có thể sai lệch giữa máy cá nhân và CI.
+A Spring Data Neo4j test is valuable when it runs against a graph in a deterministic state, with a schema matching the application and data sufficiently representative of business rules. If fixtures are unstable, constraints have not been created, or indexes are still populating, test results can diverge between a developer's machine and CI.
 
-Trong bài này, fixture là tập dữ liệu và schema chuẩn bị cho một kịch bản kiểm thử. Fixture có thể gồm node, relationship, property, constraint và index. Cần quản lý vòng đời từng phần riêng: dữ liệu nghiệp vụ thường được tạo lại cho mỗi test, còn schema thường được tạo một lần cho database kiểm thử và giữ nguyên trong suốt vòng đời container.
+In this lesson, a fixture refers to the dataset and schema prepared for a test scenario. Fixtures can include nodes, relationships, properties, constraints, and indexes. Each part needs its own lifecycle management: business data is typically recreated per test, whereas schemas are usually created once for the test database and kept intact for the container's lifetime.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Chọn Neo4j Test Harness hoặc Testcontainers theo mục tiêu kiểm thử.
-- Dùng **@DataNeo4jTest** để kiểm thử repository và mapping.
-- Khởi chạy Neo4j cô lập với Testcontainers và cấu hình kết nối động.
-- Chuẩn bị constraint và index bằng Cypher trước khi nạp dữ liệu.
-- Tạo fixture node/relationship có business key ổn định.
-- Cô lập dữ liệu giữa các test và dọn dẹp đúng phạm vi.
-- Kiểm tra uniqueness, existence, index state và query plan.
-- Xử lý khác biệt giữa transaction imperative và reactive trong test.
+- Choose Neo4j Test Harness or Testcontainers according to your testing goals.
+- Use **@DataNeo4jTest** to test repositories and mapping.
+- Start an isolated Neo4j instance with Testcontainers and configure dynamic connections.
+- Prepare constraints and indexes with Cypher before loading data.
+- Create node/relationship fixtures with stable business keys.
+- Isolate data across tests and clean up within the proper scope.
+- Verify uniqueness, existence, index state, and query plans.
+- Handle differences between imperative and reactive transactions in tests.
 
-## 1. Fixture kiểm thử gồm những gì?
+## 1. What Does a Test Fixture Include?
 
-Một fixture Neo4j thường có bốn phần:
+A Neo4j fixture typically consists of four parts:
 
-| Thành phần | Nội dung | Ví dụ |
+| Component | Contents | Example |
 |---|---|---|
-| Môi trường | Phiên bản Neo4j, edition, database và kết nối | Neo4j container cùng phiên bản production |
-| Schema | Constraint và index cần cho ứng dụng | Person.personCode duy nhất |
-| Graph fixture | Node, relationship và property | Person đặt Order, Order chứa Product |
-| Quy tắc vòng đời | Tạo, cô lập, rollback hoặc xóa dữ liệu | Nạp fixture trước test, rollback sau test |
+| Environment | Neo4j version, edition, database, and connection | Neo4j container matching the production version |
+| Schema | Constraints and indexes required by the application | Unique Person.personCode |
+| Graph fixture | Nodes, relationships, and properties | Person placed Order, Order contains Product |
+| Lifecycle rules | Creating, isolating, rolling back, or deleting data | Load fixture before test, roll back after test |
 
-Các phần phải tương thích với nhau. Ví dụ, nếu schema yêu cầu orderCode duy nhất thì mọi fixture tạo nhiều Order phải dùng mã khác nhau. Nếu repository truy vấn theo status và createdAt, fixture nên có nhiều trạng thái và mốc thời gian khác nhau để kiểm tra cả kết quả lọc lẫn thứ tự.
+All parts must be compatible with each other. For example, if the schema requires `orderCode` to be unique, any fixture creating multiple Orders must use distinct codes. If a repository queries by `status` and `createdAt`, the fixture should include multiple statuses and timestamps to test both filtering and ordering.
 
-Không dùng dữ liệu ngẫu nhiên hoàn toàn cho các trường mà test cần so sánh chính xác. Hãy giữ nội dung fixture ổn định và chỉ tạo namespace riêng cho từng test khi cần tránh va chạm.
+Do not use completely random data for fields that tests compare with exact values. Keep fixture contents stable and only create a distinct namespace per test when needed to prevent collisions.
 
-## 2. Chọn Neo4j Test Harness hay Testcontainers
+## 2. Choosing Neo4j Test Harness or Testcontainers
 
-Hai lựa chọn phổ biến có mục đích khác nhau:
+These two popular options serve different purposes:
 
-| Tiêu chí | Neo4j Test Harness | Testcontainers Neo4j |
+| Criterion | Neo4j Test Harness | Testcontainers Neo4j |
 |---|---|---|
-| Cách chạy | Neo4j embedded trong cùng JVM với test | Neo4j chạy trong Docker container |
-| Mục tiêu phù hợp | Kiểm thử extension, procedure hoặc logic cần khởi động Neo4j trong tiến trình test | Kiểm thử tích hợp repository, Driver, transaction và Cypher với server thật |
-| Cô lập | Mỗi harness instance có vòng đời riêng | Container dùng image và cấu hình có thể pin theo phiên bản |
-| Tốc độ | Thường khởi động nhanh, ít chi phí container | Có chi phí Docker và khởi động server |
-| Độ tương đồng production | Thời gian và hiệu năng trong cùng JVM có thể khác server triển khai | Gần hơn với cách ứng dụng kết nối một Neo4j server độc lập |
-| Yêu cầu môi trường | Thư viện harness tương thích với Neo4j/JDK | Docker hoặc container runtime tương thích |
+| How it runs | Embedded Neo4j inside the same JVM as the test | Neo4j running inside a Docker container |
+| Best suited for | Testing extensions, procedures, or logic requiring Neo4j inside the test process | Integration testing repositories, Driver, transactions, and Cypher against a real server |
+| Isolation | Each harness instance has its own lifecycle | Container uses an image and config pinned by version |
+| Speed | Usually fast startup, low container overhead | Incurs Docker and server startup overhead |
+| Production similarity | Timing and performance in-JVM can differ from a deployed server | Closer to how the app connects to a standalone Neo4j server |
+| Environment requirement | Harness library compatible with Neo4j/JDK | Docker or a compatible container runtime |
 
-Với kiểm thử tích hợp Spring Data Neo4j, Testcontainers thường là lựa chọn tốt để xác minh tương tác qua Bolt với đúng phiên bản Neo4j. Neo4j Test Harness vẫn hữu ích khi kiểm thử stored procedure hoặc extension được nạp vào instance embedded.
+For Spring Data Neo4j integration tests, Testcontainers is usually a strong choice to verify Bolt interactions against the exact Neo4j version. Neo4j Test Harness remains helpful when testing stored procedures or extensions loaded into an embedded instance.
 
-Không kết nối test vào database development hoặc production dùng chung. Một test có thể tạo constraint, xóa node hoặc thay đổi index; môi trường riêng giúp tránh làm hỏng dữ liệu của người khác và giúp mỗi lần chạy bắt đầu từ trạng thái biết trước.
+Never point tests at shared development or production databases. A test might create constraints, delete nodes, or alter indexes; a dedicated environment avoids corrupting others' data and lets every run begin from a known state.
 
-## 3. Dùng @DataNeo4jTest để kiểm thử tầng dữ liệu
+## 3. Using @DataNeo4jTest to Test the Data Layer
 
-**@DataNeo4jTest** là test slice của Spring Boot. Nó cấu hình các thành phần cần cho Spring Data Neo4j như repository, client, template và transaction manager, đồng thời quét các lớp node mapping. Các bean **@Component** thông thường không được quét tự động; nếu cần service trong test, hãy import service hoặc dùng **@SpringBootTest** cho kiểm thử rộng hơn.
+**@DataNeo4jTest** is a Spring Boot test slice. It configures components needed for Spring Data Neo4j such as repositories, client, template, and transaction manager, while scanning mapped node classes. Regular **@Component** beans are not scanned automatically; if a test needs a service, import the service or use **@SpringBootTest** for broader tests.
 
-Với Spring Boot 4.x, annotation nằm trong package:
+With Spring Boot 4.x, the annotation resides in package:
 
 ~~~java
 import org.springframework.boot.data.neo4j.test.autoconfigure.DataNeo4jTest;
 ~~~
 
-Với Spring Boot 3.x, package cũ là:
+With Spring Boot 3.x, the legacy package is:
 
 ~~~java
 import org.springframework.boot.test.autoconfigure.data.neo4j.DataNeo4jTest;
 ~~~
 
-Hãy dùng package và test module tương ứng với phiên bản Spring Boot của dự án. Spring Boot 4 tách test slice Neo4j thành module spring-boot-data-neo4j-test; các phiên bản Boot trước đó cung cấp annotation qua hạ tầng test autoconfigure.
+Use the package and test module corresponding to your project's Spring Boot version. Spring Boot 4 splits the Neo4j test slice into the `spring-boot-data-neo4j-test` module; earlier Boot versions provide the annotation via the test autoconfigure infrastructure.
 
-Test slice không tự cung cấp một Neo4j server. Bạn vẫn cần cấu hình một endpoint, chẳng hạn Testcontainers hoặc Test Harness. Với test imperative, **@DataNeo4jTest** mặc định chạy trong transaction và rollback khi kết thúc mỗi test method. Điều này giúp dữ liệu graph do test tạo không tồn tại sau test.
+The test slice does not supply a Neo4j server on its own. You still need to configure an endpoint, such as Testcontainers or Test Harness. For imperative tests, **@DataNeo4jTest** runs inside a transaction by default and rolls back at the end of each test method. This ensures graph data created by a test does not persist afterward.
 
-Có thể inject repository trực tiếp:
+You can inject repositories directly:
 
 ~~~java
 @DataNeo4jTest
@@ -78,16 +78,16 @@ class OrderRepositoryTest {
 
     @Test
     void findsOrderByBusinessCode() {
-        // Fixture được chuẩn bị trước test.
+        // Fixture prepared before the test.
     }
 }
 ~~~
 
-Transaction test mặc định là imperative. Không giả định annotation này tự rollback mọi thao tác reactive. Với reactive repository hoặc service, hãy kiểm thử bằng Reactor và **TransactionalOperator** hoặc thực hiện cleanup tường minh.
+The default test transaction is imperative. Do not assume this annotation automatically rolls back reactive operations. For reactive repositories or services, test with Reactor and **TransactionalOperator** or perform explicit cleanup.
 
-## 4. Khởi chạy Neo4j riêng bằng Testcontainers
+## 4. Starting a Dedicated Neo4j Instance with Testcontainers
 
-Thêm các dependency test tương ứng với phiên bản được quản lý trong build:
+Add the test dependencies matching the versions managed in your build:
 
 ~~~gradle
 dependencies {
@@ -98,9 +98,9 @@ dependencies {
 }
 ~~~
 
-Nếu dự án chưa dùng Spring Boot 4, hãy điều chỉnh dependency test slice theo phiên bản Boot đang sử dụng. Nên quản lý các dependency Testcontainers bằng BOM thay vì để nhiều module lệch phiên bản.
+If your project does not yet use Spring Boot 4, adjust the test slice dependency to your Boot version. Manage Testcontainers dependencies via a BOM rather than letting modules drift across versions.
 
-Ví dụ cấu hình container cho JUnit Jupiter:
+Example container configuration for JUnit Jupiter:
 
 ~~~java
 import org.springframework.boot.data.neo4j.test.autoconfigure.DataNeo4jTest;
@@ -129,15 +129,15 @@ class OrderRepositoryTest {
 }
 ~~~
 
-Tag image trong ví dụ là minh họa. Hãy pin image theo phiên bản Neo4j và edition mà ứng dụng triển khai hỗ trợ; tránh dùng tag thay đổi liên tục như latest. Static container được chia sẻ giữa các method trong cùng test class và bị dừng sau class. Docker cần hoạt động trên máy developer và CI.
+The image tag in the example is illustrative. Pin the image to the Neo4j version and edition supported by your deployed application; avoid floating tags like `latest`. A static container is shared across methods in the same test class and stopped after the class finishes. Docker must be operational on developer machines and in CI.
 
-Testcontainers JUnit Jupiter hiện hỗ trợ lifecycle tuần tự. Không bật chạy song song các test dùng chung static container nếu chưa thiết kế cô lập database hoặc namespace dữ liệu riêng cho từng test.
+Testcontainers JUnit Jupiter currently supports sequential lifecycle execution. Do not enable parallel execution across tests sharing a static container without designing database isolation or distinct data namespaces per test.
 
-## 5. Tạo schema fixture trước khi nạp dữ liệu
+## 5. Creating Schema Fixtures Before Loading Data
 
-Schema fixture nên mô phỏng schema mà ứng dụng dùng ở môi trường thật. Ưu tiên chạy cùng migration Cypher mà quy trình triển khai sử dụng. Nếu test tự viết một bộ DDL khác với migration production, test có thể xanh dù schema thực tế bị thiếu hoặc sai.
+Schema fixtures should mirror the schema the application uses in real environments. Prefer running the exact Cypher migrations used by your deployment process. If tests write a separate DDL script differing from production migrations, tests can pass even when the real schema is missing or wrong.
 
-Ví dụ ứng dụng bán hàng yêu cầu orderCode duy nhất và thường lọc đơn theo status, createdAt:
+For example, a commerce app requires unique `orderCode` values and frequently filters orders by `status` and `createdAt`:
 
 ~~~cypher
 CREATE CONSTRAINT order_code_unique IF NOT EXISTS
@@ -149,13 +149,13 @@ FOR (o:Order)
 ON (o.status, o.createdAt);
 ~~~
 
-Constraint uniqueness tạo range index backing trên orderCode. Không tạo thêm một range index khác có cùng label và property schema chỉ để tìm theo orderCode; backing index của constraint đã phục vụ lookup đó. Index thứ hai trong ví dụ phục vụ một mẫu truy vấn khác.
+A uniqueness constraint creates a backing range index on `orderCode`. Do not create another range index on the same label and property solely to look up by `orderCode`; the constraint's backing index already serves that lookup. The second index in the example serves a different query pattern.
 
-IF NOT EXISTS giúp lệnh có thể chạy lại khi schema tương ứng đã tồn tại. Tuy nhiên, nó không thay thế việc kiểm tra schema. Một index hoặc constraint khác có cùng tên, schema hoặc loại có thể làm lệnh không tạo thay đổi như bạn kỳ vọng. Hãy xác minh metadata sau khi bootstrap.
+`IF NOT EXISTS` lets statements be re-run when the corresponding schema already exists. However, it is no substitute for inspecting the schema. Another index or constraint with the same name, schema, or type can prevent the statement from creating what you expect. Verify metadata after bootstrapping.
 
-### Tạo schema ngoài transaction dữ liệu của từng test
+### Creating Schema Outside Per-Test Data Transactions
 
-Schema thường được tạo một lần sau khi container khởi động. Có thể dùng một Driver session riêng trong @BeforeAll, trước khi Spring test method bắt đầu transaction:
+Schemas are usually created once after the container starts. You can use a separate Driver session inside `@BeforeAll`, before Spring test methods begin their transactions:
 
 ~~~java
 import org.junit.jupiter.api.BeforeAll;
@@ -188,13 +188,13 @@ static void prepareSchema() {
 }
 ~~~
 
-Trong cùng class test, ghép phần bootstrap schema này với cấu hình container ở phần trước. Nếu dùng migration runner của ứng dụng, hãy khởi chạy chính migration đó thay vì chép DDL thành một phiên bản riêng trong test.
+In the same test class, combine this schema bootstrap with the container configuration from the previous section. If using the application's migration runner, invoke that migration directly instead of duplicating DDL into a separate test-only script.
 
-Index được tạo bất đồng bộ và có thể ở trạng thái POPULATING ngay sau lệnh tạo. CALL db.awaitIndexes(60) đợi các index hoàn tất trong giới hạn 60 giây. Test phụ thuộc index chỉ nên chạy sau khi index sẵn sàng.
+Indexes are built asynchronously and may be in the `POPULATING` state right after creation. `CALL db.awaitIndexes(60)` waits for indexes to finish within a 60-second limit. Tests that rely on indexes should only run once indexes are ready.
 
-## 6. Xác minh constraint và index đã có hiệu lực
+## 6. Verifying Constraints and Indexes Are Active
 
-Sau khi bootstrap, kiểm tra constraint:
+After bootstrapping, inspect the constraint:
 
 ~~~cypher
 SHOW CONSTRAINTS
@@ -203,7 +203,7 @@ WHERE name = 'order_code_unique'
 RETURN name, type, entityType, labelsOrTypes, properties
 ~~~
 
-Kiểm tra index:
+Inspect the index:
 
 ~~~cypher
 SHOW INDEXES
@@ -212,28 +212,28 @@ WHERE name = 'order_status_created_at'
 RETURN name, state, type, labelsOrTypes, properties, owningConstraint
 ~~~
 
-Trạng thái index cần là ONLINE. POPULATING nghĩa là index vẫn đang được xây dựng và chưa sẵn sàng phục vụ truy vấn. Có thể đợi một index cụ thể bằng CALL db.awaitIndex('order_status_created_at', 60) hoặc đợi toàn bộ bằng CALL db.awaitIndexes(60).
+The index state should be `ONLINE`. `POPULATING` means the index is still building and not yet ready to serve queries. You can wait for a specific index via `CALL db.awaitIndex('order_status_created_at', 60)` or wait for all indexes via `CALL db.awaitIndexes(60)`.
 
-Không chỉ kiểm tra lệnh DDL không ném exception. Hãy xác nhận đúng tên, label/type, property và constraint ownership. Điều này phát hiện tình huống IF NOT EXISTS không tạo schema object mà test mong đợi.
+Do not merely check that DDL statements threw no exceptions. Verify the exact name, label/type, properties, and constraint ownership. This catches cases where `IF NOT EXISTS` silently skipped creating the schema object your test expected.
 
-## 7. Constraint fixture cần kiểm thử điều gì?
+## 7. What Should Constraint Fixtures Test?
 
-Constraint bảo vệ quy tắc dữ liệu tại database. Các test nên chứng minh cả dữ liệu hợp lệ được chấp nhận và dữ liệu vi phạm bị từ chối.
+Constraints enforce data rules in the database. Tests should prove both that valid data is accepted and that violating data is rejected.
 
-| Quy tắc | Test dữ liệu hợp lệ | Test dữ liệu vi phạm |
+| Rule | Valid Data Test | Violating Data Test |
 |---|---|---|
-| Uniqueness | Hai mã khác nhau được lưu | Hai node cùng label có cùng business key bị từ chối |
-| Existence | Node/relationship có property bắt buộc được lưu | Thiếu property bị từ chối |
-| Property type | Property có kiểu được quy định được lưu | Ghi property sai kiểu bị từ chối |
-| Key | Định danh tồn tại và duy nhất được lưu | Thiếu hoặc trùng một phần tử key bị từ chối |
+| Uniqueness | Two distinct codes are saved | Two nodes of the same label with the same business key are rejected |
+| Existence | Node/relationship with required property is saved | Missing property is rejected |
+| Property type | Property with expected type is saved | Writing wrong property type is rejected |
+| Key | Existing and unique identifier is saved | Missing or duplicate key component is rejected |
 
-Property existence, property type và key constraint phụ thuộc Neo4j Enterprise Edition. Uniqueness constraint có thể dùng trong Neo4j Community Edition. Nếu bài test phụ thuộc constraint chỉ có trên Enterprise, container test phải chạy image Enterprise hợp lệ và chấp nhận điều khoản license theo yêu cầu Neo4j.
+Property existence, property type, and key constraints require Neo4j Enterprise Edition. Uniqueness constraints are available in Neo4j Community Edition. If tests depend on Enterprise-only constraints, the test container must run a valid Enterprise image and accept the license terms as required by Neo4j.
 
-Điểm dễ nhầm: uniqueness constraint không bắt buộc property phải xuất hiện. Nếu mọi Order đều phải có orderCode, cần existence hoặc key constraint ở edition hỗ trợ, hoặc validation ở service nếu dùng edition không có loại constraint đó.
+Common misconception: a uniqueness constraint does not require the property to exist. If every Order must have an `orderCode`, you need an existence or key constraint on a supported edition, or service-layer validation if running an edition without those constraints.
 
-### Kiểm thử uniqueness bằng transaction độc lập
+### Testing Uniqueness in Independent Transactions
 
-Test kiểm tra constraint cần quan sát lỗi ghi thực tế. Có thể tắt transaction mặc định của test slice để mỗi lệnh client chạy trong transaction riêng:
+Constraint tests need to observe actual write failures. You can disable the test slice's default transaction so each client call executes in its own transaction:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -283,13 +283,13 @@ class OrderConstraintTest {
 }
 ~~~
 
-Đây là phần kiểm thử constraint bổ sung cho test context có cùng container và schema bootstrap ở trên; nếu tách thành class riêng, hãy tái sử dụng cấu hình container và bootstrap migration. Dùng business key dành riêng cho test để không va chạm fixture khác. Trong dự án thực tế, có thể kiểm tra thêm mã lỗi Neo4j cụ thể thay vì chỉ kiểm tra lớp exception.
+This constraint test complements a test context using the same container and schema bootstrap shown above; if placed in a separate class, reuse the container configuration and migration bootstrap. Use dedicated test business keys so they do not collide with other fixtures. In real projects, you can additionally assert the specific Neo4j error code rather than just the exception class.
 
-Với test transaction mặc định được bật, một lỗi constraint có thể khiến transaction hiện tại bị đánh dấu rollback-only. Vì vậy, test xác minh lỗi ghi nên tách transaction rõ ràng như ví dụ hoặc dùng Driver session riêng.
+With the default test transaction enabled, a constraint error may mark the current transaction as rollback-only. Therefore, tests verifying write errors should isolate transactions as shown above or use a separate Driver session.
 
-## 8. Thiết kế graph fixture có tính xác định
+## 8. Designing Deterministic Graph Fixtures
 
-Fixture cần phản ánh quan hệ mà repository ánh xạ. Ví dụ:
+Fixtures should reflect the relationships mapped by repositories. Example:
 
 ~~~cypher
 (:Person {personCode: 'P-001'})
@@ -299,22 +299,22 @@ Fixture cần phản ánh quan hệ mà repository ánh xạ. Ví dụ:
 (:Product {sku: 'SKU-001', title: 'Graph Book'})
 ~~~
 
-Hãy dùng business key như personCode, orderCode và sku trong fixture. Không dựa vào internal node ID hoặc giả định Neo4j cấp cùng một ID sau mỗi lần chạy. ID nội bộ không phải định danh ổn định của fixture.
+Use business keys such as `personCode`, `orderCode`, and `sku` in fixtures. Never rely on internal node IDs or assume Neo4j assigns the same ID across runs. Internal IDs are not stable fixture identifiers.
 
-Một bộ fixture hữu ích nên có:
+A useful fixture set should include:
 
-- Node có đủ property bắt buộc và node có property tùy chọn bị thiếu.
-- Relationship có property, hướng và loại đúng với entity mapping.
-- Nhiều trạng thái hoặc category để kiểm tra điều kiện lọc.
-- Một node không có relationship và một node có nhiều relationship để kiểm tra cardinality.
-- Giá trị ở biên như ngày bắt đầu/kết thúc hoặc số lượng bằng 0 nếu nghiệp vụ cho phép.
-- Business key duy nhất, dễ đọc trong assertion và log.
+- Nodes with all required properties and nodes missing optional properties.
+- Relationships with properties, directions, and types matching entity mappings.
+- Multiple statuses or categories to exercise filter predicates.
+- One node with no relationships and one node with multiple relationships to check cardinality.
+- Boundary values such as start/end dates or zero quantities if allowed by business rules.
+- Unique business keys that are easy to read in assertions and logs.
 
-Giữ fixture nhỏ cho test repository. Dữ liệu hàng trăm nghìn node phù hợp với test hiệu năng riêng, không nên nạp lại trong mọi test method.
+Keep fixtures small for repository tests. Datasets with hundreds of thousands of nodes belong in dedicated performance tests rather than being reloaded in every test method.
 
-## 9. Nạp fixture theo lô bằng UNWIND
+## 9. Batch-Loading Fixtures with UNWIND
 
-Có thể đặt một câu Cypher duy nhất trong src/test/resources/fixtures/orders.cypher:
+You can place a single Cypher statement in `src/test/resources/fixtures/orders.cypher`:
 
 ~~~cypher
 UNWIND $rows AS row
@@ -334,7 +334,7 @@ CREATE (p)-[:PLACED {
 }]->(o)
 ~~~
 
-Test truyền dữ liệu làm parameter:
+The test passes data as parameters:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -381,15 +381,15 @@ neo4jClient.query(fixtureCypher)
     .run();
 ~~~
 
-Gọi đoạn nạp fixture này trong `@BeforeEach` của test imperative. UNWIND tạo graph fixture theo lô, giảm số lần round-trip tới database. Parameter giúp giữ dữ liệu tách khỏi câu Cypher và truyền temporal value theo kiểu Java phù hợp. testScope đánh dấu node và relationship thuộc fixture nào để cleanup có phạm vi.
+Invoke this fixture loader inside `@BeforeEach` for imperative tests. `UNWIND` creates graph fixtures in batches, reducing database round-trips. Parameters keep data separate from the Cypher query and pass temporal values in proper Java types. `testScope` tags which fixture owns each node and relationship for scoped cleanup.
 
-Nếu fixture được lưu thành file resource, hãy đọc nội dung file thành một câu Cypher rồi bind parameter. Tránh ghép chuỗi giá trị đầu vào vào query hoặc viết một file chứa nhiều statement rồi tự tách bằng dấu chấm phẩy; dấu này có thể xuất hiện trong literal hoặc biểu thức.
+If a fixture is stored as a resource file, read the file content as a single Cypher statement and bind parameters. Avoid string-concatenating input values into queries or writing a multi-statement file and splitting manually on semicolons; semicolons can appear inside literals or expressions.
 
-## 10. Dọn dữ liệu và cô lập test
+## 10. Cleaning Up Data and Isolating Tests
 
-Với test imperative dùng transaction mặc định của @DataNeo4jTest, thao tác tạo và cập nhật graph trong test được rollback sau mỗi method. Điều đó giúp fixture không rò rỉ sang test tiếp theo.
+For imperative tests using `@DataNeo4jTest`'s default transaction, graph creations and updates inside a test are rolled back after each method. This prevents fixtures from leaking to the next test.
 
-Nếu test không chạy trong transaction, có thể xóa dữ liệu theo scope:
+If tests do not run inside a transaction, you can delete data by scope:
 
 ~~~cypher
 MATCH (n)
@@ -397,22 +397,22 @@ WHERE n.testScope = $scope
 DETACH DELETE n
 ~~~
 
-Gắn testScope vào mọi node fixture và relationship fixture mà test sở hữu. DETACH DELETE xóa node cùng relationship liên quan; nếu nhiều test dùng chung graph, chỉ xóa node mang scope của test hiện tại.
+Attach `testScope` to every fixture node and relationship owned by the test. `DETACH DELETE` deletes nodes along with their attached relationships; if multiple tests share a graph, only delete nodes carrying the current test's scope.
 
-Không chạy MATCH (n) DETACH DELETE n trên database dùng chung giữa nhiều test class. Lệnh này xóa toàn bộ graph data và có thể phá fixture của test khác. Với container dùng riêng cho một test class, xóa toàn bộ graph có thể chấp nhận được nhưng vẫn nên ưu tiên cleanup theo scope để dễ mở rộng.
+Never run `MATCH (n) DETACH DELETE n` on a database shared across multiple test classes. That command wipes all graph data and can destroy another test's fixtures. On a container dedicated exclusively to a single test class, wiping the whole graph may be acceptable, though scoped cleanup is still preferable for scalability.
 
-Constraint và index là schema metadata. Xóa node không xóa constraint hoặc index. Với Testcontainers, schema tồn tại đến khi container bị hủy. Vì vậy:
+Constraints and indexes are schema metadata. Deleting nodes does not drop constraints or indexes. With Testcontainers, schemas persist until the container is destroyed. Therefore:
 
-- Tạo schema một lần trong bootstrap.
-- Nạp và rollback hoặc xóa graph fixture theo từng test.
-- Hủy container sau test class hoặc test suite.
-- Không drop index/constraint sau từng method nếu các method khác cùng dùng schema đó.
+- Create the schema once during bootstrap.
+- Load and roll back or delete graph fixtures per test.
+- Tear down the container after the test class or test suite.
+- Do not drop indexes/constraints after each method if other methods share the same schema.
 
-Nếu bật chạy song song, dùng container/database riêng hoặc scope riêng cho từng test và bảo đảm không có thao tác cleanup chéo. JUnit extension của Testcontainers hiện được kiểm thử với execution tuần tự; chạy song song có thể gây side effect ngoài dự kiến.
+If parallel execution is enabled, use separate containers/databases or separate scopes per test and ensure no cross-test cleanup occurs. Testcontainers' JUnit extension is currently tested for sequential execution; running in parallel can cause unexpected side effects.
 
-## 11. Kiểm thử repository và relationship mapping
+## 11. Testing Repositories and Relationship Mapping
 
-Một test repository nên xác minh cả kết quả truy vấn và graph đã được ánh xạ đúng:
+A repository test should verify both query results and that the graph mapped properly:
 
 ~~~java
 @Test
@@ -426,24 +426,24 @@ void findsOrderAndItsPlacedRelationship() {
 }
 ~~~
 
-Đảm bảo query/repository method nạp relationship cần assertion. Nếu entity khai báo relationship nhưng truy vấn chỉ trả một node chưa nạp graph liên quan, assertion trên relationship có thể không phản ánh mapping bạn muốn kiểm tra.
+Ensure the query/repository method loads the relationships needed for assertions. If an entity declares relationships yet a query returns only a single node without loading related graph paths, assertions on relationships may not reflect the mapping you intended to test.
 
-Nên có test cho:
+Include tests for:
 
-- Lưu entity có relationship rồi đọc lại graph.
-- Relationship property như placedAt, quantity hoặc role.
-- Repository derived query và custom Cypher query.
-- Kết quả rỗng khi không có business key phù hợp.
-- Nhiều node liên quan để phát hiện lỗi nhân bản hoặc thiếu kết quả.
+- Saving an entity with relationships and reading the graph back.
+- Relationship properties such as `placedAt`, `quantity`, or `role`.
+- Derived repository queries and custom Cypher queries.
+- Empty results when no business key matches.
+- Multiple related nodes to catch duplication or missing-result bugs.
 
-## 12. Kiểm thử index và query plan
+## 12. Testing Indexes and Query Plans
 
-Index có hai khía cạnh cần xác minh:
+Indexes have two aspects to verify:
 
-1. Index được tạo đúng schema và đã ở trạng thái ONLINE.
-2. Truy vấn có predicate tương thích để planner có thể tận dụng index.
+1. The index is created with the right schema and is in the `ONLINE` state.
+2. The query has compatible predicates so the planner can utilize the index.
 
-Ví dụ kiểm tra index online:
+Example checking that an index is online:
 
 ~~~cypher
 SHOW INDEXES
@@ -452,7 +452,7 @@ WHERE name = 'order_status_created_at'
 RETURN name, state, properties
 ~~~
 
-Sau đó kiểm tra query plan:
+Then inspect the query plan:
 
 ~~~cypher
 EXPLAIN
@@ -463,28 +463,28 @@ RETURN o
 ORDER BY o.createdAt
 ~~~
 
-EXPLAIN hiển thị kế hoạch dự kiến mà không thực thi truy vấn. PROFILE thực thi truy vấn và bổ sung số liệu thực tế như số row và database hits. Dùng cả hai trên tập dữ liệu đủ đại diện nếu cần đánh giá hiệu năng.
+`EXPLAIN` shows the estimated plan without executing the query. `PROFILE` executes the query and adds actual metrics such as rows and database hits. Use both on a representative dataset when evaluating performance.
 
-Tránh khẳng định một test chức năng phải có đúng một operator hoặc số database hits cố định. Planner có thể thay đổi theo phiên bản Neo4j, thống kê, kích thước dữ liệu và độ chọn lọc. Trong test chức năng, xác minh index ONLINE và kết quả truy vấn đúng. Dành assertion về latency, throughput hoặc query plan cho bộ test hiệu năng riêng với dữ liệu và môi trường được kiểm soát.
+Avoid asserting in a functional test that a plan must contain a specific operator or fixed number of database hits. The planner can change across Neo4j versions, statistics, data sizes, and selectivity. In functional tests, verify that the index is `ONLINE` and the query results are right. Reserve assertions on latency, throughput, or query plans for dedicated performance test suites with controlled data and environments.
 
-## 13. Test transaction imperative và reactive
+## 13. Imperative and Reactive Transaction Tests
 
-Với repository imperative, @DataNeo4jTest mặc định dùng transaction test và rollback khi method kết thúc. Có thể tạo fixture qua repository hoặc Neo4jClient trong @BeforeEach, thực hiện assertion trong test rồi để Spring rollback.
+For imperative repositories, `@DataNeo4jTest` uses a test transaction by default and rolls back when the method finishes. You can create fixtures via repositories or `Neo4jClient` in `@BeforeEach`, run assertions in the test, and let Spring roll back.
 
-Với reactive repository:
+For reactive repositories:
 
-- Không dựa vào transaction imperative mặc định để rollback reactive pipeline.
-- Dùng TransactionalOperator khi cần xác minh transaction reactive.
-- Chờ pipeline hoàn tất bằng Reactor Test như StepVerifier.
-- Dùng business key hoặc scope riêng và cleanup tường minh khi test không rollback.
+- Do not rely on the default imperative transaction to roll back reactive pipelines.
+- Use `TransactionalOperator` when verifying reactive transactions.
+- Await pipeline completion using Reactor Test such as `StepVerifier`.
+- Use distinct business keys or scopes and perform explicit cleanup when tests do not roll back.
 
-Với @SpringBootTest(webEnvironment = RANDOM_PORT), request HTTP chạy trong thread và transaction riêng so với transaction của test method. Rollback transaction ở test không tự rollback transaction do server xử lý. Hãy cleanup dữ liệu được tạo qua HTTP hoặc thiết kế fixture có scope riêng.
+With `@SpringBootTest(webEnvironment = RANDOM_PORT)`, HTTP requests run on a separate thread and transaction from the test method's transaction. Rolling back the test's transaction does not automatically roll back transactions committed by the server. Clean up data created via HTTP or design scoped fixtures.
 
-## 14. Kiểm thử Enterprise-only constraint
+## 14. Testing Enterprise-Only Constraints
 
-Property existence, property type và key constraint chỉ khả dụng trên Neo4j Enterprise Edition. Nếu ứng dụng phụ thuộc các quy tắc này, test phải chạy đúng edition để tránh bỏ sót lỗi.
+Property existence, property type, and key constraints are available only in Neo4j Enterprise Edition. If the application depends on these rules, tests must run against the right edition to avoid missing bugs.
 
-Ví dụ image Enterprise trong Testcontainers cần chấp nhận license theo hướng dẫn của Neo4j:
+Example Enterprise image in Testcontainers requiring license acceptance per Neo4j's guidelines:
 
 ~~~java
 Neo4jContainer neo4j = new Neo4jContainer("neo4j:5.26-enterprise")
@@ -492,53 +492,53 @@ Neo4jContainer neo4j = new Neo4jContainer("neo4j:5.26-enterprise")
     .withAdminPassword("test-password");
 ~~~
 
-Ví dụ trên cần image Enterprise và điều khoản license hợp lệ. Nếu dự án chỉ dùng Community Edition, hãy kiểm thử uniqueness constraint trong Neo4j và kiểm thử các quy tắc bắt buộc/kiểu dữ liệu tại service validator tương ứng.
+This example requires an Enterprise image and valid license terms. If the project only uses Community Edition, test uniqueness constraints in Neo4j and test required-field/type rules in the corresponding service validators.
 
-Không giả lập Enterprise constraint bằng một test chỉ kiểm tra Java validation rồi kết luận database đã bảo vệ quy tắc. Hai lớp bảo vệ cần được kiểm thử riêng.
+Do not simulate Enterprise constraints with a test that only checks Java validation and then conclude the database protects the rule. Both protection layers must be tested separately.
 
-## 15. Những lỗi thường gặp
+## 15. Common Pitfalls
 
-**Dùng database đang có dữ liệu từ lần chạy trước.** Test có thể phụ thuộc dữ liệu còn sót. Dùng Testcontainers hoặc Test Harness riêng và fixture được tạo có kiểm soát.
+**Using a database with leftover data from a prior run.** Tests may depend on stale data. Use dedicated Testcontainers or Test Harness instances with controlled fixtures.
 
-**Dùng phiên bản Neo4j khác production.** Test có thể bỏ lỡ khác biệt Cypher, constraint hoặc planner. Pin image phù hợp với phiên bản triển khai.
+**Using a Neo4j version differing from production.** Tests may miss Cypher, constraint, or planner differences. Pin the image matching the deployment version.
 
-**Cho rằng @DataNeo4jTest tự khởi chạy Neo4j.** Test slice cấu hình Spring Data Neo4j, còn endpoint database vẫn phải được cung cấp.
+**Assuming `@DataNeo4jTest` starts Neo4j itself.** The test slice configures Spring Data Neo4j; the database endpoint still must be supplied.
 
-**Nạp fixture trước khi tạo constraint.** Dữ liệu trùng hoặc thiếu property có thể khiến tạo constraint thất bại. Tạo schema trước rồi nạp dữ liệu hợp lệ.
+**Loading fixtures before creating constraints.** Duplicate data or missing properties can cause constraint creation to fail. Create the schema first, then load valid data.
 
-**Cho rằng IF NOT EXISTS xác minh schema.** Lệnh này không thay thế kiểm tra tên, loại, label và property thực tế bằng SHOW CONSTRAINTS/SHOW INDEXES.
+**Assuming `IF NOT EXISTS` verifies the schema.** This clause does not replace checking actual names, types, labels, and properties via `SHOW CONSTRAINTS`/`SHOW INDEXES`.
 
-**Tạo index rồi truy vấn ngay.** Index có thể đang POPULATING. Dùng db.awaitIndex() hoặc db.awaitIndexes() trước test phụ thuộc index.
+**Creating an index and querying immediately.** The index may still be `POPULATING`. Call `db.awaitIndex()` or `db.awaitIndexes()` before tests that rely on the index.
 
-**Dùng cùng business key cho nhiều test chạy song song.** Constraint uniqueness sẽ tạo xung đột. Dùng namespace hoặc container riêng cho từng test.
+**Using the same business keys across parallel tests.** Uniqueness constraints will collide. Use separate namespaces or separate containers per test.
 
-**Xóa toàn bộ graph trong cleanup.** MATCH (n) DETACH DELETE n có thể xóa fixture do test khác sở hữu. Cleanup theo testScope.
+**Wiping the entire graph during cleanup.** `MATCH (n) DETACH DELETE n` can delete fixtures owned by other tests. Clean up by `testScope`.
 
-**Cho rằng rollback xóa schema.** Rollback dữ liệu test không phải cách quản lý vòng đời index và constraint. Bootstrap schema riêng và hủy container sau suite.
+**Assuming rollback removes schema.** Data rollback is not how index and constraint lifecycles should be managed. Bootstrap schemas separately and destroy the container after the suite.
 
-**Dựa vào internal node ID trong fixture.** ID nội bộ có thể thay đổi giữa các lần chạy. Dùng business key có ý nghĩa.
+**Relying on internal node IDs in fixtures.** Internal IDs can change across runs. Use meaningful business keys.
 
-**So sánh query plan cứng giữa mọi phiên bản.** Planner và thống kê thay đổi. Xác minh index state trong test chức năng, đo hiệu năng trong suite chuyên biệt.
+**Comparing rigid query plans across every version.** The planner and statistics evolve. Verify index state in functional tests, and measure performance in dedicated suites.
 
-**Dùng @Transactional imperative cho reactive test.** Transaction reactive cần TransactionalOperator hoặc cách quản lý vòng đời reactive riêng.
+**Using imperative `@Transactional` for reactive tests.** Reactive transactions need `TransactionalOperator` or dedicated reactive lifecycle management.
 
-## 16. Tự kiểm tra
+## 16. Self-Check
 
-1. Fixture Neo4j gồm những thành phần nào?
-2. Khi nào nên chọn Test Harness và khi nào nên chọn Testcontainers?
-3. @DataNeo4jTest cấu hình những thành phần gì và có tự khởi chạy Neo4j server không?
-4. Vì sao nên pin image Neo4j theo phiên bản production?
-5. Vì sao phải tạo constraint trước khi nạp dữ liệu fixture?
-6. Uniqueness constraint có bắt buộc property phải tồn tại không?
-7. IF NOT EXISTS có thay thế việc xác minh schema không?
-8. Vì sao phải đợi index ở trạng thái ONLINE?
-9. Làm thế nào để cleanup fixture mà không xóa dữ liệu của test khác?
-10. Vì sao transaction rollback mặc định không áp dụng tương tự cho reactive access hoặc HTTP request chạy qua server?
-11. Khi nào nên kiểm tra EXPLAIN và khi nào nên dùng PROFILE?
+1. What components make up a Neo4j fixture?
+2. When should you choose Test Harness versus Testcontainers?
+3. What components does `@DataNeo4jTest` configure, and does it start a Neo4j server automatically?
+4. Why should you pin the Neo4j image to the production version?
+5. Why must constraints be created before loading fixture data?
+6. Does a uniqueness constraint require the property to exist?
+7. Does `IF NOT EXISTS` replace verifying the schema?
+8. Why must you wait for indexes to reach the `ONLINE` state?
+9. How do you clean up fixtures without deleting data from other tests?
+10. Why does default transaction rollback not apply identically to reactive access or HTTP requests handled by a server?
+11. When should you inspect `EXPLAIN` versus `PROFILE`?
 
-**Bài tập thực hành:** Tạo test slice cho OrderRepository bằng @DataNeo4jTest và một Neo4j Testcontainer cùng phiên bản production. Bootstrap uniqueness constraint cho Order.orderCode và range index cho (status, createdAt), sau đó đợi index online. Tạo fixture gồm hai Person, ba Order và relationship PLACED; mỗi test dùng một scope riêng. Viết test đọc Order cùng Person relationship, test lọc Order theo status và khoảng ngày, test từ chối orderCode trùng trong transaction độc lập, và test xác minh index có trạng thái ONLINE. Chạy lại suite hai lần liên tiếp để xác nhận dữ liệu không rò rỉ giữa các lần chạy.
+**Practice exercise:** Create a test slice for `OrderRepository` using `@DataNeo4jTest` and a Neo4j Testcontainer matching the production version. Bootstrap a uniqueness constraint on `Order.orderCode` and a range index on `(status, createdAt)`, then wait for indexes to go online. Create fixtures containing two Persons, three Orders, and `PLACED` relationships, each test using its own scope. Write a test reading an Order along with its Person relationship, a test filtering Orders by status and date range, a test rejecting duplicate `orderCode` in an independent transaction, and a test verifying the index state is `ONLINE`. Run the entire suite twice consecutively to confirm data does not leak between runs.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j — Testing](https://docs.spring.io/spring-data/neo4j/reference/testing.html)
 - [Spring Data Neo4j — Testing with Spring Boot and @DataNeo4jTest](https://docs.spring.io/spring-data/neo4j/reference/testing/testing-with-spring-boot.html)

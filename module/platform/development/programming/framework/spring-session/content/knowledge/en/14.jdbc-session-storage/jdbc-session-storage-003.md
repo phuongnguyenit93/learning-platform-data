@@ -1,61 +1,61 @@
-# @EnableJdbcHttpSession và cấu hình tự động của Spring Boot
+# @EnableJdbcHttpSession and Spring Boot Auto-Configuration
 
-Spring Session JDBC lưu trạng thái phiên vào cơ sở dữ liệu quan hệ để nhiều instance ứng dụng có thể dùng chung session. Trong ứng dụng Servlet, Spring Session thay thế cách lưu phiên cục bộ của container bằng một repository JDBC. Ứng dụng vẫn thao tác với `HttpSession`, còn Spring Session đảm nhiệm việc tải, lưu, hết hạn và xóa dữ liệu phiên.
+Spring Session JDBC stores session state in a relational database so multiple application instances can share sessions. In a Servlet application, Spring Session replaces the container's local session storage with a JDBC repository. The application still works with `HttpSession`, while Spring Session handles loading, saving, expiring, and deleting session data.
 
-Có hai cách cấu hình phổ biến: bật Spring Session bằng annotation `@EnableJdbcHttpSession` hoặc để Spring Boot tự cấu hình dựa trên dependency, `DataSource` và các thuộc tính `spring.session`. Hai cách cùng hướng tới việc tạo repository JDBC và đăng ký filter quản lý phiên, nhưng mức độ cấu hình tường minh và trách nhiệm khởi tạo khác nhau.
+There are two common ways to configure it: enabling Spring Session with the `@EnableJdbcHttpSession` annotation or letting Spring Boot auto-configure it based on dependencies, a `DataSource`, and `spring.session` properties. Both approaches aim to create the JDBC repository and register the session management filter, though the level of explicit configuration and initialization responsibility differs.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của `@EnableJdbcHttpSession` trong ứng dụng Servlet.
-- Cấu hình Spring Session JDBC bằng Spring Boot auto-configuration.
-- Chuẩn bị dependency, `DataSource`, transaction manager và schema.
-- Phân biệt cấu hình repository với khởi tạo bảng database.
-- Chọn một cơ chế cấu hình nhất quán, tránh tạo repository/filter trùng lặp.
-- Kiểm thử lưu, đọc, hết hạn và chia sẻ phiên giữa nhiều instance.
+- Explain the role of `@EnableJdbcHttpSession` in a Servlet application.
+- Configure Spring Session JDBC using Spring Boot auto-configuration.
+- Prepare dependencies, `DataSource`, transaction manager, and schema.
+- Distinguish repository configuration from database table initialization.
+- Choose a single consistent configuration mechanism and avoid duplicate repositories or filters.
+- Test saving, reading, expiring, and sharing sessions across multiple instances.
 
-## 1. Spring Session JDBC hoạt động ở đâu?
+## 1. Where Does Spring Session JDBC Operate?
 
-Trong ứng dụng Servlet, `SessionRepositoryFilter` bọc request và response. Khi controller hoặc filter gọi `request.getSession()`, API Servlet được ánh xạ tới repository của Spring Session. Với JDBC, repository thường là `JdbcIndexedSessionRepository` và lưu session cùng thuộc tính vào các bảng quan hệ.
+In a Servlet application, `SessionRepositoryFilter` wraps the request and response. When a controller or filter calls `request.getSession()`, the Servlet API is mapped to Spring Session's repository. With JDBC, the repository is typically `JdbcIndexedSessionRepository`, which stores sessions and attributes in relational tables.
 
-Luồng xử lý khái quát:
+High-level processing flow:
 
 ~~~mermaid
 sequenceDiagram
-    participant C as Trình duyệt
+    participant C as Browser
     participant F as SessionRepositoryFilter
     participant R as JdbcIndexedSessionRepository
     participant D as Database
-    C->>F: Request kèm session cookie
-    F->>R: Tìm session theo ID
-    R->>D: SELECT session và attributes
-    D-->>R: Dữ liệu phiên
-    R-->>F: HttpSession được Spring Session quản lý
-    F->>F: Controller và filter xử lý request
-    F->>R: Lưu thay đổi trước khi response hoàn tất
+    C->>F: Request with session cookie
+    F->>R: Look up session by ID
+    R->>D: SELECT session and attributes
+    D-->>R: Session data
+    R-->>F: HttpSession managed by Spring Session
+    F->>F: Controllers and filters process request
+    F->>R: Save changes before response completes
     R->>D: INSERT/UPDATE/DELETE
-    D-->>R: Kết quả transaction
-    R-->>F: Hoàn tất lưu phiên
-    F-->>C: Response và session cookie nếu cần
+    D-->>R: Transaction result
+    R-->>F: Session save complete
+    F-->>C: Response and session cookie if needed
 ~~~
 
-Repository dùng database chung nên instance A có thể tạo phiên và instance B đọc lại phiên đó. Điều này hữu ích khi chạy sau load balancer mà không phụ thuộc sticky session. Tất cả instance cần dùng cùng database, schema, tên bảng, cách tuần tự hóa thuộc tính và chính sách timeout.
+The repository uses a shared database, so instance A can create a session and instance B can read it back. This is useful when running behind a load balancer without relying on sticky sessions. All instances must use the same database, schema, table names, attribute serialization approach, and timeout policy.
 
-Spring Session JDBC là tích hợp Servlet đồng bộ. Không áp dụng `@EnableJdbcHttpSession` cho ứng dụng WebFlux. Ứng dụng reactive cần một reactive session repository phù hợp; JDBC blocking không trở thành reactive chỉ vì được gọi từ handler WebFlux.
+Spring Session JDBC is a synchronous Servlet integration. Do not apply `@EnableJdbcHttpSession` to a WebFlux application. Reactive applications require an appropriate reactive session repository; blocking JDBC does not become reactive simply by being called from a WebFlux handler.
 
-## 2. Các dependency cần thiết
+## 2. Required Dependencies
 
-Một ứng dụng Spring Boot Servlet dùng JDBC thường cần:
+A Spring Boot Servlet application using JDBC typically needs:
 
-| Dependency | Vai trò |
+| Dependency | Role |
 |---|---|
-| `spring-boot-starter-web` | Spring MVC và Servlet runtime |
-| `spring-boot-starter-jdbc` | `DataSource`, JDBC và transaction infrastructure |
-| `spring-session-jdbc` | Repository lưu phiên bằng JDBC |
-| JDBC driver | Kết nối database thực tế, ví dụ PostgreSQL hoặc MySQL |
+| `spring-boot-starter-web` | Spring MVC and Servlet runtime |
+| `spring-boot-starter-jdbc` | `DataSource`, JDBC, and transaction infrastructure |
+| `spring-session-jdbc` | JDBC session storage repository |
+| JDBC driver | Connects to the actual database, e.g., PostgreSQL or MySQL |
 
-Ví dụ Maven:
+Maven example:
 
 ~~~xml
 <dependencies>
@@ -82,15 +82,15 @@ Ví dụ Maven:
 </dependencies>
 ~~~
 
-Ví dụ dùng PostgreSQL; thay driver theo hệ quản trị cơ sở dữ liệu của dự án. Khi dự án dùng Spring Boot parent hoặc BOM, không tự ghi version cho Spring Session, Spring JDBC và driver nếu BOM đã quản lý chúng. Hãy chọn một dòng Spring Boot tương thích với JDK và dùng phiên bản thư viện do dependency management của dòng đó cung cấp.
+This example uses PostgreSQL; swap the driver for your project's database engine. When a project uses the Spring Boot parent or BOM, do not manually specify versions for Spring Session, Spring JDBC, and the driver if the BOM already manages them. Choose a Spring Boot release line compatible with your JDK and use the library versions provided by its dependency management.
 
-Nếu ứng dụng không dùng Spring Boot, nhóm phát triển phải tự quản lý phiên bản Spring Framework, Spring Session, JDBC driver và các thư viện liên quan. Cần kiểm tra ma trận tương thích trước khi ghép phiên bản.
+If the application does not use Spring Boot, the development team must manually manage versions for Spring Framework, Spring Session, the JDBC driver, and related libraries. Check the compatibility matrix before combining versions.
 
-## 3. Cấu hình bằng Spring Boot auto-configuration
+## 3. Configuring via Spring Boot Auto-Configuration
 
-Với Spring Boot, cách đơn giản thường là thêm `spring-session-jdbc`, cung cấp `DataSource` và đặt các thuộc tính `spring.session`. Boot nhận diện các thành phần này và cấu hình repository JDBC cùng filter Servlet phù hợp.
+With Spring Boot, the simplest approach is usually adding `spring-session-jdbc`, providing a `DataSource`, and setting `spring.session` properties. Boot detects these components and configures the JDBC repository and corresponding Servlet filter.
 
-Ví dụ `application.yml` cho PostgreSQL:
+Example `application.yml` for PostgreSQL:
 
 ~~~yaml
 spring:
@@ -109,20 +109,20 @@ spring:
       cleanup-cron: "0 * * * * *"
 ~~~
 
-Các giá trị trong ví dụ:
+Values in this example:
 
-- `spring.datasource.*` cấu hình kết nối database. Trong production, lấy thông tin xác thực từ secret manager hoặc biến môi trường, không commit mật khẩu thật vào source control.
-- `spring.session.store-type: jdbc` yêu cầu dùng JDBC khi dòng Boot hỗ trợ thuộc tính lựa chọn store này. Nếu chỉ có một loại session repository trên classpath, một số phiên bản có thể tự suy luận; khi có nhiều store, hãy cấu hình tường minh theo tài liệu phiên bản.
-- `spring.session.timeout` đặt thời gian không hoạt động tối đa của phiên. Chọn giá trị phù hợp chính sách bảo mật và trải nghiệm.
-- `spring.session.jdbc.initialize-schema` điều khiển việc khởi tạo schema. `always` hữu ích trong môi trường phát triển hoặc test; production nên quản lý schema bằng migration.
-- `table-name` xác định tên bảng mà repository sử dụng. Nếu đổi tên bảng, schema trong database cũng phải được tạo với đúng tên và cấu trúc.
-- `cleanup-cron` cấu hình lịch dọn các phiên hết hạn nếu property này được hỗ trợ trong dòng Boot đang dùng. Hãy xác minh cú pháp và giá trị mặc định theo phiên bản.
+- `spring.datasource.*` configures the database connection. In production, retrieve credentials from a secret manager or environment variables; do not commit real passwords to source control.
+- `spring.session.store-type: jdbc` requests JDBC when the Boot line supports this store-selection property. If only one session repository type is on the classpath, some versions can infer it automatically; when multiple stores are present, configure it explicitly per your version's documentation.
+- `spring.session.timeout` sets the maximum session inactivity period. Choose a value matching security policy and user experience.
+- `spring.session.jdbc.initialize-schema` controls schema initialization. `always` is useful in development or test environments; production should manage the schema with migrations.
+- `table-name` specifies the table name used by the repository. If you change the table name, the database schema must also be created with the matching name and structure.
+- `cleanup-cron` configures the schedule for cleaning up expired sessions if this property is supported in your Boot line. Verify the syntax and default value for your version.
 
-Không sao chép nguyên cấu hình vào mọi phiên bản Spring Boot mà không kiểm tra metadata cấu hình. Các property có thể thay đổi theo dòng phát hành. Dùng cấu hình được IDE metadata hoặc tài liệu chính thức của đúng phiên bản xác nhận.
+Do not copy configuration verbatim across all Spring Boot versions without checking configuration metadata. Properties can change across release lines. Use configuration verified by IDE metadata or the official documentation for your exact version.
 
-### 3.1. Khi nào cần chỉ định store-type?
+### 3.1. When Do You Need to Specify store-type?
 
-Nếu ứng dụng chỉ có một repository session khả dụng, Boot có thể tự chọn dựa trên dependency và bean có mặt. Khi classpath chứa nhiều loại store, ví dụ Redis và JDBC, hãy chỉ rõ store được dùng để tránh phụ thuộc vào thứ tự auto-configuration hoặc điều kiện runtime:
+If the application has only one available session repository, Boot can select it automatically based on present dependencies and beans. When the classpath contains multiple store types, such as Redis and JDBC, explicitly specify which store is used to avoid depending on auto-configuration order or runtime conditions:
 
 ~~~yaml
 spring:
@@ -130,20 +130,20 @@ spring:
     store-type: jdbc
 ~~~
 
-Nếu phiên bản Boot dự án không còn cung cấp property này hoặc có cơ chế chọn store khác, hãy dùng cấu hình được hỗ trợ bởi phiên bản đó. Sau khi khởi động, kiểm tra log auto-configuration và bean repository thực tế để xác nhận ứng dụng đang dùng JDBC.
+If your project's Boot version no longer provides this property or uses a different store-selection mechanism, use the configuration supported by that version. After startup, inspect auto-configuration logs and the actual repository bean to confirm the application is using JDBC.
 
-## 4. Khởi tạo schema cho Spring Session
+## 4. Initializing the Schema for Spring Session
 
-Spring Session JDBC cần các bảng lưu metadata phiên và thuộc tính. Schema tiêu chuẩn thường gồm:
+Spring Session JDBC requires tables to store session metadata and attributes. The standard schema typically consists of:
 
-| Bảng | Vai trò |
+| Table | Role |
 |---|---|
-| `SPRING_SESSION` | Metadata phiên như primary ID, session ID, thời điểm tạo, lần truy cập gần nhất, khoảng inactivity, thời điểm hết hạn và principal name |
-| `SPRING_SESSION_ATTRIBUTES` | Các thuộc tính phiên đã được tuần tự hóa, liên kết với phiên qua khóa chính |
+| `SPRING_SESSION` | Session metadata such as primary ID, session ID, creation time, last access time, inactivity interval, expiration time, and principal name |
+| `SPRING_SESSION_ATTRIBUTES` | Serialized session attributes, linked to the session via the primary key |
 
-Tên cột, kiểu dữ liệu, chỉ mục và kiểu khóa có thể khác theo database vendor. Spring Session cung cấp schema script tương ứng cho các hệ quản trị được hỗ trợ. Hãy dùng đúng script theo database thực tế, không tự lấy schema PostgreSQL rồi áp dụng nguyên trạng lên SQL Server hoặc Oracle.
+Column names, data types, indexes, and key types can vary by database vendor. Spring Session provides corresponding schema scripts for supported database systems. Use the exact script for your actual database rather than taking a PostgreSQL schema and applying it unmodified to SQL Server or Oracle.
 
-Trong môi trường phát triển, có thể để Spring Boot khởi tạo schema:
+In development, you can let Spring Boot initialize the schema:
 
 ~~~yaml
 spring:
@@ -152,7 +152,7 @@ spring:
       initialize-schema: always
 ~~~
 
-Với production, nên để công cụ migration như Flyway hoặc Liquibase tạo và nâng cấp bảng:
+For production, let a migration tool such as Flyway or Liquibase create and upgrade the tables:
 
 ~~~yaml
 spring:
@@ -161,19 +161,19 @@ spring:
       initialize-schema: never
 ~~~
 
-Sau đó, đưa schema Spring Session phù hợp database vào migration scripts của dự án. Migration cần được chạy trước khi instance ứng dụng bắt đầu nhận traffic. Không để nhiều instance cùng khởi động và đồng thời chạy DDL trên schema production nếu quy trình triển khai không kiểm soát việc đó.
+Then include the database-appropriate Spring Session schema in your project's migration scripts. Migrations must run before application instances begin receiving traffic. Do not let multiple instances start up and run DDL concurrently against a production schema unless your deployment process controls that.
 
-### 4.1. Đổi tên bảng
+### 4.1. Renaming Tables
 
-Nếu dùng tên bảng riêng, ví dụ `APP_SESSION` và `APP_SESSION_ATTRIBUTES`, phải bảo đảm repository và schema migration thống nhất. Thuộc tính `table-name` của repository thường điều khiển tên bảng chính và bảng thuộc tính theo quy ước của implementation; hãy kiểm tra cách ghép tên bảng của phiên bản đang dùng.
+If using custom table names, such as `APP_SESSION` and `APP_SESSION_ATTRIBUTES`, ensure the repository and schema migrations agree. The repository's `table-name` property typically controls the main table name and attributes table name according to the implementation's convention; verify the table-naming convention in your version.
 
-Không chỉ đổi property mà quên đổi schema. Khi repository truy cập bảng không tồn tại hoặc thiếu cột/index cần thiết, ứng dụng có thể khởi động lỗi hoặc request đầu tiên truy cập session mới gặp lỗi SQL.
+Do not change only the property and forget to update the schema. When the repository accesses a nonexistent table or one missing required columns/indexes, the application may fail to start or hit SQL errors on the first request that accesses a session.
 
-## 5. Cấu hình tường minh bằng @EnableJdbcHttpSession
+## 5. Explicit Configuration with @EnableJdbcHttpSession
 
-Khi không dùng Spring Boot auto-configuration cho session hoặc cần cấu hình Java tường minh, có thể bật Spring Session JDBC bằng `@EnableJdbcHttpSession`.
+When not using Spring Boot auto-configuration for sessions or when explicit Java configuration is needed, you can enable Spring Session JDBC with `@EnableJdbcHttpSession`.
 
-Ví dụ:
+Example:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -192,18 +192,18 @@ public class JdbcSessionConfiguration {
 }
 ~~~
 
-Annotation này kích hoạt cấu hình Spring Session JDBC cho ứng dụng Servlet. Nó đăng ký thành phần repository và `SessionRepositoryFilter` để ánh xạ `HttpSession` sang lưu trữ JDBC.
+This annotation activates Spring Session JDBC configuration for Servlet applications. It registers the repository component and `SessionRepositoryFilter` to map `HttpSession` to JDBC storage.
 
-Các tham số minh họa:
+Illustrated parameters:
 
-- `maxInactiveIntervalInSeconds` đặt timeout không hoạt động, tính bằng giây.
-- `tableName` chọn tên bảng phiên theo khả năng của phiên bản.
-- `flushMode` xác định thời điểm thay đổi được đẩy xuống repository.
-- `saveMode` xác định phạm vi thuộc tính được lưu.
+- `maxInactiveIntervalInSeconds` sets the inactivity timeout in seconds.
+- `tableName` selects the session table name according to the version's capabilities.
+- `flushMode` determines when changes are pushed to the repository.
+- `saveMode` determines which attributes are saved.
 
-Hãy xác minh các thuộc tính annotation trong đúng phiên bản Spring Session đang dùng. Nếu một thuộc tính không tồn tại ở phiên bản cũ, hãy dùng cấu hình được phiên bản đó hỗ trợ.
+Verify annotation attributes in the exact Spring Session version in use. If an attribute does not exist in an older version, use the configuration supported by that version.
 
-Ứng dụng cần có `DataSource` phù hợp. Trong cấu hình Spring thuần, thường cung cấp cả transaction manager:
+The application needs a suitable `DataSource`. In plain Spring configuration, a transaction manager is typically also provided:
 
 ~~~java
 import javax.sql.DataSource;
@@ -218,90 +218,90 @@ PlatformTransactionManager transactionManager(DataSource dataSource) {
 }
 ~~~
 
-Đoạn import transaction manager này dùng được cho cấu hình Spring JDBC tương ứng; với ứng dụng Jakarta Servlet, namespace Servlet thay đổi nhưng `javax.sql.DataSource` vẫn là API Java SE. Nếu dùng Spring Boot, starter JDBC thường tự cấu hình `DataSource` và transaction manager khi có đủ thông tin kết nối, nên không cần tự khai báo lại nếu không có yêu cầu đặc biệt.
+This transaction manager snippet works for the corresponding Spring JDBC configuration; for Jakarta Servlet applications, the Servlet namespace changes, while `javax.sql.DataSource` remains a Java SE API. If using Spring Boot, the JDBC starter usually auto-configures `DataSource` and a transaction manager when connection details are available, so redeclaring it manually is unnecessary unless you have special requirements.
 
-`@EnableJdbcHttpSession` không thay thế việc tạo database hoặc bảng. Schema phải tồn tại trước khi repository truy cập. Annotation cũng không phải cấu hình cho reactive `WebSession`.
+`@EnableJdbcHttpSession` does not replace creating the database or tables. The schema must exist before the repository accesses it. The annotation also does not configure reactive `WebSession`.
 
-## 6. So sánh hai cách cấu hình
+## 6. Comparing the Two Configuration Approaches
 
-| Tiêu chí | Spring Boot auto-configuration | `@EnableJdbcHttpSession` |
+| Criterion | Spring Boot auto-configuration | `@EnableJdbcHttpSession` |
 |---|---|---|
-| Cách kích hoạt | Dependency, `DataSource` và property phù hợp | Annotation trên class `@Configuration` |
-| Repository | Boot tạo repository theo điều kiện và store đã chọn | Cấu hình Spring Session JDBC được import bởi annotation |
-| Filter | Boot đăng ký filter theo auto-configuration | Cấu hình annotation đăng ký `SessionRepositoryFilter` |
-| Timeout | Thường đặt qua `spring.session.timeout` | Có thể đặt bằng `maxInactiveIntervalInSeconds` |
-| Schema | Boot có thể khởi tạo schema theo property | Cần tự bảo đảm schema được tạo bởi migration hoặc script |
-| Phù hợp | Ứng dụng Boot dùng cấu hình chuẩn | Ứng dụng Spring cấu hình thủ công hoặc cần cấu hình Java tường minh |
+| Activation | Dependencies, `DataSource`, and matching properties | Annotation on a `@Configuration` class |
+| Repository | Boot creates the repository based on conditions and selected store | Spring Session JDBC configuration imported by the annotation |
+| Filter | Boot registers the filter via auto-configuration | Annotation configuration registers `SessionRepositoryFilter` |
+| Timeout | Usually configured via `spring.session.timeout` | Can be set via `maxInactiveIntervalInSeconds` |
+| Schema | Boot can initialize schema based on properties | You must ensure schema is created via migrations or scripts |
+| Best fit | Boot applications using standard configuration | Manually configured Spring applications or those needing explicit Java configuration |
 
-Với ứng dụng Spring Boot thông thường, ưu tiên auto-configuration để giảm cấu hình lặp. Dùng annotation khi dự án chủ động quản lý cấu hình Spring Session bằng Java hoặc không dựa vào cơ chế auto-configuration của Boot.
+For typical Spring Boot applications, prefer auto-configuration to reduce boilerplate. Use the annotation when the project actively manages Spring Session configuration in Java or does not rely on Boot's auto-configuration mechanism.
 
-Tránh bật cả hai cơ chế một cách tùy tiện. Việc cùng khai báo annotation và để Boot tự cấu hình có thể tạo ra cấu hình cạnh tranh, bean trùng hoặc làm khó xác định repository/filter nào đang hoạt động. Nếu có lý do kết hợp, cần kiểm tra điều kiện auto-configuration, bean thực tế và thứ tự filter trong phiên bản dự án.
+Avoid enabling both mechanisms arbitrarily. Combining the annotation with Boot auto-configuration can create competing configurations, duplicate beans, or make it unclear which repository/filter is active. If there is a reason to combine them, verify auto-configuration conditions, actual beans, and filter order in your project's version.
 
-## 7. Filter order và tích hợp Servlet
+## 7. Filter Order and Servlet Integration
 
-`SessionRepositoryFilter` cần chạy trước các filter khác có sử dụng `HttpSession`, bao gồm các filter bảo mật. Khi filter này bọc request/response, các lời gọi `getSession()` từ những thành phần phía sau mới được chuyển tới Spring Session repository.
+`SessionRepositoryFilter` must run before other filters that use `HttpSession`, including security filters. Once this filter wraps the request/response, `getSession()` calls from downstream components are routed to the Spring Session repository.
 
-Trong Spring Boot, thứ tự đăng ký filter thường được cấu hình tự động. Nếu ứng dụng tự đăng ký filter hoặc dùng container bên ngoài, hãy kiểm tra thứ tự thực tế. Một filter chạy trước `SessionRepositoryFilter` có thể truy cập session cục bộ của container thay vì session JDBC, gây ra hai trạng thái phiên khác nhau.
+In Spring Boot, filter registration order is usually configured automatically. If the application registers filters manually or uses an external container, check the actual order. A filter running before `SessionRepositoryFilter` may access the container's local session instead of the JDBC session, causing two separate session states.
 
-Nếu dùng Spring Security, kiểm thử đăng nhập, lưu SecurityContext, session fixation protection và logout. Spring Security cần làm việc với session do Spring Session quản lý; không để một filter tùy chỉnh vô tình tạo session cục bộ trước filter của Spring Session.
+If using Spring Security, test login, `SecurityContext` persistence, session fixation protection, and logout. Spring Security must work with the Spring Session-managed session; do not let a custom filter accidentally create a local session before Spring Session's filter.
 
-## 8. Transaction và quyền truy cập database
+## 8. Transactions and Database Permissions
 
-Spring Session JDBC thực hiện các thao tác đọc/ghi trên database. Database phải cho phép ứng dụng:
+Spring Session JDBC performs read/write operations on the database. The database must allow the application to:
 
-- Đọc metadata phiên và thuộc tính.
-- Tạo phiên mới.
-- Cập nhật thời gian truy cập và các thuộc tính.
-- Xóa phiên hết hạn hoặc bị logout.
-- Dọn dữ liệu phụ trợ theo schema và repository.
+- Read session metadata and attributes.
+- Create new sessions.
+- Update access timestamps and attributes.
+- Delete expired or logged-out sessions.
+- Clean up auxiliary data according to the schema and repository.
 
-Trong production, dùng tài khoản database có quyền tối thiểu cần thiết. Tài khoản migration có thể có quyền DDL để tạo bảng và chỉ mục; tài khoản runtime thường chỉ cần quyền DML trên các bảng Spring Session.
+In production, use a database account with the least required privileges. The migration account may hold DDL privileges to create tables and indexes; the runtime account typically only needs DML privileges on the Spring Session tables.
 
-Transaction manager cần trỏ tới đúng `DataSource` mà repository sử dụng. Nếu ứng dụng có nhiều database, đừng để repository session vô tình dùng nhầm transaction manager hoặc datasource nghiệp vụ. Việc cấu hình sai có thể khiến thao tác session không nằm trong transaction mong muốn hoặc kết nối đến database không có schema.
+The transaction manager must point to the same `DataSource` used by the repository. If the application has multiple databases, do not let the session repository accidentally use the wrong transaction manager or business datasource. Misconfiguration can cause session operations to run outside the intended transaction or connect to a database without the schema.
 
-Đặt connection pool đủ cho tải session cùng tải nghiệp vụ. Nếu mỗi request cần đọc và ghi session, connection pool quá nhỏ có thể làm tăng thời gian chờ và gây timeout. Theo dõi số connection đang sử dụng, thời gian lấy connection, độ trễ SQL và số lỗi database.
+Size the connection pool sufficiently for both session load and business load. If every request needs to read and write the session, an undersized connection pool can increase wait times and cause timeouts. Monitor active connections, connection acquisition time, SQL latency, and database error counts.
 
-## 9. Timeout, cleanup và chỉ mục
+## 9. Timeout, Cleanup, and Indexes
 
-Timeout session là thời gian không hoạt động tối đa, không phải thời gian sống tuyệt đối của tài khoản. Khi session hết hạn, repository phải xem nó là không còn hợp lệ và cơ chế cleanup có thể xóa bản ghi tương ứng.
+Session timeout is the maximum inactivity period, not an absolute account lifetime. Once a session expires, the repository must treat it as no longer valid, and the cleanup mechanism can delete the corresponding record.
 
-Spring Session JDBC thường lưu thời điểm hết hạn trong bảng session và có tác vụ dọn dữ liệu hết hạn theo lịch. Cấu hình cleanup cron có thể được đặt qua annotation hoặc Boot property tùy phiên bản. Việc cleanup chạy định kỳ có nghĩa bản ghi hết hạn có thể còn trong database một khoảng thời gian sau khi không còn được coi là phiên hợp lệ.
+Spring Session JDBC typically stores the expiration timestamp in the session table and has a scheduled task to clean up expired data. The cleanup cron schedule can be set via annotation or Boot property depending on version. Periodic cleanup means an expired record may remain in the database for some time after it is no longer considered a valid session.
 
-Không dùng việc “bản ghi vẫn còn trong bảng” làm bằng chứng phiên vẫn có hiệu lực. Request tải phiên phải được repository kiểm tra theo thời gian hết hạn và chính sách hiện tại.
+Do not use "the record still exists in the table" as proof that a session is still valid. Requests loading a session must be checked by the repository against expiration time and current policy.
 
-Schema chuẩn có các chỉ mục phục vụ truy vấn theo session ID, thời gian hết hạn và principal. Nếu thay schema, cần giữ các chỉ mục phù hợp với truy vấn repository. Thiếu index có thể làm truy vấn và cleanup chậm khi bảng lớn.
+The standard schema includes indexes for querying by session ID, expiration time, and principal. If you alter the schema, retain indexes matching the repository queries. Missing indexes can make lookups and cleanup slow as the table grows.
 
-## 10. Triển khai nhiều instance
+## 10. Multi-Instance Deployment
 
-Khi nhiều instance cùng dùng Spring Session JDBC:
+When multiple instances share Spring Session JDBC:
 
-- Tất cả node trỏ tới cùng database hoặc cụm database có semantics nhất quán phù hợp.
-- Schema, tên bảng, kiểu dữ liệu và chỉ mục phải giống nhau.
-- Timeout, cookie resolver và cấu hình session phải thống nhất.
-- Cùng dùng cách tuần tự hóa thuộc tính tương thích.
-- Các node cần dùng phiên bản Spring Session tương thích trong giai đoạn rolling deployment.
+- All nodes point to the same database or a database cluster with appropriate consistency semantics.
+- Schema, table names, data types, and indexes must match.
+- Timeouts, cookie resolvers, and session configurations must be uniform.
+- All instances must use compatible attribute serialization.
+- Nodes must run compatible Spring Session versions during rolling deployments.
 
-Không dùng sticky session như điều kiện để dữ liệu phiên tồn tại. Client có thể được định tuyến tới bất kỳ instance nào; repository chung là nơi giữ trạng thái. Sticky session có thể được dùng như tối ưu định tuyến, nhưng không thay thế yêu cầu chia sẻ dữ liệu.
+Do not rely on sticky sessions as a prerequisite for session data availability. Clients may be routed to any instance; the shared repository is where state lives. Sticky sessions can be used as a routing optimization, but do not replace shared data requirements.
 
-Khi nâng phiên bản ứng dụng hoặc schema, hãy triển khai migration theo thứ tự: chuẩn bị schema tương thích, triển khai các node có thể đọc dữ liệu hiện tại, chuyển traffic, theo dõi lỗi, rồi mới loại bỏ cấu trúc cũ. Nếu thay serializer hoặc class được lưu trong session, phải tính đến các phiên do node cũ tạo ra.
+When upgrading application versions or schemas, roll out migrations in order: prepare a compatible schema, deploy nodes capable of reading existing data, shift traffic, monitor errors, and only then remove old structures. If changing the serializer or classes stored in sessions, account for sessions created by older nodes.
 
-## 11. Kiểm thử cấu hình JDBC
+## 11. Testing JDBC Configuration
 
-Một bộ kiểm thử tối thiểu nên bao gồm:
+A minimal test suite should cover:
 
-1. Ứng dụng khởi động và kết nối được database.
-2. Schema có đầy đủ bảng, cột và index mà repository yêu cầu.
-3. Request tạo session và ghi một thuộc tính.
-4. Request tiếp theo gửi cookie session ID và đọc lại đúng thuộc tính.
-5. Request cập nhật hoặc xóa thuộc tính; thay đổi được lưu sau khi response hoàn tất.
-6. Session hết hạn theo timeout và không còn được chấp nhận.
-7. Logout xóa phiên ở repository và response xử lý cookie phù hợp.
-8. Hai instance dùng chung database có thể đọc cùng một session.
-9. Database tạm thời không khả dụng; ứng dụng xử lý lỗi theo chính sách đã thiết kế.
+1. Application starts up and connects to the database.
+2. Schema has all tables, columns, and indexes required by the repository.
+3. A request creates a session and writes an attribute.
+4. A subsequent request sends the session ID cookie and reads back the exact attribute.
+5. A request updates or removes an attribute; changes are persisted after the response completes.
+6. The session expires after timeout and is no longer accepted.
+7. Logout deletes the session in the repository and the response handles the cookie appropriately.
+8. Two instances sharing the same database can read the same session.
+9. Database temporarily unavailable; the application handles errors per the designed policy.
 
-Trong test, có thể dùng database container hoặc database tích hợp phù hợp. H2 hữu ích cho một số kiểm thử nhanh, nhưng không thay thế hoàn toàn kiểm thử trên cùng loại database production vì kiểu cột, SQL dialect, transaction và index có thể khác.
+In tests, you can use a database container or a suitable embedded database. H2 is useful for some fast tests, but does not fully replace testing against the same database engine used in production because column types, SQL dialects, transactions, and indexes may differ.
 
-Kiểm tra dữ liệu trực tiếp bằng SQL trong môi trường test:
+Inspect data directly with SQL in a test environment:
 
 ~~~sql
 SELECT PRIMARY_ID, SESSION_ID, CREATION_TIME,
@@ -309,41 +309,41 @@ SELECT PRIMARY_ID, SESSION_ID, CREATION_TIME,
 FROM SPRING_SESSION;
 ~~~
 
-Và thuộc tính:
+And attributes:
 
 ~~~sql
 SELECT SESSION_PRIMARY_ID, ATTRIBUTE_NAME
 FROM SPRING_SESSION_ATTRIBUTES;
 ~~~
 
-Tên bảng/cột trong ví dụ là schema phổ biến. Hãy đối chiếu schema script đúng database và phiên bản Spring Session. Không truy vấn hoặc xuất `ATTRIBUTE_BYTES` ở production nếu không có lý do vận hành được phê duyệt; trường này có thể chứa dữ liệu nhạy cảm đã tuần tự hóa.
+Table/column names in these examples reflect the common schema. Verify against the schema script for your exact database and Spring Session version. Do not query or export `ATTRIBUTE_BYTES` in production without an approved operational reason; this field may contain sensitive serialized data.
 
-## 12. Các lỗi thường gặp
+## 12. Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Ứng dụng không tạo được repository JDBC | Thiếu `spring-session-jdbc`, `DataSource` hoặc cấu hình store | Kiểm tra dependency, datasource và điều kiện auto-configuration |
-| Lỗi thiếu bảng khi request tạo session | Schema chưa được khởi tạo hoặc migration chưa chạy | Tạo schema đúng database trước khi nhận traffic |
-| Boot chọn Redis thay vì JDBC | Có nhiều store và chưa chọn rõ repository | Đặt store type nếu phiên bản hỗ trợ; kiểm tra repository bean thực tế |
-| Controller thấy session nhưng filter khác không thấy | Filter chạy trước `SessionRepositoryFilter` | Sửa thứ tự filter và kiểm thử integration |
-| Instance A đọc được nhưng instance B không | Node dùng datasource, schema, serializer hoặc cookie khác nhau | Đồng bộ cấu hình giữa các instance |
-| Bảng session tăng kích thước liên tục | Cleanup không chạy, timeout quá dài hoặc index/SQL cleanup lỗi | Kiểm tra cleanup schedule, log SQL, index và timeout |
-| Khởi động production gặp lỗi DDL | Tài khoản runtime không có quyền tạo bảng hoặc schema chưa được migration | Dùng migration riêng và đặt initialize-schema phù hợp |
-| Request chậm khi tải cao | Connection pool nhỏ hoặc truy vấn session thiếu index | Đo pool, SQL latency và kiểm tra schema/index |
+| Application fails to create JDBC repository | Missing `spring-session-jdbc`, `DataSource`, or store config | Check dependencies, datasource, and auto-configuration conditions |
+| Missing table error when request creates session | Schema not initialized or migration not run | Create the database-appropriate schema before receiving traffic |
+| Boot chooses Redis instead of JDBC | Multiple stores present and repository not explicitly chosen | Set store type if supported by version; inspect actual repository bean |
+| Controller sees session but another filter does not | Filter runs before `SessionRepositoryFilter` | Fix filter order and run integration tests |
+| Instance A can read it but Instance B cannot | Nodes use different datasources, schemas, serializers, or cookies | Synchronize configuration across instances |
+| Session table grows continuously | Cleanup not running, timeout too long, or cleanup SQL/index error | Check cleanup schedule, SQL logs, indexes, and timeout |
+| Production startup fails on DDL | Runtime account lacks table-creation permissions or schema not migrated | Use separate migrations and set `initialize-schema` appropriately |
+| Slow requests under high load | Small connection pool or session queries missing indexes | Measure pool usage, SQL latency, and check schema/indexes |
 
-## 13. Checklist trước khi đưa JDBC session vào production
+## 13. Pre-Production Checklist for JDBC Sessions
 
-- [ ] Ứng dụng là Servlet/MVC và dùng `HttpSession`.
-- [ ] Có `spring-session-jdbc`, JDBC starter và driver phù hợp.
-- [ ] Đã chọn Boot auto-configuration hoặc cấu hình annotation tường minh.
-- [ ] `DataSource` và transaction manager trỏ đúng database.
-- [ ] Schema đúng vendor, tên bảng và index đã được tạo trước khi nhận traffic.
-- [ ] Production dùng Flyway/Liquibase hoặc quy trình migration được kiểm soát.
-- [ ] Timeout và cleanup schedule phù hợp chính sách.
-- [ ] Tất cả instance dùng cùng schema, serializer, cookie và timeout.
-- [ ] Filter order tương thích với Spring Security và filter tùy chỉnh.
-- [ ] Đã kiểm thử tạo, đọc, cập nhật, xóa và hết hạn session.
-- [ ] Đã kiểm thử nhiều instance và lỗi kết nối database.
-- [ ] Database credentials và dữ liệu thuộc tính session được bảo vệ.
+- [ ] Application is Servlet/MVC and uses `HttpSession`.
+- [ ] `spring-session-jdbc`, JDBC starter, and appropriate driver are present.
+- [ ] Either Boot auto-configuration or explicit annotation configuration is chosen.
+- [ ] `DataSource` and transaction manager point to the right database.
+- [ ] Vendor-specific schema, table names, and indexes are created before receiving traffic.
+- [ ] Production uses Flyway/Liquibase or a controlled migration process.
+- [ ] Timeout and cleanup schedule align with policy.
+- [ ] All instances share the same schema, serializer, cookies, and timeout.
+- [ ] Filter order is compatible with Spring Security and custom filters.
+- [ ] Creating, reading, updating, deleting, and expiring sessions have been tested.
+- [ ] Multiple instances and database connection errors have been tested.
+- [ ] Database credentials and session attribute data are protected.
 
-`@EnableJdbcHttpSession` cung cấp cách cấu hình Spring Session JDBC tường minh cho ứng dụng Servlet; Spring Boot auto-configuration giúp cấu hình repository từ dependency, `DataSource` và các property `spring.session`. Dù chọn cách nào, ứng dụng vẫn cần schema đúng database, filter chạy đúng thứ tự, timeout và cleanup được kiểm soát, cùng integration test chứng minh phiên được chia sẻ giữa các instance. Với dự án Boot thông thường, auto-configuration thường giảm cấu hình thủ công; annotation phù hợp khi dự án chủ động quản lý Spring Session bằng Java configuration.
+`@EnableJdbcHttpSession` provides an explicit way to configure Spring Session JDBC for Servlet applications; Spring Boot auto-configuration configures the repository from dependencies, a `DataSource`, and `spring.session` properties. Whichever approach you choose, the application still requires the database-appropriate schema, proper filter ordering, controlled timeouts and cleanup, and integration tests proving sessions are shared across instances. For standard Boot projects, auto-configuration usually reduces manual configuration; the annotation fits when the project actively manages Spring Session via Java configuration.

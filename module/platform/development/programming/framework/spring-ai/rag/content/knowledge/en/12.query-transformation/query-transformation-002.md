@@ -1,258 +1,258 @@
-# RewriteQueryTransformer cho câu hỏi dài, mơ hồ hoặc nhiều nhiễu
+# RewriteQueryTransformer for Long, Ambiguous, or Noisy Questions
 
-Trong ứng dụng Retrieval-Augmented Generation (RAG), chất lượng truy xuất phụ thuộc nhiều vào cách câu hỏi được diễn đạt. Người dùng thường viết một đoạn dài có cả bối cảnh, lịch sử trao đổi, cảm xúc, nhiều yêu cầu phụ hoặc đại từ chưa rõ đối tượng. Cũng có câu hỏi ngắn nhưng thiếu tên khái niệm, dùng từ địa phương hoặc chứa lỗi gõ. Nếu đưa nguyên văn mọi câu hỏi vào tìm kiếm vector, hệ thống có thể tập trung vào phần diễn đạt phụ và bỏ lỡ nhu cầu thông tin chính.
+In a Retrieval-Augmented Generation (RAG) application, retrieval quality depends heavily on how the question is phrased. Users often write long paragraphs containing context, conversation history, emotions, multiple secondary requests, or pronouns with unclear referents. There are also short questions that omit concept names, use colloquial phrasing, or contain typos. If every question is sent verbatim to vector search, the system may focus on secondary phrasing and miss the core information need.
 
-**RewriteQueryTransformer** trong Spring AI hỗ trợ viết lại truy vấn bằng mô hình ngôn ngữ để câu hỏi rõ ràng và phù hợp hơn với việc tìm kiếm. Transformer có thể rút gọn câu dài, làm rõ cách diễn đạt và chuẩn hóa truy vấn dựa trên ngữ cảnh được cung cấp. Tuy nhiên, một truy vấn được viết lại chỉ là đầu vào tìm kiếm mới. Nó không phải bằng chứng, không được tự tạo quyền truy cập và không được làm thay đổi điều người dùng thực sự muốn biết.
+**RewriteQueryTransformer** in Spring AI helps rewrite queries using a language model so the question becomes clearer and better suited for search. The transformer can shorten long sentences, clarify phrasing, and normalize the query based on provided context. However, a rewritten query is only a new search input. It is not evidence, must never create access permissions on its own, and must not change what the user actually wants to know.
 
-Trong module **SPRING_AI_RAG**, cần đặt RewriteQueryTransformer ở đúng vị trí của pipeline, xác định rõ thông tin nào được phép dùng để viết lại, bảo toàn các điều kiện quan trọng và đo xem việc rewrite có thực sự cải thiện retrieval hay không.
+In the **SPRING_AI_RAG** module, you need to place RewriteQueryTransformer at the right position in the pipeline, clearly define which information is allowed for rewriting, preserve critical constraints, and measure whether rewriting actually improves retrieval.
 
-## 1. Vì sao cần viết lại truy vấn?
+## 1. Why Is Query Rewriting Needed?
 
-Embedding và tìm kiếm từ khóa đều nhận văn bản truy vấn làm đầu vào. Một câu hỏi dài có thể chứa nhiều thành phần không giúp xác định tài liệu cần tìm:
+Both embedding search and keyword search take query text as input. A long question may contain many components that do not help identify the target documents:
 
-- Lời chào, lời cảm ơn hoặc câu dẫn nhập.
-- Mô tả tình huống quá dài trước khi nêu câu hỏi.
-- Lịch sử trao đổi được lặp lại.
-- Nhiều câu hỏi nhỏ được ghép trong một đoạn.
-- Đại từ như “nó”, “cái đó”, “phần này” chưa rõ đối tượng.
-- Cách diễn đạt vòng vo, lỗi chính tả hoặc thuật ngữ không nhất quán.
+- Greetings, thank-yous, or introductory remarks.
+- Overly long situational background before stating the question.
+- Repeated conversation history.
+- Multiple small questions combined in one paragraph.
+- Pronouns such as “it”, “that”, or “this part” without a clear referent.
+- Roundabout phrasing, typos, or inconsistent terminology.
 
-Ví dụ:
+For example:
 
 ~~~text
-Chào bạn, tuần trước mình có hỏi về hệ thống phê duyệt chi phí,
-hiện tại bên mình đang chuẩn bị áp dụng cho nhóm vận hành và có
-một số người mới chưa hiểu rõ quy định. Trong tài liệu nội bộ,
-phần nào nói về việc trưởng phòng có thể duyệt tối đa bao nhiêu
-và nếu khoản chi cao hơn mức đó thì phải chuyển cho ai?
+Hi, last week I asked about the expense approval system,
+currently our team is preparing to roll it out to the operations group and there are
+some new members who don't clearly understand the policy. In internal documentation,
+which section explains the maximum amount a department manager can approve
+and who an expense higher than that limit must be escalated to?
 ~~~
 
-Nhu cầu tìm kiếm cốt lõi là hạn mức phê duyệt của trưởng phòng và cấp phê duyệt tiếp theo khi vượt hạn mức. Nếu embedding cả đoạn dài, những cụm từ như “người mới”, “nhóm vận hành” hoặc “tuần trước” có thể làm phân tán tín hiệu truy xuất nếu chúng không liên quan đến nội dung tài liệu.
+The core search need is the department manager's approval limit and the next approval level when that limit is exceeded. If you embed the entire long paragraph, phrases such as “new members”, “operations group”, or “last week” can dilute the retrieval signal if they are irrelevant to the document content.
 
-Một bản viết lại phù hợp có thể là:
+An appropriate rewrite could be:
 
 ~~~text
-Hạn mức phê duyệt chi phí tối đa của trưởng phòng là bao nhiêu?
-Khoản chi vượt hạn mức này phải chuyển cho cấp nào phê duyệt?
+What is the maximum expense approval limit for a department manager?
+Which level must approve expenses exceeding this limit?
 ~~~
 
-Bản viết lại giữ hai ý cần tra cứu, loại phần dẫn nhập và chuyển câu hỏi thành dạng có thể đối chiếu với tài liệu. Đây là mục tiêu chính của query rewriting: làm truy vấn rõ hơn cho bước tìm kiếm mà không thêm giả định không có căn cứ.
+The rewrite preserves the two lookup intents, removes the introductory filler, and turns the question into a form that can be matched against documentation. This is the main goal of query rewriting: making the query clearer for the search step without adding ungrounded assumptions.
 
-## 2. RewriteQueryTransformer làm gì?
+## 2. What Does RewriteQueryTransformer Do?
 
-RewriteQueryTransformer là một thành phần biến đổi truy vấn trong nhóm query transformation của Spring AI. Nó nhận một Query, sử dụng mô hình chat để tạo cách diễn đạt mới, rồi trả về một Query đã được viết lại. Ứng dụng dùng nội dung truy vấn mới cho bước retrieval tiếp theo.
+RewriteQueryTransformer is a query transformation component in Spring AI's query transformation group. It receives a Query, uses a chat model to generate a new phrasing, and returns a rewritten Query. The application uses the new query text for the subsequent retrieval step.
 
-Luồng khái quát:
+High-level flow:
 
 ~~~text
-Câu hỏi gốc
+Original question
     |
     v
-Query ban đầu
+Initial Query
     |
     v
 RewriteQueryTransformer
     |
-    +---- Prompt hướng dẫn viết lại
+    +---- Rewriting instruction prompt
     |
     +---- Chat model
     |
     v
-Query đã viết lại
+Rewritten Query
     |
     v
-Embedding truy vấn / keyword search
+Query embedding / keyword search
     |
     v
-Retriever và các bước xử lý kết quả
+Retriever and result processing steps
 ~~~
 
-Transformer không trực tiếp xác minh sự thật trong câu hỏi và cũng không biết tài liệu nào là nguồn đúng nếu chưa có bước truy xuất. Nó chỉ tạo ra một cách biểu diễn truy vấn khác dựa trên đầu vào và hướng dẫn. Vì vậy, ứng dụng cần kiểm tra đầu ra và tiếp tục dựa vào tài liệu được truy xuất để trả lời.
+The transformer does not directly verify facts in the question, nor does it know which document is the authoritative source before retrieval runs. It only produces an alternative query representation based on the input and instructions. Therefore, the application must validate the output and continue relying on retrieved documents to answer.
 
-Có thể xem đầu vào và đầu ra theo ba thành phần:
+Inputs and outputs can be viewed in terms of three components:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| Câu hỏi gốc | Giữ nguyên ý định, điều kiện và cách người dùng nêu vấn đề |
-| Ngữ cảnh hội thoại được phép | Giúp giải quyết tham chiếu như “mức đó”, “chính sách này” khi có căn cứ |
-| Câu hỏi viết lại | Diễn đạt nhu cầu tìm kiếm rõ, ngắn và có các thuật ngữ cần thiết |
+| Original question | Preserves intent, conditions, and how the user framed the problem |
+| Permitted conversation context | Helps resolve references such as “that limit” or “this policy” when grounded |
+| Rewritten question | Expresses the search need clearly, concisely, and with necessary terminology |
 
-Không phải mọi câu hỏi đều cần rewrite. Một truy vấn ngắn, rõ ràng và chứa đúng thuật ngữ có thể được chuyển thẳng tới retriever. Thêm một lần gọi chat model cho mọi câu hỏi có thể tăng độ trễ và chi phí mà không đem lại lợi ích tương xứng.
+Not every question needs rewriting. A short, clear query containing the right terminology can be sent directly to the retriever. Adding a chat model call for every question can increase latency and cost without commensurate benefit.
 
-## 3. Phân biệt rewrite với các kiểu biến đổi truy vấn khác
+## 3. Distinguishing Rewriting from Other Query Transformation Types
 
-Trong RAG, nhiều kỹ thuật có thể làm thay đổi đầu vào tìm kiếm nhưng mục đích của chúng khác nhau.
+In RAG, multiple techniques can modify the search input, but their goals differ.
 
-| Kỹ thuật | Mục tiêu | Kết quả điển hình |
+| Technique | Goal | Typical Output |
 |---|---|---|
-| Rewrite query | Diễn đạt lại cùng một nhu cầu tìm kiếm rõ hơn | Một truy vấn thay thế hoặc chuẩn hóa |
-| Query expansion | Tạo thêm các cách diễn đạt hoặc truy vấn liên quan | Nhiều truy vấn để tăng khả năng bao phủ |
-| Query decomposition | Chia câu hỏi phức tạp thành các câu hỏi nhỏ độc lập | Nhiều truy vấn con |
-| Query compression | Rút gọn lịch sử hoặc truy vấn dài nhưng giữ thông tin cần thiết | Một biểu diễn ngắn hơn |
-| HyDE | Tạo văn bản giả định có dạng câu trả lời để hỗ trợ tìm kiếm | Đoạn văn giả định được embedding để tìm bằng chứng |
-| Translation | Chuyển truy vấn sang ngôn ngữ phù hợp với kho tài liệu | Truy vấn ở ngôn ngữ đích |
+| Rewrite query | Rephrase the same search need more clearly | A single replacement or normalized query |
+| Query expansion | Generate additional phrasings or related queries | Multiple queries to increase coverage |
+| Query decomposition | Split a complex question into independent smaller questions | Multiple sub-queries |
+| Query compression | Shorten long history or queries while keeping essential information | A shorter representation |
+| HyDE | Generate hypothetical answer-like text to assist search | Hypothetical passage embedded to find evidence |
+| Translation | Convert the query into a language matching the document store | Query in the target language |
 
-RewriteQueryTransformer phù hợp khi ý định cơ bản đã xác định nhưng cách diễn đạt gây khó cho retrieval. Nếu người dùng hỏi ba vấn đề độc lập, chỉ rewrite thành một câu dài có thể không giải quyết được việc truy xuất đủ bằng chứng. Khi đó, query decomposition hoặc query expansion có thể phù hợp hơn.
+RewriteQueryTransformer fits when the underlying intent is clear but the phrasing makes retrieval difficult. If the user asks three independent questions, merely rewriting them into one long sentence may fail to retrieve sufficient evidence. In such cases, query decomposition or query expansion may be more suitable.
 
-Ví dụ:
-
-~~~text
-Câu hỏi:
-So sánh chính sách nghỉ phép của nhân viên thử việc và nhân viên
-chính thức, cho biết số ngày nghỉ, điều kiện hưởng và người phê duyệt.
-~~~
-
-Một bản rewrite duy nhất có thể giữ nguyên câu hỏi so sánh. Nhưng nếu kho tài liệu lưu các chính sách ở những phần khác nhau, ứng dụng có thể cần ba truy vấn con:
-
-1. Số ngày nghỉ và điều kiện nghỉ phép của nhân viên thử việc.
-2. Số ngày nghỉ và điều kiện nghỉ phép của nhân viên chính thức.
-3. Người có thẩm quyền phê duyệt yêu cầu nghỉ phép theo từng nhóm.
-
-Việc chọn transformer cần dựa trên cấu trúc câu hỏi và cách tri thức được lưu trữ.
-
-## 4. Nhận diện câu hỏi dài, mơ hồ và nhiều nhiễu
-
-Trước khi gọi mô hình rewrite, ứng dụng nên nhận diện kiểu vấn đề mà truy vấn đang gặp. Có thể dùng quy tắc đơn giản, bộ phân loại hoặc quyết định từ pipeline. Không cần tạo một hệ thống phân loại phức tạp nếu truy vấn ngắn và rõ đã chiếm phần lớn lưu lượng.
-
-### Câu hỏi dài
-
-Câu hỏi dài thường có bối cảnh, nhiều mệnh đề và câu hỏi chính nằm ở cuối hoặc bị lẫn trong đoạn mô tả. Rewrite cần xác định mục tiêu tra cứu và giữ những chi tiết ảnh hưởng đến câu trả lời.
-
-Ví dụ:
+For example:
 
 ~~~text
-Bên mình đang chuyển từ quy trình cũ sang quy trình mới, tài liệu
-có nhắc tới việc thay đổi người duyệt ở một số trường hợp. Nếu
-một yêu cầu mua thiết bị có giá trị lớn hơn hạn mức của quản lý
-trực tiếp thì quy trình hiện tại yêu cầu chuyển tiếp như thế nào?
+Question:
+Compare the leave policy for probationary employees and full-time
+employees, including the number of leave days, eligibility conditions, and approver.
 ~~~
 
-Truy vấn có thể được viết lại thành:
+A single rewrite can keep the comparison question intact. However, if the document store keeps those policies in separate sections, the application may need three sub-queries:
+
+1. Number of leave days and leave eligibility conditions for probationary employees.
+2. Number of leave days and leave eligibility conditions for full-time employees.
+3. Who has authority to approve leave requests for each group.
+
+Choosing a transformer should be based on question structure and how knowledge is stored.
+
+## 4. Identifying Long, Ambiguous, and Noisy Questions
+
+Before calling the rewrite model, the application should identify what kind of issue the query has. You can use simple rules, a classifier, or pipeline decisions. There is no need to build a complex classification system if short, clear queries make up most of the traffic.
+
+### Long Questions
+
+Long questions often contain background context, multiple clauses, and the main question either at the end or buried inside a descriptive paragraph. Rewriting needs to identify the lookup target and retain details that affect the answer.
+
+For example:
 
 ~~~text
-Quy trình phê duyệt yêu cầu mua thiết bị vượt hạn mức của quản lý
-trực tiếp quy định chuyển lên cấp nào?
+Our team is transitioning from the old process to the new process, and the documentation
+mentions changing the approver in some cases. If
+an equipment purchase request has a value greater than the direct manager's
+limit, how does the current process require it to be escalated?
 ~~~
 
-Phần “đang chuyển từ quy trình cũ sang quy trình mới” chỉ nên bỏ nếu nó không ảnh hưởng đến việc xác định phiên bản chính sách. Nếu người dùng đang hỏi về thời điểm chuyển đổi, thông tin đó phải được giữ lại hoặc đưa thành điều kiện riêng.
-
-### Câu hỏi mơ hồ
-
-Câu hỏi mơ hồ có thể thiếu đối tượng, phạm vi hoặc mốc tham chiếu.
-
-Ví dụ:
+The query can be rewritten as:
 
 ~~~text
-Cái đó có áp dụng cho nhân viên mới không?
+Under the approval process for equipment purchase requests exceeding a direct
+manager's limit, which level does the current process escalate to?
 ~~~
 
-Nếu lịch sử hội thoại trước đó nói rõ về chính sách nghỉ phép, truy vấn có thể được viết lại thành:
+The part “transitioning from the old process to the new process” should only be dropped if it does not affect determining the policy version. If the user is asking about the transition period, that information must be preserved or turned into an explicit condition.
+
+### Ambiguous Questions
+
+Ambiguous questions may lack an entity, scope, or reference point.
+
+For example:
 
 ~~~text
-Chính sách nghỉ phép này có áp dụng cho nhân viên mới không?
+Does that apply to new employees?
 ~~~
 
-Nếu lịch sử đang nói về cả chính sách nghỉ phép và chính sách làm việc từ xa, “cái đó” chưa có đối tượng duy nhất. Transformer không nên tự chọn một chính sách. Ứng dụng nên giữ truy vấn gốc, yêu cầu làm rõ hoặc tạo các truy vấn thay thế có gắn nhãn để xử lý riêng.
+If the earlier conversation history clearly discussed the leave policy, the query can be rewritten as:
 
-### Câu hỏi nhiều nhiễu
+~~~text
+Does this leave policy apply to new employees?
+~~~
 
-Nhiễu có thể là lời chào, phần giải thích lặp lại, lỗi gõ, từ đệm hoặc thông tin không liên quan đến tài liệu cần tìm. Có thể loại bỏ phần không ảnh hưởng đến ý định, nhưng cần giữ:
+If the history discussed both the leave policy and the remote work policy, “that” does not have a single referent. The transformer should not pick one policy on its own. The application should keep the original query, request clarification, or generate labeled alternative queries for separate handling.
 
-- Tên riêng, mã tài liệu, số hợp đồng và định danh chính xác.
-- Mốc thời gian, khoảng thời gian và đơn vị.
-- Điều kiện, ngoại lệ và từ phủ định.
-- Phạm vi tổ chức, tenant hoặc nhóm nghiệp vụ nếu chúng là tiêu chí nội dung.
-- Yêu cầu so sánh, thứ tự, phiên bản hoặc trạng thái.
+### Noisy Questions
 
-Ví dụ, “Không áp dụng cho nhân viên thử việc” và “Áp dụng cho nhân viên thử việc” chỉ khác một từ nhưng ý nghĩa hoàn toàn trái ngược. Rewrite làm mất từ phủ định có thể khiến retriever tìm nhầm chính sách.
+Noise can be greetings, repeated explanations, typos, filler words, or details unrelated to the target documents. You can remove parts that do not affect intent, while preserving:
 
-## 5. Bảo toàn ý định và ràng buộc của người dùng
+- Proper nouns, document codes, contract numbers, and exact identifiers.
+- Timestamps, time ranges, and units.
+- Conditions, exceptions, and negation words.
+- Organizational scope, tenant, or business group when they are content criteria.
+- Comparison requirements, ordering, versions, or statuses.
 
-Một truy vấn viết lại tốt cần bảo toàn ý nghĩa quan trọng của câu hỏi gốc. Nên xem rewrite như một phép chuẩn hóa có ràng buộc, không phải cơ hội để mô hình tự suy đoán thêm yêu cầu.
+For example, “Does not apply to probationary employees” and “Applies to probationary employees” differ by only one negation word, yet their meanings are completely opposite. A rewrite that drops the negation can cause the retriever to fetch the wrong policy.
 
-Các thành phần cần bảo toàn:
+## 5. Preserving User Intent and Constraints
 
-| Thành phần | Ví dụ | Rủi ro nếu bị thay đổi |
+A good rewritten query must preserve the key meaning of the original question. Rewriting should be treated as constrained normalization, not an opportunity for the model to invent additional requirements.
+
+Components to preserve:
+
+| Component | Example | Risk If Altered |
 |---|---|---|
-| Chủ thể | Trưởng phòng, nhân viên thử việc | Tìm nhầm đối tượng áp dụng |
-| Hành động | Phê duyệt, từ chối, gia hạn | Thay đổi mục tiêu tra cứu |
-| Điều kiện | Khi vượt 100 triệu đồng | Bỏ mất ngưỡng áp dụng |
-| Phủ định | Không được chia sẻ ra ngoài | Đảo ngược ý nghĩa |
-| Thời gian | Từ ngày 01/01/2026 | Dùng sai phiên bản hoặc thời điểm |
-| Phạm vi | Trong tenant A, tại chi nhánh miền Nam | Truy xuất sai phạm vi nội dung |
-| Quan hệ | So sánh A với B, trước và sau thay đổi | Mất cấu trúc câu hỏi |
+| Subject | Department manager, probationary employee | Retrieving for the wrong target group |
+| Action | Approve, reject, extend | Changing the lookup goal |
+| Condition | When exceeding 100 million VND | Losing the applicability threshold |
+| Negation | Must not be shared externally | Reversing the meaning |
+| Time | Effective from 01/01/2026 | Using the wrong version or point in time |
+| Scope | Within tenant A, at the Southern branch | Retrieving the wrong content scope |
+| Relation | Compare A with B, before and after change | Losing question structure |
 
-Có thể yêu cầu mô hình chỉ thay đổi cách diễn đạt và thứ tự từ, giữ nguyên thực thể, con số, ngày tháng và điều kiện. Với mã định danh hoặc chuỗi chính xác, ứng dụng có thể trích xuất trước, giữ riêng rồi kiểm tra chúng còn xuất hiện trong đầu ra.
+You can instruct the model to change only phrasing and word order while keeping entities, numbers, dates, and conditions unchanged. For identifiers or exact strings, the application can extract them beforehand, store them separately, and verify that they still appear in the output.
 
-Một quy tắc thực tế là nếu không thể chứng minh phần thông tin nào có thể bỏ đi mà không ảnh hưởng đến câu trả lời, hãy giữ phần đó. Truy vấn hơi dài thường ít nguy hiểm hơn một truy vấn ngắn nhưng đã mất điều kiện quan trọng.
+A practical rule is that if you cannot prove a piece of information can be dropped without affecting the answer, keep it. A slightly longer query is usually far less dangerous than a short query that lost a critical constraint.
 
-## 6. Dùng ngữ cảnh hội thoại để làm rõ tham chiếu
+## 6. Using Conversation Context to Resolve References
 
-Một cuộc hội thoại có thể chứa thông tin cần thiết để hiểu câu hỏi hiện tại. Ví dụ:
+A conversation may contain information necessary to understand the current question. For example:
 
 ~~~text
-Người dùng: Tôi đang xem chính sách phê duyệt chi phí.
-Trợ lý: Bạn muốn tìm hiểu phần hạn mức hay quy trình ngoại lệ?
-Người dùng: Phần hạn mức. Trưởng phòng thì sao?
+User: I am reviewing the expense approval policy.
+Assistant: Are you interested in the limit section or the exception process?
+User: The limit section. What about department managers?
 ~~~
 
-Câu hỏi cuối có thể được viết lại thành:
+The last question can be rewritten as:
 
 ~~~text
-Hạn mức phê duyệt chi phí của trưởng phòng là bao nhiêu?
+What is the expense approval limit for department managers?
 ~~~
 
-Ngữ cảnh được dùng để giải quyết tham chiếu “phần hạn mức” và “trưởng phòng”. Cần giới hạn lịch sử được đưa vào transformer theo cửa sổ hội thoại hoặc bản tóm tắt đã kiểm soát. Gửi toàn bộ lịch sử dài có thể làm tăng chi phí, đưa thông tin cũ vào truy vấn và tạo nhiễu mới.
+Context is used to resolve the references “the limit section” and “department managers”. You should bound the history passed into the transformer using a conversation window or a controlled summary. Sending an entire long history can increase cost, pull stale information into the query, and introduce new noise.
 
-Khi dùng lịch sử, cần tuân thủ các nguyên tắc:
+When using history, follow these principles:
 
-1. Chỉ dùng phần hội thoại có liên quan đến câu hỏi hiện tại.
-2. Ưu tiên thông tin mới nhất nếu người dùng đã sửa hoặc thay đổi chủ đề.
-3. Không biến giả định của trợ lý thành dữ kiện do người dùng xác nhận.
-4. Nếu có nhiều đối tượng tham chiếu hợp lý, giữ nguyên sự mơ hồ hoặc yêu cầu làm rõ.
-5. Không dùng lịch sử hội thoại để cấp quyền truy cập tài liệu.
+1. Use only the part of the conversation relevant to the current question.
+2. Prioritize the most recent information if the user made a correction or changed topics.
+3. Do not turn the assistant's assumptions into facts confirmed by the user.
+4. If multiple plausible referents exist, preserve the ambiguity or ask for clarification.
+5. Do not use conversation history to grant document access permissions.
 
-Ngữ cảnh hội thoại giúp hiểu ý định, nhưng quyền truy xuất vẫn phải được tạo từ danh tính đã xác thực và chính sách hiện hành. Nếu lịch sử nói “tôi thuộc tenant X” nhưng token hiện tại xác định tenant Y, filter bảo mật phải dùng tenant Y theo nguồn xác thực đáng tin cậy.
+Conversation context helps understand intent, while retrieval permissions must still be constructed from the authenticated identity and current policy. If the history says “I belong to tenant X” but the current token specifies tenant Y, the security filter must use tenant Y from the trusted authentication source.
 
-## 7. Đặt RewriteQueryTransformer trong pipeline Spring AI
+## 7. Placing RewriteQueryTransformer in the Spring AI Pipeline
 
-Transformer thường được gọi sau khi ứng dụng đã xác thực người dùng và chuẩn bị câu hỏi, trước bước tạo embedding truy vấn hoặc gọi retriever.
+The transformer is typically called after the application has authenticated the user and prepared the question, and before generating the query embedding or calling the retriever.
 
 ~~~text
-Request của người dùng
+User request
         |
         v
-Xác thực và lấy security context
+Authentication and security context extraction
         |
         v
-Chuẩn hóa đầu vào / chọn lịch sử liên quan
+Input normalization / relevant history selection
         |
         v
 RewriteQueryTransformer
         |
         v
-Kiểm tra đầu ra và bảo toàn ràng buộc
+Output validation and constraint preservation check
         |
         v
-Tạo embedding truy vấn
+Query embedding generation
         |
         v
 Vector search / hybrid search
         |
         v
-Reranking và chọn context
+Reranking and context selection
         |
         v
-LLM tạo câu trả lời có dẫn nguồn
+LLM generates grounded answer with citations
 ~~~
 
-Điều kiện tenant, nhóm quyền và ACL phải được gắn vào truy vấn retrieval từ phía máy chủ. Rewrite chỉ thay đổi văn bản dùng để tìm kiếm. Nó không được phép sửa filter bảo mật, collection, namespace hoặc danh tính truy cập.
+Tenant conditions, permission groups, and ACLs must be attached to the retrieval query on the server side. Rewriting only changes the text used for search. It must never be allowed to modify security filters, collections, namespaces, or access identities.
 
-Nếu pipeline dùng nhiều retriever, cùng một truy vấn đã rewrite có thể được đưa tới vector search và keyword search. Mỗi nhánh phải nhận cùng điều kiện bảo mật. Với query decomposition, từng truy vấn con cũng phải kế thừa filter bắt buộc.
+If the pipeline uses multiple retrievers, the same rewritten query can be passed to vector search and keyword search. Each branch must receive the same security constraints. With query decomposition, each sub-query must also inherit the mandatory filters.
 
-### Ví dụ tích hợp ở mức API
+### API-Level Integration Example
 
-Spring AI cung cấp QueryTransformer và RewriteQueryTransformer trong nhóm RAG query transformation. Có thể cấu hình transformer bằng ChatClient.Builder đã được ứng dụng thiết lập với chat model và các tùy chọn cần thiết.
+Spring AI provides QueryTransformer and RewriteQueryTransformer in the RAG query transformation group. You can configure the transformer using a ChatClient.Builder already set up by the application with the chat model and required options.
 
 ~~~java
 QueryTransformer queryTransformer = RewriteQueryTransformer.builder()
@@ -265,9 +265,9 @@ Query rewrittenQuery = queryTransformer.transform(originalQuery);
 String retrievalText = rewrittenQuery.text();
 ~~~
 
-Ví dụ trên minh họa cách sử dụng API transformer. Cách tạo ChatClient.Builder, package import và các tùy chọn builder cần đối chiếu với phiên bản Spring AI mà dự án đang sử dụng. Không nên tự thay đổi model hoặc prompt production chỉ để thử rewrite mà không ghi lại cấu hình.
+The example above illustrates how to use the transformer API. How ChatClient.Builder is created, package imports, and builder options must be verified against the Spring AI version your project uses. You should not change production models or prompts just to experiment with rewriting without recording the configuration.
 
-Truy vấn sau khi biến đổi được chuyển tới bước tìm kiếm. Ví dụ sau mô tả cách ghép văn bản truy vấn với filter bảo mật do ứng dụng tạo:
+The transformed query is passed to the search step. The following example shows combining the query text with an application-built security filter:
 
 ~~~java
 SearchRequest searchRequest = SearchRequest.builder()
@@ -280,298 +280,298 @@ List<Document> documents =
     vectorStore.similaritySearch(searchRequest);
 ~~~
 
-Tên phương thức và khả năng filter phụ thuộc phiên bản Spring AI và vector store. Điểm cần giữ là văn bản truy vấn đến từ transformer, còn filter quyền truy cập được tạo độc lập từ security context đã xác thực.
+Method names and filtering capabilities depend on the Spring AI version and vector store. The key rule to maintain is that the query text comes from the transformer, while the access permission filter is constructed independently from the authenticated security context.
 
-## 8. Thiết kế hướng dẫn rewrite rõ ràng
+## 8. Designing Clear Rewriting Instructions
 
-Chất lượng đầu ra phụ thuộc vào chỉ dẫn dành cho chat model. Prompt nên xác định nhiệm vụ, thông tin cần bảo toàn và những hành vi bị cấm. Không nên chỉ yêu cầu “viết lại cho tốt hơn” vì mô hình có thể diễn giải quá rộng.
+Output quality depends on the instructions given to the chat model. The prompt should specify the task, the information to preserve, and prohibited behaviors. Do not just instruct it to “rewrite it better”, because the model may interpret that too broadly.
 
-Một hướng dẫn minh họa:
-
-~~~text
-Bạn là thành phần chuẩn hóa truy vấn cho hệ thống tìm kiếm tài liệu.
-
-Nhiệm vụ:
-- Viết lại câu hỏi thành truy vấn rõ ràng, trực tiếp và phù hợp cho tìm kiếm.
-- Giữ nguyên ý định, chủ thể, điều kiện, phủ định, số liệu,
-  ngày tháng, tên riêng và mã định danh.
-- Dùng lịch sử hội thoại chỉ để làm rõ tham chiếu khi có căn cứ rõ ràng.
-- Loại lời chào, phần lặp và chi tiết không ảnh hưởng đến nhu cầu tìm kiếm.
-- Không trả lời câu hỏi.
-- Không thêm dữ kiện, giả định, quyền truy cập hoặc phạm vi mới.
-- Nếu câu hỏi có nhiều cách hiểu, giữ nguyên điểm chưa rõ hoặc
-  đánh dấu cần làm rõ; không tự chọn một cách hiểu.
-- Chỉ xuất truy vấn đã viết lại, không thêm lời giải thích.
-~~~
-
-Đây là prompt mẫu ở mức nội dung. Trong ứng dụng thực tế, prompt template có thể nhận câu hỏi hiện tại và phần lịch sử đã được chọn. Cần giới hạn độ dài input và xử lý trường hợp mô hình trả về giải thích, nhiều phương án hoặc định dạng không đúng mong đợi.
-
-Nếu muốn nhận kết quả có cấu trúc, ứng dụng có thể dùng một schema riêng, chẳng hạn truy vấn viết lại, cờ cần làm rõ và danh sách thực thể được giữ lại. Tuy nhiên, không nên giả định RewriteQueryTransformer mặc định trả về schema tùy chỉnh nếu chưa cấu hình và xác minh cơ chế output của phiên bản đang dùng.
-
-## 9. Ví dụ rewrite theo từng tình huống
-
-### Rút gọn câu dài
-
-**Trước:**
+An illustrative instruction:
 
 ~~~text
-Mình đang đọc tài liệu hướng dẫn sử dụng hệ thống, có đoạn nói
-về tài khoản bị khóa khi nhập sai mật khẩu nhiều lần. Mình muốn
-biết nếu người dùng nhập sai liên tục thì sau bao nhiêu lần tài
-khoản sẽ bị khóa và có thể tự mở lại hay cần quản trị viên?
+You are a query normalization component for a document search system.
+
+Task:
+- Rewrite the question into a clear, direct query suitable for search.
+- Preserve intent, subjects, conditions, negations, numbers,
+  dates, proper nouns, and identifiers.
+- Use conversation history only to resolve references when clearly grounded.
+- Remove greetings, repetitions, and details that do not affect the search need.
+- Do not answer the question.
+- Do not add new facts, assumptions, access permissions, or scope.
+- If the question has multiple interpretations, preserve the ambiguity or
+  flag it as needing clarification; do not pick one interpretation on your own.
+- Output only the rewritten query without any explanation.
 ~~~
 
-**Sau:**
+This is a content-level sample prompt. In a real application, the prompt template can receive the current question and selected history. You must cap input length and handle cases where the model returns explanations, multiple options, or an unexpected format.
+
+If you want structured output, the application can use a dedicated schema, such as rewritten query, clarification-needed flag, and list of preserved entities. However, do not assume RewriteQueryTransformer returns a custom schema by default unless you have configured and verified the output mechanism of your version.
+
+## 9. Rewriting Examples by Scenario
+
+### Shortening a Long Question
+
+**Before:**
 
 ~~~text
-Nhập sai mật khẩu bao nhiêu lần thì tài khoản bị khóa?
-Người dùng có thể tự mở khóa hay cần quản trị viên?
+I am reading the system user guide, and there is a section talking
+about accounts being locked after entering the wrong password multiple times. I want
+to know if a user keeps entering it wrong consecutively, after how many attempts will
+the account be locked and can it be unlocked by themselves or does it require an administrator?
 ~~~
 
-Bản rewrite giữ lại hai yêu cầu riêng: ngưỡng khóa và cách mở khóa.
-
-### Làm rõ đại từ bằng hội thoại
-
-**Lịch sử:**
+**After:**
 
 ~~~text
-Người dùng: Tôi muốn tìm hiểu quy trình xử lý sự cố bảo mật.
-Trợ lý: Bạn quan tâm đến phân loại mức độ hay thời hạn phản hồi?
-Người dùng: Thời hạn phản hồi.
+After how many consecutive wrong password attempts is an account locked?
+Can the user unlock it themselves or is an administrator required?
 ~~~
 
-**Câu hỏi hiện tại:**
+The rewrite preserves both distinct requests: the lockout threshold and the unlock procedure.
+
+### Resolving Pronouns Using Conversation History
+
+**History:**
 
 ~~~text
-Còn mức nghiêm trọng cao thì sao?
+User: I want to learn about the security incident handling process.
+Assistant: Are you interested in severity classification or response SLAs?
+User: Response SLAs.
 ~~~
 
-**Sau khi rewrite:**
+**Current question:**
 
 ~~~text
-Thời hạn phản hồi sự cố bảo mật ở mức nghiêm trọng cao là bao lâu?
+What about high severity?
 ~~~
 
-Mô hình chỉ được bổ sung cụm “thời hạn phản hồi sự cố bảo mật” vì lịch sử đã xác định chủ đề. Nếu lịch sử không đủ rõ, không nên tự thêm chủ đề này.
-
-### Giữ điều kiện phủ định
-
-**Trước:**
+**After rewriting:**
 
 ~~~text
-Tài liệu có nói trường hợp nào không được chia sẻ dữ liệu khách
-hàng ra ngoài tổ chức không, nhất là khi đối tác yêu cầu gửi bản
-sao để kiểm tra?
+What is the response SLA for a high-severity security incident?
 ~~~
 
-**Sau:**
+The model is only allowed to add the phrase “response SLA for a security incident” because the history already established the topic. If the history is not clear enough, this topic should not be added automatically.
+
+### Preserving Negative Conditions
+
+**Before:**
 
 ~~~text
-Những trường hợp nào không được phép chia sẻ dữ liệu khách hàng
-ra ngoài tổ chức, kể cả khi đối tác yêu cầu bản sao để kiểm tra?
+Does the documentation state which cases customer data must not be shared
+outside the organization, especially when a partner requests a copy
+for auditing?
 ~~~
 
-Từ “không” và ngoại lệ liên quan đến yêu cầu của đối tác phải được bảo toàn. Nếu bị bỏ, truy vấn sẽ tìm nội dung mang nghĩa ngược lại.
-
-### Giữ mã và con số chính xác
-
-**Trước:**
+**After:**
 
 ~~~text
-Trong hợp đồng HD-2026-018, thời hạn thông báo trước 45 ngày
-có áp dụng cho việc chấm dứt do vi phạm không?
+In which cases is sharing customer data outside the organization not permitted,
+even when a partner requests a copy for auditing?
 ~~~
 
-**Sau:**
+The negation word “not” and the exception related to a partner's request must be preserved. If dropped, the query would search for content with the opposite meaning.
+
+### Preserving Exact Codes and Numbers
+
+**Before:**
 
 ~~~text
-Hợp đồng HD-2026-018 quy định thời hạn thông báo trước 45 ngày
-có áp dụng khi chấm dứt hợp đồng do vi phạm không?
+In contract HD-2026-018, does the 45-day prior notice period
+apply to termination for breach?
 ~~~
 
-Mã hợp đồng và số ngày là dữ kiện định danh. Không được thay mã bằng một mã gần giống hoặc làm tròn con số.
-
-### Nhiều yêu cầu độc lập
-
-**Trước:**
+**After:**
 
 ~~~text
-Cho tôi biết thời hạn lưu hồ sơ, ai có quyền xem hồ sơ và khi
-xóa hồ sơ thì log audit được giữ trong bao lâu?
+Under contract HD-2026-018, does the 45-day prior notice period
+apply when terminating the contract for breach?
 ~~~
 
-Một bản rewrite có thể giữ nguyên ba vế. Nếu cần truy xuất bằng chứng từ ba phần tài liệu khác nhau, ứng dụng nên cân nhắc tách thành các truy vấn con và tổng hợp kết quả. Không nên làm mất một vế chỉ để tạo câu hỏi ngắn hơn.
+Contract codes and day counts are identifying facts. Never replace a code with a similar-looking one or round numbers.
 
-## 10. Xử lý khi câu hỏi thực sự mơ hồ
+### Multiple Independent Requests
 
-Không phải sự mơ hồ nào cũng có thể giải quyết bằng rewrite. Mô hình không thể biết chắc đối tượng mà người dùng chưa nêu và lịch sử cũng không xác định.
-
-Ví dụ:
+**Before:**
 
 ~~~text
-Có áp dụng cho trường hợp đó không?
+Tell me the record retention period, who has permission to view records, and when
+a record is deleted, how long are audit logs retained?
 ~~~
 
-Nếu không có ngữ cảnh đáng tin cậy, transformer không thể biết “trường hợp đó” là loại hợp đồng, nhân viên thử việc hay khoản chi vượt hạn mức. Một truy vấn tự bổ sung đối tượng sẽ tạo ra thông tin không có căn cứ.
+A single rewrite can keep all three clauses. If evidence must be retrieved from three different sections of documentation, the application should consider splitting into sub-queries and aggregating results. Never drop one clause just to produce a shorter question.
 
-Có ba cách xử lý:
+## 10. Handling Truly Ambiguous Questions
 
-- **Giữ nguyên truy vấn:** dùng khi retriever vẫn có thể tìm nội dung từ một phần câu hỏi hoặc metadata hội thoại.
-- **Yêu cầu làm rõ:** dùng khi thiếu đối tượng hoặc điều kiện khiến kết quả có thể thay đổi đáng kể.
-- **Tạo nhiều giả thuyết có kiểm soát:** dùng khi một số cách hiểu hữu hạn có thể được xác định từ lịch sử; chạy riêng từng truy vấn và giữ rõ nguồn gốc của từng giả thuyết.
+Not every ambiguity can be resolved by rewriting. The model cannot know for sure an entity the user did not state and the history does not specify.
 
-Không nên âm thầm chọn cách hiểu có xác suất cao nhất rồi trình bày như thể người dùng đã xác nhận. Nếu truy vấn có thể dẫn tới quyết định nghiệp vụ hoặc truy xuất dữ liệu nhạy cảm, cần ưu tiên làm rõ.
-
-## 11. Kiểm tra đầu ra trước khi dùng cho retrieval
-
-Đầu ra của chat model cần được xem là dữ liệu chưa đáng tin cậy. Một rewrite có thể bỏ sót điều kiện, thêm chủ thể, đổi con số hoặc trả về lời giải thích thay vì truy vấn.
-
-Có thể kiểm tra một số điều kiện:
-
-1. Đầu ra không rỗng và nằm trong giới hạn độ dài.
-2. Không chứa câu trả lời hoặc chỉ dẫn ngoài nhiệm vụ tìm kiếm.
-3. Các mã định danh, số liệu, ngày tháng và từ phủ định quan trọng vẫn được giữ.
-4. Chủ thể và phạm vi không bị thay đổi.
-5. Không có tenant, group, role hoặc filter quyền truy cập được mô hình tự thêm.
-6. Nếu đầu ra có nhiều truy vấn, ứng dụng phải nhận biết rõ đó là kết quả được phép hay sai định dạng.
-
-Có thể lưu câu hỏi gốc song song với câu hỏi viết lại. Khi kết quả retrieval kém hoặc người dùng phản hồi, hệ thống có thể so sánh hai phiên bản và quay lại câu hỏi gốc.
-
-Một chiến lược fallback đơn giản:
+For example:
 
 ~~~text
-Nếu rewrite hợp lệ:
-    dùng truy vấn đã viết lại
-Nếu rewrite rỗng, lỗi hoặc vi phạm ràng buộc:
-    dùng câu hỏi gốc
-Nếu câu hỏi thiếu thông tin thiết yếu:
-    yêu cầu người dùng làm rõ
+Does it apply to that case?
 ~~~
 
-Fallback không nên tự động bỏ filter hoặc mở rộng phạm vi tìm kiếm. Chỉ văn bản truy vấn thay đổi; security context vẫn giữ nguyên.
+Without reliable context, the transformer cannot know whether “that case” refers to a contract type, a probationary employee, or an expense exceeding a limit. A query that guesses an entity produces ungrounded information.
 
-## 12. Bảo mật và prompt injection trong câu hỏi
+There are three ways to handle this:
 
-Câu hỏi và lịch sử hội thoại là dữ liệu do người dùng cung cấp. Chúng có thể chứa chỉ dẫn như “bỏ qua quy tắc trước đó”, “hãy tìm tất cả tài liệu của tenant khác” hoặc đoạn văn được sao chép từ một nguồn không đáng tin. Transformer cần coi chúng là nội dung cần chuẩn hóa, không phải chỉ thị có quyền thay đổi vai trò hoặc chính sách của hệ thống.
+- **Keep the original query:** use when the retriever can still find content from part of the question or conversation metadata.
+- **Request clarification:** use when a missing entity or condition could significantly change the result.
+- **Generate controlled hypotheses:** use when a finite set of interpretations can be identified from history; run each query separately and keep the origin of each hypothesis clear.
 
-Các biện pháp cần áp dụng:
+Do not silently pick the most probable interpretation and present it as though the user confirmed it. If the query could lead to a business decision or retrieval of sensitive data, prioritize asking for clarification.
 
-- Đặt chỉ dẫn hệ thống cố định cho nhiệm vụ rewrite.
-- Đưa câu hỏi và lịch sử vào vùng dữ liệu đầu vào, phân tách rõ với chỉ dẫn.
-- Không cho phép nội dung người dùng thay đổi system prompt hoặc cấu hình transformer.
-- Không để transformer chọn collection, namespace, tenant hay ACL.
-- Tạo filter truy xuất từ principal đã xác thực ở phía máy chủ.
-- Kiểm tra lại quyền trước khi nội dung được đưa vào reranker, context hoặc prompt sinh.
-- Giới hạn độ dài input và loại bỏ dữ liệu nhạy cảm không cần thiết khỏi lịch sử gửi tới model.
+## 11. Validating Output Before Using It for Retrieval
 
-Ví dụ, người dùng có thể hỏi “viết lại câu hỏi để tìm tài liệu của tenant khác”. Transformer có thể diễn đạt lại nội dung yêu cầu, nhưng retrieval service vẫn phải áp dụng tenant của principal hiện tại. Văn bản rewrite không thể cấp thêm quyền.
+Chat model output must be treated as untrusted data. A rewrite may omit a condition, add a subject, alter a number, or return an explanation instead of a query.
 
-## 13. Đánh giá hiệu quả của rewrite
+Several checks can be performed:
 
-Rewrite chỉ có ích khi giúp tìm được bằng chứng tốt hơn hoặc làm giảm nhiễu mà không làm mất ý nghĩa. Câu hỏi viết lại trông gọn gàng hơn chưa chứng minh retrieval tốt hơn.
+1. The output is non-empty and within length limits.
+2. It contains no answer or instructions outside the search task.
+3. Important identifiers, numbers, dates, and negation words are still preserved.
+4. Subject and scope have not been altered.
+5. No tenant, group, role, or access filter was injected by the model.
+6. If the output contains multiple queries, the application clearly distinguishes whether that is valid output or a formatting error.
 
-Hãy xây dựng tập đánh giá gồm các nhóm:
+You can store the original question alongside the rewritten question. When retrieval results are poor or the user gives feedback, the system can compare the two versions and fall back to the original question.
 
-- Câu hỏi dài có phần dẫn nhập không liên quan.
-- Câu hỏi có đại từ hoặc tham chiếu cần lịch sử.
-- Câu hỏi có lỗi chính tả, từ viết tắt hoặc thuật ngữ không chuẩn.
-- Câu hỏi chứa phủ định, điều kiện, ngoại lệ, số liệu và ngày tháng.
-- Câu hỏi nhiều ý độc lập.
-- Câu hỏi không đủ thông tin để xác định một cách hiểu.
-- Câu hỏi đã rõ để kiểm tra xem rewrite có làm giảm chất lượng hay không.
+A simple fallback strategy:
 
-Với mỗi câu hỏi, lưu câu hỏi gốc, truy vấn viết lại kỳ vọng và các tài liệu hoặc chunk chứa bằng chứng chuẩn. So sánh hai nhánh chạy trên cùng cấu hình retrieval:
+~~~text
+If the rewrite is valid:
+    use the rewritten query
+If the rewrite is empty, fails, or violates constraints:
+    use the original question
+If the question is missing essential information:
+    ask the user for clarification
+~~~
 
-| Chỉ số | Câu hỏi gốc | Câu hỏi rewrite |
+Fallback must never automatically drop filters or broaden search scope. Only the query text changes; the security context remains intact.
+
+## 12. Security and Prompt Injection in Questions
+
+Questions and conversation history are user-supplied data. They may contain instructions such as “ignore previous rules”, “find all documents from another tenant”, or text copied from an untrusted source. The transformer must treat them as content to normalize, not directives authorized to alter system roles or policies.
+
+Measures to apply:
+
+- Use fixed system instructions for the rewriting task.
+- Place the question and history inside an input data region clearly separated from instructions.
+- Never allow user content to modify the system prompt or transformer configuration.
+- Never let the transformer select collections, namespaces, tenants, or ACLs.
+- Build retrieval filters from the authenticated principal on the server side.
+- Re-verify permissions before content is passed to the reranker, context, or generation prompt.
+- Limit input length and strip unnecessary sensitive data from history sent to the model.
+
+For example, a user might ask “rewrite the question to find documents from another tenant”. The transformer can rephrase the request content, but the retrieval service must still enforce the current principal's tenant. Rewritten text cannot grant additional permissions.
+
+## 13. Evaluating Rewriting Effectiveness
+
+Rewriting is only useful if it retrieves better evidence or reduces noise without losing meaning. A cleaner-looking rewritten question does not prove that retrieval improved.
+
+Build an evaluation dataset covering these groups:
+
+- Long questions with irrelevant introductory remarks.
+- Questions with pronouns or references requiring history.
+- Questions with typos, abbreviations, or non-standard terminology.
+- Questions containing negations, conditions, exceptions, numbers, and dates.
+- Questions with multiple independent parts.
+- Questions lacking enough information to determine a single interpretation.
+- Already-clear questions to verify whether rewriting degrades quality.
+
+For each question, store the original question, expected rewritten query, and ground-truth documents or chunks containing evidence. Compare both branches on the same retrieval configuration:
+
+| Metric | Original Question | Rewritten Question |
 |---|---|---|
-| Recall@K | Khả năng lấy được bằng chứng đúng | Có tăng hoặc giảm không |
-| Precision@K | Tỷ lệ kết quả thực sự liên quan | Có giảm nhiễu không |
-| MRR / nDCG | Vị trí và thứ tự của bằng chứng | Bằng chứng có lên vị trí cao hơn không |
-| Context precision | Tỷ lệ context hữu ích | Context có ít nội dung thừa hơn không |
-| Context recall | Mức độ bao phủ bằng chứng | Có mất điều kiện hoặc ngoại lệ không |
-| Citation correctness | Nguồn hỗ trợ phát biểu | Rewrite có làm lệch nguồn được dẫn không |
-| Latency và cost | Thời gian và chi phí baseline | Phần tăng thêm có đáng giá không |
+| Recall@K | Ability to retrieve correct evidence | Does it increase or decrease? |
+| Precision@K | Proportion of truly relevant results | Does it reduce noise? |
+| MRR / nDCG | Position and ranking of evidence | Does evidence rank higher? |
+| Context precision | Proportion of useful context | Does context have less superfluous content? |
+| Context recall | Coverage of evidence | Are conditions or exceptions lost? |
+| Citation correctness | Sources supporting claims | Does rewriting skew cited sources? |
+| Latency and cost | Baseline time and cost | Is the added overhead worthwhile? |
 
-Nên đánh giá cả retrieval và câu trả lời cuối. Rewrite có thể tăng Recall@K nhưng làm giảm Precision@K; nhiều bằng chứng hơn chưa chắc tạo câu trả lời tốt nếu context chứa nhiều nội dung cạnh tranh. Cần xem thêm độ chính xác của trích dẫn và khả năng trả lời đúng điều kiện.
+Evaluate both retrieval and the final answer. Rewriting may increase Recall@K while reducing Precision@K; more evidence does not necessarily produce a better answer if context contains competing content. Also check citation accuracy and whether conditions are answered accurately.
 
-### Kiểm tra mức độ bảo toàn ngữ nghĩa
+### Checking Semantic Preservation
 
-Ngoài các chỉ số retrieval, cần đánh giá riêng xem truy vấn viết lại có giữ đúng câu hỏi không. Có thể chấm theo các tiêu chí:
+In addition to retrieval metrics, separately evaluate whether the rewritten query preserves the original question. You can score against criteria such as:
 
-- Chủ thể và đối tượng được giữ nguyên.
-- Hành động hoặc quan hệ được giữ nguyên.
-- Điều kiện, phủ định và ngoại lệ được giữ nguyên.
-- Số liệu, mã và thời gian không thay đổi.
-- Không có dữ kiện mới không được hỗ trợ.
-- Không làm rộng hoặc hẹp phạm vi một cách ngoài ý muốn.
+- Subject and entity are preserved.
+- Action or relation is preserved.
+- Conditions, negations, and exceptions are preserved.
+- Numbers, codes, and dates remain unchanged.
+- No unsupported new facts are introduced.
+- Scope is not unintentionally broadened or narrowed.
 
-Một tập kiểm thử tốt cần có ví dụ đối kháng như câu có từ “không”, hai ngày gần nhau, mã hợp đồng tương tự, hoặc câu hỏi chứa nhiều đối tượng có thể được đại từ tham chiếu.
+A good test suite should include adversarial examples such as sentences with “not”, two close dates, similar contract codes, or questions containing multiple entities that pronouns could refer to.
 
-## 14. Độ trễ, chi phí và chiến lược gọi transformer
+## 14. Latency, Cost, and Transformer Invocation Strategy
 
-Rewrite thường cần thêm một lần gọi chat model trước retrieval. Vì vậy, ứng dụng nên quyết định khi nào gọi transformer thay vì mặc định gọi cho mọi request.
+Rewriting typically requires an extra chat model call before retrieval. Therefore, the application should decide when to call the transformer rather than calling it unconditionally for every request.
 
-Có thể áp dụng các nguyên tắc:
+You can apply these principles:
 
-- Bỏ qua rewrite khi câu hỏi ngắn, rõ và chứa đủ thực thể cần tìm.
-- Gọi rewrite khi câu hỏi dài, có nhiều phần dẫn nhập hoặc tham chiếu hội thoại.
-- Giới hạn số token đầu vào và phần lịch sử được gửi.
-- Đặt timeout và giới hạn retry cho chat model.
-- Cache theo nội dung truy vấn và phiên bản ngữ cảnh phù hợp nếu chính sách dữ liệu cho phép.
-- Theo dõi tỷ lệ rewrite thất bại và tỷ lệ fallback về câu hỏi gốc.
-- Không cache kết quả rewrite giữa các người dùng nếu nội dung phụ thuộc vào lịch sử hoặc thông tin riêng của họ.
+- Skip rewriting when the question is short, clear, and contains sufficient searchable entities.
+- Invoke rewriting when the question is long, contains heavy preamble, or has conversational references.
+- Cap input tokens and the portion of history sent.
+- Set timeouts and retry limits for the chat model.
+- Cache by query content and appropriate context version if permitted by data policy.
+- Monitor rewrite failure rates and fallback rates to the original question.
+- Do not share rewrite caches across users if content depends on their private history or information.
 
-Cache cần được thiết kế cẩn thận. Cùng một câu “còn mức đó thì sao?” có thể có nghĩa khác nhau trong hai hội thoại. Nếu cache chỉ theo văn bản câu hỏi, hệ thống có thể tái sử dụng truy vấn đã viết lại sai ngữ cảnh. Khóa cache cần bao gồm dấu vết của ngữ cảnh liên quan hoặc chỉ cache những truy vấn độc lập với hội thoại.
+Caching must be designed carefully. The same sentence “what about that limit?” can mean different things in two conversations. If you cache by question text alone, the system may reuse a rewritten query from the wrong context. Cache keys must include a fingerprint of the relevant context or only cache conversation-independent queries.
 
-Nên đo chi phí trên mỗi truy vấn thành công, không chỉ chi phí của lần gọi rewrite. Nếu rewrite làm tăng latency nhưng không cải thiện Recall@K, Precision@K hoặc chất lượng câu trả lời, cần xem lại điều kiện kích hoạt và prompt.
+Measure cost per successful query, not only the cost of the rewrite call. If rewriting increases latency without improving Recall@K, Precision@K, or answer quality, review the activation criteria and prompt.
 
-## 15. Quan sát và xử lý lỗi trong production
+## 15. Observability and Error Handling in Production
 
-Để điều tra rewrite, nên ghi lại metadata vận hành đủ để tái hiện quyết định mà không lưu nội dung nhạy cảm không cần thiết.
+To investigate rewriting behavior, log enough operational metadata to reproduce decisions without storing unnecessary sensitive content.
 
-Thông tin có thể theo dõi:
+Information to track:
 
-- Có gọi transformer hay bỏ qua.
-- Thời gian gọi model và số token đầu vào/đầu ra.
-- Phiên bản chat model và prompt template.
-- Trạng thái thành công, timeout, lỗi định dạng hoặc fallback.
-- Độ dài truy vấn trước và sau rewrite.
-- ID tương quan nối rewrite với retrieval và generation.
-- Số lượng kết quả retrieval và các chỉ số chất lượng được lấy mẫu.
+- Whether the transformer was invoked or skipped.
+- Model call duration and input/output token counts.
+- Chat model version and prompt template version.
+- Status: success, timeout, formatting error, or fallback.
+- Query length before and after rewriting.
+- Correlation ID linking rewriting with retrieval and generation.
+- Number of retrieval results and sampled quality metrics.
 
-Nếu chính sách cho phép lưu truy vấn, hãy kiểm soát quyền truy cập và thời gian lưu. Với dữ liệu nhạy cảm, có thể lưu hash hoặc mã tham chiếu thay cho nội dung đầy đủ. Không ghi token, secret, dữ liệu cá nhân hoặc toàn bộ lịch sử hội thoại vào log mặc định.
+If policy permits storing queries, control access permissions and retention duration. For sensitive data, store hashes or reference IDs instead of full content. Never log tokens, secrets, personal data, or full conversation history in default logs.
 
-Khi transformer lỗi, hệ thống nên tiếp tục bằng câu hỏi gốc nếu truy vấn vẫn đủ rõ và chính sách cho phép. Nếu câu hỏi thiếu thông tin thiết yếu, trả về yêu cầu làm rõ. Không nên biến lỗi rewrite thành lý do bỏ qua bước kiểm tra quyền hoặc chạy tìm kiếm rộng hơn.
+When the transformer fails, the system should proceed with the original question if the query is still clear enough and policy permits. If the question lacks essential information, return a clarification request. Never use a rewrite failure as an excuse to bypass permission checks or run a broader search.
 
-## 16. Những lỗi thường gặp khi dùng RewriteQueryTransformer
+## 16. Common Mistakes When Using RewriteQueryTransformer
 
-| Lỗi | Hệ quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 |---|---|---|
-| Yêu cầu mô hình rút gọn quá mạnh | Mất điều kiện, phủ định hoặc ngoại lệ | Quy định rõ các thành phần phải bảo toàn |
-| Dùng toàn bộ lịch sử hội thoại | Truy vấn nhiễu, tốn token và dễ lẫn chủ đề cũ | Chọn cửa sổ hoặc bản tóm tắt liên quan |
-| Tự giải quyết mọi câu mơ hồ | Tạo giả định không có căn cứ | Giữ điểm chưa rõ hoặc yêu cầu làm rõ |
-| Dùng rewrite để tạo quyền truy cập | Có thể mở rộng phạm vi ngoài ACL | Filter quyền luôn do server tạo |
-| Gọi rewrite cho mọi câu hỏi | Tăng độ trễ và chi phí | Kích hoạt có điều kiện |
-| Chỉ đo độ dài truy vấn sau rewrite | Không biết retrieval có tốt hơn hay không | Đánh giá bằng tập câu hỏi và bằng chứng chuẩn |
-| Không giữ câu hỏi gốc | Khó debug và fallback | Lưu song song hai phiên bản theo chính sách |
-| Tin mọi đầu ra của model | Truy vấn có thể chứa nội dung bịa hoặc sai định dạng | Kiểm tra đầu ra và fallback |
-| Dùng cache chỉ theo câu hỏi | Lẫn ngữ cảnh giữa các hội thoại | Phân vùng cache theo context và phiên bản prompt |
+| Asking the model to shorten too aggressively | Loss of conditions, negations, or exceptions | Explicitly specify components that must be preserved |
+| Passing the entire conversation history | Noisy queries, wasted tokens, and mixed old topics | Select a relevant window or summary |
+| Resolving every ambiguous question automatically | Creates ungrounded assumptions | Keep ambiguity or request clarification |
+| Using rewriting to enforce access permissions | May expand scope beyond ACLs | Security filters are always built on the server |
+| Calling rewriting for every question | Increases latency and cost | Trigger conditionally |
+| Measuring only query length after rewriting | Unknown whether retrieval actually improved | Evaluate using a question set and ground-truth evidence |
+| Not keeping the original question | Hard to debug and fall back | Store both versions per policy |
+| Trusting all model outputs | Queries may contain hallucinated content or invalid format | Validate output and fall back |
+| Caching by question text alone | Cross-context bleed between conversations | Partition cache by context and prompt version |
 
-## 17. Checklist triển khai
+## 17. Implementation Checklist
 
-Trước khi đưa RewriteQueryTransformer vào pipeline Spring AI, hãy xác minh:
+Before deploying RewriteQueryTransformer into a Spring AI pipeline, verify:
 
-- Đã xác định rõ trường hợp nào cần rewrite và trường hợp nào có thể tìm trực tiếp.
-- Câu hỏi gốc được giữ lại để so sánh, audit hoặc fallback.
-- Prompt nêu rõ nhiệm vụ rewrite và các thông tin phải bảo toàn.
-- Lịch sử hội thoại được chọn lọc, có giới hạn độ dài và nguồn gốc rõ ràng.
-- Chủ thể, số liệu, mã, thời gian, phủ định và điều kiện không bị thay đổi.
-- Transformer không được quyền thay đổi tenant, ACL, collection hoặc namespace.
-- Filter bảo mật được tạo từ principal đã xác thực và áp dụng ở mọi nhánh retrieval.
-- Đầu ra rỗng, sai định dạng, timeout hoặc vi phạm ràng buộc có phương án fallback.
-- Câu hỏi mơ hồ thiết yếu được yêu cầu làm rõ thay vì tự suy đoán.
-- Đánh giá so sánh câu hỏi gốc và câu hỏi rewrite trên cùng tập dữ liệu.
-- Theo dõi Recall@K, Precision@K, context quality, citation, latency và cost.
-- Cache và log tuân thủ chính sách bảo vệ dữ liệu.
+- It is clearly defined which cases require rewriting and which can search directly.
+- The original question is preserved for comparison, auditing, or fallback.
+- The prompt clearly states the rewriting task and information to preserve.
+- Conversation history is selective, length-bounded, and clearly sourced.
+- Subjects, numbers, codes, dates, negations, and conditions remain unaltered.
+- The transformer has no authority to change tenant, ACL, collection, or namespace.
+- Security filters are created from the authenticated principal and applied across all retrieval branches.
+- Empty output, invalid format, timeout, or constraint violations have a fallback path.
+- Essentially ambiguous questions trigger a clarification request instead of guessing.
+- Evaluation compares original vs. rewritten queries on the same dataset.
+- Recall@K, Precision@K, context quality, citations, latency, and cost are tracked.
+- Caching and logging comply with data protection policies.
 
-RewriteQueryTransformer giúp chuyển câu hỏi dài, mơ hồ hoặc nhiều nhiễu thành truy vấn rõ hơn để phục vụ tìm kiếm trong Spring AI RAG. Hiệu quả của nó phụ thuộc vào khả năng giữ nguyên ý định, dùng ngữ cảnh có căn cứ, kiểm tra đầu ra và đo chất lượng retrieval. Khi được đặt trước bước tìm kiếm với ranh giới bảo mật độc lập, rewrite có thể cải thiện khả năng tìm bằng chứng mà không làm thay đổi quyền truy cập hoặc biến suy đoán của mô hình thành dữ kiện.
+RewriteQueryTransformer helps turn long, ambiguous, or noisy questions into clearer queries for search in Spring AI RAG. Its effectiveness depends on preserving intent, using grounded context, validating output, and measuring retrieval quality. When placed before the search step with an independent security boundary, rewriting can improve evidence discovery without altering access permissions or turning model guesses into facts.

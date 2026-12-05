@@ -1,22 +1,22 @@
-# Custom detection trong production sources
+# Custom Detection in Production Sources
 
-## Vì sao custom detection phải nằm trong production sources?
+## Why must custom detection reside in production sources?
 
-Spring Modulith xây dựng mô hình application module từ package gốc của lớp Spring Boot application. Theo mặc định, các package con trực tiếp được xem là module. Khi cấu trúc dự án không theo quy ước đó, bạn có thể cung cấp một ApplicationModuleDetectionStrategy để chọn các package làm module base package theo quy tắc riêng.
+Spring Modulith builds the application module model from the root package of the Spring Boot application class. By default, direct subpackages are treated as modules. When a project structure does not follow that convention, you can provide an ApplicationModuleDetectionStrategy to select packages as module base packages according to custom rules.
 
-Một chiến lược tùy chỉnh có thể đủ dùng trong kiểm thử kiến trúc và sinh tài liệu. Khi ứng dụng sử dụng các tính năng Spring Modulith tại runtime, chẳng hạn ApplicationModuleInitializer, runtime verification, actuator hoặc observability, chiến lược phát hiện module cũng phải có mặt trong mã nguồn production.
+A custom strategy may suffice during architecture testing and documentation generation. When the application uses Spring Modulith features at runtime—such as ApplicationModuleInitializer, runtime verification, actuator, or observability—the module detection strategy must also exist in production source code.
 
-Lý do nằm ở phạm vi biên dịch và classpath:
+The reason lies in compilation scope and the classpath:
 
-- src/test/java và src/test/resources chỉ có trong môi trường test.
-- Ứng dụng được đóng gói và chạy từ production artifact không mang theo các lớp và cấu hình chỉ dành cho test.
-- Nếu chiến lược hoặc cấu hình đăng ký chỉ tồn tại trong test sources, runtime có thể không tìm thấy lớp tùy chỉnh hoặc tạo ra một mô hình module khác với mô hình mà test đã xác minh.
+- src/test/java and src/test/resources exist only in the test environment.
+- Applications packaged and run from the production artifact do not carry test-only classes and configuration.
+- If the strategy or its registration configuration exists only in test sources, the runtime may fail to find the custom class or may construct a module model different from the one tests verified.
 
-Vì vậy, khi runtime cần sử dụng cùng quy tắc phát hiện module, hãy đặt lớp chiến lược trong src/main/java và cấu hình đăng ký trong src/main/resources.
+Therefore, when the runtime needs to use the same module detection rules, place the strategy class in src/main/java and its registration configuration in src/main/resources.
 
-## Khi nào cần custom detection?
+## When is custom detection needed?
 
-Mặc định, Spring Modulith coi các package con trực tiếp của package chứa lớp Spring Boot application là application module. Ví dụ:
+By default, Spring Modulith treats direct subpackages of the package containing the Spring Boot application class as application modules. For example:
 
 ~~~text
 com.acme.shop
@@ -27,42 +27,42 @@ com.acme.shop
 └── configuration
 ~~~
 
-Trong cấu trúc này, các package con trực tiếp có thể được phát hiện như các module. Nếu nhóm muốn chỉ chọn orders, inventory và catalog, đồng thời để configuration nằm ngoài danh sách module nghiệp vụ, có thể dùng chiến lược tùy chỉnh.
+In this structure, direct subpackages can be detected as modules. If the team wants to select only orders, inventory, and catalog while keeping configuration out of the list of business modules, a custom strategy can be used.
 
-Trước khi viết chiến lược riêng, hãy xem xét các lựa chọn có sẵn:
+Before writing a custom strategy, review the built-in options:
 
-- direct-subpackages: dùng quy tắc mặc định, chọn package con trực tiếp.
-- explicitly-annotated: chỉ chọn package được đánh dấu bằng @ApplicationModule hoặc annotation @Module của jMolecules.
-- Tên lớp tùy chỉnh: dùng khi quy tắc phát hiện phụ thuộc vào naming convention hoặc logic riêng của dự án.
+- direct-subpackages: uses the default rule, selecting direct subpackages.
+- explicitly-annotated: selects only packages marked with @ApplicationModule or jMolecules' @Module annotation.
+- Custom class name: used when detection rules depend on naming conventions or project-specific logic.
 
-Nếu explicitly-annotated đã diễn đạt đúng cấu trúc, không cần tạo thêm một lớp chiến lược. Custom detection phù hợp khi quy tắc của dự án không thể biểu đạt gọn bằng các lựa chọn có sẵn.
+If explicitly-annotated already expresses the structure accurately, there is no need to create an additional strategy class. Custom detection fits when project rules cannot be expressed concisely with the built-in options.
 
-## ApplicationModuleDetectionStrategy hoạt động thế nào?
+## How does ApplicationModuleDetectionStrategy work?
 
-ApplicationModuleDetectionStrategy là một SPI để tùy chỉnh việc chọn module base package. Spring Modulith gọi phương thức getModuleBasePackages với package gốc của ứng dụng. Phương thức trả về một Stream<JavaPackage> chứa những package cần được coi là module.
+ApplicationModuleDetectionStrategy is an SPI for customizing the selection of module base packages. Spring Modulith calls getModuleBasePackages with the application's root package. The method returns a Stream<JavaPackage> containing the packages to be treated as modules.
 
-Luồng xử lý có thể hình dung như sau:
+The processing flow can be visualized as follows:
 
 ~~~mermaid
 flowchart TD
-    A["Package của ShopApplication"] --> B["ApplicationModuleDetectionStrategy"]
-    B --> C["Chọn package theo quy ước"]
+    A["Package of ShopApplication"] --> B["ApplicationModuleDetectionStrategy"]
+    B --> C["Select packages by convention"]
     C --> D["orders"]
     C --> E["inventory"]
     C --> F["catalog"]
     D --> G["ApplicationModules"]
     E --> G
     F --> G
-    G --> H["Verification và runtime features"]
+    G --> H["Verification and runtime features"]
 ~~~
 
-Chiến lược chỉ quyết định package nào là module base package. Các quy tắc về API công khai, named interface, phụ thuộc được phép và phần triển khai nội bộ vẫn được mô hình hóa theo metadata module và cấu trúc package.
+The strategy only decides which packages become module base packages. Rules regarding exposed APIs, named interfaces, allowed dependencies, and internal implementation are still modeled according to module metadata and package structure.
 
-## Ví dụ chiến lược tùy chỉnh
+## Custom strategy example
 
-Giả sử package gốc là com.acme.shop. Nhóm quy ước ba module nghiệp vụ là orders, inventory và catalog. Các package khác như configuration hoặc shared không được chọn làm module nghiệp vụ độc lập.
+Suppose the root package is com.acme.shop. The team defines three business modules: orders, inventory, and catalog. Other packages such as configuration or shared are not selected as standalone business modules.
 
-Tạo lớp chiến lược trong production source set:
+Create the strategy class in the production source set:
 
 ~~~java
 package com.acme.shop.architecture;
@@ -100,29 +100,29 @@ public class DomainModuleDetectionStrategy
 }
 ~~~
 
-Phương thức nhận package gốc, duyệt các package con trực tiếp và chỉ trả về package có tên nằm trong tập MODULE_NAMES. Tập tên được khai báo rõ giúp quy tắc dễ đọc và dễ review.
+The method receives the root package, iterates over its direct subpackages, and returns only packages whose names belong to MODULE_NAMES. An explicit set of names makes the rule easy to read and review.
 
-Với cấu trúc ví dụ, kết quả là ba module:
+With this example structure, the result is three modules:
 
 - com.acme.shop.orders
 - com.acme.shop.inventory
 - com.acme.shop.catalog
 
-Khi thêm module billing, nhóm cần cập nhật quy ước phát hiện để billing được đưa vào mô hình. Nếu muốn module mới tự động được phát hiện, có thể thay tập tên cố định bằng một quy ước đặt tên nhất quán, chẳng hạn một tiền tố package dành riêng cho module nghiệp vụ.
+When adding a billing module, the team needs to update the detection rule so billing is included in the model. To have new modules detected automatically, you can replace the fixed name set with a consistent naming convention, such as a package prefix dedicated to business modules.
 
-Đây là ví dụ cho cấu trúc có module nằm ở package con trực tiếp. Nếu module nằm sâu hơn trong cây package, hãy chọn API duyệt package con phù hợp của phiên bản Spring Modulith đang sử dụng và viết quy tắc kiểm tra độ sâu một cách tường minh. Tránh trả về đồng thời cả package cha và package con nếu dự án không chủ đích sử dụng nested application modules.
+This is an example for a structure where modules sit in direct subpackages. If modules sit deeper in the package tree, choose the appropriate subpackage traversal API for your Spring Modulith version and write explicit depth-checking rules. Avoid returning both a parent package and a child package unless the project intentionally uses nested application modules.
 
-## Đăng ký chiến lược trong production configuration
+## Registering the strategy in production configuration
 
-Đặt cấu hình trong src/main/resources/application.properties:
+Place the configuration in src/main/resources/application.properties:
 
 ~~~properties
 spring.modulith.detection-strategy=com.acme.shop.architecture.DomainModuleDetectionStrategy
 ~~~
 
-Giá trị của thuộc tính là tên đầy đủ của lớp triển khai ApplicationModuleDetectionStrategy. Lớp cần nằm trong production classpath để Spring Modulith có thể khởi tạo chiến lược khi ứng dụng chạy.
+The property value is the fully qualified class name of the ApplicationModuleDetectionStrategy implementation. The class must be on the production classpath so Spring Modulith can instantiate the strategy when the application runs.
 
-Cấu trúc file nên có dạng:
+The file layout should look like:
 
 ~~~text
 src
@@ -140,15 +140,15 @@ src
             └── ModularityTests.java
 ~~~
 
-Nếu dự án có application profile riêng, hãy bảo đảm cấu hình detection strategy được nạp trong các profile chạy production. Tránh chỉ đặt thuộc tính trong application-test.properties hoặc src/test/resources nếu runtime cũng cần sử dụng nó.
+If the project uses dedicated application profiles, ensure the detection strategy configuration is loaded in the profiles that run in production. Avoid placing the property only in application-test.properties or src/test/resources if the runtime also needs to use it.
 
-## Khai báo dependency cho runtime support
+## Declaring dependencies for runtime support
 
-Nếu chỉ sử dụng ApplicationModules để kiểm tra kiến trúc trong test hoặc tạo tài liệu, dependency cần thiết có thể chỉ nằm trong test scope.
+If ApplicationModules is only used to verify architecture in tests or generate documentation, the required dependencies may reside solely in test scope.
 
-Khi dùng các thành phần runtime của Spring Modulith, cần khai báo spring-modulith-core ở compile-time vì lớp chiến lược production triển khai API này. Đồng thời, thêm spring-modulith-runtime để kích hoạt runtime auto-configuration.
+When using Spring Modulith runtime components, you need to declare spring-modulith-core at compile time because the production strategy class implements this API. At the same time, add spring-modulith-runtime to activate runtime auto-configuration.
 
-Ví dụ Gradle:
+Gradle example:
 
 ~~~groovy
 dependencies {
@@ -157,7 +157,7 @@ dependencies {
 }
 ~~~
 
-Ví dụ Maven:
+Maven example:
 
 ~~~xml
 <dependency>
@@ -172,23 +172,23 @@ Ví dụ Maven:
 </dependency>
 ~~~
 
-Hãy để Spring Modulith BOM quản lý phiên bản các artifact nếu dự án đã sử dụng BOM. Giữ các artifact cùng một dòng phiên bản tương thích.
+Let the Spring Modulith BOM manage artifact versions if the project already uses the BOM. Keep artifacts on the same compatible version line.
 
-spring-modulith-runtime đăng ký các thành phần runtime như ApplicationModulesRuntime, SpringBootApplicationRuntime và RuntimeApplicationModuleVerifier. Runtime verifier chỉ kiểm tra cấu trúc module khi thuộc tính bật verification được cấu hình thành true.
+spring-modulith-runtime registers runtime components such as ApplicationModulesRuntime, SpringBootApplicationRuntime, and RuntimeApplicationModuleVerifier. The runtime verifier checks module structure only when the verification toggle property is set to true.
 
-Ví dụ bật kiểm chứng khi ứng dụng khởi động:
+Example enabling verification on application startup:
 
 ~~~properties
 spring.modulith.runtime.verification-enabled=true
 ~~~
 
-Khi phát hiện vi phạm kiến trúc, runtime verifier có thể làm quá trình khởi động thất bại. Đây là cách đưa quy tắc module vào vòng đời chạy ứng dụng, giúp phát hiện cấu trúc không hợp lệ ngay khi triển khai hoặc khởi động.
+When architectural violations are detected, the runtime verifier can fail the startup process. This brings module rules into the application's running lifecycle, helping detect invalid structures right at deployment or startup.
 
-Nếu chỉ cần ApplicationModuleInitializer hoặc các tính năng runtime khác mà không muốn kiểm chứng tự động khi startup, không bật thuộc tính verification-enabled. Hai lựa chọn này có mục đích riêng.
+If you only need ApplicationModuleInitializer or other runtime features without automatic startup verification, do not enable the verification-enabled property. These two options serve separate purposes.
 
-## Kiểm tra mô hình module trong test
+## Checking the module model in tests
 
-Sau khi đưa chiến lược và cấu hình vào production sources, test kiến trúc có thể sử dụng cùng quy tắc với ứng dụng:
+After moving the strategy and configuration into production sources, architecture tests can use the same rules as the application:
 
 ~~~java
 package com.acme.shop;
@@ -205,78 +205,78 @@ class ModularityTests {
 }
 ~~~
 
-Test nên chạy với cấu hình application phù hợp để phát hiện cùng chiến lược đã đăng ký trong production. Khi cần kiểm tra danh sách module, có thể in mô hình ra log hoặc console trong quá trình phát triển:
+Tests should run with the appropriate application configuration to detect the same strategy registered in production. When you need to inspect the module list, you can print the model to logs or the console during development:
 
 ~~~java
 var modules = ApplicationModules.of(ShopApplication.class);
 modules.forEach(System.out::println);
 ~~~
 
-Đối chiếu kết quả với quy ước package của dự án. Xác nhận các module nghiệp vụ dự kiến đã được phát hiện, package hạ tầng không bị đưa vào ngoài ý muốn và các nested module được mô hình hóa đúng.
+Cross-check the output against the project's package conventions. Confirm that expected business modules are detected, infrastructure packages are not unintentionally included, and nested modules are modeled correctly.
 
-Test kiểm chứng cấu trúc nên tiếp tục chạy trong CI. Runtime verification là lớp kiểm tra bổ sung khi ứng dụng khởi động; nó không thay thế việc chạy test kiến trúc trong pipeline phát triển.
+Structural verification tests should continue running in CI. Runtime verification is an additional check layer at application startup; it does not replace running architecture tests in the development pipeline.
 
-## Phân biệt test-only customization và production customization
+## Distinguishing test-only customization from production customization
 
-| Nhu cầu | Vị trí chiến lược và đăng ký | Lý do |
+| Need | Location of strategy and registration | Reason |
 |---|---|---|
-| Chỉ kiểm chứng kiến trúc trong test | src/test/java và src/test/resources có thể đủ | Chỉ test cần quy tắc tùy chỉnh |
-| Chỉ sinh tài liệu trong test | Test sources có thể đủ | Documenter chạy trong quy trình test/tạo tài liệu |
-| Runtime verification | src/main/java và src/main/resources | Runtime cần nạp cùng chiến lược |
-| ApplicationModuleInitializer | src/main/java và src/main/resources nếu dùng custom detection | Thứ tự initializer dựa trên mô hình module tại runtime |
-| Actuator hoặc observability dựa trên module | Production sources | Các tính năng production cần thấy đúng module arrangement |
+| Architecture verification in tests only | src/test/java and src/test/resources may suffice | Only tests need custom rules |
+| Documentation generation in tests only | Test sources may suffice | Documenter runs during the test/documentation process |
+| Runtime verification | src/main/java and src/main/resources | Runtime needs to load the same strategy |
+| ApplicationModuleInitializer | src/main/java and src/main/resources if using custom detection | Initializer order relies on the module model at runtime |
+| Module-based Actuator or observability | Production sources | Production features need to see the exact module arrangement |
 
-Không nên sao chép hai bản chiến lược gần giống nhau vào test và production. Hai bản có thể dần khác nhau và làm test xác minh một mô hình trong khi ứng dụng chạy với mô hình khác. Hãy đặt một chiến lược dùng chung trong production sources nếu cả hai môi trường đều cần nó.
+Do not duplicate two nearly identical copies of a strategy across test and production. The two copies can gradually diverge, causing tests to verify one model while the application runs with another. Keep a single shared strategy in production sources whenever both environments need it.
 
-## Những lỗi thường gặp
+## Common mistakes
 
-**Chỉ đặt lớp chiến lược trong src/test/java.** Test chạy thành công nhưng production artifact không chứa lớp đó. Khi runtime cố nạp tên lớp trong cấu hình, ứng dụng có thể không khởi tạo được chiến lược hoặc sử dụng quy tắc mặc định khác.
+**Placing the strategy class only in src/test/java.** Tests pass, but the production artifact does not contain that class. When the runtime attempts to load the configured class name, the application may fail to instantiate the strategy or fall back to different default rules.
 
-**Chỉ đặt thuộc tính trong src/test/resources.** Test có thể đọc được cấu hình, nhưng runtime không có thuộc tính đăng ký. Hãy đặt cấu hình ở application.properties production khi runtime cần nó.
+**Placing the property only in src/test/resources.** Tests can read the configuration, but the runtime lacks the registration property. Put the configuration in production application.properties when the runtime requires it.
 
-**Quên spring-modulith-core ở compile-time.** Lớp chiến lược trong src/main/java không thể biên dịch nếu interface và JavaPackage không có trên compile classpath.
+**Forgetting spring-modulith-core at compile time.** The strategy class in src/main/java cannot compile if the interface and JavaPackage are missing from the compile classpath.
 
-**Cho rằng spring-modulith-runtime tự bật verification.** Artifact này cung cấp runtime auto-configuration, nhưng kiểm chứng khi startup được điều khiển bằng spring.modulith.runtime.verification-enabled. Giá trị mặc định là false.
+**Assuming spring-modulith-runtime enables verification automatically.** This artifact provides runtime auto-configuration, but startup verification is controlled by spring.modulith.runtime.verification-enabled. The default value is false.
 
-**Chọn package quá rộng.** Nếu strategy trả về cả package dùng chung, cấu hình hoặc package kỹ thuật, mô hình module có thể không còn phản ánh ranh giới nghiệp vụ. Hãy viết quy tắc rõ ràng và kiểm tra danh sách module kết quả.
+**Selecting packages too broadly.** If the strategy returns shared packages, configuration, or technical packages, the module model may no longer reflect business boundaries. Write clear rules and inspect the resulting module list.
 
-**Để test và production dùng hai chiến lược khác nhau.** Kết quả kiểm thử khi đó không còn đại diện chính xác cho mô hình được sử dụng lúc chạy. Hãy chia sẻ cùng lớp chiến lược và cấu hình nếu cả hai môi trường cần custom detection.
+**Letting tests and production use two different strategies.** Test results then no longer accurately represent the model used at runtime. Share the same strategy class and configuration if both environments require custom detection.
 
-**Nhầm custom module detection với custom named interface detection.** getModuleBasePackages chọn package nào trở thành module. Nếu mục tiêu là tự động chọn package API bên trong từng module, hãy xem xét override detectNamedInterfaces thay vì thay đổi danh sách module base package.
+**Confusing custom module detection with custom named interface detection.** getModuleBasePackages selects which packages become modules. If your goal is to automatically select API packages inside each module, consider overriding detectNamedInterfaces instead of changing the list of module base packages.
 
-## Quy trình triển khai
+## Implementation process
 
-Khi chuyển custom detection sang production, thực hiện theo trình tự:
+When moving custom detection to production, follow this sequence:
 
-1. Xác định quy ước package và danh sách module mà ứng dụng thực sự cần.
-2. Kiểm tra xem direct-subpackages hoặc explicitly-annotated đã đủ đáp ứng hay chưa.
-3. Nếu cần logic riêng, triển khai ApplicationModuleDetectionStrategy trong src/main/java.
-4. Đăng ký tên lớp qua spring.modulith.detection-strategy trong src/main/resources/application.properties.
-5. Khai báo spring-modulith-core ở compile-time và spring-modulith-runtime ở runtime nếu sử dụng runtime support.
-6. Chạy test ApplicationModules.verify() với cấu hình production strategy.
-7. Nếu muốn xác minh ngay khi ứng dụng khởi động, bật spring.modulith.runtime.verification-enabled.
-8. Kiểm tra log hoặc kết quả mô hình để bảo đảm danh sách module đúng với thiết kế.
+1. Define the package conventions and the list of modules the application genuinely needs.
+2. Check whether direct-subpackages or explicitly-annotated already suffices.
+3. If custom logic is needed, implement ApplicationModuleDetectionStrategy in src/main/java.
+4. Register the class name via spring.modulith.detection-strategy in src/main/resources/application.properties.
+5. Declare spring-modulith-core at compile time and spring-modulith-runtime at runtime if using runtime support.
+6. Run the ApplicationModules.verify() test with the production strategy configuration.
+7. If you want immediate verification at application startup, enable spring.modulith.runtime.verification-enabled.
+8. Inspect logs or model output to ensure the module list matches the design.
 
-## Bài tập vận dụng
+## Practice exercise
 
-Một ứng dụng có package gốc com.acme.fulfillment. Các module nghiệp vụ nằm ở orders, stock và delivery. Package configuration và shared chỉ chứa cấu hình và thành phần dùng chung. Nhóm đã viết CustomModuleDetectionStrategy trong src/test/java nên test kiến trúc chạy đúng. Tuy nhiên, ứng dụng cũng dùng ApplicationModuleInitializer và muốn bật runtime verification.
+An application has root package com.acme.fulfillment. Business modules live in orders, stock, and delivery. The configuration and shared packages contain only configuration and shared components. The team wrote CustomModuleDetectionStrategy in src/test/java, so architecture tests pass. However, the application also uses ApplicationModuleInitializer and wants to enable runtime verification.
 
-Hãy xử lý tình huống:
+Resolve the scenario:
 
-1. Chuyển lớp chiến lược vào src/main/java/com/acme/fulfillment/architecture.
-2. Cấu hình spring.modulith.detection-strategy trong src/main/resources/application.properties.
-3. Bổ sung spring-modulith-core ở compile-time và spring-modulith-runtime ở runtime.
-4. Giữ test ApplicationModules.verify() để kiểm tra mô hình được phát hiện.
-5. Bật spring.modulith.runtime.verification-enabled nếu muốn ứng dụng xác minh cấu trúc khi startup.
-6. Xác nhận orders, stock và delivery được phát hiện; configuration và shared được xử lý theo chủ đích thiết kế.
+1. Move the strategy class into src/main/java/com/acme/fulfillment/architecture.
+2. Configure spring.modulith.detection-strategy in src/main/resources/application.properties.
+3. Add spring-modulith-core at compile time and spring-modulith-runtime at runtime.
+4. Keep the ApplicationModules.verify() test to verify the detected model.
+5. Enable spring.modulith.runtime.verification-enabled if the application should verify structure on startup.
+6. Confirm orders, stock, and delivery are detected; configuration and shared are handled according to design intent.
 
-Kết quả mong đợi: test và runtime sử dụng cùng một chiến lược phát hiện module. Runtime components có thể đọc mô hình module thống nhất, và startup verification được thực thi khi nhóm bật cấu hình tương ứng.
+Expected outcome: tests and runtime use the same module detection strategy. Runtime components can read a consistent module model, and startup verification executes when the team enables the corresponding configuration.
 
-## Tiêu chí hoàn tất
+## Completion criteria
 
-Bạn đã nắm được chủ đề khi có thể giải thích vì sao runtime features cần custom detection trong production sources, triển khai ApplicationModuleDetectionStrategy, đăng ký chiến lược trong application.properties production, khai báo dependency đúng scope và phân biệt kiểm chứng kiến trúc trong test với kiểm chứng tự động khi ứng dụng khởi động.
+You have mastered this topic when you can explain why runtime features need custom detection in production sources, implement ApplicationModuleDetectionStrategy, register the strategy in production application.properties, declare dependencies with the proper scopes, and distinguish architectural verification in tests from automatic verification on application startup.
 
-Tài liệu tham khảo:
+References:
 
 - [Spring Modulith — Fundamentals: Customizing Module Detection](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith — Runtime Support](https://docs.spring.io/spring-modulith/reference/runtime.html)

@@ -1,131 +1,131 @@
-# Lịch chạy Job theo cửa sổ batch
+# Job Scheduling Within a Batch Window
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Objectives
 
-Một hệ thống có thể xử lý hàng triệu bản ghi trong thời gian ngắn nhưng vẫn thất bại về mặt vận hành nếu **job bắt đầu sai thời điểm**, **chạy vượt thời hạn**, **chồng lên lần chạy trước** hoặc **đọc dữ liệu đầu vào chưa hoàn tất**. Trong hệ thống dữ liệu lớn, lên lịch là một phần của thiết kế hiệu năng và độ tin cậy, không chỉ là đặt một biểu thức cron.
+A system can process millions of records in a short time and still fail operationally if **a job starts at the wrong time**, **runs past its deadline**, **overlaps with the previous run**, or **reads incomplete input data**. In large-data systems, scheduling is part of performance and reliability design, not just setting a cron expression.
 
-Bài học thuộc chương **Scheduling** của module **SPRING_BATCH_SCALING_OPERATIONS**. Module tập trung mở rộng Spring Batch qua multi-threaded step, parallel steps, partitioning và mô hình xử lý phân tán, đồng thời đo nút thắt, bảo đảm thread safety, retry/restart và lựa chọn kiến trúc theo tài nguyên thực tế. Chủ đề ở đây là cách bố trí **lịch chạy job theo cửa sổ batch** để những cơ chế mở rộng đó hoạt động an toàn, đúng hạn và có thể khôi phục.
+This lesson belongs to the **Scheduling** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module. The module focuses on scaling Spring Batch through multi-threaded steps, parallel steps, partitioning, and distributed processing models, while measuring bottlenecks, ensuring thread safety, handling retry/restart, and choosing architectures based on actual resources. The topic here is how to arrange **job schedules within a batch window** so those scaling mechanisms operate safely, on time, and recoverably.
 
-Kết thúc bài này, bạn cần có khả năng:
+By the end of this lesson, you should be able to:
 
-- Xác định cửa sổ batch bằng mốc bắt đầu, thời hạn hoàn thành, ngày nghiệp vụ, độ sẵn sàng dữ liệu và giới hạn tài nguyên.
-- Phân biệt **bộ kích hoạt lịch** với `JobLauncher`, `JobRepository` và tiến trình thực thi job trong Spring Batch.
-- Thiết kế quy tắc không chạy chồng lấn, xử lý lịch bị lỡ, retry/restart và backfill mà không ghi trùng.
-- Ước tính khả năng hoàn thành trong cửa sổ batch dựa trên khối lượng, throughput, thời gian chuẩn bị và dư địa khi có sự cố.
-- Chọn `@Scheduled`, Quartz, Kubernetes CronJob hoặc một orchestrator bên ngoài theo cách triển khai thực tế.
+- Define a batch window using start time, completion deadline, business date, data readiness, and resource limits.
+- Distinguish the **schedule trigger** from `JobLauncher`, `JobRepository`, and job execution progress in Spring Batch.
+- Design rules to prevent overlapping runs, handle missed schedules, and perform retry/restart and backfill without duplicate writes.
+- Estimate the ability to complete within a batch window based on volume, throughput, preparation time, and buffer for failures.
+- Choose `@Scheduled`, Quartz, Kubernetes CronJob, or an external orchestrator according to real deployment needs.
 
-## 2. “Cửa sổ batch” là gì?
+## 2. What Is a "Batch Window"?
 
-**Cửa sổ batch (batch window)** là khoảng thời gian được phép hoặc được kỳ vọng dùng để thực thi một hay nhiều công việc batch, thường khi dữ liệu nguồn đã sẵn sàng và hệ thống trực tuyến ít tải. Nó có thể do SLA, thời điểm chốt dữ liệu hoặc quy định vận hành quyết định.
+A **batch window** is the time period permitted or expected for executing one or more batch jobs, typically when source data is ready and the online system is under low load. It may be determined by SLAs, data cutoff times, or operational policies.
 
-Ví dụ một hệ thống xử lý đơn hàng ngày D-1:
+For example, a system processing orders for day D-1:
 
-| Mốc | Ý nghĩa |
+| Milestone | Meaning |
 | --- | --- |
-| 00:30 | Nguồn dữ liệu xác nhận đã chốt ngày D-1 |
-| 01:00 | Bắt đầu cửa sổ và kích hoạt job đối soát |
-| 04:30 | Hạn bắt đầu muộn nhất theo chính sách dự phòng, nếu job đủ ngắn |
-| 05:00 | Hạn hoàn thành batch |
-| 06:00 | Báo cáo phải sẵn sàng cho hệ thống downstream |
+| 00:30 | Data source confirms day D-1 is finalized |
+| 01:00 | Window opens and reconciliation job is triggered |
+| 04:30 | Latest start time under fallback policy, if the job is short enough |
+| 05:00 | Batch completion deadline |
+| 06:00 | Reports must be ready for downstream systems |
 
-Hai thời điểm cần được phân biệt:
+Two timestamps must be distinguished:
 
-- **Start window**: thời điểm job có thể bắt đầu nếu đã đáp ứng các điều kiện tiền đề.
-- **Completion deadline**: thời điểm đầu ra phải hoàn thành và được xác nhận. Một job khởi chạy trong cửa sổ vẫn có thể vi phạm SLA nếu kết thúc sau deadline.
+- **Start window**: the period during which a job may start if prerequisites are met.
+- **Completion deadline**: the time by which outputs must be finished and verified. A job launched inside the window can still violate the SLA if it finishes after the deadline.
 
-Có thể áp dụng thêm **latest safe start**: thời điểm muộn nhất còn đủ thời gian dự kiến để hoàn thành, kèm khoảng đệm. Không nên cho job nặng bắt đầu lúc 04:59 chỉ vì “vẫn nằm trong cửa sổ 01:00–05:00”.
+You can also enforce a **latest safe start**: the latest time at which expected execution time plus buffer still fits before the deadline. A heavy job should not be started at 04:59 just because it is "still inside the 01:00–05:00 window".
 
-### 2.1. Cửa sổ thời gian chưa đủ
+### 2.1. A Time Window Alone Is Not Enough
 
-Một lịch vận hành tốt có ít nhất năm điều kiện:
+A solid operational schedule has at least five conditions:
 
-1. **Thời gian**: lịch theo múi giờ rõ ràng, có xử lý ranh giới đầu/cuối.
-2. **Dữ liệu sẵn sàng**: nguồn đã chốt, đủ partition/file, hoặc đã phát tín hiệu/watermark thích hợp.
-3. **Phụ thuộc**: upstream đã thành công; downstream chỉ bắt đầu khi dữ liệu thực sự sẵn sàng.
-4. **Tài nguyên**: còn CPU, I/O, heap, database connections và quota để chạy trong SLA.
-5. **Trạng thái job**: không có lần chạy xung đột; chính sách với job đã hoàn thành, thất bại hoặc đang chạy được xác định.
+1. **Time**: schedule in an explicit time zone, with clear start/end boundary handling.
+2. **Data readiness**: the source is finalized, all partitions/files are present, or the appropriate signal/watermark has been emitted.
+3. **Dependencies**: upstream has succeeded; downstream only starts when data is genuinely ready.
+4. **Resources**: sufficient CPU, I/O, heap, database connections, and quotas remain to finish within SLA.
+5. **Job state**: no conflicting run exists; policies for completed, failed, or running jobs are clearly defined.
 
-Đặt cron ở 01:00 **không tự bảo đảm** nguồn đã chốt hoặc job sẽ hoàn thành trước 05:00.
+Setting a cron at 01:00 **does not guarantee** that the source is finalized or that the job will finish before 05:00.
 
-### 2.2. Minh họa một đêm batch
+### 2.2. Illustration of a Batch Night
 
 ```mermaid
 flowchart LR
-    A["00:30<br/>Dữ liệu D-1 sẵn sàng"] --> B["01:00<br/>Trigger + kiểm tra điều kiện"]
-    B --> C["01:10–03:30<br/>Đọc / xử lý / ghi theo chunk"]
-    C --> D["03:30–04:00<br/>Đối soát + công bố đầu ra"]
-    D --> E["05:00<br/>Deadline batch"]
+    A["00:30<br/>D-1 data ready"] --> B["01:00<br/>Trigger + check conditions"]
+    B --> C["01:10–03:30<br/>Chunk read / process / write"]
+    C --> D["03:30–04:00<br/>Reconcile + publish output"]
+    D --> E["05:00<br/>Batch deadline"]
     E --> F["06:00<br/>Downstream SLA"]
 ```
 
-Các mốc chỉ là **ví dụ thiết kế**. Job có thể hoàn thành nhanh hơn hoặc trễ hơn tùy dữ liệu, và thời gian xử lý phải được đo từ hệ thống thật.
+These milestones are **design examples** only. A job may finish faster or later depending on the data, and processing time must be measured on the real system.
 
-## 3. Spring Batch chịu trách nhiệm phần nào?
+## 3. What Is Spring Batch Responsible For?
 
-Spring Batch là framework **thực thi và quản lý trạng thái batch**, không phải một dịch vụ lập lịch phân tán đầy đủ. Khi cần chạy lúc 01:00 mỗi ngày, hệ thống phải có một **scheduler hoặc orchestrator** phát lệnh kích hoạt.
+Spring Batch is a **batch execution and state-management framework**, not a full-featured distributed scheduling service. When a job needs to run at 01:00 every day, the system must have a **scheduler or orchestrator** to issue the launch command.
 
-| Thành phần | Trách nhiệm | Không tự giải quyết |
+| Component | Responsibility | Does Not Solve Automatically |
 | --- | --- | --- |
-| Scheduler: `@Scheduled`, Quartz, CronJob… | Xác định khi nào cần phát trigger | Không mặc nhiên xác nhận dữ liệu đúng hay writer an toàn |
-| `JobLauncher` | Nhận `Job` và `JobParameters` để khởi chạy execution | Không tự thiết kế lịch định kỳ |
-| `JobRepository` | Lưu `JobInstance`, `JobExecution`, `StepExecution`, `ExecutionContext` | Không thay thế durable scheduler hay quy tắc business window |
-| `Job` / `Step` | Điều phối logic đọc, xử lý, ghi, commit và restart | Không quyết định một lịch cron đúng với SLA |
-| Orchestrator / điều phối nghiệp vụ | Quản lý dependency, backfill, recovery, cảnh báo | Không tự bảo đảm transaction cho các tài nguyên của job |
+| Scheduler: `@Scheduled`, Quartz, CronJob… | Determines when to fire a trigger | Does not automatically verify data correctness or writer safety |
+| `JobLauncher` | Accepts `Job` and `JobParameters` to launch an execution | Does not design recurring schedules by itself |
+| `JobRepository` | Persists `JobInstance`, `JobExecution`, `StepExecution`, `ExecutionContext` | Does not replace a durable scheduler or business window rules |
+| `Job` / `Step` | Orchestrates read, process, write, commit, and restart logic | Does not decide whether a cron schedule meets the SLA |
+| Orchestrator / workflow coordinator | Manages dependencies, backfill, recovery, alerting | Does not automatically provide transactions for the job's resources |
 
-**JobInstance** được nhận diện bằng tên job và **các job parameter có tính identifying**. Với lịch chạy hằng ngày, sử dụng ngày nghiệp vụ (`businessDate`) làm identifying parameter giúp tách lần chạy ngày D-1 khỏi các ngày khác.
+A **JobInstance** is identified by the job name and **identifying job parameters**. For a daily schedule, using the business date (`businessDate`) as an identifying parameter separates day D-1's run from other days.
 
-**JobExecution** là một lần thực thi cụ thể của JobInstance. Một JobInstance thất bại có thể có thêm JobExecution khi restart hợp lệ; một JobInstance đã `COMPLETED` thường không thể chạy lại với cùng tập identifying parameters. `JobRepository` hỗ trợ kiểm soát trạng thái và chống khởi chạy đồng thời không hợp lệ cho cùng JobInstance, nhưng không thay thế khóa điều phối ở cấp cụm hoặc chính sách chống hai job *khác* tranh chấp cùng dữ liệu.
+A **JobExecution** is a specific execution attempt of a JobInstance. A failed JobInstance can have an additional JobExecution on a valid restart; a `COMPLETED` JobInstance normally cannot be run again with the same set of identifying parameters. `JobRepository` helps control state and prevent invalid concurrent launches for the same JobInstance, but it does not replace cluster-wide coordination locks or policies preventing two *different* jobs from contending over the same data.
 
-### Ví dụ phân biệt lịch và execution
+### Example: Distinguishing Schedule and Execution
 
-- Lịch: “Mỗi ngày lúc 01:00, xử lý ngày nghiệp vụ hôm trước”.
+- Schedule: "Every day at 01:00, process the previous business day."
 - JobInstance: `dailySettlementJob + businessDate=2026-11-25`.
-- Execution lần 1: bắt đầu lúc 01:00, thất bại vì deadlock.
-- Execution lần 2: khởi chạy lại cùng JobInstance theo cơ chế restart sau khi nguyên nhân được xử lý.
-- Ngày hôm sau: tạo JobInstance mới với `businessDate=2026-11-26`.
+- Execution 1: starts at 01:00, fails due to a deadlock.
+- Execution 2: relaunches the same JobInstance via restart after the root cause is resolved.
+- Next day: creates a new JobInstance with `businessDate=2026-11-26`.
 
-**Không thêm `run.id` hoặc timestamp identifying ngẫu nhiên vào mỗi trigger** chỉ để có thể chạy lại liên tục; cách đó tạo JobInstance khác và làm yếu cơ chế tránh chạy trùng theo ngày nghiệp vụ.
+**Do not add `run.id` or a random identifying timestamp to every trigger** just to be able to re-run repeatedly; that creates a different JobInstance and weakens duplicate-run prevention by business date.
 
-## 4. Chọn mô hình kích hoạt lịch
+## 4. Choosing a Scheduling Trigger Model
 
-### 4.1. `@Scheduled` trong Spring Framework
+### 4.1. `@Scheduled` in Spring Framework
 
-Phù hợp với một ứng dụng chạy thường trực, ít job, lịch đơn giản và có kiểm soát số instance scheduler.
+Suitable for an always-on application with few jobs, simple schedules, and controlled scheduler instance count.
 
-Ưu điểm: cấu hình gọn, tích hợp Spring, dễ thử nghiệm. Giới hạn: trigger do tiến trình ứng dụng quản lý; nếu ứng dụng dừng đúng giờ kích hoạt, `@Scheduled` thông thường **không lưu trigger bị lỡ để tự phát lại**. Khi nhiều replica cùng chạy cấu hình này, mỗi replica có thể kích hoạt job.
+Pros: compact configuration, native Spring integration, easy to test. Limitations: triggers are managed by the application process; if the application is down at trigger time, standard `@Scheduled` **does not persist missed triggers for automatic replay**. When multiple replicas run this configuration, every replica can trigger the job.
 
-### 4.2. Quartz với persistent job store
+### 4.2. Quartz with a Persistent Job Store
 
-Phù hợp khi cần quản lý trigger lâu dài, misfire policies, lịch phức tạp và có thể triển khai chế độ clustered đúng cách. Quartz cần cấu hình database/job store, khóa và recovery thích hợp; bản thân Quartz không thay cho logic idempotent của Spring Batch.
+Suitable when durable trigger management, misfire policies, complex schedules, and proper clustered deployment are required. Quartz needs appropriate database/job store, locking, and recovery configuration; Quartz itself does not replace Spring Batch idempotent logic.
 
-Cần định nghĩa rõ việc thực thi nếu trigger bị lỡ: chạy bù một lần, bỏ qua, hoặc chạy ở lần kế tiếp. Tùy chính sách Quartz mà kết quả khác nhau; không được mặc định mọi misfire sẽ được chạy đầy đủ.
+You must clearly define behavior when a trigger is missed: catch up once, skip, or run at the next scheduled time. Results differ depending on the Quartz policy; never assume every misfire will automatically be executed in full.
 
 ### 4.3. Kubernetes CronJob
 
-Phù hợp khi mỗi lần batch cần một container/pod riêng, có giới hạn CPU/RAM và vòng đời tách biệt khỏi ứng dụng trực tuyến.
+Suitable when each batch run needs its own container/pod, with dedicated CPU/RAM limits and a lifecycle isolated from the online application.
 
-Kubernetes CronJob dùng biểu thức cron **năm trường** (phút, giờ, ngày trong tháng, tháng, thứ trong tuần), khác cú pháp cron sáu trường của Spring `@Scheduled`. Trên các phiên bản Kubernetes hỗ trợ, `spec.timeZone` giúp đặt múi giờ lịch. `concurrencyPolicy: Forbid` ngăn các Job được tạo bởi **cùng CronJob** chạy chồng lấn theo chính sách của controller; nó không đồng bộ hóa các CronJob khác hay lần chạy thủ công. Controller có thể phát trễ hoặc có các tình huống phát nhiều lần, vì vậy batch vẫn cần idempotency.
+Kubernetes CronJob uses a **five-field** cron expression (minute, hour, day-of-month, month, day-of-week), which differs from Spring `@Scheduled`'s six-field syntax. On supported Kubernetes versions, `spec.timeZone` sets the schedule time zone. `concurrencyPolicy: Forbid` prevents Jobs created by **the same CronJob** from overlapping according to controller policy; it does not synchronize with other CronJobs or manual runs. The controller can trigger late or have edge cases where it creates multiple runs, so batch jobs still require idempotency.
 
-### 4.4. Workflow orchestrator
+### 4.4. Workflow Orchestrator
 
-Dùng Airflow, Argo Workflows hoặc hệ thống điều phối tương đương khi có nhiều job phụ thuộc nhau, lịch backfill nhiều ngày, dữ liệu tới chậm và yêu cầu giám sát theo DAG. Orchestrator đảm nhận trigger/dependency; Spring Batch tiếp tục chịu trách nhiệm xử lý chunk, transaction, trạng thái execution và restart.
+Use Airflow, Argo Workflows, or an equivalent orchestrator when multiple interdependent jobs, multi-day backfill schedules, late-arriving data, and DAG-based monitoring are required. The orchestrator handles triggers and dependencies; Spring Batch continues to handle chunk processing, transactions, execution state, and restart.
 
-| Phương án | Nên dùng khi | Lưu ý chủ đạo |
+| Option | Use When | Key Considerations |
 | --- | --- | --- |
-| `@Scheduled` | Một ứng dụng thường trực, ít job, lịch đơn giản | Missed trigger và nhiều replica phải xử lý riêng |
-| Quartz persistent | Trigger có trạng thái bền vững, misfire và cluster scheduling | Cần vận hành Quartz store, misfire policy và locking |
-| Kubernetes CronJob | Job ngắn hoặc vừa, khởi tạo pod theo từng lịch | Startup time, pod resource, timezone, concurrency policy |
-| Workflow orchestrator | Nhiều pipeline liên quan, dependency/backfill phức tạp | Đồng bộ trạng thái orchestrator với Spring Batch |
+| `@Scheduled` | Single always-on app, few jobs, simple schedules | Missed triggers and multiple replicas must be handled separately |
+| Persistent Quartz | Durable trigger state, misfire handling, cluster scheduling | Must operate Quartz store, misfire policy, and locking |
+| Kubernetes CronJob | Short or medium jobs, spawning a pod per schedule | Startup time, pod resources, time zone, concurrency policy |
+| Workflow orchestrator | Multiple related pipelines, complex dependencies/backfill | Synchronizing orchestrator state with Spring Batch |
 
-Không có công cụ “tốt nhất” cho mọi dự án. Chọn theo nhu cầu lưu lịch khi downtime, số job, số instance, độ phức tạp dependency và chi phí vận hành.
+There is no "best" tool for every project. Choose based on downtime trigger persistence needs, number of jobs, instance count, dependency complexity, and operational cost.
 
-## 5. Ví dụ: chạy job lúc 01:00 theo múi giờ Việt Nam
+## 5. Example: Running a Job at 01:00 in Vietnam Time Zone
 
-Giả sử ứng dụng Spring Boot 3.x / Spring Batch 5.x có bean `Job` tên `dailySettlementJob`. Job phải xử lý dữ liệu của **ngày nghiệp vụ hôm trước**, và cửa sổ cho phép bắt đầu từ 01:00 đến trước 05:00 theo `Asia/Ho_Chi_Minh`.
+Suppose a Spring Boot 3.x / Spring Batch 5.x application has a `Job` bean named `dailySettlementJob`. The job must process data for **the previous business day**, and the allowed start window is from 01:00 to before 05:00 in `Asia/Ho_Chi_Minh`.
 
-### 5.1. Tránh tự động chạy job khi ứng dụng khởi động
+### 5.1. Preventing Automatic Job Execution at Application Startup
 
-Nếu ứng dụng tự điều phối bằng `@Scheduled`, thường cần tắt cơ chế tự khởi chạy các Job bean lúc Spring Boot startup:
+If the application self-schedules with `@Scheduled`, you typically need to disable Spring Boot's automatic startup launch of Job beans:
 
 ```yaml
 spring:
@@ -134,9 +134,9 @@ spring:
       enabled: false
 ```
 
-Cấu hình trên liên quan tới **auto-run của Spring Boot**, không tắt `JobLauncher` hay những lệnh run chủ động.
+The configuration above applies to **Spring Boot auto-run**, and does not disable `JobLauncher` or explicit programmatic launches.
 
-### 5.2. Cấu hình scheduler
+### 5.2. Scheduler Configuration
 
 ```java
 import java.time.LocalDate;
@@ -177,7 +177,7 @@ public class DailySettlementSchedule {
         this.dailySettlementJob = dailySettlementJob;
     }
 
-    // Spring cron: giây phút giờ ngày-trong-tháng tháng thứ-trong-tuần
+    // Spring cron: second minute hour day-of-month month day-of-week
     @Scheduled(cron = "0 0 1 * * *", zone = "Asia/Ho_Chi_Minh")
     public void launchYesterday() {
         ZonedDateTime now = ZonedDateTime.now(ZONE);
@@ -198,52 +198,52 @@ public class DailySettlementSchedule {
                     businessDate, execution.getId(), execution.getStatus());
         } catch (JobExecutionException ex) {
             log.error("Cannot start dailySettlementJob for {}", businessDate, ex);
-            // Kết nối hệ thống cảnh báo/recovery ở đây.
+            // Hook into alerting/recovery system here.
         }
     }
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `0 0 1 * * *` nghĩa là 01:00 mỗi ngày với cú pháp **sáu trường của Spring**. `zone` chỉ định múi giờ của lịch.
-- `businessDate` là identifying parameter, tạo đúng một JobInstance logic cho mỗi ngày nghiệp vụ. Cùng tên job và identifying parameter đã `COMPLETED` sẽ không được chạy như một lần mới thông thường.
-- Phép kiểm tra cửa sổ là hàng rào thời gian phụ trợ. Trigger chỉ chạy một lần lúc 01:00, nên nếu ứng dụng dừng thời điểm đó, đoạn code **không tự bắt kịp lịch** khi ứng dụng trở lại lúc 02:00.
-- `jobLauncher.run` có thể khởi chạy đồng bộ hoặc bất đồng bộ tùy cấu hình launcher. `execution.getStatus()` ngay lúc return không nhất thiết là trạng thái cuối của job; cần quan sát `JobRepository` / listener / hệ thống giám sát.
-- Bắt `JobExecutionException` giúp ghi nhận các tình trạng không thể start, gồm execution đang chạy, instance đã hoàn thành, không thể restart hoặc parameter không hợp lệ. Trong hệ thống thực, phân loại các lỗi này để alert hoặc bỏ qua có chủ đích.
+- `0 0 1 * * *` means 01:00 every day using **Spring's six-field syntax**. `zone` specifies the schedule's time zone.
+- `businessDate` is an identifying parameter, creating one logical JobInstance per business date. The same job name and identifying parameter that is already `COMPLETED` will not be launched again as a normal new run.
+- The window check is an auxiliary time guardrail. The trigger only fires once at 01:00, so if the application is down at that moment, this code **will not automatically catch up** when the application comes back at 02:00.
+- `jobLauncher.run` may execute synchronously or asynchronously depending on launcher configuration. `execution.getStatus()` immediately on return is not necessarily the job's final status; you must observe `JobRepository` / listeners / monitoring systems.
+- Catching `JobExecutionException` logs start failures, including an already-running execution, an already-completed instance, a non-restartable state, or invalid parameters. In a real system, classify these errors to either alert or intentionally skip.
 
-Ví dụ này là **một lịch khởi động**, chưa đủ để bảo đảm ready signal, distributed lock, deadline cứng hay phục hồi trigger bị lỡ. Khi triển khai, có thể inject `Clock` để kiểm thử ranh giới thời gian mà không phụ thuộc đồng hồ máy.
+This example is **a startup schedule** and is not enough on its own to guarantee ready signals, distributed locks, hard deadlines, or recovery of missed triggers. When implementing, inject a `Clock` to test time boundaries without relying on the system clock.
 
-## 6. Thiết kế cửa sổ batch thành chính sách có thể kiểm chứng
+## 6. Turning the Batch Window into a Verifiable Policy
 
-Thay vì chỉ ghi “chạy từ 01:00 đến 05:00”, hãy định nghĩa quy tắc ra quyết định.
+Instead of only writing "runs from 01:00 to 05:00", define explicit decision rules.
 
-| Điều kiện | Ví dụ | Hành động |
+| Condition | Example | Action |
 | --- | --- | --- |
-| Chưa tới giờ | 00:55 | Không khởi chạy |
-| Đến giờ nhưng thiếu dữ liệu | 01:00, upstream chưa chốt | Chờ tín hiệu; kiểm tra lại theo chính sách |
-| Đủ dữ liệu và còn thời gian | 01:15, job chưa chạy | Khởi chạy nếu không trùng/chồng lấn |
-| Đã có execution đang chạy | 01:30, cùng `businessDate` | Không khởi chạy thêm; giám sát execution cũ |
-| Đã hoàn thành | 02:00, trạng thái `COMPLETED` | Không xử lý lại ngày đó |
-| Đã thất bại | 02:15, `FAILED` | Xác định lỗi, restart cùng parameters khi an toàn |
-| Quá latest safe start | 04:40, job ước tính 90 phút | Không khởi chạy tùy tiện; cảnh báo và kích hoạt quy trình ngoại lệ |
-| Đã vượt deadline | Sau 05:00, job vẫn chạy | Cảnh báo SLA, áp dụng chính sách stop/tiếp tục theo nghiệp vụ |
+| Too early | 00:55 | Do not launch |
+| On time but data missing | 01:00, upstream not finalized | Wait for signal; recheck per policy |
+| Data ready and time remains | 01:15, job not run yet | Launch if no duplicate/overlap |
+| Execution already running | 01:30, same `businessDate` | Do not launch another; monitor existing execution |
+| Already completed | 02:00, status `COMPLETED` | Do not reprocess that day |
+| Previously failed | 02:15, `FAILED` | Diagnose failure, restart with same parameters when safe |
+| Past latest safe start | 04:40, job estimated at 90 minutes | Do not launch blindly; alert and trigger exception procedure |
+| Past deadline | After 05:00, job still running | Alert SLA breach, apply stop/continue policy per business rules |
 
-**Phân biệt hai loại cửa sổ:**
+**Distinguish two kinds of windows:**
 
-- **Cửa sổ được phép bắt đầu**: kiểm tra trước khi gọi `JobLauncher`.
-- **Cửa sổ được phép chiếm tài nguyên**: cần cơ chế kiểm tra tiến độ, cảnh báo và dừng mềm nếu có deadline. Bản thân điều kiện `if (now < end)` lúc launch không giới hạn tổng thời gian job.
+- **Allowed start window**: checked before calling `JobLauncher`.
+- **Allowed resource-occupancy window**: requires progress checks, alerting, and graceful stopping if a deadline exists. A simple `if (now < end)` check at launch time does not cap total job runtime.
 
-Nếu bắt buộc dừng ở 05:00, cần thiết kế job có thể dừng an toàn, quan sát `JobExecution` và dùng cơ chế stop phù hợp (chẳng hạn `JobOperator.stop(executionId)` qua công cụ vận hành). Stop thông thường có tính **hợp tác** và không đảm bảo ngắt lập tức mọi thao tác I/O; chunk đã commit vẫn còn. Không dùng kill tiến trình như cơ chế rollback nghiệp vụ.
+If stopping at 05:00 is mandatory, the job must be designed to stop safely, monitor `JobExecution`, and use an appropriate stop mechanism (such as `JobOperator.stop(executionId)` via operational tooling). Standard stop is **cooperative** and does not guarantee immediate interruption of all I/O operations; committed chunks remain committed. Do not use process kill as a business rollback mechanism.
 
-### Cửa sổ qua nửa đêm
+### Windows Crossing Midnight
 
-Với khoảng 22:00–02:00, điều kiện khác ví dụ 01:00–05:00:
+For a 22:00–02:00 window, the condition differs from 01:00–05:00:
 
 ```java
 static boolean isWithinWindow(LocalTime t, LocalTime start, LocalTime end) {
     if (start.equals(end)) {
-        return false; // quy ước: khoảng rỗng; định nghĩa khác nếu cần 24 giờ
+        return false; // convention: empty window; define differently if 24h is needed
     }
     if (start.isBefore(end)) {
         return !t.isBefore(start) && t.isBefore(end);
@@ -252,101 +252,101 @@ static boolean isWithinWindow(LocalTime t, LocalTime start, LocalTime end) {
 }
 ```
 
-Mốc **bắt đầu được tính, mốc kết thúc không được tính**. Khi đi qua ngày mới, phải định nghĩa `businessDate` theo phiên batch bắt đầu lúc 22:00 (hoặc cutoff nghiệp vụ), không máy móc lấy ngày máy chủ hiện tại.
+The **start boundary is inclusive, and the end boundary is exclusive**. When crossing midnight, define `businessDate` according to the batch session starting at 22:00 (or the business cutoff), rather than mechanically taking the current server date.
 
-## 7. Phòng tránh job chạy chồng lấn
+## 7. Preventing Overlapping Job Runs
 
-Chạy chồng lấn xảy ra khi lịch ngày D bắt đầu trước khi job ngày D-1 kết thúc, hoặc nhiều replica cùng phát trigger.
+Overlapping runs happen when day D's schedule starts before day D-1's job finishes, or when multiple replicas fire triggers simultaneously.
 
-### 7.1. Ba cấp độ trùng lặp khác nhau
+### 7.1. Three Different Levels of Overlap
 
-| Trường hợp | Tại sao nguy hiểm? | Biện pháp |
+| Case | Why Is It Dangerous? | Mitigation |
 | --- | --- | --- |
-| Hai trigger của **cùng JobInstance** | Hai execution cùng sửa một tập dữ liệu | Dùng identifying parameters nhất quán; tôn trọng kiểm tra concurrency của `JobRepository` |
-| Hai JobInstance **khác ngày** nhưng truy cập cùng tài nguyên | Khóa DB, race condition, sai dữ liệu snapshot | Chính sách skip/queue/serialize, tách partition/key, giới hạn tài nguyên |
-| Hai replica scheduler cùng kích hoạt | Gửi nhiều yêu cầu launch, tranh chấp metadata, tăng tải | Chỉ một leader/scheduler owner, distributed lock, Quartz cluster hoặc orchestrator quản lý duy nhất |
+| Two triggers for **the same JobInstance** | Two executions modify the same dataset simultaneously | Use consistent identifying parameters; respect `JobRepository` concurrency checks |
+| Two JobInstances for **different dates** accessing shared resources | DB locks, race conditions, corrupted snapshot data | Skip/queue/serialize policy, partition/key isolation, resource limits |
+| Two scheduler replicas firing together | Sends duplicate launch requests, metadata contention, extra load | Single leader/scheduler owner, distributed lock, Quartz cluster, or single orchestrator |
 
-`JobRepository` cung cấp trạng thái và các ràng buộc khởi chạy nhất định cho **cùng JobInstance**, nhưng không phải cơ chế chống chồng lấn tổng quát cho hai ngày nghiệp vụ khác nhau hay các job tên khác nhau. Database unique constraint và idempotent writer vẫn cần để bảo vệ tính đúng dữ liệu.
+`JobRepository` provides state tracking and certain launch constraints for **the same JobInstance**, but it is not a general-purpose anti-overlap mechanism across two different business dates or differently named jobs. Database unique constraints and idempotent writers are still needed to protect data correctness.
 
-### 7.2. Các chính sách overlap thường dùng
+### 7.2. Common Overlap Policies
 
-- **Skip:** Bỏ trigger mới nếu job đang chạy; chỉ hợp lý khi được phép không xử lý kỳ đó hoặc có cơ chế chạy bù rõ ràng.
-- **Queue:** Xếp các business date cần chạy, sau đó chạy tuần tự. Cần hàng đợi bền vững và giới hạn backlog.
-- **Coalesce:** Gộp nhiều trigger vào một lần xử lý khi nghiệp vụ cho phép, chẳng hạn tính lại toàn bộ snapshot thay vì chạy từng delta.
-- **Parallel with isolation:** Chạy đồng thời nếu dữ liệu và khóa nghiệp vụ tách biệt, reader/writer an toàn, DB đủ capacity.
+- **Skip:** Drop the new trigger if the job is currently running; only valid if skipping that period is acceptable or a clear catch-up mechanism exists.
+- **Queue:** Enqueue pending business dates and execute them sequentially. Requires a durable queue and a backlog limit.
+- **Coalesce:** Merge multiple triggers into a single run when business logic permits, such as recomputing a full snapshot instead of running individual deltas.
+- **Parallel with isolation:** Run concurrently if data and business locks are isolated, readers/writers are safe, and the DB has sufficient capacity.
 
-Ví dụ xử lý D-1 mất 6 giờ, trong khi cửa sổ mỗi ngày chỉ 4 giờ. Bỏ trigger ngày D mà không ghi nhận backlog sẽ làm mất cả một ngày nghiệp vụ. Đây là lỗi điều phối, không chỉ là lỗi hiệu năng.
+For example, suppose processing D-1 takes 6 hours while the daily window is only 4 hours. Dropping day D's trigger without recording the backlog will lose an entire business day. This is an orchestration bug, not merely a performance issue.
 
-## 8. Retry, restart, lịch bị lỡ và backfill
+## 8. Retry, Restart, Missed Schedules, and Backfill
 
-### 8.1. Retry trong step khác retry từ scheduler
+### 8.1. In-Step Retry vs. Scheduler Retry
 
-**Retry trong step:** Với lỗi tạm thời (ví dụ DB deadlock), Spring Batch có thể retry item hoặc chunk theo cấu hình fault tolerance. Nó liên quan tới transaction, retry policy và idempotency của component.
+**In-step retry:** For transient errors (such as a DB deadlock), Spring Batch can retry an item or chunk via fault-tolerance configuration. This relates to transactions, retry policies, and component idempotency.
 
-**Retry/khởi động lại từ scheduler:** Scheduler quyết định thử launch sau khi một lần chạy thất bại hoặc khi launch không thành công. Nếu muốn **restart cùng JobInstance**, cần dùng lại các identifying job parameters và tuân theo trạng thái trong `JobRepository`.
+**Retry/restart from the scheduler:** The scheduler decides whether to retry launching after a failed run or failed launch. If you want to **restart the same JobInstance**, reuse the same identifying job parameters and respect the state in `JobRepository`.
 
-Không tạo timestamp identifying mới chỉ để “thử lại” vì điều đó có thể đọc/ghi lại toàn bộ dữ liệu như một JobInstance mới.
+Do not generate a new identifying timestamp just to "retry", as that can re-read and re-write all data as a brand-new JobInstance.
 
-### 8.2. Lịch bị lỡ khi hệ thống tắt
+### 8.2. Missed Schedules During System Downtime
 
-Giả sử ứng dụng dùng `@Scheduled` bị dừng 00:50–02:20 và lịch là 01:00. Sau khi mở lại:
+Suppose an application using `@Scheduled` is down from 00:50 to 02:20 and the schedule is 01:00. After startup:
 
-- Trigger 01:00 đã trôi qua; `@Scheduled` mặc định không tự bù lần đó.
-- Phải có một cơ chế **reconciliation**: định kỳ so sánh những business date cần xử lý với metadata/đầu ra thực tế.
-- Nếu còn trong cửa sổ và job đủ điều kiện, thực hiện catch-up có kiểm soát; nếu đã vượt giới hạn, cảnh báo hoặc lên lịch bù theo chính sách.
-- Nếu scheduler bền vững như Quartz, cần cấu hình misfire policy và kiểm tra hệ quả khi nhiều trigger dồn sau downtime.
+- The 01:00 trigger has passed; `@Scheduled` does not automatically make up for it.
+- There must be a **reconciliation** mechanism: periodically comparing business dates that should be processed against actual metadata/outputs.
+- If still inside the window and eligible, perform controlled catch-up; if past limits, alert or schedule backfill per policy.
+- With a durable scheduler like Quartz, configure misfire policies and verify the impact when multiple triggers pile up after downtime.
 
-Một bảng điều phối nhỏ có thể ghi `business_date`, `readiness`, `desired_state`, `last_execution_id` và thời điểm deadline. Bảng đó phục vụ quan sát/điều phối; `JobRepository` vẫn quản lý trạng thái execution của Spring Batch.
+A small coordination table can record `business_date`, `readiness`, `desired_state`, `last_execution_id`, and deadline timestamp. That table serves observability/coordination; `JobRepository` still manages Spring Batch execution state.
 
-### 8.3. Backfill nhiều ngày
+### 8.3. Multi-Day Backfill
 
-Khi cần nạp lại dữ liệu các ngày D-5 đến D-1:
+When data for days D-5 through D-1 must be re-ingested:
 
-1. Xác định các business date bị thiếu/sai, thứ tự phụ thuộc và khối lượng dự kiến.
-2. Chọn giờ chạy bù ngoài giờ cao điểm hoặc khi tài nguyên cho phép; không để backfill làm nghẽn lịch batch chính.
-3. Gắn `businessDate` identifying rõ ràng cho từng lần chạy, kiểm tra JobInstance đã hoàn thành hay chưa.
-4. Nếu cần **tính lại một ngày đã COMPLETED**, thiết kế chế độ reprocessing có version/đầu ra cô lập hoặc một job sửa dữ liệu rõ ràng; tránh tự ý sinh `run.id` rồi ghi đè ngoài kiểm soát.
-5. Đối soát số lượng, business key, checksum và tín hiệu downstream sau khi bù.
+1. Identify missing/incorrect business dates, dependency order, and expected volume.
+2. Pick off-peak hours or periods with available capacity; do not let backfill starve the main batch schedule.
+3. Attach explicit identifying `businessDate` parameters to each run and check whether the JobInstance is already completed.
+4. If you need to **recompute a `COMPLETED` day**, design a versioned/isolated-output reprocessing mode or an explicit correction job; avoid ad-hoc `run.id` generation that overwrites data uncontrolled.
+5. Reconcile counts, business keys, checksums, and downstream signals after backfill.
 
-**Kịch bản restart:** Job ngày D-1 commit 50 chunk rồi lỗi ở chunk 51. Khởi chạy lại cùng identifying parameters có thể tiếp tục từ trạng thái hợp lệ, nhưng reader/checkpoint phải đúng và writer cần idempotent. Nếu writer gửi API hoặc message không cùng transaction DB, side effect có thể đã xảy ra dù chunk rollback; dùng outbox/idempotency key và đối soát.
+**Restart scenario:** The D-1 job commits 50 chunks and fails on chunk 51. Relaunching with the same identifying parameters can resume from a valid state, provided reader/checkpoints are accurate and the writer is idempotent. If the writer calls external APIs or sends messages outside the DB transaction, side effects may already have occurred even if the chunk rolled back; use an outbox/idempotency key and reconciliation.
 
-## 9. Thiết kế lịch theo dependency và trạng thái dữ liệu
+## 9. Scheduling by Dependencies and Data State
 
-Tránh xếp lịch kiểu “Job A lúc 01:00, Job B lúc 02:00” nếu Job A có thể chạy dài hơn dự kiến. Khi đó Job B có thể đọc dữ liệu chưa đủ hoặc một snapshot chưa được công bố.
+Avoid fixed-time chaining like "Job A at 01:00, Job B at 02:00" if Job A can run longer than expected. Job B could read incomplete data or an unpublished snapshot.
 
-**Cách đúng theo trạng thái:** Job B chỉ được khởi chạy sau khi Job A thành công **và** dữ liệu đầu ra vượt qua bước đối soát.
+**State-driven approach:** Job B starts only after Job A succeeds **and** its output passes reconciliation.
 
 ```mermaid
 flowchart TD
-    S["Đến cửa sổ batch"] --> R{"Dữ liệu upstream đã sẵn sàng?"}
-    R -- "Chưa" --> W["Chờ / kiểm tra lại / cảnh báo"]
+    S["Batch window opens"] --> R{"Is upstream data ready?"}
+    R -- "No" --> W["Wait / recheck / alert"]
     W --> R
-    R -- "Rồi" --> A["Job A: nạp + chuẩn hóa"]
-    A --> QA{"Job A COMPLETED và đối soát PASS?"}
-    QA -- "Không" --> H["Dừng downstream, xử lý sự cố"]
-    QA -- "Có" --> B["Job B: tổng hợp báo cáo"]
-    B --> P["Công bố output và cập nhật readiness downstream"]
+    R -- "Yes" --> A["Job A: ingest + normalize"]
+    A --> QA{"Job A COMPLETED and reconciliation PASS?"}
+    QA -- "No" --> H["Halt downstream, handle incident"]
+    QA -- "Yes" --> B["Job B: aggregate reports"]
+    B --> P["Publish output and update downstream readiness"]
 ```
 
-Với một pipeline gọn có thể dùng flow của Spring Batch, còn DAG phức tạp hoặc chạy nhiều ứng dụng có thể dùng orchestrator. Dù chọn phương án nào, thời điểm `COMPLETED` cần được diễn giải cùng yêu cầu nghiệp vụ: nếu job cho phép skip item lỗi, completed về kỹ thuật có thể chưa đạt chất lượng đầu ra.
+For a compact pipeline, Spring Batch flows can be used; for complex DAGs or cross-application pipelines, use an orchestrator. Whichever option you choose, `COMPLETED` must be interpreted alongside business requirements: if the job permits skipping failed items, technical completion may still fall short of output quality requirements.
 
-### Nguồn dữ liệu đến muộn
+### Late-Arriving Data Sources
 
-Một nguồn event stream có thể tiếp tục gửi sự kiện D-1 sau 00:30. Cần chính sách **watermark/late arrival** hoặc dữ liệu snapshot chốt để biết khi nào được coi là “đủ”.
+An event stream source might continue emitting D-1 events after 00:30. You need a **watermark/late arrival** policy or finalized snapshot data to define when inputs are considered "complete".
 
-Các lựa chọn có thể gồm:
+Possible options include:
 
-- Chờ tín hiệu “source final” hoặc manifest số file/checksum.
-- Chạy bản sơ bộ rồi tạo correction cho late data.
-- Chốt cutoff và đưa dữ liệu đến muộn vào kỳ sau, nếu nghiệp vụ cho phép.
+- Waiting for a "source final" signal or a file-count/checksum manifest.
+- Running a preliminary pass followed by a correction job for late data.
+- Enforcing a cutoff and deferring late arrivals to the next period, if business rules allow.
 
-Không thể giải quyết thiếu dữ liệu đầu vào bằng cách tăng thread hoặc partition count.
+Missing input data cannot be fixed by increasing thread or partition counts.
 
-## 10. Tính dung lượng để hoàn thành trong cửa sổ batch
+## 10. Capacity Planning to Finish Inside the Batch Window
 
-Lịch khả thi cần dựa trên throughput thực tế, không chỉ một phép chia lý thuyết.
+A feasible schedule must be grounded in measured throughput, not just theoretical division.
 
-Ước lượng ban đầu:
+Initial estimation:
 
 ```text
 processing_time_seconds ≈ total_items / sustained_throughput_items_per_second
@@ -355,138 +355,138 @@ required_window ≈ startup + source_readiness_wait
                   + processing_time + validation/publish + safety_margin
 ```
 
-**Ví dụ:** Một job phải xử lý 2,4 triệu item, đo được throughput ổn định khoảng 500 item/giây:
+**Example:** A job must process 2.4 million items, with measured sustained throughput around 500 items/second:
 
-- Thời gian xử lý lý tưởng: `2.400.000 / 500 = 4.800 giây = 80 phút`.
-- Startup/chốt nguồn/đối soát và công bố kết quả: dự phòng tổng 20 phút.
-- Thời gian dự kiến: khoảng 100 phút.
-- Cửa sổ 01:00–05:00 có 240 phút, còn khoảng 140 phút cho dao động và sự cố.
+- Ideal processing time: `2,400,000 / 500 = 4,800 seconds = 80 minutes`.
+- Startup/source finalization/reconciliation and publishing: reserve 20 minutes total.
+- Expected duration: about 100 minutes.
+- A 01:00–05:00 window has 240 minutes, leaving around 140 minutes for variance and incidents.
 
-Đây là ví dụ số học, không phải cam kết hiệu năng. Với workload thực tế, hãy dùng số đo gần **p95/p99** hoặc tình huống peak, đồng thời cân nhắc sự cố retry, tắc nghẽn DB và các công việc cạnh tranh tài nguyên.
+This is an arithmetic example, not a performance guarantee. For real workloads, use measurements close to **p95/p99** or peak scenarios, while accounting for retries, DB contention, and competing jobs.
 
-Nếu cùng workload tăng lên 6 triệu item với throughput không đổi, chỉ riêng xử lý đã là `6.000.000 / 500 = 12.000 giây = 200 phút`. Cộng 20 phút overhead và buffer, cửa sổ 240 phút gần như hết dư địa. Cần đo lại, tối ưu truy vấn/batch write, điều chỉnh chunk size hoặc triển khai parallel steps/partitioning nếu dữ liệu có thể chia tách an toàn.
+If the same workload grows to 6 million items at unchanged throughput, processing alone takes `6,000,000 / 500 = 12,000 seconds = 200 minutes`. Adding 20 minutes of overhead and buffer leaves the 240-minute window with almost no headroom. You must re-measure, optimize queries/batch writes, tune chunk size, or introduce parallel steps/partitioning if data can be safely split.
 
-### 10.1. Concurrency budget chung cho toàn cửa sổ
+### 10.1. Shared Concurrency Budget Across the Window
 
-Không chỉ tính số worker của một step. Khi chạy đồng thời nhiều job, cần xem **tổng áp lực** lên tài nguyên chung:
+Do not count only the workers of a single step. When multiple jobs run concurrently, consider **aggregate pressure** on shared resources:
 
-| Tài nguyên | Điều cần đo | Hành động khi chạm giới hạn |
+| Resource | What to Measure | Action When Hitting Limits |
 | --- | --- | --- |
-| CPU | Mức sử dụng và thời gian processor | Tối ưu xử lý, tránh tăng thread gây context switching |
-| Heap/GC | Peak heap, allocation, GC pauses | Điều chỉnh chunk size, workers, queue, buffer |
-| JDBC connection pool | Active/waiting connections, timeout | Giảm job song song, điều chỉnh pool theo khả năng DB |
-| DB locks/I/O | Lock wait, deadlocks, query/write latency | Sắp lịch lệch nhau, chia dải dữ liệu, tối ưu index |
-| Broker/API quota | Rate limit, timeout, queue depth | Giới hạn request concurrency, retry with backoff |
-| Network/storage | Throughput, IOPS, read/write saturation | Giảm giao thoa giữa các job I/O nặng |
+| CPU | Utilization and processor time | Optimize processing; avoid excessive threads causing context switching |
+| Heap/GC | Peak heap, allocation rate, GC pauses | Adjust chunk size, workers, queues, buffers |
+| JDBC connection pool | Active/waiting connections, timeouts | Reduce concurrent jobs, size pool to DB capacity |
+| DB locks/I/O | Lock waits, deadlocks, query/write latency | Stagger schedules, partition key ranges, optimize indexes |
+| Broker/API quota | Rate limits, timeouts, queue depth | Cap request concurrency, retry with backoff |
+| Network/storage | Throughput, IOPS, read/write saturation | Reduce overlap between I/O-heavy jobs |
 
-Ví dụ nếu hai job chạy đồng thời với 6 và 4 worker DB-bound, pool chỉ có 8 connection có thể khiến luồng chờ connection kéo dài. Vẫn còn các kết nối metadata, giám sát và tác vụ khác; không suy ra pool phải đúng 10 vì số connection thực tế tùy cách truy cập tài nguyên.
+For example, if two concurrent jobs use 6 and 4 DB-bound workers, an 8-connection pool can cause long connection waits. Metadata, monitoring, and other tasks also use connections; do not assume the pool must be exactly 10, as real connection usage depends on resource access patterns.
 
-### 10.2. Tăng concurrency không giải quyết mọi vi phạm SLA
+### 10.2. Increasing Concurrency Does Not Fix Every SLA Breach
 
-Multi-threaded step yêu cầu reader/processor/writer thread-safe; partitioning cho phép tách dải dữ liệu và checkpoint; remote workers giúp mở rộng nhiều JVM nhưng thêm chi phí điều phối và network. Khi scheduling một job đã partition, cân nhắc cả **grid size**, số worker, số chunk đang chạy và tải DB.
+Multi-threaded steps require thread-safe readers/processors/writers; partitioning separates data ranges and checkpoints; remote workers scale across JVMs but add coordination and network overhead. When scheduling a partitioned job, factor in **grid size**, worker count, active chunks, and DB load.
 
-Nếu bottleneck nằm ở reader tuần tự, DB lock, một API rate-limited hoặc upstream tới trễ, thêm 20 worker có thể làm **job chậm hơn**, kéo dài cửa sổ và tăng retry.
+If the bottleneck is a sequential reader, DB locks, a rate-limited API, or late upstream data, adding 20 workers can make **the job slower**, stretch the window, and increase retries.
 
-## 11. Múi giờ, lịch ngày và DST
+## 11. Time Zones, Business Calendars, and DST
 
-Lịch theo ngày nghiệp vụ phải có quy ước duy nhất:
+Business-date scheduling must follow one unambiguous convention:
 
-- **Scheduler timezone:** ví dụ `Asia/Ho_Chi_Minh`, sử dụng ở cron và logic xác định cửa sổ.
-- **Business timezone:** múi giờ xác định ngày D-1, cutoff và dữ liệu báo cáo; có thể khác scheduler timezone nếu tổ chức hoạt động xuyên quốc gia.
-- **Timestamp lưu trữ:** nên dùng instant/UTC cho thời điểm kỹ thuật, kèm offset hoặc zone khi cần hiển thị cho vận hành.
-- **Window boundary:** thống nhất tính đầu mút bao gồm bắt đầu và không bao gồm kết thúc.
+- **Scheduler timezone:** e.g., `Asia/Ho_Chi_Minh`, used in cron expressions and window checks.
+- **Business timezone:** the time zone defining day D-1, cutoffs, and reporting data; it can differ from the scheduler timezone for multi-region organizations.
+- **Stored timestamps:** prefer instants/UTC for technical timestamps, with offsets or zones when displayed for operations.
+- **Window boundary:** consistently treat start as inclusive and end as exclusive.
 
-Việt Nam hiện không áp dụng daylight saving time (DST), nhưng những múi giờ khác có thể **khuyết một giờ hoặc lặp lại một giờ** vào ngày đổi DST. Cron ở một giờ không tồn tại có thể không chạy; giờ lặp lại có thể tạo hai thời điểm cục bộ có cùng giờ-phút. Cần mô phỏng những ngày chuyển giờ của múi giờ thực tế và dựa vào `businessDate`/idempotency để chống trùng.
+Vietnam does not currently observe daylight saving time (DST), but other time zones can **skip an hour or repeat an hour** on DST transition days. A cron scheduled during a non-existent hour may not fire; a repeated hour can produce two distinct instants with the same local hour and minute. Simulate transition days for the actual target time zones and rely on `businessDate`/idempotency to prevent duplicates.
 
-Không lấy `LocalDate.now()` trên server để xác định ngày nghiệp vụ nếu server đặt UTC nhưng lịch chạy ở múi giờ khác. Dùng `ZonedDateTime.now(ZoneId.of(...))` hoặc `Clock` inject vào ứng dụng và thử tại ranh giới ngày.
+Do not call `LocalDate.now()` on the server to determine the business date if the server runs in UTC while the schedule runs in another time zone. Use `ZonedDateTime.now(ZoneId.of(...))` or an injected `Clock`, and test across date boundaries.
 
-## 12. Vận hành: quan sát, cảnh báo và runbook
+## 12. Operations: Observability, Alerting, and Runbooks
 
-### 12.1. Metrics theo mỗi kỳ batch
+### 12.1. Per-Cycle Batch Metrics
 
-| Nhóm | Metrics/cảnh báo nên có |
+| Group | Recommended Metrics/Alerts |
 | --- | --- |
-| Trigger | Expected vs actual trigger, missed runs, launch delay |
-| Ready | Upstream ready time, số nguồn chưa tới, thời gian chờ dữ liệu |
+| Trigger | Expected vs. actual trigger, missed runs, launch delay |
+| Ready | Upstream ready time, missing source count, data wait duration |
 | Execution | JobInstance/Execution ID, status, start/end time, restart count |
-| SLA | Deadline, predicted finish, còn bao nhiêu phút trước breach |
-| Dữ liệu | Read/write/filter/skip counts, record reconciliation, checksum |
-| Transaction | Commit/rollback counts, retry, skip, exception types |
-| Hiệu năng | Throughput, p95/p99 thời gian chunk, CPU/heap, connection wait, DB lock |
-| Backfill | Số business date còn thiếu, queue age, backlog và tài nguyên sử dụng |
+| SLA | Deadline, predicted finish, minutes remaining before breach |
+| Data | Read/write/filter/skip counts, record reconciliation, checksums |
+| Transaction | Commit/rollback counts, retries, skips, exception types |
+| Performance | Throughput, p95/p99 chunk duration, CPU/heap, connection wait, DB locks |
+| Backfill | Missing business dates, queue age, backlog, resource usage |
 
-Nên có **hai kiểu cảnh báo độc lập**: (1) job không được kích hoạt đúng thời gian và (2) job đã kích hoạt nhưng đang chạy quá lâu hoặc thất bại. Chỉ dựa trên `FAILED` trong `JobRepository` sẽ bỏ sót trường hợp **không hề có JobExecution** vì scheduler bị tắt.
+Maintain **two independent alert types**: (1) job was not triggered on time, and (2) job was triggered but is running too long or failed. Relying only on `FAILED` status in `JobRepository` misses the case where **no JobExecution exists at all** because the scheduler was down.
 
-### 12.2. Runbook khi job trễ
+### 12.2. Runbook When a Job Is Late
 
-1. Kiểm tra mốc thời gian, business date, readiness và execution gần nhất; xác định job chưa trigger hay đã trigger nhưng đang chạy.
-2. Kiểm tra dependency và dung lượng: connection wait, DB locks, CPU, GC, queue, worker availability.
-3. Xác định trạng thái `STARTED`, `FAILED`, `STOPPED` hoặc `COMPLETED` và những chunk đã commit.
-4. Nếu restart, sử dụng **cùng identifying parameters** khi thích hợp, xác minh reader checkpoint và writer idempotency.
-5. Nếu có nguy cơ vượt deadline, quyết định tiếp tục, stop an toàn, chạy bù hoặc công bố dữ liệu với trạng thái “chưa hoàn tất” theo yêu cầu nghiệp vụ.
-6. Đối soát dữ liệu sau recovery; cập nhật downstream readiness và ghi nhận nguyên nhân để cải thiện capacity/lịch.
+1. Check timestamps, business date, readiness, and latest execution; determine whether the job never triggered or triggered and is still running.
+2. Check dependencies and capacity: connection waits, DB locks, CPU, GC, queues, worker availability.
+3. Determine status (`STARTED`, `FAILED`, `STOPPED`, or `COMPLETED`) and committed chunks.
+4. If restarting, use the **same identifying parameters** when appropriate, verifying reader checkpoints and writer idempotency.
+5. If an SLA breach is imminent, decide whether to continue, stop safely, backfill, or publish partial data per business policy.
+6. Reconcile data after recovery; update downstream readiness and record root cause to improve capacity or scheduling.
 
-**Không xử lý sự cố chỉ bằng cách chạy lại job với timestamp mới.** Lựa chọn này có thể tạo JobInstance khác và ghi đè hoặc nhân đôi dữ liệu đã commit.
+**Never resolve an incident simply by re-running the job with a new timestamp.** That approach can create a different JobInstance and overwrite or duplicate already-committed data.
 
-## 13. Case study: pipeline sao kê cuối ngày
+## 13. Case Study: End-of-Day Statement Pipeline
 
-Hệ thống cần tổng hợp 8 triệu giao dịch từ nhiều nguồn và xuất sao kê trước 06:00. Nguồn dữ liệu chốt lúc 00:45, cửa sổ batch 01:00–05:00. Job có ba giai đoạn: đọc/chuẩn hóa, tổng hợp, kiểm tra và công bố.
+A system must aggregate 8 million transactions from multiple sources and export statements before 06:00. Data sources finalize at 00:45, and the batch window is 01:00–05:00. The job has three phases: read/normalize, aggregate, validate and publish.
 
-**Phương án thử nghiệm:**
+**Trial design:**
 
-1. Scheduler phát trigger 01:00 theo `Asia/Ho_Chi_Minh`, nhưng chỉ launch khi manifest các nguồn đã sẵn sàng và chưa có job trùng ngày nghiệp vụ.
-2. Job nhận identifying parameter `businessDate`, thống nhất cùng ngày ở reader, writer, tên file đầu ra và metadata đối soát.
-3. Benchmark bản tuần tự, sau đó tăng concurrency bằng partitioning theo dải giao dịch hoặc nguồn dữ liệu nếu tập khóa có thể chia an toàn. Chọn số partition dựa trên workload, DB pool và SLA, không mặc định tăng càng nhiều càng tốt.
-4. Ghi kết quả vào vùng staging theo ngày/phiên xử lý, xác minh count/checksum và công bố đầu ra sau khi validation PASS.
-5. Khi lỗi giữa chừng, khởi chạy lại bằng cùng parameters theo khả năng restart; phần output đã công bố hoặc các API bên ngoài cần cơ chế chống công bố trùng.
-6. Cảnh báo lúc 03:30 nếu dự báo hoàn thành sau 05:00; nếu vẫn chưa xong ở deadline, giữ trạng thái đầu ra rõ ràng và kích hoạt quy trình ngoại lệ.
+1. Scheduler triggers at 01:00 `Asia/Ho_Chi_Minh`, but only launches once the source manifest is ready and no run exists for that business date.
+2. Job takes identifying parameter `businessDate`, applied consistently across reader, writer, output filenames, and reconciliation metadata.
+3. Benchmark sequentially first, then increase concurrency via partitioning by transaction range or data source if keys split safely. Choose partition count based on workload, DB pool, and SLA—not "more is always better".
+4. Write outputs to a per-day/session staging area, verify counts/checksums, and publish outputs only after validation passes.
+5. On mid-run failure, relaunch with the same parameters using restart capability; published outputs or external APIs must have duplicate-publish protection.
+6. Alert at 03:30 if projected completion is past 05:00; if still unfinished at the deadline, keep output status explicit and invoke the exception procedure.
 
-Giả sử job mất 3 giờ 10 phút ở dữ liệu trung bình. Khoảng 50 phút còn lại của cửa sổ bốn giờ chưa chắc đủ ở ngày cao điểm. Cần xem p95/p99, dữ liệu lớn nhất có thể đến, thời gian upstream trễ và chi phí retry để xác định có đủ headroom hay cần thay đổi kiến trúc.
+Suppose the job takes 3 hours 10 minutes on average data. The remaining 50 minutes of the 4-hour window may not be enough on peak days. Inspect p95/p99 durations, maximum expected volume, upstream delay variance, and retry overhead to determine whether headroom is sufficient or architectural changes are required.
 
-## 14. Những lỗi thiết kế thường gặp
+## 14. Common Design Mistakes
 
-**Lỗi 1: Cron chạy đúng nên batch chắc chắn đúng.** Cron chỉ phát trigger; chất lượng dữ liệu, deadline, dependency và trạng thái execution là những kiểm tra khác.
+**Mistake 1: Cron fired on time, so the batch must be healthy.** Cron only emits triggers; data quality, deadlines, dependencies, and execution status require separate checks.
 
-**Lỗi 2: Thêm `run.id` vào mọi lần thử lại.** Mỗi trigger có thể thành JobInstance mới, vô hiệu hóa dự kiến restart theo ngày và tăng nguy cơ ghi trùng.
+**Mistake 2: Adding `run.id` to every retry.** Each trigger can become a new JobInstance, defeating day-based restart expectations and increasing duplicate-write risk.
 
-**Lỗi 3: Hai replica cùng dùng `@Scheduled` nhưng không điều phối.** Mỗi replica có lịch riêng; cần một chủ sở hữu scheduler hoặc cơ chế khóa cụm và writer idempotent.
+**Mistake 3: Two replicas both run `@Scheduled` without coordination.** Each replica fires on its own; you need a single scheduler owner or cluster locking plus idempotent writers.
 
-**Lỗi 4: Chạy Job B lúc 02:00 vì “Job A thường chạy 40 phút”.** Ngày cao điểm A có thể mất 2 giờ. B phải phụ thuộc vào trạng thái và đối soát đầu ra của A.
+**Mistake 4: Scheduling Job B at 02:00 because "Job A usually takes 40 minutes".** On peak days Job A might take 2 hours. Job B must depend on Job A's completion status and output reconciliation.
 
-**Lỗi 5: Nếu job vẫn chạy lúc 05:00 thì kill process.** Các chunk đã commit vẫn tồn tại; có thể còn side effect bên ngoài DB. Dừng có kiểm soát và kế hoạch restart sẽ đáng tin cậy hơn.
+**Mistake 5: Killing the process if the job is still running at 05:00.** Committed chunks remain persisted; external non-DB side effects may also exist. Controlled shutdown and a restart plan are far more reliable.
 
-**Lỗi 6: Đo thông lượng của một job rồi cộng tuyến tính khi chạy nhiều job.** Những job cùng dùng DB, CPU, disk và network có thể tranh chấp, làm throughput thực tế thấp hơn tổng lý thuyết.
+**Mistake 6: Measuring single-job throughput and scaling linearly across concurrent jobs.** Jobs sharing DB, CPU, disk, and network contend with each other, yielding lower actual throughput than the theoretical sum.
 
-**Lỗi 7: Quên lịch bị lỡ.** `@Scheduled` đơn giản không bảo đảm phát lại trigger của đêm ứng dụng downtime. Cần quan sát và chính sách catch-up/backfill.
+**Mistake 7: Forgetting missed schedules.** Simple `@Scheduled` does not guarantee replay of triggers missed during downtime. Observability and a catch-up/backfill policy are essential.
 
-## 15. Checklist trước khi đưa lịch vào production
+## 15. Production Readiness Checklist
 
-- [ ] Xác định múi giờ lịch, business date, cutoff, cửa sổ bắt đầu, latest safe start, deadline và downstream SLA.
-- [ ] Có ready signal từ upstream thay cho việc chỉ dựa vào đồng hồ.
-- [ ] Job parameters định danh một kỳ nghiệp vụ; chính sách duplicate, restart và reprocessing được viết rõ.
-- [ ] Xác định hành vi khi scheduler downtime, trigger bị lỡ hoặc nhiều replica cùng hoạt động.
-- [ ] Có chính sách với overlapping runs: skip, queue, serialize hay parallel với dữ liệu cách ly.
-- [ ] Benchmark ở dữ liệu peak; có đủ thời gian đệm và tài nguyên cho retry, kiểm tra, công bố.
-- [ ] Reader, processor, writer, checkpoint và side effect an toàn khi concurrency/restart.
-- [ ] Dashboard và alert phát hiện job **không được trigger**, job chạy chậm, thất bại, rollback tăng và dữ liệu lệch.
-- [ ] Có runbook cho failed/stopped/restart, missed run, backfill, SLA breach và đối soát sau recovery.
+- [ ] Defined schedule time zone, business date, cutoff, start window, latest safe start, deadline, and downstream SLA.
+- [ ] Upstream readiness signal in place instead of relying purely on wall-clock time.
+- [ ] Job parameters uniquely identify a business period; duplicate, restart, and reprocessing policies documented.
+- [ ] Behavior defined for scheduler downtime, missed triggers, and multi-replica operation.
+- [ ] Overlap policy defined: skip, queue, serialize, or parallel with isolated data.
+- [ ] Benchmarked at peak data volume; sufficient time buffer and capacity for retries, validation, and publishing.
+- [ ] Reader, processor, writer, checkpoints, and side effects are safe under concurrency and restart.
+- [ ] Dashboards and alerts detect **untriggered** jobs, slow runs, failures, rising rollbacks, and data discrepancies.
+- [ ] Runbooks exist for failed/stopped/restart, missed runs, backfill, SLA breaches, and post-recovery reconciliation.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. Vì sao chỉ đặt `@Scheduled(cron = "0 0 1 * * *")` chưa đủ để bảo đảm dữ liệu báo cáo lúc 06:00 là đúng và đầy đủ?
-2. Nếu ứng dụng tắt từ 00:50 đến 02:00, điều gì xảy ra với một `@Scheduled` trigger lúc 01:00, và cách khôi phục thích hợp là gì?
-3. Tại sao dùng `businessDate` làm identifying JobParameter tốt hơn việc thêm timestamp identifying vào mọi lần khởi chạy?
-4. Hai job chạy khác ngày nhưng ghi chung bảng. `JobRepository` có bảo đảm chúng không tranh chấp nhau không?
-5. Một job cần 150 phút để xử lý nhưng chỉ còn 60 phút trước deadline. Hệ thống nên quyết định theo chính sách nào thay vì khởi chạy vô điều kiện?
-6. Khi nào nên chuyển từ scheduler trong ứng dụng sang Quartz, Kubernetes CronJob hoặc workflow orchestrator?
+1. Why is `@Scheduled(cron = "0 0 1 * * *")` alone insufficient to guarantee that 06:00 report data is accurate and complete?
+2. If the application is down from 00:50 to 02:00, what happens to a `@Scheduled` trigger at 01:00, and what is the proper recovery approach?
+3. Why is using `businessDate` as an identifying JobParameter better than adding an identifying timestamp to every launch?
+4. Two jobs run for different dates but write to a shared table. Does `JobRepository` guarantee they will not contend with each other?
+5. A job takes 150 minutes to process, yet only 60 minutes remain before the deadline. What policy should govern the decision instead of launching unconditionally?
+6. When should you migrate from an in-app scheduler to Quartz, Kubernetes CronJob, or a workflow orchestrator?
 
-**Gợi ý câu 4:** Spring Batch có cơ chế kiểm soát trạng thái execution cho một JobInstance, nhưng hai business date thường là hai JobInstance khác nhau. Để tránh race condition và quá tải DB, cần thiết kế overlap policy, khóa nghiệp vụ, khả năng ghi idempotent và capacity budget ở cấp hệ thống.
+**Hint for Question 4:** Spring Batch manages execution state for a single JobInstance, whereas two business dates are usually two distinct JobInstances. To prevent race conditions and DB overload, you need an overlap policy, business-level locking, idempotent writes, and a system-wide capacity budget.
 
-## 17. Ghi nhớ cốt lõi
+## 17. Key Takeaways
 
-- **Scheduling** quyết định *khi nào nên chạy*; **Spring Batch** quản lý *cách job xử lý, commit, lưu trạng thái và restart*.
-- Cửa sổ batch cần cả start time, deadline, readiness, dependency, nguồn lực và chính sách khi chạy chậm.
-- `businessDate` định danh kỳ nghiệp vụ; tránh tạo JobInstance mới vô ý khi retry hoặc restart.
-- Lịch chạy trong nhiều replica, missed trigger và overlapping runs phải được xử lý ở cấp orchestration, cùng với idempotency và trạng thái `JobRepository`.
-- Throughput, thread/partition count và chunk size phải được đo trong **toàn bộ cửa sổ tải thực tế**, không chỉ benchmark một job riêng lẻ.
-- Job được báo `COMPLETED` và job đạt **SLA/chất lượng đầu ra** là hai điều cần kiểm chứng riêng.
+- **Scheduling** decides *when to run*; **Spring Batch** manages *how a job processes, commits, persists state, and restarts*.
+- A batch window requires start time, deadline, readiness, dependencies, capacity, and slow-run policies.
+- `businessDate` identifies a business period; avoid inadvertently creating new JobInstances during retries or restarts.
+- Multi-replica scheduling, missed triggers, and overlapping runs must be handled at the orchestration layer alongside idempotency and `JobRepository` state.
+- Throughput, thread/partition counts, and chunk size must be measured under **realistic full-window load**, not just isolated single-job benchmarks.
+- A job reporting `COMPLETED` and a job meeting **SLA/output quality** are two separate conditions that must both be verified.

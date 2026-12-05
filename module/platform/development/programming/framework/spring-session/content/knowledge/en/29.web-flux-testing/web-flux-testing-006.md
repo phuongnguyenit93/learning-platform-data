@@ -1,36 +1,36 @@
-# Đổi định danh, invalidate và khôi phục trạng thái ở yêu cầu tiếp theo
+# Rotating Session ID, Invalidating, and Restoring State on Subsequent Requests
 
-Trong ứng dụng Spring WebFlux dùng Spring Session, một phiên được truy cập qua API `WebSession`. Session ID được gửi qua cookie hoặc cơ chế resolver khác; dữ liệu phiên được lưu trong `ReactiveSessionRepository`, chẳng hạn Redis reactive. Để kiểm chứng đúng vòng đời phiên, test cần gửi nhiều HTTP request nối tiếp: tạo trạng thái, đổi session ID, đọc lại trạng thái bằng ID mới, invalidate phiên rồi xác minh request tiếp theo không còn nhìn thấy dữ liệu cũ.
+In a Spring WebFlux application using Spring Session, a session is accessed through the `WebSession` API. The session ID is sent via a cookie or another resolver mechanism; session data is persisted in a `ReactiveSessionRepository`, such as reactive Redis. To properly verify the session lifecycle, tests must send sequential HTTP requests: create state, rotate the session ID, read back state with the new ID, invalidate the session, and verify the subsequent request can no longer see the old data.
 
-Điểm quan trọng là mỗi request có một vòng đời riêng. Không giữ object `WebSession` của request trước rồi dùng lại trong request sau. Request tiếp theo phải gửi session ID qua cookie để `WebSessionManager` tải phiên từ repository. Đây là cách chứng minh dữ liệu đã được lưu và có thể khôi phục sau ranh giới request.
+The key point is that every request has its own lifecycle. Never retain the `WebSession` object from a previous request and reuse it in the next request. The subsequent request must send the session ID via cookie so `WebSessionManager` loads the session from the repository. This proves the data was persisted and can be restored across request boundaries.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích cách WebFlux phân giải session ID và tải `WebSession`.
-- Đổi session ID bằng `WebSession.changeSessionId()` và xác minh thuộc tính được giữ.
-- Kiểm tra cookie được cập nhật sau khi ID thay đổi.
-- Invalidate session và xác minh ID cũ không còn truy cập được dữ liệu.
-- Phân biệt trạng thái được khôi phục từ repository với object session trong bộ nhớ của request.
-- Dùng `WebTestClient` với full application context và repository thật để kiểm tra vòng đời.
-- Kiểm thử lỗi cookie, repository, timeout và các request kế tiếp.
+- Explain how WebFlux resolves a session ID and loads `WebSession`.
+- Rotate the session ID using `WebSession.changeSessionId()` and verify attributes are preserved.
+- Verify the cookie is updated after the ID changes.
+- Invalidate a session and confirm the old ID can no longer access the data.
+- Distinguish state restored from the repository from an in-memory session object within a request.
+- Use `WebTestClient` with a full application context and a real repository to verify the lifecycle.
+- Test cookie errors, repository errors, timeouts, and subsequent requests.
 
-## 1. Các thành phần trong vòng đời WebFlux session
+## 1. Components in the WebFlux Session Lifecycle
 
-Spring WebFlux dùng `WebSession` thay cho `HttpSession`. Spring Session tích hợp vào WebFlux bằng các thành phần:
+Spring WebFlux uses `WebSession` instead of `HttpSession`. Spring Session integrates into WebFlux through these components:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| `WebSession` | API reactive cho thuộc tính, ID, timeout, đổi ID và invalidate |
-| `WebSessionManager` | Lấy session cho request hiện tại, tạo phiên mới khi cần và điều phối store/resolver |
-| `WebSessionIdResolver` | Đọc session ID từ request và ghi hoặc xóa ID ở response |
-| `WebSessionStore` | Hợp đồng store mà WebFlux dùng để tạo, truy xuất, cập nhật và xóa phiên |
-| `SpringSessionWebSessionStore` | Adapter nối `WebSessionStore` với repository Spring Session |
-| `ReactiveSessionRepository` | Hợp đồng reactive để tạo, tìm, lưu và xóa `Session` |
-| Reactive backend | Nơi dữ liệu phiên được lưu; ví dụ reactive Redis hoặc repository reactive tùy chỉnh |
+| `WebSession` | Reactive API for attributes, ID, timeout, ID rotation, and invalidation |
+| `WebSessionManager` | Retrieves the session for the current request, creates a new session when needed, and coordinates the store/resolver |
+| `WebSessionIdResolver` | Reads the session ID from the request and writes or removes the ID on the response |
+| `WebSessionStore` | Store contract used by WebFlux to create, retrieve, update, and remove sessions |
+| `SpringSessionWebSessionStore` | Adapter connecting `WebSessionStore` to a Spring Session repository |
+| `ReactiveSessionRepository` | Reactive contract to create, find, save, and delete `Session` |
+| Reactive backend | Where session data is stored; e.g., reactive Redis or a custom reactive repository |
 
-Luồng khái quát:
+Overview flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -41,33 +41,33 @@ sequenceDiagram
     participant R as ReactiveSessionRepository
     participant D as Shared store
     participant H as WebFlux handler
-    C->>M: Request kèm cookie session ID
+    C->>M: Request with session ID cookie
     M->>I: Resolve ID
-    I-->>M: ID hoặc không có ID
+    I-->>M: ID or no ID
     M->>W: retrieveSession(ID)
     W->>R: findById(ID)
-    R->>D: Đọc session
+    R->>D: Read session
     D-->>R: Session data
-    R-->>W: Session hoặc empty
+    R-->>W: Session or empty
     W-->>M: WebSession
-    M->>H: Cung cấp WebSession
-    H->>H: Đọc/ghi hoặc đổi ID
-    H-->>M: Reactive chain hoàn tất
-    M->>W: Lưu/xóa thay đổi
+    M->>H: Supply WebSession
+    H->>H: Read/write or change ID
+    H-->>M: Reactive chain completes
+    M->>W: Save/remove changes
     W->>R: save/deleteById
-    R->>D: Ghi thay đổi
-    D-->>R: Hoàn tất
-    M->>I: Cập nhật hoặc expire cookie
+    R->>D: Write changes
+    D-->>R: Complete
+    M->>I: Update or expire cookie
     I-->>C: Response
 ~~~
 
-Sơ đồ mô tả ranh giới trách nhiệm. Thời điểm tạo cookie, lưu session và xóa cookie phụ thuộc trạng thái của `WebSession`, resolver và repository. Handler nên trả về `Mono`/`Flux` để WebFlux theo dõi toàn bộ thao tác.
+The diagram illustrates responsibility boundaries. When cookies are created, sessions are saved, and cookies are deleted depends on the state of `WebSession`, the resolver, and the repository. Handlers should return `Mono`/`Flux` so WebFlux tracks the entire operation.
 
-## 2. WebSession được tạo và khôi phục như thế nào?
+## 2. How Is WebSession Created and Restored?
 
-Một handler gọi `exchange.getSession()` để lấy `Mono<WebSession>`. Nếu request có cookie hợp lệ và repository tìm thấy phiên, manager trả về phiên đó. Nếu không có ID hoặc ID không còn hợp lệ, manager có thể tạo phiên mới khi handler yêu cầu session.
+A handler calls `exchange.getSession()` to obtain `Mono<WebSession>`. If the request has a valid cookie and the repository finds the session, the manager returns that session. If there is no ID or the ID is no longer valid, the manager can create a new session when the handler requests it.
 
-Ví dụ đọc thuộc tính:
+Example reading an attribute:
 
 ~~~java
 @GetMapping("/session/state")
@@ -80,22 +80,22 @@ Mono<String> readState(ServerWebExchange exchange) {
 }
 ~~~
 
-`getSession()` luôn cung cấp một `WebSession`, vì vậy request không có cookie có thể tạo phiên mới. Điều này phù hợp với handler muốn bắt đầu phiên mới, nhưng test “không tìm thấy session cũ” cần kiểm tra thuộc tính hoặc trạng thái phiên thay vì giả định không có object session.
+`getSession()` always provides a `WebSession`, so a request without a cookie may create a new session. This fits handlers intending to start a new session, while tests for "old session not found" should check attributes or session state instead of assuming no session object exists.
 
-Không gọi `block()` trong handler để lấy session đồng bộ. Không gọi `subscribe()` thủ công để lưu thuộc tính rồi trả response trước khi công việc hoàn tất. Hãy nối thao tác vào reactive chain và trả publisher cho framework.
+Do not call `block()` inside a handler to obtain the session synchronously. Do not call `subscribe()` manually to save attributes and return a response before the work completes. Chain operations into the reactive pipeline and return the publisher to the framework.
 
-## 3. Đổi session ID bằng changeSessionId()
+## 3. Rotating the Session ID with changeSessionId()
 
-`WebSession.changeSessionId()` trả về `Mono<Void>`. Khi hoàn tất, session đang được request sử dụng có ID mới. Các thuộc tính của phiên tiếp tục thuộc cùng phiên logic; thao tác này không có nghĩa tạo một phiên rỗng rồi bỏ dữ liệu cũ.
+`WebSession.changeSessionId()` returns `Mono<Void>`. Upon completion, the session currently used by the request has a new ID. Session attributes continue to belong to the same logical session; this operation does not mean creating an empty session and discarding old data.
 
-Đổi ID thường cần trong các tình huống:
+ID rotation is typically needed in situations such as:
 
-- Sau khi người dùng xác thực thành công.
-- Khi nâng quyền hoặc chuyển sang một ngữ cảnh bảo mật khác.
-- Khi ứng dụng cần giảm nguy cơ session fixation.
-- Khi quy trình bảo mật yêu cầu thay credential định danh phiên.
+- After a user successfully authenticates.
+- When elevating privileges or switching to a different security context.
+- When the application needs to mitigate session fixation risks.
+- When a security workflow requires rotating the session identifier credential.
 
-Ví dụ handler:
+Handler example:
 
 ~~~java
 @PostMapping("/session/rotate")
@@ -107,13 +107,13 @@ Mono<String> rotateSessionId(ServerWebExchange exchange) {
 }
 ~~~
 
-`then(Mono.fromSupplier(...))` bảo đảm chỉ đọc ID sau khi thao tác đổi ID hoàn tất. Nếu gọi `session.getId()` trước khi publisher chạy, test hoặc handler có thể ghi nhận ID cũ.
+`then(Mono.fromSupplier(...))` ensures the ID is read only after the ID rotation operation completes. If `session.getId()` is evaluated before the publisher runs, the test or handler could capture the old ID.
 
-Việc phát cookie ID mới do `WebSessionManager` và `WebSessionIdResolver` điều phối trong vòng đời response. Không tự đặt cookie bằng tay trong handler; làm vậy dễ tạo sai khác giữa ID trong repository và ID trình duyệt gửi.
+Issuing the new ID cookie is coordinated by `WebSessionManager` and `WebSessionIdResolver` during the response lifecycle. Do not set cookies manually in a handler; doing so easily creates mismatches between the ID in the repository and the ID the browser sends.
 
-## 4. Đổi ID phải giữ trạng thái phiên
+## 4. Rotating the ID Must Preserve Session State
 
-Giả sử phiên đang có:
+Suppose a session currently holds:
 
 ~~~text
 Session ID: old-id
@@ -121,7 +121,7 @@ workflowState = "PAYMENT_PENDING"
 cartReference = "cart-42"
 ~~~
 
-Sau `changeSessionId()`, kết quả mong đợi:
+After `changeSessionId()`, the expected result is:
 
 ~~~text
 Session ID: new-id
@@ -129,20 +129,20 @@ workflowState = "PAYMENT_PENDING"
 cartReference = "cart-42"
 ~~~
 
-ID thay đổi nhưng trạng thái ứng dụng của cùng phiên được bảo toàn. Repository và store có trách nhiệm lưu phiên với ID mới theo semantics implementation; resolver phát ID mới cho client.
+The ID changes while the application state of the same session is preserved. The repository and store are responsible for persisting the session under the new ID according to implementation semantics; the resolver issues the new ID to the client.
 
-Test cần kiểm tra cả hai điều:
+Tests must verify both:
 
-1. Cookie ở response đổi ID.
-2. Request kế tiếp gửi cookie mới đọc lại được các thuộc tính trước đó.
+1. The cookie in the response changes ID.
+2. The next request sending the new cookie reads back the prior attributes.
 
-Chỉ kiểm tra giá trị ID khác nhau là chưa đủ. Nếu thuộc tính bị mất trong quá trình đổi ID, thao tác xoay ID không đáp ứng mục đích giữ phiên đăng nhập hoặc workflow.
+Merely checking that the ID values differ is not enough. If attributes are lost during ID rotation, the rotation fails its purpose of preserving the login session or workflow.
 
-## 5. Invalidate có ý nghĩa gì?
+## 5. What Does Invalidate Mean?
 
-`WebSession.invalidate()` trả về `Mono<Void>` và làm phiên hiện tại không còn hợp lệ. Spring Session yêu cầu store/repository xóa hoặc vô hiệu hóa dữ liệu phiên; resolver cũng được điều phối để expire session ID ở response.
+`WebSession.invalidate()` returns `Mono<Void>` and renders the current session no longer valid. Spring Session instructs the store/repository to delete or invalidate session data; the resolver is also coordinated to expire the session ID in the response.
 
-Ví dụ:
+Example:
 
 ~~~java
 @PostMapping("/session/invalidate")
@@ -152,18 +152,18 @@ Mono<Void> invalidate(ServerWebExchange exchange) {
 }
 ~~~
 
-Sau khi invalidate hoàn tất:
+Once invalidation completes:
 
-- Phiên cũ không được tiếp tục sử dụng như một phiên hợp lệ.
-- Request tiếp theo mang ID cũ không được khôi phục thuộc tính cũ.
-- Response có thể phát cookie hết hạn để trình duyệt ngừng gửi ID đó.
-- Request tiếp theo có thể tạo session mới nếu handler gọi `getSession()`.
+- The old session cannot continue to be used as a valid session.
+- Subsequent requests carrying the old ID must not restore old attributes.
+- The response may issue an expired cookie so the browser stops sending that ID.
+- Subsequent requests may create a new session if the handler calls `getSession()`.
 
-Cookie hết hạn và session bị xóa là hai việc khác nhau. Một client tự viết vẫn có thể gửi lại cookie cũ sau khi server đã phát lệnh expire. Do đó, server phải từ chối ID đã invalidate ngay cả khi client cố tình gửi lại.
+Cookie expiration and session deletion are two separate things. A custom client can still resend an old cookie after the server issues an expire directive. Therefore, the server must reject the invalidated ID even if a client deliberately resends it.
 
-## 6. Endpoint kiểm thử cho trạng thái và vòng đời
+## 6. Test Endpoints for State and Lifecycle
 
-Để minh họa, tạo một controller nhỏ trong test fixture hoặc dùng endpoint nghiệp vụ tương đương. Không cần đưa endpoint debug này vào production.
+To illustrate, create a small controller in a test fixture or use equivalent business endpoints. Do not ship this debug endpoint to production.
 
 ~~~java
 @RestController
@@ -207,13 +207,13 @@ class WebSessionProbeController {
 }
 ~~~
 
-Các handler trả publisher thay vì tự subscribe. Khi response hoàn tất, WebFlux/Spring Session quản lý việc lưu session theo vòng đời request. Trong test có Spring Security, endpoint POST phải đáp ứng authentication/CSRF policy của ứng dụng.
+The handlers return publishers instead of manually subscribing. When the response finishes, WebFlux/Spring Session manages saving the session per the request lifecycle. In tests with Spring Security, `POST` endpoints must satisfy the application's authentication/CSRF policy.
 
-## 7. Dựng WebTestClient với application context đầy đủ
+## 7. Setting Up WebTestClient with a Full Application Context
 
-`WebTestClient` là client kiểm thử WebFlux. Để xác minh tích hợp Spring Session, hãy dùng cấu hình nạp đầy đủ application context và filter chain reactive.
+`WebTestClient` is the WebFlux test client. To verify Spring Session integration, use a configuration that loads the full application context and the reactive filter chain.
 
-Với Spring Boot:
+With Spring Boot:
 
 ~~~java
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -225,25 +225,25 @@ class WebSessionLifecycleIntegrationTest {
 }
 ~~~
 
-`RANDOM_PORT` khởi chạy server thực trong test, nhờ đó request đi qua pipeline WebFlux thực tế. Nếu dùng mock web environment, cần bảo đảm WebTestClient được bind vào application context và mọi thành phần WebFlux/Spring Session cần thiết đều được nạp.
+`RANDOM_PORT` starts a real server in tests so requests flow through the real WebFlux pipeline. If using a mock web environment, ensure `WebTestClient` is bound to the application context and all required WebFlux/Spring Session components are loaded.
 
-Không chỉ tạo `WebTestClient.bindToController(...)` cho bài test cần xác minh repository và cookie resolver. Cách bind trực tiếp controller hữu ích cho test handler đơn vị, nhưng không tự nạp toàn bộ cấu hình session của ứng dụng.
+Do not use only `WebTestClient.bindToController(...)` for tests that need to verify the repository and cookie resolver. Binding directly to a controller is useful for unit handler tests, but does not automatically load the application's full session configuration.
 
-Để kiểm thử persistence, cấu hình repository test phù hợp:
+To test persistence, configure an appropriate test repository:
 
-- Redis reactive test instance cho `ReactiveRedisSessionRepository` hoặc repository Redis reactive được dùng.
-- Repository reactive in-memory cho kiểm thử wiring và vòng đời cơ bản trong một application context.
-- Với nhu cầu chia sẻ giữa instance, hai application context phải dùng cùng backend.
+- A reactive Redis test instance for `ReactiveRedisSessionRepository` or whichever reactive Redis repository is used.
+- An in-memory reactive repository for verifying basic wiring and lifecycle within a single application context.
+- For cross-instance sharing requirements, two application contexts must share the same backend.
 
-Không dùng repository in-memory để kết luận session tồn tại qua restart hoặc có thể được instance khác đọc.
+Do not use an in-memory repository to conclude that sessions survive restarts or can be read by another instance.
 
-Lưu ý về JDBC: repository Spring Session JDBC tiêu chuẩn phục vụ mô hình Servlet và API lưu trữ blocking; nó không tự triển khai `ReactiveSessionRepository` để cắm trực tiếp vào WebFlux. Nếu ứng dụng WebFlux cần lưu phiên trong cơ sở dữ liệu quan hệ, cần một repository reactive phù hợp, thường dựa trên R2DBC hoặc một adapter được thiết kế rõ ràng. Không chạy JDBC blocking trực tiếp trên event loop.
+Note on JDBC: the standard Spring Session JDBC repository serves the Servlet model and blocking storage APIs; it does not directly implement `ReactiveSessionRepository` to drop straight into WebFlux. If a WebFlux application needs to store sessions in a relational database, it needs an appropriate reactive repository, typically based on R2DBC or an explicitly designed adapter. Do not run blocking JDBC directly on the event loop.
 
-## 8. Đọc session cookie từ response
+## 8. Reading the Session Cookie from the Response
 
-Spring Session WebFlux thường dùng cookie session tên `SESSION` theo cấu hình mặc định, nhưng ứng dụng có thể đổi tên qua `WebSessionIdResolver`. Test phải đọc cookie theo đúng cấu hình thực tế.
+Spring Session WebFlux typically uses the session cookie name `SESSION` by default, though an application can rename it via `WebSessionIdResolver`. Tests must read the cookie matching the actual configuration.
 
-Ví dụ lấy cookie:
+Example capturing the cookie:
 
 ~~~java
 EntityExchangeResult<String> result = client.post()
@@ -261,9 +261,9 @@ assertThat(cookie).isNotNull();
 String sessionId = cookie.getValue();
 ~~~
 
-`getResponseCookies()` trả cookie đã được parse từ response. Nếu ứng dụng dùng tên cookie khác, thay `SESSION` bằng tên được resolver cấu hình. Không log giá trị session ID trong test report hoặc CI output; chỉ giữ nó trong biến cục bộ của test.
+`getResponseCookies()` returns cookies parsed from the response. If the application uses a different cookie name, replace `SESSION` with the name configured on the resolver. Do not log session ID values in test reports or CI output; keep them only in local test variables.
 
-Request kế tiếp gửi lại cookie:
+The next request resends the cookie:
 
 ~~~java
 client.get()
@@ -275,11 +275,11 @@ client.get()
         .isEqualTo("PAYMENT_PENDING");
 ~~~
 
-Đây là ranh giới request quan trọng: test chỉ gửi cookie ID, không giữ object `WebSession` từ request trước.
+This is the critical request boundary: the test sends only the cookie ID, without keeping the `WebSession` object from the previous request.
 
-## 9. Test đầy đủ: ghi trạng thái, đổi ID và khôi phục ở request sau
+## 9. Complete Test: Write State, Rotate ID, and Restore on Next Request
 
-Ví dụ dưới đây thể hiện một chuỗi request hoàn chỉnh. Có thể tách từng phần thành các test nhỏ hơn nếu muốn cô lập lỗi.
+The example below shows a full sequence of requests. Each part can be split into smaller tests if you want to isolate failures.
 
 ~~~java
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -332,13 +332,13 @@ class WebSessionLifecycleIntegrationTest {
 }
 ~~~
 
-Đây là mẫu minh họa; test cần dependency Spring Boot Test, WebFlux test support và AssertJ/JUnit theo stack của dự án. Nếu Spring Security bật CSRF, bổ sung cấu hình test reactive CSRF cho các request POST, chẳng hạn dùng `SecurityMockServerConfigurers.csrf()` theo phiên bản Spring Security tương ứng. Nếu endpoint cần đăng nhập, thêm principal test phù hợp.
+This is an illustrative pattern; tests need Spring Boot Test, WebFlux test support, and AssertJ/JUnit dependencies per the project's stack. If Spring Security enables CSRF, add reactive CSRF test configuration for `POST` requests, such as `SecurityMockServerConfigurers.csrf()` according to your Spring Security version. If the endpoint requires login, add an appropriate test principal.
 
-Không chỉ kiểm tra response body của `/probe/rotate`. Bước GET cuối cùng mới chứng minh thuộc tính cũ được khôi phục từ repository bằng session ID mới.
+Do not inspect only the response body of `/probe/rotate`. The final `GET` step is what proves the previous attribute is restored from the repository using the new session ID.
 
-## 10. Kiểm tra ID cũ không còn khôi phục phiên
+## 10. Verifying the Old ID No Longer Restores the Session
 
-Sau khi đổi ID, client không nên tiếp tục dùng ID cũ. Test có thể gửi request với cookie cũ và xác minh dữ liệu không còn truy cập được:
+After ID rotation, the client should not keep using the old ID. Tests can send a request with the old cookie and confirm the data is no longer accessible:
 
 ~~~java
 client.get()
@@ -350,13 +350,13 @@ client.get()
         .isEqualTo("EMPTY");
 ~~~
 
-Handler gọi `getSession()` nên request với ID không còn hợp lệ có thể nhận một session mới và trả `EMPTY`. Response có thể phát cookie mới cho session mới này; test không nên nhầm cookie mới đó với phiên cũ.
+Because the handler calls `getSession()`, a request with an invalid ID may receive a new session and return `EMPTY`. The response may issue a new cookie for this fresh session; tests should not confuse that new cookie with the old session.
 
-Tùy repository và semantics của implementation, ID cũ có thể bị xóa ngay khi đổi ID hoặc không còn được ánh xạ tới phiên mới. Điều cần kiểm chứng ở tầng ứng dụng là ID cũ không đọc được dữ liệu của phiên đã xoay. Tránh assert trực tiếp tên key Redis nội bộ nếu không cần.
+Depending on the repository and implementation semantics, the old ID may be deleted immediately upon rotation or unmapped from the new session. What must be verified at the application layer is that the old ID cannot read the rotated session's data. Avoid asserting directly on internal Redis key names unless necessary.
 
-## 11. Test invalidate và request kế tiếp
+## 11. Testing Invalidate and Subsequent Requests
 
-Sau khi đã có ID mới, gửi request invalidate:
+Once you have the new ID, send an invalidate request:
 
 ~~~java
 client.post()
@@ -366,9 +366,9 @@ client.post()
         .expectStatus().isNoContent();
 ~~~
 
-Endpoint ví dụ trả `204 No Content` một cách tường minh qua `ResponseEntity.noContent()`. Khi test endpoint khác, hãy khớp status expectation với HTTP contract thực tế.
+The example endpoint explicitly returns `204 No Content` via `ResponseEntity.noContent()`. When testing other endpoints, align status expectations with the actual HTTP contract.
 
-Tiếp theo gửi lại cookie cũ:
+Next, resend the old cookie:
 
 ~~~java
 client.get()
@@ -380,23 +380,23 @@ client.get()
         .isEqualTo("EMPTY");
 ~~~
 
-Kết quả `EMPTY` chứng minh phiên đã invalidate không được khôi phục. Vì `getSession()` có thể tạo session mới, test đang xác minh dữ liệu cũ không còn, không phải khẳng định server không tạo object session mới.
+The `EMPTY` result confirms the invalidated session is not restored. Because `getSession()` may create a new session, the test verifies the old data is gone rather than asserting the server created no new session object.
 
-Nếu muốn xác minh response expire cookie, kiểm tra cookie response có `Max-Age=0` hoặc expiration date trong quá khứ theo cách serializer phát. Cookie attribute cụ thể có thể khác giữa resolver và phiên bản; ưu tiên kiểm tra ý nghĩa hết hạn thay vì so sánh toàn bộ header theo chuỗi cứng.
+If you want to verify the response expires the cookie, check that the response cookie has `Max-Age=0` or an expiration date in the past according to the serializer's output. Specific cookie attributes can vary across resolvers and versions; prefer checking expiration semantics rather than comparing the entire header against a rigid string.
 
-## 12. Khôi phục trạng thái sau request tiếp theo có nghĩa gì?
+## 12. What Does Restoring State on Subsequent Requests Mean?
 
-Có hai trường hợp cần phân biệt:
+Two cases must be distinguished:
 
-**Sau khi đổi ID:** đây vẫn là cùng một phiên logic. Thuộc tính như `workflowState` phải được giữ lại và request tiếp theo dùng ID mới phải đọc được giá trị đã lưu.
+**After ID rotation:** it is still the same logical session. Attributes such as `workflowState` must be retained, and a subsequent request using the new ID must read the saved value.
 
-**Sau khi invalidate:** phiên cũ đã bị vô hiệu hóa. Request tiếp theo có thể tạo phiên mới, nhưng dữ liệu của phiên cũ không được tự khôi phục. Nếu nghiệp vụ cần khôi phục một workflow sau logout hoặc sau khi session hết hạn, phải tải trạng thái từ nguồn nghiệp vụ có thẩm quyền, chẳng hạn database theo `workflowId`, sau khi xác minh quyền truy cập.
+**After invalidation:** the old session has been invalidated. A subsequent request may create a new session, yet the old session's data must not be automatically restored. If business requirements call for resuming a workflow after logout or session expiration, load state from an authoritative business source, such as a database by `workflowId`, after verifying access permissions.
 
-Không dùng session repository như kho lưu trữ bền vững cho nghiệp vụ dài hạn. Session có thể hết hạn, bị invalidate, bị xóa hoặc mất theo chính sách vận hành. Một workflow cần tồn tại qua logout, restart hoặc nhiều ngày nên có bản ghi nghiệp vụ riêng.
+Do not use the session repository as durable long-term business storage. Sessions can expire, be invalidated, be deleted, or be lost under operational policies. A workflow that must survive logout, restarts, or multiple days should have its own business record.
 
-## 13. Tùy chỉnh WebSessionIdResolver và cookie
+## 13. Customizing WebSessionIdResolver and Cookies
 
-`WebSessionIdResolver` quyết định session ID được đọc từ đâu và được phát/xóa thế nào. Với cookie resolver, có thể tùy chỉnh tên cookie và thuộc tính:
+`WebSessionIdResolver` determines where the session ID is read from and how it is issued/cleared. With a cookie resolver, you can customize the cookie name and attributes:
 
 ~~~java
 @Bean
@@ -413,28 +413,28 @@ WebSessionIdResolver webSessionIdResolver() {
 }
 ~~~
 
-Test phải dùng `APPSESSION` thay vì `SESSION`. Cũng cần kiểm tra:
+Tests must use `APPSESSION` instead of `SESSION`. Also check:
 
-- Cookie ID mới được phát sau `changeSessionId()`.
-- Cookie được expire sau `invalidate()`.
-- `Path`, `Domain`, `Secure`, `HttpOnly` và `SameSite` đúng với môi trường.
-- Reverse proxy TLS termination được cấu hình forwarded headers đúng để cookie `Secure` không bị phát sai.
+- The new ID cookie is issued after `changeSessionId()`.
+- The cookie is expired after `invalidate()`.
+- `Path`, `Domain`, `Secure`, `HttpOnly`, and `SameSite` match the environment.
+- Reverse proxy TLS termination configures forwarded headers properly so `Secure` cookies are not misissued.
 
-Không tự đặt cookie session trong handler sau khi gọi `changeSessionId()`. Resolver là nơi chịu trách nhiệm đồng bộ ID với giao thức HTTP.
+Do not manually set the session cookie in a handler after calling `changeSessionId()`. The resolver is responsible for synchronizing the ID with the HTTP protocol.
 
-## 14. Reactive repository và ranh giới lưu dữ liệu
+## 14. Reactive Repository and Persistence Boundaries
 
-`WebSession` được lưu qua repository reactive. Các thao tác `createSession`, `findById`, `save` và `deleteById` trả về publisher. Test qua HTTP giúp xác minh lifecycle của framework đã subscribe và hoàn tất các thao tác cần thiết trước khi response kết thúc theo semantics của tích hợp.
+`WebSession` is persisted via a reactive repository. `createSession`, `findById`, `save`, and `deleteById` return publishers. Testing via HTTP helps confirm the framework lifecycle subscribed to and completed the required operations before the response finished according to integration semantics.
 
-Không viết test chỉ gọi:
+Do not write tests that merely call:
 
 ~~~java
 repository.save(session).subscribe();
 ~~~
 
-rồi lập tức đọc lại dữ liệu. Cách này tạo một side effect tách rời, test có thể chạy trước khi lệnh lưu hoàn tất và lỗi có thể không được quan sát.
+and immediately read back the data. That creates a detached side effect, the test can run before the save finishes, and errors may go unobserved.
 
-Nếu cần test repository riêng, nối thao tác bằng `StepVerifier`:
+If you need to test the repository directly, chain operations with `StepVerifier`:
 
 ~~~java
 StepVerifier.create(repository.save(session))
@@ -446,73 +446,73 @@ StepVerifier.create(repository.findById(session.getId()))
         .verifyComplete();
 ~~~
 
-Đây là test repository-level; nó không thay thế test HTTP qua `WebSessionManager`, resolver và store. Cả hai lớp kiểm thử có mục tiêu khác nhau.
+This is a repository-level test; it does not replace HTTP tests through `WebSessionManager`, the resolver, and the store. Both test layers serve different goals.
 
-## 15. Kiểm thử lỗi và tình huống biên
+## 15. Testing Errors and Edge Cases
 
-Ngoài luồng thành công, nên có các trường hợp:
+Beyond the happy path, include cases such as:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Request đầu không có cookie | Tạo phiên mới khi handler cần session |
-| Cookie chứa ID không tồn tại | Không khôi phục thuộc tính từ một phiên khác |
-| Đổi ID thành công | ID mới khác ID cũ; thuộc tính được giữ |
-| Gửi lại ID cũ sau rotate | Không truy cập được dữ liệu phiên mới |
-| Invalidate thành công | ID cũ không còn truy cập được session |
-| Gửi lại cookie sau invalidate | Nhận session mới hoặc trạng thái rỗng theo handler; không thấy dữ liệu cũ |
-| Repository lỗi khi lưu | Request thể hiện lỗi theo error handling; không báo thành công giả |
-| Redis timeout khi đọc | Lỗi store được phân biệt với “không tìm thấy session” |
-| Session hết inactivity timeout | Request sau không khôi phục phiên đã hết hạn |
-| Hai instance dùng cùng repository | Instance B đọc được trạng thái đã lưu từ request ở instance A |
+| First request has no cookie | Creates a new session when the handler needs one |
+| Cookie contains non-existent ID | Does not restore attributes from another session |
+| ID rotation succeeds | New ID differs from old ID; attributes are retained |
+| Resend old ID after rotation | Cannot access the new session's data |
+| Invalidation succeeds | Old ID can no longer access the session |
+| Resend cookie after invalidation | Receives a new session or empty state per handler; does not see old data |
+| Repository error on save | Request surfaces an error per error handling; does not report false success |
+| Redis timeout on read | Store error is distinguished from "session not found" |
+| Session exceeds inactivity timeout | Subsequent request does not restore the expired session |
+| Two instances share one repository | Instance B reads state saved by a request on instance A |
 
-Test ID không tồn tại nên kiểm tra qua handler không tự tin cậy giá trị ID. Không phản chiếu ID hoặc thuộc tính nhạy cảm vào response ngoài mục đích test.
+Tests with a non-existent ID should verify the handler does not blindly trust the ID value. Do not reflect IDs or sensitive attributes in responses outside test probes.
 
-## 16. Kiểm thử với Spring Security
+## 16. Testing with Spring Security
 
-Spring Security có thể thay đổi session ID sau xác thực để chống session fixation. Với WebFlux, security filter chain reactive và session authentication repository có thể tham gia vào việc lưu SecurityContext.
+Spring Security can rotate the session ID after authentication to prevent session fixation. With WebFlux, the reactive security filter chain and session authentication repository can participate in storing `SecurityContext`.
 
-Khi test login:
+When testing login:
 
-1. Gửi request đăng nhập qua security filter chain thật.
-2. Lấy cookie session mới từ response.
-3. Xác minh session ID đã thay đổi theo chính sách fixation protection.
-4. Gửi request bảo vệ bằng cookie mới.
-5. Xác minh principal và quyền được khôi phục.
-6. Logout, xác minh session bị invalidate và request tiếp theo không còn authentication.
+1. Send a login request through the real security filter chain.
+2. Extract the new session cookie from the response.
+3. Verify the session ID changed per the fixation protection policy.
+4. Send a protected request with the new cookie.
+5. Verify the principal and authorities are restored.
+6. Log out, verify the session is invalidated, and verify the next request no longer has authentication.
 
-Không giả định mọi cấu hình authentication đều tạo session. Ứng dụng stateless có thể không dùng session để lưu SecurityContext. Bài test phải phản ánh chính sách thực tế: stateful WebSession hay stateless token.
+Do not assume every authentication setup creates a session. Stateless applications may not use sessions to store `SecurityContext`. Tests must reflect the actual policy: stateful `WebSession` or stateless tokens.
 
-Với CSRF bật, request POST/DELETE trong test cần token hợp lệ. Giữ security filter chain để kiểm tra logout và session lifecycle trong điều kiện gần production; không tắt security chỉ để test dễ pass.
+With CSRF enabled, `POST`/`DELETE` requests in tests require valid tokens. Keep the security filter chain to test logout and session lifecycle under near-production conditions; do not disable security just to make tests pass easily.
 
-## 17. Các lỗi thường gặp
+## 17. Common Pitfalls
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| ID đổi nhưng thuộc tính mất | Test chỉ kiểm tra ID hoặc repository không lưu state đúng | Đọc thuộc tính bằng request kế tiếp với cookie mới |
-| Cookie response vẫn chứa ID cũ | Resolver không được gọi đúng lifecycle hoặc test đọc nhầm header | Kiểm tra `WebSessionManager`, resolver và response cookies |
-| ID cũ vẫn đọc được trạng thái | Logic đổi ID chưa hoàn tất hoặc test gửi nhầm cookie mới | So sánh ID rõ ràng và test old/new riêng |
-| Invalidate nhưng dữ liệu còn truy cập được | Chưa chờ publisher hoàn tất hoặc repository không xóa phiên | Nối `invalidate()` vào reactive chain và kiểm tra request sau |
-| Request sau luôn tạo session mới | Cookie name/path/domain không khớp hoặc ID không được gửi | Kiểm tra cookie thực tế và resolver |
-| Test chỉ pass trong một context | Dùng repository in-memory cục bộ | Dùng shared Redis reactive store cho test nhiều instance |
-| Test đọc trước khi ghi hoàn tất | Gọi `subscribe()` tách rời | Chờ response hoặc dùng `StepVerifier` |
-| Session bị mất sau logout nhưng workflow cần tiếp tục | Dữ liệu dài hạn chỉ lưu trong session | Lưu workflow trong database và kiểm tra quyền khi khôi phục |
-| Login đổi ID nhưng client vẫn dùng ID cũ | Client không cập nhật cookie response | Dùng cookie jar hoặc gửi cookie mới từ response |
+| ID changes but attributes are lost | Test only checked the ID or repository did not persist state properly | Read attributes on the next request using the new cookie |
+| Response cookie still holds old ID | Resolver not invoked at the right lifecycle point or test read the wrong header | Inspect `WebSessionManager`, resolver, and response cookies |
+| Old ID still reads state | Rotation logic incomplete or test accidentally sent the new cookie | Compare IDs explicitly and test old/new separately |
+| Invalidated yet data remains accessible | Did not wait for publisher completion or repository did not delete session | Chain `invalidate()` into reactive pipeline and verify with a subsequent request |
+| Next request always creates a new session | Cookie name/path/domain mismatch or ID not sent | Inspect actual cookies and resolver |
+| Test passes only in one context | Using a local in-memory repository | Use a shared reactive Redis store for multi-instance tests |
+| Test reads before write completes | Called detached `subscribe()` | Wait for response or use `StepVerifier` |
+| Session lost after logout yet workflow must continue | Long-lived data stored only in session | Store workflow in database and verify permissions upon restoration |
+| Login rotates ID but client still sends old ID | Client did not update cookie from response | Use a cookie jar or send the new cookie from the response |
 
-## 18. Checklist kiểm thử vòng đời WebFlux session
+## 18. WebFlux Session Lifecycle Testing Checklist
 
-- [ ] Dùng full WebFlux application context và `WebTestClient` phù hợp.
-- [ ] Có repository reactive test phù hợp với mục tiêu.
-- [ ] Request đầu tạo session và nhận cookie session ID.
-- [ ] Ghi một thuộc tính để xác định trạng thái phiên.
-- [ ] Gọi `changeSessionId()` và đợi publisher hoàn tất.
-- [ ] Xác minh response phát ID mới khác ID cũ.
-- [ ] Gửi request tiếp theo với cookie mới và đọc lại thuộc tính.
-- [ ] Gửi request với ID cũ và xác minh không đọc được trạng thái phiên mới.
-- [ ] Gọi `invalidate()` và đợi hoàn tất.
-- [ ] Xác minh cookie hết hạn và ID cũ không khôi phục được dữ liệu.
-- [ ] Phân biệt session mới sau invalidate với việc phục hồi session cũ.
-- [ ] Giữ Spring Security/CSRF filter chain trong test bảo mật.
-- [ ] Kiểm thử lỗi repository, timeout và nhiều instance khi cần.
-- [ ] Không log session ID hoặc thuộc tính nhạy cảm.
+- [ ] Use a full WebFlux application context and appropriate `WebTestClient`.
+- [ ] Configure a reactive test repository matching the test goal.
+- [ ] First request creates a session and receives a session ID cookie.
+- [ ] Write an attribute to represent session state.
+- [ ] Call `changeSessionId()` and await publisher completion.
+- [ ] Confirm the response issues a new ID distinct from the old ID.
+- [ ] Send a subsequent request with the new cookie and read back the attribute.
+- [ ] Send a request with the old ID and confirm the new session's state cannot be read.
+- [ ] Call `invalidate()` and await completion.
+- [ ] Verify the cookie expires and the old ID no longer restores data.
+- [ ] Distinguish a fresh session after invalidation from restoring an old session.
+- [ ] Keep Spring Security/CSRF filter chains active in security tests.
+- [ ] Test repository errors, timeouts, and multiple instances when needed.
+- [ ] Never log session IDs or sensitive attributes.
 
-`changeSessionId()` đổi định danh của cùng một WebSession và cần giữ các thuộc tính phiên; `invalidate()` làm phiên cũ mất hiệu lực. Cách kiểm chứng đáng tin cậy là dùng `WebTestClient` gửi request nối tiếp, lấy cookie từ response và gửi lại cookie đó ở request tiếp theo. Khi đổi ID, request mới phải khôi phục được trạng thái bằng ID mới; sau invalidate, request dùng ID cũ không được thấy dữ liệu cũ. Với workflow cần tồn tại lâu hơn session, hãy khôi phục từ kho nghiệp vụ riêng sau khi xác minh quyền.
+`changeSessionId()` changes the identifier of the same `WebSession` and must preserve session attributes; `invalidate()` renders the old session invalid. A reliable way to verify this is using `WebTestClient` to send sequential requests, capturing the cookie from each response, and sending that cookie back on the next request. When rotating IDs, a subsequent request must restore state with the new ID; after invalidation, a request using the old ID must not see old data. For workflows that must outlive a session, restore state from a dedicated business store after verifying permissions.

@@ -1,54 +1,54 @@
-# Giới hạn queue của executor
+# Executor Queue Limits
 
-Khi sử dụng **TaskExecutorPartitionHandler** để chạy nhiều partition của một Spring Batch job trong cùng JVM, một câu hỏi vận hành rất quan trọng là: **điều gì xảy ra khi số partition được giao lớn hơn khả năng xử lý của thread pool?** Nếu để queue của executor quá lớn, hệ thống có thể tích lũy nhiều công việc đang chờ, làm che giấu tắc nghẽn và tăng áp lực bộ nhớ. Nếu giới hạn queue quá nhỏ mà không có cơ chế kiểm soát tốc độ gửi task, manager có thể gặp **task rejection** trong khi một số worker đã bắt đầu xử lý.
+When using **TaskExecutorPartitionHandler** to run multiple partitions of a Spring Batch job within the same JVM, a critical operational question arises: **what happens when the number of dispatched partitions exceeds the thread pool's capacity?** If the executor's queue is too large, the system accumulates large backlogs, masking bottlenecks and increasing memory pressure. If the queue limit is too small without submission-rate control, the manager can hit **task rejections** while some workers have already started processing.
 
-Bài học thuộc chương **TaskExecutorPartitionHandler** của module **SPRING_BATCH_SCALING_OPERATIONS**. Module hướng tới mở rộng Spring Batch cho workload dữ liệu lớn bằng multi-threaded step, parallel steps, partitioning và mô hình phân tán, đồng thời đo nút thắt, đảm bảo thread safety, retry/restart, vận hành job và chọn kiến trúc phù hợp tài nguyên. Chủ đề ở đây là **thiết lập giới hạn queue có chủ đích, hiểu quan hệ giữa số partition và số thread, xử lý saturation an toàn và đo hiệu quả của cơ chế backpressure**.
+This lesson belongs to the **TaskExecutorPartitionHandler** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module. The module aims to scale Spring Batch for large-data workloads using multi-threaded steps, parallel steps, partitioning, and distributed models while measuring bottlenecks, ensuring thread safety, handling retry/restart, operating jobs reliably, and choosing architectures matched to resources. The topic here is **setting intentional queue limits, understanding the relationship between partition count and thread count, handling saturation safely, and measuring backpressure effectiveness**.
 
-**Thông điệp chính:** `queueCapacity` kiểm soát **số task chờ trong executor**, không kiểm soát số partition được tạo, không thay thế giới hạn thread pool và không phải một hàng đợi bền vững có khả năng tự khôi phục sau khi JVM chết.
+**Key message:** `queueCapacity` controls **how many tasks wait inside the executor**, not how many partitions are created; it does not replace thread-pool bounds, and it is not a durable queue capable of recovering after a JVM crash.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vai trò của `TaskExecutorPartitionHandler`, `Partitioner`, `gridSize`, `ThreadPoolTaskExecutor` và `StepExecution`.
-2. Phân biệt `corePoolSize`, `maxPoolSize`, `queueCapacity`, số partition **đã tạo**, số task **đang chạy**, **đang chờ** và **chưa được chấp nhận**.
-3. Dự đoán chính xác hành vi của thread pool với queue dương, queue bằng 0 và queue mặc định rất lớn.
-4. Cấu hình Spring Batch 5.x/Java 17+ để chạy local partitioning trong một ngân sách tài nguyên hữu hạn.
-5. Chọn cách xử lý task bị từ chối mà không làm biến mất partition hoặc che giấu lỗi.
-6. Thiết kế backpressure cho workload lớn thay vì tăng queue vô hạn.
-7. Kiểm thử saturation bằng `CountDownLatch`, xử lý thất bại/restart và theo dõi metrics của executor, JobRepository, DB pool.
+1. Explain the roles of `TaskExecutorPartitionHandler`, `Partitioner`, `gridSize`, `ThreadPoolTaskExecutor`, and `StepExecution`.
+2. Distinguish `corePoolSize`, `maxPoolSize`, `queueCapacity`, the number of **created** partitions, **running** tasks, **queued** tasks, and **unaccepted** tasks.
+3. Accurately predict thread-pool behavior with a positive queue, zero queue, and a very large default queue.
+4. Configure Spring Batch 5.x/Java 17+ to run local partitioning within a finite resource budget.
+5. Choose how to handle rejected tasks without silently dropping partitions or hiding errors.
+6. Design backpressure for large workloads instead of growing the queue unboundedly.
+7. Test saturation with `CountDownLatch`, handle failures/restarts, and monitor executor, `JobRepository`, and DB pool metrics.
 
-**Tình huống xuyên suốt:** job xử lý một triệu bản ghi từ 64 partition độc lập. Do giới hạn DB và tài nguyên JVM, hệ thống muốn chỉ có tối đa bốn worker hoạt động đồng thời. Nhóm đề xuất `corePoolSize=4`, `maxPoolSize=4`, `queueCapacity=8`. Cấu hình đó **không tự bảo đảm manager có thể gửi một lượt 64 partition mà không bị từ chối**. Cần hiểu cách admission và batching của việc điều phối partition trước khi triển khai.
+**Running scenario:** a job processes one million records across 64 independent partitions. Due to DB and JVM resource limits, the system wants at most four active workers concurrently. The team proposes `corePoolSize=4`, `maxPoolSize=4`, `queueCapacity=8`. That configuration **does not automatically guarantee the manager can submit all 64 partitions in one burst without rejection**. You must understand partition dispatch admission and batching before deploying.
 
-## 2. TaskExecutorPartitionHandler điều phối những gì?
+## 2. What Does TaskExecutorPartitionHandler Coordinate?
 
-Trong **local partitioning**, một **manager step** dùng `Partitioner` để tạo bản đồ `partitionName -> ExecutionContext`. Từng entry được đại diện bởi một worker `StepExecution`. **TaskExecutorPartitionHandler** sử dụng một `TaskExecutor` để thực thi các worker step, rồi thu thập kết quả thực thi. Ở mức ý tưởng:
+In **local partitioning**, a **manager step** uses a `Partitioner` to produce a `partitionName -> ExecutionContext` map. Each entry is represented by a worker `StepExecution`. **TaskExecutorPartitionHandler** uses a `TaskExecutor` to run the worker steps, then collects their execution results. Conceptually:
 
 ~~~mermaid
 flowchart TD
     J["JobExecution"] --> M["Manager Step"]
-    M --> P["Partitioner: trả map partition"]
+    M --> P["Partitioner: return partition map"]
     P --> H["TaskExecutorPartitionHandler"]
     H --> E["ThreadPoolTaskExecutor"]
-    E --> R["Running: tối đa theo pool"]
-    E --> Q["Queue: task đã nhận, chưa chạy"]
-    H -. "Khi executor hết khả năng nhận" .-> X["TaskRejectedException / rejection"]
-    R --> W["Worker StepExecution / chunk transaction"]
+    E --> R["Running: up to pool capacity"]
+    E --> Q["Queue: accepted tasks not yet running"]
+    H -. "When executor runs out of capacity" .-> X["TaskRejectedException / rejection"]
+    R --> W["Worker StepExecution / chunk transactions"]
     Q --> R
-    W --> DB[("JobRepository và business DB")]
+    W --> DB[("JobRepository and business DB")]
 ~~~
 
-**Cần phân biệt hai cấp thực thi:**
+**Distinguish two execution layers:**
 
-- **Partition task** là công việc executor nhận từ handler, thường đại diện cho việc chạy **một worker StepExecution**.
-- **Chunk** nằm **bên trong** worker step và có thể gồm nhiều lần đọc, xử lý, ghi và commit. `queueCapacity` của executor partition không phải “số chunk chờ” hay “số item chờ”.
+- **Partition task** is the unit the executor receives from the handler, usually representing the execution of **one worker `StepExecution`**.
+- **Chunk** sits **inside** the worker step and may span multiple read, process, write, and commit cycles. The partition executor's `queueCapacity` is not "queued chunks" or "queued items."
 
-Trong cách dùng thông thường, một worker step xử lý nhiều chunk trên thread mà handler đã phân công. Nếu bật thêm `taskExecutor` bên trong worker step, hệ thống có **hai tầng concurrency** cần kiểm tra riêng; không được lấy giới hạn queue ở tầng manager làm giới hạn mọi thread/transaction của ứng dụng.
+In typical usage, a worker step processes multiple chunks on the thread assigned by the handler. If you also enable `taskExecutor` inside the worker step, the system has **two concurrency layers** that must be audited separately; never treat the manager-level queue limit as a cap on all application threads and transactions.
 
-### Một ví dụ phân công
+### A Dispatch Example
 
 ~~~text
-Partitioner trả 16 entry:
+Partitioner returns 16 entries:
   partition0 .. partition15
 
 Executor:
@@ -56,143 +56,143 @@ Executor:
   max  = 4
   queueCapacity = 12
 
-Tại thời điểm tất cả worker còn bận:
-  4 task đang chạy
-  12 task đang chờ
-  0 task bị từ chối trong đợt gửi 16 task
+While all workers are busy:
+  4 tasks running
+  12 tasks waiting
+  0 tasks rejected in the 16-task burst
 ~~~
 
-Đây là **kịch bản minh họa có executor chỉ dành cho job đó**, không phải cam kết scheduling của mọi thời điểm. Nếu pool dùng chung với task khác, đã có task tồn đọng, hoặc `Partitioner` trả nhiều hơn 16 entry, ngân sách sẽ khác.
+This is an **illustrative scenario with an executor dedicated exclusively to this job**, not a scheduling guarantee under all conditions. If the pool is shared with other tasks, already holds backlog, or `Partitioner` returns more than 16 entries, the budget changes.
 
-## 3. Bốn con số không được đánh đồng
+## 3. Four Numbers Never to Confuse
 
-| Tham số / số đo | Nằm ở đâu | Nó quy định điều gì? | Nó **không** quy định điều gì? |
+| Parameter / Metric | Where It Lives | What It Governs | What It Does **Not** Govern |
 | --- | --- | --- | --- |
-| `gridSize` | Manager/handler, truyền cho `Partitioner` | Gợi ý độ chia của kế hoạch, tùy implementation | Không giới hạn cứng số entry map nếu Partitioner bỏ qua gợi ý |
-| `corePoolSize` | ThreadPoolTaskExecutor | Số worker core mà pool cố gắng duy trì theo chính sách thread pool | Không phải số partition đang tồn tại trong JobRepository |
-| `maxPoolSize` | ThreadPoolTaskExecutor | Số thread tối đa của pool | Không phải số task được nhận; còn có queue |
-| `queueCapacity` | ThreadPoolTaskExecutor | Số task có thể **đợi trong hàng đợi** | Không phải số worker chạy song song hoặc hàng đợi bền vững |
+| `gridSize` | Manager/handler, passed to `Partitioner` | Suggested split granularity, implementation-dependent | Does not strictly cap map entries if `Partitioner` ignores the hint |
+| `corePoolSize` | `ThreadPoolTaskExecutor` | Core worker threads the pool tries to maintain per pool policy | Not the number of partitions existing in `JobRepository` |
+| `maxPoolSize` | `ThreadPoolTaskExecutor` | Maximum thread count in the pool | Not total accepted tasks; the queue also holds tasks |
+| `queueCapacity` | `ThreadPoolTaskExecutor` | Number of tasks that can **wait in the queue** | Not concurrent workers or a durable queue |
 
-Thêm hai số quan sát vận hành:
+Plus two operational observations:
 
-- **Active count:** số thread đang thực thi task ở thời điểm lấy mẫu; biến thiên khi worker hoàn tất.
-- **Queue size:** số task đã được chấp nhận nhưng chưa được một thread lấy ra chạy, không bao gồm task đang thực thi.
+- **Active count:** threads executing tasks at the sampling instant; fluctuates as workers finish.
+- **Queue size:** tasks accepted but not yet picked up by a thread, excluding currently running tasks.
 
-Nếu một Partitioner tạo 64 entry, pool có bốn thread và queue chứa tám task, **52 partition còn lại không tự động nằm trong queue ấy**. Chúng có thể đang ở logic điều phối chưa gửi, hoặc nếu handler cố gửi ngay thì có thể xảy ra rejection. Không nên suy đoán rằng executor tự chia batch để chờ hết 64 partition chỉ vì queue có 8 slot.
+If a `Partitioner` creates 64 entries, the pool has four threads, and the queue holds eight tasks, **the remaining 52 partitions do not magically sit inside that queue**. They may still sit in pre-submission orchestration logic, or if the handler tries to submit all of them immediately, rejections can occur. Never assume the executor automatically batches and holds 64 partitions just because the queue has 8 slots.
 
-## 4. Cách ThreadPoolExecutor thực sự dùng queue
+## 4. How ThreadPoolExecutor Actually Uses the Queue
 
-Spring Framework `ThreadPoolTaskExecutor` bao bọc cơ chế thread pool của Java. Khi **queueCapacity > 0**, nó thường sử dụng `LinkedBlockingQueue` với giới hạn tương ứng. Khi **queueCapacity = 0**, nó dùng hàng đợi chuyển giao trực tiếp kiểu `SynchronousQueue`, tức **không lưu task đợi trong queue**. Hành vi tạo thread của pool thông thường:
+Spring Framework's `ThreadPoolTaskExecutor` wraps Java's thread pool mechanism. When **`queueCapacity > 0`**, it typically uses a bounded `LinkedBlockingQueue`. When **`queueCapacity = 0`**, it uses a direct-handoff queue like `SynchronousQueue`, meaning **no waiting tasks are stored in a queue**. Normal thread creation behavior is:
 
-1. Nếu số thread đang tồn tại nhỏ hơn `corePoolSize`, pool tạo thêm core thread cho task mới.
-2. Khi đã đạt core, pool **ưu tiên xếp task vào queue** nếu còn chỗ.
-3. Chỉ khi queue đầy, pool mới tăng thêm thread ngoài core, tối đa `maxPoolSize`.
-4. Nếu queue đầy và đã đạt max, task tiếp theo bị xử lý theo **RejectedExecutionHandler**.
+1. If existing threads are fewer than `corePoolSize`, the pool spawns a new core thread for the incoming task.
+2. Once core is reached, the pool **queues tasks first** if room remains.
+3. Only when the queue is full does the pool spawn extra threads beyond core, up to `maxPoolSize`.
+4. Once both queue and max pool are full, subsequent tasks hit the **`RejectedExecutionHandler`**.
 
-### Ví dụ 1: queue rộng khiến maxPoolSize ít có tác dụng
+### Example 1: A Large Queue Makes maxPoolSize Largely Ineffective
 
 ~~~text
 corePoolSize   = 2
 maxPoolSize    = 8
 queueCapacity  = 1000
-Số partition   = 100
+Partitions     = 100
 
-Giả sử worker chạy đủ lâu, không hoàn tất khi manager gửi task:
-  2 task chạy
-  98 task xếp queue
-  Pool chưa cần tăng tới 8 thread
+Suppose workers run long enough not to finish while manager submits:
+  2 tasks running
+  98 tasks queued
+  Pool never needs to expand to 8 threads
 ~~~
 
-Một cấu hình `maxPoolSize=8` trông có vẻ cho tám worker song song, nhưng với queue lớn, **chỉ hai core worker có thể đang làm việc**. Đó là một trong những lý do thường gặp khiến tăng `maxPoolSize` mà throughput không cải thiện.
+A config with `maxPoolSize=8` looks like it grants eight parallel workers, yet with a large queue, **only two core workers may actually be working**. This is one of the most common reasons raising `maxPoolSize` fails to improve throughput.
 
-### Ví dụ 2: queue có giới hạn, thread mới được tạo khi queue đầy
+### Example 2: Bounded Queue Causes Extra Threads When Queue Fills
 
 ~~~text
 corePoolSize  = 2
 maxPoolSize   = 6
 queueCapacity = 10
 
-Khi các task chưa kịp hoàn tất:
-  Task 1-2   -> 2 core threads
-  Task 3-12  -> queue 10 task
-  Task 13-16 -> tạo 4 thread thêm, tổng 6 thread
-  Task 17    -> rejection
+While tasks have not yet finished:
+  Tasks 1-2   -> 2 core threads
+  Tasks 3-12  -> 10 queued tasks
+  Tasks 13-16 -> 4 extra threads spawned, total 6 threads
+  Task 17     -> rejection
 ~~~
 
-Ở thời điểm bão hòa và không có worker hoàn tất, pool này nhận tối đa **6 task đang chạy + 10 task chờ = 16 task**. Công thức `maxPoolSize + queueCapacity` là một **cận minh họa cho số task outstanding được executor chứa trong trạng thái bão hòa**, không phải cam kết cho mọi lịch chạy: worker có thể hoàn tất và nhận task tiếp theo ngay trong lúc manager còn gửi.
+At saturation with no workers finishing yet, this pool accepts at most **6 running tasks + 10 waiting tasks = 16 tasks**. The formula `maxPoolSize + queueCapacity` is an **illustrative bound on outstanding tasks held by the executor at saturation**, not a fixed rule for every run: workers may finish and pick up new tasks even while the manager is still submitting.
 
-### Ví dụ 3: queueCapacity bằng 0
+### Example 3: queueCapacity Equal to 0
 
 ~~~text
 corePoolSize  = 2
 maxPoolSize   = 6
 queueCapacity = 0
 
-Các task có thể được chuyển giao trực tiếp tới các thread:
-  Tối đa 6 task chạy đồng thời (khi pool đã tăng đến max)
-  Không có slot giữ task chờ trong queue
-  Task tiếp theo khi mọi thread bận -> rejection
+Tasks are handed off directly to threads:
+  Up to 6 tasks run concurrently (once pool scales to max)
+  Zero slots to hold waiting tasks in a queue
+  Next task when all threads are busy -> rejection
 ~~~
 
-Queue bằng 0 có thể hữu ích cho một chiến lược **admission có kiểm soát từ bên ngoài**, nhưng dễ gây task rejection nếu handler submit một loạt partition mà chưa chờ có worker rảnh.
+Zero queue can work well with an **externally controlled admission strategy**, but easily triggers task rejections if the handler submits a burst of partitions without waiting for free workers.
 
-### Giá trị mặc định cũng cần xem kỹ
+### Check Default Values Carefully Too
 
-`ThreadPoolTaskExecutor` thường mặc định `corePoolSize=1`, `maxPoolSize` rất lớn và `queueCapacity` rất lớn. Do queue nhận task trước khi pool tăng vượt core, một pool khai báo sơ sài có thể chạy gần như **một thread** và tích lũy task đợi. **Luôn cấu hình rõ cả core/max/queue khi dùng cho batch** và kiểm tra hành vi theo phiên bản Spring Framework thực tế.
+`ThreadPoolTaskExecutor` often defaults to `corePoolSize=1`, a huge `maxPoolSize`, and a huge `queueCapacity`. Because the queue buffers tasks before threads scale past core, an under-configured pool can run almost **single-threaded** while piling up waiting tasks. **Always configure core, max, and queue explicitly for batch jobs** and verify behavior against your exact Spring Framework version.
 
-## 5. Vì sao phải giới hạn queue?
+## 5. Why Bound the Queue?
 
-Hàng đợi dài không đồng nghĩa thông lượng lớn. Nó chủ yếu **dịch thời gian chờ và áp lực tài nguyên sang bên trong JVM**.
+Long queues do not equal high throughput. They mostly **shift wait time and resource pressure inside the JVM**.
 
-| Rủi ro | Queue quá lớn | Queue quá nhỏ nếu không có backpressure |
+| Risk | Queue Too Large | Queue Too Small Without Backpressure |
 | --- | --- | --- |
-| Thời gian chờ | Partition có thể đợi lâu, thời gian job khó dự báo | Task có thể bị từ chối trước khi chạy |
-| Bộ nhớ | Nhiều Runnable/Future/context được giữ, tăng heap và GC pressure | Ít task tồn đọng trong executor |
-| Quan sát nút thắt | Dễ che giấu worker chậm, DB pool nghẽn | Saturation lộ rõ, nhưng cần xử lý có chủ đích |
-| Dừng job | Nhiều task đã xếp lịch phải được xử lý/hủy đúng | Từ chối task phải được ghi nhận ở manager |
-| Restart | Queue là bộ nhớ tạm, **không** lưu bền vững | Vẫn phụ thuộc JobRepository, không phải queue tự retry |
+| Wait time | Partitions wait long; job duration becomes hard to predict | Tasks risk rejection before running |
+| Memory | Many `Runnable`/`Future`/context objects retained, increasing heap and GC pressure | Few tasks accumulate inside the executor |
+| Bottleneck visibility | Easily hides slow workers or saturated DB pools | Saturation surfaces immediately, though it must be handled deliberately |
+| Stopping the job | Many already-scheduled tasks must be drained or canceled cleanly | Task rejections must be handled properly by the manager |
+| Restart | Queue is transient memory, **not** durable storage | Still relies on `JobRepository`, not automatic queue retry |
 
-Tuy nhiên, **queue bounded không tự là backpressure hoàn chỉnh**. Nếu nhà sản xuất task (handler) không chờ được khi queue đầy, executor chỉ phát ra lỗi từ chối. Backpressure thật nghĩa là **điều phối viên giảm tốc độ submit, tạm chờ tài nguyên hoặc chia việc thành đợt với giao thức retry rõ ràng**.
+However, **a bounded queue alone is not complete backpressure**. If the task producer (the handler) cannot wait when the queue fills, the executor simply throws a rejection error. True backpressure means **the coordinator throttles submission rate, blocks for capacity, or dispatches in batches with an explicit retry protocol**.
 
-## 6. GridSize, số partition và kích thước queue: chọn nhất quán
+## 6. GridSize, Partition Count, and Queue Size: Choose Consistently
 
-Đặt:
+Let:
 
-- `P`: số partition thực tế mà Partitioner trả về.
-- `W`: số worker chạy đồng thời theo ngân sách tài nguyên, thường gần `corePoolSize=maxPoolSize` khi muốn giới hạn cứng.
-- `Q`: số task đợi tối đa trong executor.
-- `A`: số task outstanding mà executor có thể nhận trong một đợt gửi khi mọi worker bị giữ, xấp xỉ `W + Q`.
+- `P`: actual number of partitions returned by `Partitioner`.
+- `W`: concurrent workers budgeted for resources, typically `corePoolSize=maxPoolSize` when enforcing a hard cap.
+- `Q`: maximum waiting tasks in the executor.
+- `A`: outstanding tasks the executor can accept in one burst while all workers are occupied, roughly `W + Q`.
 
-Với **một đợt submit toàn bộ P task, không có task nào hoàn tất trong lúc submit**, nếu pool dành riêng cho job:
+For **a single burst submitting all `P` tasks before any completes**, on a job-dedicated pool:
 
 ~~~text
-Muốn nhận tất cả P task ngay:
-  cần đủ sức chứa cho P task outstanding
-  khi corePoolSize = maxPoolSize = W:
+To accept all P tasks immediately:
+  need capacity for P outstanding tasks
+  when corePoolSize = maxPoolSize = W:
       Q >= max(0, P - W)
 
-Ví dụ P=16, W=4:
-  Q >= 12 nếu không muốn rejection trong tình huống xấu nhất.
+Example P=16, W=4:
+  Q >= 12 to avoid rejection in the worst case.
 ~~~
 
-Đây là **cách tính ngân sách đơn giản cho số partition vừa phải**, không phải lời khuyên luôn tăng queue theo P. Nếu `P=100000` thì tăng queue lên 99996 có thể là một thiết kế vận hành tồi. Cần chuyển sang **bounded submission, nhóm partition hoặc cơ chế điều phối khác**.
+This is a **simple budgeting formula for moderate partition counts**, not advice to always scale queue size with `P`. If `P=100000`, raising the queue to 99,996 is poor operational design. Switch to **bounded submission, partition grouping, or another orchestration pattern**.
 
-### Nếu corePoolSize khác maxPoolSize
+### When corePoolSize Differs from maxPoolSize
 
-Với queue dương, task thường được đưa vào queue sau khi đạt core; thread chỉ tăng đến max khi queue đầy. Vì vậy **thời điểm** queue đầy ảnh hưởng số worker thực sự hoạt động. Nếu muốn giới hạn cứng concurrency và hành vi dễ dự đoán cho batch, cấu hình `corePoolSize=maxPoolSize=W` là điểm xuất phát dễ vận hành hơn. Nếu muốn elastic pool, phải đo đúng hiệu ứng queue và chính sách mở rộng thread.
+With a positive queue, tasks normally enqueue after core is filled; threads only grow toward max once the queue is full. Thus **when** the queue fills affects how many workers actually activate. If you want predictable concurrency and hard caps for batch jobs, setting `corePoolSize=maxPoolSize=W` is easier to operate. If you want an elastic pool, measure the exact queue interplay and thread expansion policy.
 
-### Nếu nhiều job dùng chung pool
+### When Multiple Jobs Share One Pool
 
-Công thức `P <= W+Q` **không đủ** nếu pool đã chứa task của job khác. Cần:
+The formula `P <= W+Q` is **insufficient** if the pool already holds tasks from another job. You need:
 
-- executor riêng theo workload/SLA hoặc một lớp admission dùng chung;
-- ngân sách tổng của các job cạnh tranh;
-- giới hạn connection pool, transaction và API quota tương ứng;
-- kiểm thử khi **hai job cùng chạy**, không chỉ chạy từng job riêng lẻ.
+- dedicated executors per workload/SLA or a shared admission layer;
+- an aggregate budget across competing jobs;
+- matching limits on connection pools, transactions, and API quotas;
+- testing when **two jobs run concurrently**, not just in isolation.
 
-## 7. Cấu hình Spring Batch 5.x với queue bounded
+## 7. Spring Batch 5.x Configuration with a Bounded Queue
 
-Ví dụ Java 17+, Spring Batch 5.x, Spring Boot 3.x. Giả sử đã có `JobRepository`, `PlatformTransactionManager`, `workerStep` và `Partitioner` phù hợp. Trong ví dụ, Partitioner được cấu hình để trả **không quá 16 partition**, còn executor có bốn thread cố định và queue 12.
+Example for Java 17+, Spring Batch 5.x, Spring Boot 3.x. Assumes `JobRepository`, `PlatformTransactionManager`, `workerStep`, and `Partitioner` are configured appropriately. Here, the `Partitioner` is designed to return **at most 16 partitions**, while the executor has four fixed threads and a queue of 12.
 
 ~~~java
 @Bean
@@ -203,11 +203,11 @@ ThreadPoolTaskExecutor partitionTaskExecutor() {
     executor.setMaxPoolSize(4);
     executor.setQueueCapacity(12);
 
-    // Từ chối rõ ràng thay vì bỏ rơi partition lặng lẽ.
+    // Reject explicitly rather than dropping partitions silently.
     executor.setRejectedExecutionHandler(
             new ThreadPoolExecutor.AbortPolicy());
 
-    // Shutdown graceful cần được phối hợp với JobRepository/lifecycle.
+    // Graceful shutdown must coordinate with JobRepository/lifecycle.
     executor.setWaitForTasksToCompleteOnShutdown(true);
     executor.setAwaitTerminationSeconds(60);
     executor.initialize();
@@ -230,11 +230,11 @@ Step managerStep(
 }
 ~~~
 
-Với builder này, Spring Batch cấu hình cơ chế local partitioning sử dụng `TaskExecutorPartitionHandler` ở dưới. **Điều kiện quan trọng:** `gridSize(16)` chỉ là tham số cho Partitioner/điều phối, không phải ràng buộc tự động số entry trả về. Nếu `rangePartitioner` tạo 64 entry dù nhận gridSize=16, manager có thể submit nhiều hơn ngân sách 16 task và bị rejection.
+With this builder, Spring Batch wires local partitioning using `TaskExecutorPartitionHandler` underneath. **Important condition:** `gridSize(16)` is only a parameter passed to the `Partitioner`/coordinator, not an automatic hard cap on returned entries. If `rangePartitioner` creates 64 entries despite receiving `gridSize=16`, the manager may submit beyond the 16-task budget and hit rejections.
 
-`setWaitForTasksToCompleteOnShutdown(true)` và `setAwaitTerminationSeconds(60)` chỉ thể hiện ý đồ chờ công việc khi application context shutdown; **không phải** cơ chế giao dịch phân tán hoặc bảo đảm mọi worker chắc chắn commit được trước khi tiến trình bị kill. Thời hạn chờ phải được lựa chọn theo đặc tính job và yêu cầu vận hành.
+`setWaitForTasksToCompleteOnShutdown(true)` and `setAwaitTerminationSeconds(60)` only signal intent to wait during application context shutdown; they are **not** distributed transactions or guarantees that every worker commits before a hard kill. Choose wait timeouts based on job characteristics and operational SLAs.
 
-### Một Partitioner chỉ để minh họa số lượng task
+### A Partitioner Solely Illustrating Task Count
 
 ~~~java
 final class DemonstrationPartitioner implements Partitioner {
@@ -255,31 +255,31 @@ final class DemonstrationPartitioner implements Partitioner {
 }
 ~~~
 
-Đoạn Partitioner trên **chỉ sinh metadata**. Worker thật phải dùng `bucket` và `bucketCount` để lọc dữ liệu không giao nhau, có nguồn dữ liệu bất biến và writer idempotent; nếu worker bỏ qua hai giá trị ấy, mọi partition có thể xử lý cùng toàn bộ dữ liệu. Đừng dùng phần sinh map làm bằng chứng đã chia đúng workload.
+The `Partitioner` above **only generates metadata**. A real worker must read `bucket` and `bucketCount` to filter non-overlapping slices against an immutable source and an idempotent writer; if workers ignore those two values, every partition will process the entire dataset. Never treat map generation as proof of correct workload splitting.
 
-## 8. Khi số partition lớn: không tăng queue vô hạn
+## 8. When Partition Count Is Large: Do Not Grow the Queue Indefinitely
 
-Giả sử có 10.000 phân vùng (ví dụ 10.000 file nhỏ), nhưng DB chỉ chịu được 8 worker. Đặt queue 9.992 cho phép handler gửi cả loạt nhưng không hề tăng số worker đồng thời; các partition vẫn nối đuôi nhau. Khi StepExecution metadata, Future và logic quản lý tồn tại đồng thời với số lượng lớn, chi phí điều phối có thể đáng kể.
+Suppose there are 10,000 partitions (e.g., 10,000 small files), yet the DB only sustains 8 workers. Setting a queue of 9,992 lets the handler dump the whole batch without adding any concurrent workers; partitions still serialize behind those 8 threads. Holding huge numbers of `StepExecution` metadata rows, `Future`s, and management objects simultaneously adds non-trivial coordination cost.
 
-Có ba hướng thiết kế:
+There are three design directions:
 
-### 8.1. Giảm số partition bằng cách nhóm công việc
+### 8.1. Reduce Partition Count by Grouping Work
 
-Thay 10.000 file/partition bằng khoảng 100 nhóm file, mỗi nhóm gồm một tập file ổn định và không giao nhau. Worker dùng `MultiResourceItemReader` hoặc manifest nhóm. Điều này giảm overhead metadata/scheduling nhưng cần chú ý cân bằng tải và checkpoint khi nhóm chứa nhiều file.
+Replace 10,000 single-file partitions with roughly 100 file groups, each holding a stable, non-overlapping set of files. Workers use `MultiResourceItemReader` or a group manifest. This cuts metadata and scheduling overhead, though you must watch load balance and checkpointing when a group contains multiple files.
 
-Nhóm theo tenant, region, khoảng khóa chính hoặc tổng dung lượng có thể hợp lý hơn một partition cho một item nhỏ. **Thứ tự và thành viên nhóm phải bất biến qua restart**.
+Grouping by tenant, region, primary key range, or aggregate byte size is often smarter than creating one partition per tiny item. **Group ordering and membership must stay immutable across restarts**.
 
-### 8.2. Thực hiện theo đợt với cơ chế điều phối có trạng thái
+### 8.2. Batched Dispatch with Stateful Orchestration
 
-Một tầng orchestration có thể gửi tối đa `K` partition, đợi kết quả rồi gửi đợt tiếp theo. Tuy nhiên, **không thay đổi tùy ý tên/ranh giới partition khi restart**; trạng thái của các đợt đã hoàn tất cần được lưu bền vững và liên kết với JobInstance tương ứng.
+An orchestration layer can submit at most `K` partitions, wait for completion, and submit the next batch. However, **never arbitrarily change partition names or boundaries on restart**; completed-batch state must be persisted durably and tied to the corresponding `JobInstance`.
 
-Nếu tự triển khai một `PartitionHandler` có admission theo đợt, phải định nghĩa rõ: task lỗi được ghi nhận ra sao, manager đợi/kết thúc khi nào, shutdown/interruption xử lý thế nào, và không bao giờ báo COMPLETED khi vẫn còn partition chưa được xác nhận.
+If you implement a custom batched-admission `PartitionHandler`, clearly define: how task errors are recorded, when the manager waits/exits, how shutdown/interruption is handled, and never report `COMPLETED` while unverified partitions remain.
 
-### 8.3. Giới hạn số task “đang bay” bằng semaphore
+### 8.3. Limit "In-Flight" Tasks with a Semaphore
 
-Có thể bọc một `TaskExecutor` bằng **admission gate**. Trước khi executor nhận task, một permit phải được cấp; khi task kết thúc, permit được trả lại. Thay vì cố submit cả 10.000 task vào queue, thread điều phối sẽ chờ khi số task outstanding đạt ngưỡng.
+You can wrap a `TaskExecutor` in an **admission gate**. Before the underlying executor accepts a task, a permit must be acquired; when the task finishes, the permit is released. Rather than cramming all 10,000 tasks into a queue, the coordinating thread pauses once in-flight tasks hit the threshold.
 
-Đây là một cách tiếp cận **nâng cao cần kiểm thử kỹ cùng TaskExecutorPartitionHandler**, không phải chức năng tự động được bật bằng `queueCapacity`. Nó thay đổi hành vi của thread gửi task: **thread đó có thể bị chặn trong execute()**, cần bảo đảm không giữ transaction/lock gây deadlock.
+This is an **advanced pattern requiring thorough testing with `TaskExecutorPartitionHandler`**, not a feature automatically enabled by `queueCapacity`. It changes the submitting thread's behavior: **that thread may block inside `execute()`**, so ensure it holds no transactions or locks that could deadlock.
 
 ~~~java
 final class AdmissionLimitedTaskExecutor implements TaskExecutor {
@@ -297,14 +297,14 @@ final class AdmissionLimitedTaskExecutor implements TaskExecutor {
     @Override
     public void execute(Runnable task) {
         try {
-            permits.acquire(); // Đợi có slot, có thể bị interrupt.
+            permits.acquire(); // Wait for a slot; may be interrupted.
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
             throw new TaskRejectedException(
                     "Interrupted while waiting for partition admission", ex);
         }
 
-        // Bảo đảm release đúng một lần, cả khi executor chạy inline.
+        // Ensure release happens exactly once, even if delegate runs inline.
         AtomicBoolean released = new AtomicBoolean(false);
         try {
             delegate.execute(() -> {
@@ -315,7 +315,7 @@ final class AdmissionLimitedTaskExecutor implements TaskExecutor {
                 }
             });
         } catch (RuntimeException ex) {
-            releaseOnce(released); // Nếu delegate từ chối trước khi chạy.
+            releaseOnce(released); // If delegate rejects before running.
             throw ex;
         }
     }
@@ -328,94 +328,94 @@ final class AdmissionLimitedTaskExecutor implements TaskExecutor {
 }
 ~~~
 
-Với **executor chuyên dụng** `core=max=4`, `queueCapacity=4` và wrapper `maxInFlight=4`, chỉ bốn task được gửi khi chưa có task kết thúc. Một worker vừa hoàn tất có thể trả permit trước khi thread pool lấy task mới; queue 4 slot giúp hấp thụ khoảng chuyển trạng thái ngắn đó. Không dùng công thức này như bằng chứng an toàn cho pool có nhiều nhà sản xuất task khác; cần thiết kế ngân sách **toàn hệ thống**.
+With a **dedicated executor** of `core=max=4`, `queueCapacity=4`, and `maxInFlight=4`, only four tasks are submitted until one finishes. A finishing worker may release its permit slightly before its pool thread returns to idle; the 4-slot queue absorbs that brief handoff window. Do not treat this formula as safe for a pool shared by other producers; design a **system-wide** budget instead.
 
-**Những giới hạn của ví dụ:**
+**Limitations of this example:**
 
-- Không có timeout chờ permit ngoài interruption. Production có thể dùng `tryAcquire(timeout)`, cancellation policy và metrics wait time.
-- Nếu wrapper được chia sẻ giữa nhiều job, permit là ngân sách **chung**, không bảo đảm quota công bằng theo tenant.
-- Nếu code worker treo vô hạn, permit không được trả cho tới khi task thật sự kết thúc hoặc bị hủy; cần timeout/health check cấp nghiệp vụ.
-- `TaskExecutorPartitionHandler` cần được integration test với wrapper để bảo đảm điều phối/restart vẫn đúng trong môi trường ứng dụng; không chỉ unit test wrapper.
-- Tất cả nguồn dữ liệu, `StepExecution` và writer phải chịu được worker retry/restart; semaphore chỉ giới hạn concurrency, **không** tạo exactly-once business effect.
+- No wait timeout on permit acquisition aside from interruption. Production systems may use `tryAcquire(timeout)`, cancellation policies, and wait-time metrics.
+- If the wrapper is shared across jobs, permits form a **shared** pool without per-tenant fairness guarantees.
+- If worker code hangs indefinitely, its permit is never returned until the task ends or is canceled; add business-level timeouts and health checks.
+- `TaskExecutorPartitionHandler` must be integration-tested with the wrapper to verify orchestration and restarts inside the real app environment, not just unit-testing the wrapper alone.
+- All data sources, `StepExecution` records, and writers must tolerate worker retries/restarts; a semaphore only bounds concurrency and **does not** provide exactly-once business effects.
 
-## 9. RejectedExecutionHandler: chọn chính sách nào?
+## 9. RejectedExecutionHandler: Which Policy to Choose?
 
-Khi executor đã đạt giới hạn, JDK `ThreadPoolExecutor` gọi một **RejectedExecutionHandler**. Các chính sách thường gặp:
+When an executor reaches its limits, JDK `ThreadPoolExecutor` invokes a **`RejectedExecutionHandler`**. Common policies:
 
-| Chính sách | Hành vi bão hòa | Đánh giá cho TaskExecutorPartitionHandler |
+| Policy | Saturation Behavior | Assessment for `TaskExecutorPartitionHandler` |
 | --- | --- | --- |
-| `AbortPolicy` | Ném `RejectedExecutionException` (Spring có thể chuyển thành `TaskRejectedException`) | **Mặc định ưu tiên nếu không có admission**: lỗi rõ, không âm thầm bỏ task |
-| `CallerRunsPolicy` | Cho thread gọi `execute()` chạy task, nếu pool còn hoạt động | Có tác dụng làm chậm bên gửi, nhưng worker có thể chạy trên **manager thread**; phải đánh giá ngữ cảnh và deadlock |
-| `DiscardPolicy` | Bỏ task bị từ chối mà không báo lỗi | **Không phù hợp**: partition có thể không được chạy hoặc logic đợi kết quả bị treo |
-| `DiscardOldestPolicy` | Loại task cũ trong queue rồi thử task mới | **Không phù hợp**: có thể bỏ công việc đã được manager tin rằng đã gửi |
+| `AbortPolicy` | Throws `RejectedExecutionException` (Spring may wrap as `TaskRejectedException`) | **Preferred default without explicit admission**: explicit error, never drops tasks silently |
+| `CallerRunsPolicy` | Runs the task on the thread calling `execute()` if the pool is still active | Throttles the submitter, but runs a worker on the **manager thread**; must audit context and deadlocks |
+| `DiscardPolicy` | Silently drops the rejected task without throwing | **Unsuitable**: partitions can vanish or result-collection logic can hang |
+| `DiscardOldestPolicy` | Drops the oldest queued task and retries the new one | **Unsuitable**: can discard work the manager believes was already submitted |
 
-### Vì sao CallerRunsPolicy không luôn là lời giải an toàn?
+### Why CallerRunsPolicy Is Not Always a Safe Answer
 
-Khi pool bão hòa, `CallerRunsPolicy` có thể thực thi worker step **ngay trên thread đang submit**. Điều này:
+When saturated, `CallerRunsPolicy` runs the worker step **directly on the submitting thread**. That:
 
-- làm thay đổi mô hình thread, stack và thời gian mà manager chờ ở lệnh `execute`;
-- có thể đưa các thao tác DB, MDC, bảo mật và transaction sang thread không dự kiến;
-- có thể gây vấn đề nếu thread điều phối đang giữ lock hoặc tài nguyên mà worker cần;
-- khiến số thread pool quan sát được không phản ánh tổng số worker đang thực thi, vì một task có thể chạy ngoài pool.
+- alters the thread model, stack, and how long the manager blocks inside `execute`;
+- can move DB operations, MDC, security contexts, and transactions onto an unexpected thread;
+- can cause deadlocks if the coordinating thread holds locks or resources needed by the worker;
+- causes pool thread metrics to under-report active workers because one task runs outside the pool.
 
-Nó **không nhất thiết sai trong mọi ứng dụng**, nhưng phải được kiểm tra chủ động về tính đúng đắn, thread context, shutdown và hiệu năng. Không chỉ thêm `CallerRunsPolicy` để che `TaskRejectedException` trong production.
+It is **not wrong in every application**, yet must be proactively tested for correctness, thread context, shutdown, and performance. Never slap on `CallerRunsPolicy` merely to suppress `TaskRejectedException` in production.
 
-**Đặc biệt tránh DiscardPolicy/DiscardOldestPolicy.** Một task bao bọc worker StepExecution có thể đã được hệ thống điều phối dự kiến nhận kết quả; việc bỏ Runnable một cách im lặng có thể làm thiếu xử lý hoặc khiến manager chờ không có tín hiệu hoàn tất.
+**Especially avoid `DiscardPolicy`/`DiscardOldestPolicy`.** A task wrapping a worker `StepExecution` may already be awaited by the coordinator; silently dropping the `Runnable` can drop data or leave the manager hanging forever for a completion signal.
 
-## 10. Khi một task bị từ chối, dữ liệu đã xử lý ra sao?
+## 10. When a Task Is Rejected, What Happens to Already-Processed Data?
 
-Task bị từ chối là **lỗi admission**, không đồng nghĩa “toàn job chưa làm gì”. Trước đó, một số partition có thể:
+A rejected task is an **admission failure**, not "the whole job did nothing." Prior to the rejection, some partitions may have:
 
-- đã bắt đầu và commit nhiều chunk;
-- đã hoàn tất và lưu StepExecution COMPLETED;
-- đang chạy transaction chưa biết đã commit hay rollback;
-- nằm trong queue nhưng chưa bắt đầu.
+- started and committed multiple chunks;
+- finished and persisted `StepExecution COMPLETED`;
+- been mid-transaction with uncertain commit/rollback state;
+- sat queued without starting.
 
-Với cấu hình mặc định, lỗi từ executor thường lan về phía manager/handler tùy điểm gọi; job có thể thất bại hoặc bị ngắt điều phối. **Không được suy ra trạng thái từng worker chỉ từ exception ở manager.** Cần xem lại metadata trong `JobRepository`, log của worker và dữ liệu đích.
+With default settings, executor exceptions usually propagate toward the handler/manager depending on the call site; the job may fail or abort coordination. **Never infer individual worker states solely from the manager's exception.** Inspect `JobRepository` metadata, worker logs, and target data.
 
 ~~~text
-T0: 16 partition được lên kế hoạch
-T1: 4 worker chạy; 8 task xếp queue
-T2: manager gửi partition13; pool từ chối do bão hòa
-T3: một vài chunk của worker đang chạy có thể đã commit
-T4: điều tra, dừng/đợi worker đúng quy trình, đọc JobRepository
-T5: sửa nguyên nhân admission; restart cùng JobInstance
-T6: đối soát business key và giá trị sau khi hoàn tất
+T0: 16 partitions planned
+T1: 4 workers running; 8 tasks queued
+T2: manager submits partition13; pool rejects due to saturation
+T3: some chunks from running workers may have committed
+T4: investigate, stop/drain workers per runbook, inspect JobRepository
+T5: fix admission root cause; restart the same JobInstance
+T6: reconcile business keys and values upon completion
 ~~~
 
-**Cần nhớ:** queue của executor nằm trong bộ nhớ JVM, **không phải durable work queue**. JobRepository giữ metadata batch để hỗ trợ restart theo trạng thái StepExecution, nhưng việc những task nào còn trong queue ở thời điểm JVM chết **không phải trạng thái có thể khôi phục bằng cách đọc queue**.
+**Remember:** the executor's queue lives in JVM heap memory, **not a durable work queue**. `JobRepository` keeps batch metadata to support restarts by `StepExecution` status, yet which tasks remained in memory inside the queue at crash time **cannot be recovered by reading the queue**.
 
-### Nguyên tắc restart sau saturation
+### Restart Rules After Saturation
 
-1. Không chỉnh sửa thủ công JobRepository để đánh dấu partition COMPLETED.
-2. Bảo đảm worker cũ thật sự đã dừng hoặc không còn quyền ghi trước khi dispatch lại cùng partition.
-3. Giữ tên partition, ranh giới, identifying JobParameters và snapshot đầu vào nhất quán.
-4. Điều chỉnh executor/admission để tránh rejection lặp lại; cân nhắc giới hạn worker từ DB pool thực.
-5. Dùng writer idempotent hoặc cơ chế dedup/compensation để bảo vệ khi chunk bị replay.
-6. Đối soát dữ liệu thật theo business key, không chỉ `BatchStatus.COMPLETED`.
+1. Never manually edit `JobRepository` to mark partitions `COMPLETED`.
+2. Ensure prior workers actually stopped or lost write permissions before re-dispatching the same partitions.
+3. Keep partition names, boundaries, identifying `JobParameters`, and input snapshots consistent.
+4. Tune executor/admission settings to prevent repeated rejections; factor in the real DB pool worker cap.
+5. Use idempotent writers or dedup/compensation mechanisms to guard against replayed chunks.
+6. Reconcile real target data by business key, not just `BatchStatus.COMPLETED`.
 
-Nếu job dùng remote partitioning, có thêm các tình huống ACK thất lạc, worker chết và redelivery. Queue của `ThreadPoolTaskExecutor` dùng trong **local** TaskExecutorPartitionHandler không thay thế queue của message broker và không thể mô hình hóa mọi lỗi phân tán.
+If the job uses remote partitioning, additional failure modes appear such as lost ACKs, dead workers, and redelivery. The `ThreadPoolTaskExecutor` queue in **local** `TaskExecutorPartitionHandler` does not replace a message broker queue and cannot model distributed failures.
 
-## 11. Chọn concurrency theo nguồn lực, không theo queue
+## 11. Size Concurrency by Real Resources, Not Queue Size
 
-Trong job dữ liệu lớn, năng lực chạy đồng thời thường bị giới hạn bởi **DB connection pool, lock, I/O, CPU hoặc API quota** trước khi bị giới hạn bởi queue task.
+In large-data jobs, effective concurrency is usually constrained by **DB connection pools, locks, I/O, CPU, or API quotas** long before the task queue becomes the limit.
 
-Ví dụ pool DB có 12 connection, hệ thống khác thường cần 4 connection và mỗi worker có thể cần đến hai connection cùng thời điểm tùy reader/writer/transaction. Không thể đơn giản đặt `maxPoolSize=12` rồi cho 12 worker: có nguy cơ connection starvation. Cần **đo connection đang sử dụng theo worker** và dành chỗ cho JobRepository, tác vụ ngoài batch và transaction metadata.
+For example, if the DB pool has 12 connections, other app traffic routinely needs 4 connections, and each worker may need up to two connections simultaneously depending on reader/writer/transaction setup, you cannot blindly set `maxPoolSize=12` for 12 workers without risking connection starvation. **Measure connections consumed per worker** and reserve capacity for `JobRepository`, non-batch traffic, and metadata transactions.
 
-| Tài nguyên | Dấu hiệu quá tải | Cách điều chỉnh |
+| Resource | Overload Symptom | How to Adjust |
 | --- | --- | --- |
-| CPU | CPU bão hòa, context switching/GC tăng | Giảm active worker hoặc tối ưu processor |
-| DB connection pool | Hikari active gần max, threads waiting, timeout | Giảm worker hoặc tăng pool khi DB thực sự có khả năng |
-| DB lock/index | Lock wait/deadlock, commit latency tăng | Phân vùng tránh tranh record, tối ưu transaction/SQL |
-| Disk/network | IOPS bão hòa, read latency tăng | Giảm worker, staging hợp lý, tận dụng sequential I/O |
-| External API | HTTP 429, timeout, rate limit | Quota/concurrency per tenant hoặc circuit breaker |
-| JobRepository | Metadata write contention, truy vấn execution chậm | Bớt partition rất nhỏ, tối ưu hạ tầng metadata |
+| CPU | CPU saturated; context switching/GC spikes | Reduce active workers or optimize processor logic |
+| DB connection pool | Hikari active near max, threads waiting, timeouts | Reduce workers or raise pool size if DB genuinely supports it |
+| DB locks/indexes | Lock waits/deadlocks, rising commit latency | Partition to avoid row contention; optimize transactions/SQL |
+| Disk/network | IOPS saturated, rising read latency | Reduce workers, stage sensibly, favor sequential I/O |
+| External API | HTTP 429s, timeouts, rate limits | Enforce per-tenant concurrency/quotas or circuit breakers |
+| `JobRepository` | Metadata write contention, slow execution queries | Eliminate overly tiny partitions; scale metadata storage |
 
-Giới hạn queue nên **bộc lộ** saturation sớm và thúc đẩy admission hợp lý, nhưng không được xem nó là giải pháp trực tiếp để giảm số transaction đang chạy. Giới hạn transaction thực tế chủ yếu đến từ **số worker active và thiết kế reader/writer**.
+Queue bounds should **expose** saturation early and enforce clean admission, not act as a direct throttle on active database transactions. Active transaction concurrency is driven primarily by **active worker count and reader/writer design**.
 
-## 12. Quan sát pool, queue và tình trạng partition
+## 12. Observing Pool, Queue, and Partition State
 
-Trong Spring Framework, `ThreadPoolTaskExecutor` cung cấp các số đo như **activeCount**, **poolSize** và **queueSize**. Có thể tích hợp Micrometer/Actuator hoặc metric riêng để theo dõi:
+In Spring Framework, `ThreadPoolTaskExecutor` exposes measurements such as **`activeCount`**, **`poolSize`**, and **`queueSize`**. You can integrate Micrometer/Actuator or custom metrics to monitor them:
 
 ~~~java
 @Component
@@ -437,40 +437,40 @@ class PartitionPoolMetrics {
 }
 ~~~
 
-Đây là ví dụ lấy mẫu metric, **không phải mô hình dashboard hoàn chỉnh**. Hãy dùng metric với tên/tag phù hợp và không gắn tenant ID có cardinality quá lớn vào mọi time series nếu không có kế hoạch kiểm soát chi phí.
+This is a metric-sampling snippet, **not a complete dashboard model**. Choose appropriate metric names/tags and avoid attaching high-cardinality tenant IDs to every time series without a cost plan.
 
-| Metric / tín hiệu | Ý nghĩa vận hành | Cảnh báo cần thiết |
+| Metric / Signal | Operational Meaning | Required Alert |
 | --- | --- | --- |
-| `activeThreads` | Task thực thi trong pool tại một thời điểm | Gần max lâu nhưng throughput thấp |
-| `queuedTasks` | Task đã nhận nhưng chưa chạy | Queue tăng liên tục hoặc gần capacity |
-| `poolThreads` | Pool đã tạo bao nhiêu thread | Không vượt core dù queue dài vì cấu hình lớn |
-| Rejected task count | Lỗi admission | **Bất kỳ rejection không dự kiến** đều cần điều tra |
-| Partition start delay | Thời gian từ được giao đến khi bắt đầu xử lý | p95/p99 tăng, job bị queue chờ |
-| StepExecution status | Partition nào COMPLETED/FAILED/STARTED | Worker có trạng thái treo hoặc retry quá mức |
-| Read/write/commit/rollback | Tiến độ và kết quả từng partition | Đếm lệch, rollback bất thường |
-| DB active/waiting connections | Downstream capacity | Pool cạn dù queue chưa đầy |
-| Memory/GC/CPU | JVM có chịu được số task/worker? | Heap tăng, stop-the-world GC, CPU saturation |
+| `activeThreads` | Tasks executing in pool at a point in time | Stuck near max for long periods while throughput drops |
+| `queuedTasks` | Tasks accepted but not yet running | Queue climbs steadily or nears capacity |
+| `poolThreads` | Total threads allocated by pool | Fails to scale above core despite long queue due to high `queueCapacity` |
+| Rejected task count | Admission failure | **Any unexpected rejection** requires investigation |
+| Partition start delay | Time from dispatch to processing start | Rising p95/p99 indicates queue starvation |
+| `StepExecution` status | Which partitions are `COMPLETED`/`FAILED`/`STARTED` | Hung workers or excessive retries |
+| Read/write/commit/rollback | Per-partition progress and outcomes | Mismatched counts or abnormal rollbacks |
+| DB active/waiting connections | Downstream capacity | Pool exhausted even before queue fills |
+| Memory/GC/CPU | Can the JVM sustain current tasks/workers? | Growing heap, stop-the-world GC, CPU saturation |
 
-**Lưu ý về telemetry:** executor không tự có một bộ đếm “đã từ chối tổng cộng” chuẩn cho mọi phiên bản. Có thể bọc `RejectedExecutionHandler` hoặc instrumentation khác để tăng counter trước khi ném lỗi. Đừng dựa riêng vào `getQueueSize()` để tính backlog toàn job, vì các partition chưa submit và trạng thái bền vững trong JobRepository không nằm trong số đó.
+**Telemetry note:** executors do not provide a single built-in "total rejected" counter across all versions. Wrap `RejectedExecutionHandler` or add instrumentation to increment a counter before throwing. Never rely on `getQueueSize()` alone to gauge total job backlog, because unsubmitted partitions and persisted `JobRepository` states are not reflected there.
 
-### Quan hệ giữa các trạng thái
+### Relationship Between States
 
 ~~~text
-Tập partition của snapshot
-  = đã hoàn tất + đang chạy + đang chờ executor
-    + chưa submit + lỗi/chờ retry + các trạng thái khác
+Snapshot of all partitions
+  = completed + running + queued in executor
+    + unsubmitted + failed/retrying + other states
 
-Phân loại phải bảo đảm không đếm một partition vào hai nhóm.
-Queue size chỉ là một phần nhỏ của toàn bộ bức tranh.
+Categorization must never double-count a partition across buckets.
+Queue size is only one small slice of the full picture.
 ~~~
 
-Theo dõi **thời gian manager mất để submit** và **thời gian một worker nằm trong queue** nếu có admission gate. Queue luôn bằng 0 chưa chắc là tín hiệu tốt: có thể manager đang bị chặn ở semaphore, hoặc các worker bị nghẽn CPU/DB.
+Track both **time spent submitting by the manager** and **time spent waiting in the queue** if an admission gate is used. A queue size constantly at 0 is not automatically healthy: the manager might be blocked on a semaphore, or workers might be stalled on CPU/DB.
 
-## 13. Kiểm thử đơn vị: queue bị bão hòa phải phát tín hiệu
+## 13. Unit Testing: A Saturated Queue Must Signal Clearly
 
-Đừng kiểm tra saturation bằng `Thread.sleep` và phỏng đoán timing. Dùng `CountDownLatch` để giữ các worker bận, rồi gửi thêm task.
+Do not test saturation with `Thread.sleep` and timing guesses. Use `CountDownLatch` to hold workers busy, then submit additional tasks.
 
-JUnit 5, giả định đã import JUnit assertions và Java concurrency:
+JUnit 5, assuming JUnit assertions and Java concurrency imports:
 
 ~~~java
 @Test
@@ -502,13 +502,13 @@ void boundedQueueRejectsWhenAllSlotsAreOccupied() throws Exception {
         executor.execute(blockingWorker);
         executor.execute(blockingWorker);
 
-        // Hai worker chắc chắn đã chiếm hết thread pool.
+        // Ensure both workers occupy the entire thread pool.
         assertTrue(started.await(10, TimeUnit.SECONDS));
 
-        executor.execute(() -> { /* task thứ ba nằm trong queue */ });
+        executor.execute(() -> { /* third task sits in the queue */ });
         assertEquals(1, executor.getQueueSize());
 
-        // Task thứ tư bị từ chối, không bị bỏ lặng.
+        // Fourth task is rejected, never silently dropped.
         assertThrows(TaskRejectedException.class,
                 () -> executor.execute(() -> {}));
     } finally {
@@ -518,27 +518,27 @@ void boundedQueueRejectsWhenAllSlotsAreOccupied() throws Exception {
 }
 ~~~
 
-**Điều test chứng minh:** khi pool có hai worker đang bận và một task đang chờ, lời gửi thứ tư bị từ chối bởi bounded queue và `AbortPolicy`. Test không chứng minh một JobRepository restart được, cũng không đo throughput.
+**What this test proves:** with two busy workers and one queued task, a fourth submission is rejected by the bounded queue and `AbortPolicy`. It does not prove `JobRepository` restartability or measure throughput.
 
-Tùy phiên bản Spring, loại exception từ `ThreadPoolTaskExecutor.execute` được đóng gói thành `TaskRejectedException`; nếu kiểm thử tầng `java.util.concurrent.ThreadPoolExecutor` trực tiếp thì thường thấy `RejectedExecutionException`. Kiểm tra type tại **API mà ứng dụng đang dùng**, không bắt mọi `Exception` rồi coi là đúng.
+Depending on Spring version, exceptions from `ThreadPoolTaskExecutor.execute` are wrapped as `TaskRejectedException`; testing `java.util.concurrent.ThreadPoolExecutor` directly typically raises `RejectedExecutionException`. Assert the exception type at **the API your application actually calls**, rather than catching `Exception` and assuming success.
 
-### Negative test để phát hiện hiểu sai maxPoolSize
+### Negative Test to Catch Misunderstood maxPoolSize
 
-Đặt `core=2`, `max=8`, `queueCapacity=100`, gửi 20 worker đang chờ latch. Kiểm tra active threads tại điểm đồng bộ chỉ có thể đạt 2 khi queue chưa đầy. Test này phát hiện giả định sai rằng `maxPoolSize=8` luôn có tám thread đang làm việc.
+Configure `core=2`, `max=8`, `queueCapacity=100`, and submit 20 latch-blocked workers. Verify active threads at the synchronization point reach only 2 while the queue is not yet full. This test catches the mistaken assumption that `maxPoolSize=8` always runs eight active threads.
 
-## 14. Integration test cùng TaskExecutorPartitionHandler
+## 14. Integration Testing with TaskExecutorPartitionHandler
 
-Sau unit test executor, cần chạy **job thực** với `JobRepository`, `Partitioner` và worker step:
+After unit-testing the executor, run a **real job** with `JobRepository`, `Partitioner`, and the worker step:
 
-1. Chuẩn bị snapshot với 16 vùng dữ liệu không giao nhau, có tổng số item và checksum/giá trị mong đợi.
-2. Cho Partitioner trả đúng 16 entry. Cấu hình `core=max=4`, `queueCapacity=12`, `gridSize=16`.
-3. Dùng probe/latch tại worker để xác nhận tối đa bốn worker đồng thời, không có task thứ 17 ngoài kế hoạch và queue không vượt 12.
-4. Mở latch, đợi JobExecution kết thúc rồi kiểm tra mọi worker StepExecution `COMPLETED` và tổng business output đúng.
-5. Thử `queueCapacity=2` trên cấu hình **không có backpressure**, giữ worker bận; kiểm tra saturation được báo là lỗi chứ không âm thầm mất partition.
-6. Thử admission gate hoặc điều phối theo đợt; kiểm chứng không có task rejection, không deadlock và mọi partition được xử lý.
-7. Giả lập lỗi worker sau một số chunk commit; restart cùng JobInstance, đối soát không trùng dữ liệu.
+1. Prepare a snapshot with 16 non-overlapping data slices with known item totals and expected checksums/values.
+2. Have `Partitioner` return 16 entries. Configure `core=max=4`, `queueCapacity=12`, `gridSize=16`.
+3. Use a worker probe/latch to confirm at most four concurrent workers, no unexpected 17th task, and queue depth never exceeding 12.
+4. Release the latch, wait for `JobExecution` to finish, and verify every worker `StepExecution` is `COMPLETED` with exact business output totals.
+5. Test `queueCapacity=2` **without backpressure** while holding workers busy; verify saturation surfaces as an error rather than silently dropping partitions.
+6. Test an admission gate or batched dispatch; verify zero rejections, zero deadlocks, and all partitions processed.
+7. Simulate a worker failure after several committed chunks; restart the same `JobInstance` and verify zero duplicate writes.
 
-### Probe đếm số worker đồng thời
+### Probe Counting Concurrent Workers
 
 ~~~java
 final class WorkerConcurrencyProbe {
@@ -560,102 +560,102 @@ final class WorkerConcurrencyProbe {
 }
 ~~~
 
-Trong test worker, phải gọi `enter()`/ `exit()` bằng `try/finally`, tránh giữ bộ đếm sai khi task ném exception. Dùng latch hoặc barrier để tạo overlap, **không** kết luận concurrency chỉ từ tổng thời gian chạy. Probe này đếm worker đã vào đoạn được instrument, không tự đếm số transaction hoặc số connection DB.
+In worker tests, always pair `enter()`/`exit()` in `try/finally` so exceptions never skew counters. Use latches or barriers to force overlap—**never** infer concurrency purely from total elapsed runtime. This probe counts workers entering the instrumented section, not active transactions or DB connections.
 
-### Test cần đối soát cái gì?
+### What Should Tests Assert?
 
-| Kết quả | Assertion |
+| Dimension | Assertion |
 | --- | --- |
-| Điều phối | Số partition đã tạo, số StepExecution, trạng thái mỗi partition |
-| Concurrency | `peakActive <= 4`; với workload và latch phù hợp có thể chứng minh `peakActive == 4` |
-| Queue | `queueSize <= 12`; rejection không xảy ra trong ca bình thường |
-| Dữ liệu | Tập business key/giá trị cuối khớp snapshot, không trùng/thiếu |
-| Lỗi có chủ đích | Step/job phản ánh lỗi, không báo COMPLETED khi có partition chưa chạy |
-| Restart | Giữ mapping partition và dữ liệu snapshot; replay không nhân đôi side effect |
+| Dispatch | Created partition count, `StepExecution` count, per-partition status |
+| Concurrency | `peakActive <= 4`; with suitable workload and latch, prove `peakActive == 4` |
+| Queue | `queueSize <= 12`; zero rejections on normal runs |
+| Data | Final business keys/values match snapshot, zero duplicates or omissions |
+| Intentional failure | Step/job reflects error; never reports `COMPLETED` with unexecuted partitions |
+| Restart | Partition mapping and snapshot preserved; replay never duplicates side effects |
 
-Không dùng kết quả “queueSize lúc đo bằng 0” để chứng minh queue không từng đầy. Nếu cần, thu thập **high-water mark** của queue và counter rejection qua instrumentation trong toàn bộ vòng đời job.
+Never treat "observed `queueSize` was 0" as proof the queue never filled. When needed, track queue **high-water marks** and rejection counters via instrumentation across the full job lifecycle.
 
-## 15. Kiểm thử hiệu năng và capacity planning
+## 15. Performance Testing and Capacity Planning
 
-Một ma trận thử nghiệm cho workload **64 partition**:
+An experiment matrix for a **64-partition** workload:
 
-| Kịch bản | Core / Max | Queue | Admission | Quan sát |
+| Scenario | Core / Max | Queue | Admission | Observation |
 | --- | --- | --- | --- | --- |
-| A: tuần tự | 1 / 1 | 63 | Nhận toàn bộ | Baseline thời gian, DB load |
-| B: bốn worker | 4 / 4 | 60 | Nhận toàn bộ | Throughput và connection wait |
-| C: queue nhỏ, không gate | 4 / 4 | 8 | Không có | Rejection nếu worker không kịp hoàn tất |
-| D: queue nhỏ, có gate | 4 / 4 | 4 | Giới hạn in-flight 4 | Không tích backlog lớn; đo thời gian manager chờ |
-| E: tám worker | 8 / 8 | 56 | Nhận toàn bộ | CPU, DB lock, GC, throughput |
+| A: sequential | 1 / 1 | 63 | Accept all | Duration baseline, DB load |
+| B: four workers | 4 / 4 | 60 | Accept all | Throughput and connection wait |
+| C: small queue, no gate | 4 / 4 | 8 | None | Rejections if workers cannot drain fast enough |
+| D: small queue, with gate | 4 / 4 | 4 | Max in-flight 4 | Avoids large backlog; measure manager wait time |
+| E: eight workers | 8 / 8 | 56 | Accept all | CPU, DB locks, GC, throughput |
 
-Các giá trị queue lớn trong A/B/E **chỉ để đối chiếu phương án đơn giản chấp nhận toàn bộ 64 partition**. Chúng không phải cấu hình mặc định được khuyên dùng nếu P lên hàng chục nghìn. Khi chạy test, giữ nguyên snapshot, logic processor/writer, transaction, phần cứng và tải ngoài hệ thống càng ổn định càng tốt.
+The large queue values in A/B/E are **strictly to benchmark the simple accept-all-64-partitions baseline**. They are not recommended defaults when `P` reaches tens of thousands. Keep snapshots, processor/writer logic, transactions, hardware, and external load as constant as possible across runs.
 
-### Tính throughput và thời gian đợi
+### Calculating Throughput and Wait Time
 
-Theo dõi:
+Track:
 
-- `itemsPerSecond = số item xử lý hợp lệ / thời gian thực thi` theo định nghĩa nghiệp vụ.
-- `partitionQueueWait = workerStartTime - submitAcceptedTime` nếu có instrumentation đủ chính xác.
-- `partitionDuration` theo từng StepExecution; chú ý **partition chậm nhất**.
-- Thời gian manager bị chặn do admission, task rejection count, số permit đang dùng.
-- Tổng thời gian job bao gồm **partition preparation, scheduling, worker processing, aggregation** và đối soát.
+- `itemsPerSecond = valid processed items / execution duration` per business definition.
+- `partitionQueueWait = workerStartTime - submitAcceptedTime` if instrumentation has sufficient precision.
+- `partitionDuration` per `StepExecution`; focus on **the slowest partition**.
+- Time the manager spends blocked on admission, task rejection counts, and active permits.
+- Total job duration including **partition preparation, scheduling, worker processing, aggregation**, and reconciliation.
 
-**Ví dụ:** bốn worker mỗi worker xử lý ổn định một partition trong 2 phút; với 64 partition gần đều, thời gian worker lý tưởng xấp xỉ 32 phút cộng overhead. Tăng queue từ 8 lên 60 **không giảm** 32 phút lý tưởng nếu số worker không đổi. Ngược lại, tăng worker lên tám có thể giảm thời gian nếu CPU/DB/IO còn dư; nếu DB pool đã cạn thì có thể chậm hơn.
+**Example:** four workers each process one partition steadily in 2 minutes; for 64 roughly even partitions, ideal worker time is ~32 minutes plus overhead. Raising the queue from 8 to 60 **never shrinks** that ideal 32 minutes if worker count stays unchanged. Conversely, scaling to eight workers can cut runtime if CPU/DB/I/O have headroom, or slow down if the DB pool saturates.
 
-## 16. Checklist khi queue đầy trong production
+## 16. Production Runbook Checklist When the Queue Fills
 
-Khi thấy `TaskRejectedException` hoặc queue đạt capacity, đừng chỉ tăng queue ngay. Áp dụng quy trình:
+When `TaskRejectedException` appears or the queue hits capacity, do not immediately raise the queue size. Follow this workflow:
 
-1. **Xác định phạm vi:** JobExecution/manager StepExecution nào gặp lỗi, Partitioner trả bao nhiêu entry, executor dùng riêng hay chung.
-2. **Đo tại thời điểm lỗi:** `core/max/queueCapacity`, active count, queue size, thời gian worker đang chạy và số job đồng thời.
-3. **Phân biệt tốc độ submit và tốc độ xử lý:** manager có gửi toàn bộ một lượt hay có admission? Worker bị chậm do CPU, DB, disk, API hay lock?
-4. **Kiểm tra những task đã nhận:** StepExecution nào đang chạy/đã commit và task nào chưa khởi động; không suy ra tất cả chưa xử lý.
-5. **Ổn định hệ thống:** điều chỉnh concurrency/backpressure hoặc chia nhóm partition; không thay đổi mapping của JobInstance đang restart.
-6. **Khôi phục an toàn:** chờ/dừng worker theo runbook, dùng JobRepository và writer idempotent để restart, đối soát data.
-7. **Ngăn tái diễn:** cảnh báo high-water mark, rejection, queue wait, throughput và downstream saturation.
+1. **Determine scope:** identify which `JobExecution`/manager `StepExecution` failed, how many entries `Partitioner` returned, and whether the executor is dedicated or shared.
+2. **Capture point-in-time metrics:** `core/max/queueCapacity`, active count, queue size, running worker durations, and co-running jobs.
+3. **Separate submission rate from processing rate:** did the manager burst everything at once or use admission control? Are workers stalled on CPU, DB, disk, API, or locks?
+4. **Inspect accepted tasks:** check which `StepExecution` rows are running/committed vs. unstarted; never assume nothing ran.
+5. **Stabilize the system:** adjust concurrency/backpressure or group partitions; never mutate mappings of a `JobInstance` mid-restart.
+6. **Recover safely:** wait for/stop workers per runbook, restart via `JobRepository` and idempotent writers, reconcile data.
+7. **Prevent recurrence:** alert on queue high-water marks, rejections, queue wait, throughput, and downstream saturation.
 
-Không sửa dữ liệu trong bảng metadata của Spring Batch để “cho qua” một partition chưa chạy. Nếu lỗi admission xảy ra đồng thời với lỗi DB, cần xác định nguyên nhân gốc; việc tăng queue có thể chỉ trì hoãn sự cố tiếp theo.
+Never edit Spring Batch metadata tables to "skip past" an unexecuted partition. If admission errors happen alongside DB errors, diagnose the root cause; enlarging the queue may just delay the next outage.
 
-## 17. Các lỗi cấu hình thường gặp
+## 17. Common Configuration Errors
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng sửa |
+| Symptom | Possible Cause | How to Fix |
 | --- | --- | --- |
-| Đặt max=16 nhưng chỉ có 2 worker chạy | Core=2, queue rất lớn nên pool chưa tăng vượt core | Cân nhắc core=max theo mục tiêu, đo active |
-| TaskRejectedException khi P lớn | Queue nhỏ, handler submit nhanh hơn worker giải phóng slot | Giảm P, admission gate, handler theo đợt hoặc budget đúng |
-| Job lâu nhưng queueSize gần 0 | Thread điều phối đang bị gate chặn; hoặc worker không có việc | Đo admission wait/StepExecution, không chỉ queue |
-| Heap tăng dần với hàng chục nghìn partition | Queue/metadata/futures tích lũy, Partitioner quá mịn | Nhóm partition, giảm outstanding |
-| Task mất mà không thấy lỗi | Dùng DiscardPolicy hoặc handler nuốt exception | Bỏ silent-discard, kiểm tra JobRepository/đối soát |
-| Worker chạy ngay trên manager thread | CallerRunsPolicy kích hoạt | Rà soát ngữ cảnh, lock, tracing, dùng admission rõ ràng |
-| Job đã bị từ chối task nhưng có dữ liệu đích | Partition khác đã commit trước rejection | Restart/idempotency và đối soát, không xóa bừa |
-| Tăng queue nhưng throughput không tăng | Worker/DB là nút thắt | Tối ưu bottleneck thay vì nới queue |
-| Pool DB cạn khi tăng worker | Chọn W theo số core mà bỏ qua connection/transaction | Đo active connection và dự phòng cho JobRepository |
-| Không khôi phục được sau JVM crash | Tưởng queue của executor là durable queue | Dựa trên JobRepository, mapping bất biến, checkpoint và writer idempotent |
-| Queue đầy chỉ khi nhiều job cùng chạy | Dùng shared TaskExecutor không có ngân sách toàn hệ thống | Executor chuyên dụng hoặc admission/quota chung |
+| Set `max=16` yet only 2 workers run | `core=2` with large queue prevents scaling past core | Consider `core=max` for target concurrency; measure active threads |
+| `TaskRejectedException` when `P` is large | Small queue; handler submits faster than workers free slots | Lower `P`, add admission gate, batch handler, or size budget properly |
+| Job slow yet `queueSize` near 0 | Coordinator thread blocked on gate, or workers lack work | Measure admission wait/`StepExecution`, not queue alone |
+| Heap climbs steadily with tens of thousands of partitions | Accumulated queue/metadata/futures; `Partitioner` too fine-grained | Group partitions; limit in-flight tasks |
+| Tasks vanish without errors | `DiscardPolicy` used or handler swallows exceptions | Remove silent-discard; inspect `JobRepository` and reconcile |
+| Workers execute on the manager thread | `CallerRunsPolicy` triggered | Audit thread context, locks, tracing; adopt explicit admission |
+| Job rejected tasks yet target data exists | Other partitions committed before rejection | Use restart/idempotency and reconciliation; never wipe blindly |
+| Raising queue does not raise throughput | Workers or DB are the bottleneck | Optimize the bottleneck instead of enlarging the queue |
+| DB pool exhausted when adding workers | `W` chosen by CPU cores while ignoring connections/transactions | Measure active connections and reserve headroom for `JobRepository` |
+| Unable to recover after JVM crash | Assumed executor queue was a durable queue | Rely on `JobRepository`, immutable mappings, checkpoints, and idempotent writers |
+| Queue fills only when multiple jobs overlap | Shared `TaskExecutor` lacks a system-wide budget | Dedicated executors or shared admission/quotas |
 
-## 18. Bài thực hành và tiêu chí hoàn thành
+## 18. Practice Lab and Completion Criteria
 
-**Bài thực hành:** tạo một job có 32 partition không giao nhau, mỗi partition xử lý dữ liệu từ snapshot ổn định và ghi kết quả theo unique business key. Dùng local `TaskExecutorPartitionHandler` trên `ThreadPoolTaskExecutor`.
+**Practice lab:** create a job with 32 non-overlapping partitions, each reading from a stable snapshot and writing results by unique business key. Use local `TaskExecutorPartitionHandler` on a `ThreadPoolTaskExecutor`.
 
-Thực hiện lần lượt:
+Execute step by step:
 
-1. **Đối chứng queue:** tạo pool `core=max=2`, `queueCapacity=1`; giữ hai task bằng latch và chứng minh task thứ tư bị từ chối với exception rõ ràng.
-2. **Baseline job:** chạy 32 partition với pool bốn thread và queue 28; đo active worker, queue high-water mark, tổng thời gian, DB waiting connections.
-3. **Tái hiện rejection:** giảm queue xuống 4, dùng latch giữ worker bận; xác minh manager không báo thành công khi còn partition chưa chạy.
-4. **Bổ sung admission:** giảm số partition được submit cùng lúc bằng wrapper có permit hoặc handler theo đợt; chứng minh không rejection và không deadlock.
-5. **Negative test CallerRunsPolicy:** bật chính sách này trong môi trường kiểm thử, ghi nhận thread name và xác nhận có thể phát sinh worker chạy ngoài pool.
-6. **Failure/restart:** cho worker ném lỗi sau khi commit vài chunk, restart cùng JobInstance; xác nhận StepExecution và dữ liệu cuối chính xác.
-7. **Performance:** thử bốn và tám worker trên cùng dataset, quan sát throughput, queue wait, DB pool, GC, CPU và thời gian partition chậm nhất.
+1. **Queue control test:** build a pool with `core=max=2`, `queueCapacity=1`; block two tasks with a latch and prove the fourth submission fails with an explicit exception.
+2. **Baseline job:** run 32 partitions with a four-thread pool and queue 28; measure active workers, queue high-water mark, total duration, and waiting DB connections.
+3. **Reproduce rejection:** drop queue to 4 while holding workers with a latch; verify the manager never reports success while partitions remain unexecuted.
+4. **Add admission control:** cap concurrent submissions with a permit wrapper or batched handler; verify zero rejections and zero deadlocks.
+5. **CallerRunsPolicy negative test:** enable this policy in a test environment, log thread names, and confirm workers can execute outside the pool.
+6. **Failure/restart:** throw a worker error after a few committed chunks, restart the same `JobInstance`, and confirm `StepExecution` rows and final data are accurate.
+7. **Performance:** test four and eight workers on the same dataset, observing throughput, queue wait, DB pool, GC, CPU, and slowest partition duration.
 
-### Checklist trước khi triển khai
+### Pre-Deployment Checklist
 
-- [ ] Partitioner trả số entry được biết/đo; `gridSize` không bị hiểu nhầm thành giới hạn executor.
-- [ ] `corePoolSize`, `maxPoolSize`, `queueCapacity` và rejection handler được cấu hình rõ.
-- [ ] Có chiến lược nhận task khi số partition lớn: nhóm, bounded admission hoặc chia đợt có lưu trạng thái.
-- [ ] Không dùng DiscardPolicy/DiscardOldestPolicy để giấu saturation.
-- [ ] CallerRunsPolicy (nếu chọn) đã được kiểm thử trên manager thread, transaction/context, shutdown và deadlock.
-- [ ] Worker, reader, writer, DB pool và JobRepository được giới hạn theo năng lực thực.
-- [ ] Snapshot, partition name, identifying JobParameters và checkpoint ổn định khi restart.
-- [ ] Writer idempotent và mọi side effect ngoài transaction có khóa chống lặp tương ứng.
-- [ ] Có metric active, queue, rejection, admission wait, StepExecution và downstream saturation.
-- [ ] Có unit test saturation, integration test job, lỗi worker, restart và đối soát dữ liệu.
+- [ ] `Partitioner` returns a known/measured entry count; `gridSize` is not mistaken for an executor cap.
+- [ ] `corePoolSize`, `maxPoolSize`, `queueCapacity`, and rejection handler are explicitly configured.
+- [ ] A strategy handles large partition counts: grouping, bounded admission, or stateful batching.
+- [ ] `DiscardPolicy`/`DiscardOldestPolicy` are never used to hide saturation.
+- [ ] `CallerRunsPolicy` (if chosen) has been tested for manager-thread execution, transaction/context propagation, shutdown, and deadlocks.
+- [ ] Workers, readers, writers, DB pool, and `JobRepository` are bounded to real capacity.
+- [ ] Snapshots, partition names, identifying `JobParameters`, and checkpoints stay stable on restart.
+- [ ] Writers are idempotent and non-transactional side effects carry deduplication keys.
+- [ ] Metrics cover active threads, queue depth, rejections, admission wait, `StepExecution`, and downstream saturation.
+- [ ] Saturation unit tests, job integration tests, worker failures, restarts, and data reconciliations pass.
 
-**Ghi nhớ:** `queueCapacity` là **ngưỡng số task chờ bên trong executor**, không phải “số partition có thể xử lý an toàn” và cũng không phải cơ chế backpressure tự động. Với TaskExecutorPartitionHandler, hãy phối hợp **số partition thực, giới hạn thread, queue bounded, chính sách rejection rõ ràng và admission có kiểm soát**. Đảm bảo đúng dữ liệu vẫn phụ thuộc StepExecution, snapshot ổn định, transaction và writer có thể replay an toàn; hiệu năng phải được xác nhận bằng số đo CPU/DB/I/O chứ không chỉ thay kích thước queue.
+**Key takeaway:** `queueCapacity` is **the threshold for tasks waiting inside the executor**, not "how many partitions can safely be processed" and not an automatic backpressure mechanism. With `TaskExecutorPartitionHandler`, align **actual partition count, thread caps, bounded queues, explicit rejection policies, and controlled admission**. Data correctness still rests on `StepExecution`, stable snapshots, transactions, and replay-safe writers; performance must be confirmed by CPU/DB/I/O metrics rather than merely resizing the queue.

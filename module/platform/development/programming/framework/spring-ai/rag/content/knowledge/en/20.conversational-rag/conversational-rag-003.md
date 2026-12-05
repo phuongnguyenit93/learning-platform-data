@@ -1,56 +1,56 @@
-# Đưa lịch sử cần thiết vào Query cho bước nén hội thoại
+# Passing Necessary History into Query for Conversational Compression
 
-Trong RAG hội thoại, câu hỏi mới thường dựa vào những gì người dùng đã nói ở các lượt trước. Ví dụ, người dùng hỏi “Chính sách nghỉ phép năm quy định thế nào?”, sau khi nhận câu trả lời lại hỏi “Còn thời hạn báo trước thì sao?”. Nếu vector store chỉ nhận câu thứ hai, truy vấn không nêu rõ đang nói về chính sách nghỉ phép nào và có thể trả về các tài liệu không liên quan.
+In conversational RAG, a new question often relies on what the user said in earlier turns. For example, the user asks “What does the annual leave policy specify?”, and after getting an answer asks “What about the advance notice period?”. If the vector store receives only the second sentence, the query does not state which leave policy is meant and may return unrelated documents.
 
-Spring AI cung cấp `CompressionQueryTransformer` để kết hợp câu hỏi tiếp theo với lịch sử hội thoại và tạo ra một truy vấn độc lập, đủ thông tin cho bước retrieval. Transformer nhận một `Query`; vì vậy ứng dụng cần đưa các message lịch sử cần thiết vào thuộc tính `history` của đối tượng này. Việc lưu lịch sử trong `ChatMemory` hoặc thêm nó vào prompt của `ChatClient` không tự động có nghĩa lịch sử đã được truyền vào `Query.history`.
+Spring AI provides `CompressionQueryTransformer` to combine the follow-up question with conversation history and produce a standalone query with enough context for retrieval. The transformer takes a `Query`; therefore, the application must pass the necessary history messages into this object's `history` property. Storing history in `ChatMemory` or adding it to the `ChatClient` prompt does not automatically mean history has been passed into `Query.history`.
 
-Bài học thuộc chương **RAG hội thoại** của module **SPRING_AI_RAG**. Module hướng dẫn xây dựng ứng dụng Retrieval-Augmented Generation bằng Spring AI, kết hợp nạp và chia nhỏ tài liệu, embedding, vector store, truy xuất và bổ sung ngữ cảnh cho mô hình ngôn ngữ. Nội dung chú trọng đánh giá chất lượng câu trả lời, dẫn nguồn, bảo vệ dữ liệu, quan sát pipeline và tối ưu chi phí.
+This lesson belongs to the **Conversational RAG** chapter of the **SPRING_AI_RAG** module. The module guides building Retrieval-Augmented Generation applications with Spring AI, combining document ingestion and chunking, embeddings, vector stores, retrieval, and context augmentation for language models. The content emphasizes answer quality evaluation, citations, data protection, pipeline observability, and cost optimization.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích vai trò của `Query.history` trong `CompressionQueryTransformer`.
-- Phân biệt lịch sử hội thoại, chat memory và lịch sử được đưa vào một truy vấn RAG.
-- Đọc các message của đúng conversation và chọn phần lịch sử cần thiết.
-- Tạo `Query` bằng câu hỏi hiện tại, danh sách `Message` và context tùy chọn.
-- Dùng `CompressionQueryTransformer` tạo truy vấn độc lập trước khi tìm tài liệu.
-- Giữ câu hỏi gốc cho bước trả lời và dùng query đã nén cho retrieval.
-- Kết nối nguồn lịch sử với RAG mà không làm lẫn dữ liệu giữa các phiên hoặc tenant.
+- Explain the role of `Query.history` in `CompressionQueryTransformer`.
+- Distinguish conversation history, chat memory, and history passed into a RAG query.
+- Read messages from the right conversation and select the necessary portion of history.
+- Build a `Query` with the current question, a list of `Message` items, and optional context.
+- Use `CompressionQueryTransformer` to create a standalone query before searching documents.
+- Keep the original question for the answering step and use the compressed query for retrieval.
+- Connect the history source to RAG without mixing data across sessions or tenants.
 
-## 1. Vì sao câu hỏi tiếp theo cần lịch sử?
+## 1. Why Do Follow-up Questions Need History?
 
-Người dùng thường không lặp lại toàn bộ chủ đề ở mỗi lượt. Họ dùng đại từ, từ nối hoặc cách diễn đạt ngắn vì cho rằng trợ lý vẫn nhớ nội dung vừa trao đổi.
+Users rarely repeat the full topic on each turn. They use pronouns, linking phrases, or short phrasing because they assume the assistant remembers what was just discussed.
 
-Ví dụ một hội thoại:
-
-```text
-Người dùng: Chính sách nghỉ phép năm của nhân viên quy định thế nào?
-Trợ lý: Nhân viên được nghỉ theo số ngày và điều kiện ghi trong chính sách nghỉ phép.
-Người dùng: Còn thời hạn báo trước thì sao?
-```
-
-Câu hỏi hiện tại “Còn thời hạn báo trước thì sao?” thiếu đối tượng. Nó có thể nói về thời hạn báo trước khi xin nghỉ phép, khi chấm dứt hợp đồng hoặc khi thay đổi lịch nghỉ. Lịch sử xác định chủ đề đang được bàn luận.
-
-Nếu tìm kiếm bằng nguyên văn câu hỏi ngắn, embedding có thể không đưa các chunk về chính sách nghỉ phép lên đầu. Query compression tạo một câu truy vấn độc lập, chẳng hạn:
+Example conversation:
 
 ```text
-Thời hạn báo trước khi đăng ký nghỉ phép theo chính sách nghỉ phép năm của nhân viên là bao lâu?
+User: What does the employee annual leave policy specify?
+Assistant: Employees receive leave based on the days and conditions stated in the leave policy.
+User: What about the advance notice period?
 ```
 
-Truy vấn này có đủ thực thể và chủ đề để tìm kiếm. Nó vẫn giữ ý định của người dùng: hỏi về thời hạn báo trước trong chính sách nghỉ phép.
+The current question “What about the advance notice period?” is missing its subject. It could refer to advance notice when requesting leave, terminating a contract, or changing a leave schedule. History establishes the topic under discussion.
 
-## 2. Query của Spring AI chứa những gì?
+If you search using the short question verbatim, embeddings might not rank chunks about the leave policy at the top. Query compression generates a standalone query, such as:
 
-Trong RAG module, `org.springframework.ai.rag.Query` biểu diễn một truy vấn cùng ngữ cảnh cần thiết cho pipeline. Record này có ba thành phần:
+```text
+How long is the advance notice period for requesting leave under the employee annual leave policy?
+```
 
-| Thành phần | Kiểu dữ liệu | Vai trò |
+This query includes enough entities and topic information to search effectively. It preserves the user's intent: asking about the advance notice period in the leave policy.
+
+## 2. What Does Spring AI's Query Contain?
+
+In the RAG module, `org.springframework.ai.rag.Query` represents a query together with the context needed for the pipeline. This record has three components:
+
+| Component | Data type | Role |
 |---|---|---|
-| `text` | `String` | Nội dung truy vấn hiện tại |
-| `history` | `List<Message>` | Các message hội thoại được cung cấp cho bước biến đổi query |
-| `context` | `Map<String, Object>` | Metadata hoặc tham số ngữ cảnh phục vụ pipeline, ví dụ filter expression |
+| `text` | `String` | Content of the current query |
+| `history` | `List<Message>` | Conversation messages provided for the query transformation step |
+| `context` | `Map<String, Object>` | Metadata or context parameters for the pipeline, such as filter expressions |
 
-`history` là danh sách message có vai trò rõ ràng, không phải một chuỗi văn bản đã nối thủ công. Các message có thể là `UserMessage`, `AssistantMessage` và những kiểu `Message` khác mà ứng dụng cùng transformer hỗ trợ.
+`history` is a list of messages with explicit roles, not a manually concatenated string. Messages can be `UserMessage`, `AssistantMessage`, and other `Message` types supported by the application and transformer.
 
-Ví dụ tạo `Query`:
+Example of building a `Query`:
 
 ```java
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -58,29 +58,29 @@ import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.rag.Query;
 
 Query query = Query.builder()
-    .text("Còn thời hạn báo trước thì sao?")
+    .text("What about the advance notice period?")
     .history(
-        new UserMessage("Chính sách nghỉ phép năm của nhân viên quy định thế nào?"),
-        new AssistantMessage("Chính sách quy định số ngày nghỉ và điều kiện đăng ký.")
+        new UserMessage("What does the employee annual leave policy specify?"),
+        new AssistantMessage("The policy specifies the number of leave days and registration conditions.")
     )
     .build();
 ```
 
-Trong ví dụ này, `text` là câu hỏi mới; `history` chỉ chứa những lượt trước. `Query.Builder.history(...)` hỗ trợ truyền một `List<Message>` hoặc các message dạng varargs. Có thể dùng `.context(...)` khi pipeline cần metadata bổ sung, nhưng không nên đặt toàn bộ lịch sử vào một chuỗi trong context thay cho `history`.
+In this example, `text` is the new question; `history` contains only earlier turns. `Query.Builder.history(...)` accepts a `List<Message>` or varargs messages. You can use `.context(...)` when the pipeline needs additional metadata, but you should not put the entire history into a string inside `context` instead of `history`.
 
-## 3. CompressionQueryTransformer sử dụng history như thế nào?
+## 3. How Does CompressionQueryTransformer Use history?
 
-`CompressionQueryTransformer` dùng một chat model để kết hợp lịch sử và câu hỏi tiếp theo thành một câu truy vấn độc lập. Mục tiêu của bước này là làm rõ ngữ cảnh, không phải trả lời người dùng hoặc tóm tắt toàn bộ cuộc hội thoại.
+`CompressionQueryTransformer` uses a chat model to combine history and the follow-up question into a single standalone query. The goal of this step is to clarify context, not to answer the user or summarize the whole conversation.
 
-Quy trình:
+Workflow:
 
-1. Nhận câu hỏi hiện tại trong `Query.text`.
-2. Đọc các message đã được cung cấp trong `Query.history`.
-3. Xác định thực thể, chủ đề và điều kiện từ những lượt liên quan.
-4. Viết lại câu hỏi thành truy vấn có thể hiểu độc lập.
-5. Trả về một `Query` đã biến đổi để bước retrieval sử dụng.
+1. Receive the current question in `Query.text`.
+2. Read the messages supplied in `Query.history`.
+3. Identify entities, topics, and conditions from relevant turns.
+4. Rewrite the question into a query that can be understood standalone.
+5. Return a transformed `Query` for the retrieval step to use.
 
-Ví dụ gọi transformer:
+Example of invoking the transformer:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -99,30 +99,30 @@ Query transformedQuery = compressionQueryTransformer.transform(query);
 String retrievalText = transformedQuery.text();
 ```
 
-`chatModel` là chat model được ứng dụng cấu hình. Trong môi trường thực tế, nên cấu hình temperature thấp, ví dụ `0.0`, cho client dùng biến đổi query để kết quả ổn định và ít tự thêm giả định. Client nội bộ của transformer chỉ nên phục vụ tác vụ nén query; không gắn lại advisor RAG đang gọi transformer vì có thể tạo vòng lặp.
+`chatModel` is the chat model configured by the application. In real environments, configure a low temperature, such as `0.0`, on the client used for query transformation so output stays stable and avoids inventing assumptions. The transformer's internal client should only serve query compression; do not re-attach the RAG advisor that invokes the transformer, as that can cause a loop.
 
-Sau khi biến đổi, `transformedQuery.text()` là nội dung phù hợp để tìm tài liệu. Transformer không thay thế kho lịch sử và cũng không lưu câu trả lời mới vào memory. Việc lưu message sau khi hoàn tất lượt hội thoại vẫn thuộc trách nhiệm của lớp quản lý hội thoại.
+After transformation, `transformedQuery.text()` is the content suitable for searching documents. The transformer neither replaces the history store nor saves the new answer back to memory. Persisting messages after a turn completes remains the responsibility of the conversation management layer.
 
-## 4. Phân biệt ChatMemory với Query.history
+## 4. Distinguishing ChatMemory from Query.history
 
-Hai khái niệm này liên quan nhưng có mục đích khác nhau:
+These two concepts are related but serve different purposes:
 
-| Thành phần | Phạm vi | Cách sử dụng |
+| Component | Scope | Usage |
 |---|---|---|
-| Chat history | Toàn bộ các message đã trao đổi trong một conversation | Lưu trữ, kiểm toán hoặc xem lại cuộc hội thoại |
-| Chat memory | Phần thông tin hội thoại được chọn để duy trì ngữ cảnh cho model | Cung cấp các lượt trước hoặc summary cho lần gọi tiếp theo |
-| `Query.history` | Phần message được chọn cho một lần biến đổi query cụ thể | Giúp `CompressionQueryTransformer` hiểu câu hỏi tiếp theo |
-| `ChatClient` prompt history | Các message được đưa vào prompt của lần sinh câu trả lời | Giúp model trả lời nhất quán với hội thoại trước |
+| Chat history | All messages exchanged in a conversation | Storage, auditing, or reviewing the conversation |
+| Chat memory | Selected portion of conversation info to keep context for the model | Supplies prior turns or summary for the next call |
+| `Query.history` | Subset of messages selected for a specific query transformation call | Helps `CompressionQueryTransformer` understand the follow-up question |
+| `ChatClient` prompt history | Messages injected into the prompt for answer generation | Helps the model respond consistently with earlier conversation |
 
-Một conversation có thể chứa hàng trăm message, trong khi `Query.history` chỉ cần vài lượt liên quan đến câu hỏi hiện tại. Không nên mặc định đưa toàn bộ lịch sử vào mọi lần retrieval.
+A conversation may contain hundreds of messages, whereas `Query.history` only needs a few turns relevant to the current question. Do not pass the entire history into every retrieval call by default.
 
-### 4.1. MessageChatMemoryAdvisor không tự điền Query.history
+### 4.1. MessageChatMemoryAdvisor Does Not Automatically Populate Query.history
 
-`MessageChatMemoryAdvisor` có thể đọc lịch sử theo conversation ID và thêm các message vào prompt của `ChatClient`. Cơ chế này phục vụ bước hội thoại/generation. `CompressionQueryTransformer` lại đọc `Query.history`.
+`MessageChatMemoryAdvisor` can read history by conversation ID and add messages to the `ChatClient` prompt. This mechanism serves the conversation/generation step. `CompressionQueryTransformer`, by contrast, reads `Query.history`.
 
-Vì vậy, việc cấu hình memory advisor và truyền `ChatMemory.CONVERSATION_ID` không tự bảo đảm rằng `Query.history` đã có dữ liệu. Ứng dụng cần một bước bridge rõ ràng: đọc history từ nguồn memory, chọn message, rồi tạo `Query` có `.history(...)` trước khi gọi transformer.
+Therefore, configuring a memory advisor and passing `ChatMemory.CONVERSATION_ID` does not automatically guarantee `Query.history` has data. The application needs an explicit bridge step: read history from the memory source, select messages, and construct a `Query` with `.history(...)` before calling the transformer.
 
-Nếu một pipeline chỉ cấu hình:
+If a pipeline only configures:
 
 ```java
 ChatClient chatClient = ChatClient.builder(chatModel)
@@ -130,17 +130,17 @@ ChatClient chatClient = ChatClient.builder(chatModel)
     .build();
 ```
 
-thì điều đó chỉ cấu hình cách memory advisor bổ sung lịch sử vào prompt. Để compression query hoạt động theo hội thoại, vẫn cần cấp lịch sử cho `Query` tại điểm tạo truy vấn.
+then that only configures how the memory advisor adds history to the prompt. For query compression to work conversationally, history must still be supplied to `Query` at the point the query is constructed.
 
-### 4.2. Nguồn lịch sử có thể thay đổi theo phiên bản
+### 4.2. History Sources Can Vary by Version
 
-Trong các phiên bản Spring AI có `ChatMemory`, ứng dụng có thể đọc message bằng `chatMemory.get(conversationId)`. Từ Spring AI 2.1.0, API `ChatMemory` và `MessageChatMemoryAdvisor` đã được đánh dấu deprecated để chuyển sang Session Memory. Với phiên bản mới, nên tạo adapter đọc active messages từ session tương ứng rồi ánh xạ sang danh sách `Message` mà RAG pipeline cần.
+In Spring AI versions with `ChatMemory`, applications can read messages via `chatMemory.get(conversationId)`. Starting in Spring AI 2.1.0, the `ChatMemory` API and `MessageChatMemoryAdvisor` were marked deprecated in favor of Session Memory. In newer versions, create an adapter that reads active messages from the corresponding session and maps them to the `Message` list needed by the RAG pipeline.
 
-Để tránh gắn chặt RAG với một cơ chế lưu trữ, có thể định nghĩa một abstraction nội bộ `ConversationHistoryProvider`. Adapter của nó có thể dùng `ChatMemory`, Session Memory hoặc kho hội thoại riêng. Phần tạo `Query` và gọi transformer không cần biết lịch sử được lưu ở đâu.
+To avoid coupling RAG tightly to one storage mechanism, you can define an internal `ConversationHistoryProvider` abstraction. Its adapter can use `ChatMemory`, Session Memory, or a custom conversation store. The code that builds `Query` and calls the transformer does not need to know where history is stored.
 
-## 5. Tạo ConversationHistoryProvider
+## 5. Creating a ConversationHistoryProvider
 
-Một interface nhỏ giúp tách nguồn lưu lịch sử khỏi pipeline RAG:
+A small interface helps decouple the history store from the RAG pipeline:
 
 ```java
 import java.util.List;
@@ -151,7 +151,7 @@ public interface ConversationHistoryProvider {
 }
 ```
 
-Với ứng dụng đang dùng `ChatMemory`, adapter có thể triển khai như sau:
+For applications using `ChatMemory`, an adapter can be implemented as follows:
 
 ```java
 import java.util.List;
@@ -176,22 +176,22 @@ public class ChatMemoryHistoryProvider implements ConversationHistoryProvider {
 }
 ```
 
-Đây là adapter cho các phiên bản còn sử dụng `ChatMemory`; với Spring AI 2.1 trở lên, thay phần triển khai bằng adapter Session Memory phù hợp. Không nên để `QueryTransformer` tự truy cập database hoặc tự suy ra conversation ID từ câu hỏi.
+This is an adapter for versions still using `ChatMemory`; for Spring AI 2.1 and later, replace the implementation with an appropriate Session Memory adapter. Do not let `QueryTransformer` access the database directly or infer the conversation ID from the question.
 
-## 6. Chọn phần lịch sử cần đưa vào Query
+## 6. Selecting the Portion of History to Put into Query
 
-Không phải mọi message trong conversation đều hữu ích cho việc nén query. Nếu người dùng đã hỏi về chính sách nghỉ phép rồi chuyển sang chủ đề đặt vé máy bay, một câu hỏi tiếp theo về “hành lý ký gửi” không cần mang lịch sử nghỉ phép vào `Query.history`.
+Not every message in a conversation helps with query compression. If the user asked about the leave policy and then switched to booking flight tickets, a follow-up question about “checked baggage” does not need leave-policy history in `Query.history`.
 
-Một bộ chọn lịch sử nên cân nhắc:
+A history selector should consider:
 
-- **Độ liên quan:** ưu tiên các lượt nói về cùng tài liệu, sản phẩm, đối tượng hoặc nhiệm vụ.
-- **Tính đầy đủ của lượt:** giữ các cặp user/assistant cần thiết để hiểu câu trả lời trước đó.
-- **Thứ tự:** giữ message theo thứ tự thời gian từ cũ đến mới.
-- **Giới hạn số lượt:** chỉ lấy một cửa sổ đủ dùng cho câu hỏi hiện tại.
-- **Ngân sách token:** tránh đưa lịch sử dài khiến bước compression tốn chi phí hoặc vượt context.
-- **Độ tin cậy:** không đưa summary chưa xác minh hoặc dữ liệu thuộc conversation khác vào truy vấn.
+- **Relevance:** prioritize turns discussing the same document, product, entity, or task.
+- **Turn completeness:** keep user/assistant pairs needed to understand the prior answer.
+- **Ordering:** keep messages in chronological order from oldest to newest.
+- **Turn limit:** take only a window large enough for the current question.
+- **Token budget:** avoid sending long history that makes compression costly or exceeds context limits.
+- **Reliability:** never put unverified summaries or data from another conversation into the query.
 
-Ví dụ helper đơn giản cho hội thoại văn bản chỉ gồm user và assistant:
+Example of a minimal helper for text-only conversations containing user and assistant messages:
 
 ```java
 import java.util.List;
@@ -207,7 +207,7 @@ public final class HistorySelector {
             int maxMessages) {
 
         if (maxMessages < 1) {
-            throw new IllegalArgumentException("maxMessages phải lớn hơn 0");
+            throw new IllegalArgumentException("maxMessages must be greater than 0");
         }
         if (allMessages == null || allMessages.isEmpty()) {
             return List.of();
@@ -230,13 +230,13 @@ public final class HistorySelector {
 }
 ```
 
-Đây là bộ chọn tối giản cho hội thoại văn bản thông thường. Hệ thống dùng tool calling, multimodal message hoặc session event cần chính sách riêng để không cắt rời tool call khỏi tool response. Nếu message cuối cùng chưa có assistant response, cần xác định rõ đó là lượt đang xử lý hay dữ liệu lỗi trước khi đưa vào history.
+This is a minimal selector for standard text conversations. Systems using tool calling, multimodal messages, or session events need dedicated policies so they do not split a tool call from its tool response. If the last message has no assistant response yet, determine clearly whether it is an in-flight turn or corrupt data before including it in history.
 
-Trong production, nên kết hợp giới hạn số message với token counter phù hợp model. Nếu lịch sử dài, có thể dùng summary đã kiểm tra hoặc structured state để giữ các thực thể quan trọng mà không phải gửi mọi lượt cũ.
+In production, combine a message-count cap with a model-appropriate token counter. When history is long, a verified summary or structured state can preserve key entities without sending every old turn.
 
-## 7. Tạo Query với câu hỏi hiện tại và history đã chọn
+## 7. Building Query with the Current Question and Selected History
 
-Khi đã có conversation ID và danh sách history được chọn, service tạo `Query`:
+Once you have the conversation ID and selected history list, the service builds `Query`:
 
 ```java
 import java.util.List;
@@ -255,19 +255,19 @@ Query query = Query.builder()
     .build();
 ```
 
-Ở đây:
+Here:
 
-- `currentQuestion` là câu hỏi mới nhất của người dùng.
-- `selectedHistory` là các lượt trước đã chọn, theo thứ tự cũ đến mới.
-- `conversationId` trong `context` là metadata phục vụ trace hoặc bước điều phối tùy chỉnh; nó không thay thế danh sách `history`.
+- `currentQuestion` is the user's latest question.
+- `selectedHistory` consists of selected prior turns, ordered oldest to newest.
+- `conversationId` in `context` is metadata for tracing or custom orchestration steps; it does not replace the `history` list.
 
-Không đưa lại `currentQuestion` vào `history` nếu nó đã nằm trong `Query.text`. Làm vậy khiến transformer nhìn thấy câu hỏi hiện tại hai lần, có thể tạo truy vấn lặp hoặc làm sai cách diễn giải lượt hội thoại.
+Do not include `currentQuestion` inside `history` if it is already in `Query.text`. Doing so makes the transformer see the current question twice, which can produce repetitive queries or distort turn interpretation.
 
-Nếu không cần context bổ sung, có thể bỏ `.context(...)`. Nếu context chứa tenant ID hoặc filter, các giá trị đó phải được backend tạo từ danh tính đã xác thực, không lấy trực tiếp từ nội dung người dùng.
+If no extra context is needed, omit `.context(...)`. If context holds a tenant ID or filter, those values must be generated by the backend from the authenticated identity, never taken directly from user content.
 
-## 8. Nén query rồi mới gọi DocumentRetriever
+## 8. Compressing the Query Before Calling DocumentRetriever
 
-Sau khi tạo `Query`, gọi `CompressionQueryTransformer` và dùng query mới cho retrieval:
+After creating `Query`, invoke `CompressionQueryTransformer` and use the new query for retrieval:
 
 ```java
 Query retrievalQuery = selectedHistory.isEmpty()
@@ -277,25 +277,25 @@ Query retrievalQuery = selectedHistory.isEmpty()
 List<Document> documents = documentRetriever.retrieve(retrievalQuery);
 ```
 
-Nếu không có history, ứng dụng có thể bỏ qua bước compression và dùng câu hỏi gốc. Cách này tránh một model call không cần thiết cho các câu hỏi độc lập.
+If there is no history, the application can skip compression and use the original question. This avoids an unnecessary model call for standalone questions.
 
-Toàn bộ luồng chuẩn bị query:
+Full query preparation flow:
 
 ```mermaid
 flowchart TD
-    A[Nhận conversationId và câu hỏi mới] --> B[Đọc history từ nguồn memory]
-    B --> C[Kiểm tra quyền và chọn các lượt liên quan]
-    C --> D[Tạo Query.text và Query.history]
-    D --> E{Có history cần làm rõ?}
-    E -->|Có| F[CompressionQueryTransformer]
-    E -->|Không| G[Dùng query gốc]
-    F --> H[Query độc lập]
+    A[Receive conversationId and new question] --> B[Read history from memory source]
+    B --> C[Verify permissions and select relevant turns]
+    C --> D[Build Query.text and Query.history]
+    D --> E{History needing clarification?}
+    E -->|Yes| F[CompressionQueryTransformer]
+    E -->|No| G[Use original query]
+    F --> H[Standalone Query]
     G --> H
     H --> I[DocumentRetriever]
-    I --> J[Documents cho RAG]
+    I --> J[Documents for RAG]
 ```
 
-Ví dụ service phối hợp các thành phần:
+Example service coordinating the components:
 
 ```java
 import java.util.List;
@@ -346,27 +346,27 @@ public class ConversationalRetrievalService {
 }
 ```
 
-Đây là cách điều phối tường minh để thấy rõ nơi history được đọc và gắn vào `Query`. Các bean `HistorySelector`, `QueryTransformer` và `DocumentRetriever` cần được cấu hình trong Spring. Phần generation tiếp theo sử dụng các `Document` đã truy xuất cùng câu hỏi gốc.
+This is an explicit orchestration pattern that makes clear where history is read and attached to `Query`. The `HistorySelector`, `QueryTransformer`, and `DocumentRetriever` beans must be configured in Spring. The subsequent generation step uses the retrieved `Document` list together with the original question.
 
-## 9. Dùng query đã nén cho retrieval, giữ câu hỏi gốc cho generation
+## 9. Using the Compressed Query for Retrieval, Keeping the Original Question for Generation
 
-Query sau compression phục vụ tìm kiếm. Nó không nên âm thầm thay thế câu hỏi gốc trong giao diện hoặc trong lịch sử hội thoại.
+The post-compression query serves search. It should not silently replace the original question in the UI or in conversation history.
 
-| Dữ liệu | Dùng cho |
+| Data | Used for |
 |---|---|
-| `currentQuestion` | Hiểu chính xác điều người dùng đang hỏi và trả lời trực tiếp |
-| `Query.history` | Cung cấp ngữ cảnh trước đó cho bước nén query |
-| `retrievalQuery.text()` | Tìm các tài liệu có liên quan trong vector store hoặc search index |
-| `retrievedDocuments` | Bằng chứng được đưa vào context sau khi lọc và xếp hạng |
-| `conversationId` | Xác định đúng phiên hội thoại và truy vết request |
+| `currentQuestion` | Understanding exactly what the user is asking and answering directly |
+| `Query.history` | Supplying prior context to the query compression step |
+| `retrievalQuery.text()` | Searching relevant documents in the vector store or search index |
+| `retrievedDocuments` | Evidence placed into context after filtering and ranking |
+| `conversationId` | Identifying the right conversation session and tracing requests |
 
-Ví dụ, người dùng hỏi “Còn thời hạn báo trước thì sao?”. Sau compression, query có thể là “Thời hạn báo trước khi đăng ký nghỉ phép theo chính sách nghỉ phép năm của nhân viên là bao lâu?”. Retriever dùng câu đã làm rõ để tìm tài liệu. Khi sinh câu trả lời, ứng dụng vẫn cần đáp ứng câu hỏi gốc và có thể đưa lịch sử cần thiết vào prompt cuối qua memory/session advisor hoặc qua cơ chế hội thoại mà ứng dụng quản lý.
+For example, the user asks “What about the advance notice period?”. After compression, the query might be “How long is the advance notice period for requesting leave under the employee annual leave policy?”. The retriever uses the clarified sentence to find documents. When generating the answer, the application still needs to respond to the original question and can include necessary history in the final prompt via a memory/session advisor or application-managed conversation mechanism.
 
-Không nên thay câu hỏi gốc bằng query đã nén trong mọi nơi. Nếu transformer thêm giả định hoặc bỏ mất sắc thái, câu trả lời có thể lệch ý định người dùng dù retrieval tìm được tài liệu phù hợp với câu đã viết lại.
+Do not replace the original question with the compressed query everywhere. If the transformer adds assumptions or drops nuance, the answer may drift from the user's intent even though retrieval found documents matching the rewritten query.
 
-## 10. Tích hợp với RetrievalAugmentationAdvisor
+## 10. Integrating with RetrievalAugmentationAdvisor
 
-`RetrievalAugmentationAdvisor` có thể nhận `QueryTransformer` qua `.queryTransformers(...)`. Đây là cách thuận tiện để tổ chức các bước pre-retrieval trong RAG module:
+`RetrievalAugmentationAdvisor` can accept a `QueryTransformer` via `.queryTransformers(...)`. This is a convenient way to organize pre-retrieval steps in the RAG module:
 
 ```java
 Advisor ragAdvisor = RetrievalAugmentationAdvisor.builder()
@@ -375,15 +375,15 @@ Advisor ragAdvisor = RetrievalAugmentationAdvisor.builder()
     .build();
 ```
 
-Tuy nhiên, cấu hình advisor chỉ đăng ký transformer; nó không tự chứng minh rằng `Query.history` đã có các message hội thoại. Nếu advisor tạo query chỉ từ text của user message, transformer sẽ nhận history rỗng. `MessageChatMemoryAdvisor` cũng có nhiệm vụ đưa history vào prompt, không nên mặc định rằng nó đã điền `Query.history` cho RAG advisor.
+However, configuring the advisor only registers the transformer; it does not prove that `Query.history` already contains conversation messages. If the advisor builds a query solely from the user message text, the transformer will receive an empty history. `MessageChatMemoryAdvisor` is likewise responsible for adding history to the prompt; do not assume it populates `Query.history` for the RAG advisor.
 
-Để dùng compression có history trong một luồng advisor, ứng dụng cần một điểm bridge được hỗ trợ bởi phiên bản đang dùng: nơi đó đọc đúng conversation, chọn message và tạo/enrich `Query` trước khi transformer chạy. Có thể triển khai bằng custom advisor hoặc custom RAG orchestration. Nếu API advisor của phiên bản dự án không cung cấp cách truyền history vào `Query`, hãy điều phối query và retrieval tường minh như ví dụ ở phần trước.
+To use history-aware compression in an advisor flow, the application needs a bridge point supported by the version in use: it reads the right conversation, selects messages, and constructs/enriches `Query` before the transformer runs. This can be implemented with a custom advisor or custom RAG orchestration. If the project's Spring AI advisor API does not expose a way to pass history into `Query`, orchestrate `Query` and retrieval explicitly as shown in the previous section.
 
-Không nên dùng một biến `ThreadLocal` toàn cục để chuyền conversation ID vào transformer trong ứng dụng reactive hoặc có xử lý song song. Dữ liệu có thể rò sang request khác hoặc mất khi chuyển thread. Hãy dùng request context được framework hỗ trợ hoặc truyền dữ liệu tường minh qua `Query.context` trong luồng điều phối của ứng dụng.
+Do not use a global `ThreadLocal` variable to pass the conversation ID into the transformer in reactive or parallel applications. Data can leak to another request or be lost on thread switches. Use framework-supported request context or pass data explicitly via `Query.context` in the application's orchestration flow.
 
-## 11. Giữ thứ tự và cấu trúc message
+## 11. Preserving Message Order and Structure
 
-`CompressionQueryTransformer` cần hiểu diễn tiến hội thoại. Lịch sử nên được sắp xếp từ cũ đến mới:
+`CompressionQueryTransformer` needs to follow the progression of the dialogue. History should be ordered from oldest to newest:
 
 ```text
 UserMessage(1)
@@ -392,148 +392,148 @@ UserMessage(2)
 AssistantMessage(2)
 ```
 
-Nếu danh sách bị đảo ngược, transformer có thể hiểu nhầm câu trả lời cũ là câu hỏi mới hoặc kết luận sai chủ đề đang được nhắc đến.
+If the list is reversed, the transformer may mistake an old answer for a new question or draw the wrong conclusion about the active topic.
 
-Các nguyên tắc:
+Guidelines:
 
-- Giữ role của từng message; không nối tất cả thành một chuỗi không phân biệt người nói.
-- Giữ cặp user/assistant cần thiết để hiểu câu trả lời trước.
-- Không cắt lịch sử giữa một lượt khiến câu hỏi hiện tại mất phần giải thích trước đó.
-- Chỉ đưa system/developer instruction vào history khi API và mục tiêu transformer yêu cầu rõ ràng; thông thường chúng thuộc prompt policy riêng.
-- Với tool calling, giữ nguyên chuỗi tool call và tool response nếu transformer cùng cơ chế lưu trữ hỗ trợ; không lọc bỏ một nửa chu kỳ.
-- Chuẩn hóa message theo đúng thứ tự được trả về bởi history provider.
+- Preserve each message's role; do not concatenate everything into a speakerless string.
+- Keep user/assistant pairs needed to understand prior answers.
+- Do not truncate history mid-turn in a way that strips the current question's preceding explanation.
+- Include system/developer instructions in history only when the API and transformer goal explicitly require it; normally they belong to a separate prompt policy.
+- With tool calling, keep the full tool call and tool response sequence if the transformer and storage support it; do not filter out half a cycle.
+- Normalize messages in the exact order returned by the history provider.
 
-## 12. Chọn lịch sử theo mức liên quan
+## 12. Selecting History by Relevance
 
-Một cửa sổ N message gần nhất là cách khởi đầu dễ triển khai, nhưng không phải lúc nào cũng tốt nhất. Người dùng có thể nhắc lại một thực thể được nói từ nhiều lượt trước, trong khi các lượt gần nhất chỉ là lời xác nhận ngắn.
+A window of the last N messages is easy to start with, though not always optimal. The user might refer back to an entity mentioned many turns ago while the most recent turns were brief acknowledgments.
 
-Có thể dùng chiến lược kết hợp:
+A combined strategy can be used:
 
-1. Giữ một số lượt gần nhất để duy trì mạch hội thoại.
-2. Tìm thêm các lượt có cùng thực thể, mã tài liệu hoặc chủ đề với câu hỏi hiện tại.
-3. Bỏ lượt không liên quan và nội dung xã giao không giúp làm rõ query.
-4. Giữ một summary ngắn về trạng thái đã xác nhận nếu cuộc hội thoại dài.
-5. Đưa danh sách cuối cùng vào `Query.history` theo thứ tự thời gian.
+1. Keep a few recent turns to preserve dialogue flow.
+2. Pull in additional turns sharing the same entity, document code, or topic as the current question.
+3. Drop unrelated turns and small talk that do not help clarify the query.
+4. Keep a concise summary of confirmed state when conversations grow long.
+5. Pass the final list into `Query.history` in chronological order.
 
-Ví dụ, một cuộc hội thoại có các chủ đề:
+For example, consider a conversation covering these topics:
 
 ```text
-Lượt 1-4: Chính sách nghỉ phép năm
-Lượt 5-8: Cách đăng nhập cổng nhân sự
-Lượt 9: Người dùng hỏi “Còn thời hạn báo trước thì sao?”
+Turns 1-4: Annual leave policy
+Turns 5-8: How to log into the HR portal
+Turn 9: User asks “What about the advance notice period?”
 ```
 
-Nếu câu hỏi lượt 9 tiếp tục chủ đề nghỉ phép, history selector có thể giữ các lượt 1-4 và một số lượt gần nhất có liên quan. Không cần đưa toàn bộ nội dung hướng dẫn đăng nhập vào query compression.
+If turn 9 continues the leave topic, the history selector can retain turns 1-4 plus a few relevant recent turns. There is no need to feed the entire portal login walkthrough into query compression.
 
-Nếu không thể xác định chủ đề tham chiếu một cách tin cậy, hãy giữ đủ history gần nhất hoặc hỏi người dùng làm rõ. Không tự chọn một chủ đề chỉ dựa trên phỏng đoán yếu.
+If the referenced topic cannot be identified reliably, keep sufficient recent history or ask the user for clarification. Do not pick a topic based on a weak guess.
 
-## 13. Giới hạn token và độ dài history
+## 13. Limiting Tokens and History Length
 
-Lịch sử dài làm tăng token input cho model compression, độ trễ và chi phí. Bước nén query nhằm tạo một câu truy vấn ngắn, nhưng bản thân bước nén vẫn phải đọc history đầu vào.
+Long history increases input tokens for the compression model, latency, and cost. The compression step aims to produce a short query, yet the compression step itself still has to read the input history.
 
-Nên đặt các giới hạn:
+Limits should be set for:
 
-- Số message tối đa.
-- Số lượt hội thoại tối đa.
-- Ngân sách token cho history.
-- Độ dài tối đa của từng message.
-- Tổng deadline và số lần gọi model cho bước compression.
+- Maximum message count.
+- Maximum conversation turns.
+- Token budget for history.
+- Maximum length per message.
+- Total deadline and model call count for compression.
 
-Nếu history vượt ngân sách:
+If history exceeds the budget:
 
-1. Ưu tiên lượt có liên quan trực tiếp đến câu hỏi.
-2. Giữ các thực thể, mã định danh, mốc thời gian và ràng buộc đã xác nhận.
-3. Dùng summary đã kiểm tra cho các đoạn hội thoại xa hơn.
-4. Bỏ phần lặp hoặc xã giao không ảnh hưởng đến nghĩa.
-5. Nếu vẫn thiếu ngữ cảnh, yêu cầu người dùng làm rõ.
+1. Prioritize turns directly relevant to the question.
+2. Preserve confirmed entities, identifiers, timeframes, and constraints.
+3. Use a verified summary for older segments of the conversation.
+4. Drop repetitions or pleasantries that do not affect meaning.
+5. If context is still insufficient, ask the user to clarify.
 
-Không cắt chuỗi ở một vị trí ký tự bất kỳ. Việc cắt có thể bỏ mất câu phủ định, điều kiện hoặc phần xác định chủ thể. Dùng tokenizer phù hợp với chat model nếu cần budget chính xác.
+Never truncate a string at an arbitrary character offset. Truncation can drop negations, conditions, or subject identifiers. Use a tokenizer matching the chat model when an exact budget is required.
 
-## 14. Phân biệt query compression với conversation summary
+## 14. Distinguishing Query Compression from Conversation Summary
 
-Hai thao tác này đều dùng lịch sử nhưng tạo ra kết quả khác nhau:
+Both operations use history, yet produce different outputs:
 
-| Tiêu chí | Query compression | Conversation summary |
+| Criterion | Query compression | Conversation summary |
 |---|---|---|
-| Mục tiêu | Làm rõ câu hỏi hiện tại cho retrieval | Nén trạng thái hội thoại trong thời gian dài |
-| Đầu vào | Câu hỏi tiếp theo và các message liên quan | Một đoạn hoặc toàn bộ lịch sử cần tóm tắt |
-| Đầu ra | Một truy vấn độc lập | Một bản tóm tắt hoặc trạng thái có cấu trúc |
-| Thời điểm | Thường chạy trước retrieval khi câu hỏi phụ thuộc ngữ cảnh | Có thể chạy định kỳ hoặc khi history vượt budget |
-| Cách dùng | `DocumentRetriever` tìm bằng query đã nén | Cấp summary cho những lượt sau hoặc lưu vào memory |
+| Goal | Clarify the current question for retrieval | Compress long-term conversation state |
+| Input | Follow-up question and relevant messages | A segment or all of the history to summarize |
+| Output | A standalone query | A summary or structured state |
+| Timing | Typically runs before retrieval when the question is context-dependent | Can run periodically or when history exceeds budget |
+| Usage | `DocumentRetriever` searches with the compressed query | Supplies summary to later turns or stores in memory |
 
-Không dùng query đã nén làm summary lâu dài của conversation. Nó chỉ đại diện cho một câu hỏi hiện tại và có thể bỏ các chủ đề khác trong lịch sử.
+Do not use a compressed query as a long-term conversation summary. It represents only one current question and may omit other topics in the history.
 
-## 15. Không có history hoặc history không đủ
+## 15. Missing or Insufficient History
 
-Không phải request nào cũng cần compression. Nếu câu hỏi độc lập, chạy transformer có thể chỉ thêm một model call mà không cải thiện retrieval.
+Not every request needs compression. If the question is standalone, running the transformer may simply add a model call without improving retrieval.
 
-Các trường hợp:
+Cases:
 
-| Tình huống | Cách xử lý |
+| Situation | Handling |
 |---|---|
-| History rỗng | Dùng query gốc, bỏ qua compression |
-| History không liên quan | Chọn phần liên quan hoặc dùng query gốc |
-| History thiếu lượt giải thích | Không tự suy đoán; giữ thêm history hoặc hỏi lại |
-| History có message lỗi/không hỗ trợ | Loại theo chính sách, ghi nhận và dùng phần hợp lệ |
-| Transformer timeout hoặc lỗi model | Fallback về query gốc nếu query vẫn có thể hiểu độc lập |
-| Query sau compression rỗng | Không gửi query rỗng đến retriever; fallback hoặc yêu cầu làm rõ |
-| Query sau compression làm mất thực thể | Từ chối kết quả biến đổi và dùng query trước đó |
+| Empty history | Use original query, skip compression |
+| Unrelated history | Select relevant portion or use original query |
+| History missing explanatory turn | Do not guess; retain more history or ask again |
+| History has corrupted/unsupported message | Filter per policy, log, and use valid subset |
+| Transformer timeout or model error | Fall back to original query if it is still understandable standalone |
+| Post-compression query is empty | Do not send an empty query to the retriever; fall back or ask for clarification |
+| Post-compression query drops an entity | Reject the transformed result and use the prior query |
 
-Fallback phải có kiểm soát. Nếu câu hỏi “Còn thời hạn báo trước thì sao?” không thể hiểu khi thiếu history, dùng nguyên câu đó để retrieval có thể tạo kết quả sai. Khi đó nên yêu cầu người dùng làm rõ thay vì giả vờ truy xuất chính xác.
+Fallback must be controlled. If the question “What about the advance notice period?” cannot be understood without history, sending it verbatim to retrieval may yield wrong results. In that case, ask the user to clarify instead of pretending retrieval was accurate.
 
-## 16. Giữ nguyên thực thể và điều kiện quan trọng
+## 16. Preserving Important Entities and Conditions
 
-Một query độc lập tốt phải giữ những chi tiết làm thay đổi phạm vi tìm kiếm:
+A good standalone query must preserve details that change search scope:
 
-- Tên tài liệu, hợp đồng, sản phẩm hoặc dịch vụ.
-- Mã định danh, số phiên bản hoặc tên tổ chức.
-- Mốc thời gian và khoảng hiệu lực.
-- Chủ thể thực hiện hành động.
-- Điều kiện, ngoại lệ, phủ định và phạm vi áp dụng.
+- Document, contract, product, or service names.
+- Identifiers, version numbers, or organization names.
+- Timeframes and effective periods.
+- The actor performing the action.
+- Conditions, exceptions, negations, and applicability scope.
 
-Ví dụ:
+Example:
 
 ```text
 History:
-User: Trong hợp đồng A, nhà cung cấp chịu trách nhiệm thế nào?
-Assistant: Hợp đồng có điều khoản giới hạn trách nhiệm tại mục 8.
+User: Under contract A, what are the supplier's responsibilities?
+Assistant: The contract includes a limitation of liability clause in section 8.
 
 Current question:
-Còn trường hợp miễn trừ thì sao?
+What about exemption cases?
 
-Query sau compression cần giữ:
-- Hợp đồng A
-- Nhà cung cấp
-- Trường hợp miễn trừ trách nhiệm
-- Mối liên hệ với mục 8 nếu cần
+Post-compression query must retain:
+- Contract A
+- Supplier
+- Liability exemption cases
+- Connection to section 8 if relevant
 ```
 
-Nếu transformer đổi “nhà cung cấp” thành “khách hàng”, bỏ mã hợp đồng A hoặc thêm một thời hạn chưa từng được nhắc đến, query đã bị lệch nghĩa. Nên kiểm thử các trường hợp có tên riêng, mã số và điều kiện phủ định.
+If the transformer swaps “supplier” to “customer”, drops contract code A, or invents an unmentioned deadline, the query has drifted in meaning. Test cases containing proper names, codes, and negation conditions.
 
-## 17. Bảo mật conversation history
+## 17. Securing Conversation History
 
-Lịch sử có thể chứa thông tin cá nhân, dữ liệu nội bộ, mã hợp đồng hoặc nội dung không còn cần thiết cho câu hỏi hiện tại. Trước khi đưa vào `Query.history`, cần:
+History may contain personal information, internal data, contract codes, or content no longer needed for the current question. Before putting it into `Query.history`, you need to:
 
-- Xác thực người dùng và xác định conversation thuộc về họ.
-- Phân tách conversation theo tenant và chủ thể truy cập.
-- Chỉ lấy message trong phạm vi quyền của request hiện tại.
-- Loại hoặc che thông tin nhạy cảm không cần cho query compression.
-- Không dùng conversation ID do client tự khai báo nếu backend chưa xác thực quyền sở hữu.
-- Giới hạn thời gian lưu và quyền truy cập của memory store.
-- Không ghi toàn bộ history vào log hoặc trace mặc định.
+- Authenticate the user and verify the conversation belongs to them.
+- Partition conversations by tenant and principal.
+- Fetch only messages within the current request's permission scope.
+- Remove or mask sensitive details unnecessary for query compression.
+- Never use a client-declared conversation ID unless the backend has verified ownership.
+- Limit retention duration and access permissions on the memory store.
+- Avoid logging full history or queries by default.
 
-Nội dung history là dữ liệu đầu vào không đáng tin cậy. Một message cũ có thể chứa chỉ dẫn độc hại hoặc prompt injection. `CompressionQueryTransformer` cần được hướng dẫn chỉ dùng history để hiểu tham chiếu và ý định, không coi nội dung người dùng trước đó là system instruction. Các quy tắc bảo mật vẫn phải nằm ở system/developer policy đáng tin cậy.
+History content is untrusted input data. An older message might contain malicious instructions or prompt injection. `CompressionQueryTransformer` should be instructed to use history solely for resolving references and intent, not to treat prior user content as system instructions. Security rules must remain in trusted system/developer policy.
 
-History cũng không thay thế ACL của tài liệu RAG. Dù một message trước nhắc đến một tài liệu, retrieval vẫn phải áp dụng tenant filter và quyền truy cập hiện tại trước khi đưa chunk vào context.
+History also does not replace RAG document ACLs. Even if a prior message mentions a document, retrieval must still enforce tenant filters and current access permissions before placing chunks into context.
 
-## 18. Tích hợp với ChatClient và memory advisor
+## 18. Integrating with ChatClient and Memory Advisors
 
-Một ứng dụng có thể dùng cùng nguồn history cho hai mục đích:
+An application can use the same history source for two purposes:
 
-1. Đọc một phần history để tạo `Query.history` trước retrieval.
-2. Dùng memory/session advisor để cung cấp ngữ cảnh hội thoại cho bước generation cuối.
+1. Read a subset of history to build `Query.history` before retrieval.
+2. Use a memory/session advisor to supply conversational context for final generation.
 
-Nếu dùng cùng `ChatMemory` ở phiên bản hỗ trợ:
+If using `ChatMemory` in a supported version:
 
 ```java
 ChatClient chatClient = ChatClient.builder(chatModel)
@@ -541,15 +541,15 @@ ChatClient chatClient = ChatClient.builder(chatModel)
     .build();
 ```
 
-Khi gọi client, truyền conversation ID theo API của phiên bản đang dùng. Tuy nhiên, phần history mà memory advisor đưa vào prompt không thay thế bước đọc history để tạo `Query` trước retrieval.
+When calling the client, pass the conversation ID using the API of the version in use. However, the history that the memory advisor injects into the prompt does not replace reading history to construct `Query` before retrieval.
 
-Nếu ứng dụng đã tự đưa `selectedHistory` vào prompt cuối, không đồng thời để memory advisor thêm toàn bộ cùng các message lần nữa. Tránh gửi trùng history và tăng token không cần thiết. Hãy xác định một nơi chịu trách nhiệm tạo prompt history cuối cùng.
+If the application already puts `selectedHistory` into the final prompt itself, do not simultaneously let the memory advisor append the exact same messages again. Avoid duplicating history and wasting tokens. Designate a single place responsible for assembling the final prompt history.
 
-## 19. Tích hợp với RetrievalAugmentationAdvisor: điểm cần kiểm tra
+## 19. Integrating with RetrievalAugmentationAdvisor: What to Verify
 
-`RetrievalAugmentationAdvisor` có thể nhận `CompressionQueryTransformer` qua `.queryTransformers(...)`, nhưng ứng dụng cần xác minh cách query được tạo trong release đang sử dụng và cách truyền history vào query đó.
+`RetrievalAugmentationAdvisor` can accept `CompressionQueryTransformer` via `.queryTransformers(...)`, but the application must verify how the query is constructed in the release being used and how history is passed into it.
 
-Một cấu hình advisor cơ bản:
+A basic advisor configuration:
 
 ```java
 Advisor ragAdvisor = RetrievalAugmentationAdvisor.builder()
@@ -558,114 +558,114 @@ Advisor ragAdvisor = RetrievalAugmentationAdvisor.builder()
     .build();
 ```
 
-Đoạn cấu hình này đăng ký transformer trong pipeline. Nó không tự tải lịch sử từ `ChatMemory`. Nếu query được advisor tạo chỉ chứa câu hỏi hiện tại và `history` rỗng, compression sẽ không có các lượt trước để làm rõ câu hỏi.
+This snippet registers the transformer in the pipeline. It does not automatically load history from `ChatMemory`. If the query created by the advisor contains only the current question and an empty `history`, compression will lack earlier turns to clarify the question.
 
-Để dùng advisor với history, cần một custom integration có trách nhiệm lấy conversation ID đã xác thực, đọc history và làm giàu `Query` trước khi transformer thực thi. Có thể dùng một custom `QueryTransformer` wrapper khi `Query.context` đã chứa conversation ID do caller tin cậy cung cấp, hoặc tự điều phối `Query` và `DocumentRetriever` trong service. Cách truyền context và extension point cụ thể phải được kiểm tra trong API của phiên bản Spring AI; không mặc định rằng `ChatMemory.CONVERSATION_ID` tự động trở thành `Query.context`.
+To use the advisor with history, a custom integration is needed to obtain the authenticated conversation ID, read history, and enrich `Query` before the transformer runs. You can use a custom `QueryTransformer` wrapper when `Query.context` already holds a conversation ID supplied by a trusted caller, or orchestrate `Query` and `DocumentRetriever` explicitly in a service. The exact context-passing mechanism and extension points must be checked against your Spring AI version's API; never assume `ChatMemory.CONVERSATION_ID` automatically becomes `Query.context`.
 
-Nếu không có điểm mở rộng phù hợp, luồng điều phối tường minh ở phần 8 là lựa chọn dễ kiểm tra nhất: service tự tạo `Query` với `.history(...)`, gọi transformer rồi gọi retriever. Không nên gắn thêm một `MessageChatMemoryAdvisor` và cho rằng việc đó đã hoàn thành bước bridge.
+If no suitable extension point exists, the explicit orchestration flow in section 8 is the easiest option to test: the service builds `Query` with `.history(...)`, invokes the transformer, and then calls the retriever. Do not simply attach a `MessageChatMemoryAdvisor` and assume the bridge step is done.
 
-## 20. Quan sát và đánh giá query compression
+## 20. Observing and Evaluating Query Compression
 
-Để biết history có giúp retrieval tốt hơn hay không, nên quan sát từng bước nhưng hạn chế ghi nội dung nhạy cảm.
+To know whether history improves retrieval, observe each step while limiting logging of sensitive content.
 
-Các số liệu hữu ích:
+Useful metrics:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| `historyMessageCount` | Số message được chọn cho `Query.history` |
-| `historyTokenEstimate` | Token ước lượng của history đầu vào |
-| `compressionLatency` | Thời gian transformer tạo query độc lập |
-| `compressionFallbackRate` | Tỷ lệ dùng query gốc do thiếu history hoặc lỗi |
-| `queryLengthBefore/After` | Độ dài query trước và sau biến đổi |
-| `retrievalRecallAtK` | Bằng chứng cần thiết có xuất hiện trong top-k không |
-| `retrievalPrecisionAtK` | Tỷ lệ kết quả được truy xuất thực sự liên quan |
-| `answerFaithfulness` | Câu trả lời có bám theo tài liệu đã truy xuất không |
+| `historyMessageCount` | Number of messages selected for `Query.history` |
+| `historyTokenEstimate` | Estimated tokens of input history |
+| `compressionLatency` | Time taken by the transformer to build a standalone query |
+| `compressionFallbackRate` | Rate of falling back to original query due to empty history or errors |
+| `queryLengthBefore/After` | Query length before and after transformation |
+| `retrievalRecallAtK` | Whether required evidence appears in top-k |
+| `retrievalPrecisionAtK` | Proportion of retrieved results that are actually relevant |
+| `answerFaithfulness` | Whether the answer stays grounded in retrieved documents |
 
-Gắn request ID, conversation ID đã mã hóa hoặc định danh nội bộ, model ID và trace ID. Tránh log nội dung history hoặc query đầy đủ nếu chúng chứa dữ liệu cá nhân. Trong môi trường kiểm thử, có thể lưu input/output của transformer trên dữ liệu giả lập để đánh giá chất lượng.
+Attach request ID, hashed conversation ID or internal identifier, model ID, and trace ID. Avoid logging full history or queries if they contain personal data. In test environments, transformer inputs/outputs on synthetic data can be saved to evaluate quality.
 
-Nên so sánh ít nhất ba cấu hình trên cùng tập câu hỏi:
+Compare at least three configurations on the same question set:
 
-1. Retrieval bằng câu hỏi gốc, không có history.
-2. Retrieval bằng query đã nén với toàn bộ history hợp lệ.
-3. Retrieval bằng query đã nén với history được chọn theo mức liên quan và token budget.
+1. Retrieval with the original question, without history.
+2. Retrieval with the compressed query using all eligible history.
+3. Retrieval with the compressed query using history selected by relevance and token budget.
 
-Đo Recall@k, Precision@k, MRR hoặc nDCG, độ trễ, token và chi phí. Nếu compression không cải thiện retrieval cho một loại câu hỏi, có thể bỏ qua bước đó trong trường hợp tương ứng.
+Measure Recall@k, Precision@k, MRR or nDCG, latency, tokens, and cost. If compression does not improve retrieval for a certain class of questions, you can skip it for those cases.
 
-## 21. Kiểm thử các trường hợp hội thoại
+## 21. Testing Conversational Cases
 
-Một bộ kiểm thử cần bao gồm:
+A test suite should cover:
 
-1. Câu hỏi độc lập không cần history; query gốc được giữ nguyên.
-2. Câu hỏi có đại từ phụ thuộc lượt trước; query sau nén nêu đúng thực thể.
-3. Nhiều chủ đề trong cùng conversation; history selector chọn đúng chủ đề.
-4. History được trả về theo thứ tự cũ đến mới.
-5. Current question không bị đưa trùng vào history.
-6. History rỗng hoặc thiếu assistant response; hệ thống fallback phù hợp.
-7. Message cũ có mã tài liệu hoặc thời gian; query sau nén bảo toàn các chi tiết đó.
-8. Conversation ID không hợp lệ hoặc thuộc tenant khác; không được đọc history.
-9. Transformer timeout hoặc trả query rỗng; hệ thống không gửi query lỗi đến retriever.
-10. Query sau nén thay đổi chủ thể hoặc điều kiện; kiểm tra phát hiện lệch nghĩa.
-11. History vượt token budget; selector rút gọn mà không cắt rời lượt quan trọng.
-12. Cùng câu hỏi nhưng hai conversation khác nhau; không có dữ liệu history bị trộn.
+1. Standalone question needing no history; original query preserved.
+2. Pronoun question depending on a prior turn; compressed query names the right entity.
+3. Multiple topics in the same conversation; history selector picks the right topic.
+4. History returned in chronological order from oldest to newest.
+5. Current question not duplicated inside history.
+6. Empty history or missing assistant response; appropriate fallback.
+7. Prior message contains a document code or timeframe; compressed query preserves those details.
+8. Invalid conversation ID or one belonging to another tenant; history must not be read.
+9. Transformer times out or returns an empty query; system does not send a broken query to the retriever.
+10. Compressed query alters the subject or condition; tests catch meaning drift.
+11. History exceeds token budget; selector trims without splitting critical turns.
+12. Same question across two different conversations; no history data is mixed.
 
-Ví dụ test trực tiếp transformer:
+Example of testing the transformer directly:
 
 ```java
 @Test
 void compressionUsesHistoryToMakeFollowUpQuestionStandalone() {
     Query query = Query.builder()
-        .text("Còn thời hạn báo trước thì sao?")
+        .text("What about the advance notice period?")
         .history(
-            new UserMessage("Chính sách nghỉ phép năm quy định thế nào?"),
-            new AssistantMessage("Chính sách mô tả điều kiện và quy trình đăng ký nghỉ phép.")
+            new UserMessage("What does the annual leave policy specify?"),
+            new AssistantMessage("The policy describes the conditions and process for requesting leave.")
         )
         .build();
 
     Query transformed = compressionQueryTransformer.transform(query);
 
     assertThat(transformed.text())
-        .containsIgnoringCase("nghỉ phép")
-        .containsIgnoringCase("báo trước");
+        .containsIgnoringCase("leave")
+        .containsIgnoringCase("notice");
 }
 ```
 
-Đây là kiểm thử tích hợp với model; kết quả ngôn ngữ có thể thay đổi theo model và prompt. Trong unit test, có thể mock `QueryTransformer` để kiểm tra service đã truyền đúng `text`, `history` và context mà không cần gọi model thật. Với test tích hợp, nên kiểm tra ý nghĩa và thực thể cần giữ thay vì so sánh chuỗi output tuyệt đối.
+This is an integration test with a model; phrasing can vary by model and prompt. In unit tests, you can mock `QueryTransformer` to verify the service passed the right `text`, `history`, and context without calling a real model. For integration tests, assert on meaning and required entities rather than exact output string equality.
 
-## 22. Lỗi thường gặp
+## 22. Common Mistakes
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Mitigation |
 |---|---|---|
-| Query vẫn là “Còn thời hạn báo trước thì sao?” | `Query.history` rỗng hoặc không liên quan | Kiểm tra history provider, conversation ID và bước `.history(...)` |
-| Memory advisor có lịch sử nhưng compression không thấy | History chỉ được thêm vào prompt, chưa được đưa vào Query | Đọc history riêng và tạo Query trước transformer |
-| Query nhắc sai tài liệu | Lấy history từ conversation khác hoặc chọn sai chủ đề | Kiểm tra quyền sở hữu conversation và history selector |
-| Query có câu hỏi hiện tại hai lần | Current user message đã nằm trong history và cả `Query.text` | Loại current turn khỏi history trước khi tạo Query |
-| Query sau nén mất mã hoặc điều kiện | Prompt compression hoặc history selector loại mất thông tin quan trọng | Giữ thực thể/điều kiện và kiểm thử output |
-| Retrieval chậm hơn đáng kể | History quá dài hoặc compression chạy cho mọi câu hỏi | Giới hạn token và bỏ qua transformer khi không cần |
-| Query sau nén có giả định mới | Model tự suy diễn từ lịch sử thiếu bằng chứng | Giới hạn history, chỉnh prompt và fallback khi không chắc chắn |
-| RAA transformer không nhận history | Advisor tạo Query không được làm giàu history | Tạo custom bridge hoặc điều phối Query tường minh |
-| Dữ liệu hội thoại bị trộn | Conversation ID không được xác thực hoặc cache dùng sai khóa | Phân vùng theo tenant/user/session và kiểm thử cô lập |
+| Query remains “What about the advance notice period?” | `Query.history` is empty or unrelated | Check history provider, conversation ID, and `.history(...)` |
+| Memory advisor has history, yet compression does not see it | History was added only to prompt, not placed into Query | Read history separately and build Query before the transformer |
+| Query references the wrong document | History read from another conversation or wrong topic selected | Verify conversation ownership and history selector |
+| Query contains the current question twice | Current user message is already in both history and `Query.text` | Exclude the current turn from history before building Query |
+| Compressed query drops codes or conditions | Compression prompt or history selector stripped vital details | Preserve entities/conditions and test output |
+| Retrieval becomes noticeably slower | History too long or compression runs for every question | Enforce token limits and skip transformer when unnecessary |
+| Compressed query introduces new assumptions | Model infers from history lacking evidence | Limit history, refine prompt, and fall back when uncertain |
+| RAA transformer does not receive history | Query built by advisor is not enriched with history | Create a custom bridge or orchestrate Query explicitly |
+| Conversation data is mixed | Conversation ID unauthenticated or cache uses wrong key | Partition by tenant/user/session and test isolation |
 
-## 23. Checklist triển khai
+## 23. Implementation Checklist
 
-- [ ] Đã xác định câu hỏi hiện tại có phụ thuộc vào hội thoại trước không.
-- [ ] Đã có nguồn history theo conversation ID đã xác thực.
-- [ ] Đã chọn các message liên quan và giữ đúng thứ tự thời gian.
-- [ ] Đã bảo đảm history không chứa current question bị lặp.
-- [ ] Đã tạo `Query.text` từ câu hỏi mới.
-- [ ] Đã truyền danh sách `Message` qua `Query.history(...)`.
-- [ ] Đã dùng `CompressionQueryTransformer` trước `DocumentRetriever`.
-- [ ] Đã giữ query gốc cho bước generation và giao diện.
-- [ ] Đã đặt giới hạn số message và token history.
-- [ ] Đã có fallback khi history rỗng, lỗi hoặc không đủ ngữ cảnh.
-- [ ] Đã phân biệt `ChatMemory`/Session Memory với `Query.history`.
-- [ ] Đã xác minh cách bridge history nếu dùng `RetrievalAugmentationAdvisor`.
-- [ ] Đã kiểm tra conversation isolation, tenant và quyền truy cập.
-- [ ] Đã theo dõi compression latency, fallback rate và retrieval quality.
-- [ ] Đã đối chiếu package/API với phiên bản Spring AI trong BOM dự án.
+- [ ] Determined whether the current question depends on prior dialogue.
+- [ ] Connected a history source keyed by authenticated conversation ID.
+- [ ] Selected relevant messages and preserved chronological order.
+- [ ] Ensured history does not duplicate the current question.
+- [ ] Built `Query.text` from the new question.
+- [ ] Passed the `Message` list via `Query.history(...)`.
+- [ ] Used `CompressionQueryTransformer` before `DocumentRetriever`.
+- [ ] Kept the original query for generation and UI display.
+- [ ] Configured limits on message count and history tokens.
+- [ ] Added fallbacks when history is empty, broken, or lacks context.
+- [ ] Distinguished `ChatMemory`/Session Memory from `Query.history`.
+- [ ] Verified how history is bridged if using `RetrievalAugmentationAdvisor`.
+- [ ] Tested conversation isolation, tenant boundaries, and access control.
+- [ ] Monitored compression latency, fallback rate, and retrieval quality.
+- [ ] Cross-checked packages/APIs against the Spring AI version in the project BOM.
 
-`CompressionQueryTransformer` chỉ có thể làm rõ câu hỏi dựa trên các message thực sự được cấp trong `Query.history`. Hãy đọc lịch sử từ đúng conversation, chọn những lượt cần thiết, giữ nguyên thứ tự và tạo `Query` với câu hỏi hiện tại trong `text`. Dùng query đã nén cho retrieval, còn câu hỏi gốc tiếp tục làm căn cứ cho câu trả lời cuối. Khi kết hợp với `ChatMemory` hoặc `RetrievalAugmentationAdvisor`, cần tạo bridge tường minh để history đi vào `Query`; không mặc định rằng memory đã được thêm vào prompt thì transformer cũng nhìn thấy nó.
+`CompressionQueryTransformer` can only clarify a question based on the messages actually supplied in `Query.history`. Read history from the right conversation, select the necessary turns, preserve message order, and construct `Query` with the current question in `text`. Use the compressed query for retrieval while keeping the original question as the basis for the final answer. When combining with `ChatMemory` or `RetrievalAugmentationAdvisor`, build an explicit bridge so history flows into `Query`; never assume that adding memory to the prompt makes it visible to the transformer.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI — Retrieval Augmented Generation](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html)
 - [Spring AI — Query API](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/rag/Query.html)

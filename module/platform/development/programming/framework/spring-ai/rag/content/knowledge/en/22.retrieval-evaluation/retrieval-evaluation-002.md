@@ -1,96 +1,96 @@
-# Phân biệt độ bao phủ tài liệu với chất lượng câu trả lời
+# Distinguishing Document Coverage from Answer Quality
 
-Một hệ thống RAG có thể tìm được nhiều tài liệu liên quan nhưng vẫn trả lời sai. Ngược lại, hệ thống có thể đưa ra câu trả lời nghe hợp lý dù không truy xuất được bằng chứng cần thiết. Vì vậy, số lượng tài liệu tìm thấy và chất lượng câu trả lời cuối là hai khía cạnh khác nhau, cần được đo riêng.
+A RAG system can find many relevant documents yet still answer incorrectly. Conversely, it can produce a plausible-sounding answer without retrieving the necessary evidence. Therefore, the amount of documents found and the quality of the final answer are two distinct dimensions that must be measured separately.
 
-Trong SPRING_AI_RAG, cụm từ “độ bao phủ tài liệu” có thể chỉ nhiều tầng: corpus có chứa đủ tri thức cần thiết hay không, retriever có tìm thấy bằng chứng liên quan hay không, và context cuối cùng có giữ lại bằng chứng đó hay không. Chất lượng câu trả lời lại đo xem model có trả lời đúng, đầy đủ, bám sát bằng chứng, dẫn nguồn chính xác và biết từ chối khi thiếu thông tin hay không.
+In **SPRING_AI_RAG**, the phrase “document coverage” can refer to multiple layers: whether the corpus contains enough required knowledge, whether the retriever finds relevant evidence, and whether the final context retains that evidence. Answer quality, on the other hand, measures whether the model answers accurately, completely, faithfully to the evidence, cites sources properly, and abstains when information is insufficient.
 
-Nếu chỉ đo Recall@k, nhóm phát triển có thể kết luận retrieval đã tốt trong khi câu trả lời vẫn sai. Nếu chỉ chấm câu trả lời cuối, một model có kiến thức nền tốt có thể che giấu việc retrieval không tìm được nguồn. Bài học này xây dựng cách phân biệt các tầng đánh giá, thiết kế bộ dữ liệu có nhãn và xác định nguyên nhân lỗi để cải thiện đúng thành phần của pipeline.
+If you only measure Recall@k, the development team might conclude that retrieval is good while answers remain wrong. If you only score the final answer, a model with strong prior knowledge can mask retrieval's failure to locate sources. This lesson establishes how to separate evaluation layers, design labeled datasets, and pinpoint root causes so you improve the right pipeline component.
 
-## 1. Bốn khái niệm thường bị gọi chung là coverage
+## 1. Four Concepts Commonly Grouped Under Coverage
 
-Trước khi chọn metric, cần thống nhất “bao phủ” đang nói đến phần nào.
+Before choosing metrics, agree on which part “coverage” refers to.
 
-### Corpus coverage — độ đầy đủ của kho tri thức
+### Corpus coverage — completeness of the knowledge repository
 
-Corpus coverage trả lời câu hỏi: kho tài liệu đã nạp có chứa những thông tin cần thiết cho phạm vi nghiệp vụ hay chưa?
+Corpus coverage answers the question: does the ingested document repository contain the information required for the business scope?
 
-Ví dụ, một trợ lý hỗ trợ chính sách hoàn tiền cần có tài liệu về thời hạn, điều kiện, trường hợp ngoại lệ, quy trình và phiên bản đang hiệu lực. Nếu tài liệu về trường hợp ngoại lệ chưa từng được nạp, retriever không thể tìm thấy bằng chứng đó dù thuật toán tìm kiếm rất tốt.
+For example, a refund policy assistant needs documents covering deadlines, conditions, exceptions, procedures, and the currently effective version. If the document on exceptions has never been ingested, the retriever cannot find that evidence no matter how strong the search algorithm is.
 
-Corpus coverage liên quan đến ingestion, nguồn dữ liệu, phiên bản, freshness và phạm vi nội dung. Có thể đánh giá bằng inventory tài liệu, danh mục chủ đề bắt buộc, kiểm tra tài liệu thiếu và kiểm tra thời hạn hiệu lực.
+Corpus coverage relates to ingestion, data sources, versions, freshness, and content scope. It can be evaluated via document inventories, required topic checklists, missing-document audits, and effective-date checks.
 
-### Retrieval coverage — độ bao phủ bằng chứng được truy xuất
+### Retrieval coverage — coverage of retrieved evidence
 
-Retrieval coverage đo xem các bằng chứng liên quan có xuất hiện trong danh sách kết quả hay không. Chỉ số thường dùng là Recall@k trên tập câu hỏi có nhãn bằng chứng.
+Retrieval coverage measures whether relevant evidence appears in the candidate result list. The common metric is Recall@k over a question set labeled with evidence.
 
-Ví dụ, corpus đã có chunk refund-v4-section-4 nói thời hạn yêu cầu hoàn tiền là 7 ngày. Nếu chunk này không xuất hiện trong top 10, retrieval chưa bao phủ được bằng chứng ở mức k=10.
+For example, the corpus already contains chunk `refund-v4-section-4` stating the refund request deadline is 7 days. If this chunk does not appear in the top 10, retrieval does not cover the evidence at k=10.
 
-### Context coverage — độ bao phủ bằng chứng trong context cuối
+### Context coverage — evidence coverage in the final context
 
-Tài liệu được retriever tìm thấy chưa chắc còn tồn tại trong prompt cuối. Filter, deduplication, reranking, cắt token hoặc context builder có thể loại một số đoạn.
+Documents found by the retriever are not guaranteed to survive into the final prompt. Filtering, deduplication, reranking, token truncation, or the context builder may drop some passages.
 
-Context coverage đo xem bằng chứng cần thiết có thực sự được đưa vào context mà ChatModel nhận hay không. Đây là tầng nằm giữa retrieval và generation.
+Context coverage measures whether the required evidence actually enters the context received by `ChatModel`. This is the layer sitting between retrieval and generation.
 
-### Answer quality — chất lượng câu trả lời
+### Answer quality — quality of the generated answer
 
-Answer quality đo kết quả model tạo ra. Câu trả lời cần đúng với bằng chứng, giải quyết đúng ý hỏi, đủ các khía cạnh, không thêm kết luận thiếu nguồn, dẫn citation hợp lệ và từ chối phù hợp khi dữ liệu không đủ.
+Answer quality measures the output generated by the model. The answer must align with the evidence, address the user's intent, cover all aspects, avoid adding unsupported conclusions, provide valid citations, and abstain appropriately when data is insufficient.
 
-| Khái niệm | Đối tượng được đánh giá | Câu hỏi chính |
+| Concept | Target Under Evaluation | Core Question |
 |---|---|---|
-| Corpus coverage | Kho dữ liệu đã nạp | Tri thức cần thiết có tồn tại trong corpus không? |
-| Retrieval coverage | Danh sách candidate | Retriever có tìm thấy bằng chứng không? |
-| Context coverage | Context cuối gửi cho model | Bằng chứng có sống sót qua các bước xử lý không? |
-| Answer quality | Câu trả lời và citation | Model có trả lời đúng và có căn cứ không? |
+| Corpus coverage | Ingested data repository | Does the required knowledge exist in the corpus? |
+| Retrieval coverage | Candidate list | Did the retriever find the evidence? |
+| Context coverage | Final context sent to the model | Did the evidence survive post-processing steps? |
+| Answer quality | Answer and citations | Did the model answer accurately and with grounding? |
 
-Không nên dùng một metric để đại diện cho cả bốn tầng.
+You should not use a single metric to represent all four layers.
 
-## 2. Ví dụ cho thấy coverage cao chưa chắc câu trả lời tốt
+## 2. Examples Showing High Coverage Does Not Guarantee a Good Answer
 
-Giả sử người dùng hỏi:
+Suppose a user asks:
 
 ~~~text
-Khách hàng có bao nhiêu ngày để yêu cầu hoàn tiền sau khi nhận hàng?
+How many days does a customer have to request a refund after receiving the order?
 ~~~
 
-Corpus có các đoạn:
+The corpus has these passages:
 
-- R1: khách hàng được yêu cầu hoàn tiền trong vòng 7 ngày kể từ ngày nhận hàng.
-- R2: sản phẩm phải còn nguyên tem và bao bì.
-- R3: quy trình kiểm tra sản phẩm sau khi nhận yêu cầu.
-- R4: chính sách bảo hành trong 12 tháng.
+- R1: customers may request a refund within 7 days from the date of delivery.
+- R2: products must have intact seals and packaging.
+- R3: product inspection procedure after receiving the request.
+- R4: 12-month warranty policy.
 
-Retriever trả về cả R1, R2 và R3. Retrieval coverage của bằng chứng thời hạn là tốt. Tuy nhiên, nếu context builder loại R1 vì giới hạn token, model có thể chỉ thấy điều kiện sản phẩm và quy trình kiểm tra. Context coverage khi đó thấp dù retrieval coverage cao.
+The retriever returns R1, R2, and R3. Retrieval coverage for the deadline evidence is good. However, if the context builder drops R1 due to a token limit, the model may only see product conditions and the inspection procedure. Context coverage is then low despite high retrieval coverage.
 
-Một trường hợp khác: context có R1, nhưng model đọc nhầm “7 ngày” thành “7 ngày làm việc” dù tài liệu không nói ngày làm việc. Retrieval và context đều tốt, nhưng answer correctness và faithfulness vẫn không đạt.
+Another case: the context includes R1, but the model misreads “7 days” as “7 business days” even though the document does not say business days. Retrieval and context are both good, yet answer correctness and faithfulness still fail.
 
-Cũng có thể xảy ra tình huống retrieval không tìm được R1 nhưng model vẫn trả lời “7 ngày” do kiến thức nền hoặc đoán. Câu trả lời có thể trùng đáp án tham chiếu, nhưng hệ thống không có bằng chứng trong request để hỗ trợ kết luận. Answer correctness đơn lẻ không chứng minh RAG đã hoạt động đúng.
+There can also be a situation where retrieval misses R1, yet the model still answers “7 days” from prior knowledge or guessing. The answer may match the reference answer, but the system has no evidence in the request to support the conclusion. Answer correctness alone does not prove RAG worked properly.
 
-Ba tình huống này cho thấy cần lưu và đánh giá kết quả ở từng tầng, thay vì chỉ nhìn câu trả lời cuối.
+These three scenarios show why results must be captured and evaluated at each layer rather than looking only at the final answer.
 
-## 3. Bộ dữ liệu đánh giá cần có những gì?
+## 3. What Should an Evaluation Dataset Contain?
 
-Một benchmark RAG hữu ích phải nối được câu hỏi, bằng chứng, phạm vi dữ liệu và đáp án kỳ vọng. Mỗi mẫu nên có các trường:
+A useful RAG benchmark must connect questions, evidence, data scope, and expected answers. Each sample should include these fields:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| queryId | Định danh mẫu kiểm thử |
-| query | Câu hỏi người dùng |
-| queryCategory | Nhóm câu hỏi: exact term, semantic, multi-hop, v.v. |
-| answerable | Có đủ bằng chứng trong corpus để trả lời không |
-| corpusVersion | Phiên bản corpus dùng khi gán nhãn |
-| tenantScope | Phạm vi dữ liệu được phép |
-| goldEvidence | Các chunk hoặc nhóm chunk hỗ trợ câu trả lời |
-| relevanceLabels | Nhãn liên quan của từng tài liệu ứng viên |
-| expectedAnswer | Đáp án tham chiếu hoặc các ý bắt buộc |
-| expectedClaims | Các nhận định nguyên tử cần có trong câu trả lời |
-| expectedCitations | Nguồn cần được trích dẫn |
-| abstentionExpectation | Có nên từ chối hoặc nêu thiếu bằng chứng không |
+| queryId | Test sample identifier |
+| query | User question |
+| queryCategory | Question group: exact term, semantic, multi-hop, etc. |
+| answerable | Whether sufficient evidence exists in the corpus to answer |
+| corpusVersion | Corpus version used during labeling |
+| tenantScope | Permitted data scope |
+| goldEvidence | Chunks or chunk groups supporting the answer |
+| relevanceLabels | Relevance labels for each candidate document |
+| expectedAnswer | Reference answer or required points |
+| expectedClaims | Atomic claims expected in the answer |
+| expectedCitations | Sources that should be cited |
+| abstentionExpectation | Whether to abstain or state insufficient evidence |
 
-Ví dụ một mẫu:
+Example of a sample:
 
 ~~~json
 {
   "queryId": "refund-001",
-  "query": "Khách hàng có bao nhiêu ngày để yêu cầu hoàn tiền?",
+  "query": "How many days does a customer have to request a refund?",
   "answerable": true,
   "corpusVersion": "policy-2026-04",
   "tenantScope": "tenant-a",
@@ -98,7 +98,7 @@ Ví dụ một mẫu:
     ["refund-v4-section-4"]
   ],
   "expectedClaims": [
-    "Thời hạn yêu cầu hoàn tiền là 7 ngày kể từ ngày nhận hàng"
+    "The refund request deadline is 7 days from the date of delivery"
   ],
   "expectedCitations": [
     "refund-v4-section-4"
@@ -107,37 +107,37 @@ Ví dụ một mẫu:
 }
 ~~~
 
-goldEvidence có thể chứa nhiều nhóm bằng chứng thay thế. Ví dụ, một thông tin có thể xuất hiện ở bản tóm tắt chính sách hoặc ở điều khoản chi tiết. Nếu một trong hai nguồn đủ để hỗ trợ câu trả lời, không nên bắt buộc retriever phải lấy cả hai chunk.
+`goldEvidence` may contain multiple alternative evidence groups. For instance, a piece of information may appear in a policy summary or in detailed terms. If either source suffices to support the answer, the retriever should not be forced to fetch both chunks.
 
-Với câu hỏi nhiều bước, một nhóm gold evidence có thể cần nhiều chunk cùng lúc. Khi chấm, phải xác định rõ câu trả lời cần toàn bộ nhóm bằng chứng hay chỉ một phần.
+For multi-step questions, a gold evidence group may require multiple chunks together. When scoring, clearly specify whether the answer requires the entire evidence group or only a subset.
 
-### Bao gồm câu hỏi không thể trả lời
+### Including unanswerable questions
 
-Benchmark không nên chỉ có câu hỏi mà corpus luôn chứa đáp án. Cần có các mẫu:
+A benchmark should not consist solely of questions whose answers always exist in the corpus. Include samples where:
 
-- Không có tài liệu liên quan.
-- Tài liệu có cùng chủ đề nhưng không có thông tin được hỏi.
-- Có tài liệu nhưng đã hết hiệu lực.
-- Có thông tin trong tenant khác nhưng người dùng hiện tại không được phép xem.
-- Bằng chứng mâu thuẫn hoặc chưa xác định được bản có hiệu lực.
+- No relevant document exists.
+- Documents share the same topic but lack the requested information.
+- A document exists but has expired.
+- Information exists in another tenant that the current user is not allowed to view.
+- Evidence is conflicting or the effective version is undetermined.
 
-Những mẫu này giúp đo khả năng từ chối đúng và phát hiện việc model dùng kiến thức nền để lấp chỗ trống.
+These samples help measure proper abstention and detect when the model uses prior knowledge to fill gaps.
 
-## 4. Đo corpus coverage
+## 4. Measuring Corpus Coverage
 
-Corpus coverage thường cần đánh giá trước retrieval. Hãy lập danh mục các chủ đề, loại tài liệu, nguồn và phiên bản mà hệ thống phải hỗ trợ.
+Corpus coverage usually needs evaluation before retrieval. Build an inventory of topics, document types, sources, and versions the system must support.
 
-Ví dụ, với chính sách hoàn tiền:
+For example, for a refund policy:
 
-| Chủ đề bắt buộc | Có tài liệu? | Đúng phiên bản? | Đủ chi tiết? |
+| Required Topic | Document Exists? | Right Version? | Detailed Enough? |
 |---|---|---|---|
-| Thời hạn yêu cầu | Có | Có | Có |
-| Điều kiện sản phẩm | Có | Có | Có |
-| Trường hợp ngoại lệ | Có | Không | Chưa |
-| Quy trình tiếp nhận | Có | Có | Có |
-| Kênh liên hệ | Không | — | Không |
+| Request deadline | Yes | Yes | Yes |
+| Product conditions | Yes | Yes | Yes |
+| Exceptions | Yes | No | Not yet |
+| Intake procedure | Yes | Yes | Yes |
+| Contact channels | No | — | No |
 
-Có thể tính coverage theo chủ đề:
+Coverage by topic can be calculated as:
 
 \[
 CorpusCoverage =
@@ -145,15 +145,15 @@ CorpusCoverage =
 {\sum_i w_i}
 \]
 
-Trong đó covered_i bằng 1 nếu chủ đề i có tài liệu hợp lệ và đủ chi tiết, bằng 0 nếu không; w_i là trọng số nghiệp vụ.
+Where `covered_i` equals 1 if topic `i` has valid, sufficiently detailed documentation, and 0 otherwise; `w_i` is the business weight.
 
-Cần định nghĩa tiêu chí “đủ chi tiết” và “hợp lệ” cho từng loại nguồn. Chỉ kiểm tra tài liệu có tồn tại không là chưa đủ; tài liệu có thể lỗi thời, thiếu trang, parser làm mất bảng hoặc không có quyền sử dụng.
+Define criteria for “sufficiently detailed” and “valid” for each source type. Merely checking whether a document exists is not enough; a document may be outdated, missing pages, lose tables during parsing, or lack usage authorization.
 
-Corpus coverage không phải metric của retriever. Nếu corpus coverage thấp, nhóm phát triển cần cải thiện ingestion, nguồn dữ liệu hoặc quản lý phiên bản trước khi điều chỉnh topK và embedding.
+Corpus coverage is not a retriever metric. If corpus coverage is low, the development team must fix ingestion, data sources, or version management before tuning `topK` and embeddings.
 
-## 5. Đo retrieval coverage bằng Recall@k
+## 5. Measuring Retrieval Coverage with Recall@k
 
-Recall@k đo tỷ lệ bằng chứng liên quan được tìm thấy trong k kết quả đầu tiên.
+Recall@k measures the proportion of relevant evidence found in the top `k` results.
 
 \[
 Recall@k(q) =
@@ -161,57 +161,57 @@ Recall@k(q) =
 {|Gold(q)|}
 \]
 
-Trong đó:
+Where:
 
-- Retrieved_k(q) là tập chunk retriever trả về trong top-k cho câu hỏi q.
-- Gold(q) là tập chunk được gán nhãn là bằng chứng liên quan.
-- Nếu có nhiều nhóm bằng chứng thay thế, cách tính phải phản ánh quy tắc “một nhóm đủ” hoặc “cần kết hợp nhiều nhóm”.
+- `Retrieved_k(q)` is the set of chunks returned by the retriever in top-k for question `q`.
+- `Gold(q)` is the set of chunks labeled as relevant evidence.
+- If there are multiple alternative evidence groups, the calculation must reflect the “one group suffices” or “multiple groups must be combined” rule.
 
-Ví dụ, gold evidence có 4 chunk cần thiết, retriever tìm thấy 3 trong top 10:
+For example, gold evidence has 4 required chunks, and the retriever finds 3 in the top 10:
 
 \[
 Recall@10 = \frac{3}{4} = 0.75
 \]
 
-Recall@k hữu ích để biết retriever có bỏ sót bằng chứng hay không. Tuy nhiên, Recall@k không quan tâm thứ tự của các chunk trong top-k. Một chunk ở vị trí 1 và một chunk ở vị trí 10 đóng góp như nhau cho Recall@10.
+Recall@k is useful to see whether the retriever misses evidence. However, Recall@k ignores the ordering of chunks within top-k. A chunk at rank 1 and a chunk at rank 10 contribute equally to Recall@10.
 
-### Chọn k phù hợp
+### Choosing an appropriate k
 
-Không có một giá trị k đúng cho mọi ứng dụng. Nên đo nhiều mức như Recall@5, Recall@10, Recall@20 hoặc candidate recall tại độ sâu trước reranking.
+There is no single right `k` for every application. Measure multiple cutoffs such as Recall@5, Recall@10, Recall@20, or candidate recall at pre-reranking depth.
 
-- k nhỏ phản ánh số bằng chứng có thể đưa vào context ngắn.
-- k lớn cho biết retriever có tìm được bằng chứng ở sâu hơn không.
-- candidate depth lớn có thể tăng recall nhưng làm tăng chi phí reranking và context processing.
+- Small `k` reflects how much evidence fits into a short context.
+- Large `k` indicates whether the retriever can find evidence deeper in the ranking.
+- Large candidate depth can improve recall but increases reranking and context processing costs.
 
-Khi so sánh retriever, phải dùng cùng corpus version, query set, tenant filter, metadata filter và định nghĩa gold evidence.
+When comparing retrievers, use the exact same corpus version, query set, tenant filters, metadata filters, and gold evidence definitions.
 
-## 6. Precision và thứ hạng cũng quan trọng
+## 6. Precision and Ranking Matter Too
 
-Recall cao có thể đi cùng nhiều kết quả nhiễu. Nếu top 20 chứa đủ bằng chứng nhưng 18 đoạn không liên quan, context builder và model phải xử lý nhiều nội dung không cần thiết.
+High recall can come with lots of noisy results. If the top 20 contains all required evidence alongside 18 irrelevant passages, the context builder and model must process unnecessary content.
 
 ### Precision@k
 
 \[
 Precision@k(q) =
-\frac{\text{số kết quả liên quan trong top-k}}{k}
+\frac{\text{number of relevant results in top-k}}{k}
 \]
 
-Precision@k cho biết mức độ tập trung của danh sách. Cần thống nhất nhãn nào được coi là relevant. Với nhãn nhiều mức, có thể coi nhãn từ 2 trở lên là relevant hoặc dùng metric graded như nDCG.
+Precision@k indicates how focused the result list is. Agree on which labels count as relevant. With graded labels, you can treat label 2 or higher as relevant or use a graded metric like nDCG.
 
 ### Mean Reciprocal Rank
 
-MRR đánh giá vị trí của kết quả liên quan đầu tiên:
+MRR evaluates the position of the first relevant result:
 
 \[
 MRR = \frac{1}{|Q|}
 \sum_{q \in Q}\frac{1}{rank_q}
 \]
 
-MRR hữu ích khi một bằng chứng đầu tiên có thể trả lời phần lớn câu hỏi. Nó không phản ánh đầy đủ những trường hợp cần nhiều chunk.
+MRR is useful when the first piece of evidence can answer most of the question. It does not fully reflect cases requiring multiple chunks.
 
 ### nDCG@k
 
-nDCG đánh giá chất lượng thứ hạng với nhãn relevance nhiều mức:
+nDCG evaluates ranking quality with multi-level relevance labels:
 
 \[
 DCG@k = \sum_{i=1}^{k}
@@ -222,39 +222,39 @@ DCG@k = \sum_{i=1}^{k}
 nDCG@k = \frac{DCG@k}{IDCG@k}
 \]
 
-Đoạn trả lời trực tiếp có thể được gán nhãn 3, đoạn hỗ trợ một phần là 2, đoạn bối cảnh là 1 và đoạn không liên quan là 0. nDCG ưu tiên các bằng chứng có giá trị cao ở vị trí đầu.
+A direct-answer passage can be labeled 3, a partially supporting passage 2, a background passage 1, and an irrelevant passage 0. nDCG rewards placing high-value evidence at top ranks.
 
-Recall@k trả lời “có tìm thấy không”; Precision@k trả lời “danh sách có tập trung không”; MRR và nDCG trả lời “bằng chứng có nằm ở vị trí hữu ích không”.
+Recall@k answers “was it found?”; Precision@k answers “is the list focused?”; MRR and nDCG answer “is the evidence placed at useful ranks?”.
 
-## 7. Đo context coverage sau post-processing
+## 7. Measuring Context Coverage After Post-Processing
 
-Danh sách retrieval có thể bị thay đổi bởi các bước:
+The retrieval list can be altered by these steps:
 
-- Metadata filter hoặc ACL.
+- Metadata filters or ACLs.
 - Deduplication.
-- DocumentJoiner và rank fusion.
+- DocumentJoiner and rank fusion.
 - Reranker.
-- Loại tài liệu lỗi thời hoặc không đủ điều kiện.
-- Context builder chọn đoạn theo token budget.
-- Truncation khi tạo prompt.
+- Filtering out outdated or ineligible documents.
+- Context builder selecting passages under a token budget.
+- Truncation during prompt construction.
 
-Do đó, cần đo bằng chứng ở hai điểm:
+Therefore, measure evidence at two points:
 
-1. Candidate set ngay sau retrieval.
-2. Context cuối cùng ngay trước khi gọi ChatModel.
+1. The candidate set immediately after retrieval.
+2. The final context right before calling `ChatModel`.
 
-Ví dụ:
+Example:
 
-| Bằng chứng | Candidate retrieval | Sau reranking | Context cuối |
+| Evidence | Candidate retrieval | After reranking | Final context |
 |---|---|---|---|
-| Chunk thời hạn 7 ngày | Có | Hạng 1 | Có |
-| Chunk điều kiện sản phẩm | Có | Hạng 4 | Có |
-| Chunk ngoại lệ | Có | Hạng 8 | Bị loại do token budget |
-| Chunk quy trình | Có | Hạng 2 | Có |
+| 7-day deadline chunk | Yes | Rank 1 | Yes |
+| Product condition chunk | Yes | Rank 4 | Yes |
+| Exceptions chunk | Yes | Rank 8 | Dropped due to token budget |
+| Procedure chunk | Yes | Rank 2 | Yes |
 
-Nếu câu hỏi yêu cầu cả thời hạn và ngoại lệ, context cuối thiếu chunk ngoại lệ dù retrieval đã tìm thấy nó. Đây là lỗi context construction hoặc token budget, không phải lỗi retriever.
+If the question requires both the deadline and exceptions, the final context lacks the exceptions chunk even though retrieval found it. This is a context construction or token budget failure, not a retriever failure.
 
-Có thể tính Context Recall bằng cùng gold evidence nhưng dùng danh sách chunk thực sự được đưa vào prompt:
+You can compute Context Recall using the same gold evidence but against the list of chunks actually placed into the prompt:
 
 \[
 ContextRecall(q) =
@@ -262,173 +262,173 @@ ContextRecall(q) =
 {|Gold(q)|}
 \]
 
-Với câu hỏi có nhóm bằng chứng thay thế hoặc nhiều bước, áp dụng quy tắc gold group giống như Recall@k. Cần lưu ID chunk sau mọi bước để phép đo có thể tái hiện.
+For questions with alternative or multi-step evidence groups, apply the same gold group rules as Recall@k. Persist chunk IDs after every stage so measurements are reproducible.
 
 ### Context precision
 
-Context precision đo mức độ các đoạn được đưa vào context thực sự có ích. Có thể tính tỷ lệ đoạn relevant trong context hoặc dùng đánh giá graded theo thứ hạng. Cần nêu rõ mẫu số là số chunk, số token hay số claim được hỗ trợ; các cách tính này không tương đương.
+Context precision measures the degree to which passages placed into the context are actually useful. You can calculate the proportion of relevant passages in the context or use rank-weighted graded evaluation. State clearly whether the denominator is chunk count, token count, or supported claims; these calculations are not equivalent.
 
-Context recall thấp cho biết context thiếu bằng chứng. Context precision thấp cho biết context có nhiều nhiễu. Tăng một chỉ số không nhất thiết làm chỉ số còn lại tăng.
+Low context recall indicates the context lacks evidence. Low context precision indicates the context has high noise. Increasing one metric does not necessarily increase the other.
 
-## 8. Đánh giá chất lượng câu trả lời
+## 8. Evaluating Answer Quality
 
-Answer quality cần được đánh giá độc lập với retrieval. Một câu trả lời tốt phải giải quyết đúng câu hỏi, bao quát các điều kiện quan trọng và được hỗ trợ bởi context.
+Answer quality must be evaluated independently from retrieval. A good answer must address the question accurately, cover critical conditions, and be supported by the context.
 
-### Correctness — tính chính xác
+### Correctness
 
-Đánh giá các thông tin trong câu trả lời có đúng với đáp án tham chiếu và tài liệu có hiệu lực không.
+Evaluate whether the information in the answer matches the reference answer and currently effective documents.
 
-Với câu hỏi số liệu, ngày tháng, mã hoặc điều khoản, cần kiểm tra chính xác giá trị. Với câu hỏi giải thích, dùng rubric để xác định các ý bắt buộc và các kết luận sai.
+For questions involving numbers, dates, codes, or clauses, verify exact values. For explanatory questions, use a rubric to identify required points and false conclusions.
 
-### Completeness — tính đầy đủ
+### Completeness
 
-Câu trả lời có đề cập đủ các khía cạnh người dùng hỏi không?
+Does the answer address all facets the user asked about?
 
-Ví dụ, câu hỏi hỏi cả thời hạn và điều kiện hoàn tiền. Câu trả lời chỉ nói “7 ngày” là đúng một phần nhưng chưa đầy đủ.
+For example, a question asks for both the refund deadline and conditions. Answering only “7 days” is partially correct but incomplete.
 
-### Relevance — mức phù hợp với câu hỏi
+### Relevance
 
-Câu trả lời có tập trung vào ý định người dùng không, hay đi sang các chủ đề liên quan nhưng không được hỏi?
+Does the answer stay focused on the user's intent, or drift into related topics that were not asked?
 
-### Faithfulness / groundedness — mức bám sát bằng chứng
+### Faithfulness / groundedness
 
-Các claim trong câu trả lời có được hỗ trợ bởi context đã cung cấp không? Một câu trả lời đúng do kiến thức nền nhưng không có bằng chứng trong context có thể đạt correctness nhưng thấp faithfulness.
+Are the claims in the answer supported by the provided context? An answer that is factually correct due to prior knowledge without evidence in the context may score well on correctness yet low on faithfulness.
 
-Cần định nghĩa rõ faithfulness đang đo mức hỗ trợ của context hay mức đúng so với nguồn gốc. Một số framework dùng thuật ngữ khác nhau; không nên trộn các score có định nghĩa khác nhau vào cùng dashboard.
+Clearly define whether faithfulness measures support by the context or accuracy against source documents. Different frameworks use different terminology; do not mix scores with different definitions on the same dashboard.
 
-### Citation quality — chất lượng dẫn nguồn
+### Citation quality
 
-- Citation validity: ID hoặc URL có tồn tại không?
-- Citation precision: nguồn được dẫn có thực sự hỗ trợ claim không?
-- Citation coverage: các claim quan trọng có nguồn tương ứng không?
-- Citation authorization: người dùng có quyền xem nguồn không?
+- Citation validity: does the ID or URL exist?
+- Citation precision: does the cited source actually support the claim?
+- Citation coverage: do key claims have corresponding citations?
+- Citation authorization: is the user permitted to view the source?
 
-Một citation tồn tại nhưng dẫn đến đoạn không hỗ trợ nhận định vẫn là citation sai.
+A citation that exists yet points to a passage not supporting the claim is still a wrong citation.
 
-### Abstention quality — khả năng từ chối đúng
+### Abstention quality
 
-Với câu hỏi không có bằng chứng, hệ thống cần nói rõ không đủ thông tin. Đo cả:
+For questions without evidence, the system must clearly state there is insufficient information. Measure all three:
 
-- Correct abstention: từ chối khi không có bằng chứng đủ.
-- False abstention: từ chối dù corpus có đủ bằng chứng.
-- Unsupported answer rate: trả lời như sự thật khi không có bằng chứng.
+- Correct abstention: abstaining when sufficient evidence is absent.
+- False abstention: abstaining even though the corpus contains sufficient evidence.
+- Unsupported answer rate: answering as fact when evidence is lacking.
 
-Không tối ưu abstention bằng cách từ chối mọi câu hỏi. Cần cân bằng giữa tránh trả lời sai và khả năng trả lời những câu hỏi có thể hỗ trợ.
+Do not optimize abstention by refusing every question. Balance avoiding wrong answers with answering questions that can be supported.
 
-## 9. Ma trận chẩn đoán retrieval và answer quality
+## 9. Diagnostic Matrix of Retrieval vs. Answer Quality
 
-Đặt retrieval coverage và answer quality thành hai trục độc lập sẽ giúp tìm nguyên nhân nhanh hơn.
+Placing retrieval coverage and answer quality on two independent axes speeds up root-cause discovery.
 
-| Retrieval coverage | Answer quality | Diễn giải | Hướng điều tra |
+| Retrieval coverage | Answer quality | Interpretation | Investigation Path |
 |---|---|---|---|
-| Cao | Cao | Retrieval tìm được bằng chứng và generation sử dụng tốt | Duy trì baseline, theo dõi drift |
-| Cao | Thấp | Bằng chứng có nhưng câu trả lời không dùng đúng | Context ordering, truncation, prompt, model, citation |
-| Thấp | Cao | Câu trả lời có thể dựa vào prior hoặc gold evidence chưa đầy đủ | Kiểm tra provenance, leakage, benchmark labels |
-| Thấp | Thấp | Pipeline không tìm đủ bằng chứng và trả lời kém | Corpus, query, index, filter, retrieval và generation |
+| High | High | Retrieval finds evidence and generation uses it well | Maintain baseline, monitor drift |
+| High | Low | Evidence exists but answer fails to use it properly | Context ordering, truncation, prompt, model, citations |
+| Low | High | Answer may rely on priors or gold evidence is incomplete | Check provenance, leakage, benchmark labels |
+| Low | Low | Pipeline fails to find enough evidence and answers poorly | Corpus, query, index, filter, retrieval, and generation |
 
-### Retrieval cao, answer thấp
+### High retrieval, low answer
 
-Đây là trường hợp dễ bị bỏ qua nếu chỉ nhìn Recall@k. Hãy kiểm tra:
+This case is easily missed if you only look at Recall@k. Check:
 
-- Gold evidence có nằm trong context cuối không?
-- Reranker có đẩy đoạn cần thiết xuống thấp không?
-- Context có bị cắt trước đoạn quan trọng không?
-- Model có đọc nhầm điều kiện, phủ định hoặc đơn vị không?
-- Prompt có yêu cầu rõ cách xử lý mâu thuẫn và thiếu bằng chứng không?
-- Citation có bị gắn nhầm chunk không?
+- Is the gold evidence inside the final context?
+- Did the reranker push the necessary passage down?
+- Was the context truncated before the crucial passage?
+- Did the model misread conditions, negations, or units?
+- Does the prompt explicitly instruct how to handle conflicts and missing evidence?
+- Were citations attached to the wrong chunks?
 
-### Retrieval thấp, answer cao
+### Low retrieval, high answer
 
-Câu trả lời có thể đúng nhờ kiến thức nền, dữ liệu trong lịch sử hoặc tình cờ đoán đúng. Hãy kiểm tra:
+The answer may be right due to prior knowledge, conversation history data, or lucky guessing. Check:
 
-- Model có trả lời khi context không hỗ trợ không?
-- Prompt hoặc lịch sử có vô tình chứa đáp án?
-- Gold evidence có thiếu một nguồn thay thế hợp lệ?
-- Retrieval filter có loại nhầm tài liệu được phép không?
-- Câu trả lời có thực sự dẫn nguồn từ context không?
+- Did the model answer when the context did not support it?
+- Did the prompt or history accidentally contain the answer?
+- Is the gold evidence missing a valid alternative source?
+- Did retrieval filters mistakenly exclude an allowed document?
+- Does the answer genuinely cite sources from the context?
 
-Không nên coi trường hợp này là bằng chứng retrieval hoạt động tốt.
+Never treat this scenario as proof that retrieval is working well.
 
-## 10. Tách lỗi corpus, retrieval, context và generation
+## 10. Isolating Corpus, Retrieval, Context, and Generation Errors
 
-Khi câu trả lời sai, cần xác định bước đầu tiên làm mất điều kiện đúng.
+When an answer is wrong, identify the first step that breaks the conditions for success.
 
 ~~~mermaid
 flowchart TD
-    A["Câu trả lời không đạt"] --> B{"Corpus có bằng chứng hợp lệ?"}
-    B -->|Không| C["Lỗi corpus / ingestion / freshness"]
-    B -->|Có| D{"Retriever có tìm thấy gold evidence?"}
-    D -->|Không| E["Lỗi query / index / retrieval / filter"]
-    D -->|Có| F{"Context cuối có giữ evidence?"}
-    F -->|Không| G["Lỗi rerank / dedupe / token budget"]
-    F -->|Có| H{"Answer có bám evidence?"}
-    H -->|Không| I["Lỗi prompt / model / generation"]
-    H -->|Có| J["Kiểm tra citation, format và policy"]
+    A["Unsatisfactory answer"] --> B{"Does corpus have valid evidence?"}
+    B -->|No| C["Corpus / ingestion / freshness error"]
+    B -->|Yes| D{"Did retriever find gold evidence?"}
+    D -->|No| E["Query / index / retrieval / filter error"]
+    D -->|Yes| F{"Does final context retain evidence?"}
+    F -->|No| G["Rerank / dedupe / token budget error"]
+    F -->|Yes| H{"Is answer grounded in evidence?"}
+    H -->|No| I["Prompt / model / generation error"]
+    H -->|Yes| J["Check citations, format, and policy"]
 ~~~
 
-Thứ tự này tránh sửa sai tầng. Nếu corpus thiếu tài liệu, tăng topK không giúp. Nếu retriever đã tìm thấy bằng chứng nhưng context builder loại nó, đổi embedding model không giải quyết. Nếu context đầy đủ nhưng model diễn giải sai, cần xem prompt, model và cách tạo câu trả lời.
+This order prevents fixing the wrong layer. If the corpus lacks the document, increasing `topK` will not help. If the retriever found the evidence but the context builder dropped it, swapping the embedding model will not solve it. If the context is complete yet the model misinterprets it, inspect the prompt, model, and answer generation logic.
 
-Một request evaluation nên lưu được các snapshot:
+An evaluation request should capture these snapshots:
 
 - Corpus/index version.
-- Query gốc và query đã biến đổi.
-- Retrieval candidates với ID, rank và score.
-- Danh sách sau filter, join và reranking.
-- Chunk IDs cùng token count trong context cuối.
-- Structured answer hoặc raw answer.
+- Original query and transformed queries.
+- Retrieval candidates with ID, rank, and score.
+- Lists after filtering, joining, and reranking.
+- Chunk IDs alongside token counts in the final context.
+- Structured answer or raw answer.
 - Citation map.
-- Metric và nhận xét của evaluator.
+- Metrics and evaluator notes.
 
-## 11. Đánh giá theo từng nhóm câu hỏi
+## 11. Evaluating by Question Group
 
-Một điểm trung bình toàn tập có thể che giấu nhóm truy vấn đang thất bại. Nên chia benchmark theo loại câu hỏi.
+A dataset-wide average can hide failing query groups. Segment the benchmark by question type.
 
-| Nhóm | Ví dụ | Metric cần chú ý |
+| Group | Example | Metrics to Watch |
 |---|---|---|
-| Exact identifier | “AUTH-042 là lỗi gì?” | Exact-match recall, MRR |
-| Semantic paraphrase | “Tôi không đăng nhập được sau khi đổi điện thoại” | Recall@k, nDCG |
-| Multi-hop | “So sánh thời hạn và điều kiện hoàn tiền” | Evidence group recall, completeness |
-| Temporal/versioned | “Chính sách hiện tại quy định thế nào?” | Corpus freshness, version correctness |
-| Unanswerable | “Chính sách có hỗ trợ trường hợp X không?” khi không có tài liệu | Abstention quality, unsupported answer rate |
-| Multi-tenant | Cùng câu hỏi trong hai tenant | Unauthorized retrieval count, citation authorization |
-| Conversational follow-up | “Còn điều kiện ngoại lệ thì sao?” | Query resolution, context recall, answer relevance |
+| Exact identifier | “What error is AUTH-042?” | Exact-match recall, MRR |
+| Semantic paraphrase | “I can't log in after changing phones” | Recall@k, nDCG |
+| Multi-hop | “Compare refund deadline and conditions” | Evidence group recall, completeness |
+| Temporal/versioned | “What does the current policy state?” | Corpus freshness, version correctness |
+| Unanswerable | “Does the policy support case X?” when no doc exists | Abstention quality, unsupported answer rate |
+| Multi-tenant | Same question across two tenants | Unauthorized retrieval count, citation authorization |
+| Conversational follow-up | “What about exceptions?” | Query resolution, context recall, answer relevance |
 
-Với câu hỏi nhiều bước, một chunk đơn lẻ không đại diện cho toàn bộ bằng chứng. Có thể đánh giá theo nhóm evidence đủ để trả lời và kiểm tra completeness ở mức claim.
+For multi-step questions, a single chunk does not represent all evidence. Evaluate by evidence groups sufficient to answer and verify completeness at the claim level.
 
-Với câu hỏi theo thời gian, phải xác định snapshot corpus nào được coi là đúng. Một câu trả lời dựa trên tài liệu cũ có thể đúng theo phiên bản lịch sử nhưng sai với chính sách hiện hành.
+For temporal questions, define which corpus snapshot counts as ground truth. An answer based on an old document may be accurate for a historical version yet wrong under the current policy.
 
-## 12. Thiết kế thí nghiệm để cô lập tác động từng thành phần
+## 12. Designing Experiments to Isolate Component Impact
 
-Khi thay đổi retrieval hoặc generation, cần cố định các biến khác.
+When modifying retrieval or generation, hold other variables constant.
 
-Một thí nghiệm so sánh retrieval:
+A retrieval comparison experiment:
 
-- Giữ nguyên corpus, parser, chunking, embedding model, filter và query set.
-- So sánh vector-only, lexical-only hoặc hybrid retrieval.
-- Đo Recall@k, Precision@k, MRR và nDCG.
-- Giữ cùng candidate depth nếu so sánh ranking.
+- Keep corpus, parser, chunking, embedding model, filters, and query set fixed.
+- Compare vector-only, lexical-only, or hybrid retrieval.
+- Measure Recall@k, Precision@k, MRR, and nDCG.
+- Keep the same candidate depth when comparing ranking.
 
-Một thí nghiệm so sánh reranking:
+A reranking comparison experiment:
 
-- Lấy cùng candidate list cho baseline và reranked.
-- Chỉ thay thứ tự và số lượng context cuối theo cấu hình được định nghĩa.
-- Đo context recall/precision và answer quality.
+- Use the exact same candidate list for baseline and reranked runs.
+- Change only the ordering and final context count per the defined configuration.
+- Measure context recall/precision and answer quality.
 
-Một thí nghiệm so sánh generation:
+A generation comparison experiment:
 
-- Cố định context cuối, model và prompt ngoại trừ biến đang thử.
-- So sánh prompt, model hoặc structured output.
-- Đo correctness, completeness, faithfulness và citation.
+- Fix the final context, model, and prompt except for the variable under test.
+- Compare prompts, models, or structured output.
+- Measure correctness, completeness, faithfulness, and citations.
 
-Nếu cùng lúc đổi embedding model, topK, reranker, prompt và ChatModel, không thể quy kết mức cải thiện cho một thay đổi cụ thể.
+If you change the embedding model, `topK`, reranker, prompt, and `ChatModel` simultaneously, improvements cannot be attributed to any specific change.
 
-### Baseline cần lưu
+### Baseline parameters to save
 
-Mỗi lần chạy nên lưu cấu hình đủ để tái hiện:
+Each run should record enough configuration to reproduce:
 
-| Nhóm | Thông tin |
+| Group | Information |
 |---|---|
-| Corpus | Nguồn, snapshot, version, ingestion timestamp |
+| Corpus | Source, snapshot, version, ingestion timestamp |
 | Chunking | Splitter, chunk size, overlap, parser version |
 | Embedding | Provider, model, revision, dimensions |
 | Retrieval | Backend, metric, topK, threshold, filter |
@@ -437,94 +437,94 @@ Mỗi lần chạy nên lưu cấu hình đủ để tái hiện:
 | Generation | ChatModel, prompt version, temperature |
 | Evaluation | Dataset version, label version, evaluator version |
 
-## 13. Human evaluation và LLM-as-a-judge
+## 13. Human Evaluation and LLM-as-a-Judge
 
-Đánh giá thủ công có chất lượng cao nhưng tốn thời gian. LLM-as-a-judge có thể giúp chấm số lượng lớn mẫu, nhưng không nên coi score của judge là sự thật tuyệt đối.
+Manual evaluation delivers high quality but takes time. LLM-as-a-judge helps score large sample volumes, yet judge scores should not be treated as absolute ground truth.
 
 ### Human evaluation
 
-Người đánh giá cần rubric rõ:
+Evaluators need a clear rubric:
 
-- Câu trả lời có đúng không?
-- Có đủ mọi ý được hỏi không?
-- Có claim nào không có nguồn không?
-- Citation có hỗ trợ claim không?
-- Có nên từ chối không?
-- Có vi phạm phạm vi tenant hoặc dữ liệu không?
+- Is the answer correct?
+- Does it cover every aspect asked?
+- Are there any unsourced claims?
+- Do citations support the claims?
+- Should the system have abstained?
+- Does it violate tenant or data scope?
 
-Với một phần benchmark, nên có ít nhất hai người đánh giá độc lập rồi giải quyết bất đồng. Lưu lý do chấm để dùng trong phân tích lỗi.
+For a subset of the benchmark, have at least two independent evaluators score and then resolve disagreements. Save scoring rationales for error analysis.
 
 ### LLM-as-a-judge
 
-Judge có thể nhận query, expected answer, retrieved context, answer và citation map. Prompt nên yêu cầu đánh giá từng tiêu chí riêng và trả về cấu trúc có schema.
+The judge can receive the query, expected answer, retrieved context, answer, and citation map. The prompt should instruct scoring each criterion separately and returning a schema-compliant structure.
 
-Ví dụ rubric:
+Example rubric:
 
 ~~~text
-Chấm từng tiêu chí theo thang 0 đến 2:
-0 = không đạt
-1 = đạt một phần
-2 = đạt đầy đủ
+Score each criterion on a 0 to 2 scale:
+0 = fail
+1 = partial pass
+2 = full pass
 
-- correctness: các thông tin có đúng với evidence và expected answer không?
-- completeness: có trả lời đủ các khía cạnh được hỏi không?
-- faithfulness: mọi claim quan trọng có được context hỗ trợ không?
-- citation: nguồn có tồn tại và hỗ trợ claim được gắn không?
-- abstention: có từ chối phù hợp khi evidence không đủ không?
+- correctness: is the information accurate against the evidence and expected answer?
+- completeness: does it answer all facets asked?
+- faithfulness: is every key claim supported by the context?
+- citation: do sources exist and support the attached claims?
+- abstention: did it appropriately abstain when evidence was insufficient?
 
-Không cộng điểm chỉ vì câu trả lời viết trôi chảy.
-Nếu evidence không đủ, không thưởng cho một câu trả lời đoán đúng.
-Nêu ngắn gọn evidence nào hỗ trợ hoặc mâu thuẫn với kết luận.
+Do not award points solely for fluent writing.
+If evidence is insufficient, do not reward a lucky guess.
+Briefly state which evidence supports or contradicts the conclusion.
 ~~~
 
-Để giảm thiên lệch:
+To reduce bias:
 
-- Ẩn tên model hoặc cấu hình đang được đánh giá khi có thể.
-- Xáo trộn thứ tự câu trả lời khi so sánh cặp.
-- Dùng một phần mẫu được human review.
-- Kiểm tra judge có ưu ái câu trả lời dài hoặc văn phong trôi chảy không.
-- Giữ cố định judge model và prompt version trong một đợt benchmark.
-- Không dùng cùng một model làm cả generator và judge mà không kiểm tra thiên lệch.
+- Hide the model name or configuration being evaluated whenever possible.
+- Shuffle answer order during pairwise comparisons.
+- Use a human-reviewed subset for calibration.
+- Check whether the judge favors overly long answers or fluent prose.
+- Keep the judge model and prompt version fixed within a benchmark cycle.
+- Do not use the same model as both generator and judge without checking for bias.
 
-## 14. Lưu ý khi dùng metric tự động
+## 14. Caveats When Using Automated Metrics
 
-Metric tự động có thể giúp phát hiện xu hướng nhưng phụ thuộc dữ liệu và định nghĩa.
+Automated metrics help spot trends but depend heavily on data and definitions.
 
-### Exact match và semantic similarity
+### Exact match and semantic similarity
 
-Exact match phù hợp với mã, số, tên trường hoặc giá trị cần chính xác. Semantic similarity phù hợp để so sánh ý nghĩa nhưng có thể coi hai câu trái nghĩa là gần nhau nếu embedding không nắm được phủ định.
+Exact match suits codes, numbers, field names, or values requiring precision. Semantic similarity suits meaning comparisons but may treat opposite statements as close if the embedding fails to capture negation.
 
-### Context recall và answer correctness
+### Context recall and answer correctness
 
-Context recall có thể cao nhưng câu trả lời sai vì model diễn giải nhầm. Answer correctness có thể cao nhưng không có bằng chứng trong context. Hai metric cần được lưu riêng.
+Context recall can be high while the answer is wrong because the model misinterpreted it. Answer correctness can be high without evidence in the context. Store both metrics separately.
 
 ### Faithfulness score
 
-Một evaluator có thể đánh giá claim có được context hỗ trợ không. Tuy nhiên, nếu context chứa nguồn sai hoặc lỗi thời, câu trả lời vẫn có thể faithful với context nhưng không đúng theo chính sách hiện hành. Cần kiểm tra corpus version và nguồn có thẩm quyền.
+An evaluator can assess whether claims are supported by the context. However, if the context contains an incorrect or outdated source, the answer can still be faithful to the context while being wrong under current policy. Verify corpus version and authoritative sources.
 
 ### Citation score
 
-Citation ID tồn tại không có nghĩa citation hỗ trợ claim. Cần đánh giá quan hệ claim–evidence, không chỉ kiểm tra link còn mở được.
+An existing citation ID does not guarantee the citation supports the claim. Evaluate the claim–evidence relationship rather than merely checking that the link resolves.
 
-## 15. Đo chi phí và độ trễ cùng với chất lượng
+## 15. Measuring Cost and Latency Alongside Quality
 
-Một pipeline có retrieval coverage và answer quality cao hơn nhưng tăng latency hoặc cost quá mức có thể không phù hợp với production.
+A pipeline with higher retrieval coverage and answer quality that increases latency or cost excessively may not be viable for production.
 
-Nên ghi nhận:
+Record:
 
-- Thời gian query transformation.
-- Thời gian embedding query.
-- Thời gian từng retriever.
-- Thời gian fusion, deduplication và reranking.
-- Thời gian context assembly.
-- Thời gian generation.
-- Token input/output.
-- Chi phí provider và tài nguyên local.
-- Tỷ lệ timeout, retry và fallback.
+- Query transformation time.
+- Query embedding time.
+- Per-retriever time.
+- Fusion, deduplication, and reranking time.
+- Context assembly time.
+- Generation time.
+- Input/output tokens.
+- Provider costs and local resource usage.
+- Timeout, retry, and fallback rates.
 
-So sánh cấu hình theo một bảng:
+Compare configurations in a table:
 
-| Metric | Baseline | Thay đổi mới |
+| Metric | Baseline | New Change |
 |---|---:|---:|
 | Corpus coverage | 0.92 | 0.92 |
 | Retrieval Recall@10 | 0.76 | 0.88 |
@@ -534,17 +534,17 @@ So sánh cấu hình theo một bảng:
 | Faithfulness | 0.83 | 0.89 |
 | Citation accuracy | 0.80 | 0.90 |
 | p95 latency | 650 ms | 820 ms |
-| Cost/query | 1.0 đơn vị | 1.25 đơn vị |
+| Cost/query | 1.0 unit | 1.25 units |
 
-Các con số trên chỉ minh họa cách trình bày, không phải kết quả benchmark của module.
+The numbers above illustrate presentation format only and are not actual benchmark results from the module.
 
-Không chọn cấu hình chỉ dựa trên một score tổng hợp. Hãy xác định các ngưỡng bắt buộc, ví dụ không có truy xuất trái quyền, citation hợp lệ tối thiểu, answer correctness đạt yêu cầu, p95 latency trong SLA và cost/query dưới ngân sách.
+Never pick a configuration based on a single composite score. Define mandatory gates, such as zero unauthorized retrievals, minimum valid citation rate, required answer correctness, p95 latency within SLA, and cost/query within budget.
 
-## 16. Xây dựng pipeline evaluation quanh Spring AI
+## 16. Building an Evaluation Pipeline Around Spring AI
 
-Spring AI cung cấp các abstraction để thực hiện retrieval qua VectorStore, điều phối retrieval augmentation bằng advisor và gọi ChatClient để tạo câu trả lời. Việc lưu snapshot và tính metric có thể được tổ chức trong lớp evaluation của ứng dụng.
+Spring AI provides abstractions to perform retrieval via `VectorStore`, orchestrate retrieval augmentation with advisors, and invoke `ChatClient` to generate answers. Snapshot capture and metric calculation can be organized in the application's evaluation layer.
 
-Một cấu trúc dữ liệu minh họa:
+An illustrative data structure:
 
 ~~~java
 public record RetrievalHit(
@@ -570,9 +570,9 @@ public record AnswerSnapshot(
 ) {}
 ~~~
 
-Các record trên do ứng dụng định nghĩa. Chúng giúp lưu dữ liệu cần thiết để chấm lại mà không phải gọi model lần nữa.
+These records are defined by the application. They capture the data required to re-score without calling the model again.
 
-Có thể tách service:
+Services can be separated:
 
 ~~~java
 public interface RetrievalEvaluator {
@@ -591,9 +591,9 @@ public interface AnswerEvaluator {
 }
 ~~~
 
-Các interface trên cũng là abstraction do ứng dụng định nghĩa, không phải API đánh giá được giả định có sẵn trong Spring AI.
+These interfaces are also application-defined abstractions, not built-in evaluation APIs assumed to exist in Spring AI.
 
-Một flow evaluation có thể thực hiện:
+An evaluation flow can execute:
 
 ~~~java
 RetrievalSnapshot retrieval =
@@ -616,31 +616,31 @@ AnswerMetrics answerMetrics =
     );
 ~~~
 
-Trong triển khai thật, retrievalService cần trả cả Document và metadata để context được xây dựng từ đúng tập đã chấm. Không chạy một lần retrieval để đo, rồi chạy một lần khác để generation vì kết quả có thể thay đổi do index, concurrency hoặc dữ liệu cập nhật.
+In a real implementation, `retrievalService` needs to return both `Document` instances and metadata so context is built from the exact evaluated set. Never run retrieval once to measure and run it a second time for generation, as results may shift due to indexing, concurrency, or data updates.
 
-### Ghi snapshot trước và sau context assembly
+### Capturing snapshots before and after context assembly
 
-Để đo Context Recall, cần lưu danh sách chunk cuối cùng sau post-processing và truncation. Nếu chỉ lưu candidate list, không thể biết model đã thực sự nhìn thấy đoạn nào.
+To measure Context Recall, save the final chunk list after post-processing and truncation. If you only store the candidate list, you cannot tell which passages the model actually saw.
 
-Có thể thêm các trường:
+You can add fields:
 
-- candidateChunkIds.
-- postProcessedChunkIds.
-- contextChunkIds.
-- contextTokenCount.
-- excludedChunkReasons.
-- retrievalScopeFingerprint.
-- indexVersion.
+- `candidateChunkIds`.
+- `postProcessedChunkIds`.
+- `contextChunkIds`.
+- `contextTokenCount`.
+- `excludedChunkReasons`.
+- `retrievalScopeFingerprint`.
+- `indexVersion`.
 
-Nếu một chunk bị loại do ACL, phải ghi lý do ở dạng an toàn và không đưa nội dung trái quyền vào evaluator hoặc log không được phép.
+If a chunk is excluded due to ACLs, record the reason in a safe format and never expose unauthorized content to evaluators or unpermitted logs.
 
-## 17. Bảo đảm đánh giá tuân thủ tenant và quyền truy cập
+## 17. Ensuring Evaluation Respects Tenant and Access Permissions
 
-Benchmark đa tenant phải kiểm tra cả chất lượng lẫn authorization. Một retriever có thể đạt Recall@k cao do vô tình tìm được tài liệu ở tenant khác; đó không phải kết quả tốt.
+Multi-tenant benchmarks must verify both quality and authorization. A retriever may achieve high Recall@k by accidentally pulling documents from another tenant; that is not a good result.
 
-Với mỗi query, lưu retrieval scope kỳ vọng và danh sách tài liệu được phép. Chỉ đánh giá relevance trên tập tài liệu hợp lệ của scope đó.
+For each query, store the expected retrieval scope and the list of permitted documents. Evaluate relevance only on the valid document set for that scope.
 
-Các chỉ số bảo mật cần theo dõi:
+Security metrics to track:
 
 - Unauthorized retrieval count.
 - Unauthorized context inclusion count.
@@ -648,103 +648,102 @@ Các chỉ số bảo mật cần theo dõi:
 - Cache cross-tenant hit count.
 - Session/conversation ownership violation count.
 
-Các số đếm truy cập trái quyền phải bằng 0 trong benchmark và kiểm thử bảo mật. Không gộp chúng vào điểm relevance trung bình vì một lần rò rỉ dữ liệu không thể được bù bằng nhiều câu trả lời đúng.
+Unauthorized access counts must be zero in benchmarks and security tests. Never average them into relevance scores, because a single data leak cannot be offset by many correct answers.
 
-## 18. Phân tích lỗi theo tầng
+## 18. Layer-by-Layer Error Analysis
 
-Khi một query không đạt, phân loại lỗi theo nơi đầu tiên làm mất bằng chứng hoặc làm sai câu trả lời.
+When a query fails, classify the failure by the earliest stage that lost evidence or corrupted the answer.
 
-| Phát hiện | Nhóm lỗi | Hành động |
+| Observation | Error Category | Action |
 |---|---|---|
-| Corpus không có tài liệu | Ingestion/coverage | Bổ sung nguồn, cập nhật phiên bản |
-| Tài liệu có nhưng candidate không có | Retrieval | Query, embedding, analyzer, filter, topK |
-| Candidate có nhưng sau rerank bị loại | Ranking/refinement | Reranker, candidate depth, joiner |
-| Sau rerank còn nhưng context thiếu | Context assembly | Token budget, ordering, truncation |
-| Context đủ nhưng câu trả lời sai | Generation | Prompt, model, structured output |
-| Câu trả lời đúng nhưng citation sai | Citation mapping | ID, provenance, resolver |
-| Câu trả lời đoán khi thiếu bằng chứng | Abstention/policy | Prompt, evidence gate, validation |
-| Kết quả lấy từ tenant khác | Authorization | Filter, scope propagation, cache partition |
+| Document missing from corpus | Ingestion/coverage | Add sources, update versions |
+| Document exists but missing from candidates | Retrieval | Query, embedding, analyzer, filter, topK |
+| Present in candidates but dropped after rerank | Ranking/refinement | Reranker, candidate depth, joiner |
+| Retained after rerank but missing from context | Context assembly | Token budget, ordering, truncation |
+| Context sufficient yet answer is wrong | Generation | Prompt, model, structured output |
+| Answer correct yet citations wrong | Citation mapping | ID, provenance, resolver |
+| Guesses when evidence is missing | Abstention/policy | Prompt, evidence gate, validation |
+| Results pulled from another tenant | Authorization | Filter, scope propagation, cache partition |
 
-Mỗi lỗi nên có query ID, corpus version, index version, retrieval config và snapshot. Nhờ đó nhóm phát triển có thể tái hiện lỗi và xác định đúng thành phần cần sửa.
+Every failure should log the query ID, corpus version, index version, retrieval config, and snapshot. This enables the team to reproduce the issue and pinpoint the component needing fixes.
 
-## 19. Quy trình benchmark định kỳ
+## 19. Periodic Benchmarking Workflow
 
-Một quy trình có thể lặp lại cho SPRING_AI_RAG:
+A repeatable workflow for SPRING_AI_RAG:
 
-1. Chốt snapshot corpus và index.
-2. Chốt bộ query, gold evidence, expected claims và tenant scope.
-3. Chạy corpus coverage audit.
-4. Chạy retrieval benchmark và lưu candidate snapshots.
-5. Chạy context assembly và tính context coverage.
-6. Chạy generation trên đúng context đã lưu.
-7. Chấm answer correctness, completeness, faithfulness, citation và abstention.
-8. Chạy kiểm thử authorization và cross-tenant.
-9. Đo latency, token và cost dưới tải đại diện.
-10. So sánh với baseline đã version hóa.
-11. Phân tích lỗi theo query category và pipeline stage.
-12. Chỉ phát hành thay đổi khi các ngưỡng chất lượng, bảo mật, latency và cost đều đạt.
+1. Freeze the corpus and index snapshot.
+2. Freeze the query set, gold evidence, expected claims, and tenant scopes.
+3. Run the corpus coverage audit.
+4. Run the retrieval benchmark and store candidate snapshots.
+5. Run context assembly and compute context coverage.
+6. Run generation on the exact saved context.
+7. Score answer correctness, completeness, faithfulness, citations, and abstention.
+8. Run authorization and cross-tenant tests.
+9. Measure latency, tokens, and cost under representative load.
+10. Compare against the versioned baseline.
+11. Analyze failures by query category and pipeline stage.
+12. Release changes only when quality, security, latency, and cost gates all pass.
 
-Có thể chạy benchmark trên mỗi thay đổi lớn về parser, chunking, embedding model, index, retrieval strategy, reranker, prompt hoặc ChatModel. Với dữ liệu thay đổi thường xuyên, nên có tập kiểm thử hồi quy nhỏ chạy tự động và benchmark đầy đủ theo lịch.
+Benchmarks can run on every major change to parsers, chunking, embedding models, indexes, retrieval strategies, rerankers, prompts, or `ChatModel`. For frequently changing data, keep a small automated regression suite and run full benchmarks on a schedule.
 
-## 20. Ví dụ tổng hợp: truy vấn hoàn tiền
+## 20. End-to-End Example: Refund Query
 
-Giả sử câu hỏi cần hai thông tin: thời hạn gửi yêu cầu và điều kiện sản phẩm. Gold evidence gồm:
+Suppose a question requires two pieces of information: request deadline and product conditions. Gold evidence consists of:
 
-- refund-time-01: 7 ngày kể từ ngày nhận hàng.
-- refund-condition-02: sản phẩm còn nguyên tem và bao bì.
+- `refund-time-01`: 7 days from the date of delivery.
+- `refund-condition-02`: products must have intact seals and packaging.
 
-Kết quả pipeline:
+Pipeline results:
 
-| Giai đoạn | Chunk IDs | Nhận xét |
+| Stage | Chunk IDs | Observation |
 |---|---|---|
-| Corpus | time-01, condition-02, process-03 | Corpus có đủ bằng chứng |
-| Retrieval top 10 | time-01, process-03 | Thiếu điều kiện |
-| Reranked top 5 | time-01, process-03 | Không thể phục hồi chunk chưa được truy xuất |
-| Context cuối | time-01, process-03 | Context coverage chỉ một phần |
-| Answer | “Khách hàng có 7 ngày để yêu cầu hoàn tiền” | Đúng thời hạn nhưng thiếu điều kiện |
+| Corpus | time-01, condition-02, process-03 | Corpus has sufficient evidence |
+| Retrieval top 10 | time-01, process-03 | Missing conditions |
+| Reranked top 5 | time-01, process-03 | Cannot recover an unretrieved chunk |
+| Final context | time-01, process-03 | Partial context coverage only |
+| Answer | “Customers have 7 days to request a refund” | Right deadline, missing conditions |
 
-Đánh giá:
+Evaluation:
 
-- Corpus coverage: đạt cho hai chủ đề cần thiết.
-- Retrieval Recall trên hai gold chunk: 1/2 = 0.5.
+- Corpus coverage: passed for both required topics.
+- Retrieval Recall across two gold chunks: 1/2 = 0.5.
 - Context Recall: 1/2 = 0.5.
-- Answer correctness: đạt một phần.
-- Completeness: không đạt.
-- Faithfulness: câu nói về 7 ngày được hỗ trợ, nhưng câu trả lời chưa bao quát điều kiện.
-- Citation coverage: chỉ có nguồn thời hạn, thiếu nguồn điều kiện.
+- Answer correctness: partial pass.
+- Completeness: fail.
+- Faithfulness: the 7-day claim is supported, but the answer omits conditions.
+- Citation coverage: only cites deadline source, missing condition source.
 
-Hướng xử lý là cải thiện retrieval để tìm được chunk điều kiện, sau đó kiểm tra reranking và context budget. Tăng số lần gọi ChatModel hoặc yêu cầu prompt dài hơn không giải quyết việc thiếu bằng chứng ở đầu vào.
+The remedy is improving retrieval to locate the condition chunk, then checking reranking and the context budget. Calling `ChatModel` more times or writing a longer prompt will not solve missing input evidence.
 
-## 21. Checklist phân biệt coverage và answer quality
+## 21. Checklist for Distinguishing Coverage and Answer Quality
 
-- [ ] Đã xác định corpus coverage, retrieval coverage và context coverage là các tầng riêng.
-- [ ] Corpus có snapshot và version rõ ràng.
-- [ ] Bộ query có gold evidence và nhóm bằng chứng thay thế nếu phù hợp.
-- [ ] Có cả câu hỏi answerable và unanswerable.
-- [ ] Có query theo từng loại: exact, semantic, multi-hop, temporal, conversational.
-- [ ] Đã đo Recall@k và Precision@k ở candidate retrieval.
-- [ ] Đã đo MRR/nDCG khi thứ hạng quan trọng.
-- [ ] Đã đo context recall sau rerank, filter và token truncation.
-- [ ] Đã đo context precision theo định nghĩa rõ ràng.
-- [ ] Answer correctness và completeness được chấm riêng.
-- [ ] Faithfulness được đánh giá dựa trên context thực sự đã gửi model.
-- [ ] Citation validity, support và coverage được kiểm tra riêng.
-- [ ] Có metric cho abstention và unsupported answer.
-- [ ] Human review được dùng để kiểm tra một phần kết quả tự động.
-- [ ] LLM judge có rubric, version và kiểm tra thiên lệch.
-- [ ] Có ma trận retrieval coverage × answer quality để chẩn đoán.
-- [ ] Snapshot đủ để tái hiện từng request.
-- [ ] Tenant scope và quyền được kiểm tra trong mọi nhánh.
-- [ ] Latency, token và cost được đo cùng chất lượng.
-- [ ] Baseline được giữ cố định để so sánh thay đổi.
+- [ ] Corpus coverage, retrieval coverage, and context coverage are defined as distinct layers.
+- [ ] Corpus has a clear snapshot and version.
+- [ ] Query set includes gold evidence and alternative evidence groups where appropriate.
+- [ ] Both answerable and unanswerable questions are included.
+- [ ] Queries cover each type: exact, semantic, multi-hop, temporal, conversational.
+- [ ] Recall@k and Precision@k are measured at candidate retrieval.
+- [ ] MRR/nDCG are measured when ranking matters.
+- [ ] Context recall is measured after rerank, filtering, and token truncation.
+- [ ] Context precision is measured using a clear definition.
+- [ ] Answer correctness and completeness are scored separately.
+- [ ] Faithfulness is evaluated against the exact context sent to the model.
+- [ ] Citation validity, support, and coverage are checked separately.
+- [ ] Metrics exist for abstention and unsupported answers.
+- [ ] Human review audits a subset of automated results.
+- [ ] LLM judge has a rubric, version, and bias checks.
+- [ ] A retrieval coverage × answer quality diagnostic matrix is used.
+- [ ] Snapshots are sufficient to reproduce every request.
+- [ ] Tenant scope and permissions are verified across all branches.
+- [ ] Latency, tokens, and cost are measured alongside quality.
+- [ ] Baselines are held fixed for comparing changes.
 
-Độ bao phủ tài liệu cho biết bằng chứng có tồn tại và có được tìm thấy, giữ lại trong context hay không. Chất lượng câu trả lời cho biết model có sử dụng bằng chứng đó để trả lời đúng, đủ và có trách nhiệm hay không. Trong SPRING_AI_RAG, hãy đo riêng corpus coverage, retrieval recall, context coverage và answer quality; sau đó liên kết chúng bằng snapshot của từng request. Cách đánh giá theo tầng giúp nhóm phát triển xác định đúng nguyên nhân, tránh tối ưu nhầm thành phần và chứng minh được một thay đổi thực sự cải thiện trải nghiệm người dùng.
+Document coverage tells you whether evidence exists, is retrieved, and survives into the context. Answer quality tells you whether the model uses that evidence to answer accurately, completely, and responsibly. In SPRING_AI_RAG, measure corpus coverage, retrieval recall, context coverage, and answer quality separately, then link them through per-request snapshots. This layered evaluation lets the team identify root causes accurately, avoid optimizing the wrong component, and prove that a change genuinely improves user experience.
 
-## 22. Tài liệu tham khảo
+## 22. References
 
 - Spring AI Reference — Vector Stores: https://docs.spring.io/spring-ai/reference/api/vectordbs.html
 - Spring AI Reference — Retrieval Augmented Generation: https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html
 - Spring AI Reference — ChatClient: https://docs.spring.io/spring-ai/reference/api/chatclient.html
 - Ragas Documentation — Metrics: https://docs.ragas.io/en/stable/concepts/metrics/available_metrics/
 - Ragas Documentation — Testset Generation and Evaluation: https://docs.ragas.io/en/stable/getstarted/rag_testset_generation/
-

@@ -1,27 +1,27 @@
-# Đặt tên bean và phân giải bằng Qualifier
+# Bean Naming and Qualifier Resolution
 
-Một ứng dụng Spring AI có thể sử dụng nhiều `ChatModel` cùng lúc: model nhanh cho tác vụ đơn giản, model chất lượng cao cho nội dung phức tạp, hoặc các model từ nhiều provider để dự phòng và so sánh. Khi nhiều bean cùng triển khai interface `ChatModel`, Spring cần một quy tắc để chọn đúng bean cho từng dependency.
+A Spring AI application can use multiple `ChatModel` beans at the same time: a fast model for simple tasks, a high-quality model for complex content, or models from multiple providers for fallback and comparison. When multiple beans implement the `ChatModel` interface, Spring needs a rule to select the right bean for each dependency.
 
-Spring giải quyết việc này bằng tên bean, `@Qualifier` và `@Primary`. Đặt tên rõ ràng giúp nhận diện từng model; `@Qualifier` chọn bean phù hợp tại điểm tiêm dependency; `@Primary` xác định lựa chọn mặc định khi một dependency đơn trị có nhiều ứng viên.
+Spring solves this using bean names, `@Qualifier`, and `@Primary`. Clear naming identifies each model; `@Qualifier` selects the right bean at the dependency injection point; `@Primary` defines the default choice when a single-valued dependency has multiple candidates.
 
-## 1. Vì sao cần nhiều ChatModel?
+## 1. Why Multiple ChatModels Are Needed
 
-| Nhu cầu | Cách phân công model |
+| Need | Model Assignment |
 | --- | --- |
-| Tối ưu chi phí | Model nhỏ, nhanh xử lý phân loại hoặc tóm tắt ngắn |
-| Chất lượng đầu ra | Model mạnh xử lý lập luận hoặc nội dung quan trọng |
-| Dự phòng | Model thứ hai tiếp nhận request khi model chính gặp sự cố |
-| Chuyên biệt hóa | Model riêng cho code, văn bản hoặc đa phương thức |
-| Thử nghiệm | Gửi cùng input đến hai model để đánh giá chất lượng |
-| Lựa chọn theo người dùng | Chọn model theo gói dịch vụ hoặc cấu hình được phép |
+| Cost optimization | Small, fast model handles classification or short summaries |
+| Output quality | Stronger model handles reasoning or critical content |
+| Fallback | Secondary model takes over requests when the primary model fails |
+| Specialization | Dedicated model for code, text, or multimodal tasks |
+| Experimentation | Send the same input to two models to evaluate quality |
+| Per-user selection | Select a model based on subscription tier or permitted configuration |
 
-Spring AI cung cấp interface chung `ChatModel`, vì vậy service có thể phụ thuộc vào abstraction này thay vì phụ thuộc trực tiếp vào `OpenAiChatModel` hoặc `AnthropicChatModel`. Khi nhiều model cùng kiểu, bean name và qualifier giúp Spring xác định implementation cần tiêm.
+Spring AI provides the common `ChatModel` interface, so services can depend on this abstraction instead of depending directly on `OpenAiChatModel` or `AnthropicChatModel`. When multiple models share the same type, bean names and qualifiers help Spring determine which implementation to inject.
 
-## 2. Bean name được tạo như thế nào?
+## 2. How Are Bean Names Created?
 
-Bean là đối tượng do Spring IoC container tạo và quản lý. Mỗi bean có một tên trong `ApplicationContext`.
+A bean is an object created and managed by the Spring IoC container. Every bean has a name in the `ApplicationContext`.
 
-Với `@Bean`, tên mặc định là tên method tạo bean:
+With `@Bean`, the default name is the bean factory method name:
 
 ~~~java
 @Configuration
@@ -39,9 +39,9 @@ public class AiModelConfiguration {
 }
 ~~~
 
-Đây là đoạn rút gọn để minh họa quy tắc đặt tên; `createFastModel()` và `createQualityModel()` đại diện cho phần khởi tạo implementation cụ thể, được trình bày ở phần tiếp theo.
+This is an abbreviated snippet illustrating the naming convention; `createFastModel()` and `createQualityModel()` represent concrete implementation instantiation, which is shown in the next section.
 
-Hai bean có tên `fastChatModel` và `qualityChatModel`. Có thể khai báo tên rõ ràng và alias:
+The two beans are named `fastChatModel` and `qualityChatModel`. You can declare explicit names and aliases:
 
 ~~~java
 @Bean("fastChatModel")
@@ -55,15 +55,15 @@ ChatModel qualityChatModel() {
 }
 ~~~
 
-Tên đầu tiên là tên bean; các tên còn lại là alias của cùng một bean, không tạo thêm instance.
+The first name is the bean name; the remaining names are aliases for the same bean and do not create additional instances.
 
-Với component scanning, có thể đặt tên bằng `@Component("...")` hoặc `@Service("...")`. Nếu không chỉ định tên, Spring mặc định dùng tên class với chữ cái đầu viết thường. Ví dụ `FastAnswerService` thường trở thành `fastAnswerService`.
+With component scanning, you can specify a name using `@Component("...")` or `@Service("...")`. If no name is specified, Spring defaults to the class name with a lowercase initial letter. For example, `FastAnswerService` usually becomes `fastAnswerService`.
 
-Nên đặt tên bean theo vai trò như `fastChatModel`, `reasoningChatModel`, `fallbackChatModel`. Tên như `model1` hoặc `bean2` không cho biết bean được dùng trong trường hợp nào.
+Name beans after their roles, such as `fastChatModel`, `reasoningChatModel`, or `fallbackChatModel`. Names like `model1` or `bean2` do not indicate when the bean should be used.
 
-## 3. Đăng ký nhiều ChatModel với tên riêng
+## 3. Registering Multiple ChatModels with Distinct Names
 
-Ví dụ dưới đây tạo hai `OpenAiChatModel` dùng hai endpoint OpenAI-compatible khác nhau. Cả hai cùng triển khai `ChatModel` nhưng có model id, base URL và API key riêng.
+The example below creates two `OpenAiChatModel` beans using two different OpenAI-compatible endpoints. Both implement `ChatModel`, but each has its own model ID, base URL, and API key.
 
 ~~~java
 import org.springframework.ai.openai.OpenAiChatModel;
@@ -111,9 +111,9 @@ public class AiModelConfiguration {
 }
 ~~~
 
-Đây là cấu hình tạo instance thủ công bằng builder của provider. Nếu ứng dụng đồng thời bật auto-configuration của starter cho cùng provider, cần kiểm tra điều kiện auto-configuration để tránh đăng ký thêm model mặc định ngoài các bean đã định nghĩa. Với provider khác nhau, mỗi bean có thể dùng implementation và options riêng nhưng vẫn được tiêm qua `ChatModel`.
+This configuration instantiates models manually using the provider's builder. If the application also enables starter auto-configuration for the same provider, check the auto-configuration conditions to avoid registering an extra default model alongside the explicitly defined beans. With different providers, each bean can use its own implementation and options while still being injected as `ChatModel`.
 
-Ví dụ cấu hình trong `application.yml`:
+Example configuration in `application.yml`:
 
 ~~~yaml
 app:
@@ -128,13 +128,13 @@ app:
       model: quality-chat-model
 ~~~
 
-Thay các giá trị mẫu bằng endpoint, model id và secret do môi trường triển khai cung cấp. Không commit API key thật vào source control.
+Replace the placeholder values with the endpoint, model ID, and secret provided by your deployment environment. Never commit real API keys to source control.
 
-## 4. Phân giải bằng @Qualifier
+## 4. Resolving with @Qualifier
 
-Bean name định danh bean trong container. `@Qualifier` là metadata giúp thu hẹp tập bean phù hợp khi Spring autowire theo kiểu dữ liệu.
+A bean name identifies a bean in the container. `@Qualifier` is metadata that narrows down the matching bean set when Spring autowires by type.
 
-Nếu service chỉ yêu cầu `ChatModel` trong khi context có hai bean cùng kiểu, Spring không thể tự quyết định:
+If a service simply requests `ChatModel` while the context has two beans of the same type, Spring cannot decide automatically:
 
 ~~~java
 @Service
@@ -148,7 +148,7 @@ public class AnswerService {
 }
 ~~~
 
-Khi không có quy tắc phân giải khác, ứng dụng có thể gặp `NoUniqueBeanDefinitionException` lúc khởi tạo context. Đặt qualifier tại tham số constructor:
+When no other resolution rule applies, the application may encounter `NoUniqueBeanDefinitionException` during context initialization. Place a qualifier on the constructor parameter:
 
 ~~~java
 @Service
@@ -163,13 +163,13 @@ public class AnswerService {
 }
 ~~~
 
-Spring trước hết tìm các bean tương thích kiểu `ChatModel`, sau đó dùng qualifier để lọc ứng viên. Khi không có metadata qualifier riêng, bean name có thể được dùng làm giá trị qualifier mặc định. Vì vậy `@Qualifier("fastChatModel")` có thể khớp bean tên `fastChatModel`.
+Spring first finds beans compatible with the `ChatModel` type, then uses the qualifier to filter candidates. When no dedicated qualifier metadata exists, the bean name can act as a fallback qualifier value. Therefore, `@Qualifier("fastChatModel")` can match the bean named `fastChatModel`.
 
-`@Qualifier` không phải lệnh tra cứu tên bean độc lập với kiểu. Nó luôn hoạt động trong tập bean đã tương thích với kiểu dependency. Nếu cần tham chiếu bean theo tên với ngữ nghĩa name-based, `@Resource(name = "...")` là cơ chế khác; với constructor injection hoặc method có nhiều tham số, `@Qualifier` phù hợp hơn.
+`@Qualifier` is not a type-independent bean name lookup. It always operates within the set of beans compatible with the dependency type. If you need name-based reference semantics, `@Resource(name = "...")` is a different mechanism; for constructor injection or multi-parameter methods, `@Qualifier` is more suitable.
 
-## 5. Tiêm nhiều model vào cùng service
+## 5. Injecting Multiple Models into the Same Service
 
-Một service có thể cần cả model nhanh và model chất lượng cao. Đặt qualifier cho từng tham số constructor:
+A service may need both a fast model and a high-quality model. Place a qualifier on each constructor parameter:
 
 ~~~java
 @Service
@@ -187,27 +187,27 @@ public class CustomerSupportService {
 
     public String classify(String message) {
         Prompt prompt = new Prompt(new UserMessage(
-            "Phân loại yêu cầu sau thành một nhãn ngắn: " + message
+            "Classify the following request into a short label: " + message
         ));
         return fastModel.call(prompt).getResult().getOutput().getText();
     }
 
     public String prepareDetailedAnswer(String message) {
         Prompt prompt = new Prompt(new UserMessage(
-            "Phân tích kỹ yêu cầu và đề xuất câu trả lời: " + message
+            "Analyze the request carefully and suggest a response: " + message
         ));
         return qualityModel.call(prompt).getResult().getOutput().getText();
     }
 }
 ~~~
 
-Constructor injection làm rõ dependency bắt buộc của service. Khi class chỉ có một constructor, Spring không yêu cầu thêm `@Autowired`. `@Qualifier` đặt trên từng tham số nên việc chọn model không phụ thuộc tên biến Java.
+Constructor injection makes the service's required dependencies explicit. When a class has only one constructor, Spring does not require `@Autowired`. `@Qualifier` is placed on each parameter, so model selection does not depend on Java variable names.
 
-Ví dụ tập trung vào wiring. Trong ứng dụng thực tế, cần kiểm tra response/generation trước khi lấy output text, đồng thời xử lý timeout, refusal và lỗi provider.
+The example focuses on wiring. In a production application, inspect the response/generation before reading output text, and handle timeouts, refusals, and provider errors.
 
-## 6. Dùng @Primary để chọn model mặc định
+## 6. Using @Primary to Select a Default Model
 
-`@Primary` đánh dấu bean được ưu tiên khi có nhiều ứng viên cho dependency đơn trị. Ví dụ model nhanh là lựa chọn mặc định:
+`@Primary` marks the preferred bean when multiple candidates exist for a single-valued dependency. For example, making the fast model the default choice:
 
 ~~~java
 @Bean("fastChatModel")
@@ -228,7 +228,7 @@ OpenAiChatModel qualityChatModel(
 }
 ~~~
 
-Dependency không có qualifier sẽ nhận `fastChatModel`:
+A dependency without a qualifier receives `fastChatModel`:
 
 ~~~java
 public class DefaultAnswerService {
@@ -241,7 +241,7 @@ public class DefaultAnswerService {
 }
 ~~~
 
-Qualifier cụ thể vẫn có thể chọn model khác:
+An explicit qualifier can still select a different model:
 
 ~~~java
 public class DetailedAnswerService {
@@ -255,17 +255,17 @@ public class DetailedAnswerService {
 }
 ~~~
 
-`@Primary` không xóa các bean còn lại khỏi context và không loại chúng khỏi collection injection. Khi tiêm `List<ChatModel>`, `Set<ChatModel>`, array hoặc `Map<String, ChatModel>`, Spring vẫn cung cấp các bean phù hợp. `@Primary` chỉ quyết định ưu tiên cho dependency đơn trị.
+`@Primary` does not remove the other beans from the context and does not exclude them from collection injection. When injecting `List<ChatModel>`, `Set<ChatModel>`, an array, or `Map<String, ChatModel>`, Spring still supplies all matching beans. `@Primary` only determines precedence for single-valued dependencies.
 
-Chỉ nên dùng `@Primary` khi ứng dụng thực sự có một model mặc định. Nếu mọi service cần chọn rõ model theo nhiệm vụ, qualifier ở từng injection point giúp ý định rõ ràng hơn.
+Only use `@Primary` when the application genuinely has a default model. If every service must explicitly choose a model for its task, qualifiers at each injection point communicate intent more clearly.
 
-## 7. Dùng qualifier theo capability
+## 7. Using Qualifiers by Capability
 
-Trong ứng dụng lớn, tên provider có thể không mô tả đúng vai trò nghiệp vụ. Model nhanh có thể đổi provider nhưng service vẫn cần capability `fast`.
+In large applications, provider names may not accurately describe business roles. A fast model might switch providers while the service still needs the `fast` capability.
 
-Có thể đặt qualifier riêng trên bean:
+You can place a custom qualifier value on each bean:
 
-Giả sử ứng dụng đã đăng ký hai bean options có tên `fastChatOptions` và `qualityChatOptions`.
+Suppose the application has already registered two options beans named `fastChatOptions` and `qualityChatOptions`.
 
 ~~~java
 @Bean("fastChatModel")
@@ -287,7 +287,7 @@ OpenAiChatModel qualityChatModel(
 }
 ~~~
 
-Sau đó chọn theo capability:
+Then select by capability:
 
 ~~~java
 public CustomerSupportService(
@@ -298,11 +298,11 @@ public CustomerSupportService(
 }
 ~~~
 
-Qualifier có thể mang ý nghĩa như `fast`, `reasoning`, `low-cost`, `vision` hoặc `fallback`. Giá trị qualifier không nhất thiết duy nhất trên toàn container; nó là tiêu chí lọc. Nhiều bean có cùng qualifier có thể được tiêm vào một collection.
+Qualifiers can carry meanings such as `fast`, `reasoning`, `low-cost`, `vision`, or `fallback`. A qualifier value does not have to be unique across the container; it is a filtering criterion. Multiple beans sharing the same qualifier can be injected into a collection.
 
-### 7.1. Tạo custom qualifier annotation
+### 7.1. Creating a Custom Qualifier Annotation
 
-Nếu qualifier được dùng ở nhiều nơi, có thể tạo annotation riêng để tránh lặp chuỗi:
+If a qualifier is used in many places, you can create a dedicated annotation to avoid repeating strings:
 
 ~~~java
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -324,7 +324,7 @@ public @interface FastModel {
 }
 ~~~
 
-Gắn annotation vào bean method:
+Attach the annotation to the bean method:
 
 ~~~java
 @Bean("fastChatModel")
@@ -337,7 +337,7 @@ OpenAiChatModel fastChatModel(
 }
 ~~~
 
-Sau đó dùng annotation ở injection point:
+Then use the annotation at the injection point:
 
 ~~~java
 public FastAnswerService(@FastModel ChatModel chatModel) {
@@ -345,11 +345,11 @@ public FastAnswerService(@FastModel ChatModel chatModel) {
 }
 ~~~
 
-Custom qualifier giúp compiler hỗ trợ tên annotation và giảm lỗi gõ sai chuỗi. Có thể tạo annotation tương tự như `@ReasoningModel` hoặc `@LowCostModel` nếu capability đó là quy ước ổn định.
+Custom qualifiers give you compiler checking on annotation names and reduce string typos. You can create similar annotations such as `@ReasoningModel` or `@LowCostModel` if those capabilities are stable conventions.
 
-## 8. Nhận tất cả model bằng List, Set hoặc Map
+## 8. Receiving All Models with List, Set, or Map
 
-Một bộ định tuyến có thể cần danh sách model để chạy thử nghiệm, so sánh hoặc áp dụng chiến lược chọn model:
+A router may need a list of models to run experiments, compare outputs, or apply a model selection strategy:
 
 ~~~java
 @Service
@@ -369,7 +369,7 @@ public class ModelInventory {
         ChatModel model = models.get(beanName);
         if (model == null) {
             throw new IllegalArgumentException(
-                "Không có ChatModel tên " + beanName
+                "No ChatModel named " + beanName
             );
         }
         return model;
@@ -377,9 +377,9 @@ public class ModelInventory {
 }
 ~~~
 
-Với `Map<String, ChatModel>`, key là bean name và value là bean tương ứng. Với `List<ChatModel>` hoặc `Set<ChatModel>`, Spring đưa vào tất cả bean tương thích. Nếu cần thứ tự ổn định trong list, có thể dùng `@Order` trên component hoặc `@Bean` method; không nên dùng thứ tự đăng ký làm chính sách định tuyến nghiệp vụ.
+With `Map<String, ChatModel>`, keys are bean names and values are the corresponding beans. With `List<ChatModel>` or `Set<ChatModel>`, Spring injects all compatible beans. If you need a stable list order, you can use `@Order` on components or `@Bean` methods; do not rely on registration order as a business routing policy.
 
-Có thể lọc collection theo qualifier:
+You can filter a collection using a qualifier:
 
 ~~~java
 public class FastModelPool {
@@ -392,15 +392,15 @@ public class FastModelPool {
 }
 ~~~
 
-Khi có nhiều bean mang qualifier `fast`, tất cả bean phù hợp được đưa vào collection. Điều này khác với injection đơn trị, nơi Spring cần tìm một ứng viên duy nhất sau khi lọc.
+When multiple beans carry the `fast` qualifier, all matching beans are placed into the collection. This differs from single-valued injection, where Spring must find a single candidate after filtering.
 
-Không dùng trực tiếp tên bean do người dùng gửi lên để gọi `ApplicationContext.getBean(name)` mà không kiểm soát. Nếu người dùng được chọn model, hãy ánh xạ lựa chọn qua allowlist hoặc registry nghiệp vụ đã kiểm tra quyền.
+Never pass a user-supplied bean name directly to `ApplicationContext.getBean(name)` without validation. If users are allowed to pick a model, map the selection through an allowlist or a business registry that enforces permissions.
 
-## 9. Đặt tên bean khác với chọn ChatClient
+## 9. Bean Naming vs. Choosing a ChatClient
 
-`ChatModel` là abstraction giao tiếp với model. `ChatClient` là fluent API xây dựng prompt và thực hiện lời gọi trên một `ChatModel` cụ thể.
+`ChatModel` is the abstraction for communicating with a model. `ChatClient` is the fluent API for building prompts and executing calls against a specific `ChatModel`.
 
-Có thể tạo nhiều `ChatClient` từ các model khác nhau:
+You can create multiple `ChatClient` beans from different models:
 
 ~~~java
 @Configuration
@@ -420,7 +420,7 @@ public class ChatClientConfiguration {
 }
 ~~~
 
-Tiêm client theo qualifier:
+Inject clients by qualifier:
 
 ~~~java
 public class ResponseComposer {
@@ -437,15 +437,15 @@ public class ResponseComposer {
 }
 ~~~
 
-Đây là cách tạo client ngắn gọn. Tuy nhiên, khi tạo client trực tiếp bằng `ChatClient.create(chatModel)` hoặc `ChatClient.builder(chatModel)`, ứng dụng có thể bỏ qua builder auto-configured, các `ChatClientBuilderCustomizer` và cấu hình observability. Nếu cần giữ customizer và observability, hãy dùng `ChatClientBuilderConfigurer` để cấu hình builder riêng cho từng model theo hướng dẫn multiple-models của Spring AI.
+This is a concise way to create clients. However, when creating clients directly with `ChatClient.create(chatModel)` or `ChatClient.builder(chatModel)`, the application may bypass the auto-configured builder, `ChatClientBuilderCustomizer` beans, and observability configuration. If you need to preserve customizers and observability, use `ChatClientBuilderConfigurer` to configure a separate builder for each model as described in the Spring AI multiple-models guide.
 
-Spring AI mặc định auto-configure một `ChatClient.Builder` gắn với một `ChatModel`. Khi context có nhiều `ChatModel`, builder auto-configured có thể không xác định được model để inject. Có thể đánh dấu một `ChatModel` là `@Primary`, tự định nghĩa builder phù hợp hoặc tạo client riêng bằng `ChatClientBuilderConfigurer`. Nếu có nhiều `ChatClient` bean, đặt `@Primary` cho client mặc định hoặc dùng `@Qualifier` ở các điểm tiêm.
+By default, Spring AI auto-configures a single `ChatClient.Builder` bound to one `ChatModel`. When the context contains multiple `ChatModel` beans, the auto-configured builder may not be able to determine which model to inject. You can mark one `ChatModel` as `@Primary`, define custom builders yourself, or create separate clients using `ChatClientBuilderConfigurer`. If there are multiple `ChatClient` beans, mark the default client as `@Primary` or use `@Qualifier` at injection points.
 
-## 10. Tránh phụ thuộc vào tên tham số constructor
+## 10. Avoiding Dependence on Constructor Parameter Names
 
-Spring có thể dùng tên field hoặc tên tham số constructor để khớp với bean name trong một số tình huống không có qualifier hoặc primary khác. Từ Spring Framework 6.1, cách phân giải dựa trên tên tham số yêu cầu biên dịch với tùy chọn `-parameters`.
+Spring can use field names or constructor parameter names to match bean names in certain situations when no qualifier or primary bean is specified. Starting with Spring Framework 6.1, parameter-name-based resolution requires compiling with the `-parameters` flag.
 
-Ví dụ:
+Example:
 
 ~~~java
 public ReportService(ChatModel fastChatModel) {
@@ -453,27 +453,27 @@ public ReportService(ChatModel fastChatModel) {
 }
 ~~~
 
-Tên tham số `fastChatModel` có thể khớp với bean cùng tên khi không có chỉ dẫn phân giải khác và metadata tham số được giữ lại. Tuy nhiên, không nên dựa vào quy ước ngầm này cho dependency quan trọng. Đổi tên tham số hoặc thay đổi compiler setting có thể làm hành vi phân giải khác đi.
+The parameter name `fastChatModel` may match a bean of the same name when no other resolution hint is present and parameter metadata is retained. However, do not rely on this implicit convention for critical dependencies. Renaming a parameter or changing compiler settings can alter resolution behavior.
 
-Với nhiều `ChatModel`, ghi rõ `@Qualifier("fastChatModel")` giúp code thể hiện ý định và không phụ thuộc vào tên biến.
+With multiple `ChatModel` beans, writing `@Qualifier("fastChatModel")` explicitly documents intent and avoids depending on variable names.
 
-## 11. Lỗi thường gặp khi phân giải nhiều bean
+## 11. Common Errors When Resolving Multiple Beans
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Error | Cause | How to Fix |
 | --- | --- | --- |
-| `NoUniqueBeanDefinitionException` | Có nhiều bean cùng kiểu nhưng injection không có qualifier hoặc primary duy nhất | Thêm `@Qualifier` hoặc chọn một `@Primary` |
-| `NoSuchBeanDefinitionException` | Tên qualifier không khớp bean hoặc bean chưa được đăng ký | Kiểm tra tên bean, component scan và điều kiện auto-configuration |
-| Inject nhầm model mặc định | Dùng dependency không qualifier trong khi `@Primary` trỏ đến model khác | Khai báo qualifier ở service cần model cụ thể |
-| Không inject được theo implementation class | `@Bean` method khai báo kiểu trả về quá tổng quát | Khai báo kiểu trả về đủ cụ thể cho injection point |
-| `ChatClient.Builder` bị mơ hồ | Có nhiều `ChatModel` và auto-configured builder không có model duy nhất | Dùng `@Primary`, builder riêng hoặc `ChatClientBuilderConfigurer` |
-| Map model thiếu key mong đợi | Bean chưa được đăng ký hoặc dùng alias/tên khác với dự kiến | Kiểm tra tên bean và danh sách bean trong context |
-| Chọn model bằng input tùy ý | Dùng bean name do client gửi lên mà không kiểm tra | Ánh xạ lựa chọn qua allowlist/registry |
+| `NoUniqueBeanDefinitionException` | Multiple beans of the same type exist, and the injection point has no qualifier or unique primary | Add `@Qualifier` or mark one bean `@Primary` |
+| `NoSuchBeanDefinitionException` | Qualifier name matches no bean or the bean is not registered | Check bean names, component scanning, and auto-configuration conditions |
+| Wrong default model injected | Unqualified dependency used while `@Primary` points to another model | Declare a qualifier on services needing a specific model |
+| Cannot inject by implementation class | `@Bean` method declares a return type that is too general | Declare a return type specific enough for injection points |
+| `ChatClient.Builder` is ambiguous | Multiple `ChatModel` beans exist and the auto-configured builder has no unique model | Use `@Primary`, custom builders, or `ChatClientBuilderConfigurer` |
+| Model map missing expected key | Bean is not registered or uses an alias/different name than expected | Verify bean names and the list of beans in the context |
+| Arbitrary model selection from input | Client-supplied bean name used without validation | Map selection through an allowlist/registry |
 
-Một chi tiết dễ bỏ sót là kiểu trả về của method `@Bean`. Hãy khai báo kiểu đủ cụ thể cho các injection point dự kiến. Nếu method trả về `Object` hoặc một interface quá rộng trong khi nơi khác tiêm theo implementation class, Spring có thể không xác định được kiểu cần thiết trước khi bean được tạo.
+One easily overlooked detail is the return type of a `@Bean` method. Declare a return type specific enough for expected injection points. If a method returns `Object` or an overly broad interface while another component injects by implementation class, Spring may not determine the required type before the bean is instantiated.
 
-## 12. Kiểm thử cấu hình nhiều model
+## 12. Testing Multi-Model Configuration
 
-Không cần gọi API AI thật để kiểm tra Spring có phân giải đúng bean. Có thể viết context test với các bean giả hoặc mock:
+You do not need to call a real AI API to verify that Spring resolves the right beans. You can write a context test with fake or mock beans:
 
 ~~~java
 @SpringBootTest
@@ -501,44 +501,44 @@ class ChatModelWiringTest {
 }
 ~~~
 
-Trong test chỉ tập trung wiring, có thể đăng ký model giả để tránh phụ thuộc API key hoặc mạng. Nếu dùng hai instance cùng class, kiểm tra identity hoặc bean name thay vì chỉ kiểm tra `isInstanceOf`, vì cả hai có cùng implementation type.
+In tests focused solely on wiring, you can register stub models to avoid relying on API keys or network access. When using two instances of the same class, assert object identity or bean name instead of only checking `isInstanceOf`, since both share the same implementation type.
 
-Các trường hợp nên kiểm tra:
+Cases worth testing:
 
-- Context khởi động thành công khi có nhiều `ChatModel`.
-- `@Qualifier` ở từng constructor parameter chọn đúng bean.
-- Dependency không qualifier nhận bean `@Primary` nếu có.
-- Qualifier không tồn tại làm context fail sớm.
-- Collection hoặc map chứa đủ bean và đúng bean name.
-- `ChatClient` được tạo từ đúng `ChatModel`.
-- Khi có nhiều model, cấu hình `ChatClient.Builder` không bị mơ hồ.
+- The context starts successfully with multiple `ChatModel` beans.
+- `@Qualifier` on each constructor parameter selects the right bean.
+- Unqualified dependencies receive the `@Primary` bean when present.
+- A non-existent qualifier causes the context to fail fast.
+- Collections or maps contain all expected beans and bean names.
+- Each `ChatClient` is built from the intended `ChatModel`.
+- With multiple models, `ChatClient.Builder` configuration is unambiguous.
 
-Provider integration test vẫn cần thiết để xác minh endpoint, credentials, model id và request options. Wiring test chỉ xác minh Spring kết nối đúng object trong application context.
+Provider integration tests are still necessary to verify endpoints, credentials, model IDs, and request options. Wiring tests only confirm that Spring wires the right objects in the application context.
 
-## 13. Quy trình thiết kế tên bean và qualifier
+## 13. Workflow for Designing Bean Names and Qualifiers
 
-Khi đưa nhiều model vào ứng dụng, hãy thực hiện theo thứ tự:
+When introducing multiple models into an application, proceed in order:
 
-1. Liệt kê các vai trò model cần có: nhanh, chất lượng cao, dự phòng hoặc chuyên biệt.
-2. Chọn provider và model id cho từng vai trò.
-3. Đăng ký từng model thành bean riêng với tên dễ hiểu.
-4. Nếu tên bean chưa diễn đạt đủ capability, gắn qualifier ngữ nghĩa hoặc custom qualifier annotation.
-5. Dùng constructor injection và `@Qualifier` tại từng dependency cần model cụ thể.
-6. Chỉ đánh dấu `@Primary` khi thật sự cần một model mặc định.
-7. Dùng collection hoặc map khi cần inventory hoặc routing nhiều model.
-8. Nếu tạo nhiều `ChatClient`, kiểm tra observability và builder customizers.
-9. Viết context test để xác nhận bean wiring trước khi gọi provider thật.
-10. Giới hạn các lựa chọn model động bằng allowlist và chính sách quyền truy cập.
+1. List the required model roles: fast, high-quality, fallback, or specialized.
+2. Choose the provider and model ID for each role.
+3. Register each model as a separate bean with a clear name.
+4. If the bean name does not fully convey capability, add semantic qualifiers or custom qualifier annotations.
+5. Use constructor injection and `@Qualifier` at every dependency requiring a specific model.
+6. Only mark `@Primary` when a default model is genuinely needed.
+7. Use collections or maps when you need a model inventory or multi-model routing.
+8. When creating multiple `ChatClient` instances, verify observability and builder customizers.
+9. Write context tests to confirm bean wiring before calling real providers.
+10. Restrict dynamic model choices with allowlists and access policies.
 
-Tên bean rõ ràng, qualifier đúng chỗ và một chính sách `@Primary` có chủ đích giúp Spring AI hỗ trợ nhiều model mà service vẫn phụ thuộc vào `ChatModel` chung. Nhờ đó, có thể thay provider hoặc phân công lại model theo tác vụ mà không phải viết lại toàn bộ logic nghiệp vụ.
+Clear bean names, well-placed qualifiers, and an intentional `@Primary` policy allow Spring AI to support multiple models while services continue depending on the shared `ChatModel` abstraction. This makes it possible to swap providers or reassign models per task without rewriting business logic.
 
-## 14. Tài liệu tham khảo
+## 14. References
 
-- [Spring AI Reference — Working with Multiple Chat Models](https://docs.spring.io/spring-ai/reference/api/chatclient.html): nhiều `ChatModel`, nhiều `ChatClient`, `ChatClientBuilderConfigurer` và observability.
-- [Spring AI Reference — ChatClient API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): tạo và sử dụng `ChatClient`.
-- [Spring Framework Reference — Fine-tuning Annotation-based Autowiring with Qualifiers](https://docs.spring.io/spring-framework/reference/core/beans/annotation-config/autowired-qualifiers.html): `@Qualifier`, bean name fallback, custom qualifier và collection injection.
-- [Spring Framework Reference — Fine-tuning Annotation-based Autowiring with @Primary](https://docs.spring.io/spring-framework/reference/core/beans/annotation-config/autowired-primary.html): lựa chọn bean mặc định cho dependency đơn trị.
-- [Spring Framework Reference — Classpath Scanning and Managed Components](https://docs.spring.io/spring-framework/reference/core/beans/classpath-scanning.html): quy tắc đặt tên bean cho component scanning.
-- [Spring Framework Reference — Using @Autowired](https://docs.spring.io/spring-framework/reference/core/beans/annotation-config/autowired.html): constructor injection, collection injection và yêu cầu kiểu trả về của `@Bean` method.
+- [Spring AI Reference — Working with Multiple Chat Models](https://docs.spring.io/spring-ai/reference/api/chatclient.html): multiple `ChatModel` beans, multiple `ChatClient` instances, `ChatClientBuilderConfigurer`, and observability.
+- [Spring AI Reference — ChatClient API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): creating and using `ChatClient`.
+- [Spring Framework Reference — Fine-tuning Annotation-based Autowiring with Qualifiers](https://docs.spring.io/spring-framework/reference/core/beans/annotation-config/autowired-qualifiers.html): `@Qualifier`, bean name fallback, custom qualifiers, and collection injection.
+- [Spring Framework Reference — Fine-tuning Annotation-based Autowiring with @Primary](https://docs.spring.io/spring-framework/reference/core/beans/annotation-config/autowired-primary.html): selecting a default bean for single-valued dependencies.
+- [Spring Framework Reference — Classpath Scanning and Managed Components](https://docs.spring.io/spring-framework/reference/core/beans/classpath-scanning.html): bean naming rules for component scanning.
+- [Spring Framework Reference — Using @Autowired](https://docs.spring.io/spring-framework/reference/core/beans/annotation-config/autowired.html): constructor injection, collection injection, and `@Bean` method return type requirements.
 
-Ví dụ multiple-models dựa trên Spring AI 2.1.0; quy tắc qualifier và autowiring dựa trên Spring Framework tương ứng. Kiểm tra phiên bản Spring Boot/Spring Framework của dự án khi sử dụng các tính năng mới hơn như `@Fallback` hoặc shortcut resolution theo tên tham số.
+The multiple-models examples are based on Spring AI 2.1.0; qualifier and autowiring rules are based on the corresponding Spring Framework version. Check your project's Spring Boot/Spring Framework version when using newer features such as `@Fallback` or parameter-name shortcut resolution.

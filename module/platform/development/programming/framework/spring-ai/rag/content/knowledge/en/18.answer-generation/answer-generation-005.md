@@ -1,62 +1,62 @@
-# Phân biệt call() với stream() trong luồng RAG
+# Distinguishing call() vs. stream() in a RAG Flow
 
-Trong một ứng dụng Retrieval-Augmented Generation (RAG), chat model nhận câu hỏi cùng các đoạn tài liệu đã truy xuất rồi tạo câu trả lời. Spring AI `ChatClient` cung cấp hai cách lấy kết quả phổ biến: `call()` và `stream()`. `call()` phù hợp khi ứng dụng cần nhận kết quả sau khi model hoàn tất; `stream()` phù hợp khi muốn chuyển các phần nội dung đến người dùng ngay khi chúng được tạo ra.
+In a Retrieval-Augmented Generation (RAG) application, the chat model receives a question along with retrieved document passages and generates an answer. Spring AI `ChatClient` provides two common ways to obtain results: `call()` and `stream()`. `call()` fits when the application needs the result after the model finishes; `stream()` fits when content pieces should be delivered to the user as they are generated.
 
-Hai cách gọi này thay đổi cách ứng dụng nhận phản hồi, nhưng không làm thay đổi mục tiêu của RAG: câu trả lời vẫn phải dựa trên bằng chứng truy xuất, giữ citation, tuân thủ quyền truy cập và được kiểm soát chi phí. Khi dùng streaming, ứng dụng còn phải xử lý các phần trả lời chưa hoàn chỉnh, lỗi giữa luồng, người dùng hủy kết nối và backpressure. Việc một chat model hỗ trợ streaming cũng chưa đủ; các advisor trong pipeline phải hỗ trợ đúng kiểu lời gọi.
+These two invocation modes change how the application receives responses, without changing the goal of RAG: answers must still be grounded in retrieved evidence, preserve citations, enforce access permissions, and control cost. When using streaming, the application must also handle incomplete response fragments, mid-stream errors, client disconnects, and backpressure. Having a chat model that supports streaming is not enough on its own; advisors in the pipeline must also support the corresponding invocation path.
 
-Bài học thuộc chương **Sinh câu trả lời** của module **SPRING_AI_RAG**. Module hướng dẫn xây dựng ứng dụng Retrieval-Augmented Generation bằng Spring AI, kết hợp nạp và chia nhỏ tài liệu, embedding, vector store, truy xuất và bổ sung ngữ cảnh cho mô hình ngôn ngữ. Nội dung chú trọng đánh giá chất lượng câu trả lời, dẫn nguồn, bảo vệ dữ liệu, quan sát pipeline và tối ưu chi phí.
+This lesson belongs to the **Answer Generation** chapter of the **SPRING_AI_RAG** module. The module guides building Retrieval-Augmented Generation applications with Spring AI, combining document ingestion and chunking, embeddings, vector stores, retrieval, and context augmentation for language models. The content emphasizes answer quality evaluation, citation, data protection, pipeline observability, and cost optimization.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt `ChatClient.call()` và `ChatClient.stream()`.
-- Chọn cách gọi phù hợp với API đồng bộ, giao diện tương tác và tác vụ nền.
-- Tích hợp RAG advisor vào luồng call và stream.
-- Trả nội dung streaming qua reactive endpoint hoặc Server-Sent Events (SSE).
-- Xử lý backpressure, cancellation, timeout và lỗi xảy ra giữa luồng.
-- Tích lũy nội dung để kiểm tra câu trả lời, citation và định dạng cuối cùng.
-- Đánh giá độ trễ, token, chi phí và trải nghiệm người dùng của hai cách gọi.
+- Distinguish `ChatClient.call()` and `ChatClient.stream()`.
+- Choose the appropriate mode for synchronous APIs, interactive UIs, and background jobs.
+- Integrate RAG advisors into both call and stream flows.
+- Deliver streaming content via reactive endpoints or Server-Sent Events (SSE).
+- Handle backpressure, cancellation, timeouts, and mid-stream errors.
+- Accumulate content to validate final answers, citations, and formatting.
+- Evaluate latency, token usage, cost, and user experience for both modes.
 
-## 1. Hai cách nhận phản hồi từ ChatClient
+## 1. Two Ways to Receive Responses from ChatClient
 
-`ChatClient` là API fluent của Spring AI để xây dựng prompt và gọi chat model. Sau khi cấu hình nội dung user, system, options và advisor, ứng dụng chọn một trong hai nhánh:
+`ChatClient` is Spring AI's fluent API for constructing prompts and invoking chat models. After configuring user text, system text, options, and advisors, the application chooses one of two branches:
 
-| Cách gọi | Kết quả chính | Mô hình xử lý |
+| Invocation | Primary Output | Processing Model |
 |---|---|---|
-| `call()` | Response hoàn chỉnh sau khi model xử lý xong | Request/response đồng bộ; caller chờ kết quả |
-| `stream()` | Các phần response được phát dần | Reactive stream; subscriber nhận dữ liệu khi có |
+| `call()` | Complete response after model finishes | Synchronous request/response; caller waits for result |
+| `stream()` | Response fragments emitted incrementally | Reactive stream; subscriber receives data as available |
 
-Ví dụ call:
+Example using `call`:
 
 ```java
 String answer = chatClient.prompt()
-    .user("Điều kiện hoàn tiền trong chính sách hiện hành là gì?")
+    .user("What are the refund conditions under the current policy?")
     .call()
     .content();
 ```
 
-Ví dụ stream:
+Example using `stream`:
 
 ```java
 Flux<String> answerStream = chatClient.prompt()
-    .user("Điều kiện hoàn tiền trong chính sách hiện hành là gì?")
+    .user("What are the refund conditions under the current policy?")
     .stream()
     .content();
 ```
 
-Trong ví dụ thứ nhất, ứng dụng nhận một `String` khi lời gọi hoàn tất. Trong ví dụ thứ hai, ứng dụng nhận một `Flux<String>` phát các phần nội dung theo thời gian. `Flux` là publisher của Project Reactor; dữ liệu chỉ bắt đầu được xử lý khi có subscriber đăng ký.
+In the first example, the application receives a `String` once the call completes. In the second example, the application receives a `Flux<String>` emitting content parts over time. `Flux` is a Project Reactor publisher; processing only starts when a subscriber subscribes.
 
-`call()` không có nghĩa model suy nghĩ theo một cơ chế khác với `stream()`. Khác biệt chủ yếu là cách kết quả được chuyển về ứng dụng. Khả năng streaming phụ thuộc chat model/provider và implementation Spring AI đang dùng.
+`call()` does not mean the model reasons differently from `stream()`. The main difference is how results are delivered back to the application. Streaming capability depends on the chat model/provider and the Spring AI implementation in use.
 
-## 2. call(): lấy câu trả lời hoàn chỉnh
+## 2. call(): Obtaining a Complete Answer
 
-`call()` phù hợp khi ứng dụng cần một kết quả hoàn chỉnh để xử lý tiếp. Ví dụ:
+`call()` fits when the application needs a complete result for further processing. Examples:
 
-- API nội bộ cần trả về một JSON hoàn chỉnh.
-- Tác vụ nền tạo bản tóm tắt rồi lưu vào cơ sở dữ liệu.
-- Batch job sinh nội dung và cần kiểm tra toàn bộ response trước khi ghi.
-- Quy trình RAG cần xác thực cấu trúc câu trả lời hoặc trích xuất citation trước khi trả kết quả.
+- Internal APIs that must return a complete JSON payload.
+- Background tasks generating summaries to save in a database.
+- Batch jobs generating content that requires inspecting the full response before writing.
+- RAG workflows needing answer structure validation or citation extraction before returning results.
 
-Một service đơn giản:
+A simple service:
 
 ```java
 @Service
@@ -77,25 +77,25 @@ public class PolicyAnswerService {
 }
 ```
 
-Khi `ragChatClient` đã được gắn `QuestionAnswerAdvisor` hoặc `RetrievalAugmentationAdvisor`, advisor sẽ tham gia vào luồng call theo khả năng mà implementation hỗ trợ. Ứng dụng nhận nội dung cuối sau khi pipeline hoàn tất.
+When `ragChatClient` has `QuestionAnswerAdvisor` or `RetrievalAugmentationAdvisor` attached, the advisor participates in the `call` flow according to what its implementation supports. The application receives the final content after the pipeline finishes.
 
-### 2.1. Ưu điểm của call()
+### 2.1. Advantages of call()
 
-- Dễ xử lý toàn bộ câu trả lời như một đơn vị.
-- Dễ parse JSON, kiểm tra schema và validate citation trước khi trả về.
-- Dễ thực hiện các bước hậu xử lý cần toàn văn bản.
-- Hợp với tác vụ nền, batch và API không yêu cầu hiển thị từng token.
-- Dễ lưu response hoàn chỉnh và ghi nhận trạng thái thành công/thất bại.
+- Easy to process the entire answer as a single unit.
+- Easy to parse JSON, validate schemas, and verify citations before returning.
+- Easy to run post-processing steps requiring the full text.
+- Fits background tasks, batch jobs, and APIs that do not require token-by-token display.
+- Easy to persist complete responses and record success/failure status.
 
-### 2.2. Hạn chế của call()
+### 2.2. Limitations of call()
 
-Người dùng phải chờ đến khi model hoàn thành mới nhận được nội dung. Với câu trả lời dài, thời gian chờ cảm nhận có thể lớn dù model đã bắt đầu sinh token từ trước. Nếu server giữ một request đồng bộ lâu, cần tính đến timeout, thread hoặc connection đang bị giữ và khả năng mở rộng khi có nhiều request đồng thời.
+Users must wait until the model finishes before seeing any content. For long answers, perceived wait time can be high even though the model started generating tokens earlier. When a server holds a synchronous request open for a long time, consider timeouts, held threads or connections, and scalability under high concurrency.
 
-Call đồng bộ cũng không tự giải quyết việc retrieval chậm. Nếu advisor cần embedding câu hỏi và tìm vector trước khi gọi chat model, toàn bộ thời gian đó vẫn nằm trong thời gian chờ của request.
+Synchronous calls also do not solve slow retrieval on their own. If an advisor must embed the question and run vector search before calling the chat model, all of that duration remains inside the request wait time.
 
-## 3. stream(): nhận nội dung theo từng phần
+## 3. stream(): Receiving Content Incrementally
 
-`stream()` mở luồng phản hồi thay vì đợi toàn bộ nội dung. Với `ChatClient`, các lựa chọn thường gặp là:
+`stream()` opens a response stream instead of waiting for the full text. With `ChatClient`, common choices are:
 
 ```java
 Flux<String> content = chatClient.prompt()
@@ -104,7 +104,7 @@ Flux<String> content = chatClient.prompt()
     .content();
 ```
 
-Hoặc nhận các `ChatResponse` để xử lý thêm metadata, usage hoặc thông tin kết thúc nếu model/provider và API cung cấp:
+Or receiving `ChatResponse` items to process additional metadata, usage, or termination signals when provided by the model/provider and API:
 
 ```java
 Flux<ChatResponse> responses = chatClient.prompt()
@@ -113,59 +113,59 @@ Flux<ChatResponse> responses = chatClient.prompt()
     .chatResponse();
 ```
 
-`content()` thuận tiện khi giao diện chỉ cần nội dung văn bản. `chatResponse()` hữu ích khi cần xử lý cấu trúc response, metadata hoặc thông tin bổ sung theo từng phần. Không phải provider nào cũng gửi đầy đủ usage hoặc finish reason trong mọi chunk; một số thông tin chỉ xuất hiện ở response cuối hoặc trong metadata cuối luồng.
+`content()` is convenient when the UI only needs text content. `chatResponse()` is useful when handling response structure, metadata, or per-chunk supplemental details. Not every provider sends full usage or finish reasons in every chunk; some fields only appear in the final chunk or trailing stream metadata.
 
-Streaming có thể cải thiện *time to first token*: người dùng nhìn thấy phần trả lời đầu tiên sớm hơn. Tổng thời gian model hoàn tất có thể tương đương hoặc gần với call; streaming không đảm bảo tổng thời gian xử lý ngắn hơn.
+Streaming can improve *time to first token*: users see the beginning of the answer sooner. Total time until the model finishes can be similar or close to `call`; streaming does not guarantee shorter total processing duration.
 
-### 3.1. Ưu điểm của stream()
+### 3.1. Advantages of stream()
 
-- Giao diện có thể hiển thị câu trả lời dần dần.
-- Người dùng sớm biết hệ thống đã bắt đầu phản hồi.
-- Phù hợp với trợ lý hội thoại, giao diện chat và nội dung dài.
-- Có thể xử lý từng phần, cập nhật trạng thái hoặc chuyển dữ liệu qua SSE.
-- Có thể dừng việc nhận dữ liệu khi subscriber hủy, nếu tầng transport và provider hỗ trợ cancellation.
+- The UI can display answers progressively.
+- Users know early that the system has started responding.
+- Fits conversational assistants, chat UIs, and long-form content.
+- Enables incremental processing, status updates, or delivery via SSE.
+- Allows stopping reception when the subscriber cancels, if the transport and provider support cancellation.
 
-### 3.2. Hạn chế của stream()
+### 3.2. Limitations of stream()
 
-- Nội dung phát ra có thể chưa phải câu hoàn chỉnh hoặc cấu trúc hoàn chỉnh.
-- Lỗi có thể xảy ra sau khi người dùng đã nhìn thấy một phần câu trả lời.
-- Khó validate toàn bộ JSON, citation hoặc chính sách trước khi phát nội dung.
-- Cần quản lý subscription, cancellation, timeout và backpressure.
-- Các advisor hoặc model adapter không hỗ trợ streaming có thể không dùng được trong đường gọi này.
+- Emitted fragments may not yet form complete sentences or complete structures.
+- Errors can occur after the user has already seen part of the answer.
+- Harder to validate full JSON, citations, or policies before emitting content.
+- Requires managing subscriptions, cancellation, timeouts, and backpressure.
+- Advisors or model adapters lacking streaming support cannot be used on this path.
 
-Không nên chọn streaming chỉ vì giao diện trông hiện đại. Nếu ứng dụng phải kiểm tra toàn bộ response trước khi công bố, `call()` có thể phù hợp hơn hoặc cần một thiết kế streaming có bước xác nhận cuối.
+Do not choose streaming just because the UI looks modern. If the application must validate the entire response before publishing, `call()` may be a better fit or a streaming design with a final verification step is required.
 
-## 4. Luồng RAG có call() và stream() như thế nào?
+## 4. How Do call() and stream() Work in a RAG Flow?
 
-Trong RAG, phần lớn kiến trúc retrieval vẫn giống nhau:
+In RAG, most of the retrieval architecture stays identical:
 
-1. Nhận câu hỏi và xác định người dùng, tenant cùng phạm vi quyền.
-2. Chạy query transformation nếu cần.
-3. Tìm các `Document` trong vector store.
-4. Lọc, deduplicate, rerank và chọn context.
-5. Đưa câu hỏi cùng context vào chat model.
-6. Nhận câu trả lời và tạo citation phù hợp.
+1. Receive the question and determine user, tenant, and permission scope.
+2. Run query transformation if needed.
+3. Search for `Document`s in the vector store.
+4. Filter, deduplicate, rerank, and select context.
+5. Pass the question and context to the chat model.
+6. Receive the answer and build appropriate citations.
 
-Khác biệt là cách bước 5 và 6 trả nội dung về caller. Với call, ứng dụng nhận response sau khi hoàn tất. Với stream, nội dung có thể được phát từng phần khi model sinh ra.
+The difference lies in how steps 5 and 6 return content to the caller. With `call`, the application receives the response upon completion. With `stream`, content is emitted incrementally as the model generates it.
 
 ```mermaid
 flowchart TD
-    Q[Câu hỏi] --> A[RAG advisor]
-    A --> T[Query transform nếu cần]
-    T --> R[Document retrieval]
-    R --> P[Post-process và chọn context]
-    P --> M[Chat model]
-    M --> C[call: response hoàn chỉnh]
-    M --> S[stream: các content delta]
-    C --> V[Validate và trả kết quả]
-    S --> U[Phát dần qua Flux / SSE]
+    Q[Question] --> A[RAG Advisor]
+    A --> T[Query Transform if Needed]
+    T --> R[Document Retrieval]
+    R --> P[Post-process and Select Context]
+    P --> M[Chat Model]
+    M --> C[call: Complete Response]
+    M --> S[stream: Content Deltas]
+    C --> V[Validate and Return Result]
+    S --> U[Emit Incrementally via Flux / SSE]
 ```
 
-Sơ đồ mô tả một luồng phổ biến. Thời điểm retrieval và context augmentation chạy chính xác phụ thuộc advisor. Một số advisor thực hiện retrieval trước khi bắt đầu stream generation; advisor khác có thể tham gia vào từng phần của stream. Cần xác minh advisor đang dùng hỗ trợ call, stream hay cả hai.
+This diagram shows a common flow. Exactly when retrieval and context augmentation run depends on the advisor. Some advisors perform retrieval before starting stream generation; others may hook into each stage of the stream. Verify whether your advisor supports `call`, `stream`, or both.
 
-## 5. Tích hợp RAG advisor với call()
+## 5. Integrating a RAG Advisor with call()
 
-Giả sử ứng dụng đã cấu hình `ChatClient` với `QuestionAnswerAdvisor`:
+Suppose the application configured `ChatClient` with `QuestionAnswerAdvisor`:
 
 ```java
 @Bean
@@ -178,52 +178,52 @@ ChatClient policyRagChatClient(
 }
 ```
 
-Lời gọi đồng bộ:
+Synchronous invocation:
 
 ```java
 String answer = policyRagChatClient.prompt()
-    .system("Trả lời dựa trên tài liệu được cung cấp; nêu rõ khi thiếu bằng chứng.")
-    .user("Nhân viên cần báo trước bao lâu khi xin nghỉ phép?")
+    .system("Answer based on provided documents; state clearly when evidence is lacking.")
+    .user("How far in advance must an employee notify when requesting leave?")
     .call()
     .content();
 ```
 
-Advisor thực hiện retrieval và đưa context vào prompt theo cấu hình của nó. Ứng dụng chỉ nhận `answer` sau khi chat model hoàn tất. Nếu cần citation có cấu trúc, phải giữ metadata nguồn và dùng cơ chế lấy retrieval result tương ứng với advisor hoặc tự điều phối retrieval; không giả định `content()` tự động chứa danh sách citation đáng tin cậy.
+The advisor performs retrieval and injects context into the prompt as configured. The application receives `answer` only after the chat model completes. If structured citations are needed, preserve source metadata and use the advisor's retrieval result mechanism or orchestrate retrieval directly; do not assume `content()` automatically includes a reliable citation list.
 
-Nếu sử dụng `RetrievalAugmentationAdvisor`, cần kiểm tra các component bên trong như query transformer, document retriever và post-processor có hỗ trợ đường call hay không. Advisor có thể được cấu hình đúng cho call nhưng chưa chắc tương thích với stream.
+If using `RetrievalAugmentationAdvisor`, verify that internal components such as the query transformer, document retriever, and post-processors support the `call` path. An advisor configured properly for `call` is not guaranteed to be compatible with `stream`.
 
-## 6. Tích hợp RAG advisor với stream()
+## 6. Integrating a RAG Advisor with stream()
 
-Nếu chat model và advisor hỗ trợ streaming, có thể gọi:
+If both the chat model and advisor support streaming, you can call:
 
 ```java
 Flux<String> answer = policyRagChatClient.prompt()
-    .system("Trả lời dựa trên tài liệu được cung cấp; nêu rõ khi thiếu bằng chứng.")
-    .user("Nhân viên cần báo trước bao lâu khi xin nghỉ phép?")
+    .system("Answer based on provided documents; state clearly when evidence is lacking.")
+    .user("How far in advance must an employee notify when requesting leave?")
     .stream()
     .content();
 ```
 
-Đầu ra là `Flux<String>`. Ứng dụng có thể chuyển publisher đến WebFlux controller, ghi log metadata theo từng phần hoặc ghép các phần thành văn bản cuối. Không nên gọi `.block()` trước khi trả `Flux`, vì thao tác đó sẽ chờ kết quả và làm mất lợi ích streaming.
+The output is a `Flux<String>`. The application can return the publisher from a WebFlux controller, log per-chunk metadata, or assemble parts into the final text. Avoid calling `.block()` before returning the `Flux`, as blocking waits for completion and defeats streaming benefits.
 
-### 6.1. Advisor phải hỗ trợ stream
+### 6.1. Advisors Must Support Streaming
 
-Spring AI advisor có thể có đường xử lý call và đường xử lý stream. Một advisor chỉ hỗ trợ call không tự động trở thành stream-compatible. Khi dùng `stream()`, hãy kiểm tra implementation của advisor có hỗ trợ streaming và cách nó xử lý prompt, context cùng response.
+Spring AI advisors can implement separate `call` and `stream` handling paths. An advisor that supports `call` is not automatically stream-compatible. When using `stream()`, verify that the advisor implementation supports streaming and inspect how it handles prompts, context, and responses.
 
-Các điểm cần kiểm tra:
+Points to check:
 
-- Advisor có triển khai hợp đồng stream tương ứng của release Spring AI không?
-- Retrieval được thực hiện một lần trước khi stream hay bị lặp ở từng phần?
-- Query transformer có gọi model đồng bộ bên trong và làm chậm thời điểm phát token đầu tiên không?
-- Post-processor có hoàn tất trước khi generation bắt đầu không?
-- Advisor có giữ metadata/citation hoặc usage ở phần kết thúc không?
-- Thứ tự advisor có giống giữa call và stream không?
+- Does the advisor implement the streaming contract for your Spring AI release?
+- Does retrieval run once before streaming or repeat per chunk?
+- Does a query transformer make synchronous model calls internally, delaying time to first token?
+- Do post-processors finish before generation begins?
+- Does the advisor retain metadata/citations or usage at stream completion?
+- Does advisor execution order match between `call` and `stream`?
 
-Không suy luận khả năng streaming chỉ từ việc class advisor có thể gắn vào `ChatClient`. Kiểm tra tài liệu và mã của đúng release Spring AI, đồng thời viết integration test với model adapter đang triển khai.
+Do not infer streaming support simply because an advisor class compiles with `ChatClient`. Check documentation and code for your exact Spring AI release, and write integration tests against your deployed model adapter.
 
-## 7. Trả stream qua Spring WebFlux
+## 7. Returning Streams via Spring WebFlux
 
-Với ứng dụng reactive, controller có thể trả `Flux<String>` trực tiếp:
+In reactive applications, a controller can return `Flux<String>` directly:
 
 ```java
 @RestController
@@ -246,23 +246,23 @@ public class RagController {
 }
 ```
 
-`TEXT_EVENT_STREAM_VALUE` cho phép Spring WebFlux truyền nội dung theo kiểu Server-Sent Events. Ví dụ tối giản này minh họa luồng text; production cần xác thực người dùng, kiểm tra quyền, giới hạn độ dài câu hỏi, xử lý lỗi và định dạng event rõ ràng. Với API SSE có metadata, nên trả `Flux<ServerSentEvent<...>>` để phân biệt token, trạng thái, citation và lỗi.
+`TEXT_EVENT_STREAM_VALUE` lets Spring WebFlux deliver content as Server-Sent Events. This minimal example illustrates a plain-text stream; production requires user authentication, permission checks, question length limits, error handling, and explicit event formatting. For SSE APIs carrying metadata, return `Flux<ServerSentEvent<...>>` to separate tokens, status, citations, and errors.
 
-Không nên dùng endpoint GET cho câu hỏi nhạy cảm hoặc dài nếu query string có thể bị ghi vào access log, browser history hay proxy. Có thể dùng POST và cấu hình streaming response theo nhu cầu của client.
+Avoid GET endpoints for sensitive or long questions if query strings could be recorded in access logs, browser history, or proxies. Use POST and configure streaming responses according to client needs.
 
-### 7.1. SSE với event có kiểu
+### 7.1. Typed SSE Events
 
-Một giao thức SSE có thể định nghĩa các event như:
+An SSE protocol can define events such as:
 
-| Event | Nội dung |
+| Event | Content |
 |---|---|
-| `start` | Request ID, trạng thái bắt đầu |
-| `token` | Một phần nội dung văn bản |
-| `citation` | Nguồn dẫn đã được backend xác minh |
-| `complete` | Luồng kết thúc thành công |
-| `error` | Mã lỗi và thông tin an toàn cho client |
+| `start` | Request ID, start status |
+| `token` | A chunk of text content |
+| `citation` | Backend-verified citations |
+| `complete` | Stream completed successfully |
+| `error` | Error code and client-safe message |
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```java
 public Flux<ServerSentEvent<String>> streamAnswer(String question) {
@@ -284,13 +284,13 @@ public Flux<ServerSentEvent<String>> streamAnswer(String question) {
 }
 ```
 
-Đây là cấu trúc minh họa; trong ứng dụng thực tế, `complete` chỉ được phát khi stream kết thúc bình thường. Nếu stream lỗi, không phát event `complete`. Có thể dùng `onErrorResume` để phát event `error` với mã lỗi đã được làm sạch, sau đó kết thúc luồng. Không gửi stack trace, prompt nội bộ hoặc nội dung tài liệu nhạy cảm cho client.
+This is an illustrative structure; in production applications, `complete` must only be emitted when the stream terminates normally. If the stream errors, do not emit `complete`. Use `onErrorResume` to emit an `error` event with a sanitized error code and terminate the stream. Never send stack traces, internal prompts, or sensitive document contents to clients.
 
-## 8. Ghép các phần stream thành câu trả lời hoàn chỉnh
+## 8. Assembling Stream Chunks into a Complete Answer
 
-Các phần tử do `Flux<String>` phát ra không nhất thiết tương ứng với một từ, câu hoặc đoạn văn hoàn chỉnh. Một phần có thể chỉ chứa vài ký tự, dấu câu hoặc một phần Markdown. Không nên xử lý từng chunk như một câu hoàn chỉnh.
+Elements emitted by `Flux<String>` do not necessarily correspond to complete words, sentences, or paragraphs. A chunk may contain just a few characters, punctuation, or partial Markdown. Never treat each chunk as a complete sentence.
 
-Nếu cần lưu bản trả lời cuối, có thể tích lũy các phần:
+If the final answer must be persisted, accumulate the chunks:
 
 ```java
 String completeAnswer = ragChatClient.prompt()
@@ -302,9 +302,9 @@ String completeAnswer = ragChatClient.prompt()
     .block();
 ```
 
-Đoạn code trên chờ đến khi stream kết thúc và chỉ phù hợp ở ranh giới đồng bộ như command-line, tác vụ kiểm thử hoặc job nền đã được thiết kế để blocking. Không gọi `.block()` trên event-loop của WebFlux hoặc trong luồng xử lý reactive chính. Nếu cần vừa phát nội dung vừa lưu bản hoàn chỉnh, có thể dùng một subscriber/service có quản lý trạng thái hoặc `doOnNext` để tích lũy, nhưng phải bảo đảm thread-safety và giới hạn bộ nhớ.
+The snippet above waits until the stream completes and is only appropriate at synchronous boundaries such as CLI tools, test code, or background jobs designed to block. Never call `.block()` on a WebFlux event-loop thread or inside a reactive main path. If you need to both stream content and persist the completed text, use a stateful subscriber/service or `doOnNext` to accumulate while ensuring thread safety and memory limits.
 
-Ví dụ dùng `StringBuilder` trong một subscription đơn:
+Example using `StringBuilder` within a single subscription:
 
 ```java
 StringBuilder accumulated = new StringBuilder();
@@ -316,73 +316,73 @@ Flux<String> stream = ragChatClient.prompt()
     .doOnNext(accumulated::append);
 ```
 
-`doOnNext` chỉ chạy khi có subscription. Không đọc `accumulated` trước khi stream hoàn tất; nếu nhiều subscription hoặc nhiều request dùng chung builder, dữ liệu có thể bị trộn. Mỗi request phải có vùng tích lũy riêng.
+`doOnNext` runs only when subscribed. Do not read `accumulated` before the stream completes; if multiple subscriptions or requests share a builder, data will corrupt. Each request must have its own isolated accumulator.
 
-## 9. Citation trong streaming
+## 9. Citations During Streaming
 
-Citation là một phần của độ tin cậy RAG. Khi stream, model có thể phát nội dung kết luận trước rồi mới phát phần dẫn nguồn, hoặc chia citation thành nhiều chunk. Nếu giao diện hiển thị từng token, người dùng có thể tạm thời nhìn thấy một kết luận trước khi citation xuất hiện.
+Citations are part of RAG trustworthiness. During streaming, the model may emit conclusions first and citations later, or split a citation across chunks. If the UI renders token by token, users may temporarily see a claim before its citation arrives.
 
-Có ba cách tổ chức thường gặp:
+Three common patterns exist:
 
-1. **Citation trong nội dung stream:** model tạo marker nguồn trong câu trả lời. Ứng dụng cần parse marker sau khi có đủ nội dung và xác minh chúng với danh sách nguồn truy xuất.
-2. **Citation event riêng:** backend phát event citation từ metadata retrieval đã xác minh. Giao diện hiển thị nguồn độc lập với token text.
-3. **Phát nội dung rồi xác nhận cuối:** stream câu trả lời nháp, sau đó phát trạng thái hoàn tất cùng danh sách citation được backend kiểm tra.
+1. **Inline citations in the streamed text:** the model emits source markers within the answer. The application parses markers once enough content arrives and verifies them against retrieved sources.
+2. **Dedicated citation events:** the backend emits citation events directly from verified retrieval metadata. The UI renders sources independently of text tokens.
+3. **Stream draft then final confirmation:** stream the draft answer, then emit a completion status along with backend-verified citations.
 
-Không để model tự tạo URL hoặc page number không có trong metadata. Citation phải được ánh xạ từ `sourceDocumentId`, version, title, page hoặc section của `Document`. Khi người dùng mở nguồn, backend kiểm tra quyền lại.
+Do not let the model invent URLs or page numbers absent from metadata. Citations must be mapped from the `Document`'s `sourceDocumentId`, `version`, `title`, `page`, or `section`. When a user opens a source, the backend re-verifies permissions.
 
-Nếu sản phẩm yêu cầu không hiển thị nội dung chưa được kiểm chứng, có thể buffer toàn bộ response, validate rồi mới trả về bằng call-style. Nếu ưu tiên phản hồi nhanh, cần thể hiện trạng thái “đang tạo” và chỉ đánh dấu câu trả lời hoàn tất sau khi citation cùng kiểm tra cuối đã thành công.
+If product policy forbids showing unverified content, buffer the full response, validate it, and then return it call-style. If responsiveness is prioritized, show a "generating" indicator and mark the answer complete only after citation and final checks pass.
 
-## 10. Streaming và structured output
+## 10. Streaming and Structured Output
 
-Streaming văn bản tự do khá đơn giản; streaming JSON hoặc structured output phức tạp hơn. Một chunk có thể chứa nửa tên trường, dấu ngoặc hoặc giá trị chưa hoàn tất. Client không nên parse từng chunk như một JSON document độc lập.
+Streaming free text is straightforward; streaming JSON or structured output is harder. A chunk may contain half a field name, a brace, or an incomplete value. Clients should not parse individual chunks as standalone JSON documents.
 
-Nếu cần JSON hợp lệ:
+When valid JSON is required:
 
-- Dùng output schema hoặc structured output theo API của model.
-- Buffer nội dung đến khi kết thúc rồi parse toàn bộ.
-- Kiểm tra schema và các ràng buộc nghiệp vụ trước khi lưu hoặc thực thi.
-- Nếu parse thất bại hoặc stream bị cắt, đánh dấu response chưa hoàn chỉnh.
-- Không thực thi side effect dựa trên một phần JSON chưa được xác nhận.
+- Use an output schema or structured output supported by the model API.
+- Buffer content until completion, then parse the whole payload.
+- Validate schema and business constraints before saving or executing.
+- If parsing fails or the stream truncates, mark the response incomplete.
+- Never trigger side effects from unverified partial JSON.
 
-Với dữ liệu nhạy cảm hoặc tác vụ có side effect, có thể dùng `call()` để nhận và xác thực toàn bộ response trước khi thực hiện hành động. Nếu cần stream để hiển thị tiến độ, hãy tách progress event khỏi dữ liệu lệnh cuối cùng.
+For sensitive data or tasks with side effects, use `call()` to receive and validate the entire response before acting. If streaming is needed for progress display, separate progress events from the final command payload.
 
-## 11. Backpressure và giới hạn bộ đệm
+## 11. Backpressure and Buffer Limits
 
-Reactive Streams có cơ chế backpressure để subscriber điều tiết tốc độ nhận dữ liệu. Khi downstream xử lý chậm, hệ thống không nên tích lũy vô hạn dữ liệu trong bộ nhớ.
+Reactive Streams provide backpressure so subscribers regulate data consumption speed. When downstream processing is slow, the system must not buffer unbounded data in memory.
 
-Trong ứng dụng RAG, cần quan tâm:
+In a RAG application, pay attention to:
 
-- Tốc độ model phát token và tốc độ client nhận/hiển thị.
-- Buffer giữa provider, Spring AI, Reactor và HTTP server.
-- Giới hạn kích thước response tích lũy nếu cần lưu toàn văn bản.
-- Số stream đồng thời và giới hạn connection.
-- Hành vi khi browser hoặc mobile client đọc chậm.
-- Timeout và cancellation khi subscriber ngừng nhận.
+- Token emission rate from the model vs. client receive/render speed.
+- Buffers across provider, Spring AI, Reactor, and HTTP server.
+- Size limits on accumulated responses if full text is stored.
+- Concurrent stream counts and connection limits.
+- Behavior when browser or mobile clients read slowly.
+- Timeouts and cancellation when subscribers stop consuming.
 
-Không dùng `collectList()` cho stream có thể rất dài nếu không có giới hạn. Nếu cần tích lũy, đặt maximum output tokens, maximum characters hoặc maximum duration và xử lý khi vượt giới hạn.
+Never use `collectList()` on potentially very long streams without bounds. If accumulation is needed, enforce maximum output tokens, maximum characters, or maximum duration, and handle limit breaches cleanly.
 
-Không gọi `subscribe()` thủ công trong controller rồi trả về một response khác. Hãy trả publisher cho framework quản lý subscription và cancellation. Việc tự subscribe có thể làm mất liên kết giữa vòng đời HTTP request và model stream, khiến công việc tiếp tục sau khi client đã ngắt kết nối.
+Never call `subscribe()` manually inside a controller and return a separate response. Return the publisher so the framework manages subscription and cancellation. Manual subscription breaks the link between HTTP request lifecycle and model stream, allowing work to continue after the client disconnects.
 
-## 12. Cancellation khi người dùng ngắt kết nối
+## 12. Cancellation When the User Disconnects
 
-Người dùng có thể đóng tab, chuyển trang hoặc hủy request giữa lúc model đang sinh câu trả lời. Khi subscriber bị cancel, Reactor có thể truyền tín hiệu hủy qua pipeline; hiệu quả dừng request provider phụ thuộc adapter và HTTP client.
+Users may close tabs, navigate away, or cancel requests mid-generation. When a subscriber cancels, Reactor can propagate the cancellation signal up the pipeline; whether the upstream provider request stops depends on the adapter and HTTP client.
 
-Ứng dụng nên:
+The application should:
 
-- Không tạo subscription độc lập tách khỏi vòng đời request nếu không cần.
-- Theo dõi cancellation và giải phóng buffer, timer, tracing scope.
-- Kiểm tra model adapter có truyền cancellation đến provider hay không.
-- Dừng các bước retrieval hoặc tool chưa bắt đầu nếu có thể.
-- Ghi nhận request bị hủy để phân tích chi phí và trải nghiệm.
-- Không đánh dấu một response bị hủy là hoàn tất thành công.
+- Avoid creating detached subscriptions outside the request lifecycle unnecessarily.
+- Track cancellation and release buffers, timers, and tracing scopes.
+- Verify whether the model adapter propagates cancellation to the provider.
+- Cancel retrieval or tool steps that have not started yet when possible.
+- Record canceled requests for cost and UX analysis.
+- Never mark a canceled response as successfully completed.
 
-Cancellation không đảm bảo provider hoàn tiền hoặc dừng xử lý ngay. Một phần chi phí có thể đã phát sinh trước khi tín hiệu hủy đến. Cần xác minh semantics của provider và đo usage nếu response cuối vẫn có thể được nhận.
+Cancellation does not guarantee the provider refunds or stops processing immediately. Some token cost may already have been incurred before the cancel signal arrives. Check provider semantics and record usage if a final response event is still received.
 
-## 13. Lỗi xảy ra giữa stream
+## 13. Mid-Stream Errors
 
-Với call, lỗi thường được trả về trước khi ứng dụng có nội dung hoàn chỉnh. Với stream, lỗi có thể xuất hiện sau một số chunk. Ví dụ model đã phát ba đoạn văn nhưng kết nối provider bị ngắt ở đoạn thứ tư.
+With `call`, errors are typically returned before the application sees any final content. With `stream`, errors can occur after several chunks have already been emitted—for instance, the model streams three paragraphs and the provider connection drops on the fourth.
 
-Một cách xử lý:
+One handling approach:
 
 ```java
 Flux<String> safeStream = ragChatClient.prompt()
@@ -391,25 +391,25 @@ Flux<String> safeStream = ragChatClient.prompt()
     .content()
     .onErrorResume(error -> {
         log.warn("RAG stream failed", error);
-        return Flux.just("\n[Không thể hoàn tất câu trả lời. Vui lòng thử lại.]");
+        return Flux.just("\n[Unable to complete the answer. Please try again.]");
     });
 ```
 
-Đây là ví dụ đơn giản. Trong production, không nên biến mọi lỗi thành một chuỗi text mà client không thể phân biệt với nội dung model. Với SSE, nên phát event `error` riêng cùng mã lỗi an toàn; với API trả `Flux<String>`, cần một giao thức lỗi được tài liệu hóa hoặc để stream kết thúc bằng error signal.
+This is a simple example. In production, do not turn every error into plain text that clients cannot distinguish from model content. For SSE, emit a dedicated `error` event with a safe error code; for APIs returning `Flux<String>`, establish a documented error protocol or terminate the stream with an error signal.
 
-Nếu stream đã phát một phần nội dung, không thể thu hồi phần đó khỏi giao diện người dùng. Vì vậy, cần thể hiện rõ response chưa hoàn tất. Không nối một câu trả lời fallback khác vào phần văn bản dở dang như thể đó là một câu trả lời liên tục và đã được xác minh.
+Once partial content has been emitted, it cannot be recalled from the user's UI. Therefore, clearly indicate that the response is incomplete. Never append another fallback answer onto half-finished text as if it were a continuous, verified answer.
 
-## 14. Timeout và deadline
+## 14. Timeouts and Deadlines
 
-Một request streaming có thể kéo dài do retrieval chậm, model sinh chậm hoặc client đọc chậm. Nên tách timeout theo giai đoạn:
+A streaming request can drag on due to slow retrieval, slow model generation, or slow client reads. Separate timeouts by stage:
 
-- Timeout xác thực và chuẩn bị request.
-- Timeout retrieval, embedding và reranking.
-- Thời gian tối đa chờ token đầu tiên (time to first token).
-- Khoảng thời gian tối đa giữa hai chunk nếu provider bị treo.
-- Tổng deadline của stream.
+- Authentication and request preparation timeout.
+- Retrieval, embedding, and reranking timeout.
+- Maximum wait for first token (time to first token).
+- Maximum idle interval between two chunks if the provider stalls.
+- Overall stream deadline.
 
-Reactor có các operator timeout, nhưng cần phân biệt timeout im lặng giữa hai tín hiệu với deadline tổng. Ví dụ:
+Reactor offers timeout operators, but distinguish silent idle timeout between signals from an overall deadline. Example:
 
 ```java
 Flux<String> answer = ragChatClient.prompt()
@@ -419,106 +419,106 @@ Flux<String> answer = ragChatClient.prompt()
     .timeout(Duration.ofSeconds(30));
 ```
 
-Ví dụ trên minh họa timeout giữa các tín hiệu theo semantics của operator `timeout`; nó không nhất thiết là tổng thời gian tối đa của toàn bộ stream nếu mỗi chunk tiếp tục đến trong khoảng thời gian cho phép. Nếu cần deadline tổng, đặt một timeout hoặc deadline riêng cho toàn request theo API Reactor phù hợp. Đồng thời cấu hình timeout ở tầng HTTP/provider để không chỉ dừng việc chờ ở ứng dụng.
+This illustrates an inter-signal timeout per the `timeout` operator semantics; it is not necessarily the total maximum duration of the entire stream if each chunk keeps arriving within the window. When an overall deadline is needed, set a separate request-wide timeout or deadline using the appropriate Reactor API. Also configure timeouts at the HTTP/provider layer rather than only stopping waiting at the application layer.
 
-Khi timeout, phát trạng thái lỗi phù hợp và ghi nhận giai đoạn đã thất bại. Không tự retry toàn bộ generation sau khi đã phát một phần nội dung nếu việc đó có thể khiến người dùng nhận hai câu trả lời khác nhau trong cùng một stream.
+On timeout, emit an appropriate error state and record which stage failed. Do not automatically retry full generation after partial content has already been emitted if doing so would send two different answers inside the same stream.
 
-## 15. call() hay stream() trong từng tình huống?
+## 15. call() or stream() by Scenario
 
-| Tình huống | Lựa chọn thường phù hợp | Lý do |
+| Scenario | Typically Suitable Choice | Reason |
 |---|---|---|
-| API trả lời ngắn, caller cần toàn bộ text | `call()` | Đơn giản và dễ validate |
-| Giao diện chat hiển thị từng phần | `stream()` | Giảm thời gian chờ cảm nhận |
-| Sinh JSON phải hợp lệ trước khi lưu | `call()` | Có thể parse và validate toàn bộ response |
-| Tác vụ nền tạo báo cáo | `call()` hoặc stream có buffer giới hạn | Không nhất thiết cần phát token cho người dùng |
-| Câu trả lời dài cần hiển thị tiến độ | `stream()` | Người dùng thấy nội dung dần dần |
-| Model/provider không hỗ trợ streaming | `call()` | Dùng đường gọi được hỗ trợ |
-| Advisor bắt buộc chỉ hỗ trợ call | `call()` hoặc thay advisor/kiến trúc | Không ép stream qua advisor không tương thích |
-| Cần kiểm tra citation trước khi công bố | `call()` hoặc buffer rồi validate | Tránh công bố nội dung chưa được xác minh |
-| Agent thực hiện side effect | Thường `call()` cho quyết định cuối | Không thực thi từ output chưa hoàn chỉnh |
+| Short-answer API where caller needs full text | `call()` | Simple and easy to validate |
+| Chat UI displaying incremental output | `stream()` | Reduces perceived wait time |
+| Generating JSON that must be valid before saving | `call()` | Can parse and validate entire response |
+| Background job generating reports | `call()` or bounded buffered stream | No need to emit tokens to a user |
+| Long answers needing progress feedback | `stream()` | Users see content progressively |
+| Model/provider lacks streaming support | `call()` | Uses supported invocation path |
+| Required advisor only supports `call` | `call()` or replace advisor/architecture | Do not force streaming through an incompatible advisor |
+| Citations must be verified before publishing | `call()` or buffer then validate | Avoids publishing unverified content |
+| Agent performing side effects | Usually `call()` for final decisions | Do not execute from incomplete output |
 
-Quyết định cũng phụ thuộc client. Web UI có thể hưởng lợi từ SSE; mobile client có thể dùng giao thức streaming khác. Một service nội bộ không cần streaming chỉ vì model hỗ trợ tính năng đó.
+The choice also depends on the client. Web UIs benefit from SSE; mobile clients may use another streaming transport. An internal service does not need streaming merely because the model supports it.
 
-## 16. Quan sát hiệu năng của call và stream
+## 16. Observing Performance for call() and stream()
 
-Không chỉ đo tổng thời gian. Với stream, cần đo thời điểm nhận phần đầu tiên và khoảng cách giữa các phần.
+Do not measure total duration alone. For streams, measure time to first chunk and intervals between chunks.
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| End-to-end latency | Tổng thời gian từ request đến response hoàn tất |
-| Time to first token (TTFT) | Thời gian từ lúc nhận request đến phần nội dung đầu tiên |
-| Inter-token / chunk latency | Khoảng thời gian giữa các phần được phát |
-| Retrieval latency | Thời gian query transformation, search và post-processing |
-| Generation duration | Thời gian model tạo nội dung |
-| Input/output tokens | Token đầu vào và đầu ra theo usage provider |
-| Cancellation rate | Tỷ lệ stream bị client hủy |
-| Error-after-first-token rate | Tỷ lệ lỗi sau khi đã phát một phần nội dung |
-| Completion rate | Tỷ lệ stream kết thúc bình thường |
+| End-to-end latency | Total time from request to completed response |
+| Time to first token (TTFT) | Time from receiving request to first content chunk |
+| Inter-token / chunk latency | Interval between emitted chunks |
+| Retrieval latency | Time for query transformation, search, and post-processing |
+| Generation duration | Time the model spends generating content |
+| Input/output tokens | Input and output tokens per provider usage |
+| Cancellation rate | Fraction of streams canceled by clients |
+| Error-after-first-token rate | Fraction of errors occurring after partial content was emitted |
+| Completion rate | Fraction of streams completing normally |
 
-TTFT cao có thể do retrieval, query transformation hoặc thời gian model bắt đầu sinh token. Nếu retrieval chiếm phần lớn, đổi call sang stream không giải quyết được nguyên nhân. Hãy đo riêng từng giai đoạn.
+High TTFT can stem from retrieval, query transformation, or model startup latency. If retrieval dominates, switching from `call` to `stream` will not fix the root cause. Measure each stage independently.
 
-Không ghi nội dung prompt hoặc tài liệu nhạy cảm vào log chỉ để đo latency. Gắn request ID, trace ID, model ID, số document, token và thời gian từng giai đoạn.
+Never log prompt contents or sensitive documents solely to measure latency. Attach request ID, trace ID, model ID, document count, token counts, and per-stage timings.
 
-## 17. Ảnh hưởng đến chi phí
+## 17. Cost Impact
 
-`stream()` không mặc định rẻ hơn `call()`. Nếu cùng model, prompt, context và output, tổng token sinh ra có thể tương tự. Chi phí chủ yếu phụ thuộc token, pricing và các lần gọi bổ sung trong pipeline.
+`stream()` is not inherently cheaper than `call()`. Given the same model, prompt, context, and output, total generated tokens are comparable. Cost depends primarily on token counts, pricing, and additional pipeline calls.
 
-Một số khác biệt vận hành:
+Operational differences:
 
-- Client hủy stream sớm có thể giảm token phát sinh nếu provider dừng generation kịp thời; cần xác minh theo provider.
-- Nếu ứng dụng tích lũy toàn bộ stream, bộ nhớ và chi phí lưu trữ vẫn tăng theo độ dài output.
-- Query transformation hoặc reranking có thể tạo thêm model call trước generation trong cả hai cách.
-- Retry toàn bộ stream sau lỗi giữa chừng có thể tạo chi phí trùng.
-- Stream kéo dài có thể giữ connection và tài nguyên server lâu hơn.
+- Early client cancellation may reduce generated tokens if the provider halts generation promptly; verify per provider.
+- If the application accumulates the full stream, memory and storage costs still grow with output length.
+- Query transformation or reranking can trigger extra model calls prior to generation in both modes.
+- Retrying an entire stream after a mid-stream failure can incur duplicate costs.
+- Long-lived streams hold connections and server resources longer.
 
-Để tối ưu, giới hạn output token, đặt deadline, tránh retry generation không cần thiết và chỉ bật các bước RAG thực sự cần. Theo dõi usage thực tế thay vì giả định streaming có giá khác.
+To optimize, cap output tokens, set deadlines, avoid unnecessary generation retries, and enable only necessary RAG steps. Track actual usage rather than assuming streaming carries different pricing.
 
-## 18. Bảo mật khi stream câu trả lời RAG
+## 18. Security When Streaming RAG Answers
 
-Streaming làm nội dung được gửi đến client sớm hơn, vì vậy những gì đã phát ra không thể thu hồi nếu bước kiểm tra cuối phát hiện vấn đề.
+Streaming delivers content to clients earlier, meaning emitted text cannot be recalled if a final check uncovers an issue.
 
-Các nguyên tắc:
+Principles:
 
-- Xác thực và áp dụng ACL/tenant filter trước retrieval.
-- Không đưa document ngoài quyền vào prompt.
-- Không phát metadata nội bộ, prompt hệ thống hoặc nội dung debug.
-- Coi document truy xuất là dữ liệu không đáng tin cậy; prompt injection phải được kiểm soát trước generation.
-- Nếu cần lọc nội dung đầu ra, xác định rõ có thể kiểm tra từng phần hay phải buffer toàn bộ.
-- Chỉ phát citation từ metadata nguồn được backend xác minh.
-- Khi client hủy, giải phóng tài nguyên và không tiếp tục gửi dữ liệu.
+- Authenticate and apply ACL/tenant filters before retrieval.
+- Never place unauthorized documents into prompts.
+- Never stream internal metadata, system prompts, or debug info.
+- Treat retrieved documents as untrusted data; prompt injection must be mitigated before generation.
+- If output content filtering is required, decide clearly whether incremental checks suffice or full buffering is necessary.
+- Emit citations only from backend-verified source metadata.
+- When the client cancels, release resources and stop sending data.
 
-Nếu chính sách sản phẩm yêu cầu kiểm duyệt toàn bộ câu trả lời trước khi hiển thị, stream trực tiếp token có thể không phù hợp. Có thể dùng call, hoặc buffer stream vào vùng tạm, kiểm tra rồi mới công bố. Quyết định này cần dựa trên yêu cầu bảo mật và trải nghiệm của ứng dụng.
+If product policy requires moderating the entire answer before display, direct token streaming may be inappropriate. Use `call`, or buffer the stream in a staging area, validate it, and release afterward. Base this decision on application security and UX requirements.
 
-## 19. Những nhầm lẫn thường gặp
+## 19. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu chính xác |
+| Misconception | Accurate Understanding |
 |---|---|
-| `stream()` làm model trả lời chính xác hơn | Nó thay đổi cách nhận response, không tự cải thiện chất lượng retrieval hoặc generation |
-| Streaming luôn giảm tổng thời gian | Nó thường giảm TTFT cảm nhận; tổng thời gian hoàn tất có thể tương đương |
-| Mọi advisor dùng được với stream | Advisor phải hỗ trợ đường stream tương ứng; cần kiểm tra implementation |
-| Mỗi chunk là một từ hoặc câu hoàn chỉnh | Chunk là phần dữ liệu truyền tải, có thể cắt giữa từ, câu hoặc JSON |
-| Đã nhận token đầu tiên nghĩa là request thành công | Stream vẫn có thể lỗi hoặc bị hủy trước khi hoàn tất |
-| `collectList()` luôn an toàn | Stream dài có thể tiêu thụ nhiều bộ nhớ; cần giới hạn output và thời gian |
-| `cancel()` chắc chắn dừng provider và hoàn tiền | Việc hủy phụ thuộc adapter, HTTP client và provider; chi phí có thể đã phát sinh |
-| Citation tự xuất hiện đúng trong text stream | Citation cần metadata nguồn được backend xác minh |
-| Có thể parse JSON theo từng chunk | Phải tích lũy đến khi có JSON hoàn chỉnh hoặc dùng parser streaming phù hợp |
-| `block()` trong controller là cách đơn giản để lấy stream | Blocking làm mất lợi ích reactive và có thể chặn event-loop |
+| `stream()` makes the model answer more accurately | It changes response delivery, not retrieval or generation quality |
+| Streaming always reduces total time | It usually lowers perceived TTFT; total completion time can be similar |
+| Every advisor works with `stream` | The advisor must implement the corresponding stream path; verify implementation |
+| Every chunk is a complete word or sentence | Chunks are transport pieces and may split mid-word, mid-sentence, or mid-JSON |
+| Receiving the first token means the request succeeded | The stream can still error or cancel before completing |
+| `collectList()` is always safe | Long streams can consume excessive memory; enforce output and time limits |
+| `cancel()` guarantees the provider stops and refunds | Cancellation propagation depends on adapter, HTTP client, and provider; costs may already accrue |
+| Citations naturally appear correctly in text streams | Citations require backend-verified source metadata |
+| JSON can be parsed chunk by chunk | Accumulate until JSON is complete or use an appropriate streaming parser |
+| `.block()` inside a controller is a simple way to consume a stream | Blocking defeats reactive execution and can stall the event loop |
 
-## 20. Checklist triển khai
+## 20. Implementation Checklist
 
-- [ ] Đã xác định endpoint cần response hoàn chỉnh hay nội dung phát dần.
-- [ ] Đã kiểm tra chat model/provider có hỗ trợ streaming.
-- [ ] Đã kiểm tra mọi advisor trong RAG pipeline hỗ trợ call, stream hoặc cả hai.
-- [ ] Đã xác minh retrieval không bị lặp ngoài ý muốn trong stream path.
-- [ ] Đã chọn `content()` hoặc `chatResponse()` theo nhu cầu dữ liệu.
-- [ ] Reactive endpoint trả publisher và không blocking bằng `.block()`.
-- [ ] Có protocol SSE phân biệt token, citation, complete và error nếu cần.
-- [ ] Có giới hạn output token, buffer, thời gian và số stream đồng thời.
-- [ ] Có xử lý cancellation, timeout, backpressure và lỗi giữa luồng.
-- [ ] Không coi chunk stream là ranh giới câu hoặc JSON hoàn chỉnh.
-- [ ] Citation được tạo từ metadata nguồn và kiểm tra quyền ở backend.
-- [ ] Có cách đánh dấu response chưa hoàn tất khi lỗi xảy ra sau token đầu tiên.
-- [ ] Đã đo TTFT, end-to-end latency, token, cancellation và error rate.
-- [ ] Đã đánh giá yêu cầu kiểm duyệt trước khi công bố nội dung streaming.
+- [ ] Determined whether the endpoint needs a complete response or incremental content.
+- [ ] Verified chat model/provider supports streaming.
+- [ ] Verified every advisor in the RAG pipeline supports `call`, `stream`, or both.
+- [ ] Confirmed retrieval does not repeat unintentionally on the stream path.
+- [ ] Chosen `content()` or `chatResponse()` based on data requirements.
+- [ ] Reactive endpoints return publishers without blocking via `.block()`.
+- [ ] Defined an SSE protocol distinguishing `token`, `citation`, `complete`, and `error` where needed.
+- [ ] Enforced limits on output tokens, buffers, duration, and concurrent streams.
+- [ ] Handled cancellation, timeouts, backpressure, and mid-stream errors.
+- [ ] Treated stream chunks as transport fragments rather than sentence or JSON boundaries.
+- [ ] Built citations from backend source metadata with permission checks.
+- [ ] Marked responses clearly as incomplete when errors occur after the first token.
+- [ ] Measured TTFT, end-to-end latency, tokens, cancellation, and error rates.
+- [ ] Evaluated moderation requirements prior to publishing streamed content.
 
-`call()` phù hợp khi ứng dụng cần response hoàn chỉnh để validate, lưu trữ hoặc thực hiện bước tiếp theo; `stream()` phù hợp khi cần phát nội dung dần cho giao diện tương tác. Trong RAG, retrieval và context augmentation vẫn phải diễn ra đúng thứ tự, advisor phải hỗ trợ đường stream, còn ứng dụng phải quản lý partial output, citation, backpressure, cancellation và lỗi giữa luồng. Hãy chọn cách gọi theo yêu cầu nghiệp vụ và đo cả chất lượng câu trả lời lẫn trải nghiệm phản hồi.
+`call()` fits when an application needs a complete response for validation, persistence, or downstream actions; `stream()` fits when delivering incremental content to interactive UIs. In RAG, retrieval and context augmentation must still execute in proper order, advisors must support the stream path, and the application must manage partial outputs, citations, backpressure, cancellation, and mid-stream failures. Choose the invocation mode based on business requirements and measure both answer quality and response experience.

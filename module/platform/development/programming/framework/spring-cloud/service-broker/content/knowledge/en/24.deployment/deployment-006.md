@@ -1,108 +1,108 @@
-# Readiness, liveness và khả năng kết nối kho dữ liệu
+# Readiness, Liveness, and Data Store Connectivity
 
-Một service broker có thể khởi động thành công nhưng chưa sẵn sàng nhận request OSB API. Ví dụ, Spring đã tạo web server nhưng connection pool chưa kết nối được database, migration chưa hoàn tất hoặc worker chưa thể ghi operation vào kho dữ liệu. Nếu platform gửi request provision vào thời điểm này, broker có thể nhận yêu cầu nhưng mất khả năng lưu trạng thái cần thiết để xử lý tiếp.
+A service broker can start up successfully yet still not be ready to accept OSB API requests. For example, Spring has started the web server, but the connection pool has not yet connected to the database, migrations have not completed, or workers cannot write operations to the data store. If the platform sends a provision request at this moment, the broker may accept the request while lacking the ability to persist the state needed for further processing.
 
-Khi triển khai **SPRING_CLOUD_SERVICE_BROKER**, cần phân biệt ba trạng thái: ứng dụng đã khởi động, ứng dụng còn sống và ứng dụng có thể nhận traffic. Spring Boot Actuator cung cấp health endpoint và các nhóm probe; Kubernetes sử dụng startup, readiness và liveness probe để quản lý container; Cloud Foundry có cơ chế health check riêng. Broker còn cần đánh giá khả năng kết nối database và các dependency thiết yếu mà không biến sự cố tạm thời của provider thành vòng lặp restart.
+When deploying **SPRING_CLOUD_SERVICE_BROKER**, distinguish three states: the application has started, the application is alive, and the application can accept traffic. Spring Boot Actuator provides health endpoints and probe groups; Kubernetes uses startup, readiness, and liveness probes to manage containers; Cloud Foundry has its own health check mechanism. The broker also needs to evaluate database connectivity and essential dependencies without turning a transient provider outage into a restart loop.
 
-Bài học này trình bày ý nghĩa của readiness, liveness và startup; cách thiết kế health check cho database; cách cấu hình Spring Boot Actuator; triển khai Kubernetes probe; lựa chọn health check khi chạy trên Cloud Foundry; quản lý connection pool, graceful shutdown, quan sát và kiểm thử các tình huống lỗi.
+This lesson covers the meaning of readiness, liveness, and startup; how to design database health checks; configuring Spring Boot Actuator; deploying Kubernetes probes; choosing health checks on Cloud Foundry; managing connection pools, graceful shutdown, observability, and testing failure scenarios.
 
-## 1. Ba câu hỏi khác nhau về sức khỏe ứng dụng
+## 1. Three Distinct Questions About Application Health
 
-Health check không nên trả lời một câu hỏi chung chung như "ứng dụng có khỏe không?". Khi triển khai, platform cần biết chính xác nó nên giữ container, gửi traffic hay khởi động lại.
+Health checks should not answer a vague question like "is the app healthy?". During deployment, the platform needs to know precisely whether it should keep the container, route traffic, or restart it.
 
-| Trạng thái | Câu hỏi | Ý nghĩa với service broker |
+| State | Question | Meaning for the Service Broker |
 |---|---|---|
-| Startup | Ứng dụng đã hoàn tất khởi tạo chưa? | Web server, cấu hình, dependency nội bộ và migration cần thiết đã sẵn sàng |
-| Liveness | Process còn hoạt động và có thể tiếp tục chạy không? | JVM không bị deadlock hoặc mắc kẹt không thể phục hồi |
-| Readiness | Instance có thể nhận và xử lý request mới an toàn không? | Broker có thể xác thực, đọc/ghi trạng thái, lưu operation và trả response OSB đúng contract |
+| Startup | Has the application finished initializing? | Web server, configuration, internal dependencies, and required migrations are ready |
+| Liveness | Is the process still alive and able to keep running? | The JVM is not deadlocked or stuck in an unrecoverable state |
+| Readiness | Can this instance safely accept and process new requests? | The broker can authenticate, read/write state, persist operations, and return OSB responses per contract |
 
-Ba trạng thái có quan hệ nhưng không thay thế nhau:
+These three states are related but not interchangeable:
 
-- Ứng dụng có thể chưa startup xong nhưng process vẫn sống.
-- Ứng dụng có thể live nhưng chưa ready vì database đang mất kết nối.
-- Ứng dụng có thể ready trong thời điểm hiện tại nhưng sau đó mất database hoặc queue.
-- Process có thể không còn live dù database vẫn hoạt động bình thường.
+- An application may not have finished startup yet while the process is still alive.
+- An application may be live but not ready because the database connection is down.
+- An application may be ready right now and later lose the database or queue.
+- A process may no longer be live even while the database continues running normally.
 
-Với broker, readiness đặc biệt quan trọng vì một request được nhận thường phải được xác thực, kiểm tra service instance, ghi operation hoặc outbox và điều phối tới provider. Nếu broker không thể thực hiện các bước bắt buộc đó, nhận traffic mới có thể tạo ra trạng thái không nhất quán.
+For a broker, readiness is especially critical because an accepted request typically must be authenticated, checked against service instances, written as an operation or outbox record, and dispatched to a provider. If the broker cannot perform those mandatory steps, accepting new traffic can produce inconsistent state.
 
-## 2. Liveness không phải phép kiểm tra mọi dependency
+## 2. Liveness Is Not a Check of Every Dependency
 
-Liveness trả lời liệu process có thể tiếp tục hoạt động hay cần được khởi động lại. Nó nên kiểm tra những điều mà việc restart process có khả năng khắc phục.
+Liveness answers whether the process can keep running or needs to be restarted. It should check conditions that restarting the process has a realistic chance of fixing.
 
-Ví dụ, có thể dùng liveness để phát hiện:
+For example, liveness can be used to detect:
 
-- JVM bị deadlock hoặc application thread không còn phản hồi.
-- Vòng lặp xử lý nội bộ khiến ứng dụng không thể phục hồi.
-- Một trạng thái runtime nghiêm trọng được ứng dụng chủ động đánh dấu BROKEN.
-- Web server hoặc thành phần nền tảng không còn phục vụ được health endpoint.
+- A deadlocked JVM or application threads that are no longer responsive.
+- An internal processing loop leaving the application unable to recover.
+- A severe runtime state explicitly marked BROKEN by the application.
+- The web server or core component no longer able to serve the health endpoint.
 
-Không nên đưa database, message broker, cloud provider hoặc secret manager dùng chung vào liveness mặc định. Nếu database bị outage, mọi replica broker có thể cùng trả liveness DOWN. Kubernetes sẽ restart hàng loạt pod, làm tăng tải khởi động, tạo thêm connection storm và không khắc phục được database outage.
+Do not include the shared database, message broker, cloud provider, or secret manager in default liveness checks. If the database suffers an outage, every broker replica may return liveness DOWN simultaneously. Kubernetes will restart pods en masse, increasing startup load, causing a connection storm, and failing to fix the database outage.
 
-Ví dụ:
+Example:
 
 ~~~text
-Database ngừng hoạt động
+Database goes down
         |
         v
-Liveness kiểm tra database và trả DOWN
+Liveness checks database and returns DOWN
         |
         v
-Platform restart broker pod
+Platform restarts broker pod
         |
         v
-Pod mới lại không kết nối được database
+New pod again cannot connect to database
         |
         v
-Restart lặp lại, làm tăng tải và khó phục hồi
+Repeated restarts increase load and impede recovery
 ~~~
 
-Nếu ứng dụng thật sự bị kẹt và không thể phục hồi bằng retry hoặc reconnect, liveness có thể được chuyển sang BROKEN. Quyết định này nên dựa trên trạng thái nội bộ của process, không dựa đơn thuần vào một dependency bên ngoài.
+If the application is genuinely stuck and cannot recover through retries or reconnects, liveness can transition to BROKEN. That decision should be based on internal process state, not merely on an external dependency.
 
-## 3. Readiness phản ánh khả năng nhận request OSB API
+## 3. Readiness Reflects Ability to Accept OSB API Requests
 
-Readiness trả lời liệu một instance có thể nhận traffic mới và hoàn tất phần việc broker chịu trách nhiệm hay không.
+Readiness answers whether an instance can accept new traffic and complete the portion of work the broker is responsible for.
 
-Với service broker, những điều kiện có thể cần cho readiness gồm:
+For a service broker, conditions required for readiness may include:
 
-- Spring application context đã khởi tạo.
-- Web server đang phục vụ request.
-- Database broker có thể thực hiện thao tác cần thiết.
-- Schema migration bắt buộc đã hoàn tất.
-- Broker có thể ghi operation và outbox nếu request cần xử lý bất đồng bộ.
-- Các cấu hình bắt buộc và identity nội bộ đã sẵn sàng.
-- Hệ thống chưa bước vào giai đoạn shutdown hoặc từ chối traffic.
+- The Spring application context has initialized.
+- The web server is serving requests.
+- The broker database can execute required operations.
+- Mandatory schema migrations have completed.
+- The broker can write operations and outbox records if requests require async processing.
+- Required configuration and internal identity are ready.
+- The system has not entered shutdown or traffic-refusal mode.
 
-Không phải mọi dependency đều phải có mặt trong readiness. Hãy xác định dependency nào cần thiết để nhận và ghi nhận request một cách an toàn.
+Not every dependency belongs in readiness. Identify which dependencies are required to accept and persist requests safely.
 
-Ví dụ, nếu broker lưu operation và outbox trong PostgreSQL trước khi trả 202 Accepted, khả năng ghi database là điều kiện readiness quan trọng. Nếu provider cloud tạm thời không phản hồi nhưng broker vẫn có thể lưu operation, trả 202 và để worker retry, provider có thể không cần làm readiness DOWN.
+For example, if the broker persists operations and outbox records in PostgreSQL before returning 202 Accepted, database write capability is a key readiness condition. If a cloud provider is temporarily unresponsive while the broker can still persist operations, return 202, and let workers retry, the provider does not need to drive readiness DOWN.
 
-## 4. Phân loại dependency theo vai trò
+## 4. Classifying Dependencies by Role
 
-Một broker thường kết nối nhiều hệ thống. Không nên đưa tất cả chúng vào cùng một health group.
+A broker often connects to multiple systems. Do not put all of them into the same health group.
 
-| Dependency | Vai trò | Cách xem xét trong readiness |
+| Dependency | Role | How to Treat in Readiness |
 |---|---|---|
-| Database broker | Lưu instance, binding, operation và outbox | Thường là dependency thiết yếu nếu request path cần đọc/ghi |
-| Message broker/queue | Nhận công việc bất đồng bộ | Thiết yếu nếu broker chỉ có thể nhận request khi enqueue được; nếu outbox relay phục hồi được, đánh giá theo thiết kế |
-| Secret manager | Đọc provider/binding credentials | Tùy request path; có thể chỉ cần cho một số thao tác |
-| Cloud/Kubernetes provider | Tạo và quản lý tài nguyên | Thường xử lý trong worker; outage có thể khiến operation chờ/retry mà broker vẫn ready |
-| Identity provider | Xác thực workload hoặc lấy token | Tùy credential cache và khả năng cấp token |
-| Metrics/tracing backend | Gửi telemetry | Thường không nên làm readiness DOWN |
-| SMTP/notification | Gửi thông báo phụ trợ | Không nên chặn OSB request nếu có thể retry riêng |
+| Broker database | Stores instances, bindings, operations, and outbox | Usually an essential dependency if the request path reads/writes it |
+| Message broker/queue | Receives asynchronous work | Essential if the broker can accept requests only when enqueued; if an outbox relay recovers it, evaluate per design |
+| Secret manager | Reads provider/binding credentials | Depends on request path; may only be needed for certain operations |
+| Cloud/Kubernetes provider | Creates and manages resources | Usually handled in workers; outages may queue/retry operations while broker stays ready |
+| Identity provider | Authenticates workloads or obtains tokens | Depends on credential caching and token-issuance capabilities |
+| Metrics/tracing backend | Emits telemetry | Usually should not drive readiness DOWN |
+| SMTP/notifications | Sends auxiliary notifications | Should not block OSB requests if retryable independently |
 
-Có thể chia dependency thành ba nhóm:
+Dependencies can be divided into three tiers:
 
-1. **Critical for request acceptance:** thiếu dependency này khiến broker không thể nhận và ghi nhận request đúng contract.
-2. **Critical for a specific operation:** chỉ một loại operation cần dependency đó; lỗi nên được biểu diễn trong operation thay vì đánh dấu toàn bộ pod unready nếu thiết kế cho phép.
-3. **Best-effort/observability:** lỗi không ngăn broker thực hiện nghiệp vụ cốt lõi.
+1. **Critical for request acceptance:** missing this dependency prevents the broker from accepting and recording requests per contract.
+2. **Critical for a specific operation:** only one operation type needs that dependency; failures should be represented in the operation rather than marking the entire pod unready if the design allows it.
+3. **Best-effort/observability:** failures do not prevent the broker from executing core business logic.
 
-Quy tắc này giúp tránh tình trạng một provider account lỗi khiến toàn bộ broker bị loại khỏi service endpoints, dù broker vẫn có thể phục vụ catalog, polling operation hoặc các tenant khác.
+This rule prevents a failing provider account from removing the entire broker from service endpoints even though the broker could still serve the catalog, poll operations, or handle other tenants.
 
-## 5. Spring Boot Actuator health endpoint
+## 5. Spring Boot Actuator Health Endpoints
 
-Spring Boot Actuator cung cấp health endpoint để platform hoặc hệ thống monitoring truy vấn trạng thái ứng dụng. Khi thêm dependency Actuator, broker có thể expose health endpoint qua HTTP.
+Spring Boot Actuator provides health endpoints for the platform or monitoring systems to query application status. Adding the Actuator dependency lets the broker expose health endpoints over HTTP.
 
-Ví dụ dependency Maven:
+Example Maven dependency:
 
 ~~~xml
 <dependency>
@@ -111,20 +111,20 @@ Ví dụ dependency Maven:
 </dependency>
 ~~~
 
-Endpoint tổng quát thường là:
+The general endpoint is typically:
 
 ~~~http
 GET /actuator/health
 ~~~
 
-Khi bật health probes, Spring Boot cung cấp các nhóm:
+When health probes are enabled, Spring Boot exposes these groups:
 
 ~~~http
 GET /actuator/health/liveness
 GET /actuator/health/readiness
 ~~~
 
-Có thể cấu hình explicit để tránh phụ thuộc vào việc môi trường runtime có được Spring Boot tự nhận diện là Kubernetes hay không. Ví dụ:
+You can configure them explicitly to avoid relying on whether Spring Boot auto-detects the runtime environment as Kubernetes. Example:
 
 ~~~yaml
 management:
@@ -145,22 +145,22 @@ management:
           include: readinessState,db
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- **livenessState** phản ánh trạng thái liveness của Spring.
-- **readinessState** phản ánh trạng thái readiness của Spring.
-- **db** là health contributor của database nếu ứng dụng có cấu hình phù hợp, chẳng hạn DataSource và Actuator JDBC.
-- **add-additional-paths** yêu cầu Spring Boot tạo đường dẫn probe bổ sung trên main server port, thường là /livez và /readyz.
+- **livenessState** reflects Spring's liveness state.
+- **readinessState** reflects Spring's readiness state.
+- **db** is the database health contributor if the application is configured appropriately, such as DataSource and Actuator JDBC.
+- **add-additional-paths** tells Spring Boot to expose additional probe paths on the main server port, typically /livez and /readyz.
 
-Tên health contributor phụ thuộc dependency và cấu hình ứng dụng. Nếu dùng R2DBC hoặc custom health indicator, hãy kiểm tra contributor thực tế và khai báo đúng tên trong group.
+Health contributor names depend on dependencies and application configuration. If using R2DBC or a custom health indicator, inspect the actual contributors and declare the exact names in the group.
 
-Cấu hình cần được đối chiếu với phiên bản Spring Boot đang dùng. Một số property hoặc hành vi probe có thể khác giữa các phiên bản.
+Verify the configuration against your exact Spring Boot version. Some property names or probe behaviors may vary across versions.
 
-## 6. Vì sao nên expose probe trên main server port?
+## 6. Why Expose Probes on the Main Server Port?
 
-Một số ứng dụng cấu hình management server trên port riêng, ví dụ application server ở 8080 và Actuator ở 8081. Nếu Kubernetes chỉ kiểm tra health endpoint ở management port, có thể xảy ra trường hợp management server vẫn trả UP trong khi main web server không thể nhận request OSB.
+Some applications configure the management server on a separate port, such as the application server on 8080 and Actuator on 8081. If Kubernetes checks health endpoints only on the management port, the management server can return UP while the main web server can no longer receive OSB requests.
 
-Khi dùng additional probe paths, health endpoint có thể được phục vụ trên main application port:
+When using additional probe paths, health endpoints can be served on the main application port:
 
 ~~~text
 Main server port 8080
@@ -169,51 +169,51 @@ Main server port 8080
   /livez
   /readyz
 
-Management server port 8081 (nếu cấu hình riêng)
+Management server port 8081 (if configured separately)
   /actuator/health
   /actuator/info
 ~~~
 
-Điều này giúp probe kiểm tra cùng network listener mà platform dùng để gửi traffic. Vẫn cần cấu hình firewall và management endpoint exposure phù hợp; không mở toàn bộ Actuator endpoint ra Internet chỉ để Kubernetes đọc health.
+This lets probes test the same network listener the platform uses to send traffic. Still configure firewalls and management endpoint exposure properly; do not expose all Actuator endpoints to the Internet just so Kubernetes can read health.
 
-Nếu không dùng additional paths, hãy bảo đảm probe trỏ tới đúng port và health endpoint phản ánh cả khả năng phục vụ của main application server.
+If not using additional paths, ensure probes target the right port and the health endpoint reflects the serving capability of the main application server as well.
 
-## 7. Health status và HTTP status code
+## 7. Health Status and HTTP Status Codes
 
-Actuator health endpoint thường chuyển trạng thái health thành HTTP status:
+Actuator health endpoints typically map health statuses to HTTP status codes:
 
-| Health status | HTTP thường gặp | Ý nghĩa |
+| Health status | Common HTTP | Meaning |
 |---|---:|---|
-| UP | 200 | Thành phần hoạt động |
-| DOWN | 503 | Thành phần không đáp ứng |
-| OUT_OF_SERVICE | 503 | Thành phần tạm thời không phục vụ |
-| UNKNOWN | Thường 200 theo mapping mặc định | Trạng thái chưa xác định, cần cấu hình phù hợp nếu dùng trong probe |
+| UP | 200 | Component is working |
+| DOWN | 503 | Component is unresponsive |
+| OUT_OF_SERVICE | 503 | Component is temporarily out of service |
+| UNKNOWN | Usually 200 by default mapping | Indeterminate state; configure appropriately if used in probes |
 
-Status mapping có thể được tùy chỉnh. Đối với readiness/liveness, nên bảo đảm mọi trạng thái cần loại instance khỏi traffic đều trả mã HTTP mà platform hiểu là probe failure.
+Status mappings can be customized. For readiness/liveness, ensure any state that should pull an instance out of traffic returns an HTTP code the platform recognizes as a probe failure.
 
-Không dựa vào text trong JSON response nếu platform probe chỉ kiểm tra HTTP status. Ngược lại, khi viết test, hãy xác minh cả status code và health body để phát hiện mapping sai.
+Do not rely on text in the JSON response if platform probes inspect only the HTTP status. Conversely, when writing tests, assert both status codes and health bodies to catch misconfigured mappings.
 
-Health endpoint không nên trả thông tin chi tiết nhạy cảm cho caller không tin cậy. Có thể đặt show-details thành never hoặc when-authorized và chỉ cho phép network nội bộ truy cập probe.
+Health endpoints should not return sensitive details to untrusted callers. Set show-details to never or when-authorized and permit only internal networks to access probes.
 
-## 8. Kiểm tra kết nối database đúng cách
+## 8. Checking Database Connectivity Properly
 
-Với service broker, database thường giữ trạng thái quan trọng: service instance, binding, provider resource mapping, operation, idempotency key và outbox. Một health check hữu ích cần xác minh khả năng thực hiện một thao tác nhẹ qua đúng connection path của ứng dụng.
+For a service broker, the database usually stores critical state: service instances, bindings, provider resource mappings, operations, idempotency keys, and outboxes. A useful health check must verify the ability to perform a lightweight operation over the application's actual connection path.
 
-Các lựa chọn:
+Options:
 
-- Mở hoặc lấy một connection từ pool.
-- Thực hiện truy vấn nhẹ như SELECT 1.
-- Áp dụng timeout ngắn và hữu hạn.
-- Kiểm tra lỗi kết nối, authentication, pool exhaustion hoặc timeout.
-- Không thực hiện query nặng, scan bảng lớn hoặc ghi dữ liệu nghiệp vụ trong health check.
+- Open or borrow a connection from the pool.
+- Run a lightweight query such as SELECT 1.
+- Enforce a short, bounded timeout.
+- Check for connection errors, authentication failures, pool exhaustion, or timeouts.
+- Never run heavy queries, scan large tables, or write business data inside a health check.
 
-Nếu chỉ kiểm tra TCP port database đang mở, broker chưa biết rằng credentials hợp lệ, connection pool hoạt động hay truy vấn có thể thực hiện được. Một truy vấn nhẹ qua cùng DataSource/DatabaseClient thường phản ánh tốt hơn khả năng truy cập thực tế.
+Checking only that the database TCP port is open does not tell the broker whether credentials are valid, the connection pool is working, or queries can execute. A lightweight query through the same DataSource/DatabaseClient reflects real accessibility much better.
 
 ### JDBC
 
-Với Spring JDBC, Spring Boot Actuator có thể tự cấu hình health indicator cho DataSource khi các dependency phù hợp được thêm vào. Có thể đưa contributor database vào readiness group.
+With Spring JDBC, Spring Boot Actuator can auto-configure a DataSource health indicator when the appropriate dependencies are present. You can include the database contributor in the readiness group.
 
-Nếu cần custom check, ví dụ:
+If a custom check is needed, for example:
 
 ~~~java
 import org.springframework.boot.actuate.health.Health;
@@ -247,11 +247,11 @@ public class BrokerDatabaseHealthIndicator implements HealthIndicator {
 }
 ~~~
 
-Đây là ví dụ minh họa. Trong ứng dụng thực tế, nên bắt nhóm exception phù hợp thay vì nuốt mọi lỗi không phân loại; không đưa exception message, SQL, hostname hoặc credentials vào health response công khai. Cần đặt query timeout và bảo đảm health check không bị treo khi pool cạn.
+This is an illustrative example. In real applications, catch appropriate exception categories rather than swallowing unclassified errors; never put exception messages, SQL, hostnames, or credentials into public health responses. Configure a query timeout and ensure health checks do not hang when the pool is exhausted.
 
 ### R2DBC
 
-Với ứng dụng dùng R2DBC, có thể triển khai ReactiveHealthIndicator để truy vấn non-blocking:
+For applications using R2DBC, implement a ReactiveHealthIndicator for non-blocking queries:
 
 ~~~java
 import java.time.Duration;
@@ -286,27 +286,27 @@ public class BrokerR2dbcHealthIndicator
 }
 ~~~
 
-Ví dụ dùng truy vấn tối giản và timeout hai giây. Kiểu dữ liệu của cột trả về và API mapping cần được đối chiếu với driver R2DBC đang dùng. Nếu database không phản hồi, indicator trả DOWN mà không chờ vô hạn.
+The example uses a minimal query and a two-second timeout. Returned column types and mapping APIs must match the R2DBC driver in use. If the database fails to respond, the indicator returns DOWN without waiting indefinitely.
 
-Không gọi block() trong reactive health indicator. Không tạo subscription phụ chỉ để chạy truy vấn; hãy trả publisher để Actuator điều phối lifecycle.
+Do not call block() inside a reactive health indicator. Do not create side subscriptions just to run the query; return the publisher so Actuator manages its lifecycle.
 
-## 9. Connection pool cũng là một phần của readiness
+## 9. Connection Pools Are Also Part of Readiness
 
-Database có thể reachable nhưng broker vẫn không lấy được connection vì pool đã cạn. Nguyên nhân có thể là:
+The database may be reachable while the broker still cannot acquire a connection because the pool is exhausted. Causes can include:
 
-- Connection bị giữ quá lâu.
-- Transaction không được đóng.
-- Query chậm hoặc lock contention.
-- Pool size quá nhỏ so với concurrency.
-- Worker tạo quá nhiều operation đồng thời.
-- Database giới hạn max connections thấp hơn tổng số connection từ các replica.
-- Connection idle bị database hoặc network đóng nhưng pool chưa phát hiện.
+- Connections held open too long.
+- Unclosed transactions.
+- Slow queries or lock contention.
+- Pool size too small for concurrency.
+- Workers spawning too many concurrent operations.
+- Database max connections lower than the sum of connections across all replicas.
+- Idle connections closed by the database or network before the pool detects them.
 
-Health check lấy một connection từ pool có thể phát hiện pool exhaustion, nhưng cần thận trọng: nếu probe chạy quá thường xuyên, chính probe có thể làm tăng tải khi hệ thống đã quá tải.
+A health check that borrows a connection from the pool can detect pool exhaustion, though care is required: if probes run too frequently, the probes themselves add load when the system is already overloaded.
 
-Với HikariCP, có thể quan sát active, idle, pending và timeout metric. Không nhất thiết đưa mọi metric vào readiness. Readiness nên dựa vào khả năng thực hiện request cần thiết, còn metric dùng để cảnh báo xu hướng cạn pool.
+With HikariCP, you can observe active, idle, pending, and timeout metrics. Not every metric needs to be wired into readiness. Readiness should reflect the ability to serve required requests, while metrics warn on pool-exhaustion trends.
 
-Ví dụ cấu hình pool:
+Example pool configuration:
 
 ~~~yaml
 spring:
@@ -319,40 +319,40 @@ spring:
       idle-timeout: 600000
 ~~~
 
-Các giá trị trên chỉ là ví dụ. Cần tính theo số replica, concurrency, transaction duration và giới hạn connection của database. Tổng connection tối đa của toàn bộ broker pods không được vượt quá năng lực database sau khi trừ phần dành cho worker, migration, admin và các ứng dụng khác.
+These values are only examples. Calculate them from replica count, concurrency, transaction duration, and database connection limits. Total maximum connections across all broker pods must not exceed database capacity after reserving connections for workers, migrations, admins, and other apps.
 
-## 10. Không đưa mọi provider vào readiness
+## 10. Do Not Include Every Provider in Readiness
 
-Service broker thường điều phối request tới cloud provider hoặc Kubernetes API. Provider có thể bị throttling, timeout hoặc outage trong khi broker vẫn có thể nhận request và lưu operation bền vững.
+Service brokers frequently dispatch requests to cloud providers or the Kubernetes API. A provider may experience throttling, timeouts, or outages while the broker can still accept requests and durably persist operations.
 
-Ví dụ:
+Example:
 
 ~~~text
-Platform gửi provision request
+Platform sends provision request
         |
         v
-Broker xác thực và lưu instance + operation + outbox
+Broker authenticates and persists instance + operation + outbox
         |
         v
-Broker trả 202 Accepted
+Broker returns 202 Accepted
         |
         v
-Worker gọi provider
+Worker calls provider
         |
-        +--> Provider UP: tiếp tục provision
+        +--> Provider UP: continue provisioning
         |
         +--> Provider DOWN: retry/reconcile operation
 ~~~
 
-Trong kiến trúc này, provider outage không nhất thiết làm broker unready. Platform vẫn có thể nhận request và theo dõi operation; worker sẽ xử lý khi provider phục hồi.
+In this architecture, a provider outage does not necessarily make the broker unready. The platform can still submit requests and track operations; workers will process them once the provider recovers.
 
-Ngược lại, nếu broker không có operation store hoặc queue/outbox và request cần gọi provider đồng bộ ngay, provider có thể là dependency trực tiếp của request path. Hãy quyết định theo kiến trúc thật, không áp dụng một danh sách dependency cố định cho mọi broker.
+Conversely, if the broker lacks an operation store or queue/outbox and requests must call the provider synchronously right away, the provider may be a direct dependency of the request path. Decide based on the actual architecture rather than applying a fixed dependency list to every broker.
 
-Không nên gọi mọi provider API từ mỗi readiness probe. Việc đó có thể tạo nhiều request lặp, vượt quota, làm chậm probe và khiến outage ở một account ảnh hưởng tới toàn bộ broker.
+Do not call every provider API from every readiness probe. Doing so generates repetitive traffic, consumes quotas, slows down probes, and allows an outage on one account to impact the entire broker.
 
-## 11. Tách liveness và readiness health groups
+## 11. Separating Liveness and Readiness Health Groups
 
-Cấu hình điển hình:
+Typical configuration:
 
 ~~~yaml
 management:
@@ -367,21 +367,21 @@ management:
           include: readinessState,db
 ~~~
 
-**Liveness** chỉ chứa trạng thái runtime của ứng dụng. **Readiness** chứa trạng thái readiness cùng database contributor nếu database là dependency thiết yếu cho request acceptance.
+**Liveness** contains only the application's runtime state. **Readiness** contains readiness state along with the database contributor if the database is essential for request acceptance.
 
-Không đưa db vào liveness chỉ để platform restart app khi database lỗi. Không đưa metrics exporter hoặc tracing backend vào readiness nếu broker có thể phục vụ nghiệp vụ khi các hệ thống đó tạm thời gián đoạn.
+Do not put db into liveness just so the platform restarts the app when the database errors. Do not put metrics exporters or tracing backends into readiness if the broker can still fulfill business requests while those systems are briefly disrupted.
 
-Nếu broker có nhiều loại endpoint hoặc workload, có thể tạo health group bổ sung, nhưng cần giữ rõ mục đích từng group. Ví dụ health group dành cho worker không nhất thiết là readiness của HTTP API.
+If the broker has multiple endpoint types or workloads, you can define additional health groups, keeping each group's purpose distinct. For example, a worker health group is not necessarily the HTTP API's readiness.
 
-## 12. Kubernetes startupProbe, readinessProbe và livenessProbe
+## 12. Kubernetes startupProbe, readinessProbe, and livenessProbe
 
-Kubernetes cung cấp ba loại probe:
+Kubernetes provides three probe types:
 
-- **startupProbe:** cho phép ứng dụng có thời gian khởi động; khi chưa thành công, liveness và readiness probe chưa được thực hiện.
-- **readinessProbe:** khi thất bại, pod bị loại khỏi các endpoint nhận traffic phù hợp của Service.
-- **livenessProbe:** khi thất bại đủ số lần theo cấu hình, kubelet có thể restart container.
+- **startupProbe:** gives the application time to start up; until it succeeds, liveness and readiness probes are not executed.
+- **readinessProbe:** when it fails, the pod is removed from matching Service traffic endpoints.
+- **livenessProbe:** after the configured failure threshold, kubelet may restart the container.
 
-Ví dụ Deployment:
+Example Deployment:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -427,25 +427,25 @@ spec:
             failureThreshold: 3
 ~~~
 
-Trong ví dụ, startup probe cho phép khoảng thời gian khởi động dài hơn. Khi startup probe thành công, Kubernetes mới bắt đầu đánh giá readiness và liveness. Các giá trị cần điều chỉnh theo thời gian khởi động thực tế, thời gian probe và SLA.
+In this example, the startup probe allows a longer boot window. Only after the startup probe succeeds does Kubernetes begin evaluating readiness and liveness. Tune values based on real startup times, probe durations, and SLAs.
 
-Nếu dùng path mặc định Actuator thay vì additional path, có thể trỏ tới /actuator/health/liveness và /actuator/health/readiness trên đúng port. Đảm bảo path và port trong manifest khớp với cấu hình ứng dụng.
+If using default Actuator paths instead of additional paths, point to /actuator/health/liveness and /actuator/health/readiness on the matching port. Ensure paths and ports in the manifest match the application configuration.
 
-### Ý nghĩa khi probe thất bại
+### Impact of Probe Failures
 
-| Probe | Hành động platform | Dùng khi |
+| Probe | Platform Action | When Used |
 |---|---|---|
-| Startup | Tiếp tục chờ trong giới hạn cấu hình; nếu vượt ngưỡng thì restart container | Khởi tạo quá lâu hoặc không thể hoàn tất |
-| Readiness | Không gửi traffic mới tới pod chưa sẵn sàng | Database hoặc điều kiện nhận request chưa đáp ứng |
-| Liveness | Restart container sau số lần thất bại quy định | Process không còn khả năng tự phục hồi |
+| Startup | Keeps waiting within configured limit; restarts container if exceeded | Initialization is too slow or cannot complete |
+| Readiness | Stops routing new traffic to the unready pod | Database or request-acceptance conditions are not met |
+| Liveness | Restarts container after configured number of failures | Process can no longer self-recover |
 
-Readiness failure không đồng nghĩa pod bị restart. Liveness failure có thể gây restart. Vì vậy, một health check sai có thể biến database outage thành restart storm.
+A readiness failure does not restart the pod. A liveness failure can trigger restarts. Thus, a misconfigured health check can turn a database outage into a restart storm.
 
-## 13. Spring AvailabilityState trong startup và shutdown
+## 13. Spring AvailabilityState in Startup and Shutdown
 
-Spring Boot có khái niệm **AvailabilityState** để biểu diễn readiness và liveness trong lifecycle ứng dụng. Có thể dùng event để đánh dấu ứng dụng từ chối traffic khi bắt đầu shutdown hoặc khi một trạng thái nội bộ không thể phục hồi.
+Spring Boot provides the **AvailabilityState** concept to represent readiness and liveness across the application lifecycle. Events can mark the application as refusing traffic when shutdown begins or when an unrecoverable internal state occurs.
 
-Ví dụ chuyển readiness sang trạng thái từ chối traffic:
+Example transitioning readiness to refuse traffic:
 
 ~~~java
 import org.springframework.boot.availability.AvailabilityChangeEvent;
@@ -476,24 +476,24 @@ public class BrokerAvailabilityManager {
 }
 ~~~
 
-Ví dụ này minh họa API availability. Trong thực tế, không tự chuyển ACCEPTING_TRAFFIC ngay khi constructor chạy. Chỉ đánh dấu ready sau khi các bước startup bắt buộc hoàn tất.
+This example illustrates the availability API. In practice, do not switch to ACCEPTING_TRAFFIC immediately when the constructor runs. Mark ready only after mandatory startup steps finish.
 
-Trong shutdown:
+During shutdown:
 
-1. Chuyển readiness sang REFUSING_TRAFFIC.
-2. Ngừng nhận request mới qua load balancer/platform.
-3. Chờ request đang xử lý trong giới hạn termination grace period.
-4. Ngừng claim operation mới.
-5. Hoàn tất hoặc checkpoint worker đang chạy.
-6. Đóng connection pool và resource theo lifecycle.
+1. Transition readiness to REFUSING_TRAFFIC.
+2. Stop receiving new requests via the load balancer/platform.
+3. Wait for in-flight requests within the termination grace period.
+4. Stop claiming new operations.
+5. Finish or checkpoint running workers.
+6. Close connection pools and resources per lifecycle.
 
-Nếu ứng dụng dùng async worker, readiness HTTP và worker readiness có thể cần được quản lý riêng. Không đánh dấu toàn bộ pod unready chỉ vì worker tạm dừng nếu HTTP broker vẫn có thể phục vụ catalog và polling; ngược lại, không nhận provision mới nếu không có đường lưu công việc bền vững.
+If the application uses async workers, HTTP readiness and worker readiness may need separate management. Do not mark the entire pod unready merely because a worker pauses if the HTTP broker can still serve the catalog and polling; conversely, do not accept new provisions if there is no durable path to persist work.
 
-## 14. Health check trên Cloud Foundry
+## 14. Health Checks on Cloud Foundry
 
-Cloud Foundry hỗ trợ health check cho app instance với các kiểu như process, port hoặc HTTP, tùy phiên bản platform và CLI. HTTP health check yêu cầu app trả response thành công tại endpoint đã cấu hình.
+Cloud Foundry supports app instance health checks with types such as process, port, or HTTP, depending on the platform and CLI version. An HTTP health check requires the app to return a successful response at the configured endpoint.
 
-Ví dụ manifest:
+Example manifest:
 
 ~~~yaml
 applications:
@@ -504,145 +504,145 @@ applications:
     health-check-http-endpoint: /actuator/health/liveness
 ~~~
 
-Nếu chọn HTTP health check để Cloud Foundry quyết định restart app instance, endpoint liveness thường phù hợp hơn vì không phụ thuộc database dùng chung. Readiness có thể được theo dõi riêng hoặc tích hợp với cơ chế routing nếu platform/version hỗ trợ. Cần kiểm tra phiên bản Cloud Foundry và loại health check thực tế; không giả định mọi môi trường có semantics tách biệt giống Kubernetes startup/readiness/liveness.
+When choosing an HTTP health check for Cloud Foundry to decide whether to restart an app instance, the liveness endpoint is usually more appropriate because it does not depend on a shared database. Readiness can be monitored separately or integrated with routing mechanisms if supported by the platform/version. Check the actual Cloud Foundry version and health check types; do not assume every environment shares Kubernetes's exact separation of startup/readiness/liveness semantics.
 
-Nếu HTTP health check failure dẫn tới restart app instance, tránh gắn nó với dependency dùng chung có thể outage dài như database. Khi database tạm thời không khả dụng, broker có thể cần ngừng nhận traffic qua cơ chế routing/maintenance hoặc readiness phù hợp, nhưng restart liên tục không khắc phục được database.
+If an HTTP health check failure causes Cloud Foundry to restart the app instance, avoid tying it to a shared dependency that may suffer prolonged outages such as the database. When the database is temporarily unavailable, the broker may need to stop accepting traffic through routing/maintenance controls or appropriate readiness, yet continuous restarts will not fix the database.
 
-Có thể chọn process hoặc port health check nếu mục tiêu chỉ là xác nhận process/listener còn hoạt động, đồng thời dùng monitoring riêng để quan sát readiness và database. Quyết định cần phù hợp với khả năng của platform và cách broker lưu operation.
+You can select a process or port health check if the goal is simply confirming the process/listener is alive, while using separate monitoring for readiness and database health. Align the choice with platform capabilities and how the broker persists operations.
 
-## 15. Readiness khi database đang migration
+## 15. Readiness During Database Migrations
 
-Database migration là một phần quan trọng của startup. Nếu broker khởi động trước khi schema tương thích, request có thể truy cập bảng chưa tồn tại hoặc cột chưa được thêm.
+Database migrations are a critical part of startup. If a broker boots before the schema is compatible, requests may query missing tables or unadded columns.
 
-Một trình tự triển khai an toàn:
+A safe startup sequence:
 
-1. Kiểm tra kết nối database.
-2. Chạy migration theo chiến lược đã chọn.
-3. Xác minh schema version tương thích với phiên bản broker.
-4. Khởi tạo repository, queue/outbox publisher và worker.
-5. Chuyển readiness sang ACCEPTING_TRAFFIC.
-6. Bắt đầu nhận request OSB API.
+1. Verify database connectivity.
+2. Execute migrations according to the chosen strategy.
+3. Verify schema version compatibility with the broker version.
+4. Initialize repositories, queue/outbox publishers, and workers.
+5. Transition readiness to ACCEPTING_TRAFFIC.
+6. Begin accepting OSB API requests.
 
-Với rolling deployment nhiều replica, không nên để tất cả pod đồng thời chạy migration không được thiết kế cho concurrency. Có thể dùng migration job riêng hoặc cơ chế lock migration của công cụ như Flyway/Liquibase. Schema change nên theo hướng expand-and-contract để phiên bản cũ và mới có thể cùng chạy trong giai đoạn rollout.
+In multi-replica rolling deployments, do not let all pods simultaneously run migrations not designed for concurrency. Use a dedicated migration job or the locking mechanism of tools like Flyway/Liquibase. Schema changes should follow expand-and-contract so old and new versions can run side by side during the rollout.
 
-Nếu migration thất bại, broker không nên báo ready. Tuy nhiên, process vẫn có thể live để platform tiếp tục theo dõi hoặc thu thập log.
+If migration fails, the broker must not report ready. However, the process may remain live so the platform can continue observing or collecting logs.
 
-## 16. Connection recovery và database outage
+## 16. Connection Recovery and Database Outages
 
-Readiness không thay thế cơ chế reconnect. Broker cần phục hồi khi database tạm thời mất kết nối.
+Readiness does not replace reconnection mechanisms. The broker must recover when the database temporarily loses connectivity.
 
-Các tình huống thường gặp:
+Common scenarios:
 
-- Database failover làm connection cũ mất hiệu lực.
-- DNS hoặc network route thay đổi.
-- TLS certificate được rotate.
-- Connection pool giữ connection stale.
-- Database từ chối connection do quá tải.
-- Password hoặc secret version được rotate.
-- Database khởi động lại sau maintenance.
+- Database failover invalidates existing connections.
+- DNS or network routes change.
+- TLS certificates are rotated.
+- Connection pools retain stale connections.
+- The database rejects connections due to overload.
+- Passwords or secret versions are rotated.
+- The database restarts after maintenance.
 
-Cần cấu hình pool để phát hiện connection lỗi, giới hạn thời gian chờ lấy connection và tránh giữ connection quá lâu. Khi credential thay đổi, ứng dụng cần có cơ chế refresh pool hoặc restart có kiểm soát tùy driver và secret provider.
+Configure the pool to detect broken connections, bound connection wait times, and avoid holding connections too long. When credentials rotate, the application needs a pool refresh mechanism or a controlled restart depending on the driver and secret provider.
 
-Khi database outage:
+During a database outage:
 
-- Readiness có thể chuyển DOWN nếu broker không thể nhận và ghi nhận request an toàn.
-- Liveness vẫn UP nếu process còn hoạt động.
-- Worker nên dừng claim công việc mới nếu không thể ghi checkpoint.
-- Operation đang chạy cần giữ trạng thái chưa kết luận nếu kết quả provider không rõ.
-- Khi database phục hồi, pool cần tái kết nối và readiness trở lại UP.
-- Reconciliation kiểm tra operation bị gián đoạn trước khi retry side effect.
+- Readiness can transition DOWN if the broker cannot safely accept and record requests.
+- Liveness remains UP if the process is still healthy.
+- Workers should stop claiming new work if they cannot write checkpoints.
+- Running operations should keep an inconclusive state if the provider outcome is unknown.
+- When the database recovers, the pool must reconnect and readiness must return UP.
+- Reconciliation checks interrupted operations before retrying side effects.
 
-## 17. Tránh health check gây tải hoặc che giấu lỗi
+## 17. Avoiding Heavy or Misleading Health Checks
 
-Một health check tốt phải nhẹ, có timeout và phản ánh đúng dependency.
+A good health check is lightweight, bounded by timeouts, and reflects true dependencies.
 
-Các lỗi thường gặp:
+Common mistakes:
 
-**Query quá nặng.** Dùng query quét bảng operation hoặc đếm toàn bộ binding làm readiness chậm và tăng tải database.
+**Overly heavy queries.** Running queries that scan the operations table or count all bindings slows down readiness and adds database load.
 
-**Không đặt timeout.** Một health request có thể treo lâu, khiến kubelet timeout và restart không cần thiết.
+**Missing timeouts.** A health request can hang indefinitely, causing kubelet timeouts and unnecessary restarts.
 
-**Chỉ kiểm tra port TCP.** Port mở không chứng minh credentials, connection pool và query hoạt động.
+**Checking only the TCP port.** An open port does not prove credentials, the connection pool, and queries are working.
 
-**Dùng chung liveness và readiness.** Database outage có thể gây restart loop.
+**Sharing liveness and readiness.** A database outage can trigger restart loops.
 
-**Health check luôn trả UP.** Broker có thể nhận traffic khi không ghi được operation hoặc không đọc được trạng thái instance.
+**Always returning UP.** The broker can accept traffic when it cannot persist operations or read instance state.
 
-**Kiểm tra mọi provider ở mỗi probe.** Tăng request, vượt quota và khiến một provider lỗi ảnh hưởng mọi replica.
+**Checking every provider on every probe.** Multiplies requests, burns quotas, slows probes, and lets a single provider failure affect every replica.
 
-**Lộ chi tiết hạ tầng.** Response có thể để lộ database hostname, schema, account hoặc exception message.
+**Exposing infrastructure details.** Responses may leak database hostnames, schemas, accounts, or exception messages.
 
-**Không kiểm tra trên main server port.** Management port còn sống trong khi main HTTP listener đã lỗi.
+**Not checking on the main server port.** The management port stays alive while the main HTTP listener has failed.
 
-**Không test phục hồi.** Health chỉ chuyển DOWN nhưng không trở lại UP sau database recovery do pool hoặc cache trạng thái bị lỗi.
+**Not testing recovery.** Health transitions DOWN but never returns UP after database recovery due to a broken pool or cached state.
 
-## 18. Observability cho readiness và database
+## 18. Observability for Readiness and Databases
 
-Ngoài probe, cần metric để biết vì sao broker chưa ready và dependency đang suy giảm như thế nào.
+Beyond probes, metrics are needed to know why a broker is unready and how dependencies are degrading.
 
-Các metric nên quan sát:
+Metrics to monitor:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| application.ready hoặc trạng thái readiness | Instance có nhận traffic không |
-| hikaricp.connections.active | Số connection đang được sử dụng |
-| hikaricp.connections.idle | Số connection rảnh |
-| hikaricp.connections.pending | Số request đang chờ connection |
-| hikaricp.connections.timeout | Số lần lấy connection timeout |
-| jdbc.connections.max / active | Mức sử dụng connection nếu metric được export |
-| Database query latency | Thời gian query kiểm tra hoặc query nghiệp vụ |
-| Health probe duration | Thời gian endpoint health phản hồi |
-| broker_operations_queued | Số operation đang chờ |
-| Outbox backlog | Số event chưa được publish |
-| Provider failure rate | Lỗi provider theo nhóm và account |
+| application.ready or readiness state | Whether the instance is accepting traffic |
+| hikaricp.connections.active | Number of connections currently in use |
+| hikaricp.connections.idle | Number of idle connections |
+| hikaricp.connections.pending | Number of requests waiting for a connection |
+| hikaricp.connections.timeout | Number of connection acquisition timeouts |
+| jdbc.connections.max / active | Connection utilization if metrics are exported |
+| Database query latency | Execution time of health or business queries |
+| Health probe duration | Response time of health endpoints |
+| broker_operations_queued | Number of pending operations |
+| Outbox backlog | Number of unpublished events |
+| Provider failure rate | Provider errors by category and account |
 
-Tên metric phụ thuộc phiên bản Micrometer, pool và cấu hình. Hãy kiểm tra metric thực tế được export thay vì giả định mọi metric đều tồn tại.
+Metric names depend on Micrometer version, pool implementation, and configuration. Verify the metrics actually exported rather than assuming every metric exists.
 
-Tạo alert cho các dấu hiệu có thể hành động:
+Set alerts for actionable symptoms:
 
-- Tất cả replica đồng thời unready.
-- Readiness DOWN kéo dài.
-- Connection pool pending tăng liên tục.
-- Connection timeout vượt ngưỡng.
-- Database query latency tăng bất thường.
-- Outbox backlog hoặc operation queue tăng nhanh.
-- Broker ready nhưng worker không thể ghi checkpoint.
+- All replicas simultaneously unready.
+- Prolonged readiness DOWN.
+- Steadily increasing connection pool pending count.
+- Connection timeouts exceeding thresholds.
+- Abnormally rising database query latency.
+- Rapidly growing outbox backlog or operation queue.
+- Broker ready while workers cannot write checkpoints.
 
-Không đưa secret, password, raw SQL parameters hoặc tenant ID có cardinality cao vào metric label.
+Do not include secrets, passwords, raw SQL parameters, or high-cardinality tenant IDs in metric labels.
 
-## 19. Kiểm thử readiness, liveness và database connectivity
+## 19. Testing Readiness, Liveness, and Database Connectivity
 
-Test cần xác minh trạng thái khi startup, khi database lỗi và khi database phục hồi. Không chỉ test endpoint trả 200 lúc mọi dependency đều khỏe.
+Tests must verify behavior during startup, database failure, and database recovery. Do not test only that endpoints return 200 when all dependencies are healthy.
 
-| ID | Tình huống | Liveness | Readiness | Kết quả mong đợi |
+| ID | Scenario | Liveness | Readiness | Expected Outcome |
 |---|---|---|---|---|
-| PROBE-001 | App khởi động bình thường, DB UP | UP | UP sau startup | Pod nhận traffic |
-| PROBE-002 | Startup chưa hoàn tất | Chưa dùng để kết luận | OUT_OF_SERVICE/REFUSING | Startup probe tiếp tục chờ |
-| PROBE-003 | DB mất kết nối | UP | DOWN nếu DB critical | Pod bị loại khỏi traffic, không restart chỉ vì DB |
-| PROBE-004 | DB phục hồi | UP | Trở lại UP | Pod nhận traffic sau khi pool hoạt động |
-| PROBE-005 | JVM deadlock hoặc state BROKEN | DOWN | Có thể DOWN | Platform restart theo liveness policy |
-| PROBE-006 | Metrics backend lỗi | UP | UP nếu metrics không critical | Broker vẫn nhận request |
-| PROBE-007 | Provider API outage, operation queue còn hoạt động | UP | Thường UP | Operation được lưu và worker retry |
-| PROBE-008 | Connection pool cạn | UP | DOWN nếu không lấy được connection | Cảnh báo pool saturation |
-| PROBE-009 | Migration thất bại | UP nếu process còn chạy | DOWN | Không nhận request |
-| PROBE-010 | Graceful shutdown bắt đầu | UP trong thời gian dừng | REFUSING_TRAFFIC | Không nhận request mới |
-| PROBE-011 | Main server không phục vụ nhưng management port còn sống | Probe main port thất bại | DOWN | Phát hiện lỗi listener |
-| PROBE-012 | Health check timeout | Theo probe policy | Theo probe policy | Không treo vô hạn hoặc tạo tải lớn |
+| PROBE-001 | Normal app startup, DB UP | UP | UP after startup | Pod receives traffic |
+| PROBE-002 | Startup incomplete | Not yet evaluated for conclusion | OUT_OF_SERVICE/REFUSING | Startup probe keeps waiting |
+| PROBE-003 | DB disconnected | UP | DOWN if DB is critical | Pod removed from traffic, no restart solely for DB |
+| PROBE-004 | DB recovers | UP | Returns to UP | Pod receives traffic once pool recovers |
+| PROBE-005 | JVM deadlock or BROKEN state | DOWN | May be DOWN | Platform restarts per liveness policy |
+| PROBE-006 | Metrics backend error | UP | UP if metrics are non-critical | Broker keeps accepting requests |
+| PROBE-007 | Provider API outage, operation queue working | UP | Usually UP | Operations persisted and workers retry |
+| PROBE-008 | Connection pool exhausted | UP | DOWN if unable to acquire connection | Pool saturation alert fires |
+| PROBE-009 | Migration failed | UP if process still running | DOWN | Does not accept requests |
+| PROBE-010 | Graceful shutdown begins | UP during stop window | REFUSING_TRAFFIC | Stops accepting new requests |
+| PROBE-011 | Main server unresponsive while management port alive | Main port probe fails | DOWN | Listener failure detected |
+| PROBE-012 | Health check timeout | Per probe policy | Per probe policy | Does not hang indefinitely or generate high load |
 
-Các kiểm thử nên bao gồm:
+Tests should cover:
 
-- Unit test cho custom HealthIndicator/ReactiveHealthIndicator.
-- Integration test với database thật hoặc Testcontainers.
-- Test connection pool exhaustion và timeout có kiểm soát.
-- Test database restart/failover nếu môi trường hỗ trợ.
-- Test HTTP status và JSON của liveness/readiness group.
-- Test Kubernetes manifest/probe path trong môi trường test.
-- Test shutdown và readiness transition.
-- Test rằng health response không chứa thông tin nhạy cảm.
+- Unit tests for custom HealthIndicator/ReactiveHealthIndicator implementations.
+- Integration tests with a real database or Testcontainers.
+- Controlled connection pool exhaustion and timeout tests.
+- Database restart/failover tests where supported by the environment.
+- HTTP status and JSON assertions for liveness/readiness groups.
+- Kubernetes manifest/probe path validation in a test environment.
+- Shutdown and readiness transition tests.
+- Verification that health responses contain no sensitive information.
 
-## 20. Ví dụ kiểm thử health endpoint bằng WebTestClient
+## 20. Example Health Endpoint Test with WebTestClient
 
-Có thể dùng WebTestClient để xác minh endpoint health khi ứng dụng đang chạy trong test context.
+WebTestClient can be used to verify health endpoints while the application runs in a test context.
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -680,43 +680,42 @@ class BrokerHealthEndpointTest {
 }
 ~~~
 
-Test này cần database fixture sẵn sàng. Để kiểm tra DB outage, có thể dùng Testcontainers, đóng network hoặc cấu hình health contributor giả lập; không nên dựa vào database thật của developer để tạo lỗi không ổn định.
+This test requires a ready database fixture. To test DB outages, use Testcontainers, drop network connectivity, or configure a mock health contributor; do not rely on a shared developer database to induce flaky failures.
 
-Trong test readiness DOWN, xác minh HTTP status là 503 theo mapping và JSON không lộ exception. Trong test liveness, xác minh database outage không làm liveness DOWN nếu policy thiết kế liveness độc lập với DB.
+In readiness DOWN tests, verify that the HTTP status is 503 per mapping and that JSON does not expose exceptions. In liveness tests, verify that a database outage does not drive liveness DOWN when policy keeps liveness independent of the DB.
 
-## 21. Checklist triển khai production
+## 21. Production Deployment Checklist
 
-Trước khi triển khai broker lên Kubernetes hoặc Cloud Foundry, hãy kiểm tra:
+Before deploying the broker to Kubernetes or Cloud Foundry, verify:
 
-- Đã định nghĩa rõ startup, liveness và readiness.
-- Liveness không phụ thuộc database/provider dùng chung.
-- Readiness kiểm tra đúng dependency cần thiết để nhận request OSB.
-- Database health check dùng query nhẹ và timeout hữu hạn.
-- Connection pool có giới hạn phù hợp với tổng số replica.
-- Migration hoàn tất trước khi readiness ACCEPTING_TRAFFIC.
-- Actuator chỉ expose endpoint cần thiết.
-- Health details không tiết lộ hostname, SQL, credential hoặc exception.
-- Kubernetes startupProbe, readinessProbe và livenessProbe trỏ đúng path/port.
-- Probe kiểm tra main server port khi cần.
-- Cloud Foundry health check phù hợp với semantics của platform đang dùng.
-- Provider outage được xử lý bằng operation retry nếu broker vẫn có thể lưu công việc.
-- Graceful shutdown chuyển readiness sang REFUSING_TRAFFIC.
-- Worker ngừng claim operation mới và checkpoint công việc đang chạy.
-- Có metric cho pool, DB latency, readiness và outbox backlog.
-- Có test cho DB down, recovery, timeout, pool exhaustion và shutdown.
+- Startup, liveness, and readiness are clearly defined.
+- Liveness does not depend on shared databases/providers.
+- Readiness checks the exact dependencies needed to accept OSB requests.
+- Database health checks use a lightweight query with a bounded timeout.
+- Connection pools have limits aligned with total replica count.
+- Migrations complete before readiness transitions to ACCEPTING_TRAFFIC.
+- Actuator exposes only required endpoints.
+- Health details do not leak hostnames, SQL, credentials, or exceptions.
+- Kubernetes startupProbe, readinessProbe, and livenessProbe point to the right paths/ports.
+- Probes check the main server port when needed.
+- Cloud Foundry health checks match the platform's semantics.
+- Provider outages are handled by operation retries when the broker can still persist work.
+- Graceful shutdown transitions readiness to REFUSING_TRAFFIC.
+- Workers stop claiming new operations and checkpoint running tasks.
+- Metrics exist for pools, DB latency, readiness, and outbox backlogs.
+- Tests cover DB downtime, recovery, timeouts, pool exhaustion, and shutdown.
 
-## Kết luận
+## Conclusion
 
-Readiness, liveness và startup là ba tín hiệu khác nhau phục vụ ba quyết định khác nhau của platform. Với Spring Cloud Service Broker, readiness cần phản ánh khả năng nhận request và ghi nhận operation an toàn, thường bao gồm kết nối database nếu database là dependency thiết yếu. Liveness nên tập trung vào khả năng tự phục hồi của process và không bị kéo xuống chỉ vì một database hoặc provider dùng chung đang outage. Spring Boot Actuator health groups, Kubernetes probes và Cloud Foundry health checks cần được cấu hình theo đúng semantics của môi trường. Khi kết hợp timeout, connection pool hợp lý, migration có kiểm soát, graceful shutdown và kiểm thử phục hồi, broker có thể tránh nhận traffic quá sớm cũng như tránh restart loop trong sự cố dependency.
+Readiness, liveness, and startup are three distinct signals serving three distinct platform decisions. For Spring Cloud Service Broker, readiness must reflect the ability to accept requests and persist operations safely, typically including database connectivity if the database is an essential dependency. Liveness should focus on the process's ability to self-recover and should not be dragged down merely because a shared database or provider is experiencing an outage. Spring Boot Actuator health groups, Kubernetes probes, and Cloud Foundry health checks must be configured according to each environment's semantics. By combining timeouts, right-sized connection pools, controlled migrations, graceful shutdown, and recovery testing, the broker avoids accepting traffic too early as well as restart loops during dependency incidents.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Boot Actuator — Endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html) — cấu hình và expose Actuator endpoint.
-- [Spring Boot Actuator — Kubernetes Probes](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes) — liveness/readiness health groups và additional paths.
-- [Spring Boot Application Availability](https://docs.spring.io/spring-boot/reference/features/spring-application.html) — readiness và liveness state trong application lifecycle.
-- [Kubernetes — Liveness, Readiness and Startup Probes](https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/) — hành vi probe và cấu hình container.
-- [Cloud Foundry — Health Checks](https://docs.cloudfoundry.org/devguide/deploy-apps/healthchecks.html) — process, port và HTTP health checks.
-- [Spring Boot DataSource Health Indicator](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html) — health contributor cho dependency được auto-configure.
-- [HikariCP Configuration](https://github.com/brettwooldridge/HikariCP#configuration-knobs-baby) — connection pool timeout và giới hạn kết nối.
-- [Testcontainers for Java](https://java.testcontainers.org/) — kiểm thử tích hợp với database trong container.
-
+- [Spring Boot Actuator — Endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html) — configuring and exposing Actuator endpoints.
+- [Spring Boot Actuator — Kubernetes Probes](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes) — liveness/readiness health groups and additional paths.
+- [Spring Boot Application Availability](https://docs.spring.io/spring-boot/reference/features/spring-application.html) — readiness and liveness states in the application lifecycle.
+- [Kubernetes — Liveness, Readiness and Startup Probes](https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/) — probe behavior and container configuration.
+- [Cloud Foundry — Health Checks](https://docs.cloudfoundry.org/devguide/deploy-apps/healthchecks.html) — process, port, and HTTP health checks.
+- [Spring Boot DataSource Health Indicator](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html) — auto-configured health contributors for dependencies.
+- [HikariCP Configuration](https://github.com/brettwooldridge/HikariCP#configuration-knobs-baby) — connection pool timeouts and connection limits.
+- [Testcontainers for Java](https://java.testcontainers.org/) — integration testing with containerized databases.

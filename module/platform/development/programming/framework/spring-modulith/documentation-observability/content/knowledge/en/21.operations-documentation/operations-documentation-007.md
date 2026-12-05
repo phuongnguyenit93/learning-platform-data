@@ -1,26 +1,26 @@
-# Document dashboard, alert và runbook cho Spring Modulith
+# Documenting dashboards, alerts, and runbooks for Spring Modulith
 
-## 1. Vì sao cần tài liệu vận hành?
+## 1. Why is operational documentation needed?
 
-Một ứng dụng Spring Boot được tổ chức bằng **Spring Modulith** có thể chạy như một modular monolith: các module nghiệp vụ như `orders`, `inventory`, `payments` và `notifications` cùng triển khai trong một service, nhưng có ranh giới và trách nhiệm riêng. Khi hệ thống vận hành, nhóm phát triển cần hiểu module nào đang hoạt động, module nào phát sinh lỗi hoặc chậm, event được publish ra sao và cần làm gì khi cảnh báo xuất hiện.
+A Spring Boot application organized with **Spring Modulith** can run as a modular monolith: business modules such as `orders`, `inventory`, `payments`, and `notifications` are deployed together in one service while maintaining distinct boundaries and responsibilities. When the system is running, development teams need to understand which modules are active, which modules produce errors or latency, how events are published, and what to do when alerts fire.
 
-Metrics, logs và traces cung cấp dữ liệu; **dashboard, alert và runbook biến dữ liệu thành cách làm việc nhất quán**:
+Metrics, logs, and traces provide the data; **dashboards, alerts, and runbooks turn that data into a consistent way of working**:
 
-- Dashboard giúp quan sát xu hướng và khoanh vùng vấn đề.
-- Alert thông báo khi một triệu chứng vượt ngưỡng cần hành động.
-- Runbook hướng dẫn người trực xác minh, điều tra, giảm tác động và khôi phục dịch vụ.
+- Dashboards help observe trends and isolate issues.
+- Alerts notify when a symptom crosses an actionable threshold.
+- Runbooks guide on-call engineers through verification, investigation, mitigation, and service recovery.
 
-Tài liệu cần phản ánh đúng cấu trúc và hành vi runtime của ứng dụng. Với Spring Modulith, điều này có nghĩa phải dùng cùng technical module identifier giữa module graph, module entry spans, metrics và log fields; đồng thời giải thích rõ giới hạn của từng tín hiệu.
+Documentation must accurately reflect the application's structure and runtime behavior. With Spring Modulith, this means using the exact same technical module identifier across the module graph, module entry spans, metrics, and log fields, while also clearly explaining the limits of each signal.
 
-## 2. Ba loại tài liệu tạo thành một quy trình vận hành
+## 2. Three document types form one operational workflow
 
-| Tài liệu | Câu hỏi chính | Nội dung cần có |
+| Document | Primary question | Required content |
 | --- | --- | --- |
-| **Dashboard** | Hệ thống đang hoạt động thế nào? | SLI/SLO, traffic, errors, duration, event activity, saturation, bộ lọc và liên kết |
-| **Alert** | Khi nào cần chú ý hoặc hành động? | Điều kiện, ngưỡng, cửa sổ đánh giá, thời gian chờ, severity, người nhận và liên kết |
-| **Runbook** | Khi alert xảy ra thì làm gì? | Xác minh, đánh giá ảnh hưởng, các bước điều tra, biện pháp giảm tác động, escalation và tiêu chí đóng sự cố |
+| **Dashboard** | How is the system behaving? | SLI/SLO, traffic, errors, duration, event activity, saturation, filters, and links |
+| **Alert** | When is attention or action needed? | Condition, threshold, evaluation window, pending duration, severity, recipients, and links |
+| **Runbook** | What to do when the alert fires? | Verification, impact assessment, investigation steps, mitigation actions, escalation, and closure criteria |
 
-Một alert tốt trỏ tới dashboard liên quan và runbook phù hợp. Dashboard cũng nên có đường dẫn tới trace backend, log search và module metadata. Nhờ vậy, người trực có thể đi từ tín hiệu tổng hợp tới một lần thực thi cụ thể mà không phải tự đoán nơi cần tìm.
+A good alert links to the relevant dashboard and the appropriate runbook. Dashboards should also link to the trace backend, log search, and module metadata. That way, the on-call engineer can go from an aggregate signal to a concrete execution trace without guessing where to look.
 
 ```mermaid
 flowchart TD
@@ -34,22 +34,22 @@ flowchart TD
     G --> H[Review and update documentation]
 ```
 
-## 3. Chuẩn hóa định danh module trước khi viết dashboard
+## 3. Standardize module identifiers before building dashboards
 
-Spring Modulith có thể expose cấu trúc module qua Actuator endpoint `/actuator/modulith` và instrument các Spring component thuộc API của module để tạo Micrometer spans. Module entry span có các tag:
+Spring Modulith can expose the module structure via the Actuator endpoint `/actuator/modulith` and instrument Spring components in a module's API to produce Micrometer spans. Module entry spans carry these tags:
 
-| Tag | Ý nghĩa |
+| Tag | Meaning |
 | --- | --- |
-| `module.identifier` | Technical identifier của module, ví dụ `orders` |
-| `module.name` | Tên hiển thị của module |
-| `module.invocation-type` | Kiểu invocation, ví dụ `bean` hoặc `event listener` |
-| `module.method` | Method được gọi trên module |
+| `module.identifier` | Technical identifier of the module, e.g. `orders` |
+| `module.name` | Display name of the module |
+| `module.invocation-type` | Invocation type, e.g. `bean` or `event listener` |
+| `module.method` | Method invoked on the module |
 
-Dùng technical identifier làm khóa xuyên suốt trong tài liệu. Ví dụ, dashboard chọn `module.identifier=orders`, trace hiển thị `module.identifier=orders`, runbook cũng gọi đúng module đó là `orders`.
+Use the technical identifier as the consistent key throughout documentation. For example, dashboards filter on `module.identifier=orders`, traces show `module.identifier=orders`, and runbooks also refer to that exact module as `orders`.
 
-Không dùng display name làm khóa nếu nó có thể thay đổi theo cách trình bày. Không suy ra module từ package string trong dashboard. Đối chiếu module identifier với module metadata của đúng phiên bản ứng dụng đang chạy.
+Do not use display names as keys if they might change for presentation purposes. Do not infer modules from package strings in dashboards. Cross-check module identifiers against the module metadata of the exact running application version.
 
-Spring Modulith 2.2 cung cấp Insight starter để bật Actuator và observability support:
+Spring Modulith 2.2 provides the Insight starter to enable Actuator and observability support:
 
 ```xml
 <dependency>
@@ -59,31 +59,31 @@ Spring Modulith 2.2 cung cấp Insight starter để bật Actuator và observab
 </dependency>
 ```
 
-Ứng dụng vẫn cần registry/exporter phù hợp để đưa metrics tới hệ thống monitoring và tracing backend để xuất spans. Quản lý version bằng Spring Modulith BOM tương thích với Spring Boot của dự án.
+The application still needs an appropriate registry/exporter to send metrics to the monitoring system and a tracing backend to export spans. Manage versions using the Spring Modulith BOM compatible with the project's Spring Boot version.
 
-## 4. Xác minh dữ liệu trước khi ghi tài liệu
+## 4. Verify actual data before writing documentation
 
-Không viết query hoặc alert dựa trên tên metric phỏng đoán. Trước khi tạo dashboard, xác nhận dữ liệu thực tế trong ứng dụng:
+Do not write queries or alerts based on guessed metric names. Before creating dashboards, verify the actual data in the application:
 
 ```bash
-# Liệt kê các meter hiện có
+# List available meters
 curl -sS http://localhost:8080/actuator/metrics
 
-# Xem meter module invocation theo tên Micrometer
+# Inspect the module invocation meter by Micrometer name
 curl -sS http://localhost:8080/actuator/metrics/module.invocations
 
-# Lọc theo technical module identifier
+# Filter by technical module identifier
 curl -sS "http://localhost:8080/actuator/metrics/module.invocations?tag=module.identifier:orders"
 
-# Xem Prometheus exposition
+# Inspect Prometheus exposition
 curl -sS http://localhost:8080/actuator/prometheus | grep module_invocations
 ```
 
-Tên observation mặc định của `ModulithContext` là `module.invocations`. Spring Boot tự đăng ký `DefaultMeterObservationHandler` trên `ObservationRegistry`, tạo metrics cho các observation đã hoàn tất. Vì vậy, trong cấu hình Spring Boot thông thường, có thể dùng Timer của module invocation để xây dựng phân phối duration. Tuy nhiên, hãy kiểm tra registry và exposition thật: convention có thể được tùy chỉnh, metrics có thể bị filter hoặc registry có thể không được cấu hình như mong đợi.
+The default observation name of `ModulithContext` is `module.invocations`. Spring Boot automatically registers `DefaultMeterObservationHandler` on `ObservationRegistry`, creating metrics for completed observations. Therefore, in standard Spring Boot setups, the module invocation Timer can be used to build duration distributions. However, verify the actual registry and exposition: conventions can be customized, metrics can be filtered, or the registry might not be configured as expected.
 
-Với Prometheus, tên meter thường được chuẩn hóa, ví dụ Timer `module.invocations` có thể xuất thành `module_invocations_seconds`, cùng các series histogram `_bucket`, `_count` và `_sum`. Tên label cũng có thể được chuẩn hóa, ví dụ `module.identifier` thành `module_identifier`. Hãy xác nhận trên endpoint thay vì giả định mọi naming convention giống nhau.
+With Prometheus, meter names are typically normalized—for example, Timer `module.invocations` may be exported as `module_invocations_seconds`, along with histogram series `_bucket`, `_count`, and `_sum`. Label names may also be normalized, such as `module.identifier` becoming `module_identifier`. Verify on the endpoint rather than assuming all naming conventions are identical.
 
-Nếu Timer đã tồn tại nhưng chưa có histogram hoặc bucket SLO, có thể cấu hình theo meter ID trong `application.yml`:
+If the Timer exists but lacks histograms or SLO buckets, configure them by meter ID in `application.yml`:
 
 ```yaml
 management:
@@ -99,92 +99,92 @@ management:
         include: health,metrics,prometheus,modulith
 ```
 
-Ví dụ này giả định registry Prometheus và Spring Modulith Insight đã có trong runtime classpath. Chỉ expose các endpoint quản trị trên mạng được kiểm soát; bucket `500ms` phải xuất hiện trong exposition trước khi dùng query SLO ở phần sau.
+This example assumes the Prometheus registry and Spring Modulith Insight are on the runtime classpath. Only expose administrative endpoints on controlled networks; the `500ms` bucket must appear in the exposition before using the SLO query below.
 
-Spring Modulith cũng cung cấp event counters như `module.events.published` và metric cho từng module/event type. Chúng đo hoạt động publish event; không tự chứng minh listener đã xử lý thành công hoặc hoàn tất. Nếu cần theo dõi consumer completion, backlog hay retry, cần thêm tín hiệu từ event publication registry, broker hoặc custom metrics tương ứng.
+Spring Modulith also provides event counters such as `module.events.published` and per-module/event-type metrics. They measure event publication activity; they do not prove listeners processed successfully or completed. If you need to track consumer completion, backlog, or retries, add signals from the event publication registry, broker, or corresponding custom metrics.
 
-## 5. Thiết kế dashboard theo câu hỏi vận hành
+## 5. Designing dashboards around operational questions
 
-Một dashboard tốt nên trả lời câu hỏi cụ thể và dẫn người xem từ tổng quan tới chi tiết. Có thể tổ chức thành bốn tầng.
+A good dashboard should answer concrete questions and guide the viewer from overview to detail. It can be organized into four tiers.
 
 ### 5.1. Service overview
 
-Bắt đầu với các tín hiệu gần trải nghiệm người dùng:
+Start with signals closest to user experience:
 
-- **Rate:** số request/giây và số module invocation/giây.
-- **Errors:** tỷ lệ request lỗi, số event publication lỗi hoặc listener failure nếu đã instrument.
-- **Duration:** latency p50/p95/p99 của HTTP request và module invocation.
-- **Saturation:** CPU, heap, GC, thread pool, connection pool, queue và tài nguyên liên quan.
+- **Rate:** requests/second and module invocations/second.
+- **Errors:** request error rate, failed event publications, or listener failures if instrumented.
+- **Duration:** p50/p95/p99 latency of HTTP requests and module invocations.
+- **Saturation:** CPU, heap, GC, thread pools, connection pools, queues, and related resources.
 
-Đây là cách tổ chức theo RED (Rate, Errors, Duration), bổ sung saturation để thấy khi tài nguyên gần giới hạn. Dashboard cấp service cần trả lời: người dùng có bị ảnh hưởng không, mức độ ảnh hưởng bao nhiêu và sự việc bắt đầu lúc nào?
+This follows the RED (Rate, Errors, Duration) method, adding saturation to spot resources nearing capacity. The service-level dashboard needs to answer: are users affected, how severely, and when did the issue begin?
 
 ### 5.2. Module overview
 
-Một bảng tổng hợp theo module giúp so sánh các module trên cùng hệ thống:
+A per-module summary table lets you compare modules across the system:
 
 | Module | Invocation rate | p95 duration | Error / failure | Event activity |
 | --- | --- | --- | --- | --- |
-| `orders` | Số invocation/giây | Độ trễ phần đuôi | Lỗi nếu có metric tương ứng | Event được publish |
-| `inventory` | Số invocation/giây | Độ trễ phần đuôi | Lỗi nếu có metric tương ứng | Event được publish |
-| `payments` | Số invocation/giây | Độ trễ phần đuôi | Lỗi nếu có metric tương ứng | Event được publish |
-| `notifications` | Số invocation/giây | Độ trễ phần đuôi | Lỗi nếu có metric tương ứng | Event được publish |
+| `orders` | Invocations/second | Tail latency | Errors if corresponding metric exists | Published events |
+| `inventory` | Invocations/second | Tail latency | Errors if corresponding metric exists | Published events |
+| `payments` | Invocations/second | Tail latency | Errors if corresponding metric exists | Published events |
+| `notifications` | Invocations/second | Tail latency | Errors if corresponding metric exists | Published events |
 
-Bảng này là khung dashboard; chỉ thêm cột khi metric tương ứng thực sự tồn tại. Không suy ra error rate của module từ duration Timer nếu Timer không có tag kết quả đáng tin cậy.
+This table is a dashboard skeleton; only include a column when the corresponding metric actually exists. Do not infer module error rate from a duration Timer if the Timer lacks a reliable outcome tag.
 
 ### 5.3. Module detail
 
-Khi chọn một module, hiển thị:
+When selecting a module, display:
 
-- Invocation rate theo thời gian.
-- p50, p95 và p99 duration.
-- Tỷ lệ invocation đáp ứng ngưỡng SLO.
-- Phân bố invocation theo `module.invocation-type` nếu chiều này hữu ích.
-- Event publication rate theo event type.
-- Trace gần thời điểm có bất thường.
-- Resource metrics và downstream dependencies liên quan.
+- Invocation rate over time.
+- p50, p95, and p99 duration.
+- Percentage of invocations meeting the SLO threshold.
+- Invocation breakdown by `module.invocation-type` if that dimension is useful.
+- Event publication rate by event type.
+- Traces near the time of an anomaly.
+- Relevant resource metrics and downstream dependencies.
 
-Không đưa `traceId`, `spanId`, order ID hoặc user ID thành metric label. Những giá trị này phù hợp với trace/log search; chúng tạo cardinality rất cao nếu dùng trong time series.
+Do not turn `traceId`, `spanId`, order ID, or user ID into metric labels. Those values belong in trace/log search; they cause very high cardinality if used in time series.
 
-### 5.4. Dependency và event flow
+### 5.4. Dependency and event flow
 
-Dùng module graph để trình bày dependency tĩnh và dùng trace để xem tương tác runtime. Hai góc nhìn bổ sung cho nhau:
+Use the module graph to show static dependencies and use traces to view runtime interactions. The two views complement each other:
 
-| Nguồn | Dùng để trả lời |
+| Source | Used to answer |
 | --- | --- |
-| `/actuator/modulith` | Module nào tồn tại và dependency được nhận diện ở runtime? |
-| `ApplicationModules.verify()` | Cấu trúc module có tuân thủ quy tắc kiến trúc không? |
-| Module entry spans | Request thực tế đã đi qua module nào? |
-| Event metrics | Module nào publish event và loại event nào xuất hiện? |
-| Trace | Độ trễ hoặc lỗi nằm ở span/module/dependency nào? |
+| `/actuator/modulith` | Which modules exist and what dependencies are detected at runtime? |
+| `ApplicationModules.verify()` | Does the module structure obey architectural rules? |
+| Module entry spans | Which modules did an actual request pass through? |
+| Event metrics | Which module published events and which event types appeared? |
+| Traces | Which span/module/dependency holds the latency or error? |
 
-Không biến toàn bộ graph thành metric labels. Graph là dữ liệu cấu trúc; dashboard nên dùng nó như liên kết hoặc phần mô tả để điều hướng.
+Do not turn the entire graph into metric labels. The graph is structural data; dashboards should use it as a link or descriptive reference for navigation.
 
-## 6. Ghi rõ metadata và cách đọc dashboard
+## 6. Documenting dashboard metadata and reading instructions
 
-Mỗi dashboard nên có phần mô tả ở đầu hoặc một Text panel với các thông tin:
+Every dashboard should have a header description or Text panel containing:
 
-| Trường | Ví dụ nội dung |
+| Field | Example content |
 | --- | --- |
-| Tên | Shop application — Module operations |
-| Mục đích | Theo dõi traffic, latency và event activity theo application module |
-| Phạm vi | Một service, một environment và các module được instrument |
-| Owner | Nhóm chịu trách nhiệm duy trì dashboard |
-| Data sources | Prometheus, trace backend và log backend |
+| Name | Shop application — Module operations |
+| Purpose | Monitor traffic, latency, and event activity per application module |
+| Scope | One service, one environment, and instrumented modules |
+| Owner | Team responsible for maintaining the dashboard |
+| Data sources | Prometheus, trace backend, and log backend |
 | Variables | `environment`, `service`, `module_identifier`, `instance` |
-| Refresh | Phù hợp với scrape interval và nhu cầu điều tra |
-| SLO | Ngưỡng latency/error được nhóm thống nhất |
-| Giới hạn | Module ít traffic có percentile dao động; async work có lifecycle riêng |
-| Liên kết | Runbook, alert list, trace search và module metadata |
+| Refresh | Aligned with scrape interval and investigative needs |
+| SLO | Latency/error thresholds agreed by the team |
+| Limitations | Low-traffic modules have noisy percentiles; async work has its own lifecycle |
+| Links | Runbooks, alert list, trace search, and module metadata |
 
-Mỗi panel cũng cần có tiêu đề, đơn vị, mô tả query và ý nghĩa của threshold. Ví dụ, panel p95 phải nói rõ đây là p95 trong cửa sổ 5 phút, đơn vị giây và được tổng hợp từ histogram buckets của những instance nào.
+Each panel also needs a title, unit, query description, and threshold meaning. For example, a p95 panel should state clearly that it is p95 over a 5-minute window, in seconds, aggregated from histogram buckets across which instances.
 
-Nên dùng template variables để tái sử dụng dashboard cho nhiều environment hoặc module. Thiết kế drill-down từ service overview tới module detail, sau đó tới trace/log. Đừng tạo một dashboard bản sao cho mỗi module nếu chỉ khác một biến lọc.
+Use template variables to reuse a dashboard across multiple environments or modules. Design drill-downs from service overview to module detail, then to traces/logs. Do not duplicate a separate dashboard copy for each module if only a filter variable differs.
 
-## 7. Query mẫu cho module dashboard
+## 7. Sample queries for module dashboards
 
-Các query dưới đây giả định Prometheus exposition đã được xác nhận có series tương ứng và label `module_identifier`. Điều chỉnh tên metric/label theo kết quả thực tế.
+The queries below assume Prometheus exposition has been verified to contain the corresponding series and `module_identifier` label. Adjust metric/label names based on actual exposition.
 
-### 7.1. Invocation rate theo module
+### 7.1. Invocation rate by module
 
 ```promql
 sum by (module_identifier) (
@@ -192,9 +192,9 @@ sum by (module_identifier) (
 )
 ```
 
-Query trả số invocation mỗi giây theo module trong cửa sổ 5 phút.
+This query returns invocations per second per module over a 5-minute window.
 
-### 7.2. p95 duration theo module
+### 7.2. p95 duration by module
 
 ```promql
 histogram_quantile(
@@ -205,11 +205,11 @@ histogram_quantile(
 )
 ```
 
-Cần aggregate bucket theo `le` và module trước khi gọi `histogram_quantile()`. Không tính p95 từng instance rồi lấy trung bình các p95 đó.
+Aggregate buckets by `le` and module before calling `histogram_quantile()`. Do not compute p95 per instance and then average those p95 values.
 
-### 7.3. Tỷ lệ invocation dưới 500 ms
+### 7.3. Fraction of invocations under 500 ms
 
-Nếu histogram có bucket chính xác `le="0.5"`:
+If the histogram has the exact bucket `le="0.5"`:
 
 ```promql
 sum by (module_identifier) (
@@ -221,11 +221,11 @@ sum by (module_identifier) (
 )
 ```
 
-Query trả tỷ lệ invocation hoàn tất trong không quá 500 ms. Nếu bucket này chưa tồn tại, cần cấu hình SLO bucket ở Micrometer và xác nhận exposition trước khi sử dụng query.
+This query returns the ratio of invocations completing in at most 500 ms. If this bucket does not exist yet, configure SLO buckets in Micrometer and verify the exposition before using the query.
 
 ### 7.4. Event publication rate
 
-Nếu counter tổng hợp được xuất thành `module_events_published_total`:
+If the aggregate counter is exported as `module_events_published_total`:
 
 ```promql
 sum by (module_identifier) (
@@ -233,32 +233,32 @@ sum by (module_identifier) (
 )
 ```
 
-Tên metric và label phụ thuộc naming convention của registry. Metric publication cho biết event được publish; không dùng nó làm bằng chứng rằng consumer đã hoàn tất xử lý.
+Metric and label names depend on the registry's naming convention. The publication metric shows that events were published; do not use it as proof that consumers finished processing them.
 
-## 8. Viết alert theo triệu chứng và hành động
+## 8. Writing alerts around symptoms and actions
 
-Alert nên mô tả một tình trạng có ý nghĩa vận hành, có người chịu trách nhiệm và có hành động tiếp theo. Không tạo alert cho mọi metric chỉ vì có thể tạo được query.
+An alert should describe an operationally meaningful condition, have an owner, and point to a next action. Do not create an alert for every metric simply because a query can be written.
 
-Một alert definition nên ghi rõ:
+An alert definition should clearly specify:
 
-| Trường | Nội dung |
+| Field | Content |
 | --- | --- |
-| Alert name | Tên ổn định, dễ tìm trong rule và notification |
-| Symptom | Điều đang ảnh hưởng tới hệ thống/người dùng |
-| Expression | PromQL hoặc điều kiện đánh giá |
-| Threshold | Ngưỡng và đơn vị |
-| Evaluation window | Cửa sổ dữ liệu dùng để tính |
-| Pending duration | Thời gian điều kiện phải liên tục đúng |
-| Severity | Info, warning hoặc page theo chính sách |
+| Alert name | Stable name, easy to find in rules and notifications |
+| Symptom | What is affecting the system/users |
+| Expression | PromQL or evaluation condition |
+| Threshold | Threshold value and unit |
+| Evaluation window | Data window used for computation |
+| Pending duration | Duration the condition must hold continuously |
+| Severity | Info, warning, or page according to policy |
 | Labels | Service, environment, module identifier, team/severity |
-| Annotations | Summary, description, dashboard URL và runbook URL |
-| Owner | Nhóm chịu trách nhiệm phản hồi |
+| Annotations | Summary, description, dashboard URL, and runbook URL |
+| Owner | Team responsible for responding |
 
-Đối với module duration, p95 vượt 500 ms có thể là cảnh báo điều tra. Nhưng một module span chậm không nhất thiết đồng nghĩa request end-to-end đã vi phạm SLO: span có thể lồng nhau, một phần xử lý có thể chạy async hoặc module ít traffic có mẫu thống kê nhỏ. Nên alert triệu chứng người dùng ở tầng service/API; alert module giúp khoanh vùng và hỗ trợ chẩn đoán.
+For module duration, p95 exceeding 500 ms can be an investigative warning. However, a slow module span does not automatically mean an end-to-end request breached its SLO: spans can be nested, part of the work may run asynchronously, or a low-traffic module may have a small statistical sample. Alert on user-facing symptoms at the service/API tier; module alerts help isolate the cause and aid diagnostics.
 
-### 8.1. Ví dụ alert rule cho module duration
+### 8.1. Example alert rule for module duration
 
-Ví dụ dưới đây giả định Timer và histogram đã được xác minh, module ID được xuất thành label `module_identifier`, và 500 ms là ngưỡng cảnh báo đã được thống nhất:
+The example below assumes the Timer and histogram are verified, the module ID is exported as the `module_identifier` label, and 500 ms is the agreed warning threshold:
 
 ```yaml
 groups:
@@ -291,105 +291,105 @@ groups:
           runbook_url: "https://docs.example.internal/runbooks/module-duration"
 ```
 
-Các URL là placeholder cần thay bằng địa chỉ nội bộ thật. Điều kiện rate là volume guard để hạn chế cảnh báo dựa trên mẫu quá thưa; ngưỡng 0,1 invocation/giây và `for: 10m` chỉ là ví dụ, cần điều chỉnh theo traffic/SLO của từng module. Với module ít traffic nhưng quan trọng, hãy thiết kế probe hoặc alert riêng thay vì để volume guard bỏ qua sự cố.
+The URLs are placeholders to be replaced with real internal addresses. The rate condition acts as a volume guard to reduce alerts triggered by overly sparse samples; the 0.1 invocations/second threshold and `for: 10m` are examples only and must be tuned to each module's traffic/SLO. For low-traffic yet critical modules, design synthetic probes or separate alerts instead of letting a volume guard suppress incidents.
 
-Prometheus hỗ trợ `for` để một điều kiện phải tồn tại liên tục trước khi alert chuyển sang firing. Annotation có thể chứa mô tả, giá trị hiện tại và liên kết runbook. Alertmanager đảm nhận nhóm, silence, inhibition và gửi notification theo routing policy.
+Prometheus supports `for` so a condition must persist continuously before the alert transitions to firing. Annotations can contain descriptions, current values, and runbook links. Alertmanager handles grouping, silences, inhibition, and sending notifications according to routing policies.
 
-### 8.2. Phân biệt alert, no data và scrape failure
+### 8.2. Distinguishing alerts, no data, and scrape failures
 
-Không có sample module có thể mang nhiều ý nghĩa:
+Having no module samples can mean several things:
 
-- Module không được gọi trong cửa sổ đó.
-- Prometheus không scrape được application.
-- Application không export metric.
-- Metric name hoặc label đã thay đổi sau deploy.
-- Module observation không được tạo do instrumentation chưa hoạt động.
+- The module was not invoked during that window.
+- Prometheus failed to scrape the application.
+- The application did not export the metric.
+- The metric name or label changed after deployment.
+- Module observations were not produced because instrumentation is inactive.
 
-Đừng diễn giải mọi trường hợp thiếu dữ liệu thành latency bằng 0 hoặc module khỏe mạnh. Tạo alert riêng cho target scrape failure và kiểm tra telemetry pipeline. Với module ít hoạt động, dùng lịch chạy hoặc synthetic probe phù hợp.
+Do not interpret all missing-data cases as zero latency or a healthy module. Create separate alerts for target scrape failures and inspect the telemetry pipeline. For rarely invoked modules, use scheduled checks or appropriate synthetic probes.
 
-## 9. Viết runbook để người trực có thể hành động
+## 9. Writing runbooks so on-call engineers can act
 
-Runbook là hướng dẫn xử lý một tình huống cụ thể, không phải tài liệu kiến trúc tổng quát. Người trực cần biết alert có nghĩa gì, mức ảnh hưởng ra sao, kiểm tra ở đâu và khi nào cần gọi thêm người hỗ trợ.
+A runbook is a guide to handling a specific situation, not general architecture documentation. The on-call engineer needs to know what the alert means, what the impact is, where to check, and when to escalate for help.
 
-Một runbook nên có cấu trúc:
+A runbook should follow this structure:
 
-1. **Mục đích và phạm vi:** alert nào kích hoạt, service/module nào liên quan.
-2. **Tác động có thể có:** người dùng hoặc luồng nghiệp vụ nào có thể bị ảnh hưởng.
-3. **Điều kiện kích hoạt:** ngưỡng, cửa sổ, severity và các giới hạn của tín hiệu.
-4. **Liên kết:** dashboard, trace search, log search, deployment và module metadata.
-5. **Xác minh ban đầu:** kiểm tra alert còn firing, dữ liệu mới nhất và phạm vi instance.
-6. **Điều tra:** thứ tự kiểm tra metrics, traces, logs, dependencies và hạ tầng.
-7. **Giảm tác động:** các hành động được phép và điều kiện sử dụng.
-8. **Escalation:** nhóm hoặc vai trò cần liên hệ khi vượt phạm vi xử lý.
-9. **Khôi phục và đóng sự cố:** tiêu chí xác nhận đã ổn định.
-10. **Follow-up:** bằng chứng cần lưu, issue cần tạo và tài liệu cần cập nhật.
+1. **Purpose and scope:** which alert triggers it, and which services/modules are involved.
+2. **Potential impact:** which users or business flows may be affected.
+3. **Trigger conditions:** threshold, window, severity, and signal limitations.
+4. **Links:** dashboards, trace search, log search, deployments, and module metadata.
+5. **Initial verification:** confirm the alert is still firing, latest data, and affected instance scope.
+6. **Investigation:** ordered checks across metrics, traces, logs, dependencies, and infrastructure.
+7. **Mitigation:** approved actions and conditions for applying them.
+8. **Escalation:** teams or roles to contact when beyond scope.
+9. **Recovery and incident closure:** criteria confirming stability.
+10. **Follow-up:** evidence to archive, issues to file, and documentation to update.
 
-Mỗi bước nên có câu lệnh hoặc đường dẫn cụ thể nếu cần, expected result và hướng xử lý khi kết quả khác dự kiến. Không đặt secret, token hoặc credential trực tiếp trong runbook.
+Each step should include concrete commands or paths where needed, expected results, and what to do when results deviate. Never place secrets, tokens, or credentials directly inside a runbook.
 
-## 10. Runbook mẫu: module duration tăng bất thường
+## 10. Sample runbook: abnormal module duration increase
 
 ### Alert
 
-`ModulithModuleP95DurationHigh` — p95 duration của một module vượt ngưỡng đã cấu hình trong thời gian liên tục.
+`ModulithModuleP95DurationHigh` — a module's p95 duration exceeds the configured threshold continuously.
 
-### Tác động có thể có
+### Potential impact
 
-- Request gọi module đồng bộ có thể tăng latency.
-- Luồng nghiệp vụ phụ thuộc module đó có thể chậm theo.
-- Event listener có thể xử lý lâu hơn nếu alert đo đúng lifecycle consumer.
-- Người dùng có thể chưa bị ảnh hưởng nếu module invocation chạy nền hoặc không nằm trên critical path.
+- Requests calling the module synchronously may experience increased latency.
+- Business flows depending on that module may slow down accordingly.
+- Event listeners may take longer to process if the alert measures the consumer lifecycle.
+- Users may not be impacted yet if the module invocation runs in the background or off the critical path.
 
-### Xác minh
+### Verification
 
-1. Mở notification và xác nhận alert vẫn đang firing.
-2. Mở dashboard theo `service`, `environment` và `module_identifier`.
-3. Kiểm tra p95, invocation rate, số instance và khoảng thời gian bắt đầu tăng.
-4. Xác nhận Prometheus scrape vẫn hoạt động và histogram có sample mới.
-5. So sánh latency HTTP tổng thể để xác định tác động end-to-end.
+1. Open the notification and confirm the alert is still firing.
+2. Open the dashboard filtered by `service`, `environment`, and `module_identifier`.
+3. Check p95, invocation rate, instance count, and when the increase started.
+4. Confirm Prometheus scraping is still active and histograms have fresh samples.
+5. Compare overall HTTP latency to determine end-to-end impact.
 
-### Điều tra
+### Investigation
 
-1. Mở trace trong khoảng thời gian cảnh báo, lọc theo module identifier.
-2. Xem module entry span và các span con.
-3. Kiểm tra database, HTTP client, message broker, connection pool và executor có liên quan.
-4. So sánh thời điểm bắt đầu với deployment/configuration change gần nhất.
-5. Kiểm tra CPU, heap, GC pause, thread pool queue và database connection saturation.
-6. Nếu là event listener, kiểm tra event publication/processing state và backlog bằng metric hoặc công cụ tương ứng.
-7. Đối chiếu module dependency trong `/actuator/modulith` để hiểu các module liên quan.
+1. Open traces during the alert window, filtered by module identifier.
+2. Inspect the module entry span and its child spans.
+3. Check relevant databases, HTTP clients, message brokers, connection pools, and executors.
+4. Compare the start time against recent deployments/configuration changes.
+5. Check CPU, heap, GC pauses, thread pool queues, and database connection saturation.
+6. If it is an event listener, inspect event publication/processing states and backlogs using corresponding metrics or tools.
+7. Cross-check module dependencies in `/actuator/modulith` to understand involved modules.
 
-### Giảm tác động
+### Mitigation
 
-- Nếu có tương quan rõ với bản deploy mới, thực hiện quy trình rollback đã được phê duyệt.
-- Nếu downstream đang quá tải, phối hợp với owner của dependency trước khi tăng concurrency hoặc retry.
-- Nếu queue tăng, kiểm tra consumer capacity và backpressure; không tăng worker vô hạn.
-- Nếu chỉ một instance bất thường, xác minh tình trạng instance và thực hiện biện pháp thay thế theo quy trình deployment.
-- Ghi lại thời điểm và hành động đã thực hiện để các nhóm khác có thể tiếp tục điều tra.
+- If strongly correlated with a recent deployment, execute the approved rollback procedure.
+- If a downstream dependency is overloaded, coordinate with that dependency's owner before increasing concurrency or retries.
+- If queues are growing, inspect consumer capacity and backpressure; do not scale workers unboundedly.
+- If only one instance is anomalous, verify instance health and replace it per deployment procedures.
+- Record timestamps and actions taken so other teams can continue investigating seamlessly.
 
-### Tiêu chí khôi phục
+### Recovery criteria
 
-- Alert đã clear và không tái xuất hiện trong cửa sổ theo dõi đã thống nhất.
-- p95 và tỷ lệ đáp ứng SLO trở về baseline.
-- Error rate, queue và resource saturation ổn định.
-- Luồng nghiệp vụ đầu cuối đã được kiểm tra thành công.
-- Dashboard và trace không còn dấu hiệu bất thường mới.
+- The alert clears and does not re-fire within the agreed observation window.
+- p95 and SLO compliance rate return to baseline.
+- Error rates, queues, and resource saturation stabilize.
+- End-to-end business flows have been verified successfully.
+- Dashboards and traces show no new anomalies.
 
 ### Escalation
 
-Chuyển tới owner của module hoặc dependency khi nguyên nhân nằm ngoài phạm vi service team. Với ảnh hưởng diện rộng tới request SLO, gọi incident commander/on-call theo chính sách của tổ chức.
+Escalate to the module or dependency owner when the root cause lies outside the service team's scope. For broad impact on request SLOs, page the incident commander/on-call lead per organizational policy.
 
-## 11. Gắn dashboard và runbook vào alert notification
+## 11. Attaching dashboards and runbooks to alert notifications
 
-Alert notification nên chứa đủ ngữ cảnh để người trực bắt đầu ngay:
+Alert notifications should carry enough context for the on-call engineer to begin immediately:
 
-- Alert name và severity.
-- Service, environment và module identifier.
-- Giá trị hiện tại, ngưỡng và cửa sổ đánh giá.
-- Thời điểm bắt đầu.
-- Link dashboard đã chọn sẵn service/module/time range nếu hệ thống hỗ trợ.
-- Link runbook cụ thể.
-- Owner hoặc routing group.
+- Alert name and severity.
+- Service, environment, and module identifier.
+- Current value, threshold, and evaluation window.
+- Start timestamp.
+- Dashboard link pre-filtered by service/module/time range if supported by the platform.
+- Specific runbook link.
+- Owner or routing group.
 
-Ví dụ annotation:
+Example annotations:
 
 ```yaml
 annotations:
@@ -399,11 +399,11 @@ annotations:
   runbook_url: "https://docs.example.internal/runbooks/module-duration"
 ```
 
-Dùng label ổn định để Alertmanager grouping và routing. Không đưa trace ID, span ID, order ID hoặc giá trị request động vào alert labels; chúng làm tăng số alert instances và gây khó deduplicate. Có thể đặt một link trace search chung trong runbook, rồi để người trực lọc theo thời gian và module.
+Use stable labels for Alertmanager grouping and routing. Do not put trace IDs, span IDs, order IDs, or dynamic request values into alert labels; they multiply alert instances and hinder deduplication. You can put a generic trace search link in the runbook and let the on-call engineer filter by time range and module.
 
-## 12. Quản lý tài liệu như một phần của mã nguồn
+## 12. Managing documentation as code
 
-Dashboard, alert rules và runbook nên được version control cùng ứng dụng hoặc trong repository vận hành có quy trình review rõ ràng. Ví dụ cấu trúc:
+Dashboards, alert rules, and runbooks should be version-controlled alongside the application or in an operations repository with clear review processes. Example layout:
 
 ```text
 observability/
@@ -418,101 +418,101 @@ observability/
   README.md
 ```
 
-Tên folder chỉ là một gợi ý; tổ chức thực tế có thể theo platform team hoặc repository riêng.
+Folder names are only suggestions; actual organization may follow platform team conventions or a separate repository.
 
-Quy tắc duy trì:
+Maintenance rules:
 
-- Thay đổi metric name, tag, module identifier hoặc SLO phải cập nhật dashboard/alert/runbook cùng thay đổi code.
-- Alert rule phải có owner và runbook URL.
-- Dashboard cần title, tag, mô tả và variables thống nhất.
-- Không giữ dashboard thử nghiệm hoặc bản sao không còn owner.
-- Ghi version, ngày kiểm tra gần nhất và phạm vi ứng dụng tương thích.
-- Review định kỳ query, threshold, link và quyền truy cập.
-- Không commit credentials, token hoặc dữ liệu production nhạy cảm vào dashboard JSON hay runbook.
+- Changes to metric names, tags, module identifiers, or SLOs must update dashboards/alerts/runbooks alongside code changes.
+- Every alert rule must have an owner and a runbook URL.
+- Dashboards need consistent titles, tags, descriptions, and variables.
+- Do not leave experimental dashboards or orphaned copies without owners.
+- Record version, last verified date, and compatible application scope.
+- Periodically review queries, thresholds, links, and access permissions.
+- Never commit credentials, tokens, or sensitive production data into dashboard JSON or runbooks.
 
-Grafana hỗ trợ provisioning/dashboard JSON để dashboard có thể được quản lý bằng code. Prometheus rule files cũng là YAML có thể kiểm tra bằng `promtool`. Thay đổi tài liệu vận hành nên được review như một thay đổi kỹ thuật.
+Grafana supports provisioning/dashboard JSON so dashboards can be managed as code. Prometheus rule files are also YAML that can be validated with `promtool`. Operational documentation changes should be reviewed just like engineering changes.
 
-## 13. Kiểm tra chất lượng trước khi publish
+## 13. Pre-publish quality checks
 
-Một bộ tài liệu vận hành chỉ hữu ích nếu các liên kết và truy vấn thật sự hoạt động. Trước khi đưa vào production, kiểm tra:
+Operational documentation is only useful if links and queries actually work. Before promoting to production, check:
 
-| Thành phần | Kiểm tra | Kết quả mong đợi |
+| Component | Check | Expected result |
 | --- | --- | --- |
-| Module identity | So sánh identifier trong dashboard, trace và Actuator | Cùng một technical ID |
-| Metric query | Chạy query trên Prometheus với dữ liệu thật | Có đơn vị và label đúng |
-| Histogram | Kiểm tra bucket cần cho SLO | Bucket mục tiêu tồn tại |
-| Dashboard variables | Chọn service/module/environment | Panels thay đổi đúng |
-| Alert rule | Kiểm tra cú pháp và chạy thử với dữ liệu mẫu | Rule hợp lệ, không có alert ngoài ý muốn |
-| Alert links | Mở dashboard/runbook từ notification mẫu | Đúng trang và đúng phạm vi |
-| Runbook | Nhờ một người khác làm theo trong staging | Các bước rõ ràng, kết quả kiểm tra được |
-| Access control | Kiểm tra quyền xem dashboard/log/trace | Đúng nhóm được phép truy cập |
-| Ownership | Xác nhận owner và escalation path | Có người chịu trách nhiệm |
+| Module identity | Compare identifier in dashboard, traces, and Actuator | Identical technical ID |
+| Metric query | Run query in Prometheus against real data | Correct units and labels |
+| Histogram | Verify buckets required for SLO | Target buckets exist |
+| Dashboard variables | Select service/module/environment | Panels update accurately |
+| Alert rule | Validate syntax and test against sample data | Valid rule, no unintended alerts |
+| Alert links | Open dashboard/runbook from sample notification | Correct page and scope |
+| Runbook | Have someone else follow it in staging | Clear steps, verifiable outcomes |
+| Access control | Check permissions on dashboards/logs/traces | Authorized groups only |
+| Ownership | Confirm owner and escalation path | Clear responsible party |
 
-Kiểm tra cú pháp Prometheus rules:
+Validate Prometheus rule syntax:
 
 ```bash
 promtool check rules observability/alerts/module-duration.rules.yml
 ```
 
-Nếu có fixture cho rule, dùng rule unit tests để kiểm tra trạng thái pending/firing và labels. Với dashboard, kiểm tra JSON/provisioning trong môi trường Grafana thử nghiệm trước khi phát hành.
+If rule fixtures exist, use rule unit tests to verify pending/firing states and labels. For dashboards, test JSON/provisioning in a staging Grafana environment before release.
 
-## 14. Các lỗi thường gặp khi viết tài liệu vận hành
+## 14. Common mistakes when writing operational documentation
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dashboard có nhiều panel nhưng không có mục tiêu | Người trực mất thời gian tìm tín hiệu quan trọng | Bắt đầu từ câu hỏi vận hành và sắp xếp từ tổng quan tới chi tiết |
-| Alert chỉ có tên và ngưỡng | Người nhận không biết tác động hay bước tiếp theo | Thêm summary, description, dashboard URL và runbook URL |
-| Runbook chỉ mô tả kiến trúc | Không hướng dẫn xử lý sự cố cụ thể | Viết các bước xác minh, điều tra, mitigation và recovery |
-| Dùng tên metric phỏng đoán | Query không có dữ liệu hoặc tính sai | Kiểm tra Actuator và Prometheus exposition |
-| Dùng trace ID làm label | Cardinality và số alert instances tăng mạnh | Dùng trace ID trong trace/log search |
-| Dùng event published làm event completed | Có thể kết luận sai về consumer | Đo trạng thái xử lý/backlog riêng |
-| Coi module span duration là request latency | Alert sai với async hoặc nested spans | Đối chiếu HTTP SLI và trace context |
-| Không có volume guard hoặc cửa sổ đánh giá | Alert nhấp nháy khi traffic thấp | Điều chỉnh window, `for` và policy riêng |
-| Dashboard không có owner/version | Query và threshold dần lỗi thời | Version control, review và ghi người chịu trách nhiệm |
-| Không kiểm tra link sau deploy | Alert trỏ tới dashboard hoặc runbook không còn tồn tại | Kiểm tra link trong CI/staging và review release |
+| Dashboard has many panels but no clear goal | On-call engineers waste time hunting for key signals | Start from operational questions and order from overview to detail |
+| Alert only has a name and threshold | Recipients do not know the impact or next step | Add summary, description, dashboard URL, and runbook URL |
+| Runbook only describes architecture | Does not guide incident handling | Write verification, investigation, mitigation, and recovery steps |
+| Guessing metric names | Queries return no data or miscalculate | Check Actuator and Prometheus exposition |
+| Using trace ID as a label | Cardinality and alert instance counts explode | Use trace IDs in trace/log search |
+| Treating event published as event completed | May draw wrong conclusions about consumers | Measure processing state/backlog separately |
+| Treating module span duration as request latency | False alerts with async or nested spans | Cross-check HTTP SLIs and trace context |
+| Missing volume guard or evaluation window | Alerts flap during low traffic | Tune window, `for`, and dedicated policies |
+| Dashboard lacks owner/version | Queries and thresholds gradually go stale | Version-control, review, and assign ownership |
+| Not checking links after deployment | Alerts point to nonexistent dashboards or runbooks | Verify links in CI/staging and release reviews |
 
-## 15. Bài thực hành: tạo bộ tài liệu vận hành cho `orders`
+## 15. Hands-on exercise: creating operational docs for `orders`
 
-**Bối cảnh:** ứng dụng `shop-app` có các module `orders`, `inventory`, `payments` và `notifications`. Nhóm muốn theo dõi module invocation, event publication và trace để xử lý khi luồng đặt hàng chậm.
+**Context:** the `shop-app` application has modules `orders`, `inventory`, `payments`, and `notifications`. The team wants to monitor module invocations, event publications, and traces to troubleshoot slow order placement flows.
 
-| Bước | Công việc | Tiêu chí hoàn thành |
+| Step | Task | Completion criteria |
 | --- | --- | --- |
-| 1 | Xác nhận Spring Modulith Insight và Micrometer registry | Có module metadata và observation data |
-| 2 | Kiểm tra meter `module.invocations` và event counters | Tên, tags và đơn vị được xác nhận |
-| 3 | Tạo dashboard service overview | Có request rate, errors, duration và saturation |
-| 4 | Tạo module overview/detail | Có bộ lọc theo technical module ID và p95 duration |
-| 5 | Thêm event activity panel | Hiển thị event publication, ghi rõ không đại diện consumer completion |
-| 6 | Viết alert cho symptom đã chọn | Có expression, threshold, window, severity và owner |
-| 7 | Gắn dashboard URL và runbook URL vào annotation | Notification dẫn tới đúng tài liệu |
-| 8 | Viết runbook module duration | Có verify, investigate, mitigation, escalation và recovery |
-| 9 | Kiểm tra rule và dashboard ở staging | Query, link và alert hoạt động |
-| 10 | Nhờ người khác thực hiện tabletop exercise | Người trực tìm được module và bước điều tra mà không cần tác giả giải thích |
+| 1 | Verify Spring Modulith Insight and Micrometer registry | Module metadata and observation data are available |
+| 2 | Inspect `module.invocations` meter and event counters | Names, tags, and units confirmed |
+| 3 | Build service overview dashboard | Includes request rate, errors, duration, and saturation |
+| 4 | Build module overview/detail | Filters by technical module ID and displays p95 duration |
+| 5 | Add event activity panel | Shows event publications, explicitly noting it does not represent consumer completion |
+| 6 | Write alert for chosen symptom | Includes expression, threshold, window, severity, and owner |
+| 7 | Attach dashboard URL and runbook URL to annotations | Notifications link to the exact documents |
+| 8 | Write module duration runbook | Includes verify, investigate, mitigation, escalation, and recovery |
+| 9 | Test rules and dashboards in staging | Queries, links, and alerts work |
+| 10 | Run a tabletop exercise with a teammate | On-call engineer locates the module and investigation steps without author explanation |
 
-### 15.1. Câu hỏi tự kiểm tra
+### 15.1. Self-check questions
 
-1. **Dashboard, alert và runbook khác nhau thế nào?** Dashboard quan sát, alert thông báo điều kiện cần hành động, runbook hướng dẫn xử lý.
-2. **Vì sao dùng technical module identifier?** Để giữ khóa nhất quán giữa module graph, span, metric và tài liệu.
-3. **Module entry span cho biết điều gì?** Thời gian invocation tại điểm vào module được instrument và các thuộc tính nhận diện module.
-4. **Metric event publication có chứng minh listener hoàn tất không?** Không; cần tín hiệu processing/completion riêng.
-5. **Tại sao alert cần dashboard và runbook URL?** Để người trực đi từ triệu chứng tới dữ liệu và các bước xử lý.
-6. **Có nên đặt trace ID làm alert label không?** Không; dùng nó để tìm trace/log, tránh cardinality cao.
-7. **Vì sao phải kiểm tra metric exposition trước khi viết query?** Tên metric, label và histogram có thể khác theo registry/convention/cấu hình.
-8. **Ai chịu trách nhiệm cập nhật tài liệu khi module ID hoặc metric thay đổi?** Owner của service/module và owner của observability assets theo quy trình review đã thống nhất.
+1. **How do dashboards, alerts, and runbooks differ?** Dashboards observe, alerts notify on actionable conditions, and runbooks guide incident response.
+2. **Why use technical module identifiers?** To keep a consistent key across the module graph, spans, metrics, and documentation.
+3. **What does a module entry span tell you?** Invocation duration at the instrumented module entry point and module-identifying attributes.
+4. **Does the event publication metric prove listeners completed?** No; separate processing/completion signals are required.
+5. **Why do alerts need dashboard and runbook URLs?** So on-call engineers can move directly from a symptom to data and remediation steps.
+6. **Should trace IDs be used as alert labels?** No; use them to search traces/logs to avoid high cardinality.
+7. **Why inspect metric exposition before writing queries?** Metric names, labels, and histograms can vary by registry/convention/configuration.
+8. **Who is responsible for updating documentation when module IDs or metrics change?** The service/module owner and observability asset owners per the agreed review process.
 
-## 16. Ghi nhớ
+## 16. Key takeaways
 
-Một bộ tài liệu vận hành tốt liên kết **dashboard → alert → runbook → điều tra → khôi phục**. Dashboard bắt đầu từ trải nghiệm người dùng và đi sâu tới module; alert tập trung vào triệu chứng có thể hành động; runbook cung cấp bước xác minh, điều tra, giảm tác động, escalation và tiêu chí recovery.
+Effective operational documentation connects **dashboard → alert → runbook → investigation → recovery**. Dashboards start from user experience and drill down to modules; alerts focus on actionable symptoms; runbooks provide verification, investigation, mitigation, escalation, and recovery criteria.
 
-Với Spring Modulith, dùng technical module identifier làm chiều xuyên suốt, module entry spans để quan sát invocation, event counters để theo dõi publication và `/actuator/modulith` để đối chiếu cấu trúc runtime. Xác minh metric/label thật trước khi viết PromQL; không nhầm event published với consumer completed hoặc module duration với end-to-end request latency.
+With Spring Modulith, use the technical module identifier as the unifying dimension, module entry spans to observe invocations, event counters to monitor publications, and `/actuator/modulith` to verify runtime structure. Verify actual metrics/labels before writing PromQL; never confuse published events with completed consumers or module duration with end-to-end request latency.
 
-Đưa dashboard, alert rules và runbook vào version control, gắn owner, review khi code/metric/SLO thay đổi và kiểm tra link trước khi phát hành. Khi đó tài liệu vận hành trở thành một phần có thể kiểm tra và duy trì của hệ thống modular, giúp người trực hiểu điều gì đang xảy ra và biết bước tiếp theo cần thực hiện.
+Put dashboards, alert rules, and runbooks under version control, assign owners, review them whenever code/metrics/SLOs change, and validate links before release. Operational documentation then becomes a testable, maintainable part of the modular system, helping on-call engineers understand what is happening and know what step to take next.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Modulith 2.2 — Production-ready Features](https://docs.spring.io/spring-modulith/reference/2.2/production-ready.html): module Actuator, module entry spans và event metrics.
-- [Spring Modulith 2.2.0 API — ModulithContext](https://docs.spring.io/spring-modulith/docs/2.2.0/api/org/springframework/modulith/observability/ModulithContext.html): observation context và default convention name.
-- [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Micrometer registry, Observation metrics, histogram, SLO buckets và Prometheus endpoint.
-- [Prometheus — Alerting practices](https://prometheus.io/docs/practices/alerting/): alert theo symptom và giảm notification không có hành động.
-- [Prometheus — Alerting rules](https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/): expression, `for`, labels, annotations và Alertmanager.
-- [Prometheus — Recording rules](https://prometheus.io/docs/prometheus/latest/configuration/recording_rules/): precompute query và kiểm tra rule bằng `promtool`.
-- [Grafana — Dashboard best practices](https://grafana.com/docs/grafana/latest/visualizations/dashboards/build-dashboards/best-practices/): RED/USE, dashboard variables, drill-down, documentation và version control.
+- [Spring Modulith 2.2 — Production-ready Features](https://docs.spring.io/spring-modulith/reference/2.2/production-ready.html): module Actuator, module entry spans, and event metrics.
+- [Spring Modulith 2.2.0 API — ModulithContext](https://docs.spring.io/spring-modulith/docs/2.2.0/api/org/springframework/modulith/observability/ModulithContext.html): observation context and default convention name.
+- [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Micrometer registry, Observation metrics, histograms, SLO buckets, and Prometheus endpoint.
+- [Prometheus — Alerting practices](https://prometheus.io/docs/practices/alerting/): symptom-based alerting and reducing unactionable notifications.
+- [Prometheus — Alerting rules](https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/): expressions, `for`, labels, annotations, and Alertmanager.
+- [Prometheus — Recording rules](https://prometheus.io/docs/prometheus/latest/configuration/recording_rules/): precomputing queries and validating rules with `promtool`.
+- [Grafana — Dashboard best practices](https://grafana.com/docs/grafana/latest/visualizations/dashboards/build-dashboards/best-practices/): RED/USE, dashboard variables, drill-down, documentation, and version control.

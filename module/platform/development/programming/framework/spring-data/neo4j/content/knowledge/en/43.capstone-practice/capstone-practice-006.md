@@ -1,28 +1,28 @@
-# Thực nghiệm save đồ thị được tải đầy đủ hoặc một phần
+# Experimenting with Saving Fully or Partially Loaded Graphs
 
-## Mục tiêu capstone
+## Capstone Objectives
 
-Bạn sẽ xây dựng một bài thực nghiệm nhỏ với Course và Student để quan sát cách Spring Data Neo4j (SDN) lưu một object graph trong ba tình huống:
+You will build a small experiment with Course and Student to observe how Spring Data Neo4j (SDN) persists an object graph in three scenarios:
 
-1. Đọc đầy đủ aggregate root cùng các relationship được mô hình hóa, sửa một quan hệ rồi gọi save.
-2. Chỉ đọc node gốc bằng custom Cypher, sau đó gọi save thông thường trên object graph chưa đầy đủ.
-3. Đọc một phần graph, nhưng dùng saveAs với projection để giới hạn chính xác các thuộc tính được phép ghi.
+1. Load the full aggregate root along with its modeled relationships, modify a relationship, and call save.
+2. Load only the root node using custom Cypher, then call a regular save on the incomplete object graph.
+3. Load a partial graph, but use saveAs with a projection to strictly limit which properties are allowed to be written.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích thế nào là object graph đầy đủ theo mapping của SDN.
-- Nhận biết object được tạo từ custom query có thể thiếu relationship.
-- Dự đoán tác động của save khi collection relationship chưa được hydrate.
-- Dùng Neo4jTemplate.saveAs để ghi có giới hạn theo projection.
-- Viết custom query trả một record cho mỗi root node và gom relationship/node bằng collect.
-- Thiết kế kiểm thử để chứng minh node và relationship còn nguyên sau khi lưu.
-- Chọn giữa repository.save, Neo4jTemplate.saveAs và Cypher cập nhật trực tiếp theo phạm vi thay đổi.
+- Explain what constitutes a full object graph under SDN mapping.
+- Recognize when an object constructed from a custom query may be missing relationships.
+- Predict the impact of calling save when a relationship collection has not been hydrated.
+- Use Neo4jTemplate.saveAs to perform bounded writes via projections.
+- Write custom queries returning one record per root node and aggregating relationships/nodes with collect.
+- Design tests proving nodes and relationships remain intact after saving.
+- Choose among repository.save, Neo4jTemplate.saveAs, and direct Cypher updates based on the scope of change.
 
-## 1. Bài toán: cập nhật một node nhưng không muốn làm mất relationship
+## 1. Problem Statement: Updating a Node Without Losing Relationships
 
-Một hệ thống đào tạo có Course và Student. Một khóa học có nhiều học viên; một học viên có thể tham gia nhiều khóa học.
+A training system has Course and Student. One course has many students; one student can enroll in many courses.
 
-Ví dụ graph ban đầu:
+Example initial graph:
 
 ~~~text
 (:Course {code: "GRAPH-101", title: "Graph Fundamentals"})
@@ -34,31 +34,31 @@ Ví dụ graph ban đầu:
 (:Student {code: "S-002", name: "Binh"})
 ~~~
 
-Ứng dụng cần đổi tiêu đề khóa học. Có hai cách đọc dữ liệu thường gặp:
+The application needs to change the course title. There are two common ways to read the data:
 
-- Đọc aggregate root bằng repository query do SDN tạo. Mapping có thể lấy cả các relationship được khai báo trong domain model.
-- Dùng custom Cypher chỉ trả về node Course. Object nhận được có các thuộc tính node, nhưng không có đủ dữ liệu để biết toàn bộ học viên đang liên kết.
+- Load the aggregate root using an SDN-generated repository query. Mapping can fetch all relationships declared in the domain model.
+- Use custom Cypher that returns only the Course node. The resulting object has node properties, but lacks sufficient data to know all linked students.
 
-Nếu gọi save thông thường với object thứ hai, SDN nhận được một graph trong bộ nhớ không có các relationship đã tồn tại. Khi persist, collection rỗng có thể được hiểu là tập quan hệ mong muốn hiện tại. Những quan hệ không có trong object có nguy cơ bị xóa.
+If you call a regular save on the second object, SDN receives an in-memory graph without the existing relationships. During persistence, the empty collection can be interpreted as the desired current set of relationships. Relationships absent from the object are at risk of being deleted.
 
-Đây là vấn đề của ranh giới dữ liệu được đọc và ranh giới dữ liệu được ghi. Một object có đủ các field Java không có nghĩa là toàn bộ graph liên quan đã được tải.
+This is a boundary issue between the data read and the data written. An object having all Java fields does not mean the entire related graph was loaded.
 
-## 2. Quy tắc cần kiểm chứng
+## 2. Rules to Verify
 
-Trong SDN 8.x, Neo4jOperations.save(entity) lưu entity cùng các related entities của nó. Đây là thao tác phù hợp khi object graph chứa đầy đủ dữ liệu mà bạn muốn đồng bộ.
+In SDN 8.x, `Neo4jOperations.save(entity)` saves the entity along with its related entities. This is appropriate when the object graph contains all the data you intend to synchronize.
 
-Neo4jTemplate cũng cung cấp saveAs(entity, Projection.class). Projection đóng vai trò bản thiết kế cho thao tác ghi: chỉ các thuộc tính và relationship được định nghĩa trong projection mới được cập nhật.
+Neo4jTemplate also provides `saveAs(entity, Projection.class)`. The projection acts as a blueprint for the write operation: only the properties and relationships defined in the projection are updated.
 
-Hai nguyên tắc cần giữ:
+Two principles to uphold:
 
-- Nếu dùng save thông thường, hãy tải ít nhất toàn bộ dữ liệu mà bạn dự định persist sau đó.
-- Nếu object chỉ được tải một phần, hãy giới hạn phần được ghi bằng saveAs/projection hoặc dùng Cypher cập nhật đúng thuộc tính.
+- If using regular save, load at least all the data you intend to persist afterward.
+- If the object is only partially loaded, restrict what gets written using saveAs/projection or update the exact properties with Cypher.
 
-Không nên xem collection rỗng là dấu hiệu “chưa tải”. Trong object model thông thường, collection rỗng có thể mang nghĩa “không còn phần tử nào”. Ứng dụng cần xác định rõ dữ liệu nào đã được đọc trước khi quyết định ghi.
+Never treat an empty collection as a signal for "not loaded." In a standard object model, an empty collection can mean "no elements remain." The application must explicitly track what data was read before deciding how to write.
 
-## 3. Chuẩn bị domain model
+## 3. Preparing the Domain Model
 
-Dùng Course làm aggregate root. Course sở hữu relationship ENROLLED đi tới Student. Student không khai báo ngược lại collection Course trong ví dụ này để tránh tự mở rộng mapping thành một graph hai chiều lớn.
+Use Course as the aggregate root. Course owns the ENROLLED relationship pointing to Student. Student does not declare a reverse Course collection in this example to avoid expanding mapping into a large bidirectional graph.
 
 ### 3.1. Course
 
@@ -162,11 +162,11 @@ public class Student {
 }
 ~~~
 
-Trong ví dụ này, id do SDN sinh ra dùng để nhận diện entity. Thuộc tính code là mã nghiệp vụ để tìm khóa học và học viên trong bài thực nghiệm. Với domain dùng business ID làm @Id thay cho ID được sinh, cần thiết kế @Version theo quy tắc optimistic locking của SDN.
+In this example, SDN-generated `id` identifies the entity. The `code` property serves as the business code to look up courses and students in the lab. For domains using a business ID as `@Id` instead of a generated ID, design `@Version` according to SDN's optimistic locking rules.
 
-## 4. Khai báo repository và custom query
+## 4. Declaring Repositories and Custom Queries
 
-Khai báo repository cho Course và Student. CourseRepository có cả finder thông thường và custom query chỉ trả về node Course:
+Declare repositories for Course and Student. CourseRepository has both a standard derived finder and a custom query returning only the Course node:
 
 ~~~java
 import java.util.Optional;
@@ -188,7 +188,7 @@ public interface CourseRepository
 }
 ~~~
 
-Repository cho Student:
+Repository for Student:
 
 ~~~java
 import org.springframework.data.neo4j.repository.Neo4jRepository;
@@ -198,13 +198,13 @@ public interface StudentRepository
 }
 ~~~
 
-Phương thức findRootOnlyByCode chỉ trả về node c. Nó cố ý không trả relationship ENROLLED và các node Student. Đây là dữ liệu đầu vào của thử nghiệm partial graph.
+The `findRootOnlyByCode` method returns only node `c`. It intentionally omits ENROLLED relationships and Student nodes. This serves as the input for the partial graph experiment.
 
-Trong dự án thật, custom query có thể trả về một phần graph do chỉ match một nhánh, giới hạn số quan hệ, chỉ trả root node, hoặc dùng projection chỉ có một số thuộc tính. Cần hiểu rõ query trả về những gì trước khi đưa object kết quả vào thao tác save.
+In real projects, custom queries can return a partial graph by matching only one branch, limiting relationships, returning only the root node, or using a projection with selected properties. Understand exactly what a query returns before passing the resulting object into a save operation.
 
-## 5. Chuẩn bị dữ liệu thử nghiệm
+## 5. Preparing Test Data
 
-Mỗi thử nghiệm cần bắt đầu từ graph có cùng trạng thái ban đầu: một Course và hai Student được nối bằng hai relationship ENROLLED.
+Each experiment must start from a graph in the same initial state: one Course and two Students connected by two ENROLLED relationships.
 
 ~~~java
 private Course seedCourse() {
@@ -229,7 +229,7 @@ private Course seedCourse() {
 }
 ~~~
 
-Sau khi seed, kiểm tra số node và relationship bằng Cypher:
+After seeding, verify node and relationship counts with Cypher:
 
 ~~~cypher
 MATCH (c:Course {code: "GRAPH-101"})
@@ -239,19 +239,19 @@ RETURN c.code AS course,
        count(r) AS enrollmentCount
 ~~~
 
-Kết quả mong đợi:
+Expected result:
 
-| Chỉ số | Giá trị |
+| Metric | Value |
 | --- | ---: |
 | Course | 1 |
 | Student | 2 |
 | ENROLLED | 2 |
 
-Dùng database test riêng hoặc test transaction rollback. Không chạy thử nghiệm có chủ đích xóa relationship trên dữ liệu dùng chung.
+Use a dedicated test database or test transaction rollback. Never run experiments that intentionally delete relationships on shared data.
 
-## 6. Thử nghiệm A: tải đầy đủ graph rồi save
+## 6. Experiment A: Load the Full Graph, Then Save
 
-Đọc Course bằng finder được SDN tạo từ repository:
+Load Course using the SDN-generated repository finder:
 
 ~~~java
 Course course = courseRepository.findByCode("GRAPH-101")
@@ -262,9 +262,9 @@ assertThat(course.getStudents())
     .containsExactlyInAnyOrder("S-001", "S-002");
 ~~~
 
-Với domain model này, query do SDN tạo có thể hydrate các relationship được khai báo trên Course. Đây là graph đầy đủ theo phạm vi mapping đang dùng; nó không có nghĩa toàn bộ database hoặc mọi relationship không khai báo trong model đều được tải.
+With this domain model, the SDN-generated query hydrates the relationships declared on Course. This is a full graph within the scope of the active mapping; it does not mean the entire database or every undeclared relationship in the database is loaded.
 
-Bây giờ xóa học viên S-002 khỏi collection và đổi tiêu đề:
+Now remove student S-002 from the collection and change the title:
 
 ~~~java
 course.getStudents().removeIf(
@@ -276,7 +276,7 @@ course.setTitle("Graph Persistence Lab");
 course = courseRepository.save(course);
 ~~~
 
-Đọc lại từ database:
+Reload from the database:
 
 ~~~java
 Course reloaded = courseRepository.findByCode("GRAPH-101")
@@ -290,18 +290,18 @@ assertThat(reloaded.getStudents())
     .containsExactly("S-001");
 ~~~
 
-Kết quả mong đợi:
+Expected outcome:
 
-- Thuộc tính title được cập nhật.
-- Relationship ENROLLED tới S-001 vẫn còn.
-- Relationship ENROLLED tới S-002 bị xóa vì ứng dụng đã chủ động loại học viên đó khỏi collection đầy đủ.
-- Student S-002 vẫn là node độc lập trong graph nếu không có thao tác xóa node riêng.
+- The `title` property is updated.
+- The ENROLLED relationship to S-001 remains.
+- The ENROLLED relationship to S-002 is deleted because the application intentionally removed that student from the full collection.
+- Student S-002 remains an independent node in the graph unless a separate node deletion occurs.
 
-Đây là hành vi phù hợp: ứng dụng đã tải đầy đủ association cần quản lý, sau đó biểu diễn trạng thái quan hệ mong muốn trong collection và persist thay đổi.
+This is the expected behavior: the application loaded the full association to manage, expressed the desired relationship state in the collection, and persisted the change.
 
-## 7. Thử nghiệm B: chỉ tải root node rồi gọi save thông thường
+## 7. Experiment B: Load Only the Root Node, Then Call Regular Save
 
-Khởi tạo lại fixture để có hai relationship. Dùng custom query chỉ trả về Course:
+Reset the fixture to have two relationships. Use the custom query that returns only Course:
 
 ~~~java
 Course partial = courseRepository
@@ -312,9 +312,9 @@ assertThat(partial.getCode()).isEqualTo("GRAPH-101");
 assertThat(partial.getStudents()).isEmpty();
 ~~~
 
-Object này chỉ có root node và các thuộc tính được trả về. Collection students không phản ánh hai relationship đang tồn tại trong database.
+This object has only the root node and its returned properties. The `students` collection does not reflect the two relationships existing in the database.
 
-Chỉ đổi title rồi gọi save thông thường:
+Change only the title, then call regular save:
 
 ~~~java
 partial.setTitle("Renamed from a partial graph");
@@ -322,7 +322,7 @@ partial.setTitle("Renamed from a partial graph");
 courseRepository.save(partial);
 ~~~
 
-Sau đó tải lại bằng finder đầy đủ và kiểm tra:
+Then reload using the full finder and inspect:
 
 ~~~java
 Course reloaded = courseRepository.findByCode("GRAPH-101")
@@ -334,15 +334,15 @@ assertThat(reloaded.getTitle())
 assertThat(reloaded.getStudents()).isEmpty();
 ~~~
 
-Trong thử nghiệm này, save nhận được một object graph không có association. Vì save thông thường lưu cả các related entities theo object được truyền vào, trạng thái association rỗng có thể được ghi thành trạng thái mong muốn. Hai relationship ENROLLED bị loại khỏi graph.
+In this experiment, save received an object graph without associations. Because regular save persists related entities according to the passed-in object, the empty association state can be written as the desired state. Both ENROLLED relationships are removed from the graph.
 
-Đây là tình huống nguy hiểm: ý định nghiệp vụ chỉ là đổi title, nhưng object được lưu lại biểu diễn một graph thiếu relationship.
+This is a dangerous situation: the business intent was only to rename the title, yet the persisted object represented a graph missing its relationships.
 
-Không suy luận rằng một collection rỗng luôn có nghĩa xóa quan hệ trong mọi API hoặc mọi mapping tùy chỉnh. Hãy kiểm tra chính xác query, projection và cách object được khởi tạo. Quy tắc an toàn là không dùng save toàn phần cho một object mà association chưa được tải đầy đủ.
+Do not assume an empty collection always means deleting relationships in every API or every custom mapping. Inspect the exact query, projection, and how the object was constructed. The safe rule is never to call full save on an object whose associations were not completely loaded.
 
-## 8. Thử nghiệm C: partial graph và saveAs với projection chỉ gồm thuộc tính node
+## 8. Experiment C: Partial Graph and saveAs with a Node-Property-Only Projection
 
-Tạo lại fixture có hai học viên. Đọc root-only như thử nghiệm B:
+Recreate the fixture with two students. Read root-only as in Experiment B:
 
 ~~~java
 Course partial = courseRepository
@@ -352,7 +352,7 @@ Course partial = courseRepository
 partial.setTitle("Updated without loading students");
 ~~~
 
-Định nghĩa projection cho những thuộc tính được phép ghi:
+Define a projection for the properties permitted to be written:
 
 ~~~java
 public interface CourseCoreProjection {
@@ -367,7 +367,7 @@ public interface CourseCoreProjection {
 }
 ~~~
 
-Dùng Neo4jTemplate để persist theo projection:
+Use Neo4jTemplate to persist via the projection:
 
 ~~~java
 import org.springframework.data.neo4j.core.Neo4jTemplate;
@@ -401,9 +401,9 @@ public class CourseUpdateService {
 }
 ~~~
 
-Projection không khai báo students. Vì vậy thao tác saveAs chỉ cập nhật các thuộc tính node có trong projection và không đồng bộ collection students đang thiếu dữ liệu.
+The projection does not declare `students`. Therefore, `saveAs` updates only the node properties included in the projection and does not synchronize the unpopulated `students` collection.
 
-Kiểm tra lại:
+Verify again:
 
 ~~~java
 Course reloaded = courseRepository.findByCode("GRAPH-101")
@@ -417,22 +417,22 @@ assertThat(reloaded.getStudents())
     .containsExactlyInAnyOrder("S-001", "S-002");
 ~~~
 
-Kết quả mong đợi:
+Expected outcome:
 
-| Thành phần | Kết quả |
+| Component | Result |
 | --- | --- |
-| Course.title | Được cập nhật |
-| Course.description | Giữ nguyên |
-| Course.students | Không bị thay đổi |
-| ENROLLED | Vẫn có 2 relationship |
+| Course.title | Updated |
+| Course.description | Unchanged |
+| Course.students | Unmodified |
+| ENROLLED | Still has 2 relationships |
 
-Đây là lựa chọn phù hợp khi nghiệp vụ chỉ cập nhật thuộc tính của root node và không cần đọc hoặc ghi association.
+This is the right choice when the business operation updates only root node properties and does not need to read or write associations.
 
-Lưu ý: đối tượng trả về từ saveAs là projection, không phải một aggregate đã hydrate đầy đủ. Không dùng nó như thể đó là Course đầy đủ rồi tiếp tục gọi repository.save. Nếu cần thao tác tiếp trên toàn bộ graph, hãy đọc lại entity bằng một query đầy đủ.
+Note: the object returned by `saveAs` is a projection, not a fully hydrated aggregate. Do not treat it as a complete Course and subsequently pass it to `repository.save`. If further operations need the full graph, reload the entity with a full query.
 
-## 9. Thử nghiệm D: projection có relationship khi muốn cập nhật association
+## 9. Experiment D: Projection with Relationships When Updating Associations
 
-Nếu nghiệp vụ cần thay đổi collection students, projection phải mô tả cả association đó.
+If the business operation needs to change the `students` collection, the projection must describe that association as well.
 
 ~~~java
 public interface CourseWithStudentsProjection {
@@ -453,7 +453,7 @@ public interface CourseWithStudentsProjection {
 }
 ~~~
 
-Đọc đầy đủ Course trước khi thay đổi association:
+Load the full Course before modifying the association:
 
 ~~~java
 Course course = courseRepository.findByCode("GRAPH-101")
@@ -471,7 +471,7 @@ CourseWithStudentsProjection saved = neo4jTemplate.saveAs(
 );
 ~~~
 
-Projection có students, nên association này nằm trong phạm vi được persist. Kết quả sau khi tải lại cần có một học viên:
+The projection includes `students`, so this association falls within the persisted scope. Reloading afterward should show one student:
 
 ~~~java
 Course reloaded = courseRepository.findByCode("GRAPH-101")
@@ -482,22 +482,22 @@ assertThat(reloaded.getStudents())
     .containsExactly("S-001");
 ~~~
 
-Projection có thể giới hạn những thuộc tính Student được ghi. Tuy nhiên, nếu projection bao gồm toàn bộ association students, collection được truyền vào vẫn cần chứa đầy đủ các quan hệ mà ứng dụng muốn giữ lại. Không dùng một tập con lấy từ truy vấn phân trang như thể nó là toàn bộ danh sách.
+A projection can restrict which Student properties get written. However, if the projection includes the `students` association, the passed-in collection must still contain all relationships the application intends to retain. Do not pass a subset from a paginated query as though it were the complete list.
 
-## 10. Custom Cypher phải trả đủ dữ liệu để hydrate association
+## 10. Custom Cypher Must Return Enough Data to Hydrate Associations
 
-SDN xử lý kết quả query theo record. Khi custom query trả nhiều record cho cùng một root node, object mapping có thể không ghép các relationship thành một aggregate hoàn chỉnh như bạn mong muốn.
+SDN processes query results record by record. When a custom query returns multiple records for the same root node, object mapping may not assemble the relationships into a complete aggregate as you expect.
 
-Ví dụ query dễ gây vấn đề:
+Example problematic query:
 
 ~~~cypher
 MATCH (c:Course {code: $code})-[r:ENROLLED]->(s:Student)
 RETURN c, r, s
 ~~~
 
-Nếu Course có hai học viên, query tạo hai record cho cùng một node Course. Một object Course có thể xuất hiện lặp lại trong kết quả, trong khi từng record chỉ mang một phần relationship.
+If Course has two students, the query produces two records for the same Course node. A Course object may appear duplicated in the results while each record carries only part of the relationships.
 
-Để trả một record cho root và gom các quan hệ:
+To return one record for the root and collect its relationships:
 
 ~~~cypher
 MATCH (c:Course {code: $code})
@@ -505,29 +505,29 @@ OPTIONAL MATCH (c)-[r:ENROLLED]->(s:Student)
 RETURN c, collect(r), collect(s)
 ~~~
 
-Kết quả có một record chứa node c, danh sách relationship và danh sách Student liên quan. SDN có thể sử dụng các collection đó để hydrate association cho Course.
+The result has one record containing node `c`, the relationship list, and the related Student list. SDN can use those collections to hydrate the association on Course.
 
-Một số điểm cần nhớ khi viết custom query:
+Key points to remember when writing custom queries:
 
-- Trả về một record cho mỗi root entity cần map.
-- Dùng collect để gom relationship và related node thay vì tạo nhiều record lặp root.
-- Trả về cả relationship và node đích nếu cần map association.
-- Nếu cần map nhiều cấp, phải trả đủ nodes/relationships cho những cấp đó.
-- Với nhiều path, cần gom hoặc giảm các node và relationship trùng lặp.
-- Không giả định chỉ trả về root node sẽ cung cấp đầy đủ association cho một lần save sau đó.
+- Return one record per root entity to be mapped.
+- Use `collect` to aggregate relationships and related nodes instead of producing multiple records repeating the root.
+- Return both the relationship and the target node if associations need mapping.
+- If multi-level mapping is required, return sufficient nodes/relationships for all those levels.
+- With multiple paths, collect or deduplicate repeated nodes and relationships.
+- Never assume returning only the root node provides complete associations for a subsequent save.
 
-## 11. So sánh các lựa chọn persist
+## 11. Comparing Persistence Options
 
-| Tình huống | Cách làm phù hợp | Lý do |
+| Scenario | Suitable approach | Reason |
 | --- | --- | --- |
-| Đã tải đầy đủ association và muốn đồng bộ toàn bộ aggregate | repository.save(entity) hoặc template.save(entity) | Object graph biểu diễn đầy đủ trạng thái quan hệ cần ghi |
-| Chỉ tải root node, muốn cập nhật title | Neo4jTemplate.saveAs(entity, CoreProjection.class) | Projection giới hạn thao tác vào thuộc tính root |
-| Chỉ muốn cập nhật một vài field và không cần map object | Custom Cypher với MATCH/SET | Ghi đúng property, không cần serialize object graph |
-| Muốn thêm/xóa association | Tải đủ collection rồi save, hoặc saveAs với projection có association | SDN cần biết tập quan hệ mong muốn |
-| Chỉ có một phần collection do phân trang | Không save collection đó như toàn bộ aggregate | Phần không được tải có thể bị hiểu là đã bị loại bỏ |
-| Cần lưu nhiều root theo cùng một projection | saveAllAs hoặc fluent save operation | Áp dụng cùng ranh giới persist cho nhiều entity |
+| Loaded full associations and want to sync the entire aggregate | `repository.save(entity)` or `template.save(entity)` | The object graph represents the full relationship state to write |
+| Loaded only root node, want to update title | `Neo4jTemplate.saveAs(entity, CoreProjection.class)` | Projection restricts writes to root properties |
+| Only updating a few fields and object mapping isn't needed | Custom Cypher with MATCH/SET | Updates exact properties without serializing an object graph |
+| Want to add/remove associations | Load full collection then save, or `saveAs` with a projection containing the association | SDN needs to know the desired relationship set |
+| Only hold a partial collection due to pagination | Do not save that collection as the entire aggregate | Unloaded items could be interpreted as removed |
+| Need to save multiple roots using the same projection | `saveAllAs` or fluent save operation | Applies the same persistence boundary across multiple entities |
 
-Một ví dụ cập nhật một thuộc tính bằng Cypher:
+Example updating a single property with Cypher:
 
 ~~~java
 import org.springframework.data.neo4j.core.Neo4jClient;
@@ -556,13 +556,13 @@ public class CourseCypherUpdater {
 }
 ~~~
 
-Custom Cypher phù hợp khi thao tác nhỏ, rõ ràng và không cần map toàn bộ aggregate. Khi dùng Cypher trực tiếp, ứng dụng chịu trách nhiệm giữ nhất quán với domain logic, optimistic locking, auditing và các quy tắc cập nhật khác của mình.
+Custom Cypher fits small, clear operations where mapping the whole aggregate is unnecessary. When using Cypher directly, the application assumes responsibility for maintaining consistency with domain logic, optimistic locking, auditing, and other update rules.
 
-## 12. Thực nghiệm kiểm thử tích hợp
+## 12. Integration Testing Experiment
 
-Đặt các thử nghiệm vào một test class sử dụng Neo4j test database riêng. Có thể dùng @DataNeo4jTest hoặc @SpringBootTest theo phạm vi cần kiểm tra; cấu hình Testcontainers hoặc Neo4j test server theo môi trường dự án.
+Place the experiments in a test class backed by a dedicated Neo4j test database. You can use `@DataNeo4jTest` or `@SpringBootTest` depending on test scope; configure Testcontainers or a Neo4j test server according to project setup.
 
-Ví dụ cấu trúc test:
+Example test structure:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -657,11 +657,11 @@ class CourseGraphSaveExperimentTest {
 }
 ~~~
 
-Ví dụ dùng package @DataNeo4jTest của Spring Boot 4: org.springframework.boot.data.neo4j.test.autoconfigure.DataNeo4jTest. Với Spring Boot 3, import tương ứng là org.springframework.boot.test.autoconfigure.data.neo4j.DataNeo4jTest. Đoạn test minh họa hai hành vi chính; bổ sung import domain/repository và cấu hình test database theo dự án. Mỗi test phải bắt đầu với fixture độc lập để kết quả của thử nghiệm trước không ảnh hưởng thử nghiệm sau.
+The example uses Spring Boot 4's `@DataNeo4jTest` package: `org.springframework.boot.data.neo4j.test.autoconfigure.DataNeo4jTest`. For Spring Boot 3, the corresponding import is `org.springframework.boot.test.autoconfigure.data.neo4j.DataNeo4jTest`. The test illustrates the two primary behaviors; add domain/repository imports and test database configuration as required by your project. Each test must start with an independent fixture so earlier runs never affect subsequent tests.
 
-### 12.1. Thêm test chứng minh rủi ro
+### 12.1. Adding a Test Demonstrating the Risk
 
-Có thể thêm một test riêng để minh họa việc gọi save thông thường trên root-only object:
+You can add a separate test illustrating what happens when calling regular save on a root-only object:
 
 ~~~java
 @Test
@@ -686,13 +686,13 @@ void savingRootOnlyObjectCanRemoveAssociationsMissingFromObject() {
 }
 ~~~
 
-Test này là một thí nghiệm có chủ đích để thấy hậu quả của việc persist object graph thiếu association. Chỉ chạy trong test database cô lập.
+This test is an intentional experiment to observe the consequence of persisting an object graph missing its associations. Run it only in an isolated test database.
 
-## 13. Kiểm tra trực tiếp graph sau mỗi lần save
+## 13. Inspecting the Graph Directly After Each Save
 
-Không chỉ assertion trên object được trả về. Hãy truy vấn lại graph bằng repository hoặc Cypher để xác nhận dữ liệu thực sự còn trong database.
+Do not assert only on the returned object. Re-query the graph via repository or Cypher to confirm what actually remains in the database.
 
-Đếm node Student liên kết với Course:
+Count Student nodes linked to Course:
 
 ~~~cypher
 MATCH (c:Course {code: $code})
@@ -701,7 +701,7 @@ RETURN count(DISTINCT s) AS students,
        count(r) AS relationships
 ~~~
 
-Liệt kê các relationship:
+List the relationships:
 
 ~~~cypher
 MATCH (c:Course {code: $code})-[r:ENROLLED]->(s:Student)
@@ -711,37 +711,37 @@ RETURN c.code AS course,
 ORDER BY student
 ~~~
 
-Kiểm tra từng kịch bản:
+Verify each scenario:
 
-| Kịch bản | Số relationship sau save |
+| Scenario | Relationship count after save |
 | --- | ---: |
-| Full load, xóa chủ động một Student | 1 |
-| Partial root, save thông thường | Có thể còn 0 |
+| Full load, intentional removal of one Student | 1 |
+| Partial root, regular save | May drop to 0 |
 | Partial root, saveAs core projection | 2 |
-| Full load, saveAs projection có students sau khi xóa một Student | 1 |
+| Full load, saveAs projection with students after removing one Student | 1 |
 
-Kết quả cuối cùng phụ thuộc đúng fixture và projection. Nếu số liệu không như dự kiến, hãy kiểm tra query trả về, collection được hydrate và các thuộc tính nằm trong projection.
+The final outcome depends on the exact fixture and projection. If counts differ from expectations, check what the query returned, what collections were hydrated, and which properties appear in the projection.
 
-## 14. Những yếu tố làm graph chỉ được tải một phần
+## 14. Factors That Cause Partial Graph Loading
 
-| Nguồn dữ liệu | Vì sao graph có thể thiếu | Cách xử lý |
+| Data source | Why the graph may be incomplete | Remedy |
 | --- | --- | --- |
-| Custom @Query chỉ RETURN root node | Record không mang các relationship cần map | Trả thêm relationship và related nodes hoặc dùng saveAs |
-| Custom query trả nhiều record cùng root | Mỗi record chỉ mang một phần association | collect relationship và node thành một record cho mỗi root |
-| Projection chỉ có một vài field | Các field/relationship khác không thuộc projection | Dùng projection làm ranh giới save |
-| Query có LIMIT hoặc phân trang | Chỉ có một phần collection được đọc | Không persist collection đó như trạng thái đầy đủ |
-| Mapping chỉ khai báo một hướng relationship | Object graph không đại diện toàn bộ các hướng trong database | Chọn aggregate root và hướng mapping có chủ đích |
-| Model có nhiều relationship hai chiều | Truy vấn có thể mở rộng graph rất sâu | Hạn chế mapping hai chiều không cần thiết, dùng projection |
-| Tự tạo object từ request DTO | Association có thể không được tải từ database | Đọc aggregate hoặc dùng saveAs/Cypher có phạm vi rõ |
-| Một projection chỉ có scalar field | Không có dữ liệu để cập nhật association | Dùng projection có association nếu nghiệp vụ muốn thay đổi quan hệ |
+| Custom `@Query` returning only root node | Record lacks required relationships for mapping | Return relationships and related nodes or use `saveAs` |
+| Custom query returning multiple records per root | Each record carries only part of the associations | `collect` relationships and nodes into one record per root |
+| Projection with only a few fields | Other fields/relationships are outside the projection | Use the projection as the save boundary |
+| Query with LIMIT or pagination | Only a slice of the collection was read | Do not persist that collection as complete state |
+| Mapping declares only one relationship direction | Object graph does not represent every direction in the DB | Choose aggregate root and mapping direction deliberately |
+| Model has many bidirectional relationships | Queries may expand very deeply | Limit unnecessary bidirectional mapping; use projections |
+| Object constructed manually from request DTO | Associations may not have been loaded from DB | Load the aggregate or use scoped `saveAs`/Cypher |
+| Projection has only scalar fields | Contains no data to update associations | Use a projection containing the association if business logic updates links |
 
-Một graph “đầy đủ” luôn được xác định theo mục đích persist. Bạn không cần tải toàn bộ database. Bạn cần tải đủ những thuộc tính và relationship mà thao tác save sẽ quản lý.
+A "full" graph is always defined relative to the persistence goal. You do not need to load the entire database. You need to load all the properties and relationships that the save operation will manage.
 
-## 15. Lưu ý về RelationshipProperties và quan hệ có thuộc tính
+## 15. Notes on RelationshipProperties and Attributed Relationships
 
-Trong hệ thống thực tế, relationship có thể chứa semester, score, role hoặc createdAt. Khi đó dùng @RelationshipProperties và @TargetNode để ánh xạ relationship thành class riêng.
+In real systems, relationships may carry semester, score, role, or createdAt. In those cases, use `@RelationshipProperties` and `@TargetNode` to map the relationship as its own class.
 
-Ví dụ:
+Example:
 
 ~~~java
 import org.springframework.data.neo4j.core.schema.RelationshipId;
@@ -774,114 +774,114 @@ public class Enrollment {
 }
 ~~~
 
-Course có thể thay Set<Student> bằng Set<Enrollment>:
+Course can replace `Set<Student>` with `Set<Enrollment>`:
 
 ~~~java
 @Relationship(type = "ENROLLED", direction = Relationship.Direction.OUTGOING)
 private Set<Enrollment> enrollments = new LinkedHashSet<>();
 ~~~
 
-Khi dùng relationship properties:
+When using relationship properties:
 
-- Khai báo @RelationshipId để SDN nhận diện relationship nội bộ khi persist.
-- @TargetNode xác định node ở đầu kia của relationship.
-- Projection dùng để persist association cần bao gồm property quan hệ và target node tương ứng.
-- Nếu chỉ đọc một phần Enrollment rồi ghi cả collection, các relationship không được tải vẫn có thể bị loại khỏi trạng thái ghi.
-- Muốn sửa một thuộc tính trên một relationship, hãy tải đủ association cần quản lý hoặc viết Cypher cập nhật đúng relationship theo điều kiện định danh.
+- Declare `@RelationshipId` so SDN identifies internal relationships when persisting.
+- `@TargetNode` designates the node at the opposite end of the relationship.
+- A projection used to persist the association must include the relationship properties and corresponding target node.
+- Reading only a subset of Enrollments and then writing the full collection can still drop unloaded relationships from the persisted state.
+- To edit a single property on one relationship, load the full association being managed or write Cypher targeting that exact relationship by an identifying condition.
 
-## 16. Transaction và đồng thời cập nhật
+## 16. Transactions and Concurrent Updates
 
-Các thử nghiệm nên chạy trong transaction để seed, save và assertion có ranh giới nhất quán. Khi một use case cập nhật node và relationship cùng lúc, đặt thao tác trong cùng transaction nếu chúng cần commit hoặc rollback cùng nhau.
+Experiments should run inside transactions so seeding, saving, and assertions share a consistent boundary. When a use case updates nodes and relationships together, place operations in the same transaction if they must commit or roll back atomically.
 
-Với ứng dụng có nhiều request cùng sửa một Course, cân nhắc optimistic locking bằng @Version. SDN hỗ trợ @Version trên field Long; giá trị được SDN tăng tự động và không nên tự chỉnh tay.
+For applications where multiple requests modify the same Course concurrently, consider optimistic locking with `@Version`. SDN supports `@Version` on a `Long` field; SDN increments the value automatically and you should never mutate it manually.
 
-Khi xảy ra optimistic locking failure:
+When an optimistic locking failure occurs:
 
-1. Đọc lại aggregate mới nhất từ database.
-2. Xác định thay đổi nào của người dùng còn hợp lệ.
-3. Áp dụng lại thay đổi trên graph mới.
-4. Persist bằng save hoặc saveAs với projection phù hợp.
-5. Không retry mù trên một object graph cũ có thể đã thiếu relationship.
+1. Reload the latest aggregate from the database.
+2. Determine which user changes remain valid.
+3. Re-apply changes onto the fresh graph.
+4. Persist with `save` or `saveAs` using the appropriate projection.
+5. Never blindly retry on an old object graph that might already have stale or missing relationships.
 
-Projection giúp giới hạn phạm vi ghi nhưng không thay thế transaction hoặc cơ chế xử lý concurrent update.
+Projections constrain write scope, but they do not replace transactions or concurrency control mechanisms.
 
-## 17. Quy trình quyết định trước khi gọi save
+## 17. Decision Checklist Before Calling Save
 
-Trước mỗi thao tác persist, hãy tự trả lời:
+Before every persist operation, answer:
 
-1. Object này được lấy từ repository finder, custom Cypher, projection hay được tạo từ request?
-2. Query đã trả tất cả relationship mà thao tác sẽ quản lý chưa?
-3. Collection rỗng có phải trạng thái nghiệp vụ thật hay chỉ vì query không lấy association?
-4. Tôi muốn cập nhật root properties, một relationship hay toàn bộ aggregate?
-5. Nếu dùng saveAs, projection đã bao gồm đúng các field/association cần ghi chưa?
-6. Nếu projection có association, collection có đầy đủ các quan hệ cần giữ lại không?
-7. Tôi có thể dùng Cypher SET trực tiếp cho một thay đổi đơn giản không?
-8. Test có xác nhận graph sau commit/rollback bằng một lần đọc mới không?
+1. Was this object loaded from a repository finder, custom Cypher, projection, or constructed from a request?
+2. Did the query return all relationships that the operation will manage?
+3. Is an empty collection a real business state or merely a result of not fetching associations?
+4. Do I intend to update root properties, one relationship, or the entire aggregate?
+5. If using `saveAs`, does the projection include exactly the fields/associations to write?
+6. If the projection includes an association, does the collection hold all relationships to retain?
+7. Could I use direct Cypher `SET` for a simple property change?
+8. Does the test verify the graph after commit/rollback with a fresh read?
 
-Quy tắc lựa chọn:
+Decision tree:
 
 ~~~text
-Đã tải đủ dữ liệu cần persist?
+Loaded all data needed to persist?
     |
-    +-- Có --> save(entity) nếu muốn đồng bộ graph đó
+    +-- Yes --> save(entity) if syncing that graph
     |
-    +-- Không
+    +-- No
           |
-          +-- Chỉ đổi scalar fields?
+          +-- Changing scalar fields only?
           |      +-- saveAs(entity, CoreProjection)
-          |      +-- hoặc Cypher MATCH/SET
+          |      +-- or Cypher MATCH/SET
           |
-          +-- Muốn đổi relationship?
-                 +-- Tải đầy đủ association cần quản lý
-                 +-- Dùng projection có association
-                 +-- Hoặc cập nhật relationship bằng Cypher
+          +-- Changing relationships?
+                 +-- Load full associations to manage
+                 +-- Use a projection including the association
+                 +-- Or update relationships via Cypher
 ~~~
 
-## 18. Tiêu chí hoàn thành capstone
+## 18. Capstone Acceptance Criteria
 
-Bài thực nghiệm được xem là hoàn thành khi bạn chứng minh được:
+The lab is considered complete when you can demonstrate:
 
-- [ ] Tạo được một Course liên kết với ít nhất hai Student.
-- [ ] Đọc Course bằng finder sinh tự động và xác nhận association được hydrate.
-- [ ] Xóa có chủ đích một Student khỏi collection đầy đủ rồi save.
-- [ ] Đọc lại và xác nhận chỉ relationship được chọn bị xóa.
-- [ ] Viết custom query chỉ trả root node.
-- [ ] Chứng minh object nhận được thiếu collection students.
-- [ ] Chạy thử save thông thường trên partial graph trong database cô lập và quan sát rủi ro mất relationship.
-- [ ] Dùng saveAs với projection chỉ gồm root properties.
-- [ ] Xác nhận relationship không nằm trong projection vẫn còn.
-- [ ] Tạo projection có relationship và kiểm tra association được cập nhật theo dữ liệu đã tải.
-- [ ] Có Cypher kiểm tra số node và relationship sau mỗi kịch bản.
-- [ ] Giải thích được vì sao một object graph đầy đủ theo mapping không đồng nghĩa với toàn bộ graph trong database.
+- [ ] Created a Course linked to at least two Students.
+- [ ] Loaded Course via a derived finder and verified associations are hydrated.
+- [ ] Intentionally removed one Student from the full collection and saved.
+- [ ] Reloaded and confirmed only the selected relationship was deleted.
+- [ ] Wrote a custom query returning only the root node.
+- [ ] Proved the returned object lacks the `students` collection.
+- [ ] Ran regular save on the partial graph in an isolated test database and observed the risk of relationship loss.
+- [ ] Used `saveAs` with a projection containing only root properties.
+- [ ] Verified relationships outside the projection remained intact.
+- [ ] Created a projection including the relationship and verified the association updates according to loaded data.
+- [ ] Wrote Cypher queries checking node and relationship counts after each scenario.
+- [ ] Explained why a full object graph per mapping does not equate to the entire database graph.
 
-## 19. Bài mở rộng
+## 19. Extension Exercises
 
-1. Thêm Enrollment có semester và score bằng @RelationshipProperties. Tạo projection chỉ ghi title của Course và chứng minh thuộc tính relationship không đổi.
-2. Tạo projection có enrollments, thay score của một Enrollment và xác minh các relationship còn lại.
-3. Viết custom query trả Course cùng collect(r) và collect(s), sau đó so sánh object mapping với query chỉ RETURN c.
-4. Tạo truy vấn phân trang Student và giải thích vì sao không thể save collection trang đầu như toàn bộ students của Course.
-5. Dùng saveAllAs để persist nhiều Course theo cùng projection và xác minh các relationship ngoài projection vẫn còn.
-6. Viết Cypher cập nhật title và so sánh với saveAs về số dữ liệu phải đọc, ranh giới transaction và khả năng áp dụng callback.
-7. Bật @Version, tạo hai transaction cùng đọc một Course rồi thử cập nhật để quan sát optimistic locking.
+1. Add `Enrollment` with `semester` and `score` using `@RelationshipProperties`. Create a projection writing only Course's `title` and prove relationship properties remain unchanged.
+2. Create a projection including `enrollments`, modify the `score` of one Enrollment, and verify remaining relationships stay intact.
+3. Write a custom query returning Course with `collect(r)` and `collect(s)`, then compare object mapping against a query returning only `c`.
+4. Create a paginated query for Students and explain why saving the first page's collection as all students of Course would be unsafe.
+5. Use `saveAllAs` to persist multiple Courses with the same projection and verify relationships outside the projection survive.
+6. Write Cypher to update `title` and compare it with `saveAs` in terms of data read, transaction boundaries, and callback applicability.
+7. Enable `@Version`, have two transactions read the same Course concurrently, and attempt updates to observe optimistic locking.
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-Assessment Questions
 
-1. Thế nào là một object graph đầy đủ theo mapping của SDN?
-2. Vì sao save thông thường có thể xóa relationship khi object chỉ được tải một phần?
-3. Custom query chỉ RETURN node root có đủ dữ liệu để persist toàn bộ association không?
-4. Vì sao custom query có relationship nên gom dữ liệu bằng collect?
-5. saveAs khác save ở ranh giới persist như thế nào?
-6. Projection không khai báo relationship có làm thay đổi relationship đó không?
-7. Nếu projection khai báo một collection relationship nhưng object chỉ chứa một phần collection, điều gì có thể xảy ra?
-8. Khi nào nên dùng Cypher MATCH/SET thay vì map entity rồi save?
-9. Vì sao không nên coi collection rỗng là trạng thái “chưa tải”?
-10. Làm thế nào kiểm chứng relationship còn nguyên sau một lần save?
-11. Vì sao không nên ánh xạ hai chiều mọi relationship trong graph?
-12. @Version hỗ trợ gì khi nhiều request cùng cập nhật aggregate?
-13. Kết quả trả về từ saveAs có nên được dùng tiếp như một entity đầy đủ không?
-14. Cần làm gì trước khi persist một entity được dựng từ request DTO?
+1. What is a full object graph under SDN mapping?
+2. Why can regular `save` delete relationships when an object is only partially loaded?
+3. Does a custom query returning only the root node provide enough data to persist all associations?
+4. Why should custom queries with relationships aggregate data using `collect`?
+5. How does `saveAs` differ from `save` in terms of persistence boundaries?
+6. Does a projection omitting a relationship modify that relationship?
+7. If a projection declares a relationship collection but the object holds only part of it, what can happen?
+8. When should you use Cypher `MATCH/SET` instead of mapping an entity and calling `save`?
+9. Why should an empty collection not be treated as "unloaded" state?
+10. How do you verify relationships remain intact after a save?
+11. Why should you avoid mapping every relationship in a graph bidirectionally?
+12. How does `@Version` help when multiple requests update an aggregate concurrently?
+13. Should the result returned by `saveAs` be reused afterward as a full entity?
+14. What must be done before persisting an entity built from a request DTO?
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j – Projections](https://docs.spring.io/spring-data/neo4j/reference/projections/sdn-projections.html)
 - [Spring Data Neo4j – Neo4jTemplate API](https://docs.spring.io/spring-data/neo4j/reference/api/java/org/springframework/data/neo4j/core/Neo4jTemplate.html)
@@ -890,8 +890,8 @@ Bài thực nghiệm được xem là hoàn thành khi bạn chứng minh đư�
 - [Spring Data Neo4j – Custom Queries](https://docs.spring.io/spring-data/neo4j/reference/appendix/custom-queries.html)
 - [Spring Data Neo4j – FAQ: Mapping named paths](https://docs.spring.io/spring-data/neo4j/reference/faq.html)
 
-## Kết luận
+## Conclusion
 
-save(entity) phù hợp khi object graph chứa đầy đủ các thuộc tính và relationship mà ứng dụng muốn đồng bộ. Nếu object chỉ được hydrate một phần, collection thiếu dữ liệu có thể bị hiểu thành trạng thái quan hệ cần ghi và dẫn tới mất relationship.
+`save(entity)` is appropriate when the object graph contains all the properties and relationships the application intends to synchronize. If an object is only partially hydrated, a missing collection can be interpreted as the desired relationship state and lead to lost relationships.
 
-Với thao tác chỉ cập nhật một phần graph, hãy dùng saveAs cùng projection để xác định rõ field và association được phép persist, hoặc dùng Cypher cập nhật trực tiếp khi phạm vi thay đổi nhỏ. Với custom query, trả về đủ node và relationship theo cấu trúc record mà SDN có thể map. Luôn đọc lại graph sau save để kiểm chứng node, relationship và property thực tế trong database.
+For operations updating only part of the graph, use `saveAs` with a projection to specify exactly which fields and associations may be persisted, or use direct Cypher updates when the scope of change is small. For custom queries, return enough nodes and relationships in a record structure that SDN can map. Always re-read the graph after saving to verify actual nodes, relationships, and properties in the database.

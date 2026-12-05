@@ -1,60 +1,60 @@
-# Phục vụ tệp cấu hình thuần văn bản và giới hạn sử dụng
+# Serving Plain-Text Configuration Files and Usage Limits
 
-Spring Cloud Config Server cung cấp API để client lấy tập thuộc tính đã được tổng hợp theo ứng dụng, profile và label. Ngoài API `Environment`, server còn có thể phục vụ trực tiếp một tệp thuần văn bản nằm trong backend repository. Cách này hữu ích với những tài nguyên cấu hình cần giữ nguyên nội dung như `logback-spring.xml`, `banner.txt`, template hoặc một tệp cấu hình định dạng riêng.
+Spring Cloud Config Server exposes an API for clients to retrieve aggregated property sets by application, profile, and label. Beyond the `Environment` API, the server can also directly serve a plain-text file stored in the backend repository. This is useful for configuration resources whose content must be preserved as-is, such as `logback-spring.xml`, `banner.txt`, templates, or custom-format configuration files.
 
-API tệp thuần văn bản giúp client tải đúng một tệp theo phiên bản cấu hình đã chọn. Nó không thay thế API `Environment`, không biến Config Server thành kho lưu trữ tệp nhị phân và không tự áp dụng nội dung tải về vào ứng dụng. Nhóm cần xác định rõ client nào được đọc tệp, tệp có kích thước phù hợp hay không và cách bảo vệ endpoint khỏi truy cập quá mức.
+The plain-text file API allows clients to download a specific file for a chosen configuration version. It does not replace the `Environment` API, does not turn Config Server into a binary file store, and does not automatically apply the downloaded content to the application. The team needs to clearly define which clients are allowed to read the file, whether the file size is appropriate, and how to protect the endpoint from excessive access.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt API `Environment` với API phục vụ tệp thuần văn bản.
-- Gọi endpoint `/{application}/{profile}/{label}/{path}` để lấy một tệp từ backend.
-- Tổ chức tệp trong Git và dùng application, profile, label để chọn phiên bản.
-- Tải nội dung về bằng curl hoặc PowerShell và kiểm tra phản hồi HTTP.
-- Hiểu phạm vi và giới hạn của endpoint tệp thuần văn bản.
-- Thiết kế xác thực, phân quyền, giới hạn dung lượng, tần suất và cache phù hợp.
+- Distinguish the `Environment` API from the plain-text file serving API.
+- Call the `/{application}/{profile}/{label}/{path}` endpoint to retrieve a file from the backend.
+- Organize files in Git and use application, profile, and label to select versions.
+- Download content with curl or PowerShell and inspect HTTP responses.
+- Understand the scope and limitations of the plain-text file endpoint.
+- Design appropriate authentication, authorization, size limits, rate limits, and caching.
 
-## Hai cách lấy dữ liệu từ Config Server
+## Two Ways to Retrieve Data from Config Server
 
-Config Server cung cấp hai kiểu truy cập có mục đích khác nhau:
+Config Server offers two access patterns with different purposes:
 
-| API | Ví dụ đường dẫn | Kết quả |
+| API | Example Path | Result |
 |---|---|---|
-| Environment API | `/{application}/{profile}/{label}` | Tập `Environment` dạng JSON, gồm các property source được tổng hợp từ repository |
-| Environment ở định dạng cụ thể | `/{application}-{profile}.yml` hoặc endpoint tương ứng theo định dạng | Các thuộc tính được render thành YAML, properties hoặc định dạng được hỗ trợ |
-| Plain-text resource API | `/{application}/{profile}/{label}/{path}` | Nội dung của một tệp được chọn trong backend repository |
+| Environment API | `/{application}/{profile}/{label}` | JSON `Environment` object containing property sources aggregated from the repository |
+| Format-specific Environment | `/{application}-{profile}.yml` or corresponding format endpoint | Properties rendered as YAML, properties, or another supported format |
+| Plain-text resource API | `/{application}/{profile}/{label}/{path}` | Content of a selected file in the backend repository |
 
-Environment API phù hợp khi ứng dụng muốn bind nhiều thuộc tính vào `Environment` hoặc `@ConfigurationProperties`. Plain-text resource API phù hợp khi một thành phần cần tải một tệp cụ thể theo định dạng riêng, chẳng hạn cấu hình logging hoặc template.
+The Environment API is suitable when an application wants to bind many properties into `Environment` or `@ConfigurationProperties`. The plain-text resource API is suitable when a component needs to download a specific file in its own format, such as logging configuration or a template.
 
-Ví dụ, ứng dụng `order-service` có thể dùng Environment API để lấy URL database và timeout, đồng thời dùng plain-text resource API để tải `logback-spring.xml`. Hai yêu cầu cùng xác định application, profile và label nên có thể lấy dữ liệu từ cùng phiên bản repository.
+For example, the `order-service` application can use the Environment API to retrieve database URLs and timeouts while also using the plain-text resource API to download `logback-spring.xml`. Both requests specify the same application, profile, and label so they can pull data from the same repository version.
 
-## Cấu trúc endpoint tệp thuần văn bản
+## Structure of the Plain-Text File Endpoint
 
-Đường dẫn có dạng:
+The path has the form:
 
 ```text
 GET /{application}/{profile}/{label}/{path}
 ```
 
-Trong đó:
+Where:
 
-- `application`: tên ứng dụng, thường tương ứng với `spring.application.name` của Config Client.
-- `profile`: profile cần chọn, ví dụ `dev`, `test` hoặc `prod`.
-- `label`: branch, tag hoặc commit trong backend Git.
-- `path`: đường dẫn tương đối đến tệp cần phục vụ trong repository, tính theo cấu trúc backend và các `search-paths` đã cấu hình.
+- `application`: the application name, typically corresponding to the Config Client's `spring.application.name`.
+- `profile`: the profile to select, such as `dev`, `test`, or `prod`.
+- `label`: a branch, tag, or commit in the Git backend.
+- `path`: the relative path to the file to serve within the repository, resolved according to backend structure and configured `search-paths`.
 
-Ví dụ, yêu cầu sau lấy `logback-spring.xml` cho `order-service`, profile `prod`, label `main`:
+For example, the following request retrieves `logback-spring.xml` for `order-service`, profile `prod`, label `main`:
 
 ```text
 GET http://localhost:8888/order-service/prod/main/logback-spring.xml
 ```
 
-Các thành phần application, profile và label giúp server xác định nguồn cấu hình; phần path chọn tệp cụ thể. Vì vậy, cùng một tên tệp có thể có nội dung khác nhau ở các profile hoặc label khác nhau.
+The application, profile, and label segments help the server determine the configuration source; the path segment selects the specific file. Therefore, the same file name can have different contents across different profiles or labels.
 
-## Chuẩn bị tệp trong Git repository
+## Preparing Files in the Git Repository
 
-Giả sử Config Server đang dùng Git backend và repository có cấu trúc:
+Suppose Config Server uses a Git backend and the repository has the structure:
 
 ```text
 platform-config/
@@ -64,7 +64,7 @@ platform-config/
 └── logback-spring.xml
 ```
 
-Tệp `logback-spring.xml` chứa cấu hình logging cần phân phối:
+The `logback-spring.xml` file contains the logging configuration to distribute:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -81,9 +81,9 @@ Tệp `logback-spring.xml` chứa cấu hình logging cần phân phối:
 </configuration>
 ```
 
-Đây là tệp văn bản thông thường, có thể được review và quản lý phiên bản cùng repository. Nếu mỗi ứng dụng cần nội dung riêng, có thể đặt tệp trong thư mục riêng hoặc dùng `search-paths` để server tìm đúng vị trí. Tránh lưu mật khẩu, token, private key hoặc nội dung nhạy cảm trong tệp được phục vụ công khai qua endpoint này.
+This is an ordinary text file that can be reviewed and version-controlled alongside the repository. If each application needs its own content, files can be placed in separate directories or `search-paths` can be used so the server finds the right location. Avoid storing passwords, tokens, private keys, or sensitive content in files served openly through this endpoint.
 
-Nếu repository được tổ chức theo thư mục ứng dụng:
+If the repository is organized by application directory:
 
 ```text
 platform-config/
@@ -93,7 +93,7 @@ platform-config/
     └── logback-spring.xml
 ```
 
-Config Server có thể khai báo:
+Config Server can declare:
 
 ```yaml
 spring:
@@ -108,18 +108,18 @@ spring:
             - '{application}'
 ```
 
-Khi đó, đường dẫn tệp được tìm trong các search path phù hợp. Hãy xác nhận vị trí bằng cách gọi API thực tế sau khi thay đổi cấu trúc repository; không giả định một đường dẫn tương đối luôn được resolve giống nhau khi `search-paths` thay đổi.
+In that case, the file path is searched across matching search paths. Confirm the location by calling the actual API after changing the repository structure; do not assume a relative path always resolves the same way when `search-paths` changes.
 
-## Gọi API bằng curl
+## Calling the API with curl
 
-Để xem nội dung và status code, dùng `curl -i`:
+To inspect the content and status code, use `curl -i`:
 
 ```bash
 curl -i \
   http://localhost:8888/order-service/prod/main/logback-spring.xml
 ```
 
-Để lưu nội dung về file cục bộ:
+To save the content to a local file:
 
 ```bash
 curl --fail --show-error \
@@ -127,123 +127,123 @@ curl --fail --show-error \
   http://localhost:8888/order-service/prod/main/logback-spring.xml
 ```
 
-`--fail` giúp curl trả lỗi khi server phản hồi HTTP 4xx hoặc 5xx, còn `--output` ghi body vào file. Sau khi tải, kiểm tra nội dung và status trước khi dùng trong ứng dụng. Không ghi đè trực tiếp file đang được ứng dụng sử dụng nếu chưa có quy trình cập nhật an toàn.
+`--fail` makes curl return an error when the server responds with HTTP 4xx or 5xx, and `--output` writes the body to a file. After downloading, verify the content and status before using it in the application. Do not overwrite a file currently in use by the application without a safe update procedure.
 
-Nếu Config Server yêu cầu xác thực, truyền credential bằng cơ chế phù hợp với môi trường. Không nhúng token dài hạn vào URL vì URL thường xuất hiện trong access log, lịch sử shell và công cụ giám sát.
+If Config Server requires authentication, pass credentials using a mechanism appropriate for your environment. Do not embed long-lived tokens in URLs because URLs frequently appear in access logs, shell history, and monitoring tools.
 
-## Gọi API bằng PowerShell
+## Calling the API with PowerShell
 
-Trên Windows PowerShell, có thể tải tệp bằng `Invoke-WebRequest`:
+On Windows PowerShell, you can download the file using `Invoke-WebRequest`:
 
 ```powershell
 $uri = 'http://localhost:8888/order-service/prod/main/logback-spring.xml'
 Invoke-WebRequest -Uri $uri -OutFile '.\logback-spring.xml'
 ```
 
-Nếu cần xem status và header trước khi lưu, có thể thực hiện request rồi kiểm tra `StatusCode`, `Headers` và `Content` theo cách phù hợp với phiên bản PowerShell. Khi nhận 404, kiểm tra application, profile, label, path và `search-paths`; khi nhận 401/403, kiểm tra xác thực và quyền truy cập.
+If you need to inspect status and headers before saving, execute the request and inspect `StatusCode`, `Headers`, and `Content` in a manner appropriate for your PowerShell version. When receiving 404, check application, profile, label, path, and `search-paths`; when receiving 401/403, check authentication and access permissions.
 
-## Sử dụng profile và label để chọn tệp
+## Using Profiles and Labels to Select Files
 
-Giả sử repository có các nhánh hoặc tag sau:
+Suppose the repository has the following branches or tags:
 
 ```text
 main
 release/2026.11
 ```
 
-Client có thể lấy tệp theo phiên bản:
+Clients can retrieve files by version:
 
 ```text
 GET /order-service/dev/main/logback-spring.xml
 GET /order-service/prod/release-2026.11/logback-spring.xml
 ```
 
-Trong ví dụ thứ hai, `release-2026.11` là label minh họa. Label thực tế phải tồn tại trong repository. Nếu label chứa dấu `/`, cần tuân theo quy tắc mã hóa label của phiên bản Spring Cloud Config và reverse proxy; kiểm thử URL từ đúng đường mạng của client.
+In the second example, `release-2026.11` is an illustrative label. The actual label must exist in the repository. If a label contains `/`, follow the label-encoding rules of your Spring Cloud Config version and reverse proxy; test the URL along the client's actual network path.
 
-Sử dụng tag hoặc commit cụ thể khi cần tái lập nội dung đã phát hành. Branch như `main` thường thay đổi theo thời gian, nên cùng một URL có thể trả về nội dung mới sau khi repository được cập nhật. Muốn đảm bảo các instance cùng nhận một nội dung, hãy thống nhất label/commit trong quy trình triển khai.
+Use specific tags or commits when you need to reproduce released content. Branches like `main` change over time, so the same URL can return new content after the repository is updated. To ensure instances receive identical content, standardize labels/commits in the deployment process.
 
-## Nội dung được phục vụ và trách nhiệm của client
+## Served Content and Client Responsibilities
 
-Plain-text resource API trả về nội dung tệp được chọn. Client cần tự quyết định cách lưu, parse hoặc nạp tệp đó. Ví dụ:
+The plain-text resource API returns the content of the selected file. The client must decide how to store, parse, or load that file. For example:
 
-- Ứng dụng logging tải `logback-spring.xml` và cấu hình logging theo cơ chế khởi động của ứng dụng.
-- Một thành phần giao diện tải `banner.txt` để hiển thị thông báo.
-- Một service tải template văn bản theo label phát hành rồi dùng template engine để xử lý.
+- A logging setup downloads `logback-spring.xml` and configures logging according to the application's startup mechanism.
+- A UI component downloads `banner.txt` to display a notice.
+- A service downloads a text template by release label and uses a template engine to process it.
 
-Endpoint này không tự động hợp nhất nội dung tệp thành `Environment` của Spring, không tự thay thế cơ chế `@ConfigurationProperties` và không đảm bảo mọi thư viện bên trong ứng dụng tự reload khi file được tải mới. Client phải triển khai logic nạp lại, kiểm tra định dạng và xử lý lỗi phù hợp.
+This endpoint does not automatically merge file contents into Spring's `Environment`, does not replace the `@ConfigurationProperties` mechanism, and does not guarantee that internal libraries automatically reload when a new file is downloaded. The client must implement appropriate reload logic, format validation, and error handling.
 
-Nếu nội dung là YAML hoặc properties cần được Spring bind như cấu hình ứng dụng, hãy cân nhắc dùng Environment API. Dùng plain-text endpoint khi cần nội dung tệp nguyên dạng cho một consumer cụ thể.
+If the content is YAML or properties that Spring should bind as application configuration, consider using the Environment API. Use the plain-text endpoint when you need raw file content for a specific consumer.
 
-## Giới hạn chức năng của endpoint
+## Functional Limitations of the Endpoint
 
-Plain-text resource API có phạm vi rõ ràng:
+The plain-text resource API has a clear scope:
 
-- **Chỉ đọc:** endpoint phục vụ nội dung từ backend repository; không dùng nó để upload, sửa hoặc commit file vào Git.
-- **Một tài nguyên theo mỗi request:** client chỉ định một path cho mỗi lần tải; endpoint không phải API truy vấn dữ liệu hàng loạt.
-- **Phụ thuộc backend:** file phải tồn tại trong repository/label và nằm trong phạm vi tìm kiếm của cấu hình backend.
-- **Theo context yêu cầu:** application, profile và label ảnh hưởng đến nguồn và phiên bản được chọn.
-- **Dành cho văn bản:** không dùng endpoint như kênh phân phối binary lớn, archive, model hoặc dataset.
-- **Không thay thế secret manager:** việc một file có thể được tải qua HTTP không có nghĩa nó phù hợp để chứa credential hoặc private key.
+- **Read-only:** the endpoint serves content from the backend repository; do not use it to upload, edit, or commit files to Git.
+- **One resource per request:** the client specifies one path per download; the endpoint is not a bulk data query API.
+- **Backend-dependent:** the file must exist in the repository/label and fall within the search scope of the backend configuration.
+- **Request-context-dependent:** application, profile, and label affect which source and version are selected.
+- **Intended for text:** do not use the endpoint as a distribution channel for large binaries, archives, models, or datasets.
+- **Not a replacement for a secret manager:** just because a file can be downloaded over HTTP does not mean it is appropriate for holding credentials or private keys.
 
-Spring Cloud Config không cung cấp một con số quota kích thước hay rate limit duy nhất áp dụng cho mọi triển khai. Giới hạn thực tế phụ thuộc phiên bản, backend, tài nguyên máy chủ, HTTP server, reverse proxy/API gateway và cấu hình mạng của hệ thống. Nhóm vận hành cần đặt giới hạn rõ ràng tại lớp triển khai.
+Spring Cloud Config does not enforce a single size quota or rate limit across all deployments. Practical limits depend on the version, backend, server resources, HTTP server, reverse proxy/API gateway, and network configuration of the system. Operations teams should define explicit limits at the deployment layer.
 
-## Giới hạn dung lượng và hiệu năng
+## Size and Performance Limits
 
-Tệp văn bản nên nhỏ, cần thiết cho ứng dụng và thay đổi theo quy trình phát hành. Khi một tệp lớn, mỗi request sẽ tiêu thụ băng thông, bộ nhớ đệm và tài nguyên xử lý của Config Server cùng các lớp proxy.
+Text files should be small, necessary for the application, and change with the release process. When a file is large, every request consumes bandwidth, buffer memory, and processing resources on Config Server and proxy layers.
 
-Các biện pháp nên áp dụng:
+Recommended measures:
 
-- Đặt giới hạn dung lượng response ở reverse proxy hoặc API gateway theo kích thước tệp hợp lý của hệ thống.
-- Cấu hình timeout và giới hạn kết nối đồng thời để một số request chậm không chiếm hết tài nguyên.
-- Tránh tải cùng một tệp lặp lại ở mọi request nghiệp vụ; cache theo application/profile/label/path hoặc tải một lần trong vòng đời phù hợp.
-- Dùng label bất biến cho nội dung phát hành để cache không vô tình giữ nội dung sai phiên bản.
-- Chuyển file lớn, binary hoặc dữ liệu thay đổi thường xuyên sang object storage/artifact repository.
-- Theo dõi response size, latency, số request, tỷ lệ 4xx/5xx và dung lượng repository clone.
+- Set response size limits at the reverse proxy or API gateway according to reasonable file sizes for the system.
+- Configure timeouts and concurrent connection limits so a few slow requests do not exhaust resources.
+- Avoid downloading the same file repeatedly on every business request; cache by application/profile/label/path or load once during an appropriate lifecycle phase.
+- Use immutable labels for released content so caches do not accidentally retain wrong versions.
+- Move large files, binaries, or frequently changing data to object storage/artifact repositories.
+- Monitor response size, latency, request count, 4xx/5xx rates, and repository clone size.
 
-Cache cần có chính sách hết hạn hoặc khóa theo label/commit. Nếu cache chỉ dựa vào path mà bỏ qua profile hoặc label, client có thể nhận nội dung của môi trường hay phiên bản khác. Không cache phản hồi nhạy cảm trong shared cache nếu chưa thiết kế phân vùng và kiểm soát quyền phù hợp.
+Caches need an expiration policy or keying by label/commit. If a cache keys only on path while ignoring profile or label, a client can receive content from another environment or version. Do not cache sensitive responses in a shared cache without proper partitioning and access controls.
 
-## Giới hạn tần suất và kiểm soát truy cập
+## Rate Limiting and Access Control
 
-Config Server thường là dịch vụ dùng chung. Nếu nhiều client hoặc người dùng có thể gọi endpoint tự do, một vòng lặp tải file có thể làm tăng tải hoặc làm lộ dữ liệu cấu hình. Hãy áp dụng các kiểm soát ở lớp bảo vệ:
+Config Server is typically a shared service. If many clients or users can call endpoints freely, a download loop can spike load or expose configuration data. Apply controls at the protection layer:
 
-- Yêu cầu TLS cho kết nối qua mạng không tin cậy.
-- Bật xác thực và phân quyền ở Config Server hoặc gateway; giới hạn ai được đọc application/profile/label cụ thể.
-- Đặt rate limit và quota theo client, workload identity hoặc nhóm ứng dụng tại API gateway/reverse proxy.
-- Giới hạn request size và response size phù hợp; theo dõi timeout và concurrent requests.
-- Chỉ công khai các route cần thiết; không mở rộng quyền truy cập chỉ vì endpoint trả về văn bản.
-- Ghi access log với thông tin nhận diện client, path, status và response size; không ghi body chứa bí mật.
+- Require TLS for connections across untrusted networks.
+- Enable authentication and authorization at Config Server or the gateway; restrict who can read specific applications/profiles/labels.
+- Configure rate limits and quotas per client, workload identity, or application group at the API gateway/reverse proxy.
+- Restrict request size and response size appropriately; monitor timeouts and concurrent requests.
+- Expose only necessary routes; do not widen access simply because the endpoint returns plain text.
+- Write access logs with client identity, path, status, and response size; do not log bodies containing secrets.
 
-Đặc biệt, không cho phép người dùng cuối tự do thay `application`, `profile`, `label` hoặc `path` nếu họ không được quyền đọc các tài nguyên đó. Nếu endpoint đứng sau API gateway, kiểm tra gateway có giữ nguyên hoặc xác thực lại danh tính client thay vì tin một header do người gọi tự gửi hay không.
+In particular, do not allow end users to freely substitute `application`, `profile`, `label`, or `path` if they lack permission to read those resources. If the endpoint sits behind an API gateway, verify that the gateway preserves or re-validates client identity rather than trusting a self-asserted header from the caller.
 
-## Xử lý lỗi HTTP
+## Handling HTTP Errors
 
-Khi gọi endpoint, cần phân biệt lỗi truy cập, lỗi xác thực và lỗi tài nguyên:
+When calling the endpoint, distinguish access errors, authentication errors, and resource errors:
 
-| HTTP status | Ý nghĩa thường gặp | Hướng kiểm tra |
+| HTTP status | Common Meaning | What to Check |
 |---|---|---|
-| `200 OK` | Tệp được tìm thấy và trả về | Kiểm tra body, content type và label/commit |
-| `400 Bad Request` | Request không hợp lệ hoặc tham số không được xử lý | Kiểm tra URL encoding, application/profile/label/path |
-| `401 Unauthorized` | Thiếu hoặc sai thông tin xác thực | Kiểm tra credential và cơ chế xác thực |
-| `403 Forbidden` | Danh tính đã xác thực nhưng không có quyền | Kiểm tra policy theo ứng dụng, môi trường và tài nguyên |
-| `404 Not Found` | Không tìm thấy tệp hoặc route tương ứng | Kiểm tra path, search paths, tên file, label và repository |
-| `5xx` | Lỗi phía server/backend | Kiểm tra Git backend, log server, timeout và trạng thái hạ tầng |
+| `200 OK` | File was found and returned | Check body, content type, and label/commit |
+| `400 Bad Request` | Invalid request or unprocessable parameters | Check URL encoding, application/profile/label/path |
+| `401 Unauthorized` | Missing or invalid credentials | Check credentials and authentication mechanism |
+| `403 Forbidden` | Identity is authenticated but lacks permission | Check policies per application, environment, and resource |
+| `404 Not Found` | Matching file or route not found | Check path, search paths, file name, label, and repository |
+| `5xx` | Server/backend error | Check Git backend, server logs, timeouts, and infrastructure health |
 
-Status cụ thể còn phụ thuộc security filter, reverse proxy và phiên bản triển khai. Không suy ra rằng mọi lỗi 404 đều là file không tồn tại nếu gateway có chính sách che giấu tài nguyên bị cấm.
+Exact statuses also depend on security filters, reverse proxies, and deployment versions. Do not assume every 404 error means a missing file if the gateway has a policy to hide forbidden resources.
 
-## Kiểm thử và vận hành an toàn
+## Testing and Safe Operations
 
-Trước khi phát hành một tệp qua API, kiểm tra các trường hợp sau:
+Before releasing a file via the API, test the following cases:
 
-1. Tệp tồn tại ở đúng path trong repository và label dự kiến.
-2. Request với application/profile/label đúng trả về nội dung chính xác.
-3. Request với label cũ trả về phiên bản cũ có chủ đích; label mới trả về nội dung mới.
-4. Request không có quyền bị từ chối theo chính sách, không làm lộ nội dung qua lỗi hoặc log.
-5. Tệp vượt giới hạn dung lượng bị từ chối hoặc xử lý theo chính sách gateway đã định.
-6. Tần suất request cao được giới hạn và được ghi nhận trong metric.
-7. Client xử lý được timeout, 404, 401/403 và phản hồi không hợp lệ.
-8. Quy trình rollback có thể chuyển về label/commit trước và xác nhận nội dung sau rollback.
+1. The file exists at the exact path in the repository and expected label.
+2. A request with the right application/profile/label returns the exact content.
+3. A request with an old label intentionally returns the old version; a new label returns the new content.
+4. Unauthorized requests are rejected per policy without leaking content in errors or logs.
+5. Files exceeding the size limit are rejected or handled according to the configured gateway policy.
+6. High request rates are throttled and recorded in metrics.
+7. The client handles timeouts, 404, 401/403, and invalid responses.
+8. The rollback procedure can switch back to the previous label/commit and verify content after rollback.
 
-Ví dụ kiểm tra nhanh bằng curl:
+Example quick check with curl:
 
 ```bash
 curl --fail --show-error \
@@ -253,10 +253,10 @@ curl --fail --show-error \
 wc -c /tmp/logback-spring.xml
 ```
 
-Lệnh `wc -c` giúp quan sát kích thước tệp sau khi tải. Đây là kiểm tra thủ công đơn giản; trong pipeline nên có bước xác minh checksum hoặc nội dung mong đợi và giới hạn kích thước được cấu hình theo chính sách.
+The `wc -c` command lets you observe the file size after downloading. This is a simple manual check; in a pipeline, include a step verifying the checksum or expected content and enforce size limits configured by policy.
 
-## Kết luận
+## Conclusion
 
-Plain-text resource API của Spring Cloud Config phục vụ một tệp văn bản từ backend theo application, profile, label và path. Endpoint `/{application}/{profile}/{label}/{path}` phù hợp với tài nguyên như logging configuration, banner hoặc template cần được quản lý phiên bản cùng repository.
+Spring Cloud Config's plain-text resource API serves a text file from the backend by application, profile, label, and path. The `/{application}/{profile}/{label}/{path}` endpoint is well suited for resources such as logging configuration, banners, or templates that should be versioned alongside the repository.
 
-Hãy dùng Environment API cho các thuộc tính cần được Spring tổng hợp và bind; dùng plain-text endpoint cho tệp cần được client tải và xử lý riêng. Vì Config Server không áp đặt một quota kích thước hay rate limit chung cho mọi môi trường, nhóm triển khai cần chủ động bảo vệ endpoint, giới hạn response, kiểm soát tần suất, cache theo đúng phiên bản và chuyển binary/dữ liệu lớn sang hệ thống lưu trữ chuyên dụng.
+Use the Environment API for properties that Spring should aggregate and bind; use the plain-text endpoint for files that the client needs to download and handle separately. Because Config Server does not impose a universal size quota or rate limit across every environment, deployment teams must proactively secure the endpoint, limit responses, control request rates, cache by the right version, and move binaries or large data to dedicated storage systems.

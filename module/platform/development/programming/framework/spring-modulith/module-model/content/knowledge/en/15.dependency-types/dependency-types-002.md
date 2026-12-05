@@ -1,12 +1,12 @@
-# Class dependency được thu nhận thế nào?
+# How Are Class Dependencies Captured?
 
-Bài này thuộc chương **Dependency types** của module **SPRING_MODULITH_MODULE_MODEL**. Spring Modulith xây dựng mô hình các application module trong ứng dụng Spring Boot để làm rõ module nào sử dụng kiểu và hợp đồng do module nào sở hữu. Để làm được điều đó, framework cần thu thập các quan hệ phụ thuộc ở cấp lớp trước, sau đó quy chúng về quan hệ giữa các module.
+This lesson belongs to the **Dependency types** chapter of the **SPRING_MODULITH_MODULE_MODEL** module. Spring Modulith builds a model of the application modules in a Spring Boot application to clarify which module uses which types and contracts owned by another module. To do this, the framework first needs to collect dependency relationships at the class level and then map them to relationships between modules.
 
-Việc thu thập dựa trên phân tích cấu trúc mã nguồn đã biên dịch thông qua ArchUnit. Vì vậy, dependency không chỉ là một lời gọi method khi ứng dụng chạy. Một lớp có thể phụ thuộc vào lớp khác qua kiểu field, tham số, kiểu trả về, kế thừa, annotation hoặc các tham chiếu bytecode khác.
+This collection is based on analyzing the compiled source structure through ArchUnit. Therefore, a dependency is not just a method call at runtime. A class can depend on another class through field types, parameters, return types, inheritance, annotations, or other bytecode references.
 
-## 1. Từ class dependency đến module dependency
+## 1. From Class Dependencies to Module Dependencies
 
-Giả sử ứng dụng bán hàng có hai module:
+Suppose a sales application has two modules:
 
 ~~~text
 com.acme.shop
@@ -18,7 +18,7 @@ com.acme.shop
         └── StockAvailability.java
 ~~~
 
-Module inventory công khai hợp đồng:
+The inventory module exposes a contract:
 
 ~~~java
 package com.acme.shop.inventory.availability;
@@ -29,7 +29,7 @@ public interface StockAvailability {
 }
 ~~~
 
-Lớp trong module order sử dụng hợp đồng đó:
+A class in the order module uses that contract:
 
 ~~~java
 package com.acme.shop.order.internal;
@@ -50,78 +50,78 @@ class PlaceOrderHandler {
 }
 ~~~
 
-Ở cấp lớp, `PlaceOrderHandler` phụ thuộc vào `StockAvailability`. Ở cấp module, Spring Modulith quy quan hệ đó thành:
+At the class level, `PlaceOrderHandler` depends on `StockAvailability`. At the module level, Spring Modulith maps that relationship to:
 
 ~~~text
 order  ─────────>  inventory
         StockAvailability
 ~~~
 
-Mũi tên đi từ module chứa lớp sử dụng sang module sở hữu lớp được tham chiếu. Một module có thể tạo nhiều class dependency tới các lớp khác nhau; những quan hệ này tạo thành đồ thị dependency giữa các application module.
+The arrow points from the module containing the consuming class to the module owning the referenced class. A module can create multiple class dependencies to different classes; these relationships form the dependency graph between application modules.
 
-## 2. Spring Modulith thu thập dependency bằng cách nào?
+## 2. How Does Spring Modulith Collect Dependencies?
 
-Khi gọi:
+When calling:
 
 ~~~java
 ApplicationModules modules = ApplicationModules.of(ShopApplication.class);
 ~~~
 
-Spring Modulith dùng lớp ứng dụng làm điểm bắt đầu, khám phá các module theo cấu trúc package và phân tích các lớp thuộc phạm vi ứng dụng. Phần phân tích mã nguồn được hỗ trợ bởi ArchUnit.
+Spring Modulith uses the application class as the starting point, discovers modules based on the package structure, and analyzes the classes within the application scope. The source analysis part is backed by ArchUnit.
 
-Có thể hình dung quy trình như sau:
+You can visualize the process as follows:
 
 ~~~text
-Lớp ứng dụng và cấu trúc package
+Application class and package structure
                |
                v
-      Khám phá application module
+     Discover application modules
                |
                v
-       Nhập mô hình các Java class
-          bằng ArchUnit
+     Import Java class model
+          with ArchUnit
                |
                v
-      Thu thập class dependency
+      Collect class dependencies
        (source type -> target type)
                |
                v
-      Xác định module sở hữu từng type
+     Determine module owning each type
                |
                v
-      Tổng hợp module dependency
+      Aggregate module dependencies
                |
                v
-     verify các quy tắc kiến trúc
+     Verify architectural rules
 ~~~
 
-ArchUnit đọc thông tin từ bytecode của các lớp được nhập để xây dựng mô hình về kiểu, thành viên và quan hệ giữa chúng. Spring Modulith dùng mô hình đó để xác định class dependency nào nối hai application module.
+ArchUnit reads information from the bytecode of the imported classes to build a model of types, members, and relationships between them. Spring Modulith uses that model to determine which class dependencies connect two application modules.
 
-Quá trình này là phân tích cấu trúc tĩnh. Nó không cần khởi chạy toàn bộ ứng dụng Spring Boot để quan sát từng request hoặc từng luồng xử lý thực tế.
+This process is static structural analysis. It does not need to start the entire Spring Boot application to observe individual requests or actual execution flows.
 
-## 3. Những quan hệ nào tạo ra class dependency?
+## 3. Which Relationships Create a Class Dependency?
 
-Theo mô hình dependency của ArchUnit, một lớp có thể phụ thuộc vào lớp khác qua nhiều dạng quan hệ.
+According to ArchUnit's dependency model, a class can depend on another class through many kinds of relationships.
 
-| Dạng tham chiếu | Ví dụ | Ý nghĩa |
+| Reference Kind | Example | Meaning |
 |---|---|---|
-| Field access | Đọc hoặc ghi field của lớp khác. | Lớp sử dụng truy cập trạng thái do lớp kia khai báo. |
-| Method call | Gọi method của lớp khác. | Lớp sử dụng gọi hành vi được cung cấp. |
-| Constructor call | Tạo instance của lớp khác. | Lớp sử dụng khởi tạo kiểu kia. |
-| Inheritance | `extends BaseOrder`. | Lớp phụ thuộc vào lớp cha. |
-| Interface implementation | `implements StockAvailability`. | Lớp phụ thuộc vào hợp đồng interface. |
-| Field type | `private StockAvailability availability;`. | Kiểu field tham chiếu tới lớp hoặc interface khác. |
-| Parameter/return type | Method nhận hoặc trả về `CustomerProfile`. | Chữ ký method phụ thuộc vào kiểu đó. |
-| Generic type | `List<CustomerProfile>`. | Chữ ký generic tham chiếu tới kiểu phần tử. |
-| Annotation | `@Transactional` hoặc annotation có thuộc tính kiểu khác. | Kiểu annotation hoặc kiểu được dùng trong thuộc tính annotation được tham chiếu. |
-| Throws/catch | `throws PaymentFailedException`. | Lớp tham chiếu tới kiểu exception. |
-| Class literal/instanceof | `PaymentEvent.class`, `value instanceof PaymentEvent`. | Mã nguồn tham chiếu trực tiếp tới kiểu đó. |
+| Field access | Reading or writing a field of another class. | The consuming class accesses state declared by the other class. |
+| Method call | Calling a method of another class. | The consuming class invokes behavior provided by the other class. |
+| Constructor call | Creating an instance of another class. | The consuming class instantiates the other type. |
+| Inheritance | `extends BaseOrder`. | The class depends on its superclass. |
+| Interface implementation | `implements StockAvailability`. | The class depends on the interface contract. |
+| Field type | `private StockAvailability availability;`. | The field type references another class or interface. |
+| Parameter/return type | A method accepts or returns `CustomerProfile`. | The method signature depends on that type. |
+| Generic type | `List<CustomerProfile>`. | The generic signature references the element type. |
+| Annotation | `@Transactional` or an annotation with an attribute of another type. | The annotation type or the type used in the annotation attribute is referenced. |
+| Throws/catch | `throws PaymentFailedException`. | The class references the exception type. |
+| Class literal/instanceof | `PaymentEvent.class`, `value instanceof PaymentEvent`. | The source code directly references that type. |
 
-Danh sách này cho thấy class dependency rộng hơn lời gọi method. Một lớp có thể phụ thuộc vào kiểu khác ngay trong khai báo field, chữ ký method, generic signature hoặc annotation, dù không gọi một method nào của kiểu đó.
+This list shows that class dependencies are broader than method calls. A class can depend on another type right in a field declaration, method signature, generic signature, or annotation, even without calling any method on that type.
 
-## 4. Field, parameter và return type được ghi nhận
+## 4. Field, Parameter, and Return Types Are Recorded
 
-Ví dụ module order dùng ba kiểu từ các module khác nhau:
+For example, the order module uses three types from different modules:
 
 ~~~java
 package com.acme.shop.order.internal;
@@ -148,22 +148,22 @@ class PlaceOrderHandler {
 }
 ~~~
 
-Trong ví dụ:
+In the example:
 
-- Field `availability` tạo tham chiếu tới `StockAvailability`.
-- Constructor parameter cũng tham chiếu tới `StockAvailability`.
-- Method parameter `customer` tham chiếu tới `CustomerProfile`.
-- Return type `PaymentReceipt` tham chiếu tới kiểu của module payment.
+- The `availability` field creates a reference to `StockAvailability`.
+- The constructor parameter also references `StockAvailability`.
+- The `customer` method parameter references `CustomerProfile`.
+- The return type `PaymentReceipt` references a type in the payment module.
 
-Các quan hệ này có thể làm phát sinh dependency từ order tới inventory, customer và payment. Nếu một kiểu xuất hiện ở nhiều vị trí, mô hình vẫn có thể ghi nhận nhiều chi tiết class dependency tương ứng.
+These relationships can give rise to dependencies from order to inventory, customer, and payment. If a type appears in multiple places, the model can still record multiple corresponding class dependency details.
 
-Điều quan trọng là dependency được thu nhận từ cấu trúc khai báo và bytecode, không phụ thuộc vào việc biến có được đọc trong một lần chạy cụ thể hay không.
+Importantly, dependencies are captured from structural declarations and bytecode, regardless of whether a variable is read during a specific runtime execution.
 
-## 5. Lời gọi method và truy cập field cũng được thu nhận
+## 5. Method Calls and Field Accesses Are Also Captured
 
-Ngoài các kiểu trong chữ ký, ArchUnit còn phân tích các thao tác truy cập thành viên của lớp khác.
+In addition to types in signatures, ArchUnit also analyzes accesses to members of other classes.
 
-Ví dụ:
+Example:
 
 ~~~java
 package com.acme.shop.order.internal;
@@ -184,19 +184,19 @@ class InventoryInspector {
 }
 ~~~
 
-Đoạn mã có thể tạo các tham chiếu ở nhiều cấp:
+The code can create references at multiple levels:
 
-- Kiểu field và constructor parameter là `StockRepository`.
-- Method body gọi `findQuantity` trên repository.
-- Kiểu trả về của `findQuantity` có thể tạo thêm tham chiếu nếu nó thuộc module khác.
+- The field type and constructor parameter type are `StockRepository`.
+- The method body invokes `findQuantity` on the repository.
+- The return type of `findQuantity` can create an additional reference if it belongs to another module.
 
-Một dependency không nhất thiết tương ứng với một dòng import duy nhất. Một class dependency có thể được hình thành từ nhiều vị trí trong cùng một lớp.
+A dependency does not necessarily correspond to a single import line. A class dependency can be formed from multiple locations within the same class.
 
-## 6. Import không đồng nghĩa với dependency thực tế
+## 6. An Import Does Not Equal an Actual Dependency
 
-Dòng `import` giúp trình biên dịch Java phân giải tên kiểu. Bản thân một import không sử dụng không nhất thiết tạo ra quan hệ dependency trong bytecode.
+An `import` statement helps the Java compiler resolve type names. An unused import on its own does not necessarily create a dependency relationship in bytecode.
 
-Ví dụ:
+Example:
 
 ~~~java
 import com.acme.shop.payment.PaymentReceipt;
@@ -209,9 +209,9 @@ class OrderFormatter {
 }
 ~~~
 
-Nếu `PaymentReceipt` không được sử dụng ở bất kỳ khai báo hay thao tác nào, chỉ có dòng import không đủ để kết luận lớp phụ thuộc vào kiểu đó.
+If `PaymentReceipt` is not used in any declaration or operation, the import line alone is not enough to conclude that the class depends on that type.
 
-Ngược lại, một kiểu có thể được tham chiếu mà không cần import tường minh, ví dụ dùng tên đầy đủ:
+Conversely, a type can be referenced without an explicit import, for instance by using its fully qualified name:
 
 ~~~java
 class OrderFormatter {
@@ -220,24 +220,24 @@ class OrderFormatter {
 }
 ~~~
 
-Trong trường hợp này, field type tạo ra tham chiếu kiểu dù không có dòng import riêng.
+In this case, the field type creates a type reference even without a separate import line.
 
-Vì vậy, khi điều tra dependency, hãy tìm các tham chiếu kiểu và thao tác thực tế trong mã nguồn hoặc bytecode, thay vì chỉ đếm dòng import.
+Therefore, when investigating dependencies, look for actual type references and operations in the source code or bytecode rather than just counting import statements.
 
-## 7. Từ source type và target type đến ApplicationModuleDependency
+## 7. From Source Type and Target Type to ApplicationModuleDependency
 
-ArchUnit mô tả một class dependency bằng lớp nguồn và lớp đích. Spring Modulith dùng thông tin này để tạo quan hệ giữa các application module.
+ArchUnit describes a class dependency by a source class and a target class. Spring Modulith uses this information to create relationships between application modules.
 
-Trong API Spring Modulith, `ApplicationModuleDependency` cung cấp các thông tin chính:
+In the Spring Modulith API, `ApplicationModuleDependency` provides the primary information:
 
-| Phương thức | Trả về |
+| Method | Returns |
 |---|---|
-| `getSourceType()` | Java type tạo ra dependency. |
-| `getTargetType()` | Java type được tham chiếu. |
-| `getTargetModule()` | Application module sở hữu target type. |
-| `getDependencyType()` | Loại dependency được phân loại. |
+| `getSourceType()` | The Java type that creates the dependency. |
+| `getTargetType()` | The Java type being referenced. |
+| `getTargetModule()` | The application module that owns the target type. |
+| `getDependencyType()` | The classified dependency type. |
 
-Ví dụ, có thể duyệt các dependency trực tiếp của module order:
+For example, you can iterate over the direct dependencies of the order module:
 
 ~~~java
 import org.springframework.modulith.core.ApplicationModule;
@@ -258,20 +258,20 @@ order.getDirectDependencies(modules)
         ));
 ~~~
 
-Kết quả giúp truy ngược từ một cạnh module dependency về cặp lớp cụ thể đã tạo ra nó. Đây là thông tin hữu ích khi verification báo module A đang phụ thuộc module B và nhóm cần tìm vị trí phát sinh quan hệ.
+The output helps trace from a module dependency edge back to the specific pair of classes that created it. This is useful information when verification reports that module A depends on module B and the team needs to locate where the relationship originates.
 
-## 8. DependencyType phân loại quan hệ ở cấp module
+## 8. DependencyType Classifies Relationships at the Module Level
 
-Spring Modulith không chỉ ghi nhận module nào phụ thuộc module nào. Nó còn phân loại một số quan hệ bằng `DependencyType`.
+Spring Modulith does not only record which module depends on which module. It also classifies certain relationships using `DependencyType`.
 
-| Loại | Ý nghĩa |
+| Type | Meaning |
 |---|---|
-| `DEFAULT` | Dependency thông thường được suy ra từ tham chiếu giữa các kiểu. |
-| `ENTITY` | Một module tham chiếu tới entity của module khác. |
-| `EVENT_LISTENER` | Một module khai báo listener cho event được module khác công bố. |
-| `USES_COMPONENT` | Một module phụ thuộc vào component của module khác; module được dùng cần được bootstrap để chạy module sử dụng. |
+| `DEFAULT` | A regular dependency inferred from references between types. |
+| `ENTITY` | A module references an entity belonging to another module. |
+| `EVENT_LISTENER` | A module declares a listener for an event published by another module. |
+| `USES_COMPONENT` | A module depends on a component of another module; the used module needs to be bootstrapped to run the consuming module. |
 
-Ví dụ, một listener trong module payment nhận event do order công bố:
+For example, a listener in the payment module receives an event published by order:
 
 ~~~java
 package com.acme.shop.payment;
@@ -285,50 +285,50 @@ class OrderConfirmedHandler {
 
     @EventListener
     void on(OrderConfirmed event) {
-        // Khởi tạo xử lý thanh toán sau khi đơn được xác nhận.
+        // Trigger payment processing after the order is confirmed.
     }
 }
 ~~~
 
-Quan hệ listener có thể được phân loại là `EVENT_LISTENER`. Khác với dependency component thông thường, event listener không có nghĩa module phát event phải được bootstrap chỉ để module nhận event chạy.
+The listener relationship can be classified as `EVENT_LISTENER`. Unlike a regular component dependency, an event listener does not mean that the event-publishing module must be bootstrapped just for the event-receiving module to run.
 
-Các loại này giúp mô tả bản chất quan hệ module, nhưng không thay thế thông tin source type và target type. Khi điều tra một dependency cụ thể, hãy xem cả hai khía cạnh: lớp nào tạo quan hệ và quan hệ được phân loại ra sao.
+These types help describe the nature of module relationships, but they do not replace source type and target type information. When investigating a specific dependency, look at both aspects: which class creates the relationship and how the relationship is classified.
 
-## 9. Class dependency bên trong một module và giữa các module
+## 9. Class Dependencies Within a Module and Between Modules
 
-Không phải mọi class dependency đều trở thành module dependency.
+Not every class dependency becomes a module dependency.
 
-| Trường hợp | Kết quả ở cấp module |
+| Case | Result at the Module Level |
 |---|---|
-| Lớp A tham chiếu lớp B trong cùng application module. | Class dependency nội bộ; không tạo cạnh giữa hai application module khác nhau. |
-| Lớp A thuộc module order tham chiếu kiểu thuộc module inventory. | Tạo quan hệ order → inventory. |
-| Lớp A tham chiếu kiểu thuộc JDK hoặc thư viện ngoài. | Có class dependency tới kiểu ngoài, nhưng không tạo cạnh tới application module nếu kiểu đó không thuộc module được mô hình hóa. |
-| Lớp A tham chiếu kiểu trong package nội bộ của module B. | Vẫn là dependency tới module B; verification có thể báo vi phạm encapsulation. |
+| Class A references class B in the same application module. | Internal class dependency; does not create an edge between two different application modules. |
+| Class A in the order module references a type in the inventory module. | Creates the relationship order → inventory. |
+| Class A references a type in the JDK or an external library. | Creates a class dependency to the external type, but does not create an edge to an application module if that type does not belong to a modeled module. |
+| Class A references a type in an internal package of module B. | Still counts as a dependency on module B; verification may report an encapsulation violation. |
 
-Điều này rất quan trọng khi đọc đồ thị module. Đồ thị không phải danh sách mọi import trong toàn bộ dự án; nó biểu diễn quan hệ giữa các application module được Spring Modulith nhận diện.
+This is very important when reading the module graph. The graph is not a list of every import across the entire project; it represents the relationships between application modules recognized by Spring Modulith.
 
-## 10. Dependency được thu nhận tĩnh, không phải theo luồng chạy
+## 10. Dependencies Are Captured Statically, Not by Runtime Flow
 
-Spring Modulith và ArchUnit phân tích các quan hệ thể hiện trong code đã biên dịch. Do đó:
+Spring Modulith and ArchUnit analyze the relationships expressed in compiled code. Consequently:
 
-- Một method chưa từng được gọi vẫn có thể tạo dependency qua parameter hoặc return type.
-- Một field chưa được đọc vẫn thể hiện dependency qua kiểu field.
-- Một method call trong nhánh điều kiện ít khi chạy vẫn được ghi nhận từ bytecode.
-- Dependency không cho biết tần suất, thứ tự hoặc điều kiện một lời gọi xảy ra trong production.
-- Reflection, tên class được tạo từ chuỗi hoặc wiring động có thể không thể hiện đầy đủ như tham chiếu kiểu tĩnh thông thường.
+- A method that has never been called can still create a dependency through its parameter or return type.
+- A field that is never read still represents a dependency through its field type.
+- A method call inside a rarely executed conditional branch is still recorded from bytecode.
+- Dependencies do not tell you the frequency, ordering, or conditions under which a call happens in production.
+- Reflection, class names constructed from strings, or dynamic wiring may not appear as completely as regular static type references.
 
-Vì vậy, class dependency trả lời câu hỏi **“Mã nguồn có quan hệ tham chiếu nào?”**, chứ không trả lời **“Trong production, module nào đã gọi module nào bao nhiêu lần?”**. Muốn quan sát tương tác runtime, cần dùng cơ chế quan sát và tracing phù hợp.
+Therefore, class dependencies answer the question **“What reference relationships exist in the source code?”**, rather than **“In production, which module called which module and how many times?”**. To observe runtime interactions, appropriate observability and tracing mechanisms are needed.
 
-## 11. Dùng dependency để tìm vi phạm kiến trúc
+## 11. Using Dependencies to Find Architectural Violations
 
-Khi một dependency được thu nhận, Spring Modulith có thể đối chiếu nó với quy tắc module:
+Once a dependency is captured, Spring Modulith can check it against module rules:
 
-- Module consumer có được phép phụ thuộc module provider không?
-- Kiểu đích có nằm trong API mặc định hoặc named interface được công khai không?
-- Dependency có tạo chu trình giữa các application module không?
-- Module consumer có đang tham chiếu trực tiếp entity hoặc package nội bộ không?
+- Is the consumer module allowed to depend on the provider module?
+- Is the target type in the default API or an exposed named interface?
+- Does the dependency create a cycle between application modules?
+- Is the consumer module directly referencing an entity or an internal package?
 
-Ví dụ order phụ thuộc vào package nội bộ của inventory:
+For example, order depends on an internal package of inventory:
 
 ~~~java
 package com.acme.shop.order.internal;
@@ -345,19 +345,19 @@ class PlaceOrderHandler {
 }
 ~~~
 
-Quan hệ order → inventory vẫn được thu nhận. Tuy nhiên, target type nằm trong package nội bộ của inventory nên có thể vi phạm quy tắc truy cập API của module.
+The relationship order → inventory is still captured. However, because the target type resides in inventory's internal package, it can violate the module's API access rules.
 
-Cách xử lý nên xuất phát từ nhu cầu nghiệp vụ:
+The resolution should start from the business need:
 
-1. Xác định hành vi hoặc dữ liệu order thực sự cần.
-2. Yêu cầu inventory cung cấp hợp đồng công khai phù hợp.
-3. Đặt hợp đồng ở package gốc hoặc named interface.
-4. Chuyển consumer sang dùng hợp đồng đó.
-5. Chạy lại verification để xác nhận ranh giới được tuân thủ.
+1. Identify the behavior or data that order actually needs.
+2. Ask inventory to provide an appropriate public contract.
+3. Place the contract in the root package or a named interface.
+4. Switch the consumer to use that contract.
+5. Re-run verification to confirm the boundary is respected.
 
-## 12. Kiểm chứng mô hình dependency
+## 12. Verifying the Dependency Model
 
-Có thể tạo bài test kiến trúc:
+You can create an architecture test:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -372,29 +372,29 @@ class ModularityTests {
 }
 ~~~
 
-`verify()` kiểm tra các quy tắc như không có vòng phụ thuộc module, truy cập module khác qua API được công khai và tuân thủ danh sách dependency được phép nếu đã khai báo.
+`verify()` checks rules such as having no module dependency cycles, accessing other modules through exposed APIs, and complying with the allowed dependencies list if declared.
 
-Khi test thất bại, hãy đọc thông báo để tìm source type, target type và module liên quan. Sau đó lần theo khai báo field, chữ ký method, kế thừa, annotation hoặc lời gọi thành viên đã tạo ra class dependency.
+When a test fails, read the message to find the source type, target type, and modules involved. Then trace the field declaration, method signature, inheritance, annotation, or member access that created the class dependency.
 
-## 13. Quy trình điều tra một class dependency
+## 13. Workflow for Investigating a Class Dependency
 
-1. **Xác định module nguồn.** Tìm package và application module chứa lớp phát sinh tham chiếu.
-2. **Xác định target type.** Tìm kiểu được tham chiếu và package sở hữu nó.
-3. **Tìm vị trí tạo tham chiếu.** Kiểm tra field, parameter, return type, generic, annotation, inheritance và method/constructor access.
-4. **Xác định module đích.** Dùng cấu trúc package để biết module nào sở hữu target type.
-5. **Xem loại dependency.** Phân biệt dependency thông thường, entity, event listener hoặc component dependency.
-6. **Kiểm tra API boundary.** Xác định target type có nằm trong API được công khai hay trong package nội bộ.
-7. **Đối chiếu allowedDependencies.** Kiểm tra consumer có được phép phụ thuộc module hoặc named interface đó không.
-8. **Sửa hợp đồng hoặc hướng phụ thuộc.** Thay đổi thiết kế theo quyền sở hữu nghiệp vụ.
-9. **Chạy verification lại.** Xác nhận dependency đã tuân thủ các quy tắc kiến trúc.
+1. **Identify the source module.** Find the package and application module containing the class that creates the reference.
+2. **Identify the target type.** Find the referenced type and the package that owns it.
+3. **Locate where the reference is created.** Check fields, parameters, return types, generics, annotations, inheritance, and method/constructor accesses.
+4. **Identify the target module.** Use the package structure to see which module owns the target type.
+5. **Inspect the dependency type.** Distinguish between a regular dependency, entity, event listener, or component dependency.
+6. **Check the API boundary.** Determine whether the target type is in an exposed API or in an internal package.
+7. **Check allowedDependencies.** Verify whether the consumer is allowed to depend on that module or named interface.
+8. **Fix the contract or dependency direction.** Adjust the design according to business ownership.
+9. **Re-run verification.** Confirm that the dependency complies with architectural rules.
 
-## Ghi nhớ
+## Key Takeaways
 
-Spring Modulith thu nhận class dependency thông qua mô hình mã nguồn do ArchUnit phân tích. Quan hệ có thể xuất phát từ field, parameter, return type, generic, annotation, inheritance, method/constructor call, field access và nhiều tham chiếu kiểu khác.
+Spring Modulith captures class dependencies through the source code model analyzed by ArchUnit. Relationships can originate from fields, parameters, return types, generics, annotations, inheritance, method/constructor calls, field accesses, and many other type references.
 
-Từ source type và target type, Spring Modulith xác định module nguồn, module đích và loại dependency để xây dựng đồ thị module. Khi hiểu cách thu thập này, nhóm có thể truy ngược một cạnh kiến trúc về đúng lớp và khai báo đã tạo ra nó, rồi dùng `ApplicationModules.verify()` để bảo vệ ranh giới modular monolith.
+From the source type and target type, Spring Modulith determines the source module, target module, and dependency type to build the module graph. Understanding how this collection works enables the team to trace an architectural edge back to the exact class and declaration that created it, and then use `ApplicationModules.verify()` to protect modular monolith boundaries.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith — Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith — ApplicationModuleDependency API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModuleDependency.html)

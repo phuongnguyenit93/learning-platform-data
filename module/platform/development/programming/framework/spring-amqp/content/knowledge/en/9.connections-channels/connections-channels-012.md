@@ -1,36 +1,36 @@
-# An toàn đa luồng và trách nhiệm đóng channel được truy cập trực tiếp
+# Thread Safety and Responsibility for Closing Directly Accessed Channels
 
-Trong một ứng dụng Spring Boot, bạn có thể gọi `RabbitTemplate.convertAndSend(...)` từ nhiều request HTTP đồng thời, trong khi các phương thức `@RabbitListener` cũng đang xử lý hàng chục message. Đằng sau những API này là **AMQP connection** và **channel** của RabbitMQ. Hiểu nhầm phạm vi sử dụng của channel có thể dẫn đến publish lỗi bất thường, ACK sai delivery, rò rỉ tài nguyên hoặc đóng nhầm channel đang được framework quản lý.
+In a Spring Boot application, you may call `RabbitTemplate.convertAndSend(...)` concurrently from many HTTP requests while `@RabbitListener` methods are processing dozens of messages. Behind these APIs are RabbitMQ **AMQP connections** and **channels**. Misunderstanding channel usage scope can cause erratic publish failures, ACKing the wrong delivery, resource leaks, or accidentally closing a channel managed by the framework.
 
-Quy tắc cần ghi nhớ ngay từ đầu:
+Rule to remember from the very beginning:
 
-> **RabbitMQ `Channel` không nên được chia sẻ để nhiều thread thao tác đồng thời.** Dùng các abstraction có quản lý vòng đời của Spring AMQP cho luồng thông thường. Khi chủ động lấy channel, hãy xác định rõ ai sở hữu nó và phải giải phóng ở đâu.
+> **A RabbitMQ `Channel` must not be shared for multiple threads to operate on concurrently.** Use Spring AMQP's lifecycle-managed abstractions for normal flows. When explicitly acquiring a channel, clearly identify who owns it and where it must be released.
 
-Bài thuộc chương **Kết nối và channel** của module **SPRING_AMQP**. Bạn sẽ dùng bối cảnh ứng dụng gửi thông điệp với `RabbitTemplate`, nhận bằng `@RabbitListener` và định tuyến qua exchange/queue/binding để tìm hiểu quản lý channel an toàn. Nội dung cũng liên hệ đến publisher confirms, consumer acknowledgements, retry, dead-letter, giao dịch và quan sát hệ thống xử lý bất đồng bộ.
+This lesson belongs to the **Connections and Channels** chapter of the **SPRING_AMQP** module. You will use the context of an application sending messages with `RabbitTemplate`, receiving with `@RabbitListener`, and routing via exchanges/queues/bindings to understand safe channel management. The content also connects to publisher confirms, consumer acknowledgements, retries, dead-lettering, transactions, and asynchronous system observability.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt phạm vi tồn tại và chi phí của TCP connection với AMQP channel.
-- Giải thích vì sao singleton `RabbitTemplate` thường được gọi đồng thời an toàn nhưng không nên chia sẻ trực tiếp một `com.rabbitmq.client.Channel` giữa các luồng.
-- Hiểu `CachingConnectionFactory` làm gì với `close()` và channel cache.
-- Chọn giữa `RabbitTemplate.execute(...)` và tự lấy `ConnectionFactory.createConnection().createChannel(...)`.
-- Biết khi nào **phải đóng** channel đã tự lấy và khi nào **không được đóng** channel do listener container quản lý.
-- Dùng consumer ACK/NACK đúng channel, delivery tag và luồng xử lý.
-- Chẩn đoán hiện tượng channel leak, quá nhiều channel, lỗi double ACK và gián đoạn kết nối.
+- Distinguish the lifetime and cost of a TCP connection vs. an AMQP channel.
+- Explain why a singleton `RabbitTemplate` is normally thread-safe for concurrent calls whereas a single `com.rabbitmq.client.Channel` must not be shared across threads directly.
+- Understand what `CachingConnectionFactory` does with `close()` and channel caching.
+- Choose between `RabbitTemplate.execute(...)` and manually calling `ConnectionFactory.createConnection().createChannel(...)`.
+- Know when you **must close** a channel you acquired yourself and when you **must not close** a channel managed by a listener container.
+- Use consumer ACK/NACK with the right channel, delivery tag, and processing flow.
+- Diagnose channel leaks, excessive channels, double-ACK errors, and connection disruptions.
 
-## 1. Connection và channel khác nhau thế nào?
+## 1. How Do Connections and Channels Differ?
 
-RabbitMQ thường sử dụng **TCP connection** để kết nối client tới broker. Bên trong một connection, ứng dụng có thể mở nhiều **AMQP channel**; channel là kênh logic để gửi lệnh AMQP, nhận delivery và thực hiện các thao tác như publish, xác nhận và khai báo topology.
+RabbitMQ normally uses a **TCP connection** to link the client to the broker. Inside one connection, the application can open many **AMQP channels**; a channel is the logical stream for sending AMQP commands, receiving deliveries, and performing operations such as publishing, acknowledging, and declaring topology.
 
 ```mermaid
 flowchart LR
-    subgraph APP["Ứng dụng Spring Boot"]
+    subgraph APP["Spring Boot Application"]
         T["RabbitTemplate"]
         L1["@RabbitListener A"]
         L2["@RabbitListener B"]
         D["Low-level ChannelCallback"]
     end
-    subgraph CONN["Một TCP connection (minh họa)"]
+    subgraph CONN["One TCP connection (illustrative)"]
         C1["Channel 1"]
         C2["Channel 2"]
         C3["Channel 3"]
@@ -43,31 +43,31 @@ flowchart LR
     CONN --> B["RabbitMQ broker"]
 ```
 
-Sơ đồ mô tả các channel độc lập trên một connection dùng chung. Số connection/channel thực tế phụ thuộc cấu hình `ConnectionFactory`, listener container, publisher connection và tải ứng dụng.
+The diagram illustrates independent channels over a shared connection. Actual connection/channel counts depend on `ConnectionFactory`, listener container, publisher connection settings, and application load.
 
-| Thành phần | Phạm vi | Đặc điểm |
+| Component | Scope | Characteristics |
 |---|---|---|
-| **TCP connection** | Kết nối vật lý/logical giữa client và broker | Có handshake, authentication, heartbeat; tương đối tốn chi phí |
-| **AMQP channel** | Kênh ảo được đánh số trong connection | Nhẹ hơn connection nhưng vẫn tiêu thụ tài nguyên broker/client |
-| **`ConnectionFactory`** của Spring | Thành phần cung cấp connection | Quyết định caching, timeout, chiến lược tạo/đóng |
-| **`RabbitTemplate`** | API Spring để publish và một số thao tác messaging | Mượn/sử dụng channel theo cơ chế template và connection factory |
-| **Listener container** | Thành phần nhận delivery cho `@RabbitListener` | Sở hữu vòng đời consumer và các channel được dùng để nhận |
+| **TCP connection** | Physical/logical link between client and broker | Involves handshake, authentication, heartbeat; relatively expensive |
+| **AMQP channel** | Numbered virtual channel inside a connection | Lighter than a connection, yet still consumes broker/client resources |
+| **Spring `ConnectionFactory`** | Component supplying connections | Determines caching, timeouts, and creation/closure strategies |
+| **`RabbitTemplate`** | Spring API for publishing and select messaging operations | Borrows/uses channels per template and connection factory mechanisms |
+| **Listener container** | Component receiving deliveries for `@RabbitListener` | Owns consumer lifecycles and the channels used for receiving |
 
-**Connection có thể được dùng làm nền cho nhiều channel.** Việc có nhiều thread trong ứng dụng không có nghĩa mỗi thread phải tạo một TCP connection mới. Mở connection liên tục cho từng message sẽ gây nhiều lần handshake, heartbeat và tăng chi phí vận hành.
+**A connection can serve as the transport for many channels.** Having many threads in an application does not mean each thread must create a new TCP connection. Opening a connection per message triggers repeated handshakes, heartbeats, and higher operational cost.
 
-Ngược lại, một channel **không phải luồng giao tiếp vô điều kiện an toàn để mọi thread cùng thao tác**. Thông thường mỗi thao tác logic hoặc mỗi consumer nên dùng channel riêng do thư viện điều phối.
+Conversely, a channel **is not an unconditionally thread-safe communication stream for arbitrary threads to use simultaneously**. Normally, each logical operation or each consumer should use its own channel coordinated by the library.
 
-## 2. Vì sao RabbitMQ Channel không nên dùng đồng thời từ nhiều thread?
+## 2. Why Should a RabbitMQ Channel Not Be Used Concurrently from Multiple Threads?
 
-Đối tượng `com.rabbitmq.client.Channel` của RabbitMQ Java client không được thiết kế như một API có thể cho nhiều producer thread cùng ghi tùy ý mà không phối hợp. Nếu hai thread đồng thời publish trên cùng channel, chúng có thể làm các frame của AMQP interleave theo cách sai; trạng thái của confirms, delivery tags hoặc các thao tác có thứ tự trên channel cũng dễ bị hiểu sai.
+The RabbitMQ Java client's `com.rabbitmq.client.Channel` object was not designed as an API where multiple producer threads write arbitrarily without coordination. If two threads concurrently publish on the same channel, they can interleave AMQP frames improperly; confirm state, delivery tags, or ordered channel operations are also easily corrupted.
 
-Ví dụ **không an toàn**:
+**Unsafe** example:
 
 ```java
 import com.rabbitmq.client.Channel;
 
-// Minh họa lỗi: cùng một channel được hai thread dùng để publish.
-Channel sharedChannel = /* một channel lấy từ connection */;
+// Error illustration: the same channel is used by two threads to publish.
+Channel sharedChannel = /* a channel obtained from a connection */;
 
 Runnable publishA = () -> {
     try {
@@ -87,22 +87,22 @@ Runnable publishB = () -> {
     }
 };
 
-// Chạy đồng thời publishA và publishB trên sharedChannel: tránh thiết kế này.
+// Running publishA and publishB concurrently on sharedChannel: avoid this design.
 ```
 
-Code trên là đoạn **minh họa phản ví dụ**, không phải chương trình hoàn chỉnh để chạy. Vấn đề không nằm ở chuỗi A hoặc B, mà ở việc hai thread cùng chiếm quyền thao tác một channel.
+The code above is an **anti-pattern illustration**, not a complete runnable program. The problem is not the strings A or B, but two threads claiming concurrent access to one channel.
 
-### 2.1. Những điều dễ nhầm
+### 2.1. Common Misconceptions
 
-- **Dùng chung connection** và **dùng chung channel** là hai lựa chọn khác nhau. Connection được thư viện thiết kế để làm nền cho nhiều channel; channel không nên bị các producer thread thao tác đồng thời.
-- **Dùng một singleton `RabbitTemplate`** không tương đương dùng trực tiếp một singleton `Channel`. Template và connection factory quản lý cách cấp và trả channel cho mỗi lời gọi.
-- Bọc mọi lời gọi bằng `synchronized(channel)` có thể tránh một số thao tác đồng thời nhưng tạo bottleneck và vẫn phải hiểu confirm, callback, transaction, ownership. Đó không phải mô hình khuyến nghị cho ứng dụng Spring AMQP.
-- `ThreadLocal<Channel>` tự viết cũng không đương nhiên an toàn: thread pool tái sử dụng thread lâu dài, channel có thể bị giữ/không đóng, hoặc bị dùng sau khi broker đã đóng.
-- Một channel đóng hoặc gặp channel-level exception sẽ làm những thao tác về sau trên channel đó thất bại; không thể coi channel là tài nguyên không bao giờ hỏng.
+- **Sharing a connection** and **sharing a channel** are two different choices. Connections are designed by the library to carry multiple channels; channels should not be operated on concurrently by producer threads.
+- **Using a singleton `RabbitTemplate`** is not equivalent to directly using a singleton `Channel`. The template and connection factory manage allocating and returning channels per call.
+- Wrapping every call in `synchronized(channel)` may prevent some concurrent writes, yet creates a bottleneck and still requires handling confirms, callbacks, transactions, and ownership. That is not a recommended pattern for Spring AMQP applications.
+- A homegrown `ThreadLocal<Channel>` is not automatically safe either: thread pools reuse threads long-term, channels can stay held/unclosed, or be used after the broker closed them.
+- A closed channel or channel-level exception makes subsequent operations on that channel fail; a channel cannot be treated as an indestructible resource.
 
-### 2.2. Khi nhiều thread cần publish
+### 2.2. When Multiple Threads Need to Publish
 
-Lựa chọn thông thường là **dùng chung bean `RabbitTemplate` do Spring quản lý**, để từng lời gọi mượn channel theo cách framework hỗ trợ:
+The standard choice is to **share a Spring-managed `RabbitTemplate` bean**, letting each call borrow a channel through the framework's supported mechanism:
 
 ```java
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -126,15 +126,15 @@ public class OrderEventPublisher {
 }
 ```
 
-Nhiều request hoặc task có thể gọi `publishCreated(...)` trên cùng service/template. Không cần tạo `RabbitTemplate` mới cho mỗi request và không cần lưu một `Channel` trong field để “tiết kiệm chi phí”.
+Many requests or tasks can call `publishCreated(...)` on the same service/template. There is no need to create a new `RabbitTemplate` per request and no need to store a `Channel` in a field to "save overhead".
 
-Sự an toàn về việc mượn/trả channel **không** tự bảo đảm toàn bộ nghiệp vụ thread-safe. Các biến mutable trong service, đối tượng payload được sửa từ nhiều thread, callback tùy biến và thứ tự sự kiện vẫn cần thiết kế đúng.
+Safety of borrowing/returning channels **does not** automatically make all business logic thread-safe. Mutable fields in services, payload objects mutated across threads, custom callbacks, and event ordering still require proper design.
 
-## 3. Spring AMQP quản lý channel như thế nào?
+## 3. How Does Spring AMQP Manage Channels?
 
-Ở cấu hình Spring Boot thông thường, `spring-boot-starter-amqp` cung cấp `CachingConnectionFactory` cho RabbitMQ. Với chế độ cache channel phổ biến, nó dùng một connection dùng chung cho các channel thông thường và giữ lại những channel đủ điều kiện tái sử dụng.
+In standard Spring Boot setups, `spring-boot-starter-amqp` supplies `CachingConnectionFactory` for RabbitMQ. With the common channel caching mode, it uses a shared connection for normal channels and retains eligible channels for reuse.
 
-Cách hoạt động ở mức khái niệm:
+Conceptual operation:
 
 ```mermaid
 sequenceDiagram
@@ -143,28 +143,28 @@ sequenceDiagram
     participant F as CachingConnectionFactory
     participant R as RabbitMQ
     A->>T: convertAndSend(...)
-    T->>F: Mượn channel
-    F-->>T: Channel riêng cho thao tác
-    T->>R: Publish qua channel
-    T->>F: Giải phóng channel
-    Note over F: Có thể đưa channel vào cache<br/>để dùng lại
-    T-->>A: Hoàn thành lời gọi
+    T->>F: Borrow channel
+    F-->>T: Channel for the operation
+    T->>R: Publish via channel
+    T->>F: Release channel
+    Note over F: May place channel into cache<br/>for reuse
+    T-->>A: Complete call
 ```
 
-**Điểm quan trọng về `close()`:** khi channel được cung cấp qua một `CachingConnectionFactory`, gọi `close()` trên proxy channel mà ứng dụng đã tự mượn thường có nghĩa là **trả channel về cơ chế quản lý/cache của Spring**. Nó không nhất thiết đóng vật lý channel ngay trên broker. Việc channel được giữ trong cache hay đóng hẳn tùy kích thước cache, loại channel, trạng thái và cấu hình factory.
+**Important point about `close()`:** when a channel is provided by a `CachingConnectionFactory`, calling `close()` on a channel proxy borrowed manually by the application usually means **returning the channel to Spring's management/cache mechanism**. It does not necessarily close the physical channel immediately on the broker. Whether the channel stays cached or closes depends on cache size, channel type, state, and factory configuration.
 
-Từ đó:
+Accordingly:
 
-- Không bỏ `close()` chỉ vì “channel đã có cache”.
-- Không dựa vào `close()` để khẳng định broker sẽ lập tức giảm một channel.
-- Không tự đóng channel mà một API cấp cao vẫn đang sử dụng.
-- Không giữ lâu channel đã mượn chỉ để tránh tốn công lấy lại từ cache.
+- Do not omit `close()` just because "the channel is cached".
+- Do not assume calling `close()` immediately reduces the broker's channel count by one.
+- Do not manually close a channel that a higher-level API is still using.
+- Do not hold onto a borrowed channel long-term just to avoid retrieving one from the cache.
 
-### 3.1. Channel cache size và concurrency
+### 3.1. Channel Cache Size and Concurrency
 
-`channelCacheSize` thường kiểm soát số channel nhàn rỗi được **giữ lại** để tái sử dụng. Nếu không kích hoạt cơ chế giới hạn qua checkout timeout, đây không nhất thiết là giới hạn cứng số channel đang được dùng đồng thời.
+`channelCacheSize` normally controls how many idle channels are **retained** for reuse. Unless checkout-timeout limiting is enabled, it is not inherently a hard cap on concurrently active channels.
 
-Ví dụ cấu hình mang tính minh họa:
+Illustrative configuration example:
 
 ```yaml
 spring:
@@ -179,30 +179,30 @@ spring:
         checkout-timeout: 2000
 ```
 
-Khi checkout timeout dương và sử dụng `CachingConnectionFactory` theo cơ chế phù hợp, `channelCacheSize` cũng hoạt động như giới hạn checkout channel; các luồng cần channel có thể phải chờ và sau timeout sẽ gặp lỗi nếu không có channel sẵn. Vì vậy không nên tăng số luồng publish hoặc listener vô hạn trong khi giới hạn channel quá thấp.
+When checkout timeout is positive and `CachingConnectionFactory` operates under the corresponding mechanism, `channelCacheSize` also acts as a channel checkout limit; threads needing channels may wait and fail after timeout if none become free. Hence, do not scale publish threads or listeners unboundedly while keeping channel limits too low.
 
-Nếu nhu cầu bao gồm nhiều TCP connection, chế độ cache connection và chiến lược kết nối cần được đánh giá riêng. Các thuộc tính cụ thể phụ thuộc Spring Boot/Spring AMQP version; luôn kiểm tra cấu hình đang có và metrics thực tế.
+If requirements include multiple TCP connections, connection caching mode and connection strategy must be evaluated separately. Exact property names depend on Spring Boot/Spring AMQP versions; always verify active config and real metrics.
 
-## 4. Ai sở hữu channel và ai phải đóng?
+## 4. Who Owns the Channel and Who Must Close It?
 
-Một nguyên tắc thiết kế tài nguyên dễ áp dụng là **bên tạo/mượn trực tiếp phải bảo đảm giải phóng theo hợp đồng của API**. Tuy nhiên với Spring AMQP, API cấp cao có thể đứng ra mượn hộ. Vì vậy cùng là kiểu `Channel` nhưng trách nhiệm đóng khác nhau tùy nguồn gốc.
+A straightforward resource design principle is that **the party directly creating/borrowing a resource must ensure its release per the API contract**. However, in Spring AMQP, higher-level APIs can borrow on your behalf. Thus, objects of the same `Channel` type have different closing responsibilities depending on origin.
 
-| Cách có được channel | Ai quản lý vòng đời? | Người viết handler/callback có tự `close()`? |
+| How the Channel Was Obtained | Who Manages the Lifecycle? | Should the Handler/Callback Call `close()`? |
 |---|---|---|
-| Gọi `RabbitTemplate.convertAndSend(...)` | `RabbitTemplate` / Spring infrastructure | **Không:** ứng dụng không nắm channel |
-| `RabbitTemplate.execute(channel -> ...)` | `RabbitTemplate` mượn rồi giải phóng khi callback kết thúc | **Không:** chỉ sử dụng trong callback |
-| Tham số `Channel` được inject vào `@RabbitListener` | Listener container | **Không:** không đóng channel container đang dùng |
-| `ConnectionFactory.createConnection()` rồi `connection.createChannel(false)` | Mã đã chủ động lấy tài nguyên, trừ khi có hợp đồng khác | **Có:** đóng channel trong `finally` và giải phóng connection đúng API |
-| Tự dùng RabbitMQ Java client `com.rabbitmq.client.ConnectionFactory` | Mã tự quản lý | **Có:** đóng channel, rồi đóng connection khi không cần |
-| Consumer callback dài hạn dùng raw Java client | Thành phần tự đăng ký consumer | **Có**, nhưng chỉ sau khi dừng consumer và hoàn tất vòng đời; không đóng ngay sau đăng ký |
+| Calling `RabbitTemplate.convertAndSend(...)` | `RabbitTemplate` / Spring infrastructure | **No:** application never holds the channel |
+| `RabbitTemplate.execute(channel -> ...)` | `RabbitTemplate` borrows and releases when callback ends | **No:** use only inside the callback |
+| `Channel` parameter injected into `@RabbitListener` | Listener container | **No:** do not close the container's active channel |
+| `ConnectionFactory.createConnection()` then `connection.createChannel(false)` | Code that explicitly acquired the resources, unless contracted otherwise | **Yes:** close channel in `finally` and release connection per API |
+| Manually using RabbitMQ Java client `com.rabbitmq.client.ConnectionFactory` | Self-managed code | **Yes:** close channel, then close connection when done |
+| Long-lived consumer callback using raw Java client | Component that registered the consumer | **Yes**, but only after stopping the consumer and completing its lifecycle; do not close right after registering |
 
-**Quy tắc nhận diện:** hỏi “API nào cấp channel này?” trước khi quyết định đóng. Một channel lấy trong `@RabbitListener` và một channel do mã chủ động tạo từ connection có cùng kiểu Java nhưng **không cùng quyền sở hữu**.
+**Identification rule:** ask "Which API granted this channel?" before deciding to close it. A channel received in `@RabbitListener` and a channel explicitly created from a connection share the same Java type, yet **do not share the same ownership**.
 
-## 5. Cách ưu tiên: RabbitTemplate.execute(ChannelCallback)
+## 5. Preferred Approach: RabbitTemplate.execute(ChannelCallback)
 
-Nếu cần một thao tác AMQP cấp thấp không có API phù hợp ở tầng `RabbitTemplate`, có thể sử dụng `execute(...)` với `ChannelCallback`. Template sẽ mượn channel, gọi callback và giải phóng channel theo vòng đời của nó khi callback kết thúc.
+If you need a low-level AMQP operation lacking a suitable `RabbitTemplate`-level method, use `execute(...)` with a `ChannelCallback`. The template borrows a channel, invokes the callback, and releases the channel per its lifecycle when the callback finishes.
 
-Ví dụ lấy số message đang ở trạng thái ready của một queue thông qua khai báo passive:
+Example fetching ready message count of a queue via passive declare:
 
 ```java
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -225,21 +225,21 @@ public class QueueInspectionService {
 }
 ```
 
-**Ý nghĩa từng bước:**
+**Step-by-step meaning:**
 
-1. Mã ứng dụng gọi `rabbitTemplate.execute(...)`.
-2. Spring AMQP chọn channel theo connection factory và ngữ cảnh giao dịch (nếu có).
-3. Callback sử dụng channel để gọi `queueDeclarePassive(...)`.
-4. Callback trả về kết quả; template giải phóng channel ngay cả khi phát sinh exception theo cơ chế của nó.
+1. Application code calls `rabbitTemplate.execute(...)`.
+2. Spring AMQP selects a channel based on the connection factory and transaction context (if any).
+3. The callback uses the channel to call `queueDeclarePassive(...)`.
+4. The callback returns the result; the template releases the channel even if an exception occurs per its lifecycle mechanism.
 
-Bạn **không gọi `channel.close()` trong callback**. Nếu làm vậy, template vẫn phải xử lý vòng đời sau callback và có thể gặp channel bị đóng bất ngờ hoặc bị trả về cache quá sớm.
+You **do not call `channel.close()` inside the callback**. Doing so leaves the template still managing lifecycle after the callback, risking an unexpectedly closed channel or premature cache return.
 
-### 5.1. Những việc không nên làm trong callback
+### 5.1. What Not to Do Inside the Callback
 
-Phản ví dụ:
+Anti-pattern:
 
 ```java
-// KHÔNG LÀM: lưu lại channel mà template chỉ cho mượn tạm.
+// DO NOT DO THIS: retaining a channel the template only lent temporarily.
 private com.rabbitmq.client.Channel leakedChannel;
 
 public void unsafe(RabbitTemplate template) {
@@ -248,26 +248,26 @@ public void unsafe(RabbitTemplate template) {
         return null;
     });
 
-    // Channel có thể đã được template trả về pool/cache.
-    // Không được tiếp tục thao tác hoặc đóng leakedChannel ở đây.
+    // The channel may already have been returned to the pool/cache by the template.
+    // Never continue operating on or closing leakedChannel here.
 }
 ```
 
-Tương tự, không dùng `execute(...)` để đăng ký consumer dài hạn bằng `basicConsume(...)` rồi thoát callback trong khi vẫn muốn giữ channel cho consumer. Hợp đồng mượn channel tạm thời không phù hợp với một consumer cần sở hữu channel qua nhiều delivery.
+Similarly, do not use `execute(...)` to register a long-lived consumer with `basicConsume(...)` and exit the callback while expecting to keep the channel alive for the consumer. A temporary channel borrow contract is incompatible with a consumer that must own a channel across many deliveries.
 
-Nếu một thao tác thực sự cần giữ một channel trong suốt nhiều lệnh liên quan, hãy dùng API Spring AMQP được thiết kế cho scope đó, ví dụ `RabbitTemplate.invoke(...)` khi phù hợp với publisher confirms và phiên bản thư viện. Không mặc định nhiều lần `convertAndSend(...)` độc lập luôn chạy trên cùng một channel.
+If an operation genuinely needs to hold one channel across several related commands, use a Spring AMQP API designed for that scope, such as `RabbitTemplate.invoke(...)` when compatible with publisher confirms and library version. Never assume multiple independent `convertAndSend(...)` calls always run on the same channel.
 
-### 5.2. Passive declare có thể làm channel bị đóng khi queue không tồn tại
+### 5.2. Passive Declare Can Close the Channel When the Queue Does Not Exist
 
-`queueDeclarePassive(queueName)` kiểm tra một queue đã tồn tại và không tạo queue mới. RabbitMQ có thể trả channel-level exception và đóng channel nếu queue không tồn tại. Trong trường hợp này, Spring phải loại bỏ channel lỗi và ứng dụng cần xử lý exception; không nên cache một tham chiếu tới channel đó để dùng tiếp.
+`queueDeclarePassive(queueName)` checks whether a queue exists without creating a new queue. RabbitMQ can return a channel-level exception and close the channel if the queue does not exist. In that case, Spring must discard the broken channel and the application must handle the exception; never cache a reference to that channel for reuse.
 
-Khi chỉ cần biết số message sẵn sàng, cân nhắc `AmqpAdmin.getQueueProperties(...)` hoặc cơ chế metrics/Management API phù hợp. Passive declare là ví dụ tốt để hiểu phạm vi sử dụng channel, không phải cách duy nhất để quan sát queue.
+When you only need ready message counts, consider `AmqpAdmin.getQueueProperties(...)` or appropriate metrics/Management APIs. Passive declare is a good example for understanding channel scope, not the only way to inspect queues.
 
-## 6. Tự lấy channel từ Spring ConnectionFactory: phải giải phóng
+## 6. Manually Borrowing Channels from Spring ConnectionFactory: Must Release
 
-Khi chủ động truy cập connection và channel, bạn có trách nhiệm kết thúc phạm vi sử dụng dù xử lý thành công hay ném exception.
+When explicitly accessing connections and channels, you are responsible for closing the usage scope whether execution succeeds or throws an exception.
 
-Ví dụ dùng Spring AMQP `ConnectionFactory`:
+Example using Spring AMQP `ConnectionFactory`:
 
 ```java
 import com.rabbitmq.client.Channel;
@@ -300,20 +300,20 @@ public class DirectChannelInspectionService {
 }
 ```
 
-Ở đây:
+Here:
 
-- `connectionFactory.createConnection()` trả về đối tượng `org.springframework.amqp.rabbit.connection.Connection`, **không phải** `com.rabbitmq.client.Connection`.
-- `connection.createChannel(false)` lấy một channel không được khai báo transactional ngay tại bước này.
-- `channel.close()` trong `finally` giải phóng channel **mà mã của bạn trực tiếp lấy**.
-- `connection.close()` trong `finally` giải phóng connection theo hợp đồng của Spring Connection; với `CachingConnectionFactory` ở cache mode phổ biến, hành vi có thể là không đóng vật lý shared connection.
+- `connectionFactory.createConnection()` returns `org.springframework.amqp.rabbit.connection.Connection`, **not** `com.rabbitmq.client.Connection`.
+- `connection.createChannel(false)` obtains a channel not declared transactional at this step.
+- `channel.close()` in `finally` releases the channel **your code directly acquired**.
+- `connection.close()` in `finally` releases the connection per Spring Connection's contract; with `CachingConnectionFactory` in the common cache mode, this may not physically close the shared connection.
 
-Ví dụ chủ động dùng low-level API để giảng giải ownership. Trong ứng dụng thường ngày, `RabbitTemplate.execute(...)` ở mục 5 đơn giản hơn vì tránh phải tự xử lý vòng đời và tương tác với ngữ cảnh tài nguyên của Spring.
+This example intentionally uses low-level APIs to teach ownership. In everyday application code, `RabbitTemplate.execute(...)` from section 5 is simpler because it avoids manually handling lifecycles and interacting with Spring's resource contexts.
 
-**Lưu ý ngoại lệ khi đóng:** `Channel.close()` có thể ném checked exception. Mẫu `finally` vẫn giúp giải phóng tài nguyên, nhưng trong code production nên quyết định cách ghi nhận lỗi đóng mà không che mất lỗi gốc của thao tác chính, ví dụ cấu trúc quản lý tài nguyên và logging phù hợp.
+**Exception note when closing:** `Channel.close()` can throw a checked exception. The `finally` pattern still ensures cleanup, though in production code decide how to log close failures without masking the primary operation's original exception, using clean resource-handling and logging structures.
 
-### 6.1. Tự tạo connection bằng RabbitMQ Java client
+### 6.1. Manually Creating Connections with RabbitMQ Java Client
 
-Nếu ứng dụng không dùng Spring abstraction và tự tạo `com.rabbitmq.client.Connection` qua `com.rabbitmq.client.ConnectionFactory`, mã phải quản lý cả connection lẫn channel:
+If an application does not use Spring abstractions and creates `com.rabbitmq.client.Connection` directly via `com.rabbitmq.client.ConnectionFactory`, code must manage both connection and channel:
 
 ```java
 import com.rabbitmq.client.Channel;
@@ -330,7 +330,7 @@ try {
     Channel channel = connection.createChannel();
     try {
         channel.queueDeclarePassive("orders.processing.q");
-        // Các thao tác trên channel của riêng luồng/scope này.
+        // Operations on this thread/scope's own channel.
     } finally {
         channel.close();
     }
@@ -339,19 +339,19 @@ try {
 }
 ```
 
-Đây là đoạn minh họa dùng trong một phương thức có khả năng `throws Exception` hoặc xử lý ngoại lệ phù hợp; tài khoản chỉ dành cho môi trường học. Trong sản phẩm Spring Boot, đừng tự tạo raw connection cho mỗi request nếu đã có `ConnectionFactory` do Spring quản lý.
+This snippet is for illustration inside a method declaring `throws Exception` or suitable exception handling; the credentials are strictly for a learning environment. In Spring Boot products, never create a raw connection per request when a Spring-managed `ConnectionFactory` already exists.
 
-### 6.2. Đóng channel không phải lúc nào cũng là đóng vật lý
+### 6.2. Closing a Channel Is Not Always a Physical Close
 
-Với raw Java client, `channel.close()` đóng channel đó trên connection. Với Spring caching proxy, `close()` có thể trả channel về cache để được tái sử dụng. Vì vậy kiểm tra rò rỉ nên dựa vào **số channel đang mở, đang sử dụng và được cache**, không phải giả định gọi `close()` làm tổng channel tức thì về 0.
+With the raw Java client, `channel.close()` closes that channel on the connection. With Spring's caching proxy, `close()` can return the channel to the cache for reuse. Thus, checking for leaks should rely on **open, active, and cached channel counts**, rather than assuming calling `close()` immediately drops total channels to 0.
 
-**Sai lầm thường gặp:** giữ channel trong biến static, không đóng ở code path exception hoặc tạo channel trong mỗi task background nhưng quên đóng. Sau thời gian chạy lâu, số channel/connection tăng, broker chạm giới hạn và các thao tác mới bắt đầu thất bại.
+**Common mistakes:** storing channels in static fields, skipping close on exception paths, or creating a channel inside each background task and forgetting to close it. Over long runs, channel/connection counts grow, the broker hits limits, and new operations begin failing.
 
-## 7. Channel do @RabbitListener nhận thuộc listener container
+## 7. Channels Received by @RabbitListener Belong to the Listener Container
 
-Với Spring AMQP, `@RabbitListener` có thể nhận tham số `com.rabbitmq.client.Channel` khi cần điều khiển ACK/NACK thủ công. Channel đó **được framework cấp cho delivery đang xử lý**; ứng dụng không sở hữu nó như một tài nguyên tự mở.
+In Spring AMQP, `@RabbitListener` can accept a `com.rabbitmq.client.Channel` parameter when manual ACK/NACK control is needed. That channel **is supplied by the framework for the delivery being processed**; the application does not own it as a self-opened resource.
 
-Ví dụ bình thường, để listener container quản lý ACK:
+Normal example letting the listener container manage ACKs:
 
 ```java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -370,13 +370,13 @@ public class OrderWorker {
 }
 ```
 
-Với chế độ `AcknowledgeMode.AUTO` của Spring thường được dùng cho listener, container gửi ACK sau khi handler thành công. Nếu handler ném exception, chính sách retry/requeue/reject của container quyết định bước tiếp theo. Đây **không phải** RabbitMQ broker auto-ack/no-ack.
+With Spring's `AcknowledgeMode.AUTO` commonly used for listeners, the container sends ACK after the handler completes normally. If the handler throws an exception, the container's retry/requeue/reject policy determines the next step. This is **not** RabbitMQ broker auto-ack/no-ack.
 
-Đừng gọi `channel.close()` ở handler để “dọn dẹp”. Đóng channel do container sở hữu có thể làm consumer hỏng, delivery chưa xác nhận bị gửi lại và listener container phải khôi phục kết nối/channel.
+Never call `channel.close()` in a handler to "clean up". Closing a container-owned channel can break the consumer, trigger redelivery of unacked messages, and force the listener container to recover the connection/channel.
 
-### 7.1. Manual acknowledgement: sử dụng đúng delivery tag
+### 7.1. Manual Acknowledgement: Using the Right Delivery Tag
 
-Khi thực sự cần điều khiển xác nhận, cấu hình listener ở chế độ `MANUAL` và lấy channel từ tham số listener:
+When you genuinely need acknowledgment control, configure the listener in `MANUAL` mode and accept the channel as a listener parameter:
 
 ```java
 import com.rabbitmq.client.Channel;
@@ -400,8 +400,8 @@ public class ManualAckOrderWorker {
             processOrder(orderId);
             channel.basicAck(deliveryTag, false);
         } catch (RuntimeException failure) {
-            // requeue=false: dead-letter nếu queue có DLX thích hợp;
-            // nếu không, message có thể bị loại bỏ.
+            // requeue=false: dead-letters if queue has a matching DLX;
+            // otherwise, the message may be dropped.
             channel.basicNack(deliveryTag, false, false);
         }
     }
@@ -412,60 +412,60 @@ public class ManualAckOrderWorker {
 }
 ```
 
-Ví dụ minh họa đường đi thành công và lỗi nghiệp vụ. Trong ứng dụng thật, cần log nguyên nhân, phân loại lỗi tạm thời/vĩnh viễn và dùng chiến lược retry/DLQ phù hợp. Nếu `basicAck`/`basicNack` ném `IOException`, listener không thể tự kết luận broker đã nhận xác nhận; message có thể được giao lại sau mất channel/kết nối.
+This example shows both success and business-error paths. In real apps, log the root cause, classify transient vs. permanent errors, and apply appropriate retry/DLQ strategies. If `basicAck`/`basicNack` throws `IOException`, the listener cannot conclude the broker received the ack; the message may be redelivered after channel/connection loss.
 
-**Ba nguyên tắc bắt buộc:**
+**Three mandatory rules:**
 
-1. **Delivery tag có phạm vi theo channel**, không phải ID toàn cục của message. Lấy tag của một channel rồi ACK bằng channel khác có thể gây lỗi giao thức.
-2. Với mỗi delivery, **không ACK/NACK hai lần**. Basic ack/reject sai tag hoặc lặp có thể đóng channel với lỗi `PRECONDITION_FAILED - unknown delivery tag`.
-3. Dùng `multiple=false` để ACK/NACK **một delivery cụ thể**, trừ khi bạn hiểu rõ thứ tự và toàn bộ delivery chưa xác nhận trên cùng channel.
+1. **Delivery tags are scoped to a channel**, not global message IDs. Taking a tag from one channel and ACKing on another causes protocol errors.
+2. For each delivery, **never ACK/NACK twice**. Calling basicAck/basicReject with an invalid or duplicate tag can close the channel with `PRECONDITION_FAILED - unknown delivery tag`.
+3. Use `multiple=false` to ACK/NACK **one specific delivery**, unless you thoroughly understand ordering and every unacknowledged delivery on that same channel.
 
-### 7.2. Không để nhiều listener cùng cạnh tranh việc đóng channel
+### 7.2. Do Not Let Multiple Listeners Compete Over Closing Channels
 
-Khi listener container có concurrency lớn hơn một, nó có thể quản lý nhiều consumer/channel. Mỗi delivery được gắn với channel cụ thể mà container đang sử dụng. Bạn không cần và không nên:
+When a listener container has concurrency greater than one, it may manage multiple consumers/channels. Each delivery is tied to the specific channel the container uses. You do not need to and must not:
 
-- Lưu channel từ listener A vào singleton để listener B cùng dùng.
-- Đóng channel ở cuối handler.
-- Tự gọi `basicConsume(...)` trên channel do listener container đang sử dụng.
-- Dùng delivery tag từ listener A để ACK một delivery khác trên channel B.
-- Cho background task tùy ý thao tác/đóng channel trong khi container còn chịu trách nhiệm xử lý.
+- Store a channel from listener A in a singleton so listener B shares it.
+- Close the channel at the end of a handler.
+- Manually call `basicConsume(...)` on a channel currently used by a listener container.
+- Use a delivery tag from listener A to ACK a different delivery on channel B.
+- Allow background tasks to arbitrarily manipulate/close the channel while the container remains responsible for it.
 
-Nếu một queue có nhiều consumer, chúng cạnh tranh các delivery từ cùng queue; **không** có nghĩa các consumer dùng chung một channel do ứng dụng kiểm soát.
+Having multiple consumers on a queue means they compete for deliveries from that queue; it does **not** mean consumers share an application-controlled channel.
 
-## 8. Xử lý bất đồng bộ và ACK từ thread khác
+## 8. Asynchronous Processing and ACKing from Another Thread
 
-Một yêu cầu phổ biến là handler nhận message rồi giao công việc chậm cho thread pool:
+A common requirement is receiving a message in a handler and handing slow work off to a thread pool:
 
 ```java
-// Phản ví dụ: tránh "fire and forget" không có cơ chế quản lý ACK.
+// Anti-pattern: avoid "fire and forget" without an ACK management mechanism.
 @RabbitListener(queues = "orders.processing.q")
 public void unsafe(String orderId) {
     executor.submit(() -> processOrder(orderId));
-    // Handler đã return trước khi công việc thực sự hoàn thành.
+    // Handler already returned before the work actually finished.
 }
 ```
 
-Nếu listener đang ở `AUTO`, container có thể ACK ngay khi phương thức `unsafe(...)` trả về thành công, dù task background chưa xong. Khi task thất bại sau đó, broker không còn delivery để retry theo cách bạn kỳ vọng.
+If the listener is in `AUTO` mode, the container may ACK as soon as `unsafe(...)` returns normally, even though the background task has not finished. If the task fails later, the broker no longer has the delivery to retry as you expected.
 
-### 8.1. Có thể ACK từ thread khác không?
+### 8.1. Can You ACK from Another Thread?
 
-RabbitMQ Java client có thể cho phép xác nhận **một delivery riêng lẻ** từ thread khác trong những điều kiện được kiểm soát, nhưng rủi ro nổi bật là **batch acknowledgement**:
+The RabbitMQ Java client may permit acknowledging **a single delivery** from another thread under controlled conditions, yet the standout danger is **batch acknowledgement**:
 
-- `basicAck(tag, true)` xác nhận các delivery chưa ACK đến tag đó trên **cùng channel**. Nếu nhiều task hoàn tất ngoài thứ tự và nhiều thread cùng ACK theo dải, có thể ACK trùng hoặc ACK cả message chưa xử lý xong.
-- Khi ACK bị gửi trên channel đã bị container đóng/thay thế, hoặc tag thuộc channel cũ, xác nhận có thể thất bại.
-- Chia sẻ channel cho nhiều thao tác tùy ý vẫn là thiết kế nguy hiểm dù API xác nhận đơn lẻ có trường hợp được phép từ thread khác.
+- `basicAck(tag, true)` acknowledges all unacked deliveries up to that tag on **the same channel**. If tasks finish out of order and multiple threads issue range ACKs, you can double-ACK or ACK unfinished messages.
+- If an ACK is sent on a channel already closed/replaced by the container, or the tag belonged to an old channel, acknowledgment fails.
+- Sharing a channel across arbitrary operations remains a dangerous design even if single-message ACK from another thread works in some cases.
 
-Cách an toàn hơn trong Spring AMQP là:
+Safer approaches in Spring AMQP:
 
-1. Xử lý đồng bộ trong thread listener nếu thời gian xử lý phù hợp và để container quản lý ACK.
-2. Khi cần xử lý async thật sự, dùng **kiểu trả về bất đồng bộ mà phiên bản Spring AMQP hỗ trợ** (ví dụ `CompletableFuture` trong các phiên bản thích hợp) và cấu hình listener theo hợp đồng ACK của cơ chế đó.
-3. Nếu buộc quản lý manual ACK liên thread, phải kiểm soát cùng channel, tag, lifecycle, kết quả task và dùng `multiple=false` cho từng delivery; kiểm thử failover, timeout và redelivery.
+1. Process synchronously on the listener thread when processing time permits and let the container manage ACKs.
+2. When genuine async processing is needed, use an **asynchronous return type supported by your Spring AMQP version** (such as `CompletableFuture` in supporting releases) and configure the listener per that mechanism's ACK contract.
+3. If cross-thread manual ACK is unavoidable, strictly coordinate the exact channel, tag, lifecycle, and task outcome, always using `multiple=false` per delivery; test failover, timeouts, and redelivery thoroughly.
 
-Không giữ một tham chiếu channel qua nhiều lần khởi động listener hoặc qua reconnect. Channel mới có không gian delivery tag riêng.
+Never retain a channel reference across listener restarts or reconnects. A new channel has its own delivery tag space.
 
-### 8.2. Consumer concurrency không đồng nghĩa tạo thread pool tự do
+### 8.2. Consumer Concurrency Is Not Ad-Hoc Thread Pools
 
-Tăng concurrency cho listener container là cơ chế phù hợp hơn khi mục tiêu chỉ là xử lý nhiều message độc lập song song. Ví dụ với simple listener container:
+Raising listener container concurrency is the right mechanism when the goal is simply processing independent messages in parallel. Example with simple listener container:
 
 ```yaml
 spring:
@@ -478,17 +478,17 @@ spring:
         acknowledge-mode: auto
 ```
 
-Mỗi consumer/container và channel của nó được framework quản lý. `prefetch` ảnh hưởng số message đã giao nhưng chưa ACK, vì vậy phải cân bằng với thời gian xử lý, kích thước payload và số consumer; tăng concurrency/prefetch quá cao có thể gây quá tải database.
+Each consumer/container and its channel are managed by the framework. `prefetch` affects how many messages are delivered but unacked, so balance it against processing duration, payload size, and consumer count; setting concurrency/prefetch too high can overload the database.
 
-Nếu dùng direct listener container, cần xem các thuộc tính thuộc nhóm `spring.rabbitmq.listener.direct.*` thay vì áp máy móc các thuộc tính `simple.*`.
+If using the direct listener container, inspect properties under `spring.rabbitmq.listener.direct.*` rather than mechanically copying `simple.*` properties.
 
-## 9. Ví dụ thực hành Spring Boot: nhiều luồng gửi, listener tự quản lý ACK
+## 9. Hands-on Spring Boot Example: Multi-Threaded Publishing, Container-Managed ACK
 
-Bài lab sau minh họa **một singleton RabbitTemplate phục vụ nhiều thread** mà không lưu hay đóng channel thủ công.
+The following lab demonstrates **a singleton RabbitTemplate serving multiple threads** without storing or closing channels manually.
 
-### 9.1. Chuẩn bị broker
+### 9.1. Preparing the Broker
 
-Có thể chạy RabbitMQ Management cục bộ:
+You can run RabbitMQ Management locally:
 
 ```bash
 docker run -d --rm --name rabbitmq-channel-lab -p 5672:5672 -p 15672:15672 -e RABBITMQ_DEFAULT_USER=demo -e RABBITMQ_DEFAULT_PASS=demo-local-only rabbitmq:4-management
@@ -498,9 +498,9 @@ docker run -d --rm --name rabbitmq-channel-lab -p 5672:5672 -p 15672:15672 -e RA
 - Management UI: `http://localhost:15672`.
 - Username/password: `demo` / `demo-local-only`.
 
-Tài khoản demo chỉ dành cho máy cá nhân. Production cần credentials được quản lý an toàn, phân quyền phù hợp và TLS khi cần.
+Demo credentials are for a personal machine only. Production needs securely managed credentials, proper permissions, and TLS when required.
 
-Thêm dependencies vào Spring Boot:
+Add dependencies to Spring Boot:
 
 ```groovy
 dependencies {
@@ -509,7 +509,7 @@ dependencies {
 }
 ```
 
-Cấu hình `application.yml`:
+Configure `application.yml`:
 
 ```yaml
 spring:
@@ -530,11 +530,11 @@ spring:
         acknowledge-mode: auto
 ```
 
-Publisher confirms/returns được cấu hình để có thể mở rộng kiểm chứng đường gửi; muốn biết kết quả cụ thể, ứng dụng còn phải xử lý callback/future theo cơ chế Spring AMQP được chọn.
+Publisher confirms/returns are configured so send verification can be extended; to inspect concrete outcomes, the application must still handle callbacks/futures per the chosen Spring AMQP mechanism.
 
-### 9.2. Khai báo exchange, queue và binding
+### 9.2. Declaring Exchange, Queue, and Binding
 
-Tạo một lớp `OrdersTopology.java`:
+Create `OrdersTopology.java`:
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -572,11 +572,11 @@ public class OrdersTopology {
 }
 ```
 
-Spring Boot AMQP thường cấu hình `RabbitAdmin` để khai báo các bean topology lên broker khi đủ điều kiện. Nếu queue tên này đã có thuộc tính xung đột, broker có thể từ chối redeclaration; dùng tên queue riêng cho lab nếu cần.
+Spring Boot AMQP normally configures `RabbitAdmin` to declare topology beans on the broker when eligible. If a queue with this name already exists with conflicting attributes, the broker may reject redeclaration; use a dedicated queue name for the lab if needed.
 
-### 9.3. Producer dùng một template
+### 9.3. Producer Using One Template
 
-Tạo service publisher:
+Create the publisher service:
 
 ```java
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -600,9 +600,9 @@ public class OrdersPublisher {
 }
 ```
 
-Không có field `Channel` và không có `close()` vì template tự quản lý channel theo phạm vi thao tác.
+There is no `Channel` field and no `close()` because the template manages channels per operation scope.
 
-Để kích hoạt nhiều publish đồng thời, tạo một endpoint demo:
+To trigger concurrent publishes, create a demo endpoint:
 
 ```java
 import java.util.ArrayList;
@@ -648,11 +648,11 @@ public class ConcurrentPublishController {
 }
 ```
 
-Đây là bài lab nhỏ để chứng minh một service/template được gọi từ nhiều thread. Trong production, **không tạo thread pool mới cho mỗi HTTP request** như ví dụ: hãy dùng executor có vòng đời được Spring quản lý, giới hạn tải, theo dõi lỗi và áp dụng backpressure.
+This is a small lab demonstrating one service/template called from multiple threads. In production, **do not create a new thread pool on every HTTP request** as in the example: use a Spring-managed executor with proper lifecycle, load limits, error tracking, and backpressure.
 
-### 9.4. Consumer để Spring quản lý channel
+### 9.4. Consumer Letting Spring Manage Channels
 
-Tạo listener trong bean riêng:
+Create the listener in a separate bean:
 
 ```java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -671,63 +671,63 @@ public class OrdersWorker {
 }
 ```
 
-Chạy ứng dụng, sau đó gọi:
+Run the application, then call:
 
 ```bash
 curl -X POST http://localhost:8080/demo/publish-batch
 ```
 
-Kỳ vọng: listener in các `order-0` ... `order-39` qua một hoặc nhiều thread consumer. Thứ tự log có thể khác thứ tự publish do concurrency, prefetch và cách phân phối delivery.
+Expected: the listener prints `order-0` ... `order-39` across one or more consumer threads. Log order may differ from publish order due to concurrency, prefetch, and delivery distribution.
 
-Trong RabbitMQ Management UI, quan sát trang **Connections** và **Channels**. Số channel có thể lớn hơn một dù chỉ có một singleton `RabbitTemplate`, vì các luồng publish và listener cần những channel riêng. Khi batch kết thúc, một số channel có thể vẫn mở vì caching; đó không tự động là leak.
+In the RabbitMQ Management UI, inspect the **Connections** and **Channels** pages. Channel count may be greater than one despite having a single `RabbitTemplate` singleton, because concurrent publish threads and listeners need separate channels. Once the batch ends, some channels may remain open due to caching; that is not automatically a leak.
 
-**Giới hạn của bài lab:** `CompletableFuture.allOf(...).join()` chỉ chờ các lời gọi `publish(...)` hoàn tất ở phía ứng dụng. Nó **không chờ consumer xử lý xong** và cũng không tự chờ publisher confirm nếu code chưa quản lý kết quả xác nhận. HTTP 202 không phải cam kết end-to-end.
+**Lab limitation:** `CompletableFuture.allOf(...).join()` only waits for application-side `publish(...)` calls to finish. It **does not wait for consumers to finish processing** and does not wait for publisher confirms unless code handles confirmation outcomes. HTTP 202 is not an end-to-end guarantee.
 
-## 10. Đóng channel nhầm ảnh hưởng gì đến confirm và transaction?
+## 10. How Does Closing the Wrong Channel Affect Confirms and Transactions?
 
-Channel không chỉ là phương tiện truyền payload. Nhiều trạng thái có **phạm vi channel**:
+A channel is not just a payload pipe. Many states are **channel-scoped**:
 
-| Cơ chế | Điều phụ thuộc channel |
+| Mechanism | What Depends on the Channel |
 |---|---|
-| Publisher confirms | Trạng thái confirm và thứ tự publish trên channel |
-| Consumer delivery tags | Tag được đánh số trong phạm vi channel |
-| Consumer acknowledgement | ACK/NACK phải tham chiếu tag thuộc channel đã deliver |
-| Channel transactions | `txSelect/txCommit/txRollback` liên quan đến giao dịch trên channel |
-| Consumer registration | Consumer gắn với channel đang nhận delivery |
-| QoS/prefetch | Có hiệu lực trong phạm vi AMQP theo cách broker/client áp dụng |
-| Channel errors | Một lỗi giao thức có thể làm broker đóng channel đó |
+| Publisher confirms | Confirm state and publish sequence on the channel |
+| Consumer delivery tags | Tags are numbered within the channel's scope |
+| Consumer acknowledgement | ACK/NACK must reference a tag belonging to the delivering channel |
+| Channel transactions | `txSelect/txCommit/txRollback` belong to the transaction on that channel |
+| Consumer registration | Consumer is bound to the channel receiving deliveries |
+| QoS/prefetch | Takes effect in AMQP scope as applied by broker/client |
+| Channel errors | A protocol error can cause the broker to close that channel |
 
-Vì vậy, nếu tự đóng channel trước khi nhận kết quả confirm hoặc trước khi ACK, ứng dụng có thể mất khả năng biết chính xác trạng thái thông điệp. Khi reconnect, channel mới **không kế thừa** delivery tags, transactions hoặc confirm sequence của channel cũ.
+Thus, closing a channel manually before receiving confirm outcomes or before ACKing can strip the application of exact message state. On reconnect, a new channel **does not inherit** the old channel's delivery tags, transactions, or confirm sequence.
 
-### 10.1. Publisher confirms và returns
+### 10.1. Publisher Confirms and Returns
 
-Với producer tin cậy, thường cần:
+For reliable producers, you typically need:
 
-- Publisher confirm: broker trả kết quả chấp nhận publish theo cơ chế confirms.
-- Publisher return khi `mandatory` được bật: phát hiện message không có queue đích trên exchange theo điều kiện routing.
-- Correlation ID/event ID: nối kết yêu cầu publish với phản hồi và phục vụ retry.
-- Logic xử lý tình huống không nhận được confirm: kết quả có thể không xác định; gửi lại có thể tạo message trùng.
+- Publisher confirm: broker returns publish acceptance status via the confirms mechanism.
+- Publisher return when `mandatory` is enabled: detects messages that have no destination queue on the exchange per routing rules.
+- Correlation ID/event ID: ties publish requests to responses and supports retries.
+- Logic handling missing confirms: outcome may be indeterminate; resending can create duplicates.
 
-Nếu dùng `RabbitTemplate`, hãy dùng tính năng confirm/return của Spring AMQP thay vì mượn một channel riêng rồi tự `confirmSelect()` và chia sẻ channel đó cho tất cả thread. Không tự kết luận “không exception” là “đã bền vững và được consumer xử lý”.
+When using `RabbitTemplate`, use Spring AMQP's confirm/return features instead of borrowing a raw channel, calling `confirmSelect()` manually, and sharing that channel across all threads. Never equate "no exception thrown" with "durably persisted and processed by consumers".
 
-### 10.2. Channel transaction không thay thế database transaction
+### 10.2. Channel Transactions Do Not Replace Database Transactions
 
-Một channel có thể tham gia cơ chế transaction AMQP, nhưng giao dịch này **không tự khiến RabbitMQ và database của ứng dụng commit nguyên tử cùng nhau**.
+A channel can participate in AMQP transactions, yet that transaction **does not automatically make RabbitMQ and the application database commit atomically together**.
 
-Giả sử Order Service lưu đơn rồi publish `order.created`. Nếu commit database thành công nhưng publish thất bại, message có thể không tồn tại trong broker. Khi dữ liệu nghiệp vụ yêu cầu độ tin cậy cao, dùng **transactional outbox**: ghi đơn và bản ghi sự kiện trong cùng một database transaction; một tiến trình khác publish sự kiện với confirms rồi cập nhật trạng thái outbox.
+Suppose Order Service saves an order and then publishes `order.created`. If the database commit succeeds but publishing fails, the message may never exist in the broker. When business data demands high reliability, use the **transactional outbox**: write the order and event record in the same database transaction; another process publishes the event with confirms and updates outbox status.
 
-Chính sách channel/channel cache không giải quyết khoảng hở giữa database và broker. Consumer vẫn phải idempotent vì event có thể được phát lại.
+Channel policies/caching do not bridge the gap between database and broker. Consumers must still be idempotent because events can be replayed.
 
-## 11. Retry, dead-letter và lỗi liên quan vòng đời channel
+## 11. Retries, Dead-Lettering, and Channel Lifecycle Errors
 
-Khi listener ném exception, listener container có thể áp dụng retry, NACK/requeue hoặc reject theo cấu hình. Nếu channel bị đóng đột ngột trước ACK, các delivery chưa được xác nhận có thể được broker giao lại, kể cả khi xử lý nghiệp vụ đã chạy xong.
+When a listener throws an exception, the listener container can apply retries, NACK/requeue, or reject per configuration. If a channel closes abruptly before ACK, unacknowledged deliveries may be redelivered by the broker, even if business processing already completed.
 
-Điều này có hai hệ quả:
+This has two consequences:
 
-1. **Không chủ động đóng channel của listener để mô phỏng retry.** Đó là một lỗi vòng đời tài nguyên, có thể gây xáo trộn các delivery khác trên cùng channel.
-2. **Consumer cần idempotency.** Đặt `eventId` ổn định cho message, lưu dấu xử lý cùng thay đổi database trong một giao dịch phù hợp và dùng unique constraint để tránh áp dụng hai lần.
+1. **Never manually close a listener's channel to simulate retry.** That is a resource lifecycle bug and can disrupt other deliveries on the same channel.
+2. **Consumers need idempotency.** Attach a stable `eventId` to messages, persist processed markers alongside database changes in an appropriate transaction, and use unique constraints to prevent double execution.
 
-Ví dụ luồng lỗi:
+Example failure flow:
 
 ```mermaid
 sequenceDiagram
@@ -735,106 +735,106 @@ sequenceDiagram
     participant C as Listener container
     participant DB as Database
     Q->>C: Deliver(event-42, tag=7)
-    C->>DB: Commit nghiệp vụ
-    Note over C,Q: Channel/connection bị mất trước ACK
-    Q-->>C: Redeliver(event-42) sau khi phục hồi
-    C->>DB: Kiểm tra eventId, bỏ qua áp dụng lặp
-    C-->>Q: ACK trên channel đang nhận delivery mới
+    C->>DB: Commit business work
+    Note over C,Q: Channel/connection lost before ACK
+    Q-->>C: Redeliver(event-42) after recovery
+    C->>DB: Check eventId, skip duplicate execution
+    C-->>Q: ACK on channel receiving new delivery
 ```
 
-Khi message thực sự lỗi vĩnh viễn, cấu hình DLX/DLQ và retry có giới hạn để điều tra. Với `basicNack(tag, false, false)`, nếu queue có dead-letter configuration phù hợp, message có thể đi tới DLX; nếu không, message có thể bị loại bỏ. Không coi việc đóng channel là cơ chế thay thế dead-letter chính thức.
+When a message fails permanently, configure DLX/DLQ and bounded retries for investigation. With `basicNack(tag, false, false)`, if the queue has a matching dead-letter configuration, the message routes to the DLX; otherwise it may be discarded. Never treat closing a channel as a substitute for proper dead-lettering.
 
-## 12. Cách quan sát và phát hiện rò rỉ channel
+## 12. How to Observe and Detect Channel Leaks
 
-RabbitMQ Management UI hiển thị connections/channels đang mở, tình trạng consumer, queue, deliver/ACK và nhiều thông tin thống kê khác. Mỗi channel mở chiếm tài nguyên, nhưng số channel mở ổn định do cache là bình thường.
+RabbitMQ Management UI displays open connections/channels, consumer status, queues, deliver/ACK rates, and other statistics. Every open channel consumes resources, though a steady number of cached open channels is normal.
 
-### 12.1. Những chỉ số nên theo dõi
+### 12.1. Metrics to Monitor
 
-| Tín hiệu | Điều cần suy luận |
+| Signal | What to Infer |
 |---|---|
-| Connections count | Số kết nối TCP có tăng liên tục không, có reconnect storm không? |
-| Channels count | Channel có tăng không giới hạn theo số request/task không? |
-| Consumer count | Có consumer trùng hoặc consumer liên tục bị khởi động lại không? |
-| Unacknowledged messages | Message đã giao có bị giữ quá lâu hoặc listener bị tắc không? |
-| Channel-level exceptions | Có `unknown delivery tag`, sai queue declaration, channel closed không? |
-| Publisher confirm latency/timeouts | Producer có bị nghẽn hoặc broker có vấn đề không? |
-| Queue ready/deliver/ACK rate | Lỗi xuất phát từ routing, consumer hay backlog? |
-| Retry/redelivery/DLQ depth | Message có bị xử lý lại hoặc lỗi nghiệp vụ tăng không? |
+| Connections count | Is TCP connection count climbing continuously, or is there a reconnect storm? |
+| Channels count | Are channels growing unboundedly with request/task count? |
+| Consumer count | Are there duplicate consumers or consumers restarting constantly? |
+| Unacknowledged messages | Are delivered messages held too long or are listeners stalled? |
+| Channel-level exceptions | Any `unknown delivery tag`, mismatched queue declarations, or channel closed errors? |
+| Publisher confirm latency/timeouts | Is the producer stalled or is the broker having issues? |
+| Queue ready/deliver/ACK rate | Is the problem routing, slow consumers, or backlog? |
+| Retry/redelivery/DLQ depth | Are messages being reprocessed or are business failures rising? |
 
-Với `CachingConnectionFactory`, có thể sử dụng thông tin cache và metric ở tầng ứng dụng khi phiên bản thư viện hỗ trợ. RabbitMQ metrics/Management UI cho biết channel thực tế ở broker; đối chiếu hai phía giúp phân biệt **cached idle channel** với **channel bị giữ mãi bởi task**.
+With `CachingConnectionFactory`, you can use application-layer cache info and metrics where supported by the library version. RabbitMQ metrics/Management UI show actual channels on the broker; comparing both sides distinguishes **cached idle channels** from **channels held permanently by tasks**.
 
-### 12.2. Dấu hiệu rò rỉ thường gặp
+### 12.2. Common Leak Symptoms
 
-- Mã dùng `connection.createChannel(false)` rồi quên `close()` khi exception xảy ra.
-- Đăng ký consumer bằng raw channel nhưng không quản lý lifecycle.
-- Lưu channel vào singleton hoặc `ThreadLocal` trong thread pool và không dọn dẹp.
-- Tạo connection/channel mới cho mọi message thay vì tái sử dụng template/factory.
-- Đóng channel container đang dùng, gây restart liên tục và tăng lỗi redelivery.
-- Đặt `channelCheckoutTimeout` có giới hạn nhưng concurrency vượt khả năng cấp channel; nhiều task chờ hoặc timeout.
+- Code calls `connection.createChannel(false)` and misses `close()` when an exception occurs.
+- Registering a consumer on a raw channel without managing its lifecycle.
+- Storing channels in singletons or `ThreadLocal` inside thread pools without cleanup.
+- Creating a new connection/channel per message instead of reusing template/factory.
+- Closing a container-owned channel, causing constant restarts and rising redelivery errors.
+- Setting a bounded `channelCheckoutTimeout` while concurrency exceeds channel capacity; many tasks wait or time out.
 
-**Cách điều tra:** đọc stacktrace ứng dụng và log broker → kiểm tra Connections/Channels trong Management UI → xác định code path tạo channel → tìm nhánh giải phóng tài nguyên → kiểm tra cấu hình cache/concurrency và trạng thái publisher/consumer. Không tăng `channelCacheSize` vô hạn để che rò rỉ.
+**Investigation path:** read app stack traces and broker logs → check Connections/Channels in Management UI → locate the code path creating channels → check resource release branches → review cache/concurrency settings and publisher/consumer state. Never raise `channelCacheSize` indefinitely to mask a leak.
 
-## 13. Bảng quyết định: dùng API nào cho tình huống nào?
+## 13. Decision Table: Which API for Which Scenario?
 
-| Tình huống | Lựa chọn phù hợp | Ai đóng channel? |
+| Scenario | Right Choice | Who Closes the Channel? |
 |---|---|---|
-| Gửi message theo exchange/routing key | `RabbitTemplate.convertAndSend(...)` | Spring |
-| Gửi đồng thời từ nhiều HTTP request | Singleton `RabbitTemplate`, giới hạn concurrency ở tầng ứng dụng | Spring |
-| Nhận và xử lý message | `@RabbitListener` với listener container | Spring |
-| Manual ACK trong listener | Nhận tham số `Channel` + tag của message | Listener container |
-| Một thao tác AMQP cấp thấp ngắn | `RabbitTemplate.execute(channel -> ...)` | Spring/template |
-| Nhiều lệnh trên một channel trong phạm vi được hỗ trợ | API scoped operation như `RabbitTemplate.invoke(...)` khi phù hợp | Spring/template |
-| Mã tự `createConnection().createChannel(...)` | Scope `try/finally` rõ ràng | Mã ứng dụng |
-| Dùng raw RabbitMQ Java client không qua Spring | Quản lý `Connection` và `Channel` trực tiếp | Mã ứng dụng |
-| Chạy consumer dài hạn bằng client gốc | Thiết kế vòng đời consumer/channel/connection riêng | Chủ sở hữu raw consumer |
+| Sending a message by exchange/routing key | `RabbitTemplate.convertAndSend(...)` | Spring |
+| Concurrent sends from many HTTP requests | Singleton `RabbitTemplate`, concurrency capped at app layer | Spring |
+| Receiving and processing messages | `@RabbitListener` with listener container | Spring |
+| Manual ACK inside a listener | Accept `Channel` parameter + message tag | Listener container |
+| One short low-level AMQP command | `RabbitTemplate.execute(channel -> ...)` | Spring / template |
+| Multiple commands on one channel within a supported scope | Scoped API such as `RabbitTemplate.invoke(...)` when appropriate | Spring / template |
+| Code manually calling `createConnection().createChannel(...)` | Explicit `try/finally` scope | Application code |
+| Using raw RabbitMQ Java client without Spring | Manage `Connection` and `Channel` directly | Application code |
+| Running a long-lived consumer with native client | Design dedicated consumer/channel/connection lifecycle | Raw consumer owner |
 
-Không có quy tắc “cứ thấy `Channel` là gọi `close()`”. Câu hỏi chính luôn là **channel đó do ai cấp và đang thuộc scope nào**.
+There is no rule saying "whenever you see a `Channel`, call `close()`". The central question is always **who supplied that channel and which scope owns it**.
 
-## 14. Bài tập thực hành
+## 14. Hands-on Exercises
 
-### Bài 1 — Phân loại trách nhiệm đóng
+### Exercise 1 — Classifying Closing Responsibility
 
-Cho bốn trường hợp:
+Given four cases:
 
-1. Callback `RabbitTemplate.execute(channel -> ...)`.
-2. Handler `@RabbitListener(..., ackMode = "MANUAL")` nhận `Channel`.
-3. Service tự gọi `connectionFactory.createConnection().createChannel(false)`.
-4. Component tự dùng `com.rabbitmq.client.ConnectionFactory.newConnection().createChannel()`.
+1. `RabbitTemplate.execute(channel -> ...)` callback.
+2. `@RabbitListener(..., ackMode = "MANUAL")` handler receiving `Channel`.
+3. A service manually calling `connectionFactory.createConnection().createChannel(false)`.
+4. A component manually calling `com.rabbitmq.client.ConnectionFactory.newConnection().createChannel()`.
 
-Ai phải đóng channel? Có phải đóng connection không? Trong `CachingConnectionFactory`, `close()` có luôn tương đương physical close không?
+Who must close the channel? Must the connection be closed? In `CachingConnectionFactory`, is `close()` always equivalent to a physical close?
 
-### Bài 2 — Phản ví dụ đa luồng
+### Exercise 2 — Multithreading Anti-Pattern
 
-Một bean singleton giữ `Channel channel` rồi gọi `channel.basicPublish(...)` từ 20 request đồng thời. Hãy giải thích những vấn đề có thể xảy ra. Viết lại theo `RabbitTemplate` và nêu điểm cần cấu hình nếu muốn biết kết quả publisher confirms.
+A singleton bean stores `Channel channel` and calls `channel.basicPublish(...)` from 20 concurrent requests. Explain what problems can occur. Rewrite it with `RabbitTemplate` and list what needs configuration if you want publisher confirm results.
 
-### Bài 3 — Tìm lỗi ACK
+### Exercise 3 — Finding the ACK Bug
 
-Consumer nhận delivery tag `12` trên channel A, rồi background thread gọi `basicAck(12, true)` trên channel B. Sai ở đâu? Nếu background thread dùng channel A nhưng nhiều task hoàn tất ngoài thứ tự, rủi ro của `multiple=true` là gì?
+A consumer receives delivery tag `12` on channel A, then a background thread calls `basicAck(12, true)` on channel B. What is wrong? If the background thread uses channel A instead while multiple tasks finish out of order, what is the risk of `multiple=true`?
 
-### Bài 4 — Kiểm chứng cache
+### Exercise 4 — Verifying Caching
 
-Chạy lab mục 9 và quan sát Connections/Channels trước và sau khi publish đồng thời. Hãy giải thích vì sao batch kết thúc nhưng một số channel còn mở. Thử thay đổi cấu hình cache trong môi trường lab và theo dõi peak channels, wait time hoặc timeout nếu có.
+Run the section 9 lab and observe Connections/Channels before and after concurrent publishing. Explain why some channels remain open after the batch finishes. Try altering cache settings in the lab environment and watch peak channels, wait time, or timeouts if any.
 
-### Bài 5 — Hậu quả đóng channel của listener
+### Exercise 5 — Consequences of Closing a Listener's Channel
 
-Trong môi trường thử nghiệm riêng, mô tả điều gì có thể xảy ra nếu handler gọi `channel.close()` trước ACK. Vì sao message có thể được redeliver và vì sao điều này không phải phương án retry đáng tin cậy?
+In an isolated test environment, describe what can happen if a handler calls `channel.close()` before ACKing. Why might the message be redelivered and why is this not a reliable retry mechanism?
 
-### Bài 6 — Giao dịch và idempotency
+### Exercise 6 — Transactions and Idempotency
 
-Producer đã commit order vào database nhưng chưa nhận publisher confirm. Consumer nhận order event, đã ghi dữ liệu nhưng mất channel trước ACK. Mỗi phía có điều gì chưa chắc chắn? Thiết kế outbox + event ID + bảng processed-events để hạn chế mất thông điệp và xử lý trùng.
+A producer committed an order to the database yet has not received the publisher confirm. A consumer received the order event, saved data, yet lost its channel before ACKing. What is uncertain on each side? Design an outbox + event ID + processed-events table to mitigate message loss and duplicate processing.
 
-### Bài 7 — Phân biệt leak và caching
+### Exercise 7 — Distinguishing Leaks from Caching
 
-Mở rộng hệ thống có 30 request/giây; broker hiển thị 15 channel ổn định sau thời gian tải cao. Đây có phải leak không? Nếu số channel tăng đều đến hàng nghìn và chỉ giảm khi restart ứng dụng, nên kiểm tra những code path nào?
+Scaling up a system handling 30 requests/second; the broker shows a steady 15 channels after high load. Is this a leak? If channel count climbs steadily to thousands and only drops when restarting the app, which code paths should you inspect?
 
-## 15. Ghi nhớ cốt lõi
+## 15. Core Takeaways
 
-- **Connection** là kết nối đến RabbitMQ, có thể phục vụ nhiều **channel**; channel nhẹ hơn nhưng không miễn phí.
-- **Không chia sẻ một `com.rabbitmq.client.Channel` để nhiều thread publish tùy ý.** Dùng `RabbitTemplate` được Spring quản lý cho các lời gọi đồng thời.
-- **`CachingConnectionFactory` quản lý việc tái sử dụng channel.** Channel do mã ứng dụng tự mượn vẫn cần `close()` để trả về cơ chế quản lý; đóng proxy không nhất thiết là đóng vật lý trên broker.
-- **`RabbitTemplate.execute(...)` sở hữu vòng đời channel trong callback; `@RabbitListener` nhận channel do listener container sở hữu.** Không đóng hoặc giữ tham chiếu channel do framework cấp.
-- **Khi chủ động tạo channel**, dùng `try/finally` hoặc cơ chế quản lý tài nguyên tương đương để đóng channel và giải phóng connection theo hợp đồng của API.
-- **ACK/NACK dùng delivery tag thuộc đúng channel.** Cẩn trọng với `multiple=true`, xử lý khác thread, reconnect và lỗi đóng channel.
-- **An toàn channel chưa đủ cho hệ thống tin cậy.** Còn cần publisher confirms/returns, consumer ACK, retry/DLQ, idempotency, transactional outbox và metrics.
+- **Connection** is the link to RabbitMQ, capable of serving many **channels**; channels are lighter, not free.
+- **Never share a `com.rabbitmq.client.Channel` for arbitrary multi-threaded publishing.** Use a Spring-managed `RabbitTemplate` for concurrent calls.
+- **`CachingConnectionFactory` manages channel reuse.** Channels manually borrowed by application code still need `close()` to return them to management; closing a proxy does not necessarily close the physical channel on the broker.
+- **`RabbitTemplate.execute(...)` owns channel lifecycle within the callback; `@RabbitListener` receives a channel owned by the listener container.** Never close or retain references to framework-provided channels.
+- **When explicitly creating channels**, use `try/finally` or equivalent resource management to close the channel and release the connection per API contract.
+- **ACK/NACK using delivery tags on the right channel.** Be cautious with `multiple=true`, cross-thread processing, reconnects, and channel close errors.
+- **Channel safety alone is not enough for a reliable system.** You also need publisher confirms/returns, consumer ACKs, retries/DLQs, idempotency, transactional outbox, and metrics.
 
-Khi ranh giới sở hữu channel được giữ rõ ràng, ứng dụng Spring AMQP có thể xử lý nhiều luồng gửi/nhận mà không gây rò rỉ tài nguyên hay làm hỏng trạng thái AMQP, đồng thời tạo nền tảng vững chắc cho các cơ chế xử lý bất đồng bộ đáng tin cậy.
+When channel ownership boundaries are kept crystal clear, a Spring AMQP application can handle many concurrent send/receive flows without leaking resources or corrupting AMQP state, forming a solid foundation for reliable asynchronous processing.

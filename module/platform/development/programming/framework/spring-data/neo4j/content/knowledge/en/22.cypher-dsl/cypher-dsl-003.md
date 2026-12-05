@@ -1,22 +1,22 @@
-# Xây bộ lọc tùy chọn và nhóm điều kiện
+# Building Optional Filters and Condition Groups
 
-Trong ứng dụng thực tế, một màn hình tìm kiếm thường có nhiều tiêu chí mà người dùng có thể để trống: tên, trạng thái, khoảng tuổi, thành phố hoặc ngày tạo. Nếu viết riêng một câu Cypher cho mọi tổ hợp tiêu chí, số lượng query tăng nhanh và khó bảo trì. Cypher-DSL cho phép xây dựng câu truy vấn từ các thành phần có kiểu, thêm điều kiện khi đầu vào có giá trị và kết hợp chúng thành các nhóm `AND`/`OR`.
+In real-world applications, a search screen often has many criteria that users can leave blank: name, status, age range, city, or creation date. Writing a separate Cypher query for every combination of criteria quickly increases query count and makes maintenance difficult. Cypher-DSL lets you build queries from typed components, add conditions when inputs have values, and combine them into `AND`/`OR` groups.
 
-Với Spring Data Neo4j (SDN), bạn có thể render một `Statement` từ Cypher-DSL rồi thực thi qua `Neo4jClient`. Cách tổ chức tốt là tách ba việc: xác định bộ lọc hợp lệ, xây cây điều kiện và bind giá trị tham số. Cấu trúc Cypher được tạo từ DSL; dữ liệu người dùng được truyền dưới dạng parameter.
+With Spring Data Neo4j (SDN), you can render a `Statement` from Cypher-DSL and execute it via `Neo4jClient`. A clean way to organize this is to separate three concerns: identifying valid filters, building the condition tree, and binding parameter values. The Cypher structure is generated from the DSL; user data is passed as parameters.
 
-## 1. Bộ lọc tùy chọn là gì?
+## 1. What Are Optional Filters?
 
-Giả sử ứng dụng tìm `Person` theo các tiêu chí:
+Suppose an application searches for `Person` nodes using these criteria:
 
-- Tên có chứa một đoạn văn bản nếu người dùng nhập tên.
-- Tuổi lớn hơn hoặc bằng `minAge` nếu có cận dưới.
-- Tuổi nhỏ hơn hoặc bằng `maxAge` nếu có cận trên.
-- Trạng thái `active` nếu người dùng chọn trạng thái.
-- Thành phố thuộc một trong các thành phố được chọn.
+- Name contains a text substring if the user enters a name.
+- Age is greater than or equal to `minAge` if a lower bound is provided.
+- Age is less than or equal to `maxAge` if an upper bound is provided.
+- `active` status if the user selects a status.
+- City belongs to one of the selected cities.
 
-Người dùng có thể chỉ nhập tên, chỉ chọn trạng thái, kết hợp nhiều tiêu chí hoặc không chọn gì. Một bộ lọc tùy chọn không nên tạo điều kiện so sánh với `null` một cách vô tình. Thay vào đó, chỉ thêm điều kiện khi tiêu chí tương ứng có giá trị hợp lệ.
+Users may enter only a name, select only a status, combine multiple criteria, or select nothing at all. An optional filter should not accidentally generate a comparison against `null`. Instead, only add a condition when the corresponding criterion has a valid value.
 
-Ví dụ, nếu người dùng nhập tên và chọn `active = true`, điều kiện có ý nghĩa là:
+For example, if the user enters a name and selects `active = true`, the intended condition is:
 
 ~~~cypher
 MATCH (p:Person)
@@ -25,11 +25,11 @@ WHERE p.name CONTAINS $name
 RETURN p;
 ~~~
 
-Nếu người dùng chỉ nhập tên, điều kiện `p.active = $active` không xuất hiện trong truy vấn. Điều này khác với việc bind `$active` thành `null`, vì phép so sánh với `null` trong Cypher không hoạt động như một bộ lọc bị bỏ qua.
+If the user enters only a name, the `p.active = $active` condition does not appear in the query. This differs from binding `$active` to `null`, because comparing against `null` in Cypher does not behave like an omitted filter.
 
-## 2. Tạo điều kiện từ Cypher-DSL
+## 2. Creating Conditions with Cypher-DSL
 
-Cypher-DSL biểu diễn pattern và điều kiện bằng các đối tượng Java. Ví dụ:
+Cypher-DSL represents patterns and conditions as Java objects. For example:
 
 ~~~java
 import org.neo4j.cypherdsl.core.Condition;
@@ -54,20 +54,20 @@ Statement statement = match(person)
 String cypher = Renderer.getDefaultRenderer().render(statement);
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- `node("Person").named("p")` tạo node pattern có label `Person` và alias `p`.
-- `person.property("name")` tham chiếu property `name`.
-- `parameter("name")` tạo tham số `$name`, không nhúng giá trị trực tiếp vào câu truy vấn.
-- `contains(...)` tạo điều kiện tìm chuỗi con.
-- `where(...)` gắn điều kiện vào pattern; `returning(...)` xác định dữ liệu trả về.
-- `Renderer` chuyển `Statement` thành chuỗi Cypher để thực thi.
+- `node("Person").named("p")` creates a node pattern with label `Person` and alias `p`.
+- `person.property("name")` references the `name` property.
+- `parameter("name")` creates the `$name` parameter instead of embedding the value directly in the query.
+- `contains(...)` creates a substring matching condition.
+- `where(...)` attaches the condition to the pattern; `returning(...)` specifies the returned data.
+- `Renderer` converts `Statement` into a Cypher string for execution.
 
-Cypher-DSL xây dựng cấu trúc truy vấn dưới dạng object trước khi render. Vì vậy, ứng dụng có thể thêm hoặc bỏ một biểu thức mà không phải nối chuỗi Cypher thủ công.
+Cypher-DSL constructs the query structure as objects before rendering. Therefore, the application can add or omit an expression without manually concatenating Cypher strings.
 
-## 3. Kết hợp điều kiện bằng `AND` và `OR`
+## 3. Combining Conditions with `AND` and `OR`
 
-Một điều kiện tổng hợp thường gồm các nhóm nhỏ. Ví dụ, người dùng muốn tìm người đang hoạt động và ở Hà Nội hoặc Thành phố Hồ Chí Minh:
+A composite condition often consists of smaller groups. For example, a user wants to find active people located in Hanoi or Ho Chi Minh City:
 
 ~~~java
 Condition cityGroup =
@@ -80,20 +80,20 @@ Condition activeCondition =
 Condition combined = cityGroup.and(activeCondition);
 ~~~
 
-Ý nghĩa logic là:
+The logical meaning is:
 
 ~~~cypher
 WHERE (p.city = $hanoi OR p.city = $hcmc)
   AND p.active = $active
 ~~~
 
-Nhóm thành phố dùng `OR` vì chỉ cần khớp một lựa chọn. Nhóm trạng thái kết hợp với nhóm thành phố bằng `AND` vì cả hai yêu cầu đều phải đúng.
+The city group uses `OR` because matching any one choice is sufficient. The status condition combines with the city group using `AND` because both requirements must hold.
 
-Hãy tạo nhóm logic trước rồi mới kết hợp với điều kiện bên ngoài. Điều này làm rõ ý định và tránh lỗi do đọc nhầm thứ tự ưu tiên giữa `AND` và `OR`.
+Build logical groups first before combining them with outer conditions. This clarifies intent and avoids mistakes from misreading operator precedence between `AND` and `OR`.
 
-## 4. Hàm gom danh sách điều kiện
+## 4. Helpers for Combining Condition Lists
 
-Khi số bộ lọc thay đổi theo request, có thể lưu điều kiện vào `List<Condition>`. Hai helper sau lần lượt kết hợp tất cả điều kiện bằng `AND` hoặc kết hợp các lựa chọn bằng `OR`:
+When the number of filters varies per request, conditions can be collected into a `List<Condition>`. The following two helpers combine all conditions with `AND` or combine alternatives with `OR`, respectively:
 
 ~~~java
 import java.util.List;
@@ -125,11 +125,11 @@ static Condition anyOf(List<Condition> conditions) {
 }
 ~~~
 
-Không gọi helper với danh sách rỗng. `allOf` không nên tự trả về một điều kiện giả như `true`, và `anyOf` cũng không nên tự trả về `false` nếu ứng dụng chưa định nghĩa rõ ý nghĩa của trường hợp không có lựa chọn. Caller cần quyết định bỏ hẳn nhóm điều kiện hay trả về tập kết quả rỗng.
+Do not call these helpers with an empty list. `allOf` should not silently return a dummy condition like `true`, and `anyOf` should not silently return `false` unless the application has clearly defined what having no alternatives means. The caller needs to decide whether to omit the condition group altogether or return an empty result set.
 
-## 5. Xây dựng truy vấn với các bộ lọc tùy chọn
+## 5. Building Queries with Optional Filters
 
-Ví dụ dưới đây dùng một record làm đầu vào tìm kiếm:
+The example below uses a record as the search input:
 
 ~~~java
 import java.util.List;
@@ -144,7 +144,7 @@ public record PersonFilter(
 }
 ~~~
 
-Service xây dựng danh sách điều kiện và map tham số tương ứng:
+The repository builds the condition list and corresponding parameter map:
 
 ~~~java
 import java.util.ArrayList;
@@ -226,7 +226,7 @@ public class PersonSearchRepository {
             }
         }
 
-        // Không có bộ lọc: use case tìm kiếm này chọn trả về danh sách rỗng.
+        // No filters: this search use case chooses to return an empty list.
         if (conditions.isEmpty()) {
             return List.of();
         }
@@ -245,24 +245,24 @@ public class PersonSearchRepository {
 }
 ~~~
 
-Ví dụ minh họa cách xây dựng điều kiện và thực thi kết quả dạng record qua `Neo4jClient`. Trong ứng dụng thực tế, có thể thay kiểu kết quả `Collection<Map<String, Object>>` bằng DTO hoặc mapper riêng để không đưa kiểu dữ liệu driver ra khỏi tầng repository.
+This example illustrates building conditions and executing record results via `Neo4jClient`. In a real application, you can replace the `Collection<Map<String, Object>>` return type with a DTO or custom mapper to avoid leaking driver data types outside the repository layer.
 
-Hai helper `allOf` và `anyOf` ở phần trước cần được đặt trong cùng lớp `PersonSearchRepository`, hoặc trong một utility class có thể gọi được từ repository. Các đoạn code được tách riêng để làm rõ từng trách nhiệm.
+The two helpers `allOf` and `anyOf` from the previous section need to be placed in the same `PersonSearchRepository` class, or in a utility class accessible from the repository. The code snippets are separated to clarify each responsibility.
 
-Luồng xử lý gồm:
+The processing flow consists of:
 
-1. Tạo node pattern và các collection chứa điều kiện/tham số.
-2. Kiểm tra từng field của `PersonFilter`.
-3. Nếu field có giá trị, thêm một `Condition` và thêm giá trị vào map bằng đúng tên parameter.
-4. Các thành phố được gom thành nhóm `OR`, sau đó nhóm đó được thêm vào danh sách điều kiện tổng.
-5. `allOf` kết hợp các nhóm bằng `AND`.
-6. Render `Statement` rồi bind map tham số khi thực thi.
+1. Creating the node pattern and collections for conditions and parameters.
+2. Checking each field of `PersonFilter`.
+3. If a field has a value, adding a `Condition` and placing the value into the map under the exact parameter name.
+4. Grouping cities into an `OR` group, then adding that group to the main condition list.
+5. Using `allOf` to combine the groups with `AND`.
+6. Rendering the `Statement` and binding the parameter map upon execution.
 
-Tên parameter được tạo từ hằng số hoặc quy tắc nội bộ của ứng dụng. Giá trị request chỉ được đặt trong map; không dùng nội dung request để tạo trực tiếp tên parameter hoặc đoạn cú pháp Cypher.
+Parameter names are generated from constants or internal application conventions. Request values are placed only in the map; never use request content to construct parameter names or Cypher syntax fragments directly.
 
-## 6. Nhóm điều kiện lồng nhau
+## 6. Nested Condition Groups
 
-Một bộ lọc có thể có nhiều nhóm logic. Ví dụ: tìm người đang hoạt động, tuổi từ 18 đến 30 và ở Hà Nội hoặc Đà Nẵng:
+A filter can have multiple logical groups. For example: find active people aged 18 to 30 located in Hanoi or Da Nang:
 
 ~~~java
 Condition ageGroup =
@@ -279,7 +279,7 @@ Condition finalCondition =
         .and(cityGroup);
 ~~~
 
-Logic mong muốn:
+Intended logic:
 
 ~~~cypher
 WHERE p.active = $active
@@ -287,13 +287,13 @@ WHERE p.active = $active
   AND (p.city = $cityA OR p.city = $cityB)
 ~~~
 
-Các nhóm có thể được lồng sâu hơn, nhưng nên đặt tên biến theo ý nghĩa nghiệp vụ như `ageGroup`, `locationGroup`, `statusGroup`. Cây điều kiện có tên rõ ràng dễ đọc và kiểm thử hơn một biểu thức `and(...).or(...).and(...)` dài.
+Groups can be nested deeper, but you should name variables after their business meaning such as `ageGroup`, `locationGroup`, and `statusGroup`. A clearly named condition tree is much easier to read and test than a long `and(...).or(...).and(...)` expression.
 
-## 7. Phân biệt nhóm điều kiện tùy chọn và nhóm điều kiện bắt buộc
+## 7. Distinguishing Optional and Mandatory Condition Groups
 
-Không phải bộ lọc nào cũng nên được bỏ qua khi trống. Một số điều kiện là ràng buộc bảo mật hoặc phạm vi dữ liệu, ví dụ tenant ID, quyền truy cập hoặc trạng thái bản ghi được phép xem. Các điều kiện này phải luôn được thêm vào truy vấn.
+Not every filter should be omitted when empty. Some conditions are security or data-scoping constraints, such as tenant ID, access permissions, or viewable record status. These conditions must always be added to the query.
 
-Ví dụ:
+For example:
 
 ~~~java
 conditions.add(
@@ -302,13 +302,13 @@ conditions.add(
 parameters.put("tenantId", currentTenantId);
 ~~~
 
-`tenantId` lấy từ ngữ cảnh xác thực phía server, không lấy từ giá trị tùy ý của request. Các tiêu chí tìm kiếm như tên hoặc thành phố có thể là tùy chọn; điều kiện phân vùng dữ liệu và quyền truy cập phải được áp dụng nhất quán.
+`tenantId` is obtained from the server-side authentication context, not from an arbitrary request value. Search criteria like name or city may be optional; data partitioning and access-control conditions must be applied consistently.
 
-Nếu một nhóm `OR` là tùy chọn, chỉ thêm nhóm đó khi có ít nhất một lựa chọn hợp lệ. Nếu không có lựa chọn nào, hãy quyết định bỏ nhóm theo đúng nghiệp vụ. Không tạo một nhóm rỗng rồi kỳ vọng DSL tự hiểu rằng nhóm đó không ràng buộc kết quả.
+If an `OR` group is optional, add it only when there is at least one valid alternative. If there are no alternatives, decide whether to omit the group according to business rules. Do not create an empty group expecting the DSL to automatically treat it as unconstrained.
 
-## 8. Xử lý khoảng giá trị và đầu vào không hợp lệ
+## 8. Handling Value Ranges and Invalid Inputs
 
-Với khoảng tuổi, nếu `minAge` lớn hơn `maxAge`, bộ lọc không hợp lệ. Nên xác thực trước khi tạo Cypher:
+For age ranges, if `minAge` exceeds `maxAge`, the filter is invalid. Validate before building Cypher:
 
 ~~~java
 if (filter.minAge() != null
@@ -318,61 +318,61 @@ if (filter.minAge() != null
 }
 ~~~
 
-Tương tự, cần quy định:
+Similarly, you should define rules for:
 
-- Chuỗi rỗng hoặc chỉ có khoảng trắng được xem là không có bộ lọc hay là giá trị hợp lệ.
-- Danh sách thành phố có phần tử trùng lặp có cần loại bỏ không.
-- Có giới hạn số lựa chọn trong một nhóm `OR` hay không.
-- Giá trị tuổi âm hoặc ngoài miền nghiệp vụ có được chấp nhận không.
-- Property có thể không tồn tại trên node thì điều kiện so sánh có cần xử lý riêng không.
+- Whether empty or whitespace-only strings are treated as no filter or as valid values.
+- Whether duplicate elements in the city list should be deduplicated.
+- Whether there is a limit on the number of alternatives in an `OR` group.
+- Whether negative or out-of-domain age values are accepted.
+- Whether comparison conditions need special handling when a property might not exist on a node.
 
-Xác thực ở tầng ứng dụng giúp tránh tạo query vô nghĩa và làm rõ hợp đồng API. Việc bind parameter bảo vệ giá trị đầu vào khỏi bị diễn giải thành cú pháp, nhưng không thay thế validation nghiệp vụ.
+Application-layer validation prevents generating nonsensical queries and clarifies the API contract. Parameter binding protects input values from being interpreted as syntax, but does not replace business validation.
 
-## 9. Khi không có bộ lọc nào
+## 9. When No Filters Are Provided
 
-Nếu tất cả tiêu chí tùy chọn đều trống, có ba chính sách phổ biến:
+If all optional criteria are empty, there are three common policies:
 
-| Chính sách | Cách thực hiện | Khi phù hợp |
+| Policy | Implementation | When suitable |
 |---|---|---|
-| Trả danh sách rỗng | Dừng trước khi render và thực thi query | Search endpoint yêu cầu ít nhất một tiêu chí |
-| Trả danh sách mặc định có giới hạn | Tạo query không có `WHERE`, thêm `ORDER BY` và `LIMIT` | Màn hình mặc định hiển thị một số bản ghi gần đây |
-| Từ chối request | Ném lỗi validation | API yêu cầu người dùng cung cấp ít nhất một bộ lọc |
+| Return an empty list | Stop before rendering and executing the query | Search endpoints requiring at least one criterion |
+| Return a limited default list | Build query without `WHERE`, add `ORDER BY` and `LIMIT` | Screens displaying a few recent records by default |
+| Reject the request | Throw a validation error | APIs requiring users to provide at least one filter |
 
-Không nên mặc định thực hiện `MATCH (p:Person) RETURN p` không giới hạn khi người dùng gửi request rỗng. Trên graph lớn, điều đó có thể tạo truy vấn tốn kém và trả về lượng dữ liệu ngoài dự kiến.
+Avoid executing an unbounded `MATCH (p:Person) RETURN p` by default when users send an empty request. On large graphs, this can trigger an expensive query and return an unexpected volume of data.
 
-## 10. Kiểm tra Cypher được render
+## 10. Inspecting Rendered Cypher
 
-Trong lúc phát triển, hãy render statement và kiểm tra cấu trúc Cypher trước khi thực thi. Với mỗi tổ hợp filter, xác nhận:
+During development, render the statement and inspect the Cypher structure before executing it. For each filter combination, verify:
 
-- Điều kiện không được chọn đã bị loại khỏi `WHERE`.
-- Mọi parameter xuất hiện trong Cypher đều có giá trị tương ứng trong map bind.
-- Các nhóm `OR` được kết hợp đúng với nhóm `AND`.
-- Không có tên label, relationship type hoặc đoạn cú pháp lấy trực tiếp từ input.
-- Query không có bộ lọc tuân theo chính sách đã chọn.
+- Unselected conditions are omitted from `WHERE`.
+- Every parameter appearing in Cypher has a corresponding value in the bind map.
+- `OR` groups are combined properly with `AND` groups.
+- No label names, relationship types, or syntax snippets come directly from input.
+- Queries with no filters follow the chosen policy.
 
-Bạn có thể viết unit test cho phần xây dựng `Statement` mà không cần kết nối Neo4j. Kiểm tra Cypher render và map tham số riêng giúp phát hiện lỗi cấu trúc trước khi kiểm thử tích hợp.
+You can write unit tests for `Statement` construction without connecting to Neo4j. Checking the rendered Cypher and parameter map separately catches structural errors before integration testing.
 
-## 11. Những lỗi thường gặp
+## 11. Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | How to fix |
 |---|---|---|
-| Thêm điều kiện ngay cả khi giá trị là `null` | Query không lọc như mong muốn hoặc không trả kết quả | Chỉ thêm điều kiện khi filter có giá trị |
-| Dùng một chuỗi `WHERE` nối thủ công | Khó kiểm soát cú pháp và dễ tạo lỗi injection | Dùng `Condition` và parameter của Cypher-DSL |
-| Ghép `AND`/`OR` mà không tạo nhóm | Logic truy vấn khác với yêu cầu nghiệp vụ | Tạo từng nhóm điều kiện rồi kết hợp nhóm |
-| Gọi `allOf` hoặc `anyOf` với danh sách rỗng | Không có điều kiện hợp lệ để kết hợp | Kiểm tra danh sách trước khi tạo nhóm |
-| Quên thêm giá trị vào parameter map | Cypher có placeholder nhưng thiếu giá trị bind | Quản lý condition và parameter cùng một nhánh |
-| Lấy tenant hoặc quyền truy cập từ request | Có thể mở rộng phạm vi dữ liệu trái phép | Lấy điều kiện bảo mật từ context phía server |
-| Cho phép request rỗng chạy query không giới hạn | Tải quá nhiều node và gây áp lực hệ thống | Chọn chính sách empty-filter rõ ràng |
-| Dùng DSL nhưng không kiểm tra query đã render | Không phát hiện sai cấu trúc hoặc tham số | Kiểm tra statement và map bind trong unit test |
+| Adding a condition even when the value is `null` | Query does not filter as intended or returns no results | Add the condition only when the filter has a value |
+| Using a manually concatenated `WHERE` string | Hard to control syntax and prone to injection bugs | Use Cypher-DSL `Condition` and parameters |
+| Chaining `AND`/`OR` without grouping | Query logic differs from business requirements | Build each condition group first, then combine groups |
+| Calling `allOf` or `anyOf` with an empty list | No valid conditions to combine | Check the list before creating a group |
+| Forgetting to add a value to the parameter map | Cypher has a placeholder without a bound value | Manage the condition and parameter in the same branch |
+| Taking tenant or access permissions from the request | May allow unauthorized expansion of data scope | Obtain security conditions from server-side context |
+| Allowing empty requests to run unbounded queries | Loads too many nodes and strains the system | Choose an explicit empty-filter policy |
+| Using the DSL without checking the rendered query | Fails to catch wrong structure or missing parameters | Verify the statement and bind map in unit tests |
 
-## 12. Tự kiểm tra
+## 12. Self-Check
 
-1. Vì sao nên bỏ qua điều kiện khi filter tương ứng không có giá trị thay vì bind `null`?
-2. Khi nào dùng `AND`, khi nào dùng `OR` trong bộ lọc nhiều lựa chọn?
-3. Vì sao nên tạo nhóm thành phố bằng `OR` trước khi kết hợp với các tiêu chí bắt buộc bằng `AND`?
-4. `allOf` và `anyOf` cần xử lý thế nào khi danh sách điều kiện rỗng?
-5. Vì sao tenant ID và điều kiện quyền truy cập không nên là filter tùy chọn từ request?
-6. Có những chính sách nào khi người dùng gửi bộ lọc hoàn toàn rỗng?
-7. Vì sao nên kiểm tra Cypher được render và parameter map trong unit test?
+1. Why should a condition be omitted when its filter has no value instead of binding `null`?
+2. When do you use `AND` versus `OR` in multi-choice filters?
+3. Why should the city group be built with `OR` before combining it with mandatory criteria using `AND`?
+4. How should `allOf` and `anyOf` handle an empty condition list?
+5. Why should tenant ID and access-control conditions never be optional request filters?
+6. What policies exist when a user submits a completely empty filter?
+7. Why should you inspect the rendered Cypher and parameter map in unit tests?
 
-Cypher-DSL giúp xây dựng bộ lọc theo cấu trúc thay vì nối chuỗi. Hãy chỉ thêm điều kiện có giá trị, nhóm các lựa chọn thay thế bằng `OR`, kết hợp các nhóm bắt buộc bằng `AND` và bind mọi giá trị riêng khỏi cú pháp. Cách tổ chức này làm truy vấn linh hoạt, dễ kiểm thử và rõ ràng về logic nghiệp vụ.
+Cypher-DSL helps build filters structurally instead of via string concatenation. Only add conditions that have values, group alternatives with `OR`, combine required groups with `AND`, and bind all values separately from syntax. This organization keeps queries flexible, testable, and clear in business logic.

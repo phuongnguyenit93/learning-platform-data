@@ -1,33 +1,33 @@
-# Tùy chỉnh low-cardinality key values
+# Customizing Low-Cardinality Key Values
 
-## 1. Vấn đề: quan sát ranh giới module bằng những nhãn ổn định
+## 1. The Problem: Observing Module Boundaries with Stable Labels
 
-Trong ứng dụng Spring Boot tổ chức theo **Spring Modulith**, các application module như `orders`, `inventory` và `notifications` cùng chạy trong một ứng dụng. Mỗi lần lời gọi đi vào API của module được instrument, Spring Modulith có thể tạo một **Micrometer Observation**. Observation đó có thể trở thành metric và span khi ứng dụng đã cấu hình các observation handler, registry và tracing bridge tương ứng.
+In a Spring Boot application organized with **Spring Modulith**, application modules such as `orders`, `inventory`, and `notifications` run together in a single application. Whenever a call enters an instrumented module API, Spring Modulith can create a **Micrometer Observation**. That observation can become a metric and a span when the application has configured the corresponding observation handlers, registries, and tracing bridges.
 
-Các trường được gắn lên observation cho phép trả lời: module nào đang xử lý, tương tác đến qua lời gọi Spring bean hay listener, hoạt động nào chậm hoặc lỗi. Nhưng không phải trường nào cũng nên làm **low-cardinality key value**, vì hệ thống metrics thường tạo một time series riêng cho mỗi tổ hợp nhãn.
+Fields attached to an observation answer: which module is processing, whether the interaction arrived via a Spring bean call or a listener, and which operations are slow or failing. However, not every field should be a **low-cardinality key value**, because metrics systems typically create a separate time series for each label combination.
 
-Trong chương **Observation convention** của `SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY`, bài này tập trung vào câu hỏi:
+In the **Observation convention** chapter of `SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY`, this lesson focuses on the question:
 
-> Làm sao tùy chỉnh low-cardinality key values cho observation của Spring Modulith mà vẫn giữ được danh tính module, giới hạn số chuỗi metrics và không làm sai dữ liệu tracing?
+> How do you customize low-cardinality key values for Spring Modulith observations while preserving module identity, bounding the number of metric series, and avoiding corrupting tracing data?
 
-Đây là một phần của mục tiêu tổng thể: sinh tài liệu ranh giới application module, xem module graph/Actuator và kết hợp event metrics, tracing, context propagation để kiểm chứng kiến trúc mô-đun khi hệ thống vận hành.
+This is part of the broader goal: generating application module boundary documentation, viewing the module graph/Actuator, and combining event metrics, tracing, and context propagation to verify modular architecture while the system is running.
 
-Sau bài này, bạn sẽ biết cách sử dụng `ModulithObservationConvention`, chọn nhãn ít giá trị, bổ sung nhãn dựa trên module được quan sát, đối chiếu dữ liệu thực tế và phân biệt convention này với customizer dành riêng cho event publication metrics.
+After this lesson, you will know how to use `ModulithObservationConvention`, choose bounded labels, add labels based on the observed module, verify live telemetry, and distinguish this convention from the customizer dedicated to event publication metrics.
 
-## 2. Low-cardinality key value nghĩa là gì?
+## 2. What Does Low-Cardinality Key Value Mean?
 
-**Key value** là cặp khóa và giá trị đi kèm một observation, ví dụ `module.identifier=orders`. **Cardinality** là số giá trị khác nhau của một khóa hoặc số tổ hợp nhãn có thể xuất hiện trong một nhóm metric.
+A **key value** is a key–value pair attached to an observation, such as `module.identifier=orders`. **Cardinality** is the number of distinct values of a key or the number of label combinations that can appear in a metric group.
 
-Micrometer phân biệt:
+Micrometer distinguishes:
 
-| Loại dữ liệu | Đặc điểm | Ví dụ | Ứng dụng chính |
+| Data kind | Characteristics | Example | Primary use |
 | --- | --- | --- | --- |
-| **Low cardinality** | Tập giá trị hữu hạn, nhỏ và có kiểm soát | `module.identifier=orders`, `architecture.domain=commerce` | Dùng cho metric tags và span attributes |
-| **High cardinality** | Giá trị đa dạng, có thể tăng theo giao dịch hoặc request | `order.id`, URL chứa ID, phương thức có thông tin quá chi tiết | Chủ yếu phục vụ trace/log khi được phép; tránh dùng làm metric tag |
+| **Low cardinality** | Bounded, small, controlled set of values | `module.identifier=orders`, `architecture.domain=commerce` | Used for metric tags and span attributes |
+| **High cardinality** | Diverse values, can grow per transaction or request | `order.id`, URL containing ID, overly detailed method signature | Mainly for traces/logs when permitted; avoid as metric tags |
 
-Trong Micrometer, các observation handler tạo meter mặc định sử dụng **low-cardinality key values** làm tag metrics; high-cardinality key values không được dùng làm meter tags vì có thể làm số time series tăng rất lớn. Tùy hệ thống tracing và handler, cả hai loại đều có thể trở thành thuộc tính trên span.
+In Micrometer, default observation handlers that create meters use **low-cardinality key values** as metric tags; high-cardinality key values are excluded from meter tags because they can cause the number of time series to explode. Depending on the tracing system and handler, both kinds may become attributes on spans.
 
-Giả sử một Timer `module.invocations` được ghi lại theo các nhãn:
+Suppose a Timer `module.invocations` is recorded with the labels:
 
 ```text
 module.identifier = orders
@@ -36,35 +36,35 @@ module.invocation-type = bean
 architecture.domain = commerce
 ```
 
-Những giá trị này giúp nhóm vận hành lọc và tổng hợp theo ranh giới module. Đối lập, nếu thêm `order.id=<UUID mới cho từng đơn>` vào cùng Timer, ứng dụng có nguy cơ tạo một chuỗi metrics cho hầu như mỗi lần gọi.
+These values allow operations teams to filter and aggregate by module boundaries. In contrast, adding `order.id=<new UUID per order>` to the same Timer risks creating a new metric series for nearly every invocation.
 
-### 2.1. Observation, metric và span liên quan thế nào?
+### 2.1. How Are Observations, Metrics, and Spans Related?
 
 ```mermaid
 flowchart LR
-    Entry[Điểm vào application module] --> Context[ModulithContext]
+    Entry[Application module entry point] --> Context[ModulithContext]
     Context --> Convention[ModulithObservationConvention]
     Convention --> Observation[Micrometer Observation]
     Observation --> Meter[Metrics handler / Timer]
     Observation --> Trace[Tracing handler / Span]
-    Meter --> Registry[Prometheus hoặc metric backend]
-    Trace --> Exporter[Exporter và trace backend]
+    Meter --> Registry[Prometheus or metric backend]
+    Trace --> Exporter[Exporter and trace backend]
 ```
 
-Sơ đồ mô tả luồng khái niệm. Một observation **không tự bảo đảm** xuất hiện trên mọi backend: metric handler, tracing bridge, sampling, exporter và cấu hình Actuator đều phải phù hợp. `ModulithObservationConvention` quyết định tên và key values cho observation theo contract API, chứ không thay thế các thành phần truyền/xuất dữ liệu này.
+The diagram shows the conceptual flow. An observation **does not automatically guarantee** appearance in every backend: metric handlers, tracing bridges, sampling, exporters, and Actuator settings must all align. `ModulithObservationConvention` determines the name and key values for an observation under the API contract, rather than replacing those transport/export components.
 
-## 3. Những key mặc định trên module entry observation
+## 3. Default Keys on Module Entry Observations
 
-Spring Modulith nhận diện module thông qua mô hình `ApplicationModules`; observability hỗ trợ instrument những Spring component thuộc API của application module. Tài liệu về **Module Entry Span** mô tả các thuộc tính:
+Spring Modulith detects modules via the `ApplicationModules` model; observability supports instrumenting Spring components belonging to an application module's API. The **Module Entry Span** documentation describes these attributes:
 
-| Key | Ý nghĩa | Phân loại trong API `ModulithObservations` |
+| Key | Meaning | Classification in `ModulithObservations` API |
 | --- | --- | --- |
-| `module.identifier` | Định danh kỹ thuật của module | Low cardinality |
-| `module.name` | Tên module dùng hiển thị | Low cardinality |
-| `module.invocation-type` | Cách gọi vào module, như `bean` hoặc `event listener` | Low cardinality |
-| `module.method` | Phương thức đang thực thi ở module entry | High cardinality |
+| `module.identifier` | Technical identifier of the module | Low cardinality |
+| `module.name` | Display name of the module | Low cardinality |
+| `module.invocation-type` | How the module is entered, such as `bean` or `event listener` | Low cardinality |
+| `module.method` | Method executing at the module entry | High cardinality |
 
-Phân loại trên dựa vào `ModulithObservations.LowKeys` và `ModulithObservations.HighKeys` trong API Spring Modulith 2.2.x. Ví dụ một span nghiệp vụ có thể có:
+The classification above is based on `ModulithObservations.LowKeys` and `ModulithObservations.HighKeys` in the Spring Modulith 2.2.x API. For example, a business span might have:
 
 ```text
 Trace ID: abc...
@@ -77,51 +77,51 @@ Attributes:
   module.method = placeOrder(...)
 ```
 
-Đây là dữ liệu minh họa, không phải cam kết về **span name** hoặc cách hiển thị chính xác của mọi backend. `service.name` nhận diện workload được triển khai, còn `module.identifier` nhận diện phần chức năng **bên trong** modular monolith; một trace có thể chứa nhiều module entry spans nhưng vẫn cùng `service.name`.
+This is illustrative data, not a guarantee of the exact **span name** or rendering of every backend. `service.name` identifies the deployed workload, whereas `module.identifier` identifies the functional unit **inside** the modular monolith; one trace can contain multiple module entry spans while sharing the same `service.name`.
 
-**Tùy chỉnh low-cardinality keys nên giữ lại các key module mặc định**. Nếu bỏ `module.identifier`, dashboard và trace rất khó nối về module graph hoặc metadata của `GET /actuator/modulith`. Nếu biến `module.method` thành low cardinality mà không đánh giá, có thể làm tăng số series theo số phương thức, overload và cách refactor mã nguồn.
+**Customizing low-cardinality keys should preserve the default module keys**. Dropping `module.identifier` makes dashboards and traces very hard to link back to the module graph or `GET /actuator/modulith` metadata. Promoting `module.method` to low cardinality without evaluation can multiply series counts by method count, overloads, and source refactoring.
 
-## 4. `ModulithObservationConvention` là điểm mở rộng nào?
+## 4. What Kind of Extension Point Is `ModulithObservationConvention`?
 
-Spring Modulith cung cấp interface `org.springframework.modulith.observability.ModulithObservationConvention`, kế thừa `ObservationConvention<ModulithContext>` của Micrometer. `ModulithContext` chứa ngữ cảnh observation gắn với module và lời gọi được intercept.
+Spring Modulith provides the `org.springframework.modulith.observability.ModulithObservationConvention` interface, extending Micrometer's `ObservationConvention<ModulithContext>`. `ModulithContext` holds the observation context tied to the intercepted module and call.
 
-Các phương thức liên quan gồm:
+Relevant methods include:
 
-| Phương thức | Chức năng | Nên làm gì khi tùy chỉnh? |
+| Method | Function | What to do when customizing? |
 | --- | --- | --- |
-| `getLowCardinalityKeyValues(ModulithContext)` | Trả về những tag ít giá trị | Giữ các tag mặc định, bổ sung nhãn mới có tập giá trị giới hạn |
-| `getHighCardinalityKeyValues(ModulithContext)` | Trả về key values chi tiết hơn | Thường giữ mặc định; không tự động chuyển sang low cardinality |
-| `getName()` | Tên observation dùng cho instrumentation | Giữ tên mặc định nếu chưa có lý do và kế hoạch đổi metric |
-| `getContextualName(ModulithContext)` | Tên ngữ cảnh dễ đọc của hoạt động | Giữ hoặc điều chỉnh khi có quy ước tracing thống nhất |
-| `supportsContext(Observation.Context)` | Xác định context mà convention xử lý | Để cơ chế mặc định nhận `ModulithContext` khi không cần tùy biến |
+| `getLowCardinalityKeyValues(ModulithContext)` | Returns low-value-count tags | Keep default tags, append new bounded-value labels |
+| `getHighCardinalityKeyValues(ModulithContext)` | Returns more detailed key values | Usually keep defaults; do not auto-promote to low cardinality |
+| `getName()` | Observation name used for instrumentation | Keep default name unless there is a reason and metric migration plan |
+| `getContextualName(ModulithContext)` | Readable contextual name of the operation | Keep or adjust under a unified tracing convention |
+| `supportsContext(Observation.Context)` | Determines contexts handled by the convention | Leave default handling for `ModulithContext` unless customization is needed |
 
-Trong Spring Modulith 2.2, interface đã cung cấp **default methods**, thường ủy quyền việc lấy tên và key values về `ModulithContext`. Default convention được triển khai bằng `DefaultModulithObservationConvention.INSTANCE`. Vì vậy, một cách mở rộng đơn giản là implement interface và **override đúng phương thức low cardinality**, gọi lại implementation mặc định cho các khóa sẵn có.
+In Spring Modulith 2.2, the interface provides **default methods** that typically delegate name and key-value retrieval to `ModulithContext`. The default convention is implemented by `DefaultModulithObservationConvention.INSTANCE`. Thus, a simple extension approach is to implement the interface and **override only the low-cardinality method**, delegating to the default implementation for built-in keys.
 
-Không nên tạo một convention bằng cách trả về duy nhất nhãn mới:
+Do not create a convention that returns only the new label:
 
 ```java
-// Anti-pattern: đánh mất các nhãn module mặc định.
+// Anti-pattern: loses the default module labels.
 @Override
 public KeyValues getLowCardinalityKeyValues(ModulithContext context) {
     return KeyValues.of("architecture.domain", "commerce");
 }
 ```
 
-Đoạn minh họa trên dùng sai ý đồ vì loại bỏ `module.identifier`, `module.name`, `module.invocation-type`; đây không phải giải pháp nên áp dụng.
+The illustration above misuses the extension point by dropping `module.identifier`, `module.name`, and `module.invocation-type`; this should not be adopted.
 
-## 5. Cấu hình dependency để viết convention
+## 5. Configuring Dependencies to Write a Convention
 
-Với các phiên bản Spring Modulith dùng cấu trúc artifact của dòng 2.2.x, ứng dụng có thể dùng **Insight starter** cho runtime và **Observability API** để code tùy chỉnh biên dịch được:
+With Spring Modulith versions using the 2.2.x artifact layout, an application can use the **Insight starter** at runtime and **Observability API** so custom code compiles:
 
 ```xml
 <dependencies>
-    <!-- Cần trong compile classpath để import convention và context. -->
+    <!-- Needed on the compile classpath to import convention and context. -->
     <dependency>
         <groupId>org.springframework.modulith</groupId>
         <artifactId>spring-modulith-observability-api</artifactId>
     </dependency>
 
-    <!-- Kích hoạt hỗ trợ Actuator và observability khi ứng dụng chạy. -->
+    <!-- Enables Actuator support and observability at runtime. -->
     <dependency>
         <groupId>org.springframework.modulith</groupId>
         <artifactId>spring-modulith-starter-insight</artifactId>
@@ -130,25 +130,25 @@ Với các phiên bản Spring Modulith dùng cấu trúc artifact của dòng 2
 </dependencies>
 ```
 
-Sử dụng Spring Modulith BOM và dependency management tương thích Spring Boot để quản lý version, tránh trộn nhiều phiên bản API/runtime. Nếu dự án không dùng starter, có thể khai báo thành phần observability runtime tương ứng, ví dụ `spring-modulith-observability-core` ở dòng 2.2.x. Tên artifact từng thay đổi giữa các nhánh phiên bản; hãy đối chiếu tài liệu API đúng phiên bản đang triển khai.
+Use a compatible Spring Modulith BOM and Spring Boot dependency management to align versions and avoid mixing API/runtime releases. If the project does not use the starter, you can declare the corresponding runtime observability artifact, such as `spring-modulith-observability-core` in 2.2.x. Artifact names have changed between version lines; check the API docs for the exact release you deploy.
 
-Để quan sát HTTP management endpoint hoặc xuất traces ra hệ thống ngoài, còn cần cấu hình Spring Boot Actuator, Micrometer registry, tracing bridge và exporter tương thích. Có một `@Bean ModulithObservationConvention` **không tự bật tracing hay sinh dashboard**.
+To inspect HTTP management endpoints or export traces externally, you must also configure Spring Boot Actuator, a Micrometer registry, a tracing bridge, and a compatible exporter. Having a `@Bean ModulithObservationConvention` **does not automatically turn on tracing or generate dashboards**.
 
-## 6. Ví dụ: thêm `architecture.domain` theo module ID
+## 6. Example: Adding `architecture.domain` from Module ID
 
-Giả sử nhóm quy định ba domain nghiệp vụ ổn định:
+Suppose the team defines three stable business domains:
 
-| Module ID | Domain quan sát | Lý do |
+| Module ID | Observed domain | Reason |
 | --- | --- | --- |
-| `orders` | `commerce` | Luồng đơn hàng |
-| `payments` | `commerce` | Thanh toán |
-| `inventory` | `fulfillment` | Quản lý tồn kho |
-| `notifications` | `engagement` | Thông báo |
-| Module mới chưa phân loại | `other` | Giá trị dự phòng hữu hạn |
+| `orders` | `commerce` | Order flow |
+| `payments` | `commerce` | Payment processing |
+| `inventory` | `fulfillment` | Inventory management |
+| `notifications` | `engagement` | Notifications |
+| Unclassified new module | `other` | Bounded fallback value |
 
-Mục tiêu là thêm tag `architecture.domain` có **bốn giá trị tối đa** (`commerce`, `fulfillment`, `engagement`, `other`) vào các observation điểm vào module, giúp lọc dashboard theo domain nhưng vẫn biết module cụ thể.
+The goal is to add the `architecture.domain` tag with **at most four values** (`commerce`, `fulfillment`, `engagement`, `other`) to module entry observations, enabling dashboard filtering by domain while retaining individual module identity.
 
-Định nghĩa class `DomainModulithObservationConvention.java`:
+Define the class `DomainModulithObservationConvention.java`:
 
 ```java
 package com.example.shop.observability;
@@ -172,7 +172,7 @@ final class DomainModulithObservationConvention
             default -> "other";
         };
 
-        // Giữ nguyên toàn bộ key mặc định của Spring Modulith.
+        // Preserve all default Spring Modulith keys.
         return ModulithObservationConvention.super
             .getLowCardinalityKeyValues(context)
             .and(KeyValue.of("architecture.domain", domain));
@@ -180,9 +180,9 @@ final class DomainModulithObservationConvention
 }
 ```
 
-Đây là ví dụ cho **Java 17+** dùng switch expression. `context.getModule().getIdentifier()` lấy identifier của module được framework quan sát. Tính năng này giúp tránh suy module ID từ tên class, URL HTTP hoặc `traceId`. Nếu dự án có nested modules hoặc quy tắc ID riêng, bảng mapping cần được quản lý tương ứng.
+This example targets **Java 17+** using a switch expression. `context.getModule().getIdentifier()` retrieves the identifier of the module observed by the framework. This avoids guessing the module ID from class names, HTTP URLs, or `traceId`. If your project uses nested modules or custom ID rules, maintain the mapping table accordingly.
 
-Đăng ký convention làm Spring bean qua class cấu hình `ModulithObservationConfiguration.java`:
+Register the convention as a Spring bean via configuration class `ModulithObservationConfiguration.java`:
 
 ```java
 package com.example.shop.observability;
@@ -201,11 +201,11 @@ class ModulithObservationConfiguration {
 }
 ```
 
-Lúc chạy, tích hợp Spring Modulith sẽ dùng convention bean phù hợp tại những module entry observations được instrument. Nếu ứng dụng có nhiều bean cùng kiểu convention, cơ chế chọn bean/auto-configuration cần được kiểm tra với phiên bản; tránh đăng ký nhiều convention cạnh tranh mà không có quy tắc rõ ràng.
+At runtime, Spring Modulith's integration will apply the matching convention bean at instrumented module entry observations. If an application has multiple beans of the convention type, verify the bean-selection/auto-configuration behavior for your version; avoid registering competing conventions without clear rules.
 
-### 6.1. Tại sao cách nối với giá trị mặc định quan trọng?
+### 6.1. Why Is Chaining onto Default Values Important?
 
-Đoạn:
+The snippet:
 
 ```java
 ModulithObservationConvention.super
@@ -213,7 +213,7 @@ ModulithObservationConvention.super
     .and(KeyValue.of("architecture.domain", domain));
 ```
 
-thực hiện hai việc: lấy những key mặc định và nối thêm key nghiệp vụ. Về ý nghĩa, một observation có thể có:
+does two things: retrieves the default keys and appends the business key. Conceptually, an observation can carry:
 
 ```text
 module.identifier = inventory
@@ -222,53 +222,53 @@ module.invocation-type = bean
 architecture.domain = fulfillment
 ```
 
-Không cần ghi lại thủ công từng key mặc định. Cách ủy quyền này giảm nguy cơ bỏ sót tag sau khi nâng phiên bản framework. Tên observation, contextual name và high-cardinality values vẫn do các default methods điều khiển vì ví dụ không override chúng.
+There is no need to rewrite every default key manually. This delegation approach lowers the risk of missing tags after upgrading framework versions. Observation name, contextual name, and high-cardinality values remain governed by the default methods because the example does not override them.
 
-### 6.2. Có nên đưa môi trường vào `architecture.domain`?
+### 6.2. Should Environment Be Put into `architecture.domain`?
 
-Không. Domain ở đây là phân loại **trách nhiệm kiến trúc**; môi trường `dev`, `staging`, `production` là chiều **triển khai**. Nếu cần lọc theo môi trường, nên kiểm tra resource attributes hoặc nhãn hạ tầng đã có trong registry/collector, tránh tạo nhiều key khác nhau cùng biểu diễn `environment`.
+No. Domain here classifies **architectural responsibility**; environments `dev`, `staging`, `production` are a **deployment** dimension. If you need to filter by environment, check resource attributes or infrastructure labels already present in your registry/collector rather than creating multiple keys representing `environment`.
 
-## 7. Những yêu cầu với một tag low-cardinality tốt
+## 7. Requirements for a Good Low-Cardinality Tag
 
-| Tiêu chí | Cách đánh giá | Ví dụ đúng / sai |
+| Criterion | How to evaluate | Good / bad example |
 | --- | --- | --- |
-| Tập giá trị hữu hạn | Giá trị có thể được liệt kê hoặc giới hạn bằng enum | `commerce` đúng; `customerId` sai |
-| Ổn định qua request | Không lấy dữ liệu ngẫu nhiên/tạo mới từng lần | Module ID đúng; UUID request sai |
-| Ý nghĩa rõ ràng | Trả lời được câu hỏi dashboard hoặc cảnh báo | `architecture.domain` phân nhóm module |
-| Dùng chung convention | Tất cả module dùng cùng quy tắc chuẩn hóa | `fulfillment`, tránh `Fulfillment`/`fulfilment` lẫn lộn |
-| Không tiết lộ dữ liệu nhạy cảm | Không gắn email, mã thông báo, danh tính cá nhân | Bucket nghiệp vụ đúng; email sai |
-| Không nhân đôi metadata | Kiểm tra tag có sẵn ở Modulith/OTel | Không thêm `app.module` nếu đã dùng `module.identifier` |
-| Có chính sách thay đổi | Đổi tên module/domain cần cập nhật dashboard, alert | Ghi rõ mapping theo version |
+| Bounded value set | Values can be enumerated or constrained by an enum | `commerce` good; `customerId` bad |
+| Stable across requests | Does not take random or per-call generated data | Module ID good; request UUID bad |
+| Clear meaning | Answers a dashboard or alerting question | `architecture.domain` groups modules |
+| Shared convention | All modules use the same normalized spelling | `fulfillment`, avoiding mixed `Fulfillment`/`fulfilment` |
+| No sensitive data exposure | Does not attach emails, tokens, or personal identifiers | Business bucket good; email bad |
+| No duplicated metadata | Check existing tags in Modulith/OTel | Don't add `app.module` if `module.identifier` is already used |
+| Change policy | Renaming a module/domain requires updating dashboards and alerts | Document mapping by version |
 
-Một lời gọi tới `orders` có thể có nhiều thuộc tính nghiệp vụ trong method arguments, nhưng `ModulithContext` chủ yếu phản ánh **module và method invocation**. Không nên dùng convention như điểm đọc bất kỳ tham số nghiệp vụ nào để tạo tag, đặc biệt là ID hoặc nội dung payload; dễ làm cardinality tăng và tạo rủi ro dữ liệu.
+A call to `orders` may carry many business fields in method arguments, but `ModulithContext` primarily reflects **the module and method invocation**. Do not treat the convention as a hook to read arbitrary business arguments for tags, especially IDs or payload contents; that easily inflates cardinality and creates data-exposure risks.
 
-Khi cần metric cho các thuộc tính riêng của **event**, dùng công cụ phù hợp hơn là `ModulithEventMetricsCustomizer` (xem phần tiếp theo), với các giá trị đã được kiểm soát cardinality.
+When you need metrics for **event-specific** attributes, the better tool is `ModulithEventMetricsCustomizer` (see later section), with cardinality-controlled values.
 
-## 8. Phân biệt ba cơ chế mở rộng observability
+## 8. Distinguishing Three Observability Extension Mechanisms
 
-| Cơ chế | Đối tượng chính | Khi nào dùng? | Điểm cần lưu ý |
+| Mechanism | Primary target | When to use? | Important caveat |
 | --- | --- | --- | --- |
-| **`ModulithObservationConvention`** | Observation cho các điểm vào application module (`ModulithContext`) | Thêm/sửa tên hoặc low/high key values dựa trên module/entry context | Giữ các key mặc định để không mất khả năng đối chiếu kiến trúc |
-| **`ModulithEventMetricsCustomizer`** | Counter cho một loại domain event được publish | Thêm tag nghiệp vụ hữu hạn như `sales.channel` vào counter riêng cho `OrderPlaced` | Không mặc định áp dụng cho mọi module span hoặc mọi counter tổng hợp |
-| **Micrometer `ObservationFilter`** | Observation contexts đi qua registry mà filter được đăng ký | Quy tắc rộng hơn, ví dụ bổ sung một nhãn áp dụng cho nhiều loại observation | Có thể ảnh hưởng cả HTTP/DB và các observation ngoài Modulith; cần giới hạn phạm vi |
+| **`ModulithObservationConvention`** | Observations for application module entry points (`ModulithContext`) | Add/modify names or low/high key values based on module/entry context | Preserve default keys so architectural correlation is not lost |
+| **`ModulithEventMetricsCustomizer`** | Counters for a published domain event type | Add bounded business tags like `sales.channel` to the dedicated `OrderPlaced` counter | Does not automatically apply to module spans or aggregate counters |
+| **Micrometer `ObservationFilter`** | Observation contexts passing through the registry where the filter is registered | Broader rules, such as adding a label across many observation types | Can affect HTTP/DB and non-Modulith observations; scope carefully |
 
-Ví dụ bài toán:
+Problem examples:
 
-- Muốn nhóm **thời gian gọi vào module** theo `architecture.domain`: dùng `ModulithObservationConvention` như phần 6.
-- Muốn nhóm **lần publish `OrderPlaced`** theo `sales.channel`: dùng `ModulithEventMetricsCustomizer`, không cố đọc toàn bộ event payload từ `ModulithContext`.
-- Muốn thêm `deployment.environment` lên nhiều loại observation: cân nhắc **resource attribute/registry/collector** trước khi viết một filter toàn cục.
+- Want to group **module call durations** by `architecture.domain`: use `ModulithObservationConvention` as in section 6.
+- Want to group **`OrderPlaced` publications** by `sales.channel`: use `ModulithEventMetricsCustomizer` instead of trying to read the entire event payload from `ModulithContext`.
+- Want to attach `deployment.environment` across many observation kinds: consider **resource attributes/registry/collector** before writing a global filter.
 
-Hai khái niệm còn cần tách riêng: **module graph** mô tả dependency tĩnh, còn **Observation** mô tả phần thực thi được instrument. Một module có trong graph nhưng không có span của một request cụ thể không có nghĩa module đó đã biến mất khỏi hệ thống.
+Two concepts also need to stay separate: the **module graph** describes static dependencies, whereas **Observations** describe instrumented execution. A module appearing in the graph without a span in a specific request does not mean the module disappeared from the system.
 
-## 9. Cardinality và chi phí sau khi thêm key
+## 9. Cardinality and Cost After Adding a Key
 
-Số time series phụ thuộc số **tổ hợp nhãn thực sự xuất hiện**. Một ước lượng biên trên đơn giản cho các chiều độc lập là:
+Time-series count depends on the **actual label combinations that occur**. A simple upper-bound estimate for independent dimensions is:
 
 \[
 S_{\max} \leq \prod_{i=1}^{n} C_i
 \]
 
-với `C_i` là số giá trị của nhãn thứ `i`. Nhưng các chiều thường **không độc lập**. Trong ví dụ của phần 6, `architecture.domain` được suy ra một cách xác định từ `module.identifier`:
+where `C_i` is the number of values for the `i`-th label. However, dimensions are often **not independent**. In the section 6 example, `architecture.domain` is deterministically derived from `module.identifier`:
 
 ```text
 module.identifier=orders        -> architecture.domain=commerce
@@ -277,37 +277,37 @@ module.identifier=inventory     -> architecture.domain=fulfillment
 module.identifier=notifications -> architecture.domain=engagement
 ```
 
-Điều này có một hệ quả quan trọng: **không thể tự động nhân số series lên bốn lần** chỉ vì `architecture.domain` có bốn giá trị. Với mỗi giá trị module ID, domain đã cố định; nếu các chiều khác không đổi, số tổ hợp label có thể **giữ nguyên** trước và sau khi thêm tag. Dù vậy, label mới vẫn tăng độ dài mỗi series, dữ liệu index và công sức bảo trì mapping.
+This has an important consequence: **the number of series does not automatically quadruple** just because `architecture.domain` has four values. For each module ID, the domain is fixed; if other dimensions remain unchanged, the number of label combinations can **stay the same** before and after adding the tag. Even so, the new label increases per-series length, index size, and mapping maintenance overhead.
 
-Ví dụ sizing:
+Sizing example:
 
-| Trường hợp | Giả định | Số chuỗi tối đa minh họa |
+| Case | Assumptions | Illustrative max series |
 | --- | --- | ---: |
-| Trước khi thêm domain | 4 module × 2 invocation type × 3 instance | 24 |
-| Thêm domain **suy ra từ module ID** | Mỗi module ánh xạ đúng 1 domain | Vẫn tối đa 24 nếu không đổi các nhãn khác |
-| Thêm một nhãn độc lập có 5 giá trị | Mỗi module/type/instance có thể gặp cả 5 giá trị | Tối đa 120 |
-| Thêm `orderId` thay đổi từng request | Giá trị gần như vô hạn | Có thể tăng theo số giao dịch |
+| Before adding domain | 4 modules × 2 invocation types × 3 instances | 24 |
+| Adding domain **derived from module ID** | Each module maps to exactly 1 domain | Still max 24 if other labels are unchanged |
+| Adding an independent 5-value label | Each module/type/instance can encounter all 5 values | Max 120 |
+| Adding `orderId` varying per request | Virtually unbounded values | Can grow with transaction volume |
 
-Số chuỗi thực tế có thể ít hơn biên trên vì không phải module nào cũng có listener và bean entry ở mọi instance. Ngoài chi phí cardinality, còn phải xem số samples, scrape payload, chi phí lưu trữ, backend indexing và latency truy vấn. Với một series scrape 30 giây/lần, nếu tồn tại và được xuất liên tục trong ngày thì có khoảng `86.400 / 30 = 2.880` samples/ngày; số này mới chỉ là một thành phần của ước lượng dung lượng.
+Actual series counts may be lower than the upper bound because not every module has both listeners and bean entries on every instance. Beyond cardinality cost, you must consider sample rates, scrape payloads, storage costs, backend indexing, and query latency. For a single series scraped every 30 seconds, running continuously throughout a day produces roughly `86,400 / 30 = 2,880` samples/day; that is only one part of capacity estimation.
 
-### 9.1. Lựa chọn nhãn độc lập phải có lý do rõ
+### 9.1. Independent Labels Require Clear Justification
 
-Một giá trị như `business.priority=HIGH/NORMAL/LOW` **có thể** hữu ích nếu mỗi module entry có thể thực sự được phân vào một nhóm trong tập hữu hạn. Nhưng lấy `priority` từ một request rồi đưa vào convention cần bảo đảm nguồn dữ liệu và cách xử lý ranh giới; nếu yêu cầu là đo theo đơn hàng cụ thể, metrics thường không phải công cụ phù hợp nhất.
+A value like `business.priority=HIGH/NORMAL/LOW` **can** be useful if each module entry can genuinely be classified into a bounded bucket. However, pulling `priority` from a request into a convention requires ensuring a clean data source and boundary handling; if the goal is measuring per individual order, metrics are usually not the right tool.
 
-**Không dùng một số lượng giá trị nhỏ được ước lượng từ vài request để kết luận nhãn có cardinality thấp.** Giá trị có thể tăng sau deploy, do người dùng nhập chuỗi mới hoặc do kết hợp với các tag khác.
+**Do not conclude a label is low cardinality based on a small sample observed over a few requests.** Values can grow after deployment, from user-supplied free text, or by multiplying with other tags.
 
-## 10. Kiểm chứng observation sau khi áp dụng convention
+## 10. Verifying Observations After Applying the Convention
 
-Hãy thử trong **môi trường phát triển** với ít nhất hai luồng nghiệp vụ: một lời gọi vào module `orders`, một lời gọi vào `inventory`, và nếu ứng dụng hỗ trợ, một listener của `notifications`.
+Test in a **development environment** with at least two business flows: a call into the `orders` module, a call into `inventory`, and if supported by the app, a `notifications` listener.
 
-1. **Xác nhận code được instrument**: lời gọi đi qua Spring component thuộc API module; không phải mọi method nội bộ đều có module entry observation riêng.
-2. **Xác nhận convention bean được tạo**: class cấu hình được Spring Boot quét, có dependency API/runtime phù hợp và không bị một cấu hình khác thay thế.
-3. **Tạo traffic thực tế**: gọi API đặt hàng hoặc phát event hợp lệ để tạo observation.
-4. **Kiểm tra meter**: dùng Spring Boot Actuator `/actuator/metrics` nếu đã cấu hình Micrometer meter handler/registry.
-5. **Kiểm tra span**: nếu đã cấu hình tracing bridge và exporter, mở trace, kiểm tra các attributes `module.identifier`, `module.name`, `architecture.domain`.
-6. **Đối chiếu metadata**: so với module graph và `GET /actuator/modulith` của **cùng build**; tên module phải khớp nguồn mô hình.
+1. **Confirm code is instrumented**: calls pass through Spring components in the module API; not every internal method gets its own module entry observation.
+2. **Confirm the convention bean is created**: the configuration class is scanned by Spring Boot, compatible API/runtime dependencies are present, and no other configuration replaces it.
+3. **Generate real traffic**: call an order API or emit a valid event to produce observations.
+4. **Inspect meters**: use Spring Boot Actuator `/actuator/metrics` if a Micrometer meter handler/registry is configured.
+5. **Inspect spans**: if a tracing bridge and exporter are configured, open a trace and verify attributes `module.identifier`, `module.name`, and `architecture.domain`.
+6. **Cross-check metadata**: compare against the module graph and `GET /actuator/modulith` of **the same build**; module names must match the model source.
 
-Ví dụ cấu hình Actuator tối thiểu cho dev:
+Example minimal Actuator config for dev:
 
 ```yaml
 management:
@@ -317,17 +317,17 @@ management:
         include: health,metrics,modulith,prometheus
 ```
 
-`prometheus` cần registry tương ứng; nếu không có, endpoint đó có thể không hiện diện. Các endpoint quản trị cần được bảo vệ trong production và đường dẫn thực có thể thay đổi theo cổng management và base path.
+`prometheus` requires its corresponding registry; otherwise, that endpoint may not be present. Management endpoints must be secured in production, and actual paths may vary with management port and base path.
 
-### 10.1. Đọc tag qua `/actuator/metrics`
+### 10.1. Reading Tags via `/actuator/metrics`
 
-Observation name mặc định của Modulith 2.2.x là `module.invocations` theo `ModulithContext.DEFAULT_CONVENTION_NAME`. Sau khi tạo traffic, thử:
+The default observation name in Modulith 2.2.x is `module.invocations` per `ModulithContext.DEFAULT_CONVENTION_NAME`. After generating traffic, try:
 
 ```bash
 curl -sS http://localhost:8080/actuator/metrics/module.invocations | jq .
 ```
 
-Một phản hồi **minh họa**, rút gọn:
+An **illustrative**, abridged response:
 
 ```json
 {
@@ -343,9 +343,9 @@ Một phản hồi **minh họa**, rút gọn:
 }
 ```
 
-Đây là JSON mô phỏng. Meter thực tế có thể có nhiều tag khác, tên và kết quả phụ thuộc Spring Boot/Micrometer handler, phiên bản và những lời gọi đã được instrument. Trước khi kết luận convention thất bại, hãy kiểm tra `GET /actuator/metrics` có liệt kê meter đó hay không.
+This is simulated JSON. Actual meters may have additional tags, and names/results depend on Spring Boot/Micrometer handlers, versions, and instrumented calls. Before concluding the convention failed, verify whether `GET /actuator/metrics` lists that meter.
 
-Lọc một module và một domain bằng các query parameter `tag`:
+Filter for a specific module and domain using `tag` query parameters:
 
 ```bash
 curl -sS \
@@ -353,11 +353,11 @@ curl -sS \
   | jq .
 ```
 
-Nếu Meter hiện không có tên này, kiểm tra danh sách meter thực tế, observation handler, việc tạo traffic và custom convention trước khi chọn tên khác.
+If this meter name is absent, check the live meter list, observation handlers, traffic generation, and custom convention before guessing a different name.
 
-### 10.2. Đọc span trên tracing backend
+### 10.2. Reading Spans in a Tracing Backend
 
-Sơ đồ span giả định sau khi instrument:
+Hypothetical span hierarchy after instrumentation:
 
 ```text
 trace: checkout
@@ -368,13 +368,13 @@ trace: checkout
                                  architecture.domain=fulfillment)
 ```
 
-Thứ tự và quan hệ span phụ thuộc instrumentation, sampling và context propagation; đây là luồng mong đợi để kiểm tra, không phải bảo đảm mỗi bước đều có span. Tên module được xác định tại **module đang thực thi**, không phải sao chép nhãn của module gọi sang mọi span con.
+Span ordering and nesting depend on instrumentation, sampling, and context propagation; this is the expected flow to verify, not a guarantee that every step emits a span. The module name is determined by **the currently executing module**, rather than copying the caller module's labels onto all child spans.
 
-## 11. Kiểm tra kết quả trong Prometheus/Grafana
+## 11. Verifying Results in Prometheus/Grafana
 
-Với Micrometer Prometheus registry và meter Timer được xuất, tên metric và label sẽ được chuẩn hóa theo naming convention của backend. **Đừng tự mặc định** mọi phiên bản đều đặt tên giống nhau; mở `/actuator/prometheus` để xem tên thực tế trước.
+With the Micrometer Prometheus registry and an exported Timer meter, metric names and labels are normalized according to the backend's naming conventions. **Do not assume** every version names them identically; inspect `/actuator/prometheus` first to see actual names.
 
-Giả sử metric được xuất với tên `module_invocations_seconds_count`, label `module_identifier` và `architecture_domain`, truy vấn PromQL minh họa:
+Assuming the metric is exported as `module_invocations_seconds_count` with labels `module_identifier` and `architecture_domain`, an illustrative PromQL query is:
 
 ```promql
 sum by (architecture_domain) (
@@ -382,11 +382,11 @@ sum by (architecture_domain) (
 )
 ```
 
-Kết quả là **tốc độ invocation được đo theo domain** (lần/giây), không phải số request HTTP và cũng không phải số publication event. Nếu một HTTP request đi qua nhiều module, có thể có nhiều module entry invocations được ghi nhận.
+The result is the **measured invocation rate by domain** (calls/second), not HTTP request rate and not event publication rate. If a single HTTP request crosses multiple modules, multiple module entry invocations can be recorded.
 
-Với histogram/timer phù hợp đã được cấu hình để xuất bucket, có thể xem độ trễ phân vị bằng `histogram_quantile`, nhưng không nên viết truy vấn dựa trên `_bucket` nếu ứng dụng chưa bật histogram buckets và backend chưa có chuỗi tương ứng.
+With a histogram/timer configured to export buckets, percentile latencies can be queried with `histogram_quantile`, though you should not write `_bucket` queries if histogram buckets are not enabled and the backend lacks those series.
 
-Để xem số tổ hợp nhãn đang tồn tại:
+To inspect the number of existing label combinations:
 
 ```promql
 count by (module_identifier, architecture_domain) (
@@ -394,11 +394,11 @@ count by (module_identifier, architecture_domain) (
 )
 ```
 
-Giá trị có thể phản ánh nhiều instance hoặc chiều nhãn khác nhau; cần hiểu cấu hình scrape trước khi xem nó là “số module”. Nếu một module bị đổi tên, các series cũ và mới có thể cùng xuất hiện một thời gian trong dữ liệu lịch sử. Dashboard cần quản lý việc đổi nhãn theo version.
+The count may reflect multiple instances or additional label dimensions; understand your scrape setup before interpreting it as "number of modules." If a module is renamed, old and new series may coexist in historical data for some time. Dashboards should handle label changes across versions.
 
-## 12. Một điểm dễ nhầm: convention khác event counter customizer
+## 12. Common Confusion: Conventions Differ from Event Counter Customizers
 
-Giả sử `orders` publish `OrderPlaced`, được `inventory` và `notifications` xử lý:
+Suppose `orders` publishes `OrderPlaced`, handled by `inventory` and `notifications`:
 
 ```mermaid
 flowchart LR
@@ -407,75 +407,75 @@ flowchart LR
     Event --> Notifications[notifications: listener]
 ```
 
-Observation của lời gọi module và **counter lần publish event** có nguồn instrument khác nhau. Ví dụ:
+Observations of module invocations and **counters of event publications** come from different instrumentation sources. For example:
 
-| Câu hỏi | Công cụ nên dùng |
+| Question | Tool to use |
 | --- | --- |
-| Tên module nào đang chạy trong một module entry span? | `ModulithObservationConvention` + tracing |
-| Tần suất đi vào module `inventory` theo domain là bao nhiêu? | Timer/metric từ module entry observation với `architecture.domain` |
-| Số lần publish `OrderPlaced` qua kênh `MOBILE` là bao nhiêu? | `ModulithEventMetricsCustomizer` tùy chỉnh counter của `OrderPlaced` |
-| Listener `notifications` đã hoàn tất hay thất bại? | Event Publication Registry, listener metrics/logs và traces |
+| Which module is running inside a module entry span? | `ModulithObservationConvention` + tracing |
+| What is the entry rate into `inventory` grouped by domain? | Timer/metric from module entry observations with `architecture.domain` |
+| How many times was `OrderPlaced` published via `MOBILE`? | `ModulithEventMetricsCustomizer` customizing the `OrderPlaced` counter |
+| Did the `notifications` listener finish or fail? | Event Publication Registry, listener metrics/logs, and traces |
 
-Một lần publish `OrderPlaced` có thể dẫn đến nhiều listener; không nên lấy count của module entry invocations làm số event được publish. Ngược lại, counter `module.events.published` không tự cho biết độ trễ và kết quả xử lý của từng listener.
+A single `OrderPlaced` publication can trigger multiple listeners; do not treat the count of module entry invocations as the number of published events. Conversely, the `module.events.published` counter does not tell you individual listener latency or processing outcomes.
 
-Nếu listener chạy **bất đồng bộ**, trace context có thể phải được truyền qua executor hoặc broker. Việc truyền đúng `traceId` giúp liên hệ hành trình, còn `module.identifier`/`architecture.domain` tại listener cần được tính theo **module đích**. Một span bị tách trace do thiếu context propagation không nhất thiết có module tag sai.
+If listeners run **asynchronously**, trace context may need to be propagated across executors or brokers. Propagating the right `traceId` links the journey, while `module.identifier`/`architecture.domain` on the listener must be evaluated for **the target module**. A span with a split trace due to missing context propagation does not necessarily mean its module tag is wrong.
 
-## 13. Sai lầm phổ biến và cách xử lý
+## 13. Common Mistakes and Fixes
 
-| Triệu chứng / sai lầm | Nguyên nhân hoặc rủi ro | Cách xử lý |
+| Symptom / mistake | Cause or risk | Resolution |
 | --- | --- | --- |
-| Sau tùy chỉnh không thấy `module.identifier` | Convention trả về chỉ các tag mới | Nối tag mới với `getLowCardinalityKeyValues` mặc định |
-| `architecture.domain` có hàng nghìn giá trị | Lấy domain từ ID request/tenant hoặc input tự do | Dùng enum/bucket/mapping hữu hạn; đưa ID sang logs/traces |
-| Đổi `getName()` làm dashboard cũ trống | Tên observation/meter thay đổi | Giữ tên mặc định hoặc cập nhật truy vấn có kiểm soát |
-| Không thấy metric `module.invocations` | Chưa có traffic, Meter handler/registry chưa bật hoặc instrumentation không áp dụng | Kiểm tra startup, beans, đường gọi và metrics endpoint |
-| Có trace nhưng không thấy nhãn mới | Span không phải module entry span, khác convention, exporter/processor loại bỏ tag | Kiểm tra đúng span, handler và pipeline |
-| Thấy nhãn trên `orders` nhưng listener vẫn mang `orders` | Nhãn tự gắn theo producer bị sao chép sang consumer | Xác định module ở entry point listener từ `ModulithContext` |
-| Không thấy span của phương thức `internal` | Module instrumentation không bao phủ mọi method | Kiểm tra bề mặt API và cơ chế intercept, không ép suy luận từ trace |
-| Tag có vẻ ít giá trị nhưng series vẫn lớn | Kết hợp với nhiều chiều khác, instance và histogram | Đo active series, query latency, memory và scrape size |
-| Không thấy `architecture.domain` trên counter `OrderPlaced` | Custom observation convention không áp dụng cho event counter tùy chỉnh | Dùng đúng event metrics customizer cho counter này |
-| Graph và trace dùng tên module khác nhau | Khác build, module detection hoặc custom mapping | Đối chiếu module ID ở `ApplicationModules`/Actuator và bản chạy |
+| `module.identifier` missing after customization | Convention returns only new tags | Chain new tags onto default `getLowCardinalityKeyValues` |
+| `architecture.domain` has thousands of values | Deriving domain from request/tenant ID or free-form input | Use a bounded enum/bucket/mapping; put IDs in logs/traces |
+| Changing `getName()` leaves legacy dashboards blank | Observation/meter name changed | Keep default name or update queries in a controlled rollout |
+| `module.invocations` metric missing | No traffic yet, meter handler/registry disabled, or instrumentation not applied | Check startup, beans, call path, and metrics endpoint |
+| Traces exist without the new label | Span is not a module entry span, different convention active, or exporter/processor drops tag | Check exact span, handler, and pipeline |
+| Label shows `orders` on caller and listener keeps `orders` | Label attached by producer was copied to consumer | Resolve module at listener entry point from `ModulithContext` |
+| Missing span for an `internal` method | Module instrumentation does not cover all methods | Check API surface and interception mechanism; don't force assumptions from traces |
+| Low-value-count tag still causes high series count | Combines with many other dimensions, instances, and histograms | Measure active series, query latency, memory, and scrape size |
+| `architecture.domain` missing on `OrderPlaced` counter | Custom observation convention does not apply to custom event counters | Use the event metrics customizer for that counter |
+| Graph and traces show different module names | Different builds, module detection, or custom mapping | Cross-check module IDs in `ApplicationModules`/Actuator and live app |
 
-Nhớ rằng một thay đổi làm `modules.verify()` pass không có nghĩa metrics đã đúng, và một dashboard đẹp không chứng minh ranh giới module hợp lệ. **Verification kiểm tra kiến trúc tĩnh; observability mô tả hoạt động đã được instrument.**
+Remember that passing `modules.verify()` does not mean metrics are right, and a clean dashboard does not prove module boundaries are valid. **Verification checks static architecture; observability describes instrumented runtime activity.**
 
-## 14. Bài thực hành: thiết kế và xác minh low-cardinality keys
+## 14. Practice Exercise: Designing and Verifying Low-Cardinality Keys
 
-**Bối cảnh:** dự án có `orders`, `inventory` và `notifications`. Nhóm muốn báo cáo số lời gọi vào module và độ trễ theo domain nghiệp vụ mà không làm mất các tag module mặc định.
+**Context:** the project has `orders`, `inventory`, and `notifications`. The team wants to report module invocation counts and latencies by business domain without losing default module tags.
 
-| Bước | Thao tác | Tiêu chí hoàn thành |
+| Step | Action | Completion criterion |
 | --- | --- | --- |
-| 1 | Liệt kê module ID qua `ApplicationModules` hoặc Actuator của cùng build | Có `orders`, `inventory`, `notifications` đúng như thiết kế |
-| 2 | Định nghĩa mapping domain hữu hạn | `orders -> commerce`, `inventory -> fulfillment`, `notifications -> engagement` |
-| 3 | Thêm `spring-modulith-observability-api` khi cần code compile, runtime Insight/Observability phù hợp | Context và convention có trên classpath |
-| 4 | Implement `ModulithObservationConvention`, giữ low keys mặc định | Có thêm `architecture.domain` bên cạnh module ID/name/invocation type |
-| 5 | Đăng ký một bean convention | Ứng dụng khởi động và instrumentation áp dụng đúng convention |
-| 6 | Chạy lời gọi qua API từng module | Có module entry observations được hỗ trợ tạo ra |
-| 7 | Xem `/actuator/metrics` và traces | Xác nhận tag và giá trị thực tế |
-| 8 | Kiểm tra active series/heap/scrape | Không vượt ngân sách metrics của nhóm |
-| 9 | Kích hoạt listener bất đồng bộ | Module đích được gắn tag đúng, correlation được kiểm tra riêng |
-| 10 | So sánh với module graph, kiểm tra `modules.verify()` | Dữ liệu runtime phản ánh đúng danh tính module của kiến trúc |
+| 1 | List module IDs via `ApplicationModules` or Actuator on the same build | `orders`, `inventory`, `notifications` match design |
+| 2 | Define a bounded domain mapping | `orders -> commerce`, `inventory -> fulfillment`, `notifications -> engagement` |
+| 3 | Add `spring-modulith-observability-api` for compile and matching Insight/Observability runtime | Context and convention are on the classpath |
+| 4 | Implement `ModulithObservationConvention`, preserving default low keys | `architecture.domain` appears alongside module ID/name/invocation type |
+| 5 | Register one convention bean | Application starts and instrumentation applies the right convention |
+| 6 | Trigger calls through each module's API | Supported module entry observations are produced |
+| 7 | Inspect `/actuator/metrics` and traces | Confirm live tags and values |
+| 8 | Check active series/heap/scrape size | Stays within the team's metrics budget |
+| 9 | Trigger an async listener | Target module tagged properly; correlation verified separately |
+| 10 | Compare with module graph, run `modules.verify()` | Runtime data reflects architectural module identities |
 
-### 14.1. Những câu hỏi cần tự trả lời
+### 14.1. Questions to Answer Yourself
 
-1. **Low-cardinality key value là gì?** Cặp khóa–giá trị có số giá trị tiềm năng hữu hạn và được kiểm soát, thích hợp cho metric tags.
-2. **Tại sao không return chỉ `KeyValues.of("architecture.domain", "commerce")`?** Vì cách đó xóa các key mặc định dùng nhận diện module.
-3. **Nên đọc module ID từ đâu?** Từ `ModulithContext`/module model mà Spring Modulith nhận diện, không từ HTTP path hoặc ID giao dịch.
-4. **Domain có bốn giá trị có làm series nhân bốn không?** Không nhất thiết. Nếu domain suy ra một cách xác định từ module ID, số tổ hợp nhãn có thể không đổi.
-5. **Metric cho biết listener `OrderPlaced` đã xử lý thành công chưa?** Timer module invocation và counter publish không tự khẳng định điều đó; cần đo outcome hoặc xem Event Publication Registry.
-6. **Tại sao trace thiếu span chưa chứng minh module thiếu?** Vì có thể request chưa vào module, instrumentation chưa bao phủ phương thức, sampling hoặc context propagation không phù hợp.
-7. **Khi nào dùng `ModulithEventMetricsCustomizer`?** Khi muốn thêm tag cho counter xuất bản một loại domain event cụ thể, thay vì module entry observation nói chung.
+1. **What is a low-cardinality key value?** A key–value pair with a bounded, controlled number of potential values, suitable for metric tags.
+2. **Why not return only `KeyValues.of("architecture.domain", "commerce")`?** Because doing so erases the default keys used to identify modules.
+3. **Where should module ID be read from?** From the `ModulithContext`/module model detected by Spring Modulith, not from HTTP paths or transaction IDs.
+4. **Does a four-value domain quadruple the number of series?** Not necessarily. When domain is deterministically derived from module ID, label combinations may remain unchanged.
+5. **Do metrics tell whether the `OrderPlaced` listener succeeded?** Module invocation timers and publish counters do not confirm that on their own; measure outcomes or check the Event Publication Registry.
+6. **Why does a missing span in a trace not prove a module is missing?** Because requests may not have entered the module, instrumentation may not cover the method, or sampling/context propagation may be misconfigured.
+7. **When should you use `ModulithEventMetricsCustomizer`?** When adding tags to the publication counter of a specific domain event type, rather than module entry observations in general.
 
-## 15. Nguyên tắc ghi nhớ
+## 15. Principles to Remember
 
-`ModulithObservationConvention` giúp tùy chỉnh các thuộc tính của observation tại ranh giới application module. Khi cần **thêm low-cardinality key values**, hãy mở rộng giá trị mặc định từ `ModulithContext`, dùng tên tag nhất quán và chọn tập giá trị hữu hạn, ổn định. Dùng `module.identifier`, `module.name`, `module.invocation-type` để nối dữ liệu quan sát với cấu trúc Spring Modulith; tránh đưa ID giao dịch hoặc thông tin cá nhân vào metric labels.
+`ModulithObservationConvention` helps customize observation attributes at application module boundaries. When you need to **add low-cardinality key values**, extend the default values from `ModulithContext`, use consistent tag names, and pick a bounded, stable value set. Use `module.identifier`, `module.name`, and `module.invocation-type` to tie observational data back to the Spring Modulith structure; avoid putting transaction IDs or personal data into metric labels.
 
-Tính cardinality dựa trên **tổ hợp nhãn thực tế**, đặc biệt lưu ý nhãn mới có thể phụ thuộc hoàn toàn vào một nhãn đã có và không làm tăng số series theo phép nhân đơn giản. Luôn kiểm tra bằng Actuator/Prometheus và trace backend, phân biệt module invocation observations với event publication counters, và dùng module graph cùng `modules.verify()` để kiểm chứng các quy tắc kiến trúc tĩnh.
+Estimate cardinality from **actual label combinations**, paying special attention when a new label is functionally dependent on an existing label and therefore does not multiply series linearly. Always verify via Actuator/Prometheus and trace backends, distinguish module invocation observations from event publication counters, and use the module graph plus `modules.verify()` to enforce static architectural rules.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): module spans, event metrics và cách đăng ký `ModulithObservationConvention`.
-- [Spring Modulith — `ModulithObservationConvention` API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/ModulithObservationConvention.html): các default methods và hợp đồng `ObservationConvention<ModulithContext>`.
-- [Spring Modulith — `ModulithContext` API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/ModulithContext.html): module, invocation và low/high cardinality values.
-- [Spring Modulith — `ModulithObservations.LowKeys` API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/ModulithObservations.LowKeys.html): các key ít giá trị mặc định.
+- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): module spans, event metrics, and registering `ModulithObservationConvention`.
+- [Spring Modulith — `ModulithObservationConvention` API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/ModulithObservationConvention.html): default methods and `ObservationConvention<ModulithContext>` contract.
+- [Spring Modulith — `ModulithContext` API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/ModulithContext.html): module, invocation, and low/high cardinality values.
+- [Spring Modulith — `ModulithObservations.LowKeys` API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/ModulithObservations.LowKeys.html): default low-value keys.
 - [Spring Modulith — `ModulithObservations.HighKeys` API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/ModulithObservations.HighKeys.html): `module.method`.
-- [Micrometer — Observation Components](https://docs.micrometer.io/micrometer/reference/observation/components.html): convention, handlers và việc dùng low cardinality tags cho metrics.
-- [Prometheus — Data Model](https://prometheus.io/docs/concepts/data_model/): nhãn và chuỗi thời gian.
+- [Micrometer — Observation Components](https://docs.micrometer.io/micrometer/reference/observation/components.html): conventions, handlers, and using low-cardinality tags for metrics.
+- [Prometheus — Data Model](https://prometheus.io/docs/concepts/data_model/): labels and time series.

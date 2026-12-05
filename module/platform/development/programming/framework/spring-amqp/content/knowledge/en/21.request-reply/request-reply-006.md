@@ -1,23 +1,23 @@
-# Cấu hình reply listener và phân biệt với listener nghiệp vụ
+# Configuring a Reply Listener and Distinguishing It from a Business Listener
 
-Trong **Spring AMQP**, cùng một ứng dụng có thể vừa gửi lệnh bằng `RabbitTemplate`, vừa nhận sự kiện bằng `@RabbitListener`, vừa chờ kết quả từ dịch vụ khác qua RabbitMQ. Những luồng này đều liên quan đến "listener", nhưng **reply listener** và **listener nghiệp vụ** đảm nhiệm hai công việc khác nhau. Nếu nhầm vai trò, người học rất dễ tạo nhầm consumer cho queue phản hồi, làm mất liên kết `correlationId` hoặc khiến lời gọi request–reply luôn hết thời gian chờ.
+In **Spring AMQP**, the same application may send commands with `RabbitTemplate`, receive events with `@RabbitListener`, and wait for results from another service over RabbitMQ. All of these flows involve a "listener," yet a **reply listener** and a **business listener** perform two different jobs. Confusing their roles easily leads to creating the wrong consumer on a reply queue, breaking `correlationId` matching, or causing request–reply calls to always time out.
 
-Bài học thuộc chương **Yêu cầu và phản hồi** của module **SPRING_AMQP**, nối tiếp kiến thức về `RabbitTemplate`, `@RabbitListener`, exchange, queue và binding để thiết kế giao tiếp bất đồng bộ đáng tin cậy. Trọng tâm ở đây là **cấu hình bộ nhận reply trên phía gửi request**, quan sát vai trò của listener nghiệp vụ trên phía xử lý, và hiểu khi nào cần hoặc không cần khai báo `MessageListenerContainer` riêng.
+This lesson belongs to the **Request and Reply** chapter of the **SPRING_AMQP** module, building on `RabbitTemplate`, `@RabbitListener`, exchanges, queues, and bindings to design reliable asynchronous communication. The focus here is **configuring the reply receiver on the request-sending side**, examining the role of the business listener on the processing side, and knowing when a separate `MessageListenerContainer` is or is not needed.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Mô tả luồng request → xử lý nghiệp vụ → reply và vai trò của `replyTo`, `correlationId`.
-2. Phân biệt **request listener** ở phía xử lý nghiệp vụ với **reply listener** ở phía chờ kết quả.
-3. Dùng `RabbitTemplate.convertSendAndReceive(...)` với **Direct Reply-To** mà không cấu hình listener reply thủ công.
-4. Cấu hình **fixed reply queue** bằng `RabbitTemplate.setReplyAddress(...)` và `SimpleMessageListenerContainer` có `RabbitTemplate` làm listener.
-5. Nhận biết lỗi timeout, reply sai queue, thiếu correlation và cấu hình sai khi triển khai nhiều instance.
-6. Chọn request–reply phù hợp với loại tác vụ, hiểu giới hạn về delivery, thời gian chờ và khả năng xử lý trùng.
+1. Describe the request → business processing → reply flow and the roles of `replyTo` and `correlationId`.
+2. Distinguish the **request listener** on the business-processing side from the **reply listener** on the result-waiting side.
+3. Use `RabbitTemplate.convertSendAndReceive(...)` with **Direct Reply-To** without manually configuring a reply listener.
+4. Configure a **fixed reply queue** using `RabbitTemplate.setReplyAddress(...)` and a `SimpleMessageListenerContainer` with `RabbitTemplate` as the listener.
+5. Recognize timeouts, replies arriving at the wrong queue, missing correlation, and misconfigurations in multi-instance deployments.
+6. Choose request–reply for appropriate tasks while understanding its guarantees around delivery, wait timeouts, and duplicate processing.
 
-## 2. Reply listener khác listener nghiệp vụ ở đâu?
+## 2. How Does a Reply Listener Differ from a Business Listener?
 
-Giả sử dịch vụ đặt hàng hỏi dịch vụ báo giá: "Giá của SKU-42 là bao nhiêu?" Dịch vụ báo giá lấy dữ liệu và trả về "125000". Đây là request–reply (còn gọi là RPC qua message broker).
+Suppose the Order service asks the Quote service: "What is the price of SKU-42?" The Quote service fetches the data and returns "125000". This is request–reply (also called RPC over a message broker).
 
 ```mermaid
 sequenceDiagram
@@ -26,64 +26,64 @@ sequenceDiagram
     participant B as RabbitMQ
     participant L as @RabbitListener (responder)
     C->>T: convertSendAndReceive("SKU-42")
-    T->>B: Request đến quotes.requests.q<br/>replyTo + correlationId
-    B->>L: Giao request
-    L->>L: Tính giá / truy vấn nghiệp vụ
-    L->>B: Reply "125000"<br/>gửi đến replyTo
-    B->>T: Giao reply tới reply listener
-    T->>T: Ghép correlationId với request đang chờ
-    T-->>C: Trả kết quả "125000"
+    T->>B: Request to quotes.requests.q<br/>replyTo + correlationId
+    B->>L: Deliver request
+    L->>L: Calculate price / business query
+    L->>B: Reply "125000"<br/>sent to replyTo
+    B->>T: Deliver reply to reply listener
+    T->>T: Match correlationId with waiting request
+    T-->>C: Return result "125000"
 ```
 
-| Tiêu chí | Listener nghiệp vụ (request handler) | Reply listener (response receiver) |
+| Criterion | Business Listener (request handler) | Reply Listener (response receiver) |
 | --- | --- | --- |
-| Nằm phía nào? | **Responder**: dịch vụ được yêu cầu làm việc. | **Requester**: dịch vụ đã gửi yêu cầu và đang đợi phản hồi. |
-| Nhận dữ liệu gì? | Message yêu cầu trên **request queue**. | Message kết quả tại **reply address / reply queue**. |
-| Trách nhiệm chính | Chạy nghiệp vụ, xử lý lỗi và tạo kết quả. | Chuyển reply về đúng lời gọi đang chờ qua **correlation ID**. |
-| Cách triển khai thường gặp | `@RabbitListener` trên phương thức service; có thể trả về giá trị. | Spring AMQP quản lý nội bộ khi dùng Direct Reply-To; hoặc `RabbitTemplate` làm `MessageListener` trong container của fixed queue. |
-| Trạng thái cần quản lý | Idempotency, retry, ACK/NACK, DLQ của request. | In-flight requests, correlation, timeout, late/unknown replies. |
-| Có nên chạy logic báo giá tại đây? | Có. | Không; đây là hạ tầng ghép phản hồi với request. |
+| Which side? | **Responder**: the service asked to perform work. | **Requester**: the service that sent the request and is waiting for a reply. |
+| What data does it receive? | Request messages on the **request queue**. | Result messages at the **reply address / reply queue**. |
+| Primary responsibility | Run business logic, handle errors, and produce the result. | Route the reply back to the exact waiting call via **correlation ID**. |
+| Typical implementation | `@RabbitListener` on a service method; may return a value. | Managed internally by Spring AMQP with Direct Reply-To; or `RabbitTemplate` as the `MessageListener` in a fixed queue's container. |
+| State to manage | Idempotency, retries, ACK/NACK, and request DLQ. | In-flight requests, correlation, timeouts, and late/unknown replies. |
+| Should quote pricing logic run here? | Yes. | No; this is infrastructure for matching responses to requests. |
 
-**Phân biệt thêm:** một consumer `@RabbitListener(queues = "orders.events.q")` xử lý sự kiện `OrderCreated` và trả `void` cũng là **listener nghiệp vụ**, nhưng thuộc mô hình **one-way/event-driven**: không có lời gọi `convertSendAndReceive` chờ kết quả. Cùng annotation `@RabbitListener` có thể tạo **request handler** hoặc **event handler**; điều quyết định là hợp đồng message và cách sử dụng giá trị trả về.
+**Further distinction:** a `@RabbitListener(queues = "orders.events.q")` consumer handling an `OrderCreated` event and returning `void` is also a **business listener**, but it follows a **one-way/event-driven** model: there is no `convertSendAndReceive` call waiting for a result. The same `@RabbitListener` annotation can create either a **request handler** or an **event handler**; what decides is the message contract and how the return value is used.
 
-## 3. Cơ chế `replyTo` và `correlationId`
+## 3. How `replyTo` and `correlationId` Work
 
-Trong AMQP 0-9-1, mỗi request có thể mang các thuộc tính:
+In AMQP 0-9-1, each request can carry the following properties:
 
-- `replyTo`: địa chỉ đích mà responder dùng để gửi phản hồi. Với queue thông thường, giá trị có thể là tên queue (đi qua default exchange) hoặc địa chỉ định tuyến `exchange/routingKey`; với Direct Reply-To là địa chỉ ảo do broker cung cấp.
-- `correlationId`: mã giúp requester nhận biết reply này thuộc request nào. Khi có nhiều request đồng thời, chỉ nhìn tên reply queue là **không đủ** để ghép kết quả.
-- `messageId`: định danh message tùy publisher đặt; không tự thay thế `correlationId` trong thuật toán ghép reply của template.
+- `replyTo`: the destination address where the responder should send the reply. For a regular queue, this can be a queue name (routed via the default exchange) or an `exchange/routingKey` routing address; for Direct Reply-To, it is a virtual address provided by the broker.
+- `correlationId`: an identifier helping the requester determine which request a reply belongs to. When multiple requests are in flight concurrently, looking only at the reply queue name is **not enough** to match results.
+- `messageId`: a publisher-assigned message identifier; it does not replace `correlationId` in the template's reply-matching algorithm.
 
-Ví dụ ý nghĩa, lược bỏ header và body để dễ đọc:
+Conceptual example, omitting headers and bodies for readability:
 
 ```text
 Request A: body="SKU-42", replyTo="quotes.replies.instance-a.q", correlationId="req-a"
 Request B: body="SKU-43", replyTo="quotes.replies.instance-a.q", correlationId="req-b"
 
-Reply B: body="130000", correlationId="req-b"  -> hoàn tất request B
-Reply A: body="125000", correlationId="req-a"  -> hoàn tất request A
+Reply B: body="130000", correlationId="req-b"  -> completes request B
+Reply A: body="125000", correlationId="req-a"  -> completes request A
 ```
 
-Ở phía requester, `RabbitTemplate` tự tạo và quản lý thông tin tương quan trong các lần gọi `sendAndReceive` / `convertSendAndReceive` thông thường. Responder viết bằng Spring `@RabbitListener` có thể **trả kết quả trực tiếp** để framework gửi reply theo `replyTo` của request, đồng thời giữ thông tin correlation cần thiết.
+On the requester side, `RabbitTemplate` creates and manages correlation metadata automatically in standard `sendAndReceive` / `convertSendAndReceive` calls. A responder written with Spring `@RabbitListener` can **return the result directly** so the framework sends the reply to the request's `replyTo` while preserving the required correlation metadata.
 
-Nếu tích hợp với responder viết bằng thư viện AMQP khác, hai phía phải thống nhất quy ước: lấy `replyTo` của request làm đích và trả lại `correlationId` đúng như request (trừ trường hợp chủ động dùng cơ chế tương quan theo channel mà Spring AMQP hỗ trợ). Nếu trả lời về đúng queue nhưng **sai correlation**, requester vẫn không hoàn tất được request.
+When integrating with a responder written in another AMQP library, both sides must agree on the convention: use the request's `replyTo` as the target and return the exact `correlationId` from the request (unless intentionally using a channel-based correlation mode supported by Spring AMQP). Sending the reply to the right queue with the **wrong correlation** still prevents the requester from completing the call.
 
-> `RabbitTemplate` tự quản lý request/reply **không làm nhiệm vụ "đảm bảo tác vụ nghiệp vụ đã hoàn thành đúng một lần"**. Nếu client timeout, responder vẫn có thể đang xử lý hoặc đã xử lý xong; cần timeout hợp lý và idempotency ở cấp nghiệp vụ.
+> Having `RabbitTemplate` manage request/reply **does not guarantee "the business task completed exactly once."** If the client times out, the responder may still be running or may have already finished; you still need appropriate timeouts and business-level idempotency.
 
-## 4. Cách mặc định: Direct Reply-To, không cấu hình reply listener thủ công
+## 4. The Default Path: Direct Reply-To Without a Manual Reply Listener
 
-Với RabbitMQ hiện đại, cơ chế thường được Spring AMQP chọn mặc định là **Direct Reply-To**. RabbitMQ cung cấp pseudo-queue `amq.rabbitmq.reply-to`, giúp requester nhận kết quả mà không phải tự khai báo reply queue thông thường. Spring AMQP sử dụng `DirectReplyToMessageListenerContainer` để nhận phản hồi và tái sử dụng consumer/channel theo cơ chế của framework.
+With modern RabbitMQ, the mechanism Spring AMQP typically chooses by default is **Direct Reply-To**. RabbitMQ provides the `amq.rabbitmq.reply-to` pseudo-queue so the requester can receive results without declaring a regular reply queue. Spring AMQP uses `DirectReplyToMessageListenerContainer` to receive responses and reuse consumers/channels according to the framework's design.
 
-Các điểm quyết định:
+Key decision rules:
 
-- **Không tạo queue thật có tên** `amq.rabbitmq.reply-to` bằng `QueueBuilder` hoặc `RabbitAdmin`.
-- **Không tạo** `SimpleMessageListenerContainer`/`@RabbitListener` thủ công cho pseudo-queue này; `RabbitTemplate` đã tự cấu hình đường nhận reply.
-- **Không gọi** `setReplyAddress("some.fixed.queue")` nếu muốn đường mặc định.
-- Khi broker hỗ trợ Direct Reply-To và template không được gán fixed reply queue, template tự chọn đường nhận phù hợp. Với broker không hỗ trợ, Spring có thể dùng temporary reply queue thay thế.
+- **Do not create a real queue named** `amq.rabbitmq.reply-to` via `QueueBuilder` or `RabbitAdmin`.
+- **Do not manually create** a `SimpleMessageListenerContainer`/`@RabbitListener` for this pseudo-queue; `RabbitTemplate` already configures the reply path automatically.
+- **Do not call** `setReplyAddress("some.fixed.queue")` if you want the default path.
+- When the broker supports Direct Reply-To and the template has no fixed reply queue assigned, the template automatically chooses the appropriate reply path. On brokers without support, Spring can fall back to a temporary reply queue.
 
-### 4.1 Khai báo topology của request
+### 4.1 Declaring the Request Topology
 
-Ví dụ dùng **Spring Boot + `spring-boot-starter-amqp`**, với `MessageConverter` mặc định để trao đổi `String`. Exchange và binding dưới đây tạo request queue cho dịch vụ báo giá. Mã minh họa các class có thể đặt trong cùng project hoặc chia sang hai ứng dụng; topology cần được khai báo ở môi trường broker.
+This example uses **Spring Boot + `spring-boot-starter-amqp`** with the default `MessageConverter` to exchange `String` payloads. The exchange and binding below set up the request queue for the quote service. The sample classes can live in one project or be split across two applications; the topology must be declared in the broker environment.
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -123,9 +123,9 @@ public class QuoteTopology {
 }
 ```
 
-Ở production, topology có thể do hạ tầng/provisioning quản lý, nhưng vẫn phải thống nhất **request exchange, routing key và request queue** giữa hai dịch vụ.
+In production, topology may be managed by infrastructure/provisioning tooling, yet both services must still agree on the **request exchange, routing key, and request queue**.
 
-### 4.2 Request listener: chạy nghiệp vụ và trả kết quả
+### 4.2 Request Listener: Running Business Logic and Returning the Result
 
 ```java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -136,7 +136,7 @@ public class QuoteRequestHandler {
 
     @RabbitListener(queues = QuoteTopology.QUEUE)
     public String getQuote(String sku) {
-        // Logic demo: thay bằng kiểm tra SKU và đọc dữ liệu thực.
+        // Demo logic: replace with SKU validation and real data lookup.
         if ("SKU-42".equals(sku)) {
             return "125000";
         }
@@ -145,11 +145,11 @@ public class QuoteRequestHandler {
 }
 ```
 
-Đây là **listener nghiệp vụ**. Nó nhận request từ `quotes.requests.q`, chạy hàm xử lý và **trả String**. Khi request có thuộc tính `replyTo`, cơ chế `@RabbitListener` sẽ gửi kết quả về địa chỉ đó. Với luồng này, **không cần `@SendTo`**; `@SendTo` chủ yếu cung cấp địa chỉ phản hồi mặc định khi request không mang `replyTo`.
+This is a **business listener**. It consumes requests from `quotes.requests.q`, runs handler logic, and **returns a String**. When the request carries a `replyTo` property, the `@RabbitListener` infrastructure sends the result to that address. For this flow, **`@SendTo` is unnecessary**; `@SendTo` primarily provides a default reply destination when a request has no `replyTo`.
 
-Phương thức trên được gọi theo delivery của request queue. Việc gửi reply và ACK request là các bước riêng của container; không coi chúng là một giao dịch phân tán tự động. Nếu xử lý nghiệp vụ ném exception, thông thường **không có reply thành công**; cách retry/requeue/DLQ phụ thuộc listener container và error handler.
+The method runs upon delivery from the request queue. Sending the reply and acknowledging the request are separate container steps; do not treat them as an automatic distributed transaction. If business processing throws an exception, typically **no successful reply is sent**; retry/requeue/DLQ behavior depends on the listener container and error handler.
 
-### 4.3 Requester: chỉ cần `RabbitTemplate`
+### 4.3 Requester: Only `RabbitTemplate` Is Needed
 
 ```java
 import org.springframework.amqp.rabbit.connection.ConnectionFactory;
@@ -163,14 +163,14 @@ public class QuoteRpcClientConfig {
     @Bean
     RabbitTemplate quoteRpcTemplate(ConnectionFactory connectionFactory) {
         RabbitTemplate template = new RabbitTemplate(connectionFactory);
-        template.setReplyTimeout(3_000); // 3 giây, đơn vị mili giây
-        // Không setReplyAddress: sử dụng cơ chế reply mặc định.
+        template.setReplyTimeout(3_000); // 3 seconds, in milliseconds
+        // Do not call setReplyAddress: use the default reply mechanism.
         return template;
     }
 }
 ```
 
-Dùng template từ service phía requester:
+Using the template from a service on the requester side:
 
 ```java
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -193,34 +193,34 @@ public class QuoteClient {
 
         if (result == null) {
             throw new IllegalStateException(
-                    "Không nhận được phản hồi báo giá trong 3 giây");
+                    "Did not receive quote reply within 3 seconds");
         }
         return (String) result;
     }
 }
 ```
 
-Khi `getQuote("SKU-42")` chạy:
+When `getQuote("SKU-42")` runs:
 
-1. `RabbitTemplate` tạo request, điền địa chỉ nhận reply và correlation.
-2. Broker chuyển request tới `quotes.requests.q` qua exchange và binding.
-3. `QuoteRequestHandler` trả `"125000"`.
-4. Framework publish reply tới `replyTo`; bộ nhận reply nội bộ của template nhận kết quả.
-5. `RabbitTemplate` ghép correlation rồi trả `"125000"` cho `QuoteClient`.
+1. `RabbitTemplate` builds the request, populating the reply address and correlation metadata.
+2. The broker routes the request to `quotes.requests.q` via the exchange and binding.
+3. `QuoteRequestHandler` returns `"125000"`.
+4. The framework publishes the reply to `replyTo`; the template's internal reply receiver receives the result.
+5. `RabbitTemplate` matches the correlation and returns `"125000"` to `QuoteClient`.
 
-Mặc định, `sendAndReceive` / `convertSendAndReceive` **đợi đồng bộ** đến khi có kết quả hoặc hết `replyTimeout`. Mặc định thường là **5 giây**; ví dụ đặt 3 giây để minh họa. Nếu hết hạn chờ, phương thức trả `null`; điều này **không chứng minh** request chưa tới broker hay responder chưa xử lý.
+By default, `sendAndReceive` / `convertSendAndReceive` **waits synchronously** until a result arrives or `replyTimeout` expires. The usual default is **5 seconds**; this example sets 3 seconds for illustration. If the wait expires, the method returns `null`; this **does not prove** that the request never reached the broker or that the responder never processed it.
 
-> Cấu hình bean `RabbitTemplate` phía trên là một ví dụ độc lập. Nếu Spring Boot đã cung cấp template được cấu hình theo chính sách chung, có thể tùy biến bean hiện có thay vì tạo nhiều template không cần thiết.
+> The `RabbitTemplate` bean configuration above is a standalone example. If Spring Boot already provides a template configured per shared policy, customize the existing bean rather than creating redundant templates.
 
-## 5. Khi nào cần reply listener riêng? Fixed reply queue
+## 5. When Do You Need an Explicit Reply Listener? Fixed Reply Queue
 
-Một số hệ thống cần queue phản hồi có tên rõ ràng để kiểm soát consumer, quan sát queue hoặc tích hợp với topology có sẵn. Lúc này, cấu hình **fixed reply queue** thay cho Direct Reply-To.
+Some systems need a clearly named reply queue for consumer control, queue monitoring, or integration with existing topology. In that case, configure a **fixed reply queue** instead of Direct Reply-To.
 
-Nguyên tắc bắt buộc: **địa chỉ `replyAddress` mà `RabbitTemplate` gắn lên request phải được listener container của requester thực sự lắng nghe**.
+Mandatory rule: **the `replyAddress` that `RabbitTemplate` attaches to requests must actually be listened to by the requester's listener container**.
 
-### 5.1 Cấu hình Java cho reply queue cố định
+### 5.1 Java Configuration for a Fixed Reply Queue
 
-Đoạn sau là **phương án thay thế** `QuoteRpcClientConfig` của mục 4.3: không khai báo đồng thời hai bean template đó trong cùng một ví dụ. Request queue, request handler và `QuoteClient` vẫn dùng như trước.
+The snippet below is an **alternative** to `QuoteRpcClientConfig` in Section 4.3: do not declare both template beans at once in the same example. The request queue, request handler, and `QuoteClient` remain the same.
 
 ```java
 import org.springframework.amqp.core.Queue;
@@ -234,7 +234,7 @@ import org.springframework.context.annotation.Configuration;
 
 @Configuration
 public class FixedReplyConfig {
-    // Tên minh họa dành riêng cho MỘT requester instance.
+    // Example name dedicated to ONE requester instance.
     public static final String REPLY_QUEUE = "quotes.replies.instance-a.q";
 
     @Bean
@@ -266,66 +266,66 @@ public class FixedReplyConfig {
 }
 ```
 
-Cấu hình này có **ba thành phần khác nhau**:
+This configuration has **three distinct components**:
 
-1. `quoteReplyQueue`: queue thật dùng làm địa chỉ reply. Trong ví dụ, queue không durable để dễ thực hành; yêu cầu độ bền dữ liệu ở production cần được thiết kế riêng.
-2. `quoteRpcTemplate`: gửi request, ghi `replyTo=quotes.replies.instance-a.q` và giữ bảng các request đang chờ.
-3. `quoteReplyListener`: container nhận reply từ queue; chính **`RabbitTemplate`** là `MessageListener` được gọi để ghép `correlationId` và hoàn tất lời gọi tương ứng.
+1. `quoteReplyQueue`: the real queue used as the reply address. In this example it is non-durable for easy experimentation; production data-durability requirements must be designed separately.
+2. `quoteRpcTemplate`: sends requests, sets `replyTo=quotes.replies.instance-a.q`, and tracks the map of waiting requests.
+3. `quoteReplyListener`: the container consuming replies from the queue; **`RabbitTemplate` itself** is the `MessageListener` invoked to match `correlationId` and complete the corresponding call.
 
-**Đường định tuyến:** nếu `replyAddress` chỉ là tên queue, responder gửi reply tới **default exchange** với routing key chính là tên queue. Do đó ví dụ không cần thêm reply exchange/binding riêng; queue phải tồn tại để broker định tuyến được. Nếu dùng `replyAddress` dạng `exchange/routingKey`, phải có exchange/binding khớp và container vẫn phải nghe **queue thực** nhận reply.
+**Routing path:** when `replyAddress` is just a queue name, the responder sends replies to the **default exchange** with the queue name as the routing key. Thus no extra reply exchange or binding is needed in this example; the queue simply needs to exist so the broker can route to it. If you use an `exchange/routingKey` style `replyAddress`, a matching exchange/binding must exist and the container must still listen on the **actual queue** receiving the replies.
 
-Không gắn `@RabbitListener(queues = FixedReplyConfig.REPLY_QUEUE)` để gọi hàm nghiệp vụ báo giá lần nữa. Làm vậy sẽ có consumer cạnh tranh với `quoteReplyListener` và gây mất phản hồi hoặc reply không được ghép đúng request. Reply listener ở đây là lớp hạ tầng của **client**.
+Do not attach `@RabbitListener(queues = FixedReplyConfig.REPLY_QUEUE)` to invoke quote business logic again. Doing so creates a competing consumer against `quoteReplyListener` and causes lost replies or failed correlation. The reply listener here is **client-side infrastructure**.
 
-### 5.2 Vì sao phải đặt `RabbitTemplate` làm `MessageListener`?
+### 5.2 Why Must `RabbitTemplate` Be Set as the `MessageListener`?
 
-`RabbitTemplate` không chỉ gửi request: nó quản lý các request đang chờ reply trong bộ nhớ của requester. Mỗi request có correlation ID. Khi container gọi `RabbitTemplate.onMessage(reply)`, template dựa vào thông tin tương quan để giải phóng đúng lời gọi đang chờ.
+`RabbitTemplate` does more than send requests: it maintains in-memory state of pending requests awaiting replies on the requester. Each request has a correlation ID. When the container invokes `RabbitTemplate.onMessage(reply)`, the template uses that correlation metadata to unblock the matching waiting call.
 
-Nếu chỉ cấu hình:
+If you only configure:
 
 ```java
 template.setReplyAddress("quotes.replies.instance-a.q");
 ```
 
-mà **không** cấu hình `SimpleMessageListenerContainer` để chuyển message về template, request sẽ không nhận được kết quả. Spring AMQP hiện đại còn kiểm tra trường hợp thiếu reply listener và có thể ném `IllegalStateException` khi cố gọi request–reply qua fixed reply address. Không nên tự viết consumer khác để nhận rồi tự `return` kết quả; hãy dùng đường ghép tương quan của framework.
+without configuring a `SimpleMessageListenerContainer` to hand messages back to the template, requests will never receive results. Modern Spring AMQP even detects a missing reply listener and may throw `IllegalStateException` when attempting request–reply over a fixed reply address. Do not write a separate custom consumer just to receive and `return` results yourself; use the framework's correlation path.
 
-### 5.3 Chạy nhiều instance: mỗi requester cần reply queue riêng
+### 5.3 Running Multiple Instances: Each Requester Needs Its Own Reply Queue
 
-Một reply queue RabbitMQ thông thường sẽ phân phối message giữa **các consumer cạnh tranh**, không tự chọn đúng ứng dụng dựa trên `correlationId`.
+A regular RabbitMQ reply queue distributes messages across **competing consumers**; it does not route messages to the right application instance based on `correlationId`.
 
-Giả sử có hai instance:
+Suppose there are two instances:
 
 ```text
-Client A: đã gửi request #a, đang chờ correlationId=a
-Client B: đã gửi request #b, đang chờ correlationId=b
+Client A: sent request #a, waiting on correlationId=a
+Client B: sent request #b, waiting on correlationId=b
 
-CẢ HAI cùng consume từ reply queue "quotes.replies.shared.q"
-Reply của #a có thể bị broker giao cho Client B.
-Client B không có request #a đang chờ -> không hoàn tất được #a ở Client A.
+BOTH consume from reply queue "quotes.replies.shared.q"
+Reply for #a may be delivered by the broker to Client B.
+Client B has no pending request #a -> #a cannot complete on Client A.
 ```
 
-Vì vậy, khi dùng **fixed reply queue**, **mỗi instance `RabbitTemplate` cần reply queue duy nhất** (hoặc một kiến trúc điều phối reply khác được thiết kế chủ động). Trong production có thể sinh tên từ instance ID, đồng thời xác định chính sách tạo/xóa queue và vòng đời listener phù hợp. Không lấy hằng `instance-a` trong ví dụ rồi nhân bản nguyên xi cho nhiều replica.
+Therefore, when using a **fixed reply queue**, **each `RabbitTemplate` instance needs a unique reply queue** (or another intentionally designed reply-dispatching architecture). In production, you can derive the name from an instance ID while defining queue creation/cleanup policies and listener lifecycles. Do not copy the literal `instance-a` constant verbatim across multiple replicas.
 
-Direct Reply-To thường giúp tránh chính vấn đề quản lý queue riêng từng instance.
+Direct Reply-To avoids this exact per-instance queue management problem.
 
-## 6. So sánh hai cách nhận reply
+## 6. Comparing the Two Reply Approaches
 
-| Đặc tính | Direct Reply-To | Fixed reply queue |
+| Characteristic | Direct Reply-To | Fixed Reply Queue |
 | --- | --- | --- |
-| Queue phản hồi | Địa chỉ ảo `amq.rabbitmq.reply-to`; broker không tạo queue vật lý thông thường. | Queue thật có tên; phải tồn tại và phù hợp với topology. |
-| Cấu hình reply listener phía requester | `RabbitTemplate` và framework tự quản lý; không tạo container thủ công. | Tạo container nghe queue và `setMessageListener(rabbitTemplate)`. |
-| Vị trí giữ correlation | `RabbitTemplate`. | `RabbitTemplate`. |
-| Nhiều instance | Không cần chia sẻ fixed reply queue giữa replica. | Mỗi template/instance cần queue riêng để tránh consumer nhận nhầm. |
-| Khả năng buffer phản hồi | Không buffer; at-most-once đối với reply, có thể mất khi requester không còn hiện diện. | Có thể buffer trên queue theo cấu hình broker; vẫn cần xử lý timeout và trạng thái requester. |
-| Phù hợp | RPC ngắn, lượng requester lớn, chấp nhận retry khi mất reply. | Cần quan sát queue, điều khiển consumer hoặc dùng topology reply có chủ đích. |
-| Chi phí vận hành | Ít tài nguyên và cấu hình queue hơn. | Phải quản lý queue, lifecycle, concurrency và cấu hình nhiều replica. |
+| Reply queue | Virtual address `amq.rabbitmq.reply-to`; broker creates no regular physical queue. | Real named queue; must exist and fit the topology. |
+| Requester-side reply listener config | Managed automatically by `RabbitTemplate` and the framework; no manual container. | Create a container listening on the queue and call `setMessageListener(rabbitTemplate)`. |
+| Where correlation lives | `RabbitTemplate`. | `RabbitTemplate`. |
+| Multiple instances | No shared fixed reply queue across replicas needed. | Each template/instance needs its own queue to prevent misdelivery across consumers. |
+| Reply buffering | No buffering; at-most-once for replies, may be lost if requester disappears. | Can buffer in the queue per broker config; still requires timeout and requester-state handling. |
+| Best suited for | Short RPCs, many requesters, retries acceptable on lost replies. | Need queue visibility, consumer control, or an intentional reply topology. |
+| Operational cost | Fewer queue resources and configurations. | Must manage queues, lifecycle, concurrency, and multi-replica configuration. |
 
-**Không đồng nhất "có queue durable" với "RPC không mất kết quả".** Với fixed reply queue, nếu ứng dụng requester restart, danh sách pending request trong bộ nhớ template đã mất. Một reply cũ còn nằm trong queue vẫn có thể không ghép được với lời gọi đang chờ; cần một giao thức bền vững ở cấp ứng dụng nếu muốn tiếp tục tác vụ sau restart.
+**Do not equate "having a durable queue" with "RPC cannot lose results."** With a fixed reply queue, if the requester application restarts, the template's in-memory pending request map is gone. An old reply sitting in the queue still cannot complete a waiting call; an application-level durable protocol is required to resume work across restarts.
 
-**Direct Reply-To** có ngữ nghĩa nhận reply **at-most-once**: broker không lưu đệm reply, và có thể loại bỏ reply nếu requester disconnect. Nếu mất reply là không thể chấp nhận, hãy thiết kế reply queue thực với cơ chế lưu trạng thái, theo dõi tiến trình và khôi phục nghiệp vụ tương ứng.
+**Direct Reply-To** has **at-most-once** reply delivery semantics: the broker does not buffer replies and can discard a reply if the requester disconnects. If losing a reply is unacceptable, design a real reply queue backed by persisted state, progress tracking, and business recovery.
 
-## 7. Phân biệt ba loại listener qua ví dụ
+## 7. Distinguishing Three Types of Listeners by Example
 
-### 7.1 Request handler: một `@RabbitListener` trả về dữ liệu
+### 7.1 Request Handler: a `@RabbitListener` Returning Data
 
 ```java
 @RabbitListener(queues = "quotes.requests.q")
@@ -334,9 +334,9 @@ public String calculatePrice(String sku) {
 }
 ```
 
-Phương thức tiêu thụ **request message**. Giá trị trả về có thể trở thành reply nhờ `replyTo` có trên request. Chức năng chính vẫn là nghiệp vụ.
+This method consumes a **request message**. Its return value can become a reply thanks to the `replyTo` carried by the request. Its primary role remains business logic.
 
-### 7.2 Event handler: một `@RabbitListener` nhận sự kiện one-way
+### 7.2 Event Handler: a `@RabbitListener` Consuming a One-Way Event
 
 ```java
 @RabbitListener(queues = "orders.events.q")
@@ -345,9 +345,9 @@ public void onOrderCreated(String orderId) {
 }
 ```
 
-Phương thức xử lý một **event** và không cung cấp kết quả qua request–reply. Nếu nó lỗi, chính sách retry, reject, ACK/NACK và DLQ của queue sự kiện cần được cấu hình riêng.
+This method processes an **event** and does not return a result via request–reply. If it fails, retry, reject, ACK/NACK, and DLQ policies for the event queue must be configured separately.
 
-### 7.3 Reply listener: nhận kết quả cho `RabbitTemplate`
+### 7.3 Reply Listener: Receiving Results for `RabbitTemplate`
 
 ```java
 SimpleMessageListenerContainer container =
@@ -356,127 +356,127 @@ container.setQueueNames("quotes.replies.instance-a.q");
 container.setMessageListener(rabbitTemplate);
 ```
 
-Đây là **infrastructure listener** của requester đối với fixed reply queue. Nó không gọi `pricingService` hay `auditService`. Đúng việc của nó là đưa reply tới template để framework tra correlation và hoàn tất `convertSendAndReceive`.
+This is the requester's **infrastructure listener** for a fixed reply queue. It does not call `pricingService` or `auditService`. Its sole job is passing replies to the template so the framework can look up correlation and complete `convertSendAndReceive`.
 
-Trong Direct Reply-To, đoạn cấu hình thủ công trên **không cần viết** vì Spring AMQP tự dùng `DirectReplyToMessageListenerContainer`. Đó vẫn là cơ chế nhận reply, chỉ khác nơi cấu hình và cách vận hành.
+With Direct Reply-To, the manual configuration above **is not written** because Spring AMQP uses `DirectReplyToMessageListenerContainer` automatically. It is still a reply-receiving mechanism, just configured and operated differently.
 
-## 8. Tác động của exception, timeout, ACK và retry
+## 8. Impact of Exceptions, Timeouts, ACKs, and Retries
 
-Request–reply **trông giống** lời gọi hàm đồng bộ, nhưng đi qua message broker nên có những tình huống không chắc chắn:
+Request–reply **looks like** a synchronous method call, but because it crosses a message broker, uncertainty remains:
 
-| Tình huống | Điều có thể quan sát | Hướng xử lý |
+| Scenario | Observable Symptom | How to Handle |
 | --- | --- | --- |
-| Responder xử lý nhanh, trả đúng reply | Caller nhận kết quả trước timeout. | Trả kết quả cho tầng gọi; ghi correlation và thời gian xử lý. |
-| Responder xử lý xong nhưng reply đến muộn | `RabbitTemplate` đã trả `null`; reply cũ không còn request đang chờ. | Theo dõi late reply; thiết kế truy vấn trạng thái hoặc retry có idempotency. |
-| Responder ném exception | Thường không có reply thành công; request có thể bị requeue/retry/DLQ. | Phân loại lỗi nghiệp vụ, quy định retry/DLQ; quyết định rõ khi nào cần trả phản hồi lỗi dạng dữ liệu. |
-| Request không route đến queue nào | Caller có thể timeout nếu không phát hiện unroutable publish. | Bật publisher returns/mandatory theo nhu cầu và giám sát exchange/binding. |
-| Reply tới sai queue | Reply listener của template không thấy kết quả. | Kiểm tra `replyAddress`, queue đích và binding. |
-| Reply thiếu/sai `correlationId` | Template không ghép được reply với pending request. | Đảm bảo responder bảo toàn correlation; kiểm tra interop giữa các ngôn ngữ/thư viện. |
-| Requester mất kết nối với Direct Reply-To | Reply có thể bị mất vì không có queue lưu đệm. | Timeout, retry có kiểm soát và idempotency; cân nhắc fixed queue nếu cần buffer. |
+| Responder processes fast and returns valid reply | Caller receives result before timeout. | Return result to the calling layer; log correlation and duration. |
+| Responder finishes but reply arrives late | `RabbitTemplate` already returned `null`; old reply has no waiting request. | Track late replies; design status lookup or idempotent retries. |
+| Responder throws an exception | Usually no successful reply; request may be requeued/retried/DLQ'd. | Classify business errors, define retry/DLQ rules; decide explicitly when to return structured error replies. |
+| Request does not route to any queue | Caller may time out if unroutable publishes go undetected. | Enable publisher returns/mandatory as needed and monitor exchanges/bindings. |
+| Reply sent to the wrong queue | Template's reply listener never sees the result. | Check `replyAddress`, destination queue, and bindings. |
+| Reply missing/wrong `correlationId` | Template cannot match reply to pending request. | Ensure responder preserves correlation; verify cross-language/library interop. |
+| Requester disconnects under Direct Reply-To | Reply may be lost because no queue buffers it. | Use timeouts, bounded retries, and idempotency; consider a fixed queue if buffering is needed. |
 
-### 8.1 Timeout khác lỗi nghiệp vụ
+### 8.1 Timeouts Differ from Business Errors
 
-Giả sử caller đặt `replyTimeout=3000`. Sau 3 giây không nhận được reply, `convertSendAndReceive` trả `null`. Có ít nhất bốn khả năng:
+Suppose the caller sets `replyTimeout=3000`. After 3 seconds with no reply, `convertSendAndReceive` returns `null`. There are at least four possibilities:
 
-1. Request chưa được broker định tuyến tới responder.
-2. Request nằm trong queue nhưng chưa có consumer rảnh.
-3. Responder đang xử lý hoặc đã xử lý xong nhưng reply chưa đến.
-4. Responder trả lời rồi, nhưng reply bị thất lạc hoặc không ghép được correlation.
+1. The broker never routed the request to the responder.
+2. The request is sitting in the queue with no idle consumer.
+3. The responder is still processing or has finished, but the reply has not arrived yet.
+4. The responder replied, but the reply was lost or failed correlation matching.
 
-Vì vậy, **timeout không có nghĩa chắc chắn nghiệp vụ thất bại**. Đặc biệt với các thao tác có tác dụng phụ (tạo đơn hàng, thanh toán, trừ tồn kho), nếu caller gửi lại request mới sau timeout, responder phải xử lý lặp an toàn theo `requestId`/`idempotencyKey`. Correlation ID phục vụ ghép transport reply; không thay thế ID chống xử lý trùng ở nghiệp vụ.
+Thus, **a timeout does not prove the business operation failed**. Especially for side-effecting actions (creating orders, charging payments, deducting inventory), if the caller resends a new request after a timeout, the responder must handle repeats safely via `requestId`/`idempotencyKey`. Correlation ID matches transport replies; it does not replace a business deduplication ID.
 
-### 8.2 ACK của request và delivery của reply
+### 8.2 Request ACKs and Reply Delivery
 
-ACK/NACK thuộc về **message đang được consumer nhận**:
+ACK/NACK applies to **the message currently being consumed**:
 
-- Listener nghiệp vụ ACK hoặc NACK **request** tùy container mode và kết quả xử lý.
-- Reply listener tiêu thụ **reply** theo ngữ nghĩa delivery của loại reply queue. Với Direct Reply-To, RabbitMQ dùng no-ack và không có cơ chế lưu đệm để xử lý lại reply.
-- Publisher confirm cho message request/reply (nếu bật) chỉ xác nhận bước publish theo cơ chế của broker; nó không có nghĩa responder đã hoàn tất nghiệp vụ, và cũng không thay thế việc caller thực sự nhận reply.
+- The business listener ACKs or NACKs the **request** depending on container mode and processing outcome.
+- The reply listener consumes the **reply** according to the delivery semantics of the reply queue type. With Direct Reply-To, RabbitMQ uses no-ack and has no buffering to reprocess replies.
+- Publisher confirms for request/reply messages (if enabled) only confirm the publish step at the broker; they do not mean the responder completed business logic, nor do they substitute for the caller actually receiving the reply.
 
-Trong cấu hình **fixed reply queue**, listener container phía requester và consumer phía responder vận hành trên các channel khác nhau; request và reply không được tự động thực thi như **một giao dịch duy nhất**.
+In a **fixed reply queue** setup, the requester's listener container and the responder's consumer run on separate channels; request and reply are not automatically executed as **a single transaction**.
 
-### 8.3 Khi nào nên tránh RPC đồng bộ qua broker?
+### 8.3 When Should You Avoid Synchronous RPC over a Broker?
 
-Nếu tác vụ mất hàng phút hoặc cần xử lý bền vững qua restart, giữ thread chờ `convertSendAndReceive` đến khi hoàn thành thường không phù hợp. Nên cân nhắc **command/event + jobId**, lưu trạng thái tác vụ, rồi gọi API truy vấn kết quả hoặc nhận event hoàn tất. Request–reply thích hợp hơn với thao tác ngắn và có timeout giới hạn rõ ràng.
+If a task takes minutes or must persist reliably across restarts, holding a thread in `convertSendAndReceive` until completion is usually inappropriate. Consider **command/event + jobId**, persisting task state, and exposing a status query API or completion event instead. Request–reply fits short operations with clearly bounded timeouts.
 
-## 9. Checklist cấu hình và lỗi thường gặp
+## 9. Configuration Checklist and Common Pitfalls
 
-Khi lời gọi RPC chỉ trả `null` hoặc có reply không đúng request, kiểm tra lần lượt:
+When an RPC call only returns `null` or replies hit the wrong request, check in order:
 
-1. **Request topology:** exchange, routing key và binding có đưa message tới request queue không? Queue có consumer nghiệp vụ chưa?
-2. **Responder:** hàm `@RabbitListener` có thực thi, có trả dữ liệu hay ném exception? Message trả về có được publish đến `replyTo` không?
-3. **Direct Reply-To:** template có đang để cơ chế mặc định không? Có lỡ tạo reply listener thủ công hoặc khai báo `amq.rabbitmq.reply-to` như queue bình thường không?
-4. **Fixed reply queue:** `replyAddress` có trùng queue mà container nghe? `container.setMessageListener(...)` có thực sự gắn đúng **cùng instance** `RabbitTemplate` gửi request không?
-5. **Correlation:** request và reply có liên kết chính xác không? Với responder bên ngoài Spring, có giữ nguyên `correlationId` không?
-6. **Mở rộng nhiều instance:** fixed reply queue có bị replica khác cùng consume không?
-7. **Thời gian:** `replyTimeout` có phù hợp với độ trễ, thời gian xử lý và thời gian message chờ trong queue không?
-8. **Lỗi và quan sát:** logging có chứa request ID, correlation ID, queue nguồn, thời gian gửi/nhận và exception? Có phân biệt "request không route", "responder lỗi" và "reply đến muộn" không?
+1. **Request topology:** do the exchange, routing key, and binding deliver messages to the request queue? Does the queue have an active business consumer?
+2. **Responder:** does the `@RabbitListener` method execute, return data, or throw an exception? Is the return value published to `replyTo`?
+3. **Direct Reply-To:** is the template left on its default mechanism? Did you accidentally create a manual reply listener or declare `amq.rabbitmq.reply-to` as a normal queue?
+4. **Fixed reply queue:** does `replyAddress` match the queue the container listens on? Is `container.setMessageListener(...)` wired to the **exact same `RabbitTemplate` instance** sending requests?
+5. **Correlation:** are requests and replies properly correlated? If using a non-Spring responder, does it preserve `correlationId`?
+6. **Multi-instance scaling:** is a fixed reply queue being consumed concurrently by another replica?
+7. **Timing:** does `replyTimeout` accommodate network latency, processing time, and queue wait time?
+8. **Errors and observability:** do logs include request ID, correlation ID, source queue, send/receive timestamps, and exceptions? Can you distinguish "unrouted request," "responder error," and "late reply"?
 
-Một số sai lầm phổ biến:
+Common mistakes:
 
-- **Đặt `@RabbitListener` lên reply queue để xử lý nghiệp vụ:** listener này cạnh tranh với consumer của `RabbitTemplate`, khiến caller timeout.
-- **Thêm fixed `replyAddress` rồi quên reply listener container:** template không nhận được reply và có thể từ chối khởi chạy đường RPC.
-- **Cho mọi replica dùng chung một reply queue:** RabbitMQ giao cho một consumer bất kỳ; correlation đúng cũng không cứu được nếu reply bị nhận bởi instance khác.
-- **Nghĩ `@SendTo` luôn bắt buộc:** khi request đã mang `replyTo`, Spring có thể sử dụng địa chỉ đó để trả kết quả.
-- **Không kiểm tra `null` sau `convertSendAndReceive`:** caller hiểu nhầm timeout thành một kết quả nghiệp vụ hợp lệ.
-- **Tăng timeout vô hạn:** làm tích tụ nhiều lời gọi đang chờ và gây quá tải dưới áp lực hệ thống.
-- **Tự thay `correlationId` hoặc tự đổi converter thiếu kiểm chứng:** có thể làm reply không ghép được hoặc deserialization thất bại.
-- **Dùng Direct Reply-To với yêu cầu phải lưu bền vững từng reply:** cơ chế này có thể mất reply khi requester không còn hiện diện.
+- **Attaching `@RabbitListener` to the reply queue to run business logic:** this listener competes with `RabbitTemplate`'s consumer, causing the caller to time out.
+- **Setting a fixed `replyAddress` and forgetting the reply listener container:** the template receives no replies and may refuse to initialize the RPC path.
+- **Sharing one reply queue across all replicas:** RabbitMQ dispatches to an arbitrary consumer; valid correlation cannot save a reply delivered to a different instance.
+- **Assuming `@SendTo` is always mandatory:** when a request already carries `replyTo`, Spring can use that address to send the result.
+- **Failing to check for `null` after `convertSendAndReceive`:** the caller misinterprets a timeout as a valid business outcome.
+- **Increasing timeouts indefinitely:** piles up waiting calls and causes overload under traffic pressure.
+- **Mutating `correlationId` manually or swapping converters without testing:** breaks reply matching or deserialization.
+- **Using Direct Reply-To when every reply must be durably stored:** this mechanism can lose replies if the requester disappears.
 
-## 10. Bài thực hành: xác nhận listener nào nhận message nào
+## 10. Hands-On Lab: Verifying Which Listener Receives Which Message
 
-Có thể thực hiện bằng một ứng dụng Spring Boot kết nối broker RabbitMQ thử nghiệm. Dùng `String` để tránh phức tạp từ JSON converter trong giai đoạn đầu.
+You can run this lab using a single Spring Boot application connected to a test RabbitMQ broker. Use `String` initially to avoid JSON converter complexity.
 
-### Bước 1. Chạy theo Direct Reply-To
+### Step 1. Run with Direct Reply-To
 
-- Khai báo `QuoteTopology`, `QuoteRequestHandler`, `QuoteRpcClientConfig` và `QuoteClient` như mục 4.
-- Gọi `quoteClient.getQuote("SKU-42")`.
-- Quan sát giá trị `"125000"`, thời gian chờ và log phía request handler.
-- Kiểm tra RabbitMQ Management UI: có `quotes.requests.q` nhưng **không** có queue thật tên `amq.rabbitmq.reply-to`.
+- Declare `QuoteTopology`, `QuoteRequestHandler`, `QuoteRpcClientConfig`, and `QuoteClient` as in Section 4.
+- Call `quoteClient.getQuote("SKU-42")`.
+- Observe the value `"125000"`, wait duration, and logs on the request handler side.
+- Check the RabbitMQ Management UI: `quotes.requests.q` exists, while there is **no** real queue named `amq.rabbitmq.reply-to`.
 
-**Dự đoán:** request handler nhận request; reply listener do template quản lý nội bộ nhận reply; caller có kết quả, không cần bean reply listener thủ công.
+**Prediction:** the request handler receives the request; the template's internally managed reply listener receives the reply; the caller gets the result with no manual reply listener bean.
 
-### Bước 2. Chuyển sang fixed reply queue
+### Step 2. Switch to a Fixed Reply Queue
 
-- Thay `QuoteRpcClientConfig` bằng `FixedReplyConfig` ở mục 5, giữ nguyên handler.
-- Chạy **một instance** requester và gọi lại request.
-- Kiểm tra `quotes.replies.instance-a.q` tồn tại; xác nhận `quoteReplyListener` đang nghe queue và `messageListener` là `quoteRpcTemplate`.
+- Replace `QuoteRpcClientConfig` with `FixedReplyConfig` from Section 5, keeping the handler unchanged.
+- Run **one requester instance** and send the request again.
+- Verify `quotes.replies.instance-a.q` exists; verify `quoteReplyListener` is listening on that queue and its `messageListener` is `quoteRpcTemplate`.
 
-**Dự đoán:** reply đến queue thật rồi được container chuyển vào `RabbitTemplate` để hoàn tất lời gọi; request handler vẫn dùng **request queue cũ**.
+**Prediction:** the reply goes to the real queue and is forwarded by the container into `RabbitTemplate` to complete the call; the request handler still uses the **same request queue**.
 
-### Bước 3. Cố tình tạo lỗi cấu hình trong môi trường thử nghiệm
+### Step 3. Intentionally Trigger Configuration Faults in a Test Environment
 
-| Thay đổi thử nghiệm | Hiện tượng dự kiến | Giải thích |
+| Test Change | Expected Symptom | Explanation |
 | --- | --- | --- |
-| Đặt `replyAddress` khác `container.setQueueNames(...)` | Spring có thể phát hiện cấu hình sai ngay khi khởi tạo hoặc caller không nhận reply. | Địa chỉ reply và queue lắng nghe phải khớp. |
-| Bỏ bean `quoteReplyListener` khi vẫn dùng fixed reply address | Spring AMQP có thể ném `IllegalStateException` khi gửi RPC. | Không có consumer chuyển reply về template. |
-| Cho responder sleep lâu hơn 3 giây | Caller timeout và nhận `null` từ template. | Việc xử lý request không tự bị hủy khi caller timeout. |
-| Chạy hai requester dùng chung fixed reply queue | Một số reply có thể về sai instance và caller timeout. | Queue dispatch cho consumer cạnh tranh, không định tuyến theo correlation. |
+| Set `replyAddress` different from `container.setQueueNames(...)` | Spring may detect the mismatch at startup or the caller receives no reply. | The reply address and the listened queue must match. |
+| Remove the `quoteReplyListener` bean while keeping a fixed reply address | Spring AMQP may throw `IllegalStateException` when sending an RPC. | No consumer delivers replies back to the template. |
+| Make the responder sleep longer than 3 seconds | Caller times out and receives `null` from the template. | Request processing is not automatically cancelled when the caller times out. |
+| Run two requesters sharing one fixed reply queue | Some replies go to the wrong instance and callers time out. | Queues dispatch to competing consumers rather than routing by correlation. |
 
-Chỉ thực hiện những thử nghiệm lỗi và timeout này trên broker hoặc virtual host dành riêng; dừng thử nghiệm sau khi quan sát được hành vi cần học để tránh phát sinh lượng retry không kiểm soát.
+Perform these fault and timeout tests only on a dedicated test broker or virtual host; stop the tests once you observe the behavior to avoid generating uncontrolled retries.
 
-### Bước 4. Đối chiếu ba vai trò
+### Step 4. Reconcile the Three Roles
 
-Điền bảng sau từ log thực tế:
+Fill in the following table from your actual logs:
 
-| Message | Ai tiêu thụ? | Chỗ viết mã | Kết quả mong đợi |
+| Message | Who Consumes It? | Where the Code Lives | Expected Result |
 | --- | --- | --- | --- |
-| Request `SKU-42` | Responder | `QuoteRequestHandler.getQuote` | Trả giá, publish reply theo `replyTo` |
-| Reply `125000` qua Direct Reply-To | Requester | Hạ tầng `RabbitTemplate` / `DirectReplyToMessageListenerContainer` | Hoàn tất đúng `convertSendAndReceive` |
-| Reply `125000` qua fixed queue | Requester | `SimpleMessageListenerContainer` → `RabbitTemplate` | Hoàn tất đúng `convertSendAndReceive` |
-| Event `OrderCreated` | Consumer sự kiện | `@RabbitListener` nghiệp vụ trả `void` | Xử lý event và ACK theo chính sách |
+| Request `SKU-42` | Responder | `QuoteRequestHandler.getQuote` | Returns price, publishes reply to `replyTo` |
+| Reply `125000` via Direct Reply-To | Requester | `RabbitTemplate` / `DirectReplyToMessageListenerContainer` infrastructure | Completes the right `convertSendAndReceive` call |
+| Reply `125000` via fixed queue | Requester | `SimpleMessageListenerContainer` → `RabbitTemplate` | Completes the right `convertSendAndReceive` call |
+| Event `OrderCreated` | Event consumer | Business `@RabbitListener` returning `void` | Processes event and ACKs per policy |
 
-## 11. Tóm tắt kiến thức trọng tâm
+## 11. Core Summary
 
-- **Request listener** là consumer của **request queue**, thường viết bằng `@RabbitListener` để thực thi nghiệp vụ và có thể trả một reply.
-- **Reply listener** là bộ nhận kết quả của **requester**, giúp `RabbitTemplate` tìm đúng request còn chờ bằng correlation ID; nó không cần chạy nghiệp vụ.
-- Với **Direct Reply-To**, Spring AMQP tự tổ chức bộ nhận reply; **không cần tự tạo reply queue hoặc reply listener container**.
-- Với **fixed reply queue**, phải gắn `replyAddress`, tạo queue thật và cấu hình listener container nhận queue đó với **`RabbitTemplate` là `MessageListener`**.
-- Mỗi requester instance dùng fixed reply queue phải có địa chỉ reply riêng, tránh giao nhầm do competing consumers.
-- **Timeout không chứng minh nghiệp vụ thất bại**. Thiết kế retry, correlation, idempotency, ACK/NACK và khả năng nhận reply phù hợp với độ tin cậy yêu cầu.
+- A **request listener** consumes from the **request queue**, typically written with `@RabbitListener` to run business logic and optionally return a reply.
+- A **reply listener** is the **requester's** response receiver, enabling `RabbitTemplate` to find the waiting request by correlation ID; it does not run business logic.
+- With **Direct Reply-To**, Spring AMQP sets up reply reception automatically; **you do not create a reply queue or reply listener container manually**.
+- With a **fixed reply queue**, you must set `replyAddress`, declare the real queue, and configure a listener container consuming that queue with **`RabbitTemplate` as the `MessageListener`**.
+- Each requester instance using a fixed reply queue needs its own reply address to avoid misdelivery from competing consumers.
+- **A timeout does not prove business failure**. Design retries, correlation, idempotency, ACK/NACK, and reply reception to match the required reliability.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AMQP Reference — Request/Reply Messaging](https://docs.spring.io/spring-amqp/reference/amqp/request-reply.html): Direct Reply-To, fixed reply queue, reply listener container, correlation và timeout.
-- [Spring AMQP Reference — Reply Management with `@RabbitListener`](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/reply.html): cách Spring định tuyến giá trị trả về, `replyTo` và `@SendTo`.
-- [RabbitMQ — Direct Reply-To](https://www.rabbitmq.com/docs/direct-reply-to): pseudo-queue, điều kiện sử dụng và ngữ nghĩa at-most-once của reply.
+- [Spring AMQP Reference — Request/Reply Messaging](https://docs.spring.io/spring-amqp/reference/amqp/request-reply.html): Direct Reply-To, fixed reply queues, reply listener containers, correlation, and timeouts.
+- [Spring AMQP Reference — Reply Management with `@RabbitListener`](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/reply.html): how Spring routes return values, `replyTo`, and `@SendTo`.
+- [RabbitMQ — Direct Reply-To](https://www.rabbitmq.com/docs/direct-reply-to): pseudo-queue, usage conditions, and at-most-once reply semantics.

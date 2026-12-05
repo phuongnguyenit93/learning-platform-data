@@ -1,33 +1,33 @@
-# Tính nguyên tử của giao dịch và application events trong Spring Modulith
+# Transaction Atomicity and Application Events in Spring Modulith
 
-## 1. Tính nguyên tử giải quyết vấn đề gì?
+## 1. What Problem Does Atomicity Solve?
 
-Trong **SPRING_MODULITH_APPLICATION_EVENTS**, các module Spring Modulith giao tiếp bằng application events để giảm phụ thuộc và giữ ranh giới nghiệp vụ. Chẳng hạn, module `orders` tạo đơn rồi phát `OrderPlaced`; `notifications` gửi email, `reporting` cập nhật thống kê và `inventory` thực hiện công việc riêng khi nhận sự kiện.
+In **SPRING_MODULITH_APPLICATION_EVENTS**, Spring Modulith modules communicate using application events to reduce coupling and preserve business boundaries. For instance, the `orders` module creates an order and publishes `OrderPlaced`; `notifications` sends an email, `reporting` updates analytics, and `inventory` performs its own work upon receiving the event.
 
-Giả sử database đã lưu đơn hàng, nhưng tiến trình JVM dừng trước khi `notifications` nhận event. Người dùng thấy “đặt hàng thành công” nhưng không nhận được thư. Ngược lại, nếu thư được gửi **trước khi đơn hàng commit**, một lần rollback có thể làm khách nhận email xác nhận cho đơn không tồn tại.
+Suppose the database persisted the order, yet the JVM stops before `notifications` receives the event. The user sees "order placed successfully" yet never receives the email. Conversely, if the email is sent **before the order commits**, a rollback can send a confirmation email for a non-existent order.
 
-Đó là lý do phải đặt câu hỏi **tính nguyên tử (atomicity) bao trùm những thao tác nào**.
+That is why you must ask **which operations atomicity covers**.
 
-Trong một database transaction, atomicity nghĩa là **mọi thay đổi được quản lý bởi transaction đó cùng commit, hoặc cùng rollback**. Tuy nhiên, việc gọi `ApplicationEventPublisher.publishEvent(...)` không tự mở rộng transaction database sang listener bất đồng bộ, hệ thống gửi email hay message broker.
+Within a database transaction, atomicity means **every change managed by that transaction commits together, or rolls back together**. However, calling `ApplicationEventPublisher.publishEvent(...)` does not automatically extend a database transaction to asynchronous listeners, email servers, or message brokers.
 
-> **Nguyên tắc trọng tâm:** Không nói chung chung “event là atomic”. Hãy chỉ rõ *business data*, *publication record* và *side effect của consumer* có cùng transaction resource hay không, khi nào commit và cách phục hồi khi có lỗi.
+> **Core principle:** Never say loosely that "an event is atomic." Specify whether *business data*, *publication records*, and *consumer side effects* share the same transactional resource, when they commit, and how recovery works on failure.
 
-## 2. Bốn mức tính nguyên tử cần phân biệt
+## 2. Four Levels of Atomicity to Distinguish
 
-| Mức | Cặp thao tác muốn nhất quán | Phạm vi có thể bảo đảm | Điều không được suy diễn |
+| Level | Operations expected to stay consistent | Scope that can be guaranteed | What must NOT be inferred |
 | --- | --- | --- | --- |
-| **Business atomicity** | Lưu đơn và cập nhật các bảng nghiệp vụ của `orders` | Một database transaction thích hợp | Email hoặc message broker cùng rollback |
-| **Publication atomicity** | Lưu đơn và **lưu dấu cần giao event** | Cùng transaction lưu nghiệp vụ, khi registry/outbox dùng cùng transaction resource được cấu hình đúng | Listener đã chạy hoặc external consumer đã nhận |
-| **Consumer atomicity** | Cập nhật projection và ghi dấu `eventId` đã xử lý | Một transaction riêng của consumer trên các dữ liệu liên quan | Hoạt động HTTP/email ngoài DB cũng rollback |
-| **End-to-end business consistency** | Đơn, tồn kho, thanh toán, email ở nhiều hệ thống đạt trạng thái đúng | Phối hợp bằng trạng thái, retry, idempotency, đối soát và đôi khi Saga | Một annotation tự tạo transaction toàn cục qua mọi hệ thống |
+| **Business atomicity** | Saving the order and updating `orders`'s business tables | An appropriate database transaction | That emails or message brokers roll back together |
+| **Publication atomicity** | Saving the order and **persisting the intent to deliver the event** | The same transaction as business persistence, when the registry/outbox uses the same properly configured transaction resource | That listeners already ran or external consumers received it |
+| **Consumer atomicity** | Updating a projection and recording the processed `eventId` | A separate consumer transaction over its related data | That external non-DB HTTP/email calls also roll back |
+| **End-to-end business consistency** | Order, inventory, payment, and email across systems reach valid states | Coordinated via state, retries, idempotency, reconciliation, and sometimes Sagas | That one annotation creates a global transaction across all systems |
 
-Ví dụ: `orders` có thể bảo đảm cả bản ghi đơn hàng **và** publication dành cho `reporting` cùng commit. Nhưng `reporting` vẫn có thể cập nhật báo cáo muộn vài giây hoặc sau khi retry. Đây là **eventual consistency** có cơ chế phục hồi, không phải tính nguyên tử tức thời giữa hai module.
+For example, `orders` can ensure both the order row **and** the publication for `reporting` commit together. Yet `reporting` might still update reports seconds later or after a retry. That is **eventual consistency** with recovery, not instantaneous atomicity across the two modules.
 
-Trong cùng một ứng dụng Java, hai module không mặc nhiên chia sẻ transaction khi chúng xử lý bằng hai listener sau commit. **Cùng JVM không đồng nghĩa cùng transaction.**
+Within the same Java application, two modules do not automatically share a transaction when handling events via post-commit listeners. **Same JVM does not mean same transaction.**
 
-## 3. Dòng thời gian của publisher: phát trước hay sau commit?
+## 3. Publisher Timeline: Emitting Before or After Commit?
 
-Một use case đơn giản:
+A simple use case:
 
 ```java
 package com.example.shop.orders;
@@ -49,7 +49,7 @@ public record OrderPlaced(
 }
 ```
 
-Publisher đặt ở package nội bộ của module phát, chỉ công bố kiểu `OrderPlaced` thuộc API module:
+The publisher sits inside the emitting module's internal package, exposing only the `OrderPlaced` type in the module API:
 
 ```java
 package com.example.shop.orders.internal;
@@ -92,9 +92,9 @@ class PlaceOrderService {
 }
 ```
 
-`OrderRepository`, `PlaceOrderCommand` và đối tượng trả về từ `create(...)` là abstractions minh họa; dự án thật cần triển khai chúng và cung cấp `Clock` bean. Không để module nhận truy cập entity/repository nội bộ chỉ để xử lý event.
+`OrderRepository`, `PlaceOrderCommand`, and the object returned from `create(...)` are illustrative abstractions; a real project must implement them and provide a `Clock` bean. Never let receiving modules access internal entities/repositories merely to process an event.
 
-**Lưu ý quan trọng:** lệnh `publishEvent(...)` được gọi **trong transaction chưa commit**. Ý nghĩa của việc đó phụ thuộc kiểu listener:
+**Important note:** `publishEvent(...)` is called **inside an uncommitted transaction**. What that implies depends on the listener type:
 
 ```mermaid
 sequenceDiagram
@@ -105,21 +105,21 @@ sequenceDiagram
     participant S as Sync listener
     participant A as After-commit listener
     C->>O: placeOrder
-    O->>DB: Begin transaction / lưu đơn
+    O->>DB: Begin transaction / save order
     O->>E: publishEvent(OrderPlaced)
-    E->>S: @EventListener (thường đồng bộ)
-    S-->>E: Trả về
+    E->>S: @EventListener (usually synchronous)
+    S-->>E: Return
     O->>DB: Commit
-    DB-->>O: Commit thành công
+    DB-->>O: Commit succeeds
     E-->>A: AFTER_COMMIT callback
-    Note over E,A: Với async listener, chạy trên thread khác sau khi đủ điều kiện
+    Note over E,A: With async listeners, runs on another thread when eligible
 ```
 
-Sơ đồ mô tả **thứ tự logic**, không khẳng định callback bất đồng bộ hoàn thành trước phản hồi HTTP. Nếu transaction rollback, listener `AFTER_COMMIT` thông thường không được gọi; listener `@EventListener` đồng bộ có thể đã chạy trước đó.
+This diagram shows **logical ordering** without asserting that async callbacks finish before the HTTP response. If the transaction rolls back, standard `AFTER_COMMIT` listeners are not invoked; synchronous `@EventListener` listeners may have already executed earlier.
 
-## 4. `@EventListener` đồng bộ: có thể tham gia transaction, nhưng chưa đủ
+## 4. Synchronous `@EventListener`: Can Join the Transaction, Yet Not Enough
 
-Theo cấu hình event multicaster đồng bộ mặc định, `@EventListener` chạy trên thread gọi `publishEvent(...)`. Một listener có thể truy cập các resource của transaction đang hoạt động nếu được quản lý bởi cùng transaction manager:
+Under the default synchronous event multicaster, `@EventListener` executes on the thread calling `publishEvent(...)`. A listener can access active transaction resources when managed by the same transaction manager:
 
 ```java
 package com.example.shop.orders.internal;
@@ -143,18 +143,18 @@ class InternalOrderAuditHandler {
 }
 ```
 
-Nếu `audit.insert(...)` sử dụng **cùng transaction database** của publisher, bản ghi audit và đơn hàng có thể cùng commit/rollback. Nhưng không nên biến điều đó thành bảo đảm ngầm:
+If `audit.insert(...)` uses the publisher's **same database transaction**, the audit row and order can commit or roll back together. Yet do not treat this as an implicit guarantee:
 
-- Nếu listener ghi sang **database khác** hoặc dùng transaction riêng, atomicity chung có thể không tồn tại.
-- Nếu multicaster được cấu hình với executor bất đồng bộ, listener thường không còn chạy trên thread/transaction của publisher.
-- Nếu listener gọi email, HTTP API hoặc message broker, tác dụng phụ đó không trở thành một phần của transaction JPA.
-- Nếu listener phát sinh exception và exception lan trở lại publisher, transaction có thể bị đánh dấu rollback theo các quy tắc Spring; nếu listener nuốt lỗi, publisher có thể tiếp tục commit.
+- If the listener writes to a **different database** or opens a separate transaction, shared atomicity may not exist.
+- If the multicaster is configured with an async executor, the listener generally no longer runs on the publisher's thread/transaction.
+- If the listener calls email, HTTP APIs, or a message broker, those side effects do not become part of the JPA transaction.
+- If the listener throws an exception that propagates back to the publisher, the transaction may be marked rollback per Spring rules; if the listener swallows the error, the publisher may still commit.
 
-Đồng bộ thích hợp khi một thao tác là **thành phần bắt buộc của cùng giao dịch** và có thể phối hợp transaction rõ ràng. Tuy nhiên, nếu cần kết quả nghiệp vụ tức thời để quyết định có chấp nhận đơn hay không, **gọi API nghiệp vụ đồng bộ** thường thể hiện sự phụ thuộc rõ hơn event listener.
+Synchronous handling fits when an operation is a **mandatory component of the same transaction** with explicit transaction coordination. However, if you need an immediate business answer to decide whether to accept the order, **calling a synchronous business API** usually expresses the dependency more clearly than an event listener.
 
-## 5. `@TransactionalEventListener(AFTER_COMMIT)`: nhất quán về thời điểm, không phải một transaction chung
+## 5. `@TransactionalEventListener(AFTER_COMMIT)`: Timing Consistency, Not a Shared Transaction
 
-Khi một tác dụng phụ chỉ hợp lệ **sau khi business transaction commit**, sử dụng transactional event listener:
+When a side effect is valid **only after the business transaction commits**, use a transactional event listener:
 
 ```java
 package com.example.shop.notifications.internal;
@@ -179,22 +179,22 @@ class ConfirmationListener {
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-1. Listener được đăng ký khi event phát **trong transaction đang hoạt động**.
-2. Khi publisher **commit thành công**, callback `AFTER_COMMIT` mới được kích hoạt.
-3. Nếu transaction **rollback**, callback `AFTER_COMMIT` không được gọi.
-4. Nếu không có transaction tại lúc phát, transactional listener theo mặc định **không chạy** (trừ khi cấu hình `fallbackExecution = true`).
-5. `AFTER_COMMIT` **không mặc nhiên là async**; callback có thể chạy trên thread hiện tại.
-6. `AFTER_COMMIT` **không mặc nhiên lưu event bền vững**; crash sau commit nhưng trước callback vẫn có thể làm mất việc xử lý nếu không có registry/outbox.
+1. The listener is registered when the event is published **inside an active transaction**.
+2. Only when the publisher **commits successfully** does the `AFTER_COMMIT` callback trigger.
+3. If the transaction **rolls back**, the `AFTER_COMMIT` callback is not called.
+4. If no transaction exists at publish time, transactional listeners do **not run** by default (unless `fallbackExecution = true` is configured).
+5. `AFTER_COMMIT` is **not async by default**; the callback may execute on the current thread.
+6. `AFTER_COMMIT` **does not durably persist events by default**; crashing after commit and before the callback can still lose work without a registry or outbox.
 
-`ConfirmationSender` là API minh họa; phương thức gửi cần xử lý tác dụng phụ bên ngoài theo hợp đồng. Không được xem việc gọi `sendConfirmation(...)` là thao tác rollback được khi callback đã chạy.
+`ConfirmationSender` is an illustrative API; its send method must handle external side effects per contract. Never treat `sendConfirmation(...)` as rollbackable once the callback runs.
 
-### 5.1. Bẫy transaction khi ghi database trong callback sau commit
+### 5.1. Transaction Trap When Writing to the Database Inside a Post-Commit Callback
 
-Tại thời điểm callback `AFTER_COMMIT`, transaction **đã commit**, nhưng tài nguyên giao dịch có thể vẫn còn được bind tới thread trong giai đoạn cleanup. Nếu bắt đầu một thao tác ghi database với propagation mặc định `REQUIRED`, nó có thể tham gia resource của transaction vừa hoàn tất và **không có lượt commit mới** cho thay đổi đó.
+At the moment an `AFTER_COMMIT` callback runs, the transaction **has already committed**, yet transaction resources may remain bound to the thread during cleanup. Starting a database write with default `REQUIRED` propagation can join the finished transaction's resources and receive **no new commit** for that change.
 
-Khi cần ghi dữ liệu **trong một transaction mới**, dùng `REQUIRES_NEW` qua lời gọi Spring proxy thích hợp:
+When you need to write data **in a new transaction**, use `REQUIRES_NEW` via an appropriate Spring proxy call:
 
 ```java
 package com.example.shop.reporting.internal;
@@ -219,7 +219,7 @@ class OrderProjectionWriter {
 }
 ```
 
-Một listener đồng bộ sau commit gọi bean `OrderProjectionWriter` sẽ mở transaction riêng:
+A synchronous post-commit listener calling the `OrderProjectionWriter` bean opens its own transaction:
 
 ```java
 @Component
@@ -237,13 +237,13 @@ class OrderProjectionListener {
 }
 ```
 
-`OrderProjectionRepository.upsertByOrderId(...)` là abstraction minh họa, cần thiết kế idempotent. Annotation `REQUIRES_NEW` phải được Spring AOP áp dụng trên lời gọi qua bean/proxy; gọi nội bộ `this.store(...)` trong cùng đối tượng có thể không kích hoạt transaction mới theo cơ chế proxy thông thường.
+`OrderProjectionRepository.upsertByOrderId(...)` is an illustrative abstraction that must be idempotent. `REQUIRES_NEW` must be applied by Spring AOP across a bean/proxy boundary; calling `this.store(...)` internally on the same instance may fail to start a new transaction under standard proxy mode.
 
-**Kết luận:** việc mở transaction mới giúp consumer commit độc lập, **không** biến thao tác của consumer thành phần nguyên tử với business transaction đã commit trước đó.
+**Conclusion:** opening a new transaction lets the consumer commit independently; it **does not** make the consumer's operation atomic with the previously committed business transaction.
 
-## 6. `@ApplicationModuleListener` và transaction của module nhận
+## 6. `@ApplicationModuleListener` and the Receiving Module's Transaction
 
-Spring Modulith có `@ApplicationModuleListener` để phục vụ giao tiếp event giữa các module. Annotation này kết hợp semantics **transactional event listener ở pha sau commit, chạy bất đồng bộ và dùng transaction riêng** để xử lý listener:
+Spring Modulith provides `@ApplicationModuleListener` for inter-module event communication. This annotation combines the semantics of **a post-commit transactional event listener, asynchronous execution, and a separate transaction** for listener handling:
 
 ```java
 package com.example.shop.reporting.internal;
@@ -267,29 +267,29 @@ class OrderReportListener {
 }
 ```
 
-`ReportProjectionService.applyOnce(...)` là API minh họa, cần thực sự chống xử lý lặp. Đường giao nhận logic:
+`ReportProjectionService.applyOnce(...)` is an illustrative API that must genuinely guard against duplicate processing. Logical delivery path:
 
 ```text
 orders transaction:
     INSERT order + publish OrderPlaced
     → COMMIT
 
-reporting handler (sau commit, bất đồng bộ):
-    BEGIN transaction mới
-    → xử lý event / cập nhật projection
-    → COMMIT riêng
+reporting handler (after commit, async):
+    BEGIN new transaction
+    → process event / update projection
+    → COMMIT independently
 ```
 
-Khi transaction của `reporting` lỗi, transaction tạo đơn ở `orders` **không bị rollback ngược lại**. Đây là sự độc lập có chủ đích và dẫn đến eventual consistency. Nếu báo cáo là **điều kiện bắt buộc để đặt hàng thành công**, không nên chỉ kỳ vọng một listener bất đồng bộ sẽ hoàn tất ngay.
+When `reporting`'s transaction fails, the order-creation transaction in `orders` **is not rolled back retroactively**. That independence is intentional and leads to eventual consistency. If reporting is a **mandatory precondition for order placement success**, do not rely solely on an async listener finishing immediately.
 
-Lưu ý: `@ApplicationModuleListener` không tự chứng minh một event **được ghi bền trước khi publisher commit**. Muốn bảo đảm có thể phục hồi publication, còn phải kiểm tra **Event Publication Registry, storage backend, transaction tham gia và cơ chế xử lý lại**.
+Note: `@ApplicationModuleListener` does not by itself prove an event **was durably persisted before the publisher committed**. To guarantee publication recovery, verify the **Event Publication Registry, storage backend, participating transaction, and replay mechanism**.
 
-## 7. Vấn đề “dual write”: lưu nghiệp vụ và gửi event ở hai nơi
+## 7. The "Dual Write" Problem: Persisting Business Data and Sending Events in Two Places
 
-Nếu một service vừa lưu vào database vừa gửi thông điệp tới hệ thống ngoài, rất dễ có lỗi **dual write**:
+When a service both writes to a database and sends messages to an external system, **dual write** bugs arise easily:
 
 ```java
-// Anti-pattern nếu cần bảo đảm đơn đã commit luôn có integration event.
+// Anti-pattern when committed orders must always produce an integration event.
 public UUID place(PlaceOrderCommand command) {
     UUID orderId = orderWriter.saveAndCommit(command);
     broker.send(new OrderPlacedMessage(orderId));
@@ -297,27 +297,27 @@ public UUID place(PlaceOrderCommand command) {
 }
 ```
 
-Nếu JVM crash **sau `saveAndCommit` nhưng trước `broker.send`**, đơn đã tồn tại nhưng không có message. Đổi thứ tự cũng không giải quyết triệt để: gửi message trước, rồi database rollback thì consumer thấy một đơn chưa từng được commit.
+If the JVM crashes **after `saveAndCommit` but before `broker.send`**, the order exists without a message. Reversing the order fails too: sending the message first and rolling back the DB leaves the consumer seeing an order that never committed.
 
 ```mermaid
 flowchart TD
-    A["Business DB COMMIT"] --> B{"Crash trước khi send?"}
-    B -->|"Có"| C["Mất thông báo ra ngoài"]
-    B -->|"Không"| D["Gửi broker"]
-    D --> E{"Broker nhận nhưng ACK thất lạc?"}
-    E -->|"Có"| F["Retry có thể gửi trùng"]
-    E -->|"Không"| G["Chuyển cho consumer"]
+    A["Business DB COMMIT"] --> B{"Crash before send?"}
+    B -->|"Yes"| C["External notification lost"]
+    B -->|"No"| D["Send to broker"]
+    D --> E{"Broker accepts yet ACK lost?"}
+    E -->|"Yes"| F["Retry may send duplicate"]
+    E -->|"No"| G["Delivered to consumer"]
 ```
 
-Transaction cục bộ của một database **không** bao phủ tùy ý một HTTP service, email server hay broker. Có những kỹ thuật transaction phân tán/XA trong một số môi trường, nhưng chúng đòi hỏi hỗ trợ phối hợp thực sự của các resource và không phải hành vi mặc định của Spring application events.
+A single database's local transaction **does not** span arbitrary HTTP services, email servers, or brokers. Distributed/XA transactions exist in specific environments, yet they require true resource coordination and are not default Spring application event behavior.
 
-Để giải quyết thực tiễn, cần tách **ghi ý định giao event một cách atomic** khỏi **việc phân phối và xử lý event có thể thử lại**.
+Practically, you must separate **atomically recording the intent to deliver an event** from **retryable delivery and processing**.
 
-## 8. Event Publication Registry: atomicity của bản ghi publication
+## 8. Event Publication Registry: Atomicity of Publication Records
 
-Spring Modulith cung cấp **Event Publication Registry** để theo dõi publication tới những transactional listener được hỗ trợ. Khi có storage implementation thích hợp và được cấu hình để tham gia **cùng business transaction**, mỗi publication liên quan có thể được ghi nhận cùng với thay đổi nghiệp vụ.
+Spring Modulith provides the **Event Publication Registry** to track publications to supported transactional listeners. With a suitable storage implementation configured to participate **in the same business transaction**, each relevant publication can be recorded atomically with the business change.
 
-Mô hình khái niệm:
+Conceptual model:
 
 ```mermaid
 sequenceDiagram
@@ -328,54 +328,54 @@ sequenceDiagram
     O->>DB: BEGIN
     O->>DB: INSERT order
     O->>REG: publish OrderPlaced
-    REG->>DB: INSERT publication(s) trong cùng transaction
+    REG->>DB: INSERT publication(s) in same transaction
     O->>DB: COMMIT
-    DB-->>O: Business data + publication cùng commit
-    REG-->>L: Dispatch sau commit
-    L->>L: Xử lý trong transaction consumer
-    L-->>REG: Mark completed khi xử lý thành công
-    Note over REG,L: Lỗi có thể để lại publication chưa hoàn tất để phục hồi
+    DB-->>O: Business data + publication commit together
+    REG-->>L: Dispatch after commit
+    L->>L: Process in consumer transaction
+    L-->>REG: Mark completed when processing succeeds
+    Note over REG,L: Failure may leave incomplete publication for recovery
 ```
 
-Hai trạng thái quan trọng:
+Two key states:
 
-- **Rollback publisher:** nếu publication record thực sự nằm trong cùng transaction, cả đơn hàng lẫn dấu vết event cùng rollback.
-- **Commit publisher:** đơn hàng và dấu vết publication cùng tồn tại. Nếu listener chưa chạy hoặc thất bại, hệ thống **có thể có bằng chứng cần xử lý lại** thay vì mất sự kiện trong RAM.
+- **Publisher rollback:** if publication records share the transaction, both the order and event record roll back together.
+- **Publisher commit:** the order and publication record persist together. If a listener has not run or failed, the system **has durable evidence requiring reprocessing** instead of losing an in-RAM event.
 
-Đây là **publication atomicity**. Nó **không** đồng nghĩa consumer đã xử lý xong trong cùng transaction với `orders`, và cũng không tự tạo end-to-end exactly-once.
+This is **publication atomicity**. It does **not** mean the consumer completed in the same transaction as `orders`, nor does it yield end-to-end exactly-once semantics.
 
-### 8.1. Điều kiện bắt buộc trước khi tin vào bảo đảm
+### 8.1. Mandatory Prerequisites Before Trusting the Guarantee
 
-1. **Backend lưu publication:** ứng dụng thực sự đã cài đặt và cấu hình repository/storage tương ứng (JDBC, JPA hoặc phương án được hỗ trợ bởi stack đang dùng). Chỉ thêm annotation listener không đủ chứng minh dữ liệu được lưu bền.
-2. **Transaction chung:** business data và publication record phải dùng transaction resource phù hợp; nếu lưu ở database khác và không có phối hợp transaction thì chưa thể nói atomic.
-3. **Listener được registry hỗ trợ:** không mặc định `@EventListener` thông thường được theo dõi như một transactional event listener.
-4. **Publication tồn tại tại thời điểm phát:** registry phục vụ các listener đã biết theo cơ chế đăng ký; không phải event store để replay tùy ý cho listener được thêm về sau.
-5. **Cơ chế phục hồi:** cần cấu hình/khởi chạy việc resubmit các publication chưa hoàn tất theo API và phiên bản Spring Modulith thực tế; không mặc định tự retry vô hạn.
-6. **Payload đọc lại được:** serialization và phiên bản class phải tương thích với event còn chưa xử lý.
-7. **Giám sát:** phải phát hiện backlog, publication quá hạn, lỗi và số lần xử lý lại.
+1. **Publication persistence backend:** the application actually includes and configures the corresponding repository/storage (JDBC, JPA, or another supported stack option). Merely adding a listener annotation does not prove persistence.
+2. **Shared transaction:** business data and publication records must use compatible transaction resources; writing to another database without transaction coordination is not atomic.
+3. **Registry-supported listeners:** standard `@EventListener` is not tracked like a transactional event listener by default.
+4. **Publication exists at emit time:** the registry tracks known registered listeners; it is not an arbitrary event store for replaying to listeners added later.
+5. **Recovery mechanism:** configure/trigger resubmission of incomplete publications via your Spring Modulith version's actual APIs; do not assume infinite automatic retries.
+6. **Readable payload:** serialization and class versions must remain compatible with unprocessed events.
+7. **Monitoring:** detect backlogs, overdue publications, failures, and retry counts.
 
-Các tên bảng, API resubmission, trạng thái trong storage và lịch chạy phục hồi **có thể khác theo phiên bản và backend**; đừng viết logic vận hành dựa vào một tên nội bộ không được xác minh.
+Table names, resubmission APIs, storage statuses, and recovery schedules **vary by version and backend**; never build operational logic around unverified internal names.
 
-### 8.2. Hoàn tất publication khác với hoàn tất tác dụng phụ
+### 8.2. Publication Completion Differs from Side-Effect Completion
 
-Giả sử listener gửi email, email gateway trả về “đã nhận”, nhưng tiến trình crash **trước khi registry đánh dấu publication hoàn tất**. Khi phục hồi, event có thể được xử lý lại và email có thể gửi lần nữa.
+Suppose an email listener calls an email gateway that replies "accepted," yet the process crashes **before the registry marks the publication completed**. On recovery, the event may be reprocessed and the email sent again.
 
-Ngược lại, listener **nuốt exception** do gửi email thất bại rồi trả về bình thường, framework có thể coi listener đã thành công; publication không còn chờ retry trong khi email thực tế bị thiếu.
+Conversely, if the listener **swallows an exception** from a failed email send and returns normally, the framework may mark the listener successful; the publication stops awaiting retries even though the email was never sent.
 
-Do đó, một hệ thống đáng tin cậy cần thiết kế **xử lý lặp an toàn** và **báo lỗi thật** bên cạnh việc lưu publication.
+Thus a reliable system must design **safe replay handling** and **truthful error reporting** alongside publication persistence.
 
-## 9. Transactional outbox khi phát integration event ra ngoài
+## 9. Transactional Outbox When Publishing External Integration Events
 
-Nếu consumer nằm ở ứng dụng CRM riêng hoặc message broker, application event trong cùng JVM **không tự truyền sang tiến trình khác**. Một mô hình phổ biến là **transactional outbox**:
+When consumers live in a separate CRM application or behind a message broker, in-JVM application events **do not cross process boundaries automatically**. A widespread pattern is the **transactional outbox**:
 
-1. Transaction nghiệp vụ tạo đơn.
-2. **Trong cùng transaction database**, ghi bản ghi outbox chứa ý định phát integration event.
-3. Commit: đơn và outbox cùng tồn tại, hoặc cùng rollback.
-4. Relay đọc những bản ghi chưa gửi và chuyển lên broker.
-5. Relay ghi trạng thái đã gửi/ack; khi lỗi hoặc crash, có thể thử lại.
-6. Consumer sử dụng idempotency key để tránh áp dụng tác dụng phụ hai lần.
+1. The business transaction creates the order.
+2. **Inside the same database transaction**, write an outbox record capturing the intent to emit an integration event.
+3. Commit: order and outbox coexist, or roll back together.
+4. A relay reads unsent records and forwards them to the broker.
+5. The relay records sent/acknowledged status; on errors or crashes, it can retry.
+6. Consumers use idempotency keys to avoid applying side effects twice.
 
-Ví dụ schema PostgreSQL minh họa:
+Illustrative PostgreSQL schema:
 
 ```sql
 CREATE TABLE integration_outbox (
@@ -388,7 +388,7 @@ CREATE TABLE integration_outbox (
 );
 ```
 
-Một API outbox do ứng dụng định nghĩa:
+An application-defined outbox API:
 
 ```java
 @Service
@@ -404,33 +404,33 @@ class PlaceOrderWithOutbox {
     @Transactional
     public UUID place(PlaceOrderCommand command) {
         var saved = orders.create(command);
-        outbox.insertOrderPlaced(saved.id()); // Cùng DB transaction
+        outbox.insertOrderPlaced(saved.id()); // Same DB transaction
         return saved.id();
     }
 }
 ```
 
-`IntegrationOutbox.insertOrderPlaced(...)` là **abstraction minh họa**, không phải API có sẵn mặc định của Spring Modulith. Phải bảo đảm nó lưu trong đúng transaction database; việc gọi HTTP hoặc gửi broker bên trong method này **không phải ghi outbox atomic**.
+`IntegrationOutbox.insertOrderPlaced(...)` is an **illustrative abstraction**, not a built-in Spring Modulith API. Ensure it writes inside the exact same database transaction; making HTTP calls or broker sends inside this method **is not an atomic outbox write**.
 
-**Outbox giải quyết khoảng mất từ business commit tới lúc có thể gửi message**, nhưng không bảo đảm relay không gửi trùng. Nếu broker nhận thành công rồi relay crash trước khi đánh dấu `dispatched_at`, relay có thể gửi lại. Vì vậy vẫn cần event ID ổn định, acknowledgement phù hợp, retry có backoff, retention và consumer idempotent.
+**An outbox closes the loss window between business commit and message send**, yet it does not guarantee the relay will never send duplicates. If the broker accepts a message and the relay crashes before updating `dispatched_at`, the relay may resend. Stable event IDs, proper acknowledgements, backoff retries, retention, and idempotent consumers remain necessary.
 
-### 9.1. Registry và outbox: liên hệ nhưng không đồng nhất
+### 9.1. Registry and Outbox: Related Yet Not Identical
 
-| Thành phần | Đơn vị theo dõi | Phạm vi chính |
+| Component | Tracked unit | Primary scope |
 | --- | --- | --- |
-| Event Publication Registry | Publication ứng với listener mà registry hỗ trợ | Ghi nhận/khôi phục việc giao cho transactional listener trong tích hợp Spring Modulith |
-| Transactional outbox | Bản ghi ý định gửi integration message | Chuyển qua ranh giới database → broker/hệ thống ngoài một cách bền vững |
-| Message broker | Message/offset/ack và trạng thái tiêu thụ theo transport | Lưu, định tuyến và giao message theo cấu hình |
+| Event Publication Registry | Publication per supported listener | Records/recovers deliveries to transactional listeners within Spring Modulith integrations |
+| Transactional outbox | Outbound integration message intent record | Reliably crosses database → broker/external system boundaries |
+| Message broker | Messages/offsets/acks and transport consumption state | Stores, routes, and delivers messages per configuration |
 
-Trong một stack cụ thể, Spring Modulith Event Externalization có thể phối hợp với registry và adapter messaging. Nhưng **đừng khẳng định mọi cấu hình registry chính là outbox, hoặc mọi broker tự tham gia transaction ứng dụng**. Phải đánh giá adapter, phương thức ghi publication và transport đang dùng.
+In a given stack, Spring Modulith Event Externalization can cooperate with the registry and messaging adapters. Yet **do not claim every registry configuration is a full outbox, or that every broker automatically joins application transactions**. Evaluate the specific adapters, publication persistence, and transport in use.
 
-## 10. Tính nguyên tử ở consumer: xử lý lặp là bài toán riêng
+## 10. Consumer Atomicity: Handling Duplicates Is Its Own Problem
 
-Giả sử `reporting` tăng bộ đếm đơn hàng sau khi nhận `OrderPlaced`. Nếu consumer retry cùng event, một đoạn code `count = count + 1` ngây thơ có thể tăng đếm hai lần dù publisher chỉ commit một đơn.
+Suppose `reporting` increments an order counter upon receiving `OrderPlaced`. If the consumer retries the same event, naive `count = count + 1` logic can increment twice even though the publisher committed only one order.
 
-Nên có một **danh tính sự kiện ổn định**. `eventId` định danh *lần xảy ra event*; `orderId` định danh *đơn hàng*. Hai khái niệm không thay thế nhau.
+Maintain a **stable event identity**. `eventId` identifies *the event occurrence*; `orderId` identifies *the order*. They are not interchangeable.
 
-Ví dụ bảng PostgreSQL:
+Illustrative PostgreSQL table:
 
 ```sql
 CREATE TABLE processed_event (
@@ -441,82 +441,82 @@ CREATE TABLE processed_event (
 );
 ```
 
-Luồng xử lý consumer có thể là:
+Consumer processing flow:
 
 ```text
-BEGIN transaction của reporting
+BEGIN reporting transaction
   INSERT processed_event("reporting", eventId)
-  → nếu trùng khóa, bỏ qua phần cập nhật
-  → nếu mới, cập nhật số liệu nghiệp vụ
+  → if primary key conflict, skip metric update
+  → if inserted newly, update business metrics
 COMMIT
 ```
 
-Để atomicity này có ý nghĩa:
+For this atomicity to hold:
 
-- Việc **ghi dấu** và **thay đổi số liệu** phải nằm **trong cùng transaction** của consumer.
-- Nếu cập nhật số liệu thất bại, transaction rollback cả dấu đã xử lý, để retry vẫn có thể cập nhật lại.
-- Nếu event bị giao lại sau commit, khóa duy nhất ngăn cộng lần thứ hai.
-- Nếu có nhiều event hợp lệ trên cùng `orderId`, không dùng mỗi `orderId` làm khóa chống trùng toàn hệ thống.
-- Nếu consumer áp dụng snapshot có thể tới sai thứ tự, cân nhắc `aggregateVersion` hoặc đọc trạng thái hiện tại để chống ghi đè cũ.
+- **Recording the marker** and **updating the metrics** must happen **in the same consumer transaction**.
+- If updating metrics fails, the transaction rolls back the processed marker too so retries can still apply the update.
+- If the event is redelivered after commit, the unique key blocks a second increment.
+- If multiple valid events occur for the same `orderId`, never use `orderId` alone as a global deduplication key.
+- If consumers apply snapshots that may arrive out of order, consider `aggregateVersion` or reading current state to prevent stale overwrites.
 
-SQL hoặc repository phải xử lý **unique constraint conflict** một cách rõ ràng (ví dụ bằng `INSERT ... ON CONFLICT DO NOTHING` ở PostgreSQL) thay vì bắt exception trùng rồi tiếp tục sử dụng một transaction đã bị đánh dấu lỗi.
+SQL or repository code must handle **unique constraint conflicts** cleanly (e.g., `INSERT ... ON CONFLICT DO NOTHING` in PostgreSQL) rather than catching a duplicate-key exception and continuing inside a transaction marked aborted.
 
-**Ranh giới quan trọng:** một lần gửi email hoặc gọi API thanh toán **không nằm trong cùng transaction PostgreSQL**. Ngay cả khi consumer đã ghi `processed_event`, gửi email vẫn có thể thất bại. Cần thiết kế thứ tự, trạng thái gửi riêng, idempotency key phía ngoài hoặc outbox của chính consumer khi tác dụng phụ có yêu cầu tin cậy cao.
+**Critical boundary:** sending an email or calling a payment API **is not inside that PostgreSQL transaction**. Even after `processed_event` is written, email sending can still fail. Design explicit sequencing, separate delivery states, external idempotency keys, or a consumer-side outbox when side effects need high reliability.
 
-## 11. Bảng failure windows: khi nào rollback, khi nào có thể phục hồi?
+## 11. Failure Windows Table: When Does Rollback Happen vs. Recovery?
 
-| Điểm xảy ra lỗi | Business transaction | Publication/side effect | Cách xử lý đúng |
+| Failure point | Business transaction | Publication / side effect | Proper handling |
 | --- | --- | --- | --- |
-| Exception trước khi gọi `publishEvent` | Có thể rollback | Chưa có event | Đảm bảo các nhánh tạo nghiệp vụ phát event đúng |
-| `@EventListener` đồng bộ ném exception | Có thể rollback tùy propagation/rules | Listener khác có thể đã gây side effect ngoài DB | Không dùng side effect ngoài DB trước commit nếu yêu cầu rollback đồng bộ |
-| Publisher rollback sau `publishEvent` | Rollback | `AFTER_COMMIT` không chạy; bản ghi registry chung transaction rollback | Đây là hành vi đúng, không phải mất event |
-| Publisher commit, crash trước callback `AFTER_COMMIT` | Đã commit | Listener trong RAM có thể chưa chạy | Registry/outbox bền vững trong cùng transaction và cơ chế phục hồi |
-| Listener sau commit đọc DB trong transaction riêng | Đã commit | Có thể thấy dữ liệu đã commit | Thiết kế API truy vấn, isolation và eventual consistency |
-| Listener `@ApplicationModuleListener` lỗi | Đơn vẫn commit | Publication có thể chưa hoàn tất nếu được registry theo dõi | Bảo toàn lỗi, retry/resubmit, idempotency |
-| Side effect ngoài DB thành công rồi crash | Đơn đã commit | Publication có thể chưa mark completed | Có thể redelivery; dùng idempotency key/đối soát |
-| Listener nuốt lỗi rồi return | Đã commit | Có thể bị đánh dấu hoàn tất sai | Không nuốt lỗi mà không có trạng thái nghiệp vụ phục hồi |
-| Gửi broker thành công nhưng ACK bị mất | Đã commit | Có thể gửi lại | Dùng message/event ID và consumer dedup |
-| Consumer ghi dấu và projection ở hai transaction riêng | Không liên quan | Có thể chỉ một trong hai commit | Đưa cả hai vào transaction consumer |
-| Deploy mới không đọc được payload cũ | Đã commit từ trước | Publication bị kẹt | Kiểm thử deserialize/migration trước deploy |
+| Exception before calling `publishEvent` | May roll back | No event yet | Ensure every valid business creation path emits events properly |
+| Synchronous `@EventListener` throws | May roll back per propagation/rules | Other listeners may have caused non-DB side effects | Avoid non-DB side effects before commit when synchronous rollback is required |
+| Publisher rolls back after `publishEvent` | Rolled back | `AFTER_COMMIT` does not run; shared-TX registry row rolls back | Expected behavior, not a lost event |
+| Publisher commits, crash before `AFTER_COMMIT` callback | Committed | In-RAM listener may not have run | Durable registry/outbox in same transaction + recovery |
+| Post-commit listener reads DB in separate TX | Committed | Can observe committed data | Design query APIs, isolation, and eventual consistency |
+| `@ApplicationModuleListener` fails | Order stays committed | Publication stays incomplete if tracked by registry | Preserve error, retry/resubmit, idempotency |
+| Non-DB side effect succeeds then crash | Order stays committed | Publication may not be marked completed | Redelivery possible; use idempotency keys / reconciliation |
+| Listener swallows error and returns | Committed | May be falsely marked complete | Never swallow errors without recoverable business state |
+| Broker send succeeds yet ACK lost | Committed | May be resent | Use message/event IDs and consumer deduplication |
+| Consumer writes marker and projection in two separate TXs | Unrelated | Only one of the two may commit | Put both inside the consumer's transaction |
+| New deployment cannot read old payload | Committed earlier | Publication stuck | Test deserialization/migrations before deployment |
 
-Tính nguyên tử **không có nghĩa mọi thứ hoàn tất tại cùng thời điểm**. Một kết quả thực tế đáng tin thường gồm: thay đổi nghiệp vụ và dấu publication cùng commit; sau đó các consumer xử lý **ít nhất một lần theo cấu hình phục hồi phù hợp**, và mỗi tác dụng phụ phải được làm idempotent hoặc có cơ chế đối soát.
+Atomicity **does not mean everything completes at the exact same instant**. A practical reliable outcome usually consists of business changes and publication intent committing together; afterward consumers process **at least once under appropriate recovery configuration**, with each side effect made idempotent or reconciled.
 
-## 12. Ba thiết kế thường gây ngộ nhận về atomicity
+## 12. Three Common Misconceptions About Atomicity
 
-### 12.1. “Có `@Transactional` ở publisher là chắc chắn có event”
+### 12.1. "Having `@Transactional` on the publisher guarantees the event exists"
 
-`@Transactional` bảo đảm giao dịch resource mà nó quản lý, không mặc định bảo đảm event đã được đăng ký bền vững. Nếu gọi `publishEvent` nhưng listener chỉ tồn tại trong RAM, vẫn có khoảng crash sau commit.
+`@Transactional` protects the resources it manages; it does not automatically guarantee events were durably registered. If `publishEvent` is called while listeners exist only in RAM, a crash window after commit still remains.
 
-### 12.2. “`@TransactionalEventListener(AFTER_COMMIT)` thì mọi thay đổi của listener đều commit”
+### 12.2. "With `@TransactionalEventListener(AFTER_COMMIT)`, every change in the listener commits"
 
-`AFTER_COMMIT` chỉ xác định **thời điểm kích hoạt**. Muốn ghi dữ liệu mới trong callback đồng bộ, cần transaction mới phù hợp, ví dụ gọi một bean `@Transactional(REQUIRES_NEW)`. Nếu ghi HTTP/email, không thể kỳ vọng rollback database hoàn tác tác dụng phụ đó.
+`AFTER_COMMIT` defines **only when the callback triggers**. Writing new data inside a synchronous callback requires an appropriate new transaction, such as invoking a `@Transactional(REQUIRES_NEW)` bean. For HTTP/email calls, never expect a database rollback to undo those side effects.
 
-### 12.3. “Registry hoặc outbox cho exactly-once end-to-end”
+### 12.3. "The registry or outbox gives end-to-end exactly-once"
 
-Publication record có thể atomic với business commit, nhưng quá trình xử lý sau đó vẫn có khoảng “side effect hoàn thành nhưng chưa mark completed”. Retry giúp phục hồi lỗi nhưng có thể giao lặp. Kết quả mong muốn phải đạt thông qua **idempotency, versioning, state management và kiểm thử**, không phải một khẩu hiệu exactly-once.
+Publication records can be atomic with the business commit, yet downstream processing still has a window where "the side effect finished before completion was marked." Retries recover from failures yet can redeliver. Achieve the desired outcome via **idempotency, versioning, state management, and testing**—not an "exactly-once" slogan.
 
-## 13. Kiểm thử tính nguyên tử trong ứng dụng
+## 13. Testing Atomicity in Your Application
 
-Một bài test unit xác minh `publishEvent(...)` được gọi **chưa đủ**. Phải thử các tình huống rollback, commit, crash và xử lý lại với hạ tầng transaction thật hoặc môi trường thử nghiệm gần production.
+A unit test asserting `publishEvent(...)` was called **is not enough**. Test rollbacks, commits, crashes, and reprocessing with real transaction infrastructure or a production-like test environment.
 
-| Kiểm thử | Kết quả cần chứng minh |
+| Test | Outcome to prove |
 | --- | --- |
-| Đặt hàng hợp lệ rồi commit | Business data tồn tại; publication được ghi khi có registry đúng cấu hình |
-| Ném exception sau `publishEvent` nhưng trước commit | Không có dữ liệu đơn và publication chung transaction được commit |
-| `@EventListener` đồng bộ ghi vào cùng database | Cùng transaction và rollback khi publisher rollback |
-| `@TransactionalEventListener(AFTER_COMMIT)` | Callback chỉ chạy khi transaction commit, không chạy khi rollback |
-| Phát event không có transaction | Transactional listener mặc định không chạy, trừ khi đã chọn fallback |
-| Crash ngay sau business commit | Publication còn để phục hồi khi đã bảo đảm atomic persistence |
-| Listener ghi dữ liệu trong transaction mới | Dữ liệu consumer được commit độc lập và có thể xử lý lỗi |
-| Listener ném exception | Publication chưa hoàn tất được nhìn thấy nếu đang được registry theo dõi |
-| Giao cùng event hai lần | Không tạo thêm một tác dụng phụ nghiệp vụ |
-| Consumer crash sau side effect trước mark complete | Có thể redeliver nhưng kết quả cuối vẫn đúng |
-| Broker unavailable hoặc timeout ACK | Có khả năng retry mà không mất ý định gửi |
-| Nâng cấp code khi còn publication cũ | Payload cũ vẫn có thể deserialize/replay |
+| Valid order placement then commit | Business data exists; publication recorded when registry is properly configured |
+| Throw exception after `publishEvent` but before commit | Neither order data nor shared-TX publication commits |
+| Synchronous `@EventListener` writing to same DB | Shares transaction and rolls back when publisher rolls back |
+| `@TransactionalEventListener(AFTER_COMMIT)` | Callback runs only on commit, never on rollback |
+| Publish event without a transaction | Default transactional listener does not run unless fallback is enabled |
+| Crash right after business commit | Publication persists for recovery when atomic persistence is configured |
+| Listener writes data in a new transaction | Consumer data commits independently and handles errors cleanly |
+| Listener throws an exception | Incomplete publication is visible when tracked by the registry |
+| Deliver the same event twice | Does not create a duplicate business side effect |
+| Consumer crashes after side effect before marking complete | Can redeliver yet final outcome stays accurate |
+| Broker unavailable or ACK timeout | Capable of retrying without losing send intent |
+| Upgrade code while old publications remain | Legacy payloads still deserialize and replay |
 
-### 13.1. Dùng `TransactionTemplate` để chủ động commit và rollback trong integration test
+### 13.1. Using `TransactionTemplate` to Explicitly Commit and Roll Back in Integration Tests
 
-Một chiến lược test là cho service chạy trong transaction do test điều khiển và **để transaction thực sự kết thúc** trước khi assert. Ví dụ có tính khung:
+One testing strategy is running the service inside a test-controlled transaction and **letting that transaction actually terminate** before asserting. Skeleton example:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -541,49 +541,49 @@ class OrderTransactionIntegrationTest {
                 }));
 
         assertTrue(orders.noNewOrderWasCommitted());
-        // Kiểm chứng riêng: transactional listener không có side effect;
-        // với registry chung transaction, không có publication được commit.
+        // Separately verify: transactional listeners produced no side effects;
+        // with a shared-transaction registry, no publication committed.
     }
 }
 ```
 
-`OrderTestGateway` là abstraction test do ứng dụng cung cấp. **Chú ý:** nếu service dùng `REQUIRES_NEW`, nó có thể commit riêng bất kể transaction bao ngoài rollback; hãy thiết kế test theo transaction propagation thực tế. Với listener bất đồng bộ, assert phải chờ kết quả một cách có giới hạn và tránh giả định listener hoàn tất ngay.
+`OrderTestGateway` is an application-provided test abstraction. **Note:** if the service uses `REQUIRES_NEW`, it can commit independently regardless of the outer transaction rolling back; design tests to match actual transaction propagation. For async listeners, assert outcomes with bounded waiting and avoid assuming immediate completion.
 
-Ngoài ra, nếu bản thân test được chú thích `@Transactional` và transaction của test chỉ rollback ở cuối, một callback `AFTER_COMMIT` có thể **không chạy trong test** dù production hoạt động đúng. Hãy sử dụng transaction hoàn tất thực sự (ví dụ `TransactionTemplate`) hoặc công cụ test transaction của Spring để kiểm tra hành vi sau commit.
+Additionally, if the test method itself is annotated with `@Transactional` and rolls back at the end, an `AFTER_COMMIT` callback may **not run in the test** even though production works properly. Use a truly completing transaction (e.g., `TransactionTemplate`) or Spring's transaction test utilities to verify post-commit behavior.
 
-### 13.2. Kiểm thử crash ở đúng failure window
+### 13.2. Testing Crashes at the Exact Failure Window
 
-Để kiểm chứng khả năng phục hồi, tạo event và publication bằng backend thật, sau đó **chấm dứt tiến trình ở một mốc đã kiểm soát** rồi chạy lại một tiến trình khác. Xác minh business data còn, publication chưa hoàn tất được phát hiện, listener xử lý đúng và không có side effect trùng.
+To verify recovery, create events and publications with a real backend, **terminate the process at a controlled point**, then start another process. Verify business data survived, incomplete publications are detected, listeners process correctly, and no duplicate side effects occur.
 
-Đây là phép thử khác hoàn toàn việc ném exception trong cùng JVM. Nó cần môi trường kiểm thử cô lập, dữ liệu thử nghiệm và cách điều khiển restart hợp lệ; không thực hiện phá tiến trình hay xóa dữ liệu trên production.
+This is a fundamentally different test from throwing an exception inside the same JVM. It requires an isolated test environment, test data, and controlled restart mechanics—never kill processes or delete data in production.
 
-## 14. Chọn cơ chế theo ranh giới nguyên tử cần có
+## 14. Choosing a Mechanism Based on Required Atomicity Boundaries
 
 ```mermaid
 flowchart TD
-    A["Có thay đổi nghiệp vụ và tác vụ phụ"] --> B{"Tác vụ phụ bắt buộc cùng commit với dữ liệu chính?"}
-    B -->|"Có, cùng database"| C["Một transaction với thao tác đồng bộ rõ ràng"]
-    B -->|"Không"| D{"Consumer ở đâu?"}
-    D -->|"Module khác cùng ứng dụng"| E["Event sau commit + registry khi cần độ bền"]
-    D -->|"Ứng dụng / hệ thống ngoài"| F["Outbox / externalization bền vững + transport"]
-    E --> G["Transaction consumer riêng + idempotency + recovery"]
+    A["Business change and auxiliary task"] --> B{"Must auxiliary task commit atomically with primary data?"}
+    B -->|"Yes, same database"| C["Single transaction with explicit synchronous call"]
+    B -->|"No"| D{"Where is the consumer?"}
+    D -->|"Another module in same app"| E["Post-commit event + registry when durability needed"]
+    D -->|"External app / system"| F["Durable outbox / externalization + transport"]
+    E --> G["Separate consumer TX + idempotency + recovery"]
     F --> G
 ```
 
-Nếu bước phụ là **điều kiện bất biến nghiệp vụ** (ví dụ phải giữ hàng thành công mới chấp nhận đơn), chỉ gửi một event rồi trả “đã đặt hàng” có thể không đáp ứng yêu cầu. Có thể cần lời gọi đồng bộ hoặc workflow/Saga với trạng thái rõ ràng. Với tác dụng phụ như email hoặc reporting, chấp nhận eventual consistency thường giúp giảm coupling và tránh giữ transaction nghiệp vụ quá lâu.
+If an auxiliary step is a **mandatory business invariant** (for instance, stock must be reserved before accepting an order), simply firing an event and returning "order placed" may violate requirements. You may need a synchronous call or an explicit stateful workflow/Saga. For side effects such as emails or reporting, embracing eventual consistency reduces coupling and avoids holding business transactions open too long.
 
-## 15. Checklist thực hành về tính nguyên tử
+## 15. Practical Atomicity Checklist
 
-1. **Xác định transaction:** thay đổi nào cần cùng commit/rollback, và chúng dùng đúng một transaction manager/resource không?
-2. **Nơi phát event:** `publishEvent(...)` diễn ra trước hay sau business commit? Có đường ghi nghiệp vụ nào bỏ quên event?
-3. **Loại listener:** xử lý đồng bộ, `AFTER_COMMIT` hay `@ApplicationModuleListener`? Có nắm rõ transaction/thread của từng loại?
-4. **Publication durability:** nếu cần không mất event khi crash, registry hoặc outbox có được ghi **atomic với business data** không?
-5. **Giao tiếp giữa module:** event contract nằm ở API công khai/named interface; consumer không phụ thuộc repository/entity nội bộ?
-6. **Transaction consumer:** thao tác ghi mới sau commit có transaction phù hợp, không vô tình tham gia transaction vừa hoàn tất?
-7. **Retry:** ai phát hiện và resubmit publication chưa hoàn tất, có backoff và cảnh báo khi lỗi lâu dài?
-8. **Idempotency:** có event ID ổn định, khóa nghiệp vụ và chiến lược chống xử lý trùng cho cả DB lẫn hệ thống ngoài?
-9. **Tương thích:** publication còn tồn đọng có thể deserialize sau thay đổi schema/class không?
-10. **Quan sát:** có metric backlog, tuổi publication, số lần retry và truy vết event tới consumer?
-11. **Kiểm thử:** đã kiểm chứng rollback, commit, crash sau commit, retry, duplicate và upgrade có dữ liệu cũ chưa?
+1. **Identify transactions:** which changes must commit/roll back together, and do they share one transaction manager/resource?
+2. **Where events are emitted:** does `publishEvent(...)` run before or after business commit? Can any write path forget to emit?
+3. **Listener type:** synchronous, `AFTER_COMMIT`, or `@ApplicationModuleListener`? Are each type's transaction/thread semantics clear?
+4. **Publication durability:** if events must survive crashes, is the registry or outbox written **atomically with business data**?
+5. **Inter-module communication:** do event contracts live in public APIs/named interfaces without consumers depending on internal repositories/entities?
+6. **Consumer transactions:** do post-commit writes open a suitable new transaction instead of accidentally joining the finished one?
+7. **Retries:** who detects and resubmits incomplete publications, with what backoff, and what alerts fire on prolonged failures?
+8. **Idempotency:** are there stable event IDs, business keys, and deduplication strategies for both DBs and external systems?
+9. **Compatibility:** can pending publications deserialize after schema/class changes?
+10. **Observability:** do you track backlog metrics, publication age, retry counts, and end-to-end event-to-consumer tracing?
+11. **Testing:** have you verified rollbacks, commits, crashes after commit, retries, duplicates, and upgrades with legacy pending data?
 
-**Ghi nhớ:** Với Spring Modulith application events, **tính nguyên tử của transaction nghiệp vụ không tự mở rộng tới việc giao và xử lý event**. `@TransactionalEventListener` kiểm soát thời điểm sau commit; `@ApplicationModuleListener` tách transaction của consumer; **Event Publication Registry hoặc transactional outbox** có thể ghi dấu cần xử lý cùng transaction nghiệp vụ khi được cấu hình đúng. Sau commit vẫn cần **retry, idempotency, kiểm thử crash và quan sát** để các module giữ được tính nhất quán cuối cùng.
+**Remember:** With Spring Modulith application events, **the atomicity of a business transaction does not automatically extend to delivering and processing events**. `@TransactionalEventListener` controls post-commit timing; `@ApplicationModuleListener` isolates consumer transactions; and **the Event Publication Registry or a transactional outbox** can record pending work atomically with business changes when configured properly. After commit, **retries, idempotency, crash testing, and observability** remain indispensable for modules to maintain eventual consistency.

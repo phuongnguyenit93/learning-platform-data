@@ -1,39 +1,39 @@
-# Redis backend và cách tổ chức dữ liệu cấu hình
+# Redis Backend and How Configuration Data Is Organized
 
-Spring Cloud Config Server có thể lấy thuộc tính cấu hình từ Redis thay vì đọc file trong Git. Redis backend lưu mỗi nhóm thuộc tính trong một Redis hash: tên hash gắn với tên ứng dụng hoặc tên ứng dụng kèm profile, còn field trong hash là tên property và value là giá trị của property đó.
+Spring Cloud Config Server can retrieve configuration properties from Redis instead of reading files in Git. The Redis backend stores each group of properties in a Redis hash: the hash name corresponds to the application name or application name plus profile, while each field in the hash is a property name and its value is that property's value.
 
-Cách tổ chức này phù hợp khi hệ thống đã dùng Redis làm hạ tầng dữ liệu và muốn cập nhật cấu hình trực tiếp qua các thao tác Redis. Tuy nhiên, Redis hash không tự mang lại lịch sử commit, pull request hay branch như Git. Vì vậy, cần thiết kế rõ phạm vi cấu hình dùng chung, cấu hình theo ứng dụng, profile, quyền ghi và quy trình lưu vết thay đổi.
+This organization fits well when a system already uses Redis as its data infrastructure and wants to update configuration directly via Redis operations. However, Redis hashes do not inherently provide commit history, pull requests, or branches like Git. Therefore, you must clearly design shared configuration scopes, per-application and per-profile configurations, write permissions, and change-tracking workflows.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Kích hoạt Redis backend trong Spring Cloud Config Server.
-- Tổ chức Redis hash cho cấu hình dùng chung, cấu hình ứng dụng và profile.
-- Ghi, đọc và cập nhật property bằng các lệnh Redis hash.
-- Giải thích cách cấu hình dùng chung và cấu hình riêng được hợp nhất.
-- Nhận biết giới hạn về label, versioning, audit và vận hành của Redis backend.
+- Enable the Redis backend in Spring Cloud Config Server.
+- Organize Redis hashes for shared, application-specific, and profile-specific configurations.
+- Write, read, and update properties using Redis hash commands.
+- Explain how shared and application-specific configurations are merged.
+- Recognize the Redis backend's limitations regarding labels, versioning, auditing, and operations.
 
-## 1. Redis nằm ở đâu trong kiến trúc Config?
+## 1. Where Does Redis Fit in the Config Architecture?
 
-Config Server sử dụng một `EnvironmentRepository` để lấy các `Environment` chứa property sources cho Config Client. Git là backend mặc định, nhưng Spring Cloud Config cũng hỗ trợ các backend khác. Với Redis backend, Config Server đọc thuộc tính từ Redis thông qua Spring Data Redis và trả kết quả theo API Config Server quen thuộc.
+Config Server uses an `EnvironmentRepository` to retrieve `Environment` objects containing property sources for Config Clients. Git is the default backend, but Spring Cloud Config also supports other backends. With the Redis backend, Config Server reads properties from Redis via Spring Data Redis and returns results through the familiar Config Server API.
 
 ~~~mermaid
 flowchart LR
-    O["Người vận hành / pipeline"] -->|"HSET / cập nhật dữ liệu"| R[("Redis hashes")]
+    O["Operator / pipeline"] -->|"HSET / update data"| R[("Redis hashes")]
     R -->|"Spring Data Redis"| S["Spring Cloud Config Server"]
     C["Spring Boot Config Client"] -->|"application / profile / label"| S
-    S -->|"Environment và PropertySources"| C
+    S -->|"Environment and PropertySources"| C
     C --> A["Environment / @ConfigurationProperties"]
 ~~~
 
-Redis là nơi lưu các cặp tên property và value. Config Server chịu trách nhiệm tìm các hash liên quan đến application và profile, hợp nhất chúng thành property sources rồi trả cho client. Client vẫn sử dụng `Environment`, `@Value` hoặc `@ConfigurationProperties`; ứng dụng không cần truy cập Redis trực tiếp.
+Redis is where property name-value pairs are stored. Config Server is responsible for finding the hashes related to the application and profile, merging them into property sources, and returning them to the client. Clients still use `Environment`, `@Value`, or `@ConfigurationProperties`; applications do not need to access Redis directly.
 
-Điều này giúp tách quyền truy cập: chỉ Config Server cần kết nối Redis backend. Các Config Client chỉ cần quyền gọi Config Server.
+This separates access permissions: only Config Server needs to connect to the Redis backend. Config Clients only need permission to call Config Server.
 
-## 2. Bật Redis backend cho Config Server
+## 2. Enabling the Redis Backend for Config Server
 
-Redis backend được kích hoạt bằng cách thêm Spring Data Redis vào classpath và bật profile `redis` của Config Server.
+The Redis backend is enabled by adding Spring Data Redis to the classpath and activating the `redis` profile on Config Server.
 
-Với Maven, thêm dependency:
+With Maven, add the dependency:
 
 ~~~xml
 <dependency>
@@ -42,7 +42,7 @@ Với Maven, thêm dependency:
 </dependency>
 ~~~
 
-Ví dụ cấu hình Config Server dùng Spring Boot 3.x:
+Example Config Server configuration using Spring Boot 3.x:
 
 ~~~yaml
 spring:
@@ -61,33 +61,33 @@ spring:
         enabled: true
 ~~~
 
-Profile `redis` chọn RedisEnvironmentRepository. Các thuộc tính `spring.data.redis.*` cấu hình kết nối Redis của Spring Boot 3.x và các phiên bản mới. Với Spring Boot 2.x, prefix kết nối thường là `spring.redis.*`; hãy dùng đúng prefix theo phiên bản Spring Boot mà dependency Spring Cloud của dự án hỗ trợ.
+The `redis` profile selects `RedisEnvironmentRepository`. The `spring.data.redis.*` properties configure the Redis connection in Spring Boot 3.x and newer versions. In Spring Boot 2.x, the connection prefix is typically `spring.redis.*`; use the exact prefix matching the Spring Boot version supported by your project's Spring Cloud dependencies.
 
-Không commit mật khẩu Redis vào repository. Hãy inject `REDIS_PASSWORD` từ secret manager hoặc secret của nền tảng triển khai. Redis nên được đặt trong mạng riêng, bật xác thực và TLS khi phù hợp, đồng thời giới hạn ACL cho danh tính của Config Server.
+Do not commit the Redis password into the repository. Inject `REDIS_PASSWORD` from a secret manager or deployment platform secret. Redis should be placed in a private network, with authentication and TLS enabled where appropriate, and ACLs restricted to Config Server's identity.
 
-Cấu hình trên là cấu hình kết nối của chính Config Server. Không đặt `spring.profiles.active: redis` trong repository cấu hình của các ứng dụng client; đó là profile để chọn backend phía server.
+The configuration above is the connection configuration for Config Server itself. Do not place `spring.profiles.active: redis` in client applications' configuration repositories; that profile selects the server-side backend.
 
-## 3. Redis hash là cấu trúc lưu trữ chính
+## 3. Redis Hashes as the Primary Storage Structure
 
-Redis hash lưu nhiều field-value dưới cùng một key. Với Config Server Redis backend:
+A Redis hash stores multiple field-value pairs under a single key. For the Config Server Redis backend:
 
-- **Tên Redis key (hash name):** xác định phạm vi application hoặc application/profile.
-- **Field:** tên property, ví dụ `server.port`, `order.retry.max-attempts`.
-- **Value:** giá trị của property, thường được lưu dưới dạng chuỗi.
+- **Redis key name (hash name):** identifies the application or application/profile scope.
+- **Field:** property name, such as `server.port`, `order.retry.max-attempts`.
+- **Value:** property value, typically stored as a string.
 
-Ví dụ, hash `sample-app`:
+Example, hash `sample-app`:
 
 ~~~redis
 HSET sample-app server.port "8100" sample.topic.name "test" test.property1 "property1"
 ~~~
 
-Đọc toàn bộ hash:
+Reading the entire hash:
 
 ~~~redis
 HGETALL sample-app
 ~~~
 
-Kết quả có thể được hình dung như sau:
+The output can be visualized as follows:
 
 ~~~text
 1) "server.port"
@@ -98,59 +98,59 @@ Kết quả có thể được hình dung như sau:
 6) "property1"
 ~~~
 
-Một hash tương ứng với một nhóm cấu hình. Các property key được giữ theo tên phân cấp có dấu chấm. Ví dụ `order.retry.max-attempts` là một field duy nhất trong hash, không phải một Redis key lồng nhau.
+One hash corresponds to one configuration group. Property keys preserve hierarchical dot-separated names. For example, `order.retry.max-attempts` is a single field inside the hash, not a nested Redis key.
 
-Redis backend sử dụng các thao tác hash thông qua Spring Data Redis. Khi thao tác thủ công, nên dùng `HSET` để thêm hoặc cập nhật một hay nhiều field. Lệnh `HMSET` xuất hiện trong tài liệu cũ vẫn có thể gặp ở ví dụ lịch sử, nhưng đã được Redis đánh dấu deprecated; hãy ưu tiên `HSET`.
+The Redis backend performs hash operations through Spring Data Redis. When operating manually, use `HSET` to add or update one or more fields. The `HMSET` command found in older documentation may still appear in historical examples, but it has been marked deprecated by Redis; prefer `HSET`.
 
-## 4. Quy ước đặt tên hash theo application và profile
+## 4. Hash Naming Conventions by Application and Profile
 
-Redis backend tổ chức dữ liệu theo application và profile. Có hai nhóm hash chính:
+The Redis backend organizes data by application and profile. There are two main groups of hashes:
 
-1. **Cấu hình dùng chung:** hash tên `application` chứa thuộc tính áp dụng cho mọi ứng dụng. Có thể thêm hậu tố profile, ví dụ `application-dev` hoặc `application-prod`.
-2. **Cấu hình riêng của ứng dụng:** hash tên theo `spring.application.name`, có thể thêm hậu tố profile, ví dụ `order-service`, `order-service-dev`, `order-service-prod`.
+1. **Shared configuration:** a hash named `application` containing properties that apply to all applications. A profile suffix can be appended, such as `application-dev` or `application-prod`.
+2. **Application-specific configuration:** a hash named after `spring.application.name`, optionally with a profile suffix, such as `order-service`, `order-service-dev`, `order-service-prod`.
 
-Một repository Redis có thể tổ chức như sau:
+A Redis repository can be organized as follows:
 
-| Redis hash | Phạm vi |
+| Redis Hash | Scope |
 |---|---|
-| `application` | Mặc định dùng chung cho mọi ứng dụng |
-| `application-dev` | Thuộc tính dùng chung khi profile `dev` hoạt động |
-| `application-prod` | Thuộc tính dùng chung khi profile `prod` hoạt động |
-| `order-service` | Cấu hình mặc định riêng của order-service |
-| `order-service-dev` | Cấu hình riêng order-service trong profile dev |
-| `order-service-prod` | Cấu hình riêng order-service trong profile prod |
-| `inventory-service` | Cấu hình mặc định riêng của inventory-service |
-| `inventory-service-prod` | Cấu hình riêng inventory-service trong profile prod |
+| `application` | Shared defaults for all applications |
+| `application-dev` | Shared properties when the `dev` profile is active |
+| `application-prod` | Shared properties when the `prod` profile is active |
+| `order-service` | Default configuration specific to order-service |
+| `order-service-dev` | Configuration specific to order-service in the dev profile |
+| `order-service-prod` | Configuration specific to order-service in the prod profile |
+| `inventory-service` | Default configuration specific to inventory-service |
+| `inventory-service-prod` | Configuration specific to inventory-service in the prod profile |
 
-Nếu client không chỉ định profile, profile `default` được sử dụng. Tên hash không có hậu tố profile là nơi lưu các thuộc tính không gắn với một profile cụ thể. Khi cần xác nhận cách phân giải của nhiều profile, hãy kiểm tra Environment trả về bởi đúng phiên bản Config Server đang triển khai.
+If the client does not specify a profile, the `default` profile is used. Hash names without a profile suffix store properties not tied to a specific profile. When you need to verify how multiple profiles are resolved, inspect the `Environment` returned by the exact Config Server version deployed.
 
-### Ví dụ dữ liệu
+### Data Examples
 
-Ghi thuộc tính mặc định dùng chung:
+Write shared default properties:
 
 ~~~redis
 HSET application company.timezone "Asia/Ho_Chi_Minh" feature.audit.enabled "true"
 ~~~
 
-Ghi thuộc tính dùng chung cho production:
+Write shared properties for production:
 
 ~~~redis
 HSET application-prod logging.level.root "INFO" management.endpoint.health.show-details "never"
 ~~~
 
-Ghi thuộc tính riêng của order-service:
+Write properties specific to order-service:
 
 ~~~redis
 HSET order-service order.api.timeout "2s" order.retry.max-attempts "3"
 ~~~
 
-Ghi giá trị riêng cho order-service ở production:
+Write values specific to order-service in production:
 
 ~~~redis
 HSET order-service-prod order.api.timeout "5s" order.retry.max-attempts "5"
 ~~~
 
-Đọc từng hash để kiểm tra:
+Read each hash to verify:
 
 ~~~redis
 HGETALL application
@@ -159,36 +159,36 @@ HGETALL order-service
 HGETALL order-service-prod
 ~~~
 
-Cách đặt tên này làm rõ giá trị nào được dùng chung và giá trị nào chỉ áp dụng cho một ứng dụng hoặc profile. Hãy thống nhất tên ứng dụng với `spring.application.name` của Config Client; sai khác một ký tự có thể khiến Config Server tìm một hash khác.
+This naming convention makes it clear which values are shared and which apply only to a specific application or profile. Keep application names consistent with the Config Client's `spring.application.name`; even a single character mismatch can cause Config Server to look up a different hash.
 
-## 5. Cấu hình dùng chung và cấu hình riêng được hợp nhất ra sao?
+## 5. How Are Shared and Specific Configurations Merged?
 
-Config Server đọc cả hash dùng chung và hash riêng của ứng dụng. Theo tài liệu Redis backend, giá trị trong hash của ứng dụng được yêu cầu có độ ưu tiên cao hơn giá trị tương ứng trong hash dùng chung.
+Config Server reads both the shared hash and the application-specific hash. According to the Redis backend documentation, values in the requested application's hash take higher precedence than corresponding values in the shared hash.
 
-Ví dụ:
+Example:
 
 ~~~redis
 HSET application order.api.timeout "2s" order.retry.max-attempts "3" company.timezone "Asia/Ho_Chi_Minh"
 HSET order-service order.api.timeout "4s" order.retry.max-attempts "5"
 ~~~
 
-Khi `order-service` lấy cấu hình, kết quả mong đợi là:
+When `order-service` fetches configuration, the expected result is:
 
-| Property | Giá trị cuối cùng | Nguồn |
+| Property | Final Value | Source |
 |---|---|---|
 | `order.api.timeout` | `4s` | `order-service` |
 | `order.retry.max-attempts` | `5` | `order-service` |
 | `company.timezone` | `Asia/Ho_Chi_Minh` | `application` |
 
-Hash riêng ghi đè các field trùng tên từ hash dùng chung. Những field chỉ có ở hash dùng chung vẫn được kế thừa.
+The application-specific hash overrides fields with matching names from the shared hash. Fields present only in the shared hash are still inherited.
 
-Profile-specific hash cho phép tinh chỉnh thêm theo môi trường. Ví dụ, `application-prod` có thể đặt mức log và chính sách health check dùng chung, còn `order-service-prod` điều chỉnh timeout riêng cho dịch vụ đặt hàng. Khi có nhiều profile hoạt động, Spring Cloud Config áp dụng mô hình ưu tiên profile của Spring; profile hoạt động được ưu tiên hơn mặc định và profile đứng sau trong danh sách có thể ghi đè profile đứng trước. Hãy kiểm tra danh sách property sources và giá trị cuối cùng qua endpoint Config Server khi dùng nhiều profile.
+Profile-specific hashes enable further environment-level tuning. For instance, `application-prod` can set shared log levels and health check policies, while `order-service-prod` adjusts timeouts specifically for the ordering service. When multiple profiles are active, Spring Cloud Config applies Spring's profile precedence model: active profiles override defaults, and profiles appearing later in the list can override earlier ones. Inspect the property sources list and final values via the Config Server endpoint when using multiple profiles.
 
-## 6. Dùng nhiều application name
+## 6. Using Multiple Application Names
 
-Config Client có thể yêu cầu nhiều application name bằng danh sách phân tách dấu phẩy. Redis backend đọc các hash ứng với từng tên. Theo tài liệu, tên application xuất hiện sau có độ ưu tiên cao hơn tên trước.
+A Config Client can request multiple application names using a comma-separated list. The Redis backend reads the hashes corresponding to each name. According to the documentation, an application name appearing later takes higher precedence than an earlier one.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 spring:
@@ -196,117 +196,116 @@ spring:
     name: shared-platform,order-service
 ~~~
 
-Config Server sẽ đọc hash `shared-platform` và `order-service` cùng các hash profile tương ứng. Nếu hai hash có cùng field, giá trị từ `order-service` sẽ thắng vì tên này đứng sau trong danh sách.
+Config Server reads the `shared-platform` and `order-service` hashes along with their corresponding profile hashes. If both hashes contain the same field, the value from `order-service` wins because it appears later in the list.
 
-Cách này có thể dùng để chia sẻ một nhóm cấu hình giữa nhiều ứng dụng. Tuy nhiên, cần cân nhắc ownership: nếu một hash dùng chung có quá nhiều thuộc tính, nhóm vận hành khó xác định ứng dụng nào chịu trách nhiệm cho từng field. Hãy dùng tên application bổ sung khi có ranh giới chia sẻ rõ ràng, và kiểm tra thứ tự ưu tiên bằng một bài test có field trùng nhau.
+This approach can be used to share a group of configurations across multiple applications. However, consider ownership: if a shared hash holds too many properties, the operations team may struggle to determine which application is responsible for each field. Use additional application names only when sharing boundaries are clear, and verify precedence order with a test containing overlapping fields.
 
-## 7. Label và versioning khi dùng Redis
+## 7. Labels and Versioning When Using Redis
 
-API Config Server có tham số application, profile và label. Tuy nhiên, cấu trúc Redis hash được tài liệu backend mô tả dựa trên application và profile; tên hash chuẩn không có thành phần label như Git branch hoặc tag.
+The Config Server API accepts application, profile, and label parameters. However, the Redis hash structure described in the backend documentation is based on application and profile; standard hash names do not include a label component like a Git branch or tag.
 
-Điều này có ý nghĩa khi thiết kế quy trình triển khai:
+This has implications when designing deployment workflows:
 
-- Không nên mặc định rằng thay đổi label từ `main` sang `release-2026-11` sẽ tự chọn một tập hash Redis riêng.
-- Redis backend không tự cung cấp lịch sử commit, branch, tag hoặc rollback tương đương Git.
-- Nếu cần nhiều phiên bản cấu hình song song, cần thiết kế versioning riêng, chẳng hạn namespace/hash theo revision cùng một `EnvironmentRepository` tùy chỉnh, hoặc chọn backend hỗ trợ label theo đúng yêu cầu.
-- Nếu vẫn dùng Redis backend mặc định, hãy xác minh hành vi label của phiên bản Spring Cloud Config đang chạy trước khi dùng label như cơ chế phát hành.
+- Do not assume that changing a label from `main` to `release-2026-11` will automatically select a separate set of Redis hashes.
+- The Redis backend does not inherently provide Git-equivalent commit history, branches, tags, or rollbacks.
+- If multiple parallel configuration versions are required, design custom versioning—such as revision-based namespaces/hashes paired with a custom `EnvironmentRepository`—or choose a backend that supports labels as required.
+- If still using the default Redis backend, verify the label behavior of the running Spring Cloud Config version before relying on labels as a release mechanism.
 
-Ví dụ, tự tạo hash tên `order-service-release-2026-11` không có nghĩa Redis backend mặc định sẽ tự đọc hash đó. Backend chỉ tìm các tên hash theo quy ước mà nó triển khai. Muốn dùng một namespace tùy chỉnh, cần có lớp tích hợp biết cách ánh xạ application/profile/label sang key Redis tương ứng.
+For example, manually creating a hash named `order-service-release-2026-11` does not mean the default Redis backend will automatically read that hash. The backend only searches for hash names matching the convention it implements. To use a custom namespace, an integration layer must know how to map application/profile/label to the corresponding Redis keys.
 
-## 8. Cập nhật property an toàn
+## 8. Updating Properties Safely
 
-Redis cho phép cập nhật field trực tiếp. Lệnh `HSET` thay đổi giá trị của field đã có hoặc thêm field mới:
+Redis allows updating fields directly. The `HSET` command changes the value of an existing field or adds a new field:
 
 ~~~redis
 HSET order-service-prod order.api.timeout "6s"
 ~~~
 
-Xóa một field:
+Delete a field:
 
 ~~~redis
 HDEL order-service-prod order.retry.max-attempts
 ~~~
 
-Xóa toàn bộ hash:
+Delete an entire hash:
 
 ~~~redis
 DEL order-service-prod
 ~~~
 
-`DEL` có ảnh hưởng rộng hơn nhiều so với `HDEL`; trước khi xóa hash, hãy xác nhận đúng môi trường và phạm vi. Không dùng `FLUSHDB` hoặc `FLUSHALL` để sửa một cấu hình đơn lẻ.
+`DEL` has a much broader impact than `HDEL`; before deleting a hash, confirm the right environment and scope. Never use `FLUSHDB` or `FLUSHALL` to fix a single configuration entry.
 
-Nếu cần cập nhật nhiều field liên quan, có thể gửi một lệnh `HSET` với nhiều cặp field-value. Với quy trình gồm nhiều lệnh, cân nhắc Redis transaction (`MULTI/EXEC`) hoặc cách ghi phiên bản mới rồi chuyển đổi có kiểm soát để tránh client đọc được trạng thái cập nhật dở dang. Kiểm tra cách đọc của Config Server trong lúc cập nhật và xác minh sau khi ghi xong.
+If multiple related fields must be updated together, send a single `HSET` command with multiple field-value pairs. For multi-command workflows, consider a Redis transaction (`MULTI/EXEC`) or writing a new version and switching over in a controlled manner so clients do not read a partially updated state. Verify Config Server's read behavior during updates and confirm values after writes complete.
 
-Không đặt TTL ngắn cho hash cấu hình production nếu chưa có chủ đích rõ ràng. Key hết hạn sẽ làm cấu hình biến mất và có thể khiến ứng dụng nhận thiếu thuộc tính khi khởi động hoặc refresh.
+Do not set short TTLs on production configuration hashes without an explicit reason. Expiring keys will cause configuration to disappear and can cause applications to start up or refresh with missing properties.
 
-## 9. Kiểm tra dữ liệu và kết quả từ Config Server
+## 9. Verifying Data and Results from Config Server
 
-Một số lệnh hữu ích khi kiểm tra Redis:
+Several useful commands when inspecting Redis:
 
-| Lệnh | Mục đích |
+| Command | Purpose |
 |---|---|
-| `TYPE order-service-prod` | Xác nhận key là Redis hash |
-| `EXISTS order-service-prod` | Kiểm tra hash có tồn tại |
-| `HLEN order-service-prod` | Đếm số field |
-| `HGET order-service-prod order.api.timeout` | Đọc một property |
-| `HGETALL order-service-prod` | Đọc toàn bộ field-value |
-| `HDEL order-service-prod order.api.timeout` | Xóa một property |
-| `SCAN 0 MATCH order-service*` | Tìm hash theo mẫu trong lúc kiểm tra |
+| `TYPE order-service-prod` | Confirm the key is a Redis hash |
+| `EXISTS order-service-prod` | Check whether the hash exists |
+| `HLEN order-service-prod` | Count the number of fields |
+| `HGET order-service-prod order.api.timeout` | Read a single property |
+| `HGETALL order-service-prod` | Read all field-value pairs |
+| `HDEL order-service-prod order.api.timeout` | Delete a single property |
+| `SCAN 0 MATCH order-service*` | Find hashes by pattern during inspection |
 
-Không dùng `KEYS *` trên Redis production có lượng key lớn vì thao tác này có thể chặn Redis trong thời gian quét. Ưu tiên `SCAN` với cursor và giới hạn phù hợp. Các lệnh đọc toàn bộ hash cũng có thể trả về dữ liệu nhạy cảm; chỉ chạy bằng danh tính được phép và không dán output vào log công khai.
+Do not run `KEYS *` on a production Redis instance with a large number of keys because it can block Redis while scanning. Prefer `SCAN` with a cursor and appropriate bounds. Commands that read an entire hash can also return sensitive data; execute them only with authorized identities and do not paste output into public logs.
 
-Sau khi ghi dữ liệu, gọi endpoint Config Server tương ứng với application và profile để xác nhận các property sources. Kiểm tra tên application, danh sách profile và các giá trị trùng khóa để chắc chắn precedence đúng. Sau đó kiểm tra ở Config Client bằng `Environment` hoặc `@ConfigurationProperties`. Việc Redis có dữ liệu không tự chứng minh client đã nhận hoặc áp dụng cấu hình đó.
+After writing data, call the Config Server endpoint for the corresponding application and profile to verify the property sources. Check the application name, profile list, and overlapping-key values to ensure precedence is correct. Then verify on the Config Client via `Environment` or `@ConfigurationProperties`. Having data in Redis does not by itself prove the client has received or applied that configuration.
 
-## 10. Bảo mật và vận hành Redis backend
+## 10. Security and Operations for the Redis Backend
 
-Redis backend biến Redis thành kho cấu hình có thể ảnh hưởng trực tiếp đến nhiều ứng dụng. Quyền ghi vào hash cấu hình tương đương quyền thay đổi hành vi runtime của những ứng dụng đọc hash đó.
+The Redis backend turns Redis into a configuration store that can directly impact many applications. Write access to configuration hashes is equivalent to permission to alter the runtime behavior of every application reading those hashes.
 
-Một số nguyên tắc cần áp dụng:
+Several principles to apply:
 
-- Chỉ cho phép Config Server và pipeline cấu hình được truy cập Redis; không mở Redis trực tiếp ra mạng công cộng.
-- Dùng Redis ACL với user riêng, giới hạn command và key pattern phù hợp.
-- Bật TLS khi kết nối qua mạng không tin cậy; quản lý password bằng secret manager.
-- Phân tách dữ liệu dev, staging và production bằng Redis deployment hoặc vùng cô lập phù hợp.
-- Hạn chế người có quyền `HSET`, `HDEL` và `DEL`; tách quyền đọc khỏi quyền thay đổi nếu quy trình cho phép.
-- Không ghi mật khẩu, token hoặc toàn bộ hash cấu hình vào log.
-- Bật persistence và backup phù hợp với yêu cầu khôi phục; kiểm tra khả năng restore định kỳ.
-- Ghi lại người thay đổi, ticket/phê duyệt, thời điểm, hash, field và giá trị trước/sau ở hệ thống audit bên ngoài.
+- Allow only Config Server and the configuration pipeline to access Redis; never expose Redis directly to public networks.
+- Use Redis ACLs with dedicated users and restrict commands and key patterns appropriately.
+- Enable TLS when connecting across untrusted networks; manage passwords with a secret manager.
+- Separate dev, staging, and production data using distinct Redis deployments or appropriate isolation boundaries.
+- Restrict who has `HSET`, `HDEL`, and `DEL` permissions; separate read access from write access where workflows permit.
+- Do not log passwords, tokens, or entire configuration hashes.
+- Enable persistence and backups aligned with recovery requirements; test restore capabilities periodically.
+- Record who made changes, ticket/approval references, timestamps, hashes, fields, and before/after values in an external audit system.
 
-Redis không tự cung cấp luồng review thay đổi cấu hình như pull request Git. Nếu nhóm cần audit và rollback, hãy xây dựng pipeline quản lý thay đổi: lưu bản cấu hình đã phê duyệt, kiểm tra trước khi ghi, ghi nhận revision bên ngoài và giữ snapshot để phục hồi. Có thể dùng Git làm nguồn review rồi đồng bộ giá trị đã duyệt sang Redis, nhưng cần có bước xác minh đồng bộ và xử lý lỗi.
+Redis does not natively provide a configuration change review workflow like Git pull requests. If the team needs auditing and rollback, build a change management pipeline: store approved configuration snapshots, validate before writing, record external revisions, and retain snapshots for recovery. You can use Git as the review source and synchronize approved values into Redis, provided there are sync verification and error-handling steps.
 
-Với bí mật ứng dụng, hãy đánh giá việc lưu plaintext trong Redis có phù hợp hay không. Có thể dùng cơ chế mã hóa thuộc tính của Spring Cloud Config hoặc secret manager chuyên dụng. Bảo vệ kết nối Redis không thay thế việc kiểm soát nội dung secret được trả về cho Config Client.
+For application secrets, evaluate whether storing plaintext in Redis is appropriate. You can use Spring Cloud Config's property encryption mechanism or a dedicated secret manager. Securing the Redis connection does not replace controlling the secret content returned to Config Clients.
 
-## 11. Lỗi thường gặp
+## 11. Common Errors
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-| Config Server không chọn Redis backend | Chưa thêm Spring Data Redis hoặc chưa kích hoạt profile `redis` | Kiểm tra dependency, active profile và log khởi động |
-| Config Server không kết nối Redis | Host, port, ACL, password, TLS hoặc network sai | Kiểm tra kết nối từ chính Config Server và secret version |
-| Client không nhận property | Hash name không khớp application/profile hoặc field sai tên | So sánh `spring.application.name`, profile và tên hash |
-| Giá trị dùng chung không được ghi đè | Hash ứng dụng không được đọc hoặc field name khác nhau | Kiểm tra HGETALL hai hash và response property sources |
-| Giá trị của profile không như dự kiến | Profile chưa active hoặc hash profile bị đặt sai hậu tố | Xác nhận active profiles và hash `application-{profile}` / `{application}-{profile}` |
-| Thay label nhưng dữ liệu không đổi | Đang kỳ vọng Redis hash có version theo Git label | Kiểm tra mô hình key; thiết kế versioning/custom backend nếu cần |
-| Cấu hình biến mất | Hash hoặc field bị xóa, key hết TTL hoặc nhầm Redis database | Kiểm tra EXISTS, TTL, database và audit |
-| Một môi trường nhận cấu hình của môi trường khác | Dùng chung Redis keyspace hoặc sai database/namespace | Tách deployment, database hoặc quy ước namespace phù hợp |
+| Config Server does not select the Redis backend | Spring Data Redis not added or `redis` profile not activated | Check dependencies, active profiles, and startup logs |
+| Config Server cannot connect to Redis | Wrong host, port, ACL, password, TLS, or network | Test connectivity from Config Server itself and check secret versions |
+| Client does not receive properties | Hash name mismatches application/profile or wrong field name | Compare `spring.application.name`, profiles, and hash names |
+| Shared value is not overridden | Application hash not read or field names differ | Check `HGETALL` on both hashes and inspect response property sources |
+| Profile values are not as expected | Profile not active or profile hash has wrong suffix | Confirm active profiles and `application-{profile}` / `{application}-{profile}` hashes |
+| Changing label does not change data | Expecting Redis hashes to version by Git label | Review the key model; design versioning or a custom backend if needed |
+| Configuration disappears | Hash or field deleted, key TTL expired, or wrong Redis database | Check `EXISTS`, `TTL`, database index, and audit logs |
+| One environment receives another environment's config | Shared Redis keyspace or wrong database/namespace | Separate deployments, databases, or establish namespace conventions |
 
-## 12. Tự kiểm tra
+## 12. Self-Check
 
-1. Vì sao Redis backend dùng hash thay vì lưu toàn bộ cấu hình thành một chuỗi duy nhất?
-2. Hash `application-prod` khác `order-service-prod` ở phạm vi áp dụng như thế nào?
-3. Nếu cùng property xuất hiện trong `application` và `order-service`, giá trị nào được ưu tiên?
-4. Khi client dùng `spring.application.name=shared-platform,order-service`, hash nào có độ ưu tiên cao hơn?
-5. Vì sao không nên mặc định Redis backend hỗ trợ branch và commit label giống Git?
-6. Khi cập nhật nhiều field liên quan, làm thế nào để giảm khả năng client đọc trạng thái dở dang?
-7. Những quyền Redis nào cần được giới hạn để tránh thay đổi cấu hình trái phép?
-8. Nếu cần audit và rollback, cần bổ sung những cơ chế nào ngoài Redis hash?
+1. Why does the Redis backend use hashes instead of storing the entire configuration as a single string?
+2. How does the `application-prod` hash differ in scope from `order-service-prod`?
+3. If the same property appears in both `application` and `order-service`, which value takes precedence?
+4. When a client uses `spring.application.name=shared-platform,order-service`, which hash has higher precedence?
+5. Why should you not assume the Redis backend supports Git-style branch and commit labels?
+6. When updating multiple related fields, how can you reduce the risk of clients reading an intermediate state?
+7. Which Redis permissions should be restricted to prevent unauthorized configuration changes?
+8. If auditing and rollback are required, what mechanisms need to be added outside Redis hashes?
 
-Hãy dựng Redis test và một Config Server có profile `redis`. Tạo các hash `application`, `application-dev`, `order-service` và `order-service-dev`; ghi một field trùng tên ở hash dùng chung và hash ứng dụng. Gọi Config Server với application `order-service` và profile `dev`, sau đó xác nhận giá trị riêng của ứng dụng được ưu tiên. Tiếp tục cập nhật một field bằng HSET, kiểm tra lại response, rồi thử khôi phục snapshot trước đó. Thực hiện toàn bộ bài tập với dữ liệu giả lập, không dùng secret production.
+Set up a test Redis instance and a Config Server with the `redis` profile. Create the hashes `application`, `application-dev`, `order-service`, and `order-service-dev`; write a field with the same name in both the shared hash and the application hash. Call Config Server with application `order-service` and profile `dev`, then confirm that the application-specific value takes precedence. Next, update a field with `HSET`, verify the response again, and then try restoring the previous snapshot. Perform the entire exercise using mock data, never production secrets.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Cloud Config — Redis Backend](https://docs.spring.io/spring-cloud-config/reference/server/environment-repository/redis-backend.html)
 - [Spring Cloud Config — Environment Repository](https://docs.spring.io/spring-cloud-config/reference/server/environment-repository.html)
 - [Spring Boot — Working with NoSQL Technologies (Redis)](https://docs.spring.io/spring-boot/reference/data/nosql.html)
 - [Redis Commands — HSET](https://redis.io/docs/latest/commands/hset/)
 - [Redis Commands — HGETALL](https://redis.io/docs/latest/commands/hgetall/)
-

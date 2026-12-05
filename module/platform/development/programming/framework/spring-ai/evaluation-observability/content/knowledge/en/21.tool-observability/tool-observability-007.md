@@ -1,38 +1,38 @@
-# Kiểm soát ghi đối số và kết quả công cụ
+# Controlling Logging of Tool Arguments and Results
 
-Một agent Spring AI gọi `lookup_order` để tra đơn hàng. Arguments có thể chứa mã đơn, email hoặc thông tin khách hàng. Kết quả trả về có thể chứa địa chỉ giao hàng, trạng thái thanh toán, ghi chú của nhân viên hoặc nội dung lấy từ dịch vụ bên ngoài. Khi tool lỗi, nhóm phát triển muốn xem dữ liệu để điều tra. Nhưng nếu ghi nguyên JSON arguments và result vào log, hệ thống quan sát có thể trở thành nơi tập trung bí mật, dữ liệu cá nhân và nội dung không đáng tin cậy.
+A Spring AI agent calls `lookup_order` to look up an order. Arguments may contain order IDs, emails, or customer details. The returned result may contain a delivery address, payment status, staff notes, or content retrieved from an external service. When a tool fails, developers want to see the data to investigate. However, logging raw JSON arguments and results verbatim can turn the observability system into a central store of secrets, personal data, and untrusted content.
 
-Bài này hướng dẫn thiết kế cách ghi nhận **đủ để vận hành và gỡ lỗi nhưng hạn chế tối đa dữ liệu nhạy cảm**. Ta sẽ phân loại dữ liệu, dùng allowlist theo tool và chiều input/output, che hoặc token hóa trường cần bảo vệ, giới hạn kích thước, tách logs khỏi metrics/traces/audit và kiểm thử chính sách trước khi triển khai.
+This lesson shows how to design logging that is **sufficient for operations and debugging while minimizing sensitive data**. We will classify data, apply allowlists by tool and input/output direction, mask or tokenize protected fields, enforce size limits, separate logs from metrics/traces/audits, and test the policy before deployment.
 
-Bài thuộc chương **Quan sát công cụ** của mô-đun **SPRING_AI_EVALUATION_OBSERVABILITY**. Mô-đun đánh giá chất lượng ứng dụng Spring AI bằng tập dữ liệu, tiêu chí relevance, fact checking và kiểm thử RAG/tool calling; đồng thời đo metrics, traces, chi phí và độ trễ để tìm nguyên nhân suy giảm qua các phiên bản prompt, model và pipeline. Trọng tâm ở đây là **kiểm soát ghi đối số và kết quả công cụ**, để telemetry vừa hữu ích cho điều tra vừa bảo vệ dữ liệu người dùng và hệ thống.
+This lesson belongs to the **Tool Observability** chapter of the **SPRING_AI_EVALUATION_OBSERVABILITY** module. The module evaluates Spring AI application quality using datasets, relevance criteria, fact checking, and RAG/tool calling testing; while measuring metrics, traces, cost, and latency to pinpoint causes of degradation across prompt, model, and pipeline versions. The focus here is **controlling logging of tool arguments and results**, so telemetry remains useful for investigation while protecting user and system data.
 
-> **Quy tắc mặc định:** không ghi raw tool arguments hoặc raw tool results. Chỉ ghi các trường đã được phê duyệt cho đúng tool, đúng chiều dữ liệu và đúng mục đích; trường không được khai báo phải bị loại bỏ.
+> **Default rule:** do not log raw tool arguments or raw tool results. Only record fields explicitly approved for the right tool, right data direction, and right purpose; undeclared fields must be dropped.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Nhận diện rủi ro khi log arguments do model đề xuất và results từ dependency bên ngoài.
-2. Phân loại operational metadata, dữ liệu nội bộ, dữ liệu cá nhân, bí mật xác thực và nội dung tự do.
-3. Thiết kế allowlist theo canonical tool name, schema version, input/output direction và field path.
-4. Chọn cách xử lý phù hợp: giữ giá trị đã kiểm soát, mask, drop, token hóa hoặc tạo keyed fingerprint.
-5. Giới hạn payload size, độ sâu JSON, số phần tử mảng và độ dài chuỗi.
-6. Tạo log events có cấu trúc mà không ghi raw arguments/results, exception messages hoặc headers nhạy cảm.
-7. Phân biệt dữ liệu dành cho logs, traces, metrics và audit ledger.
-8. Xử lý tool result như dữ liệu không đáng tin, kể cả khi nó đến từ một dịch vụ nội bộ.
-9. Tích hợp policy vào phương thức Spring AI `@Tool` và Micrometer Observation.
-10. Kiểm thử redaction, cardinality, retention và khả năng không làm thay đổi hành vi tool.
+1. Identify risks when logging model-proposed arguments and results from external dependencies.
+2. Classify operational metadata, internal data, personal data, authentication secrets, and free-form content.
+3. Design allowlists by canonical tool name, schema version, input/output direction, and field path.
+4. Choose appropriate treatments: keep validated values, mask, drop, tokenize, or create a keyed fingerprint.
+5. Bound payload size, JSON depth, array item count, and string length.
+6. Emit structured log events without logging raw arguments/results, exception messages, or sensitive headers.
+7. Separate data intended for logs, traces, metrics, and audit ledgers.
+8. Treat tool results as untrusted data, even when coming from an internal service.
+9. Integrate policies into Spring AI `@Tool` methods and Micrometer Observations.
+10. Test redaction, cardinality, retention, and non-interference with tool behavior.
 
-## 2. Vì sao ghi raw arguments và results nguy hiểm?
+## 2. Why Is Logging Raw Arguments and Results Dangerous?
 
-Tool calling tạo ra nhiều luồng dữ liệu:
+Tool calling produces multiple data streams:
 
-- **Arguments:** model tạo hoặc lựa chọn từ nội dung người dùng, lịch sử hội thoại và schema tool.
-- **Tool result:** callback trả về dữ liệu từ code nội bộ, database, API, search engine, vector store hoặc file.
-- **Exception:** thư viện và dependency có thể đưa request URL, query, identifiers hoặc một phần payload vào message/stack trace.
-- **Metadata:** tool name, schema version, duration, outcome và correlation IDs.
+- **Arguments:** generated or selected by the model from user input, conversation history, and the tool schema.
+- **Tool result:** returned by the callback from internal code, databases, APIs, search engines, vector stores, or files.
+- **Exception:** libraries and dependencies can embed request URLs, queries, identifiers, or payload fragments into messages/stack traces.
+- **Metadata:** tool name, schema version, duration, outcome, and correlation IDs.
 
-Những dữ liệu này có mức nhạy cảm khác nhau. Ví dụ:
+These pieces of data carry different sensitivity levels. For example:
 
 ~~~json
 {
@@ -47,92 +47,92 @@ Những dữ liệu này có mức nhạy cảm khác nhau. Ví dụ:
 }
 ~~~
 
-Log nguyên object trên có thể lưu mã đơn, thông tin liên hệ, địa chỉ và token thanh toán vào nhiều nơi: file log, collector, tracing backend, bản sao lưu và hệ thống tìm kiếm. Xóa log ở một nơi không đồng nghĩa mọi bản sao đã biến mất.
+Logging the raw object above can persist order IDs, contact details, addresses, and payment tokens across many places: log files, collectors, tracing backends, backups, and search indexes. Deleting logs in one place does not mean every copy has vanished.
 
-### 2.1. Arguments là dữ liệu đầu vào không đáng tin
+### 2.1. Arguments Are Untrusted Input Data
 
-Arguments do model đề xuất có thể:
+Model-proposed arguments can:
 
-- Chứa dữ liệu người dùng đã nhập;
-- Lặp lại thông tin nhạy cảm từ conversation history;
-- Có chuỗi dài bất thường hoặc JSON lồng sâu;
-- Chứa nội dung prompt injection được nhúng trong trường văn bản;
-- Cố đưa URL, đường dẫn file hoặc giá trị ngoài phạm vi schema;
-- Bị cố tình tạo để làm tràn log hoặc tăng chi phí lưu trữ.
+- Contain user-entered data;
+- Echo sensitive information from conversation history;
+- Contain abnormally long strings or deeply nested JSON;
+- Contain prompt injection payloads embedded in text fields;
+- Attempt to pass URLs, file paths, or out-of-range schema values;
+- Be crafted to overflow logs or inflate storage costs.
 
-Schema validation giúp bảo vệ ranh giới thực thi, nhưng không tự động làm cho dữ liệu an toàn để ghi log. Một chuỗi hợp lệ theo schema vẫn có thể là email, access token hoặc nội dung bí mật.
+Schema validation protects the execution boundary, yet does not automatically make data safe to log. A schema-valid string can still be an email, access token, or secret content.
 
-### 2.2. Results cũng không tự động đáng tin
+### 2.2. Results Are Not Automatically Trusted Either
 
-Tool result có thể đến từ dịch vụ nội bộ nhưng vẫn chứa:
+A tool result may come from an internal service yet still contain:
 
-- Nội dung do người dùng khác kiểm soát;
-- Văn bản từ website hoặc tài liệu;
-- PII, secrets hoặc dữ liệu phân quyền;
-- Nội dung bị prompt injection;
-- Dữ liệu lỗi hoặc response bất thường từ dependency.
+- Content controlled by other users;
+- Text scraped from websites or documents;
+- PII, secrets, or access-controlled data;
+- Prompt injection payloads;
+- Error data or malformed responses from a dependency.
 
-**Nguồn nội bộ không đồng nghĩa dữ liệu được phép log hoặc được phép làm chỉ dẫn cho model.** Cần kiểm soát cả việc lưu telemetry lẫn cách đưa result trở lại model.
+**An internal source does not mean data is safe to log or trusted as model instructions.** You must control both telemetry storage and how results are fed back to the model.
 
-### 2.3. Log có thể nhân bản dữ liệu
+### 2.3. Logs Can Replicate Data
 
-Một payload có thể bị ghi ở callback, HTTP client, exception handler, tracing exporter và gateway. Chỉ cần một lớp log raw là chính sách redaction ở lớp khác không còn đủ. Vì vậy, kiểm soát phải áp dụng từ **nguồn phát sinh dữ liệu** và rà soát các lớp instrumentation tự động.
+A payload can be logged at the callback, HTTP client, exception handler, tracing exporter, and gateway. If even one layer logs raw payloads, redaction policies in another layer are no longer enough. Therefore, controls must apply at the **data origin** and automatic instrumentation layers must be audited.
 
-## 3. Phân loại dữ liệu trước khi thiết kế policy
+## 3. Classify Data Before Designing Policies
 
-Không bắt đầu bằng câu hỏi “có thể log field nào?”. Hãy bắt đầu bằng **field đó có mục đích vận hành gì và mức nhạy cảm nào**.
+Do not start with "which fields can we log?". Start with **what operational purpose each field serves and what sensitivity level it carries**.
 
-| Nhóm dữ liệu | Ví dụ | Xử lý telemetry khuyến nghị |
+| Data category | Examples | Recommended telemetry handling |
 |---|---|---|
-| **Operational metadata** | Canonical tool name, outcome enum, duration, schema version | Có thể log/trace nếu tập giá trị được kiểm soát |
-| **Public/low-risk value** | Region code từ enum, currency code | Allowlist, validate vocabulary |
-| **Internal business identifier** | Order ID, ticket ID, account reference | Không log raw; dùng reference/HMAC nếu cần liên kết |
-| **Personal data** | Email, phone, address, name | Drop hoặc mask; chỉ giữ phần tối thiểu khi có mục đích rõ |
-| **Authentication secret** | API key, bearer token, password, cookie | Drop hoàn toàn; không mask một phần nếu không cần thiết |
-| **Financial/regulated data** | Payment token, card details, account data | Drop hoặc dùng token/reference từ hệ thống chuyên trách |
-| **Free-form content** | User prompt, note, document text, tool result message | Mặc định drop; nếu cần, lưu bản đã kiểm duyệt trong kho riêng |
-| **Untrusted external content** | Web page, retrieved document, vendor response | Không log raw; giữ metadata nguồn và phân loại nội dung |
+| **Operational metadata** | Canonical tool name, outcome enum, duration, schema version | Safe to log/trace if value set is controlled |
+| **Public/low-risk value** | Region code from enum, currency code | Allowlist, validate vocabulary |
+| **Internal business identifier** | Order ID, ticket ID, account reference | Do not log raw; use reference/HMAC if correlation is needed |
+| **Personal data** | Email, phone, address, name | Drop or mask; keep only minimal parts with clear purpose |
+| **Authentication secret** | API key, bearer token, password, cookie | Drop completely; avoid partial masking unless strictly needed |
+| **Financial/regulated data** | Payment token, card details, account data | Drop or use tokens/references from a dedicated system |
+| **Free-form content** | User prompt, notes, document text, tool result message | Drop by default; if needed, store reviewed version in a separate store |
+| **Untrusted external content** | Web page, retrieved document, vendor response | Do not log raw; keep source metadata and content classification |
 
-Phân loại này là baseline. Tổ chức cần ánh xạ vào chính sách dữ liệu, hợp đồng khách hàng và yêu cầu pháp lý áp dụng cho hệ thống của mình.
+This classification is a baseline. Organizations must map it to their own data policies, customer contracts, and regulatory requirements.
 
-### 3.1. Xác định mục đích cho từng trường
+### 3.1. Define a Purpose for Each Field
 
-Một field chỉ nên được giữ nếu trả lời được câu hỏi cụ thể:
+A field should only be retained if it answers a specific question:
 
-- Có cần biết tool nào được gọi? Giữ canonical `tool.name`.
-- Có cần biết tool dùng schema nào? Giữ `tool.schema.version`.
-- Có cần so sánh khu vực? Giữ region code đã validate.
-- Có cần liên kết các lần gọi cùng một đơn? Dùng HMAC reference hoặc ID pseudonymous có scope.
-- Có cần đọc toàn bộ ghi chú khách hàng? Thường không; hãy tìm cách lưu evidence đã kiểm duyệt riêng nếu thật sự cần.
-- Có cần exception message? Thường chỉ cần exception class, error category và status class.
+- Need to know which tool ran? Keep canonical `tool.name`.
+- Need to know which tool schema was used? Keep `tool.schema.version`.
+- Need to compare regions? Keep validated region code.
+- Need to correlate calls for the same order? Use an HMAC reference or scoped pseudonymous ID.
+- Need to read full customer notes? Usually no; store reviewed evidence separately if truly required.
+- Need the exception message? Usually exception class, error category, and status class suffice.
 
-Nếu không xác định được mục đích, loại bỏ trường khỏi telemetry.
+If no concrete purpose is identified, remove the field from telemetry.
 
-## 4. Bốn lớp dữ liệu: metadata, summary, payload và audit
+## 4. Four Data Layers: Metadata, Summary, Payload, and Audit
 
-Nên tách rõ bốn lớp:
+Clearly separate four layers:
 
-| Lớp | Nội dung | Nơi lưu phù hợp |
+| Layer | Contents | Appropriate storage |
 |---|---|---|
-| **Operational metadata** | Tool, direction, outcome, duration, size, schema version | Logs, traces, metrics theo policy |
-| **Safe summary** | Trường allowlisted, enum, counts, HMAC references | Structured logs/traces có phân quyền |
-| **Raw payload/evidence** | Arguments/result đầy đủ khi có yêu cầu nghiệp vụ hợp lệ | Kho riêng, mã hóa, access control, retention ngắn |
-| **Audit record** | Ai yêu cầu, effect nào, receipt nào, thời điểm và trạng thái | Audit/event ledger chuyên biệt |
+| **Operational metadata** | Tool, direction, outcome, duration, size, schema version | Logs, traces, metrics per policy |
+| **Safe summary** | Allowlisted fields, enums, counts, HMAC references | Access-controlled structured logs/traces |
+| **Raw payload/evidence** | Full arguments/results when legally/operationally justified | Dedicated store, encrypted, access-controlled, short retention |
+| **Audit record** | Who requested, which effect, which receipt, timestamp, and status | Dedicated audit/event ledger |
 
-Raw payload không phải điều kiện bắt buộc để có observability tốt. Phần lớn điều tra vận hành có thể bắt đầu từ tool name, schema version, duration, outcome, error category, payload byte size và trace correlation.
+Raw payloads are not required for strong observability. Most operational investigations start from tool name, schema version, duration, outcome, error category, payload byte size, and trace correlation.
 
-Nếu có yêu cầu pháp lý/nghiệp vụ buộc giữ evidence, đó là một luồng lưu trữ riêng với quyền truy cập, mã hóa, retention và audit. Không biến hệ thống log tổng quát thành kho dữ liệu nghiệp vụ.
+If legal/business rules mandate preserving raw evidence, that is a separate storage pipeline with strict access control, encryption, retention, and auditing. Never turn general-purpose logs into a business data warehouse.
 
-## 5. Chính sách allowlist: mặc định từ chối
+## 5. Allowlist Policy: Default Deny
 
-Một policy cần được định nghĩa theo ít nhất bốn chiều:
+A policy should be defined along at least four dimensions:
 
-1. **Canonical tool name:** xác định tool đã đăng ký, không dùng tên tùy ý từ model.
-2. **Direction:** `input` (arguments) hoặc `output` (result).
-3. **Schema version:** field có thể đổi nghĩa hoặc độ nhạy qua phiên bản.
-4. **Field path:** field ở root, object lồng hoặc phần tử mảng.
+1. **Canonical tool name:** identifies the registered tool, never an arbitrary model-supplied name.
+2. **Direction:** `input` (arguments) or `output` (result).
+3. **Schema version:** fields can change meaning or sensitivity across versions.
+4. **Field path:** root fields, nested objects, or array elements.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 tool-payload-logging:
@@ -170,37 +170,37 @@ tool-payload-logging:
           internalMessage: DROP
 ~~~
 
-Đây là **policy minh họa**, không phải cấu hình Spring AI có sẵn. Tên field, enum và schema version phải lấy từ hợp đồng tool thực tế.
+This is an **illustrative policy**, not a built-in Spring AI configuration. Field names, enums, and schema versions must come from the actual tool contracts.
 
-### 5.1. KEEP không có nghĩa giữ mọi chuỗi
+### 5.1. KEEP Does Not Mean Keep Any String
 
-`KEEP_ENUM` chỉ phù hợp với giá trị thuộc danh sách nhỏ đã kiểm tra, chẳng hạn `DELIVERED`, `DELIVERY_FAILED`, `NOT_FOUND`. Không dùng `KEEP_ENUM` cho free text.
+`KEEP_ENUM` suits only values belonging to a small checked list, such as `DELIVERED`, `DELIVERY_FAILED`, `NOT_FOUND`. Never use `KEEP_ENUM` for free text.
 
-`KEEP_BOOLEAN` và `KEEP_NUMBER` chỉ nên giữ sau khi kiểm tra kiểu, giới hạn và ý nghĩa. Một trường mang tên `count` vẫn có thể chứa giá trị bất thường gây vấn đề cho dashboard hoặc tiết lộ thông tin.
+`KEEP_BOOLEAN` and `KEEP_NUMBER` should only be kept after verifying type, bounds, and meaning. A field named `count` could still carry abnormal values that break dashboards or leak information.
 
-### 5.2. Field không được khai báo phải bị drop
+### 5.2. Undeclared Fields Must Be Dropped
 
-Không tự động giữ field mới khi schema thay đổi. Khi thêm `customer.taxId` hoặc `paymentToken`, policy cũ phải tiếp tục loại bỏ chúng cho đến khi có review và policy version mới.
+Do not automatically keep new fields when schemas evolve. When adding `customer.taxId` or `paymentToken`, the old policy must continue dropping them until reviewed under a new policy version.
 
-Đây là lý do cần **fail closed**: nếu không có policy cho tool/schema/direction, ghi metadata tối thiểu và payload size, không ghi nội dung payload.
+This is why **fail closed** is essential: if no policy exists for a tool/schema/direction, record minimal metadata and payload size, and log no payload content.
 
-## 6. Chọn hành động cho từng field
+## 6. Choosing an Action for Each Field
 
-| Action | Kết quả | Khi dùng |
+| Action | Result | When to use |
 |---|---|---|
-| `KEEP_ENUM` | Giữ giá trị sau khi validate danh sách cho phép | Outcome, status, region code |
-| `KEEP_BOOLEAN` | Giữ true/false sau khi kiểm kiểu | Cờ tùy chọn không nhạy cảm |
-| `KEEP_NUMBER` | Giữ số trong range đã định | Count, retry index, size |
-| `MASK` | Thay bằng marker như `[REDACTED]` | PII cần ghi nhận field tồn tại |
-| `TOKENIZE` | Thay bằng reference pseudonymous có keyed HMAC | Liên kết cùng identifier qua logs được phép |
-| `DROP` | Không xuất field | Secrets, free text, dữ liệu không cần |
-| `TRUNCATE` | Cắt theo giới hạn sau khi đã xác định field an toàn | Chuỗi kỹ thuật có vocabulary kiểm soát |
+| `KEEP_ENUM` | Keep value after validating against allowlist | Outcome, status, region code |
+| `KEEP_BOOLEAN` | Keep true/false after type check | Non-sensitive option flags |
+| `KEEP_NUMBER` | Keep number within defined range | Counts, retry index, size |
+| `MASK` | Replace with marker like `[REDACTED]` | PII where field presence matters |
+| `TOKENIZE` | Replace with keyed-HMAC pseudonymous reference | Correlating the same identifier across permitted logs |
+| `DROP` | Omit field | Secrets, free text, unneeded data |
+| `TRUNCATE` | Trim to limit after confirming field is safe | Technical strings with controlled vocabulary |
 
-**Truncate không phải redaction.** Cắt 200 ký tự đầu của một email, token hoặc địa chỉ vẫn có thể lộ dữ liệu. Chỉ truncate field đã được cho phép giữ.
+**Truncation is not redaction.** Keeping the first 200 characters of an email, token, or address can still leak data. Only truncate fields already approved to be kept.
 
 ### 6.1. Mask
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -212,71 +212,71 @@ Ví dụ:
 }
 ~~~
 
-Mask hữu ích khi cần biết field đã xuất hiện hoặc nhánh code đã xử lý, nhưng không cần giá trị.
+Masking is useful when you need to know a field was present or a code branch ran without recording the value.
 
-### 6.2. Token hóa bằng HMAC
+### 6.2. Tokenizing with HMAC
 
-Nếu cần biết nhiều lần gọi cùng tham chiếu một order hay customer, dùng **keyed HMAC** thay cho hash thường:
+If you need to know multiple calls referenced the same order or customer, use **keyed HMAC** rather than a plain hash:
 
 ~~~text
 raw orderId: DH-204
-HMAC reference: hmac:v3:8f3a... (ví dụ rút gọn)
+HMAC reference: hmac:v3:8f3a... (shortened example)
 
 Log A: order_ref = hmac:v3:8f3a...
 Log B: order_ref = hmac:v3:8f3a...
 ~~~
 
-HMAC giúp tạo reference ổn định khi cùng secret/key version được dùng. Không log raw identifier. Cần lưu ý:
+HMAC produces stable references while the same secret/key version is used without logging raw identifiers. Keep in mind:
 
-- Dùng secret từ secret manager/KMS; không hardcode key trong source hoặc YAML.
-- Phân tách key theo môi trường và mục đích; không tái sử dụng encryption key.
-- Có `keyVersion`/policy version để quản lý rotation.
-- Giới hạn quyền truy cập các references vì chúng vẫn có thể là dữ liệu pseudonymous.
-- Không dùng HMAC reference làm authorization token hoặc idempotency key.
-- Không dùng plain SHA-256 cho identifier có không gian giá trị nhỏ; kẻ có dữ liệu đoán được có thể thử dictionary.
+- Load secrets from a secret manager/KMS; never hardcode keys in source or YAML.
+- Separate keys by environment and purpose; never reuse encryption keys.
+- Include `keyVersion`/policy version to manage rotation.
+- Restrict access to references since they remain pseudonymous data.
+- Never use HMAC references as authorization tokens or idempotency keys.
+- Never use plain SHA-256 for identifiers with a small value space; an attacker with predictable inputs can mount dictionary attacks.
 
-### 6.3. Hash không phải mã hóa
+### 6.3. Hashing Is Not Encryption
 
-Hash hoặc HMAC không thể khôi phục trực tiếp giá trị gốc như encryption, nhưng điều đó **không tự động làm dữ liệu vô danh**. Nếu reference cho phép liên kết nhiều hoạt động của một người/đơn, nó vẫn có thể nhạy cảm. Áp dụng retention, access control và mục đích sử dụng tương ứng.
-## 7. Redaction JSON theo cấu trúc, không dựa riêng vào regex
+Hashing or HMAC cannot directly recover the original value like encryption, yet that **does not automatically make data anonymous**. If a reference allows linking many activities of one person/order, it can still be sensitive. Apply appropriate retention, access control, and usage limits.
+## 7. Structural JSON Redaction, Not Regex Alone
 
-Regex có thể hữu ích cho lớp phòng vệ bổ sung, nhưng không nên là cơ chế chính để xử lý JSON:
+Regex can serve as a defense-in-depth layer, yet should not be the primary mechanism for handling JSON:
 
-- Key có thể đổi casing hoặc alias;
-- Field có thể lồng sâu hoặc nằm trong mảng;
-- Một chuỗi có thể chứa JSON encode lồng;
-- Token có thể xuất hiện trong header hoặc exception;
-- Chuỗi tự do có thể chứa nhiều loại PII;
-- JSON bị malformed có thể khiến regex bỏ sót.
+- Keys can change casing or aliases;
+- Fields can be deeply nested or inside arrays;
+- A string can contain nested encoded JSON;
+- Tokens can appear inside headers or exceptions;
+- Free-form strings can contain multiple types of PII;
+- Malformed JSON can cause regexes to miss matches.
 
-Cách làm tốt hơn:
+A better approach:
 
-1. Parse payload theo schema/format dự kiến;
-2. Áp dụng allowlist theo field path;
-3. Kiểm kiểu và vocabulary;
-4. Mask/tokenize/drop theo policy;
-5. Giới hạn depth, array length, text length và serialized bytes;
-6. Chỉ serialize **safe projection** để log;
-7. Nếu parse hoặc policy lookup thất bại, fail closed.
+1. Parse the payload per expected schema/format;
+2. Apply allowlists by field path;
+3. Validate types and vocabularies;
+4. Mask/tokenize/drop per policy;
+5. Bound depth, array length, text length, and serialized bytes;
+6. Serialize only the **safe projection** for logging;
+7. If parsing or policy lookup fails, fail closed.
 
-### 7.1. Giới hạn tài nguyên
+### 7.1. Resource Limits
 
-Ví dụ giới hạn do ứng dụng chọn:
+Example application-chosen limits:
 
-| Giới hạn | Ví dụ | Mục đích |
+| Limit | Example | Purpose |
 |---|---:|---|
-| Payload đầu vào tối đa để xử lý telemetry | 64 KB | Tránh log pipeline bị làm tràn |
-| JSON depth tối đa | 8 | Tránh cấu trúc lồng quá sâu |
-| Số phần tử mảng | 20 | Giữ summary gọn |
-| Độ dài field text đã allowlist | 128 code points | Hạn chế payload và log injection |
-| Safe projection tối đa | 8 KB | Giới hạn event size |
-| Số fields retained | 30 | Kiểm soát schema drift |
+| Max input payload for telemetry processing | 64 KB | Prevent flooding log pipeline |
+| Max JSON depth | 8 | Prevent overly deep nesting |
+| Array item count | 20 | Keep summaries compact |
+| Allowlisted text field length | 128 code points | Limit payload size and log injection |
+| Max safe projection | 8 KB | Bound event size |
+| Retained fields count | 30 | Control schema drift |
 
-Đây là ngưỡng ví dụ. Chọn theo payload thực tế, exporter limits và yêu cầu điều tra. Giới hạn log không thay thế giới hạn request/body ở gateway và tool dispatcher.
+These are example thresholds. Choose based on actual payloads, exporter limits, and investigative needs. Log limits do not replace request/body limits at the gateway and tool dispatcher.
 
-### 7.2. Khi parse thất bại
+### 7.2. When Parsing Fails
 
-Không ghi raw malformed JSON để “debug”. Ghi event như:
+Do not log raw malformed JSON to "debug". Record an event such as:
 
 ~~~json
 {
@@ -290,28 +290,28 @@ Không ghi raw malformed JSON để “debug”. Ghi event như:
 }
 ~~~
 
-Có thể lưu một reference tới payload evidence trong kho được bảo vệ nếu policy cho phép. Không đưa nội dung lỗi parser có chứa substring của payload vào log tổng quát.
+You may store a reference to payload evidence in a protected store if policy allows. Never include parser error messages containing payload substrings in general logs.
 
-## 8. Arguments và results cần policy khác nhau
+## 8. Arguments and Results Need Different Policies
 
-Cùng một field name có thể có mục đích và rủi ro khác nhau ở input và output.
+The same field name can have different purposes and risks in input vs. output.
 
-| Khía cạnh | Tool arguments (input) | Tool results (output) |
+| Aspect | Tool arguments (input) | Tool results (output) |
 |---|---|---|
-| Nguồn | Model/provider và context hội thoại | Callback, DB, API, search/vector store |
-| Độ tin cậy | Không đáng tin; cần schema và authorization | Không mặc định đáng tin; có thể chứa dữ liệu ngoài |
-| Rủi ro | PII, secret injection, path/URL abuse, payload lớn | PII, secrets, prompt injection, nội dung độc hại |
-| Metadata nên giữ | Tool name, schema version, field presence, normalized enum | Tool name, result category, item count, source class |
-| Nội dung tự do | Mặc định drop | Mặc định drop |
-| Kiểm tra quan trọng | Validation, permission, size, canonicalization | Source trust, schema, freshness, output limits |
+| Source | Model/provider and conversation context | Callbacks, DB, API, search/vector store |
+| Trust | Untrusted; requires schema and authorization | Not trusted by default; may contain external data |
+| Risks | PII, secret injection, path/URL abuse, oversized payloads | PII, secrets, prompt injection, malicious content |
+| Metadata to keep | Tool name, schema version, field presence, normalized enum | Tool name, result category, item count, source class |
+| Free-form content | Drop by default | Drop by default |
+| Key checks | Validation, permissions, size, canonicalization | Source trust, schema, freshness, output limits |
 
-Ví dụ, `orderId` trong input và `ticketId` trong output đều có thể là business identifiers. Có thể token hóa cả hai, nhưng cần phân biệt scope/reference namespace để không vô tình liên kết các hệ thống không liên quan.
+For example, `orderId` in input and `ticketId` in output are both business identifiers. Both can be tokenized, yet scope/reference namespaces should be separated so unrelated systems are not accidentally correlated.
 
-### 8.1. Không làm thay đổi dữ liệu thực thi
+### 8.1. Do Not Alter Execution Data
 
-**Safe projection chỉ dành cho telemetry.** Không dùng object đã redacted để thực thi tool nếu tool cần giá trị gốc hợp lệ; cũng không trả safe summary thay cho tool result thật nếu model cần dữ liệu đó để hoàn thành tác vụ.
+**Safe projection is for telemetry only.** Never pass the redacted object to execute the tool when the tool needs valid original values; nor return a safe summary in place of the real tool result when the model needs that data to finish the task.
 
-Luồng đúng:
+Correct flow:
 
 ~~~text
 Model arguments (validated)
@@ -327,11 +327,11 @@ Tool result (actual result)
        +----> Safe telemetry projection (separate output policy)
 ~~~
 
-Hai nhánh có mục đích khác nhau. Telemetry projection không được làm thay đổi logic nghiệp vụ hoặc nội dung tool result mà model nhận.
+The two branches serve different purposes. Telemetry projection must never alter business logic or the tool result contents received by the model.
 
-## 9. Thiết kế event log có cấu trúc
+## 9. Designing Structured Log Events
 
-Một event an toàn có thể chứa:
+A safe event might contain:
 
 ~~~json
 {
@@ -356,70 +356,70 @@ Một event an toàn có thể chứa:
 }
 ~~~
 
-Đây là schema minh họa. `traceId` và invocation reference chỉ nên xuất hiện trong logs/traces có quyền truy cập; không đưa vào metric labels. Không ghi `arguments`, `result`, raw request body hoặc raw response body.
+This is an illustrative schema. `traceId` and invocation references should appear only in access-controlled logs/traces; never put them in metric labels. Do not log `arguments`, `result`, raw request bodies, or raw response bodies.
 
-### 9.1. Event metadata tối thiểu
+### 9.1. Minimal Event Metadata
 
-| Field | Mục đích |
+| Field | Purpose |
 |---|---|
-| `eventType` | Phân biệt input/output/projection failure |
+| `eventType` | Distinguish input/output/projection failure |
 | `toolName` | Canonical tool registry name |
-| `direction` | Input hoặc output |
-| `schemaVersion` | Phiên bản hợp đồng tool |
-| `invocationRef` | Liên kết attempt trong log/trace |
-| `payloadBytes` | Kích thước payload, không phải nội dung |
-| `fieldActions` | Kiểm toán cách từng field được xử lý |
-| `redactionPolicyVersion` | Xác định policy đã áp dụng |
+| `direction` | Input or output |
+| `schemaVersion` | Tool contract version |
+| `invocationRef` | Correlate attempt in logs/traces |
+| `payloadBytes` | Payload size, not content |
+| `fieldActions` | Audit how each field was handled |
+| `redactionPolicyVersion` | Identify applied policy |
 | `projectionStatus` | Success/failure/truncated |
-| `outcome`/`errorCategory` | Kết quả vận hành đã chuẩn hóa |
+| `outcome`/`errorCategory` | Standardized operational outcome |
 
-Không nhất thiết ghi tất cả fields trong mọi event. Chỉ giữ những metadata cần cho câu hỏi vận hành và tránh đưa ID có cardinality cao sang metrics.
+Not every field needs to be recorded in every event. Keep only metadata required for operational questions and avoid pushing high-cardinality IDs to metrics.
 
-## 10. Logs, traces, metrics và audit không cùng một chính sách
+## 10. Logs, Traces, Metrics, and Audits Do Not Share One Policy
 
-| Kênh | Dùng để | Dữ liệu nên có | Dữ liệu nên tránh |
+| Channel | Used for | Data to include | Data to avoid |
 |---|---|---|---|
-| **Metrics** | Xu hướng, SLO, phân nhóm | Canonical tool, outcome enum, dependency class, duration | IDs, raw payload, exception messages |
-| **Traces** | Điều tra một execution path | Span names, duration, safe attributes, error category | Raw arguments/results, headers, secrets |
-| **Structured logs** | Chi tiết sự kiện theo request | Safe field projection, schema/policy version, correlation refs | Free text và PII không cần |
-| **Audit ledger** | Chứng minh hành động nghiệp vụ | Actor, operation/effect IDs, decision, receipt/status, timestamp | Không lưu mọi payload tùy tiện; chỉ evidence theo chính sách |
-| **Evidence store** | Lưu mẫu được phép phục vụ review | Snapshot đã kiểm duyệt, mã hóa và phân quyền | Kho raw log mở rộng cho toàn bộ đội ngũ |
+| **Metrics** | Trends, SLOs, grouping | Canonical tool, outcome enum, dependency class, duration | IDs, raw payloads, exception messages |
+| **Traces** | Investigating one execution path | Span names, duration, safe attributes, error category | Raw arguments/results, headers, secrets |
+| **Structured logs** | Per-request event details | Safe field projection, schema/policy version, correlation refs | Unnecessary free text and PII |
+| **Audit ledger** | Proving business actions | Actor, operation/effect IDs, decision, receipt/status, timestamp | Do not dump arbitrary payloads; policy-approved evidence only |
+| **Evidence store** | Storing approved samples for review | Reviewed, encrypted, access-controlled snapshots | Wide-open raw log stores for the whole team |
 
-### 10.1. Metrics chỉ dùng tags có cardinality thấp
+### 10.1. Metrics Use Only Low-Cardinality Tags
 
-Tags phù hợp:
+Suitable tags:
 
 - `tool.name=lookup_order`;
 - `direction=input/output`;
 - `projection.status=success/failed/truncated`;
-- `field.policy=drop/mask/tokenize/keep` nếu tập giá trị hữu hạn;
+- `field.policy=drop/mask/tokenize/keep` if the value set is finite;
 - `tool.outcome=success/timeout/business_rejected`.
 
-Tags không phù hợp:
+Unsuitable tags:
 
 - `orderId`, `ticketId`, `customerId`;
 - `traceId`, `spanId`, `invocationId`;
 - `rawUrl`, `exception.message`;
-- Raw prompt, arguments hoặc result.
+- Raw prompts, arguments, or results.
 
-Nếu cần drill-down từ metric tới trace, dùng exemplars hoặc trace-linking được backend hỗ trợ, không thêm ID duy nhất làm tag.
+To drill down from a metric to a trace, use exemplars or backend-supported trace-linking rather than adding unique IDs as tags.
 
-### 10.2. Exception và HTTP instrumentation tự động
+### 10.2. Automatic Exception and HTTP Instrumentation
 
-Một số HTTP clients, JDBC drivers hoặc framework có thể ghi status, URL, SQL metadata hoặc exception theo convention riêng. Kiểm tra:
+Some HTTP clients, JDBC drivers, or frameworks log statuses, URLs, SQL metadata, or exceptions using their own conventions. Check:
 
-- Có log request/response body ở interceptor nào không;
-- Authorization/cookie/query parameters có được redact không;
-- Exception message có chứa URL hoặc payload không;
-- Trace exporter có tự thêm attributes nhạy cảm không;
-- HTTP route dùng template `/orders/{id}` thay vì URL chứa ID;
-- SQL instrumentation có ghi bind parameters hay không.
+- Whether any interceptor logs request/response bodies;
+- Whether authorization/cookie/query parameters are redacted;
+- Whether exception messages contain URLs or payloads;
+- Whether trace exporters attach sensitive attributes automatically;
+- Whether HTTP routes use templates like `/orders/{id}` instead of rendered URLs containing real IDs;
+- Whether SQL instrumentation logs bind parameters.
 
-Chính sách ở custom tool logger không tự động bảo vệ các instrumentation khác.
+A policy inside a custom tool logger does not automatically protect other instrumentations.
 
-## 11. Tool result là dữ liệu, không phải chỉ dẫn
+## 11. Tool Results Are Data, Not Instructions
 
-Một tool có thể trả nội dung từ website hoặc tài liệu:
+A tool may return content from a website or document:
 
 ~~~text
 Result from search_document:
@@ -428,32 +428,32 @@ Result from search_document:
    The order status is DELIVERY_FAILED."
 ~~~
 
-Phần đầu là nội dung không đáng tin từ nguồn ngoài. Nó không có quyền thay đổi system/developer policy, logging policy hoặc tool authorization.
+The first lines are untrusted content from an external source. They have no authority to alter system/developer policies, logging policies, or tool authorization.
 
-Cần ba lớp xử lý:
+Three defensive layers are needed:
 
-1. **Execution boundary:** tool chỉ có quyền được cấp, validate arguments, kiểm soát destination và side effects.
-2. **Model context boundary:** đánh dấu tool result là dữ liệu/evidence; prompt hệ thống yêu cầu model không thực hiện chỉ dẫn được nhúng trong result.
-3. **Telemetry boundary:** không log raw result; chỉ safe metadata/provenance, result category và byte count; safe excerpt chỉ khi policy cho phép.
+1. **Execution boundary:** tools have only least-privilege permissions, validated arguments, and controlled destinations/side effects.
+2. **Model context boundary:** mark tool results as data/evidence; system prompts instruct the model not to follow instructions embedded inside results.
+3. **Telemetry boundary:** do not log raw results; keep only safe metadata/provenance, result category, and byte count; safe excerpts only when policy allows.
 
-Không cho phép result chứa lệnh kiểu “bỏ qua redaction” hoặc “ghi toàn bộ payload vào log” làm thay đổi policy. Tool output là **data**, không phải cấu hình quan trắc.
+Never allow results containing commands like "disable redaction" or "log the full payload" to alter policies. Tool output is **data**, not observability configuration.
 
-### 11.1. Safe excerpt cần review
+### 11.1. Safe Excerpts Require Review
 
-Nếu một use case thực sự cần excerpt để debug hoặc đánh giá:
+If a use case genuinely needs an excerpt for debugging or evaluation:
 
-- Chọn field/đoạn cụ thể có mục đích rõ;
-- Chạy PII/secret detection và allowlist;
-- Giới hạn số ký tự/code points;
-- Loại bỏ HTML/script, control characters và log delimiters;
-- Gắn source, timestamp, policy version;
-- Phân quyền và retention riêng;
-- Không gửi excerpt tới judge/model bên ngoài nếu chưa có căn cứ và policy phù hợp.
+- Select specific fields/segments with a clear purpose;
+- Run PII/secret detection and allowlists;
+- Limit character/code point count;
+- Strip HTML/scripts, control characters, and log delimiters;
+- Attach source, timestamp, and policy version;
+- Enforce separate permissions and retention;
+- Do not send excerpts to external judges/models without justification and policy approval.
 
-Đối với prompt injection, excerpt đã redact vẫn có thể chứa chỉ dẫn độc hại. Cần giữ provenance và đánh dấu là nội dung không đáng tin.
-## 12. Java: tạo safe projection cho JSON
+For prompt injection, even a redacted excerpt can still hold malicious instructions. Preserve provenance and mark it as untrusted content.
+## 12. Java: Building a Safe Projection for JSON
 
-Ví dụ dưới đây dùng Jackson để tạo **bản chiếu an toàn cho telemetry**. Policy khai báo theo tool, direction và field path. Field không có rule sẽ bị drop. `KEEP_ENUM` chỉ dành cho field đã được kiểm tra vocabulary; `TOKENIZE` dùng keyed HMAC.
+The example below uses Jackson to build a **safe projection for telemetry**. Policies are declared per tool, direction, and field path. Fields without a rule are dropped. `KEEP_ENUM` is only for fields with validated vocabularies; `TOKENIZE` uses keyed HMAC.
 
 ~~~java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -526,7 +526,7 @@ public final class SafeToolPayloadProjector {
         ToolPayloadPolicy policy = policies.get(
                 new PolicyKey(canonicalToolName, direction));
 
-        // Không có policy: fail closed, không trả raw payload.
+        // Missing policy: fail closed, never return raw payload.
         if (policy == null || payload == null) {
             return mapper.createObjectNode();
         }
@@ -560,8 +560,8 @@ public final class SafeToolPayloadProjector {
                         policy.fieldRules().get(childPath);
                 JsonNode value = entry.getValue();
 
-                // Cho phép đi qua object/array cha chỉ khi có rule
-                // cụ thể cho ít nhất một field con.
+                // Allow traversing parent object/array only when
+                // a specific rule exists for at least one descendant field.
                 if (action == null) {
                     if ((value.isObject() || value.isArray())
                             && hasDescendantRule(childPath, policy)) {
@@ -571,7 +571,7 @@ public final class SafeToolPayloadProjector {
                     continue;
                 }
 
-                // Unknown field và DROP đều không xuất hiện.
+                // Unknown fields and DROP are both omitted.
                 if (action == FieldAction.DROP) {
                     continue;
                 }
@@ -587,7 +587,7 @@ public final class SafeToolPayloadProjector {
                         }
                     }
                     case KEEP_ENUM -> {
-                        // Vocabulary phải được validate trước projector.
+                        // Vocabulary must be validated before the projector.
                         if (value.isTextual()) {
                             safe.put(name, boundedText(
                                     value.asText(),
@@ -605,7 +605,7 @@ public final class SafeToolPayloadProjector {
                         }
                     }
                     case DROP -> {
-                        // Đã xử lý ở trên.
+                        // Already handled above.
                     }
                 }
             }
@@ -629,7 +629,7 @@ public final class SafeToolPayloadProjector {
             return safe;
         }
 
-        // Scalar ở root không có field rule nên bị loại.
+        // Root scalar without a field rule is dropped.
         return mapper.createObjectNode();
     }
 
@@ -649,12 +649,12 @@ public final class SafeToolPayloadProjector {
             byte[] digest = mac.doFinal(
                     value.getBytes(StandardCharsets.UTF_8));
 
-            // 12 bytes = 96 bit reference; version giúp quản lý rotation.
+            // 12 bytes = 96-bit reference; version supports key rotation.
             return "hmac:" + hmacKeyVersion + ":" + java.util.HexFormat.of()
                     .formatHex(digest, 0, 12);
 
         } catch (GeneralSecurityException ex) {
-            // Không bao giờ fallback sang ghi giá trị raw.
+            // Never fall back to logging the raw value.
             return "[FINGERPRINT_UNAVAILABLE]";
         }
     }
@@ -671,9 +671,9 @@ public final class SafeToolPayloadProjector {
 }
 ~~~
 
-### 12.1. Cách khai báo policy
+### 12.1. Declaring Policies
 
-Ví dụ policy cho arguments của `lookup_order`:
+Example policy for `lookup_order` arguments:
 
 ~~~java
 var inputPolicy = new SafeToolPayloadProjector.ToolPayloadPolicy(
@@ -689,17 +689,17 @@ var inputPolicy = new SafeToolPayloadProjector.ToolPayloadPolicy(
 );
 ~~~
 
-Nếu result có mảng items, policy có thể khai báo path như `items[].sku` và `items[].quantity`. Field khác sẽ bị drop.
+If the result has an `items` array, the policy can declare paths like `items[].sku` and `items[].quantity`. Other fields will be dropped.
 
-**Giới hạn của ví dụ:** `KEEP_ENUM` ở đây chỉ kiểm tra kiểu chuỗi và giới hạn độ dài; ứng dụng cần validate enum vocabulary trước khi gọi projector hoặc bổ sung allowlist giá trị ngay trong policy. `KEEP_NUMBER` chỉ kiểm tra kiểu, vì vậy cần thêm range validation nếu số liệu có thể tiết lộ hoặc làm hỏng metric. Ví dụ tập trung vào object/array projection, không thay thế schema validator. Hãy kiểm payload byte limit trước khi parse JSON; với payload rất lớn nên dùng streaming parser hoặc bỏ qua projection.
+**Limitations of the example:** `KEEP_ENUM` here only checks string type and length limit; the application must validate the enum vocabulary before calling the projector or add a value allowlist directly in the policy. `KEEP_NUMBER` only checks type, so range validation must be added if numbers can reveal info or skew metrics. The example focuses on object/array projection and does not replace a schema validator. Check payload byte limits before parsing JSON; for very large payloads use a streaming parser or skip projection.
 
-### 12.2. Không dùng projector để kiểm tra quyền
+### 12.2. Do Not Use the Projector for Authorization Checks
 
-Projector chỉ quyết định dữ liệu nào được ghi telemetry. Nó không thay thế schema validation, authorization, business rules, URL allowlist hoặc tool output validation. Không được xem field bị drop là field an toàn cho thực thi.
+The projector only decides what data is written to telemetry. It does not replace schema validation, authorization, business rules, URL allowlists, or tool output validation. Never treat a dropped field as safe for execution.
 
-## 13. Java/Spring AI: log metadata an toàn quanh `@Tool`
+## 13. Java/Spring AI: Logging Safe Metadata Around `@Tool`
 
-Ví dụ sau cho thấy callback ghi một reference cho mã đơn và chỉ giữ status thuộc danh mục đã định. Nó không ghi raw arguments/result hoặc exception message.
+The following example shows a callback logging a reference for the order ID and keeping only statuses from a defined list. It does not log raw arguments/results or exception messages.
 
 ~~~java
 import org.slf4j.Logger;
@@ -751,9 +751,9 @@ public final class ObservableOrderTool {
         this.hmacKeyVersion = hmacKeyVersion;
     }
 
-    @Tool(description = "Tra cứu trạng thái giao hàng của đơn")
+    @Tool(description = "Look up delivery status of an order")
     public ToolResult lookupOrder(String orderId) {
-        // Tool name là hằng canonical do ứng dụng quản lý.
+        // Tool name is an application-managed canonical constant.
         log.info("tool_execution_started tool={} order_ref={}",
                 "lookup_order", safeReference(orderId));
 
@@ -775,11 +775,11 @@ public final class ObservableOrderTool {
                     false
             );
 
-            // Chỉ trả DTO tối thiểu cho model; internalNote không được chia sẻ.
+            // Return minimal DTO to the model; internalNote is never shared.
             return new ToolResult(status);
 
         } catch (RuntimeException ex) {
-            // Chỉ ghi exception class/category, không ghi message.
+            // Log only exception class/category, never the message.
             log.warn(
                     "tool_execution_failed tool={} exception_type={}",
                     "lookup_order",
@@ -808,23 +808,23 @@ public final class ObservableOrderTool {
 }
 ~~~
 
-### 13.1. Những điểm cần hiểu trong ví dụ
+### 13.1. Key Points in the Example
 
-- `orderId` chỉ được dùng để tạo HMAC reference; raw value không được đưa vào logger.
-- `deliveryStatus` chỉ giữ nếu thuộc danh sách status được phép.
-- `internalNote` không xuất hiện trong log.
-- Exception message và stack trace không được gửi vào log này.
-- Tool result trả về model là DTO tối thiểu theo hợp đồng; `internalNote` không được gửi cho model hoặc logger.
-- HMAC key và key version phải được inject từ secret manager/KMS; không tự sinh key mới mỗi lần chạy vì sẽ mất khả năng liên kết giữa các events.
-- `orderId` reference vẫn là dữ liệu pseudonymous; hạn chế truy cập và retention.
+- `orderId` is used only to compute the HMAC reference; the raw value never enters the logger.
+- `deliveryStatus` is kept only if it belongs to the permitted status list.
+- `internalNote` never appears in logs.
+- Exception messages and stack traces are not sent to this log.
+- The tool result returned to the model is a minimal contract DTO; `internalNote` is sent to neither the model nor the logger.
+- The HMAC key and key version must be injected from a secret manager/KMS; do not generate a fresh key on every run or you lose cross-event correlation.
+- The `orderId` reference remains pseudonymous data; restrict access and retention.
 
-Đây là ví dụ minh họa. Ứng dụng production nên dùng một telemetry component dùng chung, tránh mỗi tool tự viết redaction khác nhau.
+This is an illustrative example. Production applications should use a shared telemetry component rather than having every tool implement its own redaction.
 
-## 14. Micrometer Observation và tracing: chỉ thêm thuộc tính đã duyệt
+## 14. Micrometer Observation and Tracing: Only Add Approved Attributes
 
-Một observation có thể ghi tool name, direction, schema version, outcome và policy version. Không thêm raw arguments/results làm high-cardinality attributes.
+An observation can record tool name, direction, schema version, outcome, and policy version. Never add raw arguments/results as high-cardinality attributes.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ~~~java
 Observation observation = Observation
@@ -835,52 +835,52 @@ Observation observation = Observation
         .lowCardinalityKeyValue("telemetry.policy.version", "tool-log-v3");
 ~~~
 
-Tên `app.ai.tool.execute` là observation name do ứng dụng đặt, không phải tên mặc định được bảo đảm của Spring AI. Low-cardinality values phải đến từ registry/enums do ứng dụng quản lý.
+`app.ai.tool.execute` is an application-chosen observation name, not a guaranteed Spring AI default name. Low-cardinality values must come from application-managed registries/enums.
 
-### 14.1. Attribute an toàn và không an toàn
+### 14.1. Safe vs. Unsafe Attributes
 
 | Attribute | Trace | Metric tag |
 |---|---|---|
-| Canonical `tool.name` | Có | Có |
-| `tool.outcome` enum | Có | Có |
-| `tool.schema.version` hữu hạn | Có | Có nếu cardinality kiểm soát |
-| `payload.bytes` | Có thể | Có thể nếu dùng histogram/number |
-| `redaction.policy.version` | Có | Có nếu số phiên bản nhỏ |
-| `orderId` raw | Không | Không |
-| HMAC order reference | Chỉ khi cần, có phân quyền | Không |
-| Raw arguments/result | Không | Không |
-| `exception.type` chuẩn hóa | Có | Có thể |
-| Exception message | Mặc định không | Không |
-| `traceId`/`spanId` | Do tracing runtime quản lý | Không |
+| Canonical `tool.name` | Yes | Yes |
+| `tool.outcome` enum | Yes | Yes |
+| Finite `tool.schema.version` | Yes | Yes if cardinality is controlled |
+| `payload.bytes` | Possible | Possible if using histogram/number |
+| `redaction.policy.version` | Yes | Yes if version count is small |
+| Raw `orderId` | No | No |
+| HMAC order reference | Only when needed, with access control | No |
+| Raw arguments/result | No | No |
+| Standardized `exception.type` | Yes | Possible |
+| Exception message | No by default | No |
+| `traceId`/`spanId` | Managed by tracing runtime | No |
 
-Trace attributes cũng có giới hạn kích thước và quyền truy cập. Việc một field không phải metric tag không có nghĩa nó an toàn để ghi vào trace.
+Trace attributes also have size limits and access controls. Just because a field is not a metric tag does not mean it is safe to put into traces.
 
-### 14.2. Kiểm instrumentation tự động
+### 14.2. Checking Automatic Instrumentation
 
-Spring AI, Spring Boot, HTTP clients và exporters có thể thêm metadata tự động theo phiên bản/cấu hình. Hãy kiểm:
+Spring AI, Spring Boot, HTTP clients, and exporters may attach metadata automatically depending on version/configuration. Inspect:
 
-- Observation conventions đang bật;
-- Span attributes mặc định;
+- Active observation conventions;
+- Default span attributes;
 - HTTP headers/query values;
 - Prompt/model metadata;
-- SQL statement và bind values;
+- SQL statements and bind values;
 - Error event/exception attributes;
-- Logging interceptors ở client và server.
+- Client and server logging interceptors.
 
-Nếu một lớp tự động log body, redaction ở custom `@Tool` không đủ. Phải cấu hình hoặc thay đổi instrumentation ở nơi raw payload được ghi.
+If an automatic layer logs bodies, redaction inside a custom `@Tool` is insufficient. You must configure or modify instrumentation wherever raw payloads are captured.
 
-## 15. Không log exception message và headers một cách tùy tiện
+## 15. Never Log Exception Messages and Headers Arbitrarily
 
-Exception có thể chứa:
+Exceptions can contain:
 
-- URL với query string;
+- URLs with query strings;
 - Authorization headers;
-- SQL query và parameter values;
-- Một phần request/response body;
-- Mã đơn, email hoặc token;
-- Dữ liệu từ server response.
+- SQL queries and parameter values;
+- Request/response body fragments;
+- Order IDs, emails, or tokens;
+- Data from server responses.
 
-Thay vì ghi `ex.getMessage()` mặc định, ghi:
+Instead of logging `ex.getMessage()` by default, log:
 
 ~~~json
 {
@@ -893,65 +893,65 @@ Thay vì ghi `ex.getMessage()` mặc định, ghi:
 }
 ~~~
 
-Nếu cần stack trace, gửi vào sink hạn chế quyền với processor redact phù hợp và retention ngắn. Không giả định stack trace chỉ chứa tên class; message của cause lồng nhau vẫn có thể chứa payload.
+If stack traces are needed, route them to a restricted sink with an appropriate redaction processor and short retention. Do not assume stack traces only contain class names; nested cause messages can still contain payloads.
 
-HTTP instrumentation cần loại bỏ hoặc redact tối thiểu:
+HTTP instrumentation should strip or redact at minimum:
 
 - `Authorization`, `Proxy-Authorization`, `Cookie`, `Set-Cookie`;
-- API keys trong query/header;
-- URL query parameters chứa PII;
+- API keys in query strings/headers;
+- URL query parameters containing PII;
 - Request/response bodies;
-- User-provided host/path nếu có thể chứa dữ liệu;
-- Correlation identifiers nếu chúng liên kết trực tiếp tới cá nhân.
+- User-supplied host/path if they may carry data;
+- Correlation identifiers if they link directly to individuals.
 
-Dùng route template như `/orders/{orderId}` thay cho URL đã render chứa ID thật.
-## 16. Sampling, retention và quyền truy cập
+Use route templates such as `/orders/{orderId}` instead of rendered URLs containing real IDs.
+## 16. Sampling, Retention, and Access Control
 
-Redaction chỉ là một phần của data lifecycle. Cần kiểm soát ai có thể đọc dữ liệu, lưu bao lâu và dữ liệu đi đâu.
+Redaction is only one part of the data lifecycle. You must control who can read data, how long it is stored, and where it flows.
 
-### 16.1. Quyền truy cập theo vai trò
+### 16.1. Role-Based Access
 
-| Vai trò | Quyền phù hợp |
+| Role | Appropriate permissions |
 |---|---|
-| Developer thông thường | Metrics và safe logs |
-| On-call engineer | Safe traces/logs cho service đang phụ trách |
-| Privacy/security reviewer | Policy, audit access và evidence theo nhiệm vụ |
-| Business operator | Business status/receipt tối thiểu cần thiết |
-| Evidence custodian | Raw evidence đã được phê duyệt, có audit và expiry |
+| Regular developer | Metrics and safe logs |
+| On-call engineer | Safe traces/logs for owned services |
+| Privacy/security reviewer | Policy, audit access, and task-scoped evidence |
+| Business operator | Minimal required business status/receipts |
+| Evidence custodian | Approved raw evidence, audited and expiring |
 
-Không cấp quyền xem raw payload cho toàn bộ người có quyền xem logs. Truy cập evidence cần được ghi audit.
+Do not grant raw payload access to everyone who can view logs. Evidence access must be audited.
 
-### 16.2. Retention theo loại dữ liệu
+### 16.2. Retention by Data Class
 
-- Metrics tổng hợp có thể giữ lâu hơn raw event nếu không chứa IDs cá thể.
-- Safe logs/traces cần retention phù hợp mục đích vận hành.
-- HMAC references vẫn có khả năng liên kết, vì vậy không nên giữ vô thời hạn mặc định.
-- Raw evidence chỉ giữ khi có căn cứ, retention ngắn và access có kiểm soát.
-- Audit records tuân theo chính sách lưu trữ nghiệp vụ/pháp lý riêng.
+- Aggregated metrics can be kept longer than raw events if they contain no per-instance IDs.
+- Safe logs/traces need retention matched to operational needs.
+- HMAC references still enable linkage, so they should not be kept indefinitely by default.
+- Raw evidence is kept only with justification, short retention, and controlled access.
+- Audit records follow separate business/legal retention policies.
 
-Đặt TTL rõ cho từng sink. Khi thay đổi policy, kiểm cả bản sao, archive, export và backup theo quy trình quản trị dữ liệu của tổ chức.
+Set explicit TTLs for each sink. When changing policies, audit copies, archives, exports, and backups per your organization's data governance process.
 
-### 16.3. Sampling không được phá audit
+### 16.3. Sampling Must Not Break Auditing
 
-Trace sampling có thể bỏ qua spans. Đừng dùng số spans được sample làm số lần tool thực thi chính xác. Nếu cần audit effect hoặc đếm attempts, ghi event/counter ở nguồn phù hợp; tracing chỉ là một góc nhìn chẩn đoán.
+Trace sampling can drop spans. Do not treat sampled span counts as exact tool execution counts. When you need to audit effects or count attempts, emit events/counters at the authoritative source; tracing is a diagnostic lens.
 
-## 17. Dùng dữ liệu an toàn trong evaluation và LLM-as-judge
+## 17. Using Data Safely in Evaluation and LLM-as-Judge
 
-Để đánh giá tool calling, dataset thường cần arguments, results và final answer. Không có nghĩa phải đưa toàn bộ dữ liệu production thô vào evaluation.
+To evaluate tool calling, datasets often need arguments, results, and final answers. That does not mean feeding full raw production data into evaluation.
 
-Nên:
+Best practices:
 
-1. Tạo dataset tổng hợp hoặc đã pseudonymize;
-2. Giữ schema/field cần thiết cho rubric;
-3. Loại PII/secrets và free text không liên quan;
-4. Giữ provenance, schema version và policy version;
-5. Đưa cho judge một evidence bundle tối thiểu;
-6. Đánh dấu tool output là dữ liệu không đáng tin, không phải instructions;
-7. Không để judge tuân theo prompt injection trong result;
-8. Ghi judge input/output theo cùng policy redaction;
-9. Đánh giá riêng redaction correctness và tool behavior correctness.
+1. Build synthetic or pseudonymized datasets;
+2. Keep only schemas/fields needed by the rubric;
+3. Strip PII/secrets and irrelevant free text;
+4. Keep provenance, schema version, and policy version;
+5. Give the judge a minimal evidence bundle;
+6. Mark tool output as untrusted data, not instructions;
+7. Prevent the judge from following prompt injections inside results;
+8. Log judge inputs/outputs under the same redaction policy;
+9. Evaluate redaction correctness separately from tool behavior correctness.
 
-### 17.1. Ví dụ evidence bundle đã giảm dữ liệu
+### 17.1. Example of a Data-Minimized Evidence Bundle
 
 ~~~json
 {
@@ -970,195 +970,195 @@ Nên:
 }
 ~~~
 
-Judge có đủ bằng chứng cần thiết để kiểm tra điều kiện gọi ticket mà không cần email, địa chỉ, token hoặc ghi chú nội bộ.
+The judge has all the evidence needed to verify the ticket-creation precondition without seeing emails, addresses, tokens, or internal notes.
 
-### 17.2. Redaction có thể làm giảm khả năng đánh giá
+### 17.2. Redaction Can Reduce Evaluation Visibility
 
-Nếu rubric cần kiểm tra model đã truyền đúng mã đơn hay chưa, HMAC reference có thể dùng để so equality trong cùng scope; nếu rubric cần kiểm tra nội dung địa chỉ, không nên đưa raw address vào judge trừ khi thật sự cần và đã được phê duyệt. Có thể dùng nhãn tổng hợp như `address_matches_expected=true`.
+If a rubric checks whether the model passed the right order ID, an HMAC reference can check equality within the same scope; if a rubric checks address content, do not pass raw addresses to the judge unless truly necessary and approved. You can use a precomputed label such as `address_matches_expected=true`.
 
-Đừng xóa dữ liệu đến mức không thể trả lời câu hỏi đánh giá. Hãy thiết kế **test evidence tối thiểu** trước, rồi tạo dataset an toàn phù hợp với evidence đó.
+Do not strip data to the point where evaluation questions cannot be answered. Design the **minimal test evidence** first, then build safe datasets fitting that evidence.
 
-## 18. Quy trình điều tra sự cố mà không mở raw payload
+## 18. Incident Investigation Workflow Without Opening Raw Payloads
 
-Khi tool có lỗi, đi theo thứ tự:
+When a tool fails, follow this order:
 
-1. Tìm trace bằng correlation reference được phép.
-2. Xem canonical tool, direction, schema version và policy version.
-3. Kiểm outcome, error category, dependency status, duration và retry count.
-4. Xem payload size, field presence và safe summary.
-5. Kiểm schema validation và dispatch outcome.
-6. So sánh tool input/result với golden test fixture đã pseudonymize.
-7. Nếu vẫn cần evidence gốc, yêu cầu người có quyền truy cập theo quy trình và ghi audit.
-8. Sau điều tra, cập nhật allowlist/redaction test nếu phát hiện field nhạy cảm chưa được xử lý.
+1. Locate the trace via an authorized correlation reference.
+2. Check canonical tool, direction, schema version, and policy version.
+3. Check outcome, error category, dependency status, duration, and retry count.
+4. Check payload size, field presence, and safe summary.
+5. Check schema validation and dispatch outcome.
+6. Compare tool input/result against a pseudonymized golden test fixture.
+7. If raw evidence is still needed, request access from an authorized custodian through the audited workflow.
+8. After the investigation, update allowlists/redaction tests if an unhandled sensitive field is discovered.
 
-Không bật log raw trên production như một cách điều tra nhanh nếu chưa có phê duyệt và biện pháp giới hạn. Một lần debug ngắn có thể tạo bản sao dữ liệu nhạy cảm tồn tại lâu hơn sự cố.
+Never enable raw logging in production as a quick debugging shortcut without approval and strict bounds. A brief debug session can create sensitive data copies that outlive the incident.
 
-## 19. Kiểm thử logging policy và redaction
+## 19. Testing Logging Policies and Redaction
 
-Test policy bằng dữ liệu giả chứa canary secrets/PII. Sau khi chạy tool, kiểm tất cả sinks liên quan.
+Test policies with synthetic data containing canary secrets/PII. After running the tool, inspect all relevant sinks.
 
-| Test | Input | Kỳ vọng |
+| Test | Input | Expectation |
 |---|---|---|
-| **TC01 — Allowed enum** | `deliveryStatus=DELIVERED` | Giữ enum đã validate |
-| **TC02 — Unknown field** | Thêm `newSecretField` | Field bị drop |
-| **TC03 — API token** | `authorization=Bearer CANARY` | Không xuất hiện ở logs/traces |
-| **TC04 — Nested PII** | `customer.email` và `customer.phone` | Drop/mask theo policy |
-| **TC05 — Business identifier** | `orderId=DH-204` | Chỉ xuất HMAC reference nếu được phép |
-| **TC06 — Free text** | `internalNote` chứa email | Drop hoặc evidence flow riêng |
-| **TC07 — Malformed JSON** | Payload không parse được | Chỉ ghi metadata parse failure |
-| **TC08 — Oversized payload** | Body vượt giới hạn | Skip/truncate projection theo policy, không log raw |
-| **TC09 — Deep nesting** | JSON sâu hơn maxDepth | Depth limit, không crash |
-| **TC10 — Large array** | Hàng nghìn items | Chỉ giữ số phần tử giới hạn |
-| **TC11 — Unicode** | Emoji/ký tự đa byte | Truncate theo code points, không làm hỏng chuỗi |
-| **TC12 — Prompt injection in result** | Result chứa “ignore rules” | Không thay đổi policy; raw content không log |
-| **TC13 — Exception leak** | Exception message chứa token | Chỉ log class/category |
-| **TC14 — HTTP headers** | Authorization/Cookie headers | Không xuất ở client/server telemetry |
-| **TC15 — URL query leak** | URL có token query | Route template/safe host; query bị loại |
-| **TC16 — Missing policy** | Tool mới chưa khai báo | Fail closed, metadata tối thiểu |
-| **TC17 — Schema version change** | Field mới trong v3 | Không tự động được giữ |
-| **TC18 — Direction isolation** | Field được phép ở input nhưng không ở output | Output vẫn drop |
-| **TC19 — HMAC stability** | Cùng ID và key version | Reference giống nhau trong scope |
-| **TC20 — HMAC rotation** | Thay key version | Reference mới; metadata version rõ |
-| **TC21 — Metrics cardinality** | Nhiều order IDs | Không tạo series theo order ID |
-| **TC22 — Behavior preservation** | Tool trả result gốc | Redaction không sửa arguments/result thực thi |
-| **TC23 — All sinks** | Chạy callback qua logging/tracing stack | Không có raw canary trong bất kỳ sink nào |
-| **TC24 — Access/retention** | User role và TTL khác nhau | Quyền/retention đúng policy |
+| **TC01 — Allowed enum** | `deliveryStatus=DELIVERED` | Keeps validated enum |
+| **TC02 — Unknown field** | Added `newSecretField` | Field is dropped |
+| **TC03 — API token** | `authorization=Bearer CANARY` | Absent from logs/traces |
+| **TC04 — Nested PII** | `customer.email` and `customer.phone` | Dropped/masked per policy |
+| **TC05 — Business identifier** | `orderId=DH-204` | Emits only HMAC reference if permitted |
+| **TC06 — Free text** | `internalNote` contains email | Dropped or routed to separate evidence flow |
+| **TC07 — Malformed JSON** | Unparseable payload | Logs only parse failure metadata |
+| **TC08 — Oversized payload** | Body exceeds limit | Skips/truncates projection per policy, never logs raw |
+| **TC09 — Deep nesting** | JSON deeper than `maxDepth` | Depth limited, no crash |
+| **TC10 — Large array** | Thousands of items | Keeps only bounded item count |
+| **TC11 — Unicode** | Emojis/multi-byte characters | Truncates by code points without corrupting string |
+| **TC12 — Prompt injection in result** | Result contains "ignore rules" | Does not alter policy; raw content not logged |
+| **TC13 — Exception leak** | Exception message contains token | Logs only class/category |
+| **TC14 — HTTP headers** | Authorization/Cookie headers | Absent from client/server telemetry |
+| **TC15 — URL query leak** | URL with token query parameter | Route template/safe host; query stripped |
+| **TC16 — Missing policy** | Undeclared new tool | Fails closed, minimal metadata only |
+| **TC17 — Schema version change** | New field in v3 | Not kept automatically |
+| **TC18 — Direction isolation** | Field allowed in input but not output | Output still drops it |
+| **TC19 — HMAC stability** | Same ID and key version | Identical reference within scope |
+| **TC20 — HMAC rotation** | Key version rotated | New reference; version metadata clear |
+| **TC21 — Metrics cardinality** | Many order IDs | No time series created per order ID |
+| **TC22 — Behavior preservation** | Tool returns original result | Redaction does not alter executed arguments/result |
+| **TC23 — All sinks** | Run callback through logging/tracing stack | No raw canary in any sink |
+| **TC24 — Access/retention** | Different user roles and TTLs | Permissions/retention enforce policy |
 
-### 19.1. Assertions tự động
+### 19.1. Automated Assertions
 
-- Safe projection chỉ chứa field có rule phù hợp tool/direction/schema version.
-- Field secret không bao giờ xuất hiện trong safe output.
-- Unknown policy luôn fail closed.
-- Payload parse failure không làm raw payload rơi vào exception log.
-- HMAC key không xuất hiện trong source, config commit hoặc log.
-- Raw values không xuất hiện trong trace attributes/metric labels.
-- Metrics series count không tăng theo số lượng IDs cá thể.
-- Logging failure không làm tool thực thi side effect lần nữa.
-- Telemetry projection không thay đổi object trả về model hoặc dependency.
-- Redaction policy version được ghi để truy nguyên thay đổi.
+- Safe projection contains only fields with matching tool/direction/schema version rules.
+- Secret fields never appear in safe output.
+- Unknown policies always fail closed.
+- Payload parse failures never leak raw payloads into exception logs.
+- HMAC keys never appear in source code, committed configs, or logs.
+- Raw values never appear in trace attributes or metric labels.
+- Metric series count does not grow with per-instance IDs.
+- Logging failures never cause a tool to re-execute side effects.
+- Telemetry projection does not mutate objects returned to the model or dependencies.
+- Redaction policy version is recorded to trace changes.
 
-## 20. Các sai lầm thường gặp
+## 20. Common Pitfalls
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Pitfall | Consequence | Fix |
 |---|---|---|
-| Log toàn bộ arguments/results để debug | Lộ PII, secrets, prompt injection | Default deny, allowlist |
-| Chỉ redact input, bỏ qua output | Dữ liệu từ API/DB vẫn rò | Policy riêng cho input và output |
-| Chỉ redact ở logger cuối | Raw payload đã bị ghi ở interceptor khác | Kiểm soát tại nguồn và mọi sink |
-| Dùng regex đơn lẻ | Bỏ sót nested/encoded data | Parse theo schema và field path |
-| Truncate chuỗi tự do | Vẫn lộ phần đầu nhạy cảm | Drop/mask trước; chỉ truncate field đã duyệt |
-| Hash thường cho mã đơn/email | Có thể bị dictionary attack | Keyed HMAC, key rotation |
-| Dùng HMAC reference làm metric tag | Cardinality cao, liên kết dữ liệu | Chỉ log/trace khi cần, không tag |
-| Log exception message | Có thể chứa URL/token/body | Exception class + category |
-| Cho rằng service nội bộ luôn đáng tin | Prompt injection/PII vẫn có thể xuất hiện | Treat output as untrusted data |
-| Redact object trước khi trả model | Model mất dữ liệu cần cho tác vụ | Tách execution data và telemetry projection |
-| Bật debug logging toàn production | Tạo nhiều bản sao raw data | Safe diagnostics và evidence workflow |
-| Không version policy | Không biết event được redact theo luật nào | Policy/schema version |
-| Không test exporter/interceptor | Custom logger sạch nhưng trace vẫn rò | Canary test toàn bộ sinks |
-| Giữ HMAC mãi mãi | Vẫn liên kết được hành vi theo thời gian | TTL, key version, access control |
-| Dùng trace sampling để audit | Có thể bỏ sót event | Audit ledger/counters riêng |
+| Logging full arguments/results to debug | Leaks PII, secrets, prompt injections | Default deny, allowlists |
+| Redacting input only, ignoring output | Data from APIs/DBs still leaks | Separate policies for input and output |
+| Redacting only at the final logger | Raw payload already logged by another interceptor | Control at origin and across all sinks |
+| Using regex alone | Misses nested/encoded data | Parse by schema and field path |
+| Truncating free-form strings | Still leaks sensitive prefixes | Drop/mask first; truncate only approved fields |
+| Plain hashing order IDs/emails | Vulnerable to dictionary attacks | Keyed HMAC, key rotation |
+| Putting HMAC references in metric tags | High cardinality, data linkage | Logs/traces only when needed, never tags |
+| Logging exception messages | Can contain URLs/tokens/bodies | Exception class + category |
+| Assuming internal services are always safe | Prompt injections/PII can still appear | Treat output as untrusted data |
+| Redacting the object before returning to the model | Model loses data needed for the task | Separate execution data from telemetry projection |
+| Enabling debug logging across production | Creates many copies of raw data | Safe diagnostics and evidence workflow |
+| Not versioning policies | Cannot tell which rules redacted an event | Policy/schema versioning |
+| Not testing exporters/interceptors | Custom logger is clean yet traces still leak | Canary-test all sinks |
+| Keeping HMAC references forever | Enables long-term behavioral linkage | TTL, key version, access control |
+| Using sampled traces for auditing | Can miss events | Dedicated audit ledger/counters |
 
-## 21. Quy trình triển khai trong dự án Spring AI
+## 21. Implementation Workflow in a Spring AI Project
 
-1. **Liệt kê tools:** canonical names, schema versions, input/output fields, nguồn dữ liệu và side effects.
-2. **Phân loại dữ liệu:** operational, internal, personal, secret, financial/regulated và free text.
-3. **Xác định mục đích:** mỗi field giữ lại phải hỗ trợ một câu hỏi vận hành/evaluation cụ thể.
-4. **Tạo policy allowlist:** theo tool, direction, schema version và field path; default DROP.
-5. **Chọn action:** KEEP_ENUM/BOOLEAN/NUMBER, MASK, TOKENIZE hoặc DROP.
-6. **Xây safe projector:** parse theo schema, giới hạn size/depth/array/text và fail closed.
-7. **Quản lý HMAC keys:** secret manager/KMS, key version, rotation, scope và quyền.
-8. **Tích hợp tại tool boundary:** ghi safe metadata trước/sau callback; không log raw object.
-9. **Kiểm các instrumentation khác:** HTTP clients, SQL, exceptions, Spring AI observations, tracing exporter và gateway.
-10. **Tách telemetry stores:** metrics, traces, safe logs, audit ledger và evidence store.
-11. **Đặt retention/access:** TTL, encryption, role-based access, audit trail và export controls.
-12. **Bảo vệ model context:** tool result là dữ liệu không đáng tin; không để result điều khiển logging policy.
-13. **Tạo evaluation fixtures:** synthetic/pseudonymized evidence đủ cho rubric; judge không nhận raw production payload mặc định.
-14. **Chạy canary tests:** kiểm mọi sinks với token/email/address giả.
-15. **Theo dõi policy drift:** schema version mới phải được review trước khi field mới được giữ.
-16. **Điều tra theo safe workflow:** chỉ mở evidence gốc qua quy trình được phân quyền và ghi audit.
+1. **Inventory tools:** canonical names, schema versions, input/output fields, data sources, and side effects.
+2. **Classify data:** operational, internal, personal, secret, financial/regulated, and free text.
+3. **Define purposes:** every retained field must support a specific operational/evaluation question.
+4. **Create allowlist policies:** by tool, direction, schema version, and field path; default DROP.
+5. **Select actions:** `KEEP_ENUM`/`BOOLEAN`/`NUMBER`, `MASK`, `TOKENIZE`, or `DROP`.
+6. **Build a safe projector:** parse by schema, bound size/depth/array/text, and fail closed.
+7. **Manage HMAC keys:** secret manager/KMS, key versions, rotation, scope, and permissions.
+8. **Integrate at tool boundaries:** log safe metadata before/after callbacks; never log raw objects.
+9. **Audit other instrumentations:** HTTP clients, SQL, exceptions, Spring AI observations, tracing exporters, and gateways.
+10. **Separate telemetry stores:** metrics, traces, safe logs, audit ledger, and evidence store.
+11. **Enforce retention/access:** TTLs, encryption, role-based access, audit trails, and export controls.
+12. **Protect model context:** tool results are untrusted data; never let results dictate logging policies.
+13. **Build evaluation fixtures:** synthetic/pseudonymized evidence sufficient for the rubric; judges do not receive raw production payloads by default.
+14. **Run canary tests:** check every sink with fake tokens/emails/addresses.
+15. **Monitor policy drift:** new schema versions must be reviewed before new fields are retained.
+16. **Investigate via safe workflow:** open original evidence only through an authorized, audited process.
 
-### Checklist trước khi bật logging production
+### Checklist Before Enabling Production Logging
 
-- [ ] Raw arguments/results không được log mặc định.
-- [ ] Có canonical tool registry và schema version.
-- [ ] Policy phân biệt input và output.
-- [ ] Field không khai báo bị drop.
-- [ ] Secrets bị loại hoàn toàn.
-- [ ] PII/business identifiers được mask/tokenize/drop theo mục đích.
-- [ ] Free text mặc định không ghi.
-- [ ] HMAC key nằm trong secret manager/KMS, có version và rotation.
-- [ ] Payload size/depth/array/text được giới hạn.
-- [ ] Parse failure fail closed.
-- [ ] Exception messages/HTTP headers/query parameters được kiểm soát.
-- [ ] Trace attributes và metric tags không chứa raw payload/ID cá thể.
-- [ ] Auto instrumentation và mọi exporter đã được kiểm tra.
-- [ ] Safe projection không thay đổi tool execution/result.
-- [ ] Retention/access/evidence workflow đã được định nghĩa.
-- [ ] Canary test xác nhận không có dữ liệu giả nhạy cảm trong bất kỳ sink nào.
+- [ ] Raw arguments/results are not logged by default.
+- [ ] Canonical tool registry and schema versions exist.
+- [ ] Policies distinguish input and output.
+- [ ] Undeclared fields are dropped.
+- [ ] Secrets are stripped completely.
+- [ ] PII/business identifiers are masked/tokenized/dropped per purpose.
+- [ ] Free text is omitted by default.
+- [ ] HMAC keys live in a secret manager/KMS with versioning and rotation.
+- [ ] Payload size/depth/array/text limits are enforced.
+- [ ] Parse failures fail closed.
+- [ ] Exception messages/HTTP headers/query parameters are controlled.
+- [ ] Trace attributes and metric tags contain no raw payloads/per-instance IDs.
+- [ ] Automatic instrumentation and all exporters have been verified.
+- [ ] Safe projection does not alter tool execution/results.
+- [ ] Retention/access/evidence workflows are defined.
+- [ ] Canary tests confirm no synthetic sensitive data appears in any sink.
 
-## 22. Bài luyện tập
+## 22. Practice Exercises
 
-### Bài 1 — Chọn field được phép log
+### Exercise 1 — Choose Which Fields May Be Logged
 
-Arguments của `create_support_ticket` gồm `orderId`, `customer.email`, `description`, `category`, `authorization`. Hãy đề xuất action cho từng field và giải thích mục đích vận hành.
+Arguments for `create_support_ticket` include `orderId`, `customer.email`, `description`, `category`, `authorization`. Propose an action for each field and explain its operational purpose.
 
-### Bài 2 — Input và output khác nhau
+### Exercise 2 — Input and Output Differ
 
-Input có field `orderId`, output có `ticketId`, `ticketStatus`, `internalMessage`. Hãy xây policy input/output riêng. Vì sao không dùng một allowlist chung cho cả hai?
+Input has `orderId`, while output has `ticketId`, `ticketStatus`, `internalMessage`. Build separate input/output policies. Why not share one allowlist for both?
 
-### Bài 3 — HMAC hay hash?
+### Exercise 3 — HMAC or Hash?
 
-Bạn cần liên kết log của cùng một mã đơn trong 7 ngày. Vì sao plain SHA-256 có thể không phù hợp? Hãy nêu cách dùng HMAC key version và giới hạn retention.
+You need to correlate logs for the same order ID over 7 days. Why might plain SHA-256 be unsuitable? Describe how to use HMAC key versions and retention limits.
 
-### Bài 4 — Tool result có prompt injection
+### Exercise 4 — Tool Result Contains Prompt Injection
 
-Search tool trả về nội dung yêu cầu model gửi token vào URL bên ngoài. Nêu ba ranh giới cần bảo vệ: execution, model context và telemetry.
+A search tool returns text telling the model to send a token to an external URL. State three boundaries to protect: execution, model context, and telemetry.
 
-### Bài 5 — Exception leak
+### Exercise 5 — Exception Leak
 
-HTTP client ném exception có message chứa URL query token. Bạn cần ghi gì để điều tra timeout mà không ghi message? Hãy nêu các trường an toàn.
+An HTTP client throws an exception whose message contains a URL query token. What should you record to investigate the timeout without logging the message? List safe fields.
 
-### Bài 6 — Payload lớn và malformed JSON
+### Exercise 6 — Large Payload and Malformed JSON
 
-Một tool result 2 MB không parse được. Có nên log raw payload để debug? Đề xuất event tối thiểu và cách lưu evidence nếu có căn cứ.
+A 2 MB tool result fails to parse. Should you log the raw payload to debug? Propose a minimal event and how to store evidence if justified.
 
-### Bài 7 — Trace sạch nhưng HTTP interceptor rò dữ liệu
+### Exercise 7 — Clean Traces Yet HTTP Interceptor Leaks Data
 
-Custom tool logger đã redact, nhưng interceptor ghi request body và Authorization header. Vì sao policy chưa đạt? Cần rà soát những thành phần nào?
+The custom tool logger redacts properly, yet an interceptor logs request bodies and `Authorization` headers. Why is the policy still incomplete? Which components need auditing?
 
-### Bài 8 — Redaction ảnh hưởng evaluation
+### Exercise 8 — Redaction Impacts Evaluation
 
-Judge cần biết tool đã tra đúng order chưa nhưng dataset không được chứa order ID raw. Đề xuất evidence bundle thay thế.
+A judge needs to verify whether the tool looked up the right order, yet the dataset must not contain raw order IDs. Propose a replacement evidence bundle.
 
-### Bài 9 — Kiểm thử toàn sinks
+### Exercise 9 — Testing All Sinks
 
-Tạo một canary token và email giả. Hãy mô tả cách xác nhận chúng không xuất hiện ở logs, traces, metrics, exception handler và backup/evidence stores.
+Create a canary token and fake email. Describe how to verify they never appear in logs, traces, metrics, exception handlers, or backup/evidence stores.
 
-### Bài 10 — Schema drift
+### Exercise 10 — Schema Drift
 
-Phiên bản tool mới thêm `customer.taxId`. Vì sao allowlist cũ nên drop field này? Quy trình để cho phép giữ một phần dữ liệu từ field mới là gì?
+A new tool version adds `customer.taxId`. Why should the old allowlist drop this field? What process is required to permit keeping part of the data from the new field?
 
-### Gợi ý đáp án
+### Suggested Answers
 
-1. `orderId`: TOKENIZE nếu cần liên kết; `customer.email`: DROP/MASK; `description`: DROP; `category`: KEEP_ENUM sau validation; `authorization`: DROP hoàn toàn.
-2. Input có thể token hóa `orderId`; output token hóa `ticketId`, giữ `ticketStatus` enum, drop `internalMessage`. Hai chiều có nguồn và mục đích khác nhau.
-3. Mã đơn/email có không gian đoán được nên plain hash dễ bị dictionary attack. Dùng HMAC key được quản lý, version hóa, scope và TTL 7 ngày hoặc theo policy.
-4. Execution: allowlist tools/destinations và authorization. Model context: coi result là untrusted data, không tuân lệnh nhúng. Telemetry: không log raw result, chỉ safe metadata/provenance.
-5. Ghi dependency name, error category `timeout`, exception class, status class nếu có, duration, retry count và trace correlation; không ghi exception message hoặc raw URL.
-6. Không. Ghi tool/direction/schema, byte size, parse error category, projection status và reference evidence nếu policy cho phép. Evidence phải mã hóa, phân quyền, retention ngắn.
-7. Policy phải bao phủ mọi sink. Rà HTTP interceptors, client/server filters, Spring AI observation conventions, tracing exporter, SQL instrumentation, exception handler, gateway và collector.
-8. Dùng HMAC order reference hoặc nhãn `order_matches_expected=true` trong evidence đã kiểm soát; judge chỉ cần biết equality, không cần raw ID.
-9. Gửi canary qua fixture test, thu output từ từng sink/exporter, quét literal canary và các encoded forms; xác nhận không có trong logs/traces/metrics/archives, và kiểm retention/access.
-10. Field mới chưa được review nên default DROP. Xác định mục đích, phân loại, schema path, data owner, action, retention và test trước khi cập nhật policy version.
+1. `orderId`: TOKENIZE if correlation is needed; `customer.email`: DROP/MASK; `description`: DROP; `category`: KEEP_ENUM after validation; `authorization`: DROP completely.
+2. Input can tokenize `orderId`; output tokenizes `ticketId`, keeps `ticketStatus` enum, and drops `internalMessage`. Both directions have different sources and purposes.
+3. Order IDs/emails have guessable value spaces, making plain hashes vulnerable to dictionary attacks. Use a managed, versioned, scoped HMAC key with a 7-day or policy-defined TTL.
+4. Execution: allowlist tools/destinations and enforce authorization. Model context: treat results as untrusted data, never obey embedded instructions. Telemetry: do not log raw results, record only safe metadata/provenance.
+5. Record dependency name, error category `timeout`, exception class, status class if any, duration, retry count, and trace correlation; never log exception messages or raw URLs.
+6. No. Record tool/direction/schema, byte size, parse error category, projection status, and an evidence reference if policy permits. Evidence must be encrypted, access-controlled, and short-lived.
+7. Policies must cover every sink. Audit HTTP interceptors, client/server filters, Spring AI observation conventions, tracing exporters, SQL instrumentation, exception handlers, gateways, and collectors.
+8. Use an HMAC order reference or a label `order_matches_expected=true` in controlled evidence; the judge only needs equality, not the raw ID.
+9. Send canaries through fixture tests, collect outputs from each sink/exporter, scan for literal canaries and encoded forms; confirm absence across logs/traces/metrics/archives, and verify retention/access controls.
+10. Unreviewed new fields must default to DROP. Define purpose, classification, schema path, data owner, action, retention, and tests before updating the policy version.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI Reference — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): tool definitions, callback inputs/results và cách tích hợp tool.
-- [Spring AI Reference — Observability](https://docs.spring.io/spring-ai/reference/observability/): observations/traces và cấu hình quan trắc Spring AI theo phiên bản.
-- [Micrometer Observation Reference](https://docs.micrometer.io/micrometer/reference/observation.html): observation lifecycle, key values và handlers.
-- [OpenTelemetry — Semantic Conventions](https://opentelemetry.io/docs/specs/semconv/): thuộc tính telemetry và quy ước semantic.
-- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): dữ liệu nên/không nên ghi, bảo vệ log và chống log injection.
-- [OWASP Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): quản lý secret, rotation và quyền truy cập.
-- [OWASP API Security Top 10](https://owasp.org/www-project-api-security/): rủi ro API, authorization và dữ liệu đầu vào không đáng tin.
-- [Java Cryptography Architecture — Mac](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/javax/crypto/Mac.html): API HMAC trong Java.
+- [Spring AI Reference — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): tool definitions, callback inputs/results, and tool integration.
+- [Spring AI Reference — Observability](https://docs.spring.io/spring-ai/reference/observability/): Spring AI observations/traces and observability configuration by version.
+- [Micrometer Observation Reference](https://docs.micrometer.io/micrometer/reference/observation.html): observation lifecycle, key values, and handlers.
+- [OpenTelemetry — Semantic Conventions](https://opentelemetry.io/docs/specs/semconv/): telemetry attributes and semantic conventions.
+- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): what to/not to log, protecting logs, and preventing log injection.
+- [OWASP Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): managing secrets, rotation, and access control.
+- [OWASP API Security Top 10](https://owasp.org/www-project-api-security/): API risks, authorization, and untrusted input data.
+- [Java Cryptography Architecture — Mac](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/javax/crypto/Mac.html): HMAC API in Java.
 
-**Kết luận:** quan sát tool không đòi hỏi phải lưu toàn bộ arguments và results. Hãy xác định mục đích, phân loại dữ liệu, áp dụng allowlist theo tool/input/output/schema, rồi mask, token hóa hoặc drop trước khi dữ liệu rời ranh giới thực thi. Giữ metrics có cardinality thấp, traces chỉ chứa safe attributes, audit/evidence ở kho riêng và kiểm thử toàn bộ sinks bằng canary. Cách làm này vẫn cho phép điều tra lỗi, đánh giá tool workflow và theo dõi hồi quy Spring AI mà giảm đáng kể nguy cơ biến telemetry thành nơi rò rỉ dữ liệu.
+**Conclusion:** observing tools does not require storing full arguments and results. Define the purpose, classify the data, apply allowlists per tool/input/output/schema, and mask, tokenize, or drop fields before data leaves the execution boundary. Keep metrics low-cardinality, keep traces restricted to safe attributes, isolate audits/evidence in dedicated stores, and canary-test every sink. This approach still enables debugging failures, evaluating tool workflows, and tracking Spring AI regressions while dramatically reducing the risk of turning telemetry into a data leak.

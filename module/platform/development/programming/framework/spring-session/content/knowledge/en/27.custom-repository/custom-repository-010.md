@@ -1,41 +1,41 @@
-# Bộ kiểm thử hợp đồng cho phiên, thời hạn, đồng thời và lỗi kho
+# Contract Test Suite for Sessions, Expiration, Concurrency, and Store Failures
 
-Khi tự triển khai Spring Session repository hoặc thay đổi backend lưu trữ, một bài kiểm thử đơn lẻ cho thao tác lưu session là chưa đủ. Repository phải giữ đúng vòng đời của session, thời hạn không hoạt động, cập nhật thuộc tính, xóa phiên, hành vi khi nhiều request chạy đồng thời và cách báo lỗi khi Redis/JDBC hoặc serializer gặp sự cố.
+When implementing a custom Spring Session repository or swapping storage backends, a single test checking that a session saves is not enough. The repository must preserve the session lifecycle, inactivity timeouts, attribute updates, session deletion, concurrent request behavior, and error reporting when Redis/JDBC or serializers fail.
 
-Bộ kiểm thử hợp đồng (contract test suite) mô tả những hành vi mà mọi implementation của ứng dụng phải tuân theo. Cùng một bộ kiểm thử có thể chạy trên repository giả lập, Redis thật trong Testcontainers và JDBC database thật. Nhờ đó, thay backend hoặc tối ưu cách lưu trữ không làm thay đổi ngầm hành vi mà ứng dụng và Spring Security đang phụ thuộc.
+A contract test suite describes the behaviors every application implementation must satisfy. The same test suite can run against a mock repository, real Redis in Testcontainers, and a real JDBC database. That way, swapping backends or optimizing storage does not silently break behaviors that the application and Spring Security depend on.
 
-## 1. Xác định hợp đồng cần kiểm thử
+## 1. Defining the Contract to Test
 
-Spring Session cung cấp các abstraction chính:
+Spring Session provides these primary abstractions:
 
-- Session: dữ liệu và metadata của một phiên, gồm ID, thời điểm tạo, thời điểm truy cập gần nhất, thời hạn không hoạt động và attributes.
-- SessionRepository<S extends Session>: tạo, tìm, lưu và xóa session.
-- FindByIndexNameSessionRepository: mở rộng khả năng tra cứu session theo index, thường là principal name.
-- Các implementation như repository Redis hoặc JDBC: hiện thực hợp đồng trên một kho dữ liệu cụ thể.
+- `Session`: data and metadata of a session, including ID, creation time, last accessed time, maximum inactive interval, and attributes.
+- `SessionRepository<S extends Session>`: creates, finds, saves, and deletes sessions.
+- `FindByIndexNameSessionRepository`: extends session lookup by index, typically principal name.
+- Implementations such as Redis or JDBC repositories: implement the contract on a concrete data store.
 
-Các thao tác cơ bản của SessionRepository:
+Basic `SessionRepository` operations:
 
-| API | Vai trò | Điều cần kiểm tra |
+| API | Role | What to Verify |
 | --- | --- | --- |
-| createSession() | Tạo đối tượng session mới | ID hợp lệ, metadata ban đầu và timeout mặc định |
-| save(session) | Lưu mới hoặc cập nhật session | Dữ liệu có thể đọc lại và được lưu theo chính sách |
-| findById(id) | Tìm session theo ID | Trả session nếu còn hợp lệ; trả null nếu không tồn tại theo hợp đồng repository |
-| deleteById(id) | Xóa session theo ID | Session không còn được tìm thấy sau khi thao tác hoàn tất |
+| createSession() | Creates a new session object | Valid ID, initial metadata, and default timeout |
+| save(session) | Saves new or updates existing session | Data is readable back and stored per policy |
+| findById(id) | Finds session by ID | Returns session if valid; returns null if missing per repository contract |
+| deleteById(id) | Deletes session by ID | Session is no longer found after operation completes |
 
-Hợp đồng ứng dụng nên xác định rõ thêm:
+The application contract should also specify:
 
-- Session hết hạn có được xem như không tồn tại ngay khi đọc hay chỉ được dọn vật lý sau đó?
-- Xóa một ID không tồn tại là thao tác idempotent hay báo lỗi?
-- Khi hai bản sao session cùng được lưu, quy tắc ghi đè hoặc phát hiện xung đột là gì?
-- Khi backend không truy cập được, repository ném lỗi nào và tầng web phản hồi ra sao?
-- Serializer hỗ trợ những kiểu attribute nào?
-- Có cần hỗ trợ tra cứu principal index, expiration event hoặc các tính năng bổ sung khác không?
+- Are expired sessions treated as nonexistent immediately on read or only physically cleaned up later?
+- Is deleting a nonexistent ID idempotent or does it raise an error?
+- When two copies of a session are saved concurrently, what is the overwrite or conflict detection rule?
+- When the backend is unreachable, which exception does the repository throw and how does the web layer respond?
+- Which attribute types does the serializer support?
+- Are principal index lookups, expiration events, or other additional capabilities required?
 
-Không phải mọi chi tiết vận hành đều được quy định giống nhau bởi mọi implementation. Hãy tách phần hợp đồng chung của SessionRepository khỏi các bảo đảm riêng mà repository tùy chỉnh của dự án cam kết.
+Not every operational detail is mandated identically across all implementations. Separate the shared `SessionRepository` contract from extra guarantees committed to by your project's custom repository.
 
-## 2. Thiết kế bộ contract test dùng lại
+## 2. Designing a Reusable Contract Test Suite
 
-Một cách tổ chức là viết abstract test suite. Mỗi implementation cung cấp factory tạo repository và cơ chế dọn dữ liệu sau test; các kiểm thử vòng đời chung được kế thừa.
+One approach is writing an abstract test suite. Each implementation supplies a repository factory and post-test cleanup mechanism; shared lifecycle tests are inherited.
 
 ~~~java
 import org.junit.jupiter.api.AfterEach;
@@ -81,29 +81,29 @@ abstract class SessionRepositoryContractTest {
 }
 ~~~
 
-Lớp kiểm thử cụ thể cho Redis hoặc JDBC chỉ cần khởi tạo đúng repository với namespace/schema riêng của test. Không dùng chung namespace với ứng dụng đang chạy hoặc test khác, vì dữ liệu còn sót lại có thể khiến test lúc pass lúc fail.
+Concrete test subclasses for Redis or JDBC simply initialize the repository using an isolated test namespace/schema. Never share a namespace with a running application or other tests, as leftover data can make tests flaky.
 
-Nếu repository cần DataSource, RedisConnectionFactory hoặc serializer, factory phải dùng cùng cấu hình mà production sử dụng ở các phần quan trọng. Không kiểm thử một serializer đơn giản rồi triển khai production bằng serializer khác mà không có test tương ứng.
+If the repository needs a `DataSource`, `RedisConnectionFactory`, or serializer, the factory must use the same configuration production uses in critical respects. Do not test with a simple serializer and then deploy production with a different serializer lacking matching tests.
 
-## 3. Kiểm thử tạo, lưu và đọc lại session
+## 3. Testing Session Creation, Saving, and Reloading
 
-Kiểm thử đầu tiên xác nhận repository có thể tạo session, lưu thuộc tính và khôi phục đúng dữ liệu. Ví dụ trong contract suite ở trên đã thực hiện vòng create, save và find.
+The first test verifies the repository can create a session, store attributes, and restore data accurately. The example in the contract suite above exercises the create, save, and find cycle.
 
-Đây là ví dụ dùng MapSession; generic type thực tế có thể khác nếu repository tùy chỉnh sử dụng session implementation riêng. Nếu createSession() trả về kiểu cụ thể khác, điều chỉnh factory và test type tương ứng.
+This example uses `MapSession`; actual generic types may differ if the custom repository uses its own session implementation. If `createSession()` returns another concrete type, adjust the factory and test types accordingly.
 
-Ngoài việc đọc lại một chuỗi đơn giản, hãy kiểm thử các kiểu attribute thực sự được ứng dụng lưu. Ví dụ: DTO có version, collection nhỏ hoặc SecurityContext nếu repository có trách nhiệm lưu context đó. Không đưa entity ORM lớn, request object hoặc object graph không ổn định vào session chỉ để làm test phong phú hơn.
+Beyond reading back a simple string, test the attribute types the application actually stores—for example, versioned DTOs, small collections, or `SecurityContext` if the repository is responsible for saving it. Do not put large ORM entities, request objects, or unstable object graphs into sessions merely to make tests look thorough.
 
-Các assertion cơ bản:
+Basic assertions:
 
-- ID sau khi lưu vẫn là ID có thể tra cứu.
-- Thuộc tính được giữ đúng tên và giá trị.
-- Kiểu dữ liệu được giải mã đúng.
-- Một session khác không bị ghi đè.
-- Một ID ngẫu nhiên chưa từng lưu trả kết quả không tồn tại.
+- The ID after saving remains queryable.
+- Attributes retain exact names and values.
+- Data types deserialize properly.
+- Other sessions are not overwritten.
+- A random ID never saved returns not-found.
 
-## 4. Kiểm thử cập nhật và xóa thuộc tính
+## 4. Testing Updating and Removing Attributes
 
-Repository không chỉ lưu session lần đầu. Nó còn phải lưu thay đổi ở request sau:
+A repository does not only save a session the first time. It must also persist changes on subsequent requests:
 
 ~~~java
 @Test
@@ -125,27 +125,27 @@ void updatesAndRemovesAttributes() {
 }
 ~~~
 
-Test thực tế nên xác nhận attribute bị xóa không xuất hiện lại sau khi repository lưu và tải lại.
+Real tests should verify that a removed attribute does not reappear after the repository saves and reloads.
 
-Nếu implementation có SaveMode chỉ lưu attribute đã thay đổi, test nên bao gồm:
+If the implementation has a `SaveMode` that only writes modified attributes, tests should include:
 
-- Thêm attribute mới.
-- Thay giá trị attribute hiện có.
-- Xóa attribute.
-- Đọc session mà không thay đổi gì.
-- Cập nhật attribute trong một object mutable rồi lưu theo cách ứng dụng cam kết.
+- Adding a new attribute.
+- Replacing an existing attribute value.
+- Removing an attribute.
+- Reading a session without making any changes.
+- Updating an attribute inside a mutable object and saving in the way the application commits to.
 
-Không giả định mọi object mutable được phát hiện thay đổi tự động. Một số chế độ lưu có thể yêu cầu gọi setAttribute() lại để repository nhận biết thuộc tính cần cập nhật.
+Do not assume mutations inside every mutable object are detected automatically. Some save modes may require calling `setAttribute()` again for the repository to recognize an attribute needs updating.
 
-## 5. Kiểm thử metadata và timeout
+## 5. Testing Metadata and Timeouts
 
-Session có metadata quan trọng ngoài attributes:
+Sessions carry critical metadata beyond attributes:
 
-- creationTime: thời điểm tạo.
-- lastAccessedTime: lần truy cập gần nhất.
-- maxInactiveInterval: thời gian không hoạt động tối đa.
+- `creationTime`: creation timestamp.
+- `lastAccessedTime`: most recent access timestamp.
+- `maxInactiveInterval`: maximum inactivity duration.
 
-Kiểm thử cần xác nhận các trường này được giữ qua vòng save/find:
+Tests must verify these fields survive the save/find round trip:
 
 ~~~java
 import java.time.Duration;
@@ -169,13 +169,13 @@ void persistsSessionMetadata() {
 }
 ~~~
 
-Đơn vị và kiểu trả về của timeout phụ thuộc phiên bản Spring Session; API hiện đại sử dụng Duration. Với phiên bản cũ hơn, hãy dùng chữ ký mà dependency của dự án cung cấp. Mục tiêu của test là xác nhận repository giữ đúng giá trị timeout, không ép mọi phiên bản dùng cùng cú pháp.
+Timeout units and return types depend on the Spring Session version; modern APIs use `Duration`. For older versions, use the signatures provided by your project's dependency. The test's goal is verifying the repository preserves the timeout value accurately, not forcing every version onto identical syntax.
 
-Không chỉ kiểm tra giá trị timeout trong object vừa tạo. Hãy đọc lại từ repository sau save để chứng minh metadata đã được lưu bền vững.
+Do not check the timeout value only on the freshly created object. Read it back from the repository after saving to prove metadata was durably persisted.
 
-## 6. Kiểm thử expiration mà không phụ thuộc thời gian chính xác
+## 6. Testing Expiration Without Depending on Exact Timing
 
-Session hết hạn khi idle timeout đã trôi qua theo semantics của repository. Một kiểm thử có thể đặt timeout ngắn rồi đợi đến khi findById() không còn trả session:
+A session expires once the idle timeout has elapsed per repository semantics. A test can set a short timeout and wait until `findById()` no longer returns the session:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -200,20 +200,20 @@ void expiredSessionIsNoLongerReturned() {
 }
 ~~~
 
-Thời hạn test phải đủ ngắn để chạy nhanh nhưng không quá sát độ trễ của scheduler, Redis expiration notification hoặc database cleanup. Dùng một giới hạn chờ rõ ràng để test không treo vô hạn.
+Test timeouts should be short enough to run fast without sitting too close to scheduler jitter, Redis expiration notifications, or database cleanup latency. Use a clear wait ceiling so tests never hang indefinitely.
 
-Phân biệt hết hạn logic với dọn vật lý:
+Distinguish logical expiration from physical cleanup:
 
-- Repository không nên trả một session đã hết hạn như một session hợp lệ nếu hợp đồng ứng dụng yêu cầu hết hạn ngay khi đọc.
-- Redis có thể xóa key theo TTL và có thể có key phụ trợ được dọn theo cơ chế riêng.
-- JDBC có thể đánh dấu/kiểm tra expiration trước khi tác vụ cleanup xóa bản ghi vật lý.
-- Sự kiện expiration có thể được phát bất đồng bộ hoặc phụ thuộc cấu hình.
+- The repository must not return an expired session as valid if the application contract requires immediate expiration on read.
+- Redis may delete keys via TTL and may clean up auxiliary keys via its own mechanism.
+- JDBC may mark/check expiration before a cleanup task physically deletes records.
+- Expiration events may fire asynchronously or depend on configuration.
 
-Vì vậy, test nên xác nhận API nhìn thấy session như thế nào sau expiration. Nếu cần kiểm tra key Redis hoặc row JDBC đã bị xóa vật lý, viết test backend-specific riêng, không trộn nó với hợp đồng chung.
+Therefore, tests should verify how the API views the session after expiration. If you need to verify Redis keys or JDBC rows were physically deleted, write dedicated backend-specific tests rather than mixing them into the shared contract.
 
-## 7. Kiểm thử cập nhật lastAccessedTime
+## 7. Testing lastAccessedTime Updates
 
-Với Spring Session, lastAccessedTime thường được cập nhật khi request sử dụng session đi qua filter. Repository contract test có thể kiểm tra khả năng lưu giá trị thời gian được đặt:
+With Spring Session, `lastAccessedTime` is typically updated when a request using the session passes through the filter. Repository contract tests can verify persisting an explicitly updated timestamp:
 
 ~~~java
 import java.time.Instant;
@@ -233,11 +233,11 @@ void savesUpdatedLastAccessedTime() {
 }
 ~~~
 
-Đây là kiểm thử repository lưu metadata. Một integration test khác nên gửi HTTP request qua SessionRepositoryFilter để xác nhận truy cập thực tế làm mới last accessed time theo cấu hình. Gọi findById() trực tiếp trong test không nhất thiết mô phỏng đầy đủ request lifecycle.
+This tests that the repository saves metadata. A separate integration test should send HTTP requests through `SessionRepositoryFilter` to confirm real accesses refresh last accessed time per configuration. Calling `findById()` directly in tests does not necessarily simulate the full request lifecycle.
 
-## 8. Kiểm thử delete và hành vi idempotent
+## 8. Testing Delete and Idempotent Behavior
 
-Sau khi xóa một session, các lần đọc tiếp theo phải không còn tìm thấy phiên đó:
+After deleting a session, subsequent reads must no longer find it:
 
 ~~~java
 @Test
@@ -252,19 +252,19 @@ void deletedSessionCannotBeFound() {
 }
 ~~~
 
-Nên xác định rõ hành vi khi xóa một ID không tồn tại. Nhiều implementation coi delete là thao tác idempotent và không làm gì nếu không có bản ghi, nhưng nếu repository tùy chỉnh có chính sách khác thì cần ghi rõ và kiểm thử theo chính sách đó.
+Explicitly define behavior when deleting a nonexistent ID. Many implementations treat delete as idempotent and do nothing when no record exists, but if a custom repository adopts a different policy, document and test it according to that policy.
 
-Kiểm tra thêm:
+Additional checks:
 
-- Xóa một session không làm ảnh hưởng session khác.
-- Xóa hai lần không làm hỏng repository nếu hợp đồng yêu cầu idempotent.
-- Xóa session đã hết hạn không tạo lại session.
-- Logout hiện tại xóa session ở backend và resolver xử lý cookie/header.
-- Xóa một session từ node A khiến node B không tải được session ở request tiếp theo.
+- Deleting one session does not affect other sessions.
+- Deleting twice does not break the repository when the contract requires idempotency.
+- Deleting an expired session does not recreate it.
+- Logout deletes the backend session and the resolver handles the cookie/header.
+- Deleting a session from Node A prevents Node B from loading it on the next request.
 
-## 9. Kiểm thử nhiều session độc lập
+## 9. Testing Multiple Independent Sessions
 
-Một lỗi phổ biến của custom repository là dùng nhầm key, ghi đè record hoặc chia sẻ mutable state giữa hai session. Tạo hai session với attributes khác nhau rồi xác nhận chúng độc lập:
+A common custom repository bug is colliding keys, overwriting records, or sharing mutable state between two sessions. Create two sessions with distinct attributes and verify they remain independent:
 
 ~~~java
 @Test
@@ -284,21 +284,21 @@ void keepsDifferentSessionsIsolated() {
 }
 ~~~
 
-Đảm bảo hai ID khác nhau và việc cập nhật một session không thay đổi session còn lại. Với repository multi-tenant hoặc multi-application, mở rộng test để xác nhận namespace/schema và principal index không trộn dữ liệu giữa các phạm vi.
+Verify the two IDs differ and updating one session does not alter the other. For multi-tenant or multi-application repositories, extend tests to confirm namespaces/schemas and principal indexes never bleed data across scopes.
 
-## 10. Kiểm thử đồng thời trên các session khác nhau
+## 10. Testing Concurrency Across Different Sessions
 
-Nhiều request thường thao tác trên nhiều session khác nhau cùng lúc. Repository phải xử lý đồng thời mà không làm dữ liệu của session A ghi đè session B.
+Many requests often operate on different sessions simultaneously. The repository must handle concurrency without letting Session A's data overwrite Session B.
 
-Một test concurrency cơ bản có thể:
+A basic concurrency test can:
 
-1. Tạo một tập session với ID riêng.
-2. Dùng ExecutorService chạy các thao tác save/find/delete song song.
-3. Dùng latch hoặc barrier để các luồng bắt đầu gần như đồng thời.
-4. Xác nhận mỗi ID chỉ đọc được dữ liệu của chính nó.
-5. Xác nhận không có exception serialization hoặc lỗi cấu trúc dữ liệu.
+1. Create a set of sessions with distinct IDs.
+2. Use an `ExecutorService` to run save/find/delete operations in parallel.
+3. Use a latch or barrier so threads start nearly simultaneously.
+4. Verify each ID reads back only its own data.
+5. Confirm no serialization exceptions or structural data corruption occur.
 
-Ví dụ phác thảo:
+Sketch example:
 
 ~~~java
 ExecutorService pool = Executors.newFixedThreadPool(8);
@@ -319,33 +319,33 @@ for (Future<?> task : tasks) {
 pool.shutdown();
 ~~~
 
-Đây là khung minh họa; cần tạo session fixture và dọn executor trong finally. Không dùng chung một mutable Session object giữa nhiều thread trừ khi implementation và API có bảo đảm thread-safety rõ ràng. Mỗi worker nên thao tác trên bản session riêng được tải từ repository.
+This is an illustrative skeleton; create session fixtures and shut down the executor in a `finally` block. Never share a single mutable `Session` object across multiple threads unless the implementation and API provide explicit thread-safety guarantees. Each worker should operate on its own session copy loaded from the repository.
 
-## 11. Kiểm thử đồng thời trên cùng một session
+## 11. Testing Concurrency on the Same Session
 
-Trường hợp khó hơn là hai request cùng tải một session, mỗi request sửa một thuộc tính rồi lưu:
+A harder scenario occurs when two requests load the same session, each modifies an attribute, and both save:
 
 ~~~text
 Request A: findById(S) -> state version 1
 Request B: findById(S) -> state version 1
 Request A: setAttribute("cart", cart-A); save
-Request B: setAttribute("locale", "vi"); save
+Request B: setAttribute("locale", "en"); save
 ~~~
 
-Nếu repository ghi đè toàn bộ bản ghi, lần save của B có thể làm mất cập nhật cart của A. Nếu repository lưu từng attribute hoặc dùng version/optimistic locking, kết quả có thể khác.
+If the repository overwrites the entire record, B's save can wipe out A's cart update. If the repository writes per-attribute or uses versioning/optimistic locking, outcomes differ.
 
-SessionRepository không tự định nghĩa một chính sách merge nghiệp vụ chung cho mọi custom repository. Do đó, hãy chọn và ghi rõ một trong các chính sách:
+`SessionRepository` does not automatically define a universal business merge policy across all custom repositories. Therefore, select and document one of these policies:
 
-- Last write wins: bản lưu cuối cùng thay thế trạng thái trước; đơn giản nhưng có thể mất cập nhật.
-- Attribute-level merge: thay đổi các attribute độc lập được hợp nhất; cần theo dõi chính xác attribute nào thay đổi.
-- Optimistic locking: mỗi bản ghi có version; lưu với version cũ bị từ chối và caller phải tải lại/xử lý conflict.
-- Serialization/locking: tuần tự hóa thao tác trên một session ID; tăng độ nhất quán nhưng có thể giảm throughput.
+- Last write wins: the final save replaces prior state; simple, though updates can be lost.
+- Attribute-level merge: changes to independent attributes are merged; requires accurately tracking which attributes changed.
+- Optimistic locking: each record carries a version; saving with a stale version is rejected and the caller reloads/handles the conflict.
+- Serialization/locking: serialize operations per session ID; raises consistency at the cost of potential throughput reduction.
 
-Không viết test yêu cầu mọi thay đổi từ mọi request phải được giữ nếu repository chưa cam kết merge hoặc locking. Test phải phản ánh chính sách được chọn và chứng minh implementation thực hiện đúng chính sách đó.
+Do not write tests requiring every change from every request to survive if the repository has not committed to merging or locking. Tests must reflect the chosen policy and prove the implementation honors that policy.
 
-## 12. Kiểm thử save/delete race
+## 12. Testing Save/Delete Races
 
-Một tình huống bảo mật quan trọng là request đang chạy trong khi người dùng logout hoặc quản trị viên thu hồi session:
+An important security scenario is an active request running while a user logs out or an administrator revokes the session:
 
 ~~~text
 Request A: findById(S)
@@ -353,148 +353,148 @@ Admin:     deleteById(S)
 Request A: save(S)
 ~~~
 
-Nếu save của A chạy sau delete, session có thể được tạo lại tùy cách repository xử lý. Không giả định deleteById() tự ngăn mọi request đã tải session từ trước ghi lại dữ liệu.
+If A's save runs after delete, the session could be recreated depending on how the repository handles it. Never assume `deleteById()` automatically prevents requests that already loaded the session from writing back data.
 
-Hãy định nghĩa kết quả mong muốn:
+Define the expected outcome:
 
-- Nếu yêu cầu delete là thu hồi mạnh, một save từ bản session cũ không được làm session sống lại.
-- Nếu repository không thể bảo đảm điều này một mình, cần version/revocation marker hoặc kiểm tra trạng thái tài khoản trước khi cho request hoàn tất.
-- Nếu chấp nhận last-write-wins, phải hiểu rằng logout không phải thao tác thu hồi nguyên tử đối với request đang chạy.
+- If deletion requires strict revocation, a save from an old session copy must not resurrect the session.
+- If the repository cannot guarantee this alone, use versions/revocation markers or check account status before letting requests finalize.
+- If last-write-wins is accepted, recognize that logout is not an atomic revocation against in-flight requests.
 
-Viết test race có latch để điều khiển thứ tự save/delete và xác nhận hành vi. Không dựa vào test ngẫu nhiên chạy nhiều lần; nó có thể không tái hiện được đúng interleaving gây lỗi.
+Write latch-controlled race tests to force exact save/delete interleavings and verify behavior. Do not rely on randomized multi-run tests; they may never reproduce the exact failing interleaving.
 
-## 13. Kiểm thử lỗi backend: phân biệt không tồn tại và không truy cập được
+## 13. Testing Backend Failures: Distinguishing Missing from Unreachable
 
-Một repository cần phân biệt hai tình huống:
+A repository must distinguish two scenarios:
 
-- Session ID không tồn tại hoặc đã hết hạn: trả kết quả không tìm thấy theo hợp đồng, thường là null.
-- Redis/database không truy cập được hoặc query timeout: phát sinh lỗi lưu trữ để ứng dụng có thể xử lý như lỗi hạ tầng.
+- Session ID does not exist or has expired: return not-found per contract, typically `null`.
+- Redis/database unreachable or query timed out: throw a storage error so the application can handle it as an infrastructure failure.
 
-Không chuyển lỗi kết nối thành null. Nếu Redis đang down mà findById() giả vờ session không tồn tại, ứng dụng có thể làm người dùng bị logout hàng loạt và che giấu sự cố backend. Tệ hơn, nếu hệ thống tạo session mới hoặc cho phép truy cập theo fallback không an toàn, có thể gây sai lệch bảo mật.
+Never convert connection errors into `null`. If Redis is down and `findById()` pretends sessions do not exist, the application may log users out en masse while masking the backend outage. Worse, creating new sessions or falling back unsafely can cause security defects.
 
-Các kiểm thử lỗi nên bao gồm:
+Failure tests should cover:
 
-- Backend unavailable khi findById().
-- Backend unavailable khi save().
-- Backend unavailable khi deleteById().
-- Timeout khi đọc hoặc ghi.
-- Pool JDBC hết connection.
-- Redis authentication/TLS failure.
-- Transaction rollback hoặc deadlock.
-- Serialization/deserialization failure.
+- Backend unavailable during `findById()`.
+- Backend unavailable during `save()`.
+- Backend unavailable during `deleteById()`.
+- Read or write timeouts.
+- Exhausted JDBC connection pool.
+- Redis authentication/TLS failures.
+- Transaction rollbacks or deadlocks.
+- Serialization/deserialization failures.
 
-Với API đồng bộ SessionRepository, lỗi thường được ném dưới dạng runtime exception từ tầng data access/client. Không bắt mọi exception rồi trả về session rỗng. Nếu ứng dụng có lớp exception riêng, giữ nguyên cause để quan sát và phân loại.
+With the synchronous `SessionRepository` API, errors are usually thrown as runtime exceptions from the data access/client layer. Never catch all exceptions and return an empty session. If the application defines its own exception hierarchy, preserve the underlying cause for observability and classification.
 
-## 14. Kiểm thử serialization và dữ liệu không hợp lệ
+## 14. Testing Serialization and Invalid Data
 
-Redis/JDBC repository thường phải serialize session attributes. Một serializer contract nên xác định:
+Redis/JDBC repositories typically must serialize session attributes. A serializer contract should specify:
 
-- Kiểu dữ liệu được hỗ trợ.
-- Dữ liệu có thể đọc lại sau khi restart ứng dụng.
-- Dữ liệu do phiên bản trước ghi có thể được phiên bản mới đọc trong rolling deployment.
-- Attribute không hợp lệ hoặc không tương thích tạo lỗi có thể chẩn đoán.
-- Lỗi serialize không để lại bản ghi session nửa vời hoặc index sai.
+- Supported data types.
+- Data remains readable after application restarts.
+- Data written by the previous version can be read by the new version during rolling deployments.
+- Unsupported or incompatible attributes produce diagnosable errors.
+- Serialization failures never leave half-written session records or corrupt indexes.
 
-Test nên dùng DTO nhỏ, version rõ ràng và các kiểu ứng dụng thực sự cần. Nếu serializer chỉ hỗ trợ Serializable, test nên xác nhận các class cần lưu đáp ứng yêu cầu. Không dùng Java native serialization cho dữ liệu không tin cậy mà không đánh giá rủi ro deserialization.
+Tests should use small DTOs, explicit versions, and types the application genuinely needs. If the serializer only supports `Serializable`, tests should confirm stored classes satisfy that requirement. Do not use native Java serialization for untrusted data without evaluating deserialization risks.
 
-Một test negative có thể cố ý lưu kiểu không được serializer hỗ trợ. Kết quả mong muốn là lỗi được phát hiện, không báo save thành công trong khi dữ liệu không thể đọc lại. Cũng cần kiểm tra trạng thái record trước đó có còn nhất quán sau lỗi hay không.
+A negative test can intentionally store an unsupported type. The expected result is that the error is caught, not silently reported as a successful save while data becomes unreadable. Also verify whether prior record state remains consistent after the error.
 
-## 15. Kiểm thử transaction và tính nhất quán JDBC
+## 15. Testing Transactions and JDBC Consistency
 
-Với JDBC repository, test cần bao gồm:
+For JDBC repositories, tests must cover:
 
-- Lưu session và attributes trong transaction theo cơ chế implementation.
-- Rollback khi một phần thao tác ghi thất bại.
-- Không để metadata session và attribute rows lệch nhau.
-- Xóa session dọn dữ liệu liên quan theo schema.
-- Cleanup job không xóa session còn hiệu lực.
-- Index và query hoạt động ở quy mô dữ liệu dự kiến.
-- Connection pool timeout được báo thành lỗi thay vì giả vờ session không tồn tại.
+- Saving the session and attributes inside a transaction per implementation mechanics.
+- Rollback when part of a write fails.
+- Preventing session metadata and attribute rows from diverging.
+- Deleting a session cleans up related data per schema.
+- Cleanup jobs never delete still-valid sessions.
+- Indexes and queries perform at expected data scale.
+- Connection pool timeouts surface as errors rather than pretending sessions do not exist.
 
-Nếu repository dùng transaction manager của Spring, xác nhận transaction boundary trong request có đúng như mong muốn. Không giả định transaction nghiệp vụ của controller tự động bao trùm mọi thao tác session filter; thứ tự filter và transaction có thể khác.
+If the repository uses Spring's transaction manager, verify transaction boundaries during requests behave as intended. Do not assume a controller's business transaction automatically spans every session filter operation; filter ordering and transaction boundaries can differ.
 
-Với Redis, transaction semantics và atomicity khác JDBC. Nếu custom repository dùng nhiều command để ghi session, hãy xác định trạng thái có thể quan sát giữa các command và cách xử lý khi command giữa chừng thất bại.
+For Redis, transaction semantics and atomicity differ from JDBC. If a custom repository issues multiple commands to write a session, document intermediate observable states and how mid-flight command failures are handled.
 
-## 16. Kiểm thử expiration event và cleanup
+## 16. Testing Expiration Events and Cleanup
 
-Nếu repository có phát SessionExpiredEvent hoặc SessionDeletedEvent, kiểm thử:
+If the repository emits `SessionExpiredEvent` or `SessionDeletedEvent`, test:
 
-- Sự kiện tương ứng được phát trong đúng tình huống.
-- Listener nhận được dữ liệu cần thiết mà không lộ credential.
-- Xử lý listener idempotent vì event có thể được retry hoặc lặp trong một số kiến trúc.
-- Cleanup phụ trợ không xóa nhầm session khác.
-- Listener lỗi không làm trạng thái session chính bị hiểu sai.
+- Corresponding events fire in the right situations.
+- Listeners receive needed data without exposing credentials.
+- Listener handling is idempotent because events can be retried or duplicated in some architectures.
+- Auxiliary cleanup never accidentally deletes another session.
+- Listener failures do not corrupt interpretation of primary session state.
 
-Expiration event có thể phụ thuộc Redis keyspace notifications, scheduler, JDBC cleanup job hoặc cơ chế riêng của implementation. Không giả định mọi backend phát event cùng thời điểm hoặc cùng cách. Hợp đồng chung nên kiểm tra session không còn hợp lệ; test event nên là backend-specific.
+Expiration events may depend on Redis keyspace notifications, schedulers, JDBC cleanup jobs, or implementation-specific mechanisms. Do not assume every backend emits events at the exact same time or in the same way. The shared contract should verify the session is no longer valid; event tests should be backend-specific.
 
-## 17. Kiểm thử qua SessionRepositoryFilter và HTTP
+## 17. Testing Through SessionRepositoryFilter and HTTP
 
-Repository contract test xác nhận API lưu trữ. Nhưng ứng dụng thực tế còn phụ thuộc filter, cookie/header resolver và Spring Security. Cần một lớp integration test gửi HTTP request:
+Repository contract tests verify the storage API. However, real applications also rely on filters, cookie/header resolvers, and Spring Security. Add an integration test layer sending HTTP requests:
 
-1. Gửi request tạo session hoặc đăng nhập.
-2. Lấy cookie/header session ID từ response.
-3. Gửi request tiếp theo với cùng định danh.
-4. Xác nhận controller đọc được attribute/principal.
-5. Gửi logout và xác nhận repository không còn session.
-6. Gửi lại cookie/header cũ và xác nhận request được bảo vệ bị từ chối.
-7. Nếu có nhiều instance, gửi request kế tiếp đến instance khác.
+1. Send a request that creates a session or logs in.
+2. Extract the session ID cookie/header from the response.
+3. Send a follow-up request carrying the same identifier.
+4. Verify the controller reads the attribute/principal.
+5. Send logout and confirm the repository no longer holds the session.
+6. Resend the old cookie/header and confirm protected requests are rejected.
+7. With multiple instances, send the next request to a different instance.
 
-Dùng MockMvc hoặc WebTestClient tùy stack Servlet/WebFlux, nhưng kiểm thử repository và filter cần có wiring thật tương ứng. Một test gọi repository trực tiếp không chứng minh cookie được phát hoặc xóa đúng.
+Use `MockMvc` or `WebTestClient` depending on Servlet/WebFlux, ensuring repository and filter wiring matches production. Tests calling the repository directly do not prove cookies are issued or cleared correctly.
 
-## 18. Chạy cùng contract suite trên nhiều backend
+## 18. Running the Same Contract Suite Across Multiple Backends
 
-Một cấu trúc test có thể dùng lớp trừu tượng và các lớp con:
+A test hierarchy can use an abstract base class and concrete subclasses:
 
 ~~~java
 class JdbcSessionRepositoryContractTest
         extends SessionRepositoryContractTest {
-    // createRepository() trả repository JDBC dùng database test riêng.
-    // clearRepositoryData() dọn bảng/session namespace của test.
+    // createRepository() returns a JDBC repository using a dedicated test database.
+    // clearRepositoryData() cleans only the test's tables/session namespace.
 }
 
 class RedisSessionRepositoryContractTest
         extends SessionRepositoryContractTest {
-    // createRepository() trả repository Redis dùng namespace test riêng.
-    // clearRepositoryData() chỉ xóa key thuộc namespace của test.
+    // createRepository() returns a Redis repository using a dedicated test namespace.
+    // clearRepositoryData() deletes only keys belonging to the test namespace.
 }
 ~~~
 
-Không để contract suite xóa toàn bộ Redis database hoặc toàn bộ bảng production. Mỗi test run cần namespace/schema riêng và cleanup có giới hạn. Khi chạy song song trên CI, mỗi worker phải có dữ liệu cô lập.
+Never let the contract suite wipe an entire Redis database or production tables. Each test run needs its own namespace/schema and bounded cleanup. When running in parallel on CI, each worker must have isolated data.
 
-Nếu backend có semantics riêng, giữ contract chung ở phần bắt buộc và bổ sung test riêng cho:
+If backends have distinct semantics, keep the shared contract focused on mandatory invariants and add dedicated tests for:
 
-- Redis TTL, keyspace notifications, failover và serialization.
-- JDBC schema, transaction, cleanup query, index và connection pool.
-- Custom repository versioning, lock hoặc merge policy.
+- Redis TTL, keyspace notifications, failover, and serialization.
+- JDBC schema, transactions, cleanup queries, indexes, and connection pools.
+- Custom repository versioning, locking, or merge policies.
 
-## 19. Ma trận kiểm thử tối thiểu
+## 19. Minimum Test Matrix
 
-| Nhóm | Ca kiểm thử bắt buộc |
+| Category | Mandatory Test Cases |
 | --- | --- |
 | Lifecycle | Create, save, find, update, remove attribute, delete |
-| Identity | ID duy nhất, session độc lập, lookup ID không tồn tại |
+| Identity | Unique IDs, isolated sessions, lookup of nonexistent ID |
 | Metadata | Creation time, last accessed time, max inactive interval |
-| Expiration | Hết hạn logic, TTL/backend cleanup, timeout thay đổi |
-| Concurrency | Nhiều session, nhiều writer cùng session, save/delete race |
+| Expiration | Logical expiration, TTL/backend cleanup, timeout changes |
+| Concurrency | Multiple sessions, multiple writers on same session, save/delete races |
 | Storage errors | Connection failure, timeout, pool exhaustion, transaction/command failure |
 | Serialization | Round-trip, compatibility, unsupported type, corrupt payload |
-| Security | Logout, stale ID, principal/tenant isolation, không fail-open |
-| Integration | Filter, cookie/header resolver, Spring Security, nhiều instance |
-| Operations | Restart, failover, cleanup, metrics và log redaction |
+| Security | Logout, stale ID, principal/tenant isolation, no fail-open |
+| Integration | Filter, cookie/header resolver, Spring Security, multiple instances |
+| Operations | Restart, failover, cleanup, metrics, and log redaction |
 
-## 20. Nguyên tắc triển khai bộ kiểm thử hợp đồng
+## 20. Guidelines for Implementing a Contract Test Suite
 
-- Dùng một contract suite chung cho mọi implementation của repository.
-- Kiểm tra create/save/find/delete và round-trip attributes.
-- Kiểm tra metadata, idle timeout và expiration với thời gian chờ có giới hạn.
-- Tách kiểm thử hết hạn logic khỏi kiểm thử dọn vật lý key/row.
-- Định nghĩa rõ concurrency policy; không mặc định SessionRepository cung cấp merge hoặc optimistic locking.
-- Kiểm tra save/delete race nếu logout phải thu hồi mạnh.
-- Phân biệt session không tồn tại với backend unavailable.
-- Không nuốt lỗi Redis/JDBC hoặc biến lỗi kho thành kết quả không tìm thấy.
-- Kiểm tra serializer và transaction/atomicity theo backend.
-- Chạy test với Redis/JDBC thật trong môi trường cô lập.
-- Bổ sung integration test qua filter, resolver và Spring Security.
-- Dùng dữ liệu test nhỏ, ổn định, không chứa credential production.
+- Use one shared contract suite across every repository implementation.
+- Test create/save/find/delete and attribute round trips.
+- Test metadata, idle timeouts, and expiration with bounded wait times.
+- Separate logical expiration tests from physical key/row cleanup tests.
+- Explicitly define concurrency policies; never assume `SessionRepository` provides merging or optimistic locking by default.
+- Test save/delete races if logout must strictly revoke sessions.
+- Distinguish missing sessions from backend unavailability.
+- Never swallow Redis/JDBC errors or turn store failures into not-found results.
+- Test serializers and transactions/atomicity per backend.
+- Run tests against real Redis/JDBC in isolated environments.
+- Add integration tests through the filter, resolver, and Spring Security.
+- Use small, deterministic test fixtures free of production credentials.
 
-Bộ kiểm thử hợp đồng giúp custom SessionRepository duy trì cùng hành vi qua các thay đổi backend và phiên bản. Các test lifecycle xác nhận session được lưu và khôi phục đúng; test expiration xác nhận timeout; test concurrency xác định chính sách cập nhật; test failure bảo đảm sự cố kho được báo rõ ràng. Khi kết hợp contract suite chung với test riêng cho Redis/JDBC và integration test qua HTTP filter, ứng dụng có thể thay đổi implementation mà vẫn kiểm soát được tính đúng đắn của session trong vận hành nhiều instance.
+A contract test suite helps a custom `SessionRepository` maintain identical behavior across backend changes and version upgrades. Lifecycle tests verify sessions are saved and restored properly; expiration tests verify timeouts; concurrency tests pin down update policies; failure tests ensure store outages are reported clearly. Combining a shared contract suite with backend-specific Redis/JDBC tests and HTTP filter integration tests lets the application change implementations while keeping session correctness under control in multi-instance operations.

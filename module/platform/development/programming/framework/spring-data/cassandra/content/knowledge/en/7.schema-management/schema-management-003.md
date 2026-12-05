@@ -1,21 +1,21 @@
-# SchemaAction.NONE, CREATE và CREATE_IF_NOT_EXISTS
+# SchemaAction.NONE, CREATE, and CREATE_IF_NOT_EXISTS
 
-Khi xây dựng ứng dụng bằng **Spring Data Cassandra**, ta định nghĩa entity, partition key, clustering key và các cột bằng Java annotation. Nhưng ai sẽ thực sự tạo bảng trong **Apache Cassandra**? Bảng đã có sẵn khi ứng dụng kết nối hay framework được phép phát lệnh DDL trong lúc khởi động?
+When building an application with **Spring Data Cassandra**, we define entities, partition keys, clustering keys, and columns using Java annotations. But who actually creates the tables in **Apache Cassandra**? Are the tables already in place when the application connects, or is the framework allowed to issue DDL statements at startup?
 
-Đó là vai trò của **`SchemaAction`** trong quản lý lược đồ (*schema management*). Ba lựa chọn nền tảng là **`NONE`**, **`CREATE`** và **`CREATE_IF_NOT_EXISTS`**. Chúng quyết định việc Spring Data Cassandra có chủ động thực hiện các thao tác tạo schema từ metadata mapping hay không; chúng không thay thế thiết kế bảng theo truy vấn, chiến lược migration hoặc kiểm tra khả năng phục vụ của cluster.
+That is the role of **`SchemaAction`** in *schema management*. The three foundational options are **`NONE`**, **`CREATE`**, and **`CREATE_IF_NOT_EXISTS`**. They determine whether Spring Data Cassandra proactively executes schema creation operations from mapping metadata; they do not replace query-driven table design, migration strategies, or cluster readiness checks.
 
-Bài này thuộc chương **Quản lý lược đồ**. Mục tiêu là chọn đúng chế độ theo vòng đời ứng dụng, hiểu kết quả khi bảng đã tồn tại, cấu hình với Spring Boot và biết cách kiểm tra schema trước khi repository, `CassandraTemplate` hoặc CQL chạy trên dữ liệu phân tán.
+This lesson belongs to the **Schema Management** chapter. The goal is to choose the right mode for each application lifecycle stage, understand what happens when a table already exists, configure it in Spring Boot, and know how to verify the schema before repositories, `CassandraTemplate`, or CQL run on distributed data.
 
-## 1. Bối cảnh: schema trong Cassandra là gì?
+## 1. Context: What Is a Schema in Cassandra?
 
-Schema Cassandra xác định cấu trúc dữ liệu mà cluster sẽ nhận và truy vấn, gồm:
+A Cassandra schema defines the data structures that the cluster will accept and query, including:
 
-- **Keyspace**: phạm vi chứa bảng và thiết lập replication strategy, replication factor theo datacenter.
-- **Table**: tập cột, kiểu CQL, **partition key** và **clustering columns/order**.
-- **User-defined type (UDT)** hoặc các đối tượng schema khác nếu ứng dụng sử dụng và phiên bản hỗ trợ.
-- **Index** khi cần đường truy cập thích hợp, với khả năng và giới hạn tùy loại index/phiên bản Cassandra.
+- **Keyspace**: the scope containing tables and configuring the replication strategy and replication factor per datacenter.
+- **Table**: the set of columns, CQL types, **partition key**, and **clustering columns/order**.
+- **User-defined type (UDT)** or other schema objects if the application uses them and the version supports them.
+- **Index** when an appropriate access path is needed, with capabilities and limitations depending on the index type and Cassandra version.
 
-Ví dụ một bảng đọc danh sách đơn hàng:
+Example of a table for reading a list of orders:
 
 ```sql
 CREATE TABLE orders_ks.orders_by_customer_month (
@@ -37,49 +37,49 @@ CREATE TABLE orders_ks.orders_by_customer_month (
 );
 ```
 
-Trong schema này, `(tenant_id, customer_id, bucket_month)` là **composite partition key**. Hai cột `created_at` và `order_id` là clustering columns, giúp trả kết quả theo thứ tự trong một partition.
+In this schema, `(tenant_id, customer_id, bucket_month)` is the **composite partition key**. The two columns `created_at` and `order_id` are clustering columns, enabling results to be returned in order within a partition.
 
-Từ phía Spring Data Cassandra, ứng dụng có thể có entity tương ứng. Metadata Java mô tả cách ánh xạ dữ liệu và có thể được dùng để **sinh DDL nếu cấu hình SchemaAction cho phép**. Nhưng metadata không tự biến một schema đã triển khai thành schema mới mỗi lần code thay đổi.
+On the Spring Data Cassandra side, the application may have a corresponding entity. Java metadata describes how data is mapped and can be used to **generate DDL if the `SchemaAction` configuration allows it**. However, metadata does not automatically transform an already-deployed schema into a new one every time code changes.
 
-> **Nguyên tắc cốt lõi:** `SchemaAction` kiểm soát **hành vi tạo schema ở thời điểm khởi tạo**. Nó không phải công cụ migration đầy đủ, không thiết kế partition key thay ứng dụng và không kiểm chứng toàn bộ dữ liệu hoặc replica đã sẵn sàng.
+> **Core principle:** `SchemaAction` controls **schema creation behavior at initialization time**. It is not a full migration tool, does not design partition keys for the application, and does not verify that all data or replicas are ready.
 
-## 2. Ba lựa chọn SchemaAction khác nhau thế nào?
+## 2. How Do the Three SchemaAction Options Differ?
 
-Trong Spring Data Cassandra, `SchemaAction` là enum điều khiển cách framework xử lý phần schema của các entity được quản lý khi khởi tạo.
+In Spring Data Cassandra, `SchemaAction` is an enum that controls how the framework handles the schema portion of managed entities during initialization.
 
-| Chế độ | Ý nghĩa thực tế | Khi bảng chưa có | Khi bảng đã có |
+| Mode | Practical Meaning | When the Table Does Not Exist | When the Table Already Exists |
 | --- | --- | --- | --- |
-| **`NONE`** | Không chủ động tạo schema từ entity mapping tại startup | Ứng dụng không tạo bảng; truy vấn cần bảng có thể thất bại nếu chưa triển khai schema | Giữ nguyên bảng |
-| **`CREATE`** | Yêu cầu tạo các đối tượng schema từ metadata mapped entities | Cố gắng tạo đối tượng cần thiết | Cố gắng thực hiện DDL tạo dù đối tượng đã có; thường gây lỗi “already exists” đối với bảng trùng tên |
-| **`CREATE_IF_NOT_EXISTS`** | Tạo đối tượng nếu chúng chưa tồn tại, theo khả năng tạo schema của framework | Cố gắng tạo | Câu lệnh tạo có điều kiện bỏ qua đối tượng đã tồn tại; **không tự đối chiếu và sửa cấu trúc cũ** |
+| **`NONE`** | Do not proactively create schema from entity mappings at startup | The application does not create the table; queries needing it may fail if schema is not deployed | Leaves the table untouched |
+| **`CREATE`** | Request creation of schema objects from mapped entity metadata | Attempts to create the required objects | Attempts to run creation DDL even though the object exists; usually causes an "already exists" error for colliding table names |
+| **`CREATE_IF_NOT_EXISTS`** | Create objects if they do not exist, within the framework's schema creation capabilities | Attempts to create | Conditional creation statement skips existing objects; **does not diff and fix the old structure** |
 
-Điều kiện “có/không có” ở đây nói về **đối tượng schema được tạo**, không phải dữ liệu trong bảng. Các thao tác cụ thể framework sinh ra phụ thuộc phiên bản Spring Data Cassandra, loại object, entity discovery và cấu hình session. Vì vậy khi đánh giá một ứng dụng thực tế, cần kiểm tra **DDL được phát ra** hoặc schema sau khởi tạo trên phiên bản đang chạy.
+The "exists / does not exist" condition here refers to **the schema objects being created**, not the data inside the tables. The exact operations generated by the framework depend on the Spring Data Cassandra version, object types, entity discovery, and session configuration. Therefore, when evaluating a real application, inspect the **emitted DDL** or the post-startup schema on the running version.
 
-### `NONE`: quyền quản lý schema ở bên ngoài ứng dụng
+### `NONE`: Schema Management Outside the Application
 
-Với `NONE`, startup không tạo bảng từ mapping. Đây thường là lựa chọn cho production nơi DDL được thực hiện bằng migration hoặc quy trình triển khai riêng.
+With `NONE`, startup does not create tables from mappings. This is typically the choice for production, where DDL is executed via migrations or a separate deployment pipeline.
 
-Ví dụ: đã có bảng `orders_ks.orders_by_customer_month`; ứng dụng chỉ kết nối, đọc và ghi theo schema có sẵn.
+Example: the `orders_ks.orders_by_customer_month` table already exists; the application only connects, reads, and writes against the existing schema.
 
-**Ưu điểm:**
+**Advantages:**
 
-- Không để mỗi instance ứng dụng tự động thay đổi cấu trúc schema lúc nhận traffic.
-- Phân tách triển khai database với triển khai service.
-- Phù hợp môi trường nhiều pod và quy trình kiểm soát thay đổi.
+- Prevents individual application instances from automatically altering schema structure while receiving traffic.
+- Decouples database deployment from service deployment.
+- Fits multi-pod environments and controlled change-management workflows.
 
-**Cần lưu ý:** `NONE` không tự xác minh schema đúng. Một ứng dụng có thể tạo session thành công nhưng truy vấn repository bị lỗi vì thiếu bảng, sai kiểu dữ liệu hoặc khóa không tương thích. Vì vậy phải chạy migration và kiểm tra schema/truy vấn trước khi đánh dấu ứng dụng sẵn sàng.
+**Note:** `NONE` does not automatically verify that the schema is valid. An application can establish a session successfully yet fail on repository queries due to a missing table, mismatched data types, or incompatible keys. Therefore, run migrations and verify schemas/queries before marking the application ready.
 
-### `CREATE`: tạo schema không dùng điều kiện tồn tại
+### `CREATE`: Creating Schema Without an Existence Condition
 
-Với `CREATE`, framework chủ động tạo schema theo mapping. Chế độ này phù hợp nhất với ngữ cảnh thí nghiệm kiểm soát được, nơi ta biết các đối tượng cần tạo **chưa tồn tại**.
+With `CREATE`, the framework proactively creates schema from mappings. This mode fits controlled lab scenarios best, where you know the target objects **do not yet exist**.
 
-Nếu bảng đã tồn tại, DDL tạo bảng thông thường không có `IF NOT EXISTS` sẽ bị Cassandra từ chối. Quá trình khởi tạo có thể thất bại; nếu đã tạo thành công vài đối tượng trước khi gặp lỗi, việc thực thi schema không tự nhiên trở thành một giao dịch nguyên tử.
+If a table already exists, regular table creation DDL without `IF NOT EXISTS` is rejected by Cassandra. Initialization may fail; if several objects were already created before encountering an error, schema execution does not automatically behave as an atomic transaction.
 
-**Đặc điểm quan trọng:** `CREATE` **không tương đương “xóa bảng rồi tạo lại”**. Không được suy rằng chế độ này tự dọn dữ liệu cũ hoặc luôn dựng database sạch. Việc xóa/tạo lại thuộc các cơ chế khác và phải được xử lý với quy trình riêng.
+**Important characteristic:** `CREATE` **does not mean "drop table and recreate"**. Do not assume this mode cleans up old data or always sets up a fresh database. Dropping/recreating belongs to other mechanisms and must be handled through separate procedures.
 
-### `CREATE_IF_NOT_EXISTS`: tạo nếu chưa có, không migration bảng đã có
+### `CREATE_IF_NOT_EXISTS`: Create If Absent, Do Not Migrate Existing Tables
 
-Với `CREATE_IF_NOT_EXISTS`, framework sinh DDL có ý nghĩa tương đương:
+With `CREATE_IF_NOT_EXISTS`, the framework generates DDL semantically equivalent to:
 
 ```sql
 CREATE TABLE IF NOT EXISTS orders_ks.orders_by_customer_month (
@@ -98,30 +98,30 @@ CREATE TABLE IF NOT EXISTS orders_ks.orders_by_customer_month (
 ) WITH CLUSTERING ORDER BY (created_at DESC, order_id DESC);
 ```
 
-Đây là **minh họa khái niệm**; DDL thực tế phải được kiểm tra theo phiên bản Spring Data Cassandra và entity. Khi bảng chưa tồn tại, nó được tạo. Khi bảng cùng tên đã tồn tại, lệnh tạo có điều kiện thường không báo lỗi trùng tên.
+This is a **conceptual illustration**; actual DDL must be verified against your Spring Data Cassandra version and entity. When the table does not exist, it is created. When a table with the same name already exists, the conditional creation statement usually does not raise a duplicate-name error.
 
-Nhưng giả sử code mới thêm `delivery_note` còn bảng cũ chưa có cột này:
+However, suppose new code adds `delivery_note` while the old table lacks this column:
 
-- `CREATE_IF_NOT_EXISTS` thấy bảng đã tồn tại và **không tự chạy `ALTER TABLE ADD delivery_note`**.
-- Entity mới có thể ánh xạ tới cột chưa có.
-- Query dùng cột mới có thể bị Cassandra từ chối khi chạy.
+- `CREATE_IF_NOT_EXISTS` sees that the table already exists and **does not automatically run `ALTER TABLE ADD delivery_note`**.
+- The new entity may map to a non-existent column.
+- Queries referencing the new column may be rejected by Cassandra at runtime.
 
-Chế độ này hỗ trợ **bootstrap schema đơn giản**, không phải đồng bộ cấu trúc hay công cụ migration.
+This mode supports **simple schema bootstrapping**, not structural synchronization or a migration tool.
 
-## 3. Sơ đồ quyết định khi ứng dụng bắt đầu
+## 3. Decision Flow When the Application Starts
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng khởi tạo Cassandra mapping context"]
+    A["Application initializes Cassandra mapping context"]
     B{"schema-action"}
     N["NONE"]
     C["CREATE"]
     I["CREATE_IF_NOT_EXISTS"]
-    N1["Không tạo schema từ mapped entities"]
-    C1["Phát DDL tạo theo mapping"]
-    I1["Phát DDL tạo có điều kiện tồn tại"]
-    D["Ứng dụng tiếp tục khởi tạo khi không có lỗi"]
-    E["Kiểm tra schema, quyền và truy vấn nghiệp vụ"]
+    N1["Do not create schema from mapped entities"]
+    C1["Issue DDL creation from mapping"]
+    I1["Issue conditional DDL creation"]
+    D["Application continues startup when no errors occur"]
+    E["Verify schema, permissions, and business queries"]
     A --> B
     B --> N
     B --> C
@@ -135,21 +135,21 @@ flowchart TD
     D --> E
 ```
 
-Lưu ý các nhánh tạo schema **có thể lỗi** do bảng đã có, tên keyspace sai, thiếu quyền DDL, lỗi kết nối hoặc schema agreement chưa đạt theo môi trường. Sơ đồ đơn giản hóa đường thành công, không bảo đảm tất cả thao tác DDL đều hoàn thành trong mọi tình huống.
+Note that schema creation branches **can fail** due to an existing table, wrong keyspace name, missing DDL privileges, connection failure, or unreached schema agreement in the environment. The diagram simplifies the happy path and does not guarantee all DDL operations succeed in every situation.
 
-Ba lựa chọn trả lời câu hỏi *“framework có thử tạo schema không?”*. Chúng **không** trả lời các câu hỏi:
+The three options answer the question *"does the framework attempt to create the schema?"* They do **not** answer these questions:
 
-1. Schema có phù hợp toàn bộ mẫu đọc của sản phẩm không?
-2. Partition key và clustering columns có tối ưu cho truy vấn không?
-3. RF, CL và datacenter có đủ khả năng phục vụ dữ liệu không?
-4. Schema cũ có cần chuyển đổi và backfill dữ liệu không?
-5. Mọi node đã nhận metadata schema mới chưa?
+1. Does the schema suit all read patterns of the product?
+2. Are the partition key and clustering columns optimal for queries?
+3. Are RF, CL, and datacenters sufficient to serve the data?
+4. Does the old schema require data transformation and backfill?
+5. Have all nodes received the new schema metadata?
 
-Những vấn đề đó cần các bước thiết kế, migration và vận hành riêng.
+Those concerns require dedicated design, migration, and operational steps.
 
-## 4. Cấu hình SchemaAction trong Spring Boot
+## 4. Configuring SchemaAction in Spring Boot
 
-Với **Spring Boot 3.x**, cách cấu hình thường gặp là property `spring.cassandra.schema-action`:
+With **Spring Boot 3.x**, the common configuration approach is the `spring.cassandra.schema-action` property:
 
 ```yaml
 spring:
@@ -163,13 +163,13 @@ spring:
     schema-action: NONE
 ```
 
-Các hostname và `dc_hcm` chỉ là ví dụ; local datacenter phải khớp tên DC thực của Cassandra. Với phiên bản Spring Boot cũ, namespace property có thể khác, chẳng hạn các cấu hình dưới `spring.data.cassandra.*`. **Hãy kiểm tra tài liệu configuration properties của chính phiên bản dự án** trước khi áp dụng, vì property không nhận có thể làm ứng dụng khởi chạy với giá trị mặc định ngoài dự kiến.
+These hostnames and `dc_hcm` are only examples; `local-datacenter` must match the actual Cassandra DC name. In older Spring Boot versions, the property namespace may differ, such as settings under `spring.data.cassandra.*`. **Check the configuration properties documentation for your project's exact version** before applying, because an unrecognized property can cause the application to start with an unexpected default value.
 
-Trong nhiều cấu hình Spring Boot hiện đại, mặc định là **`NONE`**. Tuy nhiên, đừng dựa vào trí nhớ về mặc định khi quyết định hành vi khởi tạo database: **khai báo tường minh** trong cấu hình môi trường quan trọng.
+In many modern Spring Boot setups, the default is **`NONE`**. Still, do not rely on memory regarding defaults when deciding database initialization behavior: **declare it explicitly** in critical environment configurations.
 
-### Cấu hình phân biệt môi trường
+### Environment-Specific Configuration
 
-Ví dụ cho môi trường học tập chỉ chạy với một keyspace test:
+Example for a learning environment running strictly against a test keyspace:
 
 ```yaml
 # application-local.yml
@@ -178,7 +178,7 @@ spring:
     schema-action: CREATE_IF_NOT_EXISTS
 ```
 
-Ví dụ cho production:
+Example for production:
 
 ```yaml
 # application-prod.yml
@@ -187,17 +187,17 @@ spring:
     schema-action: NONE
 ```
 
-Mẫu triển khai:
+Deployment pattern:
 
-- Local/test: framework có thể tạo schema thử nghiệm **trong keyspace chuyên dùng**.
-- Staging/production: DDL đi qua migration riêng; ứng dụng chỉ thực hiện query sau khi schema đã được triển khai.
-- CI: có thể thử cả hai chế độ trên database test sạch để phát hiện việc scan entity hoặc mapping thay đổi ngoài ý muốn.
+- Local/test: the framework can create experimental schemas **in a dedicated keyspace**.
+- Staging/production: DDL goes through dedicated migrations; the application only executes queries after the schema has been deployed.
+- CI: can test both modes against a clean test database to catch unintended entity scan or mapping changes.
 
-Các đoạn YAML là **mảnh cấu hình của từng profile**, không phải một file kết hợp chạy đồng thời. Cần bảo đảm profile được kích hoạt đúng và không bị biến môi trường/command-line override ngoài kế hoạch.
+These YAML snippets are **profile-specific configuration fragments**, not a combined file running simultaneously. Ensure the right profile is activated and not overridden unexpectedly by environment variables or command-line flags.
 
-### Khi cấu hình bằng Java thay vì Boot property
+### When Configuring via Java Instead of Boot Properties
 
-Spring Data Cassandra cũng có cơ chế cấu hình schema action thông qua lớp cấu hình Cassandra trong những ứng dụng sử dụng configuration Java trực tiếp. Ví dụ minh họa cho thế hệ API dùng `AbstractCassandraConfiguration`:
+Spring Data Cassandra also supports configuring the schema action through a Cassandra configuration class in applications using direct Java configuration. Illustrative example for the API generation using `AbstractCassandraConfiguration`:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -219,13 +219,13 @@ class CassandraConfig extends AbstractCassandraConfiguration {
 }
 ```
 
-Đây là mẫu có tính **phụ thuộc phiên bản/configuration style**: trước khi đưa vào dự án, hãy đối chiếu chữ ký method và cách Spring Boot auto-configuration kết hợp với cấu hình tự khai báo. Không tự thêm cả cấu hình Java và Boot rồi giả định chúng sẽ cộng dồn; một cấu hình tùy chỉnh có thể thay thế một phần auto-configuration.
+This pattern is **version- and configuration-style dependent**: before adopting it in a project, verify the method signatures and how Spring Boot auto-configuration interacts with custom configuration. Do not add both Java configuration and Boot properties assuming they stack additively; a custom configuration class may override parts of auto-configuration.
 
-## 5. Khác biệt giữa keyspace và bảng do entity mapping tạo
+## 5. Difference Between Keyspaces and Tables Created by Entity Mapping
 
-Đây là điểm gây nhầm lẫn phổ biến: **`schema-action: CREATE_IF_NOT_EXISTS` không có nghĩa Spring Boot luôn tự tạo keyspace từ không khí**.
+This is a common point of confusion: **`schema-action: CREATE_IF_NOT_EXISTS` does not mean Spring Boot always creates a keyspace out of thin air**.
 
-Keyspace chứa thông số phân tán của cluster, ví dụ:
+A keyspace holds cluster-wide distribution parameters, for example:
 
 ```sql
 CREATE KEYSPACE IF NOT EXISTS orders_ks
@@ -236,9 +236,9 @@ WITH replication = {
 AND durable_writes = true;
 ```
 
-Lệnh này yêu cầu topology phù hợp: ví dụ RF = 3 tại `dc_hcm` cần đủ node phù hợp trong DC. Trong lab một node phải chọn RF và consistency level tương thích lab; cấu hình production nhiều replica không thể được xác nhận đầy đủ bởi Cassandra một node.
+This command requires a matching topology: for example, RF = 3 in `dc_hcm` requires enough suitable nodes in that DC. In a single-node lab, you must choose RF and consistency levels compatible with the lab; a multi-replica production configuration cannot be fully validated by a single-node Cassandra instance.
 
-Bảng sau đó mới được tạo **bên trong keyspace đã chuẩn bị**:
+Tables are then created **inside the prepared keyspace**:
 
 ```sql
 CREATE TABLE IF NOT EXISTS orders_ks.orders_by_customer_month (
@@ -260,24 +260,24 @@ CREATE TABLE IF NOT EXISTS orders_ks.orders_by_customer_month (
 );
 ```
 
-Phân biệt trách nhiệm:
+Separation of responsibilities:
 
-| Đối tượng/quyết định | Ai thường chịu trách nhiệm? |
+| Object / Decision | Who Is Usually Responsible? |
 | --- | --- |
-| Tên DC/rack, số node, token placement | Vận hành Cassandra |
-| Keyspace replication strategy và RF | DBA/platform migration, theo thiết kế topology |
-| Tạo bảng, cột, primary key và index | Migration có kiểm soát hoặc schema creation được cho phép |
-| Entity mapping và câu truy vấn | Code Spring Data Cassandra |
-| CL, paging và query timeout | Driver/request config và hợp đồng nghiệp vụ |
-| Đồng bộ dữ liệu khi đổi bảng/khóa | Quy trình migration/backfill hoặc ứng dụng |
+| DC/rack names, node count, token placement | Cassandra operations |
+| Keyspace replication strategy and RF | DBA/platform migration, per topology design |
+| Creating tables, columns, primary keys, and indexes | Controlled migration or authorized schema creation |
+| Entity mapping and queries | Spring Data Cassandra code |
+| CL, paging, and query timeouts | Driver/request config and business contract |
+| Synchronizing data when changing tables/keys | Migration/backfill pipeline or application |
 
-Framework có thể có cơ chế khởi tạo keyspace riêng tùy cách cấu hình, nhưng **không nên suy rằng một enum SchemaAction đã bao trùm toàn bộ vòng đời keyspace, replication và dữ liệu**. Với production, triển khai keyspace trước và xác minh đã đúng replication policy là cách dễ kiểm soát hơn.
+The framework may provide its own keyspace initialization mechanism depending on configuration, but **do not assume a single `SchemaAction` enum covers the entire lifecycle of keyspaces, replication, and data**. For production, provisioning the keyspace beforehand and verifying its replication policy is much easier to control.
 
-## 6. Ví dụ entity mapping và schema được kỳ vọng
+## 6. Example Entity Mapping and Expected Schema
 
-Giả sử chúng ta thiết kế bảng phục vụ mẫu đọc “20 đơn gần nhất của một khách hàng trong tháng”.
+Suppose we design a table serving the read pattern "20 most recent orders for a customer in a month."
 
-### Khóa chính kép trong Spring Data Cassandra
+### Composite Primary Key in Spring Data Cassandra
 
 ```java
 import java.io.Serializable;
@@ -329,7 +329,7 @@ public class OrderByCustomerMonthKey implements Serializable {
     )
     private UUID orderId;
 
-    // Bổ sung constructor, getter/setter, equals và hashCode phù hợp.
+    // Add appropriate constructors, getters/setters, equals, and hashCode.
 }
 ```
 
@@ -354,22 +354,22 @@ public class OrderByCustomerMonth {
     @Column("total_amount")
     private BigDecimal totalAmount;
 
-    // Bổ sung constructor và accessor phù hợp.
+    // Add appropriate constructors and accessors.
 }
 ```
 
-Ví dụ đã rút gọn cho mục tiêu giải thích mapping; class cần hoàn chỉnh theo quy ước Java và phiên bản Spring Data Cassandra của dự án. `@PrimaryKeyClass` cùng `@PrimaryKeyColumn` mô tả composite key; `@Table` khai báo tên bảng; `@Column` ánh xạ trường dữ liệu.
+The example is abbreviated to explain mapping; classes should be completed according to Java conventions and your project's Spring Data Cassandra version. `@PrimaryKeyClass` together with `@PrimaryKeyColumn` describes the composite key; `@Table` declares the table name; `@Column` maps data fields.
 
-**Schema kỳ vọng** của mapping là một bảng có:
+The **expected schema** for this mapping is a table with:
 
-- Partition key gồm `tenant_id`, `customer_id` và `bucket_month`.
+- A partition key comprising `tenant_id`, `customer_id`, and `bucket_month`.
 - Clustering columns `created_at DESC`, `order_id DESC`.
-- Cột `status text` và `total_amount decimal` theo mapping/type conversion.
-- Cùng tên bảng trong keyspace ứng dụng dùng.
+- Columns `status text` and `total_amount decimal` per mapping/type conversion.
+- The exact table name within the keyspace used by the application.
 
-Đừng mặc định mỗi kiểu Java suy ra CQL chính xác theo mọi môi trường. Các kiểu ngày giờ, collection, UDT và converter tùy chỉnh có thể ảnh hưởng DDL. **Kiểm tra schema thật** sau khi framework tạo bảng, và giữ định nghĩa table thống nhất với mẫu truy vấn đã thiết kế.
+Do not assume every Java type translates identically to CQL across all setups. Date/time types, collections, UDTs, and custom converters can affect DDL. **Inspect the actual schema** after the framework creates the table, and keep the table definition consistent with the designed query pattern.
 
-### Repository được hưởng lợi từ schema, không tạo lại schema theo mỗi query
+### Repositories Benefit from Schema, They Do Not Recreate It per Query
 
 ```java
 import java.util.List;
@@ -400,82 +400,82 @@ public interface OrderByCustomerMonthRepository
 }
 ```
 
-Khi repository chạy, nó thực hiện **đọc dữ liệu** trong bảng đã có. Việc có câu `@Query` không khiến Spring Data Cassandra tự chạy `ALTER TABLE` hay sửa keyspace.
+When the repository runs, it executes **data reads** against the existing table. Having a `@Query` annotation does not cause Spring Data Cassandra to automatically run `ALTER TABLE` or modify the keyspace.
 
-`CassandraTemplate` cũng hoạt động dựa trên mapping và schema thực. Nếu bảng chưa được tạo, việc chuyển từ repository sang template **không giải quyết được lỗi thiếu bảng**.
+`CassandraTemplate` likewise relies on mappings and the physical schema. If the table has not been created yet, switching from a repository to `CassandraTemplate` **does not resolve a missing-table error**.
 
-## 7. Điều gì xảy ra khi thay entity?
+## 7. What Happens When Entities Change?
 
-Giả sử phiên bản V1 của ứng dụng có bảng với `status`. Sang V2, lập trình viên thêm trường:
+Suppose V1 of the application has a table with `status`. In V2, a developer adds a field:
 
 ```java
 @Column("delivery_note")
 private String deliveryNote;
 ```
 
-Bảng cũ vẫn chỉ có các cột V1.
+The existing table still has only V1 columns.
 
-### Trường hợp A — đang dùng `NONE`
+### Case A — Using `NONE`
 
-Không có thao tác DDL tự động. Nếu query/ghi V2 cần cột `delivery_note`, thao tác đó có thể lỗi do cột chưa tồn tại. Điều đúng cần làm là migration:
+No automatic DDL runs. If V2 queries/writes require `delivery_note`, those operations may fail because the column does not exist. The proper action is a migration:
 
 ```sql
 ALTER TABLE orders_ks.orders_by_customer_month
 ADD delivery_note text;
 ```
 
-Migration phải chạy trước khi release V2 cần cột mới, cùng quy trình kiểm tra/rollback phù hợp.
+The migration must run before releasing V2 code that needs the new column, with appropriate verification/rollback procedures.
 
-### Trường hợp B — đang dùng `CREATE`
+### Case B — Using `CREATE`
 
-Framework cố tạo lại **bảng cùng tên** dựa trên V2, thường gặp lỗi đối tượng đã tồn tại. Nó không tự biến thành “ALTER cột khác biệt”. Tính lặp lại của deployment vì thế kém phù hợp với database dùng chung.
+The framework tries to recreate a **table with the same name** based on V2, typically failing with an object-already-exists error. It does not turn into an "ALTER differing columns" statement. Deployment repeatability is therefore poor for shared databases.
 
-### Trường hợp C — đang dùng `CREATE_IF_NOT_EXISTS`
+### Case C — Using `CREATE_IF_NOT_EXISTS`
 
-Vì bảng đã tồn tại, lệnh tạo có điều kiện thường bỏ qua. Cột `delivery_note` vẫn chưa có. Startup có thể tiếp tục, nhưng lỗi chỉ xuất hiện khi code đọc/ghi cột mới hoặc kiểm tra schema tương ứng.
+Because the table already exists, the conditional creation command is typically skipped. The `delivery_note` column is still missing. Startup may succeed, and errors will only surface when code reads/writes the new column or checks the corresponding schema.
 
-Điểm nguy hiểm chính là **schema drift âm thầm**: code và database trông có vẻ triển khai thành công, nhưng thực tế đã lệch nhau.
+The main danger is **silent schema drift**: code and database appear to deploy cleanly, yet they are out of sync in reality.
 
-| Thay đổi Java/entity | `NONE` | `CREATE` | `CREATE_IF_NOT_EXISTS` |
+| Java / Entity Change | `NONE` | `CREATE` | `CREATE_IF_NOT_EXISTS` |
 | --- | --- | --- | --- |
-| Thêm entity cho bảng mới | Không tạo | Thử tạo | Tạo nếu chưa có |
-| Đổi tên `@Table` sang bảng mới | Không tạo | Thử tạo bảng tên mới | Tạo bảng mới nếu chưa có |
-| Thêm cột vào bảng hiện có | Không cập nhật | Có thể lỗi do bảng đã có | **Không tự thêm cột** |
-| Đổi kiểu cột | Không cập nhật | Có thể lỗi | **Không tự chuyển kiểu** |
-| Đổi partition/clustering key | Không cập nhật | Có thể lỗi | **Không sửa primary key** |
-| Xóa entity khỏi code | Không xóa bảng | Không nên hiểu là tự xóa bảng | Không xóa bảng |
+| Add entity for a new table | Does not create | Attempts to create | Creates if absent |
+| Rename `@Table` to a new table | Does not create | Attempts to create new table name | Creates new table if absent |
+| Add column to existing table | Does not update | May fail because table exists | **Does not add column automatically** |
+| Change column type | Does not update | May fail | **Does not convert type automatically** |
+| Change partition/clustering key | Does not update | May fail | **Does not alter primary key** |
+| Remove entity from code | Does not drop table | Must not be assumed to drop table | Does not drop table |
 
-Bảng mô tả hành vi mục tiêu của ba chế độ khi tạo bảng đã biết, **không thay thế việc xác nhận các object phụ trợ và phiên bản Spring Data cụ thể**.
+This table describes the target behavior of the three modes for known table creation, and **does not replace verifying auxiliary objects and specific Spring Data versions**.
 
-## 8. Khi cần đổi primary key hoặc clustering order
+## 8. When Changing Primary Keys or Clustering Order Is Needed
 
-Trong Cassandra, thay partition key hay clustering columns thường không phải một thao tác đổi tên cột đơn giản. Chúng quyết định **phân vùng và cách lưu/truy vấn dữ liệu**. Ví dụ V1:
+In Cassandra, changing the partition key or clustering columns is usually not a simple column rename. They determine **partitioning and how data is stored and queried**. Example V1:
 
 ```sql
 PRIMARY KEY ((tenant_id, customer_id), created_at, order_id)
 ```
 
-V2 muốn thêm bucket tháng:
+V2 wants to add a monthly bucket:
 
 ```sql
 PRIMARY KEY ((tenant_id, customer_id, bucket_month), created_at, order_id)
 ```
 
-Đây là thay đổi **đường truy cập và partition placement**. `CREATE_IF_NOT_EXISTS` không thể sửa bảng V1 thành V2, và một `ALTER TABLE` thêm cột `bucket_month` không tự biến nó thành partition key.
+This is a change to the **access path and partition placement**. `CREATE_IF_NOT_EXISTS` cannot transform the V1 table into V2, and an `ALTER TABLE` adding `bucket_month` does not make it part of the partition key.
 
-Một lộ trình migration thường phù hợp hơn:
+A more suitable migration path is typically:
 
-1. **Tạo bảng V2 mới** với partition/clustering key theo mẫu đọc đã kiểm chứng.
-2. **Cập nhật luồng ghi**: ghi đúng bảng mới; nếu cần giai đoạn chuyển tiếp, thiết kế dual-write hoặc đồng bộ sự kiện có kiểm soát.
-3. **Backfill dữ liệu lịch sử** theo batch có giới hạn, chọn bucket phù hợp, xử lý retry và đối soát.
-4. **Triển khai đường đọc V2**, chạy kiểm thử query, paging, consistency, dữ liệu và hiệu năng thực.
-5. **Chuyển traffic có quan sát**, rồi chỉ gỡ bảng V1 khi đã xác nhận không còn consumer và có phương án khôi phục.
+1. **Create the new V2 table** with partition/clustering keys matching the validated read pattern.
+2. **Update the write path**: write properly to the new table; if a transition period is needed, design dual-writes or controlled event synchronization.
+3. **Backfill historical data** in bounded batches, computing the appropriate bucket, handling retries, and reconciling counts.
+4. **Deploy the V2 read path**, testing queries, paging, consistency, data accuracy, and real performance.
+5. **Shift traffic observably**, and only decommission the V1 table once no consumers remain and a recovery plan is in place.
 
-Cassandra không có phép “thay primary key tại chỗ” tương đương nhiều thao tác schema đơn giản. Một bản ghi trong nhiều bảng read model cũng không đồng nghĩa nhiều bảng tự được đồng bộ transaction theo cách hệ quản trị quan hệ truyền thống. Phần này phải được thiết kế nghiệp vụ.
+Cassandra has no "in-place primary key change" equivalent to simple schema operations. Writing a record across multiple read-model tables also does not mean those tables are transactionally synchronized as in traditional relational databases. This must be designed at the application/business level.
 
-## 9. Kiểm tra schema thật bằng CQL
+## 9. Verifying the Actual Schema with CQL
 
-Đừng dừng ở việc ứng dụng báo “started successfully”. Hãy xác minh keyspace và bảng đang tồn tại đúng với mapping:
+Do not stop just because the application logs "started successfully." Verify that the keyspace and table match the mapping:
 
 ```sql
 SELECT keyspace_name, replication
@@ -496,25 +496,25 @@ WHERE keyspace_name = 'orders_ks'
   AND table_name = 'orders_by_customer_month';
 ```
 
-Các trường quan trọng:
+Key fields:
 
-| Trường hệ thống | Giải thích |
+| System Field | Explanation |
 | --- | --- |
-| `column_name` | Tên cột đang có trong Cassandra |
-| `kind` | Loại khóa: partition key, clustering, regular hoặc static |
-| `position` | Thứ tự thành phần khóa khi có ý nghĩa |
-| `type` | Kiểu CQL của cột |
-| `clustering_order` | Hướng ASC/DESC cho clustering column, khi áp dụng |
+| `column_name` | Column name currently present in Cassandra |
+| `kind` | Key role: partition key, clustering, regular, or static |
+| `position` | Order of key components where applicable |
+| `type` | CQL data type of the column |
+| `clustering_order` | ASC/DESC direction for clustering columns, where applicable |
 
-Trong `cqlsh` còn có thể xem DDL ở dạng dễ đọc:
+In `cqlsh`, you can also inspect DDL in human-readable form:
 
 ```text
 DESCRIBE TABLE orders_ks.orders_by_customer_month;
 ```
 
-`DESCRIBE` là lệnh hỗ trợ của `cqlsh`, không phải câu CQL thông thường để gửi bằng repository.
+`DESCRIBE` is a `cqlsh` helper command, not a standard CQL statement to send via a repository.
 
-### Kiểm tra bằng truy vấn nghiệp vụ mẫu
+### Verifying with a Sample Business Query
 
 ```sql
 SELECT created_at, order_id, status, total_amount
@@ -525,143 +525,143 @@ WHERE tenant_id = 11111111-1111-1111-1111-111111111111
 LIMIT 20;
 ```
 
-Truy vấn trả **0 hàng nhưng không lỗi** vẫn có giá trị để xác minh bảng, cột, partition key, quyền đọc và cú pháp CQL. Nó không chứng minh data backfill đã đủ, dữ liệu nghiệp vụ chính xác hay mọi partition đều khỏe.
+A query returning **0 rows without error** is still valuable for verifying the table, columns, partition key, read permissions, and CQL syntax. It does not prove that data backfill is complete, business data is accurate, or every partition is healthy.
 
-Nếu driver/request dùng `LOCAL_QUORUM`, kiểm tra cần tính cả RF cục bộ, replica availability và đường mạng; **SchemaAction không điều chỉnh consistency level**. Mỗi phép kiểm tra chỉ phản ánh thời điểm và partition đang được truy vấn.
+If the driver or request uses `LOCAL_QUORUM`, verification must also account for local RF, replica availability, and network paths; **`SchemaAction` does not adjust consistency levels**. Each check reflects only the point in time and partition being queried.
 
-## 10. Schema agreement khi nhiều node tham gia
+## 10. Schema Agreement When Multiple Nodes Participate
 
-Cassandra phân phối thay đổi schema trong cluster. Khi một node tiếp nhận DDL, trạng thái schema cần được truyền và hội tụ giữa các node liên quan. Trong thời gian ngắn sau migration hoặc khi có node lỗi, các node có thể chưa quan sát cùng một schema.
+Cassandra distributes schema changes across the cluster. When one node accepts DDL, the schema state must propagate and converge among participating nodes. Briefly after a migration or when a node is unhealthy, nodes may not observe the exact same schema.
 
-Điều này giải thích vì sao:
+This explains why:
 
-- DDL vừa trả thành công chưa chắc mọi node đã hội tụ ngay.
-- Một ứng dụng mới có thể gặp lỗi cột/bảng trong thời gian rollout nếu migration và traffic không được sắp theo thứ tự.
-- Chạy `CREATE` từ nhiều pod cùng lúc tạo xung đột DDL, đặc biệt với những bảng đã có.
-- Dùng `CREATE_IF_NOT_EXISTS` không tự biến thao tác khởi tạo schema của nhiều instance thành quy trình migration được điều phối.
+- DDL returning success does not guarantee all nodes have converged immediately.
+- A new application instance may encounter column/table errors during rollout if migrations and traffic are not sequenced properly.
+- Running `CREATE` from multiple pods concurrently creates DDL contention, especially on existing tables.
+- Using `CREATE_IF_NOT_EXISTS` does not turn multi-instance schema initialization into a coordinated migration process.
 
-Tùy driver và phiên bản Cassandra, các công cụ có thể đợi hoặc báo trạng thái **schema agreement**. Quy trình production nên xác nhận schema đã ổn định theo công cụ vận hành phù hợp, rồi mới chuyển traffic của phiên bản ứng dụng cần schema mới.
+Depending on the driver and Cassandra version, tools can wait for or report **schema agreement** status. Production workflows should confirm schema stability using appropriate operational tooling before shifting traffic to application versions that depend on the new schema.
 
-### Một timeline triển khai an toàn hơn
+### A Safer Deployment Timeline
 
 ```mermaid
 sequenceDiagram
     participant M as Migration job
     participant C as Cassandra cluster
-    participant A as Ứng dụng V2
+    participant A as Application V2
     participant R as Readiness/traffic
 
-    M->>C: CREATE/ALTER theo migration đã duyệt
-    C-->>M: Phản hồi DDL
-    M->>C: Xác minh schema và trạng thái agreement
-    C-->>M: Schema phù hợp
-    M->>A: Cho phép rollout V2
-    A->>C: Kết nối và query kiểm tra
-    C-->>A: Truy vấn thành công
+    M->>C: CREATE/ALTER from approved migration
+    C-->>M: DDL response
+    M->>C: Verify schema and agreement status
+    C-->>M: Schema matches
+    M->>A: Allow V2 rollout
+    A->>C: Connect and run verification query
+    C-->>A: Query succeeded
     A->>R: Ready
 ```
 
-Sơ đồ chỉ minh họa thứ tự điều phối. Trong thực tế cần kế hoạch rollback, kiểm soát bản ứng dụng cũ, tương thích ngược và tình huống migration một phần.
+This diagram only illustrates the coordination sequence. In practice, you also need a rollback plan, control over older application versions, backward compatibility, and handling for partial migrations.
 
-## 11. Multi-instance startup và lý do không nên giao DDL production cho mọi pod
+## 11. Multi-Instance Startup and Why Every Pod Should Not Run Production DDL
 
-Giả sử hệ thống chạy 20 pod cùng dùng một keyspace:
+Suppose a system runs 20 pods sharing one keyspace:
 
-- Nếu cấu hình `CREATE`, mỗi pod có thể cố tạo cùng bảng; sau pod đầu tiên, nhiều pod khác có nguy cơ nhận lỗi “already exists”.
-- Nếu cấu hình `CREATE_IF_NOT_EXISTS`, câu lệnh có điều kiện giảm lỗi bảng tồn tại nhưng **20 pod vẫn cùng tham gia phát DDL**. Việc tạo index/UDT hoặc chạy đồng thời với migration có thể làm tình hình khó quan sát.
-- Nếu cấu hình `NONE`, các pod chỉ khởi tạo session/mapping và dùng schema đã triển khai riêng. Đây là mô hình dễ kiểm soát khi mở rộng quy mô.
+- If configured with `CREATE`, each pod may attempt to create the same table; after the first pod, many others risk receiving "already exists" errors.
+- If configured with `CREATE_IF_NOT_EXISTS`, the conditional statement reduces table-exists errors, yet **20 pods still participate in issuing DDL**. Creating indexes/UDTs or running concurrently with migrations can make the state hard to observe.
+- If configured with `NONE`, pods only initialize sessions/mappings and use the separately deployed schema. This model is much easier to control when scaling out.
 
-Bởi vậy trong production, thường dùng:
+Therefore, production typically uses:
 
-1. Một **migration job/step riêng** trước rollout.
-2. Ghi nhận **version/revision schema** theo quy trình của đội platform.
-3. Kiểm tra schema và quyền bằng cùng account hoặc privilege phù hợp.
-4. Sau khi schema tương thích, rollout ứng dụng với `NONE`.
-5. Theo dõi lỗi CQL, timeout và latency; rollback code nếu cần, tránh đảo ngược DDL phá dữ liệu trong lúc sự cố.
+1. A **dedicated migration job/step** prior to rollout.
+2. Recording **schema versions/revisions** per the platform team's process.
+3. Verifying schema and permissions using the appropriate account or privileges.
+4. After the schema is compatible, rolling out the application with `NONE`.
+5. Monitoring CQL errors, timeouts, and latency; rolling back code if needed, while avoiding destructive DDL reversals during an incident.
 
-Phân tách quyền cũng hữu ích: role migration có quyền DDL phù hợp, còn role runtime chỉ có quyền đọc/ghi bảng nghiệp vụ cần thiết. Không cấp quyền tạo/xóa bảng cho mọi instance nếu không có yêu cầu rõ ràng.
+Separating privileges also helps: the migration role holds appropriate DDL permissions, while the runtime role only holds read/write permissions on required business tables. Do not grant table creation/deletion rights to every runtime instance without a clear requirement.
 
-## 12. Vai trò của các chế độ trong từng môi trường
+## 12. Role of Each Mode Across Environments
 
-| Môi trường | Lựa chọn khởi đầu | Lý do | Điều kiện bổ sung |
+| Environment | Starting Choice | Reason | Additional Conditions |
 | --- | --- | --- | --- |
-| Bài học/lab, keyspace mới | `CREATE_IF_NOT_EXISTS` | Dựng bảng nhanh cho entity đã khai báo | Tạo keyspace trước; có quyền DDL; kiểm tra schema thực |
-| Thử nghiệm schema từ đầu trên DB sạch | `CREATE` | Quan sát DDL tạo mới, phát hiện trùng tên | Không dùng dữ liệu cần giữ; kiểm soát việc chạy lại |
-| Integration test với container tạm | `CREATE_IF_NOT_EXISTS` hoặc `CREATE` tùy test | Có thể tái tạo môi trường test | Tách dữ liệu test; kiểm tra mapping và query |
-| Staging có migration giống production | `NONE` | Tập dượt đúng quy trình release | Migration chạy trước; xác nhận schema agreement |
-| Production đa instance | **`NONE`** | Không để app phát DDL trong startup | Migration độc lập, quyền và preflight |
-| Production đang có bảng lịch sử | **`NONE`** | Tránh tưởng tượng `CREATE_IF_NOT_EXISTS` sẽ sửa bảng | Có kế hoạch alter/backfill/versioning |
+| Lessons/labs, new keyspace | `CREATE_IF_NOT_EXISTS` | Quickly stand up tables for declared entities | Create keyspace first; hold DDL rights; inspect actual schema |
+| Testing schema from scratch on a clean DB | `CREATE` | Observe fresh DDL creation and catch name collisions | No data to preserve; control re-runs |
+| Integration tests with ephemeral containers | `CREATE_IF_NOT_EXISTS` or `CREATE` per test | Test environment can be recreated | Isolate test data; verify mappings and queries |
+| Staging with production-like migrations | `NONE` | Rehearse the true release workflow | Run migrations first; confirm schema agreement |
+| Multi-instance production | **`NONE`** | Prevent apps from issuing DDL at startup | Independent migrations, proper privileges, and preflight checks |
+| Production with historical tables | **`NONE`** | Avoid illusions that `CREATE_IF_NOT_EXISTS` patches tables | Have alter/backfill/versioning plans |
 
-Đây là **khuyến nghị thực hành**, không phải quy tắc kỹ thuật tuyệt đối. Ví dụ, một hệ thống đóng gói nhỏ có thể chủ động quản lý schema khác đi. Quyết định vẫn cần xét quy mô, quyền DDL, khả năng rollback và đội chịu trách nhiệm dữ liệu.
+These are **practical recommendations**, not absolute technical rules. For example, a small packaged system might deliberately manage schema differently. Decisions still depend on scale, DDL permissions, rollback capability, and data ownership.
 
-## 13. Khi nào nên dùng migration CQL độc lập?
+## 13. When Should Independent CQL Migrations Be Used?
 
-Các tình huống sau cần migration được quản lý thay vì trông chờ `SchemaAction`:
+The following scenarios require managed migrations instead of relying on `SchemaAction`:
 
-- Thêm, đổi tên hoặc loại bỏ cột trên bảng đang chạy.
-- Thay đổi kiểu dữ liệu có ảnh hưởng tới ứng dụng.
-- Đổi partition key, clustering key hoặc clustering order.
-- Thêm bảng phục vụ mẫu đọc mới rồi **backfill dữ liệu cũ**.
-- Thay replication factor hoặc strategy của keyspace.
-- Tạo index có chi phí build và quy trình kiểm tra riêng.
-- Chuyển từ một cách mapping UDT/collection sang cách khác.
-- Triển khai theo nhiều phiên bản service cùng đọc/ghi một bảng.
-- Thực hiện cleanup bảng cũ sau khi đã chuyển traffic.
+- Adding, renaming, or dropping columns on a live table.
+- Changing data types in ways that affect the application.
+- Changing the partition key, clustering key, or clustering order.
+- Adding a new table for a new read pattern and **backfilling historical data**.
+- Changing a keyspace's replication factor or strategy.
+- Creating indexes that carry build costs and dedicated verification steps.
+- Switching from one UDT/collection mapping approach to another.
+- Deploying across multiple service versions concurrently reading/writing one table.
+- Cleaning up old tables after traffic cutover is complete.
 
-### Ví dụ migration tương thích theo pha
+### Example of a Phased Compatible Migration
 
-Yêu cầu: thêm trường `delivery_note` vào bảng đơn hàng.
+Requirement: add a `delivery_note` field to the orders table.
 
-**Pha mở rộng (expand):**
+**Expand phase:**
 
 ```sql
 ALTER TABLE orders_ks.orders_by_customer_month
 ADD delivery_note text;
 ```
 
-Triển khai trước khi code sử dụng trường mới. Đảm bảo phiên bản ứng dụng cũ vẫn hoạt động với schema mở rộng.
+Deploy before code uses the new field. Ensure older application versions continue operating cleanly against the expanded schema.
 
-**Pha sử dụng (adopt):** Triển khai V2 hỗ trợ `delivery_note`, thực hiện các bước backfill nếu tính năng cần dữ liệu lịch sử. Theo dõi truy vấn và xử lý null.
+**Adopt phase:** Deploy V2 supporting `delivery_note`, and run backfill steps if the feature needs historical data. Monitor queries and handle null values.
 
-**Pha thu gọn (contract):** Chỉ xóa đường code/schema cũ sau khi đã chứng minh không còn consumer; thao tác schema phá dữ liệu cần kế hoạch riêng, không nên giả định có thể rollback đơn giản.
+**Contract phase:** Remove old code/schema paths only after proving no consumers remain; destructive schema operations require their own plan and must not be assumed trivially reversible.
 
-Với Cassandra, các thao tác như backfill, cập nhật nhiều bảng read model, repair, thay RF có tính vận hành riêng. Một công cụ migration chỉ điều phối DDL không tự giải quyết toàn bộ chuyển đổi dữ liệu và tính nhất quán.
+In Cassandra, operations like backfills, updating multiple read-model tables, repairs, and changing RF have distinct operational characteristics. A migration tool that merely orchestrates DDL does not automatically solve all data transformations and consistency needs.
 
-### Kiểm tra trước và sau migration
+### Pre- and Post-Migration Checks
 
-Một migration tốt cần ít nhất:
+A solid migration needs at least:
 
-1. **Precondition**: đang ở phiên bản schema dự kiến; không có thay đổi ngoài kế hoạch.
-2. **DDL cụ thể**: có review, chạy một lần theo thứ tự.
-3. **Schema agreement**: xác minh cluster đã nhận schema phù hợp.
-4. **Query validation**: thử repository/CQL theo partition key, paging, CL cần thiết.
-5. **Quan sát hậu triển khai**: metric lỗi, độ trễ, dung lượng, compaction, backfill và dữ liệu mẫu.
-6. **Kế hoạch khôi phục**: xác định điều gì có thể rollback code, điều gì cần phục hồi dữ liệu.
+1. **Precondition**: currently at the expected schema version; no unplanned drift.
+2. **Explicit DDL**: peer-reviewed, executed once in order.
+3. **Schema agreement**: verify the cluster has converged on the expected schema.
+4. **Query validation**: test repositories/CQL with the required partition keys, paging, and CL.
+5. **Post-deploy observability**: error metrics, latency, storage usage, compaction, backfill progress, and sample data.
+6. **Recovery plan**: clarify what can be rolled back in code versus what requires data recovery.
 
-## 14. Các lỗi phổ biến và cách chẩn đoán
+## 14. Common Errors and How to Diagnose Them
 
-| Biểu hiện | Nguyên nhân khả dĩ | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| Startup lỗi “table already exists” | `CREATE` chạy trên schema hiện hữu | Xem `schema-action` đang hiệu lực, log DDL, `system_schema.tables` |
-| Startup thành công nhưng query báo unknown column | `CREATE_IF_NOT_EXISTS` bỏ qua bảng cũ; code thêm cột | So sánh `system_schema.columns` với mapping và migration |
-| “Keyspace does not exist” | Keyspace chưa được tạo hoặc sai tên | Kiểm tra `spring.cassandra.keyspace-name` và `system_schema.keyspaces` |
-| “Unauthorized” khi tạo bảng | Role runtime thiếu quyền DDL | Kiểm tra grants và chính sách tách role |
-| Entity có annotation nhưng bảng không xuất hiện | Chế độ `NONE`, entity không được scan, mapping không hợp lệ hoặc lỗi DDL | Kiểm tra effective config, mapping context, log startup |
-| Thay primary key nhưng query lỗi | Bảng cũ vẫn có primary key V1 | Xem DDL thật; thiết kế bảng mới và migration |
-| Một số node báo schema chưa nhất quán | DDL mới, node chậm hoặc sự cố gossip/mạng | Kiểm tra agreement và trạng thái node qua công cụ vận hành |
-| Nhiều pod cùng khởi động sinh lỗi schema | Các pod cùng thực thi DDL | Tách migration; runtime dùng `NONE` |
-| Repository đọc chậm sau tạo bảng | Partition key/schema không phù hợp mẫu đọc, dữ liệu lớn, CL hoặc topology | Đánh giá query pattern, token distribution, paging và metric |
-| Dữ liệu “biến mất” sau đổi bảng | Đã tạo read model mới nhưng chưa backfill hoặc query chuyển bảng sớm | Kiểm tra kế hoạch dual-write, backfill và data validation |
+| Startup fails with "table already exists" | `CREATE` ran against an existing schema | Check effective `schema-action`, DDL logs, `system_schema.tables` |
+| Startup succeeds, but queries report unknown column | `CREATE_IF_NOT_EXISTS` skipped the old table; code added a column | Compare `system_schema.columns` against mappings and migrations |
+| "Keyspace does not exist" | Keyspace not yet created or misspelled | Check `spring.cassandra.keyspace-name` and `system_schema.keyspaces` |
+| "Unauthorized" when creating a table | Runtime role lacks DDL privileges | Inspect grants and role-separation policy |
+| Entity is annotated, but table does not appear | `NONE` mode, entity not scanned, invalid mapping, or DDL error | Check effective config, mapping context, startup logs |
+| Changed primary key, but queries fail | Existing table still uses V1 primary key | Inspect actual DDL; design a new table and migration |
+| Some nodes report inconsistent schema | Recent DDL, slow node, or gossip/network issue | Check agreement and node status with operational tools |
+| Multiple pods starting together trigger schema errors | Pods concurrently execute DDL | Separate migrations; use `NONE` at runtime |
+| Repository reads are slow after table creation | Partition key/schema mismatches read pattern, large data, CL, or topology | Review query patterns, token distribution, paging, and metrics |
+| Data "disappeared" after changing tables | Created new read model without backfill or switched reads too early | Review dual-write, backfill, and data validation plans |
 
-**Cần phân loại lỗi:** `SchemaAction` xử lý một phần **DDL**, còn quyền truy cập, routing, replica, query và dữ liệu là các tầng khác nhau. Đổi `CREATE` sang `CREATE_IF_NOT_EXISTS` có thể che lỗi trùng bảng nhưng không giải quyết lỗi dữ liệu hoặc schema drift.
+**Classify errors accurately:** `SchemaAction` handles one part of **DDL**, whereas access permissions, routing, replicas, queries, and data reside at different layers. Switching `CREATE` to `CREATE_IF_NOT_EXISTS` may hide duplicate-table errors, but it will not fix data issues or schema drift.
 
-## 15. Kịch bản minh họa: vì sao CREATE_IF_NOT_EXISTS dễ gây hiểu lầm?
+## 15. Illustrative Scenario: Why `CREATE_IF_NOT_EXISTS` Easily Misleads
 
-Hãy xét tiến trình phát triển:
+Consider this development progression:
 
-**Ngày 1 — tạo ứng dụng**
+**Day 1 — creating the application**
 
-Entity V1:
+V1 Entity:
 
 ```java
 @Table("customer_profile")
@@ -674,157 +674,157 @@ class CustomerProfile {
 }
 ```
 
-Với keyspace đã tồn tại và `CREATE_IF_NOT_EXISTS`, framework có thể tạo bảng `customer_profile` từ mapping V1.
+With an existing keyspace and `CREATE_IF_NOT_EXISTS`, the framework can create the `customer_profile` table from the V1 mapping.
 
-**Ngày 2 — thêm trường mới**
+**Day 2 — adding a new field**
 
-Developer thêm:
+The developer adds:
 
 ```java
 @Column("preferred_language")
 String preferredLanguage;
 ```
 
-Code compile và ứng dụng có thể khởi tạo lại thành công vì bảng `customer_profile` vẫn tồn tại.
+The code compiles and the application may restart without error because the `customer_profile` table already exists.
 
-**Ngày 3 — API lỗi**
+**Day 3 — API fails**
 
-Khi repository đọc/ghi `preferred_language`, Cassandra có thể trả lỗi không có cột. Nguyên nhân: điều kiện `IF NOT EXISTS` kiểm tra **bảng tồn tại**, không xác định bảng đã giống metadata V2 hay chưa.
+When the repository reads or writes `preferred_language`, Cassandra may return a missing-column error. Cause: the `IF NOT EXISTS` condition checks whether **the table exists**, not whether the table matches V2 metadata.
 
-**Cách xử lý đúng:** tạo migration phù hợp:
+**Proper fix:** create the appropriate migration:
 
 ```sql
 ALTER TABLE orders_ks.customer_profile
 ADD preferred_language text;
 ```
 
-Sau đó xác minh bằng `system_schema.columns` và test truy vấn. Nếu ứng dụng có schema evolution phức tạp, nên dùng migration theo release thay vì tạo bảng ở mỗi startup.
+Then verify using `system_schema.columns` and test the query. If the application has ongoing schema evolution, use release-based migrations instead of table creation on every startup.
 
-### Một ví dụ về dữ liệu không được tự đồng bộ
+### An Example Where Data Is Not Automatically Synchronized
 
-Giả sử thêm bảng `orders_by_status_day` để phục vụ truy vấn mới:
+Suppose you add a new `orders_by_status_day` table to serve a new query:
 
-- `CREATE_IF_NOT_EXISTS` có thể tạo **bảng trống**.
-- Nó không đọc toàn bộ `orders_by_id` để đổ dữ liệu vào bảng mới.
-- Repository đọc bảng mới có thể trả danh sách rỗng dù đơn hàng cũ vẫn còn trong bảng trước.
+- `CREATE_IF_NOT_EXISTS` can create an **empty table**.
+- It does not read all of `orders_by_id` to populate the new table.
+- A repository reading the new table may return an empty list even though historical orders remain in the earlier table.
 
-Vì thế bước **backfill và đồng bộ luồng ghi** là một phần thiết yếu của migration theo mẫu đọc.
+That is why **backfill and write-path synchronization** are an essential part of access-pattern migrations.
 
-## 16. Thực hành kiểm chứng ba chế độ có kiểm soát
+## 16. Controlled Hands-On Verification of the Three Modes
 
-Chỉ thực hiện trên **keyspace thử nghiệm hoặc môi trường cô lập**. Không thử `CREATE` trên schema production hoặc dữ liệu cần giữ.
+Run these only on a **test keyspace or isolated environment**. Never test `CREATE` against a production schema or data you need to keep.
 
-### Thí nghiệm A — `NONE` khi bảng chưa có
+### Experiment A — `NONE` When the Table Does Not Exist
 
-1. Chuẩn bị keyspace test đã tồn tại nhưng chưa có bảng entity dự kiến.
-2. Đặt `schema-action: NONE`.
-3. Khởi động ứng dụng, quan sát log và `system_schema.tables`.
-4. Thử repository đọc bảng chưa có (nếu ứng dụng cho phép khởi động).
+1. Prepare an existing test keyspace without the target entity table.
+2. Set `schema-action: NONE`.
+3. Start the application, observing logs and `system_schema.tables`.
+4. Attempt a repository read against the missing table (if the application permits startup).
 
-**Kỳ vọng:** framework không tự tạo bảng; khi chạy query tới bảng thiếu có thể phát sinh lỗi CQL. Việc Spring Boot có khởi động thành công hay không còn phụ thuộc mã khởi tạo/health check thực tế.
+**Expected:** the framework does not automatically create the table; running a query against the missing table may raise a CQL error. Whether Spring Boot finishes starting depends on actual startup logic and health checks.
 
-### Thí nghiệm B — `CREATE` trên database sạch rồi chạy lại
+### Experiment B — `CREATE` on a Clean Database, Then Re-run
 
-1. Dùng keyspace test sạch và entity đơn giản.
-2. Đặt `schema-action: CREATE`.
-3. Khởi động lần đầu; kiểm tra schema được tạo.
-4. Khởi động lại cùng cấu hình trên schema đã có.
+1. Use a clean test keyspace and a simple entity.
+2. Set `schema-action: CREATE`.
+3. Start the first time; inspect the created schema.
+4. Restart with the exact same configuration against the existing schema.
 
-**Kỳ vọng:** ở lần tiếp theo, lệnh tạo đối tượng không có điều kiện tồn tại có thể lỗi trùng tên. Quan sát log chính xác do phiên bản Spring Data sinh ra. Không kết luận rằng `CREATE` có hành vi “recreate” chỉ từ tên.
+**Expected:** on the subsequent run, the unconditional object creation command may fail on duplicate names. Observe the exact log output produced by your Spring Data version. Do not assume `CREATE` has "recreate" behavior just from its name.
 
-### Thí nghiệm C — `CREATE_IF_NOT_EXISTS` và schema drift
+### Experiment C — `CREATE_IF_NOT_EXISTS` and Schema Drift
 
-1. Dùng keyspace test sạch, đặt `schema-action: CREATE_IF_NOT_EXISTS` và tạo bảng V1.
-2. Xem DDL thật bằng `DESCRIBE TABLE` hoặc `system_schema.columns`.
-3. Thêm một `@Column` mới vào entity Java nhưng **không chạy migration**.
-4. Khởi động lại và xem schema thật.
-5. Thử query dùng cột mới, ghi nhận kết quả.
-6. Chạy `ALTER TABLE ADD` có kiểm soát rồi thử lại.
+1. Use a clean test keyspace, set `schema-action: CREATE_IF_NOT_EXISTS`, and create the V1 table.
+2. Inspect the actual DDL via `DESCRIBE TABLE` or `system_schema.columns`.
+3. Add a new `@Column` to the Java entity, **without running a migration**.
+4. Restart and inspect the actual schema.
+5. Attempt a query using the new column and record the result.
+6. Run a controlled `ALTER TABLE ADD` and retry.
 
-**Kỳ vọng:** bảng cũ không tự được cập nhật chỉ vì entity có thêm cột; migration mới mang cột đó tới database.
+**Expected:** the existing table does not update automatically simply because the entity gained a column; only the migration brings that column into the database.
 
-### Bảng ghi nhận kết quả thực nghiệm
+### Experiment Recording Table
 
-| Trường hợp | Bảng tồn tại trước startup? | Chế độ | Mong đợi | Kết quả thực tế |
+| Case | Table Existed Before Startup? | Mode | Expected | Actual Result |
 | --- | --- | --- | --- | --- |
-| A | Không | `NONE` | Không tạo bảng | Điền sau khi chạy |
-| B1 | Không | `CREATE` | Tạo bảng | Điền sau khi chạy |
-| B2 | Có | `CREATE` | Có thể lỗi trùng đối tượng | Điền sau khi chạy |
-| C1 | Không | `CREATE_IF_NOT_EXISTS` | Tạo bảng | Điền sau khi chạy |
-| C2 | Có, schema cũ | `CREATE_IF_NOT_EXISTS` | Giữ schema cũ | Điền sau khi chạy |
+| A | No | `NONE` | Table not created | Fill in after running |
+| B1 | No | `CREATE` | Table created | Fill in after running |
+| B2 | Yes | `CREATE` | May fail with duplicate object | Fill in after running |
+| C1 | No | `CREATE_IF_NOT_EXISTS` | Table created | Fill in after running |
+| C2 | Yes, old schema | `CREATE_IF_NOT_EXISTS` | Old schema retained | Fill in after running |
 
-Không cần giả lập toàn bộ multi-DC để thấy khác biệt căn bản giữa ba chế độ. Tuy nhiên, trước production vẫn cần xác nhận replication, consistency level và hành vi nhiều instance.
+You do not need to simulate a full multi-DC cluster to observe the fundamental differences among the three modes. Before going to production, however, still verify replication, consistency levels, and multi-instance behavior.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-### Câu 1 — môi trường production
+### Question 1 — Production Environment
 
-Dịch vụ có 12 pod; schema được triển khai bằng migration pipeline. Nên đặt `SchemaAction` nào cho runtime và vì sao?
+A service runs 12 pods; schemas are deployed via a migration pipeline. Which `SchemaAction` should be set for runtime, and why?
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested Answer</summary>
 
-`NONE`. Các pod runtime dùng schema đã được triển khai trước, không cùng phát DDL khi khởi động. Migration pipeline chịu trách nhiệm tạo/thay đổi schema, xác minh agreement và bảo đảm tính tương thích với ứng dụng.
+`NONE`. Runtime pods use the pre-deployed schema instead of concurrently issuing DDL during startup. The migration pipeline is responsible for creating/altering schemas, verifying agreement, and ensuring compatibility with the application.
 
 </details>
 
-### Câu 2 — thêm cột vào bảng đang có
+### Question 2 — Adding a Column to an Existing Table
 
-Ứng dụng đang dùng `CREATE_IF_NOT_EXISTS`; entity được thêm trường `status_reason`. Bảng đã tồn tại từ bản cũ. Có thể dựa vào startup để có cột này chưa?
+An application uses `CREATE_IF_NOT_EXISTS`; the entity adds a `status_reason` field. The table already exists from an earlier release. Can startup be relied upon to add this column?
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested Answer</summary>
 
-Không. `CREATE_IF_NOT_EXISTS` không tự so sánh bảng cũ rồi `ALTER TABLE ADD`. Cần migration tạo cột mới, kiểm tra schema sau triển khai và bảo đảm code phù hợp trước khi nhận traffic.
+No. `CREATE_IF_NOT_EXISTS` does not diff the old table and run `ALTER TABLE ADD`. You need a migration to create the new column, inspect the schema after deployment, and ensure compatible code before receiving traffic.
 
 </details>
 
-### Câu 3 — thay partition key
+### Question 3 — Changing the Partition Key
 
-Bảng V1 dùng `PRIMARY KEY ((customer_id), created_at)`; V2 cần bucket tháng trong partition key. Chỉ chuyển `NONE` sang `CREATE` có giải quyết được không?
+A V1 table uses `PRIMARY KEY ((customer_id), created_at)`; V2 needs a monthly bucket in the partition key. Can switching from `NONE` to `CREATE` solve this?
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested Answer</summary>
 
-Không. `CREATE` cố tạo schema, không tự chuyển dữ liệu và thay primary key của bảng hiện hữu. Thông thường cần bảng V2, thay luồng ghi, backfill, xác minh truy vấn và chuyển đường đọc từng bước.
+No. `CREATE` attempts to create schemas; it does not migrate data or alter an existing table's primary key. You typically need a V2 table, write-path updates, backfill, query validation, and a phased read cutover.
 
 </details>
 
-### Câu 4 — lý do startup vẫn chưa đủ
+### Question 4 — Why Startup Alone Is Not Enough
 
-Cấu hình `CREATE_IF_NOT_EXISTS`, log báo ứng dụng đã chạy, nhưng truy vấn `LOCAL_QUORUM` bị `Unavailable`. Lỗi thuộc schema action hay consistency?
+With `CREATE_IF_NOT_EXISTS`, logs report the application has started, yet a `LOCAL_QUORUM` query fails with `Unavailable`. Is the error caused by schema action or consistency?
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested Answer</summary>
 
-`Unavailable` chỉ ra yêu cầu không đủ replica khả dụng để đáp ứng consistency level tại thời điểm xử lý, không phải bản thân việc chọn `CREATE_IF_NOT_EXISTS`. Cần kiểm tra RF, local datacenter, replica của partition, topology và tình trạng node. Cũng cần xác minh schema để loại trừ lỗi độc lập, nhưng không đổi schema action để “sửa” vấn đề quorum.
+`Unavailable` indicates the request lacked enough available replicas to satisfy the consistency level at execution time, not the choice of `CREATE_IF_NOT_EXISTS` itself. Inspect RF, local datacenter, partition replicas, topology, and node health. You should also verify the schema to rule out independent issues, but do not change schema action to "fix" a quorum issue.
 
 </details>
 
-### Câu 5 — bảng mới nhưng không có dữ liệu
+### Question 5 — New Table Without Data
 
-Chuyển màn hình từ `orders_by_id` sang `orders_by_status_day`. Bảng mới được Spring tạo thành công, nhưng tất cả đơn hàng cũ không xuất hiện. Tại sao?
+Switching a screen from `orders_by_id` to `orders_by_status_day`. The new table was created successfully by Spring, yet none of the historical orders appear. Why?
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested Answer</summary>
 
-Schema creation chỉ tạo cấu trúc bảng; nó không sao chép dữ liệu nghiệp vụ từ bảng cũ. Cần backfill/đối soát dữ liệu và duy trì read model mới khi ghi/đổi trạng thái.
+Schema creation only creates the table structure; it does not copy business data from the old table. You need data backfill/reconciliation and to maintain the new read model on writes and status updates.
 
 </details>
 
-## 18. Checklist trước khi chọn SchemaAction
+## 18. Checklist Before Choosing SchemaAction
 
-- [ ] Đã biết **phiên bản Spring Boot/Spring Data Cassandra** và property/method cấu hình có hiệu lực.
-- [ ] Đã xác định keyspace được tạo trước và replication strategy/RF đúng topology.
-- [ ] Đã phân biệt môi trường lab dùng schema tự tạo với production dùng migration.
-- [ ] Đã kiểm tra entity được scan và mapping các partition/clustering columns đúng với CQL kỳ vọng.
-- [ ] Đã hiểu `NONE` không tự tạo bảng, `CREATE` có thể lỗi khi bảng đã có, và `CREATE_IF_NOT_EXISTS` không migrate bảng cũ.
-- [ ] Đã phân quyền riêng role runtime và role migration khi phù hợp.
-- [ ] Đã xác định ai điều phối DDL nếu nhiều pod cùng khởi động.
-- [ ] Đã có kế hoạch cho thay đổi cột, index, UDT và primary key.
-- [ ] Đã có kế hoạch backfill khi tạo bảng đọc mới hoặc thay partition key.
-- [ ] Đã xác minh `system_schema`, schema agreement và query CQL thực sự dùng trong repository/`CassandraTemplate`.
-- [ ] Đã kiểm tra consistency level, paging, quyền và hiệu năng trên dữ liệu đại diện.
-- [ ] Đã có hướng xử lý lỗi startup và quy trình rollback code/migration phù hợp.
+- [ ] Identified the **Spring Boot / Spring Data Cassandra version** and the active configuration properties/methods.
+- [ ] Confirmed the keyspace is created beforehand and its replication strategy/RF matches the topology.
+- [ ] Separated lab environments using auto-created schemas from production using migrations.
+- [ ] Verified entities are scanned and partition/clustering column mappings match the expected CQL.
+- [ ] Understood that `NONE` does not create tables, `CREATE` may fail if tables exist, and `CREATE_IF_NOT_EXISTS` does not migrate old tables.
+- [ ] Separated runtime and migration roles/privileges where appropriate.
+- [ ] Identified who coordinates DDL if multiple pods start simultaneously.
+- [ ] Planned how column, index, UDT, and primary key changes will be handled.
+- [ ] Planned data backfill when introducing new read tables or changing partition keys.
+- [ ] Verified `system_schema`, schema agreement, and actual CQL queries used in repositories/`CassandraTemplate`.
+- [ ] Checked consistency levels, paging, permissions, and performance on representative data.
+- [ ] Prepared startup error handling and appropriate code/migration rollback procedures.
 
-**Ghi nhớ:** `NONE` giao quyền quản lý schema cho một bước triển khai khác; `CREATE` cố tạo schema từ mapping; `CREATE_IF_NOT_EXISTS` chỉ tránh tạo lại đối tượng **đã tồn tại**. Cả ba đều phục vụ bước khởi tạo, không thay thế migration, backfill hay kiểm tra tính tương thích. Với hệ thống Spring Data Cassandra chạy lâu dài, quản lý schema tốt nghĩa là thiết kế bảng đúng mẫu truy vấn, triển khai thay đổi có kiểm soát và xác minh schema thật trước khi ứng dụng nhận traffic.
+**Key takeaway:** `NONE` delegates schema management to a separate deployment step; `CREATE` attempts to create schemas from mappings; `CREATE_IF_NOT_EXISTS` only avoids recreating **existing** objects. All three address initialization only and do not replace migrations, backfills, or compatibility checks. For long-lived Spring Data Cassandra systems, sound schema management means designing tables around query patterns, rolling out changes deliberately, and verifying the actual schema before taking traffic.

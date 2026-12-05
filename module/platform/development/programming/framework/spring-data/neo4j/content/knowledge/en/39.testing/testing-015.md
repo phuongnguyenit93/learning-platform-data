@@ -1,34 +1,34 @@
-# Kiểm thử hồi quy truy vấn, dung lượng đồ thị và tính cô lập giữa test
+# Testing Query Regressions, Graph Volume, and Test Isolation
 
-Một truy vấn Spring Data Neo4j có thể vẫn chạy thành công sau khi code thay đổi nhưng trả sai số lượng node, bỏ sót relationship, sắp xếp khác trước hoặc chậm rõ rệt khi graph lớn lên. Ngoài ra, test có thể pass khi chạy riêng nhưng fail khi chạy song song vì dùng chung database, cùng business ID hoặc cleanup quá rộng. Vì vậy, kiểm thử tầng dữ liệu cần bao phủ ba lớp: **hồi quy ngữ nghĩa truy vấn**, **hành vi theo quy mô graph**, và **cô lập dữ liệu giữa các test**.
+A Spring Data Neo4j query may continue executing cleanly after a code change yet return the wrong number of nodes, omit relationships, sort differently, or degrade sharply as the graph grows. Moreover, a test might pass in isolation yet fail when run in parallel due to a shared database, shared business IDs, or overly broad cleanup. Therefore, testing the data layer must cover three layers: **query semantic regressions**, **behavior under graph scale**, and **data isolation across tests**.
 
-Bài này sử dụng một graph đơn giản gồm `Customer`, `Product` và relationship `PURCHASED`. Các ví dụ dùng JUnit 5, AssertJ, Spring Data Neo4j, `Neo4jClient` và Testcontainers. Có thể thay domain model bằng node/relationship của ứng dụng, nhưng nguyên tắc fixture, assertion và isolation vẫn giữ nguyên.
+This lesson uses a simple graph of `Customer`, `Product`, and `PURCHASED` relationships. The examples use JUnit 5, AssertJ, Spring Data Neo4j, `Neo4jClient`, and Testcontainers. You can substitute your application's nodes/relationships, while the fixture, assertion, and isolation principles remain the same.
 
-## 1. Ba lớp kiểm thử cần tách biệt
+## 1. Three Distinct Testing Layers
 
-| Lớp kiểm thử | Câu hỏi cần trả lời | Cách kiểm tra chính |
+| Test Layer | Question to Answer | Primary Verification Approach |
 | --- | --- | --- |
-| Query regression | Truy vấn còn trả đúng graph, số lượng, thứ tự và trường dữ liệu không? | Fixture xác định, assertion kết quả và edge case |
-| Graph volume / performance | Kết quả và query plan có còn phù hợp khi số node/relationship tăng không? | Dataset có cardinality kiểm soát, `EXPLAIN`, `PROFILE`, metrics |
-| Test isolation | Test có thể chạy lặp, chạy song song và theo thứ tự bất kỳ mà không ảnh hưởng nhau không? | Testcontainers, ID riêng, cleanup có scope, schema setup ổn định |
+| Query regression | Does the query still return the right graph, counts, ordering, and fields? | Deterministic fixtures, result assertions, and edge cases |
+| Graph volume / performance | Do results and query plans stay sound as node/relationship counts grow? | Cardinality-controlled datasets, `EXPLAIN`, `PROFILE`, metrics |
+| Test isolation | Can tests run repeatedly, in parallel, and in any order without interfering? | Testcontainers, unique IDs, scoped cleanup, stable schema setup |
 
-Không nên dùng một test duy nhất để trả lời cả ba câu hỏi. Query regression cần ưu tiên tính đúng đắn và ổn định; volume test cần dữ liệu đủ lớn và đo riêng; isolation test cần chứng minh fixture của test này không thể bị test khác đọc hoặc xóa.
+Do not try to answer all three questions in a single test. Query regression should prioritize correctness and stability; volume tests need large enough datasets and separate measurement; isolation tests must prove one test's fixtures cannot be read or deleted by another test.
 
 ```mermaid
 flowchart TD
-    A[Test suite Neo4j] --> B[Query regression]
+    A[Neo4j Test Suite] --> B[Query regression]
     A --> C[Graph volume]
     A --> D[Test isolation]
-    B --> E[Đúng kết quả và semantics]
-    C --> F[Plan, cardinality và latency]
-    D --> G[Fixture riêng và cleanup an toàn]
+    B --> E[Correct results and semantics]
+    C --> F[Plan, cardinality, and latency]
+    D --> G[Dedicated fixtures and safe cleanup]
 ```
 
-## 2. Dùng Neo4j thật cho integration test
+## 2. Using Real Neo4j for Integration Tests
 
-Unit test có thể mock repository hoặc `Neo4jClient` để kiểm tra logic service, nhưng mock không chứng minh Cypher chạy đúng, mapping relationship đúng hoặc transaction rollback thật. Với custom Cypher, repository query và graph mapping, nên có integration test kết nối một Neo4j instance thật.
+Unit tests can mock repositories or `Neo4jClient` to test service logic, but mocks do not prove that Cypher runs cleanly, relationship mapping works, or transactions actually roll back. For custom Cypher, repository queries, and graph mapping, include integration tests connected to a real Neo4j instance.
 
-Testcontainers có thể khởi chạy Neo4j trong Docker cho test:
+Testcontainers can launch Neo4j in Docker for tests:
 
 ```java
 import org.springframework.boot.test.context.SpringBootTest;
@@ -60,17 +60,17 @@ abstract class ProductQueryIntegrationTest {
 }
 ```
 
-Ví dụ giả định dự án đã có Spring Boot test, `spring-boot-starter-data-neo4j`, Testcontainers JUnit Jupiter và module Testcontainers Neo4j. Chọn image Neo4j tương thích với phiên bản SDN/Driver trong dependency management của dự án; pin version cụ thể để kết quả CI có thể tái lập. Docker phải sẵn sàng khi test chạy.
+This example assumes the project already includes Spring Boot test, `spring-boot-starter-data-neo4j`, Testcontainers JUnit Jupiter, and the Testcontainers Neo4j module. Pick a Neo4j image compatible with the SDN/Driver versions in your project's dependency management; pin a specific version so CI outcomes stay reproducible. Docker must be ready when tests run.
 
-`@SpringBootTest` khởi tạo application context và dùng cấu hình Neo4j từ container. Với test tập trung vào repository, có thể dùng test slice `@DataNeo4jTest` nếu cấu hình dự án hỗ trợ; cần import các bean phụ trợ mà slice không tự quét. Dù dùng slice hay full context, test truy vấn thực tế phải kết nối Neo4j chứ không chỉ mock.
+`@SpringBootTest` initializes the application context and uses the Neo4j configuration from the container. For repository-focused tests, you can use the `@DataNeo4jTest` slice if your project setup supports it; import auxiliary beans that the slice does not scan automatically. Whether using a slice or full context, real query tests must connect to Neo4j rather than merely mocking.
 
-### Không dùng database production cho test
+### Do Not Use Production Databases for Tests
 
-Integration test có thể tạo, sửa và xóa dữ liệu. Hãy dùng container riêng hoặc database test chuyên dụng. Không trỏ test suite vào database chứa dữ liệu thật, kể cả khi dự định rollback sau mỗi test.
+Integration tests can create, modify, and delete data. Use a dedicated container or dedicated test database. Never point a test suite at a database holding real data, even if you intend to roll back after every test.
 
-## 3. Thiết kế fixture có định danh riêng
+## 3. Designing Fixtures with Unique Identifiers
 
-Fixture tốt phải nhỏ, dễ hiểu, xác định được kết quả mong đợi và không phụ thuộc thứ tự test. Ví dụ test truy vấn tổng số lượng sản phẩm khách hàng đã mua:
+A good fixture should be small, easy to understand, produce deterministic expected results, and not depend on test order. Example testing a query for total quantities of products purchased by a customer:
 
 ```cypher
 MATCH (c:Customer {customerId: $customerId})-[r:PURCHASED]->(p:Product)
@@ -82,21 +82,21 @@ RETURN p.sku AS sku,
 ORDER BY totalQuantity DESC, sku ASC
 ```
 
-Fixture gồm:
+Fixture contents:
 
-| Customer | Product | Số lượng trong từng relationship | Tổng |
+| Customer | Product | Quantity per Relationship | Total |
 | --- | --- | --- | ---: |
-| C-TEST | SKU-A | 2 và 1 | 3 |
+| C-TEST | SKU-A | 2 and 1 | 3 |
 | C-TEST | SKU-B | 3 | 3 |
 | C-TEST | SKU-C | 1 | 1 |
 
-Với `minimumQuantity = 3`, kết quả mong đợi là `SKU-A` rồi `SKU-B`. Hai sản phẩm cùng tổng số lượng nên `sku ASC` bảo đảm thứ tự ổn định. `SKU-C` phải bị loại bởi điều kiện `WHERE` sau phép tổng hợp.
+With `minimumQuantity = 3`, the expected output is `SKU-A` then `SKU-B`. Both products share the same total quantity, so `sku ASC` guarantees deterministic ordering. `SKU-C` must be filtered out by the post-aggregation `WHERE` clause.
 
-Trong test thực tế, tạo `testRunId` riêng cho từng test và gắn vào tất cả node/relationship được tạo. ID của Customer/Product cũng nên chứa `testRunId` để tránh va chạm với test khác.
+In real tests, generate a distinct `testRunId` per test and attach it to all created nodes/relationships. Customer/Product IDs should also embed `testRunId` to prevent collisions with other tests.
 
-## 4. Kiểm thử query regression qua repository
+## 4. Testing Query Regressions Through Repositories
 
-Entity được dùng trong ví dụ:
+Entity used in the example:
 
 ```java
 import org.springframework.data.neo4j.core.schema.Id;
@@ -117,7 +117,7 @@ public class Product {
 }
 ```
 
-Khai báo repository có custom query:
+Repository declaring the custom query:
 
 ```java
 import java.util.List;
@@ -142,9 +142,9 @@ public interface ProductRepository extends Neo4jRepository<Product, String> {
 }
 ```
 
-Repository trả về `Product` nên test tập trung vào kết quả mapping entity. Nếu query trả DTO/projection, cần assertion thêm cho từng field được alias trong Cypher. Không chỉ kiểm tra danh sách có phần tử; hãy kiểm tra đầy đủ cardinality, thứ tự và giá trị.
+The repository returns `Product`, so tests focus on entity mapping results. If a query returns a DTO/projection, add assertions for every aliased field in Cypher. Do not only assert that the list is non-empty; assert full cardinality, ordering, and values.
 
-### Tạo fixture bằng `Neo4jClient`
+### Creating Fixtures with `Neo4jClient`
 
 ```java
 import java.util.List;
@@ -190,11 +190,11 @@ public class ProductFixture {
 }
 ```
 
-Đoạn fixture trên tạo một Customer và ba Product, trong đó hai relationship trỏ tới cùng một SKU-A để kiểm tra aggregation. Entity `Product` dùng `sku` làm `@Id`; fixture thêm suffix run ID vào SKU để bảo đảm mỗi test có business key riêng.
+This fixture creates one Customer and three Products, with two relationships pointing to the same SKU-A to exercise aggregation. The `Product` entity uses `sku` as `@Id`; the fixture appends the run ID suffix to each SKU so every test gets its own business keys.
 
-## 5. Assertion cho kết quả, thứ tự và edge case
+## 5. Assertions for Results, Ordering, and Edge Cases
 
-Test nên thể hiện rõ điều gì là contract của truy vấn:
+Tests should clearly express the query's contract:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -256,31 +256,31 @@ class ProductQueryRegressionTest extends ProductQueryIntegrationTest {
 }
 ```
 
-Ví dụ dùng một abstract base test class để chia sẻ cấu hình Testcontainers và Spring Test giữa các lớp regression test. Nếu dự án không muốn kế thừa base class, có thể chuyển cấu hình container sang test configuration dùng chung và import vào từng test class; tránh kế thừa một test class cụ thể có method `@Test` vì test runner có thể chạy lại các test được kế thừa.
+This example uses an abstract base test class to share Testcontainers and Spring Test configuration across regression test classes. If your project prefers avoiding base class inheritance, move container configuration into a shared test configuration and import it into each test class; avoid extending a concrete test class containing `@Test` methods because the test runner may re-run inherited tests.
 
-Những assertion hữu ích khác:
+Other valuable assertions:
 
-- Đúng hướng relationship: `Customer -[:PURCHASED]-> Product`, không chấp nhận hướng ngược.
-- Không nhân bản kết quả khi một Product có nhiều relationship.
-- Giá trị tổng hợp đúng khi có nhiều relationship tới cùng node.
-- Ngưỡng bằng, nhỏ hơn và lớn hơn giá trị thực tế.
-- Kết quả rỗng khi node gốc không tồn tại.
-- Property null hoặc thiếu được xử lý theo semantics đã định.
-- Sort ổn định khi hai kết quả có cùng điểm/tổng.
-- Pagination không lặp hoặc bỏ sót record giữa các trang.
-- Parameter được bind đúng, không nối chuỗi dữ liệu người dùng vào Cypher.
+- Exact relationship direction: `Customer -[:PURCHASED]-> Product`, rejecting the reverse direction.
+- No duplicate results when a Product has multiple relationships.
+- Accurate aggregated totals when multiple relationships target the same node.
+- Thresholds equal to, below, and above actual values.
+- Empty result when the root node does not exist.
+- Null or missing properties handled per defined semantics.
+- Stable sorting when two results share the same score/total.
+- Pagination neither duplicates nor drops records across pages.
+- Parameters are bound safely without concatenating user data into Cypher.
 
-## 6. Kiểm thử query mapping và relationship
+## 6. Testing Query Mapping and Relationships
 
-Với repository trả entity có relationship, cần xác minh graph được hydrate đúng:
+For repositories returning entities with relationships, confirm the graph hydrates accurately:
 
-1. Tạo node đầu và node đích bằng fixture có ID riêng.
-2. Tạo relationship với đúng type, direction và property.
-3. Gọi `findById` hoặc custom query.
-4. Kiểm tra node đích, relationship property và cardinality.
-5. Thêm trường hợp không có relationship và trường hợp có nhiều relationship.
+1. Create source and target nodes via fixtures with dedicated IDs.
+2. Create relationships with the right type, direction, and properties.
+3. Call `findById` or the custom query.
+4. Verify target nodes, relationship properties, and cardinality.
+5. Add cases with zero relationships and cases with multiple relationships.
 
-Ví dụ query kiểm tra relationship property:
+Example query checking relationship properties:
 
 ```cypher
 MATCH (c:Customer {customerId: $customerId})-[r:PURCHASED]->(p:Product)
@@ -288,32 +288,32 @@ RETURN p.sku AS sku, r.quantity AS quantity
 ORDER BY sku, quantity
 ```
 
-Không chỉ kiểm tra số lượng Product trả về. Một lỗi mapping có thể vẫn trả đúng node nhưng làm mất quantity, đọc sai hướng hoặc tạo duplicate relationship. Với custom query có aggregation, hãy kiểm tra cả số row trước và sau aggregation.
+Do not check only the count of returned Products. A mapping bug can return the right nodes while dropping `quantity`, reading the wrong direction, or fabricating duplicate relationships. For custom queries using aggregation, verify row counts both before and after aggregation.
 
-## 7. Kiểm thử hồi quy bằng dữ liệu biên
+## 7. Regression Testing with Boundary Data
 
-Một query regression suite tốt nên có fixture nhỏ nhưng bao phủ các trường hợp có thể làm query đổi semantics:
+A strong query regression suite uses small fixtures that cover cases capable of altering query semantics:
 
-| Trường hợp | Điều cần xác minh |
+| Case | What to Verify |
 | --- | --- |
-| Không có node gốc | Kết quả rỗng, không ném lỗi ngoài contract |
-| Node gốc không có relationship | Kết quả rỗng hoặc vẫn có node nếu dùng `OPTIONAL MATCH` theo yêu cầu |
-| Một node có nhiều relationship | Không nhân bản kết quả ngoài ý muốn |
-| Hai nhánh relationship cùng trỏ một node | Aggregation và `DISTINCT` đúng |
-| Property bị thiếu hoặc null | Điều kiện `WHERE`, `coalesce` và mapping đúng semantics |
-| Giá trị nằm đúng ngưỡng | Boundary condition chính xác |
-| Hai kết quả bằng điểm | Có tie-breaker ổn định |
-| Page cuối ít hơn page size | Tổng số record qua các page đúng |
-| Relationship ngược hướng | Query không vô tình match |
-| Parameter chứa ký tự đặc biệt | Binding an toàn và kết quả đúng |
+| Missing root node | Empty result, no unexpected exception outside the contract |
+| Root node with no relationships | Empty result, or root still returned if `OPTIONAL MATCH` is required |
+| Single node with multiple relationships | No unintended result duplication |
+| Two relationship branches targeting the same node | Aggregation and `DISTINCT` are accurate |
+| Missing or null properties | `WHERE` predicates, `coalesce`, and mapping honor semantics |
+| Value right on threshold | Exact boundary condition |
+| Two results tied on score | Stable tie-breaker applied |
+| Last page smaller than page size | Total record count across pages is accurate |
+| Reversed relationship direction | Query does not accidentally match |
+| Parameter with special characters | Safe binding and accurate results |
 
-Đừng snapshot toàn bộ query plan hoặc chuỗi Cypher sinh ra như một golden file bất biến. Framework và planner có thể thay đổi cách viết query mà không đổi kết quả. Hãy ưu tiên kiểm tra contract dữ liệu; chỉ kiểm tra plan ở test hiệu năng chuyên biệt.
+Do not snapshot entire query plans or generated Cypher strings as immutable golden files. Frameworks and planners can alter query phrasing without changing results. Prioritize testing the data contract; check query plans in dedicated performance tests.
 
-## 8. Kiểm tra query plan bằng `EXPLAIN` và `PROFILE`
+## 8. Inspecting Query Plans with `EXPLAIN` and `PROFILE`
 
-`EXPLAIN` yêu cầu Neo4j lập kế hoạch cho query nhưng không thực thi query. `PROFILE` thực thi query và thu thập số liệu thực tế của các operator. Vì `PROFILE` thực sự chạy câu lệnh, không dùng tùy tiện với query ghi trên database dùng chung.
+`EXPLAIN` asks Neo4j to plan the query without executing it. `PROFILE` executes the query and collects actual operator metrics. Because `PROFILE` actually runs the statement, never run it casually with write queries on a shared database.
 
-Ví dụ kiểm tra kế hoạch của truy vấn:
+Example inspecting a query's plan:
 
 ```cypher
 EXPLAIN
@@ -321,7 +321,7 @@ MATCH (c:Customer {customerId: $customerId})-[r:PURCHASED]->(p:Product)
 RETURN p.sku, sum(r.quantity)
 ```
 
-Khi phân tích trong môi trường test riêng:
+When profiling in an isolated test environment:
 
 ```cypher
 PROFILE
@@ -329,20 +329,20 @@ MATCH (c:Customer {customerId: $customerId})-[r:PURCHASED]->(p:Product)
 RETURN p.sku, sum(r.quantity)
 ```
 
-Các điểm cần quan sát:
+Key observations to check:
 
-- Lookup node theo business key có dùng index seek phù hợp hay đang scan toàn label.
-- Số row đi qua từng operator có tăng bất thường do relationship fan-out hay không.
-- Có `CartesianProduct` ngoài ý muốn không.
-- Có sort/aggregation trên tập dữ liệu quá lớn hay không.
-- Số database hits và thời gian từng operator thay đổi thế nào khi cardinality tăng.
-- Query có trả quá nhiều cột hoặc hydrate graph không cần thiết hay không.
+- Whether node lookups by business key use an appropriate index seek or scan the entire label.
+- Whether row counts spike unexpectedly across operators due to relationship fan-out.
+- Whether any unintended `CartesianProduct` appears.
+- Whether sorting/aggregation occurs over an excessively large dataset.
+- How database hits and per-operator timings scale as cardinality increases.
+- Whether the query returns unnecessary columns or hydrates unneeded graphs.
 
-Không nên khẳng định mọi query phải có đúng tên operator `NodeIndexSeek` hoặc một plan tree cố định. Tên operator và lựa chọn planner có thể thay đổi theo Neo4j version, thống kê, index và dữ liệu. Hãy kiểm tra mục tiêu thực tế: lookup có giới hạn, số row hợp lý và không có scan/cartesian ngoài ý muốn.
+Do not assert that every query must contain an exact `NodeIndexSeek` operator name or a rigid plan tree. Operator names and planner choices can vary with Neo4j version, statistics, indexes, and data. Verify practical goals: bounded lookups, reasonable row counts, and no unexpected scans/Cartesian products.
 
-## 9. Tạo graph có dung lượng kiểm soát
+## 9. Creating Controlled-Volume Graphs
 
-Volume test cần fixture có quy mô xác định. Có thể dùng `UNWIND` để tạo dữ liệu test nhanh, đồng thời gắn `testRunId` cho cleanup:
+Volume tests need fixtures at deterministic scales. You can use `UNWIND` to generate test data rapidly while attaching `testRunId` for cleanup:
 
 ```cypher
 UNWIND range(1, $nodeCount) AS i
@@ -354,7 +354,7 @@ CREATE (:Product {
 })
 ```
 
-Tạo relationship có mật độ xác định:
+Creating relationships at a deterministic density:
 
 ```cypher
 MATCH (p:Product {testRunId: $runId})
@@ -365,37 +365,37 @@ WITH products[i] AS source, products[i + 1] AS target
 CREATE (source)-[:RELATED_TO {testRunId: $runId}]->(target)
 ```
 
-Query thứ hai tạo một chuỗi relationship tuyến tính. Với graph có fan-out, hãy tạo số relationship trung bình trên mỗi node theo tham số riêng để kiểm tra các mức density khác nhau.
+The second query builds a linear chain of relationships. For graphs with fan-out, parameterize the average number of relationships per node to test different density levels.
 
-Không dùng dữ liệu ngẫu nhiên không seed cho benchmark; cùng một test run cần có cardinality và phân bố dữ liệu tái lập. Có thể tạo các mức 1.000, 10.000 và 100.000 node, nhưng chọn mức phù hợp tài nguyên CI và thời gian pipeline.
+Do not use unseeded random data for benchmarks; identical test runs must have reproducible cardinality and data distribution. You can generate levels like 1,000, 10,000, and 100,000 nodes, selecting sizes suited to CI resources and pipeline duration.
 
-## 10. Đo kết quả khi graph tăng kích thước
+## 10. Measuring Results as the Graph Scales
 
-Kiểm thử volume không chỉ đếm node. Hãy xác định graph shape:
+Volume testing is more than counting nodes. Define the graph shape:
 
-| Tham số | Ví dụ | Tác động |
+| Parameter | Examples | Impact |
 | --- | ---: | --- |
-| Node count | 1k / 10k / 100k | Kích thước graph |
-| Relationship count | 2k / 50k / 500k | Chi phí traversal và fan-out |
-| Degree trung bình | 2 / 5 / 20 | Số neighbor cần duyệt |
-| Degree tối đa | 100 / 1k | Hot node và skew |
-| Property size | nhỏ / trung bình / lớn | Payload và heap khi mapping |
-| Tỷ lệ node phù hợp filter | 1% / 10% / 100% | Selectivity của query |
+| Node count | 1k / 10k / 100k | Graph size |
+| Relationship count | 2k / 50k / 500k | Traversal and fan-out cost |
+| Average degree | 2 / 5 / 20 | Number of neighbors to traverse |
+| Maximum degree | 100 / 1k | Hot nodes and skew |
+| Property size | small / medium / large | Payload and heap during mapping |
+| Filter match ratio | 1% / 10% / 100% | Query selectivity |
 
-Với mỗi mức dữ liệu, ghi nhận:
+At each data scale, record:
 
-- Kết quả đúng và số record trả về.
-- Query latency p50/p95, không chỉ một lần chạy.
-- Throughput khi chạy batch.
-- Database hits, rows processed và query plan.
-- Heap, transaction memory và thời gian giữ transaction.
-- Lock wait, deadlock và retry nếu có concurrent writer.
+- Accurate results and returned record count.
+- Query latency p50/p95 across multiple runs, not a single execution.
+- Batch execution throughput.
+- Database hits, rows processed, and query plan.
+- Heap usage, transaction memory, and transaction hold duration.
+- Lock waits, deadlocks, and retries if concurrent writers exist.
 
-Tách thời gian tạo fixture khỏi thời gian query được đo. Warm up connection pool và query plan trước khi lấy số liệu. Nếu test đo cả container startup, kết quả đó phản ánh startup cost chứ không phải query performance.
+Separate fixture creation time from measured query execution time. Warm up the connection pool and query plan cache before recording numbers. If a test includes container startup in its measurement, the timing reflects startup overhead rather than query performance.
 
-## 11. Viết volume test có thể tái lập
+## 11. Writing Reproducible Volume Tests
 
-Ví dụ helper tạo node theo batch:
+Example batch node creation helper:
 
 ```java
 import java.util.Map;
@@ -432,7 +432,7 @@ public class GraphVolumeFixture {
 }
 ```
 
-Test xác minh cardinality trước khi chạy query:
+Test verifying cardinality before running queries:
 
 ```java
 long created = graphVolumeFixture.createProducts(runId, 10_000);
@@ -450,29 +450,29 @@ long actual = neo4jClient.query("""
 assertThat(actual).isEqualTo(10_000L);
 ```
 
-Nếu cần test relationship volume, đếm relationship được gắn `testRunId` riêng. Không suy số relationship từ số node vì graph có thể có degree phân bố không đồng đều.
+When testing relationship volume, count relationships tagged with `testRunId` separately. Never infer relationship count from node count because graphs can have uneven degree distributions.
 
-## 12. Performance assertion: tránh ngưỡng thời gian mong manh
+## 12. Performance Assertions: Avoiding Fragile Time Thresholds
 
-Không nên viết unit test kiểu:
+Avoid writing unit-style assertions like:
 
 ```java
 assertThat(Duration.between(start, end).toMillis()).isLessThan(50);
 ```
 
-Ngưỡng tuyệt đối quá nhỏ dễ fail do CPU, GC, Docker scheduling, CI load hoặc cache lạnh. Thay vào đó:
+Tight absolute thresholds easily flake due to CPU noise, GC, Docker scheduling, CI load, or cold caches. Instead:
 
-- Functional CI: xác minh đúng kết quả, không có query plan rõ ràng bất hợp lý và không có tăng cardinality ngoài dự kiến.
-- Performance pipeline riêng: chạy dataset lớn hơn, warm-up, lặp nhiều lần và lưu p50/p95/throughput.
-- So sánh tương đối giữa phiên bản trên cùng loại runner, cùng container image, cùng dataset và cùng cấu hình.
-- Dùng regression budget có biên độ phù hợp và yêu cầu nhiều lần đo vượt ngưỡng trước khi kết luận.
-- Ghi lại Neo4j version, SDN/Driver version, heap, index, dataset size và cấu hình container cùng kết quả.
+- Functional CI: verify accurate results, absence of blatantly bad query plans, and no unexpected cardinality blow-up.
+- Dedicated performance pipeline: run larger datasets, warm up, repeat multiple iterations, and track p50/p95/throughput.
+- Compare versions relatively on the same runner class, same container image, same dataset, and same configuration.
+- Use a regression budget with sensible margins and require multiple threshold violations before flagging a regression.
+- Record Neo4j version, SDN/Driver version, heap, indexes, dataset size, and container configuration alongside results.
 
-Nếu cần cảnh báo plan regression, hãy kiểm tra đặc tính có ý nghĩa như query bắt đầu scan toàn label lớn hoặc tạo Cartesian product. Tránh phụ thuộc toàn bộ chuỗi plan vì planner có thể đổi operator mà vẫn giữ hiệu năng tốt.
+When alerting on plan regressions, check meaningful characteristics such as a query falling back to scanning a large label or introducing a Cartesian product. Avoid asserting the entire plan tree since the planner can change operators while keeping good performance.
 
-## 13. Kiểm tra index và constraint trong test
+## 13. Verifying Indexes and Constraints in Tests
 
-Volume test cần chạy với index/constraint giống môi trường ứng dụng. Ví dụ:
+Volume tests must run with the same indexes/constraints as the application environment. Example:
 
 ```cypher
 CREATE CONSTRAINT product_sku_unique IF NOT EXISTS
@@ -486,13 +486,13 @@ FOR (c:Customer)
 ON (c.customerId)
 ```
 
-Đảm bảo index đã ở trạng thái `ONLINE` trước khi benchmark. Index vừa tạo có thể cần thời gian populate; đo query trước khi index sẵn sàng sẽ cho kết quả sai lệch. Không tạo/xóa schema trong mỗi test method; schema setup nên chạy một lần cho test database hoặc qua migration test.
+Ensure indexes reach the `ONLINE` state before benchmarking. Newly created indexes may take time to populate; measuring queries before indexes are ready skews results. Do not create/drop schemas in every test method; run schema setup once for the test database or via migration tests.
 
-Không nên dựa vào constraint `IF NOT EXISTS` để chứng minh schema đúng: nếu constraint cùng tên tồn tại nhưng cấu hình khác, test vẫn cần kiểm tra label/property/type mong đợi. Schema regression nên có assertion riêng về index/constraint cần thiết.
+Do not rely on `IF NOT EXISTS` alone to prove the schema is right: if a constraint with the same name exists under a different definition, tests still need to check expected labels/properties/types. Schema regressions should have dedicated assertions for required indexes and constraints.
 
-## 14. Cô lập dữ liệu giữa test bằng `testRunId`
+## 14. Isolating Data Across Tests with `testRunId`
 
-Một test không được phụ thuộc vào dữ liệu do test trước tạo ra. Cách đơn giản và hiệu quả là sinh `testRunId` duy nhất cho mỗi test, gắn vào mọi node và relationship thuộc fixture:
+A test must never depend on data created by an earlier test. A simple and effective strategy is generating a unique `testRunId` per test and attaching it to every fixture node and relationship:
 
 ```java
 private String runId;
@@ -503,7 +503,7 @@ void setUp() {
 }
 ```
 
-Khi tạo dữ liệu:
+When creating data:
 
 ```cypher
 CREATE (c:Customer {
@@ -517,96 +517,96 @@ CREATE (p:Product {
 CREATE (c)-[:PURCHASED {testRunId: $runId, quantity: 1}]->(p)
 ```
 
-Cleanup chỉ xóa dữ liệu thuộc test hiện tại:
+Cleanup deletes only data belonging to the current test:
 
 ```cypher
 MATCH (n {testRunId: $runId})
 DETACH DELETE n
 ```
 
-`DETACH DELETE` xóa node và các relationship gắn với node đó. Chỉ dùng cách này khi fixture của test không kết nối tới node dùng chung. Nếu có relationship nối tới dữ liệu dùng chung, hãy xóa relationship có `testRunId` trước, sau đó xóa node test; không detach một node test khỏi graph dùng chung ngoài ý muốn.
+`DETACH DELETE` removes nodes along with relationships attached to them. Only use this when the test's fixtures do not connect to shared nodes. If relationships link to shared data, delete relationships bearing `testRunId` first, then delete the test nodes; never detach a test node from a shared graph unintentionally.
 
-Không dùng cleanup rộng như:
+Never use broad cleanup such as:
 
 ```cypher
 MATCH (n)
 DETACH DELETE n
 ```
 
-trên database được chia sẻ bởi nhiều test hoặc test worker. Câu lệnh này có thể xóa dữ liệu do test khác đang dùng và làm lỗi trở nên không ổn định.
+on a database shared by multiple tests or test workers. That statement can wipe data in use by another test and cause flaky failures.
 
-## 15. Cleanup relationship và node theo scope
+## 15. Scoped Cleanup of Relationships and Nodes
 
-Khi test có thể nối node fixture với node ngoài fixture, xóa relationship được gắn run ID trước:
+When a test might connect fixture nodes to non-fixture nodes, delete relationships tagged with the run ID first:
 
 ```cypher
 MATCH ()-[r {testRunId: $runId}]-()
 DELETE r
 ```
 
-Sau đó xóa các node thuộc run:
+Then delete nodes belonging to the run:
 
 ```cypher
 MATCH (n {testRunId: $runId})
 DELETE n
 ```
 
-Nếu mọi node và relationship đều do test sở hữu, một câu `MATCH (n {testRunId}) DETACH DELETE n` ngắn hơn. Chọn một quy ước thống nhất cho fixture builder và cleanup helper.
+If all nodes and relationships are owned by the test, a single `MATCH (n {testRunId}) DETACH DELETE n` is shorter. Pick a consistent convention across fixture builders and cleanup helpers.
 
-Với test volume tạo hàng trăm nghìn node, cleanup cũng có thể là workload lớn. Thực hiện cleanup sau khi đo xong, hoặc hủy toàn bộ container/database test chuyên biệt thay vì chạy một lệnh delete lớn nếu vòng đời môi trường cho phép. Không tính thời gian cleanup vào latency query đang benchmark.
+For volume tests creating hundreds of thousands of nodes, cleanup itself can be a heavy workload. Run cleanup after finishing measurements, or tear down a dedicated test container/database instead of running a massive delete when the environment lifecycle permits. Never include cleanup time in benchmarked query latency.
 
-## 16. Transaction rollback có đủ để cô lập test không?
+## 16. Is Transaction Rollback Enough to Isolate Tests?
 
-Transaction rollback hữu ích nhưng không nên là cơ chế cô lập duy nhất:
+Transaction rollback helps, yet should not be the sole isolation mechanism:
 
-- Repository method có thể mở transaction riêng nếu test không chạy trong cùng transaction context.
-- Test gọi nhiều thread/session có thể tạo transaction độc lập.
-- Async worker có thể tiếp tục ghi sau khi test method kết thúc.
-- Reactive transaction gắn với Reactor Context; một test publisher không tự động tham gia imperative test-managed transaction.
-- Test dùng `REQUIRES_NEW` có thể commit độc lập với transaction ngoài.
-- DDL/schema operation có thể có quy tắc transaction riêng.
+- Repository methods can open separate transactions if the test does not run in the same transaction context.
+- Tests spawning multiple threads/sessions can create independent transactions.
+- Async workers may keep writing after the test method returns.
+- Reactive transactions attach to the Reactor Context; a test publisher does not automatically join an imperative test-managed transaction.
+- Tests invoking `REQUIRES_NEW` can commit independently of the outer transaction.
+- DDL/schema operations can follow separate transaction rules.
 
-Nếu dùng test-managed transaction của Spring, hãy xác minh rollback thực tế với transaction manager Neo4j và đường gọi đang kiểm thử. Với test reactive, dùng `StepVerifier` để subscribe/await publisher và quản lý transaction bằng `TransactionalOperator` hoặc service boundary phù hợp. Dù vậy, unique fixture ID và cleanup có scope vẫn giúp test bền vững hơn.
+If using Spring's test-managed transactions, verify actual rollback with the Neo4j transaction manager and the exact invocation path under test. For reactive tests, use `StepVerifier` to subscribe/await publishers and manage transactions with `TransactionalOperator` or proper service boundaries. Even then, unique fixture IDs and scoped cleanup keep tests far more resilient.
 
-`@DirtiesContext` làm mới Spring application context, không đồng nghĩa xóa dữ liệu trong Neo4j container đang chạy. Không dùng nó thay cho database cleanup.
+`@DirtiesContext` resets the Spring application context; it does not wipe data inside a running Neo4j container. Never use it as a substitute for database cleanup.
 
-## 17. Chạy test song song an toàn
+## 17. Running Parallel Tests Safely
 
-JUnit có thể chạy test method hoặc class song song. Nếu nhiều test dùng chung Neo4j container/database:
+JUnit can execute test methods or classes in parallel. When multiple tests share a Neo4j container/database:
 
-1. Sinh `testRunId` duy nhất cho mỗi test, không chỉ mỗi class.
-2. Dùng business ID có suffix/prefix từ run ID.
-3. Mọi fixture node và relationship đều mang run ID.
-4. Cleanup chỉ xóa dữ liệu thuộc run hiện tại.
-5. Không thay đổi schema trong từng test method; tạo schema một lần trước suite.
-6. Không dùng một mutable singleton fixture builder giữ state giữa test.
-7. Nếu một test cần thay đổi global schema hoặc cấu hình database, chạy tuần tự hoặc dùng database/container riêng.
-8. Tránh một test cleanup toàn bộ label trong khi test khác đang query label đó.
+1. Generate a unique `testRunId` per test, not merely per class.
+2. Use business IDs suffixed/prefixed with the run ID.
+3. Attach the run ID to every fixture node and relationship.
+4. Clean up only data belonging to the current run.
+5. Never alter schema inside individual test methods; create schema once before the suite.
+6. Never use a mutable singleton fixture builder holding state across tests.
+7. If a test must alter global schema or database configuration, run it sequentially or use a separate database/container.
+8. Avoid having one test wipe an entire label while another test queries that label.
 
-Nếu không thể bảo đảm isolation bằng key riêng, có thể tắt parallel execution cho nhóm test dùng chung database bằng JUnit `@ResourceLock` hoặc cấu hình suite. Đây là biện pháp đồng bộ, không thay thế fixture và cleanup đúng scope.
+If isolation by unique keys cannot be guaranteed, disable parallel execution for tests sharing a database using JUnit `@ResourceLock` or suite configuration. That is a synchronization measure, not a replacement for proper fixtures and scoped cleanup.
 
-## 18. Tổ chức Testcontainers theo chi phí
+## 18. Organizing Testcontainers by Cost
 
-| Chiến lược | Ưu điểm | Đánh đổi |
+| Strategy | Advantages | Trade-offs |
 | --- | --- | --- |
-| Container static dùng chung trong một test class | Startup một lần, test nhanh | Cần fixture ID riêng và cleanup chặt |
-| Singleton container cho cả suite | Giảm thời gian startup nhiều class | Các class phải tuân thủ isolation và schema lifecycle chung |
-| Container riêng cho từng class | Cô lập giữa class tốt hơn | Startup và tài nguyên Docker tăng |
-| Container riêng cho từng method | Cô lập mạnh | Rất chậm, tốn CPU/RAM; hiếm khi cần |
-| Database riêng cho từng test | Cô lập dữ liệu tốt nếu edition hỗ trợ multi-database | Provisioning phức tạp và có thể cần Enterprise |
+| Static container shared within one test class | Starts once, fast tests | Requires unique fixture IDs and strict cleanup |
+| Singleton container for the entire suite | Reduces startup time across many classes | Classes must obey shared isolation and schema lifecycle |
+| Dedicated container per class | Stronger inter-class isolation | Higher startup time and Docker resource usage |
+| Dedicated container per method | Strongest isolation | Very slow, CPU/RAM heavy; rarely needed |
+| Dedicated database per test | Strong data isolation if edition supports multi-database | Complex provisioning and may require Enterprise |
 
-Với CI thông thường, một container cho một class hoặc một suite cùng `testRunId` riêng thường là điểm cân bằng tốt. Nếu dùng singleton container, không để test tự dừng container hoặc xóa schema dùng chung.
+For typical CI, one container per class or per suite paired with unique `testRunId` values is usually a good balance. When using a singleton container, do not let individual tests stop the container or drop shared schema.
 
-## 19. Kiểm thử tính cô lập bằng một test âm
+## 19. Testing Isolation with a Negative Test
 
-Ngoài việc kiểm tra test chạy độc lập, có thể xác minh dữ liệu của run A không xuất hiện trong query của run B:
+Beyond testing each test independently, you can verify that data from run A never appears in queries for run B:
 
 ```cypher
 MATCH (p:Product {testRunId: $runId})
 RETURN count(p) AS total
 ```
 
-Test tạo hai run ID, hai tập dữ liệu riêng, sau đó xác minh mỗi query chỉ nhìn thấy dữ liệu của run tương ứng. Sau cleanup run A, run B vẫn phải tồn tại:
+The test creates two run IDs and two separate datasets, then confirms each query sees only its own run's data. After cleaning up run A, run B must remain intact:
 
 ```java
 assertThat(countProducts(runA)).isEqualTo(2);
@@ -618,11 +618,11 @@ assertThat(countProducts(runA)).isZero();
 assertThat(countProducts(runB)).isEqualTo(3);
 ```
 
-Đây là kiểm thử quan trọng cho cleanup helper, nhất là khi CI chia test thành nhiều worker hoặc test class chạy đồng thời.
+This is an essential test for cleanup helpers, especially when CI splits tests across multiple workers or runs test classes concurrently.
 
-## 20. Reactive test và tính cô lập
+## 20. Reactive Tests and Isolation
 
-Với reactive repository, publisher chỉ chạy khi được subscribe. Dùng `StepVerifier` để đợi hoàn tất trước cleanup:
+For reactive repositories, publishers execute only when subscribed to. Use `StepVerifier` to await completion before cleanup:
 
 ```java
 StepVerifier.create(reactiveProductRepository.findById(productId))
@@ -630,9 +630,9 @@ StepVerifier.create(reactiveProductRepository.findById(productId))
     .verifyComplete();
 ```
 
-Không gọi `subscribe()` rồi kết thúc test ngay; cleanup có thể chạy trước khi query hoàn tất. Nếu cần kiểm thử nhiều thao tác trong một reactive transaction, compose chúng trong cùng pipeline và dùng `TransactionalOperator` hoặc `@Transactional` reactive đúng transaction manager.
+Do not call `subscribe()` and exit the test immediately; cleanup could run before the query completes. To test multiple operations in a single reactive transaction, compose them in the same pipeline and use `TransactionalOperator` or reactive `@Transactional` with the right transaction manager.
 
-Ví dụ:
+Example:
 
 ```java
 Mono<Void> work = reactiveProductRepository.save(product)
@@ -644,57 +644,57 @@ StepVerifier.create(transactionalOperator.transactional(work))
     .verifyComplete();
 ```
 
-Nếu test cần xác minh rollback, sau khi publisher transaction kết thúc hãy đọc bằng một transaction mới để xác nhận node không tồn tại. Không dựa vào một query chạy trong cùng transaction để kết luận dữ liệu đã rollback.
+If a test needs to verify rollback, read from a new transaction after the transactional publisher finishes to confirm the node does not exist. Do not rely on a query running inside the same transaction to conclude data rolled back.
 
-## 21. CI: chia test theo mục tiêu
+## 21. CI: Splitting Tests by Goal
 
-Một pipeline có thể tách thành các nhóm:
+A pipeline can separate tests into groups:
 
-| Nhóm | Nội dung | Tần suất gợi ý |
+| Group | Contents | Suggested Cadence |
 | --- | --- | --- |
-| Unit | Mapping helper, service logic, parameter preparation | Mỗi commit |
-| Query integration | Custom Cypher, repository mapping, transaction | Mỗi pull request |
-| Isolation | Cleanup, run ID, parallel execution | Mỗi pull request hoặc nightly |
-| Graph volume | Dataset lớn, cardinality, `PROFILE`, p95 | Nightly hoặc trước release |
-| Compatibility | Neo4j versions/editions được hỗ trợ | Theo release matrix |
+| Unit | Mapping helpers, service logic, parameter preparation | Every commit |
+| Query integration | Custom Cypher, repository mapping, transactions | Every pull request |
+| Isolation | Cleanup, run IDs, parallel execution | Every pull request or nightly |
+| Graph volume | Large datasets, cardinality, `PROFILE`, p95 | Nightly or pre-release |
+| Compatibility | Supported Neo4j versions/editions | Per release matrix |
 
-Không để volume test lớn làm chậm mọi vòng feedback của developer. Nhưng cũng không bỏ nó hoàn toàn: query regression nhỏ không phát hiện được mọi vấn đề chỉ xuất hiện khi graph có hàng triệu relationship hoặc degree bị lệch mạnh.
+Do not let heavy volume tests slow down every developer feedback loop. Yet do not omit them completely either: small regression tests cannot catch issues that appear only when a graph holds millions of relationships or heavily skewed degrees.
 
-## 22. Lỗi thường gặp
+## 22. Common Pitfalls
 
-| Biểu hiện | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| Test pass riêng nhưng fail khi chạy suite | Dùng business ID cố định hoặc dữ liệu còn sót | Tạo `testRunId` và cleanup theo scope |
-| Kết quả query thay đổi thứ tự | Không có `ORDER BY` tie-breaker | Sắp xếp ổn định theo key phụ |
-| Số row tăng gấp nhiều lần | Relationship fan-out hoặc thiếu aggregation/`DISTINCT` | Assertion cardinality và kiểm tra plan |
-| Query chậm khi graph lớn | Label scan, thiếu index, traversal quá rộng | `EXPLAIN`/`PROFILE`, index đúng property và giới hạn traversal |
-| Benchmark CI lúc pass lúc fail | Ngưỡng latency quá chặt hoặc fixture chưa warm | Tách performance pipeline, warm-up và đo nhiều lần |
-| Test xóa dữ liệu của test khác | Cleanup `MATCH (n) DETACH DELETE n` quá rộng | Xóa theo `testRunId` |
-| Reactive test kết thúc quá sớm | Không chờ publisher hoàn tất | Dùng `StepVerifier` hoặc await phù hợp |
-| `@DirtiesContext` nhưng dữ liệu vẫn còn | Context reset không xóa database | Cleanup graph hoặc hủy container |
-| Profile query làm thay đổi database | `PROFILE` thực thi query | Dùng database test riêng và cleanup; `EXPLAIN` cho plan không thực thi |
-| Volume test cho kết quả thấp bất thường | Đo cả thời gian tạo fixture/index | Tách setup, index population và query measurement |
+| Passes alone yet fails in suite | Fixed business IDs or leftover data | Generate `testRunId` and perform scoped cleanup |
+| Query result ordering shifts | Missing `ORDER BY` tie-breaker | Sort deterministically by secondary key |
+| Row count multiplies several times | Relationship fan-out or missing aggregation/`DISTINCT` | Assert cardinality and inspect plan |
+| Query slows down on large graph | Label scan, missing index, overly broad traversal | `EXPLAIN`/`PROFILE`, index right properties, bound traversal |
+| CI benchmark flakes pass/fail | Tight latency threshold or cold fixture | Separate performance pipeline, warm up, measure repeatedly |
+| Test deletes another test's data | Overly broad `MATCH (n) DETACH DELETE n` cleanup | Delete by `testRunId` |
+| Reactive test ends prematurely | Did not wait for publisher completion | Use `StepVerifier` or appropriate await |
+| `@DirtiesContext` yet data remains | Context reset does not clear the database | Clean up graph or tear down container |
+| Profiling query mutates database | `PROFILE` executes the query | Use dedicated test database and cleanup; use `EXPLAIN` for non-executing plans |
+| Volume test shows abnormally low throughput | Measuring fixture/index creation time too | Separate setup, index population, and query measurement |
 
-## 23. Checklist trước khi merge
+## 23. Pre-Merge Checklist
 
-1. Mỗi custom query có test cho kết quả chính, empty result và boundary conditions.
-2. Assertion kiểm tra cả cardinality, thứ tự, relationship direction và property cần thiết.
-3. Fixture được tạo bằng Neo4j thật cho query/mapping quan trọng.
-4. Test dữ liệu có `testRunId` riêng cho từng test.
-5. Cleanup không xóa node/relationship ngoài phạm vi test.
-6. Schema/index được tạo một lần và đã online trước volume test.
-7. Graph volume có nhiều mức node count, relationship count và degree.
-8. `EXPLAIN`/`PROFILE` được dùng đúng mục đích; không snapshot plan quá cứng.
-9. Performance budget đo trên môi trường ổn định, có warm-up và nhiều lần chạy.
-10. Test song song không chia sẻ business ID hoặc mutable fixture state.
-11. Reactive publisher được subscribe và hoàn tất trước cleanup.
-12. Test rollback được xác minh bằng transaction mới hoặc đọc lại sau khi transaction kết thúc.
+1. Every custom query has tests for primary results, empty results, and boundary conditions.
+2. Assertions verify cardinality, ordering, relationship direction, and required properties.
+3. Fixtures run against real Neo4j for critical queries/mappings.
+4. Test data carries a dedicated `testRunId` per test.
+5. Cleanup never deletes nodes/relationships outside the test's scope.
+6. Schemas/indexes are created once and reach `ONLINE` before volume tests.
+7. Graph volume covers multiple node counts, relationship counts, and degrees.
+8. `EXPLAIN`/`PROFILE` are used appropriately without rigidly snapshotting plans.
+9. Performance budgets are measured in stable environments with warm-up and multiple runs.
+10. Parallel tests never share business IDs or mutable fixture state.
+11. Reactive publishers are subscribed to and finish before cleanup.
+12. Rollback tests are verified via a new transaction or post-transaction read.
 
-## Kết luận
+## Conclusion
 
-Kiểm thử hồi quy truy vấn phải xác minh semantics của graph: đúng node, đúng relationship, aggregation, cardinality, thứ tự và các trường hợp biên. Kiểm thử dung lượng cần tạo graph có quy mô và degree kiểm soát, quan sát `EXPLAIN`/`PROFILE`, đo nhiều lần và tách setup khỏi thời gian query. Tính cô lập được bảo đảm bằng Neo4j test instance, `testRunId` duy nhất, fixture không chia sẻ ngoài ý muốn và cleanup theo scope; rollback hoặc `@DirtiesContext` không thay thế toàn bộ các biện pháp đó. Khi ba lớp này được thiết kế riêng nhưng chạy cùng pipeline, thay đổi query và mapping sẽ dễ phát hiện hồi quy hơn, kể cả khi graph lớn hoặc test chạy song song.
+Query regression testing must verify graph semantics: right nodes, right relationships, aggregations, cardinality, ordering, and boundary cases. Volume testing requires building graphs of controlled size and degree, inspecting `EXPLAIN`/`PROFILE`, measuring across multiple iterations, and separating setup from query timing. Isolation is ensured through dedicated Neo4j test instances, unique `testRunId` markers, avoiding unintended shared fixtures, and scoped cleanup; rollback or `@DirtiesContext` alone does not replace those safeguards. When all three layers are designed distinctly yet executed in the pipeline, query and mapping regressions become far easier to catch—even at large graph scales or under parallel execution.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Boot — `@DataNeo4jTest` test slice](https://docs.spring.io/spring-boot/reference/testing/spring-boot-applications.html)
 - [Spring Data Neo4j 8.1.2 — Testing and repository integration](https://docs.spring.io/spring-data/neo4j/reference/testing.html)

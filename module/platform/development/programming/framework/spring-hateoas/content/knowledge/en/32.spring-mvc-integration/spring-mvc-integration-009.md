@@ -1,70 +1,70 @@
-# MVC và servlet context
+# MVC and Servlet Context
 
-Spring HATEOAS tích hợp với Spring MVC để tạo link dựa trên mapping của controller và request HTTP hiện tại. Khi ứng dụng được triển khai dưới một context path, chạy qua servlet mapping hoặc nằm sau reverse proxy, URI công khai có thể khác với path mà controller khai báo. Hiểu servlet context và request context giúp link `self`, link collection và link hành động luôn trỏ đúng địa chỉ mà client truy cập được.
+Spring HATEOAS integrates with Spring MVC to build links based on controller mappings and the current HTTP request. When an application is deployed under a context path, routed through a servlet mapping, or placed behind a reverse proxy, the public URI can differ from the path declared by the controller. Understanding the servlet context and request context ensures that `self`, collection, and action links always point to addresses clients can actually reach.
 
-Trong Spring MVC, `DispatcherServlet` tiếp nhận request, sử dụng `WebApplicationContext` để tìm controller và xử lý mapping. Spring HATEOAS dùng thông tin mapping cùng request hiện tại để dựng URI. Các API như `WebMvcLinkBuilder`, `ServletUriComponentsBuilder` và `RequestContextHolder` kết nối ba phần đó.
+In Spring MVC, `DispatcherServlet` receives the request and uses `WebApplicationContext` to locate controllers and resolve mappings. Spring HATEOAS uses the mapping metadata together with the current request to construct URIs. APIs such as `WebMvcLinkBuilder`, `ServletUriComponentsBuilder`, and `RequestContextHolder` connect these three parts.
 
-Bài học này thuộc chương **Spring MVC integration** trong module **SPRING_HATEOAS**, tập trung vào quan hệ giữa `ServletContext`, `WebApplicationContext`, `DispatcherServlet`, request context và cách tạo link đúng khi ứng dụng có context path, servlet path hoặc forwarded headers.
+This lesson belongs to the **Spring MVC integration** chapter in the **SPRING_HATEOAS** module, focusing on the relationship between `ServletContext`, `WebApplicationContext`, `DispatcherServlet`, and the request context, as well as how to generate accurate links when an application has a context path, servlet path, or forwarded headers.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt `ServletContext`, `WebApplicationContext` và request context.
-- Giải thích vai trò của `DispatcherServlet` khi Spring HATEOAS tạo link.
-- Phân biệt context path, servlet path, path info và request URI.
-- Dùng `WebMvcLinkBuilder` để tạo link từ mapping controller.
-- Dùng `ServletUriComponentsBuilder` khi cần URI dựa trên request hiện tại.
-- Hiểu cách `RequestContextHolder` cung cấp request cho code tạo link.
-- Cấu hình forwarded headers khi ứng dụng chạy sau reverse proxy.
-- Kiểm thử URI sinh ra với MockMvc và context path.
+- Distinguish `ServletContext`, `WebApplicationContext`, and the request context.
+- Explain the role of `DispatcherServlet` when Spring HATEOAS builds links.
+- Distinguish context path, servlet path, path info, and request URI.
+- Use `WebMvcLinkBuilder` to build links from controller mappings.
+- Use `ServletUriComponentsBuilder` when a URI based on the current request is needed.
+- Understand how `RequestContextHolder` supplies the request to link-building code.
+- Configure forwarded headers when the application runs behind a reverse proxy.
+- Test generated URIs with MockMvc and context paths.
 
-## 1. Các context trong ứng dụng Spring MVC
+## 1. Contexts in a Spring MVC application
 
-Các khái niệm có tên gần giống nhau nhưng đại diện cho những phạm vi khác nhau:
+These concepts have similar names but represent different scopes:
 
-| Thành phần | Phạm vi | Vai trò |
+| Component | Scope | Role |
 |---|---|---|
-| `ServletContext` | Một web application trong servlet container | Cung cấp context path, tài nguyên web, thuộc tính và đăng ký servlet/filter/listener. |
-| `WebApplicationContext` | Spring container dành cho web | Quản lý controller, service, handler mapping, converter và các Spring bean khác. |
-| `HttpServletRequest` | Một HTTP request | Chứa method, URI, context path, servlet path, header, query parameter và thông tin request. |
-| `RequestContextHolder` | Thread hiện tại trong thời gian xử lý request | Cung cấp `RequestAttributes`, thường chứa `ServletRequestAttributes` cho request hiện hành. |
+| `ServletContext` | One web application in the servlet container | Provides context path, web resources, attributes, and servlet/filter/listener registration. |
+| `WebApplicationContext` | Spring container for the web layer | Manages controllers, services, handler mappings, converters, and other Spring beans. |
+| `HttpServletRequest` | A single HTTP request | Holds method, URI, context path, servlet path, headers, query parameters, and request details. |
+| `RequestContextHolder` | Current thread during request processing | Provides `RequestAttributes`, typically holding `ServletRequestAttributes` for the active request. |
 
-`ServletContext` không phải đối tượng đại diện cho một request. Nó tồn tại trong vòng đời web application. `HttpServletRequest` chỉ tồn tại trong vòng đời request. `WebApplicationContext` là container bean của Spring và có thể được liên kết với `ServletContext`.
+`ServletContext` does not represent a single request; it lives for the lifetime of the web application. `HttpServletRequest` exists only for the lifetime of one request. `WebApplicationContext` is Spring's bean container and can be bound to `ServletContext`.
 
-Spring HATEOAS thường không yêu cầu controller inject trực tiếp `ServletContext` để tạo link. Với request MVC thông thường, hãy dùng `WebMvcLinkBuilder`; framework sử dụng mapping và request context phù hợp để dựng URI.
+Spring HATEOAS usually does not require controllers to inject `ServletContext` directly to build links. For standard MVC requests, use `WebMvcLinkBuilder`; the framework uses the appropriate mappings and request context to build URIs.
 
-## 2. DispatcherServlet và WebApplicationContext
+## 2. DispatcherServlet and WebApplicationContext
 
-`DispatcherServlet` là front controller của Spring MVC. Một request đi qua servlet này sẽ được xử lý theo luồng khái quát:
+`DispatcherServlet` is Spring MVC's front controller. A request passing through this servlet is processed along the following general flow:
 
 ```mermaid
 flowchart TD
-    A[HTTP request từ servlet container] --> B[DispatcherServlet]
-    B --> C[HandlerMapping tìm controller method]
-    C --> D[Controller gọi service]
-    D --> E[Controller trả RepresentationModel]
+    A[HTTP request from servlet container] --> B[DispatcherServlet]
+    B --> C[HandlerMapping finds controller method]
+    C --> D[Controller calls service]
+    D --> E[Controller returns RepresentationModel]
     E --> F[HttpMessageConverter / HAL converter]
     F --> G[HTTP response]
 ```
 
-`WebApplicationContext` chứa các bean mà `DispatcherServlet` cần, như controller, `RequestMappingHandlerMapping`, argument resolver và message converter. Trong ứng dụng có cấu hình context phân cấp, có thể tồn tại root application context và một child `WebApplicationContext` cho từng `DispatcherServlet`.
+`WebApplicationContext` holds the beans needed by `DispatcherServlet`, such as controllers, `RequestMappingHandlerMapping`, argument resolvers, and message converters. In applications with a hierarchical context setup, there may be a root application context and a child `WebApplicationContext` per `DispatcherServlet`.
 
-Spring HATEOAS tích hợp với Spring MVC thông qua các thành phần MVC-specific như `WebMvcLinkBuilder` và hypermedia message converter. Khi controller trả `EntityModel`, `CollectionModel` hoặc `PagedModel`, converter phù hợp sẽ serialize representation theo media type client yêu cầu.
+Spring HATEOAS integrates with Spring MVC through MVC-specific components such as `WebMvcLinkBuilder` and hypermedia message converters. When a controller returns `EntityModel`, `CollectionModel`, or `PagedModel`, the matching converter serializes the representation into the media type requested by the client.
 
-Nếu ứng dụng có nhiều `DispatcherServlet` với servlet mapping khác nhau, cần bảo đảm request đang được xử lý trong đúng servlet context và link được tạo từ request tương ứng. Không nên tự lấy một mapping cố định rồi dùng cho mọi servlet.
+If an application has multiple `DispatcherServlet` instances with different servlet mappings, ensure the request is handled in the proper servlet context and links are generated from the corresponding request. Do not pick one fixed mapping and reuse it across every servlet.
 
-## 3. Context path, servlet path và request URI
+## 3. Context path, servlet path, and request URI
 
-Khi dựng URI, cần phân biệt các thành phần của đường dẫn:
+When building URIs, distinguish the components of the path:
 
-| Thuộc tính Servlet API | Ý nghĩa |
+| Servlet API method | Meaning |
 |---|---|
-| `getContextPath()` | Prefix của web application trong servlet container; có thể là chuỗi rỗng khi deploy ở root. |
-| `getServletPath()` | Phần path được ánh xạ tới servlet hiện tại. |
-| `getPathInfo()` | Phần path còn lại sau servlet mapping dạng path, nếu có. |
-| `getRequestURI()` | Path của request trên server, bao gồm context path nhưng không gồm query string. |
-| `getRequestURL()` | URL đầy đủ của request, không bao gồm query string. |
+| `getContextPath()` | Prefix of the web application in the servlet container; may be an empty string when deployed at root. |
+| `getServletPath()` | Path segment mapped to the current servlet. |
+| `getPathInfo()` | Remaining path segment after path-based servlet mapping, if any. |
+| `getRequestURI()` | Request path on the server, including context path but excluding query string. |
+| `getRequestURL()` | Full request URL, excluding query string. |
 
-Ví dụ ứng dụng được deploy với context path `/shop`, `DispatcherServlet` được ánh xạ tới `/api/*`, còn controller xử lý `/orders/42`:
+For example, suppose an application is deployed with context path `/shop`, `DispatcherServlet` is mapped to `/api/*`, and the controller handles `/orders/42`:
 
 ```text
 Context path:  /shop
@@ -73,13 +73,13 @@ Path info:     /orders/42
 Request URI:   /shop/api/orders/42
 ```
 
-Địa chỉ mà client truy cập là `/shop/api/orders/42` trên host và scheme tương ứng. Mapping controller vẫn có thể chỉ là `/orders/{id}` vì servlet mapping `/api/*` đã xác định prefix trước khi request tới handler.
+The address the client accesses is `/shop/api/orders/42` on the corresponding host and scheme. The controller mapping can still remain `/orders/{id}` because the `/api/*` servlet mapping defines the prefix before the request reaches the handler.
 
-Không nên nhầm context path với `@RequestMapping`. Context path phụ thuộc cách deploy ứng dụng; controller mapping thuộc hợp đồng endpoint bên trong ứng dụng. Khi ứng dụng được deploy ở root, context path là `""`; khi deploy dưới `/shop`, context path là `/shop`.
+Do not confuse context path with `@RequestMapping`. Context path depends on how the application is deployed; controller mapping belongs to the internal endpoint contract. When deployed at root, the context path is `""`; when deployed under `/shop`, the context path is `/shop`.
 
-## 4. Tạo link theo controller mapping bằng WebMvcLinkBuilder
+## 4. Building links from controller mappings with WebMvcLinkBuilder
 
-`WebMvcLinkBuilder` là API dành cho Spring MVC. Nó kết hợp mapping trên controller class và method với tham số được truyền vào `methodOn(...)` để tạo URI.
+`WebMvcLinkBuilder` is the API tailored for Spring MVC. It combines mappings on the controller class and method with arguments passed to `methodOn(...)` to generate URIs.
 
 ```java
 import org.springframework.hateoas.EntityModel;
@@ -112,31 +112,31 @@ class OrderController {
 }
 ```
 
-Trong ví dụ, `methodOn(OrderController.class).one(id)` tạo một proxy invocation để Spring HATEOAS đọc annotation mapping và giá trị tham số. Controller method không được thực thi để truy vấn dữ liệu lần thứ hai. `linkTo(...)` dùng request hiện tại làm cơ sở URI, sau đó ghép mapping controller và method.
+In this example, `methodOn(OrderController.class).one(id)` creates a proxy invocation so Spring HATEOAS can inspect mapping annotations and argument values. The controller method is not executed to query data a second time. `linkTo(...)` uses the current request as the base URI, then appends the controller and method mappings.
 
-Nếu request đến qua context path `/shop`, link `self` được tạo trong request đó sẽ giữ prefix tương ứng. Nếu có servlet mapping prefix, URI được tạo cũng cần phản ánh mapping hiện tại.
+If a request arrives under context path `/shop`, the `self` link created during that request preserves the corresponding prefix. If a servlet mapping prefix is present, the generated URI also reflects the active mapping.
 
-Đây là cách ưu tiên khi link trỏ tới controller Spring MVC trong cùng ứng dụng. Khi mapping thay đổi, link builder đọc metadata mapping mới thay vì yêu cầu sửa URL hard-code ở nhiều nơi.
+This is the preferred approach when links point to Spring MVC controllers within the same application. When mappings change, the link builder reads the updated mapping metadata instead of requiring hardcoded URL updates in multiple places.
 
-## 5. methodOn không gọi controller thật
+## 5. methodOn does not invoke the real controller
 
-`methodOn(...)` tạo proxy để ghi nhận method invocation. Ví dụ:
+`methodOn(...)` creates a proxy to record a method invocation. For example:
 
 ```java
 Link orderLink = linkTo(methodOn(OrderController.class).one(42L))
         .withSelfRel();
 ```
 
-Lời gọi `one(42L)` trong biểu thức trên không chạy phần thân controller và không gọi repository/service. Nó chỉ cung cấp method cùng tham số để Spring HATEOAS suy ra mapping.
+Calling `one(42L)` in the expression above does not execute the controller body or call repositories/services. It only supplies the method and arguments so Spring HATEOAS can derive the mapping.
 
-Do đó:
+Therefore:
 
-- Không đặt logic nghiệp vụ vào biểu thức `methodOn(...)`.
-- Không dựa vào giá trị trả về từ controller invocation để lấy DTO.
-- Tham số path/query cần truyền phải là giá trị mà link cần công bố.
-- Với tham số phức tạp hoặc kiểu không thể suy ra URI, hãy cân nhắc tạo link tường minh bằng `UriComponentsBuilder` hoặc một link factory.
+- Do not place business logic inside `methodOn(...)` expressions.
+- Do not rely on the return value from the controller proxy invocation to obtain a DTO.
+- Passed path/query arguments must be the exact values the link should expose.
+- For complex arguments or types whose URI cannot be inferred, consider building the link explicitly with `UriComponentsBuilder` or a link factory.
 
-Ví dụ với query parameter:
+Example with a query parameter:
 
 ```java
 import org.springframework.web.bind.annotation.RequestParam;
@@ -144,24 +144,24 @@ import org.springframework.web.bind.annotation.RequestParam;
 @GetMapping
 CollectionModel<EntityModel<OrderResponse>> all(
         @RequestParam(required = false) String status) {
-    // Trả collection đã lọc theo status.
+    // Return collection filtered by status.
 }
 ```
 
-Khi muốn tạo link tới collection đã lọc, truyền giá trị tương ứng vào invocation proxy:
+When building a link to the filtered collection, pass the target value to the proxy invocation:
 
 ```java
 Link filteredOrders = linkTo(methodOn(OrderController.class).all("PAID"))
         .withRel("orders");
 ```
 
-Spring HATEOAS dùng mapping và tham số invocation để tạo URI phù hợp với method signature. Nếu không muốn một query parameter xuất hiện trong link, dùng giá trị null hoặc một overload/helper khác theo hợp đồng method; hãy kiểm tra URL được tạo trong test.
+Spring HATEOAS uses the mapping and invocation arguments to build a URI matching the method signature. If you do not want a query parameter to appear in the link, pass null or use another overload/helper per the method contract; verify the generated URL in tests.
 
-## 6. RequestContextHolder cung cấp request hiện tại
+## 6. RequestContextHolder provides the current request
 
-`WebMvcLinkBuilder` cần biết request hiện tại để xác định scheme, host, port và servlet mapping làm cơ sở cho link tuyệt đối. Spring MVC đưa request attributes vào `RequestContextHolder` trong thời gian xử lý request.
+`WebMvcLinkBuilder` needs the current request to determine the scheme, host, port, and servlet mapping as the base for absolute links. Spring MVC stores request attributes in `RequestContextHolder` while handling a request.
 
-Có thể đọc request hiện tại để kiểm tra hoặc xử lý một trường hợp đặc biệt:
+You can read the current request to inspect or handle special cases:
 
 ```java
 import jakarta.servlet.http.HttpServletRequest;
@@ -178,35 +178,35 @@ String servletPath = request.getServletPath();
 String requestUri = request.getRequestURI();
 ```
 
-`currentRequestAttributes()` ném `IllegalStateException` nếu thread hiện tại không có request attributes. Trong code ứng dụng, chỉ đọc request context khi đang xử lý request MVC. Không nên gọi tùy tiện trong constructor bean hoặc khi khởi động application context.
+`currentRequestAttributes()` throws `IllegalStateException` if the current thread has no request attributes. In application code, only read the request context while handling an MVC request. Do not call it arbitrarily inside bean constructors or during application context startup.
 
-Spring MVC tự quản lý việc bind và restore request attributes trong luồng xử lý servlet. Không cần tự gọi `RequestContextHolder.setRequestAttributes(...)` trong controller thông thường.
+Spring MVC manages binding and restoring request attributes along the servlet processing flow. You do not need to call `RequestContextHolder.setRequestAttributes(...)` manually in normal controllers.
 
-## 7. RequestContextFilter và RequestContextListener
+## 7. RequestContextFilter and RequestContextListener
 
-Ngoài `DispatcherServlet`, Spring cung cấp hai cơ chế để expose request context cho code chạy trong servlet environment:
+Beyond `DispatcherServlet`, Spring provides two mechanisms to expose the request context to code running in a servlet environment:
 
-- `RequestContextFilter`: filter đưa request attributes vào `RequestContextHolder` trong phạm vi filter chain.
-- `RequestContextListener`: listener bind request context khi servlet container tạo request và dọn dẹp khi request kết thúc.
+- `RequestContextFilter`: a filter that binds request attributes into `RequestContextHolder` for the scope of the filter chain.
+- `RequestContextListener`: a listener that binds the request context when the servlet container creates a request and cleans it up when the request finishes.
 
-Trong một ứng dụng Spring MVC chuẩn, `DispatcherServlet` đã expose request context nên thường không cần thêm hai thành phần này chỉ để `WebMvcLinkBuilder` hoạt động.
+In a standard Spring MVC application, `DispatcherServlet` already exposes the request context, so adding these two components solely for `WebMvcLinkBuilder` is usually unnecessary.
 
-Chúng hữu ích khi một phần xử lý servlet nằm ngoài `DispatcherServlet` nhưng vẫn cần các API phụ thuộc request context. Chỉ đăng ký khi có nhu cầu thực tế; tránh đăng ký trùng lặp nhiều cơ chế quản lý cùng request attributes.
+They are useful when servlet processing occurs outside `DispatcherServlet` yet still invokes APIs that depend on the request context. Only register them when genuinely needed; avoid registering duplicate mechanisms managing the same request attributes.
 
-Nếu code chạy trong executor hoặc thread do ứng dụng tự tạo, request context không tự động được truyền sang thread đó. Không nên dùng `RequestContextHolder` như một kho dữ liệu toàn cục hoặc tự copy request attributes sang background thread mà không kiểm soát vòng đời.
+If code runs in an executor or application-created thread, the request context is not automatically propagated to that thread. Do not treat `RequestContextHolder` as a global data store or manually copy request attributes to background threads without managing their lifecycle.
 
-## 8. ServletUriComponentsBuilder và các điểm bắt đầu URI
+## 8. ServletUriComponentsBuilder and URI starting points
 
-`ServletUriComponentsBuilder` cung cấp các factory dựa trên request servlet hiện tại:
+`ServletUriComponentsBuilder` provides factories based on the current servlet request:
 
-| Factory | URI cơ sở |
+| Factory | Base URI |
 |---|---|
-| `fromCurrentContextPath()` | Scheme, host, port và context path. |
-| `fromCurrentServletMapping()` | Scheme, host, port, context path và servlet mapping hiện tại. |
-| `fromCurrentRequestUri()` | URI đầy đủ của request hiện tại, không gồm query string. |
-| `fromCurrentRequest()` | URI request hiện tại, bao gồm query string. |
+| `fromCurrentContextPath()` | Scheme, host, port, and context path. |
+| `fromCurrentServletMapping()` | Scheme, host, port, context path, and current servlet mapping. |
+| `fromCurrentRequestUri()` | Full URI of the current request, without query string. |
+| `fromCurrentRequest()` | Current request URI, including query string. |
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
@@ -227,13 +227,13 @@ String requestUri = ServletUriComponentsBuilder
         .toUriString();
 ```
 
-Chọn factory theo điểm bắt đầu mà bạn cần. Ví dụ, nếu controller mapping `/orders/{id}` nằm dưới servlet mapping `/api/*`, `fromCurrentServletMapping()` có thể làm base để nối `/orders/{id}`. Nếu dùng `fromCurrentContextPath()`, bạn phải tính cả servlet prefix `/api` trong path được nối.
+Choose the factory matching the starting point you need. For example, if a controller mapping `/orders/{id}` sits beneath servlet mapping `/api/*`, `fromCurrentServletMapping()` serves as the base onto which `/orders/{id}` can be appended. If using `fromCurrentContextPath()`, you must include the `/api` servlet prefix in the appended path.
 
-Không nối lặp context path hoặc servlet path. `fromCurrentRequest()` đã chứa request URI và query string; nếu lại thêm toàn bộ controller path vào đó, kết quả có thể bị lặp endpoint. Với link theo controller mapping, ưu tiên `WebMvcLinkBuilder` để tránh tự xử lý các thành phần này.
+Do not duplicate context path or servlet path segments. `fromCurrentRequest()` already contains the request URI and query string; appending the full controller path again can duplicate the endpoint path. For links matching controller mappings, prefer `WebMvcLinkBuilder` to avoid managing these segments manually.
 
-## 9. Tạo URI thủ công khi cần
+## 9. Building URIs manually when needed
 
-Trong một số trường hợp, link không trỏ tới controller method trong ứng dụng, ví dụ URI của một hệ thống ngoài hoặc một endpoint canonical được cấu hình. Có thể dùng `ServletUriComponentsBuilder` hoặc `UriComponentsBuilder` và sau đó bọc bằng `Link`:
+In some cases, a link does not target a controller method inside the application—for example, an external system URI or a configured canonical endpoint. You can use `ServletUriComponentsBuilder` or `UriComponentsBuilder` and then wrap the result with `Link`:
 
 ```java
 import org.springframework.hateoas.Link;
@@ -247,66 +247,66 @@ Link documentLink = Link.of(
 ).withRel("document");
 ```
 
-Ví dụ tạo URI theo context path hiện tại rồi nối `/documents/100`. Nếu servlet mapping có prefix riêng, cần dùng `fromCurrentServletMapping()` hoặc thêm prefix tương ứng. Đừng vừa lấy servlet mapping làm base vừa nối lại chính prefix đó.
+This example builds a URI from the current context path and appends `/documents/100`. If the servlet mapping has its own prefix, use `fromCurrentServletMapping()` or append the corresponding prefix. Never take the servlet mapping as the base and then append that same prefix again.
 
-Đối với URI bên ngoài, thường nên lấy base URI từ cấu hình có kiểm soát thay vì dùng request host hiện tại. Điều này giúp tránh tạo link tới host không đáng tin cậy khi request đi qua proxy hoặc có Host header không được xác thực.
+For external URIs, obtain the base URI from controlled configuration rather than using the current request host. This prevents generating links to untrusted hosts when requests pass through proxies or carry unvalidated Host headers.
 
-## 10. Context path không phải API version hay controller prefix
+## 10. Context path is not an API version or controller prefix
 
-Ba loại prefix thường bị nhầm:
+Three types of prefixes are frequently confused:
 
-| Loại | Ví dụ | Nơi cấu hình |
+| Kind | Example | Where configured |
 |---|---|---|
-| Context path | `/shop` | Servlet container hoặc cấu hình deploy ứng dụng. |
-| Servlet mapping | `/api/*` | Đăng ký `DispatcherServlet`. |
+| Context path | `/shop` | Servlet container or application deployment configuration. |
+| Servlet mapping | `/api/*` | `DispatcherServlet` registration. |
 | Controller mapping | `/orders/{id}` | `@RequestMapping`, `@GetMapping`. |
 
-API version có thể là một phần của controller mapping, ví dụ `/v1/orders`, hoặc được triển khai theo một cơ chế khác. Không nên đưa version vào context path chỉ để link builder tạo URI có version. Hãy để version thuộc hợp đồng API và mapping mà controller công bố.
+An API version may be part of the controller mapping, such as `/v1/orders`, or implemented through another mechanism. Do not put versions into the context path merely to make the link builder include a version in URIs. Keep versioning in the API contract and controller mappings.
 
-Nếu ứng dụng đổi context path từ root sang `/shop`, link builder có thể phản ánh prefix deploy mới mà không phải sửa từng link. Nếu đổi controller mapping, link builder phản ánh mapping mới khi code được cập nhật.
+If the application changes its context path from root to `/shop`, the link builder reflects the new deployment prefix without editing individual links. If a controller mapping changes, the link builder reflects the new mapping once the code is updated.
 
-## 11. Reverse proxy và forwarded headers
+## 11. Reverse proxies and forwarded headers
 
-Ứng dụng thường chạy sau reverse proxy hoặc ingress. Client gọi địa chỉ công khai:
+Applications often run behind a reverse proxy or ingress. Clients call the public address:
 
 ```text
 https://api.example.com/gateway/orders/42
 ```
 
-Nhưng servlet container có thể nhận request nội bộ:
+Yet the servlet container may receive an internal request:
 
 ```text
 http://orders-service:8080/orders/42
 ```
 
-Nếu ứng dụng không xử lý forwarded headers, link được tạo từ request có thể dùng `http`, hostname nội bộ hoặc thiếu prefix `/gateway`. Reverse proxy thường truyền thông tin công khai qua header chuẩn `Forwarded` hoặc các header `X-Forwarded-*` như `X-Forwarded-Proto`, `X-Forwarded-Host`, `X-Forwarded-Port` và `X-Forwarded-Prefix`.
+If the application does not process forwarded headers, links generated from the request may use `http`, an internal hostname, or miss the `/gateway` prefix. Reverse proxies typically pass public details via the standard `Forwarded` header or `X-Forwarded-*` headers such as `X-Forwarded-Proto`, `X-Forwarded-Host`, `X-Forwarded-Port`, and `X-Forwarded-Prefix`.
 
-Với servlet stack, Spring Framework cung cấp `ForwardedHeaderFilter` để chuyển các forwarded header đáng tin cậy thành thông tin request mà ứng dụng sử dụng. Trong Spring Boot, có thể cấu hình `server.forward-headers-strategy=framework` khi cần xử lý theo cơ chế framework; hãy kiểm tra cấu hình theo phiên bản Boot và môi trường triển khai.
+For the servlet stack, Spring Framework provides `ForwardedHeaderFilter` to translate trusted forwarded headers into request information used by the application. In Spring Boot, `server.forward-headers-strategy=framework` can be configured when framework-level handling is required; verify the setting against your Boot version and deployment environment.
 
-Không tin forwarded header từ client tùy ý. Chỉ bật xử lý khi ứng dụng đứng sau proxy đáng tin cậy đã xóa header do client gửi và ghi lại giá trị đúng. Nếu không, kẻ tấn công có thể giả mạo host, scheme hoặc prefix để khiến ứng dụng sinh link tới địa chỉ không mong muốn.
+Do not trust forwarded headers from arbitrary clients. Only enable processing when the application sits behind a trusted proxy that strips client-sent headers and writes accurate values. Otherwise, an attacker could spoof host, scheme, or prefix to make the application generate links to unintended addresses.
 
-Nếu proxy đã rewrite prefix, hãy cấu hình forwarded header tương ứng và xác nhận proxy gửi đúng `X-Forwarded-Prefix`. Không tự cộng prefix vào mọi link trong controller, vì filter có thể đã áp dụng nó và dẫn đến đường dẫn bị lặp.
+If the proxy rewrites a prefix, configure forwarded header handling accordingly and verify the proxy sends the proper `X-Forwarded-Prefix`. Do not manually prepend the prefix to links in controllers, because the filter may already apply it and cause duplicated path segments.
 
-## 12. Ảnh hưởng của async và background thread
+## 12. Impact of async and background threads
 
-`RequestContextHolder` giữ request attributes theo thread. Khi xử lý đồng bộ trong `DispatcherServlet`, request context có sẵn. Nhưng khi ứng dụng chuyển công việc sang executor, scheduler hoặc một background thread, thread mới không tự động có request attributes.
+`RequestContextHolder` stores request attributes per thread. During synchronous processing in `DispatcherServlet`, the request context is available. However, when the application hands work off to an executor, scheduler, or background thread, the new thread does not automatically have request attributes.
 
-Ví dụ không nên làm:
+Example of what to avoid:
 
 ```java
 executor.execute(() -> {
-    // Không giả định thread này có HttpServletRequest hiện tại.
+    // Do not assume this thread has a current HttpServletRequest.
     Link link = linkTo(methodOn(OrderController.class).one(42L)).withSelfRel();
 });
 ```
 
-Nếu link cần được tạo cho response HTTP, hãy tạo link trong luồng xử lý request khi request context còn tồn tại. Nếu tác vụ nền cần gửi link qua email hoặc lưu vào event, hãy truyền một base URI canonical đã được cấu hình và tạo URI từ dữ liệu rõ ràng, thay vì phụ thuộc vào request thread đã kết thúc.
+If a link is needed for an HTTP response, build it in the request-handling flow while the request context still exists. If a background task must send a link via email or store it in an event, pass a configured canonical base URI and construct the URI from explicit data rather than relying on a finished request thread.
 
-Đối với servlet async, Spring MVC quản lý các lần dispatch theo vòng đời request; tuy nhiên không nên mặc định mọi thread do ứng dụng tạo đều có request context. Hãy kiểm thử đúng mô hình async đang dùng.
+For servlet async, Spring MVC manages dispatches across the request lifecycle; nonetheless, do not assume every thread spawned by the application has a request context. Test according to the specific async model in use.
 
-## 13. Kiểm thử context path bằng MockMvc
+## 13. Testing context paths with MockMvc
 
-MockMvc có thể mô phỏng context path để xác nhận link sinh ra có giữ prefix deploy. Ví dụ:
+MockMvc can simulate a context path to verify generated links preserve the deployment prefix. For example:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -340,13 +340,13 @@ class ServletContextLinkTest {
 }
 ```
 
-Ví dụ giả định ứng dụng dùng `DispatcherServlet` mapping mặc định và controller mapping `/orders/{id}`. MockMvc request URI chứa context path `/shop`; servlet context path được khai báo tương ứng bằng `.contextPath("/shop")`.
+The example assumes the application uses the default `DispatcherServlet` mapping and a controller mapping `/orders/{id}`. The MockMvc request URI contains context path `/shop`; the servlet context path is declared accordingly via `.contextPath("/shop")`.
 
-Nếu ứng dụng dùng servlet mapping `/api/*`, cần mô phỏng cả request URI, context path và servlet path sao cho nhất quán với mapping đã đăng ký. Ví dụ request tới `/shop/api/orders/42` phải phản ánh context path `/shop`, servlet path `/api` và phần path còn lại `/orders/42`. Cấu hình MockMvc cần tương ứng với cách ứng dụng đăng ký DispatcherServlet.
+If the application uses servlet mapping `/api/*`, simulate request URI, context path, and servlet path consistently with the registered mapping. For instance, a request to `/shop/api/orders/42` must reflect context path `/shop`, servlet path `/api`, and remaining path `/orders/42`. MockMvc setup must match how the application registers `DispatcherServlet`.
 
-## 14. Kiểm thử forwarded headers
+## 14. Testing forwarded headers
 
-Nếu ứng dụng bật `ForwardedHeaderFilter`, hãy kiểm thử link theo scheme/host/prefix công khai. Ví dụ request mô phỏng:
+If the application enables `ForwardedHeaderFilter`, test links against the public scheme/host/prefix. Example simulated request:
 
 ```java
 mockMvc.perform(get("/orders/42")
@@ -359,41 +359,41 @@ mockMvc.perform(get("/orders/42")
         .value("https://api.example.com/gateway/orders/42"));
 ```
 
-Đoạn assertion này chỉ đúng khi filter được đăng ký trong MockMvc test, mapping controller là `/orders/{id}` và proxy prefix được xử lý theo cấu hình tương ứng. Nếu test không chạy filter, các header chỉ là dữ liệu header thông thường và không tự thay đổi request URL.
+This assertion only passes when the filter is registered in the MockMvc test, the controller mapping is `/orders/{id}`, and the proxy prefix is handled by the corresponding configuration. If the test does not run the filter, those headers remain ordinary request headers and do not alter the request URL.
 
-Nên kiểm thử thêm trường hợp request không có forwarded header để bảo đảm link vẫn hợp lệ trong môi trường nội bộ. Không nên chỉ test bằng một host cố định nếu ứng dụng có nhiều môi trường deploy.
+You should also test requests without forwarded headers to ensure links remain valid in internal environments. Avoid testing with only one fixed host if the application deploys across multiple environments.
 
-## 15. Lỗi thường gặp
+## 15. Common mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Nhầm `ServletContext` với `HttpServletRequest` | Dùng thông tin deploy thay cho dữ liệu request. | Lấy context path từ request khi cần xử lý URI hiện tại. |
-| Tự nối context path vào link builder | Prefix bị lặp như `/shop/shop/orders/42`. | Để `WebMvcLinkBuilder` xử lý request context. |
-| Bỏ qua servlet mapping | Link thiếu prefix `/api` hoặc dùng sai base path. | Dùng MVC link builder hoặc chọn đúng `fromCurrentServletMapping()`. |
-| Gọi `WebMvcLinkBuilder` ngoài request context | Không xác định được base URI của servlet request. | Tạo link trong request hoặc dùng base URI tường minh. |
-| Dùng `methodOn` như lời gọi controller thật | Kỳ vọng service chạy hoặc nhận DTO trả về. | Hiểu đây là proxy invocation chỉ ghi nhận mapping và tham số. |
-| Tạo link trong background thread | `RequestContextHolder` không có request attributes. | Truyền base URI rõ ràng hoặc tạo link trong request thread. |
-| Không xử lý forwarded headers | Link chứa host nội bộ hoặc scheme sai. | Cấu hình forwarded header filter/strategy phía sau proxy tin cậy. |
-| Tin forwarded header từ client bất kỳ | Có thể sinh link tới host giả mạo. | Chỉ tin header do reverse proxy được kiểm soát ghi lại. |
-| Ghép path với `fromCurrentRequest()` | Path endpoint bị lặp hoặc query string không mong muốn. | Chọn đúng factory context/servlet/request URI. |
-| Test không mô phỏng context path | Lỗi prefix chỉ xuất hiện khi deploy. | Dùng MockMvc `.contextPath(...)` và kiểm tra `href`. |
+| Confusing `ServletContext` with `HttpServletRequest` | Uses deployment metadata instead of request data. | Read context path from the request when handling the current URI. |
+| Manually prepending context path to link builder | Duplicate prefix like `/shop/shop/orders/42`. | Let `WebMvcLinkBuilder` handle the request context. |
+| Ignoring servlet mapping | Links miss `/api` prefix or use the wrong base path. | Use MVC link builder or pick `fromCurrentServletMapping()`. |
+| Calling `WebMvcLinkBuilder` outside request context | Cannot resolve the servlet request's base URI. | Build links during a request or use an explicit base URI. |
+| Treating `methodOn` like a real controller call | Expects service logic to run or return a DTO. | Understand it is a proxy invocation recording mappings and parameters only. |
+| Building links in a background thread | `RequestContextHolder` lacks request attributes. | Pass an explicit base URI or build links on the request thread. |
+| Not handling forwarded headers | Links contain internal hosts or wrong schemes. | Configure forwarded header filter/strategy behind trusted proxies. |
+| Trusting forwarded headers from arbitrary clients | Can generate links to spoofed hosts. | Only trust headers rewritten by a controlled reverse proxy. |
+| Appending paths to `fromCurrentRequest()` | Duplicated endpoint paths or unwanted query strings. | Choose the exact factory for context/servlet/request URI. |
+| Tests not simulating context path | Prefix bugs only appear upon deployment. | Use MockMvc `.contextPath(...)` and verify `href`. |
 
-## 16. Quy trình tạo link đúng servlet context
+## 16. Workflow for building servlet-context-aware links
 
-Khi tích hợp Spring HATEOAS với Spring MVC, hãy thực hiện theo trình tự:
+When integrating Spring HATEOAS with Spring MVC, follow this sequence:
 
-1. Xác định `DispatcherServlet` mapping và context path của ứng dụng.
-2. Dùng `WebMvcLinkBuilder.linkTo(methodOn(...))` cho link trỏ tới controller trong ứng dụng.
-3. Để framework lấy request context thay vì tự ghép context path hoặc servlet path.
-4. Dùng `ServletUriComponentsBuilder` khi cần base URI từ context path, servlet mapping hoặc request URI cụ thể.
-5. Bảo đảm `RequestContextHolder` được dùng trong request thread; không giả định background thread có request attributes.
-6. Nếu chạy sau reverse proxy, cấu hình forwarded headers từ proxy tin cậy và tránh áp dụng prefix hai lần.
-7. Kiểm thử `href` với context path, servlet mapping, scheme/host và forwarded prefix đại diện cho môi trường thật.
-8. Kiểm tra response HAL qua HTTP để xác nhận link có thể truy cập từ client.
+1. Identify the application's `DispatcherServlet` mapping and context path.
+2. Use `WebMvcLinkBuilder.linkTo(methodOn(...))` for links pointing to controllers within the application.
+3. Let the framework resolve the request context instead of manually concatenating context path or servlet path.
+4. Use `ServletUriComponentsBuilder` when a base URI from a specific context path, servlet mapping, or request URI is needed.
+5. Ensure `RequestContextHolder` is used on the request thread; do not assume background threads carry request attributes.
+6. When running behind a reverse proxy, configure forwarded headers from trusted proxies and avoid applying prefixes twice.
+7. Test `href` values with context path, servlet mapping, scheme/host, and forwarded prefix representative of real environments.
+8. Inspect HAL responses over HTTP to confirm links are reachable by clients.
 
-Spring MVC cung cấp request context và metadata mapping để Spring HATEOAS tạo URI phù hợp với ứng dụng đang chạy. Khi phân biệt rõ servlet context, servlet mapping và controller mapping, đồng thời cấu hình forwarded headers đúng, các link hypermedia có thể giữ nguyên tính đúng đắn qua nhiều môi trường deploy mà không cần hard-code prefix trong từng controller.
+Spring MVC provides the request context and mapping metadata so Spring HATEOAS can generate URIs tailored to the running application. By clearly distinguishing servlet context, servlet mapping, and controller mapping—and configuring forwarded headers properly—hypermedia links stay accurate across deployment environments without hardcoding prefixes in every controller.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring HATEOAS – WebMvcLinkBuilder API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/server/mvc/WebMvcLinkBuilder.html)
 - [Spring Framework – ServletUriComponentsBuilder API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/web/servlet/support/ServletUriComponentsBuilder.html)

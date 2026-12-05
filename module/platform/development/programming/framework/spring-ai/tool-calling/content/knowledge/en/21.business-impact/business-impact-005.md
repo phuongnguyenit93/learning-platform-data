@@ -1,45 +1,45 @@
-# Phối hợp nhiều hệ thống bằng outbox hoặc bù trừ khi cần
+# Coordinating Multiple Systems with Outbox or Compensation When Needed
 
-Một tool có thể bắt đầu một quy trình đi qua nhiều dịch vụ: tạo đơn hàng, giữ tồn kho, thu tiền, tạo vận đơn và gửi thông báo. Mỗi dịch vụ sở hữu database riêng và chỉ có thể commit hoặc rollback transaction của chính nó. Nếu ứng dụng gọi tuần tự các API rồi hy vọng tất cả cùng thành công, một lỗi giữa chừng có thể để lại trạng thái dở dang.
+A tool may initiate a process spanning multiple services: creating an order, reserving inventory, capturing payment, creating a shipment, and sending notifications. Each service owns its own database and can only commit or roll back its own transaction. If an application calls APIs sequentially and hopes everything succeeds, a mid-flow failure can leave partial, inconsistent state.
 
-Có hai vấn đề cần giải quyết:
+There are two problems to solve:
 
-- **Đưa sự kiện ra khỏi một service một cách tin cậy:** database đã commit nhưng ứng dụng có thể chết trước khi gửi message; hoặc message được gửi dù transaction database rollback. Transactional outbox giải quyết sự không nhất quán giữa ghi database và publish message.
-- **Điều phối một nghiệp vụ trải qua nhiều service:** một bước có thể thất bại sau khi các bước trước đã commit. Saga phối hợp các local transaction và chạy hành động bù trừ khi cần.
+- **Reliably emitting events out of a service:** the database commits, yet the application crashes before sending the message; or the message is sent even though the database transaction rolls back. A transactional outbox solves the inconsistency between database writes and message publishing.
+- **Orchestrating a business process across multiple services:** a step may fail after earlier steps have already committed. A saga coordinates local transactions and executes compensating actions when needed.
 
-Outbox và saga giải quyết hai phần khác nhau và thường được dùng cùng nhau. Outbox bảo đảm mỗi service phát được thông điệp tương ứng với thay đổi đã commit. Saga quyết định bước tiếp theo, khi nào retry và phải bù trừ những tác động nào.
+Outbox and saga solve two different problems and are frequently used together. The outbox ensures each service emits messages corresponding to committed changes. The saga decides the next step, when to retry, and which effects must be compensated.
 
-Bài này sử dụng Spring AI 2.1.0, Spring Framework và Spring Modulith làm bối cảnh tích hợp. Ví dụ nghiệp vụ là quy trình đặt hàng qua Order, Inventory, Payment và Shipping.
+This lesson uses Spring AI 2.1.0, Spring Framework, and Spring Modulith as its integration context. The business example is an order-placement workflow across Order, Inventory, Payment, and Shipping.
 
-## Vì sao không thể dùng một local transaction cho nhiều service?
+## Why Cannot a Single Local Transaction Span Multiple Services?
 
-Trong kiến trúc database-per-service, Order Service quản lý database đơn hàng, Inventory Service quản lý tồn kho, Payment Service quản lý thanh toán và Shipping Service quản lý vận chuyển. Transaction của Order Service không thể tự rollback transaction đã commit ở Payment Service.
+In a database-per-service architecture, the Order Service manages the orders database, Inventory Service manages stock, Payment Service manages payments, and Shipping Service manages shipments. Order Service's transaction cannot automatically roll back a transaction already committed in Payment Service.
 
-Giả sử ứng dụng làm theo cách tuần tự:
+Suppose the application proceeds sequentially:
 
-1. Ghi order vào database.
-2. Gửi message OrderPlaced.
-3. Gọi Inventory Service để giữ hàng.
-4. Gọi Payment Service để thu tiền.
-5. Gọi Shipping Service để tạo vận đơn.
+1. Write the order to the database.
+2. Publish an `OrderPlaced` message.
+3. Call Inventory Service to reserve stock.
+4. Call Payment Service to capture funds.
+5. Call Shipping Service to create a shipment.
 
-Mỗi bước có một cửa sổ lỗi riêng. Ví dụ database Order commit thành công nhưng broker không nhận được event; hoặc Payment capture thành công nhưng response bị timeout. Ứng dụng không thể biết chắc chỉ từ kết nối HTTP rằng dịch vụ đích chưa xử lý.
+Each step has its own failure window. For example, the Order database commits successfully while the broker misses the event; or Payment captures funds while the response times out. The application cannot know with certainty from the HTTP connection alone that the target service did not process the request.
 
-### Hai kiểu dual write nguy hiểm
+### Two Dangerous Dual-Write Patterns
 
-| Thứ tự | Lỗi có thể xảy ra | Hậu quả |
+| Order | Possible Failure | Consequence |
 |---|---|---|
-| Ghi DB trước, publish message sau | DB commit, process chết trước publish. | Dữ liệu đã đổi nhưng service khác không biết. |
-| Publish message trước, ghi DB sau | Message được gửi, DB transaction rollback. | Service khác xử lý một thay đổi chưa từng commit. |
-| Ghi DB và publish song song | Một bên thành công, bên kia thất bại. | Không thể xác định một kết quả atomic chỉ từ hai lời gọi riêng. |
+| Write DB first, publish message second | DB commits, process dies before publishing. | Data changed, yet other services never learn about it. |
+| Publish message first, write DB second | Message is sent, DB transaction rolls back. | Other services process a change that never committed. |
+| Write DB and publish in parallel | One side succeeds, the other fails. | Impossible to guarantee an atomic outcome from two separate calls. |
 
-Không giải quyết được dual write bằng cách đặt hai lệnh trong cùng @Transactional thông thường. Transaction manager JDBC/JPA quản lý database resource; nó không tự enlist một HTTP call hoặc message broker vào cùng local transaction.
+Dual writes cannot be solved simply by placing both statements inside a standard `@Transactional` method. The JDBC/JPA transaction manager manages database resources; it does not automatically enlist an HTTP call or message broker into the same local transaction.
 
-## Transactional outbox giải quyết dual write như thế nào?
+## How Does the Transactional Outbox Solve Dual Writes?
 
-Outbox là một bảng trong cùng database với dữ liệu nghiệp vụ. Trong một transaction local, service vừa cập nhật trạng thái nghiệp vụ vừa thêm một bản ghi mô tả event cần publish. Nếu transaction commit, cả hai cùng tồn tại. Nếu rollback, cả hai cùng biến mất.
+An outbox is a table inside the same database as the business data. Within one local transaction, the service updates business state and inserts a record describing the event to publish. If the transaction commits, both persist together. If it rolls back, both disappear together.
 
-Một tiến trình relay riêng đọc các bản ghi outbox đã commit rồi gửi chúng đến broker. Sau khi broker xác nhận nhận message, relay đánh dấu bản ghi đã publish.
+A separate relay process reads committed outbox records and sends them to the broker. After the broker acknowledges receipt, the relay marks the record published.
 
 ~~~mermaid
 sequenceDiagram
@@ -56,37 +56,37 @@ sequenceDiagram
     Service->>DB: INSERT outbox (OrderPlaced)
     Service->>DB: COMMIT
     Service-->>API: orderId + PENDING
-    Relay->>DB: Đọc event chưa publish
-    DB-->>Relay: Outbox event đã commit
+    Relay->>DB: Read unpublished events
+    DB-->>Relay: Committed outbox events
     Relay->>Broker: Publish OrderPlaced
     Broker-->>Relay: Broker ACK
-    Relay->>DB: Đánh dấu PUBLISHED
+    Relay->>DB: Mark PUBLISHED
     Broker->>Inventory: Deliver OrderPlaced
     Inventory->>Inventory: Local transaction + deduplication
 ~~~
 
-Điểm quan trọng là service nghiệp vụ chỉ ghi database và outbox trong cùng transaction. Relay chịu trách nhiệm giao message ra ngoài sau commit.
+The key point is that the business service only writes to the database and the outbox in the same transaction. The relay handles delivering messages externally after commit.
 
-## Thiết kế bảng outbox
+## Designing the Outbox Table
 
-Một bảng outbox tối thiểu có thể chứa:
+A minimal outbox table can include:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| event_id | ID duy nhất của event, dùng để deduplicate. |
-| aggregate_type | Loại aggregate, ví dụ Order. |
-| aggregate_id | ID của aggregate phát event. |
-| aggregate_version | Phiên bản hoặc sequence để bảo toàn thứ tự theo aggregate. |
-| event_type | Tên loại event, ví dụ OrderPlaced. |
-| payload | Payload event đã serialize theo schema version. |
-| occurred_at | Thời điểm thay đổi nghiệp vụ xảy ra. |
-| status | PENDING, IN_FLIGHT, PUBLISHED, FAILED. |
-| attempts | Số lần relay thử gửi. |
-| next_attempt_at | Thời điểm được phép retry tiếp. |
-| locked_until | Thời hạn lease để một relay instance claim event. |
-| published_at | Thời điểm broker xác nhận nhận event. |
+| `event_id` | Unique event ID used for deduplication. |
+| `aggregate_type` | Aggregate type, e.g., `Order`. |
+| `aggregate_id` | ID of the aggregate emitting the event. |
+| `aggregate_version` | Version or sequence number to preserve per-aggregate ordering. |
+| `event_type` | Event type name, e.g., `OrderPlaced`. |
+| `payload` | Serialized event payload adhering to a schema version. |
+| `occurred_at` | Timestamp when the business change occurred. |
+| `status` | `PENDING`, `IN_FLIGHT`, `PUBLISHED`, `FAILED`. |
+| `attempts` | Number of delivery attempts by the relay. |
+| `next_attempt_at` | Next timestamp eligible for retry. |
+| `locked_until` | Lease expiration so a relay instance can claim the event. |
+| `published_at` | Timestamp when the broker acknowledged the event. |
 
-Ví dụ DDL rút gọn cho PostgreSQL:
+Abbreviated PostgreSQL DDL example:
 
 ~~~sql
 CREATE TABLE outbox_event (
@@ -110,13 +110,13 @@ CREATE INDEX idx_outbox_pending
     WHERE status IN ('PENDING', 'FAILED');
 ~~~
 
-Đây là schema minh họa. Với hệ quản trị khác, kiểu JSON, cú pháp index và cơ chế claim event sẽ khác. Có thể tách payload lớn sang object storage, nhưng phải giữ tham chiếu bền vững và bảo đảm consumer có thể đọc payload trong suốt thời gian cần replay.
+This is an illustrative schema. For other database engines, JSON types, index syntax, and claim mechanisms differ. Large payloads can be offloaded to object storage, provided a durable reference is kept and consumers can read the payload throughout the replay window.
 
-Event nên là một hợp đồng tích hợp ổn định, ví dụ OrderPlacedV1, thay vì serialize nguyên JPA entity. Không đưa password, token, dữ liệu thanh toán nhạy cảm hoặc internal field không cần thiết vào payload. Hãy định nghĩa rõ schema version và chính sách tương thích khi thêm/đổi field.
+Events should form a stable integration contract—such as `OrderPlacedV1`—rather than serializing raw JPA entities. Exclude passwords, tokens, sensitive payment data, or unnecessary internal fields from the payload. Define explicit schema versions and compatibility rules when adding or changing fields.
 
-## Ghi nghiệp vụ và outbox trong cùng transaction
+## Writing Business State and Outbox in the Same Transaction
 
-Một application service thực hiện hai lệnh ghi trong cùng transaction:
+An application service performs both writes inside the same transaction:
 
 ~~~java
 public record PlaceOrderCommand(
@@ -191,32 +191,32 @@ class OrderApplicationService {
 }
 ~~~
 
-Trong ví dụ, OrderLineEvent là DTO event chỉ chứa mã sản phẩm và số lượng cần thiết cho Inventory Service. Không đưa trực tiếp entity OrderLine hoặc quan hệ JPA vào payload tích hợp.
+In this example, `OrderLineEvent` is an event DTO containing only the product ID and quantity needed by Inventory Service. Never put raw `OrderLine` entities or JPA relationships directly into integration payloads.
 
-Nếu orderRepository.save hoặc outboxRepository.save thất bại, transaction rollback. Không có trường hợp order commit mà event tương ứng không được ghi vào outbox, miễn là cả hai repository tham gia cùng transaction manager và cùng database transaction.
+If `orderRepository.save` or `outboxRepository.save` fails, the transaction rolls back. There is no scenario where the order commits without its corresponding event being persisted in the outbox, provided both repositories participate in the same transaction manager and database transaction.
 
-Không publish message trực tiếp bên trong method @Transactional này rồi mới commit database. Làm như vậy sẽ đưa network/broker latency vào transaction và vẫn không giải quyết được lỗi khi một bên commit còn bên kia không.
+Never publish the message directly inside this `@Transactional` method before committing the database. Doing so pulls network/broker latency into the transaction and still fails to solve split outcomes when one side commits and the other fails.
 
-## Outbox relay: polling hoặc change data capture
+## Outbox Relay: Polling or Change Data Capture
 
-Có hai cách phổ biến để chuyển outbox event sang broker:
+There are two common ways to deliver outbox events to a broker:
 
-| Cách | Cơ chế | Phù hợp khi |
+| Approach | Mechanism | Best Suited When |
 |---|---|---|
-| Polling publisher | Worker truy vấn các row chưa publish theo batch rồi gửi message. | Muốn triển khai đơn giản, kiểm soát retry và trạng thái bằng database. |
-| Change Data Capture (CDC) | Đọc transaction log/WAL/binlog của database và chuyển thay đổi outbox thành message. | Lưu lượng lớn, muốn giảm polling và có hạ tầng CDC như Debezium. |
+| Polling publisher | A worker queries unpublished rows in batches and sends messages. | You want simple deployment with database-managed retries and state. |
+| Change Data Capture (CDC) | Reads the database transaction log/WAL/binlog and streams outbox changes as messages. | High throughput, wanting lower polling overhead, with CDC infrastructure like Debezium. |
 
-### Polling publisher
+### Polling Publisher
 
-Relay có thể chạy theo lịch hoặc worker liên tục. Với nhiều instance, cần cơ chế claim để tránh mọi instance cùng gửi một row. Có thể dùng row lock với FOR UPDATE SKIP LOCKED, hoặc cập nhật lease/claim token bằng một thao tác atomic.
+The relay can run on a schedule or as a continuous worker. With multiple instances, a claim mechanism is needed so every instance does not send the same row. You can use row locking with `FOR UPDATE SKIP LOCKED`, or update a lease/claim token atomically.
 
-Luồng xử lý:
+Processing flow:
 
-1. Mở transaction ngắn để claim một batch event đến hạn.
-2. Ghi locked_until, claim token và trạng thái IN_FLIGHT; commit transaction claim.
-3. Gửi từng message đến broker ngoài transaction database.
-4. Chỉ sau khi broker ACK, cập nhật row thành PUBLISHED và lưu published_at.
-5. Nếu gửi thất bại hoặc timeout, tăng attempts, tính next_attempt_at và giải phóng/để hết lease.
+1. Open a short transaction to claim a batch of due events.
+2. Set `locked_until`, claim token, and status `IN_FLIGHT`; commit the claim transaction.
+3. Send each message to the broker outside any database transaction.
+4. Only after receiving the broker ACK, update the row to `PUBLISHED` and store `published_at`.
+5. If sending fails or times out, increment `attempts`, compute `next_attempt_at`, and release or let the lease expire.
 
 Pseudocode:
 
@@ -244,42 +244,42 @@ public void publishBatch() {
 }
 ~~~
 
-Đây là pseudocode: claimBatch, markPublished và scheduleRetry nên là các transaction service riêng, không giữ một transaction database mở trong khi đợi broker ACK.
+This is pseudocode: `claimBatch`, `markPublished`, and `scheduleRetry` should be separate service transactions, never holding a database transaction open while waiting for a broker ACK.
 
-### Cửa sổ tạo duplicate của relay
+### The Relay's Duplicate Window
 
-Giả sử broker đã nhận message nhưng relay chết trước khi cập nhật PUBLISHED. Khi khởi động lại, relay sẽ gửi message đó lần nữa. Nếu relay đánh dấu PUBLISHED trước khi gửi, một crash sau khi cập nhật nhưng trước khi publish sẽ làm mất message.
+Suppose the broker accepts the message, yet the relay crashes before updating the row to `PUBLISHED`. On restart, the relay sends that message again. Conversely, if the relay marks `PUBLISHED` before sending, a crash after the update and before publishing loses the message.
 
-Vì vậy, outbox relay thường ưu tiên không làm mất event và chấp nhận giao ít nhất một lần (at-least-once). Consumer phải idempotent. Không thể kết luận toàn bộ hệ thống có exactly-once effect chỉ vì broker hoặc producer có tính năng exactly-once.
+Therefore, an outbox relay prioritizes never losing events and accepts at-least-once delivery. Consumers must be idempotent. You cannot conclude the whole system has an exactly-once effect merely because a broker or producer offers an exactly-once feature.
 
-### Change data capture
+### Change Data Capture
 
-Với CDC, connector đọc transaction log của database và phát những row outbox đã commit. Cách này tránh phải polling liên tục và có thể tận dụng ordering của log. Tuy nhiên, cần quản lý offset, retention log, schema history, snapshot, connector restart và xử lý lại message.
+With CDC, a connector reads the database transaction log and emits committed outbox rows. This avoids continuous polling and can preserve log ordering. However, you must manage offsets, log retention, schema history, snapshots, connector restarts, and message reprocessing.
 
-CDC vẫn có thể tạo lại message khi connector phục hồi hoặc offset được reset. Consumer vẫn cần deduplication bằng event ID.
+CDC can still re-emit messages when a connector recovers or an offset resets. Consumers still require deduplication by event ID.
 
-## Retry, dead letter và thứ tự event
+## Retries, Dead Letters, and Event Ordering
 
-Không retry mọi lỗi theo cùng một cách:
+Do not retry every failure the same way:
 
-- Lỗi mạng, broker tạm unavailable hoặc throttling: retry với exponential backoff và jitter.
-- Payload sai schema hoặc thiếu dữ liệu bắt buộc: đánh dấu lỗi cần xử lý; retry vô hạn không sửa được payload.
-- Lỗi quyền hoặc cấu hình: đưa vào trạng thái cần vận hành can thiệp.
-- Hết số lần retry: chuyển dead-letter/quarantine, giữ payload và nguyên nhân để điều tra, không xóa event.
+- Network errors, temporary broker unavailability, or throttling: retry with exponential backoff and jitter.
+- Invalid payload schema or missing required fields: mark for remediation; infinite retries cannot fix malformed payloads.
+- Permission or configuration errors: move to a state requiring operational intervention.
+- Exhausted retry attempts: route to dead-letter/quarantine, keeping payload and error reason for investigation without deleting the event.
 
-Giữ lại event_id, aggregate_id, aggregate_version, correlation ID, attempt count và error category. Tránh log payload nhạy cảm hoặc thông tin xác thực.
+Retain `event_id`, `aggregate_id`, `aggregate_version`, correlation ID, attempt count, and error category. Avoid logging sensitive payloads or credentials.
 
 ### Ordering
 
-Đa số nghiệp vụ chỉ cần thứ tự trong cùng một aggregate, không cần thứ tự toàn hệ thống. Dùng aggregate_id làm message key/partition key và tăng aggregate_version cho mỗi thay đổi. Consumer có thể từ chối hoặc trì hoãn event có version nhảy cóc.
+Most domains only require ordering within a single aggregate, not global ordering across the whole system. Use `aggregate_id` as the message/partition key and increment `aggregate_version` on each change. Consumers can reject or defer out-of-order events whose version skips ahead.
 
-Khi polling nhiều relay instance, phải bảo đảm hai event của cùng aggregate không bị publish đảo thứ tự nếu thứ tự đó có ý nghĩa. Có thể claim theo aggregate, chỉ cho một event chưa hoàn tất trên mỗi aggregate hoặc dùng sequence gate. Không giữ một global lock chỉ để ép toàn bộ hệ thống tuần tự.
+When running multiple polling relay instances, ensure two events for the same aggregate are not published out of order if ordering matters. You can claim per aggregate, allow only one in-flight event per aggregate, or use a sequence gate. Never hold a global lock just to serialize the entire system.
 
-## Consumer phải idempotent
+## Consumers Must Be Idempotent
 
-Message broker có thể giao lại message. Consumer có thể xử lý thành công rồi chết trước khi ACK; broker sẽ giao lại. Vì vậy, consumer cần ghi nhận event đã xử lý trong cùng transaction với thay đổi nghiệp vụ.
+Message brokers can redeliver messages. A consumer may process an event successfully and crash before ACKing; the broker will redeliver it. Therefore, the consumer must record processed events in the same transaction as its business update.
 
-Ví dụ bảng deduplication:
+Example deduplication table:
 
 ~~~sql
 CREATE TABLE processed_event (
@@ -290,7 +290,7 @@ CREATE TABLE processed_event (
 );
 ~~~
 
-Consumer xử lý:
+Consumer handler:
 
 ~~~java
 @Service
@@ -318,15 +318,15 @@ class InventoryEventHandler {
 }
 ~~~
 
-insertIfAbsent cần dùng unique constraint/atomic insert. Nếu event đã được ghi nhận, consumer không thực hiện side effect lần nữa. Nếu reserve thất bại và exception làm transaction rollback, cả bản ghi processed_event cũng rollback; message có thể được retry.
+`insertIfAbsent` must use a unique constraint/atomic insert. If the event was already recorded, the consumer skips repeating the side effect. If `reserve` fails and throws an exception rolling back the transaction, the `processed_event` row rolls back too so the message can be retried.
 
-Nếu consumer cập nhật database rồi lại cần phát event tiếp theo, consumer nên ghi outbox của chính nó trong cùng transaction. Mỗi service dùng outbox ở ranh giới publish và idempotency ở ranh giới consume.
+If a consumer updates its database and must emit a follow-up event, it should write to its own outbox inside the same transaction. Every service uses an outbox at its publish boundary and idempotency at its consume boundary.
 
-## Spring Modulith và Event Publication Registry
+## Spring Modulith and the Event Publication Registry
 
-Trong một ứng dụng Spring Modulith, có thể dùng application event để tách module nghiệp vụ. @ApplicationModuleListener là listener bất đồng bộ và transactional; Event Publication Registry lưu publication entry trong cùng transaction phát event, sau đó theo dõi việc listener hoàn tất. Nếu listener thất bại, entry chưa hoàn tất có thể được resubmit theo chính sách phục hồi.
+Within a Spring Modulith application, application events decouple business modules. `@ApplicationModuleListener` provides an asynchronous, transactional listener; the Event Publication Registry stores a publication entry in the same transaction that publishes the event and tracks listener completion. If a listener fails, incomplete entries can be resubmitted according to recovery policies.
 
-Ví dụ:
+Example:
 
 ~~~java
 public record OrderPlaced(String orderId, String customerId) {
@@ -360,35 +360,35 @@ class InventoryManagement {
 
     @ApplicationModuleListener
     void on(OrderPlaced event) {
-        // Xử lý event trong transaction riêng của listener.
+        // Process event inside the listener's own transaction.
     }
 }
 ~~~
 
-Event Publication Registry giúp không mất publication khi ứng dụng/listener lỗi và cung cấp API để xem/resubmit publication chưa hoàn tất. Đây là cơ chế phù hợp cho event listener trong ứng dụng Spring Modulith. Khi cần externalize event tới broker, hãy cấu hình broker integration và chế độ externalization phù hợp với phiên bản Spring Modulith đang dùng; không coi một @Async @TransactionalEventListener đơn thuần là outbox bền vững.
+The Event Publication Registry prevents losing publications on application/listener failures and exposes APIs to inspect and resubmit incomplete publications. It is well suited for event listeners inside a Spring Modulith application. When externalizing events to a broker, configure broker integration and externalization modes matching your Spring Modulith version; never treat a plain `@Async @TransactionalEventListener` as a durable outbox.
 
-Listener vẫn nên idempotent. Một listener có thể thực hiện side effect rồi process chết trước khi registry ghi nhận completion; lần resubmit tiếp theo có thể chạy lại listener.
+Listeners must still be idempotent. A listener may perform a side effect and then crash before the registry records completion; subsequent resubmission can invoke the listener again.
 
-## Saga: điều phối local transaction qua nhiều service
+## Saga: Coordinating Local Transactions Across Multiple Services
 
-Outbox bảo đảm message phát ra tương ứng với thay đổi đã commit. Nhưng outbox không tự quyết định quy trình phải đi tiếp hay bù trừ. Khi một nghiệp vụ trải qua nhiều database/service, dùng Saga.
+An outbox guarantees emitted messages match committed changes. However, an outbox does not decide whether a workflow should advance or compensate. When a business process spans multiple databases/services, use a Saga.
 
-Một saga là chuỗi local transaction. Mỗi participant commit dữ liệu trong database của mình và phát event/response để kích hoạt bước kế tiếp. Khi một bước không thể tiếp tục, saga có thể:
+A saga is a sequence of local transactions. Each participant commits data in its own database and emits an event/response triggering the next step. When a step cannot proceed, the saga can use:
 
-- **Forward recovery:** retry hoặc tiếp tục khi lỗi chỉ là tạm thời.
-- **Compensation:** chạy một thao tác nghiệp vụ mới để cân bằng những bước đã commit trước đó.
+- **Forward recovery:** retry or resume when the failure is transient.
+- **Compensation:** execute a new business operation to counterbalance previously committed steps.
 
-Ví dụ:
+Example:
 
-| Bước | Local transaction | Event/command tiếp theo |
+| Step | Local Transaction | Next Event/Command |
 |---|---|---|
-| 1. Order | Tạo order PENDING. | OrderPlaced |
-| 2. Inventory | Giữ tồn kho. | InventoryReserved hoặc InventoryRejected |
-| 3. Payment | Thu tiền. | PaymentCaptured hoặc PaymentRejected |
-| 4. Shipping | Tạo vận đơn. | ShipmentCreated |
-| 5. Order | Đánh dấu CONFIRMED. | OrderConfirmed |
+| 1. Order | Create `PENDING` order. | `OrderPlaced` |
+| 2. Inventory | Reserve stock. | `InventoryReserved` or `InventoryRejected` |
+| 3. Payment | Capture payment. | `PaymentCaptured` or `PaymentRejected` |
+| 4. Shipping | Create shipment. | `ShipmentCreated` |
+| 5. Order | Mark `CONFIRMED`. | `OrderConfirmed` |
 
-Nếu Payment bị từ chối sau khi Inventory đã giữ hàng, saga phát lệnh ReleaseInventory. Nếu Shipping thất bại sau khi Payment đã capture, quy trình có thể thử lại Shipping hoặc yêu cầu refund và giải phóng tồn kho theo policy.
+If Payment is rejected after Inventory reserved stock, the saga issues `ReleaseInventory`. If Shipping fails after Payment captured funds, the workflow can retry Shipping or trigger a refund and inventory release per policy.
 
 ~~~mermaid
 stateDiagram-v2
@@ -410,92 +410,92 @@ stateDiagram-v2
     MANUAL_REVIEW --> [*]
 ~~~
 
-## Compensation không phải rollback
+## Compensation Is Not Rollback
 
-Rollback database quay lại trạng thái trước commit trong cùng transaction. Compensation là một transaction mới có mục đích nghiệp vụ đảo ngược hoặc cân bằng tác động đã commit. Nó có thể không khôi phục được trạng thái lịch sử chính xác.
+Database rollback reverts to pre-commit state within the same transaction. Compensation is a brand-new transaction whose business purpose is to reverse or offset an already-committed effect. It may not restore the exact historical state.
 
-| Tác động đã commit | Compensation có thể có | Giới hạn |
+| Committed Effect | Possible Compensation | Limitations |
 |---|---|---|
-| Reserve tồn kho | Release reservation. | Có thể thất bại nếu reservation đã hết hạn hoặc đã được xuất kho. |
-| Capture payment | Refund hoặc void payment. | Refund là giao dịch mới, có thể chậm hoặc bị từ chối. |
-| Tạo booking | Cancel booking. | Có thể có phí hủy hoặc không còn được phép hủy. |
-| Gửi email | Gửi email đính chính. | Không thể thu hồi email đã gửi khỏi hộp thư người nhận. |
-| Cấp quyền truy cập | Thu hồi quyền. | Tài nguyên có thể đã được truy cập trong khoảng thời gian quyền còn hiệu lực. |
+| Reserve inventory | Release reservation. | May fail if the reservation already expired or goods were already picked. |
+| Capture payment | Refund or void payment. | A refund is a new transaction that can be delayed or declined. |
+| Create booking | Cancel booking. | Cancellation fees may apply, or cancellation may no longer be allowed. |
+| Send email | Send a correction email. | You cannot unsend an email from a recipient's inbox. |
+| Grant access | Revoke access. | Protected resources may already have been accessed while permissions were active. |
 
-Mỗi compensation cần:
+Every compensation action needs:
 
-- Có ID riêng và idempotency key.
-- Kiểm tra trạng thái hiện tại trước khi đảo ngược.
-- Lưu kết quả và thời điểm thực hiện.
-- Có retry/backoff cho lỗi tạm thời.
-- Có trạng thái COMPENSATION_FAILED và đường xử lý thủ công.
-- Không chạy nếu bước gốc chưa commit hoặc đã được bù trừ.
+- Its own ID and idempotency key.
+- A check of current state before reversing.
+- Recorded result and execution timestamp.
+- Retry/backoff for transient failures.
+- A `COMPENSATION_FAILED` state and manual handling path.
+- Guards so it never runs if the original step never committed or was already compensated.
 
-Không thiết kế compensation chỉ bằng cách gán lại một field cũ. Ví dụ, cộng tồn kho trở lại phải dựa trên reservation ID và trạng thái xuất kho; refund phải dùng payment reference và số tiền có thể hoàn.
+Do not design compensation simply by overwriting an old field. For instance, restoring inventory must reference the reservation ID and shipment status; a refund must reference the payment reference and refundable balance.
 
-## Chọn choreography hay orchestration
+## Choosing Choreography vs. Orchestration
 
-Có hai cách phối hợp saga:
+There are two ways to coordinate a saga:
 
-| Tiêu chí | Choreography | Orchestration |
+| Criterion | Choreography | Orchestration |
 |---|---|---|
-| Cách điều khiển | Service phát domain event; service khác lắng nghe và thực hiện bước của mình. | Một saga orchestrator gửi command và nhận kết quả từ participant. |
-| Luồng nghiệp vụ | Phân tán qua event handler. | Được mô tả rõ trong state machine/workflow. |
-| Phù hợp | Ít participant, luồng ngắn, các bước tương đối độc lập. | Nhiều participant, nhiều nhánh lỗi, timeout và compensation phức tạp. |
-| Ưu điểm | Ít thành phần điều phối trung tâm, participant ít phụ thuộc trực tiếp. | Dễ nhìn toàn bộ trạng thái, retry, deadline và nhánh compensation. |
-| Chi phí | Luồng event có thể khó lần theo và dễ tạo vòng phụ thuộc. | Cần lưu trạng thái orchestrator và bảo vệ nó khỏi lỗi/duplicate. |
+| Control style | Services emit domain events; other services listen and run their steps. | A saga orchestrator sends commands and receives outcomes from participants. |
+| Business flow | Distributed across event handlers. | Explicitly modeled in a state machine/workflow. |
+| Best suited for | Few participants, short flows, relatively independent steps. | Many participants, complex error branches, timeouts, and compensations. |
+| Benefits | No central coordinator; looser direct coupling among participants. | Clear visibility into overall state, retries, deadlines, and compensation branches. |
+| Costs | Event flows can be hard to trace and risk cyclic dependencies. | Requires persisting orchestrator state and protecting it from crashes/duplicates. |
 
-Không có lựa chọn nào tự cung cấp atomic transaction toàn hệ thống. Mỗi participant vẫn cần local transaction, outbox khi phát event và idempotent consumer khi nhận message.
+Neither option automatically provides a system-wide atomic transaction. Every participant still needs local transactions, an outbox when emitting events, and idempotent consumers when receiving messages.
 
-## Lưu trạng thái saga và correlation
+## Persisting Saga State and Correlation
 
-Với workflow dài, lưu trạng thái saga bền vững thay vì giữ toàn bộ tiến trình trong memory:
+For long-running workflows, persist saga state durably instead of keeping progress only in memory:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| saga_id | Định danh workflow duy nhất. |
-| business_key | ID đơn hàng hoặc nghiệp vụ gốc. |
-| status | Trạng thái tổng thể như RUNNING, COMPENSATING, COMPLETED, FAILED. |
-| current_step | Bước đang chờ hoặc đang thực hiện. |
-| version | Optimistic locking khi nhiều event cùng cập nhật saga. |
-| started_at, updated_at, deadline_at | Theo dõi thời gian và timeout. |
-| last_error_code | Lỗi đã lọc để điều phối/review. |
-| correlation_id | Ghép log, trace và message của toàn workflow. |
+| `saga_id` | Unique workflow identifier. |
+| `business_key` | Root order or business entity ID. |
+| `status` | Overall state such as `RUNNING`, `COMPENSATING`, `COMPLETED`, `FAILED`. |
+| `current_step` | Step currently awaiting or executing. |
+| `version` | Optimistic locking when multiple events update the saga concurrently. |
+| `started_at`, `updated_at`, `deadline_at` | Timing and timeout tracking. |
+| `last_error_code` | Sanitized error code for orchestration/review. |
+| `correlation_id` | Connects logs, traces, and messages across the entire workflow. |
 
-Mỗi bước cũng nên có operation ID, attempt count, trạng thái, idempotency key và kết quả. Event phải mang saga_id hoặc correlation ID để participant biết nó thuộc workflow nào.
+Each step should also record an operation ID, attempt count, status, idempotency key, and outcome. Events must carry `saga_id` or `correlation_id` so participants know which workflow they belong to.
 
-### Xử lý message trùng, sai thứ tự và đến muộn
+### Handling Duplicate, Out-of-Order, and Late Messages
 
-- Dùng event_id để deduplicate message.
-- Dùng saga_id và step_id để deduplicate lệnh thực hiện từng bước.
-- Dùng aggregate version hoặc expected state để từ chối event đến sai thứ tự.
-- Nếu event đến sau khi saga đã terminal, xác định đó là duplicate, late success cần compensation hay sự kiện không còn hợp lệ.
-- Không áp dụng một event chỉ dựa vào tên; phải kiểm tra trạng thái saga hiện tại.
+- Use `event_id` to deduplicate messages.
+- Use `saga_id` and `step_id` to deduplicate step execution commands.
+- Use aggregate version or expected state to reject out-of-order events.
+- If an event arrives after the saga reached a terminal state, classify whether it is a duplicate, a late success needing compensation, or an obsolete event.
+- Never apply an event based solely on its name; always inspect the saga's current state.
 
-Saga không cung cấp isolation như một transaction ACID duy nhất. Trong lúc saga đang chạy, các request khác có thể nhìn thấy trạng thái trung gian. Dùng semantic lock, reservation, optimistic version hoặc trạng thái PENDING để ngăn thao tác xung đột.
+A saga does not provide isolation like a single ACID transaction. While a saga is running, other requests may observe intermediate states. Use semantic locks, reservations, optimistic versions, or `PENDING` states to prevent conflicting operations.
 
-## Retry và phân biệt lỗi kỹ thuật với lỗi nghiệp vụ
+## Retries and Separating Technical Failures from Business Failures
 
-Không phải mọi thất bại đều cần compensation:
+Not every failure requires compensation:
 
-| Loại lỗi | Cách xử lý thường dùng |
+| Error Type | Typical Handling |
 |---|---|
-| Timeout mạng, broker unavailable, HTTP 503 | Retry với backoff và giới hạn attempt. |
-| Consumer crash sau commit nhưng trước ACK | Broker giao lại; deduplication bảo vệ side effect. |
-| Business rule từ chối, ví dụ không đủ tồn kho | Không retry vô hạn; chuyển sang nhánh reject/compensation. |
-| Payload/schema không tương thích | Quarantine/DLQ và xử lý phiên bản; không retry mù quáng. |
-| Provider timeout không rõ đã capture hay chưa | Query trạng thái bằng operation ID trước khi retry. |
-| Compensation thất bại | Retry theo policy hoặc chuyển manual review. |
+| Network timeout, broker unavailable, HTTP 503 | Retry with backoff and attempt limits. |
+| Consumer crashes after commit before ACK | Broker redelivers; deduplication protects the side effect. |
+| Business rule rejection (e.g., insufficient stock) | Do not retry indefinitely; branch to rejection/compensation. |
+| Incompatible payload/schema | Quarantine/DLQ and resolve versioning; do not blindly retry. |
+| Provider timeout with unknown capture outcome | Query status by operation ID before retrying. |
+| Compensation fails | Retry per policy or escalate to manual review. |
 
-Mỗi retry cần idempotency key ổn định. Không tạo key mới cho cùng một logical operation khi message được giao lại, nếu không consumer có thể thực hiện side effect lần nữa.
+Every retry needs a stable idempotency key. Never generate a new key for the same logical operation upon redelivery, or consumers may perform the side effect twice.
 
-## Kết hợp outbox và saga trong Spring AI Tool Calling
+## Combining Outbox and Saga in Spring AI Tool Calling
 
-Mô hình nên yêu cầu một tool bắt đầu use case nghiệp vụ. Application service tạo saga, ghi trạng thái ban đầu và outbox command/event trong cùng transaction. Các service phía sau tiếp tục saga bất đồng bộ.
+The model should invoke one tool to initiate the business use case. The application service creates the saga, persists initial state, and writes the outbox command/event in the same transaction. Downstream services advance the saga asynchronously.
 
-Không nên để mô hình tự gọi lần lượt reserveInventory, capturePayment, createShipment như ba tool độc lập nếu nghiệp vụ yêu cầu phối hợp và bù trừ. Mô hình có thể dừng giữa các lần gọi, gọi sai thứ tự hoặc lặp lại một bước sau khi không nhận được kết quả.
+Avoid letting the model sequentially call `reserveInventory`, `capturePayment`, and `createShipment` as three independent tools if the business requires coordination and compensation. The model can stop midway, call them out of order, or repeat a step after failing to receive an answer.
 
-### Tool chỉ khởi tạo workflow
+### Tool Only Initiates the Workflow
 
 ~~~java
 public record StartOrderResult(
@@ -514,7 +514,7 @@ class OrderWorkflowTools {
         this.workflowService = workflowService;
     }
 
-    @Tool(description = "Bắt đầu quy trình đặt hàng và trả về mã theo dõi")
+    @Tool(description = "Start the order placement workflow and return a tracking ID")
     public StartOrderResult placeOrder(
             String cartId,
             ToolContext toolContext) {
@@ -525,7 +525,7 @@ class OrderWorkflowTools {
         return workflowService.start(cartId, tenantId, actorId);
     }
 
-    @Tool(description = "Tra cứu trạng thái quy trình đặt hàng theo mã saga")
+    @Tool(description = "Look up order workflow status by saga ID")
     public OrderWorkflowStatus getOrderWorkflowStatus(
             String sagaId,
             ToolContext toolContext) {
@@ -536,7 +536,7 @@ class OrderWorkflowTools {
 }
 ~~~
 
-Service start thực hiện một transaction local:
+The `start` service executes one local transaction:
 
 ~~~java
 @Transactional
@@ -564,84 +564,84 @@ public StartOrderResult start(
 }
 ~~~
 
-Đây là ví dụ kiến trúc; các service, repository và event type là thành phần ứng dụng. Outbox relay gửi command sau khi transaction commit. Orchestrator cập nhật saga state khi nhận kết quả từ participant.
+This is an architectural illustration; services, repositories, and event types are application components. The outbox relay dispatches the command after transaction commit. The orchestrator updates saga state as participant outcomes arrive.
 
-### Trả kết quả trung thực cho mô hình
+### Returning Honest Outcomes to the Model
 
-Khi tool trả RUNNING, mô hình chỉ nên thông báo quy trình đã được tiếp nhận và cung cấp mã theo dõi. Không nói đơn hàng đã xác nhận hoặc thanh toán thành công khi saga chưa đạt trạng thái COMPLETED.
+When the tool returns `RUNNING`, the model should only inform the user that the workflow has been accepted and provide the tracking ID. Never claim the order is confirmed or payment succeeded before the saga reaches `COMPLETED`.
 
-Có thể cung cấp tool đọc getOrderWorkflowStatus(sagaId) để mô hình trả lời khi người dùng hỏi tiến độ. Tool này phải kiểm tra tenant/user từ ToolContext; không cho mô hình tự cung cấp tenant ID hoặc truy cập saga của người khác.
+You can expose a read tool `getOrderWorkflowStatus(sagaId)` so the model can answer progress questions. That tool must verify tenant/user from `ToolContext`; never let the model supply tenant IDs or access another user's saga.
 
-Với thao tác nhạy cảm như capture payment hoặc hủy đơn, dùng cơ chế xác nhận của ứng dụng/Spring AI trước khi bắt đầu side effect. Model chỉ đề xuất thao tác; authorization, confirmation, idempotency và saga state vẫn do ứng dụng kiểm soát.
+For sensitive actions such as payment capture or order cancellation, use application/Spring AI confirmation before starting side effects. The model only proposes actions; authorization, confirmation, idempotency, and saga state remain under application control.
 
-## Kiểm thử outbox và saga
+## Testing Outbox and Saga
 
-Nên kiểm thử từng ranh giới lỗi, đặc biệt là các điểm process có thể chết sau khi một bên đã thành công.
+Test every failure boundary, especially points where a process can crash after one side succeeds.
 
-| Tình huống | Kết quả cần xác minh |
+| Scenario | What to Verify |
 |---|---|
-| DB transaction rollback | Không có business row hoặc outbox event tương ứng. |
-| DB commit thành công, relay chưa chạy | Outbox row còn pending và được gửi sau. |
-| Broker ACK, relay chết trước mark published | Message có thể gửi lại; consumer chỉ áp dụng side effect một lần. |
-| Broker unavailable | Event được retry với backoff; không mất row. |
-| Nhiều relay instance | Claim/lease không làm mất event; thứ tự theo aggregate được bảo toàn khi cần. |
-| Consumer nhận cùng event hai lần | Processed-event unique key chặn side effect trùng. |
-| Consumer commit nhưng ACK thất bại | Redelivery không làm cập nhật nghiệp vụ lần nữa. |
-| Event đến sai thứ tự | Version/state guard từ chối hoặc trì hoãn event. |
-| Payment thất bại vì business rule | Saga chạy nhánh compensation phù hợp. |
-| Payment timeout không rõ kết quả | Query provider theo operation ID trước khi retry. |
-| Compensation thất bại | Saga ở COMPENSATION_FAILED/manual review và có thể tiếp tục sau. |
-| Duplicate command từ model/tool retry | Idempotency key trả lại saga/operation cũ. |
-| Server restart giữa saga | Saga state, outbox và step log khôi phục được. |
-| Event schema version cũ | Consumer tương thích hoặc quarantine có lý do. |
-| Hai saga cùng cập nhật một resource | Reservation, version hoặc semantic lock bảo vệ invariant. |
+| DB transaction rolls back | Neither business row nor outbox event exists. |
+| DB commits, relay has not run yet | Outbox row remains pending and is sent later. |
+| Broker ACK, relay dies before marking published | Message may resend; consumer applies side effect only once. |
+| Broker unavailable | Event retries with backoff; no rows lost. |
+| Multiple relay instances | Claim/lease prevents lost events; per-aggregate order preserved when needed. |
+| Consumer receives the same event twice | Processed-event unique key blocks duplicate side effects. |
+| Consumer commits but ACK fails | Redelivery does not apply the business update again. |
+| Out-of-order event arrives | Version/state guard rejects or defers the event. |
+| Payment fails due to business rule | Saga runs the appropriate compensation branch. |
+| Payment timeout with unknown outcome | Queries provider by operation ID before retrying. |
+| Compensation fails | Saga moves to `COMPENSATION_FAILED`/manual review and can resume later. |
+| Duplicate command from model/tool retry | Idempotency key returns the existing saga/operation. |
+| Server restarts mid-saga | Saga state, outbox, and step logs recover cleanly. |
+| Older event schema version | Consumer handles compatibly or quarantines with reason. |
+| Two sagas update the same resource concurrently | Reservation, version, or semantic lock protects invariants. |
 
-Với test tích hợp, dùng database và broker test thật hoặc container phù hợp. Tạo fault injection tại các điểm sau: sau DB commit, sau broker ACK, sau consumer DB commit và trước ACK. Không chỉ mock happy path vì phần khó của outbox/saga nằm ở crash window và redelivery.
+For integration tests, use a real test database and broker or appropriate containers. Inject faults at these points: after DB commit, after broker ACK, and after consumer DB commit before ACK. Do not mock only the happy path, because the hardest parts of outbox/saga lie in crash windows and redelivery.
 
-## Bài tập thực hành
+## Hands-On Exercise
 
-Xây dựng quy trình đặt hàng có tồn kho, thanh toán và vận chuyển:
+Build an order-placement workflow involving inventory, payment, and shipping:
 
-1. Order Service tạo order PENDING và OrderPlaced outbox event trong một transaction.
-2. Relay gửi event đến broker; mô phỏng broker unavailable và process crash sau ACK.
-3. Inventory Service consume event idempotently, reserve stock và ghi InventoryReserved outbox event.
-4. Payment Service capture payment bằng provider idempotency key và phát PaymentCaptured hoặc PaymentRejected.
-5. Orchestrator lưu trạng thái saga và quyết định tạo shipment hoặc compensation.
-6. Nếu payment bị từ chối, release inventory và chuyển order sang CANCELLED.
-7. Nếu shipment thất bại tạm thời, retry forward; nếu thất bại vĩnh viễn sau payment capture, thực hiện refund rồi release inventory.
-8. Kiểm thử duplicate event, out-of-order event, timeout không rõ kết quả và compensation thất bại.
-9. Tạo một @Tool bắt đầu saga và một tool đọc trạng thái; cả hai dùng tenant/user từ ToolContext.
-10. Xác minh câu trả lời model không tuyên bố hoàn tất khi saga còn RUNNING hoặc COMPENSATION_PENDING.
+1. Order Service creates a `PENDING` order and an `OrderPlaced` outbox event in one transaction.
+2. Relay sends the event to the broker; simulate broker unavailability and a process crash right after ACK.
+3. Inventory Service consumes the event idempotently, reserves stock, and writes an `InventoryReserved` outbox event.
+4. Payment Service captures payment using a provider idempotency key and emits `PaymentCaptured` or `PaymentRejected`.
+5. Orchestrator persists saga state and decides whether to create a shipment or trigger compensation.
+6. If payment is rejected, release inventory and move the order to `CANCELLED`.
+7. If shipping fails transiently, retry forward; if it fails permanently after payment capture, issue a refund and then release inventory.
+8. Test duplicate events, out-of-order events, unknown-outcome timeouts, and failed compensations.
+9. Create one `@Tool` to start the saga and one read tool to check status; both read tenant/user from `ToolContext`.
+10. Verify the model's response never claims completion while the saga is still `RUNNING` or `COMPENSATION_PENDING`.
 
-Bạn hoàn thành khi có thể giải thích event nào được ghi cùng business transaction, ai relay event, consumer deduplicate bằng gì, saga chuyển trạng thái ra sao khi một bước thất bại và compensation nào cần chạy.
+You are finished when you can explain which event is written with which business transaction, who relays events, how consumers deduplicate, how the saga transitions when a step fails, and which compensations must run.
 
-## Danh sách kiểm tra trước khi triển khai
+## Pre-Deployment Checklist
 
-- [ ] Xác định rõ thao tác nào nằm trong local transaction của từng service.
-- [ ] Ghi business state và outbox event trong cùng transaction.
-- [ ] Relay chỉ đánh dấu published sau broker ACK.
-- [ ] Chấp nhận at-least-once delivery và thiết kế consumer idempotent.
-- [ ] Có event ID, aggregate ID, sequence/version, schema version và correlation ID.
-- [ ] Có lease/claim để nhiều relay instance không xử lý cùng row ngoài ý muốn.
-- [ ] Có retry/backoff, dead letter/quarantine và công cụ resubmit.
-- [ ] Bảo toàn thứ tự theo aggregate khi nghiệp vụ yêu cầu.
-- [ ] Consumer ghi deduplication marker cùng transaction với business update.
-- [ ] Consumer phát event tiếp theo bằng outbox của chính service.
-- [ ] Saga lưu trạng thái và step log bền vững.
-- [ ] Chọn choreography hoặc orchestration dựa trên số bước và độ phức tạp của nhánh lỗi.
-- [ ] Phân biệt lỗi tạm thời cần forward recovery với lỗi nghiệp vụ cần compensation.
-- [ ] Compensation có idempotency, kiểm tra trạng thái và đường xử lý thất bại.
-- [ ] Có semantic lock/version/reservation để xử lý concurrent saga.
-- [ ] Tool của Spring AI khởi tạo hoặc tra cứu workflow; application service/orchestrator sở hữu trình tự nghiệp vụ.
-- [ ] ToolContext cung cấp tenant/user đáng tin cậy; authorization được kiểm tra ở service.
-- [ ] Model chỉ thông báo trạng thái saga đã được xác minh.
-- [ ] Có fault-injection test cho các crash window, duplicate, ordering và compensation.
+- [ ] Clearly defined which operations belong in each service's local transaction.
+- [ ] Business state and outbox events are written in the same transaction.
+- [ ] Relay marks `PUBLISHED` only after broker ACK.
+- [ ] At-least-once delivery is accepted and consumers are designed to be idempotent.
+- [ ] Events include event ID, aggregate ID, sequence/version, schema version, and correlation ID.
+- [ ] Leases/claims prevent multiple relay instances from unintentionally processing the same row.
+- [ ] Retry/backoff, dead-letter/quarantine, and resubmission tooling are in place.
+- [ ] Per-aggregate ordering is preserved where business logic requires it.
+- [ ] Consumers write deduplication markers in the same transaction as business updates.
+- [ ] Consumers emit follow-up events using their own service outbox.
+- [ ] Sagas persist state and step logs durably.
+- [ ] Choreography vs. orchestration is chosen based on step count and error-branch complexity.
+- [ ] Transient errors needing forward recovery are distinguished from business failures needing compensation.
+- [ ] Compensations have idempotency, current-state checks, and failure-handling paths.
+- [ ] Semantic locks/versions/reservations handle concurrent sagas.
+- [ ] Spring AI tools initiate or query workflows; application services/orchestrators own business sequencing.
+- [ ] `ToolContext` supplies trusted tenant/user; authorization is enforced in services.
+- [ ] Models only report verified saga statuses.
+- [ ] Fault-injection tests cover crash windows, duplicates, ordering, and compensation.
 
-Transactional outbox bảo đảm thay đổi dữ liệu và ý định phát event được commit cùng nhau trong một service. Saga phối hợp các local transaction qua nhiều service và dùng forward recovery hoặc compensation để đạt trạng thái nghiệp vụ mong muốn. Khi kết hợp hai pattern, mỗi bước có thể được retry và phục hồi sau crash mà không giả định tồn tại một transaction ACID bao trùm toàn hệ thống.
+The transactional outbox guarantees data changes and event-emission intent commit together within one service. Sagas coordinate local transactions across services and use forward recovery or compensation to reach a consistent business state. Combining both patterns allows each step to retry and recover from crashes without assuming a single ACID transaction spans the entire system.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Modulith – Working with Application Events và Event Publication Registry](https://docs.spring.io/spring-modulith/reference/events.html)
+- [Spring Modulith – Working with Application Events and Event Publication Registry](https://docs.spring.io/spring-modulith/reference/events.html)
 - [Spring Modulith – Event Publication Registry API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/events/EventPublicationRegistry.html)
 - [AWS Prescriptive Guidance – Transactional Outbox Pattern](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html)
 - [microservices.io – Saga Pattern](https://microservices.io/patterns/data/saga.html)

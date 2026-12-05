@@ -1,78 +1,78 @@
-# Chọn mức đảm bảo
+# Choosing a Guarantee Level
 
-Không phải mọi application event đều cần cùng một mức đảm bảo giao nhận. Một event dùng để cập nhật cache có thể chấp nhận xử lý trễ hoặc thử lại; event liên quan đến thanh toán, giữ hàng hay audit cần kiểm soát chặt hơn về tính bền vững, duplicate và khả năng phục hồi. Chọn mức đảm bảo phù hợp giúp tránh hai thái cực: xây dựng hạ tầng quá phức tạp cho sự kiện ít quan trọng, hoặc dùng cơ chế best-effort cho một thay đổi nghiệp vụ không được phép mất.
+Not every application event needs the same delivery guarantee. An event used to invalidate a cache can tolerate delayed processing or retries; an event tied to payments, inventory reservation, or auditing requires tighter control over durability, duplicates, and recoverability. Choosing an appropriate guarantee level helps avoid both extremes: building overly complex infrastructure for low-stakes events, or using best-effort mechanisms for business state changes that cannot be lost.
 
-Trong Spring Modulith, cần nhìn mức đảm bảo theo toàn bộ đường đi của event: transaction nguồn, Event Publication Registry, executor/listener, broker nếu externalize, consumer và tác dụng phụ cuối cùng. Một bước được bảo đảm không đồng nghĩa toàn bộ quy trình end-to-end được bảo đảm ở cùng mức.
+In Spring Modulith, you must evaluate the guarantee level across the entire path of the event: the source transaction, the Event Publication Registry, the executor/listener, the broker if externalized, the consumer, and the final side effects. One guaranteed step does not imply the entire end-to-end process shares the same guarantee.
 
-## 1. Mức đảm bảo gồm những khía cạnh nào?
+## 1. What aspects make up a guarantee level?
 
-Khi nói một event được giao “đáng tin cậy”, cần xác định rõ điều gì được bảo đảm. Ít nhất có các khía cạnh sau:
+When saying an event is delivered "reliably," you must specify what is guaranteed. At minimum, consider these dimensions:
 
-| Khía cạnh | Câu hỏi cần trả lời |
+| Aspect | Question to answer |
 | --- | --- |
-| Acceptance | Producer được xem là đã gửi thành công ở thời điểm nào? |
-| Durability | Event có còn sau khi process, broker hoặc node khởi động lại không? |
-| Delivery cardinality | Consumer có thể không nhận, nhận một lần hay nhận nhiều lần? |
-| Processing | Hệ thống biết listener đã hoàn tất nghiệp vụ hay chỉ biết message đã được nhận? |
-| Ordering | Event có thứ tự toàn cục, theo partition hay theo aggregate? |
-| Recovery | Khi listener/broker lỗi, ai retry và retry từ đâu? |
-| Side effects | Database, API ngoài hoặc hệ thống khác có thể bị tác động trùng không? |
-| Latency | Chấp nhận xử lý đồng bộ, gần thời gian thực hay trễ theo batch? |
+| Acceptance | At what point is the producer considered to have sent successfully? |
+| Durability | Does the event survive restarts of the process, broker, or node? |
+| Delivery cardinality | Can consumers receive zero, one, or multiple deliveries? |
+| Processing | Does the system know the listener finished business work, or only that the message arrived? |
+| Ordering | Is the event ordered globally, per partition, or per aggregate? |
+| Recovery | When a listener/broker fails, who retries and from where? |
+| Side effects | Can databases, external APIs, or other systems be affected twice? |
+| Latency | Is synchronous, near-real-time, or batch-delayed processing acceptable? |
 
-Một hợp đồng delivery cần mô tả cả phạm vi và giới hạn. Ví dụ “at-least-once” có thể đúng với việc broker giao message cho consumer, nhưng không chứng minh database và API ngoài chỉ bị tác động một lần.
+A delivery contract must describe both scope and limits. For example, "at-least-once" may hold for a broker delivering messages to a consumer, while not proving that databases and external APIs are affected only once.
 
-## 2. Các mức delivery phổ biến
+## 2. Common delivery levels
 
 ### Best-effort
 
-Producer gửi event và không có cơ chế lưu bền vững hoặc retry đáng tin cậy. Nếu process dừng, listener lỗi hoặc broker không sẵn sàng, event có thể bị mất. Cách này phù hợp với dữ liệu có thể tái tạo hoặc không ảnh hưởng nghiệp vụ cốt lõi, chẳng hạn một số telemetry hoặc cache hint.
+The producer emits the event without durable persistence or reliable retries. If the process stops, a listener fails, or the broker is unavailable, the event can be lost. This fits rebuildable data or events that do not affect core business state, such as certain telemetry or cache hints.
 
 ### At-most-once
 
-Event được giao không quá một lần theo phạm vi cơ chế đã chọn. Hệ thống tránh retry hoặc đánh dấu đã xử lý trước khi thực hiện tác dụng phụ. Đổi lại, event có thể bị mất nếu lỗi xảy ra giữa lúc đánh dấu và lúc xử lý. Mức này phù hợp khi duplicate gây hại hơn việc bỏ sót và có cơ chế tái tạo dữ liệu.
+The event is delivered no more than once within the chosen mechanism's scope. The system avoids retries or marks processing complete before executing side effects. In exchange, events can be lost if an error occurs between marking and processing. This level fits when duplicates are more harmful than omissions and data can be reconstructed.
 
 ### At-least-once
 
-Hệ thống tiếp tục thử giao cho tới khi consumer hoàn tất theo tiêu chí đã định hoặc chuyển sang trạng thái cần can thiệp. Event không dễ bị mất, nhưng consumer có thể nhận cùng event nhiều lần. Vì vậy, idempotency và deduplication là yêu cầu thiết kế bắt buộc.
+The system keeps retrying delivery until the consumer completes per defined criteria or transitions to a state requiring intervention. Events are unlikely to be lost, yet consumers may receive the same event multiple times. Therefore, idempotency and deduplication are mandatory design requirements.
 
 ### Effectively-once business effect
 
-Hệ thống cho phép giao lại nhưng bảo đảm tác dụng phụ nghiệp vụ chỉ được áp dụng một lần về mặt kết quả. Thường đạt được bằng event ID ổn định, unique constraint/inbox, transaction bao quanh deduplication và cập nhật dữ liệu, hoặc idempotency key tại API đích.
+The system permits redelivery while ensuring the business side effect is applied only once in outcome. Usually achieved via stable event IDs, unique constraints/inboxes, transactions wrapping deduplication and data updates, or idempotency keys at target APIs.
 
-### Exactly-once trong một phạm vi giới hạn
+### Exactly-once within a bounded scope
 
-Một số nền tảng hỗ trợ exactly-once semantics trong một ranh giới kỹ thuật cụ thể, ví dụ transaction của Kafka khi đọc và ghi lại dữ liệu trong Kafka. Điều đó không tự động mở rộng sang database ngoài Kafka, email, HTTP API hoặc hệ thống thanh toán. Hãy ghi rõ phạm vi của lời hứa exactly-once.
+Some platforms support exactly-once semantics inside a specific technical boundary, such as Kafka transactions when reading from and writing back to Kafka. That does not automatically extend to external databases, emails, HTTP APIs, or payment systems. Explicitly state the boundary of any exactly-once promise.
 
-| Mức | Có thể mất event? | Có thể nhận trùng? | Yêu cầu điển hình |
+| Level | Can lose events? | Can receive duplicates? | Typical requirements |
 | --- | --- | --- | --- |
-| Best-effort | Có | Có thể | Không yêu cầu recovery. |
-| At-most-once | Có | Không theo cơ chế giao đã chọn | Chấp nhận mất; không retry. |
-| At-least-once | Không trong giới hạn retention/recovery đã cam kết | Có | Durable publication, retry, idempotent consumer. |
-| Effectively-once | Có thể có delivery trùng | Có | Deduplication và tác dụng phụ idempotent/transactional. |
-| Exactly-once | Không trong phạm vi transaction được bảo đảm | Không trong phạm vi đó | Transactional protocol và giới hạn rõ ràng. |
+| Best-effort | Yes | Possible | No recovery required. |
+| At-most-once | Yes | No within the chosen delivery mechanism | Loss tolerated; no retries. |
+| At-least-once | No within committed retention/recovery bounds | Yes | Durable publication, retries, idempotent consumers. |
+| Effectively-once | Duplicate deliveries possible | Yes | Deduplication and idempotent/transactional side effects. |
+| Exactly-once | No within the guaranteed transaction scope | No within that scope | Transactional protocol and explicit boundaries. |
 
-## 3. Không nhầm publish thành processed
+## 3. Do not confuse published with processed
 
-Một lời gọi `ApplicationEventPublisher.publishEvent(...)` chỉ cho biết event đã được gửi tới cơ chế application event trong process. Nó không tự chứng minh listener đã chạy, database của listener đã commit hay broker ngoài đã nhận event.
+Calling `ApplicationEventPublisher.publishEvent(...)` only indicates that the event was submitted to the in-process application event mechanism. It does not prove the listener ran, the listener's database committed, or an external broker received the event.
 
-Các mốc cần phân biệt:
+Milestones to distinguish:
 
-1. **Publish requested:** code đã yêu cầu publish event.
-2. **Source transaction committed:** thay đổi nghiệp vụ và publication tương ứng đã commit.
-3. **Listener started:** listener bắt đầu thực thi.
-4. **Listener completed:** listener kết thúc thành công theo semantics của framework.
-5. **External broker acknowledged:** broker xác nhận đã nhận/ghi message theo cấu hình producer và broker.
-6. **Consumer processed:** consumer hoàn tất tác dụng phụ và xác nhận/commit tiến độ theo cơ chế của nó.
+1. **Publish requested:** code requested publishing the event.
+2. **Source transaction committed:** business changes and corresponding publications committed.
+3. **Listener started:** listener began execution.
+4. **Listener completed:** listener finished successfully per framework semantics.
+5. **External broker acknowledged:** broker confirmed receipt/persistence per producer and broker settings.
+6. **Consumer processed:** consumer completed side effects and committed/acked progress via its mechanism.
 
-Không dùng một log `Event published` để đại diện cho tất cả các mốc này. Tên metric, log và dashboard cần thể hiện đúng trạng thái đang đo.
+Do not use a single `Event published` log to represent all of these milestones. Metric, log, and dashboard names must accurately reflect the state being measured.
 
-## 4. Mức đảm bảo của application event nội bộ
+## 4. Guarantee levels of internal application events
 
-Spring application event có thể được xử lý đồng bộ hoặc bất đồng bộ tùy listener và cấu hình. Với listener đồng bộ, caller có thể nhận exception ngay trong luồng phát event; điều này tạo quan hệ chặt về thời gian thực thi và transaction. Với listener bất đồng bộ, caller không chờ listener hoàn tất và lỗi listener cần được quan sát, lưu trạng thái và phục hồi theo cơ chế riêng.
+Spring application events can be processed synchronously or asynchronously depending on listeners and configuration. With synchronous listeners, the caller can receive exceptions immediately on the emitting thread; this creates tight coupling in execution timing and transactions. With asynchronous listeners, the caller does not wait for listeners to finish, and listener failures must be observed, persisted, and recovered via separate mechanisms.
 
-`@TransactionalEventListener` cho phép gắn listener với transaction phase, thường là `AFTER_COMMIT`. Nếu không có transaction phù hợp, listener mặc định không được gọi trừ khi cấu hình fallback execution. Điều này giúp listener phản ứng với thay đổi đã commit, nhưng bản thân annotation không biến mọi event thành message bền vững.
+`@TransactionalEventListener` binds a listener to a transaction phase, commonly `AFTER_COMMIT`. Without an active matching transaction, the listener is not invoked by default unless fallback execution is configured. This helps listeners react to committed changes, yet the annotation itself does not make every event durable.
 
-`@ApplicationModuleListener` là cách viết thuận tiện của Spring Modulith cho listener bất đồng bộ sau commit và chạy trong transaction riêng theo semantics của framework. Đây là lựa chọn thường dùng cho phản ứng liên module cần tách khỏi transaction nguồn.
+`@ApplicationModuleListener` is Spring Modulith's convenience annotation for asynchronous, post-commit listeners running in their own transaction per framework semantics. It is the standard choice for cross-module reactions that should be isolated from the source transaction.
 
 ```java
 @Component
@@ -91,28 +91,28 @@ class InventoryOnOrderPlaced {
 }
 ```
 
-Listener có transaction riêng giúp lỗi xử lý không rollback transaction nguồn đã commit. Tuy nhiên, điều đó không tự động bảo đảm event tồn tại sau process crash nếu publication state chỉ nằm trong bộ nhớ hoặc không có persistence adapter phù hợp.
+Giving the listener its own transaction prevents processing errors from rolling back the already-committed source transaction. However, that does not automatically ensure the event survives a process crash if publication state lives only in memory or lacks an appropriate persistence adapter.
 
-## 5. Vai trò của Event Publication Registry
+## 5. Role of the Event Publication Registry
 
-Event Publication Registry theo dõi publication tới transactional listener. Với mỗi listener được theo dõi, registry ghi nhận publication cần xử lý và trạng thái hoàn tất. Khi listener chạy thành công, publication được đánh dấu hoàn tất theo cơ chế framework; khi listener thất bại, publication có thể còn incomplete để điều tra và resubmit.
+The Event Publication Registry tracks publications to transactional listeners. For each tracked listener, the registry records the pending publication and its completion status. When a listener succeeds, the publication is marked complete per framework mechanics; when a listener fails, the publication can remain incomplete for investigation and resubmission.
 
-Để có khả năng phục hồi sau restart, cần cấu hình một implementation lưu publication bền vững phù hợp với ứng dụng, chẳng hạn relational/JDBC hoặc adapter được Spring Modulith hỗ trợ. Chỉ có registry trong bộ nhớ không đem lại durability qua process restart.
+To recover across restarts, configure a durable persistence implementation suitable for the application, such as relational/JDBC or another Spring Modulith-supported adapter. An in-memory registry alone does not provide durability across process restarts.
 
-Registry cung cấp nền tảng cho việc theo dõi và phục hồi publication, nhưng mức đảm bảo cuối cùng còn phụ thuộc vào:
+The registry provides the foundation for tracking and recovering publications, while the final guarantee still depends on:
 
-- Transaction nguồn có commit cùng publication record hay không.
-- Repository của registry có lưu bền vững và backup phù hợp không.
-- Listener có được dispatch và retry sau restart không.
-- Lỗi có được truyền ra để framework nhận biết hay bị bắt rồi nuốt.
-- Consumer có idempotent khi publication được gửi lại không.
-- Operator có giám sát backlog và xử lý publication quá hạn không.
+- Whether the source transaction commits together with the publication record.
+- Whether the registry repository stores data durably with proper backups.
+- Whether listeners are dispatched and retried after restarts.
+- Whether errors propagate so the framework detects them rather than being caught and swallowed.
+- Whether consumers are idempotent when publications are redelivered.
+- Whether operators monitor backlogs and handle overdue publications.
 
-Không coi registry là event store tổng quát hoặc broker. Registry theo dõi việc giao event tới listener; lịch sử event đã hoàn tất chỉ được lưu lâu dài nếu ứng dụng có chiến lược lưu trữ riêng.
+Do not treat the registry as a general-purpose event store or broker. The registry tracks event delivery to listeners; completed event history is retained long-term only if the application implements a separate archival strategy.
 
-## 6. Transaction nguồn và tính nguyên tử của publication
+## 6. Source transactions and publication atomicity
 
-Một yêu cầu quan trọng là không để database ghi nhận đơn hàng thành công nhưng event cần thiết lại biến mất trước khi được giao. Nếu event được phát trong transaction nguồn và publication registry persistent tham gia cùng transaction, thay đổi nghiệp vụ và trạng thái publication có thể được commit nguyên tử trong cùng database transaction.
+A key requirement is preventing the database from recording a successful order while the required event vanishes before delivery. If the event is emitted within the source transaction and a persistent publication registry participates in that same transaction, business changes and publication state can commit atomically in the same database transaction.
 
 ```mermaid
 flowchart TD
@@ -121,38 +121,38 @@ flowchart TD
     B --> D[Register event publication]
     C --> E{Commit?}
     D --> E
-    E -->|Rollback| F[Không có order/publication đã commit]
-    E -->|Commit| G[Order và publication cùng bền vững]
+    E -->|Rollback| F[No committed order or publication]
+    E -->|Commit| G[Order and publication durable together]
     G --> H[Dispatch listener]
     H --> I[Listener transaction]
     I --> J[Mark publication complete]
 ```
 
-Đây là nguyên tắc transactional publication. Việc có thực sự đạt được hay không phụ thuộc vào transaction manager, adapter registry và cách ứng dụng cấu hình. Nếu publication được gửi ra broker trực tiếp trước khi transaction nguồn commit, có thể xảy ra message đã tới broker trong khi database rollback.
+This is the principle of transactional publication. Whether it is actually achieved depends on the transaction manager, registry adapter, and application configuration. If a publication is sent straight to a broker before the source transaction commits, the message can reach the broker while the database rolls back.
 
-Với external integration, cần dùng cơ chế externalization/outbox phù hợp và kiểm tra adapter. Không giả định một lời gọi publish event trong code tự động tạo atomic transaction giữa database và broker.
+For external integrations, use an appropriate externalization/outbox mechanism and verify the adapter. Never assume a single event-publish call in code automatically creates an atomic transaction across database and broker.
 
-## 7. Chọn at-least-once khi không được phép mất công việc
+## 7. Choose at-least-once when work must not be lost
 
-At-least-once thường là lựa chọn thực tế cho event nghiệp vụ cần được xử lý cuối cùng, ví dụ cập nhật projection, đồng bộ trạng thái hoặc gửi yêu cầu downstream có idempotency.
+At-least-once is usually the pragmatic choice for business events that must eventually be processed, such as updating projections, synchronizing state, or issuing idempotent downstream requests.
 
-Để triển khai mức này cần:
+Implementing this level requires:
 
-- Lưu publication/message bền vững trước khi xác nhận nguồn đã hoàn tất.
-- Chỉ đánh dấu hoàn tất sau khi listener đã hoàn thành tác dụng phụ cần thiết.
-- Giữ publication chưa hoàn tất khi listener ném exception.
-- Có retry có backoff và giới hạn hợp lý.
-- Có recovery sau restart và quy trình xử lý poison event.
-- Có giám sát backlog, tuổi publication và số lần thất bại.
-- Thiết kế consumer idempotent để chịu được duplicate.
+- Persisting publications/messages durably before confirming source completion.
+- Marking completion only after the listener finishes required side effects.
+- Leaving publications incomplete when listeners throw exceptions.
+- Bounded retries with backoff.
+- Recovery across restarts and procedures for poison events.
+- Monitoring backlogs, publication age, and failure counts.
+- Designing idempotent consumers to tolerate duplicates.
 
-At-least-once là một lời hứa có điều kiện: dữ liệu còn trong retention, storage không mất ngoài phạm vi backup, retry/recovery vẫn hoạt động và lỗi không bị đánh dấu thành công sai. Hãy ghi các giới hạn đó trong hợp đồng vận hành.
+At-least-once is a conditional guarantee: data remains within retention, storage is intact within backup bounds, retry/recovery operates properly, and failures are not falsely marked successful. Document those conditions in the operational contract.
 
-## 8. Vì sao at-least-once cần idempotency?
+## 8. Why does at-least-once require idempotency?
 
-Giả sử listener nhận `OrderPlaced`, giữ hàng thành công và commit database. Ngay sau đó process dừng trước khi publication được đánh dấu hoàn tất. Khi hệ thống phục hồi, registry có thể resubmit publication. Listener nhận cùng event lần nữa.
+Suppose a listener receives `OrderPlaced`, reserves stock, and commits its database. Immediately afterward, the process terminates before the publication is marked complete. When the system recovers, the registry may resubmit the publication. The listener receives the same event again.
 
-Nếu listener tạo reservation mới mỗi lần, tồn kho có thể bị giữ hai lần. Cách xử lý là dùng event ID hoặc business key làm khóa idempotency và lưu deduplication cùng transaction với tác dụng phụ.
+If the listener creates a new reservation each time, stock gets reserved twice. The solution is using the event ID or a business key as an idempotency key and storing deduplication state in the same transaction as the side effect.
 
 ```sql
 CREATE TABLE processed_event (
@@ -163,7 +163,7 @@ CREATE TABLE processed_event (
 );
 ```
 
-Ví dụ luồng xử lý:
+Example processing flow:
 
 ```java
 @Transactional
@@ -177,240 +177,240 @@ void handle(OrderPlaced event) {
 }
 ```
 
-Đoạn code chỉ minh họa ý tưởng. Trong implementation thực tế, thao tác kiểm tra/insert cần chống race condition bằng unique constraint và xử lý duplicate-key phù hợp. Việc ghi inbox và cập nhật dữ liệu nghiệp vụ phải nằm trong cùng transaction để không có trạng thái “đã xử lý” nhưng tác dụng phụ chưa commit.
+This snippet illustrates the idea only. In a real implementation, the check/insert operation must guard against race conditions via unique constraints and proper duplicate-key handling. Writing the inbox record and updating business data must belong to the same transaction so there is never a "processed" record without committed side effects.
 
-## 9. Effectively-once với hệ thống ngoài
+## 9. Effectively-once with external systems
 
-Nếu listener gọi HTTP API, transaction database của listener không thể tự rollback tác dụng phụ đã xảy ra ở dịch vụ ngoài. Ví dụ, payment provider đã thu tiền nhưng response bị timeout; listener không biết thao tác thành công hay thất bại.
+If a listener calls an HTTP API, the listener's database transaction cannot automatically roll back side effects that already happened at the external service. For example, a payment provider captured funds, yet the response timed out; the listener does not know whether the operation succeeded or failed.
 
-Các biện pháp thường dùng:
+Common safeguards include:
 
-- Gửi idempotency key ổn định, thường dựa trên event ID hoặc payment operation ID.
-- Lưu trạng thái yêu cầu và kết quả provider để đối chiếu.
-- Khi timeout không rõ kết quả, query trạng thái theo operation ID trước khi gửi lại.
-- Dùng inbox/outbox và reconciliation job để phát hiện trạng thái lệch.
-- Thiết kế compensation nếu nghiệp vụ cho phép và thao tác đã thực hiện cần được bù trừ.
+- Sending a stable idempotency key, typically derived from the event ID or payment operation ID.
+- Persisting request state and provider responses for reconciliation.
+- On timeouts with unknown outcomes, querying status by operation ID before retrying.
+- Using inbox/outbox tables and reconciliation jobs to detect state drift.
+- Designing compensation if allowed by business rules and an executed action must be undone.
 
-Không tạo idempotency key mới cho mỗi lần retry. Nếu provider hỗ trợ idempotency, cùng một business operation phải dùng cùng key qua các lần thử.
+Never generate a fresh idempotency key on every retry. If the provider supports idempotency, the same business operation must reuse the exact same key across attempts.
 
-## 10. Exactly-once cần giới hạn phạm vi
+## 10. Exactly-once requires scoping
 
-“Exactly-once” thường bị dùng quá rộng. Một broker có thể bảo đảm một số thao tác trong transaction nội bộ của broker, nhưng không thể tự đảm bảo email chỉ gửi một lần hoặc database ngoài chỉ cập nhật một lần nếu các hệ thống đó không tham gia cùng transaction protocol.
+"Exactly-once" is often overclaimed. A broker may guarantee certain operations inside its internal transactions, yet cannot by itself guarantee that an email is sent only once or an external database updates only once unless those systems participate in the same transaction protocol.
 
-Ví dụ, Kafka transactions có thể cung cấp exactly-once semantics cho luồng consume-transform-produce trong Kafka khi producer, consumer isolation và offset được cấu hình đúng. Nếu cùng xử lý đó còn ghi vào PostgreSQL hoặc gọi payment API, phần tác dụng phụ bên ngoài Kafka vẫn cần idempotency, outbox/inbox hoặc một giao thức phối hợp khác.
+For instance, Kafka transactions can deliver exactly-once semantics for a consume-transform-produce flow within Kafka when producer, consumer isolation, and offsets are configured properly. If that same handler also writes to PostgreSQL or calls a payment API, side effects outside Kafka still require idempotency, outbox/inbox, or another coordination protocol.
 
-Khi ai đó yêu cầu exactly-once, hãy hỏi:
+When someone asks for exactly-once, ask:
 
-1. Exactly-once ở ranh giới nào: broker, database, listener hay toàn bộ nghiệp vụ?
-2. Những hệ thống nào tham gia cùng transaction?
-3. Điều gì xảy ra nếu process dừng sau side effect nhưng trước acknowledgement?
-4. Có idempotency key hoặc deduplication bền vững không?
-5. Có thể đối chiếu và sửa trạng thái không nhất quán không?
+1. Exactly-once across which boundary: broker, database, listener, or the entire business flow?
+2. Which systems participate in the same transaction?
+3. What happens if the process crashes after the side effect but before acknowledgement?
+4. Is there a durable idempotency key or deduplication mechanism?
+5. Can inconsistent states be reconciled and repaired?
 
-Nếu không thể chỉ ra phạm vi kỹ thuật, hãy dùng mô tả chính xác hơn như “at-least-once delivery với idempotent processing”.
+If you cannot point to the exact technical boundary, use a more accurate description such as "at-least-once delivery with idempotent processing."
 
-## 11. Ordering là một phần của guarantee
+## 11. Ordering is part of the guarantee
 
-Delivery cardinality không đảm bảo thứ tự. Hai event của cùng aggregate có thể được xử lý song song hoặc đến consumer theo thứ tự khác nhau nếu không có cơ chế ordering phù hợp.
+Delivery cardinality does not guarantee order. Two events for the same aggregate can run in parallel or reach consumers out of order without an appropriate ordering mechanism.
 
-Các mức ordering thường gặp:
+Common ordering levels:
 
-| Mức | Đặc điểm |
+| Level | Characteristics |
 | --- | --- |
-| Không bảo đảm thứ tự | Consumer xử lý theo khả năng đến và lịch chạy. |
-| Theo partition/key | Broker giữ thứ tự trong một partition; cùng key cần được route vào cùng partition. |
-| Theo aggregate version | Consumer kiểm tra version/sequence và từ chối hoặc trì hoãn event cũ. |
-| Toàn cục | Đắt và khó mở rộng; chỉ chọn khi nghiệp vụ thực sự cần. |
+| No ordering guarantee | Consumers process in arrival and scheduling order. |
+| Per partition/key | Broker preserves order within one partition; matching keys must route to the same partition. |
+| Per aggregate version | Consumers inspect version/sequence and reject or defer stale events. |
+| Global | Expensive and hard to scale; choose only when genuinely required by the business. |
 
-Với Kafka, thứ tự được bảo đảm trong một partition, không phải toàn topic. Nếu số partition thay đổi hoặc partitioner đổi, key có thể được ánh xạ khác. Với listener bất đồng bộ trong cùng ứng dụng, nhiều thread cũng có thể làm thay đổi thứ tự hoàn tất.
+In Kafka, order is guaranteed within a partition, not across an entire topic. If partition counts change or the partitioner changes, keys can hash differently. With asynchronous listeners inside one application, multiple threads can also alter completion order.
 
-Nếu thứ tự quan trọng, hãy đưa `aggregateId` và `aggregateVersion` vào event, dùng partition key phù hợp và thiết kế consumer phát hiện gap/duplicate. Không giả định timestamp đủ để tái tạo thứ tự chính xác.
+If order matters, include `aggregateId` and `aggregateVersion` in events, pick an appropriate partition key, and design consumers to detect gaps/duplicates. Do not assume timestamps suffice to reconstruct exact order.
 
-## 12. Retry, backoff và poison event
+## 12. Retries, backoff, and poison events
 
-Retry tăng khả năng hoàn tất nhưng cũng có thể tạo tải lên dependency đang lỗi. Một chính sách cần xác định:
+Retries improve completion odds yet can overload an already degraded dependency. A policy must specify:
 
-- Lỗi nào retry được: timeout, lỗi mạng, HTTP 429/5xx hoặc database tạm thời.
-- Lỗi nào không retry tự động: payload sai, schema không hỗ trợ, vi phạm invariant vĩnh viễn.
-- Số lần retry, thời gian tối đa và backoff/jitter.
-- Giới hạn concurrency và tốc độ retry.
-- Khi nào chuyển sang DLT/quarantine hoặc yêu cầu operator can thiệp.
-- Ai chịu trách nhiệm resubmit và cách ghi audit recovery.
+- Which errors are retryable: timeouts, network errors, HTTP 429/5xx, or transient database failures.
+- Which errors must not retry automatically: invalid payloads, unsupported schemas, permanent invariant violations.
+- Max retry count, max duration, and backoff/jitter.
+- Concurrency and retry rate limits.
+- When to move to DLT/quarantine or escalate to an operator.
+- Who owns resubmission and how recovery audits are recorded.
 
-Không retry vô hạn một poison event. Giữ payload gốc và metadata để điều tra, sửa nguyên nhân rồi mới resubmit. Với Spring Modulith, có thể dùng API phục hồi publication incomplete/failed được cung cấp bởi phiên bản đang chạy; không sửa trực tiếp bảng registry.
+Do not retry a poison event infinitely. Preserve the original payload and metadata for investigation, fix the root cause, and then resubmit. With Spring Modulith, use the incomplete/failed publication recovery API provided by the running version; do not mutate registry tables directly.
 
-## 13. Chọn mức đảm bảo theo loại nghiệp vụ
+## 13. Choose guarantee levels by business domain
 
-Không nên gán cùng một policy cho mọi event. Hãy phân loại theo tác động nếu event mất, bị trùng hoặc đến trễ.
+Do not assign the same policy to every event. Classify by the impact if an event is lost, duplicated, or delayed.
 
-| Trường hợp | Mức thường phù hợp | Lý do và điều kiện |
+| Scenario | Usually appropriate level | Rationale and conditions |
 | --- | --- | --- |
-| Cache invalidation | Best-effort hoặc at-least-once | Cache có thể tái tạo; TTL/reload là đường phục hồi. |
-| Search/read-model projection | At-least-once + idempotent | Có thể rebuild/replay; cần chống áp dụng trùng. |
-| Notification/email | At-least-once với dedupe theo notification ID | Có thể retry nhưng phải tránh gửi trùng ngoài ý muốn; nhà cung cấp có thể không hỗ trợ exactly-once. |
-| Audit nghiệp vụ | Durable append và reconciliation | Cần lưu đầy đủ, có retention và kiểm soát truy cập. |
-| Giữ hàng/tồn kho | At-least-once + transaction/idempotency + version | Duplicate hoặc sai thứ tự có thể làm lệch tồn kho. |
-| Thanh toán | At-least-once + provider idempotency + reconciliation | Timeout có thể xảy ra sau khi provider đã thực hiện charge. |
-| Telemetry/diagnostic hint | Best-effort hoặc at-most-once | Có thể chấp nhận mất một số mẫu để giảm chi phí. |
+| Cache invalidation | Best-effort or at-least-once | Caches are rebuildable; TTL/reload serves as recovery. |
+| Search/read-model projection | At-least-once + idempotent | Rebuildable/replayable; must guard against duplicate application. |
+| Notification/email | At-least-once with dedupe by notification ID | Can retry, yet must avoid unintended duplicate sends; providers rarely offer exactly-once. |
+| Business audit | Durable append and reconciliation | Needs complete retention and access controls. |
+| Inventory/stock reservation | At-least-once + transaction/idempotency + version | Duplicates or reordering can skew stock levels. |
+| Payments | At-least-once + provider idempotency + reconciliation | Timeouts can happen after the provider already charged. |
+| Telemetry/diagnostic hints | Best-effort or at-most-once | Dropping occasional samples is acceptable to reduce cost. |
 
-Đây là điểm khởi đầu, không phải quy tắc tuyệt đối. Yêu cầu pháp lý, giá trị nghiệp vụ, khả năng tái tạo và SLA có thể khiến một hệ thống chọn mức khác.
+These are starting points, not absolute rules. Regulatory mandates, business value, reconstructability, and SLAs may lead a system to choose a different level.
 
-## 14. Chi phí và trade-off của từng mức
+## 14. Costs and trade-offs of each level
 
-Mức đảm bảo càng cao thường đòi hỏi nhiều cơ chế hơn:
+Higher guarantee levels generally demand more machinery:
 
-| Cơ chế | Lợi ích | Chi phí/giới hạn |
+| Mechanism | Benefit | Cost/limitation |
 | --- | --- | --- |
-| Durable publication/outbox | Giảm nguy cơ mất event khi process dừng. | Database storage, cleanup và vận hành. |
-| Retry | Tự phục hồi lỗi tạm thời. | Duplicate, tải tăng và poison event. |
-| Inbox/deduplication | Ngăn side effect trùng trong transaction được kiểm soát. | Bảng trạng thái, unique index và retention. |
-| Ordering/version | Bảo vệ thứ tự nghiệp vụ. | Giảm concurrency hoặc cần xử lý gap. |
-| Reconciliation | Phát hiện trạng thái lệch giữa các hệ thống. | Job, truy vấn đối chiếu và quy trình xử lý. |
-| Broker replication/ack | Tăng durability của message. | Latency, chi phí hạ tầng và cấu hình vận hành. |
+| Durable publication/outbox | Reduces event loss across process restarts. | Database storage, cleanup, and operations. |
+| Retries | Self-heals transient errors. | Duplicates, increased load, and poison events. |
+| Inbox/deduplication | Prevents duplicate side effects in controlled transactions. | State tables, unique indexes, and retention. |
+| Ordering/versioning | Protects business sequence. | Reduces concurrency or requires gap handling. |
+| Reconciliation | Detects state drift across systems. | Jobs, comparison queries, and remediation workflows. |
+| Broker replication/acks | Increases message durability. | Latency, infrastructure cost, and operational complexity. |
 
-Không tối ưu delivery guarantee bằng cách chỉ tăng retry count hoặc số replica. Cần xác định điểm có thể mất dữ liệu và điểm có thể tạo duplicate trước khi chọn cơ chế.
+Do not tune delivery guarantees merely by raising retry counts or replica counts. Pinpoint where data can be lost and where duplicates can arise before choosing mechanisms.
 
-## 15. Cấu hình broker là một phần của hợp đồng
+## 15. Broker configuration is part of the contract
 
-Khi externalize event, cần ghi rõ producer, broker và consumer settings ảnh hưởng đến mức đảm bảo.
+When externalizing events, document producer, broker, and consumer settings that impact guarantee levels.
 
-Với Kafka, các yếu tố thường cần xem xét gồm:
+For Kafka, factors commonly reviewed include:
 
-- Producer acknowledgement và cấu hình idempotent producer.
-- Replication factor và `min.insync.replicas`.
-- Retention của topic và chính sách compaction.
-- Consumer offset commit sau khi side effect đã hoàn tất.
-- Consumer group và partition key.
-- Transactional producer/isolation level nếu dùng Kafka transactions.
+- Producer acknowledgements and idempotent producer configuration.
+- Replication factor and `min.insync.replicas`.
+- Topic retention and compaction policies.
+- Consumer offset commits after side effects complete.
+- Consumer groups and partition keys.
+- Transactional producer/isolation level if using Kafka transactions.
 
-Với RabbitMQ, cần xem xét:
+For RabbitMQ, review:
 
-- Durable exchange/queue và loại queue phù hợp.
+- Durable exchanges/queues and appropriate queue types.
 - Persistent message delivery mode.
-- Publisher confirms để biết broker đã nhận publish theo semantics cấu hình.
-- Consumer acknowledgement chỉ sau khi xử lý thành công.
-- Quorum queue/replication nếu yêu cầu durability cao.
-- Dead-letter exchange, retry và TTL.
+- Publisher confirms to verify the broker accepted publishes per configuration semantics.
+- Consumer acknowledgements only after successful processing.
+- Quorum queues/replication when high durability is required.
+- Dead-letter exchanges, retries, and TTLs.
 
-Các thiết lập cụ thể phụ thuộc broker, client library và topology. Chỉ bật một tùy chọn riêng lẻ không đủ để tuyên bố toàn hệ thống at-least-once hoặc exactly-once.
+Specific settings depend on the broker, client library, and topology. Flipping a single option in isolation is not enough to claim end-to-end at-least-once or exactly-once behavior.
 
-## 16. Chọn mức đảm bảo với Spring Modulith
+## 16. Choosing guarantee levels with Spring Modulith
 
-Với event nội bộ, có thể bắt đầu bằng `ApplicationEventPublisher` và listener phù hợp. Khi cần xử lý sau commit và theo dõi publication, dùng `@ApplicationModuleListener` cùng Event Publication Registry có persistence adapter.
+For internal events, start with `ApplicationEventPublisher` and appropriate listeners. When post-commit execution and publication tracking are needed, use `@ApplicationModuleListener` alongside an Event Publication Registry backed by a persistence adapter.
 
-Với event cần gửi ra hệ thống ngoài, Spring Modulith hỗ trợ externalization thông qua cơ chế như `@Externalized` và adapter được cấu hình. Cần xác nhận publication được lưu bền vững, cách adapter xác nhận giao nhận, cách listener/consumer lỗi được retry và cách cleanup publication đã hoàn tất.
+For events sent to external systems, Spring Modulith supports externalization via mechanisms such as `@Externalized` and configured adapters. Verify that publications are persisted durably, how adapters confirm delivery, how listener/consumer errors are retried, and how completed publications are cleaned up.
 
-Một cấu hình thiết kế nên trả lời:
+A design configuration should answer:
 
-- Event nào là internal event, event nào externalize?
-- Listener nào được registry theo dõi?
-- Registry dùng persistence adapter nào?
-- Khi process restart, publication incomplete được phát hiện và resubmit bằng cách nào?
-- Lỗi nào được retry tự động và lỗi nào cần operator?
-- Consumer có idempotent không?
-- Event history có được lưu riêng nếu cần replay dài hạn không?
+- Which events are internal events, and which are externalized?
+- Which listeners are tracked by the registry?
+- Which persistence adapter does the registry use?
+- On process restart, how are incomplete publications detected and resubmitted?
+- Which errors retry automatically, and which require an operator?
+- Are consumers idempotent?
+- Is event history stored separately if long-term replay is needed?
 
-Không coi `@ApplicationModuleListener` tự thân là cam kết durability qua restart. Durability phụ thuộc registry implementation, transaction và quy trình recovery đã triển khai.
+Do not treat `@ApplicationModuleListener` by itself as a durability promise across restarts. Durability depends on the registry implementation, transactions, and recovery procedures deployed.
 
-## 17. Kiểm thử mức đảm bảo
+## 17. Testing guarantee levels
 
-Test cần mô phỏng failure ở ranh giới có thể tạo mất event hoặc duplicate:
+Tests must simulate failures at boundaries where events could be lost or duplicated:
 
-- **Source rollback:** transaction nguồn rollback thì publication tương ứng không được xem là committed.
-- **Process interruption:** dừng ứng dụng sau source commit nhưng trước listener completion; xác minh publication còn khả năng recovery.
-- **Listener failure:** exception không bị nuốt và publication không bị đánh dấu hoàn tất sai.
-- **Duplicate delivery:** gửi cùng event hai lần; tác dụng phụ nghiệp vụ không bị nhân đôi.
-- **Crash window:** side effect đã commit nhưng publication acknowledgement chưa hoàn tất; retry vẫn an toàn.
-- **Broker unavailable:** producer không nhận được acknowledgement; xác minh retry/outbox behavior.
-- **Consumer restart:** consumer tiếp tục từ offset/checkpoint phù hợp.
-- **Ordering:** event cùng aggregate được xử lý theo version/sequence đã cam kết.
-- **Poison event:** record lỗi được quarantine/DLT và không retry vô hạn.
-- **Reconciliation:** có thể phát hiện và xử lý chênh lệch giữa source và downstream.
+- **Source rollback:** when the source transaction rolls back, corresponding publications are not treated as committed.
+- **Process interruption:** stop the application after source commit but before listener completion; verify publications remain recoverable.
+- **Listener failure:** exceptions are not swallowed and publications are not falsely marked complete.
+- **Duplicate delivery:** deliver the same event twice; business side effects do not double.
+- **Crash window:** side effects committed yet publication acknowledgement incomplete; retries remain safe.
+- **Broker unavailable:** producer receives no acknowledgement; verify retry/outbox behavior.
+- **Consumer restart:** consumer resumes from the appropriate offset/checkpoint.
+- **Ordering:** events for the same aggregate process according to committed versions/sequences.
+- **Poison events:** malformed records move to quarantine/DLT and do not retry forever.
+- **Reconciliation:** discrepancies between source and downstream can be detected and resolved.
 
-Không chỉ test happy path bằng cách publish event rồi assert listener được gọi. Cần kiểm tra trạng thái persistence, registry, broker acknowledgement và side effect theo đúng mức bảo đảm đã chọn.
+Do not test only the happy path by publishing an event and asserting the listener was called. Verify persistence state, registry state, broker acknowledgements, and side effects matching the chosen guarantee level.
 
-## 18. Quan sát và vận hành
+## 18. Observability and operations
 
-Mức đảm bảo chỉ hữu ích nếu operator biết hệ thống có đang đáp ứng hợp đồng hay không. Các chỉ số quan trọng:
+Guarantee levels are only useful if operators can verify whether the system meets its contract. Key indicators:
 
-- Publication pending và tuổi publication cũ nhất.
-- Số lần retry, resubmit và tỷ lệ thất bại theo listener/event type.
-- Producer send failure và broker acknowledgement latency.
-- Consumer lag, offset commit latency và processing duration.
-- Duplicate detection count và idempotency conflict.
-- DLT/quarantine count và tuổi record cũ nhất.
-- Reconciliation mismatch.
-- Số record outbox chưa gửi và tuổi record cũ nhất.
+- Pending publications and age of the oldest pending publication.
+- Retry counts, resubmissions, and failure rates by listener/event type.
+- Producer send failures and broker acknowledgement latency.
+- Consumer lag, offset commit latency, and processing duration.
+- Duplicate detection counts and idempotency conflicts.
+- DLT/quarantine counts and age of the oldest record.
+- Reconciliation mismatches.
+- Unsent outbox records and age of the oldest record.
 
-Log/trace cần có event ID, event type, aggregate ID, publication ID nếu có, listener/consumer ID, correlation ID, attempt và error category. Không đưa event ID hoặc aggregate ID vào metric label nếu cardinality cao.
+Logs/traces should include event ID, event type, aggregate ID, publication ID if applicable, listener/consumer ID, correlation ID, attempt number, and error category. Do not put event IDs or aggregate IDs into high-cardinality metric labels.
 
-Đặt cảnh báo dựa trên tuổi backlog và xu hướng lỗi, không chỉ dựa vào một publication vừa được tạo. Một event chậm vượt SLA nghiệp vụ đáng quan tâm hơn một publication mới đang chờ executor vài mili giây.
+Base alerts on backlog age and error trends rather than a single freshly created publication. An event delayed beyond business SLA matters far more than a new publication waiting in an executor for a few milliseconds.
 
-## 19. Quy trình ra quyết định
+## 19. Decision process
 
-Khi thiết kế một event mới, hãy đi theo các bước:
+When designing a new event, follow these steps:
 
-1. Xác định tác động nếu event bị mất, bị trùng hoặc đến trễ.
-2. Xác định ai cần xác nhận: producer, broker, listener hay hệ thống downstream.
-3. Chọn delivery cardinality phù hợp: best-effort, at-most-once, at-least-once hoặc một phạm vi exactly-once rõ ràng.
-4. Xác định durability cần thiết ở source, registry, broker và consumer.
-5. Chọn ordering scope: không thứ tự, theo key/aggregate hay toàn cục.
-6. Thiết kế idempotency và retry trước khi bật at-least-once.
-7. Định nghĩa retention, quarantine, recovery và reconciliation.
-8. Viết test cho crash window, duplicate và dependency outage.
-9. Đặt metric, alert và runbook tương ứng.
-10. Ghi hợp đồng guarantee cùng giới hạn và giả định vận hành.
+1. Determine the impact if the event is lost, duplicated, or delayed.
+2. Identify who needs confirmation: producer, broker, listener, or downstream systems.
+3. Choose the appropriate delivery cardinality: best-effort, at-most-once, at-least-once, or a strictly bounded exactly-once scope.
+4. Define required durability at source, registry, broker, and consumer.
+5. Choose ordering scope: unordered, per-key/aggregate, or global.
+6. Design idempotency and retries before enabling at-least-once.
+7. Define retention, quarantine, recovery, and reconciliation.
+8. Write tests for crash windows, duplicates, and dependency outages.
+9. Set up corresponding metrics, alerts, and runbooks.
+10. Document the guarantee contract alongside operational limits and assumptions.
 
-## 20. Mẫu ghi nhận delivery contract
+## 20. Delivery contract template
 
-Một quyết định delivery có thể được ghi trong tài liệu event:
+A delivery decision can be captured in event documentation:
 
-| Thuộc tính | Ví dụ giá trị cần điền |
+| Attribute | Example value to fill in |
 | --- | --- |
 | Event type | `orders.order-placed` |
-| Producer owner | Module `orders` |
+| Producer owner | `orders` module |
 | Consumers | `inventory`, `billing`, `notifications` |
-| Source atomicity | Order và publication được commit cùng transaction hay không. |
-| Durability | Registry/broker adapter và retention được dùng. |
-| Delivery guarantee | At-least-once trong phạm vi publication/consumer đã nêu. |
-| Duplicate policy | Consumer dedupe theo `eventId`. |
-| Ordering | Theo `orderId` và `aggregateVersion`. |
-| Retry | Backoff, giới hạn, lỗi retry được. |
-| Terminal failure | DLT/quarantine và owner xử lý. |
-| Recovery | API/job resubmit, checkpoint và reconciliation. |
-| Observability | Metric, log, trace và alert. |
+| Source atomicity | Whether order and publication commit in the same transaction. |
+| Durability | Registry/broker adapters and retention used. |
+| Delivery guarantee | At-least-once within the stated publication/consumer scope. |
+| Duplicate policy | Consumer dedupes by `eventId`. |
+| Ordering | By `orderId` and `aggregateVersion`. |
+| Retries | Backoff, caps, retryable errors. |
+| Terminal failure | DLT/quarantine and owning resolver. |
+| Recovery | Resubmit API/job, checkpoints, and reconciliation. |
+| Observability | Metrics, logs, traces, and alerts. |
 
-Không điền “exactly-once” nếu chưa chỉ ra hệ thống và transaction boundary bảo đảm điều đó. Nếu guarantee chỉ áp dụng tới broker acknowledgement, hãy ghi đúng tới broker; consumer processing và side effect có hợp đồng riêng.
+Do not write "exactly-once" unless you name the exact systems and transaction boundaries enforcing it. If the guarantee ends at broker acknowledgement, state that it ends at the broker; consumer processing and side effects carry their own contracts.
 
-## 21. Những sai lầm thường gặp
+## 21. Common mistakes
 
-- Cho rằng `publishEvent` đồng nghĩa listener đã xử lý xong.
-- Cho rằng `@TransactionalEventListener(AFTER_COMMIT)` tự lưu event bền vững.
-- Dùng `@ApplicationModuleListener` nhưng không cấu hình persistence/recovery khi cần chịu process restart.
-- Tuyên bố at-least-once mà consumer không idempotent.
-- Đánh dấu message/offset hoàn tất trước khi side effect cần thiết commit.
-- Dùng exactly-once cho toàn bộ quy trình dù database/API ngoài không tham gia transaction.
-- Retry mọi exception vô hạn và tạo retry storm.
-- Không xác định ordering scope hoặc partition key.
-- Chỉ kiểm tra broker ack mà không kiểm tra consumer completion.
-- Dùng Event Publication Registry như event store hoặc command queue.
-- Không có reconciliation cho tác dụng phụ ngoài hệ thống.
+- Assuming `publishEvent` means listeners have finished processing.
+- Assuming `@TransactionalEventListener(AFTER_COMMIT)` durably persists events on its own.
+- Using `@ApplicationModuleListener` without configuring persistence/recovery when restarts must be survived.
+- Claiming at-least-once while consumers are not idempotent.
+- Marking messages/offsets complete before required side effects commit.
+- Claiming exactly-once across an entire flow even though external databases/APIs do not share the transaction.
+- Retrying every exception infinitely and triggering retry storms.
+- Failing to define ordering scope or partition keys.
+- Monitoring only broker acks while ignoring consumer completion.
+- Using the Event Publication Registry as an event store or command queue.
+- Lacking reconciliation for external system side effects.
 
-## Checklist chọn mức đảm bảo
+## Checklist for choosing a guarantee level
 
-- [ ] Đã xác định hậu quả nếu event mất, trùng hoặc đến trễ.
-- [ ] Đã phân biệt publish, source commit, broker ack và consumer processed.
-- [ ] Đã chọn best-effort, at-most-once, at-least-once hoặc exactly-once trong phạm vi cụ thể.
-- [ ] Durability được cấu hình ở mọi ranh giới cần thiết.
-- [ ] Transaction nguồn và publication được phối hợp nguyên tử khi yêu cầu.
-- [ ] Consumer có idempotency/deduplication cho duplicate delivery.
-- [ ] Ordering scope và aggregate version/partition key được xác định.
-- [ ] Retry có backoff, giới hạn và phân loại lỗi.
-- [ ] Có DLT/quarantine, recovery và reconciliation.
-- [ ] Event Publication Registry dùng persistence adapter phù hợp nếu cần phục hồi sau restart.
-- [ ] Broker acknowledgement, retention, replication và consumer offset được cấu hình theo contract.
-- [ ] Test bao phủ rollback, crash window, duplicate, restart và dependency outage.
-- [ ] Metric, log, alert và runbook giúp xác minh guarantee trong production.
-- [ ] Tài liệu ghi rõ phạm vi và giới hạn của lời hứa delivery.
+- [ ] Identified consequences if the event is lost, duplicated, or delayed.
+- [ ] Distinguished publish, source commit, broker ack, and consumer processed.
+- [ ] Selected best-effort, at-most-once, at-least-once, or bounded exactly-once.
+- [ ] Configured durability at every required boundary.
+- [ ] Coordinated source transaction and publication atomically when required.
+- [ ] Equipped consumers with idempotency/deduplication for duplicate deliveries.
+- [ ] Defined ordering scope and aggregate version/partition keys.
+- [ ] Configured retries with backoff, caps, and error classification.
+- [ ] Established DLT/quarantine, recovery, and reconciliation.
+- [ ] Configured the Event Publication Registry with a suitable persistence adapter if restart recovery is needed.
+- [ ] Configured broker acknowledgements, retention, replication, and consumer offsets per contract.
+- [ ] Built tests covering rollbacks, crash windows, duplicates, restarts, and dependency outages.
+- [ ] Established metrics, logs, alerts, and runbooks to verify guarantees in production.
+- [ ] Documented the scope and limits of the delivery promise.
 
-Chọn mức đảm bảo là quyết định về rủi ro nghiệp vụ và ranh giới kỹ thuật. Với Spring Modulith, hãy phối hợp transaction nguồn, Event Publication Registry, listener, broker và consumer theo một hợp đồng thống nhất. At-least-once cùng idempotency thường là lựa chọn thực tế cho công việc không được phép mất; exactly-once chỉ nên được tuyên bố trong phạm vi transaction thực sự bảo đảm.
+Choosing a guarantee level is a decision about business risk and technical boundaries. With Spring Modulith, align the source transaction, Event Publication Registry, listeners, broker, and consumers under a unified contract. At-least-once combined with idempotency is usually the practical choice for work that must not be lost; exactly-once should only be claimed within transaction boundaries that genuinely enforce it.

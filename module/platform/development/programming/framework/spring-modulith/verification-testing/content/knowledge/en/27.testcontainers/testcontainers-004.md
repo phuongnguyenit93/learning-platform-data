@@ -1,61 +1,61 @@
-# Reuse container và nguy cơ chia sẻ trạng thái
+# Container Reuse and the Risk of Shared State
 
-## 1. Vì sao tái sử dụng container vừa hữu ích vừa nguy hiểm?
+## 1. Why Is Reusing Containers Both Useful and Dangerous?
 
-Trong học phần **SPRING_MODULITH_VERIFICATION_TESTING**, chúng ta kiểm chứng **ranh giới kiến trúc** của Spring Modulith bằng `ApplicationModules` và các luật phụ thuộc module; kiểm chứng **hành vi** qua `@ApplicationModuleTest`, event, cơ sở dữ liệu, tích hợp và quality gate CI.
+In the **SPRING_MODULITH_VERIFICATION_TESTING** module, we verify Spring Modulith's **architectural boundaries** using `ApplicationModules` and module dependency rules; and verify **behavior** via `@ApplicationModuleTest`, events, databases, integration, and CI quality gates.
 
-Ở chương **Testcontainers**, việc khởi động lại PostgreSQL, Kafka hay RabbitMQ cho mỗi bài test có thể tốn chi phí lớn: pull image, khởi động process, tạo schema, chạy migration, kết nối client và chờ readiness. **Reuse container** giúp giảm một phần chi phí đó.
+In the **Testcontainers** chapter, restarting PostgreSQL, Kafka, or RabbitMQ for every test can be expensive: pulling images, booting processes, creating schemas, running migrations, connecting clients, and waiting for readiness. **Container reuse** reduces part of that overhead.
 
-Nhưng câu hỏi quan trọng không chỉ là:
+Yet the critical question is not merely:
 
-> “Có thể dùng lại container không?”
+> "Can we reuse a container?"
 
-Mà còn là:
+It is also:
 
-> **“Khi container được dùng lại, trạng thái nào của test trước vẫn còn và làm sao bảo đảm test tiếp theo độc lập?”**
+> **"When a container is reused, what state from the previous test remains, and how do we ensure the next test stays independent?"**
 
-Ví dụ, test A phát `OrderPaid(A)` rồi listener shipping tạo `Shipment(A, READY)`. Nếu PostgreSQL vẫn hoạt động khi test B chạy:
+For example, Test A publishes `OrderPaid(A)` and the shipping listener inserts `Shipment(A, READY)`. If PostgreSQL remains running when Test B starts:
 
-- Bảng `shipments` có thể vẫn chứa bản ghi của A.
-- Test B dùng ID cố định có thể lỗi unique constraint.
-- Truy vấn không lọc ID có thể đọc nhầm shipment của A và **pass giả**.
-- Event Publication Registry có thể còn publication chờ retry từ A.
-- Listener bất đồng bộ của A có thể hoàn tất **sau khi B bắt đầu**.
-- Một consumer Kafka dùng lại group có thể đã thay đổi offset.
-- Mutable singleton/cache của Spring cũng có thể còn state của A.
+- The `shipments` table may still hold A's record.
+- Test B using a hardcoded ID may hit a unique constraint error.
+- Queries without an ID filter may accidentally read A's shipment and produce a **false pass**.
+- The Event Publication Registry may still hold pending retry publications from A.
+- A's asynchronous listener might finish **after B starts**.
+- A Kafka consumer reusing a group may have shifted offsets.
+- Spring's mutable singletons/caches may also retain A's state.
 
-**Mục tiêu học tập:** phân biệt **tái sử dụng hạ tầng** với **tái sử dụng dữ liệu**, nắm đúng vòng đời của Testcontainers/Spring/JUnit và thiết kế test không phụ thuộc trạng thái từ test khác.
+**Learning objective:** distinguish **reusing infrastructure** from **reusing data**, master the lifecycles of Testcontainers/Spring/JUnit, and design tests independent of other tests' state.
 
-## 2. Bốn phạm vi tái sử dụng khác nhau
+## 2. Four Distinct Reuse Scopes
 
-Một chữ “reuse” có thể chỉ những hành vi rất khác nhau.
+The single word "reuse" can refer to very different behaviors.
 
-| Phạm vi | Cơ chế | Container tồn tại đến khi nào? | Dữ liệu còn lại? |
+| Scope | Mechanism | How Long Does the Container Live? | Does Data Persist? |
 | --- | --- | --- | --- |
-| **Trong một lớp JUnit** | `@Testcontainers` + `static @Container` | Từ trước method đầu tới sau method cuối của lớp test | **Có**, nếu không xóa |
-| **Cùng Spring `ApplicationContext`** | `@TestConfiguration @Bean @ServiceConnection` | Theo lifecycle của context; có thể được cache qua nhiều lớp test | **Có**, nếu không xóa |
-| **Singleton container trong một JVM** | Một static container khởi động thủ công, dùng qua nhiều lớp test | Thường đến cuối JVM/test run nếu không stop trước | **Có**, nếu không xóa |
-| **Qua nhiều lần chạy/JVM** | `withReuse(true)` với opt-in Testcontainers reusable containers | Có thể tiếp tục chạy sau test process kết thúc | **Có**, thậm chí qua nhiều lần chạy |
+| **Within one JUnit class** | `@Testcontainers` + `static @Container` | From before the first method until after the last method of the test class | **Yes**, if not deleted |
+| **Same Spring `ApplicationContext`** | `@TestConfiguration @Bean @ServiceConnection` | Tied to context lifecycle; may be cached across test classes | **Yes**, if not deleted |
+| **Singleton container in one JVM** | A static container started manually, shared across test classes | Typically until JVM/test run exit unless stopped earlier | **Yes**, if not deleted |
+| **Across multiple runs/JVMs** | `withReuse(true)` with opt-in Testcontainers reusable containers | May keep running after the test process exits | **Yes**, even across separate runs |
 
-Không được đánh đồng:
+Do not conflate them:
 
-- **Spring TestContext cache** là cơ chế của Spring Framework, **không** có nghĩa Testcontainers experimental reuse đã được bật.
-- **`static @Container`** chỉ chia sẻ trong một lớp test theo JUnit extension, **không** bảo đảm sống tới khi cả suite Spring test dùng xong context.
-- **`withReuse(true)`** là cơ chế thực nghiệm của Testcontainers, cần cấu hình opt-in và lifecycle đặc biệt; **không phù hợp để mặc định bật trên CI**.
-- **Container mới** cũng không luôn đồng nghĩa toàn bộ trạng thái ứng dụng mới nếu còn Redis, broker, singleton hay external service được dùng chung.
+- **Spring TestContext cache** is a Spring Framework mechanism; it does **not** mean Testcontainers experimental reuse is enabled.
+- **`static @Container`** only shares within one test class via the JUnit extension; it does **not** guarantee survival for the whole Spring test suite sharing a context.
+- **`withReuse(true)`** is an experimental Testcontainers feature requiring opt-in config and special lifecycle handling; it is **unsuitable as a default in CI**.
+- **A fresh container** also does not automatically mean fresh application state everywhere if Redis, a broker, a singleton, or an external service is shared.
 
-### Phân biệt bốn lớp state
+### Distinguishing Four Layers of State
 
-| Lớp trạng thái | Ví dụ | Có thể rò giữa test? |
+| State Layer | Examples | Can It Leak Between Tests? |
 | --- | --- | --- |
-| **Spring** | Singleton map, cache, mock config, executor | Có, khi `ApplicationContext` được cache |
-| **Database** | Rows, sequences, transaction logs, migration history | Có, khi dùng lại DB/container |
-| **Event/message** | Event registry, Kafka offsets, RabbitMQ queues, retry state | Có, kể cả sau khi method test kết thúc |
-| **Hệ thống ngoài/JVM** | Static fields, file, HTTP stub, Redis ngoài container | Có; xóa PostgreSQL không xóa chúng |
+| **Spring** | Singleton maps, caches, mock configs, executors | Yes, when `ApplicationContext` is cached |
+| **Database** | Rows, sequences, transaction logs, migration history | Yes, when reusing a DB/container |
+| **Event/message** | Event registry, Kafka offsets, RabbitMQ queues, retry state | Yes, even after a test method finishes |
+| **External system / JVM** | Static fields, files, HTTP stubs, external Redis | Yes; wiping PostgreSQL does not wipe them |
 
-**Nguyên tắc:** giữ hạ tầng tái sử dụng nếu có lợi, nhưng **không chia sẻ fixture nghiệp vụ một cách ngầm định**.
+**Principle:** keep infrastructure reusable when beneficial, but **never implicitly share business fixtures**.
 
-## 3. Sơ đồ thời gian: container vẫn sống sau khi test A kết thúc
+## 3. Timeline Diagram: Container Still Alive After Test A Ends
 
 ```mermaid
 sequenceDiagram
@@ -65,42 +65,42 @@ sequenceDiagram
     participant L as @ApplicationModuleListener
     participant B as Test B
 
-    Note over S,P: Container bean được dùng lại cùng context
+    Note over S,P: Container bean reused with the same context
     A->>S: Scenario.publish(OrderPaid(A))
-    S->>L: Sau commit, xử lý async
+    S->>L: After commit, async processing
     L->>P: INSERT shipment(A, READY)
     P-->>L: COMMIT
     P-->>A: findByOrderId(A) = READY
-    Note over A: A assert và cleanup theo A
-    A-->>S: Test A hoàn tất
+    Note over A: A asserts and cleans up A
+    A-->>S: Test A finishes
 
-    B->>S: Test B bắt đầu trên cùng context
-    Note over B,P: PostgreSQL/schema vẫn tồn tại
+    B->>S: Test B starts on the same context
+    Note over B,P: PostgreSQL/schema still exist
     B->>P: findByOrderId(B)
-    P-->>B: Không có bản ghi B
+    P-->>B: No record for B
     B->>S: Scenario.publish(OrderPaid(B))
-    S->>L: Xử lý B
+    S->>L: Processes B
     L->>P: INSERT shipment(B, READY)
     P-->>B: findByOrderId(B) = READY
-    Note over B: B assert và cleanup theo B
+    Note over B: B asserts and cleans up B
 ```
 
-Sơ đồ mô tả **một thiết kế đúng**: mỗi test dùng ID riêng, đợi DB commit và cleanup theo ID. Nếu A dùng `deleteAll()` trong khi B đang chạy, hoặc B chỉ query `SELECT COUNT(*) FROM shipments` mà không lọc order, việc chia sẻ container có thể gây race condition hoặc pass giả.
+The diagram depicts **a sound design**: each test uses a distinct ID, waits for the DB commit, and cleans up by ID. If A calls `deleteAll()` while B is running, or B only queries `SELECT COUNT(*) FROM shipments` without filtering by order, sharing the container causes race conditions or false passes.
 
-## 4. Vì sao Spring-managed container thường là lựa chọn an toàn hơn?
+## 4. Why Is a Spring-Managed Container Usually the Safer Choice?
 
-Spring Boot cho phép tạo container như một **Spring bean** trong test context. Tài liệu Spring Boot nêu rõ:
+Spring Boot lets you define containers as **Spring beans** in the test context. Spring Boot documentation highlights:
 
-- Bean container được tạo và khởi động **trước** các bean phụ thuộc vào nó.
-- Bean container được dừng **sau** khi các bean sử dụng nó bị destroy.
-- Bean container thường được khởi động **một lần cho mỗi `ApplicationContext`**.
-- Khi Spring TestContext cache cùng một context, nhiều test/lớp test có thể dùng một container instance.
+- Container beans are created and started **before** beans that depend on them.
+- Container beans are stopped **after** beans using them are destroyed.
+- Container beans are normally started **once per `ApplicationContext`**.
+- When Spring TestContext caches the same context, multiple tests/test classes can share one container instance.
 
-Đây là kiểu **reuse trong phạm vi context**, không phải cơ chế experimental `withReuse(true)`.
+This is **context-scoped reuse**, not the experimental `withReuse(true)` mechanism.
 
-### 4.1. Dependency tham khảo
+### 4.1. Reference Dependencies
 
-Ví dụ dùng **Testcontainers Java 2.x** và PostgreSQL:
+Example using **Testcontainers Java 2.x** and PostgreSQL:
 
 ```xml
 <dependency>
@@ -134,11 +134,11 @@ Ví dụ dùng **Testcontainers Java 2.x** và PostgreSQL:
 </dependency>
 ```
 
-Ví dụ này giả định dự án có Spring Boot BOM, Spring Modulith BOM và Testcontainers dependency management **tương thích**. Nếu dự án còn dùng Testcontainers 1.x, artifact là `org.testcontainers:postgresql` và import class là `org.testcontainers.containers.PostgreSQLContainer`; không trộn các phiên bản.
+This example assumes compatible Spring Boot BOM, Spring Modulith BOM, and Testcontainers dependency management. If a project still uses Testcontainers 1.x, the artifact is `org.testcontainers:postgresql` and the class import is `org.testcontainers.containers.PostgreSQLContainer`; do not mix versions.
 
-Để chạy migration thực, ứng dụng cũng cần Flyway/Liquibase và dependencies cho PostgreSQL phù hợp phiên bản. Một file Maven đầy đủ còn có Spring Boot parent/plugins; đoạn trên chỉ tập trung vào dependency liên quan.
+To run real migrations, the application also needs Flyway/Liquibase and version-compatible PostgreSQL dependencies. A complete Maven file also includes the Spring Boot parent/plugins; the snippet above focuses only on the relevant dependencies.
 
-### 4.2. Khai báo PostgreSQL container thành bean test
+### 4.2. Declaring the PostgreSQL Container as a Test Bean
 
 File `src/test/java/com/acme/shipping/SharedPostgresTestConfig.java`:
 
@@ -164,16 +164,16 @@ class SharedPostgresTestConfig {
 }
 ```
 
-Trong Testcontainers Java 2.x:
+In Testcontainers Java 2.x:
 
-- Artifact PostgreSQL là `testcontainers-postgresql`.
-- Import `PostgreSQLContainer` từ `org.testcontainers.postgresql`.
-- Type `PostgreSQLContainer` **không sử dụng generic `<?>`** như mã 1.x trước đây.
-- Không tự gọi `start()` hay `stop()` trong bean method này; Spring Boot quản lý lifecycle.
+- The PostgreSQL artifact is `testcontainers-postgresql`.
+- Import `PostgreSQLContainer` from `org.testcontainers.postgresql`.
+- The `PostgreSQLContainer` type **does not use `<?>` generics** as in 1.x code.
+- Do not call `start()` or `stop()` manually inside this bean method; Spring Boot manages the lifecycle.
 
-`@ServiceConnection` giúp Spring Boot tạo `ConnectionDetails` cho `DataSource`. Nó không tự xóa DB trước mỗi test. Spring context được cache thì container và dữ liệu trong nó có thể tiếp tục tồn tại.
+`@ServiceConnection` lets Spring Boot generate `ConnectionDetails` for `DataSource`. It does not automatically wipe the DB before each test. When the Spring context is cached, the container and its data persist.
 
-### 4.3. Import cấu hình vào đúng module test
+### 4.3. Importing Configuration into the Target Module Test
 
 ```java
 package com.acme.shipping;
@@ -184,23 +184,23 @@ import org.springframework.modulith.test.ApplicationModuleTest;
 @ApplicationModuleTest
 @Import(SharedPostgresTestConfig.class)
 class ShippingModuleDatabaseTests {
-    // Những bài test thực tế nằm ở đây.
+    // Actual tests live here.
 }
 ```
 
-`@ApplicationModuleTest` mặc định bootstrap module chứa lớp test (`STANDALONE`), ở đây là `shipping`. PostgreSQL container không làm Spring tự khởi động mọi module khác. Nếu handler shipping là bean cần kiểm chứng, lớp test nên nằm trong package module shipping hoặc cấu hình bootstrap có chủ đích.
+`@ApplicationModuleTest` defaults to bootstrapping the module containing the test class (`STANDALONE`), here `shipping`. The PostgreSQL container does not make Spring automatically boot all other modules. If the shipping handler is the bean under verification, place the test class in the shipping module package or configure bootstrapping explicitly.
 
-### 4.4. Một context không đồng nghĩa một test method
+### 4.4. One Context Does Not Mean One Test Method
 
-Spring Framework cache `ApplicationContext` theo **cấu hình** (cache key), không theo tên test method. Các yếu tố như `@Import`, properties, bean overrides, test customizers và cấu hình context ảnh hưởng tới việc hai lớp test có cùng cache key hay không.
+Spring Framework caches `ApplicationContext` by **configuration** (cache key), not by test method name. Factors like `@Import`, properties, bean overrides, test customizers, and context settings determine whether two test classes share a cache key.
 
-Vì vậy, không khẳng định “mọi lớp cùng dùng một PostgreSQL container” nếu cấu hình của chúng khác nhau; cũng không khẳng định “mỗi lớp luôn có container mới”. Muốn biết thực tế, quan sát Spring TestContext cache và lifecycle container trong logs.
+Therefore, never assume "all classes share one PostgreSQL container" if their configurations differ, nor assume "every class always gets a fresh container." To know for sure, inspect Spring TestContext cache and container lifecycle logs.
 
-## 5. Định nghĩa bài toán nghiệp vụ: shipping lưu shipment
+## 5. Defining the Business Scenario: Shipping Persisting a Shipment
 
-Giả sử module `order` công bố event `OrderPaid`, module `shipping` nhận event rồi lưu shipment `READY` trong PostgreSQL.
+Suppose the `order` module publishes `OrderPaid`, and the `shipping` module receives the event and saves a `READY` shipment in PostgreSQL.
 
-### 5.1. Public event contract
+### 5.1. Public Event Contract
 
 `src/main/java/com/acme/order/OrderPaid.java`:
 
@@ -212,11 +212,11 @@ import java.util.UUID;
 public record OrderPaid(UUID orderId) {}
 ```
 
-Event trong package gốc `com.acme.order` là API module công khai theo tổ chức Spring Modulith mặc định. Nếu project đặt event trong subpackage, cần công bố qua named interface thích hợp; không để shipping import class nội bộ `com.acme.order.internal.*`.
+An event in the root package `com.acme.order` is part of the public module API under default Spring Modulith conventions. If the project places events in a subpackage, expose it via a named interface; never let `shipping` import internal classes from `com.acme.order.internal.*`.
 
-### 5.2. Migration/schema
+### 5.2. Migrations/Schema
 
-Một migration thực tế có thể định nghĩa:
+A realistic migration might define:
 
 ```sql
 CREATE TABLE shipments (
@@ -226,11 +226,11 @@ CREATE TABLE shipments (
 );
 ```
 
-Dùng Flyway/Liquibase migration của ứng dụng để tạo bảng trong PostgreSQL container. Tên file/version phải phù hợp chuỗi migration đang có, không tạo file `V1` trùng với ứng dụng thật.
+Use the application's Flyway/Liquibase migrations to create the table inside the PostgreSQL container. The filename/version must fit the existing migration chain—never create a duplicate `V1` file conflicting with the real app.
 
-**Khi tái sử dụng container, migration không tự “xóa và tạo lại” mỗi test.** Flyway có bảng lịch sử version; việc thêm/chỉnh migration sau khi container đã dùng nhiều lần cần được kiểm chứng như một nâng cấp schema thực, không dựa vào dữ liệu cũ tình cờ khớp.
+**When reusing a container, migrations do not automatically "drop and recreate" for each test.** Flyway keeps a version history table; adding or editing migrations after a container has already been used must be verified like a real schema upgrade rather than relying on stale data matching by chance.
 
-### 5.3. Repository JDBC có idempotent upsert
+### 5.3. JDBC Repository with Idempotent Upsert
 
 `src/main/java/com/acme/shipping/ShipmentRepository.java`:
 
@@ -285,9 +285,9 @@ class ShipmentRepository {
 }
 ```
 
-Bản ghi được định danh bằng `order_id`. `ON CONFLICT` giúp dữ liệu không bị nhân bản nếu cùng event được xử lý lại. Tuy nhiên, **UPSERT trên bảng shipment không tự đảm bảo tất cả side effect khác đều idempotent**, ví dụ gọi carrier hoặc phát Kafka message.
+Records are keyed by `order_id`. `ON CONFLICT` prevents duplicate rows if the same event is processed again. However, **UPSERT on the shipment table does not automatically make all other side effects idempotent**, such as calling a carrier API or publishing a Kafka message.
 
-### 5.4. Listener sau commit
+### 5.4. After-Commit Listener
 
 `src/main/java/com/acme/shipping/ShippingHandler.java`:
 
@@ -314,11 +314,11 @@ class ShippingHandler {
 }
 ```
 
-`@ApplicationModuleListener` xử lý sau commit của transaction nguồn, bất đồng bộ và trong transaction riêng. Khi Testcontainers được reuse, **listener của test A vẫn có thể đang xử lý** lúc JUnit bắt đầu test B; vì vậy cần chờ tín hiệu hoàn tất phù hợp.
+`@ApplicationModuleListener` runs after the source transaction commits, asynchronously and in its own transaction. When Testcontainers is reused, **Test A's listener might still be executing** when JUnit starts Test B; hence, wait for an appropriate completion signal.
 
-## 6. Test độc lập trên một PostgreSQL container có thể được tái sử dụng
+## 6. Independent Tests on a Reusable PostgreSQL Container
 
-Trong một lớp `@ApplicationModuleTest`, hai test method sẽ dùng cùng Spring context/container bean theo cấu hình thông thường, nhưng mỗi test phải có **data identity riêng**.
+Within an `@ApplicationModuleTest` class, two test methods normally share the same Spring context/container bean, yet each test must have **its own data identity**.
 
 `src/test/java/com/acme/shipping/ShippingIsolationTests.java`:
 
@@ -357,7 +357,7 @@ class ShippingIsolationTests {
 
     private void verifyReadyShipment(UUID orderId, Scenario scenario) {
 
-        // GIVEN: riêng orderId của test; không giả định DB trắng.
+        // GIVEN: unique orderId for this test; do not assume a blank DB.
         assertThat(shipments.statusOf(orderId)).isEmpty();
 
         scenario.publish(new OrderPaid(orderId))
@@ -378,32 +378,32 @@ class ShippingIsolationTests {
 }
 ```
 
-### Vì sao ví dụ này tránh state leakage?
+### Why Does This Example Prevent State Leakage?
 
-1. **Không phụ thuộc thứ tự test:** không có test nào cần bản ghi do test khác tạo.
-2. **ID riêng:** `UUID.randomUUID()` giúp ngăn trùng business key.
-3. **Given rõ:** kiểm tra record của chính ID hiện tại chưa tồn tại.
-4. **Stimulus một lần:** `Scenario.publish(new OrderPaid(orderId))` kích hoạt luồng shipping.
-5. **State đúng:** supplier truy vấn PostgreSQL tới khi `READY`, không chỉ chờ một event Java nội bộ.
-6. **Assertion có ý nghĩa:** `countByOrderId(orderId) == 1` xác nhận một shipment theo ID.
-7. **Cleanup có mục tiêu:** chỉ xóa row của order hiện tại trong transaction riêng.
+1. **No test-order dependency:** neither test depends on a record created by the other.
+2. **Unique ID:** `UUID.randomUUID()` prevents business key collisions.
+3. **Explicit Given:** asserts no record exists yet for the current ID.
+4. **Single stimulus:** `Scenario.publish(new OrderPaid(orderId))` triggers the shipping flow.
+5. **Right state:** the supplier queries PostgreSQL until `READY`, rather than merely waiting for an internal Java event.
+6. **Meaningful assertion:** `countByOrderId(orderId) == 1` confirms one shipment for that ID.
+7. **Targeted cleanup:** deletes only the current order's row inside its own transaction.
 
-Không phải Testcontainers tự làm được các việc này. Chính **thiết kế test** mới giữ dữ liệu của từng phương thức độc lập dù container được dùng lại.
+Testcontainers does not do this automatically. It is the **test design** that keeps each method's data isolated even when the container is reused.
 
-### Hai điều cần nhớ
+### Two Things to Remember
 
-- **Reuse container ≠ reuse fixture:** container sống lâu hơn, dữ liệu test phải được tạo/dọn theo hợp đồng mỗi lần.
-- **Mã cleanup có thể chạy khi test thất bại:** `Scenario.andCleanup(...)` hữu ích cho side effect, nhưng không thay thế mọi cơ chế dọn Given được tạo trước khi Scenario bắt đầu.
+- **Container reuse ≠ fixture reuse:** the container lives longer; test data must be created/cleaned per contract every time.
+- **Cleanup code can run when a test fails:** `Scenario.andCleanup(...)` helps clean up side effects, though it does not replace cleaning up Given data created before `Scenario` starts.
 
-## 7. Transaction: vì sao `@Transactional` không đủ xóa dữ liệu?
+## 7. Transactions: Why `@Transactional` Is Not Enough to Wipe Data
 
-Spring TestContext thường rollback transaction do `@Transactional` trên test quản lý. Tuy nhiên, `Scenario.publish(...)` / `stimulate(...)` của Spring Modulith chạy stimulus trong **transaction mới** để hỗ trợ transactional listeners.
+Spring TestContext normally rolls back transactions managed by `@Transactional` on a test. However, Spring Modulith's `Scenario.publish(...)` / `stimulate(...)` runs the stimulus in a **new transaction** to support transactional listeners.
 
-`@ApplicationModuleListener` cũng xử lý trong transaction riêng sau commit. Do đó:
+`@ApplicationModuleListener` also runs in its own after-commit transaction. Therefore:
 
-> Dữ liệu do Scenario và listener **đã commit độc lập** không tự rollback chỉ vì method JUnit có `@Transactional`.
+> Data **independently committed** by Scenario and listeners does not automatically roll back merely because the JUnit method has `@Transactional`.
 
-Ví dụ anti-pattern:
+Anti-pattern example:
 
 ```java
 @Transactional
@@ -418,18 +418,18 @@ void assumesListenerChangesAreRolledBack(Scenario scenario) {
                             .isPresent())
             .andVerify(status -> assertThat(status).contains("READY"));
 
-    // Sai nếu tin rằng rollback của JUnit sẽ xóa shipment
-    // mà @ApplicationModuleListener đã commit ở transaction riêng.
+    // Wrong if you believe JUnit's rollback will delete the shipment
+    // committed by @ApplicationModuleListener in a separate transaction.
 }
 ```
 
-**Giải pháp:** cleanup trong transaction rõ ràng như `TransactionTemplate`, hoặc cấp database/schema riêng cho test suite và reset theo lifecycle được kiểm soát.
+**Solution:** clean up in an explicit transaction such as `TransactionTemplate`, or provision a dedicated database/schema per test suite and reset under controlled lifecycle management.
 
-### Given cũng cần commit nếu listener đọc từ transaction khác
+### Given Also Needs to Commit If Read by a Listener in Another Transaction
 
-Nếu Given tạo `OrderRow` trong transaction test chưa commit, listener async không nhìn thấy dữ liệu đó theo isolation thông thường.
+If Given inserts an `OrderRow` in an uncommitted test transaction, an async listener will not see that data under standard isolation levels.
 
-Ví dụ setup đúng khi **không có transaction bao ngoài**:
+Proper setup when **there is no outer transaction**:
 
 ```java
 transactions.executeWithoutResult(tx ->
@@ -442,13 +442,13 @@ scenario.publish(new OrderPaid(orderId))
         .andVerify(status -> assertThat(status).contains("READY"));
 ```
 
-`orders` là repository giả định của ứng dụng; ví dụ cơ bản ở mục 5 không cần bảng orders. `TransactionTemplate` với propagation mặc định `REQUIRED` chỉ commit sau callback nếu **không** có transaction bao ngoài. Nếu test đang có outer transaction, cần tổ chức Given trong transaction độc lập và commit trước stimulus.
+`orders` is a hypothetical application repository; the minimal example in Section 5 does not require an orders table. `TransactionTemplate` with default `REQUIRED` propagation only commits after the callback if there is **no** enclosing outer transaction. If the test has an outer transaction, commit Given in an independent transaction before the stimulus.
 
-## 8. Cleanup khi nhiều bảng có quan hệ khóa ngoại
+## 8. Cleanup When Multiple Tables Have Foreign Key Relationships
 
-Một handler thực tế có thể ghi vào `shipments`, `shipment_items` và `audit_entries`; thậm chí phát event ra broker. Chỉ xóa `shipments` có thể lỗi foreign key hoặc để lại audit state.
+A real handler may write to `shipments`, `shipment_items`, and `audit_entries`, or even publish to a broker. Deleting only `shipments` may violate foreign keys or leave audit state behind.
 
-Một helper minh họa:
+Illustrative helper:
 
 ```java
 void cleanOrder(UUID orderId) {
@@ -461,38 +461,38 @@ void cleanOrder(UUID orderId) {
 }
 ```
 
-Ở đây `shipmentItems`, `auditEntries` và `orders` là các bean **do dự án thực cung cấp**, không phải API của Spring Modulith. Thứ tự xóa phải dựa trên schema FK thật.
+Here `shipmentItems`, `auditEntries`, and `orders` are beans **provided by the real project**, not Spring Modulith APIs. Deletion order must follow the real schema's foreign keys.
 
-### Không cleanup toàn bảng khi test có thể chạy song song
+### Never Do Full-Table Cleanup When Tests May Run in Parallel
 
 ```java
-// Nguy hiểm với shared PostgreSQL:
+// Dangerous with shared PostgreSQL:
 @AfterEach
 void cleanup() {
     jdbc.update("DELETE FROM shipments");
 }
 ```
 
-Test A có thể xóa cả shipment của B trong lúc B đang đợi `READY`. B báo timeout dù listener xử lý đúng.
+Test A could delete Test B's shipment while B is waiting for `READY`. Test B times out even though its listener worked properly.
 
-Nên thay bằng:
+Replace it with:
 
 ```java
 transactions.executeWithoutResult(tx ->
         shipments.deleteByOrderId(orderId));
 ```
 
-Nếu test cần một DB **hoàn toàn trắng** để kiểm tra migration hoặc global invariant, hãy dùng schema/database/container riêng hoặc khóa chạy tuần tự có chủ đích; không xóa toàn bộ state của suite đang chạy song song.
+If a test truly requires a **completely blank** DB to verify migrations or global invariants, use a dedicated schema/database/container or explicit sequential locking; never wipe shared suite state during parallel execution.
 
-### Cleanup phải chờ tín hiệu đủ mạnh
+### Cleanup Must Wait on a Strong Enough Signal
 
-Nếu listener phát một Spring event **trước khi commit** DB, test chờ event rồi cleanup có thể đua với transaction đang chạy. Chọn `andWaitForStateChange(...)` với truy vấn DB từ transaction khác khi mục tiêu là dữ liệu đã commit.
+If a listener publishes a Spring event **before committing** to the DB, a test waiting on the event and immediately running cleanup can race with the in-flight transaction. Choose `andWaitForStateChange(...)` querying the DB from another transaction when committed data is the goal.
 
-Nếu còn task bất đồng bộ thứ cấp hoặc retry sau khi DB đạt `READY`, cần thiết kế tín hiệu hoàn tất mạnh hơn hoặc isolation cấp container/schema. Không có timeout nào bảo đảm một task “không bao giờ chạy lại” trong tương lai.
+If secondary async tasks or retries can still run after the DB reaches `READY`, design a stronger completion signal or container/schema-level isolation. No timeout guarantees a task will "never run again" in the future.
 
-## 9. Reuse kiểu JUnit: `static @Container` chỉ chia sẻ trong lớp
+## 9. JUnit-Style Reuse: `static @Container` Shares Only Within a Class
 
-Một mẫu thường gặp với Testcontainers JUnit extension:
+A common pattern with the Testcontainers JUnit extension:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -509,41 +509,41 @@ class PostgreSqlJunitTests {
 
     @Test
     void firstTest() {
-        // Dùng cùng container với secondTest().
+        // Shares the same container with secondTest().
     }
 
     @Test
     void secondTest() {
-        // Database vẫn có dữ liệu của firstTest nếu chưa dọn.
+        // Database still contains firstTest's data unless cleaned up.
     }
 }
 ```
 
-Vòng đời theo Testcontainers JUnit 5:
+Lifecycle under Testcontainers JUnit 5:
 
-| Trường container | Start | Stop | Phạm vi dữ liệu |
+| Container Field | Start | Stop | Data Scope |
 | --- | --- | --- | --- |
-| `static @Container` | Trước các method của lớp | Sau method cuối của lớp | Chia sẻ giữa các method |
-| Instance `@Container` | Trước mỗi method | Sau mỗi method | Thường tách container theo method |
-| `@Bean` trong Spring context | Khi context tạo bean | Khi context đóng | Có thể chia sẻ giữa nhiều lớp test cùng context |
+| `static @Container` | Before the class's methods | After the class's last method | Shared across methods |
+| Instance `@Container` | Before each method | After each method | Typically isolated container per method |
+| `@Bean` in Spring context | When context creates the bean | When context closes | Can be shared across test classes sharing a context |
 
-**Cảnh báo:** Testcontainers JUnit extension được tài liệu mô tả là đã kiểm thử với chế độ chạy tuần tự; không nên mặc định giả định nó an toàn khi chạy parallel mà không thiết kế resource isolation.
+**Warning:** the Testcontainers JUnit extension is documented as tested for sequential execution; do not assume it is parallel-safe without designing resource isolation.
 
-### Vấn đề với Spring Context cache
+### Conflict with the Spring Context Cache
 
-Giả sử test class A dùng `@SpringBootTest` hoặc `@ApplicationModuleTest` và `static @Container`; sau khi class A hoàn tất, JUnit extension **dừng container**. Nhưng Spring TestContext có thể **tiếp tục cache `ApplicationContext`**; lớp B với cùng cấu hình có thể được cung cấp datasource đã trỏ tới URL của container A **đã dừng**.
+Suppose test class A uses `@SpringBootTest` or `@ApplicationModuleTest` with `static @Container`; once class A finishes, the JUnit extension **stops the container**. Yet Spring TestContext may **keep caching the `ApplicationContext`**; class B with matching configuration may receive a datasource pointing to class A's **already-stopped** container URL.
 
-Triệu chứng điển hình:
+Typical symptoms:
 
-- Test A pass, test B `Connection refused`.
-- DataSource vẫn giữ JDBC URL/port cũ.
-- Dọn bean lúc đóng context cũng lỗi vì dịch vụ bên ngoài đã dừng.
+- Test A passes, Test B throws `Connection refused`.
+- `DataSource` still holds the stale JDBC URL/port.
+- Bean destruction at context shutdown fails because the external service already stopped.
 
-**Khuyến nghị với Spring Boot test:** ưu tiên `@TestConfiguration @Bean @ServiceConnection` hoặc cơ chế import container phù hợp để container và context có lifecycle gắn với nhau. Chỉ dùng JUnit-managed container khi bạn thực sự cần lifecycle theo lớp và kiểm soát việc context được cache.
+**Recommendation for Spring Boot tests:** prefer `@TestConfiguration @Bean @ServiceConnection` or an appropriate container bean import so the container and context share lifecycles. Only use JUnit-managed containers when you explicitly need class-scoped lifecycle and control context caching.
 
-## 10. Reuse kiểu singleton trong một JVM
+## 10. Singleton-Style Reuse Within a Single JVM
 
-Một chiến lược khác là khởi động một container trong static initializer của base class, rồi cho nhiều test class dùng chung nó. Đây là **singleton container pattern**, **khác** experimental `withReuse(true)`.
+Another strategy starts one container in a base class static initializer so multiple test classes share it. This is the **singleton container pattern**, **distinct** from experimental `withReuse(true)`.
 
 ```java
 package com.acme.testinfra;
@@ -561,48 +561,48 @@ public abstract class SharedPostgresBase {
 }
 ```
 
-Các test kế thừa `SharedPostgresBase` có thể dùng `POSTGRES.getJdbcUrl()`. Với Spring context, thường cần `@DynamicPropertySource` khai báo trên base class hoặc cấu hình được kế thừa.
+Tests extending `SharedPostgresBase` can read `POSTGRES.getJdbcUrl()`. With Spring contexts, `@DynamicPropertySource` is usually declared on the base class or inherited configuration.
 
-**Không gắn `@Container`/`@Testcontainers` vào singleton này** nếu mục tiêu là tồn tại qua nhiều lớp test: JUnit extension có thể stop nó ở cuối lớp đầu tiên.
+**Do not attach `@Container`/`@Testcontainers` to this singleton** if it must survive across multiple test classes: the JUnit extension will stop it after the first class.
 
-**Giới hạn:**
+**Limitations:**
 
-- Container tồn tại trong phạm vi JVM, không mặc nhiên qua lần chạy mới.
-- State được chia sẻ **giữa mọi lớp** dùng singleton.
-- Khó quản lý hơn khi test classes có cấu hình Spring context khác nhau hoặc chạy nhiều JVM forks.
-- Nếu cần lifecycle Spring context rõ ràng, bean container do Spring Boot quản lý thường dễ hiểu hơn.
+- The container lives for the JVM lifetime, not across separate runs by default.
+- State is shared **across every class** using the singleton.
+- Harder to manage when test classes have different Spring context configurations or run across multiple JVM forks.
+- If you want clean Spring context lifecycles, Spring Boot-managed container beans are usually clearer.
 
-Việc có static singleton **không thay thế** cleanup, schema migration và correlation ID. Nó chỉ tiết kiệm startup; nó không tạo tính độc lập cho test.
+Having a static singleton **does not replace** cleanup, schema migrations, and correlation IDs. It only saves startup time; it does not provide test independence.
 
-## 11. Experimental reusable containers: `withReuse(true)`
+## 11. Experimental Reusable Containers: `withReuse(true)`
 
-Testcontainers Java còn có tính năng **Reusable Containers (Experimental)**. Nó tìm container đang chạy có cấu hình khớp và tái sử dụng qua nhiều **lần chạy chương trình**, thay vì tự dừng sau suite.
+Testcontainers Java also offers **Reusable Containers (Experimental)**. It looks up a running container with a matching configuration and reuses it across **program runs**, rather than stopping it after the suite.
 
-Tài liệu chính thức cảnh báo:
+Official documentation warns:
 
-- Tính năng này vẫn **thực nghiệm** và behavior có thể thay đổi;
-- Container được giữ lại sau khi test kết thúc;
-- Không phù hợp cho CI;
-- Một số tính năng như networking/resource cleanup có giới hạn;
-- Container cũ mang theo state, schema và dữ liệu từ lần chạy trước.
+- This feature remains **experimental** and behavior may change;
+- Containers stay running after tests finish;
+- Unsuitable for CI;
+- Certain capabilities like networking/resource cleanup have limitations;
+- Old containers carry over state, schemas, and data from prior runs.
 
-### 11.1. Cách bật opt-in trên máy phát triển
+### 11.1. Enabling Opt-In on a Developer Machine
 
-Tùy chọn 1: thiết lập biến môi trường **trên máy cá nhân**:
+Option 1: set an environment variable **on your personal machine**:
 
 ```text
 TESTCONTAINERS_REUSE_ENABLE=true
 ```
 
-Tùy chọn 2: thêm vào `~/.testcontainers.properties` trên máy cá nhân:
+Option 2: add to `~/.testcontainers.properties` on your personal machine:
 
 ```properties
 testcontainers.reuse.enable=true
 ```
 
-Không dùng file `testcontainers.properties` trên classpath của dự án để kích hoạt khả năng này cho tất cả cộng tác viên. Đó là chính sách môi trường cá nhân, không nên âm thầm áp dụng toàn repository/CI.
+Never place a `testcontainers.properties` on the project's classpath to enable this for all collaborators. It is a personal environment preference, not something to silently enforce repository-wide or in CI.
 
-### 11.2. Khởi động thủ công, không JUnit extension
+### 11.2. Manual Start Without the JUnit Extension
 
 ```java
 import org.testcontainers.postgresql.PostgreSQLContainer;
@@ -622,67 +622,67 @@ class LocalReusablePostgres {
 }
 ```
 
-**Điều kiện sử dụng:**
+**Usage conditions:**
 
-- `withReuse(true)` chỉ yêu cầu reuse; môi trường còn phải được opt-in.
-- Gọi `start()` thủ công.
-- **Không** cho JUnit extension hoặc try-with-resources tự gọi `stop()/close()` nếu mục tiêu là giữ container sau chương trình.
-- Cấu hình container phải **khớp** để lần chạy sau có thể nhận lại container trước đó.
-- Khi cần bỏ container reuse, người phát triển phải dọn nó có chủ đích; đừng giả định cơ chế cleanup chuẩn tự giải quyết.
+- `withReuse(true)` only requests reuse; the environment must also opt in.
+- Call `start()` manually.
+- **Do not** let the JUnit extension or try-with-resources call `stop()/close()` if you want the container to outlive the process.
+- Container configuration must **match** so subsequent runs recognize the previous container.
+- When removing a reusable container, developers must clean it up manually; do not assume standard cleanup handles it.
 
-**Không nên ghép `withReuse(true)` vào `@Bean` rồi mặc định tin rằng container sống mãi:** Spring quản lý bean có thể gọi stop khi context đóng. Chọn **một chủ sở hữu lifecycle** rõ ràng; mục tiêu của Spring-managed bean khác mục tiêu reusable container qua nhiều JVM.
+**Do not combine `withReuse(true)` with `@Bean` and assume the container lives forever:** Spring manages bean shutdown when the context closes. Pick **one clear lifecycle owner**; Spring-managed beans have a different goal than cross-JVM reusable containers.
 
-### 11.3. Vì sao không dùng experimental reuse trên CI?
+### 11.3. Why Avoid Experimental Reuse in CI?
 
-Một pipeline chất lượng cần **trạng thái đầu vào xác định, tái lập được**. Container tồn tại xuyên nhiều job/lần chạy có thể chứa:
+A reliable pipeline requires **deterministic, reproducible starting state**. Containers surviving across jobs/runs can contain:
 
-- Dữ liệu test cũ, seed cũ;
-- Flyway migration history đã áp dụng ở revision trước;
-- Kafka topics/offsets/consumer groups cũ;
-- RabbitMQ queues và message chưa ack;
-- Redis keys, caches, token hoặc file;
-- Event Publication Registry còn publication pending/failed.
+- Stale test data and old seeds;
+- Flyway migration history applied at a previous revision;
+- Stale Kafka topics/offsets/consumer groups;
+- RabbitMQ queues with unacknowledged messages;
+- Redis keys, caches, tokens, or files;
+- Event Publication Registry entries still pending or failed.
 
-Khi CI runner được tái sử dụng, hai pipeline có thể ảnh hưởng nhau mà không nhìn thấy. Thay vì `withReuse(true)`, hãy để **Spring context cache** hoặc Testcontainers lifecycle bình thường giúp tối ưu **trong cùng một test run**, với reset dữ liệu có chủ đích.
+When CI runners are reused, two pipelines can invisibly corrupt each other. Instead of `withReuse(true)`, rely on **Spring context caching** or standard Testcontainers lifecycles **within a single test run**, combined with intentional data resets.
 
-## 12. Database migration và schema drift khi container tồn tại lâu
+## 12. Database Migrations and Schema Drift with Long-Lived Containers
 
-Tái sử dụng PostgreSQL giúp tiết kiệm startup, nhưng có thể làm test migration **không còn phản ánh trạng thái sạch**.
+Reusing PostgreSQL saves startup time, but can prevent migration tests from **reflecting a clean state**.
 
-Ví dụ:
+For example:
 
-1. Lần chạy A, schema migration đã tạo cột `carrier`.
-2. Lần chạy B, code/migration thay đổi nhưng vẫn dùng lại container A.
-3. Test B pass vì cột đã tồn tại, dù một database mới có thể lỗi migration.
-4. Dev khác tạo container mới và nhận lỗi khác B.
+1. Run A applies a migration creating the `carrier` column.
+2. Run B edits the code/migration while reusing container A.
+3. Test B passes because the column already exists, even though a fresh database would fail migration.
+4. Another developer boots a fresh container and hits a different error than B.
 
-Hoặc ngược lại: test B lỗi do schema cũ không khớp mã mới, dù một DB sạch với migration mới hoàn toàn đúng.
+Or the reverse: Test B fails because an old schema mismatches new code, even though a clean DB with fresh migrations works fine.
 
-### Giải pháp
+### Solutions
 
-- Có ít nhất một nhóm test áp dụng **migration từ database sạch** trong CI.
-- Nếu muốn kiểm thử nâng cấp schema, viết test **migration upgrade** với state cũ được chuẩn bị có chủ đích.
-- Không tùy tiện chỉnh migration đã phát hành và kỳ vọng container reuse sẽ phản ánh trạng thái mới.
-- Không dùng `ddl-auto=create-drop` như cách thay thế duy nhất cho Flyway/Liquibase nếu production dùng migration thật.
-- Tránh reset/hủy `flyway_schema_history` trên database đang được test khác sử dụng.
+- Ensure at least one test group applies **migrations from an empty database** in CI.
+- To verify schema upgrades, write dedicated **migration upgrade tests** with intentionally prepared prior state.
+- Do not casually edit already-released migrations and expect reused containers to reflect the new state.
+- Do not use `ddl-auto=create-drop` as the sole substitute for Flyway/Liquibase when production uses real migrations.
+- Avoid resetting/dropping `flyway_schema_history` on a database actively used by other tests.
 
-**Phân biệt mục tiêu:** database sạch dùng để kiểm chứng khả năng bootstrap từ đầu; database đang có dữ liệu dùng để kiểm chứng upgrade/backward compatibility. Không nhập nhằng hai loại test vì container reuse.
+**Distinguish goals:** a clean database verifies bootstrapping from scratch; a populated database verifies upgrades/backward compatibility. Never blur the two due to container reuse.
 
-## 13. Kafka và RabbitMQ còn nhiều trạng thái hơn row DB
+## 13. Kafka and RabbitMQ Hold More State Than DB Rows
 
-Reuse không chỉ nguy hiểm với PostgreSQL. Broker có các loại state **ẩn khỏi assertion Java thông thường**.
+Reuse is not only hazardous with PostgreSQL. Brokers hold state **hidden from ordinary Java assertions**.
 
 ### 13.1. Kafka
 
-| State dùng chung | Nguy cơ |
+| Shared State | Risk |
 | --- | --- |
-| Topic còn tồn tại | Test pass do topic cũ, dù code tạo topic bị thiếu. |
-| Consumer group offsets | Consumer mới cùng group có thể bỏ qua record đã được đọc ở test trước. |
-| Message/retention | Probe có thể thấy record từ test cũ nếu không lọc `eventId`/`orderId`. |
-| Partition assignment | Hai consumer cùng group tranh partition, test phụ thuộc timing. |
-| Broker config/ACL | Test không tái hiện cấu hình mới vì dùng lại broker cũ. |
+| Existing topic | Test passes due to stale topic even if topic-creation code is missing. |
+| Consumer group offsets | A new consumer with the same group may skip records already read in an earlier test. |
+| Messages / retention | A probe may pick up records from an earlier test if not filtering by `eventId`/`orderId`. |
+| Partition assignment | Two consumers in the same group compete for partitions, making tests timing-sensitive. |
+| Broker config/ACL | Tests miss new configuration because they reuse an old broker. |
 
-Ví dụ điều kiện yếu:
+Weak condition example:
 
 ```java
 await().atMost(Duration.ofSeconds(5))
@@ -690,9 +690,9 @@ await().atMost(Duration.ofSeconds(5))
                 assertThat(probe.anyShipmentRequested()).isTrue());
 ```
 
-Nếu Kafka còn message của test A, test B có thể pass mà message B chưa tới.
+If Kafka still holds Test A's message, Test B may pass before B's message arrives.
 
-Điều kiện mạnh hơn:
+Stronger condition:
 
 ```java
 UUID orderId = UUID.randomUUID();
@@ -702,70 +702,70 @@ await().atMost(Duration.ofSeconds(5))
                 assertThat(probe.findByOrderId(orderId)).isPresent());
 ```
 
-`probe` là **test-only consumer** do ứng dụng/test cung cấp, không phải class dựng sẵn của Testcontainers. Test broker cần xác nhận topic/key/payload và consumer group phù hợp. Khi muốn chứng minh downstream consumer cập nhật DB, chờ state DB đã commit.
+`probe` is a **test-only consumer** provided by your app/test, not a built-in Testcontainers class. Broker tests must verify topic/key/payload and proper consumer groups. When proving a downstream consumer updated the DB, wait for committed DB state.
 
 ### 13.2. RabbitMQ
 
-State có thể tồn tại sau một test:
+State that can persist after a test:
 
-- Exchange, queue và binding;
-- Message chưa ack, message requeue;
-- Consumer đang subscribe;
-- Dead-letter queue và retry queue;
-- Routing keys hoặc policy được cấu hình từ test cũ.
+- Exchanges, queues, and bindings;
+- Unacknowledged or requeued messages;
+- Active consumer subscriptions;
+- Dead-letter queues and retry queues;
+- Routing keys or policies configured by a prior test.
 
-Nếu một test chỉ assert queue có message mà không kiểm tra correlation ID, nó có thể nhận message từ test trước. **Tạo queue theo namespace test/suite** hoặc dọn có mục tiêu, không purge queue mà test khác còn sử dụng.
+If a test merely asserts a queue contains a message without checking a correlation ID, it can consume a message from a previous test. **Namespace queues per test/suite** or clean up selectively—never purge a queue still used by other tests.
 
-### 13.3. Redis/caches
+### 13.3. Redis / Caches
 
-Redis Testcontainer dùng chung có thể giữ key, TTL, lock hoặc session của test A. Khi cần test cache, dùng key namespace theo test, ví dụ `test:<runId>:<orderId>`, và cleanup cùng namespace. `@DirtiesContext` không xóa Redis ngoài ứng dụng.
+A shared Redis Testcontainer can retain keys, TTLs, locks, or sessions from Test A. When testing caches, namespace keys per test, e.g., `test:<runId>:<orderId>`, and clean up that namespace. `@DirtiesContext` does not clear external Redis.
 
-**Quy tắc tổng quát:** dùng lại process/hạ tầng được, nhưng cần kiểm soát **namespace, key, group, topic, queue và trạng thái nghiệp vụ**.
+**General rule:** reusing processes/infrastructure is fine, provided you control **namespaces, keys, groups, topics, queues, and business state**.
 
-## 14. Event Publication Registry, async listener và retry
+## 14. Event Publication Registry, Async Listeners, and Retries
 
-Spring Modulith cung cấp **Event Publication Registry** để theo dõi việc phân phối event tới transactional listeners khi module persistence tương ứng đã được cấu hình.
+Spring Modulith provides the **Event Publication Registry** to track event delivery to transactional listeners when the corresponding persistence module is configured.
 
-Với một PostgreSQL container dùng chung, registry có thể còn:
+In a shared PostgreSQL container, the registry may still contain:
 
-- Publication đang chờ;
-- Publication thất bại;
-- Publication đang xử lý;
-- Publication đã hoàn tất (tùy completion mode và phiên bản).
+- Pending publications;
+- Failed publications;
+- In-flight publications;
+- Completed publications (depending on completion mode and version).
 
-Nếu application hỗ trợ republish/resubmit, một publication do test A tạo **có thể được xử lý lại** trong một lúc khác. Khi đó:
+If the application supports republishing/resubmission, a publication created by Test A **may be reprocessed** later. When that happens:
 
-1. Test A đã thấy event đầu ra nên kết thúc.
-2. Cleanup xóa shipment của A.
-3. Retry/resubmission của A chạy sau.
-4. Listener tái tạo shipment A trong PostgreSQL dùng chung.
-5. Test B bất ngờ thấy dữ liệu A hoặc registry state còn lại.
+1. Test A observed its output event and finished.
+2. Cleanup deleted A's shipment.
+3. A's retry/resubmission fires afterward.
+4. The listener recreates shipment A in the shared PostgreSQL DB.
+5. Test B unexpectedly sees A's data or leftover registry state.
 
-**Bài học:** `Scenario.toArrive()` chỉ xác nhận có event phù hợp trong cửa sổ quan sát; nó không chứng minh không có retry về sau.
+**Lesson:** `Scenario.toArrive()` only confirms a matching event arrived within the observation window; it does not prove no retries will happen later.
 
-### Phương án an toàn
+### Safe Approaches
 
-- Chọn điều kiện hoàn tất phản ánh **transaction cuối đã commit**, không chỉ “handler bắt đầu”.
-- Dùng **business key và idempotent handler**; unique constraint/idempotent UPSERT.
-- Có test recovery riêng với database/broker fixture cô lập.
-- Không xóa toàn bảng event registry đang dùng chung để “đảm bảo test xanh”.
-- Khi cần kiểm tra lifecycle registry, chọn API/contract phù hợp phiên bản Spring Modulith và cấu hình persistence thực tế.
-- Phân biệt “completed publication” với “downstream Kafka consumer đã xử lý”; đây là hai hợp đồng khác nhau.
+- Pick a completion condition reflecting the **final committed transaction**, not merely "handler started."
+- Use **business keys and idempotent handlers**; unique constraints / idempotent UPSERTs.
+- Keep dedicated recovery tests with isolated database/broker fixtures.
+- Do not truncate a shared event registry table just to "keep tests green."
+- When testing registry lifecycles, pick APIs/contracts matching your Spring Modulith version and actual persistence configuration.
+- Distinguish a "completed publication" from "downstream Kafka consumer processed it"; those are two separate contracts.
 
-Không phải mọi ứng dụng đều bật registry persistence; chỉ viết assertion về bảng registry nếu project đã thêm module persistence tương ứng và schema được tạo.
+Not every application enables registry persistence; only write assertions against registry tables if the project includes the persistence module and creates the schema.
 
-## 15. Chạy song song: reuse tăng nguy cơ race condition
+## 15. Parallel Execution: Reuse Increases Race Condition Risks
 
-Spring test có thể chạy tuần tự hoặc song song tùy JUnit/build config. Khi shared container được dùng bởi nhiều test:
+Spring tests can run sequentially or in parallel depending on JUnit/build configuration. When a shared container serves multiple tests:
 
-- Test A và B cùng update một row cố định;
-- `@AfterEach` của A xóa dữ liệu B;
-- Hai consumer Kafka dùng chung group nhận record không dự đoán được;
-- Một test khởi tạo schema trong khi test khác đang query;
-- Cleanup của A cạnh tranh với transaction listener của B;
-- Thread pool/connection pool chung bị nghẽn và gây timeout.
+- Tests A and B update the same hardcoded row;
+- A's `@AfterEach` deletes B's data;
+- Two Kafka consumers sharing a group receive records unpredictably;
+- One test runs schema initialization while another queries;
+- A's cleanup races with B's transactional listener;
+- Shared thread/connection pools saturate and cause timeouts.
 
-### Thiết kế độc lập theo business ID
+### Designing Independence by Business ID
 
 ```java
 UUID orderId = UUID.randomUUID();
@@ -777,11 +777,11 @@ scenario.publish(new OrderPaid(orderId))
         .andVerify(status -> assertThat(status).contains("READY"));
 ```
 
-Bổ sung cleanup theo ID, transaction phù hợp. Với broker, thêm `eventId` hoặc correlation key riêng, consumer group có chủ đích.
+Add ID-scoped cleanup and proper transactions. For brokers, include a unique `eventId` or correlation key and dedicated consumer groups.
 
-### Khi thật sự cần tài nguyên global không thể chia
+### When You Truly Have an Unsharable Global Resource
 
-JUnit Jupiter có `@ResourceLock`:
+JUnit Jupiter provides `@ResourceLock`:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -793,106 +793,106 @@ import org.junit.jupiter.api.parallel.ResourceLock;
         mode = ResourceAccessMode.READ_WRITE)
 @Test
 void updatesGlobalSchema() {
-    // Chỉ chạy đồng thời với test không tranh cùng lock.
+    // Runs concurrently only with tests not contending for the same lock.
 }
 ```
 
-`@ResourceLock` chỉ bảo vệ giữa những test cùng tôn trọng lock trong test engine; **không** chặn job CI khác hoặc process bên ngoài. Dùng lock như một giải pháp có mục đích, không thay thế cách ly dữ liệu khi có thể.
+`@ResourceLock` only coordinates tests respecting that lock inside the test engine; it does **not** block other CI jobs or external processes. Use locks intentionally rather than as a substitute for data isolation whenever isolation is possible.
 
-### Chọn isolation phù hợp với rủi ro
+### Choosing Isolation Matching the Risk
 
-| Rủi ro | Giải pháp ưu tiên |
+| Risk | Preferred Solution |
 | --- | --- |
-| Nhiều order cùng bảng | ID riêng, cleanup theo `orderId` |
-| Schema migration/global DDL | Database/schema riêng hoặc chạy tuần tự |
-| Kafka message cũ | Correlation ID + group/offset strategy |
-| RabbitMQ routing | Queue namespace riêng/binding chính xác |
-| Redis key chung | Prefix theo test/suite |
-| Singleton mutable | Reset theo khóa hoặc context tách biệt |
-| Async retry sau test | Dừng/đợi task đúng contract, DB/namespace cô lập |
+| Multiple orders in the same table | Unique IDs, cleanup by `orderId` |
+| Schema migrations / global DDL | Dedicated database/schema or sequential execution |
+| Stale Kafka messages | Correlation IDs + group/offset strategy |
+| RabbitMQ routing | Dedicated queue namespaces / exact bindings |
+| Shared Redis keys | Per-test/suite key prefixes |
+| Mutable singletons | Keyed resets or isolated contexts |
+| Post-test async retries | Stop/await tasks per contract, isolated DB/namespaces |
 
-## 16. `@DirtiesContext` không phải nút “xóa dữ liệu”
+## 16. `@DirtiesContext` Is Not a "Wipe Data" Button
 
-Spring Framework dùng `@DirtiesContext` để loại một `ApplicationContext` khỏi cache và tạo context mới khi cần.
+Spring Framework uses `@DirtiesContext` to evict an `ApplicationContext` from the cache and create a fresh one when needed.
 
 ```java
 @DirtiesContext(
         methodMode = DirtiesContext.MethodMode.AFTER_METHOD)
 @Test
 void changesGlobalSingletonConfiguration() {
-    // Test cố ý làm bẩn state của context.
+    // Test intentionally dirties context state.
 }
 ```
 
-Khi container là **Spring bean**, đóng context có thể khiến container bean bị stop; context sau đó có thể khởi động container mới. Tuy nhiên:
+When the container is a **Spring bean**, closing the context stops the container bean; the next context may start a new container. However:
 
-- `@DirtiesContext` **không phải lệnh SQL `TRUNCATE`**.
-- Nó không xóa Kafka topic/offset trên **broker bên ngoài** hoặc reusable container khác.
-- Nó có chi phí bootstrap đáng kể và có thể giảm hiệu quả reuse.
-- Nếu một container experimental reuse được quản lý riêng, việc đóng Spring context không nhất thiết khởi tạo một dịch vụ có trạng thái mới.
+- `@DirtiesContext` **is not a SQL `TRUNCATE` command**.
+- It does not wipe Kafka topics/offsets on an **external broker** or another reusable container.
+- It incurs significant bootstrap overhead and undermines reuse efficiency.
+- If an experimental reusable container is managed separately, closing the Spring context will not necessarily provision a service with clean state.
 
-**Khuyến nghị:** dùng `@DirtiesContext` khi test thật sự làm bẩn **Spring context**, không dùng nó như cơ chế cleanup DB mặc định. Với dữ liệu đã commit, nên cleanup đúng business key hoặc tách database/schema.
+**Recommendation:** use `@DirtiesContext` when a test genuinely dirties the **Spring context**, not as a default DB cleanup tool. For committed data, clean up by business key or separate databases/schemas.
 
-## 17. Runbook: test pass riêng nhưng fail cả suite
+## 17. Runbook: Tests Pass Individually but Fail as a Suite
 
-Đây là dấu hiệu thường gặp của state leakage, nhưng cũng có thể do resource exhaustion/timing. Hãy kiểm tra theo thứ tự:
+This is a classic symptom of state leakage, though resource exhaustion or timing can also cause it. Check in this order:
 
 ```mermaid
 flowchart TD
-    A["Test pass riêng, fail cả suite"] --> B{"Container nào đang được reuse?"}
-    B -->|"Spring bean"| C["So cache key và context lifecycle"]
-    B -->|"JUnit static @Container"| D["Xem container đã stop sau class trước chưa"]
-    B -->|"withReuse(true)"| E["Kiểm tra state từ lần chạy cũ"]
-    C --> F{"Sai connection hay sai data?"}
+    A["Passes alone, fails in suite"] --> B{"Which container is reused?"}
+    B -->|"Spring bean"| C["Compare cache keys and context lifecycle"]
+    B -->|"JUnit static @Container"| D["Check if container stopped after prior class"]
+    B -->|"withReuse(true)"| E["Inspect state from previous run"]
+    C --> F{"Connection error or bad data?"}
     D --> F
     E --> F
-    F -->|"Connection refused"| G["Sửa lifecycle / @ServiceConnection"]
-    F -->|"Duplicate / pass giả"| H["ID, cleanup, schema/offset"]
-    F -->|"Timeout async"| I["Listener, retry, transaction, executor"]
-    H --> J["Chạy lại với fixture độc lập"]
+    F -->|"Connection refused"| G["Fix lifecycle / @ServiceConnection"]
+    F -->|"Duplicate / false pass"| H["IDs, cleanup, schema/offsets"]
+    F -->|"Async timeout"| I["Listener, retries, transactions, executors"]
+    H --> J["Re-run with isolated fixtures"]
     I --> J
     G --> J
 ```
 
-| Triệu chứng | Nguyên nhân gợi ý | Hành động |
+| Symptom | Likely Cause | Action |
 | --- | --- | --- |
-| Test B `Connection refused` sau A | JUnit stop container, Spring context vẫn cache | Ưu tiên container Spring bean |
-| Duplicate key trên PostgreSQL | Reuse DB có row cũ/ID cố định | UUID riêng và cleanup theo ID |
-| Test pass dù handler bị tắt | Đọc state/event từ test cũ | Kiểm tra correlation ID và Given |
-| Flyway checksum mismatch | Migration thay đổi nhưng schema/history cũ | Kiểm tra migration policy; test bootstrap sạch |
-| Kafka consumer không thấy message mới | Offset/group bị chia sẻ | Group có chủ đích, key riêng, reset phù hợp |
-| RabbitMQ consumer nhận message cũ | Queue giữ message pending | Queue namespace hoặc cleanup có kiểm soát |
-| `Scenario` timeout trên CI | Listener async chậm, DB pool nghẽn hoặc matcher sai | Log theo orderId, xem transaction/executor |
-| DB row tái xuất hiện sau cleanup | Retry/resubmission chưa hết | Chờ điều kiện hoàn tất mạnh hơn, idempotency |
-| Test song song xóa dữ liệu nhau | `deleteAll()`/global cleanup | Cleanup theo ID hoặc DB riêng |
-| Nhiều container khởi động lại | Test contexts khác cache key | Chuẩn hóa cấu hình hợp lý; đo cache stats |
+| Test B gets `Connection refused` after A | JUnit stopped container, Spring context stayed cached | Prefer Spring bean containers |
+| Duplicate key on PostgreSQL | Reused DB has old rows / fixed IDs | Unique UUIDs and ID-scoped cleanup |
+| Test passes even with handler disabled | Reading state/events from a previous test | Check correlation IDs and Given data |
+| Flyway checksum mismatch | Migration changed against old schema/history | Enforce migration policy; test clean bootstrap |
+| Kafka consumer misses new messages | Shared offsets/groups | Dedicated groups, unique keys, proper offset reset |
+| RabbitMQ consumer receives stale messages | Queue kept pending messages | Queue namespaces or controlled cleanup |
+| `Scenario` times out on CI | Slow async listener, congested DB pool, or wrong matcher | Log by `orderId`, inspect transactions/executors |
+| DB row reappears after cleanup | Retries/resubmissions still active | Wait on stronger completion signal, enforce idempotency |
+| Parallel tests delete each other's data | `deleteAll()` / global cleanup | Clean up by ID or isolate DBs |
+| Many containers keep restarting | Test contexts have different cache keys | Standardize test config reasonably; measure cache stats |
 
-### Kiểm tra Spring cache
+### Inspecting the Spring Cache
 
-Spring Framework hỗ trợ log cache ở mức DEBUG:
+Spring Framework supports DEBUG logging for the context cache:
 
 ```properties
 logging.level.org.springframework.test.context.cache=DEBUG
 ```
 
-Có thể kiểm tra số lần cache hit/miss, context mới, context bị evict. Mức cache mặc định được giới hạn; khi context bị loại khỏi cache hoặc JVM fork khác, container bean có thể bị khởi động lại.
+You can observe cache hits/misses, new contexts, and evictions. The default cache size is bounded; when contexts are evicted or run in separate JVM forks, container beans may restart.
 
-Không giả định “tất cả test có cùng `@ApplicationModuleTest` đều dùng chung context”: cache key còn phụ thuộc test properties, imports, mock/bean override và nhiều yếu tố cấu hình.
+Never assume "every `@ApplicationModuleTest` shares one context": cache keys also depend on test properties, imports, mock/bean overrides, and other configuration attributes.
 
-## 18. Quality gate CI: tối ưu nhưng giữ tính tái lập
+## 18. CI Quality Gate: Fast Yet Reproducible
 
-Một CI cho Spring Modulith nên phân tầng:
+A Spring Modulith CI pipeline should be layered:
 
 ```text
 Quality gate
-├── Unit test Java (không container)
-├── ApplicationModules.verify() (kiến trúc)
-├── @ApplicationModuleTest không hạ tầng ngoài
+├── Java unit tests (no containers)
+├── ApplicationModules.verify() (architecture)
+├── Containerless @ApplicationModuleTest
 ├── @ApplicationModuleTest + PostgreSQL/Kafka/RabbitMQ
-└── Test migration / recovery / idempotency chuyên biệt
+└── Dedicated migration / recovery / idempotency tests
 ```
 
-Test kiến trúc độc lập:
+Independent architecture test:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -907,64 +907,64 @@ class ModuleArchitectureTests {
 }
 ```
 
-`Application.class` là Spring Boot application class thật của dự án. `ApplicationModules.verify()` bắt lỗi phụ thuộc module và API package, **không cần Docker**. Ngược lại, container test kiểm tra DB dialect, broker routing và event flow, **không tự phát hiện vi phạm package internal**.
+`Application.class` is the project's actual Spring Boot application class. `ApplicationModules.verify()` catches invalid module dependencies and API package violations **without Docker**. Conversely, container tests verify DB dialects, broker routing, and event flows **without automatically detecting internal package violations**.
 
-### Quy tắc reuse cho CI
+### Reuse Rules for CI
 
-- **Không bật experimental `withReuse(true)` trên CI** như một mặc định; cần trạng thái tái lập được và cleanup đầy đủ.
-- Có thể dùng **Spring-managed container bean/context caching trong cùng một run** để giảm startup, nhưng cleanup dữ liệu vẫn bắt buộc.
-- Runner có Docker-compatible runtime, image tag được pin, resource giới hạn và quyền truy cập an toàn.
-- Khi kiểm tra migration từ đầu, dùng **database mới sạch**.
-- Test cần retry/recovery hoặc global DDL nên có isolation rộng hơn các test CRUD thông thường.
-- Không để `@Transactional` trên JUnit tạo cảm giác an toàn giả về rollback của Scenario/listener.
-- Không giải quyết flaky test bằng `Thread.sleep` hoặc tăng timeout vô hạn.
-- Nếu cần đo lợi ích performance, so sánh **thời gian startup/container count** và số lỗi state leakage trước/sau, không tối ưu theo cảm giác.
+- **Do not enable experimental `withReuse(true)` in CI** by default; CI needs reproducible state and thorough cleanup.
+- You may use **Spring-managed container beans / context caching within a single run** to cut startup time, while data cleanup remains mandatory.
+- Runners must have a Docker-compatible runtime, pinned image tags, bounded resources, and secure permissions.
+- When testing migrations from scratch, use a **fresh empty database**.
+- Tests exercising retries/recovery or global DDL deserve broader isolation than standard CRUD tests.
+- Never let `@Transactional` on JUnit create a false sense of security about rolling back Scenario/listener commits.
+- Never fix flaky tests with `Thread.sleep` or arbitrary timeout increases.
+- To measure performance gains, compare **startup duration / container counts** and state-leakage defects before/after, rather than optimizing by guesswork.
 
-### Checklist nghiệm thu
+### Acceptance Checklist
 
-- [ ] Đã chọn rõ kiểu reuse: JUnit class, Spring context, singleton JVM hay experimental cross-run.
-- [ ] Biết ai start/stop container; không trộn JUnit lifecycle với singleton theo cách gây stop sớm.
-- [ ] Test Spring ưu tiên `@Bean @ServiceConnection` khi cần lifecycle gắn context.
-- [ ] Không ngầm định container được tái sử dụng có database sạch.
-- [ ] Given, event, matcher, repository query và cleanup đều theo ID riêng.
-- [ ] Dữ liệu đã commit từ Scenario/listener được dọn theo transaction phù hợp.
-- [ ] Không cleanup toàn bảng/topic/queue khi chạy song song trên resource chia sẻ.
-- [ ] Có biện pháp cho async retry hoặc task còn chạy sau test.
-- [ ] Consumer group, offset, queue/binding và Redis prefix không gây giao thoa.
-- [ ] Migration trên DB sạch có test riêng.
-- [ ] `@DirtiesContext` chỉ dùng khi cần reset context, không thay thế cleanup DB.
-- [ ] CI không dựa vào `withReuse(true)` và có test `ApplicationModules.verify()`.
+- [ ] Clearly selected the reuse model: JUnit class, Spring context, JVM singleton, or experimental cross-run.
+- [ ] Know who starts/stops the container; never mix JUnit lifecycle with a singleton in a way that stops it prematurely.
+- [ ] Spring tests prefer `@Bean @ServiceConnection` when lifecycle should track the context.
+- [ ] Never implicitly assume a reused container has a clean database.
+- [ ] Given data, events, matchers, repository queries, and cleanup all use unique IDs.
+- [ ] Committed data from Scenario/listeners is cleaned up in appropriate transactions.
+- [ ] No full-table/topic/queue wipes when running in parallel on shared resources.
+- [ ] Strategy exists for async retries or tasks still running after a test.
+- [ ] Consumer groups, offsets, queues/bindings, and Redis prefixes do not cross-talk.
+- [ ] Clean-DB migrations have dedicated verification tests.
+- [ ] `@DirtiesContext` used only when context reset is truly needed, never as DB cleanup.
+- [ ] CI does not rely on `withReuse(true)` and runs `ApplicationModules.verify()`.
 
-## 19. Bài tập thực hành
+## 19. Practice Exercises
 
-1. **Phân loại reuse:** Giải thích sự khác nhau giữa `static @Container`, Spring `@Bean @ServiceConnection` và `withReuse(true)`. Cơ chế nào có thể giữ container qua nhiều lần chạy?
-2. **Context cache:** Hai lớp `@ApplicationModuleTest` có cùng cấu hình và dùng Spring-managed PostgreSQL bean. Tại sao có thể chỉ start container một lần? Khi nào kết quả khác?
-3. **Sai lifecycle:** Lớp A dùng `static @Container` rồi JUnit stop, lớp B tái sử dụng Spring context. Nêu lỗi có thể xảy ra và cách khắc phục.
-4. **Hai test cùng ID:** Thay UUID ngẫu nhiên bằng ID cố định, bỏ cleanup rồi chạy suite hai lần. Dự đoán duplicate key hoặc pass giả.
-5. **Cleanup:** Viết `andCleanup(...)` xóa shipment theo `orderId` trong transaction riêng; vì sao `deleteAll()` nguy hiểm khi chạy song song?
-6. **Given:** Listener async cần đọc `orders`. Vì sao record insert trong transaction test chưa commit có thể vô hình? Tạo Given đã commit như thế nào?
-7. **Event registry:** Khi test A kết thúc nhưng có publication pending, test B có thể gặp hiện tượng gì nếu registry và DB được reuse?
-8. **Idempotency:** Handler nhận lại `OrderPaid(A)`. Viết assertion DB chứng minh chỉ có một shipment A; liệu điều đó đã chứng minh không có duplicate Kafka message chưa?
-9. **Migration:** Container reusable còn Flyway history từ revision trước. Nêu hai loại sai lệch có thể xuất hiện và cách test bootstrap từ database sạch.
-10. **Kafka:** Hai test dùng cùng consumer group, test B không thấy record đúng ID. Giải thích offset/partition và cách thiết kế probe.
-11. **RabbitMQ:** Queue còn message từ test trước. Đề xuất cách chọn namespace và cleanup để không purge dữ liệu của test khác.
-12. **@DirtiesContext:** Khi nào annotation này giúp? Tại sao nó không tự xóa một Kafka broker reusable bên ngoài?
-13. **Reuse experimental:** Liệt kê cấu hình opt-in, `withReuse(true)`, cách start và vì sao không dùng với `@Container`/CI.
-14. **Parallel:** Hai test cùng `DELETE FROM shipments` trong `@AfterEach`. Chỉ ra race và đề xuất khóa/fixture riêng.
-15. **CI:** Thiết kế quality gate có test kiến trúc, PostgreSQL module test, migration-from-empty và retry/idempotency test. Nêu test nào nên chạy với DB/container sạch.
-16. **Quan sát:** Test pass riêng nhưng fail cả suite. Hãy lập runbook 5 bước phân biệt lỗi lifecycle container, state leakage, transaction và concurrency.
+1. **Classifying reuse:** Explain the difference between `static @Container`, Spring `@Bean @ServiceConnection`, and `withReuse(true)`. Which mechanism can preserve containers across separate runs?
+2. **Context cache:** Two `@ApplicationModuleTest` classes share configuration and use a Spring-managed PostgreSQL bean. Why might the container start only once? When would that differ?
+3. **Mismatched lifecycle:** Class A uses `static @Container` stopped by JUnit, while Class B reuses the Spring context. Describe the resulting error and how to fix it.
+4. **Two tests sharing an ID:** Replace random UUIDs with a fixed ID, omit cleanup, and run the suite twice. Predict duplicate key errors or false passes.
+5. **Cleanup:** Write `andCleanup(...)` deleting a shipment by `orderId` in its own transaction; why is `deleteAll()` dangerous in parallel runs?
+6. **Given:** An async listener needs to read `orders`. Why might a record inserted in an uncommitted test transaction be invisible? How do you create a committed Given?
+7. **Event registry:** When Test A finishes with a pending publication, what can Test B experience if the registry and DB are reused?
+8. **Idempotency:** The handler receives `OrderPaid(A)` again. Write a DB assertion proving only one shipment A exists; does that prove no duplicate Kafka message was emitted?
+9. **Migrations:** A reusable container still holds Flyway history from an earlier revision. Name two kinds of drift that can arise and how to test clean-DB bootstrapping.
+10. **Kafka:** Two tests share a consumer group and Test B misses a record with its ID. Explain offsets/partitions and how to design the probe.
+11. **RabbitMQ:** A queue retains messages from a prior test. Propose naming/namespacing and cleanup approaches that avoid purging another test's data.
+12. **@DirtiesContext:** When does this annotation help? Why doesn't it wipe an external reusable Kafka broker?
+13. **Experimental reuse:** List opt-in configuration, `withReuse(true)`, how to start it, and why not to use it with `@Container` or in CI.
+14. **Parallelism:** Two tests both run `DELETE FROM shipments` in `@AfterEach`. Point out the race condition and propose ID/fixture isolation.
+15. **CI:** Design a quality gate with architecture tests, PostgreSQL module tests, migration-from-empty, and retry/idempotency tests. State which tests require a fresh DB/container.
+16. **Diagnostics:** A test passes alone yet fails in the full suite. Create a 5-step runbook distinguishing container lifecycle, state leakage, transactions, and concurrency bugs.
 
-**Gợi ý đáp án:** (1) chỉ experimental `withReuse` có mục tiêu cross-run; (2) Spring TestContext cache key; (3) Spring-managed bean; (4) dữ liệu tồn tại qua test; (5) xóa theo ID; (6) commit Given trước listener; (7) retry tạo side effect đến muộn; (8) DB idempotency khác message duplication; (9) kiểm chứng migration DB sạch; (10) group/offset/key; (11) namespace; (12) context không bằng broker; (13) opt-in local + manual start; (14) isolation và ResourceLock khi cần; (15) database mới cho migration; (16) kiểm tra logs/cache/ID/commit/retry.
+**Answer hints:** (1) only experimental `withReuse` targets cross-run persistence; (2) Spring TestContext cache key; (3) Spring-managed bean; (4) data persists across tests; (5) delete by ID; (6) commit Given before listener; (7) retries create delayed side effects; (8) DB idempotency differs from message deduplication; (9) clean-DB migration verification; (10) groups/offsets/keys; (11) namespaces; (12) context is not the broker; (13) local opt-in + manual start; (14) isolation and `@ResourceLock` when necessary; (15) fresh DB for migrations; (16) inspect logs/cache/IDs/commits/retries.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Boot — Testcontainers](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html): lifecycle container bean, `@ServiceConnection`, JUnit extension và cảnh báo Spring context cache.
-- [Spring Framework — TestContext Context Caching](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/caching.html): cache key, hit/miss, eviction và `@DirtiesContext`.
-- [Testcontainers Java — Reusable Containers](https://java.testcontainers.org/features/reuse/): `withReuse(true)`, opt-in, manual lifecycle, cảnh báo không dùng cho CI.
-- [Testcontainers Java — JUnit 5](https://java.testcontainers.org/test_framework_integration/junit_5/): `@Container` static/instance, lifecycle và lưu ý test song song.
-- [Testcontainers — Lifecycle Management Guide](https://testcontainers.com/guides/testcontainers-container-lifecycle/): JUnit lifecycle, singleton container pattern và lỗi phối hợp với Spring cache.
-- [Testcontainers — PostgreSQL Module](https://java.testcontainers.org/modules/databases/postgres/): container PostgreSQL, module và phiên bản tương ứng.
-- [Spring Modulith — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `@ApplicationModuleTest`, `Scenario`, transaction mới và `andCleanup`.
-- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): `@ApplicationModuleListener`, Event Publication Registry, retry và completion modes.
-- [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): `ApplicationModules.verify()` kiểm chứng ranh giới kiến trúc.
-- [JUnit Jupiter — Parallel Execution](https://junit.org/junit5/docs/current/user-guide/#writing-tests-parallel-execution): `@ResourceLock` và kiểm soát resource dùng chung.
+- [Spring Boot — Testcontainers](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html): container bean lifecycle, `@ServiceConnection`, JUnit extension, and Spring context cache caveats.
+- [Spring Framework — TestContext Context Caching](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/caching.html): cache keys, hits/misses, eviction, and `@DirtiesContext`.
+- [Testcontainers Java — Reusable Containers](https://java.testcontainers.org/features/reuse/): `withReuse(true)`, opt-in, manual lifecycle, warning against CI usage.
+- [Testcontainers Java — JUnit 5](https://java.testcontainers.org/test_framework_integration/junit_5/): static/instance `@Container`, lifecycle, and parallel test notes.
+- [Testcontainers — Lifecycle Management Guide](https://testcontainers.com/guides/testcontainers-container-lifecycle/): JUnit lifecycle, singleton container pattern, and Spring cache pitfalls.
+- [Testcontainers — PostgreSQL Module](https://java.testcontainers.org/modules/databases/postgres/): PostgreSQL container, module, and matching versions.
+- [Spring Modulith — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `@ApplicationModuleTest`, `Scenario`, new transactions, and `andCleanup`.
+- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): `@ApplicationModuleListener`, Event Publication Registry, retries, and completion modes.
+- [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): `ApplicationModules.verify()` for architectural boundary checks.
+- [JUnit Jupiter — Parallel Execution](https://junit.org/junit5/docs/current/user-guide/#writing-tests-parallel-execution): `@ResourceLock` and controlling shared resources.

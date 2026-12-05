@@ -1,91 +1,91 @@
-# Chọn server stateful hoặc stateless theo hỗ trợ của SDK
+# Choosing Stateful or Stateless Servers Based on SDK Support
 
-## 1. Đặt bài toán trong kiến trúc Spring AI MCP
+## 1. Framing the Problem in Spring AI MCP Architecture
 
-Trong module **SPRING_AI_MCP**, ứng dụng AI dùng Model Context Protocol (MCP) để truy cập **tools**, **resources** và **prompts** thông qua một hợp đồng thống nhất. Khi xây dựng MCP Server bằng Spring AI, ngoài việc chọn **STDIO**, **Streamable HTTP** và web stack **Spring MVC/WebFlux**, ta còn phải quyết định Server có cần **duy trì trạng thái của phiên MCP (stateful)** hay có thể **xử lý các yêu cầu độc lập (stateless)**.
+In the **SPRING_AI_MCP** module, an AI application uses the Model Context Protocol (MCP) to access **tools**, **resources**, and **prompts** through a unified contract. When building an MCP Server with Spring AI, in addition to choosing **STDIO**, **Streamable HTTP**, and the **Spring MVC/WebFlux** web stack, you must decide whether the server needs to **maintain MCP session state (stateful)** or can **handle independent requests (stateless)**.
 
-Ví dụ, cùng một dịch vụ đơn hàng có thể triển khai theo hai cách:
+For example, the same order service can be deployed in two ways:
 
-- Chatbot gọi `orders.lookup` để đọc trạng thái một đơn hàng. Mỗi lần gọi có thể xác thực và truy vấn dữ liệu độc lập; cách xử lý **stateless** thường là ứng viên phù hợp.
-- Trợ lý theo dõi một tác vụ kéo dài và cần nhận thông báo thay đổi resource, duy trì các yêu cầu đang chờ hoặc liên hệ thông điệp với từng Client đang kết nối. Một mô hình **stateful** có thể cần thiết, tùy tính năng và transport mà SDK thực sự hỗ trợ.
+- A chatbot invokes `orders.lookup` to read an order's status. Each invocation can authenticate and query data independently; **stateless** processing is typically a strong candidate.
+- An assistant tracks a long-running task and needs resource-change notifications, pending request tracking, or message correlation per connected client. A **stateful** model may be required, depending on the features and transports the SDK actually supports.
 
-Quyết định này không chỉ là một tùy chọn hiệu năng. Nó tác động đến **hợp đồng phiên, hành vi giao thức, khả năng server gửi thông báo, mở rộng nhiều instance, phục hồi lỗi và bảo mật**. Phải kiểm tra tính năng của **phiên bản MCP SDK/Spring AI đang sử dụng** trước khi quyết định, bởi không phải tổ hợp Server starter, transport và capability nào cũng hỗ trợ cả hai chế độ.
+This decision is not merely a performance toggle. It impacts **session contracts, protocol behavior, server-initiated notifications, multi-instance scaling, error recovery, and security**. You must verify the capabilities of the **exact MCP SDK/Spring AI version in use** before deciding, because not every combination of server starter, transport, and capability supports both modes.
 
-Sau bài học, bạn sẽ biết:
+After this lesson, you will know how to:
 
-1. Phân biệt stateful/stateless ở tầng MCP với trạng thái hội thoại và dữ liệu nghiệp vụ.
-2. Nhận ra ý nghĩa của phiên, `Mcp-Session-Id`, `initialize` và vòng đời kết nối.
-3. Chọn mô hình phù hợp với STDIO hoặc HTTP và nhu cầu sử dụng tools/resources/prompts.
-4. Đánh giá khả năng của Spring AI SDK, viết cấu hình minh họa và kiểm thử những trường hợp lỗi quan trọng.
+1. Distinguish stateful/stateless at the MCP layer from conversation state and business data.
+2. Recognize the meaning of sessions, `Mcp-Session-Id`, `initialize`, and connection lifecycles.
+3. Choose an appropriate model for STDIO or HTTP and for your tools/resources/prompts needs.
+4. Evaluate Spring AI SDK support, write illustrative configurations, and test critical failure cases.
 
-## 2. Stateful và stateless thực sự chỉ đến điều gì?
+## 2. What Do Stateful and Stateless Actually Refer To?
 
 ### 2.1. Stateful MCP Server
 
-Một MCP Server **stateful** giữ thông tin liên quan tới một Client/phiên giữa các trao đổi giao thức. Thông tin đó có thể gồm định danh phiên, kết nối đang hoạt động, khả năng đã thương lượng, đăng ký theo dõi resource, thông báo đang chờ hoặc dữ liệu tạm cần thiết cho một tính năng.
+A **stateful** MCP Server retains information tied to a client/session across protocol exchanges. That information may include a session identifier, active connections, negotiated capabilities, resource subscriptions, pending notifications, or temporary state required by a feature.
 
-Ví dụ: Client A và Client B cùng theo dõi tài nguyên, nhưng mỗi Client đăng ký tập URI khác nhau. Server phải có cách xác định thông báo nên gửi cho Client nào. Đây là trường hợp có **trạng thái liên quan tới phiên hoặc đăng ký**, không chỉ truy vấn database độc lập.
+Example: Client A and Client B both watch resources, but each subscribes to a different set of URIs. The server needs a way to know which client should receive which notification. This involves **session- or subscription-bound state**, not just independent database queries.
 
-Không phải Server stateful nào cũng giữ **lịch sử chat**. Trong một hệ thống dùng Spring AI `ChatClient`, lịch sử hội thoại thường do **Host** quản lý. MCP Server chỉ biết những gì Client truyền qua các thông điệp MCP và những gì Server cần lưu cho chức năng của chính nó.
+Not every stateful server stores **chat history**. In a system using Spring AI `ChatClient`, conversation history is typically managed by the **Host**. The MCP Server sees only what the client sends in MCP messages and what the server retains for its own features.
 
 ### 2.2. Stateless MCP Server
 
-Một MCP Server **stateless** không dựa vào trạng thái phiên MCP được lưu giữa các yêu cầu để xử lý một lời gọi mới. Mỗi lời gọi có đủ ngữ cảnh cần thiết từ thông điệp, danh tính đã xác thực và các nguồn dữ liệu dùng chung.
+A **stateless** MCP Server does not rely on MCP session state stored between requests to process a new call. Each invocation carries sufficient context from the message, authenticated identity, and shared data sources.
 
-Ví dụ: `orders.lookup({ "orderId": "DH-2048" })` có thể kiểm tra token, kiểm tra quyền và đọc đơn hàng từ database cho từng request. Khi request kết thúc, không cần giữ một đối tượng phiên MCP riêng trong RAM để xử lý request tiếp theo.
+Example: `orders.lookup({ "orderId": "DH-2048" })` can validate the token, enforce permissions, and read the order from the database on every request. Once the request finishes, no per-session MCP object needs to remain in RAM to handle the next request.
 
-**Stateless không có nghĩa là không có dữ liệu lưu trữ.** Dịch vụ vẫn có thể sử dụng database, cache phân tán, hàng đợi hoặc lưu audit log. Điểm khác biệt là kết quả của một request không bắt buộc phụ thuộc vào **trạng thái phiên giao thức được giữ trên đúng instance trước đó**.
+**Stateless does not mean "no persistent storage."** The service can still use databases, distributed caches, queues, or audit logs. The difference is that a request's outcome does not depend on **protocol session state held in memory on the exact same instance as the previous request**.
 
-### 2.3. Ba lớp trạng thái phải tách riêng
+### 2.3. Three State Layers That Must Be Separated
 
-| Lớp trạng thái | Ví dụ | Thuộc trách nhiệm chính của ai? |
+| State Layer | Example | Primary Owner |
 | --- | --- | --- |
-| **Trạng thái hội thoại AI** | Lịch sử chat, system prompt, lựa chọn model. | Host/ứng dụng dùng `ChatClient`. |
-| **Trạng thái phiên giao thức MCP** | Session ID, subscriptions, thông báo gắn với Client, yêu cầu đang xử lý. | MCP Server và MCP Client/SDK. |
-| **Trạng thái nghiệp vụ** | Đơn hàng, tài khoản, lịch sử thanh toán, tiến trình xử lý job. | Service nghiệp vụ và nơi lưu trữ dữ liệu. |
+| **AI conversation state** | Chat history, system prompt, model choice. | Host/application using `ChatClient`. |
+| **MCP protocol session state** | Session ID, subscriptions, client-bound notifications, in-flight requests. | MCP Server and MCP Client/SDK. |
+| **Business state** | Orders, accounts, payment history, background job progress. | Business service and data stores. |
 
-Giữ database nghiệp vụ **không tự biến** MCP Server thành stateful ở tầng giao thức. Ngược lại, bật phiên MCP **không tự làm** các thao tác nghiệp vụ trở thành an toàn, nhất quán hay có thể retry.
+Having a business database **does not automatically make** an MCP Server stateful at the protocol layer. Conversely, enabling MCP sessions **does not automatically make** business operations safe, consistent, or retryable.
 
-## 3. Chọn transport trước khi đánh giá trạng thái phiên
+## 3. Choose the Transport Before Evaluating Session State
 
-MCP định nghĩa các thông điệp và phương thức như `initialize`, `tools/list`, `tools/call`, `resources/read` và `prompts/get`; transport quyết định cách những thông điệp đó đi giữa Client và Server.
+MCP defines messages and methods such as `initialize`, `tools/list`, `tools/call`, `resources/read`, and `prompts/get`; the transport determines how those messages move between Client and Server.
 
-| Transport / stack | Đặc điểm vòng đời | Liên hệ với stateful/stateless |
+| Transport / Stack | Lifecycle Characteristics | Relationship to Stateful / Stateless |
 | --- | --- | --- |
-| **STDIO** | Host thường khởi chạy một tiến trình Server và trao đổi qua stdin/stdout. | Có kết nối/tiến trình sống suốt phiên; nhiều trạng thái gắn với tiến trình. Khái niệm HTTP stateless không áp dụng nguyên dạng. |
-| **Streamable HTTP** | Client trao đổi với endpoint HTTP; response có thể là JSON hoặc luồng SSE tùy nội dung và giao thức. | Có thể triển khai sessionful hoặc stateless **khi phiên bản giao thức và SDK hỗ trợ**. |
-| **HTTP + SSE đời cũ** | Dùng kết nối SSE và endpoint gửi thông điệp riêng theo mô hình cũ. | Thường gắn với kết nối/phiên; không suy ra nó có chế độ stateless tương tự Streamable HTTP. |
-| **WebMVC / WebFlux** | Lần lượt là web stack Servlet hoặc reactive của Spring Boot. | Là lựa chọn runtime HTTP, **không phải tên gọi thay cho stateful/stateless**. |
+| **STDIO** | Host typically spawns a server process and communicates via stdin/stdout. | Connection/process lives for the session; much state is tied to the process. HTTP statelessness does not apply directly. |
+| **Streamable HTTP** | Client talks to an HTTP endpoint; responses can be JSON or SSE streams depending on content and protocol. | Can be implemented as sessionful or stateless **when supported by the protocol version and SDK**. |
+| **Legacy HTTP + SSE** | Uses a dedicated SSE connection and separate send endpoint under the older model. | Typically bound to connection/session; do not assume it offers a stateless mode like Streamable HTTP. |
+| **WebMVC / WebFlux** | Spring Boot's Servlet or reactive web stack, respectively. | HTTP runtime choices, **not synonyms for stateful/stateless**. |
 
-Vì thế, hai ứng dụng đều dùng `spring-ai-starter-mcp-server-webmvc` chưa chắc có cùng cách quản lý phiên. Tương tự, đổi từ WebMVC sang WebFlux không mặc nhiên biến một Server stateful thành stateless.
+Thus, two applications both using `spring-ai-starter-mcp-server-webmvc` do not necessarily manage sessions the same way. Similarly, switching from WebMVC to WebFlux does not automatically turn a stateful server into a stateless one.
 
-**Đặc biệt lưu ý:** một Server có thể không tạo session ID trên HTTP mà vẫn phải triển khai đúng trình tự thông điệp MCP. Stateless không phải là bỏ qua `initialize`, JSON-RPC hay kiểm tra capability.
+**Important note:** a server may omit issuing an HTTP session ID and still have to implement the proper MCP message sequence. Stateless does not mean skipping `initialize`, JSON-RPC, or capability negotiation.
 
-## 4. Vòng đời Server stateful trên Streamable HTTP
+## 4. Stateful Server Lifecycle over Streamable HTTP
 
-### 4.1. Session ID và tính liên tục
+### 4.1. Session ID and Continuity
 
-Trong các phiên bản Streamable HTTP có hỗ trợ quản lý phiên, Server **có thể** tạo một session ID khi xử lý `initialize` và trả nó qua HTTP header `Mcp-Session-Id`. Nếu Server cấp session ID, Client cần gửi lại giá trị đó trên các request tiếp theo của phiên, theo hợp đồng phiên bản tương ứng.
+In Streamable HTTP versions that support session management, the server **may** generate a session ID while handling `initialize` and return it via the `Mcp-Session-Id` HTTP header. When issued by the server, the client must send that value back on subsequent requests in the session, per the version's contract.
 
 ```mermaid
 sequenceDiagram
     autonumber
     participant C as MCP Client
-    participant S as MCP Server stateful
+    participant S as Stateful MCP Server
     participant B as Business Service
     C->>S: POST /mcp initialize
     S-->>C: initialize result + Mcp-Session-Id
-    C->>S: Thông báo initialized (kèm session ID)
-    C->>S: POST tools/list (kèm session ID)
-    S-->>C: Danh sách tools
-    C->>S: POST tools/call (kèm session ID)
-    S->>B: Xác thực và gọi nghiệp vụ
-    B-->>S: Kết quả
-    S-->>C: Kết quả tool
-    Note over C,S: Phiên có thể bị đóng / hết hạn
+    C->>S: initialized notification (with session ID)
+    C->>S: POST tools/list (with session ID)
+    S-->>C: Tool list
+    C->>S: POST tools/call (with session ID)
+    S->>B: Authenticate and invoke business logic
+    B-->>S: Result
+    S-->>C: Tool result
+    Note over C,S: Session may be closed or expire
 ```
 
-Ví dụ **minh họa**, không cố định endpoint hay định dạng phản hồi cho mọi bản Spring AI:
+**Illustrative** example; do not assume a fixed endpoint or response format across all Spring AI releases:
 
 ```http
 POST /mcp HTTP/1.1
@@ -96,7 +96,7 @@ Accept: application/json, text/event-stream
 {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"orders-host","version":"1.0"}}}
 ```
 
-Một Server stateful **có thể** trả:
+A stateful server **may** respond with:
 
 ```http
 HTTP/1.1 200 OK
@@ -106,7 +106,7 @@ Mcp-Session-Id: s_opaque_example
 {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"orders-server","version":"1.0"}}}
 ```
 
-Sau khi hoàn tất khởi tạo, một request tiếp theo của Client có thể mang các header:
+After initialization completes, a subsequent client request can carry these headers:
 
 ```http
 POST /mcp HTTP/1.1
@@ -119,31 +119,31 @@ MCP-Protocol-Version: 2025-06-18
 {"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}
 ```
 
-Các ví dụ HTTP này chỉ thể hiện luồng request/response cơ bản. Tùy phiên bản và transport, response có thể dùng **SSE** thay vì body JSON trực tiếp; các thông báo JSON-RPC không có `id` cũng có quy tắc HTTP response khác request bình thường. Client SDK phải chịu trách nhiệm gửi header và xử lý định dạng hợp lệ.
+These HTTP examples show only the basic request/response flow. Depending on version and transport, responses may use **SSE** instead of a direct JSON body; JSON-RPC notifications without an `id` also follow different HTTP response rules than regular requests. The Client SDK should manage sending headers and handling valid formats.
 
-### 4.2. Session ID không phải credential
+### 4.2. Session ID Is Not a Credential
 
-`Mcp-Session-Id` định danh phiên giao thức, **không thay thế token xác thực hoặc cơ chế phân quyền**. Server không nên coi việc biết session ID là bằng chứng đủ quyền gọi tool hay đọc resource.
+`Mcp-Session-Id` identifies a protocol session; **it does not replace authentication tokens or authorization checks**. A server must never treat knowledge of a session ID as sufficient proof of authority to call a tool or read a resource.
 
-Với HTTP Server, cần bảo vệ session ID khỏi bị đoán hoặc rò rỉ, ràng buộc nó với cơ chế xác thực khi phù hợp, kiểm tra quyền trên từng công cụ, và tránh ghi lộ session ID/token vào log. Với môi trường có reverse proxy, xác nhận các header liên quan đến MCP được chuyển tiếp nguyên vẹn.
+For HTTP servers, protect session IDs against guessing or leakage, bind them to authentication context where appropriate, enforce per-tool authorization, and avoid leaking session IDs or tokens into logs. Behind a reverse proxy, verify MCP-related headers are forwarded intact.
 
-### 4.3. Kết thúc và hết hạn phiên
+### 4.3. Session Termination and Expiration
 
-Nếu Server quản lý session, cần xác định chính sách vòng đời:
+If the server manages sessions, define a lifecycle policy:
 
-- Phiên được tạo khi nào và có thời gian hết hạn ra sao?
-- Khi Client ngắt kết nối hoặc hết hạn, Server giải phóng subscriptions/buffers/tài nguyên nào?
-- SDK có hỗ trợ đóng phiên chủ động bằng HTTP `DELETE` hay chỉ tự hết hạn?
-- Nếu session không còn hợp lệ, Client nhận lỗi gì và tái khởi tạo như thế nào?
-- Nếu có nhiều instance Server, request dùng cùng session ID phải tới đúng nơi giữ trạng thái bằng cách nào?
+- When is a session created and what is its expiration TTL?
+- When a client disconnects or expires, which subscriptions, buffers, and resources does the server release?
+- Does the SDK support explicit session termination via HTTP `DELETE`, or only passive expiration?
+- When a session becomes invalid, what error does the client receive and how does it re-initialize?
+- With multiple server instances, how do requests sharing a session ID reach the instance holding that state?
 
-Theo hợp đồng Streamable HTTP hỗ trợ session, khi Server từ chối một session ID không còn tồn tại, `404 Not Found` có thể báo phiên không hợp lệ; Client cần thiết lập phiên mới theo quy tắc giao thức. Không nên tự động phát lại các thao tác ghi đã thực thi chỉ vì phiên trước bị mất.
+Under the session-capable Streamable HTTP contract, when a server rejects a non-existent session ID, `404 Not Found` may indicate an invalid session; the client must establish a new session per protocol rules. Never automatically replay mutating operations just because the previous session was lost.
 
-## 5. Vòng đời Server stateless trên Streamable HTTP
+## 5. Stateless Server Lifecycle over Streamable HTTP
 
-### 5.1. Không giữ trạng thái phiên giữa các request
+### 5.1. No Session State Retained Between Requests
 
-Khi SDK và transport hỗ trợ chế độ stateless, Server có thể xử lý từng request mà **không cấp hoặc không cần tra cứu session ID bền vững**. Một request `tools/call` sẽ được phân tích, kiểm tra quyền, gọi service và trả kết quả mà không phụ thuộc vào dữ liệu phiên nằm trong RAM của một instance cụ thể.
+When the SDK and transport support stateless mode, the server can handle each request without **issuing or looking up durable session IDs**. A `tools/call` request is parsed, authorized, executed against the service, and returned without depending on session data stored in a specific instance's RAM.
 
 ```mermaid
 sequenceDiagram
@@ -153,89 +153,89 @@ sequenceDiagram
     participant A as MCP Server A
     participant B as MCP Server B
     participant DB as Shared Database
-    C->>LB: initialize theo hợp đồng MCP
-    LB->>A: Chuyển request
-    A-->>C: Version và capabilities
+    C->>LB: initialize per MCP contract
+    LB->>A: Route request
+    A-->>C: Version and capabilities
     C->>LB: tools/list
-    LB->>B: Chuyển request khác
-    B-->>C: Danh sách công cụ
+    LB->>B: Route next request
+    B-->>C: Tool list
     C->>LB: tools/call
-    LB->>A: Chuyển request
-    A->>DB: Xác thực quyền và truy vấn
-    DB-->>A: Kết quả
-    A-->>C: Kết quả tool
+    LB->>A: Route request
+    A->>DB: Authorize and query
+    DB-->>A: Result
+    A-->>C: Tool result
 ```
 
-Sơ đồ này **chỉ đúng** nếu phiên bản MCP và triển khai SDK cho phép phục vụ các request theo cách đó. Không nên tự cấu hình load balancer phân tán request giữa các replica của Server stateful rồi cho rằng nó đã thành stateless.
+This diagram is **valid only** if the MCP version and SDK implementation support serving requests in this manner. Never simply put a load balancer in front of stateful server replicas and assume the server has become stateless.
 
-### 5.2. Điểm mạnh
+### 5.2. Strengths
 
-- Dễ scale ngang nếu mỗi instance có cùng tập tool, cùng cách cấu hình và truy cập dữ liệu dùng chung.
-- Ít phải duy trì state phiên trên RAM của từng instance; phù hợp các request đọc/ghi ngắn, độc lập.
-- Một instance khởi động lại không nhất thiết khiến các yêu cầu *mới* phụ thuộc vào session cũ. Các request đang chạy vẫn có thể thất bại.
-- Thuận tiện cho các hệ thống API stateless đã có sẵn lớp xác thực, database và observability.
+- Easy horizontal scaling if every instance exposes the same tools, configuration, and shared data access.
+- Minimal per-instance RAM spent on session state; ideal for short, independent reads and writes.
+- Restarting an instance does not necessarily break *new* requests that would otherwise depend on an old session. In-flight requests may still fail.
+- Fits naturally into existing stateless API architectures with established auth, databases, and observability.
 
-### 5.3. Giới hạn thường gặp
+### 5.3. Common Limitations
 
-Một số khả năng MCP cần tương quan yêu cầu với Client hoặc giữ đường gửi thông báo dài hạn, chẳng hạn subscriptions, notification chủ động, tiến trình kéo dài hoặc một số tương tác server-to-client. **Không được mặc định** rằng SDK stateless hỗ trợ đầy đủ chúng.
+Certain MCP capabilities require correlating requests to a client or holding long-lived notification paths, such as subscriptions, proactive notifications, long-running progress updates, or certain server-to-client interactions. **Never assume** a stateless SDK supports all of them.
 
-Mức hỗ trợ có thể phụ thuộc đồng thời vào:
+Actual support can depend simultaneously on:
 
-1. **Phiên bản giao thức MCP** đã thương lượng.
-2. **Transport provider** mà SDK triển khai.
-3. **Chế độ stateful/stateless** có thực sự được SDK hỗ trợ hay không.
-4. **Loại capability** (tools, resources, prompts, subscription, progress, sampling, elicitation...).
-5. **Đặc tính runtime** và cách Server giữ, định tuyến hoặc từ chối yêu cầu liên quan tới Client.
+1. The negotiated **MCP protocol version**.
+2. The **transport provider** implemented by the SDK.
+3. Whether **stateful/stateless mode** is genuinely supported by the SDK.
+4. The **capability type** (tools, resources, prompts, subscriptions, progress, sampling, elicitation, etc.).
+5. **Runtime characteristics** and how the server holds, routes, or rejects client-targeted requests.
 
-Không có kết luận chung rằng “stateless thì hoàn toàn không dùng được resources/prompts” — nhiều thao tác đọc có thể độc lập. Cũng không có kết luận chung rằng “stateless hỗ trợ mọi thông báo” — cần kiểm tra đúng release và tính năng.
+There is no blanket rule that "stateless cannot use resources/prompts at all"—many read operations can be independent. Nor is there a blanket rule that "stateless supports every notification"—verify the exact release and feature set.
 
-## 6. Bảng so sánh để chọn mô hình
+## 6. Comparison Table for Choosing a Model
 
-| Tiêu chí | Stateful | Stateless |
+| Criterion | Stateful | Stateless |
 | --- | --- | --- |
-| Trạng thái phiên giữa các request | Có thể lưu trên Server/SDK theo Client. | Không phụ thuộc state phiên giữ trên instance. |
-| `Mcp-Session-Id` trên Streamable HTTP | Có thể được cấp và yêu cầu gửi lại khi SDK/phiên bản hỗ trợ. | Thường không dùng phiên Server được cấp; cần kiểm tra triển khai thực tế. |
-| Tool tra cứu độc lập | Dùng được. | Dùng được, thường phù hợp. |
-| Resource subscription/notification dài hạn | Dễ biểu diễn hơn khi SDK có hỗ trợ. | Có thể bị hạn chế hoặc cần cơ chế ngoài; phải kiểm tra SDK. |
-| Scale nhiều replica | Cần session affinity hoặc cơ chế chia sẻ/định tuyến state thích hợp. | Phù hợp hơn cho phân phối request nếu mọi instance cùng contract. |
-| Mất instance | Phiên nằm trong instance có thể mất, trừ khi có cơ chế phục hồi. | Request đang chạy có thể lỗi; request mới thường xử lý độc lập. |
-| Theo dõi tiến trình dài | Có thể duy trì quan hệ với phiên; phải quản lý tài nguyên. | Nên thiết kế job ID và trạng thái nghiệp vụ bền vững nếu cần tra cứu về sau. |
-| Dọn tài nguyên | Cần kiểm soát TTL, đóng phiên, giới hạn subscription/buffer. | Thường ít tài nguyên phiên, vẫn cần timeout và dọn tài nguyên theo request. |
-| Phân quyền | Bắt buộc ở transport và tool/service. | Bắt buộc ở transport và tool/service. |
-| Độ khó vận hành | Cao hơn khi có nhiều phiên sống lâu hoặc nhiều replica. | Đơn giản hơn cho request độc lập, nhưng tính năng có thể hạn chế. |
+| Session state between requests | May be stored per client in Server/SDK. | Does not depend on per-instance session state. |
+| `Mcp-Session-Id` on Streamable HTTP | May be issued and required back when supported by SDK/version. | Typically does not rely on server-issued sessions; verify actual implementation. |
+| Independent lookup tools | Supported. | Supported and usually a great fit. |
+| Long-lived resource subscriptions/notifications | Easier to model when supported by SDK. | May be restricted or require external mechanisms; verify SDK. |
+| Scaling across replicas | Requires session affinity or proper state sharing/routing. | Better suited for arbitrary request distribution if all instances share the contract. |
+| Instance loss | In-memory sessions on that instance may be lost unless replicated. | In-flight requests may fail; new requests typically proceed independently. |
+| Tracking long-running progress | Can tie progress to the session; requires resource cleanup. | Prefer durable job IDs and business state in storage for later status queries. |
+| Resource cleanup | Must manage TTLs, session closure, and subscription/buffer caps. | Usually fewer session resources, though per-request timeouts and cleanup remain necessary. |
+| Authorization | Mandatory at transport and tool/service layers. | Mandatory at transport and tool/service layers. |
+| Operational complexity | Higher when managing many long-lived sessions or multiple replicas. | Simpler for independent requests, though some features may be constrained. |
 
-**Lựa chọn nhanh:** nếu hệ thống chỉ cung cấp các tools ngắn, độc lập và SDK hỗ trợ stateless, hãy đánh giá stateless trước. Nếu bắt buộc có trạng thái phiên, subscriptions hoặc tính năng mà SDK chỉ hỗ trợ stateful, hãy chọn stateful và thiết kế vòng đời session rõ ràng.
+**Quick rule of thumb:** if the system only exposes short, independent tools and the SDK supports stateless mode, evaluate stateless first. If you genuinely need session state, subscriptions, or features the SDK supports only in stateful mode, choose stateful and design the session lifecycle explicitly.
 
-## 7. Kiểm tra hỗ trợ của Spring AI SDK trước khi cấu hình
+## 7. Verify Spring AI SDK Support Before Configuring
 
-### 7.1. Không suy tính năng từ tên starter
+### 7.1. Never Infer Features from Starter Names Alone
 
-Spring AI có các starter MCP Server cho triển khai local và HTTP, ví dụ trong họ Spring AI 1.x:
+Spring AI provides MCP Server starters for local and HTTP deployments, such as in the Spring AI 1.x family:
 
-- `spring-ai-starter-mcp-server`: thường dùng cho Server STDIO.
-- `spring-ai-starter-mcp-server-webmvc`: cung cấp HTTP Server trên Spring MVC.
-- `spring-ai-starter-mcp-server-webflux`: cung cấp HTTP Server trên Spring WebFlux.
+- `spring-ai-starter-mcp-server`: typically used for STDIO servers.
+- `spring-ai-starter-mcp-server-webmvc`: provides an HTTP Server on Spring MVC.
+- `spring-ai-starter-mcp-server-webflux`: provides an HTTP Server on Spring WebFlux.
 
-**Tên starter chỉ gợi ý vai trò và runtime**, không xác nhận Server cụ thể hỗ trợ stateless. Ngoài starter, cần xem MCP Java SDK và các transport implementation mà release Spring AI sử dụng. Một số release hỗ trợ cấu hình `stateless`; một số release không có chế độ này hoặc có giới hạn về tính năng.
+**Starter names indicate role and web runtime**, not whether a specific server version supports stateless mode. Beyond the starter, inspect the MCP Java SDK and transport implementations bundled by your Spring AI release. Some releases expose a `stateless` setting; others lack that mode or restrict specific capabilities.
 
-Khi chuẩn bị triển khai, hãy xác nhận từ tài liệu/release tương ứng:
+Before deploying, confirm from your release's documentation:
 
-| Cần xác minh | Câu hỏi cụ thể |
+| Area to Verify | Specific Question |
 | --- | --- |
-| Phiên bản Spring AI / MCP SDK | Starter đang kéo về SDK phiên bản nào, có tương thích với Spring Boot hiện tại? |
-| Transport | SDK có hỗ trợ Streamable HTTP, SSE cũ, STDIO theo mô hình cần dùng không? |
-| Mô hình server | Có chế độ stateful/stateless chính thức không? Bật bằng property hay qua builder/transport provider? |
-| Web stack | Tùy chọn có khả dụng trên WebMVC, WebFlux, hay chỉ một trong hai? |
-| Khả năng MCP | Tools, resources, prompts, notifications, subscriptions và các tính năng server-to-client hoạt động ra sao ở mỗi chế độ? |
-| Client interoperability | Client thực tế có hỗ trợ cách Server khởi tạo phiên và xử lý các thông điệp HTTP không? |
-| Triển khai nhiều replica | SDK có hỗ trợ chia sẻ state, session affinity hoặc cần tự triển khai? |
-| Kiểu xử lý | Phương thức SYNC/ASYNC có tương thích với tool callbacks và runtime đã chọn không? |
+| Spring AI / MCP SDK version | Which SDK version does the starter pull in, and is it compatible with your Spring Boot version? |
+| Transport | Does the SDK support Streamable HTTP, legacy SSE, or STDIO in the needed pattern? |
+| Server mode | Is there an official stateful/stateless mode? Enabled via property or builder/transport provider? |
+| Web stack | Is the option available on WebMVC, WebFlux, or only one of them? |
+| MCP capabilities | How do tools, resources, prompts, notifications, subscriptions, and server-to-client calls behave in each mode? |
+| Client interoperability | Does the actual client support how the server initializes sessions and handles HTTP messages? |
+| Multi-replica deployment | Does the SDK support shared state/session affinity, or must you provide it externally? |
+| Execution style | Does SYNC/ASYNC align with your tool callbacks and chosen runtime? |
 
-Không nên viết cấu hình dùng một property chưa được release đang dùng công bố rồi tin rằng vì ứng dụng khởi động thành công thì property đó đã được áp dụng.
+Never put an undocumented property into YAML and assume it took effect just because the application booted cleanly.
 
-### 7.2. Ví dụ cấu hình Server HTTP
+### 7.2. HTTP Server Configuration Example
 
-Một cấu hình định hướng cho **Server HTTP** có thể bắt đầu như sau:
+A baseline configuration for an **HTTP Server** might look like:
 
 ```yaml
 spring:
@@ -248,9 +248,9 @@ spring:
         type: SYNC
 ```
 
-Đây là **ví dụ cho các release hỗ trợ các tên property và giá trị tương ứng**; hãy kiểm tra reference của phiên bản đang dùng. Tùy mục tiêu, chọn WebMVC hoặc WebFlux starter phù hợp.
+This is an **example for releases supporting those property names and values**; check the reference docs for your active version. Pick the matching WebMVC or WebFlux starter accordingly.
 
-Nếu release có **property bật stateless**, khi đó mới thêm cấu hình được tài liệu chỉ định. Ví dụ mang tính minh họa:
+Only if your release provides a **documented stateless property**, add the configuration specified by its docs. Illustrative snippet:
 
 ```yaml
 spring:
@@ -258,17 +258,17 @@ spring:
     mcp:
       server:
         protocol: STREAMABLE
-        # Chỉ bật khi release đang dùng có tài liệu xác nhận:
+        # Enable only when confirmed by docs for your active release:
         # stateless: true
 ```
 
-Dòng `stateless: true` được **để ở dạng comment có chủ ý** vì không thể khẳng định khóa này được tất cả các release hiểu giống nhau. Khi SDK không hỗ trợ chế độ này, không thể “tự tạo stateless” chỉ bằng việc tắt lưu session ở controller hoặc load balancer.
+`stateless: true` is **intentionally commented out** because not every release interprets this key identically. When the SDK does not support stateless mode, you cannot "make it stateless" merely by disabling session cookies on a controller or load balancer.
 
-**`type: SYNC` không có nghĩa là stateless.** SYNC/ASYNC mô tả mô hình thực thi hoặc API callback mà SDK cung cấp; stateful/stateless mô tả khả năng giữ state liên quan đến phiên. Hai trục độc lập và cần kiểm chứng riêng.
+**`type: SYNC` does not mean stateless.** SYNC/ASYNC describes the execution model or callback API exposed by the SDK; stateful/stateless describes session-state retention. These are two independent axes that must be verified separately.
 
-### 7.3. Tool nghiệp vụ có thể giữ nguyên giữa hai mô hình
+### 7.3. Business Tool Code Can Stay the Same Across Both Modes
 
-Ví dụ minh họa ở phía MCP Server:
+Illustrative example on the MCP Server side:
 
 ```java
 import org.springframework.ai.tool.annotation.Tool;
@@ -294,7 +294,7 @@ public class OrdersMcpConfiguration {
             this.service = service;
         }
 
-        @Tool(description = "Tra cứu trạng thái đơn hàng được phép xem")
+        @Tool(description = "Look up status of an order the user is authorized to view")
         public OrderStatus lookupOrder(String orderId) {
             return service.findVisibleOrderForCurrentUser(orderId);
         }
@@ -302,151 +302,151 @@ public class OrdersMcpConfiguration {
 }
 ```
 
-`OrderService`, `OrderStatus` và cơ chế xác định người gọi là thành phần giả định của ứng dụng, không được cung cấp sẵn trong ví dụ. Đây là đoạn minh họa cách tổ chức tool; để biên dịch và chạy cần bổ sung service, cấu hình bean, dependency và cấu hình bảo mật tương ứng với release.
+`OrderService`, `OrderStatus`, and caller-identity resolution are hypothetical application components not supplied by the example. This illustrates tool organization; to compile and run, provide the service, bean wiring, dependencies, and security configuration matching your release.
 
-Cùng một `lookupOrder` có thể phục vụ Server stateful hoặc stateless nếu SDK hỗ trợ, bởi **quy tắc nghiệp vụ và phân quyền không phụ thuộc vào việc có lưu session MCP hay không**. Với HTTP, đảm bảo danh tính từ request được truyền vào đúng lớp nghiệp vụ; không giả định ThreadLocal của ứng dụng blocking sẽ tự hoạt động trong mọi pipeline reactive hoặc callback chạy bất đồng bộ.
+The same `lookupOrder` implementation can serve either a stateful or stateless server if the SDK supports it, because **business rules and authorization do not depend on whether MCP sessions are stored**. Over HTTP, ensure caller identity propagates reliably into the business layer; never assume blocking `ThreadLocal` state automatically survives across reactive pipelines or async callbacks.
 
-## 8. Ba kịch bản lựa chọn thực tế
+## 8. Three Practical Selection Scenarios
 
-### Kịch bản A — Tra cứu danh mục trên nhiều replica
+### Scenario A — Catalog Lookup Across Multiple Replicas
 
-Một hệ thống thương mại cung cấp `catalog.search`, `inventory.check` và `orders.lookup`. Các request đều độc lập, backend đọc dữ liệu từ database, Host chỉ cần gọi tool rồi lấy kết quả.
+An e-commerce system exposes `catalog.search`, `inventory.check`, and `orders.lookup`. Every request is independent, the backend reads from a database, and the Host simply calls tools and reads results.
 
-**Lựa chọn đề xuất:** đánh giá **Streamable HTTP stateless** nếu Spring AI/MCP SDK đang dùng hỗ trợ, đặc biệt khi hệ thống chạy sau load balancer với nhiều instance.
+**Recommended choice:** evaluate **stateless Streamable HTTP** if your Spring AI/MCP SDK supports it, especially behind a load balancer with multiple replicas.
 
-Lý do: không có nhu cầu giữ subscriptions theo từng Client; các request có thể được xử lý bởi các replica khác nhau. Cần giữ schema tool đồng nhất, kiểm tra quyền trên từng request và cấu hình timeout hợp lý. Stateless không thay thế việc định nghĩa hành động ghi có an toàn khi retry hay không.
+Rationale: there is no need for per-client subscriptions; requests can land on any replica. Keep tool schemas consistent, enforce authorization on every request, and configure proper timeouts. Statelessness does not remove the need to decide whether write actions are safe to retry.
 
-### Kịch bản B — Theo dõi thay đổi tài liệu theo phiên
+### Scenario B — Per-Session Document Change Tracking
 
-Một trợ lý cần đăng ký theo dõi nhiều resource và nhận thông báo khi tài liệu thay đổi, trong khi mỗi người dùng có tập tài liệu được quyền xem khác nhau.
+An assistant needs to subscribe to multiple resources and receive notifications when documents change, while each user has permission to view a different subset of documents.
 
-**Lựa chọn đề xuất:** ưu tiên **stateful** nếu phiên bản SDK hỗ trợ cơ chế subscription/notification cần thiết trên transport đã chọn. Thiết kế lưu subscription theo phiên và quyền, giải phóng khi hết hạn, và xác định cách định tuyến thông báo khi có nhiều replica.
+**Recommended choice:** prefer **stateful** if your SDK version supports the needed subscription/notification mechanism over the chosen transport. Store subscriptions scoped by session and permissions, clean them up on expiration, and plan notification routing across replicas.
 
-Nếu SDK không hỗ trợ subscription theo đúng tổ hợp transport/mode mong muốn, cần thay đổi yêu cầu hoặc thiết kế giải pháp khác thay vì công bố capability mà Server không thực thi được.
+If the SDK does not support subscriptions under your desired transport/mode combination, revise the requirement or pick an alternate design instead of advertising a capability the server cannot fulfill.
 
-### Kịch bản C — Tạo tác vụ xuất báo cáo kéo dài
+### Scenario C — Long-Running Report Export Job
 
-Tool `reports.startExport` tạo một job có thể mất nhiều phút; người dùng sau đó hỏi trạng thái job.
+Tool `reports.startExport` starts a job that may take several minutes; the user later checks job status.
 
-Một thiết kế tốt có thể dùng **stateless tool calls** cho `startExport` và `getExportStatus`, đồng thời lưu job ID/trạng thái trong database hoặc queue. Trong khi đó, nếu muốn đẩy progress trực tiếp về Client qua tương tác liên tục hoặc notification gắn với phiên, có thể cần **stateful** hay cơ chế streaming khác được SDK hỗ trợ.
+A sound design uses **stateless tool calls** for `startExport` and `getExportStatus`, storing job IDs and state in a database or queue. Conversely, if you want to push live progress directly to the client via ongoing interaction or session-bound notifications, you may need **stateful** mode or another SDK-supported streaming mechanism.
 
-**Bài học:** yêu cầu có tiến trình nghiệp vụ kéo dài không tự động bắt buộc một phiên MCP stateful; cần phân biệt trạng thái job bền vững với session giao thức.
+**Lesson:** having a long-running business process does not automatically mandate a stateful MCP session; distinguish durable job state from protocol session state.
 
-## 9. Triển khai nhiều instance và lỗi phiên
+## 9. Multi-Instance Deployments and Session Errors
 
-### 9.1. Stateful sau load balancer
+### 9.1. Stateful Behind a Load Balancer
 
 ```mermaid
 flowchart LR
     C[MCP Client] --> LB[Load Balancer]
-    LB --> A[Replica A<br/>Session S nằm trong RAM]
-    LB --> B[Replica B<br/>Không có Session S]
-    A --> DB[(Dữ liệu nghiệp vụ)]
+    LB --> A[Replica A<br/>Session S in RAM]
+    LB --> B[Replica B<br/>No Session S]
+    A --> DB[(Business Data)]
     B --> DB
 ```
 
-Nếu request `initialize` tới replica A và nhận session S, nhưng request kế tiếp bị chuyển đến B, B có thể không biết session này. Cùng dùng chung database nghiệp vụ **chưa chắc** giải quyết được vấn đề, vì state phiên có thể nằm trong bộ nhớ hoặc transport provider.
+If `initialize` lands on Replica A and creates Session S, but the next request is routed to Replica B, B may have no record of that session. Sharing the same business database **does not necessarily** solve this, because protocol session state may live in memory or inside the transport provider.
 
-Các hướng thiết kế cần đánh giá:
+Design options to evaluate:
 
-- **Session affinity/sticky routing:** đưa request của một phiên về cùng replica. Dễ triển khai hơn trong một số môi trường nhưng khi replica chết phiên vẫn có thể mất.
-- **State/session routing hoặc store dùng chung:** chỉ khả thi nếu SDK/transport cho phép chia sẻ hoặc phục hồi trạng thái tương ứng; không tự cho rằng chỉ cần Redis là giải quyết mọi SSE stream và callback.
-- **Stateless mode thật sự:** khi chức năng cho phép và SDK hỗ trợ, thiết kế mỗi request độc lập để giảm phụ thuộc vào replica.
-- **Giới hạn vòng đời:** timeout, TTL, cleanup và giới hạn session để tránh leak tài nguyên.
+- **Session affinity / sticky routing:** route a session's requests to the same replica. Simpler in some setups, though sessions still vanish if that replica restarts.
+- **State/session routing or shared store:** viable only if the SDK/transport supports externalizing or recovering that state; never assume Redis alone solves active SSE streams and in-memory callbacks.
+- **True stateless mode:** when features allow and the SDK supports it, keep each request self-contained to minimize replica affinity.
+- **Lifecycle bounds:** timeouts, TTLs, cleanup, and session caps to prevent resource leaks.
 
-### 9.2. Những lỗi cần xử lý minh bạch
+### 9.2. Errors That Must Be Handled Transparently
 
-| Lỗi quan sát được | Diễn giải có thể xảy ra | Hành động của Client/Host |
+| Observed Error | Likely Interpretation | Client / Host Action |
 | --- | --- | --- |
-| Session ID không tồn tại/hết hạn; Server trả 404 theo hợp đồng phiên | Phiên Server không còn hiệu lực hoặc request tới replica không có state. | Tái khởi tạo phiên hợp lệ; phân biệt thao tác chưa chạy với thao tác có thể đã chạy. |
-| Server từ chối request thiếu session ID | Client không giữ header hoặc middleware/proxy loại bỏ. | Kiểm tra header, SDK, transport và reverse proxy. |
-| Server trả 401/403 | Thiếu hoặc không đủ quyền xác thực. | Sửa credential/ủy quyền; không coi session ID là token đăng nhập. |
-| Mất kết nối khi đang stream | Transport/proxy timeout, replica khởi động lại, mạng lỗi. | Báo trạng thái và nối lại theo cơ chế của phiên bản; không tự khẳng định job đã hoàn thành. |
-| Request không được hỗ trợ ở chế độ stateless | SDK/transport không cung cấp chức năng cần state. | Chọn stateful hoặc điều chỉnh thiết kế capability. |
-| `tools/call` trả `isError: true` | Tool thực thi thất bại ở mức nghiệp vụ. | Xử lý lỗi tool riêng, tránh nhầm với lỗi handshake/session. |
-| Sau retry xuất hiện hai đơn hàng | Hành động ghi không có idempotency. | Thiết kế idempotency key/transaction và chính sách retry phù hợp. |
+| Non-existent/expired Session ID; Server returns 404 per session contract | Server session expired or request hit a replica lacking state. | Re-initialize a valid session; distinguish unexecuted calls from calls that may have run. |
+| Server rejects request missing session ID | Client dropped header or middleware/proxy stripped it. | Inspect headers, SDK, transport, and reverse proxy rules. |
+| Server returns 401/403 | Missing or insufficient authentication/authorization. | Fix credentials/authorization; never treat a session ID as a login token. |
+| Connection drops mid-stream | Transport/proxy timeout, replica restart, network glitch. | Surface status and reconnect per version rules; never claim the job succeeded. |
+| Request unsupported in stateless mode | SDK/transport lacks features requiring session state. | Switch to stateful mode or redesign the capability. |
+| `tools/call` returns `isError: true` | Tool failed at the business level. | Handle tool errors separately from handshake/session failures. |
+| Duplicate orders appear after retry | Write operation lacked idempotency. | Introduce idempotency keys/transactions and safe retry rules. |
 
-Tùy đặc tả và SDK, việc chấm dứt phiên bằng HTTP `DELETE` có thể được hỗ trợ hoặc không. Nếu Server không cho phép kết thúc chủ động, ứng dụng cần chính sách hết hạn và dọn dẹp phù hợp. Không nên tự suy luận rằng `DELETE /mcp` luôn hoạt động trên mọi MCP Server.
+Depending on the spec and SDK, terminating sessions via HTTP `DELETE` may or may not be supported. If the server does not support active termination, rely on expiration and cleanup policies. Never assume `DELETE /mcp` works universally on every MCP Server.
 
-## 10. Bảo mật stateful và stateless
+## 10. Security in Stateful and Stateless Modes
 
-MCP chuẩn hóa hợp đồng gọi công cụ, nhưng không tự xác thực người dùng hay phân quyền đối tượng nghiệp vụ. Cả hai mô hình đều phải tuân thủ các nguyên tắc sau:
+MCP standardizes the tool-calling contract, not user authentication or business-object authorization. Both models must obey these principles:
 
-1. **Xác thực mỗi request cần thiết:** trên HTTP dùng cơ chế auth phù hợp; không dựa vào nội dung prompt hoặc session ID như căn cước của caller.
-2. **Phân quyền ngay trong tool/service:** `orders.lookup("DH-2048")` phải kiểm tra người dùng có quyền xem đơn hàng, kể cả khi schema hoàn toàn hợp lệ.
-3. **Giới hạn Client và Origin đáng tin cậy:** Server HTTP nội bộ/cục bộ phải cấu hình host binding, kiểm tra Origin và phòng các kiểu truy cập ngoài ý muốn phù hợp với hướng dẫn bảo mật của transport/phiên bản.
-4. **Bảo vệ trạng thái phiên:** nếu Server stateful cấp session ID, cần sinh ID khó đoán, có thời hạn phù hợp và tránh rò rỉ qua log/URL/analytics.
-5. **Không để tool output điều khiển chính sách:** resource hoặc kết quả tool có thể chứa prompt injection; Host phải coi chúng là dữ liệu không đáng tin.
-6. **Kiểm soát tác dụng phụ:** thao tác ghi/xóa yêu cầu validation, giới hạn quyền, xác nhận hành động khi cần và idempotency; stateless không bảo đảm tự động an toàn khi retry.
-7. **Giới hạn tài nguyên:** timeout, giới hạn kết nối, số session, kích thước request/response, subscription và streaming cần được kiểm soát.
+1. **Authenticate every necessary request:** over HTTP, use proper authentication; never treat prompt contents or session IDs as caller identity.
+2. **Authorize inside the tool/service:** `orders.lookup("DH-2048")` must verify the caller can view that order, even if the input schema is completely valid.
+3. **Restrict trusted Clients and Origins:** internal/local HTTP servers must configure host binding, `Origin` validation, and protections against unintended access per transport security guidance.
+4. **Protect session state:** if a stateful server issues session IDs, generate unpredictable IDs, enforce expiration, and keep them out of logs, URLs, and analytics.
+5. **Never let tool output dictate policy:** resources or tool results may contain prompt injection; the Host must treat them as untrusted data.
+6. **Guard side effects:** writes/deletes require validation, permission checks, confirmation when warranted, and idempotency; statelessness does not guarantee safe retries.
+7. **Cap resources:** enforce timeouts, connection limits, session limits, payload size caps, and subscription/streaming bounds.
 
-Không lưu token/API key trực tiếp trong mã nguồn hay tài liệu log. Nếu dùng WebFlux, cần bảo đảm thông tin security context đi đúng qua các tác vụ bất đồng bộ.
+Never hardcode tokens or API keys in source code or logs. With WebFlux, verify that security context propagates reliably across asynchronous operators.
 
-## 11. Ma trận kiểm thử hỗ trợ SDK và hành vi runtime
+## 11. Test Matrix for SDK Support and Runtime Behavior
 
-Nên kiểm tra bằng MCP Client hoặc test harness tương thích với **đúng phiên bản giao thức** và transport đang dùng; không cần gọi model ở mọi ca kiểm thử. Quan trọng là quan sát hành vi thực tế của `initialize`, `tools/list`, `tools/call` và session.
+Test using an MCP Client or test harness matching **your exact protocol version** and transport; not every test needs a live LLM call. What matters is observing actual behavior of `initialize`, `tools/list`, `tools/call`, and sessions.
 
-| Ca kiểm thử | Cách thực hiện | Kết quả mong đợi |
+| Test Case | Execution | Expected Result |
 | --- | --- | --- |
-| Khởi tạo stateful | Gửi `initialize` tới Server HTTP được cấu hình stateful. | Response có đúng version/capabilities và session header nếu SDK dùng cơ chế này. |
-| Gọi tiếp cùng phiên | Gửi `tools/list` và `tools/call` với session ID đã cấp. | Server nhận diện đúng phiên, phản hồi hợp lệ. |
-| Thiếu hoặc sai session ID | Bỏ hoặc đổi `Mcp-Session-Id` trong các request yêu cầu phiên. | Server từ chối đúng theo hợp đồng, không dùng nhầm phiên người khác. |
-| Đóng hoặc hết hạn phiên | Đóng phiên theo tính năng hỗ trợ hoặc chờ TTL test. | Session được giải phóng; request tiếp theo được xử lý theo quy tắc phiên. |
-| Khởi tạo stateless | Gửi `initialize` vào mode stateless của SDK. | Giao thức vẫn hợp lệ, không lệ thuộc phiên lưu trong một replica. |
-| Phân phối sang replica khác | Gửi các request qua LB tới nhiều replica độc lập. | Stateless xử lý nhất quán; stateful có routing/state thích hợp. |
-| Client yêu cầu capability không hỗ trợ | Kiểm tra khả năng và thử chức năng không công bố. | Hành vi từ chối rõ ràng, không tuyên bố tính năng hoạt động. |
-| Subscription/notification | Đăng ký theo dõi resource nếu cả SDK, mode và Server hỗ trợ. | Thông báo đúng Client/URI, cleanup sau đóng phiên. |
-| Token hết hạn/thiếu quyền | Gọi tool đọc dữ liệu không thuộc caller. | Từ chối ở lớp xác thực/ủy quyền và không lộ dữ liệu. |
-| Timeout giữa thao tác ghi | Ngắt kết nối sau khi gửi lệnh nhưng trước khi có phản hồi. | Client/Host không retry mù; kiểm tra trạng thái và idempotency. |
-| Restart replica | Khởi động lại instance đang giữ state. | Mất phiên hoặc phục hồi đúng thiết kế; lỗi được hiển thị rõ. |
+| Stateful initialization | Send `initialize` to a stateful-configured HTTP server. | Response has expected version/capabilities and session header if used by SDK. |
+| Subsequent call in same session | Send `tools/list` and `tools/call` with the issued session ID. | Server recognizes the session and responds validly. |
+| Missing or invalid session ID | Omit or alter `Mcp-Session-Id` on session-requiring requests. | Server rejects per contract without leaking into another user's session. |
+| Session close or expiration | Close session via supported API or wait for test TTL. | Session is released; subsequent requests follow session-error rules. |
+| Stateless initialization | Send `initialize` to the SDK's stateless mode. | Handshake succeeds without relying on per-replica stored sessions. |
+| Cross-replica routing | Send consecutive requests via LB across multiple independent replicas. | Stateless handles requests consistently; stateful enforces proper routing/state. |
+| Client requests unsupported capability | Inspect capabilities and invoke an unadvertised feature. | Clear rejection without pretending the feature works. |
+| Subscriptions/notifications | Subscribe to resources if SDK, mode, and server support it. | Notifications reach the right client/URI and clean up on close. |
+| Expired token / insufficient permissions | Call a tool reading data belonging to another caller. | Rejected at authn/authz layer with zero data leakage. |
+| Timeout during write call | Sever connection after sending command before receiving reply. | Client/Host does not blindly retry; verifies state and idempotency. |
+| Replica restart | Restart an instance holding state. | Sessions drop or recover as designed; errors are surfaced clearly. |
 
-### Quan sát tối thiểu khi chạy thử
+### Minimum Observability During Testing
 
-Ghi các thông tin không nhạy cảm như: tên Server, transport, phiên bản MCP đã thương lượng, chế độ server mong muốn, chế độ Server thực tế, số session đang hoạt động, method `tools/list`/`tools/call`, độ trễ, timeout, lỗi 4xx/5xx và lỗi nghiệp vụ. Có thể dùng correlation ID để truy dấu một request qua Host, MCP Client, Server và backend. Che token, session ID và dữ liệu người dùng trong log.
+Log non-sensitive fields: server name, transport, negotiated MCP version, intended server mode, actual server mode, active session count, `tools/list`/`tools/call` method, latency, timeouts, 4xx/5xx codes, and business errors. Use a correlation ID to trace a request across Host, MCP Client, Server, and backend. Redact tokens, session IDs, and user data in logs.
 
-**Điều kiện đạt:** thực nghiệm xác nhận SDK hoạt động đúng với tổ hợp **Spring AI version + MCP SDK version + server starter + transport + state mode + capability** đã chọn. Chỉ thấy thuộc tính `stateless` trong YAML là chưa đủ bằng chứng.
+**Passing criterion:** runtime testing confirms the SDK behaves properly under your chosen combination of **Spring AI version + MCP SDK version + server starter + transport + state mode + capabilities**. Seeing a `stateless` key in YAML alone is insufficient proof.
 
-## 12. Cây quyết định lựa chọn
+## 12. Selection Decision Tree
 
 ```mermaid
 flowchart TD
-    A[MCP Server sẽ chạy theo transport nào?] --> B{STDIO hay HTTP?}
-    B -->|STDIO| C[Theo vòng đời tiến trình STDIO và API SDK]
-    B -->|HTTP| D{SDK/release có hỗ trợ stateless?}
-    D -->|Không / chưa xác minh| E[Chọn mode SDK hỗ trợ hoặc nâng cấp có kiểm soát]
-    D -->|Có| F{Cần session/subscription/notification dài hạn?}
-    F -->|Không, request độc lập| G[Ưu tiên đánh giá stateless]
-    F -->|Có| H[Đánh giá stateful và khả năng tương ứng]
-    G --> I[Kiểm thử handshake, tools, quyền và LB]
-    H --> J[Kiểm thử vòng đời session, replica, TTL và bảo mật]
-    E --> K[Đối chiếu tài liệu đúng phiên bản và chạy thử]
+    A[Which transport will the MCP Server use?] --> B{STDIO or HTTP?}
+    B -->|STDIO| C[Follow STDIO process lifecycle and SDK API]
+    B -->|HTTP| D{Does the SDK/release support stateless?}
+    D -->|No / unverified| E[Use an SDK-supported mode or upgrade deliberately]
+    D -->|Yes| F{Need long-lived sessions/subscriptions/notifications?}
+    F -->|No, independent requests| G[Evaluate stateless first]
+    F -->|Yes| H[Evaluate stateful and matching capabilities]
+    G --> I[Test handshake, tools, auth, and LB]
+    H --> J[Test session lifecycle, replicas, TTL, and security]
+    E --> K[Check exact version docs and run tests]
     C --> K
 ```
 
-Đây là quy trình ra quyết định, không phải luật cứng về mọi SDK. Nếu yêu cầu chính là streaming trong **một request** đơn lẻ, cần xác minh SDK hỗ trợ luồng đó ở chế độ nào trước khi kết luận bắt buộc stateful. Nếu phải giữ dữ liệu nghiệp vụ lâu dài, hãy đặt dữ liệu ấy trong storage phù hợp thay vì phụ thuộc vào session MCP.
+This is a decision aid, not a rigid rule across every SDK. If the main requirement is streaming within **a single request**, check which modes your SDK supports for that stream before assuming stateful is mandatory. If business data must persist long-term, store it in proper business storage rather than relying on MCP sessions.
 
-## 13. Bài tập tình huống
+## 13. Case Study Exercises
 
-**Tình huống 1.** Nhóm xây dựng MCP Server tra cứu tỉ giá đã xác thực; mỗi lần gọi tool chỉ đọc dữ liệu từ API bên ngoài. Dự án cần scale nhiều instance trên Kubernetes. SDK hiện tại hỗ trợ stateless Streamable HTTP, không cần subscriptions.
+**Case 1.** A team builds an authenticated exchange-rate MCP Server; each tool call only reads from an external API. The service must scale across multiple Kubernetes replicas. The current SDK supports stateless Streamable HTTP, and subscriptions are not needed.
 
-- Bạn chọn chế độ nào, và vì sao?
-- Nếu request thứ hai đến replica khác, điều gì phải nhất quán giữa hai replica?
-- Nếu API bên ngoài lỗi, kết quả tool cần được báo ra sao?
+- Which mode do you choose, and why?
+- If the second request hits a different replica, what must remain consistent across both replicas?
+- If the external API fails, how should the tool result report it?
 
-**Tình huống 2.** Server tài liệu cho phép Client subscribe các URI và gửi thông báo khi tài liệu đổi. SDK chỉ hỗ trợ subscription trong stateful mode.
+**Case 2.** A document server lets clients subscribe to URIs and pushes notifications when documents change. The SDK supports subscriptions only in stateful mode.
 
-- Có thể bật stateless chỉ để scale mà vẫn công bố subscription không?
-- Cần quản lý session, định tuyến thông báo và cleanup như thế nào?
-- Session ID có thay thế cơ chế kiểm tra quyền xem tài liệu không?
+- Can you enable stateless mode just to scale while still advertising subscriptions?
+- How must session management, notification routing, and cleanup work?
+- Does a session ID replace checking whether the user can view a document?
 
-**Tình huống 3.** Một job tạo hóa đơn có thể mất 30 giây. HTTP Client timeout sau 10 giây nhưng Server có thể đã hoàn tất job.
+**Case 3.** An invoice-generation job can take 30 seconds. The HTTP Client times out after 10 seconds, even though the server may have completed the job.
 
-- Stateful hay stateless có tự giải quyết vấn đề này không?
-- Có nên tự động gọi lại `invoices.create` ngay không?
-- Có thể thiết kế job ID, khóa idempotency và công cụ đọc trạng thái như thế nào?
+- Does stateful or stateless mode automatically solve this problem?
+- Should `invoices.create` be retried immediately?
+- How can you design job IDs, idempotency keys, and a status-polling tool?
 
-**Định hướng đáp án:** (1) stateless hợp lý nếu SDK hỗ trợ; các replica phải cùng schema/quyền/dữ liệu nguồn; lỗi backend cần được biểu diễn rõ; (2) phải dùng mode có hỗ trợ subscription hoặc thay yêu cầu, quản lý vòng đời session và phân quyền độc lập; (3) không, đây là vấn đề thực thi nghiệp vụ và retry; cần idempotency/truy vấn trạng thái trước khi quyết định thực hiện lại.
+**Answer guidelines:** (1) stateless fits well if supported by the SDK; replicas must share identical schemas, permissions, and data sources; backend errors must be surfaced clearly; (2) you must use a mode that supports subscriptions or adjust requirements, manage session lifecycle, and enforce independent authorization; (3) no—this is a business execution and retry problem requiring idempotency and status checks before re-invoking.
 
-## 14. Ghi nhớ
+## 14. Key Takeaway
 
-**Stateful/stateless là quyết định về trạng thái phiên MCP và khả năng của transport/SDK, không phải sự hiện diện hay vắng mặt của database.** Với Spring AI, hãy xác minh chính xác starter, phiên bản MCP SDK, chế độ Server và những capabilities được hỗ trợ trước khi cấu hình. Stateful thích hợp khi Server cần duy trì trạng thái và tương tác theo phiên; stateless phù hợp các yêu cầu độc lập và thường thuận tiện khi scale ngang. Dù chọn cách nào, phải kiểm tra đủ `initialize`, hợp đồng tool, bảo mật, vòng đời lỗi và khả năng tương thích với `ChatClient` ở phía Host.
+**Stateful vs. stateless is a decision about MCP session state and transport/SDK capabilities, not the presence or absence of a database.** In Spring AI, verify your exact starter, MCP SDK version, server mode, and supported capabilities before configuring. Stateful fits when the server must retain per-session state and interactions; stateless fits independent requests and usually simplifies horizontal scaling. Whichever you choose, thoroughly test `initialize`, tool contracts, security, failure lifecycles, and `ChatClient` integration on the Host side.

@@ -1,19 +1,19 @@
-# Reactor Mono trong các giao diện dịch vụ của framework
+# Reactor Mono in the Framework's Service Interfaces
 
-Spring Cloud Open Service Broker sử dụng Reactor để biểu diễn kết quả của các thao tác service broker dưới dạng publisher. Nhiều service interface của framework nhận request model rồi trả về một kiểu như Mono chứa response model. Điều này cho phép ứng dụng kết hợp việc đọc state store, kiểm tra quyền, gọi cloud provider và xử lý operation bất đồng bộ mà không phải giữ một HTTP request thread trong suốt thời gian chờ I/O.
+Spring Cloud Open Service Broker uses Reactor to represent the results of service broker operations as publishers. Many of the framework's service interfaces accept a request model and return a type such as `Mono` containing a response model. This allows the application to compose state store reads, permission checks, cloud provider calls, and asynchronous operation handling without holding an HTTP request thread for the entire duration of I/O waiting.
 
-Với module SPRING_CLOUD_SERVICE_BROKER, Mono là hợp đồng giữa phần xử lý nghiệp vụ của broker và framework OSB. Handler nên trả publisher mô tả toàn bộ công việc cần thực hiện; framework sẽ subscribe để thực thi và chuyển kết quả thành HTTP response. Hiểu đúng cách Mono phát giá trị, hoàn tất rỗng, phát lỗi, retry và cancellation giúp tránh tạo tài nguyên hai lần, trả response thiếu dữ liệu hoặc để tác vụ tiếp tục chạy ngoài kiểm soát.
+With the `SPRING_CLOUD_SERVICE_BROKER` module, `Mono` is the contract between the broker's business logic and the OSB framework. Handlers should return a publisher describing all the work to be performed; the framework subscribes to execute it and converts the result into an HTTP response. Understanding how `Mono` emits a value, completes empty, emits an error, retries, and handles cancellation helps prevent creating resources twice, returning incomplete responses, or leaving tasks running out of control.
 
-## 1. Mono là gì trong service interface
+## 1. What `Mono` Is in Service Interfaces
 
-Mono là một Reactor Publisher phát tối đa một phần tử rồi kết thúc. Một publisher Mono có thể:
+`Mono` is a Reactor Publisher that emits at most one element and then terminates. A `Mono` publisher can:
 
-- Phát đúng một response rồi complete.
-- Complete mà không phát response.
-- Phát một error rồi kết thúc.
-- Không phát gì trong một khoảng thời gian cho đến khi nguồn dữ liệu hoàn tất.
+- Emit exactly one response and then complete.
+- Complete without emitting a response.
+- Emit an error and then terminate.
+- Emit nothing for a period of time until the data source completes.
 
-Một service interface có thể biểu diễn kết quả bằng kiểu:
+A service interface can represent its result with a type such as:
 
 ~~~java
 public interface ExampleService {
@@ -21,56 +21,56 @@ public interface ExampleService {
 }
 ~~~
 
-Trong Spring Cloud Open Service Broker, các extension point cho service instance, service binding và last operation dùng kiểu trả về reactive tương ứng với model của framework. Tên method, tham số và response type cụ thể cần theo phiên bản dependency mà ứng dụng đang sử dụng; nguyên tắc chung là trả Mono của response thay vì tự tạo HTTP response trong service implementation.
+In Spring Cloud Open Service Broker, the extension points for service instances, service bindings, and last operation use reactive return types corresponding to the framework's models. Exact method names, parameters, and response types must match the dependency version used by the application; the general rule is to return a `Mono` of the response rather than constructing an HTTP response directly inside the service implementation.
 
-Mono không phải một thread, cũng không tự tạo thread mới. Nó là mô tả một pipeline xử lý. Việc thực thi thường bắt đầu khi có subscriber. Scheduler chỉ tham gia khi pipeline yêu cầu chuyển execution sang scheduler đó, chẳng hạn để gọi API blocking trên bounded elastic.
+`Mono` is not a thread, nor does it automatically create a new thread. It is a description of a processing pipeline. Execution typically begins when a subscriber subscribes. A scheduler is only involved when the pipeline explicitly asks to shift execution to that scheduler, such as calling a blocking API on `boundedElastic`.
 
-## 2. Ba kết quả cần phân biệt: value, empty và error
+## 2. Three Outcomes to Distinguish: Value, Empty, and Error
 
-Ba kết quả của Mono có ý nghĩa khác nhau:
+The three `Mono` outcomes carry distinct meanings:
 
-| Kết quả | Ý nghĩa trong ứng dụng | Cách dùng thường gặp |
+| Outcome | Meaning in the application | Common usage |
 |---|---|---|
-| Một value | Thao tác tạo được response hợp lệ | Trả CreateServiceInstanceResponse hoặc binding response |
-| Empty completion | Không có phần tử để trả | Trường hợp tùy chọn hoặc luồng được thiết kế rõ ràng là không có body |
-| Error | Thao tác không thể hoàn tất theo hợp đồng | Instance không tồn tại, validation thất bại, backend lỗi hoặc conflict |
+| A value | The operation produced a valid response | Returning `CreateServiceInstanceResponse` or a binding response |
+| Empty completion | There is no element to return | Optional lookups or flows explicitly designed to have no body |
+| Error | The operation cannot complete according to contract | Instance not found, validation failure, backend error, or conflict |
 
-Không được xem Mono.empty() là cách chung để báo “không tìm thấy”. Với thao tác cần response, empty có thể khiến framework nhận được kết thúc không có body trong khi caller mong đợi response model. Khi instance hoặc binding không tồn tại, hãy phát domain/framework exception phù hợp để OSB adapter ánh xạ thành HTTP response đúng hợp đồng.
+Do not treat `Mono.empty()` as a generic way to signal "not found". For operations that require a response, completing empty can leave the framework with no body when the caller expects a response model. When an instance or binding does not exist, emit an appropriate domain/framework exception so the OSB adapter maps it to the contract-compliant HTTP response.
 
-Ngược lại, không phát exception chỉ vì một trường tùy chọn không có giá trị. Ví dụ, dashboard URL có thể không được cấu hình; response mapper có thể bỏ trường tùy chọn trong khi vẫn trả response đầy đủ.
+Conversely, do not emit an exception merely because an optional field has no value. For example, a dashboard URL may not be configured; the response mapper can omit the optional field while still returning a complete response.
 
-## 3. Mono thường lazy và thực thi khi subscribe
+## 3. `Mono` Is Typically Lazy and Executes on Subscription
 
-Các operator của Reactor thường tạo pipeline mà chưa chạy công việc ngay. Ví dụ:
+Reactor operators generally build a pipeline without running the work immediately. For example:
 
 ~~~java
 Mono<String> result = Mono.fromSupplier(() -> {
-    System.out.println("Đọc cấu hình");
+    System.out.println("Reading configuration");
     return "ready";
 });
 ~~~
 
-Khi tạo biến result, supplier chưa được gọi. Khi có subscriber, supplier mới được thực thi. Đặc tính này cho phép framework kiểm soát thời điểm thực thi và kết hợp nhiều bước trong một pipeline.
+When the `result` variable is created, the supplier has not been called yet. The supplier executes only when a subscriber subscribes. This property allows the framework to control when execution begins and compose multiple steps into one pipeline.
 
-Operator defer giúp trì hoãn cả việc tạo publisher:
+The `defer` operator delays even the creation of the publisher:
 
 ~~~java
 Mono<ProvisionCommand> command =
         Mono.defer(() -> Mono.just(requestMapper.toCommand(request)));
 ~~~
 
-Defer hữu ích khi việc tạo publisher hoặc đọc context phải xảy ra tại thời điểm subscription. Nó cũng bảo đảm mỗi subscription gọi lại supplier. Vì vậy, nếu pipeline chứa tác dụng phụ như provision resource, nhiều subscription có thể thực hiện công việc nhiều lần. Cần kết hợp idempotency và state transition bền vững; không dựa vào giả định rằng Mono chỉ được subscribe đúng một lần.
+`defer` is useful when publisher creation or context reading must happen at subscription time. It also guarantees that each subscription invokes the supplier again. Therefore, if a pipeline contains side effects such as resource provisioning, multiple subscriptions may execute the work multiple times. Combine idempotency with durable state transitions; do not rely on the assumption that a `Mono` will only ever be subscribed to once.
 
-Không dùng cache một cách tùy tiện để “chống chạy hai lần”. Cache có thể giữ lại kết quả và thay đổi semantics của lỗi, thời gian sống hoặc dữ liệu theo caller. Với thao tác thay đổi tài nguyên, cơ chế chống trùng phải nằm trong application service và state store.
+Do not arbitrarily use `cache` to "prevent running twice". Caching can retain results and alter error semantics, lifetimes, or per-caller data. For operations that mutate resources, deduplication mechanisms must live in the application service and state store.
 
-## 4. map và flatMap
+## 4. `map` and `flatMap`
 
-Hai operator được dùng thường xuyên trong service implementation:
+Two operators frequently used in service implementations:
 
-- map chuyển một giá trị sang một giá trị khác bằng phép biến đổi đồng bộ.
-- flatMap chuyển một giá trị thành một publisher khác rồi nối publisher đó vào pipeline.
+- `map` transforms one value into another via a synchronous transformation.
+- `flatMap` transforms one value into another publisher and flattens that publisher into the pipeline.
 
-Ví dụ map để chuyển domain result thành response:
+Example of `map` to convert a domain result into a response:
 
 ~~~java
 Mono<CreateServiceInstanceResponse> response =
@@ -78,7 +78,7 @@ Mono<CreateServiceInstanceResponse> response =
                 .map(responseMapper::toResponse);
 ~~~
 
-Ví dụ flatMap khi bước tiếp theo cần gọi repository hoặc backend client trả Mono:
+Example of `flatMap` when the next step needs to call a repository or backend client returning a `Mono`:
 
 ~~~java
 Mono<ServiceInstance> instance =
@@ -88,23 +88,23 @@ Mono<ServiceInstance> instance =
                                 .map(snapshot -> mapper.merge(record, snapshot)));
 ~~~
 
-Nếu dùng map với một hàm trả Mono, kết quả sẽ là Mono<Mono<T>>. Khi muốn nối công việc bất đồng bộ, dùng flatMap để tránh publisher lồng nhau.
+If you use `map` with a function that returns a `Mono`, the result becomes `Mono<Mono<T>>`. When chaining asynchronous work, use `flatMap` to avoid nested publishers.
 
-Không đưa tác dụng phụ blocking hoặc thao tác dài vào map chỉ vì cú pháp ngắn. map nên dành cho phép biến đổi nhanh, không chờ mạng và không chiếm event loop.
+Do not put blocking side effects or long-running operations inside `map` just for shorter syntax. `map` should be reserved for fast transformations that do not wait on the network and do not block the event loop.
 
-## 5. Ghép nhiều bước xử lý tuần tự
+## 5. Chaining Multiple Sequential Processing Steps
 
-Một yêu cầu provision thường cần:
+A provision request typically needs to:
 
-1. Chuyển request OSB thành command nội bộ.
-2. Xác thực caller và xác định tenant.
-3. Tìm service definition/plan.
-4. Kiểm tra parameters và entitlement.
-5. Reserve quota và ghi operation.
-6. Gọi backend hoặc gửi công việc cho worker.
-7. Chuyển kết quả thành response.
+1. Convert the OSB request into an internal command.
+2. Authenticate the caller and resolve the tenant.
+3. Look up the service definition/plan.
+4. Validate parameters and entitlement.
+5. Reserve quota and record the operation.
+6. Call the backend or enqueue the work for a worker.
+7. Convert the result into a response.
 
-Các bước có phụ thuộc dữ liệu nên được nối bằng flatMap hoặc then:
+Steps with data dependencies should be chained with `flatMap` or `then`:
 
 ~~~java
 public Mono<CreateServiceInstanceResponse> create(
@@ -125,9 +125,9 @@ public Mono<CreateServiceInstanceResponse> create(
 }
 ~~~
 
-Đây là ví dụ kiến trúc; tên model và method là của ứng dụng minh họa. Điểm quan trọng là mỗi bước chỉ chạy sau khi publisher của bước trước phát kết quả hoặc complete theo semantics đã định nghĩa.
+This is an architectural example; the model and method names belong to the illustrative application. The key point is that each step runs only after the previous step's publisher emits a result or completes according to its defined semantics.
 
-then dùng khi chỉ cần chờ một publisher hoàn tất và bỏ qua giá trị của nó. Ví dụ validator có thể trả Mono<Void>; sau khi validation complete, pipeline tiếp tục sang provision. Nếu validator phát error, bước provision sẽ không chạy.
+`then` is used when you only need to wait for a publisher to complete and discard its value. For example, a validator can return `Mono<Void>`; once validation completes, the pipeline proceeds to provisioning. If the validator emits an error, the provisioning step will not run.
 
 ~~~java
 validator.validate(command)
@@ -135,11 +135,11 @@ validator.validate(command)
         .flatMap(reservation -> operationService.start(reservation));
 ~~~
 
-Nếu publisher trước complete rỗng, then vẫn tiếp tục publisher sau. Đây là hành vi hữu ích với Mono<Void>, nhưng cần cẩn thận nếu publisher trước đáng lẽ phải có value; trong trường hợp đó, dùng switchIfEmpty để biến missing value thành lỗi có ý nghĩa.
+If the preceding publisher completes empty, `then` still continues with the subsequent publisher. This is useful for `Mono<Void>`, but be careful if the preceding publisher was expected to emit a value; in that case, use `switchIfEmpty` to turn a missing value into a meaningful error.
 
-## 6. Ghép các công việc độc lập
+## 6. Combining Independent Tasks
 
-Một số kiểm tra độc lập có thể chạy song song. Ví dụ broker cần đọc feature policy và quota snapshot, cả hai đều không phụ thuộc kết quả của nhau:
+Some independent checks can run concurrently. For example, the broker may need to read a feature policy and a quota snapshot, neither of which depends on the other's result:
 
 ~~~java
 Mono<FeaturePolicy> policy = policyClient.loadPolicy(tenantId);
@@ -150,9 +150,9 @@ return Mono.zip(policy, quota)
                 command, tuple.getT1(), tuple.getT2()));
 ~~~
 
-Chỉ chạy song song khi các thao tác thực sự độc lập và backend chịu được tải đồng thời. Không dùng zip để chạy hai lệnh thay đổi cùng resource nếu thứ tự của chúng có ý nghĩa.
+Run tasks concurrently only when they are truly independent and the backend can handle concurrent load. Do not use `zip` to execute two commands that mutate the same resource if their ordering matters.
 
-Mono.zip cần mỗi nguồn cung cấp value. Nếu một nguồn complete rỗng, zip có thể complete mà không tạo tuple và các bước tiếp theo sẽ không chạy. Nếu một nguồn là Mono<Void>, dùng Mono.when cho các side effect độc lập hoặc chuyển kết quả thành một marker có giá trị trước khi zip.
+`Mono.zip` requires each source to emit a value. If one source completes empty, `zip` can complete without producing a tuple and subsequent steps will not run. If a source is `Mono<Void>`, use `Mono.when` for independent side effects or convert the result into a valued marker before zipping.
 
 ~~~java
 return Mono.when(auditService.recordRequest(command),
@@ -160,11 +160,11 @@ return Mono.when(auditService.recordRequest(command),
         .then(operationService.start(command));
 ~~~
 
-Audit/metrics không nên làm hỏng thao tác nghiệp vụ nếu chúng được thiết kế là best-effort; khi đó cần xử lý lỗi riêng và không được âm thầm nuốt lỗi của bước bắt buộc như reservation hoặc authorization.
+Audit/metrics should not break the business operation if they are designed as best-effort; in that case handle their errors separately, and never silently swallow errors from required steps like reservation or authorization.
 
-## 7. Triển khai service interface theo kiểu reactive
+## 7. Implementing Service Interfaces Reactively
 
-Một service instance handler nên điều phối use case và trả publisher cho framework:
+A service instance handler should orchestrate the use case and return a publisher to the framework:
 
 ~~~java
 @Override
@@ -180,7 +180,7 @@ public Mono<CreateServiceInstanceResponse> createServiceInstance(
 }
 ~~~
 
-Đối với binding, cấu trúc tương tự:
+For bindings, the structure is similar:
 
 ~~~java
 @Override
@@ -196,18 +196,18 @@ createServiceInstanceBinding(CreateServiceInstanceBindingRequest request) {
 }
 ~~~
 
-Các chữ ký trên minh họa kiểu extension point thường gặp. Cần xác nhận đúng interface và generic response type trong phiên bản Spring Cloud Open Service Broker của dự án. Handler không nên chứa toàn bộ policy, SQL hoặc SDK call; application service điều phối nghiệp vụ, repository quản lý state, adapter giao tiếp hạ tầng và mapper tạo response.
+The signatures above illustrate the typical extension point style. Verify the exact interface and generic response types in your project's Spring Cloud Open Service Broker version. Handlers should not contain all policies, SQL, or SDK calls; the application service orchestrates business logic, repositories manage state, adapters communicate with infrastructure, and mappers build responses.
 
-## 8. Mono cho thao tác bất đồng bộ của OSB
+## 8. `Mono` for OSB Asynchronous Operations
 
-Mono trả response HTTP và OSB asynchronous operation là hai lớp khác nhau:
+The `Mono` returning an HTTP response and an OSB asynchronous operation are two distinct layers:
 
-- Mono biểu diễn việc xử lý request handler và tạo HTTP response.
-- OSB operation biểu diễn công việc nghiệp vụ có thể tiếp tục sau khi HTTP request đã kết thúc.
+- `Mono` represents handling the request and producing the HTTP response.
+- The OSB operation represents business work that can continue after the HTTP request has finished.
 
-Nếu provision hoàn tất nhanh, handler có thể trả Mono chứa response thành công sau khi resource được xác nhận.
+If provisioning completes quickly, the handler can return a `Mono` containing a success response once the resource is confirmed.
 
-Nếu provision cần thời gian dài và nền tảng gửi accepts_incomplete=true, broker thường ghi operation bền vững, chuyển trạng thái instance sang provisioning và trả response accepted chứa operation key. Worker độc lập tiếp tục công việc. Mono của HTTP request có thể complete ngay sau khi response accepted được tạo; nó không cần tồn tại suốt thời gian provision.
+If provisioning takes a long time and the platform sends `accepts_incomplete=true`, the broker typically persists an operation record, transitions the instance state to provisioning, and returns an accepted response containing the operation key. An independent worker continues the work. The HTTP request's `Mono` can complete as soon as the accepted response is created; it does not need to stay alive for the entire provisioning duration.
 
 ~~~java
 public Mono<CreateServiceInstanceResponse> create(
@@ -218,13 +218,13 @@ public Mono<CreateServiceInstanceResponse> create(
 }
 ~~~
 
-Worker xử lý operation qua một pipeline riêng, đọc operation từ state store, thực hiện checkpoint, gọi backend và ghi terminal result. Không gắn toàn bộ provisioning vào subscription HTTP rồi mong công việc tự sống sót khi client ngắt kết nối hoặc gateway timeout.
+The worker processes the operation through a separate pipeline, reading the operation from the state store, performing checkpoints, calling the backend, and writing the terminal result. Do not tie the entire provisioning process to the HTTP subscription and expect the work to survive when the client disconnects or a gateway times out.
 
-## 9. Xử lý lỗi bằng onErrorMap và onErrorResume
+## 9. Error Handling with `onErrorMap` and `onErrorResume`
 
-Reactor truyền lỗi trong pipeline dưới dạng terminal signal. Khi một bước phát error, các bước tiếp theo không chạy cho đến khi có operator phục hồi hoặc thay thế lỗi.
+Reactor propagates errors through the pipeline as a terminal signal. When a step emits an error, subsequent steps do not run until an error-recovery or error-replacement operator is encountered.
 
-onErrorMap chuyển loại exception:
+`onErrorMap` transforms the exception type:
 
 ~~~java
 return backendClient.createDatabase(command)
@@ -232,7 +232,7 @@ return backendClient.createDatabase(command)
                 error -> new ServiceQuotaExceededException());
 ~~~
 
-onErrorResume chọn một publisher thay thế:
+`onErrorResume` selects an alternative publisher:
 
 ~~~java
 return catalogRepository.findPlan(serviceId, planId)
@@ -241,13 +241,13 @@ return catalogRepository.findPlan(serviceId, planId)
                 error -> Mono.error(new DependencyUnavailableException()));
 ~~~
 
-Không dùng onErrorResume với Exception chung để trả một response thành công mặc định. Cách đó có thể biến lỗi authorization, validation hoặc backend thành success giả. Chỉ phục hồi các loại lỗi đã xác định và có hành vi thay thế an toàn.
+Do not use `onErrorResume` on a generic `Exception` to return a default success response. Doing so can turn authorization, validation, or backend errors into false successes. Only recover from well-defined error types that have a safe fallback behavior.
 
-Không để raw exception hoặc stack trace đi vào response OSB. Hãy giữ cause cho log nội bộ có kiểm soát và ánh xạ sang domain/framework exception với thông điệp công khai đã chuẩn hóa.
+Do not let raw exceptions or stack traces leak into OSB responses. Keep the underlying cause in controlled internal logs and map it to a domain/framework exception with a standardized public message.
 
-## 10. switchIfEmpty và trường hợp không tìm thấy
+## 10. `switchIfEmpty` and Not-Found Cases
 
-Repository có thể trả Mono.empty() khi không có record:
+A repository may return `Mono.empty()` when no record exists:
 
 ~~~java
 return instanceRepository.findById(instanceId)
@@ -255,22 +255,22 @@ return instanceRepository.findById(instanceId)
         .flatMap(instance -> operationService.inspect(instance));
 ~~~
 
-switchIfEmpty chỉ chạy publisher thay thế khi nguồn complete mà không có value. Nó không bắt lỗi database; lỗi kết nối vẫn đi theo error channel.
+`switchIfEmpty` runs the fallback publisher only when the source completes without emitting a value. It does not catch database errors; connection failures still travel along the error channel.
 
-Điều này giúp phân biệt ba tình huống:
+This helps distinguish three situations:
 
-- Không có instance: domain not found.
-- Không đọc được state store: dependency error.
-- Có instance nhưng không có trường tùy chọn: trả response với trường đó bị lược bỏ hoặc null theo schema.
+- Instance does not exist: domain not-found error.
+- Cannot read state store: dependency error.
+- Instance exists without an optional field: return a response with that field omitted or null according to the schema.
 
-Nếu repository trả Mono<Void>, không thể dùng sự có mặt của value để kết luận record tồn tại; cần API kiểm tra riêng hoặc trả một kiểu kết quả có ý nghĩa.
+If a repository returns `Mono<Void>`, the presence of a value cannot be used to determine whether a record exists; use a separate query API or return a meaningful result type.
 
-## 11. Không tự subscribe trong service handler
+## 11. Do Not Subscribe Manually Inside a Service Handler
 
-Một lỗi nghiêm trọng là tự gọi subscribe() bên trong method của service interface:
+A serious mistake is calling `subscribe()` directly inside a service interface method:
 
 ~~~java
-// Không làm như thế này
+// Do not do this
 public Mono<CreateServiceInstanceResponse> create(
         ProvisionCommand command) {
 
@@ -279,24 +279,24 @@ public Mono<CreateServiceInstanceResponse> create(
 }
 ~~~
 
-Đoạn code trên tách tác dụng phụ khỏi pipeline do framework quản lý. Framework có thể nhận response accepted trước khi backend hoàn tất; lỗi của backend không còn được nối với request; cancellation và tracing không còn theo dõi được công việc đó. Nếu cần xử lý bất đồng bộ, hãy lưu operation/outbox rồi để worker độc lập thực hiện.
+The code above detaches the side effect from the framework-managed pipeline. The framework may receive the accepted response before the backend completes; backend errors are no longer connected to the request; cancellation and tracing can no longer track that work. If asynchronous processing is needed, persist an operation/outbox record and let an independent worker execute it.
 
-Tương tự, không gọi block(), toFuture().join() hoặc sleep trong handler reactive. Những thao tác đó chặn thread và có thể làm cạn event loop, giảm throughput của toàn broker.
+Similarly, never call `block()`, `toFuture().join()`, or `sleep` inside a reactive handler. Those operations block threads and can exhaust the event loop, degrading throughput across the entire broker.
 
-Hãy trả publisher:
+Return the publisher instead:
 
 ~~~java
 return backendClient.createDatabase(command)
         .map(responseMapper::toCreateResponse);
 ~~~
 
-Framework sẽ subscribe theo vòng đời request. Ứng dụng không cần tự tạo subscription để kích hoạt pipeline.
+The framework subscribes according to the request lifecycle. The application does not need to create its own subscription to trigger the pipeline.
 
-## 12. Tích hợp thư viện blocking
+## 12. Integrating Blocking Libraries
 
-Không phải mọi thư viện mà broker sử dụng đều reactive. JPA/JDBC, một số cloud SDK và file I/O có thể blocking. Không gọi trực tiếp chúng trên event-loop.
+Not every library a broker uses is reactive. JPA/JDBC, some cloud SDKs, and file I/O can block. Do not invoke them directly on the event loop.
 
-Với một tác vụ blocking độc lập:
+For an independent blocking task:
 
 ~~~java
 return Mono.fromCallable(() -> jdbcRepository.loadInstance(instanceId))
@@ -304,11 +304,11 @@ return Mono.fromCallable(() -> jdbcRepository.loadInstance(instanceId))
         .flatMap(instance -> backendClient.inspect(instance.resourceId()));
 ~~~
 
-fromCallable trì hoãn lời gọi cho đến khi subscription; subscribeOn chuyển việc thực thi nguồn blocking sang boundedElastic. Không dùng parallel scheduler cho I/O blocking.
+`fromCallable` defers invocation until subscription; `subscribeOn` shifts execution of the blocking source onto `boundedElastic`. Do not use the `parallel` scheduler for blocking I/O.
 
-Nếu nhiều câu lệnh JDBC/JPA phải cùng một transaction, hãy giữ toàn bộ transaction blocking trong một boundary được offload như một đơn vị. Không tách từng repository call sang các scheduler khác nhau rồi kỳ vọng transaction thread-bound tiếp tục tồn tại.
+If multiple JDBC/JPA statements must share a single transaction, keep the entire blocking transaction inside one offloaded boundary as a single unit. Do not split individual repository calls across different schedulers and expect a thread-bound transaction to persist.
 
-Với R2DBC và ReactiveTransactionManager, có thể dùng TransactionalOperator để bao quanh publisher:
+With R2DBC and `ReactiveTransactionManager`, you can use `TransactionalOperator` to wrap the publisher:
 
 ~~~java
 return transactionalOperator.transactional(
@@ -317,20 +317,20 @@ return transactionalOperator.transactional(
                 .then(outboxRepository.save(event)));
 ~~~
 
-Không giả định @Transactional kiểu imperative tự động cung cấp transaction reactive cho mọi publisher. Chọn transaction manager phù hợp với công nghệ persistence và giữ ranh giới transaction rõ ràng.
+Do not assume imperative `@Transactional` automatically provides reactive transactions for arbitrary publishers. Choose a transaction manager compatible with your persistence technology and keep transaction boundaries explicit.
 
-## 13. Timeout và retry
+## 13. Timeouts and Retries
 
-Gọi backend có thể bị treo hoặc trả lỗi tạm thời. timeout đặt giới hạn cho một publisher:
+Backend calls can hang or return transient errors. `timeout` sets a time limit on a publisher:
 
 ~~~java
 return backendClient.inspect(resourceId)
         .timeout(Duration.ofSeconds(5));
 ~~~
 
-Timeout không chứng minh backend chưa thực hiện tác dụng phụ. Ví dụ, lệnh tạo database có thể đã thành công ở provider nhưng response bị mất. Trước khi retry, broker phải dùng idempotency key hoặc tra cứu resource theo ownership metadata để xác định kết quả thực tế.
+A timeout does not prove the backend failed to execute the side effect. For example, a database creation command may have succeeded at the provider while the response was lost. Before retrying, the broker must use an idempotency key or query the resource by ownership metadata to determine the actual outcome.
 
-Retry chỉ áp dụng cho lỗi tạm thời đã phân loại:
+Retries apply only to classified transient errors:
 
 ~~~java
 return backendClient.inspect(resourceId)
@@ -338,53 +338,53 @@ return backendClient.inspect(resourceId)
                 .filter(this::isTransientFailure));
 ~~~
 
-Không retry tự động lỗi validation, authorization hoặc quota exceeded. Không retry thao tác tạo/xóa resource nếu adapter chưa idempotent. Cần giới hạn số lần thử, dùng backoff và jitter, đồng thời ghi nhận attempt trong operation state nếu workflow kéo dài.
+Do not automatically retry validation, authorization, or quota-exceeded errors. Do not retry resource creation or deletion commands unless the adapter is idempotent. Bound the retry count, use backoff with jitter, and record attempts in the operation state for long-running workflows.
 
-## 14. Cancellation và tác vụ có tác dụng phụ
+## 14. Cancellation and Tasks with Side Effects
 
-Reactive stream có thể bị cancel khi HTTP client ngắt kết nối, timeout xảy ra ở gateway hoặc downstream không còn cần kết quả. Cancellation là tín hiệu dừng subscription; nó không bảo đảm một lệnh đã gửi đến cloud provider được hủy.
+A reactive stream can be canceled when an HTTP client disconnects, a gateway timeout occurs, or a downstream subscriber no longer needs the result. Cancellation is a signal to stop the subscription; it does not guarantee that a command already sent to a cloud provider is canceled.
 
-Vì vậy:
+Therefore:
 
-- Với thao tác đọc thuần túy, cancellation thường có thể dừng công việc không cần thiết.
-- Với thao tác ghi, phải xác định thời điểm tác dụng phụ đã được gửi và trạng thái cần reconcile.
-- Với OSB async operation, lưu operation bền vững rồi giao cho worker; việc HTTP subscription kết thúc không được xóa operation.
-- Không dùng doFinally để giả định mọi cancellation đều đồng nghĩa backend đã rollback.
+- For pure read operations, cancellation can usually stop unnecessary work.
+- For write operations, track when the side effect was dispatched and what state needs reconciliation.
+- For OSB async operations, persist the operation durably and hand it off to a worker; ending the HTTP subscription must not delete the operation.
+- Do not use `doFinally` under the assumption that every cancellation means the backend rolled back.
 
-Nếu pipeline tạo tài nguyên trực tiếp trong request, cần có compensation/reconciliation cho trường hợp client disconnect sau khi backend đã nhận lệnh nhưng trước khi broker ghi state.
+If a pipeline creates resources directly during the request, implement compensation/reconciliation for cases where the client disconnects after the backend accepted the command but before the broker persisted state.
 
-## 15. Reactor Context và thông tin theo request
+## 15. Reactor Context and Per-Request Information
 
-Trong ứng dụng reactive, không nên phụ thuộc ThreadLocal để truyền thông tin theo request qua các bước có thể chạy trên nhiều thread. Reactor Context là nơi phù hợp để mang metadata như correlation ID hoặc security context trong pipeline.
+In a reactive application, do not rely on `ThreadLocal` to pass per-request data across steps that may run on different threads. Reactor `Context` is the appropriate place to carry metadata such as correlation IDs or security context through a pipeline.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~java
 return provisionService.provision(command)
         .contextWrite(context -> context.put("correlationId", correlationId));
 ~~~
 
-Các operator có thể chuyển execution giữa scheduler; ThreadLocal hoặc MDC không tự động luôn giữ giá trị như mong đợi nếu chưa cấu hình context propagation. Không lưu credentials hoặc dữ liệu nhạy cảm trong Context chỉ vì nó tiện truy cập.
+Operators can switch execution between schedulers; `ThreadLocal` or MDC will not automatically preserve values as expected unless context propagation is configured. Do not store credentials or sensitive data in `Context` merely because it is convenient to access.
 
-Với Spring Security reactive, dùng cơ chế Reactor Context của framework để đọc Authentication. Không lấy SecurityContext từ imperative ThreadLocal bên trong pipeline reactive.
+With reactive Spring Security, use the framework's Reactor `Context` mechanism to read `Authentication`. Do not read `SecurityContext` from an imperative `ThreadLocal` inside a reactive pipeline.
 
-Correlation ID nên được dùng trong log và trace để nối request handler với operation/worker. Khi chuyển sang background worker, ghi correlation ID vào operation record hoặc event vì Reactor Context của HTTP request không tự tồn tại trong subscription mới của worker.
+Correlation IDs should be included in logs and traces to link the request handler with the operation/worker. When handing off to a background worker, store the correlation ID in the operation record or event, because the HTTP request's Reactor `Context` does not carry over automatically into the worker's new subscription.
 
-## 16. Thiết kế response mapper và domain service
+## 16. Designing Response Mappers and Domain Services
 
-Không để domain service phụ thuộc trực tiếp vào response model HTTP nếu có thể tránh. Một cấu trúc phân lớp:
+Avoid coupling domain services directly to HTTP response models whenever possible. A layered structure:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| OSB service interface implementation | Nhận request model và trả Mono response |
-| Request mapper | Chuyển framework request thành command nội bộ |
-| Application service | Điều phối validation, authorization, state và operation |
-| Domain service | Áp dụng quy tắc plan, binding, quota và lifecycle |
-| Repository/client port | Khai báo nhu cầu đọc/ghi state hoặc gọi provider |
-| Infrastructure adapter | Thực hiện persistence và API cloud |
-| Response mapper | Chuyển application result thành model Spring Cloud OSB |
+| OSB service interface implementation | Receives request model and returns a `Mono` response |
+| Request mapper | Converts framework requests into internal commands |
+| Application service | Orchestrates validation, authorization, state, and operations |
+| Domain service | Enforces plan, binding, quota, and lifecycle rules |
+| Repository/client port | Declares needs for reading/writing state or calling providers |
+| Infrastructure adapter | Implements persistence and cloud API calls |
+| Response mapper | Converts application results into Spring Cloud OSB models |
 
-Ví dụ:
+Example:
 
 ~~~java
 @Override
@@ -400,11 +400,11 @@ public Mono<DeleteServiceInstanceResponse> deleteServiceInstance(
 }
 ~~~
 
-Nếu deprovision được chấp nhận bất đồng bộ, application service trả một kết quả accepted có operation ID. Response mapper chuyển kết quả đó thành response model của framework. Worker tiếp tục workflow bên ngoài subscription của handler.
+If deprovisioning is accepted asynchronously, the application service returns an accepted result containing an operation ID. The response mapper converts that result into the framework's response model. A worker continues the workflow outside the handler's subscription.
 
-## 17. Kiểm thử Mono bằng StepVerifier
+## 17. Testing `Mono` with `StepVerifier`
 
-Không cần subscribe thủ công để kiểm tra pipeline. Reactor Test cung cấp StepVerifier để xác nhận signal theo thứ tự:
+You do not need to subscribe manually to test a pipeline. Reactor Test provides `StepVerifier` to assert signals in order:
 
 ~~~java
 StepVerifier.create(service.createServiceInstance(request))
@@ -414,7 +414,7 @@ StepVerifier.create(service.createServiceInstance(request))
         .verifyComplete();
 ~~~
 
-Kiểm thử trường hợp lỗi:
+Testing an error case:
 
 ~~~java
 StepVerifier.create(service.createServiceInstance(invalidRequest))
@@ -423,62 +423,62 @@ StepVerifier.create(service.createServiceInstance(invalidRequest))
         .verify();
 ~~~
 
-Kiểm thử trường hợp empty:
+Testing an empty case:
 
 ~~~java
 StepVerifier.create(optionalLookup.findDashboardUrl(instanceId))
         .verifyComplete();
 ~~~
 
-Chỉ dùng empty khi hợp đồng của use case cho phép không có value. Với service interface cần response, test nên xác nhận publisher phát đúng response hoặc lỗi rõ ràng.
+Use empty only when the use case's contract permits no value. For service interfaces that require a response, tests should verify that the publisher emits the expected response or an explicit error.
 
-Các trường hợp cần kiểm thử:
+Cases to test:
 
-- Publisher phát đúng một response và complete.
-- Validation error không gọi backend.
-- Repository empty được chuyển thành not-found error ở use case bắt buộc.
-- Backend error được ánh xạ đúng loại domain/framework exception.
-- Retry chỉ xảy ra với lỗi transient và số lần thử bị giới hạn.
-- Timeout sau side effect dẫn đến reconcile, không tạo resource trùng.
-- Cancellation không làm mất operation đã được lưu bền vững.
-- Hai subscription hoặc hai request retry không tạo hai logical resources.
-- Blocking adapter chạy trên boundedElastic, không chặn event loop.
+- The publisher emits exactly one response and completes.
+- Validation errors do not invoke the backend.
+- An empty repository result is converted into a not-found error in required use cases.
+- Backend errors are mapped to the expected domain/framework exception types.
+- Retries occur only for transient failures and respect the maximum attempt limit.
+- Timeouts after a side effect trigger reconciliation rather than creating duplicate resources.
+- Cancellation does not lose durably persisted operations.
+- Two subscriptions or two retried requests do not create two logical resources.
+- Blocking adapters run on `boundedElastic` without blocking the event loop.
 
-Với timeout/retry cần kiểm tra thời gian, có thể dùng virtual time của Reactor Test để tránh test phải chờ thật. Với HTTP boundary, dùng WebTestClient để xác nhận framework ánh xạ response model và exception thành status/body OSB như mong đợi.
+For time-dependent timeout/retry tests, use Reactor Test virtual time to avoid real-time waits. At the HTTP boundary, use `WebTestClient` to verify the framework maps response models and exceptions into the expected OSB HTTP statuses and bodies.
 
-## 18. Quan sát và vận hành reactive pipeline
+## 18. Observing and Operating Reactive Pipelines
 
-Các metric nên theo dõi:
+Metrics to monitor:
 
-- Số request đang xử lý và thời gian handler hoàn tất.
-- Tỷ lệ Mono empty, success và error theo use case.
-- Số timeout, retry và backend dependency failure.
-- Độ trễ của repository và provider client.
-- Số operation được accepted, đang chạy và terminal.
-- Số cancellation và tác vụ cần reconcile sau cancellation.
-- Mức sử dụng boundedElastic và số tác vụ blocking đang chờ.
-- Số lỗi transaction hoặc optimistic locking conflict.
+- In-flight request count and handler completion latency.
+- Ratios of `Mono` empty, success, and error outcomes per use case.
+- Counts of timeouts, retries, and backend dependency failures.
+- Latency of repositories and provider clients.
+- Counts of accepted, running, and terminal operations.
+- Counts of cancellations and tasks requiring post-cancellation reconciliation.
+- `boundedElastic` utilization and queued blocking tasks.
+- Transaction error or optimistic locking conflict counts.
 
-Không dùng instance ID, binding ID, tenant ID hoặc operation ID làm metric label có cardinality không giới hạn. Dùng metric tag có tập giá trị giới hạn như operation type, outcome và dependency name; định danh cụ thể có thể ghi trong log/tracing có kiểm soát.
+Do not use instance ID, binding ID, tenant ID, or operation ID as metric labels with unbounded cardinality. Use bounded-cardinality metric tags such as operation type, outcome, and dependency name; specific identifiers can be recorded in controlled logs and traces.
 
-Khi log lỗi, không ghi request body đầy đủ nếu parameters có thể chứa password, token hoặc thông tin riêng tư. Ghi correlation ID, operation ID, mã lỗi đã chuẩn hóa và tên dependency để hỗ trợ điều tra.
+When logging errors, do not dump full request bodies if parameters may contain passwords, tokens, or private information. Log the correlation ID, operation ID, standardized error code, and dependency name to aid investigation.
 
-## 19. Những sai lầm thường gặp
+## 19. Common Mistakes
 
-- Gọi subscribe trong service interface rồi trả Mono khác cho framework.
-- Gọi block hoặc join trong event-loop.
-- Dùng map cho một hàm trả Mono khiến publisher bị lồng.
-- Dùng Mono.empty để báo instance không tồn tại.
-- Nuốt mọi exception bằng onErrorResume rồi trả response thành công.
-- Dùng retry cho lệnh tạo resource không có idempotency.
-- Cho rằng timeout nghĩa là backend chưa thực hiện tác dụng phụ.
-- Giữ provisioning lâu dài trong subscription HTTP thay vì operation/worker bền vững.
-- Chạy JPA/JDBC blocking trực tiếp trên event-loop.
-- Tách các câu lệnh trong cùng transaction blocking sang nhiều scheduler.
-- Dùng ThreadLocal để truyền context qua mọi scheduler.
-- Giả định cancellation tự động rollback tác dụng phụ ở cloud provider.
-- Viết test bằng subscribe thủ công mà không kiểm tra signal và completion.
+- Calling `subscribe` inside a service interface and returning a different `Mono` to the framework.
+- Calling `block` or `join` on the event loop.
+- Using `map` with a function that returns a `Mono`, causing nested publishers.
+- Using `Mono.empty` to signal that an instance does not exist.
+- Swallowing all exceptions with `onErrorResume` and returning a success response.
+- Retrying resource creation commands without idempotency.
+- Assuming a timeout means the backend did not execute the side effect.
+- Keeping long-running provisioning inside the HTTP subscription instead of using durable operations/workers.
+- Running blocking JPA/JDBC directly on the event loop.
+- Splitting statements within the same blocking transaction across multiple schedulers.
+- Relying on `ThreadLocal` to pass context across all schedulers.
+- Assuming cancellation automatically rolls back side effects at the cloud provider.
+- Writing tests with manual `subscribe` calls without verifying signals and completion.
 
-## Kết luận
+## Conclusion
 
-Mono là hợp đồng reactive cho một kết quả đơn lẻ trong các service interface của Spring Cloud Open Service Broker. Handler nên tạo một pipeline có thể compose, trả publisher cho framework và để application service điều phối validation, state transition, operation và adapter. map dành cho phép biến đổi đồng bộ; flatMap nối các bước bất đồng bộ; switchIfEmpty phân biệt dữ liệu thiếu; error operators ánh xạ lỗi có chủ đích. Không tự subscribe hoặc block trong handler, không chạy thư viện blocking trên event-loop và không coi cancellation/timeout là rollback. Với công việc dài, hãy lưu OSB operation bền vững rồi giao cho worker. Kết hợp StepVerifier, idempotency và observability giúp broker giữ đúng semantics của Mono ngay cả khi backend lỗi, request retry hoặc client ngắt kết nối.
+`Mono` is the reactive contract for a single result in Spring Cloud Open Service Broker's service interfaces. Handlers should build a composable pipeline, return the publisher to the framework, and let application services coordinate validation, state transitions, operations, and adapters. `map` is for synchronous transformations; `flatMap` chains asynchronous steps; `switchIfEmpty` distinguishes missing data; error operators map errors deliberately. Never call `subscribe` or `block` inside handlers, never run blocking libraries on the event loop, and never treat cancellation or timeout as a rollback. For long-running work, persist an OSB operation durably and hand it off to a worker. Combining `StepVerifier`, idempotency, and observability keeps `Mono` semantics intact even when backends fail, requests retry, or clients disconnect.

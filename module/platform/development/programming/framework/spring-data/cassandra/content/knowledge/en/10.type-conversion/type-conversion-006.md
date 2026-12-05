@@ -1,50 +1,50 @@
-# Chuyển đổi Row, UdtValue và TupleValue
+# Converting Row, UdtValue, and TupleValue
 
-Khi truy vấn Apache Cassandra bằng Java Driver, dữ liệu không xuất hiện ngay dưới dạng entity Java của ứng dụng. Một kết quả CQL thường được đọc qua **`Row`**; nếu một cột chứa **user-defined type (UDT)**, giá trị của cột đó có thể được đọc dưới dạng **`UdtValue`**; còn một cột kiểu **tuple** được đọc dưới dạng **`TupleValue`**. Các lớp này thuộc tầng biểu diễn dữ liệu của **Java Driver**. Trong **Spring Data Cassandra**, bộ chuyển đổi mapping có thể tiếp tục ánh xạ chúng thành object Java thông qua `@Table`, `@UserDefinedType`, `@Tuple` và các annotation tương ứng.
+When querying Apache Cassandra with the Java Driver, data does not immediately arrive as an application Java entity. A CQL result is normally read through a **`Row`**; if a column holds a **user-defined type (UDT)**, that column's value can be read as a **`UdtValue`**; and a **tuple** column is read as a **`TupleValue`**. These classes belong to the **Java Driver's** data representation layer. In **Spring Data Cassandra**, the mapping converter can further map them into Java objects via `@Table`, `@UserDefinedType`, `@Tuple`, and related annotations.
 
-Bài học thuộc chương **Chuyển đổi kiểu** của module **`SPRING_DATA_CASSANDRA`**. Module tập trung truy cập Cassandra với entity mapping, repository, `CassandraTemplate` và truy vấn CQL. Dù chọn tự đọc `Row` hay dùng mapping tự động, ta vẫn cần thiết kế bảng theo truy vấn, cung cấp partition key phù hợp, hiểu consistency level, paging và chi phí của việc truyền/giải mã dữ liệu trên hệ phân tán.
+This lesson belongs to the **Type Conversion** chapter of the **`SPRING_DATA_CASSANDRA`** module. The module focuses on accessing Cassandra with entity mapping, repositories, `CassandraTemplate`, and CQL queries. Whether you choose to read `Row` directly or use automatic mapping, you still need query-driven table design, proper partition keys, and an understanding of consistency levels, paging, and the cost of transferring/decoding data in a distributed system.
 
-**Mục tiêu sau bài học:**
+**Learning objectives:**
 
-1. Phân biệt đúng vai trò, phạm vi và cách truy cập dữ liệu của `Row`, `UdtValue`, `TupleValue`.
-2. Đọc các kiểu dữ liệu cơ bản và giá trị lồng nhau an toàn, gồm kiểm tra `null` và thứ tự tuple.
-3. Tạo `UdtValue`, `TupleValue` rồi bind vào prepared statement để ghi CQL.
-4. Dùng Spring Data Cassandra ánh xạ UDT/tuple thành lớp Java và đọc bằng repository hoặc `CassandraTemplate`.
-5. Quyết định khi nào nên tự chuyển đổi ở tầng driver và khi nào nên dùng conversion/mapping của Spring Data.
-6. Xử lý thay đổi schema, frozen value, paging và giới hạn hiệu năng mà không nhầm chuyển đổi kiểu với khả năng truy vấn.
+1. Properly distinguish the role, scope, and data access patterns of `Row`, `UdtValue`, and `TupleValue`.
+2. Safely read basic types and nested values, including `null` checks and tuple ordering.
+3. Construct `UdtValue` and `TupleValue` instances and bind them into prepared statements for CQL writes.
+4. Use Spring Data Cassandra to map UDTs/tuples to Java classes and read them via repositories or `CassandraTemplate`.
+5. Decide when to convert manually at the driver layer and when to use Spring Data conversion/mapping.
+6. Handle schema changes, frozen values, paging, and performance limits without confusing type conversion with query capability.
 
-## 1. Ba đối tượng, ba phạm vi dữ liệu
+## 1. Three objects, three data scopes
 
-Hãy bắt đầu từ một bản ghi đặt hàng có địa chỉ nhận và tọa độ điểm lấy hàng. Hàng trong bảng có nhiều **cột CQL**; cột địa chỉ có nhiều **trường UDT**; cột tọa độ có nhiều **phần tử tuple**.
+Let's start with a delivery order record containing a recipient address and pickup coordinates. A row in the table has multiple **CQL columns**; the address column has multiple **UDT fields**; the coordinates column has multiple **tuple elements**.
 
 ```mermaid
 flowchart TD
-    A["SELECT từ delivery_orders_by_id"] --> B["Row: một hàng kết quả"]
+    A["SELECT from delivery_orders_by_id"] --> B["Row: one result row"]
     B --> C["order_id: UUID"]
     B --> D["recipient: UdtValue"]
     B --> E["pickup_coordinates: TupleValue"]
     B --> F["status: String"]
-    D --> G["street, city, postal_code theo tên trường"]
-    E --> H["[0] latitude, [1] longitude theo vị trí"]
+    D --> G["street, city, postal_code by field name"]
+    E --> H["[0] latitude, [1] longitude by position"]
     B --> I["Spring Data MappingCassandraConverter"]
     I --> J["DeliveryOrder entity"]
     J --> K["Address @UserDefinedType"]
     J --> L["Coordinates @Tuple"]
 ```
 
-| Kiểu từ Java Driver 4.x | Đại diện cho | Cách truy cập | Không phải |
+| Java Driver 4.x type | Represents | How to access | What it is NOT |
 | --- | --- | --- | --- |
-| `Row` | **Một hàng** trả về từ câu lệnh CQL | `getUuid("order_id")`, `getUdtValue("recipient")` | Một entity Java tự động có hành vi nghiệp vụ |
-| `UdtValue` | **Một giá trị** của UDT với các trường được đặt tên | `getString("city")`, `getInt("...")` | Một bảng độc lập hay một hàng kết quả |
-| `TupleValue` | **Một giá trị** tuple có phần tử theo chỉ số | `getDouble(0)`, `getString(1)` | Một collection có tên trường hoặc nhiều hàng kết quả |
+| `Row` | **One row** returned by a CQL query | `getUuid("order_id")`, `getUdtValue("recipient")` | A Java entity with business behavior |
+| `UdtValue` | **One UDT value** with named fields | `getString("city")`, `getInt("...")` | An independent table or a result row |
+| `TupleValue` | **One tuple value** with indexed elements | `getDouble(0)`, `getString(1)` | A named-field collection or multiple result rows |
 
-`Row`, `UdtValue` và `TupleValue` đều cung cấp API để đọc giá trị đã được driver giải mã theo **CQL type metadata**. Khi dữ liệu lồng nhau, có thể lấy `UdtValue` hoặc `TupleValue` **từ một cột trong `Row`**, sau đó đọc tiếp các thành phần bên trong.
+`Row`, `UdtValue`, and `TupleValue` all provide APIs to read values decoded by the driver according to **CQL type metadata**. For nested data, you can retrieve a `UdtValue` or `TupleValue` **from a column in `Row`**, and then read its inner components.
 
-**Phân biệt rõ:** `Row` không chứa “nhiều row con” chỉ vì một cột có UDT hoặc tuple. Một `SELECT` trả về 100 hàng thì bạn có 100 `Row` để xử lý (theo các trang fetch); mỗi hàng có thể chứa 0, 1 hoặc nhiều cột với giá trị UDT/tuple.
+**Keep the distinction clear:** a `Row` does not contain "multiple child rows" just because a column holds a UDT or tuple. A `SELECT` returning 100 rows gives you 100 `Row` instances to process (across fetch pages); each row may contain 0, 1, or more columns holding UDT/tuple values.
 
-## 2. Chuẩn bị schema CQL nhất quán cho mọi ví dụ
+## 2. Preparing a consistent CQL schema for all examples
 
-Giả sử môi trường thực hành đã có keyspace `rental_learning`. Đầu tiên tạo UDT địa chỉ, sau đó tạo bảng:
+Assume the practice environment already has the `rental_learning` keyspace. First create the address UDT, then create the table:
 
 ```sql
 CREATE TYPE IF NOT EXISTS rental_learning.address_type (
@@ -62,16 +62,16 @@ CREATE TABLE IF NOT EXISTS rental_learning.delivery_orders_by_id (
 );
 ```
 
-Ở đây:
+Here:
 
-- `order_id` là **partition key** duy nhất. Cassandra dùng khóa này để tính token và xác định các replica chịu trách nhiệm lưu bản ghi.
-- `recipient` là **một cột UDT** với ba trường có tên: `street`, `city`, `postal_code`. Kiểu `frozen<address_type>` yêu cầu cập nhật như một giá trị nguyên khối.
-- `pickup_coordinates` là **một cột tuple** gồm hai vị trí `double`, không có tên phần tử CQL. Ta quy ước vị trí 0 là **vĩ độ**, vị trí 1 là **kinh độ**.
-- `status` và `created_at` là các cột dữ liệu thông thường.
+- `order_id` is the sole **partition key**. Cassandra uses this key to compute tokens and determine the replicas responsible for storing the record.
+- `recipient` is **one UDT column** with three named fields: `street`, `city`, `postal_code`. The `frozen<address_type>` type requires updating it as a single whole value.
+- `pickup_coordinates` is **one tuple column** consisting of two `double` positions, with no CQL element names. By convention, position 0 is **latitude** and position 1 is **longitude**.
+- `status` and `created_at` are regular scalar columns.
 
-Trong CQL, tuple đã có ngữ nghĩa frozen; không cần hình dung nó giống list có thể cập nhật từng phần tử. Với UDT, `frozen` trong DDL ví dụ làm rõ rằng toàn bộ địa chỉ được ghi như **một giá trị**, không sửa từng field độc lập.
+In CQL, tuples inherently have frozen semantics; do not think of them as lists whose individual elements can be updated independently. For UDTs, `frozen` in the sample DDL makes clear that the entire address is written as **one value**, rather than modifying individual fields independently.
 
-Thêm hàng mẫu bằng CQL:
+Insert a sample row with CQL:
 
 ```sql
 INSERT INTO rental_learning.delivery_orders_by_id (
@@ -85,7 +85,7 @@ INSERT INTO rental_learning.delivery_orders_by_id (
 );
 ```
 
-Truy vấn theo khóa:
+Query by key:
 
 ```sql
 SELECT order_id, recipient, pickup_coordinates, status, created_at
@@ -93,11 +93,11 @@ FROM rental_learning.delivery_orders_by_id
 WHERE order_id = 4fcf49c7-a5df-4cef-b2be-b5114bad6401;
 ```
 
-Đây là **truy vấn theo đầy đủ partition key**, phù hợp Cassandra. Tạo một UDT/tuple không tự cho phép bạn tìm nhanh mọi đơn hàng của một thành phố hoặc trong bán kính tọa độ; các nhu cầu đó cần data model, bảng/index hoặc dịch vụ truy vấn được thiết kế riêng.
+This is a **full partition-key query**, well suited to Cassandra. Creating a UDT or tuple does not automatically let you quickly find all orders in a city or within a coordinate radius; those requirements call for dedicated data models, tables/indexes, or query services.
 
-## 3. Đọc Row bằng Java Driver
+## 3. Reading Row with the Java Driver
 
-`Row` là kiểu kết quả của Java Driver, nằm trong package `com.datastax.oss.driver.api.core.cql` ở driver 4.x. Một câu CQL trả về tập kết quả, còn mỗi phần tử trong tập đó là một `Row`.
+`Row` is the Java Driver's result type, located in `com.datastax.oss.driver.api.core.cql` in driver 4.x. A CQL statement returns a result set, and each element in that set is a `Row`.
 
 ```java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -126,16 +126,16 @@ if (row != null) {
 }
 ```
 
-**Đọc đoạn mã:**
+**Reading the code:**
 
-1. `session` là **`CqlSession` đã được tạo và quản lý bởi ứng dụng** (thường là bean dùng chung của Spring). Không tạo session mới cho mỗi query.
-2. `PreparedStatement` xác định CQL có tham số `?`; `bind(orderId)` truyền giá trị khóa dưới dạng `UUID`.
-3. `ResultSet.one()` lấy hàng kế tiếp hoặc trả về `null` khi không có hàng.
-4. `Row.getUuid`, `getString` và `getInstant` chuyển giá trị từ CQL sang các kiểu Java được driver hỗ trợ.
+1. `session` is a **`CqlSession` created and managed by the application** (usually a shared Spring bean). Never create a new session per query.
+2. `PreparedStatement` defines parameterized CQL with `?`; `bind(orderId)` passes the key value as a `UUID`.
+3. `ResultSet.one()` retrieves the next row or returns `null` if there is no row.
+4. `Row.getUuid`, `getString`, and `getInstant` convert values from CQL into driver-supported Java types.
 
-Đối với loại dữ liệu cơ bản, một số tương ứng thường gặp:
+For basic data types, common mappings include:
 
-| CQL | Java Driver getter | Kiểu Java thường dùng |
+| CQL | Java Driver getter | Common Java type |
 | --- | --- | --- |
 | `uuid` | `row.getUuid("order_id")` | `UUID` |
 | `text`/`varchar` | `row.getString("status")` | `String` |
@@ -146,16 +146,16 @@ if (row != null) {
 | `double` | `row.getDouble("latitude")` | `double` |
 | `boolean` | `row.getBoolean("enabled")` | `boolean` |
 
-Các ví dụ getter cuối bảng áp dụng khi câu CQL thực sự chọn cột có tên và kiểu tương ứng. Không thể gọi `getInt("quantity")` trên `Row` của ví dụ `delivery_orders_by_id` nếu bảng/câu `SELECT` không có cột `quantity`.
+The getter examples at the bottom of the table apply when the CQL query actually selects columns with matching names and types. You cannot call `getInt("quantity")` on a `Row` from the `delivery_orders_by_id` example if neither the table nor the `SELECT` includes a `quantity` column.
 
-### Kiểm tra null và cột không có trong SELECT
+### Checking null vs. columns omitted from SELECT
 
-Hai tình huống cần phân biệt:
+Two situations must be distinguished:
 
-- Cột **có trong kết quả nhưng giá trị null**: kiểm tra `row.isNull("status")` hoặc getter trả về null khi API hỗ trợ.
-- Cột **không được chọn** trong câu `SELECT`: không thể giả định getter sẽ trả về null; việc truy cập tên cột không có trong metadata kết quả có thể gây lỗi.
+- Column **present in the result with a null value**: check `row.isNull("status")` or rely on getters that return null where supported by the API.
+- Column **not selected** in the `SELECT` statement: do not assume a getter will return null; accessing a column name absent from the result metadata can throw an error.
 
-Ví dụ:
+Example:
 
 ```java
 if (row != null && !row.isNull("status")) {
@@ -163,11 +163,11 @@ if (row != null && !row.isNull("status")) {
 }
 ```
 
-Với getter trả về **primitive** như `getInt`, `getDouble`, cần kiểm tra null trước khi dùng để không đọc sai hoặc gặp lỗi chuyển đổi. Đừng thay null bằng 0 nếu 0 là giá trị nghiệp vụ có ý nghĩa.
+For getters returning **primitives** such as `getInt` or `getDouble`, check for null beforehand to avoid misreading or conversion issues. Do not replace null with 0 if 0 is a meaningful business value.
 
-## 4. Đọc UdtValue theo tên trường
+## 4. Reading UdtValue by field name
 
-Một cột kiểu UDT cho phép truy cập các trường theo tên; giá trị ở tầng driver là `UdtValue` thuộc package `com.datastax.oss.driver.api.core.data`.
+A UDT column allows accessing fields by name; at the driver layer, the value is a `UdtValue` in `com.datastax.oss.driver.api.core.data`.
 
 ```java
 import com.datastax.oss.driver.api.core.data.UdtValue;
@@ -184,7 +184,7 @@ if (row != null) {
 }
 ```
 
-`Row.getUdtValue("recipient")` lấy **giá trị của cột** `recipient`. Sau đó `recipient.getString("city")` lấy **giá trị của trường** `city` trong UDT đó. Hai tầng này khác nhau:
+`Row.getUdtValue("recipient")` retrieves **the value of the `recipient` column**. Then `recipient.getString("city")` retrieves **the value of the `city` field** inside that UDT. These are two distinct levels:
 
 ```text
 Row                         UdtValue
@@ -197,26 +197,26 @@ Row                         UdtValue
 └── status                   String
 ```
 
-Nếu cột `recipient` là null, `getUdtValue` có thể trả về null. Nếu UDT tồn tại nhưng một trường của UDT là null, `recipient.isNull("postal_code")` phát hiện null **ở trường đó**. Đọc kỹ cả hai trường hợp.
+If the `recipient` column is null, `getUdtValue` may return null. If the UDT exists but one of its fields is null, `recipient.isNull("postal_code")` detects null **on that field**. Handle both cases carefully.
 
-### UDT có field name, tuple không có field name
+### UDTs have field names; tuples do not
 
-Trong CQL, `address_type` định nghĩa `street`, `city`, `postal_code`. Tên field thuộc **UDT schema**; do đó khi thay đổi kiểu UDT hoặc field name, code Java dùng `getString("city")` cũng phải tương thích với schema mới.
+In CQL, `address_type` defines `street`, `city`, and `postal_code`. Field names belong to the **UDT schema**; therefore, when the UDT type or field names change, Java code calling `getString("city")` must also stay compatible with the new schema.
 
-Một `UdtValue` không đại diện cho một hàng trong bảng `address_type`. UDT được khai báo bằng `CREATE TYPE`, rồi sử dụng làm **kiểu của một cột** trong bảng hoặc trong cấu trúc hỗ trợ khác.
+A `UdtValue` does not represent a row in an `address_type` table. A UDT is declared with `CREATE TYPE` and then used as the **type of a column** in a table or another supported structure.
 
-### Cập nhật UDT frozen
+### Updating a frozen UDT
 
-Vì cột trong bài khai báo `recipient frozen<address_type>`, không nên kỳ vọng có thể cập nhật riêng `recipient.city` bằng câu CQL:
+Because the column in this lesson is declared as `recipient frozen<address_type>`, do not expect to update `recipient.city` alone via CQL:
 
 ```sql
--- Không áp dụng cho cột recipient frozen<address_type>:
+-- Not valid for a frozen<address_type> recipient column:
 -- UPDATE rental_learning.delivery_orders_by_id
 -- SET recipient.city = 'Da Nang'
 -- WHERE order_id = ...;
 ```
 
-Thay vào đó, cập nhật lại cả giá trị:
+Instead, replace the entire value:
 
 ```sql
 UPDATE rental_learning.delivery_orders_by_id
@@ -228,16 +228,16 @@ SET recipient = {
 WHERE order_id = 4fcf49c7-a5df-4cef-b2be-b5114bad6401;
 ```
 
-Việc ghi nguyên khối có ý nghĩa về **cập nhật đồng thời**: hai writer cùng đọc địa chỉ cũ rồi ghi các bản thay đổi khác nhau có thể ghi đè thay đổi của nhau theo cơ chế timestamp của Cassandra. Cần áp dụng quy tắc cập nhật phù hợp với nghiệp vụ.
+Whole-value writes have implications for **concurrent updates**: two writers reading the same old address and writing different changes can overwrite each other under Cassandra's timestamp resolution. Apply update rules appropriate to your business requirements.
 
-## 5. Đọc TupleValue theo vị trí phần tử
+## 5. Reading TupleValue by element position
 
-Tuple lưu các phần tử theo thứ tự được khai báo trong `tuple<T1, T2, ..., Tn>`. Ở bảng ví dụ, `pickup_coordinates tuple<double, double>` có:
+Tuples store elements in the order declared in `tuple<T1, T2, ..., Tn>`. In our example table, `pickup_coordinates tuple<double, double>` has:
 
-- `index 0`: vĩ độ, kiểu CQL `double`.
-- `index 1`: kinh độ, kiểu CQL `double`.
+- `index 0`: latitude, CQL type `double`.
+- `index 1`: longitude, CQL type `double`.
 
-Trong Java Driver:
+In the Java Driver:
 
 ```java
 import com.datastax.oss.driver.api.core.data.TupleValue;
@@ -254,17 +254,17 @@ if (row != null) {
 }
 ```
 
-**Tại sao không có `getDouble("latitude")`?** Vì CQL tuple không lưu tên phần tử. Spring Data có thể gắn tên field Java như `latitude` nhờ `@Tuple` và `@Element(0)`, nhưng tên này là **metadata mapping của ứng dụng**, không phải field name của tuple CQL.
+**Why is there no `getDouble("latitude")`?** Because CQL tuples do not store element names. Spring Data can attach Java field names such as `latitude` via `@Tuple` and `@Element(0)`, but that name is **application mapping metadata**, not a CQL tuple field name.
 
-| Sai lầm | Hệ quả |
+| Mistake | Consequence |
 | --- | --- |
-| Gọi `getDouble(1)` rồi gán vào `latitude` | Có thể đảo nghĩa tọa độ mà không lỗi kiểu |
-| Giả định index bắt đầu từ 1 | Đọc nhầm giá trị hoặc vượt số phần tử |
-| Gọi primitive getter khi phần tử null | Có thể gặp lỗi hoặc diễn giải null sai |
-| Coi tuple như list có thể append tùy ý | CQL tuple có số phần tử và kiểu cố định |
-| Dùng tuple làm khóa truy vấn địa lý | Không tạo chỉ mục/tính toán khoảng cách để truy vấn hiệu quả |
+| Calling `getDouble(1)` and assigning to `latitude` | Swaps coordinate meanings without any type error |
+| Assuming 1-based indexing | Reads wrong element or exceeds tuple bounds |
+| Calling primitive getters when an element is null | May throw or misinterpret null |
+| Treating a tuple like a list you can append to arbitrarily | CQL tuples have a fixed number of elements and fixed types |
+| Using a tuple as a geospatial lookup key | Does not index or compute distances for efficient queries |
 
-**Tuple là giá trị frozen**. Muốn đổi riêng vĩ độ, câu lệnh ghi phải thay **cả cặp** tọa độ:
+**Tuples have frozen values.** To change only the latitude, the write statement must replace **both coordinates**:
 
 ```sql
 UPDATE rental_learning.delivery_orders_by_id
@@ -272,11 +272,11 @@ SET pickup_coordinates = (10.7800, 106.7009)
 WHERE order_id = 4fcf49c7-a5df-4cef-b2be-b5114bad6401;
 ```
 
-Trong Java, cần xây giá trị tuple đủ thành phần tương ứng. Không có API CQL phổ quát để `SET pickup_coordinates[0] = ...` đối với tuple.
+In Java, construct a tuple value containing all corresponding components. There is no general CQL `SET pickup_coordinates[0] = ...` syntax for tuples.
 
-## 6. Chuyển cả Row thành DTO thủ công
+## 6. Manually mapping a Row into a DTO
 
-Khi cần dùng CQL trực tiếp hoặc chỉ lấy một phần dữ liệu không tương ứng trọn vẹn với entity, bạn có thể **tự map `Row` thành DTO**. Ví dụ sử dụng Java record:
+When using raw CQL directly or fetching only a subset of data that does not match a full entity, you can **manually map a `Row` into a DTO**. Example using a Java record:
 
 ```java
 import java.util.UUID;
@@ -314,27 +314,27 @@ static DeliverySummary mapDelivery(Row row) {
 }
 ```
 
-**Lưu ý cấu trúc ví dụ:** trong một file Java hoàn chỉnh, hãy đặt `mapDelivery` vào class tiện ích/service hoặc chuyển thành phương thức của record. Đoạn trích tập trung vào logic mapping; nó chưa phải một compilation unit có thể dán nguyên xi vào bất kỳ vị trí nào. Java record yêu cầu phiên bản Java hỗ trợ record.
+**Structure note:** in a complete Java file, place `mapDelivery` inside a utility/service class or make it a method on the record. The snippet focuses on mapping logic; it is not a standalone compilation unit you can paste anywhere verbatim. Java records require a Java version supporting records.
 
-Ưu điểm của mapping thủ công:
+Advantages of manual mapping:
 
-- Chỉ đọc những cột cần thiết; có thể tạo DTO dành riêng cho API.
-- Kiểm soát rõ các quy tắc null, validation, chuẩn hóa dữ liệu.
-- Hữu ích khi câu CQL có projection hoặc cấu trúc không khớp trực tiếp với entity.
+- Reads only the needed columns; lets you tailor DTOs per API.
+- Explicit control over null rules, validation, and data normalization.
+- Useful when CQL queries use projections or structures that do not directly match an entity.
 
-Đánh đổi:
+Trade-offs:
 
-- Cần tự bảo trì tên cột/field, kiểu Java và index tuple.
-- Schema đổi có thể khiến logic mapping bị lỗi hoặc trả kết quả sai nghĩa.
-- Nhiều đoạn mã lặp lại dễ tạo sự khác biệt giữa các API.
+- You must maintain column/field names, Java types, and tuple indexes manually.
+- Schema changes can break mapping logic or silently return wrong values.
+- Duplicated boilerplate easily creates inconsistencies across APIs.
 
-Nếu mọi repository đều thao tác cùng một bảng/entity, hãy cân nhắc **Spring Data entity mapping** để tránh tự viết các chuyển đổi lặp lại.
+If repositories all operate on the same table/entity, consider **Spring Data entity mapping** to avoid writing repetitive conversions manually.
 
-## 7. Tạo UdtValue và TupleValue để ghi dữ liệu
+## 7. Creating UdtValue and TupleValue for writes
 
-Đối với CQL trực tiếp, cần tạo giá trị UDT dựa trên **metadata của type trong keyspace**, còn tuple dựa trên `TupleType` có thứ tự kiểu đúng.
+For direct CQL, UDT values must be constructed from the **type metadata in the keyspace**, and tuples from a `TupleType` with types in the right order.
 
-Ví dụ driver 4.x:
+Driver 4.x example:
 
 ```java
 import com.datastax.oss.driver.api.core.CqlIdentifier;
@@ -380,29 +380,29 @@ session.execute(insert.bind(
         Instant.parse("2026-11-25T02:00:00Z")));
 ```
 
-**Điều kiện của ví dụ:** `session` là `CqlSession` đã được khởi tạo; schema UDT/bảng tồn tại và metadata driver đã cập nhật; các dependency đúng Java Driver 4.x; database user có quyền ghi. `getKeyspace(...).orElseThrow()` và `getUserDefinedType(...).orElseThrow()` sẽ thất bại rõ ràng nếu schema chưa xuất hiện trong metadata.
+**Preconditions for this example:** `session` is an initialized `CqlSession`; the UDT/table schema exists and driver metadata is up to date; dependencies match Java Driver 4.x; the database user has write permissions. `getKeyspace(...).orElseThrow()` and `getUserDefinedType(...).orElseThrow()` will fail clearly if the schema is not yet present in metadata.
 
-Phân biệt:
+Distinguish:
 
-1. `UserDefinedType` là **mô tả kiểu** UDT, được dùng để tạo `UdtValue`.
-2. `TupleType` là **mô tả kiểu** tuple, được dùng để tạo `TupleValue`.
-3. `UdtValue`/`TupleValue` là **giá trị cụ thể** để bind vào cột của câu CQL.
-4. `PreparedStatement` mang metadata tham số; `bind(...)` tạo statement có giá trị cho một lần thực thi.
-5. `CqlSession` là tài nguyên dùng chung, không đóng sau mỗi lần ghi.
+1. `UserDefinedType` is the **type descriptor** for a UDT, used to create `UdtValue`.
+2. `TupleType` is the **type descriptor** for a tuple, used to create `TupleValue`.
+3. `UdtValue`/`TupleValue` are **concrete values** bound to columns in a CQL statement.
+4. `PreparedStatement` carries parameter metadata; `bind(...)` produces a bound statement for a single execution.
+5. `CqlSession` is a shared resource; do not close it after each write.
 
-### Đảm bảo kiểu UDT/tuple khớp schema
+### Ensuring UDT/tuple types match the schema
 
-Nếu mã Java tạo `TupleType` là `tuple<float,float>` trong khi cột CQL là `tuple<double,double>`, driver/Cassandra có thể từ chối giá trị do kiểu không tương thích. Nếu UDT được lấy từ **keyspace khác** hoặc metadata cũ, cũng có thể có lỗi type mismatch.
+If Java constructs a `TupleType` as `tuple<float,float>` while the CQL column is `tuple<double,double>`, the driver or Cassandra can reject the value due to incompatible types. Similarly, fetching a UDT from a **different keyspace** or stale metadata can cause type mismatch errors.
 
-Với hệ thống có nhiều keyspace/cluster, luôn lấy metadata phù hợp với đúng nơi câu CQL được thực thi. Sau migration schema, cần bảo đảm **schema agreement** và metadata driver đủ mới trước khi prepare/ghi dữ liệu theo type mới.
+In systems with multiple keyspaces or clusters, always retrieve metadata from the exact target where the CQL statement executes. After schema migrations, ensure **schema agreement** and refreshed driver metadata before preparing or writing data with the new type.
 
-### Có thể lấy type từ metadata cột
+### Retrieving types from column metadata
 
-Trong các công cụ generic, đôi khi bạn đã có `ColumnDefinitions` hoặc metadata table/column phù hợp và muốn lấy type cột thay vì tự dựng `DataTypes.tupleOf(...)`. Cần kiểm tra type metadata và ép về `TupleType` **chỉ khi** cột thực sự là tuple. Không ép kiểu mù quáng từ một cột `text` hoặc `frozen<address_type>`.
+In generic tooling, you may already have `ColumnDefinitions` or table/column metadata and want to obtain the column type rather than manually building `DataTypes.tupleOf(...)`. Check the metadata type and cast to `TupleType` **only when** the column is genuinely a tuple. Never blindly cast from a `text` or `frozen<address_type>` column.
 
-## 8. Spring Data Cassandra tự ánh xạ như thế nào?
+## 8. How does Spring Data Cassandra map them automatically?
 
-Khi dùng entity/repository, Spring Data Cassandra có **mapping converter** dựa trên metadata của entity và các kiểu dữ liệu. Về khái niệm:
+When using entities and repositories, Spring Data Cassandra has a **mapping converter** driven by entity and data-type metadata. Conceptually:
 
 ```mermaid
 flowchart LR
@@ -416,15 +416,15 @@ flowchart LR
     C --> G["Coordinates @Tuple"]
 ```
 
-Khi đọc một entity, framework có thể:
+When reading an entity, the framework can:
 
-- Xác định `@Table` để chọn bảng.
-- Xác định `@PrimaryKey`/`@Column` để nối cột CQL với property Java.
-- Với trường UDT, dùng metadata `@UserDefinedType` và tên trường tương ứng.
-- Với tuple, dùng `@Tuple` và ordinal `@Element`.
-- Áp dụng chuyển đổi kiểu hỗ trợ sẵn và **custom conversions** khi cần.
+- Inspect `@Table` to identify the table.
+- Inspect `@PrimaryKey`/`@Column` to connect CQL columns to Java properties.
+- For UDT fields, use `@UserDefinedType` metadata and matching field names.
+- For tuples, use `@Tuple` and `@Element` ordinals.
+- Apply built-in type conversions and **custom conversions** when needed.
 
-Vì vậy trong trường hợp được mapping đầy đủ, service không cần gọi `row.getUdtValue(...)` hoặc `row.getTupleValue(...)` trực tiếp; nó làm việc với **object domain Java**.
+Thus, when fully mapped, services do not need to call `row.getUdtValue(...)` or `row.getTupleValue(...)` directly; they work with **Java domain objects**.
 
 ### 8.1. Mapped UDT
 
@@ -465,7 +465,7 @@ public class Address {
 }
 ```
 
-Ở UDT, `@Field("postal_code")` chỉ rõ tên trường CQL, tương ứng Java property `postalCode`. Đây là annotation khác với `@Column` dùng cho cột của một entity bảng. `Address` **không phải một bảng riêng**.
+In a UDT, `@Field("postal_code")` specifies the CQL field name corresponding to the Java property `postalCode`. This annotation is different from `@Column`, which is used for columns of a table entity. `Address` is **not a separate table**.
 
 ### 8.2. Mapped tuple
 
@@ -502,9 +502,9 @@ public class Coordinates {
 }
 ```
 
-**Thứ tự `@Element` là hợp đồng dữ liệu.** Chỉ số bắt đầu từ 0, không được đảo tùy tiện vì hai `double` vẫn có thể deserialize thành công nhưng đổi nghĩa vĩ độ/kinh độ.
+**`@Element` order is a data contract.** Indexing starts at 0 and must not be swapped arbitrarily, because two `double` values can still deserialize without error while inverting the meaning of latitude and longitude.
 
-### 8.3. Entity chứa cả UDT và tuple
+### 8.3. Entity containing both UDT and tuple
 
 ```java
 package example.delivery.data;
@@ -535,25 +535,25 @@ public class DeliveryOrder {
     public DeliveryOrder() {
     }
 
-    // Bổ sung constructor, getter và setter cho từng property.
+    // Add constructors, getters, and setters for each property.
 }
 ```
 
-Đây là đoạn entity **minh họa mapping**, chưa phải toàn bộ lớp triển khai. Khi dùng thực tế, cần constructor/getter/setter hoặc chiến lược materialization phù hợp với phiên bản Spring Data, cùng entity/repository scanning và schema CQL nhất quán.
+This snippet is an **illustrative mapping entity**, not a complete implementation class. In real usage, you need constructors/getters/setters or a materialization strategy compatible with your Spring Data version, along with entity/repository scanning and a matching CQL schema.
 
-**Ba cấp annotation cần phân biệt:**
+**Three annotation levels to distinguish:**
 
-| Cấp độ | Annotation | Đối tượng được ánh xạ |
+| Level | Annotations | Mapped target |
 | --- | --- | --- |
-| Bảng/hàng | `@Table`, `@PrimaryKey`, `@Column` | `DeliveryOrder` ↔ bảng `delivery_orders_by_id` |
-| Giá trị UDT | `@UserDefinedType`, `@Field` | `Address` ↔ `address_type` |
-| Giá trị tuple | `@Tuple`, `@Element` | `Coordinates` ↔ `tuple<double,double>` |
+| Table/row | `@Table`, `@PrimaryKey`, `@Column` | `DeliveryOrder` ↔ `delivery_orders_by_id` table |
+| UDT value | `@UserDefinedType`, `@Field` | `Address` ↔ `address_type` |
+| Tuple value | `@Tuple`, `@Element` | `Coordinates` ↔ `tuple<double,double>` |
 
-`@UserDefinedType` hoặc `@Tuple` không tạo thêm partition hay bảng riêng. Chúng mô tả **cách đọc/ghi giá trị một cột**.
+`@UserDefinedType` or `@Tuple` do not create additional partitions or separate tables. They describe **how to read/write a column's value**.
 
-## 9. Đọc bằng Repository hoặc CassandraTemplate
+## 9. Reading via Repository or CassandraTemplate
 
-Repository dựa trên entity:
+Entity-based repository:
 
 ```java
 package example.delivery.data;
@@ -566,7 +566,7 @@ public interface DeliveryOrderRepository
 }
 ```
 
-Khi mapping đúng, service có thể đọc:
+When mapped properly, a service can read:
 
 ```java
 UUID orderId = UUID.fromString(
@@ -579,9 +579,9 @@ Address recipient = order.getRecipient();
 Coordinates pickup = order.getPickupCoordinates();
 ```
 
-Đoạn sử dụng trên giả định `DeliveryOrder` đã có getter phù hợp như đã lưu ý ở mục 8. Repository sử dụng metadata entity để chuyển **`Row` → `DeliveryOrder`**, đồng thời **`UdtValue` → `Address`** và **`TupleValue` → `Coordinates`** theo mapping.
+The usage above assumes `DeliveryOrder` has appropriate getters as noted in Section 8. The repository uses entity metadata to convert **`Row` → `DeliveryOrder`**, as well as **`UdtValue` → `Address`** and **`TupleValue` → `Coordinates`** per the mapping.
 
-Với `CassandraTemplate`:
+With `CassandraTemplate`:
 
 ```java
 import org.springframework.data.cassandra.core.CassandraTemplate;
@@ -595,39 +595,39 @@ DeliveryOrder order =
         cassandraTemplate.selectOne(byId, DeliveryOrder.class);
 ```
 
-**Ý nghĩa:** `CassandraTemplate` nhận class entity để tìm tên bảng, cột, khóa và converter. Với truy vấn theo khóa `order_id`, Cassandra có thể định vị partition. Nếu một CQL được gửi qua `CqlSession` và chỉ lấy `Row`, việc ánh xạ sang class domain **không xảy ra tự động chỉ vì class có annotation**; bạn phải tự map hoặc gọi cơ chế mapping tương ứng.
+**Meaning:** `CassandraTemplate` inspects the entity class to look up table name, columns, keys, and converters. With a query on `order_id`, Cassandra can locate the partition. If raw CQL is sent via `CqlSession` and only returns a `Row`, mapping to a domain class **does not happen automatically just because the class has annotations**; you must map manually or invoke the appropriate mapping mechanism.
 
-### Cân nhắc DTO/projection
+### Consider DTOs/projections
 
-Nếu API chỉ cần `order_id` và `status`, không nhất thiết tải cả cột `recipient` và `pickup_coordinates`. Dùng projection hoặc truy vấn chọn đúng cột giúp giảm dữ liệu truyền từ node và công việc giải mã. Nhưng nếu đọc một **entity đầy đủ**, bảo đảm query cung cấp các cột cần thiết để converter dựng entity đúng.
+If an API only needs `order_id` and `status`, there is no reason to fetch the `recipient` and `pickup_coordinates` columns. Using projections or queries selecting only required columns reduces network payload and decoding work. However, when reading a **full entity**, make sure the query selects all columns needed for the converter to construct the entity properly.
 
-## 10. Custom conversion: khi mapping mặc định chưa đủ
+## 10. Custom conversions: when default mapping is not enough
 
-Các annotation chuẩn xử lý tốt những mô hình UDT/tuple có cấu trúc phù hợp. Tuy nhiên, có hệ thống dùng:
+Standard annotations handle well-structured UDT/tuple models cleanly. Still, some systems have:
 
-- Giá trị tiền tệ hoặc mã trạng thái cần validation/chuẩn hóa riêng.
-- UDT lịch sử có field name không trùng tên Java và conversion đặc thù.
-- Các tuple có logic chuyển sang value object bất biến.
-- Dữ liệu cũ không đồng nhất mà mã nghiệp vụ cần một kiểu biểu diễn thống nhất.
+- Monetary amounts or status codes requiring custom validation/normalization.
+- Legacy UDTs whose field names do not match Java names and need specialized conversion.
+- Tuples with logic converting into immutable value objects.
+- Inconsistent legacy data where business logic requires a unified representation.
 
-Spring Data Cassandra cho phép đăng ký **custom converters** thông qua cấu hình chuyển đổi (`CassandraCustomConversions` hoặc customization tương ứng theo phiên bản). Trong custom converter, cần xác định **hướng đọc** và **hướng ghi**:
+Spring Data Cassandra allows registering **custom converters** via conversion configuration (`CassandraCustomConversions` or version-appropriate customization). In a custom converter, define both the **read direction** and **write direction**:
 
 ```text
-Đọc:
+Read:
   Row / UdtValue / TupleValue
       → mapping/converter
       → Java domain value
 
-Ghi:
+Write:
   Java domain value
       → mapping/converter
-      → kiểu dữ liệu được driver chấp nhận
+      → driver-accepted data type
       → CQL mutation
 ```
 
-### Ví dụ quy tắc chuyển đổi tùy biến
+### Example of a custom conversion rule
 
-Giả sử DTO hiển thị tọa độ muốn dùng một record có validation. Một hàm Java đơn giản ở tầng ứng dụng có thể chuyển từ `TupleValue`:
+Suppose a coordinate display DTO wants a validated record. A simple application-layer helper can convert from `TupleValue`:
 
 ```java
 public record GeoPoint(double latitude, double longitude) {
@@ -649,62 +649,62 @@ static GeoPoint toGeoPoint(TupleValue tuple) {
 }
 ```
 
-Đây là **hàm chuyển đổi ứng dụng**, chưa phải một Spring converter đã đăng ký. Để dùng nó như conversion toàn cục trong Spring Data, cần tạo converter theo đúng interface `Converter<S,T>`, annotation hướng đọc/ghi khi cần và cấu hình đăng ký phù hợp. Không nên đăng ký một converter **`Row → entity` quá rộng** chỉ để xử lý một trường cụ thể; việc đó dễ tác động ngoài ý muốn đến các entity khác.
+This is an **application conversion function**, not yet a registered Spring converter. To use it as a global conversion in Spring Data, implement a converter following `Converter<S,T>`, add read/write direction annotations as needed, and register it properly. Do not register an overly broad **`Row → entity` converter** just to handle one specific field; that easily causes unintended side effects on other entities.
 
-**Nguyên tắc:** ưu tiên metadata `@UserDefinedType`/`@Tuple` trước. Chỉ thêm custom converter khi có **quy tắc chuyển đổi thực sự khác mặc định**, và kiểm thử round-trip đọc/ghi để bảo đảm không biến đổi dữ liệu âm thầm.
+**Guideline:** prefer `@UserDefinedType`/`@Tuple` metadata first. Add custom converters only when you have **conversion rules genuinely different from defaults**, and test read/write round trips to ensure data is not silently altered.
 
-## 11. Null, kiểu dữ liệu và khác biệt giữa “không có cột” với “giá trị rỗng”
+## 11. Nulls, data types, and "missing column" vs. "empty/null value"
 
-Đối với ba lớp, hãy kiểm tra null ở đúng cấp:
+Across the three classes, check for null at the proper level:
 
-| Trường hợp | Kiểm tra phù hợp | Ý nghĩa |
+| Case | Appropriate check | Meaning |
 | --- | --- | --- |
-| Không có hàng phù hợp | `row == null` sau `result.one()` | Partition/hàng không có kết quả khả kiến |
-| Có hàng nhưng cột UDT null | `row.isNull("recipient")` hoặc `getUdtValue(...) == null` | Không có giá trị UDT khả kiến ở cột |
-| UDT tồn tại, field null | `udt.isNull("postal_code")` | Field trong giá trị UDT không có nội dung |
-| Có hàng nhưng tuple null | `row.isNull("pickup_coordinates")` | Không có giá trị tuple khả kiến |
-| Tuple tồn tại, phần tử null | `tuple.isNull(0)` | Phần tử tại index cụ thể thiếu giá trị |
-| Cột không được `SELECT` | Không tồn tại trong column definitions của `Row` | Không được phép suy ra là null |
+| No matching row | `row == null` after `result.one()` | Partition/row has no visible result |
+| Row exists, UDT column is null | `row.isNull("recipient")` or `getUdtValue(...) == null` | No visible UDT value in the column |
+| UDT exists, field is null | `udt.isNull("postal_code")` | Field inside the UDT value has no content |
+| Row exists, tuple is null | `row.isNull("pickup_coordinates")` | No visible tuple value |
+| Tuple exists, element is null | `tuple.isNull(0)` | Element at that specific index lacks a value |
+| Column not in `SELECT` | Absent from `Row` column definitions | Must not be assumed to be null |
 
-Trong Cassandra, việc ghi `null` hoặc `DELETE` có thể tạo tombstone tương ứng tùy thao tác. **Null trong DTO Java không tự nói lên** thao tác CQL của repository/template sẽ làm gì. Trước khi cập nhật một trường, cần xác định ý nghĩa của việc **bỏ qua field**, **gán null** và **xóa chủ đích** trong API mình dùng.
+In Cassandra, writing `null` or issuing `DELETE` can generate tombstones depending on the operation. **Null in a Java DTO does not by itself tell you** what CQL operation a repository or template will execute. Before updating a field, verify how your API handles **omitting a field**, **setting null**, and **explicit deletion**.
 
-### Không đổi null thành giá trị hợp lệ
+### Never turn null into a valid domain value
 
-Ví dụ, phần tử tuple vĩ độ null không nên mặc định chuyển thành `0.0`. Vĩ độ bằng 0 là một tọa độ thực, còn null nghĩa là **chưa có dữ liệu**. Với `int` và `double`, hãy dùng Java wrapper `Integer`, `Double` trong domain nếu tình huống thiếu dữ liệu là hợp lệ.
+For instance, a null latitude tuple element must never default to `0.0`. Latitude `0` is a real coordinate, whereas null means **no data available**. For `int` and `double`, use Java wrappers `Integer` and `Double` in the domain when missing data is valid.
 
-Nếu một UDT chứa field `postal_code` chưa được ghi, dùng null theo domain và kiểm tra dữ liệu đầu vào. Nếu ứng dụng bắt buộc địa chỉ có mã bưu chính, nên từ chối dữ liệu thiếu ngay ở validation; conversion không nên âm thầm sinh chuỗi rỗng để che lỗi.
+If a UDT contains an unset `postal_code` field, represent it as null in the domain and validate input data. If the business strictly requires a postal code, reject missing data during validation; conversion must never silently synthesize an empty string to hide errors.
 
-## 12. Frozen, tính nguyên khối và cập nhật đồng thời
+## 12. Frozen, atomicity of whole values, and concurrent updates
 
-Trong ví dụ CQL:
+In the CQL example:
 
 ```sql
 recipient frozen<address_type>,
 pickup_coordinates tuple<double, double>
 ```
 
-Cả hai được lưu theo ngữ nghĩa **một giá trị tổng hợp** khi cập nhật:
+Both are stored with **single composite value** semantics on update:
 
-- `recipient` được khai báo `frozen<address_type>`.
-- `pickup_coordinates` là tuple và vốn có ngữ nghĩa frozen.
+- `recipient` is declared as `frozen<address_type>`.
+- `pickup_coordinates` is a tuple and inherently has frozen semantics.
 
-Giả sử hai request cùng đọc một tuple tọa độ `(10.7768, 106.7009)`:
+Suppose two requests concurrently read the same coordinate tuple `(10.7768, 106.7009)`:
 
-1. A muốn sửa vĩ độ thành `10.7800`, đọc giá trị cũ và định ghi `(10.7800, 106.7009)`.
-2. B muốn sửa kinh độ thành `106.7100`, cũng dựa trên giá trị cũ và định ghi `(10.7768, 106.7100)`.
-3. Nếu cả hai ghi nguyên tuple, bản ghi cuối cùng được chọn theo quy tắc timestamp/conflict resolution có thể khiến **một thay đổi bị mất**.
+1. A wants to change latitude to `10.7800`, reads the old value, and intends to write `(10.7800, 106.7009)`.
+2. B wants to change longitude to `106.7100`, also reads the old value, and intends to write `(10.7768, 106.7100)`.
+3. If both write the whole tuple, the last write selected by Cassandra's timestamp/conflict resolution rules can cause **one update to be lost**.
 
-`TupleValue` và `UdtValue` giúp mã hóa đúng dữ liệu, nhưng **không tự bảo đảm merge từng field hoặc giao dịch giữa hai writer**. Nếu nghiệp vụ yêu cầu tránh lost update, cân nhắc:
+`TupleValue` and `UdtValue` encode data accurately, yet **do not automatically merge individual fields or provide transactions across two writers**. If the business must prevent lost updates, consider:
 
-- Tuần tự hóa update tại tầng ứng dụng khi có thể.
-- Thiết kế các cột độc lập nếu chúng thực sự được cập nhật độc lập.
-- Dùng điều kiện phù hợp với `IF`/lightweight transaction khi cần kiểm soát cạnh tranh và chấp nhận đánh đổi về hiệu năng.
+- Serializing updates at the application layer when feasible.
+- Modeling independent columns if they are genuinely updated independently.
+- Using conditional `IF`/lightweight transactions when contention control is required and accepting the performance trade-offs.
 
-**Không dùng nhiều session hoặc tăng consistency level như một cách thay thế trực tiếp cho kiểm soát cập nhật đồng thời**. Consistency level quyết định điều kiện replica phản hồi; nó không biến thao tác read-modify-write nguyên tuple thành atomic compare-and-swap.
+**Do not use multiple sessions or raise consistency level as a direct substitute for concurrency control.** Consistency level governs replica response requirements; it does not turn a whole-tuple read-modify-write into an atomic compare-and-swap.
 
-## 13. Chuyển đổi kiểu phải đi cùng thiết kế truy vấn và paging
+## 13. Type conversion must go hand in hand with query design and paging
 
-Một `Row` được giải mã nhanh không có nghĩa truy vấn Cassandra phía trước hiệu quả. Với bảng theo `order_id`:
+A fast-decoding `Row` does not mean the upstream Cassandra query is efficient. For the table keyed by `order_id`:
 
 ```sql
 SELECT order_id, status
@@ -712,84 +712,84 @@ FROM rental_learning.delivery_orders_by_id
 WHERE order_id = 4fcf49c7-a5df-4cef-b2be-b5114bad6401;
 ```
 
-đã có đủ partition key nên đường đọc rõ ràng. Nhưng câu hỏi “lấy toàn bộ đơn hàng của thành phố Ho Chi Minh” **không được đáp ứng hiệu quả** chỉ vì `recipient.city` có sẵn trong `UdtValue`.
+already supplies the full partition key, so the read path is clear. However, the query "fetch all orders in Ho Chi Minh City" **is not served efficiently** merely because `recipient.city` is available inside `UdtValue`.
 
-Nếu cần truy vấn theo thành phố và thời gian, một bảng riêng có thể được thiết kế theo yêu cầu, ví dụ `delivery_orders_by_city_day` với partition key dựa trên `(city, day)` và clustering columns phù hợp. Việc duy trì nhiều bảng có chi phí ghi và đồng bộ, nhưng đó là đánh đổi data modeling cần xem xét.
+If you need to query by city and time, design a dedicated table for that requirement—for example, `delivery_orders_by_city_day` with a partition key based on `(city, day)` and appropriate clustering columns. Maintaining multiple tables incurs write and synchronization overhead, which is a data-modeling trade-off to evaluate.
 
-### Đọc nhiều Row và paging
+### Reading multiple Rows and paging
 
-Một `SELECT` trả về nhiều hàng có thể sử dụng paging của driver:
+A `SELECT` returning multiple rows can use driver paging:
 
-- `setPageSize(n)` đặt kích thước **mỗi trang fetch**, không phải tổng số bản ghi của toàn truy vấn.
-- Khi duyệt `ResultSet` đồng bộ, iterator có thể fetch các trang tiếp theo; có thể làm request kéo dài nếu vô tình duyệt toàn bộ kết quả.
-- Với `AsyncResultSet`, chương trình chủ động xử lý trang hiện tại và gọi `fetchNextPage()` khi cần.
-- Paging state gắn với câu truy vấn và các tham số; không nên hiểu nó là offset số nguyên.
+- `setPageSize(n)` sets the size of **each fetch page**, not the total number of records for the entire query.
+- When iterating a `ResultSet` synchronously, the iterator fetches subsequent pages automatically, which can prolong a request if you inadvertently iterate over all results.
+- With `AsyncResultSet`, the program explicitly processes the current page and calls `fetchNextPage()` when needed.
+- Paging state is tied to the query and parameters; do not treat it as an integer offset.
 
-Nếu hàng chứa UDT/tuple lớn, cần tính **bytes/page**, không chỉ `rows/page`. 500 hàng có cột UDT nhiều field hoặc nhiều collection lồng nhau có thể tạo payload và chi phí conversion lớn hơn rất nhiều so với 500 hàng chỉ có `UUID`.
+When rows contain large UDTs or tuples, account for **bytes/page**, not just `rows/page`. 500 rows with multi-field UDTs or nested collections can produce far larger payloads and conversion costs than 500 rows containing only a `UUID`.
 
-### Consistency và hiệu năng
+### Consistency and performance
 
-Chọn `LOCAL_QUORUM`, `ONE` hoặc mức nhất quán khác phải dựa trên replication factor, topology và yêu cầu nghiệp vụ; **không dựa trên việc cột là UDT hay tuple**. Đo p95/p99, throughput, timeout, retry, CPU ứng dụng và node cùng số hàng/bytes trả về. Khi benchmark converter, giữ query shape, page size, consistency, partition key và payload tương đương.
+Choosing `LOCAL_QUORUM`, `ONE`, or another consistency level must be driven by replication factor, topology, and business requirements—**not by whether a column is a UDT or tuple**. Measure p95/p99 latency, throughput, timeouts, retries, application/node CPU, and returned rows/bytes. When benchmarking converters, keep query shape, page size, consistency, partition keys, and payloads comparable.
 
-## 14. Thay đổi schema và tương thích chuyển đổi
+## 14. Schema evolution and conversion compatibility
 
-### 14.1. Khi UDT thêm field
+### 14.1. When a UDT adds a field
 
-Ban đầu `address_type` có ba trường. Khi cần thêm `country`, có thể có thay đổi schema UDT bằng một quy trình migration phù hợp:
+Initially `address_type` had three fields. When adding `country`, the UDT schema can be updated through a controlled migration:
 
 ```sql
 ALTER TYPE rental_learning.address_type
 ADD country text;
 ```
 
-Sau thay đổi, các giá trị đã lưu có thể không có nội dung ở field mới; code chuyển đổi phải chấp nhận `null` hoặc có quy trình backfill. Cần cập nhật lớp `Address` khi ứng dụng muốn dùng field mới, đồng thời kiểm tra converter và schema agreement giữa node/driver.
+After this change, previously stored values will lack content for the new field; conversion code must accept `null` or have a backfill process. Update the `Address` class when the application is ready to use the new field, and verify converters and schema agreement between nodes and the driver.
 
-### 14.2. Khi tuple đổi số phần tử
+### 14.2. When a tuple changes element count
 
-Tuple `tuple<double, double>` và `tuple<double, double, double>` là hai kiểu khác nhau. Chỉ thêm `@Element(2)` vào lớp `Coordinates` hoặc gọi `getDouble(2)` trên tuple cũ **không tự đổi schema và dữ liệu**.
+`tuple<double, double>` and `tuple<double, double, double>` are two distinct types. Merely adding `@Element(2)` to `Coordinates` or calling `getDouble(2)` on old tuples **does not change the schema or existing data**.
 
-Nếu muốn thêm độ cao, giải pháp thường là tạo **cột phiên bản mới** như `pickup_coordinates_v2` hoặc bảng mới, rồi migrate/backfill có kiểm soát. Cần tính cả tương thích người đọc cũ và mới, TTL, write timestamp và dữ liệu thiếu.
+If altitude must be added, the typical solution is creating a **new versioned column** such as `pickup_coordinates_v2` or a new table, followed by a controlled migration/backfill. Account for compatibility between old and new readers, TTLs, write timestamps, and missing data.
 
-### 14.3. Thay đổi tên field hoặc vị trí
+### 14.3. Renaming fields or changing positions
 
-| Thay đổi | Rủi ro |
+| Change | Risk |
 | --- | --- |
-| Đổi tên `city` trong UDT | Code `getString("city")` và mapping `@Field("city")` có thể mất tương thích |
-| Đảo hai phần tử tuple đều kiểu `double` | Deserialization vẫn có thể chạy nhưng vĩ độ/kinh độ bị đổi nghĩa |
-| Đổi kiểu `timestamp` sang kiểu khác | Getter `getInstant` hoặc converter cũ có thể thất bại |
-| Đổi keyspace/cluster | Driver metadata cho UDT có thể không còn tương thích với cột mục tiêu |
-| Đổi partition key | Không giải quyết bằng converter; cần thiết kế schema/bảng và di chuyển dữ liệu |
+| Renaming `city` in the UDT | `getString("city")` and `@Field("city")` mappings break compatibility |
+| Swapping two `double` tuple elements | Deserialization still succeeds, yet latitude and longitude silently swap meaning |
+| Changing `timestamp` to another type | `getInstant` or older converters may fail |
+| Switching keyspace/cluster | Driver metadata for the UDT may no longer match the target column |
+| Changing partition key | Cannot be solved with converters; requires schema/table redesign and data migration |
 
-Việc conversion đọc thành công **không đủ** để xác nhận dữ liệu đúng nghĩa. Hãy kiểm thử giá trị thực, thứ tự phần tử, độ chính xác số, null và round-trip sau schema migration.
+Successful read conversion alone is **not enough** to confirm data correctness. Verify actual values, element order, numeric precision, nulls, and round trips after schema migrations.
 
-## 15. Những lỗi thường gặp và cách chẩn đoán
+## 15. Common errors and diagnostics
 
-| Dấu hiệu | Khả năng | Cách xử lý |
+| Symptom | Likely cause | How to resolve |
 | --- | --- | --- |
-| `row == null` | Không có hàng theo khóa, dữ liệu chưa ghi hoặc không còn khả kiến | Xác minh partition key và CQL trước khi đọc field |
-| Getter theo tên cột báo lỗi | Cột không nằm trong `SELECT` hoặc sai tên/casing | Kiểm tra column definitions của kết quả và DDL |
-| `getUdtValue` thất bại | Cột không phải UDT hoặc type metadata/converter không khớp | Xác minh CQL schema và phiên bản driver |
-| `udt.getString("city")` lỗi | Field không tồn tại hoặc khác kiểu | Đối chiếu `CREATE TYPE`/`ALTER TYPE` và tên field |
-| `tuple.getDouble(1)` đọc sai dữ liệu | Đảo ordinal hoặc schema bị thay đổi | Xác nhận index `0..n-1` và giá trị mẫu |
-| `tuple.getDouble(2)` lỗi | Tuple thực tế chỉ có hai phần tử | Không đọc index ngoài schema; migrate khi cần |
-| Lỗi bind `UdtValue` | Lấy UDT từ sai keyspace/metadata cũ hoặc type khác | Lấy type từ metadata cùng keyspace và chờ schema agreement |
-| Mapped entity có field null bất ngờ | Sai `@Column`, `@Field`, `@Element` hoặc custom converter | Đối chiếu entity ↔ Row ↔ CQL schema |
-| Ghi cả tuple làm mất thay đổi đồng thời | Hai writer cập nhật cùng giá trị frozen | Kiểm soát concurrency hoặc tách cột |
-| Truy vấn theo trường UDT/tuple chậm | Partition key không hỗ trợ truy vấn này | Thiết kế bảng/index theo query; tránh quét toàn bảng |
-| CPU/memory ứng dụng tăng | Đọc quá nhiều `Row`, dữ liệu lồng nhau lớn, paging không giới hạn | Đo rows/bytes, giới hạn trang, chọn projection |
+| `row == null` | No row for key, data not written, or no longer visible | Verify partition key and CQL before reading fields |
+| Column-name getter throws | Column omitted from `SELECT` or wrong name/casing | Inspect result column definitions and DDL |
+| `getUdtValue` fails | Column is not a UDT or type metadata/converter mismatches | Verify CQL schema and driver version |
+| `udt.getString("city")` fails | Field does not exist or has a different type | Check `CREATE TYPE`/`ALTER TYPE` and field names |
+| `tuple.getDouble(1)` reads wrong value | Swapped ordinals or altered schema | Verify `0..n-1` indexes and sample values |
+| `tuple.getDouble(2)` fails | Actual tuple only has two elements | Do not read past schema bounds; migrate if needed |
+| Error binding `UdtValue` | UDT obtained from wrong keyspace/stale metadata or wrong type | Fetch type from target keyspace metadata and wait for schema agreement |
+| Mapped entity has unexpected null fields | Wrong `@Column`, `@Field`, `@Element`, or custom converter | Cross-check entity ↔ Row ↔ CQL schema |
+| Whole-tuple write loses concurrent update | Two writers updating the same frozen value | Control concurrency or split into separate columns |
+| Querying by UDT/tuple field is slow | Partition key does not support that query | Design query-driven table/index; avoid full scans |
+| Application CPU/memory spikes | Reading too many `Row`s, large nested values, unbounded paging | Measure rows/bytes, limit pages, use projections |
 
-**Quy trình xác minh từng tầng:**
+**Layer-by-layer verification workflow:**
 
-1. Xem **DDL CQL**: bảng, UDT, kiểu cột và keyspace chính xác.
-2. Chạy `SELECT` theo đủ partition key, kiểm tra kết quả có hàng và đúng cột.
-3. Đọc thủ công `Row`, sau đó `UdtValue`/`TupleValue` với null checks.
-4. Đọc lại bằng repository hoặc `CassandraTemplate`; so sánh property Java với giá trị driver.
-5. Nếu chỉ tầng Spring lỗi, kiểm tra annotation, materialization, custom conversions và phiên bản dependency.
-6. Nếu chỉ lỗi khi tải lớn, đo paging, concurrency, hot partition, SSTable/tombstone và timeout thay vì tự mở thêm `CqlSession`.
+1. Inspect **CQL DDL**: verify exact table, UDT, column types, and keyspace.
+2. Run a `SELECT` with full partition key and verify the result returns rows and expected columns.
+3. Read `Row`, then `UdtValue`/`TupleValue` manually with null checks.
+4. Read again through the repository or `CassandraTemplate`; compare Java properties with driver values.
+5. If only the Spring layer fails, check annotations, materialization, custom conversions, and dependency versions.
+6. If failures occur only under heavy load, measure paging, concurrency, hot partitions, SSTables/tombstones, and timeouts rather than opening extra `CqlSession` instances.
 
-## 16. Bài thực hành kiểm chứng round-trip
+## 16. Practice lab: verifying the round trip
 
-**Bước 1 – Tạo schema** trong keyspace thực hành:
+**Step 1 – Create the schema** in the practice keyspace:
 
 ```sql
 CREATE TYPE IF NOT EXISTS rental_learning.address_type (
@@ -807,9 +807,9 @@ CREATE TABLE IF NOT EXISTS rental_learning.delivery_orders_by_id (
 );
 ```
 
-**Bước 2 – Ghi hàng mẫu** như phần `INSERT` ở mục 2.
+**Step 2 – Write a sample row** using the `INSERT` from Section 2.
 
-**Bước 3 – Đọc bằng driver**, quan sát các tầng:
+**Step 3 – Read with the driver**, observing each layer:
 
 ```java
 Row row = session.execute(byId.bind(orderId)).one();
@@ -826,9 +826,9 @@ System.out.println(coordinates == null || coordinates.isNull(0)
         ? null : coordinates.getDouble(0));
 ```
 
-Đoạn này giả định các biến `byId` và `orderId` từ mục 3, cùng import driver ở các mục trước. Giá trị mong đợi: mã order tương ứng, `Ho Chi Minh` và vĩ độ `10.7768`.
+This snippet assumes `byId` and `orderId` from Section 3, along with driver imports from earlier sections. Expected output: the order UUID, `Ho Chi Minh`, and latitude `10.7768`.
 
-**Bước 4 – Đọc qua Spring Data** sau khi tạo các class `Address`, `Coordinates`, `DeliveryOrder` và repository:
+**Step 4 – Read via Spring Data** after creating `Address`, `Coordinates`, `DeliveryOrder`, and the repository:
 
 ```java
 DeliveryOrder order = repository.findById(orderId)
@@ -838,83 +838,83 @@ System.out.println(order.getRecipient().getCity());
 System.out.println(order.getPickupCoordinates().getLongitude());
 ```
 
-Cần bổ sung các getter của entity `DeliveryOrder` và cấu hình Spring như đã nêu ở mục 8. Kết quả mong đợi: `Ho Chi Minh` và `106.7009`.
+Add the getters on `DeliveryOrder` and Spring configuration as described in Section 8. Expected output: `Ho Chi Minh` and `106.7009`.
 
-**Bước 5 – Thử null:** trong một bản ghi kiểm thử riêng, cho `postal_code` bằng null rồi so sánh `udt.isNull("postal_code")` với giá trị Java `Address.postalCode`. Kiểm tra luồng validation của ứng dụng khi nghiệp vụ bắt buộc mã bưu chính.
+**Step 5 – Test null:** in a separate test record, set `postal_code` to null and compare `udt.isNull("postal_code")` against `Address.postalCode`. Verify application validation flow when business rules require a postal code.
 
-**Bước 6 – Thử đảo tuple:** ở một class/mapping thí nghiệm, cố tình đảo `@Element(0)` và `@Element(1)`. Nếu cả hai phần tử cùng kiểu `double`, có thể không xuất hiện lỗi serialization nhưng dữ liệu bị đảo nghĩa. Khôi phục mapping và thêm kiểm thử giá trị kỳ vọng.
+**Step 6 – Test swapped tuple elements:** in an experimental mapping class, intentionally swap `@Element(0)` and `@Element(1)`. Because both elements are `double`, serialization may succeed without error while inverting meaning. Restore the mapping and add assertions for expected values.
 
-**Bước 7 – Thử cập nhật:** thay `recipient` hoặc `pickup_coordinates` bằng **giá trị nguyên khối**, đọc lại bằng cả CQL và repository. Xác nhận các field/phần tử không được cập nhật sai hoặc mất dữ liệu do dùng object cũ.
+**Step 7 – Test updates:** replace `recipient` or `pickup_coordinates` with a **whole value**, then read back via both CQL and the repository. Confirm fields/elements are not mis-updated or lost due to stale objects.
 
-## 17. Tự kiểm tra
+## 17. Self-check
 
-**Câu 1.** `Row`, `UdtValue` và `TupleValue` khác nhau ở đâu?
-
-<details>
-<summary>Gợi ý trả lời</summary>
-
-`Row` biểu diễn **một hàng kết quả CQL** với các cột. `UdtValue` biểu diễn giá trị UDT, truy cập theo **tên field**. `TupleValue` biểu diễn một tuple, truy cập theo **chỉ số vị trí**.
-</details>
-
-**Câu 2.** Một `Row` có cột `recipient` kiểu `frozen<address_type>`. Muốn đọc `city` thì cần thao tác gì?
+**Question 1.** How do `Row`, `UdtValue`, and `TupleValue` differ?
 
 <details>
-<summary>Gợi ý trả lời</summary>
+<summary>Suggested answer</summary>
 
-Lấy `UdtValue address = row.getUdtValue("recipient")`, kiểm tra null rồi gọi `address.getString("city")`. Không đọc `row.getString("city")` nếu `city` không phải cột trực tiếp được chọn.
+`Row` represents **one CQL result row** containing columns. `UdtValue` represents a UDT value accessed by **field name**. `TupleValue` represents a tuple accessed by **positional index**.
 </details>
 
-**Câu 3.** Tuple `tuple<double,double>` lưu `(10.7768,106.7009)`. Tại sao `tuple.getDouble(1)` không phải latitude?
+**Question 2.** A `Row` has a `recipient` column of type `frozen<address_type>`. What steps are needed to read `city`?
 
 <details>
-<summary>Gợi ý trả lời</summary>
+<summary>Suggested answer</summary>
 
-Theo quy ước schema của bài, phần tử 0 là vĩ độ và phần tử 1 là kinh độ. Tuple không lưu tên field; index quyết định nghĩa.
+Fetch `UdtValue address = row.getUdtValue("recipient")`, check for null, and then call `address.getString("city")`. Do not call `row.getString("city")` unless `city` was selected directly as a top-level column.
 </details>
 
-**Câu 4.** Vì sao `UdtValue` tạo từ metadata của keyspace A có thể không dùng được để bind vào cột UDT ở keyspace B?
+**Question 3.** A `tuple<double,double>` stores `(10.7768,106.7009)`. Why is `tuple.getDouble(1)` not the latitude?
 
 <details>
-<summary>Gợi ý trả lời</summary>
+<summary>Suggested answer</summary>
 
-UDT gắn với schema và metadata của keyspace. Type có thể khác tên/field hoặc không cùng định danh dù cấu trúc trông tương tự. Phải dùng type đúng schema và keyspace đích.
+By the lesson's schema convention, element 0 is latitude and element 1 is longitude. Tuples do not store field names; the index determines meaning.
 </details>
 
-**Câu 5.** Dùng Spring Data entity có `@UserDefinedType` và `@Tuple` thì `CqlSession.execute(...)` tự trả về `DeliveryOrder` không?
+**Question 4.** Why might a `UdtValue` created from keyspace A's metadata fail when bound to a UDT column in keyspace B?
 
 <details>
-<summary>Gợi ý trả lời</summary>
+<summary>Suggested answer</summary>
 
-Không. Driver trả về `ResultSet`/`Row`. Repository và `CassandraTemplate` sử dụng mapping converter để dựng domain object; với CQL driver trực tiếp, cần mapping thủ công hoặc gọi cơ chế converter phù hợp.
+UDTs are scoped to a keyspace's schema and metadata. Types may differ in name/fields or lack the same identity even when structurally similar. You must obtain the type from the target keyspace's schema and metadata.
 </details>
 
-**Câu 6.** Sau khi bổ sung độ cao vào tuple tọa độ, chỉ sửa class Java để thêm `@Element(2)` đã đủ chưa?
+**Question 5.** If a Spring Data entity uses `@UserDefinedType` and `@Tuple`, does `CqlSession.execute(...)` automatically return `DeliveryOrder`?
 
 <details>
-<summary>Gợi ý trả lời</summary>
+<summary>Suggested answer</summary>
 
-Chưa đủ. Type CQL và dữ liệu hiện có vẫn theo cấu trúc cũ. Cần schema/migration phù hợp, dữ liệu chuyển đổi và kiểm thử tương thích.
+No. The driver returns `ResultSet`/`Row`. Repositories and `CassandraTemplate` use the mapping converter to build domain objects; with direct CQL driver calls, you need manual mapping or an explicit converter invocation.
 </details>
 
-**Câu 7.** Repository trả về đúng `Address` và `Coordinates` nhưng query tìm mọi đơn hàng của một thành phố rất chậm. Có nên viết thêm converter không?
+**Question 6.** After adding altitude to the coordinate tuple, is simply updating the Java class to add `@Element(2)` enough?
 
 <details>
-<summary>Gợi ý trả lời</summary>
+<summary>Suggested answer</summary>
 
-Không phải giải pháp gốc. Converter chỉ thay đổi cách biểu diễn dữ liệu giữa driver và Java. Vấn đề truy vấn nằm ở partition key/bảng/index và cần xem lại data model theo query.
+No. The CQL type and existing stored data still follow the old structure. You need an appropriate schema/migration plan, data conversion, and compatibility testing.
 </details>
 
-## 18. Ghi nhớ
+**Question 7.** The repository returns `Address` and `Coordinates` accurately, yet a query finding all orders for a city is very slow. Should you write another converter?
 
-- **`Row` là hàng CQL; `UdtValue` là giá trị UDT có tên field; `TupleValue` là giá trị tuple theo index.** Ba đối tượng thuộc các cấp khác nhau.
-- Ở tầng driver, kiểm tra **hàng null, cột null, trường UDT null và phần tử tuple null** tại đúng cấp; đừng coi cột không được `SELECT` là cột có giá trị null.
-- Khi ghi, tạo `UdtValue` từ **`UserDefinedType` đúng keyspace** và `TupleValue` từ **`TupleType` có các kiểu đúng thứ tự**, rồi bind vào prepared statement.
-- Spring Data Cassandra dùng metadata **`@Table`/`@Column`**, **`@UserDefinedType`/`@Field`** và **`@Tuple`/`@Element`** để ánh xạ thành object Java.
-- `frozen<UDT>` và tuple có ngữ nghĩa **ghi lại nguyên giá trị**; cần cẩn trọng với cập nhật đồng thời và thay đổi schema.
-- Conversion chỉ giải quyết **biểu diễn dữ liệu**. Partition key, consistency level, paging và kích thước payload mới quyết định đường truy vấn có đúng và hiệu quả hay không.
-- Với schema thay đổi, hãy kiểm tra **DDL, metadata, converter và round-trip** trước khi đưa mã mới vào vận hành.
+<details>
+<summary>Suggested answer</summary>
 
-### Tài liệu tham khảo
+That is not the root solution. Converters only change how data is represented between the driver and Java. Query performance lies in partition keys/tables/indexes and requires reviewing the query-driven data model.
+</details>
+
+## 18. Key takeaways
+
+- **`Row` is a CQL row; `UdtValue` is a UDT value with named fields; `TupleValue` is a tuple value indexed by position.** These three objects belong to different levels.
+- At the driver layer, check for **null rows, null columns, null UDT fields, and null tuple elements** at the exact right level; never treat a column omitted from `SELECT` as null.
+- When writing, construct `UdtValue` from the **`UserDefinedType` of the target keyspace** and `TupleValue` from a **`TupleType` with ordered element types**, then bind them into prepared statements.
+- Spring Data Cassandra uses **`@Table`/`@Column`**, **`@UserDefinedType`/`@Field`**, and **`@Tuple`/`@Element`** metadata to map into Java objects.
+- `frozen<UDT>` and tuples have **whole-value rewrite** semantics; exercise caution with concurrent updates and schema evolution.
+- Conversion only solves **data representation**. Partition keys, consistency levels, paging, and payload sizes determine whether the query path is correct and efficient.
+- On schema changes, verify **DDL, metadata, converters, and round trips** before shipping new code to production.
+
+### References
 
 - [Spring Data for Apache Cassandra – Object Mapping](https://docs.spring.io/spring-data/cassandra/reference/object-mapping.html)
 - [Spring Data for Apache Cassandra – CassandraTemplate](https://docs.spring.io/spring-data/cassandra/reference/cassandra/template.html)

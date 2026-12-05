@@ -1,25 +1,25 @@
-# DateTimeProvider và thời gian kiểm thử xác định
+# DateTimeProvider and Deterministic Test Time
 
-## 1. Tách nguồn thời gian khỏi logic auditing
+## 1. Decoupling the time source from auditing logic
 
-Trong chương **Auditing** của module **SPRING_DATA_COMMONS**, các field như `createdAt` và `lastModifiedAt` thường được hạ tầng auditing tự gán.
+In the **Auditing** chapter of the **SPRING_DATA_COMMONS** module, fields such as `createdAt` and `lastModifiedAt` are usually populated automatically by the auditing infrastructure.
 
-Nếu kiểm thử so sánh chúng với một lần gọi `Instant.now()` khác, kết quả có thể chênh lệch vì hai lần đọc đồng hồ không diễn ra cùng lúc. Dùng `Thread.sleep(...)` để tạo khoảng cách giữa hai lần lưu cũng làm kiểm thử chậm và phụ thuộc môi trường.
+If a test compares them against another call to `Instant.now()`, the values may differ because the two clock reads do not happen at the exact same instant. Using `Thread.sleep(...)` to create a gap between two saves also makes tests slow and environment-dependent.
 
-`DateTimeProvider` cho phép cung cấp nguồn thời gian mà auditing sử dụng. Khi nối nó với `java.time.Clock`, ứng dụng có thể dùng đồng hồ thực trong production và đồng hồ được kiểm soát trong kiểm thử.
+`DateTimeProvider` lets you supply the time source used by auditing. When wired to `java.time.Clock`, the application can use a real clock in production and a controllable clock in tests.
 
-Mục tiêu không chỉ là làm assertion dễ viết. Kiểm thử cần phân biệt được:
+The goal is not merely making assertions easier to write. Tests need to distinguish:
 
-- Thời gian tạo được gán khi entity mới được xử lý.
-- Thời gian sửa được cập nhật khi có một lần thay đổi tiếp theo.
-- Thời gian tạo không bị thay lại trong lần cập nhật.
-- Giá trị được lưu và đọc lại đúng trong giới hạn độ chính xác của store.
+- Creation time is assigned when a new entity is processed.
+- Modification time is updated when a subsequent change occurs.
+- Creation time is not overwritten during an update.
+- Values are persisted and read back accurately within the store's precision limits.
 
-Nguồn thời gian xác định giúp kiểm chứng các hành vi này mà không cần chờ thời gian thực trôi qua.
+A deterministic time source lets you verify these behaviors without waiting for wall-clock time to pass.
 
-## 2. DateTimeProvider cung cấp gì?
+## 2. What does DateTimeProvider provide?
 
-Interface thuộc Spring Data Commons:
+The interface belongs to Spring Data Commons:
 
 ~~~java
 import java.time.temporal.TemporalAccessor;
@@ -31,55 +31,55 @@ public interface DateTimeProvider {
 }
 ~~~
 
-Đây là chữ ký hợp đồng được trình bày để giải thích. Khi viết ứng dụng, dùng interface `org.springframework.data.auditing.DateTimeProvider` của thư viện, không tự tạo một interface cùng tên.
+This is the contract signature shown for explanation. When writing applications, use the library interface `org.springframework.data.auditing.DateTimeProvider`, not a custom interface of the same name.
 
-`getNow()` trả một giá trị thời gian nếu provider có thể cung cấp thời gian cho lần xử lý đó.
+`getNow()` returns a temporal value if the provider can supply a timestamp for that pass.
 
-| Kết quả | Ý nghĩa cần hiểu |
+| Result | Intended meaning |
 | --- | --- |
-| `Optional.of(instant)` | Có một giá trị thời gian để hạ tầng auditing sử dụng |
-| `Optional.empty()` | Không cung cấp thời gian cho lần xử lý đó |
-| `null` thay cho Optional | Vi phạm hợp đồng; không phải cách biểu diễn “không có thời gian” |
+| `Optional.of(instant)` | A timestamp value is available for auditing infrastructure to use |
+| `Optional.empty()` | No timestamp is provided for that processing pass |
+| `null` instead of `Optional` | Contract violation; not the way to express "no timestamp" |
 
-`Instant` triển khai `TemporalAccessor` nên phù hợp với hợp đồng này. Tuy nhiên, provider trả kiểu thời gian nào và field auditing nhận kiểu nào vẫn cần tương thích với cơ chế chuyển đổi của module.
+`Instant` implements `TemporalAccessor`, so it fits this contract. However, the temporal type returned by the provider and the type accepted by the auditing field must still be compatible with the module's conversion mechanism.
 
-### 2.1. Provider không tự lưu dữ liệu
+### 2.1. The provider does not persist data itself
 
-`DateTimeProvider` chỉ là nguồn thời gian. Nó không:
+`DateTimeProvider` is solely a time source. It does not:
 
-- Tự tìm các field có `@CreatedDate`.
-- Quyết định một entity mới hay đã tồn tại.
-- Tự bật auditing.
-- Tự ghi database hoặc mở transaction.
+- Locate fields annotated with `@CreatedDate`.
+- Decide whether an entity is new or existing.
+- Enable auditing automatically.
+- Write to the database or open a transaction.
 
-Các công việc đó thuộc metadata, auditing handler và điểm tích hợp lifecycle của store.
+Those tasks belong to metadata, the auditing handler, and the store's lifecycle integration points.
 
-Luồng khái quát:
+High-level flow:
 
 ~~~mermaid
 flowchart LR
-    A["Điểm lifecycle có tích hợp auditing"] --> B["Auditing handler"]
+    A["Lifecycle point with auditing integration"] --> B["Auditing handler"]
     B --> C["DateTimeProvider.getNow()"]
-    C --> D["Giá trị thời gian"]
-    D --> E["Gán field auditing phù hợp"]
-    E --> F["Pipeline persistence tiếp tục"]
+    C --> D["Timestamp value"]
+    D --> E["Assign matching audit field"]
+    E --> F["Persistence pipeline continues"]
 ~~~
 
-Có bean provider chưa đủ; hạ tầng auditing thực tế phải được cấu hình sử dụng bean đó.
+Having a provider bean alone is not enough; the actual auditing infrastructure must be configured to use that bean.
 
-### 2.2. Thời gian và người thực hiện là hai nguồn riêng
+### 2.2. Time and actor are two separate sources
 
-`DateTimeProvider` cung cấp thời gian. `AuditorAware<T>` cung cấp thông tin người thực hiện theo hợp đồng auditing đồng bộ.
+`DateTimeProvider` provides time. `AuditorAware<T>` provides actor information under the synchronous auditing contract.
 
-Trong hạ tầng reactive tương ứng, có thể có `ReactiveAuditorAware<T>` cho việc tìm auditor. Điều đó không làm `DateTimeProvider.getNow()` đổi thành phương thức trả `Mono`.
+In the corresponding reactive infrastructure, `ReactiveAuditorAware<T>` may handle resolving the auditor. That does not turn `DateTimeProvider.getNow()` into a method returning `Mono`.
 
-Nếu module reactive sử dụng provider này, phương thức lấy thời gian vẫn phải nhanh và không blocking. Không gọi mạng hoặc `block()` để lấy một timestamp trong provider.
+If a reactive module uses this provider, the time lookup method must still be fast and non-blocking. Do not perform network calls or call `block()` to obtain a timestamp inside the provider.
 
-## 3. Dùng Clock để kiểm soát thời gian
+## 3. Using Clock to control time
 
-`Clock` là abstraction của Java cho nguồn thời gian và zone. Một provider dựa trên `Clock` có thể dùng cùng logic trong production và kiểm thử.
+`Clock` is Java's abstraction for a time source and zone. A provider backed by `Clock` can use the exact same logic in production and in tests.
 
-### 3.1. Implementation rõ kiểu thời gian
+### 3.1. Type-clear implementation
 
 ~~~java
 import java.time.Clock;
@@ -105,40 +105,40 @@ public final class ClockDateTimeProvider
 }
 ~~~
 
-Mỗi lần `getNow()` được gọi, provider đọc đồng hồ được inject.
+Every time `getNow()` is called, the provider reads from the injected clock.
 
-Không nên tính `clock.instant()` một lần trong constructor rồi giữ mãi kết quả đó nếu mục tiêu là dùng đồng hồ thực trong production.
+Do not compute `clock.instant()` once in the constructor and cache that result forever if the goal is to use a live clock in production.
 
-### 3.2. Các loại Clock hữu ích
+### 3.2. Useful types of Clock
 
-| Cách tạo | Hành vi | Mục đích |
+| Construction | Behavior | Purpose |
 | --- | --- | --- |
-| `Clock.systemUTC()` | Đọc thời gian hệ thống, zone UTC | Nguồn thời gian thực cho ứng dụng |
-| `Clock.fixed(t0, ZoneOffset.UTC)` | Luôn trả cùng Instant | Kiểm thử một mốc cố định |
-| `Clock.offset(base, duration)` | Dịch thời gian của base clock | Mô phỏng một độ lệch có chủ đích |
-| Clock điều chỉnh được trong test | Test chủ động đặt mốc hiện tại | Kiểm thử tạo ở t0, sửa ở t1 |
+| `Clock.systemUTC()` | Reads system time in UTC zone | Live time source for the application |
+| `Clock.fixed(t0, ZoneOffset.UTC)` | Always returns the same `Instant` | Testing a single fixed instant |
+| `Clock.offset(base, duration)` | Shifts the base clock's time | Simulating an intentional offset |
+| Adjustable clock in tests | Test explicitly sets the current instant | Testing creation at `t0`, modification at `t1` |
 
-`Clock.offset(Clock.systemUTC(), ...)` vẫn phụ thuộc thời gian thực. Nó không tự làm kiểm thử xác định.
+`Clock.offset(Clock.systemUTC(), ...)` still depends on wall-clock time. It does not make tests deterministic on its own.
 
-Nếu cần một mốc cố định có độ lệch, dùng một base clock cố định hoặc tính trực tiếp mốc `Instant` mong muốn.
+If you need a fixed instant with an offset, use a fixed base clock or compute the target `Instant` directly.
 
-### 3.3. UTC không phải thông tin zone nghiệp vụ
+### 3.3. UTC is not a business timezone setting
 
-Khi provider dùng `clock.instant()`, kết quả là một thời điểm trên dòng thời gian.
+When the provider calls `clock.instant()`, the result is a point on the timeline.
 
-`Clock.systemUTC()` không biến timestamp thành ngày lịch của mọi người dùng. Nó cũng không quyết định zone hiển thị của giao diện.
+`Clock.systemUTC()` does not turn timestamps into calendar dates for every user. Nor does it dictate the UI's display timezone.
 
-Ví dụ, cùng một `Instant` có thể được hiển thị theo `Asia/Ho_Chi_Minh` hoặc một vùng khác mà thời điểm không đổi.
+For example, the same `Instant` can be rendered in `Asia/Ho_Chi_Minh` or another zone without changing the underlying instant.
 
-Nếu field dùng `LocalDateTime` trong khi provider trả `Instant`, việc chuyển đổi có thể cần thêm quy tắc zone. Không nên suy ra dùng đồng hồ UTC đã loại bỏ mọi chuyển đổi ngầm ở các lớp tiếp theo.
+If a field uses `LocalDateTime` while the provider returns `Instant`, conversion may require additional zone rules. Do not assume using a UTC clock eliminates all implicit conversions in downstream layers.
 
-Trong các ví dụ chính của bài, field auditing dùng `Instant` để giữ rõ ý nghĩa thời điểm.
+In this lesson's primary examples, auditing fields use `Instant` to keep instant semantics unambiguous.
 
-## 4. Nối provider vào auditing của store
+## 4. Wiring the provider into store auditing
 
-Cấu hình dưới đây minh họa phần auditing của một ứng dụng Spring Data JPA dùng Jakarta Persistence.
+The configuration below illustrates the auditing setup for a Spring Data JPA application using Jakarta Persistence.
 
-Nó giả định ứng dụng đã có JPA provider, datasource, entity/repository scanning và các phụ thuộc auditing tương ứng. Đây không phải cấu hình persistence đầy đủ.
+It assumes the application already has a JPA provider, datasource, entity/repository scanning, and corresponding auditing dependencies. This is not a complete persistence configuration.
 
 ~~~java
 import java.time.Clock;
@@ -170,15 +170,15 @@ public class JpaAuditingConfiguration {
 }
 ~~~
 
-`dateTimeProviderRef` chỉ rõ bean provider mà hạ tầng JPA auditing phải dùng. `@Qualifier` làm rõ clock được provider nhận khi ứng dụng có nhiều đồng hồ.
+`dateTimeProviderRef` explicitly designates the provider bean that JPA auditing infrastructure must use. `@Qualifier` clarifies which clock the provider receives when the application defines multiple clocks.
 
-Chỉ thêm một bean `Clock.fixed(...)` vào test mà provider không sử dụng clock đó sẽ không đóng băng thời gian auditing.
+Merely adding a `Clock.fixed(...)` bean in a test when the provider does not use that clock will not freeze auditing time.
 
-Tương tự, tạo bean `DateTimeProvider` riêng nhưng cấu hình auditing vẫn trỏ đến nguồn khác thì assertion vẫn có thể nhận thời gian thực.
+Similarly, creating a separate `DateTimeProvider` bean while auditing configuration still points to another source means assertions may continue receiving real time.
 
-### 4.1. Entity minh họa
+### 4.1. Illustrative entity
 
-Khi áp dụng, mỗi public type trong bài được đặt trong một file Java riêng.
+When applying this, place each public type from the lesson in its own Java file.
 
 ~~~java
 import java.time.Instant;
@@ -239,7 +239,7 @@ public class AuditNote {
 }
 ~~~
 
-Repository minh họa:
+Illustrative repository:
 
 ~~~java
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -249,26 +249,26 @@ public interface AuditNoteRepository
 }
 ~~~
 
-`@Column(updatable = false)` là quy tắc mapping JPA cho cột thời gian tạo. Nó không thay thế auditing và không chứng minh handler không bao giờ sửa nhầm giá trị trong bộ nhớ.
+`@Column(updatable = false)` is a JPA mapping rule for the creation-timestamp column. It does not replace auditing and does not prove the handler will never mistakenly alter the in-memory value.
 
-Vì vậy, kiểm thử nên quan sát cả entity kết quả và dữ liệu đọc lại.
+Therefore, tests should observe both the returned entity and the reloaded data.
 
-### 4.2. Các tùy chọn ảnh hưởng kỳ vọng
+### 4.2. Options affecting expectations
 
-Trong ví dụ:
+In this example:
 
-- `setDates = true` cho phép tự gán các field ngày giờ.
-- `modifyOnCreate = true` cho phép gán cả thời gian sửa khi tạo mới.
+- `setDates = true` allows date/time fields to be populated automatically.
+- `modifyOnCreate = true` allows modification time to also be populated on creation.
 
-Nếu chọn `modifyOnCreate = false`, không nên vẫn yêu cầu `lastModifiedAt` được gán như trong ví dụ tạo mới.
+If you choose `modifyOnCreate = false`, do not still assert that `lastModifiedAt` is populated as in the creation example.
 
-Nếu tắt việc gán ngày giờ, provider được cấu hình đúng cũng không có nghĩa field sẽ được cập nhật.
+If date assignment is disabled, even a properly configured provider does not mean the fields will be updated.
 
-Các tùy chọn và annotation bật auditing thuộc module. Không chuyển nguyên `@EnableJpaAuditing` sang MongoDB hoặc R2DBC.
+Auditing enablement annotations and options are module-specific. Do not carry `@EnableJpaAuditing` verbatim over to MongoDB or R2DBC.
 
-## 5. Kiểm thử đơn vị với một mốc cố định
+## 5. Unit testing with a fixed instant
 
-Kiểm thử nhỏ sau kiểm tra provider sử dụng clock được truyền vào:
+The small test below checks that the provider uses the injected clock:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -296,20 +296,20 @@ class ClockDateTimeProviderTest {
 }
 ~~~
 
-Không cần ngủ, không cần sai số vài giây và không cần thay đổi đồng hồ hệ điều hành.
+No sleeping, no multi-second tolerance, and no modifying the OS clock are needed.
 
-Kiểm thử này có phạm vi rõ: xác minh provider. Nó chưa chứng minh:
+This test has a clear scope: verifying the provider. It does not prove:
 
-- Auditing đã được bật.
-- Đúng provider được auditing handler sử dụng.
-- Entity mới được nhận diện đúng.
-- Field được lưu và đọc lại nguyên vẹn.
+- Auditing is enabled.
+- The auditing handler uses the right provider.
+- New entities are detected accurately.
+- Fields are persisted and read back intact.
 
-Những điểm đó cần kiểm chứng ở đường tích hợp phù hợp.
+Those points must be verified along the appropriate integration path.
 
-## 6. Điều chỉnh thời gian trong test mà không chờ thời gian thực
+## 6. Adjusting time in tests without waiting for wall-clock time
 
-`Clock.fixed(...)` phù hợp cho một mốc cố định. Để kiểm thử tạo ở `t0` rồi sửa ở `t1` trong cùng context, có thể dùng một clock điều chỉnh được dành cho test.
+`Clock.fixed(...)` works well for a single fixed instant. To test creation at `t0` followed by modification at `t1` within the same context, you can use an adjustable test clock.
 
 ~~~java
 import java.time.Clock;
@@ -359,19 +359,19 @@ public final class AdjustableClock extends Clock {
 }
 ~~~
 
-Các clock được tạo bởi `withZone(...)` trong implementation này cùng nhìn một nguồn Instant có thể điều chỉnh. Đổi zone không tự dịch thời điểm.
+Clocks produced by `withZone(...)` in this implementation share the same adjustable `Instant` source. Changing the zone does not shift the instant itself.
 
-Đây là công cụ kiểm thử. Production không cần một API để test tùy ý đặt lại “hiện tại”.
+This is a test utility. Production does not need an API allowing tests to arbitrarily reset "now."
 
-`AtomicReference` giúp việc đọc và đặt mốc nhất quán ở mức biến tham chiếu. Nó không giải quyết việc hai test đồng thời cùng thay đổi một clock dùng chung.
+`AtomicReference` keeps reading and setting the instant consistent at the reference level. It does not solve two concurrent tests mutating a shared clock at the same time.
 
-Cần giữ instance theo phạm vi test phù hợp và đặt lại mốc ở đầu mỗi test. Không dùng một biến static mutable làm nguồn thời gian cho toàn bộ bộ kiểm thử.
+Scope the instance appropriately per test and reset the instant at the start of each test. Do not use a mutable static variable as the time source for an entire test suite.
 
-## 7. Cấu hình test dùng cùng implementation provider
+## 7. Test configuration using the same provider implementation
 
-Ví dụ tích hợp dưới đây dùng Spring Boot 3 test slice và JUnit 5. Nếu dự án dùng bộ test hoặc package annotation khác, điều chỉnh phần hạ tầng test tương ứng.
+The integration example below uses a Spring Boot 3 test slice and JUnit 5. If your project uses a different test suite or annotation package, adjust the test infrastructure accordingly.
 
-Cấu hình test vẫn tạo `ClockDateTimeProvider` như production, chỉ thay nguồn `Clock`:
+The test configuration still creates `ClockDateTimeProvider` just like production, swapping only the `Clock` source:
 
 ~~~java
 import java.time.Instant;
@@ -405,23 +405,23 @@ public class JpaAuditingTestConfiguration {
 }
 ~~~
 
-Cấu hình này dành cho context kiểm thử chỉ nạp cấu hình auditing tương ứng này.
+This configuration is intended for a test context that loads only this corresponding auditing configuration.
 
-Không import đồng thời nguyên cấu hình production có cùng bean name và cùng annotation bật auditing. Cần chọn rõ cấu hình nào được nạp, thay vì dựa vào thứ tự ghi đè bean.
+Do not simultaneously import the full production configuration with the same bean names and the same auditing enablement annotation. Choose explicitly which configuration is loaded rather than relying on bean overriding order.
 
-Nếu test của dự án đã bật auditing qua một cấu hình khác, có thể giữ cấu hình đó và thay nguồn thời gian theo cơ chế test của dự án. Mục tiêu vẫn là kiểm chứng đường đi:
+If your project's tests already enable auditing via another configuration, you can keep that configuration and swap the time source using your project's test mechanism. The goal remains verifying the path:
 
 ~~~text
-auditing handler → provider đã chọn → clock kiểm thử
+auditing handler → selected provider → test clock
 ~~~
 
-Chỉ đánh dấu một clock khác bằng `@Primary` chưa chắc thay được clock đã được chọn bằng `@Qualifier("auditingClock")`.
+Marking another clock with `@Primary` does not necessarily replace a clock selected via `@Qualifier("auditingClock")`.
 
-Tên bean, qualifier và `dateTimeProviderRef` phải nhất quán.
+Bean names, qualifiers, and `dateTimeProviderRef` must be consistent.
 
-## 8. Kiểm thử tạo và cập nhật với hai mốc cụ thể
+## 8. Testing creation and updates with two concrete instants
 
-Kiểm thử sau giả định `AuditNote` và repository đã được test slice phát hiện, provider JPA hỗ trợ mapping `Instant` và database giữ được phần mili giây trong ví dụ.
+The following test assumes `AuditNote` and its repository are discovered by the test slice, the JPA provider supports `Instant` mapping, and the database retains the millisecond fraction in the example.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -494,107 +494,107 @@ class AuditNoteAuditingTest {
 }
 ~~~
 
-Kết quả cần chứng minh:
+Expected results to prove:
 
-| Giai đoạn | createdAt | lastModifiedAt |
+| Phase | `createdAt` | `lastModifiedAt` |
 | --- | --- | --- |
-| Tạo mới ở t0 | t0 | t0 theo cấu hình modifyOnCreate |
-| Đọc lại sau tạo | t0 | t0 |
-| Sửa ở t1 | Giữ t0 | t1 |
-| Đọc lại sau sửa | Giữ t0 | t1 |
+| Created at `t0` | `t0` | `t0` per `modifyOnCreate` configuration |
+| Read back after creation | `t0` | `t0` |
+| Modified at `t1` | Keeps `t0` | `t1` |
+| Read back after modification | Keeps `t0` | `t1` |
 
-Hai mốc cách nhau hai phút về mặt giá trị, nhưng test không phải chờ hai phút.
+The two instants are two minutes apart in value, yet the test does not have to wait two minutes.
 
-### 8.1. Vì sao cần thay đổi một field nghiệp vụ?
+### 8.1. Why must a business field change?
 
-Trong JPA, lifecycle update liên quan đến việc persistence context phát hiện thay đổi và thực hiện flush.
+In JPA, update lifecycle callbacks are tied to the persistence context detecting changes and flushing.
 
-Nếu chỉ gọi save một entity không thay đổi, không nên mặc định provider sẽ tạo một lần update và gọi auditing như mong muốn.
+If you merely call `save` on an unchanged entity, do not assume the provider will emit an update and invoke auditing as desired.
 
-`stored.rename("Revised title")` tạo một thay đổi rõ ràng. Điều này giúp test kiểm chứng lần cập nhật thực sự, thay vì phụ thuộc một câu lệnh update không được bảo đảm xuất hiện.
+`stored.rename("Revised title")` creates an explicit change. This lets the test verify an actual update rather than depending on an update statement that is not guaranteed to be issued.
 
-### 8.2. Vì sao dùng flush và clear?
+### 8.2. Why use flush and clear?
 
-`save` không phải lúc nào cũng đồng nghĩa mọi bước SQL đã diễn ra ngay tại dòng gọi.
+`save` does not always mean every SQL statement has executed right at that call line.
 
-`saveAndFlush` buộc thực hiện flush ở ranh giới test mong muốn. `entityManager.clear()` loại entity đang được quản lý khỏi persistence context để lần tìm tiếp theo không chỉ trả lại cùng object trong bộ nhớ.
+`saveAndFlush` forces a flush at the desired test boundary. `entityManager.clear()` detaches managed entities from the persistence context so the subsequent find does not simply return the same in-memory object.
 
-Nhờ đó, test phân biệt được:
+As a result, the test distinguishes:
 
-- Auditing đã cập nhật entity.
-- Dữ liệu đọc lại phản ánh cách persistence lưu và chuyển đổi giá trị.
+- Auditing updated the entity.
+- Reloaded data reflects how persistence stored and converted the values.
 
-Flush không đồng nghĩa commit. Test slice có thể vẫn chạy trong transaction sẽ rollback ở cuối test. Ví dụ này không kiểm chứng thời gian commit hoặc một listener after-commit.
+Flushing does not mean committing. A test slice may still run inside a transaction that rolls back at the end of the test. This example does not verify commit time or an after-commit listener.
 
-### 8.3. Đặt mốc trước điểm auditing thực sự chạy
+### 8.3. Set the instant before auditing actually runs
 
-Mốc thời gian cần được đặt trước save/flush hoặc subscription tương ứng, tùy đường persistence.
+The instant must be set before the corresponding save/flush or subscription, depending on the persistence path.
 
-Nếu tạo một publisher reactive ở `t0` nhưng subscribe sau khi đã đặt clock sang `t1`, không thể mặc định auditing phải nhận `t0`. Nó có thể đọc provider khi pipeline thực sự xử lý entity.
+If you build a reactive publisher at `t0` but subscribe after advancing the clock to `t1`, do not assume auditing must receive `t0`. It may read the provider when the pipeline actually processes the entity.
 
-Tương tự, đặt clock sang `t1` trước khi lần flush đầu tiên xảy ra có thể khiến test không còn mô tả việc “tạo ở t0” như dự định.
+Similarly, advancing the clock to `t1` before the first flush occurs can keep the test from representing "created at `t0`" as intended.
 
-Kiểm thử phải kiểm soát cả nguồn thời gian và ranh giới thực thi.
+Tests must control both the time source and execution boundaries.
 
-## 9. Những assertion dễ tạo ra kết quả sai
+## 9. Assertions prone to false results
 
-### 9.1. So sánh với một lần Instant.now khác
+### 9.1. Comparing against another Instant.now call
 
-Mẫu dễ chập chờn:
+Flaky pattern:
 
 ~~~java
 repository.save(entity);
 assertEquals(Instant.now(), entity.getCreatedAt());
 ~~~
 
-Lần gọi auditing và lần gọi assertion có thể nhận hai Instant khác nhau.
+The auditing call and the assertion call can observe two different `Instant` values.
 
-Một assertion “chênh không quá vài giây” có thể hữu ích trong một kiểm tra smoke về thời gian thực, nhưng không chứng minh auditing sử dụng đúng provider kiểm thử.
+A "within a few seconds" assertion can be useful in a real-time smoke test, but it does not prove auditing used the intended test provider.
 
-Với kiểm thử hành vi cần xác định, nên cung cấp mốc cụ thể và so đúng theo hợp đồng độ chính xác.
+For behavior tests requiring determinism, supply concrete instants and compare according to the precision contract.
 
-### 9.2. Dùng cùng mốc cho cả tạo và sửa
+### 9.2. Using the same instant for both creation and modification
 
-Nếu clock luôn cố định ở `t0`, test có thể thấy `lastModifiedAt == t0` sau cập nhật dù field chưa được cập nhật lần nào.
+If the clock remains fixed at `t0`, a test can observe `lastModifiedAt == t0` after an update even if the field was never updated at all.
 
-Dùng `t1` khác `t0` giúp phát hiện đường cập nhật không chạy.
+Using a `t1` distinct from `t0` catches an update path that never executed.
 
-### 9.3. Kiểm tra đúng số lần gọi provider
+### 9.3. Asserting the exact provider call count
 
-Một test gắn chặt vào “getNow phải được gọi đúng một lần” thường kiểm tra chi tiết điều phối hơn là yêu cầu dữ liệu.
+A test tightly coupled to "`getNow` must be called exactly once" usually tests orchestration details rather than data requirements.
 
-Số lần gọi có thể thay đổi theo số entity, điểm lifecycle, lần flush và đường thực thi.
+Call counts can vary with entity count, lifecycle hooks, flushes, and execution paths.
 
-Nếu hợp đồng quan trọng là giá trị ngày giờ, hãy xác minh field và dữ liệu đọc lại. Chỉ kiểm tra số lần gọi khi đó thực sự là một yêu cầu thiết kế riêng.
+When the important contract is the date/time values, assert the fields and reloaded data. Only assert call counts when that is genuinely an explicit design requirement.
 
-### 9.4. Mock liên tiếp theo thứ tự gọi
+### 9.4. Sequential mocks by call order
 
-Mẫu mock “lần đầu trả t0, lần thứ hai trả t1” có thể bị sai nếu framework gọi provider thêm một lần.
+A mock pattern like "first call returns `t0`, second call returns `t1`" can break if the framework calls the provider an extra time.
 
-Clock điều chỉnh theo từng giai đoạn test thường thể hiện ý định tốt hơn: mọi lần đọc trong giai đoạn tạo đều thấy `t0`, mọi lần đọc trong giai đoạn sửa đều thấy `t1`.
+An adjustable clock per test phase usually expresses intent better: every read during the creation phase sees `t0`, and every read during the modification phase sees `t1`.
 
-## 10. Optional.empty không phải một timestamp mặc định
+## 10. Optional.empty is not a default timestamp
 
-Provider có thể trả `Optional.empty()`. Điều đó có nghĩa nó không cung cấp một giá trị thời gian cho lần xử lý auditing đó.
+A provider can return `Optional.empty()`. That means it does not supply a timestamp value for that auditing pass.
 
-Không hiểu kết quả này là:
+Do not interpret this result as:
 
-- Tự dùng epoch.
-- Tự dùng thời gian database.
-- Tự xóa các field ngày giờ.
-- Tắt mọi phần auditing, gồm cả thông tin người thực hiện.
+- Defaulting to epoch.
+- Defaulting to database time.
+- Clearing date/time fields.
+- Disabling all of auditing, including actor information.
 
-Nếu một field đã có giá trị, không có thời gian mới không đồng nghĩa field phải bị đặt thành null. Hành vi gán cụ thể vẫn theo handler và đường tích hợp.
+If a field already has a value, having no new timestamp does not mean the field must be set to `null`. Exact assignment behavior still follows the handler and integration path.
 
-Nếu field bắt buộc ở schema nhưng entity mới không nhận được ngày giờ, lần ghi có thể thất bại do ràng buộc dữ liệu.
+If a column is required in the schema and a new entity receives no timestamp, the write may fail due to data constraints.
 
-Với nguồn `Clock` thông thường, provider trong bài luôn trả một Instant. Chỉ dùng kết quả rỗng khi đó là một lựa chọn có ý nghĩa và đã được kiểm chứng, không dùng nó để che lỗi cấu hình clock.
+With a standard `Clock` source, the provider in this lesson always returns an `Instant`. Only return an empty result when that is a meaningful, verified choice—never use it to mask a clock configuration error.
 
-## 11. Độ chính xác lưu trữ phải nằm trong kỳ vọng test
+## 11. Storage precision belongs in test expectations
 
-`Instant` có thể mang nano giây. Store, driver hoặc converter không nhất thiết giữ toàn bộ phần lẻ.
+`Instant` can carry nanoseconds. A store, driver, or converter does not necessarily retain the full fractional part.
 
-Ví dụ qua cầu nối `java.util.Date`:
+For example, bridging through `java.util.Date`:
 
 ~~~java
 import java.time.Instant;
@@ -606,206 +606,206 @@ Instant source =
 Instant restored = Date.from(source).toInstant();
 ~~~
 
-Ở phép chuyển đổi này, `restored` là:
+Through this conversion, `restored` is:
 
 ~~~text
 2025-04-03T09:15:30.123Z
 ~~~
 
-Đây là mất độ chính xác nhỏ hơn mili giây, không phải đồng hồ kiểm thử chạy sai.
+This is sub-millisecond precision loss, not a malfunctioning test clock.
 
-Đối với cột SQL, database document hoặc một kiểu lưu trữ khác, cần biết giới hạn và quy tắc cắt hay làm tròn thực tế.
+For SQL columns, document databases, or other storage types, understand the actual limits and truncation or rounding rules.
 
-Có ba cách xử lý hợp lý tùy mục tiêu:
+There are three reasonable ways to handle this depending on your goal:
 
-1. Chọn mốc test nằm đúng trên độ chính xác được bảo toàn, như phần mili giây trong ví dụ.
-2. Chuẩn hóa kỳ vọng theo hợp đồng chuyển đổi đã xác định.
-3. Dùng độ chính xác cao hơn nếu nghiệp vụ thực sự yêu cầu và toàn bộ đường persistence hỗ trợ.
+1. Choose test instants aligned to the preserved precision, such as milliseconds in the example.
+2. Normalize expectations according to the defined conversion contract.
+3. Use higher precision if the business genuinely requires it and the entire persistence path supports it.
 
-Không tự thêm sai số vài giây chỉ để mọi assertion đều qua. Sai số rộng có thể che việc dùng nhầm nguồn thời gian hoặc sai zone.
+Do not add multi-second tolerances just to make every assertion pass. Wide tolerances can hide using the wrong time source or wrong timezone.
 
-Nếu hợp đồng là cắt phần nhỏ hơn mili giây, có thể dùng `truncatedTo(ChronoUnit.MILLIS)` cho kỳ vọng. Không áp dụng máy móc cách này cho một store làm tròn hoặc có quy tắc khác.
+If the contract truncates sub-millisecond parts, you can use `truncatedTo(ChronoUnit.MILLIS)` in expectations. Do not apply that mechanically to a store that rounds or follows a different rule.
 
-Cũng cần phân biệt entity trong bộ nhớ trước khi đọc lại với dữ liệu thực sự được lưu. Entity có thể còn giữ phần nano giây mà database đã giảm độ chính xác.
+Also distinguish the in-memory entity before reload from data actually persisted. The entity may still retain nanoseconds that the database reduced in precision.
 
-## 12. Những nguồn thời gian DateTimeProvider không kiểm soát
+## 12. Time sources DateTimeProvider does not control
 
-Một clock kiểm thử chỉ kiểm soát những lời gọi đi qua nó.
+A test clock controls only calls that go through it.
 
-| Nguồn | Provider trong bài có kiểm soát không? |
+| Source | Controlled by this lesson's provider? |
 | --- | --- |
-| `clock.instant()` trong ClockDateTimeProvider | Có |
-| Lời gọi `Instant.now()` trực tiếp ở một service khác | Không |
-| Default `CURRENT_TIMESTAMP` của database | Không |
-| Trigger database tự cập nhật timestamp | Không |
-| Thời điểm transaction commit | Không |
-| Thời điểm hệ thống bên ngoài nhận thông báo | Không |
-| Đồng hồ dùng để đo timeout hoặc scheduler khác | Không, nếu chưa được nối riêng |
-| Thông tin người dùng từ AuditorAware | Không; đó là nguồn dữ liệu khác |
+| `clock.instant()` in `ClockDateTimeProvider` | Yes |
+| Direct `Instant.now()` calls in another service | No |
+| Database `CURRENT_TIMESTAMP` default | No |
+| Database triggers auto-updating timestamps | No |
+| Transaction commit instant | No |
+| Time an external system receives a notification | No |
+| Clocks used for timeouts or other schedulers | No, unless wired separately |
+| Actor information from `AuditorAware` | No; that is a separate data source |
 
-Nếu database và application cùng gán một field, cần xác định bên nào sở hữu giá trị.
+If both the database and the application assign the same field, clarify which side owns the value.
 
-Một field được auditing gán bằng `t0` nhưng trigger ghi đè bằng thời gian database sẽ không được kiểm thử đầy đủ chỉ bằng assertion trên entity trước khi đọc lại.
+A field populated with `t0` by auditing but overwritten with database time by a trigger will not be adequately tested by asserting on the entity before reloading.
 
-Nếu chủ động dùng timestamp do database sinh, hãy kiểm thử cơ chế đó theo hợp đồng của database. Không yêu cầu DateTimeProvider điều khiển một nguồn thời gian ngoài phạm vi của nó.
+If you intentionally rely on database-generated timestamps, test that mechanism under the database's contract. Do not expect `DateTimeProvider` to govern a time source outside its scope.
 
-### 12.1. Thời gian auditing không tự là thời gian nghiệp vụ
+### 12.1. Auditing time is not automatically business time
 
-`createdAt` do auditing gán thường nói về thời điểm entity đi qua điểm auditing của ứng dụng.
+`createdAt` populated by auditing typically describes when the entity passed through the application's auditing point.
 
-Một dữ liệu nhập từ hệ thống khác có thể có:
+Data ingested from another system might have:
 
 ~~~text
-occurredAt: thời điểm sự kiện gốc xảy ra
-createdAt: thời điểm bản ghi được ứng dụng tạo
+occurredAt: when the original event occurred
+createdAt: when the record was created by the application
 ~~~
 
-Hai field có thể khác nhau một cách hợp lệ.
+The two fields can legitimately differ.
 
-Không ép một DateTimeProvider toàn cục trả thời gian sự kiện của từng bản ghi nếu đó là dữ liệu nghiệp vụ cần được giữ riêng.
+Do not force a global `DateTimeProvider` to return per-record event timestamps if that is business data that should be stored separately.
 
-Tương tự, timestamp auditing không phải số thứ tự đơn điệu. Đồng hồ thực có thể được điều chỉnh, nhiều entity có thể cùng timestamp và một transaction có thể hoàn tất theo thứ tự khác với lúc lấy thời gian.
+Similarly, auditing timestamps are not monotonic sequence numbers. Real clocks can be adjusted, multiple entities can share the same timestamp, and transactions can complete in a different order than when timestamps were captured.
 
-## 13. Entity mới, lifecycle và phạm vi store
+## 13. New entities, lifecycle, and store scope
 
-Nguồn thời gian đúng vẫn chưa đủ nếu hạ tầng xử lý entity như một trạng thái khác với kỳ vọng.
+A right time source is still insufficient if the infrastructure treats the entity in a different state than expected.
 
-### 13.1. Nhận diện entity mới
+### 13.1. New-entity detection
 
-Việc gán created date phụ thuộc đường auditing dành cho tạo mới hoặc cập nhật.
+Populating `createdDate` depends on auditing taking the creation or modification path.
 
-Nhận diện mới có thể liên quan ID, version, `Persistable` hoặc cơ chế của store. Không áp dụng quy tắc “ID khác null luôn là bản ghi cũ” cho mọi mô hình.
+New-entity detection may involve IDs, versions, `Persistable`, or store mechanisms. Do not apply a "non-null ID always means existing record" rule across every model.
 
-Nếu test đã gán ID cho entity nhưng store vẫn cần một chiến lược is-new riêng, phải cấu hình rõ. DateTimeProvider không sửa được lỗi phân loại đó.
+If a test pre-assigns an entity ID while the store still needs a custom is-new strategy, configure it explicitly. `DateTimeProvider` cannot fix that classification mismatch.
 
-### 13.2. API ghi trực tiếp có thể bỏ qua auditing
+### 13.2. Direct write APIs may bypass auditing
 
-Một update SQL, JPQL bulk update hoặc đường driver trực tiếp có thể không đi qua entity listener/callback giống `save(entity)`.
+A SQL update, JPQL bulk update, or direct driver call may not traverse entity listeners/callbacks like `save(entity)`.
 
-Clock cố định không làm callback xuất hiện ở một đường thao tác vốn không tích hợp auditing.
+A fixed clock will not make callbacks appear on an execution path that does not integrate auditing.
 
-Nếu ứng dụng có các đường cập nhật này, cần quyết định cách gán audit field cho từng đường, hoặc dùng một cơ chế dữ liệu khác phù hợp.
+If the application uses such update paths, decide how audit fields are assigned for each path, or use another suitable data mechanism.
 
-### 13.3. Cấu hình theo module
+### 13.3. Module-specific configuration
 
-| Module | Điểm cần kiểm tra |
+| Module | What to verify |
 | --- | --- |
-| Spring Data Commons | Hợp đồng DateTimeProvider và auditing infrastructure dùng chung |
-| Spring Data JPA | Bật JPA auditing, đăng ký entity listener và quan sát thời điểm flush |
-| Spring Data MongoDB | Bật auditing của module, kiểm tra callback mapping và kiểu thời gian lưu |
-| Spring Data JDBC | Kiểm tra auditing theo aggregate và đường ghi của module |
-| Spring Data R2DBC | Kiểm tra auditing reactive và thời điểm pipeline thực sự chạy |
-| Module khác | Đối chiếu cơ chế bật auditing, kiểu field và đường lifecycle được hỗ trợ |
+| Spring Data Commons | `DateTimeProvider` contract and shared auditing infrastructure |
+| Spring Data JPA | Enable JPA auditing, register entity listener, and watch flush timing |
+| Spring Data MongoDB | Enable module auditing, check mapping callbacks and stored temporal type |
+| Spring Data JDBC | Verify aggregate auditing and module write paths |
+| Spring Data R2DBC | Verify reactive auditing and when the pipeline actually executes |
+| Other modules | Check auditing enablement mechanism, field types, and supported lifecycle paths |
 
-Không sao chép một test JPA dùng `EntityManager.clear()` sang MongoDB hay R2DBC. Mỗi store cần cách kiểm chứng đọc lại và ranh giới thực thi tương ứng.
+Do not copy a JPA test using `EntityManager.clear()` directly into MongoDB or R2DBC. Each store needs its own reload verification and execution boundaries.
 
-Điểm có thể dùng chung là provider dựa trên `Clock` và ý tưởng tạo ở `t0`, sửa ở `t1`.
+What is portable is the `Clock`-based provider and the pattern of creating at `t0` and modifying at `t1`.
 
-## 14. Tính độc lập của kiểm thử
+## 14. Test isolation
 
-Một clock có thể điều chỉnh là trạng thái mutable có chủ đích. Cần giới hạn nó để test không ảnh hưởng lẫn nhau.
+An adjustable clock is intentionally mutable state. Scope it so tests do not interfere with one another.
 
-Các nguyên tắc hữu ích:
+Helpful practices:
 
-- Đặt lại mốc ở đầu mỗi test.
-- Không cho hai test song song điều khiển cùng một clock nếu chưa tách phạm vi.
-- Không thay múi giờ mặc định hoặc đồng hồ hệ điều hành để kiểm thử provider.
-- Không để fixture vô tình gọi save trước khi test đặt mốc mong muốn.
-- Hoàn tất lần persistence thứ nhất ở ranh giới cần thiết trước khi đổi sang mốc thứ hai.
+- Reset the instant at the start of every test.
+- Do not let two parallel tests drive the same clock without isolating scope.
+- Do not change the JVM default timezone or OS clock to test a provider.
+- Do not let fixtures accidentally call `save` before the test sets the intended instant.
+- Complete the first persistence step at the required boundary before switching to the second instant.
 
-Nếu context Spring được tái sử dụng giữa các test, bean clock cũng có thể được tái sử dụng. Rollback dữ liệu không tự khôi phục trạng thái của clock.
+If the Spring context is reused across tests, the clock bean may also be reused. Rolling back database changes does not automatically restore the clock's state.
 
-Vì vậy, reset dữ liệu và reset nguồn thời gian là hai việc riêng.
+Therefore, resetting data and resetting the time source are two separate steps.
 
-Với publisher chạy bất đồng bộ, không đặt clock sang mốc mới khi công việc của giai đoạn cũ vẫn còn chạy mà test lại kỳ vọng nó dùng mốc cũ.
+With asynchronously executing publishers, do not advance the clock to a new instant while work from the earlier phase is still running and expected to observe the old instant.
 
-## 15. Liên hệ với repository và truy vấn
+## 15. Relationship to repositories and queries
 
-Auditing tự gán timestamp ảnh hưởng dữ liệu được query, không chỉ các assertion sau save.
+Auditing-assigned timestamps affect queried data, not just post-save assertions.
 
-### 15.1. Sắp xếp và phân trang
+### 15.1. Sorting and pagination
 
-Một test cố định clock có thể tạo nhiều bản ghi cùng `createdAt`. Đây là tình huống hợp lệ giúp phát hiện việc phân trang phụ thuộc một khóa sort không duy nhất.
+A test with a fixed clock may create multiple records sharing the same `createdAt`. That is a valid scenario that exposes pagination depending on a non-unique sort key.
 
-Nếu cần thứ tự ổn định, thiết kế thêm khóa phân biệt phù hợp, chẳng hạn ID theo khả năng sắp xếp của store.
+If deterministic ordering is required, design an appropriate tie-breaker key, such as the ID according to the store's sorting capabilities.
 
-Không dịch clock một lượng nhỏ cho từng bản ghi chỉ để che việc ứng dụng chưa có hợp đồng thứ tự ổn định.
+Do not nudge the clock slightly for each record just to hide the fact that the application lacks a stable ordering contract.
 
-### 15.2. Derived query theo khoảng thời gian
+### 15.2. Derived queries over time ranges
 
-Với query dạng “được tạo từ t0 đến trước t1”, hãy đặt mốc dữ liệu kiểm thử rõ ràng và kiểm tra các giá trị đúng ở biên.
+For queries like "created from `t0` to before `t1`," set clear test instants and verify boundary values precisely.
 
-Provider kiểm soát thời điểm được gán cho dữ liệu. Nó không tự sửa toán tử biên trong tên derived query hoặc câu truy vấn.
+The provider controls the timestamp assigned to data. It does not automatically fix boundary operators in derived query method names or query statements.
 
-Nếu query dựa trên ngày của người dùng, vẫn cần chuyển ngày đó thành khoảng thời gian theo zone nghiệp vụ trước khi so với `Instant`.
+If a query is based on a user's calendar date, still convert that date into a time range in the business timezone before comparing against `Instant`.
 
-### 15.3. Query by Example và projection
+### 15.3. Query by Example and projections
 
-Một probe tái sử dụng từ entity đã lưu có thể chứa các field auditing không null. Nếu không có chủ đích đối sánh chúng, cần cấu hình matcher hoặc xây probe phù hợp.
+A probe reused from a saved entity may contain non-null auditing fields. If you do not intend to match on them, configure the matcher or construct the probe appropriately.
 
-Một projection hiển thị ngày giờ theo zone người dùng cũng không làm thay đổi `Instant` lưu trong field auditing.
+A projection formatting dates in the user's timezone also does not alter the `Instant` stored in the auditing field.
 
-Không nên thay provider theo múi giờ hiển thị chỉ để DTO trông đúng. Giữ nguồn thời điểm và chuyển đổi trình bày thành các trách nhiệm riêng.
+Do not swap the provider for a display timezone just to make a DTO look right. Keep the instant source and presentation formatting as separate responsibilities.
 
-## 16. Chẩn đoán các lỗi thường gặp
+## 16. Diagnosing common failures
 
-| Biểu hiện | Khả năng cần xem xét | Hướng xử lý |
+| Symptom | Possibilities to check | How to address |
 | --- | --- | --- |
-| Vẫn nhận thời gian thực dù test có Clock.fixed | Auditing không dùng provider hoặc clock đó | Kiểm tra dateTimeProviderRef, bean name và qualifier |
-| Field ngày giờ luôn null | Chưa bật auditing, thiếu listener/callback, tắt setDates hoặc provider rỗng | Kiểm tra cả đường tích hợp, không chỉ provider |
-| lastModifiedAt null khi tạo | modifyOnCreate tắt hoặc đường tạo chưa đúng | Đối chiếu cấu hình và hợp đồng test |
-| lastModifiedAt không đổi khi sửa | Entity chưa dirty, chưa flush hoặc update bỏ qua auditing | Tạo thay đổi thật và kiểm tra điểm thực thi |
-| createdAt bị coi như mới trong lần cập nhật | Nhận diện entity mới không đúng | Kiểm tra ID, version và chiến lược is-new |
-| Đúng trong entity nhưng sai sau đọc lại | Độ chính xác, converter hoặc database ghi đè | Kiểm tra giá trị lưu thực tế và nguồn sở hữu field |
-| Test chạy riêng đúng, chạy chung sai | Clock mutable hoặc fixture dùng chung chưa reset | Cô lập trạng thái và kiểm soát thực thi song song |
-| Reactive nhận t1 dù publisher được tạo ở t0 | Auditing đọc clock khi publisher thực thi | Đặt mốc theo ranh giới subscription cần kiểm chứng |
-| Thêm Primary không thay clock | Provider đang chọn bean bằng qualifier cụ thể | Thay đúng dependency mà provider dùng |
-| Trigger timestamp không theo mốc test | Nguồn thời gian nằm trong database | Kiểm thử cơ chế database riêng |
+| Still getting real time despite `Clock.fixed` in test | Auditing is not using that provider or clock | Check `dateTimeProviderRef`, bean names, and qualifiers |
+| Date/time fields are always `null` | Auditing not enabled, missing listener/callback, `setDates` disabled, or empty provider | Inspect the full integration path, not just the provider |
+| `lastModifiedAt` is `null` on creation | `modifyOnCreate` disabled or wrong creation path | Reconcile configuration and test contract |
+| `lastModifiedAt` does not change on edit | Entity not dirty, not flushed, or update bypassed auditing | Introduce a real change and inspect execution checkpoint |
+| `createdAt` treated as new during an update | Incorrect new-entity detection | Check ID, version, and is-new strategy |
+| Right on entity, wrong after reload | Precision, converter, or database overwrite | Check actual persisted value and field ownership |
+| Test passes alone, fails in suite | Mutable clock or shared fixture not reset | Isolate state and control parallel execution |
+| Reactive gets `t1` even though publisher was built at `t0` | Auditing reads the clock when the publisher executes | Set the instant around the subscription boundary being tested |
+| Adding `@Primary` does not swap the clock | Provider selects bean by explicit qualifier | Replace the exact dependency used by the provider |
+| Trigger timestamp ignores test instant | Time source lives inside the database | Test the database mechanism separately |
 
-Đừng khắc phục lỗi bằng cách thêm sleep hoặc mở rộng sai số trước khi xác định nguồn thời gian thực sự đang được sử dụng.
+Do not fix failures by adding sleeps or widening tolerances before identifying which time source is actually being used.
 
-Một chuỗi kiểm tra rõ ràng là:
+A clear checklist sequence is:
 
 ~~~text
-Auditing có chạy không?
-Đúng provider có được chọn không?
-Provider có đọc đúng clock không?
-Mốc được đặt trước điểm thực thi chưa?
-Dữ liệu lưu có bảo toàn độ chính xác đã cam kết không?
+Does auditing run?
+Is the right provider selected?
+Does the provider read the right clock?
+Was the instant set before the execution point?
+Does saved data preserve the expected precision?
 ~~~
 
-Các ví dụ và mã kiểm thử trong bài là tài liệu minh họa. Chúng không phải báo cáo đã chạy test hoặc xác nhận một cấu hình store cụ thể.
+The examples and test code in this lesson are illustrative documentation. They are not reports of executed tests or endorsements of a specific store configuration.
 
-## 17. Tự kiểm tra kiến thức
+## 17. Self-check questions
 
-**DateTimeProvider có tự bật auditing không?**
+**Does `DateTimeProvider` enable auditing automatically?**
 
-Không. Nó chỉ cung cấp thời gian. Module phải bật auditing và sử dụng provider đó trong đường lifecycle phù hợp.
+No. It only supplies timestamps. The module must enable auditing and use that provider along the appropriate lifecycle path.
 
-**Vì sao chỉ thêm Clock.fixed vào context có thể chưa đủ?**
+**Why might adding `Clock.fixed` to the context not be enough?**
 
-Vì provider có thể chưa nhận clock đó hoặc auditing handler đang dùng provider khác.
+Because the provider may not receive that clock, or the auditing handler may be using a different provider.
 
-**Tại sao cần hai mốc t0 và t1?**
+**Why are two instants `t0` and `t1` needed?**
 
-Để phân biệt việc tạo thời gian ban đầu với cập nhật thời gian sửa. Một mốc cố định duy nhất có thể che lỗi không cập nhật.
+To distinguish initial creation time from modification-time updates. A single fixed instant can mask a failure to update.
 
-**Optional.empty có nghĩa là dùng thời gian database không?**
+**Does `Optional.empty` mean fall back to database time?**
 
-Không. Nó chỉ biểu thị provider không cung cấp thời gian cho lần xử lý đó.
+No. It simply indicates the provider supplied no timestamp for that pass.
 
-**Clock cố định có kiểm soát CURRENT_TIMESTAMP hoặc trigger không?**
+**Does a fixed clock control `CURRENT_TIMESTAMP` or triggers?**
 
-Không. Chúng là nguồn thời gian riêng của database.
+No. Those are separate database-side time sources.
 
-**Flush và clear có chứng minh transaction đã commit không?**
+**Do flush and clear prove a transaction committed?**
 
-Không. Chúng giúp kiểm chứng đường lưu và đọc lại trong phạm vi transaction, không thay thế kiểm chứng commit.
+No. They verify the save and reload path within the transaction scope, without replacing commit verification.
 
-**Nguồn thời gian xác định có bảo đảm thứ tự duy nhất của bản ghi không?**
+**Does a deterministic time source guarantee unique record ordering?**
 
-Không. Nhiều bản ghi có thể cùng timestamp. Query và phân trang vẫn cần khóa thứ tự phù hợp.
+No. Multiple records can share the same timestamp. Queries and pagination still require an appropriate ordering key.
 
-**Điều gì cần nhớ khi áp dụng trong Spring Data Commons?**
+**What should you remember when applying this in Spring Data Commons?**
 
-Tách nguồn thời gian thành một dependency rõ ràng, nối nó đúng vào auditing của store và kiểm thử giá trị qua các giai đoạn thực thi cụ thể. Sau đó đối chiếu độ chính xác, nhận diện entity mới và những đường ghi có thể bỏ qua auditing.
+Extract the time source into an explicit dependency, wire it properly into the store's auditing, and verify values across concrete execution phases. Then reconcile precision, new-entity detection, and write paths that may bypass auditing.

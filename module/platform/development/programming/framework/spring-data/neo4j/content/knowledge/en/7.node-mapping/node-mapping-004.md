@@ -1,35 +1,35 @@
-# Phân biệt annotation SDN, Spring Data Commons và annotation JPA
+# Distinguishing SDN, Spring Data Commons, and JPA Annotations
 
-Khi ánh xạ mô hình Java vào Neo4j, một số annotation có tên giống annotation trong JPA hoặc Spring Data Commons. Chọn nhầm import có thể khiến Spring Data Neo4j không nhận ra metadata, bỏ qua cấu hình ánh xạ hoặc xử lý entity theo cách khác với dự định. Vì vậy, khi đọc một lớp entity, cần phân biệt **annotation mô tả cấu trúc đồ thị**, **annotation dùng chung của Spring Data** và **annotation dành cho mô hình quan hệ JPA**.
+When mapping a Java model to Neo4j, several annotations share the same names as annotations in JPA or Spring Data Commons. Choosing the wrong import can prevent Spring Data Neo4j from recognizing metadata, cause it to ignore mapping configuration, or treat the entity differently from what you intended. Therefore, when reading an entity class, you need to distinguish **graph structure annotations**, **shared Spring Data annotations**, and **JPA relational model annotations**.
 
-Trong module **SPRING_DATA_NEO4J**, mục tiêu là xây dựng tầng dữ liệu đồ thị qua node entity, relationship, repository và Cypher. Bài này dùng mô hình phim–diễn viên với `Person`, `Movie` và relationship `ACTED_IN` để chỉ ra annotation nào thuộc Spring Data Neo4j (SDN), annotation nào thuộc Spring Data Commons và annotation nào chỉ dành cho JPA.
+In the **SPRING_DATA_NEO4J** module, the goal is to build a graph data layer using node entities, relationships, repositories, and Cypher. This lesson uses a movie–actor model with `Person`, `Movie`, and the `ACTED_IN` relationship to show which annotations belong to Spring Data Neo4j (SDN), which belong to Spring Data Commons, and which are strictly for JPA.
 
-## 1. Ba nhóm annotation và trách nhiệm của chúng
+## 1. The Three Annotation Groups and Their Responsibilities
 
-| Nhóm | Vai trò | Ví dụ tiêu biểu |
+| Group | Role | Typical Examples |
 |---|---|---|
-| Spring Data Neo4j | Mô tả cấu trúc đồ thị và cách ánh xạ node, relationship, thuộc tính | `@Node`, `@Relationship`, `@RelationshipProperties`, `@TargetNode`, `@Property`, `@GeneratedValue` |
-| Spring Data Commons | Metadata dùng chung cho nhiều module Spring Data như định danh, version, constructor và auditing | `@Id`, `@Version`, `@Transient`, `@PersistenceCreator`, `@CreatedDate` |
-| JPA / Jakarta Persistence | Mô tả entity quan hệ, bảng, cột, khóa ngoại và liên kết giữa các bảng | `@Entity`, `@Table`, `@Column`, `@ManyToOne`, `@OneToMany`, `@JoinColumn` |
+| Spring Data Neo4j | Describes graph structure and how nodes, relationships, and properties map | `@Node`, `@Relationship`, `@RelationshipProperties`, `@TargetNode`, `@Property`, `@GeneratedValue` |
+| Spring Data Commons | Shared metadata across multiple Spring Data modules such as identity, versioning, constructors, and auditing | `@Id`, `@Version`, `@Transient`, `@PersistenceCreator`, `@CreatedDate` |
+| JPA / Jakarta Persistence | Describes relational entities, tables, columns, foreign keys, and table associations | `@Entity`, `@Table`, `@Column`, `@ManyToOne`, `@OneToMany`, `@JoinColumn` |
 
-Hai nhóm đầu phối hợp để ánh xạ đối tượng Java vào Neo4j. Annotation JPA phục vụ mô hình lưu trữ quan hệ; chúng không thay thế annotation đồ thị của SDN.
+The first two groups work together to map Java objects into Neo4j. JPA annotations serve relational storage models; they do not replace SDN's graph annotations.
 
-## 2. Annotation chuyên biệt của Spring Data Neo4j
+## 2. Spring Data Neo4j-Specific Annotations
 
-SDN dùng annotation trong package `org.springframework.data.neo4j.core.schema` để diễn tả cấu trúc node và relationship.
+SDN uses annotations in the `org.springframework.data.neo4j.core.schema` package to express node and relationship structures.
 
-| Annotation | Ý nghĩa trong SDN |
+| Annotation | Meaning in SDN |
 |---|---|
-| `@Node` | Đánh dấu lớp là mô hình node; có thể chỉ định label của node |
-| `@Relationship` | Ánh xạ thuộc tính Java thành relationship, gồm type và direction |
-| `@RelationshipProperties` | Đánh dấu lớp mô tả relationship có thuộc tính riêng |
-| `@TargetNode` | Chỉ node ở đầu còn lại của relationship trong lớp relationship properties |
-| `@RelationshipId` | Đánh dấu định danh nội bộ mà SDN dùng cho relationship được ánh xạ |
-| `@Property` | Chỉ định tên property trong node hoặc relationship khi tên Java khác tên trong Neo4j |
-| `@GeneratedValue` | Chỉ định cơ chế sinh giá trị định danh cho node khi dùng với `@Id` |
-| `@DynamicLabels` | Ánh xạ tập label động của node khi mô hình cần quản lý label ngoài label chính |
+| `@Node` | Marks a class as a node model; can specify node labels |
+| `@Relationship` | Maps a Java property to a relationship, including type and direction |
+| `@RelationshipProperties` | Marks a class describing a relationship with its own properties |
+| `@TargetNode` | Points to the node at the other end of the relationship inside a relationship-properties class |
+| `@RelationshipId` | Marks the internal identifier SDN uses for a mapped relationship |
+| `@Property` | Specifies the property name in a node or relationship when the Java name differs from the name in Neo4j |
+| `@GeneratedValue` | Specifies the identifier generation mechanism for a node when used with `@Id` |
+| `@DynamicLabels` | Maps a dynamic set of labels on a node when the model needs to manage labels beyond the primary label |
 
-Ví dụ, `Person` là node có quan hệ đi ra `ACTED_IN` tới `Movie`. Relationship chứa thuộc tính `roles`, vì vai diễn phụ thuộc vào cặp người–phim:
+For example, `Person` is a node with an outgoing `ACTED_IN` relationship to `Movie`. The relationship holds a `roles` property because roles depend on the person–movie pair:
 
 ```java
 import java.util.ArrayList;
@@ -83,28 +83,28 @@ public class ActingCredit {
 }
 ```
 
-Các import trong ví dụ thể hiện một điểm dễ nhầm: `@Id` đến từ Spring Data Commons (`org.springframework.data.annotation.Id`), trong khi `@GeneratedValue`, `@Node` và các annotation mô tả relationship đến từ SDN. Không có `@Entity` JPA ở đây. `@Node("Person")` đã xác định đây là node có label `Person`.
+The imports in this example highlight a common point of confusion: `@Id` comes from Spring Data Commons (`org.springframework.data.annotation.Id`), whereas `@GeneratedValue`, `@Node`, and the relationship annotations come from SDN. There is no JPA `@Entity` here. `@Node("Person")` already identifies this as a node with the `Person` label.
 
-`@Relationship` khai báo type `ACTED_IN` và hướng đi từ `Person` sang `Movie`. Lớp `ActingCredit` cho phép lưu `roles` trên relationship; `@TargetNode` trỏ tới node `Movie`. Nếu chỉ ánh xạ một danh sách `Movie` mà không có lớp relationship properties, ứng dụng sẽ không có trường Java tương ứng để biểu diễn thuộc tính `roles` của relationship.
+`@Relationship` declares the type `ACTED_IN` and the outgoing direction from `Person` to `Movie`. The `ActingCredit` class allows storing `roles` on the relationship; `@TargetNode` points to the `Movie` node. If you only mapped a list of `Movie` without a relationship-properties class, the application would have no Java field to represent the `roles` property on the relationship.
 
-`@RelationshipId` phục vụ việc SDN nhận diện relationship trong quá trình ánh xạ. Đây không phải khóa nghiệp vụ của credit và không nên dùng làm mã định danh công khai trong API. Tương tự, không nên mặc định internal ID do Neo4j quản lý là mã định danh nghiệp vụ ổn định. Nếu hệ thống cần mã có ý nghĩa hoặc được trao đổi với hệ thống khác, hãy thiết kế khóa nghiệp vụ hoặc UUID riêng.
+`@RelationshipId` enables SDN to identify the relationship during mapping. It is not the business key of the credit and should not be exposed as a public identifier in an API. Similarly, do not assume a Neo4j-managed internal ID is a stable business identifier. If the system needs a meaningful code or one exchanged with external systems, design a separate business key or UUID.
 
-## 3. Annotation dùng chung của Spring Data Commons
+## 3. Shared Annotations from Spring Data Commons
 
-Spring Data Commons cung cấp metadata được tái sử dụng bởi nhiều module Spring Data. SDN hiểu và sử dụng một số annotation này khi ánh xạ node.
+Spring Data Commons provides metadata reused across many Spring Data modules. SDN understands and uses several of these annotations when mapping nodes.
 
-| Annotation | Package | Cách dùng với SDN |
+| Annotation | Package | Usage with SDN |
 |---|---|---|
-| `@Id` | `org.springframework.data.annotation.Id` | Đánh dấu thuộc tính định danh của node |
-| `@Version` | `org.springframework.data.annotation.Version` | Hỗ trợ optimistic locking để phát hiện cập nhật dựa trên phiên bản cũ |
-| `@Transient` | `org.springframework.data.annotation.Transient` | Loại thuộc tính khỏi quá trình ánh xạ persistence |
-| `@PersistenceCreator` | `org.springframework.data.annotation.PersistenceCreator` | Chỉ định constructor hoặc factory method được dùng khi tạo đối tượng từ dữ liệu |
-| `@CreatedDate`, `@LastModifiedDate` | `org.springframework.data.annotation` | Lưu thời điểm tạo và cập nhật khi auditing được cấu hình |
-| `@CreatedBy`, `@LastModifiedBy` | `org.springframework.data.annotation` | Lưu tác nhân tạo và cập nhật khi auditing và auditor provider được cấu hình |
+| `@Id` | `org.springframework.data.annotation.Id` | Marks the identifier property of the node |
+| `@Version` | `org.springframework.data.annotation.Version` | Supports optimistic locking to detect updates based on stale versions |
+| `@Transient` | `org.springframework.data.annotation.Transient` | Excludes a property from persistence mapping |
+| `@PersistenceCreator` | `org.springframework.data.annotation.PersistenceCreator` | Specifies the constructor or factory method used when instantiating objects from data |
+| `@CreatedDate`, `@LastModifiedDate` | `org.springframework.data.annotation` | Stores creation and update timestamps when auditing is configured |
+| `@CreatedBy`, `@LastModifiedBy` | `org.springframework.data.annotation` | Stores the creating and modifying actor when auditing and an auditor provider are configured |
 
-### 3.1. @Id và @GeneratedValue
+### 3.1. @Id and @GeneratedValue
 
-`@Id` đánh dấu trường định danh mà Spring Data sử dụng cho node. Trong SDN, annotation này là của Spring Data Commons. `@GeneratedValue` đi cùng nó khi muốn SDN sinh định danh theo generator được cấu hình:
+`@Id` marks the identifier field that Spring Data uses for the node. In SDN, this annotation belongs to Spring Data Commons. `@GeneratedValue` accompanies it when you want SDN to generate an identifier using a configured generator:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -122,11 +122,11 @@ public class Movie {
 }
 ```
 
-Đừng nhầm `@GeneratedValue` của SDN với `jakarta.persistence.GeneratedValue` của JPA. Chúng cùng tên nhưng thuộc hai cơ chế persistence khác nhau. Nếu dùng ID do ứng dụng cấp, cần cấu hình kiểu ID và generator phù hợp với phiên bản SDN đang sử dụng; không thêm annotation JPA chỉ để tạo khóa.
+Do not confuse SDN's `@GeneratedValue` with JPA's `jakarta.persistence.GeneratedValue`. They share the same name but belong to two different persistence mechanisms. If using an application-assigned ID, configure the ID type and generator appropriate for the SDN version in use; do not add JPA annotations just to generate keys.
 
-### 3.2. @Version cho optimistic locking
+### 3.2. @Version for Optimistic Locking
 
-`@Version` là annotation Spring Data Commons. Với entity được hỗ trợ, SDN dùng thuộc tính version để kiểm soát cập nhật đồng thời. Khi một tiến trình cố ghi dựa trên phiên bản đã cũ, cơ chế optimistic locking có thể phát hiện xung đột thay vì âm thầm ghi đè thay đổi của tiến trình khác.
+`@Version` is a Spring Data Commons annotation. On supported entities, SDN uses the version property to control concurrent updates. When a process attempts to write based on an outdated version, optimistic locking can detect the conflict rather than silently overwriting another process's changes.
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -148,11 +148,11 @@ public class Movie {
 }
 ```
 
-Trường version do cơ chế persistence quản lý. Không nên tự tăng trường này trong logic nghiệp vụ. Cần kiểm tra hành vi xung đột và cách ứng dụng xử lý ngoại lệ trong kiểm thử tích hợp.
+The version field is managed by the persistence mechanism. You should not increment this field manually in business logic. Verify conflict behavior and how the application handles exceptions in integration tests.
 
-### 3.3. @Transient và constructor persistence
+### 3.3. @Transient and Persistence Constructors
 
-`@Transient` của Spring Data Commons đánh dấu thuộc tính không được lưu như một phần của entity. Ví dụ, `displayName` có thể được tính từ các thuộc tính khác:
+Spring Data Commons' `@Transient` marks a property that is not persisted as part of the entity. For example, `displayName` can be computed from other properties:
 
 ```java
 import org.springframework.data.annotation.Transient;
@@ -166,15 +166,15 @@ public class PersonView {
 }
 ```
 
-Ví dụ này chỉ minh họa ý nghĩa annotation; trong entity SDN, hãy đặt nó trên thuộc tính của lớp `@Node` tương ứng. `@PersistenceCreator` hữu ích khi lớp có nhiều constructor và cần chỉ rõ constructor mà Spring Data dùng để tạo đối tượng khi đọc dữ liệu. Các tham số constructor phải có thể được ánh xạ từ những thuộc tính mà persistence cung cấp.
+This example only illustrates the meaning of the annotation; in an SDN entity, place it on the property of the corresponding `@Node` class. `@PersistenceCreator` is useful when a class has multiple constructors and you need to specify which constructor Spring Data uses when instantiating objects from retrieved data. Constructor parameters must be mappable from the properties provided by persistence.
 
-Các annotation auditing như `@CreatedDate` hoặc `@LastModifiedDate` chỉ phát huy tác dụng khi auditing được bật và cấu hình đúng. Việc thêm annotation vào field không tự động tạo ra giá trị nếu ứng dụng chưa thiết lập cơ chế auditing.
+Auditing annotations such as `@CreatedDate` or `@LastModifiedDate` only take effect when auditing is enabled and properly configured. Adding the annotation to a field does not automatically populate values if the application has not set up auditing.
 
-## 4. Annotation JPA: dùng cho mô hình quan hệ
+## 4. JPA Annotations: For Relational Models
 
-JPA (Jakarta Persistence) mô tả cách đối tượng Java ánh xạ sang bảng quan hệ. Một lớp JPA thường dùng `@Entity`, `@Table`, `@Column`, `@Id` và các annotation quan hệ như `@ManyToOne` hoặc `@OneToMany`.
+JPA (Jakarta Persistence) describes how Java objects map to relational tables. A JPA class typically uses `@Entity`, `@Table`, `@Column`, `@Id`, and relationship annotations such as `@ManyToOne` or `@OneToMany`.
 
-Ví dụ dưới đây là mô hình JPA minh họa riêng cho cơ sở dữ liệu quan hệ:
+The example below is a JPA model illustrating a relational database setup:
 
 ```java
 import jakarta.persistence.Column;
@@ -203,35 +203,35 @@ public class PersonJpa {
 }
 ```
 
-Trong JPA, `@OneToMany` mô tả liên kết giữa các entity quan hệ; `mappedBy` trỏ tới thuộc tính sở hữu quan hệ ở phía entity kia. Quan hệ đó được lưu bằng khóa ngoại hoặc bảng nối tùy mô hình. Trong Neo4j, liên kết giữa `Person` và `Movie` là relationship thực sự trong đồ thị, có type và hướng. SDN mô tả nó bằng `@Relationship`, còn thuộc tính của cạnh được mô hình hóa bằng `@RelationshipProperties`.
+In JPA, `@OneToMany` describes an association between relational entities; `mappedBy` points to the property owning the association on the other entity. That association is stored using a foreign key or join table depending on the model. In Neo4j, the link between `Person` and `Movie` is an actual relationship in the graph, with a type and direction. SDN describes it with `@Relationship`, and edge properties are modeled with `@RelationshipProperties`.
 
-| Ý định mô hình hóa | Spring Data Neo4j | JPA |
+| Modeling Intent | Spring Data Neo4j | JPA |
 |---|---|---|
-| Khai báo một thực thể lưu trữ | `@Node` | `@Entity` |
-| Đổi label hoặc tên property | `@Node("Person")`, `@Property("full_name")` | `@Table`, `@Column` |
-| Định danh | Commons `@Id` và SDN `@GeneratedValue` khi cần | `jakarta.persistence.Id` và `jakarta.persistence.GeneratedValue` |
-| Liên kết giữa hai thực thể | `@Relationship(type = "ACTED_IN")` | `@ManyToOne`, `@OneToMany`, `@ManyToMany`, `@OneToOne` |
-| Thuộc tính của liên kết | `@RelationshipProperties`, `@TargetNode` | Entity liên kết hoặc cấu trúc quan hệ JPA phù hợp |
-| Bỏ qua một thuộc tính | Commons `@Transient` | `jakarta.persistence.Transient` |
+| Declare a persisted entity | `@Node` | `@Entity` |
+| Customize label or property name | `@Node("Person")`, `@Property("full_name")` | `@Table`, `@Column` |
+| Identifier | Commons `@Id` and SDN `@GeneratedValue` when needed | `jakarta.persistence.Id` and `jakarta.persistence.GeneratedValue` |
+| Link between two entities | `@Relationship(type = "ACTED_IN")` | `@ManyToOne`, `@OneToMany`, `@ManyToMany`, `@OneToOne` |
+| Properties on a link | `@RelationshipProperties`, `@TargetNode` | Associative entity or appropriate JPA relational structure |
+| Ignore a property | Commons `@Transient` | `jakarta.persistence.Transient` |
 
-Không có phép thay thế một-một giữa mọi annotation của hai hệ. Chẳng hạn, `@Relationship` không chỉ là cách viết khác của `@OneToMany`: nó mô tả relationship có type và direction trong đồ thị. Cách tải dữ liệu, quản lý quan hệ và lưu thay đổi cũng tuân theo mô hình của từng store.
+There is no one-to-one substitution between every annotation across the two ecosystems. For example, `@Relationship` is not merely another way to write `@OneToMany`: it describes a relationship with a type and direction in the graph. Data loading, relationship management, and saving changes also follow each store's model.
 
-## 5. Những tên annotation dễ nhầm và import đúng
+## 5. Easily Confused Annotation Names and Correct Imports
 
-Một số annotation có cùng tên đơn giản nhưng khác package. Java phân biệt chúng theo tên đầy đủ, vì vậy IDE có thể tự thêm một import hợp lệ về cú pháp nhưng sai với persistence đang dùng.
+Some annotations share the same simple name but belong to different packages. Java distinguishes them by their fully qualified names, so an IDE may auto-import a syntactically valid annotation that is wrong for the persistence store in use.
 
-| Tên ngắn | Import cần dùng trong entity SDN | Import dễ chọn nhầm |
+| Short Name | Import to Use in an SDN Entity | Commonly Mistaken Import |
 |---|---|---|
 | `@Id` | `org.springframework.data.annotation.Id` | `jakarta.persistence.Id` |
 | `@GeneratedValue` | `org.springframework.data.neo4j.core.schema.GeneratedValue` | `jakarta.persistence.GeneratedValue` |
 | `@Version` | `org.springframework.data.annotation.Version` | `jakarta.persistence.Version` |
 | `@Transient` | `org.springframework.data.annotation.Transient` | `jakarta.persistence.Transient` |
 
-Khi kiểm tra một lớp entity, hãy mở phần import và xác nhận package của từng annotation. Nếu có hai annotation trùng tên cần dùng trong cùng một file, Java không cho phép import đơn giản cả hai cùng tên; có thể dùng tên đầy đủ tại vị trí cần thiết hoặc tách mô hình persistence thành các lớp riêng để code dễ hiểu hơn.
+When reviewing an entity class, inspect the imports and confirm the package of each annotation. If two annotations with the same simple name must be used in the same file, Java does not allow simple imports for both; you can use the fully qualified name where needed or separate the persistence models into distinct classes for clearer code.
 
-## 6. Ví dụ sai thường gặp và cách sửa
+## 6. Common Mistakes and How to Fix Them
 
-### Sai: dùng entity JPA cho node Neo4j
+### Wrong: Using a JPA Entity for a Neo4j Node
 
 ```java
 import jakarta.persistence.Entity;
@@ -247,9 +247,9 @@ public class Movie {
 }
 ```
 
-Lớp trên được đánh dấu theo metadata JPA. SDN không dùng `@Entity` để nhận diện node và JPA `@Id` không phải annotation định danh mà SDN mong đợi.
+The class above is annotated with JPA metadata. SDN does not use `@Entity` to recognize nodes, and JPA `@Id` is not the identifier annotation SDN expects.
 
-### Đúng: dùng metadata SDN và Spring Data Commons
+### Right: Using SDN and Spring Data Commons Metadata
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -267,51 +267,51 @@ public class Movie {
 }
 ```
 
-Lớp này được SDN nhận diện là node `Movie`; `@Id` là annotation Spring Data Commons và `@GeneratedValue` là annotation SDN. Các trường khác được ánh xạ thành property theo quy tắc mapping của SDN, trừ khi có metadata điều chỉnh.
+This class is recognized by SDN as a `Movie` node; `@Id` is the Spring Data Commons annotation and `@GeneratedValue` is the SDN annotation. Other fields are mapped as properties according to SDN's mapping rules unless customized with metadata.
 
-### Sai: dùng quan hệ JPA để mô tả cạnh Neo4j
+### Wrong: Using a JPA Relationship to Describe a Neo4j Edge
 
 ```java
 @OneToMany(mappedBy = "person")
 private List<Movie> movies;
 ```
 
-`@OneToMany` không khai báo relationship type `ACTED_IN` hoặc hướng của cạnh trong Neo4j. Hãy dùng metadata SDN:
+`@OneToMany` does not declare the relationship type `ACTED_IN` or the edge direction in Neo4j. Use SDN metadata instead:
 
 ```java
 @Relationship(type = "ACTED_IN", direction = Direction.OUTGOING)
 private List<Movie> movies;
 ```
 
-Nếu cạnh có thuộc tính `roles`, thay `List<Movie>` bằng danh sách lớp được đánh dấu `@RelationshipProperties`, trong đó có `@TargetNode Movie` và trường `roles`.
+If the edge has a `roles` property, replace `List<Movie>` with a list of a class annotated with `@RelationshipProperties`, containing `@TargetNode Movie` and a `roles` field.
 
-## 7. Khi ứng dụng dùng cả Neo4j và cơ sở dữ liệu quan hệ
+## 7. When an Application Uses Both Neo4j and a Relational Database
 
-Một ứng dụng Spring có thể cần cả Neo4j và một cơ sở dữ liệu quan hệ. Trong trường hợp đó, mỗi store có repository, cấu hình và metadata mapping tương ứng. Ví dụ, `PersonGraph` có thể là `@Node` dùng với `Neo4jRepository`, trong khi `PersonRecord` là `@Entity` dùng với JPA repository.
+A Spring application may need both Neo4j and a relational database. In that case, each store has its own repositories, configuration, and mapping metadata. For example, `PersonGraph` can be a `@Node` used with `Neo4jRepository`, while `PersonRecord` is an `@Entity` used with a JPA repository.
 
-Tách các lớp persistence theo store thường làm rõ trách nhiệm và tránh nhầm annotation, repository hoặc quy tắc quan hệ. Nếu chủ động dùng chung một lớp cho nhiều store, cần cấu hình repository scanning và mapping thật rõ ràng, sau đó kiểm thử việc đọc/ghi của từng store. Không nên thêm đồng thời `@Node` và `@Entity` chỉ để thử xem framework nào nhận lớp đó.
+Separating persistence classes per store usually clarifies responsibilities and avoids mixing up annotations, repositories, or relationship rules. If you intentionally share a single class across multiple stores, configure repository scanning and mapping very explicitly, and write tests for reading and writing on each store. Never add both `@Node` and `@Entity` just to see which framework picks up the class.
 
-`@Transactional` cũng cần được hiểu theo cấu hình transaction của ứng dụng. Annotation này thuộc Spring Framework, không phải annotation JPA hay SDN schema. Khi có nhiều transaction manager, cần chỉ rõ transaction manager phù hợp cho nghiệp vụ Neo4j hoặc JPA để tránh một phương thức vô tình tham gia sai transaction.
+`@Transactional` must also be understood in light of the application's transaction configuration. This annotation belongs to Spring Framework, not JPA or SDN schema metadata. When multiple transaction managers exist, explicitly specify the appropriate transaction manager for Neo4j or JPA operations to avoid accidentally joining the wrong transaction.
 
-## 8. Checklist trước khi hoàn thiện entity SDN
+## 8. Checklist Before Finalizing an SDN Entity
 
-- Lớp node được đánh dấu bằng `@Node` và label đúng với mô hình đồ thị.
-- Trường định danh dùng `org.springframework.data.annotation.Id`; generator, nếu cần, dùng annotation SDN.
-- Thuộc tính node dùng quy tắc property của SDN; dùng `@Property` khi cần đổi tên key.
-- Quan hệ được khai báo bằng `@Relationship` với type và direction rõ ràng.
-- Relationship có thuộc tính riêng được mô tả bằng `@RelationshipProperties` và `@TargetNode`.
-- Annotation Commons như `@Version`, `@Transient` hoặc auditing được import đúng package và chỉ dùng khi có nhu cầu.
-- Không dùng annotation JPA như `@Entity`, `@Column`, `@ManyToOne` hoặc `@JoinColumn` để mô tả mapping Neo4j.
-- Nếu dự án có cả hai store, repository và transaction manager được cấu hình tách bạch, có kiểm thử tích hợp cho từng store.
+- The node class is annotated with `@Node` and a label matching the graph model.
+- The identifier field uses `org.springframework.data.annotation.Id`; any generator uses SDN's annotation.
+- Node properties follow SDN property rules; `@Property` is used when renaming keys.
+- Relationships are declared with `@Relationship` specifying an explicit type and direction.
+- Relationships with their own properties are modeled using `@RelationshipProperties` and `@TargetNode`.
+- Commons annotations such as `@Version`, `@Transient`, or auditing annotations are imported from the right package and used only when needed.
+- No JPA annotations such as `@Entity`, `@Column`, `@ManyToOne`, or `@JoinColumn` are used to describe Neo4j mapping.
+- If the project uses both stores, repositories and transaction managers are configured separately, with integration tests for each store.
 
-## 9. Bài tập tự kiểm tra
+## 9. Self-Check Exercises
 
-1. Vì sao entity SDN dùng `org.springframework.data.annotation.Id` thay vì `jakarta.persistence.Id`?
-2. `@Node` và `@Entity` khác nhau ở mục đích nào?
-3. Khi nào cần `@RelationshipProperties` thay vì chỉ khai báo `List<Movie>` trên `Person`?
-4. Annotation nào chỉ định node ở đầu còn lại của relationship?
-5. `@Version` thuộc Spring Data Commons hay JPA? SDN dùng nó để giải quyết vấn đề gì?
-6. Vì sao `@OneToMany` không thể thay thế `@Relationship(type = "ACTED_IN")`?
-7. Nếu ứng dụng dùng đồng thời Neo4j và PostgreSQL, vì sao nên tách rõ model và repository cho từng store?
+1. Why does an SDN entity use `org.springframework.data.annotation.Id` instead of `jakarta.persistence.Id`?
+2. How do `@Node` and `@Entity` differ in purpose?
+3. When do you need `@RelationshipProperties` instead of just declaring `List<Movie>` on `Person`?
+4. Which annotation specifies the node at the other end of a relationship?
+5. Does `@Version` belong to Spring Data Commons or JPA? What problem does SDN use it to solve?
+6. Why can't `@OneToMany` replace `@Relationship(type = "ACTED_IN")`?
+7. If an application uses both Neo4j and PostgreSQL, why should models and repositories be kept separate per store?
 
-Khi trả lời được các câu hỏi này và kiểm tra được package import trong mã nguồn, bạn sẽ tránh được phần lớn lỗi do trộn metadata giữa SDN, Spring Data Commons và JPA. Việc chọn đúng annotation giúp mô hình Java phản ánh đúng node và relationship trong Neo4j, đồng thời giữ tầng dữ liệu nhất quán với mục tiêu của Spring Data Neo4j.
+Once you can answer these questions and verify package imports in source code, you will avoid most errors caused by mixing metadata across SDN, Spring Data Commons, and JPA. Choosing the right annotations keeps your Java model aligned with Neo4j nodes and relationships while keeping the data layer consistent with Spring Data Neo4j's goals.

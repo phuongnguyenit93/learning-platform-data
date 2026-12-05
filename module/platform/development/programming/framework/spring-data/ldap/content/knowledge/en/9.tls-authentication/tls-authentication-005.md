@@ -1,30 +1,30 @@
-# Simple bind trên kênh bảo mật trong Spring Data LDAP
+# Simple Bind Over a Secure Channel in Spring Data LDAP
 
-Trong **Spring Data LDAP**, ứng dụng thường dùng một tài khoản dịch vụ để đọc hoặc cập nhật entry bằng repository và `LdapTemplate`. Một số ứng dụng còn xác thực người dùng cuối bằng thông tin tài khoản trong directory. Với **LDAP simple bind**, client gửi **DN định danh và mật khẩu** để directory kiểm tra quyền xác thực. Vì cơ chế simple bind không tự mã hóa mật khẩu ở tầng giao thức LDAP, nó **phải được thực hiện trên kênh đã được bảo vệ bằng TLS**, đồng thời client phải xác minh danh tính máy chủ.
+In **Spring Data LDAP**, applications commonly use a service account to read or update entries via repositories and `LdapTemplate`. Some applications also authenticate end users against account records in the directory. With **LDAP simple bind**, the client sends an **identifying DN and password** for the directory to verify authentication. Because simple bind does not encrypt passwords on its own at the LDAP protocol layer, it **must be performed over a channel protected by TLS**, and the client must verify the server's identity.
 
-Bài học giải thích bản chất simple bind, hai cách thiết lập kênh bảo mật (**LDAPS** và **StartTLS**), cách cấu hình Spring Boot/Spring LDAP, sự khác nhau giữa bind tài khoản dịch vụ và xác thực người dùng, cũng như những lỗi TLS và tình huống kiểm thử cần có trước khi triển khai.
+This lesson explains the nature of simple bind, the two ways to establish a secure channel (**LDAPS** and **StartTLS**), Spring Boot/Spring LDAP configuration, the difference between service account bind and end-user authentication, as well as TLS errors and test cases needed before deployment.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **LDAP Bind để xác thực** với `LdapTemplate.bind(...)` dùng để **tạo entry**.
-- Mô tả cách simple bind dùng DN/mật khẩu và vì sao cần TLS trước khi gửi thông tin xác thực.
-- Phân biệt **LDAPS** (TLS ngay khi kết nối) và **StartTLS** (nâng cấp kết nối LDAP trước khi bind).
-- Cấu hình `spring.ldap.urls`, `spring.ldap.base`, `spring.ldap.username` và `spring.ldap.password` cho ứng dụng Spring Boot.
-- Hiểu vì sao trust chain, hostname verification, chứng chỉ hợp lệ và việc không hạ cấp xuống plaintext là điều kiện quan trọng.
-- Thực hiện tìm kiếm qua tài khoản dịch vụ và minh họa xác thực người dùng với `LdapTemplate.authenticate(...)`.
-- Viết kiểm thử tích hợp và xử lý lỗi sai mật khẩu, lỗi chứng chỉ, lỗi mạng và trường hợp tài khoản không đủ quyền.
+- Distinguish **LDAP Bind for authentication** from `LdapTemplate.bind(...)` used for **creating an entry**.
+- Describe how simple bind uses a DN/password and why TLS is required before sending credentials.
+- Distinguish **LDAPS** (TLS from connection start) and **StartTLS** (upgrading an LDAP connection before bind).
+- Configure `spring.ldap.urls`, `spring.ldap.base`, `spring.ldap.username`, and `spring.ldap.password` for a Spring Boot application.
+- Understand why trust chains, hostname verification, valid certificates, and avoiding plaintext downgrades are critical conditions.
+- Perform searches via a service account and demonstrate user authentication with `LdapTemplate.authenticate(...)`.
+- Write integration tests and handle wrong password errors, certificate errors, network errors, and insufficient-privilege cases.
 
-## 2. LDAP simple bind là gì?
+## 2. What Is LDAP Simple Bind?
 
-LDAP có **Bind operation** dùng để thiết lập trạng thái xác thực cho một kết nối. Với cơ chế **simple authentication**, client cung cấp:
+LDAP provides a **Bind operation** to establish the authentication state of a connection. With **simple authentication**, the client supplies:
 
-1. **Tên định danh** dưới dạng DN, ví dụ `uid=alice,ou=people,dc=example,dc=org` hoặc DN tài khoản dịch vụ.
-2. **Mật khẩu** của tài khoản đó.
-3. Directory kiểm tra thông tin và trả kết quả bind thành công hoặc thất bại.
+1. **An identifier** in the form of a DN, such as `uid=alice,ou=people,dc=example,dc=org` or a service account DN.
+2. **The password** for that account.
+3. The directory validates the credentials and returns a bind success or failure result.
 
-Ví dụ biểu diễn ý tưởng:
+Conceptual illustration:
 
 ```text
 Client                 Directory
@@ -32,87 +32,87 @@ Client                 Directory
   | <--- BindResponse(success / invalidCredentials) -|
 ```
 
-Thông tin trong `BindRequest` **không được LDAP simple bind tự mã hóa theo kiểu challenge–response**. Nếu truyền qua kết nối LDAP plaintext, người có khả năng quan sát đường truyền có thể thu được thông tin xác thực. Khi dùng TLS được cấu hình và xác minh đúng, dữ liệu LDAP (bao gồm password trong BindRequest) nằm trong luồng truyền được TLS bảo vệ.
+Data in `BindRequest` **is not automatically protected by LDAP simple bind via a challenge–response scheme**. If sent over a plaintext LDAP connection, anyone observing the wire can capture the credentials. When properly configured and verified TLS is used, LDAP payloads (including the password in `BindRequest`) travel inside the TLS-protected stream.
 
-**TLS bảo vệ dữ liệu trên đường truyền**, không chứng minh rằng server lưu mật khẩu bằng thuật toán băm an toàn, không thay thế cơ chế phân quyền và không loại bỏ nhu cầu kiểm soát log, cấu hình hoặc vòng đời thông tin xác thực.
+**TLS protects data in transit**; it does not prove that the server hashes stored passwords securely, does not replace authorization controls, and does not eliminate the need to govern logs, configuration, or credential lifecycles.
 
-### 2.1. Không nhầm hai nghĩa của từ bind
+### 2.1. Do Not Confuse the Two Meanings of "Bind"
 
-| Thuật ngữ | Mục đích | Ví dụ |
+| Term | Purpose | Example |
 | --- | --- | --- |
-| **LDAP Bind operation** | Xác thực danh tính cho kết nối LDAP. | Dùng DN `cn=svc-reader,...` và password để kết nối directory. |
-| **Simple bind** | Một hình thức LDAP Bind dùng DN và mật khẩu. | Client xác thực sau khi TLS sẵn sàng. |
-| **`LdapTemplate.bind(Name, Object, Attributes)`** | **Thêm entry mới** tại DN, tương đương thao tác LDAP Add trong ngữ cảnh Spring LDAP. | Tạo `uid=alice,ou=people` với `objectClass` và thuộc tính. |
-| **`LdapTemplate.authenticate(...)`** | Tìm/nhận diện entry phù hợp và xác thực bằng mật khẩu được cung cấp, theo quy trình Spring LDAP. | Kiểm tra thông tin đăng nhập của Alice. |
+| **LDAP Bind operation** | Authenticates an identity for the LDAP connection. | Using DN `cn=svc-reader,...` and password to authenticate with the directory. |
+| **Simple bind** | A form of LDAP Bind using a DN and password. | Client authenticates after TLS is ready. |
+| **`LdapTemplate.bind(Name, Object, Attributes)`** | **Adds a new entry** at a DN, equivalent to an LDAP Add operation in Spring LDAP. | Creating `uid=alice,ou=people` with `objectClass` and attributes. |
+| **`LdapTemplate.authenticate(...)`** | Searches/identifies the matching entry and authenticates with the supplied password per Spring LDAP flow. | Verifying Alice's login credentials. |
 
-Nói “đã gọi `ldapTemplate.bind(...)`” trong code CRUD **không đồng nghĩa** với “vừa xác thực LDAP simple bind”. Đây là hai thao tác khác nhau có tên gần giống nhau.
+Saying "called `ldapTemplate.bind(...)`" in CRUD code **does not mean** "just performed LDAP simple bind authentication." These are two distinct operations with similar names.
 
-## 3. Hai cách tạo kênh bảo mật
+## 3. Two Ways to Establish a Secure Channel
 
-### 3.1. LDAPS: TLS từ đầu kết nối
+### 3.1. LDAPS: TLS from Connection Start
 
-**LDAPS** dùng URL bắt đầu bằng `ldaps://`, thường trên TCP port **636**:
+**LDAPS** uses a URL starting with `ldaps://`, typically on TCP port **636**:
 
 ```text
-1. Client kết nối TCP tới ldap.example.org:636
-2. TLS handshake; client xác minh chứng chỉ và hostname của server
-3. Khi TLS thành công, client gửi LDAP BindRequest
-4. Server trả BindResponse; client bắt đầu search/lookup/modify theo ACL
+1. Client opens TCP connection to ldap.example.org:636
+2. TLS handshake; client verifies server certificate and hostname
+3. Once TLS succeeds, client sends LDAP BindRequest
+4. Server returns BindResponse; client begins search/lookup/modify per ACLs
 ```
 
-URL ví dụ:
+Example URL:
 
 ```text
 ldaps://ldap.example.org:636
 ```
 
-LDAPS dễ cấu hình khi ứng dụng Spring Boot chỉ cần dùng `spring.ldap.urls` và Java TLS truststore đã được thiết lập đúng. Port 636 là **quy ước phổ biến**, không phải mọi triển khai đều bắt buộc dùng chính port đó.
+LDAPS is straightforward to configure when a Spring Boot app only needs `spring.ldap.urls` and a properly configured Java TLS truststore. Port 636 is a **common convention**, not mandatory for every deployment.
 
-### 3.2. StartTLS: nâng cấp LDAP connection trước khi bind
+### 3.2. StartTLS: Upgrading an LDAP Connection Before Bind
 
-**StartTLS** bắt đầu bằng kết nối `ldap://` (thường port **389**), sau đó dùng LDAP Extended Operation để chuyển sang TLS:
+**StartTLS** begins with an `ldap://` connection (typically port **389**) and uses an LDAP Extended Operation to switch to TLS:
 
 ```text
-1. Kết nối ldap://ldap.example.org:389, chưa gửi mật khẩu
-2. Gửi StartTLS ExtendedRequest
-3. Server chấp nhận; TLS handshake bắt đầu
-4. Client kiểm tra chuỗi tin cậy và tên máy chủ
-5. TLS hoàn tất -> mới thực hiện LDAP simple bind
-6. Search / lookup / modify qua kênh TLS
+1. Connect to ldap://ldap.example.org:389, without sending any password yet
+2. Send StartTLS ExtendedRequest
+3. Server accepts; TLS handshake begins
+4. Client verifies trust chain and server hostname
+5. TLS completes -> now perform LDAP simple bind
+6. Search / lookup / modify over the TLS channel
 ```
 
-Điểm quan trọng là **thứ tự**: không thực hiện simple bind mang mật khẩu trên kết nối plaintext rồi mới gọi StartTLS. Nếu server không hỗ trợ StartTLS, handshake lỗi hoặc xác minh chứng chỉ thất bại, client phải **dừng xác thực (fail closed)**, không âm thầm quay về LDAP không mã hóa.
+The crucial detail is **ordering**: never perform a simple bind carrying a password over a plaintext connection and call StartTLS afterward. If the server does not support StartTLS, the handshake fails, or certificate verification fails, the client must **abort authentication (fail closed)** rather than silently falling back to unencrypted LDAP.
 
-Không thể bật StartTLS chỉ bằng cách thay `ldaps://` thành `ldap://` trong cấu hình: cần **cơ chế StartTLS** thực sự được thư viện LDAP/connection context thực hiện trước bind. Khi dùng Spring LDAP với StartTLS, cần cấu hình authentication strategy có hỗ trợ TLS phù hợp với phiên bản Spring LDAP và hiểu vòng đời connection/rebind/pooling.
+You cannot enable StartTLS merely by replacing `ldaps://` with `ldap://` in configuration: a **StartTLS mechanism** must actually be executed by the LDAP library/connection context before bind. When using Spring LDAP with StartTLS, configure a TLS-capable authentication strategy matching your Spring LDAP version and understand connection/rebind/pooling lifecycles.
 
-### 3.3. So sánh LDAPS và StartTLS
+### 3.3. Comparing LDAPS and StartTLS
 
-| Tiêu chí | LDAPS | StartTLS |
+| Criterion | LDAPS | StartTLS |
 | --- | --- | --- |
-| URL thường dùng | `ldaps://host:636` | `ldap://host:389` |
-| TLS bắt đầu | Ngay khi thiết lập kết nối. | Sau StartTLS Extended Operation, **trước bind**. |
-| Kiểm tra chứng chỉ server | Bắt buộc để chống giả mạo server. | Bắt buộc sau nâng cấp TLS. |
-| Nguy cơ cấu hình sai | Sai truststore, hostname, TLS protocol. | Ngoài lỗi TLS còn có lỗi **quên StartTLS hoặc fallback plaintext**. |
-| Ứng dụng Spring Boot cơ bản | Thường chọn URL `ldaps://`. | Cần cấu hình hỗ trợ StartTLS của provider/Spring LDAP. |
+| Common URL | `ldaps://host:636` | `ldap://host:389` |
+| When TLS starts | Immediately upon establishing the connection. | After the StartTLS Extended Operation, **before bind**. |
+| Server certificate verification | Mandatory to prevent server spoofing. | Mandatory after TLS upgrade. |
+| Misconfiguration risk | Wrong truststore, hostname, TLS protocol. | In addition to TLS errors, **forgetting StartTLS or plaintext fallback**. |
+| Basic Spring Boot app | Usually chooses an `ldaps://` URL. | Requires configuring StartTLS support in the provider/Spring LDAP. |
 
-Cả hai phương án đều có thể bảo vệ simple bind **nếu** xác minh TLS đúng, không hạ cấp và gửi credentials sau khi kênh đã an toàn. Bài này dùng **LDAPS** cho code mẫu để tập trung vào cách xác thực.
+Both options can protect simple bind **provided** TLS is properly verified, downgrades are forbidden, and credentials are sent only after the channel is secure. This lesson uses **LDAPS** in code samples to focus on authentication mechanics.
 
-## 4. Điều kiện TLS phải đáp ứng trước khi gửi password
+## 4. TLS Conditions That Must Be Met Before Sending Passwords
 
-Việc kết nối tới port 636 hoặc thấy URL `ldaps://` **chưa đủ để kết luận cấu hình an toàn**. Client cần xác nhận máy chủ mà nó định kết nối:
+Connecting to port 636 or seeing an `ldaps://` URL **is not enough to conclude the configuration is secure**. The client must verify the server it intends to reach:
 
-- **Chuỗi tin cậy:** chứng chỉ máy chủ phải dẫn tới CA được ứng dụng/JVM tin cậy. CA nội bộ của tổ chức cần được phân phối và cài vào truststore đúng cách.
-- **Hostname verification:** tên `ldap.example.org` trong URL phải phù hợp với DNS name được chứng chỉ cho phép (thường trong Subject Alternative Name). Không vô hiệu hóa kiểm tra tên để “chạy cho được”.
-- **Thời hạn và chính sách chứng chỉ:** kiểm tra chứng chỉ còn hiệu lực, dùng đúng mục đích và không thuộc loại bị từ chối theo chính sách TLS của hệ thống.
-- **Phiên bản/mật mã TLS:** dùng TLS phiên bản và cipher suite được tổ chức hỗ trợ an toàn, thông thường TLS 1.2 hoặc 1.3; tránh cho phép bộ giao thức cũ yếu.
-- **Không fallback plaintext:** lỗi TLS phải là lỗi kết nối/xác thực, không phải lý do để chuyển sang `ldap://` không được nâng cấp.
-- **Không dùng trust-all:** một `TrustManager` “chấp nhận mọi chứng chỉ”, tắt hostname checking hoặc chấp nhận chứng chỉ sai tên có thể vô hiệu hóa mục tiêu xác minh máy chủ.
+- **Trust chain:** the server certificate must chain up to a CA trusted by the application/JVM. Internal organizational CAs must be properly distributed and installed in the truststore.
+- **Hostname verification:** the name `ldap.example.org` in the URL must match a DNS name permitted by the certificate (usually in Subject Alternative Name). Never disable name checks just to "make it run."
+- **Validity period and certificate policy:** check that the certificate is currently valid, used for the intended purpose, and not rejected by the system's TLS policy.
+- **TLS version/ciphers:** use TLS versions and cipher suites securely supported by the organization, typically TLS 1.2 or 1.3; avoid permitting legacy weak protocols.
+- **No plaintext fallback:** TLS failures must fail the connection/authentication, never trigger a switch to un-upgraded `ldap://`.
+- **No trust-all workarounds:** a `TrustManager` that "accepts all certificates", disabling hostname checking, or accepting mismatched-name certificates defeats server identity verification.
 
-Một kẻ tấn công chủ động có thể giả lập máy chủ LDAP nếu client bỏ qua xác minh chứng chỉ. Trong trường hợp đó, password vẫn có thể bị tiết lộ cho đầu bên kia của một kênh TLS **không được xác thực danh tính đúng**.
+An active attacker can impersonate the LDAP server if the client skips certificate verification. In that case, the password can still be leaked to the other end of a TLS channel **whose identity was never properly verified**.
 
-### 4.1. Truststore cho CA nội bộ
+### 4.1. Truststore for an Internal CA
 
-JVM thường dựa vào **truststore** để quyết định CA nào được tin. Nếu tổ chức dùng CA nội bộ, có thể tạo một truststore dành riêng cho ứng dụng/test và nhập chứng chỉ CA bằng `keytool`:
+The JVM typically relies on a **truststore** to decide which CAs to trust. If the organization uses an internal CA, you can create a dedicated truststore for the application/tests and import the CA certificate with `keytool`:
 
 ```bash
 keytool -importcert \
@@ -122,20 +122,20 @@ keytool -importcert \
   -storetype PKCS12
 ```
 
-`keytool` có thể hỏi password để bảo vệ truststore. Ví dụ này dành cho **máy/phạm vi thử nghiệm**, không phải yêu cầu cấp quyền tin cậy toàn bộ chứng chỉ bất kỳ. Sau đó cấu hình JVM chạy ứng dụng với truststore phù hợp, chẳng hạn:
+`keytool` may prompt for a password to protect the truststore. This example is for a **test machine/scope**, not an endorsement to blindly trust arbitrary certificates. Then configure the JVM running the application with the appropriate truststore, for example:
 
 ```text
 -Djavax.net.ssl.trustStore=/secure/config/directory-truststore.p12
 -Djavax.net.ssl.trustStoreType=PKCS12
 ```
 
-Mật khẩu truststore (khi cần) phải được cấp qua cơ chế quản lý bí mật của môi trường; tránh ghi trực tiếp credential vào repository hoặc tài liệu cấu hình công khai. Đường dẫn truststore, chứng chỉ CA, quyền đọc file và cách JVM nạp cấu hình phụ thuộc môi trường triển khai.
+The truststore password (when required) must be supplied via the environment's secret management mechanism; avoid committing credentials directly into repositories or public configuration files. The truststore path, CA certificates, file read permissions, and how the JVM loads configuration depend on the deployment environment.
 
-**Phân biệt:** truststore chứa **chứng chỉ dùng để xác minh phía server**; nó không phải password LDAP. Nếu directory yêu cầu **mutual TLS** với client certificate thì cần thêm cấu hình key material, nhưng đó là cơ chế TLS/client authentication khác và **không phải điều kiện mặc định của LDAP simple bind**.
+**Distinction:** the truststore holds **certificates used to verify the server**; it is not an LDAP password. If the directory requires **mutual TLS** with a client certificate, additional key material configuration is needed, but that is a separate TLS/client-authentication mechanism and **not a default requirement of LDAP simple bind**.
 
-## 5. Cấu hình Spring Boot dùng simple bind qua LDAPS
+## 5. Configuring Spring Boot for Simple Bind Over LDAPS
 
-Ví dụ `application.yml`:
+Example `application.yml`:
 
 ```yaml
 spring:
@@ -146,28 +146,28 @@ spring:
     password: ${LDAP_BIND_PASSWORD}
 ```
 
-Trong đó:
+Where:
 
-| Thuộc tính | Vai trò |
+| Property | Role |
 | --- | --- |
-| `spring.ldap.urls` | Danh sách endpoint LDAP; dùng `ldaps://` để khởi đầu bằng TLS. |
-| `spring.ldap.base` | DN gốc cho các thao tác LDAP tương đối, ví dụ `dc=example,dc=org`. |
-| `spring.ldap.username` | DN tài khoản mà context dùng để bind, thường là **service account**. |
-| `spring.ldap.password` | Mật khẩu của service account, nên lấy từ secret/biến môi trường. |
+| `spring.ldap.urls` | List of LDAP endpoints; use `ldaps://` to start with TLS. |
+| `spring.ldap.base` | Root DN for relative LDAP operations, e.g., `dc=example,dc=org`. |
+| `spring.ldap.username` | Account DN used by the context to bind, typically a **service account**. |
+| `spring.ldap.password` | Service account password, retrieved from secrets/environment variables. |
 
-Ví dụ giá trị cho `LDAP_BIND_DN` là:
+An example value for `LDAP_BIND_DN` is:
 
 ```text
 cn=svc-directory-reader,ou=services,dc=example,dc=org
 ```
 
-**DN tài khoản bind** là DN đầy đủ theo cấu trúc directory, không phải đơn thuần `alice`. Một directory có thể hỗ trợ dạng tên xác thực khác, nhưng khi dùng simple bind trong ví dụ này nên truyền DN được server chấp nhận.
+The **bind account DN** is a full DN matching the directory structure, not simply `alice`. A directory may support other authentication forms, but when using simple bind in this example, supply a DN accepted by the server.
 
-Không hardcode mật khẩu hoặc đưa mật khẩu vào URL. Không in toàn bộ `Environment`, cấu hình sau khi resolve placeholder hoặc bean chứa password ra log. Với ứng dụng triển khai thực tế, dùng secret manager hoặc khả năng cung cấp secret an toàn của hạ tầng; tránh đặt default password yếu ngay trong `application.yml`.
+Never hardcode passwords or embed passwords in URLs. Never print the entire `Environment`, resolved configuration properties, or password-bearing beans to logs. In real deployments, use a secret manager or secure infrastructure secret injection; avoid putting weak default passwords directly in `application.yml`.
 
-### 5.1. Spring Boot và `LdapTemplate`
+### 5.1. Spring Boot and `LdapTemplate`
 
-Khi có dependency Spring LDAP và auto-configuration phù hợp, Spring Boot có thể tạo `ContextSource` và `LdapTemplate` từ `spring.ldap.*`. Service sử dụng nó như sau:
+With the Spring LDAP dependency and auto-configuration present, Spring Boot can create `ContextSource` and `LdapTemplate` from `spring.ldap.*`. A service uses it as follows:
 
 ```java
 package com.example.directory;
@@ -206,16 +206,16 @@ public class SecureDirectoryReader {
 }
 ```
 
-Ở ví dụ này:
+In this example:
 
-- `ContextSource` dùng `LDAP_BIND_DN` và `LDAP_BIND_PASSWORD` để xác thực với directory khi lấy connection. Spring Data LDAP repository cũng dựa trên cơ sở kết nối này nếu được cấu hình cùng context.
-- `LdapTemplate` không tự khiến một URL `ldap://` trở nên mã hóa: **an toàn của connection nằm ở cấu hình LDAPS/StartTLS và xác minh TLS**.
-- `base("ou=people")` là DN tương đối với `spring.ldap.base=dc=example,dc=org`. Chọn đúng nhánh và scope để giảm phạm vi tra cứu.
-- Tài khoản `svc-directory-reader` chỉ cần quyền đọc những entry/thuộc tính nghiệp vụ cho phép. Không dùng tài khoản quản trị schema hoặc quản trị toàn directory cho thao tác tra cứu thông thường.
+- `ContextSource` uses `LDAP_BIND_DN` and `LDAP_BIND_PASSWORD` to authenticate with the directory when obtaining connections. Spring Data LDAP repositories also rely on this underlying connection if configured with the same context.
+- `LdapTemplate` does not make an `ldap://` URL encrypted on its own: **connection security comes from LDAPS/StartTLS configuration and TLS verification**.
+- `base("ou=people")` is a relative DN under `spring.ldap.base=dc=example,dc=org`. Pick the right branch and scope to narrow the search range.
+- The `svc-directory-reader` account only needs read permissions for permitted entries/attributes. Never use a schema admin or full directory admin account for routine lookups.
 
-### 5.2. Cấu hình thủ công khi không dùng auto-configuration
+### 5.2. Manual Configuration Without Auto-Configuration
 
-Với Spring LDAP, `LdapContextSource` là thành phần tạo context LDAP. Khi tự cấu hình ứng dụng, có thể khai báo:
+In Spring LDAP, `LdapContextSource` creates LDAP contexts. When configuring an application manually, you can declare:
 
 ```java
 package com.example.directory;
@@ -236,9 +236,9 @@ public class LdapConfiguration {
             @Value("${app.ldap.bind-dn}") String bindDn,
             @Value("${app.ldap.bind-password}") String password) {
         LdapContextSource source = new LdapContextSource();
-        source.setUrl(url);           // Ví dụ: ldaps://ldap.example.org:636
+        source.setUrl(url);           // Example: ldaps://ldap.example.org:636
         source.setBase(base);         // dc=example,dc=org
-        source.setUserDn(bindDn);     // DN service account
+        source.setUserDn(bindDn);     // Service account DN
         source.setPassword(password);
         return source;
     }
@@ -250,32 +250,32 @@ public class LdapConfiguration {
 }
 ```
 
-Đây là **cấu hình thay thế** cho auto-configuration, không nên tạo hai bộ `ContextSource` khác nhau một cách vô tình. Phần `@Value` đọc từ các property `app.ldap.*` do ứng dụng tự khai báo; nó **không** đọc `spring.ldap.*` của ví dụ trước. Spring quản lý vòng đời bean và gọi các bước khởi tạo cần thiết. Tính an toàn TLS vẫn đến từ URL, truststore, chính sách JVM và TLS handshake, không phải từ tên lớp `LdapContextSource`.
+This is an **alternative configuration** to auto-configuration; avoid accidentally creating two different `ContextSource` sets. The `@Value` annotations read from application-defined `app.ldap.*` properties; they **do not** read `spring.ldap.*` from the earlier example. Spring manages the bean lifecycle and invokes required initialization steps. TLS security still depends on the URL, truststore, JVM policy, and TLS handshake, not on the `LdapContextSource` class name.
 
-## 6. Service account bind khác xác thực người dùng cuối
+## 6. Service Account Bind Differs from End-User Authentication
 
-Trong ứng dụng LDAP có hai tình huống rất dễ bị lẫn:
+Two scenarios in LDAP applications are frequently confused:
 
-**A. Service bind:** ứng dụng kết nối như tài khoản `cn=svc-directory-reader,...` để tìm entry, đọc thuộc tính hoặc thao tác CRUD theo ACL. Điều này xác thực **ứng dụng với directory**, không tự động xác thực người dùng đang gọi REST API.
+**A. Service bind:** the application connects as `cn=svc-directory-reader,...` to search entries, read attributes, or perform CRUD operations allowed by ACLs. This authenticates **the application to the directory**; it does not automatically authenticate the end user calling a REST API.
 
-**B. User bind:** ứng dụng kiểm tra mật khẩu của một người dùng cụ thể, chẳng hạn Alice, bằng cơ chế bind phù hợp. Có thể dùng `LdapTemplate.authenticate(...)` để tra tìm entry theo điều kiện rồi thử xác thực với mật khẩu được cung cấp.
+**B. User bind:** the application verifies a specific user's password, such as Alice's, using an appropriate bind flow. You can use `LdapTemplate.authenticate(...)` to locate the matching entry and attempt authentication with the supplied password.
 
 ```mermaid
 sequenceDiagram
-    participant C as Client đăng nhập
-    participant A as Ứng dụng Spring
+    participant C as Login Client
+    participant A as Spring App
     participant L as LDAP directory
-    C->>A: uid và password
-    A->>L: Kết nối TLS, service bind để tìm DN
-    L-->>A: DN entry của uid
-    A->>L: Simple bind với DN người dùng trên TLS
-    L-->>A: Thành công / thông tin xác thực không hợp lệ
-    A-->>C: Kết quả đăng nhập theo chính sách ứng dụng
+    C->>A: uid and password
+    A->>L: TLS connection, service bind to find DN
+    L-->>A: Entry DN for uid
+    A->>L: Simple bind with user DN over TLS
+    L-->>A: Success / invalid credentials
+    A-->>C: Login result per application policy
 ```
 
-Sequence diagram mô tả **quy trình logic**: số lượng context/kết nối thực tế do Spring LDAP quản lý. Nếu tài khoản dịch vụ chỉ dùng để đọc danh bạ, nó không nên có quyền sửa password của người dùng. Nếu ứng dụng cần phân quyền theo nhóm, nhóm/quyền phải được kiểm tra theo chính sách nghiệp vụ và không đồng nhất với việc bind đã thành công.
+The sequence diagram illustrates the **logical flow**: the actual number of contexts/connections is managed by Spring LDAP. If the service account is solely for reading the directory, it should not have permission to change user passwords. If the application authorizes by groups, groups/permissions must be evaluated per business policy rather than equated with a successful bind.
 
-### 6.1. Ví dụ kiểm tra mật khẩu người dùng qua `LdapTemplate`
+### 6.1. Example Verifying a User Password via `LdapTemplate`
 
 ```java
 package com.example.directory;
@@ -295,12 +295,12 @@ public class DirectoryPasswordVerifier {
     }
 
     public boolean verify(String uid, String password) {
-        // Chính sách UID chỉ là ví dụ của một sản phẩm dùng ASCII.
+        // UID policy is just an example for an ASCII-based product.
         if (uid == null || !uid.matches("[A-Za-z0-9._-]{1,64}")) {
             return false;
         }
-        // Không được để password rỗng đi tới simple bind:
-        // LDAP có ngữ nghĩa unauthenticated/anonymous bind riêng.
+        // Do not allow empty password to reach simple bind:
+        // LDAP has distinct unauthenticated/anonymous bind semantics.
         if (password == null || password.isEmpty()) {
             return false;
         }
@@ -316,23 +316,23 @@ public class DirectoryPasswordVerifier {
 }
 ```
 
-Điều kiện `.is(uid)` giúp giá trị được mã hóa theo cú pháp LDAP filter, thay vì nối input thô vào filter. `LdapTemplate.authenticate(...)` được dùng trên **ContextSource đã cấu hình bảo mật TLS**, vì giai đoạn bind với password người dùng cũng phải bảo vệ kênh.
+The `.is(uid)` predicate ensures the value is escaped according to LDAP filter syntax instead of concatenating raw input into a filter. `LdapTemplate.authenticate(...)` runs on a **ContextSource configured with TLS security**, because the bind step carrying the user's password also requires channel protection.
 
-**Không** đọc `userPassword` từ LDAP rồi tự so sánh với password request. Directory phải thực hiện xác thực và áp dụng các chính sách của nó. Tuyệt đối không log `password`, không đưa password vào exception message, và không cache mật khẩu người dùng.
+**Never** read `userPassword` from LDAP and compare it manually against the request password. The directory must perform authentication and enforce its policies. Strictly never log `password`, include passwords in exception messages, or cache user passwords.
 
-Khi triển khai đăng nhập thật, nên tích hợp **Spring Security LDAP** để quản lý phiên đăng nhập, xác thực, xử lý tài khoản và giới hạn truy cập phù hợp; ví dụ trên chủ yếu minh họa simple bind ở tầng LDAP, **không phải** một cơ chế đăng nhập ứng dụng hoàn chỉnh.
+For real-world login flows, integrate **Spring Security LDAP** to handle login sessions, authentication, account state, and appropriate access controls; the snippet above primarily illustrates simple bind at the LDAP layer, **not** a complete application login solution.
 
-### 6.2. Password rỗng là rủi ro đặc biệt
+### 6.2. Empty Passwords Are a Special Risk
 
-Trong các biến thể của LDAP simple bind, DN không rỗng đi cùng password rỗng có thể mang ngữ nghĩa **unauthenticated authentication** (hoặc bị server từ chối). Nó không có nghĩa mật khẩu của người dùng đã được xác minh. Vì vậy, API đăng nhập phải **từ chối mật khẩu rỗng trước khi gọi bind**, bất kể directory và thư viện có chính sách từ chối riêng hay không.
+In variants of LDAP simple bind, a non-empty DN paired with an empty password can trigger **unauthenticated authentication** semantics (or be rejected by the server). It does not mean the user's password was verified. Therefore, a login API must **reject empty passwords before calling bind**, regardless of whether the directory or library enforces its own rejection policy.
 
-Không dùng `String.trim()` để “chuẩn hóa” mật khẩu. Khoảng trắng đầu/cuối có thể là một phần của mật khẩu hợp lệ; nếu sửa chuỗi trước khi bind, ứng dụng sẽ xác thực một giá trị **khác** giá trị người dùng cung cấp. Chỉ áp dụng chính sách độ dài/định dạng mật khẩu theo hợp đồng xác thực cụ thể, không dùng chung validator cho UID hoặc tên.
+Do not use `String.trim()` to "normalize" passwords. Leading or trailing spaces may be part of a valid password; altering the string before bind causes the application to authenticate a value **different** from what the user supplied. Apply only length/format policies specified by the authentication contract, without reusing validators meant for UIDs or names.
 
-## 7. Kiểm thử kết nối TLS và simple bind bằng công cụ LDAP
+## 7. Testing TLS Connections and Simple Bind with LDAP Tools
 
-Trong môi trường kiểm thử cô lập, các công cụ OpenLDAP có thể giúp phân biệt vấn đề **TLS** và vấn đề **thông tin xác thực**.
+In an isolated test environment, OpenLDAP utilities help separate **TLS** issues from **credential** issues.
 
-### 7.1. Kiểm tra LDAPS
+### 7.1. Testing LDAPS
 
 ```bash
 ldapwhoami -x \
@@ -341,9 +341,9 @@ ldapwhoami -x \
   -W
 ```
 
-`-x` chọn simple authentication, `-D` chỉ DN và `-W` yêu cầu nhập password tương tác (không in password trong command). Khi thành công, máy chủ thường trả thông tin identity của kết nối như `dn:...`, tùy hỗ trợ của directory.
+`-x` selects simple authentication, `-D` specifies the DN, and `-W` prompts interactively for the password (without printing it in the command). When successful, the server typically returns the connection's identity such as `dn:...`, depending on directory support.
 
-### 7.2. Kiểm tra StartTLS với yêu cầu bắt buộc nâng cấp
+### 7.2. Testing StartTLS with Mandatory Upgrade
 
 ```bash
 ldapwhoami -x -ZZ \
@@ -352,27 +352,27 @@ ldapwhoami -x -ZZ \
   -W
 ```
 
-Trong OpenLDAP CLI, `-ZZ` yêu cầu StartTLS phải thành công; nếu quá trình nâng cấp thất bại, lệnh phải báo lỗi thay vì tiếp tục xác thực trên plaintext. Dùng `-ZZ` thay cho quy trình có thể tùy chọn TLS khi mục tiêu là bảo vệ simple bind.
+In the OpenLDAP CLI, `-ZZ` requires StartTLS to succeed; if the upgrade fails, the command fails instead of continuing authentication in plaintext. Use `-ZZ` rather than optional TLS modes when the goal is protecting simple bind.
 
-Các công cụ OpenLDAP có cơ chế riêng để tin CA (ví dụ cấu hình trust CA trong `ldap.conf` hoặc biến môi trường tương ứng). **Truststore của JVM không mặc nhiên là nguồn tin cậy cho `ldapwhoami`**: một lệnh CLI thành công không chứng minh Java client đã cấu hình đúng TLS, và ngược lại.
+OpenLDAP tools have their own mechanism for trusting CAs (such as CA trust configuration in `ldap.conf` or corresponding environment variables). **The JVM truststore is not automatically the trust source for `ldapwhoami`**: a passing CLI command does not prove the Java client has TLS configured properly, and vice versa.
 
-### 7.3. Phân biệt kết quả kiểm thử
+### 7.3. Distinguishing Test Outcomes
 
-| Tình huống | Kỳ vọng đúng |
+| Scenario | Expected Behavior |
 | --- | --- |
-| URL LDAPS, CA/tên máy chủ hợp lệ, đúng DN và mật khẩu | Simple bind thành công, thao tác LDAP tiếp tục theo ACL. |
-| Đúng TLS nhưng sai mật khẩu | Directory từ chối bind (thường mã LDAP `49 invalidCredentials`). |
-| Chứng chỉ không được tin | TLS handshake thất bại **trước** khi gửi password. |
-| Chứng chỉ sai tên hostname | Client từ chối server, không hạ cấp xác minh. |
-| Server không hỗ trợ StartTLS trong luồng bắt buộc | Không gửi password; báo lỗi. |
-| Bind thành công nhưng đọc nhánh ngoài quyền | Search/modify bị hạn chế bởi ACL hoặc không thấy dữ liệu. |
-| Tài khoản bị khóa/hết hạn | Có thể nhận lỗi xác thực/chính sách tùy directory. |
+| Valid LDAPS URL, CA/hostname, DN, and password | Simple bind succeeds; LDAP operations proceed per ACLs. |
+| Valid TLS, but wrong password | Directory rejects bind (typically LDAP code `49 invalidCredentials`). |
+| Untrusted certificate | TLS handshake fails **before** sending the password. |
+| Certificate hostname mismatch | Client rejects server without downgrading verification. |
+| Server lacks StartTLS in a mandatory flow | No password sent; error reported. |
+| Bind succeeds, but reading out-of-scope branch | Search/modify restricted by ACL or returns no data. |
+| Locked/expired account | May return authentication/policy error depending on directory. |
 
-## 8. Kiểm thử tích hợp với Spring Data LDAP
+## 8. Integration Testing with Spring Data LDAP
 
-Một test chỉ mock `LdapTemplate` không chứng minh TLS đã được thiết lập hoặc password thực sự được directory kiểm tra. Integration test cần **directory test có LDAPS, chứng chỉ hợp lệ và fixture riêng**, không sử dụng account production.
+A test that only mocks `LdapTemplate` does not prove TLS was established or that passwords were actually checked by the directory. Integration tests require a **test directory with LDAPS, valid certificates, and dedicated fixtures**, never production accounts.
 
-Ví dụ cấu hình cho profile `test`:
+Example configuration for a `test` profile:
 
 ```yaml
 spring:
@@ -383,9 +383,9 @@ spring:
     password: ${LDAP_TEST_BIND_PASSWORD}
 ```
 
-Test runner phải cấp `LDAP_TEST_URL` theo dạng `ldaps://...`, cùng certificate truststore phù hợp. Không đặt giá trị default trỏ tới production khi biến môi trường thiếu. Nên tạo fail-fast validation ở cấu hình test để ngăn nhầm URL không bảo mật.
+The test runner must supply `LDAP_TEST_URL` as `ldaps://...` along with the matching certificate truststore. Do not put default values pointing to production when environment variables are absent. Add fail-fast validation in test configuration to prevent accidental insecure URLs.
 
-Giả sử directory test có entry `uid=alice,ou=people,dc=example,dc=org` với mật khẩu test và một tài khoản dịch vụ đủ quyền tìm người dùng:
+Suppose the test directory contains `uid=alice,ou=people,dc=example,dc=org` with a test password and a service account authorized to search users:
 
 ```java
 package com.example.directory;
@@ -407,7 +407,7 @@ class SecureLdapAuthenticationIT {
     void authenticatesExistingUserThroughTls() {
         String password = System.getenv("LDAP_TEST_ALICE_PASSWORD");
         if (password == null || password.isEmpty()) {
-            throw new IllegalStateException("Thiếu credential của fixture test");
+            throw new IllegalStateException("Missing test fixture credentials");
         }
 
         assertTrue(verifier.verify("alice", password));
@@ -417,87 +417,87 @@ class SecureLdapAuthenticationIT {
 }
 ```
 
-Đây là **test minh họa**, chỉ chạy được khi directory test đã tạo đúng tài khoản/mật khẩu và Spring Boot đã có các dependency/bean tương ứng. Nếu sử dụng chung directory, các test thay đổi password phải có fixture tách biệt và cleanup xác định trước.
+This is an **illustrative test**, runnable only when the test directory already contains the matching account/password and Spring Boot has the required dependencies/beans. When sharing a test directory, tests that mutate passwords must use isolated fixtures and deterministic cleanup.
 
-**Để xác minh TLS đúng nghĩa, cần thêm test âm tính:** cấu hình một endpoint test có chứng chỉ chưa được tin hoặc sai hostname, xác nhận kết nối thất bại **trước** khi simple bind thành công. Test xác thực đúng/sai mật khẩu một mình không chứng minh certificate verification đang được bật. Không “sửa” bài test này bằng một `TrustManager` bỏ kiểm tra chứng chỉ.
+**To truly verify TLS, add negative tests:** configure a test endpoint with an untrusted certificate or mismatched hostname and confirm the connection fails **before** simple bind succeeds. Testing valid/invalid passwords alone does not prove certificate verification is enabled. Never "fix" such tests with a `TrustManager` that skips certificate checks.
 
-### Checklist kiểm thử tối thiểu
+### Minimum Testing Checklist
 
-1. Kết nối LDAPS với CA và hostname hợp lệ thành công.
-2. Sai CA hoặc hostname phải thất bại; không fallback `ldap://`.
-3. Service account bind thành công nhưng chỉ đọc đúng OU/attribute được ACL cấp.
-4. User bind đúng mật khẩu trả thành công; sai mật khẩu và mật khẩu rỗng bị từ chối.
-5. Filter tìm DN người dùng được xây an toàn; đầu vào đặc biệt như `*` không biến thành wildcard tùy ý.
-6. Password không xuất hiện trong log, exception response, test report hoặc cấu hình đã commit.
-7. Khi directory không sẵn sàng, ứng dụng phân loại đó là lỗi hạ tầng, không coi là “sai mật khẩu” với tác dụng phụ không mong muốn.
+1. LDAPS connection with a valid CA and hostname succeeds.
+2. Wrong CA or hostname fails; no fallback to `ldap://`.
+3. Service account bind succeeds but reads only the OUs/attributes granted by ACLs.
+4. User bind with valid password succeeds; wrong password and empty password are rejected.
+5. Filters locating user DNs are built safely; special input like `*` does not turn into arbitrary wildcards.
+6. Passwords never appear in logs, exception responses, test reports, or committed configuration.
+7. When the directory is unavailable, the app classifies it as an infrastructure failure rather than reporting "wrong password" with unintended side effects.
 
-## 9. Lỗi thường gặp và chẩn đoán
+## 9. Common Errors and Troubleshooting
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách kiểm tra/cải thiện |
+| Symptom | Possible Cause | How to Check / Improve |
 | --- | --- | --- |
-| `PKIX path building failed` / `SSLHandshakeException` | JVM chưa tin CA, thiếu intermediate cert hoặc truststore sai. | Kiểm tra chuỗi CA và truststore của đúng JVM đang chạy; không dùng trust-all. |
-| Lỗi hostname/certificate mismatch | URL dùng IP/alias không nằm trong certificate SAN. | Sửa tên DNS hoặc cấp chứng chỉ phù hợp; không tắt hostname verification. |
-| `invalidCredentials` (LDAP 49) | DN/password sai, account bị khóa/hết hạn hoặc chính sách directory khác. | Xác minh tài khoản test, DN, chính sách bind và trạng thái server; tránh lộ chi tiết cho client. |
-| `CommunicationException` / timeout | Sai port, DNS, firewall, TLS hoặc server không sẵn sàng. | Kiểm tra URL, khả năng kết nối, timeout và TLS logs có kiểm soát. |
-| URL `ldap://` chạy nhưng password không được bảo vệ | Chưa bật hoặc chưa hoàn tất StartTLS. | Dùng LDAPS hoặc StartTLS bắt buộc **trước bind**. |
-| Service account bind thành công nhưng search thất bại | ACL không cho đọc base/attribute hoặc search base sai. | Phân biệt xác thực kết nối với quyền truy cập và DN tương đối. |
-| Tài khoản người dùng có password rỗng vẫn được báo xác thực | Ứng dụng bỏ qua ràng buộc empty password hoặc nhầm với unauthenticated bind. | Từ chối empty password trước khi bind; không xem bind không xác thực là đăng nhập thành công. |
-| Test CLI thành công nhưng ứng dụng Java lỗi TLS | CLI và JVM dùng kho CA/cấu hình hostname riêng. | Kiểm tra truststore, tên URL và TLS policy của từng client. |
-| Kết nối được nhưng tự động chuyển sang LDAP plaintext khi TLS lỗi | Cấu hình fallback gây downgrade. | Fail closed; kiểm tra rõ mọi LDAP endpoint dự phòng cũng có TLS hợp lệ. |
-| Simple bind thành công nhưng API vẫn cần quyết định quyền | Xác thực không tự xác định roles/permissions của ứng dụng. | Ánh xạ quyền qua chính sách ứng dụng, ACL và cơ chế authorization phù hợp. |
+| `PKIX path building failed` / `SSLHandshakeException` | JVM does not trust CA, missing intermediate cert, or wrong truststore. | Inspect CA chain and truststore of the exact running JVM; never use trust-all. |
+| Hostname/certificate mismatch error | URL uses an IP/alias absent from certificate SAN. | Fix DNS name or issue a matching certificate; do not disable hostname verification. |
+| `invalidCredentials` (LDAP 49) | Wrong DN/password, locked/expired account, or other directory policy. | Verify test account, DN, bind policy, and server state; avoid leaking details to clients. |
+| `CommunicationException` / timeout | Wrong port, DNS, firewall, TLS, or server unavailable. | Check URL, reachability, timeouts, and controlled TLS logs. |
+| `ldap://` URL works, but password is unprotected | StartTLS not enabled or not completed. | Use LDAPS or mandatory StartTLS **before bind**. |
+| Service account bind succeeds, but search fails | ACL forbids reading base/attribute, or wrong search base. | Separate connection authentication from access permissions and relative DNs. |
+| User account with empty password reports authenticated | App skipped empty-password check or triggered unauthenticated bind. | Reject empty passwords before bind; never treat unauthenticated bind as login success. |
+| CLI test succeeds, but Java app fails TLS | CLI and JVM use separate CA stores/hostname settings. | Inspect each client's truststore, URL name, and TLS policy. |
+| Connects, but falls back to plaintext LDAP when TLS fails | Fallback config causes a downgrade. | Fail closed; verify every fallback LDAP endpoint also has valid TLS. |
+| Simple bind succeeds, yet API still needs authorization decisions | Authentication alone does not define app roles/permissions. | Map privileges through application policy, ACLs, and proper authorization checks. |
 
-**Phân biệt rõ các loại thất bại:** sai mật khẩu là lỗi xác thực; lỗi TLS certificate là lỗi **xác thực máy chủ/kênh bảo mật**; lỗi ACL là **không đủ quyền** sau khi đã bind; lỗi schema hoặc dữ liệu là lỗi thao tác directory. Đừng bắt tất cả exception rồi trả “sai mật khẩu” trong log hoặc response.
+**Clearly distinguish failure categories:** a wrong password is an authentication failure; a TLS certificate error is a **server authentication/secure channel** failure; an ACL error is **insufficient authorization** after bind; a schema or data error is a directory operation error. Never catch all exceptions and return "wrong password" in logs or responses.
 
-## 10. Những sai lầm bảo mật cần tránh
+## 10. Security Mistakes to Avoid
 
-**1. Gửi simple bind trên plaintext.** LDAP `ldap://` không tự tạo TLS. Nếu chọn StartTLS, phải đợi nâng cấp thành công và kiểm tra chứng chỉ trước khi gửi password.
+**1. Sending simple bind over plaintext.** `ldap://` does not create TLS automatically. If choosing StartTLS, wait for the upgrade to succeed and verify the certificate before sending the password.
 
-**2. Tin mọi chứng chỉ để tránh lỗi.** Việc bỏ kiểm tra CA/hostname có thể cho phép máy chủ giả mạo nhận credential, dù kết nối có mã hóa.
+**2. Trusting every certificate to silence errors.** Skipping CA/hostname verification lets an impersonating server capture credentials, even though the connection is encrypted.
 
-**3. Dùng tài khoản quản trị toàn directory cho mọi query.** Service account nên có quyền tối thiểu; thao tác đọc danh bạ và thao tác tạo/sửa account cần trách nhiệm và credential riêng nếu phù hợp.
+**3. Using a directory-wide admin account for all queries.** A service account should follow least privilege; directory reads and account creation/modification should use separate responsibilities and credentials where appropriate.
 
-**4. Đưa password vào mã nguồn, URL hoặc log.** Quản lý password bằng secret store và hạn chế ai có quyền xem env, process/config dumps, exception traces. Luân chuyển credential có quy trình kiểm thử và triển khai an toàn.
+**4. Putting passwords in source code, URLs, or logs.** Manage passwords in a secret store and restrict access to environment variables, process/config dumps, and exception traces. Rotate credentials with tested, secure deployment procedures.
 
-**5. Dùng mật khẩu người dùng làm điều kiện search filter.** Server phải thực hiện bind/authentication; không tự tìm `userPassword` và so sánh chuỗi trên client.
+**5. Using a user's password inside a search filter.** The server must perform bind/authentication; never fetch `userPassword` and compare strings on the client.
 
-**6. Tạo DN tìm người dùng bằng cách nối raw input.** Nếu cần xác định DN từ `uid`, dùng query builder để tìm entry hoặc `LdapNameBuilder` tạo DN đúng cú pháp; đừng cho request quyết định OU tùy ý.
+**6. Building user DNs by concatenating raw input.** To resolve a DN from `uid`, use the query builder to locate the entry or `LdapNameBuilder` to construct a syntactically valid DN; never let user requests dictate arbitrary OUs.
 
-**7. Quên xử lý login abuse.** Simple bind không tự cung cấp rate limiting, chống brute force, MFA, session management hoặc kiểm soát account enumeration cho API web. Những cơ chế này cần được xử lý ở tầng ứng dụng/identity solution và tích hợp với chính sách directory.
+**7. Forgetting login abuse protections.** Simple bind does not automatically provide rate limiting, brute-force protection, MFA, session management, or account enumeration defenses for web APIs. Handle those at the application/identity layer alongside directory policies.
 
-**8. Nhầm TLS với authorization.** TLS bảo vệ kết nối; thành công của simple bind chứng minh thông tin xác thực phù hợp với chính sách server, nhưng không mặc nhiên cho phép caller sửa mọi entry hoặc dùng mọi chức năng ứng dụng.
+**8. Confusing TLS with authorization.** TLS protects the connection; a successful simple bind proves credentials match server policy, not that the caller is allowed to edit every entry or invoke every application feature.
 
-## 11. Bài tập thực hành
+## 11. Practice Exercises
 
-**Bài 1.** Ứng dụng có cấu hình `ldap://ldap.example.org:389`, gửi DN/mật khẩu simple bind rồi mới gọi StartTLS. Lỗi nằm ở đâu?
+**Exercise 1.** An application configures `ldap://ldap.example.org:389`, sends the simple bind DN/password, and calls StartTLS afterward. Where is the bug?
 
-**Đáp án:** Password được gửi **trước** khi kênh TLS được thiết lập. Phải thực hiện StartTLS và xác minh server thành công trước BindRequest, hoặc dùng LDAPS từ đầu. Lỗi nâng cấp phải dừng xác thực, không fallback plaintext.
+**Answer:** The password is sent **before** the TLS channel is established. StartTLS and server verification must succeed before `BindRequest`, or LDAPS must be used from the start. Upgrade failures must halt authentication without falling back to plaintext.
 
-**Bài 2.** Vì sao chỉ thay URL từ `ldap://` sang `ldaps://` nhưng bỏ qua xác minh certificate vẫn có rủi ro?
+**Exercise 2.** Why is switching the URL from `ldap://` to `ldaps://` while skipping certificate verification still risky?
 
-**Đáp án:** TLS không xác minh đúng danh tính server có thể mã hóa kết nối tới **máy chủ giả mạo**. Phải kiểm tra trust chain, hostname, thời hạn/policy chứng chỉ và không dùng trust-all.
+**Answer:** TLS without proper server identity verification can encrypt a connection to an **impostor server**. You must verify the trust chain, hostname, validity/policy, and never use trust-all.
 
-**Bài 3.** `spring.ldap.base=dc=example,dc=org`, `spring.ldap.username=cn=svc-reader,ou=services,dc=example,dc=org`. Ứng dụng đã xác thực người gọi REST API là Alice chưa?
+**Exercise 3.** `spring.ldap.base=dc=example,dc=org`, `spring.ldap.username=cn=svc-reader,ou=services,dc=example,dc=org`. Has the application authenticated the REST API caller as Alice?
 
-**Đáp án:** Chưa. Nó mới cung cấp credential tài khoản **dịch vụ** cho LDAP context. Nếu cần xác thực Alice, phải có quy trình user authentication riêng, ví dụ `LdapTemplate.authenticate(...)` trên kênh TLS hoặc tích hợp Spring Security LDAP.
+**Answer:** No. That only supplies the **service account** credentials for the LDAP context. To authenticate Alice, run a separate user authentication flow such as `LdapTemplate.authenticate(...)` over TLS or integrate Spring Security LDAP.
 
-**Bài 4.** User nhập password rỗng; vì sao không nên gửi nó tới simple bind để server “tự quyết định”?
+**Exercise 4.** A user submits an empty password; why shouldn't you pass it to simple bind and let the server "decide"?
 
-**Đáp án:** LDAP có ngữ nghĩa anonymous/unauthenticated bind cho một số tổ hợp DN/password rỗng. Ứng dụng đăng nhập phải từ chối rỗng ngay từ đầu để không nhầm trạng thái kết nối thành xác thực người dùng.
+**Answer:** LDAP defines anonymous/unauthenticated bind semantics for certain empty-password DN combinations. A login application must reject empty passwords upfront so a connection state is never mistaken for user authentication.
 
-**Bài 5.** Công cụ `ldapwhoami -x -ZZ` kết nối thành công, nhưng ứng dụng Java gặp `PKIX path building failed`. Có mâu thuẫn không?
+**Exercise 5.** `ldapwhoami -x -ZZ` connects successfully, but the Java application fails with `PKIX path building failed`. Is there a contradiction?
 
-**Đáp án:** Không. CLI OpenLDAP và JVM có cấu hình CA/truststore khác nhau; phải kiểm tra CA và hostname trong **JVM chạy ứng dụng**, không tắt verification.
+**Answer:** No. The OpenLDAP CLI and the JVM use different CA/truststore configurations; inspect the CA and hostname in the **JVM running the application**, without disabling verification.
 
-**Bài 6.** Service account bind thành công nhưng `ldapTemplate.search(...)` báo thiếu quyền khi đọc `ou=admins`. Cần sửa thế nào?
+**Exercise 6.** Service account bind succeeds, yet `ldapTemplate.search(...)` reports insufficient rights when reading `ou=admins`. How should this be fixed?
 
-**Đáp án:** Đầu tiên xác nhận API có thật sự cần nhánh đó không. Giữ search base và ACL theo quyền tối thiểu; nếu có nhu cầu được duyệt, cấp quyền phù hợp qua quản trị directory. Không nâng toàn bộ service account thành superuser chỉ để giải quyết một truy vấn.
+**Answer:** First confirm whether the API actually needs that branch. Keep search bases and ACLs aligned with least privilege; if approved, grant targeted permissions via directory administration. Never promote the entire service account to superuser just to satisfy one query.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-- **LDAP simple bind** dùng DN và mật khẩu để xác thực; chỉ thực hiện sau khi TLS đã bảo vệ kênh.
-- **LDAPS** tạo TLS từ đầu; **StartTLS** nâng cấp kết nối LDAP nhưng phải hoàn tất **trước** khi gửi password. Không fallback plaintext khi TLS thất bại.
-- **Xác minh chứng chỉ, hostname và trust chain** là bắt buộc để tránh lộ credential cho máy chủ giả mạo; không dùng trust-all.
-- Cấu hình `spring.ldap.urls` với `ldaps://`, `spring.ldap.username/password` từ secret store và `spring.ldap.base` đúng DN. Tài khoản dịch vụ chỉ có quyền tối thiểu.
-- **Service bind** không phải **user login**. `LdapTemplate.authenticate(...)` hoặc Spring Security LDAP cần quy trình riêng khi xác thực người dùng cuối.
-- Không nhầm **LDAP Bind operation** với `LdapTemplate.bind(...)` dùng để thêm entry.
-- Kiểm thử TLS thành công/thất bại, mật khẩu đúng/sai/rỗng, ACL và xử lý lỗi trên **directory test cô lập**; không sử dụng credential production.
+- **LDAP simple bind** uses a DN and password to authenticate; execute it only after TLS secures the channel.
+- **LDAPS** creates TLS from the start; **StartTLS** upgrades an LDAP connection and must complete **before** sending passwords. Never fall back to plaintext when TLS fails.
+- **Verifying certificates, hostnames, and trust chains** is mandatory to avoid leaking credentials to spoofed servers; never use trust-all.
+- Configure `spring.ldap.urls` with `ldaps://`, `spring.ldap.username/password` from a secret store, and `spring.ldap.base` with the right DN. Service accounts must follow least privilege.
+- **Service bind** is not **user login**. `LdapTemplate.authenticate(...)` or Spring Security LDAP requires a dedicated flow when authenticating end users.
+- Do not confuse the **LDAP Bind operation** with `LdapTemplate.bind(...)` used to add entries.
+- Test TLS success/failure, valid/wrong/empty passwords, ACLs, and error handling against an **isolated test directory**; never use production credentials.

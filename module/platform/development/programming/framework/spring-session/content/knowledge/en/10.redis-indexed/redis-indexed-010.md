@@ -1,61 +1,61 @@
-# Khác biệt giữa truy vấn phiên với danh sách tất cả người dùng
+# Difference Between Querying Sessions and Listing All Users
 
-Spring Session có thể lập chỉ mục phiên theo tên principal để ứng dụng tìm các phiên đang gắn với một người dùng đã biết. Khả năng này hữu ích khi cần xem người dùng đang đăng nhập ở những thiết bị nào, giới hạn số phiên đồng thời hoặc thu hồi các phiên của một tài khoản.
+Spring Session can index sessions by principal name so an application can locate sessions associated with a known user. This capability is useful when you need to see which devices a user is signed in on, enforce concurrent session limits, or revoke an account's sessions.
 
-Tuy nhiên, truy vấn phiên theo principal và liệt kê tất cả người dùng là hai bài toán khác nhau. Chỉ mục phiên trả lời câu hỏi “người dùng X có những phiên nào đang được lưu?”. Nó không phải danh bạ tài khoản, không chứa người dùng chưa từng tạo phiên và không cung cấp danh sách đầy đủ những người dùng trong hệ thống.
+However, querying sessions by principal and listing all users are two different problems. The session index answers "which stored sessions belong to user X?". It is not an account directory, does not include users who have never created a session, and does not provide a complete list of users in the system.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt bản ghi người dùng với phiên làm việc của người dùng.
-- Giải thích principal index trong Spring Session Redis.
-- Dùng `FindByIndexNameSessionRepository` để tìm các phiên của một principal đã biết.
-- Bảo đảm phiên được gắn với đúng principal để có thể tìm kiếm.
-- Thiết kế chức năng quản trị danh sách phiên và danh sách người dùng đúng nguồn dữ liệu.
-- Tránh dùng Redis key nội bộ như một API liệt kê tài khoản.
+- Distinguish user records from user sessions.
+- Explain the principal index in Spring Session Redis.
+- Use `FindByIndexNameSessionRepository` to find sessions for a known principal.
+- Ensure sessions are associated with the right principal so they can be queried.
+- Design admin views for session lists and user lists using the proper data sources.
+- Avoid using internal Redis keys as an account listing API.
 
-## 1. Người dùng và phiên là hai thực thể khác nhau
+## 1. Users and Sessions Are Two Different Entities
 
-Một người dùng là một tài khoản trong hệ thống. Tài khoản thường có bản ghi bền vững trong database người dùng, identity provider hoặc dịch vụ quản lý danh tính. Một phiên là trạng thái truy cập tạm thời được tạo khi người dùng hoặc một client bắt đầu sử dụng ứng dụng.
+A user is an account in the system. An account typically has a durable record in a user database, identity provider, or identity management service. A session is temporary access state created when a user or client begins interacting with the application.
 
-Quan hệ giữa chúng thường là một người dùng có thể có nhiều phiên:
+The relationship between them is typically one-to-many—one user can have multiple sessions:
 
 ~~~text
 User account
   userId = 42
   username = linh@example.test
        |
-       +---- Session A (laptop, trình duyệt)
+       +---- Session A (laptop, browser)
        |
-       +---- Session B (điện thoại)
+       +---- Session B (phone)
        |
-       +---- Session C (máy tính bảng)
+       +---- Session C (tablet)
 ~~~
 
-Một tài khoản có thể tồn tại nhưng chưa từng đăng nhập, hoặc hiện không có phiên nào còn hiệu lực. Ngược lại, một phiên có thể thuộc về khách chưa đăng nhập, ví dụ phiên ẩn danh chứa giỏ hàng hoặc trạng thái điều hướng.
+An account can exist without ever having signed in, or without any currently valid session. Conversely, a session can belong to an unauthenticated guest—for example, an anonymous session holding a shopping cart or navigation state.
 
-| Đối tượng | Câu hỏi nó trả lời | Nguồn dữ liệu phù hợp |
+| Entity | Question It Answers | Appropriate Data Source |
 |---|---|---|
-| Người dùng | Tài khoản nào tồn tại, đang hoạt động, bị khóa hoặc có vai trò gì? | User database hoặc identity provider |
-| Phiên | Session nào đang hoạt động, thuộc principal nào, được tạo và truy cập khi nào? | Spring Session repository |
-| Quan hệ người dùng - phiên | Người dùng đã xác thực đang có những phiên nào? | Principal index của repository phiên |
+| User | Which accounts exist, are active, are locked, or hold which roles? | User database or identity provider |
+| Session | Which sessions are active, which principal owns them, and when were they created and accessed? | Spring Session repository |
+| User–session relationship | Which sessions does an authenticated user currently have? | Session repository principal index |
 
-Vì vậy, “danh sách tất cả người dùng” phải lấy từ nguồn quản lý tài khoản. “Danh sách phiên của một người dùng” có thể lấy từ Spring Session nếu repository hỗ trợ principal index và phiên được gắn với principal.
+Therefore, "a list of all users" must come from the account management source. "A user's list of sessions" can come from Spring Session if the repository supports the principal index and the session is associated with a principal.
 
-## 2. Principal index trong Spring Session Redis
+## 2. The Principal Index in Spring Session Redis
 
-`FindByIndexNameSessionRepository` là abstraction của Spring Session cho phép tìm phiên theo một chỉ mục. Chỉ mục chuẩn thường dùng là:
+`FindByIndexNameSessionRepository` is Spring Session's abstraction for finding sessions by an index. The commonly used standard index is:
 
 ~~~java
 FindByIndexNameSessionRepository.PRINCIPAL_NAME_INDEX_NAME
 ~~~
 
-Giá trị của chỉ mục là tên principal, thường là username hoặc định danh ổn định mà ứng dụng chọn. Với repository Redis có lập chỉ mục, Spring Session duy trì cấu trúc phụ trợ để ánh xạ principal tới các session ID liên quan.
+The index value is the principal name, usually a username or stable identifier chosen by the application. With an indexed Redis repository, Spring Session maintains auxiliary structures mapping each principal to its associated session IDs.
 
-Khi ứng dụng truy vấn theo principal, repository dùng index để tìm các phiên phù hợp thay vì yêu cầu ứng dụng tự quét tất cả key phiên trong Redis.
+When the application queries by principal, the repository uses the index to locate matching sessions instead of forcing the application to scan every session key in Redis.
 
-Có thể hình dung index:
+You can visualize the index like this:
 
 ~~~text
 Principal index
@@ -69,15 +69,15 @@ Principal index
        +---- session-id-C
 ~~~
 
-Đây là mô hình khái niệm. Cách Redis lưu index, tên key và cấu trúc dữ liệu phụ trợ là chi tiết nội bộ phụ thuộc phiên bản và cấu hình. Ứng dụng nên dùng API `FindByIndexNameSessionRepository` thay vì thao tác trực tiếp trên các key index.
+This is a conceptual model. How Redis stores the index, exact key names, and auxiliary data structures are internal implementation details that depend on version and configuration. Applications should use the `FindByIndexNameSessionRepository` API rather than operating directly on index keys.
 
-Principal index không phải chỉ mục của bảng người dùng. Nó chỉ ghi nhận principal có liên quan tới các phiên mà repository đang quản lý và có thể lập chỉ mục.
+The principal index is not an index of your user table. It only tracks principals associated with sessions managed and indexable by the repository.
 
-## 3. Chọn repository có hỗ trợ chỉ mục
+## 3. Choosing an Index-Capable Repository
 
-Không phải mọi repository session đều hỗ trợ truy vấn theo principal. Với Redis, hãy chọn cấu hình Spring Session sử dụng repository có lập chỉ mục, thường là `RedisIndexedSessionRepository`.
+Not every session repository supports principal-based queries. With Redis, choose a Spring Session configuration that uses an indexed repository, typically `RedisIndexedSessionRepository`.
 
-Nếu dùng Spring Boot, cấu hình repository type theo phiên bản Boot đang sử dụng:
+When using Spring Boot, configure the repository type according to your Boot version:
 
 ~~~yaml
 spring:
@@ -87,15 +87,15 @@ spring:
       repository-type: indexed
 ~~~
 
-Tên property và khả năng cấu hình có thể thay đổi theo dòng Spring Boot. Hãy xác minh trong metadata cấu hình của đúng phiên bản. Với cấu hình Java thuần, có thể dùng annotation dành cho Redis indexed session, ví dụ `@EnableRedisIndexedHttpSession`, thay vì cấu hình repository Redis không lập chỉ mục.
+Property names and configuration options can vary across Spring Boot releases. Verify them against your exact version's configuration metadata. In pure Java configuration, use the Redis indexed session annotation—such as `@EnableRedisIndexedHttpSession`—rather than configuring a non-indexed Redis repository.
 
-Sau khi cấu hình, kiểm tra bean thực tế được tạo và bảo đảm nó triển khai `FindByIndexNameSessionRepository`. Nếu ứng dụng chỉ có repository không hỗ trợ index, lời gọi tìm phiên theo principal sẽ không có implementation phù hợp.
+After configuring, inspect the actual bean created and ensure it implements `FindByIndexNameSessionRepository`. If the application only has a non-indexed repository, calls to look up sessions by principal will have no supporting implementation.
 
-## 4. Truy vấn phiên cho một principal đã biết
+## 4. Querying Sessions for a Known Principal
 
-API thuận tiện nhất là `findByPrincipalName`. Nó nhận principal name và trả về map có khóa là session ID, giá trị là session tương ứng.
+The most convenient API method is `findByPrincipalName`. It accepts a principal name and returns a map keyed by session ID with the corresponding session as value.
 
-Ví dụ service:
+Service example:
 
 ~~~java
 import java.util.Map;
@@ -122,7 +122,7 @@ public class UserSessionQueryService {
 }
 ~~~
 
-Một cách gọi tương đương là dùng tên index và giá trị index rõ ràng:
+An equivalent call passes the index name and index value explicitly:
 
 ~~~java
 Map<String, ? extends Session> sessions =
@@ -131,9 +131,9 @@ Map<String, ? extends Session> sessions =
                 principalName);
 ~~~
 
-Kết quả là các phiên được index với principal đó. Map không phải danh sách user và cũng không chứa các tài khoản không có phiên.
+The result contains sessions indexed under that principal. The map is neither a list of users nor a source of accounts without active sessions.
 
-Ví dụ xử lý kết quả:
+Result-processing example:
 
 ~~~java
 Map<String, ? extends Session> sessions =
@@ -147,25 +147,25 @@ for (Map.Entry<String, ? extends Session> entry : sessions.entrySet()) {
     Instant lastAccessedAt =
             Instant.ofEpochMilli(session.getLastAccessedTime());
 
-    // Chỉ tạo DTO metadata cần thiết cho giao diện quản trị.
+    // Build only the metadata DTO needed for the admin UI.
 }
 ~~~
 
-Để đoạn ví dụ hoàn chỉnh, thêm import `java.time.Instant`. Trong API quản trị, không trả session ID thô hoặc toàn bộ thuộc tính session cho trình duyệt quản trị. Session ID là thông tin nhạy cảm có thể cho phép tiếp tục phiên nếu bị lộ. Chỉ trả metadata cần thiết như thời điểm tạo, lần truy cập gần nhất và trạng thái.
+To complete this snippet, add `import java.time.Instant`. In admin APIs, never return raw session IDs or full session attributes to the admin browser. A session ID is sensitive data that can allow resuming a session if leaked. Return only necessary metadata such as creation time, last accessed time, and status.
 
-## 5. Làm thế nào để phiên được gắn với principal?
+## 5. How Does a Session Get Associated with a Principal?
 
-Repository chỉ có thể tìm phiên theo principal nếu thông tin principal được đưa vào chỉ mục. Cách cung cấp thông tin phụ thuộc cơ chế xác thực.
+The repository can only find sessions by principal if principal information enters the index. How that information is provided depends on your authentication mechanism.
 
-### 5.1. Khi dùng Spring Security
+### 5.1. When Using Spring Security
 
-Trong tích hợp Spring Security tiêu chuẩn, repository indexed có thể suy ra principal từ `SecurityContext` được lưu trong session, thông qua cơ chế phân giải principal tương ứng. Cần bảo đảm SecurityContext thực sự được lưu trong session và cách tích hợp đang dùng tương thích với `PrincipalNameIndexResolver` của phiên bản Spring Session.
+In standard Spring Security integrations, the indexed repository can derive the principal from the `SecurityContext` stored in the session via the corresponding principal resolver. Ensure `SecurityContext` is actually persisted in the session and your integration is compatible with your Spring Session version's `PrincipalNameIndexResolver`.
 
-Nếu ứng dụng dùng cấu hình bảo mật tùy chỉnh, lưu SecurityContext theo cách khác hoặc không lưu vào HttpSession, không nên giả định index tự động có đủ dữ liệu. Hãy kiểm tra cấu hình và kết quả truy vấn trong integration test.
+If the application uses custom security configuration, stores `SecurityContext` differently, or does not save it into `HttpSession`, do not assume the index automatically receives the data. Verify configuration and lookup results in integration tests.
 
-### 5.2. Khi dùng cơ chế xác thực riêng
+### 5.2. When Using a Custom Authentication Mechanism
 
-Ứng dụng có thể lưu principal name vào thuộc tính index chuẩn của Spring Session:
+The application can store the principal name in Spring Session's standard index attribute:
 
 ~~~java
 import org.springframework.session.FindByIndexNameSessionRepository;
@@ -176,75 +176,75 @@ session.setAttribute(
         principalName);
 ~~~
 
-Ở đây `principalName` phải là định danh ổn định mà ứng dụng sẽ dùng khi truy vấn. Không nên dùng display name có thể thay đổi hoặc giá trị không duy nhất. Nếu username thay đổi, cần có chính sách cập nhật hoặc chuyển đổi index cho các phiên hiện có.
+Here `principalName` must be the stable identifier the application uses when querying. Avoid mutable display names or non-unique values. If usernames can change, establish a policy for updating or migrating indexes on existing sessions.
 
-Đối với Servlet app dùng Spring Session Redis, ví dụ trên đặt thuộc tính trên `HttpSession`. Repository indexed có thể dùng thuộc tính đó để xây dựng principal index. Nếu dùng API khác hoặc custom index resolver, hãy tuân theo hợp đồng của implementation đó.
+For Servlet apps using Spring Session Redis, the example above sets the attribute on `HttpSession`. The indexed repository can use that attribute to populate the principal index. If using a different API or a custom index resolver, follow that implementation's contract.
 
-### 5.3. Phiên ẩn danh
+### 5.3. Anonymous Sessions
 
-Phiên chưa xác thực thường không có principal người dùng. Những phiên này có thể vẫn tồn tại trong repository để giữ giỏ hàng, CSRF state hoặc dữ liệu tạm, nhưng sẽ không xuất hiện trong truy vấn principal của một tài khoản đã biết trừ khi ứng dụng chủ động gắn principal.
+Unauthenticated sessions usually have no user principal. These sessions may still exist in the repository to hold a shopping cart, CSRF state, or temporary data, but they will not appear in principal queries for a known account unless the application explicitly attaches a principal.
 
-Không gán một principal giả dùng chung cho mọi phiên ẩn danh chỉ để chúng xuất hiện trong index. Việc đó có thể khiến truy vấn trả về một nhóm phiên rất lớn và làm sai ý nghĩa của chỉ mục người dùng.
+Do not assign a shared dummy principal to all anonymous sessions just to make them appear in the index. Doing so can cause queries to return huge groups of sessions and distort the meaning of the user index.
 
-## 6. Kết quả truy vấn phiên không phải danh sách người dùng
+## 6. Session Query Results Are Not a User List
 
-Giả sử database có 5.000 tài khoản:
+Suppose a database holds 5,000 accounts:
 
-- 3.000 tài khoản chưa từng đăng nhập.
-- 1.500 tài khoản đã từng đăng nhập nhưng hiện không có phiên hoạt động.
-- 400 tài khoản có một phiên.
-- 90 tài khoản có từ hai phiên trở lên.
-- 10 tài khoản có phiên ẩn danh hoặc dữ liệu phiên chưa được gắn principal.
+- 3,000 accounts have never signed in.
+- 1,500 accounts have signed in previously but currently have no active sessions.
+- 400 accounts have one session.
+- 90 accounts have two or more sessions.
+- 10 accounts have anonymous sessions or session data not yet linked to a principal.
 
-Principal index chỉ phản ánh các phiên có principal được index và còn được repository quản lý. Nó không thể trả về đủ 5.000 tài khoản. Ngay cả khi một truy vấn index cho từng principal trả về map rỗng, điều đó chỉ cho biết hiện không tìm thấy phiên theo index đó; nó không chứng minh tài khoản không tồn tại.
+The principal index reflects only sessions that have an indexed principal and remain managed by the repository. It can never return all 5,000 accounts. Even when an index query for a specific principal returns an empty map, that only indicates no sessions are currently found under that index; it does not prove the account does not exist.
 
-| Yêu cầu | Cách truy vấn |
+| Requirement | How to Query |
 |---|---|
-| Tìm các phiên của một người dùng | `findByPrincipalName(principalName)` |
-| Kiểm tra một tài khoản có bản ghi hay không | Truy vấn user database hoặc identity provider |
-| Liệt kê tất cả tài khoản | API phân trang của user database hoặc identity provider |
-| Liệt kê các tài khoản có ít nhất một phiên | Nguồn user kết hợp truy vấn principal index, hoặc projection quản trị được duy trì riêng |
-| Liệt kê tất cả phiên của hệ thống | Cơ chế quản trị/quan sát riêng; không coi principal index là user directory |
+| Find sessions for one user | `findByPrincipalName(principalName)` |
+| Check whether an account record exists | Query the user database or identity provider |
+| List all accounts | Paginated API on the user database or identity provider |
+| List accounts with at least one active session | User source combined with principal index queries, or a separately maintained admin projection |
+| List all sessions across the system | Dedicated admin/observability mechanism; do not treat the principal index as a user directory |
 
-## 7. Thiết kế trang quản trị người dùng đang đăng nhập
+## 7. Designing an Admin Page of Signed-In Users
 
-Một trang quản trị có thể cần hiển thị người dùng nào đang có phiên hoạt động. Có hai cách thiết kế phổ biến.
+An admin console may need to show which users currently have active sessions. There are two common design patterns.
 
-**Cách thứ nhất: lấy trang người dùng từ user database rồi truy vấn phiên theo từng principal.**
+**Approach 1: Fetch a page of users from the user database, then query sessions per principal.**
 
-Luồng:
+Flow:
 
-1. Truy vấn trang tài khoản từ user database theo điều kiện và phân trang.
-2. Với mỗi tài khoản trong trang, gọi `findByPrincipalName` bằng principal name ổn định.
-3. Gắn số phiên hoặc metadata phiên vào DTO người dùng.
-4. Trả kết quả cho giao diện quản trị.
+1. Query a paginated slice of accounts from the user database with filters.
+2. For each account on the page, call `findByPrincipalName` with the stable principal name.
+3. Attach session count or session metadata to the user DTO.
+4. Return the result to the admin UI.
 
-Cách này giữ user database làm nguồn dữ liệu chính của tài khoản. Tuy nhiên, nếu gọi repository một lần cho mỗi người dùng, trang lớn có thể phát sinh nhiều truy vấn. Cần giới hạn kích thước trang, đo độ trễ và cân nhắc batching hoặc cache ngắn hạn cho dữ liệu hiển thị.
+This keeps the user database as the authoritative account source. However, issuing one repository call per user on a large page generates many queries. Cap page sizes, measure latency, and consider batching or short-lived caching for display data.
 
-**Cách thứ hai: duy trì projection quản trị riêng.**
+**Approach 2: Maintain a separate admin projection.**
 
-Nếu cần dashboard hoạt động thường xuyên với số lượng lớn, có thể duy trì bảng hoặc read model chứa thông tin tổng hợp như principal ID, số phiên đang hoạt động và lần hoạt động gần nhất. Projection được cập nhật từ luồng đăng nhập, logout, hết hạn và các sự kiện phiên.
+If you need a high-traffic dashboard at scale, maintain a table or read model holding summary data such as principal ID, active session count, and last activity timestamp. Update the projection from login, logout, expiration, and session event flows.
 
-Projection này là dữ liệu tổng hợp phục vụ quản trị, không thay thế user database hoặc session repository. Cần có cơ chế reconcile định kỳ vì sự kiện có thể đến trễ, bị bỏ lỡ hoặc khác nhau theo repository. Khi cần quyết định bảo mật như thu hồi phiên, luôn kiểm tra repository và trạng thái tài khoản có thẩm quyền.
+This projection is summary data for administration and does not replace the user database or session repository. Pair it with periodic reconciliation because events can lag, be missed, or behave differently across repositories. For security decisions like revoking sessions, always check the authoritative repository and account state.
 
-## 8. Không quét Redis để xây dựng user directory
+## 8. Do Not Scan Redis to Build a User Directory
 
-Một cách làm dễ bị cám dỗ là dùng `KEYS` hoặc `SCAN` để tìm tất cả key session, đọc hash rồi suy ra danh sách người dùng. Cách này không phù hợp để xây dựng API danh sách tài khoản:
+A tempting shortcut is running `KEYS` or `SCAN` to find every session key, reading the hashes, and deriving a list of users. This approach is unsuitable for building an account listing API:
 
-- `KEYS` có thể chặn Redis trong lúc quét keyspace lớn.
-- `SCAN` có thể trả kết quả theo từng batch và không tạo snapshot nhất quán khi dữ liệu đang thay đổi.
-- Cấu trúc key/index là chi tiết triển khai có thể thay đổi theo phiên bản.
-- Phiên hết hạn, key phụ trợ hoặc index dọn dẹp trễ có thể làm kết quả không phản ánh chính xác trạng thái nghiệp vụ.
-- Người dùng chưa từng tạo phiên sẽ không xuất hiện.
-- Phiên ẩn danh có thể không có principal để ánh xạ tới tài khoản.
+- `KEYS` can block Redis while scanning a large keyspace.
+- `SCAN` returns incremental batches and does not produce a consistent snapshot while data changes.
+- Key and index layouts are implementation details that can change across versions.
+- Expired sessions, auxiliary keys, or delayed index cleanup can cause results to misrepresent actual business state.
+- Users who have never created a session will not appear.
+- Anonymous sessions may have no principal to map back to an account.
 
-`SCAN` có thể hữu ích cho công việc vận hành hoặc điều tra giới hạn trong môi trường kiểm soát, nhưng không nên biến việc quét key nội bộ thành cơ chế truy vấn người dùng của ứng dụng.
+`SCAN` can be useful for operations or scoped investigations in controlled environments, but do not turn internal key scanning into an application user-querying mechanism.
 
-## 9. Thu hồi các phiên của một người dùng
+## 9. Revoking a User's Sessions
 
-Principal index đặc biệt hữu ích khi cần logout tất cả thiết bị của một tài khoản. Sau khi tìm các phiên theo principal, ứng dụng có thể thu hồi từng phiên bằng API repository phù hợp.
+The principal index is especially helpful when signing out all devices for an account. After finding sessions by principal, the application can revoke each one using the appropriate repository API.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~java
 Map<String, ? extends Session> sessions =
@@ -255,77 +255,77 @@ for (String sessionId : sessions.keySet()) {
 }
 ~~~
 
-Ví dụ này minh họa ý tưởng; kiểu repository và generic type thực tế cần được điều chỉnh theo implementation. `deleteById` là thao tác thu hồi phiên phía máy chủ. Trình duyệt của từng thiết bị có thể vẫn giữ cookie cũ, nhưng ID đó không còn ánh xạ tới phiên hợp lệ. Ứng dụng không thể xóa cookie từ xa trên mọi thiết bị; nó chỉ có thể làm cho session ID cũ mất hiệu lực ở server.
+This example illustrates the concept; actual repository types and generics should match your implementation. `deleteById` is server-side session revocation. Each device's browser may still hold the old cookie, but that ID no longer maps to a valid session. The server cannot remotely delete cookies on every device; it can only invalidate the old session ID server-side.
 
-Trong môi trường nhiều request đồng thời, một phiên mới có thể được tạo sau khi truy vấn index hoặc trong lúc vòng lặp xóa đang chạy. Nếu yêu cầu logout toàn bộ phải bao gồm cả phiên tạo đồng thời, cần phối hợp với trạng thái tài khoản hoặc cơ chế thu hồi tập trung, chẳng hạn tăng `sessionVersion` của tài khoản và kiểm tra version ở các request nhạy cảm.
+Under concurrent requests, a new session could be created after the index query or while the delete loop is running. If full logout must cover concurrently created sessions as well, combine this with account state or a centralized revocation mechanism, such as incrementing an account `sessionVersion` and checking it on sensitive requests.
 
-Không để endpoint thu hồi phiên có thể được gọi bởi người dùng thông thường cho principal tùy ý. Chỉ quản trị viên được ủy quyền hoặc chính chủ tài khoản theo chính sách mới được thực hiện hành động phù hợp. Ghi audit event với actor, đối tượng bị thu hồi, thời điểm và kết quả, nhưng không ghi session ID thô.
+Never expose a session revocation endpoint that regular users can invoke for arbitrary principals. Only authorized administrators or the account owner per policy may perform the appropriate action. Record audit events with actor, target, timestamp, and outcome, without logging raw session IDs.
 
-## 10. Hiệu năng và giới hạn của truy vấn
+## 10. Performance and Query Limits
 
-`findByPrincipalName` trả về map các session phù hợp với principal. API này không phải API phân trang user directory. Nếu một principal có rất nhiều phiên, kết quả có thể lớn và cần xử lý cẩn thận.
+`findByPrincipalName` returns a map of sessions matching the principal. This API is not a paginated user directory API. If a single principal has a very large number of sessions, the result can become large and must be handled carefully.
 
-Các biện pháp:
+Mitigations:
 
-- Đặt giới hạn số phiên đồng thời phù hợp với chính sách bảo mật.
-- Không gọi truy vấn index cho hàng nghìn principal trong một request quản trị.
-- Phân trang danh sách tài khoản trước khi tra cứu phiên.
-- Chỉ tải metadata cần hiển thị, tránh trả toàn bộ thuộc tính session.
-- Dùng projection hoặc cache ngắn hạn cho dashboard nếu cần quy mô lớn.
-- Đo độ trễ Redis, số lượng phiên trên mỗi principal và chi phí serialization.
+- Set concurrent session limits aligned with your security policy.
+- Do not invoke index queries for thousands of principals within a single admin request.
+- Paginate account lists before looking up sessions.
+- Load only display metadata rather than returning full session attributes.
+- Use a projection or short-lived cache for large-scale dashboards.
+- Measure Redis latency, sessions per principal, and serialization cost.
 
-Principal index không thay thế giới hạn phiên đồng thời. Nếu cần giới hạn một tài khoản chỉ được có tối đa N phiên, hãy dùng cơ chế quản lý concurrent session phù hợp của Spring Security hoặc logic nghiệp vụ có đồng bộ để xử lý các request đăng nhập đồng thời. Chỉ truy vấn số phiên rồi quyết định tạo phiên mới có thể gặp race condition nếu nhiều lần đăng nhập xảy ra cùng lúc.
+The principal index does not replace concurrent session limits. If an account must be restricted to at most N sessions, use Spring Security's concurrent session management or synchronized business logic to handle concurrent login requests. Simply querying the count and then creating a session is vulnerable to race conditions when multiple logins arrive simultaneously.
 
-## 11. Kiểm thử principal index
+## 11. Testing the Principal Index
 
-Kiểm thử cần chứng minh quan hệ principal-session được tạo, truy vấn và xóa đúng.
+Tests should prove that principal-to-session mappings are created, queried, and deleted properly.
 
-Các trường hợp cơ bản:
+Baseline cases:
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected Result |
 |---|---|
-| Tạo hai phiên với cùng principal | Truy vấn principal trả về cả hai session ID |
-| Tạo phiên cho principal khác | Không xuất hiện trong kết quả của principal đầu |
-| Tạo phiên ẩn danh không có principal | Không xuất hiện trong truy vấn principal |
-| Tạo phiên và đặt principal index attribute | Repository có thể tìm phiên theo principal đó |
-| Xóa một phiên | Phiên đó không còn trong kết quả sau khi index được cập nhật |
-| Hết hạn phiên | Phiên không còn được coi là phiên hoạt động; kiểm tra cleanup/index theo repository |
-| Đổi principal của phiên | Index cũ và mới được cập nhật theo hành vi repository đã cấu hình |
-| Hai instance cùng dùng Redis | Phiên tạo ở instance A có thể được truy vấn ở instance B |
+| Create two sessions with the same principal | Principal query returns both session IDs |
+| Create a session for another principal | Does not appear in results for the first principal |
+| Create an anonymous session without a principal | Does not appear in principal queries |
+| Create a session and set the principal index attribute | Repository can find the session under that principal |
+| Delete one session | That session no longer appears once the index updates |
+| Session expiration | Session is no longer treated as active; verify cleanup/index per repository |
+| Change a session's principal | Old and new indexes update according to configured repository behavior |
+| Two instances sharing Redis | Session created on instance A can be queried on instance B |
 
-Ví dụ integration test có thể tạo session qua repository, đặt principal attribute và gọi `findByPrincipalName`. Dùng Redis test instance phù hợp để xác minh index thực tế; mock repository chỉ xác nhận code gọi đúng API, không chứng minh Redis index được tạo.
+An integration test can create sessions through the repository, set the principal attribute, and call `findByPrincipalName`. Use an appropriate Redis test instance to verify actual indexing; mocked repositories only prove code calls the API, not that Redis indexes are created.
 
-Ngoài ra, kiểm thử các trường hợp:
+Also test these edge cases:
 
-- Principal name có phân biệt chữ hoa/chữ thường hay không theo chính sách ứng dụng.
-- Username đổi tên nhưng ID người dùng ổn định.
-- Nhiều tenant có thể có cùng username; khi đó principal index cần giá trị duy nhất theo phạm vi tenant, ví dụ một principal key đã chuẩn hóa.
-- Phiên hết hạn trong lúc trang quản trị đang đọc kết quả.
-- Tài khoản bị khóa nhưng phiên cũ vẫn tồn tại; quyền truy cập phải kiểm tra trạng thái tài khoản, không dựa riêng vào index.
+- Whether principal names are case-sensitive according to application policy.
+- Username changes while the underlying user ID stays stable.
+- Multiple tenants sharing the same username; in that case, the principal index needs tenant-unique values, such as a normalized principal key.
+- A session expiring while the admin page is reading results.
+- A locked account whose old session still exists; access checks must validate account status rather than relying solely on the index.
 
-## 12. Các lỗi thường gặp
+## 12. Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Remedy |
 |---|---|---|
-| `findByPrincipalName` trả map rỗng cho người đã đăng nhập | Repository không hỗ trợ index hoặc principal không được lưu/giải phân giải | Dùng indexed repository và kiểm tra SecurityContext/principal attribute |
-| Một user có nhiều thiết bị nhưng chỉ thấy một phiên | Các phiên không cùng principal key hoặc cách xác thực không đồng nhất | Chuẩn hóa principal name và kiểm thử nhiều phiên |
-| Danh sách principal index thiếu tài khoản | Tài khoản không có phiên hoặc phiên chưa được index | Lấy danh sách tài khoản từ user database |
-| Phiên ẩn danh không xuất hiện | Không có principal gắn với phiên | Đây là hành vi dự kiến; quản lý phiên ẩn danh theo use case riêng |
-| Truy vấn dashboard chậm | Lặp truy vấn principal cho quá nhiều người dùng | Phân trang, batching hoặc duy trì projection quản trị |
-| Thu hồi xong vẫn có phiên mới | Request đăng nhập đồng thời tạo session sau khi truy vấn index | Dùng session version hoặc chính sách thu hồi tập trung |
-| Index còn tham chiếu phiên không còn tồn tại | Expiration event hoặc cleanup đang trễ | Kiểm tra repository và cơ chế dọn index; không sửa key nội bộ tùy tiện |
+| `findByPrincipalName` returns an empty map for a signed-in user | Repository lacks index support or principal was not stored/resolved | Use an indexed repository and check `SecurityContext`/principal attribute |
+| User has multiple devices but only one session appears | Sessions use different principal keys or inconsistent authentication paths | Normalize principal names and test multiple sessions |
+| Principal index results omit accounts | Account has no session or session was not indexed | Fetch account lists from the user database |
+| Anonymous sessions do not appear | No principal attached to those sessions | Expected behavior; manage anonymous sessions per their own use case |
+| Slow dashboard queries | Looping principal queries over too many users | Paginate, batch, or maintain an admin projection |
+| New session remains after revocation | Concurrent login created a session after the index query | Use a session version or centralized revocation policy |
+| Index references sessions that no longer exist | Expiration events or cleanup are lagging | Check repository and index cleanup; never edit internal keys arbitrarily |
 
-## 13. Checklist lựa chọn đúng API
+## 13. Checklist for Choosing the Right API
 
-- [ ] Cần biết tài khoản nào tồn tại: truy vấn user database/identity provider.
-- [ ] Đã biết principal và cần tìm phiên của họ: dùng `findByPrincipalName`.
-- [ ] Repository được cấu hình hỗ trợ principal index.
-- [ ] Phiên đăng nhập có principal ổn định được lưu hoặc phân giải đúng.
-- [ ] Phiên ẩn danh được hiểu là phiên không gắn principal.
-- [ ] Không dùng Redis `KEYS`/`SCAN` để làm API danh sách tất cả người dùng.
-- [ ] Dashboard lớn có phân trang hoặc projection riêng.
-- [ ] Thu hồi phiên được bảo vệ bằng authorization và có audit.
-- [ ] Không trả session ID hoặc thuộc tính nhạy cảm ra giao diện quản trị.
-- [ ] Có integration test với Redis và nhiều instance.
+- [ ] Need to know which accounts exist: query the user database or identity provider.
+- [ ] Already know the principal and need their sessions: use `findByPrincipalName`.
+- [ ] Repository is configured to support the principal index.
+- [ ] Login sessions have a stable principal stored or resolved accurately.
+- [ ] Anonymous sessions are understood as sessions without a principal.
+- [ ] Never use Redis `KEYS`/`SCAN` to implement an all-users listing API.
+- [ ] Large dashboards use pagination or a dedicated projection.
+- [ ] Session revocation is protected by authorization and audited.
+- [ ] Never return session IDs or sensitive attributes to the admin UI.
+- [ ] Integration tests cover Redis and multiple instances.
 
-Principal index của Spring Session Redis giúp tìm các phiên gắn với một principal đã biết. Nó trả lời câu hỏi về phiên, không trả lời câu hỏi về toàn bộ tài khoản trong hệ thống. Hãy để user database quản lý danh sách người dùng và dùng `FindByIndexNameSessionRepository` cho các thao tác cần tìm, đếm hoặc thu hồi phiên theo principal. Tách đúng hai nguồn dữ liệu giúp dashboard chính xác hơn, tránh quét Redis và giữ được ranh giới bảo mật khi vận hành nhiều instance.
+Spring Session Redis's principal index helps locate sessions bound to a known principal. It answers questions about sessions, not about every account in the system. Let the user database manage the user directory and use `FindByIndexNameSessionRepository` for finding, counting, or revoking sessions by principal. Keeping these two data sources separate makes dashboards more accurate, avoids Redis scans, and preserves security boundaries across multi-instance deployments.

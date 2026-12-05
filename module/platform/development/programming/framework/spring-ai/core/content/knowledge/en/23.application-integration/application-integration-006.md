@@ -1,32 +1,32 @@
-# Xử lý tác vụ dài bằng công việc nền và trạng thái rõ ràng
+# Handling Long-Running Tasks with Background Jobs and Clear State
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận biết khi nào một tác vụ Spring AI nên chạy nền thay vì giữ request HTTP mở.
-- Thiết kế job record có ID, trạng thái, tiến độ, số lần thử và kết quả.
-- Tổ chức luồng submit, queue, worker và status API trong Spring Boot.
-- Phân biệt `@Async` trong một tiến trình với hàng đợi công việc bền vững.
-- Xây dựng chuyển trạng thái hợp lệ, idempotency, retry có giới hạn và cơ chế phục hồi.
-- Cung cấp tiến độ qua polling hoặc Server-Sent Events (SSE).
-- Xử lý cancellation, timeout, lỗi provider và side effect trong quy trình AI.
-- Bảo vệ dữ liệu, giới hạn tải và quan sát hoạt động của job trong môi trường thật.
+- Recognize when a Spring AI task should run in the background rather than holding an HTTP request open.
+- Design a job record with ID, status, progress, attempt count, and result references.
+- Organize the submit, queue, worker, and status API flow in Spring Boot.
+- Distinguish in-process `@Async` from a durable job queue.
+- Implement valid state transitions, idempotency, bounded retries, and recovery mechanisms.
+- Deliver progress updates via polling or Server-Sent Events (SSE).
+- Handle cancellation, timeouts, provider errors, and side effects in an AI workflow.
+- Protect data, enforce load limits, and observe job behavior in production.
 
-## Vì sao tác vụ AI dài nên chạy nền?
+## Why Should Long AI Tasks Run in the Background?
 
-Một lời gọi chat đơn giản có thể hoàn tất trong vài giây. Nhưng nhiều tác vụ AI kéo dài hơn đáng kể, ví dụ:
+A simple chat call may finish in a few seconds. However, many AI tasks take significantly longer, such as:
 
-- Phân tích hàng trăm trang tài liệu rồi tạo báo cáo.
-- Transcribe một bản ghi âm dài, chia chunk và ghép transcript.
-- Xử lý nhiều ảnh hoặc nhiều tài liệu trong một yêu cầu.
-- Chạy nhiều bước RAG, gọi model nhiều lần và kiểm tra kết quả.
-- Tạo nội dung, xuất file và lưu kết quả vào hệ thống.
-- Xử lý batch cho nhiều bản ghi hoặc nhiều khách hàng.
+- Analyzing hundreds of document pages and generating a report.
+- Transcribing a long audio recording, chunking it, and merging transcripts.
+- Processing multiple images or documents in a single request.
+- Running multi-step RAG, invoking the model multiple times, and validating results.
+- Generating content, exporting files, and saving results into downstream systems.
+- Running batch processing across many records or customers.
 
-Nếu giữ một request HTTP mở trong toàn bộ thời gian này, người dùng có thể gặp timeout ở browser, gateway, load balancer hoặc server. Thread xử lý request cũng bị chiếm dụng lâu hơn. Khi nhiều người gửi tác vụ cùng lúc, ứng dụng dễ cạn thread, kết nối hoặc quota provider.
+Holding an HTTP request open for that entire duration exposes users to browser, gateway, load-balancer, or server timeouts. Request threads stay occupied longer as well. When many users submit work simultaneously, the application can quickly exhaust threads, connections, or provider quotas.
 
-Với công việc nền, API tiếp nhận yêu cầu nhanh, tạo một job có định danh rồi trả về mã job. Worker xử lý độc lập và cập nhật trạng thái. Client có thể kiểm tra tiến độ, nhận thông báo khi hoàn tất và tải kết quả sau đó.
+With background jobs, the API accepts the request quickly, creates an identifiable job, and returns the job ID. A worker processes the task independently and updates status. Clients can check progress, receive notifications upon completion, and download the result afterward.
 
 ```mermaid
 sequenceDiagram
@@ -37,36 +37,36 @@ sequenceDiagram
     participant W as Worker
     participant AI as Spring AI Provider
     U->>A: POST /api/ai/jobs
-    A->>D: Tạo job QUEUED
-    A->>Q: Phát job ID
+    A->>D: Create QUEUED job
+    A->>Q: Publish job ID
     A-->>U: 202 Accepted + job ID
-    Q->>W: Nhận job
-    W->>D: Chuyển RUNNING
-    W->>AI: Gọi ChatClient / model
-    AI-->>W: Kết quả
-    W->>D: Lưu kết quả, SUCCEEDED
+    Q->>W: Receive job
+    W->>D: Transition to RUNNING
+    W->>AI: Call ChatClient / model
+    AI-->>W: Result
+    W->>D: Save result, SUCCEEDED
     U->>A: GET /api/ai/jobs/{id}
-    A->>D: Đọc trạng thái
+    A->>D: Read status
     A-->>U: SUCCEEDED + result reference
 ```
 
-## Khi nào nên dùng job nền?
+## When Should You Use a Background Job?
 
-Nên cân nhắc công việc nền khi có một hoặc nhiều dấu hiệu:
+Consider a background job when one or more of these signs apply:
 
-- Thời gian xử lý có thể vượt timeout HTTP thông thường.
-- Công việc gồm nhiều bước hoặc xử lý nhiều tài liệu.
-- Cần retry, tiếp tục sau khi server khởi động lại hoặc theo dõi tiến độ.
-- Người dùng không cần giữ kết nối mở trong suốt quá trình.
-- Kết quả cần được lưu và tải lại sau này.
-- Cần giới hạn concurrency, quota hoặc phân phối tải giữa nhiều worker.
-- Có thể cần hủy, tạm dừng hoặc kiểm tra trạng thái công việc.
+- Processing time may exceed normal HTTP timeouts.
+- The task involves multiple steps or processes multiple documents.
+- You need retries, resumption after server restarts, or progress tracking.
+- The user does not need to hold a connection open throughout execution.
+- Results must be stored and retrieved later.
+- You need to bound concurrency, enforce quotas, or distribute load across workers.
+- You may need to cancel, pause, or inspect job status.
 
-Không cần tạo job cho mọi lần gọi model. Một câu hỏi ngắn, phản hồi nhanh và có thể trả trực tiếp thường phù hợp với request-response. Job nền thêm database, trạng thái, queue và quy trình vận hành; chỉ nên dùng khi lợi ích về độ bền, khả năng theo dõi hoặc quản lý tải xứng đáng với phần phức tạp đó.
+Not every model call needs a job. A short question that responds quickly and can be returned directly usually fits request-response. Background jobs add a database, state machine, queue, and operational overhead; use them when the gains in durability, observability, or load management justify that complexity.
 
-## Mô hình job và trạng thái tường minh
+## Explicit Job Model and States
 
-Một job cần có ID ổn định và trạng thái rõ ràng. Ví dụ:
+A job needs a stable ID and unambiguous states. For example:
 
 ```java
 public enum AiJobStatus {
@@ -80,21 +80,21 @@ public enum AiJobStatus {
 }
 ```
 
-Ý nghĩa từng trạng thái:
+Meaning of each status:
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 |---|---|
-| `QUEUED` | Đã được tiếp nhận và đang chờ worker. |
-| `RUNNING` | Một worker đã nhận và đang xử lý. |
-| `RETRY_WAIT` | Lần thử hiện tại thất bại theo cách có thể retry; job chờ lần thử tiếp theo. |
-| `CANCEL_REQUESTED` | Người dùng yêu cầu hủy; worker cần dừng tại điểm an toàn. |
-| `SUCCEEDED` | Đã hoàn thành và kết quả được lưu thành công. |
-| `FAILED` | Không thể hoàn tất sau khi áp dụng chính sách retry. |
-| `CANCELLED` | Worker xác nhận đã dừng theo yêu cầu hủy. |
+| `QUEUED` | Accepted and waiting for a worker. |
+| `RUNNING` | Claimed by a worker and actively processing. |
+| `RETRY_WAIT` | Current attempt failed in a retryable way; waiting for the next attempt. |
+| `CANCEL_REQUESTED` | User requested cancellation; worker should stop at a safe checkpoint. |
+| `SUCCEEDED` | Completed and result saved successfully. |
+| `FAILED` | Could not complete after applying the retry policy. |
+| `CANCELLED` | Worker confirmed stopping in response to cancellation. |
 
-`CANCEL_REQUESTED` khác `CANCELLED`: gửi yêu cầu hủy không có nghĩa model/provider đã dừng ngay lập tức. Tương tự, `RETRY_WAIT` giúp phân biệt một lỗi tạm thời với thất bại cuối cùng.
+`CANCEL_REQUESTED` differs from `CANCELLED`: requesting cancellation does not mean the model/provider stopped immediately. Likewise, `RETRY_WAIT` separates a transient failure from a terminal failure.
 
-### Quy tắc chuyển trạng thái
+### State Transition Rules
 
 ```mermaid
 stateDiagram-v2
@@ -108,33 +108,33 @@ stateDiagram-v2
     RETRY_WAIT --> CANCELLED
     RUNNING --> CANCEL_REQUESTED
     CANCEL_REQUESTED --> CANCELLED
-    CANCEL_REQUESTED --> SUCCEEDED: hoàn tất trước khi hủy có hiệu lực
+    CANCEL_REQUESTED --> SUCCEEDED: completed before cancellation took effect
 ```
 
-Đây là một state machine mẫu. Hệ thống cần định nghĩa rõ trường hợp hủy đến đúng lúc job hoàn tất, worker chết giữa chừng hoặc retry được lên lịch. Không cho phép client tự gửi một trạng thái tùy ý để cập nhật job; backend là nơi quyết định chuyển trạng thái hợp lệ.
+This is a sample state machine. Your system must clearly define what happens if cancellation arrives right as a job completes, a worker dies mid-execution, or a retry is scheduled. Never let clients send an arbitrary status string to update a job; the backend alone governs valid state transitions.
 
-## Thiết kế bản ghi job
+## Designing the Job Record
 
-Một job record có thể lưu:
+A job record may store:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| `id` | ID duy nhất để tra cứu job. |
-| `tenantId` / `ownerId` | Chủ sở hữu và ranh giới truy cập. |
-| `idempotencyKey` | Chống tạo nhiều job cho cùng một yêu cầu gửi lại. |
-| `status` | Trạng thái hiện tại. |
-| `stage` | Bước đang thực hiện, ví dụ `EXTRACTING`, `RETRIEVING`, `GENERATING`. |
-| `progress` | Tiến độ ước lượng, nếu có thể tính có ý nghĩa. |
-| `attempt` | Số lần worker đã thử. |
-| `createdAt`, `startedAt`, `finishedAt` | Mốc thời gian vòng đời. |
-| `heartbeatAt` | Thời điểm worker gần nhất báo còn hoạt động. |
-| `workerId` / `leaseUntil` | Worker đang giữ quyền xử lý và thời hạn lease. |
-| `inputRef` | Tham chiếu đến input đã lưu an toàn. |
-| `resultRef` | Tham chiếu đến kết quả đã lưu. |
-| `errorCode` | Mã lỗi nội bộ có thể hiển thị an toàn. |
-| `version` | Optimistic lock hoặc version để chống cập nhật đè nhau. |
+| `id` | Unique identifier for looking up the job. |
+| `tenantId` / `ownerId` | Owner and access boundary. |
+| `idempotencyKey` | Prevents creating duplicate jobs for retried submissions. |
+| `status` | Current status. |
+| `stage` | Current processing stage, e.g., `EXTRACTING`, `RETRIEVING`, `GENERATING`. |
+| `progress` | Estimated progress percentage, if meaningfully computable. |
+| `attempt` | Number of worker attempts so far. |
+| `createdAt`, `startedAt`, `finishedAt` | Lifecycle timestamps. |
+| `heartbeatAt` | Last timestamp when the worker reported it is alive. |
+| `workerId` / `leaseUntil` | Worker holding the processing lock and lease expiration time. |
+| `inputRef` | Reference to securely stored input. |
+| `resultRef` | Reference to stored output. |
+| `errorCode` | Internal error code safe for display. |
+| `version` | Optimistic lock/version to prevent overwriting concurrent updates. |
 
-Ví dụ entity rút gọn:
+Simplified entity example:
 
 ```java
 @Entity
@@ -167,11 +167,11 @@ public class AiJob {
 }
 ```
 
-Đây là skeleton minh họa; cần bổ sung constructor, accessor, mapping và index theo database đang dùng. Không nhất thiết lưu prompt hoặc nội dung audio/document thô trực tiếp trong bảng job. Với dữ liệu lớn, lưu ở object storage hoặc kho dữ liệu có kiểm soát và giữ `inputRef`/`resultRef`.
+This is an illustrative skeleton; add constructors, accessors, mappings, and indexes suited to your database. You do not need to store raw prompts or audio/document payloads directly in the job table. For large payloads, store them in object storage or a controlled repository and keep `inputRef`/`resultRef`.
 
-## Submit job và trả `202 Accepted`
+## Submitting Jobs and Returning `202 Accepted`
 
-API tạo job nên xác nhận đã tiếp nhận yêu cầu, không giả vờ rằng công việc đã hoàn thành. Một hợp đồng thường gặp:
+The job-creation API should acknowledge receipt of the request without pretending the work is already finished. A common contract:
 
 ```http
 POST /api/ai/jobs
@@ -199,9 +199,9 @@ Content-Type: application/json
 }
 ```
 
-`202 Accepted` có nghĩa hệ thống đã tiếp nhận yêu cầu để xử lý, không bảo đảm tác vụ sẽ thành công. Client dùng `statusUrl` để theo dõi. `Retry-After` có thể gợi ý khoảng thời gian trước lần polling tiếp theo; giá trị cần phù hợp với tải và SLA.
+`202 Accepted` means the system has accepted the request for processing; it does not guarantee the task will succeed. Clients follow `statusUrl` to track progress. `Retry-After` can suggest an interval before the next poll; choose a value aligned with load and SLA.
 
-Ví dụ controller:
+Example controller:
 
 ```java
 @RestController
@@ -232,34 +232,34 @@ public class AiJobController {
 }
 ```
 
-`CreateAiJobRequest` và `JobAcceptedResponse` là DTO do ứng dụng định nghĩa. Trong ứng dụng multi-tenant, tenant phải lấy từ security context đã xác thực và được backend kiểm tra, không tin `tenantId` tùy ý trong body.
+`CreateAiJobRequest` and `JobAcceptedResponse` are application-defined DTOs. In multi-tenant applications, derive the tenant from the authenticated security context and verify it on the backend rather than trusting an arbitrary `tenantId` in the request body.
 
-## Idempotency khi client gửi lại yêu cầu
+## Idempotency When Clients Resend Requests
 
-Client có thể timeout sau khi server đã tạo job nhưng chưa nhận được response. Nếu client gửi lại request, ứng dụng có thể tạo job trùng nếu không có idempotency.
+A client may time out after the server created the job but before receiving the response. If the client retries the request, the application could create duplicate jobs without idempotency.
 
-Một `Idempotency-Key` giúp nhận diện các lần gửi lại cùng một ý định. Có thể tạo unique constraint theo cặp `(tenant_id, idempotency_key)` hoặc phạm vi phù hợp với nghiệp vụ.
+An `Idempotency-Key` identifies retries of the same intent. You can enforce a unique constraint on `(tenant_id, idempotency_key)` or a scope matching your business rules.
 
-Quy tắc thường gặp:
+Common rules:
 
-- Nếu key chưa tồn tại, tạo job mới.
-- Nếu key đã tồn tại với cùng payload/operation, trả lại job hiện có.
-- Nếu key đã tồn tại nhưng payload khác, trả lỗi conflict.
-- Giới hạn thời gian lưu key theo chính sách chống trùng lặp.
+- If the key does not exist yet, create a new job.
+- If the key exists with the same payload/operation, return the existing job.
+- If the key exists with a different payload, return a conflict error.
+- Bound key retention according to your deduplication policy.
 
-Không dùng idempotency key do client gửi mà không gắn với tenant/owner và operation. Nếu key có phạm vi toàn hệ thống, người dùng khác có thể vô tình hoặc cố ý va chạm key.
+Never accept a client-supplied idempotency key without scoping it to the tenant/owner and operation. If keys are global across the system, other users could accidentally or intentionally collide on keys.
 
-## Phát job vào queue một cách đáng tin cậy
+## Publishing Jobs to a Queue Reliably
 
-Một lỗi phổ biến là ghi job vào database rồi gửi message vào broker trong hai thao tác riêng. Nếu database commit thành công nhưng publish message thất bại, job nằm ở `QUEUED` nhưng không worker nào nhận. Nếu publish thành công nhưng database rollback, worker nhận một ID không tồn tại.
+A common bug is writing the job to the database and publishing a message to the broker in two separate operations. If the database commits but publishing fails, the job sits in `QUEUED` with no worker picking it up. If publishing succeeds but the database rolls back, the worker receives a nonexistent ID.
 
-Với hệ thống cần độ bền cao, có thể dùng Transactional Outbox:
+For high durability, use the Transactional Outbox pattern:
 
-1. Trong một transaction database, tạo job `QUEUED` và một outbox event.
-2. Commit transaction.
-3. Một relay đọc outbox và publish message đến broker.
-4. Sau khi publish được xác nhận, relay đánh dấu event đã gửi.
-5. Worker nhận message, đọc job và xử lý idempotently.
+1. Within a single database transaction, insert the `QUEUED` job and an outbox event.
+2. Commit the transaction.
+3. A relay reads the outbox and publishes the message to the broker.
+4. Once publishing is confirmed, the relay marks the event as sent.
+5. The worker receives the message, loads the job, and processes it idempotently.
 
 ```mermaid
 flowchart LR
@@ -272,24 +272,24 @@ flowchart LR
     W --> J
 ```
 
-Outbox thường cung cấp giao nhận ít nhất một lần (at-least-once), không phải exactly-once end-to-end. Worker phải chịu được message trùng. Dùng unique job ID, trạng thái và claim atomic để không xử lý song song cùng một job ngoài ý muốn.
+An outbox typically provides at-least-once delivery, not end-to-end exactly-once. Workers must tolerate duplicate messages. Use a unique job ID, explicit state checks, and atomic claiming to prevent unintended parallel execution of the same job.
 
-## Chọn cách chạy worker
+## Choosing How to Run Workers
 
-Có nhiều mức triển khai khác nhau:
+Several implementation levels exist:
 
-| Cách | Đặc điểm | Phù hợp khi |
+| Approach | Characteristics | Suitable When |
 |---|---|---|
-| `@Async` + `TaskExecutor` | Chạy nền trong cùng tiến trình Spring Boot. | Tác vụ tương đối ngắn, có thể chấp nhận mất/khôi phục đơn giản khi tiến trình dừng. |
-| `@Scheduled` poll database | Worker định kỳ tìm job đang chờ. | Hệ thống nhỏ, muốn ít thành phần hạ tầng hơn và có thể kiểm soát polling. |
-| Message broker | Worker độc lập nhận job từ queue. | Cần scale worker, buffer tải, retry và vận hành bền vững hơn. |
-| Workflow engine | Quản lý state, timer, retry, step và recovery. | Quy trình dài, nhiều bước, cần audit và điều phối phức tạp. |
+| `@Async` + `TaskExecutor` | Runs in the background inside the same Spring Boot process. | Tasks are relatively short and simple loss/recovery on process stop is acceptable. |
+| `@Scheduled` database polling | Workers periodically query for pending jobs. | Small systems wanting minimal infrastructure and controllable polling. |
+| Message broker | Independent workers consume jobs from a queue. | You need worker scaling, load buffering, retries, and durable operations. |
+| Workflow engine | Manages state, timers, retries, steps, and recovery. | Long, multi-step processes needing auditing and complex orchestration. |
 
-`@Async` không tự tạo durable queue. Nếu ứng dụng restart, task đang chạy có thể bị mất giữa chừng. Một `Executor` có queue trong bộ nhớ cũng không thay thế broker hoặc outbox. Chọn mức độ bền vững theo hậu quả nếu job bị mất và khả năng khởi chạy lại.
+`@Async` does not create a durable queue on its own. If the application restarts, in-flight tasks may be lost mid-way. An in-memory `Executor` queue does not replace a broker or outbox either. Choose durability based on the impact of losing a job and recovery requirements.
 
-## Ví dụ worker với `@Async`
+## Example Worker with `@Async`
 
-Với ứng dụng nhỏ, có thể bắt đầu bằng `TaskExecutor` có giới hạn:
+For smaller applications, you can start with a bounded `TaskExecutor`:
 
 ```java
 @Configuration
@@ -309,9 +309,9 @@ public class AiJobExecutorConfiguration {
 }
 ```
 
-Các giá trị là ví dụ, cần điều chỉnh theo quota provider, memory, CPU và thời gian xử lý. Queue hữu hạn giúp ứng dụng từ chối hoặc trì hoãn tải khi đã đầy thay vì nhận vô hạn công việc.
+These numbers are examples; tune them for provider quotas, memory, CPU, and processing times. A bounded queue lets the application reject or defer excess load when full instead of accepting unbounded work.
 
-Worker có thể được gọi sau khi job đã lưu:
+The worker can be invoked after the job is saved:
 
 ```java
 @Service
@@ -354,15 +354,15 @@ public class AiJobWorker {
 }
 ```
 
-Đây là skeleton minh họa. Các thao tác `tryStart`, `updateProgress`, `markSucceeded` và `failOrScheduleRetry` cần được thực hiện bằng transaction ngắn, có kiểm tra trạng thái/version. Không giữ transaction database mở trong lúc gọi model hoặc tải file. Với broker, worker nhận job ID từ message và gọi cùng logic xử lý; acknowledgement chỉ thực hiện sau khi trạng thái đã được lưu an toàn.
+This is an illustrative skeleton. Operations like `tryStart`, `updateProgress`, `markSucceeded`, and `failOrScheduleRetry` should run in short transactions with status/version checks. Do not keep a database transaction open while calling the model or loading files. With a broker, the worker receives the job ID from the message and calls the same processing logic; acknowledge the message only after state has been safely persisted.
 
-Lưu ý `@Async` thường dựa trên proxy của Spring. Gọi một method `@Async` từ method khác trong cùng bean (self-invocation) có thể không đi qua proxy và không chạy bất đồng bộ như mong đợi. Đặt worker ở bean riêng hoặc dùng executor trực tiếp theo một abstraction rõ ràng.
+Note that `@Async` typically relies on Spring proxies. Calling an `@Async` method from another method on the same bean (self-invocation) bypasses the proxy and will not execute asynchronously. Place the worker in a separate bean or invoke the executor directly behind a clear abstraction.
 
-## Claim job để tránh hai worker xử lý cùng lúc
+## Claiming Jobs to Prevent Concurrent Duplicate Processing
 
-Khi có nhiều worker hoặc message bị gửi trùng, cần một thao tác claim atomic. Có thể dùng optimistic locking, row lock hoặc câu lệnh cập nhật có điều kiện.
+When multiple workers exist or messages are redelivered, you need an atomic claim operation. Use optimistic locking, row locks, or a conditional update statement.
 
-Ví dụ logic ở mức SQL:
+Example SQL-level logic:
 
 ```sql
 UPDATE ai_job
@@ -376,28 +376,28 @@ WHERE id = :jobId
   AND status IN ('QUEUED', 'RETRY_WAIT');
 ```
 
-Worker chỉ tiếp tục khi số hàng được cập nhật là 1. Nếu bằng 0, job đã được worker khác claim, đã bị hủy hoặc không còn ở trạng thái có thể chạy.
+The worker proceeds only when the updated row count is 1. If it is 0, another worker already claimed the job, it was cancelled, or it is no longer runnable.
 
-Trong hệ thống có lease, worker giữ job đến một thời điểm `leaseUntil` và gia hạn heartbeat khi còn làm việc. Nếu worker chết, lease hết hạn để recovery worker có thể claim lại. Khi lease hết hạn, cần cân nhắc worker cũ có thể vẫn đang chạy do network partition; version/fencing token giúp ngăn worker cũ ghi đè trạng thái mới.
+In lease-based systems, a worker holds the job until `leaseUntil` and renews its heartbeat while working. If the worker dies, the lease expires so a recovery worker can reclaim it. When a lease expires, remember the old worker might still be running due to a network partition; versions or fencing tokens prevent the stale worker from overwriting newer state.
 
-## Cập nhật tiến độ theo giai đoạn
+## Updating Progress by Stage
 
-Không phải tác vụ nào cũng có thể đo phần trăm chính xác. Với quy trình AI, số token còn lại hoặc thời gian provider chưa chắc dự đoán được. Có thể hiển thị giai đoạn thay vì một con số giả chính xác:
+Not every task can report an accurate percentage. In AI pipelines, remaining tokens or provider latency may be unpredictable. You can display named stages instead of fake precision:
 
-| Stage | Nội dung hiển thị |
+| Stage | Display Meaning |
 |---|---|
-| `QUEUED` | Đang chờ xử lý. |
-| `LOADING_INPUT` | Đang chuẩn bị tài liệu. |
-| `EXTRACTING` | Đang trích xuất nội dung. |
-| `RETRIEVING` | Đang tìm ngữ cảnh liên quan. |
-| `GENERATING` | Đang tạo kết quả bằng AI. |
-| `VALIDATING` | Đang kiểm tra kết quả. |
-| `STORING_RESULT` | Đang lưu kết quả. |
-| `COMPLETED` | Đã hoàn tất. |
+| `QUEUED` | Waiting for processing. |
+| `LOADING_INPUT` | Preparing documents. |
+| `EXTRACTING` | Extracting content. |
+| `RETRIEVING` | Finding relevant context. |
+| `GENERATING` | Generating results with AI. |
+| `VALIDATING` | Validating output. |
+| `STORING_RESULT` | Saving results. |
+| `COMPLETED` | Completed. |
 
-Nếu hiển thị `progress` từ 0 đến 100, hãy coi đó là ước lượng. Tiến độ nên tăng theo các bước có trọng số hợp lý, không nhất thiết tuyến tính theo thời gian. Không lùi phần trăm một cách khó hiểu trừ khi UI thể hiện rõ job đã chuyển sang lần thử mới.
+If you display `progress` from 0 to 100, treat it as an estimate. Progress should advance across weighted steps rather than assuming linear time. Avoid confusingly moving percentages backward unless the UI clearly shows the job entered a new attempt.
 
-Một API nội bộ có thể cung cấp:
+An internal API might expose:
 
 ```java
 public record JobStatusResponse(
@@ -414,11 +414,11 @@ public record JobStatusResponse(
 ) {}
 ```
 
-Không đưa stack trace, exception message từ provider, prompt hoặc dữ liệu nhạy cảm vào status DTO. `resultUrl` chỉ được tạo sau khi kiểm tra quyền; có thể là URL tải ngắn hạn hoặc endpoint nội bộ.
+Do not put stack traces, provider exception messages, prompts, or sensitive data in the status DTO. Generate `resultUrl` only after checking permissions; it may be a short-lived signed download URL or a protected internal endpoint.
 
-## Status API và polling
+## Status API and Polling
 
-Client có thể kiểm tra trạng thái bằng endpoint:
+Clients can query status via an endpoint:
 
 ```java
 @GetMapping("/{jobId}")
@@ -430,15 +430,15 @@ public JobStatusResponse getStatus(
 }
 ```
 
-`getStatusForOwner(...)` phải kiểm tra quyền sở hữu/tenant trước khi trả dữ liệu. Không dựa vào việc UUID khó đoán để thay thế authorization.
+`getStatusForOwner(...)` must verify ownership/tenant access before returning data. Never rely on hard-to-guess UUIDs as a substitute for authorization.
 
-Polling đơn giản và dễ triển khai. Client có thể bắt đầu polling sau vài giây, tăng khoảng thời gian nếu job chưa hoàn tất và dừng khi nhận trạng thái terminal (`SUCCEEDED`, `FAILED`, `CANCELLED`). Dùng `ETag` hoặc `Last-Modified` nếu muốn giảm response không đổi. Đừng polling quá dày vì status endpoint cũng tiêu tốn database và tài nguyên.
+Polling is simple and easy to implement. Clients can start polling after a few seconds, back off intervals while the job is unfinished, and stop on terminal states (`SUCCEEDED`, `FAILED`, `CANCELLED`). Use `ETag` or `Last-Modified` to cut down unchanged responses. Avoid aggressive polling because the status endpoint still consumes database and server resources.
 
-Khi job hoàn tất, client gọi endpoint result hoặc theo `resultUrl`. Nếu kết quả lớn, trả file qua object storage hoặc download endpoint có quyền truy cập thay vì nhúng toàn bộ nội dung vào status response.
+Once the job finishes, the client calls the result endpoint or follows `resultUrl`. For large outputs, serve files from object storage or an authorized download endpoint instead of embedding the entire payload in the status response.
 
-## SSE để gửi tiến độ
+## SSE for Progress Updates
 
-Nếu muốn client nhận cập nhật mà không polling liên tục, có thể dùng SSE. Server phát event khi trạng thái thay đổi:
+If clients need updates without continuous polling, use SSE. The server pushes events as status changes:
 
 ```java
 @GetMapping(value = "/{jobId}/events", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
@@ -456,21 +456,21 @@ public Flux<ServerSentEvent<JobStatusResponse>> events(
 }
 ```
 
-`jobEventPublisher` là abstraction do ứng dụng định nghĩa. SSE cần một nguồn event phát trạng thái, chẳng hạn broker, Redis pub/sub hoặc polling nội bộ. Với nhiều instance API, không nên chỉ giữ event trong bộ nhớ của một instance nếu client có thể kết nối đến instance khác.
+`jobEventPublisher` is an application-defined abstraction. SSE requires a source of status change events, such as a broker, Redis pub/sub, or internal polling. Across multiple API instances, do not keep events only in one instance's memory if clients may connect to another instance.
 
-SSE là kênh thông báo, không phải nguồn dữ liệu chuẩn. Database job vẫn là nơi lưu trạng thái có thẩm quyền. Khi client reconnect, dùng event ID hoặc đọc status endpoint để đồng bộ trạng thái mới nhất. Đừng giả định mọi event đều được giao đúng một lần.
+SSE is a notification channel, not the source of truth. The job database remains the authoritative state store. On reconnect, use event IDs or query the status endpoint to synchronize the latest state. Never assume every event is delivered exactly once.
 
-## Hủy một job
+## Cancelling a Job
 
-API hủy có thể ghi nhận yêu cầu:
+A cancellation endpoint can record the request:
 
 ```http
 POST /api/ai/jobs/{jobId}/cancel
 ```
 
-Backend kiểm tra quyền và trạng thái. Nếu job còn `QUEUED` hoặc `RETRY_WAIT`, có thể chuyển thẳng sang `CANCELLED` và ngăn worker claim. Nếu đang `RUNNING`, chuyển sang `CANCEL_REQUESTED` để worker kiểm tra ở các checkpoint.
+The backend checks permissions and current state. If the job is still `QUEUED` or `RETRY_WAIT`, it can transition directly to `CANCELLED` and prevent workers from claiming it. If it is `RUNNING`, transition to `CANCEL_REQUESTED` so the worker checks at checkpoints.
 
-Ví dụ logic:
+Example logic:
 
 ```java
 public void requestCancellation(UUID jobId, String ownerId) {
@@ -486,187 +486,187 @@ public void requestCancellation(UUID jobId, String ownerId) {
 }
 ```
 
-Worker nên kiểm tra yêu cầu hủy giữa các bước và trước khi lưu kết quả cuối. Không phải provider nào cũng hỗ trợ hủy request đang chạy. Nếu provider không hỗ trợ cancellation, ứng dụng có thể ngừng chờ và bỏ kết quả khi nó về, nhưng chi phí phía provider có thể vẫn phát sinh.
+Workers should check for cancellation between steps and before persisting final results. Not every provider supports cancelling an in-flight request. If the provider does not support cancellation, the application can stop waiting and discard the result when it arrives, though provider charges may still apply.
 
-Không đánh dấu `CANCELLED` ngay khi nhận POST nếu worker vẫn đang chạy và có thể tạo side effect. Trạng thái chỉ nên terminal khi hệ thống xác nhận đã dừng hoặc đã xử lý xong phần công việc không thể hủy.
+Do not mark a job `CANCELLED` immediately upon receiving `POST` while a worker is still running and might execute side effects. Transition to the terminal state only once the system confirms the worker has stopped or finished non-cancellable work.
 
-## Retry và chính sách lỗi
+## Retries and Error Policies
 
-Không retry mọi lỗi. Phân loại lỗi trước:
+Do not retry every error. Classify errors first:
 
-| Nhóm lỗi | Hướng xử lý |
+| Error Category | Handling Approach |
 |---|---|
-| Timeout hoặc lỗi mạng tạm thời | Có thể retry với backoff và giới hạn số lần. |
-| Provider rate limit | Tôn trọng `Retry-After` nếu có; giới hạn retry và quota. |
-| Provider 5xx tạm thời | Có thể retry hoặc failover theo chính sách. |
-| API key sai / lỗi xác thực | Đánh dấu lỗi cấu hình; không retry vô hạn. |
-| Input sai hoặc vượt giới hạn | `FAILED` với mã lỗi đầu vào; yêu cầu sửa request. |
-| Structured output không hợp lệ | Có thể thử sửa định dạng một lần nếu được thiết kế; nếu không thì review/failed. |
-| Content policy refusal | Không lặp lại cùng request để né chính sách. |
-| Lỗi nghiệp vụ hoặc quyền truy cập | Dừng và trả trạng thái phù hợp. |
+| Timeout or transient network error | May retry with backoff and a cap on attempts. |
+| Provider rate limit | Honor `Retry-After` if present; bound retries and quotas. |
+| Transient provider 5xx | May retry or fail over according to policy. |
+| Invalid API key / auth failure | Flag as configuration error; do not retry endlessly. |
+| Invalid or oversized input | Mark `FAILED` with an input error code; require fixing the request. |
+| Invalid structured output | May attempt a single repair retry if designed for it; otherwise review/fail. |
+| Content policy refusal | Do not repeat the same request to evade policy. |
+| Business or permission error | Stop and return the appropriate status. |
 
-Backoff có thể tăng theo cấp số nhân và thêm jitter để tránh nhiều worker retry cùng lúc. Cần giới hạn `maxAttempts`, thời gian chờ tối đa và deadline tổng. Nếu hết số lần thử, chuyển `FAILED` với `errorCode` nội bộ.
+Backoff can grow exponentially with jitter so multiple workers do not retry simultaneously. Cap `maxAttempts`, maximum wait time, and overall deadline. Once attempts are exhausted, transition to `FAILED` with an internal `errorCode`.
 
-Không giữ worker thread ngủ lâu bằng `Thread.sleep()` để chờ retry nếu có thể lên lịch `nextAttemptAt` trong database hoặc dùng cơ chế retry của broker. Điều đó giúp giải phóng worker cho job khác.
+Do not block a worker thread with `Thread.sleep()` waiting for a retry when you can schedule `nextAttemptAt` in the database or use broker retry delays. That frees the worker for other jobs.
 
-## Phục hồi sau khi ứng dụng hoặc worker dừng
+## Recovering After Application or Worker Shutdown
 
-Một job có thể ở `RUNNING` khi worker bị kill, máy chủ restart hoặc kết nối mạng mất. Cần cơ chế phát hiện job bị bỏ dở:
+A job can be left `RUNNING` when a worker is killed, a server restarts, or the network drops. You need a mechanism to detect abandoned jobs:
 
-- Worker cập nhật `heartbeatAt` định kỳ hoặc gia hạn lease.
-- Recovery job tìm các bản ghi `RUNNING` có lease hết hạn.
-- Kiểm tra worker/attempt trước đó và xác định bước có thể chạy lại.
-- Chuyển job về `QUEUED` hoặc `RETRY_WAIT` nếu an toàn.
-- Đưa job sang `FAILED` nếu đã hết số lần thử hoặc trạng thái không thể phục hồi.
+- Workers periodically update `heartbeatAt` or renew their lease.
+- A recovery job finds `RUNNING` records with expired leases.
+- Inspect the prior worker/attempt and determine which steps can safely rerun.
+- Return the job to `QUEUED` or `RETRY_WAIT` if safe.
+- Move the job to `FAILED` if attempts are exhausted or state cannot be recovered.
 
-Không chỉ dựa vào `startedAt` để kết luận worker chết; một tác vụ AI dài có thể vẫn đang hoạt động. Heartbeat và lease cần có thời hạn phù hợp với timeout provider và chu kỳ cập nhật.
+Do not rely solely on `startedAt` to assume a worker died; a long AI task may still be active. Heartbeats and leases should align with provider timeouts and update intervals.
 
-Với quy trình nhiều bước, lưu checkpoint sau mỗi bước đã hoàn tất. Ví dụ, nếu đã tải và trích xuất tài liệu, retry không nhất thiết phải tải và trích xuất lại. Checkpoint cần ghi phiên bản input, prompt, model và output tham chiếu để tránh dùng dữ liệu cũ hoặc trộn kết quả của các lần thử khác nhau.
+For multi-step pipelines, save checkpoints after each completed step. For example, if documents were already downloaded and extracted, a retry does not necessarily need to download and extract again. Checkpoints should record input version, prompt version, model, and output references to avoid mixing stale data or outputs from different attempts.
 
-## Không giữ transaction database trong lúc gọi AI
+## Do Not Hold Database Transactions Open During AI Calls
 
-Gọi provider là thao tác mạng có độ trễ và có thể thất bại. Không nên mở transaction database rồi giữ nó trong suốt thời gian chờ model.
+Calling a provider is a network operation with high latency and failure risk. Never open a database transaction and hold it open while waiting for the model.
 
-Một cách tổ chức tốt:
+A sound structure:
 
-1. Transaction ngắn: claim job và chuyển `RUNNING`.
-2. Ngoài transaction: tải input, gọi model và xử lý dữ liệu.
-3. Transaction ngắn: lưu output reference, cập nhật stage/progress hoặc trạng thái terminal.
+1. Short transaction: claim the job and transition to `RUNNING`.
+2. Outside any transaction: load inputs, call the model, and process data.
+3. Short transaction: save output references, update stage/progress, or set terminal status.
 
-Nếu cần ghi nhận từng bước, mỗi lần cập nhật là một transaction ngắn. Không giữ row lock hoặc database connection trong khi chờ provider.
+If you record intermediate steps, make each update its own short transaction. Never hold row locks or database connections open while waiting on a provider.
 
-## Idempotency của worker và side effect
+## Worker Idempotency and Side Effects
 
-Broker thường có thể giao message nhiều lần. Worker có thể chạy lại sau khi crash, ngay cả khi provider đã xử lý request nhưng ứng dụng chưa kịp lưu kết quả. Vì vậy, không nên giả định mỗi job chỉ được thực thi đúng một lần.
+Brokers can frequently deliver messages more than once. A worker may also restart after a crash even when the provider processed the call before the application saved the result. Never assume a job executes strictly once.
 
-Các biện pháp:
+Safeguards:
 
-- Claim job bằng cập nhật trạng thái atomic.
-- Dùng `jobId` và `attempt` để nhận diện lần xử lý.
-- Ghi checkpoint trước/sau những bước quan trọng.
-- Dùng idempotency key cho thao tác ghi hoặc gọi dịch vụ ngoài nếu hỗ trợ.
-- Kiểm tra kết quả đã tồn tại trước khi tạo lại.
-- Tách bước sinh nội dung khỏi side effect như gửi email, thanh toán hoặc cập nhật đơn hàng.
+- Claim jobs with atomic state updates.
+- Use `jobId` and `attempt` to identify each execution.
+- Save checkpoints before/after critical steps.
+- Use idempotency keys on writes or external service calls when supported.
+- Check whether the result already exists before regenerating.
+- Separate content generation from side effects like sending emails, charging payments, or updating orders.
 
-Nếu model đã tạo output nhưng worker crash trước khi lưu, có thể phải gọi model lại và tạo chi phí lần nữa. Nếu bước tiếp theo có side effect, cần lưu trạng thái và idempotency riêng để không thực hiện lặp ngoài ý muốn.
+If the model produced output but the worker crashed before saving, calling the model again may incur another charge. If subsequent steps perform side effects, track state and idempotency separately so they are not executed twice by mistake.
 
-## Lưu kết quả lớn
+## Storing Large Results
 
-Kết quả AI có thể là văn bản dài, JSON, PDF, audio hoặc hình ảnh. Không nên lưu payload lớn vào cột status hoặc trả trực tiếp trong mọi lần polling.
+AI outputs can be long text, JSON, PDFs, audio, or images. Do not stuff large payloads into status columns or return them on every poll response.
 
-Một thiết kế thường gặp:
+A common design:
 
-- Lưu nội dung nhỏ trong database nếu phù hợp.
-- Lưu file lớn trong object storage.
-- Lưu `resultRef`, MIME type, kích thước, checksum và thời điểm tạo trong job record.
-- Tạo download endpoint kiểm tra quyền hoặc URL ký số có thời hạn.
-- Đặt retention và cleanup cho cả input lẫn output.
+- Store small results in the database if appropriate.
+- Store large files in object storage.
+- Store `resultRef`, MIME type, size, checksum, and creation timestamp in the job record.
+- Expose an authorized download endpoint or short-lived signed URL.
+- Enforce retention and cleanup for both inputs and outputs.
 
-Không trả đường dẫn filesystem nội bộ cho client. `resultRef` là ID hoặc object key nội bộ; server tạo URL tải sau khi kiểm tra quyền.
+Never expose internal filesystem paths to clients. `resultRef` is an internal ID or object key; the server mints a download URL only after checking permissions.
 
-## Bảo mật và quyền riêng tư
+## Security and Privacy
 
-Job nền thường tồn tại lâu hơn một request HTTP và có thể chứa dữ liệu nhạy cảm. Cần kiểm soát:
+Background jobs outlive a single HTTP request and may hold sensitive data. Enforce controls across:
 
-- **Authorization:** chỉ owner/tenant được xem, hủy hoặc tải kết quả job.
-- **Input storage:** mã hóa dữ liệu, phân quyền bucket và giới hạn thời gian lưu.
-- **Prompt/data minimization:** chỉ gửi phần dữ liệu cần thiết cho model.
-- **Provider policy:** chỉ dùng provider đã được phép xử lý loại dữ liệu đó.
-- **Secret management:** không lưu API key trong job input hoặc log.
-- **Status/error DTO:** chỉ trả mã lỗi và thông tin an toàn, không trả stack trace hay exception gốc.
-- **Retention:** định nghĩa thời hạn cho input, output, transcript, event và log.
-- **Audit:** ghi nhận ai tạo, xem, hủy hoặc tải job mà không log nội dung nhạy cảm mặc định.
+- **Authorization:** only the owner/tenant may view, cancel, or download job results.
+- **Input storage:** encrypt data, restrict bucket permissions, and limit retention.
+- **Prompt/data minimization:** send only the data needed by the model.
+- **Provider policy:** use only providers approved for that data classification.
+- **Secret management:** never store API keys in job inputs or logs.
+- **Status/error DTOs:** return only safe error codes and messages, never stack traces or raw exceptions.
+- **Retention:** define lifetimes for inputs, outputs, transcripts, events, and logs.
+- **Audit:** record who created, viewed, cancelled, or downloaded a job without logging sensitive payloads by default.
 
-ID job khó đoán không thay thế kiểm tra quyền. Mọi endpoint `GET`, `cancel`, `events` và `result` đều cần xác minh owner/tenant ở server.
+An unpredictable job ID does not replace authorization. Every `GET`, `cancel`, `events`, and `result` endpoint must verify owner/tenant access on the server.
 
-## Giới hạn tải và công bằng giữa các tenant
+## Load Limiting and Tenant Fairness
 
-Job nền giúp hấp thụ burst, nhưng queue không phải tài nguyên vô hạn. Cần đặt:
+Background jobs absorb bursts, but a queue is not an infinite resource. Configure:
 
-- Số job đang chờ tối đa toàn hệ thống và theo tenant.
-- Số worker và concurrency theo loại model/provider.
-- Rate limit cho submit endpoint.
-- Giới hạn input size, số tài liệu, số trang, duration audio và token đầu ra.
-- Deadline và max attempts.
-- Ưu tiên job nếu sản phẩm có nhiều cấp dịch vụ.
-- Chính sách từ chối hoặc trả `429/503` khi hệ thống quá tải.
+- Maximum pending jobs system-wide and per tenant.
+- Worker counts and concurrency limits per model/provider.
+- Rate limits on the submission endpoint.
+- Limits on input size, document count, page count, audio duration, and output tokens.
+- Overall deadlines and maximum attempts.
+- Job priorities if the product offers multiple service tiers.
+- Rejection or `429`/`503` policies when the system is overloaded.
 
-Không để một tenant gửi hàng nghìn job chiếm toàn bộ queue. Có thể dùng quota, weighted scheduling hoặc queue riêng cho workload khác nhau.
+Do not let a single tenant enqueue thousands of jobs and starve the entire queue. Use quotas, weighted scheduling, or separate queues for distinct workloads.
 
-## Quan sát job trong production
+## Observing Jobs in Production
 
-Các metric hữu ích:
+Useful metrics:
 
-- Số job theo từng trạng thái.
-- Queue depth và tuổi của job cũ nhất.
-- Thời gian từ submit đến start.
-- Thời gian xử lý theo stage và tổng thời gian.
-- Tỷ lệ thành công, thất bại, retry và cancellation.
-- Số job bị recovery do lease hết hạn.
-- Số lần provider timeout/rate limit và fallback.
-- Token usage, chi phí ước tính và kích thước kết quả.
-- Số worker hoạt động và concurrency theo provider.
+- Job counts by status.
+- Queue depth and age of the oldest queued job.
+- Time from submission to start.
+- Processing duration by stage and total duration.
+- Success, failure, retry, and cancellation rates.
+- Count of jobs recovered after lease expiration.
+- Provider timeout/rate-limit and fallback counts.
+- Token usage, estimated cost, and result sizes.
+- Active worker counts and concurrency per provider.
 
-Gắn `jobId`, `tenantId` đã giả danh hóa, `attempt`, provider/model và trace ID vào log/trace. Không log prompt, transcript, file gốc hoặc toàn bộ response nếu không có mục đích và chính sách rõ ràng.
+Attach `jobId`, pseudonymized `tenantId`, `attempt`, provider/model, and trace ID to logs/traces. Do not log prompts, transcripts, source files, or full responses without an explicit purpose and policy.
 
-Đặt cảnh báo cho queue tăng liên tục, job `RUNNING` không heartbeat, tỷ lệ lỗi tăng, retry bất thường và thời gian chờ vượt SLA. Trạng thái job nên đủ để hỗ trợ vận hành mà không cần đọc dữ liệu nhạy cảm.
+Set alerts for growing queues, `RUNNING` jobs missing heartbeats, rising error rates, abnormal retries, and SLA wait-time breaches. Job state should support operations debugging without inspecting sensitive payloads.
 
-## Kiểm thử công việc nền
+## Testing Background Jobs
 
-Unit test nên kiểm tra:
+Unit tests should verify:
 
-1. Submit tạo đúng job và outbox event.
-2. Cùng idempotency key và cùng payload trả lại job cũ.
-3. Cùng key nhưng payload khác trả conflict.
-4. Hai worker cùng claim một job: chỉ một worker thành công.
-5. Chuyển trạng thái chỉ theo các cạnh hợp lệ.
-6. Progress và stage được cập nhật đúng.
-7. Lỗi tạm thời lên lịch retry; lỗi không retry chuyển `FAILED`.
-8. Cancel khi queued, running và terminal có hành vi đúng.
-9. Job stale được recovery theo lease/heartbeat.
-10. Worker chạy lại không lặp side effect.
-11. User khác không thể đọc, hủy hoặc tải kết quả.
-12. Cleanup input/result theo retention.
+1. Submission creates the job and outbox event properly.
+2. Duplicate `Idempotency-Key` with the same payload returns the existing job.
+3. Same key with a different payload returns a conflict.
+4. Two workers claiming one job: only one succeeds.
+5. State transitions follow only valid edges.
+6. Progress and stage update accurately.
+7. Transient errors schedule retries; non-retryable errors move to `FAILED`.
+8. Cancelling when queued, running, and terminal behaves properly.
+9. Stale jobs are recovered based on leases/heartbeats.
+10. Worker reruns do not duplicate side effects.
+11. Other users cannot read, cancel, or download results.
+12. Input/result cleanup honors retention policies.
 
-Integration test nên xác minh database, outbox/broker, worker và status API phối hợp đúng. Có thể dùng provider giả để mô phỏng timeout, rate limit, response chậm và output lỗi. Chỉ dùng provider thật trong profile riêng với quota giới hạn và dữ liệu được phép.
+Integration tests should verify that the database, outbox/broker, workers, and status API work together. Use a fake provider to simulate timeouts, rate limits, slow responses, and malformed outputs. Run against a real provider only in a dedicated profile with bounded quota and approved test data.
 
-## Lỗi thường gặp
+## Common Pitfalls
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Remedy |
 |---|---|---|
-| Job ở `QUEUED` mãi | Message không được publish hoặc worker không nhận. | Kiểm tra outbox relay, broker, queue và worker health. |
-| Job ở `RUNNING` mãi | Worker chết hoặc không cập nhật heartbeat. | Dùng lease và recovery worker. |
-| Job bị chạy hai lần | Message giao lại hoặc claim không atomic. | Claim có điều kiện, idempotency và checkpoint. |
-| Client tạo nhiều job khi retry POST | Thiếu idempotency key. | Unique key theo tenant/operation và trả job hiện có. |
-| Hủy job nhưng provider vẫn chạy | Adapter/provider không hỗ trợ cancellation tức thời. | Dùng cooperative cancellation và bỏ kết quả khi về; ghi nhận chi phí có thể phát sinh. |
-| Polling gây tải database | Client polling quá thường xuyên. | Tăng interval, dùng ETag hoặc SSE. |
-| Kết quả lớn làm response chậm | Nhúng payload vào status API. | Lưu object storage và trả download reference. |
-| Một tenant chiếm queue | Không có quota hoặc fairness. | Rate limit, per-tenant queue/concurrency và giới hạn submit. |
+| Job stays `QUEUED` forever | Message not published or worker not consuming. | Check outbox relay, broker, queue, and worker health. |
+| Job stays `RUNNING` forever | Worker crashed or stopped updating heartbeat. | Add leases and a recovery worker. |
+| Job runs twice | Message redelivered or non-atomic claim. | Use conditional claims, idempotency, and checkpoints. |
+| Client creates duplicate jobs on POST retry | Missing idempotency key. | Enforce unique key per tenant/operation and return existing job. |
+| Job cancelled but provider keeps running | Adapter/provider lacks immediate cancellation. | Use cooperative cancellation and discard results; note cost may still apply. |
+| Polling overloads the database | Clients poll too aggressively. | Increase interval, use `ETag`, or switch to SSE. |
+| Large results slow down status responses | Embedding payload in status API. | Store in object storage and return a download reference. |
+| One tenant starves the queue | Missing quotas or fairness controls. | Enforce rate limits, per-tenant queues/concurrency, and submission caps. |
 
-## Checklist thiết kế
+## Design Checklist
 
-- [ ] Tác vụ thực sự cần chạy nền và có tiêu chí hoàn tất rõ ràng.
-- [ ] Job có ID, owner/tenant, trạng thái, stage và timestamp.
-- [ ] State transition được kiểm soát ở backend.
-- [ ] Submit dùng idempotency key.
-- [ ] Job và event được lưu/phát đáng tin cậy theo mức độ bền vững cần thiết.
-- [ ] Worker claim atomic và chịu được message trùng.
-- [ ] Gọi AI ngoài transaction database.
-- [ ] Có timeout, retry có giới hạn, backoff và checkpoint.
-- [ ] Có heartbeat/lease và recovery cho worker chết.
-- [ ] Có status API và polling/SSE phù hợp.
-- [ ] Cancellation là cooperative và phản ánh đúng trạng thái.
-- [ ] Kết quả lớn được lưu ngoài status response.
-- [ ] Kiểm tra quyền trên status, event, cancel và result endpoint.
-- [ ] Có quota, concurrency limit, retention và observability.
+- [ ] The task genuinely needs background execution and has clear completion criteria.
+- [ ] Jobs carry ID, owner/tenant, status, stage, and timestamps.
+- [ ] State transitions are controlled strictly on the backend.
+- [ ] Submissions use an idempotency key.
+- [ ] Jobs and events are stored/published reliably for the required durability level.
+- [ ] Worker claiming is atomic and tolerates duplicate messages.
+- [ ] AI calls run outside database transactions.
+- [ ] Timeouts, bounded retries, backoff, and checkpoints are implemented.
+- [ ] Heartbeats/leases and recovery handle dead workers.
+- [ ] Status API and polling/SSE fit client needs.
+- [ ] Cancellation is cooperative and reflects actual state.
+- [ ] Large results are stored outside the status response.
+- [ ] Authorization is enforced across status, events, cancel, and result endpoints.
+- [ ] Quotas, concurrency limits, retention, and observability are in place.
 
-## Ghi nhớ
+## Takeaways
 
-- Job nền giúp xử lý tác vụ AI dài mà không giữ request HTTP mở; API thường trả `202 Accepted` cùng job ID.
-- Job cần trạng thái tường minh, stage, timestamp, attempt và tham chiếu input/result.
-- `@Async` chỉ chạy trong tiến trình, không phải durable queue; workload cần độ bền cao nên dùng broker/outbox hoặc workflow engine phù hợp.
-- Dùng idempotency, atomic claim, lease/heartbeat và checkpoint để chịu được message trùng và worker restart.
-- Không giữ transaction database trong lúc gọi model; cập nhật trạng thái bằng các transaction ngắn.
-- Polling hoặc SSE dùng để thông báo tiến độ; database vẫn là nguồn trạng thái chuẩn.
-- Cancellation cần được xử lý hợp tác; không giả định provider dừng ngay khi client gửi yêu cầu hủy.
-- Bảo vệ owner/tenant, dữ liệu input/result, provider policy, retention và giới hạn tải.
+- Background jobs handle long AI tasks without holding HTTP requests open; APIs typically return `202 Accepted` with a job ID.
+- Jobs need explicit states, stages, timestamps, attempt counts, and input/result references.
+- `@Async` runs only in-process and is not a durable queue; high-durability workloads need a broker/outbox or suitable workflow engine.
+- Combine idempotency, atomic claiming, leases/heartbeats, and checkpoints to survive duplicate messages and worker restarts.
+- Never hold database transactions open during model calls; update state in short transactions.
+- Polling or SSE delivers progress notifications; the database remains the authoritative state store.
+- Handle cancellation cooperatively; never assume the provider stops immediately when a client cancels.
+- Protect owner/tenant boundaries, input/result data, provider policies, retention, and load limits.

@@ -1,50 +1,50 @@
-# Flush, bộ đệm và thời điểm dữ liệu xuất hiện
+# Flush, Buffering, and When Data Appears
 
-Một command có thể đã gọi print() hoặc write() nhưng người dùng chưa thấy dữ liệu xuất hiện ngay trên terminal. Nguyên nhân thường là dữ liệu vẫn nằm trong một hoặc nhiều bộ đệm. Bộ đệm giúp gom nhiều thao tác nhỏ thành những lần ghi hiệu quả hơn; đổi lại, ứng dụng cần biết khi nào phải đẩy dữ liệu ra tầng tiếp theo.
+A command may have already called print() or write(), yet the user does not see the data appear immediately in the terminal. The usual cause is that the data is still sitting inside one or more buffers. Buffering groups many small operations into more efficient writes; in return, the application must know when to push the data onward to the next layer.
 
-Trong Java, flush() yêu cầu writer hoặc stream đẩy dữ liệu đang giữ trong bộ đệm xuống luồng bên dưới. close() thường flush trước khi giải phóng tài nguyên. Hai thao tác này có ý nghĩa khác nhau: flush để dữ liệu sẵn sàng cho bên nhận ở tầng kế tiếp, còn close kết thúc việc sử dụng tài nguyên. Flush cũng không đồng nghĩa dữ liệu đã được lưu bền vững xuống thiết bị hoặc đã được ứng dụng ở đầu bên kia xử lý.
+In Java, flush() instructs a writer or stream to push buffered data down to the underlying stream. close() typically flushes before releasing resources. These two operations serve different purposes: flush makes data available to the consumer at the next layer, whereas close ends usage of the resource. Flushing also does not mean data has been durably persisted to storage or processed by the application on the other side.
 
-Spring Shell nhận kết quả command và chuyển qua cơ chế rendering để hiển thị trên terminal. Khi command trả về một giá trị, framework quản lý việc trình bày kết quả. Nếu command tự ghi qua writer hoặc stream riêng, ứng dụng cần hiểu bộ đệm của writer đó và flush đúng thời điểm. Bài này kết nối cách hoạt động của Java I/O với thời điểm người dùng nhìn thấy kết quả trong CLI.
+Spring Shell receives command results and passes them through its rendering mechanism for terminal display. When a command returns a value, the framework manages result presentation. When a command writes through its own writer or stream, the application must understand that writer's buffering and flush at the right moments. This lesson connects how Java I/O works with when users actually see results in a CLI.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao dữ liệu được ghi nhưng chưa xuất hiện ngay.
-- Phân biệt buffer, flush, close và lưu trữ bền vững.
-- Xác định những thời điểm cần flush trong command tương tác và tác vụ chạy lâu.
-- Hiểu hành vi auto-flush của PrintStream và PrintWriter.
-- Dùng try-with-resources để đóng writer và stream đúng cách.
-- Tránh flush quá thường xuyên, đóng nhầm stream do framework quản lý hoặc ghi output từ nhiều luồng không đồng bộ.
+- Explain why written data does not always appear immediately.
+- Distinguish buffer, flush, close, and durable persistence.
+- Identify when flushing is needed in interactive commands and long-running tasks.
+- Understand auto-flush behavior of PrintStream and PrintWriter.
+- Use try-with-resources to close writers and streams properly.
+- Avoid flushing too frequently, accidentally closing framework-managed streams, or writing output from unsynchronized threads.
 
-## 1. Dữ liệu đi qua nhiều tầng trước khi xuất hiện
+## 1. Data Passes Through Multiple Layers Before Appearing
 
-Khi một command ghi kết quả, dữ liệu có thể đi qua nhiều tầng:
+When a command writes results, data can traverse multiple layers:
 
-1. Mã ứng dụng tạo chuỗi hoặc byte.
-2. BufferedWriter hoặc BufferedOutputStream giữ dữ liệu trong bộ đệm của ứng dụng.
-3. Writer chuyển ký tự thành byte qua encoder như OutputStreamWriter.
-4. Stream bên dưới chuyển byte tới file, pipe, socket hoặc terminal.
-5. Hệ điều hành và thiết bị nhận dữ liệu.
-6. Terminal emulator hoặc chương trình tiêu thụ hiển thị hay xử lý dữ liệu.
+1. Application code produces strings or bytes.
+2. BufferedWriter or BufferedOutputStream holds data in an application buffer.
+3. A writer converts characters to bytes via an encoder such as OutputStreamWriter.
+4. The underlying stream transfers bytes to a file, pipe, socket, or terminal.
+5. The operating system and device receive the data.
+6. The terminal emulator or consuming program renders or processes the data.
 
 ~~~mermaid
 flowchart LR
-    A[Command / service] --> B[Writer hoặc stream]
-    B --> C[Bộ đệm ứng dụng]
-    C --> D[Stream bên dưới]
-    D --> E[Hệ điều hành]
+    A[Command / service] --> B[Writer or stream]
+    B --> C[Application buffer]
+    C --> D[Underlying stream]
+    D --> E[Operating system]
     E --> F[Terminal / file / pipe / socket]
-    F --> G[Người dùng hoặc tiến trình nhận]
+    F --> G[User or receiving process]
 ~~~
 
-Không phải ứng dụng nào cũng có đủ tất cả các tầng này. Ví dụ, ghi trực tiếp vào ByteArrayOutputStream không có thiết bị terminal ở cuối; ghi qua socket có thêm tầng mạng và chương trình ở đầu nhận.
+Not every application involves all of these layers. For instance, writing directly to a ByteArrayOutputStream has no terminal device at the end; writing over a socket adds a network layer and a remote receiving program.
 
-Điểm quan trọng là lệnh write() có thể chỉ đưa dữ liệu vào bộ đệm hiện tại. Khi bộ đệm đầy, khi gọi flush() hoặc khi đóng writer/stream, dữ liệu mới được chuyển tiếp. Sau đó, tầng bên dưới vẫn có thể tiếp tục buffering.
+The key point is that write() may only place data into the current buffer. Only when the buffer fills up, flush() is called, or the writer/stream is closed is the data forwarded. After that, lower layers may still buffer it further.
 
-## 2. Bộ đệm là gì và vì sao cần dùng?
+## 2. What Is a Buffer and Why Use One?
 
-Bộ đệm (buffer) là vùng nhớ tạm giữ dữ liệu trước khi chuyển tới đích. Thay vì ghi từng ký tự hoặc từng byte ngay lập tức, ứng dụng gom nhiều dữ liệu rồi ghi theo khối.
+A buffer is a temporary memory area holding data before forwarding it to a destination. Instead of writing one character or byte at a time immediately, the application accumulates data and writes in chunks.
 
-Ví dụ, ghi từng byte vào file có thể tạo ra nhiều lần gọi I/O. Dùng BufferedOutputStream giúp gom byte trong bộ nhớ và ghi theo từng khối lớn hơn:
+For example, writing single bytes to a file can trigger many I/O calls. Using BufferedOutputStream groups bytes in memory and writes them in larger blocks:
 
 ~~~java
 import java.io.BufferedOutputStream;
@@ -62,20 +62,20 @@ public void writeBytes(Path path, byte[] data) throws IOException {
 }
 ~~~
 
-Mỗi lần gọi write(value) không nhất thiết tạo một lần ghi xuống filesystem. Bộ đệm giữ byte cho đến khi cần đẩy xuống stream bên dưới. Khi thoát khối try, close() được gọi; stream sẽ flush dữ liệu còn lại rồi giải phóng tài nguyên.
+Each call to write(value) does not necessarily trigger a filesystem write. The buffer holds bytes until they need to be pushed to the underlying stream. Upon exiting the try block, close() is invoked; the stream flushes remaining data and then releases resources.
 
-| Lợi ích | Đánh đổi |
+| Benefit | Trade-off |
 |---|---|
-| Giảm số lần gọi I/O nhỏ | Dữ liệu có thể chưa tới đích ngay sau write() |
-| Tăng thông lượng khi ghi nhiều dữ liệu | Cần xác định thời điểm flush |
-| Gom dữ liệu để xử lý theo khối | Tốn một phần bộ nhớ cho buffer |
-| Hữu ích với file, pipe và socket | Nếu tiến trình dừng bất thường, dữ liệu còn trong bộ đệm có thể mất |
+| Reduces the number of small I/O calls | Data may not reach the destination immediately after write() |
+| Increases throughput when writing large volumes | Must determine when to flush |
+| Batches data for block processing | Uses some memory for the buffer |
+| Useful for files, pipes, and sockets | If the process terminates abnormally, buffered data may be lost |
 
-Không phải lúc nào cũng cần tự thêm buffer. Một số API đã trả về writer hoặc stream có buffering; bọc nhiều tầng không cần thiết làm luồng khó hiểu và có thể khiến người viết quên flush đúng đối tượng.
+You do not always need to add a buffer yourself. Some APIs already return buffered writers or streams; wrapping unnecessary layers complicates the pipeline and can cause developers to flush the wrong object.
 
-## 3. flush() thực hiện điều gì?
+## 3. What Does flush() Do?
 
-flush() yêu cầu đối tượng xuất đẩy dữ liệu đang giữ trong bộ đệm xuống đích bên dưới. Với các lớp bọc nhau, flush thường được truyền tiếp qua chuỗi writer/stream để các tầng đệm bên dưới cũng có cơ hội đẩy dữ liệu.
+flush() requests the output object to push buffered data down to its underlying target. Across chained wrappers, flush is typically propagated down the writer/stream chain so lower buffered layers also get a chance to push their data.
 
 ~~~java
 import java.io.BufferedWriter;
@@ -87,24 +87,24 @@ import java.nio.file.Path;
 public void writeInStages(Path path) throws IOException {
     try (BufferedWriter writer =
                  Files.newBufferedWriter(path, StandardCharsets.UTF_8)) {
-        writer.write("Bắt đầu xử lý");
+        writer.write("Starting processing");
         writer.newLine();
         writer.flush();
 
-        // Một tiến trình khác có thể cần đọc phần đã ghi ở thời điểm này.
-        writer.write("Hoàn tất xử lý");
+        // Another process may need to read what was written at this point.
+        writer.write("Processing complete");
         writer.newLine();
     }
 }
 ~~~
 
-Sau lần flush() đầu tiên, writer đẩy phần đầu xuống tầng bên dưới mà không đóng file. Phần thứ hai được ghi sau đó và được flush khi writer đóng ở cuối khối try.
+After the first flush(), the writer pushes the first part downward without closing the file. The second part is written afterward and flushed when the writer closes at the end of the try block.
 
-Flush không thêm ký tự xuống dòng. Nếu ghi chuỗi "Đang xử lý" rồi flush, dữ liệu được đẩy đi nhưng con trỏ terminal vẫn có thể ở cùng dòng. Muốn xuống dòng, gọi newLine() hoặc ghi ký tự xuống dòng theo format của ứng dụng.
+Flushing does not append a newline character. If you write "Processing" and then flush, the data is pushed out, but the terminal cursor may remain on the same line. To move to a new line, call newLine() or write a newline according to your application's format.
 
-### Flush lan qua các lớp bọc
+### Flush Propagates Through Wrapped Layers
 
-Ví dụ chuỗi writer:
+Example writer chain:
 
 ~~~text
 BufferedWriter
@@ -113,56 +113,56 @@ BufferedWriter
             -> FileOutputStream
 ~~~
 
-Gọi flush() trên BufferedWriter sẽ đẩy ký tự đang đệm qua OutputStreamWriter; writer mã hóa ký tự thành byte rồi flush stream bên dưới. Nếu chỉ flush một stream bên trong nhưng writer bên ngoài vẫn giữ ký tự chưa mã hóa, phần ký tự đó chưa được chuyển đi. Vì vậy, hãy flush ở lớp ngoài cùng mà ứng dụng đang dùng để ghi.
+Calling flush() on BufferedWriter pushes buffered characters through OutputStreamWriter; the writer encodes characters to bytes and flushes the underlying stream. If you only flush an inner stream while an outer writer still holds unencoded characters, those characters have not been sent yet. Therefore, flush at the outermost layer the application writes to.
 
-Một số lớp nền có thể triển khai flush() thành thao tác không làm gì nếu bản thân chúng không giữ bộ đệm. Ý nghĩa thực tế phụ thuộc lớp cụ thể, không phải mọi lần gọi flush đều tương ứng với một lệnh ghi vật lý.
+Some underlying classes may implement flush() as a no-op if they themselves do not buffer. The actual behavior depends on the specific class; not every flush call corresponds to a physical write command.
 
-## 4. close() khác flush() như thế nào?
+## 4. How Does close() Differ from flush()?
 
-close() kết thúc việc sử dụng tài nguyên. Với writer và stream có buffer, đóng thường flush phần còn lại trước rồi đóng tài nguyên bên dưới. Sau khi đóng, không được tiếp tục ghi vào writer hoặc stream đó.
+close() ends usage of the resource. For buffered writers and streams, closing usually flushes remaining data first and then closes the underlying resource. Once closed, you cannot write further to that writer or stream.
 
-| Thao tác | Đẩy dữ liệu đang đệm | Giải phóng tài nguyên | Có thể ghi tiếp? |
+| Operation | Pushes Buffered Data | Releases Resource | Can Continue Writing? |
 |---|---:|---:|---:|
-| write() | Có thể chưa | Không | Có |
-| flush() | Có | Không | Có |
-| close() | Thường có | Có | Không |
+| write() | Possibly not | No | Yes |
+| flush() | Yes | No | Yes |
+| close() | Usually yes | Yes | No |
 
-Với file do command mở, dùng try-with-resources để bảo đảm đóng ngay cả khi có exception:
+For files opened by a command, use try-with-resources to guarantee closing even when an exception occurs:
 
 ~~~java
 try (BufferedWriter writer =
              Files.newBufferedWriter(path, StandardCharsets.UTF_8)) {
-    writer.write("Dữ liệu báo cáo");
+    writer.write("Report data");
 }
 ~~~
 
-Không cần gọi flush() ngay trước close() nếu không có yêu cầu dữ liệu phải được đẩy ra giữa quá trình ghi. Việc đóng writer đã thực hiện flush cuối cùng.
+There is no need to call flush() immediately before close() if intermediate data visibility is not required. Closing the writer performs the final flush.
 
-### Không đóng stream do runtime hoặc framework sở hữu
+### Do Not Close Runtime- or Framework-Owned Streams
 
-Không đóng System.out, System.err, terminal writer hoặc stream mà Spring Shell/JLine quản lý. Đây là tài nguyên dùng chung cho toàn bộ phiên shell. Nếu một command đóng chúng, các command chạy sau có thể không ghi được output.
+Do not close System.out, System.err, terminal writers, or streams managed by Spring Shell/JLine. These are shared resources for the entire shell session. If one command closes them, subsequent commands may fail to write output.
 
-Hãy đóng tài nguyên mà command tự mở, ví dụ Files.newBufferedWriter(...), Files.newInputStream(...) hoặc socket do command tạo. Với writer/terminal được inject từ framework, tuân theo vòng đời do framework quản lý; chỉ flush khi hợp đồng API yêu cầu và không tự đóng.
+Close resources opened by the command itself, such as Files.newBufferedWriter(...), Files.newInputStream(...), or sockets created by the command. For framework-injected writers/terminals, follow the framework-managed lifecycle; flush only when the API contract calls for it and never close them yourself.
 
-## 5. Khi nào dữ liệu xuất hiện trên terminal?
+## 5. When Does Data Appear on the Terminal?
 
-Thời điểm người dùng nhìn thấy dữ liệu phụ thuộc vào loại writer/stream và cách terminal được cấu hình:
+When users see data depends on the writer/stream type and how the terminal is configured:
 
-| Cách ghi | Điều có thể xảy ra |
+| Write Action | What Can Happen |
 |---|---|
-| write() vào BufferedWriter | Dữ liệu có thể còn trong buffer cho đến khi buffer đầy, flush hoặc close |
-| print() vào writer không auto-flush | Dữ liệu có thể chưa được đẩy đi, kể cả khi chuỗi không có newline |
-| println() vào PrintWriter có autoFlush = true | PrintWriter flush sau thao tác println() |
-| Ghi newline vào PrintWriter | Không tự động flush chỉ vì có newline; auto-flush của PrintWriter gắn với println, printf hoặc format |
-| Ghi newline vào PrintStream có auto-flush | Có thể kích hoạt flush theo hợp đồng của PrintStream |
-| Gọi flush() | Yêu cầu đẩy dữ liệu qua các tầng đệm của đối tượng xuất |
-| Gọi close() | Flush phần còn lại rồi đóng tài nguyên |
+| write() to BufferedWriter | Data may stay in buffer until buffer fills, flush, or close |
+| print() to non-auto-flush writer | Data may not be pushed yet, even without a newline |
+| println() to PrintWriter with autoFlush = true | PrintWriter flushes after the println() call |
+| Writing a newline to PrintWriter | Does not auto-flush merely for a newline; PrintWriter auto-flush ties to println, printf, or format |
+| Writing a newline to auto-flush PrintStream | May trigger a flush according to PrintStream's contract |
+| Calling flush() | Requests pushing data through the output object's buffer layers |
+| Calling close() | Flushes remaining data and closes the resource |
 
-Đừng suy luận rằng cứ có newline là dữ liệu luôn xuất hiện ngay. Hành vi phụ thuộc loại stream và cấu hình auto-flush.
+Do not assume a newline always makes data appear immediately. Behavior depends on the stream type and auto-flush configuration.
 
-### PrintWriter và auto-flush
+### PrintWriter and Auto-Flush
 
-PrintWriter có constructor nhận cờ autoFlush. Khi cờ này là true, các phương thức println, printf và format sẽ flush sau khi ghi:
+PrintWriter has a constructor accepting an autoFlush flag. When this flag is true, the println, printf, and format methods flush after writing:
 
 ~~~java
 import java.io.IOException;
@@ -175,33 +175,33 @@ public void writeLog(Path path) throws IOException {
     try (PrintWriter writer = new PrintWriter(
             Files.newBufferedWriter(path, StandardCharsets.UTF_8),
             true)) {
-        writer.println("Bắt đầu");
-        writer.printf("Đã xử lý %d mục%n", 10);
+        writer.println("Started");
+        writer.printf("Processed %d items%n", 10);
         if (writer.checkError()) {
-            throw new IOException("Không thể ghi log.");
+            throw new IOException("Unable to write log.");
         }
     }
 }
 ~~~
 
-PrintWriter thuận tiện cho việc in chuỗi và format, nhưng có một đặc điểm cần nhớ: nhiều lỗi I/O được giữ bên trong thay vì ném IOException trực tiếp từ các phương thức ghi. Có thể gọi checkError() để kiểm tra lỗi ghi sau thao tác. Nếu cần xử lý lỗi I/O bằng exception, dùng Writer/BufferedWriter trực tiếp hoặc kiểm tra checkError() khi dùng PrintWriter.
+PrintWriter is convenient for printing strings and formatting, but remember one quirk: many I/O errors are recorded internally rather than thrown directly as IOException from write methods. You can call checkError() to inspect write errors afterward. If you need I/O errors handled via exceptions, use Writer/BufferedWriter directly or check checkError() when using PrintWriter.
 
-### PrintStream và auto-flush
+### PrintStream and Auto-Flush
 
-PrintStream có chế độ auto-flush. Khi được tạo với autoFlush = true, tài liệu JDK quy định flush trong các trường hợp như ghi mảng byte, gọi phương thức println hoặc ghi ký tự xuống dòng. Không nên dựa vào hành vi này nếu stream được tạo ở nơi khác mà không biết cấu hình.
+PrintStream supports auto-flush mode. When created with autoFlush = true, the JDK specification flushes on events such as writing a byte array, calling println, or writing a newline character. Do not rely on this behavior if the stream was created elsewhere without knowing its configuration.
 
-System.out và System.err là các stream chuẩn do runtime cung cấp. Chúng thường được dùng cho output và thông báo lỗi, nhưng có thể được chuyển hướng tới file hoặc pipe khi ứng dụng khởi chạy. Nếu cần bảo đảm một thông báo tiến độ được đẩy khỏi buffer hiện tại, gọi flush rõ ràng:
+System.out and System.err are standard streams provided by the runtime. They are commonly used for output and error messages, though they can be redirected to files or pipes at launch. If you need to ensure a progress message is pushed out of the current buffer, call flush explicitly:
 
 ~~~java
-System.out.print("Đang xử lý dữ liệu...");
+System.out.print("Processing data...");
 System.out.flush();
 ~~~
 
-Không gọi System.out.close() trong command. Khi ứng dụng chạy dưới Spring Shell, ưu tiên trả kết quả cho framework thay vì tự ghi System.out cho output thông thường.
+Never call System.out.close() inside a command. When running under Spring Shell, prefer returning results to the framework rather than writing directly to System.out for ordinary output.
 
-## 6. Kết quả command trong Spring Shell
+## 6. Command Results in Spring Shell
 
-Với command Spring Shell, cách thông thường là trả về kết quả từ phương thức:
+For Spring Shell commands, the standard pattern is returning a result from the method:
 
 ~~~java
 import org.springframework.shell.standard.ShellComponent;
@@ -210,45 +210,45 @@ import org.springframework.shell.standard.ShellMethod;
 @ShellComponent
 public class StatusCommands {
 
-    @ShellMethod(key = "job status", value = "Hiển thị trạng thái công việc.")
+    @ShellMethod(key = "job status", value = "Display job status.")
     public String status() {
-        return "Công việc đã hoàn tất.";
+        return "Job completed.";
     }
 }
 ~~~
 
-Spring Shell nhận giá trị trả về và chuyển qua cơ chế xử lý kết quả để hiển thị. Command không cần gọi flush() trên chuỗi trả về; chuỗi không phải writer hay stream. Cơ chế rendering của framework chịu trách nhiệm đưa kết quả ra terminal.
+Spring Shell receives the return value and passes it through the result-handling mechanism for display. The command does not call flush() on the returned string; a string is not a writer or stream. The framework's rendering layer is responsible for delivering the result to the terminal.
 
-Nếu command cần ghi tiến độ trong khi vẫn đang chạy, cần chọn cơ chế output phù hợp với phiên bản và loại terminal. Khi tự quản lý một Writer, flush writer đó tại mốc tiến độ cần người dùng nhìn thấy. Khi dùng JLine Terminal hoặc LineReader, không đóng writer do terminal sở hữu; đồng thời tránh ghi từ background thread làm xen kẽ với prompt hoặc input của người dùng.
+If a command needs to write progress while still running, select an output mechanism appropriate for your version and terminal type. When managing a Writer yourself, flush it at progress milestones users should see. When using JLine Terminal or LineReader, never close the terminal-owned writer; also avoid writing from background threads where output can interleave with user prompts or input.
 
-Ví dụ Java thuần minh họa tiến độ cần hiển thị trước khi tác vụ tiếp tục:
+Pure Java example illustrating progress that must appear before the next step continues:
 
 ~~~java
 public void processWithProgress() throws InterruptedException {
-    System.out.print("Đang chuẩn bị...");
+    System.out.print("Preparing...");
     System.out.flush();
 
     Thread.sleep(500);
 
-    System.out.println(" xong.");
+    System.out.println(" done.");
 }
 ~~~
 
-Trong command Spring Shell thực tế, không nên dùng Thread.sleep() để tạo tiến độ. Ví dụ chỉ cho thấy vì sao cần flush khi đã ghi thông báo chưa có newline nhưng muốn người dùng nhìn thấy trước bước tiếp theo.
+In real Spring Shell commands, do not use Thread.sleep() to fabricate progress. The example only shows why flushing is needed when a message without a newline must be visible before the next step.
 
-## 7. Flush trong command chạy lâu và output dạng streaming
+## 7. Flushing in Long-Running Commands and Streaming Output
 
-Một command có thể xử lý hàng nghìn bản ghi, xuất báo cáo hoặc theo dõi một tác vụ lâu. Nếu chỉ flush khi đóng writer, người dùng hoặc tiến trình đọc file sẽ không thấy kết quả trung gian.
+A command may process thousands of records, export a report, or monitor a long-running job. If you only flush when closing the writer, the user or a file-reading process will not see intermediate results.
 
-Có thể flush theo mốc:
+You can flush at milestones:
 
-- Sau khi ghi header hoặc thông tin bắt đầu.
-- Sau mỗi batch có ý nghĩa, ví dụ 100 hoặc 1.000 bản ghi.
-- Khi ghi trạng thái cần người dùng phản hồi trước bước tiếp theo.
-- Trước khi chờ input hoặc chờ một thao tác bên ngoài.
-- Trước khi ghi thông báo lỗi sang một output channel khác nếu thứ tự hiển thị quan trọng.
+- After writing a header or startup banner.
+- After each meaningful batch, such as 100 or 1,000 records.
+- When printing a status requiring user response before the next step.
+- Before waiting for input or an external operation.
+- Before writing an error message to another output channel if display ordering matters.
 
-Ví dụ ghi file theo batch:
+Example writing a file in batches:
 
 ~~~java
 import java.io.BufferedWriter;
@@ -278,31 +278,31 @@ public void exportRows(Path path, List<String> rows) throws IOException {
 }
 ~~~
 
-Flush mỗi 500 dòng là lựa chọn minh họa, không phải con số tối ưu cho mọi hệ thống. Chọn kích thước batch theo độ lớn dữ liệu, yêu cầu độ trễ, tốc độ đích và chi phí I/O.
+Flushing every 500 rows is an illustrative choice, not an optimal constant for every system. Pick batch sizes based on data volume, latency requirements, target speed, and I/O overhead.
 
-### Flush quá thường xuyên
+### Flushing Too Frequently
 
-Flush sau mỗi ký tự hoặc mỗi dòng có thể làm giảm hiệu năng vì ngăn buffer gom dữ liệu. Với file lớn, thường nên ghi theo khối và để close flush phần cuối. Với tiến độ tương tác, chỉ flush tại những mốc mà người dùng thực sự cần quan sát.
+Flushing after every character or every line can degrade performance because it prevents the buffer from coalescing writes. For large files, it is usually best to write in blocks and let close handle the final flush. For interactive progress, flush only at milestones the user genuinely needs to observe.
 
-| Nhu cầu | Chiến lược |
+| Need | Strategy |
 |---|---|
-| Xuất file lớn, không cần đọc khi đang chạy | Ghi theo buffer, flush khi cần, close ở cuối |
-| Ghi log cần theo dõi gần thời gian thực | Flush theo dòng hoặc theo batch nhỏ, tùy độ trễ |
-| Hiển thị prompt trước khi chờ nhập | Flush prompt writer trước khi đọc input |
-| In tiến độ của tác vụ dài | Flush tại các mốc tiến độ |
-| Ghi vào pipe cho tiến trình khác xử lý | Flush theo đơn vị bản ghi hoặc batch mà giao thức yêu cầu |
+| Exporting a large file, no concurrent reader needed | Write buffered, flush as needed, close at the end |
+| Writing logs monitored near real-time | Flush per line or small batch depending on latency needs |
+| Displaying a prompt before waiting for input | Flush prompt writer before reading input |
+| Printing progress of a long task | Flush at progress checkpoints |
+| Writing to a pipe consumed by another process | Flush per record or batch unit required by the protocol |
 
-## 8. Flush không đồng nghĩa với lưu bền vững
+## 8. Flush Does Not Mean Durable Storage
 
-Flush chỉ yêu cầu dữ liệu đi qua buffer của các đối tượng xuất và được chuyển tới tầng bên dưới. Nó không đảm bảo byte đã được ghi vật lý lên thiết bị lưu trữ. Hệ điều hành, bộ điều khiển thiết bị hoặc filesystem vẫn có thể có cache riêng.
+Flushing only instructs output objects to push data through their buffers to the underlying layer. It does not guarantee bytes have been physically written to the storage device. The operating system, device controller, or filesystem may still maintain its own caches.
 
-Với file, cần phân biệt:
+For files, distinguish:
 
-1. writer.flush(): đẩy ký tự/byte qua buffer của writer và stream.
-2. writer.close(): flush rồi đóng writer và stream bên dưới.
-3. FileChannel.force(...) hoặc FileDescriptor.sync(): yêu cầu hệ điều hành đồng bộ thay đổi của file tới thiết bị lưu trữ theo hợp đồng API.
+1. writer.flush(): pushes characters/bytes through the writer and stream buffers.
+2. writer.close(): flushes and closes the writer and underlying stream.
+3. FileChannel.force(...) or FileDescriptor.sync(): asks the operating system to synchronize file changes to the storage device per the API contract.
 
-Ví dụ dùng FileChannel khi ứng dụng có yêu cầu đồng bộ file rõ ràng:
+Example using FileChannel when the application has an explicit file-durability requirement:
 
 ~~~java
 import java.io.IOException;
@@ -327,88 +327,88 @@ public void writeAndForce(Path path, String content) throws IOException {
 }
 ~~~
 
-force(true) yêu cầu đồng bộ nội dung và metadata liên quan của file. Đây là thao tác có chi phí cao hơn flush thông thường; chỉ dùng khi yêu cầu độ bền dữ liệu cần thiết. Nó cũng không thay thế thiết kế transaction, backup hoặc cơ chế đảm bảo tính nhất quán của ứng dụng.
+force(true) requests synchronizing both file contents and associated metadata. This operation is more expensive than an ordinary flush; use it only when data durability truly requires it. Nor does it replace transactional design, backups, or application consistency guarantees.
 
-Với socket, flush không bảo đảm ứng dụng phía nhận đã đọc hoặc xử lý dữ liệu. Nó chỉ đẩy dữ liệu qua tầng stream hiện tại; TCP và hệ điều hành vẫn quản lý truyền nhận. Nếu cần xác nhận bên nhận đã xử lý, giao thức phải có phản hồi hoặc acknowledgement ở tầng ứng dụng.
+For sockets, flushing does not guarantee the receiving application has read or processed the data. It merely pushes data through the local stream layer; TCP and the OS still manage transmission. If confirmation of remote processing is needed, the protocol must include an application-level response or acknowledgement.
 
-## 9. Output chuẩn, error stream và thứ tự thông báo
+## 9. Standard Output, Error Stream, and Message Ordering
 
-Ứng dụng CLI thường có hai kênh:
+CLI applications typically have two channels:
 
-- System.out: kết quả bình thường, dữ liệu mà script có thể chuyển tiếp hoặc lưu lại.
-- System.err: thông báo lỗi, cảnh báo và chẩn đoán.
+- System.out: normal results, data that scripts may pipe or save.
+- System.err: error messages, warnings, and diagnostics.
 
-Có thể chuyển hướng hai kênh độc lập:
+Both channels can be redirected independently:
 
 ~~~powershell
 java -jar app.jar > result.txt 2> error.txt
 ~~~
 
-Khi output được chuyển hướng, người dùng không còn nhìn thấy dữ liệu trực tiếp trên terminal. Một tiến trình khác có thể đọc file hoặc pipe sau khi dữ liệu được flush. Không nên giả định stdout luôn line-buffered như một số môi trường C; hành vi phụ thuộc Java stream, wrapper và cách khởi chạy.
+When output is redirected, users no longer see data directly on the terminal. Another process can read the file or pipe once data is flushed. Do not assume stdout is always line-buffered like some C environments; behavior depends on Java streams, wrappers, and launch environment.
 
-Nếu cần thứ tự rõ giữa hai kênh, flush stdout trước khi ghi lỗi sang stderr:
+If clear ordering between the two channels is needed, flush stdout before writing an error to stderr:
 
 ~~~java
-System.out.println("Đã xử lý 10 bản ghi.");
+System.out.println("Processed 10 records.");
 System.out.flush();
 
-System.err.println("Không thể xử lý bản ghi tiếp theo.");
+System.err.println("Unable to process next record.");
 System.err.flush();
 ~~~
 
-Hai kênh là hai luồng độc lập; khi bị redirect hoặc được thu thập bởi hệ thống khác, thứ tự quan sát có thể khác thứ tự các lệnh ghi nếu chưa flush hoặc đồng bộ. Nếu cần output có thứ tự tuyệt đối, cân nhắc ghi qua một writer duy nhất hoặc thêm timestamp/sequence number.
+The two channels are independent streams; when redirected or collected by another system, observed order may differ from write-call order without flushing or synchronization. If strict ordering is required, consider writing through a single writer or adding timestamps/sequence numbers.
 
-## 10. Lỗi thường gặp và cách xử lý
+## 10. Common Pitfalls and Resolutions
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Ghi xong nhưng chưa thấy output | Dữ liệu còn trong buffer | Flush writer/stream đang sở hữu buffer hoặc đóng tài nguyên nếu đã kết thúc |
-| Có newline nhưng vẫn chưa thấy dữ liệu | Writer không auto-flush | Gọi flush() hoặc dùng API auto-flush phù hợp |
-| Đóng writer rồi không ghi tiếp được | close() đã kết thúc tài nguyên | Tạo writer mới hoặc giữ writer mở trong toàn bộ phạm vi cần ghi |
-| Dữ liệu cuối file bị thiếu khi kết thúc bất thường | Chưa flush/close hoặc tiến trình bị dừng đột ngột | Dùng try-with-resources và xác định yêu cầu độ bền dữ liệu |
-| PrintWriter không ném IOException | Lớp này giữ trạng thái lỗi nội bộ | Gọi checkError() hoặc dùng writer ném IOException |
-| Command sau không in được kết quả | Một command trước đã đóng System.out hoặc terminal writer dùng chung | Không đóng stream do runtime/framework sở hữu |
-| Tiến độ bị trễ | Chỉ flush ở cuối command hoặc buffer chưa đầy | Flush tại các mốc tiến độ cần quan sát |
-| Ghi log chậm sau mỗi dòng | Flush quá thường xuyên | Dùng batch hoặc cấu hình appender phù hợp |
-| File đã flush nhưng chưa chắc bền vững | Flush không đồng bộ cache thiết bị | Dùng FileChannel.force() khi có yêu cầu durability |
-| Output xen lẫn prompt | Ghi từ background thread hoặc nhiều writer cùng terminal | Đồng bộ output và dùng cơ chế terminal phù hợp |
+| Wrote data yet no output appears | Data still sits in buffer | Flush the writer/stream owning the buffer or close the resource if done |
+| Added newline yet data still missing | Writer does not auto-flush | Call flush() or use an appropriate auto-flushing API |
+| Cannot continue writing after closing writer | close() terminated the resource | Open a new writer or keep the writer open across the full write scope |
+| End of file missing on abnormal exit | Not flushed/closed or process killed abruptly | Use try-with-resources and define durability requirements |
+| PrintWriter does not throw IOException | Class stores error state internally | Call checkError() or use a writer that throws IOException |
+| Subsequent command fails to print results | Previous command closed shared System.out or terminal writer | Never close runtime/framework-owned streams |
+| Progress updates lag | Only flushing at command end or buffer not full | Flush at progress checkpoints that need to be observed |
+| Slow logging after every line | Flushing too aggressively | Batch writes or configure an appropriate log appender |
+| File flushed yet not durable | Flush does not sync device caches | Use FileChannel.force() when durability is required |
+| Output interleaves with prompt | Writing from background thread or multiple writers on same terminal | Synchronize output and use appropriate terminal mechanisms |
 
-## 11. Checklist chọn thời điểm flush
+## 11. Checklist for Choosing When to Flush
 
-- Xác định writer/stream nào đang giữ buffer.
-- Flush lớp ngoài cùng mà ứng dụng dùng để ghi.
-- Không cho rằng newline luôn tự flush.
-- Dùng auto-flush chỉ khi hành vi đó phù hợp với tần suất output.
-- Flush prompt hoặc thông báo tiến độ trước khi chờ hoặc thực hiện tác vụ lâu.
-- Ghi theo batch khi thông lượng quan trọng.
-- Để try-with-resources đóng writer do command tự mở.
-- Không đóng System.out, System.err hoặc terminal writer do framework sở hữu.
-- Kiểm tra lỗi nếu dùng PrintWriter.
-- Dùng FileChannel.force() khi cần yêu cầu đồng bộ file tới thiết bị.
-- Không xem flush socket là xác nhận phía nhận đã xử lý.
-- Tránh ghi trực tiếp từ background thread vào terminal đang có prompt.
+- Identify which writer/stream holds the buffer.
+- Flush the outermost layer the application writes to.
+- Do not assume a newline always auto-flushes.
+- Use auto-flush only when its behavior fits output frequency.
+- Flush prompts or progress messages before waiting or running a slow operation.
+- Write in batches when throughput matters.
+- Let try-with-resources close writers opened by the command.
+- Never close System.out, System.err, or framework-owned terminal writers.
+- Check errors if using PrintWriter.
+- Use FileChannel.force() when file synchronization to storage is required.
+- Do not treat a socket flush as confirmation of remote processing.
+- Avoid writing directly from background threads to a terminal with an active prompt.
 
-## 12. Bài tập thực hành
+## 12. Hands-On Exercise
 
-Tạo command report export xuất danh sách dữ liệu ra file:
+Create a report export command that exports a list of data to a file:
 
-1. Ghi header và 2.000 dòng bằng BufferedWriter.
-2. Chạy lần đầu chỉ close ở cuối và quan sát thời điểm file có thể được đọc.
-3. Chạy lần hai, flush sau mỗi 500 dòng; dùng một tiến trình khác theo dõi file để quan sát dữ liệu được đẩy ra theo batch.
-4. Thêm thông báo tiến độ trên terminal trước mỗi batch và flush output tiến độ.
-5. Thử PrintWriter với autoFlush = true và false; so sánh println() với write() có newline.
-6. Thử một trường hợp gây lỗi ghi để quan sát cách PrintWriter.checkError() khác với BufferedWriter ném IOException.
-7. Không đóng System.out; chạy command tiếp theo để xác nhận terminal vẫn hoạt động.
-8. Nếu yêu cầu bài tập là dữ liệu phải được đồng bộ xuống thiết bị trước khi báo thành công, thử FileChannel.force(true) và so sánh chi phí với flush thông thường.
+1. Write a header and 2,000 rows using BufferedWriter.
+2. On the first run, close only at the end and observe when the file becomes readable.
+3. On the second run, flush every 500 rows; use another process to watch the file and observe data appearing in batches.
+4. Add terminal progress messages before each batch and flush the progress output.
+5. Test PrintWriter with autoFlush = true and false; compare println() with write() containing a newline.
+6. Trigger a write-failure case to observe how PrintWriter.checkError() differs from BufferedWriter throwing IOException.
+7. Do not close System.out; run a subsequent command to verify the terminal still works.
+8. If the exercise requires data to be synced to the device before reporting success, try FileChannel.force(true) and compare the cost with an ordinary flush.
 
-Khi hoàn thành, giải thích rõ dữ liệu đã đi qua tầng nào sau mỗi lần flush và vì sao điều đó chưa chắc đồng nghĩa dữ liệu đã được người dùng nhìn thấy hoặc đã bền vững trên thiết bị.
+When finished, clearly explain which layers data passes through on each flush and why that still does not guarantee the user has seen it or that it is durable on storage.
 
-## Tài liệu tham khảo
+## References
 
-- [Java SE 21 – Writer](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/io/Writer.html): hợp đồng ghi ký tự, flush và close.
-- [Java SE 21 – BufferedWriter](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/io/BufferedWriter.html): ghi ký tự có bộ đệm và phương thức flush.
-- [Java SE 21 – PrintWriter](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/io/PrintWriter.html): auto-flush, println/printf/format và checkError.
-- [Java SE 21 – PrintStream](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/io/PrintStream.html): auto-flush và hành vi của stream in.
-- [Java SE 21 – FileChannel.force](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/channels/FileChannel.html#force(boolean)): yêu cầu đồng bộ cập nhật file tới thiết bị lưu trữ.
-- [Spring Shell 3.3 – Command Execution](https://docs.spring.io/spring-shell/reference/3.3/execution.html): cách Spring Shell chạy command trong các chế độ thực thi.
-- [JLine 3 – Terminal](https://jline.org/docs/terminal/): terminal abstraction và writer trong môi trường tương tác.
+- [Java SE 21 – Writer](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/io/Writer.html): contract for writing characters, flush, and close.
+- [Java SE 21 – BufferedWriter](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/io/BufferedWriter.html): buffered character writing and flush method.
+- [Java SE 21 – PrintWriter](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/io/PrintWriter.html): auto-flush, println/printf/format, and checkError.
+- [Java SE 21 – PrintStream](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/io/PrintStream.html): auto-flush and print stream behavior.
+- [Java SE 21 – FileChannel.force](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/channels/FileChannel.html#force(boolean)): requesting synchronization of file updates to storage.
+- [Spring Shell 3.3 – Command Execution](https://docs.spring.io/spring-shell/reference/3.3/execution.html): how Spring Shell executes commands across execution modes.
+- [JLine 3 – Terminal](https://jline.org/docs/terminal/): terminal abstraction and writers in interactive environments.

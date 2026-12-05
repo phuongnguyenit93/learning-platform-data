@@ -1,56 +1,56 @@
-# X.509 với thuộc tính chứng thư trong request và giới hạn giả lập đó
+# X.509 with Request Certificate Attributes and the Limits of That Simulation
 
-Một hệ thống nội bộ thường bảo vệ API bằng **mutual TLS (mTLS)**: ngoài việc server chứng minh danh tính của mình cho client, client cũng trình một chứng thư X.509. Khi container hoặc reverse proxy triển khai đúng mTLS, ứng dụng có thể nhận thông tin chứng thư client đã được chấp nhận và dùng **Spring Security X.509 authentication** để ánh xạ danh tính chứng thư thành `Authentication`.
+An internal system often protects APIs with **mutual TLS (mTLS)**: in addition to the server proving its identity to the client, the client also presents an X.509 certificate. When a container or reverse proxy properly enforces mTLS, the application can receive the accepted client certificate information and use **Spring Security X.509 authentication** to map the certificate identity into an `Authentication`.
 
-Trong kiểm thử Spring MVC, ta có thể đặt trực tiếp một mảng `X509Certificate[]` vào thuộc tính của `HttpServletRequest`, sau đó cho request đi qua `X509AuthenticationFilter`, `AuthenticationManager`, `UserDetailsService` và các luật phân quyền. Cách đó rất hữu ích, nhưng **không thực hiện một TLS handshake, không xác minh chuỗi chứng thư theo truststore, không tự kiểm tra thu hồi chứng thư**. Một kết quả MockMvc `200 OK` khi có request attribute chỉ chứng minh phần bảo mật HTTP/application đã xử lý thông tin chứng thư theo giả định đầu vào; nó **không chứng minh mTLS production đã an toàn**.
+In Spring MVC tests, we can place an `X509Certificate[]` array directly into an `HttpServletRequest` attribute and then let the request pass through `X509AuthenticationFilter`, `AuthenticationManager`, `UserDetailsService`, and authorization rules. That technique is very useful, yet it **does not perform a TLS handshake, does not verify the certificate chain against a truststore, and does not automatically check certificate revocation**. A MockMvc `200 OK` result with a request attribute only proves that the HTTP/application security layer handled the certificate data given the assumed input; it **does not prove that production mTLS is secure**.
 
-Bài học thuộc chương **Cơ chế chuyên biệt** của module **`SPRING_SECURITY_TESTING`**. Trong toàn module, người học kiểm chứng xác thực, phân quyền và bảo vệ HTTP thực tế bằng `spring-security-test` trên Servlet và Reactive, với MockMvc, WebTestClient, `@WithMockUser`, `SecurityContext` cùng các tình huống JWT/OAuth2/OIDC giả lập. Chủ đề ở đây là **“X.509 với thuộc tính chứng thư trong request và giới hạn giả lập đó”**, chủ yếu trên **Servlet/MockMvc**, đồng thời nhận diện điểm khác biệt nếu dịch vụ chạy WebFlux hoặc đi qua TLS termination proxy.
+This lesson belongs to the **Specialized Mechanisms** chapter of the **`SPRING_SECURITY_TESTING`** module. Throughout the module, learners verify real-world authentication, authorization, and HTTP protection using `spring-security-test` on Servlet and Reactive stacks, with MockMvc, WebTestClient, `@WithMockUser`, `SecurityContext`, and mocked JWT/OAuth2/OIDC scenarios. The topic here is **"X.509 with Request Certificate Attributes and the Limits of That Simulation"**, focusing primarily on **Servlet/MockMvc** while also identifying key differences when a service runs on WebFlux or behind a TLS termination proxy.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích nguồn gốc thuộc tính `jakarta.servlet.request.X509Certificate` và kiểu giá trị `X509Certificate[]`.
-- Mô tả đường xử lý từ X.509 client certificate đến `PreAuthenticatedAuthenticationToken` và authorities của Spring Security.
-- Tạo chứng thư thử nghiệm bằng Mockito, truyền vào MockMvc qua `x509(...)` hoặc `requestAttr(...)` và assert `200/401/403`.
-- Phân biệt **principal được trích xuất từ DN** với **quyền do hệ thống gán**; hiểu vì sao CN hợp lệ chưa đồng nghĩa được phép xem dữ liệu.
-- Chỉ ra những gì MockMvc **không thể kết luận** về mTLS handshake, CA trust, SAN, hiệu lực, thuật toán, private key, CRL/OCSP hay đường truyền qua proxy.
-- Thiết kế lớp test tích hợp mTLS thật với server SSL, truststore và client certificate riêng để kiểm chứng ranh giới transport.
+- Explain the origin of the `jakarta.servlet.request.X509Certificate` attribute and the `X509Certificate[]` value type.
+- Describe the processing path from an X.509 client certificate to `PreAuthenticatedAuthenticationToken` and Spring Security authorities.
+- Create test certificates using Mockito, pass them to MockMvc via `x509(...)` or `requestAttr(...)`, and assert `200/401/403`.
+- Distinguish the **principal extracted from the DN** from **system-assigned permissions**; understand why a valid CN does not automatically grant permission to view data.
+- Point out what MockMvc **cannot conclude** regarding mTLS handshake, CA trust, SAN, validity, algorithms, private keys, CRL/OCSP, or proxy forwarding paths.
+- Design a real mTLS integration test layer with an SSL server, truststore, and separate client certificates to verify the transport boundary.
 
-## 1. X.509 authentication và mTLS liên quan nhưng không đồng nhất
+## 1. X.509 Authentication and mTLS Are Related but Not Identical
 
-X.509 là chuẩn định dạng chứng thư chứa public key và các trường định danh như subject, issuer, serial number, validity, extensions và Subject Alternative Name (SAN). Chứng thư có thể là một phần của một chuỗi được CA ký, nhưng **chỉ nhìn thấy object chứng thư không có nghĩa chứng thư đã được tin cậy**.
+X.509 is a certificate format standard containing a public key and identifying fields such as subject, issuer, serial number, validity, extensions, and Subject Alternative Name (SAN). A certificate can be part of a CA-signed chain, but **merely seeing a certificate object does not mean the certificate is trusted**.
 
-Trong mTLS thông thường, các bước ở tầng mạng và ứng dụng là:
+In typical mTLS, the network-layer and application-layer steps are:
 
 ```mermaid
 flowchart TD
-    A["Client mở HTTPS connection"] --> B["TLS server yêu cầu client certificate"]
-    B --> C["Client trình chứng thư và chứng minh sở hữu private key"]
-    C --> D{"TLS endpoint kiểm tra chain/trust/policy"}
-    D -->|Từ chối| E["Handshake thất bại / không tới ứng dụng"]
-    D -->|Chấp nhận| F["Servlet container gắn client certificate vào request"]
+    A["Client opens HTTPS connection"] --> B["TLS server requests client certificate"]
+    B --> C["Client presents certificate and proves private key possession"]
+    C --> D{"TLS endpoint checks chain/trust/policy"}
+    D -->|Reject| E["Handshake fails / never reaches application"]
+    D -->|Accept| F["Servlet container attaches client certificate to request"]
     F --> G["X509AuthenticationFilter"]
-    G --> H["Trích xuất principal từ chứng thư"]
+    G --> H["Extract principal from certificate"]
     H --> I["PreAuthenticatedAuthenticationProvider / UserDetailsService"]
-    I --> J{"User được nhận diện và có quyền?"}
-    J -->|Có| K["Controller → 200"]
-    J -->|Không| L["401 / 403 theo cấu hình"]
+    I --> J{"User recognized and authorized?"}
+    J -->|Yes| K["Controller → 200"]
+    J -->|No| L["401 / 403 per configuration"]
 ```
 
-Trong Spring Security X.509, đây là dạng **pre-authentication**: thành phần đứng trước (TLS endpoint/container) đã có trách nhiệm xác minh chứng thư theo chính sách transport. Spring Security nhận một danh tính **được trình bày bởi request đã xử lý ở tầng trước**, trích principal rồi ánh xạ đến người dùng và các authorities của ứng dụng.
+In Spring Security X.509, this is a form of **pre-authentication**: an upstream component (TLS endpoint/container) was already responsible for verifying the certificate according to transport policy. Spring Security receives an identity **presented by an upstream-processed request**, extracts the principal, and maps it to the application's user and authorities.
 
-| Lớp | Bằng chứng mong muốn | Kiểm thử thường dùng |
+| Layer | Expected evidence | Typical test |
 | --- | --- | --- |
-| TLS endpoint / reverse proxy | Client chứng minh có private key và certificate chain phù hợp trust policy | HTTPS thật, mTLS client và server SSL |
-| Servlet container / forwarding boundary | Chứng thư đã được chấp nhận được đưa vào request qua kênh đáng tin | Embedded container hoặc integration test tại proxy |
-| `X509AuthenticationFilter` | Đọc đúng request attribute, nhận ra principal | MockMvc với certificate attribute |
-| Authentication provider / user lookup | Tên được ánh xạ đến tài khoản và authorities đúng | MockMvc + `UserDetailsService` / policy bean thật |
-| HTTP/method authorization | Đúng endpoint được cho phép hoặc từ chối | MockMvc status/response assertions |
+| TLS endpoint / reverse proxy | Client proves possession of private key and a certificate chain matching trust policy | Real HTTPS, mTLS client and SSL server |
+| Servlet container / forwarding boundary | Accepted certificate is placed on the request over a trusted channel | Embedded container or integration test at the proxy |
+| `X509AuthenticationFilter` | Reads the expected request attribute, recognizes the principal | MockMvc with certificate attribute |
+| Authentication provider / user lookup | Name is mapped to the right account and authorities | MockMvc + real `UserDetailsService` / policy bean |
+| HTTP/method authorization | Target endpoints are allowed or denied properly | MockMvc status/response assertions |
 
-**Không được suy ngược rằng `X509AuthenticationFilter` đã xác thực CA, private key hoặc TLS.** Nó xử lý đầu vào đã được đưa đến application. Phần xác minh mật mã phụ thuộc nơi terminate TLS và cấu hình triển khai.
+**Never infer backwards that `X509AuthenticationFilter` validated the CA, private key, or TLS.** It processes input already delivered to the application. Cryptographic verification depends on where TLS terminates and the deployment configuration.
 
-## 2. Thuộc tính chứng thư trong Servlet request là gì?
+## 2. What Is the Certificate Attribute on a Servlet Request?
 
-Ở ứng dụng **Spring Boot 3 / Jakarta Servlet** hiện đại, thông tin certificate chain của client thường có dạng:
+In modern **Spring Boot 3 / Jakarta Servlet** applications, the client's certificate chain information typically has the form:
 
 ```java
 Object value = request.getAttribute(
@@ -62,22 +62,22 @@ if (value instanceof X509Certificate[] certificates
 }
 ```
 
-Tên thuộc tính lịch sử của Java EE/`javax.servlet` là `javax.servlet.request.X509Certificate`. Khi dùng Spring Boot 3+, Spring Framework 6+ và Jakarta Servlet, hãy dùng tên thuộc Jakarta Servlet. Không trộn hai namespace chỉ để làm test xanh; cần đối chiếu API và container của ứng dụng.
+The historical Java EE/`javax.servlet` attribute name is `javax.servlet.request.X509Certificate`. When using Spring Boot 3+, Spring Framework 6+, and Jakarta Servlet, use the Jakarta Servlet attribute name. Do not mix the two namespaces just to make a test green; always align with the application's API and container.
 
-Giá trị là **mảng chứng thư**, thường có leaf certificate của client ở vị trí đầu tiên, sau đó là các certificate khác trong chain nếu container cung cấp. Các container có thể khác nhau về việc có đưa đủ chain vào attribute không; test của application không nên tự đặt giả định về độ dài chain nếu business logic chỉ dùng leaf.
+The value is an **array of certificates**, normally with the client's leaf certificate at index zero, followed by other certificates in the chain if provided by the container. Containers may differ in whether they include the full chain in the attribute; application tests should not hardcode assumptions about chain length if business logic only uses the leaf.
 
-Các tình huống đầu vào cần phân biệt:
+Input cases to distinguish:
 
-- **Không có attribute**: request không mang chứng thư theo đường Servlet mà Spring Security X.509 chờ đợi.
-- **Attribute có mảng rỗng hoặc giá trị sai kiểu**: đầu vào không hợp lệ đối với cơ chế lấy client certificate thông thường; phải coi là chưa có certificate được xác thực.
-- **Attribute có một certificate hợp lệ về mặt object Java**: filter có thể trích principal, nhưng điều này **không xác minh** certificate đã đi qua TLS handshake.
-- **Attribute là dữ liệu do test cố ý đặt**: đây là mô phỏng cần thiết để kiểm tra lớp ứng dụng, không phải dấu hiệu PKI thành công.
+- **Attribute absent**: the request does not carry a certificate via the Servlet channel that Spring Security X.509 expects.
+- **Attribute has an empty array or wrong value type**: invalid input for the standard client certificate retrieval mechanism; must be treated as no authenticated certificate.
+- **Attribute contains a valid Java certificate object**: the filter can extract a principal, but this **does not verify** that the certificate went through a TLS handshake.
+- **Attribute is intentionally populated by test code**: this is a necessary simulation to test the application layer, not evidence of PKI success.
 
-Các Web server có thể đưa thêm thông tin SSL như cipher suite, session ID và key size vào các thuộc tính request. Những thuộc tính đó cũng cần được diễn giải theo container và cấu hình. Một `MockHttpServletRequest` được thiết lập `secure(true)` chỉ mô phỏng `request.isSecure() == true`; riêng cờ này **không thêm client certificate**.
+Web servers may also attach additional SSL details such as cipher suite, session ID, and key size to request attributes. Those attributes must likewise be interpreted according to the container and configuration. A `MockHttpServletRequest` configured with `secure(true)` only simulates `request.isSecure() == true`; that flag alone **does not attach a client certificate**.
 
-### Spring Security tìm certificate như thế nào?
+### How Does Spring Security Locate the Certificate?
 
-Ở Servlet, `X509AuthenticationFilter` là bộ lọc xác thực dựa trên client certificate. Một `X509PrincipalExtractor` trích thông tin principal từ chứng thư. Cấu hình mặc định thường dùng **subject distinguished name (DN)** và phần `CN` để tạo tên người dùng, chẳng hạn:
+On Servlet, `X509AuthenticationFilter` is the authentication filter based on the client certificate. An `X509PrincipalExtractor` extracts principal information from the certificate. The default configuration typically uses the **subject distinguished name (DN)** and its `CN` component to build the username, for example:
 
 ```text
 Subject DN: CN=alice, OU=Engineering, O=Example Corp, C=VN
@@ -92,13 +92,13 @@ UserDetailsService.loadUserByUsername("alice")
 Authentication principal + GrantedAuthority
 ```
 
-Trong các cấu hình Spring Security dùng `subjectPrincipalRegex`, mẫu thường gặp là `CN=(.*?)(?:,|$)`. Đây là quy tắc trích chuỗi DN, **không phải** toàn bộ chính sách xác minh PKI, cũng không có nghĩa mọi SAN/URI/UID trong certificate đều được framework tự ánh xạ thành username.
+In Spring Security configurations using `subjectPrincipalRegex`, a common pattern is `CN=(.*?)(?:,|$)`. That is a DN string extraction rule—**not** a complete PKI verification policy—nor does it mean every SAN/URI/UID in the certificate is automatically mapped to a username by the framework.
 
-**Cẩn thận với định danh:** DN có escaping, encoding, thứ tự thuộc tính và nhiều trường. Với hệ thống dùng `subjectAltName` (email, DNS, URI hoặc otherName) làm danh tính chính, cần custom principal mapping và test thực tế tương ứng; đừng mặc định CN là một ID vĩnh viễn hoặc duy nhất giữa các CA/tenant.
+**Be careful with identifiers:** DNs involve escaping, encoding, attribute ordering, and multiple fields. For systems using `subjectAltName` (email, DNS, URI, or otherName) as the primary identity, custom principal mapping and corresponding real tests are required; never assume CN is a permanent or globally unique ID across CAs or tenants.
 
-## 3. Đường xử lý X.509 trong Spring Security
+## 3. The X.509 Processing Path in Spring Security
 
-Để không nhầm X.509 với Basic Authentication hay JWT, hãy quan sát những object được tạo:
+To avoid confusing X.509 with Basic Authentication or JWT, observe the objects created:
 
 ```mermaid
 sequenceDiagram
@@ -110,34 +110,34 @@ sequenceDiagram
     participant C as Controller
 
     T->>F: X509Certificate[] request attribute
-    F->>F: Extract principal từ certificate
+    F->>F: Extract principal from certificate
     F->>M: PreAuthenticatedAuthenticationToken
     M->>U: loadUserByUsername(principal)
-    alt Tài khoản được nhận diện
+    alt Account recognized
         U-->>M: UserDetails + authorities
-        M-->>F: Authentication đã xác thực
-        F->>Z: SecurityContext chứa Authentication
-        Z->>C: Cho phép nếu đúng rule
-        C-->>T: HTTP 200 và response
-    else Không nhận diện/không có quyền
-        M-->>F: Authentication failure hoặc không có Authentication
-        Z-->>T: 401 / 403 theo entry point và rule
+        M-->>F: Authenticated Authentication
+        F->>Z: SecurityContext holding Authentication
+        Z->>C: Allow if rule matches
+        C-->>T: HTTP 200 and response
+    else Unrecognized/unauthorized
+        M-->>F: Authentication failure or no Authentication
+        Z-->>T: 401 / 403 per entry point and rules
     end
 ```
 
-Thành phần thường gặp là `PreAuthenticatedAuthenticationProvider` với một service lấy `UserDetails` theo principal đã trích; kết quả xác thực thường thuộc loại `PreAuthenticatedAuthenticationToken`. Với một implementation tùy biến, kiểu token, cách kiểm tra certificate hay cơ chế lấy authorities có thể khác.
+The typical component is `PreAuthenticatedAuthenticationProvider` backed by a service that loads `UserDetails` from the extracted principal; the resulting authentication is normally a `PreAuthenticatedAuthenticationToken`. With a custom implementation, the token type, certificate inspection logic, or authority lookup mechanism may differ.
 
-**Ba tầng quyết định riêng biệt:**
+**Three separate decision layers:**
 
-1. **TLS chấp nhận chứng thư không?** → cần test trên SSL/TLS endpoint thật.
-2. **Ứng dụng nhận diện principal đó là tài khoản nào?** → test filter + principal extractor + user lookup.
-3. **Tài khoản đó có authority phù hợp endpoint không?** → test `hasAuthority`/`hasRole` với 200/403.
+1. **Does TLS accept the certificate?** → must be tested on a real SSL/TLS endpoint.
+2. **Which account does the application recognize for that principal?** → test filter + principal extractor + user lookup.
+3. **Does that account have the authority required by the endpoint?** → test `hasAuthority`/`hasRole` with 200/403.
 
-Nếu một client có chứng thư do CA tin cậy ký nhưng user chưa được onboard trong `UserDetailsService`, application có thể từ chối. Nếu CN Alice tồn tại và có `CERT_READ` nhưng route cần `CERT_ADMIN`, đó là **authorization denied**, không phải lỗi TLS.
+If a client holds a certificate signed by a trusted CA, but the user has not been onboarded in `UserDetailsService`, the application may reject the request. If CN Alice exists and has `CERT_READ`, yet the route requires `CERT_ADMIN`, that is **authorization denied**, not a TLS failure.
 
-## 4. Ứng dụng mẫu Spring Boot Servlet dùng X.509
+## 4. Sample Spring Boot Servlet Application Using X.509
 
-Ví dụ này dành cho **Java 17+, Spring Boot 3.x, Spring Security 6.x**, với các dependency:
+This example targets **Java 17+, Spring Boot 3.x, Spring Security 6.x**, with these dependencies:
 
 ```text
 implementation:
@@ -149,9 +149,9 @@ testImplementation:
   spring-security-test
 ```
 
-Giữ các lớp dưới đây trong package được Spring Boot scan. Nếu dùng Java thực tế, đặt mỗi public class ở file cùng tên. Cấu hình chỉ xử lý **đường ứng dụng sau khi đã nhận certificate attribute**; chưa bật HTTPS connector hoặc cấu hình server-side truststore.
+Keep the classes below in a package scanned by Spring Boot. In actual Java files, place each public class in a file of the same name. The configuration only handles **the application path after receiving the certificate attribute**; it does not yet enable an HTTPS connector or configure a server-side truststore.
 
-### 4.1. Spring Boot application
+### 4.1. Spring Boot Application
 
 ```java
 import org.springframework.boot.SpringApplication;
@@ -165,9 +165,9 @@ public class X509DemoApplication {
 }
 ```
 
-### 4.2. Danh sách tài khoản được phép sử dụng chứng thư
+### 4.2. Accounts Allowed to Authenticate with Certificates
 
-Chúng ta định nghĩa Alice có quyền đọc, Bob có quyền đọc và quản trị chứng thư. Tên user được lấy theo principal mà X.509 filter trích từ certificate subject:
+We define Alice with read permission, and Bob with both read and certificate admin permissions. Usernames match the principal that the X.509 filter extracts from the certificate subject:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -195,11 +195,11 @@ class X509UsersConfig {
 }
 ```
 
-Ở pre-authentication, ứng dụng không dùng password để chứng minh Alice sở hữu private key; credential proof đã phải được xử lý bởi TLS endpoint. Password giả trong ví dụ chỉ đáp ứng kiểu `UserDetails` thử nghiệm. **Không dùng `{noop}` hoặc mật khẩu placeholder trong production**, không dùng user store tĩnh để thay thế onboarding/thu hồi tài khoản thực tế.
+In pre-authentication, the application does not use a password to verify that Alice owns the private key; credential proof must already be handled by the TLS endpoint. The dummy password in the example only satisfies the `UserDetails` type for testing. **Never use `{noop}` or placeholder passwords in production**, and never use a static user store in place of real account onboarding and revocation.
 
-**Authorities đến từ đâu?** Trong ví dụ, `CERT_READ` và `CERT_ADMIN` do `UserDetailsService` cấp cho username đã được nhận diện. Chúng **không tự xuất hiện vì chứng thư có CN tương ứng**. Nếu ứng dụng ánh xạ certificate policy OID, issuer, OU hoặc SAN thành authorities, đó phải là một mapping/policy riêng được kiểm thử theo chính sách cụ thể.
+**Where do authorities come from?** In this example, `CERT_READ` and `CERT_ADMIN` are granted by `UserDetailsService` to the recognized username. They **do not appear automatically just because the certificate has a matching CN**. If the application maps a certificate policy OID, issuer, OU, or SAN to authorities, that must be an explicit mapping/policy tested against specific rules.
 
-### 4.3. SecurityFilterChain chỉ cho X.509 qua API
+### 4.3. SecurityFilterChain Dedicated to X.509 for the API
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -239,13 +239,13 @@ class X509ApiSecurityConfig {
 }
 ```
 
-Để bài test có kỳ vọng ổn định, ví dụ **cố ý định nghĩa** entry point trả `401 Unauthorized` khi request chưa được xác thực. Nếu chỉ dùng X.509 với cấu hình pre-auth mặc định, một số cấu hình có thể sử dụng entry point trả `403`. Vì vậy, mã HTTP của “không có certificate” **phải dựa vào cấu hình security chain thực tế**, không được tự suy đoán rằng mọi ứng dụng X.509 đều trả 401.
+So that tests have stable expectations, the example **intentionally defines** an entry point returning `401 Unauthorized` when a request is unauthenticated. When using X.509 with the default pre-auth configuration alone, some setups may use an entry point returning `403`. Therefore, the HTTP status code for "missing certificate" **must match the actual security chain configuration**, rather than assuming all X.509 apps return 401.
 
-Với một request đã được xác thực nhưng thiếu `CERT_ADMIN`, authorization thường trả **403 Forbidden**. Trong config trên, `SessionCreationPolicy.STATELESS` giúp mỗi request phải tự chứng minh danh tính qua cơ chế được cấu hình; test không tình cờ được phép chỉ vì đã mang session xác thực từ request trước.
+For an authenticated request missing `CERT_ADMIN`, authorization typically returns **403 Forbidden**. In the configuration above, `SessionCreationPolicy.STATELESS` ensures each request must prove its identity via the configured mechanism; tests will not accidentally pass by reusing an authenticated session from a previous request.
 
-**Về CSRF:** Ví dụ chỉ sử dụng GET và không thực hiện thao tác thay đổi dữ liệu, nên không cần `csrf()`. Nếu API có POST/PUT/DELETE với session/cookie, hãy kiểm thử CSRF riêng theo cấu hình; X.509 không tự làm CSRF biến mất. Nếu là API stateless không dùng cookie, ứng dụng có thể cân nhắc CSRF policy phù hợp nhưng phải quyết định theo threat model.
+**Regarding CSRF:** The example only uses GET and performs no state-changing operations, so `csrf()` is not needed here. If the API exposes POST/PUT/DELETE with sessions/cookies, test CSRF explicitly according to your configuration; X.509 does not make CSRF disappear. For a stateless API without cookies, the application may consider an appropriate CSRF policy based on its threat model.
 
-### 4.4. Controller cho phép quan sát danh tính
+### 4.4. Controller for Observing Identity
 
 ```java
 import java.util.Map;
@@ -291,13 +291,13 @@ class X509IdentityController {
 }
 ```
 
-Controller trả tên, loại authentication, authorities và một **boolean** cho biết thuộc tính certificate có mặt. Nó **không đưa nội dung raw certificate, credentials, PEM hay private key vào response**. Đây là endpoint quan sát dành cho bài học; production không nên công khai metadata certificate nếu không có nhu cầu nghiệp vụ và quyền truy cập tương xứng.
+The controller returns the name, authentication type, authorities, and a **boolean** indicating whether the certificate attribute is present. It **does not expose raw certificate contents, credentials, PEM data, or private keys in the response**. This is an observability endpoint for the lesson; production should not expose certificate metadata without a business need and corresponding access controls.
 
-Kỳ vọng khi Alice được xác thực từ certificate và truy cập `/api/cert/me`: `authentication.getName()` là `alice`, `authenticationType` thường là `PreAuthenticatedAuthenticationToken`, authorities chứa `CERT_READ`, còn `certificatePresent` là `true`.
+Expected result when Alice authenticates with a certificate and accesses `/api/cert/me`: `authentication.getName()` is `alice`, `authenticationType` is typically `PreAuthenticatedAuthenticationToken`, authorities contain `CERT_READ`, and `certificatePresent` is `true`.
 
-## 5. Tạo chứng thư X.509 giả bằng Mockito
+## 5. Creating a Mock X.509 Certificate with Mockito
 
-Test ở tầng Spring Security Servlet thường chỉ cần principal của chứng thư để filter xử lý. Ta có thể mock abstract class `X509Certificate` và stub `getSubjectX500Principal()`:
+Tests at the Spring Security Servlet layer often only need the certificate's principal for the filter to process. We can mock the abstract `X509Certificate` class and stub `getSubjectX500Principal()`:
 
 ```java
 import java.security.cert.X509Certificate;
@@ -319,21 +319,21 @@ final class CertificateFixtures {
 }
 ```
 
-Khi `withCommonName("alice")` được gọi, certificate mock trả subject DN chứa `CN=alice`. Mô phỏng này **không có private key**, không được CA nào ký, không có chain thật và không có thời hạn hiệu lực có ý nghĩa. Nó chỉ cung cấp thuộc tính mà `X509PrincipalExtractor` cần để kiểm tra việc đọc và ánh xạ principal.
+When `withCommonName("alice")` is called, the mock certificate returns a subject DN containing `CN=alice`. This mock **has no private key**, is not signed by any CA, has no real chain, and has no meaningful validity period. It only supplies the attribute that `X509PrincipalExtractor` needs to test principal reading and mapping.
 
-Tại sao dùng mock ở đây hợp lý? Vì câu hỏi cần trả lời là:
+Why is using a mock reasonable here? Because the question we need to answer is:
 
-> “Nếu lớp Servlet đã cung cấp một certificate có subject xác định, filter Spring Security trích tên nào, Authentication được tạo ra sao và endpoint có từ chối người thiếu quyền hay không?”
+> "If the Servlet layer already supplies a certificate with a specific subject, what name does the Spring Security filter extract, how is the Authentication constructed, and does the endpoint reject unauthorized callers?"
 
-Nó **không trả lời** câu hỏi:
+It **does not answer** the question:
 
-> “Certificate của client có được server TLS tin cậy, còn hạn, chưa bị thu hồi và thật sự thuộc về private key người gửi không?”
+> "Is the client's certificate trusted by the TLS server, unexpired, unrevoked, and genuinely bound to the sender's private key?"
 
-Nếu cần kiểm tra một custom principal extractor đọc SAN hoặc serial number, hãy tạo một fixture chứng thư thật có các extensions đó, hoặc stub đầy đủ những phương thức extractor sử dụng. Đừng mặc định rằng mock chỉ có `getSubjectX500Principal()` đủ cho mọi extractor.
+If you need to test a custom principal extractor that reads SAN or serial numbers, create a real certificate fixture containing those extensions, or stub all methods the extractor calls. Do not assume that mocking only `getSubjectX500Principal()` suffices for every extractor.
 
-## 6. Kiểm thử MockMvc bằng `x509(...)` của spring-security-test
+## 6. Testing MockMvc with `x509(...)` from spring-security-test
 
-Spring Security Test cung cấp request post-processor `SecurityMockMvcRequestPostProcessors.x509(...)`. Nó giúp gắn certificate chain vào request theo cách dành cho kiểm thử X.509. Kết hợp `@SpringBootTest` và `@AutoConfigureMockMvc`, ta giữ các security filters thực sự hoạt động trong test context.
+Spring Security Test provides the `SecurityMockMvcRequestPostProcessors.x509(...)` request post-processor. It attaches the certificate chain to the request in the way expected for X.509 testing. Combining `@SpringBootTest` and `@AutoConfigureMockMvc` keeps the real security filters active in the test context.
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -415,25 +415,25 @@ class X509MockMvcTest {
 }
 ```
 
-Đây là các bài kiểm tra tích hợp **application-side X.509 authentication**. Các ca đều đi qua HTTP filter chain, không dựng sẵn Authentication qua `@WithMockUser`. Vì test có `@AutoConfigureMockMvc` và security filters được nạp, `x509(...)` tạo đầu vào certificate cho `X509AuthenticationFilter`; bộ lọc và provider thực hiện principal extraction/lookup/authorization theo cấu hình mẫu.
+These are integration tests for **application-side X.509 authentication**. Every case passes through the HTTP filter chain instead of pre-populating an Authentication via `@WithMockUser`. Because the test uses `@AutoConfigureMockMvc` with security filters loaded, `x509(...)` provides the certificate input to `X509AuthenticationFilter`; the filter and provider execute principal extraction/lookup/authorization per the sample configuration.
 
-### Đọc ý nghĩa 200, 401 và 403
+### Interpreting 200, 401, and 403
 
-| Test | Chứng thư được gắn vào request | Tài khoản/quyền | Kỳ vọng |
+| Test | Certificate attached to request | Account/authority | Expected result |
 | --- | --- | --- | --- |
-| Alice → `/api/cert/me` | Subject có `CN=alice` | Alice có `CERT_READ` | `200`; name/type/authorities đúng |
-| Bob → `/api/cert/admin` | Subject có `CN=bob` | Bob có `CERT_ADMIN` | `200` |
-| Alice → `/api/cert/admin` | Subject có `CN=alice` | Không có `CERT_ADMIN` | `403` |
-| Không có certificate → `/api/cert/me` | Không có attribute | Không có Authentication | `401` **do entry point đã cấu hình** |
-| CN chưa được nhận diện → `/api/cert/me` | Subject có `CN=mallory` | Không tìm thấy UserDetails | `401` theo cấu hình ví dụ |
+| Alice → `/api/cert/me` | Subject has `CN=alice` | Alice has `CERT_READ` | `200`; matching name/type/authorities |
+| Bob → `/api/cert/admin` | Subject has `CN=bob` | Bob has `CERT_ADMIN` | `200` |
+| Alice → `/api/cert/admin` | Subject has `CN=alice` | Lacks `CERT_ADMIN` | `403` |
+| No certificate → `/api/cert/me` | No attribute | No Authentication | `401` **per configured entry point** |
+| Unrecognized CN → `/api/cert/me` | Subject has `CN=mallory` | UserDetails not found | `401` per sample configuration |
 
-Một HTTP status 403 trong bài này thường nghĩa là **đã nhận diện danh tính nhưng thiếu quyền**, còn 401 là **không xác thực được theo security chain đã cấu hình**. Riêng ứng dụng dùng X.509 pre-auth mặc định có thể chọn response 403 ngay cả khi chưa có certificate; cần viết test khớp với actual entry point thay vì lấy bảng làm quy tắc tuyệt đối.
+An HTTP 403 status in this lesson normally means **identity was recognized, but permissions are lacking**, whereas 401 means **unauthenticated according to the configured security chain**. Note that an application using default X.509 pre-auth may return 403 even when no certificate is present; always write assertions matching your actual entry point rather than treating this table as a universal rule.
 
-**Điểm cần xác nhận khi test fail:** nếu test Mallory trả exception hoặc status khác, kiểm tra `X509AuthenticationFilter` có tiếp tục filter chain sau lỗi authentication không, `AuthenticationEntryPoint` được dùng và liệu còn security chain nào khác match URL. Đừng “sửa” test bằng cách tắt filter hoặc thêm `@WithMockUser` vì sẽ không còn kiểm tra X.509.
+**What to verify if a test fails:** if Mallory's test throws an exception or returns a different status, check whether `X509AuthenticationFilter` continues the filter chain after an authentication error, which `AuthenticationEntryPoint` is used, and whether another security chain matches the URL. Never "fix" a test by disabling filters or adding `@WithMockUser`, as you would no longer be testing X.509.
 
-## 7. Tự đặt `requestAttr(...)` và hiểu giới hạn của nó
+## 7. Setting `requestAttr(...)` Manually and Understanding Its Limits
 
-Ngoài `x509(...)`, bạn có thể đặt trực tiếp Servlet request attribute. Cách này rất gần với điều mà MockMvc post-processor phải tạo ra cho stack Jakarta Servlet:
+Aside from `x509(...)`, you can set the Servlet request attribute directly. This closely mirrors what the MockMvc post-processor creates for the Jakarta Servlet stack:
 
 ```java
 import java.security.cert.X509Certificate;
@@ -450,28 +450,28 @@ mvc.perform(get("/api/cert/me")
         .andExpect(jsonPath("$.certificatePresent").value(true));
 ```
 
-**So sánh hai cách:**
+**Comparing the techniques:**
 
-| Kỹ thuật | Điều được chuẩn bị | Có TLS handshake? |
+| Technique | What is prepared | TLS handshake performed? |
 | --- | --- | --- |
-| `.with(x509(certificate))` | Certificate attribute theo Spring Security Test | Không |
-| `.requestAttr("jakarta.servlet.request.X509Certificate", X509Certificate[])` | Attribute Servlet được đặt thủ công | Không |
-| `.secure(true)` | Cờ `HttpServletRequest.isSecure()` | Không |
-| `.with(user("alice"))` hoặc `@WithMockUser` | `SecurityContext`/Authentication giả lập | Không, và có thể không chạy principal extraction từ cert |
-| HTTP client dùng client key/cert tới TLS server có client-auth | Handshake transport thực tế | Có |
+| `.with(x509(certificate))` | Certificate attribute via Spring Security Test | No |
+| `.requestAttr("jakarta.servlet.request.X509Certificate", X509Certificate[])` | Manually set Servlet attribute | No |
+| `.secure(true)` | `HttpServletRequest.isSecure()` flag | No |
+| `.with(user("alice"))` or `@WithMockUser` | Mocked `SecurityContext`/Authentication | No, and may skip cert principal extraction |
+| HTTP client using client key/cert against a TLS server with client-auth | Real transport handshake | Yes |
 
-Tự đặt attribute phù hợp khi muốn kiểm tra **đúng tên attribute**, muốn mô phỏng chain cụ thể hoặc thử một Servlet filter bổ sung đọc attribute. Tuy nhiên, việc mã test có thể làm vậy cho thấy đây **không phải bằng chứng bảo mật transport**.
+Setting the attribute manually is appropriate when you want to verify the **exact attribute name**, simulate a specific chain, or test a custom Servlet filter that reads the attribute. However, the very fact that test code can set it directly proves this is **not transport security evidence**.
 
-### Chỉ đặt `secure(true)` không tạo client identity
+### Setting `secure(true)` Alone Does Not Create a Client Identity
 
 ```java
 mvc.perform(get("/api/cert/me").secure(true))
         .andExpect(status().isUnauthorized());
 ```
 
-Trong cấu hình mẫu, request này vẫn thiếu certificate attribute, nên chưa có Authentication và bị entry point trả 401. `secure(true)` không tạo private key, không xác minh certificate và cũng không gắn principal. Đây là một **negative control** hữu ích: hệ thống không được dựa riêng vào cờ “HTTPS” để coi client đã xác thực.
+In the sample configuration, this request still lacks the certificate attribute, so no Authentication is created and the entry point returns 401. `secure(true)` creates no private key, verifies no certificate, and attaches no principal. This is a useful **negative control**: the system must never rely solely on an "HTTPS" flag to treat a client as authenticated.
 
-### Dùng `@WithMockUser` sẽ kiểm tra thứ khác
+### Using `@WithMockUser` Tests Something Different
 
 ```java
 @Test
@@ -482,17 +482,17 @@ void businessEndpointWorksForPreauthenticatedUser() throws Exception {
 }
 ```
 
-Test này có thể trả 200 vì SecurityContext đã chứa Authentication do `@WithMockUser` cung cấp, **ngay cả khi request không có client certificate**. Nó có giá trị cho business authorization/controller sau khi đã có danh tính, nhưng không chứng minh X.509 filter đã đọc certificate hay user lookup chạy. Nếu mục tiêu là X.509 principal extraction, **không đặt sẵn Authentication** rồi coi HTTP 200 là thành công của X.509.
+This test can return 200 because the SecurityContext already contains the Authentication supplied by `@WithMockUser`, **even when the request has no client certificate**. It is valuable for testing business authorization and controllers once an identity exists, but it does not prove that the X.509 filter read a certificate or that user lookup ran. If your goal is X.509 principal extraction, **never pre-populate an Authentication** and treat HTTP 200 as X.509 success.
 
-Để giảm false positive, trong test chuyên biệt hãy assert `authenticationType` hoặc kiểm chứng provider/user-lookup được gọi đúng. Phải nhớ rằng điều kiện `authenticated()` không phân biệt tất cả các cơ chế xác thực; một Basic/JWT/session Authentication khác nếu được bật cũng có thể thỏa rule. Kiểm chứng X.509 cần giữ đầu vào và authentication mechanism rõ ràng.
+To reduce false positives, dedicated X.509 tests should assert `authenticationType` or verify that the right provider/user-lookup was invoked. Keep in mind that `authenticated()` does not distinguish between authentication mechanisms; an enabled Basic/JWT/session Authentication could also satisfy the rule. Verifying X.509 requires keeping the input and authentication mechanism unambiguous.
 
-## 8. Kiểm tra custom principal extraction và ánh xạ quyền
+## 8. Testing Custom Principal Extraction and Authority Mapping
 
-Trong hệ thống lớn, certificate subject có thể mang các trường như `UID`, `O` hoặc `OU`; nhiều hệ thống hiện đại dùng SAN (URI hoặc DNS) làm danh tính bền vững. Một quy tắc trích CN đơn giản không đủ cho mọi hạ tầng PKI.
+In large systems, certificate subjects may carry fields like `UID`, `O`, or `OU`; many modern systems use SAN (URI or DNS) as a durable identity. A simple CN extraction rule is not enough for every PKI infrastructure.
 
-### Thay đổi regex lấy principal từ Subject DN
+### Changing the Regex Used to Extract Principal from Subject DN
 
-Spring Security Servlet hỗ trợ cấu hình regex dùng để tìm principal trong distinguished name:
+Spring Security Servlet supports configuring a regex to extract the principal from the distinguished name:
 
 ```java
 .x509(x509 -> x509
@@ -500,7 +500,7 @@ Spring Security Servlet hỗ trợ cấu hình regex dùng để tìm principal 
         .userDetailsService(certificateUsers))
 ```
 
-Đây là đoạn cấu hình **thay thế phần `.x509(...)`** trong `SecurityFilterChain` ở mục 4. Khi chọn `UID` làm principal, certificate fixture cũng phải cung cấp subject có trường `UID`, ví dụ:
+This snippet **replaces the `.x509(...)` block** in `SecurityFilterChain` from section 4. When choosing `UID` as the principal, the certificate fixture must also provide a subject containing a `UID` field, for example:
 
 ```java
 X509Certificate cert = mock(X509Certificate.class);
@@ -509,92 +509,92 @@ when(cert.getSubjectX500Principal())
                 "UID=alice, CN=Alice Example, O=Training PKI"));
 ```
 
-Trong thực tế, thứ tự/escaping của DN theo RFC 2253 có thể khác cách con người đọc certificate. Regex dựa trên một chuỗi DN đơn giản có thể xử lý sai dấu phẩy escaped hoặc tên có nhiều thành phần. Nên kiểm tra quy tắc parsing với các certificate thật đại diện cho CA/tenant của hệ thống; nếu identity nằm ở SAN hoặc custom extension, cân nhắc principal extractor riêng thay vì cố ép tất cả vào regex.
+In practice, RFC 2253 DN ordering and escaping may differ from how humans read certificates. A regex operating on a flat DN string can mishandle escaped commas or multi-valued attributes. Test parsing rules against real representative certificates from your system's CA/tenants; if identity lives in a SAN or custom extension, consider a custom principal extractor rather than forcing everything into a regex.
 
-### Quyền không được cấp chỉ vì certificate có một OU
+### Permissions Must Not Be Granted Just Because a Certificate Has an OU
 
-Một certificate có `OU=Finance` **không tự cấp** `ROLE_FINANCE_ADMIN`. Trong ví dụ, authorities đến từ `UserDetailsService`. Nếu business policy muốn map issuer + SAN + extension sang quyền, cần một **policy xác thực nguồn certificate đáng tin** và test riêng logic ánh xạ đó. Không nên làm kiểu:
+A certificate with `OU=Finance` **does not automatically grant** `ROLE_FINANCE_ADMIN`. In the example, authorities come from `UserDetailsService`. If business policy maps issuer + SAN + extension to permissions, you need a **policy that validates the trusted certificate source** and dedicated tests for that mapping logic. Avoid patterns like:
 
 ```java
-// Ví dụ PHẢN MẪU: không nên cấp admin chỉ vì text có "Admin".
+// ANTI-PATTERN example: never grant admin just because text contains "Admin".
 if (subjectDn.contains("Admin")) {
     grant("CERT_ADMIN");
 }
 ```
 
-Subject DN có thể chứa dữ liệu do một CA không cùng chính sách cấp, có escaping và không đảm bảo tên duy nhất toàn cục. Việc cấp quyền phải ràng buộc nguồn tin cậy (CA/issuer/policy), mapping principal đã được định nghĩa và trạng thái tài khoản trong ứng dụng.
+A Subject DN can contain data issued by a CA with a different policy, contain escaping, and is not guaranteed globally unique. Granting permissions must bind to the trusted source (CA/issuer/policy), a well-defined principal mapping, and account status inside the application.
 
-### Checklist cho test principal extractor
+### Checklist for Principal Extractor Tests
 
-1. Certificate của Alice trả đúng principal `alice`, authorities `CERT_READ`.
-2. Certificate có DN đúng format nhưng username không được cấp → authentication bị từ chối.
-3. Certificate không có trường được regex kỳ vọng → không tự cho phép; test xác nhận fail-closed.
-4. Certificate có dấu phẩy/escaping/Unicode và nhiều DN attributes → principal extraction theo contract.
-5. Hai certificate từ **issuer khác nhau** nhưng cùng CN → không tự đồng nhất thành một tài khoản nếu policy không cho phép.
-6. Nếu custom mapping dùng SAN/serial number → fixture phải chứa các trường đó; không chỉ mock `getSubjectX500Principal()`.
+1. Alice's certificate yields principal `alice` and authority `CERT_READ`.
+2. A well-formed DN whose username has not been provisioned → authentication is rejected.
+3. A certificate missing the expected regex field → not permitted by default; test confirms fail-closed behavior.
+4. A certificate with commas/escaping/Unicode and multiple DN attributes → principal extraction matches the contract.
+5. Two certificates from **different issuers** sharing the same CN → never automatically merged into one account if policy forbids it.
+6. If custom mapping uses SAN/serial number → fixture must contain those fields; do not mock only `getSubjectX500Principal()`.
 
-Không nên dùng các kiểm thử MockMvc kể trên để khẳng định CA trust policy đã được kiểm chứng. Đó vẫn là trách nhiệm tầng TLS, kể cả khi principal extractor dùng issuer/subject của certificate.
+Do not use the MockMvc tests above to claim that your CA trust policy has been verified. That remains a TLS-layer responsibility, even when the principal extractor inspects the certificate's issuer or subject.
 
-## 9. Những thứ MockMvc không kiểm chứng về X.509
+## 9. What MockMvc Does Not Verify About X.509
 
-Đây là **phần quan trọng nhất của bài**. Một `X509Certificate` object trong `MockHttpServletRequest` có thể không được ký, không có private key hoặc đã hết hạn mà bộ lọc vẫn dùng được principal nếu test chỉ stub đúng subject.
+This is **the most important part of the lesson**. An `X509Certificate` object in `MockHttpServletRequest` can be unsigned, lack a private key, or be expired, and the filter will still accept the principal as long as the test stubs the subject.
 
-| Thuộc tính/cơ chế | MockMvc với `x509(...)` có kiểm tra thật không? | Cần gì để kiểm chứng? |
+| Property/mechanism | Does MockMvc with `x509(...)` really check it? | What is needed to verify it? |
 | --- | --- | --- |
-| Client chứng minh sở hữu private key | **Không** | mTLS handshake với client key/cert thật |
-| Certificate chain đến CA đáng tin | **Không** | Truststore, path validation tại TLS endpoint |
-| Certificate hết hạn/chưa đến thời điểm hiệu lực | **Không tự động** | Policy TLS/PKI và test cert hết hạn/not-yet-valid |
-| Certificate bị thu hồi (CRL/OCSP) | **Không** | Revocation policy thực tế và test bên TLS/CA |
-| Key usage / extended key usage phù hợp clientAuth | **Không tự động** | Certificate profile và validation trên endpoint |
-| Chữ ký, thuật toán, key size/policy | **Không** | TLS/JCA/PKIX config và test mTLS thật |
-| SAN/issuer/domain ràng buộc theo policy | Chỉ kiểm tra nếu application custom xử lý những trường đó | Test policy + certificate thật và transport |
-| TLS version/cipher suites, hostname server | **Không** | HTTPS client/server SSL configuration |
-| Spring Security trích principal từ request attribute | **Có thể** | MockMvc với security filter chain và `x509(...)` |
-| UserDetails lookup và authorities | **Có thể** | MockMvc với provider/mapping thật |
-| Rule 200/401/403 theo danh tính đã cung cấp | **Có thể** | MockMvc status, Authentication, response assertions |
+| Client proves private key possession | **No** | mTLS handshake with real client key/cert |
+| Certificate chain to a trusted CA | **No** | Truststore, path validation at TLS endpoint |
+| Expired / not-yet-valid certificate | **Not automatically** | TLS/PKI policy and tests with expired/not-yet-valid certs |
+| Revoked certificate (CRL/OCSP) | **No** | Real revocation policy and TLS/CA-side tests |
+| Key usage / extended key usage valid for clientAuth | **Not automatically** | Certificate profile and endpoint validation |
+| Signature, algorithm, key size/policy | **No** | TLS/JCA/PKIX config and real mTLS tests |
+| SAN/issuer/domain policy constraints | Checked only if custom application code inspects them | Policy tests + real certificates and transport |
+| TLS version/cipher suites, server hostname | **No** | HTTPS client/server SSL configuration |
+| Spring Security extracts principal from request attribute | **Yes** | MockMvc with security filter chain and `x509(...)` |
+| UserDetails lookup and authorities | **Yes** | MockMvc with real provider/mapping |
+| 200/401/403 rules based on provided identity | **Yes** | MockMvc status, Authentication, response assertions |
 
-**Chú ý trường `checkValidity()`:** lớp `X509Certificate` có API kiểm tra thời hạn đối tượng certificate; nhưng việc một test mock `getSubjectX500Principal()` không bảo đảm `X509AuthenticationFilter` gọi `checkValidity()` hoặc kiểm chứng chain. Trong kiến trúc pre-auth, container/TLS endpoint phải thực hiện các kiểm tra thuộc chính sách của nó. Không xây dựng bảo vệ production dựa trên việc “MockMvc đã nhận CN nên certificate chắc hẳn còn hạn”.
+**Watch out for `checkValidity()`:** `X509Certificate` has an API to check a certificate object's validity dates, but mocking `getSubjectX500Principal()` in a test does not guarantee that `X509AuthenticationFilter` calls `checkValidity()` or validates the chain. In a pre-auth architecture, the container/TLS endpoint must enforce its policy checks. Never build production defenses on the assumption that "MockMvc accepted the CN, so the certificate must be unexpired."
 
-**Không thể kết luận mức độ an toàn của CA chỉ từ subject.** Ngay cả một certificate thật có DN đúng vẫn có thể do CA khác ký, không thuộc trusted roots, bị thu hồi hoặc không được cấp để client authentication.
+**You cannot conclude CA security from the subject alone.** Even a real certificate with the right DN could be signed by a different CA, lie outside trusted roots, be revoked, or lack authorization for client authentication.
 
-### Test một certificate “giả nhưng được chấp nhận” có ích gì?
+### What Is the Value of Testing a "Fake but Accepted" Certificate?
 
-Nó là ví dụ về **controlled input**: cho Spring Security một kết quả mà tầng TLS được giả định đã xác minh, rồi kiểm tra application code xử lý đúng. Đây cũng là cách nhiều test JWT dùng `mockJwt()` hoặc mock decoder, và OAuth2 Login dùng `oauth2Login()`: mô phỏng một ranh giới đáng tin, **không kiểm tra lại cryptographic proof** ở lớp đó.
+It is an example of **controlled input**: feeding Spring Security an output that the TLS layer is assumed to have already verified, and testing that application code handles it properly. This mirrors how many JWT tests use `mockJwt()` or a mock decoder, and OAuth2 Login tests use `oauth2Login()`: mocking a trusted boundary without **re-verifying cryptographic proof** at that layer.
 
-Khi muốn chứng minh boundary thật, cần thêm một test lớp khác, không cố ép MockMvc thành mTLS client.
+When you need to prove the real boundary, add a test at another layer rather than trying to force MockMvc to act as an mTLS client.
 
-## 10. Thiết kế test tích hợp mTLS thật
+## 10. Designing a Real mTLS Integration Test
 
-Để xác minh HTTPS client certificate authentication, hãy dùng ứng dụng test chạy qua một **SSL connector thật** của embedded server hoặc một reverse proxy test. Một kế hoạch tích hợp tối thiểu:
+To verify HTTPS client certificate authentication, run the test application over a **real SSL connector** on the embedded server or behind a test reverse proxy. A minimal integration plan:
 
-1. Tạo một **test CA riêng**, server certificate và client certificate cho Alice; tạo thêm client certificate cho Mallory do CA khác ký và một certificate đã hết hạn. Không dùng private key production.
-2. Cấu hình HTTPS server connector với keystore/server private key, truststore chỉ tin test CA và **client authentication bắt buộc** (`need`), thay vì chỉ dựa vào HTTP request attribute.
-3. Chạy ứng dụng qua một cổng HTTPS test, chẳng hạn `@SpringBootTest(webEnvironment = RANDOM_PORT)` hoặc container riêng. Sử dụng một HTTPS client được cấu hình client key/certificate và truststore phù hợp.
-4. Gửi request thật tới `/api/cert/me` qua SSL socket. Certificate Alice phải hoàn tất handshake và ứng dụng map đúng username/authorities.
-5. Gửi request **không có client certificate**: TLS handshake bị từ chối trong chế độ `need`; không kỳ vọng nhận một HTTP 401 từ controller vì request có thể không tới lớp HTTP.
-6. Gửi certificate do CA không tin cậy ký hoặc certificate hết hạn: TLS handshake/policy từ chối theo cấu hình thực tế; không có application controller được gọi.
-7. Gửi certificate được TLS chấp nhận nhưng CN không nằm trong user registry: handshake có thể thành công, còn **Spring Security authentication/authorization** từ chối ở tầng HTTP. Đây là kết quả khác với handshake failure.
-8. Nếu có CRL/OCSP, kiểm tra riêng cơ chế revocation đã thật sự được bật. Nhiều cấu hình TLS **không tự bật revocation checking** chỉ vì có truststore.
+1. Create a **dedicated test CA**, a server certificate, and a client certificate for Alice; also create a client certificate for Mallory signed by another CA, plus an expired certificate. Never use production private keys.
+2. Configure the HTTPS server connector with a keystore/server private key, a truststore trusting only the test CA, and **mandatory client authentication** (`need`), rather than relying on HTTP request attributes.
+3. Run the application on a test HTTPS port, such as `@SpringBootTest(webEnvironment = RANDOM_PORT)` or a dedicated container. Use an HTTPS client configured with the appropriate client key/certificate and truststore.
+4. Send a real request to `/api/cert/me` over an SSL socket. Alice's certificate must complete the handshake and the application must map the right username/authorities.
+5. Send a request **without a client certificate**: the TLS handshake is rejected under `need` mode; do not expect an HTTP 401 from the controller because the request may never reach the HTTP layer.
+6. Send a certificate signed by an untrusted CA or an expired certificate: the TLS handshake/policy rejects it per configuration; no application controller is invoked.
+7. Send a certificate accepted by TLS whose CN is absent from the user registry: the handshake may succeed, while **Spring Security authentication/authorization** denies it at the HTTP layer. This outcome differs from a handshake failure.
+8. If CRL/OCSP is used, explicitly test that revocation checking is actually enabled. Many TLS configurations **do not enable revocation checking automatically** just because a truststore is configured.
 
-Ma trận kết quả nên phân biệt rõ:
+The outcome matrix should clearly distinguish:
 
-| Tình huống | Kết quả tầng TLS | Kết quả tầng Spring Security |
+| Scenario | TLS-layer outcome | Spring Security-layer outcome |
 | --- | --- | --- |
-| Alice: chain tin cậy, còn hạn, tài khoản có `CERT_READ` | Handshake thành công | `/api/cert/me` trả 200 |
-| Không có client cert, server `client-auth=need` | Handshake thất bại | Không có HTTP response từ controller |
-| CA không tin cậy | Handshake bị từ chối | Không tới `X509AuthenticationFilter` |
-| Certificate hết hạn bị policy từ chối | Handshake hoặc validation thất bại | Không tới controller |
-| CN Mallory, chain hợp lệ nhưng không có user | Handshake có thể thành công | Authentication bị từ chối theo entry point |
-| CN Alice, không có `CERT_ADMIN` | Handshake thành công | `/api/cert/admin` trả 403 |
+| Alice: trusted chain, valid dates, account has `CERT_READ` | Handshake succeeds | `/api/cert/me` returns 200 |
+| No client cert, server `client-auth=need` | Handshake fails | No HTTP response from controller |
+| Untrusted CA | Handshake rejected | Never reaches `X509AuthenticationFilter` |
+| Expired certificate rejected by policy | Handshake or validation fails | Never reaches controller |
+| CN Mallory, valid chain, no user account | Handshake may succeed | Authentication denied per entry point |
+| CN Alice, lacks `CERT_ADMIN` | Handshake succeeds | `/api/cert/admin` returns 403 |
 
-**Đừng dùng `MockMvc` như một HTTPS client trong ma trận này.** MockMvc không mở socket TLS, nên các lỗi handshake không thể được quan sát đúng. Nên dùng một HTTP client hỗ trợ client certificate (Java `HttpClient` hoặc công cụ phù hợp), TLS test container/proxy và assertions về lỗi handshake/layer HTTP. Với nhiều connector hoặc termination proxy, kiểm tra tại đúng ranh giới mà production đặt niềm tin.
+**Do not use `MockMvc` as an HTTPS client in this matrix.** MockMvc does not open TLS sockets, so handshake failures cannot be observed accurately. Use an HTTP client that supports client certificates (Java `HttpClient` or an equivalent tool), a TLS test container/proxy, and assertions covering handshake failures and HTTP-layer responses. With multiple connectors or a termination proxy, test at the exact boundary where production places trust.
 
-### Gợi ý cấu hình server SSL
+### SSL Server Configuration Hints
 
-Trong một ứng dụng Spring Boot Servlet tích hợp với embedded server, có thể dùng các cấu hình `server.ssl.*` theo phiên bản Boot đang chạy, ví dụ ý tưởng:
+In a Spring Boot Servlet application with an embedded server, you can use `server.ssl.*` properties according to your Boot version, for example conceptually:
 
 ```properties
-# Chỉ là cấu hình MINH HỌA; đường dẫn/secret phải do test quản lý.
+# ILLUSTRATIVE configuration only; paths/secrets must be managed by tests.
 server.port=0
 server.ssl.enabled=true
 server.ssl.key-store=classpath:tls/server-test.p12
@@ -606,147 +606,147 @@ server.ssl.trust-store-password=TEST_ONLY_PASSWORD
 server.ssl.client-auth=need
 ```
 
-Các file `.p12` minh họa ở trên là **fixtures mà bài test tích hợp phải chuẩn bị riêng**, không phải file đang được tạo bởi bài Markdown này. Không commit secret và private key nhạy cảm của môi trường thật. Khi test dùng self-signed test CA, phải phân biệt truststore của server dùng để tin client certificate với truststore của client dùng để tin server certificate.
+The `.p12` files illustrated above are **fixtures that the integration test must prepare separately**, not files created by this Markdown lesson. Never commit sensitive secrets or private keys from real environments. When tests use a self-signed test CA, distinguish the server's truststore (used to trust client certificates) from the client's truststore (used to trust the server certificate).
 
-Một số container/Boot versions hỗ trợ SSL bundles hoặc cấu hình riêng. Chọn cách phù hợp với phiên bản thực tế; test cần khẳng định server đã **thật sự yêu cầu client cert** chứ không chỉ bật `server.ssl.enabled=true`. Nếu client-auth đặt `want`, client có thể không trình chứng thư mà vẫn hoàn tất handshake; Spring Security sẽ quyết định với request không có certificate. Kỳ vọng HTTP và TLS vì vậy khác với `need`.
+Some containers or Boot versions support SSL bundles or custom configuration. Choose the approach matching your version; the test must confirm the server **genuinely requires a client cert**, not merely `server.ssl.enabled=true`. If `client-auth` is set to `want`, a client can omit its certificate and still complete the handshake; Spring Security will then decide on a certificate-less request. HTTP and TLS expectations therefore differ from `need`.
 
-## 11. Ranh giới tin cậy khi mTLS terminate ở reverse proxy
+## 11. Trust Boundary When mTLS Terminates at a Reverse Proxy
 
-Nhiều hệ thống triển khai mTLS ở Ingress/Nginx/Envoy/load balancer, không ở embedded Tomcat. Khi đó:
+Many systems terminate mTLS at Ingress/Nginx/Envoy/load balancers rather than embedded Tomcat. In that topology:
 
 ```mermaid
 flowchart LR
     C["Client + certificate/private key"] -->|mTLS| P["Trusted edge proxy"]
     P -->|Internal secured hop| A["Application server"]
-    P -.->|Certificate metadata theo trusted forwarding| A
+    P -.->|Certificate metadata via trusted forwarding| A
     A --> S["Spring Security X.509 / custom pre-auth"]
 ```
 
-Proxy có thể truyền thông tin certificate qua header hoặc cơ chế forwarding riêng. **Một HTTP header có tên như `X-Client-Cert` không tự động đáng tin**, vì client có thể tự gửi header đó nếu proxy không loại bỏ hoặc ghi đè. Phân biệt hai trường hợp:
+The proxy may forward certificate information via headers or a custom forwarding mechanism. **An HTTP header named something like `X-Client-Cert` is not inherently trustworthy**, because a client can send that header directly if the proxy does not strip or overwrite it. Distinguish two cases:
 
-- **Container terminate mTLS trực tiếp:** certificate attribute thường đến từ TLS stack/container theo cấu hình SSL.
-- **Proxy terminate mTLS:** ứng dụng không tự thấy peer certificate của client gốc qua TLS hop nội bộ; metadata chỉ đáng tin nếu proxy xác minh certificate, loại bỏ dữ liệu untrusted và chuyển tiếp qua kết nối bảo vệ/tin cậy. Việc tái tạo Servlet certificate attribute cần một cơ chế tích hợp đã được kiểm tra.
+- **Container terminates mTLS directly:** the certificate attribute usually originates from the TLS stack/container according to SSL configuration.
+- **Proxy terminates mTLS:** the application does not directly see the original client's peer certificate over the internal TLS hop; metadata is trustworthy only if the proxy validates the certificate, strips untrusted input, and forwards over a protected/trusted connection. Reconstructing the Servlet certificate attribute requires a tested integration mechanism.
 
-Các biện pháp thiết kế và kiểm thử cần có:
+Required design and testing safeguards:
 
-1. Ở edge, bắt buộc mTLS/validate chain và policy phù hợp, hoặc ghi rõ khi nào optional.
-2. Proxy **xóa/ghi đè** mọi header client có thể giả mạo chứa danh tính/certificate trước khi chuyển tiếp.
-3. App chỉ chấp nhận forwarding từ proxy được tin cậy qua mạng/transport đã bảo vệ, không trực tiếp expose endpoint nội bộ.
-4. Kiểm tra encoding/escaping/giới hạn kích thước khi chuyển chứng thư PEM qua HTTP header; không tự parse các header tùy ý như một chứng thư đã xác minh.
-5. Với test, gửi một request **trực tiếp vào app** có header forged và chứng minh app không cấp quyền chỉ từ header đó.
-6. Gửi request qua proxy test với client cert hợp lệ và không hợp lệ để xác minh toàn bộ trust boundary.
+1. At the edge, enforce mTLS/chain validation and appropriate policy, or explicitly document when it is optional.
+2. The proxy **strips/overwrites** any client-spoofable headers carrying identity/certificate data before forwarding.
+3. The app accepts forwarding only from trusted proxies over a secured network/transport, without directly exposing internal endpoints.
+4. Check encoding/escaping/size limits when passing PEM certificates via HTTP headers; never blindly parse arbitrary headers as verified certificates.
+5. In tests, send a request **directly to the app** with a forged header and prove the app does not grant access from that header alone.
+6. Send requests through a test proxy with valid and invalid client certs to verify the entire trust boundary.
 
-**Không tạo một filter lấy `X-Client-Cert` từ request rồi đưa thẳng vào `jakarta.servlet.request.X509Certificate`** trừ khi hệ thống đã có cơ chế xác minh nguồn header và bảo vệ forwarding. MockMvc với `requestAttr(...)` sẽ không phát hiện được lỗi deployment kiểu này vì nó chủ động đặt attribute như thể đã tin tưởng.
+**Never create a filter that reads `X-Client-Cert` from the request and copies it straight into `jakarta.servlet.request.X509Certificate`** unless the system already enforces header origin verification and forwarding protection. MockMvc with `requestAttr(...)` will not catch deployment bugs of this kind because it explicitly sets the attribute as if already trusted.
 
-## 12. Đối chiếu với Reactive/WebFlux và các cơ chế khác
+## 12. Comparing with Reactive/WebFlux and Other Mechanisms
 
-`MockMvc` và `HttpServletRequest` là công cụ **Servlet**. Trong WebFlux, request đi qua `ServerWebExchange`, `ServerHttpRequest` và Reactor Context. Đừng lấy:
+`MockMvc` and `HttpServletRequest` are **Servlet** tools. In WebFlux, requests pass through `ServerWebExchange`, `ServerHttpRequest`, and the Reactor Context. Do not copy:
 
 ```java
 request.getAttribute("jakarta.servlet.request.X509Certificate");
 ```
 
-áp nguyên xi cho reactive handler. Thông tin SSL của request Reactive có thể được công khai qua `ServerHttpRequest.getSslInfo()` (nếu connector cung cấp), và cơ chế X.509 authentication cần cấu hình đúng với **Spring Security Reactive** cùng stack server hiện tại. Không phải mọi WebTestClient in-memory binding đều có một TLS handshake hoặc peer certificates.
+verbatim into a reactive handler. SSL information on a Reactive request may be exposed via `ServerHttpRequest.getSslInfo()` (if supplied by the connector), and X.509 authentication must be configured properly with **Spring Security Reactive** and the active server stack. Not every in-memory WebTestClient binding performs a TLS handshake or carries peer certificates.
 
-Trong Reactive test, `mockUser()`, `mockAuthentication()`, `mockJwt()` hoặc các helper login của `spring-security-test` cung cấp identity thử nghiệm để kiểm tra handler và authorization, nhưng **không chứng minh** peer certificate đã được xác thực ở transport. Khi cần end-to-end mTLS trên WebFlux, chạy server SSL thật và gửi HTTPS request có client certificate bằng một client hỗ trợ TLS.
+In Reactive tests, `mockUser()`, `mockAuthentication()`, `mockJwt()`, or login helpers from `spring-security-test` supply test identities to verify handlers and authorization, yet they **do not prove** a peer certificate was validated at transport. When end-to-end mTLS is needed on WebFlux, run a real SSL server and send HTTPS requests with a client certificate using a TLS-capable client.
 
-| Cơ chế | Điểm giả lập quen thuộc | Điều không được kiểm tra nếu chỉ dùng giả lập |
+| Mechanism | Common simulation point | What goes untested if using simulation alone |
 | --- | --- | --- |
 | X.509 / mTLS Servlet | `x509(cert)`, `requestAttr(X509Certificate[])` | TLS handshake, CA trust, private key, revocation |
-| JWT Resource Server | `jwt()` hoặc `mockJwt()` | Chữ ký JWT, issuer/expiration nếu không dùng decoder thật |
-| Opaque token | `opaqueToken()` hoặc `mockOpaqueToken()` | Introspection HTTP và active/expiry thật |
-| OAuth2 Login | `oauth2Login()` | Authorization redirect, callback state và token exchange |
+| JWT Resource Server | `jwt()` or `mockJwt()` | JWT signature, issuer/expiration if no real decoder is used |
+| Opaque token | `opaqueToken()` or `mockOpaqueToken()` | HTTP introspection and real active/expiry checks |
+| OAuth2 Login | `oauth2Login()` | Authorization redirect, callback state, and token exchange |
 | OIDC Login | `oidcLogin()` | ID token signature, nonce, issuer/audience validation |
 
-Trong mọi trường hợp, test helper rất hữu ích nếu người viết test **gọi đúng tên boundary đang thay thế**. Một lời khẳng định “đã test 200/403” khác với “đã test crypto/transport/authentication thật”.
+In every case, test helpers are valuable as long as the test author **accurately names the boundary being replaced**. Claiming "tested 200/403" is not the same as "tested real cryptography/transport/authentication."
 
-## 13. Lỗi phổ biến khi kiểm thử X.509
+## 13. Common Mistakes When Testing X.509
 
-**1. Nhầm “MockMvc cho certificate” với “đã thực hiện mTLS”.** MockMvc không thực hiện handshake. Cần integration test qua SSL socket để khẳng định server yêu cầu client cert.
+**1. Confusing "MockMvc accepted a certificate" with "mTLS worked."** MockMvc performs no handshake. An integration test over SSL sockets is needed to prove the server enforces client certs.
 
-**2. Chỉ dùng `@WithMockUser`.** Endpoint có thể trả 200 khi không có certificate, vì authentication được cấp sẵn. Dùng `x509(...)` và assert `PreAuthenticatedAuthenticationToken`/principal extraction trong các test X.509.
+**2. Using only `@WithMockUser`.** Endpoints can return 200 without a certificate because authentication is pre-populated. Use `x509(...)` and assert `PreAuthenticatedAuthenticationToken`/principal extraction in X.509 tests.
 
-**3. Chỉ kiểm tra `status().isOk()`.** Cần thêm username, loại Authentication và authorities để tránh test pass do một authentication mechanism khác.
+**3. Asserting only `status().isOk()`.** Also assert username, Authentication type, and authorities so tests cannot pass via an unrelated authentication mechanism.
 
-**4. Dùng attribute tên `javax.servlet.request.X509Certificate` trong stack Jakarta Servlet.** Hãy dùng tên attribute tương thích với phiên bản container và Spring Security; trong Boot 3+ điển hình là `jakarta.servlet.request.X509Certificate`.
+**4. Using attribute `javax.servlet.request.X509Certificate` on a Jakarta Servlet stack.** Use the attribute name compatible with your container and Spring Security version; on Boot 3+ this is typically `jakarta.servlet.request.X509Certificate`.
 
-**5. Gắn một `X509Certificate` đơn lẻ thay vì `X509Certificate[]`.** Nhiều cơ chế Servlet/X.509 filter chờ một mảng certificate chain; sai kiểu có thể dẫn đến “không có cert”.
+**5. Attaching a single `X509Certificate` instead of `X509Certificate[]`.** Many Servlet/X.509 filter mechanisms expect a certificate chain array; the wrong type can behave as "no cert."
 
-**6. Tạo một mock certificate chỉ stub một method rồi cho rằng mọi thông tin PKI đã đúng.** Nó không có validation chain và không chứng minh subject, SAN hay expiration thật.
+**6. Creating a mock certificate stubbing one method and assuming all PKI checks passed.** It has no chain validation and proves nothing about real subject, SAN, or expiration.
 
-**7. Mặc định CA tin cậy → có quyền trong ứng dụng.** TLS trust kiểm tra việc chấp nhận certificate; authorization vẫn phụ thuộc user mapping và rule nghiệp vụ.
+**7. Assuming trusted CA → application permissions.** TLS trust validates certificate acceptance; authorization still depends on user mapping and business rules.
 
-**8. Mặc định CN luôn là định danh duy nhất.** Hai issuer có thể cấp CN giống nhau. Nếu hệ thống dùng SAN/issuer/tenant, phải có policy và test cho các chiều đó.
+**8. Assuming CN is always a unique identifier.** Two issuers can issue identical CNs. If the system relies on SAN/issuer/tenant, enforce policies and tests for those dimensions.
 
-**9. Đặt mọi lỗi missing certificate thành 401 bất kể configuration.** Pre-auth entry point có thể trả 403. Trong bài ví dụ, 401 được **cấu hình tường minh** để assertion ổn định.
+**9. Expecting 401 for every missing-certificate error regardless of configuration.** Default pre-auth entry points may return 403. In the lesson example, 401 is **explicitly configured** for stable assertions.
 
-**10. Không tách test thiếu certificate và test thiếu authority.** Request không có Authentication khác với Alice đã được nhận diện nhưng thiếu `CERT_ADMIN`.
+**10. Failing to separate missing-certificate tests from missing-authority tests.** An unauthenticated request differs from Alice being recognized yet lacking `CERT_ADMIN`.
 
-**11. Tắt security filters bằng `@AutoConfigureMockMvc(addFilters = false)`.** Khi ấy `X509AuthenticationFilter` không chạy; test không còn kiểm tra đường authentication.
+**11. Disabling security filters with `@AutoConfigureMockMvc(addFilters = false)`.** Then `X509AuthenticationFilter` does not run; the test no longer verifies the authentication path.
 
-**12. Giữ session có Authentication cũ khi test certificate mới.** Với ứng dụng stateful, session có thể làm request được phép dù client certificate đã bị thay đổi/bỏ đi. Dùng session riêng hoặc stateless security chain theo thiết kế, rồi kiểm tra việc xác thực lại theo certificate.
+**12. Reusing a session with a stale Authentication when testing a new certificate.** In stateful apps, a session can allow requests even after the client certificate changes or is removed. Use separate sessions or a stateless security chain by design, and verify certificate re-authentication.
 
-**13. Tin trực tiếp header `X-Client-Cert` ở app.** Header có thể bị giả mạo nếu proxy forwarding boundary không được bảo vệ. Phải test việc strip/overwrite header từ client.
+**13. Trusting `X-Client-Cert` directly in the app.** Headers can be spoofed if the proxy forwarding boundary is unprotected. Test that client-supplied headers are stripped/overwritten.
 
-**14. Không kiểm tra policy revoke/expiry ở TLS layer.** Một mocked certificate có subject đúng vẫn có thể đi qua filter; kết quả MockMvc không nói gì về revocation.
+**14. Ignoring revocation/expiry policies at the TLS layer.** A mocked certificate with a valid subject can still pass the filter; MockMvc outcomes say nothing about revocation.
 
-**15. Trả nguyên certificate/private key trong response hoặc log.** Không phơi bày credential materials, certificate chain đầy đủ hoặc bí mật; nếu cần audit, log các định danh tối thiểu đã được xác minh và áp chính sách bảo vệ dữ liệu.
+**15. Returning raw certificates/private keys in responses or logs.** Never expose credential materials, full certificate chains, or secrets; for auditing, log minimal verified identifiers and apply data protection policies.
 
-## 14. Ma trận test và checklist nghiệm thu
+## 14. Test Matrix and Acceptance Checklist
 
-Một bộ kiểm thử X.509 đáng tin nên tách thành **hai tầng test**:
+A reliable X.509 test suite should be split into **two testing layers**:
 
-| Case | MockMvc/application layer | HTTPS/mTLS integration layer |
+| Case | MockMvc / application layer | HTTPS / mTLS integration layer |
 | --- | --- | --- |
-| Alice có CN hợp lệ, user tồn tại | Trích username, authorities và 200 | Client cert Alice handshake thành công |
-| Bob có `CERT_ADMIN` | Admin endpoint 200 | Certificate chain đúng trust policy |
-| Alice thiếu `CERT_ADMIN` | Admin endpoint 403 | TLS vẫn có thể thành công |
-| Không có client certificate | 401/403 theo entry point; không có identity | Server `client-auth=need` từ chối handshake |
-| Unknown CN | Authentication thất bại | Có thể handshake thành công nếu chain được tin |
-| Certificate hết hạn | Không kết luận khi chỉ mock attribute | TLS/PKI policy từ chối khi đã bật check |
-| CA không được tin | Không kiểm tra | TLS endpoint từ chối chain |
-| Certificate bị thu hồi | Không kiểm tra | Cần revocation validation được bật và test |
-| Request trực tiếp giả header cert | Application không được tin header nếu không qua trusted proxy | Edge policy/forwarding không cho spoof |
-| SAN/issuer custom mapping | Test principal extractor với fixture phù hợp | Test đúng chuỗi/trust/identity policy |
+| Alice has valid CN, user exists | Extracts username, authorities, and returns 200 | Alice client cert handshake succeeds |
+| Bob has `CERT_ADMIN` | Admin endpoint returns 200 | Certificate chain complies with trust policy |
+| Alice lacks `CERT_ADMIN` | Admin endpoint returns 403 | TLS may still succeed |
+| No client certificate | 401/403 per entry point; no identity | Server `client-auth=need` rejects handshake |
+| Unknown CN | Authentication fails | Handshake may succeed if chain is trusted |
+| Expired certificate | Inconclusive when mocking attribute only | TLS/PKI policy rejects when checks are enabled |
+| Untrusted CA | Not tested | TLS endpoint rejects chain |
+| Revoked certificate | Not tested | Requires revocation validation enabled and tested |
+| Direct request spoofing cert header | App must not trust header unless from trusted proxy | Edge/forwarding policy blocks spoofing |
+| Custom SAN/issuer mapping | Test principal extractor with matching fixture | Test full chain/trust/identity policy |
 
-### Bài tập 1 — Trích CN và xác thực
+### Exercise 1 — CN Extraction and Authentication
 
-Tạo `X509Certificate` mock cho Alice có subject `CN=alice, O=Training PKI`. Dùng `.with(x509(cert))` gọi `/api/cert/me`, assert `username=alice` và `authenticationType=PreAuthenticatedAuthenticationToken`. Thử thay CN thành `mallory` và giải thích vì sao filter không tìm được user.
+Create a mock `X509Certificate` for Alice with subject `CN=alice, O=Training PKI`. Use `.with(x509(cert))` to call `/api/cert/me`, asserting `username=alice` and `authenticationType=PreAuthenticatedAuthenticationToken`. Try changing CN to `mallory` and explain why the filter cannot find the user.
 
-### Bài tập 2 — Phân quyền theo authority
+### Exercise 2 — Authority-Based Authorization
 
-Sử dụng Bob với `CERT_ADMIN` và Alice chỉ có `CERT_READ`. Gọi `/api/cert/admin`, kỳ vọng Bob được 200 còn Alice bị 403. Tách câu hỏi “chứng thư có được container chấp nhận?” khỏi “ứng dụng có cho xem endpoint admin?”.
+Use Bob with `CERT_ADMIN` and Alice with only `CERT_READ`. Call `/api/cert/admin`, expecting 200 for Bob and 403 for Alice. Separate "did the container accept the certificate?" from "does the app allow access to the admin endpoint?".
 
-### Bài tập 3 — Kiểm tra attribute thủ công
+### Exercise 3 — Manual Attribute Inspection
 
-Thay `x509(cert)` bằng `requestAttr("jakarta.servlet.request.X509Certificate", new X509Certificate[]{cert})`. So sánh response. Sau đó dùng `secure(true)` nhưng **không có cert**, kiểm tra không được coi là client đã xác thực.
+Replace `x509(cert)` with `requestAttr("jakarta.servlet.request.X509Certificate", new X509Certificate[]{cert})`. Compare the responses. Then use `secure(true)` **without a cert**, verifying the client is not treated as authenticated.
 
-### Bài tập 4 — So sánh test giả lập và mTLS thật
+### Exercise 4 — Comparing Mocked Tests vs. Real mTLS
 
-Thiết kế một test SSL server yêu cầu client-auth `need`, dùng test CA/server certificate và hai client certificates: Alice được CA tin, Mallory do CA khác ký. Dự đoán case nào thất bại trước HTTP và case nào tới Spring Security, rồi chứng minh bằng logs/test assertions không chứa private key.
+Design an SSL server test requiring `client-auth=need`, using a test CA/server certificate and two client certificates: Alice trusted by the CA, and Mallory signed by another CA. Predict which case fails before HTTP and which reaches Spring Security, then prove it via logs/test assertions without exposing private keys.
 
-### Bài tập 5 — Identity mapping theo SAN/issuer
+### Exercise 5 — Identity Mapping by SAN/Issuer
 
-Nếu hệ thống dùng SAN URI hoặc issuer + serial thay cho CN, tạo certificate fixtures có trường đó và một extractor/policy phù hợp. Kiểm tra hai chứng thư có CN giống nhau nhưng issuer khác nhau không bị ánh xạ nhầm thành một tài khoản.
+If the system uses SAN URI or issuer + serial instead of CN, build certificate fixtures containing those fields along with an appropriate extractor/policy. Verify that two certificates with the same CN but different issuers are never mistakenly mapped to the same account.
 
-### Bài tập 6 — Proxy header spoofing
+### Exercise 6 — Proxy Header Spoofing
 
-Giả lập một request có `X-Client-Cert` do client tự gửi nhưng không có TLS client certificate. Xác minh application không tạo X.509 Authentication chỉ vì header đó. Sau đó bổ sung test qua proxy/ingress được cấu hình strip/overwrite các header không tin cậy.
+Simulate a client-sent request containing `X-Client-Cert` without a TLS client certificate. Verify the application does not create an X.509 Authentication from that header alone. Then add a test through a proxy/ingress configured to strip/overwrite untrusted headers.
 
-### Checklist trước khi kết luận “đã kiểm thử X.509”
+### Checklist Before Concluding "X.509 Has Been Tested"
 
-- [ ] MockMvc được cấu hình với **Spring Security filter chain thật**, không `addFilters=false`.
-- [ ] Certificate được đặt đúng vào **mảng `X509Certificate[]`** với attribute tương thích Servlet/Jakarta.
-- [ ] Có ca chủ thể hợp lệ (200), thiếu quyền (403), không có cert và user không tồn tại (authentication failure).
-- [ ] Có assertion cho tên principal, Authentication type và authorities, không chỉ status 200.
-- [ ] Phân biệt scope của MockMvc với TLS trust, private-key proof, expiry, revocation và SAN/issuer policy.
-- [ ] Với mTLS production, có test tích hợp SSL server yêu cầu client cert và kiểm chứng cả handshake thành công/thất bại.
-- [ ] Nếu terminate tại proxy, có kiểm thử forwarding trust boundary và chặn forged certificate headers.
-- [ ] Không log hoặc xuất bản private key, bearer token, session secrets hay dữ liệu chứng thư không cần thiết.
-- [ ] Các test dùng fixtures không mang thông tin người dùng thật hoặc khóa production.
-- [ ] Có tài liệu về nơi TLS terminate, CA trust policy và nơi application thực hiện principal/authority mapping.
+- [ ] MockMvc is configured with the **real Spring Security filter chain**, not `addFilters=false`.
+- [ ] The certificate is placed properly in an **`X509Certificate[]` array** under the Servlet/Jakarta-compatible attribute.
+- [ ] Tests cover a valid subject (200), insufficient permissions (403), missing cert, and non-existent user (authentication failure).
+- [ ] Assertions verify principal name, Authentication type, and authorities, not merely status 200.
+- [ ] MockMvc scope is clearly distinguished from TLS trust, private-key proof, expiry, revocation, and SAN/issuer policy.
+- [ ] For production mTLS, SSL server integration tests require a client cert and verify both handshake success and failure.
+- [ ] If terminated at a proxy, tests verify the forwarding trust boundary and block forged certificate headers.
+- [ ] No private keys, bearer tokens, session secrets, or unnecessary certificate data are logged or published.
+- [ ] Tests use fixtures containing no real user information or production keys.
+- [ ] Documentation specifies where TLS terminates, the CA trust policy, and where the application performs principal/authority mapping.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Security — X.509 Authentication (Servlet)](https://docs.spring.io/spring-security/reference/servlet/authentication/x509.html)
 - [Spring Security — MockMvc Request Post Processors](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/request-post-processors.html)
@@ -754,4 +754,4 @@ Giả lập một request có `X-Client-Cert` do client tự gửi nhưng không
 - [Spring Security — Servlet Pre-Authentication Scenarios](https://docs.spring.io/spring-security/reference/servlet/authentication/preauth.html)
 - [Jakarta Servlet Specification](https://jakarta.ee/specifications/servlet/)
 
-**Kết luận:** Khi test X.509 với MockMvc, việc gắn `X509Certificate[]` vào `HttpServletRequest` là cách có kiểm soát để xác minh **trích principal, user lookup, Authentication và HTTP authorization** trong Spring Security. Nhưng request attribute chỉ mô phỏng kết quả của một tầng trước; nó không phải chứng cứ cho mTLS handshake, truststore, possession of private key, validation chain hay revocation. Một bộ test hoàn chỉnh cần kết hợp **MockMvc cho application security** và **SSL/mTLS integration tests cho transport trust boundary**, đồng thời kiểm tra riêng proxy forwarding nếu certificate đi qua edge.
+**Conclusion:** When testing X.509 with MockMvc, attaching `X509Certificate[]` to `HttpServletRequest` is a controlled way to verify **principal extraction, user lookup, Authentication, and HTTP authorization** in Spring Security. Yet the request attribute only simulates the output of an upstream layer; it is not evidence of an mTLS handshake, truststore validation, possession of a private key, chain validation, or revocation. A complete test suite must combine **MockMvc for application security** with **SSL/mTLS integration tests for the transport trust boundary**, and also test proxy forwarding separately if certificates pass through an edge proxy.

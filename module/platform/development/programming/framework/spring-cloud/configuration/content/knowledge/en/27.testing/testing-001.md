@@ -1,33 +1,33 @@
-# Kiểm thử binding và validation bằng ApplicationContextRunner
+# Testing Binding and Validation with ApplicationContextRunner
 
-Spring Cloud Config cung cấp cấu hình tập trung cho nhiều ứng dụng Spring Boot. Sau khi Config Client nạp property source từ Config Server, Spring Boot đưa các giá trị vào `Environment`; `@ConfigurationProperties` bind chúng thành object có kiểu để bean nghiệp vụ sử dụng. Một lỗi nhỏ như sai tên property, sai đơn vị thời gian, thiếu giá trị bắt buộc hoặc giá trị vượt giới hạn có thể chỉ xuất hiện khi ứng dụng khởi động.
+Spring Cloud Config provides centralized configuration for multiple Spring Boot applications. After the Config Client loads property sources from the Config Server, Spring Boot places the values into the `Environment`; `@ConfigurationProperties` binds them into typed objects for business beans to use. A minor error such as a misspelled property name, wrong time unit, missing required value, or out-of-range value might only surface when the application starts.
 
-`ApplicationContextRunner` giúp kiểm thử riêng quá trình tạo Spring context, binding và validation mà không cần khởi động toàn bộ ứng dụng. Mỗi test tạo một context nhỏ với cấu hình được chọn, kiểm tra bean và đóng context sau khi callback hoàn tất. Cách này phù hợp để xác minh contract cấu hình của một component trước khi kiểm thử tích hợp Config Server hoặc triển khai thật.
+`ApplicationContextRunner` lets you test the Spring context creation, binding, and validation process in isolation without starting the entire application. Each test creates a small context with selected configuration, verifies the beans, and closes the context after the callback completes. This approach is suitable for verifying the configuration contract of a component before running Config Server integration tests or deploying to production.
 
-## 1. ApplicationContextRunner giải quyết vấn đề gì?
+## 1. What Problem Does ApplicationContextRunner Solve?
 
-`ApplicationContextRunner` thuộc Spring Boot Test. Nó tạo một `ApplicationContext` tối giản, cho phép thêm configuration class, auto-configuration và property values riêng cho từng test.
+`ApplicationContextRunner` belongs to Spring Boot Test. It creates a minimal `ApplicationContext`, allowing you to add configuration classes, auto-configurations, and property values per test.
 
-Một test thường thực hiện các bước:
+A test typically performs these steps:
 
-1. Đăng ký configuration class có `@EnableConfigurationProperties` hoặc component cần kiểm thử.
-2. Thêm property values bằng `withPropertyValues(...)`.
-3. Gọi `run(...)` để Spring tạo context và bind cấu hình.
-4. Kiểm tra context khởi động thành công hay thất bại.
-5. Lấy bean và assert giá trị đã bind hoặc nguyên nhân validation.
+1. Register a configuration class with `@EnableConfigurationProperties` or the component to be tested.
+2. Add property values using `withPropertyValues(...)`.
+3. Call `run(...)` for Spring to create the context and bind the configuration.
+4. Check whether the context starts successfully or fails.
+5. Retrieve the bean and assert the bound values or validation failure reason.
 
-So với `@SpringBootTest`, runner nhẹ hơn vì không tự khởi động toàn bộ application, web server hoặc mọi thành phần tích hợp. Mỗi test có thể tạo một bộ property values khác nhau mà không phải sửa file cấu hình dùng chung.
+Compared to `@SpringBootTest`, the runner is lighter because it does not automatically start the entire application, web server, or all integration components. Each test can provide a different set of property values without modifying shared configuration files.
 
-| Công cụ | Phạm vi phù hợp |
+| Tool | Appropriate Scope |
 | --- | --- |
-| `ApplicationContextRunner` | Binding, validation, conditional bean và cấu hình của một nhóm component |
-| `WebApplicationContextRunner` | Kiểm thử cấu hình trong web application context |
-| `@SpringBootTest` | Kiểm thử tích hợp rộng hơn với application context thực tế |
-| Testcontainers/HTTP test | Kiểm tra tương tác với Config Server, Git, Vault hoặc dịch vụ bên ngoài |
+| `ApplicationContextRunner` | Binding, validation, conditional beans, and configuration of a group of components |
+| `WebApplicationContextRunner` | Testing configuration inside a web application context |
+| `@SpringBootTest` | Broader integration testing with an actual application context |
+| Testcontainers/HTTP test | Testing interactions with Config Server, Git, Vault, or external services |
 
-## 2. Thêm dependency kiểm thử
+## 2. Adding Testing Dependencies
 
-Với Maven, dùng `spring-boot-starter-test` trong scope test. Nếu cần Jakarta Bean Validation, thêm `spring-boot-starter-validation` để có API và provider validation.
+With Maven, use `spring-boot-starter-test` in test scope. If Jakarta Bean Validation is needed, add `spring-boot-starter-validation` for the validation API and provider.
 
 ```xml
 <dependencies>
@@ -44,7 +44,7 @@ Với Maven, dùng `spring-boot-starter-test` trong scope test. Nếu cần Jaka
 </dependencies>
 ```
 
-Với Gradle:
+With Gradle:
 
 ```kotlin
 dependencies {
@@ -53,9 +53,9 @@ dependencies {
 }
 ```
 
-Các phiên bản dependency nên được quản lý bởi Spring Boot BOM/plugin của dự án. Không tự thêm một phiên bản Spring Framework hoặc Hibernate Validator khác dòng với phiên bản Spring Boot đang dùng.
+Dependency versions should be managed by the project's Spring Boot BOM/plugin. Do not manually add a Spring Framework or Hibernate Validator version from a different line than the Spring Boot version in use.
 
-Với Spring Boot 3.x, các constraint được import từ `jakarta.validation.constraints`:
+With Spring Boot 3.x, constraints are imported from `jakarta.validation.constraints`:
 
 ```java
 import jakarta.validation.constraints.Min;
@@ -63,11 +63,11 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 ```
 
-Các dự án Spring Boot 2.x dùng namespace `javax.validation.constraints`. Không trộn hai namespace trong cùng một ứng dụng; chọn package theo phiên bản Spring Boot và validator đang dùng.
+Spring Boot 2.x projects use the `javax.validation.constraints` namespace. Do not mix the two namespaces in the same application; choose the package matching the Spring Boot and validator versions in use.
 
-## 3. Khai báo lớp cấu hình cần kiểm thử
+## 3. Declaring the Configuration Class to Test
 
-Giả sử dịch vụ `billing-api` cần endpoint, số lần retry, timeout và một số endpoint nhà cung cấp. Ta định nghĩa một lớp `@ConfigurationProperties`:
+Suppose the `billing-api` service needs an endpoint, retry count, timeout, and a few provider endpoints. We define a `@ConfigurationProperties` class:
 
 ```java
 @ConfigurationProperties(prefix = "acme.billing", ignoreUnknownFields = false)
@@ -119,20 +119,20 @@ public class BillingProperties {
 }
 ```
 
-Các annotation quan trọng:
+Key annotations:
 
-- `@ConfigurationProperties(prefix = "acme.billing")` gom các property cùng namespace vào một object.
-- `@Validated` yêu cầu Spring áp dụng Bean Validation khi bind.
-- `@NotBlank` yêu cầu endpoint có nội dung.
-- `@Min(1)` ngăn số lần retry bằng 0 hoặc âm.
-- `@NotNull` ngăn timeout bị null.
-- `ignoreUnknownFields = false` yêu cầu binder báo lỗi nếu có property không được ánh xạ vào lớp cấu hình.
+- `@ConfigurationProperties(prefix = "acme.billing")` groups properties sharing the same namespace into a single object.
+- `@Validated` instructs Spring to apply Bean Validation during binding.
+- `@NotBlank` requires the endpoint to have non-whitespace content.
+- `@Min(1)` prevents the retry count from being 0 or negative.
+- `@NotNull` prevents the timeout from being null.
+- `ignoreUnknownFields = false` instructs the binder to report an error if a property cannot be mapped to the configuration class.
 
-Các field có giá trị khởi tạo cung cấp default khi property không xuất hiện. Default phải có ý nghĩa vận hành an toàn; không đặt giá trị giả cho một endpoint hoặc credential bắt buộc chỉ để ứng dụng khởi động được.
+Fields with initializers provide defaults when the property is absent. Defaults must have safe operational meaning; do not set a dummy value for a required endpoint or credential just to let the application start.
 
-## 4. Đăng ký configuration class trong runner
+## 4. Registering the Configuration Class in the Runner
 
-`@ConfigurationProperties` chỉ mô tả cách bind. Bean vẫn phải được đăng ký trong context test. Có thể dùng `@EnableConfigurationProperties`:
+`@ConfigurationProperties` only describes how to bind. The bean still must be registered in the test context. `@EnableConfigurationProperties` can be used:
 
 ```java
 @Configuration(proxyBeanMethods = false)
@@ -141,7 +141,7 @@ class BillingPropertiesConfiguration {
 }
 ```
 
-Sau đó tạo runner dùng configuration class này:
+Then create a runner using this configuration class:
 
 ```java
 class BillingPropertiesTests {
@@ -154,9 +154,9 @@ class BillingPropertiesTests {
 }
 ```
 
-`ValidationAutoConfiguration` đăng ký validator theo cơ chế Spring Boot khi validation provider có mặt. Nếu dự án đã cung cấp `Validator` bean riêng, hãy cấu hình runner để dùng đúng validator đó.
+`ValidationAutoConfiguration` registers the validator following Spring Boot's mechanism when a validation provider is present. If the project already provides a custom `Validator` bean, configure the runner to use that exact validator.
 
-Các import chính trong test:
+Main imports in the test:
 
 ```java
 import org.springframework.boot.autoconfigure.AutoConfigurations;
@@ -166,11 +166,11 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 ```
 
-Runner được khai báo một lần làm fixture; mỗi lần gọi `run` vẫn tạo context riêng. Không giữ bean lấy từ callback để sử dụng sau khi callback kết thúc vì context đã được đóng.
+The runner is declared once as a fixture; each `run` call still creates a separate context. Do not retain beans retrieved inside the callback for use after the callback completes because the context has already been closed.
 
-## 5. Kiểm thử binding giá trị hợp lệ
+## 5. Testing Valid Property Binding
 
-`withPropertyValues` nhận các chuỗi theo dạng `key=value`. Test có thể xác minh relaxed binding, chuyển đổi kiểu và map binding:
+`withPropertyValues` accepts strings in the `key=value` format. Tests can verify relaxed binding, type conversion, and map binding:
 
 ```java
 @Test
@@ -198,19 +198,19 @@ void bindsPropertiesFromEnvironment() {
 }
 ```
 
-Test này xác nhận:
+This test confirms:
 
-- Property prefix được ánh xạ đúng.
-- `max-attempts` được bind vào field `maxAttempts` theo relaxed binding.
-- Chuỗi `750ms` được chuyển thành `Duration`.
-- Key con `provider-endpoints.fast` được bind thành entry của map.
-- Bean được đăng ký và có thể lấy từ context.
+- The property prefix is mapped correctly.
+- `max-attempts` is bound to the `maxAttempts` field via relaxed binding.
+- The string `750ms` is converted to a `Duration`.
+- The subkey `provider-endpoints.fast` is bound as a map entry.
+- The bean is registered and can be retrieved from the context.
 
-Nên assert từng giá trị quan trọng. Chỉ kiểm tra context không lỗi chưa đủ để chứng minh property đã bind đúng; property có thể bị bỏ qua nếu tên sai và `ignoreUnknownFields` vẫn đang bật.
+Each important value should be asserted individually. Simply checking that the context did not fail is not enough to prove properties were bound properly; a property could be ignored if misspelled while `ignoreUnknownFields` is still enabled.
 
-## 6. Kiểm thử giá trị mặc định
+## 6. Testing Default Values
 
-Khi property không được cung cấp, binder giữ default khai báo trong lớp cấu hình. Test nên chứng minh default đúng với contract:
+When a property is not provided, the binder retains the default declared in the configuration class. Tests should prove that defaults match the contract:
 
 ```java
 @Test
@@ -232,13 +232,13 @@ void usesSafeDefaultsWhenOptionalPropertiesAreMissing() {
 }
 ```
 
-Test này chỉ bỏ các property có default. `endpoint` vẫn được cung cấp vì lớp cấu hình đánh dấu nó là bắt buộc. Nếu default thay đổi, test sẽ phát hiện thay đổi contract ngoài dự kiến.
+This test only omits properties that have defaults. `endpoint` is still provided because the configuration class marks it as required. If defaults change, the test will catch unexpected contract changes.
 
-Không dùng default để che giấu cấu hình bắt buộc bị thiếu. Ví dụ database URL, signing key hoặc credential cần được xử lý theo policy fail-fast hoặc secret management riêng.
+Do not use defaults to hide missing required configuration. For example, a database URL, signing key, or credential should be handled via a fail-fast policy or dedicated secret management.
 
-## 7. Kiểm thử validation khi giá trị không hợp lệ
+## 7. Testing Validation for Invalid Values
 
-Một cấu hình sai cần làm context startup thất bại. Ví dụ `max-attempts=0` vi phạm `@Min(1)`:
+An invalid configuration must cause context startup to fail. For example, `max-attempts=0` violates `@Min(1)`:
 
 ```java
 @Test
@@ -256,7 +256,7 @@ void rejectsInvalidRetryCount() {
 }
 ```
 
-Tương tự, `endpoint` rỗng phải bị từ chối bởi `@NotBlank`:
+Similarly, a blank `endpoint` must be rejected by `@NotBlank`:
 
 ```java
 @Test
@@ -271,11 +271,11 @@ void rejectsBlankEndpoint() {
 }
 ```
 
-Thông báo validation mặc định có thể thay đổi theo provider hoặc locale. Nếu dự án dùng message bundle riêng, hãy assert thông điệp theo contract của dự án hoặc kiểm tra root cause/constraint violation thay vì phụ thuộc toàn bộ stack trace.
+Default validation messages can vary by provider or locale. If the project uses a custom message bundle, assert messages according to the project's contract or inspect the root cause/constraint violation instead of relying on the entire stack trace.
 
-## 8. Kiểm thử property bắt buộc bị thiếu
+## 8. Testing Missing Required Properties
 
-Với `@NotBlank`, endpoint không được cung cấp cũng làm validation thất bại:
+With `@NotBlank`, an unprovided endpoint also causes validation to fail:
 
 ```java
 @Test
@@ -289,18 +289,18 @@ void rejectsMissingRequiredEndpoint() {
 }
 ```
 
-Phân biệt hai trường hợp:
+Distinguish between two cases:
 
-- **Missing:** property không có trong bất kỳ nguồn nào.
-- **Blank:** property tồn tại nhưng là chuỗi rỗng hoặc chỉ có khoảng trắng.
+- **Missing:** the property does not exist in any source.
+- **Blank:** the property exists, but is an empty string or contains only whitespace.
 
-`@NotNull`, `@NotEmpty` và `@NotBlank` có ngữ nghĩa khác nhau. Chọn annotation theo kiểu dữ liệu và yêu cầu nghiệp vụ. Với collection, `@NotEmpty` kiểm tra collection không rỗng; với chuỗi, `@NotBlank` còn loại cả chuỗi chỉ có whitespace.
+`@NotNull`, `@NotEmpty`, and `@NotBlank` have different semantics. Choose the annotation based on the data type and business requirement. For collections, `@NotEmpty` checks that the collection is non-empty; for strings, `@NotBlank` also rejects whitespace-only strings.
 
-## 9. Kiểm thử lỗi chuyển đổi kiểu
+## 9. Testing Type Conversion Errors
 
-Binder cần chuyển chuỗi từ `Environment` sang kiểu Java. Một giá trị không đúng định dạng phải làm binding thất bại thay vì âm thầm tạo ra cấu hình sai.
+The binder needs to convert strings from the `Environment` into Java types. A malformed value must cause binding to fail rather than silently producing an incorrect configuration.
 
-Ví dụ timeout cần là `Duration` hợp lệ:
+For example, timeout must be a valid `Duration`:
 
 ```java
 @Test
@@ -317,21 +317,21 @@ void rejectsMalformedDuration() {
 }
 ```
 
-Spring Boot hỗ trợ chuyển đổi các dạng `Duration` như `10s`, `500ms` hoặc giá trị số theo đơn vị mặc định được quy định. Nên dùng suffix rõ ràng để người đọc không phải suy luận đơn vị.
+Spring Boot supports converting `Duration` formats such as `10s`, `500ms`, or numeric values using the configured default unit. Explicit suffixes should be used so readers do not have to infer the unit.
 
-Tương tự, kiểm thử URI, enum, `DataSize`, boolean và số nguyên ở cả giá trị hợp lệ lẫn không hợp lệ nếu các kiểu này ảnh hưởng trực tiếp tới hành vi hệ thống.
+Similarly, test URI, enum, `DataSize`, boolean, and integer types with both valid and invalid values if those types directly affect system behavior.
 
-## 10. Kiểm thử typo và unknown fields
+## 10. Testing Typos and Unknown Fields
 
-Một lỗi thường gặp là viết sai tên property:
+A common mistake is misspelling a property name:
 
 ```text
 acme.billing.max-attemps=5
 ```
 
-Tên đúng là `max-attempts`. Nếu `ignoreUnknownFields` để mặc định `true`, property sai có thể bị bỏ qua và field giữ default, khiến test chỉ kiểm tra context thành công không phát hiện lỗi.
+The correct name is `max-attempts`. If `ignoreUnknownFields` is left at its default `true`, the misspelled property can be ignored and the field keeps its default, causing tests that only check for context startup success to miss the error.
 
-Đặt `ignoreUnknownFields = false` để yêu cầu binder báo lỗi khi có property không được ánh xạ. Sau đó kiểm thử một property viết sai:
+Set `ignoreUnknownFields = false` to instruct the binder to report an error when an unmapped property exists. Then test a misspelled property:
 
 ```java
 @Test
@@ -348,11 +348,11 @@ void rejectsUnknownPropertyNames() {
 }
 ```
 
-Chính sách từ chối unknown field hữu ích với namespace do một nhóm sở hữu rõ ràng. Tuy nhiên, nếu cùng prefix chứa property được mở rộng bởi module khác, cần xác định ranh giới binding phù hợp để không từ chối hợp lệ các thuộc tính của component khác.
+A policy rejecting unknown fields is useful for namespaces clearly owned by one team. However, if the same prefix contains properties extended by another module, define appropriate binding boundaries so valid properties of other components are not rejected.
 
-## 11. Kiểm thử nested properties và validation lồng nhau
+## 11. Testing Nested Properties and Cascaded Validation
 
-Với cấu hình lồng nhau, cần dùng `@Valid` ở field cha để kích hoạt validation trên object con. Ví dụ:
+With nested configuration, `@Valid` must be placed on the parent field to trigger validation on the child object. For example:
 
 ```java
 @ConfigurationProperties(prefix = "acme.billing")
@@ -378,11 +378,11 @@ public class BillingProperties {
         }
     }
 
-    // Getter/setter cho endpoint và retry được khai báo tương ứng.
+    // Getters/setters for endpoint and retry are declared accordingly.
 }
 ```
 
-Property tương ứng:
+Corresponding properties:
 
 ```yaml
 acme:
@@ -392,11 +392,11 @@ acme:
       max-attempts: 4
 ```
 
-Test cần xác nhận cả binding đúng `retry.max-attempts` và validation khi giá trị bằng 0. Nếu thiếu `@Valid`, constraint trên object con có thể không được cascade theo cách mong đợi.
+Tests should verify both correct binding of `retry.max-attempts` and validation when the value is 0. Without `@Valid`, constraints on the child object may not cascade as expected.
 
-## 12. Kiểm thử conditional configuration
+## 12. Testing Conditional Configuration
 
-Một số bean chỉ được tạo khi property bật:
+Some beans are only created when a property is enabled:
 
 ```java
 @Configuration(proxyBeanMethods = false)
@@ -413,7 +413,7 @@ class PaymentClientConfiguration {
 }
 ```
 
-Có thể dùng cùng `ApplicationContextRunner` để kiểm tra hai nhánh:
+The same `ApplicationContextRunner` can be used to test both branches:
 
 ```java
 private final ApplicationContextRunner paymentRunner =
@@ -435,27 +435,27 @@ void doesNotCreateClientWhenDisabled() {
 }
 ```
 
-Đây là một ví dụ quan trọng với Config Client: property có thể được nạp đúng nhưng conditional bean vẫn không được tạo nếu tên, giá trị hoặc `havingValue` không khớp.
+This is an important example for Config Client: a property might be loaded properly, yet the conditional bean still fails to be created if the name, value, or `havingValue` does not match.
 
-## 13. Tách test binding khỏi test Config Server
+## 13. Separating Binding Tests from Config Server Tests
 
-`ApplicationContextRunner.withPropertyValues(...)` đưa property trực tiếp vào test context. Nó **không tự đọc `application.yml`, không kết nối Config Server, không clone Git và không xác minh TLS/authentication**.
+`ApplicationContextRunner.withPropertyValues(...)` injects properties directly into the test context. It **does not automatically read `application.yml`, connect to Config Server, clone Git, or verify TLS/authentication**.
 
-Nên chia kiểm thử thành các tầng:
+Testing should be split into layers:
 
-| Tầng | Mục tiêu | Công cụ phù hợp |
+| Layer | Objective | Appropriate Tool |
 | --- | --- | --- |
-| Unit/binding test | Kiểm tra type conversion, default và validation | `ApplicationContextRunner` |
-| Auto-configuration test | Kiểm tra bean conditional và cấu hình module | `ApplicationContextRunner` + `AutoConfigurations` |
-| Config Data test | Kiểm tra import location, profile và property source | Test context có `ConfigDataApplicationContextInitializer` hoặc Spring Boot test phù hợp |
-| Config Server integration | Kiểm tra endpoint, application/profile/label và response | `@SpringBootTest`, HTTP test hoặc Testcontainers |
-| End-to-end | Kiểm tra client khởi động, bind và hành vi với backend thật | Môi trường integration/staging |
+| Unit/binding test | Check type conversion, defaults, and validation | `ApplicationContextRunner` |
+| Auto-configuration test | Check conditional beans and module configuration | `ApplicationContextRunner` + `AutoConfigurations` |
+| Config Data test | Check import locations, profiles, and property sources | Test context with `ConfigDataApplicationContextInitializer` or appropriate Spring Boot test |
+| Config Server integration | Check endpoints, application/profile/label, and responses | `@SpringBootTest`, HTTP test, or Testcontainers |
+| End-to-end | Check client startup, binding, and behavior with real backend | Integration/staging environment |
 
-Không nên mock Config Server trong test binding rồi kết luận tích hợp Config Server đã hoạt động. Ngược lại, không cần khởi động Git server hoặc Config Server thật cho mọi test nhỏ về `@Min`, `@NotBlank` hay conversion `Duration`.
+Do not mock Config Server in a binding test and conclude that Config Server integration works. Conversely, there is no need to spin up a Git server or real Config Server for every small test of `@Min`, `@NotBlank`, or `Duration` conversion.
 
-## 14. Kiểm thử thứ tự ưu tiên của property source
+## 14. Testing Property Source Precedence
 
-Binding test có thể kiểm tra giá trị cuối cùng sau khi nhiều nguồn cung cấp cùng một property. Ví dụ, tạo hai property source trong environment initializer:
+Binding tests can check the final value after multiple sources provide the same property. For example, create two property sources in an environment initializer:
 
 ```java
 private final ApplicationContextRunner precedenceRunner =
@@ -469,58 +469,58 @@ private final ApplicationContextRunner precedenceRunner =
                 .withUserConfiguration(BillingPropertiesConfiguration.class);
 ```
 
-Sau đó cung cấp một giá trị khác bằng `withPropertyValues` và kiểm tra giá trị nào được bind. `addFirst` đặt property source test lên trước các nguồn còn lại. Test như vậy giúp xác nhận component đọc giá trị đã phân giải từ `Environment`, nhưng không chứng minh thứ tự của Config Server property source trong một deployment thật; phần đó cần Config Data/integration test riêng.
+Then supply another value via `withPropertyValues` and verify which value is bound. `addFirst` places the test property source ahead of the remaining sources. Such a test confirms that the component reads the resolved value from the `Environment`, though it does not prove the ordering of Config Server property sources in a real deployment; that requires a dedicated Config Data/integration test.
 
-Không tạo test phụ thuộc thứ tự nội bộ không được cam kết của framework. Hãy kiểm tra thứ tự bằng API `PropertySources` hoặc dùng initializer có chủ đích như ví dụ để kiểm soát fixture.
+Do not write tests that depend on undocumented internal framework ordering. Verify precedence through the `PropertySources` API or use a deliberate initializer as in the example to control the fixture.
 
-## 15. Kiểm tra lỗi startup và nguyên nhân gốc
+## 15. Inspecting Startup Failures and Root Causes
 
-Khi binding hoặc validation thất bại, context runner vẫn gọi callback với context có startup failure. Test cần kiểm tra context thất bại và thông tin nguyên nhân đủ cụ thể.
+When binding or validation fails, the context runner still invokes the callback with a context containing a startup failure. Tests should verify that the context failed and that the cause information is sufficiently specific.
 
-Một số loại lỗi thường gặp:
+Common failure types:
 
-| Loại lỗi | Nguyên nhân |
+| Error Type | Cause |
 | --- | --- |
-| `BindException` | Binder không thể bind hoặc chuyển đổi property |
-| `BindValidationException` | Giá trị bind được nhưng vi phạm constraint validation |
-| Unknown/unbound property error | Có key không được ánh xạ khi `ignoreUnknownFields=false` |
-| Bean creation failure | Configuration class hoặc bean phụ thuộc bị lỗi khi khởi tạo |
-| Missing bean | Chưa đăng ký `@ConfigurationProperties` hoặc conditional không thỏa |
+| `BindException` | The binder cannot bind or convert the property |
+| `BindValidationException` | The value was bound but violated a validation constraint |
+| Unknown/unbound property error | An unmapped key is present when `ignoreUnknownFields=false` |
+| Bean creation failure | A configuration class or dependent bean failed during initialization |
+| Missing bean | `@ConfigurationProperties` is not registered or a condition is not satisfied |
 
-Không nên assert toàn bộ stack trace vì nó thay đổi giữa phiên bản Spring Boot và validator. Ưu tiên kiểm tra loại lỗi, tên property hoặc constraint message ổn định theo contract của ứng dụng.
+Do not assert the entire stack trace because it changes across Spring Boot and validator versions. Prefer checking the exception type, property name, or stable constraint message according to the application's contract.
 
-## 16. Tổ chức test để tránh rò rỉ trạng thái
+## 16. Structuring Tests to Avoid State Leakage
 
-Mỗi lần `run` tạo và đóng một context. Để test độc lập:
+Each `run` call creates and closes a context. To keep tests independent:
 
-- Khai báo property values ngay trong test, không sửa file YAML dùng chung.
-- Không dùng static mutable bean hoặc cache chia sẻ giữa các context.
-- Không lưu bean sau khi callback kết thúc.
-- Dùng một runner fixture bất biến và tạo biến thể bằng `withPropertyValues`/`withUserConfiguration`.
-- Không gọi mạng trong test binding; thay dependency bên ngoài bằng stub nếu cần kiểm tra bean wiring.
-- Nếu test dùng system property hoặc environment variable thật, khôi phục trạng thái sau test và tránh chạy song song gây xung đột.
+- Declare property values directly inside the test; do not modify shared YAML files.
+- Do not use static mutable beans or caches shared across contexts.
+- Do not retain beans after the callback ends.
+- Use an immutable runner fixture and create variants via `withPropertyValues`/`withUserConfiguration`.
+- Do not make network calls in binding tests; replace external dependencies with stubs if bean wiring needs to be verified.
+- If a test uses real system properties or environment variables, restore the state after the test and avoid parallel execution that could cause conflicts.
 
-## 17. Checklist cho bộ kiểm thử configuration properties
+## 17. Checklist for Configuration Properties Test Suites
 
-- [ ] Đăng ký `@ConfigurationProperties` bean rõ ràng trong runner.
-- [ ] Có validation provider và `ValidationAutoConfiguration` khi kiểm thử Bean Validation.
-- [ ] Kiểm tra binding giá trị hợp lệ.
-- [ ] Kiểm tra default của property tùy chọn.
-- [ ] Kiểm tra property bắt buộc bị thiếu.
-- [ ] Kiểm tra chuỗi rỗng/blank và constraint số.
-- [ ] Kiểm tra conversion `Duration`, `DataSize`, URI, enum hoặc kiểu được sử dụng.
-- [ ] Kiểm tra nested properties với cascade `@Valid`.
-- [ ] Kiểm tra map/list và relaxed binding nếu component sử dụng.
-- [ ] Kiểm tra unknown fields để phát hiện typo nếu policy yêu cầu.
-- [ ] Kiểm tra conditional bean cho cả trạng thái bật và tắt.
-- [ ] Kiểm tra property source precedence bằng fixture có chủ đích.
-- [ ] Tách binding test khỏi Config Server/Git/HTTP integration test.
-- [ ] Kiểm tra failure cause đủ cụ thể nhưng không phụ thuộc toàn bộ stack trace.
+- [ ] Explicitly register the `@ConfigurationProperties` bean in the runner.
+- [ ] Include a validation provider and `ValidationAutoConfiguration` when testing Bean Validation.
+- [ ] Test binding of valid values.
+- [ ] Test defaults of optional properties.
+- [ ] Test missing required properties.
+- [ ] Test empty/blank strings and numeric constraints.
+- [ ] Test conversion of `Duration`, `DataSize`, URI, enum, or other used types.
+- [ ] Test nested properties with cascaded `@Valid`.
+- [ ] Test maps/lists and relaxed binding if used by the component.
+- [ ] Test unknown fields to catch typos if required by policy.
+- [ ] Test conditional beans for both enabled and disabled states.
+- [ ] Test property source precedence using intentional fixtures.
+- [ ] Separate binding tests from Config Server/Git/HTTP integration tests.
+- [ ] Check that failure causes are specific enough without depending on the full stack trace.
 
-## 18. Tài liệu tham khảo
+## 18. References
 
-- [Spring Boot — Testing Auto-configuration](https://docs.spring.io/spring-boot/reference/testing/spring-boot-applications.html): `ApplicationContextRunner` và kiểm thử auto-configuration.
-- [Spring Boot — Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html): `@ConfigurationProperties`, binding, conversion và validation.
-- [Spring Boot — Configuration Metadata](https://docs.spring.io/spring-boot/specification/configuration-metadata/index.html): metadata cho property để hỗ trợ IDE và người vận hành.
+- [Spring Boot — Testing Auto-configuration](https://docs.spring.io/spring-boot/reference/testing/spring-boot-applications.html): `ApplicationContextRunner` and testing auto-configuration.
+- [Spring Boot — Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html): `@ConfigurationProperties`, binding, conversion, and validation.
+- [Spring Boot — Configuration Metadata](https://docs.spring.io/spring-boot/specification/configuration-metadata/index.html): property metadata to assist IDEs and operators.
 
-`ApplicationContextRunner` giúp kiểm tra nhanh và cô lập contract cấu hình của từng component: property nào được bind, default nào được dùng, giá trị nào bị từ chối và bean nào được tạo. Kết hợp các test thành công, thất bại và conditional với integration test riêng cho Config Data/Config Server sẽ tạo một bộ kiểm thử nhiều tầng, phát hiện lỗi cấu hình sớm mà không làm mọi test phụ thuộc vào hạ tầng bên ngoài.
+`ApplicationContextRunner` enables fast, isolated testing of each component's configuration contract: which properties are bound, which defaults are applied, which values are rejected, and which beans are created. Combining positive, negative, and conditional tests with separate integration tests for Config Data/Config Server produces a layered test suite that catches configuration errors early without making every test depend on external infrastructure.

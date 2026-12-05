@@ -1,76 +1,76 @@
-# Đặt ranh giới aggregate, transaction và quyền sở hữu cập nhật
+# Defining Aggregate Boundaries, Transactions, and Update Ownership
 
-## 1. Bài toán: một thao tác nghiệp vụ chạm bao nhiêu document?
+## 1. The Problem: How Many Documents Does One Business Operation Touch?
 
-Giả sử hệ thống bán hàng có các use case:
+Suppose a sales system has these use cases:
 
-- Tạo đơn gồm nhiều dòng hàng và tính tổng tiền.
-- Chuyển trạng thái đơn từ `NEW` sang `PAID`, rồi `SHIPPED`.
-- Trừ hàng tồn kho khi đơn được xác nhận.
-- Gửi yêu cầu thu tiền, hoàn tiền hoặc thông báo cho khách hàng.
-- Tìm đơn hàng theo tenant, khách hàng và trạng thái.
+- Create an order with multiple line items and calculate the total price.
+- Transition order status from `NEW` to `PAID`, then `SHIPPED`.
+- Deduct inventory when an order is confirmed.
+- Send requests for payment capture, refunds, or customer notifications.
+- Search orders by tenant, customer, and status.
 
-Đưa tất cả dữ liệu vào một document Couchbase duy nhất giúp cập nhật nguyên tử nhưng sẽ làm document quá lớn, có quá nhiều đối tượng cùng sửa và gây tranh chấp CAS. Tách mọi dòng hàng thành document riêng thì mỗi thao tác lại cần cập nhật nhiều document để bảo vệ những quy tắc vốn thuộc một đơn. Cả hai cực đoan đều khiến hệ thống khó vận hành.
+Putting all data into a single Couchbase document enables atomic updates, but makes the document too large, introduces too many concurrent writers, and causes CAS contention. Splitting every line item into a separate document forces every operation to update multiple documents just to protect rules that naturally belong to a single order. Both extremes make the system hard to operate.
 
-Trong chương **Thiết kế ứng dụng** của **SPRING_DATA_COUCHBASE**, ta sẽ dùng tư duy **aggregate của Domain-Driven Design (DDD)** để xác định dữ liệu nào cần được cập nhật cùng nhau, **transaction boundary** để xác định ranh giới nguyên tử, và **write ownership** để xác định ai được phép ra quyết định thay đổi trạng thái.
+In the **Application Design** chapter of **SPRING_DATA_COUCHBASE**, we use **Domain-Driven Design (DDD) aggregate** thinking to decide which data must be updated together, **transaction boundaries** to define atomicity limits, and **write ownership** to determine who is authorized to change official state.
 
-Module Spring Data Couchbase xây dựng tầng truy cập bằng document mapping, repository, `CouchbaseTemplate` và SQL++; bài này đặt các công cụ đó trong bối cảnh bucket/scope/collection, index, TTL, CAS, giao dịch và API reactive. Mục đích không phải dùng mọi tính năng trong một request, mà chọn **độ mạnh của cơ chế nhất quán đúng với bất biến nghiệp vụ**.
+The Spring Data Couchbase module builds the access layer via document mapping, repositories, `CouchbaseTemplate`, and SQL++; this lesson places those tools in the context of bucket/scope/collection, indexes, TTL, CAS, transactions, and reactive APIs. The goal is not to use every feature in a single request, but to choose **the consistency strength that matches the business invariant**.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt aggregate, document JSON, collection, service và giao dịch.
-2. Xác định bất biến nào buộc nhiều field nằm trong một aggregate, bất biến nào đòi phối hợp nhiều aggregate.
-3. Thiết kế một đường ghi có chủ sở hữu với `@Version`/CAS để ngăn lost update.
-4. Biết khi nào cập nhật một document là đủ, khi nào cần giao dịch nhiều document, khi nào nên dùng saga/outbox.
-5. Xử lý retry, timeout, commit ambiguity và idempotency mà không nhân đôi tác dụng phụ.
-6. Thiết kế test kiểm chứng tính nguyên tử, quyền tenant, xung đột đồng thời và thứ tự event.
+1. Distinguish aggregates, JSON documents, collections, services, and transactions.
+2. Identify which invariants require fields inside one aggregate and which require coordinating across multiple aggregates.
+3. Design an owner-controlled write path using `@Version`/CAS to prevent lost updates.
+4. Know when a single-document update suffices, when multi-document transactions are needed, and when to use saga/outbox.
+5. Handle retries, timeouts, commit ambiguity, and idempotency without duplicating side effects.
+6. Design tests verifying atomicity, tenant permissions, concurrency conflicts, and event ordering.
 
-> **Giới hạn của ví dụ:** Java 17+, Spring Data Couchbase dòng tương thích với Spring Boot đang dùng và Couchbase Java SDK 3.x. Mỗi code block tập trung vào một phần thiết kế; chúng không phải một project build độc lập. Với giao dịch, cần đối chiếu tài liệu **đúng phiên bản** server/SDK/Spring Data trước khi triển khai production.
+> **Example scope:** Java 17+, a Spring Data Couchbase line compatible with your Spring Boot version, and Couchbase Java SDK 3.x. Each code block focuses on a single design aspect; they are not a standalone buildable project. For transactions, consult documentation for your **exact** server/SDK/Spring Data versions before production deployment.
 
-## 2. Ba khái niệm cần tách bạch
+## 2. Three Concepts to Keep Separate
 
-| Khái niệm | Câu hỏi thiết kế | Ví dụ |
+| Concept | Design question | Example |
 | --- | --- | --- |
-| **Aggregate** | Những quy tắc nhất quán nào phải đúng ngay sau **một lệnh nghiệp vụ**? | `Order` và `OrderLine`: tổng tiền bằng tổng các dòng hàng |
-| **Transaction** | Những thao tác lưu trữ nào phải **cùng commit hoặc cùng rollback**? | Giảm tồn kho và tạo reservation trên hai document |
-| **Write owner** | Thành phần nào có thẩm quyền kiểm tra và thay đổi trạng thái chính thức? | `OrderService` sở hữu workflow của đơn; `InventoryService` sở hữu lượng hàng |
+| **Aggregate** | Which consistency rules must hold immediately after **a single business command**? | `Order` and `OrderLine`: total equals the sum of line items |
+| **Transaction** | Which storage operations must **commit together or roll back together**? | Decreasing inventory and creating a reservation across two documents |
+| **Write owner** | Which component has authority to validate and modify official state? | `OrderService` owns order workflow; `InventoryService` owns stock quantities |
 
-Đừng đồng nhất các khái niệm này:
+Do not equate these concepts:
 
-- **Một aggregate không nhất thiết đồng nghĩa một collection**. Collection có thể chứa nhiều aggregate instances, và một ứng dụng có nhiều aggregate types trong các collection khác nhau.
-- **Một aggregate không nhất thiết luôn bằng một document** trong mọi hệ thống. Tuy nhiên, với Couchbase, **một aggregate thường được lưu trong một document** là điểm xuất phát hiệu quả vì ghi một document đã nguyên tử.
-- **Một transaction có thể bao trùm nhiều aggregate** khi bất biến xuyên aggregate thật sự yêu cầu. Nhưng việc phải dùng giao dịch nhiều document thường là một tín hiệu cần đánh giá lại ranh giới hoặc quy trình nghiệp vụ.
-- **Write owner không phải mutex hay một tiến trình duy nhất**. Nhiều instance của cùng service có thể nhận lệnh cập nhật, miễn tất cả cùng thực thi quy tắc nghiệp vụ và cơ chế đồng thời (ví dụ CAS).
+- **One aggregate does not necessarily mean one collection.** A collection can hold many aggregate instances, and an application can have multiple aggregate types across different collections.
+- **One aggregate does not always equal one document** in every system. However, with Couchbase, **storing one aggregate in one document** is an effective starting point because single-document writes are already atomic.
+- **A transaction can span multiple aggregates** when cross-aggregate invariants truly demand it. Yet frequently needing multi-document transactions is often a signal to re-evaluate boundaries or business workflows.
+- **Write owner is not a mutex or a single process.** Multiple instances of the same service can handle update commands, provided all enforce business rules and concurrency control (e.g., CAS).
 
-### 2.1. Phân biệt ba loại nhất quán
+### 2.1. Distinguishing Three Types of Consistency
 
-1. **Nhất quán nội bộ aggregate:** tổng tiền không thể lệch các dòng hàng sau khi một lệnh `changeQuantity` thành công; trạng thái `SHIPPED` không thể trở về `NEW` trái quy tắc.
-2. **Nhất quán giữa aggregate:** số lượng hàng còn trong kho không được âm khi nhiều đơn cạnh tranh cùng SKU; payment receipt phải gắn với một đơn được nhận diện.
-3. **Nhất quán đọc và sự hội tụ:** sau khi ghi thành công qua KV, một SQL++ query dùng secondary index có thể chưa phản ánh ngay thay đổi; read model tìm kiếm có thể hội tụ chậm hơn aggregate nguồn.
+1. **Intra-aggregate consistency:** the total cannot diverge from line items after a `changeQuantity` command succeeds; status `SHIPPED` cannot illegally revert to `NEW`.
+2. **Inter-aggregate consistency:** available stock must not go negative when competing orders buy the same SKU; a payment receipt must link to a recognized order.
+3. **Read consistency and convergence:** after a successful KV write, a SQL++ query using a secondary index may not immediately reflect the change; a search read model may converge more slowly than the source aggregate.
 
-Ba loại này có cơ chế khác nhau: **thiết kế aggregate + cập nhật nguyên tử**, **CAS/giao dịch/saga**, và **scan consistency/event projection**.
+These three have different mechanisms: **aggregate design + atomic updates**, **CAS/transactions/sagas**, and **scan consistency/event projections**.
 
-## 3. Xác định ranh giới từ các bất biến, không từ màn hình
+## 3. Derive Boundaries from Invariants, Not UI Screens
 
-Giả sử domain có `Order`, `OrderLine`, `InventoryItem`, `Payment` và `Shipment`.
+Suppose the domain has `Order`, `OrderLine`, `InventoryItem`, `Payment`, and `Shipment`.
 
-| Bất biến | Phải đúng khi nào? | Aggregate/owner gợi ý | Cơ chế thường hợp lý |
+| Invariant | When must it hold? | Suggested aggregate/owner | Usually sensible mechanism |
 | --- | --- | --- | --- |
-| Tổng tiền bằng tổng `quantity × unitPrice` của các dòng đơn | Ngay sau lệnh sửa dòng | `Order` | Một document + CAS |
-| Không thêm dòng hàng sau khi đã thanh toán | Ngay sau lệnh sửa | `Order` | Service/domain kiểm tra trạng thái, CAS |
-| Không cho `SHIPPED → NEW` | Ngay sau lệnh đổi trạng thái | `Order` | State machine trong aggregate |
-| Stock không âm dù hai đơn mua cùng SKU | Ngay khi giữ chỗ/trừ kho | `InventoryItem` hoặc `StockReservation` | CAS, atomic decrement có điều kiện hoặc transaction |
-| Thanh toán từ cổng bên ngoài được ghi nhận đúng một lần về mặt nghiệp vụ | Qua nhiều lần callback/retry | `Payment` owner | Idempotency key + xử lý event |
-| Màn hình danh sách đơn hiển thị trạng thái mới | Theo SLA đọc đã công bố | Read model | Index consistency, cập nhật projection |
-| Email xác nhận chỉ phát hành khi đơn được chấp nhận | Có thể sau commit | Notification worker | Outbox/event + deduplication |
+| Total equals sum of `quantity × unitPrice` across order lines | Immediately after line edit command | `Order` | Single document + CAS |
+| Cannot add line items after payment | Immediately after edit command | `Order` | Service/domain status check, CAS |
+| Disallow `SHIPPED → NEW` | Immediately after status change command | `Order` | State machine inside aggregate |
+| Stock never goes negative even when two orders buy the same SKU | At reservation/deduction time | `InventoryItem` or `StockReservation` | CAS, conditional atomic decrement, or transaction |
+| External payment gateway capture recorded exactly once in business terms | Across callbacks/retries | `Payment` owner | Idempotency key + event handling |
+| Order list screen displays updated status | According to published read SLA | Read model | Index consistency, projection updates |
+| Confirmation email sent only when order is accepted | Can occur after commit | Notification worker | Outbox/event + deduplication |
 
-**Phương pháp đặt ranh giới:** với mỗi lệnh, viết ra các điều kiện *trước* và *sau*; xác định field nào phải đổi cùng nhau; tìm trường bị các luồng nghiệp vụ khác sửa độc lập. Chỉ gom vào một aggregate những dữ liệu thuộc cùng quyền sở hữu và cùng chu kỳ thay đổi.
+**Boundary-setting method:** for each command, list *preconditions* and *postconditions*; identify which fields must change together; spot fields modified independently by other business flows. Only group into one aggregate the data sharing the same ownership and change lifecycle.
 
-### 3.1. Thí dụ Order là aggregate root
+### 3.1. Example: Order as Aggregate Root
 
 ```mermaid
 flowchart LR
-    Buyer["Người mua"]
+    Buyer["Buyer"]
     Order["Order aggregate root"]
     Line1["OrderLine: SKU-A × 2"]
     Line2["OrderLine: SKU-B × 1"]
@@ -85,27 +85,27 @@ flowchart LR
     Order -. "reference orderId" .- Shipment
 ```
 
-Để đảm bảo `total` nhất quán với các dòng hàng, có thể **nhúng OrderLine vào OrderDocument**. Nhưng `InventoryItem` là nguồn sự thật của số lượng hàng trên toàn cửa hàng; không nhúng hàng tồn của SKU vào mỗi đơn, vì mỗi đơn sẽ có một bản sao dễ xung đột.
+To keep `total` consistent with line items, you can **embed `OrderLine` inside `OrderDocument`**. However, `InventoryItem` is the source of truth for store-wide stock quantities; do not embed SKU stock counts in every order, or each order would carry a conflicting copy.
 
-Payment và Shipment có workflow, retry, vòng đời và người quản lý khác nhau. Chúng thường là aggregate riêng và chỉ tham chiếu bằng `orderId`, thay vì để dịch vụ thanh toán sửa trực tiếp cả document đơn hàng.
+Payment and Shipment have different workflows, retries, lifecycles, and owners. They are usually separate aggregates referencing `orderId`, rather than letting the payment service mutate the entire order document directly.
 
-### 3.2. Khi nào nên nhúng, khi nào nên tách?
+### 3.2. When to Embed vs. When to Split?
 
-| Dấu hiệu | Nhúng vào một document aggregate | Tách thành aggregate/document riêng |
+| Signal | Embed in one aggregate document | Split into separate aggregate/document |
 | --- | --- | --- |
-| Hai phần dữ liệu phải đổi cùng một lệnh | Thường phù hợp | Cần transaction/điều phối nếu tách |
-| Dữ liệu con luôn đọc cùng root | Thường phù hợp | Có thêm lượt đọc |
-| Dữ liệu con được sửa độc lập rất thường xuyên | Gây CAS contention | Thường phù hợp |
-| Mảng con tăng không giới hạn | Rủi ro kích thước và chi phí ghi | Tách/paging |
-| Owner và vòng đời khác nhau | Dễ làm lẫn trách nhiệm | Phù hợp |
-| Cần truy cập riêng theo khóa | Có thể dùng sub-document nếu vẫn chung root | KV trực tiếp theo ID riêng |
-| Cần truy vấn nhiều root theo field con | Cần array index/SQL++ nếu nhúng | Có thể thiết kế index riêng ở collection con |
+| Two pieces of data must change in the same command | Often suitable | Requires transaction/coordination if split |
+| Child data is always read with the root | Often suitable | Adds extra reads |
+| Child data is modified independently very frequently | Causes CAS contention | Often suitable |
+| Child array grows unboundedly | Size risk and write overhead | Split/paginate |
+| Different owners and lifecycles | Easily blurs responsibilities | Suitable |
+| Needs independent access by key | Can use sub-document if still sharing root | Direct KV by separate ID |
+| Needs querying across many roots by child fields | Requires array index/SQL++ if embedded | Can design dedicated indexes on child collection |
 
-**Giới hạn kích thước:** không thiết kế aggregate như một mảng lịch sử vô hạn. Đối với các event, audit trail, telemetry, payment attempts hoặc hàng trăm nghìn line item, cân nhắc tách thành document theo khóa/sự kiện hoặc projection riêng. Ngay cả khi document còn nằm trong giới hạn server, thay đổi rất thường xuyên có thể làm CAS contention tăng cao.
+**Size limits:** do not design an aggregate as an unbounded history array. For events, audit trails, telemetry, payment attempts, or hundreds of thousands of line items, consider splitting into keyed/event documents or separate projections. Even while within server size limits, high-frequency updates can create severe CAS contention.
 
-## 4. Từ aggregate sang bucket/scope/collection và khóa document
+## 4. From Aggregates to Bucket/Scope/Collection and Document Keys
 
-Một tổ chức dữ liệu có thể là:
+A data layout might look like:
 
 ```text
 bucket shop
@@ -114,10 +114,10 @@ bucket shop
     ├── collection inventory      → InventoryItem aggregate
     ├── collection payments       → Payment aggregate
     ├── collection reservations   → StockReservation aggregate
-    └── collection outbox         → IntegrationEvent (nếu dùng outbox riêng)
+    └── collection outbox         → IntegrationEvent (if using a separate outbox)
 ```
 
-Ví dụ key ổn định:
+Examples of stable keys:
 
 ```text
 order::store-01::7b2abf3e-...
@@ -127,17 +127,17 @@ payment::provider-abc::receipt-9021
 outbox::event-2f93c6...
 ```
 
-Key phải phục vụ **định danh và idempotency**; không xem việc key có `tenantId` là bằng chứng phân quyền. Client có thể đoán key hoặc truyền key người khác. Application Service phải so sánh tenant đáng tin cậy từ principal/authorization context với tenant của document, trước khi lộ nội dung hoặc ghi dữ liệu.
+Keys must serve **identification and idempotency**; never treat `tenantId` in a key as authorization proof. A client could guess a key or pass someone else's key. The Application Service must compare the trusted tenant from the principal/authorization context against the document's tenant before exposing content or writing data.
 
-### 4.1. Aggregate và collection không quyết định tự động transaction
+### 4.1. Aggregates and Collections Do Not Automatically Imply Transactions
 
-Một thao tác `Order.changeQuantity(...)` trên **một document** được Couchbase lưu nguyên tử. Một thao tác tạo `Order` và giảm `InventoryItem` nằm ở **hai document**, dù hai collection cùng scope/bucket, không tự nguyên tử.
+An `Order.changeQuantity(...)` operation on **one document** is stored atomically by Couchbase. Creating an `Order` and decrementing `InventoryItem` touches **two documents**—even if both collections live in the same scope/bucket, they are not automatically atomic.
 
-Ngược lại, transaction Couchbase có thể trải qua nhiều document và cả nhiều collection/bucket được hỗ trợ, nhưng đắt hơn một thao tác KV và có các điều kiện về server/durability/timeout. Vì vậy **đặt ranh giới trước, chọn giao dịch sau**.
+Conversely, a Couchbase transaction can span multiple documents and supported collections/buckets, but it is more expensive than a single KV operation and imposes server/durability/timeout requirements. Therefore, **define boundaries first, choose transactions second**.
 
-## 5. Thiết kế aggregate chứa quy tắc thay vì cho caller sửa field tùy ý
+## 5. Design Aggregates That Enforce Rules Instead of Allowing Arbitrary Field Edits
 
-Ví dụ dưới đây là domain model thuần Java, không có annotation Couchbase. Nó buộc mọi lệnh thay đổi đơn đi qua phương thức có kiểm tra bất biến.
+The example below is a pure Java domain model without Couchbase annotations. It forces every state change through invariant-checking methods.
 
 ```java
 package com.example.shop.domain.order;
@@ -153,7 +153,7 @@ public final class Order {
             if (sku == null || sku.isBlank()
                     || quantity < 1 || unitPrice == null
                     || unitPrice.signum() < 0) {
-                throw new IllegalArgumentException("Dòng hàng không hợp lệ");
+                throw new IllegalArgumentException("Invalid order line");
             }
         }
         public BigDecimal subtotal() {
@@ -172,7 +172,7 @@ public final class Order {
         if (id == null || id.isBlank() || tenantId == null
                 || tenantId.isBlank() || lines == null || lines.isEmpty()
                 || state == null) {
-            throw new IllegalArgumentException("Aggregate không hợp lệ");
+            throw new IllegalArgumentException("Invalid aggregate");
         }
         this.id = id;
         this.tenantId = tenantId;
@@ -195,28 +195,28 @@ public final class Order {
 
     public Order reserve() {
         if (state != State.NEW) {
-            throw new IllegalStateException("Chỉ NEW được reserve");
+            throw new IllegalStateException("Only NEW orders can be reserved");
         }
         return new Order(id, tenantId, lines, State.RESERVED);
     }
 
     public Order pay() {
         if (state != State.RESERVED) {
-            throw new IllegalStateException("Chỉ RESERVED được thanh toán");
+            throw new IllegalStateException("Only RESERVED orders can be paid");
         }
         return new Order(id, tenantId, lines, State.PAID);
     }
 
     public Order ship() {
         if (state != State.PAID) {
-            throw new IllegalStateException("Chỉ PAID được giao");
+            throw new IllegalStateException("Only PAID orders can be shipped");
         }
         return new Order(id, tenantId, lines, State.SHIPPED);
     }
 
     public Order cancel() {
         if (state == State.SHIPPED || state == State.CANCELLED) {
-            throw new IllegalStateException("Không thể hủy");
+            throw new IllegalStateException("Cannot cancel");
         }
         return new Order(id, tenantId, lines, State.CANCELLED);
     }
@@ -229,21 +229,21 @@ public final class Order {
 }
 ```
 
-Lớp `Order` ở đây:
+The `Order` class here:
 
-- Có **aggregate root** sở hữu state và line items, không có public setter để vượt state machine.
-- Dùng `List.copyOf` và immutable `Line` để tránh caller thay nội dung aggregate từ ngoài.
-- Tính lại `total` từ line items, không cho API truyền một `total` tùy ý.
-- Mọi thao tác `reserve/pay/ship/cancel` trả một `Order` mới, khiến business logic dễ unit test và ít chia sẻ trạng thái mutable.
-- **Không** gửi email, gọi ngân hàng hay ghi Couchbase trong domain method.
+- Acts as an **aggregate root** owning state and line items, with no public setters to bypass the state machine.
+- Uses `List.copyOf` and an immutable `Line` record to prevent callers from mutating aggregate internals externally.
+- Recomputes `total` from line items, disallowing arbitrary `total` values from the API.
+- Returns a new `Order` instance on every `reserve/pay/ship/cancel` call, making business logic easy to unit test and minimizing shared mutable state.
+- **Does not** send emails, call banks, or write to Couchbase inside domain methods.
 
-Khi một lệnh nghiệp vụ cần hai aggregate, domain method vẫn chỉ bảo vệ bất biến **của aggregate mà nó sở hữu**; tầng application điều phối và đặt mức bảo đảm nhất quán xuyên aggregate.
+When a business command involves two aggregates, each domain method still protects only **the invariants of the aggregate it owns**; the application layer coordinates and establishes cross-aggregate consistency guarantees.
 
-### 5.1. Đừng đặt quy tắc kho vào Order
+### 5.1. Do Not Put Inventory Rules Inside Order
 
-Không nên thêm một hàm `order.reserve(inventoryRepository)` vào domain `Order` nếu nó tự giảm tồn kho bằng I/O. Việc giữ kho thuộc aggregate/owner Inventory. Application Service có thể gọi Inventory theo một giao thức đã định, hoặc phối hợp các thao tác trong transaction nếu hai aggregate ở cùng Couchbase.
+Do not add an `order.reserve(inventoryRepository)` method to the `Order` domain if it deducts stock via I/O. Stock reservation belongs to the Inventory aggregate/owner. The Application Service can call Inventory via a defined protocol, or coordinate operations within a transaction if both aggregates reside in the same Couchbase cluster.
 
-Sơ đồ trách nhiệm:
+Responsibility diagram:
 
 ```mermaid
 sequenceDiagram
@@ -263,11 +263,11 @@ sequenceDiagram
     App-->>API: result DTO
 ```
 
-Đây là **luồng ý định**, chưa tự đảm bảo nguyên tử xuyên các hệ thống. Nếu Inventory nằm ở database/service khác, giữa `reserveStock` và `save(Order)` có cửa sổ lỗi; phải dùng saga/compensation hoặc thay đổi thiết kế. Nếu cả hai document trong một cluster Couchbase, có thể dùng transaction theo các điều kiện ở mục sau.
+This is an **intent flow** and does not automatically guarantee atomicity across systems. If Inventory lives in another database/service, a failure window exists between `reserveStock` and `save(Order)`; you must use a saga/compensation or redesign. If both documents are in the same Couchbase cluster, you can use a transaction subject to the prerequisites in later sections.
 
-## 6. Document mapping và `@Version`: bảo vệ aggregate khi ghi
+## 6. Document Mapping and `@Version`: Protecting the Aggregate on Write
 
-Persistence model là **hình dạng lưu trữ**, không phải API DTO. Một mapping giản lược:
+The persistence model is the **storage representation**, not an API DTO. A simplified mapping:
 
 ```java
 package com.example.shop.persistence;
@@ -302,22 +302,22 @@ public class OrderDocument {
         private String sku;
         private int quantity;
         private BigDecimal unitPrice;
-        // Constructor mặc định, getters/setters cho mapping.
+        // Default constructor, getters/setters for mapping.
     }
 
-    // Constructor mặc định, getters/setters cho mapping.
+    // Default constructor, getters/setters for mapping.
 }
 ```
 
-**Quan trọng:**
+**Important:**
 
-- `@Id` là key của document (có thể dùng `META().id` trong SQL++), **không** có nghĩa luôn có JSON field `id`.
-- `@Field("tenant_id")` map tên property Java sang key JSON. Câu SQL++ tự viết dùng `tenant_id`.
-- `@Version Long` dùng CAS, phù hợp với yêu cầu version entity trong tài liệu transaction của Spring Data Couchbase. CAS là **metadata opaque** do Couchbase cấp, không phải counter do ứng dụng tự tăng.
-- `OrderDocument.lines` nhúng các line items để một lần ghi document không thể làm `total` và `lines` thuộc các snapshot khác nhau.
-- `OrderDocument` phải được tạo từ domain state qua **persistence mapper**; mapper này không quyết định chuyển trạng thái hay cho phép update.
+- `@Id` is the document key (accessible as `META().id` in SQL++), **not** a guarantee that a `id` JSON field exists.
+- `@Field("tenant_id")` maps the Java property name to the JSON key. Hand-written SQL++ queries use `tenant_id`.
+- `@Version Long` uses CAS, matching the entity version requirement in Spring Data Couchbase transaction documentation. CAS is **opaque metadata** assigned by Couchbase, not an application-incremented counter.
+- `OrderDocument.lines` embeds line items so a single document write can never leave `total` and `lines` from different snapshots.
+- `OrderDocument` must be constructed from domain state via a **persistence mapper**; this mapper does not decide state transitions or authorize updates.
 
-Với Spring Data, có thể bắt đầu bằng:
+With Spring Data, you can start with:
 
 ```java
 import org.springframework.data.couchbase.repository.CouchbaseRepository;
@@ -327,39 +327,39 @@ public interface OrderRepository
 }
 ```
 
-Khi `OrderRepository.findById(id)` tải entity, Spring Data điền CAS vào `@Version`. Nếu hai request cùng đọc version rồi cập nhật, lần ghi dựa trên CAS đã cũ phải thất bại bằng lỗi optimistic locking (tùy API có thể được dịch thành `OptimisticLockingFailureException`).
+When `OrderRepository.findById(id)` loads the entity, Spring Data populates `@Version` with the CAS value. If two requests read the same version and both attempt updates, the write carrying the stale CAS must fail with an optimistic locking error (translated to `OptimisticLockingFailureException` depending on the API).
 
-### 6.1. Quyền sở hữu một aggregate không có nghĩa không được đọc từ nơi khác
+### 6.1. Owning an Aggregate Does Not Forbid Other Components from Reading It
 
-Các service/reporting job khác **được phép đọc** nếu đúng RBAC/tenant và phù hợp mục đích; cái cần kiểm soát là **đường ghi chính thức**:
+Other services or reporting jobs **are allowed to read** if they have valid RBAC/tenant permissions and legitimate needs; what must be controlled is the **official write path**:
 
-| Thành phần | Quyền hợp lý |
+| Component | Appropriate authority |
 | --- | --- |
-| Order application service | Nhận lệnh `create/pay/ship/cancel`, kiểm tra state machine, ghi Order |
-| Inventory application service | Giữ/chốt/hoàn trả reservation, ghi Inventory |
-| Payment integration | Nhận callback và gửi lệnh/event để Order owner xử lý; không tự sửa Order |
-| Search projection worker | Cập nhật read model riêng dựa trên sự kiện, không tự viết trạng thái Order |
-| Controller | Chuyển HTTP thành command, không gọi trực tiếp `repository.save` để “patch status” |
-| Admin script/migration | Đường ghi đặc quyền có quy trình, audit, kiểm soát CAS và rollback |
+| Order application service | Receives `create/pay/ship/cancel` commands, enforces state machine, writes Order |
+| Inventory application service | Reserves/commits/releases stock reservations, writes Inventory |
+| Payment integration | Receives callbacks and sends commands/events for the Order owner to process; never edits Order directly |
+| Search projection worker | Updates its own read model from events; never overwrites Order state directly |
+| Controller | Translates HTTP into commands; never calls `repository.save` directly to "patch status" |
+| Admin script/migration | Privileged write path with governance, auditing, CAS checks, and rollback plan |
 
-Nếu có nhiều pod `OrderService`, tất cả vẫn là cùng **logical owner** của invariant. CAS và lệnh idempotent bảo vệ concurrency, chứ không phải dựa vào “chỉ một pod đang chạy”.
+If there are multiple `OrderService` pods, they still share the same **logical owner** of invariants. CAS and idempotent commands protect concurrency rather than relying on "only one pod running."
 
-## 7. Cập nhật một document: nguyên tử nhưng không tự chống lost update
+## 7. Single-Document Updates: Atomic, Yet Not Immune to Lost Updates
 
-Couchbase KV đảm bảo một document được ghi nguyên tử: không có trạng thái nửa cập nhật `total` nhưng chưa cập nhật `lines` trong cùng một mutation. Sub-document `mutateIn` cũng có tính nguyên tử **trong cùng một document**.
+Couchbase KV guarantees atomic single-document writes: there is no half-updated state where `total` is written without `lines` in the same mutation. Sub-document `mutateIn` operations are also atomic **within a single document**.
 
-Tuy nhiên, một lượt **đọc → tính toán → ghi** gồm hai request KV vẫn có thể tranh chấp:
+However, a **read → compute → write** sequence spanning two KV requests can still race:
 
 ```text
-T0  A đọc Order NEW, CAS=c1
-T1  B đọc Order NEW, CAS=c1
-T2  A ghi Order PAID với CAS=c1 → thành công, CAS=c2
-T3  B ghi Order CANCELLED với CAS=c1 → CAS mismatch
+T0  A reads Order NEW, CAS=c1
+T1  B reads Order NEW, CAS=c1
+T2  A writes Order PAID with CAS=c1 → succeeds, CAS=c2
+T3  B writes Order CANCELLED with CAS=c1 → CAS mismatch
 ```
 
-Nếu không gửi CAS/điều kiện version, B có thể ghi đè trạng thái vừa được A chuyển. Đó là **lost update**. Transaction đa document không cần thiết chỉ để chống xung đột **một document**: dùng CAS phù hợp và xử lý lỗi.
+Without sending CAS or a version check, B can overwrite the status transition just made by A. That is a **lost update**. A multi-document transaction is unnecessary solely to prevent conflicts on **one document**: use CAS properly and handle conflicts.
 
-### 7.1. SDK Java với `get`/`replace` và CAS
+### 7.1. Java SDK with `get`/`replace` and CAS
 
 ```java
 import com.couchbase.client.java.Collection;
@@ -383,90 +383,90 @@ public void markPaid(Collection orders, String id, String trustedTenantId) {
 }
 ```
 
-Đây là ví dụ tầng persistence hoặc application adapter, **không phải Controller**. `replaceOptions().cas(found.cas())` chỉ ghi nếu phiên bản document chưa thay đổi kể từ lúc đọc. Cần xử lý `CasMismatchException` và mapping sang lỗi nghiệp vụ phù hợp.
+This is a persistence-layer or application-adapter example, **not a Controller**. `replaceOptions().cas(found.cas())` succeeds only if the document version has not changed since the read. Handle `CasMismatchException` and map it to an appropriate business error.
 
-**Không được** tự sinh CAS bằng timestamp, `version + 1` hoặc lấy CAS từ client rồi xem là quyền truy cập. CAS là một token cạnh tranh **opaque**; authorization vẫn phải kiểm tra độc lập.
+**Never** synthesize CAS from timestamps, `version + 1`, or take CAS from a client and treat it as access permission. CAS is an **opaque** concurrency token; authorization must still be checked independently.
 
-### 7.2. Khi xung đột CAS, có nên retry?
+### 7.2. When a CAS Conflict Occurs, Should You Retry?
 
-| Lệnh | Có thể retry không? | Điều kiện |
+| Command | Retryable? | Conditions |
 | --- | --- | --- |
-| Đổi trạng thái `RESERVED → PAID` | Cần đọc lại và quyết định | Nếu đã `CANCELLED`, không được áp lại mù quáng |
-| Cập nhật một số đếm giao hoán | Có thể retry có giới hạn | Đọc trạng thái mới, tính lại, backoff, trần số lần thử |
-| Thêm một line item | Chỉ sau khi đọc lại | Có thể làm đổi tổng/khuyến mãi, nên cần đánh giá lại invariant |
-| Gửi email/thu tiền | Không retry bằng cách gọi lại trong vòng CAS | Dùng idempotency và cơ chế xử lý tác dụng phụ riêng |
+| Status change `RESERVED → PAID` | Must re-read and decide | If already `CANCELLED`, never blindly reapply |
+| Updating a commutative counter | Bounded retry possible | Re-read current state, recompute, backoff, max attempt cap |
+| Adding a line item | Only after re-reading | May affect totals/promotions, so re-evaluate invariants |
+| Sending email / charging payment | Never retry inside the CAS loop | Use idempotency and separate side-effect handling |
 
-Không biến xung đột thành một vòng `while(true)` vô hạn, và không retry trên mọi lỗi network. Timeout sau một mutation có thể mang trạng thái kết quả **chưa rõ**; lệnh phải có định danh ổn định để kiểm tra trước khi làm lại.
+Do not turn conflicts into an infinite `while(true)` loop, and do not retry blindly on every network error. A timeout after a mutation can leave the outcome **unknown**; commands need stable identifiers so state can be checked before retrying.
 
-### 7.3. Sub-document không bỏ qua aggregate rules
+### 7.3. Sub-Document Operations Do Not Bypass Aggregate Rules
 
-Nếu chỉ cần thay một field JSON và vẫn nằm trong cùng document, `mutateIn` giảm lượng dữ liệu truyền qua mạng:
+If you only need to modify one JSON field within the same document, `mutateIn` reduces network payload size:
 
 ```java
 import java.util.List;
 import static com.couchbase.client.java.kv.MutateInSpec.replace;
 
 orders.mutateIn(orderId, List.of(
-        replace("delivery_note", "Giao giờ hành chính")
+        replace("delivery_note", "Deliver during business hours")
 ));
 ```
 
-Trong một `mutateIn`, các mutation specs áp dụng **nguyên tử** cho document. Tuy nhiên, việc ghi một path riêng **không tự kiểm tra** rằng đơn đã `SHIPPED` có được phép sửa `delivery_note` hay không. Nếu field gắn với state machine hoặc một invariant liên quan nhiều field, vẫn phải kiểm tra và dùng CAS/transaction policy tương ứng. Không để một service khác “lách” qua sub-document để sửa field aggregate nó không sở hữu.
+Within one `mutateIn` call, the mutation specs apply **atomically** to the document. However, writing a single path **does not automatically verify** whether a `SHIPPED` order is still allowed to update `delivery_note`. If a field is tied to the state machine or a multi-field invariant, you must still validate rules and apply the appropriate CAS/transaction policy. Never let another service "sneak around" via sub-document operations to edit aggregate fields it does not own.
 
-## 8. Khi nào phải dùng giao dịch nhiều document?
+## 8. When Must You Use Multi-Document Transactions?
 
-Hãy phân biệt ba use case:
+Distinguish three use cases:
 
-| Use case | Document cập nhật | Ràng buộc | Cơ chế gợi ý |
+| Use case | Documents updated | Constraint | Suggested mechanism |
 | --- | --- | --- | --- |
-| Sửa số lượng dòng hàng và tính lại tổng đơn | `order::<id>` | `total = Σ(line subtotal)` | Một document + CAS |
-| Ghi một order reservation và giảm tồn SKU cùng lúc | `order::<id>` và `inventory::<sku>` | Cả hai có hiệu lực hoặc đều không | Couchbase distributed transaction nếu trong cùng ranh giới sở hữu |
-| Thu tiền bằng cổng thanh toán bên ngoài và đổi trạng thái đơn | Couchbase + API bên ngoài | Không thể commit nguyên tử cả hai bằng giao dịch Couchbase | Saga/step orchestration + idempotency + outbox |
+| Edit line-item quantity and recompute order total | `order::<id>` | `total = Σ(line subtotal)` | Single document + CAS |
+| Create an order reservation and deduct SKU stock together | `order::<id>` and `inventory::<sku>` | Either both take effect or neither does | Couchbase distributed transaction if within the same ownership boundary |
+| Charge an external payment gateway and update order status | Couchbase + external API | Cannot atomically commit both with a Couchbase transaction | Saga/step orchestration + idempotency + outbox |
 
-**Đừng bắt đầu bằng `@Transactional` rồi mới tìm lý do dùng nó.** Trước tiên hãy đặt câu hỏi: có bất biến nào bị phá vỡ nếu thao tác A thành công nhưng thao tác B thất bại không? Bất biến đó cần đúng **ngay lập tức** hay có thể hội tụ theo quy trình?
+**Do not start with `@Transactional` and then look for a reason to use it.** Ask first: is any invariant violated if operation A succeeds while operation B fails? Must that invariant hold **immediately**, or can it converge through a workflow?
 
-### 8.1. Atomicity của document so với transaction
+### 8.1. Document Atomicity vs. Transactions
 
-Couchbase cung cấp:
+Couchbase provides:
 
-- **KV mutation đơn document:** một document được cập nhật nguyên tử. Không cần distributed transaction cho việc ghi đồng thời nhiều field trong cùng document.
-- **Sub-document `mutateIn`:** một tập phép thay đổi path trong cùng document được thực hiện nguyên tử.
-- **Distributed transaction:** nhiều document/collection được commit/rollback như một đơn vị theo cơ chế transaction của Couchbase. Có chi phí nhiều thao tác và metadata hơn, khả năng retry, giới hạn thời gian, yêu cầu durability/cluster và quy tắc đọc bên trong transaction.
+- **Single-document KV mutation:** one document is updated atomically. No distributed transaction is needed to update multiple fields in the same document concurrently.
+- **Sub-document `mutateIn`:** a set of path mutations within the same document executes atomically.
+- **Distributed transaction:** multiple documents/collections commit or roll back as one unit under Couchbase's transaction protocol. This incurs extra operations and metadata overhead, retry behavior, time limits, durability/cluster requirements, and rules for reads inside transactions.
 
-Couchbase transactions áp dụng **read-committed** và bảo vệ lost update; tài liệu server mô tả thêm **Monotonic Atomic View** cho transactional reads. Điều này **không** có nghĩa giao dịch cung cấp serializable isolation hoặc khiến mọi KV reader ngoài transaction nhìn một snapshot toàn hệ thống tại mọi thời điểm. Nếu độ nhất quán đọc rất quan trọng, cần kiểm tra đường đọc transactional/non-transactional thực tế.
+Couchbase transactions provide **read-committed** isolation and prevent lost updates; server documentation also describes **Monotonic Atomic View** for transactional reads. This does **not** mean transactions provide serializable isolation or make every non-transactional KV reader see a global system snapshot at all times. If strict read consistency is critical, test your actual transactional and non-transactional read paths.
 
-### 8.2. Điều kiện tiền đề của transaction
+### 8.2. Transaction Prerequisites
 
-Trước khi chọn transaction, kiểm tra:
+Before choosing transactions, verify:
 
-1. Phiên bản **Couchbase Server** hỗ trợ giao dịch phân tán (tài liệu Spring Data và SDK yêu cầu server **6.6.1+** cho cách tích hợp được mô tả).
-2. SDK/Spring Data Couchbase đang dùng hỗ trợ API và cấu hình transaction tương ứng.
-3. Cluster có cấu hình **durability/replica** khả thi. Ví dụ cluster tự quản lý một node nhưng bucket mặc định yêu cầu replica có thể làm durable KV writes và transaction thất bại.
-4. Đồng bộ thời gian giữa nodes bằng **NTP** và có quyền RBAC phù hợp cho các collection.
-5. Có chiến lược **timeout, retry, commit ambiguity**, quan sát latency và xử lý metadata/cleanup.
-6. Những document tham gia transaction không bị đường ghi **ngoài transaction** đụng đồng thời một cách thiếu kiểm soát.
+1. Your **Couchbase Server** version supports distributed transactions (Spring Data and SDK documentation require server **6.6.1+** for the described integration).
+2. Your SDK/Spring Data Couchbase version supports the corresponding transaction APIs and configuration.
+3. The cluster has a viable **durability/replica** configuration. For example, a single-node self-managed cluster whose default bucket expects replicas can cause durable KV writes and transactions to fail.
+4. Time synchronization across nodes via **NTP** and proper RBAC permissions on target collections.
+5. A strategy for **timeouts, retries, commit ambiguity**, latency monitoring, and metadata/cleanup handling.
+6. Participating documents are not concurrently modified by uncontrolled **non-transactional** write paths.
 
-Không sử dụng transaction như một lựa chọn “cứ thêm vào cho an toàn”: số lần ghi, latency và mức tranh chấp thường tăng. Không giữ transaction mở khi chờ người dùng xác nhận, gọi HTTP chậm hoặc chờ callback bất đồng bộ từ hệ thống khác.
+Do not add transactions as a "just to be safe" default: write amplification, latency, and contention typically increase. Never hold a transaction open while waiting for user confirmation, slow HTTP calls, or asynchronous callbacks from external systems.
 
-## 9. Ví dụ SDK: giảm tồn và tạo đơn trong cùng giao dịch Couchbase
+## 9. SDK Example: Deducting Stock and Creating an Order in One Couchbase Transaction
 
-Giả sử `Order` và `InventoryItem` đều nằm trong một **bounded context/service sở hữu chung** và một cluster Couchbase. Khi nhận lệnh mua một SKU, ta cần:
+Assume `Order` and `InventoryItem` reside in a **shared bounded context/owning service** and a single Couchbase cluster. Upon receiving a purchase command for a SKU, we must:
 
-- Kiểm tra tồn kho `available >= quantity`.
-- Giảm `available`.
-- Tạo đơn trạng thái `RESERVED` với document ID do command định danh ổn định.
-- Nếu bất kỳ bước nào thất bại, không để lại tình trạng “đã trừ kho nhưng chưa có đơn”.
+- Check inventory `available >= quantity`.
+- Decrement `available`.
+- Create an order in `RESERVED` state with a document ID stably derived from the command.
+- If any step fails, never leave behind a state where "stock was deducted without an order."
 
-### 9.1. Vì sao phải chuẩn bị dữ liệu ngoài callback?
+### 9.1. Why Prepare Data Outside the Callback?
 
-SDK transaction có thể **chạy lại lambda** sau lỗi xung đột tạm thời. Do đó:
+The SDK transaction may **re-run the lambda** after transient conflict errors. Therefore:
 
-- `commandId`, `orderId`, `now`, các field request và giá đã chốt phải **ổn định** giữa các attempt.
-- Không gọi `paymentGateway.charge()`, gửi email, publish Kafka trực tiếp, sinh ID ngẫu nhiên mới trong lambda hoặc ghi file ngoài Couchbase trong callback.
-- Mọi truy cập document cần tham gia transaction phải dùng **`ctx.get`, `ctx.insert`, `ctx.replace`, `ctx.remove`**, không gọi `collection.upsert` thông thường bên trong callback.
-- Thực thi logic điều kiện từ bản ghi vừa đọc **trong transaction**, không dựa vào giá trị stock lấy trước đó rất lâu.
+- `commandId`, `orderId`, `now`, request fields, and locked-in prices must remain **stable** across attempts.
+- Never call `paymentGateway.charge()`, send emails, publish directly to Kafka, generate fresh random IDs inside the lambda, or write external files inside the callback.
+- Every document access participating in the transaction must use **`ctx.get`, `ctx.insert`, `ctx.replace`, `ctx.remove`**, not regular `collection.upsert` calls inside the callback.
+- Evaluate conditional logic against the record freshly read **inside the transaction**, not against stock values fetched much earlier.
 
-### 9.2. Mẫu giao dịch Java SDK 3.x
+### 9.2. Java SDK 3.x Transaction Pattern
 
 ```java
 import com.couchbase.client.java.Cluster;
@@ -499,10 +499,10 @@ public final class ReserveOrderAdapter {
                 || orderId == null || orderId.isBlank()
                 || sku == null || sku.isBlank()
                 || quantity < 1) {
-            throw new IllegalArgumentException("Lệnh đặt giữ kho không hợp lệ");
+            throw new IllegalArgumentException("Invalid stock reservation command");
         }
-        // orderId phải được service tạo từ commandId/idempotency key đã
-        // xác thực; không nhận ID tùy ý để ghi đè tài liệu tenant khác.
+        // orderId must be generated by the service from an authenticated
+        // commandId/idempotency key; never accept arbitrary IDs to overwrite another tenant's document.
         String stockId = "inventory::" + trustedTenantId + "::" + sku;
 
         JsonObject newOrder = JsonObject.create()
@@ -519,7 +519,7 @@ public final class ReserveOrderAdapter {
 
                 if (!trustedTenantId.equals(
                         stockBody.getString("tenant_id"))) {
-                    throw new IllegalStateException("Stock sai tenant");
+                    throw new IllegalStateException("Stock tenant mismatch");
                 }
                 int available = stockBody.getInt("available");
                 if (available < quantity) {
@@ -529,70 +529,70 @@ public final class ReserveOrderAdapter {
                 stockBody.put("available", available - quantity);
                 ctx.replace(stock, stockBody);
 
-                // insert-only: nếu orderId đã tồn tại, transaction
-                // thất bại; không tạo đơn khác với ID mới một cách mù quáng.
+                // insert-only: if orderId already exists, the transaction
+                // fails; do not blindly create another order with a new ID.
                 ctx.insert(orders, orderId, newOrder);
             });
         } catch (TransactionCommitAmbiguousException ambiguous) {
-            // Có thể đã commit! Chuyển cho tầng application kiểm tra
-            // kết quả theo orderId/commandId, KHÔNG tự lập tức chạy lại
-            // một giao dịch với orderId mới.
+            // May have already committed! Delegate to the application layer to check
+            // the outcome by orderId/commandId; DO NOT immediately re-run
+            // a transaction with a new orderId.
             throw new OrderOutcomeUnknownException(ambiguous);
         } catch (TransactionFailedException failed) {
-            // Cần phân loại: stock thiếu, order trùng, xung đột, v.v.
+            // Classify: insufficient stock, duplicate order, conflict, etc.
             throw new ReservationFailedException(failed);
         }
     }
 }
 ```
 
-Các exception `InsufficientStockException`, `OrderOutcomeUnknownException`, `ReservationFailedException` là **exception ứng dụng cần tự định nghĩa**. Các import và cách truy cập `TransactionGetResult` dựa trên SDK 3.x; phiên bản thực tế có thể có các biến thể của transaction options hoặc exception hierarchy.
+`InsufficientStockException`, `OrderOutcomeUnknownException`, and `ReservationFailedException` are **application exceptions you must define**. The imports and `TransactionGetResult` access reflect SDK 3.x; real versions may vary in transaction options or exception hierarchies.
 
-**Quan trọng về ownership:** mẫu này phù hợp khi **một ứng dụng chịu trách nhiệm thống nhất** cho cả việc đặt đơn và tài nguyên stock trong giao dịch. Nếu `Inventory` do một microservice khác sở hữu độc lập, đừng cho Order Service kết nối trực tiếp DB và sửa stock của service đó chỉ để tiện dùng transaction. Khi đó cần API/command phối hợp, thiết kế reservation và saga/outbox.
+**Ownership note:** this pattern fits when **one application holds unified responsibility** for both order placement and the stock resource in the transaction. If `Inventory` is owned independently by another microservice, do not let the Order Service connect directly to that service's database and mutate its stock just to use a transaction. Instead, use coordinating APIs/commands, reservation design, and saga/outbox.
 
-### 9.3. Xử lý idempotency và lỗi kết quả chưa rõ
+### 9.3. Handling Idempotency and Ambiguous Outcomes
 
-Giả sử request `placeOrder` timeout sau khi gửi mutation nhưng trước khi nhận response. Ở client không thể kết luận chắc chắn rằng giao dịch đã thất bại. Nếu lần retry tạo ID ngẫu nhiên mới, stock có thể bị giảm lần hai và đơn bị tạo trùng.
+Suppose a `placeOrder` request times out after sending the mutation but before receiving a response. The client cannot know with certainty whether the transaction failed. If a retry generates a new random ID, stock could be deducted a second time and a duplicate order created.
 
-Thiết kế lại:
+Redesign:
 
 ```text
 trustedTenantId + idempotencyKey
-    └──> commandId ổn định
-           └──> orderId ổn định: order::<tenant>::<commandId>
+    └──> stable commandId
+           └──> stable orderId: order::<tenant>::<commandId>
 ```
 
-Một trình xử lý idempotent phải:
+An idempotent handler must:
 
-1. Ràng buộc `idempotencyKey` với tenant, loại command và request fingerprint.
-2. Kiểm tra command đã hoàn thành chưa; nếu đã hoàn thành với cùng fingerprint thì trả **cùng kết quả nghiệp vụ**.
-3. Nếu request trùng key nhưng payload khác, từ chối bằng lỗi conflict.
-4. Dùng cơ chế **insert-only/unique key** hoặc giao dịch thích hợp để hai request đồng thời không cùng thực thi.
-5. Khi gặp commit ambiguity, **đối chiếu trạng thái server bằng key ổn định** trước khi quyết định có thể retry.
-6. Không đánh dấu `SUCCEEDED` chỉ vì gọi API trả về một timeout. Kết quả vẫn có thể `UNKNOWN` cho tới khi kiểm tra.
+1. Bind `idempotencyKey` to the tenant, command type, and request fingerprint.
+2. Check if the command has already completed; if completed with the same fingerprint, return the **same business result**.
+3. If a request reuses the key with a different payload, reject with a conflict error.
+4. Use an **insert-only/unique key** mechanism or suitable transaction so two concurrent requests cannot both execute.
+5. Upon commit ambiguity, **reconcile server state using the stable key** before deciding whether a retry is safe.
+6. Never mark `SUCCEEDED` just because an API call returned after a timeout; the outcome may remain `UNKNOWN` until verified.
 
-Ví dụ SDK trên chỉ trình bày **phần transaction mutation**; nó chưa phải giải pháp idempotency hoàn chỉnh. Một cổng API production cần thêm command receipt/inbox, xử lý trùng lệnh, trạng thái pending/unknown và chính sách kiểm tra kết quả.
+The SDK example above demonstrates only the **transaction mutation part**; it is not a complete idempotency solution. A production API gateway/handler also needs a command receipt/inbox, duplicate handling, pending/unknown states, and outcome verification policies.
 
-### 9.4. Retry và ngoại lệ bên trong callback
+### 9.4. Retries and Exceptions Inside the Callback
 
-SDK tự thực hiện retry ở một số trường hợp thất bại tạm thời. **Không giả định mọi exception đều tự retry**. Exception nghiệp vụ “không đủ kho” có thể phải hủy giao dịch và trả lỗi, không cố trừ kho đến khi được.
+The SDK automatically retries certain transient failures. **Do not assume every exception triggers a retry.** A business exception like "insufficient stock" must abort the transaction and return an error rather than repeatedly attempting to deduct stock.
 
-Trong lambda transaction, đừng âm thầm nuốt lỗi khiến callback kết thúc bình thường dù invariant đã bị phá vỡ. Xác định ranh giới lỗi:
+Inside the transaction lambda, never silently swallow exceptions so the callback completes normally even though an invariant was broken. Define error boundaries:
 
-- **Conflict tạm thời:** SDK có thể retry attempt theo cấu hình.
-- **Bất biến nghiệp vụ không thỏa:** phải từ chối command hoặc dùng logic chuyển trạng thái rõ ràng.
-- **Commit ambiguous:** trạng thái cuối cần được tra cứu/idempotency recovery.
-- **Lỗi hệ thống chưa rõ:** có thể trả kết quả pending, không phát tín hiệu “đã tạo đơn” khi chưa có bằng chứng.
+- **Transient conflict:** the SDK may retry the attempt according to configuration.
+- **Unsatisfied business invariant:** reject the command or follow an explicit state transition.
+- **Commit ambiguous:** resolve final state via lookup/idempotency recovery.
+- **Unknown system error:** return a pending result rather than signaling "order created" without proof.
 
-Một transaction cũng không bảo vệ những giá trị được tính từ hệ thống ngoài **trước đó** khỏi thay đổi. Chẳng hạn `PriceCatalog` có thể đổi giá trong lúc transaction đang chạy; nếu nghiệp vụ phải cố định giá, đưa price snapshot/version vào command và xác định thời điểm chốt giá.
+Nor does a transaction shield values previously fetched from external systems from changing. For instance, `PriceCatalog` could update prices while the transaction runs; if the business requires locking the price, include a price snapshot/version in the command and define when pricing is finalized.
 
-## 10. Tích hợp Spring Data Couchbase với `@Transactional`
+## 10. Integrating Spring Data Couchbase with `@Transactional`
 
-Tài liệu Spring Data Couchbase cho phép một số thao tác template/repository như find, insert, replace, delete **tham gia transaction** thông qua `@Transactional`, `CouchbaseTransactionalOperator` hoặc SDK transaction lambda, tùy phiên bản. Không có nghĩa mọi phương thức, mọi query, mọi call đến SDK và mọi hệ thống bên ngoài mặc nhiên tham gia cùng transaction.
+Spring Data Couchbase documentation allows certain template/repository operations such as find, insert, replace, and delete to **participate in transactions** via `@Transactional`, `CouchbaseTransactionalOperator`, or SDK transaction lambdas, depending on version. That does not mean every method, every query, every SDK call, and every external system automatically joins the same transaction.
 
-### 10.1. Transaction Manager và proxy invocation
+### 10.1. Transaction Manager and Proxy Invocation
 
-Với cấu hình thích hợp, Spring Data Couchbase cung cấp `CouchbaseTransactionManager`; cần bật transaction management và có bean manager phù hợp. Ví dụ rút gọn:
+With appropriate configuration, Spring Data Couchbase provides `CouchbaseTransactionManager`; transaction management must be enabled and the proper manager bean configured. Abbreviated example:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -613,7 +613,7 @@ public class InventoryTransferService {
         if (trustedTenantId == null || trustedTenantId.isBlank()
                 || fromId == null || toId == null
                 || quantity < 1 || fromId.equals(toId)) {
-            throw new IllegalArgumentException("Transfer không hợp lệ");
+            throw new IllegalArgumentException("Invalid transfer");
         }
         InventoryDocument from = repository.findById(fromId)
                 .orElseThrow(InventoryNotFoundException::new);
@@ -634,30 +634,30 @@ public class InventoryTransferService {
 }
 ```
 
-Ví dụ giả định `InventoryDocument` có `@Id`, `@Version Long`, tenant và stock; `InventoryRepository` là `CouchbaseRepository<InventoryDocument, String>`; các exception nghiệp vụ được ứng dụng định nghĩa. `trustedTenantId` phải được lấy từ **ngữ cảnh đã xác thực/ủy quyền**, không phải request body tùy ý. Cả document nguồn và đích đều phải thuộc tenant đó; nếu chính sách phân quyền còn ràng buộc warehouse, phải kiểm tra thêm quyền theo warehouse.
+This example assumes `InventoryDocument` has `@Id`, `@Version Long`, tenant, and stock fields; `InventoryRepository` is `CouchbaseRepository<InventoryDocument, String>`; and business exceptions are defined by the application. `trustedTenantId` must come from an **authenticated/authorized context**, never an arbitrary request body field. Both source and target documents must belong to that tenant; if authorization also constrains warehouses, enforce warehouse permissions as well.
 
-Khi đặt `@Transactional` lên method:
+When placing `@Transactional` on a method:
 
-- Method phải được gọi **qua Spring proxy**, thường từ một bean khác. Gọi `this.transfer(...)` từ cùng class có thể bỏ qua interceptor, dẫn đến tưởng có transaction nhưng thực tế không.
-- `@EnableTransactionManagement` và cấu hình manager tương ứng phải có hiệu lực; khi ứng dụng có nhiều transaction manager, cần xác định manager được chọn.
-- Tài liệu Spring Data Couchbase ở một số dòng nêu rõ các thuộc tính **rollback rules** của `@Transactional` bị bỏ qua, và isolation là **read committed**. Không sao chép thói quen từ JPA vào đây mà không đọc tài liệu đúng release.
-- Body method có thể bị **thực thi lại** khi transaction retry. Không đặt external HTTP call, gửi email hoặc sinh ID bất ổn bên trong method.
-- Nếu ứng dụng dùng repository reactive, phải dùng transaction boundary và reactive operator đúng mô hình Reactor; không bọc code blocking bằng `Mono.just(...)`.
+- The method must be invoked **through a Spring proxy**, typically from another bean. Calling `this.transfer(...)` within the same class can bypass the interceptor, leaving you thinking a transaction is active when it is not.
+- `@EnableTransactionManagement` and the corresponding manager configuration must be active; when an application has multiple transaction managers, specify which manager to use.
+- Spring Data Couchbase documentation in several releases explicitly notes that `@Transactional` **rollback rules** attributes are ignored and isolation is **read committed**. Do not copy JPA habits blindly without reading docs for your exact release.
+- The method body may be **re-executed** when the transaction retries. Never place external HTTP calls, email sending, or non-deterministic ID generation inside the method.
+- If the application uses reactive repositories, use the transaction boundary and reactive operators matching the Reactor model; never wrap blocking code in `Mono.just(...)`.
 
-### 10.2. `@Version Long` là một phần của điều kiện transaction
+### 10.2. `@Version Long` Is Part of the Transaction Requirement
 
-Tài liệu Spring Data Couchbase Transaction có yêu cầu entity `@Version Long` để chứa CAS. Với document tham gia giao dịch, cần kiểm tra:
+Spring Data Couchbase Transaction documentation requires a `@Version Long` field on entities to hold CAS. For documents participating in transactions, verify:
 
 ```java
 @Version
 private Long version;
 ```
 
-Không coi `Long version` là một counter domain được tăng bằng phép `version++`. CAS là giá trị opaque; Spring Data đọc và ghi thông qua metadata. Không nên tự sửa giá trị này trong business method hoặc mapper.
+Do not treat `Long version` as a domain counter incremented via `version++`. CAS is an opaque value managed by Spring Data through document metadata. Never modify this value manually in business methods or mappers.
 
-### 10.3. Không trộn thao tác ngoài transaction trong cùng method
+### 10.3. Do Not Mix Non-Transactional External Operations in the Same Method
 
-Một ví dụ nguy hiểm:
+A dangerous example:
 
 ```java
 @Transactional
@@ -668,25 +668,25 @@ public void reserveAndCharge(OrderDocument order) {
 }
 ```
 
-Lệnh `paymentGateway.charge(...)` **không được rollback** khi bước `inventoryRepository.save(...)` thất bại. Thậm chí transaction callback có thể được chạy lại và thu tiền lần hai. **Giải pháp:** trong transaction chỉ ghi dữ liệu Couchbase cần nguyên tử, rồi phát tác vụ thanh toán sau commit qua outbox/saga với idempotency key.
+`paymentGateway.charge(...)` **is not rolled back** when `inventoryRepository.save(...)` fails. Worse, the transaction callback might retry and charge the customer twice. **Solution:** write only the Couchbase data that must be atomic inside the transaction, then trigger payment work after commit via outbox/saga with an idempotency key.
 
-### 10.4. Điều kiện để chọn SDK transaction hay Spring transaction
+### 10.4. Criteria for Choosing SDK Transactions vs. Spring Transactions
 
-| Tiêu chí | Spring Data `@Transactional` | SDK `cluster.transactions().run(...)` |
+| Criterion | Spring Data `@Transactional` | SDK `cluster.transactions().run(...)` |
 | --- | --- | --- |
-| Phần lớn CRUD dùng repository/template | Thường dễ tích hợp | Dùng được nhưng nhiều mã trực tiếp |
-| Truy vấn/mutation đặc thù SDK | Phải kiểm tra đường API có tham gia transaction không | Rõ ràng qua `ctx.get/insert/replace/remove/query` |
-| Đơn vị transaction nằm trong service | Dễ biểu đạt trên method | Dễ biểu đạt qua lambda |
-| Khả năng retry callback | Cần thiết kế idempotent | Cần thiết kế idempotent |
-| Reactive | Dùng operator/annotation theo phiên bản | SDK reactive transaction API |
-| Kiểm chứng thời điểm commit | Phải test tích hợp | Phải test tích hợp |
-| Khóa chặt với Couchbase SDK | Ít hơn ở application layer | Nhiều hơn, thích hợp trong adapter |
+| Most CRUD uses repositories/templates | Usually easy to integrate | Usable, though more direct SDK code |
+| SDK-specific queries/mutations | Must verify whether the API path joins the transaction | Explicit via `ctx.get/insert/replace/remove/query` |
+| Transaction unit lives in a service | Easy to express on methods | Easy to express via lambdas |
+| Callback retry behavior | Requires idempotent design | Requires idempotent design |
+| Reactive | Use version-appropriate operator/annotation | SDK reactive transaction API |
+| Verifying commit timing | Requires integration tests | Requires integration tests |
+| Coupling to Couchbase SDK | Lower in the application layer | Higher, suited inside adapters |
 
-Không triển khai cả hai cách trên **cùng một luồng** một cách ngẫu nhiên. Chọn một transaction boundary rõ ràng và viết integration test chứng minh mọi mutation mong đợi thực sự tham gia nó.
+Do not mix both styles haphazardly on **the same flow**. Pick one clear transaction boundary and write integration tests proving every expected mutation participates in it.
 
-## 11. Khi aggregate thuộc các service khác nhau: saga và outbox
+## 11. When Aggregates Belong to Different Services: Saga and Outbox
 
-Giả sử `OrderService` và `InventoryService` được phát triển, triển khai và quản trị độc lập; thêm `PaymentService` gọi cổng thanh toán. Mỗi service có write owner và quyền RBAC dữ liệu riêng.
+Suppose `OrderService` and `InventoryService` are developed, deployed, and administered independently, along with `PaymentService` calling a payment gateway. Each service has its own write owner and data RBAC permissions.
 
 ```mermaid
 flowchart LR
@@ -705,11 +705,11 @@ flowchart LR
     Outbox -->|OrderStateChanged| Projection
 ```
 
-Ở đây giao dịch Couchbase trong `OrderService` **không thể bao trùm việc một cổng thanh toán bên ngoài đã trừ tiền**. Đặt `@Transactional` trên method gọi ba service không biến toàn bộ hệ thống thành một ACID transaction.
+Here, a Couchbase transaction inside `OrderService` **cannot span an external payment gateway charge**. Putting `@Transactional` on a method calling three services does not turn the whole system into an ACID transaction.
 
-### 11.1. Một saga đặt hàng có trạng thái rõ ràng
+### 11.1. An Order Saga with Explicit States
 
-Ví dụ state machine:
+Example state machine:
 
 ```text
 NEW
@@ -719,34 +719,34 @@ NEW
   │                              ├── PaymentSucceeded --> PAID
   │                              └── PaymentFailed --> CANCELLING_RESERVATION
   │                                                          └── CANCELLED
-  └──> CANCELLED (hủy trước khi giữ kho)
+  └──> CANCELLED (cancelled before stock reservation)
 ```
 
-**Chuyển trạng thái chỉ được thực hiện bởi Order owner** sau khi nhận command/event hợp lệ. Inventory owner không sửa trực tiếp `OrderDocument.state`; nó phản hồi kết quả `StockReserved` hoặc `StockRejected` qua API/event. Payment owner cũng không cập nhật Order bằng truy vấn SQL++ trực tiếp.
+**State transitions are executed only by the Order owner** upon receiving valid commands/events. The Inventory owner does not edit `OrderDocument.state` directly; it replies with `StockReserved` or `StockRejected` via API/event. Likewise, the Payment owner does not update Order via direct SQL++ queries.
 
-Khi thất bại:
+On failure:
 
-- Nếu chưa giữ kho thành công, chuyển trạng thái đơn sang `CANCELLED`.
-- Nếu đã giữ kho nhưng thanh toán thất bại, phát lệnh **release reservation** có idempotency key.
-- Nếu thanh toán thành công nhưng event đến chậm, Order phải lưu một trạng thái `PAYMENT_PENDING` có thể tái đối soát; không tự xem đơn thất bại chỉ vì một timeout.
-- Nếu event được giao hai lần, handler phải phát hiện `eventId` đã xử lý hoặc kiểm tra `commandId`/revision trước khi áp dụng.
+- If stock reservation has not succeeded, transition the order to `CANCELLED`.
+- If stock was reserved but payment fails, issue a **release reservation** command with an idempotency key.
+- If payment succeeds but the event arrives late, Order must hold a reconcilable `PAYMENT_PENDING` state; never assume failure solely due to a timeout.
+- If an event is delivered twice, the handler must detect an already-processed `eventId` or check `commandId`/revision before applying.
 
-Saga cho **eventual consistency** giữa các aggregate, đổi lại phải chấp nhận các trạng thái trung gian có ý nghĩa và có quy trình khôi phục. Đừng che trạng thái `PENDING` bằng cách luôn trả “thanh toán xong” ngay sau khi gửi request.
+Sagas provide **eventual consistency** across aggregates, in exchange for meaningful intermediate states and recovery workflows. Never hide a `PENDING` state by always returning "payment complete" right after firing a request.
 
-### 11.2. Transactional outbox: ghi trạng thái và ý định phát event cùng lúc
+### 11.2. Transactional Outbox: Recording State and Event Intent Together
 
-Một lỗi phổ biến:
+A common bug:
 
 ```java
 repository.save(order);
 eventPublisher.publish(new OrderReserved(order.getId()));
 ```
 
-Nếu process chết sau `save()` nhưng trước `publish()`, downstream không nhận event. Nếu publish trước save, downstream có thể nhận event cho một thay đổi chưa bao giờ được commit.
+If the process crashes after `save()` but before `publish()`, downstream consumers miss the event. If you publish before saving, downstream consumers may react to a change that never committed.
 
-Có hai cách thường xem xét:
+There are two common approaches:
 
-**Cách A — Gắn outbox event vào document aggregate** trong cùng một thao tác KV/CAS:
+**Approach A — Embed outbox events in the aggregate document** within the same KV/CAS operation:
 
 ```json
 {
@@ -764,9 +764,9 @@ Có hai cách thường xem xét:
 }
 ```
 
-Ưu điểm: state và ý định phát event là một mutation nguyên tử trên **một document**. Nhược điểm: mảng event không nên tăng vô hạn; worker đánh dấu đã phát cũng có thể tranh chấp CAS với lệnh update Order. Cần chiến lược dọn/compaction an toàn.
+Pros: state and event intent are an atomic mutation on **a single document**. Cons: the event array must not grow unboundedly, and the worker marking events published can contend on CAS with Order update commands. A safe cleanup/compaction strategy is required.
 
-**Cách B — Outbox document riêng** trong cùng Couchbase transaction:
+**Approach B — Separate outbox document** within the same Couchbase transaction:
 
 ```text
 Transaction:
@@ -775,39 +775,39 @@ Transaction:
 Commit
 ```
 
-Ưu điểm: outbox được phân trang/quét/xóa độc lập và có thể giữ lịch sử riêng. Nhược điểm: cần transaction đa document, index/worker cleanup, và phải tránh dispatch sớm trước commit.
+Pros: the outbox can be paginated/scanned/deleted independently and retain separate history. Cons: requires multi-document transactions, cleanup indexes/workers, and care not to dispatch prior to commit.
 
-Sau commit, worker đọc outbox và publish sự kiện. **Publisher thường chỉ bảo đảm at-least-once**, nên consumer cần idempotency/inbox. `eventId` cố định cho cùng một domain event; không tạo `eventId` mới mỗi lần retry gửi.
+After commit, a worker reads the outbox and publishes events. **Publishers usually guarantee only at-least-once delivery**, so consumers need idempotency/inbox tracking. Keep `eventId` fixed for the same domain event; never generate a new `eventId` on each send retry.
 
-### 11.3. Idempotent consumer và revision chống event đến sai thứ tự
+### 11.3. Idempotent Consumers and Revisions Against Out-of-Order Events
 
-Một consumer có thể ghi nhận:
+A consumer can record:
 
 ```text
-inbox::<consumer-name>::<event-id> → xử lý rồi
+inbox::<consumer-name>::<event-id> → processed
 ```
 
-Nếu update read model và ghi inbox thuộc **cùng một Couchbase owner**, có thể transaction hóa hai thao tác khi cần exactly-once effect trong phạm vi database. Khi consumer còn gọi hệ thống ngoài, vẫn cần idempotency protocol của phía nhận.
+If updating the read model and writing the inbox belong to **the same Couchbase owner**, you can wrap both operations in a transaction when database-level exactly-once effect is needed. When the consumer also calls external systems, the receiver still needs an idempotency protocol.
 
-Với projection theo đơn:
+For an order projection:
 
 ```java
-// Pseudocode: aggregate revision là số thứ tự logic do owner tạo,
-// KHÔNG phải CAS metadata.
+// Pseudocode: aggregate revision is a logical sequence number generated by the owner,
+// NOT CAS metadata.
 if (event.revision() <= projection.lastAppliedRevision()) {
-    return; // Event cũ hoặc đã áp dụng.
+    return; // Stale or already-applied event.
 }
-// Nếu revision nhảy từ 4 lên 7, cần chiến lược phát hiện gap
-// và nạp lại snapshot/replay, không bỏ qua im lặng.
+// If revision jumps from 4 to 7, use a gap-detection strategy
+// and reload snapshot/replay rather than silently ignoring it.
 projection.apply(event);
 projection.setLastAppliedRevision(event.revision());
 ```
 
-**CAS và `revision` không đồng nghĩa.** CAS dùng để xác nhận cập nhật cạnh tranh ở storage; `revision` là số thứ tự nghiệp vụ/event phục vụ replay, idempotency, projection và kiểm tra thứ tự. Không suy ra thứ tự thời gian toàn hệ thống bằng cách so số CAS của các document khác nhau.
+**CAS and `revision` are not synonymous.** CAS validates concurrent updates at the storage layer; `revision` is a business/event sequence number used for replay, idempotency, projections, and ordering checks. Never infer global chronological order by comparing CAS values across different documents.
 
-## 12. Quyền sở hữu cập nhật: thiết kế command chứ không mở API patch tùy ý
+## 12. Update Ownership: Design Commands Rather Than Arbitrary Patch APIs
 
-Một REST endpoint nguy hiểm:
+A dangerous REST endpoint:
 
 ```http
 PATCH /orders/order-42
@@ -816,43 +816,43 @@ Content-Type: application/json
 {"state":"PAID","total":1000,"tenant_id":"another-tenant"}
 ```
 
-Nếu controller dùng một mapper tổng quát để ghi đè mọi field, caller có thể bypass quy tắc trạng thái, thay giá và thay tenant. **Không nên dùng document model làm một bag of mutable fields được expose trực tiếp**.
+If a controller uses a generic mapper to overwrite every field, a caller can bypass state rules, alter prices, and switch tenants. **Never expose the document model directly as a bag of mutable fields.**
 
-Thay bằng các command có mục đích:
+Replace it with purpose-built commands:
 
 ```text
 POST  /orders                    → PlaceOrder
 POST  /orders/{id}/reserve       → ReserveOrder
-POST  /orders/{id}/confirm-paid  → ConfirmPayment (được ủy quyền riêng)
+POST  /orders/{id}/confirm-paid  → ConfirmPayment (separately authorized)
 POST  /orders/{id}/ship          → ShipOrder
 POST  /orders/{id}/cancel        → CancelOrder
 ```
 
-Mỗi command:
+Each command:
 
-1. Có actor/tenant đã xác thực và được ủy quyền **theo thao tác**.
-2. Có validation của input và state transition.
-3. Nhận `expectedVersion` hoặc `If-Match` nếu cần optimistic concurrency phía API.
-4. Có `commandId`/idempotency key khi có retry hoặc tác dụng phụ.
-5. Được thực thi bởi **write owner của aggregate**, không phải service khác cập nhật JSON trực tiếp.
+1. Has an authenticated actor/tenant authorized **for that specific action**.
+2. Validates input and state transitions.
+3. Accepts `expectedVersion` or `If-Match` when API-level optimistic concurrency is required.
+4. Carries a `commandId`/idempotency key when retries or side effects exist.
+5. Is executed by the **aggregate's write owner**, not another service patching JSON directly.
 
-### 12.1. Phân biệt write authority và physical access
+### 12.1. Distinguishing Write Authority from Physical Access
 
-Nhân viên hỗ trợ khách hàng có thể được quyền xem trạng thái nhưng không được xác nhận thanh toán. Service payment có thể có quyền xác minh biên lai nhưng không được sửa giá đơn. Một job migration có quyền kỹ thuật đặc biệt nhưng vẫn phải áp dụng chính sách audit/approval.
+Customer support staff may be authorized to view order status but not confirm payment. A payment service may verify receipts but not edit order totals. A migration job holds elevated technical privileges yet still requires audit and approval policies.
 
-| Actor/đường truy cập | Được đọc Order? | Được ghi Order? | Ràng buộc |
+| Actor / access path | May read Order? | May write Order? | Constraints |
 | --- | --- | --- | --- |
-| Người mua thuộc tenant | Chỉ đơn mình có quyền | Cancel theo trạng thái | Authorization ở application, không chỉ dựa trên key |
-| Nhân viên vận hành kho | Các đơn cần giao | `ship` qua Order command | Không sửa trực tiếp `total`, `tenant_id` |
-| Payment webhook handler | Dữ liệu đủ để xác nhận callback | Gửi `ConfirmPayment` đã verify chữ ký | Deduplicate payment event |
-| Search/read model worker | Projection theo quyền | Chỉ read model | Không overwrite aggregate nguồn |
-| Admin migration | Theo phê duyệt | Backfill/migrate theo kịch bản | CAS, audit, dry-run, kế hoạch rollback |
+| Buyer in tenant | Only orders they are authorized for | Cancel per state rules | Application-level authorization, not just key knowledge |
+| Warehouse operator | Orders needing fulfillment | `ship` via Order command | Cannot directly alter `total` or `tenant_id` |
+| Payment webhook handler | Enough data to verify callback | Sends signature-verified `ConfirmPayment` | Deduplicate payment events |
+| Search/read model worker | Projections per permissions | Read model only | Never overwrites source aggregate |
+| Admin migration | Per approval | Scripted backfill/migration | CAS, audit trail, dry-run, rollback plan |
 
-**RBAC của Couchbase** bảo vệ quyền truy cập vật lý, nhưng logic “đơn đã giao không thể quay về mới” vẫn thuộc application/domain. Phòng thủ nhiều lớp: quyền DB tối thiểu theo service, kiểm tra tenant, command validation, state machine và CAS.
+**Couchbase RBAC** protects physical access, whereas rules like "a shipped order cannot return to new" still belong to the application/domain. Practice defense in depth: least-privilege DB roles per service, tenant checks, command validation, state machine, and CAS.
 
-### 12.2. CQRS nhẹ: một chủ sở hữu ghi, nhiều mô hình đọc
+### 12.2. Lightweight CQRS: One Write Owner, Multiple Read Models
 
-Đối với nhu cầu hiển thị danh sách đơn nhanh, có thể tạo `OrderSearchProjection` chứa:
+For fast order-list rendering, you can maintain an `OrderSearchProjection` containing:
 
 ```json
 {
@@ -865,20 +865,20 @@ Nhân viên hỗ trợ khách hàng có thể được quyền xem trạng thái
 }
 ```
 
-Projection được cập nhật từ event/CDC, phục vụ SQL++ index theo các filter thường dùng. **Order owner vẫn là nguồn sự thật**. Việc index hoặc projection chậm có thể làm danh sách tạm thời chưa thấy trạng thái mới, dù `GET /orders/{id}` qua KV trả trạng thái hiện tại.
+The projection is updated from events/CDC and backs SQL++ indexes for common filters. **The Order owner remains the source of truth.** Index or projection lag may temporarily prevent the list view from showing the newest status even though `GET /orders/{id}` via KV returns current state.
 
-Nếu cần read-your-writes:
+If read-your-writes is needed:
 
-- Sau một mutation Order, trả ngay thông tin trạng thái trong **response của command**, không bắt client query lại chỉ để nhìn dữ liệu vừa ghi.
-- Với truy vấn SQL++ trên collection gốc, chọn mức **scan consistency** phù hợp nếu SLA yêu cầu.
-- Với projection bất đồng bộ, xác định latency hội tụ và cung cấp cơ chế đọc từ aggregate nguồn khi cần độ chính xác tức thì.
-- Không gọi `REQUEST_PLUS` rồi tin rằng **một projection được cập nhật bằng event ngoài Query Service** chắc chắn đã bắt kịp.
+- After an Order mutation, return the updated status directly in the **command response** instead of forcing the client to re-query just to see what it wrote.
+- For SQL++ queries on the source collection, pick an appropriate **scan consistency** level if required by SLA.
+- For asynchronous projections, define convergence latency and offer a read path from the source aggregate when immediate accuracy is required.
+- Do not pass `REQUEST_PLUS` and assume **a projection updated by events outside the Query Service** has caught up.
 
-## 13. Ranh giới của transaction với consistency, TTL và index
+## 13. Boundaries Between Transactions, Consistency, TTL, and Indexes
 
-### 13.1. Index là công cụ tìm kiếm, không phải lock nghiệp vụ
+### 13.1. Indexes Are Search Tools, Not Business Locks
 
-Một truy vấn chọn tất cả đơn `NEW` theo tenant có thể dùng secondary index:
+A query fetching all `NEW` orders for a tenant can use a secondary index:
 
 ```sql
 CREATE INDEX ix_orders_tenant_state_time
@@ -887,13 +887,13 @@ ON `shop`.`sales`.`orders`(
 );
 ```
 
-Nhưng index không đảm bảo một lệnh đặt hàng sẽ không làm tồn kho âm. Một workflow `SELECT stock WHERE available >= quantity` rồi `UPDATE stock` mà không bảo vệ cạnh tranh có thể để hai luồng cùng nhìn đủ hàng. Cần kiểm tra **điều kiện tại lúc mutation** bằng CAS/transaction hoặc một thao tác cập nhật nguyên tử có kiểm chứng.
+However, an index does not prevent an order command from driving stock negative. A `SELECT stock WHERE available >= quantity` followed by `UPDATE stock` without concurrency protection can allow two threads to both see sufficient stock. You must enforce **conditions at mutation time** using CAS/transactions or a verified atomic update.
 
-Với query nghiệp vụ, `EXPLAIN` giúp đánh giá index scan, sort/fetch và số bản ghi. Với transaction, cần quan sát cả số document chạm đến, thời gian attempt, retries và contention, không chỉ hiệu năng `SELECT`.
+For business queries, `EXPLAIN` helps inspect index scans, sorting/fetches, and document counts. For transactions, monitor touched document counts, attempt durations, retries, and contention—not just `SELECT` performance.
 
-### 13.2. TTL không thể thay thế cancellation/release
+### 13.2. TTL Cannot Replace Cancellation/Release Workflows
 
-Một reservation có thể hết hạn sau 15 phút, nhưng việc tự hết TTL của `ReservationDocument` **không tự tăng lại `InventoryItem.available`**. Nếu bất biến stock phụ thuộc reservation, cần workflow expiry/release có thể chạy lại an toàn:
+A reservation may expire after 15 minutes, but automatic TTL expiration of `ReservationDocument` **does not automatically increment `InventoryItem.available`**. If stock invariants depend on reservations, you need an expiry/release workflow that can re-run safely:
 
 ```text
 Reserved(quantity=2)
@@ -901,33 +901,33 @@ Reserved(quantity=2)
     ├── Confirm → Consumed
     │
     └── Expire/Cancel → Released
-                            └──> Inventory owner tăng available đúng một lần
+                            └──> Inventory owner increments available exactly once
 ```
 
-Có thể dùng TTL để dọn dữ liệu phụ trợ *sau khi* nghiệp vụ đã xử lý, nhưng không dựa vào “document tự biến mất” như một callback giao dịch chính xác. TTL của Couchbase là cơ chế vòng đời document; không có nghĩa một command `ReleaseStock` đã xảy ra.
+TTL can clean up auxiliary data *after* business processing finishes, but never rely on "the document disappears" as an exact transactional callback. Couchbase TTL is a document lifecycle mechanism; it does not mean a `ReleaseStock` command actually ran.
 
-Khi cập nhật document có expiry, phải kiểm tra API xử lý giữ hoặc reset expiry như thế nào. Nếu reservation có thời hạn nghiệp vụ, lưu riêng `expiresAt` để worker quyết định, và đặt TTL dọn dẹp với đủ khoảng dự phòng.
+When updating documents that have expiry, verify how your API preserves or resets TTL. If a reservation has a business deadline, store an explicit `expiresAt` field for workers to evaluate, and set cleanup TTL with sufficient buffer.
 
-### 13.3. Durability không đồng nghĩa read-your-writes qua secondary index
+### 13.3. Durability Does Not Equal Read-Your-Writes Over Secondary Indexes
 
-- **Durability** mô tả điều kiện replication/persistence khi mutation được xác nhận.
-- **CAS** bảo vệ ghi tranh chấp trên một document.
-- **Transaction** phối hợp nhiều mutation dưới một ranh giới commit/rollback.
-- **Scan consistency** mô tả mức đồng bộ index khi truy vấn SQL++.
+- **Durability** defines replication/persistence guarantees when a mutation is acknowledged.
+- **CAS** protects concurrent writes to a single document.
+- **Transactions** coordinate multiple mutations under one commit/rollback boundary.
+- **Scan consistency** defines index synchronization when executing SQL++ queries.
 
-Không dùng một trong bốn cơ chế thay cho ba cơ chế kia. Một transaction commit thành công chưa có nghĩa query `NOT_BOUNDED` ngay sau đó chắc chắn nhìn thấy một index được cập nhật hoàn toàn tại thời điểm yêu cầu.
+Never substitute one of these four mechanisms for the other three. A committed transaction does not mean a `NOT_BOUNDED` query immediately afterward is guaranteed to see an up-to-date index at query time.
 
-### 13.4. Bucket/scope/collection là địa chỉ lưu, không phải aggregate boundary
+### 13.4. Bucket/Scope/Collection Are Storage Addresses, Not Aggregate Boundaries
 
-Đưa tất cả aggregate vào cùng bucket không biến chúng thành cùng aggregate. Đưa hai aggregate vào hai collection khác nhau cũng không bắt buộc chúng phải dùng saga: một distributed transaction Couchbase có thể cập nhật cả hai **nếu** nằm trong ranh giới sở hữu/điều phối cho phép và cấu hình server hỗ trợ.
+Putting every aggregate in the same bucket does not turn them into a single aggregate. Placing two aggregates in separate collections does not force you to use a saga either: a Couchbase distributed transaction can update both **if** ownership/coordination boundaries allow it and server configuration supports it.
 
-Quyết định transaction phải dựa trên bất biến và ownership, không dựa duy nhất vào cấu trúc thư mục hay tên collection.
+Transaction decisions must be grounded in invariants and ownership, not simply folder layout or collection names.
 
-## 14. Reactive: transaction boundary theo thời điểm subscribe
+## 14. Reactive: Transaction Boundaries Follow Subscription Timing
 
-Trong ứng dụng Spring WebFlux, không nên trộn một repository blocking vào pipeline reactive rồi bọc kết quả trong `Mono.just(...)`. Với Couchbase SDK 3.x có API transaction reactive; Spring Data cũng có các API transaction reactive/operator theo phiên bản.
+In Spring WebFlux applications, do not mix a blocking repository into a reactive pipeline and wrap results in `Mono.just(...)`. Couchbase SDK 3.x provides a reactive transaction API; Spring Data also provides reactive transaction APIs/operators depending on the version.
 
-Ví dụ định hướng SDK Reactor (phần tử `reactiveInventory` và `reactiveOrders` là collection reactive được tạo từ đúng scope):
+SDK Reactor-oriented example (`reactiveInventory` and `reactiveOrders` are reactive collections obtained from the proper scope):
 
 ```java
 import reactor.core.publisher.Mono;
@@ -951,39 +951,39 @@ Mono<?> reserveReactive(String orderId, String stockId, int qty) {
 }
 ```
 
-Mẫu reactive chỉ diễn đạt **cấu trúc transaction publisher**: một lambda trả về publisher hoàn tất các thao tác. Khi triển khai, bổ sung tenant validation, nội dung Order đầy đủ, idempotency và phân loại lỗi như ví dụ blocking. Có thể dùng kiểu `Mono<TransactionResult>` do SDK trả về nếu phù hợp với dependency đã khóa.
+This reactive pattern illustrates only the **transaction publisher structure**: a lambda returning a publisher that completes all operations. In real implementations, add tenant validation, full Order contents, idempotency, and error classification just as in the blocking example. You can use the `Mono<TransactionResult>` return type from the SDK where appropriate for your pinned dependencies.
 
-Hai điểm cần chú ý:
+Two points to keep in mind:
 
-1. **Không đặt side effect ngoài Couchbase trong hàm `flatMap` có thể được chạy lại bởi transaction retry**, và không chia sẻ `JsonObject` mutable giữa các lần subscribe nếu bản ghi bị sửa trực tiếp.
-2. Với `Mono<Void>` của thao tác như `remove`, dùng `.then(...)` để xâu chuỗi phần việc sau khi hoàn tất; `.flatMap(...)` không được kích hoạt nếu publisher không phát phần tử.
+1. **Never put non-Couchbase side effects inside `flatMap` steps that can re-run during transaction retries**, and do not share mutable `JsonObject` instances across subscriptions if records are modified in place.
+2. With `Mono<Void>` from operations such as `remove`, use `.then(...)` to chain subsequent work upon completion; `.flatMap(...)` never triggers if the publisher emits no items.
 
-Đừng tự gắn `@Transactional` cho một method `Mono` mà không kiểm tra transaction manager/operator reactive tương thích, context propagation và các thao tác thực sự tham gia transaction.
+Do not blindly place `@Transactional` on a `Mono`-returning method without checking compatible reactive transaction managers/operators, context propagation, and which operations actually enlist in the transaction.
 
-## 15. Kiểm thử ranh giới aggregate, CAS và transaction
+## 15. Testing Aggregate Boundaries, CAS, and Transactions
 
-**Test đúng phải chứng minh bất biến khi có lỗi hoặc ghi đồng thời**, không chỉ kiểm tra một đường đi thành công.
+**Good tests prove invariants under failures or concurrent writes**, not just a single happy path.
 
-| Nhóm test | Mô phỏng | Kỳ vọng |
+| Test category | Simulation | Expectation |
 | --- | --- | --- |
-| **Domain unit** | Sửa trạng thái đơn trái quy tắc | Throw, aggregate không đổi |
-| **Domain unit** | Đơn có 3 line items | `total = sum(subtotal)` |
-| **Mapping integration** | Lưu/đọc `OrderDocument` có nested line | Restore đúng value object, CAS `@Version` |
-| **CAS concurrency** | A/B đọc cùng version, cùng ghi | Một thành công, một conflict, không lost update |
-| **Transaction success** | Stock=5, đặt 2 | Stock=3 và Order RESERVED cùng tồn tại |
-| **Transaction business failure** | Stock=1, đặt 2 | Stock=1, không có Order |
-| **Transaction retry** | Tạo xung đột tạm thời | Không phát email/charge hai lần |
-| **Commit ambiguity** | Inject timeout/mạng gián đoạn | Không tạo order ID mới tùy ý; đối soát theo commandId |
-| **Duplicate command** | Gửi lại cùng idempotency key | Cùng kết quả nghiệp vụ, không trừ stock lần hai |
-| **Mismatch payload** | Cùng key nhưng quantity khác | Conflict, không âm thầm chấp nhận |
-| **Cross-tenant access** | Key thuộc tenant B được gửi bởi A | Không đọc/ghi, không lộ trạng thái |
-| **Outbox publish** | Process chết sau commit, trước publish | Event còn trong outbox để retry |
-| **Consumer duplicate** | Cùng event giao 2 lần | Projection/counter chỉ áp dụng một lần |
-| **Out-of-order event** | Rev 8 đến trước Rev 7 | Không áp dụng đảo thứ tự; phát hiện gap |
-| **TTL** | Reservation đến hạn | Release command chạy đúng một lần, không chỉ xóa doc |
-| **SQL++ consistency** | Ghi rồi query status ngay | Đúng theo scan-consistency SLA đã chọn |
+| **Domain unit** | Illegal order state transition | Throws, aggregate unchanged |
+| **Domain unit** | Order with 3 line items | `total = sum(subtotal)` |
+| **Mapping integration** | Save/read `OrderDocument` with nested lines | Restores value objects accurately, `@Version` CAS populated |
+| **CAS concurrency** | A/B read same version, both write | One succeeds, one conflicts, no lost update |
+| **Transaction success** | Stock=5, order 2 | Both Stock=3 and Order RESERVED exist |
+| **Transaction business failure** | Stock=1, order 2 | Stock=1, no Order created |
+| **Transaction retry** | Inject transient conflict | Email/charge never triggered twice |
+| **Commit ambiguity** | Inject timeout/network interruption | Never invents a new order ID; reconciles via commandId |
+| **Duplicate command** | Resend same idempotency key | Same business result, stock not deducted twice |
+| **Mismatch payload** | Same key with different quantity | Conflict, never silently accepted |
+| **Cross-tenant access** | Key owned by tenant B sent by A | No read/write, no state leakage |
+| **Outbox publish** | Process crashes after commit, before publish | Event remains in outbox for retry |
+| **Consumer duplicate** | Same event delivered twice | Projection/counter applied only once |
+| **Out-of-order event** | Rev 8 arrives before Rev 7 | Not applied out of order; gap detected |
+| **TTL** | Reservation reaches deadline | Release command runs exactly once, not just doc deletion |
+| **SQL++ consistency** | Write then immediately query status | Matches chosen scan-consistency SLA |
 
-### 15.1. Unit test bất biến Order
+### 15.1. Unit Testing Order Invariants
 
 ```java
 import static org.assertj.core.api.Assertions.*;
@@ -1007,14 +1007,14 @@ void cannotShipNewOrderAndTotalComesFromLines() {
 }
 ```
 
-Test này chạy thuần Java, **không cần Couchbase**. Nó chứng minh quy tắc nội bộ aggregate; nó không chứng minh CAS hoặc transaction.
+This test runs in pure Java, **with no Couchbase required**. It proves internal aggregate rules; it does not prove CAS or transactions.
 
-### 15.2. Integration test CAS: hai bản sao không thể cùng ghi cũ
+### 15.2. CAS Integration Test: Two Copies Cannot Both Overwrite Stale State
 
-Mẫu hành vi:
+Behavior pattern:
 
 ```java
-// Giả định đã seed document với @Version và tải được OrderRepository.
+// Assumes document with @Version is seeded and OrderRepository is wired.
 OrderDocument first = repo.findById(id).orElseThrow();
 OrderDocument second = repo.findById(id).orElseThrow();
 
@@ -1026,189 +1026,189 @@ assertThatThrownBy(() -> repo.save(second))
         .isInstanceOf(OptimisticLockingFailureException.class);
 ```
 
-Nếu cập nhật qua SDK thay vì Spring Data, đọc CAS từ `collection.get(id)` rồi ghi `collection.replace(id, body, replaceOptions().cas(cas))`; kiểm tra exception CAS mismatch tương ứng. Trường `@Version Long` không được sửa bằng tay trong test để ép kết quả.
+When updating via SDK instead of Spring Data, read CAS from `collection.get(id)` and write with `collection.replace(id, body, replaceOptions().cas(cas))`; assert the corresponding CAS mismatch exception. Never manually edit `@Version Long` in tests to force outcomes.
 
-### 15.3. Transaction integration: kiểm tra rollback thật
+### 15.3. Transaction Integration: Verify True Rollback
 
-Khởi tạo stock với `available=1`; gửi lệnh đặt `quantity=2` và bắt lỗi nghiệp vụ. Sau khi transaction kết thúc, đọc **qua KV** cả stock và order ID để xác nhận:
+Initialize stock with `available=1`; send an order command for `quantity=2` and catch the business error. After the transaction finishes, read **via KV** both stock and order ID to verify:
 
 ```text
 inventory.available == 1
-order::<tenant>::<commandId> không tồn tại
+order::<tenant>::<commandId> does not exist
 ```
 
-Chỉ bắt được exception chưa đủ; nếu code lỡ gọi `collection.replace` **ngoài** transaction trước khi throw, stock có thể đã bị giảm. Tương tự, khi success, kiểm tra cả hai document sau commit.
+Merely catching the exception is insufficient; if code accidentally called `collection.replace` **outside** the transaction before throwing, stock might already be decremented. Similarly, on success, verify both documents after commit.
 
-Để test consistency của SQL++ ngay sau transaction, cần xác định scan consistency và index online; không dùng kết quả rỗng do index lag để kết luận transaction rollback.
+When testing SQL++ consistency right after a transaction, specify scan consistency and ensure indexes are online; never mistake an empty result caused by index lag for a transaction rollback.
 
-### 15.4. Test retry và side effect
+### 15.4. Testing Retries and Side Effects
 
-Dùng fake `PaymentGateway` đếm số lần gọi, tạo xung đột CAS/transaction retry có kiểm soát và xác minh **không có lời gọi payment gateway bên trong transaction callback**. Event worker phải dựa vào outbox và idempotency key. Đừng kiểm tra “chạy chính xác một lần callback”, vì SDK có quyền retry; thay vào đó kiểm tra **tác dụng phụ nghiệp vụ chỉ xảy ra đúng một lần**.
+Use a fake `PaymentGateway` that counts invocations, induce controlled CAS/transaction retries, and verify **zero payment gateway calls happen inside the transaction callback**. Event workers must rely on the outbox and idempotency keys. Do not assert "callback ran exactly once," because the SDK is allowed to retry; assert instead that **the business side effect occurred exactly once**.
 
-Với load test, tạo nhiều client cạnh tranh cùng `InventoryItem` (SKU bán chạy) để đo p95/p99 latency, số retry, transaction timeout, CAS conflict và thông lượng. Nếu tranh chấp quá cao, cân nhắc phân mảnh allocation/quota theo bất biến được phép, không chỉ tăng số thread và timeout.
+For load testing, have multiple clients contend on the same hot `InventoryItem` (best-selling SKU) to measure p95/p99 latency, retry counts, transaction timeouts, CAS conflicts, and throughput. If contention is excessive, consider sharding allocations/quotas where invariants permit rather than merely increasing thread counts and timeouts.
 
-## 16. Anti-pattern và tiêu chí lựa chọn kiến trúc
+## 16. Anti-Patterns and Architectural Selection Criteria
 
-### 16.1. “Chỉ có một collection nên không cần transaction”
+### 16.1. "There Is Only One Collection, So No Transaction Is Needed"
 
-Sai. Collection có thể chứa hàng triệu document. Mutation trên `order::A` và `inventory::SKU-42` vẫn là **hai document**, dù ở cùng collection. Nếu cần all-or-nothing, phải sử dụng transaction nhiều document hoặc đổi mô hình.
+False. A collection can hold millions of documents. Mutations on `order::A` and `inventory::SKU-42` still touch **two documents**, even in the same collection. If all-or-nothing atomicity is required, you need multi-document transactions or a different model.
 
-### 16.2. “Đã có `@Transactional` nên gọi payment được rollback”
+### 16.2. "Because `@Transactional` Is Present, Payment Calls Roll Back"
 
-Sai. Giao dịch Couchbase chỉ điều phối các thao tác Couchbase được hỗ trợ và tham gia transaction. Một API thanh toán, email hay message broker bên ngoài không tự rollback. Đặt tác dụng phụ **sau commit** thông qua outbox/saga và bảo vệ bằng idempotency.
+False. Couchbase transactions only coordinate supported Couchbase operations enlisted in the transaction. External payment APIs, emails, or message brokers never roll back automatically. Place side effects **after commit** via outbox/saga and protect them with idempotency.
 
-### 16.3. “CAS conflict cứ retry là xong”
+### 16.3. "Just Retry on Any CAS Conflict"
 
-Sai. Retry nguyên xi một lệnh `markPaid` sau khi người khác `cancel` có thể phá state machine. Đọc lại aggregate, xác minh actor/tenant/quy tắc hiện hành và quyết định **retry, reject hoặc compensate**. Với lệnh giao hoán như tăng counter, retry có giới hạn có thể phù hợp hơn.
+False. Retrying a `markPaid` command verbatim after someone else called `cancel` can violate the state machine. Re-read the aggregate, verify actor/tenant/current rules, and decide to **retry, reject, or compensate**. For commutative commands like incrementing counters, bounded retries may be appropriate.
 
-### 16.4. “Mỗi microservice cứ cập nhật chung document cho nhanh”
+### 16.4. "Let Every Microservice Update the Shared Document for Speed"
 
-Sai. Khi Order, Inventory, Payment đều ghi trực tiếp `OrderDocument`, quyền sở hữu trạng thái bị phân tán; migration và CAS conflict khó kiểm soát. Thay bằng **command/event contract**: một owner xác nhận transition, service khác phát yêu cầu hoặc sự kiện có định danh ổn định.
+False. When Order, Inventory, and Payment all write directly to `OrderDocument`, state ownership fragments; migrations and CAS conflicts become unmanageable. Use **command/event contracts** instead: one owner confirms transitions while other services emit commands or events with stable identifiers.
 
-### 16.5. “Tách hết dữ liệu thành document riêng là sạch”
+### 16.5. "Splitting Everything into Separate Documents Is Always Cleaner"
 
-Không hẳn. Nếu `OrderLine` nào cũng thuộc đúng một Order và được sửa cùng tổng tiền, tách tất cả line ra document độc lập buộc dùng transaction/compensation cho một invariant đơn giản. Chọn ranh giới theo hành vi thay đổi, không theo số lượng class Java.
+Not necessarily. If every `OrderLine` belongs to one Order and changes alongside the order total, splitting every line into an independent document forces transactions/compensation for a simple invariant. Choose boundaries by change behavior, not Java class count.
 
-### 16.6. “Nhúng tất cả vào một document để khỏi cần transaction”
+### 16.6. "Embed Everything in One Document to Avoid Transactions"
 
-Không hẳn. Nhúng payment attempts, audit events, stock dùng chung và toàn bộ shipment history vào Order có thể gây document lớn, CAS contention và nhiều chủ sở hữu cùng chỉnh một object. Khi data con có vòng đời hoặc write owner riêng, tách aggregate hợp lý hơn.
+Not necessarily. Embedding payment attempts, audit events, shared stock, and full shipment history into Order creates oversized documents, CAS contention, and multiple owners editing one object. When child data has its own lifecycle or write owner, separate aggregates make more sense.
 
-### 16.7. “Chỉ cần TTL cho reservation”
+### 16.7. "TTL Alone Suffices for Reservations"
 
-Sai. TTL xóa document, **không tự chạy lệnh trả hàng về kho**. Cần deadline trong domain, worker/saga xử lý release idempotent, lưu outcome/audit và chỉ dùng TTL để dọn dữ liệu theo chính sách.
+False. TTL deletes a document; it **does not automatically run a stock-return command**. You need domain deadlines, an idempotent release worker/saga, outcome/audit persistence, and TTL only for policy-based cleanup afterward.
 
-### 16.8. “Giao dịch commit xong thì mọi trang tìm kiếm chắc chắn thấy ngay”
+### 16.8. "Once a Transaction Commits, Every Search Page Immediately Sees It"
 
-Không chắc. Secondary index hoặc projection cập nhật bất đồng bộ; khả năng quan sát phụ thuộc Query Service, scan consistency và pipeline event. Xác định SLA hiển thị, dùng KV sau command khi cần xem trạng thái nguồn, hoặc cấu hình query consistency phù hợp.
+Not guaranteed. Secondary indexes and projections update asynchronously; visibility depends on the Query Service, scan consistency, and event pipelines. Define display SLAs, read from KV after commands when source state is needed immediately, or configure appropriate query consistency.
 
-### 16.9. Bảng ra quyết định
+### 16.9. Decision Table
 
-| Câu hỏi | Nếu “Có” | Hướng lựa chọn |
+| Question | If "Yes" | Direction to choose |
 | --- | --- | --- |
-| Các field phải đổi nguyên tử thuộc một entity có cùng owner và vòng đời? | Có | Nhúng trong một aggregate/document, dùng CAS |
-| Một lệnh sửa hai document nhưng không chấp nhận trạng thái nửa hoàn thành? | Có | Đánh giá transaction nhiều document **trong cùng ranh giới quyền ghi** |
-| Một bước gọi hệ thống thanh toán/message broker bên ngoài? | Có | Saga/outbox + idempotency, không trông chờ Couchbase rollback |
-| Các phần dữ liệu được nhiều service ghi độc lập? | Có | Tách owner/aggregate và thiết kế command/event |
-| Dữ liệu con tăng không giới hạn hoặc chỉ đọc độc lập? | Có | Cân nhắc document/collection riêng, projection/index phù hợp |
-| Nhiều yêu cầu cạnh tranh cùng một SKU hot? | Có | Quan sát contention; xem lại reservation, allocation và giới hạn thông lượng |
-| Cần ghi chính xác một lần về mặt nghiệp vụ khi client retry? | Có | Stable commandId + dedupe receipt + tra cứu outcome |
-| Cần phát event sau khi state thay đổi mà không mất event? | Có | Outbox trong cùng mutation/transaction, consumer idempotent |
-| Cần trả trạng thái ngay sau ghi nhưng tìm kiếm có thể chậm cập nhật? | Có | Response từ aggregate nguồn + định nghĩa consistency của read model |
+| Must fields change atomically within one entity sharing an owner and lifecycle? | Yes | Embed in one aggregate/document, use CAS |
+| Does one command edit two documents where half-finished state is unacceptable? | Yes | Evaluate multi-document transactions **within the same write-ownership boundary** |
+| Does a step call an external payment system or message broker? | Yes | Saga/outbox + idempotency; do not expect Couchbase rollback |
+| Are parts of the data written independently by multiple services? | Yes | Separate owners/aggregates and design commands/events |
+| Does child data grow unboundedly or get read independently? | Yes | Consider separate documents/collections and appropriate projections/indexes |
+| Do many requests contend on a single hot SKU? | Yes | Monitor contention; revisit reservations, allocations, and throughput limits |
+| Must writes happen business-wise once despite client retries? | Yes | Stable commandId + dedupe receipt + outcome lookup |
+| Must events be emitted after state changes without loss? | Yes | Outbox in the same mutation/transaction, idempotent consumers |
+| Must status return immediately after write while search updates can lag? | Yes | Respond from source aggregate + define read-model consistency |
 
-**Nguyên tắc thực hành:** chọn cơ chế **nhẹ nhất vẫn bảo vệ được bất biến**. CAS trên một document thường rẻ và dễ quản lý hơn transaction đa document. Nhưng nếu phân tách do quyền sở hữu và vòng đời, đừng cố ép mọi thay đổi vào một aggregate khổng lồ chỉ để giảm số transaction.
+**Practical rule:** choose the **lightest mechanism that still protects the invariant**. CAS on a single document is typically cheaper and simpler to manage than multi-document transactions. Yet when separation is driven by ownership and lifecycle, do not cram everything into one giant aggregate just to reduce transaction count.
 
-## 17. Checklist trước khi triển khai production
+## 17. Pre-Production Checklist
 
-### 17.1. Aggregate design
+### 17.1. Aggregate Design
 
-1. Mỗi aggregate có root, ID, owner và danh sách command hợp lệ?
-2. Bất biến nội bộ có thể được kiểm chứng bằng unit test **không phụ thuộc DB**?
-3. Các dữ liệu nhúng có cùng lifecycle, cùng tần suất ghi, cùng lý do thay đổi?
-4. Có giới hạn tăng trưởng document và chiến lược tách audit/event/line items khi lớn?
-5. Không cho Controller, mapper hay consumer của service khác bypass root bằng generic patch?
+1. Does every aggregate have a root, ID, owner, and list of valid commands?
+2. Can internal invariants be verified by unit tests **with no DB dependency**?
+3. Do embedded items share the same lifecycle, write frequency, and reason to change?
+4. Are there bounds on document growth and a strategy for splitting large audits/events/line items?
+5. Are Controllers, mappers, and external consumers prevented from bypassing the root via generic patches?
 
-### 17.2. Storage và concurrency
+### 17.2. Storage and Concurrency
 
-1. Key có định dạng ổn định, tenant được kiểm tra từ context tin cậy?
-2. Document mapping `@Id`/`@Field`/`@Version` được integration test trên Couchbase thật?
-3. Có phân biệt **insert-only**, replace với CAS và upsert theo hợp đồng nghiệp vụ?
-4. Có handler cho `OptimisticLockingFailureException` hoặc SDK CAS mismatch?
-5. Retry có giới hạn và đọc lại state? Không có vòng retry vô hạn?
-6. Nguồn sự thật, projection và event revision được phân biệt khỏi CAS?
+1. Do keys follow a stable format, with tenants verified from a trusted context?
+2. Is document mapping (`@Id`/`@Field`/`@Version`) integration-tested against real Couchbase?
+3. Are **insert-only**, CAS replace, and upsert distinguished per business contract?
+4. Are there handlers for `OptimisticLockingFailureException` or SDK CAS mismatches?
+5. Are retries bounded and preceded by state re-reads? Are infinite retry loops eliminated?
+6. Are source-of-truth state, projections, and event revisions kept distinct from CAS?
 
-### 17.3. Transaction
+### 17.3. Transactions
 
-1. Chỉ transaction hóa những bước **phải all-or-nothing** trong phạm vi Couchbase?
-2. Phiên bản server/SDK/Spring Data, durability/replica, RBAC và NTP đã xác minh?
-3. `@Transactional` có manager đúng, được gọi qua proxy; các thao tác thực sự tham gia transaction?
-4. Không gọi email, thanh toán, Kafka hoặc network bên ngoài trong callback có thể retry?
-5. ID/command snapshot đã cố định trước attempt?
-6. Có xử lý `TransactionCommitAmbiguousException` bằng reconciliation/idempotency?
-7. Có test failure giữa các bước và kiểm tra **cả hai phía** sau transaction?
+1. Are transactions used only for steps that **must be all-or-nothing** within Couchbase?
+2. Have server/SDK/Spring Data versions, durability/replicas, RBAC, and NTP been verified?
+3. Does `@Transactional` use the right manager, invoke through a proxy, and enlist the intended operations?
+4. Are email, payment, Kafka, and external network calls excluded from retryable callbacks?
+5. Are IDs and command snapshots stabilized before attempts?
+6. Is `TransactionCommitAmbiguousException` handled with reconciliation/idempotency?
+7. Are mid-flow failures tested with **both sides** checked afterward?
 
-### 17.4. Vận hành
+### 17.4. Operations
 
-1. Có metrics cho CAS conflict rate, transaction retries, aborts, ambiguous outcomes, p95/p99 latency?
-2. Có alert cho outbox backlog, event gap, reservation quá hạn và lỗi release stock?
-3. Query/index `EXPLAIN` đúng schema và tenant? Không tạo secondary index chỉ vì có transaction?
-4. TTL của document và deadline nghiệp vụ được quản lý riêng?
-5. Có tracing theo `commandId`/`eventId` nhưng không log credential hoặc PII nhạy cảm?
-6. Đã thử khởi động lại service, timeout mạng, duplicate request, duplicate event và version conflict?
+1. Are metrics collected for CAS conflict rate, transaction retries, aborts, ambiguous outcomes, and p95/p99 latency?
+2. Are alerts configured for outbox backlog, event gaps, overdue reservations, and stock-release failures?
+3. Are query/index `EXPLAIN` plans aligned with schemas and tenants? Are secondary indexes avoided where unneeded for transactions?
+4. Are document TTLs and business deadlines managed separately?
+5. Is tracing correlated by `commandId`/`eventId` without logging credentials or sensitive PII?
+6. Have service restarts, network timeouts, duplicate requests, duplicate events, and version conflicts been tested?
 
-## 18. Bài tập tự luyện
+## 18. Practice Exercises
 
-### Bài 1 — Chọn aggregate boundary
+### Exercise 1 — Choosing Aggregate Boundaries
 
-Một hệ thống có `Order`, `OrderLine`, `ProductCatalog`, `Inventory` và `PaymentAttempt`. Hãy phân loại đâu là aggregate root, đâu là value object/child entity và đâu nên được tham chiếu bằng ID. Nêu ít nhất ba bất biến để bảo vệ quyết định.
+A system has `Order`, `OrderLine`, `ProductCatalog`, `Inventory`, and `PaymentAttempt`. Classify which are aggregate roots, which are value objects/child entities, and which should be referenced by ID. State at least three invariants supporting your decision.
 
-**Đáp án gợi ý:** `Order` root chứa `OrderLine` vì tính tổng và chuyển trạng thái đơn cần nhất quán; `InventoryItem` root riêng vì stock cho nhiều đơn; `Payment` root riêng vì callback và vòng đời thanh toán khác. Catalog price được **snapshot vào line item** tại thời điểm chốt đơn, không đặt giá mutable của catalog làm một field được cập nhật trong mọi Order.
+**Suggested answer:** `Order` root contains `OrderLine` because total calculation and order state transitions must stay consistent; `InventoryItem` is a separate root because stock serves many orders; `Payment` is a separate root due to distinct callbacks and payment lifecycle. Catalog prices are **snapshotted into line items** at order confirmation rather than linking mutable catalog prices inside every Order.
 
-### Bài 2 — Phân tích lost update
+### Exercise 2 — Analyzing Lost Updates
 
-Hai request A/B cùng đọc Order phiên bản CAS X. A đổi trạng thái, ghi CAS X thành công. B sau đó ghi bằng CAS X. Dự đoán kết quả nếu:
+Two requests A and B both read an Order at CAS version X. A updates the status and writes with CAS X successfully. B then writes using CAS X. Predict the outcome if:
 
-1. B dùng `collection.replace(id, body)` không CAS.
-2. B dùng `replaceOptions().cas(X)`.
-3. B dùng repository Spring Data với `@Version` nhưng code tự ghi đè version từ request.
+1. B calls `collection.replace(id, body)` without CAS.
+2. B uses `replaceOptions().cas(X)`.
+3. B uses a Spring Data repository with `@Version`, but application code overwrites `@Version` from the request.
 
-**Đáp án gợi ý:** (1) có nguy cơ ghi đè A; (2) bị từ chối vì CAS cũ; (3) phá cơ chế tự quản lý CAS hoặc gây lỗi, không bao giờ cho mapper tùy ý đặt version. Sau conflict cần đọc lại và xét state machine.
+**Suggested answer:** (1) risks overwriting A's change; (2) rejected due to stale CAS; (3) breaks automatic CAS management or fails—never let mappers arbitrarily set version. After a conflict, re-read and evaluate the state machine.
 
-### Bài 3 — Transaction hay saga?
+### Exercise 3 — Transaction or Saga?
 
-Đánh giá các use case:
+Evaluate these use cases:
 
-- Giảm `inventory::SKU-A` và tăng `inventory::SKU-B` trong cùng cluster, hai key luôn phải bảo toàn tổng.
-- Ghi Order và gửi yêu cầu charge tới ngân hàng.
-- Tạo Order và Reservation trong cùng bounded context Couchbase, yêu cầu không có order không được reserve.
-- Đồng bộ Order sang Elasticsearch/search index sau commit.
+- Decrement `inventory::SKU-A` and increment `inventory::SKU-B` in the same cluster where both keys must preserve total count.
+- Save an Order and send a charge request to a bank.
+- Create an Order and Reservation in the same Couchbase bounded context, requiring no reservation without an order.
+- Sync an Order to Elasticsearch/search index after commit.
 
-**Đáp án gợi ý:** Trường hợp 1 và 3 có thể phù hợp transaction Couchbase nếu quyền sở hữu/độ trễ cho phép; trường hợp 2 cần saga/idempotency, trường hợp 4 dùng event/projection hội tụ (và đối soát), không giữ transaction mở chờ external index.
+**Suggested answer:** Cases 1 and 3 may fit Couchbase transactions if ownership and latency allow; case 2 requires a saga/idempotency; case 4 uses eventually consistent events/projections (plus reconciliation) rather than holding a transaction open for an external index.
 
-### Bài 4 — Thiết kế idempotency
+### Exercise 4 — Designing Idempotency
 
-Client gửi `PlaceOrder(commandId=K)` và timeout, sau đó retry ba lần. Hãy thiết kế key và state của command receipt; mô tả cách xử lý khi cùng key nhưng quantity khác, và khi commit outcome ở trạng thái unknown.
+A client sends `PlaceOrder(commandId=K)` and times out, then retries three times. Design the key and state of the command receipt; describe how to handle the same key with a different quantity, and what to do when the commit outcome is unknown.
 
-**Gợi ý:** Dùng `trustedTenantId + commandId`, lưu payload fingerprint, trạng thái `PENDING/SUCCEEDED/FAILED/UNKNOWN` với quy trình reconciliation; không tạo orderId mới và không tự trừ kho lần hai nếu chưa biết kết quả trước.
+**Hint:** Use `trustedTenantId + commandId`, store a payload fingerprint, and track `PENDING/SUCCEEDED/FAILED/UNKNOWN` states with reconciliation; never generate a new `orderId` or deduct stock a second time before knowing the prior outcome.
 
-### Bài 5 — Outbox và event đến sai thứ tự
+### Exercise 5 — Outbox and Out-of-Order Events
 
-Order owner phát `OrderPaid(revision=8)` trước khi worker khác nhận `OrderReserved(revision=7)`. Làm thế nào để search projection không quay từ `PAID` về `RESERVED`? Nếu mất event revision 7 thì xử lý ra sao?
+The Order owner emits `OrderPaid(revision=8)` before another worker receives `OrderReserved(revision=7)`. How do you prevent the search projection from regressing from `PAID` back to `RESERVED`? What if event revision 7 is lost?
 
-**Gợi ý:** Mỗi event có `aggregateId`, `eventId`, `revision`. Bỏ event đã áp dụng/cũ; phát hiện gap và rebuild/replay từ source; ghi inbox/projection nhất quán theo mức đảm bảo cần thiết.
+**Hint:** Every event carries `aggregateId`, `eventId`, and `revision`. Discard stale/already-applied events; detect gaps and rebuild/replay from source; update inbox/projection consistently at the required guarantee level.
 
-### Bài 6 — TTL không giải phóng stock
+### Exercise 6 — TTL Does Not Release Stock
 
-Một reservation `quantity=2` hết hạn và Couchbase tự xóa document. Vì sao stock có thể bị giữ vĩnh viễn? Hãy thiết kế một worker xử lý `expiresAt`, chuyển reservation sang `RELEASED` bằng CAS, gửi `ReleaseStock` idempotent và dọn dữ liệu sau khi hoàn tất.
+A reservation with `quantity=2` expires and Couchbase automatically deletes the document. Why could stock stay locked forever? Design a worker that evaluates `expiresAt`, transitions the reservation to `RELEASED` using CAS, sends an idempotent `ReleaseStock` command, and cleans up data afterward.
 
-### Bài 7 — Kiểm thử transaction callback retry
+### Exercise 7 — Testing Transaction Callback Retries
 
-Cho một callback transaction vừa giảm stock vừa gọi `sendEmail()`. Hãy nêu lỗi khi callback chạy lại. Viết sơ đồ bước sửa sao cho email được gửi từ outbox worker sau commit, và có `eventId` dùng để dedupe.
+Given a transaction callback that both deducts stock and calls `sendEmail()`, explain the bug when the callback retries. Sketch the fixed flow where email is dispatched by an outbox worker after commit using an `eventId` for deduplication.
 
-### Bài 8 — So sánh chi phí vận hành
+### Exercise 8 — Comparing Operational Costs
 
-Với một SKU bán rất chạy (mỗi giây có nhiều đơn), hãy so sánh:
+For a very hot SKU (many orders per second), compare:
 
-1. Mỗi đơn dùng transaction để sửa chung một `inventory::SKU`.
-2. Chia stock thành một số quota/shards theo cửa hàng hoặc vùng.
-3. Ghi reservation command vào hàng đợi và xử lý theo owner với thứ tự có kiểm soát.
+1. Every order uses a transaction to modify a single shared `inventory::SKU`.
+2. Splitting stock into quotas/shards by store or region.
+3. Appending reservation commands to a queue processed serially by the owner.
 
-Phương án nào bảo vệ invariant stock không âm? Đánh đổi của mỗi phương án về contention, độ trễ, complexity, capacity planning và khả năng khôi phục là gì?
+Which options preserve the non-negative stock invariant? What are the trade-offs of each option in contention, latency, complexity, capacity planning, and recovery?
 
-## 19. Kết luận
+## 19. Conclusion
 
-Trong Spring Data Couchbase, **aggregate boundary là ranh giới của bất biến nghiệp vụ**, **transaction boundary là ranh giới nguyên tử của thao tác lưu trữ**, còn **write ownership là quyền quyết định cập nhật trạng thái nguồn sự thật**. Ba ranh giới có liên hệ nhưng không trùng nhau một cách máy móc.
+In Spring Data Couchbase, **the aggregate boundary is the boundary of business invariants**, **the transaction boundary is the atomicity boundary of storage operations**, and **write ownership is the authority to update source-of-truth state**. These three boundaries relate closely, yet do not mechanically coincide.
 
-Ưu tiên đặt dữ liệu cần đổi nguyên tử cùng nhau trong một aggregate/document; dùng `@Version`/CAS để chống lost update. Khi thật sự phải thay đổi nhiều document trong cùng quyền sở hữu và yêu cầu all-or-nothing, dùng Couchbase transaction với callback idempotent, kiểm soát retry và xử lý commit ambiguity. Khi đi qua nhiều service hoặc hệ thống bên ngoài, dùng command/event, saga/outbox và idempotency thay vì giả vờ có một giao dịch phân tán toàn hệ thống. Các read projection, secondary index và TTL có hợp đồng nhất quán/vòng đời riêng, không được dùng để thay thế business invariant.
+Prefer placing data that must change atomically together inside one aggregate/document, using `@Version`/CAS to prevent lost updates. When multiple documents within the same ownership boundary truly require all-or-nothing semantics, use Couchbase transactions with idempotent callbacks, controlled retries, and commit-ambiguity handling. When spanning services or external systems, use commands/events, sagas/outbox, and idempotency rather than pretending a global distributed transaction exists. Read projections, secondary indexes, and TTL carry their own consistency and lifecycle contracts and must never replace business invariants.
 
-## 20. Tài liệu tham khảo
+## 20. References
 
-- [Spring Data Couchbase — Modeling Entities, Optimistic Locking](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): `@Document`, `@Version` và CAS.
-- [Spring Data Couchbase — Transactions](https://docs.spring.io/spring-data/couchbase/reference/couchbase/transactions.html): `@Transactional`, `CouchbaseTransactionManager`, operator và transaction callback.
-- [Couchbase Server — Transactions Overview](https://docs.couchbase.com/server/current/learn/data/transactions.html): ACID, cách đọc dữ liệu, cross-document transaction, durability và triển khai.
-- [Couchbase Java SDK — Using Distributed ACID Transactions](https://docs.couchbase.com/java-sdk/current/howtos/distributed-acid-transactions-from-the-sdk.html): `cluster.transactions().run`, `ctx.get/insert/replace/remove`, retry.
-- [Couchbase Java SDK — Transaction Concepts](https://docs.couchbase.com/java-sdk/current/concept-docs/transactions.html): staged mutations, commit/cleanup và isolation.
+- [Spring Data Couchbase — Modeling Entities, Optimistic Locking](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): `@Document`, `@Version`, and CAS.
+- [Spring Data Couchbase — Transactions](https://docs.spring.io/spring-data/couchbase/reference/couchbase/transactions.html): `@Transactional`, `CouchbaseTransactionManager`, operators, and transaction callbacks.
+- [Couchbase Server — Transactions Overview](https://docs.couchbase.com/server/current/learn/data/transactions.html): ACID, data reads, cross-document transactions, durability, and deployment.
+- [Couchbase Java SDK — Using Distributed ACID Transactions](https://docs.couchbase.com/java-sdk/current/howtos/distributed-acid-transactions-from-the-sdk.html): `cluster.transactions().run`, `ctx.get/insert/replace/remove`, retries.
+- [Couchbase Java SDK — Transaction Concepts](https://docs.couchbase.com/java-sdk/current/concept-docs/transactions.html): staged mutations, commit/cleanup, and isolation.
 - [Couchbase Java SDK — KV Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): `get`, `replace`, CAS, expiry.
-- [Couchbase Java SDK — Sub-document Operations](https://docs.couchbase.com/java-sdk/current/howtos/subdocument-operations.html): `mutateIn`, atomicity trong một document.
-- [Spring Data Couchbase — Repository Operations](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): repository và query theo document/criteria.
-- [Spring Data Couchbase — Template Operations](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html): lựa chọn Fluent API.
-- [Couchbase Server — Indexing Overview](https://docs.couchbase.com/server/current/indexes/indexing-overview.html): secondary indexes và `EXPLAIN`.
+- [Couchbase Java SDK — Sub-document Operations](https://docs.couchbase.com/java-sdk/current/howtos/subdocument-operations.html): `mutateIn`, single-document atomicity.
+- [Spring Data Couchbase — Repository Operations](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): repositories and document/criteria queries.
+- [Spring Data Couchbase — Template Operations](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html): Fluent API choices.
+- [Couchbase Server — Indexing Overview](https://docs.couchbase.com/server/current/indexes/indexing-overview.html): secondary indexes and `EXPLAIN`.

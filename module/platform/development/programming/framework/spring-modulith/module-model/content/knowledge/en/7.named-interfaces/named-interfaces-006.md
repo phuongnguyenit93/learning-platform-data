@@ -1,12 +1,12 @@
-# Module root package và named interface khác nhau thế nào?
+# How Do Module Root Packages and Named Interfaces Differ?
 
-Trong Spring Modulith, module root package (còn gọi là module base package) xác định package gốc của một application module và cung cấp API công khai mặc định. Named interface là một package con được công bố rõ ràng như một nhóm API có tên. Cả hai đều có thể chứa hợp đồng mà module khác sử dụng, nhưng chúng có vai trò khác nhau trong mô hình module.
+In Spring Modulith, a module root package (also called a module base package) defines the root package of an application module and provides its default public API. A named interface is a sub-package explicitly exposed as a named API group. Both can contain contracts that other modules use, but they play different roles in the module model.
 
-Module root package xác định module và là điểm đặt API mặc định. Named interface mở rộng bề mặt API bằng cách công bố có chủ đích một package con, thường để chia hợp đồng thành các nhóm như `spi`, `events` hoặc `reporting`. Named interface vẫn thuộc module gốc, không tạo thành application module mới.
+The module root package identifies the module and serves as the home for its default API. A named interface expands the API surface by intentionally exposing a sub-package, typically to split contracts into groups such as `spi`, `events`, or `reporting`. A named interface still belongs to the root module; it does not create a new application module.
 
-## 1. Module root package là gì?
+## 1. What is a module root package?
 
-Spring Modulith nhận diện application module theo cấu trúc package. Giả sử lớp Spring Boot chính nằm trong `com.acme.shop`. Các package con trực tiếp như `order` và `inventory` được nhận diện là module mặc định:
+Spring Modulith discovers application modules from the package structure. Suppose the main Spring Boot class resides in `com.acme.shop`. Direct sub-packages such as `order` and `inventory` are recognized as default modules:
 
 ```text
 com.acme.shop                         # application base package
@@ -15,9 +15,9 @@ com.acme.shop                         # application base package
 └── inventory                         # module root package: inventory
 ```
 
-Với module `inventory`, package `com.acme.shop.inventory` là module root package. Nó xác định ranh giới module, tên module mặc định và là nơi đặt API công khai mặc định.
+For the `inventory` module, the `com.acme.shop.inventory` package is the module root package. It defines the module boundary, the default module name, and the location for the default public API.
 
-Bạn có thể đặt các type API ngay trong root package:
+You can place API types directly in the root package:
 
 ```java
 package com.acme.shop.inventory;
@@ -28,43 +28,43 @@ public interface StockAvailability {
 }
 ```
 
-Module khác có thể phụ thuộc vào `StockAvailability` qua API mặc định của `inventory`. Những implementation, repository và helper chỉ phục vụ nội bộ nên được đặt trong package con như `inventory.internal`.
+Other modules can depend on `StockAvailability` through `inventory`'s default API. Implementations, repositories, and helpers that only serve internal needs should be placed in a sub-package such as `inventory.internal`.
 
-Metadata của module có thể được khai báo trong `package-info.java` của root package:
+Module metadata can be declared in the root package's `package-info.java`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
-        displayName = "Quản lý kho"
+        displayName = "Inventory Management"
 )
 package com.acme.shop.inventory;
 ```
 
-`@ApplicationModule` mô tả module đã được nhận diện ở package này, chẳng hạn tên hiển thị và các quy tắc phụ thuộc. Annotation không phải điều kiện duy nhất để package trở thành module theo quy ước mặc định.
+`@ApplicationModule` describes the module discovered at this package, such as its display name and dependency rules. The annotation is not the sole requirement for a package to become a module under default conventions.
 
-## 2. Named interface là gì?
+## 2. What is a named interface?
 
-Một module có thể cần công bố nhiều nhóm hợp đồng khác nhau. Thay vì đặt tất cả type trong root package, bạn có thể tạo các package con và đánh dấu từng package bằng `@NamedInterface`.
+A module may need to expose several different groups of contracts. Instead of putting every type into the root package, you can create sub-packages and mark each one with `@NamedInterface`.
 
-Ví dụ, module `inventory` công bố thêm nhóm SPI:
+For example, the `inventory` module exposes an additional SPI group:
 
 ```text
 com.acme.shop.inventory                 # module root package
-├── StockAvailability.java              # API mặc định
+├── StockAvailability.java              # default API
 ├── spi                                 # named interface: spi
 │   ├── package-info.java
 │   └── StockReservation.java
-└── internal                            # implementation nội bộ
+└── internal                            # internal implementation
     └── StockReservationService.java
 ```
 
-Đánh dấu package `spi` trong file `package-info.java`:
+Mark the `spi` package in `package-info.java`:
 
 ```java
 @org.springframework.modulith.NamedInterface("spi")
 package com.acme.shop.inventory.spi;
 ```
 
-Đặt hợp đồng được công bố trong package đó:
+Place the exposed contract in that package:
 
 ```java
 package com.acme.shop.inventory.spi;
@@ -75,24 +75,24 @@ public interface StockReservation {
 }
 ```
 
-Package `com.acme.shop.inventory.spi` vẫn nằm bên trong module `inventory`. `@NamedInterface("spi")` cho Spring Modulith biết đây là một phần API có tên để module khác tham chiếu.
+The `com.acme.shop.inventory.spi` package still resides inside the `inventory` module. `@NamedInterface("spi")` tells Spring Modulith that this is a named API slice for other modules to reference.
 
-## 3. So sánh trực tiếp
+## 3. Direct comparison
 
-| Tiêu chí | Module root package | Named interface |
+| Criterion | Module root package | Named interface |
 |---|---|---|
-| Vị trí | Package gốc của module, ví dụ `inventory` | Package con, ví dụ `inventory.spi` |
-| Vai trò | Xác định module và cung cấp API mặc định | Công bố thêm một nhóm API có tên |
-| Khai báo | Được nhận diện theo quy ước package; có thể mô tả bằng `@ApplicationModule` | Đánh dấu rõ bằng `@NamedInterface` trong `package-info.java` |
-| Tên | Tên module thường được suy ra từ package root | Tên giao diện do annotation cung cấp, ví dụ `spi` |
-| Phạm vi sở hữu | Là gốc của module | Vẫn thuộc module sở hữu package cha |
-| Phụ thuộc từ module khác | Tham chiếu module, ví dụ `inventory` | Có thể tham chiếu cụ thể `inventory :: spi` |
+| Location | Root package of the module, e.g., `inventory` | Sub-package, e.g., `inventory.spi` |
+| Role | Defines the module and provides the default API | Exposes an additional named API group |
+| Declaration | Discovered by package convention; can be described with `@ApplicationModule` | Explicitly marked with `@NamedInterface` in `package-info.java` |
+| Name | Module name is usually inferred from the root package | Interface name supplied by the annotation, e.g., `spi` |
+| Ownership scope | Serves as the root of the module | Still belongs to the module owning the parent package |
+| Dependency from other modules | References the module, e.g., `inventory` | Can reference specifically `inventory :: spi` |
 
-Điểm cốt lõi: root package là ranh giới module và API mặc định; named interface là một phần API bổ sung được công bố có tên bên trong ranh giới đó.
+Key takeaway: the root package is the module boundary and default API; a named interface is an additional named API slice exposed within that boundary.
 
-## 4. Ví dụ module cung cấp API mặc định và named interface
+## 4. Example: a module providing both a default API and a named interface
 
-Module `inventory` cung cấp khả năng kiểm tra hàng tồn trong root package:
+The `inventory` module provides stock checking in its root package:
 
 ```java
 package com.acme.shop.inventory;
@@ -103,7 +103,7 @@ public interface StockAvailability {
 }
 ```
 
-Đồng thời module cung cấp hợp đồng đặt chỗ hàng cho các module tích hợp qua SPI:
+At the same time, the module provides a stock reservation contract for integrating modules via an SPI:
 
 ```java
 package com.acme.shop.inventory.spi;
@@ -114,7 +114,7 @@ public interface StockReservation {
 }
 ```
 
-Package `inventory.spi` được công bố bằng `@NamedInterface("spi")`. Implementation của hai hợp đồng có thể nằm trong `inventory.internal`:
+The `inventory.spi` package is exposed using `@NamedInterface("spi")`. Implementations of both contracts can live in `inventory.internal`:
 
 ```java
 package com.acme.shop.inventory.internal;
@@ -128,88 +128,88 @@ public class InventoryService implements StockAvailability, StockReservation {
 
     @Override
     public boolean isAvailable(String sku, int quantity) {
-        // Kiểm tra tồn kho.
+        // Check stock.
         return true;
     }
 
     @Override
     public void reserve(String sku, int quantity) {
-        // Giữ số lượng hàng.
+        // Reserve stock quantity.
     }
 }
 ```
 
-Module tiêu thụ chỉ tham chiếu interface cần dùng. Ví dụ, `order` có thể sử dụng `StockAvailability` để kiểm tra hàng và `StockReservation` để yêu cầu giữ hàng. Nó không cần tham chiếu trực tiếp `InventoryService`.
+Consuming modules only reference the interface they need. For instance, `order` can use `StockAvailability` to check stock and `StockReservation` to request a reservation. It does not need to reference `InventoryService` directly.
 
-## 5. Khai báo phụ thuộc vào root package hoặc named interface
+## 5. Declaring dependencies on the root package or a named interface
 
-Nếu module `order` sử dụng API mặc định của `inventory`, có thể khai báo trong `package-info.java` của `order`:
+If the `order` module uses the default API of `inventory`, you can declare it in `order`'s `package-info.java`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
-        displayName = "Quản lý đơn hàng",
+        displayName = "Order Management",
         allowedDependencies = "inventory"
 )
 package com.acme.shop.order;
 ```
 
-Nếu module `order` cần phụ thuộc vào named interface `spi`, hãy khai báo cụ thể:
+If the `order` module needs to depend on the `spi` named interface, declare it specifically:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
-        displayName = "Quản lý đơn hàng",
+        displayName = "Order Management",
         allowedDependencies = "inventory :: spi"
 )
 package com.acme.shop.order;
 ```
 
-Hai khai báo biểu đạt mức độ cụ thể khác nhau:
+The two declarations express different levels of specificity:
 
-- `inventory` cho phép phụ thuộc vào API mặc định của module `inventory`.
-- `inventory :: spi` xác định named interface `spi` của module `inventory` là hợp đồng mà module tiêu thụ cần dùng.
+- `inventory` permits depending on the default API of the `inventory` module.
+- `inventory :: spi` identifies the `spi` named interface of the `inventory` module as the contract the consuming module needs to use.
 
-`allowedDependencies` thể hiện chính sách phụ thuộc giữa các module. Nó không biến package nội bộ thành API công khai và cũng không thay thế việc tham chiếu đúng type được công bố.
+`allowedDependencies` expresses the dependency policy between modules. It does not turn an internal package into a public API, nor does it replace referencing the proper exposed types.
 
-## 6. Named interface không phải module con
+## 6. A named interface is not a submodule
 
-Đừng nhầm package con được công bố với một module lồng bên trong. Xét cấu trúc:
+Do not confuse an exposed sub-package with a nested module. Consider this structure:
 
 ```text
 com.acme.shop
-└── inventory                         # module inventory
+└── inventory                         # inventory module
     ├── StockAvailability.java
-    ├── spi                            # named interface spi
+    ├── spi                            # spi named interface
     │   ├── package-info.java
     │   └── StockReservation.java
-    └── internal                       # package nội bộ
+    └── internal                       # internal package
         └── InventoryService.java
 ```
 
-Trong mô hình mặc định:
+In the default model:
 
-- `com.acme.shop.inventory` là module root package và xác định module `inventory`.
-- `com.acme.shop.inventory.spi` là package con được công bố như named interface `spi`.
-- `com.acme.shop.inventory.internal` là package con triển khai nội bộ.
+- `com.acme.shop.inventory` is the module root package and defines the `inventory` module.
+- `com.acme.shop.inventory.spi` is a sub-package exposed as the `spi` named interface.
+- `com.acme.shop.inventory.internal` is an internal implementation sub-package.
 
-Hai package `spi` và `internal` đều thuộc module `inventory`. Việc đánh dấu `spi` bằng `@NamedInterface` thay đổi khả năng được module khác sử dụng theo mô hình kiến trúc, không thay đổi module sở hữu package.
+Both `spi` and `internal` belong to the `inventory` module. Marking `spi` with `@NamedInterface` changes whether other modules may use it under the architectural model; it does not change which module owns the package.
 
-Java vẫn xem root package và package con là các package riêng. Quyền truy cập package-private của Java không tự mở rộng từ package cha sang package con. Spring Modulith bổ sung quy tắc kiến trúc ở cấp module; quy tắc này độc lập với access modifier của Java.
+Java still treats the root package and sub-packages as separate packages. Java's package-private visibility does not automatically extend from a parent package to a sub-package. Spring Modulith adds architectural rules at the module level; those rules operate independently of Java's access modifiers.
 
-## 7. Khi nào nên dùng từng cách?
+## 7. When should you use each?
 
-Dùng API ở module root package khi module có một nhóm hợp đồng chính, tương đối nhỏ và phù hợp cho các module tiêu thụ. Ví dụ, `StockAvailability` là khả năng cốt lõi mà các module khác cần dùng.
+Use the API in the module root package when a module has a primary, relatively small set of contracts suitable for consuming modules. For example, `StockAvailability` is a core capability that other modules need to use.
 
-Dùng named interface khi module có các nhóm API với mục đích khác nhau hoặc các nhóm người tiêu thụ khác nhau. Ví dụ:
+Use named interfaces when a module has API groups with different purposes or different consumer groups. For example:
 
-- `inventory.spi`: hợp đồng mở rộng hoặc điểm tích hợp cho module khác.
-- `inventory.events`: các kiểu sự kiện nghiệp vụ được công bố.
-- `inventory.reporting`: hợp đồng truy vấn phục vụ báo cáo.
+- `inventory.spi`: extension contracts or integration points for other modules.
+- `inventory.events`: published domain event types.
+- `inventory.reporting`: query contracts for reporting.
 
-Không cần tạo named interface chỉ để chia thư mục cho gọn. Một package con chỉ trở thành named interface khi được công bố rõ bằng annotation. Các package `internal`, `persistence` hoặc `web` vẫn nên là phần triển khai nội bộ nếu module không có chủ đích cung cấp chúng làm API.
+There is no need to create a named interface just to tidy up folders. A sub-package only becomes a named interface when explicitly exposed with an annotation. Packages like `internal`, `persistence`, or `web` should remain internal implementation details if the module does not intend to provide them as an API.
 
-## 8. Kiểm chứng ranh giới bằng ApplicationModules
+## 8. Verifying boundaries with ApplicationModules
 
-Bạn có thể xác minh mô hình module và phụ thuộc bằng `ApplicationModules.verify()`:
+You can verify the module model and dependencies using `ApplicationModules.verify()`:
 
 ```java
 package com.acme.shop;
@@ -226,39 +226,39 @@ class ModularityTests {
 }
 ```
 
-Hãy thử các trường hợp sau:
+Try the following scenarios:
 
-1. Module `order` import `StockAvailability` từ module root package `inventory`.
-2. Module `order` import `StockReservation` từ named interface `inventory.spi` và khai báo `allowedDependencies = "inventory :: spi"`.
-3. Module `order` import trực tiếp một service trong `inventory.internal`.
+1. The `order` module imports `StockAvailability` from the `inventory` module root package.
+2. The `order` module imports `StockReservation` from the `inventory.spi` named interface and declares `allowedDependencies = "inventory :: spi"`.
+3. The `order` module directly imports a service from `inventory.internal`.
 
-`verify()` có thể phát hiện việc truy cập package nội bộ hoặc phụ thuộc không phù hợp với metadata đã khai báo. Nếu kiểm thử thất bại, hãy xác định module nguồn, module đích và type/package bị tham chiếu, rồi điều chỉnh hợp đồng hoặc quy tắc phụ thuộc.
+`verify()` can detect access to internal packages or dependencies that do not match declared metadata. If the test fails, identify the source module, target module, and referenced type/package, then adjust the contract or dependency rule.
 
-Kiểm thử kiến trúc xác nhận cấu trúc code tuân theo ranh giới đã khai báo. Nó không thay thế kiểm thử Spring để xác nhận bean được tạo và inject đúng, cũng không tự quyết định một hợp đồng có hợp lý về mặt nghiệp vụ hay không.
+Architecture tests confirm that code structure adheres to declared boundaries. They do not replace Spring tests for verifying bean creation and injection, nor do they judge on their own whether a contract makes sense from a business perspective.
 
-## 9. Bài tập thực hành
+## 9. Hands-on exercise
 
-Với ứng dụng `com.acme.shop`, hãy xây dựng module `inventory` có API mặc định và một named interface:
+With the `com.acme.shop` application, build an `inventory` module that has a default API and a named interface:
 
-1. Đặt `StockAvailability` trong `com.acme.shop.inventory`.
-2. Tạo package `com.acme.shop.inventory.spi` và khai báo `@NamedInterface("spi")` trong `package-info.java`.
-3. Đặt interface `StockReservation` trong package `spi`.
-4. Đặt implementation của hai interface trong `com.acme.shop.inventory.internal`.
-5. Khai báo module `order` chỉ phụ thuộc `inventory` và inject `StockAvailability`.
-6. Chuyển một use case sang `StockReservation` và khai báo `allowedDependencies = "inventory :: spi"`.
-7. Thử import một implementation từ `inventory.internal`, rồi chạy `ApplicationModules.verify()` để quan sát vi phạm.
-8. Viết báo cáo ngắn giải thích package nào xác định module, package nào là API mặc định và package nào là named interface.
+1. Place `StockAvailability` in `com.acme.shop.inventory`.
+2. Create the `com.acme.shop.inventory.spi` package and declare `@NamedInterface("spi")` in `package-info.java`.
+3. Place the `StockReservation` interface in the `spi` package.
+4. Place the implementations of both interfaces in `com.acme.shop.inventory.internal`.
+5. Declare that the `order` module depends only on `inventory` and inject `StockAvailability`.
+6. Switch one use case to `StockReservation` and declare `allowedDependencies = "inventory :: spi"`.
+7. Try importing an implementation from `inventory.internal`, then run `ApplicationModules.verify()` to observe the violation.
+8. Write a short report explaining which package defines the module, which package is the default API, and which package is the named interface.
 
-Sau bài tập, hãy tự trả lời: nếu xóa annotation `@NamedInterface("spi")`, điều gì thay đổi trong mô hình công khai? Package `spi` có trở thành module mới không? Vì sao module root package vẫn quan trọng ngay cả khi module đã có nhiều named interface?
+After the exercise, ask yourself: if you remove the `@NamedInterface("spi")` annotation, what changes in the exposed model? Does the `spi` package become a new module? Why does the module root package remain important even when a module already has multiple named interfaces?
 
-## 10. Ghi nhớ
+## 10. Key takeaways
 
-- Module root package (module base package) xác định application module và cung cấp API công khai mặc định.
-- `@NamedInterface` công bố một package con thành nhóm API có tên.
-- Named interface vẫn thuộc module root package sở hữu nó; nó không tạo application module mới.
-- `allowedDependencies = "inventory"` tham chiếu API mặc định của module `inventory`.
-- `allowedDependencies = "inventory :: spi"` tham chiếu named interface `spi` của module `inventory`.
-- Package nội bộ không trở thành API chỉ vì type Java là `public` hoặc được Spring quản lý như bean.
-- Dùng `ApplicationModules.verify()` để kiểm tra việc sử dụng API và quy tắc phụ thuộc giữa các module.
+- A module root package (module base package) defines the application module and provides the default public API.
+- `@NamedInterface` exposes a sub-package as a named API group.
+- A named interface still belongs to the module root package that owns it; it does not create a new application module.
+- `allowedDependencies = "inventory"` references the default API of the `inventory` module.
+- `allowedDependencies = "inventory :: spi"` references the `spi` named interface of the `inventory` module.
+- An internal package does not become an API just because its Java types are `public` or managed by Spring as beans.
+- Use `ApplicationModules.verify()` to verify API usage and dependency rules between modules.
 
-Hiểu rõ sự khác nhau giữa module root package và named interface giúp bạn xác định đúng ranh giới sở hữu, công bố các nhóm hợp đồng có chủ đích và duy trì phụ thuộc rõ ràng trong modular monolith.
+Understanding the difference between a module root package and a named interface helps you establish clear ownership boundaries, publish intentional contract groups, and maintain clean dependencies in a modular monolith.

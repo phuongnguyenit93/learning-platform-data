@@ -1,23 +1,23 @@
-# Chế độ cấu hình repository nghiêm ngặt khi có nhiều mô-đun Spring Data
+# Strict Repository Configuration Mode with Multiple Spring Data Modules
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Một ứng dụng có thể dùng Spring Data JPA cho dữ liệu quan hệ và Spring Data MongoDB cho document. Cả hai module đều xây dựng trên các abstraction của Spring Data Commons, nên một interface chỉ kế thừa `Repository` hoặc `CrudRepository` chưa tự nói rõ nó thuộc công nghệ nào.
+An application may use Spring Data JPA for relational data and Spring Data MongoDB for documents. Both modules build on Spring Data Commons abstractions, so an interface that only extends `Repository` or `CrudRepository` does not by itself state which technology it belongs to.
 
-Khi phát hiện nhiều repository factory liên quan trên classpath, Spring Data chuyển sang **strict repository configuration mode**, tức chế độ cấu hình repository nghiêm ngặt. Mục tiêu là xác định repository candidate nào có đủ dấu hiệu để được một module nhận quản lý.
+When multiple relevant repository factories are detected on the classpath, Spring Data switches to **strict repository configuration mode**. The goal is to determine which repository candidates have sufficient signals to be claimed and managed by a module.
 
-Bài học thuộc chương **Nhiều store** của module SPRING_DATA_COMMONS. Sau bài học, bạn có thể:
+This lesson belongs to the **Multiple Stores** chapter of the SPRING_DATA_COMMONS module. After this lesson, you will be able to:
 
-- Giải thích khi nào chế độ nghiêm ngặt xuất hiện và nó giải quyết vấn đề gì.
-- Nhận diện vai trò của interface chuyên biệt, annotation domain và phạm vi scanning.
-- Phân biệt cấu hình module với việc chọn một cơ sở dữ liệu vật lý.
-- Thiết kế repository JPA và MongoDB với ranh giới rõ ràng.
-- Đọc thông báo nhận diện store mà không coi mọi dòng chẩn đoán là lỗi nghiêm trọng.
-- Tránh kỳ vọng rằng abstraction chung sẽ tự tạo mapping hoặc giao dịch xuyên store.
+- Explain when strict mode is activated and what problem it solves.
+- Recognize the role of store-specific interfaces, domain annotations, and scanning scopes.
+- Distinguish module configuration from selecting a physical database.
+- Design JPA and MongoDB repositories with clear boundaries.
+- Read store identification messages without treating every diagnostic line as a critical error.
+- Avoid expecting a shared abstraction to automatically create cross-store mappings or transactions.
 
-## 1. Vấn đề xuất hiện khi một hợp đồng được nhiều module sử dụng
+## 1. The Problem That Arises When One Contract Is Used by Multiple Modules
 
-Giả sử có interface:
+Suppose you have the interface:
 
 ~~~java
 public interface CustomerRepository
@@ -25,60 +25,60 @@ public interface CustomerRepository
 }
 ~~~
 
-Hai thông tin từ hợp đồng là:
+The two pieces of information from the contract are:
 
-- Domain được quản lý có kiểu `Customer`.
-- Định danh được diễn đạt bằng `Long`.
+- The managed domain has type `Customer`.
+- The identifier is expressed as `Long`.
 
-Chúng chưa cho biết repository phải được triển khai bằng JPA, MongoDB hay một module khác.
+They do not indicate whether the repository should be implemented by JPA, MongoDB, or another module.
 
-Nếu chỉ có một module repository phù hợp trong ứng dụng, ngữ cảnh có thể đủ rõ. Khi nhiều module cùng tham gia cấu hình, mỗi module cần xác định những candidate thuộc khả năng của mình.
+If there is only one matching repository module in the application, the context may be clear enough. When multiple modules participate in configuration together, each module needs to determine which candidates fall within its responsibility.
 
 ~~~mermaid
 flowchart TD
-    A["Interface repository của ứng dụng"] --> B["Metadata dùng chung của Commons"]
-    B --> C["Cấu hình repository JPA"]
-    B --> D["Cấu hình repository MongoDB"]
-    C --> E{"Có dấu hiệu nhận diện phù hợp JPA?"}
-    D --> F{"Có dấu hiệu nhận diện phù hợp MongoDB?"}
-    E --> G["Factory và hạ tầng JPA"]
-    F --> H["Factory và hạ tầng MongoDB"]
+    A["Application repository interface"] --> B["Shared Commons metadata"]
+    B --> C["JPA repository configuration"]
+    B --> D["MongoDB repository configuration"]
+    C --> E{"Has matching JPA identification signals?"}
+    D --> F{"Has matching MongoDB identification signals?"}
+    E --> G["JPA factory and infrastructure"]
+    F --> H["MongoDB factory and infrastructure"]
 ~~~
 
-Sơ đồ mô tả việc phân loại candidate. Nó không có nghĩa cùng một lời gọi CRUD được gửi đồng thời tới hai kho dữ liệu.
+The diagram illustrates candidate classification. It does not mean the same CRUD call is sent simultaneously to two data stores.
 
-Sau khi được đăng ký, repository gắn với cơ chế thực thi của module đã tạo nó. Commons không chọn lại store cho từng lời gọi dựa trên tên method hoặc giá trị ID.
+Once registered, a repository is bound to the execution mechanism of the module that created it. Commons does not re-select the store on each call based on method names or ID values.
 
-## 2. Chế độ nghiêm ngặt được kích hoạt như thế nào?
+## 2. How Is Strict Mode Triggered?
 
-Cơ chế này liên quan đến việc phát hiện nhiều repository factory/module trên classpath. Nó không đếm số interface repository hoặc suy ra số cơ sở dữ liệu từ tên package.
+This mechanism is tied to detecting multiple repository factories/modules on the classpath. It does not count repository interfaces or infer the number of databases from package names.
 
-Những tình huống cần phân biệt:
+Situations to distinguish:
 
-| Tình huống | Liên hệ với chế độ nghiêm ngặt |
+| Situation | Relation to strict mode |
 | --- | --- |
-| Một module JPA, nhiều repository JPA. | Số lượng repository tự nó không phải lý do chuyển sang cấu hình nhiều module. |
-| Hai DataSource dùng cùng module JPA. | Là bài toán nhiều nguồn/persistence unit; không đồng nhất với nhiều module Spring Data. |
-| JPA và MongoDB cùng có khả năng tham gia cấu hình repository. | Là tình huống điển hình cần phân loại repository theo module. |
-| Một dependency bắc cầu đưa thêm module Spring Data vào. | Có thể làm ứng dụng có nhiều factory trên classpath dù người viết ứng dụng chỉ chú ý một store. |
+| One JPA module, multiple JPA repositories. | The number of repositories alone is not a reason to switch to multi-module configuration. |
+| Two DataSources using the same JPA module. | A multiple data source / persistence unit problem; not equivalent to multiple Spring Data modules. |
+| JPA and MongoDB both capable of participating in repository configuration. | A typical situation requiring repository classification by module. |
+| A transitive dependency brings in an additional Spring Data module. | Can leave the application with multiple factories on the classpath even when the author only intended one store. |
 
-Một thông báo minh họa thường gặp có nội dung:
+A common illustrative log message reads:
 
 ~~~text
 Multiple Spring Data modules found, entering strict repository configuration mode
 ~~~
 
-Thông báo này không tự chứng minh ứng dụng bị lỗi. Một ứng dụng nhiều store được cấu hình đúng vẫn có thể khởi động và hoạt động bình thường trong chế độ đó.
+This message does not by itself prove the application is broken. A properly configured multi-store application can still start up and operate normally in that mode.
 
-Đây cũng không phải một chế độ bảo mật, một mức isolation transaction hay một quy tắc kiểm tra dữ liệu đầu vào. Nó phục vụ việc nhận diện và đăng ký repository.
+It is also not a security mode, a transaction isolation level, or an input validation rule. It serves repository identification and registration.
 
-Không cần tự thêm một thuộc tính có tên phỏng đoán để bật chế độ. Hãy giải quyết tính rõ ràng của cấu hình repository thay vì tìm cách né thông báo.
+There is no need to add a guessed property name to enable the mode. Resolve the clarity of your repository configuration rather than trying to evade the message.
 
-## 3. Hai nhóm dấu hiệu nhận diện quan trọng
+## 3. Two Important Groups of Identification Signals
 
-### 3.1. Repository kế thừa interface chuyên biệt của module
+### 3.1. Repository Extending a Module-Specific Interface
 
-Ví dụ:
+For example:
 
 ~~~java
 public interface CustomerAccountRepository
@@ -86,9 +86,9 @@ public interface CustomerAccountRepository
 }
 ~~~
 
-`JpaRepository` là dấu hiệu gắn với module Spring Data JPA.
+`JpaRepository` is a signal associated with the Spring Data JPA module.
 
-Tương tự:
+Similarly:
 
 ~~~java
 public interface CustomerProfileRepository
@@ -96,29 +96,29 @@ public interface CustomerProfileRepository
 }
 ~~~
 
-`MongoRepository` là dấu hiệu gắn với module Spring Data MongoDB.
+`MongoRepository` is a signal associated with the Spring Data MongoDB module.
 
-Hạ tầng xét hệ interface của repository, không chỉ tên gọi của chính interface đó. Một interface nền chuyên biệt có thể truyền dấu hiệu này cho những interface kế thừa tiếp theo.
+The infrastructure examines the repository's interface hierarchy, not just the name of the interface itself. A specialized base interface can propagate this signal to interfaces that extend it.
 
-Đặt tên `CustomerJpaRepository` nhưng chỉ kế thừa một hợp đồng chung không tự tạo dấu hiệu JPA. Tên Java giúp người đọc; quan hệ kiểu và metadata mới là thông tin kỹ thuật liên quan.
+Naming an interface `CustomerJpaRepository` while only extending a generic contract does not create a JPA signal. Java names help human readers; type relationships and metadata are the relevant technical information.
 
-### 3.2. Domain có annotation được module nhận diện
+### 3.2. Domain Annotated for Module Recognition
 
-Một module có thể nhận diện repository dựa trên kiểu domain và annotation mapping đặc trưng.
+A module can identify a repository based on the domain type and its specific mapping annotations.
 
-Ví dụ:
+For example:
 
-| Domain mapping | Module có dấu hiệu liên quan |
+| Domain mapping | Module with associated signal |
 | --- | --- |
-| `jakarta.persistence.Entity` | Spring Data JPA trong bộ JPA dùng Jakarta Persistence. |
+| `jakarta.persistence.Entity` | Spring Data JPA in a JPA stack using Jakarta Persistence. |
 | `org.springframework.data.mongodb.core.mapping.Document` | Spring Data MongoDB. |
 
-Do đó, một repository chỉ kế thừa `CrudRepository` vẫn có thể được nhận diện rõ nếu domain mang mapping đặc trưng và không có tín hiệu mâu thuẫn.
+Therefore, a repository extending only `CrudRepository` can still be clearly identified if the domain carries a store-specific mapping and there are no conflicting signals.
 
 ~~~java
 @Entity
 class CustomerAccount {
-    // Mapping JPA của domain.
+    // JPA mapping for the domain.
 }
 
 interface CustomerAccountRepository
@@ -126,43 +126,43 @@ interface CustomerAccountRepository
 }
 ~~~
 
-Đoạn trên chỉ minh họa quan hệ nhận diện; một entity JPA hoàn chỉnh vẫn cần định danh và mapping hợp lệ.
+The snippet above only illustrates the identification relationship; a complete JPA entity still requires a valid identifier and mapping.
 
-### 3.3. Có dấu hiệu nhận diện chưa đủ để truy cập dữ liệu thành công
+### 3.3. Having an Identification Signal Is Not Enough for Successful Data Access
 
-Nếu repository kế thừa `JpaRepository` nhưng domain không phải một kiểu JPA được quản lý, việc có dấu hiệu ở hệ interface không tự làm mapping trở nên hợp lệ.
+If a repository extends `JpaRepository` but the domain is not a managed JPA type, having a signal in the interface hierarchy does not automatically make the mapping valid.
 
-Cần phân biệt:
+You must distinguish between:
 
-1. Candidate có thể được module nhận diện.
-2. Factory có thể tạo repository với metadata và mapping hợp lệ.
-3. Repository có thể kết nối và thực thi thao tác trên nguồn dữ liệu thực tế.
+1. Whether the candidate can be identified by a module.
+2. Whether the factory can create the repository with valid metadata and mapping.
+3. Whether the repository can connect to and execute operations against the actual data source.
 
-Lỗi có thể xuất hiện ở từng bước khác nhau. Không dùng bước nhận diện thành công làm bằng chứng rằng toàn bộ hạ tầng đã sẵn sàng.
+Errors can occur at each distinct step. Do not treat successful identification as proof that the entire infrastructure is ready.
 
-## 4. Bảng phân tích các kiểu khai báo
+## 4. Analysis Table of Declaration Patterns
 
-| Hệ interface | Domain | Nhận định |
+| Interface hierarchy | Domain | Assessment |
 | --- | --- | --- |
-| JpaRepository | Chỉ có mapping JPA phù hợp. | Dấu hiệu nhất quán cho module JPA. |
-| MongoRepository | Chỉ có mapping MongoDB phù hợp. | Dấu hiệu nhất quán cho module MongoDB. |
-| CrudRepository | Domain có @Entity phù hợp. | Có thể nhận diện JPA qua domain. |
-| CrudRepository | Domain có @Document phù hợp. | Có thể nhận diện MongoDB qua domain. |
-| Repository hoặc CrudRepository | Domain không có dấu hiệu được module nhận diện. | Thiếu cơ sở phân loại an toàn trong cấu hình nghiêm ngặt. |
-| CrudRepository | Domain mang cả @Entity và @Document. | Có dấu hiệu cho nhiều module, dễ gây mơ hồ. |
-| @RepositoryDefinition | Domain có dấu hiệu rõ cho một module. | Annotation cung cấp domain/ID; module vẫn phải được nhận diện qua các thông tin phù hợp. |
+| JpaRepository | Only has matching JPA mapping. | Consistent signal for the JPA module. |
+| MongoRepository | Only has matching MongoDB mapping. | Consistent signal for the MongoDB module. |
+| CrudRepository | Domain has matching @Entity. | Can be identified as JPA via the domain. |
+| CrudRepository | Domain has matching @Document. | Can be identified as MongoDB via the domain. |
+| Repository or CrudRepository | Domain has no signals recognized by any module. | Lacks a safe basis for classification under strict configuration. |
+| CrudRepository | Domain carries both @Entity and @Document. | Signals multiple modules, easily causing ambiguity. |
+| @RepositoryDefinition | Domain has clear signals for one module. | The annotation supplies domain/ID metadata; the module still must be identified through appropriate signals. |
 
-Không đọc bảng thành một quy tắc ưu tiên tuyệt đối rằng “có interface chuyên biệt thì mọi dấu hiệu khác đều bị bỏ qua”.
+Do not read this table as an absolute precedence rule stating "if a specialized interface exists, all other signals are ignored."
 
-Nếu domain đồng thời cung cấp dấu hiệu cho module khác, module đó vẫn có thể xem domain là một cơ sở nhận diện. Thiết kế nên làm các tín hiệu nhất quán thay vì tạo một domain nhiều mapping rồi dựa vào suy đoán về thứ tự xử lý.
+If the domain simultaneously provides signals for another module, that module may still consider the domain a basis for identification. Your design should keep signals consistent rather than creating a multi-mapped domain and relying on guesses about processing order.
 
-`@RepositoryDefinition` cũng không có thuộc tính chọn JPA, MongoDB hay một datasource cụ thể. Nó thay cách cung cấp metadata domain/ID, không thay thế bài toán phân loại store.
+`@RepositoryDefinition` also has no attribute to choose JPA, MongoDB, or a specific datasource. It changes how domain/ID metadata is supplied, not how store classification is solved.
 
-## 5. Phạm vi scanning có vai trò bổ sung
+## 5. The Complementary Role of Scanning Scope
 
-Mỗi cấu hình repository chỉ nên quét vùng chứa repository mà nó quản lý.
+Each repository configuration should scan only the area containing the repositories it manages.
 
-Ví dụ:
+For example:
 
 ~~~text
 com.example.multistore
@@ -174,38 +174,38 @@ com.example.multistore
         repository
 ~~~
 
-Có thể để cấu hình JPA quét `account.repository` và cấu hình MongoDB quét `profile.repository`.
+You can configure JPA to scan `account.repository` and MongoDB to scan `profile.repository`.
 
-Điều này có hai lợi ích:
+This brings two benefits:
 
-- Giảm những candidate không liên quan mà một module phải xem xét.
-- Làm ranh giới sở hữu repository rõ trong cấu hình ứng dụng.
+- Reduces irrelevant candidates that a module has to inspect.
+- Makes repository ownership boundaries explicit in the application configuration.
 
-Tuy nhiên, một package có chữ `jpa` hoặc `mongo` không tự trở thành metadata store. Phạm vi quét giới hạn nơi tìm candidate; nó không chuyển một interface chung và một domain chưa có mapping thành repository hợp lệ cho mọi module.
+However, a package containing the word `jpa` or `mongo` does not automatically become store metadata. Scanning scope limits where candidates are searched; it does not turn a generic interface and an unmapped domain into a valid repository for every module.
 
-Vì vậy, nên phối hợp:
+Therefore, you should combine:
 
 ~~~text
-Phạm vi quét rõ
-    + hệ interface hoặc mapping nhận diện phù hợp
-    + hạ tầng của module
-        -> repository được đăng ký đúng mục đích
+Clear scanning scope
+    + matching interface hierarchy or mapping signals
+    + module infrastructure
+        -> repository registered for its intended purpose
 ~~~
 
-Không coi việc tách package là cách vô hiệu hóa các yêu cầu nhận diện của chế độ nghiêm ngặt.
+Do not treat package separation as a way to disable the identification requirements of strict mode.
 
-## 6. Ví dụ cấu hình JPA và MongoDB có ranh giới rõ
+## 6. Example of JPA and MongoDB Configuration with Clear Boundaries
 
-Ví dụ mô hình hóa hai phần dữ liệu:
+This example models two pieces of data:
 
-- Tài khoản khách hàng trong kho dữ liệu quan hệ.
-- Hồ sơ tùy chọn của khách hàng trong MongoDB.
+- Customer account in a relational data store.
+- Customer preference profile in MongoDB.
 
-Hai domain chia sẻ một giá trị nghiệp vụ `customerNumber` nhưng có mapping và định danh lưu trữ riêng.
+The two domains share a business value `customerNumber` but have separate mappings and storage identifiers.
 
-### 6.1. Dependency và hạ tầng cần có
+### 6.1. Required Dependencies and Infrastructure
 
-Trong ứng dụng Boot, hai starter thường được sử dụng cho ví dụ là:
+In a Boot application, two starters commonly used for this example are:
 
 ~~~xml
 <dependency>
@@ -219,13 +219,13 @@ Trong ứng dụng Boot, hai starter thường được sử dụng cho ví dụ
 </dependency>
 ~~~
 
-Đoạn này giả định dự án có cơ chế quản lý dependency phù hợp. Ứng dụng còn cần driver quan hệ, datasource, JPA infrastructure và cấu hình kết nối MongoDB tương ứng.
+This snippet assumes the project has an appropriate dependency management mechanism. The application also needs a relational driver, datasource, JPA infrastructure, and corresponding MongoDB connection configuration.
 
-Không ghép riêng một version Commons chỉ để làm mất thông báo nhận diện nhiều module. Những module dùng chung Commons cần một bộ dependency tương thích.
+Do not pin a separate Commons version solely to suppress the multi-module detection message. Modules sharing Commons require a compatible set of dependencies.
 
-Các đoạn mã dưới đây tập trung vào domain, repository và vùng quét. Chúng giả định hạ tầng kết nối đã được cấu hình; lớp cấu hình vùng quét không tự cung cấp cơ sở dữ liệu.
+The code snippets below focus on the domains, repositories, and scanning scopes. They assume connection infrastructure is already configured; the scanning configuration class does not itself provide the databases.
 
-### 6.2. Cấu trúc package
+### 6.2. Package Structure
 
 ~~~text
 com.example.multistore
@@ -244,9 +244,9 @@ com.example.multistore
             CustomerProfileRepository
 ~~~
 
-Mỗi lớp public hoặc interface public được đặt trong file cùng tên.
+Each public class or public interface is placed in a file with the same name.
 
-### 6.3. Domain quan hệ
+### 6.3. Relational Domain
 
 File `account/domain/CustomerAccount.java`:
 
@@ -297,11 +297,11 @@ public class CustomerAccount {
 }
 ~~~
 
-`@Entity` và `@Id` được import từ JPA. Domain này không mang annotation MongoDB.
+`@Entity` and `@Id` are imported from JPA. This domain carries no MongoDB annotations.
 
-Chiến lược sinh ID phải phù hợp với cơ sở dữ liệu quan hệ thực tế. Tên kiểu ID `Long` không phải dấu hiệu đủ để suy ra store; chính mapping và hệ repository mới làm rõ mục đích.
+The ID generation strategy must match the actual relational database. The `Long` ID type alone is not enough to infer the store; the mapping and repository hierarchy make the intent clear.
 
-### 6.4. Domain document
+### 6.4. Document Domain
 
 File `profile/document/CustomerProfile.java`:
 
@@ -345,11 +345,11 @@ public class CustomerProfile {
 }
 ~~~
 
-`@Document` cho biết mapping MongoDB. `@Id` ở đây đến từ Spring Data, khác import JPA dùng trong lớp tài khoản.
+`@Document` indicates MongoDB mapping. `@Id` here comes from Spring Data, unlike the JPA import used in the account class.
 
-Hai domain không cần cùng kiểu ID lưu trữ. Nếu ứng dụng liên hệ dữ liệu qua customerNumber, những quy tắc như tính duy nhất, đồng bộ và vòng đời giá trị này phải được thiết kế riêng.
+The two domains do not need the same storage ID type. If the application relates data via customerNumber, rules such as uniqueness, synchronization, and the lifecycle of this value must be designed separately.
 
-### 6.5. Hai repository chuyên biệt
+### 6.5. Two Specialized Repositories
 
 File `account/repository/CustomerAccountRepository.java`:
 
@@ -377,16 +377,16 @@ public interface CustomerProfileRepository
 }
 ~~~
 
-Các dấu hiệu nhất quán:
+Consistent signals:
 
-| Repository | Interface chuyên biệt | Domain mapping | ID |
+| Repository | Specialized interface | Domain mapping | ID |
 | --- | --- | --- | --- |
 | CustomerAccountRepository | JpaRepository | @Entity | Long |
 | CustomerProfileRepository | MongoRepository | @Document | String |
 
-Không cần thêm stereotype `@Repository` lên hai interface chỉ để tạo implementation. Cơ chế repository của từng module chịu trách nhiệm tạo bean.
+There is no need to add the `@Repository` stereotype on these two interfaces just to create implementations. Each module's repository mechanism is responsible for creating the bean.
 
-### 6.6. Cấu hình quét theo package của repository
+### 6.6. Package-Based Repository Scanning Configuration
 
 File `config/StoreRepositoryConfiguration.java`:
 
@@ -410,9 +410,9 @@ public class StoreRepositoryConfiguration {
 }
 ~~~
 
-`basePackageClasses` dùng package của interface được truyền vào làm mốc quét. Nó không có nghĩa chỉ đăng ký đúng một interface đó.
+`basePackageClasses` uses the package of the passed interface as the scanning anchor. It does not mean only that single interface is registered.
 
-Lớp ứng dụng nằm ở package cha:
+The application class resides in the parent package:
 
 ~~~java
 package com.example.multistore;
@@ -429,13 +429,13 @@ public class MultiStoreApplication {
 }
 ~~~
 
-Với bố cục này, lớp cấu hình ở package con có thể được component scanning phát hiện, còn domain JPA ở vùng ứng dụng mặc định. Nếu chuyển domain ra ngoài vùng mặc định, cần cấu hình entity scanning hoặc persistence unit tương ứng.
+With this layout, the configuration class in the subpackage can be discovered by component scanning, while the JPA domain is in the default application scope. If the domain is moved outside the default scope, you must configure entity scanning or the persistence unit accordingly.
 
-Ví dụ chọn cấu hình repository tường minh để thể hiện ranh giới. Trong ứng dụng Boot có cấu hình mặc định đã đủ rõ, không phải lúc nào cũng cần thêm cả hai annotation Enable theo cách này.
+This example uses explicit repository configuration to illustrate the boundaries. In a Boot application where default configuration is already clear enough, adding both Enable annotations in this way is not always necessary.
 
-## 7. Interface nền dùng chung có đủ để nhận diện store không?
+## 7. Is a Shared Base Interface Enough to Identify a Store?
 
-Một base interface có thể tái sử dụng chữ ký CRUD:
+A base interface can reuse CRUD signatures:
 
 ~~~java
 import java.util.Optional;
@@ -450,9 +450,9 @@ public interface LookupRepository<T, ID>
 }
 ~~~
 
-`@NoRepositoryBean` ngăn việc tạo một repository bean độc lập cho interface nền này. Nó không đánh dấu interface là JPA hay MongoDB.
+`@NoRepositoryBean` prevents creating a standalone repository bean for this base interface. It does not mark the interface as JPA or MongoDB.
 
-Một interface cụ thể:
+A concrete interface:
 
 ~~~java
 public interface CustomerLookupRepository
@@ -460,177 +460,177 @@ public interface CustomerLookupRepository
 }
 ~~~
 
-vẫn cần dấu hiệu phù hợp ở domain hoặc hệ interface chuyên biệt. Trong ví dụ, CustomerAccount có @Entity, nên đó là thông tin nhận diện JPA liên quan.
+still requires matching signals on the domain or in a specialized interface hierarchy. In this example, CustomerAccount has @Entity, which is the relevant JPA identification information.
 
-Nếu thay domain bằng một kiểu Java không có mapping mà module nhận diện, việc thêm `@NoRepositoryBean` vào interface nền không giải quyết được sự thiếu thông tin ở repository cụ thể.
+If you replace the domain with a Java type that has no mapping recognized by a module, adding `@NoRepositoryBean` to the base interface does not resolve the missing information on the concrete repository.
 
-Nếu ứng dụng cần base repository chuyên biệt theo store, có thể thiết kế base JPA và base MongoDB riêng. Việc chia sẻ abstraction ở mức nghiệp vụ cũng có thể thực hiện qua một interface ứng dụng với các adapter riêng, thay vì buộc một repository persistence làm mọi vai trò.
+If the application needs store-specific base repositories, you can design separate JPA and MongoDB base interfaces. Sharing abstractions at the business level can also be done through an application interface with separate adapters, rather than forcing one persistence repository to serve every role.
 
-## 8. Vì sao domain mang cả @Entity và @Document dễ gây mơ hồ?
+## 8. Why Does a Domain with Both @Entity and @Document Cause Ambiguity?
 
-Một ý tưởng dễ xuất hiện là dùng cùng một lớp cho cả bảng và document bằng cách gắn cả hai annotation.
+A common idea is to use the same class for both a table and a document by applying both annotations.
 
-Khi một repository chung quản lý lớp đó, nhiều module có thể thấy dấu hiệu nhận diện phù hợp. Kết quả gán repository cho store khi đó không còn rõ ràng theo mục đích ban đầu.
+When a generic repository manages that class, multiple modules can see matching identification signals. The resulting store assignment for the repository is then no longer clear relative to the original intent.
 
-Ngay cả khi một repository kế thừa interface chuyên biệt, domain vẫn có thể cung cấp dấu hiệu cho module khác nếu vùng quét cho phép module đó xét candidate.
+Even when a repository extends a specialized interface, the domain can still provide signals to another module if the scanning scope allows that module to evaluate the candidate.
 
-Những vấn đề cần phân biệt gồm:
+Issues to distinguish include:
 
-- Repository bị module không mong muốn xem xét.
-- Nhiều cấu hình cùng cố đăng ký một candidate.
-- Mapping ID và cấu trúc dữ liệu có yêu cầu khác nhau.
-- Entity và document có vòng đời hoặc chiến lược cập nhật khác nhau.
+- A repository being evaluated by an unintended module.
+- Multiple configurations attempting to register the same candidate.
+- ID mappings and data structures having different requirements.
+- Entities and documents having different lifecycles or update strategies.
 
-Một hướng thiết kế rõ hơn là dùng hai kiểu persistence riêng, như CustomerAccount và CustomerProfile, rồi chuyển đổi hoặc liên hệ chúng bằng giá trị nghiệp vụ có chủ đích.
+A clearer design direction is to use two separate persistence types, such as CustomerAccount and CustomerProfile, and convert or relate them using an intentional business value.
 
-Không có quy tắc rằng mọi ứng dụng tuyệt đối không thể dùng một lớp với nhiều mapping. Nhưng nếu chọn cách đó, ứng dụng phải làm rõ việc đăng ký repository và những giới hạn mapping, thay vì coi Commons sẽ tự chọn đúng store.
+There is no rule saying an application can never use one class with multiple mappings. However, if you choose that approach, the application must clarify repository registration and mapping constraints rather than assuming Commons will automatically pick the right store.
 
-## 9. Đọc thông báo và xác định điều gì thực sự thất bại
+## 9. Reading Messages and Determining What Actually Failed
 
-### 9.1. Thông báo vào strict mode không phải lỗi khởi động
+### 9.1. Entering Strict Mode Is Not a Startup Error
 
-Dòng báo có nhiều module cho biết cơ chế đang thận trọng khi phân loại candidate. Nó là thông tin về cấu hình, không phải kết luận cần xóa một dependency.
+The log line reporting multiple modules indicates that the mechanism is being cautious when classifying candidates. It is configuration information, not a conclusion that a dependency must be removed.
 
-Một module có thể ghi thông tin kiểu:
+A module may log a message such as:
 
 ~~~text
 Could not safely identify store assignment ...
 ~~~
 
-Thông tin đó cần được đọc cùng tên module và repository candidate cụ thể.
+That information must be read alongside the specific module name and repository candidate.
 
-Ví dụ, module JPA không nhận một Mongo repository có thể không phải vấn đề nếu MongoDB quản lý repository đó đúng cách và ứng dụng có các bean mong đợi.
+For example, the JPA module not claiming a Mongo repository may not be a problem if MongoDB manages that repository properly and the application has the expected beans.
 
-### 9.2. Repository thật sự bị bỏ qua thì lỗi có thể xuất hiện sau đó
+### 9.2. If a Repository Is Truly Skipped, Errors May Appear Later
 
-Nếu không module nào nhận candidate cần thiết, interface có thể không được đăng ký. Khi service cần inject nó, ứng dụng mới báo thiếu bean.
+If no module claims a required candidate, the interface may not be registered. When a service needs to inject it, the application then reports a missing bean.
 
-Chuỗi phân tích hợp lý:
+A logical analysis sequence:
 
 ~~~text
-Candidate được phát hiện?
-    -> module nào xét candidate?
-    -> có dấu hiệu nhận diện nào?
-    -> module nào thực sự đăng ký?
-    -> bean có được tạo thành công?
-    -> thao tác dữ liệu có thực thi được?
+Was the candidate discovered?
+    -> which modules inspected the candidate?
+    -> what identification signals were present?
+    -> which module actually registered it?
+    -> was the bean created successfully?
+    -> can data operations execute?
 ~~~
 
-Đừng chỉ nhìn dòng thiếu bean cuối cùng rồi thêm @Repository lên interface. Cần tìm nguyên nhân tại khâu scanning hoặc phân loại trước đó.
+Do not just look at the final missing-bean line and add @Repository to the interface. Find the root cause at the earlier scanning or classification step.
 
-### 9.3. Phân biệt lỗi phân loại với lỗi hạ tầng
+### 9.3. Distinguishing Classification Errors from Infrastructure Errors
 
-| Hiện tượng | Nhóm nguyên nhân cần kiểm tra |
+| Symptom | Cause group to check |
 | --- | --- |
-| Candidate không được gán cho module nào. | Interface chung, mapping không được nhận diện hoặc phạm vi cấu hình chưa rõ. |
-| JPA nhận repository nhưng domain không được quản lý. | Entity scanning, mapping hoặc persistence unit. |
-| Mongo repository được tạo nhưng không truy cập được server. | Kết nối, cấu hình, quyền hoặc hạ tầng MongoDB. |
-| Query method không hợp lệ. | Tên thuộc tính, chữ ký hoặc khả năng query của module. |
-| Hai bean repository xung đột tên. | Tên bean hoặc cấu hình đăng ký trùng, không đồng nhất với lỗi nhận diện store. |
-| NoSuchMethodError trong factory hoặc metadata. | Bộ dependency có thể không tương thích. |
+| Candidate is not assigned to any module. | Generic interface, unrecognized mapping, or unclear configuration scope. |
+| JPA claims the repository but the domain is not managed. | Entity scanning, mapping, or persistence unit. |
+| Mongo repository is created but cannot reach the server. | MongoDB connection, configuration, permissions, or infrastructure. |
+| Invalid query method. | Property name, signature, or query capabilities of the module. |
+| Two repository beans collide on name. | Duplicate bean names or registration configuration, not equivalent to a store identification error. |
+| NoSuchMethodError in factory or metadata. | Dependency set may be incompatible. |
 
-Strict mode chỉ xử lý một phần của toàn bộ quá trình. Không nên quy lỗi kết nối hoặc sai derived query về “có nhiều store” khi candidate đã được đăng ký đúng.
+Strict mode only handles one part of the overall process. Do not blame connection errors or invalid derived queries on "having multiple stores" when the candidate has already been registered properly.
 
-## 10. Những điều chế độ nghiêm ngặt không quyết định
+## 10. What Strict Mode Does Not Decide
 
-### 10.1. Không chọn cơ sở dữ liệu vật lý cho mọi repository cùng module
+### 10.1. Does Not Select a Physical Database for All Repositories of the Same Module
 
-Một ứng dụng có hai cơ sở dữ liệu quan hệ vẫn dùng cùng module JPA. Dấu hiệu JpaRepository chỉ xác định module, chưa xác định entity manager hoặc transaction manager nào phải được dùng.
+An application with two relational databases still uses the same JPA module. The JpaRepository signal only identifies the module; it does not specify which entity manager or transaction manager must be used.
 
-Bài toán đó cần cấu hình các tập repository, persistence unit và bean hạ tầng tương ứng.
+That problem requires configuring the corresponding repository sets, persistence units, and infrastructure beans.
 
-Tương tự, nhận diện MongoRepository không tự chọn một MongoTemplate hoặc một database bất kỳ trong cấu hình nhiều nguồn MongoDB.
+Similarly, recognizing MongoRepository does not automatically pick a MongoTemplate or a particular database in a multi-source MongoDB setup.
 
-### 10.2. Không tạo giao dịch nguyên tử xuyên store
+### 10.2. Does Not Create Atomic Cross-Store Transactions
 
-Một service gọi JPA repository rồi Mongo repository không tự có bảo đảm cả hai cùng commit hoặc cùng rollback.
+A service calling a JPA repository and then a Mongo repository does not automatically guarantee that both commit or roll back together.
 
-Việc thêm `@Transactional` phải được hiểu theo transaction manager và khả năng thực tế. Một transaction manager JPA không tự biến cập nhật MongoDB thành một phần của cùng giao dịch.
+Adding `@Transactional` must be understood in terms of the transaction manager and actual capabilities. A JPA transaction manager does not automatically make a MongoDB update part of the same transaction.
 
-Nếu nghiệp vụ liên quan nhiều store, cần thiết kế nhất quán dữ liệu, khôi phục hoặc phối hợp cập nhật theo nhu cầu. Đó là bài toán bổ sung, không phải tính năng của strict repository configuration.
+If a business operation spans multiple stores, you must design data consistency, recovery, or coordinated updates as needed. That is an additional concern, not a feature of strict repository configuration.
 
-### 10.3. Không làm API và truy vấn giống nhau hoàn toàn
+### 10.3. Does Not Make APIs and Queries Identical
 
-Các module dùng chung những kiểu như Pageable, Sort, projection hoặc metadata repository. Tuy nhiên, tập query được hỗ trợ, mapping, chi phí phân trang và auditing vẫn có khác biệt.
+Modules share types such as Pageable, Sort, projections, or repository metadata. However, supported query sets, mappings, pagination costs, and auditing still differ.
 
-Cùng một tên method không có nghĩa có thể chuyển nguyên repository sang mọi store mà không kiểm tra lại khả năng thực thi.
+Having the same method name does not mean you can move a repository as-is to any store without re-checking execution capabilities.
 
-### 10.4. Không đồng bộ dữ liệu giữa entity và document
+### 10.4. Does Not Synchronize Data Between Entities and Documents
 
-Việc hai domain cùng có customerNumber không tự tạo quan hệ join xuyên store hoặc cơ chế cập nhật hồ sơ khi tài khoản thay đổi.
+Having customerNumber on both domains does not automatically create cross-store joins or a mechanism to update the profile when the account changes.
 
-Ứng dụng phải quyết định nơi giữ dữ liệu chuẩn, cách đồng bộ và cách xử lý khi một lần cập nhật chỉ thành công ở một phía.
+The application must decide where the source of truth lives, how synchronization works, and how to handle cases where an update succeeds on only one side.
 
-## 11. Những lỗi thiết kế thường gặp
+## 11. Common Design Mistakes
 
-| Cách làm | Vì sao chưa giải quyết đúng vấn đề | Hướng điều chỉnh |
+| Practice | Why it does not properly solve the problem | Corrective direction |
 | --- | --- | --- |
-| Chỉ đổi tên interface thành tên có chữ Jpa hoặc Mongo. | Tên không thay quan hệ kiểu hoặc mapping. | Khai báo dấu hiệu module rõ và mapping phù hợp. |
-| Mọi repository kế thừa cùng CrudRepository, domain không có dấu hiệu nhận diện. | Thiếu cơ sở phân loại trong strict mode. | Chọn interface chuyên biệt hoặc domain mapping rõ cho module. |
-| Tách folder nhưng quét chung mọi repository từ cả hai module. | Ranh giới trên đĩa không được phản ánh trong cấu hình. | Thu hẹp vùng quét và giữ metadata nhất quán. |
-| Gắn nhiều annotation store lên cùng domain để “dùng được mọi nơi”. | Có thể cung cấp dấu hiệu cho nhiều module. | Đánh giá tách model persistence hoặc cấu hình ranh giới cụ thể. |
-| Thêm @NoRepositoryBean để sửa mọi lỗi nhiều store. | Annotation chỉ loại interface nền khỏi việc tạo bean. | Phân loại đúng repository cụ thể và kiểm tra mapping. |
-| Bật ghi đè bean để bỏ qua hai repository trùng tên. | Có thể che việc một bean thay thế bean khác ngoài ý định. | Xác định cấu hình sở hữu và tên bean rõ ràng. |
-| Tắt một auto-configuration rồi cho rằng không còn nhiều factory trên classpath. | Tắt một đường đăng ký không đồng nghĩa xóa dependency và mọi cơ chế phát hiện. | Xem dependency, cấu hình có hiệu lực và những registrar còn tham gia. |
-| Đổi Commons sang version khác để né thông báo. | Không sửa metadata mơ hồ và có thể làm lệch bộ Spring Data. | Giải quyết ranh giới module, giữ dependency tương thích. |
+| Only renaming the interface to include Jpa or Mongo. | Names do not change type relationships or mappings. | Declare clear module signals and appropriate mappings. |
+| Having every repository extend CrudRepository with unannotated domains. | Lacks a classification basis in strict mode. | Choose specialized interfaces or clear domain mappings for the module. |
+| Separating folders while scanning all repositories from both modules. | Directory boundaries on disk are not reflected in configuration. | Narrow scanning scopes and keep metadata consistent. |
+| Putting multiple store annotations on the same domain to "use it everywhere." | Can provide signals to multiple modules. | Evaluate separating persistence models or configuring explicit boundaries. |
+| Adding @NoRepositoryBean to fix every multi-store error. | The annotation only excludes a base interface from bean creation. | Classify concrete repositories properly and verify mappings. |
+| Enabling bean overriding to ignore two colliding repository names. | Can mask one bean unintentionally replacing another. | Define clear owning configurations and bean names. |
+| Disabling an auto-configuration and assuming no multiple factories remain on the classpath. | Disabling one registration path does not remove dependencies or other discovery mechanisms. | Inspect dependencies, active configurations, and remaining participating registrars. |
+| Changing Commons to another version to dodge the message. | Does not fix ambiguous metadata and can skew the Spring Data BOM. | Resolve module boundaries and keep dependencies compatible. |
 
-Hai repository khác package nhưng cùng tên ngắn có thể dẫn tới xung đột tên bean theo cơ chế đặt tên được sử dụng. Tên khác nhau như CustomerAccountRepository và CustomerProfileRepository giúp thể hiện ý nghĩa và giảm sự nhầm lẫn, nhưng không thay thế cấu hình module.
+Two repositories in different packages with the same short name can cause bean name collisions depending on the naming strategy used. Distinct names like CustomerAccountRepository and CustomerProfileRepository express intent and reduce confusion, though they do not replace module configuration.
 
-## 12. Quy trình đối chiếu một ứng dụng nhiều store
+## 12. Verification Workflow for a Multi-Store Application
 
-Một quy trình có thể áp dụng khi cấu hình hoặc điều tra:
+A workflow you can apply when configuring or investigating:
 
-1. Liệt kê các module Spring Data thực sự có trên classpath, kể cả dependency bắc cầu.
-2. Xác định từng repository phải thuộc module nào.
-3. Kiểm tra hệ interface và mapping domain có nhất quán với mục đích đó không.
-4. Xác định vùng quét của từng cấu hình repository.
-5. Kiểm tra domain có được hạ tầng của module quản lý không.
-6. Kiểm tra repository bean cần dùng đã được tạo và inject đúng kiểu.
-7. Thực hiện một thao tác dữ liệu phù hợp trên từng repository trong môi trường thực hành.
-8. Đánh giá riêng những yêu cầu liên quan nhiều store như transaction và đồng bộ.
+1. List the Spring Data modules actually present on the classpath, including transitive dependencies.
+2. Determine which module each repository should belong to.
+3. Verify that the interface hierarchy and domain mapping are consistent with that intent.
+4. Define the scanning scope for each repository configuration.
+5. Verify that the domain is managed by the module's infrastructure.
+6. Verify that the required repository beans are created and injected with the right types.
+7. Execute a suitable data operation on each repository in a working environment.
+8. Separately evaluate cross-store requirements such as transactions and synchronization.
 
-Bảng đối chiếu cho ví dụ:
+Verification table for the example:
 
-| Mục cần xác nhận | Tài khoản | Hồ sơ |
+| Item to verify | Account | Profile |
 | --- | --- | --- |
-| Module mong muốn | JPA | MongoDB |
-| Interface đặc trưng | JpaRepository | MongoRepository |
-| Mapping domain | @Entity | @Document |
-| Vùng repository | account.repository | profile.repository |
-| Hạ tầng cần có | Persistence unit và datasource phù hợp. | MongoDB infrastructure phù hợp. |
-| Kiểu ID | Long | String |
+| Expected module | JPA | MongoDB |
+| Specific interface | JpaRepository | MongoRepository |
+| Domain mapping | @Entity | @Document |
+| Repository scope | account.repository | profile.repository |
+| Required infrastructure | Appropriate persistence unit and datasource. | Appropriate MongoDB infrastructure. |
+| ID type | Long | String |
 
-Từng mức xác nhận có ý nghĩa riêng. Inject được bean chứng minh việc đăng ký/injection, còn thao tác thực tế thành công mới cung cấp thêm bằng chứng về kết nối và thực thi đường dữ liệu được dùng.
+Each verification level has its own meaning. Successfully injecting a bean proves registration/injection, while a successful real operation provides additional evidence about connectivity and execution along the data path in use.
 
-## 13. Bài tập vận dụng
+## 13. Practice Exercises
 
-### Bài tập 1: Phân loại bốn candidate
+### Exercise 1: Classifying Four Candidates
 
-Một ứng dụng có module JPA và MongoDB. Hãy phân tích:
+An application has the JPA and MongoDB modules. Analyze:
 
-1. Repository kế thừa JpaRepository, domain chỉ có @Entity.
-2. Repository kế thừa CrudRepository, domain chỉ có @Document.
-3. Repository kế thừa CrudRepository, domain không có dấu hiệu của module.
-4. Repository kế thừa CrudRepository, domain mang cả @Entity và @Document.
+1. A repository extending JpaRepository whose domain only has @Entity.
+2. A repository extending CrudRepository whose domain only has @Document.
+3. A repository extending CrudRepository whose domain has no module signals.
+4. A repository extending CrudRepository whose domain carries both @Entity and @Document.
 
-Với mỗi trường hợp, giải thích dấu hiệu nào giúp phân loại hoặc điều gì khiến cấu hình chưa rõ. Không chỉ dựa vào tên interface.
+For each case, explain which signals enable classification or what makes the configuration unclear. Do not rely solely on interface names.
 
-### Bài tập 2: Tách phạm vi quét
+### Exercise 2: Separating Scanning Scopes
 
-Ứng dụng đang để cả hai cấu hình JPA và MongoDB quét package cha chứa mọi repository.
+An application currently has both JPA and MongoDB configurations scanning a parent package containing all repositories.
 
-Hãy đề xuất bố cục package và hai phạm vi quét riêng. Giải thích vì sao sau khi tách package, domain và hệ interface vẫn cần mapping hoặc dấu hiệu module phù hợp.
+Propose a package layout and two separate scanning scopes. Explain why, even after separating packages, domains and interface hierarchies still need appropriate mappings or module signals.
 
-### Bài tập 3: Phân biệt module và nguồn dữ liệu
+### Exercise 3: Distinguishing Module and Data Source
 
-Một repository đã chắc chắn là JPA nhưng ứng dụng có hai entity manager factory.
+A repository is definitively JPA, but the application has two entity manager factories.
 
-Giải thích tại sao strict repository configuration chưa chọn xong cơ sở dữ liệu vật lý cho repository đó. Nêu những liên kết cấu hình cần làm rõ tiếp theo.
+Explain why strict repository configuration has not finished selecting the physical database for that repository. State the configuration links that must be clarified next.
 
-### Bài tập 4: Đọc thông báo đúng ngữ cảnh
+### Exercise 4: Reading Messages in Context
 
-Log cho biết module JPA không thể gán an toàn một candidate có domain MongoDB. Sau đó MongoDB đăng ký candidate và service inject thành công.
+Logs indicate that the JPA module could not safely assign a candidate that has a MongoDB domain. Afterward, MongoDB registers the candidate and the service injects it successfully.
 
-Hãy xác định thông tin nào là chẩn đoán bình thường và những bằng chứng nào còn cần có trước khi kết luận thao tác dữ liệu hoạt động.
+Identify which information is normal diagnostic output and what evidence is still needed before concluding that data operations work.
 
-Một cấu hình nhiều store rõ ràng giữ được ba ranh giới: repository thuộc module nào, module đó sử dụng hạ tầng nào và nghiệp vụ phối hợp dữ liệu ra sao. Strict repository configuration hỗ trợ ranh giới đầu tiên; hai ranh giới còn lại cần được thiết kế và cấu hình theo khả năng thực tế của từng kho dữ liệu.
+A clear multi-store configuration maintains three boundaries: which module a repository belongs to, which infrastructure that module uses, and how business logic coordinates data. Strict repository configuration supports the first boundary; the remaining two must be designed and configured according to the actual capabilities of each data store.

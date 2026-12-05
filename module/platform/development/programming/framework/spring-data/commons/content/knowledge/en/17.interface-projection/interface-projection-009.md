@@ -1,31 +1,31 @@
-# Vì sao đổi kiểu trả về của phương thức CRUD cơ sở không tự tạo projection?
+# Why changing a base CRUD method's return type does not automatically create a projection
 
-## 1. Hai câu hỏi phải được trả lời riêng
+## 1. Two questions that must be answered separately
 
-Một interface projection mô tả góc nhìn đọc dữ liệu. Chẳng hạn, thay vì lấy toàn bộ `Customer`, ứng dụng chỉ muốn nhận `firstName` và `lastName`.
+An interface projection describes a data read view. For example, instead of fetching the entire `Customer`, the application wants to receive only `firstName` and `lastName`.
 
-Tuy nhiên, việc viết tên projection vào kiểu trả về chưa đủ để biến mọi phương thức repository thành một truy vấn projection. Cần kiểm tra hai vấn đề khác nhau:
+However, writing the projection name as the return type is not enough to turn every repository method into a projection query. Two distinct issues must be checked:
 
-1. **Java có cho phép chữ ký đó không?** Khi kế thừa một phương thức, kiểu trả về phải tuân thủ quy tắc override và generic.
-2. **Spring Data sẽ thực thi phương thức qua đường nào?** Một phương thức CRUD cơ sở vẫn có thể được chuyển tới implementation CRUD, thay vì được xử lý như query method tạo projection.
+1. **Does Java allow that signature?** When inheriting a method, the return type must obey override and generics rules.
+2. **Which execution path will Spring Data take for the method?** A base CRUD method can still be routed to the CRUD implementation instead of being handled as a projection-producing query method.
 
-Quy tắc cốt lõi của Spring Data Commons là: **khai báo lại phương thức cơ sở với kiểu trả về khác không tự chuyển nó thành query method dùng projection**. Phương thức cơ sở được xử lý theo hợp đồng CRUD của domain type. Muốn có projection, cần một đường truy vấn hoặc phép chuyển đổi được định nghĩa rõ ràng.
+The core rule in Spring Data Commons is: **redeclaring a base method with a different return type does not automatically turn it into a projection query method**. Base methods are handled under the domain type's CRUD contract. To obtain a projection, you need an explicitly defined query path or conversion step.
 
-Một số mô-đun hỗ trợ dùng annotation query để đưa một khai báo tương ứng sang đường xử lý query. Đây là khả năng riêng cần kiểm tra, không phải hệ quả tự động của việc đổi return type.
+Some modules allow using a query annotation to route a matching declaration through the query execution path. That is a module-specific capability to verify, not an automatic consequence of changing the return type.
 
-## 2. Mô hình dữ liệu dùng trong bài
+## 2. Data model used in this lesson
 
-Giả sử domain type `Customer` đã được mapping với kho dữ liệu:
+Suppose the `Customer` domain type is mapped to the datastore:
 
-| Thuộc tính | Kiểu minh họa | Vai trò |
+| Property | Example type | Role |
 | --- | --- | --- |
-| `id` | `Long` | Định danh của Customer |
-| `firstName` | `String` | Tên gọi |
-| `lastName` | `String` | Họ |
-| `email` | `String` | Địa chỉ liên hệ |
-| `status` | `String` | Trạng thái |
+| `id` | `Long` | Customer identifier |
+| `firstName` | `String` | Given name |
+| `lastName` | `String` | Family name |
+| `email` | `String` | Contact address |
+| `status` | `String` | Status |
 
-Projection đọc tên:
+Name-reading projection:
 
 ```java
 public interface CustomerName {
@@ -34,15 +34,15 @@ public interface CustomerName {
 }
 ```
 
-Trong các ví dụ, `Customer` không implement `CustomerName`. Interface này là kiểu kết quả đọc riêng, do cơ chế projection thích hợp tạo ra.
+In these examples, `Customer` does not implement `CustomerName`. This interface is a dedicated read result type created by the appropriate projection mechanism.
 
-Dù entity có hai getter cùng tên, nó không tự implement một interface Java chỉ vì các phương thức trông giống nhau. Java không coi hai kiểu là tương thích chỉ dựa trên việc chúng có cùng tập getter.
+Even if an entity has two getters with the same names, it does not automatically implement a Java interface simply because the methods look alike. Java does not treat two types as compatible based solely on having the same set of getters.
 
-Các ví dụ repository giả định mô-đun và phiên bản đang dùng hỗ trợ dạng query được nêu. Mapping domain, cấu hình repository và dependency phải phù hợp với kho dữ liệu thực tế.
+The repository examples assume the module and version in use support the described query forms. Domain mapping, repository configuration, and dependencies must match your actual datastore.
 
-## 3. Phương thức CRUD cơ sở có hợp đồng riêng
+## 3. Base CRUD methods have their own contract
 
-Với repository:
+Given a repository:
 
 ```java
 import org.springframework.data.repository.CrudRepository;
@@ -52,24 +52,24 @@ public interface CustomerRepository
 }
 ```
 
-Các phương thức cơ sở làm việc với domain type `Customer` và kiểu định danh `Long`.
+The base methods operate on the `Customer` domain type and `Long` identifier type.
 
-| Phương thức cơ sở | Hình dạng kết quả hoặc tác dụng |
+| Base method | Result shape or effect |
 | --- | --- |
 | `findById(Long id)` | `Optional<Customer>` |
-| `findAll()` | `Iterable<Customer>` theo hợp đồng CrudRepository |
-| `save(S entity)` với `S extends Customer` | Lưu và trả về entity theo hợp đồng phương thức |
-| `existsById(Long id)` | Trả trạng thái tồn tại |
-| `count()` | Trả số lượng |
-| `deleteById(Long id)` | Thực hiện thao tác xóa |
+| `findAll()` | `Iterable<Customer>` per the `CrudRepository` contract |
+| `save(S entity)` with `S extends Customer` | Saves and returns the entity per the method contract |
+| `existsById(Long id)` | Returns existence status |
+| `count()` | Returns count |
+| `deleteById(Long id)` | Executes deletion |
 
-Implementation cụ thể do mô-đun cung cấp, chẳng hạn implementation repository cho JPA hoặc cho một kho tài liệu. Việc khai báo một interface projection trong ứng dụng không tự sửa implementation CRUD đó.
+The concrete implementation is provided by the module, such as the repository implementation for JPA or a document store. Declaring a projection interface in the application does not alter that CRUD implementation.
 
-Đặc biệt, `save`, `deleteById`, `count` hay `existsById` không trở thành các thao tác đọc những trường tùy chọn của projection chỉ vì sửa kiểu trả về ở interface.
+In particular, `save`, `deleteById`, `count`, or `existsById` do not become operations that read selected projection fields merely by changing return types on the interface.
 
-## 4. Trường hợp thứ nhất: Java không cho override kiểu trả về
+## 4. First case: Java forbids overriding the return type
 
-Đoạn sau không phải một cách khai báo projection hợp lệ:
+The following is not a valid way to declare a projection:
 
 ```java
 import java.util.Optional;
@@ -79,27 +79,27 @@ import org.springframework.data.repository.CrudRepository;
 public interface IncorrectCustomerRepository
         extends CrudRepository<Customer, Long> {
 
-    // Không biên dịch: kiểu trả về không tương thích với phương thức cha.
+    // Does not compile: return type is incompatible with parent method.
     Optional<CustomerName> findById(Long id);
 }
 ```
 
-Phương thức kế thừa trả `Optional<Customer>`, còn khai báo mới trả `Optional<CustomerName>`. Hai kiểu generic này không có quan hệ subtype cần thiết để override.
+The inherited method returns `Optional<Customer>`, whereas the new declaration returns `Optional<CustomerName>`. These two generic types lack the subtype relationship required for an override.
 
-Ngay cả khi một domain type thực sự implement `CustomerName`, `Optional<Customer>` vẫn không tự trở thành subtype của `Optional<CustomerName>`. Generic như Optional không tự có tính hiệp biến theo quan hệ subtype của phần tử.
+Even if a domain type actually implemented `CustomerName`, `Optional<Customer>` would still not become a subtype of `Optional<CustomerName>`. Generics such as `Optional` are not covariant in their element type's subtype relationship.
 
-Quy tắc tương tự áp dụng khi thử đổi `findAll()` sang collection của projection:
+The same rule applies when trying to change `findAll()` to a projection collection:
 
 ```java
-// Cũng không phải override hợp lệ của Iterable<Customer> findAll().
+// Also not a valid override of Iterable<Customer> findAll().
 List<CustomerName> findAll();
 ```
 
-`List<CustomerName>` không phải subtype của `Iterable<Customer>`. Annotation Spring Data không thể làm một chữ ký vi phạm quy tắc Java trở thành hợp lệ.
+`List<CustomerName>` is not a subtype of `Iterable<Customer>`. Spring Data annotations cannot make a signature that violates Java rules valid.
 
-### 4.1. Đổi collection bao ngoài có thể hợp lệ nhưng vẫn là entity
+### 4.1. Narrowing the outer collection can be valid, yet elements remain entities
 
-Về mặt Java, kiểu trả về có thể được thu hẹp nếu vẫn tương thích:
+In Java, a return type can be narrowed if it remains compatible:
 
 ```java
 import java.util.List;
@@ -114,13 +114,13 @@ public interface CustomerRepository
 }
 ```
 
-`List<Customer>` là một subtype của `Iterable<Customer>`. Việc triển khai và thích nghi kiểu collection vẫn phải phù hợp với mô-đun đang dùng, nhưng điểm quan trọng là **phần tử vẫn là Customer**.
+`List<Customer>` is a subtype of `Iterable<Customer>`. Collection implementation and adaptation must still fit the module in use, but the key point is that **each element is still a `Customer`**.
 
-Thay đổi lớp bao collection không đồng nghĩa tạo interface projection. Hình dạng collection và hình dạng từng phần tử là hai phần riêng của hợp đồng kết quả.
+Changing the outer collection wrapper does not create an interface projection. Collection shape and per-element shape are two separate parts of the result contract.
 
-## 5. Trường hợp thứ hai: biên dịch được nhưng vẫn khớp CRUD cơ sở
+## 5. Second case: compiles, yet still matches base CRUD
 
-Có thể người viết tránh xung đột Java bằng cách chỉ kế thừa marker interface `Repository`:
+One might try avoiding the Java conflict by extending only the `Repository` marker interface:
 
 ```java
 import java.util.Optional;
@@ -134,58 +134,58 @@ public interface MisleadingCustomerReads
 }
 ```
 
-Vì `Repository` không trực tiếp khai báo `findById`, trình biên dịch không phải kiểm tra override với `Optional<Customer>`. Điều đó không có nghĩa Spring Data sẽ tự coi phương thức này là một derived query projection mới.
+Because `Repository` does not directly declare `findById`, the compiler has no override check against `Optional<Customer>`. That does not mean Spring Data will automatically treat this method as a new derived projection query.
 
-Spring Data hỗ trợ chọn lọc các phương thức của repository cơ sở. Khi khai báo một phương thức khớp hợp đồng cơ sở như `findById`, hạ tầng có thể chuyển lời gọi tới implementation CRUD tương ứng. Kiểu trả về khác không tự thay đổi đường thực thi đó.
+Spring Data supports selectively declaring methods from base repository interfaces. When you declare a method matching a base contract such as `findById`, the infrastructure can route the call to the corresponding CRUD implementation. A different return type does not by itself alter that execution path.
 
-Nếu đường CRUD trả Customer, việc viết generic `Optional<CustomerName>` không biến đối tượng bên trong thành một proxy CustomerName.
+If the CRUD path returns `Customer`, writing the generic `Optional<CustomerName>` does not turn the inner object into a `CustomerName` proxy.
 
-Ví dụ nơi vấn đề có thể lộ ra:
+Example where the problem can surface:
 
 ```java
 CustomerName name = repository.findById(42L)
         .orElseThrow(() -> new IllegalStateException("Customer not found"));
 ```
 
-Nếu đối tượng thực tế bên trong là Customer không implement CustomerName, việc sử dụng nó như CustomerName có thể gây `ClassCastException`. Chi tiết phát hiện lỗi còn tùy mô-đun, kiểm tra metadata và implementation; không nên dựa vào việc một trường hợp biên dịch hoặc khởi động được để coi chữ ký đó là projection hợp lệ.
+If the actual inner object is a `Customer` that does not implement `CustomerName`, using it as `CustomerName` can throw `ClassCastException`. Exact error detection details depend on the module, metadata checks, and implementation; never rely on a case compiling or starting up as proof that such a signature is a valid projection.
 
-### 5.1. Vì sao Optional có thể làm lỗi xuất hiện muộn?
+### 5.1. Why can `Optional` delay when the error surfaces?
 
-Ở runtime, lớp bao vẫn chỉ là Optional. Generic không tự thêm một bước chuyển đổi entity sang projection vào bên trong Optional.
+At runtime, the outer wrapper is still just an `Optional`. Generics do not inject an entity-to-projection conversion step inside `Optional`.
 
-Những thao tác chỉ hỏi `isPresent()` có thể chưa cần lấy phần tử dưới kiểu CustomerName, nên chưa bộc lộ lỗi kiểu. Khi lấy phần tử và gọi accessor qua kiểu projection, sự không tương thích mới có thể xuất hiện.
+Operations that only check `isPresent()` may not need to extract the element as `CustomerName`, so no type mismatch surfaces yet. Only when retrieving the element and invoking accessors via the projection type can the incompatibility appear.
 
-Điều đó giải thích vì sao kiểm tra “phương thức trả một Optional không rỗng” chưa đủ để xác nhận projection.
+That explains why checking "the method returned a non-empty `Optional`" is insufficient to verify a projection.
 
-## 6. Return type không tự chọn lại đường thực thi
+## 6. Return type does not re-route the execution path
 
-Có thể hình dung hai đường khác nhau:
+You can visualize two different paths:
 
 ```text
-Phương thức khớp CRUD cơ sở
-    → implementation CRUD của mô-đun
-    → kết quả theo hợp đồng entity của phương thức cơ sở
+Method matching base CRUD
+    → module's CRUD implementation
+    → result per the base method's entity contract
 
-Query method có hỗ trợ projection
-    → phân tích hoặc thực thi truy vấn
-    → xử lý kết quả query theo kiểu projection được khai báo
+Query method supporting projections
+    → parse or execute query
+    → process query result according to the declared projection type
 ```
 
-Ở đường query, kiểu trả về là thông tin quan trọng cho cơ chế projection. Nhưng thông tin đó không tự làm mọi phương thức cơ sở đổi sang đường query.
+On the query path, the return type is key input for the projection mechanism. However, that information does not automatically switch every base method over to the query path.
 
-Java cũng không cho overload hai phương thức chỉ bằng cách đổi return type. Hai khai báo cùng tên và cùng danh sách tham số không trở thành hai API khác nhau chỉ vì một bên trả Customer còn bên kia trả CustomerName.
+Java also forbids overloading two methods solely by return type. Two declarations with the same name and parameter list do not become two distinct APIs simply because one returns `Customer` and the other returns `CustomerName`.
 
-Cần phân biệt ba việc:
+Distinguish three things:
 
-- **Khai báo kiểu:** điều người viết nói caller sẽ nhận.
-- **Định tuyến phương thức:** implementation hoặc query nào thực sự chạy.
-- **Chuyển đổi kết quả:** có thực sự tạo projection hay chỉ trả lại đối tượng nguồn.
+- **Type declaration:** what the author says callers will receive.
+- **Method routing:** which implementation or query actually runs.
+- **Result conversion:** whether a projection is actually created or the source object is returned as-is.
 
-Một chữ ký đáng tin cậy cần ba việc này phù hợp với nhau.
+A reliable signature requires all three to align.
 
-## 7. Cách thông thường: tạo query method có tên riêng
+## 7. Standard approach: create a separately named query method
 
-Thay vì đổi kiểu trả về của `findById`, hãy giữ phương thức CRUD đúng hợp đồng và thêm một query method riêng:
+Instead of changing the return type of `findById`, keep the CRUD method true to its contract and add a separate query method:
 
 ```java
 import java.util.List;
@@ -203,59 +203,59 @@ public interface CustomerRepository
 }
 ```
 
-Ở đây:
+Here:
 
-- `findById(Long)` kế thừa từ CrudRepository tiếp tục trả `Optional<Customer>`.
-- `findProjectedById(Long)` là phương thức riêng, không phải khai báo lại phương thức CRUD cùng tên.
-- `findProjectedByStatus...` là query đọc nhiều kết quả theo trạng thái.
+- `findById(Long)` inherited from `CrudRepository` continues returning `Optional<Customer>`.
+- `findProjectedById(Long)` is a separate method, not a redeclaration of the CRUD method of the same name.
+- `findProjectedByStatus...` is a multi-result read query filtered by status.
 
-Trong quy tắc đặt tên derived query, phần mô tả giữa `find` và `By`, như `Projected`, giúp tạo tên phương thức riêng. **Từ Projected không phải annotation hay công tắc đặc biệt để bật projection.** Hình dạng projection đến từ return type và cơ chế query được hỗ trợ.
+In derived query naming rules, descriptive text between `find` and `By`, such as `Projected`, creates a distinct method name. **The word `Projected` is not a special annotation or switch that turns projections on.** The projection shape comes from the return type and supported query mechanism.
 
-Ví dụ sử dụng:
+Example usage:
 
 ```java
 Optional<Customer> entity = repository.findById(42L);
 Optional<CustomerName> view = repository.findProjectedById(42L);
 ```
 
-Hai phương thức thể hiện hai mục đích đọc khác nhau. Điều này cũng làm mã gọi dễ hiểu hơn: nơi cần entity dùng hợp đồng entity, nơi cần góc nhìn đọc dùng query projection.
+The two methods express two distinct read intents. This also makes calling code clearer: places needing an entity use the entity contract, while places needing a read view use the projection query.
 
-### 7.1. Tên query vẫn phải khớp thuộc tính domain
+### 7.1. The query name must still match domain properties
 
-`findProjectedById` phân tích phần điều kiện `Id` theo domain model. Trong ví dụ, thuộc tính định danh thực sự tên là `id`, nên tên này phù hợp.
+`findProjectedById` parses the `Id` condition against the domain model. In this example, the identifier property is genuinely named `id`, so this name fits.
 
-Nếu thuộc tính định danh tên là `customerId`, một query method có thể cần tên như:
+If the identifier property were named `customerId`, a query method might need a name like:
 
 ```java
 Optional<CustomerName> findProjectedByCustomerId(Long customerId);
 ```
 
-Không chỉ đổi tên phương thức rồi bỏ qua việc kiểm tra property path. Tên mới phải là query hợp lệ của mô-đun đang dùng.
+Do not just rename the method and skip checking the property path. The new name must be a valid query for the module in use.
 
-## 8. Tên CRUD dành riêng và thuộc tính có tên id
+## 8. Reserved CRUD names vs. a property named `id`
 
-`findById` của repository cơ sở có ý nghĩa tìm theo định danh được metadata của domain xác định. Ý nghĩa này không nhất thiết trùng với việc tìm một thuộc tính thường có tên `id`.
+The base repository's `findById` means finding by the identifier determined by domain metadata. That meaning does not necessarily coincide with searching a regular property named `id`.
 
-Giả sử một model có:
+Suppose a model has:
 
-- Thuộc tính `pk` là định danh theo mapping của mô-đun.
-- Thuộc tính `id` là một giá trị nghiệp vụ khác.
+- Property `pk` as the identifier per the module's mapping.
+- Property `id` as a separate business value.
 
-Khi đó cần phân biệt:
+Then you must distinguish:
 
-| Phương thức | Ý nghĩa cần hiểu |
+| Method | Intended meaning |
 | --- | --- |
-| `findById(value)` theo hợp đồng cơ sở | Tìm theo định danh `pk` |
-| `findProjectedById(value)` theo derived query | Tìm theo thuộc tính domain tên `id` |
-| `findProjectedByPk(value)` theo derived query | Tìm theo thuộc tính `pk` |
+| `findById(value)` per base contract | Finds by the `pk` identifier |
+| `findProjectedById(value)` per derived query | Finds by the domain property named `id` |
+| `findProjectedByPk(value)` per derived query | Finds by the `pk` property |
 
-Bảng giả định mô-đun hỗ trợ các derived query tương ứng. Nó cho thấy việc đổi tên để tránh phương thức cơ sở cần đi cùng kiểm tra ý nghĩa điều kiện.
+This table assumes the module supports the corresponding derived queries. It shows why renaming to avoid a base method must be accompanied by checking predicate semantics.
 
-Nếu mô hình có định danh phức hợp hoặc property path lồng nhau, phải xác định đúng cấu trúc domain và kiểu tham số thay vì suy từ tên `findById` quen thuộc.
+If the model has a composite identifier or nested property paths, identify the exact domain structure and parameter types rather than guessing from the familiar `findById` name.
 
-## 9. Chỉ kế thừa Repository khi muốn một giao diện đọc nhỏ
+## 9. Extend only `Repository` when you want a small read interface
 
-Nếu một thành phần chỉ cần một query projection, có thể khai báo một interface hẹp:
+If a component only needs a projection query, you can declare a narrow interface:
 
 ```java
 import java.util.Optional;
@@ -269,21 +269,21 @@ public interface CustomerNameReads
 }
 ```
 
-Cách này không công khai toàn bộ CRUD trong interface đó. Tuy nhiên, yếu tố tránh nhầm lẫn ở đây vẫn là phương thức có tên query riêng phù hợp, không phải chỉ vì interface cha là Repository.
+This avoids exposing full CRUD methods on that interface. Still, what prevents ambiguity here is the properly named dedicated query method, not merely having `Repository` as the parent interface.
 
-Chỉ kế thừa Repository rồi đặt lại `findById` với return type khác vẫn gặp vấn đề định tuyến phương thức cơ sở đã phân tích ở trên.
+Extending only `Repository` and still redeclaring `findById` with a different return type runs into the same base-method routing issue analyzed earlier.
 
-Tương tự, không nên coi `@RepositoryDefinition` hoặc một cách khai báo metadata tương đương là cơ chế tự biến base method thành projection. Cần nhìn cả hợp đồng domain, phương thức đã khai báo và đường thực thi của mô-đun.
+Similarly, do not treat `@RepositoryDefinition` or equivalent metadata declarations as a mechanism that automatically turns base methods into projections. Inspect the domain contract, declared methods, and module execution path together.
 
-## 10. Ngoại lệ cần kiểm tra: annotation query của mô-đun
+## 10. Exception to verify: module query annotations
 
-Một số mô-đun cho phép annotation query làm cho khai báo tương ứng được xử lý như query method, thay vì đi theo đường CRUD cơ sở. Khi đó projection có thể hoạt động theo cơ chế query đó.
+Some modules allow a query annotation to route a matching declaration as a query method instead of going through the base CRUD path. In that case, projections can operate under that query mechanism.
 
-Đây là một khả năng của mô-đun. Spring Data Commons không cung cấp một annotation query dùng chung có cùng ngôn ngữ cho mọi kho dữ liệu.
+This is a module-specific capability. Spring Data Commons does not provide a single universal query annotation with one query language across all datastores.
 
-### 10.1. Ví dụ riêng cho Spring Data JPA
+### 10.1. Spring Data JPA-specific example
 
-Giả sử `Customer` là JPA entity có entity name `Customer`, có định danh `Long` ở thuộc tính `id`, và dự án hỗ trợ interface projection từ query tương ứng:
+Suppose `Customer` is a JPA entity named `Customer`, with a `Long` identifier on property `id`, and the project supports interface projections from the corresponding query:
 
 ```java
 import java.util.Optional;
@@ -302,32 +302,32 @@ public interface CustomerExplicitReads
 }
 ```
 
-Trong ví dụ này, yếu tố quyết định là annotation `org.springframework.data.jpa.repository.Query` và đường xử lý query của JPA, không phải việc Optional chứa tên một interface khác.
+In this example, the decisive factor is the `org.springframework.data.jpa.repository.Query` annotation and JPA's query execution path, not that `Optional` contains another interface name.
 
-Các alias `firstName` và `lastName` thể hiện hình dạng kết quả cần cho accessor của projection. Query, alias và mapping vẫn phải được kiểm chứng trong phiên bản đang dùng.
+The aliases `firstName` and `lastName` define the result shape required for the projection's accessors. Query, aliases, and mapping must still be verified in your version.
 
-### 10.2. Annotation không vượt qua quy tắc Java
+### 10.2. Annotations do not override Java rules
 
-Nếu cùng chữ ký trên được đặt vào interface kế thừa `CrudRepository<Customer, Long>`, xung đột giữa `Optional<Customer>` và `Optional<CustomerName>` vẫn là vấn đề của trình biên dịch.
+If that same signature were placed in an interface extending `CrudRepository<Customer, Long>`, the conflict between `Optional<Customer>` and `Optional<CustomerName>` would remain a compiler error.
 
-`@Query` không làm kiểu generic không tương thích trở thành một override hợp lệ. Ví dụ dùng marker Repository để không kế thừa trực tiếp khai báo có kiểu trả về xung đột ở mức Java.
+`@Query` does not make incompatible generic types a valid override. The example uses the `Repository` marker so it does not directly inherit a Java-conflicting return type declaration.
 
-### 10.3. Không chuyển nguyên ví dụ sang mô-đun khác
+### 10.3. Do not copy this example verbatim to another module
 
-Một kho tài liệu có thể có annotation Query riêng, ngôn ngữ query khác và cơ chế ánh xạ khác. Một mô-đun khác có thể không hỗ trợ thay đường xử lý của phương thức cơ sở theo cùng cách.
+A document store may have its own `Query` annotation, a different query language, and different mapping mechanics. Another module might not support overriding base method routing in the same way.
 
-Trước khi dựa vào ngoại lệ này, cần xác nhận:
+Before relying on this exception, confirm:
 
-1. Annotation thuộc đúng mô-đun.
-2. Phiên bản hỗ trợ trường hợp phương thức đang khai báo.
-3. Query thực sự tạo được hình dạng projection.
-4. Khai báo vẫn hợp lệ theo Java.
+1. The annotation belongs to the right module.
+2. Your version supports the declared method case.
+3. The query actually produces the projection shape.
+4. The declaration remains valid under Java rules.
 
-Trong thiết kế thông thường, một tên query riêng như `findProjectedById` vẫn dễ đọc và ít gây nhầm giữa CRUD với query projection hơn.
+In normal design, a dedicated query name like `findProjectedById` remains easier to read and less prone to confusing CRUD with projection queries.
 
-## 11. Phương án khác: giữ CRUD và chuyển thành DTO tường minh
+## 11. Alternative: keep CRUD and convert explicitly to a DTO
 
-Không phải mọi nhu cầu “chỉ trả tên” đều yêu cầu query projection. Có thể đọc entity bằng CRUD rồi chuyển sang một DTO riêng:
+Not every "return only names" requirement demands a projection query. You can read the entity via CRUD and convert to a dedicated DTO:
 
 ```java
 public final class CustomerNameDto {
@@ -350,7 +350,7 @@ public final class CustomerNameDto {
 }
 ```
 
-Trong service có repository CRUD:
+In a service holding the CRUD repository:
 
 ```java
 public Optional<CustomerNameDto> readName(Long id) {
@@ -361,21 +361,21 @@ public Optional<CustomerNameDto> readName(Long id) {
 }
 ```
 
-Đây là phép chuyển đổi thật sự: tạo một đối tượng DTO từ dữ liệu của entity. Nó khác với ép kiểu Customer sang CustomerName.
+This is a genuine conversion: instantiating a DTO from the entity's data. It differs from casting `Customer` to `CustomerName`.
 
-Tuy nhiên, query CRUD đã được thực hiện theo hợp đồng lấy entity. DTO chỉ chứa hai trường không chứng minh database chỉ đọc hai trường. Nếu mục tiêu là giảm dữ liệu lấy từ kho lưu trữ, cần dùng đường query có hỗ trợ projection và kiểm tra hiệu quả thực tế.
+However, the CRUD query still ran under the entity-fetching contract. A DTO with only two fields does not prove the database read only two columns. If your goal is reducing data fetched from storage, use a projection-supporting query path and verify actual impact.
 
-Khi mapping DTO cần truy cập quan hệ lazy, vẫn phải bảo đảm phạm vi truy cập dữ liệu phù hợp. Hình dạng DTO không tự kéo dài transaction hoặc session.
+When DTO mapping needs to access lazy associations, you must still ensure an appropriate data-access scope. A DTO shape does not extend transactions or sessions on its own.
 
-### 11.1. Tạo proxy thủ công cũng là một bước riêng
+### 11.1. Creating a proxy manually is also a separate step
 
-Nếu dùng ProjectionFactory để tạo interface projection từ một entity đã tải, đó là một thao tác tường minh ở tầng ứng dụng. Nó không làm lời gọi `findById` trước đó biến thành một query chỉ lấy các trường projection.
+If you use `ProjectionFactory` to wrap an already-loaded entity in an interface projection, that is an explicit application-layer operation. It does not turn the preceding `findById` call into a query that fetched only the projection fields.
 
-Cần phân biệt “đối tượng trả cho caller có dạng projection” với “truy vấn được thực thi như một query projection”. Hai điều này có thể cùng tồn tại nhưng không đồng nghĩa.
+Distinguish "the object returned to the caller has a projection shape" from "the query executed as a projection query." Both can coexist, but they are not synonymous.
 
-## 12. Dynamic projection cũng cần query method phù hợp
+## 12. Dynamic projections also need an appropriate query method
 
-Khi mô-đun hỗ trợ dynamic projection, có thể khai báo một phương thức riêng:
+When a module supports dynamic projections, you can declare a dedicated method:
 
 ```java
 import java.util.Optional;
@@ -389,7 +389,7 @@ public interface CustomerFlexibleReads
 }
 ```
 
-Sử dụng:
+Usage:
 
 ```java
 Optional<CustomerName> name =
@@ -399,137 +399,137 @@ Optional<Customer> customer =
         repository.findProjectedById(42L, Customer.class);
 ```
 
-Phương thức này có tên và danh sách tham số riêng, đồng thời khai báo tham số kiểu projection theo cơ chế được hỗ trợ. Nó không chỉ sửa generic của base method `findById(Long)`.
+This method has its own name and parameter list, and declares the projection type parameter per the supported mechanism. It does not merely tweak generics on the base `findById(Long)` method.
 
-Không thay đổi tùy ý một phương thức thành generic rồi coi framework sẽ tự suy kiểu kết quả theo phép gán của caller. Dynamic projection là một hợp đồng cụ thể, không phải hệ quả tự động của type erasure hoặc type inference trong Java.
+Do not arbitrarily turn a method generic and assume the framework will infer the result type from the caller's assignment target. Dynamic projection is an explicit contract, not an automatic byproduct of Java type erasure or type inference.
 
-## 13. Những cách không tạo ra phép chuyển đổi
+## 13. Approaches that do not perform conversion
 
-### 13.1. Ép kiểu
+### 13.1. Casting
 
 ```java
-// Chỉ là ép kiểu, không tạo projection.
+// Only a type cast; does not create a projection.
 CustomerName name = (CustomerName) customer;
 ```
 
-Nếu Customer không implement CustomerName, ép kiểu có thể thất bại. Nếu entity thực sự implement interface đó thì phép gán có thể hợp lệ, nhưng đối tượng vẫn là entity; không có bằng chứng về việc query đã được tối ưu theo projection.
+If `Customer` does not implement `CustomerName`, the cast fails. If the entity actually implements that interface, the assignment may succeed, yet the object remains the entity—with no guarantee the query was optimized as a projection.
 
-### 13.2. Dùng raw type hoặc bỏ qua cảnh báo generic
+### 13.2. Using raw types or suppressing generic warnings
 
-Raw Optional, raw List hoặc `@SuppressWarnings("unchecked")` chỉ làm trình biên dịch bớt kiểm tra hoặc bớt cảnh báo. Chúng không thêm bước ánh xạ các phần tử.
+Raw `Optional`, raw `List`, or `@SuppressWarnings("unchecked")` only silence compiler checks or warnings. They do not insert an element-mapping step.
 
-Một collection chứa Customer không tự thành collection chứa proxy CustomerName chỉ vì được gán qua một kiểu generic khác.
+A collection holding `Customer` does not become a collection of `CustomerName` proxies merely by assigning it through a different generic type.
 
-### 13.3. Đổi interface CRUD bao ngoài
+### 13.3. Swapping the outer CRUD interface
 
-Chuyển giữa các interface CRUD có kiểu collection khác nhau không tự tạo projection. Cần kiểm tra domain type của repository và kiểu phần tử mà phương thức cơ sở xử lý.
+Switching between CRUD interfaces with different collection return types does not automatically create projections. Check the repository's domain type and the element type handled by the base methods.
 
-Tương tự, đổi `Iterable<Customer>` thành `List<Customer>` không biến Customer thành một góc nhìn chỉ có vài trường.
+Likewise, changing `Iterable<Customer>` to `List<Customer>` does not turn `Customer` into a narrow few-field view.
 
-### 13.4. Thêm default method vào projection
+### 13.4. Adding a default method to the projection
 
-Default method có thể tính giá trị từ các accessor của một projection đã được tạo đúng. Nó không điều khiển việc base method chọn entity hay projection.
+A default method can compute values from accessors of a properly created projection. It does not control whether a base method selects an entity or a projection.
 
-Nếu đường CRUD đã trả một Customer không tương thích với CustomerName, việc CustomerName có thêm `getDisplayName()` không giải quyết được vấn đề nguồn kết quả.
+If the CRUD path already returned a `Customer` incompatible with `CustomerName`, adding `getDisplayName()` to `CustomerName` does not fix the result source mismatch.
 
-## 14. So sánh các phương án
+## 14. Comparing options
 
-| Phương án | Kết quả cần hiểu | Có tự tạo query projection không? |
+| Option | Outcome to understand | Automatically creates a projection query? |
 | --- | --- | --- |
-| Giữ `findById` của CrudRepository | Đọc entity theo hợp đồng cơ sở | Không |
-| Đổi return type không tương thích khi kế thừa CRUD | Vi phạm quy tắc override của Java | Không; có thể không biên dịch |
-| Khai báo lại `findById` trên marker Repository với return type projection | Có thể vẫn được chuyển tới implementation cơ sở | Không chỉ nhờ return type |
-| Thêm `findProjectedById` trả interface projection | Query method riêng nếu mô-đun hỗ trợ | Có cơ chế projection theo đường query |
-| Dùng query annotation phù hợp trên khai báo hợp lệ | Query tường minh theo mô-đun | Có thể, tùy hỗ trợ và mapping |
-| Gọi CRUD rồi tạo DTO | Entity được tải, sau đó chuyển đổi trong ứng dụng | Không thay đổi query đã chạy |
-| Dùng dynamic projection đúng hợp đồng | Query riêng chọn kiểu kết quả tại lời gọi | Có thể, theo hỗ trợ của mô-đun |
-| Viết implementation hoặc fragment tùy chỉnh | Hành vi do implementation định nghĩa | Phải được thực hiện tường minh |
+| Keep `CrudRepository`'s `findById` | Reads entity per base contract | No |
+| Change to an incompatible return type while extending CRUD | Violates Java override rules | No; may fail to compile |
+| Redeclare `findById` on `Repository` marker with projection return type | May still route to base implementation | Not from return type alone |
+| Add `findProjectedById` returning interface projection | Dedicated query method if module supports it | Uses projection mechanism on the query path |
+| Use an appropriate query annotation on a valid declaration | Explicit query per module | Possible, depending on support and mapping |
+| Call CRUD then build DTO | Entity is loaded, then converted in application | Does not alter the executed query |
+| Use dynamic projection per contract | Dedicated query picking result type at call site | Possible, per module support |
+| Write a custom implementation or fragment | Behavior defined by implementation | Must be implemented explicitly |
 
-Bảng này giúp tách mục tiêu “đúng kiểu đối tượng caller nhận” khỏi mục tiêu “thay đổi dữ liệu mà truy vấn lấy”. Một giải pháp cần được đánh giá theo mục tiêu thực tế, không chỉ theo hình dạng chữ ký.
+This table separates the goal of "caller receives the right object type" from the goal of "changing what data the query fetches." Any solution should be evaluated against its actual goal, not just its signature shape.
 
-## 15. Cách kiểm tra trong một dự án thực tế
+## 15. How to verify in a real project
 
-Nên kiểm tra theo thứ tự từ hợp đồng Java đến hành vi truy cập dữ liệu:
+Verify in order from the Java contract down to data-access behavior:
 
-1. Xác định domain type và ID type của repository.
-2. Liệt kê phương thức kế thừa từ interface cơ sở.
-3. Xác định phương thức đang xét có khớp base method không.
-4. Kiểm tra kiểu trả về có hợp lệ theo quy tắc override và generic không.
-5. Xác định đường xử lý: CRUD cơ sở, derived query, query tường minh hay custom implementation.
-6. Gọi phương thức với dữ liệu có thật và sử dụng các accessor của kết quả.
-7. Kiểm tra cả trường hợp không có dữ liệu và điều kiện không duy nhất nếu query yêu cầu một kết quả.
-8. Quan sát query thực tế nếu mục tiêu liên quan tới số trường hoặc lượng dữ liệu đọc.
+1. Identify the repository's domain type and ID type.
+2. List methods inherited from base interfaces.
+3. Check whether the method under review matches a base method.
+4. Verify the return type complies with override and generic rules.
+5. Determine the execution path: base CRUD, derived query, explicit query, or custom implementation.
+6. Invoke the method with real data and call the result's accessors.
+7. Test both missing-record cases and non-unique cases if the query expects a single result.
+8. Inspect actual queries if the goal involves field counts or data-read volume.
 
-Các ca đáng chú ý:
+Notable cases:
 
-| Ca | Điều cần bảo vệ |
+| Case | What to guard against |
 | --- | --- |
-| CRUD `findById` với bản ghi tồn tại | Nhận đúng entity theo hợp đồng |
-| Query `findProjectedById` với bản ghi tồn tại | Dùng được accessor của projection và nhận đúng giá trị |
-| Không có bản ghi | Nhận Optional rỗng theo hợp đồng |
-| Nhiều thuộc tính tên giống nhau hoặc alias sai | Phát hiện mapping không đúng |
-| Model có định danh không tên `id` | Query mới tìm đúng thuộc tính mong muốn |
-| Dùng annotation query đặc thù | Annotation và đường query thực sự được mô-đun hỗ trợ |
-| Entity được chuyển sang DTO | DTO đúng nhưng không kết luận sai về hình dạng query |
-| Trả kết quả qua collection hoặc Optional | Kiểm tra phần tử, không chỉ kiểm tra lớp bao hoặc kích thước |
+| CRUD `findById` with existing record | Receive the proper entity per contract |
+| `findProjectedById` query with existing record | Projection accessors work and return accurate values |
+| No matching record | Receive empty `Optional` per contract |
+| Similar property names or wrong aliases | Detect mapping mismatches |
+| Model whose identifier is not named `id` | New query targets the intended property |
+| Module-specific query annotation | Annotation and query path are genuinely supported by the module |
+| Entity converted to DTO | DTO is right, without drawing false conclusions about query shape |
+| Results returned in collection or `Optional` | Inspect elements, not just wrapper presence or size |
 
-Không cần dựa vào tên class proxy nội bộ để xác nhận hợp đồng. Quan trọng hơn là caller có dùng được kiểu công khai đã khai báo, dữ liệu đúng và query đi theo đường mong muốn.
+Do not rely on internal generated proxy class names to confirm contracts. What matters is that callers can use the declared public type, get accurate data, and queries take the intended path.
 
-Một ví dụ tạo projection từ Map trong bộ nhớ có thể kiểm tra accessor của interface, nhưng không chứng minh phương thức `findById` thật trong repository đã được định tuyến thành query projection.
+An in-memory example creating a projection from a `Map` can test the interface's accessors, but it does not prove a real repository's `findById` method is routed as a projection query.
 
-## 16. Các lỗi thường gặp và cách định hướng
+## 16. Common errors and diagnostic direction
 
-| Hiện tượng | Nguyên nhân có thể có | Hướng kiểm tra |
+| Symptom | Possible cause | Where to check |
 | --- | --- | --- |
-| Báo lỗi return type khi biên dịch | Override generic không tương thích | So chữ ký với CrudRepository sau khi thay domain type |
-| Marker Repository biên dịch nhưng dùng kết quả bị ClassCastException | Base method trả entity thay vì projection | Kiểm tra tên phương thức và đường định tuyến |
-| Optional có dữ liệu nhưng accessor lỗi | Chỉ kiểm tra lớp bao, chưa kiểm tra phần tử | Lấy phần tử và sử dụng hợp đồng projection |
-| Query method mới báo thiếu thuộc tính | Đổi tên chưa đúng domain property | Kiểm tra phần sau By và metadata định danh |
-| Thêm Query annotation vẫn không biên dịch | Annotation không sửa được quy tắc Java | Loại xung đột chữ ký trước khi xét framework |
-| Copy annotation từ mô-đun khác không hoạt động | Sai annotation hoặc ngôn ngữ query | Xác định đúng mô-đun sở hữu query engine |
-| DTO chỉ có hai trường nhưng query vẫn tải entity | Chuyển DTO sau CRUD | Phân biệt mapping ứng dụng và query projection |
-| Entity implement interface nên lỗi kiểu biến mất | Tương thích kiểu nhưng chưa có query projection | Kiểm tra mục tiêu tối ưu và truy vấn thực tế |
+| Compile-time return type error | Incompatible generic override | Compare signature with `CrudRepository` after substituting domain type |
+| `Repository` marker compiles, but using result throws `ClassCastException` | Base method returned entity instead of projection | Check method name and routing path |
+| `Optional` has data, but calling accessor fails | Checked only the wrapper, not the element | Extract element and exercise projection contract |
+| New query method reports missing property | Rename missed actual domain property | Check clause after `By` and identifier metadata |
+| Adding query annotation still fails to compile | Annotations cannot override Java rules | Resolve signature conflict before framework behavior |
+| Annotation copied from another module fails | Wrong annotation or query language | Confirm which module owns the query engine |
+| DTO has two fields, yet query still loads entity | DTO conversion after CRUD | Distinguish application mapping from query projection |
+| Entity implements interface so type error disappears | Type-compatible, yet not a query projection | Check optimization goals and actual queries |
 
-## 17. Tình huống tự đánh giá
+## 17. Self-assessment scenarios
 
-### A. Đổi Optional trong interface kế thừa CRUD
+### A. Changing `Optional` in an interface extending CRUD
 
-Một repository kế thừa `CrudRepository<Customer, Long>` rồi khai báo `Optional<CustomerName> findById(Long id)`.
+A repository extends `CrudRepository<Customer, Long>` and declares `Optional<CustomerName> findById(Long id)`.
 
-Giải thích vì sao trình biên dịch có thể bác bỏ khai báo trước khi Spring Data chạy. Liên hệ với tính bất biến kiểu generic của Optional.
+Explain why the compiler rejects this declaration before Spring Data even runs. Relate this to generic type invariance of `Optional`.
 
-### B. Chỉ kế thừa marker Repository
+### B. Extending only the `Repository` marker
 
-Nhóm bỏ CrudRepository, giữ nguyên phương thức `findById` trả CustomerName và cho rằng đã tránh được phương thức cơ sở.
+A team drops `CrudRepository`, keeps `findById` returning `CustomerName`, and assumes they avoided the base method.
 
-Phân biệt việc tránh xung đột Java với cơ chế chọn lọc base method của Spring Data. Đề xuất một query method có tên riêng.
+Distinguish avoiding a Java compiler conflict from Spring Data's selective base-method matching mechanism. Propose a separately named query method.
 
-### C. Dữ liệu có pk và id
+### C. Data has both `pk` and `id`
 
-Metadata xác định `pk` là định danh, còn `id` là mã nghiệp vụ. Nhóm đổi `findById` thành `findProjectedById`.
+Metadata designates `pk` as the identifier, while `id` is a business code. The team renames `findById` to `findProjectedById`.
 
-Giải thích vì sao điều kiện tìm kiếm có thể đã thay đổi ý nghĩa. Chọn tên query đúng nếu mục tiêu vẫn là định danh pk.
+Explain why the search condition's meaning may have changed. Choose the right query name if the intent is still searching by the `pk` identifier.
 
-### D. Dùng Query annotation
+### D. Using a `Query` annotation
 
-Một nhóm JPA muốn giữ tên `findById` và dùng query tường minh trả interface projection.
+A JPA team wants to keep the name `findById` and use an explicit query returning an interface projection.
 
-Nêu những điều kiện về Java, annotation, query và mapping cần được đáp ứng. Giải thích vì sao không được coi ví dụ đó là quy tắc chung cho mọi mô-đun Spring Data.
+List the Java, annotation, query, and mapping conditions that must be met. Explain why this example cannot be treated as a universal rule across all Spring Data modules.
 
-### E. Ép kiểu sau khi đọc entity
+### E. Casting after reading an entity
 
-Một service lấy Customer từ CRUD rồi ép sang CustomerName vì hai kiểu có cùng getter.
+A service fetches `Customer` via CRUD and casts it to `CustomerName` because both types have the same getters.
 
-Giải thích vì sao phép ép kiểu không tạo proxy projection. Đề xuất một phép chuyển đổi tường minh và nêu giới hạn của nó đối với dữ liệu đã đọc từ database.
+Explain why casting does not create a projection proxy. Propose an explicit conversion and state its limitation regarding data already read from the database.
 
-### F. Chỉ kiểm tra Optional không rỗng
+### F. Checking only that `Optional` is non-empty
 
-Một ca kiểm tra gọi phương thức có kiểu khai báo `Optional<CustomerName>` và chỉ xác nhận `isPresent()` trả true.
+A test calls a method declared to return `Optional<CustomerName>` and only asserts that `isPresent()` returns true.
 
-Chỉ ra vì sao ca này chưa chứng minh phần tử có đúng hợp đồng projection. Nêu hành vi công khai cần kiểm tra thêm.
+Point out why this test does not prove the element satisfies the projection contract. Identify the public behaviors that should also be tested.
 
-## 18. Quy tắc áp dụng
+## 18. Practical rule to apply
 
-Giữ phương thức CRUD cơ sở đúng với hợp đồng domain type. Khi cần một interface projection, hãy tạo query method riêng có tên và property path hợp lệ, hoặc dùng một cơ chế query tường minh đã được mô-đun xác nhận hỗ trợ.
+Keep base CRUD methods aligned with the domain type's contract. When you need an interface projection, create a dedicated query method with a valid name and property path, or use an explicit query mechanism confirmed to be supported by your module.
 
-Nếu chọn đọc entity rồi chuyển đổi ở service, hãy mô tả đúng đó là bước mapping trong ứng dụng. Kiểu trả về chỉ có ý nghĩa khi phù hợp cả với quy tắc Java, đường thực thi của Spring Data và đối tượng thực tế được trả cho caller.
+If you choose to read entities and convert them in the service, describe that accurately as application-layer mapping. A return type is only meaningful when it aligns with Java rules, Spring Data's execution routing, and the actual runtime object returned to callers.

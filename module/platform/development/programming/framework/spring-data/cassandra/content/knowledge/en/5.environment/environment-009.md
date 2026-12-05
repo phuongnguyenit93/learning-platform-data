@@ -1,58 +1,58 @@
-# Phân biệt cấu hình một node với cụm nhiều node trong Cassandra
+# Distinguishing Single-Node Configuration from Multi-Node Clusters in Cassandra
 
-Khi phát triển ứng dụng bằng **Spring Data Cassandra**, có thể chạy Apache Cassandra trên một node ở máy cá nhân hoặc kết nối đến một cụm gồm nhiều node trong môi trường kiểm thử và production. Cú pháp CQL, entity mapping, repository và CassandraTemplate về cơ bản vẫn giống nhau, nhưng **cách cấu hình và các bảo đảm vận hành thay đổi đáng kể**: dữ liệu có được nhân bản hay không, hệ thống chịu được lỗi node nào, client khám phá topology ra sao và consistency level nào thực sự khả dụng.
+When developing applications with **Spring Data Cassandra**, you can run Apache Cassandra on a single node on your personal machine or connect to a cluster of multiple nodes in test and production environments. CQL syntax, entity mapping, repositories, and `CassandraTemplate` remain fundamentally the same, yet **how they are configured and what operational guarantees hold change significantly**: whether data is replicated, which node failures the system survives, how clients discover topology, and which consistency levels are genuinely available.
 
-Bài học thuộc chương **Môi trường** của module `SPRING_DATA_CASSANDRA`. Mục tiêu là nhận diện chính xác cấu hình một node và nhiều node, thiết lập keyspace/driver phù hợp, kiểm tra cluster đang hoạt động và tránh những giả định sai khi chuyển ứng dụng từ môi trường phát triển sang cụm phân tán.
+This lesson belongs to the **Environment** chapter of the `SPRING_DATA_CASSANDRA` module. The goal is to accurately distinguish single-node and multi-node configurations, configure keyspaces and the driver properly, inspect running clusters, and avoid false assumptions when moving an application from development to a distributed cluster.
 
-## 1. Những khái niệm không được nhầm lẫn
+## 1. Concepts That Must Not Be Confused
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| **Node** | Một tiến trình Cassandra với dữ liệu cục bộ, commit log, memtable và SSTable riêng | Một máy ảo chạy một tiến trình Cassandra |
-| **Cluster** | Tập các node Cassandra phối hợp lưu và phục vụ dữ liệu | Cluster `orders-prod` gồm ba node |
-| **Datacenter (DC)** | Nhóm node logic được đặt tên; replication và một số consistency level được xác định theo DC | `dc1`, `dc2` |
-| **Rack** | Nhóm node biểu diễn miền lỗi trong một DC, hỗ trợ chiến lược đặt replica | `rack1`, `rack2`, `rack3` |
-| **Partition** | Đơn vị dữ liệu được xác định bởi partition key; vị trí được quyết định theo token và topology | Sự kiện của khách X trong tháng 11 |
-| **Replica** | Một node giữ bản sao của một partition; mỗi partition có thể có nhiều replica | RF=3: tối đa ba bản sao theo chiến lược phân bố |
-| **Replication factor (RF)** | Số replica được cấu hình cho một keyspace, thường theo từng DC | `{'dc1': 3}` |
-| **Consistency level (CL)** | Số lượng/nhóm phản hồi replica cần cho một thao tác đọc hoặc ghi | `LOCAL_ONE`, `LOCAL_QUORUM` |
-| **Seed node** | Điểm liên lạc giúp các node khám phá cluster qua gossip khi khởi động | `10.20.0.11` và `10.20.0.12` |
-| **Contact point** | Địa chỉ Cassandra driver dùng để kết nối ban đầu và tìm hiểu topology | `10.20.0.11:9042` |
+| **Node** | A Cassandra process with its own local data, commit log, memtables, and SSTables | One VM running one Cassandra process |
+| **Cluster** | A group of Cassandra nodes collaborating to store and serve data | Cluster `orders-prod` consisting of three nodes |
+| **Datacenter (DC)** | A named logical group of nodes; replication and certain consistency levels are defined per DC | `dc1`, `dc2` |
+| **Rack** | A group of nodes representing a failure domain within a DC, guiding replica placement | `rack1`, `rack2`, `rack3` |
+| **Partition** | A unit of data identified by a partition key; placement is determined by token and topology | Customer X's events in November |
+| **Replica** | A node holding a copy of a partition; each partition may have multiple replicas | RF=3: up to three copies per placement strategy |
+| **Replication factor (RF)** | Number of replicas configured for a keyspace, usually per DC | `{'dc1': 3}` |
+| **Consistency level (CL)** | Number/scope of replica responses required for a read or write operation | `LOCAL_ONE`, `LOCAL_QUORUM` |
+| **Seed node** | Contact point helping nodes discover the cluster via gossip at startup | `10.20.0.11` and `10.20.0.12` |
+| **Contact point** | Cassandra address used by the driver for initial connection and topology discovery | `10.20.0.11:9042` |
 
-Một cluster **có thể chỉ gồm một node**. Vì vậy, cụm từ “cluster Cassandra” không mặc nhiên có nghĩa là hệ thống chịu được hỏng một máy. Ngược lại, có ba node cũng không tự động đồng nghĩa mọi partition có ba replica: **RF phải được cấu hình trong keyspace**, và còn phụ thuộc số node khả dụng cũng như chiến lược replication.
+A cluster **can consist of just a single node**. Therefore, the phrase "Cassandra cluster" does not automatically imply the system survives losing a machine. Conversely, having three nodes does not automatically give every partition three replicas: **RF must be configured in the keyspace**, and also depends on available nodes and the replication strategy.
 
-Các node tham gia cùng một cluster cần thống nhất những thuộc tính liên quan đến định danh và cấu trúc cluster; các node riêng biệt có địa chỉ và đường lưu trữ riêng. Mỗi node có thể phục vụ vai trò **coordinator** khi nhận yêu cầu từ driver, sau đó chuyển thao tác đến các replica phụ trách partition.
+Nodes joining the same cluster must agree on cluster identity and structure properties; individual nodes have their own addresses and storage paths. Any node can act as **coordinator** when receiving a request from the driver, then forwarding operations to the replicas responsible for that partition.
 
-## 2. So sánh nhanh: một node và nhiều node
+## 2. Quick Comparison: Single-Node vs. Multi-Node
 
-| Đặc điểm | Một node để học/phát triển | Cụm ba node cùng DC |
+| Aspect | Single Node for Learning/Dev | Three-Node Cluster in One DC |
 |---|---|---|
-| Số tiến trình Cassandra | 1 | 3 |
-| Mục đích thường gặp | Chạy CQL, entity/repository, học schema | Kiểm tra replication, lỗi node, routing, CL, tải |
-| RF minh họa trong `dc1` | 1 | 3 |
-| Tính sẵn sàng khi một node ngừng | Không còn node phục vụ dữ liệu | Có thể vẫn phục vụ ở mức CL phù hợp |
-| Số bản sao khi RF minh họa có hiệu lực | 1 | 3, thường trên ba node khác nhau |
-| Kết nối client | Có thể dùng một contact point | Nên cấu hình nhiều contact point khả dụng |
-| Metadata topology | Một node, một DC/rack logic | Nhiều node, có thể nhiều rack hoặc DC |
-| Kiểm thử lỗi phân tán | Hạn chế | Có thể mô phỏng node mất kết nối, thiếu replica |
-| Chi phí vận hành | Thấp | Cao hơn: mạng, đĩa, repair, compaction, giám sát |
-| Phù hợp production | Thường không nên dùng làm hệ HA | Có nền tảng HA, nhưng vẫn cần cấu hình và vận hành đúng |
+| Number of Cassandra processes | 1 | 3 |
+| Typical purpose | Running CQL, entities/repositories, learning schemas | Testing replication, node failures, routing, CL, load |
+| Illustrative RF in `dc1` | 1 | 3 |
+| Availability if one node stops | No node left to serve data | May continue serving under an appropriate CL |
+| Copy count when illustrative RF applies | 1 | 3, typically across three distinct nodes |
+| Client connection | Can use a single contact point | Should configure multiple reachable contact points |
+| Topology metadata | One node, one logical DC/rack | Multiple nodes, possibly multiple racks or DCs |
+| Distributed fault testing | Limited | Can simulate node disconnects, missing replicas |
+| Operational cost | Low | Higher: networking, disk, repair, compaction, monitoring |
+| Production suitability | Generally unsuitable as an HA system | Provides an HA foundation, yet still requires proper config and operations |
 
-**RF và CL không phải các “công tắc” tự tạo độ sẵn sàng.** Một node với RF=1 không có bản sao để failover. Ba node với RF=3 và topology phù hợp cho phép một số thao tác tiếp tục được xác nhận khi mất một node, nhưng giới hạn chính xác tùy CL, tình trạng replica, DC và loại sự cố.
+**RF and CL are not magic switches that automatically create availability.** A single node at RF=1 has no backup copy for failover. Three nodes at RF=3 with proper topology allow certain operations to keep succeeding when one node is lost, though exact limits depend on CL, replica health, DC, and failure type.
 
-## 3. Đường đi của một yêu cầu trong hai môi trường
+## 3. Request Path in Both Environments
 
-Cassandra dùng cùng kiểu client/server và CQL ở cả hai môi trường, nhưng số bước mạng khác nhau.
+Cassandra uses the same client/server model and CQL in both environments, though the network hops differ.
 
 ```mermaid
 flowchart LR
-  subgraph ONE["Môi trường một node"]
+  subgraph ONE["Single-Node Environment"]
     A["Spring Data Cassandra"] --> B["Driver"]
     B --> C["Node A: coordinator + replica"]
   end
 ```
 
-Ở cấu hình một node với RF=1, tiến trình nhận yêu cầu cũng là nơi giữ bản sao của partition. Dữ liệu vẫn đi qua commit log, memtable và SSTable; không có node khác để tiếp tục phục vụ nếu node này ngừng hoạt động.
+In a single-node configuration with RF=1, the process receiving the request also holds the partition's sole replica. Data still passes through the commit log, memtable, and SSTables; there is no other node to keep serving if this node stops.
 
 ```mermaid
 flowchart LR
@@ -61,21 +61,21 @@ flowchart LR
   COORD --> R1["Replica A"]
   COORD --> R2["Replica B"]
   COORD --> R3["Replica C"]
-  R1 --> ACK["Đủ ACK theo CL"]
+  R1 --> ACK["Sufficient ACKs per CL"]
   R2 --> ACK
   R3 --> ACK
   ACK --> DRIVER
 ```
 
-Ở cluster nhiều node, **coordinator** nhận CQL rồi xác định các replica dựa trên token của partition key, topology và cấu hình keyspace. Một replica có thể trùng node coordinator; hình vẽ tách vai trò để dễ theo dõi. Coordinator chỉ cần nhận đủ phản hồi **theo CL được yêu cầu**, không nhất thiết phải chờ toàn bộ replica ở mọi CL.
+In a multi-node cluster, the **coordinator** receives the CQL and locates replicas from the partition key's token, topology, and keyspace settings. One replica may coincide with the coordinator node; the diagram separates roles for clarity. The coordinator only needs enough responses **per the requested CL**, rather than waiting on every replica for every CL.
 
-Nếu cùng một câu lệnh `repository.save(event)` chạy trên hai cấu hình khác nhau, mã Java có thể không đổi. Nhưng số replica được ghi, rủi ro khi một node hỏng và độ trễ do phối hợp giữa các node đều có thể khác.
+If the exact same `repository.save(event)` call runs on both setups, Java code may stay unchanged. Yet the number of replicas written, risk when a node fails, and cross-node coordination latency can all differ.
 
-## 4. Cấu hình một node: đủ để học, nhưng không mô phỏng đầy đủ phân tán
+## 4. Single-Node Setup: Enough to Learn, Not a Full Distributed Simulation
 
-Mục tiêu của môi trường một node là tạo một Cassandra instance có thể truy cập qua CQL, dùng keyspace RF=1 và xác minh Spring Boot kết nối thành công.
+The goal of a single-node environment is creating a Cassandra instance reachable via CQL, using an RF=1 keyspace, and verifying Spring Boot connects cleanly.
 
-Ví dụ cấu hình **minh họa các tham số quan trọng** trong `cassandra.yaml` khi chạy trực tiếp trên máy phát triển:
+Example configuration **highlighting key parameters** in `cassandra.yaml` when running directly on a dev machine:
 
 ```yaml
 cluster_name: 'cassandra-local'
@@ -89,20 +89,20 @@ seed_provider:
       - seeds: "127.0.0.1"
 ```
 
-Các dòng trên là **một trích đoạn**, không phải nội dung `cassandra.yaml` hoàn chỉnh. Tên tham số và cách xác định snitch/rack có thể thay đổi theo bản phát hành; cần giữ các trường còn lại từ cấu hình phù hợp với phiên bản đang cài. Nếu chạy Docker, Kubernetes hoặc máy ảo có giao diện mạng riêng, không thể dùng `127.0.0.1` làm địa chỉ liên lạc giữa các node.
+The lines above are **an excerpt**, not a complete `cassandra.yaml`. Parameter names and snitch/rack mechanisms can vary by release; preserve the remaining defaults appropriate for your installed version. When running Docker, Kubernetes, or VMs with separate network interfaces, `127.0.0.1` cannot be used for inter-node communication.
 
-Với snitch đọc thông tin DC/rack từ file, ví dụ `cassandra-rackdc.properties`:
+With a snitch reading DC/rack info from a file, e.g., `cassandra-rackdc.properties`:
 
 ```properties
 dc=dc1
 rack=rack1
 ```
 
-Tên `dc1` có ý nghĩa vì nó phải tương ứng với tên DC trong cấu hình replication của keyspace và `local-datacenter` phía driver.
+The name `dc1` matters because it must match the DC name in the keyspace replication configuration and the driver's `local-datacenter`.
 
-### Tạo keyspace một node
+### Creating a Single-Node Keyspace
 
-Đối với môi trường học tập, ví dụ dùng **NetworkTopologyStrategy** với một replica tại `dc1`:
+For a learning environment, an example using **NetworkTopologyStrategy** with one replica in `dc1`:
 
 ```sql
 CREATE KEYSPACE IF NOT EXISTS shop_dev
@@ -113,7 +113,7 @@ WITH replication = {
 AND durable_writes = true;
 ```
 
-Sau đó:
+Then:
 
 ```sql
 USE shop_dev;
@@ -128,26 +128,26 @@ CREATE TABLE events_by_customer_day (
 ) WITH CLUSTERING ORDER BY (occurred_at DESC, event_id DESC);
 ```
 
-Trong môi trường này, `LOCAL_ONE` là lựa chọn CL phù hợp để học cách ghi/đọc. `LOCAL_QUORUM` với RF=1 cũng chỉ yêu cầu **một** replica trong DC, vì đa số của một là một; nó **không biến dữ liệu thành nhiều bản sao**. Tương tự, CL `ALL` khi RF=1 vẫn chỉ là một phản hồi. Vì vậy, không thể đánh giá khả năng chịu lỗi đa node chỉ bằng việc đổi CL trên môi trường một node.
+In this environment, `LOCAL_ONE` is an appropriate CL for learning reads/writes. `LOCAL_QUORUM` with RF=1 also requires only **one** replica in the DC, since majority of one is one; it **does not turn data into multiple copies**. Similarly, CL `ALL` with RF=1 is still just one response. Hence, you cannot evaluate multi-node fault tolerance simply by changing CL in a single-node environment.
 
-Một số hướng dẫn cũ dùng `SimpleStrategy` cho keyspace local. Khi học replication theo DC và chuẩn bị chuyển sang cluster, `NetworkTopologyStrategy` với `dc1: 1` làm sự khác biệt rõ hơn. Đối với production nhiều DC, nên sử dụng chiến lược replication nhận biết DC/rack phù hợp với topology.
+Some older guides use `SimpleStrategy` for local keyspaces. When learning DC-aware replication and preparing to transition to clusters, `NetworkTopologyStrategy` with `dc1: 1` makes the distinction clearer. For multi-DC production, use a DC/rack-aware replication strategy matched to topology.
 
-## 5. Cấu hình nhiều node: thống nhất cluster, khác địa chỉ node
+## 5. Multi-Node Setup: Shared Cluster Identity, Distinct Node Addresses
 
-Giả sử triển khai **ba node trong cùng datacenter `dc1`**:
+Suppose we deploy **three nodes within the same datacenter `dc1`**:
 
-| Node | IP nội bộ minh họa | Datacenter | Rack logic |
+| Node | Illustrative Internal IP | Datacenter | Logical Rack |
 |---|---|---|---|
 | A | `10.20.0.11` | `dc1` | `rack1` |
 | B | `10.20.0.12` | `dc1` | `rack2` |
 | C | `10.20.0.13` | `dc1` | `rack3` |
 
-Địa chỉ dùng trong ví dụ **không phải địa chỉ hạ tầng thực**. Rack chỉ có giá trị cho chịu lỗi khi tên rack phản ánh những miền lỗi thật sự độc lập; đặt ba tên rack khác nhau cho ba máy cùng một điểm lỗi vật lý không tạo thêm khả năng chịu lỗi.
+The addresses in this example are **not real infrastructure addresses**. Racks only improve fault tolerance when rack names reflect genuinely independent failure domains; assigning three different rack names to three VMs sharing one physical single point of failure adds zero resilience.
 
-Mỗi node có cấu hình riêng nhưng **cùng `cluster_name`** và cùng danh sách seed thích hợp. Ví dụ với node A:
+Each node has its own configuration yet shares the **same `cluster_name`** and an appropriate seed list. Example for Node A:
 
 ```yaml
-# Trích đoạn cassandra.yaml của node A
+# Excerpt from Node A's cassandra.yaml
 cluster_name: 'shop-cluster'
 listen_address: 10.20.0.11
 rpc_address: 0.0.0.0
@@ -160,9 +160,9 @@ seed_provider:
       - seeds: "10.20.0.11,10.20.0.12"
 ```
 
-Với node B và C, đặt `listen_address` bằng IP **của chính node đó**; `broadcast_rpc_address` cũng phải là địa chỉ client có thể truy cập từ mạng triển khai. Không sao chép nguyên `listen_address` của node A sang mọi máy. Khi `rpc_address` là `0.0.0.0`, Cassandra cần quảng bá địa chỉ client phù hợp thay vì `0.0.0.0`; mục đích của `broadcast_rpc_address` là cung cấp địa chỉ có thể dùng từ bên ngoài node.
+On nodes B and C, set `listen_address` to **that node's own IP**; `broadcast_rpc_address` must also be an address reachable by clients on the deployment network. Do not copy Node A's `listen_address` blindly onto every machine. When `rpc_address` is `0.0.0.0`, Cassandra needs an explicit client-facing address rather than `0.0.0.0`; `broadcast_rpc_address` provides the address reachable from outside the node.
 
-Trong `cassandra-rackdc.properties` của từng node khi dùng snitch tương ứng:
+In each node's `cassandra-rackdc.properties` when using the corresponding snitch:
 
 ```properties
 # Node A
@@ -182,25 +182,25 @@ dc=dc1
 rack=rack3
 ```
 
-Hãy đảm bảo loại snitch/topology mechanism mà bản Cassandra thực tế sử dụng khớp với cách cung cấp DC/rack. Với các bản cài dùng `GossipingPropertyFileSnitch`, DC/rack được khai báo bằng file như trên. Cấu hình `endpoint_snitch` cụ thể là một phần của thiết lập Cassandra phía server, không phải thuộc tính `spring.cassandra.*` của ứng dụng.
+Ensure the snitch/topology mechanism configured in your Cassandra release matches how DC/rack values are supplied. On installations using `GossipingPropertyFileSnitch`, DC/rack are declared via files as above. The `endpoint_snitch` setting belongs to server-side Cassandra configuration, not the application's `spring.cassandra.*` properties.
 
-### Seed node thực sự làm gì?
+### What Do Seed Nodes Actually Do?
 
-Seed là **điểm liên lạc khi node tham gia hoặc tái gia nhập cluster**; seed giúp các node tìm ra thành viên khác qua gossip. Seed **không phải** “node chủ”, không giữ toàn bộ dữ liệu và không chịu trách nhiệm xử lý mọi truy vấn. Cassandra không hoạt động theo mô hình một master duy nhất cho mọi mutation.
+Seeds are **contact points when a node joins or rejoins the cluster**; seeds help nodes discover other members via gossip. A seed is **not** a "primary/master node," does not hold all data, and does not handle every query. Cassandra does not operate with a single master for mutations.
 
-Nên chọn một số địa chỉ seed ổn định và có thể tiếp cận; tất cả node cần cấu hình seed hợp lý theo topology. Nếu toàn bộ seed không thể liên lạc trong một số tình huống khởi động, node mới có thể không khám phá được cluster, dù những node đang chạy khác vẫn phục vụ dữ liệu.
+Pick a few stable, reachable seed addresses; every node needs an appropriate seed config for the topology. If all seeds are unreachable in certain startup situations, a new node may fail to discover the cluster even while existing nodes continue serving data.
 
-**Đừng nhầm seed của Cassandra với contact point của driver:**
+**Do not confuse Cassandra seeds with driver contact points:**
 
-- Seed là cấu hình **server-to-server** cho việc khám phá cluster.
-- Contact point là cấu hình **client-to-server** để Cassandra driver kết nối ban đầu.
-- Cả hai đều là địa chỉ ban đầu, không phải danh sách “toàn bộ những node được phép lưu dữ liệu”.
+- Seeds are **server-to-server** configuration for cluster discovery.
+- Contact points are **client-to-server** configuration for initial Cassandra driver connection.
+- Both are initial bootstrap addresses, not an exhaustive list of "every node allowed to store data."
 
-Khả năng kết nối giữa node còn phụ thuộc cổng mạng nội bộ, firewall, định tuyến, phân giải DNS, bảo mật và cấu hình advertise/broadcast address. Cổng CQL thông dụng là **9042**; lưu lượng internode thường sử dụng các cổng khác theo phiên bản và cấu hình. Không nên chỉ mở cổng client rồi cho rằng cluster có thể giao tiếp đầy đủ.
+Inter-node connectivity also depends on internal network ports, firewalls, routing, DNS resolution, security, and advertise/broadcast addresses. The standard CQL port is **9042**; internode traffic typically uses other ports depending on version and config. Do not open only the client port and assume the cluster can communicate fully.
 
-## 6. Keyspace quyết định replication, không phải số node tự thân
+## 6. Keyspace Determines Replication, Not Node Count Alone
 
-Với ba node cùng DC, tạo keyspace production minh họa:
+With three nodes in the same DC, create an illustrative production keyspace:
 
 ```sql
 CREATE KEYSPACE IF NOT EXISTS shop_prod
@@ -211,39 +211,39 @@ WITH replication = {
 AND durable_writes = true;
 ```
 
-`'dc1': 3` chỉ định **replication factor 3 trong `dc1`**. Khi topology có đủ ba node phù hợp, Cassandra sẽ chọn ba replica cho mỗi partition theo cơ chế phân bố token và placement. Nó **không** có nghĩa một lệnh ghi phải chờ ba ACK: số ACK tùy consistency level của từng request.
+`'dc1': 3` specifies **replication factor 3 in `dc1`**. When topology provides three eligible nodes, Cassandra picks three replicas for each partition via token and placement algorithms. It does **not** mean a write waits for three ACKs: ACK count depends on each request's consistency level.
 
-Các trường hợp cần phân biệt:
+Cases to distinguish:
 
-| Node trong `dc1` | RF cấu hình | Ý nghĩa thực tế |
+| Nodes in `dc1` | Configured RF | Practical Reality |
 |---:|---:|---|
-| 1 | 1 | Một bản sao, không có failover theo node |
-| 3 | 1 | Mỗi partition thường chỉ có một replica; có thêm node nhưng thiếu nhân bản dữ liệu |
-| 3 | 2 | Mỗi partition có hai replica; số phản hồi `LOCAL_QUORUM` là 2 |
-| 3 | 3 | Mỗi partition có ba replica; số phản hồi `LOCAL_QUORUM` là 2 |
-| 3 | Lớn hơn 3 | Cấu hình thiếu đủ node cho RF mong muốn; không thể có đủ bản sao độc lập theo yêu cầu |
+| 1 | 1 | One copy, no node-level failover |
+| 3 | 1 | Each partition typically has one replica; extra nodes exist, yet data lacks replication |
+| 3 | 2 | Each partition has two replicas; `LOCAL_QUORUM` requires 2 responses |
+| 3 | 3 | Each partition has three replicas; `LOCAL_QUORUM` requires 2 responses |
+| 3 | Greater than 3 | Not enough nodes for desired RF; cannot create required independent copies |
 
-RF còn ảnh hưởng dung lượng. Nếu RF=3 trên đúng ba node, xét tổng thể mỗi node sẽ lưu một bản sao của phần lớn dữ liệu thuộc mỗi partition trong DC. **Không thể suy ra rằng ba node RF=3 cung cấp dung lượng dữ liệu hữu ích gấp ba một node RF=1**; replication tiêu tốn thêm đĩa, băng thông ghi, tài nguyên repair và compaction.
+RF also affects capacity. If RF=3 on exactly three nodes, overall each node stores a copy of most data for every partition in that DC. **You cannot conclude that three nodes at RF=3 yield triple the usable data capacity of one node at RF=1**; replication consumes additional disk, write bandwidth, repair, and compaction resources.
 
-Khi mở rộng số node mà vẫn giữ RF=3, dữ liệu replica được phân bố lại trên tập node lớn hơn theo token và topology. Việc thêm node không tự tăng RF; còn việc đổi RF không tự thay đổi số node.
+When scaling out node count while keeping RF=3, replica data rebalances across the larger node set according to tokens and topology. Adding nodes does not automatically raise RF; changing RF does not automatically change node count.
 
-### Không dùng RF sai cho môi trường một node
+### Do Not Use the Wrong RF for a Single-Node Environment
 
-Nếu mang nguyên keyspace `{'dc1': 3}` sang môi trường chỉ có một node, không thể có ba replica độc lập. Những CL yêu cầu nhiều phản hồi replica có thể thất bại hoặc không có đủ replica sống. Hãy thiết lập keyspace phù hợp môi trường và kiểm tra replication thực tế, thay vì copy schema deployment mà không xem xét topology.
+If you take a `{'dc1': 3}` keyspace into an environment with only one node, three independent replicas cannot exist. CLs requiring multiple replica responses may fail or lack enough live replicas. Match the keyspace to your environment and verify real replication instead of copying deployment schemas without considering topology.
 
-## 7. Consistency level: cùng lệnh CQL, số ACK khác nhau
+## 7. Consistency Level: Same CQL Statement, Different ACK Counts
 
-Với RF=3 trong **một DC**, hãy xét các mức ghi phổ biến:
+With RF=3 in **one DC**, consider common write levels:
 
-| CL | Điều kiện xác nhận minh họa | Khi một replica ngừng hoạt động |
+| CL | Illustrative Ack Condition | When One Replica Goes Down |
 |---|---|---|
-| `LOCAL_ONE` | Ít nhất một replica ở DC cục bộ phản hồi | Thường vẫn xác nhận được nếu có replica phù hợp hoạt động |
-| `LOCAL_QUORUM` | Đa số replica ở DC cục bộ: **2/3** | Có thể vẫn xác nhận với hai replica sống |
-| `ALL` | Cần tất cả replica được yêu cầu: **3/3** trong ví dụ | Không thể hoàn thành thành công nếu một replica bắt buộc không khả dụng |
+| `LOCAL_ONE` | At least one replica in local DC responds | Usually still succeeds if an eligible replica is up |
+| `LOCAL_QUORUM` | Majority of replicas in local DC: **2/3** | Can still succeed with two live replicas |
+| `ALL` | Requires all required replicas: **3/3** in this example | Cannot complete successfully if a required replica is unavailable |
 
-Các con số chỉ áp dụng cho giả định **RF=3, một DC, các replica được đặt đúng**. Khi RF hoặc topology thay đổi, số phản hồi thay đổi theo. Ví dụ RF=2 thì quorum là 2; RF=1 thì quorum là 1.
+These numbers apply only under **RF=3, single DC, properly placed replicas**. When RF or topology changes, required response counts change accordingly. For example, RF=2 has quorum 2; RF=1 has quorum 1.
 
-Ở `cqlsh`, có thể minh họa một phiên làm việc bằng:
+In `cqlsh`, you can illustrate a session using:
 
 ```sql
 CONSISTENCY LOCAL_QUORUM;
@@ -255,17 +255,17 @@ WHERE customer_id = ?
 LIMIT 20;
 ```
 
-`CONSISTENCY` trong `cqlsh` là lệnh của công cụ client để chọn CL cho những câu lệnh tiếp theo; đó **không phải** mệnh đề của câu lệnh `SELECT` và không tạo cấu hình CL toàn cluster. Khi thử trực tiếp trong `cqlsh`, thay dấu `?` bằng literal phù hợp; trong ứng dụng dấu `?` là chỗ dành cho bind parameter.
+`CONSISTENCY` in `cqlsh` is a client-tool command setting CL for subsequent statements; it is **not** a clause of the `SELECT` statement and does not set a cluster-wide CL. When testing directly in `cqlsh`, replace `?` with real literals; in applications, `?` is a placeholder for bind parameters.
 
-Đối với một partition có RF=3, tổ hợp **đọc `LOCAL_QUORUM` và ghi `LOCAL_QUORUM`** có tính giao nhau của tập replica phản hồi trong DC khi các giả định thông thường được đáp ứng. Tuy nhiên, điều đó không tự mang lại giao dịch ACID đa partition, không loại bỏ xung đột timestamp và cũng không thay thế repair khi một replica đã bỏ lỡ cập nhật.
+For a partition with RF=3, combining **`LOCAL_QUORUM` reads and `LOCAL_QUORUM` writes** guarantees overlapping replica sets within the DC when normal assumptions hold. However, it still does not provide multi-partition ACID transactions, eliminate timestamp conflicts, or replace repair when a replica misses updates.
 
-**Một lời gọi client bị timeout không chứng minh mutation chưa được ghi.** Khi chuyển từ một node sang nhiều node, retry, idempotency, chính sách timeout và độ trễ mạng cần được thiết kế rõ hơn. Đặc biệt, tránh tạo ID mới mỗi lần retry một sự kiện nghiệp vụ vì có thể làm phát sinh bản ghi trùng.
+**A client call timing out does not prove the mutation was not written.** Moving from single-node to multi-node demands clear design for retries, idempotency, timeout policies, and network latency. In particular, avoid generating a new ID on every retry of a business event, which can create duplicate records.
 
-## 8. Từ một datacenter sang nhiều datacenter
+## 8. From Single Datacenter to Multiple Datacenters
 
-“Một node” và “nhiều node” là một trục khác với “một DC” và “nhiều DC”. Một cluster có thể có ba node trong `dc1`, hoặc hai DC mỗi nơi có ba node.
+"Single-node vs. multi-node" is a different axis from "single-DC vs. multi-DC." A cluster can have three nodes in `dc1`, or two DCs with three nodes each.
 
-Ví dụ keyspace cho **hai DC**, mỗi nơi RF=3:
+Example keyspace for **two DCs**, each at RF=3:
 
 ```sql
 CREATE KEYSPACE IF NOT EXISTS shop_multi_dc
@@ -277,25 +277,25 @@ WITH replication = {
 AND durable_writes = true;
 ```
 
-Bảng sau mô tả ý nghĩa khái quát:
+The table below summarizes the high-level effect:
 
-| Cấu hình | Hệ quả |
+| Setting | Consequence |
 |---|---|
-| `dc1: 3` | Ba bản sao trong DC1 khi đủ node |
-| `dc2: 3` | Ba bản sao trong DC2 khi đủ node |
-| `LOCAL_ONE` ở DC1 | Xác nhận trên một replica tại DC1 theo ngữ nghĩa của thao tác |
-| `LOCAL_QUORUM` ở DC1 | Cần quorum tại DC1, không bắt buộc chờ quorum của DC2 |
-| `EACH_QUORUM` | CL ghi có yêu cầu quorum ở từng DC được cấu hình; phải đánh giá mục tiêu sẵn sàng và độ trễ giữa DC |
+| `dc1: 3` | Three copies in DC1 when enough nodes exist |
+| `dc2: 3` | Three copies in DC2 when enough nodes exist |
+| `LOCAL_ONE` in DC1 | Acknowledged by one replica in DC1 per operation semantics |
+| `LOCAL_QUORUM` in DC1 | Requires quorum in DC1, without necessarily waiting for DC2 quorum |
+| `EACH_QUORUM` | Write CL requiring quorum in every configured DC; evaluate availability targets and cross-DC latency |
 
-Không nên tự động chọn `ALL` khi có nhiều DC vì độ trễ và khả năng sẵn sàng sẽ phụ thuộc thêm kết nối liên vùng. `LOCAL_*` thường là lựa chọn đáng cân nhắc để tránh một yêu cầu thường ngày phải chờ DC ở xa, nhưng quyết định cuối cùng thuộc yêu cầu nhất quán, độ bền, khả năng chịu lỗi và chiến lược phục hồi.
+Do not blindly choose `ALL` across multiple DCs because latency and availability become tied to cross-region links. `LOCAL_*` is often worth considering so routine requests do not wait on a distant DC, though final choice depends on consistency, durability, fault-tolerance, and recovery requirements.
 
-**Driver phải biết local datacenter** của ứng dụng. Một ứng dụng chạy ở `dc1` không nên tùy tiện khai báo `dc2` chỉ vì contact point đầu tiên có địa chỉ ở DC2. Local DC ảnh hưởng chính sách định tuyến và ý nghĩa của CL `LOCAL_*`.
+**The driver must know the application's local datacenter.** An app running in `dc1` should not arbitrarily declare `dc2` just because the first contact point happens to sit in DC2. Local DC governs routing policies and `LOCAL_*` CL semantics.
 
-## 9. Cấu hình Spring Data Cassandra: code ứng dụng hầu như giữ nguyên
+## 9. Spring Data Cassandra Configuration: Application Code Barely Changes
 
-Spring Data Cassandra sử dụng Cassandra Java Driver để kết nối và gửi CQL. Trong Spring Boot 3.x, nhóm thuộc tính thường sử dụng tiền tố `spring.cassandra.*`. Với dự án dùng phiên bản Spring Boot cũ, nhóm thuộc tính có thể nằm ở `spring.data.cassandra.*`; cần đối chiếu đúng dependency đang chạy.
+Spring Data Cassandra uses the Cassandra Java Driver to connect and send CQL. In Spring Boot 3.x, properties typically use the `spring.cassandra.*` prefix. On older Spring Boot versions, properties may live under `spring.data.cassandra.*`; check the exact running dependencies.
 
-### 9.1. Môi trường một node — ví dụ `application-dev.yml`
+### 9.1. Single-Node Environment — Example `application-dev.yml`
 
 ```yaml
 spring:
@@ -306,9 +306,9 @@ spring:
     keyspace-name: shop_dev
 ```
 
-Ứng dụng kết nối tới Cassandra local qua native CQL port. `local-datacenter: dc1` phải khớp tên DC Cassandra báo cáo. Không suy đoán DC chỉ từ tên profile `dev`; ngay cả một node cũng có tên DC thực.
+The app connects to local Cassandra on the native CQL port. `local-datacenter: dc1` must match the DC reported by Cassandra. Do not infer DC merely from the profile name `dev`; even a single node has an actual DC name.
 
-### 9.2. Môi trường ba node — ví dụ `application-prod.yml`
+### 9.2. Three-Node Environment — Example `application-prod.yml`
 
 ```yaml
 spring:
@@ -319,13 +319,13 @@ spring:
     keyspace-name: shop_prod
 ```
 
-Danh sách contact point giúp driver có nhiều lựa chọn để **khởi tạo kết nối và khám phá cluster**. Sau khi có topology, driver có thể kết nối và định tuyến đến các node phù hợp, dựa trên load-balancing policy và token metadata. Danh sách contact point **không phải** chỉ thị ghi một lần vào từng IP.
+The contact-point list gives the driver multiple choices for **initial connection and cluster discovery**. Once topology is learned, the driver connects and routes to appropriate nodes using load-balancing policies and token metadata. Contact points are **not** instructions to write once to each IP.
 
-Trong thực tế có thể dùng tên DNS ổn định, cơ chế khám phá phù hợp với nền tảng và thiết lập xác thực/TLS. Địa chỉ mà server quảng bá phải có thể truy cập từ mạng của client; một địa chỉ chỉ dùng được trong nội bộ container có thể khiến ứng dụng khám phá node nhưng không kết nối được sau đó.
+In practice, use stable DNS names, platform-appropriate discovery, and authentication/TLS settings. Server-advertised addresses must be reachable from the client's network; an internal-only container address can let the app discover nodes yet fail subsequent connections.
 
-### 9.3. Cùng một mapping và repository
+### 9.3. Same Mapping and Repository
 
-Schema `events_by_customer_day` có thể giống nhau ở dev và production. Một entity Java tối giản:
+The `events_by_customer_day` schema can be identical in dev and production. Minimal Java entity:
 
 ```java
 import java.io.Serializable;
@@ -356,7 +356,7 @@ public class CustomerDayEventKey implements Serializable {
         type = PrimaryKeyType.CLUSTERED, ordering = Ordering.DESCENDING)
     private UUID eventId;
 
-    // Thêm constructor, getters/setters, equals/hashCode.
+    // Add constructor, getters/setters, equals/hashCode.
 }
 ```
 
@@ -373,13 +373,13 @@ public class CustomerDayEvent {
     @Column("event_type")
     private String eventType;
 
-    // Thêm constructor, getters/setters.
+    // Add constructor, getters/setters.
 }
 ```
 
-Việc khai báo `@Column("event_type")` giúp tên cột CQL được ánh xạ rõ ràng và không phụ thuộc vào naming strategy. Khóa cần hoàn thiện `equals/hashCode`; mỗi lớp `public` được đặt trong tệp Java tương ứng.
+Declaring `@Column("event_type")` makes the CQL column mapping explicit and independent of naming strategies. Key classes need `equals/hashCode` implemented; each `public` class goes in its corresponding Java file.
 
-Repository có thể giữ nguyên:
+The repository can remain identical:
 
 ```java
 import org.springframework.data.cassandra.repository.CassandraRepository;
@@ -390,18 +390,18 @@ public interface CustomerDayEventRepository
 ```
 
 ```java
-repository.save(event); // Dùng cùng một lệnh ở cả dev và prod.
+repository.save(event); // Uses the exact same call in both dev and prod.
 ```
 
-Sự khác nhau nằm ở **keyspace, topology, RF, CL, bảo mật, timeout, retry và monitoring**, không nằm ở việc phải viết lại `repository.save()` thành một vòng lặp ghi ba node.
+Differences lie in **keyspace, topology, RF, CL, security, timeouts, retries, and monitoring**, not in rewriting `repository.save()` into a loop writing to three nodes.
 
-Với `CassandraTemplate` hay CQL trực tiếp, lập luận tương tự. Không cần tạo ba `CassandraTemplate` để ghi ba replica trong cùng cluster; coordinator và Cassandra xử lý replication theo keyspace.
+The same reasoning applies to `CassandraTemplate` or direct CQL. You do not create three `CassandraTemplate` instances to write three replicas in the same cluster; the coordinator and Cassandra handle replication per keyspace.
 
-## 10. Kiểm soát consistency ở mức driver/statement
+## 10. Controlling Consistency at the Driver/Statement Level
 
-Việc khai báo ba contact point **không tự đặt CL thành `LOCAL_QUORUM`**. Nếu workload yêu cầu mức nhất quán cụ thể, cấu hình driver hoặc statement cho phù hợp.
+Listing three contact points **does not automatically set CL to `LOCAL_QUORUM`**. If a workload needs a specific consistency level, configure the driver or statement accordingly.
 
-Ví dụ CQL statement với Java Driver 4.x:
+Example CQL statement with Java Driver 4.x:
 
 ```java
 import com.datastax.oss.driver.api.core.DefaultConsistencyLevel;
@@ -418,68 +418,68 @@ SimpleStatement statement = SimpleStatement.builder(
 session.execute(statement);
 ```
 
-`session` là một `CqlSession` đã được cấu hình và quản lý vòng đời; các biến đầu vào được ứng dụng cung cấp. Đoạn mã minh họa việc **chỉ định CL cho một statement**, không cần dựng vòng kết nối riêng cho mỗi replica. Khi thao tác qua repository hoặc CassandraTemplate, cần hiểu CL mà driver thực tế áp dụng hoặc dùng cơ chế cấu hình/request API tương ứng.
+`session` is a configured, lifecycle-managed `CqlSession`; input variables are provided by the application. The snippet illustrates **specifying CL on a single statement**, without opening a separate connection loop per replica. When using repositories or `CassandraTemplate`, understand the effective CL applied by the driver or use the corresponding configuration/request API.
 
-Chọn CL phải đi cùng RF. Nếu chuyển một đoạn mã luôn yêu cầu `LOCAL_QUORUM` từ `shop_prod` RF=3 sang `shop_dev` RF=1, số ACK cần có giảm từ hai xuống một; **cùng tên CL nhưng mức nhân bản vật lý khác nhau**. Nếu cần kiểm thử đường lỗi quorum, phải có đủ node và RF phù hợp.
+CL choice must match RF. If code requiring `LOCAL_QUORUM` moves from `shop_prod` (RF=3) to `shop_dev` (RF=1), required ACKs drop from two to one; **same CL name, different physical replication level**. To test quorum failure paths, you need sufficient nodes and an appropriate RF.
 
-## 11. Mở rộng từ một node lên nhiều node không chỉ là đổi danh sách IP
+## 11. Scaling from Single-Node to Multi-Node Is More Than Changing an IP List
 
-Chuyển production sang nhiều node là một thay đổi **hạ tầng và mô hình lưu trữ**, không đơn thuần thay `contact-points` trong file cấu hình.
+Moving production to multiple nodes is an **infrastructure and storage model** change, not merely swapping `contact-points` in a config file.
 
-Quy trình khái quát:
+High-level workflow:
 
-1. **Thiết kế topology:** chọn số node theo DC/rack, ước lượng tải, dung lượng đĩa và miền lỗi thật sự.
-2. **Thiết lập mạng và danh tính cluster:** mỗi node có `listen_address` riêng, cùng cluster name, seed hợp lý, DC/rack nhất quán và đường liên lạc cần thiết.
-3. **Tham gia cluster đúng quy trình:** node mới phải bootstrap/stream dữ liệu phù hợp; không coi việc bật tiến trình ở IP mới là đã có đầy đủ replica.
-4. **Xác minh membership:** chạy `nodetool status` và kiểm tra node ở trạng thái hoạt động bình thường, topology phản ánh đúng mong đợi.
-5. **Cấu hình RF cho keyspace:** xác định số replica muốn có trong từng DC; nếu đổi RF, thực hiện quy trình đồng bộ/repair cần thiết theo phiên bản và chiến lược vận hành.
-6. **Kiểm tra driver:** cập nhật các contact point, local DC, định tuyến, xác thực và khả năng client liên hệ địa chỉ được quảng bá.
-7. **Thử tải và lỗi:** chạy truy vấn thật, đo latency và thử tình huống mất node/đứt mạng ở CL cần phục vụ.
+1. **Design topology:** pick node counts per DC/rack, estimate load, disk capacity, and real failure domains.
+2. **Establish networking and cluster identity:** each node gets its own `listen_address`, shared cluster name, sensible seeds, consistent DC/rack, and required network links.
+3. **Join the cluster properly:** new nodes must bootstrap/stream data properly; do not treat starting a process on a new IP as already holding full replicas.
+4. **Verify membership:** run `nodetool status` and confirm nodes are normal and topology matches expectations.
+5. **Configure keyspace RF:** define replica counts per DC; if changing RF, run required sync/repair workflows per version and ops strategy.
+6. **Verify the driver:** update contact points, local DC, routing, auth, and client reachability to advertised addresses.
+7. **Load and fault testing:** run real queries, measure latency, and test node-loss/network-split cases at target CLs.
 
-Nếu đang có dữ liệu thật trên một node và muốn mở rộng tại chỗ, cần làm theo quy trình thêm node, bootstrap và thay đổi RF tương ứng. Nếu dựng cluster mới, có thể dùng quy trình di chuyển dữ liệu có kiểm soát. **Không sao chép thủ công thư mục dữ liệu của một node làm “bản nhân bản” sang những node mới** rồi kỳ vọng topology tự đồng bộ.
+If real data already lives on one node and you want to scale in place, follow proper node-addition, bootstrap, and RF-change procedures. If building a fresh cluster, use a controlled data-migration process. **Never manually copy one node's data directory onto new nodes as "replicas"** expecting topology to sync itself.
 
-Việc đổi replication của keyspace là thay đổi cấu hình dữ liệu ở mức cluster. Khi tăng RF, những replica mới có thể cần được bổ sung dữ liệu qua repair/streaming; chỉ chạy `ALTER KEYSPACE` mà bỏ qua đồng bộ dữ liệu có thể để lại các bản sao thiếu dữ liệu cũ.
+Changing keyspace replication is a cluster-wide data configuration change. When increasing RF, new replicas may need historical data via repair/streaming; running `ALTER KEYSPACE` while skipping data sync can leave new replicas missing older data.
 
-## 12. Cách kiểm tra node, DC, rack và replication
+## 12. How to Inspect Nodes, DC, Rack, and Replication
 
-Dùng công cụ quản trị của Cassandra để xem topology thực tế, thay vì chỉ nhìn file cấu hình ứng dụng.
+Use Cassandra admin tools to inspect actual topology instead of reading only application config files.
 
-### 12.1. Kiểm tra node trong cluster
+### 12.1. Inspecting Nodes in the Cluster
 
-Ở máy có quyền chạy `nodetool` phù hợp:
+On a machine authorized to run `nodetool`:
 
 ```bash
 nodetool status
 ```
 
-Trong kết quả thường có DC, trạng thái như `UN` (*Up/Normal*), địa chỉ node, token, rack và các thông tin liên quan. Một node hiện `UN` chứng minh nó được cluster nhận biết ở trạng thái up/normal tại thời điểm quan sát, **không đảm bảo mọi replica đã đồng bộ và mọi truy vấn đều khỏe**.
+Output usually includes DC, status such as `UN` (*Up/Normal*), node address, tokens, rack, and related details. A node showing `UN` proves the cluster sees it as up/normal at that moment, **not that all replicas are synced and every query is healthy**.
 
-Có thể kiểm tra thông tin cluster:
+You can also inspect cluster info:
 
 ```bash
 nodetool describecluster
 ```
 
-Với các phiên bản Cassandra khác nhau, một số trường trong đầu ra có thể khác; không viết automation chỉ dựa vào định dạng văn bản không ổn định của công cụ.
+Across Cassandra versions, some output fields may differ; avoid writing automation brittlely tied to unstable tool text formatting.
 
-### 12.2. Kiểm tra thông tin DC của node qua CQL
+### 12.2. Inspecting Node DC Info via CQL
 
 ```sql
 SELECT cluster_name, data_center, rack
 FROM system.local;
 ```
 
-Nếu client được cấu hình `local-datacenter: dc1` mà node báo DC là `datacenter1`, cần kiểm tra lại topology và cấu hình driver. Không giải quyết bằng cách tùy tiện đổi DC client trên production mà chưa hiểu chiến lược replica placement.
+If the client is configured with `local-datacenter: dc1` while the node reports `datacenter1`, re-check topology and driver configuration. Do not solve it by randomly changing client DC in production without understanding replica placement strategy.
 
-### 12.3. Kiểm tra replication của keyspace
+### 12.3. Inspecting Keyspace Replication
 
-Trong `cqlsh`:
+In `cqlsh`:
 
 ```sql
 DESCRIBE KEYSPACE shop_prod;
 ```
 
-Hoặc dùng metadata CQL:
+Or query CQL metadata:
 
 ```sql
 SELECT keyspace_name, replication
@@ -487,95 +487,95 @@ FROM system_schema.keyspaces
 WHERE keyspace_name = 'shop_prod';
 ```
 
-Hãy đối chiếu **ba thứ**: số node thực đang tham gia DC, RF khai báo của keyspace và CL đọc/ghi của ứng dụng. Nếu chỉ xem một trong ba, dễ kết luận sai về tính chịu lỗi.
+Compare **three things**: actual active nodes in the DC, declared keyspace RF, and application read/write CL. Checking only one of the three invites wrong conclusions about fault tolerance.
 
-## 13. Các lỗi cấu hình thường gặp và dấu hiệu nhận biết
+## 13. Common Configuration Errors and Symptoms
 
-| Triệu chứng | Nguyên nhân cần kiểm tra | Cách xác minh/giải quyết |
+| Symptom | Causes to Check | How to Verify / Fix |
 |---|---|---|
-| Chạy local được, production không kết nối được | Contact point không truy cập được, cổng 9042 bị chặn, TLS/auth chưa đúng | Kiểm tra kết nối client, network, security settings và log driver |
-| Driver kết nối được một node rồi lỗi khi truy vấn | Địa chỉ node được quảng bá không truy cập được từ client | Kiểm tra `broadcast_rpc_address`/DNS, topology metadata |
-| Node mới không xuất hiện trong `nodetool status` | Seed, mạng internode, cluster name hoặc DC/rack sai; join/bootstrapping lỗi | Kiểm tra log startup, kết nối giữa node và cấu hình gossip |
-| `UnavailableException` khi dùng `LOCAL_QUORUM` | Không đủ replica phù hợp hoạt động cho RF/CL | Đối chiếu RF của keyspace, tình trạng replica, datacenter |
-| `WriteTimeout`/`ReadTimeout` | Replica hoặc mạng chậm, timeout quá ngắn, tài nguyên quá tải | Xem latency, CPU, disk, compaction, pending tasks, network |
-| Mất một node rồi dữ liệu không đọc được | RF=1 hoặc CL yêu cầu nhiều replica hơn số sống | Kiểm tra RF/CL; thiết kế chịu lỗi theo yêu cầu nghiệp vụ |
-| Node thêm vào nhưng tải mất cân bằng | Phân phối token/partition, bootstrap hoặc workload có hot key | Kiểm tra token, ownership, kích thước partition, tải từng node |
-| Thấy ba node nhưng dữ liệu chưa đủ ba bản sao | Keyspace vẫn RF=1 hoặc quá trình đồng bộ chưa hoàn tất | Kiểm tra `system_schema.keyspaces` và tình trạng repair/streaming |
+| Works locally, fails to connect in production | Unreachable contact point, port 9042 blocked, wrong TLS/auth | Check client connectivity, networking, security settings, and driver logs |
+| Driver connects to one node then errors on queries | Advertised node address unreachable from client | Check `broadcast_rpc_address`/DNS and topology metadata |
+| New node never appears in `nodetool status` | Wrong seeds, internode networking, cluster name, or DC/rack; bootstrap failure | Inspect startup logs, inter-node connectivity, and gossip config |
+| `UnavailableException` when using `LOCAL_QUORUM` | Not enough healthy replicas for RF/CL | Cross-check keyspace RF, replica health, and datacenter |
+| `WriteTimeout`/`ReadTimeout` | Slow replica or network, too-short timeout, overloaded resources | Inspect latency, CPU, disk, compaction, pending tasks, network |
+| Losing one node makes data unreadable | RF=1 or CL requires more replicas than remain alive | Check RF/CL; design fault tolerance around business requirements |
+| Node added yet load stays unbalanced | Token/partition distribution, bootstrap, or hot-key workload | Inspect tokens, ownership, partition sizes, per-node load |
+| Three nodes visible yet data lacks three copies | Keyspace still at RF=1 or sync incomplete | Inspect `system_schema.keyspaces` and repair/streaming progress |
 
-Một sai lầm đặc biệt phổ biến là **đếm contact point như số replica**. Ví dụ, khai báo ba địa chỉ trong `application-prod.yml` nhưng tạo keyspace RF=1: driver vẫn biết ba node, nhưng **mỗi partition chỉ có một replica theo RF**. Tương tự, một node có thể làm coordinator cho một partition nhưng bản thân nó không phải là một trong các replica của partition đó.
+A particularly common mistake is **counting contact points as replicas**. For instance, putting three addresses in `application-prod.yml` while creating an RF=1 keyspace: the driver knows three nodes, yet **each partition still has only one replica per RF**. Likewise, a node can act as coordinator for a partition without holding a replica of that partition itself.
 
-### Sự khác biệt giữa lỗi node và lỗi toàn DC
+### Difference Between Single-Node Failure and Whole-DC Failure
 
-Với RF=3 trong một DC có ba node, mất một node thường vẫn có khả năng hoàn thành yêu cầu `LOCAL_QUORUM`. Nếu toàn bộ DC ngừng hoạt động và chỉ có replica trong DC ấy, client sẽ không thể lấy dữ liệu từ DC khác vốn không tồn tại. Khả năng chống lỗi **node**, **rack** và **datacenter** là những mục tiêu riêng, cần quyết định topology và replication tương ứng.
+With RF=3 in a three-node DC, losing one node usually still permits `LOCAL_QUORUM` requests to complete. If the entire DC goes down and replicas exist only in that DC, clients cannot read data from another DC that doesn't hold copies. Resilience against **node**, **rack**, and **datacenter** failures are distinct goals requiring corresponding topology and replication choices.
 
-Một hệ thống nhiều DC vẫn có thể mất sẵn sàng nếu CL quá nghiêm ngặt đòi hỏi phản hồi từ DC đã hỏng. Thiết kế độ sẵn sàng phải xem cả **RF theo DC, CL, vị trí client và giả định về miền lỗi**.
+Even a multi-DC system can lose availability if an overly strict CL requires responses from a downed DC. Availability design must weigh **per-DC RF, CL, client placement, and failure-domain assumptions**.
 
-## 14. Hiệu năng: vì sao nhiều node không tự động khiến mọi truy vấn nhanh hơn?
+## 14. Performance: Why More Nodes Don't Automatically Speed Up Every Query
 
-Thêm node có thể tăng khả năng xử lý đồng thời và giảm tải trên mỗi máy khi dữ liệu được phân bố tốt. Tuy nhiên, điều đó không bảo đảm từng truy vấn riêng lẻ sẽ có độ trễ thấp hơn:
+Adding nodes increases concurrency and lowers per-machine load when data is well distributed. However, it does not guarantee lower latency for every individual query:
 
-- **Network hop:** coordinator có thể phải gửi yêu cầu đến replica khác và chờ phản hồi.
-- **CL cao hơn:** nhiều ACK giúp tăng mức xác nhận nhưng có thể tăng thời gian chờ so với `LOCAL_ONE`.
-- **Replication:** ghi thêm bản sao gây thêm lưu lượng mạng, đĩa và compaction.
-- **Repair và streaming:** cần tài nguyên nền để giữ các replica hội tụ và tái cân bằng dữ liệu.
-- **Hot partition:** nếu partition key dồn phần lớn yêu cầu vào một partition, thêm node không tự chia partition đó thành nhiều khóa.
-- **Tombstone và partition rộng:** vẫn làm đọc tốn công dù cluster có nhiều máy.
+- **Network hops:** the coordinator may have to forward requests to other replicas and wait for responses.
+- **Higher CL:** more ACKs strengthen guarantees yet can raise wait times compared to `LOCAL_ONE`.
+- **Replication:** writing extra copies increases network, disk, and compaction work.
+- **Repair and streaming:** background resources are needed to keep replicas converged and rebalance data.
+- **Hot partitions:** if the partition key funnels most traffic into one partition, adding nodes does not split that partition into multiple keys.
+- **Tombstones and wide partitions:** still make reads expensive regardless of cluster size.
 
-Ví dụ, bảng theo dõi sự kiện sử dụng:
+For example, an event-tracking table using:
 
 ```sql
 PRIMARY KEY ((customer_id, bucket_day), occurred_at, event_id)
 ```
 
-Nếu một khách tạo hàng triệu sự kiện mỗi ngày, partition theo `customer_id + bucket_day` có thể trở nên rất lớn hoặc nóng. Mở rộng từ một lên ba node **không thay đổi cách xác định partition**. Cần thiết kế lại bucket/sharding theo mẫu truy vấn, kiểm soát TTL và theo dõi phân phối khóa.
+If one customer generates millions of events per day, the `customer_id + bucket_day` partition can become huge or hot. Scaling from one to three nodes **does not change how partitions are keyed**. You must redesign buckets/sharding around query patterns, manage TTLs, and monitor key distributions.
 
-Đối với paging, driver có thể lấy dữ liệu theo trang qua Cassandra paging state; sử dụng page size hợp lý, tránh cố đọc toàn bộ partition vào bộ nhớ ứng dụng. Mỗi trang vẫn đi qua coordinator/replica ở topology hiện tại, nên cần xem tải và latency thay vì chỉ kiểm tra câu truy vấn có chạy đúng trên local.
+For paging, the driver fetches pages using Cassandra paging state; choose reasonable page sizes and avoid loading an entire partition into application memory. Each page still traverses coordinators/replicas in the current topology, so watch load and latency rather than only checking whether a query works locally.
 
-## 15. Thử nghiệm có kiểm soát để hiểu sự khác biệt
+## 15. Controlled Experiments to Understand the Differences
 
-Một bài lab hữu ích có thể dùng cùng bảng `events_by_customer_day` trên hai môi trường độc lập.
+A helpful lab uses the same `events_by_customer_day` table across two independent environments.
 
-### Bài A — Một node
+### Lab A — Single Node
 
-1. Khởi chạy Cassandra một node, xác minh `nodetool status` chỉ có một node `UN`.
-2. Tạo `shop_dev` với `NetworkTopologyStrategy`, `dc1: 1`.
-3. Cấu hình `spring.cassandra.contact-points` trỏ về node đó và `local-datacenter: dc1`.
-4. Ghi vài sự kiện bằng repository; đọc lại theo `customer_id + bucket_day`.
-5. Dừng node. Quan sát ứng dụng không còn nơi phục vụ yêu cầu; khởi động lại và xác minh dữ liệu trên storage bền vững.
+1. Start a single-node Cassandra instance and verify `nodetool status` shows one `UN` node.
+2. Create `shop_dev` with `NetworkTopologyStrategy`, `dc1: 1`.
+3. Configure `spring.cassandra.contact-points` to that node and `local-datacenter: dc1`.
+4. Write a few events via repository; read back by `customer_id + bucket_day`.
+5. Stop the node. Observe the app has nowhere to send requests; restart it and verify data persisted on durable storage.
 
-### Bài B — Ba node
+### Lab B — Three Nodes
 
-1. Khởi chạy ba node, đảm bảo cluster name và thông tin DC/rack đúng, kiểm tra cả ba là `UN`.
-2. Tạo `shop_prod` với `dc1: 3`; ghi/đọc cùng mẫu sự kiện.
-3. Thiết lập CL phù hợp, ví dụ `LOCAL_QUORUM`, đo độ trễ và kết quả.
-4. **Trong môi trường lab**, tạm dừng một node; xác minh câu lệnh ở `LOCAL_QUORUM` còn có thể thành công khi hai replica sống.
-5. Thử trường hợp CL `ALL` để quan sát yêu cầu đủ replica khi một node không khả dụng.
-6. Khôi phục node, theo dõi membership và quá trình đồng bộ/repair phù hợp trước khi kết luận cluster đã trở lại trạng thái khỏe.
+1. Start three nodes, ensure matching cluster name and DC/rack info, and verify all three show `UN`.
+2. Create `shop_prod` with `dc1: 3`; write/read the same event sample.
+3. Configure an appropriate CL such as `LOCAL_QUORUM`, and measure latency and behavior.
+4. **In the lab environment**, pause one node; verify `LOCAL_QUORUM` statements still succeed while two replicas remain alive.
+5. Test CL `ALL` to observe the full-replica requirement when one node is unavailable.
+6. Restore the node, and observe membership and appropriate sync/repair before declaring the cluster healthy again.
 
-**Không chạy thí nghiệm dừng node trên production.** Nếu lab có chạy Cassandra qua container, cần cấp tài nguyên CPU/RAM/đĩa đủ và mạng container ổn định; thiếu tài nguyên có thể tạo lỗi giả, khiến người học nhầm hiện tượng hệ thống bị quá tải với vấn đề consistency.
+**Do not run node-shutdown experiments in production.** If the lab runs Cassandra in containers, allocate adequate CPU/RAM/disk and stable container networking; resource starvation creates artificial timeouts that can mislead learners into confusing overload with consistency behavior.
 
-### Kết quả mong đợi
+### Expected Observations
 
-| Quan sát | Một node RF=1 | Ba node RF=3 |
+| Observation | Single-Node RF=1 | Three-Node RF=3 |
 |---|---|---|
-| `repository.save()` hoạt động khi khỏe | Có | Có |
-| Có thể xác nhận CL `LOCAL_QUORUM` khi mất một node | Không có replica dự phòng | Có thể, nếu còn hai replica phù hợp |
-| Khi tắt node duy nhất | Không có node phục vụ | Không áp dụng |
-| Khi tắt một node trong ba node | Không áp dụng | Có thể vẫn đọc/ghi tùy CL và health |
-| Phải tính chuyện repair/streaming giữa replica | Không có replica khác để repair cùng partition | Có |
-| Nhu cầu giám sát network giữa node | Thấp | Cao |
+| `repository.save()` works when healthy | Yes | Yes |
+| Can confirm `LOCAL_QUORUM` when one node is lost | No backup replica | Yes, if two eligible replicas remain |
+| When stopping the only node | No node left to serve | Not applicable |
+| When stopping one of three nodes | Not applicable | Reads/writes may continue depending on CL and health |
+| Must consider repair/streaming across replicas | No other replica to repair the same partition | Yes |
+| Need to monitor inter-node networking | Low | High |
 
-## 16. Checklist trước khi chuyển ứng dụng sang cụm nhiều node
+## 16. Checklist Before Moving an Application to a Multi-Node Cluster
 
-1. **Đã xác minh node thực tế?** `nodetool status` phản ánh đúng số node, DC, rack và trạng thái.
-2. **Cluster name và gossip đúng?** Node dùng địa chỉ internode hợp lệ, seed tiếp cận được, không nhầm seed với contact point.
-3. **RF theo keyspace đúng?** Số replica trong từng DC phù hợp số node và mục tiêu chịu lỗi.
-4. **CL phù hợp RF và SLA?** Hiểu số ACK thực tế, các tình huống node/DC lỗi và khả năng timeout.
-5. **Driver định tuyến được?** `local-datacenter`, contact points, địa chỉ broadcast, TLS/auth phù hợp.
-6. **Schema hỗ trợ query-driven design?** Partition key phân bố tải, clustering phục vụ truy vấn, không phụ thuộc `ALLOW FILTERING` cho đường đọc chính.
-7. **Có chiến lược retry và idempotency?** Xử lý timeout mà không tự tạo thêm bản ghi nghiệp vụ.
-8. **Có kế hoạch mở rộng và phục hồi?** Bootstrap, thay RF, repair, backup/restore, rolling maintenance được kiểm chứng theo phiên bản.
-9. **Có giám sát?** Latency p95/p99, node health, pending tasks, streaming, compaction, tombstone, đĩa, mạng.
-10. **Đã kiểm thử lỗi trong lab?** Ít nhất thử mất một node với CL đang dùng, quan sát kết quả thật.
+1. **Verified real nodes?** `nodetool status` reflects expected node counts, DCs, racks, and states.
+2. **Cluster name and gossip right?** Nodes use valid internode addresses, reachable seeds, without confusing seeds and contact points.
+3. **Keyspace RF right?** Replica counts in each DC fit node counts and fault-tolerance goals.
+4. **CL aligned with RF and SLA?** Understand actual ACK counts, node/DC failure cases, and timeout possibilities.
+5. **Can the driver route properly?** `local-datacenter`, contact points, broadcast addresses, and TLS/auth are valid.
+6. **Schema supports query-driven design?** Partition keys distribute load, clustering supports queries, no reliance on `ALLOW FILTERING` for primary read paths.
+7. **Retry and idempotency strategy in place?** Handle timeouts without creating duplicate business records.
+8. **Scaling and recovery plan ready?** Bootstrap, RF changes, repair, backup/restore, and rolling maintenance verified for your version.
+9. **Monitoring active?** p95/p99 latency, node health, pending tasks, streaming, compaction, tombstones, disk, network.
+10. **Faults tested in lab?** At minimum, test losing one node under the active CL and observe real outcomes.
 
-Điểm cần nhớ là: **một node** giúp kiểm chứng CQL, entity mapping, repository và CassandraTemplate với chi phí thấp; **một cluster nhiều node** bổ sung replication và khả năng chịu lỗi chỉ khi **topology, keyspace RF, consistency level, cấu hình driver và quy trình vận hành** được thiết lập phù hợp. Chuyển từ local sang production không chỉ là đổi IP kết nối, mà là kiểm chứng lại những bảo đảm dữ liệu và hiệu năng mà ứng dụng cần.
+Remember: a **single node** validates CQL, entity mapping, repositories, and `CassandraTemplate` at low cost; a **multi-node cluster** adds replication and fault tolerance only when **topology, keyspace RF, consistency levels, driver configuration, and operational procedures** are properly established. Moving from local to production is not just swapping connection IPs, but re-verifying the data and performance guarantees the application relies on.

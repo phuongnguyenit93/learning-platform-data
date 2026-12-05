@@ -1,66 +1,66 @@
-# Hoàn tác cấu hình và phục hồi các lần đánh giá chưa hoàn tất
+# Rolling Back Configurations and Recovering Incomplete Evaluations
 
-## 1. Vì sao cần kế hoạch rollback và recovery?
+## 1. Why Are Rollback and Recovery Plans Needed?
 
-Một pipeline đánh giá Spring AI thường gồm generation, retrieval, evaluator, judge ChatModel, queue, result store và telemetry exporter. Một thay đổi cấu hình có thể làm judge model trả lỗi, rubric mới chấm sai, endpoint OTLP ngừng hoạt động hoặc worker không ghi được kết quả. Nếu không có kế hoạch rollback và phục hồi, các evaluation job đang chạy có thể bị mất, chạy trùng hoặc hoàn tất bằng cấu hình khác với cấu hình đã tạo job.
+A Spring AI evaluation pipeline typically includes generation, retrieval, evaluators, a judge `ChatModel`, queues, a result store, and telemetry exporters. A configuration change can cause the judge model to return errors, a new rubric to mis-score, an OTLP endpoint to stop responding, or workers to fail persisting results. Without a rollback and recovery plan, in-flight evaluation jobs can be lost, duplicated, or completed under a different configuration than the one that created them.
 
-Ví dụ: một batch gồm 5.000 câu trả lời đang được chấm bằng rubric v4. Sau khi triển khai rubric v5, judge provider bắt đầu timeout. Nhóm vận hành rollback cấu hình active về v4. Nếu worker tự đọc cấu hình mới nhất mỗi lần retry, một nửa batch có thể được chấm bằng v4 và nửa còn lại bằng v5. Báo cáo tổng hợp khi đó không còn cùng một hợp đồng đánh giá.
+For example: a batch of 5,000 answers is being scored under rubric v4. After rolling out rubric v5, the judge provider starts timing out. Operations rolls the active config back to v4. If workers resolve the latest active config on every retry, half the batch may end up scored under v4 and the other half under v5. Aggregate reports no longer reflect a single evaluation contract.
 
-Bài **“Hoàn tác cấu hình và phục hồi các lần đánh giá chưa hoàn tất”** thuộc chương **Vận hành** của module **SPRING_AI_EVALUATION_OBSERVABILITY**. Module học đánh giá chất lượng ứng dụng Spring AI bằng dataset, tiêu chí relevance, fact checking và kiểm thử RAG/tool calling; đồng thời theo dõi metrics, traces, chi phí và độ trễ để phát hiện suy giảm qua các phiên bản prompt, model và pipeline.
+The lesson **“Rolling Back Configurations and Recovering Incomplete Evaluations”** belongs to the **Operations** chapter of the **SPRING_AI_EVALUATION_OBSERVABILITY** module. The module teaches evaluating Spring AI application quality with datasets, relevance criteria, fact checking, and RAG/tool-calling tests; while tracking metrics, traces, cost, and latency to detect regressions across prompt, model, and pipeline versions.
 
-Mục tiêu là rollback cấu hình có kiểm soát, giữ nguyên provenance của job, khôi phục các job bị gián đoạn, tránh duplicate result và bảo đảm báo cáo phản ánh đúng phiên bản đã thực thi.
+The goal is to roll back configurations cleanly, preserve job provenance, recover interrupted jobs, prevent duplicate results, and ensure reports reflect the exact executed versions.
 
-## 2. Phân biệt rollback cấu hình và phục hồi dữ liệu
+## 2. Distinguishing Configuration Rollback from Data Recovery
 
-Hai hoạt động thường diễn ra cùng lúc nhưng có mục tiêu khác nhau:
+These activities often happen together yet serve different goals:
 
-| Hoạt động | Câu hỏi | Ví dụ |
+| Activity | Question | Example |
 | --- | --- | --- |
-| Configuration rollback | Cấu hình active nào cần được dùng cho job mới? | Chuyển default rubric từ v5 về v4 |
-| Deployment rollback | Bản code nào cần chạy? | Roll back evaluation worker image |
-| Job recovery | Job đang dở cần tiếp tục hay chạy lại? | Requeue job có lease hết hạn |
-| Result recovery | Kết quả nào đã commit và kết quả nào còn thiếu? | Đối soát batch item và result rows |
-| Data restore | Khôi phục dữ liệu bị xóa/hỏng ra sao? | Restore database backup hoặc point-in-time recovery |
+| Configuration rollback | Which active config should new jobs use? | Switch default rubric from v5 back to v4 |
+| Deployment rollback | Which code build should run? | Roll back evaluation worker container image |
+| Job recovery | Should interrupted jobs resume or restart? | Requeue jobs whose leases expired |
+| Result recovery | Which results committed and which are missing? | Reconcile batch items against result rows |
+| Data restore | How is deleted/corrupted data recovered? | Restore database backup or point-in-time recovery |
 
-Không dùng database restore như thao tác rollback cấu hình thông thường. Restore có thể xóa các result record đã được ghi sau thời điểm backup. Với thay đổi rubric, thường chỉ cần đổi active version pointer hoặc cấu hình phát hành; lịch sử kết quả vẫn được giữ.
+Never treat database restore as a routine configuration rollback mechanism. Restoring a backup can wipe valid result records committed after the backup timestamp. For rubric changes, normally you only flip the active version pointer or release configuration; result history stays intact.
 
-Tương tự, rollback worker code không tự động đồng nghĩa với rollback schema database. Schema cần chiến lược tương thích ngược để worker cũ và mới có thể cùng hoạt động trong giai đoạn chuyển tiếp.
+Similarly, rolling back worker code does not automatically imply rolling back the database schema. Schemas need backward-compatible migrations so old and new workers can coexist during transition.
 
-## 3. Các nguyên tắc phục hồi cần giữ
+## 3. Recovery Principles to Uphold
 
-Một quy trình recovery an toàn nên tuân theo các nguyên tắc:
+A safe recovery workflow should adhere to these principles:
 
-1. **Pin version:** job giữ cấu hình và version đã chọn lúc được tạo.
-2. **Immutable result:** không ghi đè kết quả đã hoàn tất.
-3. **Idempotent persistence:** retry không tạo duplicate result.
-4. **Bounded retry:** số lần retry và thời gian retry có giới hạn.
-5. **Lease-based ownership:** worker chỉ sở hữu job trong một khoảng thời gian có heartbeat.
-6. **Explicit state:** job có trạng thái rõ ràng, không suy ra từ log.
-7. **Separate retry and rerun:** retry cùng job giữ nguyên version; rerun chủ ý tạo job mới.
-8. **Audit trail:** mọi rollback, cancel, redrive và manual override đều có actor, reason và timestamp.
-9. **No false pass:** lỗi hoặc kết quả chưa xác định không được đổi thành PASS.
-10. **Reconcile before replay:** đối chiếu result store trước khi chạy lại để tránh chấm trùng.
+1. **Pin versions:** each job keeps the config and versions selected at creation time.
+2. **Immutable results:** never overwrite completed results.
+3. **Idempotent persistence:** retries never create duplicate results.
+4. **Bounded retries:** retry count and retry duration are capped.
+5. **Lease-based ownership:** a worker owns a job only for a heartbeated lease window.
+6. **Explicit state:** jobs carry explicit state rather than inferring state from logs.
+7. **Separate retry and rerun:** retrying a job preserves its versions; intentionally rerunning creates a new job.
+8. **Audit trail:** every rollback, cancel, redrive, and manual override records actor, reason, and timestamp.
+9. **No false passes:** errors or indeterminate outcomes never become `PASS`.
+10. **Reconcile before replay:** check the result store before re-executing to avoid double-scoring.
 
-## 4. Ghim cấu hình vào job ngay khi tạo
+## 4. Pinning Configuration to Jobs at Creation Time
 
-Không để worker tự lấy giá trị latest khi bắt đầu hoặc retry một job. Job cần lưu một snapshot cấu hình bất biến hoặc reference tới artifact bất biến.
+Do not let workers resolve `latest` dynamically when starting or retrying a job. Each job must store an immutable config snapshot or reference an immutable artifact.
 
-Một EvaluationConfigSnapshot có thể gồm:
+An `EvaluationConfigSnapshot` may include:
 
-- generation model profile và model ID;
+- generation model profile and model ID;
 - generation prompt version;
 - retrieval pipeline version;
-- evaluator name và implementation version;
-- rubric version và checksum;
-- judge provider, model profile, model ID và options;
+- evaluator name and implementation version;
+- rubric version and checksum;
+- judge provider, model profile, model ID, and options;
 - dataset version;
 - normalization/scoring version;
 - sampling policy version;
-- timeout và retry policy version.
+- timeout and retry policy version.
 
-Snapshot có thể được lưu dưới dạng JSON có schema version hoặc lưu trong config registry rồi tham chiếu bằng immutable ID/checksum. Không chỉ lưu alias như latest vì alias có thể đổi đích.
+Snapshots can be stored as versioned JSON or stored in a config registry and referenced by immutable ID/checksum. Never store only an alias like `latest`, because aliases can change targets.
 
-### Ví dụ job snapshot
+### Example Job Snapshot
 
 ```json
 {
@@ -79,16 +79,16 @@ Snapshot có thể được lưu dưới dạng JSON có schema version hoặc l
 }
 ```
 
-Các giá trị là ví dụ. Checksum phải được tính từ nội dung canonical đã phát hành. Khi retry, worker đọc snapshot theo snapshotId, không resolve active configuration lần nữa.
+Values are illustrative. Checksums must be computed from canonical published content. On retry, workers read the snapshot by `snapshotId` without re-resolving active configuration.
 
-## 5. Active configuration và immutable configuration registry
+## 5. Active Configuration vs. Immutable Configuration Registry
 
-Nên tách hai khái niệm:
+Separate two concepts:
 
-- **Active pointer:** chỉ định version hiện đang được dùng để tạo job mới.
-- **Immutable artifact:** nội dung rubric, prompt, sampling policy hoặc model profile đã được phát hành.
+- **Active pointer:** indicates the version currently used to create new jobs.
+- **Immutable artifact:** published rubric, prompt, sampling policy, or model profile content.
 
-Ví dụ:
+Example:
 
 ```yaml
 evaluation:
@@ -106,35 +106,35 @@ evaluation:
       location: config/rubrics/rag-rubric-v5.yml
 ```
 
-Đây là schema ứng dụng minh họa, không phải property mặc định của Spring AI. Khi phát hành, không sửa nội dung artifact v4 tại chỗ. Muốn thay đổi rubric thì tạo v5 và cập nhật active pointer sau khi validation đạt.
+This is an illustrative application schema, not default Spring AI properties. Once published, never edit artifact v4 in place. To change a rubric, create v5 and update the active pointer after validation passes.
 
-Rollback chỉ cần chuyển active pointer về v4 cho job mới. Job đã tạo bằng v5 vẫn giữ snapshot v5 và được xử lý theo quyết định vận hành rõ ràng.
+Rollback simply moves the active pointer back to v4 for new jobs. Jobs already created under v5 retain their v5 snapshot and follow an explicit operational decision.
 
-## 6. Quyết định xử lý job đang chạy khi rollback
+## 6. Deciding How to Handle In-Flight Jobs During Rollback
 
-Rollback không tự trả lời câu hỏi job đang RUNNING phải làm gì. Cần policy theo loại thay đổi:
+Rollback alone does not dictate what `RUNNING` jobs should do. Define policies by failure type:
 
-| Tình huống | Hành động khuyến nghị |
+| Situation | Recommended Action |
 | --- | --- |
-| Exporter telemetry lỗi, evaluator vẫn đúng | Tiếp tục job; ghi telemetry degradation riêng |
-| Judge provider tạm thời timeout | Retry cùng snapshot trong budget |
-| Rubric v5 có lỗi nghiêm trọng về semantics | Pause/cancel job v5; tạo job mới bằng v4 nếu cần kết quả |
-| Judge model alias trỏ sai deployment | Pause job, xác minh model identity; không âm thầm đổi model |
-| Scoring implementation có bug | Đánh dấu affected results; chạy derived score hoặc rerun có version mới |
-| Database tạm unavailable | Retry persistence idempotently; không gọi judge lại nếu output đã lưu tạm an toàn |
-| Job vượt deadline | Mark EXPIRED hoặc NEEDS_REVIEW theo policy |
+| Telemetry exporter fails, evaluator remains sound | Continue job; record telemetry degradation separately |
+| Judge provider experiences transient timeouts | Retry with the same snapshot within budget |
+| Rubric v5 has a critical semantic bug | Pause/cancel v5 jobs; create new v4 jobs if results are needed |
+| Judge model alias points to wrong deployment | Pause jobs, verify model identity; never silently swap models |
+| Scoring implementation has a bug | Flag affected results; compute derived scores or rerun with new version |
+| Database temporarily unavailable | Retry persistence idempotently; do not re-call judge if output was safely staged |
+| Job exceeds deadline | Mark `EXPIRED` or `NEEDS_REVIEW` per policy |
 
-Có thể chọn một trong ba chiến lược cho job đang chạy:
+Choose one of three strategies for in-flight jobs:
 
-- **Continue pinned:** hoàn tất với snapshot ban đầu.
-- **Cancel and requeue:** hủy job cũ có audit reason, tạo job mới với snapshot đã rollback.
-- **Quarantine:** giữ job ở trạng thái NEEDS_REVIEW cho đến khi domain owner quyết định.
+- **Continue pinned:** finish using the original snapshot.
+- **Cancel and requeue:** cancel old jobs with an audit reason, create new jobs with the rolled-back snapshot.
+- **Quarantine:** place jobs in `NEEDS_REVIEW` until the domain owner decides.
 
-Không đổi snapshot giữa chừng. Nếu cần chạy lại bằng version khác, tạo job mới và liên kết với job gốc.
+Never swap snapshots mid-flight. If re-evaluation under another version is required, create a new job linked to the original job.
 
-## 7. State machine cho evaluation job
+## 7. State Machine for Evaluation Jobs
 
-Một state machine giúp recovery có căn cứ:
+A state machine keeps recovery grounded and deterministic:
 
 ```mermaid
 stateDiagram-v2
@@ -152,23 +152,23 @@ stateDiagram-v2
     NEEDS_REVIEW --> CANCELLED: rejected
 ```
 
-Các trạng thái terminal thường là COMPLETED, FAILED, EXPIRED và CANCELLED. NEEDS_REVIEW có thể là trạng thái chờ quyết định, không tự động được xem là hoàn tất.
+Terminal states are typically `COMPLETED`, `FAILED`, `EXPIRED`, and `CANCELLED`. `NEEDS_REVIEW` is a pending-decision state and must not automatically count as complete.
 
-Mỗi transition cần ghi:
+Every transition should record:
 
-- trạng thái trước và sau;
+- prior and new state;
 - actor (worker/system/operator);
-- thời điểm;
+- timestamp;
 - reason/error code;
 - attempt number;
 - config snapshot ID;
 - correlation/job ID.
 
-Không chỉ lưu trạng thái cuối. Lịch sử transition giúp phân tích vì sao một job bị retry, cancel hoặc redrive.
+Do not store only the final state. Transition history reveals why a job retried, cancelled, or required redrive.
 
-## 8. Mô hình dữ liệu job và result
+## 8. Job and Result Data Model
 
-Một schema quan hệ tối thiểu có thể gồm bảng job, attempt và result. Ví dụ PostgreSQL:
+A minimal relational schema can include job, attempt, and result tables. PostgreSQL example:
 
 ```sql
 CREATE TABLE evaluation_job (
@@ -216,15 +216,15 @@ CREATE TABLE evaluation_result (
 );
 ```
 
-Đây là schema tham khảo. Cần thêm index theo status/next_attempt_at/lease_expires_at, partition và retention theo tải thực tế. Nếu hệ thống lưu result ở object store, cần manifest và checksum tương đương.
+This is a reference schema. Add indexes on `status`/`next_attempt_at`/`lease_expires_at`, partitioning, and retention for your workload. If results live in object storage, maintain an equivalent manifest and checksum.
 
-Unique idempotency key và unique job_id ở result ngăn nhiều result cho cùng một job. Nếu cho phép nhiều evaluator trong một job, khóa unique phải bao gồm evaluator identity/version phù hợp.
+The unique `idempotency_key` and unique `job_id` on `evaluation_result` prevent multiple results for the same job. If multiple evaluators are allowed per job, the uniqueness key must include evaluator identity/version accordingly.
 
-## 9. Claim job bằng lease và fencing token
+## 9. Claiming Jobs with Leases and Fencing Tokens
 
-Worker không nên lấy job bằng cách đọc danh sách rồi cập nhật sau mà không khóa, vì hai worker có thể cùng claim một job.
+Workers must never claim jobs by reading a list and updating afterward without locking, since two workers could claim the same job.
 
-Một pattern PostgreSQL là chọn job đến hạn bằng FOR UPDATE SKIP LOCKED:
+A PostgreSQL pattern picks due jobs with `FOR UPDATE SKIP LOCKED`:
 
 ```sql
 WITH candidate AS (
@@ -249,17 +249,17 @@ WHERE j.job_id = c.job_id
 RETURNING j.*;
 ```
 
-Câu lệnh cần chạy trong transaction. Worker phải kiểm tra row được trả về; không có row nghĩa là hiện không có job phù hợp.
+Execute this statement inside a transaction. The worker checks the returned row; no row means no eligible job is currently available.
 
-Lease cho phép worker khác phục hồi job khi process chết. Tuy nhiên, lease một mình chưa đủ nếu worker cũ bị pause lâu rồi tiếp tục chạy sau khi lease hết hạn. Fencing token hoặc monotonically increasing attempt number giúp từ chối write của worker cũ.
+Leases let another worker recover jobs when a process crashes. However, leases alone are insufficient if a stalled worker pauses long past lease expiry and then resumes writing. Fencing tokens or monotonically increasing attempt numbers reject writes from stale workers.
 
-Ví dụ, result commit chỉ được chấp nhận nếu job vẫn RUNNING và lease_owner/attempt_number khớp worker hiện tại. Không để worker có lease cũ ghi đè kết quả của worker mới.
+For example, result commits succeed only if the job is still `RUNNING` and `lease_owner`/`attempt_number` match the current worker. Never allow a worker with an expired lease to overwrite a newer worker's result.
 
-## 10. Heartbeat và phát hiện job bị treo
+## 10. Heartbeats and Detecting Stalled Jobs
 
-Worker cập nhật heartbeat theo chu kỳ ngắn hơn lease duration. Ví dụ lease 30 giây thì heartbeat mỗi 5–10 giây.
+Workers update heartbeats at an interval shorter than lease duration—for instance, every 5–10 seconds for a 30-second lease.
 
-Recovery monitor tìm các job RUNNING có lease hết hạn:
+A recovery monitor scans for `RUNNING` jobs with expired leases:
 
 ```sql
 SELECT job_id, lease_owner, lease_expires_at, attempt_count, max_attempts
@@ -270,16 +270,16 @@ ORDER BY lease_expires_at
 FOR UPDATE SKIP LOCKED;
 ```
 
-Sau khi khóa row, monitor quyết định:
+After locking rows, the monitor decides:
 
-- attempt còn budget và deadline chưa hết: chuyển RETRY_WAIT hoặc QUEUED;
-- attempt hết budget: chuyển FAILED hoặc NEEDS_REVIEW;
-- deadline đã hết: chuyển EXPIRED;
-- không xác định được remote call đã hoàn tất hay chưa: giữ NEEDS_REVIEW nếu rủi ro duplicate/cost cao.
+- attempts remain within budget and deadline has not passed: transition to `RETRY_WAIT` or `QUEUED`;
+- attempt budget exhausted: transition to `FAILED` or `NEEDS_REVIEW`;
+- deadline passed: transition to `EXPIRED`;
+- uncertain whether a remote call completed: hold in `NEEDS_REVIEW` if duplicate/cost risk is high.
 
-Heartbeat mất không chứng minh judge call thất bại. Worker có thể đã gửi request và provider đã xử lý nhưng process chết trước khi lưu response. Đây là trường hợp cần idempotency và reconciliation.
+A missed heartbeat does not prove the judge call failed. The worker might have sent the request and the provider processed it before the worker crashed prior to saving the response. This is why idempotency and reconciliation matter.
 
-Sau khi xác nhận lease đã hết hạn, recovery worker có thể chuyển job về RETRY_WAIT nếu còn retry budget. Việc chuyển trạng thái phải kiểm tra lại lease trong cùng transaction để tránh đụng vào worker vừa gia hạn lease:
+Once an expired lease is confirmed, the recovery worker can move the job to `RETRY_WAIT` if retry budget remains. Re-check the lease inside the same transaction to avoid colliding with a worker that just renewed its lease:
 
 ```sql
 UPDATE evaluation_job
@@ -305,35 +305,35 @@ WHERE job_id = :job_id
   AND lease_expires_at < now();
 ```
 
-Đây là ví dụ chuyển trạng thái; production cần ghi job transition/audit event trong cùng transaction và dùng retry policy của job thay vì hard-code khoảng 10 giây.
+This is a state-transition sketch; production should record job transition/audit events in the same transaction and compute delays from the job's retry policy rather than hardcoding 10 seconds.
 
-## 11. Retry cùng job khác với rerun bằng cấu hình mới
+## 11. Retrying the Same Job vs. Rerunning Under a New Config
 
-Hai hành động cần có semantics riêng:
+These two operations require separate semantics:
 
-| Thuộc tính | Retry | Rerun |
+| Attribute | Retry | Rerun |
 | --- | --- | --- |
-| Job ID | Giữ nguyên | Tạo mới |
-| Idempotency key | Giữ nguyên | Khác |
-| Config snapshot | Giữ nguyên | Có thể chọn version mới |
-| Attempt count | Tăng | Bắt đầu lại |
-| Mục tiêu | Hoàn tất lần chạy đã định | Tạo kết quả đánh giá mới |
-| Liên kết lịch sử | Cùng job, nhiều attempts | Parent/origin job ID |
+| Job ID | Preserved | Newly generated |
+| Idempotency key | Preserved | Distinct |
+| Config snapshot | Preserved | May pick a new version |
+| Attempt count | Incremented | Starts fresh |
+| Goal | Complete the scheduled run | Produce a new evaluation result |
+| History linkage | Same job, multiple attempts | Parent/origin job ID |
 
-Nếu retry job rubric v4 sau rollback active pointer về v3, job vẫn phải dùng rubric v4 theo snapshot. Nếu muốn đánh giá lại bằng v3, tạo job rerun mới và ghi reason cùng parent job ID.
+If you retry a rubric v4 job after rolling the active pointer back to v3, that job must still run rubric v4 per its snapshot. To re-evaluate under v3, create a new rerun job recording the reason and parent job ID.
 
-Không đổi config snapshot chỉ để tái sử dụng job ID. Làm vậy phá vỡ provenance và khiến idempotency key mất ý nghĩa.
+Never mutate a config snapshot just to reuse a job ID. Doing so breaks provenance and invalidates the idempotency key.
 
-## 12. Idempotency khi gọi judge model và ghi result
+## 12. Idempotency When Calling the Judge Model and Persisting Results
 
-Một evaluation có thể bị thực hiện nhiều hơn một lần vì timeout, retry, worker restart hoặc message redelivery. Không phải provider nào cũng hỗ trợ idempotency key cho model inference.
+An evaluation can execute more than once due to timeouts, retries, worker restarts, or message redeliveries. Not every provider supports idempotency keys for model inference.
 
-Nên phân biệt hai điểm:
+Distinguish two boundaries:
 
-1. **Remote model call:** có thể bị gửi lại và phát sinh chi phí trùng nếu response trước đã được provider xử lý nhưng client không nhận được.
-2. **Result persistence:** có thể bảo đảm idempotent bằng unique key/transaction trong result store.
+1. **Remote model call:** may be re-sent and incur duplicate charges if a prior response was processed by the provider yet lost before reaching the client.
+2. **Result persistence:** can be guaranteed idempotent via unique keys/transactions in the result store.
 
-Một idempotency key có thể được tạo từ:
+An idempotency key can be derived from:
 
 ```text
 idempotency_key =
@@ -346,15 +346,15 @@ idempotency_key =
     )
 ```
 
-Không dùng prompt text hoặc dữ liệu cá nhân thô làm key. Hash phải dùng canonical serialization và thuật toán ổn định.
+Never include raw prompt text or personal data in the key. Hash over canonical serialization using a stable algorithm.
 
-Khi result đã tồn tại cho cùng job, worker trả lại result hiện có thay vì ghi row mới. Nếu cần chạy judge lại, tạo job mới với run identity mới.
+If a result already exists for the same job, the worker returns the existing result instead of inserting a duplicate row. If re-judging is intended, create a new job with a new run identity.
 
-**Không hứa exactly-once cho remote inference.** Thực tế thường là at-least-once delivery kết hợp idempotent result write và reconciliation. Nếu provider có request id hoặc idempotency support, dùng theo hợp đồng chính thức của provider.
+**Never promise exactly-once for remote inference.** Real systems combine at-least-once execution with idempotent result writes and reconciliation. Where a provider offers request IDs or idempotency support, follow the provider's official contract.
 
-### Commit result và trạng thái job trong cùng transaction
+### Committing Result and Job State in the Same Transaction
 
-Khi worker đã có verdict, result row và trạng thái COMPLETED nên được commit nguyên tử trong cùng database transaction. Trước khi ghi, kiểm tra job vẫn thuộc lease/attempt hiện tại:
+Once the worker obtains a verdict, commit the result row and `COMPLETED` job status atomically in one database transaction. Verify the job still matches the active lease/attempt before writing:
 
 ```sql
 BEGIN;
@@ -397,30 +397,30 @@ WHERE job_id = :job_id
 COMMIT;
 ```
 
-Đây là transaction sketch cần được triển khai bằng transaction manager/DAO của ứng dụng. Nếu SELECT không trả row hoặc UPDATE không tác động đúng một row, rollback transaction và xử lý như stale worker. Nếu INSERT không trả row do conflict, đọc result hiện có và xác minh snapshot/checksum trước khi cho phép cập nhật trạng thái job; không mặc định mọi conflict đều là kết quả tương đương. Các dòng comment mô tả nhánh kiểm tra do application thực hiện bên trong transaction.
+This transaction sketch must be implemented via your application's transaction manager/DAO. If `SELECT` returns no row or `UPDATE` affects anything other than one row, roll back the transaction and handle it as a stale worker. If `INSERT` returns no row due to conflict, load the existing result and verify its snapshot/checksum before allowing the job transition; never assume every conflict represents an identical result. The comments describe verification checks performed by application logic inside the transaction.
 
-## 13. Checkpoint để tránh gọi lại model không cần thiết
+## 13. Checkpoints to Avoid Unnecessary Model Re-Calls
 
-Nếu pipeline có nhiều bước, có thể lưu checkpoint sau từng bước có chi phí:
+In multi-step pipelines, save checkpoints after expensive stages:
 
-- INPUT_CAPTURED: input/context snapshot đã lưu;
-- GENERATION_COMPLETED: answer đã lưu;
-- RETRIEVAL_CAPTURED: context được dùng đã lưu;
-- JUDGE_RESPONSE_RECEIVED: raw judge output đã lưu;
-- RESULT_NORMALIZED: score/verdict đã chuẩn hóa;
-- RESULT_COMMITTED: transaction kết quả đã commit.
+- `INPUT_CAPTURED`: input/context snapshot saved;
+- `GENERATION_COMPLETED`: answer saved;
+- `RETRIEVAL_CAPTURED`: context used saved;
+- `JUDGE_RESPONSE_RECEIVED`: raw judge output saved;
+- `RESULT_NORMALIZED`: score/verdict normalized;
+- `RESULT_COMMITTED`: result transaction committed.
 
-Với một evaluator đơn giản chỉ gọi judge một lần, checkpoint có thể ít hơn. Nhưng nếu raw judge response đã được lưu bền vững trước khi worker chết, recovery có thể tiếp tục normalization/persistence mà không gọi model lại.
+A simple single-judge evaluator needs fewer checkpoints. Still, if the raw judge response was durably persisted before a worker crash, recovery can finish normalization/persistence without calling the model again.
 
-Không lưu raw response nhạy cảm nếu không cần. Có thể lưu output đã được redact hoặc structured verdict cùng reference bảo mật.
+Avoid storing sensitive raw responses needlessly. Store redacted outputs or structured verdicts with secure artifact references.
 
-Nếu crash xảy ra sau khi provider hoàn tất nhưng trước khi response được ghi, không có checkpoint để khôi phục; job có thể phải gọi lại hoặc chuyển NEEDS_REVIEW tùy chi phí và policy.
+If a crash occurs after the provider finishes but before the response is recorded, no checkpoint exists to resume from; the job may have to re-call or move to `NEEDS_REVIEW` depending on cost and policy.
 
-## 14. Transactional outbox và message broker
+## 14. Transactional Outbox and Message Brokers
 
-Nếu API tạo evaluation job và gửi message tới broker, có nguy cơ ghi DB thành công nhưng publish message thất bại, hoặc publish thành công nhưng transaction DB rollback.
+If an API creates an evaluation job and publishes directly to a message broker, DB commit can succeed while message publish fails, or publish can succeed while the DB transaction rolls back.
 
-Transactional outbox giải quyết bằng cách ghi job và outbox event trong cùng một database transaction:
+A transactional outbox solves this by writing both the job and an outbox event in the same database transaction:
 
 ```mermaid
 flowchart TD
@@ -436,168 +436,168 @@ flowchart TD
     R --> ACK["Acknowledge message"]
 ```
 
-Publisher có thể gửi lại outbox event nếu ACK publish không rõ. Consumer vì thế vẫn cần idempotency. Worker chỉ ACK message sau khi state/result đã được commit theo hợp đồng.
+The publisher may re-send an outbox event if publish acknowledgment is uncertain, so consumers still need idempotency. Workers must `ACK` messages only after state/results have committed per contract.
 
-Không ACK trước khi persist result; nếu worker chết sau ACK nhưng trước DB commit, message đã mất khỏi queue trong khi result chưa có.
+Never `ACK` before persisting results; if a worker dies after `ACK` and before DB commit, the message vanishes from the queue with no stored result.
 
-## 15. Phục hồi message redelivery và dead-letter queue
+## 15. Recovering from Message Redelivery and Dead-Letter Queues
 
-Broker thường có semantics at-least-once. Một message có thể được giao lại nếu consumer chết trước ACK hoặc visibility timeout hết.
+Brokers generally provide at-least-once semantics. A message can be redelivered if a consumer dies before `ACK` or exceeds visibility timeout.
 
-Consumer nên:
+Consumers should:
 
-- kiểm tra job ID và state trong DB;
-- bỏ qua message nếu job đã COMPLETED/CANCELLED/EXPIRED;
-- claim bằng lease/fencing;
-- dùng snapshot đã ghim;
-- ghi result idempotently;
-- ACK sau commit;
-- chuyển poison message sang DLQ sau retry budget.
+- check job ID and status in the DB;
+- ignore messages for jobs already `COMPLETED`/`CANCELLED`/`EXPIRED`;
+- claim with lease/fencing;
+- use the pinned snapshot;
+- persist results idempotently;
+- `ACK` after commit;
+- route poison messages to a DLQ once retry budget expires.
 
-DLQ cần giữ metadata đủ để điều tra: original message ID, job ID, attempt count, first/last failure, error code, config snapshot ID, source topic/queue và timestamp.
+DLQ entries should preserve enough metadata for investigation: original message ID, job ID, attempt count, first/last failure, error code, config snapshot ID, source topic/queue, and timestamp.
 
-Không tự động redrive toàn bộ DLQ mà không phân loại. Một lỗi schema hoặc rubric invalid sẽ lặp lại vô hạn nếu gửi lại nguyên trạng.
+Never automatically redrive an entire DLQ without triaging. A schema error or invalid rubric will loop endlessly if replayed as-is.
 
-## 16. Phục hồi batch có kết quả một phần
+## 16. Recovering Batches with Partial Results
 
-Một batch gồm nhiều case không nên chỉ có một trạng thái tổng thể. Mỗi item cần state riêng để biết case nào đã hoàn tất.
+A multi-case batch should not carry only one coarse overall status. Each item needs its own state to track which cases finished.
 
-Ví dụ:
+Example:
 
-| Batch item | State | Kết quả |
+| Batch Item | State | Result |
 | --- | --- | --- |
-| case-001 | COMPLETED | Score đã commit |
-| case-002 | COMPLETED | Score đã commit |
-| case-003 | RETRY_WAIT | Judge timeout |
-| case-004 | FAILED | Input schema invalid |
-| case-005 | QUEUED | Chưa được worker nhận |
+| `case-001` | `COMPLETED` | Score committed |
+| `case-002` | `COMPLETED` | Score committed |
+| `case-003` | `RETRY_WAIT` | Judge timeout |
+| `case-004` | `FAILED` | Input schema invalid |
+| `case-005` | `QUEUED` | Not yet claimed by worker |
 
-Khi phục hồi:
+During recovery:
 
-1. Giữ nguyên result của item COMPLETED.
-2. Chỉ retry item RETRY_WAIT/QUEUED đủ điều kiện.
-3. Không retry FAILED do lỗi vĩnh viễn nếu chưa sửa input.
-4. Không tạo duplicate cho result đã commit.
-5. Batch aggregate chỉ hoàn tất khi tất cả item ở trạng thái terminal hoặc policy cho phép partial completion.
-6. Ghi số completed/failed/skipped/expired và mẫu số chính xác.
+1. Preserve results of `COMPLETED` items untouched.
+2. Retry only eligible `RETRY_WAIT`/`QUEUED` items.
+3. Never retry permanent `FAILED` items without fixing input.
+4. Never duplicate already committed results.
+5. Finalize batch aggregates only when all items reach terminal states or policy allows partial completion.
+6. Record exact completed/failed/skipped/expired counts and denominators.
 
-Không tính item chưa hoàn tất là fail hoặc pass trong dashboard chất lượng. Hãy hiển thị coverage/completion ratio riêng.
+Never count incomplete items as fail or pass on quality dashboards. Display coverage/completion ratio separately.
 
-## 17. Thay đổi schema trong lúc rollback
+## 17. Schema Changes During Rollback
 
-Rollback code worker có thể gặp schema database mới. Vì vậy schema migration nên theo expand-and-contract:
+Rolling back worker code can expose it to a newer database schema. Therefore, schema migrations should follow expand-and-contract:
 
-1. Thêm column/table mới theo hướng tương thích.
-2. Deploy code có thể đọc schema cũ và mới.
-3. Chuyển writer sang schema mới.
-4. Kiểm tra dữ liệu và consumer.
-5. Chỉ xóa field cũ ở release sau khi không còn code cũ sử dụng.
+1. Add new columns/tables backward-compatibly.
+2. Deploy code able to read both old and new schemas.
+3. Switch writers to the new schema.
+4. Verify data and consumers.
+5. Remove legacy fields only in a subsequent release once no old code remains active.
 
-Nếu rollback binary về version cũ nhưng database đã chạy destructive migration, worker cũ có thể không khởi động. Không thực hiện destructive migration trong cùng rollout với thay đổi rubric/instrumentation nếu chưa có recovery plan.
+If you roll back binaries to an older version after running a destructive database migration, old workers may fail to start. Never bundle destructive migrations in the same rollout as rubric/instrumentation changes without a recovery plan.
 
-Result history nên bất biến. Nếu cần sửa dữ liệu sai, tạo correction record hoặc derived record có audit trail thay vì âm thầm update verdict cũ.
+Result history should remain immutable. To fix erroneous data, write correction or derived records with an audit trail rather than silently updating old verdicts.
 
-## 18. Rollback instrumentation và sampling policy
+## 18. Rolling Back Instrumentation and Sampling Policies
 
-Instrumentation rollback có thể ảnh hưởng metrics, traces và dashboard:
+Rolling back instrumentation can affect metrics, traces, and dashboards:
 
-- metric name hoặc unit mới có thể đã được dashboard sử dụng;
-- span attribute mới có thể đã được downstream consumer yêu cầu;
-- sampling policy mới có thể làm thay đổi trace volume;
-- exporter endpoint mới có thể đang là đường duy nhất tới backend.
+- dashboards may already query new metric names or units;
+- downstream consumers may expect new span attributes;
+- new sampling policies may change trace volume;
+- new exporter endpoints may be the only active path to the backend.
 
-Trước khi rollback:
+Before rolling back:
 
-1. Xác định producer và consumer đang chạy schema nào.
-2. Kiểm tra dashboard/alert có đọc series mới không.
-3. Nếu đổi tên metric, giữ dual-read hoặc dual-write trong thời gian chuyển tiếp.
-4. Không đổi unit của metric tại chỗ.
-5. Nếu giảm sampling, ghi policy version và giải thích volume thay đổi.
-6. Kiểm tra exporter cũ vẫn có endpoint/credential hợp lệ.
-7. Theo dõi dropped spans và freshness sau rollback.
+1. Identify which schema producers and consumers are currently running.
+2. Check whether dashboards/alerts depend on new series.
+3. If metrics were renamed, maintain dual-read or dual-write across transition.
+4. Never change a metric's unit in place.
+5. If reducing sampling, record the policy version and document the volume shift.
+6. Verify old exporters still have valid endpoints and credentials.
+7. Monitor dropped spans and freshness after rollback.
 
-Không dùng số trace giảm sau rollback để kết luận request volume giảm; đó có thể chỉ là sampling policy thay đổi.
+Do not interpret fewer traces after rollback as a drop in request traffic; it may simply reflect a sampling policy change.
 
-## 19. Rollback rubric và judge model
+## 19. Rolling Back Rubrics and Judge Models
 
-Khi rubric hoặc judge model mới có vấn đề:
+When a new rubric or judge model misbehaves:
 
-- chuyển active pointer về artifact đã biết tốt;
-- pause job mới nếu chưa xác định version hợp lệ;
-- job cũ tiếp tục với snapshot hoặc được cancel/requeue theo policy;
-- giữ result của rubric/model mới để điều tra;
-- không gán result mới thành result cũ;
-- tạo rerun job nếu cần đánh giá lại bằng version trước;
-- ghi rõ model alias, model ID, provider, prompt/rubric checksum và timestamp.
+- point the active pointer back to the known-good artifact;
+- pause new jobs if a valid version has not yet been confirmed;
+- let existing jobs finish under their snapshot or cancel/requeue per policy;
+- retain results scored under the new rubric/model for investigation;
+- never relabel new results as old results;
+- create rerun jobs if re-scoring under the prior version is needed;
+- log model alias, model ID, provider, prompt/rubric checksum, and timestamp.
 
-Nếu model alias thay đổi đích mà không có immutable snapshot, việc rerun sau rollback có thể không tái tạo được kết quả trước. Hãy lưu model identity thực tế và request metadata provider trả về nếu được phép.
+If a model alias shifted targets without an immutable snapshot, reruns after rollback may fail to reproduce prior outputs. Persist actual model identities and provider-returned request metadata when permitted.
 
-## 20. Rollback cấu hình an toàn theo từng bước
+## 20. Step-by-Step Safe Configuration Rollback
 
-Một playbook rollback tổng quát:
+A general rollback playbook:
 
-1. **Declare incident:** ghi thời điểm, phạm vi, symptom và người điều phối.
-2. **Freeze changes:** tạm dừng rollout hoặc cập nhật config tiếp theo.
-3. **Identify last-known-good:** xác định config artifact/version đã được kiểm chứng.
-4. **Pin active pointer:** chuyển cấu hình active về version tốt.
-5. **Pause affected queue:** tạm dừng nhận job mới nếu job có thể chạy sai semantics.
-6. **Classify in-flight jobs:** continue pinned, cancel/requeue hoặc quarantine.
-7. **Check compatibility:** xác minh worker code và database schema vẫn tương thích.
-8. **Apply rollback:** rollout config/code theo thứ tự đã thử nghiệm.
-9. **Verify canary:** chạy một số job kiểm chứng và đọc result end-to-end.
-10. **Resume queue:** mở consumer dần, giữ concurrency thấp ban đầu.
-11. **Reconcile:** đối chiếu job, attempt, result, DLQ và cost.
-12. **Close incident:** lưu audit record, nguyên nhân và follow-up.
+1. **Declare incident:** record start time, scope, symptoms, and incident coordinator.
+2. **Freeze changes:** halt further rollouts or config updates.
+3. **Identify last-known-good:** pinpoint the verified config artifact/version.
+4. **Pin active pointer:** revert active configuration to the good version.
+5. **Pause affected queues:** pause accepting new jobs if they might run under broken semantics.
+6. **Classify in-flight jobs:** continue pinned, cancel/requeue, or quarantine.
+7. **Check compatibility:** verify worker code and database schema remain compatible.
+8. **Apply rollback:** roll out config/code in tested order.
+9. **Verify canary:** run verification jobs and read results end-to-end.
+10. **Resume queues:** re-enable consumers gradually, starting with low concurrency.
+11. **Reconcile:** reconcile jobs, attempts, results, DLQs, and cost.
+12. **Close incident:** record audit trail, root cause, and follow-ups.
 
-Không mở toàn bộ consumer ngay khi backend vừa hồi phục. Tăng concurrency theo nấc để tránh tạo retry storm hoặc vượt quota judge model.
+Do not unleash full consumer concurrency the instant a backend recovers. Step concurrency up gradually to avoid triggering retry storms or blowing judge model quotas.
 
-## 21. Kiểm tra sau rollback
+## 21. Post-Rollback Verification
 
-Các kiểm tra sau rollback nên bao gồm:
+Post-rollback checks should cover:
 
-| Lớp | Kiểm tra | Bằng chứng |
+| Layer | Verification | Evidence |
 | --- | --- | --- |
-| Configuration | Active pointer trỏ đúng version | Config snapshot/checksum |
-| Worker | Binary và config tương thích | Startup health, worker version |
-| Queue | Consumer lag giảm có kiểm soát | Oldest message age, queue depth |
-| Job state | Không có RUNNING lease hết hạn kéo dài | State/lease query |
-| Judge | Provider/model đúng profile | Provider metadata và trace |
-| Result store | Commit/readback hoạt động | Canary result |
-| Idempotency | Không có duplicate result | Unique constraint/reconciliation |
-| Telemetry | Exporter/collector có freshness | Canary span/metric |
-| Cost | Retry và judge usage không bất thường | Usage/cost report |
-| Quality | Rubric/dataset version đúng | Evaluation provenance |
+| Configuration | Active pointer references right version | Config snapshot/checksum |
+| Worker | Binary and config compatible | Startup health, worker version |
+| Queue | Consumer lag drains smoothly | Oldest message age, queue depth |
+| Job state | No lingering expired `RUNNING` leases | State/lease query |
+| Judge | Provider/model matches profile | Provider metadata and traces |
+| Result store | Commit/readback succeeds | Canary result |
+| Idempotency | No duplicate results | Unique constraints/reconciliation |
+| Telemetry | Exporter/collector freshness restored | Canary spans/metrics |
+| Cost | Retries and judge usage normal | Usage/cost report |
+| Quality | Rubric/dataset versions match | Evaluation provenance |
 
-Chạy một tập canary cố định gồm pass, fail, insufficient evidence và provider error để xác minh trạng thái không bị gán nhầm.
+Run a fixed canary suite covering pass, fail, insufficient evidence, and provider error cases to confirm statuses are assigned accurately.
 
-## 22. Dashboard và alert cho recovery
+## 22. Dashboards and Alerts for Recovery
 
-Metric gợi ý:
+Suggested metrics:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| app.evaluation.jobs.queued | Số job đang chờ |
-| app.evaluation.jobs.running | Số job đang chạy |
-| app.evaluation.jobs.completed | Số job hoàn tất |
-| app.evaluation.jobs.failed | Số job thất bại |
-| app.evaluation.jobs.expired | Số job quá deadline |
-| app.evaluation.jobs.needs_review | Job cần can thiệp |
-| app.evaluation.jobs.lease_expired | Lease hết hạn |
-| app.evaluation.jobs.retry | Số lần retry |
-| app.evaluation.jobs.dlq | Message/job trong DLQ |
-| app.evaluation.result.duplicate_prevented | Write trùng bị chặn |
-| app.evaluation.result.commit_latency | Thời gian commit result |
-| app.evaluation.recovery.oldest_age | Tuổi job cũ nhất đang chờ |
+| `app.evaluation.jobs.queued` | Jobs waiting |
+| `app.evaluation.jobs.running` | Jobs in progress |
+| `app.evaluation.jobs.completed` | Completed jobs |
+| `app.evaluation.jobs.failed` | Failed jobs |
+| `app.evaluation.jobs.expired` | Jobs past deadline |
+| `app.evaluation.jobs.needs_review` | Jobs needing intervention |
+| `app.evaluation.jobs.lease_expired` | Expired leases |
+| `app.evaluation.jobs.retry` | Retry count |
+| `app.evaluation.jobs.dlq` | Messages/jobs in DLQ |
+| `app.evaluation.result.duplicate_prevented` | Duplicate writes blocked |
+| `app.evaluation.result.commit_latency` | Result commit latency |
+| `app.evaluation.recovery.oldest_age` | Age of oldest waiting job |
 
-Tên metric là convention do ứng dụng định nghĩa, không phải meter mặc định của Spring AI. Labels nên giới hạn theo environment, evaluator, status và model profile đã kiểm soát; không gắn job ID hoặc request ID làm metric label.
+Metric names are application-defined conventions, not built-in Spring AI meters. Keep labels bounded to controlled `environment`, `evaluator`, `status`, and `model_profile` values; never attach job IDs or request IDs as metric labels.
 
-PromQL minh họa cho job cũ nhất:
+Illustrative PromQL for oldest waiting job:
 
 ```promql
 app_evaluation_recovery_oldest_age_seconds > 600
 ```
 
-Tỷ lệ retry:
+Retry ratio:
 
 ```promql
 sum(rate(app_evaluation_jobs_retry_total[5m]))
@@ -605,7 +605,7 @@ sum(rate(app_evaluation_jobs_retry_total[5m]))
 clamp_min(sum(rate(app_evaluation_jobs_started_total[5m])), 1)
 ```
 
-Tăng DLQ:
+DLQ growth:
 
 ```promql
 sum by (queue, evaluator) (
@@ -613,56 +613,56 @@ sum by (queue, evaluator) (
 )
 ```
 
-Cần thay tên metric theo registry thực tế và đặt for duration, severity, owner cùng runbook.
+Adapt metric names to your actual registry and define `for` durations, severities, owners, and runbooks.
 
-## 23. Runbook phục hồi job chưa hoàn tất
+## 23. Runbook for Recovering Incomplete Jobs
 
-Khi nhận alert job backlog hoặc worker restart:
+When receiving a job backlog or worker restart alert:
 
-1. Kiểm tra API serving có còn khỏe không; tránh dừng generation nếu lỗi chỉ nằm ở evaluation.
-2. Kiểm tra queue depth, oldest job age và consumer throughput.
-3. Xác định job đang QUEUED, RUNNING, RETRY_WAIT, FAILED hay NEEDS_REVIEW.
-4. Tìm lease hết hạn và worker owner đã mất.
-5. Kiểm tra attempt history và provider request ID nếu có.
-6. Kiểm tra result store để xác nhận job đã có result commit hay chưa.
-7. Xác minh config snapshot và checksum còn truy cập được.
-8. Kiểm tra judge provider quota, endpoint và timeout.
-9. Chọn retry cùng job hoặc tạo rerun job mới.
-10. Với poison job, chuyển DLQ/NEEDS_REVIEW và giữ nguyên payload an toàn.
-11. Resume consumer với concurrency giới hạn.
-12. Đối chiếu completed count, duplicate prevented, cost và result freshness.
-13. Ghi recovery event cùng operator/reason.
+1. Check whether the serving API is healthy; avoid halting generation if the fault sits solely in evaluation.
+2. Check queue depth, oldest job age, and consumer throughput.
+3. Classify jobs by state: `QUEUED`, `RUNNING`, `RETRY_WAIT`, `FAILED`, or `NEEDS_REVIEW`.
+4. Locate expired leases and lost worker owners.
+5. Inspect attempt history and provider request IDs if present.
+6. Check the result store to see if a result already committed for the job.
+7. Verify config snapshots and checksums remain accessible.
+8. Check judge provider quotas, endpoints, and timeouts.
+9. Choose between retrying the same job or creating a new rerun job.
+10. Route poison jobs to DLQ/`NEEDS_REVIEW` while preserving payloads safely.
+11. Resume consumers with capped concurrency.
+12. Reconcile completed counts, duplicates prevented, cost, and result freshness.
+13. Log recovery events with operator and reason.
 
-Nếu job đang RUNNING nhưng result đã commit trước khi worker chết, reconciliation phải chuyển job về COMPLETED thay vì gọi judge lại. Đây là lý do result store cần unique job key và transaction/state transition rõ.
+If a job is `RUNNING` yet a result already committed before the worker crashed, reconciliation must transition the job to `COMPLETED` instead of calling the judge again. This is why the result store needs unique job keys and explicit transactional state transitions.
 
-## 24. Bài tập thực hành
+## 24. Hands-On Exercises
 
-1. **Config pinning:** job tạo khi rubric v5 active, sau đó rollback active pointer về v4. Job retry phải dùng rubric nào? Vì sao?
-2. **State machine:** thiết kế transition hợp lệ cho QUEUED, RUNNING, RETRY_WAIT, FAILED, EXPIRED và NEEDS_REVIEW.
-3. **Lease:** worker chết sau khi claim job. Recovery monitor phát hiện và xử lý ra sao?
-4. **Fencing token:** vì sao worker cũ có thể ghi result sau khi lease hết hạn? Thiết kế cách từ chối write stale.
-5. **Idempotency:** provider đã xử lý request nhưng response timeout. Vì sao không thể bảo đảm exactly-once inference?
-6. **Result uniqueness:** tạo unique constraint phù hợp khi một job có nhiều evaluator.
-7. **Checkpoint:** lưu checkpoint nào để tránh gọi judge lại sau khi raw response đã nhận?
-8. **Outbox:** giải thích vì sao tạo DB job và publish message trực tiếp có thể mất event.
-9. **DLQ:** phân biệt transient provider error và poison schema error. Loại nào có thể redrive?
-10. **Partial batch:** batch 1.000 case có 970 completed, 20 retryable và 10 invalid. Cách resume?
-11. **Rollback schema:** worker version cũ chạy với database schema mới. Cần migration strategy nào?
-12. **Rubric rollback:** một số job đã chạy v5, một số chưa chạy. Thiết kế policy tiếp tục/cancel/requeue.
-13. **Telemetry rollback:** metric unit thay đổi. Làm sao giữ dashboard và alert tương thích?
-14. **Recovery dashboard:** chọn metric để phát hiện lease expired, backlog, duplicate và DLQ.
-15. **Cost reconciliation:** tính chi phí có thể phát sinh khi retry model call sau timeout không rõ trạng thái.
-16. **Failure drill:** mô phỏng worker crash sau khi nhận judge response nhưng trước khi commit result. Tiêu chí pass là gì?
+1. **Config pinning:** a job was created while rubric v5 was active, then the active pointer rolled back to v4. Which rubric must retries use, and why?
+2. **State machine:** design valid transitions among `QUEUED`, `RUNNING`, `RETRY_WAIT`, `FAILED`, `EXPIRED`, and `NEEDS_REVIEW`.
+3. **Leases:** a worker dies after claiming a job. How does the recovery monitor detect and handle it?
+4. **Fencing tokens:** why could a stalled worker write a result after its lease expires? Design a check rejecting stale writes.
+5. **Idempotency:** the provider processed a request, yet the response timed out. Why can't exactly-once inference be guaranteed?
+6. **Result uniqueness:** define an appropriate unique constraint when one job runs multiple evaluators.
+7. **Checkpoints:** which checkpoint avoids re-calling the judge after the raw response has already been received?
+8. **Outbox:** explain why creating a DB job and publishing directly to a broker can lose events.
+9. **DLQ:** distinguish transient provider errors from poison schema errors. Which can be redriven safely?
+10. **Partial batch:** a batch of 1,000 cases has 970 completed, 20 retryable, and 10 invalid. How do you resume?
+11. **Rollback schema:** older worker binaries run against a newer database schema. Which migration strategy is required?
+12. **Rubric rollback:** some jobs already ran v5 while others haven't started. Design a continue/cancel/requeue policy.
+13. **Telemetry rollback:** a metric unit changed. How do you keep dashboards and alerts compatible?
+14. **Recovery dashboard:** select metrics to detect expired leases, backlogs, duplicates, and DLQ growth.
+15. **Cost reconciliation:** calculate potential extra cost when retrying model calls after ambiguous timeouts.
+16. **Failure drill:** simulate a worker crash after receiving a judge response but before committing the result. What are the pass criteria?
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI 2.1.0 – Evaluation Testing](https://docs.spring.io/spring-ai/reference/api/testing.html): Evaluator, EvaluationRequest, EvaluationResponse, RelevancyEvaluator và FactCheckingEvaluator.
-- [Spring Boot – Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html): cấu hình theo profile và nguồn cấu hình.
-- [Spring Boot – Task Execution and Scheduling](https://docs.spring.io/spring-boot/reference/features/task-execution-and-scheduling.html): executor và task scheduling.
-- [Spring Batch – Restarting a Job](https://docs.spring.io/spring-batch/reference/job/configuring-job.html): job execution, restartability và metadata.
-- [Spring Framework – Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction.html): transaction boundary và commit/rollback.
-- [OpenTelemetry Collector – Resiliency](https://opentelemetry.io/docs/collector/resiliency/): queue, retry, memory limiter và xử lý backend unavailable.
-- [PostgreSQL – SELECT](https://www.postgresql.org/docs/current/sql-select.html): row locking và SKIP LOCKED.
-- [PostgreSQL – INSERT](https://www.postgresql.org/docs/current/sql-insert.html): unique constraint và ON CONFLICT.
+- [Spring AI 2.1.0 – Evaluation Testing](https://docs.spring.io/spring-ai/reference/api/testing.html): `Evaluator`, `EvaluationRequest`, `EvaluationResponse`, `RelevancyEvaluator`, and `FactCheckingEvaluator`.
+- [Spring Boot – Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html): profile configuration and configuration sources.
+- [Spring Boot – Task Execution and Scheduling](https://docs.spring.io/spring-boot/reference/features/task-execution-and-scheduling.html): executors and task scheduling.
+- [Spring Batch – Restarting a Job](https://docs.spring.io/spring-batch/reference/job/configuring-job.html): job execution, restartability, and metadata.
+- [Spring Framework – Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction.html): transaction boundaries and commit/rollback.
+- [OpenTelemetry Collector – Resiliency](https://opentelemetry.io/docs/collector/resiliency/): queues, retries, memory limiter, and handling backend unavailability.
+- [PostgreSQL – SELECT](https://www.postgresql.org/docs/current/sql-select.html): row locking and `SKIP LOCKED`.
+- [PostgreSQL – INSERT](https://www.postgresql.org/docs/current/sql-insert.html): unique constraints and `ON CONFLICT`.
 
-> **Ghi chú triển khai:** Spring AI cung cấp abstraction evaluator; state machine, durable queue, job lease, config snapshot, outbox, DLQ và recovery workflow trong bài là thiết kế ứng dụng minh họa, không phải tính năng job orchestration tự động của Spring AI. SQL cần điều chỉnh theo database, broker semantics và transaction model thực tế. Hãy kiểm thử crash/retry/reconciliation trong staging trước khi dùng production. Bài viết là hướng dẫn vận hành, chưa phải kết quả chạy recovery drill trên hệ thống thực tế.
+> **Implementation Note:** Spring AI provides evaluator abstractions; the state machine, durable queues, job leases, config snapshots, outbox, DLQ, and recovery workflows in this lesson are illustrative application designs, not built-in Spring AI job orchestration features. Adapt SQL to your actual database, broker semantics, and transaction model. Test crash/retry/reconciliation flows in staging before production use. This article is an operations guide and does not represent recovery drill execution results on a live system.

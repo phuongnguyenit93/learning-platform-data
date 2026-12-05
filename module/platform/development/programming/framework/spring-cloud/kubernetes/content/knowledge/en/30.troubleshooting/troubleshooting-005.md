@@ -1,66 +1,66 @@
-# Service không có endpoint do selector hoặc readiness
+# Service Has No Endpoints Due to Selector or Readiness
 
-Trong chương **Chẩn đoán sự cố** của module **SPRING_CLOUD_KUBERNETES**, bài học này xử lý tình huống Service tồn tại nhưng không có backend sẵn sàng để nhận request. Hai nguyên nhân thường gặp là selector của Service không chọn đúng Pod và Pod được chọn chưa đạt readiness.
+In the **Troubleshooting** chapter of the **SPRING_CLOUD_KUBERNETES** module, this lesson covers situations where a Service exists but has no ready backends to receive requests. Two common causes are a Service selector failing to select the right Pods and selected Pods not passing readiness.
 
-Cần xác định “không có endpoint” đang được quan sát ở đâu: không có địa chỉ trong EndpointSlice, có địa chỉ nhưng chưa ready, hay DiscoveryClient của ứng dụng không trả instance. Các tình huống này có cách xử lý khác nhau; tăng retry hoặc sửa cấu hình LoadBalancer trước khi phân biệt chúng có thể làm chậm việc tìm nguyên nhân.
+You need to determine where "no endpoints" is observed: no addresses in EndpointSlice, addresses present but not ready, or the application's `DiscoveryClient` returning no instances. These situations require different fixes; increasing retries or changing LoadBalancer configuration before distinguishing them can delay finding the root cause.
 
-## 1. Tình huống và mục tiêu chẩn đoán
+## 1. Scenario and Troubleshooting Goal
 
-Giả sử `checkout` gọi dịch vụ `inventory` trong namespace `shop`. Kubernetes đã có Service `inventory` và ba Pod của Deployment cùng tên. Request từ `checkout` thất bại; log ở một tầng gọi cho biết không tìm được instance hoặc không kết nối được backend.
+Suppose `checkout` calls the `inventory` service in the `shop` namespace. Kubernetes already has an `inventory` Service and three Pods from a Deployment of the same name. Requests from `checkout` fail; logs at one call layer state no instances were found or the backend could not be reached.
 
-Có hai lỗi cấu hình trong tình huống thực hành:
+There are two configuration bugs in this hands-on scenario:
 
-- Service chọn label `app=inventory`, nhưng Pod chỉ có `app.kubernetes.io/name=inventory`.
-- Readiness probe gọi `/actuator/health/ready`, trong khi ứng dụng cung cấp `/actuator/health/readiness`.
+- The Service selects label `app=inventory`, while the Pods only carry `app.kubernetes.io/name=inventory`.
+- The readiness probe calls `/actuator/health/ready`, whereas the application serves `/actuator/health/readiness`.
 
-Sau khi sửa selector, hệ thống vẫn có thể chưa phục hồi vì lỗi readiness thứ hai còn tồn tại. Đây là lý do cần đi hết chuỗi kiểm chứng thay vì dừng ngay khi tìm thấy một sai khác.
+After fixing the selector, the system still cannot recover because the second readiness error remains. This is why you must complete the entire verification chain instead of stopping as soon as you find one discrepancy.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt Service, Pod được chọn, địa chỉ EndpointSlice và instance mà Spring nhận được.
-2. Đối chiếu selector với label của Pod trong đúng namespace.
-3. Đọc readiness, probe failure, trạng thái container và readiness gate.
-4. Sửa đúng nguồn cấu hình và xác nhận request đi được qua đường gọi thực tế.
+1. Distinguish the Service, selected Pods, EndpointSlice addresses, and instances received by Spring.
+2. Cross-check the selector against Pod labels in the right namespace.
+3. Read readiness, probe failures, container status, and readiness gates.
+4. Fix the authoritative configuration source and verify requests succeed over the real call path.
 
-Các manifest và lệnh là ví dụ cho lab hoặc môi trường đã được giao quyền phù hợp. Bài không giả định rằng mọi lỗi từ Service đều trả một HTTP status giống nhau: ingress, gateway, client và cơ chế mạng có thể biểu hiện khác nhau.
+The manifests and commands are examples for a lab or an environment with appropriate permissions. This lesson does not assume every Service failure returns the same HTTP status: ingress, gateways, clients, and network mechanisms can surface them differently.
 
-## 2. Hiểu chuỗi chọn backend và các điểm quan sát
+## 2. Understand the Backend Selection Chain and Observation Points
 
-Đối với Service thông thường có selector:
+For a regular Service with a selector:
 
 ```mermaid
 flowchart LR
-    A[Service và selector] --> B[Pod cùng namespace khớp label]
-    B --> C[Địa chỉ và trạng thái Pod]
-    C --> D[EndpointSlice và điều kiện endpoint]
-    D --> E[Đường mạng Service hoặc nguồn discovery]
-    E --> F[Client chọn backend và gửi request]
+    A[Service and selector] --> B[Pods in same namespace matching labels]
+    B --> C[Pod address and status]
+    C --> D[EndpointSlice and endpoint conditions]
+    D --> E[Service network path or discovery source]
+    E --> F[Client selects backend and sends request]
 ```
 
-EndpointSlice controller theo dõi những Pod phù hợp với selector và cập nhật tập EndpointSlice tương ứng. Tên Service không tự chọn Deployment cùng tên; quan hệ chọn Pod nằm ở selector. [Kubernetes: Service](https://kubernetes.io/docs/concepts/services-networking/service/).
+The EndpointSlice controller watches Pods matching the selector and updates the corresponding EndpointSlices. A Service name does not automatically select a same-named Deployment; Pod selection lives in the selector. [Kubernetes: Service](https://kubernetes.io/docs/concepts/services-networking/service/).
 
-| Quan sát | Có thể kết luận gì? | Chưa kết luận được gì? |
+| Observation | What can you conclude? | What cannot be concluded yet? |
 | --- | --- | --- |
-| Service có ClusterIP | Object và địa chỉ Service đã được cấp | Có Pod phù hợp hoặc backend ready |
-| DNS phân giải được Service | Đường phân giải tên có kết quả | Kết nối tới backend sẽ thành công |
-| Pod có phase `Running` | Pod đã ở giai đoạn chạy theo vòng đời | Mọi container và điều kiện readiness đã đạt |
-| EndpointSlice có địa chỉ | Có endpoint được biểu diễn trong slice | Endpoint đủ điều kiện nhận traffic |
-| `DiscoveryClient.getInstances()` rỗng | Client không có instance trong tập trả về | Kubernetes chắc chắn không có địa chỉ backend |
-| Pod Ready và endpoint ready | Có backend phù hợp ở lớp trạng thái đã xem | Cổng ứng dụng, policy mạng và request nghiệp vụ chắc chắn đúng |
+| Service has a ClusterIP | Service object and address were allocated | Matching Pods or ready backends exist |
+| DNS resolves the Service | Name resolution path returns a result | Connections to a backend will succeed |
+| Pod is in `Running` phase | Pod entered the running lifecycle phase | All containers and readiness conditions pass |
+| EndpointSlice has addresses | Endpoints are represented in the slice | Endpoints are eligible to receive traffic |
+| `DiscoveryClient.getInstances()` is empty | Client has no instances in its returned set | Kubernetes definitely has no backend addresses |
+| Pod Ready and endpoint ready | Eligible backend exists at the observed status layer | App port, network policy, and business requests are definitely right |
 
-DNS của Service thường vẫn có thể phân giải dù backend không sẵn sàng; headless Service có cách công bố địa chỉ khác và cần được xét riêng. [Kubernetes: DNS for Services and Pods](https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/).
+Service DNS often still resolves even when backends are unready; headless Services publish addresses differently and must be evaluated separately. [Kubernetes: DNS for Services and Pods](https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/).
 
-### Ba tình trạng cần gọi tên chính xác
+### Three States to Name Precisely
 
-1. **Không chọn được Pod:** selector không khớp, sai namespace hoặc workload chưa tạo được Pod.
-2. **Có Pod/địa chỉ nhưng không có backend ready:** probe, container, readiness gate hoặc vòng đời đang chặn việc nhận traffic.
-3. **Kubernetes có backend ready nhưng client không dùng được:** namespace discovery, filter, RBAC, cache, lựa chọn API, cổng hoặc đường mạng cần được xem tiếp.
+1. **No Pods selected:** selector mismatch, wrong namespace, or workload has not created Pods yet.
+2. **Pods/addresses exist, but no ready backends:** probes, containers, readiness gates, or termination lifecycle are blocking traffic eligibility.
+3. **Kubernetes has ready backends, but the client cannot use them:** discovery namespace, filters, RBAC, cache, API selection, ports, or network path must be checked next.
 
-Không coi một log “no instances” là bằng chứng duy nhất để chọn nhánh thứ nhất.
+Do not treat a single "no instances" log as sole proof to pick the first branch.
 
-## 3. Thu thập bằng chứng ban đầu bằng lệnh chỉ đọc
+## 3. Collect Initial Evidence with Read-Only Commands
 
-### 3.1. Xác nhận đúng Service và namespace
+### 3.1. Confirm the Right Service and Namespace
 
 ```powershell
 kubectl get service inventory -n shop -o yaml
@@ -69,26 +69,26 @@ kubectl get deployments,replicasets -n shop
 kubectl get endpointslices -n shop -l kubernetes.io/service-name=inventory
 ```
 
-Ghi lại thời điểm và revision triển khai khi có rollout đang diễn ra. Kết quả lấy ở những thời điểm khác nhau có thể mô tả những Pod khác nhau.
+Record the timestamp and deployment revision when a rollout is active. Outputs taken at different times may describe different Pods.
 
-Nếu bị từ chối quyền truy vấn, đó là giới hạn của phép quan sát, không phải bằng chứng tài nguyên không tồn tại. Không cấp quyền quản trị cho runtime chỉ để chạy một đợt chẩn đoán.
+If query permissions are denied, that is an observation boundary, not proof the resource does not exist. Do not grant admin rights to the runtime just to run a diagnostic pass.
 
-Tài liệu Kubernetes khuyến nghị đối chiếu định nghĩa Service, Pod được selector chọn và EndpointSlice khi debug Service. [Kubernetes: Debug Services](https://kubernetes.io/docs/tasks/debug/debug-application/debug-service/).
+Kubernetes documentation recommends inspecting the Service definition, Pods matched by the selector, and EndpointSlices when debugging Services. [Kubernetes: Debug Services](https://kubernetes.io/docs/tasks/debug/debug-application/debug-service/).
 
-### 3.2. Dùng chính selector live để tìm Pod
+### 3.2. Use the Live Selector Itself to Find Pods
 
-Script PowerShell tránh việc tự gõ lại một selector khác với cấu hình thực tế:
+PowerShell script to avoid retyping a selector that differs from the actual live configuration:
 
 ```powershell
 $targetNamespace = 'shop'
 $targetService = 'inventory'
 $serviceSnapshot = kubectl get service $targetService -n $targetNamespace -o json
 if ($LASTEXITCODE -ne 0) {
-    throw 'Không đọc được Service; chưa thể kết luận về selector.'
+    throw 'Unable to read Service; cannot draw conclusions about selector yet.'
 }
 $serviceObject = $serviceSnapshot | ConvertFrom-Json
 if ($null -eq $serviceObject.spec.selector) {
-    throw 'Service không có selector; cần xác định loại Service và controller quản lý backend.'
+    throw 'Service has no selector; determine the Service type and the controller managing backends.'
 }
 $selectorParts = @(
     foreach ($entry in $serviceObject.spec.selector.PSObject.Properties) {
@@ -96,32 +96,32 @@ $selectorParts = @(
     }
 )
 if ($selectorParts.Count -eq 0) {
-    throw 'Không có selector để thực hiện phép kiểm tra chọn Pod.'
+    throw 'No selector available to run the Pod selection check.'
 }
 $selectorText = $selectorParts -join ','
-Write-Output ('Selector của Service: {0}' -f $selectorText)
+Write-Output ('Service selector: {0}' -f $selectorText)
 kubectl get pods -n $targetNamespace -l $selectorText -o wide --show-labels
 ```
 
-Service selector chọn Pod trong namespace của Service; một Pod có cùng label ở namespace khác không trở thành backend theo cơ chế selector này. Những cặp key/value trong selector phải cùng được đáp ứng.
+A Service selector matches Pods in the Service's own namespace; a Pod with the same labels in another namespace does not become a backend via this selector mechanism. All key/value pairs in the selector must be satisfied together.
 
-Nếu Service không có selector hoặc là `ExternalName`, không tự thêm selector để biến nó thành mẫu thông thường. Xác định đó có phải thiết kế dùng backend ngoài cluster, EndpointSlice do thành phần khác quản lý hoặc bí danh DNS hay không.
+If the Service has no selector or is `ExternalName`, do not add a selector just to turn it into the standard pattern. Determine whether it is designed for external backends, EndpointSlices managed by another component, or a DNS alias.
 
-### 3.3. Phân nhánh từ kết quả
+### 3.3. Branch from the Query Result
 
-| Kết quả truy vấn theo selector | Bước tiếp theo |
+| Selector query result | Next step |
 | --- | --- |
-| Không có Pod | Kiểm tra label, namespace, replica mong muốn và trạng thái tạo Pod |
-| Có Pod nhưng chưa có PodIP | Kiểm tra scheduling, khởi tạo mạng/container và sự kiện Pod |
-| Có PodIP nhưng Ready=False | Đi vào nhánh readiness và vòng đời container |
-| Có PodIP, Ready=True nhưng slice không phản ánh | Kiểm tra port mapping, Service/controller, owner/managed-by và độ trễ đồng bộ |
-| Slice có backend ready nhưng client rỗng/lỗi | Đi vào nhánh Spring discovery hoặc mạng sau discovery |
+| No Pods | Check labels, namespace, desired replicas, and Pod creation status |
+| Pods exist but have no PodIP | Check scheduling, network/container initialization, and Pod events |
+| Pods have PodIP but Ready=False | Enter the readiness and container lifecycle branch |
+| Pods have PodIP, Ready=True, but slice does not reflect them | Check port mapping, Service/controller, owner/managed-by, and sync lag |
+| Slice has ready backends, but client returns empty/error | Enter the Spring discovery or post-discovery networking branch |
 
-## 4. Nhánh selector: sửa quan hệ chọn Pod, không sửa tên cho giống nhau
+## 4. Selector Branch: Fix the Pod-Selection Relationship, Not Names to Look Alike
 
-### 4.1. So sánh đúng trường metadata
+### 4.1. Compare the Exact Metadata Fields
 
-Pod template của Deployment trong tình huống:
+Pod template of the Deployment in this scenario:
 
 ```yaml
 spec:
@@ -134,7 +134,7 @@ spec:
         app.kubernetes.io/name: inventory
 ```
 
-Service đang sai:
+Misconfigured Service:
 
 ```yaml
 spec:
@@ -142,9 +142,9 @@ spec:
     app: inventory
 ```
 
-Hai key `app` và `app.kubernetes.io/name` khác nhau. Kubernetes không suy luận rằng chúng cùng nghĩa. Label ở `Deployment.metadata.labels` hoặc `Service.metadata.labels` cũng không thay label nằm trên Pod.
+The two keys `app` and `app.kubernetes.io/name` are different. Kubernetes does not infer that they mean the same thing. Labels on `Deployment.metadata.labels` or `Service.metadata.labels` also do not substitute for labels on the Pod itself.
 
-Diff mong muốn của Service:
+Desired Service diff:
 
 ```diff
  spec:
@@ -153,39 +153,39 @@ Diff mong muốn của Service:
 +    app.kubernetes.io/name: inventory
 ```
 
-Cần bỏ key cũ khi nó không còn thuộc hợp đồng, không chỉ thêm key mới. Nếu cả hai key cùng còn trong selector, Pod phải đáp ứng cả hai và tập backend vẫn có thể rỗng.
+Remove the old key when it is no longer part of the contract, rather than only adding the new key. If both keys remain in the selector, Pods must match both and the backend set can stay empty.
 
-### 4.2. Những sai khác selector dễ bị bỏ sót
+### 4.2. Selector Mismatches That Are Easily Missed
 
-| Sai khác | Ví dụ |
+| Mismatch | Example |
 | --- | --- |
-| Sai key | `app` khác `app.kubernetes.io/name` |
-| Sai value | `inventory-api` khác `inventory` |
-| Selector quá hẹp | Còn `version=v1` trong khi Pod mới mang `version=v2` |
-| Nhầm vị trí | Label chỉ ở metadata Deployment, không ở Pod template |
-| Sai namespace | Service ở `shop`, Pod ở `inventory-system` |
-| Nhầm instance của chart | Service chọn instance release cũ |
-| Workload chưa có Pod | Replica bằng 0, scheduling lỗi hoặc rollout chưa tạo được container |
+| Wrong key | `app` differs from `app.kubernetes.io/name` |
+| Wrong value | `inventory-api` differs from `inventory` |
+| Overly narrow selector | Retains `version=v1` while new Pods carry `version=v2` |
+| Wrong placement | Label is only on Deployment metadata, not on the Pod template |
+| Wrong namespace | Service in `shop`, Pods in `inventory-system` |
+| Wrong chart instance | Service selects an older release instance |
+| Workload has no Pods | Replicas set to 0, scheduling failure, or rollout hasn't created containers |
 
-Không bỏ mọi selector để “chọn rộng hơn”. Chọn nhầm Pod có thể đưa traffic sang ứng dụng hoặc phiên bản khác. Với Deployment đang tồn tại, cũng không tự sửa selector quản lý Deployment chỉ để khớp một Service; đây là một hợp đồng riêng có ràng buộc cập nhật.
+Do not remove all selectors to "match more broadly". Selecting the wrong Pods can route traffic to another application or version. For an existing Deployment, also do not edit the Deployment's managing selector just to match a Service; that is a separate contract with update constraints.
 
-### 4.3. Kiểm chứng sau sửa selector
+### 4.3. Verify After Fixing the Selector
 
-Sửa ở manifest/chart/nguồn GitOps đang quản lý Service, rồi đọc lại Service live và chạy lại đúng selector. Xác nhận tập Pod được chọn đúng về tên ứng dụng, phiên bản và namespace.
+Fix the manifest/chart/GitOps source managing the Service, then re-read the live Service and re-run the exact selector. Confirm the selected Pod set matches the expected application name, version, and namespace.
 
-Sau đó kiểm tra EndpointSlice và readiness. Trong tình huống xuyên suốt, selector đã đúng nhưng các Pod vẫn trả 404 ở readiness probe, nên mới chỉ xử lý xong một nguyên nhân.
+Then inspect EndpointSlice and readiness. In the running scenario, the selector is now right, yet the Pods still return 404 on the readiness probe, so only one cause has been resolved so far.
 
-## 5. Đọc EndpointSlice: có địa chỉ chưa đồng nghĩa có backend ready
+## 5. Read EndpointSlice: Having Addresses Does Not Mean Ready Backends
 
-### 5.1. Xem tất cả slice của đúng Service
+### 5.1. Inspect All Slices for the Exact Service
 
 ```powershell
 kubectl get endpointslices -n shop -l kubernetes.io/service-name=inventory -o yaml
 ```
 
-Một Service có thể có nhiều EndpointSlice, gồm những nhóm cổng hoặc loại địa chỉ khác nhau. Không chỉ mở slice đầu tiên rồi kết luận toàn Service. Cột địa chỉ trong output dạng bảng cũng không trình bày đầy đủ điều kiện của từng endpoint. [Kubernetes: EndpointSlices](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/).
+A Service can have multiple EndpointSlices covering different port groups or address types. Do not open only the first slice and draw conclusions for the whole Service. Table-formatted address columns also omit full per-endpoint conditions. [Kubernetes: EndpointSlices](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/).
 
-Ví dụ trích nội dung quan sát, không phải manifest cần áp dụng:
+Observed content excerpt (not a manifest to apply):
 
 ```yaml
 addressType: IPv4
@@ -206,30 +206,30 @@ endpoints:
       name: inventory-example-a
 ```
 
-Địa chỉ `10.42.1.17` đã xuất hiện. Điều cần chẩn đoán lúc này là endpoint chưa ready, không phải hoàn toàn không có địa chỉ.
+Address `10.42.1.17` has appeared. What needs diagnosing now is why the endpoint is unready, not a complete absence of addresses.
 
-### 5.2. Ý nghĩa các điều kiện
+### 5.2. Meaning of Endpoint Conditions
 
-| Điều kiện | Cách đọc trong trường hợp Pod backend |
+| Condition | How to read for Pod backends |
 | --- | --- |
-| `ready` | Trạng thái sẵn sàng được công bố để consumer chọn endpoint |
-| `serving` | Khả năng phục vụ; giúp diễn giải cả lúc endpoint đang kết thúc |
-| `terminating` | Endpoint đang thuộc vòng đời kết thúc |
+| `ready` | Readiness state published for consumers to pick endpoints |
+| `serving` | Ability to serve; helps interpret endpoints even while terminating |
+| `terminating` | Endpoint is in its termination lifecycle |
 
-Trong hoạt động thông thường, `ready` liên hệ với khả năng phục vụ và việc không đang terminating. Có ngoại lệ khi Service bật `publishNotReadyAddresses`; khi đó không được dùng riêng `ready=true` để suy ra Pod đã qua probe. [Kubernetes: EndpointSlice conditions](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/#conditions).
+In normal operation, `ready` tracks serving ability and not terminating. An exception exists when the Service sets `publishNotReadyAddresses`; in that case do not rely solely on `ready=true` to infer the Pod passed its probe. [Kubernetes: EndpointSlice conditions](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/#conditions).
 
-Trường bị lược bỏ không tương đương giá trị `false`: định nghĩa API chỉ dẫn diễn giải `ready` hoặc `serving` vắng mặt như `true`, còn `terminating` vắng mặt như `false`. Khi chẩn đoán, giữ rõ sự khác nhau giữa dữ liệu raw và cách consumer diễn giải. [Kubernetes API: EndpointConditions](https://github.com/kubernetes/api/blob/master/discovery/v1/types.go).
+An omitted field does not equal `false`: the API definition specifies interpreting an absent `ready` or `serving` as `true`, and an absent `terminating` as `false`. During diagnosis, keep the distinction clear between raw data and consumer interpretation. [Kubernetes API: EndpointConditions](https://github.com/kubernetes/api/blob/master/discovery/v1/types.go).
 
-Khi rollout hoặc shutdown, cần đọc cả `deletionTimestamp` của Pod và các điều kiện endpoint. Không kết luận controller sai chỉ vì một Pod vừa được quan sát Ready nhưng endpoint đã chuyển trạng thái trong lúc kết thúc.
+During rollouts or shutdowns, inspect both Pod `deletionTimestamp` and endpoint conditions. Do not conclude the controller is buggy just because a Pod looked Ready moments ago while its endpoint transitioned during termination.
 
-### 5.3. Bảng quan sát bằng PowerShell
+### 5.3. Observation Table via PowerShell
 
 ```powershell
 $targetNamespace = 'shop'
 $targetService = 'inventory'
 $sliceSnapshot = kubectl get endpointslices -n $targetNamespace -l "kubernetes.io/service-name=$targetService" -o json
 if ($LASTEXITCODE -ne 0) {
-    throw 'Không đọc được EndpointSlice; chưa thể kết luận tập backend.'
+    throw 'Unable to read EndpointSlice; cannot draw conclusions about the backend set yet.'
 }
 $sliceObjects = @(($sliceSnapshot | ConvertFrom-Json).items)
 $endpointRows = @(
@@ -262,27 +262,27 @@ $endpointRows = @(
         }
     }
 )
-Write-Output ('Số slice: {0}; số hàng endpoint: {1}' -f $sliceObjects.Count, $endpointRows.Count)
+Write-Output ('Slice count: {0}; endpoint row count: {1}' -f $sliceObjects.Count, $endpointRows.Count)
 $endpointRows | Format-Table -AutoSize
 ```
 
-Bảng này là ảnh chụp tại một thời điểm. Số hàng không luôn bằng số replica mong muốn: cần đối chiếu loại địa chỉ, targetRef và trạng thái rollout. `<unset>` được giữ nguyên để người đọc thấy dữ liệu thực tế, không bị ép thành `false` bởi script.
+This table is a point-in-time snapshot. Row counts do not always equal desired replicas: cross-check address types, `targetRef`, and rollout state. `<unset>` is preserved so readers see actual raw data rather than the script coercing it to `false`.
 
-### 5.4. Tách những kết quả thường bị gộp chung
+### 5.4. Separate Results That Often Get Lumped Together
 
-| Dữ liệu quan sát | Hướng điều tra |
+| Observed data | Investigation direction |
 | --- | --- |
-| Không có slice hoặc slice không có endpoint | Selector, PodIP, cổng có tên, loại Service và controller quản lý |
-| Có endpoint nhưng tất cả `ready=false` | Probe, container, readiness gate hoặc terminating |
-| Có endpoint ready nhưng cổng không đúng | `port`, `targetPort`, named port và cổng ứng dụng đang nghe |
-| Có endpoint ready đúng Pod/cổng nhưng client không thấy | Discovery namespace, filter, API/RBAC và cache |
-| Có endpoint ready và client chọn được nhưng kết nối lỗi | Đường mạng, listener, protocol và xử lý request |
+| No slices or slice has no endpoints | Selector, PodIP, named port, Service type, and managing controller |
+| Endpoints exist, all `ready=false` | Probes, containers, readiness gates, or terminating state |
+| Ready endpoints exist, wrong port | `port`, `targetPort`, named port, and port the app listens on |
+| Ready endpoints exist on right Pod/port, client misses them | Discovery namespace, filters, API/RBAC, and cache |
+| Ready endpoints exist and client selects them, connection fails | Network path, listener, protocol, and request handling |
 
-Không chỉnh sửa thủ công EndpointSlice do controller quản lý để “điền địa chỉ”. Hãy sửa selector, trạng thái Pod hoặc cấu hình nguồn; controller sẽ cập nhật lại dữ liệu theo quan hệ thực tế.
+Never manually edit a controller-managed EndpointSlice to "fill in addresses". Fix the selector, Pod state, or source configuration; the controller will reconcile data to reflect the real relationship.
 
-## 6. Nhánh readiness: tìm điều kiện nào đang chặn Pod
+## 6. Readiness Branch: Find Which Condition Is Blocking the Pod
 
-### 6.1. Running khác Ready
+### 6.1. Running Differs from Ready
 
 ```powershell
 kubectl get pods -n shop -l app.kubernetes.io/name=inventory -o wide
@@ -291,52 +291,52 @@ kubectl logs inventory-example-a -n shop -c app --since=15m
 kubectl logs inventory-example-a -n shop -c app --previous
 ```
 
-Thay tên Pod/container bằng đối tượng thực tế. `--previous` chỉ hữu ích khi có lần chạy container trước để đọc; không có log trước không chứng minh ứng dụng khỏe.
+Substitute the real Pod and container names. `--previous` is only useful if an earlier container run is retained; having no previous logs does not prove the app is healthy.
 
-Trong `describe`, đọc Conditions, trạng thái từng container, restart count, probe hiện hành và Events. Pod có nhiều container có thể bị giữ NotReady bởi sidecar hoặc điều kiện tùy biến dù container Spring chính đã hoạt động.
+In `describe`, read Conditions, per-container statuses, restart counts, active probes, and Events. A multi-container Pod can be held NotReady by a sidecar or custom condition even when the main Spring container is already working.
 
-`readinessGates` bổ sung điều kiện vào việc đánh giá Pod Ready; nếu điều kiện được yêu cầu chưa xuất hiện hoặc chưa đạt, Pod có thể chưa Ready dù các container báo ready. [Kubernetes: Pod readiness](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/#pod-readiness).
+`readinessGates` add extra conditions to Pod Ready evaluation; if a required condition is absent or false, the Pod can remain NotReady even though containers report ready. [Kubernetes: Pod readiness](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/#pod-readiness).
 
-### 6.2. Phân biệt lỗi probe với lỗi trước khi probe có thể chạy
+### 6.2. Distinguish Probe Failures from Pre-Probe Failures
 
-| Quan sát | Nguyên nhân cần xét |
+| Observation | Causes to examine |
 | --- | --- |
-| `FailedScheduling` | Thiếu tài nguyên, constraint hoặc điều kiện scheduling |
-| `ImagePullBackOff` | Image/registry/credential kéo image |
-| `FailedMount` hoặc lỗi key cấu hình | ConfigMap, Secret, key và đường mount |
-| `CrashLoopBackOff`, exit code, OOMKilled | Lỗi khởi động, cấu hình hoặc giới hạn tài nguyên |
-| Probe báo 404 | Sai path, context path, base path hoặc endpoint chưa được cấu hình |
-| Probe báo 401/403 | Security/filter/proxy chặn đường probe |
-| Probe báo connection refused | Sai cổng, listener chưa mở, sai bind address hoặc tiến trình chưa chạy |
-| Probe timeout | Quá tải, CPU, khởi tạo chậm, listener hoặc đường truy cập |
-| Probe trả trạng thái health không đạt | Availability hoặc health indicator được chọn đang không đạt |
-| Container ready nhưng Pod Ready=False | Readiness gate, container khác hoặc vòng đời Pod |
+| `FailedScheduling` | Insufficient resources, constraints, or scheduling conditions |
+| `ImagePullBackOff` | Image/registry/credentials for pulling image |
+| `FailedMount` or config key error | ConfigMap, Secret, keys, and mount paths |
+| `CrashLoopBackOff`, exit code, OOMKilled | Startup failure, configuration error, or resource limits |
+| Probe reports 404 | Wrong path, context path, base path, or unconfigured endpoint |
+| Probe reports 401/403 | Security/filter/proxy blocking the probe path |
+| Probe reports connection refused | Wrong port, listener not open, wrong bind address, or process not running |
+| Probe timeout | Overload, CPU, slow startup, listener, or access path |
+| Probe returns unhealthy status | Selected availability or health indicator is down |
+| Container ready, Pod Ready=False | Readiness gate, another container, or Pod lifecycle |
 
-Không chữa lỗi mount Secret bằng cách mở selector của Service. Không chữa một cổng probe sai bằng cách tăng giới hạn retry của client gọi nghiệp vụ.
+Do not fix a Secret mount failure by loosening a Service selector. Do not fix a wrong probe port by raising retry limits on the business client.
 
-### 6.3. Readiness, liveness và startup có mục đích riêng
+### 6.3. Readiness, Liveness, and Startup Have Distinct Purposes
 
-| Loại probe | Câu hỏi vận hành | Phản ứng điển hình khi không đạt |
+| Probe type | Operational question | Typical reaction on failure |
 | --- | --- | --- |
-| Readiness | Tiến trình này có nên nhận traffic lúc này không? | Giữ container chạy nhưng không công bố như backend sẵn sàng theo đường thông thường |
-| Liveness | Tiến trình có đang mắc lỗi mà restart có thể giải quyết không? | Có thể restart container sau ngưỡng thất bại |
-| Startup | Ứng dụng đã hoàn thành giai đoạn khởi động được cho phép chưa? | Bảo vệ khởi động chậm; thất bại quá ngưỡng có thể dẫn tới restart |
+| Readiness | Should this process receive traffic right now? | Keep container running, stop advertising it as a ready backend via normal path |
+| Liveness | Is this process stuck in a state a restart can resolve? | May restart the container after failure threshold |
+| Startup | Has the application finished its allowed startup phase? | Protects slow startup; exceeding failure threshold can trigger restart |
 
-Kubernetes phân biệt các probe này và cho phép dùng startup probe để trì hoãn các kiểm tra readiness/liveness cho đến khi startup thành công. Readiness thất bại không tự là một yêu cầu restart container. [Kubernetes: Configure probes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/).
+Kubernetes distinguishes these probes and allows using a startup probe to delay readiness/liveness checks until startup completes. Readiness failure is not by itself a request to restart the container. [Kubernetes: Configure probes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/).
 
-Trong tình huống, Events có thể ghi thông báo minh họa:
+In this scenario, Events may show an illustrative message:
 
 ```text
 Readiness probe failed: HTTP probe failed with statuscode: 404
 ```
 
-Kết hợp probe đang gọi `/actuator/health/ready` với path thực tế của ứng dụng để xác nhận lỗi cấu hình, thay vì diễn giải 404 này là một lỗi nghiệp vụ bên trong health indicator.
+Combine the fact that the probe calls `/actuator/health/ready` with the application's actual path to confirm a configuration bug, rather than interpreting this 404 as a business error inside a health indicator.
 
-## 7. Mẫu cấu hình đúng cho ứng dụng Spring Boot
+## 7. Right Configuration Example for a Spring Boot Application
 
-Giả định image đã có Spring Boot web application và Actuator, chạy HTTP trên 8080, không có context path tùy biến và cung cấp đường probe theo cấu hình dưới. Chọn dependency/JDK theo BOM của dự án; image trong manifest chỉ là tham chiếu minh họa cần thay bằng bản đã chuẩn bị.
+Assumes the image already contains a Spring Boot web application with Actuator, listens on HTTP 8080 without a custom context path, and exposes probe endpoints per the configuration below. Choose dependencies/JDK per your project BOM; the image in the manifest is only an illustrative reference to replace with your prepared build.
 
-### 7.1. Cấu hình ứng dụng
+### 7.1. Application Configuration
 
 ```yaml
 server:
@@ -348,9 +348,9 @@ management:
         enabled: true
 ```
 
-Spring Boot cung cấp các health group liveness và readiness với đường dẫn tương ứng `/actuator/health/liveness` và `/actuator/health/readiness`. Cổng probe phải trùng nơi các endpoint đó thực sự được phục vụ. [Spring Boot: Kubernetes Probes](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes).
+Spring Boot provides `liveness` and `readiness` health groups at `/actuator/health/liveness` and `/actuator/health/readiness`. The probe port must match where those endpoints are actually served. [Spring Boot: Kubernetes Probes](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes).
 
-### 7.2. Deployment và Service sau khi sửa
+### 7.2. Deployment and Service After Fixing
 
 ```yaml
 apiVersion: apps/v1
@@ -413,51 +413,51 @@ spec:
       targetPort: http
 ```
 
-Service nhận ở cổng 80 và chuyển tới named port `http` của Pod, tương ứng 8080 trong mẫu. Probe đi trực tiếp tới cổng của container theo cấu hình, không phải cổng 80 của Service.
+The Service listens on port 80 and forwards to the Pod's named port `http`, which corresponds to 8080 in this example. Probes go directly to the configured container port, not the Service's port 80.
 
-`containerPort: 8080` mô tả cổng; nó không tự làm tiến trình Java mở listener. Cần xác nhận `server.port`, địa chỉ bind và protocol có hiệu lực khớp với manifest.
+`containerPort: 8080` declares the port; it does not make the Java process open a listener. Confirm effective `server.port`, bind address, and protocol match the manifest.
 
-`30 × 5 giây` là ngân sách startup danh nghĩa khoảng 150 giây của mẫu, không phải giá trị mặc định hay số phù hợp cho mọi ứng dụng. Chọn các ngưỡng từ thời gian khởi động và đặc tính tải đã đo, rồi kiểm chứng hành vi thực tế.
+`30 × 5 seconds` is a nominal ~150-second startup budget for this example, not a universal default or fit for every app. Choose thresholds from measured startup times and load characteristics, then verify real behavior.
 
-### 7.3. Cổng management riêng và probe bị chặn
+### 7.3. Dedicated Management Port and Blocked Probes
 
-Nếu ứng dụng dùng cổng management riêng, cần kiểm tra đúng port/path và tránh trạng thái management xanh nhưng listener nghiệp vụ hỏng. Spring Boot có tùy chọn `management.endpoint.health.probes.add-additional-paths=true` để đưa `/livez` và `/readyz` ra cổng chính khi phù hợp với release được chọn. [Spring Boot: probe paths](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes).
+If the application uses a separate management port, verify the exact port/path and avoid a state where management is green while the business listener is broken. Spring Boot provides `management.endpoint.health.probes.add-additional-paths=true` to expose `/livez` and `/readyz` on the main server port when appropriate for the chosen release. [Spring Boot: probe paths](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes).
 
-Nếu security hoặc proxy chặn probe, sửa chính sách cho đúng đường health cần thiết. Không mở toàn bộ endpoint quản trị hoặc bỏ xác thực của ứng dụng chỉ để chữa một phản hồi 401.
+If security or a proxy blocks probes, adjust policy for the exact health paths needed. Do not expose all management endpoints or disable application authentication just to fix a 401 response.
 
-Không cấu hình phép kiểm tra phụ thuộc vòng vào chính Service đang chờ Pod ready. Đường probe cần phản ánh khả năng của instance, thay vì phải đi qua một tập backend vốn chỉ được mở sau khi probe thành công.
+Do not configure a probe check with a circular dependency on the very Service waiting for the Pod to become ready. A probe path must reflect the instance's own health rather than routing through a backend set that only opens after the probe succeeds.
 
-## 8. Kubernetes đã có backend ready nhưng Spring vẫn không thấy instance
+## 8. Kubernetes Has Ready Backends, Yet Spring Still Sees No Instances
 
-Chỉ vào nhánh này sau khi đã đọc được EndpointSlice đúng Service, đúng Pod/cổng và các điều kiện tương ứng. Nếu không có backend ready thật, sửa filter hoặc tăng retry của client sẽ không tạo ra một backend có khả năng phục vụ.
+Enter this branch only after confirming EndpointSlices for the right Service, Pod/port, and conditions. If no real ready backends exist, tweaking filters or raising client retries will not create a capable backend.
 
-### 8.1. Xác định ứng dụng đang gọi qua đường nào
+### 8.1. Determine Which Path the Application Uses to Call
 
-| Đường gọi | Nơi chọn đích |
+| Call path | Where the target is chosen |
 | --- | --- |
-| HTTP client thường gọi DNS Service | DNS và cơ chế mạng của Kubernetes Service |
-| `@LoadBalanced` client dùng DiscoveryClient | Danh sách instance và chuỗi supplier/filter/cache phía Spring |
-| Spring Cloud Kubernetes LoadBalancer ở chế độ `POD` | Dựa vào instance do DiscoveryClient cung cấp |
-| Spring Cloud Kubernetes LoadBalancer ở chế độ `SERVICE` | Chọn Service; đường tới backend vẫn phụ thuộc cơ chế Service |
+| Plain HTTP client calling Service DNS | DNS and Kubernetes Service networking mechanism |
+| `@LoadBalanced` client using DiscoveryClient | Instance list and Spring-side supplier/filter/cache chain |
+| Spring Cloud Kubernetes LoadBalancer in `POD` mode | Relies on instances provided by DiscoveryClient |
+| Spring Cloud Kubernetes LoadBalancer in `SERVICE` mode | Selects the Service; backend path still relies on Service mechanism |
 
-Spring Cloud Kubernetes mô tả hai chế độ `POD` và `SERVICE` cho tích hợp LoadBalancer. Đổi sang `SERVICE` không sửa selector hoặc biến Pod chưa ready thành ứng dụng sẵn sàng. [Spring Cloud Kubernetes: LoadBalancer](https://docs.spring.io/spring-cloud-kubernetes/reference/load-balancer.html).
+Spring Cloud Kubernetes documents `POD` and `SERVICE` modes for LoadBalancer integration. Switching to `SERVICE` does not fix a broken selector or turn an unready Pod into a ready app. [Spring Cloud Kubernetes: LoadBalancer](https://docs.spring.io/spring-cloud-kubernetes/reference/load-balancer.html).
 
-Một URL như `http://inventory` có thể được client thường phân giải bằng DNS hoặc được filter của client có LoadBalancer diễn giải thành service id. Cần xem đúng bean/client đang sử dụng, không chỉ nhìn chuỗi URL.
+A URL like `http://inventory` may be resolved via DNS by a plain client or interpreted as a service id by a LoadBalancer-enabled client filter. Inspect the exact bean/client in use, not just the URL string.
 
-### 8.2. Đối chiếu phạm vi và dữ liệu discovery
+### 8.2. Cross-Check Scope and Discovery Data
 
-| Điểm kiểm tra | Sai khác có thể xảy ra |
+| Check item | Possible mismatch |
 | --- | --- |
-| Namespace | Client chỉ tìm namespace khác với `shop` |
-| Service id | Tên client gọi khác tên Service được discovery trả về |
-| Label/filter của discovery | Service tồn tại nhưng bị loại khỏi tập được chọn |
-| API dùng lấy endpoint | Client dùng Endpoints cũ trong khi người vận hành chỉ xem EndpointSlice, hoặc ngược lại |
-| RBAC và credential | Client bị 401/403, lỗi LIST/WATCH hoặc lỗi khởi tạo cache |
-| Cache và watch | Dữ liệu chưa hội tụ, watch/reconnect lỗi hoặc cache cũ |
-| Cổng/protocol của instance | Chọn nhầm management port, HTTP/HTTPS hoặc cổng không phục vụ nghiệp vụ |
-| Filter phía LoadBalancer | Danh sách discovery có instance nhưng tầng sau lọc hết |
+| Namespace | Client searches a namespace other than `shop` |
+| Service id | Name called by client differs from the Service name returned by discovery |
+| Discovery labels/filters | Service exists but is excluded from the selected set |
+| API used for endpoints | Client reads legacy Endpoints while operator only checks EndpointSlice, or vice versa |
+| RBAC and credentials | Client hits 401/403, LIST/WATCH failures, or cache init failures |
+| Cache and watch | Data hasn't converged, watch/reconnect fails, or cache is stale |
+| Instance port/protocol | Wrongly selects management port, HTTP/HTTPS, or non-business port |
+| LoadBalancer-side filter | Discovery list has instances, but downstream layer filters them all out |
 
-Ví dụ phạm vi discovery cho release hỗ trợ các thuộc tính này:
+Example discovery scope for a release supporting these properties:
 
 ```yaml
 spring:
@@ -471,141 +471,141 @@ spring:
         include-not-ready-addresses: false
 ```
 
-Đối chiếu đúng starter, client và BOM trước khi áp dụng. Thuộc tính `use-endpoint-slices` chọn đường EndpointSlice thay cho Endpoints trong implementation hỗ trợ; quyền API phải tương ứng với lựa chọn đó. [Spring Cloud Kubernetes: Common application properties](https://docs.spring.io/spring-cloud-kubernetes/reference/appendix.html).
+Verify the right starter, client, and BOM before applying. `use-endpoint-slices` selects the EndpointSlice path over Endpoints in supporting implementations; API permissions must match that choice. [Spring Cloud Kubernetes: Common application properties](https://docs.spring.io/spring-cloud-kubernetes/reference/appendix.html).
 
-Endpoints là API cũ đã được Kubernetes đánh dấu deprecated từ v1.33. Nếu client hiện tại vẫn dùng API này, có thể xem nó để đối chiếu đúng dữ liệu client đọc, nhưng không coi kết quả của hai API luôn là cùng một giao diện. [Kubernetes: Endpoints deprecated](https://kubernetes.io/docs/concepts/services-networking/service/#endpoints-deprecated).
+Endpoints is the legacy API marked deprecated by Kubernetes as of v1.33. If your current client still uses it, inspect it to verify the exact data the client reads, while keeping in mind the two APIs are not always identical views. [Kubernetes: Endpoints deprecated](https://kubernetes.io/docs/concepts/services-networking/service/#endpoints-deprecated).
 
 ```powershell
 kubectl get endpoints inventory -n shop -o yaml
 ```
 
-Một lỗi quyền đọc API của `checkout` không làm EndpointSlice trong cluster tự biến mất. Nếu người vận hành thấy slice đúng nhưng client bị Forbidden, sửa đúng quyền của client; không sửa selector của `inventory` để chữa lỗi 403.
+An API read permission error in `checkout` does not make EndpointSlices vanish in the cluster. If the operator sees valid slices while the client gets Forbidden, fix the client's permissions; do not edit `inventory`'s selector to fix a 403 error.
 
-### 8.3. Không sửa triệu chứng bằng cách bỏ qua readiness
+### 8.3. Do Not Mask Symptoms by Ignoring Readiness
 
-`spring.cloud.kubernetes.discovery.include-not-ready-addresses=true` có thể cho phép discovery đưa vào các địa chỉ chưa ready; tài liệu nêu nhu cầu như quan sát sức khỏe instance. Cờ này không sửa probe hoặc chứng minh instance đã đủ điều kiện nhận request nghiệp vụ. [Spring Cloud Kubernetes: DiscoveryClient](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
+`spring.cloud.kubernetes.discovery.include-not-ready-addresses=true` may allow discovery to include unready addresses; the documentation mentions use cases like observing instance health. This flag neither fixes probes nor proves an instance is eligible for business requests. [Spring Cloud Kubernetes: DiscoveryClient](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
 
-Tương tự, `Service.spec.publishNotReadyAddresses=true` thay đổi cách công bố backend và làm `ready` của EndpointSlice được xử lý khác với trường hợp thông thường. Nó có thể phục vụ một thiết kế bootstrap/peer discovery có chủ đích, không phải cách chữa nhanh cho mọi Service rỗng.
+Similarly, `Service.spec.publishNotReadyAddresses=true` changes how backends are published and causes EndpointSlice `ready` semantics to be handled differently from the normal case. It may serve an intentional bootstrap/peer-discovery design, not as a quick fix for every empty Service.
 
-Cũng không kỳ vọng việc đổi `spring.application.name`, thêm annotation discovery hoặc restart mọi client sẽ sửa selector Kubernetes. Chỉ tác động ở lớp thực sự có sai khác.
+Likewise, do not expect changing `spring.application.name`, adding discovery annotations, or restarting all clients to fix a Kubernetes selector. Act only on the layer that actually has the discrepancy.
 
-## 9. Liên hệ với ConfigMap, Secret và các trạng thái sức khỏe
+## 9. Connection to ConfigMap, Secret, and Health States
 
-Một thay đổi cấu hình có thể làm Pod chưa ready dù Service không thay đổi:
+A configuration change can make Pods unready even when the Service itself did not change:
 
-| Thay đổi hoặc lỗi | Bằng chứng cần tìm |
+| Change or error | Evidence to look for |
 | --- | --- |
-| `server.port` bị ghi đè | Cổng listener trong log/config có hiệu lực khác probe và targetPort |
-| Path/context của Actuator đổi | Probe gọi path cũ và nhận 404 |
-| Management chuyển sang cổng riêng | Probe trỏ cổng nghiệp vụ nhưng health chỉ được mở ở cổng management |
-| Secret/key không có hoặc credential không hợp lệ | Lỗi mount, binding, khởi tạo hoặc kết nối theo luồng ứng dụng |
-| Nguồn cấu hình không nạp được | Startup/validation failure hoặc Pod dùng giá trị khác dự kiến |
-| Refresh áp dụng không đồng nhất | Các replica có phiên bản cấu hình và readiness khác nhau |
-| Health group kéo theo dependency dùng chung | Nhiều Pod đồng thời bị loại khi dependency đó gặp sự cố |
+| `server.port` overridden | Effective listener port in logs/config differs from probe and targetPort |
+| Actuator path/context changed | Probe calls the old path and gets 404 |
+| Management moved to separate port | Probe points at business port while health is only exposed on management port |
+| Missing Secret/key or invalid credentials | Mount, binding, initialization, or connection errors in application flow |
+| Config source fails to load | Startup/validation failure or Pod uses unexpected values |
+| Refresh applied inconsistently | Replicas have differing config revisions and readiness states |
+| Health group pulls in a shared dependency | Multiple Pods drop out simultaneously when that dependency has issues |
 
-Đọc phiên bản cấu hình, property không nhạy cảm và lỗi đủ để chẩn đoán; không in Secret, toàn bộ Environment hoặc credential vào log hỗ trợ.
+Read config version, non-sensitive properties, and errors needed to diagnose; never print Secrets, full Environments, or credentials into support logs.
 
-Không dùng health tổng hợp làm readiness/liveness mà chưa xem các indicator bên trong. Spring Boot mặc định không thêm các health indicator bên ngoài vào hai nhóm probe chuyên biệt; việc đưa một dependency vào readiness cần là quyết định nghiệp vụ. Liveness không nên phụ thuộc vào tình trạng của một hệ thống dùng chung mà restart instance không giải quyết được. [Spring Boot: Checking External State With Kubernetes Probes](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes.external-state).
+Do not use aggregate health for readiness/liveness without inspecting the indicators inside. By default Spring Boot does not add external health indicators to the two specialized probe groups; including a dependency in readiness should be a deliberate business decision. Liveness should not depend on a shared external system whose failures cannot be solved by restarting the instance. [Spring Boot: Checking External State With Kubernetes Probes](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes.external-state).
 
-Nếu tất cả instance đều phụ thuộc cùng một cơ sở dữ liệu và đồng thời bị loại, cần đánh giá ứng dụng còn có thể phục vụ an toàn phần chức năng nào. Không tự bỏ kiểm tra hoặc ép `Ready=True` mà không hiểu hợp đồng phục vụ; cũng không tạo vòng restart hàng loạt chỉ vì dependency ngoài đang chậm.
+If all instances depend on the same database and get marked unready together, evaluate what functionality the application can still safely serve. Never strip checks or force `Ready=True` without understanding the service contract; nor trigger mass restart loops simply because an external dependency is slow.
 
-## 10. Phân biệt lỗi endpoint với lỗi cổng và mạng
+## 10. Distinguish Endpoint Failures from Port and Network Failures
 
-Sau khi endpoint đã ready, còn cần kiểm tra request thực tế:
+Once endpoints are ready, still verify real requests:
 
-| Tình huống | Dấu hiệu phân biệt |
+| Situation | Distinguishing clue |
 | --- | --- |
-| Service `port` và cổng client không khớp | Client gọi cổng không được Service cung cấp |
-| Named `targetPort` không có trên Pod | Không ánh xạ được cổng backend như dự định |
-| Numeric `targetPort` sai | Endpoint có thể vẫn có địa chỉ nhưng kết nối vào cổng sai thất bại |
-| Ứng dụng chỉ bind loopback | Một phép thử localhost thành công nhưng đường tới PodIP không tương đương |
-| HTTP gọi vào listener HTTPS hoặc ngược lại | Có backend nhưng protocol không khớp |
-| NetworkPolicy/CNI/service proxy | Backend có dữ liệu đúng nhưng đường mạng từ nguồn gọi không tới được |
-| Ingress/gateway cấu hình khác | Request qua ingress lỗi trong khi một đường nội bộ đã thành công |
+| Service `port` and client port mismatch | Client calls a port the Service does not expose |
+| Named `targetPort` absent on Pod | Backend port cannot be mapped as intended |
+| Wrong numeric `targetPort` | Endpoint may still hold an address, but connections to the wrong port fail |
+| App binds only to loopback | A localhost check succeeds, while the PodIP path is not equivalent |
+| HTTP sent to HTTPS listener or vice versa | Backends exist, but protocol mismatches |
+| NetworkPolicy/CNI/service proxy | Backends have right data, but the network path from caller cannot reach them |
+| Ingress/gateway configured differently | Requests via ingress fail while an internal path already succeeded |
 
-Không phải mọi timeout đều do endpoint rỗng. Nếu dữ liệu selector/readiness đã đúng, chuyển sang kiểm tra cổng, listener và đường mạng theo bằng chứng. [Kubernetes: Debug Services](https://kubernetes.io/docs/tasks/debug/debug-application/debug-service/).
+Not every timeout is caused by empty endpoints. Once selector/readiness data is verified, move on to checking ports, listeners, and network paths per evidence. [Kubernetes: Debug Services](https://kubernetes.io/docs/tasks/debug/debug-application/debug-service/).
 
-### Phép thử trực tiếp vào một Pod có giới hạn rõ ràng
+### Direct Check Against One Pod with Clear Limitations
 
-Khi được cấp quyền port-forward, có thể dùng một cửa sổ terminal:
+When permitted to use `port-forward`, in one terminal window:
 
 ```powershell
 kubectl port-forward -n shop pod/inventory-example-a 18080:8080
 ```
 
-Ở cửa sổ khác:
+In another window:
 
 ```powershell
 curl.exe --max-time 5 --include http://127.0.0.1:18080/actuator/health/readiness
 ```
 
-Phép thử này có thể giúp phân biệt 404, lỗi security hoặc health không đạt tại instance đã chọn. Nó đi qua tunnel của API server, không kiểm chứng toàn bộ đường kubelet tới PodIP hoặc đường Service mà `checkout` sử dụng.
+This test can help distinguish 404, security blocks, or failing health on the chosen instance. It tunnels through the API server and does not test the full kubelet-to-PodIP path or the Service path used by `checkout`.
 
-Một kết quả thành công qua port-forward không đủ để kết luận NetworkPolicy, bind address hoặc Service routing đều đúng. Sau đó phải kiểm tra từ đúng nguồn gọi trong cluster bằng công cụ chẩn đoán đã được chuẩn bị; image ứng dụng tối giản có thể không có `curl` và không cần cài thêm công cụ vào container chỉ để vượt qua giới hạn đó.
+Success via `port-forward` is not enough to conclude NetworkPolicy, bind address, or Service routing are right. Follow up by testing from the actual caller source inside the cluster using approved diagnostic tools; minimal app images may omit `curl`, and you do not need to install extra tools into containers just to bypass that limitation.
 
-## 11. Thực hành hai lỗi liên tiếp trong môi trường lab
+## 11. Practice Two Consecutive Faults in a Lab Environment
 
-### 11.1. Chuẩn bị
+### 11.1. Preparation
 
-Dùng namespace thử nghiệm, image Spring Boot có Actuator và một client kiểm tra nội bộ đã chuẩn bị. Giữ nguồn quản lý manifest và quyền quan sát phù hợp. Các giá trị trong bài là ví dụ, không phải tập manifest cần áp dụng trực tiếp vào production.
+Use a test namespace, a Spring Boot image with Actuator, and a prepared internal test client. Keep managed manifest sources and appropriate read permissions. Values in this article are examples, not manifests to apply directly to production.
 
-Bắt đầu từ mẫu đúng ở phần 7, rồi tạo một revision lab có hai sai khác:
+Start from the working template in section 7, then create a lab revision with two discrepancies:
 
-1. Service chọn `app=inventory` trong khi Pod có `app.kubernetes.io/name=inventory`.
-2. Readiness probe gọi `/actuator/health/ready` thay cho `/actuator/health/readiness`.
+1. Service selects `app=inventory` while Pods carry `app.kubernetes.io/name=inventory`.
+2. Readiness probe calls `/actuator/health/ready` instead of `/actuator/health/readiness`.
 
-Thay đổi cần được ghi lại trong nguồn quản lý của lab để biết chính xác revision đang quan sát.
+Record changes in the lab's managed source so you know the exact revision being observed.
 
-### 11.2. Quan sát từng giai đoạn
+### 11.2. Observe Each Stage
 
-| Giai đoạn | Selector chọn Pod? | Trạng thái dự kiến cần kiểm chứng | Kết luận |
+| Stage | Selector matches Pods? | Expected state to verify | Conclusion |
 | --- | --- | --- | --- |
-| Hai lỗi đang tồn tại | Không | Không có địa chỉ backend phù hợp; Pod còn lỗi readiness riêng | Chưa thể chỉ tăng retry phía client |
-| Chỉ sửa selector | Có | Có thể thấy địa chỉ nhưng `ready=false`; probe vẫn 404 | Đã sửa quan hệ chọn Pod, chưa sửa khả năng nhận traffic |
-| Sửa thêm path readiness | Có | Probe đạt, Pod Ready, endpoint được công bố phù hợp | Tiếp tục kiểm tra đường gọi thực tế |
-| Kubernetes đúng nhưng client lọc sai namespace | Có | Endpoint ready trong `shop`, client vẫn không có instance mong muốn | Chuyển sang nhánh discovery |
-| Sửa phạm vi client nếu đã xác nhận sai | Có | Danh sách instance và request nghiệp vụ phục hồi | Có đủ bằng chứng qua các lớp liên quan |
+| Both faults active | No | No matching backend addresses; Pods also have separate readiness failure | Cannot just increase client retries |
+| Fix selector only | Yes | Addresses may appear, but `ready=false`; probe still gets 404 | Pod selection fixed; traffic eligibility not fixed yet |
+| Also fix readiness path | Yes | Probes pass, Pods Ready, endpoints published properly | Continue checking the real call path |
+| Kubernetes healthy, client filters wrong namespace | Yes | Ready endpoints in `shop`, client still lacks expected instances | Shift to discovery branch |
+| Fix client scope if confirmed wrong | Yes | Instance list and business requests recover | Sufficient evidence across relevant layers |
 
-Kết quả cần được đọc từ cluster thật của lab thay vì coi bảng là một cam kết về thời điểm cập nhật tức thì. Controller, probe và client có các vòng đồng bộ riêng.
+Read results from the real lab cluster rather than treating the table as a guarantee of instant updates. Controllers, probes, and clients have independent sync cycles.
 
-### 11.3. Thêm các phép phân biệt có ích
+### 11.3. Additional Useful Discriminating Exercises
 
-Thực hiện từng thay đổi độc lập rồi khôi phục bản đúng:
+Make each change independently and then restore the working state:
 
-- Thêm một selector phiên bản không khớp để thấy tác động của điều kiện AND.
-- Đổi cổng probe sang một cổng không có listener để phân biệt connection refused với 404.
-- Tạo một lần khởi động chậm có kiểm soát để đánh giá startup probe.
-- Xem một Pod có sidecar/readiness gate trong môi trường hỗ trợ để thấy `Running` chưa đủ.
-- Giữ endpoint ready nhưng đổi numeric targetPort trong lab để thấy lỗi kết nối không đồng nghĩa lỗi readiness.
+- Add one non-matching selector label to observe the effect of AND semantics.
+- Point the probe port to a port with no listener to distinguish `connection refused` from 404.
+- Simulate a controlled slow startup to evaluate the startup probe.
+- Inspect a Pod with a sidecar/readiness gate in a supporting environment to see that `Running` is not enough.
+- Keep endpoints ready while changing a numeric `targetPort` in the lab to see that connection failure is not the same as readiness failure.
 
-Không ép sẵn sàng, sửa thủ công slice do controller quản lý hoặc mở mọi quyền API để làm cho phép thử có vẻ thành công. Sau mỗi lần, xác nhận cả trạng thái phục hồi và request nghiệp vụ hợp lệ.
+Never force readiness, manually edit controller-managed slices, or open all API permissions just to make a check appear green. After each round, verify both recovery state and valid business requests.
 
-## 12. Tiêu chí đóng sự cố và quy trình chẩn đoán nhanh
+## 12. Incident Closure Criteria and Quick Diagnostic Workflow
 
-### 12.1. Bằng chứng để xác nhận đã phục hồi
+### 12.1. Evidence Confirming Recovery
 
-1. Service live ở đúng namespace và selector chọn đúng tập Pod.
-2. Những replica cần phục vụ đạt Pod Ready; lỗi probe đã được giải thích và khắc phục.
-3. Tất cả EndpointSlice liên quan thể hiện địa chỉ, cổng và điều kiện phù hợp; Pod đang terminating được hiểu đúng vòng đời.
-4. Client Spring nhận và chọn được tập instance mong muốn nếu đang dùng discovery phía client.
-5. Request từ nguồn gọi thực tế đi qua cổng/protocol đúng và đạt chức năng nghiệp vụ.
-6. Rollout hoặc việc tạo Pod mới vẫn đạt, không chỉ những kết nối/cache tồn tại từ trước.
-7. Không cần bỏ qua readiness, mở quyền quá mức hoặc giữ một bản sửa live đối nghịch với desired state để duy trì kết quả.
+1. Live Service is in the right namespace and its selector matches the right Pod set.
+2. Required serving replicas reach Pod Ready; probe failures are explained and fixed.
+3. All relevant EndpointSlices show proper addresses, ports, and conditions; terminating Pods follow expected lifecycle behavior.
+4. Spring client receives and selects the expected instance set if client-side discovery is used.
+5. Requests from the real caller traverse the right port/protocol and fulfill business functionality.
+6. Rollouts or newly created Pods also pass, not just pre-existing connections/caches.
+7. No bypassed readiness, excessive permissions, or live hotfixes contradicting desired state remain in place.
 
-Không cần số hàng endpoint luôn bằng một con số replica đơn giản trong mọi giai đoạn. Cần giải thích được các địa chỉ, phiên bản và trạng thái đang có, đồng thời đạt số instance phục vụ theo mục tiêu vận hành.
+Endpoint row count does not have to equal one simple replica number in every phase. You must be able to account for existing addresses, versions, and states while meeting the operational serving instance target.
 
-### 12.2. Trình tự quyết định ngắn
+### 12.2. Short Decision Sequence
 
 ```text
-Service có đúng tên/namespace và đúng loại thiết kế không?
-  → Có selector: selector live chọn đúng Pod không?
-  → Có Pod được chọn: PodIP và Pod Ready thế nào?
-  → EndpointSlice: không có địa chỉ, chưa ready hay đã ready?
-  → Chưa ready: probe, container, readiness gate hoặc terminating?
-  → Đã ready: cổng/listener, dữ liệu discovery và đường mạng có khớp không?
-  → Sau sửa: nguồn gọi thật và vòng đời Pod mới có tiếp tục thành công không?
+Does the Service have the right name/namespace and designed type?
+  → Has selector: does the live selector match the right Pods?
+  → Matching Pods exist: what are PodIP and Pod Ready?
+  → EndpointSlice: no addresses, not ready, or ready?
+  → Not ready: probes, containers, readiness gates, or terminating?
+  → Ready: do port/listener, discovery data, and network path match?
+  → After fix: do the real caller and new Pod lifecycles keep succeeding?
 ```
 
-Nếu selector/Pod đúng mà slice vẫn không hội tụ sau khoảng theo dõi phù hợp, kiểm tra owner, `endpointslice.kubernetes.io/managed-by`, sự kiện liên quan và controller với người quản trị nền tảng. Không giả định mọi slice đều do cùng một controller tạo.
+If selector/Pods are right yet slices still fail to converge after a reasonable observation window, check owner references, `endpointslice.kubernetes.io/managed-by`, related events, and controllers with platform administrators. Do not assume every slice is created by the same controller.
 
-Một ghi nhận sự cố hữu ích cần nêu rõ triệu chứng, điểm quan sát, nguyên nhân đã chứng minh, thay đổi đã thực hiện và phép kiểm chứng sau cùng. Với tình huống trong bài: lỗi selector làm mất tập Pod được chọn; sau khi sửa, lỗi path readiness vẫn giữ backend ở trạng thái chưa ready; chỉ khi xử lý cả hai và xác nhận đường gọi từ `checkout` mới có thể đóng sự cố.
+A useful incident report clearly states the symptom, observation points, proven root cause, applied change, and final verification. In this lesson's scenario: the selector error dropped the matched Pod set; after fixing it, the readiness path error kept backends unready; only after fixing both and verifying the call path from `checkout` can the incident be closed.

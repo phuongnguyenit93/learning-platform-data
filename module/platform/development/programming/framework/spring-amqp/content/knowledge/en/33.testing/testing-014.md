@@ -1,23 +1,23 @@
-# Đồng bộ chờ bằng điều kiện thay vì sleep cố định
+# Condition-Based Waiting Instead of Fixed Sleeps
 
-Trong kiểm thử tích hợp **Spring AMQP**, lời gọi `RabbitTemplate.convertAndSend(...)` thường trả về **trước khi** `@RabbitListener` nhận message, trước khi transaction nghiệp vụ commit và trước khi broker nhận consumer acknowledgement. Nếu test gửi message rồi kiểm tra database ngay, assertion có thể thất bại dù ứng dụng chạy đúng. Cách chữa thường thấy là thêm `Thread.sleep(2000)`. Nhưng chờ một số mili giây **không phải** cách đồng bộ: chạy máy nhanh thì lãng phí, chạy CI chậm hoặc có đợt GC/network delay thì vẫn thất bại ngẫu nhiên.
+In **Spring AMQP** integration tests, calling `RabbitTemplate.convertAndSend(...)` normally returns **before** `@RabbitListener` receives the message, before the business transaction commits, and before the broker receives the consumer acknowledgement. If a test sends a message and immediately queries the database, the assertion can fail even though the application works properly. The common quick fix is adding `Thread.sleep(2000)`. Yet waiting a fixed number of milliseconds is **not** synchronization: on a fast machine it wastes time, while on a slow CI runner or during a GC/network hiccup it still fails intermittently.
 
-Giải pháp là **chờ một điều kiện quan sát được** với **thời hạn tối đa** (*bounded condition-based waiting*): chẳng hạn bản ghi đã được commit, một event có ID cụ thể xuất hiện trong test probe, consumer đã subscribe vào queue, hoặc message lỗi đã tới DLQ. Test hoàn tất ngay khi điều kiện đúng; nếu quá hạn, test thất bại với thông tin chẩn đoán. Đây là tư duy **eventually consistent assertion**, không phải đợi đủ lâu rồi hy vọng kết quả đúng.
+The solution is **waiting for an observable condition** with a **maximum deadline** (*bounded condition-based waiting*): for example, a record has committed, an event with a specific ID appeared in a test probe, a consumer subscribed to the queue, or a failed message reached the DLQ. The test finishes immediately once the condition holds; if the deadline expires, the test fails with diagnostic context. This is **eventually consistent assertion** thinking—not sleeping long enough and hoping things worked out.
 
-Bài thuộc chương **Kiểm thử** của module **SPRING_AMQP**, sử dụng các thành phần `RabbitTemplate`, `@RabbitListener`, exchange, queue, binding, publisher confirm, consumer ack, retry và dead-letter để minh họa kiểm thử một pipeline bất đồng bộ đáng tin cậy.
+This lesson belongs to the **Testing** chapter of the **SPRING_AMQP** module, using `RabbitTemplate`, `@RabbitListener`, exchanges, queues, bindings, publisher confirms, consumer acks, retries, and dead-lettering to illustrate testing a reliable asynchronous pipeline.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-- Giải thích tại sao `Thread.sleep` không đồng bộ được producer, broker, listener và database.
-- Chọn **điều kiện kết thúc phù hợp với yêu cầu nghiệp vụ** thay vì chỉ quan sát một side effect trung gian.
-- Sử dụng **Awaitility**, `CountDownLatch`, `BlockingQueue` hoặc công cụ test của Spring AMQP khi phù hợp.
-- Viết integration test bằng **Testcontainers RabbitMQ** và assertion polling có timeout rõ ràng.
-- Kiểm tra retry, DLQ, duplicate, consumer readiness và các trạng thái âm tính mà không dựa vào sleep cố định.
-- Thiết kế test độc lập, có tín hiệu chẩn đoán, hoạt động ổn định khi chạy song song trong CI.
+- Explain why `Thread.sleep` fails to synchronize producer, broker, listener, and database.
+- Pick **completion conditions aligned with business requirements** rather than observing only an intermediate side effect.
+- Use **Awaitility**, `CountDownLatch`, `BlockingQueue`, or Spring AMQP test utilities when appropriate.
+- Write integration tests with **Testcontainers RabbitMQ** and timeout-bounded polling assertions.
+- Test retries, DLQs, duplicates, consumer readiness, and negative states without relying on fixed sleeps.
+- Design independent tests with clear diagnostics that run reliably in parallel in CI.
 
-## 1. Vì sao sleep cố định tạo flaky test?
+## 1. Why Do Fixed Sleeps Create Flaky Tests?
 
-Xét luồng tạo hóa đơn:
+Consider an invoice-creation flow:
 
 ```mermaid
 sequenceDiagram
@@ -28,17 +28,17 @@ sequenceDiagram
     participant D as Database
     T->>P: convertAndSend(OrderCreated)
     P->>B: basic.publish
-    P-->>T: Lời gọi publish trở về
+    P-->>T: Publish call returns
     T->>T: Thread.sleep(1000)
     B->>C: basic.deliver
     C->>D: INSERT invoice / COMMIT
-    C-->>B: basicAck (hoặc container AUTO ack)
+    C-->>B: basicAck (or container AUTO ack)
     T->>D: SELECT invoice
 ```
 
-`convertAndSend` trả về không đồng nghĩa consumer đã xử lý. Ngay cả khi bật publisher confirms và nhận confirm ACK, tín hiệu đó xác nhận **phía broker tiếp nhận lần publish**, **không phải database ở consumer đã commit**.
+`convertAndSend` returning does not mean the consumer has processed the message. Even with publisher confirms enabled and receiving confirm ACK, that signal only confirms **the broker accepted the publish**, **not that the consumer's database committed**.
 
-### Một test dễ thất bại ngẫu nhiên
+### A Test Prone to Random Failures
 
 ```java
 @Test
@@ -46,46 +46,46 @@ void shouldCreateInvoice() throws Exception {
     rabbitTemplate.convertAndSend(
             "orders.events", "order.created", orderId);
 
-    Thread.sleep(1_000); // Sai: hy vọng listener xong trong 1 giây.
+    Thread.sleep(1_000); // Wrong: hoping the listener finishes within 1 second.
 
     assertThat(invoiceRepository.existsByOrderId(orderId)).isTrue();
 }
 ```
 
-| Tình huống chạy | Với sleep 1 giây | Hệ quả |
+| Execution Scenario | With a 1-Second Sleep | Consequence |
 | --- | --- | --- |
-| Listener commit sau 20 ms | Test vẫn chờ thêm ~980 ms | Test suite chậm không cần thiết |
-| Listener commit sau 1.5 giây do CI quá tải | Assertion chạy quá sớm | Test đỏ không ổn định |
-| Listener chết hoặc queue không có consumer | Test chờ 1 giây rồi thất bại | Không có thông tin nguyên nhân |
-| Message bị requeue và xử lý thành công sau retry | Có thể vượt 1 giây | Test đỏ dù hệ thống vận hành theo thiết kế |
-| Producer chưa route đúng queue | Test cứ ngủ | Không kiểm tra publisher return/topology |
+| Listener commits in 20 ms | Test still wastes ~980 ms | Test suite needlessly slow |
+| Listener commits in 1.5 seconds due to busy CI | Assertion runs too early | Flaky red build |
+| Listener is dead or queue has no consumer | Test sleeps 1 second then fails | Zero diagnostic clue about root cause |
+| Message requeues and succeeds after retry | Exceeds 1 second | Test fails even though the system worked as designed |
+| Producer routed to the wrong queue | Test just sleeps | Fails to inspect publisher returns/topology |
 
-Tăng sleep lên 5 hoặc 10 giây chỉ làm **xác suất thất bại giảm tạm thời**, đồng thời kéo dài toàn bộ suite. Nếu chạy 300 test, mỗi test chờ 2 giây bất kể tốc độ xử lý, phần chờ vô ích có thể lên tới 10 phút.
+Increasing the sleep to 5 or 10 seconds only **temporarily lowers failure probability** while dragging down the whole suite. Across 300 tests sleeping 2 seconds each regardless of speed, wasted waiting time adds up to 10 minutes.
 
-**Nguyên tắc:** test phải **chờ sự kiện hoặc trạng thái**, không chờ một khoảng thời gian dự đoán. Một timeout tối đa vẫn cần để test không treo vô hạn; timeout không giống fixed sleep.
+**Principle:** tests must **wait for an event or state**, not a guessed duration. A maximum timeout is still needed so tests never hang indefinitely; a bounded timeout is fundamentally different from a fixed sleep.
 
-## 2. Chọn đúng điều kiện: test đang muốn chứng minh gì?
+## 2. Picking the Right Condition: What Is the Test Proving?
 
-Không có một điều kiện chờ phù hợp cho mọi assertion. Hãy chọn **oracle** theo mục tiêu:
+No single wait condition fits every assertion. Choose the **oracle** based on your goal:
 
-| Mục tiêu kiểm thử | Điều kiện chờ nên dùng | Điều kiện **không đủ** |
+| Testing Goal | Wait Condition to Use | **Insufficient** Condition |
 | --- | --- | --- |
-| Listener đã được gọi | Test harness ghi nhận invocation chứa `eventId` | `convertAndSend` trả về |
-| Listener xử lý xong và DB commit | Query DB thấy bản ghi/trạng thái cuối cùng | Invocation bắt đầu, log “received” |
-| Consumer đã subscribe | Container running **và** broker thấy consumer trên đúng queue | Chỉ kiểm tra `ApplicationContext` tạo thành công |
-| Publisher đã được broker xác nhận | Correlated publisher confirm và kiểm tra return nếu cần routing | Chỉ gọi `RabbitTemplate` |
-| Message đã chuyển DLQ | Queue DLQ có message/event ID mong đợi | Listener vừa ném exception |
-| Idempotency khi gửi trùng | Hai delivery đã đến **và** chỉ một business side effect được commit | Chỉ thấy một bản ghi trong khi delivery thứ hai còn đang chờ |
-| Workflow hoàn tất | Business status `COMPLETED`/saga state, sau các bước cần thiết | Queue `messages_ready=0` |
-| Không có side effect sau lỗi vĩnh viễn | Quan sát **tín hiệu terminal** (DLQ/failure event) rồi assert DB không thay đổi | Assert DB chưa có bản ghi ngay sau publish |
+| Listener was invoked | Test harness records invocation containing `eventId` | `convertAndSend` returned |
+| Listener finished and DB committed | Query DB and observe committed row/final state | Invocation started, or "received" log |
+| Consumer subscribed | Container running **and** broker reports consumer on target queue | Checking `ApplicationContext` loaded |
+| Broker confirmed publish | Correlated publisher confirm plus return check if routing matters | Calling `RabbitTemplate` alone |
+| Message moved to DLQ | DLQ contains expected message/event ID | Listener merely threw an exception |
+| Idempotency on duplicate sends | Two deliveries arrived **and** only one business side effect committed | Seeing one row while the second delivery is still queued |
+| Workflow completed | Business status `COMPLETED`/saga state after required steps | Queue `messages_ready=0` |
+| No side effects after permanent failure | Observe **terminal signal** (DLQ/failure event), then assert DB unchanged | Asserting DB has no row right after publish |
 
-**Phải phân biệt ba mốc:** producer gửi xong, broker đã route/deliver, và nghiệp vụ đã commit. Nếu yêu cầu của test là **hoàn tất nghiệp vụ**, hãy chờ **trạng thái được commit**. Nếu yêu cầu là **broker phát lại khi consumer chết**, hãy đo redelivery và idempotency tương ứng.
+**Distinguish three milestones:** producer finished sending, broker routed/delivered, and business work committed. When the test requirement is **business completion**, await **committed state**. When testing **broker redelivery after consumer crash**, measure redelivery and idempotency accordingly.
 
-## 3. Awaitility: polling assertion có timeout
+## 3. Awaitility: Polling Assertions with a Timeout
 
-**Awaitility** là thư viện Java cho phép chờ một `Callable<Boolean>` hoặc chạy lại một assertion cho tới khi đúng. Với Spring AMQP, cách `untilAsserted` đặc biệt hữu ích vì có thể giữ nguyên AssertJ/JUnit assertion, chỉ bổ sung cơ chế chờ.
+**Awaitility** is a Java library for awaiting a `Callable<Boolean>` or re-running an assertion block until it passes. With Spring AMQP, `untilAsserted` is particularly ergonomic because you keep standard AssertJ/JUnit assertions while adding bounded waiting.
 
-Maven (phiên bản do BOM/dependency management tương thích quản lý):
+Maven (version managed by a compatible BOM/dependency management):
 
 ```xml
 <dependency>
@@ -95,7 +95,7 @@ Maven (phiên bản do BOM/dependency management tương thích quản lý):
 </dependency>
 ```
 
-### 3.1. Chuyển từ sleep sang untilAsserted
+### 3.1. Migrating from Sleep to `untilAsserted`
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -119,18 +119,18 @@ void shouldCreateInvoice() {
 }
 ```
 
-`invoiceRepository`, exchange, binding và listener là các thành phần do ứng dụng cung cấp. `UUID` giúp mỗi test dùng một business ID riêng. Khi bản ghi đã xuất hiện, test **thoát ngay**, không đợi hết 10 giây. Nếu sau 10 giây vẫn chưa có, Awaitility ném exception kèm assertion chưa đạt.
+`invoiceRepository`, exchange, binding, and listener are application-provided components. `UUID` gives each test an isolated business ID. The instant the row appears, the test **exits immediately** without waiting the full 10 seconds. If it still hasn't appeared after 10 seconds, Awaitility throws an exception containing the unmet assertion.
 
-**Điểm mạnh:** lambda được chạy lại; assertion được đặt ở nơi gần nhất với kết quả nghiệp vụ. Không cần thêm flag toàn cục như `boolean listenerDone`.
+**Strength:** the lambda is retried cleanly and the assertion sits right next to the business outcome. No global flags like `boolean listenerDone` are needed.
 
-### 3.2. until, untilAsserted và điều kiện ổn định
+### 3.2. `until`, `untilAsserted`, and Stability Conditions
 
 ```java
-// Chờ boolean trở thành true.
+// Wait for boolean to become true.
 await().atMost(Duration.ofSeconds(10))
        .until(() -> invoiceRepository.existsByOrderId(orderId));
 
-// Chờ một tập nhiều điều kiện cùng đạt.
+// Wait for multiple conditions together.
 await().atMost(Duration.ofSeconds(10))
        .untilAsserted(() -> {
            assertThat(invoiceRepository.statusOf(orderId))
@@ -139,17 +139,17 @@ await().atMost(Duration.ofSeconds(10))
                .isEqualTo(1);
        });
 
-// Chỉ thành công nếu điều kiện duy trì liên tục trong một khoảng.
+// Succeeds only if the condition stays true continuously over a period.
 await().atMost(Duration.ofSeconds(5))
        .during(Duration.ofMillis(500))
        .until(() -> healthProbe.isConsumerHealthy());
 ```
 
-`during` hữu ích cho **tính ổn định trong cửa sổ thời gian có giới hạn**. Nhưng không chứng minh “không bao giờ xảy ra duplicate” ngoài cửa sổ đó. Với các **tính chất âm tính** như “không tạo hai invoice”, nên phát sinh đủ input, chờ tín hiệu **cả hai delivery đã được xử lý**, sau đó mới kiểm tra invariant.
+`during` is useful for **stability within a bounded time window**. However, it does not prove "a duplicate can never happen" outside that window. For **negative invariants** like "never create two invoices", emit all expected inputs, await a signal that **both deliveries were processed**, and then assert the invariant.
 
-### 3.3. Chọn poll interval hợp lý
+### 3.3. Choosing a Reasonable Poll Interval
 
-Một cấu hình ví dụ:
+Example configuration:
 
 ```java
 await()
@@ -161,18 +161,18 @@ await()
             .isEqualTo("COMPLETED"));
 ```
 
-**Không poll DB mỗi 1 ms** khi chạy hàng trăm test song song: bản thân test sẽ tạo tải, đẩy hệ thống xa hơn khỏi trạng thái cần đo. Với workflow có backoff vài giây, poll 100–300 ms thường dễ quan sát hơn và không tạo quá nhiều truy vấn; chọn theo độ trễ kỳ vọng, SLA và chi phí của phép đo.
+**Do not poll the DB every 1 ms** across hundreds of parallel tests: the tests themselves generate load, pushing the system away from steady state. For workflows with multi-second backoffs, polling every 100–300 ms is cleaner and avoids query storms; tune according to expected latency, SLAs, and probe cost.
 
-Chỉ poll **phép đọc không gây side effect**. Một method như `processNextEvent()` không phù hợp làm điều kiện polling vì mỗi lần gọi có thể thay đổi trạng thái hệ thống.
+Only poll **side-effect-free reads**. A method like `processNextEvent()` is unsuitable inside a poll because every poll mutates system state.
 
-## 4. Ví dụ tích hợp tự chứa: Testcontainers + Spring AMQP + Awaitility
+## 4. Self-Contained Integration Example: Testcontainers + Spring AMQP + Awaitility
 
-Ví dụ sau tạo **RabbitMQ thật trong Docker**, khai báo exchange/queue/binding, gửi qua `RabbitTemplate`, nhận qua `@RabbitListener` và chờ **tín hiệu thread-safe** từ một test probe. Mục tiêu của fixture này là chứng minh delivery tới listener; nó **không phải** bài kiểm tra database transaction hoặc publisher confirms.
+This example starts **real RabbitMQ in Docker**, declares an exchange/queue/binding, publishes via `RabbitTemplate`, consumes via `@RabbitListener`, and awaits a **thread-safe signal** from a test probe. Its goal is proving delivery to the listener; it is **not** a database transaction or publisher confirms test.
 
-### 4.1. Phụ thuộc test
+### 4.1. Test Dependencies
 
 ```xml
-<!-- Bổ sung vào ứng dụng đã dùng spring-boot-starter-amqp. -->
+<!-- Add to an application already using spring-boot-starter-amqp. -->
 <dependency>
     <groupId>org.springframework.boot</groupId>
     <artifactId>spring-boot-starter-test</artifactId>
@@ -195,9 +195,9 @@ Ví dụ sau tạo **RabbitMQ thật trong Docker**, khai báo exchange/queue/bi
 </dependency>
 ```
 
-Tên artifact và BOM quản lý phiên bản Testcontainers có thể thay đổi ở các dòng major; hãy dùng bộ dependency tương thích với Spring Boot/Testcontainers của dự án. Ví dụ dùng image `rabbitmq:4.1-management` chỉ để cố định test broker; có thể thay bằng tag được nhóm vận hành cho phép và đã kiểm thử.
+Artifact names and Testcontainers BOM versions may change across major releases; use dependency coordinates compatible with your project's Spring Boot/Testcontainers line. The `rabbitmq:4.1-management` tag is used purely to pin the test broker; replace it with an approved, tested tag per your ops policy.
 
-### 4.2. Một integration test độc lập
+### 4.2. Standalone Integration Test
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -321,15 +321,15 @@ class RabbitAwaitIT {
 }
 ```
 
-**Điều kiện thực thi:** Docker phải chạy, RabbitMQ container có thể tải được image, ứng dụng dùng Spring Boot + `spring-boot-starter-amqp`, Spring Boot auto-configures `RabbitAdmin` để khai báo các bean topology khi connection được mở và không có bean cùng tên xung đột. `@EnableRabbit` bảo đảm cơ chế đăng ký `@RabbitListener` hoạt động trong fixture độc lập.
+**Execution requirements:** Docker must be running, the RabbitMQ container image must be pullable, the app uses Spring Boot + `spring-boot-starter-amqp`, Spring Boot auto-configures `RabbitAdmin` to declare topology beans on connection startup, and no same-named bean conflicts exist. `@EnableRabbit` ensures `@RabbitListener` registration works inside the standalone fixture.
 
-Đoạn trên là một **minimum test harness**, cố ý ghi nhận số lần listener được gọi bằng `ConcurrentHashMap`/`AtomicInteger` để thread test và thread listener nhìn thấy cùng dữ liệu an toàn. Không dùng `ArrayList` hoặc `boolean` thông thường để truyền tín hiệu giữa hai thread mà không có đồng bộ bộ nhớ.
+This is a **minimum test harness** that intentionally records invocation counts using `ConcurrentHashMap`/`AtomicInteger` so test and listener threads share visibility safely. Never pass signals between two threads using a plain `ArrayList` or non-volatile `boolean` without memory synchronization.
 
-**Hạn chế quan trọng:** `probe.record(eventId)` xảy ra **trong listener trước khi container AUTO ack**; test chỉ chứng minh listener đã chạy tới dòng đó. Để chứng minh nghiệp vụ đã commit, hãy **đổi điều kiện chờ thành kết quả ở DB** (mục 5). Để chứng minh broker nhận publisher confirm hoặc trạng thái ack, cần thêm kiểm tra riêng theo giao thức/broker, không lấy probe làm bằng chứng cho tất cả các mốc.
+**Key limitation:** `probe.record(eventId)` runs **inside the listener before container AUTO ack**; the test only proves execution reached that line. To prove business logic committed, **change the wait condition to a DB outcome** (section 5). To prove publisher confirms or ack status, add protocol/broker checks rather than treating the probe as proof of every milestone.
 
-## 5. Kiểm thử database commit: assertion trên nguồn chân lý nghiệp vụ
+## 5. Testing Database Commits: Asserting on the Source of Business Truth
 
-Ở ứng dụng thực, một listener thường gọi service có `@Transactional`:
+In real applications, a listener usually invokes a `@Transactional` service:
 
 ```java
 @Component
@@ -362,9 +362,9 @@ public class InvoiceService {
 }
 ```
 
-Trong ví dụ này, `InvoiceRepository.insertIfAbsent` là phương thức do ứng dụng triển khai, phải dùng **unique constraint/transaction** phù hợp. Khi method `InvoiceService` trả về qua Spring transactional proxy, transaction đã hoàn tất; listener có thể trả về để container AUTO ack. Nếu ứng dụng dùng manual ack, chỉ ack **sau khi** service commit.
+Here `InvoiceRepository.insertIfAbsent` is implemented by the application using a proper **unique constraint/transaction**. When `InvoiceService` returns through its Spring transactional proxy, the transaction has committed; the listener can then return so the container sends AUTO ack. Under manual ack, ack only **after** the service commits.
 
-Test nên quan sát **DB thật của ứng dụng**:
+Tests should observe the **application's real database**:
 
 ```java
 @Test
@@ -384,19 +384,19 @@ void shouldCommitInvoiceExactlyOncePerOrder() {
 }
 ```
 
-Đoạn test dùng tên repository minh họa, không phải một lớp Spring Data được sinh tự động nếu chưa định nghĩa. Phải kết nối test tới database và schema của ứng dụng, hoặc dùng Testcontainers database phù hợp. `countByOrderId==1` ở thời điểm đầu tiên đạt điều kiện **không chứng minh** không thể xuất hiện duplicate về sau; để kiểm thử duplicate, kích hoạt và quan sát **hai lần xử lý có chủ đích** trước khi kiểm invariant (mục 8).
+This snippet uses illustrative repository names, not an auto-generated Spring Data class unless defined. Connect the test to the application's database and schema, or use a matching Testcontainers database. `countByOrderId == 1` when the condition first passes **does not prove** duplicates won't arrive later; to test duplicates, trigger and observe **two intentional deliveries** before asserting the invariant (section 8).
 
-### Bẫy: @Transactional đặt trên test
+### Pitfall: `@Transactional` on the Test Method
 
-`@Transactional` trên method test có thể khiến dữ liệu setup **chưa commit** trong transaction của thread JUnit. Listener chạy ở thread/container khác nên **không thấy** dữ liệu đó ở database, rồi thất bại hoặc requeue. Bản thân test cũng có thể rollback trong khi listener đã commit ở transaction riêng.
+Putting `@Transactional` on a test method can leave setup data **uncommitted** inside the JUnit thread's transaction. A listener running on another thread/container **cannot see** that data in the database, causing failures or requeues. The test itself may also roll back while the listener commits in a separate transaction.
 
-Với integration test bất đồng bộ, thường nên **không** gắn `@Transactional` lên toàn bộ test. Thay vào đó, setup dữ liệu trong transaction đã commit trước publish, dùng id duy nhất hoặc dọn dữ liệu sau test một cách có kiểm soát. Nếu buộc dùng Spring test transaction, cần chủ động kết thúc/commit đúng ranh giới bằng API testing phù hợp trước khi gửi message.
+For asynchronous integration tests, usually **do not** annotate the whole test with `@Transactional`. Instead, commit setup fixtures before publishing, use unique IDs, or clean up data in a controlled manner after tests. If you must use Spring test transactions, explicitly commit/end boundaries via test APIs before sending messages.
 
-## 6. Chờ consumer thật sự subscribe trước khi gửi
+## 6. Waiting for a Consumer to Actually Subscribe Before Sending
 
-Đôi khi test gửi message khi Spring context vừa khởi tạo, listener vẫn đang đăng ký. Queue durable có thể đệm message cho đến khi consumer xuất hiện, nhưng một bài test về **consumer readiness** phải kiểm tra subscription thật thay vì `Thread.sleep(500)`.
+Sometimes a test sends a message right as the Spring context initializes, while the listener is still registering. A durable queue buffers messages until a consumer arrives, yet a **consumer readiness** test should verify the actual subscription instead of `Thread.sleep(500)`.
 
-`RabbitListenerEndpointRegistry` cho phép lấy container theo `id`:
+`RabbitListenerEndpointRegistry` retrieves containers by `id`:
 
 ```java
 import org.springframework.amqp.rabbit.listener.RabbitListenerEndpointRegistry;
@@ -417,7 +417,7 @@ void shouldHaveStartedListener() {
 }
 ```
 
-**`isRunning()` chưa chứng minh broker đã đăng ký subscription**: container có thể đang khởi tạo/recovery, hoặc queue thiếu. Nếu yêu cầu phải xác nhận consumer hiện hữu trên queue, có thể dùng passive queue metadata qua `RabbitAdmin` trong test environment có quyền cần thiết:
+**`isRunning()` does not yet prove the broker registered the subscription**: the container may still be initializing/recovering, or the queue may be missing. When you must verify an active consumer exists on the queue, query passive queue metadata via `RabbitAdmin` in an appropriately authorized test environment:
 
 ```java
 import java.util.Properties;
@@ -441,13 +441,13 @@ void shouldHaveRealConsumerOnQueue() {
 }
 ```
 
-`getQueueProperties` sử dụng kết quả declare/passive query và có thể trả `null` khi queue không tồn tại. Đừng dùng `RabbitAdmin` để **tạo hoặc purge queue** trong cùng lúc test nghiệp vụ đang chạy nếu các test dùng chung tài nguyên.
+`getQueueProperties` relies on a passive declare query and returns `null` if the queue does not exist. Never use `RabbitAdmin` to **declare or purge queues** concurrently while business tests share those resources.
 
-Ngoài cách query broker, có thể quan sát `ConsumeOkEvent` để nhận biết subscription vừa được chấp nhận. Khi dùng event, đăng ký observer **trước khi** listener được khởi động; nếu observer được tạo sau sự kiện, không thể kỳ vọng nhận lại event cũ.
+Besides querying the broker, you can listen for `ConsumeOkEvent` to detect when a subscription is accepted. Register the observer **before** the listener starts; an observer created afterward cannot receive past events.
 
-## 7. CountDownLatch: chờ một tín hiệu hoàn tất cụ thể
+## 7. `CountDownLatch`: Waiting for One Specific Completion Signal
 
-Nếu test chủ động kiểm soát listener hoặc có một **test-only probe**, `CountDownLatch` là lựa chọn gọn, không cần polling:
+When a test controls the listener or uses a **test-only probe**, `CountDownLatch` is a clean choice requiring no polling:
 
 ```java
 import java.util.UUID;
@@ -488,13 +488,13 @@ public class CompletionSignals {
 }
 ```
 
-Test dùng tín hiệu này như sau:
+Tests use this signal as follows:
 
 ```java
 @Test
 void waitsForOneObservedCompletion() throws InterruptedException {
     String eventId = UUID.randomUUID().toString();
-    signals.register(eventId);            // Phải trước publish.
+    signals.register(eventId);            // Must be before publish.
     rabbitTemplate.convertAndSend(
             "orders.events", "order.created", eventId);
 
@@ -503,25 +503,25 @@ void waitsForOneObservedCompletion() throws InterruptedException {
 }
 ```
 
-`signals.completed(eventId)` chỉ được gọi ở phía listener/probe **sau** thao tác cần xác nhận, lý tưởng là sau DB commit. Nếu gọi `countDown()` ngay lúc listener vừa nhận message, test có thể xanh **trước khi nghiệp vụ hoàn tất**. Trong phương thức dùng `@Transactional`, hãy phát tín hiệu từ chỗ gọi **sau khi transaction commit** (ví dụ listener gọi service transactional rồi phát tín hiệu, hoặc dùng hook sau commit thích hợp).
+`signals.completed(eventId)` must only be called on the listener/probe **after** the operation being verified—ideally after DB commit. Calling `countDown()` the instant the listener receives the message lets the test pass **before business work finishes**. In `@Transactional` methods, emit the signal from the caller **after the transaction commits** (e.g., listener calls transactional service then signals, or uses a post-commit hook).
 
-**Giới hạn:** latch phù hợp cho **một tín hiệu một lần**. Nếu message bị redeliver và cần đếm nhiều lần xử lý, dùng `CountDownLatch(N)`/`BlockingQueue`/counter thread-safe và gắn mỗi tín hiệu với đúng `eventId`. Dọn registry sau test để tránh leak; test song song phải có ID riêng.
+**Limitation:** a latch fits a **one-shot signal**. When messages redeliver and you need to count multiple executions, use `CountDownLatch(N)`/`BlockingQueue`/thread-safe counters keyed per `eventId`. Clean up the registry after tests to avoid leaks; parallel tests need distinct IDs.
 
-## 8. Kiểm thử duplicate và tính bất biến: đợi đủ đầu vào
+## 8. Testing Duplicates and Invariants: Wait for All Inputs
 
-Kiểm thử “gửi hai lần cùng event nhưng chỉ tạo một hóa đơn” thường mắc lỗi:
+Testing "send the same event twice yet create only one invoice" often falls into this trap:
 
 ```java
-// Test yếu: vừa gửi xong đã assert COUNT==1.
+// Weak test: asserts COUNT==1 immediately after sending.
 rabbitTemplate.convertAndSend(EXCHANGE, KEY, eventId);
 rabbitTemplate.convertAndSend(EXCHANGE, KEY, eventId);
 assertThat(invoiceRepository.countByEventId(eventId)).isEqualTo(1);
 ```
 
-Nếu delivery thứ hai **chưa tới consumer**, assertion có thể xanh mà không hề chứng minh idempotency. Cần hai mốc:
+If the second delivery **has not reached the consumer yet**, the assertion can turn green without proving idempotency at all. Two checkpoints are required:
 
-1. Đã xác nhận **cả hai lần delivery** đến nhánh xử lý test, qua counter/harness/probe.
-2. Business side effect sau xử lý vẫn chỉ được commit **một lần**.
+1. Confirm **both deliveries** reached the test processing branch via a counter/harness/probe.
+2. Confirm the business side effect still committed **only once**.
 
 ```java
 @Test
@@ -530,7 +530,7 @@ void duplicatesDoNotCreateTwoInvoices() {
     rabbitTemplate.convertAndSend(EXCHANGE, KEY, eventId);
     rabbitTemplate.convertAndSend(EXCHANGE, KEY, eventId);
 
-    // deliveryProbe được cài ở test boundary sau khi lần xử lý kết thúc.
+    // deliveryProbe is placed at the test boundary after processing finishes.
     await().atMost(Duration.ofSeconds(10))
            .untilAsserted(() ->
                assertThat(deliveryProbe.finishedAttempts(eventId))
@@ -541,23 +541,23 @@ void duplicatesDoNotCreateTwoInvoices() {
 }
 ```
 
-Các tên `EXCHANGE`, `KEY`, `deliveryProbe` và `InvoiceRepository` là fixture/application API được test định nghĩa. Với dữ liệu ghi DB, `finishedAttempts` chỉ nên tăng **sau commit hoặc sau nhánh xác nhận duplicate**, không phải khi vừa bắt đầu listener. Nếu thực sự cần chứng minh hành vi khi broker **redeliver do mất ACK**, phải dùng kịch bản fault injection ở ranh giới commit–ack; hai lần publish chủ động không hoàn toàn tương đương redelivery.
+Names like `EXCHANGE`, `KEY`, `deliveryProbe`, and `InvoiceRepository` are test-defined fixtures/APIs. For DB writes, `finishedAttempts` should only increment **after commit or after the duplicate-detection branch**, not at listener entry. If you specifically need to prove **broker redelivery after a lost ACK**, use a fault-injection test at the commit–ack boundary; two deliberate publishes are not strictly identical to broker redelivery.
 
-### Trạng thái âm tính: phải có tín hiệu kết thúc
+### Negative States: Must Have a Terminal Signal
 
-Với message sai schema, test có thể:
+For schema-invalid messages, tests can:
 
-1. Publish message lỗi.
-2. Chờ **DLQ chứa đúng `eventId`** hoặc bộ xử lý báo `PERMANENT_FAILURE`.
-3. Sau đó assert **không có business record** và message không bị xử lý như thành công.
+1. Publish the malformed message.
+2. Wait until the **DLQ holds that exact `eventId`** or the handler emits `PERMANENT_FAILURE`.
+3. Only then assert **zero business records** exist and the message was not treated as valid.
 
-Chỉ assert `invoiceRepository.countByEventId(eventId) == 0` ngay sau publish **không có ý nghĩa**: việc chưa xảy ra tại thời điểm đó không chứng minh không xảy ra về sau.
+Asserting `invoiceRepository.countByEventId(eventId) == 0` right after publishing is **meaningless**: not having happened yet does not prove it won't happen moments later.
 
-## 9. Retry, backoff và DLQ: không đoán thời gian bằng sleep
+## 9. Retries, Backoff, and DLQ: Never Guess Timing with Sleep
 
-Giả sử listener lỗi database lần đầu, sau đó được xử lý lại bằng một retry queue/DLX hoặc retry policy có giới hạn.
+Suppose a listener hits a DB error on the first attempt and is retried via a retry queue/DLX or bounded retry policy.
 
-**Test tốt** không đoán rằng “sau 3 giây chắc message đã retry”. Thay vào đó, đợi trạng thái kết thúc có thể kiểm chứng:
+**A solid test** does not guess "after 3 seconds it has probably retried". Instead, wait on a verifiable terminal state:
 
 ```java
 @Test
@@ -577,24 +577,24 @@ void transientFailureEventuallySucceeds() {
 }
 ```
 
-Fixture `failureInjector` và `attemptsRepository` phải được triển khai theo test và **không làm sai transaction**; ví dụ count attempt có thể là probe riêng hoặc persistent audit nếu cần sống qua rollback. Với retry ở listener container, số lần listener được gọi và số lần message được **broker redeliver** là hai con số khác nhau: retry tại client có thể diễn ra **trong cùng một delivery** mà không tăng broker redelivery counter.
+`failureInjector` and `attemptsRepository` fixtures must be test-safe and **not break transaction boundaries**; for instance, attempt counts can live in an independent probe or persistent audit if they must survive rollbacks. With listener container retries, listener invocation count and **broker redelivery count** are two different numbers: client-side retries can happen **within the same delivery** without incrementing broker redelivery counts.
 
-### DLQ assertion: đọc message cẩn thận
+### DLQ Assertions: Read Messages Carefully
 
-Nếu test gọi `rabbitTemplate.receive("invoice.dlq", 5000)`, đây là một **blocking receive có timeout**, không phải fixed sleep; hàm có thể trở về ngay khi message đến. Tuy vậy:
+Calling `rabbitTemplate.receive("invoice.dlq", 5000)` is a **blocking receive with a timeout**, not a fixed sleep; it returns as soon as a message arrives. Even so:
 
-- `receive` thường **lấy message ra khỏi queue**; test không nên làm điều này trên DLQ dùng chung với production hoặc test khác.
-- Không thể khẳng định message từ test chỉ bằng `messages_ready > 0` nếu DLQ đã có message của phiên khác.
-- Đối chiếu `messageId`/`eventId` trước khi assert; dùng queue test cô lập hoặc một consumer test riêng.
-- Nếu message có thể đến muộn hơn timeout, phép đo sẽ fail đúng theo SLA test; không che giấu bằng vòng sleep vô hạn.
+- `receive` normally **removes the message from the queue**; tests must never do this on a DLQ shared with production or other tests.
+- You cannot conclude a test message arrived just from `messages_ready > 0` if stale messages already sit in the DLQ.
+- Match `messageId`/`eventId` before asserting; use an isolated test queue or a dedicated test consumer.
+- If a message can arrive later than the timeout, the check should fail per test SLA; never mask it with an endless sleep loop.
 
-Nếu policy retry sử dụng TTL/DLX, cần cấu hình đầy đủ exchange, queue và binding trong fixture. Chờ **đích cuối** (business success hoặc DLQ có event ID) chứ không kiểm thử bằng số mili giây cố định.
+If the retry policy uses TTL/DLX, declare the full exchange, queue, and binding topology in your fixture. Await the **final destination** (business completion or DLQ containing the event ID), rather than guessing fixed millisecond delays.
 
-## 10. RabbitListenerTestHarness và test event-driven của Spring AMQP
+## 10. `RabbitListenerTestHarness` and Event-Driven Spring AMQP Testing
 
-Spring AMQP có module **`spring-rabbit-test`** và annotation **`@RabbitListenerTest`**. Với các listener có `id` rõ ràng, `RabbitListenerTestHarness` có thể **spy** invocation hoặc **capture** dữ liệu lời gọi để test đồng bộ dựa trên sự kiện.
+Spring AMQP includes **`spring-rabbit-test`** and **`@RabbitListenerTest`**. For listeners with explicit `id`s, `RabbitListenerTestHarness` can **spy** on invocations or **capture** invocation data for event-driven synchronous assertions.
 
-Ví dụ ý tưởng cấu hình:
+Conceptual configuration example:
 
 ```java
 import org.springframework.amqp.rabbit.test.RabbitListenerTest;
@@ -602,69 +602,69 @@ import org.springframework.amqp.rabbit.test.RabbitListenerTest;
 @RabbitListenerTest(spy = true, capture = true)
 @Configuration
 class ListenerHarnessConfiguration {
-    // Đảm bảo listener đích có @RabbitListener(id = "invoiceConsumer", ...).
+    // Ensure target listener has @RabbitListener(id = "invoiceConsumer", ...).
 }
 ```
 
-Trong test có thể inject `RabbitListenerTestHarness` và gọi API như `getNextInvocationDataFor("invoiceConsumer", timeout, TimeUnit.SECONDS)` để chờ invocation data. Điều này thuận tiện cho việc xác minh listener **đã được gọi**, argument nào được chuyển đổi, hoặc listener trả lời gì. **Nó không tự chứng minh DB commit, consumer ACK hay khả năng retry end-to-end** nếu không có điều kiện nghiệp vụ bổ sung.
+In the test, inject `RabbitListenerTestHarness` and call `getNextInvocationDataFor("invoiceConsumer", timeout, TimeUnit.SECONDS)` to wait for invocation data. This is handy for verifying the listener **was invoked**, which arguments were converted, or what reply it returned. **It does not by itself prove DB commit, consumer ACK, or end-to-end retry behavior** without additional business assertions.
 
-`TestRabbitTemplate` cũng nằm trong `spring-rabbit-test`, nhưng cần phân biệt: nó có thể **gọi trực tiếp listener** cho unit/integration test mà **không đi qua RabbitMQ broker thật**. Dùng nó để test handler/conversion, **không dùng thay thế** cho Testcontainers khi muốn kiểm chứng exchange, binding, network, confirm, DLX hoặc broker redelivery.
+`TestRabbitTemplate` also lives in `spring-rabbit-test`, yet distinguish its role: it **invokes listeners directly** for unit/component tests **without going through a real RabbitMQ broker**. Use it to test handlers/converters, **never as a replacement** for Testcontainers when verifying exchanges, bindings, networking, confirms, DLX, or broker redelivery.
 
-## 11. Tổ chức test để tránh race condition và nhiễu chéo
+## 11. Organizing Tests to Prevent Race Conditions and Cross-Talk
 
-Condition-based waiting chỉ giải quyết **thời điểm assertion**, không tự sửa mọi nguyên nhân flaky:
+Condition-based waiting only fixes **when assertions run**; it does not automatically fix every cause of flakiness:
 
-| Rủi ro | Biểu hiện | Cách giảm |
+| Risk | Symptom | Mitigation |
 | --- | --- | --- |
-| Hai test dùng cùng business ID | Test B đọc kết quả của A | UUID/correlation ID riêng cho mỗi test |
-| Test A purge queue trong khi B đang consume | Message của B bị xóa | Queue/vhost/container cô lập; không purge resource dùng chung |
-| Listener chưa subscribe | Test tưởng mất message hoặc timing fail | Chờ readiness thực hoặc queue durable đúng topology |
-| Event probe dùng `ArrayList`/`boolean` | Thread test không thấy cập nhật đúng | `ConcurrentHashMap`, `AtomicInteger`, `BlockingQueue`, latch |
-| Gửi trước khi đăng ký latch | Tín hiệu hoàn tất bị bỏ lỡ | Đăng ký observer/tracker trước publish |
-| `@Transactional` trên JUnit test | Listener không thấy row chưa commit | Setup commit trước publish; DB riêng/cleanup rõ |
-| Dùng kết quả broker làm business oracle | Test xanh dù DB rollback | Query trạng thái nghiệp vụ đã commit |
-| Timeout quá ngắn cho CI | Flaky dưới tải | Time budget đo được, polling phù hợp, ghi diagnostic |
-| Timeout quá lớn cho mọi test | Suite chậm khi lỗi thật | Phân loại SLA, fail-fast cho lỗi cấu hình chắc chắn |
-| Test chỉ assert “sẽ không xảy ra” ngay lập tức | Test xanh giả | Đợi terminal outcome hoặc chứng minh tất cả input đã được xử lý |
+| Two tests reuse the same business ID | Test B reads A's results | Unique UUID/correlation ID per test |
+| Test A purges a queue while B consumes | B's messages vanish | Isolated queues/vhosts/containers; never purge shared resources |
+| Listener has not subscribed yet | Test thinks message was lost or times out | Wait for real readiness or use properly bound durable queues |
+| Event probe uses `ArrayList`/`boolean` | Test thread misses updates | `ConcurrentHashMap`, `AtomicInteger`, `BlockingQueue`, latches |
+| Sending before registering latch | Completion signal missed | Register observer/tracker before publishing |
+| `@Transactional` on JUnit test | Listener cannot see uncommitted rows | Commit setup before publishing; dedicated DB/clean teardown |
+| Using broker status as business oracle | Test stays green while DB rolled back | Query committed business state |
+| Timeout too tight for CI | Flaky under load | Measurable time budget, sensible polling, rich diagnostics |
+| Timeout huge on every test | Suite drags on real failures | Tune per SLA; fail-fast on guaranteed config errors |
+| Asserting "never happens" immediately | False green | Wait for terminal outcome or prove all inputs processed |
 
-### Tách các tầng test
+### Separating Test Layers
 
-| Loại test | Nên quan sát | Có cần RabbitMQ thật? |
+| Test Type | What to Observe | Needs Real RabbitMQ? |
 | --- | --- | --- |
-| Unit test business service | Return, exception, DB repo mock | Không |
-| Unit test listener adapter | Argument conversion, handler invocation | Không nhất thiết; dùng harness/test template tùy mục tiêu |
-| Integration test producer/broker/consumer | Exchange/binding, subscription, delivery, DB result | **Có**, dùng broker test/Testcontainers |
-| Fault/reliability test | Requeue, connection loss, DLQ, commit–ack gap | **Có**, môi trường cô lập và fault injection |
-| Load/performance test | Throughput, lag, retry, p95/p99 | Broker gần giống production, không dùng sleep assertion làm phép đo |
+| Business service unit test | Return values, exceptions, mocked DB repos | No |
+| Listener adapter unit test | Argument conversion, handler invocation | Not necessarily; use harness/test template per goal |
+| Producer/broker/consumer integration test | Exchanges/bindings, subscriptions, delivery, DB outcome | **Yes**, test broker/Testcontainers |
+| Fault/reliability test | Requeue, connection loss, DLQ, commit–ack gap | **Yes**, isolated environment and fault injection |
+| Load/performance test | Throughput, lag, retries, p95/p99 | Production-like broker; never use sleep assertions as measurements |
 
-Không nên ép mọi unit test khởi động container. Dùng **đúng tầng** để giữ suite nhanh và giúp người phát triển biết lỗi thuộc handler hay hạ tầng.
+Never force every unit test to boot a container. Use **the right layer** to keep suites fast and help developers tell handler bugs apart from infrastructure bugs.
 
-## 12. Chẩn đoán khi await bị timeout
+## 12. Diagnosing `await` Timeouts
 
-Một timeout chỉ có ích nếu test có đủ tín hiệu giải thích. Khi `await()` quá hạn, nên kèm:
+A timeout is only helpful if the failure output explains why. When `await()` expires, include:
 
-- **Event ID**, listener ID, queue/exchange/routing key (không in payload nhạy cảm).
-- Trạng thái `RabbitListenerEndpointRegistry`: container có đang `running` hay không.
-- RabbitMQ queue existence, `messages_ready`, `messages_unacknowledged`, consumer count theo queue nếu test có quyền đọc.
-- Publisher confirm/return nếu test yêu cầu xác minh routing.
-- Last exception từ listener, retry attempts, dead-letter count, transaction rollback reason.
-- Kết quả query DB tại thời điểm timeout, thời gian broker/consumer bắt đầu, tổng thời gian chờ.
+- **Event ID**, listener ID, queue/exchange/routing key (never log sensitive payloads).
+- `RabbitListenerEndpointRegistry` status: whether the container is `running`.
+- RabbitMQ queue existence, `messages_ready`, `messages_unacknowledged`, and per-queue consumer count if authorized.
+- Publisher confirm/return status if the test verifies routing.
+- Last listener exception, retry attempts, dead-letter count, and transaction rollback reason.
+- DB query state at timeout, broker/consumer start timestamps, and total wait elapsed.
 
-Awaitility hỗ trợ `alias` để đặt tên điều kiện và các listener/dump hook theo API của phiên bản đang sử dụng. Không nên xây vòng polling thủ công chỉ để in log mỗi 10 ms: dễ spam log và vô tình làm test tốn tài nguyên.
+Awaitility supports `alias` for naming conditions and listener/dump hooks per your version's API. Never build a manual polling loop logging every 10 ms: it spams logs and starves CPU.
 
-### Không swallow lỗi hạ tầng trong điều kiện polling
+### Do Not Swallow Infrastructure Errors Inside Polling Conditions
 
-Nếu query DB thất bại vì credentials sai, việc lặp lại mọi exception trong 30 giây có thể chỉ che lỗi rõ ràng. Phân loại:
+If a DB query fails due to bad credentials, retrying every exception for 30 seconds masks a clear configuration failure. Classify errors:
 
-- **Trạng thái tạm thời hợp lệ:** record chưa có, consumer chưa subscribe, status còn `PENDING` → tiếp tục chờ.
-- **Lỗi fatal/configuration:** schema sai, queue không tồn tại vĩnh viễn, thiếu quyền, query SQL invalid → test nên **fail-fast** với nguyên nhân.
-- **Lỗi transient có recovery:** mất kết nối ngắn hoặc database failover → retry trong budget đã định; giám sát thời gian và số lần.
+- **Valid transient state:** row not yet present, consumer not yet subscribed, status still `PENDING` → keep waiting.
+- **Fatal/configuration error:** broken schema, permanently missing queue, denied permissions, invalid SQL → test should **fail-fast** with root cause.
+- **Recoverable transient error:** brief disconnect or DB failover → retry within a bounded budget, tracking elapsed time and attempts.
 
-Khi dùng `failFast(...)` của Awaitility, điều kiện fatal phải đủ chắc chắn. Một container đang ở trạng thái `starting` không tự động là lỗi; chỉ fail-fast khi có tín hiệu khẳng định không thể thành công trong lần test này.
+When using Awaitility's `failFast(...)`, make sure the fatal condition is unambiguous. A container still in `starting` state is not automatically fatal; fail-fast only on signals proving this run cannot succeed.
 
-## 13. Test thời gian retry: Clock abstraction và virtual time
+## 13. Testing Retry Timing: Clock Abstraction and Virtual Time
 
-Đối với một **hàm tính backoff** như `nextDelay(attempt)`, unit test nên kiểm tra toán học mà **không ngủ**:
+For a **backoff calculation function** like `nextDelay(attempt)`, unit tests should test the math **without sleeping**:
 
 ```java
 @Test
@@ -681,88 +681,88 @@ void exponentialBackoffIsCapped() {
 }
 ```
 
-`RetryPolicy` là abstraction ví dụ do ứng dụng triển khai. Nếu logic có deadline/expiry, inject `java.time.Clock` để unit test có thể điều khiển thời gian:
+`RetryPolicy` is an illustrative application abstraction. When logic checks deadlines/expirations, inject `java.time.Clock` so unit tests control time deterministically:
 
 ```java
 Clock fixed = Clock.fixed(
         Instant.parse("2026-01-01T00:00:00Z"),
         ZoneOffset.UTC);
-// Service dùng fixed clock để kiểm tra thời điểm timeout/hết hạn.
+// Service uses the fixed clock to check timeout/expiration timestamps.
 ```
 
-**Đừng đồng nhất virtual time với thời gian của RabbitMQ broker.** Khi kiểm thử TTL, DLX hoặc broker-delayed retry thật, broker vẫn có đồng hồ riêng; một `Clock.fixed` trong JVM không làm TTL của RabbitMQ trôi nhanh hơn. Phân tách:
+**Do not equate virtual time with the RabbitMQ broker's clock.** When testing real TTL, DLX, or broker-delayed retries, the broker keeps its own clock; a `Clock.fixed` in the JVM will not speed up RabbitMQ's TTL. Separate them:
 
-1. Unit test retry/backoff/expiry với fake clock hoặc scheduler ảo.
-2. Integration test RabbitMQ thật, chờ **outcome** với timeout đã tính dư cho delay.
-3. Performance/SLA test đo thời gian thực dưới tải bằng công cụ phù hợp, không dùng sleep cứng làm bằng chứng.
+1. Unit test retry/backoff/expiry with a fake clock or virtual scheduler.
+2. Integration test real RabbitMQ by awaiting the **outcome** with a timeout sized generously for the delay.
+3. Performance/SLA tests measure real latency under load with proper tools—never hardcoded sleeps.
 
-## 14. Hai kịch bản kiểm thử mẫu
+## 14. Two Sample Test Scenarios
 
-### Kịch bản A — Kiểm thử success path
+### Scenario A — Testing the Happy Path
 
-**Yêu cầu:** `OrderCreated` phải tạo hóa đơn, không trùng.
+**Requirement:** `OrderCreated` creates an invoice without duplicates.
 
-1. Chuẩn bị database test, exchange, queue, binding và listener. Nếu setup order row, phải commit trước publish.
-2. Tạo `eventId`/`orderId` duy nhất.
-3. Đảm bảo producer và queue sẵn sàng; nếu test riêng readiness, chờ consumer đã subscribe.
-4. Publish qua `RabbitTemplate`. Nếu test yêu cầu broker acceptance/routing, chờ correlated confirm và kiểm tra returned message.
-5. Dùng Awaitility chờ invoice xuất hiện trong DB với đúng `orderId`.
-6. Kiểm tra dữ liệu invoice, trạng thái và bất biến. Nếu thử duplicate, gửi lại cùng event và chờ đủ attempts trước khi assert chỉ có một side effect.
+1. Prepare the test database, exchange, queue, binding, and listener. If seeding an order row, commit before publishing.
+2. Generate a unique `eventId`/`orderId`.
+3. Ensure producer and queue are ready; if explicitly testing readiness, wait until the consumer subscribed.
+4. Publish via `RabbitTemplate`. If the test checks broker acceptance/routing, await the correlated confirm and verify zero returns.
+5. Use Awaitility to wait until the invoice appears in the DB with the right `orderId`.
+6. Assert invoice data, status, and invariants. If testing duplicates, resend the same event and wait for all attempts before asserting only one side effect occurred.
 
-**Không làm:** `sleep(2000)` rồi assert row. Nó không phân biệt broker chậm, consumer chưa chạy hay transaction lỗi.
+**Avoid:** `sleep(2000)` then asserting the row. It cannot distinguish a slow broker, an unstarted consumer, or a failed transaction.
 
-### Kịch bản B — Kiểm thử lỗi vĩnh viễn và dead-letter
+### Scenario B — Testing Permanent Errors and Dead-Lettering
 
-**Yêu cầu:** một message sai schema không tạo invoice và được chuyển vào DLQ.
+**Requirement:** a schema-invalid message creates no invoice and routes to the DLQ.
 
-1. Dùng queue/DLX/DLQ riêng cho test và xóa dữ liệu test trước khi chạy, không đụng tài nguyên dùng chung.
-2. Gửi message có `eventId` và payload sai.
-3. Chờ **DLQ chứa đúng event ID** bằng receiver chuyên biệt hoặc test probe, với timeout hữu hạn.
-4. Chỉ sau terminal outcome đó mới assert **invoice không tồn tại**.
-5. Kiểm tra broker không bị requeue nóng vô hạn, số attempts/retry nằm trong budget và listener vẫn xử lý message hợp lệ tiếp theo.
+1. Use dedicated test queue/DLX/DLQ and clean test data before running without touching shared resources.
+2. Send a message with a known `eventId` and malformed payload.
+3. Wait until the **DLQ contains that exact event ID** via a dedicated receiver or test probe within a bounded timeout.
+4. Only after that terminal outcome, assert **no invoice exists**.
+5. Verify the broker did not enter an infinite hot requeue loop, retry counts stayed within budget, and the listener still handles the next valid message.
 
-Nếu sử dụng `receive` để lấy message khỏi DLQ, test phải hiểu đó là một **thao tác consume**, không phải truy vấn chỉ đọc. Không nên để test khác cùng đọc queue đó.
+When using `receive` to pull a message from the DLQ, remember it is a **consuming action**, not a read-only query. Never let another test read from that same queue concurrently.
 
-## 15. Checklist trước khi đưa test vào CI
+## 15. Pre-CI Test Checklist
 
-| Câu hỏi | Tiêu chí đạt |
+| Question | Passing Criterion |
 | --- | --- |
-| Test có `Thread.sleep` để “đợi listener” không? | Thay bằng điều kiện có timeout, hoặc giải thích rõ sleep chỉ dùng mô phỏng latency trong fixture |
-| Điều kiện chờ có phản ánh đúng mục tiêu? | DB commit, invocation, subscription, DLQ hay workflow terminal theo từng case |
-| Có thời hạn tối đa không? | Có; timeout hợp lý theo SLA và CI |
-| Polling có side effect không? | Không; đọc trạng thái an toàn, tần suất vừa phải |
-| Test có event/business ID riêng không? | Có; tránh giả dương giữa các test |
-| Test có đợi **đủ attempts** trước khi assert không trùng? | Có; không kết luận từ thời điểm quá sớm |
-| Tín hiệu async có thread-safe không? | Có; concurrent collections, latch, queue hoặc DB |
-| Test có transaction JUnit chưa commit? | Không; setup commit trước publish |
-| Có cô lập queue, vhost và broker thử nghiệm không? | Có, nhất là khi purge, nhận DLQ, chaos/recovery |
-| Timeout có giúp tìm lỗi không? | Có eventId, listener, broker, DB và exception |
-| Có phân biệt publisher confirm và consumer completion không? | Có, hai mốc được kiểm tra riêng |
-| Có test retry và DLQ bằng outcome không? | Có, không phụ thuộc một sleep cố định |
+| Does the test use `Thread.sleep` to "wait for the listener"? | Replace with a timeout-bounded condition, or document that sleep simulates latency inside a fixture |
+| Does the wait condition match the real goal? | DB commit, invocation, subscription, DLQ, or terminal workflow state per case |
+| Is there a maximum deadline? | Yes; reasonable timeout aligned with SLA and CI |
+| Are polls side-effect-free? | Yes; safe state reads at moderate intervals |
+| Does the test use unique event/business IDs? | Yes; prevents cross-test false positives |
+| Does the test await **all expected attempts** before asserting no duplicates? | Yes; never concludes prematurely |
+| Are async signals thread-safe? | Yes; concurrent collections, latches, blocking queues, or DB |
+| Does the test hold an uncommitted JUnit transaction? | No; setup commits before publishing |
+| Are test queues, vhosts, and brokers isolated? | Yes, especially when purging, reading DLQs, or running chaos/recovery |
+| Do timeouts aid debugging? | Prints `eventId`, listener, broker, DB state, and exceptions |
+| Are publisher confirms distinguished from consumer completion? | Yes, both milestones verified independently |
+| Are retries and DLQ tested by outcome? | Yes, not by guessing fixed sleep durations |
 
-**Kết luận:** một integration test Spring AMQP tốt không nói “đợi 2 giây rồi kiểm tra”, mà nói **“đợi tối đa 10 giây cho đến khi hóa đơn của event này thực sự được commit; nếu không, xuất ra tín hiệu giúp điều tra”**. Tư duy ấy vừa giảm flaky test, vừa buộc đội ngũ xác định đúng ranh giới giữa **publish, delivery, acknowledgement và business success**.
+**Conclusion:** a strong Spring AMQP integration test never says "sleep 2 seconds and check"—it says **"wait up to 10 seconds until the invoice for this event actually commits; if not, print diagnostics to pinpoint why"**. That mindset both eliminates flaky tests and forces the team to respect the real boundaries between **publishing, delivery, acknowledgement, and business success**.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. Vì sao `RabbitTemplate.convertAndSend` trả về không phải điều kiện đủ để assert DB đã được consumer cập nhật?
-2. `Thread.sleep(1000)` và `await().atMost(1 second).untilAsserted(...)` khác nhau như thế nào về tốc độ, độ tin cậy và thông tin thất bại?
-3. Khi test cần chứng minh message đã vào queue, nên theo dõi mốc nào? Khi cần chứng minh nghiệp vụ hoàn tất, nên theo dõi mốc nào?
-4. Vì sao `isRunning()` của listener container chưa đủ chứng minh broker đã có consumer subscription?
-5. Với `CountDownLatch`, tại sao phải đăng ký latch trước khi publish và chỉ `countDown` sau mốc nghiệp vụ thật sự?
-6. Vì sao “gửi hai bản sao rồi kiểm tra ngay `count == 1`” là một test idempotency yếu?
-7. `RabbitListenerTestHarness` giúp kiểm tra gì và vì sao nó không thay thế kiểm tra DB commit?
-8. Điều gì khiến `@Transactional` trên toàn bộ JUnit test dễ gây lỗi với `@RabbitListener` chạy trên thread khác?
-9. Tại sao một consumer test đọc message từ DLQ bằng `RabbitTemplate.receive(...)` cần queue cô lập?
-10. Khi retry do RabbitMQ TTL/DLX, vì sao `Clock.fixed` trong JVM không giúp chạy nhanh thời gian TTL của broker?
+1. Why is `RabbitTemplate.convertAndSend` returning insufficient to assert the consumer updated the database?
+2. How do `Thread.sleep(1000)` and `await().atMost(1 second).untilAsserted(...)` differ in speed, reliability, and failure diagnostics?
+3. When a test needs to prove a message entered a queue, which milestone should it observe? When proving business completion, which milestone should it observe?
+4. Why is `isRunning()` on a listener container insufficient to prove the broker has an active consumer subscription?
+5. With `CountDownLatch`, why must you register the latch before publishing and only `countDown` after the real business milestone?
+6. Why is "send two duplicates and immediately assert `count == 1`" a weak idempotency test?
+7. What does `RabbitListenerTestHarness` help verify, and why doesn't it replace verifying DB commits?
+8. Why does annotating an entire JUnit test with `@Transactional` cause failures with `@RabbitListener` running on another thread?
+9. Why does a test consuming messages from a DLQ via `RabbitTemplate.receive(...)` need an isolated queue?
+10. When retrying via RabbitMQ TTL/DLX, why doesn't a JVM `Clock.fixed` speed up the broker's TTL timer?
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AMQP — Testing Support](https://docs.spring.io/spring-amqp/reference/testing.html): `spring-rabbit-test`, `@RabbitListenerTest`, `RabbitListenerTestHarness` và `TestRabbitTemplate`.
-- [Spring AMQP — Annotation-driven Listener Endpoints](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven.html): `@RabbitListener`, conversion, endpoint lifecycle.
-- [Spring AMQP — Message Listener Container Configuration](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): consumer ack, retry, concurrency, prefetch.
-- [Spring AMQP — Receiving Messages](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages.html): listener container và receive semantics.
-- [Spring Boot — Testcontainers](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html): tích hợp container trong kiểm thử.
-- [Testcontainers — RabbitMQ Module](https://java.testcontainers.org/modules/rabbitmq/): sử dụng broker RabbitMQ thật cho integration test.
-- [Awaitility — Usage Guide](https://github.com/awaitility/awaitility/wiki/Usage): `untilAsserted`, `atMost`, `pollInterval`, `during` và condition listeners.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): khác nhau giữa publisher confirm, consumer ack, redelivery.
-- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): cách test message lỗi đi vào DLQ theo topology.
+- [Spring AMQP — Testing Support](https://docs.spring.io/spring-amqp/reference/testing.html): `spring-rabbit-test`, `@RabbitListenerTest`, `RabbitListenerTestHarness`, and `TestRabbitTemplate`.
+- [Spring AMQP — Annotation-driven Listener Endpoints](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven.html): `@RabbitListener`, conversion, and endpoint lifecycles.
+- [Spring AMQP — Message Listener Container Configuration](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): consumer acks, retries, concurrency, and prefetch.
+- [Spring AMQP — Receiving Messages](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages.html): listener containers and receive semantics.
+- [Spring Boot — Testcontainers](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html): container integration in tests.
+- [Testcontainers — RabbitMQ Module](https://java.testcontainers.org/modules/rabbitmq/): using a real RabbitMQ broker in integration tests.
+- [Awaitility — Usage Guide](https://github.com/awaitility/awaitility/wiki/Usage): `untilAsserted`, `atMost`, `pollInterval`, `during`, and condition listeners.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): differences between publisher confirms, consumer acks, and redelivery.
+- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): testing failed messages routing into DLQs via topology.

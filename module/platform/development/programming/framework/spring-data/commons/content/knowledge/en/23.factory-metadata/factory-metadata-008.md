@@ -1,21 +1,21 @@
-# Repositories để tra repository theo kiểu miền
+# Repositories for Looking Up a Repository by Domain Type
 
-Trong chương **Factory và metadata** của Spring Data Commons (`SPRING_DATA_COMMONS`), một nhu cầu thường gặp là tìm repository khi chỉ biết lớp miền, chẳng hạn `Book.class`. Một thành phần kiểm kê metadata hoặc một bộ điều phối có cấu hình động có thể biết lớp này mà không biết trước interface repository tương ứng.
+In the **Factory and Metadata** chapter of Spring Data Commons (`SPRING_DATA_COMMONS`), a common need is finding a repository when you only know the domain class, such as `Book.class`. A metadata inventory component or a dynamically configured dispatcher may know this class without knowing the corresponding repository interface in advance.
 
-Bài học sử dụng `org.springframework.data.repository.support.Repositories` để giải quyết nhu cầu đó. Trọng tâm là tra repository và đọc metadata trong Spring container; khả năng truy vấn, phân trang, sắp xếp, projection, Query by Example hay auditing vẫn phụ thuộc vào hợp đồng repository và module lưu trữ cụ thể.
+This lesson uses `org.springframework.data.repository.support.Repositories` to address that need. The focus is on looking up repositories and reading metadata inside the Spring container; query, pagination, sorting, projection, Query by Example, and auditing capabilities still depend on the specific repository contract and storage module.
 
-## 1. Mục tiêu và tình huống sử dụng
+## 1. Objectives and Use Cases
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Tạo một đối tượng `Repositories` từ Spring application context.
-- Phân biệt khóa tra cứu là lớp miền với khóa tra cứu là interface repository.
-- Xử lý rõ trường hợp không có repository.
-- Lấy repository dưới dạng đối tượng, kiểm tra kiểu rồi gọi đúng hợp đồng.
-- Đọc metadata để lập danh mục repository mà không truy vấn dữ liệu.
-- Nhận ra giới hạn khi một lớp miền có nhiều repository hoặc khi ứng dụng dùng nhiều loại kho dữ liệu.
+- Construct a `Repositories` instance from a Spring application context.
+- Distinguish a domain-class lookup key from a repository-interface lookup key.
+- Explicitly handle cases where no repository exists.
+- Retrieve a repository as an object, verify its type, and invoke the right contract.
+- Read metadata to build a repository catalog without querying data.
+- Recognize limitations when a domain class has multiple repositories or when an application uses multiple data store types.
 
-Ví dụ, hệ thống thư viện có:
+For example, a library system has:
 
 ```text
 Book.class      -> BookRepository
@@ -23,72 +23,72 @@ Author.class    -> AuthorRepository
 Loan.class      -> LoanRepository
 ```
 
-Một màn hình quản trị nội bộ muốn liệt kê kiểu miền, kiểu ID và interface repository. Nếu viết riêng logic cho từng kiểu, mỗi lần thêm repository lại phải sửa bộ kiểm kê. Một thành phần dựa trên metadata có thể làm công việc này theo cùng một quy trình.
+An internal admin screen wants to list domain types, ID types, and repository interfaces. Writing separate logic per type would require updating the inventory whenever a repository is added. A metadata-driven component can perform this uniformly.
 
-Ngược lại, service nghiệp vụ chỉ làm việc với sách thường nên nhận trực tiếp `BookRepository` qua constructor. Khi dependency đã biết lúc biên dịch, cách tiêm trực tiếp giúp IDE, compiler và người đọc nhìn thấy hợp đồng rõ hơn.
+Conversely, a business service working only with books should normally receive `BookRepository` directly via constructor injection. When the dependency is known at compile time, direct injection makes the contract clearer to the IDE, compiler, and readers.
 
-## 2. Phân biệt ba đối tượng dễ nhầm
+## 2. Distinguishing Three Easily Confused Objects
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 |---|---|---|
-| Lớp miền | Kiểu đối tượng được repository quản lý | `Book.class` |
-| Interface repository | Hợp đồng truy cập dữ liệu mà ứng dụng khai báo | `BookRepository.class` |
-| Bean repository | Đối tượng Spring tạo và quản lý, thường là proxy | Bean thực thi `BookRepository` |
+| Domain class | Object type managed by the repository | `Book.class` |
+| Repository interface | Data-access contract declared by the application | `BookRepository.class` |
+| Repository bean | Spring-created and managed object, usually a proxy | Bean implementing `BookRepository` |
 
-Với một interface như sau:
+With an interface such as:
 
 ```java
 public interface BookRepository extends CrudRepository<Book, Long> {
 }
 ```
 
-`Book` là kiểu miền, `Long` là kiểu ID, còn `BookRepository` là interface repository.
+`Book` is the domain type, `Long` is the ID type, and `BookRepository` is the repository interface.
 
-Hai cách tìm sau giải quyết hai câu hỏi khác nhau:
+The following two lookups answer different questions:
 
 ```java
-// Đã biết interface cần lấy.
+// Already know the interface to retrieve.
 BookRepository direct =
         applicationContext.getBean(BookRepository.class);
 
-// Chỉ biết kiểu miền được quản lý.
+// Only know the managed domain type.
 Optional<Object> discovered =
         repositories.getRepositoryFor(Book.class);
 ```
 
-Không truyền `BookRepository.class` vào `getRepositoryFor` rồi mong nó hoạt động như `ApplicationContext.getBean`. Khóa của phương thức này là kiểu miền.
+Do not pass `BookRepository.class` into `getRepositoryFor` expecting it to act like `ApplicationContext.getBean`. The key of this method is the domain type.
 
-## 3. Repositories lấy thông tin từ đâu?
+## 3. Where Does Repositories Get Its Information?
 
-`Repositories` bao bọc việc truy cập các repository đã được Spring đăng ký cùng metadata tương ứng. Nó nhận một `ListableBeanFactory`; `ApplicationContext` cũng đáp ứng hợp đồng này. Đây không phải lời gọi tự tạo repository từ một lớp Java bất kỳ. Xem [API chính thức của Repositories](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/support/Repositories.html).
+`Repositories` wraps access to Spring-registered repositories and their metadata. It accepts a `ListableBeanFactory`; `ApplicationContext` also satisfies this contract. This is not a call that dynamically creates a repository from an arbitrary Java class. See the [official Repositories API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/support/Repositories.html).
 
-Luồng khái niệm:
+Conceptual flow:
 
 ```mermaid
 flowchart LR
-    A["Cấu hình repository của module lưu trữ"] --> B["Repository factory và metadata trong Spring"]
+    A["Storage module repository configuration"] --> B["Repository factories and metadata in Spring"]
     B --> C["Repositories"]
     D["Book.class"] --> C
-    C --> E["Bean BookRepository đã đăng ký"]
+    C --> E["Registered BookRepository bean"]
     C --> F["RepositoryInformation"]
 ```
 
-Repository factory của module lưu trữ chịu trách nhiệm tạo repository và cung cấp thông tin. `Repositories` sử dụng thông tin đã có để tra cứu. Vì vậy:
+The storage module's repository factory is responsible for creating repositories and providing information. `Repositories` uses existing information for lookups. Therefore:
 
-- Chỉ khai báo một lớp miền chưa làm xuất hiện repository cho lớp đó.
-- Một interface nằm ngoài phạm vi repository scanning có thể chưa có bean.
-- Tự tạo một mock hoặc một bean Java thực thi interface chưa đủ để bảo đảm nó được nhận diện như repository do Spring Data factory quản lý.
-- Các repository được thêm động sau khi đối tượng `Repositories` đã khởi tạo cần được xem xét riêng về vòng đời; không giả định đây là bộ theo dõi tự cập nhật mọi thay đổi của container.
+- Merely declaring a domain class does not cause a repository for that class to appear.
+- An interface outside repository scanning scope may not have a bean.
+- Manually creating a mock or a Java bean implementing the interface does not ensure it is recognized as a Spring Data factory-managed repository.
+- Repositories added dynamically after `Repositories` has initialized require separate lifecycle consideration; do not assume this acts as a live tracker auto-updating for every container change.
 
-Trong bài này, giả định repository được cấu hình theo vòng đời khởi động thông thường của Spring. Những chi tiết về cách thu thập factory information và lưu ánh xạ có thể đối chiếu tại [mã nguồn Repositories nhánh 3.5.x](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.x/src/main/java/org/springframework/data/repository/support/Repositories.java).
+In this lesson, repositories are assumed to be configured under Spring's standard startup lifecycle. Details on collecting factory information and storing mappings can be checked in the [Repositories 3.5.x source code](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.x/src/main/java/org/springframework/data/repository/support/Repositories.java).
 
-## 4. Chuẩn bị một ví dụ cụ thể
+## 4. Preparing a Concrete Example
 
-Ví dụ dưới đây dùng Spring Data JPA để có một mô hình lưu trữ cụ thể. `Repositories` vẫn thuộc Spring Data Commons. Annotation JPA và cách lưu `Book` là phần riêng của module JPA.
+The example below uses Spring Data JPA to provide a concrete persistence model. `Repositories` still belongs to Spring Data Commons. JPA annotations and how `Book` is persisted are specific to the JPA module.
 
-Giả định ứng dụng đã có Spring Data JPA, datasource và repository scanning hợp lệ. Mỗi lớp hoặc interface `public` trong ví dụ được đặt trong file Java tương ứng, cùng package `example.catalog`.
+Assume the application already has Spring Data JPA, a datasource, and valid repository scanning. Each `public` class or interface in the example is placed in its corresponding Java file under package `example.catalog`.
 
-### 4.1. Kiểu miền và repository
+### 4.1. Domain Type and Repository
 
 ```java
 package example.catalog;
@@ -135,9 +135,9 @@ public interface BookRepository extends CrudRepository<Book, Long> {
 }
 ```
 
-Phương thức tìm theo tiêu đề minh họa một derived query trong ví dụ JPA. `Repositories` chỉ giúp tìm đúng bean; nó không phân tích tên phương thức thay cho bộ máy truy vấn của Spring Data JPA.
+The title search method illustrates a derived query in the JPA example. `Repositories` only helps locate the right bean; it does not parse method names in place of Spring Data JPA's query engine.
 
-### 4.2. Khai báo Repositories thành bean
+### 4.2. Declaring Repositories as a Bean
 
 ```java
 package example.catalog;
@@ -157,56 +157,56 @@ public class RepositoryLookupConfiguration {
 }
 ```
 
-Tạo bean này một lần trong cấu hình phù hợp, rồi tiêm vào thành phần cần tra cứu. Không cần tạo lại `Repositories` trong mỗi request chỉ để tìm cùng một repository.
+Create this bean once in an appropriate configuration, then inject it into components needing lookup. There is no need to recreate `Repositories` on every request just to look up the same repository.
 
-Cũng không nên đặt việc khởi tạo registry vào đường khởi tạo mà chính repository hoặc repository fragment lại phụ thuộc ngược vào registry đó. Khi gặp vòng phụ thuộc, cần chỉnh thiết kế vòng đời thay vì dùng tra cứu động để che giấu dependency.
+Nor should you place initialization of this registry on an initialization path where a repository or repository fragment itself depends back on the registry. When encountering circular dependencies, fix the lifecycle design rather than using dynamic lookup to hide dependencies.
 
-## 5. Những API cần phân biệt
+## 5. APIs to Distinguish
 
-Các phương thức thường dùng có thể chia theo mục đích:
+Commonly used methods can be grouped by purpose:
 
-| Nhu cầu | Lời gọi | Kết quả hoặc điều cần chú ý |
+| Need | Call | Result or Point to Note |
 |---|---|---|
-| Kiểm tra có repository cho kiểu miền | `hasRepositoryFor(Book.class)` | `boolean` |
-| Lấy bean theo kiểu miền | `getRepositoryFor(Book.class)` | `Optional<Object>` |
-| Lấy metadata theo kiểu miền | `getRepositoryInformationFor(Book.class)` | `Optional<RepositoryInformation>` |
-| Lấy metadata theo interface | `getRepositoryInformation(BookRepository.class)` | `Optional<RepositoryInformation>` |
-| Lấy thông tin nhận diện thực thể | `getEntityInformationFor(Book.class)` | `EntityInformation<T, ID>` |
-| Lấy mô hình mapping | `getPersistentEntity(Book.class)` | `PersistentEntity<?, ?>`; cần xử lý khả năng không có mapping metadata |
-| Duyệt các kiểu đã đăng ký | `for (Class<?> type : repositories)` | Phần tử là kiểu miền, không phải bean |
+| Check if a repository exists for domain type | `hasRepositoryFor(Book.class)` | `boolean` |
+| Get bean by domain type | `getRepositoryFor(Book.class)` | `Optional<Object>` |
+| Get metadata by domain type | `getRepositoryInformationFor(Book.class)` | `Optional<RepositoryInformation>` |
+| Get metadata by interface | `getRepositoryInformation(BookRepository.class)` | `Optional<RepositoryInformation>` |
+| Get entity identification info | `getEntityInformationFor(Book.class)` | `EntityInformation<T, ID>` |
+| Get mapping model | `getPersistentEntity(Book.class)` | `PersistentEntity<?, ?>`; must handle absent mapping metadata |
+| Iterate registered types | `for (Class<?> type : repositories)` | Elements are domain types, not beans |
 
-Điểm cần nhớ về tên: phương thức metadata có hậu tố `For` nhận kiểu miền; phương thức `getRepositoryInformation` nhận interface repository. Chi tiết hợp đồng được mô tả trong [Javadoc Repositories](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/support/Repositories.html).
+Naming rule to remember: metadata methods with the `For` suffix accept the domain type; `getRepositoryInformation` accepts the repository interface. Contract details are documented in [Repositories Javadoc](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/support/Repositories.html).
 
-Không suy ra cùng một quy tắc xử lý thiếu dữ liệu cho tất cả phương thức. Một API trả `Optional` cho phép rẽ nhánh trực tiếp; API metadata khác có hợp đồng riêng. Nếu cần đọc sâu hơn, trước hết hãy xác định kiểu miền thực sự có repository.
+Do not assume the exact same missing-data handling rule for every method. An API returning `Optional` lets you branch directly; other metadata APIs have their own contracts. Before reading deeper, confirm the domain type actually has a repository.
 
-## 6. Tra cứu và xử lý trường hợp không tìm thấy
+## 6. Looking Up and Handling Not-Found Cases
 
-### 6.1. Khi sự vắng mặt là tình huống bình thường
+### 6.1. When Absence Is Normal
 
-Một thành phần kiểm kê có thể bỏ qua kiểu không được quản lý:
+An inventory component can skip unmanaged types:
 
 ```java
 repositories.getRepositoryFor(Book.class)
         .ifPresent(repository -> {
             System.out.println(
-                    "Đã tìm được bean: "
+                    "Found bean: "
                     + repository.getClass().getName());
         });
 ```
 
-Tên lớp của bean ở ví dụ trên chỉ hữu ích để chẩn đoán. Bean có thể là proxy, nên không dùng tên lớp triển khai này làm định danh ổn định trong cấu hình.
+The bean's class name in the example above is useful only for diagnostics. The bean may be a proxy, so do not use this implementation class name as a stable identifier in configuration.
 
-Có thể dùng `hasRepositoryFor` khi chỉ cần câu trả lời có hoặc không:
+You can use `hasRepositoryFor` when you only need a yes/no answer:
 
 ```java
 boolean supported = repositories.hasRepositoryFor(Book.class);
 ```
 
-Nếu mục tiêu là lấy bean, thường chỉ cần gọi `getRepositoryFor` rồi xử lý `Optional`, không bắt buộc kiểm tra hai lần.
+If the goal is retrieving the bean, calling `getRepositoryFor` and handling the `Optional` usually suffices without checking twice.
 
-### 6.2. Khi thiếu repository là lỗi cấu hình
+### 6.2. When Missing Repository Is a Configuration Error
 
-Một lớp hỗ trợ có thể tập trung việc báo lỗi và kiểm tra kiểu:
+A helper class can centralize error reporting and type checking:
 
 ```java
 package example.catalog;
@@ -234,13 +234,13 @@ public class RepositoryLookup {
 
         Object bean = repositories.getRepositoryFor(domainType)
                 .orElseThrow(() -> new IllegalArgumentException(
-                        "Không có repository cho "
+                        "No repository found for "
                         + domainType.getName()));
 
         if (!expectedRepositoryType.isInstance(bean)) {
             throw new IllegalStateException(
-                    "Repository của " + domainType.getName()
-                    + " không thực thi "
+                    "Repository for " + domainType.getName()
+                    + " does not implement "
                     + expectedRepositoryType.getName());
         }
 
@@ -249,11 +249,11 @@ public class RepositoryLookup {
 }
 ```
 
-`Class.isInstance` kiểm tra đối tượng có thực thi hợp đồng mong đợi hay không, kể cả khi đối tượng là proxy. `Class.cast` thực hiện phép ép kiểu đã được kiểm tra.
+`Class.isInstance` checks whether the object implements the expected contract, even when the object is a proxy. `Class.cast` performs a checked cast.
 
-Lớp này vẫn không chứng minh quan hệ giữa hai tham số tại thời điểm biên dịch. Người gọi có thể truyền nhầm `Book.class` và `AuthorRepository.class`; việc kiểm tra lúc chạy giúp lỗi xuất hiện rõ ràng.
+This class still does not prove a compile-time relationship between the two parameters. A caller could mistakenly pass `Book.class` and `AuthorRepository.class`; runtime checking surfaces the error clearly.
 
-### 6.3. Gọi một phương thức đã biết
+### 6.3. Invoking a Known Method
 
 ```java
 package example.catalog;
@@ -279,20 +279,20 @@ public class BookSearchService {
 }
 ```
 
-Đoạn này minh họa đường đi từ kiểu miền đến bean rồi đến derived query. Trong một service chỉ xử lý `Book` như ví dụ, tiêm trực tiếp `BookRepository` thường gọn hơn. Giá trị của lớp tra cứu xuất hiện khi kiểu miền thực sự được chọn ở thời điểm chạy, chẳng hạn một tác vụ kiểm kê nhận danh sách kiểu từ cấu hình nội bộ.
+This snippet illustrates the path from domain type to bean to derived query. In a service dealing solely with `Book` as in the example, injecting `BookRepository` directly is usually cleaner. The value of the lookup helper emerges when the domain type is genuinely chosen at runtime, such as an inventory task receiving a list of types from internal configuration.
 
-## 7. Dùng metadata để lập danh mục repository
+## 7. Using Metadata to Build a Repository Catalog
 
-Không phải thành phần động nào cũng cần gọi CRUD. Một công cụ quan sát cấu hình chỉ cần biết:
+Not every dynamic component needs to invoke CRUD. A configuration inspector only needs to know:
 
-- Repository quản lý lớp miền nào.
-- Kiểu ID là gì.
-- Interface công khai của repository là gì.
-- Metadata xác định repository có sử dụng mô hình reactive hay không.
+- Which domain class the repository manages.
+- What the ID type is.
+- What the repository's public interface is.
+- Whether metadata identifies the repository as using the reactive model.
 
-Những thông tin này được cung cấp qua hợp đồng [RepositoryMetadata](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/core/RepositoryMetadata.html), mà `RepositoryInformation` kế thừa.
+This information is provided through the [RepositoryMetadata](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/core/RepositoryMetadata.html) contract, which `RepositoryInformation` extends.
 
-Ví dụ dùng Java 17:
+Java 17 example:
 
 ```java
 package example.catalog;
@@ -347,7 +347,7 @@ public class RepositoryCatalog {
 }
 ```
 
-Ở ví dụ chỉ có `BookRepository`, một hàng kết quả có ý nghĩa:
+In the example having only `BookRepository`, a meaningful output row is:
 
 ```text
 domainType          = example.catalog.Book
@@ -356,23 +356,23 @@ repositoryInterface = example.catalog.BookRepository
 reactive            = false
 ```
 
-Dữ liệu trên mô tả cấu hình repository, không phải danh sách bản ghi sách.
+The data above describes repository configuration, not a list of book records.
 
-Việc sắp xếp giúp đầu ra ổn định để hiển thị hoặc so sánh. `distinct()` loại bỏ hàng trùng hoàn toàn nếu nhiều khóa tra cứu dẫn đến cùng một mô tả. Không coi thứ tự lặp nội bộ là thứ tự nghiệp vụ.
+Sorting keeps output stable for display or comparison. `distinct()` removes exact duplicate rows if multiple lookup keys map to the same description. Do not treat internal iteration order as business ordering.
 
-Danh mục này cũng không phải danh sách mọi bean repository trong mọi tình huống. Registry định tuyến theo kiểu miền, nên nhiều repository cạnh tranh cùng một khóa có thể không xuất hiện thành các hàng độc lập.
+This catalog is also not a list of every repository bean in every situation. The registry routes by domain type, so multiple repositories competing for the same key may not appear as independent rows.
 
-## 8. Chọn đúng loại metadata
+## 8. Choosing the Right Metadata Type
 
-Ba tên sau liên quan nhau nhưng phục vụ các câu hỏi khác nhau:
+The following three names are related but answer different questions:
 
-| Metadata | Câu hỏi thích hợp |
+| Metadata | Appropriate Question |
 |---|---|
-| `RepositoryInformation` | Repository có interface nào, quản lý domain/ID nào và được tổ chức ra sao? |
-| `EntityInformation<T, ID>` | Lấy ID của một thực thể thế nào, kiểu ID là gì, thực thể được xem là mới hay chưa? |
-| `PersistentEntity<?, ?>` | Mô hình mapping của thực thể có những thuộc tính và đặc điểm nào? |
+| `RepositoryInformation` | Which interface does the repository have, which domain/ID does it manage, and how is it structured? |
+| `EntityInformation<T, ID>` | How is an entity's ID extracted, what is the ID type, and is the entity considered new? |
+| `PersistentEntity<?, ?>` | Which properties and traits does the entity's mapping model have? |
 
-Ví dụ tra metadata repository theo hai hướng:
+Example looking up repository metadata in both directions:
 
 ```java
 repositories.getRepositoryInformationFor(Book.class)
@@ -387,7 +387,7 @@ repositories.getRepositoryInformation(BookRepository.class)
         });
 ```
 
-Với metadata mapping, chỉ tiếp tục sau khi đã tìm thấy repository và vẫn kiểm tra kết quả:
+With mapping metadata, proceed only after finding the repository and still check the result:
 
 ```java
 repositories.getRepositoryInformationFor(Book.class)
@@ -396,7 +396,7 @@ repositories.getRepositoryInformationFor(Book.class)
                     repositories.getPersistentEntity(Book.class);
 
             if (persistentEntity == null) {
-                System.out.println("Kho này không cung cấp mapping metadata");
+                System.out.println("This store does not provide mapping metadata");
                 return;
             }
 
@@ -404,125 +404,125 @@ repositories.getRepositoryInformationFor(Book.class)
         });
 ```
 
-Một module không cung cấp mapping subsystem tương ứng có thể không trả `PersistentEntity`. Cần phân biệt điều đó với việc không có repository; xem hợp đồng của `getPersistentEntity` trong [API Repositories](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/support/Repositories.html).
+A module that does not supply a corresponding mapping subsystem may not return a `PersistentEntity`. Distinguish that from having no repository; see `getPersistentEntity`'s contract in [Repositories API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/support/Repositories.html).
 
-Khi dùng `getEntityInformationFor`, tham số generic mà người gọi chọn không tự kiểm chứng kiểu miền và kiểu ID. Với mã tổng quát, đọc domain/ID từ metadata trước; tránh khẳng định mọi repository đều dùng `Long` hoặc dựa vào một phép ép kiểu không được kiểm tra.
+When calling `getEntityInformationFor`, the generic type parameters chosen by the caller do not self-verify domain and ID types. For generic code, read domain/ID from metadata first; avoid asserting all repositories use `Long` or relying on an unchecked cast.
 
-## 9. Tìm thấy repository chưa xác định đầy đủ khả năng thao tác
+## 9. Finding a Repository Does Not Fully Determine Operational Capabilities
 
-Kết quả của `getRepositoryFor` là `Object` vì các repository không cùng một hợp đồng thao tác. Một repository có thể:
+The result of `getRepositoryFor` is `Object` because repositories do not share a single operational contract. A repository may:
 
-- Chỉ kế thừa marker interface `Repository` và khai báo vài phương thức chọn lọc.
-- Cung cấp CRUD đồng bộ.
-- Cung cấp API reactive.
-- Hỗ trợ paging hoặc sorting qua interface thích hợp.
-- Bổ sung fragment riêng của ứng dụng.
+- Extend only the `Repository` marker interface and declare a few selective methods.
+- Provide synchronous CRUD.
+- Provide a reactive API.
+- Support paging or sorting via the appropriate interface.
+- Add application-specific fragments.
 
-Bởi vậy, đoạn mã sau chứa hai giả định cần tránh:
+Hence, the snippet below makes two assumptions to avoid:
 
 ```java
-// Ví dụ không nên dùng làm cơ chế tổng quát.
+// Example that should not be used as a generic mechanism.
 CrudRepository<Book, Long> repository =
         (CrudRepository<Book, Long>)
                 repositories.getRepositoryFor(Book.class).orElseThrow();
 ```
 
-Nó vừa giả định bean thực thi `CrudRepository`, vừa giả định cặp kiểu `Book, Long`. Generics bị xóa ở thời điểm chạy nên phép ép kiểu không kiểm chứng đầy đủ các giả định đó.
+It assumes both that the bean implements `CrudRepository` and that the type pair is `Book, Long`. Because generics are erased at runtime, the cast does not fully verify those assumptions.
 
-### 9.1. CRUD, paging và sorting
+### 9.1. CRUD, Paging, and Sorting
 
-Nếu cần gọi `findAll(Pageable)`, trước hết phải có một hợp đồng thực sự cung cấp phương thức đó. Việc một bean được nhận diện là repository không tự thêm phương thức paging cho nó.
+If you need to call `findAll(Pageable)`, there must first be a contract actually providing that method. Recognizing a bean as a repository does not automatically add paging methods to it.
 
-Tương tự, lấy được kiểu ID từ metadata không đồng nghĩa đã chuyển đổi hợp lệ một chuỗi đầu vào thành ID. Chuyển đổi và kiểm tra đầu vào vẫn là trách nhiệm của lớp gọi.
+Similarly, obtaining the ID type from metadata does not mean an input string has already been validly converted to an ID. Input conversion and validation remain the caller's responsibility.
 
-### 9.2. Query by Example và projection
+### 9.2. Query by Example and Projections
 
-Tra cứu repository không làm bean tự thực thi `QueryByExampleExecutor`. Muốn dùng Query by Example, cần hợp đồng và hỗ trợ tương ứng từ module lưu trữ.
+Looking up a repository does not automatically make the bean implement `QueryByExampleExecutor`. To use Query by Example, you need the corresponding contract and storage module support.
 
-Projection cũng đi theo chữ ký truy vấn và khả năng của module. Không suy ra có thể yêu cầu mọi projection động chỉ vì đã có `RepositoryInformation`.
+Projections also follow query signatures and module capabilities. Do not infer you can request any arbitrary dynamic projection just because you have `RepositoryInformation`.
 
-### 9.3. Reactive và auditing
+### 9.3. Reactive and Auditing
 
-Một bean reactive không trở thành repository đồng bộ sau khi được tra cứu. Không ép nó thành `CrudRepository` hoặc tự chèn thao tác chặn vào luồng xử lý chỉ để dùng chung một đường gọi.
+A reactive bean does not become a synchronous repository after being looked up. Do not cast it to `CrudRepository` or manually insert blocking calls into the pipeline just to share a single call path.
 
-Auditing phụ thuộc cấu hình và cơ chế callback/listener của module. `Repositories` không tự bật auditing cho thực thể.
+Auditing depends on module configuration and callback/listener mechanisms. `Repositories` does not automatically enable auditing on entities.
 
-### 9.4. Khi cần một lớp gọi thao tác tổng quát
+### 9.4. When You Need a Generic Invocation Layer
 
-Spring Data Commons còn có `RepositoryInvokerFactory` và `RepositoryInvoker` dành cho việc trừu tượng hóa lời gọi một số thao tác repository. `RepositoryInvokerFactory.getInvokerFor(domainType)` lấy invoker theo kiểu miền; xem [API RepositoryInvokerFactory](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/support/RepositoryInvokerFactory.html).
+Spring Data Commons also provides `RepositoryInvokerFactory` and `RepositoryInvoker` for abstracting calls to certain repository operations. `RepositoryInvokerFactory.getInvokerFor(domainType)` obtains an invoker by domain type; see [RepositoryInvokerFactory API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/support/RepositoryInvokerFactory.html).
 
-Đây là hướng mở rộng khi đang xây dựng hạ tầng động. Vẫn cần đối chiếu thao tác được hỗ trợ, kiểu trả về, chuyển đổi ID và chính sách truy cập. Không coi invoker là bộ chuyển đổi mọi API reactive, truy vấn tùy biến và kho dữ liệu thành một hợp đồng CRUD duy nhất.
+This is an extension direction when building dynamic infrastructure. You still must verify supported operations, return types, ID conversion, and access policies. Do not treat an invoker as a universal adapter turning every reactive API, custom query, and data store into a single CRUD contract.
 
-## 10. Nhiều repository cho cùng một kiểu miền
+## 10. Multiple Repositories for the Same Domain Type
 
-Giả sử ứng dụng có:
+Suppose an application has:
 
 ```text
 Book.class -> BookReadRepository
 Book.class -> BookAdminRepository
 ```
 
-Lời gọi sau không chứa đủ thông tin để thể hiện ý định chọn một trong hai hợp đồng:
+The following call does not carry enough information to express which of the two contracts you intend to choose:
 
 ```java
 repositories.getRepositoryFor(Book.class);
 ```
 
-Nó không nhận qualifier, tên bean, loại kho hay tên nghiệp vụ. Vì vậy, không dùng nó như cơ chế chọn repository theo quyền người dùng hoặc theo vai trò đọc/ghi.
+It accepts no qualifier, bean name, store kind, or business role name. Therefore, do not use it as a mechanism to select repositories by user permission or read/write role.
 
-Trong [triển khai Repositories 3.5.x](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.x/src/main/java/org/springframework/data/repository/support/Repositories.java), ánh xạ giữ một lựa chọn cho mỗi khóa kiểu; bean primary có thể thay lựa chọn đã có khi registry đọc được bean definition. Không dựa vào thứ tự quét để diễn đạt ý định nghiệp vụ.
+In the [Repositories 3.5.x implementation](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.x/src/main/java/org/springframework/data/repository/support/Repositories.java), the map retains one choice per type key; a primary bean can replace an existing choice when the registry reads bean definitions. Do not rely on scan order to express business intent.
 
-Cách thiết kế phù hợp tùy nhu cầu:
+Design appropriately by need:
 
-| Nhu cầu | Hướng xử lý |
+| Need | Resolution Direction |
 |---|---|
-| Luôn dùng một interface cụ thể | Tiêm trực tiếp interface đó |
-| Có nhiều bean cùng hợp đồng | Chọn rõ bằng cấu hình bean hoặc qualifier |
-| Cần một lựa chọn mặc định theo domain | Cấu hình repository chính rõ ràng và xác minh với phiên bản đang dùng |
-| Cần chọn theo domain và loại kho | Tạo registry riêng với khóa chứa đủ cả hai thông tin |
-| Cần chọn theo nghiệp vụ | Dùng lớp điều phối hoặc strategy có tên và hợp đồng rõ ràng |
+| Always use a specific interface | Inject that interface directly |
+| Multiple beans with the same contract | Choose explicitly via bean configuration or qualifier |
+| Need a default choice per domain | Configure primary repository explicitly and verify with the active version |
+| Need selection by domain and store kind | Build a custom registry keyed by both pieces of info |
+| Need selection by business role | Use a dispatcher or strategy with explicit naming and contract |
 
-Ví dụ, nếu cùng một kiểu Java được dùng cho JPA và MongoDB, chỉ `Book.class` không nói được người gọi muốn kho nào. Trước cả bước tra cứu, việc gán repository cho module và phạm vi scanning cũng phải được cấu hình rõ. `Repositories` không giải quyết thay cấu hình nhiều module.
+For instance, if the same Java type is used for both JPA and MongoDB, `Book.class` alone cannot indicate which store the caller wants. Even before lookup, assigning repositories to modules and scan scopes must be configured clearly. `Repositories` does not resolve multi-module configuration on your behalf.
 
-## 11. Kiểu miền, proxy và kế thừa
+## 11. Domain Types, Proxies, and Inheritance
 
-Trong thực tế, một thực thể có thể xuất hiện dưới lớp proxy hoặc lớp con. `Repositories` có xử lý lớp người dùng và ánh xạ kiểu trong cơ chế tra cứu; chi tiết có thể đối chiếu tại [mã nguồn Repositories 3.5.x](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.x/src/main/java/org/springframework/data/repository/support/Repositories.java).
+In practice, an entity may appear as a proxy or subclass. `Repositories` handles user classes and type mappings within its lookup mechanism; details can be checked in the [Repositories 3.5.x source code](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.x/src/main/java/org/springframework/data/repository/support/Repositories.java).
 
-Đối với API của chính ứng dụng, truyền kiểu miền đã biết như `Book.class` giúp ý định rõ ràng hơn việc tự lấy `entity.getClass()` rồi giả định đó luôn là lớp miền khai báo.
+For your own application APIs, passing the known domain type like `Book.class` makes intent clearer than calling `entity.getClass()` and assuming it is always the declared domain class.
 
-Không tự viết quy tắc loại bỏ proxy bằng cách sửa chuỗi tên lớp. Cũng không dùng một interface projection hoặc một DTO làm khóa thay cho entity mà không có ánh xạ được cấu hình phù hợp.
+Do not write custom proxy-stripping rules by manipulating class name strings. Nor should you use a projection interface or DTO as a key in place of an entity without properly configured mapping.
 
-Nếu có nhiều kiểu cha cùng có thể phù hợp với một lớp con, hãy xác định hợp đồng định tuyến rõ trong thiết kế của ứng dụng. Không dựa vào chi tiết duyệt nội bộ để chọn repository phục vụ nghiệp vụ.
+If multiple superclasses could match a subclass, define a clear routing contract in your application design. Do not rely on internal iteration details to pick repositories for business workflows.
 
-## 12. Chẩn đoán các lỗi thường gặp
+## 12. Diagnosing Common Errors
 
-| Hiện tượng | Nguyên nhân cần xem xét | Cách tiếp cận |
+| Symptom | Cause to Examine | Approach |
 |---|---|---|
-| `getRepositoryFor(Book.class)` trả rỗng | Chưa có repository cho kiểu đó, scan sai phạm vi hoặc context không thấy bean | Xác minh cấu hình repository và context được truyền |
-| Truyền `BookRepository.class` nhưng không tìm thấy | Dùng interface repository làm khóa miền | Dùng `Book.class` cho `getRepositoryFor` |
-| Có entity nhưng không có repository | Nhầm mapping entity với đăng ký repository | Khai báo và cấu hình repository cần dùng |
-| Bean tìm được không thực thi interface mong đợi | Nhiều repository cùng domain hoặc truyền sai cặp tham số | Chọn hợp đồng rõ và kiểm tra kiểu trước khi gọi |
-| Ép thành CRUD bị lỗi | Repository không cung cấp hợp đồng CRUD đó | Dùng đúng interface hoặc lớp gọi phù hợp |
-| Không có mapping metadata | Module không cung cấp mapping subsystem tương ứng | Xử lý khả năng vắng metadata sau khi kiểm tra repository |
-| Danh sách kiểm kê thiếu repository mong đợi | Ánh xạ theo domain chỉ biểu diễn một lựa chọn hoặc bean chưa được nhận diện | Phân biệt kiểm kê theo kiểu miền với kiểm kê toàn bộ bean |
-| Lỗi chuyển chuỗi sang ID | Kiểu ID thực tế khác giả định hoặc giá trị không hợp lệ | Đọc kiểu ID và chuyển đổi có kiểm soát |
-| Thay repository sau khởi động nhưng tra cứu vẫn cũ | Thiết kế dựa vào giả định registry tự cập nhật | Thiết kế lại vòng đời hoặc cơ chế registry động |
+| `getRepositoryFor(Book.class)` returns empty | No repository for that type, wrong scan scope, or bean invisible to context | Verify repository configuration and the passed context |
+| Passing `BookRepository.class` yields not found | Using repository interface as domain key | Pass `Book.class` to `getRepositoryFor` |
+| Entity exists but no repository found | Confusing entity mapping with repository registration | Declare and configure the required repository |
+| Found bean does not implement expected interface | Multiple repositories for same domain or wrong parameter pair passed | Pick explicit contract and verify type before calling |
+| Casting to CRUD fails | Repository does not expose that CRUD contract | Use the proper interface or appropriate invoker |
+| No mapping metadata available | Module does not supply a mapping subsystem | Handle missing metadata after checking repository presence |
+| Inventory list misses expected repository | Domain mapping holds only one choice or bean unrecognized | Distinguish domain-keyed inventory from full bean inventory |
+| Error converting string to ID | Actual ID type differs from assumption or invalid input value | Read ID type and convert in a controlled manner |
+| Replacing repository post-startup leaves lookup stale | Design assumes registry auto-updates | Redesign lifecycle or dynamic registry mechanism |
 
-Lỗi định tuyến nên được báo cùng tên kiểu miền và interface mong đợi. Thông báo như vậy giúp phân biệt lỗi cấu hình với lỗi truy vấn hoặc lỗi kết nối cơ sở dữ liệu.
+Routing errors should report both the domain type name and expected interface. Such messages help distinguish configuration bugs from query errors or database connection failures.
 
-## 13. Bài thực hành
+## 13. Practice Exercise
 
-Thực hiện trong một ứng dụng JPA đã cấu hình, dùng các lớp ở ví dụ trên.
+Perform this in a configured JPA application using the classes from the example above.
 
-1. Khởi động ứng dụng và lấy bean `Repositories` từ context.
-2. Kiểm tra `hasRepositoryFor(Book.class)`; kết quả kỳ vọng là `true` khi repository được đăng ký đúng.
-3. Tra `getRepositoryFor(Book.class)`, rồi kiểm tra bean bằng `BookRepository.class.isInstance(bean)`.
-4. Gọi `RepositoryCatalog.describe()` và xác nhận domain là `Book`, ID là `Long`, interface là `BookRepository`.
-5. Tạo một DTO không có repository, chẳng hạn `BookSearchRequest`, rồi tra bằng lớp đó. Kết quả kỳ vọng là `Optional.empty()`; đây không phải lỗi của database.
-6. Lưu vài sách trong bộ dữ liệu thử nghiệm, gọi `BookSearchService.search("spring")` và đối chiếu kết quả với derived query đã khai báo.
-7. Tách hai quan sát: tìm được repository là kiểm tra định tuyến; truy vấn trả đúng dữ liệu là kiểm tra hành vi của repository và module lưu trữ.
-8. Nếu cần thử nhiều repository cho `Book`, thực hiện trong cấu hình thử nghiệm và ghi rõ chính sách chọn. So sánh kết quả tra theo domain với việc tiêm trực tiếp từng interface.
+1. Start the application and retrieve the `Repositories` bean from the context.
+2. Check `hasRepositoryFor(Book.class)`; expected result is `true` when the repository is registered properly.
+3. Look up `getRepositoryFor(Book.class)`, then verify the bean via `BookRepository.class.isInstance(bean)`.
+4. Call `RepositoryCatalog.describe()` and confirm domain is `Book`, ID is `Long`, and interface is `BookRepository`.
+5. Create a DTO without a repository, such as `BookSearchRequest`, and look it up by that class. Expected result is `Optional.empty()`; this is not a database error.
+6. Save a few books in test data, call `BookSearchService.search("spring")`, and compare results with the declared derived query.
+7. Separate two observations: finding the repository tests routing; the query returning right data tests repository and storage module behavior.
+8. If testing multiple repositories for `Book`, do so in a test configuration and specify the selection policy explicitly. Compare domain lookup results with injecting each interface directly.
 
-Các ví dụ và kết quả kỳ vọng trong bài là hướng dẫn thực hành; chúng không khẳng định một ứng dụng cụ thể đã được build hoặc chạy kiểm thử.
+Examples and expected outcomes in this lesson are practice guides; they do not claim a specific application has been built or tested.
 
-Để tự đánh giá thiết kế, hãy giải thích được ba quyết định: vì sao thành phần cần tra động theo domain, nó chọn repository nào khi có nhiều lựa chọn, và nó kiểm tra hợp đồng thao tác thế nào trước khi gọi.
+To self-evaluate your design, be able to explain three decisions: why the component needs dynamic domain lookup, how it chooses a repository when multiple exist, and how it verifies the operational contract before calling.

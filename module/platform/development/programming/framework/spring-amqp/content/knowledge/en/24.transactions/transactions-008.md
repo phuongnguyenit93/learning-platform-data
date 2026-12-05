@@ -1,41 +1,41 @@
-# Tương tác giữa giao dịch, retry và lỗi nghiệp vụ
+# Interaction Between Transactions, Retries, and Business Errors
 
-## 1. Vì sao ba cơ chế này phải được thiết kế cùng nhau?
+## 1. Why Must These Three Mechanisms Be Designed Together?
 
-Trong chương **Giao dịch** của **Spring AMQP**, việc đưa message qua RabbitMQ thường gắn với thay đổi dữ liệu nghiệp vụ: giữ tồn kho, tạo hóa đơn, cập nhật trạng thái đơn hàng hoặc ghi kết quả thanh toán. Một message có thể đi qua **exchange → binding → queue**, được `@RabbitListener` xử lý, rồi phát sinh exception trước hoặc sau khi dữ liệu được commit.
+In the **Transactions** chapter of **Spring AMQP**, moving messages through RabbitMQ is typically tied to modifying business data: reserving inventory, issuing invoices, updating order states, or recording payment results. A message travels through **exchange → binding → queue**, is handled by `@RabbitListener`, and may raise exceptions before or after data is committed.
 
-Ba câu hỏi cần trả lời đồng thời:
+Three questions must be answered together:
 
-1. **Giao dịch (transaction)** bảo vệ những thay đổi nào và rollback được những gì?
-2. **Retry** xảy ra ở tầng nào, lúc nào và có chạy lại tác dụng phụ đã commit không?
-3. **Lỗi nghiệp vụ** là kết quả cuối cùng có thể chấp nhận được, hay là sự cố cần rollback, retry hoặc dead-letter?
+1. **Transactions:** which changes are protected and what can be rolled back?
+2. **Retries:** at which layer and when do they happen, and do they re-run already-committed side effects?
+3. **Business errors:** is an error an acceptable final outcome, or a failure requiring rollback, retry, or dead-lettering?
 
-Nếu chỉ thêm `@Transactional` và bật retry mặc định, hệ thống vẫn có thể gây lỗi nghiêm trọng. Ví dụ, consumer đã trừ tồn kho rồi kết nối broker bị đứt trước khi ack: RabbitMQ có thể giao lại message và trừ kho lần nữa. Ngược lại, message có số lượng âm sẽ bị retry vô ích nếu ứng dụng xem mọi exception đều là lỗi tạm thời.
+Simply adding `@Transactional` and enabling default retries can still cause serious failures. For instance, if a consumer deducts inventory and the broker connection drops before ack, RabbitMQ can redeliver the message and deduct stock a second time. Conversely, a message with a negative quantity will be retried uselessly if the application treats every exception as transient.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-- Phân biệt transaction của **database**, AMQP **transactional channel** (`channelTransacted`), acknowledgement và publisher confirm.
-- Dự đoán điều gì xảy ra khi listener thành công, ném exception, database rollback, AMQP rollback hoặc broker redelivery.
-- Phân loại lỗi nghiệp vụ, payload không hợp lệ và lỗi hạ tầng để chọn **commit, retry, reject hoặc DLQ**.
-- Chọn **stateless retry** hay **stateful retry** theo ranh giới transaction.
-- Xây luồng xử lý idempotent dựa trên `operationId` và quan sát được số lần thử, trạng thái cuối cùng, message trùng.
+- Distinguish **database** transactions, AMQP **transactional channels** (`channelTransacted`), acknowledgements, and publisher confirms.
+- Predict what happens when a listener succeeds, throws an exception, the database rolls back, AMQP rolls back, or the broker redelivers.
+- Classify business errors, invalid payloads, and infrastructure failures to choose between **commit, retry, reject, or DLQ**.
+- Choose **stateless retry** or **stateful retry** based on transaction boundaries.
+- Build an idempotent flow keyed by `operationId` with visibility into attempt counts, final outcomes, and duplicate messages.
 
-## 2. Những loại giao dịch không đồng nghĩa với nhau
+## 2. Transaction Types Are Not Synonymous
 
-| Cơ chế | Bảo vệ phạm vi nào? | Không bảo đảm điều gì? |
+| Mechanism | What Scope Does It Protect? | What Does It Not Guarantee? |
 |---|---|---|
-| Database transaction, ví dụ `@Transactional` với `DataSourceTransactionManager` | Ghi/đọc dữ liệu trong cùng transaction database | Không tự đưa RabbitMQ ack, publish và hệ thống bên ngoài vào cùng commit nguyên tử |
-| AMQP channel transaction (`channelTransacted=true`) | Publish và ack trên AMQP channel theo `tx.commit`/`tx.rollback` | Không rollback được SQL đã commit ở một database độc lập |
-| External transaction manager gắn với listener container | Có thể điều phối việc kết thúc transaction database và AMQP theo cơ chế đồng bộ của Spring | Chỉ là **best-effort one-phase commit**, không phải XA/2PC nguyên tử |
-| Consumer acknowledgement | Báo broker message đã được xử lý ở mức giao nhận | Không chứng minh nghiệp vụ thành công hay các hệ thống ngoài đã commit |
-| Publisher confirm / return | Xác nhận broker nhận publish, hoặc phát hiện message không thể định tuyến nếu cấu hình phù hợp | Không chứng minh consumer đã xử lý nghiệp vụ |
-| Retry | Gọi lại thao tác thất bại theo chính sách | Không tự ngăn trùng tác dụng phụ; có thể làm quá tải nặng hơn |
+| Database transaction, e.g. `@Transactional` with `DataSourceTransactionManager` | Reads/writes within the same database transaction | Does not automatically place RabbitMQ acks, publishes, and external systems into one atomic commit |
+| AMQP channel transaction (`channelTransacted=true`) | Publishes and acks on an AMQP channel via `tx.commit`/`tx.rollback` | Cannot roll back SQL already committed on a separate database |
+| External transaction manager attached to listener container | Can coordinate ending the database and AMQP transactions via Spring synchronization | Only **best-effort one-phase commit**, not atomic XA/2PC |
+| Consumer acknowledgement | Tells the broker a message has been handled at the delivery level | Does not prove business success or that external systems committed |
+| Publisher confirm / return | Confirms the broker received a publish, or detects unroutable messages when configured | Does not prove a consumer processed the business logic |
+| Retry | Re-invokes a failed operation per policy | Does not prevent duplicate side effects on its own; can amplify overload |
 
-### 2.1. `channelTransacted` trong `RabbitTemplate` và listener container
+### 2.1. `channelTransacted` on `RabbitTemplate` and Listener Containers
 
-Spring AMQP cho phép bật `channelTransacted` trên `RabbitTemplate` và container. Khi bật, các thao tác RabbitMQ thuộc AMQP transaction; ngoại lệ có thể khiến transaction rollback. Nếu đã có Spring transaction trên thread phù hợp, việc hoàn tất AMQP transaction có thể được đồng bộ đến cuối transaction đó.
+Spring AMQP lets you enable `channelTransacted` on `RabbitTemplate` and containers. When enabled, RabbitMQ operations belong to an AMQP transaction; exceptions can cause that transaction to roll back. If a Spring transaction already exists on the matching thread, completing the AMQP transaction can synchronize with the end of that transaction.
 
-**Không nên hiểu `@Transactional` là mặc nhiên đã bật AMQP transaction.** Một service có thể rollback database nhưng message đã được ack/publish ở tầng broker theo cấu hình độc lập.
+**Do not interpret `@Transactional` as implicitly enabling AMQP transactions.** A service may roll back the database while messages have already been acked or published at the broker under independent settings.
 
 ```mermaid
 flowchart LR
@@ -44,20 +44,20 @@ flowchart LR
     C --> D[("Database")]
     B --> E["Consumer ack / Rabbit channel"]
     E --> F["RabbitMQ"]
-    C -. "Lỗi -> DB rollback" .-> D
-    E -. "Ack/rollback phụ thuộc container" .-> F
+    C -. "Error -> DB rollback" .-> D
+    E -. "Ack/rollback depends on container" .-> F
 ```
 
-### 2.2. Hai ví dụ về “thành công” cần tách biệt
+### 2.2. Two Meanings of "Success" to Keep Separate
 
-- **Database commit đã thành công, nhưng broker chưa nhận ack:** khi channel/consumer chết, message có thể quay lại queue. Lần xử lý tiếp theo phải nhận ra thao tác cũ.
-- **Broker xác nhận publish, nhưng người nhận chưa xử lý:** publisher confirm chỉ xác nhận tới broker, không đồng nghĩa downstream đã commit.
+- **Database commit succeeded, but broker has not received ack:** if the channel/consumer dies, the message can return to the queue. The next run must recognize the earlier operation.
+- **Broker confirmed publish, but receiver has not processed it:** publisher confirm only confirms delivery to the broker, not that downstream has committed.
 
-Vì vậy, mục tiêu thực tế thường là **at-least-once delivery + idempotent processing**. Một operation có `operationId` ổn định phải có khả năng chạy lại an toàn, kể cả khi người gửi và người nhận gặp sự cố ở ranh giới commit.
+Hence the practical target is usually **at-least-once delivery + idempotent processing**. An operation with a stable `operationId` must be safe to re-execute, even if sender or receiver fails right at commit boundaries.
 
-## 3. Timeline: transaction, exception, ack và retry tương tác thế nào?
+## 3. Timeline: How Transactions, Exceptions, Acks, and Retries Interact
 
-Giả sử service Đơn hàng gửi message `RESERVE|op-42|SKU-7|2`. Worker mở transaction database, giảm tồn kho, lưu reservation và sau đó listener hoàn tất.
+Suppose the Orders service sends `RESERVE|op-42|SKU-7|2`. A worker opens a database transaction, deducts stock, saves a reservation, and then the listener finishes.
 
 ```mermaid
 sequenceDiagram
@@ -69,59 +69,59 @@ sequenceDiagram
     P->>R: Publish command (operationId=op-42)
     R->>L: Deliver message
     L->>D: BEGIN transaction
-    L->>D: Kiểm tra operationId, giữ tồn kho
+    L->>D: Check operationId, reserve inventory
     D-->>L: COMMIT
-    alt Listener kết thúc, ack/tx commit đến broker
+    alt Listener finishes, ack/tx commit reaches broker
         L-->>R: Ack/commit
-    else Consumer chết hoặc mất kết nối trước ack
-        Note over R,L: Broker có thể redeliver command
-        R->>L: Deliver lại op-42
-        L->>D: Đọc kết quả cũ theo operationId
-        D-->>L: Không giữ hàng thêm lần nữa
+    else Consumer dies or loses connection before ack
+        Note over R,L: Broker may redeliver command
+        R->>L: Redeliver op-42
+        L->>D: Read prior result by operationId
+        D-->>L: Do not reserve stock again
         L-->>R: Ack/commit
     end
 ```
 
-| Vị trí lỗi | Database | Broker có thể làm gì? | Ứng dụng cần làm gì? |
+| Failure Point | Database | What Might the Broker Do? | What Must the Application Do? |
 |---|---|---|---|
-| Lỗi **trước** khi lưu thay đổi | Chưa commit; rollback nếu có transaction | Nack/requeue hoặc DLQ theo chính sách | Phân loại exception, retry có giới hạn |
-| Lỗi **giữa** nhiều câu SQL cùng transaction | Rollback tất cả các câu SQL trong transaction | Có thể giao lại message | Đảm bảo thao tác không để lại trạng thái nửa chừng |
-| Lỗi **sau DB commit, trước ack** | Dữ liệu đã thay đổi | Có thể giao lại message | Dùng unique `operationId` để tránh tác dụng phụ lần hai |
-| Listener ném exception nhưng **đã bắt và nuốt lỗi** | Có thể vẫn commit nếu transaction không bị đánh dấu rollback-only | Container thấy method trở về bình thường và có thể ack | Chỉ bắt lỗi khi có quyết định rõ ràng: ghi kết quả nghiệp vụ hoặc rollback |
-| Kết nối broker lỗi trong giai đoạn commit AMQP | DB có thể đã commit | Trạng thái ack/publish có thể chưa xác định | Đối soát, idempotency và metric; không giả định exactly-once |
-| Message bị reject với `requeue=false` | Phụ thuộc xử lý trước đó | Dead-letter nếu queue cấu hình DLX, nếu không có thể bị loại bỏ | Xác định nơi theo dõi và xử lý lỗi cuối cùng |
+| Error **before** saving changes | Uncommitted; rolled back if inside a transaction | Nack/requeue or DLQ per policy | Classify exception, bounded retry |
+| Error **between** SQL statements in one transaction | Rolls back all SQL statements in the transaction | May redeliver message | Ensure operations leave no half-done state |
+| Error **after DB commit, before ack** | Data already changed | May redeliver message | Use unique `operationId` to avoid repeating side effects |
+| Listener throws exception yet **catches and swallows it** | May still commit if transaction was not marked rollback-only | Container sees method return normally and may ack | Only catch errors with an explicit decision: record business outcome or roll back |
+| Broker connection fails during AMQP commit | DB may already be committed | Ack/publish state may be unknown | Reconcile, enforce idempotency, track metrics; do not assume exactly-once |
+| Message rejected with `requeue=false` | Depends on prior handling | Dead-letter if queue has DLX, otherwise may be discarded | Know where terminal errors are tracked and handled |
 
-> **Nguyên tắc:** Transaction quyết định điều gì được commit hoặc rollback. Retry quyết định thao tác nào được thử lại. Lỗi nghiệp vụ quyết định có nên thử lại hay kết thúc bằng một trạng thái thất bại hợp lệ.
+> **Principle:** Transactions decide what commits or rolls back. Retries decide which operations are attempted again. Business errors decide whether to retry or terminate with a valid failure state.
 
-## 4. Phân loại lỗi trước khi chọn retry
+## 4. Classifying Errors Before Choosing Retries
 
-**Lỗi nghiệp vụ** là kết quả được định nghĩa trong domain: hết hàng, đơn đã hủy, hạn mức không đủ, mã giảm giá hết hiệu lực. Chúng thường **không tự hết** khi chạy lại ngay. Hãy lưu kết quả `REJECTED` hoặc phát event lỗi có cấu trúc, rồi kết thúc message thành công ở mức tiêu thụ.
+**Business errors** are domain-defined outcomes: out of stock, order already canceled, insufficient credit limit, expired promo code. They generally **do not resolve themselves** when retried immediately. Record a `REJECTED` outcome or emit a structured error event, then finish consuming the message normally.
 
-**Lỗi dữ liệu/message vĩnh viễn** như payload sai schema, thiếu trường bắt buộc, không giải mã được có thể cần reject không requeue và gửi DLQ để điều tra. Dữ liệu không hợp lệ không nên tạo vòng lặp vô hạn trong queue.
+**Permanent data/message errors** such as schema mismatches, missing required fields, or deserialization failures typically need rejection without requeue and routing to a DLQ for inspection. Invalid data must never create an infinite loop in the queue.
 
-**Lỗi hạ tầng tạm thời** như kết nối database đứt, HTTP downstream trả 503 hoặc throttling có thể retry với giới hạn, backoff và jitter. Chỉ retry khi thao tác an toàn để lặp lại hoặc đã có cơ chế idempotency.
+**Transient infrastructure errors** such as dropped database connections, downstream HTTP 503 responses, or throttling can be retried with limits, backoff, and jitter. Only retry when the operation is safe to repeat or already protected by idempotency.
 
-| Nhóm lỗi | Ví dụ | Transaction | Phản ứng thường hợp lý |
+| Error Category | Example | Transaction | Typically Appropriate Response |
 |---|---|---|---|
-| Thành công | Đã giữ kho, đã ghi event | Commit | Ack message |
-| Kết quả nghiệp vụ cuối cùng | Hết hàng, đơn không đủ điều kiện | Commit trạng thái `REJECTED` nếu cần audit | Ack; gửi event `ReservationRejected` nếu hợp đồng yêu cầu |
-| Payload không hợp lệ | Thiếu `operationId`, sai định dạng | Không thực thi nghiệp vụ | Reject không requeue, DLQ hoặc kênh quarantine |
-| Lỗi tạm thời | Database unavailable, API phụ trợ 503 | Rollback các thay đổi chưa commit | Retry giới hạn, backoff; hết lần thì DLQ |
-| Lỗi lập trình | `NullPointerException`, invariant bị phá vỡ | Rollback | Cách ly, cảnh báo, điều tra; không retry mù quáng |
-| Trùng request đã hoàn thành | Broker redelivery hoặc producer retry | Không thực hiện tác dụng phụ mới; đọc kết quả cũ | Ack như một lần xử lý thành công |
-| Cùng ID nhưng payload khác | Một `operationId` dùng cho hai thao tác khác | Không thực hiện thao tác thứ hai | Ghi nhận xung đột, chuyển sang luồng xử lý riêng |
+| Success | Stock reserved, event recorded | Commit | Ack message |
+| Terminal business outcome | Out of stock, order ineligible | Commit `REJECTED` status if audit is needed | Ack; emit `ReservationRejected` event if contract requires |
+| Invalid payload | Missing `operationId`, bad format | Do not execute business logic | Reject without requeue, DLQ or quarantine channel |
+| Transient failure | Database unavailable, downstream API 503 | Roll back uncommitted changes | Bounded retry with backoff; DLQ when exhausted |
+| Programming bug | `NullPointerException`, broken invariant | Roll back | Isolate, alert, investigate; do not retry blindly |
+| Duplicate already-completed request | Broker redelivery or producer retry | Perform no new side effect; read stored result | Ack as a successful run |
+| Same ID with different payload | One `operationId` reused for two different actions | Do not apply second operation | Log conflict, route to dedicated handling |
 
-### Tại sao không nên ném exception cho mọi business rejection?
+### Why Shouldn't Every Business Rejection Throw an Exception?
 
-Nếu `OutOfStockException` làm rollback transaction rồi broker requeue theo mặc định, **message hết hàng có thể lặp vô hạn** và chặn các message khác. Nếu domain cần ghi nhận “đơn 42 bị từ chối vì hết hàng”, đó là một **kết quả hợp lệ** cần commit rồi ack, không phải lỗi hạ tầng phải retry.
+If `OutOfStockException` rolls back the transaction and the broker requeues by default, **an out-of-stock message can loop indefinitely** and block other messages. If the domain needs to record "order 42 was rejected due to out of stock," that is a **valid outcome** to commit and ack, not an infrastructure fault to retry.
 
-Ngược lại, nếu đã bắt `SQLException` rồi chỉ ghi log và trả về bình thường, database có thể rollback nhưng container vẫn cho rằng listener xử lý thành công. Cần **để exception đi ra ngoài** hoặc đánh dấu transaction rollback-only và đảm bảo xử lý lại message theo đúng chính sách.
+Conversely, if you catch `SQLException`, merely log it, and return normally, the database may roll back while the container still assumes the listener succeeded. Let **the exception propagate** or mark the transaction rollback-only and ensure the message is handled per policy.
 
-## 5. Ví dụ Spring AMQP: transaction database đặt bên trong retry
+## 5. Spring AMQP Example: Database Transaction Inside Retry
 
-Ví dụ dưới đây sử dụng chiến lược phổ biến cho một service xử lý event: **listener nhận và retry có giới hạn; mỗi lần thử gọi một service có transaction database riêng**. Điều này giúp dùng **stateless retry** hợp lý vì transaction database bắt đầu bên trong callback được retry. Phần AMQP transaction của container ở phương án này để mặc định; tính toàn vẹn end-to-end đến từ database transaction và idempotency.
+The example below uses a common strategy for event-processing services: **the listener receives and performs bounded retries; each attempt invokes a service with its own database transaction**. This makes **stateless retry** clean because the database transaction starts inside the retried callback. The container's AMQP transaction is left at default in this option; end-to-end integrity comes from database transactions and idempotency.
 
-### 5.1. Dependency và kết nối
+### 5.1. Dependencies and Connectivity
 
 ```xml
 <dependency>
@@ -138,7 +138,7 @@ Ví dụ dưới đây sử dụng chiến lược phổ biến cho một servic
 </dependency>
 ```
 
-Sử dụng BOM Spring Boot để quản lý phiên bản, thêm driver database phù hợp và cấu hình `DataSource` ở môi trường thực. Ví dụ phát triển:
+Use Spring Boot's BOM to manage versions, add the appropriate database driver, and configure a `DataSource` in real environments. Development example:
 
 ```yaml
 spring:
@@ -149,9 +149,9 @@ spring:
     password: guest
 ```
 
-Không sử dụng tài khoản `guest` hay mật khẩu mẫu cho production; tài khoản này thường chỉ được RabbitMQ cho phép kết nối từ local.
+Do not use the `guest` account or sample passwords in production; RabbitMQ typically restricts `guest` to local connections.
 
-### 5.2. Exchange, queue, binding và dead-letter
+### 5.2. Exchange, Queue, Bindings, and Dead-Lettering
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -211,9 +211,9 @@ public class ReserveMessagingTopology {
 }
 ```
 
-Trong hệ thống đã có queue từ trước, các thuộc tính `x-dead-letter-exchange` và `x-dead-letter-routing-key` cần nhất quán với queue broker đang tồn tại; nếu không, khai báo lại queue có thể thất bại vì bất đồng thuộc tính. Production thường quản lý chính sách DLX bằng RabbitMQ policy thay vì cố định mọi tham số trong code.
+In systems where queues already exist, `x-dead-letter-exchange` and `x-dead-letter-routing-key` must match the existing queue on the broker; otherwise redeclaring the queue will fail with inequivalent arguments. Production systems often manage DLX policies via RabbitMQ policies instead of hardcoding every parameter in code.
 
-### 5.3. Listener: trả về bình thường khi nghiệp vụ đã có kết quả
+### 5.3. Listener: Returning Normally When Business Logic Has an Outcome
 
 ```java
 import org.springframework.amqp.AmqpRejectAndDontRequeueException;
@@ -252,14 +252,14 @@ public class ReserveCommandListener {
         try {
             command = ReserveCommand.parse(payload);
         } catch (IllegalArgumentException malformed) {
-            // Không gửi lại mãi một message không thể parse.
+            // Do not infinitely requeue an unparseable message.
             throw new AmqpRejectAndDontRequeueException(
                     "Malformed reserve command", malformed);
         }
 
         ReserveOutcome result = useCase.reserveOnce(command);
-        // ACCEPTED, REJECTED và DUPLICATE đều là kết quả đã xác định.
-        // Trở về bình thường để container có thể ack.
+        // ACCEPTED, REJECTED, and DUPLICATE are all determined outcomes.
+        // Return normally so the container can ack.
         System.out.printf("operation=%s status=%s%n",
                 command.operationId(), result.status());
     }
@@ -268,9 +268,9 @@ public class ReserveCommandListener {
 record ReserveOutcome(String status, String reason) {}
 ```
 
-Không dùng `System.out` làm logging production: ví dụ chỉ minh họa trạng thái. Thực tế hãy dùng logger/tracing có `operationId`, trạng thái cuối và thông tin lỗi đã được loại bỏ dữ liệu nhạy cảm. `ReserveUseCase` là một bean Spring riêng để proxy transaction của `@Transactional` được kích hoạt đúng khi listener gọi tới nó.
+Do not use `System.out` as production logging: the example only prints status for illustration. In practice, use structured logging/tracing with `operationId`, final status, and error details scrubbed of sensitive data. `ReserveUseCase` is a separate Spring bean so the `@Transactional` proxy activates properly when the listener calls it.
 
-### 5.4. Service: một transaction database cho mỗi lần thử
+### 5.4. Service: One Database Transaction Per Attempt
 
 ```java
 import org.springframework.stereotype.Service;
@@ -286,28 +286,28 @@ public class ReserveUseCase {
 
     @Transactional
     public ReserveOutcome reserveOnce(ReserveCommand command) {
-        // Repository triển khai dùng DB transaction, unique operation_id
-        // và khóa/UPDATE có điều kiện để tránh 2 worker giữ hàng 2 lần.
+        // Repository implementation uses a DB transaction, unique operation_id,
+        // and conditional lock/UPDATE so two workers do not reserve stock twice.
         return repository.applyOnceAtomically(command);
     }
 }
 
-// Port mô tả hợp đồng repository; cần hiện thực bằng JDBC/JPA thực.
+// Port describing the repository contract; implement with real JDBC/JPA.
 interface ReservationRepository {
     ReserveOutcome applyOnceAtomically(ReserveCommand command);
 }
 ```
 
-Hợp đồng của `applyOnceAtomically`:
+Contract of `applyOnceAtomically`:
 
-1. Tạo hoặc khóa bản ghi theo `operation_id` trong transaction database.
-2. Nếu có kết quả cũ với **cùng payload**, trả kết quả đó; không giảm tồn kho lần nữa.
-3. Nếu `operation_id` đã tồn tại nhưng payload khác, trả lỗi xung đột có kiểm soát.
-4. Nếu quantity không hợp lệ về mặt domain hoặc tồn kho không đủ, ghi kết quả `REJECTED` và commit.
-5. Nếu hợp lệ, giảm tồn kho, tạo reservation, ghi kết quả `ACCEPTED` **trong cùng transaction** và commit.
-6. Nếu database không thể truy cập, để exception tương ứng được nhận diện là lỗi tạm thời để transaction rollback và retry.
+1. Create or lock a record by `operation_id` inside the database transaction.
+2. If a prior result exists with **the same payload**, return that result; do not deduct inventory again.
+3. If `operation_id` already exists with a different payload, return a controlled conflict error.
+4. If quantity is domain-invalid or stock is insufficient, record `REJECTED` and commit.
+5. If valid, deduct stock, create the reservation, and record `ACCEPTED` **within the same transaction** and commit.
+6. If the database is unreachable, let an exception recognized as transient propagate so the transaction rolls back and retries.
 
-Ví dụ lược đồ dữ liệu và cập nhật tồn kho có điều kiện:
+Sample schema and conditional inventory update:
 
 ```sql
 CREATE TABLE processed_commands (
@@ -320,26 +320,26 @@ CREATE TABLE processed_commands (
     created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
--- Sau khi giữ quyền xử lý operation_id trong cùng DB transaction:
+-- After acquiring ownership of operation_id in the same DB transaction:
 UPDATE inventory
 SET available = available - :quantity
 WHERE sku = :sku
   AND available >= :quantity;
 
--- Nếu số hàng cập nhật = 0: lưu REJECTED/OUT_OF_STOCK.
--- Nếu số hàng cập nhật = 1: tạo reservation và lưu ACCEPTED.
--- Transaction phải cùng bao cả việc đổi inventory và ghi processed_commands.
+-- If updated row count = 0: store REJECTED/OUT_OF_STOCK.
+-- If updated row count = 1: create reservation and store ACCEPTED.
+-- Transaction must enclose both updating inventory and writing processed_commands.
 ```
 
-**Lưu ý:** Lược đồ và SQL ở đây mô tả giao thức xử lý; phải triển khai khóa dòng, xử lý conflict khi insert `operation_id` và kiểm tra row count để tránh race giữa hai consumer. Chỉ gọi `exists(operationId)` rồi xử lý là không đủ. Cùng một `operationId` phải được giữ nguyên qua publisher retry, broker redelivery và replay từ DLQ.
+**Note:** The schema and SQL above describe the processing protocol; you must implement row locking, conflict handling on inserting `operation_id`, and row-count checks to avoid races between two consumers. Calling `exists(operationId)` and then proceeding is insufficient. The exact same `operationId` must be preserved across publisher retries, broker redeliveries, and DLQ replays.
 
-### 5.5. Retry có phân loại lỗi; hết lần thì dead-letter
+### 5.5. Retries with Error Classification; Dead-Letter When Exhausted
 
-Ở phương án này, DB transaction bắt đầu **bên trong** lệnh gọi listener được retry. Chúng ta có thể dùng **stateless retry** với chính sách chỉ retry một loại exception tạm thời do ứng dụng quy định. Các lỗi format và lỗi domain không được retry.
+In this approach, the DB transaction starts **inside** the retried listener invocation. We can use **stateless retry** configured to retry only an application-defined transient exception type. Format errors and domain errors are not retried.
 
 ```java
-// Lỗi có thể retry mà tầng adapter repository phát sinh khi
-// kết nối DB hoặc dependency tạm thời không sẵn sàng.
+// Retryable exception raised by the repository adapter layer when
+// the DB connection or dependency is temporarily unavailable.
 public class TransientReserveException extends RuntimeException {
     public TransientReserveException(String message, Throwable cause) {
         super(message, cause);
@@ -367,7 +367,7 @@ public class ReserveConsumerConfiguration {
         SimpleRetryPolicy policy = new SimpleRetryPolicy(
                 3,
                 Map.of(TransientReserveException.class, true),
-                true); // duyệt cause khi exception bị listener wrapper bọc
+                true); // traverse cause chain when exception is wrapped by listener
 
         ExponentialBackOffPolicy backoff = new ExponentialBackOffPolicy();
         backoff.setInitialInterval(250);
@@ -397,25 +397,25 @@ public class ReserveConsumerConfiguration {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `maxAttempts=3` nghĩa là tối đa **3 lần thực thi** gồm lần đầu và hai lần retry.
-- Lỗi `TransientReserveException` được nhận là retryable dù được bọc bởi `ListenerExecutionFailedException`.
-- Exception khác đi tới recoverer mà không có retry không cần thiết. `RejectAndDontRequeueRecoverer` yêu cầu container reject với `requeue=false`.
-- Nếu request queue có DLX đúng cấu hình, broker có thể chuyển message bị reject vào DLQ. Nếu không có đường dead-letter, message có thể bị loại bỏ.
-- Không bật `channelTransacted` hoặc gắn external transaction manager trên factory này; transaction DB trong `ReserveUseCase` kết thúc theo từng attempt.
+- `maxAttempts=3` means at most **3 executions**: the initial attempt plus two retries.
+- `TransientReserveException` is recognized as retryable even when wrapped in `ListenerExecutionFailedException`.
+- Other exceptions go straight to the recoverer without unnecessary retries. `RejectAndDontRequeueRecoverer` instructs the container to reject with `requeue=false`.
+- If the request queue has a properly configured DLX, the broker moves rejected messages to the DLQ. Without a dead-letter route, messages can be discarded.
+- Neither `channelTransacted` nor an external transaction manager is enabled on this factory; the DB transaction in `ReserveUseCase` completes per attempt.
 
-Việc chuyển lỗi database sang `TransientReserveException` cần làm ở tầng repository/service adapter theo loại lỗi thực tế, **không** bọc mọi exception vào loại transient. Trường hợp lỗi business trả `REJECTED` bình thường, worker không phải ném exception.
+Translating database exceptions into `TransientReserveException` must happen in the repository/service adapter based on actual error types—**do not** wrap every exception as transient. When a business error returns `REJECTED` normally, the worker does not need to throw an exception.
 
-Nếu hệ thống yêu cầu transaction bắt đầu **trước retry advice** hoặc phải rollback AMQP channel cùng transaction bao ngoài, phương án stateless ở trên không còn là mặc định phù hợp; xem stateful retry ở mục sau.
+If the system requires the transaction to start **before the retry advice** or must roll back the AMQP channel with an outer transaction, the stateless setup above is no longer the right default; see stateful retry in the next section.
 
-## 6. Khi transaction nằm bên ngoài callback: stateful retry
+## 6. When the Transaction Sits Outside the Callback: Stateful Retry
 
-Spring AMQP hỗ trợ cấu hình một `PlatformTransactionManager` cho listener container và đồng bộ với AMQP transaction (`channelTransacted=true`). Điều này hữu ích khi muốn lỗi commit database cũng tác động đến xử lý message. Tuy nhiên, vì transaction bao ngoài phải rollback ngay khi attempt ném exception, việc thử lại nhiều lần **bên trong cùng transaction đã lỗi** là không an toàn.
+Spring AMQP supports configuring a `PlatformTransactionManager` on the listener container and synchronizing it with an AMQP transaction (`channelTransacted=true`). This helps when database commit errors must also affect message handling. However, because the outer transaction must roll back as soon as an attempt throws an exception, retrying repeatedly **within the same failed transaction** is unsafe.
 
-**Stateful retry** phù hợp hơn khi cần cho exception thoát về container, kích hoạt rollback, và ghi nhớ số lần retry qua các lần broker giao lại cùng message. Nó cần một **message identity** ổn định, thường lấy từ thuộc tính AMQP `messageId`.
+**Stateful retry** is more appropriate when exceptions must escape to the container, trigger rollback, and track retry counts across broker redeliveries of the same message. It requires a stable **message identity**, usually taken from the AMQP `messageId` property.
 
-Ví dụ cấu hình minh họa **thay thế hoàn toàn** cho factory mục 5:
+Illustrative configuration **completely replacing** the factory in section 5:
 
 ```java
 import org.springframework.amqp.rabbit.config.RetryInterceptorBuilder;
@@ -448,17 +448,17 @@ SimpleRabbitListenerContainerFactory transactionalReserveFactory(
     factory.setConnectionFactory(connectionFactory);
     factory.setTransactionManager(databaseTransactionManager);
     factory.setChannelTransacted(true);
-    // Stateful retry cần broker giao lại các attempt chưa hết hạn;
-    // recoverer sẽ chủ động reject không requeue khi hết số lần thử.
+    // Stateful retry relies on the broker redelivering remaining attempts;
+    // the recoverer explicitly rejects without requeue once attempts are exhausted.
     factory.setDefaultRequeueRejected(true);
     factory.setAdviceChain(statefulReserveRetry);
     return factory;
 }
 ```
 
-**Không ghép hai factory vào cùng một listener.** Khi dùng phương án này, annotation phải trỏ đến `containerFactory = "transactionalReserveFactory"`. Bean `transactionManager` trong ví dụ là transaction manager **database** hiện có; đừng thay thế bằng `RabbitTransactionManager` rồi cho rằng nó quản lý được cả database.
+**Do not attach both factories to the same listener.** When using this approach, the annotation must point to `containerFactory = "transactionalReserveFactory"`. The `transactionManager` bean in the example is the existing **database** transaction manager; do not replace it with `RabbitTransactionManager` assuming it manages the database as well.
 
-Khi gửi message cho **stateful retry**, hãy gán `messageId` rõ ràng:
+When sending messages for **stateful retry**, explicitly set `messageId`:
 
 ```java
 import java.util.UUID;
@@ -477,24 +477,24 @@ void publish(RabbitTemplate template, String payload) {
 }
 ```
 
-`messageId` đại diện cho **message AMQP để stateful retry nhận diện redelivery**. `operationId` đại diện cho **thao tác nghiệp vụ để idempotency nhận diện retry do producer hoặc các message mới**. Hai mã không thể thay thế nhau: lần publish lại có thể có `messageId` mới nhưng vẫn phải mang cùng `operationId`.
+`messageId` represents the **AMQP message identity for stateful retry to recognize redeliveries**. `operationId` represents the **business operation identity for idempotency to recognize producer retries or new messages**. The two identifiers are not interchangeable: a republish may have a fresh `messageId` yet must keep the same `operationId`.
 
-Stateful retry có các điều kiện vận hành cần thiết:
+Stateful retry comes with essential operational conditions:
 
-- Message thiếu `messageId` có thể bị coi là fatal theo cấu hình mặc định của interceptor/container. Nếu producer không kiểm soát được message ID, phải thiết kế `MessageKeyGenerator` phù hợp và cấu hình hành vi null ID cẩn thận.
-- Vì mỗi lần lỗi có thể dẫn đến rollback và broker redelivery, backoff/retry khác với retry tuần tự hoàn toàn trong cùng một invocation. Cần đo redelivery và tránh phát sinh requeue liên tục.
-- Với ví dụ stateful, `defaultRequeueRejected=true` cho phép broker redeliver trong khi còn lượt thử; khi hết lượt, `RejectAndDontRequeueRecoverer` ném `AmqpRejectAndDontRequeueException` để kết thúc bằng reject không requeue. Nếu đặt `defaultRequeueRejected=false` ngay từ đầu, message có thể đi vào DLQ sau lần rollback đầu tiên, trước khi stateful retry có cơ hội hoàn tất.
-- Cần bảo đảm ứng dụng không dùng transaction manager ngoài callback rồi tự nuốt exception khiến container hiểu nhầm đã thành công.
+- Messages missing `messageId` can be treated as fatal under default interceptor/container settings. If the producer cannot guarantee message IDs, design a suitable `MessageKeyGenerator` and configure null-ID handling carefully.
+- Because each failure can trigger rollback and broker redelivery, backoff/retry behavior differs from sequential in-invocation retries. Measure redeliveries and avoid continuous requeue storms.
+- In the stateful example, `defaultRequeueRejected=true` lets the broker redeliver while attempts remain; once exhausted, `RejectAndDontRequeueRecoverer` throws `AmqpRejectAndDontRequeueException` to finish by rejecting without requeue. Setting `defaultRequeueRejected=false` upfront can send the message to the DLQ after the very first rollback, before stateful retry gets a chance to run.
+- Ensure the application does not place a transaction manager outside the callback and then swallow exceptions, misleading the container into thinking work succeeded.
 
-### 6.1. Best-effort one-phase commit không phải XA
+### 6.1. Best-Effort One-Phase Commit Is Not XA
 
-Khi container dùng external database transaction manager và `channelTransacted=true`, Spring AMQP cố gắng đồng bộ database và RabbitMQ. Nhưng hai commit không diễn ra trong cùng một distributed transaction nguyên tử. Ví dụ, **database commit thành công nhưng AMQP commit sau đó thất bại** vẫn có thể xảy ra.
+When a container uses an external database transaction manager and `channelTransacted=true`, Spring AMQP attempts to synchronize the database and RabbitMQ. Yet the two commits do not happen inside a single atomic distributed transaction. For example, **database commit succeeding while the subsequent AMQP commit fails** can still occur.
 
-Một số phiên bản Spring AMQP hỗ trợ chẩn đoán lỗi ở pha transaction synchronization bằng `ConnectionFactoryUtils.enableAfterCompletionFailureCapture(true)` và `ConnectionUtils.checkAfterCompletion()` theo tài liệu, nhưng việc quan sát được lỗi không tự rollback database đã commit. Đừng dùng một transaction manager cho nhiều tài nguyên mà bỏ qua outbox/inbox và idempotency.
+Some Spring AMQP versions support diagnosing failures during transaction synchronization via `ConnectionFactoryUtils.enableAfterCompletionFailureCapture(true)` and `ConnectionUtils.checkAfterCompletion()` per the documentation, though observing the failure does not automatically roll back an already-committed database. Never use a single transaction manager across multiple resources while neglecting outbox/inbox and idempotency.
 
-### 6.2. `RabbitTransactionManager` chỉ quản lý tài nguyên Rabbit
+### 6.2. `RabbitTransactionManager` Only Manages Rabbit Resources
 
-`RabbitTransactionManager` quản lý AMQP transaction cho một RabbitMQ connection factory. Nó **không tự quản lý JDBC/JPA transaction**. Nếu workflow cần thay đổi database và gửi message có độ tin cậy cao, hãy cân nhắc **transactional outbox**:
+`RabbitTransactionManager` manages AMQP transactions for a single RabbitMQ connection factory. It **does not automatically manage JDBC/JPA transactions**. If a workflow must modify a database and emit messages reliably, evaluate **transactional outbox**:
 
 ```mermaid
 sequenceDiagram
@@ -503,45 +503,45 @@ sequenceDiagram
     participant O as Outbox relay
     participant R as RabbitMQ
     C->>D: BEGIN
-    C->>D: Ghi trạng thái đơn hàng + outbox event
-    D-->>C: COMMIT nguyên tử trong một DB
-    O->>D: Đọc event chưa publish
-    O->>R: Publish event với publisher confirms
+    C->>D: Write order status + outbox event
+    D-->>C: Atomic COMMIT within one DB
+    O->>D: Read unpublished events
+    O->>R: Publish event with publisher confirms
     R-->>O: Confirm
-    O->>D: Đánh dấu đã publish
-    Note over O,D: Relay có thể publish trùng nếu crash trước khi đánh dấu
-    Note over R,D: Consumer cần inbox/idempotency
+    O->>D: Mark as published
+    Note over O,D: Relay may duplicate publish if it crashes before marking
+    Note over R,D: Consumer needs inbox/idempotency
 ```
 
-Outbox giải quyết tình huống database đã commit mà message chưa được publish, đổi lại phải chấp nhận relay gửi trùng và consumer xử lý trùng an toàn. Publisher confirms hỗ trợ biết broker nhận publish nhưng không phải xác nhận nghiệp vụ đã hoàn tất.
+An outbox resolves the case where the database committed but the message was not yet published, in exchange for handling duplicate relay sends and safe idempotent consumption. Publisher confirms show the broker accepted a publish, not that downstream business processing completed.
 
-## 7. Nguồn gốc của requeue và cách tránh retry vô hạn
+## 7. Sources of Requeue and How to Prevent Infinite Retries
 
-Trong listener container, khi exception đi ra ngoài, quyết định requeue phụ thuộc `defaultRequeueRejected` (mặc định thường là `true`), các exception đặc biệt, retry advice và quy tắc error handler.
+In a listener container, when an exception escapes, the requeue decision depends on `defaultRequeueRejected` (typically `true` by default), special exceptions, retry advice, and error handler rules.
 
-| Tình huống | Hành vi điển hình |
+| Scenario | Typical Behavior |
 |---|---|
-| Listener thành công và trả về bình thường | Container ack theo `AcknowledgeMode.AUTO` hoặc commit nếu dùng transactional channel |
-| Listener lỗi; `defaultRequeueRejected=true` | Message có thể được requeue, tạo vòng lặp nếu lỗi không đổi |
-| Listener lỗi; `defaultRequeueRejected=false` | Message được reject không requeue, có thể tới DLX/DLQ |
-| Ném `AmqpRejectAndDontRequeueException` | Yêu cầu reject không requeue, kể cả khi cấu hình mặc định là requeue |
-| Ném `ImmediateRequeueAmqpException` | Yêu cầu requeue theo chính sách Spring AMQP phù hợp |
-| Retry advice hết số lần và `RejectAndDontRequeueRecoverer` | Reject không requeue để broker dead-letter nếu có DLX |
-| Recoverer **nuốt lỗi và coi đã xử lý xong** | Message có thể được ack; broker không chuyển nó vào DLX theo đường reject |
+| Listener succeeds and returns normally | Container acks per `AcknowledgeMode.AUTO` or commits if using a transactional channel |
+| Listener fails; `defaultRequeueRejected=true` | Message can be requeued, causing a loop if the error persists |
+| Listener fails; `defaultRequeueRejected=false` | Message is rejected without requeue and can reach DLX/DLQ |
+| Throws `AmqpRejectAndDontRequeueException` | Requests reject without requeue, even when default config requeues |
+| Throws `ImmediateRequeueAmqpException` | Requests requeue per Spring AMQP policy |
+| Retry advice exhausted and `RejectAndDontRequeueRecoverer` runs | Rejects without requeue so the broker dead-letters if a DLX exists |
+| Recoverer **swallows error and treats as handled** | Message may be acked; broker will not route it to DLX via rejection |
 
-Với lỗi conversion xảy ra **trước khi gọi listener**, Spring AMQP có `ConditionalRejectingErrorHandler` để phân loại một số lỗi không thể khôi phục; chính sách cụ thể phụ thuộc phiên bản/cấu hình. Không viết mã giả định tất cả lỗi parse sẽ đi qua handler nghiệp vụ.
+For conversion errors occurring **before calling the listener**, Spring AMQP provides `ConditionalRejectingErrorHandler` to classify unrecoverable errors; exact policies depend on version and configuration. Do not write code assuming every parse error reaches your business handler.
 
-**Ba tầng retry khác nhau:**
+**Three distinct layers of retry:**
 
-1. **Ứng dụng tự retry trong một method:** dễ kiểm soát nhưng phải đảm bảo transaction không đã bị đánh dấu rollback-only và thao tác lặp an toàn.
-2. **Spring Retry advice trước listener:** stateless thử lại trong một chu kỳ gọi; stateful ghi nhớ lần thử theo message identity để hỗ trợ rollback/redelivery.
-3. **Broker redelivery hoặc delayed retry queue:** message trở lại consumer sau nack/requeue hoặc cơ chế DLX/TTL; số lần và độ trễ phải có giới hạn, tránh vòng lặp nóng.
+1. **Application-level retry inside a method:** easy to control, provided the transaction has not already been marked rollback-only and repeated steps are safe.
+2. **Spring Retry advice wrapping the listener:** stateless retries within a single invocation; stateful tracks attempts by message identity to support rollback/redelivery.
+3. **Broker redelivery or delayed retry queues:** the message returns to consumers after nack/requeue or DLX/TTL routing; attempt counts and delays must be bounded to prevent hot loops.
 
-Để trì hoãn retry qua broker, có thể dùng retry queue với TTL và DLX định tuyến về queue chính hoặc hệ thống delay phù hợp. Thiết kế cần tránh tạo chu kỳ vô hạn với message dữ liệu sai; lưu dấu lần thử và chuyển hẳn sang **parking lot DLQ** sau giới hạn.
+To delay retries via the broker, you can use a retry queue with TTL and a DLX routing back to the main queue or a dedicated delay setup. Design carefully to avoid infinite cycles on malformed data; track attempt counts and move permanently to a **parking lot DLQ** after the limit.
 
-## 8. Sai lầm phổ biến khi kết hợp `@Transactional` và retry
+## 8. Common Mistakes Combining `@Transactional` and Retries
 
-### 8.1. Nuốt exception khiến message được ack
+### 8.1. Swallowing Exceptions and Causing the Message to Be Acked
 
 ```java
 @RabbitListener(queues = "stock.reserve.commands")
@@ -549,85 +549,85 @@ public void riskyHandler(String body) {
     try {
         businessService.reserve(body);
     } catch (Exception ex) {
-        // Sai: log rồi trả về bình thường.
-        // Consumer có thể ack dù không có kết quả nghiệp vụ hợp lệ.
+        // Wrong: log and return normally.
+        // Consumer may ack even without a valid business outcome.
     }
 }
 ```
 
-Nếu business operation thất bại chưa được giải quyết, để exception phù hợp đi ra ngoài và được retry/DLQ. Chỉ trả về bình thường khi đã ghi nhận **trạng thái cuối** đúng hợp đồng.
+If a business operation fails unresolved, let an appropriate exception escape for retry/DLQ handling. Return normally only once a contract-compliant **final state** has been recorded.
 
-### 8.2. Giả định `@Transactional` rollback mọi exception
+### 8.2. Assuming `@Transactional` Rolls Back Every Exception
 
-Mặc định transaction kiểu Spring AOP rollback với `RuntimeException` hoặc `Error`; các checked exception có thể cần quy tắc `rollbackFor` hoặc thiết kế transaction attribute phù hợp. Với container transaction advice, Spring AMQP có `ListenerFailedRuleBasedTransactionAttribute` để đọc **nguyên nhân gốc** bên trong `ListenerExecutionFailedException` khi cấu hình conditional rollback. Không chọn `noRollbackFor` chỉ để “message không retry”, vì có thể khiến dữ liệu trung gian bị commit.
+By default Spring AOP transactions roll back on `RuntimeException` or `Error`; checked exceptions may require `rollbackFor` rules or tailored transaction attributes. For container transaction advice, Spring AMQP provides `ListenerFailedRuleBasedTransactionAttribute` to inspect the **root cause** inside `ListenerExecutionFailedException` when configuring conditional rollback. Never specify `noRollbackFor` merely to "stop message retries," as that can commit partial intermediate data.
 
-### 8.3. Retry khi transaction đã hỏng
+### 8.3. Retrying When the Transaction Is Already Broken
 
-Giả sử transaction bên ngoài retry interceptor đã bị database đánh dấu rollback-only. Retry stateless trong cùng transaction đó nhiều lần thường vẫn thất bại, thậm chí trả về kết quả giả trước khi commit ném lỗi `UnexpectedRollbackException`. Hãy đưa transaction vào **mỗi attempt riêng** hoặc dùng **stateful retry** để container rollback qua từng delivery.
+Suppose a transaction outside the retry interceptor was already marked rollback-only by the database. Stateless retries inside that same transaction will keep failing—or worse, appear to succeed before commit throws `UnexpectedRollbackException`. Put the transaction inside **each individual attempt** or use **stateful retry** so the container rolls back across deliveries.
 
-### 8.4. Đưa lỗi nghiệp vụ vào DLQ nhưng không lưu trạng thái
+### 8.4. Sending Business Errors to the DLQ Without Persisting State
 
-Nếu `OUT_OF_STOCK` là quyết định hợp lệ, dead-letter message mà không cập nhật đơn hàng sẽ để đơn tồn tại mãi ở trạng thái `PENDING`. Tốt hơn là commit `REJECTED` cùng reason và phát kết quả nghiệp vụ phù hợp. DLQ nên phục vụ lỗi **không thể xử lý theo hợp đồng hiện tại** hoặc lỗi tạm thời đã hết khả năng retry.
+If `OUT_OF_STOCK` is a valid decision, dead-lettering the message without updating the order leaves the order stuck in `PENDING` forever. It is better to commit `REJECTED` with a reason and emit the proper business outcome. DLQs should be reserved for errors **that cannot be handled under the current contract** or transient errors that exhausted retries.
 
-### 8.5. Tin rằng retry tự bảo đảm exactly-once
+### 8.5. Believing Retries Guarantee Exactly-Once Behavior
 
-Một message có thể hoàn thành thao tác database nhưng bị giao lại vì ack bị mất. `@Transactional` chỉ bảo đảm atomic trong database mà nó quản lý; cần **unique operation ID + transaction + thao tác có điều kiện** để duplicate trở thành no-op hoặc trả kết quả đã lưu.
+A message can complete its database work and still be redelivered due to a lost ack. `@Transactional` only guarantees atomicity inside the database it manages; you need **unique operation ID + transaction + conditional update** so duplicates become no-ops or return the stored outcome.
 
-## 9. Idempotency, kiểm soát side effect và outbox
+## 9. Idempotency, Controlling Side Effects, and Outbox
 
-### 9.1. Phân biệt `messageId`, `correlationId` và `operationId`
+### 9.1. Distinguishing `messageId`, `correlationId`, and `operationId`
 
-- `messageId` là danh tính message AMQP, hữu ích cho stateful retry theo delivery.
-- `correlationId` dùng để ghép request–reply nếu có RPC.
-- `operationId` là danh tính thao tác nghiệp vụ ổn định qua retry/requeue/replay.
+- `messageId` is the AMQP message identity, useful for stateful retry across deliveries.
+- `correlationId` pairs request–reply messages in RPC flows.
+- `operationId` is the business operation identity remaining stable across retries, requeues, and replays.
 
-Trong ví dụ giữ kho, `op-42` phải luôn gắn với đúng SKU, số lượng và yêu cầu nguồn. Khi cùng ID xuất hiện lần hai, worker trả kết quả đã lưu. Khi cùng ID được dùng cho SKU hoặc số lượng khác, worker phải trả xung đột, tránh áp dụng thao tác ngoài ý muốn.
+In the inventory reservation example, `op-42` must always stay tied to the exact SKU, quantity, and source request. When the same ID appears a second time, the worker returns the stored outcome. When the same ID is reused with a different SKU or quantity, the worker must report a conflict rather than applying unintended mutations.
 
-### 9.2. Khi có tác dụng phụ ngoài database
+### 9.2. When Side Effects Exist Outside the Database
 
-Gửi email, gọi cổng thanh toán hoặc HTTP downstream **không tự rollback** chỉ vì database transaction ném exception sau đó. Cần thiết kế idempotency key cho đối tác, outbox, inbox, trạng thái trung gian, đối soát hoặc bù trừ (saga) tùy nghiệp vụ. Đặt lệnh gọi mạng chậm bên trong transaction database còn có thể giữ khóa lâu, gây tăng độ trễ và deadlock.
+Sending emails, calling payment gateways, or making downstream HTTP calls **do not roll back automatically** just because a database transaction later throws an exception. Depending on the domain, design partner-side idempotency keys, outbox, inbox, intermediate states, reconciliation, or compensation (sagas). Placing slow network calls inside a database transaction also holds locks longer, increasing latency and deadlock risk.
 
-### 9.3. Thời hạn giữ khóa deduplication
+### 9.3. Retention Window for Deduplication Keys
 
-Thời gian lưu `operationId` phải lớn hơn tổng cửa sổ retry thực tế: retry của publisher, TTL queue, delayed retry, DLQ replay và thời gian đối soát thủ công. Xóa quá sớm khiến message cũ bị xem là message mới, làm phát sinh tác dụng phụ lặp lại.
+Retention of `operationId` must exceed the total effective retry window: publisher retries, queue TTLs, delayed retries, DLQ replays, and manual reconciliation windows. Purging too early makes an old message look brand new, causing duplicate side effects.
 
-## 10. Quan sát và kiểm thử lỗi có chủ đích
+## 10. Observability and Intentional Fault Testing
 
-### Chỉ số nên đo
+### Metrics to Measure
 
-| Nguồn | Metric / log cần có |
+| Source | Metrics / Logs Needed |
 |---|---|
-| Publisher `RabbitTemplate` | Publish succeeded/failed, confirms, returns, routing key, `operationId` và `messageId` |
-| RabbitMQ | `ready`, `unacked`, publish/deliver/ack rate, redelivery count, DLQ depth, số consumer |
-| Spring Retry | Attempt number, lỗi được phân loại, backoff, exhausted/recoverer, tổng retry theo queue |
-| Transaction database | Commit/rollback rate, deadlock, constraint conflict, latency p95/p99 |
-| Nghiệp vụ | `ACCEPTED`/`REJECTED`/`DUPLICATE`, số thao tác duy nhất, side effect count, pending/unknown state |
+| `RabbitTemplate` publisher | Publish succeeded/failed, confirms, returns, routing key, `operationId`, and `messageId` |
+| RabbitMQ | `ready`, `unacked`, publish/deliver/ack rates, redelivery count, DLQ depth, consumer count |
+| Spring Retry | Attempt number, classified error, backoff, exhausted/recoverer, total retries per queue |
+| Database transaction | Commit/rollback rate, deadlocks, constraint conflicts, p95/p99 latency |
+| Business | `ACCEPTED`/`REJECTED`/`DUPLICATE`, unique operations, side effect count, pending/unknown state |
 
-### Kịch bản kiểm thử
+### Test Scenarios
 
-1. **Business rejection:** gửi đơn số lượng vượt tồn kho; xác nhận kết quả `REJECTED` được lưu, listener ack và **không retry**.
-2. **Lỗi database tạm thời:** giả lập lỗi kết nối từ repository, xác nhận các attempt rollback riêng, backoff và tối đa ba lần với cấu hình ở mục 5.
-3. **Payload sai:** gửi thiếu trường; bảo đảm message không lặp vô hạn và đi tới DLQ nếu được cấu hình.
-4. **Crash sau DB commit, trước ack:** dùng fault injection trong môi trường test; cho RabbitMQ redeliver, kiểm tra không giảm tồn kho lần hai.
-5. **Duplicate cạnh tranh:** cho hai consumer nhận cùng `operationId` qua hai message; kiểm tra unique constraint/transaction khiến chỉ một reservation được tạo.
-6. **Commit AMQP lỗi sau DB commit:** quan sát trạng thái chưa xác định và quy trình đối soát; tránh kết luận rollback database chỉ vì broker lỗi.
-7. **Stateful retry:** kiểm tra `messageId` được gán, số attempt được giữ qua redelivery; thử message thiếu ID trong môi trường test để thấy chính sách xử lý.
-8. **DLQ replay:** khôi phục lỗi hạ tầng và replay message giữ nguyên `operationId`; xác nhận không tạo tác dụng phụ trùng.
+1. **Business rejection:** send an order with quantity exceeding stock; confirm `REJECTED` is persisted, listener acks, and **no retry** occurs.
+2. **Transient database error:** simulate a repository connection error; verify each attempt rolls back individually, backs off, and stops at three attempts with section 5's config.
+3. **Malformed payload:** send missing fields; confirm the message does not loop infinitely and routes to the DLQ if configured.
+4. **Crash after DB commit, before ack:** use fault injection in a test environment; let RabbitMQ redeliver and verify stock is not deducted a second time.
+5. **Concurrent duplicates:** deliver the same `operationId` in two messages to two consumers; verify unique constraints/transactions create only one reservation.
+6. **AMQP commit failure after DB commit:** observe indeterminate states and reconciliation steps; do not assume the database rolled back just because the broker failed.
+7. **Stateful retry:** verify `messageId` is assigned and attempt counts persist across redeliveries; test a message missing its ID in a test environment to observe handling policy.
+8. **DLQ replay:** fix the infrastructure fault and replay messages preserving `operationId`; confirm no duplicate side effects occur.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao database rollback và AMQP rollback không mặc nhiên là một giao dịch nguyên tử?
-2. Lỗi “hết hàng” nên ném exception để requeue hay ghi trạng thái `REJECTED`? Trong trường hợp nào có thể chọn cách khác?
-3. Tại sao stateless retry thường không thích hợp khi transaction đã được mở **bao bên ngoài** retry callback?
-4. Khi đã dùng `channelTransacted=true` và external transaction manager, vì sao vẫn cần idempotency?
-5. Một `RejectAndDontRequeueRecoverer` khác gì recoverer chỉ log và bỏ qua lỗi đối với đường vào DLQ?
-6. Nếu worker thành công rồi crash trước ack, thông tin nào phải được lưu để lần xử lý tiếp theo an toàn?
+1. Why aren't a database rollback and an AMQP rollback automatically one atomic transaction?
+2. Should an "out of stock" error throw an exception to requeue or record a `REJECTED` state? When might you choose differently?
+3. Why is stateless retry generally unsuitable when a transaction is opened **outside** the retry callback?
+4. Even with `channelTransacted=true` and an external transaction manager, why is idempotency still required?
+5. How does `RejectAndDontRequeueRecoverer` differ from a recoverer that only logs and ignores errors regarding DLQ routing?
+6. If a worker succeeds and then crashes before acking, what information must be stored so the next attempt is safe?
 
-## 11. Tài liệu chính thức để đối chiếu khi triển khai
+## 11. Official References for Implementation
 
-- [Spring AMQP Reference — Transactions](https://docs.spring.io/spring-amqp/reference/amqp/transactions.html): `channelTransacted`, transaction đồng bộ với database, conditional rollback, `RabbitTransactionManager` và best-effort one-phase commit.
-- [Spring AMQP Reference — Resilience, Recovering from Errors and Broker Failures](https://docs.spring.io/spring-amqp/reference/amqp/resilience-recovering-from-errors-and-broker-failures.html): stateless/stateful retry, `RetryInterceptorBuilder`, `MessageRecoverer` và xử lý lỗi.
-- [Spring AMQP Reference — Exception Handling](https://docs.spring.io/spring-amqp/reference/amqp/exception-handling.html): `ConditionalRejectingErrorHandler`, exception xảy ra trước listener và hành vi reject.
-- [Spring AMQP Reference — Listener Container Configuration](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): `acknowledgeMode`, `channelTransacted`, cấu hình requeue và container.
+- [Spring AMQP Reference — Transactions](https://docs.spring.io/spring-amqp/reference/amqp/transactions.html): `channelTransacted`, database-synchronized transactions, conditional rollback, `RabbitTransactionManager`, and best-effort one-phase commit.
+- [Spring AMQP Reference — Resilience, Recovering from Errors and Broker Failures](https://docs.spring.io/spring-amqp/reference/amqp/resilience-recovering-from-errors-and-broker-failures.html): stateless/stateful retry, `RetryInterceptorBuilder`, `MessageRecoverer`, and error handling.
+- [Spring AMQP Reference — Exception Handling](https://docs.spring.io/spring-amqp/reference/amqp/exception-handling.html): `ConditionalRejectingErrorHandler`, pre-listener exceptions, and rejection behavior.
+- [Spring AMQP Reference — Listener Container Configuration](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): `acknowledgeMode`, `channelTransacted`, requeue and container settings.
 
-**Ghi nhớ:** Transaction quyết định **dữ liệu nào commit**, retry quyết định **thử lại điều gì**, còn chính sách lỗi nghiệp vụ quyết định **khi nào một message đã có kết quả cuối cùng**. Trong Spring AMQP, kết hợp `RabbitTemplate`, `@RabbitListener`, queue, binding, acknowledgement, retry và dead-letter chỉ đáng tin cậy khi người triển khai xác định đúng **ranh giới transaction**, tách lỗi không thể retry khỏi lỗi tạm thời và dùng **idempotency bền vững** để xử lý an toàn sau redelivery.
+**Takeaway:** Transactions decide **which data commits**, retries decide **what gets re-attempted**, and business error policies decide **when a message has reached a final outcome**. In Spring AMQP, combining `RabbitTemplate`, `@RabbitListener`, queues, bindings, acknowledgements, retries, and dead-lettering is only reliable when implementers define accurate **transaction boundaries**, separate non-retryable errors from transient ones, and use **durable idempotency** to handle redeliveries safely.

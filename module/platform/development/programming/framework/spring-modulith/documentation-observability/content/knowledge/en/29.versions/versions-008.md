@@ -1,37 +1,37 @@
-# Kiểm tra thay đổi Micrometer hoặc tracer bridge
+# Checking Micrometer or Tracer Bridge Changes
 
-## 1. Mục tiêu và bài toán
+## 1. Objective and Problem Statement
 
-Trong một ứng dụng Spring Boot dùng **Spring Modulith**, mã nguồn định nghĩa các **application module** và ranh giới phụ thuộc; còn **Micrometer**, **Actuator** và hệ thống tracing cung cấp bằng chứng về tương tác giữa các module trong lúc vận hành. Sau khi nâng cấp Spring Boot, Spring Modulith, Micrometer hoặc chuyển **tracer bridge** từ Brave sang OpenTelemetry (hay ngược lại), nghiệp vụ có thể vẫn thành công nhưng metric biến mất, span đổi tên, listener bất đồng bộ mất trace ID hoặc dashboard không còn nối các thao tác với nhau.
+In a Spring Boot application using **Spring Modulith**, source code defines **application modules** and dependency boundaries, while **Micrometer**, **Actuator**, and the tracing system supply runtime evidence of interactions between modules. After upgrading Spring Boot, Spring Modulith, or Micrometer, or switching the **tracer bridge** from Brave to OpenTelemetry (or vice versa), business operations may still succeed while metrics vanish, spans rename, asynchronous listeners lose trace IDs, or dashboards stop linking operations together.
 
-Bài **Kiểm tra thay đổi Micrometer hoặc tracer bridge** thuộc chương **Phiên bản** của **Spring Modulith Documentation & Observability** giúp xác định sự cố thuộc tầng dependency, instrumentation, propagation hay xuất telemetry. Trọng tâm là **đối chiếu trước/sau bằng chứng có thể tái hiện**, gồm module graph, Actuator, event metrics, tracing và context propagation.
+The lesson **Checking Micrometer or Tracer Bridge Changes** in the **Versions** chapter of **Spring Modulith Documentation & Observability** helps pinpoint whether a failure lies in dependencies, instrumentation, propagation, or telemetry export. The focus is **reproducible before/after evidence comparison**, covering the module graph, Actuator, event metrics, tracing, and context propagation.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Ghi lại bộ phiên bản trước và sau nâng cấp bằng dependency tree thực sự được resolve.
-2. Phân biệt **MeterRegistry**, **ObservationRegistry**, **Micrometer Tracing**, bridge và exporter.
-3. Viết canary test kiểm tra counter, active span và dữ liệu span sau export.
-4. Kiểm tra việc truyền context qua HTTP, **@Async**, event sau commit và retry.
-5. Đối chiếu module graph của source với runtime evidence mà không nhầm quan hệ phụ thuộc với luồng event.
-6. Đề xuất rollout và rollback dựa trên kiểm thử tương thích thay vì chỉ dựa vào việc ứng dụng khởi động được.
+1. Record pre- and post-upgrade version sets from the actually resolved dependency tree.
+2. Distinguish **MeterRegistry**, **ObservationRegistry**, **Micrometer Tracing**, bridges, and exporters.
+3. Write a canary test verifying counters, active spans, and exported span data.
+4. Verify context propagation across HTTP, **@Async**, post-commit events, and retries.
+5. Cross-check the source module graph against runtime evidence without confusing dependency direction with event flow.
+6. Propose rollout and rollback plans grounded in compatibility tests rather than mere application startup.
 
-Ví dụ minh họa sử dụng hệ sinh thái **Java 17+, Spring Boot 3.x, Spring Framework 6.x, Spring Modulith và Micrometer Tracing**. Số minor/patch của các thư viện thay đổi theo bản Spring Boot/BOM; khi thực hành cần tra **bảng tương thích và release notes đúng phiên bản dự án**, không mặc định một con số là bản mới nhất.
+Illustrative examples use the **Java 17+, Spring Boot 3.x, Spring Framework 6.x, Spring Modulith, and Micrometer Tracing** ecosystem. Minor/patch versions vary with your Spring Boot/BOM release; in practice, consult the **compatibility matrix and release notes for your project's exact version** instead of assuming any single number is the latest.
 
-## 2. Đọc đúng kiến trúc observability
+## 2. Reading the Observability Architecture Correctly
 
-Các thành phần liên quan có chức năng khác nhau:
+Each participating component serves a distinct role:
 
-| Thành phần | Vai trò | Dấu hiệu thay đổi phiên bản |
+| Component | Role | Signals of a version change |
 | --- | --- | --- |
-| **Spring Modulith core/docs/test** | Phân tích application module, kiểm tra ranh giới, xuất module graph. | Module được phát hiện khác, đồ thị phụ thuộc hoặc kết quả verify đổi. |
-| **Spring Modulith observability** | Tích hợp quan sát tương tác module vào hạ tầng Micrometer. | Thiếu hoặc đổi observation/span của tương tác liên module. |
-| **Micrometer Observation** | Quản lý observation, lifecycle, context và handler. | Có observation nhưng không được chuyển sang metric/span như trước. |
-| **Micrometer Core** | API meter, counter/timer/gauge và **MeterRegistry**. | Tên meter, measurement hoặc tag thay đổi. |
-| **Micrometer Tracing** | Abstraction **Tracer**, **Span**, scope và propagation. | Current span, trace ID hoặc parent/link không như kỳ vọng. |
-| **Tracer bridge** | **micrometer-tracing-bridge-otel** hoặc **micrometer-tracing-bridge-brave**. | Tracer sử dụng backend/scope/propagator khác. |
-| **SDK và exporter** | OpenTelemetry SDK/SpanExporter hoặc Brave reporter; chuyển span đến backend. | Span đã tạo nhưng không đến collector. |
-| **Context propagation** | Chụp/khôi phục ngữ cảnh khi đổi thread; inject/extract qua HTTP hoặc message. | Listener có trace độc lập, MDC mất dữ liệu. |
-| **Actuator** | Công bố health, metrics và metadata tùy cấu hình/endpoint. | Endpoint, quyền truy cập hoặc cấu hình exposure đổi. |
+| **Spring Modulith core/docs/test** | Analyzes application modules, verifies boundaries, outputs module graphs. | Detected modules, dependency graph, or `verify()` outcomes change. |
+| **Spring Modulith observability** | Integrates module interaction observation into Micrometer infrastructure. | Missing or altered observations/spans for inter-module interactions. |
+| **Micrometer Observation** | Manages observations, lifecycle, context, and handlers. | Observations exist yet no longer convert to metrics/spans as before. |
+| **Micrometer Core** | Meter API, counters/timers/gauges, and **MeterRegistry**. | Meter names, measurements, or tags change. |
+| **Micrometer Tracing** | **Tracer**, **Span**, scope, and propagation abstractions. | Current span, trace ID, or parent/link differs from expectations. |
+| **Tracer bridge** | **micrometer-tracing-bridge-otel** or **micrometer-tracing-bridge-brave**. | Tracer uses a different backend/scope/propagator. |
+| **SDK and exporter** | OpenTelemetry SDK/SpanExporter or Brave reporter; sends spans to backend. | Spans created yet fail to reach collector. |
+| **Context propagation** | Captures/restores context across thread switches; injects/extracts over HTTP or messages. | Listener starts an isolated trace; MDC loses values. |
+| **Actuator** | Exposes health, metrics, and metadata per configuration/endpoints. | Endpoint, access permissions, or exposure config changed. |
 
 ~~~mermaid
 flowchart TD
@@ -50,49 +50,49 @@ flowchart TD
     CP --> TR
 ~~~
 
-**Điều quan trọng:** bridge chỉ kết nối abstraction Micrometer Tracing với hệ tracing cụ thể. Bridge **không** đồng nghĩa với exporter; việc có bridge trên classpath chưa chứng minh span được xuất. Tương tự, Spring Modulith có thể sinh module graph chính xác nhưng không có runtime trace nếu không instrument hoặc không kết nối tracing pipeline.
+**Crucial distinction:** a bridge only connects the Micrometer Tracing abstraction to a specific tracing system. A bridge does **not** equate to an exporter; having a bridge on the classpath does not prove spans are exported. Likewise, Spring Modulith can produce an accurate module graph with zero runtime traces if instrumentation is missing or the tracing pipeline is disconnected.
 
-Đổi bridge cũng không tự động chuyển đổi reporter của hệ trước: đường truyền span của Brave và **SpanExporter** của OpenTelemetry là các cơ chế riêng. Không nên để cả hai bridge trên runtime classpath như một dạng “dự phòng”.
+Switching bridges also does not automatically convert the prior system's reporter: Brave span reporting and OpenTelemetry's **SpanExporter** are distinct mechanisms. Never leave both bridges on the runtime classpath as a "fallback."
 
-## 3. Tạo baseline có thể đối chiếu
+## 3. Creating a Comparable Baseline
 
-Trước khi thay dependency, chụp thông tin của đúng **artifact đang chạy**. Cùng một tên service trên dashboard có thể đại diện cho nhiều bản deploy, nhiều profile và nhiều mức sampling.
+Before changing dependencies, capture data from the exact **running artifact**. A single service name on a dashboard can represent multiple deployments, profiles, and sampling rates.
 
-| Nhóm | Trước khi đổi | Sau khi đổi | Cách xác minh |
+| Group | Before change | After change | How to verify |
 | --- | --- | --- | --- |
-| Build | Git revision, build ID, Java, Boot, Modulith | Revision và BOM đích | So đúng artifact và thời gian deploy. |
-| Classpath | Micrometer Core/Observation/Tracing, bridge, SDK, exporter | Bộ resolved mới | Dependency tree, effective build. |
-| Cấu hình | Profile, sampling, propagation, exporter address | Cấu hình thực nhận | Startup logs và bean/property thực. |
-| Module source | ApplicationModules.verify() và module graph | Kết quả cùng loại | Đánh giá vi phạm boundary riêng biệt. |
-| Metrics | Tên, tags, giá trị counter/timer | Tên/tags/measurement mới | Canh cùng một kịch bản và số lần gọi. |
-| Tracing | TraceId, spanId, parentSpanId/link, tên span | Raw span từ bản mới | Đọc exporter/test collector, lưu ý sampling. |
-| Event | Event ID, consumer, trạng thái và số lần retry | Tình trạng sau nâng cấp | Đối chiếu event publication và nghiệp vụ. |
-| HTTP/message | Headers phát ra và nhận vào | Headers thực tế | Kiểm tra W3C/B3 và carrier. |
+| Build | Git revision, build ID, Java, Boot, Modulith | Target revision and BOM | Match exact artifact and deployment timestamp. |
+| Classpath | Micrometer Core/Observation/Tracing, bridge, SDK, exporter | Newly resolved set | Dependency tree, effective build. |
+| Configuration | Profile, sampling, propagation, exporter address | Effective configuration | Startup logs and live beans/properties. |
+| Module source | `ApplicationModules.verify()` and module graph | Equivalent output | Evaluate boundary violations separately. |
+| Metrics | Names, tags, counter/timer measurements | New names/tags/measurements | Run identical scenario and call counts. |
+| Tracing | TraceId, spanId, parentSpanId/link, span name | Raw spans from new build | Inspect exporter/test collector; account for sampling. |
+| Events | Event ID, consumer, status, retry count | Post-upgrade behavior | Correlate event publications and business outcomes. |
+| HTTP/messaging | Outbound and inbound headers | Actual headers | Inspect W3C/B3 and carriers. |
 
-Một mẫu ghi nhận dành cho test:
+Sample test record template:
 
 ~~~text
 scenario: POST /orders -> publish OrderPlaced -> billing listener
-source_revision: <commit-thuc-te>
-runtime_revision: <commit-thuc-te>
+source_revision: <actual-commit>
+runtime_revision: <actual-commit>
 runtime_profile: integration
-sampling: 1.0 (chỉ cho test)
+sampling: 1.0 (test only)
 bridge: otel
 metric: orders.placed{result="success"}
 span: orders.place -> billing.on-event
-event_outcome: billing đã xử lý xong
-trace_evidence: <trace-id-hoac-link-tu-test>
+event_outcome: billing finished processing
+trace_evidence: <trace-id-or-link-from-test>
 ~~~
 
-Các chuỗi trên là ví dụ định dạng, không phải dữ liệu đã thu thập. Nếu dashboard không thấy span do sampling hoặc retention, ghi **chưa có bằng chứng**; không tự kết luận lời gọi giữa các module không tồn tại.
+The strings above illustrate formatting only, not collected data. If a dashboard shows no spans due to sampling or retention, record **insufficient evidence** rather than assuming inter-module calls never happened.
 
-## 4. Quản lý tương thích phiên bản và dependency
+## 4. Managing Version and Dependency Compatibility
 
-### 4.1. Dùng BOM phù hợp
+### 4.1. Using Matching BOMs
 
-**Spring Boot BOM** thường quản lý các dependency Micrometer và OpenTelemetry liên quan; **Spring Modulith BOM** quản lý hệ artifact Modulith. Chọn Modulith BOM theo **ma trận tương thích với Spring Boot** của dự án, tránh override từng thư viện độc lập mà chưa kiểm tra kết quả.
+The **Spring Boot BOM** typically manages Micrometer and OpenTelemetry dependencies; the **Spring Modulith BOM** manages Modulith artifacts. Choose the Modulith BOM from your project's **Spring Boot compatibility matrix**, avoiding ad-hoc individual library overrides without verification.
 
-Ví dụ phần dependency Maven dưới đây giả định dự án đã có Boot parent hoặc đã import Boot BOM, đồng thời khai báo property version cho Modulith trong cấu hình build:
+The Maven snippet below assumes the project already uses the Boot parent or imports the Boot BOM, and declares a Modulith version property in the build configuration:
 
 ~~~xml
 <dependencyManagement>
@@ -123,11 +123,11 @@ Ví dụ phần dependency Maven dưới đây giả định dự án đã có B
 </dependencies>
 ~~~
 
-**CHOOSE_COMPATIBLE_MODULITH_VERSION** là chỗ cần thay bằng version hợp lệ đã được kiểm chứng, không phải một version có thật để copy chạy nguyên xi. Nếu chọn Brave, thay bằng **micrometer-tracing-bridge-brave** và cấu hình tracing backend tương ứng. Không kéo cả hai bridge vào production để “so sánh tự động”.
+**CHOOSE_COMPATIBLE_MODULITH_VERSION** is a placeholder to replace with a verified valid version, not a literal version to copy verbatim. If selecting Brave, swap in **micrometer-tracing-bridge-brave** and configure the matching tracing backend. Never ship both bridges in production to "compare automatically."
 
-### 4.2. Kiểm tra dependency resolved
+### 4.2. Inspecting Resolved Dependencies
 
-Trong dự án Maven hoặc Gradle, có thể tự chạy các lệnh thích hợp:
+In Maven or Gradle projects, run the appropriate inspection commands:
 
 ~~~bash
 ./mvnw dependency:tree -Dverbose
@@ -140,36 +140,36 @@ Trong dự án Maven hoặc Gradle, có thể tự chạy các lệnh thích h�
 ./gradlew dependencyInsight --dependency opentelemetry --configuration runtimeClasspath
 ~~~
 
-Lưu **dependency tree trước/sau** để reviewer kiểm tra các điểm:
+Save **before/after dependency trees** so reviewers can verify:
 
-- **micrometer-core**, **micrometer-observation** và **micrometer-tracing** được giải quyết theo các bản tương thích; không có override cũ bất ngờ.
-- Bridge OTel/Brave phù hợp với **micrometer-tracing** đang dùng.
-- OpenTelemetry API, SDK và exporters không bị trộn các nhánh version do dependency truyền tiếp.
-- Starter Spring Modulith observability tương thích với Spring Framework/Boot.
-- Có **io.micrometer:context-propagation** nếu code cần snapshot/restore context qua executor.
-- Không có bridge thừa hoặc hai SDK/reporter sản xuất span vào hai đường không chủ ý.
-- Dependency test như **opentelemetry-sdk-testing** không bị đưa vào production classpath.
+- **micrometer-core**, **micrometer-observation**, and **micrometer-tracing** resolve to compatible versions with no unexpected legacy overrides.
+- The OTel/Brave bridge aligns with the active **micrometer-tracing**.
+- OpenTelemetry API, SDK, and exporters do not mix version lines via transitive dependencies.
+- The Spring Modulith observability starter matches Spring Framework/Boot.
+- **io.micrometer:context-propagation** is present if code snapshots/restores context across executors.
+- No redundant bridge or dual SDKs/reporters emit spans down unintended pipelines.
+- Test dependencies such as **opentelemetry-sdk-testing** do not leak onto the production classpath.
 
-**Compile PASS chưa đủ**: lỗi **NoSuchMethodError**, thiếu handler hoặc mất parent trace có thể chỉ xuất hiện khi chạy. Nếu chủ động override một version vì bảo mật, ghi lại phạm vi override và chạy toàn bộ test tương thích của đường observability.
+**Compile PASS is insufficient:** **NoSuchMethodError**, missing handlers, or lost parent traces may surface only at runtime. If you intentionally override a version for security reasons, document the override scope and run full observability compatibility tests.
 
-## 5. Lỗi điển hình sau khi đổi tracer bridge
+## 5. Typical Failures After Switching Tracer Bridges
 
-| Trường hợp | Nguyên nhân khả dĩ | Cách xác minh |
+| Case | Likely cause | How to verify |
 | --- | --- | --- |
-| Có counter, không có span | Tracing handler không đăng ký, bridge thiếu, sampling hoặc exporter sai. | Canary Observation + currentSpan + exporter in-memory. |
-| Span có trong process nhưng dashboard trống | OTLP/Zipkin endpoint, TLS, auth, collector, sampling hoặc retention. | Xem SDK/exporter logs và test collector. |
-| Có hai bean Tracer hoặc SDK | Bridge hoặc auto-configuration trùng, custom bean và starter cùng tạo pipeline. | Kiểm tra bean definitions và dependency tree. |
-| HTTP service B tạo trace mới | Producer inject W3C nhưng consumer chỉ đọc B3, hoặc thiếu header. | Capture headers và cấu hình propagator hai đầu. |
-| @Async listener tạo trace mới | Executor không khôi phục context; task submit ngoài scope. | Ghi current span ở submit/đầu listener, kiểm tra executor. |
-| MDC có traceId nhưng span không nối | Chỉ copy MDC string, không chuyển Micrometer/OpenTelemetry context. | Kiểm tra **Tracer.currentSpan()** và span thật. |
-| Span/timer đổi tên hoặc tags khác | Observation convention/instrumentation thay phiên bản. | So raw span attributes/meter IDs, kiểm tra migration notes. |
-| Event retry tạo nhiều span | At-least-once delivery, listener nhiều attempt hoặc replay. | Theo dõi **eventId + consumer + attempt** và publication status. |
+| Counter exists, no spans | Tracing handler unregistered, missing bridge, wrong sampling or exporter. | Canary Observation + `currentSpan` + in-memory exporter. |
+| Spans exist in-process, dashboard empty | OTLP/Zipkin endpoint, TLS, auth, collector, sampling, or retention. | Inspect SDK/exporter logs and test collector. |
+| Two `Tracer` beans or SDKs | Duplicate bridge or auto-configuration; custom bean competes with starter pipeline. | Inspect bean definitions and dependency tree. |
+| HTTP service B starts a new trace | Producer injects W3C while consumer reads only B3, or headers stripped. | Capture headers and align propagators on both ends. |
+| `@Async` listener starts a new trace | Executor fails to restore context; task submitted outside scope. | Log current span at submit and listener entry; inspect executor. |
+| MDC has `traceId`, spans disconnected | Copied MDC string only without propagating Micrometer/OpenTelemetry context. | Check **`Tracer.currentSpan()`** and actual spans. |
+| Span/timer renamed or tags changed | Observation convention/instrumentation version changed. | Compare raw span attributes/meter IDs; read migration notes. |
+| Event retries spawn multiple spans | At-least-once delivery, multiple listener attempts, or replay. | Track **eventId + consumer + attempt** and publication status. |
 
-Khi chuyển Brave sang OTel, cần kiểm tra cả **sampler**, **propagator** và **reporter/exporter**. Chỉ thay Maven artifact bridge mà giữ nguyên cấu hình exporter của hệ cũ có thể khiến ứng dụng sinh span nhưng không còn gửi được tới backend.
+When migrating from Brave to OTel, verify **sampler**, **propagator**, and **reporter/exporter** together. Swapping only the Maven bridge artifact while leaving legacy exporter settings can leave the app producing spans that never reach the backend.
 
-## 6. Canh một phép đo có tên ổn định để test hồi quy
+## 6. Anchoring a Stable Canary Measurement for Regression Testing
 
-Trước khi dựa vào các span tự động của Spring Modulith (có thể đổi naming giữa phiên bản), hãy viết một **canary** chủ động tạo observation và counter trong module **orders**.
+Before relying on Spring Modulith's automatic spans (whose naming can evolve across versions), write a **canary** that explicitly creates an observation and counter inside the **orders** module.
 
 ~~~java
 package com.example.shop.orders;
@@ -217,17 +217,17 @@ public class ObservationProbe {
 }
 ~~~
 
-**orders.probe.calls** là counter tăng bằng code. **orders.probe** là observation được Micrometer xử lý bằng các handler đã đăng ký. Nếu tracing handler và bridge hoạt động, observation có thể tạo span; **currentSpan()** trong observation phải cho thấy context span hoạt động. Nếu counter tăng nhưng **traceId == null**, trước tiên xem lại tracing handler và bridge, chưa vội sửa Spring Modulith.
+**orders.probe.calls** is a counter incremented explicitly in code. **orders.probe** is an observation processed by Micrometer's registered handlers. If the tracing handler and bridge are active, the observation creates a span; **`currentSpan()`** inside the observation must expose an active span context. If the counter increments while **`traceId == null`**, inspect the tracing handler and bridge before blaming Spring Modulith.
 
-Một observation cũng có thể được metrics handler ghi timer theo convention. **Counter thủ công** và **timer observation** là hai measurement khác nhau; đừng áp đặt giả định rằng mỗi observation tự động tạo một counter cùng tên.
+An observation may also produce a timer via the metrics handler according to convention. A **manual counter** and an **observation timer** are two separate measurements; do not assume every observation automatically creates a counter with the same name.
 
-Đặc biệt, tránh đưa **orderId**, **traceId**, email hoặc eventId vào metric tags: chúng có cardinality cao. Dùng các tag hữu hạn như **module**, **operation** và **result**; định danh tương quan nên đặt trong trace/log được bảo vệ.
+In particular, avoid putting **orderId**, **traceId**, emails, or `eventId` into metric tags: they carry high cardinality. Use bounded tags such as **module**, **operation**, and **result**; place correlation identifiers in protected traces and logs.
 
-## 7. Integration test với exporter giả của OpenTelemetry
+## 7. Integration Testing with OpenTelemetry's In-Memory Exporter
 
-Với phương án **micrometer-tracing-bridge-otel**, test có thể dùng **InMemorySpanExporter** để xác nhận span thực được kết thúc và xuất trong bộ nhớ, không phụ thuộc collector ngoài. Với Brave, cần dùng test span handler phù hợp của Brave; **InMemorySpanExporter** không tự nhận span từ một pipeline Brave.
+With **micrometer-tracing-bridge-otel**, tests can use **InMemorySpanExporter** to verify real spans finish and export in memory without an external collector. With Brave, use Brave's corresponding test span handler; **InMemorySpanExporter** does not capture spans from a Brave pipeline.
 
-Trong test classpath, cần **spring-boot-starter-test**, **opentelemetry-sdk-testing**, và **opentelemetry-sdk** phiên bản tương thích. Ví dụ cấu hình test:
+The test classpath requires **spring-boot-starter-test**, **opentelemetry-sdk-testing**, and a compatible **opentelemetry-sdk** version. Sample test configuration:
 
 ~~~java
 package com.example.shop;
@@ -268,7 +268,7 @@ class InMemoryTracingConfig {
 }
 ~~~
 
-Một bài kiểm thử gọi probe:
+A test exercising the probe:
 
 ~~~java
 package com.example.shop;
@@ -318,7 +318,7 @@ class TracerBridgeRegressionTest {
 }
 ~~~
 
-Trong **src/test/resources/application-test.yml**, có thể cho phép sampling 100%:
+In **src/test/resources/application-test.yml**, enable 100% sampling:
 
 ~~~yaml
 management:
@@ -327,26 +327,26 @@ management:
       probability: 1.0
 ~~~
 
-**Điều kiện bắt buộc của test:** **ObservationRegistry** phải có tracing observation handler; Micrometer bridge phải dùng **chính OpenTelemetry SDK** đã nối với exporter giả. **@Primary** chỉ giúp ưu tiên bean lúc inject, không tự tắt exporter mạng hoặc sửa mọi auto-configuration khi tồn tại nhiều SDK. Hãy kiểm tra bean thực tế và vô hiệu hóa exporter thật trong profile test theo đúng property của phiên bản Boot đang dùng.
+**Mandatory test preconditions:** **ObservationRegistry** must have the tracing observation handler; the Micrometer bridge must use **the exact OpenTelemetry SDK** wired to the in-memory exporter. **@Primary** only prioritizes bean injection—it does not disable network exporters or fix conflicting auto-configurations when multiple SDKs exist. Inspect active beans and disable real exporters in the `test` profile using the properties matching your Boot version.
 
-**SimpleSpanProcessor** xuất ngay khi span kết thúc, phù hợp với canary đồng bộ. Với listener bất đồng bộ, đợi task hoàn tất bằng condition và timeout rõ ràng. Không chạy song song các test cùng reset một exporter in-memory vì có thể xóa span của test khác.
+**SimpleSpanProcessor** exports immediately upon span completion, fitting synchronous canaries. For async listeners, wait for task completion with explicit conditions and timeouts. Never run tests in parallel if they reset a shared in-memory exporter, as one test could clear another's spans.
 
-Canary này xác minh đường **Observation → Tracer/bridge → exporter**, chưa chứng minh các span tự sinh liên module của Spring Modulith hay giao thức OTLP qua HTTP. Cần các bài test riêng cho những điểm đó.
+This canary verifies the **Observation → Tracer/bridge → exporter** path; it does not yet prove Spring Modulith's automatic inter-module spans or OTLP over HTTP. Write dedicated tests for those.
 
-## 8. Kiểm tra context propagation khi nâng cấp
+## 8. Checking Context Propagation During Upgrades
 
-### 8.1. Qua HTTP và messaging
+### 8.1. Across HTTP and Messaging
 
-Hai đầu giao tiếp phải hiểu định dạng propagation thực tế. Các định dạng phổ biến:
+Both communication endpoints must agree on the active propagation format. Common formats:
 
-| Định dạng | Header quan trọng | Lỗi cần thử |
+| Format | Key headers | Failures to test |
 | --- | --- | --- |
-| **W3C Trace Context** | **traceparent**, có thể **tracestate** | Producer gửi nhưng consumer không extract hoặc proxy làm mất header. |
-| **B3 single** | **b3** | Consumer chỉ đọc B3 multi hoặc W3C. |
-| **B3 multi** | **X-B3-TraceId**, **X-B3-SpanId** và các header liên quan | Một số header bị chặn hoặc không đồng bộ. |
-| **Baggage** | Theo convention của tracing stack | Giá trị cần truyền bị mất hoặc truyền quá nhiều dữ liệu nhạy cảm. |
+| **W3C Trace Context** | **traceparent**, optionally **tracestate** | Producer sends yet consumer fails to extract, or proxy strips header. |
+| **B3 single** | **b3** | Consumer reads only B3 multi or W3C. |
+| **B3 multi** | **X-B3-TraceId**, **X-B3-SpanId**, and related headers | Some headers blocked or mismatched. |
+| **Baggage** | Per tracing stack convention | Needed values dropped or sensitive data leaked. |
 
-Ví dụ request W3C hợp lệ về mặt cấu trúc:
+Example structurally valid W3C request:
 
 ~~~http
 POST /api/orders HTTP/1.1
@@ -357,11 +357,11 @@ traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01
 {"orderId":"ORD-TEST-001"}
 ~~~
 
-Sau đổi bridge, kiểm tra header **đã phát** trên HTTP/message và **header đã nhận** ở consumer. Không suy ra định dạng mặc định từ tên bridge: cấu hình propagator, phiên bản Spring Boot, instrumentation và các client/server library cùng quyết định. Nếu cần hỗ trợ W3C và B3 trong thời gian chuyển đổi, xác minh khả năng nhận/ghi của cả hai đầu bằng integration test.
+After switching bridges, inspect **outbound** headers on HTTP/messages and **inbound** headers at the consumer. Do not guess the default format from the bridge name: propagator settings, Spring Boot version, instrumentation, and client/server libraries jointly determine it. If both W3C and B3 must be supported during a transition, verify read/write behavior at both ends via integration tests.
 
-### 8.2. Qua executor và event async
+### 8.2. Across Executors and Async Events
 
-Với cùng một process, context hiện hành thường gắn với scope/thread. Khi **@Async** chạy trên thread khác, **ThreadLocal không tự sao chép**. Spring Framework 6.1+ và **io.micrometer:context-propagation** hỗ trợ **ContextPropagatingTaskDecorator**:
+Within a single process, current context normally binds to a scope/thread. When **@Async** runs on another thread, **`ThreadLocal` does not copy automatically**. Spring Framework 6.1+ and **io.micrometer:context-propagation** provide **ContextPropagatingTaskDecorator**:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -386,44 +386,44 @@ class ModuleAsyncConfig {
 }
 ~~~
 
-Listener minh họa:
+Illustrative listener:
 
 ~~~java
 @Async("moduleEventExecutor")
 @EventListener
 public void on(OrderPlaced event) {
-    // Tạo observation trong listener; so traceId với publisher.
+    // Create observation in listener; compare traceId against publisher.
 }
 ~~~
 
-Phải đặt method listener trong bean Spring và import các annotation tương ứng. **Decorator chỉ áp dụng cho task đi qua executor này**. Nếu Spring Modulith **@ApplicationModuleListener** dùng executor khác, khai báo bean trên chưa khắc phục được gì.
+Place the listener method inside a Spring bean and import the matching annotations. **The decorator applies only to tasks submitted through this executor.** If Spring Modulith's **@ApplicationModuleListener** uses a different executor, declaring this bean alone will not fix it.
 
-Sự kiện xử lý **sau transaction commit** cũng cần đánh giá khác: context của observation publisher có thể đã rời scope trước khi callback submit task. Decorator chỉ chuyển context còn hiện hành lúc submit; nó không thể tái tạo parent đã mất. Với event qua broker, retry/replay sau restart, cần truyền context bằng message headers hoặc dùng span link/correlation ID theo chính sách.
+Events processed **after transaction commit** require separate evaluation: the publisher's observation scope may already have closed before the callback submits the task. The decorator only propagates context that is still active at submission time; it cannot resurrect a closed parent scope. For events over a broker, retries, or post-restart replays, propagate context via message headers or use span links/correlation IDs per policy.
 
-Khi kịch bản đơn giản submit task lúc span publisher còn active, assert:
+In a simple scenario submitting the task while the publisher span is still active, assert:
 
 ~~~text
 publisher.traceId == listener.traceId
 listener.parentSpanId == publisher.spanId
 ~~~
 
-Nếu có span trung gian, after-commit callback hoặc messaging, parent trực tiếp có thể khác. Có thể kiểm chứng **ancestor, span links hoặc correlation ID** phù hợp thay vì ép mọi event thành child trực tiếp của HTTP request.
+If intermediate spans, after-commit callbacks, or messaging sit in between, the immediate parent may differ. Verify **ancestor relationships, span links, or correlation IDs** rather than forcing every event to be a direct child of the HTTP request span.
 
-**Lưu ý:** sao chép **MDC** có thể làm traceId hiện trong log nhưng không khôi phục span scope. Kiểm tra **Tracer.currentSpan()** và span đã export để xác nhận propagation thực.
+**Note:** copying **MDC** may display `traceId` in logs without restoring the span scope. Always check **`Tracer.currentSpan()`** and exported spans to confirm real propagation.
 
-## 9. Spring Modulith module graph và event metrics sau thay đổi
+## 9. Spring Modulith Module Graph and Event Metrics After Changes
 
-Đồ thị module source và dữ liệu runtime không mang cùng ý nghĩa:
+The source module graph and runtime telemetry represent different concepts:
 
 ~~~text
-Source:  billing --(tham chiếu OrderPlaced)--> orders
-Runtime: orders --(publish OrderPlaced)--> billing
-Tracing: orders.place --> billing.on-event (nếu có context/link)
+Source:  billing --(references OrderPlaced)--> orders
+Runtime: orders --(publishes OrderPlaced)--> billing
+Tracing: orders.place --> billing.on-event (if context/link exists)
 ~~~
 
-Hai mũi tên source/runtime có thể ngược chiều vì một bên biểu diễn **dependency kiểu Java**, một bên biểu diễn **luồng event**. Đừng coi đó là architecture drift.
+The source and runtime arrows can point in opposite directions because one represents **Java type dependencies** and the other represents **event flow**. Do not mistake this for architecture drift.
 
-Kiểm tra source bằng **ApplicationModules**:
+Verify source structure with **ApplicationModules**:
 
 ~~~java
 package com.example.shop;
@@ -439,63 +439,63 @@ class ModuleArchitectureTest {
 }
 ~~~
 
-Nếu dự án dùng **Documenter** để sinh module graph hoặc Actuator để hiển thị metadata module, hãy tạo bản chụp **cùng revision đang chạy**. **ApplicationModules.verify()** PASS chỉ nói các quy tắc ranh giới source được thỏa mãn, chưa chứng minh span runtime có được tạo/export.
+If the project uses **Documenter** for module graphs or Actuator for module metadata, capture snapshots from the **exact running revision**. Passing **`ApplicationModules.verify()`** only proves source boundary rules hold; it does not prove runtime spans are created or exported.
 
-Để kiểm tra event sau nâng cấp, so dữ liệu nghiệp vụ và event publication registry (khi dự án cấu hình), đối chiếu **eventId + consumer + attempt + status**. Một event có thể đến nhiều consumer, một consumer có thể retry, nên số lượng publication không đương nhiên bằng số span/timer của listener. Thiếu span cũng không chứng minh event không được giao.
+To verify events after an upgrade, inspect business state and the event publication registry (when configured), correlating **eventId + consumer + attempt + status**. One event can reach multiple consumers and one consumer can retry, so publication count does not necessarily equal listener span/timer count. Nor does a missing span prove an event was never delivered.
 
-Nếu tên observation/span nội bộ của Spring Modulith đổi giữa phiên bản, nên xác minh contract của bản mới trước khi cập nhật dashboard hoặc test. Không khóa ứng dụng vào tên implementation detail nếu tên đó không được cam kết ổn định; ưu tiên evidence về module identity, trace linkage, outcome và lượng event phù hợp.
+If Spring Modulith's internal observation/span names change between versions, verify the new version's contract before updating dashboards or tests. Avoid coupling applications to internal implementation names unless stability is guaranteed; prioritize evidence of module identity, trace linkage, outcomes, and accurate event counts.
 
-## 10. Triage theo triệu chứng
+## 10. Symptom-Based Triage
 
-| Triệu chứng | Cần kiểm tra đầu tiên |
+| Symptom | Check first |
 | --- | --- |
-| **NoClassDefFoundError** hoặc **NoSuchMethodError** | Dependency resolved/BOM; trộn version Micrometer hoặc SDK. |
-| Counter vẫn có, timer observation mất | Metrics observation handler và meter convention. |
-| Metric vẫn có, span trống | Tracing handler, bridge, sampler, SDK và exporter. |
-| Canary có span, collector không nhận | URL/protocol/auth/TLS, OTLP/Zipkin reporter, network, sampling/retention. |
-| HTTP client và server có hai traceId | Trace headers, W3C/B3 propagator và instrumentation của cả hai đầu. |
-| Listener @Async có traceId mới | Executor thực tế, ContextPropagatingTaskDecorator và thời điểm submit. |
-| Listener sau commit có root span mới | Scope publisher hết trước callback; chọn linkage phù hợp với lifecycle. |
-| Log có traceId nhưng span không có | MDC được copy độc lập, sampling hoặc bridge chưa nối. |
-| Dashboard mất metric sau nâng version | Tên/tag/đơn vị meter đổi, dashboard filter hoặc exporter. |
-| Graph module khác nhưng nghiệp vụ không đổi | So source revision, quy tắc phát hiện module và named interfaces. |
-| Event metrics có nhưng thiếu span | Listener có chạy không, instrumentation có tạo span không, exporter/sampling ra sao. |
+| **NoClassDefFoundError** or **NoSuchMethodError** | Resolved dependencies/BOM; mixed Micrometer or SDK versions. |
+| Counter exists, timer observation missing | Metrics observation handler and meter conventions. |
+| Metrics exist, spans empty | Tracing handler, bridge, sampler, SDK, and exporter. |
+| Canary produces spans, collector receives none | URL/protocol/auth/TLS, OTLP/Zipkin reporter, network, sampling/retention. |
+| HTTP client and server have two `traceId`s | Trace headers, W3C/B3 propagators, and instrumentation on both ends. |
+| `@Async` listener gets a new `traceId` | Actual executor, `ContextPropagatingTaskDecorator`, and submission timing. |
+| Post-commit listener starts a new root span | Publisher scope closed before callback; choose lifecycle-appropriate linkage. |
+| Logs show `traceId`, spans missing | MDC copied independently, sampling, or disconnected bridge. |
+| Dashboard loses metrics after version bump | Meter name/tag/unit changed, dashboard filters, or exporter. |
+| Module graph differs while business logic unchanged | Source revision, module detection rules, and named interfaces. |
+| Event metrics exist yet spans missing | Whether listener ran, instrumentation created spans, and exporter/sampling settings. |
 
-Quy trình điều tra từ trong ra ngoài:
+Inside-out investigation order:
 
-1. **Nghiệp vụ:** request và event có thực sự chạy? Listener xử lý thành công, retry hay còn pending?
-2. **Instrumentation:** observation và span có được tạo/kết thúc ở process không?
-3. **Registry/bridge:** **MeterRegistry**, **ObservationRegistry**, **Tracer** và SDK nào đang được inject?
-4. **Propagation:** context có sẵn khi submit/extract qua thread/HTTP/message không?
-5. **Export:** exporter có gửi đúng và collector nhận được không?
-6. **Hiển thị:** dashboard query, filter, sampling, tag, retention và quyền truy cập có còn phù hợp không?
+1. **Business logic:** did the request and event actually execute? Did the listener succeed, retry, or remain pending?
+2. **Instrumentation:** were observations and spans created and finished inside the process?
+3. **Registry/bridge:** which **MeterRegistry**, **ObservationRegistry**, **Tracer**, and SDK instances are injected?
+4. **Propagation:** was context available at submission/extraction across threads, HTTP, and messages?
+5. **Export:** did the exporter send properly and did the collector receive it?
+6. **Presentation:** do dashboard queries, filters, sampling, tags, retention, and access permissions still match?
 
-Không sửa bằng cách bỏ assertion span hoặc bật sampling production 100% vô thời hạn. Mỗi thay đổi cần chứng minh chính xác tầng nào đã được khôi phục.
+Never "fix" issues by deleting span assertions or leaving production sampling at 100% indefinitely. Every fix should prove exactly which layer was restored.
 
-## 11. Ma trận nghiệm thu và kế hoạch rollback
+## 11. Acceptance Matrix and Rollback Plan
 
-| Kịch bản | Bằng chứng trước/sau | Kỳ vọng |
+| Scenario | Before/after evidence | Expectation |
 | --- | --- | --- |
-| Canary đồng bộ | Counter, current traceId, in-memory finished span | Cả metric và tracing pipeline hoạt động. |
-| HTTP inbound/outbound | Captured propagation headers, server trace | Hai đầu liên kết đúng theo chuẩn đã chọn. |
-| Event giữa module | Publication/handler status, observation/span | Event xử lý đúng và có evidence runtime. |
-| Async executor | Thread, trace ID, parent/link | Context được bảo toàn ở task thực sự chạy. |
-| After-commit/replay | Event ID, attempt, span links/correlation | Liên kết nhân quả đúng với lifecycle. |
-| Module source | ApplicationModules.verify(), Documenter graph | Ranh giới được kiểm chứng trên cùng revision. |
-| Collector thật | Exporter logs, span/metric ở test collector | Giao thức, TLS/auth và endpoint hoạt động. |
+| Synchronous canary | Counter, current `traceId`, in-memory finished span | Both metrics and tracing pipelines work. |
+| HTTP inbound/outbound | Captured propagation headers, server trace | Both sides link per the chosen standard. |
+| Inter-module event | Publication/handler status, observation/span | Event processed properly with runtime evidence. |
+| Async executor | Thread, trace ID, parent/link | Context preserved on the thread actually running the task. |
+| After-commit/replay | Event ID, attempt, span links/correlation | Causal links align with lifecycle. |
+| Module source | `ApplicationModules.verify()`, Documenter graph | Boundaries verified on the exact same revision. |
+| Live collector | Exporter logs, spans/metrics in test collector | Protocol, TLS/auth, and endpoint work. |
 
-Thực hiện thay đổi có kiểm soát:
+Execute changes under control:
 
-1. Lưu **baseline** dependency tree, active profile, cấu hình, module graph, metric/span và trạng thái event.
-2. Chọn version Spring Boot/Modulith/Micrometer theo BOM và release/migration notes đúng bản đích.
-3. Chỉ thay đổi **một nhóm lớn mỗi lượt** (ví dụ nâng BOM trước, đổi bridge sau) để xác định nguyên nhân nếu regression xuất hiện.
-4. Loại bridge/exporter cũ không còn dùng, kiểm tra resolved classpath.
-5. Chạy canary, architecture test, async/event test và integration test đến collector test.
-6. So raw metrics/spans, tên/tag, propagation headers, kết quả xử lý event và chi phí/cardinality.
-7. Deploy ở staging hoặc canary với sampling, retention và giới hạn an toàn.
-8. Nếu fail, rollback **artifact và cấu hình tương thích đã được xác nhận**, không chỉ hạ version một thư viện bất kỳ.
+1. Save **baseline** dependency tree, active profile, configuration, module graph, metrics/spans, and event state.
+2. Select Spring Boot/Modulith/Micrometer versions using BOMs and the target version's release/migration notes.
+3. Change only **one major group per step** (e.g. upgrade BOM first, swap bridge second) to isolate regressions.
+4. Remove obsolete bridges/exporters and inspect the resolved classpath.
+5. Run canary, architecture, async/event, and integration tests against a test collector.
+6. Compare raw metrics/spans, names/tags, propagation headers, event outcomes, and cost/cardinality.
+7. Deploy to staging or canary with safe sampling, retention, and guardrails.
+8. On failure, roll back the **verified compatible artifact and configuration together**, rather than downgrading one arbitrary library.
 
-Mẫu báo cáo review:
+Review report template:
 
 ~~~text
 Application revision: <git-commit>
@@ -513,30 +513,30 @@ Remaining gaps: <not instrumented|not observed|not yet verified>
 Rollback artifact/config: <known-good reference>
 ~~~
 
-Khi thu thập bằng chứng, che dữ liệu người dùng và bí mật trong header/log; kiểm soát quyền truy cập trace và thời gian lưu. Không đưa traceId/eventId/orderId vào metric tags làm tăng cardinality.
+When gathering evidence, redact user data and secrets from headers and logs; control trace access and retention. Never place `traceId`/`eventId`/`orderId` into metric tags where they inflate cardinality.
 
-## 12. Bài tập và câu hỏi tự kiểm tra
+## 12. Exercises and Self-Check Questions
 
-### Thực hành
+### Hands-On
 
-1. Lấy resolved dependency tree của một dự án Spring Boot + Spring Modulith. Ghi rõ phiên bản **micrometer-core**, **micrometer-observation**, **micrometer-tracing**, bridge và SDK/exporter.
-2. Viết **ObservationProbe** trong module orders. Dùng profile **test**, **SimpleMeterRegistry** và **InMemorySpanExporter** để kiểm tra counter và span.
-3. Trong một nhánh test cô lập, thử làm thiếu tracing handler/bridge và quan sát counter vẫn có nhưng span fail. Khôi phục cấu hình đúng.
-4. Dùng **@Async** listener, ghi trace ID trước/sau khi gắn context decorator vào đúng executor; so parent/link.
-5. Thử một HTTP client gửi **traceparent** cho consumer và xác minh khả năng extract; sau đó kiểm tra tình huống consumer dùng định dạng propagation khác.
-6. Cho listener xử lý sau commit hoặc thử lại event; phân biệt event delivery và trace linkage, ghi lại event ID và attempt.
-7. Sinh module graph, chạy **ApplicationModules.verify()**, đối chiếu graph source với evidence runtime của đúng revision.
-8. Lập bảng nghiệm thu và rollback nếu đổi từ Brave sang OpenTelemetry bridge.
+1. Capture the resolved dependency tree of a Spring Boot + Spring Modulith project. Record exact versions of **micrometer-core**, **micrometer-observation**, **micrometer-tracing**, the bridge, and SDK/exporter.
+2. Implement **ObservationProbe** in the `orders` module. Use the **test** profile, **SimpleMeterRegistry**, and **InMemorySpanExporter** to verify counters and spans.
+3. On an isolated test branch, simulate a missing tracing handler/bridge and observe counters succeeding while spans fail. Restore the proper configuration.
+4. Add an **@Async** listener and record trace IDs before and after wiring the context decorator onto the active executor; compare parent/link.
+5. Send **traceparent** from an HTTP client to a consumer and verify extraction; then test a mismatch where the consumer expects a different propagation format.
+6. Handle an event after commit or via retry; distinguish event delivery from trace linkage, recording event IDs and attempts.
+7. Generate the module graph, run **`ApplicationModules.verify()`**, and compare the source graph against runtime evidence from the exact same revision.
+8. Build an acceptance and rollback table for migrating from the Brave bridge to the OpenTelemetry bridge.
 
-### Tự kiểm tra
+### Self-Check
 
-- **Micrometer Observation**, **MeterRegistry** và **Micrometer Tracing** khác nhau ở đâu?
-- Bridge có thay thế cho SDK/exporter không? Làm sao biết tracer nào thực sự được dùng?
-- Vì sao counter tăng nhưng không có span sau nâng cấp?
-- Khi đổi từ B3 sang W3C Trace Context, phải kiểm tra điều gì ở producer và consumer?
-- Vì sao chỉ sao chép MDC chưa đủ để nối trace qua executor?
-- Vì sao event xử lý sau commit hoặc replay không nhất thiết là child trực tiếp của HTTP span?
-- Tại sao module graph đúng không chứng minh exporter đang hoạt động?
-- Vì sao dependency tree và runtime artifact quan trọng hơn chỉ xem version khai báo?
+- How do **Micrometer Observation**, **MeterRegistry**, and **Micrometer Tracing** differ?
+- Does a bridge replace the SDK/exporter? How do you verify which tracer is actually active?
+- Why can counters increment while spans remain absent after an upgrade?
+- When migrating from B3 to W3C Trace Context, what must you check on both producer and consumer?
+- Why is copying MDC alone insufficient to link traces across an executor?
+- Why are post-commit or replayed events not necessarily direct children of the HTTP span?
+- Why does a valid module graph not prove the exporter is working?
+- Why do the resolved dependency tree and runtime artifacts matter more than reading declared version strings alone?
 
-**Kết quả cần nộp:** bảng phiên bản và dependency trước/sau, canary metric/span, kiểm thử context qua HTTP và async event, module graph và kiểm tra boundary, bằng chứng xuất tới collector test, cùng quyết định rollout/rollback. Cách tiếp cận này giúp **Spring Modulith Documentation & Observability** tiếp tục phản ánh đúng ranh giới application module và các tương tác thực tế khi Micrometer hoặc tracer bridge thay đổi.
+**Deliverables:** before/after version and dependency table, canary metrics/spans, HTTP and async context tests, module graph and boundary checks, test collector export evidence, and a rollout/rollback decision. This approach keeps **Spring Modulith Documentation & Observability** accurately reflecting application module boundaries and live interactions even as Micrometer or the tracer bridge changes.

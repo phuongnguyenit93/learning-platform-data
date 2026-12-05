@@ -1,63 +1,63 @@
-# ObservationRegistry và vòng đời observation
+# ObservationRegistry and Observation Lifecycle
 
-> **Chương:** Observation API  
-> **Bối cảnh:** Spring Modulith bổ sung khả năng quan sát ranh giới application module trong một ứng dụng Spring Boot. Micrometer Observation API cung cấp các thành phần nền tảng để mô tả, quản lý và mở rộng việc quan sát tương tác giữa các module. Bài học tập trung vào `ObservationRegistry` và vòng đời một `Observation`, đồng thời liên hệ với module graph, Actuator, event metrics và tracing.
+> **Chapter:** Observation API  
+> **Context:** Spring Modulith adds the ability to observe application module boundaries in a Spring Boot application. The Micrometer Observation API provides the foundational components to describe, manage, and extend the observation of interactions between modules. This lesson focuses on `ObservationRegistry` and the lifecycle of an `Observation`, while connecting them to the module graph, Actuator, event metrics, and tracing.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích `ObservationRegistry` giữ vai trò gì và khác `Tracer`, `MeterRegistry`, trace exporter như thế nào.
-2. Mô tả đúng trình tự `createNotStarted() → start() → openScope() → error()/event() → close() → stop()`.
-3. Viết observation thủ công bằng Java, bảo đảm đóng scope và dừng observation cả khi method ném exception.
-4. Phân biệt tên observation, contextual name, low-cardinality và high-cardinality key values; biết cách đặt tag an toàn cho event và các application module.
-5. Dự đoán quan hệ cha–con của span sinh từ observation khi có lời gọi module đồng bộ và khi có tác vụ bất đồng bộ.
-6. Kết hợp observation thủ công với instrumentation tự động của Spring Modulith mà không đo trùng hoặc suy diễn sai từ module graph.
+1. Explain what role `ObservationRegistry` plays and how it differs from `Tracer`, `MeterRegistry`, and a trace exporter.
+2. Accurately describe the sequence `createNotStarted() → start() → openScope() → error()/event() → close() → stop()`.
+3. Write a manual observation in Java, ensuring the scope is closed and the observation is stopped even when a method throws an exception.
+4. Distinguish observation name, contextual name, low-cardinality, and high-cardinality key values; know how to assign safe tags for events and application modules.
+5. Predict the parent-child relationship of spans generated from observations during synchronous module calls and asynchronous tasks.
+6. Combine manual observations with Spring Modulith's automatic instrumentation without double-measuring or drawing false conclusions from the module graph.
 
-## 1. Observation API nằm ở đâu trong kiến trúc quan sát?
+## 1. Where Does the Observation API Sit in the Observability Architecture?
 
-Spring Modulith coi các package/module nghiệp vụ là **application module** có ranh giới rõ ràng. Trong lúc hệ thống chạy, module observability của Spring Modulith có thể đo các **điểm vào module** đã được hỗ trợ, chẳng hạn lời gọi bean thuộc API module và event listener. Thông tin này có thể được đưa qua Micrometer Observation API để ghi nhận thời gian, trạng thái, metadata và liên kết tracing.
+Spring Modulith treats business packages/modules as **application modules** with clear boundaries. At runtime, Spring Modulith's module observability can measure supported **module entry points**, such as calls to beans belonging to a module API and event listeners. This information can flow through the Micrometer Observation API to record duration, status, metadata, and tracing linkage.
 
-Luồng khái niệm:
+Conceptual flow:
 
 ```mermaid
 flowchart LR
     A["Spring Modulith<br/>module entry instrumentation"] --> B["Micrometer Observation<br/>ObservationRegistry"]
-    M["Observation thủ công<br/>trong mã nghiệp vụ"] --> B
-    B --> H["ObservationHandler<br/>và convention/filter"]
+    M["Manual observation<br/>in business code"] --> B
+    B --> H["ObservationHandler<br/>and convention/filter"]
     H --> X["MeterRegistry<br/>metrics"]
     H --> T["Micrometer Tracing<br/>OTel/Brave bridge"]
     T --> E["Trace exporter / reporter"]
     E --> R["Collector / Trace backend"]
 ```
 
-Các thành phần có trách nhiệm khác nhau:
+Different components have distinct responsibilities:
 
-| Thành phần | Trách nhiệm | Không trực tiếp bảo đảm |
+| Component | Responsibility | Does Not Directly Guarantee |
 | --- | --- | --- |
-| `Observation` | Mô tả và ghi nhận vòng đời một hoạt động cụ thể | Span luôn được lưu ở tracing backend |
-| `ObservationRegistry` | Chứa cấu hình, context và các handler tham gia quá trình xử lý observation | Tự lưu trữ metric/trace hoặc gửi dữ liệu qua mạng |
-| `ObservationHandler` | Nhận callback khi observation bắt đầu, lỗi, sinh event, mở/đóng scope, kết thúc | Tất cả handler đều tạo cả metric và span |
-| `MeterRegistry` | Quản lý và xuất các meter như timer, counter | Tự mô tả parent-child của trace |
-| `Micrometer Tracing` + bridge | Tạo/liên kết tracing span theo context hiện hành | Event listener luôn cùng trace với bên phát |
-| `Spring Modulith` | Xác định module và điểm tương tác được instrument | Mọi method Java đều có observation |
+| `Observation` | Describes and records the lifecycle of a specific operation | That a span is always stored in the tracing backend |
+| `ObservationRegistry` | Holds configuration, context, and handlers participating in observation processing | Storing metrics/traces itself or sending data over the network |
+| `ObservationHandler` | Receives callbacks when an observation starts, errors, emits an event, opens/closes scope, or stops | That all handlers produce both metrics and spans |
+| `MeterRegistry` | Manages and exports meters such as timers and counters | Describing trace parent-child relationships on its own |
+| `Micrometer Tracing` + bridge | Creates/links tracing spans according to the current context | That event listeners always share the publisher's trace |
+| `Spring Modulith` | Identifies modules and instrumented interaction points | That every Java method has an observation |
 
-Vì vậy, inject được `ObservationRegistry` là điều kiện để sử dụng Observation API nhưng **chưa phải bằng chứng trace đã xuất thành công**. Còn cần handler, tracer bridge, exporter, sampling và backend phù hợp.
+Therefore, being able to inject `ObservationRegistry` is a prerequisite for using the Observation API, **not proof that traces are successfully exported**. You still need the appropriate handlers, tracer bridge, exporter, sampling, and backend.
 
-### 1.1. Observation, span và metric khác nhau ra sao?
+### 1.1. How Do Observations, Spans, and Metrics Differ?
 
-Ví dụ module `orders` gọi module `pricing` để tính giá cho đơn hàng:
+For example, the `orders` module calls the `pricing` module to calculate an order's price:
 
-- **Observation:** ghi nhận thao tác `orders.quote` có bắt đầu, kết thúc và metadata.
-- **Span:** nếu hệ thống tracing được kết nối, một khoảng hoạt động có `traceId`, `spanId`, `parentSpanId` và thời lượng.
-- **Metric:** nếu có handler đo metric, có thể tạo timer cho tên observation và các low-cardinality tags.
-- **Module graph:** mô tả phụ thuộc `orders → pricing`; đây là thông tin kiến trúc tĩnh, không phải một lần thực thi.
+- **Observation:** records the `orders.quote` operation with start, stop, and metadata.
+- **Span:** if tracing is wired up, an activity interval with `traceId`, `spanId`, `parentSpanId`, and duration.
+- **Metric:** if a metrics handler is present, a timer may be created for the observation name and low-cardinality tags.
+- **Module graph:** describes the `orders → pricing` dependency; this is static architectural information, not a runtime execution.
 
-Một observation có thể cung cấp dữ liệu cho nhiều handler. Không được cộng số observation với số span hoặc số metric và coi đó là những lượt thực thi độc lập.
+A single observation can feed data to multiple handlers. Never add up the number of observations, spans, and metrics and treat them as independent executions.
 
-## 2. ObservationRegistry là gì?
+## 2. What Is ObservationRegistry?
 
-`io.micrometer.observation.ObservationRegistry` là điểm đăng ký và điều phối việc quan sát. Ứng dụng sử dụng một registry được cấu hình phù hợp, sau đó tạo observation từ registry đó:
+`io.micrometer.observation.ObservationRegistry` is the registration and coordination point for observation. The application uses a properly configured registry, then creates observations from it:
 
 ```java
 Observation observation = Observation.createNotStarted(
@@ -66,22 +66,22 @@ Observation observation = Observation.createNotStarted(
 );
 ```
 
-Lệnh này chỉ tạo một observation **chưa bắt đầu**. Nó không có nghĩa thao tác đã chạy, cũng chưa tạo một span được xuất tới backend.
+This call only creates a **not-yet-started** observation. It does not mean the operation has run, nor has it created a span exported to a backend.
 
-Registry liên quan đến:
+The registry deals with:
 
-1. **Các `ObservationHandler`:** quyết định sẽ làm gì khi nhận callback của một observation.
-2. **Observation convention:** điều chỉnh quy ước tên và key values của observation khi phù hợp.
-3. **Observation predicates/filters:** cho phép chọn hoặc bổ sung dữ liệu tùy cấu hình của registry.
-4. **Current observation:** cho phép truy xuất observation đang ở trong scope hiện hành của luồng thực thi.
+1. **`ObservationHandler` instances:** decide what to do when receiving callbacks for an observation.
+2. **Observation conventions:** customize naming conventions and key values of observations when appropriate.
+3. **Observation predicates/filters:** allow selecting or enriching data depending on registry configuration.
+4. **Current observation:** allows retrieving the observation currently in scope on the execution thread.
 
-Trong ứng dụng Spring Boot có Micrometer Observation và Actuator auto-configuration phù hợp, `ObservationRegistry` thường được đăng ký làm Spring bean; có thể inject qua constructor. Nếu ứng dụng không bật auto-configuration liên quan, cần tự cấu hình registry/handler. Không nên tạo nhiều registry tách biệt một cách vô tình, bởi một registry tự tạo không mang theo handlers mà Spring Boot đã cài cho registry chính.
+In a Spring Boot application with appropriate Micrometer Observation and Actuator auto-configuration, `ObservationRegistry` is typically registered as a Spring bean and can be injected via constructor. If the application does not enable the relevant auto-configuration, you must configure the registry/handlers yourself. Avoid accidentally creating multiple separate registries, because a manually created registry does not carry the handlers Spring Boot configured on the primary registry.
 
-### 2.1. Tại sao không tự tạo registry trong từng service?
+### 2.1. Why Shouldn't Each Service Create Its Own Registry?
 
-Giả sử ứng dụng được Boot cấu hình một `ObservationRegistry` có tracing handler. Nếu một class tự gọi `ObservationRegistry.create()` rồi dùng registry mới, observation ở class đó có thể **không có handler tracing/metrics như registry chính**.
+Suppose the application has a Boot-configured `ObservationRegistry` with a tracing handler. If a class calls `ObservationRegistry.create()` and uses that new registry, observations in that class may **lack the tracing/metrics handlers of the main registry**.
 
-Nên inject registry của ứng dụng:
+Inject the application's registry instead:
 
 ```java
 import io.micrometer.observation.ObservationRegistry;
@@ -98,28 +98,28 @@ public class QuoteWorkflow {
 }
 ```
 
-Khi viết unit test tách biệt với Spring Boot, có thể dùng registry phù hợp với mục tiêu test; nhưng bài kiểm tra tracing thực tế cần chạy với configuration gần môi trường ứng dụng để chắc chắn handler và exporter được kích hoạt.
+When writing unit tests isolated from Spring Boot, you can use a registry suited to the test goal; however, real tracing verification tests should run with a configuration close to the application environment to ensure handlers and exporters are active.
 
-## 3. Vòng đời của một observation
+## 3. Lifecycle of an Observation
 
-Một observation thủ công thường đi qua các bước:
+A manual observation typically goes through these steps:
 
 ```mermaid
 flowchart TD
-    A["createNotStarted(name, registry)<br/>NEW / not started"] --> B["start()<br/>Thông báo onStart"]
-    B --> C["openScope()<br/>Đặt observation hiện hành"]
-    C --> D["Thực hiện nghiệp vụ"]
-    D --> E{"Có lỗi?"}
-    E -->|Có| F["error(exception)<br/>Ghi exception"]
-    E -->|Không| G["Ghi key values/event<br/>nếu cần"]
-    F --> H["Scope.close()<br/>Khôi phục scope cũ"]
+    A["createNotStarted(name, registry)<br/>NEW / not started"] --> B["start()<br/>Notify onStart"]
+    B --> C["openScope()<br/>Set current observation"]
+    C --> D["Execute business logic"]
+    D --> E{"Error occurred?"}
+    E -->|Yes| F["error(exception)<br/>Record exception"]
+    E -->|No| G["Record key values/events<br/>if needed"]
+    F --> H["Scope.close()<br/>Restore previous scope"]
     G --> H
-    H --> I["stop()<br/>Thông báo onStop"]
+    H --> I["stop()<br/>Notify onStop"]
 ```
 
-Lược đồ mô tả phương pháp phổ biến để sử dụng API. Trong thực tế có thể thêm event/key values ở nhiều thời điểm khác nhau trước `stop()`, và có thể không cần `openScope()` nếu không cần đặt observation làm context hiện hành.
+The diagram depicts the standard approach to using the API. In practice, events/key values can be added at various points before `stop()`, and `openScope()` may be unnecessary if you do not need to set the observation as the current context.
 
-### 3.1. Tạo: `createNotStarted()`
+### 3.1. Creation: `createNotStarted()`
 
 ```java
 Observation observation = Observation.createNotStarted(
@@ -128,7 +128,7 @@ Observation observation = Observation.createNotStarted(
 );
 ```
 
-Giai đoạn này chủ yếu thiết lập tên, registry và context. Có thể thêm metadata trước khi gọi `start()`:
+This phase primarily sets up the name, registry, and context. Metadata can be added before calling `start()`:
 
 ```java
 Observation observation = Observation
@@ -137,61 +137,61 @@ Observation observation = Observation
         .lowCardinalityKeyValue("operation", "place-order");
 ```
 
-**Tên observation** nên ổn định, ngắn, có ý nghĩa nghiệp vụ và không chứa ID biến thiên theo từng request. Contextual name thường phục vụ việc trình bày span; tên meter cuối cùng phụ thuộc vào handler/convention thực tế.
+**Observation names** should be stable, short, business-meaningful, and free of per-request variable IDs. The contextual name typically serves span presentation; the final meter name depends on the actual handler/convention.
 
-### 3.2. Bắt đầu: `start()`
+### 3.2. Starting: `start()`
 
 ```java
 observation.start();
 ```
 
-Một observation đã bắt đầu có thể thông báo `onStart` cho những handler phù hợp. Các handler có thể chuẩn bị việc đo thời gian hoặc tạo span khi được cấu hình. `start()` **không tự động tương đương** với việc đưa observation vào scope hiện hành; đây là lý do cần hiểu bước tiếp theo.
+A started observation notifies matching handlers via `onStart`. Handlers can prepare timing or create a span when configured. `start()` **is not automatically equivalent** to placing the observation into the current scope; that is why understanding the next step matters.
 
-### 3.3. Mở scope: `openScope()`
+### 3.3. Opening Scope: `openScope()`
 
 ```java
 try (Observation.Scope scope = observation.openScope()) {
-    // Observation hiện hành có thể được các thao tác bên trong sử dụng.
+    // The current observation can be used by inner operations.
 }
 ```
 
-Scope ghi nhận observation hiện hành trong bối cảnh thực thi thích hợp để các observation con/instrumentation bên trong có thể liên hệ với nó. Khi đóng scope, context trước đó được khôi phục. Trong Java, `try-with-resources` giúp đóng scope ngay cả khi xảy ra lỗi.
+Scope records the current observation in the appropriate execution context so nested child observations/instrumentation can associate with it. When the scope closes, the previous context is restored. In Java, `try-with-resources` ensures the scope closes even when an error occurs.
 
-**Hai thao tác khác nhau:** `start()` xác định vòng đời đo, còn `openScope()` xác định *khi nào* observation là context hiện hành. Mở một scope quá lâu có thể khiến các hoạt động ngoài phạm vi nghiệp vụ bị ghép dưới sai parent context.
+**Two distinct operations:** `start()` defines the measurement lifecycle, while `openScope()` defines *when* the observation is the current context. Keeping a scope open too long can cause out-of-scope operations to attach under the wrong parent context.
 
-### 3.4. Event và lỗi trong quá trình đo
+### 3.4. Events and Errors During Measurement
 
-Trong phạm vi hoạt động, có thể ghi:
+Within the operation, you can record:
 
 ```java
 observation.event(Observation.Event.of("order.validated"));
 ```
 
-Và khi có exception:
+And when an exception occurs:
 
 ```java
 observation.error(exception);
 ```
 
-`event()` là **sự kiện quan sát** để bổ sung metadata về quá trình thực thi; nó **khác** domain event như `OrderPlaced` được phát qua Spring `ApplicationEventPublisher`. Ghi `Observation.Event` không có nghĩa Spring Modulith gửi sự kiện nghiệp vụ cho các module khác hoặc tăng metric publish của domain event.
+`event()` is an **observation event** for adding execution metadata; it is **different** from a domain event like `OrderPlaced` published via Spring's `ApplicationEventPublisher`. Recording an `Observation.Event` does not mean Spring Modulith sends a business event to other modules or increments domain event publish metrics.
 
-`error(exception)` ghi nhận lỗi cho handler. Nó không tự động rollback database transaction và không thay thế việc ném tiếp hoặc xử lý exception đúng trong nghiệp vụ.
+`error(exception)` records the error for handlers. It does not automatically roll back a database transaction and does not replace properly rethrowing or handling exceptions in business logic.
 
-### 3.5. Đóng scope trước, rồi dừng: `stop()`
+### 3.5. Close Scope First, Then Stop: `stop()`
 
 ```java
 observation.stop();
 ```
 
-`stop()` hoàn tất observation và thông báo `onStop` cho handler. Đối với timer, đây thường là điểm kết thúc phép đo; đối với tracing handler, đây là nơi kết thúc span.
+`stop()` finalizes the observation and notifies handlers via `onStop`. For a timer, this typically marks the end of the measurement; for a tracing handler, this finishes the span.
 
-Một observation nên có phạm vi rõ ràng và được dừng **đúng một lần** trong đường xử lý được thiết kế. Nếu không dừng, thời lượng hoặc các tín hiệu có thể thiếu. Nếu dừng quá sớm, các bước sau không nằm trong phạm vi measurement.
+An observation should have a clear boundary and be stopped **exactly once** along the designed execution path. If not stopped, duration or signals may be missing. If stopped too early, subsequent steps fall outside the measurement boundary.
 
-## 4. Hai cách viết observation thủ công
+## 4. Two Ways to Write Manual Observations
 
-### 4.1. Cách ngắn gọn với `observe()`
+### 4.1. Concise Approach with `observe()`
 
-Micrometer cung cấp API tiện ích giúp thực hiện vòng đời khi mã nghiệp vụ chạy:
+Micrometer provides a convenience API that manages the lifecycle while business code runs:
 
 ```java
 import io.micrometer.observation.Observation;
@@ -219,13 +219,13 @@ public class PriceCalculation {
 }
 ```
 
-`observe(Supplier<T>)` phù hợp cho các đoạn mã ngắn vì API hỗ trợ điều phối việc start, mở scope, ghi nhận lỗi phù hợp và stop khi công việc hoàn tất. Không cần tự gọi `start()/stop()` một lần nữa bên ngoài đoạn này.
+`observe(Supplier<T>)` fits short code blocks because the API orchestrates starting, opening scope, recording errors appropriately, and stopping upon completion. Do not call `start()/stop()` again around this block.
 
-Đối với thao tác trả về `void`, có thể dùng `observe(Runnable)`. Nếu cần điều khiển metadata theo outcome, ghi event trong quá trình chạy hoặc chủ động mở/đóng scope, dùng mẫu tường minh ở mục tiếp theo.
+For operations returning `void`, use `observe(Runnable)`. If you need outcome-based metadata, mid-flight event recording, or explicit scope control, use the explicit pattern in the next section.
 
-### 4.2. Cách tường minh với `try/finally`
+### 4.2. Explicit Approach with `try/finally`
 
-Ví dụ module `orders` muốn đo riêng bước kiểm tra đầu vào trước khi gọi API của module khác:
+For example, the `orders` module wants to measure its input validation step before calling another module's API:
 
 ```java
 package com.example.shop.orders.internal;
@@ -266,46 +266,46 @@ public class CheckoutValidation {
 }
 ```
 
-Những điểm đáng chú ý:
+Key points to note:
 
-1. Tạo observation với tên/metadata nhất quán trước khi đo.
-2. `start()` được gọi trước nghiệp vụ; `openScope()` giúp công việc lồng trong đó dùng context hiện hành.
-3. Khi nghiệp vụ ném lỗi, `observation.error(ex)` ghi nhận exception, còn `throw ex` giữ nguyên hành vi của method.
-4. `try-with-resources` đóng scope trước khi luồng xử lý thoát khỏi block tương ứng.
-5. `finally` bảo đảm `stop()` được gọi kể cả khi có lỗi.
+1. Create the observation with consistent name/metadata before measuring.
+2. `start()` is called before business logic; `openScope()` lets nested work use the current context.
+3. When business logic throws an error, `observation.error(ex)` records the exception while `throw ex` preserves method behavior.
+4. `try-with-resources` closes the scope before control leaves the block.
+5. `finally` guarantees `stop()` is called even when an error occurs.
 
-Ví dụ chỉ thể hiện exception runtime để đơn giản. Khi có checked exception, phải chủ động xử lý/khai báo theo hợp đồng của method, đồng thời ghi lỗi vào observation trước khi ném tiếp nếu muốn handler nhận thông tin.
+The example shows only runtime exceptions for simplicity. With checked exceptions, handle/declare them according to the method contract while recording the error on the observation before rethrowing if you want handlers to receive the information.
 
-### 4.3. Những lỗi thường gặp trong mã
+### 4.3. Common Mistakes in Code
 
-| Sai sót | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ gọi `createNotStarted()` rồi trả về | Observation chưa được chạy | Dùng `observe()` hoặc gọi `start()/stop()` đúng vòng đời |
-| Gọi `start()` nhưng bỏ `stop()` khi exception | Có thể mất kết quả/timer/span hoàn tất | Đưa `stop()` vào `finally` |
-| Mở scope nhưng không đóng | Context có thể rò sang hoạt động khác cùng thread | Dùng `try (Observation.Scope scope = ...)` |
-| Gọi `stop()` rồi vẫn ghi metadata nghiệp vụ | Metadata có thể không được handler nhận như mong đợi | Ghi trước khi stop |
-| Dùng `observe()` rồi tự `start()/stop()` thêm | Vòng đời bị thao tác trùng hoặc khó kiểm soát | Chọn một cách quản lý vòng đời |
-| Tạo registry rỗng trong từng method | Có thể thiếu handlers/tracing của ứng dụng | Inject `ObservationRegistry` đã được Spring cấu hình |
-| Đặt tên observation bằng `orderId` | Sinh nhiều tên metric/span không ổn định | Dùng tên hoạt động cố định; giữ ID nghiệp vụ ở nguồn dữ liệu phù hợp |
+| Calling only `createNotStarted()` and returning | The observation never runs | Use `observe()` or call `start()/stop()` with proper lifecycle |
+| Calling `start()` but skipping `stop()` on exception | Results/timers/spans may fail to finalize | Put `stop()` inside `finally` |
+| Opening a scope without closing it | Context may leak to other operations on the same thread | Use `try (Observation.Scope scope = ...)` |
+| Recording business metadata after `stop()` | Metadata may not be received by handlers as expected | Record before stopping |
+| Using `observe()` and also calling `start()/stop()` manually | Lifecycle is manipulated twice or becomes hard to control | Choose one lifecycle management style |
+| Creating an empty registry in each method | Application handlers/tracing may be missing | Inject the Spring-configured `ObservationRegistry` |
+| Naming observations with `orderId` | Generates unstable metric/span names | Use fixed operation names; keep business IDs in appropriate data sources |
 
-## 5. ObservationHandler làm gì trong các giai đoạn?
+## 5. What Does ObservationHandler Do in Each Phase?
 
-`ObservationRegistry` không tự quyết định kiểu dữ liệu sẽ xuất. Nó phối hợp với các `ObservationHandler`. Một handler có thể quan tâm các callback như:
+`ObservationRegistry` does not decide what data format to emit on its own. It coordinates with `ObservationHandler` instances. A handler may listen to callbacks such as:
 
-| Callback | Thời điểm khái niệm | Ví dụ việc handler thực hiện |
+| Callback | Conceptual Moment | Example Handler Action |
 | --- | --- | --- |
-| `onStart(context)` | Observation bắt đầu | Ghi mốc thời gian hoặc chuẩn bị tracing span |
-| `onScopeOpened(context)` | Scope được mở | Đưa tracing context vào scope hiện hành |
-| `onEvent(event, context)` | Ứng dụng ghi `Observation.Event` | Ghi một span event hoặc thông tin bổ sung |
-| `onError(context)` | Ứng dụng báo lỗi | Ghi lỗi trên span hoặc metadata |
-| `onScopeClosed(context)` | Scope đóng | Khôi phục context trước đó |
-| `onStop(context)` | Observation kết thúc | Hoàn tất duration/timer hoặc span |
+| `onStart(context)` | Observation starts | Record timestamp or prepare tracing span |
+| `onScopeOpened(context)` | Scope is opened | Put tracing context into current scope |
+| `onEvent(event, context)` | Application records `Observation.Event` | Record a span event or supplemental info |
+| `onError(context)` | Application reports an error | Record error on span or metadata |
+| `onScopeClosed(context)` | Scope closes | Restore previous context |
+| `onStop(context)` | Observation stops | Finalize duration/timer or span |
 
-Chính xác callback nào được hỗ trợ và cách xử lý tùy loại handler, trình tự thao tác và integration đang dùng. Một metric handler có thể quan tâm đến thời gian/tags; tracing handler còn cần current span, parent và các sự kiện tracing.
+Exactly which callbacks are supported and how they are handled depend on the handler type, operation order, and integration in use. A metrics handler may care about duration/tags; a tracing handler also needs the current span, parent, and tracing events.
 
-### 5.1. Thêm một handler riêng khi thật sự cần
+### 5.1. Adding a Custom Handler Only When Genuinely Needed
 
-Nếu tổ chức có yêu cầu mở rộng đo lường, có thể đăng ký handler. Ví dụ dưới đây chỉ minh họa cấu trúc API; không nên ghi log cho mọi observation trong production vì lưu lượng có thể rất lớn:
+If an organization requires extended measurement, a handler can be registered. The example below illustrates only the API structure; do not log every observation in production because traffic volume can be very high:
 
 ```java
 import io.micrometer.observation.Observation;
@@ -328,25 +328,25 @@ class ObservationHandlerConfiguration {
 
             @Override
             public void onStart(Observation.Context context) {
-                // Ví dụ: cập nhật một cơ chế quan sát nội bộ.
+                // Example: update an internal observation mechanism.
             }
 
             @Override
             public void onStop(Observation.Context context) {
-                // Ví dụ: hoàn tất cơ chế quan sát đó.
+                // Example: finalize that observation mechanism.
             }
         };
     }
 }
 ```
 
-Khi dùng Spring Boot auto-configuration, cần xác nhận bean handler thực sự được kết nối với registry. Cũng cần lưu ý sự khác nhau giữa custom handler và observation conventions/filters: nếu mục tiêu chỉ là chuẩn hóa tên và tag, convention hoặc filter có thể phù hợp hơn.
+When using Spring Boot auto-configuration, verify that the handler bean is actually wired to the registry. Also note the difference between custom handlers and observation conventions/filters: if the goal is merely standardizing names and tags, a convention or filter may be more suitable.
 
-**Không nên** viết handler tự xuất trace nếu ứng dụng đã có tracing handler của Micrometer: dễ tạo span trùng, parent-child không đúng hoặc tăng chi phí quan sát.
+**Do not** write a custom handler that exports traces yourself if the application already has Micrometer's tracing handler: it easily causes duplicate spans, broken parent-child hierarchies, or extra observability overhead.
 
-## 6. Metadata: tên, contextual name và cardinality
+## 6. Metadata: Name, Contextual Name, and Cardinality
 
-Một observation có thể mang tên và key values:
+An observation can carry a name and key values:
 
 ```java
 Observation observation = Observation
@@ -356,85 +356,85 @@ Observation observation = Observation
         .lowCardinalityKeyValue("result", "accepted");
 ```
 
-| Thành phần | Ý nghĩa | Ví dụ nên dùng |
+| Element | Meaning | Recommended Example |
 | --- | --- | --- |
-| Observation name | Tên hoạt động ổn định để handler tạo số liệu | `shop.orders.checkout` |
-| Contextual name | Tên dễ đọc hơn cho tracing/span | `checkout order` |
-| Low-cardinality key values | Chiều lọc metric có số giá trị nhỏ và hữu hạn | `operation=checkout`, `result=accepted/rejected` |
-| High-cardinality key values | Metadata chi tiết có thể thay đổi nhiều, thường không phù hợp metric label | Một request ID cho debug, nếu chính sách dữ liệu cho phép |
-| Observation event | Một mốc có ý nghĩa trong một hoạt động đang được quan sát | `checkout.validated` |
-| Error | Exception gắn với hoạt động | `IllegalArgumentException` |
+| Observation name | Stable operation name for handlers to produce metrics | `shop.orders.checkout` |
+| Contextual name | More readable name for tracing/spans | `checkout order` |
+| Low-cardinality key values | Metric filter dimension with a small, finite set of values | `operation=checkout`, `result=accepted/rejected` |
+| High-cardinality key values | Detailed metadata that varies widely, generally unsuitable for metric labels | A request ID for debugging, if data policy permits |
+| Observation event | A meaningful milestone within an ongoing observation | `checkout.validated` |
+| Error | Exception attached to the operation | `IllegalArgumentException` |
 
-**Nguyên tắc cardinality:** tránh đặt `orderId`, `customerId`, email, số điện thoại, token hoặc message tự do vào **low-cardinality tags**. Chúng có thể làm phát sinh cực nhiều time series, gây tốn bộ nhớ/lưu trữ hoặc rò rỉ dữ liệu nhạy cảm.
+**Cardinality rule:** avoid placing `orderId`, `customerId`, emails, phone numbers, tokens, or free-form messages into **low-cardinality tags**. They can generate huge numbers of time series, causing high memory/storage usage or leaking sensitive data.
 
-High-cardinality metadata có thể phù hợp với tracing trong một số tình huống, nhưng vẫn phải giới hạn dữ liệu nhạy cảm, tuân thủ chính sách lưu giữ và nhận thức rằng không phải backend nào cũng xử lý tag nhiều giá trị hiệu quả. Nếu chỉ cần điều tra theo đơn hàng, thường nên giữ `orderId` trong log hoặc hệ thống nghiệp vụ có phân quyền.
+High-cardinality metadata can suit tracing in certain scenarios, but you must still restrict sensitive data, follow retention policies, and recognize that not every backend handles high-cardinality tags efficiently. If you only need per-order investigation, it is usually better to keep `orderId` in logs or an access-controlled business system.
 
-### 6.1. Nên gắn `module.identifier` bằng tay không?
+### 6.1. Should You Manually Attach `module.identifier`?
 
-Spring Modulith có instrumentation module entry riêng với metadata như `module.identifier`, `module.name`, `module.method`, `module.invocation-type`. Đây là metadata để nhận diện **điểm vào module được Spring Modulith quan sát**.
+Spring Modulith has its own module-entry instrumentation with metadata such as `module.identifier`, `module.name`, `module.method`, and `module.invocation-type`. This metadata identifies **module entry points observed by Spring Modulith**.
 
-Một observation tự tạo bằng `Observation.createNotStarted("shop.orders.validate", registry)` là **observation thủ công**. Nó không tự động trở thành module entry span chỉ vì được tạo trong package `orders`.
+An observation created manually via `Observation.createNotStarted("shop.orders.validate", registry)` is a **manual observation**. It does not automatically become a module entry span just because it was created in the `orders` package.
 
-Nếu gắn `module.identifier=orders` cho mọi observation thủ công mà không có quy ước rõ ràng, dashboard có thể nhầm nó với span do Modulith instrument. Khi cần phân biệt, dùng tên observation riêng (ví dụ `shop.orders.validate`) và metadata như `operation=validate`. Dùng module tag theo convention của tổ chức chỉ khi hiểu rõ cách nó được kết hợp với các tag tự động.
+If you attach `module.identifier=orders` to every manual observation without a clear convention, dashboards may confuse it with Modulith-instrumented spans. To distinguish them, use a dedicated observation name (e.g., `shop.orders.validate`) and metadata like `operation=validate`. Apply organization-wide module tags only when you clearly understand how they combine with automatic tags.
 
-## 7. Parent-child của observation và span
+## 7. Parent-Child Relationships of Observations and Spans
 
-Một lợi ích quan trọng của `openScope()` là giúp các hoạt động trong scope có thể nhận **context cha**.
+An important benefit of `openScope()` is allowing operations inside the scope to inherit the **parent context**.
 
-Xét:
+Consider:
 
 ```java
 public void placeOrder() {
     Observation.createNotStarted("shop.orders.place", registry)
             .observe(() -> {
-                // Scope của shop.orders.place đang active.
+                // The scope of shop.orders.place is active.
                 pricing.calculatePrice();
                 payments.authorize();
             });
 }
 ```
 
-Nếu `calculatePrice()` và `authorize()` cũng có instrumentation và tracing handler hoạt động, trace có thể hình thành:
+If `calculatePrice()` and `authorize()` also have instrumentation and an active tracing handler, the trace may form:
 
 ```text
 HTTP POST /orders
-└── shop.orders.place                 [observation thủ công]
-    ├── pricing.calculatePrice        [module span hoặc observation riêng]
-    └── payments.authorize            [module span hoặc observation riêng]
+└── shop.orders.place                 [manual observation]
+    ├── pricing.calculatePrice        [module span or custom observation]
+    └── payments.authorize            [module span or custom observation]
 ```
 
-Hai span con thường là **anh em** nếu cùng bắt đầu khi scope cha đang active. Nếu `pricing` thực hiện thêm lời gọi `discounts` trong scope của nó, `discounts` có thể là cháu của `shop.orders.place`.
+Two child spans are typically **siblings** if both start while the parent scope is active. If `pricing` makes another call to `discounts` inside its scope, `discounts` can become a grandchild of `shop.orders.place`.
 
-Khi đọc parent-child:
+When reading parent-child relationships:
 
-- `traceId` xác định trace.
-- `spanId` xác định span cụ thể.
-- `parentSpanId` liên kết span con với span cha trực tiếp.
+- `traceId` identifies the trace.
+- `spanId` identifies the specific span.
+- `parentSpanId` links a child span to its direct parent span.
 
-Không kết luận cha–con chỉ từ việc hai span cùng module hoặc cùng `traceId`. Instrumentation trung gian có thể tạo thêm HTTP, JDBC hoặc manual spans giữa chúng.
+Do not conclude parent-child relationships solely because two spans share a module or `traceId`. Intermediate instrumentation may create additional HTTP, JDBC, or manual spans between them.
 
-### 7.1. Scope khác transaction scope
+### 7.1. Scope Is Not Transaction Scope
 
-`Observation.Scope` quản lý context quan sát, **không phải** `@Transactional`. Việc tạo một observation không mở transaction database; đóng observation không commit transaction. Ngược lại, Spring Transaction có thể rollback nhưng observation vẫn hoàn tất và ghi lỗi.
+`Observation.Scope` manages the observation context, **not** `@Transactional`. Creating an observation does not open a database transaction; closing an observation does not commit a transaction. Conversely, a Spring transaction may roll back while the observation still completes and records the error.
 
-Vì vậy, một trace có span con thuộc module `inventory` không chứng minh nghiệp vụ ở `inventory` đã commit thành công.
+Therefore, a trace containing a child span in the `inventory` module does not prove that business work in `inventory` committed successfully.
 
-## 8. Observation trong môi trường Spring Modulith
+## 8. Observations in a Spring Modulith Environment
 
-### 8.1. Tự động quan sát và thủ công quan sát
+### 8.1. Automatic Observation vs. Manual Observation
 
-Trong Spring Modulith, cần tách hai nguồn:
+In Spring Modulith, distinguish between two sources:
 
-| Nguồn | Ví dụ | Ai quyết định phạm vi? |
+| Source | Example | Who Determines Scope? |
 | --- | --- | --- |
-| Module entry instrumentation | Lời gọi bean công khai của `payments` | Spring Modulith dựa trên mô hình/điểm vào module được hỗ trợ |
-| Event listener instrumentation | Listener của `inventory` nhận `OrderPlaced` | Spring Modulith và mô hình xử lý listener |
-| Observation thủ công | Đo riêng bước đánh giá rủi ro nội bộ | Người viết mã đặt `Observation` tại vị trí cần thiết |
-| HTTP/JDBC/messaging instrumentation | HTTP request, SQL call, message | Spring Boot/Micrometer/agent hoặc integration chuyên biệt |
+| Module entry instrumentation | Call to a public bean in `payments` | Spring Modulith based on supported module model/entry points |
+| Event listener instrumentation | `inventory` listener receiving `OrderPlaced` | Spring Modulith and listener execution model |
+| Manual observation | Measuring an internal risk-evaluation step | Developer placing `Observation` where needed |
+| HTTP/JDBC/messaging instrumentation | HTTP request, SQL call, message | Spring Boot/Micrometer/agent or specialized integration |
 
-Nếu module `orders` gọi bean API `payments.PaymentService`, Spring Modulith có thể tạo module entry observation. Nếu bên trong `PaymentService` có một bước xử lý phức tạp ở class `payments.internal.FraudCheck`, bạn có thể bổ sung observation thủ công để đo bước đó mà **không mở public API của module chỉ để tạo span**.
+If the `orders` module calls the `payments.PaymentService` API bean, Spring Modulith can create a module entry observation. If inside `PaymentService` there is a complex processing step in `payments.internal.FraudCheck`, you can add a manual observation to measure that step **without exposing the module's public API just to get a span**.
 
-### 8.2. Ví dụ hoàn chỉnh: module API và bước nội bộ
+### 8.2. Complete Example: Module API and Internal Step
 
 ```text
 com.example.shop
@@ -446,7 +446,7 @@ com.example.shop
         └── DiscountPolicy.java
 ```
 
-Bean API thuộc `pricing`:
+API bean belonging to `pricing`:
 
 ```java
 package com.example.shop.pricing;
@@ -477,7 +477,7 @@ public class PriceService {
 }
 ```
 
-Bean nội bộ:
+Internal bean:
 
 ```java
 package com.example.shop.pricing.internal;
@@ -489,14 +489,14 @@ import org.springframework.stereotype.Component;
 public class DiscountPolicy {
 
     public BigDecimal totalFor(String sku, int quantity) {
-        // Giá cố định chỉ minh họa cấu trúc ví dụ.
+        // Fixed price purely to illustrate the example structure.
         return new BigDecimal("100000")
                 .multiply(BigDecimal.valueOf(quantity));
     }
 }
 ```
 
-Module `orders` chỉ sử dụng API công khai:
+The `orders` module only uses the public API:
 
 ```java
 package com.example.shop.orders;
@@ -520,20 +520,20 @@ public class Checkout {
 }
 ```
 
-Một trace minh họa khi các thành phần tracing được cấu hình:
+An illustrative trace when tracing components are configured:
 
 ```text
 HTTP GET /orders/estimate
-└── orders.Checkout.estimate          [nếu điểm vào được instrument]
+└── orders.Checkout.estimate          [if entry point is instrumented]
     └── pricing.PriceService.quote    [Modulith module entry observation]
         └── shop.pricing.apply-discount [manual observation]
 ```
 
-**Điểm khác nhau:** span `pricing.PriceService.quote` có thể mang module entry tags của Spring Modulith, còn `shop.pricing.apply-discount` là span thủ công theo tên chúng ta định nghĩa. Đừng giả định hai span có cùng tập tags.
+**Difference:** the `pricing.PriceService.quote` span may carry Spring Modulith module entry tags, whereas `shop.pricing.apply-discount` is a manual span named by us. Do not assume both spans share the exact same set of tags.
 
-### 8.3. Phát domain event khác ghi observation event
+### 8.3. Publishing a Domain Event vs. Recording an Observation Event
 
-Ví dụ:
+Example:
 
 ```java
 // Domain event:
@@ -543,16 +543,16 @@ publisher.publishEvent(new OrderPlaced(orderId));
 observation.event(Observation.Event.of("order.validated"));
 ```
 
-Hai lệnh có trách nhiệm hoàn toàn khác:
+These two calls have completely different responsibilities:
 
-- `publishEvent(...)` gửi domain event qua cơ chế application event của Spring, có thể được module khác lắng nghe.
-- `observation.event(...)` chỉ thêm một sự kiện vào hoạt động quan sát đang diễn ra, để handler/trace backend sử dụng nếu được cấu hình.
+- `publishEvent(...)` dispatches a domain event through Spring's application event mechanism, which other modules can listen to.
+- `observation.event(...)` merely adds an event to the ongoing observation for handlers/trace backends to use if configured.
 
-Do đó, observation event **không** tạo cạnh `EVENT_LISTENER` mới trong module graph và không đồng nghĩa counter `module.events.published` tăng. Counter đó đo việc công bố domain event theo instrumentation của Modulith.
+Consequently, an observation event **does not** create a new `EVENT_LISTENER` edge in the module graph and does not increment the `module.events.published` counter. That counter measures domain event publications via Modulith instrumentation.
 
-## 9. Khi observation chạy bất đồng bộ
+## 9. When Observations Run Asynchronously
 
-Ứng dụng Modulith thường dùng `@ApplicationModuleListener` để xử lý event theo transaction và bất đồng bộ. Trong luồng:
+Modulith applications often use `@ApplicationModuleListener` to handle events transactionally and asynchronously. In the flow:
 
 ```mermaid
 sequenceDiagram
@@ -562,23 +562,23 @@ sequenceDiagram
     participant I as inventory listener
     H->>O: placeOrder()
     O->>E: publishEvent(OrderPlaced)
-    Note over O,E: Transaction commit thành công
+    Note over O,E: Transaction commits successfully
     E-->>I: Dispatch async
     I->>I: handle(OrderPlaced)
 ```
 
-Observation được tạo trong listener có thể hoàn tất bình thường nhưng lại xuất hiện trong **trace khác** nếu trace context không được truyền từ bên phát sang executor/listener.
+An observation created in the listener can complete normally yet appear in a **different trace** if the trace context is not propagated from the publisher to the executor/listener.
 
-Hai vấn đề cần tách:
+Two separate questions to isolate:
 
-1. **Listener có được instrument và tạo observation hay không?** Kiểm tra cấu hình Spring Modulith, listener và đường thực thi.
-2. **Observation của listener có cùng trace với request hay không?** Kiểm tra cách context được capture/restore qua executor/dispatch.
+1. **Is the listener instrumented and creating an observation?** Check Spring Modulith configuration, listener setup, and execution path.
+2. **Does the listener's observation share the same trace as the request?** Check how context is captured/restored across the executor/dispatcher.
 
-### 9.1. Context propagation
+### 9.1. Context Propagation
 
-Các scope đồng bộ thường dựa trên current context trong thread hiện hành. Khi chuyển sang thread khác, `ThreadLocal` không tự theo công việc. Trong hệ sinh thái Micrometer, có thể sử dụng **Context Propagation** và task decorator phù hợp để đưa context sang executor.
+Synchronous scopes usually rely on the current context on the running thread. When switching threads, `ThreadLocal` does not automatically follow the work. In the Micrometer ecosystem, you can use **Context Propagation** and an appropriate task decorator to carry context to the executor.
 
-Ví dụ với những bản Spring Boot 3.x có hỗ trợ `ContextPropagatingTaskDecorator`:
+Example for Spring Boot 3.x versions that support `ContextPropagatingTaskDecorator`:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -595,19 +595,19 @@ class AsyncObservationConfiguration {
 }
 ```
 
-Nếu ứng dụng tự tạo `ThreadPoolTaskExecutor` cho listener, cần bảo đảm decorator được **gắn vào executor thực tế**. Đăng ký bean decorator chưa chứng minh mọi custom executor dùng nó. Các phiên bản Spring Boot 4.x có đường cấu hình context propagation khác; cần dùng tài liệu đúng phiên bản.
+If the application defines a custom `ThreadPoolTaskExecutor` for listeners, ensure the decorator is **attached to the actual executor**. Registering a decorator bean does not prove every custom executor uses it. Spring Boot 4.x versions have different context propagation configuration paths; consult the exact version's documentation.
 
-**Lưu ý:** truyền trace context không đồng nghĩa truyền transaction context. Listener chạy trong transaction mới sau commit vẫn tách biệt transaction của bên phát ngay cả khi cả hai span cùng `traceId`.
+**Note:** propagating trace context does not mean propagating transaction context. A listener running in a new transaction after commit remains separate from the publisher's transaction even when both spans share a `traceId`.
 
-### 9.2. Observation được tạo ở thread khác không tự thành con
+### 9.2. Observations Created on Another Thread Do Not Automatically Become Children
 
-Nếu một task bắt đầu khi scope cha đã kết thúc hoặc không có capture/restore context, span mới có thể thành root của trace khác. Việc hai task cùng xử lý `orderId` không tự làm chúng có cùng trace. Để đối chiếu nghiệp vụ qua retry, nên ghi business correlation ID phù hợp trong event và log; đừng biến business ID thành metric tag có cardinality cao.
+If a task starts after the parent scope has ended or without context capture/restore, the new span may become the root of another trace. Two tasks processing the same `orderId` does not automatically place them in the same trace. To correlate business steps across retries, record an appropriate business correlation ID in events and logs; do not turn business IDs into high-cardinality metric tags.
 
-## 10. Kích hoạt Observation API trong Spring Boot
+## 10. Enabling the Observation API in Spring Boot
 
-### 10.1. Dependency cơ bản
+### 10.1. Basic Dependencies
 
-Trong dự án Spring Boot có Micrometer Observation, API Java thường đến từ:
+In a Spring Boot project with Micrometer Observation, the Java API typically comes from:
 
 ```groovy
 dependencies {
@@ -615,7 +615,7 @@ dependencies {
 }
 ```
 
-Nếu sử dụng Spring Modulith Insight starter để quan sát ranh giới module:
+If using the Spring Modulith Insight starter to observe module boundaries:
 
 ```groovy
 dependencies {
@@ -624,9 +624,9 @@ dependencies {
 }
 ```
 
-Đây là ví dụ **giả định dự án đã dùng dependency management/BOM phù hợp** với Spring Boot và Spring Modulith. Việc khai báo API ở `implementation` cho phép mã Java compile khi import `Observation` hoặc `ObservationRegistry`; starter ở runtime giúp kích hoạt tính năng theo cấu hình module.
+This example **assumes the project uses appropriate dependency management/BOMs** for Spring Boot and Spring Modulith. Declaring the API in `implementation` allows Java code to compile when importing `Observation` or `ObservationRegistry`; the runtime starter activates features according to module configuration.
 
-Nếu cần xuất trace, bổ sung Micrometer Tracing bridge và exporter. Ví dụ **Spring Boot 3.5 + OpenTelemetry/OTLP HTTP**:
+If you need to export traces, add a Micrometer Tracing bridge and exporter. Example for **Spring Boot 3.5 + OpenTelemetry/OTLP HTTP**:
 
 ```groovy
 dependencies {
@@ -655,111 +655,111 @@ management:
         include: health,info,metrics,modulith
 ```
 
-`sampling.probability: 1.0` chỉ nên dùng trong lab hoặc khi đủ điều kiện về chi phí. `localhost:4318` giả định exporter gửi OTLP HTTP đến collector/backend trên host thích hợp; bên trong container, `localhost` thường trỏ đến chính container đó.
+`sampling.probability: 1.0` should only be used in labs or when cost allows. `localhost:4318` assumes the exporter sends OTLP HTTP to a collector/backend on the appropriate host; inside a container, `localhost` usually points to that container itself.
 
-**Spring Boot 4.x:** tên starter tracing và nhóm properties export thay đổi so với các ví dụ Boot 3.x. Khi thực hành trên Boot 4, chọn bộ dependency/tracing tương thích theo tài liệu phiên bản; không trộn các cấu hình qua hai dòng Boot.
+**Spring Boot 4.x:** tracing starter names and export property groups change compared to Boot 3.x examples. When practicing on Boot 4, pick compatible dependencies/tracing settings from that version's documentation; do not mix configurations across Boot generations.
 
-### 10.2. Nếu không thấy observation trong backend
+### 10.2. If Observations Do Not Appear in the Backend
 
-Kiểm tra theo thứ tự:
+Check in order:
 
-1. Method có thực sự chạy và đoạn code `observe()`/`start()`/`stop()` đã được thực thi?
-2. Service có inject đúng `ObservationRegistry` được auto-configure không?
-3. Registry có handler phù hợp và tracing bridge thực sự hoạt động không?
-4. Sampling có bỏ request không?
-5. Exporter có gửi được dữ liệu tới backend không?
-6. Trên backend có đang lọc sai `service.name`, time range hoặc tên span không?
+1. Did the method actually run and did the `observe()`/`start()`/`stop()` code execute?
+2. Did the service inject the auto-configured `ObservationRegistry`?
+3. Does the registry have matching handlers and is the tracing bridge actually active?
+4. Did sampling drop the request?
+5. Was the exporter able to send data to the backend?
+6. Is the backend filtering by the wrong `service.name`, time range, or span name?
 
-Không thấy span trên tracing UI **không đủ để kết luận observation chưa được tạo**; có thể thiếu handler, exporter hoặc dữ liệu đã bị sampling.
+Not seeing a span in the tracing UI **is not enough to conclude no observation was created**; a handler or exporter may be missing, or the data may have been sampled out.
 
-## 11. Đọc Observation API cạnh module graph và event metrics
+## 11. Reading the Observation API Alongside the Module Graph and Event Metrics
 
-Spring Modulith còn có Actuator endpoint mô hình module:
+Spring Modulith also provides a module model Actuator endpoint:
 
 ```http
 GET /actuator/modulith
 ```
 
-Endpoint này hiển thị **cấu trúc application module**, ví dụ `orders → pricing` với loại phụ thuộc `USES_COMPONENT`. Nó không liệt kê mọi observation được tạo trong một request.
+This endpoint displays **application module structure**, such as `orders → pricing` with dependency type `USES_COMPONENT`. It does not list every observation created during a request.
 
-Tương tự, metric như `module.events.published` là counter của **domain event được publish**, khác với timer/span của observation `shop.pricing.apply-discount`. Một lần phát `OrderPlaced` có thể có:
+Similarly, a metric like `module.events.published` is a counter of **published domain events**, distinct from the timer/span of an observation like `shop.pricing.apply-discount`. A single `OrderPlaced` publication may produce:
 
-- Module entry span của bên phát hoặc listener, nếu đường đó được instrument.
-- Event publish counter tăng khi việc publish được đo.
-- Observation thủ công cho bước xử lý nội bộ.
-- Publication Registry (nếu được bật) theo dõi việc xử lý transactional listener.
+- A module entry span on the publisher or listener, if that path is instrumented.
+- An incremented event publish counter when publication is measured.
+- Manual observations for internal processing steps.
+- Publication Registry entries (if enabled) tracking transactional listener processing.
 
-Không cộng các số này với nhau thành “số lượt xử lý”. Chúng quan sát các mốc khác nhau.
+Do not sum these numbers into a "processing count." They observe different milestones.
 
-| Bằng chứng | Có thể kết luận | Không thể kết luận |
+| Evidence | What You Can Conclude | What You Cannot Conclude |
 | --- | --- | --- |
-| `/actuator/modulith` có `orders → pricing` | Ứng dụng có dependency kiến trúc được phát hiện | Request hiện tại chắc chắn gọi `pricing` |
-| Manual span `shop.pricing.apply-discount` | Đoạn quan sát thủ công đã chạy và được xuất | Nó là một module entry span do Modulith tạo |
-| Span có `module.identifier=pricing` | Điểm vào module `pricing` đã được instrument trong trace được thu thập | Mọi method nội bộ đều có span |
-| Event counter tăng | Có publish domain event theo bộ đo | Listener đã commit thành công |
-| Observation báo error | Handler đã được thông báo lỗi trong phạm vi đo | Database chắc chắn đã rollback |
+| `/actuator/modulith` shows `orders → pricing` | The application has a detected architectural dependency | That the current request definitely called `pricing` |
+| Manual span `shop.pricing.apply-discount` | The manual observation ran and was exported | That it is a Modulith-generated module entry span |
+| Span has `module.identifier=pricing` | The `pricing` module entry point was instrumented in the collected trace | That every internal method has a span |
+| Event counter increases | Domain event publications occurred according to the meter | That the listener committed successfully |
+| Observation reports error | Handlers were notified of an error within the measured region | That the database definitely rolled back |
 
-## 12. Kiểm chứng và chẩn đoán vòng đời
+## 12. Verifying and Diagnosing the Lifecycle
 
-### 12.1. Thử đường thành công
+### 12.1. Testing the Happy Path
 
-Trong ứng dụng ví dụ:
+In the example application:
 
-1. Gọi endpoint đi đến `Checkout.estimate()`, sau đó vào `pricing.PriceService.quote()`.
-2. Kiểm tra log nghiệp vụ để xác nhận method thực thi.
-3. Tra trace theo service name, tìm span có tên `shop.pricing.apply-discount`.
-4. Quan sát span cha: có thể là module entry span của `pricing` nếu context được truyền và tracing được instrument.
-5. Kiểm tra duration, tag `operation=apply-discount` và thông tin success/error mà handler thực tế ghi nhận.
+1. Call the endpoint reaching `Checkout.estimate()`, which then enters `pricing.PriceService.quote()`.
+2. Check business logs to confirm the method executed.
+3. Query traces by service name and look for a span named `shop.pricing.apply-discount`.
+4. Inspect the parent span: it may be the module entry span of `pricing` if context propagated and tracing was instrumented.
+5. Check duration, the `operation=apply-discount` tag, and success/error details recorded by the actual handlers.
 
-Nếu module span không xuất hiện nhưng manual span có, cần kiểm tra riêng instrumentation của Modulith. Nếu manual span cũng không xuất hiện, xem registry/handler/exporter/sampling trước khi sửa logic nghiệp vụ.
+If the module span is absent while the manual span is present, inspect Modulith instrumentation separately. If even the manual span is missing, check registry/handler/exporter/sampling before changing business logic.
 
-### 12.2. Thử đường thất bại
+### 12.2. Testing the Failure Path
 
-Gọi `CheckoutValidation.requirePositiveQuantity(0)` ở mục 4.2. Kỳ vọng:
+Call `CheckoutValidation.requirePositiveQuantity(0)` from Section 4.2. Expectations:
 
-- Method ném `IllegalArgumentException` như quy định.
-- `observation.error(ex)` thông báo lỗi cho các handler phù hợp.
-- `Scope.close()` và `stop()` vẫn được thực hiện.
-- Nếu tracing bridge và exporter hoạt động, backend có thể hiển thị lỗi trên span theo cách handler và backend biểu diễn.
+- The method throws `IllegalArgumentException` as specified.
+- `observation.error(ex)` notifies matching handlers of the error.
+- `Scope.close()` and `stop()` still execute.
+- If the tracing bridge and exporter are working, the backend may display the error on the span according to how the handler and backend represent it.
 
-Không nên dựa vào số lượng span ở backend làm **tiêu chí duy nhất** để chứng minh khối `finally` đã chạy; cần kiểm tra code path hoặc test kiểm chứng bằng handler/registry phù hợp.
+Do not rely on span counts in the backend as the **sole criterion** to prove the `finally` block ran; check the code path or write tests verifying behavior with an appropriate handler/registry.
 
-### 12.3. Bảng lỗi thường gặp
+### 12.3. Common Troubleshooting Table
 
-| Triệu chứng | Khả năng cần kiểm tra | Bước tiếp theo |
+| Symptom | Likely Causes to Check | Next Step |
 | --- | --- | --- |
-| Không inject được `ObservationRegistry` | Thiếu Micrometer/Actuator auto-configuration hoặc dependency không phù hợp | Xem dependency và bean registry có được tạo |
-| Observation được gọi nhưng backend không thấy span | Thiếu tracing bridge, exporter, sampling hoặc endpoint sai | Kiểm tra registry handlers và đường xuất trace |
-| `start()` được gọi nhưng timer không có dữ liệu | Không gọi `stop()`, thiếu handler metric hoặc cấu hình registry khác | Kiểm tra `finally` và meter backend |
-| Scope đang active sau khi method kết thúc | Quên đóng `Observation.Scope` | Dùng `try-with-resources` |
-| Trace parent-child không như kỳ vọng | Tạo observation ngoài scope cha, instrumentation xen giữa hoặc async mất context | Đọc `traceId/spanId/parentSpanId` và thời điểm mở scope |
-| Cùng thao tác có hai span giống nhau | Instrumentation Modulith và manual `Observation`/`@Observed` cùng bọc method | Rà lại các lớp instrumentation, bỏ span thừa |
-| Method ném lỗi nhưng span không có error | Không gọi `error()` khi dùng vòng đời thủ công | Bổ sung error handling hoặc dùng `observe()` đúng API |
-| Metric có hàng triệu series | Dùng ID riêng từng request vào low-cardinality tags | Loại tag biến thiên cao; chuyển sang log/tracing thích hợp |
-| Event counter không tăng khi gọi `Observation.Event` | Observation event không phải domain event | Muốn kiểm tra publish, sử dụng `ApplicationEventPublisher` và meter Modulith |
-| Listener có span nhưng traceId khác request | Async task không mang trace context | Kiểm tra executor và context propagation |
+| Cannot inject `ObservationRegistry` | Missing Micrometer/Actuator auto-configuration or wrong dependencies | Check dependencies and whether the registry bean is created |
+| Observation called but backend shows no spans | Missing tracing bridge, exporter, sampling, or wrong endpoint | Inspect registry handlers and trace export pipeline |
+| `start()` called but timer has no data | `stop()` never called, missing metrics handler, or different registry configuration | Check `finally` block and meter backend |
+| Scope remains active after method ends | Forgot to close `Observation.Scope` | Use `try-with-resources` |
+| Unexpected trace parent-child hierarchy | Observation created outside parent scope, intermediate instrumentation, or async context loss | Inspect `traceId/spanId/parentSpanId` and when scope opened |
+| Two identical spans for the same operation | Both Modulith instrumentation and manual `Observation`/`@Observed` wrap the method | Review instrumentation layers and remove redundant span |
+| Method throws error but span lacks error | Forgot `error()` in manual lifecycle | Add error handling or use `observe()` properly |
+| Metrics have millions of series | Request-specific IDs used in low-cardinality tags | Remove high-cardinality tags; move to logs/tracing as appropriate |
+| Event counter does not increment on `Observation.Event` | Observation event is not a domain event | To measure publications, use `ApplicationEventPublisher` and Modulith meters |
+| Listener has a span but different `traceId` than request | Async task did not carry trace context | Check executor and context propagation |
 
-## 13. Những sai lầm cần tránh
+## 13. Mistakes to Avoid
 
-**Nhầm registry với exporter.** `ObservationRegistry` cung cấp hạ tầng theo dõi observation trong ứng dụng; muốn xem trace trên backend phải có các handler và pipeline xuất dữ liệu phù hợp.
+**Confusing registry with exporter.** `ObservationRegistry` provides the in-application observation tracking infrastructure; viewing traces in a backend requires appropriate handlers and an export pipeline.
 
-**Nhầm `start()` với `openScope()`.** Một observation có thể đã bắt đầu mà chưa trở thành current observation. Parent-child của các span phụ thuộc vào context hiện hành khi span mới được tạo.
+**Confusing `start()` with `openScope()`.** An observation can be started without yet being the current observation. Span parent-child links depend on the active context when a new span starts.
 
-**Đo mọi helper trong một module.** Modulith đã tập trung quan sát ranh giới mô-đun; observation thủ công chỉ nên bổ sung cho bước thực sự cần kiểm tra hiệu năng/lỗi. Đo quá dày làm trace khó đọc và tốn chi phí.
+**Measuring every helper inside a module.** Modulith already focuses on observing module boundaries; manual observations should only supplement steps that genuinely need performance/error inspection. Over-instrumenting makes traces hard to read and expensive.
 
-**Dùng tên observation chứa dữ liệu động.** Tên như `order-<UUID>` khiến dữ liệu metric bị phân mảnh; dùng tên cố định và tags có cardinality phù hợp.
+**Using dynamic data in observation names.** Names like `order-<UUID>` fragment metric data; use fixed names and tags with appropriate cardinality.
 
-**Quên xử lý lỗi và dừng observation.** Nếu tự điều phối vòng đời, phải có `try/finally` và gọi `observation.error(ex)` khi cần báo lỗi. `observe()` giảm rủi ro thao tác thiếu.
+**Forgetting error handling and stopping the observation.** If orchestrating the lifecycle manually, use `try/finally` and call `observation.error(ex)` when reporting errors. `observe()` reduces the risk of missing steps.
 
-**Cho rằng có span nghĩa là transaction đã thành công.** Observation/tracing ghi diễn tiến; kết quả nghiệp vụ cần dựa vào trạng thái dữ liệu, transaction, log và cơ chế giao event.
+**Assuming a span means the transaction succeeded.** Observations/tracing record execution flow; business outcomes must be determined from data state, transactions, logs, and event delivery mechanisms.
 
-**Nhầm observation event với Spring domain event.** `Observation.Event` là tín hiệu nội bộ của một observation; nó không tự kích hoạt event listener ở module khác.
+**Confusing observation events with Spring domain events.** `Observation.Event` is an internal signal on an observation; it does not trigger event listeners in other modules.
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-Check Exercises
 
-### Bài 1 — Vòng đời
+### Exercise 1 — Lifecycle
 
-Xét code:
+Consider the code:
 
 ```java
 Observation obs = Observation.createNotStarted("shop.orders.place", registry);
@@ -767,67 +767,67 @@ obs.start();
 paymentService.pay();
 ```
 
-Đoạn code còn thiếu bước quan trọng nào? Nếu `pay()` ném exception, làm sao bảo đảm observation hoàn tất?
+What critical step is missing from this snippet? If `pay()` throws an exception, how do you ensure the observation completes?
 
-### Bài 2 — Scope và parent-child
+### Exercise 2 — Scope and Parent-Child
 
-Một HTTP span đang active, bên trong mở `Observation.Scope` cho `shop.orders.place`, sau đó gọi `PriceService.quote()` được Modulith instrument. Đường parent-child nào thường mong đợi khi tracing handler hoạt động?
+An HTTP span is active; inside it an `Observation.Scope` is opened for `shop.orders.place`, then `PriceService.quote()` instrumented by Modulith is called. What parent-child path is normally expected when a tracing handler is active?
 
-### Bài 3 — Registry tự tạo
+### Exercise 3 — Manually Created Registry
 
-Ứng dụng đã bật tracing trong Spring Boot nhưng một service tự dùng `ObservationRegistry.create()` riêng. Observation của service không xuất hiện ở backend. Nguyên nhân nào đáng kiểm tra trước?
+The application enabled tracing in Spring Boot, but one service created its own `ObservationRegistry.create()`. Observations from that service do not appear in the backend. What cause should be checked first?
 
-### Bài 4 — Event
+### Exercise 4 — Events
 
-Nhóm gọi `observation.event(Observation.Event.of("OrderPlaced"))` rồi kỳ vọng listener `@ApplicationModuleListener` ở `inventory` chạy. Kỳ vọng này đúng không? API nào cần dùng nếu muốn công bố domain event?
+A team calls `observation.event(Observation.Event.of("OrderPlaced"))` and expects an `@ApplicationModuleListener` in `inventory` to run. Is this expectation correct? Which API is needed to publish a domain event?
 
-### Bài 5 — Metadata
+### Exercise 5 — Metadata
 
-Cho các key values: `operation=checkout`, `result=accepted`, `orderId=8c...`, `customerEmail=a@b.com`. Những giá trị nào phù hợp làm low-cardinality tags và tại sao?
+Given the key values: `operation=checkout`, `result=accepted`, `orderId=8c...`, `customerEmail=a@b.com`. Which values are suitable as low-cardinality tags and why?
 
-### Bài 6 — Async
+### Exercise 6 — Async
 
-Listener xử lý event thành công nhưng span của nó có traceId khác request đã phát event. Điều này có chứng minh `ObservationRegistry` lỗi không? Cần xem thành phần nào?
+A listener processes an event successfully, but its span has a different `traceId` from the request that published the event. Does this prove `ObservationRegistry` is broken? Which components should be inspected?
 
-### Bài 7 — Chọn API
+### Exercise 7 — Choosing the API
 
-Khi nào nên dùng `Observation.observe()` và khi nào nên dùng `start()/openScope()/stop()` tường minh?
+When should you use `Observation.observe()`, and when should you use explicit `start()/openScope()/stop()`?
 
-### Gợi ý đáp án
+### Suggested Answers
 
-1. Thiếu `stop()` và có thể thiếu scope. Dùng `observe()` hoặc bao bằng `try/finally` để bảo đảm `stop()`; ghi `error(ex)` và ném tiếp nếu cần.
-2. Có thể thấy HTTP → `shop.orders.place` → module entry span của `pricing`, trừ khi có instrumentation khác xen giữa hoặc cấu hình không tạo span tương ứng.
-3. Registry tự tạo có thể thiếu tracing/metrics handlers do Boot đã cấu hình ở registry chính. Nên inject registry được quản lý bởi Spring.
-4. Không đúng. Observation event chỉ phục vụ quan sát; muốn phát domain event cần `ApplicationEventPublisher.publishEvent(new OrderPlaced(...))`.
-5. `operation` và `result` có tập giá trị ít, có thể dùng low-cardinality tags. `orderId` và email có cardinality cao, còn có rủi ro bảo mật.
-6. Không. Context propagation qua async executor có thể bị thiếu; kiểm tra tracing handler, task decorator, executor được dùng và log/business ID.
-7. `observe()` thích hợp cho tác vụ ngắn cần ít điều khiển; cách tường minh cần khi muốn quản lý scope, ghi nhiều event/metadata và kiểm soát error lifecycle chi tiết.
+1. `stop()` is missing, and scope may also be missing. Use `observe()` or wrap with `try/finally` to guarantee `stop()`; call `error(ex)` and rethrow if needed.
+2. You can expect HTTP → `shop.orders.place` → `pricing` module entry span, unless other instrumentation sits in between or configuration does not emit the corresponding spans.
+3. The manually created registry likely lacks the tracing/metrics handlers configured by Boot on the main registry. Inject the Spring-managed registry instead.
+4. Incorrect. Observation events are only for observation; publishing a domain event requires `ApplicationEventPublisher.publishEvent(new OrderPlaced(...))`.
+5. `operation` and `result` have a small set of values and can be used as low-cardinality tags. `orderId` and email have high cardinality and carry security/privacy risks.
+6. No. Context propagation across the async executor may be missing; check the tracing handler, task decorator, executor in use, and logs/business IDs.
+7. `observe()` fits short tasks needing minimal control; the explicit style is needed when you want fine-grained control over scope, multiple events/metadata, and the error lifecycle.
 
-## 15. Checklist áp dụng
+## 15. Adoption Checklist
 
-- [ ] Đã inject đúng `ObservationRegistry` do Spring Boot cấu hình.
-- [ ] Đã chọn tên observation ổn định, không chứa ID biến thiên theo request.
-- [ ] Đã chọn low-cardinality key values có tập giá trị nhỏ, không chứa dữ liệu nhạy cảm.
-- [ ] Đã dùng `observe()` hoặc cặp `start()/stop()` với exception handling đầy đủ.
-- [ ] Nếu mở `Observation.Scope`, luôn đóng bằng `try-with-resources`.
-- [ ] Đã kiểm tra instrumentation tự động của Modulith để tránh tạo span trùng.
-- [ ] Đã cấu hình tracing bridge/exporter/backend nếu cần xem spans.
-- [ ] Đã kiểm tra sampling khi không thấy trace trên UI.
-- [ ] Đã xác minh context propagation đối với executor/listener bất đồng bộ.
-- [ ] Đã phân biệt `Observation.Event` với domain event và event publish metrics.
-- [ ] Đã đối chiếu trace/metric với module graph và trạng thái nghiệp vụ trước khi kết luận kết quả.
+- [ ] Injected the Spring Boot-configured `ObservationRegistry`.
+- [ ] Chosen a stable observation name without per-request variable IDs.
+- [ ] Chosen low-cardinality key values with a small value set and no sensitive data.
+- [ ] Used `observe()` or a `start()/stop()` pair with complete exception handling.
+- [ ] Always closed `Observation.Scope` with `try-with-resources` when opening a scope.
+- [ ] Checked Modulith's automatic instrumentation to avoid duplicate spans.
+- [ ] Configured a tracing bridge/exporter/backend if spans need to be viewed.
+- [ ] Checked sampling if traces do not appear in the UI.
+- [ ] Verified context propagation for async executors/listeners.
+- [ ] Distinguished `Observation.Event` from domain events and event publish metrics.
+- [ ] Cross-checked traces/metrics with the module graph and business state before drawing conclusions.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-`ObservationRegistry` là trung tâm điều phối observation của ứng dụng, kết nối các vòng đời đo lường với handler phù hợp. Một observation cần được **tạo, bắt đầu, đưa vào scope khi cần, ghi lỗi/sự kiện, đóng scope và kết thúc**. Các API tiện ích như `observe()` giúp giảm lỗi quản lý vòng đời.
+`ObservationRegistry` is the application's coordination hub for observations, connecting measurement lifecycles with the appropriate handlers. An observation must be **created, started, placed in scope when needed, record errors/events, close its scope, and stop**. Utility APIs such as `observe()` reduce lifecycle management mistakes.
 
-Trong Spring Modulith, observation tự động có ý nghĩa đặc biệt tại ranh giới application module. Observation thủ công là cách bổ sung độ chi tiết cho công việc bên trong module, miễn là tên và tags được chọn cẩn thận. Muốn hiểu hệ thống lúc chạy, hãy xem **module graph** cho phụ thuộc tĩnh, **tracing spans** cho đường thực thi, **metrics** cho xu hướng và **kết quả nghiệp vụ** để xác định điều gì thực sự hoàn tất.
+In Spring Modulith, automatic observations carry special meaning at application module boundaries. Manual observations add granularity for work inside a module, provided names and tags are chosen carefully. To understand the system at runtime, look at the **module graph** for static dependencies, **tracing spans** for execution paths, **metrics** for trends, and **business state** to determine what actually completed.
 
-### Tài liệu tham khảo
+### References
 
-- [Micrometer — Observation Documentation](https://docs.micrometer.io/micrometer/reference/observation.html): Observation API, ObservationRegistry, lifecycle, scopes và handlers.
-- [Micrometer — Observation Components](https://docs.micrometer.io/micrometer/reference/observation/components.html): observation handler, convention và registry configuration.
-- [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): Micrometer Observation, Spring Boot integration và context propagation.
-- [Spring Boot 3.5 — Tracing](https://docs.spring.io/spring-boot/3.5/reference/actuator/tracing.html): tracing bridge, OTLP exporter và sampling.
-- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): module observability, module entry spans và event metrics.
-- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): transactional listeners và event publication registry.
+- [Micrometer — Observation Documentation](https://docs.micrometer.io/micrometer/reference/observation.html): Observation API, ObservationRegistry, lifecycle, scopes, and handlers.
+- [Micrometer — Observation Components](https://docs.micrometer.io/micrometer/reference/observation/components.html): observation handlers, conventions, and registry configuration.
+- [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): Micrometer Observation, Spring Boot integration, and context propagation.
+- [Spring Boot 3.5 — Tracing](https://docs.spring.io/spring-boot/3.5/reference/actuator/tracing.html): tracing bridge, OTLP exporter, and sampling.
+- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): module observability, module entry spans, and event metrics.
+- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): transactional listeners and the event publication registry.

@@ -1,82 +1,82 @@
-# Phân biệt web slice với module integration test
+# Distinguishing Web Slice from Module Integration Tests
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt chính xác **`@WebMvcTest`** và **`@ApplicationModuleTest`** theo đối tượng kiểm thử, Spring context, bean thật và bean giả lập.
-2. Viết **hai bài JUnit trên cùng một HTTP endpoint**, một bài mock application use case để kiểm tra web adapter, bài còn lại chạy use case thật trong module và chỉ mock dependency thuộc module khác.
-3. Giải thích vì sao hai bài test đều có thể nhận HTTP `201` nhưng cung cấp **hai mức bằng chứng khác nhau**.
-4. Tạo một thay đổi lỗi cố ý ở application service để quan sát **web slice xanh, module integration đỏ**.
-5. Chọn vị trí đặt `@MockitoBean` phù hợp với ranh giới kiểm thử; không mock service thật của module nếu mục tiêu là kiểm tra wiring/nghiệp vụ của module đó.
-6. Hiểu `@ApplicationModuleTest` mặc định `STANDALONE`, `webEnvironment = MOCK`, `verifyAutomatically = true` và vì sao thường cần thêm `@AutoConfigureMockMvc`.
-7. Chọn đúng loại test khi cần kiểm tra mapping/validation, application service, database/transaction, event, bảo mật hoặc ranh giới kiến trúc.
-8. Tổ chức các bài test thành **quality gate CI** có mục tiêu rõ ràng, tránh vừa kiểm tra trùng lặp vừa bỏ sót hồi quy.
+1. Accurately distinguish **`@WebMvcTest`** from **`@ApplicationModuleTest`** by test subject, Spring context, real beans, and mocked beans.
+2. Write **two JUnit tests on the same HTTP endpoint**, one mocking the application use case to verify the web adapter, and the other running the real use case in the module while mocking only dependencies from other modules.
+3. Explain why both tests can return HTTP `201` yet provide **two different levels of proof**.
+4. Introduce a deliberate bug in the application service to observe **green web slice, red module integration**.
+5. Place `@MockitoBean` at the boundary matching your test scope; do not mock the module's own real service when testing that module's wiring/business logic.
+6. Understand `@ApplicationModuleTest`'s defaults (`STANDALONE`, `webEnvironment = MOCK`, `verifyAutomatically = true`) and why `@AutoConfigureMockMvc` is usually still needed.
+7. Pick the right test type for mapping/validation, application services, database/transactions, events, security, or architectural boundaries.
+8. Organize tests into **CI quality gates** with clear goals, avoiding both redundant overlap and missed regressions.
 
-Bài thuộc chương **Web module testing** trong lộ trình **SPRING_MODULITH_VERIFICATION_TESTING**, tập trung rèn kỹ năng kiểm chứng ranh giới ứng dụng bằng `ApplicationModules`, quy tắc phụ thuộc, `@ApplicationModuleTest`, kiểm thử sự kiện, cơ sở dữ liệu và tích hợp, cùng quality gate CI. **Câu hỏi chính** là: *đến đâu thì một bài kiểm thử web chỉ là slice test, và khi nào nó thực sự kiểm tra sự phối hợp của cả application module?*
+This lesson belongs to the **Web module testing** chapter in the **SPRING_MODULITH_VERIFICATION_TESTING** track, focusing on verifying application boundaries with `ApplicationModules`, dependency rules, `@ApplicationModuleTest`, event testing, database testing, integration testing, and CI quality gates. **The main question** is: *how far does a web test go when it is merely a slice test, and when does it genuinely test the collaboration of an entire application module?*
 
-> **Phạm vi ví dụ:** Java 17+, Spring Boot 3.4–3.5, Spring Framework 6.2, Spring Modulith 1.3–1.4, Spring MVC và JUnit 5. Các import `@WebMvcTest`, `@AutoConfigureMockMvc` dùng Spring Boot 3.x; `@MockitoBean` thuộc Spring Framework 6.2. Nếu dự án đang dùng Boot 4 hoặc Modulith 2.x, cần chọn dependency và import theo phiên bản đang chạy.
+> **Example scope:** Java 17+, Spring Boot 3.4–3.5, Spring Framework 6.2, Spring Modulith 1.3–1.4, Spring MVC, and JUnit 5. `@WebMvcTest` and `@AutoConfigureMockMvc` imports use Spring Boot 3.x; `@MockitoBean` belongs to Spring Framework 6.2. If your project uses Boot 4 or Modulith 2.x, select dependencies and imports matching your running version.
 
-## 1. Câu trả lời ngắn: khác nhau ở đâu?
+## 1. The Short Answer: Where Do They Differ?
 
-**Web slice test** chỉ hỏi:
+A **web slice test** only asks:
 
-> Khi HTTP request đi vào controller, controller có đọc input, gọi **đúng hợp đồng application API** và tạo response đúng không?
+> When an HTTP request enters the controller, does the controller read input, call **the right application API contract**, and build the right response?
 
-**Module integration test** hỏi thêm:
+A **module integration test** asks further:
 
-> Khi HTTP request đi vào module, **controller thật cùng application service và các bean nội bộ thật** có phối hợp đúng không, trong phạm vi module được bootstrap?
+> When an HTTP request enters the module, do **the real controller together with the real application service and internal beans** collaborate properly within the bootstrapped module scope?
 
-Hai sơ đồ cùng phục vụ `POST /orders`:
+Two diagrams serving the same `POST /orders`:
 
 ```mermaid
 flowchart TB
     subgraph S["Web slice: @WebMvcTest"]
-        M1["MockMvc"] --> C1["OrderController thật"]
+        M1["MockMvc"] --> C1["Real OrderController"]
         C1 --> A1["OrderPlacement - @MockitoBean"]
     end
     subgraph I["Module integration: @ApplicationModuleTest + MockMvc"]
-        M2["MockMvc"] --> C2["OrderController thật"]
-        C2 --> A2["OrderPlacement - implementation thật trong orders"]
-        A2 --> X2["StockCatalog - @MockitoBean ở module catalog"]
+        M2["MockMvc"] --> C2["Real OrderController"]
+        C2 --> A2["OrderPlacement - real implementation in orders"]
+        A2 --> X2["StockCatalog - @MockitoBean in catalog module"]
     end
 ```
 
-**Khác biệt then chốt:** trong web slice, `OrderPlacement` là mock; trong module integration, `OrderPlacement` là service thật. Vì vậy một HTTP 201 trong slice **không chứng minh** đường xử lý nghiệp vụ của service đang hoạt động.
+**Key difference:** in the web slice, `OrderPlacement` is a mock; in module integration, `OrderPlacement` is the real service. Consequently, an HTTP 201 in a slice **does not prove** the service's business path works.
 
-| Tiêu chí | `@WebMvcTest(OrderController.class)` | `@ApplicationModuleTest` + `@AutoConfigureMockMvc` |
+| Criterion | `@WebMvcTest(OrderController.class)` | `@ApplicationModuleTest` + `@AutoConfigureMockMvc` |
 | --- | --- | --- |
-| Mục tiêu chính | Web adapter/MVC contract | Tích hợp **các bean của application module** qua web adapter |
-| Kiểu Spring context | MVC **slice** | Spring Boot test context **giới hạn theo module** |
-| Controller | Thật | Thật |
-| Service nghiệp vụ thông thường | Không được scan; cung cấp mock khi cần | **Thật nếu thuộc module được bootstrap** |
-| Dependency ngoài module | Thường không xuất hiện vì service đã mock | Cần mock API ngoài module hoặc mở bootstrap scope |
-| `MockMvc` | **Được auto-configure** | Thường bổ sung **`@AutoConfigureMockMvc`** |
-| Module verification tự động | Không phải chức năng của annotation | **Có theo mặc định**: `verifyAutomatically = true` ở Modulith 1.4 |
-| Database/repository module | Thường không có | Có thể chạy thật **nếu module có JPA và test cấu hình DB** |
-| Mức chi phí | Thường hẹp và nhanh hơn | Thường bootstrap nhiều bean/hạ tầng hơn |
-| Không chứng minh được | Nghiệp vụ, transaction, sự kiện của service đã mock | Toàn bộ hệ thống hoặc module khác **đã bị loại khỏi scope** |
+| Primary goal | Web adapter/MVC contract | Integrating **application module beans** through the web adapter |
+| Spring context type | MVC **slice** | Spring Boot test context **scoped to module** |
+| Controller | Real | Real |
+| Ordinary business services | Not scanned; provide mocks as needed | **Real if inside the bootstrapped module** |
+| Cross-module dependencies | Usually absent because service is mocked | Must mock external module APIs or expand bootstrap scope |
+| `MockMvc` | **Auto-configured** | Usually add **`@AutoConfigureMockMvc`** |
+| Automatic module verification | Not a function of this annotation | **Enabled by default**: `verifyAutomatically = true` in Modulith 1.4 |
+| Module database/repositories | Usually absent | Can run for real **if module uses JPA and test configures DB** |
+| Cost | Typically narrower and faster | Typically bootstraps more beans/infrastructure |
+| What it cannot prove | Business logic, transactions, events of mocked service | Entire system or other modules **excluded from scope** |
 
-Không có câu trả lời “loại nào tốt hơn trong mọi trường hợp”. Chúng bảo vệ **hai mặt khác nhau của cùng một API**.
+There is no "which one is always better" answer. They guard **two different faces of the same API**.
 
-## 2. Dùng một endpoint xuyên suốt để so sánh
+## 2. Using One Endpoint Throughout to Compare
 
-Ứng dụng `com.acme.market` có hai application module:
+The `com.acme.market` application has two application modules:
 
 ```text
 src/main/java/com/acme/market/
 ├── MarketApplication.java
 ├── catalog/
-│   ├── StockCatalog.java                 <- API công khai
+│   ├── StockCatalog.java                 <- public API
 │   └── internal/
-│       └── DemoStockCatalog.java        <- implementation bên ngoài orders
+│       └── DemoStockCatalog.java        <- implementation outside orders
 └── orders/
     ├── OrderPlacement.java              <- public application API
     ├── PlaceOrder.java                   <- command
-    ├── OrderReceipt.java                <- kết quả
+    ├── OrderReceipt.java                <- result
     ├── StockUnavailableException.java
     ├── internal/
-    │   └── DefaultOrderPlacement.java   <- service thật của orders
+    │   └── DefaultOrderPlacement.java   <- real orders service
     └── web/
         ├── OrderController.java
         └── OrderErrorAdvice.java
@@ -89,9 +89,9 @@ src/test/java/com/acme/market/
         └── OrderControllerSliceTests.java <- MVC slice
 ```
 
-Module `orders` **phụ thuộc công khai vào** `catalog.StockCatalog`; controller chỉ phụ thuộc vào `orders.OrderPlacement`. Việc đặt `OrderPlacement` trong base package `orders` giúp interface được công bố theo cơ chế API mặc định của Spring Modulith.
+The `orders` module **publicly depends on** `catalog.StockCatalog`; the controller depends only on `orders.OrderPlacement`. Placing `OrderPlacement` in the `orders` base package publishes the interface under Spring Modulith's default API mechanism.
 
-Lớp Spring Boot gốc:
+Root Spring Boot class:
 
 ```java
 // src/main/java/com/acme/market/MarketApplication.java
@@ -109,7 +109,7 @@ public class MarketApplication {
 }
 ```
 
-Gradle Groovy DSL — giả định project đã quản lý các phiên bản Spring Boot/Spring Modulith tương thích:
+Gradle Groovy DSL — assuming the project already manages compatible Spring Boot/Spring Modulith versions:
 
 ```groovy
 dependencies {
@@ -122,11 +122,11 @@ dependencies {
 }
 ```
 
-Ví dụ **không có database, security hoặc message broker**, để kết quả test thể hiện đúng sự khác nhau giữa *slice* và *module integration*, không bị các vấn đề hạ tầng khác che khuất. Những test JPA/event sẽ được chọn ở phần cuối khi ứng dụng thực sự có side effect.
+The example has **no database, security, or message broker** so test results clearly expose the difference between *slice* and *module integration*, unobstructed by other infrastructure issues. JPA/event tests are selected at the end when the application has real side effects.
 
-## 3. API module catalog và hợp đồng module orders
+## 3. `catalog` Module API and `orders` Module Contract
 
-**API module catalog:**
+**`catalog` module API:**
 
 ```java
 // src/main/java/com/acme/market/catalog/StockCatalog.java
@@ -137,7 +137,7 @@ public interface StockCatalog {
 }
 ```
 
-**Implementation production/demo của catalog:**
+**Production/demo implementation of `catalog`:**
 
 ```java
 // src/main/java/com/acme/market/catalog/internal/DemoStockCatalog.java
@@ -156,7 +156,7 @@ class DemoStockCatalog implements StockCatalog {
 }
 ```
 
-**Application API của orders:**
+**`orders` application API:**
 
 ```java
 // src/main/java/com/acme/market/orders/PlaceOrder.java
@@ -196,7 +196,7 @@ public class StockUnavailableException extends RuntimeException {
 }
 ```
 
-**Service thật trong module orders:**
+**Real service inside `orders`:**
 
 ```java
 // src/main/java/com/acme/market/orders/internal/DefaultOrderPlacement.java
@@ -235,13 +235,13 @@ class DefaultOrderPlacement implements OrderPlacement {
 }
 ```
 
-Ở đây **quy tắc nghiệp vụ quan trọng** là: *không tạo đơn khi tồn kho không đủ*. Method `place(...)` phải hỏi `StockCatalog` và ném `StockUnavailableException` khi nhận `false`.
+Here, the **key business rule** is: *do not create an order when stock is insufficient*. `place(...)` must query `StockCatalog` and throw `StockUnavailableException` when `false` is returned.
 
-Chuỗi ID xác định trước phục vụ test, **không phải thuật toán định danh production**. Không có repository hay transaction trong đoạn này, nên hai bài test bên dưới **không khẳng định persistence đã commit**.
+The deterministic ID string serves testing and is **not a production identification algorithm**. Without repositories or transactions in this snippet, the two tests below **do not assert persistence committed**.
 
-## 4. Web adapter và hợp đồng HTTP
+## 4. Web Adapter and HTTP Contract
 
-**Controller thật:**
+**Real controller:**
 
 ```java
 // src/main/java/com/acme/market/orders/web/OrderController.java
@@ -294,9 +294,9 @@ public class OrderController {
 }
 ```
 
-`NewOrder` là HTTP DTO; controller đổi nó thành `PlaceOrder` trước khi gọi application API. Dùng `Integer` và `@NotNull` để field `quantity` bị thiếu được kiểm tra rõ ràng.
+`NewOrder` is the HTTP DTO; the controller converts it to `PlaceOrder` before calling the application API. `Integer` and `@NotNull` ensure a missing `quantity` field is explicitly caught.
 
-**Exception advice thật:**
+**Real exception advice:**
 
 ```java
 // src/main/java/com/acme/market/orders/web/OrderErrorAdvice.java
@@ -324,19 +324,19 @@ public class OrderErrorAdvice {
 }
 ```
 
-Hợp đồng tối thiểu của endpoint:
+Minimal endpoint contract:
 
-| Request | Khi application xử lý | HTTP kết quả |
+| Request | When Application Handles | HTTP Result |
 | --- | --- | --- |
-| `{"sku":"BK-42","quantity":2}` | Có hàng | `201`, JSON receipt và `Location` |
-| `{"sku":"BK-42","quantity":8}` | Không có đủ hàng | `409`, `code=OUT_OF_STOCK` |
-| `{"sku":"","quantity":0}` | Không vượt qua validation | `400`, chưa gọi service |
+| `{"sku":"BK-42","quantity":2}` | In stock | `201`, JSON receipt and `Location` |
+| `{"sku":"BK-42","quantity":8}` | Out of stock | `409`, `code=OUT_OF_STOCK` |
+| `{"sku":"","quantity":0}` | Fails validation | `400`, service not called |
 
-Hai loại test tiếp theo đều có thể kiểm tra status/JSON, nhưng **cách chúng đạt được kết quả khác nhau**.
+Both test types below can check status/JSON, yet **how they reach those results differs**.
 
-## 5. Test số 1: `@WebMvcTest` kiểm tra controller, mock OrderPlacement
+## 5. Test #1: `@WebMvcTest` Testing the Controller, Mocking `OrderPlacement`
 
-Đặt test trong `com.acme.market.orders.web`:
+Place the test in `com.acme.market.orders.web`:
 
 ```java
 // src/test/java/com/acme/market/orders/web/OrderControllerSliceTests.java
@@ -371,7 +371,7 @@ class OrderControllerSliceTests {
     @Autowired
     MockMvc mvc;
 
-    // Mock ngay cổng mà controller sử dụng.
+    // Mock the exact port used by the controller.
     @MockitoBean
     OrderPlacement orders;
 
@@ -420,29 +420,29 @@ class OrderControllerSliceTests {
 }
 ```
 
-### Chính xác bài test này chứng minh gì?
+### What Exactly Does This Test Prove?
 
-Test thành công cho biết:
+Passing tells us:
 
-1. Spring MVC nhận `POST /orders`, bind JSON vào `NewOrder`.
-2. `OrderController` tạo đúng `PlaceOrder("BK-42", 2)`.
-3. Controller **gọi đúng application port** `OrderPlacement.place(...)`.
-4. Controller chuyển kết quả **đã được mock định sẵn** thành response `201`, `Location` và JSON đúng.
-5. Validation từ chối request sai mà **không gọi application API**.
+1. Spring MVC receives `POST /orders` and binds JSON to `NewOrder`.
+2. `OrderController` builds the exact `PlaceOrder("BK-42", 2)`.
+3. The controller **calls the right application port**, `OrderPlacement.place(...)`.
+4. The controller turns the **pre-mocked** result into the right `201`, `Location`, and JSON response.
+5. Validation rejects bad requests **without calling the application API**.
 
-Test **không** chứng minh:
+The test **does not** prove:
 
-- `DefaultOrderPlacement` có thực sự là một Spring bean hợp lệ không.
-- `DefaultOrderPlacement.place(...)` có gọi `StockCatalog` không.
-- Điều kiện `stock.hasEnough(...) == false` có bị xử lý đúng không.
-- `catalog` là module được phép phụ thuộc, hay `orders` có import nhầm `catalog.internal` không.
-- Transaction, database, event hoặc listener của service thật hoạt động như mong đợi không.
+- Whether `DefaultOrderPlacement` is actually a valid Spring bean.
+- Whether `DefaultOrderPlacement.place(...)` calls `StockCatalog`.
+- Whether `stock.hasEnough(...) == false` is handled properly.
+- Whether `catalog` is an allowed dependency or `orders` mistakenly imports `catalog.internal`.
+- Whether transactions, database writes, events, or listeners of the real service behave as expected.
 
-Vì `@WebMvcTest` chỉ khởi tạo MVC slice, **service thường không được đưa vào context**. `@MockitoBean OrderPlacement` cung cấp chính collaborator mà controller cần; đây là cách dùng mock **đúng với mục tiêu slice**.
+Because `@WebMvcTest` initializes only the MVC slice, **services are usually excluded from the context**. `@MockitoBean OrderPlacement` supplies the exact collaborator the controller needs; this is using a mock **aligned with the slice goal**.
 
-### Web slice có thể test advice và response 409 không?
+### Can a Web Slice Test Advice and 409 Responses?
 
-Có, nhưng nó chỉ kiểm tra **MVC error mapping**, không chạy nhánh nghiệp vụ gây ra lỗi:
+Yes, though it tests only **MVC error mapping**, without running the business branch causing the error:
 
 ```java
 import com.acme.market.orders.StockUnavailableException;
@@ -463,11 +463,11 @@ void mapsBusinessExceptionToConflict() throws Exception {
 }
 ```
 
-Đây là **phương thức bổ sung** trong `OrderControllerSliceTests`. Nó xác nhận `OrderErrorAdvice` xử lý đúng một exception được mô phỏng. Nó **không** xác nhận rằng service thật sẽ ném exception khi tồn kho không đủ.
+This is an **additional method** in `OrderControllerSliceTests`. It verifies `OrderErrorAdvice` handles a simulated exception properly. It **does not** verify that the real service throws that exception when stock is insufficient.
 
-## 6. Test số 2: `@ApplicationModuleTest` kiểm tra controller + service thật
+## 6. Test #2: `@ApplicationModuleTest` Testing Controller + Real Service
 
-Đặt test trong **base package của module orders**:
+Place the test in **`orders`'s base package**:
 
 ```java
 // src/test/java/com/acme/market/orders/OrdersWebModuleTests.java
@@ -501,8 +501,8 @@ class OrdersWebModuleTests {
     @Autowired
     MockMvc mvc;
 
-    // Không mock OrderPlacement: đây là logic đang kiểm thử.
-    // Chỉ mock public API của module catalog ở ngoài orders.
+    // Do not mock OrderPlacement: this is the logic under test.
+    // Mock only the public API of the catalog module outside orders.
     @MockitoBean
     StockCatalog stock;
 
@@ -564,29 +564,29 @@ class OrdersWebModuleTests {
 }
 ```
 
-### Điều gì được bootstrap ở đây?
+### What Is Bootstrapped Here?
 
-Theo Spring Modulith 1.4:
+In Spring Modulith 1.4:
 
-- `@ApplicationModuleTest` được xây trên `@SpringBootTest` nhưng giới hạn **component scanning**, **auto-configuration packages** và **entity scanning** theo các module được chọn.
-- Mặc định `mode = STANDALONE`: module **orders** chạy, module **catalog** không được bootstrap.
-- Mặc định `webEnvironment = MOCK`: không khởi chạy HTTP server thật.
-- Mặc định `verifyAutomatically = true`: Spring Modulith thực hiện kiểm tra cấu trúc module trong quá trình khởi tạo test.
-- `@AutoConfigureMockMvc` cấp `MockMvc`, để test gọi controller qua lớp MVC như một HTTP request giả lập.
-- `@MockitoBean StockCatalog` cung cấp **bean giả cho public API ngoài module**. Nó không tự bootstrap `DemoStockCatalog` của catalog.
+- `@ApplicationModuleTest` builds on `@SpringBootTest` while restricting **component scanning**, **auto-configuration packages**, and **entity scanning** to the selected modules.
+- Default `mode = STANDALONE`: **`orders`** runs; **`catalog`** is not bootstrapped.
+- Default `webEnvironment = MOCK`: no real HTTP server starts.
+- Default `verifyAutomatically = true`: Spring Modulith performs module structure verification during test initialization.
+- `@AutoConfigureMockMvc` provides `MockMvc` so tests invoke the controller through MVC like simulated HTTP requests.
+- `@MockitoBean StockCatalog` provides a **mock bean for the external module's public API**. It does not bootstrap `catalog`'s `DemoStockCatalog`.
 
-Trong test trên, **hai bean quan trọng nhất là thật**:
+In the test above, **both key beans are real**:
 
-1. `OrderController` — Spring MVC component thuộc `orders.web`.
-2. `DefaultOrderPlacement` — service thuộc `orders.internal`, được inject qua `OrderPlacement`.
+1. `OrderController` — Spring MVC component in `orders.web`.
+2. `DefaultOrderPlacement` — service in `orders.internal`, injected via `OrderPlacement`.
 
-Khi request đến, flow thực tế là:
+When a request arrives, the actual flow is:
 
 ```mermaid
 sequenceDiagram
     participant T as JUnit/MockMvc
-    participant W as OrderController thật
-    participant S as DefaultOrderPlacement thật
+    participant W as Real OrderController
+    participant S as Real DefaultOrderPlacement
     participant C as StockCatalog MockitoBean
     T->>W: POST /orders, SKU=BK-42, quantity=2
     W->>S: place(new PlaceOrder("BK-42", 2))
@@ -596,142 +596,142 @@ sequenceDiagram
     W-->>T: 201 + JSON + Location
 ```
 
-Test chứng minh **cả quá trình mapping HTTP lẫn nhánh use case**. Nếu service thật bỏ kiểm tra tồn kho hoặc gọi sai quantity, test có thể phát hiện, dù một web slice test dùng mock vẫn xanh.
+The test proves **both HTTP mapping and use-case branching**. If the real service drops the stock check or passes the wrong quantity, this test catches it even while a mocked web slice test still passes.
 
-### Vì sao `@MockitoBean StockCatalog` được xem là mock đúng ranh giới?
+### Why Is `@MockitoBean StockCatalog` Considered Mocking at the Right Boundary?
 
-Module `orders` phụ thuộc vào **interface công khai** ở base package `catalog`. Vì `STANDALONE` chỉ bootstrap orders, không có implementation `DemoStockCatalog` trong test context. `@MockitoBean` bổ sung một bean cùng kiểu `StockCatalog` để Spring inject vào `DefaultOrderPlacement`.
+The `orders` module depends on the **public interface** in `catalog`'s base package. Because `STANDALONE` bootstraps only `orders`, `DemoStockCatalog` is absent from the test context. `@MockitoBean` adds a `StockCatalog` bean for Spring to inject into `DefaultOrderPlacement`.
 
-Ngược lại, nếu khai báo:
+Conversely, if you declare:
 
 ```java
-// CẦN TRÁNH trong bài test module đang muốn kiểm tra service thật:
+// AVOID in module tests intended to verify the real service:
 @MockitoBean
 OrderPlacement orders;
 ```
 
-thì Spring có thể thay `OrderPlacement` thật bằng mock. Bài test trở nên gần với MVC slice hơn, dù vẫn mang annotation `@ApplicationModuleTest`. **Tên annotation không bảo đảm code nghiệp vụ đang chạy nếu chính code đó bị mock.**
+Spring replaces the real `OrderPlacement` with a mock. The test effectively turns back into an MVC slice, even though it bears `@ApplicationModuleTest`. **The annotation name does not guarantee business code runs if that code itself is mocked.**
 
-## 7. Chứng minh bằng mutation: slice xanh, module test đỏ
+## 7. Proving with a Mutation: Green Slice, Red Module Test
 
-Giả sử developer vô tình **đảo điều kiện** trong `DefaultOrderPlacement`:
+Suppose a developer accidentally **inverts the condition** in `DefaultOrderPlacement`:
 
 ```java
-// MUTATION SAI: thay đoạn if trong service ở mục 3.
+// BAD MUTATION: replace the if check in section 3's service.
 if (stock.hasEnough(command.sku(), command.quantity())) {
     throw new StockUnavailableException();
 }
 ```
 
-Bây giờ tồn kho trả `true` thì service ném lỗi; tồn kho trả `false` thì service lại tạo đơn.
+Now when stock returns `true`, the service throws; when stock returns `false`, the service creates an order.
 
-Kết quả:
+Results:
 
-| Bài test | Kỳ vọng sau mutation | Giải thích |
+| Test | Expected After Mutation | Explanation |
 | --- | --- | --- |
-| Slice `validJsonIsMappedToApplicationCommand` | **PASS** | `OrderPlacement` đã được mock, không chạy `if` thật |
-| Slice `mapsBusinessExceptionToConflict` | **PASS** | Exception do mock chủ động ném |
-| Module `realOrdersServiceAcceptsAvailableStock` | **FAIL**: nhận 409 thay vì 201 | Điều kiện thật bị đảo |
-| Module `realOrdersServiceRejectsUnavailableStock` | **FAIL**: nhận 201 thay vì 409 | Điều kiện thật bị đảo |
+| Slice `validJsonIsMappedToApplicationCommand` | **PASS** | `OrderPlacement` is mocked; real `if` never runs |
+| Slice `mapsBusinessExceptionToConflict` | **PASS** | Exception thrown by mock |
+| Module `realOrdersServiceAcceptsAvailableStock` | **FAIL**: got 409 instead of 201 | Real condition was inverted |
+| Module `realOrdersServiceRejectsUnavailableStock` | **FAIL**: got 201 instead of 409 | Real condition was inverted |
 
-Đây là **bằng chứng thực nghiệm** phân biệt hai loại test, không chỉ là định nghĩa.
+This is **empirical proof** separating the two test kinds, not just definitions.
 
-Một mutation khác là xóa `@Service` khỏi `DefaultOrderPlacement`:
+Another mutation is removing `@Service` from `DefaultOrderPlacement`:
 
-- `@WebMvcTest` thường **vẫn xanh**, vì đã cung cấp `OrderPlacement` mock.
-- `@ApplicationModuleTest` có thể **không tạo được context**, vì controller cần bean `OrderPlacement` thật nhưng không có implementation được scan.
+- `@WebMvcTest` usually **still passes**, since `OrderPlacement` is mocked.
+- `@ApplicationModuleTest` can **fail to create the context**, because the controller requires a real `OrderPlacement` bean yet no implementation is scanned.
 
-**Bài học:** Slice test cô lập controller khỏi implementation có chủ đích. Cái giá của sự cô lập là nó không thấy lỗi của implementation. Module integration test lấp đúng khoảng trống đó.
+**Takeaway:** Slice tests intentionally isolate the controller from implementations. The price of that isolation is blindness to implementation bugs. Module integration tests fill that exact gap.
 
-## 8. Cùng một HTTP status nhưng ý nghĩa assertion khác nhau
+## 8. Same HTTP Status, Different Assertion Meaning
 
-Giả sử cả hai test đều có:
+Suppose both tests include:
 
 ```java
 .andExpect(status().isCreated())
 .andExpect(jsonPath("$.state").value("PLACED"));
 ```
 
-Đọc kỹ **nguồn gốc response**:
+Inspect **where the response comes from**:
 
-| Câu hỏi | Trong web slice | Trong module integration |
+| Question | In Web Slice | In Module Integration |
 | --- | --- | --- |
-| Ai tạo `OrderReceipt`? | Test tạo trước trong `given(...).willReturn(...)` | `DefaultOrderPlacement` thật tạo |
-| Ai quyết định hàng có đủ không? | Test **không chạy** logic đó | Service thật dựa vào `StockCatalog` mock |
-| Nếu service bị lỗi thuật toán? | Không thấy nếu API mock giữ nguyên | Có thể phát hiện qua response/interaction |
-| Nếu DTO/controller sai mapping? | Có thể phát hiện | Có thể phát hiện |
-| Nếu `StockCatalog` có bug thật? | Không thấy | **Cũng không thấy**, vì module ngoài đang mock |
-| Nếu repository trong orders có bug? | Không thấy | Chỉ thấy khi repository **thật** được bootstrap/test |
+| Who creates `OrderReceipt`? | Pre-stubbed by the test in `given(...).willReturn(...)` | Created by real `DefaultOrderPlacement` |
+| Who decides whether stock suffices? | Test **skips** that logic | Real service consulting mocked `StockCatalog` |
+| What if the service has an algorithm bug? | Invisible if API mock stays unchanged | Detectable via response/interactions |
+| What if DTO/controller mapping breaks? | Detectable | Detectable |
+| What if real `StockCatalog` has a bug? | Invisible | **Also invisible**, since external module is mocked |
+| What if `orders`'s repository has a bug? | Invisible | Visible only when **real** repository is bootstrapped/tested |
 
-Vì thế, không nên chỉ đếm số lượng các bài test `status().isCreated()` để đo chất lượng. Hãy hỏi **dòng code thật nào đã chạy** và **mốc quan sát nào được bảo vệ**.
+Therefore, do not count `status().isCreated()` tests to measure quality. Ask **which real code executed** and **which observation point is guarded**.
 
-### Một phép kiểm tra mạnh ở cả hai mức
+### A Strong Check at Both Levels
 
-Với slice:
+In the slice:
 
 ```java
 then(orders).should().place(
         new PlaceOrder("BK-42", 2));
 ```
 
-đảm bảo controller gọi **đúng application API và đúng input**.
+ensures the controller calls **the right application API with the right input**.
 
-Với module test:
+In the module test:
 
 ```java
 then(stock).should().hasEnough("BK-42", 2);
 ```
 
-đảm bảo service thật đã gọi **đúng public API của module catalog**.
+ensures the real service called **the right public API of the `catalog` module**.
 
-Hai assertion này bảo vệ **hai cạnh khác nhau trong đồ thị**:
+These two assertions protect **two different edges in the graph**:
 
 ```text
-Controller --[test slice]--> OrderPlacement
-OrderPlacement implementation --[test module]--> StockCatalog
+Controller --[slice test]--> OrderPlacement
+OrderPlacement implementation --[module test]--> StockCatalog
 ```
 
-Tuy nhiên, Mockito `then(...).should()` chỉ kiểm chứng **tương tác runtime**. Nó không tự chứng minh dependency được phép theo mô hình Spring Modulith — nhiệm vụ đó thuộc architecture verification.
+Still, Mockito's `then(...).should()` verifies only **runtime interactions**. It does not by itself prove the dependency is permitted under Spring Modulith's model—that job belongs to architecture verification.
 
-## 9. Hai loại test xử lý dependency ngoài module khác nhau
+## 9. How the Two Test Types Handle Cross-Module Dependencies Differently
 
-Lỗi thường xuất hiện khi lần đầu chuyển từ slice sang module integration:
+An error commonly seen when first moving from slices to module integration:
 
 ```text
 UnsatisfiedDependencyException:
 DefaultOrderPlacement requires StockCatalog
 ```
 
-Trong `@WebMvcTest`, `DefaultOrderPlacement` không chạy nên ta chỉ cần mock `OrderPlacement`. Trong `@ApplicationModuleTest(STANDALONE)`, `DefaultOrderPlacement` được tạo thật, nên nó cần `StockCatalog`, còn implementation thuộc `catalog` bị giới hạn ngoài context.
+In `@WebMvcTest`, `DefaultOrderPlacement` does not run, so mocking `OrderPlacement` suffices. In `@ApplicationModuleTest(STANDALONE)`, `DefaultOrderPlacement` is instantiated for real, requiring `StockCatalog`, while `catalog`'s implementation is excluded from the context.
 
-**Không phải cứ thiếu bean là phải đổi sang `ALL_DEPENDENCIES`.** Hãy chọn theo mục tiêu:
+**Do not switch to `ALL_DEPENDENCIES` whenever a bean is missing.** Choose by goal:
 
-| Mục tiêu test | Cách làm đúng |
+| Test Goal | Proper Approach |
 | --- | --- |
 | Controller mapping/validation | `@WebMvcTest`, mock `OrderPlacement` |
-| Use case orders + HTTP, cô lập catalog | `@ApplicationModuleTest(STANDALONE)`, mock `StockCatalog` |
-| Integration thực giữa orders và catalog | `@ApplicationModuleTest(mode = DIRECT_DEPENDENCIES)`, **bỏ mock StockCatalog** |
-| Kiểm tra nhiều dependency bắc cầu | `ALL_DEPENDENCIES` chỉ khi có chủ đích |
-| Full HTTP server/security/network | Live server/full integration test với credentials và hạ tầng phù hợp |
+| `orders` use case + HTTP, `catalog` isolated | `@ApplicationModuleTest(STANDALONE)`, mock `StockCatalog` |
+| Real integration between `orders` and `catalog` | `@ApplicationModuleTest(mode = DIRECT_DEPENDENCIES)`, **remove `StockCatalog` mock** |
+| Testing multiple transitive dependencies | `ALL_DEPENDENCIES` only intentionally |
+| Full HTTP server/security/network | Live server/full integration tests with real credentials and infra |
 
-**Lưu ý quan trọng:** Khi đổi sang `DIRECT_DEPENDENCIES`, nếu vẫn khai báo `@MockitoBean StockCatalog`, mock có thể **thay thế** implementation thật của catalog. Khi đó test không chứng minh tích hợp với catalog thật, dù mode đã mở rộng.
+**Important note:** When switching to `DIRECT_DEPENDENCIES`, if `@MockitoBean StockCatalog` remains declared, the mock can **override** `catalog`'s real implementation. Then the test fails to prove real `catalog` integration even though the mode expanded.
 
-### Đừng dùng `enforceOverride = true` để sửa thiếu bean ở STANDALONE
+### Do Not Use `enforceOverride = true` to Fix Missing Beans in `STANDALONE`
 
-Với Spring Framework 6.2, `@MockitoBean` mặc định có thể **tạo bean mock mới** nếu context chưa có bean đích. Nhưng:
+In Spring Framework 6.2, `@MockitoBean` by default can **create a new mock bean** when no target bean exists in the context. However:
 
 ```java
 @MockitoBean(enforceOverride = true)
 StockCatalog stock;
 ```
 
-yêu cầu một bean có sẵn để **thay thế**. Trong `STANDALONE`, bean thuộc catalog cố ý không hiện diện, nên cấu hình này **không phù hợp** và có thể làm bootstrap thất bại.
+requires an existing bean to **replace**. In `STANDALONE`, `catalog`'s bean is intentionally absent, so this setting is **unsuitable** and can break bootstrapping.
 
-## 10. `@ApplicationModuleTest` không đồng nghĩa toàn bộ hệ thống được tích hợp
+## 10. `@ApplicationModuleTest` Does Not Mean Full-System Integration
 
-Từ “integration” trong **module integration test** có phạm vi cụ thể: sự phối hợp **các Spring beans thuộc module được bootstrap**, chứ không mặc định là toàn bộ ứng dụng.
+The word "integration" in **module integration test** has a specific scope: collaboration of **Spring beans within the bootstrapped modules**, not the entire application by default.
 
-`@ApplicationModuleTest` có những cấu hình chính:
+Key `@ApplicationModuleTest` settings:
 
 ```java
 @ApplicationModuleTest(
@@ -745,38 +745,38 @@ class OrdersWebModuleTests {
 }
 ```
 
-Các giá trị trên đều là **mặc định tương ứng** trong nhánh Spring Modulith 1.4, ngoại trừ `@AutoConfigureMockMvc` cần thêm để có `MockMvc` trong mô hình test web này.
+All values above are **corresponding defaults** in Spring Modulith 1.4, except `@AutoConfigureMockMvc` must be added to get `MockMvc` in this web test model.
 
-`BootstrapMode` thay đổi **phạm vi module được đưa vào context**, còn `verifyAutomatically` kiểm soát **có tự chạy structural verification trong module test hay không**. Chúng không phải hai cách biểu đạt cùng một việc.
+`BootstrapMode` changes **which modules enter the context**, whereas `verifyAutomatically` controls **whether structural verification runs automatically in the module test**. They are not two ways of expressing the same thing.
 
 ```java
-// Biến thể để test implementation catalog thật:
+// Variant for testing real catalog implementation:
 @ApplicationModuleTest(
         mode = ApplicationModuleTest.BootstrapMode.DIRECT_DEPENDENCIES)
 @AutoConfigureMockMvc
 class OrdersWithCatalogIntegrationTests {
-    // KHÔNG dùng @MockitoBean StockCatalog nếu muốn chạy
-    // implementation thật của module catalog.
+    // DO NOT use @MockitoBean StockCatalog if wanting to run
+    // the real implementation of the catalog module.
 }
 ```
 
-Ở ví dụ này, module orders có một dependency trực tiếp là catalog; `DIRECT_DEPENDENCIES` mở rộng bootstrap để có thể tạo `DemoStockCatalog`. Đoạn trên là **cấu hình mẫu**, cần thêm các test method và các dependency dữ liệu nếu triển khai thực tế.
+In this example, `orders` has one direct dependency, `catalog`; `DIRECT_DEPENDENCIES` widens bootstrap so `DemoStockCatalog` can be created. The snippet above is a **configuration template**; add test methods and data dependencies when implementing for real.
 
-### Đừng nhầm với `@SpringBootTest`
+### Do Not Confuse with `@SpringBootTest`
 
-`@SpringBootTest` dùng để kiểm tra một Spring Boot application context theo cấu hình được chọn; mặc định có thể kéo nhiều module vào hơn. `@ApplicationModuleTest` cũng dùng cơ chế Spring Boot test nhưng **giới hạn bằng cấu trúc Spring Modulith**.
+`@SpringBootTest` tests a Spring Boot application context per selected configuration; by default it can pull in many more modules. `@ApplicationModuleTest` uses Spring Boot's test mechanism too, yet **constrains it via Spring Modulith structure**.
 
-Nói “module integration test là full application integration test” là **sai về phạm vi**. Nói “module integration test chỉ là unit test” cũng **sai**, vì Spring tạo context và wiring nhiều bean thật.
+Saying "module integration tests are full application integration tests" is **wrong about scope**. Saying "module integration tests are just unit tests" is **also wrong**, because Spring builds a context and wires many real beans.
 
-## 11. Điểm dễ nhầm: tự động verify và kiến trúc
+## 11. Common Confusion: Automatic Verification and Architecture
 
-`@ApplicationModuleTest` ở Spring Modulith 1.4 mặc định:
+`@ApplicationModuleTest` in Spring Modulith 1.4 defaults to:
 
 ```java
 verifyAutomatically = true
 ```
 
-Điều đó giúp phát hiện những vi phạm cấu trúc được Spring Modulith hỗ trợ khi module test bootstrap. Tuy nhiên **không nên bỏ hẳn architecture quality gate độc lập**, bởi CI có thể chỉ chạy `@WebMvcTest` hoặc lọc test theo tên.
+This helps catch structural violations supported by Spring Modulith when module tests bootstrap. However, **never remove the standalone architecture quality gate**, since CI might run only `@WebMvcTest` or filter tests by name.
 
 ```java
 // src/test/java/com/acme/market/ModuleArchitectureTests.java
@@ -794,63 +794,63 @@ class ModuleArchitectureTests {
 }
 ```
 
-Test này bảo vệ dependency graph (ví dụ **không truy cập implementation nội bộ module khác**, **không có vòng phụ thuộc**, và tuân thủ `allowedDependencies` nếu đã khai báo), bất kể endpoint cụ thể nào được gọi.
+This test guards the dependency graph (e.g., **no access to another module's internal implementations**, **no dependency cycles**, and compliance with `allowedDependencies` if declared), regardless of which endpoints are called.
 
-**Không dùng `@WebMvcTest` hoặc kết quả HTTP 200 để kết luận** `orders` đang chỉ phụ thuộc API công khai của `catalog`. Slice test không chạy `verify()`.
+**Do not use `@WebMvcTest` or HTTP 200 results to conclude** that `orders` depends only on `catalog`'s public API. Slice tests do not run `verify()`.
 
-### Ngược lại, `verify()` cũng chưa bảo vệ mọi layer rule
+### Conversely, `verify()` Does Not Guard Every Layer Rule Either
 
-Nếu controller ở `orders.web` gọi thẳng một repository trong `orders.internal`, hai class **vẫn thuộc cùng module orders**. Một test `ApplicationModules.verify()` có thể hợp lệ về **quy tắc liên module**, nhưng nhóm lại muốn mọi controller đi qua application port.
+If a controller in `orders.web` directly calls a repository in `orders.internal`, both classes **still belong to the `orders` module**. `ApplicationModules.verify()` may pass under **cross-module rules**, yet the team wants every controller to go through an application port.
 
-Khi có policy đó, dùng một **ArchUnit rule riêng** cho `orders.web → orders.internal`; không gán trách nhiệm ấy cho `@WebMvcTest` hoặc mặc định `verify()`.
+With that policy, use a **dedicated ArchUnit rule** for `orders.web → orders.internal`; do not assign that responsibility to `@WebMvcTest` or default `verify()`.
 
-## 12. Lỗi thực hành phổ biến và cách nhận diện
+## 12. Common Pitfalls and How to Recognize Them
 
-| Triệu chứng | Phân loại | Cách xử lý |
+| Symptom | Classification | Resolution |
 | --- | --- | --- |
-| `@WebMvcTest` báo thiếu `OrderPlacement` | MVC slice không scan service | Thêm `@MockitoBean OrderPlacement` |
-| `@ApplicationModuleTest` báo thiếu `StockCatalog` | Dependency ngoài module trong STANDALONE | Thêm `@MockitoBean StockCatalog` |
-| Module test chạy nhưng service thật không được kiểm tra | Đã mock `OrderPlacement` | Bỏ mock service nội bộ; giữ mock API ngoài |
-| Slice test xanh nhưng nghiệp vụ hết hàng sai | Service thật không được chạy | Thêm module integration test cho nhánh `false` |
-| Context module chạy nhưng controller không có `MockMvc` | Chưa cấu hình MVC test client | Dùng `@AutoConfigureMockMvc` |
-| HTTP test trả 401/403 thay vì 201 | Security filters chặn trước controller | Dùng principal/role/CSRF đúng policy; không tắt filters tùy tiện |
-| `verify()` đỏ trong khi HTTP xanh | Dependency/module rule vi phạm | Sửa production import/API/allowed dependencies |
-| Test `DIRECT_DEPENDENCIES` nhưng catalog vẫn là mock | Chưa bỏ `@MockitoBean StockCatalog` | Bỏ mock khi muốn chạy catalog thật |
-| `@WebMvcTest` không dùng `@ControllerAdvice` mong đợi | Advice không có trong slice hoặc bị điều kiện lọc | Kiểm tra slice scan/`@Import` có chủ đích |
-| Module test không thấy repository/entity | JPA setup/scan module hoặc datasource thiếu | Cấu hình DB và entity đúng phạm vi |
-| Test `@Transactional` đọc thấy row nhưng không biết commit chưa | Test transaction có thể bao quanh `MockMvc` | Test commit/rollback ngoài test transaction |
-| Test event `PublishedEvents` có event nhưng listener khác module không chạy | Listener nằm ngoài STANDALONE | Viết consumer module test với `Scenario` |
+| `@WebMvcTest` reports missing `OrderPlacement` | MVC slice doesn't scan services | Add `@MockitoBean OrderPlacement` |
+| `@ApplicationModuleTest` reports missing `StockCatalog` | Cross-module dependency in STANDALONE | Add `@MockitoBean StockCatalog` |
+| Module test runs yet real service isn't tested | `OrderPlacement` was mocked | Remove internal service mock; keep external API mock |
+| Slice test passes yet out-of-stock logic is broken | Real service never ran | Add module integration test for the `false` branch |
+| Module context starts yet controller lacks `MockMvc` | MVC test client unconfigured | Use `@AutoConfigureMockMvc` |
+| HTTP test returns 401/403 instead of 201 | Security filters block before controller | Supply principal/role/CSRF per policy; don't disable filters arbitrarily |
+| `verify()` fails while HTTP passes | Dependency/module rule violated | Fix production imports/APIs/allowed dependencies |
+| `DIRECT_DEPENDENCIES` test still uses mocked catalog | Forgot to remove `@MockitoBean StockCatalog` | Remove mock when running real catalog |
+| `@WebMvcTest` misses expected `@ControllerAdvice` | Advice absent from slice or filtered out | Check slice scanning/intentional `@Import` |
+| Module test cannot see repository/entity | Missing JPA setup/module scan or datasource | Configure DB and entities within scope |
+| `@Transactional` test sees row yet commit unknown | Test transaction may wrap `MockMvc` | Test commit/rollback outside test transactions |
+| Event test sees `PublishedEvents` yet cross-module listener didn't run | Listener lies outside STANDALONE | Write consumer module test with `Scenario` |
 
-### Diagnostic sequence ngắn
+### Short Diagnostic Sequence
 
-1. **Xác định câu hỏi:** đang kiểm tra HTTP mapping hay wiring/use case thật?
-2. **Xem loại annotation:** `@WebMvcTest` hay `@ApplicationModuleTest`?
-3. **Xem bean bị mock:** `OrderPlacement` (trong module) hay `StockCatalog` (ngoài module)?
-4. **Xem module bootstrapped:** `STANDALONE` hay mở rộng dependency?
-5. **Xem assertion:** nó đo response do mock dựng sẵn hay kết quả nhánh service thật?
-6. **Xem architecture gate:** `ApplicationModules.verify()` có nằm trong required CI checks không?
+1. **Identify the question:** testing HTTP mapping or real intra-module wiring/use cases?
+2. **Check the annotation:** `@WebMvcTest` or `@ApplicationModuleTest`?
+3. **Check which bean is mocked:** `OrderPlacement` (intra-module) or `StockCatalog` (cross-module)?
+4. **Check bootstrapped modules:** `STANDALONE` or expanded dependencies?
+5. **Check the assertion:** measuring a pre-stubbed mock response or a real service branch outcome?
+6. **Check the architecture gate:** is `ApplicationModules.verify()` in required CI checks?
 
-## 13. Khi có database, transaction và event thì chọn gì?
+## 13. What to Choose When Databases, Transactions, and Events Exist?
 
-**Module integration test không mặc định đồng nghĩa database integration test.** Bài mẫu ở trên không có repository; do đó chỉ chứng minh controller và service phối hợp.
+**Module integration test does not automatically mean database integration test.** The sample above has no repository, so it proves only controller and service collaboration.
 
-Trong ứng dụng thật:
+In real applications:
 
-| Hợp đồng cần bảo vệ | Chọn test | Chú ý |
+| Contract to Protect | Test Choice | Note |
 | --- | --- | --- |
 | URL, request DTO, validation, response JSON, advice | `@WebMvcTest` | Mock `OrderPlacement` |
-| Service nghiệp vụ, wiring nội module qua HTTP | `@ApplicationModuleTest` + MockMvc | Giữ service thật; mock API ngoài |
-| Persist/rollback trong orders | Module test có JPA/repository **thật** và test DB | Đọc DB sau request, tránh kết luận từ `saveAndFlush` |
-| Event do orders publish khi xử lý HTTP | Module test + `PublishedEvents` | Kiểm tra payload; publish chưa chắc commit |
-| Listener của module notifications | Test module notifications + `Scenario` | Bootstrap đúng subscriber, chờ event/outcome |
-| API của catalog cũng cần tích hợp thật | `DIRECT_DEPENDENCIES` hoặc integration test | Bỏ mock StockCatalog nếu mục tiêu là bean thật |
-| HTTP server/filter network thực | `RANDOM_PORT` hoặc full integration test | HTTP client và server ở thread/transaction riêng |
+| Business service, intra-module wiring via HTTP | `@ApplicationModuleTest` + MockMvc | Keep service real; mock external APIs |
+| Persistence/rollback in `orders` | Module test with **real** JPA/repository and test DB | Read DB after request; avoid concluding from `saveAndFlush` |
+| Events published by `orders` during HTTP handling | Module test + `PublishedEvents` | Verify payload; publish doesn't prove commit |
+| Listeners in `notifications` module | `notifications` module test + `Scenario` | Bootstrap subscriber properly, await event/outcome |
+| Real integration of `catalog`'s API too | `DIRECT_DEPENDENCIES` or integration test | Remove `StockCatalog` mock if real bean is the goal |
+| Real HTTP server/network filters | `RANDOM_PORT` or full integration test | HTTP client and server use separate threads/transactions |
 
-Ví dụ khi implementation **đã phát event thật**:
+Example when the implementation **actually emits events**:
 
 ```java
-// Minh họa một assertion bổ sung, không áp dụng nguyên xi
-// cho DefaultOrderPlacement demo vốn chưa publish event.
+// Illustrates an additional assertion; do not apply verbatim
+// to the demo DefaultOrderPlacement which does not publish events yet.
 @Test
 void emitsOrderPlaced(PublishedEvents events) throws Exception {
     mvc.perform(post("/orders")
@@ -865,108 +865,108 @@ void emitsOrderPlaced(PublishedEvents events) throws Exception {
 }
 ```
 
-Đoạn này yêu cầu module production **thực sự có `OrderPlaced` và `ApplicationEventPublisher`**, và test được khai báo dưới `@ApplicationModuleTest` có `PublishedEvents` resolver. Nó chỉ minh họa **khả năng mở rộng kiểm thử module**, không phải một bài test có thể sao chép vào bản mẫu không phát event ở phần 3.
+This snippet requires production code to **actually have `OrderPlaced` and `ApplicationEventPublisher`**, and the test to run under `@ApplicationModuleTest` with `PublishedEvents` resolution. It only illustrates **extensibility of module testing**, not a test to copy into the event-free sample in section 3.
 
-Với security, cả `@WebMvcTest` và module web test đều có thể chạy filters nếu có Spring Security; tuy nhiên **policy thực tế có nằm trong context test hay không** mới quyết định giá trị của assertion. Không mặc định tắt `addFilters` để có status 201.
+For security, both `@WebMvcTest` and module web tests can run filters when Spring Security is present; however, **whether the real policy is inside the test context** determines the value of assertions. Never disable `addFilters` by default just to get status 201.
 
-## 14. Chiến lược chọn test theo mức cô lập
+## 14. Test Selection Strategy by Isolation Level
 
-Một quyết định thực dụng:
+A pragmatic decision flow:
 
 ```mermaid
 flowchart TD
-    Q["Bạn muốn chứng minh điều gì?"] --> A{"Chỉ mapping/validation/advice?"}
-    A -->|"Có"| W["@WebMvcTest + mock application port"]
-    A -->|"Không"| B{"Cần logic và wiring thật trong một module?"}
-    B -->|"Có"| M["@ApplicationModuleTest + MockMvc"]
-    B -->|"Không"| C{"Cần module phụ thuộc thật?"}
-    C -->|"Có"| D["DIRECT/ALL_DEPENDENCIES có chủ đích"]
-    C -->|"Không"| E["Full integration/end-to-end theo hệ thống"]
-    M --> F["Mock public API ngoài module khi cần"]
-    W --> G["Vẫn chạy architecture gate trong CI"]
+    Q["What do you want to prove?"] --> A{"Only mapping/validation/advice?"}
+    A -->|"Yes"| W["@WebMvcTest + mock application port"]
+    A -->|"No"| B{"Need real logic and wiring inside one module?"}
+    B -->|"Yes"| M["@ApplicationModuleTest + MockMvc"]
+    B -->|"No"| C{"Need real dependent modules?"}
+    C -->|"Yes"| D["Deliberate DIRECT/ALL_DEPENDENCIES"]
+    C -->|"No"| E["System-wide full integration/end-to-end"]
+    M --> F["Mock external module public APIs as needed"]
+    W --> G["Still run architecture gate in CI"]
     F --> G
     D --> G
     E --> G
 ```
 
-Từ góc nhìn chi phí/độ tin cậy:
+From a cost/reliability standpoint:
 
-- **Nhiều slice tests hẹp** rất phù hợp để khóa các biến thể request, JSON, validation và lỗi MVC.
-- **Ít module integration tests nhưng chọn đúng luồng nghiệp vụ** giúp bảo vệ việc wiring và hành vi thực của application service.
-- **Integration rộng** nên nhắm vào những ranh giới có thật cần kiểm tra: database engine, broker, HTTP client, module phụ thuộc hoặc authentication provider.
-- **Architecture test độc lập** vẫn cần chạy, vì test HTTP không tự thay thế kiểm chứng dependency graph.
+- **Many narrow slice tests** excel at locking down request, JSON, validation, and MVC error variations.
+- **Fewer, well-chosen module integration tests** protect wiring and real application service behavior.
+- **Broad integration tests** should target boundaries genuinely needing verification: database engines, brokers, HTTP clients, dependent modules, or authentication providers.
+- **Independent architecture tests** must still run, because HTTP tests do not verify the dependency graph.
 
-Không nên tăng số lượng `@ApplicationModuleTest` chỉ để mọi test đều mang tên “integration”; nếu một bài chỉ cần kiểm tra field JSON, MVC slice thường có ý nghĩa và chi phí tốt hơn.
+Do not multiply `@ApplicationModuleTest` classes just so every test is called "integration"; if a test only checks a JSON field, an MVC slice offers better signal and lower cost.
 
-## 15. Chất lượng CI: chạy cả hai, nhưng không lặp không cần thiết
+## 15. CI Quality: Run Both Without Unnecessary Duplication
 
-Trong dự án đã cấu hình JUnit 5, chạy toàn bộ test bằng Gradle:
+In a JUnit 5-configured project, run the entire suite with Gradle:
 
 ```bash
 ./gradlew test
 ```
 
-Hoặc Maven Wrapper:
+Or Maven Wrapper:
 
 ```bash
 ./mvnw test
 ```
 
-Ví dụ một quality gate tách trách nhiệm:
+Example responsibility-separated quality gate:
 
-| Gate | Lớp test | Điều kiện PASS |
+| Gate | Test Class | Passing Condition |
 | --- | --- | --- |
-| **Architecture** | `ModuleArchitectureTests` | `ApplicationModules.verify()` không báo violation |
-| **MVC contract** | `OrderControllerSliceTests` | Mapping, validation, JSON và delegation đúng |
-| **Module behavior** | `OrdersWebModuleTests` | Service thật xử lý cả `stock=true` và `stock=false` đúng |
-| **Database/event integration** | Test riêng khi feature tồn tại | Commit/rollback/event delivery phù hợp hợp đồng |
+| **Architecture** | `ModuleArchitectureTests` | `ApplicationModules.verify()` reports zero violations |
+| **MVC contract** | `OrderControllerSliceTests` | Mapping, validation, JSON, and delegation pass |
+| **Module behavior** | `OrdersWebModuleTests` | Real service handles both `stock=true` and `stock=false` properly |
+| **Database/event integration** | Dedicated tests when features exist | Commit/rollback/event delivery match contract |
 
-Hai lưu ý quan trọng:
+Two key reminders:
 
-1. Nếu CI lọc chỉ `*SliceTests`, nó có thể **bỏ qua** `OrdersWebModuleTests` và architecture test. Chạy các nhóm bắt buộc như **required checks**, không chỉ dựa vào số test xanh.
-2. Nếu integration tests/Testcontainers được tổ chức thành một task/profile riêng, lệnh `test` mặc định **không chắc** chạy toàn bộ. Cần cấu hình required pipeline theo cách tổ chức của dự án.
+1. If CI filters only `*SliceTests`, it can **skip** `OrdersWebModuleTests` and architecture tests. Run required groups as **required checks**, rather than judging only by green test counts.
+2. If integration tests/Testcontainers are placed in a separate task/profile, default `test` **is not guaranteed** to run everything. Configure required pipeline steps matching project layout.
 
-**Mẫu phân bổ hữu ích:** Kiểm tra nhiều chi tiết HTTP bằng slice; chọn vài use case đại diện bằng module integration (thành công, nhánh lỗi nghiệp vụ, input sai); đặt architecture verification ở một test độc lập. Không cần sao chép toàn bộ ma trận JSON validation sang cả hai lớp trừ khi chính sự phối hợp service là điều đang kiểm tra.
+**Useful allocation pattern:** test thorough HTTP details in slices; cover representative use cases in module integration (success, business failure, invalid input); place architecture verification in an independent test. You do not need to duplicate the entire JSON validation matrix across both layers unless service collaboration itself is under test.
 
-## 16. Bài thực hành: chứng minh một sự khác biệt có thể quan sát
+## 16. Hands-On Exercise: Proving an Observable Difference
 
-**Bối cảnh:** Module `orders` có `POST /orders`; service phải hỏi module `catalog` trước khi đặt hàng. Nhóm hiện có MVC slice test xanh nhưng muốn biết **đã thực sự kiểm tra logic đặt hàng chưa**.
+**Scenario:** The `orders` module exposes `POST /orders`; the service must consult `catalog` before placing orders. The team currently has a green MVC slice test and wants to know **whether order-placement logic is actually tested**.
 
-**Các bước:**
+**Steps:**
 
-1. Tạo cấu trúc `com.acme.market`, module `orders` và `catalog` ở mục 2–4.
-2. Chạy `OrderControllerSliceTests` với `@WebMvcTest(OrderController.class)` và `@MockitoBean OrderPlacement`; ghi nhận status 201 và lời gọi `place(PlaceOrder("BK-42", 2))`.
-3. Chạy `OrdersWebModuleTests` với `@ApplicationModuleTest` + `@AutoConfigureMockMvc`, `@MockitoBean StockCatalog`; xác minh HTTP 201 khi catalog trả `true`, 409 khi catalog trả `false`.
-4. Quan sát **bean bị mock** ở hai lớp: slice mock `OrderPlacement`, module test mock `StockCatalog`. Giải thích tại sao.
-5. Trong một nhánh thử nghiệm, đảo điều kiện `if` trong `DefaultOrderPlacement` như mục 7. Chạy lại và ghi nhận: **slice xanh nhưng module integration đỏ**. Khôi phục code đúng.
-6. Thử bỏ `@Service` trên `DefaultOrderPlacement`; quan sát module test lỗi context nhưng slice vẫn có thể chạy. Khôi phục annotation.
-7. Trong module test, thử nhầm `@MockitoBean OrderPlacement` thay vì `StockCatalog`. Giải thích vì sao cách này làm mất bằng chứng service thật hoạt động; sau đó khôi phục.
-8. Bổ sung `ModuleArchitectureTests` gọi `ApplicationModules.of(MarketApplication.class).verify()`; không dùng HTTP tests để bỏ qua rule này.
-9. Nếu cần tích hợp catalog thật, tạo **lớp test riêng** dùng `DIRECT_DEPENDENCIES` và **bỏ `@MockitoBean StockCatalog`**. Kiểm tra kết quả với `DemoStockCatalog`.
-10. Gắn các nhóm vào CI. Nếu dự án thực có persistence, bổ sung một module/database test đo trạng thái **sau request**, thay vì suy từ HTTP 201.
+1. Create the `com.acme.market` structure, `orders`, and `catalog` modules from sections 2–4.
+2. Run `OrderControllerSliceTests` with `@WebMvcTest(OrderController.class)` and `@MockitoBean OrderPlacement`; verify status 201 and the `place(PlaceOrder("BK-42", 2))` call.
+3. Run `OrdersWebModuleTests` with `@ApplicationModuleTest` + `@AutoConfigureMockMvc` and `@MockitoBean StockCatalog`; verify HTTP 201 when catalog returns `true` and 409 when catalog returns `false`.
+4. Observe **which bean is mocked** in each class: the slice mocks `OrderPlacement`, while the module test mocks `StockCatalog`. Explain why.
+5. On an experimental branch, invert the `if` condition inside `DefaultOrderPlacement` as in section 7. Rerun and observe: **slice passes yet module integration fails**. Restore the correct code.
+6. Try removing `@Service` from `DefaultOrderPlacement`; observe the module test fails context startup while the slice can still run. Restore the annotation.
+7. In the module test, try mistakenly putting `@MockitoBean OrderPlacement` instead of `StockCatalog`. Explain why that eliminates proof the real service works; then restore it.
+8. Add `ModuleArchitectureTests` calling `ApplicationModules.of(MarketApplication.class).verify()`; do not use HTTP tests to bypass this rule.
+9. When integrating real catalog, create a **separate test class** using `DIRECT_DEPENDENCIES` and **remove `@MockitoBean StockCatalog`**. Verify results with `DemoStockCatalog`.
+10. Wire these groups into CI. If the real project uses persistence, add a module/database test measuring state **after the request**, rather than inferring from HTTP 201.
 
-**Tiêu chí hoàn thành:** Bạn phân biệt được bằng cách **chỉ ra class nào thực sự chạy**, không chỉ bằng tên annotation. Có cả slice test và module test trên cùng endpoint, có một mutation làm chúng đưa ra kết quả khác nhau, và có architecture gate không bị loại khỏi CI.
+**Completion criteria:** You can distinguish them by **identifying which classes actually execute**, not just by annotation names. You have both slice tests and module tests on the same endpoint, a mutation making them disagree, and an architecture gate kept active in CI.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. Trong `@WebMvcTest(OrderController.class)`, vì sao thường cần `@MockitoBean OrderPlacement`?
-2. Trong `@ApplicationModuleTest(STANDALONE)`, vì sao lại cần `@MockitoBean StockCatalog` mà **không** nên mock `OrderPlacement`?
-3. Cùng một assertion `status().isCreated()` mang ý nghĩa khác nhau như thế nào ở hai bài test?
-4. Khi service bị đảo điều kiện kiểm tra tồn kho, vì sao MVC slice vẫn có thể xanh?
-5. `@ApplicationModuleTest` có tự tạo `MockMvc` giống `@WebMvcTest` không?
-6. Mặc định `mode`, `webEnvironment` và `verifyAutomatically` của `@ApplicationModuleTest` ở Spring Modulith 1.4 là gì?
-7. `@ApplicationModuleTest` có đồng nghĩa với test toàn bộ application và mọi module khác không?
-8. Nếu chuyển sang `DIRECT_DEPENDENCIES` mà vẫn giữ `@MockitoBean StockCatalog`, đã kiểm tra catalog thật chưa?
-9. Vì sao HTTP tests không thể thay thế `ApplicationModules.verify()`?
-10. Nếu controller trong cùng module gọi trực tiếp `orders.internal`, lớp rule nào của nhóm có thể cần bổ sung?
-11. Khi test có database thật, phải làm gì để chứng minh dữ liệu commit thay vì chỉ nhận HTTP 201?
-12. Vì sao pipeline chỉ chạy `*SliceTests` có thể tạo cảm giác an toàn sai?
+1. In `@WebMvcTest(OrderController.class)`, why is `@MockitoBean OrderPlacement` usually needed?
+2. In `@ApplicationModuleTest(STANDALONE)`, why do you need `@MockitoBean StockCatalog` while **not** mocking `OrderPlacement`?
+3. How does the same `status().isCreated()` assertion carry different meaning across the two tests?
+4. When the service's stock-check condition is inverted, why can the MVC slice still pass?
+5. Does `@ApplicationModuleTest` auto-create `MockMvc` like `@WebMvcTest`?
+6. What are the default `mode`, `webEnvironment`, and `verifyAutomatically` values for `@ApplicationModuleTest` in Spring Modulith 1.4?
+7. Does `@ApplicationModuleTest` mean testing the entire application and every other module?
+8. If you switch to `DIRECT_DEPENDENCIES` while keeping `@MockitoBean StockCatalog`, have you tested real `catalog`?
+9. Why can't HTTP tests replace `ApplicationModules.verify()`?
+10. If a controller in the same module directly calls `orders.internal`, what additional team rule layer may be needed?
+11. When tests use a real database, what must you do to prove data committed instead of relying solely on HTTP 201?
+12. Why can a pipeline running only `*SliceTests` create a false sense of safety?
 
-## Tổng kết
+## Summary
 
-**Web slice** và **module integration test** khác nhau chủ yếu ở **ranh giới bean thật được thực thi**. Với `@WebMvcTest`, Spring chỉ bootstrap MVC slice; `OrderController` là thật nhưng `OrderPlacement` được mock để kiểm tra mapping, validation, response và delegation. Với `@ApplicationModuleTest(STANDALONE)` kết hợp `@AutoConfigureMockMvc`, controller và `DefaultOrderPlacement` cùng chạy thật trong module `orders`, còn `StockCatalog` ở module `catalog` được mock tại **public API boundary**. Do đó module test có thể phát hiện lỗi nghiệp vụ và wiring mà slice test cố tình bỏ qua. Tuy vậy, nó **không mặc định chạy toàn bộ hệ thống**, và mọi mock ngoài module vẫn phải được kiểm thử qua integration test phù hợp khi cần. Trong CI, giữ **cả MVC contract tests, module behavior tests và `ApplicationModules.verify()`**, cùng test database/sự kiện khi use case có side effect thật.
+**Web slice** and **module integration tests** differ primarily in **the boundary of real beans executed**. With `@WebMvcTest`, Spring bootstraps only the MVC slice; `OrderController` is real while `OrderPlacement` is mocked to test mapping, validation, responses, and delegation. With `@ApplicationModuleTest(STANDALONE)` combined with `@AutoConfigureMockMvc`, both the controller and `DefaultOrderPlacement` run for real inside `orders`, while `catalog`'s `StockCatalog` is mocked at the **public API boundary**. Consequently, module tests catch business and wiring bugs that slice tests intentionally omit. Still, they **do not run the entire system by default**, and cross-module mocks still require matching integration tests when appropriate. In CI, keep **MVC contract tests, module behavior tests, and `ApplicationModules.verify()`**, along with database/event tests whenever use cases have real side effects.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Boot 3.5 — Testing Spring Boot Applications / Auto-configured Spring MVC Tests](https://docs.spring.io/spring-boot/3.5/reference/testing/spring-boot-applications.html)
 - [Spring Boot 3.5 — `@WebMvcTest` API](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/test/autoconfigure/web/servlet/WebMvcTest.html)
@@ -974,4 +974,4 @@ Hai lưu ý quan trọng:
 - [Spring Modulith 1.4 — `@ApplicationModuleTest` API](https://docs.spring.io/spring-modulith/docs/1.4.0/api/org/springframework/modulith/test/ApplicationModuleTest.html)
 - [Spring Modulith 1.4 — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/1.4/verification.html)
 - [Spring Framework — MockMvc](https://docs.spring.io/spring-framework/reference/testing/spring-mvc-test-framework.html)
-- [Spring Framework 6.2 — `@MockitoBean` và `@MockitoSpyBean`](https://docs.spring.io/spring-framework/reference/6.2/testing/annotations/integration-spring/annotation-mockitobean.html)
+- [Spring Framework 6.2 — `@MockitoBean` and `@MockitoSpyBean`](https://docs.spring.io/spring-framework/reference/6.2/testing/annotations/integration-spring/annotation-mockitobean.html)

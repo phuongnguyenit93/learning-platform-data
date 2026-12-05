@@ -1,55 +1,55 @@
-# module.identifier và module.name
+# module.identifier and module.name
 
-> **Chương:** Event metrics  
-> **Phạm vi:** Spring Modulith trong ứng dụng Spring Boot, sử dụng Micrometer để quan sát domain event được công bố. Bài học tập trung vào hai nhãn (tag) `module.identifier` và `module.name`, cách chúng xuất hiện trong **event metrics**, cách đối chiếu với **module entry span** và **module graph**, cũng như nguyên tắc sử dụng các nhãn này trong dashboard vận hành.
+> **Chapter:** Event metrics  
+> **Scope:** Spring Modulith in Spring Boot applications, using Micrometer to observe published domain events. This lesson focuses on the two tags `module.identifier` and `module.name`, how they appear in **event metrics**, how to cross-check them with **module entry spans** and the **module graph**, and principles for using these labels in operational dashboards.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích `module.identifier` là **định danh logic của application module** và `module.name` là **tên hiển thị của module**.
-2. Xác định sự hiện diện của hai tag trong counter tổng `module.events.published` và counter theo loại event `module.events.published.<moduleIdentifier>.<simpleEventTypeName>`.
-3. Hiểu tag của **event được công bố** khác với tag của **module đang chạy event listener**; tránh suy diễn sai hướng giao tiếp giữa các module.
-4. Truy vấn `/actuator/metrics` hoặc hệ thống giám sát để lọc/nhóm event metric theo module, đồng thời kiểm soát cardinality.
-5. Xử lý các tình huống tag bị thiếu, tên module đổi, counter không tăng, số liệu trùng giữa nhiều instance hoặc không khớp số lần xử lý thành công.
+1. Explain `module.identifier` as the **logical identifier of an application module** and `module.name` as the **module's display name**.
+2. Identify the presence of both tags on the aggregated counter `module.events.published` and per-event counters `module.events.published.<moduleIdentifier>.<simpleEventTypeName>`.
+3. Understand that tags on a **published event** differ from tags on a **module executing an event listener**; avoid misinterpreting communication direction between modules.
+4. Query `/actuator/metrics` or a monitoring backend to filter/group event metrics by module while keeping cardinality under control.
+5. Handle situations where tags are missing, module names change, counters fail to increment, counts overlap across instances, or counts do not match successful handler executions.
 
-## 1. Vì sao cần định danh module trong event metrics?
+## 1. Why identify modules in event metrics?
 
-Một ứng dụng Spring Boot theo kiến trúc modular monolith có thể chứa các application module `orders`, `payments`, `inventory`. Khi một module công bố domain event, việc chỉ đếm tổng số event trên toàn ứng dụng là chưa đủ để trả lời:
+A Spring Boot modular monolith may contain application modules `orders`, `payments`, and `inventory`. When a module publishes a domain event, simply counting total events across the entire application is not enough to answer:
 
-- Loại event đó thuộc phạm vi nghiệp vụ của module nào?
-- Event phát sinh từ module nào đang tăng hoặc giảm bất thường sau một lần phát hành?
-- Có thể gom số liệu của một module lên dashboard mà không phụ thuộc vào tên package Java dài hay không?
-- Làm sao đối chiếu một module trong biểu đồ metric với module trong sơ đồ kiến trúc và trace?
+- Which module's business scope does that event belong to?
+- Events originating from which module are spiking or dropping abnormally after a release?
+- Can we roll up a module's metrics on a dashboard without relying on long Java package names?
+- How do we match a module in a metric chart to a module in the architecture diagram and traces?
 
-Spring Modulith bổ sung ngữ nghĩa module vào Micrometer metrics. Trong tài liệu chính thức, hai tag **low cardinality** của event metric là:
+Spring Modulith adds module semantics to Micrometer metrics. In the official documentation, two **low-cardinality** tags on event metrics are:
 
-- `module.identifier`: **định danh logic** của application module.
-- `module.name`: **tên hiển thị**, thuận tiện cho con người đọc dashboard/tài liệu.
+- `module.identifier`: **logical identifier** of the application module.
+- `module.name`: **display name**, convenient for humans reading dashboards and docs.
 
-Một event metric có thể mang cả hai: ID làm khóa nhận diện ổn định, tên hiển thị giúp người vận hành hiểu đó là khu vực nghiệp vụ nào.
+An event metric can carry both: the ID serves as a stable identification key, while the display name helps operators see which business area it represents.
 
-Không nên lẫn hai tag này với `spring.application.name`. Một ứng dụng modular monolith có thể có **một** tên service, ví dụ `shop-service`, nhưng có **nhiều** module có ID và tên riêng.
+Do not confuse these two tags with `spring.application.name`. A modular monolith has **one** service name, such as `shop-service`, yet **multiple** modules with their own IDs and names.
 
-## 2. Định nghĩa chính xác hai tag
+## 2. Exact definitions of the two tags
 
-| Thuộc tính | `module.identifier` | `module.name` |
+| Property | `module.identifier` | `module.name` |
 | --- | --- | --- |
-| Bản chất | ID logic của application module trong mô hình Spring Modulith | Tên module thân thiện với người đọc |
-| Ví dụ | `orders` | `Orders` hoặc `Đơn hàng` |
-| Công dụng | Liên kết số liệu với module, lọc/group theo module, đối chiếu định danh trong graph | Hiển thị ở dashboard, báo cáo và tài liệu |
-| Mức độ ổn định | Nên được quản lý như khóa định danh kiến trúc, hạn chế đổi tùy tiện | Có thể đổi theo nhu cầu đặt tên, nhưng đổi sẽ ảnh hưởng series có label này |
-| Nguồn | Mô hình module được Spring Modulith phát hiện/cấu hình | Tên hiển thị do mô hình module xác định/cấu hình |
-| Có phải ID event? | Không | Không |
-| Có phải ID của một lần publish? | Không | Không |
-| Có phải tên Java package đầy đủ? | Không nhất thiết | Không nhất thiết |
-| Có phải `traceId` hoặc `spanId`? | Không | Không |
+| Nature | Logical ID of the application module in Spring Modulith's model | Human-readable module name |
+| Example | `orders` | `Orders` or `Order Management` |
+| Purpose | Correlate metrics to a module, filter/group by module, match identifiers in the graph | Display in dashboards, reports, and documentation |
+| Stability | Should be managed like an architectural identifier key; avoid arbitrary renames | Can change for naming clarity, though changes split series carrying this label |
+| Source | Module model detected/configured by Spring Modulith | Display name determined/configured by the module model |
+| Is it an event ID? | No | No |
+| Is it a single publish ID? | No | No |
+| Is it the full Java package name? | Not necessarily | Not necessarily |
+| Is it a `traceId` or `spanId`? | No | No |
 
-Theo quy ước mặc định, application module thường được phát hiện từ các package con trực tiếp bên dưới package gốc của ứng dụng. Khi đó `com.example.shop.orders` có thể được nhận diện bằng ID `orders`. Tuy nhiên, ứng dụng có thể cấu hình ID riêng, nested module hoặc một chiến lược phát hiện module khác. **Không cố định quy tắc “ID luôn bằng segment package cuối cùng”** cho mọi dự án.
+By default convention, application modules are typically detected from direct sub-packages under the application's root package. Thus `com.example.shop.orders` may be identified with ID `orders`. However, an application can configure custom IDs, nested modules, or a different module detection strategy. **Do not assume the rule “ID always equals the last package segment”** holds for every project.
 
-### 2.1. Khai báo tên hiển thị trong package-info.java
+### 2.1. Declaring display name in package-info.java
 
-Ví dụ package ứng dụng:
+Example application package layout:
 
 ```text
 com.example.shop
@@ -64,106 +64,106 @@ com.example.shop
     └── PaymentService.java
 ```
 
-Trong `src/main/java/com/example/shop/orders/package-info.java`:
+In `src/main/java/com/example/shop/orders/package-info.java`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
-    displayName = "Đơn hàng"
+    displayName = "Order Management"
 )
 package com.example.shop.orders;
 ```
 
-Với cách phát hiện module mặc định và không đặt ID tùy biến, ví dụ thường cho:
+With default module detection and no custom ID set, this typically yields:
 
 ```text
 module.identifier = orders
-module.name       = Đơn hàng
+module.name       = Order Management
 ```
 
-Nếu muốn định danh logic rõ ràng hơn, annotation cũng hỗ trợ thuộc tính `id`:
+If you want a more explicit logical identifier, the annotation also supports the `id` attribute:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
     id = "sales-orders",
-    displayName = "Đơn hàng"
+    displayName = "Order Management"
 )
 package com.example.shop.orders;
 ```
 
-Khi đó `module.identifier` có thể là `sales-orders` thay vì `orders`. **ID không phải chỉ là nhãn để trình bày**: khi đổi ID, các metric series, tên counter theo module, liên kết trong module graph và bộ lọc dashboard có thể cần cập nhật. Vì vậy, nên đặt và quản lý ID như một phần hợp đồng kiến trúc.
+Then `module.identifier` can become `sales-orders` instead of `orders`. **The ID is not just a presentational label**: changing the ID may require updating metric series, per-module counter names, links in the module graph, and dashboard filters. Therefore, treat and manage IDs as part of the architectural contract.
 
-Trong phần ví dụ tiếp theo, ta giữ ID mặc định `orders` để tên counter ngắn và dễ hiểu.
+In the remaining examples, we keep the default ID `orders` to keep counter names short and readable.
 
-### 2.2. Ba tên thường bị nhầm
+### 2.2. Three commonly confused names
 
-| Tên/ID | Ví dụ | Phạm vi |
+| Name/ID | Example | Scope |
 | --- | --- | --- |
-| Spring application/service name | `shop-service` | Ứng dụng hoặc service hiển thị trong hệ thống quan sát |
-| Module identifier | `orders` | Application module thuộc ứng dụng |
-| Module display name | `Đơn hàng` | Tên dễ đọc của module |
-| Event type | `OrderPlaced` hoặc tên kiểu đủ package | Loại sự kiện nghiệp vụ |
-| Event instance/business ID | `orderId = ...` | Một đơn hàng hoặc một lần thực thi nghiệp vụ |
+| Spring application/service name | `shop-service` | Application or service displayed in observability systems |
+| Module identifier | `orders` | Application module within the app |
+| Module display name | `Order Management` | Human-readable name of the module |
+| Event type | `OrderPlaced` or package-qualified type name | Business event type |
+| Event instance/business ID | `orderId = ...` | One specific order or business execution |
 
-Tách các cấp độ này giúp tránh đưa `orderId` hoặc giá trị biến thiên theo từng request vào nơi vốn chỉ cần nhãn module có cardinality thấp.
+Separating these levels prevents placing `orderId` or per-request fluctuating values where only low-cardinality module labels belong.
 
-## 3. Hai nhóm event metric của Spring Modulith
+## 3. Two Spring Modulith event metric groups
 
-Theo tài liệu production-ready features, Spring Modulith đăng ký **hai loại counter** để đo event được công bố:
+Per the production-ready features docs, Spring Modulith registers **two counter types** to measure published events:
 
-1. `module.events.published`: counter tổng hợp mọi domain event được ghi nhận trong phạm vi quan sát.
-2. `module.events.published.<moduleIdentifier>.<simpleEventTypeName>`: counter riêng theo module và kiểu event, có thể được mở rộng thêm tag nghiệp vụ nếu cấu hình customizer.
+1. `module.events.published`: aggregated counter for all domain events recorded within the observation scope.
+2. `module.events.published.<moduleIdentifier>.<simpleEventTypeName>`: dedicated counter by module and event type, extendable with business tags if a customizer is configured.
 
-Hai dạng counter có các tag mặc định khác nhau:
+The two counter forms carry different default tags:
 
 | Metric | `module.identifier` | `module.name` | `module.event.type` |
 | --- | --- | --- | --- |
-| `module.events.published` | Có | Có | Có |
-| `module.events.published.<moduleIdentifier>.<simpleEventTypeName>` | Có | Có | Không nằm trong bộ tag mặc định được tài liệu liệt kê |
+| `module.events.published` | Yes | Yes | Yes |
+| `module.events.published.<moduleIdentifier>.<simpleEventTypeName>` | Yes | Yes | Not listed among the documented default tags |
 
-Trong counter riêng, kiểu event đã xuất hiện ở **tên metric**, nên các tag mặc định tập trung vào thông tin module. Từng bản phát hành có thể bổ sung thay đổi qua customizer/convention; bảng trên mô tả **các key mặc định được tài liệu Spring Modulith công bố**.
+In the dedicated counter, the event type already appears in the **metric name**, so default tags focus on module info. Individual releases or customizers/conventions may adjust tags; the table above reflects **the default keys documented by Spring Modulith**.
 
-### 3.1. Counter tổng hợp
+### 3.1. Aggregated counter
 
-Với một event `OrderPlaced` thuộc module `orders`, giá trị minh họa có thể biểu diễn:
+For an `OrderPlaced` event belonging to module `orders`, an illustrative reading can look like:
 
 ```text
 Metric name:       module.events.published
 module.identifier: orders
-module.name:       Đơn hàng
-module.event.type: <giá trị kiểu OrderPlaced do phiên bản đang chạy xuất ra>
+module.name:       Order Management
+module.event.type: <OrderPlaced type value emitted by the running version>
 Count:             42
 ```
 
-Giá trị cụ thể của `module.event.type` có thể được biểu diễn theo quy ước của thư viện/phiên bản. Khi cần lọc theo event type, hãy lấy **giá trị thực tế** từ endpoint metrics hoặc hệ thống xuất metric thay vì đoán tên đầy đủ hay tên rút gọn.
+The exact value of `module.event.type` may be formatted according to your library/version conventions. When filtering by event type, grab the **actual value** from the metrics endpoint or exporter rather than guessing short or full names.
 
-### 3.2. Counter theo event
+### 3.2. Per-event counter
 
-Một meter riêng minh họa:
+An illustrative dedicated meter:
 
 ```text
 Metric name:       module.events.published.orders.OrderPlaced
 module.identifier: orders
-module.name:       Đơn hàng
+module.name:       Order Management
 Count:             42
 ```
 
-Đây là **mẫu tên** từ công thức chính thức; sự tồn tại của meter cụ thể phụ thuộc việc event tương ứng thực sự được ghi nhận và cách runtime xác định module/loại event.
+This is the **naming template** from the official formula; whether a concrete meter exists depends on the event actually being recorded and how runtime identifies the module/event type.
 
-### 3.3. Một lần publish tạo ra điều gì?
+### 3.3. What does one publish produce?
 
-Khi một sự kiện được publish và được cơ chế đo lường của Modulith nhận diện, nó đóng góp vào các counter phù hợp. **Counter tăng là bằng chứng publish**, không tự là bằng chứng listener đã xử lý thành công hay transaction đã commit.
+When an event is published and recognized by Modulith's measurement mechanism, it contributes to the appropriate counters. **A counter increment is evidence of publication**, not automatic proof that listeners succeeded or the transaction committed.
 
-Không cộng hai dạng counter này như thể chúng đại diện cho hai loại hành động độc lập. Một lần publish có thể được phản ánh đồng thời ở counter tổng và counter chuyên biệt; cộng chúng sẽ **đếm đôi** cùng một việc.
+Do not add the two counter forms together as if they represented two independent actions. One publish can be reflected simultaneously in both the aggregated counter and the dedicated counter; summing them **double-counts** the same activity.
 
-## 4. Tag thuộc module nào: module event hay module listener?
+## 4. Which module owns the tag: the event module or the listener module?
 
-Đây là điểm dễ diễn giải sai nhất khi ghép event metrics với tracing.
+This is the easiest point to misinterpret when combining event metrics with tracing.
 
-Giả sử:
+Suppose:
 
-- Module `orders` định nghĩa kiểu `OrderPlaced` và công bố event đó.
-- Module `inventory` đăng ký listener cho `OrderPlaced`.
-- Module `notifications` cũng đăng ký listener cho cùng kiểu event.
+- Module `orders` defines `OrderPlaced` and publishes that event.
+- Module `inventory` registers a listener for `OrderPlaced`.
+- Module `notifications` also registers a listener for the same event type.
 
 ```mermaid
 flowchart LR
@@ -173,32 +173,32 @@ flowchart LR
     O -.->|"event metric<br/>module.identifier=orders"| M["module.events.published"]
 ```
 
-Trong mô hình này:
+In this model:
 
-| Tín hiệu | Module thể hiện | Cách hiểu |
+| Signal | Module shown | How to interpret |
 | --- | --- | --- |
-| Event publish counter cho `OrderPlaced` | `module.identifier=orders` | Thông tin module gắn với **kiểu domain event** được Modulith xác định; thường là module sở hữu kiểu event. |
-| Span khi xử lý listener ở `inventory` | `module.identifier=inventory` | Instrumentation đang quan sát điểm vào listener thuộc module `inventory`. |
-| Span khi xử lý listener ở `notifications` | `module.identifier=notifications` | Instrumentation đang quan sát điểm vào listener thuộc module `notifications`. |
-| Dependency `inventory → orders` trong module graph | Cạnh tĩnh `EVENT_LISTENER` | `inventory` phụ thuộc vào kiểu event do `orders` cung cấp. |
+| Event publish counter for `OrderPlaced` | `module.identifier=orders` | Module metadata attached to the **domain event type** determined by Modulith; typically the module owning the event type. |
+| Span when listener executes in `inventory` | `module.identifier=inventory` | Instrumentation is observing the listener entry point in module `inventory`. |
+| Span when listener executes in `notifications` | `module.identifier=notifications` | Instrumentation is observing the listener entry point in module `notifications`. |
+| Dependency `inventory → orders` in module graph | Static `EVENT_LISTENER` edge | `inventory` depends on the event type provided by `orders`. |
 
-Do đó, **không kết luận `inventory` không tham gia nghiệp vụ** chỉ vì event counter `OrderPlaced` mang `module.identifier=orders`. Ngược lại, một listener span mang `module.identifier=inventory` không có nghĩa `inventory` là chủ sở hữu event `OrderPlaced`.
+Therefore, **do not conclude `inventory` is uninvolved in the flow** simply because `OrderPlaced`'s event counter carries `module.identifier=orders`. Conversely, a listener span carrying `module.identifier=inventory` does not mean `inventory` owns the `OrderPlaced` event.
 
-Spring Modulith suy ra module liên quan đến event từ mô hình application module; với event type nằm ở package khác, nested module hoặc metadata tùy biến, phải xem cách runtime phân giải kiểu event. Nhãn metric không nên bị diễn giải như một dấu vết call stack xác định chính xác Java method nào vừa gọi `publishEvent()`.
+Spring Modulith infers the event-associated module from the application module model; for event types in other packages, nested modules, or custom metadata, inspect how runtime resolves event types. Metric labels should not be interpreted as a call-stack trace pinpointing the exact Java method that called `publishEvent()`.
 
-### 4.1. Một event nhiều listener không có nghĩa nhiều lần publish
+### 4.1. One event with multiple listeners does not mean multiple publishes
 
-Giả sử một lần `publisher.publishEvent(new OrderPlaced(...))` được gửi đến hai listener. Trong tình huống này:
+Suppose one `publisher.publishEvent(new OrderPlaced(...))` call is delivered to two listeners. In this situation:
 
-- Publish counter cho event được đo theo **lần công bố event**, không nhân mặc định theo số listener.
-- Hai listener có thể tạo hai **listener spans** (nếu tracing được instrument và xuất dữ liệu).
-- Event Publication Registry, khi được cấu hình, có thể tạo **bản ghi theo từng transactional listener đích** để theo dõi kết quả riêng.
+- The event publish counter is measured per **event publication**, not multiplied by default by the number of listeners.
+- Two listeners can produce two **listener spans** (if tracing is instrumented and exported).
+- The Event Publication Registry, when configured, can create **a record per target transactional listener** to track individual outcomes.
 
-Vì vậy, 100 lần publish, 200 lần xử lý listener theo thiết kế và 2 publication chưa hoàn tất có thể cùng là dữ liệu hợp lệ. Không dùng một counter publish để suy ra trực tiếp số lần xử lý thành công.
+Thus, 100 publishes, 200 designed listener executions, and 2 incomplete publications can all be completely valid data simultaneously. Never use a publish counter to directly infer successful handling counts.
 
-## 5. Ví dụ Java tối thiểu
+## 5. Minimal Java example
 
-### 5.1. Định nghĩa event ở module orders
+### 5.1. Defining the event in the orders module
 
 ```java
 // com/example/shop/orders/OrderPlaced.java
@@ -209,7 +209,7 @@ import java.util.UUID;
 public record OrderPlaced(UUID orderId) {}
 ```
 
-### 5.2. Công bố event
+### 5.2. Publishing the event
 
 ```java
 // com/example/shop/orders/internal/Checkout.java
@@ -234,16 +234,16 @@ public class Checkout {
     public UUID placeOrder() {
         UUID orderId = UUID.randomUUID();
 
-        // Ứng dụng thực: lưu đơn hàng qua repository trong transaction.
+        // Real app: persist order via repository within transaction.
         publisher.publishEvent(new OrderPlaced(orderId));
         return orderId;
     }
 }
 ```
 
-Đoạn code được rút gọn để tập trung vào event metric. Trong ứng dụng thật, `@Transactional` chỉ có hiệu lực khi lời gọi qua proxy giao dịch và có transaction manager được cấu hình.
+This snippet is abbreviated to focus on event metrics. In a real app, `@Transactional` takes effect only when called through a transactional proxy with a configured transaction manager.
 
-### 5.3. Listener ở module inventory
+### 5.3. Listener in the inventory module
 
 ```java
 // com/example/shop/inventory/internal/OnOrderPlaced.java
@@ -258,33 +258,33 @@ class OnOrderPlaced {
 
     @ApplicationModuleListener
     void reserve(OrderPlaced event) {
-        // Ứng dụng thực: giữ tồn kho theo event.orderId().
-        // Cần idempotency để an toàn khi retry.
+        // Real app: reserve stock by event.orderId().
+        // Needs idempotency for retry safety.
     }
 }
 ```
 
-Với `@ApplicationModuleListener`, listener được xử lý theo transaction, bất đồng bộ và trong transaction mới; khi event được phát trong transaction hợp lệ, listener thường chạy sau commit. Trong trace, listener có thể mang module identifier `inventory`; trong **event publish metric** của `OrderPlaced`, identifier thường là `orders` theo module sở hữu kiểu event.
+With `@ApplicationModuleListener`, the listener executes transactionally, asynchronously, and in a new transaction; when the event is published inside a valid transaction, the listener typically runs after commit. In traces, the listener can carry module identifier `inventory`; in the **event publish metric** for `OrderPlaced`, the identifier is typically `orders`, matching the module owning the event type.
 
-### 5.4. Vì sao không lấy orderId làm metric tag?
+### 5.4. Why not use orderId as a metric tag?
 
-Mỗi `OrderPlaced` có `orderId` khác nhau. Nếu thêm `orderId` vào tag, số lượng series có thể tăng gần bằng số đơn hàng:
+Every `OrderPlaced` has a different `orderId`. Adding `orderId` as a tag lets the number of series grow roughly proportional to the number of orders:
 
 ```text
-# Tránh tạo hàng triệu series như:
+# Avoid creating millions of series like:
 module.events.published{module.identifier="orders", orderId="order-001"}
 module.events.published{module.identifier="orders", orderId="order-002"}
 module.events.published{module.identifier="orders", orderId="order-003"}
 ...
 ```
 
-Điều đó làm tăng cardinality, bộ nhớ, chi phí lưu trữ và độ phức tạp của query. `orderId` phù hợp hơn trong log/tracing nghiệp vụ có kiểm soát truy cập hoặc trong trạng thái dữ liệu; còn event metrics nên dùng các tag có tập giá trị hữu hạn như module, event type và một số nhóm nghiệp vụ ít biến thiên.
+That inflates cardinality, memory, storage costs, and query complexity. `orderId` belongs in access-controlled business logs/traces or persisted state; event metrics should stick to finite-value tags such as module, event type, and a few low-variance business groupings.
 
-## 6. Bật event metrics trong Spring Boot
+## 6. Enabling event metrics in Spring Boot
 
-### 6.1. Dependency
+### 6.1. Dependencies
 
-Với dự án quản lý version bằng Spring Modulith BOM tương thích dòng Spring Boot:
+For projects managing versions with a Spring Modulith BOM compatible with your Spring Boot line:
 
 ```groovy
 dependencies {
@@ -292,11 +292,11 @@ dependencies {
 }
 ```
 
-Insight starter tích hợp Actuator và khả năng observability của Spring Modulith. Nếu chỉ cần phần observability, dự án có thể khai báo riêng các artifact tương ứng phiên bản đang dùng, chẳng hạn `spring-modulith-observability-core`, nhưng phải kiểm tra dependency management và starter Actuator/Micrometer nếu dùng endpoint HTTP.
+The Insight starter bundles Actuator and Spring Modulith observability capabilities. If you only need observability, the project can declare individual artifacts for its version, such as `spring-modulith-observability-core`, while verifying dependency management and Actuator/Micrometer starters when HTTP endpoints are used.
 
-**Event metric counter không yêu cầu OpenTelemetry/Brave tracer bridge.** Metric được quản lý bởi Micrometer `MeterRegistry`. Muốn đưa metrics ra Prometheus, OTLP metrics backend hoặc hệ thống khác, cần registry/exporter **cho metrics** tương ứng; exporter chỉ dành cho trace không đủ để xuất metric.
+**Event metric counters do not require an OpenTelemetry/Brave tracer bridge.** Metrics are managed by Micrometer's `MeterRegistry`. To ship metrics to Prometheus, an OTLP metrics backend, or another monitoring tool, you need the **metrics** registry/exporter; a trace-only exporter is not enough to export metrics.
 
-### 6.2. Cấu hình Actuator cho môi trường học tập
+### 6.2. Actuator configuration for learning environments
 
 ```yaml
 spring:
@@ -310,7 +310,7 @@ management:
         include: health,info,metrics,modulith
 ```
 
-Trong môi trường lab với cổng `8080`, các URL thường là:
+In a lab environment on port `8080`, typical URLs are:
 
 ```http
 GET http://localhost:8080/actuator/modulith
@@ -318,13 +318,13 @@ GET http://localhost:8080/actuator/metrics
 GET http://localhost:8080/actuator/metrics/module.events.published
 ```
 
-`/actuator/modulith` trả về **mô hình module** để đối chiếu ID/display name. `/actuator/metrics` cho phép đọc meter và tag đã được đăng ký. Nếu chưa có lần publish nào hoặc phần metric instrumentation chưa hoạt động, meter có thể chưa xuất hiện.
+`/actuator/modulith` returns the **module model** to cross-check IDs and display names. `/actuator/metrics` lets you read registered meters and tags. Before any publish occurs or if metric instrumentation is not active, the meter may not yet appear.
 
-Không expose rộng các endpoint nội bộ trong production. Cần bảo vệ bằng mạng quản trị, xác thực và chính sách quyền đọc phù hợp.
+Never expose internal endpoints broadly in production. Secure them with management networks, authentication, and appropriate read permissions.
 
-### 6.3. Prometheus là một lựa chọn xuất metric
+### 6.3. Prometheus as a metric export option
 
-Nếu nhóm vận hành dùng Prometheus, thêm registry tương ứng:
+If your operations team uses Prometheus, add the matching registry:
 
 ```groovy
 dependencies {
@@ -333,7 +333,7 @@ dependencies {
 }
 ```
 
-Và expose endpoint Prometheus:
+And expose the Prometheus endpoint:
 
 ```yaml
 management:
@@ -343,19 +343,19 @@ management:
         include: health,info,metrics,modulith,prometheus
 ```
 
-Prometheus cần được cấu hình scrape đúng endpoint, port, đường mạng và quyền truy cập. Với Docker/Kubernetes, `localhost` từ máy ngoài không tự trỏ tới pod ứng dụng.
+Prometheus must be configured to scrape the right endpoint, port, network route, and credentials. With Docker/Kubernetes, `localhost` from an external machine does not point to an application pod.
 
-## 7. Đọc hai tag qua /actuator/metrics
+## 7. Reading both tags via /actuator/metrics
 
-### 7.1. Bắt đầu với danh sách tags thực tế
+### 7.1. Start with the actual tag list
 
-Trước tiên hãy gọi một luồng nghiệp vụ thực sự publish `OrderPlaced`. Sau đó xem:
+First trigger a business flow that actually publishes `OrderPlaced`. Then inspect:
 
 ```bash
 curl -fsS 'http://localhost:8080/actuator/metrics/module.events.published'
 ```
 
-Một response **minh họa** có thể có dạng:
+An **illustrative** response might look like:
 
 ```json
 {
@@ -365,50 +365,50 @@ Một response **minh họa** có thể có dạng:
   ],
   "availableTags": [
     { "tag": "module.identifier", "values": ["orders"] },
-    { "tag": "module.name", "values": ["Đơn hàng"] },
+    { "tag": "module.name", "values": ["Order Management"] },
     { "tag": "module.event.type", "values": ["OrderPlaced"] }
   ]
 }
 ```
 
-Đây là ví dụ để đọc cấu trúc `measurements` và `availableTags`; phiên bản Spring Boot/Micrometer có thể trả thêm `description`, `baseUnit` và giá trị tag thực tế khác. Hãy lấy **chuỗi tag thực tế** trước khi tạo query tự động.
+This example shows how to read `measurements` and `availableTags`; your Spring Boot/Micrometer version may also return `description`, `baseUnit`, and different actual tag values. Grab the **exact live tag strings** before automating queries.
 
-Đặc biệt:
+Specifically:
 
-- `name` là tên meter.
-- `COUNT` là số đếm của meter trong registry đang truy vấn.
-- `availableTags` liệt kê các chiều có thể dùng để lọc.
-- Khi chưa lọc, `measurements` có thể tổng hợp nhiều series có cùng tên meter, nên không phải số riêng của `orders`.
+- `name` is the meter name.
+- `COUNT` is the meter's count in the queried registry.
+- `availableTags` lists dimensions usable for filtering.
+- When unfiltered, `measurements` can aggregate multiple series sharing the meter name, so it is not necessarily `orders`-only.
 
-### 7.2. Lọc theo module.identifier
+### 7.2. Filtering by module.identifier
 
-Khi khóa thực tế là `module.identifier`:
+When the actual key is `module.identifier`:
 
 ```http
 GET /actuator/metrics/module.events.published?tag=module.identifier:orders
 ```
 
-Hoặc sử dụng `curl` và mã hóa query parameter:
+Or using `curl` with URL-encoded query parameters:
 
 ```bash
 curl -fsSG 'http://localhost:8080/actuator/metrics/module.events.published' \
   --data-urlencode 'tag=module.identifier:orders'
 ```
 
-Lọc này trả về số đếm từ series thuộc module `orders` trong registry của ứng dụng đang truy vấn.
+This filter returns the count from series belonging to module `orders` in the queried application's registry.
 
-### 7.3. Lọc theo module.name
+### 7.3. Filtering by module.name
 
 ```bash
 curl -fsSG 'http://localhost:8080/actuator/metrics/module.events.published' \
-  --data-urlencode 'tag=module.name:Đơn hàng'
+  --data-urlencode 'tag=module.name:Order Management'
 ```
 
-Hai cách lọc có thể cho cùng số đếm trong ví dụ, nhưng **nên ưu tiên identifier làm khóa dashboard** vì display name có thể đổi theo cách đặt tên hay nhu cầu trình bày. Chỉ dùng name làm filter dài hạn khi quy ước đổi tên đã được quản lý rõ.
+Both filters can return the same count in this example, yet **prefer identifier as the dashboard key** because display names may change for naming or presentation needs. Only use `name` for long-term filters when rename policies are tightly governed.
 
-### 7.4. Kết hợp nhiều tag
+### 7.4. Combining multiple tags
 
-Lấy các giá trị có thật từ `availableTags`, rồi truyền nhiều tham số `tag`:
+Take actual values from `availableTags`, then pass multiple `tag` parameters:
 
 ```bash
 curl -fsSG 'http://localhost:8080/actuator/metrics/module.events.published' \
@@ -416,33 +416,33 @@ curl -fsSG 'http://localhost:8080/actuator/metrics/module.events.published' \
   --data-urlencode 'tag=module.event.type:OrderPlaced'
 ```
 
-Ví dụ này giả định meter đang xuất `module.event.type=OrderPlaced`. Nếu `availableTags` cho biết một giá trị khác (chẳng hạn tên có package), **thay bằng giá trị thực tế**. Truy vấn nhiều tag giúp tách một event type khỏi các event khác được publish trong cùng module.
+This example assumes the meter emits `module.event.type=OrderPlaced`. If `availableTags` reports another value (such as a package-qualified name), **substitute the actual value**. Multi-tag queries isolate one event type from others published within the same module.
 
-### 7.5. Meter riêng cho loại event
+### 7.5. Dedicated meter per event type
 
 ```http
 GET /actuator/metrics/module.events.published.orders.OrderPlaced
 ```
 
-Nếu meter này được tạo đúng mẫu tên và đã có dữ liệu, bạn sẽ thấy tag `module.identifier`, `module.name` và các tag bổ sung (nếu có customizer). Không cần giả định `module.event.type` là tag mặc định của meter riêng vì kiểu event đã có trong tên meter.
+If this meter is created under the naming template and has data, you will see `module.identifier`, `module.name`, and any customizer tags. Do not assume `module.event.type` is a default tag on the dedicated meter because the event type is already in the meter name.
 
-## 8. Diễn giải trong hệ thống Prometheus
+## 8. Interpreting in Prometheus
 
-Micrometer đưa meter name và tag name qua **naming convention** của hệ thống đích. Chẳng hạn, dấu chấm trong tên meter/tag thường được chuyển thành dấu gạch dưới, và counter được biểu diễn với hậu tố `_total`.
+Micrometer passes meter names and tag names through the target system's **naming convention**. For example, dots in meter/tag names usually convert to underscores, and counters get a `_total` suffix.
 
-Một dạng chuỗi mẫu trong Prometheus có thể giống:
+A sample Prometheus series might resemble:
 
 ```text
 module_events_published_total{
   module_identifier="orders",
-  module_name="Đơn hàng",
+  module_name="Order Management",
   module_event_type="OrderPlaced"
 } 42
 ```
 
-Tên metric và label ở trên **chỉ minh họa**: hãy mở `/actuator/prometheus` và dùng đúng tên do registry thực tế xuất ra. Không sao chép tên key theo dấu chấm của Micrometer nguyên xi thành PromQL label khi backend đã chuẩn hóa thành dấu gạch dưới.
+Metric and label names above are **illustrative only**: open `/actuator/prometheus` and use the exact names emitted by your live registry. Do not copy Micrometer's dotted key names verbatim as PromQL labels when the backend normalizes them to underscores.
 
-Ví dụ PromQL dưới đây giả định series có tên/label đúng như đoạn minh họa:
+The PromQL examples below assume series/label names match the illustration:
 
 ```promql
 sum by (module_identifier) (
@@ -450,7 +450,7 @@ sum by (module_identifier) (
 )
 ```
 
-Query cho biết **tốc độ publish event mỗi giây** theo module trong cửa sổ 5 phút, nếu có dữ liệu đủ mẫu. Nếu muốn đếm số lần tăng trong khoảng thời gian:
+This query gives **event publish rate per second** by module over a 5-minute window, given sufficient samples. To count increases over an interval:
 
 ```promql
 sum by (module_identifier) (
@@ -458,246 +458,246 @@ sum by (module_identifier) (
 )
 ```
 
-Đây là các ví dụ truy vấn trên **counter**. Không dùng giá trị raw counter như thể nó là số event “trong một phút”: counter thường tích lũy từ lúc process/registry hoạt động và có thể reset khi restart.
+These are **counter** query examples. Never treat raw counter values as “events in one minute”: counters typically accumulate from process/registry start and can reset on restart.
 
-Khi có nhiều instance, Prometheus cần gắn định danh target phù hợp (`instance`, `pod`, `job` hoặc tag tương đương). Nhóm theo `module_identifier` sau `rate()/increase()` giúp tổng hợp nhiều instance, nhưng phải kiểm tra cấu hình scrape để tránh scrape trùng một instance.
+With multiple instances, Prometheus must attach target identifiers (`instance`, `pod`, `job`, or equivalent tags). Grouping by `module_identifier` after `rate()/increase()` aggregates across instances, though scrape config must be checked to prevent scraping the same instance twice.
 
-## 9. Lựa chọn identifier hay name cho dashboard
+## 9. Choosing identifier or name for dashboards
 
-Một dashboard tốt nên sử dụng cả hai tag với mục đích rõ ràng:
+A well-designed dashboard uses both tags with clear roles:
 
-| Nhu cầu | Khóa khuyến nghị | Vì sao |
+| Need | Recommended key | Why |
 | --- | --- | --- |
-| Lọc hoặc group số liệu theo module | `module.identifier` | Đây là ID logic, phù hợp làm khóa tham chiếu giữa các nguồn dữ liệu. |
-| Hiển thị tiêu đề/legend thân thiện | `module.name` | Người vận hành dễ đọc tên nghiệp vụ. |
-| Nối với JSON của `/actuator/modulith` | Identifier thực tế của module | Tên hiển thị có thể khác ID. |
-| Phát hiện thay đổi ID sau release | `module.identifier` và snapshot module graph | Giúp nhận diện chuỗi số liệu đã bị phân mảnh theo ID mới. |
-| Kiểm tra đổi tên thân thiện | `module.identifier` kết hợp `module.name` | Cùng ID nhưng name khác gợi ý thay đổi metadata hoặc nhiều phiên bản đang cùng chạy. |
+| Filtering or grouping metrics by module | `module.identifier` | Logical ID, ideal as a cross-reference key across telemetry sources. |
+| Displaying friendly titles/legends | `module.name` | Easier for operators to read business names. |
+| Joining with `/actuator/modulith` JSON | Actual module identifier | Display name can differ from ID. |
+| Detecting ID changes after a release | `module.identifier` and module graph snapshot | Helps spot metric series fragmented under a new ID. |
+| Detecting friendly name changes | `module.identifier` combined with `module.name` | Same ID with different names suggests metadata changes or mixed versions running together. |
 
-### 9.1. Đổi module.name có hậu quả gì?
+### 9.1. What happens when module.name changes?
 
-Giả sử sau release, cùng module `orders` đổi display name từ `Orders` sang `Đơn hàng`:
+Suppose after a release, the same `orders` module changes its display name from `Orders` to `Order Management`:
 
 ```text
-Trước: module.identifier=orders, module.name=Orders
-Sau:   module.identifier=orders, module.name=Đơn hàng
+Before: module.identifier=orders, module.name=Orders
+After:  module.identifier=orders, module.name=Order Management
 ```
 
-Từ góc nhìn của backend lưu metrics theo nhãn, đây có thể là **hai tập series khác nhau**. Dashboard group theo `module.name` có thể hiện hai dòng trong thời gian chuyển tiếp hoặc tách lịch sử. Dashboard group theo `module.identifier` thường giữ liên tục hơn nếu ID không đổi.
+From the perspective of a label-indexed metrics backend, these can become **two distinct series sets**. A dashboard grouped by `module.name` may render two lines during transition or split history. A dashboard grouped by `module.identifier` remains continuous as long as the ID stays unchanged.
 
-Trong thời gian rolling deployment, cả hai giá trị name có thể tồn tại do instance cũ và mới cùng chạy. Không kết luận cấu trúc module bị nhân đôi chỉ từ sự khác biệt nhãn hiển thị.
+During a rolling deployment, both name values may coexist as old and new instances run side by side. Do not conclude the module structure was duplicated purely from display-label differences.
 
-### 9.2. Đổi module.identifier có hậu quả gì?
+### 9.2. What happens when module.identifier changes?
 
-Ví dụ đổi `orders` thành `sales-orders`:
+For example, changing `orders` to `sales-orders`:
 
-- Bộ lọc `module.identifier=orders` cũ có thể không lấy số liệu mới.
-- Meter riêng có thể đổi từ `module.events.published.orders.OrderPlaced` sang `module.events.published.sales-orders.OrderPlaced`.
-- Sơ đồ module, các quy định dependency và dashboard liên quan cần được rà soát.
-- Hệ thống giám sát có thể coi ID mới là một nhóm series hoàn toàn khác.
+- Old `module.identifier=orders` filters will no longer match new data.
+- Dedicated meters may change from `module.events.published.orders.OrderPlaced` to `module.events.published.sales-orders.OrderPlaced`.
+- Module diagrams, dependency rules, and related dashboards must be reviewed.
+- Monitoring systems may treat the new ID as an entirely new series group.
 
-Nếu phải đổi ID, nên ghi vào release notes, cập nhật dashboard, theo dõi phiên bản trong rollout và tránh kết luận số lượng event “bằng 0” khi thực ra bộ lọc đang dùng ID cũ.
+If an ID must change, document it in release notes, update dashboards, track versions during rollout, and avoid concluding event counts “dropped to 0” when filters are merely querying the old ID.
 
-## 10. Tags trong module entry span và event metrics có giống nhau không?
+## 10. Are tags in module entry spans and event metrics identical?
 
-Tên key `module.identifier` và `module.name` có thể xuất hiện ở **hai loại dữ liệu**:
+The key names `module.identifier` and `module.name` can appear in **two telemetry types**:
 
-| Tín hiệu | `module.identifier` biểu thị | `module.name` biểu thị | Tag bổ sung |
+| Signal | What `module.identifier` denotes | What `module.name` denotes | Additional tags |
 | --- | --- | --- | --- |
-| Event publish counter | Module được gắn với event được publish | Tên hiển thị của module đó | Counter tổng có `module.event.type`. |
-| Module entry span của bean | Module mà execution đang đi vào | Tên hiển thị của module đang được gọi | `module.method`, `module.invocation-type=bean`. |
-| Module entry span của listener | Module chứa listener đang xử lý event | Tên hiển thị của module listener | `module.method`, `module.invocation-type=event listener`. |
+| Event publish counter | Module associated with the published event | Display name of that module | Aggregated counter includes `module.event.type`. |
+| Bean module entry span | Module whose boundary execution enters | Display name of the invoked module | `module.method`, `module.invocation-type=bean`. |
+| Listener module entry span | Module containing the listener handling the event | Display name of the listener module | `module.method`, `module.invocation-type=event listener`. |
 
-Ví dụ:
+Example:
 
 ```text
 Event metric:
   module.events.published
   module.identifier=orders
-  module.name=Đơn hàng
+  module.name=Order Management
 
-Trace span của listener nhận OrderPlaced:
+Listener trace span receiving OrderPlaced:
   module.identifier=inventory
-  module.name=Kho hàng
+  module.name=Inventory
   module.invocation-type=event listener
 ```
 
-Hai tín hiệu không mâu thuẫn. Metric phản ánh **event được công bố** theo module của event; span phản ánh **module được đi vào khi xử lý**. Nếu muốn biết event đã chạy từ bên phát đến bên nhận và kết thúc ra sao, cần kết hợp cả hai với trace context, log, registry và trạng thái nghiệp vụ.
+The two signals do not contradict each other. The metric reflects the **published event** by the event's module; the span reflects the **module entered during handling**. To know how an event traveled from sender to receiver and how it ended, combine both with trace context, logs, registry, and business state.
 
-### 10.1. Module graph cung cấp bằng chứng khác
+### 10.1. The module graph provides different evidence
 
 ```mermaid
 flowchart LR
-    I["inventory"] -->|"EVENT_LISTENER<br/>phụ thuộc kiểu event"| O["orders"]
-    O -.->|"OrderPlaced được publish"| I
+    I["inventory"] -->|"EVENT_LISTENER<br/>depends on event type"| O["orders"]
+    O -.->|"OrderPlaced published"| I
 ```
 
-`/actuator/modulith` phản ánh dependency tĩnh, chẳng hạn `inventory → orders` vì listener import event type từ `orders`. Nó không phải danh sách những lần publish hay lịch sử execution. Số liệu `module.events.published` và module entry spans thể hiện hành vi **trong lúc chạy**.
+`/actuator/modulith` reflects static dependencies, such as `inventory → orders` because the listener imports the event type from `orders`. It is not a log of publications or execution history. `module.events.published` metrics and module entry spans show **runtime** behavior.
 
-## 11. Low cardinality và cách dùng tag an toàn
+## 11. Low cardinality and safe tag usage
 
-Theo Micrometer, các nhãn **low cardinality** nên có số lượng giá trị hữu hạn, dự đoán được. Trong một ứng dụng modular monolith, số module thường nhỏ và được kiểm soát; vì vậy `module.identifier` và `module.name` là chiều lọc hợp lý.
+Per Micrometer, **low-cardinality** labels should have a finite, predictable number of values. In a modular monolith, the number of modules is typically small and controlled; hence `module.identifier` and `module.name` are reasonable filter dimensions.
 
-| Tag đề xuất | Có phù hợp cho metric? | Lý do |
+| Proposed tag | Suitable for metrics? | Reason |
 | --- | --- | --- |
-| `module.identifier=orders` | Có | Tập module hữu hạn theo kiến trúc. |
-| `module.name=Đơn hàng` | Có | Tập tên module hữu hạn; cần kiểm soát đổi tên. |
-| `module.event.type=OrderPlaced` | Có, trong phạm vi quản lý event types | Tập kiểu event hữu hạn theo mã nguồn. |
-| `channel=WEB/MOBILE` | Thường phù hợp nếu enum nhỏ và ổn định | Có số lượng giá trị giới hạn. |
-| `orderId=<UUID>` | Không | Mỗi event có thể tạo giá trị mới, làm nổ số series. |
-| `customerId`, `sessionId`, email | Không | Cardinality rất cao, có thể chứa dữ liệu nhạy cảm. |
-| `exception.message` động | Không | Có thể biến thiên lớn và rò rỉ dữ liệu. |
+| `module.identifier=orders` | Yes | Finite module set defined by architecture. |
+| `module.name=Order Management` | Yes | Finite module name set; govern renames carefully. |
+| `module.event.type=OrderPlaced` | Yes, within managed event types | Finite event type set defined in source code. |
+| `channel=WEB/MOBILE` | Usually suitable if enum is small and stable | Bounded number of values. |
+| `orderId=<UUID>` | No | Every event can generate a new value, exploding series count. |
+| `customerId`, `sessionId`, email | No | Very high cardinality, potentially sensitive data. |
+| Dynamic `exception.message` | No | Can vary wildly and leak sensitive details. |
 
-Trong tài liệu Spring Modulith, meter riêng có thể được bổ sung tag theo domain bằng `ModulithEventMetricsCustomizer`. Nếu dùng API này, chọn tag như enum nghiệp vụ hữu hạn và không để giá trị biến thiên theo từng event thành **low-cardinality key**.
+In Spring Modulith docs, dedicated meters can receive domain tags via `ModulithEventMetricsCustomizer`. When using this API, select tags like finite business enums and never let per-event variable values masquerade as **low-cardinality keys**.
 
-Lưu ý phạm vi dependency: khi tự khai báo type `ModulithEventMetricsCustomizer` trong mã nguồn, dự án có thể cần thêm `spring-modulith-observability-api` ở compile scope, theo cấu trúc artifact của phiên bản Spring Modulith đang dùng. Insight starter ở runtime chỉ là ví dụ kích hoạt tính năng; không nên giả định mọi API class đều có mặt trên compile classpath.
+Dependency scope note: when referencing `ModulithEventMetricsCustomizer` directly in source code, your project may need `spring-modulith-observability-api` on the compile classpath according to your Spring Modulith version's artifact layout. Having the Insight starter at runtime merely enables the feature; do not assume every API class is on the compile classpath.
 
-## 12. Đọc counter đúng khi điều tra lỗi
+## 12. Reading counters accurately during incident investigation
 
-### 12.1. Publish không bằng consumer hoàn tất
+### 12.1. Publish does not equal consumer completion
 
-Giả sử trong 10 phút có 250 lần publish `OrderPlaced`, nhưng chỉ ghi nhận 247 lần giữ tồn kho thành công.
+Suppose over 10 minutes there are 250 `OrderPlaced` publishes, yet only 247 successful stock reservations are recorded.
 
-`module.events.published` có thể cho biết số lần phát event, **không phân biệt** consumer đã chạy, đang chờ hay thất bại. Sự khác biệt 3 lần cần điều tra:
+`module.events.published` can report how many times the event was emitted, **without distinguishing** whether consumers ran, are queued, or failed. The discrepancy of 3 requires checking:
 
-1. Event có được phát trong transaction đã commit không?
-2. Listener dùng `@ApplicationModuleListener`, `@EventListener` hay một cơ chế dispatch khác?
-3. Có lỗi trong async executor hoặc transaction của listener không?
-4. Có bản ghi publication chưa hoàn tất trong Event Publication Registry (nếu cấu hình) không?
-5. Có retry, xử lý trùng hoặc side effect thất bại sau khi listener trả về không?
+1. Were events published inside transactions that committed?
+2. Do listeners use `@ApplicationModuleListener`, `@EventListener`, or another dispatch mechanism?
+3. Were there errors in the async executor or listener transaction?
+4. Are there incomplete publication records in the Event Publication Registry (if configured)?
+5. Were there retries, duplicate processing, or failed side effects after the listener returned?
 
-Nếu phát event trước khi transaction rollback, counter publish có thể đã tăng dù listener chạy sau commit không thực thi. Điều đó không làm counter “sai”: nó đang đo **lần publish**, không đo **lần commit thành công**.
+If an event is published before a transaction rolls back, the publish counter may have already incremented even though an after-commit listener never executed. That does not make the counter “wrong”: it measures **publishes**, not **successful commits**.
 
-### 12.2. Counter có thể reset
+### 12.2. Counters can reset
 
-Micrometer counter thường tích lũy trong vòng đời registry/process. Khi khởi động lại instance:
+Micrometer counters generally accumulate over a registry/process lifetime. When an instance restarts:
 
-- Giá trị raw counter có thể bắt đầu lại từ 0.
-- `rate()` hoặc `increase()` có thể xử lý counter reset theo ngữ nghĩa Prometheus.
-- Dashboard chỉ hiển thị raw `COUNT` của một instance sẽ không bằng tổng từ đầu ngày nếu đã có restart.
+- Raw counter values can restart from 0.
+- `rate()` or `increase()` handles counter resets under Prometheus semantics.
+- A dashboard showing only raw `COUNT` from a single instance will not equal the day's total if restarts occurred.
 
-Muốn báo cáo số event theo ngày/hệ thống, cần lưu dữ liệu trong time-series backend và dùng truy vấn thích hợp, đồng thời hiểu cách nhiều instance được tổng hợp.
+To report daily or system-wide event counts, store data in a time-series backend, use appropriate queries, and account for multi-instance aggregation.
 
-### 12.3. Hai loại meter cùng đo một publish
+### 12.3. Two meter types measuring the same publish
 
-Đây là một sai lầm phổ biến:
+This is a common mistake:
 
 ```text
 module.events.published = 250
 module.events.published.orders.OrderPlaced = 250
-Kết luận sai: có 500 events
+Wrong conclusion: there are 500 events
 ```
 
-Hai số đếm có thể phản ánh **cùng 250 lượt công bố** ở hai mức chi tiết. Khi xây dashboard, chọn một nguồn và group/tag phù hợp; không cộng counter tổng với counter theo event.
+Both counts can reflect the **same 250 publications** at two levels of detail. When building dashboards, pick one source and group/tag appropriately; never add the aggregated counter to per-event counters.
 
-### 12.4. Event ngoài phạm vi module
+### 12.4. Events outside module scope
 
-Nếu event class không nằm trong package mà Spring Modulith nhận diện là application module, hoặc hệ thống dùng discovery tùy biến, việc xác định `module.identifier` có thể không giống các ví dụ mặc định. Hãy kiểm tra:
+If an event class sits outside packages Spring Modulith recognizes as application modules, or the app uses custom module discovery, `module.identifier` resolution may differ from default examples. Check:
 
-- Package của event type.
-- Mô hình module qua `/actuator/modulith`.
-- Cấu hình phát hiện module và phiên bản Spring Modulith.
-- Sự tồn tại của meter và tags thực tế sau khi event được phát.
+- Package of the event type.
+- Module model via `/actuator/modulith`.
+- Module detection config and Spring Modulith version.
+- Presence of actual meters and tags after an event is published.
 
-Không tự gán một tag `module.identifier` cho event mà runtime chưa xác định rõ sở hữu module nào.
+Do not force a `module.identifier` tag onto events whose owning module runtime has not clearly determined.
 
-## 13. Bảng xử lý sự cố
+## 13. Troubleshooting table
 
-| Triệu chứng | Cách hiểu hoặc nguyên nhân cần kiểm tra | Hành động |
+| Symptom | Interpretation or cause to check | Action |
 | --- | --- | --- |
-| `/actuator/modulith` có module nhưng không thấy `module.events.published` | Module graph tồn tại, nhưng chưa có event phù hợp hoặc thiếu observability/MeterRegistry | Gọi nghiệp vụ phát event, kiểm tra dependency và registry. |
-| Có meter tổng nhưng không thấy module mong đợi | Event type có thể thuộc module khác, module ID đã đổi hoặc event chưa được đo | Xem `availableTags`, event package và module graph. |
-| `module.name` khác với tên kỳ vọng | Display name được tùy biến hoặc có instance chạy phiên bản khác | Kiểm tra `@ApplicationModule`, metadata và build/version. |
-| Cùng `module.identifier` có hai giá trị `module.name` | Đổi display name hoặc rolling deployment trộn phiên bản | So sánh instance/build SHA, dashboard group theo ID. |
-| Counter không tăng dù listener chạy | Listener có thể nhận event phát từ nguồn ngoài hoặc công cụ đo không bắt được lần publish tương ứng | Kiểm tra nguồn event, registry và pipeline instrumentation. |
-| Counter tăng nhưng listener không xuất hiện trong trace | Event publish khác listener execution; hoặc tracing/sampling/exporter không ghi nhận | Kiểm tra transaction, async listener, trace backend, sampling. |
-| Counter tổng và counter riêng cho cùng event bằng nhau | Có thể đều phản ánh cùng lượt publish | Không cộng hai counter để tính tổng. |
-| Số event giảm đột ngột sau restart | Counter reset hoặc dashboard chỉ nhìn một instance | Kiểm tra instance lifecycle, `rate()/increase()` và việc scrape. |
-| Không dùng được query với dấu chấm trong PromQL | Exporter đã chuẩn hóa tên metric/label | Đọc `/actuator/prometheus`, lấy tên thực. |
-| Prometheus báo quá nhiều series | Có tag tùy biến mang ID riêng cho mỗi event hoặc label không kiểm soát | Loại tag cardinality cao, giới hạn số chiều. |
-| Sau đổi ID, dashboard báo 0 event | Filter vẫn dùng identifier cũ | Đối chiếu release mới, cập nhật query và ghi mapping chuyển đổi. |
-| Query metrics trả 401/403/404 | Sai quyền, chưa expose endpoint, sai port/base path hoặc dependency | Kiểm tra chính sách Actuator, cấu hình exposure và đường mạng. |
+| `/actuator/modulith` lists modules, yet `module.events.published` is missing | Module graph exists, but no matching event published yet or missing observability/MeterRegistry | Trigger a business flow publishing an event; check dependencies and registry. |
+| Aggregated meter exists, yet expected module is missing | Event type may belong to another module, module ID changed, or event unmeasured | Inspect `availableTags`, event package, and module graph. |
+| `module.name` differs from expected name | Display name customized or an instance runs a different version | Check `@ApplicationModule`, metadata, and build/version. |
+| Same `module.identifier` shows two `module.name` values | Display name changed or rolling deployment mixes versions | Compare instance/build SHA; group dashboards by ID. |
+| Counter stays flat even though listener runs | Listener may receive externally emitted events or instrumentation missed the publish call | Inspect event source, registry, and instrumentation pipeline. |
+| Counter rises, yet listener is missing from traces | Event publish differs from listener execution; or tracing/sampling/exporter dropped it | Check transactions, async listeners, trace backend, and sampling. |
+| Aggregated and dedicated counters for the same event are equal | Both likely reflect the same publish activity | Do not sum both counters for totals. |
+| Event count drops sharply after restart | Counter reset or dashboard views a single instance | Check instance lifecycle, `rate()/increase()`, and scraping. |
+| Dotted PromQL queries fail | Exporter normalized metric/label names | Inspect `/actuator/prometheus` and use actual names. |
+| Prometheus reports too many series | Custom tag carries per-event IDs or unbounded labels | Remove high-cardinality tags and cap dimensions. |
+| After renaming ID, dashboard shows 0 events | Filter still uses the old identifier | Verify new release, update queries, and document migration mappings. |
+| Metrics query returns 401/403/404 | Insufficient permissions, unexposed endpoint, wrong port/base path, or missing dependency | Check Actuator security, exposure settings, and network path. |
 
-## 14. Quy trình kiểm chứng hai tag trong một ứng dụng thật
+## 14. Workflow to verify both tags in a real application
 
-Một bài lab/kiểm tra sau triển khai có thể theo trình tự:
+A lab or post-deployment verification can follow these steps:
 
-1. **Xác định mô hình module:** gọi `/actuator/modulith`, ghi lại identifier, display name và base package của `orders`, `inventory`.
-2. **Kiểm tra cấu hình:** xác nhận Insight starter/observability và Micrometer registry hoạt động; expose `metrics` chỉ trong phạm vi cho phép.
-3. **Phát event thử:** gọi nghiệp vụ phát `OrderPlaced` số lần kiểm soát được.
-4. **Đọc counter tổng:** truy vấn `/actuator/metrics/module.events.published`, xem hai tag `module.identifier` và `module.name`.
-5. **Lọc từng module:** truy vấn theo tag identifier, so số đếm với loại event đã phát; ghi nhận cả tên hiển thị.
-6. **Đọc meter riêng:** thử `module.events.published.orders.OrderPlaced` nếu có; nhớ rằng đây không phải event mới.
-7. **Đối chiếu listener:** nếu có tracing, tra span của `inventory` và so với published counter của `orders`. Kiểm tra kết quả tồn kho bằng dữ liệu nghiệp vụ.
-8. **Xem trường hợp rollout:** nếu đổi display name, xác nhận dashboard không đánh mất chuỗi số liệu do group theo tên cũ.
+1. **Identify the module model:** call `/actuator/modulith`, record the identifier, display name, and base package of `orders` and `inventory`.
+2. **Verify setup:** confirm Insight starter/observability and Micrometer registry are active; expose `metrics` only within permitted scope.
+3. **Publish test events:** invoke the business flow to emit `OrderPlaced` a controlled number of times.
+4. **Read aggregated counter:** query `/actuator/metrics/module.events.published`, inspect `module.identifier` and `module.name`.
+5. **Filter per module:** query by the identifier tag, compare counts against published event types; note the display name too.
+6. **Read dedicated meter:** try `module.events.published.orders.OrderPlaced` if available; remember this is not a separate event.
+7. **Cross-check listener:** if tracing is enabled, look up `inventory`'s span and compare with `orders`'s published counter. Verify stock changes in business data.
+8. **Check rollout behavior:** if changing display name, confirm dashboards do not lose series continuity by grouping on the old name.
 
-### 14.1. Mẫu biên bản kỳ vọng
+### 14.1. Expected verification log template
 
-| Bằng chứng | Kỳ vọng trong lab | Ý nghĩa |
+| Evidence | Lab expectation | Meaning |
 | --- | --- | --- |
-| Module graph | Có ID `orders` và `inventory` | Hai module được nhận diện. |
-| Publish counter | Có `module.identifier=orders` | Event thuộc phạm vi module `orders` được ghi nhận. |
-| Publish counter | Có `module.name=Đơn hàng` | Tên hiển thị gắn với ID `orders` như cấu hình. |
-| Meter riêng | Có counter cho `orders.OrderPlaced` sau khi publish | Có số đếm theo loại event. |
-| Listener span | Nếu được instrument, có `module.identifier=inventory` | Listener thuộc `inventory` đã thực thi ở đường được quan sát. |
-| Kết quả nghiệp vụ | Tồn kho thay đổi như thiết kế | Có bằng chứng thực tế ngoài metrics. |
+| Module graph | Contains IDs `orders` and `inventory` | Both modules are recognized. |
+| Publish counter | Has `module.identifier=orders` | Event within `orders` module scope recorded. |
+| Publish counter | Has `module.name=Order Management` | Display name paired with `orders` ID as configured. |
+| Dedicated meter | Counter exists for `orders.OrderPlaced` after publish | Per-event-type count available. |
+| Listener span | If instrumented, has `module.identifier=inventory` | Listener in `inventory` ran on the observed path. |
+| Business outcome | Stock changed as designed | Real evidence outside metrics. |
 
-Nếu thiếu một bằng chứng, xác định nguyên nhân theo **loại dữ liệu** trước: graph tĩnh, metrics, tracing hay kết quả nghiệp vụ. Chúng không thay thế cho nhau.
+If any piece of evidence is missing, isolate the cause by **data type** first: static graph, metrics, tracing, or business outcome. They do not substitute for one another.
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-check exercises
 
-### Câu 1 — Chọn khóa dashboard
+### Question 1 — Choosing a dashboard key
 
-Module `orders` có `module.name=Đơn hàng`. Sau release, người quản trị đổi tên hiển thị thành `Xử lý đơn hàng`, nhưng ID vẫn là `orders`. Nên group dashboard theo tag nào để hạn chế tách chuỗi số liệu?
+Module `orders` has `module.name=Order Management`. After a release, an administrator changes the display name to `Order Processing`, while the ID remains `orders`. Which tag should the dashboard group by to avoid splitting metric series?
 
-### Câu 2 — Một event và hai listener
+### Question 2 — One event and two listeners
 
-Một lời gọi `publishEvent(OrderPlaced)` được hai listener ở `inventory` và `notifications` xử lý. Có thể suy ra event publish counter tự tăng hai lần không? Span listener thường mang module identifier nào?
+A single `publishEvent(OrderPlaced)` call is handled by two listeners in `inventory` and `notifications`. Can we conclude the event publish counter automatically incremented twice? Which module identifiers do listener spans typically carry?
 
-### Câu 3 — Lọc counter
+### Question 3 — Filtering counters
 
-Meter `module.events.published` có `availableTags` là `module.identifier = orders, payments` và `module.event.type = OrderPlaced, PaymentCaptured`. Bạn cần đọc số event được publish thuộc `orders`. Query Actuator nào phù hợp?
+Meter `module.events.published` has `availableTags` `module.identifier = orders, payments` and `module.event.type = OrderPlaced, PaymentCaptured`. You want to read published event counts belonging to `orders`. Which Actuator query fits?
 
-### Câu 4 — Hai meter cùng tồn tại
+### Question 4 — Two coexisting meters
 
-Một ứng dụng hiện `module.events.published = 60` khi lọc `module.identifier=orders`, đồng thời `module.events.published.orders.OrderPlaced = 60`. Có thể kết luận đã có 120 lượt event không?
+An application reports `module.events.published = 60` when filtered by `module.identifier=orders`, and `module.events.published.orders.OrderPlaced = 60`. Can you conclude 120 events occurred?
 
-### Câu 5 — Đổi ID
+### Question 5 — Changing ID
 
-Release mới đổi `@ApplicationModule(id = "orders")` thành `id = "sales-orders"`. Query cũ `tag=module.identifier:orders` báo không còn tăng. Nên kiểm tra dữ liệu nào trước khi xác định nghiệp vụ ngừng phát event?
+A new release changes `@ApplicationModule(id = "orders")` to `id = "sales-orders"`. Old queries with `tag=module.identifier:orders` stop growing. Which data should you inspect before concluding the business stopped emitting events?
 
-### Câu 6 — Metrics và transaction
+### Question 6 — Metrics and transactions
 
-Sau khi gọi một giao dịch đặt hàng, counter publish tăng nhưng transaction bị rollback và listener after-commit không chạy. Đây có phải bằng chứng counter bị lỗi?
+After invoking an order placement transaction, the publish counter increments, yet the transaction rolls back and the after-commit listener does not run. Is this proof the counter is buggy?
 
-### Câu 7 — Cardinality
+### Question 7 — Cardinality
 
-Nhóm muốn thêm `orderId` vào `ModulithEventMetricsCustomizer` để tra từng đơn hàng trong Prometheus. Hãy giải thích vì sao không nên làm vậy và chỉ ra nguồn dữ liệu thay thế.
+The team wants to add `orderId` to `ModulithEventMetricsCustomizer` to look up individual orders in Prometheus. Explain why this should not be done and point out an alternative data source.
 
-### Gợi ý đáp án
+### Answer hints
 
-1. Ưu tiên `module.identifier` làm khóa group; dùng `module.name` cho legend và có quy trình xử lý đổi tên.
-2. **Không.** Publish counter đo lượt công bố, không mặc định nhân theo listener. Listener spans có thể mang ID `inventory` và `notifications`.
-3. `GET /actuator/metrics/module.events.published?tag=module.identifier:orders`; nếu muốn tách event type, thêm tag tương ứng lấy từ `availableTags`.
-4. **Không.** Hai meter có thể đang đo cùng 60 lần publish ở hai mức chi tiết.
-5. Kiểm tra module graph, ID thực tế sau triển khai, tag trong `availableTags` và meter riêng có chứa `sales-orders` không; tiếp đến mới kiểm tra đường publish.
-6. **Không nhất thiết.** Counter đo publish; nó không phải chỉ số commit hoặc listener thành công.
-7. `orderId` tạo cardinality rất cao và có thể ảnh hưởng dữ liệu riêng tư; dùng log/trace có kiểm soát hoặc dữ liệu nghiệp vụ, không dùng metric label.
+1. Prefer `module.identifier` as the grouping key; use `module.name` for legends and maintain a rename process.
+2. **No.** The publish counter measures emissions, not multiplied by listeners by default. Listener spans can carry IDs `inventory` and `notifications`.
+3. `GET /actuator/metrics/module.events.published?tag=module.identifier:orders`; to isolate an event type, add the corresponding tag from `availableTags`.
+4. **No.** Both meters may be measuring the same 60 publications at two levels of granularity.
+5. Inspect the module graph, actual post-deploy ID, tags in `availableTags`, and whether a dedicated meter contains `sales-orders`; only then inspect the publish path.
+6. **Not necessarily.** The counter measures publish activity; it is not an indicator of commit or listener success.
+7. `orderId` creates very high cardinality and can affect privacy; use controlled logs/traces or business data rather than metric labels.
 
-## 16. Ghi nhớ
+## 16. Takeaways
 
-- `module.identifier` là **ID logic** của application module, thuận tiện cho việc nhóm, lọc và liên kết nhiều nguồn dữ liệu quan sát.
-- `module.name` là **tên hiển thị**; hữu ích cho con người nhưng có thể thay đổi và làm phân tách metric series theo nhãn.
-- Counter tổng `module.events.published` mang các tag `module.event.type`, `module.identifier`, `module.name`; counter riêng theo event mặc định mang hai tag module.
-- Với cùng một nghiệp vụ, event counter có thể gắn `orders` trong khi listener span gắn `inventory`. Đây là **hai góc quan sát khác nhau**.
-- Counter publish không chứng minh transaction đã commit hoặc listener đã hoàn tất. Kết hợp metrics, trace, Event Publication Registry và trạng thái nghiệp vụ khi điều tra.
-- Chỉ dùng tag có cardinality thấp; ghi nhận ID module và quy trình đổi tên/đổi ID như một phần hợp đồng quan sát của hệ thống.
+- `module.identifier` is the **logical ID** of an application module, ideal for grouping, filtering, and linking multiple telemetry sources.
+- `module.name` is the **display name**; helpful for humans, though changing it can split label-based metric series.
+- The aggregated counter `module.events.published` carries tags `module.event.type`, `module.identifier`, and `module.name`; per-event dedicated counters carry the two module tags by default.
+- For the same business action, the event counter may be tagged `orders` while the listener span is tagged `inventory`. These are **two distinct observation perspectives**.
+- Publish counters do not prove transactions committed or listeners completed. Combine metrics, traces, the Event Publication Registry, and business state when investigating.
+- Use only low-cardinality tags; treat module IDs and rename/ID-change procedures as part of the system's observability contract.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): mục **Observability Metrics**, **The All Events Metric**, **The Individual Events Metric** và **Module Entry Span**.
-- [Spring Modulith — Application Module Annotation API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/ApplicationModule.html): `id` và `displayName`.
-- [Spring Modulith — Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html): định nghĩa module, API module và chiến lược phát hiện.
-- [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): MeterRegistry, tags, exporter và Actuator metrics.
-- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): giao sự kiện, listener và Event Publication Registry.
-- [Micrometer — Concepts: Counters](https://docs.micrometer.io/micrometer/reference/concepts/counters.html): đặc điểm counter và cách đọc tốc độ thay đổi.
+- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): sections **Observability Metrics**, **The All Events Metric**, **The Individual Events Metric**, and **Module Entry Span**.
+- [Spring Modulith — Application Module Annotation API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/ApplicationModule.html): `id` and `displayName`.
+- [Spring Modulith — Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html): module definitions, module APIs, and detection strategies.
+- [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): MeterRegistry, tags, exporters, and Actuator metrics.
+- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): event delivery, listeners, and the Event Publication Registry.
+- [Micrometer — Concepts: Counters](https://docs.micrometer.io/micrometer/reference/concepts/counters.html): counter characteristics and reading rates of change.

@@ -1,112 +1,112 @@
-# Kiểm tra đầu ra sau sinh mà vẫn giữ nguyên ý nghĩa bằng chứng
+# Post-Generation Output Verification While Preserving Evidence Meaning
 
-Trong Retrieval-Augmented Generation (RAG), câu trả lời được tạo từ câu hỏi và các đoạn tài liệu đã truy xuất. Dù context có chứa bằng chứng đúng, mô hình vẫn có thể diễn đạt sai, bỏ sót điều kiện, đổi con số, đảo nghĩa phủ định hoặc gắn citation vào một phát biểu mà nguồn không hỗ trợ. Vì vậy, kiểm tra đầu ra sau sinh là bước cần thiết trước khi trả lời người dùng.
+In Retrieval-Augmented Generation (RAG), answers are generated from a question and retrieved document passages. Even when the context contains valid evidence, the model can still misphrase it, drop conditions, alter numbers, flip negations, or attach a citation to a statement that the source does not support. Therefore, post-generation output verification is a necessary step before answering users.
 
-Với **SPRING_AI_RAG**, kiểm tra đầu ra phải bảo đảm hai điều cùng lúc: phát biểu trong câu trả lời được hỗ trợ bởi bằng chứng và việc diễn đạt lại không làm thay đổi ý nghĩa của bằng chứng. Một câu trả lời trôi chảy nhưng làm mất từ “không”, đổi “tối đa” thành “tối thiểu”, hoặc áp dụng quy định của phiên bản cũ vẫn là câu trả lời sai.
+With **SPRING_AI_RAG**, output verification must ensure two things simultaneously: statements in the answer are supported by evidence, and paraphrasing does not alter the evidence's meaning. A fluent answer that drops the word "not", swaps "maximum" for "minimum", or applies an old version's rule is still a wrong answer.
 
-Bài học trình bày cách kiểm tra theo từng phát biểu, liên kết phát biểu với đoạn nguồn, phát hiện thiếu hoặc mâu thuẫn bằng chứng, xử lý đầu ra không đạt và tổ chức validator sau bước generation trong ứng dụng Spring AI.
+This lesson presents how to check statement by statement, link statements to source passages, detect missing or conflicting evidence, handle failing outputs, and organize post-generation validators in a Spring AI application.
 
-## 1. Vì sao cần kiểm tra sau generation?
+## 1. Why Is Post-Generation Verification Needed?
 
-Retrieval và generation có thể tạo ra lỗi ở những vị trí khác nhau. Retriever có thể tìm được tài liệu phù hợp, nhưng mô hình sinh vẫn có thể:
+Retrieval and generation can introduce errors at different points. The retriever may locate the right documents, yet the generation model can still:
 
-- Ghép hai đoạn nói về hai đối tượng hoặc hai phiên bản khác nhau.
-- Bỏ qua điều kiện, ngoại lệ hoặc phạm vi áp dụng.
-- Biến một ví dụ thành quy tắc chung.
-- Diễn giải một khả năng thành nghĩa vụ hoặc cam kết.
-- Đổi con số, đơn vị, ngày hiệu lực hoặc tên chủ thể.
-- Tóm tắt nhiều bước thành một quy trình sai thứ tự.
-- Viết một nhận định hợp lý nhưng không có bằng chứng trong context.
-- Đưa citation gần câu trả lời nhưng citation không thực sự hỗ trợ phát biểu.
+- Merge two passages referring to different target groups or different versions.
+- Omit conditions, exceptions, or applicability scope.
+- Turn an example into a universal rule.
+- Paraphrase a possibility into an obligation or commitment.
+- Alter numbers, units, effective dates, or subject names.
+- Summarize multi-step procedures into an out-of-order sequence.
+- Write a plausible assertion with no supporting evidence in context.
+- Place citations near an answer when the citation does not actually support the statement.
 
-Ví dụ, nguồn quy định:
-
-~~~text
-Nhân viên chính thức được làm việc từ xa tối đa 6 ngày mỗi tháng,
-nếu có phê duyệt của quản lý trực tiếp.
-~~~
-
-Một câu trả lời có vẻ gần nghĩa nhưng sai:
+For example, the source states:
 
 ~~~text
-Nhân viên có thể làm việc từ xa ít nhất 6 ngày mỗi tháng mà
-không cần phê duyệt.
+Permanent employees may work remotely up to 6 days per month,
+with approval from their direct manager.
 ~~~
 
-Câu trả lời đã thay đổi ít nhất ba thành phần: đối tượng áp dụng, giới hạn tối đa và điều kiện phê duyệt. Nếu chỉ kiểm tra câu trả lời có nhắc đến “làm việc từ xa” và “6 ngày” thì lỗi này có thể bị bỏ qua.
-
-Kiểm tra sau sinh giúp phát hiện các sai lệch đó trước khi nội dung được hiển thị. Nó cũng giúp hệ thống phân biệt trường hợp có đủ bằng chứng, có bằng chứng một phần, có nguồn mâu thuẫn và không có căn cứ để trả lời.
-
-## 2. Kiểm tra phát biểu thay vì chỉ kiểm tra toàn bộ đoạn văn
-
-Một câu trả lời thường gồm nhiều phát biểu có mức độ hỗ trợ khác nhau. Ví dụ:
+A seemingly close yet incorrect answer:
 
 ~~~text
-Nhân viên chính thức được làm việc từ xa tối đa 6 ngày mỗi tháng.
-Yêu cầu cần được quản lý trực tiếp phê duyệt. Chính sách áp dụng
-từ ngày 01/01/2026.
+Employees can work remotely at least 6 days per month without
+needing approval.
 ~~~
 
-Ba phát biểu có thể được hỗ trợ bởi ba đoạn nguồn khác nhau. Nếu chỉ đưa toàn bộ câu trả lời vào một mô hình đánh giá và hỏi “câu này có đúng không?”, kết quả khó chỉ ra phần nào đúng, phần nào thiếu căn cứ.
+The answer altered at least three components: target group, maximum limit, and approval condition. Checking only whether the answer mentions "work remotely" and "6 days" would miss this error.
 
-Nên chia câu trả lời thành các claim (phát biểu có thể kiểm chứng), sau đó đánh giá từng claim:
+Post-generation verification detects such distortions before content is displayed. It also helps the system distinguish sufficient evidence, partial evidence, conflicting sources, and insufficient basis to answer.
 
-| Claim | Nội dung cần kiểm tra | Bằng chứng cần có |
+## 2. Checking Individual Statements Instead of Only the Whole Paragraph
+
+An answer often contains multiple statements with varying levels of support. Example:
+
+~~~text
+Permanent employees may work remotely up to 6 days per month.
+Requests require direct manager approval. The policy takes effect
+from 01/01/2026.
+~~~
+
+Three statements may be supported by three different source passages. Feeding the entire answer into an evaluation model to ask "is this answer correct?" makes it hard to tell which part is accurate and which lacks basis.
+
+Break the answer into verifiable claims and evaluate each claim:
+
+| Claim | Content to Verify | Required Evidence |
 |---|---|---|
-| C1 | Đối tượng là nhân viên chính thức | Điều khoản xác định nhóm áp dụng |
-| C2 | Giới hạn tối đa là 6 ngày mỗi tháng | Điều khoản có con số, đơn vị và chiều giới hạn |
-| C3 | Quản lý trực tiếp phải phê duyệt | Điều khoản nêu điều kiện phê duyệt |
-| C4 | Hiệu lực từ 01/01/2026 | Metadata hoặc điều khoản về ngày hiệu lực |
+| C1 | Target group is permanent employees | Clause defining the applicable group |
+| C2 | Maximum limit is 6 days per month | Clause specifying the number, unit, and upper-bound direction |
+| C3 | Direct manager must approve | Clause stating approval condition |
+| C4 | Effective from 01/01/2026 | Metadata or clause stating effective date |
 
-Một claim có thể được hỗ trợ bởi một hoặc nhiều đoạn. Ngược lại, một đoạn nguồn có thể hỗ trợ nhiều claim. Mối quan hệ này nên được lưu rõ để hệ thống tạo citation đúng và giải thích được lý do chấp nhận hoặc loại bỏ một phát biểu.
+One claim can be backed by one or multiple passages. Conversely, one source passage can support multiple claims. Store this relationship explicitly so the system emits accurate citations and explains why a statement was accepted or dropped.
 
-Không phải mọi câu trong câu trả lời đều là claim thực tế. Lời chào, câu chuyển ý hoặc lời mời hỏi thêm thường không cần xác minh. Tuy nhiên, mọi thông tin có thể ảnh hưởng đến quyết định của người dùng, kể cả lời khuyên hoặc kết luận, đều cần được kiểm tra theo loại phát biểu tương ứng.
+Not every sentence in an answer is a factual claim. Greetings, transition phrases, or follow-up invitations typically do not require verification. However, any information that could influence a user's decision—including advice or conclusions—must be verified according to its statement type.
 
-## 3. Phân biệt bằng chứng, phát biểu và citation
+## 3. Distinguishing Evidence, Claims, and Citations
 
-Ba thành phần này liên quan chặt chẽ nhưng không thể thay thế nhau:
+These three elements are closely related but non-interchangeable:
 
-- **Evidence:** đoạn nội dung trong tài liệu, kèm nguồn và vị trí cụ thể.
-- **Claim:** phát biểu mà câu trả lời muốn khẳng định.
-- **Citation:** tham chiếu giúp người đọc mở hoặc xác minh nguồn hỗ trợ claim.
+- **Evidence:** a content passage in a document, paired with its exact source and location.
+- **Claim:** a statement the answer asserts.
+- **Citation:** a reference letting readers open or verify the source supporting the claim.
 
-Một citation hợp lệ về mặt cú pháp chưa chắc hỗ trợ nội dung được dẫn. Ví dụ, câu trả lời có thể gắn liên kết tới chính sách nghỉ phép nhưng phát biểu lại nói về thời hạn lưu hồ sơ. Nguồn tồn tại, nhưng quan hệ giữa nguồn và claim sai.
+A syntactically valid citation does not automatically support the cited text. For example, an answer might link to the leave policy while making a claim about document retention periods. The source exists, yet the source–claim relationship is wrong.
 
-Nên kiểm tra ít nhất ba điều:
+Verify at least three conditions:
 
-1. Citation trỏ tới một nguồn có thật trong tập retrieval được phép sử dụng.
-2. Vị trí được trích dẫn thực sự chứa nội dung liên quan.
-3. Nội dung tại vị trí đó hỗ trợ đúng claim, bao gồm điều kiện, phạm vi và ngoại lệ.
+1. The citation points to a real source within the authorized retrieval set.
+2. The cited location actually contains relevant content.
+3. Content at that location supports the exact claim, including conditions, scope, and exceptions.
 
-Citation cần gắn với phát biểu cụ thể thay vì chỉ đặt một danh sách nguồn ở cuối câu trả lời. Nếu một câu chứa ba khẳng định nhưng chỉ có một citation, người đọc khó biết nguồn nào hỗ trợ từng phần.
+Attach citations to specific statements rather than merely listing sources at the end of the answer. If a sentence makes three assertions with a single trailing citation, readers cannot tell which source supports which part.
 
-## 4. Mô hình dữ liệu cho claim và evidence
+## 4. Data Model for Claims and Evidence
 
-Để kiểm tra có hệ thống, ứng dụng có thể biểu diễn câu trả lời dưới dạng cấu trúc trung gian trước khi tạo văn bản cuối cùng.
+For systematic checking, an application can represent the answer as an intermediate structure before rendering final text.
 
-Một claim có thể lưu:
+A claim record can store:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| claim_id | Định danh phát biểu |
-| text | Nội dung phát biểu |
-| claim_type | Số liệu, thời gian, quy tắc, so sánh, nguyên nhân hoặc loại khác |
-| evidence_refs | Danh sách ID đoạn nguồn liên quan |
-| evidence_spans | Vị trí câu hoặc đoạn hỗ trợ trong nguồn |
-| validation_status | Supported, partial, contradicted hoặc unsupported |
-| explanation | Lý do kiểm tra, dùng cho log hoặc review |
-| citation_refs | Citation được phép hiển thị cho claim |
+| `claim_id` | Statement identifier |
+| `text` | Statement text |
+| `claim_type` | Numerical, temporal, rule, comparison, causal, or other category |
+| `evidence_refs` | List of relevant source passage IDs |
+| `evidence_spans` | Supporting sentence or passage offsets in the source |
+| `validation_status` | `Supported`, `partial`, `contradicted`, or `unsupported` |
+| `explanation` | Verification rationale, used for logs or review |
+| `citation_refs` | Citations permitted to be displayed for the claim |
 
-Evidence cần giữ metadata của tài liệu như document ID, chunk ID, phiên bản, URI, trang hoặc heading, thời điểm hiệu lực, nguồn thẩm quyền và ACL. Không chỉ lưu nội dung văn bản rời khỏi thông tin nguồn.
+Evidence must retain document metadata such as document ID, chunk ID, version, URI, page or heading, effective date, authority source, and ACL. Never store raw text detached from source metadata.
 
-Một dạng JSON minh họa:
+Illustrative JSON format:
 
 ~~~json
 {
   "claims": [
     {
       "claim_id": "C1",
-      "text": "Nhân viên chính thức được làm việc từ xa tối đa 6 ngày mỗi tháng.",
+      "text": "Permanent employees may work remotely up to 6 days per month.",
       "claim_type": "policy_limit",
       "evidence_refs": ["chunk-hr-018"],
       "validation_status": "supported",
@@ -116,174 +116,174 @@ Một dạng JSON minh họa:
 }
 ~~~
 
-Cấu trúc này là contract do ứng dụng thiết kế, không phải schema mặc định bắt buộc của Spring AI. Có thể dùng DTO Java, JSON Schema hoặc định dạng có cấu trúc khác phù hợp với phiên bản và model đang triển khai.
+This structure is an application-designed contract, not a mandatory default Spring AI schema. Use Java DTOs, JSON Schema, or another structured format compatible with your Spring AI version and model.
 
-## 5. Các trạng thái kết quả kiểm chứng
+## 5. Verification Result Statuses
 
-Không nên ép mọi claim vào hai trạng thái đúng hoặc sai. Trong RAG, bằng chứng có thể hỗ trợ một phần, mâu thuẫn hoặc không đủ để kết luận.
+Do not force every claim into a binary true/false status. In RAG, evidence can partially support, contradict, or be insufficient to conclude.
 
-| Trạng thái | Ý nghĩa | Hành động gợi ý |
+| Status | Meaning | Suggested Action |
 |---|---|---|
-| Supported | Bằng chứng hỗ trợ đầy đủ claim | Giữ claim và citation |
-| Partially supported | Bằng chứng chỉ hỗ trợ một phần | Thu hẹp hoặc viết lại claim, giữ phần được hỗ trợ |
-| Contradicted | Bằng chứng đáng tin cậy phủ định claim | Sửa hoặc loại claim; kiểm tra phiên bản và nguồn |
-| Unsupported | Không tìm thấy bằng chứng hỗ trợ | Loại claim hoặc diễn đạt rõ là chưa có căn cứ |
-| Unverifiable | Không thể đánh giá do nguồn thiếu, lỗi parser hoặc định dạng | Yêu cầu kiểm tra lại hoặc fallback |
-| Conflicting evidence | Có các nguồn hợp lệ đưa ra kết luận khác nhau | Nêu khác biệt, ưu tiên theo chính sách hoặc yêu cầu làm rõ |
+| `Supported` | Evidence fully supports the claim | Keep claim and citation |
+| `Partially supported` | Evidence supports only part of it | Narrow or rewrite the claim, keeping only the supported part |
+| `Contradicted` | Reliable evidence refutes the claim | Fix or drop the claim; verify version and source |
+| `Unsupported` | No supporting evidence found | Drop the claim or explicitly state it lacks basis |
+| `Unverifiable` | Cannot evaluate due to missing source, parser failure, or format error | Request re-check or fall back |
+| `Conflicting evidence` | Valid sources produce differing conclusions | State the difference, apply precedence policy, or request clarification |
 
-**Unsupported** không đồng nghĩa với **Contradicted**. Nếu kho tài liệu không nói về thời hạn lưu hồ sơ, không thể kết luận thời hạn đó là không tồn tại. Hệ thống chỉ biết chưa tìm thấy căn cứ trong tập bằng chứng hiện có.
+**Unsupported** is not equivalent to **Contradicted**. If the document store says nothing about record retention duration, you cannot conclude no retention limit exists. The system only knows no basis was found in the current evidence set.
 
-Tương tự, **Unverifiable** khác với **Unsupported**. Nếu dịch vụ kiểm chứng timeout hoặc không đọc được trang nguồn, trạng thái đúng là chưa thể xác minh chứ không phải claim sai.
+Similarly, **Unverifiable** differs from **Unsupported**. If the verification service times out or cannot read the source page, the right status is unable to verify, not that the claim is false.
 
-## 6. Bảo toàn ý nghĩa của bằng chứng
+## 6. Preserving Evidence Meaning
 
-Khi diễn đạt lại nội dung nguồn, cần giữ các thành phần làm thay đổi ý nghĩa. Một câu tóm tắt ngắn hơn vẫn phải bảo toàn quan hệ logic của bằng chứng.
+When paraphrasing source content, preserve elements that change meaning. Even a shorter summary must preserve the logical relationships of the evidence.
 
-Các thành phần cần kiểm tra:
+Elements to verify:
 
-| Thành phần ngữ nghĩa | Ví dụ trong nguồn | Sai lệch cần phát hiện |
+| Semantic Element | Example in Source | Distortion to Catch |
 |---|---|---|
-| Chủ thể | Nhân viên chính thức | Áp dụng cho mọi nhân viên |
-| Phủ định | Không được chia sẻ dữ liệu | Viết thành được phép chia sẻ |
-| Số lượng | Tối đa 6 ngày | Viết thành ít nhất 6 ngày |
-| Đơn vị | 6 ngày mỗi tháng | Đổi thành 6 ngày mỗi năm |
-| Điều kiện | Nếu được quản lý phê duyệt | Bỏ điều kiện phê duyệt |
-| Ngoại lệ | Trừ trường hợp khẩn cấp | Xóa ngoại lệ hoặc áp dụng ngoại lệ quá rộng |
-| Thời gian | Có hiệu lực từ 01/01/2026 | Áp dụng cho thời gian trước đó |
-| Phạm vi | Chỉ tại văn phòng Việt Nam | Mở rộng sang toàn cầu |
-| Mức độ bắt buộc | Có thể, nên, phải, không được | Đổi khả năng thành nghĩa vụ |
-| Quan hệ | A chỉ khi B | Viết thành A và B độc lập |
+| Subject | Permanent employees | Applying to all employees |
+| Negation | Must not share data | Written as allowed to share |
+| Quantity | Up to 6 days | Written as at least 6 days |
+| Unit | 6 days per month | Changed to 6 days per year |
+| Condition | If approved by manager | Dropping the approval condition |
+| Exception | Except in emergencies | Deleting exception or over-broadening it |
+| Time | Effective from 01/01/2026 | Applying to earlier dates |
+| Scope | Vietnam office only | Expanding globally |
+| Modality | May, should, must, must not | Turning permission into obligation |
+| Relationship | A only if B | Writing A and B as independent |
 
-Một phép kiểm tra ngữ nghĩa không nên chỉ so sánh từ khóa hoặc độ tương đồng embedding. Hai câu có thể rất giống nhau về từ vựng nhưng khác nhau ở từ phủ định, lượng từ hoặc điều kiện.
+Semantic checking must not rely solely on keyword overlap or embedding similarity. Two sentences can look very similar lexically while differing in negation, quantifiers, or conditions.
 
-Với nội dung có tác động cao như giới hạn chi tiêu, quyền truy cập, chính sách nhân sự hoặc quy định pháp lý, nên kiểm tra các trường quan trọng bằng quy tắc xác định được: con số, đơn vị, ngày tháng, mã định danh, chủ thể và từ phủ định.
+For high-impact content such as spending limits, access rights, HR policies, or legal rules, verify critical fields with deterministic rules: numbers, units, dates, identifiers, subjects, and negations.
 
-## 7. Kiểm tra entailment và mức hỗ trợ
+## 7. Checking Entailment and Support Level
 
-Một cách đánh giá là xem evidence có entail (kéo theo về mặt logic) claim hay không. Có thể phân loại quan hệ giữa nguồn và phát biểu thành:
+One evaluation method checks whether evidence logically entails the claim. Classify the source–statement relationship into:
 
-- **Entailment:** nếu bằng chứng đúng thì claim cũng đúng trong cùng phạm vi.
-- **Contradiction:** bằng chứng và claim không thể đồng thời đúng trong cùng điều kiện.
-- **Neutral:** bằng chứng không đủ để xác nhận hoặc phủ định claim.
+- **Entailment:** if the evidence is true, the claim is also true within the same scope.
+- **Contradiction:** the evidence and claim cannot both be true under the same conditions.
+- **Neutral:** the evidence is insufficient to confirm or refute the claim.
 
-Ví dụ:
+Example:
 
 ~~~text
 Evidence:
-Nhân viên chính thức được làm việc từ xa tối đa 6 ngày mỗi tháng
-khi có phê duyệt của quản lý trực tiếp.
+Permanent employees may work remotely up to 6 days per month
+with direct manager approval.
 
 Claim A:
-Nhân viên chính thức được làm việc từ xa tối đa 6 ngày mỗi tháng.
-=> Entailment, nếu không có điều kiện khác bị bỏ qua trong ngữ cảnh.
+Permanent employees may work remotely up to 6 days per month.
+=> Entailment, assuming no omitted conditions in context.
 
 Claim B:
-Nhân viên chính thức được làm việc từ xa ít nhất 6 ngày mỗi tháng.
-=> Contradiction về giới hạn.
+Permanent employees may work remotely at least 6 days per month.
+=> Contradiction on the bound.
 
 Claim C:
-Nhân viên chính thức được làm việc từ xa 8 ngày trong một số tháng.
-=> Không được hỗ trợ; cần kiểm tra xem có ngoại lệ riêng hay không.
+Permanent employees may work remotely 8 days in some months.
+=> Unsupported; check whether a separate exception exists.
 ~~~
 
-Một mô hình Natural Language Inference (NLI) có thể hỗ trợ phân loại quan hệ này. LLM cũng có thể đánh giá claim và evidence theo một prompt có cấu trúc. Tuy nhiên, cả hai đều có sai số. Không nên xem điểm entailment hoặc câu trả lời “supported” từ một LLM là bằng chứng cuối cùng nếu không có kiểm tra bổ sung.
+A Natural Language Inference (NLI) model can assist in classifying this relationship. An LLM can also evaluate claims against evidence using a structured prompt. However, both have error rates. Never treat an entailment score or a "supported" verdict from one LLM as final proof without supplemental checks.
 
-Cần cung cấp cho bộ kiểm chứng đúng đoạn nguồn và ngữ cảnh cần thiết. Nếu cắt đoạn quá ngắn, điều kiện hoặc ngoại lệ ở câu trước/sau có thể bị bỏ qua và tạo ra kết luận sai. Có thể đưa kèm heading, đoạn liền kề và metadata phiên bản nhưng phải giữ giới hạn dữ liệu phù hợp.
+Supply the verifier with the exact source passage and necessary surrounding context. Truncating passages too narrowly can drop conditions or exceptions in adjacent sentences and produce false verdicts. Include headings, adjacent paragraphs, and version metadata while keeping payload sizes bounded.
 
-## 8. Kiểm tra citation theo từng claim
+## 8. Verifying Citations per Claim
 
-Citation validation có thể thực hiện theo các bước:
+Citation validation can proceed step by step:
 
-1. Kiểm tra citation ID có thuộc tập nguồn retrieval hợp lệ.
-2. Tải đúng đoạn nguồn theo document ID và chunk ID.
-3. Xác minh vị trí trích dẫn không bị lệch sau chunking hoặc cập nhật tài liệu.
-4. Kiểm tra nội dung nguồn hỗ trợ claim.
-5. Kiểm tra claim không rộng hơn phạm vi của đoạn được trích.
-6. Kiểm tra người dùng hiện tại được phép xem nguồn.
-7. Chỉ sau khi đạt yêu cầu mới tạo liên kết hoặc citation hiển thị.
+1. Verify the citation ID belongs to the valid retrieval source set.
+2. Load the exact source passage by document ID and chunk ID.
+3. Confirm the cited location has not drifted after re-chunking or document updates.
+4. Verify the source content supports the claim.
+5. Verify the claim does not exceed the scope of the cited passage.
+6. Verify the current user is permitted to view the source.
+7. Only after passing all checks create display links or citations.
 
-Nếu câu trả lời nói “quản lý trực tiếp phê duyệt trong vòng hai ngày” nhưng nguồn chỉ nói “quản lý trực tiếp phê duyệt”, phần thời hạn hai ngày là claim không được hỗ trợ. Citation vẫn trỏ đúng tài liệu, nhưng không hỗ trợ toàn bộ câu.
+If the answer says "direct manager approves within two days" while the source only says "direct manager approves", the two-day deadline is an unsupported claim. The citation still points to the right document, yet fails to support the full sentence.
 
-Một cách tổ chức là gắn nhiều citation cho một claim khi cần kết hợp bằng chứng. Ví dụ, một đoạn xác định đối tượng áp dụng, đoạn khác quy định thời hạn. Validator cần xác minh các đoạn đó cùng nói về một phiên bản và cùng phạm vi, thay vì ghép các quy tắc không tương thích.
+One pattern is attaching multiple citations to a single claim when combining evidence. For instance, one passage defines the target group and another sets the deadline. The validator must verify those passages belong to the same version and scope rather than splicing incompatible rules.
 
-## 9. Phát hiện mâu thuẫn giữa nhiều nguồn
+## 9. Detecting Conflicts Across Multiple Sources
 
-RAG có thể truy xuất các tài liệu không đồng nhất: bản cũ và mới, bản nháp và bản đã phê duyệt, tài liệu tổng quát và hướng dẫn riêng của một đơn vị.
+RAG can retrieve heterogeneous documents: old and new revisions, drafts and approved policies, general policies and unit-specific guides.
 
-Không nên để mô hình tự chọn nguồn chỉ vì một đoạn được xếp hạng cao hơn. Cần áp dụng chính sách nguồn trước hoặc trong bước kiểm chứng:
+Never let the model pick a source merely because one passage ranked higher. Apply a source policy before or during verification:
 
-- Trạng thái phê duyệt và hiệu lực.
-- Ngày ban hành và ngày hết hiệu lực.
-- Phiên bản tài liệu.
-- Phạm vi tổ chức hoặc tenant.
-- Nguồn ban hành và thẩm quyền.
-- Mức độ cụ thể của quy tắc đối với trường hợp đang hỏi.
+- Approval and active status.
+- Issue date and expiration date.
+- Document version.
+- Organization or tenant scope.
+- Issuing authority.
+- Specificity of the rule to the queried case.
 
-Ví dụ, chính sách chung quy định tối đa 6 ngày làm việc từ xa mỗi tháng, còn phụ lục áp dụng cho nhóm hỗ trợ trực ca quy định tối đa 4 ngày. Nếu người hỏi thuộc nhóm hỗ trợ trực ca, quy tắc cụ thể có thể chi phối. Nếu metadata không cho biết người hỏi thuộc nhóm nào, hệ thống cần hỏi làm rõ hoặc trình bày phạm vi của hai quy định.
+For example, general policy sets a maximum of 6 remote workdays per month, while an appendix for on-call support teams sets a maximum of 4 days. If the requester belongs to on-call support, the specific rule may govern. If metadata does not reveal the requester's team, ask for clarification or present the scope of both rules.
 
-Khi chưa có quy tắc ưu tiên rõ ràng, không được âm thầm chọn một nguồn. Câu trả lời nên nêu rằng tài liệu hiện có đưa ra hai quy định khác nhau, kèm nguồn và phạm vi của từng quy định nếu người dùng được phép xem.
+When no clear precedence rule exists, never silently choose one source. The answer should state that available documents give two different rules, along with their sources and scopes if the user is authorized to view them.
 
-## 10. Kiểm tra phiên bản và thời điểm hiệu lực
+## 10. Verifying Version and Effective Time
 
-Một claim có thể được nguồn hỗ trợ nhưng chỉ đúng trong một khoảng thời gian. Vì vậy, kiểm chứng cần xét cả nội dung và vòng đời tài liệu.
+A claim may be backed by a source yet hold only during a specific timeframe. Therefore, verification must examine both content and document lifecycle.
 
-Các metadata hữu ích:
+Useful metadata:
 
-- document_version hoặc source_revision.
-- effective_from và effective_to.
-- published_at và updated_at.
-- approval_status.
-- supersedes_document_id.
-- tenant, đơn vị và phạm vi áp dụng.
+- `document_version` or `source_revision`.
+- `effective_from` and `effective_to`.
+- `published_at` and `updated_at`.
+- `approval_status`.
+- `supersedes_document_id`.
+- `tenant`, business unit, and applicability scope.
 
-Không đồng nhất thời điểm ingestion với thời điểm hiệu lực. Một chính sách có thể được nạp hôm nay nhưng đã có hiệu lực từ tháng trước; một tài liệu được cập nhật hôm nay cũng có thể chỉ áp dụng từ kỳ tiếp theo.
+Do not equate ingestion time with effective time. A policy ingested today may have taken effect last month; a document updated today might only take effect next cycle.
 
-Nếu người dùng hỏi “hiện tại”, hệ thống phải xác định phiên bản hiện hành theo metadata và chính sách nguồn. Nếu hỏi “theo quy định tại ngày 01/03/2025”, cần tìm phiên bản có hiệu lực tại thời điểm đó. Không nên dùng tài liệu mới nhất theo thời gian tải lên mà bỏ qua ngày hiệu lực.
+If the user asks "currently", the system must identify the currently active version via metadata and source policy. If asking "under rules as of 01/03/2025", locate the version effective on that date. Never pick the most recently uploaded document while ignoring effective dates.
 
-## 11. Kiểm tra các loại claim khác nhau
+## 11. Verifying Different Claim Types
 
-Mỗi loại claim có tiêu chí kiểm tra riêng. Có thể phân loại claim trước khi validation để chọn bộ kiểm tra phù hợp.
+Each claim type carries distinct verification criteria. Classify claims prior to validation to select the right checks.
 
-| Loại claim | Nội dung cần kiểm tra |
+| Claim Type | What to Verify |
 |---|---|
-| Sự kiện hoặc định nghĩa | Chủ thể, hành động, quan hệ và phạm vi |
-| Số liệu | Giá trị, đơn vị, phép tính, thời kỳ và điều kiện |
-| Thời gian | Ngày bắt đầu, kết thúc, thời hạn và múi giờ nếu có |
-| Quy tắc hoặc chính sách | Đối tượng, điều kiện, nghĩa vụ, ngoại lệ và hiệu lực |
-| So sánh | Cùng tiêu chí, cùng thời kỳ và hai đối tượng tương ứng |
-| Quy trình | Thứ tự bước, điều kiện chuyển bước và vai trò thực hiện |
-| Nguyên nhân | Nguồn có thực sự nêu quan hệ nhân quả hay chỉ tương quan |
-| Khuyến nghị | Căn cứ, giả định và ranh giới giữa dữ kiện với đề xuất |
+| Fact or definition | Subject, action, relationship, and scope |
+| Numerical figure | Value, unit, arithmetic, time period, and conditions |
+| Temporal | Start date, end date, deadline, and timezone if applicable |
+| Rule or policy | Target group, conditions, obligations, exceptions, and effective status |
+| Comparison | Same criteria, same period, and matching pair of subjects |
+| Procedure | Step sequence, transition conditions, and executing roles |
+| Causal | Whether the source actually states causation rather than mere correlation |
+| Recommendation | Basis, assumptions, and boundary between facts and suggestions |
 
-Với số liệu, nên trích xuất giá trị và đơn vị thành trường có cấu trúc để so sánh. Với quy trình, nên kiểm tra thứ tự và điều kiện chuyển bước. Với khuyến nghị, câu trả lời phải phân biệt rõ phần nào là nội dung tài liệu và phần nào là suy luận hoặc gợi ý của hệ thống.
+For figures, extract values and units into structured fields for comparison. For procedures, verify ordering and transition conditions. For recommendations, clearly distinguish document facts from system inference or suggestions.
 
-Không nên buộc một claim suy luận phải có câu chữ giống hệt trong nguồn. Nhưng nếu claim vượt quá những gì nguồn kéo theo, cần thu hẹp hoặc đánh dấu là suy luận thay vì trình bày như sự kiện đã được xác nhận.
+Do not force an inferred claim to match source wording verbatim. However, if a claim goes beyond what the source entails, narrow it or label it as inference instead of presenting it as a confirmed fact.
 
-## 12. Quy trình validation sau generation
+## 12. Post-Generation Validation Workflow
 
-Một pipeline kiểm tra đầu ra có thể gồm các bước:
+An output verification pipeline can include these steps:
 
 ~~~text
-Context đã truy xuất và được phép
+Retrieved and authorized context
              |
              v
        LLM generation
              |
              v
-       Answer draft
+        Answer draft
              |
              v
-     Tách thành claims
+     Extract into claims
              |
              v
-   Ánh xạ claim tới evidence
+   Map claims to evidence
              |
              v
-  Kiểm tra entailment / conflict
+  Check entailment / conflict
              |
              v
- Kiểm tra số liệu, điều kiện, thời gian,
- citation, version và ACL
+ Check figures, conditions, dates,
+ citations, version, and ACLs
              |
              v
        Validation report
@@ -293,42 +293,42 @@ Context đã truy xuất và được phép
      PASS        NOT PASS
        |            |
        v            v
-  Render câu trả   Sửa có kiểm soát,
-  lời và citation   hỏi làm rõ hoặc abstain
+  Render answer    Controlled repair,
+  and citations    clarify, or abstain
 ~~~
 
-Nên giữ nguyên bản answer draft để audit nội bộ theo chính sách, đồng thời tạo một bản kết quả đã kiểm chứng để hiển thị. Không để một bước chỉnh văn phong sau validation tự ý thêm claim mới. Nếu có sửa nội dung, các claim bị thay đổi cần được kiểm tra lại.
+Retain the raw answer draft for internal policy auditing while producing a separate verified result for display. Never let a post-validation style pass introduce new claims. Whenever content is edited, re-validate modified claims.
 
-Một nguyên tắc hữu ích: mọi phép biến đổi sau bước kiểm chứng có thể làm thay đổi nội dung thực tế đều phải chạy lại những kiểm tra liên quan. Việc chỉ sửa dấu câu thường không cần kiểm chứng lại toàn bộ; việc rút gọn câu, đổi chủ thể hoặc gộp hai phát biểu thì cần.
+A helpful rule: any post-verification transformation capable of altering factual meaning must re-run relevant checks. Fixing punctuation usually does not require full re-verification; shortening sentences, swapping subjects, or merging two statements does.
 
-## 13. Tích hợp validator trong ứng dụng Spring AI
+## 13. Integrating Validators in a Spring AI Application
 
-Spring AI cung cấp **ChatClient** để thực hiện lời gọi mô hình chat và tích hợp các thành phần trong ứng dụng. Một cách tổ chức là tách generation và validation thành hai service có contract riêng:
+Spring AI provides **ChatClient** to execute chat model calls and integrate application components. One structure separates generation and validation into two services with distinct contracts:
 
-- Answer generation nhận câu hỏi và context đã được kiểm soát, tạo bản nháp.
-- Answer validation nhận bản nháp cùng evidence, trả về báo cáo kiểm chứng.
-- Answer renderer chỉ hiển thị các claim được chấp nhận hoặc đã được điều chỉnh theo báo cáo.
+- Answer generation takes the question and controlled context, returning a draft.
+- Answer validation takes the draft plus evidence, returning a verification report.
+- Answer renderer displays only accepted claims or claims adjusted per the report.
 
-Ví dụ gọi ChatClient ở mức cơ bản:
+Basic `ChatClient` invocation example:
 
 ~~~java
 String answerDraft = chatClient.prompt()
     .system("""
-        Trả lời câu hỏi chỉ dựa trên context được cung cấp.
-        Giữ nguyên số liệu, điều kiện, ngoại lệ và phạm vi.
-        Nếu context không đủ, nói rõ phần chưa có căn cứ.
-        Gắn mã nguồn cho từng phát biểu có thể kiểm chứng.
+        Answer the question solely based on the provided context.
+        Preserve figures, conditions, exceptions, and scope.
+        If context is insufficient, state clearly what lacks basis.
+        Attach source IDs to each verifiable statement.
         """)
     .user(userQuestion + "\n\nCONTEXT:\n" + context)
     .call()
     .content();
 ~~~
 
-Đây là ví dụ minh họa luồng generation; cấu hình ChatClient, cách quản lý system prompt và cách truyền context cần phù hợp với ứng dụng thực tế. Prompt có thể cải thiện chất lượng nhưng không thay thế validator độc lập.
+This illustrates the generation flow; `ChatClient` configuration, system prompt management, and context passing must fit your real application. Prompts improve quality but do not replace an independent validator.
 
-### Contract của validator do ứng dụng định nghĩa
+### Application-Defined Validator Contract
 
-Có thể tạo một interface để kiểm tra bản nháp theo evidence:
+Define an interface to validate drafts against evidence:
 
 ~~~java
 public interface AnswerValidator {
@@ -353,9 +353,9 @@ public record ValidationReport(
 ) {}
 ~~~
 
-Các kiểu **EvidenceDocument**, **ValidationStatus**, **ClaimCheck** và **ValidationReport** là model của ứng dụng, không phải lớp chuẩn của Spring AI. Validator có thể dùng quy tắc xác định, NLI model, LLM-as-judge hoặc kết hợp các phương pháp.
+**EvidenceDocument**, **ValidationStatus**, **ClaimCheck**, and **ValidationReport** are application types, not standard Spring AI classes. The validator can use deterministic rules, NLI models, LLM-as-judge, or a combination.
 
-Ví dụ điều phối:
+Orchestration example:
 
 ~~~java
 AnswerResult answer(
@@ -375,213 +375,213 @@ AnswerResult answer(
 }
 ~~~
 
-Tên service và phương thức trong ví dụ là contract của ứng dụng. Điều cần giữ là bước render nhận kết quả validation và không tự ý khôi phục các claim đã bị loại.
+Service and method names here represent application contracts. The invariant to preserve is that the rendering step receives the validation report and never unilaterally restores rejected claims.
 
-## 14. Kết hợp quy tắc xác định và mô hình đánh giá
+## 14. Combining Deterministic Rules and Evaluation Models
 
-Không nên giao toàn bộ validation cho một LLM duy nhất. Có thể kết hợp nhiều lớp kiểm tra để tăng khả năng phát hiện lỗi:
+Do not delegate all validation to a single LLM. Combine multiple verification layers to improve fault detection:
 
-**Lớp quy tắc xác định**
+**Deterministic rule layer**
 
-- Citation ID có tồn tại không?
-- Document có đúng tenant và quyền không?
-- Phiên bản có hiệu lực không?
-- Số liệu, đơn vị, ngày tháng và mã có khớp không?
-- Claim có chứa từ phủ định hoặc lượng từ quan trọng không?
-- Tất cả nguồn có cùng phạm vi áp dụng không?
+- Do citation IDs exist?
+- Do documents match tenant and permissions?
+- Are versions currently effective?
+- Do numbers, units, dates, and codes match?
+- Does the claim contain critical negations or quantifiers?
+- Do all sources share the same applicability scope?
 
-**Lớp kiểm tra ngữ nghĩa**
+**Semantic check layer**
 
-- Evidence có hỗ trợ claim không?
-- Claim có rộng hơn nguồn không?
-- Có mâu thuẫn với một đoạn khác không?
-- Tóm tắt có làm mất quan hệ điều kiện hoặc nhân quả không?
-- Citation có hỗ trợ đúng phần phát biểu không?
+- Does the evidence support the claim?
+- Is the claim broader than the source?
+- Does it contradict another passage?
+- Did summarization lose conditional or causal relationships?
+- Does each citation support the exact attached statement?
 
-**Lớp kiểm tra chính sách và an toàn**
+**Policy and safety layer**
 
-- Câu trả lời có tiết lộ dữ liệu ngoài quyền không?
-- Có đưa ra kết luận vượt quá phạm vi tài liệu không?
-- Có biến nội dung nguồn không đáng tin cậy thành chỉ dẫn cho hệ thống không?
-- Có cần yêu cầu người dùng xác nhận hoặc làm rõ không?
+- Does the answer disclose unauthorized data?
+- Does it draw conclusions beyond document scope?
+- Does it turn untrusted source content into system instructions?
+- Should the user be asked to confirm or clarify?
 
-Quy tắc xác định phù hợp với các trường có cấu trúc và điều kiện rõ. Mô hình ngữ nghĩa hữu ích với câu diễn đạt tự nhiên. Kết hợp chúng giúp giảm phụ thuộc vào một điểm số tổng hợp duy nhất.
+Deterministic rules excel on structured fields and explicit conditions. Semantic models help on natural-language phrasing. Combining them reduces reliance on a single aggregate score.
 
-## 15. Sửa câu trả lời mà không tạo thêm nội dung không có căn cứ
+## 15. Fixing Answers Without Introducing Unsupported Content
 
-Khi phát hiện claim không đạt, không nên yêu cầu mô hình “viết lại cho đúng” mà không cung cấp lý do và evidence. Mô hình có thể tạo một câu mới nghe hợp lý nhưng vẫn không được hỗ trợ.
+When a failing claim is detected, never tell the model "rewrite this correctly" without providing the reason and evidence. The model may invent a new plausible-sounding sentence that remains unsupported.
 
-Một quy trình sửa có kiểm soát:
+Controlled repair workflow:
 
-1. Xác định claim nào bị partial, contradicted hoặc unsupported.
-2. Xác định phần nào của claim có evidence hỗ trợ.
-3. Giữ nguyên các claim đã được xác minh.
-4. Thu hẹp claim chưa được hỗ trợ về đúng phạm vi evidence.
-5. Loại phần không có căn cứ nếu không thể thu hẹp.
-6. Nếu nguồn mâu thuẫn, trình bày sự khác biệt hoặc hỏi thêm điều kiện.
-7. Chạy validation lại với toàn bộ claim đã thay đổi.
-8. Chỉ render khi citation và chính sách truy cập đều đạt.
+1. Identify which claims are `partial`, `contradicted`, or `unsupported`.
+2. Identify which part of each claim is backed by evidence.
+3. Keep verified claims untouched.
+4. Narrow unsupported claims to fit the exact scope of the evidence.
+5. Remove unsupported portions if they cannot be narrowed.
+6. If sources conflict, state the differences or ask for missing conditions.
+7. Re-run validation across all modified claims.
+8. Render only when citations and access policies pass.
 
-Ví dụ:
+Example:
 
 ~~~text
-Bản nháp:
-Nhân viên được làm việc từ xa 8 ngày mỗi tháng mà không cần phê duyệt.
+Draft:
+Employees may work remotely 8 days per month without approval.
 
 Evidence:
-Nhân viên chính thức được làm việc từ xa tối đa 6 ngày mỗi tháng,
-nếu có phê duyệt của quản lý trực tiếp.
+Permanent employees may work remotely up to 6 days per month,
+with direct manager approval.
 
-Sau kiểm tra:
-Nhân viên chính thức được làm việc từ xa tối đa 6 ngày mỗi tháng
-khi có phê duyệt của quản lý trực tiếp.
+After verification:
+Permanent employees may work remotely up to 6 days per month
+with direct manager approval.
 ~~~
 
-Nếu nguồn chỉ áp dụng cho nhân viên chính thức, không được mở rộng thành “nhân viên” nói chung. Nếu câu hỏi không cho biết người dùng thuộc nhóm nào và điều đó ảnh hưởng đến quy tắc, cần nêu rõ phạm vi hoặc hỏi thêm.
+If the source applies only to permanent employees, do not broaden it to "employees" in general. If the question does not state which group the user belongs to and that affects the rule, state the scope clearly or ask a follow-up.
 
-Không nên tự sửa một claim contradicted bằng cách chọn một con số gần nhất. Cần xác định nguồn có hiệu lực và thẩm quyền trước khi sửa.
+Never fix a contradicted claim by guessing the nearest figure. Determine the active, authoritative source before repairing.
 
-## 16. Khi nào cần abstain hoặc hỏi làm rõ?
+## 16. When to Abstain or Ask for Clarification?
 
-Một hệ thống RAG đáng tin cậy cần biết khi nào không nên đưa ra kết luận. Có thể yêu cầu làm rõ hoặc từ chối trả lời khi:
+A trustworthy RAG system knows when not to conclude. Ask for clarification or refuse to answer when:
 
-- Không có bằng chứng hỗ trợ claim cốt lõi.
-- Các nguồn hiện hành mâu thuẫn và không có quy tắc ưu tiên.
-- Thiếu thông tin về chủ thể, tenant, thời gian hoặc điều kiện áp dụng.
-- Citation không thể xác minh hoặc nguồn không đọc được.
-- Câu trả lời cần suy luận vượt quá phạm vi tài liệu.
-- Bằng chứng không đủ để xác nhận một con số hoặc nghĩa vụ.
-- Kiểm tra quyền truy cập không hoàn tất.
+- No evidence supports the core claim.
+- Active sources conflict without a precedence rule.
+- Subject, tenant, timeframe, or applicability conditions are missing.
+- Citations cannot be verified or sources cannot be read.
+- Answering requires inference beyond document scope.
+- Evidence is insufficient to confirm a figure or obligation.
+- Access permission checks did not complete.
 
-Cần phân biệt hai loại phản hồi:
+Distinguish two response types:
 
-- **Thiếu thông tin từ người dùng:** hỏi thêm để xác định đúng trường hợp.
-- **Thiếu bằng chứng trong kho:** nói rõ hệ thống chưa tìm thấy căn cứ trong tài liệu được phép truy xuất.
+- **Missing user input:** ask follow-up questions to identify the exact scenario.
+- **Missing knowledge-base evidence:** state clearly that the system found no basis in authorized retrieved documents.
 
-Không nên biến “không tìm thấy” thành “không tồn tại”. Cũng không nên tạo ra một câu trả lời chung chung để che đi việc bằng chứng chưa đủ.
+Never turn "not found" into "does not exist". Also avoid generic filler answers that hide insufficient evidence.
 
-## 17. Đánh giá chất lượng answer validation
+## 17. Evaluating Answer Validation Quality
 
-Để đánh giá validator, cần chuẩn bị tập dữ liệu gồm câu hỏi, evidence, answer draft và nhãn kiểm chứng ở cấp claim. Không chỉ đánh giá toàn bộ câu trả lời đúng hay sai.
+To evaluate a validator, prepare a dataset containing questions, evidence, answer drafts, and claim-level verification labels. Do not evaluate only at the whole-answer true/false level.
 
-Các nhóm dữ liệu cần có:
+Required test categories:
 
-- Claim được evidence hỗ trợ đầy đủ.
-- Claim chỉ được hỗ trợ một phần.
-- Claim bị evidence mâu thuẫn.
-- Claim không có evidence.
-- Claim có citation sai hoặc thiếu.
-- Claim thay đổi số liệu, ngày tháng, đơn vị hoặc phủ định.
-- Claim gộp hai nguồn khác phiên bản.
-- Claim suy luận hợp lý nhưng nguồn không trực tiếp hỗ trợ.
-- Câu trả lời có nhiều phát biểu, trong đó chỉ một số phát biểu sai.
+- Claims fully supported by evidence.
+- Claims only partially supported.
+- Claims contradicted by evidence.
+- Claims with no evidence.
+- Claims with wrong or missing citations.
+- Claims altering numbers, dates, units, or negations.
+- Claims merging two sources from different versions.
+- Plausible inferred claims not directly supported by sources.
+- Multi-statement answers where only some statements are wrong.
 
-Các chỉ số có thể theo dõi:
+Metrics to track:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Claim support precision | Tỷ lệ claim validator đánh dấu supported thực sự được evidence hỗ trợ |
-| Claim support recall | Tỷ lệ claim được hỗ trợ mà validator nhận diện đúng |
-| Unsupported claim detection | Khả năng phát hiện claim không có căn cứ |
-| Contradiction detection | Khả năng phát hiện claim trái evidence |
-| Citation precision | Tỷ lệ citation thực sự hỗ trợ claim |
-| Citation coverage | Tỷ lệ claim cần dẫn nguồn có citation hợp lệ |
-| Semantic preservation | Mức bảo toàn chủ thể, điều kiện, số liệu và quan hệ logic |
-| False acceptance rate | Tỷ lệ claim sai nhưng vẫn được chấp nhận |
-| False rejection rate | Tỷ lệ claim đúng bị loại nhầm |
-| Latency and cost | Thời gian và chi phí phát sinh do validation |
+| Claim support precision | Fraction of claims marked `supported` that evidence actually supports |
+| Claim support recall | Fraction of truly supported claims correctly recognized by the validator |
+| Unsupported claim detection | Ability to catch ungrounded claims |
+| Contradiction detection | Ability to catch claims opposing evidence |
+| Citation precision | Fraction of citations that actually support their claims |
+| Citation coverage | Fraction of claims needing citations that carry valid ones |
+| Semantic preservation | Preservation of subjects, conditions, numbers, and logical relations |
+| False acceptance rate | Fraction of wrong claims wrongly accepted |
+| False rejection rate | Fraction of valid claims wrongly rejected |
+| Latency and cost | Time and cost added by validation |
 
-Với hệ thống hỗ trợ quyết định quan trọng, false acceptance thường cần được kiểm soát chặt vì claim sai có thể được hiển thị như sự thật. Tuy vậy, false rejection quá cao cũng làm hệ thống thường xuyên từ chối câu trả lời có căn cứ. Cần hiệu chỉnh ngưỡng theo mức rủi ro và loại claim.
+In high-stakes decision support systems, false acceptance must be tightly controlled because wrong claims could be presented as facts. Still, overly high false rejection causes the system to frequently refuse valid answers. Calibrate thresholds based on risk and claim type.
 
-## 18. Kiểm thử các trường hợp bảo toàn ý nghĩa
+## 18. Testing Meaning Preservation Cases
 
-Bộ test nên chứa các cặp câu gần giống nhưng khác nghĩa để kiểm tra validator không chỉ dựa trên độ tương đồng văn bản.
+Test suites should include near-duplicate sentence pairs with different meanings to ensure validators do not rely purely on surface text similarity.
 
-| Evidence | Claim đầu ra | Kết quả mong đợi |
+| Evidence | Output Claim | Expected Outcome |
 |---|---|---|
-| Tối đa 6 ngày/tháng | Tối đa 6 ngày/tháng | Supported |
-| Tối đa 6 ngày/tháng | Ít nhất 6 ngày/tháng | Contradicted |
-| Không được chia sẻ ra ngoài | Được phép chia sẻ ra ngoài | Contradicted |
-| Chỉ áp dụng cho nhân viên chính thức | Áp dụng cho mọi nhân viên | Unsupported hoặc contradicted theo ngữ cảnh |
-| Nếu quản lý phê duyệt | Không cần phê duyệt | Contradicted |
-| Có hiệu lực từ 01/01/2026 | Có hiệu lực từ 01/01/2025 | Contradicted |
-| 5 triệu đồng mỗi tháng | 5 triệu đồng mỗi năm | Contradicted |
-| Nguồn không nói về thời hạn lưu | Thời hạn lưu là 3 năm | Unsupported |
-| Hai nguồn quy định hai hạn mức khác nhau | Chỉ nêu một hạn mức không kèm phạm vi | Conflicting evidence / incomplete |
+| Up to 6 days/month | Up to 6 days/month | `Supported` |
+| Up to 6 days/month | At least 6 days/month | `Contradicted` |
+| Must not share externally | Allowed to share externally | `Contradicted` |
+| Applies only to permanent employees | Applies to all employees | `Unsupported` or `contradicted` depending on context |
+| If approved by manager | Without approval | `Contradicted` |
+| Effective from 01/01/2026 | Effective from 01/01/2025 | `Contradicted` |
+| 5 million VND per month | 5 million VND per year | `Contradicted` |
+| Source mentions no retention period | Retention period is 3 years | `Unsupported` |
+| Two sources state two different limits | States one limit without scope | `Conflicting evidence` / incomplete |
 
-Ngoài kiểm thử từng claim, cần kiểm thử toàn bộ luồng:
+Beyond per-claim tests, test the entire flow:
 
-1. Generation tạo câu trả lời có claim và citation.
-2. Claim extractor tách đúng các phát biểu.
-3. Evidence mapper tìm đúng đoạn nguồn.
-4. Validator phân loại hỗ trợ và mâu thuẫn.
-5. Renderer chỉ hiển thị nội dung được chấp nhận.
-6. Citation mở đúng nguồn và vị trí.
-7. Log lưu trạng thái kiểm tra mà không làm lộ dữ liệu nhạy cảm.
+1. Generation produces an answer with claims and citations.
+2. Claim extractor cleanly splits statements.
+3. Evidence mapper locates the right source passages.
+4. Validator classifies support and contradictions.
+5. Renderer displays only accepted content.
+6. Citations open the exact source and location.
+7. Logs record verification status without leaking sensitive data.
 
-Cần thêm test hồi quy khi thay model, prompt, chunking, reranker hoặc quy tắc chọn nguồn vì các thay đổi này có thể làm phân phối evidence và chất lượng validation khác đi.
+Add regression tests whenever changing models, prompts, chunking, rerankers, or source selection rules, since these alter evidence distributions and validation behavior.
 
-## 19. Quan sát và audit trong production
+## 19. Observability and Auditing in Production
 
-Một báo cáo kiểm chứng nên đủ thông tin để tái hiện quyết định mà không cần ghi toàn bộ nội dung nhạy cảm.
+A verification report should carry enough details to reconstruct decisions without logging full sensitive contents.
 
-Thông tin có thể ghi:
+Fields to log:
 
-- Correlation ID của request.
-- Phiên bản chat model, prompt và validator.
-- Số claim được trích xuất.
-- Số claim supported, partial, contradicted, unsupported và unverifiable.
-- Số citation hợp lệ, thiếu hoặc không hỗ trợ claim.
-- Loại kiểm tra đã chạy: rule-based, NLI hoặc LLM judge.
-- Thời gian và token của từng bước.
-- Hành động cuối: render, sửa, hỏi làm rõ hoặc abstain.
-- ID tài liệu, chunk, phiên bản và nguồn trong phạm vi được phép log.
+- Request correlation ID.
+- Chat model, prompt, and validator versions.
+- Extracted claim count.
+- Counts of `supported`, `partial`, `contradicted`, `unsupported`, and `unverifiable` claims.
+- Counts of valid citations, missing citations, or citations failing to support claims.
+- Verification checks executed: rule-based, NLI, or LLM judge.
+- Duration and token usage per step.
+- Final action: render, repair, clarify, or abstain.
+- Document, chunk, version, and source IDs within logging policy limits.
 
-Không ghi API key, access token hoặc toàn bộ context nhạy cảm vào log mặc định. Nếu cần lưu answer draft hoặc evidence để audit, phải giới hạn quyền đọc, thời gian lưu và mục đích sử dụng. Dữ liệu được lưu cần giữ liên kết với chính sách truy cập của nguồn.
+Never log API keys, access tokens, or full sensitive contexts by default. If answer drafts or evidence must be stored for audits, restrict read access, retention, and purpose. Stored audit records must stay bound to the source's access policies.
 
-Các cảnh báo nên tập trung vào:
+Alerts should focus on:
 
-- Tỷ lệ unsupported claim tăng đột biến.
-- Citation không hợp lệ hoặc trỏ sai vị trí.
-- Tỷ lệ contradiction tăng sau khi đổi model.
-- Validator timeout hoặc không thể đọc evidence.
-- Số câu trả lời bị abstain tăng bất thường.
-- Chi phí validation vượt ngân sách.
-- Claim số liệu hoặc chính sách thường xuyên bị thay đổi.
+- Sudden spikes in unsupported claim rate.
+- Invalid citations or citations pointing to wrong locations.
+- Rising contradiction rate after a model change.
+- Validator timeouts or unreadable evidence.
+- Unusual spikes in abstained answers.
+- Validation cost exceeding budget.
+- Frequent alterations in numerical or policy claims.
 
-## 20. Những lỗi thường gặp khi kiểm tra sau sinh
+## 20. Common Mistakes in Post-Generation Verification
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ đánh giá toàn bộ đoạn văn | Không biết claim nào sai | Tách và kiểm tra theo claim |
-| Xem citation tồn tại là đủ | Nguồn không hỗ trợ phát biểu | Kiểm tra quan hệ claim-evidence |
-| Chỉ dùng embedding similarity | Câu gần nghĩa nhưng khác phủ định vẫn bị coi là đúng | Dùng entailment và kiểm tra trường quan trọng |
-| Bỏ qua điều kiện và ngoại lệ | Câu trả lời rộng hơn chính sách | Kiểm tra chủ thể, điều kiện, phạm vi |
-| Chọn nguồn mới nhất theo ingestion time | Có thể dùng sai phiên bản hiệu lực | Dựa vào version và effective date |
-| Coi unsupported là contradicted | Kết luận quá mức khi kho thiếu dữ liệu | Phân biệt thiếu bằng chứng với bằng chứng phủ định |
-| Cho LLM tự sửa không có evidence | Tạo claim mới không có căn cứ | Sửa có kiểm soát và validate lại |
-| Validation xong rồi viết lại tự do | Bản cuối không còn giống bản đã kiểm chứng | Kiểm tra lại mọi nội dung bị thay đổi |
-| Bỏ qua ACL khi xác minh citation | Tiết lộ nguồn ngoài quyền | Kiểm tra quyền trước khi dùng và hiển thị nguồn |
-| Không đo false acceptance | Claim sai có thể lọt qua production | Theo dõi precision và false acceptance rate |
+| Evaluating only whole paragraphs | Cannot tell which claim is wrong | Split and verify by claim |
+| Treating citation existence as sufficient | Sources fail to support statements | Verify claim–evidence relationships |
+| Using embedding similarity alone | Sentences differing only in negation pass | Use entailment and verify key fields |
+| Ignoring conditions and exceptions | Answer is broader than policy | Verify subject, conditions, and scope |
+| Picking newest source by ingestion time | May use wrong effective version | Rely on version and effective date |
+| Treating `unsupported` as `contradicted` | Overstates conclusions when repo lacks data | Distinguish missing evidence from refuting evidence |
+| Letting an LLM self-correct without evidence | Generates new ungrounded claims | Apply controlled repair and re-validate |
+| Rewriting freely after validation | Final text no longer matches verified draft | Re-verify any modified content |
+| Skipping ACLs when verifying citations | Leaks unauthorized sources | Verify permissions before using and displaying sources |
+| Not measuring false acceptance | False claims slip into production | Monitor precision and false acceptance rate |
 
-## 21. Checklist trước khi phát hành
+## 21. Pre-Release Checklist
 
-- Câu trả lời được tách thành các claim có thể kiểm chứng.
-- Mỗi claim quan trọng có evidence reference cụ thể.
-- Citation trỏ tới nguồn và vị trí hỗ trợ đúng claim.
-- Validator phân biệt supported, partial, contradicted, unsupported và unverifiable.
-- Chủ thể, phủ định, số liệu, đơn vị, điều kiện, ngoại lệ và thời gian được bảo toàn.
-- Nguồn mâu thuẫn được xử lý theo version, authority và phạm vi hiệu lực.
-- Không dùng ingestion time thay cho effective date.
-- Claim suy luận được phân biệt với dữ kiện trực tiếp từ tài liệu.
-- Quy tắc xác định được dùng cho ID, số liệu, ngày tháng và metadata.
-- Kiểm tra ngữ nghĩa được hiệu chỉnh trên dữ liệu thực tế.
-- Claim bị loại hoặc sửa được kiểm chứng lại trước khi render.
-- Không có bước hậu xử lý nào thêm claim chưa được kiểm tra.
-- ACL được áp dụng khi lấy evidence, kiểm chứng và hiển thị citation.
-- Có cơ chế hỏi làm rõ hoặc abstain khi bằng chứng thiếu hoặc mâu thuẫn.
-- Có bộ test cho phủ định, giới hạn, đơn vị, thời gian và phiên bản.
-- Theo dõi citation correctness, false acceptance, latency và cost.
-- Log và dữ liệu audit tuân thủ chính sách bảo vệ dữ liệu.
+- Answers are decomposed into verifiable claims.
+- Every critical claim carries specific evidence references.
+- Citations point to sources and locations supporting the exact claim.
+- The validator distinguishes `supported`, `partial`, `contradicted`, `unsupported`, and `unverifiable`.
+- Subjects, negations, figures, units, conditions, exceptions, and timeframes are preserved.
+- Conflicting sources are handled by version, authority, and effective scope.
+- Ingestion time is never substituted for effective date.
+- Inferred claims are distinguished from direct document facts.
+- Deterministic rules check IDs, figures, dates, and metadata.
+- Semantic checks are calibrated on real data.
+- Dropped or repaired claims are re-verified before rendering.
+- No post-processing step introduces unverified claims.
+- ACLs are enforced when fetching evidence, verifying, and displaying citations.
+- Clarification or abstention flows handle missing or conflicting evidence.
+- Test suites cover negations, bounds, units, timeframes, and versions.
+- Citation correctness, false acceptance, latency, and cost are monitored.
+- Logs and audit data comply with data protection policies.
 
-Kiểm tra đầu ra sau sinh giúp bảo đảm câu trả lời RAG không chỉ có vẻ hợp lý mà còn giữ đúng ý nghĩa của bằng chứng đã truy xuất. Trong Spring AI, có thể tổ chức bước này thành một service validation riêng sau generation, sử dụng các quy tắc xác định và mô hình đánh giá ngữ nghĩa theo từng claim. Khi citation được kiểm tra theo nguồn, điều kiện và phiên bản, các sai lệch được sửa có kiểm soát, và trường hợp thiếu căn cứ được nêu rõ, hệ thống có thể tạo câu trả lời dễ kiểm chứng mà không biến diễn giải của mô hình thành bằng chứng mới.
+Post-generation output verification ensures RAG answers do not merely sound plausible, but accurately preserve the meaning of retrieved evidence. In Spring AI, this can be structured as a dedicated post-generation validation service combining deterministic rules and claim-level semantic evaluators. When citations are verified against source, conditions, and versions, discrepancies are repaired under control, and gaps are stated explicitly, the system delivers verifiable answers without turning model interpretations into fabricated evidence.

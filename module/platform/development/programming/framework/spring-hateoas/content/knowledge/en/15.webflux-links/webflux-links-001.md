@@ -1,35 +1,35 @@
-# WebFluxLinkBuilder trong Spring HATEOAS
+# WebFluxLinkBuilder in Spring HATEOAS
 
-Khi xây dựng REST API bằng Spring WebFlux, việc tạo liên kết hypermedia cũng phải phù hợp với mô hình xử lý bất đồng bộ của WebFlux. **WebFluxLinkBuilder** là công cụ của Spring HATEOAS để tạo URI từ mapping của reactive controller. Khác với builder dành cho Spring MVC, các thao tác tạo link trong WebFlux trả về **Mono<Link>**, vì vậy chúng cần được kết hợp vào chuỗi reactive đang xử lý request.
+When building REST APIs with Spring WebFlux, hypermedia link creation must also fit WebFlux's asynchronous processing model. **WebFluxLinkBuilder** is Spring HATEOAS's tool for creating URIs from reactive controller mappings. Unlike the builder for Spring MVC, link creation operations in WebFlux return **`Mono<Link>`**, so they need to be composed into the reactive chain handling the request.
 
-Cách làm này cho phép controller trả về `Mono<EntityModel<T>>` hoặc `Mono<CollectionModel<T>>` sau khi đã tạo đủ các liên kết. Mã ứng dụng không cần chặn luồng để chờ link hoàn tất; thay vào đó, nó ghép các publisher bằng `map`, `flatMap`, `zip` hoặc các toán tử Reactor phù hợp.
+This approach allows controllers to return `Mono<EntityModel<T>>` or `Mono<CollectionModel<T>>` once all links have been created. Application code does not need to block threads waiting for links to complete; instead, it composes publishers using `map`, `flatMap`, `zip`, or appropriate Reactor operators.
 
-## 1. WebFluxLinkBuilder là gì?
+## 1. What is WebFluxLinkBuilder?
 
-Spring HATEOAS cung cấp hai builder tương ứng với hai mô hình web phổ biến:
+Spring HATEOAS provides two builders corresponding to the two common web models:
 
-| Builder | Nền tảng | Kết quả tạo link |
+| Builder | Platform | Link Creation Result |
 |---|---|---|
-| `WebMvcLinkBuilder` | Spring MVC, Servlet | `Link` đồng bộ |
+| `WebMvcLinkBuilder` | Spring MVC, Servlet | Synchronous `Link` |
 | `WebFluxLinkBuilder` | Spring WebFlux, reactive | `Mono<Link>` |
 
-Với WebFlux, URI được xây dựng dựa trên mapping của controller và ngữ cảnh request hiện tại. Do việc phân giải thông tin request diễn ra trong môi trường reactive, Spring HATEOAS trả về một publisher chứa Link thay vì trả Link trực tiếp.
+With WebFlux, URIs are built based on the controller mapping and the current request context. Because resolving request information takes place in a reactive environment, Spring HATEOAS returns a publisher containing the Link rather than returning the Link directly.
 
-Các thành phần thường dùng:
+Commonly used components:
 
-- `linkTo(...)`: bắt đầu xây dựng liên kết từ mapping controller.
-- `methodOn(...)`: tham chiếu phương thức controller và các tham số của phương thức.
-- `withSelfRel()`: hoàn tất liên kết với relation `self`.
-- `withRel(...)`: hoàn tất liên kết với relation được chỉ định.
+- `linkTo(...)`: starts building a link from a controller mapping.
+- `methodOn(...)`: references the controller method and its parameters.
+- `withSelfRel()`: completes the link with the `self` relation.
+- `withRel(...)`: completes the link with the specified relation.
 
-Khi dùng WebFlux, import các phương thức tĩnh từ package reactive:
+When using WebFlux, import the static methods from the reactive package:
 
 ~~~java
 import static org.springframework.hateoas.server.reactive.WebFluxLinkBuilder.linkTo;
 import static org.springframework.hateoas.server.reactive.WebFluxLinkBuilder.methodOn;
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 Mono<Link> selfLink = linkTo(
@@ -37,11 +37,11 @@ Mono<Link> selfLink = linkTo(
 ).withSelfRel();
 ~~~
 
-Biến `selfLink` có kiểu `Mono<Link>`. Nó sẽ phát ra Link khi framework phân giải xong mapping và ngữ cảnh request.
+The variable `selfLink` has type `Mono<Link>`. It emits a Link once the framework finishes resolving the mapping and request context.
 
-## 2. Cấu hình dependency cho ứng dụng WebFlux
+## 2. Configuring dependencies for a WebFlux application
 
-Với Spring Boot, ứng dụng reactive thường dùng WebFlux starter và Spring HATEOAS starter:
+With Spring Boot, reactive applications typically use the WebFlux starter and the Spring HATEOAS starter:
 
 ~~~gradle
 dependencies {
@@ -50,13 +50,13 @@ dependencies {
 }
 ~~~
 
-Nên để Spring Boot dependency management quản lý phiên bản tương thích của các thư viện. Không trộn cấu hình MVC và WebFlux tùy tiện trong cùng ứng dụng; hãy xác định stack web mà ứng dụng đang sử dụng và chọn builder tương ứng.
+Let Spring Boot dependency management manage compatible library versions. Do not arbitrarily mix MVC and WebFlux configurations in the same application; identify which web stack the application uses and choose the corresponding builder.
 
-Controller WebFlux vẫn sử dụng các annotation quen thuộc như `@RestController`, `@GetMapping`, `@PathVariable` và `@RequestParam`. Điểm khác biệt nằm ở kiểu trả về và cách xử lý kết quả: thường là `Mono<T>` cho không hoặc một kết quả, và `Flux<T>` cho một luồng nhiều phần tử.
+WebFlux controllers still use familiar annotations such as `@RestController`, `@GetMapping`, `@PathVariable`, and `@RequestParam`. The difference lies in the return type and how results are handled: typically `Mono<T>` for zero or one result, and `Flux<T>` for a stream of multiple elements.
 
-## 3. Tạo link self trong reactive controller
+## 3. Creating a self link in a reactive controller
 
-Giả sử service tìm đơn hàng trả về `Mono<Order>`. Controller có thể chuyển đơn hàng thành DTO, tạo link self rồi bọc cả hai trong `EntityModel`.
+Suppose a service that looks up an order returns `Mono<Order>`. The controller can convert the order into a DTO, create a self link, and wrap both in an `EntityModel`.
 
 ~~~java
 import static org.springframework.hateoas.server.reactive.WebFluxLinkBuilder.linkTo;
@@ -98,22 +98,22 @@ public class OrderController {
 }
 ~~~
 
-Luồng xử lý diễn ra như sau:
+The processing flow proceeds as follows:
 
-1. `orderService.findById(orderId)` trả về `Mono<Order>`.
-2. `flatMap` nhận Order khi publisher phát ra dữ liệu.
-3. Mapper chuyển Order thành DTO.
-4. `linkTo(methodOn(...))` tạo publisher `Mono<Link>`.
-5. `map` chuyển Link thành `EntityModel<OrderDto>`.
-6. Controller trả publisher cho WebFlux để framework gửi response khi dữ liệu sẵn sàng.
+1. `orderService.findById(orderId)` returns `Mono<Order>`.
+2. `flatMap` receives the Order when the publisher emits data.
+3. The mapper converts the Order into a DTO.
+4. `linkTo(methodOn(...))` creates a `Mono<Link>` publisher.
+5. `map` transforms the Link into an `EntityModel<OrderDto>`.
+6. The controller returns the publisher to WebFlux so the framework sends the response when the data is ready.
 
-Dùng `flatMap` ở bước kết hợp với link builder vì thao tác tạo link cũng trả về một publisher. Dùng `map` để biến một giá trị đã có thành giá trị khác đồng bộ, chẳng hạn Link thành EntityModel.
+Use `flatMap` at the step that combines with the link builder because the link creation operation also returns a publisher. Use `map` to synchronously transform an already available value into another value, such as a Link into an EntityModel.
 
-## 4. Tạo link có path variable và query parameter
+## 4. Creating links with path variables and query parameters
 
-Cách tham chiếu phương thức controller tương tự Spring MVC: truyền các giá trị tương ứng với tham số của phương thức.
+Referencing controller methods works similarly to Spring MVC: pass values corresponding to the method's parameters.
 
-Ví dụ endpoint chi tiết mặt hàng:
+Example item detail endpoint:
 
 ~~~java
 @GetMapping("/{orderId}/items/{itemId}")
@@ -125,7 +125,7 @@ public Mono<OrderItemDto> item(
 }
 ~~~
 
-Tạo link đến mặt hàng:
+Creating a link to the item:
 
 ~~~java
 Mono<Link> itemLink = linkTo(
@@ -133,7 +133,7 @@ Mono<Link> itemLink = linkTo(
 ).withSelfRel();
 ~~~
 
-Với endpoint tìm kiếm có query parameter:
+For a search endpoint with a query parameter:
 
 ~~~java
 @GetMapping("/search")
@@ -144,7 +144,7 @@ public Flux<OrderDto> search(
 }
 ~~~
 
-Tạo link đến một truy vấn cụ thể:
+Creating a link to a specific query:
 
 ~~~java
 Mono<Link> paidOrders = linkTo(
@@ -152,11 +152,11 @@ Mono<Link> paidOrders = linkTo(
 ).withRel("search");
 ~~~
 
-Link được tạo từ mapping và giá trị tham số đã truyền vào. Nếu cần công bố một mẫu tìm kiếm tổng quát để máy khách tự cung cấp nhiều tham số, hãy dùng URI template; link đến truy vấn cụ thể không thay thế link template.
+The link is generated from the mapping and the parameter values passed in. If you need to advertise a general search template so clients can supply multiple parameters themselves, use a URI template; a link to a specific query does not replace a template link.
 
-## 5. Kết hợp nhiều link bằng Mono.zip
+## 5. Combining multiple links with Mono.zip
 
-Một representation có thể cần nhiều liên kết, chẳng hạn `self`, liên kết đến collection và liên kết đến tài nguyên liên quan. Vì mỗi lần gọi builder trả về `Mono<Link>`, có thể kết hợp các publisher bằng `Mono.zip`.
+A representation may need multiple links, such as `self`, a link to the collection, and links to related resources. Because each builder call returns `Mono<Link>`, you can combine publishers using `Mono.zip`.
 
 ~~~java
 Mono<Link> selfLink = linkTo(
@@ -175,11 +175,11 @@ return Mono.zip(selfLink, itemsLink)
     ));
 ~~~
 
-`Mono.zip` chờ các publisher thành phần phát ra giá trị rồi kết hợp chúng thành một tuple. `getT1()` và `getT2()` lấy hai Link đã tạo. Nếu một publisher lỗi, lỗi được truyền xuống chuỗi reactive.
+`Mono.zip` waits for the component publishers to emit values and then combines them into a tuple. `getT1()` and `getT2()` retrieve the two created Links. If one publisher errors, the error propagates down the reactive chain.
 
-Cách này phù hợp khi các link có thể được tạo độc lập. Nó giúp tránh lồng nhiều `flatMap` chỉ để đợi từng link hoàn tất.
+This approach fits well when links can be generated independently. It avoids nesting multiple `flatMap` calls just to wait for each link to complete.
 
-Nếu có liên kết tùy chọn, ví dụ đơn hàng chỉ có payment khi đã thanh toán, cần xử lý publisher rỗng một cách tường minh. `Mono.zip` không phát ra tuple nếu một nguồn hoàn tất mà không phát giá trị.
+If there is an optional link—for example, an order only has a payment once paid—you need to handle empty publishers explicitly. `Mono.zip` does not emit a tuple if one source completes without emitting a value.
 
 ~~~java
 Mono<Link> selfLink = linkTo(
@@ -199,11 +199,11 @@ return selfLink.flatMap(self ->
 );
 ~~~
 
-Trong ví dụ, `selfLink` luôn phải có. `paymentLink` chỉ phát ra Link khi có mã thanh toán. `defaultIfEmpty` tạo representation không có link payment khi publisher tùy chọn hoàn tất rỗng.
+In this example, `selfLink` must always be present. `paymentLink` only emits a Link when a payment ID exists. `defaultIfEmpty` creates a representation without the payment link when the optional publisher completes empty.
 
-## 6. Tạo link cho collection từ Flux
+## 6. Creating collection links from Flux
 
-Service WebFlux thường trả về `Flux<Order>` khi truy vấn nhiều đơn hàng. Mỗi phần tử có thể được chuyển thành một `EntityModel`, sau đó gom lại thành `CollectionModel`.
+WebFlux services commonly return `Flux<Order>` when querying multiple orders. Each element can be converted into an `EntityModel`, then collected into a `CollectionModel`.
 
 ~~~java
 import static org.springframework.hateoas.server.reactive.WebFluxLinkBuilder.linkTo;
@@ -230,20 +230,20 @@ public Mono<CollectionModel<EntityModel<OrderDto>>> all() {
 }
 ~~~
 
-Ví dụ giả định `assembler.toModel(order)` trả về `Mono<EntityModel<OrderDto>>`.
+This example assumes `assembler.toModel(order)` returns `Mono<EntityModel<OrderDto>>`.
 
-- `concatMap` chuyển từng Order thành representation bất đồng bộ và giữ thứ tự phần tử nguồn.
-- `collectList` gom các representation thành một `List`.
-- Link self của collection được tạo bất đồng bộ.
-- `CollectionModel.of(...)` bọc danh sách cùng link collection.
+- `concatMap` converts each Order into a representation asynchronously while preserving source element order.
+- `collectList` gathers the representations into a `List`.
+- The collection's self link is created asynchronously.
+- `CollectionModel.of(...)` wraps the list together with the collection link.
 
-Có thể dùng `flatMap` nếu thứ tự phát ra không quan trọng. Khi thứ tự của danh sách phải được giữ, `concatMap` hoặc `flatMapSequential` phù hợp hơn.
+You can use `flatMap` if emission order does not matter. When list order must be preserved, `concatMap` or `flatMapSequential` is more appropriate.
 
-Với dữ liệu lớn, không nên gom một luồng vô hạn hoặc tập hợp không giới hạn vào `collectList`. Hãy dùng phân trang hoặc giới hạn kết quả để response có kích thước kiểm soát được.
+For large datasets, avoid collecting an infinite stream or unbounded set into `collectList`. Use pagination or limit results so response sizes remain controllable.
 
-## 7. Tổ chức assembler reactive
+## 7. Organizing a reactive assembler
 
-Để controller gọn hơn, có thể tạo một assembler có phương thức trả về `Mono<EntityModel<OrderDto>>`. Phương thức này chịu trách nhiệm ánh xạ dữ liệu và xây dựng các link cần thiết.
+To keep controllers cleaner, you can create an assembler with a method returning `Mono<EntityModel<OrderDto>>`. This method is responsible for mapping data and building the required links.
 
 ~~~java
 import static org.springframework.hateoas.server.reactive.WebFluxLinkBuilder.linkTo;
@@ -285,7 +285,7 @@ public class OrderReactiveAssembler {
 }
 ~~~
 
-Controller chỉ cần gọi assembler trong chuỗi reactive:
+The controller simply calls the assembler in the reactive chain:
 
 ~~~java
 @GetMapping("/{orderId}")
@@ -295,15 +295,15 @@ public Mono<EntityModel<OrderDto>> one(@PathVariable Long orderId) {
 }
 ~~~
 
-Assembler không thực thi nghiệp vụ thay cho service. Nó nhận dữ liệu đã được truy xuất, chuyển thành DTO và tạo representation hypermedia. Service vẫn chịu trách nhiệm tìm kiếm, kiểm tra trạng thái và áp dụng quy tắc nghiệp vụ.
+An assembler does not execute business logic on behalf of the service. It receives already-retrieved data, converts it into a DTO, and creates the hypermedia representation. The service remains responsible for querying, checking state, and applying business rules.
 
-Nếu cần chuẩn hóa nhiều assembler, có thể định nghĩa một interface nội bộ với phương thức trả về `Mono` của kiểu representation cụ thể, chẳng hạn `Mono<EntityModel<OrderDto>>`. Dù tổ chức theo cách nào, kiểu trả về cần giữ tính reactive và không chặn luồng.
+If you need to standardize multiple assemblers, you can define an internal interface with a method returning a `Mono` of a specific representation type, such as `Mono<EntityModel<OrderDto>>`. Regardless of how it is organized, the return type should stay reactive and avoid blocking threads.
 
-## 8. Ngữ cảnh request trong reactive chain
+## 8. Request context in the reactive chain
 
-Việc tạo link trong WebFlux có thể cần thông tin của request hiện tại, chẳng hạn scheme, host, port, context path và mapping đang được xử lý. WebFlux vận chuyển ngữ cảnh request qua Reactor Context.
+Creating links in WebFlux may require information from the current request, such as scheme, host, port, context path, and the mapping being handled. WebFlux carries the request context via Reactor Context.
 
-Vì vậy, hãy tạo link bên trong chuỗi reactive gắn với request:
+Therefore, create links inside the reactive chain tied to the request:
 
 ~~~java
 return orderService.findById(orderId)
@@ -314,55 +314,55 @@ return orderService.findById(orderId)
     );
 ~~~
 
-Tránh tạo link bằng cách gọi builder ở một đoạn mã tách khỏi ngữ cảnh request rồi lưu publisher để dùng lại ở nơi khác. Một Link phụ thuộc request hiện tại không nên được cache như một giá trị dùng chung cho mọi request, vì host hoặc context path có thể khác nhau.
+Avoid creating links by calling the builder in code detached from the request context and storing the publisher for reuse elsewhere. A Link that depends on the current request should not be cached as a shared value across all requests, because the host or context path may differ.
 
-Trong tác vụ nền không có request WebFlux, không có ngữ cảnh request để builder suy ra host hiện tại. Nếu cần URI trong tác vụ nền, hãy dùng một URI gốc đã được cấu hình rõ ràng hoặc một cơ chế tạo URI độc lập với request.
+In background tasks without a WebFlux request, there is no request context for the builder to infer the current host. If a URI is needed in a background task, use an explicitly configured base URI or a request-independent URI generation mechanism.
 
-## 9. Không block hoặc tự subscribe trong controller
+## 9. Do not block or manually subscribe in controllers
 
-Một sai lầm quan trọng là gọi `block()` để lấy Link đồng bộ:
+A major mistake is calling `block()` to obtain a Link synchronously:
 
 ~~~java
-// Không nên: chặn luồng đang xử lý request reactive.
+// Avoid: blocks the thread handling the reactive request.
 Link link = linkTo(
     methodOn(OrderController.class).one(orderId)
 ).withSelfRel().block();
 ~~~
 
-`block()` làm mất lợi ích bất đồng bộ, có thể chặn event-loop thread và gây nghẽn khi tải tăng. Cũng không nên gọi `subscribe()` bên trong controller để tự khởi chạy công việc rồi trả về response trước khi công việc hoàn tất.
+`block()` defeats asynchronous benefits, can block event-loop threads, and causes bottlenecks under load. You should also avoid calling `subscribe()` inside a controller to launch work manually and return a response before the work finishes.
 
-Thay vào đó, trả về publisher và kết hợp các bước bằng Reactor:
+Instead, return the publisher and compose steps with Reactor:
 
-| Mục đích | Toán tử thường dùng |
+| Purpose | Common Operator |
 |---|---|
-| Chuyển đổi một giá trị đồng bộ | `map` |
-| Chuyển đổi sang Mono/Flux khác | `flatMap` |
-| Kết hợp nhiều Mono độc lập | `Mono.zip` |
-| Xử lý tuần tự từng phần tử bất đồng bộ | `concatMap` |
-| Gom Flux hữu hạn thành danh sách | `collectList` |
-| Cung cấp giá trị thay thế khi Mono rỗng | `defaultIfEmpty` |
+| Transform a synchronous value | `map` |
+| Transform into another Mono/Flux | `flatMap` |
+| Combine multiple independent Monos | `Mono.zip` |
+| Process each element asynchronously in order | `concatMap` |
+| Collect a finite Flux into a list | `collectList` |
+| Provide a fallback value when a Mono is empty | `defaultIfEmpty` |
 
-Khi builder phát sinh lỗi, publisher lỗi sẽ truyền lỗi qua chuỗi reactive. Hãy xử lý lỗi ở tầng phù hợp bằng cơ chế exception handling của WebFlux hoặc các toán tử Reactor như `onErrorResume` khi có chính sách fallback rõ ràng.
+When the builder encounters an error, the error publisher propagates the error through the reactive chain. Handle errors at the appropriate layer using WebFlux exception handling mechanisms or Reactor operators like `onErrorResume` when there is a clear fallback policy.
 
-## 10. Phân biệt WebFluxLinkBuilder với WebMvcLinkBuilder
+## 10. Distinguishing WebFluxLinkBuilder from WebMvcLinkBuilder
 
-Không nên dùng hai builder thay thế nhau chỉ vì chúng cùng tạo Link.
+The two builders should not be used interchangeably just because both create Links.
 
-| Tiêu chí | WebMvcLinkBuilder | WebFluxLinkBuilder |
+| Criterion | WebMvcLinkBuilder | WebFluxLinkBuilder |
 |---|---|---|
 | Stack | Spring MVC | Spring WebFlux |
-| Mô hình xử lý | Servlet, đồng bộ | Reactive, bất đồng bộ |
-| Kết quả tạo link | `Link` | `Mono<Link>` |
-| Kết hợp trong controller | Gắn trực tiếp vào model | Dùng `map`, `flatMap`, `zip` |
-| Ngữ cảnh request | Servlet request context | Reactor Context và WebFlux request context |
+| Processing model | Servlet, synchronous | Reactive, asynchronous |
+| Link creation result | `Link` | `Mono<Link>` |
+| Composition in controller | Attached directly to model | Uses `map`, `flatMap`, `zip` |
+| Request context | Servlet request context | Reactor Context and WebFlux request context |
 
-Nếu controller trả về `Mono` hoặc `Flux` trong một ứng dụng WebFlux, hãy ưu tiên `WebFluxLinkBuilder`. Dùng builder MVC trong reactive controller có thể không sử dụng đúng ngữ cảnh request và làm mất lợi ích của cách tạo link bất đồng bộ.
+If a controller returns `Mono` or `Flux` in a WebFlux application, prefer `WebFluxLinkBuilder`. Using the MVC builder in a reactive controller may fail to use the proper request context and loses the benefits of asynchronous link creation.
 
-## 11. HAL serialization trong WebFlux
+## 11. HAL serialization in WebFlux
 
-Sau khi reactive chain tạo xong `EntityModel` hoặc `CollectionModel`, Spring HATEOAS tuần tự hóa model thành định dạng hypermedia đã chọn. Với HAL JSON, các liên kết nằm trong `_links`.
+Once the reactive chain finishes building `EntityModel` or `CollectionModel`, Spring HATEOAS serializes the model into the selected hypermedia format. With HAL JSON, links reside under `_links`.
 
-Ví dụ response:
+Example response:
 
 ~~~json
 {
@@ -380,17 +380,17 @@ Ví dụ response:
 }
 ~~~
 
-Máy khách yêu cầu HAL bằng header:
+Clients request HAL with the header:
 
 ~~~http
 Accept: application/hal+json
 ~~~
 
-WebFluxLinkBuilder chỉ tạo Link; việc tuần tự hóa representation thành HAL do cấu hình hypermedia và message writer của Spring đảm nhiệm. Nếu ứng dụng có custom codec hoặc cấu hình message writer, cần bảo đảm media type hypermedia được hỗ trợ.
+WebFluxLinkBuilder only creates Links; serializing representations into HAL is handled by Spring's hypermedia configuration and message writers. If the application uses custom codecs or message writer configurations, ensure hypermedia media types are supported.
 
-## 12. Kiểm thử link với WebTestClient
+## 12. Testing links with WebTestClient
 
-Trong ứng dụng WebFlux, `WebTestClient` là lựa chọn phù hợp để kiểm thử endpoint reactive. Có thể xác nhận status, media type, dữ liệu DTO và link HAL trong cùng một request.
+In WebFlux applications, `WebTestClient` is the right choice for testing reactive endpoints. You can assert status, media type, DTO data, and HAL links in a single request.
 
 ~~~java
 webTestClient.get()
@@ -406,43 +406,43 @@ webTestClient.get()
     .jsonPath("$._links.collection.href").exists();
 ~~~
 
-Nên bổ sung các trường hợp:
+Additional cases worth covering:
 
-- Link self trỏ đúng mapping và ID.
-- Link đến controller khác được tạo đúng URI.
-- Query parameter được đưa vào URI theo đúng giá trị.
-- Link hành động chỉ xuất hiện khi trạng thái nghiệp vụ cho phép.
-- Publisher rỗng được xử lý đúng khi không tìm thấy tài nguyên.
-- Lỗi khi tạo link hoặc truy xuất dữ liệu được chuyển thành response lỗi theo hợp đồng.
-- Collection giữ thứ tự phần tử nếu thứ tự là một phần của yêu cầu.
-- Link phản ánh đúng host và context path khi ứng dụng chạy sau reverse proxy.
+- The self link points to the right mapping and ID.
+- Links to other controllers are generated with the right URIs.
+- Query parameters are included in the URI with the right values.
+- Action links only appear when business state permits.
+- Empty publishers are handled properly when a resource is not found.
+- Errors during link creation or data retrieval are converted into error responses according to the contract.
+- Collections preserve element order if ordering is part of the requirement.
+- Links reflect the right host and context path when the application runs behind a reverse proxy.
 
-Khi kiểm thử link phụ thuộc request context, hãy thực hiện qua request WebFlux thực tế bằng WebTestClient thay vì chỉ khởi tạo builder trong một unit test không có ngữ cảnh request.
+When testing links that depend on request context, test through actual WebFlux requests with WebTestClient rather than merely instantiating the builder in a unit test without request context.
 
-## 13. Lỗi thường gặp khi tạo link với WebFlux
+## 13. Common mistakes when creating links with WebFlux
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | How to Fix |
 |---|---|---|
-| Dùng WebMvcLinkBuilder trong reactive controller | Không dùng đúng mô hình request reactive | Dùng WebFluxLinkBuilder |
-| Coi kết quả builder là Link trực tiếp | Sai kiểu dữ liệu và không ghép được publisher | Xử lý `Mono<Link>` |
-| Gọi `block()` trong request | Chặn event loop và giảm khả năng mở rộng | Dùng `map`, `flatMap`, `zip` |
-| Gọi `subscribe()` trong controller | Response có thể hoàn tất trước công việc tạo link | Trả publisher từ controller |
-| Dùng `Mono.zip` với publisher tùy chọn rỗng | Tuple không được phát ra | Xử lý publisher tùy chọn bằng `defaultIfEmpty` hoặc nhánh riêng |
-| Dùng `flatMap` khi cần giữ thứ tự | Kết quả có thể phát ra khác thứ tự nguồn | Dùng `concatMap` hoặc `flatMapSequential` |
-| Tạo link ngoài request context | Không xác định đúng host hoặc context path | Tạo link trong reactive chain của request |
-| Cache link phụ thuộc request | Link có thể chứa host hoặc đường dẫn của request khác | Chỉ cache dữ liệu độc lập request |
+| Using WebMvcLinkBuilder in a reactive controller | Fails to use the reactive request model properly | Use WebFluxLinkBuilder |
+| Treating the builder result as a direct Link | Type mismatch and unable to compose publishers | Handle `Mono<Link>` |
+| Calling `block()` during a request | Blocks the event loop and hurts scalability | Use `map`, `flatMap`, `zip` |
+| Calling `subscribe()` inside a controller | Response may complete before link creation finishes | Return the publisher from the controller |
+| Using `Mono.zip` with an optional empty publisher | Tuple is never emitted | Handle optional publishers with `defaultIfEmpty` or a separate branch |
+| Using `flatMap` when order must be preserved | Results may be emitted out of source order | Use `concatMap` or `flatMapSequential` |
+| Creating links outside request context | Cannot determine the right host or context path | Create links inside the request's reactive chain |
+| Caching request-dependent links | Links may contain another request's host or path | Cache only request-independent data |
 
-## 14. Quy trình triển khai WebFlux links
+## 14. Workflow for implementing WebFlux links
 
-Khi tạo link cho ứng dụng Spring WebFlux, hãy thực hiện theo trình tự:
+When creating links for a Spring WebFlux application, follow this sequence:
 
-1. Xác định controller và phương thức đích có mapping rõ ràng.
-2. Dùng `WebFluxLinkBuilder.methodOn(...)` để tham chiếu phương thức và tham số.
-3. Dùng `linkTo(...)` cùng `withSelfRel()` hoặc `withRel(...)` để tạo `Mono<Link>`.
-4. Kết hợp publisher link với dữ liệu bằng `map`, `flatMap` hoặc `Mono.zip`.
-5. Bọc DTO và link trong `EntityModel` hoặc `CollectionModel`.
-6. Với `Flux`, chuyển đổi từng phần tử và gom kết quả có giới hạn hoặc dùng phân trang.
-7. Giữ việc tạo link trong request reactive context; tránh `block()` và `subscribe()` trong controller.
-8. Kiểm thử response hypermedia bằng `WebTestClient`, gồm link, media type và các nhánh nghiệp vụ.
+1. Identify the target controller and method with a clear mapping.
+2. Use `WebFluxLinkBuilder.methodOn(...)` to reference the method and its parameters.
+3. Use `linkTo(...)` with `withSelfRel()` or `withRel(...)` to create `Mono<Link>`.
+4. Combine the link publisher with data using `map`, `flatMap`, or `Mono.zip`.
+5. Wrap the DTO and links in `EntityModel` or `CollectionModel`.
+6. For `Flux`, transform each element and collect bounded results or use pagination.
+7. Keep link creation inside the request's reactive context; avoid `block()` and `subscribe()` in controllers.
+8. Test hypermedia responses with `WebTestClient`, covering links, media types, and business branches.
 
-WebFluxLinkBuilder đưa việc tạo liên kết vào đúng mô hình bất đồng bộ của Spring WebFlux. Khi coi mỗi link là một `Mono<Link>` và kết hợp nó bằng các toán tử Reactor, controller có thể trả về representation hypermedia hoàn chỉnh mà không chặn event loop. Điều đó giúp các link self, collection và related resources được tạo nhất quán theo mapping controller và ngữ cảnh request hiện tại.
+WebFluxLinkBuilder brings link creation into the asynchronous model of Spring WebFlux. By treating each link as a `Mono<Link>` and composing it with Reactor operators, controllers can return complete hypermedia representations without blocking the event loop. This ensures self, collection, and related resource links are generated consistently from controller mappings and the current request context.

@@ -1,75 +1,75 @@
-# DELETE, DETACH DELETE và phạm vi xóa dữ liệu
+# DELETE, DETACH DELETE, and Deletion Scope
 
-## Mục tiêu
+## Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt DELETE và DETACH DELETE trong Cypher.
-- Xóa relationship độc lập hoặc xóa node cùng các relationship gắn với node đó.
-- Dự đoán chính xác node nào còn lại sau một truy vấn xóa.
-- Giới hạn phạm vi xóa bằng MATCH và WHERE, đồng thời kiểm tra tập dữ liệu trước khi thực thi.
-- Quản lý thao tác xóa trong transaction và nhận biết rủi ro khi xóa theo lô.
+- Distinguish between DELETE and DETACH DELETE in Cypher.
+- Delete an independent relationship or delete a node along with all relationships attached to it.
+- Accurately predict which nodes remain after a deletion query.
+- Restrict the deletion scope using MATCH and WHERE, and inspect the dataset before executing.
+- Manage deletion operations inside transactions and recognize the risks of batch deletion.
 
-Trong Neo4j, node và relationship là hai thành phần dữ liệu riêng biệt của property graph. Một node có thể nối với nhiều node khác thông qua relationship có hướng và có kiểu. Vì vậy, khi xóa dữ liệu, cần xác định rõ muốn xóa một relationship, một node đã cô lập, hay một node cùng tất cả liên kết trực tiếp của nó.
+In Neo4j, nodes and relationships are two distinct data components of a property graph. A node can connect to many other nodes via directed, typed relationships. Therefore, when deleting data, you must clearly decide whether you want to delete a relationship, an isolated node, or a node along with all of its direct links.
 
-Spring Data Neo4j cho phép gửi các câu lệnh Cypher này qua repository hoặc client trong ứng dụng Spring. Hiểu đúng phạm vi tác động của DELETE và DETACH DELETE giúp tránh xóa nhầm một phần lớn đồ thị.
+Spring Data Neo4j lets you send these Cypher statements through a repository or client in a Spring application. Understanding the exact scope of impact of DELETE and DETACH DELETE prevents accidentally deleting a large portion of the graph.
 
-## 1. DELETE dùng để xóa relationship hoặc node đã không còn liên kết
+## 1. DELETE Is Used to Delete Relationships or Disconnected Nodes
 
-DELETE là mệnh đề xóa trong Cypher. Nó có thể xóa relationship được MATCH và có thể xóa node nếu node đó không còn relationship nào gắn với nó.
+DELETE is the deletion clause in Cypher. It can delete matched relationships, and it can delete a node if that node has no remaining relationships attached to it.
 
-### Xóa một relationship
+### Deleting a Relationship
 
-Giả sử đồ thị có hai người và một liên kết bạn bè:
+Suppose the graph has two people and a friendship link:
 
 ~~~cypher
 MATCH (an:Person {personId: 'P-100'})-[r:KNOWS]->(binh:Person {personId: 'P-200'})
 DELETE r
 ~~~
 
-Truy vấn tìm relationship KNOWS có hướng từ An đến Bình, sau đó xóa chính relationship đó. Hai node Person vẫn tồn tại. Những relationship khác gắn với An hoặc Bình cũng không bị tác động.
+The query finds the directed KNOWS relationship from An to Bình, then deletes only that relationship. Both Person nodes remain. Other relationships attached to An or Bình are also unaffected.
 
-Nếu muốn xóa mọi relationship KNOWS giữa hai node theo cả hai hướng, cần MATCH đúng cả hai chiều:
+If you want to delete all KNOWS relationships between the two nodes in either direction, MATCH both directions explicitly:
 
 ~~~cypher
 MATCH (an:Person {personId: 'P-100'})-[r:KNOWS]-(binh:Person {personId: 'P-200'})
 DELETE r
 ~~~
 
-Dấu gạch ngang không có mũi tên trong mẫu relationship biểu thị việc khớp theo cả hai hướng. Cần chọn mẫu phù hợp với quy tắc dữ liệu của ứng dụng.
+The dash without an arrowhead in the relationship pattern indicates matching in both directions. Choose the pattern that matches your application's data rules.
 
-### Xóa một node không có relationship
+### Deleting a Node Without Relationships
 
-Một node cô lập, tức không có relationship đi vào hoặc đi ra, có thể được xóa bằng DELETE:
+An isolated node—meaning it has no incoming or outgoing relationships—can be deleted with DELETE:
 
 ~~~cypher
 MATCH (draft:Article {articleId: 'A-900', status: 'DRAFT'})
 DELETE draft
 ~~~
 
-Nếu node còn bất kỳ relationship nào, truy vấn DELETE node sẽ thất bại. Neo4j không tự bỏ các relationship để hoàn tất thao tác này. Điều kiện này bảo vệ tính toàn vẹn cấu trúc của đồ thị, tránh để lại relationship trỏ đến node không còn tồn tại.
+If the node still has any relationships, the DELETE node query will fail. Neo4j does not automatically drop relationships to complete this operation. This check protects the structural integrity of the graph, preventing dangling relationships pointing to nonexistent nodes.
 
-Ví dụ sau có thể gây lỗi nếu An còn kết nối với bất kỳ node nào:
+The following example will throw an error if An is still connected to any node:
 
 ~~~cypher
 MATCH (p:Person {personId: 'P-100'})
 DELETE p
 ~~~
 
-Thông báo lỗi cụ thể phụ thuộc phiên bản, nhưng nguyên nhân là node đang có relationship. Nếu nghiệp vụ yêu cầu giữ lại các node liên quan, hãy xóa relationship được chọn trước rồi mới xóa node khi nó đã cô lập. Nếu nghiệp vụ yêu cầu bỏ toàn bộ liên kết trực tiếp của node, dùng DETACH DELETE.
+The exact error message depends on the Neo4j version, but the cause is that the node still has relationships. If business rules require keeping the related nodes, delete the selected relationships first and then delete the node once it is isolated. If business rules require removing all of the node's direct links, use DETACH DELETE.
 
-## 2. DETACH DELETE xóa node và relationship gắn trực tiếp với node
+## 2. DETACH DELETE Deletes a Node and Its Directly Attached Relationships
 
-DETACH DELETE xóa node được chỉ định cùng tất cả relationship đi vào hoặc đi ra từ node đó. Các node ở đầu còn lại của những relationship này vẫn tồn tại.
+DETACH DELETE deletes the specified node together with every incoming or outgoing relationship on that node. The nodes at the other end of those relationships remain intact.
 
-Ví dụ:
+Example:
 
 ~~~cypher
 MATCH (p:Person {personId: 'P-100'})
 DETACH DELETE p
 ~~~
 
-Giả sử An có các liên kết sau:
+Suppose An has the following connections:
 
 ~~~text
 (An:Person)-[:KNOWS]->(Binh:Person)
@@ -77,28 +77,28 @@ Giả sử An có các liên kết sau:
 (An:Person)-[:PURCHASED]->(Book:Product)
 ~~~
 
-Sau khi thực thi DETACH DELETE An:
+After executing DETACH DELETE on An:
 
-- Node An bị xóa.
-- Relationship KNOWS, FOLLOWS và PURCHASED gắn trực tiếp với An bị xóa.
-- Node Bình, Chi và Book vẫn còn.
-- Các relationship khác giữa Bình, Chi và Book không bị tác động.
+- The An node is deleted.
+- The KNOWS, FOLLOWS, and PURCHASED relationships directly attached to An are deleted.
+- The Bình, Chi, and Book nodes remain.
+- Other relationships among Bình, Chi, and Book are unaffected.
 
-Đây là điểm cần nhớ: DETACH DELETE xóa node cùng các relationship kề trực tiếp, không tự động xóa đệ quy các node ở đầu kia hoặc toàn bộ vùng đồ thị có thể đi tới từ node đó.
+The key point to remember: DETACH DELETE deletes the node along with its directly adjacent relationships; it does not recursively delete nodes at the other end or the entire reachable subgraph.
 
-### So sánh DELETE và DETACH DELETE
+### Comparing DELETE and DETACH DELETE
 
-| Mệnh đề | Đối tượng được xóa | Điều kiện và phạm vi |
+| Clause | Target deleted | Conditions and scope |
 |---|---|---|
-| DELETE r | Relationship r | Xóa relationship đã khớp; các node ở hai đầu vẫn còn |
-| DELETE n | Node n | Chỉ thành công khi n không còn relationship |
-| DETACH DELETE n | Node n và mọi relationship gắn trực tiếp với n | Các node ở đầu kia của relationship vẫn còn |
+| DELETE r | Relationship r | Deletes the matched relationship; nodes at both ends remain |
+| DELETE n | Node n | Succeeds only when n has no remaining relationships |
+| DETACH DELETE n | Node n and all relationships directly attached to n | Nodes at the other end of those relationships remain |
 
-DETACH là thao tác tách node khỏi các liên kết trước khi xóa node. Nó không có nghĩa là xóa toàn bộ node liên quan, không phải cơ chế cascade delete theo cây đối tượng và cũng không tự đi theo một đường dẫn nhiều bước.
+DETACH means detaching the node from its links before deleting the node. It does not mean deleting all related nodes, is not an object-tree cascade delete mechanism, and does not automatically traverse multi-hop paths.
 
-### Xóa nhiều node cùng lúc
+### Deleting Multiple Nodes at Once
 
-Có thể MATCH nhiều node và xóa tất cả bằng một câu lệnh:
+You can MATCH multiple nodes and delete them all in one statement:
 
 ~~~cypher
 MATCH (p:Person)
@@ -106,24 +106,24 @@ WHERE p.status = 'INACTIVE'
 DETACH DELETE p
 ~~~
 
-Tập node được xóa là những Person có status bằng INACTIVE. Tất cả relationship gắn với từng node được chọn cũng bị xóa. Một node khác nhãn ở đầu kia của relationship vẫn tồn tại, kể cả khi relationship giữa nó và Person bị xóa.
+The set of deleted nodes consists of Person nodes whose status equals INACTIVE. All relationships attached to each selected node are also deleted. Nodes with other labels at the other end of those relationships still remain, even though the relationship between them and the Person is deleted.
 
-Cần đặc biệt chú ý phạm vi của MATCH. Nếu bỏ WHERE trong ví dụ trên, truy vấn sẽ chọn mọi node có nhãn Person. Nếu một Person có liên kết tới Movie, Order hoặc node thuộc nhãn khác, những relationship đó cũng bị xóa khi Person bị detach.
+Pay close attention to the scope of MATCH. If you omit WHERE in the example above, the query selects every node with the Person label. If a Person is linked to Movie, Order, or nodes with other labels, those relationships are also deleted when the Person is detached.
 
-## 3. MATCH và WHERE quyết định phạm vi xóa
+## 3. MATCH and WHERE Determine the Deletion Scope
 
-DELETE và DETACH DELETE tác động lên các biến đã được MATCH. Do đó, độ chính xác của mẫu MATCH và điều kiện WHERE quyết định dữ liệu nào bị xóa.
+DELETE and DETACH DELETE act on the variables bound by MATCH. Therefore, the precision of the MATCH pattern and WHERE conditions determines what data gets deleted.
 
-### Xác định đối tượng bằng khóa nghiệp vụ
+### Identifying Targets by Business Key
 
-Khi xóa một thực thể cụ thể, nên dùng thuộc tính định danh ổn định và duy nhất:
+When deleting a specific entity, use a stable, unique identifying property:
 
 ~~~cypher
 MATCH (p:Person {personId: $personId})
 DETACH DELETE p
 ~~~
 
-Tham số personId được truyền từ ứng dụng. Để giả định mỗi mã chỉ xác định một Person, mô hình dữ liệu cần bảo đảm tính duy nhất bằng constraint thích hợp, ví dụ:
+The personId parameter is passed from the application. To safely assume each ID identifies a single Person, the data model must enforce uniqueness with an appropriate constraint, for example:
 
 ~~~cypher
 CREATE CONSTRAINT person_id_unique IF NOT EXISTS
@@ -131,11 +131,11 @@ FOR (p:Person)
 REQUIRE p.personId IS UNIQUE
 ~~~
 
-Constraint giúp ngăn nhiều node Person có cùng personId. Nếu dữ liệu cũ đã vi phạm điều kiện duy nhất, cần xử lý dữ liệu trước khi tạo constraint.
+Constraints prevent multiple Person nodes from having the same personId. If legacy data already violates uniqueness, clean up the data before creating the constraint.
 
-### Kết hợp nhiều điều kiện
+### Combining Multiple Conditions
 
-Có thể dùng WHERE để giới hạn đối tượng theo nhiều thuộc tính:
+You can use WHERE to narrow targets across multiple properties:
 
 ~~~cypher
 MATCH (p:Person)
@@ -144,24 +144,24 @@ WHERE p.status = 'INACTIVE'
 DETACH DELETE p
 ~~~
 
-Câu lệnh này chỉ chọn Person thỏa mãn cả hai điều kiện. Trong hệ thống thực tế, hãy xác định rõ ý nghĩa của thời điểm, múi giờ và giá trị thiếu trước khi dùng điều kiện thời gian làm căn cứ xóa dữ liệu.
+This statement only selects Person nodes that satisfy both conditions. In real systems, clearly define timestamp semantics, time zones, and missing values before using date conditions as criteria for deleting data.
 
-Có thể lọc relationship trước khi xóa node nếu nghiệp vụ chỉ yêu cầu xóa một loại liên kết. Ví dụ sau chỉ xóa các relationship FOLLOWS được MATCH:
+You can filter relationships before deleting if the business requirement only calls for removing one type of link. The following example only deletes matched FOLLOWS relationships:
 
 ~~~cypher
 MATCH (p:Person {personId: $personId})-[r:FOLLOWS]->()
 DELETE r
 ~~~
 
-Node Person vẫn còn, và các relationship loại khác cũng được giữ lại.
+The Person node remains, and relationships of other types are preserved as well.
 
-### Không có kết quả MATCH thì sao?
+### What Happens When MATCH Finds Nothing?
 
-Nếu MATCH không tìm thấy node hoặc relationship, truy vấn xóa không có đối tượng để xử lý và không xóa dữ liệu. Đây là hành vi hữu ích khi ứng dụng gọi thao tác xóa lặp lại, nhưng ứng dụng vẫn nên quyết định rõ cách phản hồi khi không tìm thấy bản ghi cần xóa.
+If MATCH finds no nodes or relationships, the delete query has no targets to process and deletes nothing. This is useful when an application invokes a delete operation repeatedly, though the application should still decide explicitly how to respond when the target record does not exist.
 
-## 4. Xóa node được chọn không đồng nghĩa xóa toàn bộ đồ thị liên quan
+## 4. Deleting a Selected Node Does Not Mean Deleting the Entire Related Graph
 
-Một nhầm lẫn thường gặp là cho rằng DETACH DELETE sẽ xóa cả những node có quan hệ với node đích. Hãy xem đồ thị:
+A common misconception is thinking DETACH DELETE also deletes nodes connected to the target node. Consider this graph:
 
 ~~~text
 (UserA)-[:MEMBER_OF]->(Team)
@@ -169,48 +169,48 @@ Một nhầm lẫn thường gặp là cho rằng DETACH DELETE sẽ xóa cả n
 (UserB)-[:MEMBER_OF]->(Team)
 ~~~
 
-Nếu chạy:
+If you run:
 
 ~~~cypher
 MATCH (u:User {userId: 'A'})
 DETACH DELETE u
 ~~~
 
-Chỉ UserA và relationship MEMBER_OF của UserA bị xóa. Team, Project, UserB và các relationship còn lại giữa chúng vẫn tồn tại.
+Only UserA and UserA's MEMBER_OF relationship are deleted. Team, Project, UserB, and the remaining relationships between them still exist.
 
-Nếu muốn xóa cả Team, phải MATCH và xóa Team một cách rõ ràng. Tuy nhiên, điều đó có thể ảnh hưởng đến UserB và Project. Hãy mô tả chính xác tập node cần xóa trong truy vấn và kiểm tra các liên kết liên quan trước khi thực thi.
+If you want to delete Team as well, you must explicitly MATCH and delete Team. However, doing so can affect UserB and Project. Describe the exact set of nodes to delete in the query and inspect related links before executing.
 
-Ví dụ xóa một Team cùng các relationship trực tiếp:
+Example of deleting a Team along with its direct relationships:
 
 ~~~cypher
 MATCH (t:Team {teamId: $teamId})
 DETACH DELETE t
 ~~~
 
-UserA, UserB và Project vẫn tồn tại sau thao tác này, nhưng các relationship MEMBER_OF và OWNS nối trực tiếp với Team bị xóa. Nếu nghiệp vụ yêu cầu xóa cả Project hoặc thành viên, phải xây dựng quy tắc và MATCH riêng cho các node đó.
+UserA, UserB, and Project still exist after this operation, but the MEMBER_OF and OWNS relationships directly connected to Team are deleted. If business logic requires deleting the Project or members as well, define explicit rules and MATCH clauses for those nodes.
 
-## 5. Xóa toàn bộ node trong phạm vi database
+## 5. Deleting All Nodes in the Database Scope
 
-Một câu lệnh thường gặp khi làm sạch dữ liệu thử nghiệm là:
+A common command used when clearing test data is:
 
 ~~~cypher
 MATCH (n)
 DETACH DELETE n
 ~~~
 
-MATCH (n) khớp tất cả node trong graph hiện tại. DETACH DELETE xóa tất cả node được khớp cùng relationship gắn với chúng. Đây là thao tác có phạm vi rất rộng và có thể làm mất toàn bộ dữ liệu nghiệp vụ trong database đang kết nối.
+MATCH (n) matches every node in the current graph. DETACH DELETE deletes all matched nodes along with their attached relationships. This operation has a very broad scope and can wipe out all business data in the connected database.
 
-Lệnh này không tương đương với việc xóa database hoặc xóa schema. Các index và constraint là thành phần schema được quản lý riêng; xóa node không tự động xóa định nghĩa index hoặc constraint. Những cấu trúc schema đó vẫn tồn tại cho đến khi được quản lý bằng các lệnh schema tương ứng.
+This command is not equivalent to dropping the database or deleting the schema. Indexes and constraints are schema elements managed separately; deleting nodes does not automatically delete index or constraint definitions. Those schema structures persist until managed by the corresponding schema commands.
 
-Không chạy câu lệnh này trong môi trường có dữ liệu cần giữ lại. Khi cần làm sạch một phần dữ liệu, hãy MATCH theo nhãn, khóa hoặc điều kiện nghiệp vụ cụ thể. Với dữ liệu dùng chung giữa nhiều nhóm hoặc dịch vụ, cần xác định database và môi trường kết nối trước khi thực thi.
+Do not run this statement in an environment containing data you need to keep. When you need to clear a subset of data, MATCH by specific labels, keys, or business conditions. When data is shared across multiple teams or services, verify the connected database and environment before executing.
 
-## 6. Kiểm tra trước khi xóa
+## 6. Inspecting Before Deleting
 
-Một quy trình an toàn bắt đầu bằng việc chạy chính mẫu MATCH dưới dạng truy vấn đọc để xem tập đối tượng dự kiến bị tác động.
+A safe workflow starts by running the exact same MATCH pattern as a read query to inspect the set of objects expected to be affected.
 
-### Bước 1: Đếm số node sẽ bị chọn
+### Step 1: Count the Nodes That Will Be Selected
 
-Thay vì xóa ngay, chạy:
+Instead of deleting immediately, run:
 
 ~~~cypher
 MATCH (p:Person)
@@ -218,9 +218,9 @@ WHERE p.status = 'INACTIVE'
 RETURN count(p) AS candidateCount
 ~~~
 
-Kết quả cho biết có bao nhiêu Person thỏa điều kiện. Nếu số lượng bất ngờ, hãy dừng lại và kiểm tra điều kiện.
+The result tells you how many Person nodes satisfy the condition. If the count looks unexpected, stop and review the condition.
 
-### Bước 2: Xem các node cụ thể
+### Step 2: Inspect Specific Nodes
 
 ~~~cypher
 MATCH (p:Person)
@@ -230,9 +230,9 @@ ORDER BY personId
 LIMIT 50
 ~~~
 
-Xem các mã và thông tin đại diện giúp phát hiện điều kiện WHERE quá rộng, dữ liệu bất thường hoặc nhầm lẫn giữa các môi trường.
+Reviewing representative IDs and details helps catch overly broad WHERE conditions, anomalous data, or environment mix-ups.
 
-### Bước 3: Kiểm tra relationship bị ảnh hưởng
+### Step 3: Check Affected Relationships
 
 ~~~cypher
 MATCH (p:Person)
@@ -242,11 +242,11 @@ RETURN p.personId AS personId, count(r) AS connectedRelationships
 ORDER BY personId
 ~~~
 
-Truy vấn này cho biết mỗi Person có bao nhiêu relationship đi vào hoặc đi ra. OPTIONAL MATCH giữ lại cả Person không có relationship. Khi đếm, count(r) bỏ qua giá trị null nên node cô lập có số lượng bằng 0.
+This query shows how many incoming or outgoing relationships each Person has. OPTIONAL MATCH keeps Person nodes even if they have no relationships. When counting, count(r) ignores null values, so an isolated node has a count of 0.
 
-### Bước 4: Chạy lệnh xóa với cùng điều kiện
+### Step 4: Run the Delete Statement with the Same Conditions
 
-Sau khi xác nhận đúng tập dữ liệu, dùng lại chính mẫu MATCH và WHERE:
+After confirming the target dataset, reuse the exact same MATCH and WHERE pattern:
 
 ~~~cypher
 MATCH (p:Person)
@@ -254,13 +254,13 @@ WHERE p.status = 'INACTIVE'
 DETACH DELETE p
 ~~~
 
-Trong môi trường có dữ liệu thay đổi đồng thời, kết quả kiểm tra trước đó có thể khác tập dữ liệu tại thời điểm xóa. Với thao tác quan trọng, hãy phối hợp ranh giới transaction, quyền truy cập, quy trình phê duyệt và cửa sổ bảo trì phù hợp.
+In environments with concurrent data changes, the earlier inspection results may differ from the dataset at the moment of deletion. For critical operations, coordinate transaction boundaries, access permissions, approval workflows, and appropriate maintenance windows.
 
-## 7. Transaction và xóa dữ liệu theo lô
+## 7. Transactions and Batch Deletion
 
-Một câu lệnh DELETE hoặc DETACH DELETE thông thường được thực thi trong transaction. Nếu câu lệnh thất bại, transaction có thể rollback thay đổi của câu lệnh đó. Khi một nghiệp vụ gồm nhiều thao tác liên quan, có thể đặt chúng trong cùng transaction để bảo đảm tính nhất quán.
+A standard DELETE or DETACH DELETE statement executes inside a transaction. If the statement fails, the transaction can roll back its changes. When a business action involves multiple related operations, placing them in the same transaction ensures consistency.
 
-Trong ứng dụng Spring Data Neo4j, có thể khai báo truy vấn xóa tại repository:
+In a Spring Data Neo4j application, you can declare delete queries on a repository:
 
 ~~~java
 public interface PersonRepository extends Neo4jRepository<Person, Long> {
@@ -273,7 +273,7 @@ public interface PersonRepository extends Neo4jRepository<Person, Long> {
 }
 ~~~
 
-Tên phương thức là do ứng dụng đặt; nội dung Cypher quyết định hành vi thực tế. Với thao tác xóa được gọi từ tầng dịch vụ, có thể đặt ranh giới giao dịch ở tầng dịch vụ:
+The method name is chosen by the application; the Cypher body defines the actual behavior. For deletions invoked from the service layer, place the transaction boundary at the service level:
 
 ~~~java
 @Service
@@ -292,11 +292,11 @@ public class PersonService {
 }
 ~~~
 
-Ví dụ tập trung vào vị trí đặt transaction; ứng dụng cần cấu hình Spring Data Neo4j và transaction manager tương ứng. Hãy kiểm tra hành vi thực tế của phương thức repository với phiên bản SDN đang dùng và thiết kế phản hồi phù hợp khi mã personId không tồn tại.
+This example focuses on where to place the transaction; the application still needs the appropriate Spring Data Neo4j and transaction manager configuration. Verify the actual behavior of the repository method with your version of SDN and design proper feedback when the personId does not exist.
 
-### Khi nào cần xóa theo lô?
+### When Is Batch Deletion Needed?
 
-Một transaction xóa quá nhiều node và relationship có thể tiêu thụ nhiều bộ nhớ, giữ khóa lâu và làm tăng thời gian ảnh hưởng đến các thao tác khác. Với tập dữ liệu lớn, có thể chia công việc thành nhiều transaction nhỏ bằng subquery transaction nếu phiên bản Neo4j hỗ trợ:
+A single transaction deleting too many nodes and relationships can consume significant memory, hold locks for a long time, and degrade concurrent operations. For large datasets, you can split the work into smaller transactions using a transaction subquery if your Neo4j version supports it:
 
 ~~~cypher
 MATCH (p:Person)
@@ -307,11 +307,11 @@ CALL {
 } IN TRANSACTIONS OF 500 ROWS
 ~~~
 
-Mẫu này đưa các dòng đầu vào qua subquery và thực hiện xóa theo các nhóm 500 dòng. Cú pháp IN TRANSACTIONS cần được chạy trong implicit transaction, chẳng hạn một lần gửi truy vấn trực tiếp từ Neo4j Browser hoặc driver ở chế độ auto-commit; không đặt truy vấn này bên trong một transaction tường minh đang mở, chẳng hạn phương thức dịch vụ đã được bao bởi @Transactional.
+This pattern passes input rows into a subquery and performs deletions in batches of 500 rows. The IN TRANSACTIONS syntax must be executed in an implicit transaction, such as running a query directly from Neo4j Browser or via a driver in auto-commit mode; do not place this query inside an already open explicit transaction, such as a service method wrapped in @Transactional.
 
-Các batch có thể commit độc lập. Nếu một batch sau gặp lỗi, các batch đã commit trước đó vẫn giữ kết quả. Vì vậy, trước khi dùng cách này, cần chuẩn bị khả năng chạy tiếp, ghi nhận tiến độ và xử lý dữ liệu còn lại. Hãy thử trên dữ liệu đại diện và chọn kích thước batch phù hợp với tải của hệ thống.
+Batches commit independently. If a later batch encounters an error, previously committed batches retain their changes. Therefore, before using this approach, prepare for resumability, progress tracking, and handling remaining data. Test on representative data and pick a batch size suited to your system load.
 
-Nếu chỉ muốn xóa tối đa một số lượng nhỏ để kiểm tra, có thể giới hạn tập MATCH:
+If you only want to delete up to a small cap for verification, you can limit the MATCH set:
 
 ~~~cypher
 MATCH (p:Person)
@@ -322,44 +322,44 @@ LIMIT 100
 DETACH DELETE p
 ~~~
 
-Truy vấn này chỉ xử lý tối đa 100 dòng được chọn trong lần chạy đó. ORDER BY giúp thứ tự lựa chọn rõ ràng nếu personId có giá trị phù hợp. Đây không phải cơ chế tự động tiếp tục các batch; muốn xóa phần còn lại, ứng dụng cần gọi lại có kiểm soát và xác minh số lượng còn lại.
+This query processes at most 100 selected rows per run. ORDER BY makes the selection order predictable when personId has suitable values. This is not an automatic multi-batch mechanism; to delete the rest, the application must invoke it repeatedly in a controlled manner and verify the remaining count.
 
-## 8. Các lỗi và nhầm lẫn thường gặp
+## 8. Common Mistakes and Misconceptions
 
-| Tình huống | Nguyên nhân | Cách xử lý |
+| Situation | Cause | How to handle |
 |---|---|---|
-| DELETE node báo lỗi | Node vẫn có relationship đi vào hoặc đi ra | Xóa relationship cần thiết trước, hoặc dùng DETACH DELETE nếu nghiệp vụ cho phép |
-| Xóa một Person làm mất liên kết tới node khác | DETACH DELETE xóa mọi relationship trực tiếp của Person | Kiểm tra các relationship và node ở đầu kia trước khi xóa |
-| Xóa nhiều dữ liệu hơn dự kiến | MATCH thiếu điều kiện hoặc WHERE không đủ chặt | Chạy truy vấn RETURN trước, kiểm tra số lượng và mẫu dữ liệu |
-| Không xóa được node nào | MATCH không tìm thấy node hoặc điều kiện không khớp | Kiểm tra nhãn, khóa, kiểu dữ liệu và giá trị điều kiện |
-| Dùng DETACH DELETE cho relationship | DETACH DELETE nhận node làm đối tượng xóa | Dùng DELETE r cho relationship |
-| Muốn xóa thuộc tính nhưng lại xóa node | Nhầm thao tác xóa node với xóa property | Dùng REMOVE cho property hoặc label theo cú pháp Cypher phù hợp |
-| Xóa lô lớn bị gián đoạn | Transaction quá lớn hoặc batch sau gặp lỗi | Chia lô, theo dõi tiến độ và thiết kế cách tiếp tục an toàn |
+| DELETE node throws an error | Node still has incoming or outgoing relationships | Delete the necessary relationships first, or use DETACH DELETE if business rules allow |
+| Deleting a Person removes links to other nodes | DETACH DELETE deletes all direct relationships of that Person | Check the relationships and nodes at the other end before deleting |
+| More data deleted than expected | MATCH is missing conditions or WHERE is not strict enough | Run a RETURN query first, checking the count and sample records |
+| No nodes are deleted | MATCH finds no nodes or conditions do not match | Check labels, keys, data types, and filter values |
+| Using DETACH DELETE on a relationship | DETACH DELETE takes a node as its deletion target | Use DELETE r for relationships |
+| Intended to delete a property but deleted the node | Confused node deletion with property removal | Use REMOVE for properties or labels with the proper Cypher syntax |
+| Large batch deletion gets interrupted | Transaction is too large or a later batch fails | Split into batches, track progress, and design safe resumption |
 
-Một nguyên tắc hữu ích là luôn đọc lại câu lệnh như một câu mô tả nghiệp vụ: “Tôi đang MATCH những node nào, relationship nào; DELETE sẽ xóa đúng biến nào; DETACH sẽ loại bỏ những liên kết trực tiếp nào?” Nếu không thể trả lời rõ, chưa nên thực thi.
+A useful habit is to always read the statement back like a business sentence: "Which nodes and relationships am I matching with MATCH; which exact variable will DELETE remove; which direct links will DETACH strip away?" If you cannot answer clearly, do not execute it yet.
 
-## 9. Bài tập thực hành
+## 9. Practice Exercises
 
-Giả sử graph có các node Person, Team và Project. Person có thể MEMBER_OF Team; Team có thể OWNS Project; Person cũng có thể KNOWS Person.
+Suppose the graph has Person, Team, and Project nodes. A Person can be MEMBER_OF a Team; a Team can OWNS a Project; a Person can also KNOWS another Person.
 
-Hãy viết và giải thích các truy vấn sau:
+Write and explain the following queries:
 
-1. Xóa relationship KNOWS từ An đến Bình, giữ nguyên cả hai node.
-2. Xóa một Person có personId được truyền vào cùng mọi relationship trực tiếp của người đó.
-3. Tìm các Person có status là INACTIVE, đếm số lượng và hiển thị tối đa 20 mã trước khi xóa.
-4. Xóa Team theo teamId và giải thích điều gì xảy ra với Person, Project và các relationship của chúng.
-5. Viết một truy vấn xóa tối đa 50 Person theo thứ tự personId, rồi giải thích vì sao truy vấn đó chỉ xử lý một phần dữ liệu trong lần chạy.
-6. Giải thích khác biệt về khả năng rollback giữa một transaction xóa duy nhất và thao tác xóa chia thành nhiều batch IN TRANSACTIONS.
+1. Delete the KNOWS relationship from An to Bình while keeping both nodes intact.
+2. Delete a Person with a given personId along with all of that person's direct relationships.
+3. Find Person nodes with status INACTIVE, count them, and display up to 20 IDs before deleting.
+4. Delete a Team by teamId and explain what happens to Person, Project, and their relationships.
+5. Write a query that deletes at most 50 Person nodes ordered by personId, then explain why it only processes a subset of data per execution.
+6. Explain the difference in rollback behavior between a single delete transaction and a deletion split into multiple IN TRANSACTIONS batches.
 
-Gợi ý kiểm tra:
+Verification hints:
 
-- Với câu 1, biến được DELETE phải là relationship.
-- Với câu 2 và 4, hãy liệt kê node đích cùng toàn bộ relationship trực tiếp sẽ bị xóa.
-- Với câu 3 và 5, dùng cùng điều kiện lọc ở truy vấn kiểm tra và truy vấn xóa.
-- Với câu 6, phân biệt rollback của một transaction với các batch đã commit độc lập.
+- For question 1, the variable passed to DELETE must be the relationship.
+- For questions 2 and 4, list the target node and all direct relationships that will be deleted.
+- For questions 3 and 5, use the exact same filter conditions in both the inspection query and the delete query.
+- For question 6, contrast single-transaction rollback with independently committed batches.
 
-## 10. Kết luận
+## 10. Summary
 
-DELETE xóa relationship hoặc node đã cô lập. DETACH DELETE xóa node cùng tất cả relationship gắn trực tiếp với node đó; các node ở đầu kia của relationship vẫn tồn tại. Phạm vi dữ liệu bị tác động bắt đầu từ các biến được MATCH, vì vậy điều kiện MATCH và WHERE cần được thiết kế, kiểm tra kỹ lưỡng.
+DELETE removes relationships or isolated nodes. DETACH DELETE removes a node together with all relationships directly attached to it; the nodes at the other end of those relationships remain. The affected data scope starts from the variables bound by MATCH, so MATCH patterns and WHERE conditions must be carefully designed and verified.
 
-Khi đưa thao tác xóa vào ứng dụng Spring Data Neo4j, hãy chọn đúng Cypher, đặt ranh giới transaction phù hợp, dùng tham số cho dữ liệu đầu vào và kiểm tra trước số lượng đối tượng sẽ bị xóa. Với tập dữ liệu lớn, chia batch có thể giảm áp lực của một transaction dài, nhưng cần tính đến việc mỗi batch commit độc lập và có thể để lại tiến độ một phần khi xảy ra lỗi.
+When integrating delete operations into a Spring Data Neo4j application, pick the right Cypher clause, place transaction boundaries appropriately, use parameters for input values, and verify the count of target records beforehand. For large datasets, batching can reduce the pressure of a long-running transaction, but you must account for each batch committing independently and potentially leaving partial progress if an error occurs.

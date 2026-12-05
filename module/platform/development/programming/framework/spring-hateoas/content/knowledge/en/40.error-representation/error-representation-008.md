@@ -1,23 +1,23 @@
-# Error media type
+# Error Media Type
 
-Một REST API cần trả lỗi theo định dạng mà client có thể đọc và xử lý ổn định. Nếu mỗi endpoint tự tạo JSON lỗi theo một cấu trúc khác nhau, client phải viết nhiều nhánh phân tích và khó phân biệt loại lỗi với một lần phát sinh lỗi cụ thể. HTTP Problem Details chuẩn hóa cách mô tả lỗi bằng media type `application/problem+json`.
+A REST API needs to return errors in a format clients can parse and handle reliably. If each endpoint invents its own error JSON structure, clients must write multiple parsing branches and struggle to distinguish an error category from a specific error occurrence. HTTP Problem Details standardizes error descriptions using the `application/problem+json` media type.
 
-Spring HATEOAS cung cấp kiểu `Problem` để tạo representation theo định dạng này, cùng hằng số `MediaTypes.HTTP_PROBLEM_DETAILS_JSON`. Spring Framework cũng cung cấp `ProblemDetail`, `ErrorResponse` và `ResponseEntityExceptionHandler` để tích hợp Problem Details vào xử lý exception của Spring MVC. Hai API có mục đích gần nhau nhưng là hai kiểu Java khác nhau; cần chọn một cách xây dựng nhất quán cho từng luồng xử lý.
+Spring HATEOAS provides the `Problem` type to construct representations in this format, along with the `MediaTypes.HTTP_PROBLEM_DETAILS_JSON` constant. Spring Framework also provides `ProblemDetail`, `ErrorResponse`, and `ResponseEntityExceptionHandler` to integrate Problem Details into Spring MVC exception handling. The two APIs serve similar goals yet are distinct Java types; pick a consistent construction approach for each processing flow.
 
-Trong API hypermedia, response lỗi vẫn phải giữ đúng HTTP status và cung cấp đủ thông tin để client quyết định bước tiếp theo. Problem Details không phải một tài nguyên HAL: nó không tự có `_links` hoặc `_embedded`. Nếu cần đường dẫn trợ giúp hoặc URI liên quan, có thể công bố chúng qua extension members hoặc HTTP `Link` header với relation phù hợp.
+In a hypermedia API, error responses must still carry the proper HTTP status and provide enough context for clients to decide on the next step. Problem Details is not a HAL resource: it does not automatically have `_links` or `_embedded`. If help paths or related URIs are needed, advertise them via extension members or the HTTP `Link` header with appropriate relations.
 
-## Vì sao cần một error media type?
+## Why Do You Need an Error Media Type?
 
-HTTP status code cho biết kết quả ở mức giao thức, ví dụ `400 Bad Request`, `403 Forbidden`, `404 Not Found` hoặc `409 Conflict`. Nhưng status code thường chưa giải thích được nguyên nhân nghiệp vụ cụ thể.
+The HTTP status code indicates the outcome at the protocol level, such as `400 Bad Request`, `403 Forbidden`, `404 Not Found`, or `409 Conflict`. However, a status code often does not explain the specific business cause.
 
-Ví dụ, hai request đều có thể nhận `409 Conflict`:
+For example, two requests may both receive `409 Conflict`:
 
-- Một đơn hàng đã được thanh toán nên không thể hủy.
-- Một mã đặt chỗ đã được sử dụng bởi giao dịch khác.
+- An order has already been paid and cannot be canceled.
+- A reservation code has already been used by another transaction.
 
-Client cần biết loại vấn đề để hiển thị thông báo phù hợp, hướng dẫn người dùng hoặc quyết định có thể thử lại hay không. `application/problem+json` cung cấp cấu trúc chung để truyền thông tin đó.
+The client needs to know the problem kind to show an appropriate message, guide the user, or decide whether retrying is possible. `application/problem+json` provides a shared structure to convey that information.
 
-Không phải mọi response lỗi đều cần body Problem Details. Nếu HTTP status đã đủ để client hiểu và không cần thông tin bổ sung, response có thể không có body. Problem Details phù hợp khi API cần cung cấp thêm ngữ nghĩa lỗi theo một cấu trúc có thể tái sử dụng.
+Not every error response requires a Problem Details body. If the HTTP status alone suffices for the client to understand and no extra details are needed, the response may omit a body. Problem Details is appropriate when the API needs to convey richer error semantics in a reusable structure.
 
 ```http
 HTTP/1.1 409 Conflict
@@ -32,23 +32,23 @@ Content-Type: application/problem+json
 }
 ```
 
-Client có thể xử lý chung mọi Problem Details trước, rồi dùng `type` để nhận diện trường hợp nghiệp vụ cụ thể. Điều này tránh việc phải suy luận loại lỗi từ chuỗi `detail` vốn có thể được bản địa hóa hoặc thay đổi cách diễn đạt.
+Clients can handle all Problem Details uniformly first, then inspect `type` to identify the specific business case. This avoids inferring the error kind from the `detail` string, which may be localized or reworded.
 
-## application/problem+json và RFC 9457
+## application/problem+json and RFC 9457
 
-RFC 9457, *Problem Details for HTTP APIs*, định nghĩa mô hình JSON và media type `application/problem+json`. RFC này thay thế RFC 7807. Các thành viên chuẩn của đối tượng Problem Details gồm:
+RFC 9457, *Problem Details for HTTP APIs*, defines the JSON model and the `application/problem+json` media type. This RFC supersedes RFC 7807. The standard members of a Problem Details object are:
 
-| Member | Ý nghĩa | Lưu ý |
+| Member | Meaning | Notes |
 |---|---|---|
-| `type` | URI reference định danh loại vấn đề | Khóa nhận diện chính của problem type; nếu vắng mặt, mặc định là `about:blank` |
-| `title` | Tóm tắt ngắn, dễ đọc của loại vấn đề | Nên ổn định giữa các lần phát sinh, ngoại trừ bản địa hóa |
-| `status` | HTTP status code tương ứng với vấn đề | Chỉ mang tính thông tin; HTTP status trong response mới là nguồn sự thật cho giao thức |
-| `detail` | Giải thích cụ thể cho lần phát sinh này | Không dùng để client phân loại lỗi bằng cách so sánh chuỗi |
-| `instance` | URI reference nhận diện lần phát sinh vấn đề cụ thể | Có thể dùng URI hoặc URN duy nhất cho từng occurrence |
+| `type` | URI reference identifying the problem category | Primary identifier of the problem type; if absent, defaults to `about:blank` |
+| `title` | Short, human-readable summary of the problem category | Should stay stable across occurrences, aside from localization |
+| `status` | HTTP status code corresponding to the problem | Advisory only; the HTTP response status is the source of truth for the protocol |
+| `detail` | Specific explanation for this occurrence | Do not use for client-side error classification via string comparison |
+| `instance` | URI reference identifying the specific problem occurrence | Can use a unique URI or URN per occurrence |
 
-Tất cả các member trên ngoại trừ ý nghĩa mặc định của `type` đều có thể vắng mặt. RFC cho phép bổ sung các extension members ở cấp cao nhất để truyền dữ liệu riêng của problem type.
+All members above except the default meaning of `type` may be omitted. The RFC permits adding top-level extension members to convey data specific to the problem type.
 
-Ví dụ lỗi validation với extension `errors`:
+Example validation error with an `errors` extension:
 
 ```json
 {
@@ -72,35 +72,35 @@ Ví dụ lỗi validation với extension `errors`:
 }
 ```
 
-`errors` không phải member chuẩn của RFC 9457; đây là extension do API định nghĩa. Tài liệu API cần mô tả schema, ý nghĩa và cách client xử lý extension này.
+`errors` is not a standard RFC 9457 member; it is an API-defined extension. API documentation must describe its schema, meaning, and how clients process this extension.
 
-### type và instance không có cùng ý nghĩa
+### type and instance Do Not Mean the Same Thing
 
-`type` định danh một loại vấn đề, ví dụ “đơn hàng đã thanh toán”. Nhiều lần phát sinh khác nhau có thể dùng cùng `type`.
+`type` identifies a problem category, such as "order already paid". Many different occurrences can share the same `type`.
 
-`instance` định danh một lần phát sinh cụ thể, ví dụ một yêu cầu hủy đơn hàng tại một thời điểm. Nó hữu ích cho log, hỗ trợ khách hàng và đối chiếu trace. Có thể dùng `urn:uuid:...` hoặc URI của hệ thống hỗ trợ nếu URI đó thực sự xác định một occurrence.
+`instance` identifies a specific occurrence, such as one cancellation attempt for an order at a point in time. It is useful for logs, customer support, and trace correlation. You can use `urn:uuid:...` or a support-system URI if that URI genuinely identifies a single occurrence.
 
-Nếu `type` là URI HTTP có thể truy cập, tài liệu tại URI đó nên giải thích loại vấn đề cho người hoặc công cụ hỗ trợ. Client không nên tự động truy cập URI `type` trong mọi trường hợp; chỉ nên dereference khi có nhu cầu hiển thị tài liệu hoặc hỗ trợ debug. `type` là định danh trước hết, không phải lệnh điều hướng bắt buộc.
+If `type` is a dereferenceable HTTP URI, documentation at that URI should explain the problem category to humans or support tools. Clients should not automatically fetch the `type` URI in every situation; only dereference it when displaying documentation or aiding debugging. `type` is primarily an identifier, not a mandatory navigation command.
 
-### status trong body và HTTP status
+### Body status and HTTP Status
 
-Response có thể chứa `status: 409`, nhưng server vẫn phải gửi HTTP status `409 Conflict`. Client và intermediary sử dụng status của HTTP để xử lý response. Member `status` trong body giúp giữ ngữ cảnh khi nội dung được lưu lại hoặc chuyển qua hệ thống khác.
+A response may include `status: 409`, yet the server must still send the HTTP status `409 Conflict`. Clients and intermediaries use the HTTP status to process the response. The body `status` member helps preserve context when the payload is persisted or forwarded across systems.
 
-Không trả HTTP `200 OK` chỉ vì body có `"status": 400`. Làm như vậy khiến cache, gateway, monitoring và client HTTP hiểu sai kết quả request.
+Never return HTTP `200 OK` simply because the body includes `"status": 400`. Doing so misleads caches, gateways, monitoring, and HTTP clients about the request outcome.
 
-## Phân biệt media type lỗi với media type thành công
+## Distinguishing Error Media Types from Success Media Types
 
-Media type mô tả định dạng của response body. Nó độc lập với media type của request body và với HTTP status code.
+A media type describes the format of a response body. It is independent of the request body's media type and the HTTP status code.
 
-| Thành phần | Ví dụ | Vai trò |
+| Component | Example | Role |
 |---|---|---|
-| Request `Content-Type` | `application/json` | Định dạng body mà client gửi lên |
-| Request `Accept` | `application/hal+json, application/problem+json` | Những định dạng client có thể nhận |
-| Response thành công `Content-Type` | `application/hal+json` | Representation tài nguyên có hypermedia link HAL |
-| Response lỗi `Content-Type` | `application/problem+json` | Problem Details theo RFC 9457 |
-| HTTP status | `400`, `403`, `409`, `500` | Kết quả request ở mức HTTP |
+| Request `Content-Type` | `application/json` | Format of the body sent by the client |
+| Request `Accept` | `application/hal+json, application/problem+json` | Formats the client can accept |
+| Success response `Content-Type` | `application/hal+json` | Resource representation with HAL hypermedia links |
+| Error response `Content-Type` | `application/problem+json` | Problem Details per RFC 9457 |
+| HTTP status | `400`, `403`, `409`, `500` | Request outcome at the HTTP layer |
 
-Ví dụ client gửi JSON nhưng chấp nhận cả HAL và Problem Details:
+Example of a client sending JSON while accepting both HAL and Problem Details:
 
 ```http
 POST /api/orders HTTP/1.1
@@ -113,23 +113,23 @@ Accept: application/hal+json, application/problem+json
 }
 ```
 
-Nếu request hợp lệ, server có thể trả `application/hal+json`. Nếu request vi phạm validation, server có thể trả `application/problem+json`. `Content-Type` của response phản ánh body thực tế được gửi.
+If the request is valid, the server can return `application/hal+json`. If the request fails validation, the server can return `application/problem+json`. The response `Content-Type` reflects the actual body returned.
 
-Không serialize object Problem Details rồi gắn nhãn `application/hal+json` nếu body không có cấu trúc HAL. Tương tự, response tài nguyên thành công không nên bị gắn nhãn `application/problem+json`.
+Do not serialize a Problem Details object and label it `application/hal+json` if the body lacks HAL structure. Similarly, a successful resource response should never be labeled `application/problem+json`.
 
-## application/problem+json khác application/hal+json như thế nào?
+## How Does application/problem+json Differ from application/hal+json?
 
-HAL mô tả tài nguyên và quan hệ điều hướng qua `_links` cùng `_embedded`. Problem Details mô tả một vấn đề HTTP qua `type`, `title`, `status`, `detail`, `instance` và extension members.
+HAL describes resources and navigation relations via `_links` and `_embedded`. Problem Details describes an HTTP problem via `type`, `title`, `status`, `detail`, `instance`, and extension members.
 
-| Đặc điểm | HAL JSON | Problem Details JSON |
+| Characteristic | HAL JSON | Problem Details JSON |
 |---|---|---|
 | Media type | `application/hal+json` | `application/problem+json` |
-| Cấu trúc đặc trưng | `_links`, `_embedded` | `type`, `title`, `status`, `detail`, `instance` |
-| Mục đích | Biểu diễn tài nguyên và khả năng điều hướng | Giải thích lỗi ở mức HTTP/API |
-| Dùng cho | Response thành công hoặc representation tài nguyên | Thường dùng cho response 4xx và 5xx |
-| Link | Link relation được serialize trong `_links` | Có thể mở rộng bằng URI hoặc dùng HTTP `Link` header |
+| Signature structure | `_links`, `_embedded` | `type`, `title`, `status`, `detail`, `instance` |
+| Purpose | Represents resources and navigability | Explains HTTP/API-level errors |
+| Used for | Success responses or resource representations | Typically used for `4xx` and `5xx` responses |
+| Links | Link relations serialized inside `_links` | Can extend with URIs or use HTTP `Link` headers |
 
-Một response lỗi vẫn có thể cung cấp URI tới tài liệu hướng dẫn hoặc tài nguyên liên quan. Ví dụ:
+An error response can still provide a URI to documentation or a related resource. For example:
 
 ```http
 HTTP/1.1 403 Forbidden
@@ -145,28 +145,28 @@ Link: <https://api.example.com/help/permissions>; rel="help"
 }
 ```
 
-Header `Link` dùng Web Linking để công bố relation `help`. Đây là cách cung cấp liên kết HTTP bên ngoài JSON Problem Details. Nếu muốn extension member trong body, API có thể định nghĩa `help` hoặc `supportUri`, nhưng phải mô tả semantics riêng.
+The `Link` header uses Web Linking to advertise the `help` relation. This is how to provide HTTP links outside the Problem Details JSON. If an in-body extension member is desired, the API can define `help` or `supportUri`, provided its semantics are documented.
 
-## Các media type lỗi trong Spring HATEOAS
+## Error Media Types in Spring HATEOAS
 
-Spring HATEOAS 3.1.2 cung cấp một số constant trong `org.springframework.hateoas.MediaTypes`:
+Spring HATEOAS 3.1.2 provides several constants in `org.springframework.hateoas.MediaTypes`:
 
-| Constant | Giá trị | Vai trò |
+| Constant | Value | Role |
 |---|---|---|
-| `HTTP_PROBLEM_DETAILS_JSON` | `application/problem+json` | Media type Problem Details theo RFC 9457 |
-| `HTTP_PROBLEM_DETAILS_JSON_VALUE` | `application/problem+json` | Dạng `String` để dùng trong annotation |
-| `VND_ERROR_JSON` | `application/vnd.error+json` | Media type lỗi vendor cũ |
-| `VND_ERROR_JSON_VALUE` | `application/vnd.error+json` | Dạng `String` tương ứng |
+| `HTTP_PROBLEM_DETAILS_JSON` | `application/problem+json` | Problem Details media type per RFC 9457 |
+| `HTTP_PROBLEM_DETAILS_JSON_VALUE` | `application/problem+json` | `String` form for use in annotations |
+| `VND_ERROR_JSON` | `application/vnd.error+json` | Legacy vendor error media type |
+| `VND_ERROR_JSON_VALUE` | `application/vnd.error+json` | Corresponding `String` form |
 
-Với API mới, ưu tiên `application/problem+json` và RFC 9457. Spring HATEOAS có kiểu `Problem` trong package `org.springframework.hateoas.mediatype.problem` để xây dựng Problem Details.
+For new APIs, prefer `application/problem+json` and RFC 9457. Spring HATEOAS offers the `Problem` type in the `org.springframework.hateoas.mediatype.problem` package to build Problem Details.
 
-Các lớp `VndErrors` và `VndErrors.VndError` trong package `org.springframework.hateoas.mediatype.vnderrors` đã deprecated từ Spring HATEOAS 1.1; tài liệu API hướng dẫn dùng `Problem` để tạo thông báo lỗi trung lập vendor. Constant `VND_ERROR_JSON` vẫn tồn tại để tương thích, nhưng không nên chọn định dạng cũ cho hợp đồng mới.
+`VndErrors` and `VndErrors.VndError` in `org.springframework.hateoas.mediatype.vnderrors` have been deprecated since Spring HATEOAS 1.1; the API documentation advises using `Problem` for vendor-neutral error messages. The `VND_ERROR_JSON` constant still exists for compatibility, but the legacy format should not be chosen for new contracts.
 
-## Tạo Problem Details bằng Spring HATEOAS Problem
+## Creating Problem Details with Spring HATEOAS Problem
 
-`Problem` là kiểu dữ liệu miền của Spring HATEOAS để xây dựng response Problem Details. Có thể tạo instance rỗng bằng `Problem.create()`, sau đó thiết lập type, title, status, detail, instance và extension properties.
+`Problem` is Spring HATEOAS's domain type for building Problem Details responses. You can create an empty instance with `Problem.create()`, then configure `type`, `title`, `status`, `detail`, `instance`, and extension properties.
 
-Ví dụ payment service từ chối giao dịch vì số dư không đủ:
+Example payment service rejecting a transaction due to insufficient balance:
 
 ```java
 import java.net.URI;
@@ -230,24 +230,24 @@ public class PaymentController {
 }
 ```
 
-`PaymentRequest`, `PaymentResult` và `PaymentService` là các kiểu nghiệp vụ của ứng dụng. Ví dụ dùng record accessor như `orderId()` và `balance()`; điều chỉnh theo model thực tế.
+`PaymentRequest`, `PaymentResult`, and `PaymentService` are domain types of the application. The example uses record accessors like `orderId()` and `balance()`; adapt to your actual model.
 
-Các điểm cần chú ý:
+Key points to note:
 
-- `withType(...)` nhận URI định danh loại vấn đề. URI nên do API kiểm soát và có tài liệu giải thích.
-- `withStatus(...)` đặt status trong body; `ResponseEntity.status(...)` đặt HTTP status tương ứng.
-- `withInstance(...)` tạo định danh riêng cho lần phát sinh lỗi.
-- `withProperties(...)` thêm extension members ở cấp cao nhất của JSON.
-- `contentType(MediaTypes.HTTP_PROBLEM_DETAILS_JSON)` công bố đúng media type.
-- `Link` header cung cấp link trợ giúp bằng relation `help`.
+- `withType(...)` takes a URI identifying the problem category. The URI should be controlled by the API and have explanatory documentation.
+- `withStatus(...)` sets the status in the body; `ResponseEntity.status(...)` sets the corresponding HTTP status.
+- `withInstance(...)` creates a unique identifier for the error occurrence.
+- `withProperties(...)` adds top-level JSON extension members.
+- `contentType(MediaTypes.HTTP_PROBLEM_DETAILS_JSON)` advertises the proper media type.
+- The `Link` header provides a support link with the `help` relation.
 
-Spring HATEOAS reference mô tả `Problem` theo RFC 7807. RFC 9457 đã thay thế RFC 7807 và duy trì mô hình Problem Details JSON tương thích; khi dùng extension members, hãy tuân thủ quy tắc của RFC 9457 và tài liệu API hiện hành.
+The Spring HATEOAS reference describes `Problem` in terms of RFC 7807. RFC 9457 superseded RFC 7807 and maintains a compatible Problem Details JSON model; when using extension members, follow RFC 9457 rules and current API documentation.
 
-## Dùng ProblemDetail của Spring Framework
+## Using Spring Framework's ProblemDetail
 
-Spring Framework cũng có `org.springframework.http.ProblemDetail`. Kiểu này được tích hợp trực tiếp với Spring MVC exception handling, `ErrorResponse` và `ResponseEntityExceptionHandler`.
+Spring Framework also provides `org.springframework.http.ProblemDetail`. This type integrates directly with Spring MVC exception handling, `ErrorResponse`, and `ResponseEntityExceptionHandler`.
 
-Ví dụ xử lý một lỗi nghiệp vụ bằng `@RestControllerAdvice`:
+Example handling a business error using `@RestControllerAdvice`:
 
 ```java
 import java.net.URI;
@@ -279,29 +279,29 @@ public class ApiExceptionHandler {
 }
 ```
 
-Spring MVC sử dụng `status` trong `ProblemDetail` để đặt HTTP status. Khi serialize bằng Jackson, các property trong map được tạo bởi `setProperty(...)` được đưa lên cấp cao nhất của JSON, thay vì nằm trong object `properties` lồng bên trong.
+Spring MVC uses `status` inside `ProblemDetail` to set the HTTP status. When serialized with Jackson, entries in the map populated via `setProperty(...)` are promoted to top-level JSON fields rather than nested inside a `properties` object.
 
-Từ Spring Framework 7.1, `instance` không còn tự động được gán bằng request path. Theo RFC 9457, `instance` nên nhận diện lần phát sinh vấn đề cụ thể. Vì vậy, hãy gán URI/URN occurrence rõ ràng khi cần định danh để tra cứu hoặc hỗ trợ.
+Starting with Spring Framework 7.1, `instance` is no longer automatically populated with the request path. Under RFC 9457, `instance` should identify the specific problem occurrence. Therefore, assign an explicit occurrence URI/URN whenever an identifier is needed for lookup or support.
 
-### Problem và ProblemDetail khác nhau thế nào?
+### How Do Problem and ProblemDetail Differ?
 
-| Kiểu | Package | Khi nào dùng |
+| Type | Package | When to Use |
 |---|---|---|
-| `Problem` | `org.springframework.hateoas.mediatype.problem` | Khi muốn tạo Problem Details bằng API domain của Spring HATEOAS và dùng `MediaTypes.HTTP_PROBLEM_DETAILS_JSON` |
-| `ProblemDetail` | `org.springframework.http` | Khi tích hợp trực tiếp với Spring MVC exception handling và `ErrorResponse` |
+| `Problem` | `org.springframework.hateoas.mediatype.problem` | When building Problem Details using Spring HATEOAS's domain API and `MediaTypes.HTTP_PROBLEM_DETAILS_JSON` |
+| `ProblemDetail` | `org.springframework.http` | When integrating directly with Spring MVC exception handling and `ErrorResponse` |
 
-Hai kiểu không phải cùng một class và không nên trộn API của chúng trong một object. Cả hai đều có thể biểu diễn các trường Problem Details; chọn kiểu phù hợp với tầng xử lý lỗi của ứng dụng.
+The two types are not the same class and their APIs should not be mixed on a single object. Both can represent Problem Details fields; pick the type suited to your application's error-handling layer.
 
-## Xử lý exception MVC với ResponseEntityExceptionHandler
+## Handling MVC Exceptions with ResponseEntityExceptionHandler
 
-Spring Framework định nghĩa:
+Spring Framework defines:
 
-- `ProblemDetail`: body Problem Details.
-- `ErrorResponse`: contract cung cấp HTTP status, response headers và body Problem Details.
-- `ErrorResponseException`: exception cơ sở triển khai `ErrorResponse`.
-- `ResponseEntityExceptionHandler`: base class cho `@ControllerAdvice`, xử lý các exception Spring MVC và `ErrorResponseException`.
+- `ProblemDetail`: the Problem Details body.
+- `ErrorResponse`: contract providing HTTP status, response headers, and a Problem Details body.
+- `ErrorResponseException`: base exception implementing `ErrorResponse`.
+- `ResponseEntityExceptionHandler`: base class for `@ControllerAdvice`, handling Spring MVC exceptions and `ErrorResponseException`.
 
-Để bật Problem Details cho các exception MVC dựng sẵn trong Spring Boot, có thể cấu hình:
+To enable Problem Details for built-in MVC exceptions in Spring Boot, configure:
 
 ```yaml
 spring:
@@ -310,9 +310,9 @@ spring:
       enabled: true
 ```
 
-Spring Boot sẽ tự cấu hình một `ResponseEntityExceptionHandler` để xử lý các exception tích hợp. Nếu ứng dụng cần thay đổi cách xử lý một exception cụ thể, cần chú ý thứ tự của `@ControllerAdvice` tùy chỉnh so với handler tự cấu hình.
+Spring Boot will auto-configure a `ResponseEntityExceptionHandler` to handle built-in exceptions. If the application needs to alter how a specific exception is handled, pay attention to the ordering of custom `@ControllerAdvice` relative to the auto-configured handler.
 
-Nếu cần tùy chỉnh nhiều exception MVC, có thể kế thừa `ResponseEntityExceptionHandler`:
+If you need to customize multiple MVC exceptions, extend `ResponseEntityExceptionHandler`:
 
 ```java
 import java.net.URI;
@@ -341,52 +341,52 @@ public class GlobalApiExceptionHandler extends ResponseEntityExceptionHandler {
 }
 ```
 
-Trong class này cần import thêm `java.net.URI`. `ResponseEntityExceptionHandler` đã xử lý các exception MVC tích hợp; method `@ExceptionHandler` ở trên bổ sung cách ánh xạ exception nghiệp vụ của ứng dụng.
+This class also needs to import `java.net.URI`. `ResponseEntityExceptionHandler` already handles built-in MVC exceptions; the `@ExceptionHandler` method above adds mapping for the application's business exception.
 
-`ResponseEntityExceptionHandler` còn cung cấp các method override để tùy chỉnh response cho từng nhóm lỗi hoặc điểm tạo `ResponseEntity` cuối cùng. Khi override, giữ nguyên status và headers cần thiết do Spring cung cấp, trừ khi hợp đồng API có chủ đích thay đổi chúng.
+`ResponseEntityExceptionHandler` also exposes overrideable methods to customize responses per error group or at the final `ResponseEntity` creation point. When overriding, preserve the status and required headers supplied by Spring unless the API contract intentionally changes them.
 
-## Content negotiation cho error media type
+## Content Negotiation for Error Media Types
 
-Client có thể công bố khả năng nhận Problem Details trong `Accept`:
+Clients can advertise support for Problem Details in `Accept`:
 
 ```http
 Accept: application/hal+json, application/problem+json
 ```
 
-Response thành công có thể dùng HAL JSON, còn response lỗi dùng Problem Details JSON. Server cần bảo đảm message converter có thể ghi body tương ứng và trả đúng `Content-Type`.
+Success responses can use HAL JSON, while error responses use Problem Details JSON. The server must ensure a message converter can write the corresponding body and emit the right `Content-Type`.
 
-Spring Framework nhận diện `ProblemDetail` như một body có media type có thể tạo là `application/problem+json` hoặc `application/problem+xml`. Khi có Jackson JSON/XML phù hợp trên classpath, converter ưu tiên media type Problem Details trong content negotiation.
+Spring Framework recognizes `ProblemDetail` as a body whose producible media types include `application/problem+json` or `application/problem+xml`. When suitable Jackson JSON/XML support is on the classpath, the converter prefers Problem Details media types during content negotiation.
 
-Một số quy tắc thực tế:
+Practical rules:
 
-1. Dùng `Accept` để client nêu media type lỗi mà nó hiểu.
-2. Dùng `Content-Type` để server công bố đúng định dạng body thực tế.
-3. Không thay HTTP status bằng một field trong JSON.
-4. Nếu `title` hoặc `detail` được bản địa hóa theo `Accept-Language`, công bố `Content-Language` và cân nhắc `Vary: Accept-Language`.
-5. Nếu cùng URI có thể trả body khác nhau theo `Accept`, cache phải phân biệt các biến thể, thường bằng `Vary: Accept`.
-6. Không trả HTML stack trace hoặc trang lỗi mặc định cho API client khi hợp đồng yêu cầu Problem Details.
+1. Use `Accept` for the client to declare which error media types it understands.
+2. Use `Content-Type` for the server to declare the actual body format returned.
+3. Do not replace the HTTP status with a field in JSON.
+4. If `title` or `detail` is localized via `Accept-Language`, send `Content-Language` and consider `Vary: Accept-Language`.
+5. If the same URI can return different bodies based on `Accept`, caches must distinguish variants, typically using `Vary: Accept`.
+6. Never return HTML stack traces or default error pages to API clients when the contract requires Problem Details.
 
-RFC 9457 cho phép nội dung Problem Details được thương lượng theo cơ chế HTTP. Ví dụ của RFC cũng minh họa server trả `application/problem+json` dù client không liệt kê media type đó trong `Accept`, theo các quy tắc HTTP. Dù vậy, client API nên gửi rõ `application/problem+json` để diễn đạt khả năng xử lý lỗi của mình.
+RFC 9457 permits Problem Details content to be negotiated via HTTP mechanisms. The RFC's examples also illustrate a server returning `application/problem+json` even when the client did not list that media type in `Accept`, per HTTP rules. Even so, API clients should explicitly send `application/problem+json` to express their error-handling capabilities.
 
-## Extension members và liên kết trợ giúp
+## Extension Members and Support Links
 
-RFC 9457 cho phép extension members ở cấp cao nhất. Chúng hữu ích khi một loại lỗi cần thông tin bổ sung cho client, chẳng hạn:
+RFC 9457 permits top-level extension members. They are useful when an error category needs extra information for the client, such as:
 
-- `errors`: danh sách lỗi validation.
-- `retryable`: cho biết thao tác có thể thử lại theo quy tắc nghiệp vụ hay không.
-- `orderId`: định danh đơn hàng liên quan.
-- `balance`: số dư hiện tại trong một lỗi thanh toán.
-- `accounts`: danh sách URI của tài nguyên liên quan.
+- `errors`: list of validation errors.
+- `retryable`: indicates whether the operation may be retried under business rules.
+- `orderId`: identifier of the related order.
+- `balance`: current balance in a payment error.
+- `accounts`: list of URIs for related resources.
 
-Không có extension member nào trong danh sách trên là chuẩn chung. Mỗi extension phải được tài liệu hóa và có kiểu dữ liệu ổn định.
+None of the extension members above are universal standards. Every extension must be documented and have a stable data type.
 
-Nếu cần cung cấp đường dẫn trợ giúp, có thể dùng HTTP `Link` header:
+If a support path is needed, you can use the HTTP `Link` header:
 
 ```http
 Link: <https://api.example.com/help/orders>; rel="help"
 ```
 
-Nếu cần đưa URI vào body, dùng extension member có tên và semantics rõ ràng:
+If a URI needs to be included in the body, use an extension member with a clear name and semantics:
 
 ```json
 {
@@ -399,23 +399,23 @@ Nếu cần đưa URI vào body, dùng extension member có tên và semantics r
 }
 ```
 
-`paymentUri` là extension của API. Client không được giả định mọi Problem Details đều có field này.
+`paymentUri` is an API extension. Clients must not assume every Problem Details response contains this field.
 
-### Không đưa toàn bộ HAL vào Problem Details một cách tùy tiện
+### Do Not Stuff All of HAL into Problem Details Arbitrarily
 
-Problem Details và HAL giải quyết hai hợp đồng khác nhau. Nếu body Problem Details được thêm object `_links` theo quy ước riêng, client chỉ hiểu HAL sẽ không tự động biết rằng đây là một HAL representation hợp lệ. Có thể:
+Problem Details and HAL address two distinct contracts. If a Problem Details body gets an ad-hoc `_links` object, HAL-only clients will not automatically treat it as a valid HAL representation. You can:
 
-- Dùng HTTP `Link` header để cung cấp các link trợ giúp chuẩn.
-- Định nghĩa extension member có schema và semantics riêng.
-- Trả một tài nguyên lỗi theo media type hypermedia riêng nếu ứng dụng thực sự cần mô hình hóa lỗi như resource có điều hướng.
+- Use the HTTP `Link` header to supply standard support links.
+- Define an extension member with its own schema and semantics.
+- Return an error resource in a separate hypermedia media type if the application truly needs to model errors as navigable resources.
 
-Không gắn `application/hal+json` cho Problem Details chỉ để có `_links`; cần chọn media type theo cấu trúc thực tế của representation.
+Never label Problem Details as `application/hal+json` just to include `_links`; choose the media type according to the actual structure of the representation.
 
-## Validation errors và JSON Pointer
+## Validation Errors and JSON Pointer
 
-Với lỗi validation, client thường cần biết field nào sai. RFC 9457 cho phép API định nghĩa extension như `errors`, trong đó mỗi lỗi có thể dùng JSON Pointer để xác định vị trí trong request body.
+For validation errors, clients usually need to know which field failed. RFC 9457 allows APIs to define an extension such as `errors`, where each item can use a JSON Pointer to pinpoint the location in the request body.
 
-Ví dụ request:
+Example request:
 
 ```json
 {
@@ -428,7 +428,7 @@ Ví dụ request:
 }
 ```
 
-Response lỗi:
+Error response:
 
 ```json
 {
@@ -452,13 +452,13 @@ Response lỗi:
 }
 ```
 
-JSON Pointer dùng `#` URI fragment và các segment phân tách bằng `/`. Nếu tên property chứa `~` hoặc `/`, JSON Pointer cần escape tương ứng thành `~0` hoặc `~1`. Hãy dùng thư viện hoặc helper phù hợp để tạo pointer, tránh tự nối chuỗi khi tên field có thể chứa ký tự đặc biệt.
+JSON Pointer uses a `#` URI fragment and `/`-separated segments. If a property name contains `~` or `/`, JSON Pointer must escape them as `~0` or `~1`, respectively. Use an appropriate library or helper to build pointers rather than concatenating strings manually when field names might contain special characters.
 
-Không đưa giá trị nhạy cảm người dùng đã gửi vào `detail` hoặc extension members. Với lỗi xác thực, có thể chỉ trả pointer, code và thông báo an toàn.
+Never put sensitive user-submitted values into `detail` or extension members. For validation failures, return only the pointer, code, and a safe message.
 
-## Bản địa hóa title và detail
+## Localizing title and detail
 
-`title` là bản tóm tắt của problem type và nên giữ ổn định giữa các occurrence, ngoại trừ bản dịch. `detail` giải thích lần phát sinh cụ thể và có thể thay đổi theo ngữ cảnh. Server có thể dùng `Accept-Language` để chọn ngôn ngữ:
+`title` is a summary of the problem type and should stay stable across occurrences, except for translations. `detail` explains the specific occurrence and may vary by context. The server can use `Accept-Language` to select the language:
 
 ```http
 GET /api/orders/ORD-1001 HTTP/1.1
@@ -466,7 +466,7 @@ Accept: application/problem+json
 Accept-Language: vi
 ```
 
-Ví dụ response:
+Example response:
 
 ```http
 HTTP/1.1 409 Conflict
@@ -475,13 +475,13 @@ Content-Language: vi
 Vary: Accept-Language
 ```
 
-Spring Framework hỗ trợ message codes cho `type`, `title` và `detail` của `ErrorResponse`. `ResponseEntityExceptionHandler` có thể phân giải các message code đó qua `MessageSource`. Với exception tùy chỉnh, có thể tổ chức message bundle theo locale để nội dung lỗi nhất quán.
+Spring Framework supports message codes for `type`, `title`, and `detail` of `ErrorResponse`. `ResponseEntityExceptionHandler` can resolve those message codes via `MessageSource`. For custom exceptions, organize message bundles by locale so error content remains consistent.
 
-Không dùng câu `detail` đã bản địa hóa làm khóa điều kiện trong client. Client nên phân loại bằng `type` hoặc extension `code` ổn định.
+Never use a localized `detail` sentence as a conditional key on the client. Clients should classify errors by `type` or a stable `code` extension.
 
-## Kiểm thử Error media type bằng MockMvc
+## Testing Error Media Types with MockMvc
 
-Test cần xác nhận cả HTTP status, media type và các trường Problem Details. Ví dụ controller trả `409 Conflict` khi hủy một đơn đã thanh toán:
+Tests should verify HTTP status, media type, and Problem Details fields. Example controller returning `409 Conflict` when canceling an already paid order:
 
 ```java
 import static org.hamcrest.Matchers.containsString;
@@ -522,11 +522,11 @@ class ErrorMediaTypeTest {
 }
 ```
 
-Test giả định fixture `ORD-1001` tồn tại và đã ở trạng thái `PAID`. Nếu controller dùng `Problem` của Spring HATEOAS, `Content-Type` cần tương thích `MediaTypes.HTTP_PROBLEM_DETAILS_JSON`. Nếu dùng `ProblemDetail`, Spring Framework sẽ chọn Problem Details media type qua message converter.
+The test assumes fixture `ORD-1001` exists and is already in state `PAID`. If the controller uses Spring HATEOAS `Problem`, `Content-Type` should be compatible with `MediaTypes.HTTP_PROBLEM_DETAILS_JSON`. If using `ProblemDetail`, Spring Framework selects the Problem Details media type via the message converter.
 
-### Kiểm tra extension members
+### Verifying Extension Members
 
-Với lỗi validation, kiểm tra extension member có đúng cấu trúc:
+For validation errors, verify that extension members have the expected structure:
 
 ```java
 mockMvc.perform(post("/api/orders")
@@ -548,64 +548,64 @@ mockMvc.perform(post("/api/orders")
     .andExpect(jsonPath("$.errors[0].code").exists());
 ```
 
-Đoạn test này là phần bổ sung trong cùng class `ErrorMediaTypeTest`; cần import thêm `org.springframework.http.MediaType` và static import đã khai báo ở trên. Nội dung request phải khớp DTO validation của ứng dụng.
+This test snippet is an addition inside the same `ErrorMediaTypeTest` class; it requires importing `org.springframework.http.MediaType` and the static imports declared above. The request payload must match the application's validation DTO.
 
-### Kiểm tra media type thành công và lỗi riêng biệt
+### Testing Success and Error Media Types Separately
 
-Nếu cùng endpoint có thể trả HAL khi thành công và Problem Details khi lỗi, hãy kiểm tra cả hai nhánh. Không chỉ kiểm tra body JSON vì cả hai media type đều dùng cú pháp JSON nhưng có semantics khác nhau.
+If the same endpoint can return HAL on success and Problem Details on error, test both branches. Do not check only the JSON body because both media types use JSON syntax yet carry different semantics.
 
-Các trường hợp nên có:
+Scenarios to cover:
 
-| Trường hợp | Assertion |
+| Scenario | Assertion |
 |---|---|
-| Request hợp lệ | Status 2xx và `Content-Type: application/hal+json` |
-| Request sai dữ liệu | Status 4xx và `Content-Type: application/problem+json` |
-| Exception không mong đợi | Status 5xx và body lỗi không tiết lộ stack trace |
-| `Accept` có Problem Details | Error response có đúng media type |
-| Lỗi validation | `errors` có pointer/code đúng contract |
-| Error có help link | HTTP `Link` header có relation `help` |
-| Locale khác nhau | `Content-Language` và nội dung `title`/`detail` đúng locale |
+| Valid request | `2xx` status and `Content-Type: application/hal+json` |
+| Invalid request data | `4xx` status and `Content-Type: application/problem+json` |
+| Unexpected exception | `5xx` status and error body leaks no stack trace |
+| `Accept` includes Problem Details | Error response has the right media type |
+| Validation failure | `errors` has `pointer`/`code` matching the contract |
+| Error with help link | HTTP `Link` header contains relation `help` |
+| Different locales | `Content-Language` and `title`/`detail` match locale |
 
-## Những lỗi thường gặp
+## Common Pitfalls
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 |---|---|---|
-| Trả HTTP 200 với body có `status: 400` | Gateway và client hiểu request thành công | Đặt HTTP status đúng với lỗi |
-| Gắn `application/hal+json` cho Problem Details | Client HAL cố phân tích body không có cấu trúc HAL | Dùng `application/problem+json` |
-| Gắn `application/problem+json` cho JSON lỗi tùy ý | Client không thể dựa vào schema RFC 9457 | Trả các member chuẩn và extension có tài liệu |
-| Dùng `detail` để phân loại lỗi | Client hỏng khi nội dung được dịch hoặc chỉnh câu chữ | Dùng `type` hoặc extension code ổn định |
-| Dùng cùng URI cho mọi `instance` | Không thể phân biệt các lần phát sinh lỗi | Tạo URI/URN occurrence riêng |
-| Dùng `type` thay cho `instance` | Trộn loại lỗi với lần phát sinh cụ thể | Giữ `type` ổn định, `instance` duy nhất |
-| Trả stack trace hoặc SQL message | Lộ chi tiết implementation và thông tin nhạy cảm | Chuyển exception nội bộ thành thông báo an toàn |
-| Coi extension member là chuẩn RFC | Client khác không biết cách diễn giải | Tài liệu hóa extension và schema |
-| Dùng `VndErrors` cho API mới | Phụ thuộc abstraction đã deprecated | Dùng `Problem` hoặc `ProblemDetail` |
-| Nhầm `Problem` với `ProblemDetail` | Dùng sai package hoặc converter | Chọn API theo tầng Spring HATEOAS hay Spring Framework |
-| Giả định Problem Details tự có `_links` | Client không tìm được relation HAL | Dùng Link header hoặc extension đã định nghĩa |
-| Chỉ kiểm tra JSON body | Bỏ sót status và media type sai | Assert status, Content-Type, headers và body |
+| Returning HTTP 200 with a body containing `status: 400` | Gateways and clients treat the request as successful | Set the HTTP status matching the error |
+| Labeling Problem Details as `application/hal+json` | HAL clients attempt to parse a body lacking HAL structure | Use `application/problem+json` |
+| Labeling arbitrary error JSON as `application/problem+json` | Clients cannot rely on the RFC 9457 schema | Return standard members and documented extensions |
+| Using `detail` to classify errors | Clients break when text is localized or reworded | Use `type` or a stable extension code |
+| Using the same URI for every `instance` | Cannot distinguish individual error occurrences | Generate a unique occurrence URI/URN |
+| Using `type` instead of `instance` | Conflates error category with specific occurrence | Keep `type` stable and `instance` unique |
+| Returning stack traces or SQL messages | Exposes implementation details and sensitive data | Translate internal exceptions into safe messages |
+| Treating extension members as RFC standards | Other clients do not know how to interpret them | Document extensions and their schemas |
+| Using `VndErrors` for new APIs | Depends on a deprecated abstraction | Use `Problem` or `ProblemDetail` |
+| Confusing `Problem` with `ProblemDetail` | Uses wrong package or converter | Pick the API matching Spring HATEOAS vs. Spring Framework layer |
+| Assuming Problem Details automatically has `_links` | Clients cannot find HAL relations | Use `Link` headers or defined extensions |
+| Checking only the JSON body | Misses incorrect status and media type | Assert status, `Content-Type`, headers, and body |
 
-## Quy trình thiết kế Error media type
+## Workflow for Designing Error Media Types
 
-1. Chọn HTTP status phản ánh đúng semantics của lỗi.
-2. Dùng `application/problem+json` cho JSON Problem Details.
-3. Chọn `type` URI ổn định cho từng loại vấn đề và cung cấp tài liệu khi phù hợp.
-4. Đặt `title` ổn định, `detail` an toàn và cụ thể cho occurrence.
-5. Dùng `instance` URI/URN riêng khi cần truy vết từng lần phát sinh.
-6. Chỉ thêm extension members có schema và semantics được công bố.
-7. Dùng `Problem` của Spring HATEOAS hoặc `ProblemDetail` của Spring Framework theo kiến trúc xử lý lỗi.
-8. Dùng `ResponseEntityExceptionHandler` hoặc `@RestControllerAdvice` để chuẩn hóa lỗi MVC và lỗi nghiệp vụ.
-9. Công bố link trợ giúp qua HTTP `Link` header hoặc extension phù hợp.
-10. Kiểm thử HTTP status, media type, body, extension, locale và header bằng MockMvc.
+1. Choose the HTTP status that accurately reflects the error semantics.
+2. Use `application/problem+json` for JSON Problem Details.
+3. Choose a stable `type` URI for each problem kind and provide documentation where appropriate.
+4. Set a stable `title` and a safe, occurrence-specific `detail`.
+5. Use a distinct `instance` URI/URN when individual occurrence tracing is needed.
+6. Only add extension members whose schema and semantics are published.
+7. Use Spring HATEOAS `Problem` or Spring Framework `ProblemDetail` according to your error-handling architecture.
+8. Use `ResponseEntityExceptionHandler` or `@RestControllerAdvice` to standardize MVC and business errors.
+9. Advertise support links via the HTTP `Link` header or an appropriate extension.
+10. Test HTTP status, media type, body, extensions, locale, and headers with `MockMvc`.
 
-## Kết luận
+## Conclusion
 
-`application/problem+json` cung cấp một định dạng lỗi thống nhất theo RFC 9457 cho REST API. HTTP status vẫn quyết định kết quả giao thức; các member `type`, `title`, `detail`, `instance` và extension members giúp client hiểu nguyên nhân và xử lý lỗi. Spring HATEOAS cung cấp `Problem` cùng `MediaTypes.HTTP_PROBLEM_DETAILS_JSON`; Spring Framework cung cấp `ProblemDetail`, `ErrorResponse` và `ResponseEntityExceptionHandler`. Với API hypermedia, cần phân biệt Problem Details với HAL, công bố link trợ giúp bằng cơ chế phù hợp và giữ extension members ổn định. Khi status, media type, error type và instance được thiết kế rõ ràng, client có thể xử lý lỗi nhất quán mà không phụ thuộc vào chuỗi thông báo hoặc chi tiết implementation.
+`application/problem+json` provides a uniform RFC 9457 error format for REST APIs. The HTTP status still determines the protocol outcome; `type`, `title`, `detail`, `instance`, and extension members help clients understand the cause and handle the error. Spring HATEOAS provides `Problem` along with `MediaTypes.HTTP_PROBLEM_DETAILS_JSON`; Spring Framework provides `ProblemDetail`, `ErrorResponse`, and `ResponseEntityExceptionHandler`. In hypermedia APIs, distinguish Problem Details from HAL, publish support links via the appropriate mechanism, and keep extension members stable. When status, media type, error type, and instance are cleanly designed, clients can handle errors consistently without depending on message strings or implementation details.
 
-## Tài liệu tham khảo
+## References
 
-- [RFC 9457 – Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457.html): media type `application/problem+json`, các member chuẩn, extension members và problem type.
-- [RFC 9110 – HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html): HTTP status, content negotiation và semantics của response.
-- [RFC 8288 – Web Linking](https://www.rfc-editor.org/rfc/rfc8288.html): HTTP `Link` header và link relation.
-- [Spring HATEOAS Reference – HTTP Problem Details](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#mediatypes.problem): kiểu `Problem` và cách tạo Problem Details response.
-- [Spring HATEOAS – Problem API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/mediatype/problem/Problem.html): factory, standard members và extension properties.
-- [Spring HATEOAS – MediaTypes API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/MediaTypes.html): `HTTP_PROBLEM_DETAILS_JSON` và `VND_ERROR_JSON`.
-- [Spring Framework – Error Responses](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-ann-rest-exceptions.html): `ProblemDetail`, `ErrorResponse`, `ResponseEntityExceptionHandler` và Spring MVC integration.
+- [RFC 9457 – Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457.html): `application/problem+json` media type, standard members, extension members, and problem types.
+- [RFC 9110 – HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html): HTTP status codes, content negotiation, and response semantics.
+- [RFC 8288 – Web Linking](https://www.rfc-editor.org/rfc/rfc8288.html): HTTP `Link` headers and link relations.
+- [Spring HATEOAS Reference – HTTP Problem Details](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#mediatypes.problem): `Problem` type and building Problem Details responses.
+- [Spring HATEOAS – Problem API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/mediatype/problem/Problem.html): factories, standard members, and extension properties.
+- [Spring HATEOAS – MediaTypes API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/MediaTypes.html): `HTTP_PROBLEM_DETAILS_JSON` and `VND_ERROR_JSON`.
+- [Spring Framework – Error Responses](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-ann-rest-exceptions.html): `ProblemDetail`, `ErrorResponse`, `ResponseEntityExceptionHandler`, and Spring MVC integration.

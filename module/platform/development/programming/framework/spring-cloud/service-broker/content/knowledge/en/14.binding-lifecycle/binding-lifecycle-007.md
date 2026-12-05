@@ -1,47 +1,47 @@
-# Thứ tự hủy binding, xóa instance và xử lý thao tác đồng thời
+# Ordering binding deletion, instance deletion, and handling concurrent operations
 
-Một service instance có thể được nhiều ứng dụng sử dụng thông qua các service binding. Vì vậy, thu hồi instance không đơn giản là gọi lệnh xóa database hoặc volume. Broker phải bảo đảm mọi binding liên quan đã được thu hồi trước, credentials của từng consumer không còn hiệu lực và không có request bind mới chen vào trong lúc instance đang bị xóa.
+A service instance can be used by multiple applications through service bindings. Therefore, revoking an instance is not simply calling a command to delete a database or volume. The broker must ensure all related bindings have been revoked first, each consumer's credentials are no longer valid, and no new bind request slips in while the instance is being deleted.
 
-Trong Open Service Broker API (OSB API), vòng đời này có thứ tự rõ ràng: nền tảng hủy từng binding bằng unbind, sau đó mới deprovision service instance. Broker vẫn phải tự bảo vệ thứ tự đó vì request có thể đến đồng thời, được retry hoặc đi qua nhiều replica của broker. Với module SPRING_CLOUD_SERVICE_BROKER, cần quản lý binding và instance như hai phần liên quan của cùng một vòng đời, dùng state store và cơ chế đồng bộ để tránh race condition.
+In the Open Service Broker API (OSB API), this lifecycle has a clear order: the platform deletes each binding via unbind, and only then deprovisions the service instance. The broker must still enforce that order itself because requests can arrive concurrently, be retried, or pass through multiple broker replicas. With the SPRING_CLOUD_SERVICE_BROKER module, bindings and instances must be managed as two connected parts of the same lifecycle, using a state store and synchronization mechanisms to prevent race conditions.
 
-## 1. Quan hệ giữa service instance và service binding
+## 1. Relationship between service instance and service binding
 
-Service instance đại diện tài nguyên dịch vụ đã được cấp phát, ví dụ một database PostgreSQL. Service binding đại diện quyền truy cập của một consumer, thường là một ứng dụng, vào instance đó. Một instance có thể có nhiều binding:
+A service instance represents a provisioned service resource, such as a PostgreSQL database. A service binding represents a consumer's access permissions—usually an application's—to that instance. An instance can have multiple bindings:
 
     ServiceInstance: postgres-instance-123
       ├── Binding: orders-api
       ├── Binding: reporting-worker
       └── Binding: billing-service
 
-Mỗi binding có thể sở hữu database user, token, secret hoặc policy riêng. Vì vậy, khi hủy một binding, broker chỉ thu hồi quyền của consumer đó. Khi hủy instance, broker mới thu hồi tài nguyên nền tảng mà tất cả binding cùng sử dụng.
+Each binding may own its own database user, token, secret, or policy. Thus, when deleting one binding, the broker revokes only that consumer's permissions. Only when deleting the instance does the broker revoke the underlying resource shared by all bindings.
 
-| Đối tượng | Vòng đời | Tài nguyên điển hình |
+| Object | Lifecycle | Typical resources |
 |---|---|---|
 | Service instance | Provision, update, deprovision | Database, cache, volume, cluster, endpoint |
 | Service binding | Bind, unbind | Database user, access token, secret, role, grant |
 
-Không nên nhầm việc xóa binding record với việc thu hồi quyền truy cập. Nếu broker xóa bản ghi nhưng database user hoặc token vẫn hoạt động, consumer vẫn có thể truy cập tài nguyên. Ngược lại, không nên xóa database khi vẫn còn consumer hợp lệ đang dùng nó.
+Do not confuse deleting a binding record with revoking access permissions. If the broker deletes the record while the database user or token remains active, the consumer can still access the resource. Conversely, do not delete the database while valid consumers are still using it.
 
-## 2. Thứ tự vòng đời theo OSB
+## 2. Lifecycle order according to OSB
 
-Luồng thu hồi bình thường gồm hai giai đoạn:
+The normal revocation flow consists of two phases:
 
-1. Nền tảng gọi unbind cho từng binding đang gắn với instance.
-2. Sau khi tất cả binding đã được thu hồi, nền tảng gọi deprovision cho instance.
+1. The platform calls unbind for each binding attached to the instance.
+2. After all bindings have been revoked, the platform calls deprovision for the instance.
 
-Request unbind thường có dạng:
+An unbind request typically looks like:
 
     DELETE /v2/service_instances/{instance_id}/service_bindings/{binding_id}
         ?service_id={service_id}&plan_id={plan_id}
 
-Sau khi broker xác nhận binding đã được thu hồi, nền tảng có thể tiếp tục với binding khác. Khi không còn binding, nền tảng gửi:
+After the broker confirms a binding has been revoked, the platform can proceed with the next binding. When no bindings remain, the platform sends:
 
     DELETE /v2/service_instances/{instance_id}
         ?service_id={service_id}&plan_id={plan_id}
 
-Theo semantics deprovision của OSB, broker phải từ chối việc deprovision khi service instance vẫn còn binding, với phản hồi 422 Unprocessable Entity. Điều này bảo vệ consumer khỏi việc mất dịch vụ đột ngột khi nền tảng chưa thu hồi binding.
+According to OSB deprovision semantics, the broker must reject deprovisioning while the service instance still has bindings, responding with 422 Unprocessable Entity. This protects consumers from sudden service loss when the platform has not yet revoked bindings.
 
-Trình tự tổng quát:
+General sequence:
 
     Platform
       -> Broker: DELETE binding-A
@@ -51,68 +51,68 @@ Trình tự tổng quát:
       -> Broker: DELETE binding-C
       <- Broker: 200 OK
       -> Broker: DELETE service instance
-      <- Broker: 200 OK hoặc 202 Accepted
+      <- Broker: 200 OK or 202 Accepted
 
-Nếu nền tảng gọi deprovision khi còn binding, broker kiểm tra state store và trả lỗi phù hợp; không bắt đầu xóa instance. Sau khi các binding được unbind thành công, nền tảng có thể gửi lại deprovision.
+If the platform calls deprovision while bindings still exist, the broker checks the state store and returns the appropriate error; it does not start deleting the instance. Once the bindings have been unbound successfully, the platform can resend deprovision.
 
-## 3. Trạng thái binding và điều kiện được xóa instance
+## 3. Binding states and conditions to allow instance deletion
 
-Broker nên biểu diễn rõ trạng thái binding thay vì chỉ có một cờ exists. Ví dụ:
+The broker should explicitly represent binding states rather than having only an exists flag. For example:
 
-| Trạng thái binding | Ý nghĩa | Có chặn deprovision không? |
+| Binding state | Meaning | Blocks deprovision? |
 |---|---|---:|
-| CREATING | Đang tạo principal/credential | Có |
-| BOUND | Binding hoạt động | Có |
-| UNBINDING | Đang thu hồi quyền truy cập | Có |
-| UNBIND_FAILED | Chưa xác nhận thu hồi hoàn toàn | Có |
-| UNBOUND | Đã xác nhận quyền truy cập bị thu hồi | Không |
-| FAILED_CLEANED | Tạo binding thất bại và tài nguyên tạm đã được dọn | Không |
+| CREATING | Creating principal/credentials | Yes |
+| BOUND | Binding is active | Yes |
+| UNBINDING | Revoking access permissions | Yes |
+| UNBIND_FAILED | Complete revocation not yet confirmed | Yes |
+| UNBOUND | Access permissions confirmed revoked | No |
+| FAILED_CLEANED | Binding creation failed and temporary resources cleaned up | No |
 
-Điều kiện quan trọng là binding chỉ được xem như đã kết thúc khi broker có bằng chứng cleanup hoàn tất. Nếu một thao tác unbind timeout, broker không được tự đánh dấu UNBOUND chỉ vì request đến backend đã hết thời gian chờ. Credential có thể vẫn còn hiệu lực.
+A crucial condition is that a binding is considered finished only when the broker has evidence that cleanup completed. If an unbind operation times out, the broker must not automatically mark it UNBOUND merely because the request to the backend timed out. Credentials might still remain valid.
 
-Deprovision chỉ được bắt đầu khi không còn binding ở trạng thái CREATING, BOUND, UNBINDING hoặc UNBIND_FAILED. Tùy mô hình, broker có thể dùng một tập trạng thái terminal riêng để truy vấn số binding còn hiệu lực. Không chỉ đếm binding record chưa bị xóa vật lý, vì record UNBOUND có thể được giữ để audit hoặc xử lý request lặp.
+Deprovision may start only when no bindings remain in CREATING, BOUND, UNBINDING, or UNBIND_FAILED. Depending on the model, the broker can use a dedicated set of terminal states to query the count of still-active bindings. Do not merely count binding records that have not been physically deleted, because UNBOUND records may be retained for auditing or handling repeated requests.
 
-## 4. State machine của service instance
+## 4. State machine of a service instance
 
-Instance cũng cần trạng thái điều khiển vòng đời:
+An instance also needs lifecycle control states:
 
     ACTIVE
       -> DEPROVISION_REQUESTED
       -> DEPROVISIONING
       -> DEPROVISIONED
 
-Khi deprovision bắt đầu, trạng thái không còn cho phép tạo binding mới. Nếu có binding đang tồn tại, request bị từ chối và instance giữ nguyên ACTIVE để nền tảng thực hiện unbind.
+Once deprovision begins, the state no longer allows creating new bindings. If bindings exist, the request is rejected and the instance stays ACTIVE so the platform can perform unbinds.
 
-| Trạng thái instance | Cho phép bind mới? | Cho phép unbind? | Cho phép deprovision? |
+| Instance state | Allow new bind? | Allow unbind? | Allow deprovision? |
 |---|---:|---:|---:|
-| PROVISIONING | Không | Không | Theo quy tắc operation/provision hiện tại |
-| ACTIVE | Có | Có | Chỉ khi không còn binding |
-| UPDATING | Theo policy; thường chặn thay đổi vòng đời cạnh tranh | Theo policy, phải bảo toàn an toàn | Không |
-| DEPROVISION_REQUESTED | Không | Có, để hoàn tất các binding còn lại nếu policy cho phép | Đang chờ kiểm tra lại điều kiện |
-| DEPROVISIONING | Không | Không nhận binding mới; xử lý binding còn sót phải theo recovery policy | Đã có operation deprovision |
-| DEPROVISIONED | Không | Binding cũ đã phải terminal | Trả kết quả theo semantics instance đã mất |
+| PROVISIONING | No | No | Per current operation/provision rules |
+| ACTIVE | Yes | Yes | Only when no bindings remain |
+| UPDATING | Per policy; typically blocks concurrent lifecycle changes | Per policy, must preserve safety | No |
+| DEPROVISION_REQUESTED | No | Yes, to finish remaining bindings if policy allows | Waiting to re-check conditions |
+| DEPROVISIONING | No | No new bindings accepted; remaining bindings must follow recovery policy | Deprovision operation already exists |
+| DEPROVISIONED | No | Old bindings must already be terminal | Return result per instance-gone semantics |
 
-Một cách đơn giản và an toàn là chỉ cho phép chuyển ACTIVE sang DEPROVISIONING khi transaction kiểm tra không còn binding active. Sau khi chuyển trạng thái thành công, mọi request bind mới phải bị từ chối. Nhờ vậy, broker không rơi vào tình huống vừa xóa instance vừa tạo thêm credential cho ứng dụng.
+A simple and safe approach is allowing ACTIVE to transition to DEPROVISIONING only when a transaction verifies no active bindings remain. Once the transition succeeds, every new bind request must be rejected. That way, the broker avoids deleting an instance while simultaneously creating new credentials for an application.
 
-## 5. Race condition giữa bind và deprovision
+## 5. Race condition between bind and deprovision
 
-Một tình huống nguy hiểm:
+A dangerous scenario:
 
-1. Request bind đọc instance đang ACTIVE.
-2. Request deprovision cũng đọc instance đang ACTIVE và thấy chưa có binding.
-3. Deprovision bắt đầu xóa database.
-4. Bind tạo database user thành công và trả credentials.
-5. Ứng dụng nhận credentials nhưng database đã bị xóa hoặc đang bị xóa.
+1. A bind request reads the instance as ACTIVE.
+2. A deprovision request also reads the instance as ACTIVE and sees no bindings yet.
+3. Deprovision starts deleting the database.
+4. Bind creates a database user successfully and returns credentials.
+5. The application receives credentials, but the database has already been deleted or is being deleted.
 
-Kiểm tra trạng thái bằng một câu SELECT thông thường không ngăn được race này. Cả bind và deprovision cần đồng bộ trên cùng bản ghi instance hoặc cùng một cơ chế khóa logic.
+Checking state with a plain SELECT cannot prevent this race. Both bind and deprovision must synchronize on the same instance record or the same logical locking mechanism.
 
-Quy tắc quyết định:
+Decision rules:
 
-- Nếu bind giành quyền ghi trước, binding chuyển sang CREATING/BOUND và deprovision phải nhìn thấy binding đó rồi từ chối với 422.
-- Nếu deprovision giành quyền chuyển instance sang DEPROVISIONING trước, bind phải nhìn thấy trạng thái mới và bị từ chối.
-- Không có thứ tự nào cho phép cả hai thao tác cùng được chấp nhận như thể độc lập.
+- If bind wins the write first, the binding transitions to CREATING/BOUND, and deprovision must see that binding and reject with 422.
+- If deprovision wins the transition of the instance to DEPROVISIONING first, bind must see the new state and be rejected.
+- No ordering permits both operations to be accepted as if they were independent.
 
-Sơ đồ cạnh tranh:
+Contention diagram:
 
     Bind request                  Deprovision request
          |                                |
@@ -123,19 +123,19 @@ Sơ đồ cạnh tranh:
          |                                |
     Insert CREATING binding        Count active bindings
          |                                |
-    Commit                         Nếu count > 0: reject 422
+    Commit                         If count > 0: reject 422
          |                                |
-    Create credentials             Không xóa instance
+    Create credentials             Do not delete instance
          |
     Mark BOUND
 
-Nếu deprovision lấy khóa trước và commit DEPROVISIONING, request bind sau đó sẽ không vượt qua kiểm tra trạng thái. Thứ tự thực tế phụ thuộc transaction nào lấy được khóa trước; điều kiện bắt buộc là cả hai luồng cùng tuân theo một giao thức đồng bộ.
+If deprovision acquires the lock first and commits DEPROVISIONING, the subsequent bind request will fail the state check. Actual ordering depends on which transaction acquires the lock first; the mandatory requirement is that both flows follow one synchronization protocol.
 
-## 6. Khóa và transaction ở cấp instance
+## 6. Instance-level locking and transactions
 
-Một phương án là khóa hàng instance trong database khi bắt đầu bind, unbind hoặc deprovision. Mọi thao tác vòng đời trước hết khóa cùng bản ghi cha, rồi mới đọc hoặc cập nhật binding con.
+One option is locking the instance row in the database at the start of bind, unbind, or deprovision. Every lifecycle operation first locks the same parent record before reading or updating child bindings.
 
-Ví dụ pseudocode:
+Pseudocode example:
 
     @Transactional
     public BindReservation reserveBinding(
@@ -154,7 +154,7 @@ Ví dụ pseudocode:
                 instanceId, bindingId);
     }
 
-Phương thức deprovision cũng khóa cùng hàng instance:
+The deprovision method locks the same instance row:
 
     @Transactional
     public DeprovisionReservation reserveDeprovision(
@@ -187,163 +187,163 @@ Phương thức deprovision cũng khóa cùng hàng instance:
         return DeprovisionReservation.created(operation);
     }
 
-Đây là pseudocode thể hiện ranh giới transaction. Các method repository và enum là mô hình minh họa do ứng dụng định nghĩa. Không giữ database transaction mở trong lúc gọi database server, Kubernetes API hoặc secret manager. Transaction chỉ nên khóa và ghi trạng thái bền vững; thao tác remote chạy sau commit.
+This pseudocode shows transaction boundaries. The repository methods and enums are illustrative application-defined models. Do not keep a database transaction open while calling a database server, Kubernetes API, or secret manager. The transaction should only lock and persist durable state; remote calls run after commit.
 
-Nếu dùng optimistic locking thay cho SELECT FOR UPDATE, cần cập nhật instance bằng điều kiện version, ví dụ UPDATE ... WHERE id = ? AND version = ?. Chỉ một transaction có thể tăng version thành công. Request thua cuộc phải đọc lại state và quyết định trả binding conflict, 422 do còn binding hoặc kết quả operation đã tồn tại.
+If using optimistic locking instead of SELECT FOR UPDATE, update the instance with a version condition, e.g., UPDATE ... WHERE id = ? AND version = ?. Only one transaction can increment the version successfully. The losing request must re-read state and decide whether to return a binding conflict, 422 due to remaining bindings, or an existing operation result.
 
-## 7. Thứ tự xử lý unbind an toàn
+## 7. Safe unbind processing sequence
 
-Unbind thường phải hoàn tất đồng bộ theo hợp đồng binding của OSB; không giả định có thể dùng accepts_incomplete và last operation giống deprovision. Nếu backend cần thời gian dài, broker nên tối ưu quy trình revoke, áp dụng timeout có kiểm soát và trả lỗi phù hợp khi chưa thể xác nhận hoàn tất.
+Unbind usually must complete synchronously under the OSB binding contract; do not assume accepts_incomplete and last operation can be used like deprovision. If the backend takes a long time, the broker should optimize revocation, apply controlled timeouts, and return an appropriate error when completion cannot yet be confirmed.
 
-Một luồng unbind:
+An unbind flow:
 
-1. Xác thực caller và tra binding theo instance ID + binding ID.
-2. Khóa instance theo giao thức khóa chung của các thao tác vòng đời.
-3. Xác nhận instance/binding thuộc phạm vi caller và binding không xung đột.
-4. Nếu binding đã UNBOUND, xử lý request lặp theo semantics của OSB.
-5. Chuyển binding sang UNBINDING và commit trạng thái.
-6. Revoke principal, token, grant hoặc credential ở backend.
-7. Xóa hoặc đánh dấu secret reference đã thu hồi.
-8. Cập nhật binding thành UNBOUND và ghi audit.
+1. Authenticate the caller and look up the binding by instance ID + binding ID.
+2. Lock the instance under the shared lifecycle locking protocol.
+3. Confirm the instance/binding belong to the caller's scope and the binding has no conflicts.
+4. If the binding is already UNBOUND, handle the repeated request per OSB semantics.
+5. Transition the binding to UNBINDING and commit state.
+6. Revoke the principal, token, grant, or credentials on the backend.
+7. Delete or mark the secret reference revoked.
+8. Update the binding to UNBOUND and record an audit event.
 
-Trong khi binding ở UNBINDING, nó vẫn được tính là binding chặn deprovision. Chỉ sau khi backend xác nhận quyền đã bị thu hồi, broker mới chuyển sang UNBOUND. Nếu revoke thất bại hoặc timeout, giữ trạng thái chưa terminal để nền tảng có thể retry và deprovision tiếp tục bị chặn.
+While the binding is in UNBINDING, it still counts as a binding blocking deprovision. Only after the backend confirms permissions have been revoked does the broker transition to UNBOUND. If revocation fails or times out, preserve the non-terminal state so the platform can retry and deprovision remains blocked.
 
-Không nên xóa binding record ngay khi nhận DELETE. Record cần tồn tại đủ lâu để xử lý retry, kiểm tra kết quả và ngăn một request bind mới dùng lại cùng binding ID theo cách gây nhầm lẫn.
+Do not delete the binding record immediately upon receiving DELETE. The record needs to exist long enough to handle retries, verify outcomes, and prevent a new bind request from reusing the same binding ID in a confusing way.
 
-## 8. Race condition giữa unbind và deprovision
+## 8. Race condition between unbind and deprovision
 
-Nền tảng thường tuần tự hóa unbind rồi deprovision, nhưng broker không nên phụ thuộc hoàn toàn vào thứ tự đó. Có thể hai request đến gần như cùng lúc hoặc request deprovision được gửi lại trước khi unbind hoàn tất.
+Platforms usually serialize unbind then deprovision, but the broker should not rely entirely on that ordering. Two requests may arrive almost simultaneously, or a deprovision request may be resent before unbind finishes.
 
-Các trường hợp:
+Cases:
 
-| Thứ tự transaction | Kết quả |
+| Transaction order | Outcome |
 |---|---|
-| Unbind chuyển binding sang UNBINDING trước | Deprovision nhìn thấy binding chưa terminal và trả 422 |
-| Unbind hoàn tất, chuyển binding sang UNBOUND trước | Deprovision có thể tiếp tục nếu không còn binding khác |
-| Deprovision kiểm tra trước khi unbind bắt đầu | Nếu binding còn BOUND, trả 422; unbind tiếp tục |
-| Deprovision chuyển instance sang DEPROVISIONING trước | Unbind của binding còn tồn tại cần được xử lý theo recovery policy; không xóa instance cho đến khi binding đã revoke |
+| Unbind transitions binding to UNBINDING first | Deprovision sees non-terminal binding and returns 422 |
+| Unbind completes, transitions binding to UNBOUND first | Deprovision can proceed if no other bindings remain |
+| Deprovision checks before unbind starts | If binding is still BOUND, returns 422; unbind proceeds |
+| Deprovision transitions instance to DEPROVISIONING first | Unbind of any remaining binding must follow recovery policy; do not delete instance until bindings are revoked |
 
-Thiết kế nên tránh trường hợp instance đã chuyển DEPROVISIONING nhưng vẫn còn binding active. Vì vậy, điều kiện “không còn binding” phải được kiểm tra trong cùng transaction với việc chuyển trạng thái instance, dưới cùng khóa instance.
+The design should avoid a situation where the instance transitioned to DEPROVISIONING while an active binding still exists. Therefore, the "no bindings remain" condition must be checked in the same transaction as transitioning the instance state, under the same instance lock.
 
-Nếu deprovision bị từ chối vì còn binding, không cần giữ instance ở trạng thái DEPROVISION_REQUESTED lâu dài trừ khi sản phẩm có workflow riêng. Broker có thể trả 422 và để nền tảng điều phối unbind. Nếu có trạng thái yêu cầu thu hồi nội bộ, trạng thái đó vẫn phải cho phép unbind hoàn tất và không được ngăn nền tảng thực hiện bước cần thiết.
+If deprovision is rejected because bindings remain, there is no need to keep the instance in DEPROVISION_REQUESTED indefinitely unless the product has a dedicated workflow. The broker can return 422 and let the platform orchestrate unbinding. If an internal revocation-requested state exists, that state must still allow unbind to complete and must not block the platform from performing the required step.
 
-## 9. Deprovision bất đồng bộ sau khi binding đã hết
+## 9. Asynchronous deprovision after bindings are gone
 
-Deprovision có thể mất thời gian vì phải xóa database, volume, snapshot và network resource. Khi không còn binding, nếu request cho phép asynchronous operation, broker có thể:
+Deprovision can take time because it must delete databases, volumes, snapshots, and network resources. Once no bindings remain, if the request permits asynchronous operations, the broker can:
 
-1. Khóa instance và kiểm tra lại không còn binding blocking.
-2. Chuyển instance sang DEPROVISIONING.
-3. Tạo operation và outbox event trong cùng transaction.
-4. Trả 202 Accepted cùng operation key theo OSB.
-5. Worker thực hiện cleanup và cập nhật operation.
-6. Khi cleanup hoàn tất, đánh dấu instance DEPROVISIONED và lưu tombstone.
+1. Lock the instance and re-verify no blocking bindings remain.
+2. Transition the instance to DEPROVISIONING.
+3. Create the operation and outbox event in the same transaction.
+4. Return 202 Accepted with an operation key per OSB.
+5. Worker executes cleanup and updates the operation.
+6. When cleanup completes, mark the instance DEPROVISIONED and save a tombstone.
 
-Kể từ lúc instance chuyển DEPROVISIONING, bind mới phải bị từ chối. Nếu một request bind đã đặt reservation CREATING trước đó, reservation đó phải được tính là binding đang tồn tại và khiến deprovision bị từ chối. Nếu deprovision thắng khóa trước, bind sẽ không tạo được reservation.
+From the moment the instance transitions to DEPROVISIONING, new binds must be rejected. If a bind request placed a CREATING reservation earlier, that reservation must be counted as an existing binding and cause deprovision to be rejected. If deprovision wins the lock first, bind will fail to create a reservation.
 
-Nếu nền tảng không chấp nhận async, broker cần hoàn tất đồng bộ hoặc trả lỗi theo quy tắc OSB/framework. Không trả 202 nếu chưa có operation bền vững và worker có khả năng tiếp tục sau restart.
+If the platform does not accept async, the broker must complete synchronously or return an error per OSB/framework rules. Do not return 202 without a durable operation and a worker capable of resuming after restart.
 
-## 10. Idempotency và request lặp ở từng thao tác
+## 10. Idempotency and repeated requests per operation
 
-Bind, unbind và deprovision có các quy tắc lặp khác nhau:
+Bind, unbind, and deprovision have different repeat rules:
 
-| Thao tác | Request lặp | Hành vi mong muốn |
+| Operation | Repeated request | Desired behavior |
 |---|---|---|
-| Bind | Cùng instance ID và binding ID, cùng consumer | Không tạo principal/secret trùng; trả kết quả binding đã tồn tại theo hợp đồng |
-| Bind | Binding ID đã thuộc instance hoặc consumer khác | Từ chối xung đột |
-| Unbind | Binding đã UNBOUND hoặc không còn tồn tại | Trả kết quả phù hợp với semantics unbind, thường dùng 410 Gone khi binding không tồn tại |
-| Deprovision | Instance còn binding | Từ chối 422, không bắt đầu xóa |
-| Deprovision | Đã có operation đang chạy | Không tạo operation xóa song song; trả trạng thái operation hiện tại nếu phù hợp |
-| Deprovision | Instance đã deprovision | Trả kết quả đã biến mất theo semantics OSB, thường là 410 Gone |
+| Bind | Same instance ID and binding ID, same consumer | Do not create duplicate principal/secret; return existing binding result per contract |
+| Bind | Binding ID already belongs to another instance or consumer | Reject conflict |
+| Unbind | Binding already UNBOUND or no longer exists | Return result matching unbind semantics, commonly 410 Gone when binding does not exist |
+| Deprovision | Instance still has bindings | Reject 422, do not start deletion |
+| Deprovision | Operation already running | Do not create parallel deletion operation; return current operation state if appropriate |
+| Deprovision | Instance already deprovisioned | Return gone result per OSB semantics, commonly 410 Gone |
 
-Idempotency cần được lưu bền vững. Không dùng một Set trong bộ nhớ của broker để ghi nhớ binding ID đã xử lý, vì nhiều replica hoặc restart sẽ làm mất thông tin. Dùng unique constraint, operation record, binding state và resource ownership metadata.
+Idempotency must be persisted durably. Do not use an in-memory Set in the broker to remember processed binding IDs, because multiple replicas or restarts will lose that information. Use unique constraints, operation records, binding state, and resource ownership metadata.
 
-## 11. Trạng thái binding bị lỗi một phần
+## 11. Partially failed binding states
 
-Một request bind có thể tạo database user thành công nhưng lỗi khi lưu secret hoặc response. Một request unbind có thể revoke token thành công nhưng timeout trước khi cập nhật binding record. Đây là các trạng thái không thể giải quyết bằng cách xóa record ngay.
+A bind request may create a database user successfully but fail when saving the secret or response. An unbind request may revoke a token successfully but time out before updating the binding record. These are states that cannot be solved by deleting the record immediately.
 
-Nên lưu checkpoint hoặc trạng thái đủ để reconcile:
+Save checkpoints or enough state to reconcile:
 
-| Tình huống | Trạng thái nên lưu | Cách phục hồi |
+| Scenario | State to save | Recovery approach |
 |---|---|---|
-| Bind tạo principal thành công, chưa lưu secret reference | CREATING hoặc BIND_FAILED_NEEDS_RECONCILE | Tra cứu principal theo ownership metadata; hoàn tất lưu hoặc revoke phần tạo dở |
-| Bind lỗi trước khi tạo tài nguyên | FAILED_CLEANED sau khi xác nhận không có tài nguyên | Cho phép retry theo policy |
-| Unbind revoke thành công, chưa cập nhật DB | UNBINDING | Retry kiểm tra principal đã vắng mặt rồi chuyển UNBOUND |
-| Unbind backend timeout | UNBINDING/UNBIND_RETRYABLE | Tra cứu backend trước khi gửi revoke lại |
-| Deprovision thấy binding UNBINDING | Instance vẫn ACTIVE; deprovision trả 422 | Chờ unbind hoàn tất rồi thử lại |
+| Bind created principal successfully, secret reference not saved | CREATING or BIND_FAILED_NEEDS_RECONCILE | Look up principal by ownership metadata; finish saving or revoke partial creation |
+| Bind failed before creating resources | FAILED_CLEANED after confirming no resources exist | Allow retry per policy |
+| Unbind revoked successfully, DB not updated | UNBINDING | Retry checking principal is absent, then transition to UNBOUND |
+| Unbind backend timeout | UNBINDING/UNBIND_RETRYABLE | Query backend before resending revoke |
+| Deprovision sees binding UNBINDING | Instance stays ACTIVE; deprovision returns 422 | Wait for unbind to complete, then retry |
 
-Worker/reconciler cần sử dụng cùng idempotency key hoặc binding ownership ID để không tạo thêm principal khi phục hồi. Khi chưa xác định được credential đã bị revoke hay chưa, broker phải giữ trạng thái chặn deprovision.
+Workers/reconcilers must use the same idempotency key or binding ownership ID so they do not create additional principals during recovery. While it is undetermined whether credentials have been revoked, the broker must preserve the state that blocks deprovision.
 
-## 12. Tránh deadlock và khóa kéo dài
+## 12. Avoiding deadlocks and long-held locks
 
-Các thao tác vòng đời có thể cần khóa nhiều bản ghi. Nếu thứ tự khóa khác nhau giữa bind, unbind và deprovision, database có thể phát hiện deadlock.
+Lifecycle operations may need to lock multiple records. If locking order differs among bind, unbind, and deprovision, the database may detect deadlocks.
 
-Một quy ước hữu ích:
+A useful convention:
 
-1. Khóa service instance trước.
-2. Sau đó khóa binding theo thứ tự binding ID ổn định nếu cần nhiều binding.
-3. Cuối cùng cập nhật operation/quota record theo thứ tự nhất quán đã định nghĩa.
+1. Lock the service instance first.
+2. Then lock bindings in a stable binding ID order if multiple bindings are needed.
+3. Finally update operation/quota records in a consistently defined order.
 
-Giữ transaction ngắn và không gọi API mạng khi đang giữ row lock. Nếu phải thực hiện nhiều bước remote, dùng trạng thái trung gian như CREATING, UNBINDING hoặc DEPROVISIONING cùng outbox/worker. Trạng thái trung gian vừa ngăn request cạnh tranh, vừa cho phép hệ thống phục hồi sau khi process dừng.
+Keep transactions short and never make network API calls while holding a row lock. If multiple remote steps are required, use intermediate states such as CREATING, UNBINDING, or DEPROVISIONING together with an outbox/worker. Intermediate states both prevent contending requests and allow the system to recover after a process stops.
 
-Nếu dùng distributed lock, cần lease/expiry và fencing token hoặc version để worker cũ không tiếp tục ghi state sau khi lock đã hết hạn và worker mới đã nhận việc. Lock hết hạn không chứng minh thao tác remote trước đó chưa xảy ra; worker mới vẫn phải reconcile backend.
+If using a distributed lock, require lease/expiry and a fencing token or version so an old worker cannot continue writing state after the lock expired and a new worker took over. Lock expiration does not prove the earlier remote call did not happen; the new worker must still reconcile the backend.
 
-## 13. Xử lý lỗi và ánh xạ response
+## 13. Error handling and response mapping
 
-Broker cần phân biệt lỗi do thứ tự vòng đời với lỗi phụ thuộc:
+The broker must distinguish lifecycle ordering errors from dependency errors:
 
-| Tình huống | Phản hồi/hướng xử lý |
+| Scenario | Response/handling approach |
 |---|---|
-| Deprovision khi còn binding | 422 Unprocessable Entity theo semantics OSB |
-| Unbind thành công | 200 OK |
-| Unbind binding đã biến mất | 410 Gone theo semantics unbind |
-| Deprovision hoàn tất đồng bộ | 200 OK |
-| Deprovision đã nhận và xử lý async | 202 Accepted nếu nền tảng cho phép |
-| Instance đã deprovision | 410 Gone theo semantics deprovision |
-| Database/secret manager tạm thời không truy cập được | Lỗi phụ thuộc phù hợp; không giả định đã thu hồi |
-| Hai thao tác cạnh tranh làm version thay đổi | Đọc lại state và trả kết quả phù hợp, không ghi đè state mới |
+| Deprovision while bindings remain | 422 Unprocessable Entity per OSB semantics |
+| Unbind succeeds | 200 OK |
+| Unbind binding already gone | 410 Gone per unbind semantics |
+| Deprovision completes synchronously | 200 OK |
+| Deprovision accepted and processed async | 202 Accepted if permitted by platform |
+| Instance already deprovisioned | 410 Gone per deprovision semantics |
+| Database/secret manager temporarily unreachable | Appropriate dependency error; do not assume revoked |
+| Two concurrent operations changed version | Re-read state and return appropriate result; do not overwrite newer state |
 
-Mã response cụ thể cần được kiểm tra với phiên bản OSB mà broker công bố. Không biến lỗi database thành 410 Gone; không trả 200 cho unbind khi credential vẫn còn hiệu lực; không trả 202 cho unbind nếu API/framework không hỗ trợ asynchronous binding operation.
+Specific response codes must be verified against the OSB version advertised by the broker. Do not turn database errors into 410 Gone; do not return 200 for unbind while credentials remain valid; do not return 202 for unbind if the API/framework does not support asynchronous binding operations.
 
-## 14. Kiểm thử thứ tự và concurrency
+## 14. Testing ordering and concurrency
 
-Unit test cho policy là chưa đủ. Cần kiểm tra transaction, nhiều request đồng thời và kết quả backend:
+Unit tests for policies are not enough. You need to test transactions, concurrent requests, and backend outcomes:
 
-| Ca kiểm thử | Kết quả mong đợi |
+| Test case | Expected outcome |
 |---|---|
-| Instance có một binding BOUND, nhận deprovision | Trả 422; instance không chuyển DEPROVISIONING |
-| Unbind thành công rồi deprovision | Instance chỉ được xóa sau khi binding thành UNBOUND |
-| Bind và deprovision đến đồng thời | Chỉ một bên thắng khóa; không có binding mới sau khi instance bắt đầu deprovision |
-| Unbind và deprovision đến đồng thời | Deprovision bị chặn cho đến khi revoke hoàn tất |
-| Binding ở CREATING | Deprovision xem như còn binding và từ chối |
-| Binding ở UNBINDING hoặc UNBIND_FAILED | Deprovision tiếp tục bị chặn |
-| Hai request deprovision đồng thời | Chỉ một operation hoạt động cho instance |
-| Hai request bind cùng binding ID | Không tạo hai principal hoặc hai secret |
-| Backend revoke thành công nhưng DB update lỗi | Retry/reconcile chuyển binding sang UNBOUND |
-| Worker deprovision dừng giữa cleanup | Reconciler tiếp tục mà không bỏ qua binding còn hoạt động |
-| Request đến từ tenant khác | Không tiết lộ binding hoặc instance và không gọi backend |
-| Instance đã deprovision | Request lặp nhận response theo semantics đã định nghĩa |
+| Instance has one BOUND binding, receives deprovision | Returns 422; instance does not transition to DEPROVISIONING |
+| Unbind succeeds then deprovision | Instance is deleted only after binding becomes UNBOUND |
+| Bind and deprovision arrive concurrently | Only one side wins the lock; no new bindings after instance starts deprovisioning |
+| Unbind and deprovision arrive concurrently | Deprovision is blocked until revocation finishes |
+| Binding in CREATING | Deprovision treats it as an existing binding and rejects |
+| Binding in UNBINDING or UNBIND_FAILED | Deprovision remains blocked |
+| Two concurrent deprovision requests | Only one active operation for the instance |
+| Two bind requests with same binding ID | Does not create two principals or two secrets |
+| Backend revoke succeeds but DB update fails | Retry/reconcile transitions binding to UNBOUND |
+| Deprovision worker stops mid-cleanup | Reconciler resumes without skipping active bindings |
+| Request arrives from another tenant | Does not disclose binding or instance and does not call backend |
+| Instance already deprovisioned | Repeated request receives response per defined semantics |
 
-Nên dùng integration test với database thật hoặc container test để xác minh SELECT FOR UPDATE, optimistic locking, unique constraint và transaction isolation. Test concurrency nên tạo nhiều request song song và kiểm tra invariant cuối cùng:
+Use integration tests with a real database or test containers to verify SELECT FOR UPDATE, optimistic locking, unique constraints, and transaction isolation. Concurrency tests should issue multiple parallel requests and check final invariants:
 
-- Instance ở DEPROVISIONING/DEPROVISIONED thì không có binding active.
-- Instance không bị deprovision nếu còn binding chưa terminal.
-- Mỗi binding chỉ có một principal/credential đang được quản lý.
-- Mỗi instance chỉ có một deprovision operation đang hoạt động.
-- Quota và secret reference không bị giải phóng hoặc xóa nhiều lần ngoài ý muốn.
+- An instance in DEPROVISIONING/DEPROVISIONED has no active bindings.
+- An instance is not deprovisioned if any non-terminal binding remains.
+- Each binding has only one managed principal/credential.
+- Each instance has at most one active deprovision operation.
+- Quotas and secret references are not released or deleted multiple times unintentionally.
 
-## 15. Những sai lầm thường gặp
+## 15. Common mistakes
 
-- Xóa service instance trước khi unbind tất cả consumer.
-- Chỉ đếm binding BOUND mà bỏ qua CREATING hoặc UNBINDING.
-- Kiểm tra không có binding rồi chuyển trạng thái instance trong hai transaction tách rời.
-- Cho phép bind mới sau khi deprovision đã bắt đầu.
-- Giữ database transaction mở trong lúc gọi API backend.
-- Xóa binding record trước khi revoke credential thực tế.
-- Coi timeout là bằng chứng unbind đã thành công.
-- Tạo operation deprovision mới cho mỗi request lặp.
-- Dùng distributed lock không có fencing/version để chặn worker cũ.
-- Trả 200 hoặc 202 khi chưa đạt điều kiện của hợp đồng OSB.
+- Deleting the service instance before unbinding all consumers.
+- Counting only BOUND bindings while ignoring CREATING or UNBINDING.
+- Checking that no bindings exist and transitioning instance state in two separate transactions.
+- Allowing new binds after deprovision has started.
+- Holding a database transaction open while calling backend APIs.
+- Deleting the binding record before actually revoking credentials.
+- Treating a timeout as proof that unbind succeeded.
+- Creating a new deprovision operation for each repeated request.
+- Using a distributed lock without fencing/versioning to block old workers.
+- Returning 200 or 202 before satisfying OSB contract conditions.
 
-## Kết luận
+## Conclusion
 
-Thứ tự an toàn là unbind mọi consumer trước, xác nhận không còn binding chưa terminal, rồi mới deprovision service instance. OSB yêu cầu broker từ chối deprovision khi instance còn binding bằng 422 Unprocessable Entity. Để bảo vệ thứ tự này khi request đến đồng thời, bind, unbind và deprovision phải cùng đồng bộ trên trạng thái instance; transaction cần bảo đảm việc kiểm tra binding và chuyển instance sang DEPROVISIONING là một quyết định nguyên tử. Kết hợp trạng thái trung gian, operation bền vững, idempotency, checkpoint và reconcile giúp broker Spring Cloud thu hồi credentials đúng lúc, không tạo binding mới trong lúc xóa instance và phục hồi an toàn sau timeout hoặc lỗi một phần.
+The safe order is to unbind every consumer first, confirm no non-terminal bindings remain, and only then deprovision the service instance. OSB requires the broker to reject deprovision while an instance still has bindings with 422 Unprocessable Entity. To protect this order when requests arrive concurrently, bind, unbind, and deprovision must all synchronize on the instance state; the transaction must ensure checking bindings and transitioning the instance to DEPROVISIONING is an atomic decision. Combining intermediate states, durable operations, idempotency, checkpoints, and reconciliation enables a Spring Cloud broker to revoke credentials on time, avoid creating new bindings during instance deletion, and recover safely from timeouts or partial failures.

@@ -1,58 +1,58 @@
-# Phân biệt nạp qua API với đọc file được gắn vào Pod
+# Distinguish Loading via API from Reading Mounted Pod Files
 
-## Mục tiêu và tình huống
+## Objectives and Scenario
 
-Trong chương **Nạp Config Data** của module **SPRING_CLOUD_KUBERNETES**, cùng một ConfigMap hoặc Secret có thể đến ứng dụng Spring qua những đường khác nhau. Cần xác định thành phần đọc dữ liệu, quyền nó sử dụng và thời điểm dữ liệu trở thành cấu hình của ứng dụng.
+In the **Config Data Loading** chapter of the **SPRING_CLOUD_KUBERNETES** module, the same ConfigMap or Secret can reach a Spring application through different paths. You must identify which component reads the data, which permissions it uses, and when the data becomes application configuration.
 
-Bài này dùng dịch vụ `shipping-demo`, có thông báo `shipping.banner` và giới hạn `shipping.max-packages`. Ta triển khai hai biến thể: `shipping-api` đọc ConfigMap bằng Kubernetes client; `shipping-volume` đọc một file YAML do Kubernetes gắn vào container. Kết quả nghiệp vụ mong đợi giống nhau, nhưng dependency, quyền và cách chẩn đoán khác nhau.
+This lesson uses the `shipping-demo` service, which has a `shipping.banner` message and a `shipping.max-packages` limit. We deploy two variants: `shipping-api` reads the ConfigMap using a Kubernetes client; `shipping-volume` reads a YAML file mounted into the container by Kubernetes. The expected business result is identical, while dependencies, permissions, and diagnostics differ.
 
-Mục tiêu là chọn đúng phần tích hợp Spring cần dùng. DiscoveryClient, Spring Cloud LoadBalancer và Configuration Watcher giải quyết các nhu cầu riêng; việc nhận cấu hình từ Kubernetes không tự tạo ra nhu cầu bật cả ba.
+The goal is to pick the exact Spring integration needed. DiscoveryClient, Spring Cloud LoadBalancer, and Configuration Watcher address separate needs; receiving configuration from Kubernetes does not by itself require enabling all three.
 
-## 1. Hai đường đi của dữ liệu
+## 1. Two Paths for Data
 
-### Đường A: ứng dụng nạp qua Kubernetes API
+### Path A: Application Loads via the Kubernetes API
 
 ```mermaid
 flowchart LR
     A[Spring Config Data] --> B[Spring Cloud Kubernetes client]
-    B -->|Danh tính và quyền của ứng dụng| C[Kubernetes API server]
-    C --> D[ConfigMap hoặc Secret]
-    D --> E[PropertySource trong Environment]
-    E --> F[Giá trị được bind vào bean]
+    B -->|Application identity and permissions| C[Kubernetes API server]
+    C --> D[ConfigMap or Secret]
+    D --> E[PropertySource in Environment]
+    E --> F[Values bound to beans]
 ```
 
-Tiến trình Java tham gia truy cập API. Nó cần client, thông tin kết nối, danh tính được chấp nhận và quyền đối với tài nguyên đích. Trong Pod, danh tính thường được cung cấp bằng ServiceAccount.
+The Java process participates in API access. It needs a client, connection details, an accepted identity, and permissions on the target resource. Inside a Pod, identity is typically supplied via a ServiceAccount.
 
-### Đường B: ứng dụng đọc file được gắn vào Pod
+### Path B: Application Reads Files Mounted into the Pod
 
 ```mermaid
 flowchart LR
-    A[ConfigMap hoặc Secret] --> B[Kubelet lấy dữ liệu]
-    B --> C[Volume trong container]
-    C --> D[Spring Boot đọc file hoặc configtree]
-    D --> E[PropertySource trong Environment]
-    E --> F[Giá trị được bind vào bean]
+    A[ConfigMap or Secret] --> B[Kubelet retrieves data]
+    B --> C[Volume in container]
+    C --> D[Spring Boot reads file or configtree]
+    D --> E[PropertySource in Environment]
+    E --> F[Values bound to beans]
 ```
 
-Kubernetes chuẩn bị volume; Java đọc đường dẫn trong filesystem của container. Việc dữ liệu ban đầu nằm trong một Kubernetes object không có nghĩa tiến trình Java đã gọi API để lấy dữ liệu đó.
+Kubernetes prepares the volume; Java reads a path from the container filesystem. The fact that data originates in a Kubernetes object does not mean the Java process called the API to fetch it.
 
-Tài liệu Kubernetes phân biệt việc dùng ConfigMap qua volume với việc ứng dụng truy cập API trực tiếp. Volume tham chiếu ConfigMap trong namespace của Pod; truy cập API có thể đọc namespace khác khi cấu hình và quyền cho phép. [Các cách Pod sử dụng ConfigMap](https://kubernetes.io/docs/concepts/configuration/configmap/).
+Kubernetes documentation distinguishes consuming a ConfigMap via a volume from an application accessing the API directly. A volume references a ConfigMap in the Pod's namespace; API access can read another namespace when configuration and permissions allow. [Ways a Pod consumes a ConfigMap](https://kubernetes.io/docs/concepts/configuration/configmap/).
 
-| Tiêu chí | Nạp qua API | Đọc file được gắn vào Pod |
+| Criterion | Loading via API | Reading files mounted in the Pod |
 | --- | --- | --- |
-| Thành phần đọc cho ứng dụng | Kubernetes client trong tiến trình Java | Bộ đọc file của Spring Boot |
-| Đầu vào ứng dụng biết | Tên tài nguyên, namespace, cấu hình client | Đường dẫn file hoặc thư mục |
-| Import điển hình | `kubernetes:` | `file:` hoặc `configtree:` |
-| Tích hợp Kubernetes trong Java | Cần cho đường đọc này | Không cần chỉ để đọc file |
-| Quyền cần đánh giá | Xác thực và RBAC của client | Quyền đọc file; quyền của hạ tầng cung cấp volume |
-| Điểm tìm lỗi ban đầu | Log truy cập API và nạp PropertySource | Sự kiện mount, đường dẫn và quyền filesystem |
-| Khi nguồn thay đổi | Cần thiết kế lần đọc lại và cập nhật bean | Cần phân biệt file được cập nhật với bean được cập nhật |
+| Reader component for the app | Kubernetes client in the Java process | Spring Boot's file reader |
+| Inputs the app knows | Resource name, namespace, client configuration | File or directory path |
+| Typical import | `kubernetes:` | `file:` or `configtree:` |
+| Kubernetes integration in Java | Required for this reading path | Not required solely to read files |
+| Permissions to evaluate | Client authentication and RBAC | File read permissions; permissions of the volume-provisioning infrastructure |
+| Initial troubleshooting focus | API access logs and PropertySource loading | Mount events, paths, and filesystem permissions |
+| When source changes | Must design re-reading and bean updates | Must distinguish updated file from updated bean |
 
-Cả hai đường đều còn phụ thuộc Kubernetes ở tầng cung cấp dữ liệu. Đường file giúp Java không phải trực tiếp gọi API cho việc đọc cấu hình; nó không biến việc chuẩn bị và cập nhật volume thành hoạt động độc lập với cluster.
+Both paths still depend on Kubernetes at the data-provisioning layer. The file path relieves Java from directly calling the API to read configuration; it does not make volume provisioning and updates independent of the cluster.
 
-## 2. Chuẩn bị một nguồn dữ liệu chung
+## 2. Prepare a Shared Data Source
 
-Giả sử namespace `learning` đã tồn tại. ConfigMap dùng chung cho hai biến thể:
+Assume the `learning` namespace already exists. Shared ConfigMap for both variants:
 
 ```yaml
 apiVersion: v1
@@ -63,20 +63,20 @@ metadata:
 data:
   application.yaml: |-
     shipping:
-      banner: "Sẵn sàng giao hàng"
+      banner: "Ready for shipping"
       max-packages: 12
 ```
 
-Có hai lớp YAML: lớp ngoài mô tả Kubernetes object; phần chuỗi dưới `data.application.yaml` là cấu hình ứng dụng. Với đường API, Spring Cloud Kubernetes diễn giải nội dung cấu hình theo cơ chế PropertySource. Với đường volume, Kubernetes tạo file chứa phần chuỗi đó, rồi Spring Boot phân tích file.
+There are two YAML layers: the outer layer describes the Kubernetes object; the string under `data.application.yaml` is the application configuration. With the API path, Spring Cloud Kubernetes interprets the configuration content via the PropertySource mechanism. With the volume path, Kubernetes creates a file containing that string, and Spring Boot parses the file.
 
-Ví dụ chọn một khóa duy nhất mang nội dung YAML để tránh lẫn giữa kiểu đóng gói một file và kiểu mỗi khóa một giá trị. Sau khi được đọc đúng, môi trường ứng dụng cần có:
+The example picks a single key holding YAML content to avoid mixing single-file packaging with one-key-per-value packaging. Once read properly, the application environment should contain:
 
 ```properties
-shipping.banner=Sẵn sàng giao hàng
+shipping.banner=Ready for shipping
 shipping.max-packages=12
 ```
 
-Để quan sát giá trị, dùng một ứng dụng Spring Boot web với Actuator và Bean Validation. Ví dụ Java trên Java 17 trở lên:
+To observe the values, use a Spring Boot web application with Actuator and Bean Validation. Java example on Java 17 or later:
 
 ```java
 package com.example.shipping;
@@ -121,9 +121,9 @@ public class ShippingApplication {
 }
 ```
 
-Các dependency chung là `spring-boot-starter-web`, `spring-boot-starter-actuator` và `spring-boot-starter-validation`. Record giữ cấu hình đã bind khi tạo bean; ví dụ chưa có cơ chế refresh.
+Shared dependencies are `spring-boot-starter-web`, `spring-boot-starter-actuator`, and `spring-boot-starter-validation`. The record holds the configuration bound at bean creation; the example does not yet include a refresh mechanism.
 
-Nội dung cơ sở của `application.yaml` đóng gói cùng ứng dụng:
+Base `application.yaml` packaged with the application:
 
 ```yaml
 spring:
@@ -141,13 +141,13 @@ management:
         enabled: true
 ```
 
-Không đặt giá trị mặc định cho hai thuộc tính nghiệp vụ trong ví dụ. Validation giúp phát hiện trường hợp cấu hình cần thiết chưa đến ứng dụng. Endpoint chỉ trả dữ liệu không nhạy cảm của bài tập; không dùng cách này để hiển thị Secret.
+No defaults are set for the two business properties in the example. Validation helps catch cases where required configuration has not reached the application. The endpoint returns only non-sensitive exercise data; do not use this pattern to display Secrets.
 
-## 3. Biến thể API: Java chủ động lấy ConfigMap
+## 3. API Variant: Java Actively Fetches the ConfigMap
 
-### Dependency và khai báo import
+### Dependencies and Import Declaration
 
-Bổ sung starter sau vào POM đã quản lý version bằng bộ Spring Boot, Spring Cloud release train tương thích:
+Add the following starter to a POM whose versions are managed by a compatible Spring Boot and Spring Cloud release train:
 
 ```xml
 <dependency>
@@ -156,9 +156,9 @@ Bổ sung starter sau vào POM đã quản lý version bằng bộ Spring Boot, 
 </dependency>
 ```
 
-Nếu dự án chọn Kubernetes Java Client chính thức, thay bằng `spring-cloud-starter-kubernetes-client-config`. Chọn một họ client; không kết hợp hai họ. Starter `*-config` phục vụ việc đọc cấu hình, khác với starter discovery hoặc `*-all`. [Các starter Spring Cloud Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/getting-started.html).
+If the project chooses the official Kubernetes Java Client, replace it with `spring-cloud-starter-kubernetes-client-config`. Pick one client family; do not mix the two. The `*-config` starter handles configuration reading, distinct from discovery or `*-all` starters. [Spring Cloud Kubernetes starters](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/getting-started.html).
 
-Nối document sau vào `application.yaml` cơ sở:
+Append the following document to the base `application.yaml`:
 
 ```yaml
 ---
@@ -181,13 +181,13 @@ spring:
         enabled: false
 ```
 
-`kubernetes:` chọn cơ chế import của Spring Cloud Kubernetes. Không cần mount `shipping-config` vào container cho đường đọc này. Tên và namespace được truyền riêng; không biến chuỗi import thành đường dẫn filesystem hoặc tự nối tên ConfigMap vào nó.
+`kubernetes:` selects Spring Cloud Kubernetes' import mechanism. There is no need to mount `shipping-config` into the container for this read path. Name and namespace are passed separately; do not turn the import string into a filesystem path or append the ConfigMap name to it yourself.
 
-Đây là cơ chế Config Data được tài liệu Spring Cloud Kubernetes nhánh 3.3 mô tả; cần đối chiếu tài liệu theo bộ version đang dùng. Không kết hợp nó với việc nạp Kubernetes PropertySource bằng legacy bootstrap. [Kubernetes PropertySource và Config Data](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config.html).
+This is the Config Data mechanism described in the Spring Cloud Kubernetes 3.3 branch documentation; cross-check the docs for your active version set. Do not combine it with loading Kubernetes PropertySources via legacy bootstrap. [Kubernetes PropertySource and Config Data](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config.html).
 
-### ServiceAccount và quyền đọc
+### ServiceAccount and Read Permissions
 
-Manifest cho đường API, dùng image đã chứa starter config và Java ở trên:
+Manifest for the API path, using an image containing the config starter and Java code above:
 
 ```yaml
 apiVersion: v1
@@ -255,17 +255,17 @@ spec:
               port: http
 ```
 
-Thay image mẫu bằng image thực tế. Role giới hạn trong namespace `learning`, nhưng `list` cho phép liệt kê ConfigMap của namespace đó; đây không phải chính sách chỉ đọc duy nhất một tên. Quyền thực tế phải phù hợp đường gọi mà client sử dụng. Ví dụ chưa theo dõi thay đổi nên không cấp `watch` và không cấp quyền đọc Secret.
+Replace the placeholder image with a real image. The Role is scoped to the `learning` namespace, while `list` permits listing ConfigMaps in that namespace; this is not a policy restricted to a single resource name. Actual permissions must match the call path used by the client. Because the example does not watch changes yet, it grants neither `watch` nor Secret read permissions.
 
-`config.fail-fast: true` phục vụ xử lý lỗi nạp ConfigMap. Nó không thay thế validation cho thuộc tính bắt buộc; việc nguồn thiếu dữ liệu được xử lý thế nào còn phụ thuộc loader và phiên bản. [Cấu hình nguồn và xử lý lỗi nạp ConfigMap](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/configmap-propertysource.html).
+`config.fail-fast: true` handles ConfigMap loading errors. It does not replace validation for required properties; how a source missing data is handled also depends on the loader and version. [Source configuration and ConfigMap loading error handling](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/configmap-propertysource.html).
 
-Khi chỉ nạp lúc khởi động, không có cơ sở để nói mỗi request nghiệp vụ đều gọi lại Kubernetes API. Sau khi bean đã nhận cấu hình, nó có thể tiếp tục dùng giá trị đó; các tính năng khác có thể có vòng gọi API riêng.
+When loading only at startup, there is no basis to claim every business request re-calls the Kubernetes API. Once a bean has received configuration, it can continue using those values; other features may have their own API call loops.
 
-## 4. Biến thể volume: Java chỉ đọc file
+## 4. Volume Variant: Java Only Reads Files
 
-### Chọn đúng bộ đọc file
+### Choose the Right File Reader
 
-Biến thể này có cùng Java và dependency chung, nhưng không cần starter Kubernetes config cho việc đọc file. Nối document sau vào `application.yaml` cơ sở, hoặc đóng gói nó trong image riêng của biến thể volume:
+This variant shares the same Java code and common dependencies, but does not need a Kubernetes config starter for file reading. Append the following document to the base `application.yaml`, or package it in a separate image for the volume variant:
 
 ```yaml
 ---
@@ -276,9 +276,9 @@ spring:
     import: "file:/etc/shipping/application.yaml"
 ```
 
-Khi dùng một file YAML chứa nhiều thuộc tính, `file:` là lựa chọn tương ứng. Đường dẫn phải là đường dẫn mà tiến trình trong container nhìn thấy, không phải đường dẫn trên máy lập trình hay trên node.
+When using a YAML file containing multiple properties, `file:` is the matching choice. The path must be the path visible to the process inside the container, not a path on the developer's machine or on the node.
 
-Manifest cho Deployment thứ hai:
+Manifest for the second Deployment:
 
 ```yaml
 apiVersion: apps/v1
@@ -324,49 +324,49 @@ spec:
                 path: application.yaml
 ```
 
-Kết quả mong đợi trong container:
+Expected layout inside the container:
 
 ```text
 /etc/shipping/
 └── application.yaml
 ```
 
-File có nội dung:
+File contents:
 
 ```yaml
 shipping:
-  banner: "Sẵn sàng giao hàng"
+  banner: "Ready for shipping"
   max-packages: 12
 ```
 
-Đường volume trong ví dụ không có import `kubernetes:` đang hoạt động và không dùng Kubernetes client. Nếu giữ cả document `api` lẫn `volume` trong cùng artifact, chỉ bật profile tương ứng; không bật đồng thời để rồi khó xác định nguồn nào cung cấp giá trị.
+The volume path in the example has no active `kubernetes:` import and uses no Kubernetes client. If keeping both the `api` and `volume` documents in the same artifact, activate only the corresponding profile; do not activate both at once and make it hard to tell which source supplied a value.
 
-### Vì sao không cần Role đọc ConfigMap cho Java?
+### Why Does Java Not Need a ConfigMap-Reading Role?
 
-Kubelet cung cấp dữ liệu theo khai báo Pod; việc lấy dữ liệu này không phải request đọc ConfigMap do tiến trình Java gửi dưới ServiceAccount của nó. Vì vậy, không cấp Role `get/list configmaps` cho ứng dụng chỉ để sửa lỗi đọc một file đã được mount.
+The kubelet supplies the data according to the Pod declaration; fetching this data is not a ConfigMap read request sent by the Java process under its ServiceAccount. Therefore, do not grant a `get/list configmaps` Role to the application just to fix an issue reading a mounted file.
 
-`automountServiceAccountToken: false` ngăn tự động đưa thông tin xác thực ServiceAccount vào Pod. Đây là lựa chọn phù hợp khi workload của ví dụ không cần dùng danh tính đó để gọi API. Nó không ngăn volume ConfigMap trong manifest được cung cấp. Tuy nhiên, không áp dụng máy móc nếu workload còn dùng DiscoveryClient hoặc thành phần khác cần token. [Danh tính ServiceAccount trong Pod](https://kubernetes.io/docs/concepts/security/service-accounts/).
+`automountServiceAccountToken: false` prevents automatically injecting ServiceAccount credentials into the Pod. This is appropriate when the example workload does not need to use that identity to call the API. It does not block the ConfigMap volume in the manifest from being provisioned. However, do not apply this mechanically if the workload also uses DiscoveryClient or another component requiring a token. [ServiceAccount identity in a Pod](https://kubernetes.io/docs/concepts/security/service-accounts/).
 
-Bảo vệ quyền tạo và sửa workload vẫn cần thiết: một người có khả năng sửa Pod template có thể thay đổi tài nguyên được tham chiếu và cách chúng được gắn. Không có Role đọc API cho Java không đồng nghĩa dữ liệu mount nằm ngoài mô hình phân quyền và quản trị cluster.
+Protecting permissions to create and edit workloads remains essential: anyone able to modify a Pod template can change referenced resources and how they are mounted. Having no API-reading Role for Java does not put mounted data outside the cluster's authorization and governance model.
 
-## 5. File YAML và configtree là hai hình dạng khác nhau
+## 5. YAML Files and configtree Are Two Different Shapes
 
-`file:` và `configtree:` đều có thể phục vụ đường đọc filesystem, nhưng chúng không diễn giải cùng một dữ liệu đầu vào.
+Both `file:` and `configtree:` can serve the filesystem reading path, yet they do not interpret the same input data.
 
-| Hình dạng trong container | Giá trị cần đưa vào Environment | Import |
+| Shape in container | Values to bring into Environment | Import |
 | --- | --- | --- |
-| File `/etc/shipping/application.yaml` chứa cây YAML `shipping: ...` | Các khóa được phân tích từ YAML | `file:/etc/shipping/application.yaml` |
-| File `/etc/shipping-values/shipping.banner` chứa một thông báo; file `shipping.max-packages` chứa `12` | Tên file tạo tên thuộc tính, nội dung tạo giá trị | `configtree:/etc/shipping-values/` |
+| File `/etc/shipping/application.yaml` containing YAML tree `shipping: ...` | Keys parsed from YAML | `file:/etc/shipping/application.yaml` |
+| File `/etc/shipping-values/shipping.banner` containing a message; file `shipping.max-packages` containing `12` | Filenames form property names; contents form values | `configtree:/etc/shipping-values/` |
 
-Ví dụ cấu trúc thứ hai:
+Example of the second structure:
 
 ```text
 /etc/shipping-values/
-├── shipping.banner          # nội dung: Sẵn sàng giao hàng
-└── shipping.max-packages    # nội dung: 12
+├── shipping.banner          # content: Ready for shipping
+└── shipping.max-packages    # content: 12
 ```
 
-Cấu hình tương ứng:
+Corresponding configuration:
 
 ```yaml
 spring:
@@ -374,14 +374,14 @@ spring:
     import: "configtree:/etc/shipping-values/"
 ```
 
-Không dùng `configtree:` trỏ đến thư mục chỉ có file `application.yaml` rồi kỳ vọng nội dung YAML tự được phân tích thành các khóa `shipping.*`. Tương tự, `file:` không biến cả thư mục gồm các giá trị riêng lẻ thành cây thuộc tính theo tên file. [Hai kiểu volume và Configuration Trees của Spring Boot](https://docs.spring.io/spring-boot/3.3/reference/features/external-config.html#features.external-config.files.configtrees).
+Do not point `configtree:` at a directory containing only `application.yaml` and expect the YAML content to be parsed into `shipping.*` keys automatically. Likewise, `file:` does not turn a directory of individual value files into a filename-keyed property tree. [Two volume shapes and Spring Boot Configuration Trees](https://docs.spring.io/spring-boot/3.3/reference/features/external-config.html#features.external-config.files.configtrees).
 
-### Áp dụng với Secret
+### Applying to Secrets
 
-Giả sử Secret `shipping-credentials` đã được quản lý riêng trong namespace `learning`, có khóa `partner.token`. Có thể gắn dữ liệu đó thành file thay vì bật đọc Secret qua API trong Java:
+Suppose the `shipping-credentials` Secret is managed separately in the `learning` namespace and has the `partner.token` key. You can mount that data as a file instead of enabling API Secret reading in Java:
 
 ```yaml
-# Phần bổ sung trong spec.template.spec của Deployment
+# Addition in Deployment's spec.template.spec
 volumes:
   - name: partner-credentials
     secret:
@@ -392,7 +392,7 @@ volumes:
           path: partner.token
 ```
 
-Container cần mount volume này vào thư mục riêng:
+The container needs to mount this volume at a dedicated directory:
 
 ```yaml
 volumeMounts:
@@ -401,7 +401,7 @@ volumeMounts:
     readOnly: true
 ```
 
-Phần cấu hình ứng dụng có thể khai báo:
+The application configuration can declare:
 
 ```yaml
 spring:
@@ -411,52 +411,52 @@ spring:
       - "configtree:/etc/shipping-secrets/"
 ```
 
-Trong trường hợp này, `partner.token` trở thành thuộc tính từ nội dung file. Dữ liệu Secret trong volume đã được Kubernetes đưa về dạng nội dung sử dụng; ứng dụng không tự giải mã Base64 thêm lần nữa chỉ vì nguồn là Secret.
+In this case, `partner.token` becomes a property from the file content. Secret data in the volume has already been materialized into usable content by Kubernetes; the application does not Base64-decode it again just because the source is a Secret.
 
-Volume Secret giới hạn được container nào nhận mount, nhưng container nhận mount vẫn đọc được dữ liệu theo quyền filesystem. Cần xét user/group thực tế, quyền file và phạm vi mount; không in token để kiểm chứng đường đọc. Secret cũng không trở thành dữ liệu được mã hóa chỉ vì trường `data` có biểu diễn Base64. [Secret và cách cung cấp qua volume](https://kubernetes.io/docs/concepts/configuration/secret/).
+A Secret volume restricts which containers receive the mount, yet a container receiving the mount can read the data per filesystem permissions. Review actual user/group IDs, file modes, and mount scope; never print tokens to verify the reading path. Nor does a Secret become encrypted data merely because its `data` field uses Base64 encoding. [Secrets and volume delivery](https://kubernetes.io/docs/concepts/configuration/secret/).
 
-## 6. Khi cấu hình thay đổi, dữ liệu nào thực sự thay đổi?
+## 6. When Configuration Changes, What Data Actually Changes?
 
-Có ít nhất ba trạng thái cần quan sát:
+There are at least three states to observe:
 
-1. Giá trị trong ConfigMap hoặc Secret trên API server.
-2. Giá trị trong nguồn mà ứng dụng đọc: phản hồi client hoặc file được mount.
-3. Giá trị hiện được bean nghiệp vụ sử dụng.
+1. Values in the ConfigMap or Secret on the API server.
+2. Values in the source the application reads: client responses or mounted files.
+3. Values currently used by business beans.
 
-Đường API không tự có cơ chế cập nhật bean chỉ vì đã khai báo import. Đường volume cũng không tự cập nhật record `ShippingSettings` đang được controller giữ.
+The API path does not automatically gain a bean-update mechanism just by declaring an import. Nor does the volume path automatically update the `ShippingSettings` record held by the controller.
 
-| Cách cung cấp | Sau khi sửa nguồn Kubernetes | Điều chưa được bảo đảm |
+| Delivery method | After editing the Kubernetes source | What is not yet guaranteed |
 | --- | --- | --- |
-| API, chỉ cấu hình import ban đầu | Object trên cluster đã đổi | Ứng dụng đã đọc lại và bind lại bean |
-| Volume thư mục của ConfigMap/Secret | Nội dung được chiếu có thể cập nhật sau độ trễ | Mọi bean Spring đã nhận giá trị mới |
-| Mount một file bằng `subPath` | Object trên cluster đã đổi | File mount nhận cập nhật tự động |
-| Biến môi trường lấy từ ConfigMap | Object trên cluster đã đổi | Môi trường của container đang chạy đổi theo |
+| API, initial import config only | Object on the cluster has changed | Application has re-read and rebound beans |
+| ConfigMap/Secret directory volume | Projected contents may update after a delay | All Spring beans have received new values |
+| Single-file mount via `subPath` | Object on the cluster has changed | Mounted file receives automatic updates |
+| Environment variables from ConfigMap | Object on the cluster has changed | Environment of the running container changes along |
 
-Kubernetes mô tả việc cập nhật volume ConfigMap theo cơ chế có độ trễ; ConfigMap dùng qua biến môi trường cần restart Pod để nhận thay đổi. Mount bằng `subPath` không nhận cập nhật ConfigMap tự động. [Cập nhật dữ liệu ConfigMap trong Pod](https://kubernetes.io/docs/concepts/configuration/configmap/#mounted-configmaps-are-updated-automatically).
+Kubernetes documents that ConfigMap volume updates happen via an eventual-delay mechanism; ConfigMaps consumed via environment variables require restarting the Pod to receive changes. Mounts using `subPath` do not receive automatic ConfigMap updates. [Updating ConfigMap data in a Pod](https://kubernetes.io/docs/concepts/configuration/configmap/#mounted-configmaps-are-updated-automatically).
 
-Secret volume cũng có cơ chế cập nhật eventual consistency và ngoại lệ với `subPath`. Với một lần thay đổi thông tin nhạy cảm, phải xét thêm ứng dụng hoặc connection pool nào đã giữ bản cũ trong bộ nhớ. [Cập nhật Secret volume](https://kubernetes.io/docs/concepts/configuration/secret/#using-secrets-as-files-from-a-pod).
+Secret volumes also have an eventual-consistency update mechanism and the `subPath` exception. When rotating sensitive values, also check which application components or connection pools hold the old copy in memory. [Secret volume updates](https://kubernetes.io/docs/concepts/configuration/secret/#using-secrets-as-files-from-a-pod).
 
-Với ví dụ hiện tại, cách nhận cấu hình mới là rollout restart Deployment. Khi cần cập nhật động, phải thiết kế thêm cơ chế đọc lại nguồn và vòng đời bean phù hợp. Configuration Watcher có thể gửi thông báo refresh qua HTTP hoặc Spring Cloud Bus; nó là thành phần riêng với quyền và điều kiện chọn nguồn riêng. Thông báo cần đến sau khi dữ liệu mà ứng dụng sẽ đọc đã sẵn sàng, đặc biệt với volume có độ trễ cập nhật. [Spring Cloud Kubernetes Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/spring-cloud-kubernetes-configuration-watcher.html).
+With the current example, the way to receive new configuration is a rollout restart of the Deployment. When dynamic updates are needed, design an appropriate source re-read mechanism and compatible bean lifecycle. Configuration Watcher can send refresh notifications via HTTP or Spring Cloud Bus; it is a separate component with its own permissions and source-selection rules. Notifications must arrive after the data the application will read is ready, especially with volumes subject to propagation delay. [Spring Cloud Kubernetes Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/spring-cloud-kubernetes-configuration-watcher.html).
 
-Không dùng việc health endpoint trả `UP` để thay cho việc kiểm tra cấu hình nghiệp vụ. Readiness giúp điều phối lưu lượng theo các health group đã thiết lập; nó không mặc định chứng minh bean đang dùng phiên bản cấu hình mới nhất.
+Do not use a health endpoint returning `UP` as a substitute for checking business configuration. Readiness coordinates traffic based on configured health groups; it does not by default prove beans are using the latest configuration version.
 
-## 7. Thiếu dữ liệu: xác định lỗi nằm ở tầng nào
+## 7. Missing Data: Identify Which Layer Holds the Error
 
-Một lỗi mount có thể xảy ra trước khi tiến trình Java chạy. Ngược lại, file đã mount thành công vẫn có thể sai tên, sai nội dung hoặc không đọc được bởi user chạy Java.
+A mount error can happen before the Java process runs. Conversely, a successfully mounted file can still have the wrong name, wrong contents, or be unreadable by the user running Java.
 
-| Biểu hiện | Tầng cần xem trước | Hướng kiểm tra |
+| Symptom | Layer to check first | What to inspect |
 | --- | --- | --- |
-| Java báo `403 Forbidden` khi nạp cấu hình | Kubernetes API client | ServiceAccount, RoleBinding, namespace và quyền thực tế |
-| Client timeout hoặc lỗi TLS | Kết nối API của ứng dụng | Mạng, chứng chỉ và cấu hình client |
-| Container chờ, Pod có sự kiện `FailedMount` | Kubelet và volume | Tên nguồn, namespace, khóa trong `items` và sự kiện Pod |
-| Boot báo không tìm thấy location dạng `file:` | Spring Config Data và filesystem | `mountPath`, `items.path`, tên file và giá trị import |
-| File tồn tại nhưng báo không đủ quyền đọc | Filesystem trong container | UID/GID, mode, volume mount và security context |
-| YAML đọc được nhưng validation thất bại | Bind cấu hình nghiệp vụ | Tên thuộc tính, kiểu dữ liệu và ràng buộc |
-| Giá trị khác mong đợi dù nguồn đúng | Hợp nhất PropertySource | Biến môi trường, dòng lệnh, profile và nguồn khác cùng khóa |
+| Java reports `403 Forbidden` while loading config | Kubernetes API client | ServiceAccount, RoleBinding, namespace, and actual permissions |
+| Client timeout or TLS error | Application's API connectivity | Network, certificates, and client configuration |
+| Container waiting, Pod has `FailedMount` event | Kubelet and volume | Source name, namespace, keys in `items`, and Pod events |
+| Boot reports missing `file:` location | Spring Config Data and filesystem | `mountPath`, `items.path`, filename, and import value |
+| File exists but permission denied on read | Filesystem inside container | UID/GID, mode, volume mount, and security context |
+| YAML reads fine but validation fails | Business configuration binding | Property names, data types, and constraints |
+| Value differs from expected despite right source | PropertySource merging | Environment variables, CLI args, profiles, and other sources with the same key |
 
-### Hai loại optional không thay thế nhau
+### Two Kinds of optional Do Not Substitute for Each Other
 
-Trong manifest volume:
+In the volume manifest:
 
 ```yaml
 configMap:
@@ -464,9 +464,9 @@ configMap:
   optional: false
 ```
 
-Đây là yêu cầu Kubernetes phải cung cấp nguồn được tham chiếu. Với Secret không optional, Kubernetes không khởi động container cho đến khi nguồn cần thiết sẵn có; thiếu khóa được yêu cầu cũng có thể làm việc chuẩn bị thất bại. [Nguồn Secret bắt buộc và optional](https://kubernetes.io/docs/concepts/configuration/secret/#optional-secrets).
+This is a requirement that Kubernetes provide the referenced source. With a non-optional Secret, Kubernetes does not start the container until the required source is available; missing a required key can also cause setup to fail. [Required and optional Secret sources](https://kubernetes.io/docs/concepts/configuration/secret/#optional-secrets).
 
-Trong cấu hình Spring Boot:
+In Spring Boot configuration:
 
 ```yaml
 spring:
@@ -474,15 +474,15 @@ spring:
     import: "optional:file:/etc/shipping/local-overrides.yaml"
 ```
 
-Tiền tố này cho phép Spring tiếp tục khi location file phụ trợ không tồn tại. Nó không giúp container vượt qua lỗi Kubernetes chưa mount được một nguồn bắt buộc, vì Spring có thể chưa được chạy. Nó cũng không thay thế kiểm tra dữ liệu nghiệp vụ. [Optional Config Data locations](https://docs.spring.io/spring-boot/reference/features/external-config.html#features.external-config.files.optional-locations).
+This prefix lets Spring continue when an auxiliary file location does not exist. It does not let a container bypass Kubernetes failing to mount a required source, because Spring may not even have started yet. Nor does it replace business data validation. [Optional Config Data locations](https://docs.spring.io/spring-boot/reference/features/external-config.html#features.external-config.files.optional-locations).
 
-Với dữ liệu bắt buộc của bài tập, giữ volume không optional, import file không optional và validation cho thuộc tính. Đây là ba kiểm tra ở ba điểm khác nhau của luồng cung cấp cấu hình.
+For required data in this exercise, keep the volume non-optional, the file import non-optional, and property validation active. These are three checks at three distinct points in the configuration delivery pipeline.
 
-## 8. Thực hành quan sát hai đường đọc
+## 8. Practice Observing Both Read Paths
 
-Các lệnh bên dưới dành cho người học thực hiện trong cluster thử nghiệm sau khi chuẩn bị image và áp dụng những manifest tương ứng. Chúng không yêu cầu ứng dụng in toàn bộ Environment hay nội dung Secret.
+The commands below are for learners to execute in a test cluster after preparing images and applying the corresponding manifests. They do not require the application to print the full Environment or Secret contents.
 
-### Bước 1: kiểm tra trạng thái triển khai
+### Step 1: Check Deployment Status
 
 ```powershell
 kubectl get configmap shipping-config -n learning
@@ -491,7 +491,7 @@ kubectl rollout status deployment/shipping-volume -n learning
 kubectl get pods -n learning
 ```
 
-Hai Deployment phải dùng hai profile khác nhau. Kiểm tra log cho đường API:
+Both Deployments must use different profiles. Check logs for the API path:
 
 ```powershell
 kubectl logs deployment/shipping-api -n learning
@@ -500,9 +500,9 @@ kubectl auth can-i get configmaps -n learning --as=system:serviceaccount:learnin
 kubectl auth can-i list configmaps -n learning --as=system:serviceaccount:learning:shipping-api
 ```
 
-`auth can-i --as` cần danh tính người chạy lệnh có quyền impersonation tương ứng. Nếu việc impersonation bị từ chối, chưa thể suy ra quyền của ServiceAccount ứng dụng.
+`auth can-i --as` requires the caller's identity to have appropriate impersonation permissions. If impersonation is denied, you cannot deduce the application ServiceAccount's permissions.
 
-Với đường volume, kiểm tra khai báo và sự kiện thay vì lập tức thêm Role đọc API:
+For the volume path, inspect declarations and events instead of immediately adding an API-reading Role:
 
 ```powershell
 kubectl get deployment shipping-volume -n learning -o yaml
@@ -510,17 +510,17 @@ kubectl describe pod -n learning -l app=shipping-volume
 kubectl logs deployment/shipping-volume -n learning
 ```
 
-Có thể kiểm tra file cấu hình không nhạy cảm nếu image có công cụ `cat`:
+You can inspect the non-sensitive configuration file if the image includes `cat`:
 
 ```powershell
 kubectl exec -n learning deployment/shipping-volume -- cat /etc/shipping/application.yaml
 ```
 
-Image tối giản có thể không có công cụ này; lỗi thiếu `cat` không chứng minh volume thất bại. Khi đó, dùng công cụ debug được môi trường cho phép hoặc khả năng quan sát có kiểm soát trong ứng dụng.
+Minimal images may omit this tool; lacking `cat` does not prove the volume failed. In that case, use environment-approved debugging tools or controlled observability inside the application.
 
-### Bước 2: đối chiếu giá trị được bind
+### Step 2: Compare Bound Values
 
-Mở hai terminal và giữ mỗi lệnh port-forward chạy:
+Open two terminals and keep each port-forward command running:
 
 ```powershell
 kubectl port-forward -n learning deployment/shipping-api 8081:8080
@@ -530,29 +530,29 @@ kubectl port-forward -n learning deployment/shipping-api 8081:8080
 kubectl port-forward -n learning deployment/shipping-volume 8082:8080
 ```
 
-Trong terminal khác:
+In another terminal:
 
 ```powershell
 Invoke-RestMethod -Uri 'http://localhost:8081/shipping-settings'
 Invoke-RestMethod -Uri 'http://localhost:8082/shipping-settings'
 ```
 
-Cả hai cần trả dữ liệu tương ứng:
+Both should return matching data:
 
 ```json
 {
-  "banner": "Sẵn sàng giao hàng",
+  "banner": "Ready for shipping",
   "maxPackages": 12
 }
 ```
 
-Kết quả giống nhau cho thấy ứng dụng có thể nhận cùng cấu hình qua hai đường. Để chứng minh đường đọc, còn phải đối chiếu profile, dependency, import và manifest; chỉ nhìn JSON không phân biệt được cơ chế đã dùng.
+Identical outputs show the application can receive the same configuration via both paths. To prove which reading path was used, also verify profiles, dependencies, imports, and manifests; looking at JSON alone does not distinguish the underlying mechanism.
 
-### Bước 3: quan sát thay đổi có chủ đích
+### Step 3: Observe an Intentional Change
 
-Trong nguồn cấu hình của môi trường học tập, thay `max-packages` từ `12` thành `20` rồi áp dụng ConfigMap. Theo dõi lần lượt object trên cluster, nội dung file của `shipping-volume` sau độ trễ, và phản hồi endpoint của cả hai ứng dụng.
+In the learning environment's configuration source, change `max-packages` from `12` to `20` and apply the ConfigMap. Observe in sequence the object on the cluster, the file contents in `shipping-volume` after the delay, and the endpoint responses of both applications.
 
-Vì ví dụ chỉ bind lúc khởi động, endpoint chưa có nghĩa vụ đổi ngay khi object hoặc file đổi. Để nạp lại theo cách đã thiết kế trong bài:
+Because the example binds only at startup, endpoints are not expected to change immediately when the object or file changes. To reload according to this lesson's design:
 
 ```powershell
 kubectl rollout restart deployment/shipping-api -n learning
@@ -561,20 +561,20 @@ kubectl rollout status deployment/shipping-api -n learning
 kubectl rollout status deployment/shipping-volume -n learning
 ```
 
-Sau khi Pod mới Ready, thiết lập lại port-forward nếu phiên cũ đã kết thúc rồi đối chiếu `maxPackages=20`. Thao tác này kiểm tra việc đọc cấu hình khi khởi động; nó không chứng minh đã triển khai refresh động.
+Once the new Pods are Ready, re-establish port-forwards if previous sessions closed and verify `maxPackages=20`. This tests startup configuration reading; it does not prove dynamic refresh is deployed.
 
-## 9. Chọn cơ chế theo nhu cầu triển khai
+## 9. Choose a Mechanism Based on Deployment Needs
 
-| Nhu cầu thực tế | Lựa chọn có thể phù hợp | Điều phải xác nhận |
+| Real requirement | Potentially fitting choice | What to confirm |
 | --- | --- | --- |
-| Đã có nền tảng cung cấp cấu hình thành file | Spring Boot `file:` hoặc `configtree:` | Hình dạng dữ liệu, đường dẫn, quyền file và vòng đời cập nhật |
-| Cần chọn nguồn bằng tên/namespace qua Kubernetes client | Spring Cloud Kubernetes Config Data qua API | Bộ dependency, danh tính, quyền và xử lý lỗi |
-| Ứng dụng không cần gọi Kubernetes API | Volume và bộ đọc file | Không vô tình bật importer hoặc thành phần client khác |
-| Cần nhận cấu hình mới không restart | Thiết kế thêm refresh phù hợp với đường đọc đã chọn | Nguồn đã sẵn sàng, thông báo đến đúng đích và bean thực sự cập nhật |
-| Cần tìm instance dịch vụ hoặc cân bằng tải phía ứng dụng | Đánh giá DiscoveryClient/LoadBalancer riêng | Nhu cầu đó có tồn tại ngoài việc nạp cấu hình hay không |
+| Platform already provides configuration as files | Spring Boot `file:` or `configtree:` | Data shape, paths, file permissions, and update lifecycle |
+| Need to select sources by name/namespace via Kubernetes client | Spring Cloud Kubernetes Config Data via API | Dependencies, identity, permissions, and error handling |
+| Application does not need to call the Kubernetes API | Volumes and file reader | Do not accidentally enable importers or other client components |
+| Need to receive new configuration without restarting | Add a refresh design matching the chosen read path | Source is ready, notifications reach the right target, and beans actually update |
+| Need service instance discovery or client-side load balancing | Evaluate DiscoveryClient/LoadBalancer separately | Whether that need exists beyond configuration loading |
 
-Nếu chuyển từ API sang volume, không chỉ thay một dòng import: phải thêm mount, kiểm tra cách đặt tên file, điều chỉnh dependency và đánh giá lại quyền. Nếu chuyển ngược lại, file có sẵn trong container không cung cấp danh tính hay RBAC cho client.
+If switching from API to volume, do not change just a single import line: add mounts, check filename conventions, adjust dependencies, and re-evaluate permissions. If switching the other way, files already inside the container do not provide an identity or RBAC for the client.
 
-Khi gặp cấu hình cũ dùng `spring.cloud.kubernetes.config.paths`, cần nhận diện đó là cách Spring Cloud Kubernetes đọc đường dẫn đã được đánh dấu deprecated trong tài liệu nhánh 3.3. Ví dụ của bài dùng `spring.config.import` cho file để diễn đạt rõ bộ đọc tương ứng. [Ghi chú về cơ chế paths cũ](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/configmap-propertysource.html).
+When encountering legacy configuration using `spring.cloud.kubernetes.config.paths`, recognize it as Spring Cloud Kubernetes' path-reading approach marked deprecated in the 3.3 branch documentation. This lesson's examples use `spring.config.import` for files to explicitly express the corresponding reader. [Notes on the legacy paths mechanism](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/configmap-propertysource.html).
 
-Để xác định cơ chế đang vận hành, lần theo chuỗi: nguồn Kubernetes nào, thành phần nào lấy dữ liệu, danh tính nào được dùng, Spring đọc location nào và bean nào giữ giá trị cuối cùng. Chuỗi này giúp lựa chọn đúng tính năng Spring Cloud Kubernetes và tìm lỗi ở đúng tầng.
+To identify which mechanism is operating, trace the chain: which Kubernetes source, which component retrieves the data, which identity is used, which location Spring reads, and which bean holds the final value. This chain helps pick the right Spring Cloud Kubernetes features and pinpoint errors at the right layer.

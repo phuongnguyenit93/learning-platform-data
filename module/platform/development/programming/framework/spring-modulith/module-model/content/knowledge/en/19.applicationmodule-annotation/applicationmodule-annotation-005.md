@@ -1,12 +1,12 @@
-# additionalPackages làm root package bổ sung
+# `additionalPackages` as Additional Root Packages
 
-Thông thường, Spring Modulith phát hiện application module trong các package con trực tiếp của package chứa lớp Spring Boot application. Với ứng dụng có code được tổ chức ở nhiều namespace, một package gốc duy nhất có thể không bao phủ hết các module cần kiểm tra. `@Modulithic(additionalPackages = ...)` cho phép khai báo thêm những root package để Spring Modulith chạy quá trình phát hiện module.
+Normally, Spring Modulith discovers application modules in the direct sub-packages of the package containing the Spring Boot application class. For applications whose code is organized across multiple namespaces, a single root package may not cover all the modules that need to be verified. `@Modulithic(additionalPackages = ...)` lets you declare additional root packages for Spring Modulith to run module detection on.
 
-Điểm quan trọng là `additionalPackages` khai báo **package gốc bổ sung để tìm module**. Theo chiến lược mặc định, các package con trực tiếp của mỗi root mới là application module. Package gốc được thêm vào không tự động trở thành một module.
+The key point is that `additionalPackages` declares **additional root packages for finding modules**. Under the default strategy, the direct sub-packages of each new root become application modules. An added root package does not automatically become a module itself.
 
-## 1. Khi nào cần additionalPackages?
+## 1. When Is `additionalPackages` Needed?
 
-Giả sử ứng dụng bán hàng có lớp chính trong `com.acme.shop`, nhưng một số module được đặt trong namespace khác vì lý do tổ chức code hoặc chia sẻ thư viện nội bộ:
+Suppose an e-commerce application has its main class in `com.acme.shop`, while some modules are placed in other namespaces for code organization or shared internal library reasons:
 
 ```text
 com.acme.shop
@@ -22,28 +22,28 @@ com.acme.fulfillment
 └── shipping
 ```
 
-Nếu chỉ dùng package của `ShopApplication`, Spring Modulith sẽ tìm các module trong `com.acme.shop` theo chiến lược phát hiện đang cấu hình. Các package `identity`, `pricing` và `shipping` nằm ngoài root đó nên không được đưa vào mô hình chỉ nhờ vị trí package của lớp ứng dụng.
+If only the package of `ShopApplication` is used, Spring Modulith looks for modules under `com.acme.shop` according to the configured detection strategy. The packages `identity`, `pricing`, and `shipping` lie outside that root, so they are not included in the model based solely on the application class's package location.
 
-Khi thêm `com.acme.shared` và `com.acme.fulfillment`, ta yêu cầu Spring Modulith phát hiện module trong các root này nữa:
+By adding `com.acme.shared` and `com.acme.fulfillment`, you instruct Spring Modulith to detect modules under those roots as well:
 
 ```text
-Root package mặc định: com.acme.shop
+Default root package: com.acme.shop
   ├── orders       → module orders
   └── catalog      → module catalog
 
-Root bổ sung: com.acme.shared
+Additional root: com.acme.shared
   ├── identity     → module identity
   └── pricing      → module pricing
 
-Root bổ sung: com.acme.fulfillment
+Additional root: com.acme.fulfillment
   └── shipping     → module shipping
 ```
 
-Như vậy, một `ApplicationModules` model có thể bao gồm module được phát hiện từ nhiều root package.
+In this way, a single `ApplicationModules` model can include modules discovered from multiple root packages.
 
-## 2. Khai báo additionalPackages trên lớp ứng dụng
+## 2. Declaring `additionalPackages` on the Application Class
 
-Đặt `@Modulithic` trên lớp Spring Boot application và truyền các package bổ sung dưới dạng tên package đầy đủ:
+Place `@Modulithic` on the Spring Boot application class and pass the additional packages as fully qualified package names:
 
 ```java
 package com.acme.shop;
@@ -62,16 +62,16 @@ public class ShopApplication {
 }
 ```
 
-`additionalPackages` có kiểu `String[]`, vì vậy có thể khai báo một hoặc nhiều root package. Nếu không cần root bổ sung, giá trị mặc định là mảng rỗng và Spring Modulith chỉ dùng package của lớp mang annotation làm root.
+`additionalPackages` has type `String[]`, so you can declare one or more root packages. If no additional roots are needed, the default value is an empty array and Spring Modulith only uses the package of the annotated class as the root.
 
-Các chuỗi trong cấu hình phải là tên package thực tế, viết đầy đủ và đúng chính tả. Chúng là điểm bắt đầu cho quá trình phát hiện module, không phải tên module và cũng không phải danh sách từng module con.
+The strings in this configuration must be actual package names, written in full and spelled accurately. They are starting points for module discovery, not module names and not a list of individual child modules.
 
-## 3. Hiểu đúng ranh giới giữa root package và module
+## 3. Understanding the Boundary Between Root Package and Module
 
-Với chiến lược phát hiện mặc định, Spring Modulith coi các package con trực tiếp của mỗi root package là module. Ví dụ:
+With the default detection strategy, Spring Modulith treats direct sub-packages of each root package as modules. For example:
 
 ```text
-com.acme.shared                 ← root package bổ sung
+com.acme.shared                 ← additional root package
 ├── identity                    ← application module
 │   ├── IdentityService.java
 │   └── internal
@@ -80,15 +80,15 @@ com.acme.shared                 ← root package bổ sung
     └── internal
 ```
 
-Trong ví dụ này, `com.acme.shared` là root package để quét; `com.acme.shared.identity` và `com.acme.shared.pricing` là các module. Nếu chỉ thêm `com.acme.shared.identity` vào `additionalPackages`, chiến lược mặc định sẽ tìm các module con trực tiếp bên dưới `identity`. Nó không tự coi `identity` là một module chỉ vì package đó xuất hiện trong danh sách root.
+In this example, `com.acme.shared` is the root package to scan; `com.acme.shared.identity` and `com.acme.shared.pricing` are the modules. If you only add `com.acme.shared.identity` to `additionalPackages`, the default strategy will look for direct sub-packages under `identity`. It does not treat `identity` itself as a module merely because that package appears in the root list.
 
-Nếu package cần được xem là module không có cấu trúc root/con như quy ước mặc định, hãy xem xét chiến lược phát hiện explicit hoặc `ApplicationModuleDetectionStrategy` phù hợp. `additionalPackages` mở rộng các root đầu vào cho quá trình phát hiện; nó không thay đổi quy tắc nhận diện module của strategy đang dùng.
+If a package needs to be treated as a module without the default root/child convention, consider the explicit detection strategy or an appropriate `ApplicationModuleDetectionStrategy`. `additionalPackages` expands the input roots for discovery; it does not change how the active strategy identifies modules.
 
-## 4. Phân biệt phát hiện module với Spring component scanning
+## 4. Distinguishing Module Discovery from Spring Component Scanning
 
-`additionalPackages` điều chỉnh mô hình module của Spring Modulith. Nó không tự mở rộng phạm vi component scan của Spring Boot.
+`additionalPackages` adjusts the Spring Modulith module model. It does not automatically expand Spring Boot's component scan scope.
 
-Theo mặc định, `@SpringBootApplication` quét component từ package của lớp ứng dụng và các package con. Nếu module bổ sung nằm ngoài namespace đó và chứa `@Component`, `@Service` hoặc `@Configuration` cần được tạo thành bean, hãy cấu hình component scan riêng:
+By default, `@SpringBootApplication` scans components starting from the application class's package and its sub-packages. If an additional module lies outside that namespace and contains `@Component`, `@Service`, or `@Configuration` classes that need to become beans, configure component scanning separately:
 
 ```java
 package com.acme.shop;
@@ -109,18 +109,18 @@ public class ShopApplication {
 }
 ```
 
-Hai thuộc tính giải quyết hai việc khác nhau:
+The two attributes handle two distinct concerns:
 
-| Cấu hình | Tác dụng |
+| Configuration | Effect |
 |---|---|
-| `@Modulithic(additionalPackages = ...)` | Bổ sung root package cho việc phát hiện và kiểm tra application module |
-| `@SpringBootApplication(scanBasePackages = ...)` | Bổ sung package để Spring component scan tìm bean |
+| `@Modulithic(additionalPackages = ...)` | Adds root packages for discovering and verifying application modules |
+| `@SpringBootApplication(scanBasePackages = ...)` | Adds packages for Spring component scanning to discover beans |
 
-Tương tự, entity scan và repository scan của persistence có thể cần cấu hình riêng tùy cách ứng dụng tổ chức JPA. Đừng giả định rằng thêm root vào mô hình Modulith đồng nghĩa mọi cơ chế quét của Spring đều tự nhận package đó.
+Similarly, persistence entity scanning and repository scanning may require separate configuration depending on how the application organizes JPA. Do not assume that adding a root to the Modulith model means every Spring scanning mechanism automatically picks up that package.
 
-## 5. Tránh xung đột tên module giữa các root
+## 5. Avoiding Module Name Conflicts Across Roots
 
-Khi có nhiều root package, hai root có thể chứa module con cùng tên:
+When there are multiple root packages, two roots may contain child modules with the same name:
 
 ```text
 com.acme.shop
@@ -130,7 +130,7 @@ com.acme.partner
 └── catalog
 ```
 
-Nếu dùng tên module cục bộ mặc định, cả hai module đều có thể mang tên `catalog`. Khi cần phân biệt chúng trong dependency declaration, cấu hình `useFullyQualifiedModuleNames = true` trên `@Modulithic`:
+If default local module names are used, both modules can end up named `catalog`. When you need to distinguish them in dependency declarations, configure `useFullyQualifiedModuleNames = true` on `@Modulithic`:
 
 ```java
 @SpringBootApplication
@@ -142,13 +142,13 @@ public class ShopApplication {
 }
 ```
 
-Khi đó, tên mặc định của module được biểu diễn bằng package đầy đủ, chẳng hạn `com.acme.shop.catalog` và `com.acme.partner.catalog`. Cách này đặc biệt hữu ích khi `additionalPackages` đưa các namespace độc lập vào cùng một Modulith và có khả năng trùng tên module cục bộ.
+In that case, default module names are represented by their full package names, such as `com.acme.shop.catalog` and `com.acme.partner.catalog`. This approach is especially useful when `additionalPackages` brings independent namespaces into the same Modulith and local module names might collide.
 
-Nếu module đã khai báo identifier tường minh bằng `@ApplicationModule(id = "...")`, hãy dùng identifier đó trong cấu hình tham chiếu module. `useFullyQualifiedModuleNames` điều chỉnh tên mặc định được suy ra từ package.
+If a module already declares an explicit identifier via `@ApplicationModule(id = "...")`, use that identifier in module reference configurations. `useFullyQualifiedModuleNames` adjusts the default names derived from packages.
 
-## 6. Kiểm tra các module được phát hiện
+## 6. Inspecting Discovered Modules
 
-Sau khi cấu hình root bổ sung, tạo mô hình từ lớp ứng dụng như bình thường:
+After configuring additional roots, construct the model from the application class as usual:
 
 ```java
 import org.springframework.modulith.core.ApplicationModules;
@@ -161,7 +161,7 @@ modules.forEach(module -> System.out.printf(
         module.getBasePackage().getName()));
 ```
 
-Kết quả minh họa:
+Sample output:
 
 ```text
 module=orders, basePackage=com.acme.shop.orders
@@ -171,7 +171,7 @@ module=pricing, basePackage=com.acme.shared.pricing
 module=shipping, basePackage=com.acme.fulfillment.shipping
 ```
 
-Tên hiển thị và thứ tự thực tế phụ thuộc metadata của ứng dụng; điều cần kiểm tra là các base package mong đợi có mặt trong mô hình. Có thể đưa kiểm tra kiến trúc vào test:
+Actual display names and ordering depend on application metadata; what you should check is that the expected base packages are present in the model. You can place architectural verification into a test:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -186,20 +186,20 @@ class ModuleStructureTests {
 }
 ```
 
-`verify()` kiểm tra các quy tắc kiến trúc trên mô hình module đã được phát hiện, bao gồm chu trình phụ thuộc, truy cập API và `allowedDependencies`. Nếu một root bị bỏ sót hoặc module con không được nhận diện, hãy kiểm tra tên package trong `additionalPackages` và chiến lược phát hiện đang hoạt động.
+`verify()` checks architectural rules across the discovered module model, including dependency cycles, API access, and `allowedDependencies`. If a root is missed or a child module is not recognized, check the package names in `additionalPackages` and the active detection strategy.
 
-## 7. additionalPackages khác sharedModules
+## 7. `additionalPackages` vs. `sharedModules`
 
-Hai thuộc tính này cùng nằm trên `@Modulithic` nhưng có mục đích khác nhau:
+Both attributes live on `@Modulithic` but serve different purposes:
 
-| Thuộc tính | Mục đích |
+| Attribute | Purpose |
 |---|---|
-| `additionalPackages` | Bổ sung root package để phát hiện application module |
-| `sharedModules` | Đánh dấu các module đã được phát hiện là shared module; chúng luôn được đưa vào module integration test bootstrap |
+| `additionalPackages` | Adds root packages for discovering application modules |
+| `sharedModules` | Marks already discovered modules as shared modules; they are always included in module integration test bootstrapping |
 
-`additionalPackages` ảnh hưởng đến việc module nào xuất hiện trong mô hình. `sharedModules` lựa chọn module theo tên để có mặt trong bootstrap của module integration test. Đánh dấu một module là shared không thay thế việc phát hiện module và cũng không biến package tùy ý thành root mới.
+`additionalPackages` affects which modules appear in the model. `sharedModules` selects modules by name to be present in the bootstrap of module integration tests. Marking a module as shared does not replace module discovery and does not turn an arbitrary package into a new root.
 
-Ví dụ kết hợp hai thuộc tính:
+Example combining both attributes:
 
 ```java
 @SpringBootApplication
@@ -211,33 +211,33 @@ public class ShopApplication {
 }
 ```
 
-Trong cấu hình này, `com.acme.shared` là root bổ sung để phát hiện các module con; module có tên `identity` được đánh dấu shared cho module integration test bootstrap. Tên trong `sharedModules` phải khớp tên module mà ứng dụng đang sử dụng, bao gồm quy tắc tên đầy đủ nếu đã bật `useFullyQualifiedModuleNames`.
+In this configuration, `com.acme.shared` is an additional root for discovering child modules; the module named `identity` is marked as shared for module integration test bootstrapping. Names in `sharedModules` must match the module names the application uses, including the fully qualified naming rule if `useFullyQualifiedModuleNames` is enabled.
 
-## 8. Những lỗi thường gặp
+## 8. Common Mistakes
 
-- **Thêm tên module con thay vì root package:** `additionalPackages` cần package chứa các module con cần phát hiện.
-- **Nghĩ root bổ sung tự nó là module:** theo strategy mặc định, các package con trực tiếp mới là module.
-- **Bỏ qua namespace của lớp ứng dụng:** package của lớp mang `@Modulithic` vẫn là root mặc định; `additionalPackages` chỉ bổ sung root khác.
-- **Nhầm Modulith discovery với component scan:** bean nằm ngoài component scan có thể không được tạo dù module đã xuất hiện trong mô hình.
-- **Quên cấu hình JPA scan:** entity và repository nằm ngoài package mặc định có thể cần cấu hình persistence riêng.
-- **Để trùng tên module cục bộ:** dùng `useFullyQualifiedModuleNames` hoặc identifier tường minh khi nhiều root có module con trùng tên.
-- **Dùng `sharedModules` để thay `additionalPackages`:** shared module phải được phát hiện trước; `sharedModules` không khai báo root package.
-- **Khai báo root package sai chính tả hoặc không tồn tại:** mô hình có thể thiếu module mong đợi; hãy xác nhận base package sau khi tạo `ApplicationModules`.
+- **Adding a child module name instead of a root package:** `additionalPackages` needs the package containing the child modules to be discovered.
+- **Thinking the additional root is itself a module:** under the default strategy, the direct sub-packages are the modules.
+- **Overlooking the application class's namespace:** the package of the class annotated with `@Modulithic` remains the default root; `additionalPackages` only adds other roots.
+- **Confusing Modulith discovery with component scanning:** beans outside component scan coverage may not be created even if the module appears in the model.
+- **Forgetting to configure JPA scanning:** entities and repositories outside the default package may need separate persistence configuration.
+- **Leaving duplicate local module names:** use `useFullyQualifiedModuleNames` or explicit identifiers when multiple roots contain child modules with the same name.
+- **Using `sharedModules` instead of `additionalPackages`:** shared modules must be discovered first; `sharedModules` does not declare root packages.
+- **Misspelling or specifying a non-existent root package:** the model may miss expected modules; verify base packages after creating `ApplicationModules`.
 
-## 9. Checklist cấu hình nhiều root package
+## 9. Checklist for Configuring Multiple Root Packages
 
-- [ ] Package của lớp Spring Boot application đã được xác định là root mặc định.
-- [ ] Mỗi package namespace bổ sung đã được khai báo trong `additionalPackages`.
-- [ ] Đã xác nhận các module nằm ở đúng vị trí mà detection strategy mong đợi bên dưới từng root.
-- [ ] Đã kiểm tra xung đột tên module giữa các root.
-- [ ] Đã bật `useFullyQualifiedModuleNames` hoặc đặt identifier riêng nếu cần phân biệt tên.
-- [ ] Đã cấu hình component scan cho bean nằm ngoài phạm vi mặc định.
-- [ ] Đã xem xét entity scan và repository scan nếu có persistence ngoài root mặc định.
-- [ ] Đã chạy `ApplicationModules.of(...).verify()` để kiểm tra cấu trúc và quy tắc phụ thuộc.
+- [ ] The Spring Boot application class's package is identified as the default root.
+- [ ] Each additional namespace package is declared in `additionalPackages`.
+- [ ] Confirmed that modules sit in the expected locations for the detection strategy under each root.
+- [ ] Checked for module name conflicts across roots.
+- [ ] Enabled `useFullyQualifiedModuleNames` or assigned distinct identifiers if names need to be disambiguated.
+- [ ] Configured component scanning for beans located outside the default scope.
+- [ ] Reviewed entity scanning and repository scanning if persistence exists outside the default root.
+- [ ] Executed `ApplicationModules.of(...).verify()` to verify structure and dependency rules.
 
-`additionalPackages` giúp Spring Modulith mô hình hóa một ứng dụng có module nằm trong nhiều namespace. Khi phân biệt rõ root package, module con, component scan và shared module, ta có thể mở rộng phạm vi kiểm tra kiến trúc mà vẫn giữ được ý nghĩa chính xác của từng cấu hình.
+`additionalPackages` enables Spring Modulith to model an application whose modules span multiple namespaces. By clearly distinguishing root packages, child modules, component scanning, and shared modules, you can expand the scope of architectural verification while keeping the exact semantics of each configuration intact.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith – Fundamentals: Customizing the Application Modules Arrangement](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Modulithic annotation API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/Modulithic.html)

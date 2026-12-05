@@ -1,88 +1,88 @@
-# Quan sát pipeline đánh giá theo lô
+# Observing Batch Evaluation Pipelines
 
-Một evaluation run có thể gồm hàng nghìn cases, được chia thành nhiều batches và xử lý song song bởi nhiều workers. Mỗi case có thể gọi retriever, model, tool và judge; một số case thành công ngay, một số retry, timeout hoặc chỉ hoàn tất một phần. Nếu chỉ quan sát một HTTP request hay một trace riêng lẻ, nhóm vận hành khó trả lời các câu hỏi quan trọng: run đang tiến triển đến đâu, batch nào bị nghẽn, case nào tốn token nhất, judge có chậm hơn candidate model không, và kết quả quality có đại diện cho toàn bộ dataset hay không?
+An evaluation run can comprise thousands of cases, split into multiple batches and processed in parallel by many workers. Each case may invoke a retriever, model, tool, and judge; some cases succeed immediately, while others retry, time out, or complete only partially. Observing only an individual HTTP request or trace makes it difficult for operations teams to answer critical questions: how far has the run progressed, which batch is stalled, which case consumes the most tokens, is the judge slower than the candidate model, and do the quality results represent the whole dataset?
 
-Bài học thuộc chương **Quan sát tùy chỉnh** của module `SPRING_AI_EVALUATION_OBSERVABILITY`. Module tập trung đánh giá chất lượng ứng dụng Spring AI bằng dataset, relevance, fact checking và kiểm thử RAG/tool calling; đồng thời đo metrics, traces, chi phí và độ trễ để tìm nguyên nhân suy giảm giữa các phiên bản prompt, model và pipeline. Với pipeline theo lô, observability cần kết nối trạng thái vận hành với kết quả evaluation và provenance của từng run.
+This lesson belongs to the **Custom Observability** chapter of the `SPRING_AI_EVALUATION_OBSERVABILITY` module. The module focuses on evaluating Spring AI application quality with datasets, relevance, fact checking, and RAG/tool-calling tests; while measuring metrics, traces, cost, and latency to pinpoint causes of degradation across prompt, model, and pipeline versions. For batch pipelines, observability must connect operational state with evaluation results and per-run provenance.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Mô hình hóa telemetry theo run, batch, case và attempt.
-- Định nghĩa lifecycle và trạng thái cho batch evaluation.
-- Instrument metrics cho progress, throughput, queue, latency, error, token và cost.
-- Thiết kế trace hierarchy và context propagation qua worker bất đồng bộ.
-- Quan sát partial failure, retries, cancellation, checkpoint và resume.
-- Phân tích quality scores theo slice, model, prompt và rubric.
-- Xây dashboard, alert và run summary có thể hành động.
-- Giới hạn cardinality và bảo vệ prompt, answer, evidence, tool arguments.
+- Model telemetry across run, batch, case, and attempt levels.
+- Define lifecycles and states for batch evaluation.
+- Instrument metrics for progress, throughput, queues, latency, errors, tokens, and cost.
+- Design trace hierarchies and context propagation across asynchronous workers.
+- Observe partial failures, retries, cancellation, checkpoints, and resumption.
+- Analyze quality scores by slice, model, prompt, and rubric.
+- Build actionable dashboards, alerts, and run summaries.
+- Bound cardinality and protect prompts, answers, evidence, and tool arguments.
 
-## 1. Vì sao batch evaluation cần observability riêng?
+## 1. Why Does Batch Evaluation Need Dedicated Observability?
 
-Evaluation đồng bộ cho một request thường có một lifecycle ngắn. Batch evaluation có lifecycle dài hơn nhiều:
+Synchronous evaluation for a single request usually has a short lifecycle. Batch evaluation has a much longer lifecycle:
 
-1. Nhận yêu cầu chạy dataset.
-2. Xác định candidate, baseline, rubric và dataset snapshot.
-3. Chia cases thành batches.
-4. Đưa batches vào queue.
-5. Worker claim batch và thực hiện từng case.
-6. Mỗi case gọi retrieval/model/tool/judge.
-7. Retry hoặc đánh dấu lỗi theo policy.
-8. Persist per-case results và aggregate metrics.
-9. Hoàn tất run, hoặc dừng một phần vì cancel/budget/deadline.
+1. Receive a request to run a dataset.
+2. Resolve the candidate, baseline, rubric, and dataset snapshot.
+3. Split cases into batches.
+4. Enqueue the batches.
+5. Workers claim batches and execute each case.
+6. Each case invokes retrieval/model/tool/judge steps.
+7. Retry or mark failures per policy.
+8. Persist per-case results and aggregate metrics.
+9. Finalize the run, or stop partially due to cancellation, budget, or deadline.
 
-Một run có thể kéo dài vài phút hoặc vài giờ. Trong thời gian đó, một số workers có thể chết, queue có thể tăng, provider có thể throttling, và kết quả có thể chỉ được persist một phần. Vì vậy, một log “run started” và một log “run finished” không đủ để vận hành.
+A run can last minutes or hours. During that window, some workers may crash, queues may back up, providers may throttle, and results may be only partially persisted. Therefore, a “run started” log and a “run finished” log are not enough to operate the system.
 
-### 1.1. Những câu hỏi vận hành cần trả lời
+### 1.1. Operational Questions to Answer
 
-| Nhóm | Câu hỏi |
+| Category | Question |
 |---|---|
-| Progress | Bao nhiêu cases đã chọn, đã chạy, còn lại, bị skip? |
-| Queue | Batch chờ bao lâu? Worker có đủ capacity không? |
-| Throughput | Cases/phút và model calls/phút là bao nhiêu? |
-| Latency | Chậm ở queue, retrieval, model, judge hay persistence? |
-| Reliability | Timeout, 429, invalid output và retry tập trung ở đâu? |
-| Cost | Model candidate, judge, embedding và retry tiêu bao nhiêu? |
-| Quality | Score giảm ở slice/model/prompt nào? |
-| Completeness | Kết quả aggregate có đủ coverage để kết luận không? |
-| Recovery | Run có resume an toàn sau worker crash không? |
-| Privacy | Telemetry có vô tình chứa raw prompt, answer hoặc secrets? |
+| Progress | How many cases were selected, executed, remaining, or skipped? |
+| Queue | How long are batches waiting? Do workers have enough capacity? |
+| Throughput | How many cases/minute and model calls/minute are running? |
+| Latency | Is time spent in the queue, retrieval, model, judge, or persistence? |
+| Reliability | Where are timeouts, 429s, invalid outputs, and retries concentrated? |
+| Cost | How much do candidate models, judges, embeddings, and retries spend? |
+| Quality | In which slice/model/prompt did scores drop? |
+| Completeness | Do aggregate results have enough coverage to draw conclusions? |
+| Recovery | Can a run resume safely after a worker crash? |
+| Privacy | Does telemetry accidentally contain raw prompts, answers, or secrets? |
 
-### 1.2. Tách vận hành pipeline và chất lượng answer
+### 1.2. Separating Pipeline Operations from Answer Quality
 
-Một evaluation case có thể có hai kết quả độc lập:
+An evaluation case can have two independent outcomes:
 
-- **Execution outcome:** worker có thực hiện được operation và thu được output hợp lệ không?
-- **Quality verdict:** output có đạt rubric không?
+- **Execution outcome:** did the worker execute the operation and obtain valid output?
+- **Quality verdict:** did the output satisfy the rubric?
 
-Ví dụ judge hoàn tất bình thường nhưng chấm answer là FAIL: execution thành công, quality không đạt. Nếu judge timeout: execution lỗi, không có verdict hợp lệ. Không gộp cả hai thành một error counter.
+For example, the judge completes normally yet scores the answer FAIL: execution succeeded, quality failed. If the judge times out: execution failed, and there is no valid verdict. Never merge both into a single error counter.
 
-### 1.3. Một run hoàn tất không có nghĩa mọi case đều thành công
+### 1.3. A Finished Run Does Not Mean Every Case Succeeded
 
-Run có thể kết thúc với:
+A run can terminate with:
 
-- Tất cả cases PASS.
-- Một số quality FAIL nhưng mọi cases đã được chấm.
-- Một số execution ERROR/TIMEOUT.
-- Một số cases SKIPPED/NOT_RUN_BUDGET.
-- Run bị CANCELLED hoặc ABORTED.
+- All cases PASS.
+- Some quality FAIL verdicts, yet all cases were scored.
+- Some execution ERROR/TIMEOUT outcomes.
+- Some SKIPPED/NOT_RUN_BUDGET cases.
+- Run CANCELLED or ABORTED.
 
-Run status phải thể hiện trạng thái tổng hợp và coverage. Không dùng `COMPLETED` để ngầm khẳng định chất lượng đạt hoặc tất cả cases thành công.
+Run status must reflect aggregate operational state and coverage. Do not use `COMPLETED` to imply that quality passed or that every case succeeded.
 
-## 2. Mô hình dữ liệu telemetry: run → batch → case → attempt
+## 2. Telemetry Data Model: Run → Batch → Case → Attempt
 
-Trước khi tạo metrics hoặc spans, cần một mô hình định danh ổn định. Mọi telemetry phải có thể truy ngược về đúng run và candidate configuration.
+Before creating metrics or spans, establish a stable identity model. Every piece of telemetry must trace back to the exact run and candidate configuration.
 
-### 2.1. Bốn cấp độ
+### 2.1. Four Levels
 
-| Entity | Phạm vi | Ví dụ |
+| Entity | Scope | Example |
 |---|---|---|
-| `Run` | Một lần evaluation trên một candidate/dataset/rubric | `run-2026-11-27-a91f` |
-| `Batch` | Một nhóm cases được worker xử lý | `batch-0042` |
-| `Case` | Một sample trong dataset | `case-rag-017` |
-| `Attempt` | Một lần thực thi case hoặc external operation | `attempt-2` |
+| `Run` | One evaluation execution for a candidate/dataset/rubric | `run-2026-11-27-a91f` |
+| `Batch` | A group of cases processed by a worker | `batch-0042` |
+| `Case` | One sample in the dataset | `case-rag-017` |
+| `Attempt` | One execution of a case or external operation | `attempt-2` |
 
-Một case có thể có nhiều attempts do retry. Một attempt có thể chứa nhiều operation spans: retrieval, model generation, tool execution và judge. Phân biệt retry của cả case với retry của một HTTP request bên trong case.
+A case can have multiple attempts due to retries. An attempt can contain multiple operation spans: retrieval, model generation, tool execution, and judge. Distinguish a retry of the entire case from an HTTP request retry inside the case.
 
-### 2.2. Quan hệ
+### 2.2. Hierarchy
 
 ```text
 Evaluation Run
@@ -106,9 +106,9 @@ Evaluation Run
                     +-- Judge
 ```
 
-### 2.3. Run manifest
+### 2.3. Run Manifest
 
-Một run manifest nên ghi lại các version cần thiết để tái lập:
+A run manifest should record the versions needed for reproducibility:
 
 ```yaml
 run:
@@ -136,27 +136,27 @@ execution:
   deadline_seconds: 7200
 ```
 
-Không đưa API key, raw prompt, raw answer hoặc customer identifiers vào manifest. Những dữ liệu đó cần nằm ở artifact store có access control nếu thực sự cần lưu.
+Never put API keys, raw prompts, raw answers, or customer identifiers in the manifest. Store those in an access-controlled artifact store if they truly need to be saved.
 
-### 2.4. Candidate fingerprint
+### 2.4. Candidate Fingerprint
 
-Tạo một fingerprint từ các cấu hình ảnh hưởng output:
+Compute a fingerprint from the configurations that affect output:
 
 \[
 F = hash(prompt, model, parameters, retriever, index, tools, rubric, evaluator)
 \]
 
-Lưu fingerprint trong run metadata và result records. Không dùng fingerprint làm metric label nếu nó thay đổi theo từng commit; lưu trong result store hoặc trace attributes theo policy.
+Store the fingerprint in run metadata and result records. Do not use the fingerprint as a metric label if it changes on every commit; store it in the result store or trace attributes per policy.
 
-### 2.5. Định danh không đồng nghĩa metric dimensions
+### 2.5. Identifiers Are Not Metric Dimensions
 
-`run_id`, `batch_id`, `case_id`, `attempt_id` cần thiết để truy xuất artifacts, nhưng không nên trở thành labels của metrics. Chúng có thể có cardinality gần bằng số records và làm backend metrics phình nhanh.
+`run_id`, `batch_id`, `case_id`, and `attempt_id` are needed to look up artifacts, but should not become metric labels. Their cardinality can approach the number of records and rapidly overload the metrics backend.
 
-## 3. Định nghĩa lifecycle và trạng thái của run
+## 3. Defining Run Lifecycles and States
 
-Run status phải có semantics rõ. Một state machine giúp UI, scheduler, worker và aggregator hiểu giống nhau.
+Run statuses must have unambiguous semantics. A state machine keeps the UI, scheduler, workers, and aggregator aligned.
 
-### 3.1. Run lifecycle
+### 3.1. Run Lifecycle
 
 ```text
 CREATED
@@ -180,25 +180,25 @@ RUNNING
               +----> ABORTED
 ```
 
-Ý nghĩa:
+Meanings:
 
-| State | Ý nghĩa |
+| State | Meaning |
 |---|---|
-| `CREATED` | Run record đã được tạo |
-| `VALIDATING` | Kiểm tra dataset, config, budget và dependencies |
-| `QUEUED` | Đã sẵn sàng, đang chờ worker capacity |
-| `RUNNING` | Có batches đang được xử lý |
-| `CANCELLING` | Đã nhận yêu cầu cancel, đang dừng công việc đang chạy |
-| `FINALIZING` | Tổng hợp, persist summary và đóng artifacts |
-| `COMPLETED` | Hoàn tất theo contract, không có execution errors cần phân loại riêng |
-| `COMPLETED_WITH_ERRORS` | Đã kết thúc nhưng có cases execution error/timeout |
-| `FAILED` | Run không thể hoàn tất vì lỗi run-level |
-| `CANCELLED` | Người dùng hoặc policy yêu cầu dừng |
-| `ABORTED` | Hệ thống dừng ngoài kế hoạch, ví dụ deadline/budget/fatal infrastructure |
+| `CREATED` | Run record has been created |
+| `VALIDATING` | Validating dataset, config, budget, and dependencies |
+| `QUEUED` | Ready, waiting for worker capacity |
+| `RUNNING` | Batches are actively being processed |
+| `CANCELLING` | Cancel requested, stopping active work |
+| `FINALIZING` | Aggregating, persisting summary, and closing artifacts |
+| `COMPLETED` | Completed per contract with no execution errors requiring separate classification |
+| `COMPLETED_WITH_ERRORS` | Finished, but some cases had execution errors/timeouts |
+| `FAILED` | Run could not finish due to a run-level failure |
+| `CANCELLED` | Stopped by user or policy request |
+| `ABORTED` | Unplanned system stop, e.g., deadline, budget, or fatal infrastructure failure |
 
-Quality verdict FAIL không tự biến run thành FAILED. Run có thể COMPLETED trong khi một tỷ lệ answer không đạt rubric.
+A quality FAIL verdict does not turn the run into FAILED. A run can be COMPLETED even when some answers fail the rubric.
 
-### 3.2. Case lifecycle
+### 3.2. Case Lifecycle
 
 ```text
 PENDING -> CLAIMED -> RUNNING -> EVALUATING -> PERSISTING -> FINISHED
@@ -212,47 +212,47 @@ RUNNING -> CANCELLED
 RETRY_WAIT -> RUNNING
 ```
 
-Các status case nên gồm `PENDING`, `CLAIMED`, `RUNNING`, `RETRY_WAIT`, `FINISHED`, `QUALITY_FAIL`, `ERROR`, `TIMEOUT`, `INVALID`, `SKIPPED`, `CANCELLED` và `NOT_RUN_BUDGET`. Nếu dùng `FINISHED` cho execution complete, lưu verdict riêng để không nhập nhằng.
+Case statuses should include `PENDING`, `CLAIMED`, `RUNNING`, `RETRY_WAIT`, `FINISHED`, `QUALITY_FAIL`, `ERROR`, `TIMEOUT`, `INVALID`, `SKIPPED`, `CANCELLED`, and `NOT_RUN_BUDGET`. If using `FINISHED` for execution completion, store the verdict separately to avoid ambiguity.
 
-### 3.3. Attempt status
+### 3.3. Attempt Status
 
-Một attempt có thể kết thúc `SUCCEEDED`, `FAILED`, `TIMED_OUT`, `CANCELLED` hoặc `UNKNOWN`. Lưu attempt number và reason code đã chuẩn hóa. Không chỉ ghi attempt cuối vì attempt đầu có thể tiêu token/cost hoặc bộc lộ reliability issue.
+An attempt can end as `SUCCEEDED`, `FAILED`, `TIMED_OUT`, `CANCELLED`, or `UNKNOWN`. Store the attempt number and a standardized reason code. Do not record only the final attempt, because earlier attempts may have spent tokens/cost or exposed reliability issues.
 
-### 3.4. State transition phải idempotent
+### 3.4. State Transitions Must Be Idempotent
 
-Worker có thể gửi event nhiều lần do message redelivery hoặc retry. Cập nhật state phải có:
+Workers may emit events multiple times due to message redelivery or retries. State updates must include:
 
-- Version/sequence number hoặc compare-and-set.
-- Idempotency key cho event.
-- Kiểm tra transition hợp lệ.
-- Timestamp từ nguồn có ý nghĩa.
-- Actor/source tạo transition.
+- Version/sequence number or compare-and-set.
+- Event idempotency key.
+- Valid transition checks.
+- Meaningful source timestamp.
+- Actor/source initiating the transition.
 
-Không để event `FINISHED` cũ ghi đè state `CANCELLED` mới hơn.
+Never allow a stale `FINISHED` event to overwrite a newer `CANCELLED` state.
 
-## 4. Event model cho pipeline theo lô
+## 4. Event Model for Batch Pipelines
 
-Metrics cho biết xu hướng; events giải thích vì sao state thay đổi. Event model cần thống nhất giữa scheduler, worker, evaluator và aggregator.
+Metrics show trends; events explain why state changed. The event model must be consistent across scheduler, workers, evaluators, and aggregator.
 
-### 4.1. Các event chính
+### 4.1. Core Events
 
-| Event | Khi phát | Attributes nên có |
+| Event | When emitted | Recommended attributes |
 |---|---|---|
-| `evaluation.run.created` | Tạo run | trigger, dataset version, candidate fingerprint |
-| `evaluation.run.started` | Bắt đầu dispatch | selected cases, batch count |
-| `evaluation.batch.queued` | Batch vào queue | batch size, queue name |
-| `evaluation.batch.claimed` | Worker nhận batch | worker pool, lease duration |
-| `evaluation.case.started` | Bắt đầu case | task type, feature |
-| `evaluation.operation.completed` | Model/retrieval/tool/judge xong | operation, duration, status |
-| `evaluation.case.completed` | Case có kết quả | execution outcome, verdict |
-| `evaluation.case.retry_scheduled` | Lên lịch retry | attempt, reason, backoff |
-| `evaluation.batch.completed` | Batch kết thúc | completed, failed, skipped counts |
-| `evaluation.run.finalized` | Run đóng | aggregate counts, quality summary |
-| `evaluation.run.cancelled` | Run bị hủy | reason, actor |
+| `evaluation.run.created` | Run created | trigger, dataset version, candidate fingerprint |
+| `evaluation.run.started` | Dispatch begins | selected cases, batch count |
+| `evaluation.batch.queued` | Batch enqueued | batch size, queue name |
+| `evaluation.batch.claimed` | Worker claims batch | worker pool, lease duration |
+| `evaluation.case.started` | Case begins | task type, feature |
+| `evaluation.operation.completed` | Model/retrieval/tool/judge finishes | operation, duration, status |
+| `evaluation.case.completed` | Case finishes | execution outcome, verdict |
+| `evaluation.case.retry_scheduled` | Retry scheduled | attempt, reason, backoff |
+| `evaluation.batch.completed` | Batch finishes | completed, failed, skipped counts |
+| `evaluation.run.finalized` | Run closes | aggregate counts, quality summary |
+| `evaluation.run.cancelled` | Run cancelled | reason, actor |
 
-### 4.2. Event envelope
+### 4.2. Event Envelope
 
-Một envelope tham chiếu:
+Reference envelope:
 
 ```json
 {
@@ -272,58 +272,58 @@ Một envelope tham chiếu:
 }
 ```
 
-Đây là ví dụ schema event; không phải API bắt buộc của Spring AI. Dùng event ID để deduplicate và sequence/version để xử lý out-of-order events.
+This is an example event schema, not a mandatory Spring AI API. Use event IDs to deduplicate and sequence/version numbers to handle out-of-order events.
 
-### 4.3. Event không thay thế result record
+### 4.3. Events Do Not Replace Result Records
 
-Event stream phục vụ progress và audit. Result store là nguồn dữ liệu chuẩn cho per-case final result và aggregate. Nếu event consumer mất event, có thể rebuild progress từ persisted state; nếu result store không lưu answer/verdict, không thể tái lập evaluation chỉ từ log.
+The event stream supports progress tracking and auditing. The result store is the authoritative source for per-case final results and aggregates. If an event consumer drops events, progress can be rebuilt from persisted state; if the result store fails to save answers/verdicts, evaluations cannot be reconstructed from logs alone.
 
-### 4.4. Phân biệt event time và processing time
+### 4.4. Distinguishing Event Time and Processing Time
 
-- `occurred_at`: thời điểm operation thực sự xảy ra theo producer.
-- `received_at`: thời điểm collector/consumer nhận event.
-- `processed_at`: thời điểm aggregator xử lý.
+- `occurred_at`: when the operation actually happened according to the producer.
+- `received_at`: when the collector/consumer received the event.
+- `processed_at`: when the aggregator processed it.
 
-Chênh lệch giúp phát hiện queue lag, clock skew và consumer backlog. Đồng bộ clock giữa hosts; dùng monotonic clock để đo duration trong cùng process.
+Differences reveal queue lag, clock skew, and consumer backlog. Synchronize clocks across hosts; use a monotonic clock to measure durations within the same process.
 
-## 5. Bộ metrics cốt lõi cho batch evaluation
+## 5. Core Metrics Suite for Batch Evaluation
 
-Metrics phải trả lời được run đang chạy tốt đến đâu và bottleneck ở đâu. Nên chia thành progress, throughput, queue, latency, reliability, quality và resource consumption.
+Metrics must answer how well the run is progressing and where bottlenecks sit. Group them into progress, throughput, queue, latency, reliability, quality, and resource consumption.
 
-### 5.1. Progress và throughput
+### 5.1. Progress and Throughput
 
-| Metric | Type | Ý nghĩa |
+| Metric | Type | Meaning |
 |---|---|---|
-| `evaluation.runs` | Counter | Số run được tạo/kết thúc theo status |
-| `evaluation.cases.selected` | Counter/Gauge | Số cases được chọn |
-| `evaluation.cases.completed` | Counter | Số cases execution đã kết thúc |
-| `evaluation.cases.pending` | Gauge | Số cases còn chờ |
-| `evaluation.cases.in_flight` | Gauge | Số cases đang chạy |
-| `evaluation.cases.skipped` | Counter | Số cases bị bỏ qua |
-| `evaluation.case.duration` | Timer/Histogram | Thời gian một case |
-| `evaluation.case.throughput` | Derived rate | Cases hoàn tất trên một đơn vị thời gian |
-| `evaluation.batches.completed` | Counter | Số batches hoàn tất |
+| `evaluation.runs` | Counter | Runs created/finished by status |
+| `evaluation.cases.selected` | Counter/Gauge | Cases selected |
+| `evaluation.cases.completed` | Counter | Cases whose execution finished |
+| `evaluation.cases.pending` | Gauge | Remaining queued cases |
+| `evaluation.cases.in_flight` | Gauge | Currently executing cases |
+| `evaluation.cases.skipped` | Counter | Skipped cases |
+| `evaluation.case.duration` | Timer/Histogram | Duration of a case |
+| `evaluation.case.throughput` | Derived rate | Cases completed per unit time |
+| `evaluation.batches.completed` | Counter | Completed batches |
 
-Đừng chỉ hiển thị `completed / selected`. Cần tách cases đã hoàn tất, skipped, not-run, in-flight và pending. Một run có 90% completed nhưng 10% critical cases chưa chạy có thể chưa đủ điều kiện kết luận.
+Do not display only `completed / selected`. Separate completed, skipped, not-run, in-flight, and pending cases. A run at 90% completed with 10% critical cases unexecuted may not be ready for a decision.
 
-### 5.2. Queue và worker capacity
+### 5.2. Queue and Worker Capacity
 
-| Metric | Type | Dùng để |
+| Metric | Type | Used for |
 |---|---|---|
-| `evaluation.queue.depth` | Gauge | Số batches đang chờ |
-| `evaluation.queue.wait` | Timer | Thời gian từ enqueue đến claim |
-| `evaluation.worker.active` | Gauge | Workers đang xử lý |
-| `evaluation.worker.available` | Gauge | Workers sẵn sàng |
-| `evaluation.worker.lease_expired` | Counter | Batch lease hết hạn |
-| `evaluation.worker.restarts` | Counter | Worker process restart |
-| `evaluation.batch.claim.duration` | Timer | Thời gian claim/initialize batch |
-| `evaluation.batch.size` | DistributionSummary | Số cases trong batch |
+| `evaluation.queue.depth` | Gauge | Batches waiting in queue |
+| `evaluation.queue.wait` | Timer | Time from enqueue to claim |
+| `evaluation.worker.active` | Gauge | Workers currently processing |
+| `evaluation.worker.available` | Gauge | Available workers |
+| `evaluation.worker.lease_expired` | Counter | Expired batch leases |
+| `evaluation.worker.restarts` | Counter | Worker process restarts |
+| `evaluation.batch.claim.duration` | Timer | Time to claim/initialize a batch |
+| `evaluation.batch.size` | DistributionSummary | Number of cases per batch |
 
-Queue depth tăng liên tục trong khi worker active đạt max thường cho thấy capacity hoặc downstream dependency là bottleneck. Queue depth thấp nhưng throughput thấp có thể do scheduler không dispatch hoặc batches chưa được tạo.
+Steadily rising queue depth while active workers are at capacity usually signals a capacity or downstream dependency bottleneck. Low queue depth paired with low throughput may mean the scheduler is not dispatching or batches are not being created.
 
-### 5.3. Latency theo stage
+### 5.3. Stage Latency
 
-Đo duration riêng cho:
+Measure separate durations for:
 
 - Queue wait.
 - Batch claim/setup.
@@ -334,11 +334,11 @@ Queue depth tăng liên tục trong khi worker active đạt max thường cho t
 - Result persistence.
 - Aggregation/finalization.
 
-Một case duration lớn có thể đến từ queue wait hoặc provider call. Nếu chỉ có `evaluation.case.duration`, không thể phân biệt nguyên nhân.
+High case duration could come from queue wait or a provider call. With only `evaluation.case.duration`, you cannot tell them apart.
 
-### 5.4. Reliability và retry
+### 5.4. Reliability and Retries
 
-| Metric | Dimensions gợi ý |
+| Metric | Suggested dimensions |
 |---|---|
 | `evaluation.case.errors` | task type, reason code |
 | `evaluation.case.timeouts` | operation, provider alias |
@@ -349,11 +349,11 @@ Một case duration lớn có thể đến từ queue wait hoặc provider call.
 | `evaluation.run.aborted` | run trigger, abort reason |
 | `evaluation.provider.rate_limited` | provider alias, operation |
 
-Không dùng exception message làm label. Chuẩn hóa reason code như `rate_limited`, `connect_timeout`, `read_timeout`, `invalid_schema`, `policy_denied`, `provider_unavailable`.
+Do not use exception messages as labels. Standardize reason codes such as `rate_limited`, `connect_timeout`, `read_timeout`, `invalid_schema`, `policy_denied`, `provider_unavailable`.
 
-### 5.5. Quality metrics
+### 5.5. Quality Metrics
 
-Quality metrics phải được tính từ result store, không tính từ sampled traces:
+Quality metrics must be computed from the result store, not from sampled traces:
 
 - Verdict counts: PASS/FAIL/INVALID/ERROR.
 - Relevance score distribution.
@@ -361,17 +361,17 @@ Quality metrics phải được tính từ result store, không tính từ sampl
 - Tool selection and argument validity.
 - Abstention correctness.
 - Required evidence coverage.
-- Per-slice pass rate.
+- Per-slice pass rates.
 
-Nếu rubric cho điểm liên tục, lưu score distribution hoặc histogram. Không chỉ lưu pass rate vì hai candidates có thể cùng pass rate nhưng khác mức độ quality.
+When a rubric produces continuous scores, record the score distribution or histogram. Do not record pass rate alone, since two candidates can share the same pass rate while differing sharply in quality distribution.
 
-### 5.6. Token, cost và resource usage
+### 5.6. Tokens, Cost, and Resource Usage
 
-Tách theo role và stage:
+Separate by role and stage:
 
 | Metric | Role/dimension |
 |---|---|
-| `evaluation.tokens.input` | candidate, judge, embedding/reranker nếu có |
+| `evaluation.tokens.input` | candidate, judge, embedding/reranker if applicable |
 | `evaluation.tokens.output` | candidate, judge |
 | `evaluation.cost` | provider alias, model alias, role, currency |
 | `evaluation.model.calls` | provider alias, model alias, role |
@@ -379,76 +379,76 @@ Tách theo role và stage:
 | `evaluation.memory` | worker pool |
 | `evaluation.cpu` | worker pool |
 
-Cost nên được tính từ usage metadata và pricing snapshot. Nếu chỉ là ước tính, gắn nguồn/độ chính xác trong run report; đừng đặt metric name hàm ý actual billed cost.
+Cost should be calculated from usage metadata and a pricing snapshot. If it is only an estimate, record the source/precision in the run report; avoid metric names that imply actual billed cost.
 
-### 5.7. Không dùng Gauge thay cho Counter
+### 5.7. Do Not Use Gauge Instead of Counter
 
-Quy tắc đơn giản:
+Simple rule:
 
-- Counter cho sự kiện tích lũy: cases completed, calls, errors, tokens.
-- Gauge cho trạng thái hiện tại: queue depth, in-flight, budget remaining.
-- Timer/Histogram cho duration và phân phối.
-- DistributionSummary cho số lượng hoặc kích thước như batch size/token per case.
+- Counter for cumulative events: completed cases, calls, errors, tokens.
+- Gauge for current state: queue depth, in-flight count, remaining budget.
+- Timer/Histogram for durations and distributions.
+- DistributionSummary for quantities or sizes such as batch size or tokens per case.
 
-Counter có thể reset khi process restart; backend thường xử lý rate qua scrape series. Không cộng các counter process-local một cách thủ công thành giá trị cumulative không chính xác.
+Counters can reset on process restart; backends typically compute rates across scrape series. Do not manually sum process-local counters into an inaccurate cumulative total.
 
-## 6. Cardinality và dimension policy
+## 6. Cardinality and Dimension Policy
 
-Batch pipeline tạo ra rất nhiều IDs. Nếu đưa ID vào metric tags, số time series có thể tăng theo số cases hoặc runs và làm monitoring backend quá tải.
+Batch pipelines generate many IDs. Putting IDs into metric tags can make time-series counts grow proportionally to cases or runs and overwhelm the monitoring backend.
 
-### 6.1. Dimension được phép
+### 6.1. Allowed Dimensions
 
-Những dimensions thường có cardinality thấp:
+Dimensions that typically have low cardinality:
 
 - `environment`: dev/staging/prod.
 - `run_type`: pr/nightly/release/manual.
-- `feature`: tập feature được kiểm soát.
+- `feature`: controlled set of features.
 - `task_type`: rag/tool/direct/structured.
 - `operation`: retrieval/generation/judge/persist.
-- `provider_alias`: alias cấu hình ổn định.
-- `model_alias`: alias có số lượng giới hạn.
-- `status`: tập enum hữu hạn.
-- `reason_code`: enum đã chuẩn hóa.
-- `worker_pool`: tập pool hữu hạn.
+- `provider_alias`: stable configured alias.
+- `model_alias`: bounded alias set.
+- `status`: finite enum set.
+- `reason_code`: standardized enum.
+- `worker_pool`: finite pool set.
 
-### 6.2. Dimension không nên đưa vào metrics
+### 6.2. Dimensions That Should Not Enter Metrics
 
 - `run_id`, `batch_id`, `case_id`, `attempt_id`.
 - Trace ID/span ID.
-- Commit SHA hoặc full config fingerprint.
+- Commit SHA or full config fingerprint.
 - Prompt text, user query, answer, document ID.
-- Raw model ID do người dùng cung cấp.
-- Tool arguments hoặc exception message.
+- Raw user-supplied model IDs.
+- Tool arguments or exception messages.
 
-Các giá trị này có thể nằm trong result store hoặc trace attributes theo policy. Tránh đưa chúng vào metric labels.
+These values can live in the result store or trace attributes per policy. Keep them out of metric labels.
 
-### 6.3. Ước tính series budget
+### 6.3. Estimating the Series Budget
 
-Giả sử một metric có 3 environments, 4 task types, 5 operations và 6 statuses:
+Suppose a metric has 3 environments, 4 task types, 5 operations, and 6 statuses:
 
 \[
 3 \times 4 \times 5 \times 6 = 360
 \]
 
-Đây là upper bound từ các dimensions đã liệt kê, chưa tính histogram buckets và các labels khác. Nếu thêm 1.000 case IDs, số series có thể tăng thêm nhiều bậc độ lớn.
+This is the upper bound from the listed dimensions alone, before histogram buckets and other labels. Adding 1,000 case IDs increases series count by orders of magnitude.
 
-### 6.4. Model version và prompt version
+### 6.4. Model Version and Prompt Version
 
-Prompt/model versions có thể hữu ích để so sánh quality, nhưng có thể tăng theo mỗi commit. Có ba lựa chọn:
+Prompt/model versions help compare quality, yet can grow on every commit. Three options exist:
 
-1. Đưa vào run result store và dashboard query theo run.
-2. Đưa vào trace attributes cho phép drill-down.
-3. Chỉ dùng metric label nếu có bounded alias/approved release channel và series budget.
+1. Store them in the run result store and query dashboards by run.
+2. Put them in trace attributes for drill-down.
+3. Use a metric label only with a bounded alias/approved release channel and a series budget.
 
-Không dùng full commit SHA làm label chỉ để lọc một dashboard.
+Do not use a full commit SHA as a label just to filter a dashboard.
 
-## 7. Thiết kế trace hierarchy cho worker bất đồng bộ
+## 7. Designing Trace Hierarchies for Asynchronous Workers
 
-Trace giúp nối các stage của một case. Batch processing lại có nhiều cases và workers song song, nên không nên tạo một root span khổng lồ kéo dài toàn bộ run nếu run tồn tại hàng giờ.
+Traces connect stages within a case. Because batch processing involves many cases and parallel workers, avoid creating one giant root span spanning the entire run if the run lasts for hours.
 
-### 7.1. Run span và batch span
+### 7.1. Run Spans and Batch Spans
 
-Có thể tạo một run span ngắn cho lifecycle control:
+Create short run spans for lifecycle control:
 
 ```text
 evaluation.run.start
@@ -468,22 +468,22 @@ evaluation.run.finalize
   -> persist final summary
 ```
 
-Run span không cần mở suốt nhiều giờ. Run ID trong manifest/event/result store kết nối các traces độc lập.
+A run span does not need to stay open for hours. The run ID in the manifest, events, and result store ties the independent traces together.
 
-### 7.2. Một trace cho một batch hoặc một case?
+### 7.2. One Trace per Batch or One Trace per Case?
 
-Lựa chọn tùy thời gian sống và số spans:
+Choose based on lifetime and span count:
 
-| Trace boundary | Ưu điểm | Nhược điểm |
+| Trace boundary | Pros | Cons |
 |---|---|---|
-| Một trace/run | Dễ thấy toàn bộ run | Rất lớn, kéo dài, dễ vượt limits |
-| Một trace/batch | Thấy worker và nhiều cases | Batch quá lớn tạo trace nhiều spans |
-| Một trace/case | Dễ drill-down quality/latency | Nhiều traces; cần liên kết bằng run/batch IDs |
-| Một trace/attempt | Tách retry rõ | Nhiều trace, phải nối attempt history qua result store |
+| One trace/run | Easy to view whole run | Huge, long-lived, hits limits easily |
+| One trace/batch | Shows worker and multiple cases | Large batches produce many spans |
+| One trace/case | Easy quality/latency drill-down | Many traces; requires run/batch ID links |
+| One trace/attempt | Cleanly separates retries | More traces; requires result store to link attempts |
 
-Một thiết kế thực tế thường dùng trace theo batch hoặc case, với run/batch/case IDs trong attributes và persisted metadata. Với batch rất lớn, tạo trace theo case để tránh trace phình.
+A practical design uses traces per batch or per case, carrying run/batch/case IDs in attributes and persisted metadata. For very large batches, trace per case to prevent oversized traces.
 
-### 7.3. Span tree cho một case
+### 7.3. Span Tree for a Case
 
 ```text
 evaluation.case
@@ -499,13 +499,13 @@ evaluation.case
   └── evaluation.result.persist
 ```
 
-Nếu case không dùng tool, không tạo tool span giả chỉ để mọi traces có cùng hình dạng.
+If a case uses no tools, do not create dummy tool spans just to make every trace look identical.
 
-### 7.4. Span attributes
+### 7.4. Span Attributes
 
-Các attributes hữu ích:
+Useful attributes:
 
-| Key | Ví dụ | Lưu ý |
+| Key | Example | Notes |
 |---|---|---|
 | `evaluation.run.type` | nightly | Enum |
 | `evaluation.batch.size` | 40 | Numeric |
@@ -513,40 +513,40 @@ Các attributes hữu ích:
 | `evaluation.operation` | judge | Enum |
 | `evaluation.attempt` | 2 | Numeric |
 | `evaluation.execution.status` | succeeded | Enum |
-| `evaluation.quality.verdict` | fail | Chỉ có sau judge |
-| `app.ai.prompt.version` | answer-v21 | Theo policy |
-| `gen_ai.request.model` | model alias | Dùng convention tương thích |
+| `evaluation.quality.verdict` | fail | Available only after judge |
+| `app.ai.prompt.version` | answer-v21 | Per policy |
+| `gen_ai.request.model` | model alias | Use compatible conventions |
 | `gen_ai.usage.input_tokens` | 1530 | Numeric |
 | `gen_ai.usage.output_tokens` | 284 | Numeric |
 
-Không ghi raw input, answer hoặc full evidence vào span attributes. Nếu cần điều tra nội dung, dùng artifact reference opaque có access control.
+Never write raw inputs, answers, or full evidence into span attributes. If content inspection is needed, use an access-controlled opaque artifact reference.
 
-## 8. Context propagation qua queue và worker
+## 8. Context Propagation Across Queues and Workers
 
-HTTP context không tự động đi qua message broker hoặc job queue. Nếu worker xử lý batch ở process khác, cần inject/extract trace context rõ ràng.
+HTTP context does not automatically cross a message broker or job queue. When workers process batches in another process, explicitly inject and extract trace context.
 
-### 8.1. Propagation model
+### 8.1. Propagation Model
 
-Khi scheduler publish message:
+When the scheduler publishes a message:
 
-1. Tạo producer span.
-2. Inject W3C Trace Context (`traceparent`, `tracestate`) vào message headers nếu dùng W3C propagator.
-3. Gửi message cùng opaque run/batch IDs.
+1. Create a producer span.
+2. Inject W3C Trace Context (`traceparent`, `tracestate`) into message headers if using a W3C propagator.
+3. Send the message along with opaque run/batch IDs.
 
-Khi worker nhận message:
+When a worker receives a message:
 
-1. Extract context từ headers.
-2. Tạo consumer/process span theo messaging semantic convention phù hợp.
-3. Gắn run/batch metadata đã được allowlist.
-4. Tạo case spans dưới processing context hoặc dùng span links nếu fan-out lớn.
+1. Extract context from headers.
+2. Create a consumer/process span following the appropriate messaging semantic conventions.
+3. Attach allowlisted run/batch metadata.
+4. Create case spans under the processing context, or use span links if fan-out is large.
 
-### 8.2. Parent-child hay span links?
+### 8.2. Parent-Child or Span Links?
 
-Nếu một batch message được tạo từ một producer span, worker span có thể là child của producer context. Nhưng nếu một worker xử lý nhiều batches hoặc một batch kết hợp nhiều parent contexts, span links có thể biểu diễn quan hệ tốt hơn parent-child đơn.
+If one batch message comes from one producer span, the worker span can be a child of the producer context. However, if a worker processes multiple batches or a batch aggregates multiple parent contexts, span links model the relationship better than a single parent-child link.
 
-Không tạo một parent span kéo dài suốt run chỉ để nối mọi worker. Run ID trong result store vẫn là correlation key nghiệp vụ.
+Never keep a run-long parent span open just to connect every worker. The run ID in the result store remains the business correlation key.
 
-### 8.3. Ví dụ inject/extract với OpenTelemetry
+### 8.3. Inject/Extract Example with OpenTelemetry
 
 ```java
 import io.opentelemetry.api.trace.Span;
@@ -588,19 +588,19 @@ try (var scope = extracted.makeCurrent()) {
 }
 ```
 
-Đây là skeleton minh họa API OTel; trong Spring Boot có thể inject `OpenTelemetry` và dùng propagator được cấu hình. Nếu dùng Micrometer Tracing bridge, dùng propagation API/observation conventions của bridge để tránh tạo hai context propagation stacks.
+This is a skeleton illustrating the OTel API; in Spring Boot you can inject `OpenTelemetry` and use the configured propagator. When using a Micrometer Tracing bridge, use the bridge's propagation API and observation conventions to avoid running two competing context propagation stacks.
 
-### 8.4. Không tin trace headers từ message không đáng tin
+### 8.4. Never Trust Trace Headers from Untrusted Messages
 
-Message headers là dữ liệu truyền qua hệ thống. Validate kích thước/format và không dùng trace context làm identity hoặc authorization. Không cho phép client tự chọn trace IDs để truy cập dữ liệu khác.
+Message headers are data crossing system boundaries. Validate size and format, and never use trace context for identity or authorization. Never allow clients to pick arbitrary trace IDs to access other data.
 
-## 9. Instrumentation với Micrometer Observation trong Spring Boot
+## 9. Instrumentation with Micrometer Observation in Spring Boot
 
-Spring Boot và Micrometer Observation cung cấp một điểm instrument chung cho metrics và tracing. Observation có thể tạo Timer/Counter handlers và tracing handlers theo cấu hình application.
+Spring Boot and Micrometer Observation provide a unified instrumentation point for metrics and tracing. Observations can drive Timer/Counter handlers and tracing handlers based on application configuration.
 
-### 9.1. Observation cho batch processing
+### 9.1. Observation for Batch Processing
 
-Một custom observation có thể bao quanh mỗi batch:
+A custom observation can wrap each batch:
 
 ```java
 import io.micrometer.observation.Observation;
@@ -631,9 +631,9 @@ public final class BatchProcessor {
 }
 ```
 
-`batch.id` và `run.id` không được đưa vào low-cardinality tags. Nếu cần correlation trong trace, có thể dùng high-cardinality values theo policy hoặc log/result metadata.
+`batch.id` and `run.id` must not be placed in low-cardinality tags. If trace correlation is needed, use high-cardinality values per policy or log/result metadata.
 
-### 9.2. Observation cho từng case
+### 9.2. Observation for Each Case
 
 ```java
 public CaseResult evaluate(EvaluationCase testCase) {
@@ -647,32 +647,32 @@ public CaseResult evaluate(EvaluationCase testCase) {
 }
 ```
 
-Nếu số cases lớn, trace sampling có thể giảm spans. Metrics handlers vẫn cần giữ counts/durations theo sampling policy của registry. Result persistence phải luôn độc lập với Observation sampling.
+When case counts are large, trace sampling may reduce exported spans. Metric handlers still need to preserve counts and durations per the registry's policy. Result persistence must always remain independent of Observation sampling.
 
-### 9.3. Low-cardinality và high-cardinality values
+### 9.3. Low-Cardinality and High-Cardinality Values
 
-Trong Micrometer Observation:
+In Micrometer Observation:
 
-- Low-cardinality key-values có thể trở thành metric tags và span attributes.
-- High-cardinality key-values chủ yếu dành cho tracing, không trở thành metric tags.
+- Low-cardinality key-values can become metric tags and span attributes.
+- High-cardinality key-values are intended primarily for tracing and do not become metric tags.
 
-Đặt case/run/batch IDs ở high-cardinality context nếu thật sự cần và policy cho phép. Đừng đưa chúng vào low-cardinality key-values.
+Place case/run/batch IDs in high-cardinality context only when truly needed and allowed by policy. Never place them in low-cardinality key-values.
 
-### 9.4. Error handling
+### 9.4. Error Handling
 
-Nếu operation ném exception:
+If an operation throws an exception:
 
-- Để Observation lifecycle kết thúc đúng.
-- Đánh dấu error theo handler/convention phù hợp.
-- Ghi reason code đã chuẩn hóa.
-- Không ghi exception message có thể chứa prompt/tool arguments.
-- Persist case execution status theo result contract.
+- Let the Observation lifecycle finish cleanly.
+- Mark the error via the appropriate handler/convention.
+- Record a standardized reason code.
+- Never record exception messages that might contain prompts or tool arguments.
+- Persist the case execution status per the result contract.
 
-Quality verdict FAIL là kết quả nghiệp vụ; không ném exception chỉ để biến nó thành span ERROR.
+A quality FAIL verdict is a business outcome; do not throw an exception just to turn it into an ERROR span.
 
-### 9.5. Đăng ký Counter, Timer và Gauge cho batch
+### 9.5. Registering Counters, Timers, and Gauges for Batches
 
-Observation phù hợp cho operation lifecycle. Một số progress/queue metrics cần được ghi trực tiếp bằng MeterRegistry:
+Observation fits operation lifecycles. Some progress/queue metrics should be recorded directly via MeterRegistry:
 
 ```java
 import io.micrometer.core.instrument.Counter;
@@ -730,42 +730,42 @@ public final class BatchMeters {
 }
 ```
 
-Đây là skeleton; thay BatchMessage, BatchSummary và process bằng types của ứng dụng. Queue object phải sống lâu hơn Gauge registration; nếu tạo queue mới liên tục và giữ references trong registry, có thể gây memory leak.
+This is a skeleton; substitute your application's `BatchMessage`, `BatchSummary`, and `process` implementations. The queue object must outlive the Gauge registration; creating new queues continuously while keeping references in the registry causes memory leaks.
 
-### 9.6. Tránh double-counting metrics
+### 9.6. Avoiding Double-Counting Metrics
 
-Nếu Observation handler đã tạo Timer cho `evaluation.batch.process`, không đăng ký thêm Timer cùng tên/tags rồi record cùng duration lần nữa. Chọn một owner cho mỗi metric:
+If an Observation handler already registers a Timer for `evaluation.batch.process`, do not manually register another Timer with the same name and tags and record the same duration twice. Assign one owner per metric:
 
-- Observation handler sở hữu operation Timer/span.
-- MeterRegistry thủ công sở hữu queue depth, progress counters hoặc gauges không gắn với một Observation lifecycle.
-- Result store sở hữu quality verdict counts và denominators chuẩn.
+- Observation handlers own operation Timers and spans.
+- Direct MeterRegistry usage owns queue depth, progress counters, or gauges not tied to a single Observation lifecycle.
+- The result store owns authoritative quality verdict counts and denominators.
 
-Counter completed nên tăng đúng một lần khi case transition sang terminal state hợp lệ. Nếu message bị redeliver, deduplicate state transition trước khi increment; không increment mỗi lần worker nhận message.
+The completed counter should increment once when a case transitions to a valid terminal state. If a message is redelivered, deduplicate state transitions before incrementing; do not increment every time a worker receives a message.
 
-## 10. Quan sát batch scheduler và worker pool
+## 10. Observing the Batch Scheduler and Worker Pool
 
-Scheduler chịu trách nhiệm chia run thành batches, xếp hàng và phân phối. Worker pool chịu trách nhiệm claim, xử lý và báo kết quả. Instrument cả hai để phân biệt thiếu capacity với downstream chậm.
+The scheduler splits runs into batches, queues them, and dispatches them. The worker pool claims, executes, and reports results. Instrument both to distinguish capacity shortages from slow downstream dependencies.
 
-### 10.1. Batch size là một trade-off
+### 10.1. Batch Size Is a Trade-Off
 
-Batch quá nhỏ:
+Batches too small:
 
-- Tăng số message và scheduler overhead.
-- Tăng số lần claim/lease/persist.
-- Tạo nhiều traces và events.
+- Increase message count and scheduler overhead.
+- Increase claim/lease/persist operations.
+- Produce excessive traces and events.
 
-Batch quá lớn:
+Batches too large:
 
-- Một worker giữ nhiều cases lâu hơn.
-- Worker crash có thể làm mất nhiều progress chưa checkpoint.
-- Một case chậm kéo dài batch completion.
-- Retry batch có thể chạy lại nhiều cases đã hoàn tất nếu persistence không idempotent.
+- One worker holds many cases for longer.
+- A worker crash loses more uncheckpointed progress.
+- One slow case delays batch completion.
+- Batch retries may re-run completed cases if persistence is not idempotent.
 
-Theo dõi `evaluation.batch.size`, batch duration, cases per worker, lease expiry và retry count. Chọn batch size dựa trên case duration distribution và recovery cost, không chỉ theo số lượng cases.
+Track `evaluation.batch.size`, batch duration, cases per worker, lease expirations, and retry counts. Choose batch size from case duration distributions and recovery costs, not merely case count.
 
-### 10.2. Queue wait và processing time
+### 10.2. Queue Wait and Processing Time
 
-Định nghĩa:
+Define:
 
 \[
 T_{\text{end-to-end}} =
@@ -774,83 +774,83 @@ T_{\text{processing}} +
 T_{\text{persist}}
 \]
 
-Nếu batch queue wait tăng nhưng processing time ổn, cần tăng capacity hoặc điều chỉnh dispatch. Nếu queue wait ổn nhưng processing tăng, xem provider latency, retries hoặc batch size.
+If batch queue wait grows while processing time stays flat, increase capacity or tune dispatch. If queue wait stays flat while processing grows, inspect provider latency, retries, or batch size.
 
-### 10.3. Worker pool metrics
+### 10.3. Worker Pool Metrics
 
-Nên quan sát:
+Observe:
 
 - Active/available worker count.
-- Queue depth và oldest message age.
-- Batch claim rate và completion rate.
+- Queue depth and oldest message age.
+- Batch claim rate and completion rate.
 - Worker heartbeat age.
-- Lease renew failures/expiry.
+- Lease renewal failures/expirations.
 - Worker crash/restart count.
-- Processing duration theo worker pool.
+- Processing duration by worker pool.
 - Number of cases in-flight.
 
-Oldest message age thường hữu ích hơn queue depth đơn lẻ: queue có thể chỉ vài batches nhưng một batch đã chờ quá lâu.
+Oldest message age is often more informative than queue depth alone: a queue might hold only a few batches while one batch has been stuck waiting for a long time.
 
-### 10.4. Worker heartbeat và lease
+### 10.4. Worker Heartbeats and Leases
 
-Worker xử lý batch dài cần heartbeat hoặc lease renewal. Nếu lease hết hạn, scheduler có thể giao batch cho worker khác trong khi worker cũ vẫn đang chạy. Điều này tạo duplicate execution.
+Workers processing long batches need heartbeats or lease renewals. If a lease expires, the scheduler may hand the batch to another worker while the original worker is still running, causing duplicate execution.
 
-Telemetry cần ghi:
+Telemetry should record:
 
-- Worker ID opaque hoặc pool identity.
-- Lease acquired/renewed/expired.
+- Opaque worker ID or pool identity.
+- Lease acquired/renewed/expired events.
 - Lease duration.
 - Heartbeat age.
 - Duplicate claim detection.
 
-Worker ID chỉ dùng trong logs/traces hoặc worker diagnostics; tránh biến thành metric label nếu số workers thay đổi liên tục.
+Use worker ID only in logs, traces, or worker diagnostics; avoid making it a metric label if workers scale dynamically.
 
-### 10.5. Phát hiện worker bị stuck
+### 10.5. Detecting Stuck Workers
 
-Một worker có thể còn heartbeat nhưng một case bị treo trong provider call. Dùng operation deadline, case age và stage duration để phát hiện:
+A worker may still emit heartbeats while a single case hangs inside a provider call. Use operation deadlines, case age, and stage durations to detect:
 
-- Batch đang RUNNING lâu hơn p99 bình thường.
-- Case in-flight vượt deadline.
-- Không có span/event progress trong khoảng thời gian dài.
-- Provider request pending hoặc retry loop.
-- Result persistence bị block.
+- A RUNNING batch taking longer than normal p99.
+- An in-flight case exceeding its deadline.
+- No span/event progress over a sustained interval.
+- Pending provider requests or tight retry loops.
+- Blocked result persistence.
 
-Alert nên chỉ rõ run/batch reference để operator mở result store và trace tương ứng.
+Alerts should include run/batch references so operators can open the corresponding result store and trace.
 
-## 11. Checkpoint, retry và idempotency
+## 11. Checkpoints, Retries, and Idempotency
 
-Batch worker có thể chết giữa chừng. Để resume an toàn, cần biết case nào đã persist result, case nào đang chạy, case nào được retry và attempt nào là final.
+Batch workers can crash mid-run. To resume safely, you must know which cases persisted results, which are running, which are retrying, and which attempt is final.
 
-### 11.1. Checkpoint theo case
+### 11.1. Per-Case Checkpoints
 
-Một checkpoint nên lưu:
+A checkpoint should store:
 
 - run_id, batch_id, case_id.
 - Current case status.
 - Last completed stage.
 - Attempt number.
 - Candidate fingerprint.
-- Result/artifact reference nếu đã tạo.
+- Result/artifact reference if already created.
 - Lease/worker metadata.
-- Updated timestamp và state version.
+- Updated timestamp and state version.
 
-Checkpoint không nhất thiết chứa raw answer; có thể tham chiếu protected artifact.
+A checkpoint does not need to store the raw answer; it can point to a protected artifact.
 
-### 11.2. Persist result trước khi acknowledge message
+### 11.2. Persist Results Before Acknowledging Messages
 
-Thứ tự xử lý message quan trọng:
+Message handling order matters:
 
 1. Claim message/batch.
-2. Chạy case.
-3. Persist per-case result idempotently.
+2. Execute the case.
+3. Persist the per-case result idempotently.
 4. Update checkpoint/state.
-5. Acknowledge message hoặc mark case complete.
+5. Acknowledge the message or mark the case complete.
 
-Nếu acknowledge trước khi persist, worker crash có thể làm mất kết quả. Nếu persist xong nhưng chưa acknowledge, message có thể được redeliver; idempotency key giúp không tạo duplicate result.
+If you acknowledge before persisting, a worker crash loses results. If you persist before acknowledging, redelivery may happen; an idempotency key prevents duplicate results.
 
-### 11.3. Idempotency key
+### 11.3. Idempotency Keys
 
-Một result key có thể là:
+A result key can be structured as:
 
 ```text
 result_key = (
@@ -863,40 +863,40 @@ result_key = (
 )
 ```
 
-Nếu rerun là retry của cùng logical evaluation, giữ cùng key và lưu attempt history riêng. Nếu chủ đích chạy replicate để đo randomness, dùng `replicate_id` khác.
+If a rerun is a retry of the same logical evaluation, keep the same key and store attempt history separately. If intentionally running replicates to measure variance, use a distinct `replicate_id`.
 
-### 11.4. Phân biệt retry ở các cấp
+### 11.4. Distinguishing Retries Across Layers
 
-| Retry level | Ví dụ | Telemetry |
+| Retry level | Example | Telemetry |
 |---|---|---|
-| Transport retry | HTTP 429/5xx | attempt span/event cho request |
-| Model operation retry | Model call timeout, gọi lại model | operation attempt, tokens/cost từng lần |
-| Tool retry | Tool service unavailable | tool attempt và side-effect/idempotency key |
-| Case retry | Restart cả case từ checkpoint | case attempt number |
-| Batch redelivery | Message broker giao lại batch | delivery count/lease owner |
+| Transport retry | HTTP 429/5xx | attempt span/event for the request |
+| Model operation retry | Model call timeout, retrying model | operation attempt, per-call tokens/cost |
+| Tool retry | Tool service unavailable | tool attempt and side-effect/idempotency key |
+| Case retry | Restart whole case from checkpoint | case attempt number |
+| Batch redelivery | Message broker redelivers batch | delivery count/lease owner |
 
-Không gộp tất cả thành một `retry_count`; cần biết retry xảy ra ở layer nào để tính cost và reliability đúng.
+Do not collapse everything into one `retry_count`; you need to know which layer retried to measure cost and reliability accurately.
 
-### 11.5. Retry có thể tạo side effects
+### 11.5. Retries Can Cause Side Effects
 
-Với tool có side effects:
+For tools with side effects:
 
-- Dùng idempotency key ở tool boundary nếu service hỗ trợ.
-- Phân biệt timeout trước và sau khi side effect đã commit.
-- Không tự động retry operation không idempotent khi outcome unknown.
-- Ghi outcome `UNKNOWN` để cần reconciliation.
+- Use an idempotency key at the tool boundary if supported by the service.
+- Distinguish timeouts before vs. after side-effect commit.
+- Never auto-retry non-idempotent operations when the outcome is unknown.
+- Record outcome `UNKNOWN` to flag reconciliation.
 
-Một retry có thể tạo hai đơn hàng hoặc hai lần cập nhật nếu tool không idempotent.
+A blind retry can create two orders or two mutations if the tool is not idempotent.
 
-### 11.6. Checkpoint và provenance
+### 11.6. Checkpoints and Provenance
 
-Không resume case bằng candidate fingerprint khác mà vẫn giữ attempt history như cùng một evaluation. Nếu prompt/model/index/rubric/evaluator thay đổi, tạo run/candidate mới. Checkpoint chỉ resume cùng immutable configuration.
+Never resume a case under a different candidate fingerprint while keeping attempt history as if it were the same evaluation. If prompt, model, index, rubric, or evaluator changes, start a new run/candidate. Checkpoints only resume identical immutable configurations.
 
-## 12. Cancellation, deadline và resume
+## 12. Cancellation, Deadlines, and Resumption
 
-Run dài cần hỗ trợ cancel. Cancel không chỉ đổi status run; scheduler phải ngừng dispatch, workers cần dừng ở boundary an toàn và aggregator phải đóng summary với coverage đúng.
+Long runs need cancellation support. Cancelling means more than flipping a status flag; the scheduler must stop dispatching, workers must stop at safe boundaries, and the aggregator must close the summary with accurate coverage.
 
-### 12.1. Cancellation flow
+### 12.1. Cancellation Flow
 
 ```text
 User / policy requests cancel
@@ -922,21 +922,21 @@ Finalize partial summary
 Run -> CANCELLED
 ```
 
-### 12.2. Cancellation phải cooperative
+### 12.2. Cancellation Must Be Cooperative
 
-Một worker không thể luôn hủy provider request đã gửi. Có thể:
+A worker cannot always abort a provider request already in flight. It can:
 
-- Cancel future/client request nếu SDK hỗ trợ.
-- Không bắt đầu case tiếp theo.
-- Đánh dấu attempt đang chạy `CANCELLED` hoặc `UNKNOWN` tùy khả năng biết outcome.
-- Persist usage nếu response đến sau cancellation.
-- Release lease hoặc cho lease expire theo policy.
+- Cancel the future/client request if supported by the SDK.
+- Skip starting the next case.
+- Mark the active attempt `CANCELLED` or `UNKNOWN` depending on outcome visibility.
+- Persist usage if a response arrives after cancellation.
+- Release the lease or let it expire per policy.
 
-Không ghi attempt là CANCELLED nếu provider có thể đã xử lý và tính phí mà client không nhận được response.
+Do not mark an attempt as CANCELLED if the provider may have already processed and billed it while the client missed the response.
 
-### 12.3. Deadline theo nhiều cấp
+### 12.3. Multi-Level Deadlines
 
-Thiết lập:
+Configure:
 
 - Run deadline.
 - Batch deadline.
@@ -944,32 +944,32 @@ Thiết lập:
 - Operation timeout.
 - Per-attempt timeout.
 
-Các deadline phải nhất quán: operation timeout không thể dài hơn phần thời gian còn lại của case; case deadline không thể dài hơn run deadline. Khi deadline gần hết, không dispatch case mới nếu không đủ thời gian hoàn tất theo policy.
+Deadlines must stay consistent: an operation timeout cannot exceed the remaining case budget; a case deadline cannot exceed the run deadline. As the deadline nears, avoid dispatching new cases without enough time left per policy.
 
-### 12.4. Resume semantics
+### 12.4. Resume Semantics
 
-Khi resume:
+When resuming:
 
-1. Kiểm tra run chưa final và candidate fingerprint không đổi.
-2. Đọc checkpoint/result store.
-3. Xác định cases đã persist final result.
-4. Kiểm tra lease hết hạn và attempts đang unknown.
-5. Requeue cases chưa hoàn tất theo retry policy.
-6. Giữ nguyên attempt history và cost đã phát sinh.
+1. Verify the run is not finalized and the candidate fingerprint is unchanged.
+2. Read checkpoints and the result store.
+3. Identify cases with persisted final results.
+4. Check expired leases and attempts in `UNKNOWN` state.
+5. Requeue only unfinished cases per retry policy.
+6. Preserve prior attempt history and already-incurred cost.
 
-Không tính lại các cases đã hoàn tất như mới nếu không chủ đích tạo replicate.
+Do not treat already-completed cases as fresh executions unless intentionally running replicates.
 
-### 12.5. Run budget khi resume
+### 12.5. Run Budget on Resume
 
-Budget đã tiêu trước khi crash phải được giữ lại. Resume không được cấp lại full budget như một run mới nếu cùng run ID. Lưu budget consumed/reserved trong durable store và reconcile trước khi dispatch tiếp.
+Budget spent before a crash must be preserved. Resuming must never grant a fresh full budget under the same run ID. Store consumed/reserved budget in durable storage and reconcile before dispatching more work.
 
-## 13. Partial failure và aggregation
+## 13. Partial Failures and Aggregation
 
-Một batch run thường có partial failures. Aggregator phải tổng hợp chính xác mà không làm mất denominator hoặc biến missing results thành PASS.
+Batch runs frequently have partial failures. The aggregator must summarize accurately without distorting denominators or turning missing results into PASS.
 
-### 13.1. Tách execution status và quality verdict
+### 13.1. Separating Execution Status and Quality Verdict
 
-Ví dụ result schema:
+Example result schema:
 
 ```json
 {
@@ -988,132 +988,132 @@ Ví dụ result schema:
 }
 ```
 
-Một case khác có thể có `execution_status=TIMEOUT` và không có quality verdict. Không gán quality score 0 cho timeout nếu 0 có nghĩa là judge đã chấm và xác định answer hoàn toàn sai; missing/unknown phải có representation riêng.
+Another case might have `execution_status=TIMEOUT` and no quality verdict. Do not assign a quality score of 0 to a timeout if 0 means the judge scored the answer completely wrong; missing/unknown must have a separate representation.
 
-### 13.2. Denominator rõ ràng
+### 13.2. Explicit Denominators
 
-Nên báo cáo các mẫu số riêng:
+Report separate denominators:
 
-- Selected: cases được chọn cho run.
-- Eligible: cases phải được chạy trong tier.
-- Started: cases đã bắt đầu.
-- Executed: cases có execution result.
-- Judged: cases có quality verdict hợp lệ.
-- Completed: cases đạt terminal state.
+- Selected: cases chosen for the run.
+- Eligible: cases required to run in the tier.
+- Started: cases that began execution.
+- Executed: cases with an execution result.
+- Judged: cases with a valid quality verdict.
+- Completed: cases reaching a terminal state.
 
-Ví dụ 100 selected, 100 started, 95 executed, 92 judged, 5 timeout và 3 judge invalid. Pass rate trên 92 judged cases khác với coverage trên 100 selected cases. Report phải hiển thị cả hai.
+For example: 100 selected, 100 started, 95 executed, 92 judged, 5 timeouts, and 3 invalid judge outputs. The pass rate over 92 judged cases differs from coverage over 100 selected cases. Reports must show both.
 
-### 13.3. Aggregate theo slice
+### 13.3. Per-Slice Aggregation
 
-Với mỗi slice, báo:
+For each slice, report:
 
 - Selected/executed/judged counts.
 - Pass/Fail/Invalid/Error/Timeout counts.
-- Mean/median và score distribution.
-- Confidence interval hoặc uncertainty.
-- Cost/case và latency p50/p95.
+- Mean/median and score distribution.
+- Confidence interval or uncertainty.
+- Cost/case and p50/p95 latency.
 - Required evidence coverage.
 
-Không gộp slice nhỏ vào overall average mà không nêu sample size.
+Never fold small slices into an overall average without stating sample sizes.
 
-### 13.4. Weighted aggregate
+### 13.4. Weighted Aggregation
 
-Nếu cần một overall score, trọng số phải được định nghĩa trước:
+If an overall score is required, weights must be defined upfront:
 
 \[
 Q_{\text{overall}} = \sum_{s=1}^{k} w_s Q_s,\qquad
 \sum_{s=1}^{k} w_s = 1
 \]
 
-Trong đó \(Q_s\) là score của slice s và \(w_s\) là trọng số theo product risk/traffic hoặc evaluation policy. Không dùng số cases tự nhiên làm trọng số nếu dataset bị over-represent một feature.
+Where \(Q_s\) is the score of slice \(s\) and \(w_s\) is the weight determined by product risk, traffic, or evaluation policy. Do not use raw case counts as weights if the dataset over-represents a particular feature.
 
-### 13.5. Late results và duplicate events
+### 13.5. Late Results and Duplicate Events
 
-Một worker có thể gửi result sau khi batch đã retry ở worker khác. Aggregator cần:
+A worker might submit a result after its batch was already retried on another worker. The aggregator needs:
 
-- Idempotency key cho result.
-- Attempt precedence policy.
-- Version/sequence kiểm soát update.
-- Quy tắc xử lý late response.
-- Audit record khi hai workers cùng hoàn tất một case.
+- Result idempotency keys.
+- An attempt precedence policy.
+- Version/sequence checks on updates.
+- Rules for handling late responses.
+- Audit records whenever two workers complete the same case.
 
-Không chọn kết quả “đến sau cùng” một cách tùy tiện. Dùng attempt state và execution policy để xác định result hợp lệ.
+Do not blindly pick the “last writer wins” result. Use attempt state and execution policy to determine the authoritative result.
 
-### 13.6. Finalization invariant
+### 13.6. Finalization Invariants
 
-Trước khi đánh dấu run final:
+Before marking a run finalized:
 
-1. Mọi batches đã terminal hoặc được mark cancelled/aborted.
-2. Selected/eligible/started/executed/judged counts reconciled.
-3. Không còn active leases chưa xử lý.
-4. Pending messages được xử lý hoặc ghi rõ not-run.
-5. Aggregate summary được persist idempotently.
-6. Final run status phản ánh partial failures và cancellation.
+1. All batches are terminal or marked cancelled/aborted.
+2. Selected/eligible/started/executed/judged counts are reconciled.
+3. No unhandled active leases remain.
+4. Pending messages are processed or explicitly marked not-run.
+5. Aggregate summary is persisted idempotently.
+6. Final run status accurately reflects partial failures and cancellations.
 
-Nếu không thể reconcile, finalization cần fail rõ ràng thay vì ghi một summary có vẻ đầy đủ.
+If reconciliation fails, finalization must fail explicitly rather than persisting a misleadingly complete summary.
 
-## 14. Dashboard cho batch evaluation
+## 14. Dashboards for Batch Evaluation
 
-Dashboard nên được tổ chức theo câu hỏi vận hành, không phải theo danh sách tất cả metrics. Một operator cần biết run có tiến triển, có nghẽn, có vượt budget và có đủ evidence để kết luận hay không.
+Dashboards should be organized around operational questions, not as an uncurated dump of every metric. An operator needs to know whether a run is progressing, stalled, over budget, or sufficiently complete to draw conclusions.
 
-### 14.1. Run overview
+### 14.1. Run Overview
 
-Một trang overview có thể gồm:
+An overview page can show:
 
 - Run status, trigger, start time, elapsed time.
 - Candidate fingerprint, dataset/rubric/evaluator versions.
-- Selected, eligible, completed, judged, failed, skipped và pending cases.
-- Progress percentage và estimated time remaining.
-- Total candidate/judge calls, tokens và cost.
-- Current queue depth và active workers.
-- Quality summary và required slice coverage.
-- Link tới batch list, case failures và traces.
+- Selected, eligible, completed, judged, failed, skipped, and pending cases.
+- Progress percentage and estimated time remaining.
+- Total candidate/judge calls, tokens, and cost.
+- Current queue depth and active workers.
+- Quality summary and required slice coverage.
+- Links to batch list, case failures, and traces.
 
-Progress percentage nên định nghĩa rõ:
+Progress percentage should be defined clearly:
 
 \[
 progress = \frac{terminal\_cases}{eligible\_cases}\times100\%
 \]
 
-Trong đó terminal cases gồm trạng thái terminal đã quy định. Nếu muốn hiển thị judged coverage, dùng công thức riêng:
+Where terminal cases comprise the defined terminal states. To show judged coverage, use a separate formula:
 
 \[
 judged\_coverage = \frac{judged\_cases}{eligible\_cases}\times100\%
 \]
 
-Không dùng một thanh progress để thay cho cả execution completion và quality coverage.
+Never use a single progress bar as a proxy for both execution completion and quality coverage.
 
-### 14.2. Throughput và ETA
+### 14.2. Throughput and ETA
 
-Throughput có thể tính từ số cases terminal trong một cửa sổ thời gian:
+Throughput can be computed from terminal cases within a time window:
 
 \[
 throughput = \frac{\Delta completed\_cases}{\Delta time}
 \]
 
-ETA đơn giản:
+Simple ETA:
 
 \[
 ETA = \frac{remaining\_eligible\_cases}{recent\_throughput}
 \]
 
-ETA chỉ là estimate. Nếu throughput thay đổi theo slice hoặc provider rate limits, dùng rolling window và hiển thị uncertainty. Không hiển thị ETA khi throughput bằng 0 hoặc chưa có đủ samples.
+ETA is only an estimate. If throughput varies across slices or provider rate limits, use a rolling window and display uncertainty. Do not display an ETA when throughput is 0 or sample size is insufficient.
 
-### 14.3. Batch/worker dashboard
+### 14.3. Batch/Worker Dashboard
 
-Các panel hữu ích:
+Useful panels:
 
-- Queue depth và oldest queued batch age.
+- Queue depth and oldest queued batch age.
 - Queue wait p50/p95.
-- Active workers so với configured capacity.
+- Active workers vs. configured capacity.
 - Batch duration p50/p95.
-- Cases per batch và cases per worker.
+- Cases per batch and cases per worker.
 - Lease expirations, duplicate claims, worker restarts.
-- Completion rate và error rate theo worker pool.
+- Completion rate and error rate by worker pool.
 
-### 14.4. Stage latency dashboard
+### 14.4. Stage Latency Dashboard
 
-Stack hoặc percentile chart cho:
+Stacked or percentile charts for:
 
 - Queue wait.
 - Retrieval.
@@ -1123,43 +1123,43 @@ Stack hoặc percentile chart cho:
 - Persistence.
 - Finalization.
 
-Dùng cùng time window và dimensions để so sánh. Nếu judge p95 tăng nhưng candidate generation ổn, không cần điều tra retriever trước.
+Use matching time windows and dimensions for comparisons. If judge p95 spikes while candidate generation stays flat, you do not need to investigate the retriever first.
 
-### 14.5. Quality dashboard
+### 14.5. Quality Dashboard
 
-Quality view nên có:
+The quality view should include:
 
-- Overall score và per-slice score.
+- Overall score and per-slice scores.
 - Verdict distribution.
 - Groundedness/relevance/correctness histograms.
 - Critical case pass/fail.
 - Evidence coverage.
 - Tool selection/argument validity.
-- Candidate so với baseline.
-- Confidence/uncertainty và sample count.
+- Candidate vs. baseline comparison.
+- Confidence/uncertainty and sample counts.
 
-Hiển thị số cases bên cạnh mọi tỷ lệ. Một slice có 100% pass trên 2 cases không tương đương 100% trên 200 cases.
+Display case counts next to every percentage. A slice showing 100% pass over 2 cases is not comparable to 100% over 200 cases.
 
-### 14.6. Cost dashboard
+### 14.6. Cost Dashboard
 
-Tách:
+Separate:
 
 - Candidate model cost.
 - Judge cost.
 - Embedding/reranker cost.
-- Tool/dependency cost nếu có.
+- Tool/dependency cost if applicable.
 - Retry cost.
-- Cost theo case, batch, feature và run.
-- Cost budget used/remaining.
-- Token input/output theo role.
+- Cost per case, batch, feature, and run.
+- Budget consumed/remaining.
+- Input/output tokens by role.
 
-Có thể hiển thị top cases theo cost trong run detail, nhưng case IDs nên đến từ result store chứ không làm metric labels.
+You can display top cases by cost in the run detail view, sourced from the result store rather than metric labels.
 
-## 15. Instrument Spring AI evaluation pipeline end-to-end
+## 15. Instrumenting a Spring AI Evaluation Pipeline End-to-End
 
-Một pipeline điển hình có retrieval, generation, tool calling và judge. Mỗi operation cần một observation/span với tên ổn định, cùng run/case context đã được truyền đúng cách.
+A typical pipeline includes retrieval, generation, tool calling, and judging. Each operation needs an observation/span with a stable name and properly propagated run/case context.
 
-### 15.1. Flow tham chiếu
+### 15.1. Reference Flow
 
 ```text
 BatchScheduler
@@ -1168,7 +1168,7 @@ BatchScheduler
           -> CaseExecutor
               -> RAG retriever
               -> Spring AI ChatClient / ChatModel
-              -> Tool callback (nếu được chọn)
+              -> Tool callback (if selected)
               -> Judge evaluator
               -> ResultRepository
           -> BatchSummaryRepository
@@ -1179,9 +1179,9 @@ RunAggregator
   -> finalize run
 ```
 
-### 15.2. Tên operation ổn định
+### 15.2. Stable Operation Names
 
-Ví dụ tên:
+Example names:
 
 - `evaluation.run.validate`
 - `evaluation.batch.process`
@@ -1193,64 +1193,64 @@ Ví dụ tên:
 - `evaluation.result.persist`
 - `evaluation.run.aggregate`
 
-Không đưa case ID, query hoặc prompt version vào span name. Tên ổn định giúp group/query dễ dàng.
+Never put case IDs, queries, or prompt versions into span names. Stable names make grouping and querying straightforward.
 
-### 15.3. Gắn metadata vào đúng boundary
+### 15.3. Attaching Metadata at the Right Boundary
 
-| Boundary | Metadata phù hợp |
+| Boundary | Appropriate metadata |
 |---|---|
 | Run | trigger, dataset version, rubric version, candidate fingerprint |
 | Batch | batch size, worker pool, queue name, delivery attempt |
-| Case | task type, feature, risk tier, case reference theo privacy policy |
+| Case | task type, feature, risk tier, case reference per privacy policy |
 | Model call | provider/model alias, prompt version, token usage |
 | Retrieval | strategy, topK, hit count, index version |
 | Tool | tool name, allow/deny outcome, duration |
 | Judge | rubric, judge alias, verdict, score |
 | Persistence | repository operation, rows affected, duration |
 
-Chỉ thêm fields có thể hành động. Tránh lặp cùng một metadata trên mọi spans nếu nó đã có ở parent/resource và không cần thiết để query.
+Add only actionable fields. Avoid repeating the same metadata on every span if it already exists on the parent or resource and is unnecessary for queries.
 
-### 15.4. Retrieval instrumentation
+### 15.4. Retrieval Instrumentation
 
-Với RAG, ghi:
+For RAG, record:
 
 - Retrieval strategy (semantic, hybrid, keyword).
 - topK requested.
 - hit count.
 - Index/snapshot version.
-- Filter category đã chuẩn hóa.
+- Normalized filter category.
 - Retrieval duration.
-- Reranker duration/score summary nếu có.
+- Reranker duration/score summary if applicable.
 
-Không ghi raw query, document text hoặc user-supplied filter values. Nếu cần xem document-level evidence, dùng protected artifact reference.
+Never record raw queries, document text, or user-supplied filter values. To inspect document-level evidence, use a protected artifact reference.
 
-### 15.5. Model instrumentation
+### 15.5. Model Instrumentation
 
-Với candidate và judge calls, tách role:
+For candidate and judge calls, separate roles:
 
 - candidate
 - judge
 - rewrite
-- reranker nếu là model call
+- reranker if implemented as a model call
 
-Ghi provider/model alias, request duration, usage metadata, finish reason đã chuẩn hóa, retry attempt và error type. Không mặc định token usage có sẵn; nếu provider không trả usage, đánh dấu estimated/unknown.
+Record provider/model alias, request duration, usage metadata, standardized finish reason, retry attempt, and error type. Do not assume token usage is always present; if the provider returns no usage, mark it as estimated/unknown.
 
-### 15.6. Tool instrumentation
+### 15.6. Tool Instrumentation
 
-Một tool operation nên ghi:
+A tool operation should record:
 
-- Tool name allowlisted.
+- Allowlisted tool name.
 - Policy outcome: allowed/denied.
 - Execution outcome.
 - Duration.
 - Retry count.
-- Side-effect state nếu cần reconciliation.
+- Side-effect state if reconciliation is required.
 
-Không ghi arguments/results raw. Nếu tool bị policy deny, trace có thể có policy decision span/event nhưng không nên có downstream call span nếu callback không được dispatch.
+Do not record raw arguments/results. If a tool is denied by policy, the trace may contain a policy decision span/event, but should not show a downstream call span if the callback was never dispatched.
 
-### 15.7. Judge instrumentation
+### 15.7. Judge Instrumentation
 
-Judge span cần phân biệt:
+The judge span must distinguish:
 
 - Judge execution status.
 - Judge verdict.
@@ -1260,15 +1260,15 @@ Judge span cần phân biệt:
 - Judge tokens/cost/latency.
 - Parser/schema validation outcome.
 
-Judge trả verdict FAIL là execution thành công. Judge timeout hoặc invalid schema là execution/evaluator failure, không phải answer quality FAIL.
+A judge returning a FAIL verdict is a successful execution. A judge timeout or invalid schema is an execution/evaluator failure, not an answer quality FAIL.
 
-## 16. Structured logs và correlation
+## 16. Structured Logs and Correlation
 
-Logs giúp điều tra sự kiện chi tiết, nhưng cần có schema thống nhất để kết nối với metrics/traces và không biến log thành nơi chứa raw payload.
+Logs aid detailed event investigation, but require a unified schema to connect with metrics and traces without turning logs into a dump of raw payloads.
 
-### 16.1. Structured log fields
+### 16.1. Structured Log Fields
 
-Một log record có thể có:
+A log record might look like:
 
 ```json
 {
@@ -1287,24 +1287,24 @@ Một log record có thể có:
 }
 ```
 
-Đây là log schema tham chiếu. Không ghi prompt, answer, API key, authorization header, tool arguments hoặc document content.
+This is a reference log schema. Never log prompts, answers, API keys, authorization headers, tool arguments, or document content.
 
-### 16.2. Correlation fields
+### 16.2. Correlation Fields
 
-Những IDs thường cần trong logs:
+IDs typically needed in logs:
 
 - run_id.
 - batch_id.
 - case_id.
 - attempt number.
 - worker pool.
-- trace_id/span_id nếu tracing được bật.
+- trace_id/span_id if tracing is enabled.
 
-IDs nên opaque và không chứa customer identifiers. Dùng chúng trong log/result store để tìm records; không đưa chúng vào metric dimensions.
+IDs should be opaque and contain no customer identifiers. Use them in logs and the result store to locate records; keep them out of metric dimensions.
 
-### 16.3. Log event thay vì log từng polling loop
+### 16.3. Log Events Instead of Every Polling Loop
 
-Nên log state transition và boundary:
+Log state transitions and boundaries:
 
 - batch queued/claimed/completed.
 - case started/completed/retry.
@@ -1312,234 +1312,234 @@ Nên log state transition và boundary:
 - run cancelled/finalized.
 - budget exhausted.
 
-Không log mỗi lần worker poll queue hoặc mỗi token chunk nếu không có nhu cầu chẩn đoán cụ thể. Dùng metrics cho tần suất cao và logs cho sự kiện cần giải thích.
+Do not log every worker queue poll or every token chunk unless diagnosing a specific issue. Use metrics for high-frequency signals and logs for events that require explanation.
 
-### 16.4. Log levels
+### 16.4. Log Levels
 
-| Level | Ví dụ |
+| Level | Example |
 |---|---|
-| DEBUG | Chi tiết scheduler/worker trong môi trường debug |
+| DEBUG | Scheduler/worker details in debug environments |
 | INFO | Run/batch/case lifecycle transitions |
 | WARN | Retry scheduled, queue lag, partial failure, unknown usage |
 | ERROR | Fatal run error, persistence failure, invariant violation |
 
-Một quality verdict FAIL không nhất thiết là application ERROR. Có thể log INFO hoặc WARN theo policy, đồng thời ghi verdict vào result store.
+A quality FAIL verdict is not necessarily an application ERROR. Log it at INFO or WARN per policy while persisting the verdict in the result store.
 
-## 17. Cost attribution và reconciliation
+## 17. Cost Attribution and Reconciliation
 
-Batch evaluation dễ tính thiếu chi phí nếu chỉ tính candidate model. Judge, query rewrite, embedding, reranking và retries đều có thể tạo external calls.
+Batch evaluations easily undercount cost if they only track the candidate model. Judges, query rewrites, embeddings, reranking, and retries all generate external calls.
 
-### 17.1. Cost theo role
+### 17.1. Cost by Role
 
-Cost ledger nên ghi mỗi usage record với:
+A cost ledger should record each usage entry with:
 
 - run_id, case_id, attempt.
 - role: candidate/judge/rewrite/reranker/embedding.
-- provider/model alias và revision.
-- input/output/cached/reasoning tokens nếu có.
+- provider/model alias and revision.
+- input/output/cached/reasoning tokens if available.
 - pricing snapshot/version.
-- estimated cost và actual usage source.
-- request reference hoặc trace reference.
+- estimated cost and actual usage source.
+- request reference or trace reference.
 
-Ledger có thể dùng run/case IDs vì đây là dữ liệu lưu trữ, không phải metric tags.
+The ledger can store run/case IDs because it is structured storage, not metric tags.
 
-### 17.2. Cost formula
+### 17.2. Cost Formula
 
-Với model có giá input/output khác nhau:
+For models with separate input and output pricing:
 
 \[
 C = \frac{T_{in}}{10^6}P_{in}
   + \frac{T_{out}}{10^6}P_{out}
 \]
 
-Nếu có cached input hoặc token categories khác, cộng các thành phần theo pricing contract. Không cộng lại cùng một usage record khi event bị redeliver; dùng unique usage ID/idempotency key.
+If cached input or other token categories apply, add those terms per the pricing contract. Never double-count the same usage record on event redelivery; use a unique usage ID or idempotency key.
 
-### 17.3. Actual, estimated và unknown
+### 17.3. Actual, Estimated, and Unknown
 
-Phân biệt ba trạng thái:
+Distinguish three states:
 
-- `ACTUAL`: usage metadata từ provider hoặc billing source.
-- `ESTIMATED`: token/cost ước tính từ tokenizer hoặc historical profile.
-- `UNKNOWN`: request có thể đã được provider xử lý nhưng không có usage response.
+- `ACTUAL`: usage metadata from the provider or billing source.
+- `ESTIMATED`: token/cost estimate from a tokenizer or historical profile.
+- `UNKNOWN`: the provider may have processed the request, but no usage response was received.
 
-Không thay `UNKNOWN` bằng 0. Khi run có unknown usage, report phải thể hiện cost uncertainty và có thể cần reserve conservative amount cho budget.
+Never replace `UNKNOWN` with 0. When a run has unknown usage, the report must indicate cost uncertainty and may need to reserve a conservative budget buffer.
 
-### 17.4. Reconcile cost sau run
+### 17.4. Post-Run Cost Reconciliation
 
-Sau run:
+After a run:
 
-1. Cộng usage records idempotently.
-2. So internal estimate với provider usage/billing nếu có.
-3. Tách candidate/judge/embedding/retry costs.
-4. Ghi pricing snapshot.
-5. Tính cost per judged case và cost per selected case.
-6. Gắn discrepancy reason nếu ledger và provider bill khác nhau.
+1. Sum usage records idempotently.
+2. Compare internal estimates with provider usage/billing if available.
+3. Break out candidate, judge, embedding, and retry costs.
+4. Record the pricing snapshot.
+5. Compute cost per judged case and cost per selected case.
+6. Attach a discrepancy reason if the ledger and provider bill diverge.
 
-Provider billing có thể cập nhật trễ. Run summary có thể chứa provisional cost và được reconcile sau, nhưng cần giữ timestamp/source của lần cập nhật.
+Provider billing may update with a delay. A run summary may show provisional cost and be reconciled later, keeping the update timestamp and source.
 
-### 17.5. Cost attribution theo batch và case
+### 17.5. Cost Attribution by Batch and Case
 
-Cost theo case cho biết cases nào đắt; cost theo batch giúp phát hiện batch skew; cost theo run giúp kiểm soát tổng budget. Nếu một request phục vụ nhiều cases (ví dụ batch embedding), phân bổ cost theo quy tắc rõ ràng như token count hoặc số items. Ghi rõ allocation method để không hiểu allocation là provider billing trực tiếp.
+Cost per case reveals expensive cases; cost per batch exposes batch skew; cost per run controls total budget. When a single request serves multiple cases (such as batch embedding), allocate cost via an explicit rule such as token count or item count. Document the allocation method so estimates are not mistaken for direct provider billing.
 
-## 18. Alerting theo triệu chứng và SLO
+## 18. Symptom-Based and SLO Alerting
 
-Alert nên dựa trên triệu chứng ảnh hưởng đến run hoặc release decision, không alert mọi metric thay đổi nhỏ. Một alert tốt cho biết điều kiện, phạm vi, tác động và bước kiểm tra đầu tiên.
+Alerts should fire on symptoms affecting the run or release decision, not on every minor metric fluctuation. A good alert states the condition, scope, impact, and first investigation step.
 
-### 18.1. Progress stalled
+### 18.1. Progress Stalled
 
-Điều kiện tham chiếu:
+Reference conditions:
 
-- Run ở RUNNING.
-- Eligible cases còn lại lớn hơn 0.
-- Completed count không tăng trong một khoảng thời gian.
-- Queue depth hoặc in-flight state cho biết run chưa kết thúc.
+- Run is in `RUNNING`.
+- Remaining eligible cases > 0.
+- Completed count has not increased over a defined interval.
+- Queue depth or in-flight state shows the run has not finished.
 
-Điều tra:
+Investigation:
 
-1. Queue depth và oldest message age.
-2. Worker active/heartbeat/lease expiry.
-3. Case spans đang mở hoặc stage duration bất thường.
-4. Provider rate limits/timeouts.
+1. Queue depth and oldest message age.
+2. Worker active count, heartbeats, and lease expirations.
+3. Open case spans or abnormal stage durations.
+4. Provider rate limits and timeouts.
 5. Result persistence errors.
 
-Không alert stalled chỉ vì một run nhỏ không có case trong vài giây; dùng run-specific deadline và expected throughput.
+Do not fire a stalled alert just because a small run completes no cases for a few seconds; base thresholds on run-specific deadlines and expected throughput.
 
-### 18.2. Queue backlog
+### 18.2. Queue Backlog
 
-Alert khi oldest queued batch age hoặc queue wait p95 vượt SLO. Queue depth tăng nhanh có thể là symptom, nhưng queue depth đơn lẻ không nói được message nào đã chờ lâu.
+Alert when oldest queued batch age or queue wait p95 breaches its SLO. Rising queue depth is a useful symptom, but depth alone does not show how long a specific batch has waited.
 
-Hành động:
+Actions:
 
-- Kiểm tra worker capacity.
-- Kiểm tra provider quotas và downstream latency.
-- Kiểm tra batch size và scheduling fairness.
-- Xem worker pool có bị một slice chậm chiếm hết slots không.
+- Check worker capacity.
+- Check provider quotas and downstream latency.
+- Check batch size and scheduling fairness.
+- Check whether one slow slice is monopolizing worker pool slots.
 
-### 18.3. Error/retry spike
+### 18.3. Error/Retry Spike
 
-Theo dõi:
+Monitor:
 
 - Case execution error rate.
 - Provider timeout/429 rate.
 - Retry attempts per logical case.
 - Retry exhausted count.
 - Invalid judge output rate.
-- Worker lease expiry/duplicate claim.
+- Worker lease expirations and duplicate claims.
 
-Phân nhóm theo provider alias, operation và reason code. Không alert theo raw exception text.
+Group by provider alias, operation, and reason code. Never alert on raw exception text.
 
-### 18.4. Budget burn rate
+### 18.4. Budget Burn Rate
 
-Một run có thể tiêu cost nhanh hơn dự kiến vì retry loop hoặc prompt/context dài. Alert khi:
+A run can burn through its budget faster than expected due to retry loops or long prompts/context. Alert when:
 
-- Cost consumed vượt tỷ lệ thời gian/progress dự kiến.
-- Remaining budget thấp trong khi eligible cases còn nhiều.
-- Actual usage vượt estimate liên tục.
-- Unknown usage tăng.
+- Consumed cost outpaces elapsed time/progress ratio.
+- Remaining budget is low while many eligible cases remain.
+- Actual usage consistently exceeds estimates.
+- Unknown usage rises.
 
-Ví dụ, nếu run mới hoàn tất 20% cases nhưng đã tiêu 80% cost cap, dừng dispatch mới và điều tra trước khi tiếp tục.
+For example, if a run is only 20% through its cases yet has spent 80% of its cost cap, pause further dispatching and investigate before continuing.
 
-### 18.5. Quality regression
+### 18.5. Quality Regression
 
-Quality alert nên so candidate với baseline trên cùng dataset/rubric/evaluator version. Tách:
+Quality alerts should compare candidate against baseline on the exact same dataset, rubric, and evaluator version. Separate:
 
 - Hard safety/critical failures.
-- Relative score drop.
-- Per-slice regression.
+- Relative score drops.
+- Per-slice regressions.
 - Coverage/evaluator validity.
 
-Không phát alert regression từ một aggregate score nếu candidate và baseline dùng dataset hoặc judge versions không tương thích.
+Never fire a regression alert from an aggregate score if candidate and baseline used incompatible dataset or judge versions.
 
-### 18.6. Finalization invariant failure
+### 18.6. Finalization Invariant Failure
 
-Alert khi:
+Alert when:
 
-- Run finalization không reconcile được counts.
-- Có active leases sau khi run final.
-- Duplicate final result vượt tolerance.
-- Event consumer lag làm progress stale.
-- Run ở FINALIZING quá lâu.
+- Run finalization fails to reconcile counts.
+- Active leases remain after run finalization.
+- Duplicate final results exceed tolerance.
+- Event consumer lag leaves progress stale.
+- Run stays in `FINALIZING` too long.
 
-Đây là lỗi integrity của evaluation pipeline, có thể làm quality report không đáng tin.
+These are integrity failures in the evaluation pipeline that can render quality reports untrustworthy.
 
-## 19. Runbook điều tra batch evaluation
+## 19. Batch Evaluation Investigation Runbook
 
-Runbook giúp operator bắt đầu từ triệu chứng, tìm đúng telemetry và xác định hành động an toàn.
+A runbook guides operators from symptom to the right telemetry and a safe remediation action.
 
-### 19.1. Run không tiến triển
+### 19.1. Run Is Not Progressing
 
-1. Mở run overview và xem state/elapsed time.
-2. Kiểm tra pending, in-flight và completed cases.
-3. Xem queue oldest age và active workers.
-4. Nếu không có worker, kiểm tra scheduler/worker health.
-5. Nếu worker active nhưng không progress, mở batch/case traces.
-6. Xác định stage bị treo: retrieval, model, tool, judge hay persistence.
-7. Dừng dispatch hoặc cancel theo deadline/budget policy nếu cần.
+1. Open the run overview and check state and elapsed time.
+2. Check pending, in-flight, and completed cases.
+3. Check oldest queued item age and active workers.
+4. If no workers are active, inspect scheduler and worker health.
+5. If workers are active without progress, open batch/case traces.
+6. Identify the stalled stage: retrieval, model, tool, judge, or persistence.
+7. Pause dispatch or cancel per deadline/budget policy if needed.
 
-### 19.2. Queue tăng nhưng workers vẫn active
+### 19.2. Queue Growing While Workers Remain Active
 
-Kiểm tra worker utilization và stage duration. Nếu model provider p95 tăng hoặc 429 nhiều, thêm workers có thể làm tình hình tệ hơn. Hạ concurrency, tôn trọng rate limits và kiểm tra retry amplification trước khi scale.
+Check worker utilization and stage durations. If model provider p95 latency or 429s are spiking, adding more workers can worsen the problem. Lower concurrency, respect rate limits, and check for retry amplification before scaling up.
 
-### 19.3. Cost tăng bất thường
+### 19.3. Unexpected Cost Spike
 
-1. So candidate/judge/embedding costs.
-2. Kiểm tra token input/output per call.
-3. Kiểm tra context size/topK và prompt version.
-4. Kiểm tra retry attempts và model fallback.
-5. Kiểm tra duplicate event/result/usage records.
-6. So pricing snapshot và usage source.
+1. Compare candidate, judge, and embedding costs.
+2. Check input/output tokens per call.
+3. Check context size, topK, and prompt version.
+4. Check retry attempts and model fallbacks.
+5. Check for duplicate events, results, or usage records.
+6. Compare the pricing snapshot against the usage source.
 
-Không sửa aggregate cost bằng cách xóa usage records; sửa deduplication/allocation logic và lưu reconciliation record.
+Never fix aggregate cost by deleting usage records; fix deduplication or allocation logic and record a reconciliation entry.
 
-### 19.4. Quality score giảm
+### 19.4. Quality Score Drop
 
-1. Xác nhận candidate/baseline dùng cùng dataset/rubric/evaluator.
-2. Mở per-slice và per-case regression list.
-3. Kiểm tra retrieved evidence và prompt/model versions.
-4. Phân biệt execution errors với quality verdicts.
-5. Xem judge calibration và invalid output.
-6. Tạo reproducer và bổ sung regression case nếu phát hiện behavior mới.
+1. Confirm candidate and baseline used the same dataset, rubric, and evaluator.
+2. Open the per-slice and per-case regression lists.
+3. Inspect retrieved evidence and prompt/model versions.
+4. Separate execution errors from quality verdicts.
+5. Check judge calibration and invalid output rates.
+6. Build a reproducer and add a regression case if new behavior is found.
 
-### 19.5. Run có nhiều partial failures
+### 19.5. Run Has Many Partial Failures
 
-Kiểm tra:
+Check:
 
-- Error/timeout theo operation.
-- Retry exhausted và worker lease expiry.
-- Case states còn pending/unknown.
-- Queue redelivery/duplicate claims.
+- Errors/timeouts by operation.
+- Exhausted retries and worker lease expirations.
+- Cases stuck in pending/unknown states.
+- Queue redeliveries and duplicate claims.
 - Persistence failures.
-- Provider outage hoặc rate limiting.
+- Provider outages or rate limiting.
 
-Nếu coverage không đủ, giữ decision INCONCLUSIVE/COMPLETED_WITH_ERRORS theo contract. Không dùng các cases đã pass để suy ra những cases chưa chạy cũng pass.
+If coverage is insufficient, leave the decision as `INCONCLUSIVE`/`COMPLETED_WITH_ERRORS` per contract. Never extrapolate from passing cases to assume unexecuted cases would pass.
 
-### 19.6. Worker crash và resume
+### 19.6. Worker Crash and Resume
 
-1. Xác định worker lease đã hết hạn chưa.
-2. Kiểm tra checkpoint và result persistence.
-3. Tìm cases đã persist final result.
-4. Xác định calls có outcome unknown và usage có thể đã bị tính phí.
-5. Requeue chỉ các cases chưa hoàn tất theo policy.
-6. Giữ run fingerprint và budget consumed.
-7. Kiểm tra duplicate results sau khi resume.
+1. Check whether the worker lease has expired.
+2. Check checkpoints and result persistence.
+3. Identify cases that already persisted final results.
+4. Identify calls with unknown outcomes whose usage may have been billed.
+5. Requeue only unfinished cases per policy.
+6. Preserve the run fingerprint and consumed budget.
+7. Check for duplicate results after resuming.
 
-## 20. Privacy, security và retention
+## 20. Privacy, Security, and Retention
 
-Batch evaluation có thể lưu hàng nghìn prompts, answers, retrieved documents và tool results. Observability phải tuân theo data classification và retention policy.
+Batch evaluation may store thousands of prompts, answers, retrieved documents, and tool results. Observability must obey data classification and retention policies.
 
-### 20.1. Dữ liệu không nên ghi vào metrics/traces/logs
+### 20.1. Data That Must Not Be Written to Metrics, Traces, or Logs
 
-- Raw user prompt/query.
-- Full model answer.
-- Retrieved document content.
-- Tool arguments và tool results raw.
+- Raw user prompts/queries.
+- Full model answers.
+- Retrieved document contents.
+- Raw tool arguments and tool results.
 - API keys, bearer tokens, cookies, auth headers.
-- SQL bind values hoặc secrets trong exception messages.
-- Customer identifiers hoặc PII.
+- SQL bind values or secrets inside exception messages.
+- Customer identifiers or PII.
 
-### 20.2. Dùng allowlist và opaque references
+### 20.2. Use Allowlists and Opaque References
 
-Chỉ ghi attributes đã được phê duyệt:
+Record only approved attributes:
 
 ```text
 ALLOWED:
@@ -1562,144 +1562,144 @@ PROTECTED / DO NOT EXPORT:
   - customer.email
 ```
 
-Danh sách này là ví dụ. Thực tế cần review theo data classification, semantic conventions và instrumentation libraries. Một key mới từ dependency upgrade không nên tự động được export.
+This list is illustrative. Review it against your data classification, semantic conventions, and instrumentation libraries. New keys introduced by dependency upgrades should not be exported automatically without review.
 
-### 20.3. Artifact reference
+### 20.3. Artifact References
 
-Nếu reviewer cần xem nội dung case:
+When reviewers need to inspect case contents:
 
-- Lưu artifact trong store có access control.
-- Dùng opaque artifact reference trong result record.
-- Kiểm tra quyền truy cập khi mở artifact.
-- Đặt retention và audit access.
-- Không nhúng signed URL lâu hạn vào traces/logs.
+- Store artifacts in an access-controlled store.
+- Put only an opaque artifact reference in the result record.
+- Enforce authorization checks when opening an artifact.
+- Set retention limits and audit access.
+- Never embed long-lived signed URLs in traces or logs.
 
-### 20.4. Trace context và metadata không phải authorization
+### 20.4. Trace Context and Metadata Are Not Authorization
 
-Trace ID/run ID chỉ giúp correlation. Không dùng chúng để cấp quyền truy cập artifact, resume run hoặc gọi tool. Mọi thao tác cần authorization độc lập.
+Trace ID and run ID serve only for correlation. Never use them to grant access to artifacts, resume runs, or invoke tools. Every operation needs independent authorization.
 
-### 20.5. Retention theo loại dữ liệu
+### 20.5. Retention by Data Type
 
-Có thể áp dụng retention khác nhau:
+Apply differentiated retention windows:
 
-- Metrics aggregate: thời gian dài hơn để phân tích xu hướng.
-- Traces: ngắn hơn, sampling theo policy.
-- Per-case result metadata: theo thời gian phục vụ regression/audit.
-- Raw prompts/answers/artifacts: ngắn nhất có thể và giới hạn quyền truy cập.
+- Aggregate metrics: longer retention for trend analysis.
+- Traces: shorter retention, sampled per policy.
+- Per-case result metadata: retained as needed for regression and audits.
+- Raw prompts/answers/artifacts: shortest feasible retention with strict access control.
 
-Không giữ raw payload vô thời hạn chỉ vì nó hữu ích khi debug.
+Do not retain raw payloads indefinitely just because they might be handy for debugging.
 
-## 21. Bài thực hành: instrument một batch evaluation run
+## 21. Hands-On Exercise: Instrumenting a Batch Evaluation Run
 
-**Bối cảnh:** Một evaluation service chạy nightly dataset 1.200 cases cho Spring AI policy assistant. Scheduler chia 30 batches, mỗi batch 40 cases. Tám workers xử lý song song. Mỗi case có thể retrieval, candidate model, tool callback và judge. Team muốn quan sát progress, latency, quality, cost và có thể resume sau worker crash.
+**Scenario:** An evaluation service runs a nightly dataset of 1,200 cases for a Spring AI policy assistant. The scheduler splits it into 30 batches of 40 cases each. Eight workers execute in parallel. Each case can invoke retrieval, the candidate model, a tool callback, and a judge. The team wants visibility into progress, latency, quality, and cost, plus safe resumption after worker crashes.
 
-### Phần A — Mô hình run và events
+### Part A — Run Model and Events
 
-1. Tạo run manifest với dataset, prompt, model, index, rubric và evaluator versions.
-2. Tạo run/batch/case/attempt IDs opaque.
-3. Định nghĩa run/case/attempt state machines.
-4. Phát events khi run/batch/case chuyển state.
-5. Dùng event ID/sequence để deduplicate và xử lý out-of-order delivery.
+1. Create a run manifest capturing dataset, prompt, model, index, rubric, and evaluator versions.
+2. Generate opaque run/batch/case/attempt IDs.
+3. Define run/case/attempt state machines.
+4. Emit events on run/batch/case state transitions.
+5. Use event IDs and sequences to deduplicate and handle out-of-order delivery.
 
-### Phần B — Metrics
+### Part B — Metrics
 
-1. Tạo counters cho selected/completed/error/retry cases.
-2. Tạo gauges cho pending/in-flight/queue depth/active workers.
-3. Tạo timers cho queue wait, case duration và stage durations.
-4. Ghi token/cost theo candidate, judge, embedding và retry.
-5. Giữ run/batch/case IDs ngoài metric tags.
-6. Tạo dashboard progress, worker, latency, quality và cost.
+1. Create counters for selected/completed/error/retry cases.
+2. Create gauges for pending/in-flight/queue depth/active workers.
+3. Create timers for queue wait, case duration, and stage durations.
+4. Record tokens and cost across candidate, judge, embedding, and retries.
+5. Keep run/batch/case IDs out of metric tags.
+6. Build progress, worker, latency, quality, and cost dashboards.
 
-### Phần C — Tracing
+### Part C — Tracing
 
-1. Tạo run control span ngắn.
-2. Tạo batch processing hoặc case spans theo quy mô.
-3. Inject W3C trace context vào message headers.
-4. Extract context tại worker và tạo consumer/process span.
-5. Instrument retrieval, generation, tool, judge và persistence.
-6. Dùng run/batch/case metadata theo privacy policy.
+1. Create short run-control spans.
+2. Create batch-processing or case-level spans based on scale.
+3. Inject W3C trace context into message headers.
+4. Extract context at the worker and create consumer/process spans.
+5. Instrument retrieval, generation, tools, judge, and persistence.
+6. Attach run/batch/case metadata per privacy policy.
 
-### Phần D — Recovery và aggregation
+### Part D — Recovery and Aggregation
 
-1. Persist case result trước khi acknowledge message.
-2. Tạo checkpoint theo case và candidate fingerprint.
-3. Phân biệt transport/model/case/batch retries.
-4. Thực hiện cancellation cooperative và giữ budget khi resume.
-5. Tính selected/executed/judged/completed denominators.
-6. Aggregate per-slice scores và confidence.
-7. Chỉ finalize khi mọi counts/leases/messages được reconcile.
+1. Persist case results before acknowledging messages.
+2. Create checkpoints keyed by case and candidate fingerprint.
+3. Separate transport, model, case, and batch retries.
+4. Implement cooperative cancellation and preserve budget on resume.
+5. Compute selected/executed/judged/completed denominators.
+6. Aggregate per-slice scores and confidence.
+7. Finalize only once all counts, leases, and messages are reconciled.
 
-### Phần E — Dashboard và runbook
+### Part E — Dashboards and Runbook
 
-1. Tạo alert progress stalled và queue backlog.
-2. Tạo alert provider 429/timeout và retry exhausted.
-3. Tạo alert budget burn rate và unknown usage.
-4. Tạo alert finalization invariant failure.
-5. Thử worker crash ở giữa batch.
-6. Resume run và xác minh không duplicate results hoặc cấp lại full budget.
-7. Kiểm tra canary values không xuất hiện trong telemetry/artifacts.
+1. Configure alerts for progress stalled and queue backlog.
+2. Configure alerts for provider 429/timeout and retries exhausted.
+3. Configure alerts for budget burn rate and unknown usage.
+4. Configure alerts for finalization invariant failures.
+5. Simulate a worker crash mid-batch.
+6. Resume the run and verify no duplicate results or reset budgets occur.
+7. Verify canary sensitive values never appear in telemetry or artifacts.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**1. Vì sao không tạo một root span kéo dài suốt run hàng giờ?**  
-Vì trace có thể quá lớn, khó export/query và bị ảnh hưởng bởi worker fan-out. Dùng run metadata cùng các traces ngắn theo batch/case và correlation IDs.
+**1. Why not create a single root span spanning an entire multi-hour run?**  
+Because the trace grows too large, becomes difficult to export/query, and suffers from massive worker fan-out. Use run metadata alongside shorter batch/case traces and correlation IDs.
 
-**2. Vì sao cần tách execution status và quality verdict?**  
-Judge có thể chạy thành công nhưng chấm FAIL; timeout/invalid judge output thì không có verdict hợp lệ. Hai điều này có ý nghĩa khác nhau.
+**2. Why must execution status and quality verdict be separated?**  
+A judge can execute cleanly yet assign FAIL; a timeout or invalid judge output produces no valid verdict at all. The two carry completely different meanings.
 
-**3. Có thể đưa case ID vào metric tag để drill-down không?**  
-Không nên vì cardinality tăng theo số cases. Dùng result store, logs hoặc trace attributes có policy.
+**3. Can case ID be added as a metric tag for drill-down?**  
+No, because cardinality scales with the number of cases. Use the result store, logs, or policy-approved trace attributes.
 
-**4. Khi worker persist result rồi crash trước khi acknowledge message, điều gì xảy ra?**  
-Message có thể được redeliver. Idempotency key và state version giúp worker thứ hai nhận ra result đã có và không tạo duplicate.
+**4. What happens if a worker persists a result and crashes before acknowledging the message?**  
+The message may be redelivered. An idempotency key and state version let the second worker detect the existing result and avoid creating duplicates.
 
-**5. Vì sao phải giữ budget consumed khi resume?**  
-Vì provider calls trước crash có thể đã bị tính phí. Cấp lại full budget có thể làm run vượt cap.
+**5. Why must consumed budget be preserved upon resume?**  
+Because provider calls before the crash may already have been billed. Granting a full budget again could push the run over its cost cap.
 
-**6. Một case timeout có quality score bằng 0 không?**  
-Không mặc định. Timeout không có verdict; missing/unknown khác với judge đã chấm score 0.
+**6. Does a timed-out case have a quality score of 0?**  
+Not by default. A timeout has no verdict; missing/unknown is distinct from a judge scoring an answer 0.
 
-**7. Khi nào run được final?**  
-Khi batches/leases/messages được reconcile, case counts và aggregate được persist idempotently, và status phản ánh đúng partial failures/cancellation.
+**7. When is a run finalized?**  
+Once batches, leases, and messages are reconciled, case counts and aggregates are persisted idempotently, and the final status accurately reflects partial failures and cancellations.
 
-## 22. Những sai lầm thường gặp
+## 22. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ log run started/finished | Không biết batch nào nghẽn | Metrics progress/queue và traces theo case |
-| Một trace khổng lồ cho cả run | Trace quá lớn và kéo dài | Trace theo batch/case, run metadata riêng |
-| Đưa run/case IDs vào metric tags | Cardinality explosion | IDs trong result store/log/trace attributes |
-| Gộp quality FAIL thành execution ERROR | Sai reliability và quality rates | Hai trường status riêng |
-| Chỉ đếm completed cases | Che skipped/not-run/invalid | Tách selected/eligible/executed/judged/terminal |
-| Đếm evaluation từ sampled traces | Sai denominator | Result store là source of truth |
-| Retry batch không idempotent | Duplicate model calls/results/side effects | Checkpoint và idempotency keys |
-| Acknowledge trước khi persist | Mất kết quả khi worker crash | Persist rồi mới acknowledge |
-| Resume cấp lại full budget | Cost vượt cap | Durable consumed/reserved budget |
-| Dùng exception message làm reason label | Cardinality và privacy leak | Normalized reason codes |
-| Chỉ đo case duration | Không thấy queue/provider/judge bottleneck | Stage timers |
-| Queue depth đơn lẻ | Không biết batch chờ lâu đến đâu | Oldest message age và queue wait |
-| Worker active nghĩa là healthy | Worker có thể bị stuck | Heartbeat, lease, case age và progress |
-| Dùng trace context làm authorization | Lỗ hổng truy cập | Authorization độc lập |
-| Ghi raw prompt/answer vào traces | Rò rỉ dữ liệu | Allowlist và protected artifact references |
-| Finalize khi còn active leases | Late results làm summary sai | Finalization invariants và reconciliation |
-| Gộp missing score thành 0 | Làm méo quality distribution | Null/unknown/invalid semantics |
-| Không lưu candidate fingerprint | Không tái lập được run | Fingerprint và immutable manifest |
+| Logging only run started/finished | Cannot see which batch is stalled | Progress/queue metrics and case traces |
+| One giant trace for the entire run | Oversized, long-running traces | Trace per batch/case, separate run metadata |
+| Putting run/case IDs in metric tags | Cardinality explosion | Store IDs in result store, logs, or trace attributes |
+| Treating quality FAIL as execution ERROR | Distorts reliability and quality rates | Keep two separate status fields |
+| Counting only completed cases | Hides skipped/not-run/invalid cases | Separate selected/eligible/executed/judged/terminal |
+| Counting evaluation outcomes from sampled traces | Skewed denominators | Use the result store as source of truth |
+| Non-idempotent batch retries | Duplicate model calls/results/side effects | Checkpoints and idempotency keys |
+| Acknowledging before persisting | Lost results on worker crash | Persist before acknowledging |
+| Resetting full budget on resume | Cost exceeds cap | Durable consumed/reserved budget |
+| Using exception messages as reason labels | High cardinality and privacy leaks | Standardized reason codes |
+| Measuring only overall case duration | Hides queue/provider/judge bottlenecks | Per-stage timers |
+| Tracking queue depth alone | Unknown how long batches waited | Oldest message age and queue wait |
+| Assuming active worker means healthy | Workers may be stuck | Heartbeats, leases, case age, and progress |
+| Using trace context for authorization | Access control vulnerability | Independent authorization checks |
+| Logging raw prompts/answers in traces | Data leak | Allowlists and protected artifact references |
+| Finalizing while active leases remain | Late results corrupt summaries | Finalization invariants and reconciliation |
+| Coercing missing scores to 0 | Skews quality distributions | Explicit null/unknown/invalid semantics |
+| Omitting candidate fingerprint | Run cannot be reproduced | Fingerprints and immutable manifests |
 
-## 23. Ghi nhớ
+## 23. Key Takeaways
 
-- **Batch observability** cần nhìn thấy run, batch, case và attempt cùng trạng thái vận hành và quality.
-- **Run status** không đồng nghĩa quality verdict; execution outcome và quality verdict phải tách riêng.
-- **Event model** mô tả lifecycle/state transitions; result store là nguồn chuẩn cho per-case results và aggregate.
-- **Metrics** cần có progress, throughput, queue, worker, stage latency, reliability, quality, tokens và cost.
-- **Cardinality policy** giữ run/batch/case/attempt IDs ngoài metric tags.
-- **Tracing** nên theo batch hoặc case; run ID kết nối các traces độc lập trong result store.
-- **Context propagation** qua queue cần inject/extract W3C trace context; span links phù hợp khi fan-out/fan-in phức tạp.
-- **Micrometer Observation** giúp instrument operation thống nhất cho metrics và tracing trong Spring Boot.
-- **Checkpoint/idempotency** giúp resume sau worker crash mà không tạo duplicate results hoặc side effects.
-- **Cancellation/deadline** cần cooperative handling và không được giả định provider request đã gửi có thể hủy hoàn toàn.
-- **Aggregation** phải giữ denominator selected/eligible/executed/judged/completed và phân tích theo slice.
-- **Cost ledger** tách candidate/judge/embedding/retry, actual/estimated/unknown usage và pricing snapshot.
-- **Dashboards/alerts** tập trung progress stalled, queue backlog, latency stage, retry spike, budget burn và finalization integrity.
-- **Privacy** cần allowlist, opaque references, access control và retention riêng cho metrics/traces/results/raw artifacts.
+- **Batch observability** must provide visibility across run, batch, case, and attempt levels along with both operational state and quality.
+- **Run status** does not equal quality verdict; execution outcome and quality verdict must remain separate.
+- **The event model** captures lifecycle and state transitions; the result store is the canonical source for per-case results and aggregates.
+- **Metrics** must cover progress, throughput, queues, workers, stage latency, reliability, quality, tokens, and cost.
+- **Cardinality policies** keep run/batch/case/attempt IDs out of metric tags.
+- **Tracing** should be scoped per batch or per case; run ID connects independent traces in the result store.
+- **Context propagation** across queues requires injecting and extracting W3C trace context; span links fit complex fan-out/fan-in topologies.
+- **Micrometer Observation** provides unified operation instrumentation for metrics and tracing in Spring Boot.
+- **Checkpoints and idempotency** enable safe recovery after worker crashes without duplicate results or side effects.
+- **Cancellation and deadlines** require cooperative handling and must not assume in-flight provider requests can always be aborted cleanly.
+- **Aggregation** must preserve selected/eligible/executed/judged/completed denominators and break results down by slice.
+- **Cost ledgers** separate candidate, judge, embedding, and retry usage, distinguish actual/estimated/unknown, and record pricing snapshots.
+- **Dashboards and alerts** focus on stalled progress, queue backlogs, stage latencies, retry spikes, budget burn, and finalization integrity.
+- **Privacy** requires allowlists, opaque references, access controls, and distinct retention windows for metrics, traces, results, and raw artifacts.
 
-Quan sát pipeline đánh giá theo lô giúp nhóm biết evaluation run đang tiến triển, worker nào bị nghẽn, stage nào làm tăng latency, model/judge nào tiêu cost và slice nào suy giảm quality. Khi run lifecycle, event model, metrics, traces, result store và checkpoint dùng chung semantics, batch evaluation trở nên có thể điều tra và resume an toàn mà không đánh đổi độ chính xác của coverage, cost accounting hoặc dữ liệu nhạy cảm.
+Observing batch evaluation pipelines gives teams visibility into run progress, stalled workers, latency-heavy stages, cost drivers across models and judges, and quality regressions by slice. When the run lifecycle, event model, metrics, traces, result store, and checkpoints share consistent semantics, batch evaluation becomes safely inspectable and resumable without sacrificing coverage accuracy, cost accounting, or sensitive data protection.

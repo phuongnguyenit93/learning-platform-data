@@ -1,32 +1,32 @@
-# Metadata, labels và thuộc tính mở rộng theo phiên bản hỗ trợ
+# Metadata, Labels, and Extension Attributes by Supported Version
 
-Trong module **SPRING_CLOUD_SERVICE_BROKER**, service broker công bố catalog và quản lý vòng đời service instance, binding theo Open Service Broker API (OSB API). Ngoài các định danh và trường cấu hình cốt lõi, catalog còn có metadata, tags, requires, schemas và một số thuộc tính capability. Các trường này giúp platform phân loại dịch vụ, hiển thị thông tin cho người dùng, kiểm tra khả năng tích hợp và quyết định endpoint truy xuất nào có thể sử dụng.
+In the **SPRING_CLOUD_SERVICE_BROKER** module, a service broker advertises a catalog and manages the lifecycle of service instances and bindings according to the Open Service Broker API (OSB API). Beyond core identifiers and configuration fields, the catalog also includes metadata, tags, requires, schemas, and several capability attributes. These fields help the platform categorize services, display information to users, verify integration capabilities, and determine which retrieval endpoints can be used.
 
-Khi platform cần khôi phục trạng thái sau restart hoặc đồng bộ lại tài nguyên, broker còn có thể công bố khả năng truy xuất service instance và binding. Hai việc cần được phân biệt: metadata trong catalog mô tả offering/plan mà broker cung cấp; retrieval endpoint trả trạng thái của một instance hoặc binding cụ thể. Metadata không thay thế dữ liệu vòng đời, và một trường mở rộng chỉ có ý nghĩa khi cả broker lẫn platform hiểu cách sử dụng nó.
+When the platform needs to recover state after a restart or resynchronize resources, the broker can also advertise service instance and binding retrieval capabilities. Two concerns must be kept distinct: metadata in the catalog describes the offerings/plans provided by the broker; retrieval endpoints return the state of a specific instance or binding. Metadata does not replace lifecycle data, and an extension field is meaningful only when both the broker and the platform understand how to use it.
 
-Bài học này hướng dẫn cách phân biệt tags, metadata và các thuộc tính mở rộng; cách công bố capability truy xuất; cách xử lý trường phụ thuộc phiên bản OSB API; và cách tổ chức dữ liệu trong Spring Cloud Service Broker để tương thích với nhiều platform.
+This lesson explains how to distinguish tags, metadata, and extension attributes; how to advertise retrieval capabilities; how to handle fields that depend on the OSB API version; and how to organize data in Spring Cloud Service Broker for compatibility across multiple platforms.
 
-## 1. Các lớp dữ liệu trong OSB API
+## 1. Data Layers in the OSB API
 
-OSB API có nhiều cấp dữ liệu. Trước khi thiết kế metadata, cần xác định dữ liệu thuộc service offering, plan, instance hay binding.
+The OSB API has multiple data levels. Before designing metadata, determine whether the data belongs to a service offering, plan, instance, or binding.
 
-| Cấp dữ liệu | Mục đích | Ví dụ |
+| Data Layer | Purpose | Examples |
 |---|---|---|
-| Service offering | Mô tả một loại dịch vụ mà broker cung cấp | PostgreSQL, Redis, RabbitMQ |
-| Service plan | Mô tả cấp dịch vụ hoặc cấu hình có thể chọn | small, standard, enterprise |
-| Service instance | Một tài nguyên đã được provision theo offering và plan | Database orders của tenant A |
-| Service binding | Một quan hệ truy cập giữa instance và consumer | Credential của billing-api |
-| Operation | Một lần provision, update hoặc deprovision đang được theo dõi | Operation nâng cấp database |
+| Service offering | Describes a type of service provided by the broker | PostgreSQL, Redis, RabbitMQ |
+| Service plan | Describes a selectable service tier or configuration | small, standard, enterprise |
+| Service instance | A resource provisioned under an offering and plan | Tenant A's orders database |
+| Service binding | An access relationship between an instance and a consumer | Credentials for billing-api |
+| Operation | A tracked provision, update, or deprovision execution | Database upgrade operation |
 
-Catalog mô tả service offering và plan. Nó có thể chứa tên, mô tả, tags, metadata, yêu cầu platform, schema và capability flags. Catalog không phải nơi lưu trạng thái từng instance hoặc credentials đang hoạt động.
+The catalog describes service offerings and plans. It can contain names, descriptions, tags, metadata, platform requirements, schemas, and capability flags. The catalog is not the place to store individual instance states or active credentials.
 
-Service instance và binding được quản lý bằng các endpoint vòng đời. Nếu broker công bố capability retrieval, platform có thể gọi GET để lấy lại thông tin của tài nguyên đã tồn tại. Vì vậy, nên thiết kế model riêng cho catalog metadata, instance state và binding state, dù chúng có thể cùng được lưu trong một database.
+Service instances and bindings are managed via lifecycle endpoints. If the broker advertises retrieval capabilities, the platform can issue GET calls to retrieve details of existing resources. Therefore, design separate models for catalog metadata, instance state, and binding state, even if they are stored in the same database.
 
-## 2. Tags là nhãn phân loại dịch vụ
+## 2. Tags Are Labels for Categorizing Services
 
-Trường **tags** trong service definition là danh sách chuỗi dùng để phân loại hoặc hỗ trợ platform tìm kiếm offering. Tags nên ngắn gọn, ổn định và có ý nghĩa với người dùng hoặc giao diện marketplace.
+The **tags** field in a service definition is a list of strings used to categorize offerings or assist platform search. Tags should be concise, stable, and meaningful to users or marketplace UIs.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -44,9 +44,9 @@ Ví dụ:
 }
 ~~~
 
-Tags có thể giúp platform nhóm các dịch vụ theo loại công nghệ hoặc công dụng. Một số ví dụ:
+Tags help platforms group services by technology category or purpose. Examples:
 
-| Nhóm dịch vụ | Tags gợi ý |
+| Service Category | Suggested Tags |
 |---|---|
 | PostgreSQL | relational, sql, database |
 | Redis | cache, key-value, in-memory |
@@ -54,15 +54,15 @@ Tags có thể giúp platform nhóm các dịch vụ theo loại công nghệ ho
 | Object storage | object-storage, blob, files |
 | Search engine | search, indexing, analytics |
 
-Tags không phải cơ chế phân quyền. Không dùng tag như private, internal hoặc admin để quyết định ai được phép provision dịch vụ. Authorization phải dựa trên danh tính caller, tenant context và policy phía broker/platform.
+Tags are not an authorization mechanism. Do not use tags like private, internal, or admin to decide who is allowed to provision a service. Authorization must be based on caller identity, tenant context, and broker/platform policies.
 
-Không nên đưa vào tags các thông tin thay đổi thường xuyên như trạng thái instance, số lượng kết nối hiện tại hoặc quota còn lại. Những dữ liệu này không mô tả bản chất offering và sẽ khiến catalog trở nên khó cache hoặc không nhất quán.
+Do not place frequently changing information in tags, such as instance state, current connection counts, or remaining quota. Such data does not describe the inherent nature of an offering and makes the catalog difficult to cache or inconsistent.
 
-## 3. Metadata cung cấp thông tin hiển thị và thuộc tính mở rộng
+## 3. Metadata Provides Display Information and Extension Attributes
 
-Trường **metadata** là object chứa thông tin bổ sung. Trong catalog, metadata thường giúp platform hiển thị service hoặc plan trong marketplace. OSB API quy định một số quy ước metadata phổ biến, nhưng các giá trị bổ sung có thể phụ thuộc platform và broker.
+The **metadata** field is an object containing supplementary information. In the catalog, metadata typically helps the platform display a service or plan in the marketplace. The OSB API defines several common metadata conventions, while additional values may depend on the platform and broker.
 
-Ví dụ service metadata:
+Example service metadata:
 
 ~~~json
 {
@@ -72,56 +72,56 @@ Ví dụ service metadata:
   "metadata": {
     "displayName": "PostgreSQL",
     "imageUrl": "https://assets.example.invalid/postgresql.png",
-    "longDescription": "Cơ sở dữ liệu quan hệ được quản lý cho ứng dụng.",
+    "longDescription": "Managed relational database for applications.",
     "providerDisplayName": "Example Platform",
     "documentationUrl": "https://docs.example.invalid/postgresql",
     "supportUrl": "https://support.example.invalid",
     "bullets": [
-      "Tự động sao lưu",
-      "Mã hóa kết nối",
-      "Theo dõi hiệu năng"
+      "Automated backups",
+      "Encrypted connections",
+      "Performance monitoring"
     ]
   },
   "plans": []
 }
 ~~~
 
-Các URL trong ví dụ dùng miền minh họa. Khi triển khai thật, chỉ công bố URL đã được kiểm soát và có thể truy cập từ môi trường platform.
+The URLs in the example use illustrative domains. In real deployments, publish only controlled URLs reachable from the platform environment.
 
-Metadata thường được dùng để trình bày thông tin. Platform có thể hiển thị một số key quen thuộc, bỏ qua key không biết hoặc dùng metadata theo quy ước riêng. Do đó, broker không nên giả định mọi platform đều render mọi thuộc tính giống nhau.
+Metadata is typically used for presentation. A platform may render familiar keys, ignore unknown keys, or interpret metadata according to its own conventions. Thus, the broker should not assume every platform renders every attribute identically.
 
-### 3.1. Các metadata key thường gặp
+### 3.1. Common Metadata Keys
 
-| Key | Ý nghĩa |
+| Key | Meaning |
 |---|---|
-| **displayName** | Tên thân thiện để hiển thị |
-| **imageUrl** | URL ảnh hoặc biểu tượng dịch vụ |
-| **longDescription** | Mô tả dài hơn description cơ bản |
-| **providerDisplayName** | Tên nhà cung cấp hiển thị |
-| **documentationUrl** | Đường dẫn tài liệu hướng dẫn |
-| **supportUrl** | Đường dẫn hỗ trợ |
-| **bullets** | Danh sách điểm nổi bật |
-| **costs** | Thông tin chi phí theo quy ước mà platform hỗ trợ |
+| **displayName** | Friendly display name |
+| **imageUrl** | URL of the service image or icon |
+| **longDescription** | Longer description than the basic description |
+| **providerDisplayName** | Display name of the provider |
+| **documentationUrl** | Documentation link |
+| **supportUrl** | Support link |
+| **bullets** | List of key highlights |
+| **costs** | Pricing information following conventions supported by the platform |
 
-Các key trên phục vụ hiển thị và discovery. Không đưa password, API key, connection string, địa chỉ quản trị nội bộ hoặc dữ liệu cá nhân vào metadata. Catalog có thể được đọc bởi nhiều người dùng platform; metadata không phải secret store.
+The keys above serve display and discovery purposes. Never place passwords, API keys, connection strings, internal management addresses, or personal data into metadata. The catalog may be readable by many platform users; metadata is not a secret store.
 
-### 3.2. Metadata ở service và plan
+### 3.2. Service-Level and Plan-Level Metadata
 
-Service metadata mô tả offering nói chung, ví dụ tên nhà cung cấp, hình ảnh, mô tả dài và tài liệu. Plan metadata mô tả điểm khác biệt của một cấp dịch vụ, ví dụ số lượng tính năng, mức hỗ trợ hoặc chi phí.
+Service metadata describes the offering overall, such as provider name, icon, long description, and documentation. Plan metadata describes what differentiates a service tier, such as feature limits, support level, or cost.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
   "id": "plan-standard",
   "name": "standard",
-  "description": "Plan dành cho ứng dụng production",
+  "description": "Plan for production applications",
   "metadata": {
     "displayName": "Standard",
     "bullets": [
-      "Dung lượng lớn hơn",
-      "Backup tự động",
-      "Hỗ trợ production"
+      "Larger storage capacity",
+      "Automated backups",
+      "Production support"
     ],
     "costs": [
       {
@@ -135,51 +135,51 @@ Ví dụ:
 }
 ~~~
 
-Metadata chi phí cần tuân theo cấu trúc mà OSB API và platform hỗ trợ. Không dùng metadata costs làm nguồn tính phí có thẩm quyền nếu hệ thống billing thực tế lấy giá từ một nguồn khác. Nếu giá thay đổi, catalog và hệ thống tính phí cần có quy trình đồng bộ.
+Cost metadata must follow the structure supported by the OSB API and the platform. Do not treat costs metadata as an authoritative billing source if the actual billing system pulls prices from another system. When prices change, the catalog and billing system need a synchronization process.
 
-### 3.3. Thuộc tính mở rộng do broker định nghĩa
+### 3.3. Broker-Defined Extension Attributes
 
-Broker có thể cần công bố các thông tin đặc thù như engine family, compliance tier, vùng hỗ trợ hoặc loại endpoint. Trước khi thêm key riêng, cần xác định:
+A broker may need to publish domain-specific details such as engine family, compliance tier, supported regions, or endpoint type. Before adding custom keys, determine:
 
-- Platform nào sẽ đọc key đó?
-- Key có ổn định giữa các phiên bản catalog không?
-- Giá trị có ảnh hưởng đến lựa chọn plan hoặc policy không?
-- Nếu platform không hiểu key, có thể bỏ qua an toàn không?
-- Key có vô tình tiết lộ cấu hình nội bộ hoặc thông tin nhạy cảm không?
+- Which platform will read that key?
+- Is the key stable across catalog versions?
+- Does the value affect plan selection or policy?
+- If a platform does not understand the key, can it safely ignore it?
+- Could the key inadvertently expose internal configuration or sensitive data?
 
-Nên dùng namespace rõ ràng cho metadata riêng, chẳng hạn tên miền hoặc tiền tố thuộc tổ chức, để tránh xung đột với key chuẩn. Metadata mở rộng nên là dữ liệu mô tả; không dùng nó để thay thế các trường chuẩn như bindable, plan_updateable hoặc tags.
+Use a clear namespace for custom metadata, such as an organizational domain or prefix, to avoid colliding with standard keys. Extension metadata should be descriptive data; do not use it to replace standard fields such as bindable, plan_updateable, or tags.
 
-## 4. Phân biệt tags, metadata, requires và schemas
+## 4. Distinguishing tags, metadata, requires, and schemas
 
-Các trường này đều cung cấp thông tin bổ sung nhưng có ý nghĩa khác nhau.
+These fields all provide supplementary information, yet each serves a different purpose.
 
-| Trường | Loại dữ liệu | Câu hỏi mà trường trả lời |
+| Field | Data Type | Question Answered by the Field |
 |---|---|---|
-| **tags** | Danh sách nhãn | Dịch vụ thuộc nhóm nào? |
-| **metadata** | Object mô tả và thuộc tính hiển thị | Người dùng cần biết thêm điều gì về dịch vụ/plan? |
-| **requires** | Danh sách khả năng platform cần có | Platform cần hỗ trợ tính năng nào để cung cấp dịch vụ? |
-| **schemas** | JSON Schema cho parameters | Người dùng có thể nhập cấu hình nào? |
-| **capability flags** | Boolean hoặc thuộc tính hợp đồng | Broker có hỗ trợ một thao tác hay khả năng cụ thể không? |
+| **tags** | List of labels | Which category does the service belong to? |
+| **metadata** | Descriptive and display attributes object | What additional details should users know about the service/plan? |
+| **requires** | List of required platform capabilities | Which features must the platform support to provide this service? |
+| **schemas** | JSON Schema for parameters | What configuration can users supply? |
+| **capability flags** | Booleans or contract attributes | Does the broker support a specific operation or capability? |
 
-Ví dụ, tags có thể chứa database và relational; metadata có thể chứa displayName và documentationUrl; requires có thể cho biết service cần volume mount; schemas mô tả parameters; bindable và instances_retrievable thể hiện capability.
+For instance, tags might contain database and relational; metadata might contain displayName and documentationUrl; requires might indicate the service needs volume mounting; schemas describe parameters; bindable and instances_retrievable indicate capabilities.
 
-Không nên thay một trường chuẩn bằng metadata tùy chỉnh. Nếu broker hỗ trợ binding, hãy dùng bindable theo hợp đồng. Nếu broker hỗ trợ retrieval, hãy công bố capability retrieval tương ứng. Metadata có thể bổ sung cách trình bày, nhưng platform không nên phải phân tích một key riêng để hiểu hành vi chuẩn.
+Do not replace a standard field with custom metadata. If the broker supports binding, use bindable per contract. If the broker supports retrieval, advertise the corresponding retrieval capability. Metadata can enrich presentation, but the platform should never have to parse a custom key to understand standard behavior.
 
-## 5. requires mô tả tính năng platform cần hỗ trợ
+## 5. requires Describes Features the Platform Must Support
 
-Trường **requires** là danh sách các capability mà platform cần có để cung cấp service offering. Các giá trị thường gặp trong OSB API gồm:
+The **requires** field lists capabilities that the platform must possess to offer the service. Common values in the OSB API include:
 
-- **syslog_drain**: platform có thể nhận và chuyển tiếp log theo cơ chế syslog drain.
-- **route_forwarding**: platform hỗ trợ chuyển tiếp route hoặc traffic theo mô hình route service.
-- **volume_mount**: platform hỗ trợ gắn volume vào workload.
+- **syslog_drain**: the platform can receive and forward logs via syslog drain.
+- **route_forwarding**: the platform supports forwarding routes or traffic under the route service model.
+- **volume_mount**: the platform supports mounting volumes into workloads.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
   "id": "service-log-collector",
   "name": "log-collector",
-  "description": "Dịch vụ thu thập log",
+  "description": "Log collection service",
   "requires": [
     "syslog_drain"
   ],
@@ -188,13 +188,13 @@ Ví dụ:
 }
 ~~~
 
-Broker công bố yêu cầu; platform quyết định offering có phù hợp với khả năng của nó hay không. Nếu platform không hỗ trợ capability được yêu cầu, nó có thể không hiển thị hoặc không cho phép người dùng tạo dịch vụ đó.
+The broker declares requirements; the platform decides whether the offering fits its capabilities. If the platform does not support a required capability, it may hide the offering or prevent users from creating instances of it.
 
-Không dùng requires như danh sách tính năng mà broker tự có. Nó mô tả điều kiện từ phía platform. Ví dụ, một broker có thể hỗ trợ route service nhưng platform triển khai không hỗ trợ route forwarding; việc broker có API nội bộ không khiến platform tự động đáp ứng capability.
+Do not use requires as a list of features the broker itself implements. It describes preconditions on the platform side. For example, a broker might support route services while the target platform lacks route forwarding; having an internal broker API does not automatically give the platform that capability.
 
-## 6. schemas mô tả tham số đầu vào theo operation
+## 6. schemas Describe Input Parameters per Operation
 
-Một plan có thể công bố JSON Schema cho các thao tác nhận parameters:
+A plan can publish JSON Schemas for operations that accept parameters:
 
 ~~~json
 {
@@ -246,23 +246,23 @@ Một plan có thể công bố JSON Schema cho các thao tác nhận parameters
 }
 ~~~
 
-Schema cho create instance, update instance và create binding có thể khác nhau. Platform dùng chúng để dựng biểu mẫu hoặc kiểm tra dữ liệu trước khi gửi. Broker vẫn phải validate lại request ở phía server và kiểm tra quota, authorization, trạng thái instance cũng như khả năng provider.
+Schemas for create instance, update instance, and create binding can differ. The platform uses them to render forms or validate input before sending. The broker must still validate requests server-side and check quotas, authorization, instance state, and provider capacity.
 
-Schema không phải metadata hiển thị tùy ý. Nó là hợp đồng cấu trúc của parameters. Nếu thay đổi schema, cần xem xét compatibility với platform đang cache catalog và client đã gửi request theo phiên bản trước.
+Schemas are not arbitrary display metadata. They are structural contracts for parameters. When changing a schema, consider compatibility with platforms caching the catalog and clients submitting requests under older versions.
 
-## 7. dashboard_client là thuộc tính riêng, không phải metadata tùy ý
+## 7. dashboard_client Is a Dedicated Attribute, Not Arbitrary Metadata
 
-Một service có thể công bố **dashboard_client** khi broker tích hợp dashboard với cơ chế đăng nhập hoặc chuyển hướng được OSB API hỗ trợ. Object này có các thông tin như client ID, secret và redirect URI theo hợp đồng tương ứng.
+A service can advertise **dashboard_client** when the broker integrates a dashboard with an OSB API-supported login or redirect mechanism. This object contains details such as client ID, secret, and redirect URI per the corresponding contract.
 
-Không nên chuyển dashboard_client vào metadata tự định nghĩa chỉ để tiện serialize. Trường chuẩn giúp platform hiểu cấu trúc và cách sử dụng. Đồng thời, vì object có thể chứa secret, cần bảo vệ response catalog, quyền truy cập và log theo yêu cầu bảo mật của phiên bản API và platform.
+Do not move dashboard_client into custom metadata merely for serialization convenience. The standard field lets the platform understand the structure and intended usage. Furthermore, because the object can contain a secret, protect catalog responses, access permissions, and logs in accordance with the API version and platform security requirements.
 
-Dashboard client cũng không giống dashboard URL của một instance. Dashboard client là thông tin tích hợp client; dashboard URL có thể là địa chỉ dashboard cụ thể gắn với instance hoặc kết quả retrieval nếu broker hỗ trợ.
+Dashboard client is also distinct from an instance's dashboard URL. Dashboard client holds OAuth/client integration details; dashboard URL is a specific dashboard address associated with an instance or returned in retrieval if supported by the broker.
 
-## 8. maintenance_info mô tả phiên bản bảo trì của plan
+## 8. maintenance_info Describes a Plan's Maintenance Version
 
-Một số phiên bản OSB API hỗ trợ thuộc tính **maintenance_info** trên plan. Thuộc tính này có thể mô tả phiên bản bảo trì và nội dung liên quan để platform hiển thị hoặc điều phối việc cập nhật.
+Some OSB API versions support the **maintenance_info** attribute on a plan. This attribute describes the maintenance version and related details for the platform to display or coordinate upgrades.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -271,27 +271,27 @@ Ví dụ:
   "description": "Managed PostgreSQL",
   "maintenance_info": {
     "version": "14.8.3",
-    "description": "Bản bảo trì PostgreSQL với cập nhật bảo mật và sửa lỗi."
+    "description": "PostgreSQL maintenance release with security updates and bug fixes."
   }
 }
 ~~~
 
-Thông tin này nên phản ánh phiên bản bảo trì mà broker thực sự quản lý. Không dùng maintenance_info để thay thế service plan ID hoặc tự biểu diễn mọi lần update cấu hình. Plan ID định danh cấp dịch vụ; maintenance_info mô tả phiên bản bảo trì theo semantics của OSB API.
+This information should reflect the maintenance version the broker actually manages. Do not use maintenance_info to replace service plan IDs or to represent every arbitrary configuration update. Plan ID identifies the service tier; maintenance_info describes the maintenance version under OSB API semantics.
 
-Vì maintenance_info phụ thuộc phiên bản API được hỗ trợ, broker phải kiểm tra compatibility matrix trước khi serialize. Nếu thư viện hoặc platform đang dùng chưa hỗ trợ field đó, không nên giả định field sẽ được hiểu đúng chỉ vì JSON serializer cho phép thêm thuộc tính.
+Because maintenance_info depends on the supported API version, the broker must check its compatibility matrix before serializing it. If the active library or platform does not yet support that field, do not assume the field will be understood properly simply because the JSON serializer permits adding properties.
 
-## 9. Capability retrieval cho service instance và binding
+## 9. Retrieval Capabilities for Service Instances and Bindings
 
-Ngoài catalog metadata, OSB API có các capability cho phép platform truy vấn trạng thái của tài nguyên đã được tạo.
+Beyond catalog metadata, the OSB API defines capabilities allowing the platform to query the state of previously created resources.
 
-Hai capability cần phân biệt:
+Two capabilities to distinguish:
 
-| Capability | Ý nghĩa | Endpoint |
+| Capability | Meaning | Endpoint |
 |---|---|---|
-| **instances_retrievable** | Broker hỗ trợ truy xuất thông tin service instance | GET service instance |
-| **bindings_retrievable** | Broker hỗ trợ truy xuất thông tin service binding | GET service binding |
+| **instances_retrievable** | Broker supports retrieving service instance details | GET service instance |
+| **bindings_retrievable** | Broker supports retrieving service binding details | GET service binding |
 
-Ví dụ service công bố:
+Example service advertisement:
 
 ~~~json
 {
@@ -304,22 +304,22 @@ Ví dụ service công bố:
 }
 ~~~
 
-Chỉ khai báo true nếu broker có thể trả dữ liệu retrieval nhất quán theo hợp đồng. Nếu capability false hoặc không được công bố, platform không nên giả định endpoint tương ứng có thể được sử dụng.
+Only declare true if the broker can return consistent retrieval data conforming to the contract. If the capability is false or omitted, the platform should not assume the corresponding endpoint is usable.
 
-Retrieval hữu ích khi platform cần đồng bộ trạng thái sau khi controller restart, kiểm tra tài nguyên do broker quản lý hoặc khôi phục dữ liệu binding. GET retrieval phải là thao tác đọc; không được vô tình tạo lại credential, cập nhật plan hoặc gọi một lệnh provider có side effect.
+Retrieval is helpful when the platform needs to synchronize state after a controller restart, inspect broker-managed resources, or recover binding data. GET retrieval must be a read-only operation; it must never accidentally regenerate credentials, update plans, or invoke a provider command with side effects.
 
-## 10. Truy xuất service instance
+## 10. Retrieving a Service Instance
 
-Khi broker công bố instances_retrievable, platform có thể gọi endpoint GET service instance theo OSB API:
+When a broker advertises instances_retrievable, the platform can invoke the GET service instance endpoint per the OSB API:
 
 ~~~http
 GET /v2/service_instances/{instance_id}?service_id=service-postgresql&plan_id=plan-standard
 X-Broker-API-Version: 2.17
 ~~~
 
-Query parameters service_id và plan_id giúp broker nhận diện offering và plan mà platform đang truy vấn theo hợp đồng retrieval. Broker nên kiểm tra chúng khớp với dữ liệu instance đã lưu, không dùng query parameter để tự thay đổi service hoặc plan.
+The query parameters service_id and plan_id help the broker identify the offering and plan the platform is querying under the retrieval contract. The broker should verify they match the persisted instance record rather than using query parameters to mutate the service or plan.
 
-Response có thể chứa các thông tin theo schema retrieval của phiên bản API, ví dụ:
+The response may contain fields conforming to the API version's retrieval schema, for example:
 
 ~~~json
 {
@@ -333,20 +333,20 @@ Response có thể chứa các thông tin theo schema retrieval của phiên b�
 }
 ~~~
 
-Các giá trị là minh họa. Broker chỉ trả các field được hợp đồng và phiên bản hỗ trợ. Không trả secret binding trong response service instance retrieval. Nếu cần hiển thị dashboard, URL phải được tạo hoặc lấy từ nguồn tin cậy, có kiểm tra quyền và không chứa credential nhạy cảm.
+Values are illustrative. The broker returns only fields supported by the contract and API version. Do not return binding secrets in a service instance retrieval response. If exposing a dashboard, the URL must be generated or fetched from a trusted source, authorization-checked, and free of sensitive credentials.
 
-Retrieval response nên phản ánh cấu hình đang có hiệu lực. Nếu instance đang trong một update bất đồng bộ, broker cần có quy tắc rõ ràng về việc trả trạng thái hiện tại và các thông tin thuộc operation; không báo plan đích như đã áp dụng trước khi provider hoàn tất.
+The retrieval response should reflect the configuration currently in effect. If the instance is undergoing an asynchronous update, the broker needs clear rules on returning current state and operation-related information; never report the target plan as already applied before the provider finishes.
 
-## 11. Truy xuất service binding
+## 11. Retrieving a Service Binding
 
-Khi broker công bố bindings_retrievable, platform có thể truy vấn một binding:
+When a broker advertises bindings_retrievable, the platform can query a binding:
 
 ~~~http
 GET /v2/service_instances/{instance_id}/service_bindings/{binding_id}?service_id=service-postgresql&plan_id=plan-standard
 X-Broker-API-Version: 2.17
 ~~~
 
-Response có thể chứa các thuộc tính tương ứng với loại binding và khả năng của broker:
+The response may contain attributes corresponding to the binding type and broker capabilities:
 
 ~~~json
 {
@@ -363,52 +363,52 @@ Response có thể chứa các thuộc tính tương ứng với loại binding 
 }
 ~~~
 
-Vì response có thể chứa credentials, endpoint cần được xác thực và phân quyền chặt chẽ. Broker phải xác minh binding thuộc instance trong path và caller có quyền truy xuất. Không dùng binding ID hoặc operation token như bằng chứng xác thực.
+Because the response can contain credentials, the endpoint requires strict authentication and authorization. The broker must verify that the binding belongs to the instance in the path and that the caller has permission to retrieve it. Do not treat a binding ID or operation token as proof of authentication.
 
-Nếu broker không thể khôi phục credentials đã tạo, cần xác định chính sách retrieval phù hợp. Một số provider không cho đọc lại password ở dạng rõ; broker có thể cần lưu secret an toàn hoặc thiết kế credential có thể tái tạo. Không trả credentials rỗng rồi coi retrieval thành công nếu platform cần chúng để khôi phục binding.
+If the broker cannot recover previously created credentials, establish an appropriate retrieval policy. Some providers do not allow reading back plaintext passwords; the broker may need to store secrets securely or design regenerable credentials. Do not return empty credentials and treat retrieval as successful if the platform relies on them to restore the binding.
 
-Các thuộc tính như syslog drain URL, route service URL hoặc volume mounts chỉ được trả khi binding và service hỗ trợ loại tài nguyên tương ứng theo hợp đồng. Không thêm các field riêng vào response nếu chưa có quy tắc tương thích.
+Attributes such as syslog drain URL, route service URL, or volume mounts must only be returned when the binding and service support the corresponding resource type per contract. Do not add custom fields to the response without compatibility rules.
 
-## 12. Phân biệt metadata, parameters, context và retrieval data
+## 12. Distinguishing Metadata, Parameters, Context, and Retrieval Data
 
-Bốn nhóm dữ liệu này dễ bị gộp nhầm vì đều có thể biểu diễn bằng JSON object.
+These four data groups are easily conflated because all of them can be represented as JSON objects.
 
-| Nhóm | Nơi xuất hiện | Mục đích | Ví dụ |
+| Group | Where It Appears | Purpose | Examples |
 |---|---|---|---|
-| Catalog metadata | Service hoặc plan trong catalog | Hiển thị và mô tả offering | displayName, documentationUrl, bullets |
-| Parameters | Request provision/update/bind và schema tương ứng | Cấu hình do caller cung cấp | storage_gb, backup_enabled, role |
-| Context | Request từ platform | Mô tả môi trường và phạm vi platform | organization, space, cluster, namespace |
-| Retrieval data | Response GET instance/binding | Trạng thái hoặc dữ liệu hiện tại của tài nguyên | service_id, plan_id, parameters, credentials |
+| Catalog metadata | Service or plan in catalog | Displaying and describing the offering | displayName, documentationUrl, bullets |
+| Parameters | Provision/update/bind requests and corresponding schemas | Configuration provided by the caller | storage_gb, backup_enabled, role |
+| Context | Requests from the platform | Describing platform environment and scope | organization, space, cluster, namespace |
+| Retrieval data | GET instance/binding responses | Current state or data of the resource | service_id, plan_id, parameters, credentials |
 
-Không lưu credentials vào catalog metadata. Không dùng context làm nơi chứa thông tin cấu hình người dùng. Không đưa trạng thái instance động vào tags của service. Cũng không coi metadata mô tả là dữ liệu chuẩn để khôi phục tài nguyên.
+Do not store credentials in catalog metadata. Do not use context as a container for user configuration parameters. Do not place dynamic instance state into service tags. And never treat descriptive metadata as authoritative data for recovering resources.
 
-## 13. Phiên bản OSB API và khả năng tương thích
+## 13. OSB API Versions and Compatibility
 
-OSB API sử dụng header **X-Broker-API-Version** để platform thông báo phiên bản giao thức mà nó sử dụng. Các field và capability có thể được bổ sung qua những phiên bản minor. Vì vậy, việc hỗ trợ một endpoint hoặc field phải được đánh giá theo phiên bản mà broker tuyên bố hỗ trợ.
+The OSB API uses the **X-Broker-API-Version** header for the platform to announce which protocol version it is using. Fields and capabilities may be introduced across minor versions. Thus, support for an endpoint or field must be evaluated against the versions the broker claims to support.
 
-Không nên giả định mọi platform đều dùng cùng minor version hoặc mọi phiên bản Spring Cloud Open Service Broker đều ánh xạ đầy đủ tất cả field mới. Cần duy trì một bảng tương thích nội bộ dựa trên phiên bản đặc tả và dependency thực tế.
+Do not assume every platform uses the same minor version or that every version of Spring Cloud Open Service Broker maps all newly added fields completely. Maintain an internal compatibility matrix grounded in the specification and actual dependency version.
 
-Một ma trận có thể dùng khi review:
+A matrix usable during reviews:
 
-| Thành phần | Cần kiểm tra | Cách xử lý |
+| Component | What to Check | How to Handle |
 |---|---|---|
-| tags và metadata | Cấu trúc service/plan có được thư viện serialize đúng không | Contract test catalog |
-| requires | Giá trị capability có được platform hỗ trợ không | Kiểm tra tài liệu platform |
-| schemas | JSON Schema có nằm đúng nhánh create/update/bind không | Kiểm tra response catalog và validation |
-| dashboard_client | Model và bảo vệ secret có đúng phiên bản không | Kiểm tra dependency và security policy |
-| maintenance_info | Phiên bản API và model có hỗ trợ field không | Chỉ công bố khi hai phía tương thích |
-| instances_retrievable | Capability và GET endpoint có được hỗ trợ không | Test retrieval instance |
-| bindings_retrievable | Capability và GET endpoint có được hỗ trợ không | Test retrieval binding |
-| allow_context_updates | Platform và broker có hỗ trợ cập nhật context không | Chỉ bật khi semantics được triển khai |
-| X-Broker-API-Version | Phiên bản request có nằm trong dải hỗ trợ không | Validate trên mọi request |
+| tags and metadata | Does the library serialize the service/plan structure accurately? | Catalog contract tests |
+| requires | Are capability values supported by the platform? | Check platform documentation |
+| schemas | Are JSON Schemas placed under the correct create/update/bind branches? | Test catalog responses and validation |
+| dashboard_client | Do model and secret protection match the version? | Verify dependency and security policy |
+| maintenance_info | Do the API version and model support the field? | Advertise only when both sides are compatible |
+| instances_retrievable | Are the capability and GET endpoint supported? | Test instance retrieval |
+| bindings_retrievable | Are the capability and GET endpoint supported? | Test binding retrieval |
+| allow_context_updates | Do platform and broker support context updates? | Enable only when semantics are implemented |
+| X-Broker-API-Version | Is the request version within the supported range? | Validate on every request |
 
-Bảng này là checklist tương thích, không phải khẳng định mọi field đều được giới thiệu cùng một minor version. Khi cần xác định chính xác phiên bản đầu tiên của một thuộc tính, phải đối chiếu đặc tả OSB API và phiên bản thư viện đang dùng. Không suy ra số phiên bản từ tên field hoặc từ khả năng serialize JSON.
+This table is a compatibility checklist, not a claim that every field was introduced in the same minor version. When determining the exact initial version of an attribute, consult the OSB API specification and active library version. Never infer version numbers from field names or JSON serialization capabilities.
 
-### 13.1. Validate phiên bản ở lớp biên
+### 13.1. Boundary Version Validation
 
-Broker nên parse header phiên bản thành major/minor, kiểm tra dải được hỗ trợ và áp dụng quy tắc tương thích cho request. Không chỉ kiểm tra ở catalog rồi bỏ qua retrieval endpoints.
+The broker should parse the version header into major/minor components, verify the supported range, and enforce compatibility rules on the request. Do not validate only on the catalog and skip retrieval endpoints.
 
-Ví dụ pseudocode:
+Pseudocode example:
 
 ~~~java
 public void validateApiVersion(String header) {
@@ -420,28 +420,28 @@ public void validateApiVersion(String header) {
 }
 ~~~
 
-Trong thực tế, có thể hỗ trợ một dải minor version hoặc một tập phiên bản đã kiểm thử. Nếu một field chỉ có trong phiên bản mới hơn, broker cần tránh đưa field đó vào response cho request phiên bản cũ khi điều đó vi phạm hợp đồng.
+In practice, you can support a minor version range or a tested set of versions. If a field exists only in newer versions, avoid emitting that field in responses to older-version requests when doing so breaks the contract.
 
-### 13.2. Unknown fields và mở rộng có namespace
+### 13.2. Unknown Fields and Namespaced Extensions
 
-Khi thêm metadata key riêng, dùng namespace để tránh trùng tên với key chuẩn hoặc key của platform khác. Với field chuẩn mới, không tự ý serialize cho mọi phiên bản nếu client cũ không hiểu semantics.
+When adding custom metadata keys, use a namespace to avoid collisions with standard keys or another platform's keys. For new standard fields, do not blindly serialize them for all versions if older clients do not understand their semantics.
 
-Đối với dữ liệu JSON mở rộng, cần xác định hành vi khi platform bỏ qua field chưa biết. Không dựa vào một key metadata riêng để thực hiện quyết định bảo mật hoặc cấp phát quan trọng nếu platform không có nghĩa vụ đọc key đó.
+For extended JSON data, define the expected behavior when a platform ignores unknown fields. Do not rely on a custom metadata key to drive critical security or provisioning decisions if the platform has no obligation to read that key.
 
-## 14. Quản lý metadata trong Spring Cloud Service Broker
+## 14. Managing Metadata in Spring Cloud Service Broker
 
-Trong ứng dụng Spring, nên tách nguồn catalog khỏi logic vòng đời instance:
+In a Spring application, separate the catalog source from instance lifecycle logic:
 
-- **Catalog configuration/provider:** định nghĩa service, plan, tags, requires, metadata và schemas.
-- **Capability policy:** quyết định offering nào hỗ trợ binding, update hoặc retrieval.
-- **Instance repository:** lưu trạng thái và cấu hình service instance.
-- **Binding repository:** lưu binding metadata và secret reference.
-- **Retrieval service:** đọc trạng thái instance/binding và tạo response theo OSB API.
-- **Version compatibility layer:** kiểm tra header và chọn response phù hợp.
+- **Catalog configuration/provider:** defines services, plans, tags, requires, metadata, and schemas.
+- **Capability policy:** determines which offerings support binding, updating, or retrieval.
+- **Instance repository:** stores service instance state and configuration.
+- **Binding repository:** stores binding metadata and secret references.
+- **Retrieval service:** reads instance/binding state and constructs OSB API responses.
+- **Version compatibility layer:** checks headers and selects appropriate responses.
 
-Không nên xây catalog metadata bằng cách đọc ngược mọi instance đang chạy. Catalog là mô tả khả năng cung cấp; retrieval data là trạng thái tài nguyên cụ thể. Hai nguồn có vòng đời và cách cache khác nhau.
+Do not build catalog metadata by reverse-reading every running instance. The catalog describes offered capabilities; retrieval data describes specific resource state. Both sources have distinct lifecycles and caching characteristics.
 
-Ví dụ model nội bộ:
+Illustrative internal model:
 
 ~~~java
 public record ServiceCatalogMetadata(
@@ -457,11 +457,11 @@ public record RetrievalCapabilities(
 ) {}
 ~~~
 
-Đây là model nội bộ minh họa. Model catalog chính thức của Spring Cloud Open Service Broker có thể khác theo phiên bản. Hãy map các giá trị này vào model thư viện đang dùng thay vì tự giả định constructor hoặc builder cụ thể.
+This is an illustrative internal model. The official catalog model of Spring Cloud Open Service Broker may vary by version. Map these values to your library version's model rather than assuming specific constructors or builders.
 
-### 14.1. Retrieval service chỉ đọc trạng thái đã lưu
+### 14.1. Retrieval Service Only Reads Stored State
 
-Pseudocode truy xuất instance:
+Instance retrieval pseudocode:
 
 ~~~java
 public ServiceInstanceView retrieveInstance(
@@ -483,101 +483,101 @@ public ServiceInstanceView retrieveInstance(
 }
 ~~~
 
-Retrieval service đọc dữ liệu đã được lifecycle coordinator cập nhật. Không gọi provision hoặc update provider từ GET endpoint. Nếu trạng thái provider chưa đồng bộ, dùng worker hoặc reconciliation để cập nhật state store rồi retrieval đọc bản ghi mới nhất đã xác nhận.
+The retrieval service reads data updated by the lifecycle coordinator. Never invoke provider provision or update operations from a GET endpoint. If provider state is out of sync, use a worker or reconciliation job to update the state store so retrieval reads the latest confirmed record.
 
-### 14.2. Không trả dữ liệu nhạy cảm từ catalog
+### 14.2. Do Not Expose Sensitive Data from the Catalog
 
-Catalog metadata thường có phạm vi hiển thị rộng hơn instance retrieval. Vì vậy:
+Catalog metadata typically has broader visibility than instance retrieval. Therefore:
 
-- Chỉ công bố mô tả, URL và thuộc tính mà người dùng được phép xem.
-- Không đặt dashboard client secret vào metadata tùy chỉnh.
-- Không công bố địa chỉ quản trị hoặc credential provider.
-- Không đưa tenant-specific secret vào catalog dùng chung.
-- Kiểm tra URL ngoài trước khi hiển thị để tránh dẫn người dùng đến endpoint giả mạo.
+- Publish only descriptions, URLs, and attributes users are permitted to view.
+- Never place dashboard client secrets into custom metadata.
+- Never expose admin addresses or provider credentials.
+- Never include tenant-specific secrets in a shared catalog.
+- Validate external URLs before displaying them to avoid directing users to spoofed endpoints.
 
-Binding retrieval là trường hợp riêng vì response có thể chứa credentials. Cần bảo vệ endpoint và secret store ở mức cao hơn dữ liệu catalog.
+Binding retrieval is a special case because responses may contain credentials. Protect the endpoint and secret store at a higher level than catalog data.
 
-## 15. Cache, thay đổi catalog và tính ổn định của metadata
+## 15. Caching, Catalog Changes, and Metadata Stability
 
-Platform có thể cache catalog để giảm số request. Vì vậy, metadata và tags nên thay đổi có kiểm soát.
+Platforms may cache the catalog to reduce request volume. Hence, metadata and tags should change in a controlled manner.
 
-Một số nguyên tắc:
+Key principles:
 
-- Giữ service ID và plan ID ổn định.
-- Chỉ đổi displayName hoặc description khi cần cập nhật hiển thị.
-- Tránh thay đổi ý nghĩa của metadata key đang được platform tích hợp.
-- Nếu thêm key mở rộng, duy trì namespace và mô tả.
-- Không dùng metadata cache làm trạng thái thực tế của instance.
-- Đồng bộ catalog với capability implementation và schema validator.
-- Có kế hoạch chuyển tiếp khi bỏ một key hoặc thay đổi cấu trúc.
+- Keep service IDs and plan IDs stable.
+- Update displayName or description only when presentation changes are needed.
+- Avoid changing the meaning of metadata keys already integrated by platforms.
+- If adding extension keys, maintain a namespace and documentation.
+- Do not treat cached metadata as actual instance state.
+- Keep the catalog synchronized with capability implementations and schema validators.
+- Have a transition plan when deprecating a key or altering structure.
 
-Nếu metadata được dùng cho automation của platform, nó đã trở thành một phần hợp đồng tích hợp. Khi đó cần versioning, contract tests và thông báo thay đổi giống như API field.
+If metadata is consumed by platform automation, it becomes part of the integration contract. At that point, apply versioning, contract tests, and change announcements just like API fields.
 
-## 16. Kiểm thử catalog và retrieval
+## 16. Testing Catalog and Retrieval
 
-Kiểm thử cần xác nhận cả cấu trúc JSON lẫn hành vi của endpoint.
+Testing must verify both JSON structure and endpoint behavior.
 
-| Nhóm kiểm thử | Trường hợp cần xác minh |
+| Test Group | Cases to Verify |
 |---|---|
-| Catalog shape | tags, metadata, requires và schemas được serialize đúng |
-| Metadata | Các key chuẩn có kiểu và nội dung phù hợp |
-| Extension | Metadata key riêng có namespace, không chứa secret |
-| Capability | Flag true chỉ khi endpoint tương ứng hoạt động |
-| Instance retrieval | GET trả service_id, plan_id và dữ liệu được hỗ trợ |
-| Binding retrieval | GET trả dữ liệu binding cần thiết và bảo vệ credentials |
-| Query consistency | service_id và plan_id khớp bản ghi instance |
-| Authorization | Caller không truy xuất instance/binding của tenant khác |
-| Version | Request phiên bản không hỗ trợ bị từ chối theo contract |
-| Legacy client | Response không đưa field mới sai phiên bản |
-| Cache | Thay đổi catalog được platform nhận theo quy trình đã định |
-| No side effect | GET retrieval không tạo, cập nhật hoặc thu hồi tài nguyên |
+| Catalog shape | tags, metadata, requires, and schemas serialize correctly |
+| Metadata | Standard keys have appropriate types and content |
+| Extension | Custom metadata keys are namespaced and contain no secrets |
+| Capability | Flags are true only when corresponding endpoints work |
+| Instance retrieval | GET returns service_id, plan_id, and supported data |
+| Binding retrieval | GET returns required binding data and protects credentials |
+| Query consistency | service_id and plan_id match the instance record |
+| Authorization | Callers cannot retrieve another tenant's instance/binding |
+| Version | Unsupported version requests are rejected per contract |
+| Legacy client | Responses do not emit version-inappropriate new fields |
+| Cache | Catalog updates are picked up by the platform per defined process |
+| No side effects | GET retrieval does not create, update, or reclaim resources |
 
-Một kịch bản contract test có thể gồm:
+A contract test scenario might include:
 
-1. Gọi GET catalog và xác nhận service/plan IDs ổn định.
-2. Xác nhận tags, metadata, requires và schemas đúng cấu trúc.
-3. Xác nhận capability retrieval phản ánh implementation.
-4. Tạo instance bằng luồng OSB thông thường.
-5. Gọi GET service instance và kiểm tra dữ liệu phản ánh trạng thái đã lưu.
-6. Tạo binding rồi gọi GET binding.
-7. Xác nhận credentials chỉ trả cho caller đã xác thực và được authorize.
-8. Gửi request với phiên bản API không được hỗ trợ và kiểm tra error response.
-9. Xác nhận các GET không gọi provider side effect.
+1. Call GET catalog and verify service/plan IDs are stable.
+2. Verify tags, metadata, requires, and schemas match expected structure.
+3. Verify retrieval capabilities reflect actual implementations.
+4. Create an instance using the normal OSB flow.
+5. Call GET service instance and verify data reflects stored state.
+6. Create a binding and then call GET binding.
+7. Verify credentials are returned only to authenticated and authorized callers.
+8. Send requests with unsupported API versions and check error responses.
+9. Verify GET calls trigger no provider side effects.
 
-## 17. Những lỗi thường gặp
+## 17. Common Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng tags làm authorization | Người dùng có thể truy cập offering ngoài quyền | Authorization dựa trên identity và policy |
-| Đưa secret vào metadata | Rò rỉ qua catalog | Dùng secret manager và response binding được bảo vệ |
-| Gộp metadata với parameters | Platform hiển thị nhầm dữ liệu cấu hình | Giữ đúng vị trí catalog metadata và request parameters |
-| Dùng metadata riêng thay capability chuẩn | Platform không hiểu hành vi | Dùng capability flags theo OSB |
-| Công bố instances_retrievable nhưng không có GET handler | Platform không đồng bộ được instance | Chỉ công bố khi endpoint hoàn chỉnh |
-| Công bố bindings_retrievable nhưng không khôi phục được credentials | Retrieval response không dùng được | Lưu secret an toàn hoặc thiết kế credential có thể tái tạo |
-| Trả plan đích khi update chưa xong | State retrieval không phản ánh thực tế | Trả current state đã xác nhận |
-| Serialize field mới cho phiên bản cũ | Vi phạm tương thích | Version-aware response mapping |
-| Coi mọi platform render metadata giống nhau | Giao diện hoặc automation không nhất quán | Chỉ dựa vào key chuẩn và kiểm thử platform |
-| GET retrieval gọi provider mỗi lần | Tăng latency và tải hệ thống | Đọc state store, đồng bộ bằng worker/reconciliation |
+| Using tags for authorization | Users may access offerings beyond their permissions | Base authorization on identity and policy |
+| Placing secrets in metadata | Leaked via catalog | Use a secret manager and protected binding responses |
+| Conflating metadata with parameters | Platform misdisplays configuration data | Keep catalog metadata and request parameters separate |
+| Using custom metadata instead of standard capabilities | Platform fails to recognize behavior | Use standard OSB capability flags |
+| Advertising instances_retrievable without a GET handler | Platform cannot synchronize instances | Advertise only when the endpoint is complete |
+| Advertising bindings_retrievable without being able to recover credentials | Retrieval responses are unusable | Persist secrets securely or design regenerable credentials |
+| Returning target plan while update is unfinished | Retrieval state does not reflect reality | Return confirmed current state |
+| Serializing new fields to older API versions | Breaks compatibility | Version-aware response mapping |
+| Assuming all platforms render metadata identically | Inconsistent UI or automation behavior | Rely on standard keys and test per platform |
+| Calling provider on every GET retrieval | Increases latency and system load | Read state store, sync via worker/reconciliation |
 
-## 18. Checklist thiết kế metadata và retrieval
+## 18. Metadata and Retrieval Design Checklist
 
-Trước khi phát hành catalog và retrieval capability, hãy xác nhận:
+Before releasing catalog and retrieval capabilities, verify:
 
-- [ ] Tags chỉ dùng để phân loại và discovery, không dùng làm cơ chế phân quyền.
-- [ ] Metadata service và plan được phân tách đúng cấp.
-- [ ] Các metadata key chuẩn có nội dung và kiểu dữ liệu phù hợp.
-- [ ] Metadata mở rộng có namespace, tài liệu và chiến lược tương thích.
-- [ ] Catalog không chứa password, token hoặc thông tin quản trị nhạy cảm.
-- [ ] Requires chỉ khai báo capability platform mà service thực sự cần.
-- [ ] Schemas mô tả đúng parameters của create, update và binding.
-- [ ] Dashboard client được xử lý theo field chuẩn và chính sách bảo mật.
-- [ ] Maintenance information chỉ được công bố khi phiên bản hỗ trợ.
-- [ ] Capability instances_retrievable khớp với GET instance endpoint.
-- [ ] Capability bindings_retrievable khớp với GET binding endpoint.
-- [ ] Retrieval xác thực service ID, plan ID và ownership.
-- [ ] Retrieval response phản ánh trạng thái đã xác nhận và không tạo side effect.
-- [ ] Credentials trong binding retrieval được bảo vệ như secret.
-- [ ] Header X-Broker-API-Version được kiểm tra trên mọi request.
-- [ ] Có contract test cho catalog, retrieval, version và authorization.
+- [ ] Tags are used strictly for categorization and discovery, never for authorization.
+- [ ] Service and plan metadata are separated at the appropriate levels.
+- [ ] Standard metadata keys have appropriate content and data types.
+- [ ] Extension metadata is namespaced, documented, and has a compatibility strategy.
+- [ ] Catalog contains no passwords, tokens, or sensitive admin details.
+- [ ] Requires declares only platform capabilities the service genuinely needs.
+- [ ] Schemas accurately describe create, update, and binding parameters.
+- [ ] Dashboard client is handled via standard fields and security policies.
+- [ ] Maintenance information is advertised only when supported by the version.
+- [ ] instances_retrievable capability matches the GET instance endpoint.
+- [ ] bindings_retrievable capability matches the GET binding endpoint.
+- [ ] Retrieval validates service ID, plan ID, and ownership.
+- [ ] Retrieval responses reflect confirmed state and produce no side effects.
+- [ ] Credentials in binding retrieval are protected as secrets.
+- [ ] X-Broker-API-Version header is validated on every request.
+- [ ] Contract tests cover catalog, retrieval, versioning, and authorization.
 
-Metadata và tags giúp platform hiểu và trình bày service offering; requires, schemas và capability flags mô tả điều kiện tích hợp và hành vi broker; retrieval endpoints giúp platform đọc lại trạng thái của instance và binding. Khi các nhóm dữ liệu được đặt đúng vị trí, công bố theo phiên bản API đã hỗ trợ và kiểm thử bằng contract thực tế, Spring Cloud Service Broker có thể mở rộng catalog và khả năng đồng bộ mà vẫn giữ được tính tương thích, bảo mật và nhất quán giữa nhiều platform.
+Metadata and tags help platforms understand and present service offerings; requires, schemas, and capability flags describe integration prerequisites and broker behavior; retrieval endpoints allow platforms to read back instance and binding states. When each data group is placed in its proper location, advertised according to supported API versions, and tested against real contracts, Spring Cloud Service Broker can extend its catalog and synchronization features while maintaining cross-platform compatibility, security, and consistency.

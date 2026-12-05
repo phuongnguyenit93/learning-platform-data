@@ -1,24 +1,24 @@
-# Idempotency khi consumer nhận lại event
+# Consumer idempotency when receiving events again
 
-Hãy hình dung module `orders` của một ứng dụng Spring Modulith phát `PaymentCapturedV1` sau khi thanh toán được ghi nhận thành công. Event được externalize ra Kafka; dịch vụ kế toán nhận thông điệp rồi cộng `1.234` đơn vị tiền nhỏ nhất vào số liệu doanh thu. Ngay sau khi ghi database, consumer bị restart **trước khi xác nhận offset**. Broker có thể phát lại đúng thông điệp đó. Nếu xử lý lần hai bằng một lệnh cộng đơn giản, báo cáo sẽ ghi nhận một khoản thanh toán **hai lần**.
+Imagine the `orders` module of a Spring Modulith application publishes `PaymentCapturedV1` after a payment is recorded successfully. The event is externalized to Kafka; the accounting service receives the message and adds `1,234` minor currency units to revenue totals. Immediately after writing to the database, the consumer restarts **before committing the offset**. The broker may redeliver that exact message. If handled a second time with a plain addition, reports will record a single payment **twice**.
 
-**Idempotency khi consumer nhận lại event** là thuộc tính giúp một thông điệp **có thể được xử lý lại mà không làm thay đổi kết quả nghiệp vụ quá một lần**. Nó không đòi broker không bao giờ gửi trùng; thay vào đó, consumer phải có **khóa nhận diện, trạng thái đã xử lý và transaction bảo vệ side effect**. Đây là nền tảng thiết kế an toàn khi producer có retry, Event Publication Registry resubmit publication hoặc consumer redeliver sau lỗi.
+**Consumer idempotency when receiving events again** is the property ensuring a message **can be reprocessed without changing business outcomes more than once**. It does not require the broker never to send duplicates; instead, the consumer must maintain **an identification key, processed state, and transactions protecting side effects**. This is the foundation of safe design when producers retry, the Event Publication Registry resubmits publications, or consumers redeliver after errors.
 
-Bài thuộc chương **Externalization** của học phần `SPRING_MODULITH_VERIFICATION_TESTING`. Học phần rèn kiểm chứng ranh giới kiến trúc bằng `ApplicationModules` và dependency rules, thực hành `@ApplicationModuleTest`, kiểm thử sự kiện, cơ sở dữ liệu và tích hợp, rồi đưa quality gate vào CI để ngăn phụ thuộc sai và hồi quy. Bài này đi sâu vào **consumer idempotency**, chỉ ra chỗ dễ nhầm giữa producer publication và consumer acknowledgement, minh họa Java/Spring + PostgreSQL và đề xuất các kiểm thử đủ sức phát hiện lỗi hạch toán trùng.
+This lesson belongs to the **Externalization** chapter of the `SPRING_MODULITH_VERIFICATION_TESTING` module. The module builds skills in verifying architectural boundaries with `ApplicationModules` and dependency rules, practicing `@ApplicationModuleTest`, testing events, databases, and integrations, and putting quality gates in CI to prevent invalid dependencies and regressions. This lesson dives deep into **consumer idempotency**, highlights common confusions between producer publications and consumer acknowledgements, illustrates Java/Spring + PostgreSQL, and proposes tests capable of catching double-accounting bugs.
 
-## 1. Vì sao một external event có thể được nhận nhiều lần?
+## 1. Why can an external event be received multiple times?
 
-Có nhiều nguyên nhân hợp lệ khiến cùng một sự kiện xuất hiện lại:
+Many legitimate causes make the same event reappear:
 
-1. **Producer retry** vì broker timeout nhưng không biết chắc message trước đã được nhận hay chưa.
-2. **Event Publication Registry resubmission** vì publication chưa được đánh dấu complete trước khi producer crash.
-3. **Consumer xử lý xong database nhưng crash trước ACK/offset commit**, khiến broker coi message chưa hoàn tất.
-4. **Consumer xử lý lỗi và broker redelivery** theo retry/negative acknowledgement policy.
-5. **Rebalance consumer group** khiến message chưa commit offset được consumer khác đọc lại.
-6. **Replay lịch sử hoặc re-drive dead-letter topic/queue** do operator khởi chạy.
-7. **Hai integration contract v1/v2 cùng đại diện một business fact**, nếu consumer subscribe đồng thời mà không có quy tắc dedupe.
+1. **Producer retry** when the broker times out and the producer cannot be sure whether the previous message arrived.
+2. **Event Publication Registry resubmission** because the publication was not marked complete before the producer crashed.
+3. **Consumer finishes DB writes yet crashes before ACK/offset commit**, causing the broker to treat the message as unfinished.
+4. **Consumer processing errors and broker redelivery** under retry/negative-acknowledgement policies.
+5. **Consumer group rebalance** causing uncommitted-offset messages to be read again by another consumer.
+6. **Historical replay or dead-letter topic/queue re-drive** triggered by an operator.
+7. **Two integration contracts v1/v2 representing one business fact**, if a consumer subscribes to both without deduplication rules.
 
-Không phải tất cả trường hợp đều do “broker bị lỗi”. Trong hệ thống có mục tiêu giao nhận ít mất dữ liệu, **nhận lặp là một trạng thái cần được thiết kế trước**.
+Not every case is "the broker broke." In systems targeting minimal event loss, **duplicate delivery is a normal state to design for upfront**.
 
 ```mermaid
 sequenceDiagram
@@ -29,44 +29,44 @@ sequenceDiagram
     P->>B: PaymentCaptured(eventId=E)
     B->>C: Deliver E
     C->>DB: Commit accounting effect E
-    Note over C: Crash trước khi ACK
+    Note over C: Crash before ACK
     B->>C: Redeliver E
-    C->>DB: Nhận diện E đã xử lý
-    C-->>B: ACK sau khi kiểm tra an toàn
+    C->>DB: Detect E already processed
+    C-->>B: ACK after safe check
 ```
 
-**Mục tiêu không phải chắc chắn có đúng một delivery**. Mục tiêu là, dù nhận `E` nhiều lần, kết quả business của consumer vẫn như khi `E` được xử lý thành công một lần.
+**The goal is not guaranteeing exactly one delivery.** The goal is that even when receiving `E` multiple times, the consumer's business outcome remains identical to `E` being processed successfully once.
 
-## 2. Idempotency là thuộc tính của tác vụ, không phải số lần listener chạy
+## 2. Idempotency is a property of the operation, not how many times the listener runs
 
-Với một thao tác `f` và message `m`, tính idempotent thường được diễn đạt:
+For an operation `f` and message `m`, idempotence is commonly expressed as:
 
 \[
 f(f(s,m),m)=f(s,m)
 \]
 
-Trong đó `s` là trạng thái dữ liệu trước khi xử lý. Nói đơn giản: **áp dụng lại cùng message không đổi kết quả sau lần áp dụng thành công đầu tiên**.
+where `s` is the data state prior to processing. Simply put: **reapplying the same message does not alter the outcome after the first successful application**.
 
-Ví dụ:
+Examples:
 
-| Side effect | Nếu gọi hai lần | Có idempotent tự nhiên? |
+| Side effect | If invoked twice | Naturally idempotent? |
 | --- | --- | --- |
-| `status = "CAPTURED"` | Vẫn là CAPTURED | Thường có, nếu không có side effect phụ |
-| `total = total + 1234` | Tổng tiền bị cộng đôi | **Không** |
-| `INSERT payment(paymentId)` với unique key | Lần hai bị từ chối/không thêm bản ghi | Có thể dùng làm chốt chống trùng |
-| Gửi email hóa đơn | Người nhận có thể nhận hai email | Không mặc định |
-| Gọi API chuyển tiền | Có thể tạo hai giao dịch tiền | **Rất nguy hiểm**, cần idempotency phía đích |
-| Ghi audit log mỗi lần listener chạy | Có thể ghi hai dòng | Phải phân biệt audit delivery với business action |
+| `status = "CAPTURED"` | Still CAPTURED | Usually yes, if there are no extra side effects |
+| `total = total + 1234` | Total gets added twice | **No** |
+| `INSERT payment(paymentId)` with unique key | Second attempt rejected/no row added | Can serve as a deduplication guard |
+| Send invoice email | Recipient may receive two emails | Not by default |
+| Call money transfer API | May create two monetary transfers | **Very dangerous**, requires target-side idempotency |
+| Write audit log every listener run | May write two rows | Must distinguish delivery audit from business action |
 
-**Idempotency không có nghĩa listener chỉ được gọi một lần.** Listener có thể chạy nhiều lần, nhưng business effect có thể được áp dụng nhiều nhất một lần theo khóa và policy đã định.
+**Idempotency does not mean the listener is invoked only once.** The listener may run multiple times, while the business effect is applied at most once per the defined key and policy.
 
-## 3. Phân biệt các danh tính trong sự kiện
+## 3. Distinguishing identities in an event
 
-Một event về thanh toán cần ít nhất ba khái niệm:
+A payment event needs at least three concepts:
 
-- **`eventId`:** định danh một **sự kiện nghiệp vụ** cụ thể. Retry/resubmit **cùng sự kiện** phải giữ nguyên.
-- **`paymentId`:** định danh đối tượng thanh toán; một khoản thanh toán có thể phát nhiều event qua vòng đời.
-- **`orderId`:** định danh đơn hàng; một đơn có thể chứa nhiều khoản thanh toán hợp lệ.
+- **`eventId`:** identifies a specific **business event**. Retries/resubmissions of **the same event** must preserve it.
+- **`paymentId`:** identifies the payment entity; one payment may emit multiple events over its lifecycle.
+- **`orderId`:** identifies the order; one order may hold multiple valid payments.
 
 ```text
 Order O-1
@@ -77,35 +77,35 @@ Order O-1
     Event E-3 = PaymentCaptured
 ```
 
-Nếu consumer dùng duy nhất `orderId` làm khóa đã xử lý, nó có thể bỏ sót `E-3` dù đây là khoản thanh toán thứ hai hợp lệ. Nếu dùng `paymentId` để bỏ tất cả event, nó có thể bỏ lỡ thông tin refund hoặc điều chỉnh tương ứng.
+If a consumer uses only `orderId` as its processed key, it might drop `E-3` even though it is a valid second payment. If it uses `paymentId` to suppress all events, it might drop corresponding refunds or adjustments.
 
-**Khóa cho duplicate delivery** thường dựa trên `eventId` cùng namespace/source/consumer. **Khóa cho quy tắc nghiệp vụ** có thể là `paymentId`, `(paymentId, operation)` hoặc định danh khác. Hai lớp khóa phục vụ hai vấn đề khác nhau và thường cần tồn tại cùng nhau.
+**Keys for duplicate delivery** usually rely on `eventId` paired with namespace/source/consumer. **Keys for business rules** may be `paymentId`, `(paymentId, operation)`, or another identifier. Both key layers address different problems and typically coexist.
 
-## 4. Bối cảnh kiến trúc: producer và consumer không cùng một tiến trình
+## 4. Architectural context: producer and consumer are not in the same process
 
-Một thiết kế minh họa:
+An illustrative design:
 
 ```mermaid
 flowchart LR
-    O["Ứng dụng Spring Modulith<br/>module orders"] --> E["PaymentCapturedV1<br/>@Externalized"]
-    E --> R["Publication registry<br/>phía producer"]
+    O["Spring Modulith app<br/>orders module"] --> E["PaymentCapturedV1<br/>@Externalized"]
+    E --> R["Publication registry<br/>producer side"]
     R --> B["Kafka topic<br/>orders.payment-captured.v1"]
-    B --> L["Accounting consumer<br/>ứng dụng khác"]
+    B --> L["Accounting consumer<br/>separate application"]
     L --> I["Consumer inbox<br/>processed_events"]
     L --> D["Accounting DB<br/>captured_payments + totals"]
 ```
 
-Đừng đồng nhất:
+Do not equate:
 
-- **Producer Event Publication Registry**: theo dõi việc **công bố ra target**; completion không xác nhận kế toán đã xử lý.
-- **Consumer inbox/processed-events table**: theo dõi business event nào **consumer cụ thể đã áp dụng thành công**.
-- **Broker offset/ack**: trạng thái delivery/tiến độ của broker consumer, không tự đồng nghĩa business database đã commit.
+- **Producer Event Publication Registry**: tracks **publishing to targets**; completion does not confirm accounting processed it.
+- **Consumer inbox/processed-events table**: tracks which business events **a specific consumer successfully applied**.
+- **Broker offset/ack**: delivery/progress state of a broker consumer, not automatically equivalent to business database commit.
 
-Một bản ghi publication completed tại producer **không** thay thế bản ghi dedupe tại consumer. Consumer vẫn cần idempotency vì chính phía broker có thể redeliver sau khi publication producer hoàn tất.
+A completed publication record at the producer **does not** replace deduplication records at the consumer. Consumers still need idempotency because the broker itself can redeliver after the producer publication completes.
 
-## 5. Hợp đồng event tối thiểu để consumer chống trùng
+## 5. Minimal event contract for consumer deduplication
 
-Phía producer có thể công bố:
+The producer can publish:
 
 ```java
 // com/example/shop/orders/PaymentCapturedV1.java
@@ -126,9 +126,9 @@ public record PaymentCapturedV1(
 ) {}
 ```
 
-Đây là **integration event** được phép ra ngoài ứng dụng, không phải JPA entity. Annotation `@Externalized` biểu đạt ý định externalization; adapter, serializer, routing, transaction/persistence và destination thực phải được cấu hình và kiểm chứng.
+This is an **integration event** allowed outside the application, not a JPA entity. The `@Externalized` annotation expresses externalization intent; the real adapter, serializer, routing, transaction/persistence, and destination must be configured and verified.
 
-Ví dụ JSON contract:
+Example JSON contract:
 
 ```json
 {
@@ -141,13 +141,13 @@ Ví dụ JSON contract:
 }
 ```
 
-Đây là **mẫu representation mong muốn**, không phải khẳng định mọi Spring Modulith adapter tự động tạo chính xác JSON đó. Với Avro/Protobuf/CloudEvents hoặc custom message headers, consumer phải tuân theo schema/version thực tế.
+This is a **desired representation sample**, not a claim that every Spring Modulith adapter automatically generates this exact JSON. With Avro/Protobuf/CloudEvents or custom message headers, consumers must follow the actual schema/version.
 
-**Bắt buộc giữ `eventId` bất biến khi gửi lại cùng event.** Nếu producer tạo UUID mới mỗi lần retry, consumer không thể phân biệt bằng `eventId` rằng đó là cùng một publication ban đầu.
+**Keeping `eventId` immutable when resending the same event is mandatory.** If the producer generates a new UUID on each retry, the consumer cannot tell via `eventId` that it is the same original publication.
 
-## 6. Consumer nên có contract riêng thay vì import internals producer
+## 6. Consumers should have their own contracts instead of importing producer internals
 
-Ví dụ consumer kế toán là **một ứng dụng Spring Boot khác**, có model payload tương ứng:
+Suppose the accounting consumer is **another Spring Boot application** with a matching payload model:
 
 ```java
 // com/example/accounting/contracts/PaymentCapturedV1.java
@@ -166,22 +166,22 @@ public record PaymentCapturedV1(
 ) {}
 ```
 
-Consumer đọc **hợp đồng wire**, không cần import `com.example.shop.orders.internal.PaymentEntity` hoặc phụ thuộc binary vào toàn bộ ứng dụng producer. Nếu dự án chủ động chia sẻ một contract library, nó cũng phải có governance/version rõ và không chứa implementation nội bộ.
+The consumer reads the **wire contract**, without importing `com.example.shop.orders.internal.PaymentEntity` or taking a binary dependency on the entire producer application. If a project intentionally shares a contract library, it too must have clear governance/versioning and contain no internal implementations.
 
-Ở phía accounting, cần xác định:
+On the accounting side, verify:
 
-1. Event nguồn có được xác thực/được phép publish vào destination không?
-2. `eventId` có bắt buộc, được parse đúng format và được giữ ổn định?
-3. `amountMinorUnits` có hợp lệ, không âm/tràn?
-4. `currency` thuộc tập cho phép?
-5. `occurredAt` được hiểu theo UTC hay business timezone nào?
-6. Schema version hiện tại có được consumer hỗ trợ không?
+1. Is the source event authenticated/authorized to publish to the destination?
+2. Is `eventId` required, parsed in the right format, and kept stable?
+3. Is `amountMinorUnits` valid, non-negative, and free of overflow?
+4. Does `currency` belong to the allowed set?
+5. Is `occurredAt` interpreted in UTC or a specific business timezone?
+6. Is the current schema version supported by the consumer?
 
-Từ đây, ví dụ dùng PostgreSQL để tận dụng `ON CONFLICT DO NOTHING`. SQL này **không phải cú pháp portable cho mọi RDBMS**; nếu dùng MySQL/SQL Server/Oracle, cần thay bằng giải pháp atomic tương đương.
+From here on, examples use PostgreSQL to leverage `ON CONFLICT DO NOTHING`. That SQL is **not portable syntax across every RDBMS**; if using MySQL/SQL Server/Oracle, replace it with an equivalent atomic construct.
 
-## 7. Phản ví dụ: chỉ kiểm tra `exists` trước rồi mới xử lý
+## 7. Anti-example: checking `exists` first and processing afterwards
 
-Một consumer dễ viết nhưng **không đủ an toàn**:
+An easy-to-write yet **unsafe** consumer:
 
 ```java
 void handle(PaymentCapturedV1 event) {
@@ -192,11 +192,11 @@ void handle(PaymentCapturedV1 event) {
 }
 ```
 
-Có ít nhất hai lỗ hổng:
+There are at least two flaws:
 
-**Race condition:** hai consumer/thread có thể cùng thấy `existsById(E) == false`, cùng cộng doanh thu, rồi một bên mới ghi marker bị conflict.
+**Race condition:** two consumers/threads may both see `existsById(E) == false`, both add revenue, and then one fails with a conflict when writing the marker.
 
-**Crash window:** sau khi cộng doanh thu nhưng trước khi ghi marker, tiến trình chết; redelivery lại cộng doanh thu.
+**Crash window:** after adding revenue yet before writing the marker, the process dies; redelivery adds revenue again.
 
 ```mermaid
 sequenceDiagram
@@ -209,18 +209,18 @@ sequenceDiagram
     B->>DB: UPDATE total = total + amount
     A->>DB: save marker E
     B->>DB: save marker E -> unique conflict
-    Note over DB: Nếu side effect đã commit riêng, tổng có thể bị cộng đôi
+    Note over DB: If side effects committed separately, total may be doubled
 ```
 
-Thêm một `synchronized` trong JVM cũng không đủ khi có nhiều pod/replica, restart hoặc nhiều consumer group. Chốt chống trùng nên dựa trên **atomic database operation hoặc external idempotency service đáng tin cậy**.
+Adding `synchronized` inside the JVM is also insufficient with multiple pods/replicas, restarts, or multiple consumer groups. Deduplication guards must rest on **atomic database operations or a reliable external idempotency service**.
 
-## 8. Thiết kế inbox table với unique constraint
+## 8. Designing an inbox table with a unique constraint
 
-Tại database **của consumer kế toán**, tạo bảng đánh dấu event đã xử lý:
+In the **accounting consumer's** database, create a table marking processed events:
 
 ```sql
--- PostgreSQL; thuộc accounting application, KHÔNG phải
--- bảng Event Publication Registry của Spring Modulith.
+-- PostgreSQL; belongs to the accounting application, NOT
+-- Spring Modulith's Event Publication Registry table.
 CREATE TABLE consumer_inbox (
     consumer_name VARCHAR(100) NOT NULL,
     event_source VARCHAR(160) NOT NULL,
@@ -231,19 +231,19 @@ CREATE TABLE consumer_inbox (
 );
 ```
 
-**Vì sao khóa composite?**
+**Why a composite key?**
 
-- `consumer_name` phân biệt nhiều **subscription/processor nghiệp vụ** cùng đọc một event. Một event có thể phải cập nhật accounting **và** fraud reporting một lần ở mỗi processor.
-- `event_source` phân biệt namespace producer đã được xác thực; có thể giúp tránh trùng event ID từ hai hệ thống độc lập.
-- `event_id` xác định chính sự kiện cụ thể.
+- `consumer_name` distinguishes multiple **business subscriptions/processors** reading the same event. One event may need to update accounting **and** fraud reporting once per processor.
+- `event_source` distinguishes authenticated producer namespaces; it prevents event ID collisions across two independent systems.
+- `event_id` identifies the specific event itself.
 
-Nếu hệ thống chỉ có một producer namespace và một consumer duy nhất, khóa `event_id` có thể đủ. Nhưng hãy **chốt chính sách namespace trước**, đặc biệt khi event catalog có nhiều source hoặc tenant.
+If a system has only one producer namespace and a single consumer, `event_id` alone might suffice. Still, **lock down namespace policy early**, especially when event catalogs span multiple sources or tenants.
 
-**Không lấy `consumer_name` bằng ngẫu nhiên mỗi lần restart.** Nó phải ổn định theo logical processor, không theo instance/pod; nếu đổi tên mỗi lần deploy, inbox không còn nhận ra các event đã xử lý.
+**Never generate `consumer_name` randomly on each restart.** It must be stable per logical processor, not per instance/pod; changing names on deploy causes the inbox to forget previously processed events.
 
-## 9. Thiết kế side effect theo business key
+## 9. Designing side effects around business keys
 
-Kế toán có thể có bảng projection:
+Accounting can have projection tables:
 
 ```sql
 CREATE TABLE captured_payments (
@@ -263,51 +263,51 @@ CREATE TABLE daily_capture_totals (
 );
 ```
 
-`captured_payments.payment_id` là **ràng buộc nghiệp vụ**: một thanh toán không được ghi nhận capture hai lần trong projection này. Nó bảo vệ trường hợp producer phát **hai eventId khác nhau** cho cùng payment, điều mà inbox `event_id` đơn thuần không phát hiện được.
+`captured_payments.payment_id` is a **business constraint**: one payment must not be recorded as captured twice in this projection. It protects against a producer emitting **two different `eventId`s** for the same payment, which an `event_id` inbox alone would not catch.
 
-`daily_capture_totals` là bảng aggregate có phép cộng **không idempotent tự nhiên**. Chỉ được cộng khi event đã được xác định là lần áp dụng đầu tiên **và** business entity chưa từng được ghi nhận.
+`daily_capture_totals` is an aggregate table using addition, which is **not naturally idempotent**. Add to it only when the event is confirmed as a first-time application **and** the business entity has never been recorded.
 
-Sơ đồ:
+Diagram:
 
 ```mermaid
 flowchart TD
-    E["PaymentCaptured(E, P)"] --> U{"Insert inbox key thành công?"}
-    U -->|Không, đã có E| D["Duplicate delivery<br/>không thêm side effect"]
-    U -->|Có| P{"Insert payment P hợp lệ?"}
-    P -->|Đã có payment khác ID| X["Conflict/incident<br/>rollback + điều tra"]
-    P -->|Có| T["Cộng daily total"]
-    T --> C["Commit cùng transaction"]
+    E["PaymentCaptured(E, P)"] --> U{"Insert inbox key succeeds?"}
+    U -->|No, E already exists| D["Duplicate delivery<br/>apply no side effect"]
+    U -->|Yes| P{"Insert payment P valid?"}
+    P -->|Payment already exists under other ID| X["Conflict/incident<br/>rollback + investigate"]
+    P -->|Yes| T["Increment daily total"]
+    T --> C["Commit in same transaction"]
 ```
 
-## 10. Cần ghi inbox marker và side effect trong **cùng transaction**
+## 10. Record the inbox marker and side effect in the **same transaction**
 
-Nguyên tắc:
+Principle:
 
 ```text
 BEGIN consumer DB transaction
-    Insert inbox marker với unique key
-    Nếu marker đã tồn tại:
-        Không áp dụng business side effect
-    Nếu marker mới:
-        Ghi projection theo business key
-        Cập nhật aggregate total
+    Insert inbox marker with unique key
+    If marker already exists:
+        Do not apply business side effect
+    If marker is new:
+        Write projection keyed by business key
+        Update aggregate totals
 COMMIT
-ACK broker message sau khi transaction DB commit
+ACK broker message after DB transaction commits
 ```
 
-Đặc biệt, **marker chỉ nên được commit khi business effect đã thành công**. Nếu marker được commit riêng rồi projection thất bại, message redelivery bị coi là duplicate mặc dù business effect chưa hề hoàn tất.
+Specifically, **the marker must commit only when the business effect succeeds**. If the marker commits independently while the projection fails, redeliveries get treated as duplicates even though the business effect never completed.
 
-Ngược lại, nếu projection commit rồi marker mới được ghi ở transaction khác, crash giữa hai bước sẽ khiến lần nhận lại **lặp side effect**.
+Conversely, if the projection commits and the marker is written in a separate transaction, a crash between the two steps causes redelivery to **repeat the side effect**.
 
-Do đó, công thức vận hành thường là:
+Hence, the operating formula is typically:
 
 > **One business effect transaction = one inbox decision + all local side effects.**
 
-Lưu ý các side effect **ngoài database** như email, HTTP API hoặc một broker khác **không tự nằm trong cùng transaction**; chúng cần idempotency ở phía đích hoặc outbox riêng (xem phần sau).
+Note that side effects **outside the database**—such as email, HTTP APIs, or another broker—**do not automatically join the same transaction**; they require target-side idempotency or a dedicated outbox (see later section).
 
-## 11. PostgreSQL `ON CONFLICT` giải quyết cạnh tranh atomic
+## 11. PostgreSQL `ON CONFLICT` resolves concurrency atomically
 
-Thao tác ghi marker:
+Marker insertion:
 
 ```sql
 INSERT INTO consumer_inbox (
@@ -323,18 +323,18 @@ ON CONFLICT (consumer_name, event_source, event_id)
 DO NOTHING;
 ```
 
-Kết quả câu lệnh trong PostgreSQL:
+Statement outcome in PostgreSQL:
 
-- **1 row inserted:** khóa inbox chưa có, handler này có quyền thực hiện business effect trong **transaction hiện tại**.
-- **0 rows inserted:** khóa đã tồn tại do một transaction được xác nhận; đây là lần nhận trùng cho logical processor/source/event key đó.
+- **1 row inserted:** inbox key did not exist; this handler holds the right to apply business effects in the **current transaction**.
+- **0 rows inserted:** key already exists from a committed transaction; this is a duplicate delivery for that logical processor/source/event key.
 
-PostgreSQL unique constraint xử lý tranh chấp đồng thời ở mức database. Một transaction thứ hai có thể phải **chờ transaction thứ nhất commit/rollback** để quyết định kết quả, thay vì hai thread cùng đọc `exists=false` rồi làm việc.
+PostgreSQL's unique constraint resolves concurrency conflicts at the database level. A second transaction may have to **wait for the first transaction to commit or roll back** to determine its outcome, instead of two threads both reading `exists=false` and proceeding.
 
-Điều kiện quan trọng: marker và side effect vẫn phải cùng transaction; **chỉ thêm `ON CONFLICT` nhưng tách transaction không đủ**.
+Critical condition: the marker and side effect must still share the same transaction; **adding `ON CONFLICT` while splitting transactions is not enough**.
 
-## 12. Java service xử lý event idempotent
+## 12. Java service processing events idempotently
 
-Ví dụ handler dùng `JdbcTemplate` và một transaction manager bao phủ cùng PostgreSQL database:
+Example handler using `JdbcTemplate` and one transaction manager covering the same PostgreSQL database:
 
 ```java
 // com/example/accounting/AccountingEventProcessor.java
@@ -405,9 +405,9 @@ public class AccountingEventProcessor {
                 java.sql.Timestamp.from(event.occurredAt()));
 
         if (paymentInserted != 1) {
-            // Event ID mới nhưng payment đã được hạch toán:
-            // KHÔNG cộng doanh thu, cũng KHÔNG im lặng bỏ qua
-            // một bất thường về nguồn dữ liệu.
+            // New event ID yet payment was already accounted:
+            // Do NOT add revenue, and do NOT silently ignore
+            // a source data anomaly.
             throw new IllegalStateException(
                     "Payment already captured using another event ID");
         }
@@ -438,19 +438,19 @@ public class AccountingEventProcessor {
 }
 ```
 
-Đây là ví dụ **PostgreSQL + Spring JDBC**, cần database schema, datasource và transaction manager thực tế; không phải mẫu tự chạy chỉ với một class. `@Transactional` phải được áp dụng qua Spring proxy và bao phủ **mọi câu lệnh JDBC cùng một database**.
+This is a **PostgreSQL + Spring JDBC** example requiring a real database schema, datasource, and transaction manager; it is not self-runnable from a single class alone. `@Transactional` must apply through a Spring proxy and cover **all JDBC statements against the same database**.
 
-**Vì sao throw khi `payment_id` đã tồn tại với event ID khác?** Đây là chính sách **fail-and-investigate** nhằm làm lộ producer tạo hai sự kiện capture cho cùng payment. Những hệ thống có nghiệp vụ cho phép đồng bộ lại một event tương đương có thể so sánh payload đã lưu và xử lý riêng, nhưng không được âm thầm cộng doanh thu lần hai.
+**Why throw when `payment_id` already exists with a different event ID?** That is a **fail-and-investigate** policy exposing a producer generating two capture events for the same payment. Systems whose business rules permit re-syncing an equivalent event may compare stored payloads and handle separately, yet must never silently add revenue a second time.
 
-### Thêm các validation theo hợp đồng thật
+### Add validations per the real contract
 
-Ví dụ trên mới kiểm null/positive. Production cần thêm validation currency ISO được hỗ trợ, time range/business date (UTC chỉ là lựa chọn minh họa), schema version, source authorization, giới hạn amount và các business invariants khác. Một message không hợp lệ không nên đánh dấu đã xử lý thành công.
+The example above checks only null/positive. Production requires validating supported ISO currencies, time ranges/business dates (UTC is merely an illustrative choice), schema versions, source authorization, amount limits, and other business invariants. An invalid message must never be marked successfully processed.
 
-## 13. Vì sao method `apply` phải được gọi qua Spring bean khác?
+## 13. Why must `apply` be called through another Spring bean?
 
-`@Transactional` trong Spring thường được thực hiện qua proxy. Nếu một method của chính `AccountingEventProcessor` gọi `this.apply(event)`, lời gọi tự thân có thể bỏ qua proxy và không mở transaction như dự kiến.
+`@Transactional` in Spring is usually implemented via proxies. If a method inside `AccountingEventProcessor` itself calls `this.apply(event)`, self-invocation can bypass the proxy and fail to open a transaction as intended.
 
-Thay vào đó, listener nên inject service:
+Instead, the listener should inject the service:
 
 ```text
 KafkaListener bean
@@ -462,13 +462,13 @@ KafkaListener bean
     -> broker ACK
 ```
 
-Một cách kiểm tra không phụ thuộc giả định proxy là chạy **integration test với PostgreSQL thật**, cố ý tạo lỗi giữa hai câu lệnh và chứng minh không còn marker hoặc projection nửa vời sau rollback.
+One way to verify without relying on proxy assumptions is running an **integration test with real PostgreSQL**, intentionally injecting a failure between two statements and proving no partial marker or projection remains after rollback.
 
-Đặc biệt, đừng bắt mọi exception bên trong `apply` rồi trả về `DUPLICATE`; làm vậy biến lỗi database/schema thành “đã xử lý” và khiến listener ACK mất message chưa hoàn tất.
+In particular, never catch every exception inside `apply` and return `DUPLICATE`; doing so turns database/schema errors into "already processed" and makes the listener ACK away an unfinished message.
 
-## 14. Consumer Kafka ACK **sau khi transaction xử lý commit**
+## 14. Kafka consumer ACKs **after the processing transaction commits**
 
-Ở phía ứng dụng accounting, listener có thể tách thành một bean khác:
+In the accounting application, the listener can live in a separate bean:
 
 ```java
 // com/example/accounting/PaymentCapturedKafkaListener.java
@@ -496,26 +496,26 @@ public class PaymentCapturedKafkaListener {
             PaymentCapturedV1 event,
             Acknowledgment acknowledgment) {
 
-        // Chỉ return khi consumer DB transaction
-        // của processor đã commit thành công.
+        // Returns only once the processor's consumer DB transaction
+        // has committed successfully.
         var outcome = processor.apply(event);
 
-        // Với APPLIED hoặc DUPLICATE hợp lệ:
-        // ACK sau quyết định/commit đã được xác nhận.
+        // For valid APPLIED or DUPLICATE:
+        // ACK after decision/commit is confirmed.
         acknowledgment.acknowledge();
     }
 }
 ```
 
-Để code chạy, Spring Kafka listener container phải được cấu hình **manual acknowledgement mode** thích hợp (ví dụ `MANUAL_IMMEDIATE` khi được lựa chọn), **consumer auto-commit offset phải được tắt** và converter/deserializer phải tạo đúng `PaymentCapturedV1`. Khi gọi `acknowledge()`, cần hiểu semantics của container và broker/config thực tế; ack API không đồng nghĩa chắc chắn offset đã commit bền vững tại đúng thời điểm gọi.
+For this code to run, the Spring Kafka listener container must use an appropriate **manual acknowledgement mode** (such as `MANUAL_IMMEDIATE` when chosen), **consumer auto-commit offset must be disabled**, and the converter/deserializer must build `PaymentCapturedV1` properly. When calling `acknowledge()`, understand the actual container and broker/config semantics; the ack API does not automatically guarantee the offset is durably committed at the exact instant of the call.
 
-**Luồng quan trọng:** `processor.apply(event)` là lời gọi qua bean/proxy khác. Khi method `@Transactional` đó **return bình thường**, transaction interceptor của nó có cơ hội commit; sau đó listener mới ACK.
+**Critical flow:** `processor.apply(event)` calls across another bean/proxy. When that `@Transactional` method **returns normally**, its transaction interceptor gets the chance to commit; only then does the listener ACK.
 
-Nếu `processor.apply(event)` ném exception, listener **không chạy tới `acknowledge()`**. Spring Kafka error handler/container policy cần được cấu hình để retry, redeliver, hoặc chuyển DLT; **không mặc định mọi exception sẽ được broker phát lại vô hạn**.
+If `processor.apply(event)` throws an exception, the listener **never reaches `acknowledge()`**. Spring Kafka error handlers/container policies must be configured for retries, redelivery, or routing to a DLT; **do not assume every exception is redelivered infinitely by the broker**.
 
-## 15. Tại sao ACK trước commit gây mất sự kiện?
+## 15. Why does ACKing before commit cause event loss?
 
-Phản ví dụ:
+Anti-example:
 
 ```text
 Kafka delivers E
@@ -526,9 +526,9 @@ Kafka delivers E
   -> ROLLBACK
 ```
 
-Broker có thể coi E đã được xử lý nhưng database không có side effect. Nếu không có đường recovery/replay khác, event bị **mất tác dụng nghiệp vụ**.
+The broker may consider E processed while the database has no side effect. Without another recovery/replay mechanism, the event **loses its business effect**.
 
-Thứ tự an toàn hơn theo mục tiêu *at-least-once processing*:
+Safer order aligned with *at-least-once processing*:
 
 ```text
 Kafka delivers E
@@ -538,27 +538,27 @@ Kafka delivers E
   -> ACK/commit offset
 ```
 
-Vẫn có một khoảng **DB commit → offset commit**: crash ở đây gây redelivery. Đó là lý do inbox marker tồn tại. **Không thể xóa khoảng này chỉ bằng cách đảo thứ tự**, bởi đảo ngược lại gây nguy cơ mất business effect.
+A **DB commit → offset commit** gap still exists: crashing there causes redelivery. That is why the inbox table exists. **You cannot eliminate this gap simply by reversing the order**, because reversing it risks losing business effects.
 
-## 16. Ma trận các điểm crash phía consumer
+## 16. Consumer-side crash-point matrix
 
-| Điểm crash/lỗi | Inbox marker | Business effect | Broker ACK | Khi redelivery phải làm gì? |
+| Crash/error point | Inbox marker | Business effect | Broker ACK | What should happen on redelivery? |
 | --- | --- | --- | --- | --- |
-| Trước transaction | Chưa có | Chưa có | Chưa | Xử lý bình thường |
-| Sau insert marker, trước projection, **chưa commit** | Rollback | Rollback | Chưa | Xử lý lại bình thường |
-| Sau projection, **chưa commit** | Rollback | Rollback | Chưa | Xử lý lại bình thường |
-| Sau **DB commit**, trước ACK | Đã có | Đã áp dụng | Chưa chắc | Nhận ra duplicate, không lặp effect |
-| Sau broker ACK/offset commit | Đã có | Đã áp dụng | Đã hoàn tất theo broker | Không nhất thiết redeliver, nhưng vẫn idempotent nếu replay |
-| Message malformed trước listener | Chưa tạo | Chưa có | Theo error handler | Sửa schema/deserializer/DLT, không coi là processed |
+| Before transaction | Not present | Not present | No | Process normally |
+| After inserting marker, before projection, **uncommitted** | Rolled back | Rolled back | No | Reprocess normally |
+| After projection, **uncommitted** | Rolled back | Rolled back | No | Reprocess normally |
+| After **DB commit**, before ACK | Present | Applied | Uncertain | Detect duplicate, do not repeat effect |
+| After broker ACK/offset commit | Present | Applied | Complete per broker | Not necessarily redelivered, yet still idempotent on replay |
+| Message malformed before listener | Not created | Not present | Per error handler | Fix schema/deserializer/DLT, do not treat as processed |
 
-Đây là ma trận theo thiết kế **một DB transaction** và **ACK sau commit**. Nếu side effect là API ngoài DB, hoặc listener có transaction propagation khác, các ô tương ứng có thể thay đổi và cần thiết kế/test riêng.
+This matrix reflects a **single DB transaction** and **ACK after commit** design. If side effects hit APIs outside the DB, or listeners use different transaction propagation, cells change and require dedicated design/testing.
 
-## 17. Duplicate cùng `eventId`: xử lý “thành công không làm gì”
+## 17. Duplicate with same `eventId`: handling "succeed by doing nothing"
 
-Một consumer idempotent không cần ném lỗi khi nhận lại một event đã áp dụng thành công:
+An idempotent consumer need not throw an error when receiving an already-applied event again:
 
 ```text
-Lần 1:
+Attempt 1:
   inbox key (accounting, shop.orders, E) absent
   insert marker -> 1
   insert captured_payments(P) -> 1
@@ -566,7 +566,7 @@ Lần 1:
   COMMIT
   ACK
 
-Lần 2:
+Attempt 2:
   inbox key (accounting, shop.orders, E) exists
   insert marker -> 0
   SKIP projection + totals
@@ -574,13 +574,13 @@ Lần 2:
   ACK
 ```
 
-**ACK duplicate hợp lệ** là đúng: consumer đã hoàn thành nghĩa vụ của mình **ở lần nhận trước**. Nếu cố tình ném exception mỗi lần thấy duplicate, broker có thể redeliver mãi và làm tắc consumer group.
+**ACKing a valid duplicate** is right: the consumer fulfilled its duty **on the earlier delivery**. Intentionally throwing an exception on every duplicate can make the broker redeliver endlessly and stall the consumer group.
 
-Tuy nhiên `DUPLICATE` chỉ hợp lệ khi có bằng chứng marker đã được commit theo transaction đúng. Một marker được ghi nhưng side effect chưa commit vì thiết kế lỗi **không phải** bằng chứng đã xử lý thành công.
+However, `DUPLICATE` is valid only when there is proof the marker committed in the proper transaction. A marker persisted while side effects failed to commit due to a buggy design is **not** proof of successful processing.
 
-## 18. Cùng business fact nhưng **eventId khác nhau**
+## 18. Same business fact yet **different `eventId`**
 
-Một lỗi producer có thể tạo:
+A producer bug can emit:
 
 ```text
 E1 = PaymentCaptured(paymentId=P, amount=1234)
@@ -588,50 +588,50 @@ E2 = PaymentCaptured(paymentId=P, amount=1234)
 E1.eventId != E2.eventId
 ```
 
-Inbox chỉ dựa trên `eventId` **không coi E2 là duplicate của E1**, vì chúng là hai event IDs khác nhau. Nếu consumer cộng tổng lần hai, vẫn có lỗi hạch toán.
+An inbox keyed solely on `eventId` **does not treat E2 as a duplicate of E1**, because they carry two different event IDs. If the consumer adds to totals a second time, an accounting error still occurs.
 
-Vì vậy lớp thứ hai là **business idempotency** qua `captured_payments.payment_id PRIMARY KEY`. Trong service ở phần 12, lần E2:
+Hence the second layer is **business idempotency** via `captured_payments.payment_id PRIMARY KEY`. In the service from section 12, on E2:
 
-1. Insert inbox marker E2 tạm thời thành công.
-2. Insert payment P trả 0 vì P đã tồn tại.
-3. Service ném exception; **transaction rollback cả marker E2**.
-4. Tác vụ được phân loại là **bất thường dữ liệu nguồn**, không cộng doanh thu.
+1. Inserting inbox marker E2 succeeds provisionally.
+2. Inserting payment P returns 0 because P already exists.
+3. The service throws an exception; **the transaction rolls back marker E2 too**.
+4. The task is classified as a **source data anomaly**, without adding revenue.
 
-Một policy khác có thể xem E2 là một bản phát lại tương đương sau khi **so sánh toàn bộ dữ liệu đã lưu** rồi xử lý như duplicate business fact. Nhưng khi paymentId trùng mà amount/currency khác, cần **cảnh báo nhất quán dữ liệu**, không âm thầm bỏ qua.
+Another policy might treat E2 as an equivalent re-emission after **comparing all stored fields** and handle it as a duplicate business fact. Yet when `paymentId` collides while `amount`/`currency` differ, raise a **data consistency alert**—never silently ignore it.
 
-Đừng cố “sửa” trường hợp này bằng cách thay `eventId` của E2 thành E1 trong consumer; việc đó làm mất bằng chứng về hai sự kiện khác nhau do producer tạo ra.
+Do not try to "fix" this by mutating E2's `eventId` to E1 inside the consumer; that erases evidence that the producer generated two distinct events.
 
-## 19. Same event ID, payload khác: an toàn không chỉ là “bỏ qua”
+## 19. Same event ID, different payload: safety is more than just "ignore"
 
-Giả sử producer hoặc hệ thống khác gửi:
+Suppose a producer or external system sends:
 
 ```text
 eventId = E, paymentId = P, amount = 1234
 eventId = E, paymentId = P, amount = 9999
 ```
 
-Nếu inbox chỉ kiểm khóa E, lần hai bị bỏ qua. Business effect không bị cộng đôi, nhưng hệ thống **không phát hiện event ID đã bị sử dụng lại với dữ liệu mâu thuẫn**. Đây có thể là lỗi producer, replay sai schema hoặc dấu hiệu dữ liệu không đáng tin.
+If the inbox checks only key E, the second delivery is ignored. Business side effects are not doubled, yet the system **fails to notice the event ID was reused with conflicting data**. That could indicate a producer bug, broken schema replay, or untrustworthy data.
 
-Với luồng quan trọng, có thể lưu thêm:
+For critical flows, also store:
 
-- `payload_hash` của một **canonical business representation** đã được công bố, hoặc
-- Các trường business bất biến cần đối chiếu, hoặc
-- Tham chiếu tới bản ghi business thực tế để kiểm sự nhất quán.
+- `payload_hash` of a published **canonical business representation**, or
+- Immutable business fields to cross-check, or
+- A reference to the real business record to verify consistency.
 
-Ví dụ mở rộng schema khái niệm:
+Conceptual schema extension example:
 
 ```sql
 ALTER TABLE consumer_inbox
 ADD COLUMN payload_hash CHAR(64);
 ```
 
-**Lưu ý:** muốn hash có ý nghĩa, phải định nghĩa canonicalization: thứ tự field, timezone, version, số học thập phân và metadata nào được/không được tính. Không hash tùy tiện chuỗi JSON do mỗi serializer sắp xếp property khác nhau rồi coi cùng business event là khác nhau.
+**Note:** for hashing to be meaningful, define canonicalization: field order, timezone, version, decimal representation, and which metadata are included or excluded. Never arbitrarily hash raw JSON strings since different serializers order properties differently and make the same business event look distinct.
 
-Khi nhận duplicate E, có thể đọc hash/fields đã xử lý và **cảnh báo nếu khác nhau**, thay vì im lặng tin mọi message có ID đó là hợp lệ. Nếu hệ thống chuyển đổi v1→v2 trong replay, phải phân biệt thay đổi representation với thay đổi semantic data.
+When receiving duplicate E, read the stored hash/fields and **alert on mismatch** instead of blindly trusting every message carrying that ID. When migrating v1→v2 during replay, distinguish representation changes from semantic data changes.
 
-## 20. Concurrency: hai instance nhận cùng event
+## 20. Concurrency: two instances receive the same event
 
-Một message có thể được xử lý cạnh tranh vì rebalance, retry flow, subscription khác hoặc re-drive. Hai instance cùng gọi `AccountingEventProcessor.apply(E)`:
+A message can be processed concurrently due to rebalances, retry flows, overlapping subscriptions, or re-drives. Two instances invoke `AccountingEventProcessor.apply(E)` simultaneously:
 
 ```mermaid
 sequenceDiagram
@@ -639,23 +639,23 @@ sequenceDiagram
     participant B as Consumer B
     participant DB as PostgreSQL
     A->>DB: INSERT inbox(E) ON CONFLICT DO NOTHING
-    Note over A,DB: Transaction A đang mở
+    Note over A,DB: Transaction A is open
     B->>DB: INSERT inbox(E)
-    Note over B,DB: Có thể đợi unique key E
+    Note over B,DB: May wait on unique key E
     A->>DB: Insert payment + total, COMMIT
-    DB-->>B: Key E đã tồn tại -> 0 rows
-    B->>DB: Không thực hiện side effect
+    DB-->>B: Key E already exists -> 0 rows
+    B->>DB: Apply no side effect
 ```
 
-Đây là ưu điểm của **unique constraint + atomic insert trong database**, không phải một lệnh `SELECT exists` rồi mới `INSERT`.
+This is the advantage of a **unique constraint + atomic database insert**, rather than `SELECT exists` followed by `INSERT`.
 
-Nếu A rollback, B có thể tiếp tục và áp dụng event như lần đầu. Test cạnh tranh phải bao phủ cả **A commit** và **A rollback**, vì hai nhánh cho kết quả đúng khác nhau.
+If A rolls back, B can proceed and apply the event as the first delivery. Concurrency tests must cover both **A commits** and **A rolls back**, since both branches produce different valid outcomes.
 
-**Không dùng khóa JVM-local** như `synchronized` hoặc một `ConcurrentHashMap` làm cơ chế dedupe duy nhất khi triển khai nhiều pod; trạng thái đó không tồn tại chung giữa các instance và mất khi restart.
+**Do not use JVM-local locks** like `synchronized` or a `ConcurrentHashMap` as the sole deduplication mechanism across multiple pods; that state is not shared across instances and disappears on restart.
 
-## 21. “Một lần” theo consumer logic, không phải theo consumer group ID tình cờ
+## 21. "Once" per logical consumer, not per accidental consumer group ID
 
-Hãy xác định **logical consumer identity**. Ví dụ:
+Define the **logical consumer identity**. For example:
 
 ```text
 Processor A: accounting.payment-capture
@@ -663,19 +663,19 @@ Processor B: fraud.payment-capture
 Processor C: fulfillment.payment-capture
 ```
 
-Ba processor có thể đều cần áp dụng **cùng event E** một lần cho chức năng riêng. Nếu dùng một inbox chung với key chỉ `eventId`, processor A có thể ghi marker trước khiến processor B bỏ qua, làm mất nghiệp vụ B.
+All three processors may need to apply **the same event E** once for their respective domains. Sharing one inbox keyed solely by `eventId` lets processor A insert the marker first and cause processor B to skip, losing B's business work.
 
-Khóa `(consumer_name, event_source, event_id)` của bài cho phép **một lần mỗi logical processor**.
+This lesson's `(consumer_name, event_source, event_id)` key allows **once per logical processor**.
 
-Kafka consumer group có mục đích phân phối/tiến độ; không tự đồng nghĩa với logical processor. Đổi group ID để replay có thể khiến tất cả event được đọc lại, nhưng inbox vẫn phải duy trì idempotency theo **chức năng nghiệp vụ**, không nhất thiết theo tên consumer group hiện tại.
+Kafka consumer groups serve partition distribution/progress; they do not automatically equal logical processors. Renaming a group ID to replay can re-read every event, yet the inbox must preserve idempotency by **business function**, not necessarily current consumer group name.
 
-Nếu có nhiều consumer trong cùng group, chúng cần chia sẻ **cùng inbox store hoặc một cơ chế dedupe chung** cho cùng logical processor. Tạo bảng inbox riêng theo pod sẽ mất tính an toàn khi rebalance.
+When multiple consumers run inside the same group, they must share **the same inbox store or shared deduplication mechanism** for that logical processor. Creating per-pod inbox tables breaks safety during rebalances.
 
-## 22. Source, tenant và ranh giới tin cậy của dedupe key
+## 22. Source, tenant, and trust boundaries of deduplication keys
 
-Nhiều producer có thể phát event dạng `PaymentCaptured`. Một `eventId` kiểu UUID thường có xác suất trùng ngẫu nhiên thấp, nhưng điều đó không thay thế chính sách namespace.
+Multiple producers may emit `PaymentCaptured`-style events. A UUID `eventId` normally has low collision probability, yet that does not replace namespace policy.
 
-Ví dụ:
+Example:
 
 ```text
 Source: shop.orders
@@ -685,52 +685,52 @@ Event ID: E
 Inbox key = (accounting-payment-capture, shop.orders, E)
 ```
 
-Nếu hệ thống đa tenant, cần xác định sự kiện E là **duy nhất toàn cục** hay chỉ duy nhất trong một tenant. Khi scope là tenant, inbox key có thể cần thêm `tenant_id`, nhưng thay primary key khi đã production đòi hỏi migration/reconciliation.
+In multi-tenant systems, establish whether event E is **globally unique** or unique only within a tenant. When tenant-scoped, the inbox key may need `tenant_id`, though changing primary keys in production requires migration/reconciliation.
 
-**Không tin vô điều kiện một header `source` do bất kỳ publisher nào cũng có thể tự ghi.** Source identity nên gắn với broker ACL, credentials, topic đã được cấp quyền, chữ ký/metadata bảo đảm nguồn khi cần, hoặc quy trình trusted routing. Nếu attacker được phép gửi event giả cùng ID của event thật, một consumer chỉ nhìn inbox marker có thể bị đánh lừa.
+**Never blindly trust a `source` header writable by any publisher.** Source identity should tie to broker ACLs, credentials, authorized topics, cryptographic signatures/provenance metadata when needed, or trusted routing pipelines. If an attacker can forge an event sharing a real event's ID, a consumer checking only the inbox marker could be fooled.
 
-Tương tự, đừng dùng payload hash hoặc nội dung PII như một danh tính mà không cân nhắc quyền riêng tư, sự ổn định và khả năng thay đổi format.
+Likewise, never use payload hashes or PII content as identifiers without weighing privacy, stability, and format changes.
 
-## 23. Kafka exactly-once semantics không tự bao phủ database ngoài Kafka
+## 23. Kafka exactly-once semantics do not automatically cover external databases
 
-Kafka có các cơ chế hỗ trợ idempotent producer và transactional processing trong một số luồng **Kafka-to-Kafka**. Tuy nhiên, khi consumer:
+Kafka offers idempotent producers and transactional processing in certain **Kafka-to-Kafka** pipelines. However, when a consumer:
 
-1. Đọc message từ Kafka.
-2. Ghi dữ liệu vào **PostgreSQL**.
-3. Commit Kafka offset.
+1. Reads a message from Kafka.
+2. Writes data to **PostgreSQL**.
+3. Commits the Kafka offset.
 
-thì **PostgreSQL transaction và Kafka offset commit không mặc định là một giao dịch nguyên tử** chỉ vì có bật Kafka transactions.
+the **PostgreSQL transaction and Kafka offset commit do not by default form an atomic transaction** merely because Kafka transactions are enabled.
 
 ```mermaid
 flowchart LR
     K["Kafka record E"] --> C["Consumer"]
     C --> P["PostgreSQL COMMIT<br/>marker + side effect"]
     C --> A["Kafka offset ACK/COMMIT"]
-    P -.->|"Không tự có 2PC"| A
+    P -.->|"No automatic 2PC"| A
 ```
 
-Điểm lỗi `PostgreSQL commit thành công → Kafka offset chưa commit` vẫn có thể dẫn tới redelivery. Inbox table giải quyết bài toán này bằng **idempotent reprocessing**, thay vì yêu cầu broker và database cùng commit đúng một lần như một transaction phân tán tưởng tượng.
+The failure point `PostgreSQL commit succeeds → Kafka offset not committed` can still cause redelivery. An inbox table solves this via **idempotent reprocessing** instead of requiring broker and database to commit once in an imaginary distributed transaction.
 
-Các thư viện/framework có thể hỗ trợ phối hợp transaction ở những mức khác nhau; phải đọc semantics phiên bản và test crash. Không gọi một pipeline có Kafka transactions là **exactly-once end-to-end với external DB** nếu chưa có thiết kế/bằng chứng phù hợp.
+Libraries/frameworks may offer varying levels of transaction coordination; read version semantics and test crashes. Never label a Kafka-transactions pipeline **end-to-end exactly-once with an external DB** without fitting design and proof.
 
-## 24. RabbitMQ, JMS và các cơ chế redelivery khác
+## 24. RabbitMQ, JMS, and other redelivery mechanisms
 
-Idempotency không chỉ dành cho Kafka:
+Idempotency is not just for Kafka:
 
-| Transport | Tình huống nhận lại | Điều consumer cần kiểm |
+| Transport | Redelivery scenario | What the consumer must check |
 | --- | --- | --- |
-| Kafka | Offset chưa commit, rebalance, retry topic, replay | Inbox key, transaction DB, offset policy |
-| RabbitMQ/AMQP | Message được redeliver sau NACK/requeue hoặc channel/consumer mất kết nối | ACK sau side effect commit, redelivery/poison policy |
-| JMS | Session recovery, transaction rollback, redelivery policy của provider | Transaction boundaries và idempotency key |
-| Webhook | Provider retry HTTP vì timeout hoặc non-2xx | Request/event ID ổn định, dedupe và HTTP response semantics |
+| Kafka | Uncommitted offset, rebalance, retry topic, replay | Inbox key, DB transaction, offset policy |
+| RabbitMQ/AMQP | Message redelivered after NACK/requeue or dropped channel/consumer | ACK after side effect commits, redelivery/poison policy |
+| JMS | Session recovery, transaction rollback, provider redelivery policy | Transaction boundaries and idempotency keys |
+| Webhook | Provider retries HTTP on timeout or non-2xx | Stable request/event ID, dedupe, and HTTP response semantics |
 
-AMQP `basicAck`, JMS acknowledgement và Kafka offset commit là các cơ chế khác nhau. **Đừng copy chính xác cấu hình của Kafka sang RabbitMQ** rồi gọi chúng tương đương.
+AMQP `basicAck`, JMS acknowledgements, and Kafka offset commits are distinct mechanisms. **Do not copy Kafka configs verbatim into RabbitMQ** and call them equivalent.
 
-Điểm chung: consumer phải quyết định **đã áp dụng business effect hay chưa** dựa trên trạng thái bền vững thuộc quyền kiểm soát của consumer. Cờ redelivery từ transport có thể hữu ích để quan sát, nhưng **không phải chứng cứ duy nhất** cho tính trùng. Message có thể được gửi trùng bởi producer mà broker không đánh dấu là redelivery của cùng delivery trước đó.
+Common thread: the consumer must decide **whether the business effect was already applied** using durable state under its own control. Transport redelivery flags help observability, yet **are not sole proof** of duplication. A producer can send a duplicate message without the broker flagging it as a redelivery of the previous delivery.
 
-## 25. Deserialize fail trước khi listener được gọi
+## 25. Deserialization fails before the listener is invoked
 
-Một message lỗi schema có thể thất bại **trước khi `@KafkaListener` nhận được `PaymentCapturedV1`**:
+A schema-broken message can fail **before `@KafkaListener` ever receives `PaymentCapturedV1`**:
 
 ```text
 Kafka bytes
@@ -738,144 +738,144 @@ Kafka bytes
    v
 Deserializer / converter
    |-- OK -> @KafkaListener -> @Transactional processor
-   '-- ERROR -> listener chưa chạy
+   '-- ERROR -> listener never ran
 ```
 
-Nếu deserializer lỗi, service `AccountingEventProcessor.apply(...)` không được gọi, nên **không có inbox marker đã xử lý thành công**. Đây là điều đúng: business effect chưa hề xảy ra.
+If the deserializer fails, `AccountingEventProcessor.apply(...)` is not called, so **no "successfully processed" inbox marker exists**. That is right: the business effect never occurred.
 
-Spring Kafka có các lựa chọn error-handling deserializer, container error handler, retry/recoverer và DLT tùy phiên bản/cấu hình. Cần xác nhận:
+Spring Kafka provides error-handling deserializers, container error handlers, retries/recoverers, and DLT options depending on version/config. Confirm:
 
-- Lỗi deserialize có được đưa tới error handler không?
-- Có ghi nguyên payload chứa dữ liệu nhạy cảm vào log/DLT không?
-- Có xác định đúng event ID khi payload không parse được không?
-- Sau khi sửa schema, re-drive lại thế nào?
-- Khi policy đưa message lỗi sang DLT, offset được commit theo điều kiện nào?
+- Are deserialization errors routed to the error handler?
+- Are full payloads holding sensitive data logged/written to DLT?
+- Can event IDs even be extracted when payloads fail to parse?
+- How are messages re-driven after fixing schemas?
+- When routing bad messages to DLT, under what conditions is the offset committed?
 
-**Đừng tạo inbox marker “processed” cho message chưa thể được xác thực và diễn giải.** Nếu cần theo dõi receipt của message malformed, nên có **quarantine/error store riêng**, không dùng chung ý nghĩa “business effect đã áp dụng”.
+**Never create a "processed" inbox marker for messages that could not be validated and parsed.** If tracking receipt of malformed messages is needed, use a **dedicated quarantine/error store**, never sharing the "business effect applied" meaning.
 
-## 26. Retry, DLT và poison event: ai chịu trách nhiệm?
+## 26. Retries, DLT, and poison events: who is responsible?
 
-Một event đã được deserialize nhưng business validation thất bại (ví dụ amount âm) thường là **lỗi cố định**, trong khi database tạm unavailable là **lỗi có thể phục hồi**.
+An event that deserializes cleanly yet fails business validation (e.g., negative amount) is usually a **deterministic failure**, whereas temporary database unavailability is **recoverable**.
 
-| Lỗi phía consumer | Chiến lược hợp lý | Không nên làm |
+| Consumer-side failure | Sensible strategy | What NOT to do |
 | --- | --- | --- |
-| Database connection timeout | Retry có backoff và giới hạn | Mark processed trước khi ghi DB |
-| Deadlock/serialization failure tạm thời | Retry transaction theo policy | Dùng memory flag chống trùng thay unique key |
-| Event đã xử lý thành công | Return `DUPLICATE` và ACK an toàn | Ném exception để retry vô hạn |
-| Payload không hợp lệ | Quarantine/DLT, báo lỗi contract | “Nuốt” lỗi rồi ACK như đã áp dụng |
-| Payment ID trùng nhưng event ID khác | Điều tra nguồn; so business fields theo policy | Cộng revenue lần hai |
-| Downstream HTTP API từ chối | Retry/idempotency của API đích | Giả định database rollback tự thu hồi request HTTP |
+| Database connection timeout | Retry with backoff and limit | Mark processed before writing DB |
+| Temporary deadlock/serialization failure | Retry transaction per policy | Use in-memory dedupe flag instead of unique key |
+| Event already applied successfully | Return `DUPLICATE` and ACK safely | Throw exception to retry infinitely |
+| Invalid payload | Quarantine/DLT, report contract error | Swallow error and ACK as applied |
+| Duplicate payment ID with different event ID | Investigate source; compare business fields per policy | Add revenue a second time |
+| Downstream HTTP API rejects | Target API retries/idempotency | Assume DB rollback undoes HTTP requests |
 
-**DLT (dead-letter topic/queue)** không phải trạng thái xử lý thành công. Đưa một message sang DLT có thể cho phép consumer group tiếp tục đọc các message sau, nhưng business event đó **chưa được áp dụng thành công**. Cần có người sở hữu, alert, retention, quy trình sửa lỗi/re-drive và reconciliation.
+**DLT (dead-letter topic/queue)** is not a successful completion state. Moving a message to a DLT lets the consumer group advance past it, yet that business event **has not been applied**. Assign owners, alerts, retention, fix/re-drive procedures, and reconciliation.
 
-Không thiết kế DLT thành “nơi event mất vĩnh viễn” chỉ để toàn bộ pipeline trông xanh.
+Never turn a DLT into a "silent event graveyard" just so the pipeline looks green.
 
-## 27. Retry của consumer khác retry publication của producer
+## 27. Consumer retries differ from producer publication retries
 
-Có hai chuỗi retry độc lập:
+There are two independent retry chains:
 
 ```mermaid
 flowchart TD
-    P["Producer Publication Registry"] -->|"Resubmit event E nếu incomplete"| B["Broker"]
+    P["Producer Publication Registry"] -->|"Resubmit event E if incomplete"| B["Broker"]
     B -->|"Deliver / redeliver E"| C["Consumer"]
-    C -->|"Retry DB transaction nếu lỗi"| D["Consumer database"]
-    C -->|"Quarantine khi poison"| Q["DLT / error store"]
+    C -->|"Retry DB transaction on failure"| D["Consumer database"]
+    C -->|"Quarantine when poison"| Q["DLT / error store"]
 ```
 
-Producer retry vì **không chắc publication ra broker hoàn tất**. Consumer retry vì **không chắc business effect của chính nó đã hoàn tất**. Cả hai có thể dẫn đến cùng event được nhìn thấy nhiều lần.
+The producer retries when **uncertain its publication to the broker completed**. The consumer retries when **uncertain its own business effect completed**. Both can cause the same event to appear multiple times.
 
-**Không yêu cầu producer resubmit tất cả publication đã completed chỉ vì consumer database bị gián đoạn**. Nếu broker đã nhận và producer publication complete, consumer nên dùng chính retry/DLT/offset của nó. Việc yêu cầu producer gửi lại chỉ là một hoạt động recovery đặc biệt có quy trình, không phải phản xạ mặc định.
+**Never force the producer to resubmit all already-completed publications just because the consumer database had an outage.** If the broker received them and producer publications completed, the consumer should use its own retries/DLT/offsets. Asking the producer to re-emit is a special governed recovery operation, not a default reflex.
 
-Mọi policy retry cần:
+Every retry policy needs:
 
-- Backoff/jitter để tránh retry storm.
-- Giới hạn số lần thử nhanh và cơ chế xử lý lâu dài.
-- Phân loại lỗi deterministic/transient.
-- Concurrency control để tránh cùng xử lý một event vô ích.
-- Event identity ổn định và telemetry phân biệt các lần thử.
+- Backoff/jitter to avoid retry storms.
+- Caps on fast attempts and long-term handling mechanisms.
+- Deterministic vs. transient error classification.
+- Concurrency control to avoid redundant work on the same event.
+- Stable event identity and telemetry separating attempts.
 
-## 28. Thứ tự event và idempotency là hai bài toán riêng
+## 28. Event ordering and idempotency are two separate problems
 
-Giả sử consumer nhận:
+Suppose the consumer receives:
 
 ```text
 E1 = PaymentCaptured(paymentId=P, sequence=10)
 E2 = PaymentRefunded(paymentId=P, sequence=11)
 ```
 
-Vì retry, consumer có thể nhận `E2` trước `E1`. Dù mỗi event được áp dụng **tối đa một lần**, trạng thái cuối vẫn có thể sai nếu logic phụ thuộc thứ tự.
+Due to retries, the consumer may receive `E2` before `E1`. Even though each event applies **at most once**, the final state can still be wrong if logic depends on order.
 
-Để bảo vệ:
+To guard against this:
 
-1. Sử dụng aggregate version/sequence khi có yêu cầu thứ tự.
-2. Xác định trạng thái chuyển tiếp hợp lệ: không được refund một payment chưa được xác nhận captured nếu domain yêu cầu.
-3. Cho phép buffer/reconciliation với event đến muộn khi kiến trúc cần.
-4. Với Kafka, key theo payment/order có thể giúp cùng key vào cùng partition **nếu topology/adapter đúng**, nhưng **không tự chữa việc producer gửi lại event cũ sau event mới**.
-5. Kiểm thử out-of-order và late replay riêng với duplicate delivery.
+1. Use aggregate version/sequence when ordering is required.
+2. Define valid state transitions: do not refund a payment not yet confirmed captured if domain rules forbid it.
+3. Allow buffering/reconciliation for late events when architecture demands it.
+4. With Kafka, keying by payment/order can send matching keys to the same partition **if topology/adapter align**, yet **does not fix a producer resending an old event after a newer one**.
+5. Test out-of-order and late replays separately from duplicate deliveries.
 
-**“Không áp dụng hai lần E1” khác với “E1 và E2 được áp dụng theo đúng thứ tự”.** Một inbox table không tự giải quyết ordering.
+**"Never apply E1 twice" differs from "E1 and E2 applied in order."** An inbox table does not solve ordering by itself.
 
-## 29. Refund và compensation là event mới, không phải duplicate
+## 29. Refunds and compensations are new events, not duplicates
 
-Nếu khoản thanh toán P được capture rồi hoàn tiền, hai business facts khác nhau:
+If payment P is captured and later refunded, those are two distinct business facts:
 
 ```text
 PaymentCaptured(eventId=E1, paymentId=P, amount=1234)
 PaymentRefunded(eventId=E2, paymentId=P, amount=1234)
 ```
 
-Refund **không phải lần nhận lại E1**. Consumer phải ghi nhận E2 theo hợp đồng refund, ví dụ hạch toán một khoản điều chỉnh/đối ứng, và không được gộp `E2` vào inbox marker của `E1` chỉ vì `paymentId` giống nhau.
+A refund is **not a redelivery of E1**. The consumer must record E2 per the refund contract—e.g., booking an adjustment/offsetting entry—and must not collapse `E2` into `E1`'s inbox marker just because `paymentId` matches.
 
-Nếu refund có thể diễn ra nhiều lần, nghiệp vụ cần **refundId** riêng hoặc định danh transaction/refund event phù hợp. Một payment có thể có nhiều partial refunds hợp lệ; không dùng `paymentId` như khóa duy nhất của mọi lần refund.
+If multiple refunds can occur, business contracts need a distinct **refundId** or appropriate refund transaction/event identifier. One payment can have multiple valid partial refunds; never use `paymentId` as the sole unique key for all refunds.
 
-Trong consumer code thật, nên có handler/contract riêng cho `PaymentRefundedV1`, một quy tắc state machine và test idempotency cho chính event đó.
+In real consumer code, maintain a separate handler/contract for `PaymentRefundedV1`, state-machine rules, and idempotency tests for that event.
 
-## 30. Version migration: v1 và v2 của cùng một sự thật
+## 30. Version migration: v1 and v2 of the same fact
 
-Trong giai đoạn chuyển `PaymentCapturedV1` sang `PaymentCapturedV2`, producer có thể dual-publish hai representation cho **cùng một lần capture**.
+During migration from `PaymentCapturedV1` to `PaymentCapturedV2`, the producer may dual-publish two representations for **the same capture**.
 
 ```text
 Topic v1: PaymentCapturedV1(eventId=E, paymentId=P)
 Topic v2: PaymentCapturedV2(eventId=E, paymentId=P, fee=...)
 ```
 
-Nếu accounting consumer subscribe cả hai topic và cả hai handler đều cập nhật doanh thu, nó có thể tính **hai lần**. Có hai lớp xử lý:
+If the accounting consumer subscribes to both topics and both handlers update revenue, it could count **twice**. Two handling layers apply:
 
-- **Dedupe business fact:** `paymentId`/capture identity phải đảm bảo một lần capture không bị hạch toán lại.
-- **Dedupe theo event identity:** cần quyết định `eventId` có được dùng chung giữa v1/v2 hay key nên gồm thêm `eventType`. Điều này phụ thuộc hợp đồng và việc hai representation được coi là **một fact** hay hai event thực sự khác nhau.
+- **Business-fact deduplication:** `paymentId`/capture identity ensures one capture isn't accounted twice.
+- **Event-identity deduplication:** decide whether `eventId` is shared between v1/v2 or keys must include `eventType`. That depends on the contract and whether both representations denote **one fact** or two genuinely distinct events.
 
-**Không chọn khóa vội theo tên topic.** Nếu thêm topic version vào dedupe key một cách máy móc, consumer có thể xem v1 và v2 là hai sự kiện độc lập dù business fact là một. Nếu bỏ mọi version khỏi key, các loại event khác nhau nhưng tình cờ cùng ID có thể va chạm.
+**Never blindly include topic names in dedupe keys.** Mechanically putting topic versions into the dedupe key makes consumers treat v1 and v2 as two independent events even for a single business fact. Stripping all versions from keys can collide distinct event types if IDs happen to overlap.
 
-Trước rollout, cần chạy **dual-publish contract tests và duplicate-business-effect tests** trên consumer nhận cả hai phiên bản.
+Before rollout, run **dual-publish contract tests and duplicate-business-effect tests** on consumers receiving both versions.
 
-## 31. Inbox retention: xóa marker sớm có thể làm replay sai
+## 31. Inbox retention: purging markers too early can break replays
 
-Inbox table tăng theo số event đã xử lý. Dọn dữ liệu là nhu cầu thực, nhưng **TTL phải theo chính sách replay/redelivery**, không chỉ dựa trên dung lượng.
+The inbox table grows with processed events. Purging old data is a real need, yet **TTLs must respect replay/redelivery policies**, not storage size alone.
 
-Giả sử:
+Suppose:
 
 ```text
-Ngày 1: consumer xử lý E và ghi marker E.
-Ngày 7: job xóa marker cũ hơn 3 ngày.
-Ngày 10: operator replay dữ liệu tháng này.
-Ngày 10: E xuất hiện lại, marker đã bị xóa.
+Day 1: consumer processes E and writes marker E.
+Day 7: cleanup job deletes markers older than 3 days.
+Day 10: operator replays this month's data.
+Day 10: E arrives again; marker was deleted.
 ```
 
-Consumer có thể xem E là mới. Nếu side effect là phép cộng doanh thu, việc replay có thể tạo trùng.
+The consumer may treat E as brand-new. If the side effect adds revenue, replay creates duplicates.
 
-Những lựa chọn:
+Options:
 
-1. Giữ marker ít nhất bằng **cửa sổ redelivery/replay** mà hệ thống cam kết.
-2. Giữ business-unique record `captured_payments(payment_id)` lâu hơn marker nếu cần audit.
-3. Với replay lớn, dùng pipeline reconciliation hoặc rebuild projection **có cô lập**, không giả định inbox vẫn có mọi marker lịch sử.
-4. Partition/archive inbox theo chính sách compliance và truy vấn.
-5. Test thao tác xóa marker + replay với dữ liệu cũ.
+1. Retain markers for at least the **redelivery/replay window** promised by the system.
+2. Retain business-unique records `captured_payments(payment_id)` longer than inbox markers if audits require.
+3. For large replays, use reconciliation pipelines or **isolated projection rebuilds** rather than assuming the inbox holds every historical marker.
+4. Partition/archive inbox tables per compliance and query policies.
+5. Test marker deletion + replay with historical data.
 
-Không có một TTL mặc định phù hợp mọi hệ thống. Luồng tài chính có thể cần retention/audit dài hơn luồng cache hoặc clickstream. Tránh giữ PII dư thừa chỉ vì “để chống trùng”; có thể lưu một identifier/hash đủ dùng theo chính sách.
+No universal TTL fits every system. Financial flows need longer retention/audit windows than caches or clickstreams. Avoid storing excessive PII merely "for deduplication"; store a compact policy-compliant identifier/hash instead.
 
-## 32. Side effect ngoài database: email, HTTP, tiền và broker khác
+## 32. Side effects outside the database: email, HTTP, money, and downstream brokers
 
-Mẫu `@Transactional` + PostgreSQL inbox bảo vệ các side effect **nằm trong cùng DB transaction**. Nhưng nếu handler còn:
+The `@Transactional` + PostgreSQL inbox pattern protects side effects **inside the same DB transaction**. Yet if a handler also executes:
 
 ```java
 paymentGateway.transferMoney(...);
@@ -883,33 +883,33 @@ emailService.sendInvoice(...);
 webhookClient.post(...);
 ```
 
-thì việc transaction PostgreSQL rollback **không tự thu hồi** lời gọi HTTP/email đã hoàn tất.
+a PostgreSQL transaction rollback **cannot automatically undo** an already-completed HTTP/email call.
 
-Ví dụ:
+Example:
 
 ```text
 Consumer E
-  INSERT inbox(E) (chưa commit)
-  gọi API chuyển tiền -> thành công
-  database update lỗi -> ROLLBACK
+  INSERT inbox(E) (uncommitted)
+  calls money transfer API -> succeeds
+  database update fails -> ROLLBACK
 Redelivery E
-  gọi API chuyển tiền lần hai -> có thể chuyển hai lần
+  calls money transfer API a second time -> may transfer twice
 ```
 
-Các lựa chọn kiến trúc:
+Architectural options:
 
-- **API đích hỗ trợ idempotency key:** truyền cùng một khóa cho mọi lần retry (ví dụ eventId hoặc business operation ID) và xác nhận semantics của provider.
-- **Consumer outbox:** ghi một intent outbound cùng transaction inbox + projection rồi có worker gửi sau commit.
-- **State machine/Saga:** theo dõi từng bước và có compensation khi nghiệp vụ thực sự yêu cầu.
-- **Reconciliation:** kiểm trạng thái đích khi kết quả HTTP timeout không chắc chắn trước khi thử lại.
+- **Target API supports idempotency keys:** pass the same key on every retry (e.g., `eventId` or business operation ID) and verify provider semantics.
+- **Consumer outbox:** write an outbound intent inside the same inbox + projection transaction and dispatch after commit via a worker.
+- **State machine/Saga:** track each step with explicit compensations when business rules require them.
+- **Reconciliation:** query target status when HTTP outcomes time out before retrying.
 
-**Không xem inbox local là đủ để đảm bảo external side effect exactly-once** nếu phía đích không hỗ trợ dedupe hoặc không có cơ chế điều phối đúng.
+**Never treat a local inbox as sufficient to make external side effects exactly-once** if the target lacks deduplication or proper coordination.
 
-## 33. Kết hợp consumer inbox và outbox
+## 33. Combining a consumer inbox and outbox
 
-Một consumer có thể nhận `PaymentCapturedV1`, ghi kế toán, rồi phát `AccountingEntryCreated` sang một broker khác.
+A consumer may receive `PaymentCapturedV1`, record accounting entries, and then emit `AccountingEntryCreated` to another broker.
 
-Thiết kế bền vững hơn:
+More resilient design:
 
 ```mermaid
 flowchart TD
@@ -921,65 +921,65 @@ flowchart TD
     P --> C
     O --> C
     C --> A["ACK input event"]
-    C --> W["Outbox dispatcher<br/>gửi message sau commit"]
-    W --> B["Broker downstream"]
+    C --> W["Outbox dispatcher<br/>sends message after commit"]
+    W --> B["Downstream broker"]
 ```
 
-Khi **inbox marker, projection và outbox record** được commit trong cùng database transaction, consumer có thể ngăn lỗi “đã ACK đầu vào nhưng chưa lưu intent đầu ra”. Outbox dispatcher có thể retry riêng nếu broker downstream lỗi.
+When **the inbox marker, projection, and outbox record** commit in the same database transaction, the consumer prevents "ACKed input without persisting output intent." The outbox dispatcher can retry independently if the downstream broker fails.
 
-Tuy nhiên, **outbox cũng có thể gửi trùng khi ack bị mất**. Consumer downstream tiếp tục cần idempotency. Không có thiết kế đơn lẻ tự biến mọi bước cross-system thành một transaction đúng một lần.
+Still, **an outbox can also send duplicates when acks are lost**. Downstream consumers continue to need idempotency. No single pattern turns every cross-system hop into a once-only distributed transaction.
 
-Nếu consumer chính là một ứng dụng Spring Modulith khác, có thể đánh giá Event Publication Registry cho event outbound của ứng dụng đó. Nhưng việc nó tiêu thụ một external event **không mặc định** khiến inbox từ Kafka được registry của consumer tạo và quản lý thay cho bảng dedupe.
+If the consumer itself is another Spring Modulith application, evaluate the Event Publication Registry for that app's outbound events. Yet consuming an external event **does not automatically** make Kafka inbox deduplication handled by the consumer's registry instead of a dedupe table.
 
-## 34. Phân biệt duplicate hợp lệ và message không hợp lệ
+## 34. Distinguishing valid duplicates from invalid messages
 
-Không nên viết:
+Never write:
 
 ```java
 try {
     processor.apply(event);
 } catch (Exception ex) {
-    // Phản ví dụ: coi mọi lỗi đều đã xử lý!
+    // Anti-example: treat every error as already handled!
     acknowledgment.acknowledge();
 }
 ```
 
-Đoạn này có thể ACK message khi database đang down, amount sai hoặc transaction rollback — tức **mất event nghiệp vụ**.
+This snippet can ACK messages when the database is down, amounts are bad, or transactions roll back—**losing business events**.
 
-Thay vào đó, xác định ba kết quả:
+Instead, define three outcomes:
 
-| Kết quả | Ý nghĩa | ACK/handling |
+| Outcome | Meaning | ACK/handling |
 | --- | --- | --- |
-| `APPLIED` | Marker + side effect đã commit | ACK theo policy |
-| `DUPLICATE` | Marker cho cùng logical consumer/source/event đã commit trước đó | ACK, không lặp side effect |
-| **FAILED** | Không chứng minh đã áp dụng thành công | Không ACK như thành công; để error handler/retry/DLT quyết định |
+| `APPLIED` | Marker + side effect committed | ACK per policy |
+| `DUPLICATE` | Marker for the same logical consumer/source/event already committed earlier | ACK without repeating side effects |
+| **FAILED** | Could not prove successful application | Do not ACK as success; let error handler/retry/DLT decide |
 
-Một **business conflict** do `paymentId` đã được ghi bằng event khác có thể là lỗi không retry được; nên chuyển sang luồng kiểm tra/quarantine. Nhưng điều đó **không đồng nghĩa** mặc định xóa event hay coi đã xử lý thành công.
+A **business conflict** where `paymentId` was already recorded under a different event may be non-retryable; route it to inspection/quarantine. That **does not mean** silently dropping the event or marking it succeeded.
 
-Những lỗi có thể xảy ra ở deserialize/validation **trước khi marker được ghi** nên được quản lý tách biệt với duplicate detection.
+Failures occurring in deserialization/validation **before a marker is written** should be managed separately from duplicate detection.
 
-## 35. Bộ kiểm thử nào chứng minh consumer thật sự idempotent?
+## 35. Which test suite proves a consumer is truly idempotent?
 
-Một bộ kiểm thử đáng tin cậy cần nhiều lớp:
+A trustworthy test suite spans multiple layers:
 
-| Lớp | Câu hỏi kiểm chứng |
+| Layer | Verification question |
 | --- | --- |
-| Unit test validation | Event ID, amount, currency, nguồn có hợp lệ? |
-| Database integration | Inbox marker và side effect có commit/rollback cùng nhau? |
-| Duplicate delivery test | Gửi E hai lần; business effect chỉ một lần? |
-| Concurrency test | Hai instance/thread cạnh tranh E có tăng tổng đúng một lần? |
-| Failure injection | Crash/lỗi giữa marker và projection có rollback toàn bộ? |
-| Listener/ACK test | Offset/ACK chỉ đi sau DB commit thành công? |
-| Kafka/RabbitMQ integration | Redelivery/retry có thực sự xảy ra và được xử lý an toàn? |
-| Contract/schema | Consumer đọc đúng event v1/v2 và lỗi malformed đi đúng đường? |
-| Replay/retention | Event cũ sau archive marker có gây nhân đôi? |
-| Business duplication | Hai eventId khác nhau nhưng cùng paymentId có bị chặn? |
+| Validation unit tests | Are event ID, amount, currency, and source valid? |
+| Database integration | Do inbox marker and side effects commit/roll back together? |
+| Duplicate delivery tests | Send E twice; does the business effect apply once? |
+| Concurrency tests | Do two instances/threads racing on E increment totals once? |
+| Failure injection | Does a crash/error between marker and projection roll back everything? |
+| Listener/ACK tests | Does offset/ACK happen only after DB commit succeeds? |
+| Kafka/RabbitMQ integration | Do redelivery/retries actually occur and resolve safely? |
+| Contract/schema | Does consumer read v1/v2 properly and route malformed payloads right? |
+| Replay/retention | Do old events after marker archival cause duplication? |
+| Business duplication | Are two distinct `eventId`s sharing the same `paymentId` blocked? |
 
-Một test mock repository `existsById` trả `true` rồi assert service không cộng tiền **không chứng minh race condition đã được giải quyết**. Cần database với unique constraint, transaction và concurrency thật.
+A test mocking `existsById` to return `true` and asserting an update method wasn't called **does not prove race conditions are solved**. You need a real database with unique constraints, transactions, and true concurrency.
 
-## 36. Integration test PostgreSQL cho hai lần nhận cùng event
+## 36. PostgreSQL integration test for receiving the same event twice
 
-Ví dụ JUnit 5 + Testcontainers; giả định project đã có Spring JDBC, Flyway/Liquibase hoặc schema migration tạo các bảng phần 8–9:
+JUnit 5 + Testcontainers example; assumes the project has Spring JDBC and Flyway/Liquibase or schema migrations creating the tables from sections 8–9:
 
 ```java
 package com.example.accounting;
@@ -1060,98 +1060,98 @@ class AccountingEventProcessorIT {
 }
 ```
 
-**Đây là integration test minh họa:** cần test dependency Testcontainers, PostgreSQL driver, migrations, Spring context, bean scan và các cấu hình liên quan. Không đặt `@Transactional` trên test class này nếu muốn quan sát **commit thực** của từng lời gọi service; test-managed transaction rollback mặc định có thể che đi hành vi cần kiểm.
+**This is an illustrative integration test:** it requires Testcontainers, PostgreSQL driver, migrations, Spring context, bean scanning, and related configs. Do not put `@Transactional` on this test class if you want to observe **real commits** of each service call; default test-managed transaction rollbacks would mask the behavior under test.
 
-Test đã chứng minh **một event được áp dụng hai lần qua cùng processor/DB**, business total chỉ tăng một lần. Nó **chưa chứng minh** Kafka ACK/offset, broker redelivery hoặc externalization ở producer.
+This test proves **applying one event twice through the same processor/DB** increases the business total only once. It **does not yet prove** Kafka ACK/offset behavior, broker redelivery, or producer externalization.
 
-## 37. Failure-injection: marker đã insert nhưng projection lỗi
+## 37. Failure injection: marker inserted yet projection fails
 
-Một test quan trọng hơn happy path là ép lỗi **sau khi inbox marker được insert** nhưng trước khi transaction kết thúc. Ví dụ với schema `BIGINT` của PostgreSQL, tạo tổng ban đầu rồi đưa amount lớn gây overflow khi cộng.
+A test even more important than the happy path forces an error **after the inbox marker is inserted** yet before the transaction ends. For instance, with PostgreSQL `BIGINT`, establish an initial total and supply a huge amount causing overflow on addition.
 
 ```text
 Given:
   daily_capture_totals.USD = 1234
-  E2 là event mới, paymentId mới, amountMinorUnits = LONG_MAX
+  E2 is a new event, new paymentId, amountMinorUnits = LONG_MAX
 
 When:
   processor.apply(E2)
   -> insert inbox E2
   -> insert captured_payment E2
-  -> daily total + LONG_MAX gây lỗi numeric overflow
+  -> daily total + LONG_MAX triggers numeric overflow
 
 Then:
-  transaction phải ROLLBACK
-  consumer_inbox không có E2
-  captured_payments không có paymentId của E2
-  daily_capture_totals.USD vẫn bằng 1234
-  broker chưa được ACK thành công ở listener
+  transaction must ROLLBACK
+  consumer_inbox does NOT contain E2
+  captured_payments does NOT contain E2's paymentId
+  daily_capture_totals.USD remains 1234
+  broker was NOT successfully ACKed by listener
 ```
 
-Đây là **một cách tạo lỗi có chủ đích trong môi trường test**, không phải dữ liệu nghiệp vụ production. Có thể thay bằng một test adapter/failpoint gây exception trước commit, miễn không đổi business code production chỉ để test.
+This is an **intentional fault-injection technique in test environments**, not production business data. You may substitute a test adapter/failpoint throwing an exception before commit, provided production business code is not altered solely for tests.
 
-Nếu thấy E2 đã được lưu vào `consumer_inbox` dù total rollback, tức transaction boundary/propagation hoặc datasource wiring có vấn đề. Khi event được redeliver, inbox E2 sẽ khiến consumer bỏ qua sai: một hồi quy nghiêm trọng.
+If E2 persists in `consumer_inbox` despite the total rolling back, then transaction boundaries/propagation or datasource wiring are broken. Upon redelivery, inbox E2 would wrongly cause the consumer to skip the event—a severe regression.
 
-### Cảnh báo Spring transaction
+### Spring transaction warning
 
-Nếu service bắt lỗi `DataAccessException` và return bình thường mà transaction không được đánh dấu rollback như mong muốn, một số thao tác trước đó có thể bị commit khác kỳ vọng. Trong handler ở phần 12, lỗi được để **propagate** ra transaction interceptor để rollback; test phải xác nhận kết quả thật.
+If a service catches `DataAccessException` and returns normally without marking the transaction rollback-only as expected, earlier statements might commit unexpectedly. In the handler from section 12, exceptions **propagate** to the transaction interceptor to force rollback; tests must assert the real database outcome.
 
-## 38. Concurrency test: hai xử lý song song cùng khóa
+## 38. Concurrency test: two parallel runs with the same key
 
-Test concurrency nên khởi chạy hai tác vụ **qua bean proxy thật** và dùng hai database transactions riêng, cùng `eventId`:
+Concurrency tests should launch two tasks **through the real bean proxy** using two separate database transactions with the same `eventId`:
 
 ```text
 Thread A -> processor.apply(E)
 Thread B -> processor.apply(E)
 
 Expected:
-  Một thread trả APPLIED.
-  Thread còn lại trả DUPLICATE,
-    hoặc phải đợi commit rồi trả DUPLICATE.
-  consumer_inbox có một marker E.
-  captured_payments có một payment P.
-  daily_capture_totals tăng đúng 1234.
+  One thread returns APPLIED.
+  The other thread returns DUPLICATE,
+    or waits for commit and then returns DUPLICATE.
+  consumer_inbox has one marker E.
+  captured_payments has one payment P.
+  daily_capture_totals increases by exactly 1234.
 ```
 
-Nên sử dụng `CountDownLatch`/`CyclicBarrier` có timeout để hai lời gọi thực sự cạnh tranh và tránh test deadlock. Không giả định đúng thread nào thắng. Nếu thread đầu rollback do lỗi có chủ đích, thread sau có thể trở thành người **APPLIED**; đây là hành vi đúng.
+Use `CountDownLatch`/`CyclicBarrier` with timeouts so both calls genuinely contend while avoiding test deadlocks. Never assume which specific thread wins. If the first thread rolls back due to an intentional fault, the second thread may become **`APPLIED`**; that is correct behavior.
 
-Test bằng H2 hoặc repository mock có thể không tái hiện semantics `ON CONFLICT`, locking hay isolation của PostgreSQL. Với nhiệm vụ kiểm chứng race condition, ưu tiên **đúng loại database production** qua Testcontainers hoặc hạ tầng kiểm thử tương ứng.
+Testing with H2 or mocked repositories may fail to reproduce PostgreSQL's `ON CONFLICT`, locking, or isolation semantics. For verifying race conditions, prefer the **exact production database type** via Testcontainers or equivalent test infrastructure.
 
-## 39. Broker integration test: ACK, redelivery và replay
+## 39. Broker integration test: ACK, redelivery, and replay
 
-Sau database tests, dùng Kafka/RabbitMQ integration để kiểm đường nhận thật:
+After database tests, use Kafka/RabbitMQ integration to verify the real receiving path:
 
 ```text
 Given:
-  Kafka topic orders.payment-captured.v1 tồn tại
-  Accounting KafkaListener và manual ACK cấu hình đúng
-  Consumer DB có inbox + projection schema
-  eventId=E, paymentId=P duy nhất
+  Kafka topic orders.payment-captured.v1 exists
+  Accounting KafkaListener and manual ACK configured properly
+  Consumer DB has inbox + projection schemas
+  unique eventId=E, paymentId=P
 
 When:
-  Publish message E lần 1.
+  Publish message E attempt 1.
 
 Then:
-  Accounting DB có marker E, captured_payment P.
-  Total tăng 1234.
-  Listener ACK sau khi processor transaction commit.
+  Accounting DB has marker E, captured_payment P.
+  Total increases by 1234.
+  Listener ACKs after processor transaction commits.
 
 When:
-  Publish lại chính message E (hoặc redeliver sau crash).
+  Republish the same message E (or redeliver after crash).
 
 Then:
-  Marker E vẫn một bản ghi.
-  Payment P vẫn một bản ghi.
-  Total không tăng lần hai.
-  Duplicate được xử lý rồi ACK an toàn.
+  Marker E still has one row.
+  Payment P still has one row.
+  Total does not increase a second time.
+  Duplicate is handled and safely ACKed.
 ```
 
-Để chứng minh redelivery thật sau crash, cần kiểm restart/rebalance/offset theo broker và cấu hình container; **chỉ publish thủ công message E hai lần không chứng minh đầy đủ crash-recovery**, nhưng là test rất hữu ích cho business idempotency.
+To prove real redelivery after a crash, test restarts/rebalances/offsets matching your broker and container config; **manually publishing message E twice does not fully prove crash-recovery**, though it is a very useful test for business idempotency.
 
-Kịch bản ACK phải được test theo đúng **ack mode, error handler, converter và transaction manager** của consumer. Nếu exception xảy ra, bảo đảm message không bị commit offset như xử lý thành công và đi đúng retry/DLT flow.
+ACK scenarios must be tested with the consumer's exact **ack mode, error handler, converter, and transaction manager**. On exceptions, verify the message does not commit offsets as successful and follows the intended retry/DLT flow.
 
-## 40. Kiểm chứng producer Spring Modulith và ranh giới module
+## 40. Verifying the Spring Modulith producer and module boundaries
 
-Idempotency là trách nhiệm của consumer, nhưng producer phải **tạo event identity và hợp đồng ổn định**. Trong ứng dụng Spring Modulith producer, kiểm:
+Idempotency is the consumer's responsibility, yet the producer must **provide stable event identity and contracts**. In the Spring Modulith producer application, verify:
 
 ```java
 // src/test/java/com/example/shop/ModularityTests.java
@@ -1169,14 +1169,14 @@ class ModularityTests {
 }
 ```
 
-`verify()` kiểm các quy tắc kiến trúc áp dụng, gồm không có dependency cycle, không truy cập implementation nội bộ module khác trái quy tắc và `allowedDependencies` nếu có khai báo.
+`verify()` checks applicable architectural rules, including no dependency cycles, no illegal access to other modules' internal implementations, and compliance with `allowedDependencies` if declared.
 
-Trong cùng ứng dụng, một module `reporting` có listener dùng kiểu `orders.PaymentCapturedV1` sẽ tạo cạnh Java **`reporting → orders`**. **Runtime event flow không phải cạnh Java ngược lại**. Nếu `orders` import `reporting.internal` để gọi phương thức xử lý hoặc retry, có nguy cơ vi phạm boundary/cycle.
+Inside the same application, a `reporting` module with a listener referencing `orders.PaymentCapturedV1` creates a Java edge **`reporting → orders`**. **Runtime event flow is not a reverse Java edge.** If `orders` imports `reporting.internal` to invoke handlers or retries, it risks violating boundaries/cycles.
 
-Kiểm event phát trong JVM:
+Test in-JVM event emission:
 
 ```java
-// Ví dụ cấu trúc trong module orders producer.
+// Structural example in the producer orders module.
 @ApplicationModuleTest
 class OrdersPaymentEventsTests {
 
@@ -1191,246 +1191,246 @@ class OrdersPaymentEventsTests {
 }
 ```
 
-Đoạn trên là **mẫu cấu trúc**; cần import JUnit, Spring Modulith Test, AssertJ, bean `OrderPaymentService`/test fixture và database phù hợp. `PublishedEvents` chứng minh Spring event đã được phát, **không chứng minh Kafka nhận message, registry resubmit hoạt động hoặc accounting consumer đã dedupe**.
+The snippet above is a **structural template**; it requires JUnit, Spring Modulith Test, AssertJ, an `OrderPaymentService` bean/test fixture, and an appropriate database. `PublishedEvents` proves the Spring event was published; **it does not prove Kafka received the message, registry resubmission works, or the accounting consumer deduplicated it**.
 
-Với consumer kế toán **ở tiến trình khác**, `ApplicationModules.verify()` trong ứng dụng producer không thể kiểm trực tiếp database, transaction hoặc Java module graph của consumer. Phải chạy **consumer integration tests độc lập** và consumer contract tests.
+With the accounting consumer **in a separate process**, `ApplicationModules.verify()` in the producer app cannot directly inspect the consumer's database, transactions, or Java module graph. Run **independent consumer integration tests** and consumer contract tests.
 
-## 41. Observability: theo dõi cả duplicate lẫn lỗi xử lý
+## 41. Observability: tracking both duplicates and processing errors
 
-Đừng chỉ ghi “event processed” cho mọi delivery. Một consumer nên có telemetry tách biệt:
+Do not log simply "event processed" for every delivery. A consumer needs separated telemetry:
 
-| Metric/log khái niệm | Ý nghĩa | Cảnh báo nên xem |
+| Conceptual metric/log | Meaning | Alert to watch |
 | --- | --- | --- |
-| `events_received` | Số delivery đã tới consumer | Tăng bất thường do retry |
-| `events_applied` | Số business facts đã áp dụng thành công | Đối soát với nguồn |
-| `events_deduplicated` | Số lần nhận lại bị bỏ side effect | Spike do broker/producer retry |
-| `events_invalid` | Schema/validation fail | Producer contract regression |
-| `business_key_conflicts` | Event ID khác nhau cùng paymentId | Dữ liệu producer bất nhất |
-| `consumer_db_rollbacks` | Transaction không hoàn thành | DB outage, deadlock, constraint |
-| `consumer_processing_latency` | Độ trễ xử lý một record | Bottleneck/slow DB |
-| `consumer_lag` | Backlog đọc broker | Tốc độ xử lý thấp |
-| `dlt_pending_age` | Tuổi message chưa re-drive | Sự cố bị bỏ quên |
+| `events_received` | Number of deliveries reaching consumer | Abnormal spikes from retries |
+| `events_applied` | Business facts successfully applied | Reconcile against source |
+| `events_deduplicated` | Redeliveries whose side effects were skipped | Spikes from broker/producer retries |
+| `events_invalid` | Schema/validation failures | Producer contract regression |
+| `business_key_conflicts` | Different event IDs sharing `paymentId` | Inconsistent producer data |
+| `consumer_db_rollbacks` | Unfinished transactions | DB outage, deadlock, constraints |
+| `consumer_processing_latency` | Processing latency per record | Bottleneck/slow DB |
+| `consumer_lag` | Broker reading backlog | Low processing throughput |
+| `dlt_pending_age` | Age of un-re-driven DLT messages | Forgotten incidents |
 
-Đây là **tên telemetry đề xuất**, không phải tên metric mặc định của Spring Kafka/Spring Modulith. Nên gắn `eventType`/`source` và logical processor vào metric, nhưng **tránh dùng `eventId` làm metric label** có cardinality quá cao. Event ID phù hợp hơn cho structured log/tracing có kiểm soát.
+These are **suggested telemetry names**, not default metrics emitted by Spring Kafka/Spring Modulith. Attach `eventType`/`source` and logical processor to metrics, yet **avoid using `eventId` as a metric label** due to excessive cardinality. Event IDs belong in governed structured logs/traces.
 
-Không log email, thẻ, token hay toàn bộ payload vào một error message/DLT không có quyền truy cập phù hợp. Log event ID, payment ID được phân loại, source, lỗi đã nhóm và correlation ID cần thiết.
+Never log emails, card numbers, tokens, or full payloads into error messages/DLTs lacking proper access controls. Log event IDs, classified payment IDs, source, grouped error categories, and needed correlation IDs.
 
-## 42. Runbook khi thấy consumer nhận trùng hoặc hạch toán sai
+## 42. Runbook when seeing duplicate deliveries or wrong accounting
 
-Một quy trình điều tra:
+An investigation procedure:
 
-1. **Xác định `eventId` và `paymentId`** đang gây tranh chấp.
-2. **Kiểm inbox marker:** logical consumer/source/event key có tồn tại và được commit chưa?
-3. **Kiểm business table:** payment P đã hạch toán? Amount/currency có khớp contract?
-4. **Kiểm total/projection:** có ghi tăng nhiều lần không, hoặc marker có mà projection thiếu?
-5. **Kiểm broker delivery:** có offset redelivery, replay, producer resubmit hay dual-publish?
-6. **Kiểm transaction/ACK ordering:** processor có commit trước khi ack không, có self-invocation làm mất `@Transactional`?
-7. **Kiểm business conflict:** cùng `paymentId` với event ID mới hay cùng ID với payload khác?
-8. **Phân loại lỗi:** transient DB, deserialize, poison event hoặc lỗi nguồn?
-9. **Khắc phục có kiểm soát:** sửa code/migration, re-drive/DLT, reconciliation và audit.
-10. **Bổ sung regression test:** tái hiện chính xác crash window hoặc race vừa xảy ra.
+1. **Identify `eventId` and `paymentId`** in dispute.
+2. **Check inbox marker:** does the logical consumer/source/event key exist and commit?
+3. **Check business tables:** was payment P accounted? Do amount/currency match the contract?
+4. **Check totals/projections:** were totals incremented multiple times, or is the marker present while the projection is missing?
+5. **Check broker delivery:** was there offset redelivery, replay, producer resubmission, or dual-publishing?
+6. **Check transaction/ACK ordering:** did the processor commit before ACK, or did self-invocation drop `@Transactional`?
+7. **Check business conflicts:** same `paymentId` with a new event ID, or same ID with a different payload?
+8. **Classify error:** transient DB, deserialization, poison event, or source bug?
+9. **Controlled remediation:** fix code/migrations, re-drive/DLT, reconcile, and audit.
+10. **Add regression tests:** reproduce the exact crash window or race condition observed.
 
-**Không xóa inbox marker tùy tiện để “cho event chạy lại”** nếu side effect đã commit. Việc đó có thể cộng lại doanh thu. Nếu cần sửa số liệu, dùng **reconciliation/compensating business operation** có audit và điều kiện nghiệp vụ rõ.
+**Never arbitrarily delete inbox markers to "re-run an event"** if side effects already committed. Doing so can double-add revenue. When data corrections are needed, use **audited reconciliation/compensating business operations** with clear business rules.
 
-## 43. Quality gate CI cho consumer idempotency
+## 43. CI quality gate for consumer idempotency
 
-Một pipeline cho cả producer và consumer nên bảo vệ các bất biến khác nhau:
+A pipeline spanning both producer and consumer should protect distinct invariants:
 
 ```text
 Pull request
     |
     v
-Compile + unit test validation/contract
+Compile + validation/contract unit tests
     |-- eventId, amount, currency, version?
-    '-- trường nhạy cảm không lộ?
+    '-- sensitive fields omitted?
     |
     v
 Producer: ApplicationModules.verify()
-    '-- Không cycle / sai API dependency?
+    '-- No cycles / invalid API dependencies?
     |
     v
 Producer: @ApplicationModuleTest + PublishedEvents
-    '-- Spring event được phát đúng business fact?
+    '-- Spring event published for right business fact?
     |
     v
 Consumer: PostgreSQL Testcontainers
     |-- Same E twice -> one effect?
-    |-- Marker + projection rollback together?
+    |-- Marker + projection roll back together?
     |-- Different E, same paymentId -> conflict?
     '-- Two concurrent E -> one effect?
     |
     v
 Broker/consumer integration
-    |-- ACK sau DB commit?
+    |-- ACK after DB commit?
     |-- Redelivery, error handler, DLT?
-    '-- Replay/dual-version không đếm trùng?
+    '-- Replay/dual-version does not double-count?
     |
     v
 Failure/recovery tests
-    '-- Crash giữa commit và ACK?
+    '-- Crash between commit and ACK?
     |
     v
-Merge/release khi các gate bắt buộc PASS
+Merge/release when required gates PASS
 ```
 
-Không cần chạy mọi failure-injection test trong cùng job nhanh nhất, nhưng các kiểm thử bảo vệ giao dịch tiền và chống trùng nên **thực sự chạy ở giai đoạn bắt buộc**. Tránh `skipTests`, `@Disabled` hoặc test filters khiến CI xanh mà không thực thi database/broker tests.
+Not every failure-injection test needs to sit in the fastest job, yet checks guarding monetary transactions and deduplication must **actually run in a mandatory stage**. Avoid `skipTests`, `@Disabled`, or test filters that keep CI green without running database/broker tests.
 
-**Một unit test dùng Mockito và một test `PublishedEvents` không đủ kết luận hệ thống idempotent.** Với race condition, cần database unique constraint/transaction thật; với ACK semantics, cần broker/container và cấu hình listener thực.
+**One Mockito unit test and one `PublishedEvents` test are not enough to declare a system idempotent.** Race conditions require real database unique constraints/transactions; ACK semantics require real brokers/containers and listener configurations.
 
-## 44. Checklist review trước production
+## 44. Pre-production review checklist
 
-| Câu hỏi | Bằng chứng mong muốn |
+| Question | Expected evidence |
 | --- | --- |
-| Event có ID ổn định qua retry/resubmit? | Producer contract/recovery tests |
-| Inbox key có đúng logical processor/source/scope? | Schema review và duplicate tests |
-| Có unique constraint thật ở DB? | Migration và concurrency integration test |
-| Marker và side effect có cùng transaction? | Failure-injection rollback test |
-| Có business key chống event ID khác cho cùng fact? | Payment ID conflict test |
-| Duplicate đã xử lý có ACK an toàn? | Listener + broker test |
-| Exception business/database có bị ACK nhầm? | Negative listener/error-handler tests |
-| Message malformed trước listener đi đâu? | Deserializer/DLT tests |
-| Concurrent processors có chia sẻ dedupe state? | Multi-instance/concurrency test |
-| Replay/v1-v2 có làm trùng nghiệp vụ? | Replay/contract migration test |
-| TTL inbox bao phủ replay window? | Retention policy và test |
-| Có external HTTP/email side effect? | Idempotency key/outbox/compensation |
-| Broker ACK khác consumer DB commit được hiểu đúng? | Crash-window test |
-| Metrics/alert phân biệt duplicate và business error? | Dashboard/runbook |
-| Module boundaries có PASS? | `ApplicationModules.verify()` |
-| CI thực thi integration tests? | Job logs, failure chặn merge |
+| Does the event keep a stable ID across retries/resubmits? | Producer contract/recovery tests |
+| Does the inbox key match logical processor/source/scope? | Schema review and duplicate tests |
+| Is there a real unique constraint in the DB? | Migrations and concurrency integration tests |
+| Do marker and side effect share one transaction? | Failure-injection rollback tests |
+| Is there a business key blocking different event IDs for the same fact? | Payment ID conflict tests |
+| Are already-processed duplicates safely ACKed? | Listener + broker tests |
+| Are business/database exceptions prevented from wrongful ACKs? | Negative listener/error-handler tests |
+| Where do malformed messages failing before the listener go? | Deserializer/DLT tests |
+| Do concurrent processors share deduplication state? | Multi-instance/concurrency tests |
+| Can replay or v1–v2 migration duplicate business effects? | Replay/contract migration tests |
+| Does inbox TTL cover the replay window? | Retention policy and tests |
+| Are there external HTTP/email side effects? | Idempotency keys/outbox/compensation |
+| Is broker ACK vs. consumer DB commit separation understood? | Crash-window tests |
+| Do metrics/alerts separate duplicates from business errors? | Dashboards/runbooks |
+| Do module boundaries pass? | `ApplicationModules.verify()` |
+| Does CI execute integration tests? | Job logs, failures block merge |
 
-Checklist cần đi kèm **schema SQL, transaction manager, ACK mode và error handler** thực tế. Không suy từ tên annotation rằng database với Kafka đã có atomic transaction.
+Pair this checklist with the actual **SQL schemas, transaction managers, ACK modes, and error handlers**. Never infer from annotation names that a database and Kafka share an atomic transaction.
 
-## 45. Bài tập tự kiểm tra và đáp án
+## 45. Self-check exercises and answers
 
-### Bài 1 — Sau commit DB nhưng trước ACK
+### Exercise 1 — After DB commit yet before ACK
 
-Consumer nhận `PaymentCaptured(E)`, ghi payment P và inbox marker E, commit PostgreSQL thành công rồi process crash trước Kafka ACK.
+The consumer receives `PaymentCaptured(E)`, writes payment P and inbox marker E, commits PostgreSQL successfully, and then crashes before Kafka ACK.
 
-**Hỏi:** Lần nhận lại phải làm gì?
+**Question:** What must happen on redelivery?
 
-**Đáp án:** Nhận ra inbox key E đã commit, **không cộng doanh thu lần hai**, sau đó ACK duplicate hợp lệ theo policy. Đây chính là crash window mà inbox giải quyết.
+**Answer:** Recognize inbox key E already committed, **do not add revenue a second time**, and then ACK the valid duplicate per policy. This is the exact crash window an inbox resolves.
 
-### Bài 2 — Ghi marker ở transaction riêng
+### Exercise 2 — Writing the marker in a separate transaction
 
-Service commit `processed_events(E)` trước, sau đó projection update bị lỗi.
+A service commits `processed_events(E)` first, and then the projection update fails.
 
-**Hỏi:** Hậu quả?
+**Question:** What is the consequence?
 
-**Đáp án:** Redelivery thấy E đã processed và bỏ qua, trong khi business effect chưa hoàn tất. **Marker và side effect phải cùng transaction**.
+**Answer:** Redelivery sees E already processed and skips it, even though the business effect never finished. **Marker and side effect must share the same transaction.**
 
-### Bài 3 — Dùng `existsById`
+### Exercise 3 — Using `existsById`
 
-Hai replica cùng gọi `existsById(E)` và đều thấy false.
+Two replicas simultaneously call `existsById(E)` and both see false.
 
-**Hỏi:** `synchronized` ở một replica có đủ không?
+**Question:** Is `synchronized` on one replica enough?
 
-**Đáp án:** **Không.** Replica khác không chia sẻ lock đó. Cần atomic insert với database unique constraint hoặc một cơ chế dedupe phân tán tương đương.
+**Answer:** **No.** Other replicas do not share that lock. An atomic insert backed by a database unique constraint or equivalent distributed deduplication mechanism is required.
 
-### Bài 4 — Cùng paymentId nhưng eventId khác
+### Exercise 4 — Same `paymentId` yet different `eventId`
 
-E1 và E2 có event ID khác, đều mô tả capture cho payment P.
+E1 and E2 carry different event IDs, both describing a capture for payment P.
 
-**Hỏi:** Inbox theo eventId có đủ không?
+**Question:** Is an inbox keyed by `eventId` enough?
 
-**Đáp án:** **Chưa.** Cần thêm business-unique rule trên `paymentId` hoặc định danh capture tương ứng, và chính sách xử lý bất thường nguồn.
+**Answer:** **Not yet.** Add a business-unique rule on `paymentId` or the corresponding capture identity, plus a policy for handling source anomalies.
 
-### Bài 5 — Retry producer và retry consumer
+### Exercise 5 — Producer retries and consumer retries
 
-Producer resubmit E sau timeout; consumer cũng redeliver E vì offset chưa commit.
+The producer resubmits E after a timeout; the consumer also redelivers E because the offset wasn't committed.
 
-**Hỏi:** Consumer có thể thấy bao nhiêu message?
+**Question:** How many messages might the consumer see?
 
-**Đáp án:** Có thể **nhiều hơn một**. Mục tiêu đúng là side effect chỉ một lần theo logical consumer và business fact, không kỳ vọng broker bảo đảm luôn đúng một delivery.
+**Answer:** Possibly **more than one**. The right goal is applying the side effect once per logical consumer and business fact, rather than expecting the broker to guarantee single delivery.
 
-### Bài 6 — Kafka transactions
+### Exercise 6 — Kafka transactions
 
-Consumer bật Kafka transaction nhưng ghi bảng accounting trong PostgreSQL thông thường.
+A consumer enables Kafka transactions while writing accounting tables in an ordinary PostgreSQL database.
 
-**Hỏi:** Điều này tự bảo đảm PostgreSQL và Kafka offset commit nguyên tử không?
+**Question:** Does that automatically make PostgreSQL and Kafka offset commits atomic?
 
-**Đáp án:** **Không mặc định.** Cần xem transaction coordination cụ thể; inbox/unique constraint và ACK sau DB commit vẫn là chiến lược quan trọng.
+**Answer:** **Not by default.** Examine concrete transaction coordination; inbox/unique constraints and ACKing after DB commit remain essential strategies.
 
-### Bài 7 — Kafka consumer group đổi tên
+### Exercise 7 — Renaming a Kafka consumer group
 
-Team đổi group ID và replay từ đầu, nhưng dùng một inbox marker theo logical processor ổn định.
+A team changes the group ID and replays from the beginning, while using an inbox marker keyed by a stable logical processor.
 
-**Hỏi:** Có phải tất cả payment sẽ được cộng lại?
+**Question:** Will every payment be added again?
 
-**Đáp án:** **Không**, nếu inbox marker và business constraints còn dữ liệu và consumer xử lý đúng. Đổi group ID không tự xóa dedupe state; ngược lại, nếu inbox đã bị truncate có thể gây trùng khi replay.
+**Answer:** **No**, provided inbox markers and business constraints still hold data and the consumer handles them properly. Changing group IDs does not wipe deduplication state; conversely, if the inbox was truncated, replay can cause duplicates.
 
-### Bài 8 — DLT có phải đã processed?
+### Exercise 8 — Is DLT considered processed?
 
-Một event không deserialize được, error handler chuyển sang DLT.
+An event fails deserialization, and the error handler moves it to a DLT.
 
-**Hỏi:** Có nên tạo processed marker như event đã hạch toán?
+**Question:** Should a processed marker be created as if the event were accounted?
 
-**Đáp án:** **Không.** Business effect chưa xảy ra. DLT/quarantine cần quy trình sửa/re-drive riêng, marker “đã áp dụng thành công” chỉ được ghi sau xử lý hợp lệ.
+**Answer:** **No.** The business effect never happened. DLT/quarantine needs a separate fix/re-drive process; "successfully applied" markers are recorded only after valid processing.
 
-### Bài 9 — Event refund
+### Exercise 9 — Refund event
 
-`PaymentCaptured(E1,P)` đã xử lý; sau đó nhận `PaymentRefunded(E2,P)`.
+`PaymentCaptured(E1,P)` was processed; later `PaymentRefunded(E2,P)` arrives.
 
-**Hỏi:** Có bỏ E2 vì paymentId P đã có không?
+**Question:** Should E2 be dropped because `paymentId` P already exists?
 
-**Đáp án:** **Không.** Refund là một business fact mới cần contract/handler riêng. Dùng refund ID hoặc event ID để dedupe event refund và áp dụng nghiệp vụ hoàn tiền đúng.
+**Answer:** **No.** A refund is a new business fact needing its own contract/handler. Use a refund ID or event ID to deduplicate refund events and apply refund logic properly.
 
-### Bài 10 — API HTTP ngoài database
+### Exercise 10 — External HTTP API outside the database
 
-Consumer ghi inbox marker trong PostgreSQL, gọi API chuyển tiền thành công, rồi transaction DB rollback.
+A consumer writes the inbox marker in PostgreSQL, calls a money transfer API successfully, and then the DB transaction rolls back.
 
-**Hỏi:** Inbox đã đủ bảo đảm không chuyển tiền hai lần chưa?
+**Question:** Is the inbox alone enough to prevent transferring money twice?
 
-**Đáp án:** **Chưa.** HTTP side effect không tự rollback theo PostgreSQL. Cần idempotency key ở API đích, outbox hoặc cơ chế điều phối/reconciliation.
+**Answer:** **Not yet.** HTTP side effects do not roll back with PostgreSQL. Target-side idempotency keys, an outbox, or coordination/reconciliation mechanisms are required.
 
-### Bài 11 — Event ID trùng nhưng amount khác
+### Exercise 11 — Same event ID yet different amounts
 
-Hai payload có `eventId=E`, nhưng amount lần đầu 1234, lần sau 9999.
+Two payloads share `eventId=E`, yet the first amount is 1234 and the next is 9999.
 
-**Hỏi:** Chỉ return `DUPLICATE` là đủ để phát hiện lỗi dữ liệu chưa?
+**Question:** Is returning `DUPLICATE` alone enough to catch the data error?
 
-**Đáp án:** **Chưa.** Cần policy so dữ liệu bất biến hoặc canonical payload hash để cảnh báo producer sử dụng lại ID sai, dù business effect không bị cộng trùng.
+**Answer:** **Not yet.** You need a policy comparing immutable fields or canonical payload hashes to alert on improper producer ID reuse, even though business effects aren't doubled.
 
-### Bài 12 — Inbox marker bị xóa
+### Exercise 12 — Purged inbox marker
 
-Marker E được xóa sau ba ngày, sau mười ngày operator replay cùng event E.
+Marker E is deleted after three days; ten days later an operator replays the same event E.
 
-**Hỏi:** Điều gì có thể xảy ra?
+**Question:** What can happen?
 
-**Đáp án:** Consumer xem E là mới và có thể lặp side effect nếu không còn business guard. Retention phải phù hợp replay window; với dữ liệu kế toán cần business uniqueness/reconciliation lâu dài.
+**Answer:** The consumer treats E as new and may repeat side effects if no business guard remains. Retention must match the replay window; accounting data needs long-term business uniqueness/reconciliation.
 
-### Bài 13 — Hai consumer logic khác nhau
+### Exercise 13 — Two different logical consumers
 
-Accounting và fraud reporting đều cần xử lý E. Cả hai dùng chung inbox primary key chỉ `eventId`.
+Both accounting and fraud reporting must process E. Both share an inbox primary key containing only `eventId`.
 
-**Hỏi:** Có rủi ro gì?
+**Question:** What is the risk?
 
-**Đáp án:** Consumer thứ hai có thể bị coi là duplicate do marker của consumer đầu tiên. Cần scope theo **logical consumer** hoặc tách inbox store theo trách nhiệm.
+**Answer:** The second consumer may be treated as a duplicate because of the first consumer's marker. Scope keys by **logical consumer** or separate inbox stores by responsibility.
 
-### Bài 14 — Bài test nào chứng minh atomicity?
+### Exercise 14 — Which test proves atomicity?
 
-Một unit test mock repository cho `existsById(E)=true`, rồi assert update method không được gọi.
+A unit test mocks a repository so `existsById(E)=true` and asserts the update method is not called.
 
-**Hỏi:** Đủ chứng minh idempotency production chưa?
+**Question:** Is that enough to prove production idempotency?
 
-**Đáp án:** **Chưa.** Cần integration test với database thực, unique constraint, transaction, crash/failure injection và concurrency.
+**Answer:** **Not yet.** You need integration tests with a real database, unique constraints, transactions, crash/failure injection, and concurrency.
 
-### Bài 15 — Một event đến sai thứ tự
+### Exercise 15 — An event arrives out of order
 
-`PaymentRefunded(sequence=11)` tới trước `PaymentCaptured(sequence=10)` vì event captured bị retry muộn.
+`PaymentRefunded(sequence=11)` arrives before `PaymentCaptured(sequence=10)` because the captured event was retried late.
 
-**Hỏi:** Inbox ngăn duplicate có tự giải quyết không?
+**Question:** Does a duplicate-blocking inbox solve this automatically?
 
-**Đáp án:** **Không.** Idempotency và ordering là hai bài toán khác nhau; cần sequence/state machine hoặc reconciliation phù hợp.
+**Answer:** **No.** Idempotency and ordering are two distinct problems; sequence/state machines or proper reconciliation are needed.
 
-## 46. Tổng kết
+## 46. Summary
 
-**Idempotency khi consumer nhận lại event** không phải là ngăn broker gửi trùng, mà là bảo đảm **business effect chỉ được áp dụng đúng theo nghĩa nghiệp vụ khi cùng một event được delivery/replay nhiều lần**. Một thiết kế cơ bản nhưng mạnh là dùng **inbox table có unique constraint**, thực hiện **quyết định dedupe, ghi business record và cập nhật projection trong cùng một database transaction**, rồi **ACK broker sau khi transaction hoàn tất**. Khi crash sau DB commit nhưng trước ACK, redelivery sẽ trở thành một thao tác no-op hợp lệ thay vì một lần hạch toán mới.
+**Consumer idempotency when receiving events again** is not about stopping the broker from sending duplicates, but ensuring **business effects apply accurately once in business meaning when the same event is delivered or replayed multiple times**. A fundamental yet strong design uses an **inbox table with a unique constraint**, executes **the deduplication check, business record write, and projection update in the same database transaction**, and **ACKs the broker after the transaction completes**. On a crash after DB commit yet before ACK, redelivery becomes a valid no-op instead of double accounting.
 
-Cần phân biệt **`eventId` duplicate delivery** với **`paymentId` duplicate business fact**, và cả hai với **refund/compensation event hợp lệ**. Các vấn đề **ordering, version migration, TTL inbox, consumer group replay, error handler/DLT và side effect HTTP bên ngoài DB** cần chính sách riêng; không suy rằng inbox đơn thuần mang lại exactly-once end-to-end.
+Distinguish **`eventId` duplicate delivery** from **`paymentId` duplicate business facts**, and both from **valid refund/compensation events**. **Ordering, version migrations, inbox TTLs, consumer group replays, error handlers/DLTs, and non-DB HTTP side effects** each require dedicated policies; never assume an inbox alone delivers end-to-end exactly-once.
 
-Trong `SPRING_MODULITH_VERIFICATION_TESTING`, hãy kiểm chứng producer bằng **`ApplicationModules.verify()`** và **`@ApplicationModuleTest`/`PublishedEvents`**, nhưng kiểm chứng consumer bằng **PostgreSQL transaction/unique-key integration tests**, **duplicate/concurrency/failure-injection tests** và **broker ACK/redelivery tests**. Giữ những bất biến này trong **quality gate CI** giúp ngăn mất event, hạch toán hai lần và hồi quy kiến trúc trước khi phát hành.
+In `SPRING_MODULITH_VERIFICATION_TESTING`, verify the producer with **`ApplicationModules.verify()`** and **`@ApplicationModuleTest`/`PublishedEvents`**, while verifying consumers with **PostgreSQL transaction/unique-key integration tests**, **duplicate/concurrency/failure-injection tests**, and **broker ACK/redelivery tests**. Keeping these invariants in **CI quality gates** prevents lost events, double accounting, and architectural regressions before release.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith — Working with Application Events and Externalization](https://docs.spring.io/spring-modulith/reference/events.html)
 - [Spring Modulith — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html)

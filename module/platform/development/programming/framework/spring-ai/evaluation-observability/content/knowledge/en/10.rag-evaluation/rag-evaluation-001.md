@@ -1,206 +1,206 @@
-# Phân biệt chất lượng truy xuất và chất lượng sinh câu trả lời trong RAG
+# Distinguishing Retrieval Quality and Generation Quality in RAG
 
-> **Chương:** Đánh giá RAG  
-> **Phạm vi:** Spring AI Evaluation & Observability — đánh giá hệ thống truy xuất tăng cường sinh (Retrieval-Augmented Generation), theo dõi chất lượng qua các phiên bản prompt, model, dữ liệu và pipeline.
+> **Chapter:** RAG Evaluation  
+> **Scope:** Spring AI Evaluation & Observability — evaluating Retrieval-Augmented Generation (RAG) systems and tracking quality across prompt, model, data, and pipeline versions.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **chất lượng truy xuất (retrieval quality)**, **chất lượng sinh câu trả lời (generation quality)** và **chất lượng đầu-cuối (end-to-end quality)**.
-2. Chọn phép đo phù hợp cho từng tầng, chẳng hạn `Recall@K`, `Precision@K`, tính liên quan của câu trả lời, mức độ bám sát bằng chứng và độ đúng thực tế.
-3. Thiết kế dữ liệu kiểm thử để xác định lỗi nằm ở truy xuất, ghép ngữ cảnh, prompt hay model sinh.
-4. Gắn kết kết quả đánh giá với metrics, traces, token, chi phí và độ trễ khi vận hành ứng dụng Spring AI.
+1. Distinguish between **retrieval quality**, **generation quality**, and **end-to-end quality**.
+2. Choose appropriate metrics for each layer, such as `Recall@K`, `Precision@K`, answer relevance, groundedness to evidence, and factual correctness.
+3. Design test data to pinpoint whether a failure originates in retrieval, context assembly, the prompt, or the generation model.
+4. Correlate evaluation results with metrics, traces, tokens, cost, and latency when operating a Spring AI application.
 
-## 1. Hai tầng chất lượng trong một hệ thống RAG
+## 1. Two Quality Layers in a RAG System
 
-RAG thường lấy dữ liệu từ kho tài liệu trước khi yêu cầu mô hình ngôn ngữ soạn câu trả lời. Một câu trả lời sai có thể xuất phát từ việc **không tìm thấy bằng chứng cần thiết** hoặc từ việc **đã tìm đúng bằng chứng nhưng sử dụng sai bằng chứng đó**. Nếu chỉ chấm điểm câu trả lời cuối, chúng ta khó biết cần sửa phần nào.
+RAG typically fetches data from a document repository before asking a language model to compose an answer. An incorrect answer can stem from **failing to find the required evidence** or from **finding the right evidence but using it incorrectly**. If we only score the final answer, it is hard to know which part needs to be fixed.
 
 ```mermaid
 flowchart LR
-    Q["Câu hỏi người dùng"] --> R["Truy xuất / lọc / xếp hạng"]
-    R --> D["Các đoạn tài liệu được tìm thấy"]
-    D --> C["Ghép ngữ cảnh, giới hạn token"]
-    C --> G["Prompt + model sinh"]
+    Q["User question"] --> R["Retrieve / filter / rank"]
+    R --> D["Retrieved document chunks"]
+    D --> C["Context assembly, token budget"]
+    C --> G["Prompt + generation model"]
     Q --> G
-    G --> A["Câu trả lời + trích dẫn"]
-    D --> E1["Đánh giá truy xuất"]
+    G --> A["Answer + citations"]
+    D --> E1["Retrieval evaluation"]
     C --> E1
-    A --> E2["Đánh giá sinh"]
+    A --> E2["Generation evaluation"]
     C --> E2
     Q --> E2
 ```
 
-| Phạm vi | Câu hỏi cốt lõi | Đầu ra cần quan sát | Ví dụ lỗi |
+| Scope | Core Question | Outputs to Observe | Failure Example |
 | --- | --- | --- | --- |
-| **Truy xuất** | Có lấy được đủ đoạn chứa bằng chứng liên quan không? | Danh sách `document/chunk ID` có thứ tự, điểm truy xuất, nội dung được chọn | Câu hỏi cần điều khoản A nhưng `topK` không có A |
-| **Ghép ngữ cảnh** | Bằng chứng tìm được có thực sự được chuyển cho model không? | Ngữ cảnh *sau* lọc, rerank, nén và cắt theo token | A nằm trong `topK` nhưng bị cắt khỏi prompt |
-| **Sinh câu trả lời** | Model có trả lời đúng câu hỏi, đủ ý, dựa trên chứng cứ được cấp không? | Văn bản trả lời, dẫn nguồn, đánh giá từng nhận định | Có A trong prompt nhưng model suy diễn sai |
-| **Đầu-cuối** | Người dùng có nhận được câu trả lời đúng và đáng tin trong mức chi phí, độ trễ chấp nhận được không? | Câu trả lời cuối, kết quả tác vụ, phản hồi người dùng, latency/cost | Trả lời đúng nhưng vượt ngân sách độ trễ |
+| **Retrieval** | Were enough chunks containing relevant evidence retrieved? | Ordered list of `document/chunk ID`s, retrieval scores, selected content | Question requires clause A, but `topK` does not include A |
+| **Context assembly** | Was the retrieved evidence actually passed to the model? | Context *after* filtering, reranking, compression, and token truncation | A is in `topK`, but gets truncated from the prompt |
+| **Generation** | Did the model answer the question accurately, completely, and based on the provided evidence? | Generated text, source citations, claim-level evaluation | A is in the prompt, but the model reasons incorrectly |
+| **End-to-end** | Does the user receive a correct and trustworthy answer within acceptable cost and latency? | Final answer, task outcome, user feedback, latency/cost | Answer is correct, but exceeds the latency budget |
 
-**Lưu ý:** Truy xuất tốt là điều kiện hỗ trợ sinh tốt, nhưng không bảo đảm sinh tốt. Ngược lại, model có thể trả lời đúng nhờ kiến thức đã học dù hệ thống không truy xuất được nguồn cần thiết; một câu trả lời như vậy có thể **đúng về nội dung nhưng không có căn cứ từ tài liệu được phép sử dụng**.
+**Note:** Good retrieval supports good generation, but does not guarantee it. Conversely, a model may answer correctly from its parametric knowledge even when the system fails to retrieve the necessary source; such an answer may be **factually correct in content yet ungrounded in the authorized documents**.
 
-### Ba khái niệm dễ nhầm
+### Three Easily Confused Concepts
 
-- **Relevance của tài liệu:** Đoạn được tìm có phục vụ câu hỏi hay không; dùng để đánh giá retrieval.
-- **Answer relevance:** Câu trả lời có giải quyết đúng điều người dùng hỏi hay không; dùng để đánh giá generation. Một câu trả lời rất dài nhưng lạc đề có điểm thấp.
-- **Faithfulness / groundedness:** Các nhận định trong câu trả lời có được hỗ trợ bởi *ngữ cảnh thực tế đã cung cấp cho model* hay không. Điều này khác với độ đúng sự thật khi đối chiếu nguồn độc lập.
+- **Document relevance:** Whether a retrieved chunk serves the question; used to evaluate retrieval.
+- **Answer relevance:** Whether the answer directly addresses what the user asked; used to evaluate generation. A very long but off-topic answer scores low.
+- **Faithfulness / groundedness:** Whether the claims in the answer are supported by *the actual context provided to the model*. This differs from factual correctness verified against an independent source.
 
-Trong module Spring AI Evaluation & Observability, các phép chấm `relevance`, `fact checking` và kiểm thử RAG cần được nhìn nhận theo đúng tầng; số liệu quan sát như token và latency giúp giải thích biến động nhưng **không tự chứng minh câu trả lời đúng**.
+In the Spring AI Evaluation & Observability module, `relevance` scoring, `fact checking`, and RAG tests should be viewed at their respective layers; observability figures such as tokens and latency help explain fluctuations, but **do not by themselves prove an answer is correct**.
 
-## 2. Chuẩn bị dữ liệu chuẩn để chấm điểm
+## 2. Preparing Ground-Truth Data for Scoring
 
-Không thể tính độ đầy đủ của truy xuất nếu không biết tài liệu nào thực sự cần thiết. Với mỗi câu hỏi thử nghiệm, nên định nghĩa trước một **golden case** đã được người hiểu nghiệp vụ xác nhận.
+You cannot measure retrieval completeness without knowing which documents are truly needed. For each test question, you should define a **golden case** verified by a domain expert in advance.
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| `id`, `question` | Định danh ổn định và câu hỏi kiểm thử |
-| `relevant_doc_ids` | Tập ID tài liệu hoặc chunk thực sự chứa bằng chứng cần tìm |
-| `required_facts` | Những ý bắt buộc phải có trong câu trả lời đúng |
-| `reference_answer` | Câu trả lời tham chiếu để đối chiếu tính đầy đủ và đúng nghiệp vụ |
-| `answerable` | Có đủ dữ liệu được phép để trả lời hay phải từ chối/đề nghị bổ sung? |
-| `corpus_version` | Phiên bản tập tài liệu, giúp kiểm thử tái lập được |
-| `tags` | Nhóm tình huống: nhiều bước, tài liệu nhiễu, phủ định, thiếu dữ liệu, xung đột phiên bản... |
+| `id`, `question` | Stable identifier and test question |
+| `relevant_doc_ids` | Set of document or chunk IDs that actually contain the required evidence |
+| `required_facts` | Mandatory points that must appear in a correct answer |
+| `reference_answer` | Reference answer for checking completeness and domain accuracy |
+| `answerable` | Whether sufficient authorized data exists to answer, or whether the system must abstain/ask for clarification |
+| `corpus_version` | Document corpus version, enabling reproducible tests |
+| `tags` | Scenario groups: multi-step, noisy documents, negation, missing data, version conflicts, etc. |
 
-Ví dụ giả định về chính sách công tác của một công ty:
+Hypothetical example of a company business travel policy:
 
 ```json
 {
   "id": "travel-001",
-  "question": "Nhân viên cần gửi yêu cầu công tác trước bao nhiêu ngày và ai duyệt?",
+  "question": "How many days in advance must an employee submit a travel request, and who approves it?",
   "relevant_doc_ids": ["D01", "D02"],
   "required_facts": [
-    "Gửi trước ít nhất 3 ngày làm việc",
-    "Trưởng bộ phận phê duyệt"
+    "Submit at least 3 business days in advance",
+    "Department head approves"
   ],
-  "reference_answer": "Gửi trước ít nhất 3 ngày làm việc; trưởng bộ phận phê duyệt.",
+  "reference_answer": "Submit at least 3 business days in advance; approved by the department head.",
   "answerable": true,
   "corpus_version": "travel-policy-v3",
   "tags": ["multi-evidence", "policy"]
 }
 ```
 
-Giả sử `D01` ghi thời hạn **3 ngày làm việc**, `D02` ghi người duyệt là **trưởng bộ phận**, còn `D07` chỉ nói về hạn mức tiền ăn. Tập đúng của câu hỏi là `R = {D01, D02}`. Đây là dữ liệu **minh họa**, không phải chính sách có thật.
+Suppose `D01` states the deadline of **3 business days**, `D02` states the approver is the **department head**, and `D07` only discusses meal allowances. The ground-truth set for this question is `R = {D01, D02}`. This is **illustrative** data, not a real policy.
 
-Khi kho tìm kiếm chia tài liệu thành nhiều chunk, phải chọn **cùng một đơn vị so sánh**: `chunk ID` với `chunk ID`, hoặc ánh xạ các chunk về `source document ID` nếu nhãn chuẩn ở cấp tài liệu. Một tài liệu xuất hiện qua ba chunk gần giống nhau không nên bị tính thành ba bằng chứng độc lập. Cần cố định phiên bản corpus, cách chunk và quyền truy cập trong lần so sánh.
+When the search store splits documents into multiple chunks, you must choose **the same unit of comparison**: `chunk ID` to `chunk ID`, or map chunks back to `source document ID` if ground-truth labels are at the document level. A single document appearing across three near-identical chunks should not be counted as three independent pieces of evidence. Keep the corpus version, chunking strategy, and access permissions fixed during a comparison run.
 
-## 3. Đánh giá chất lượng truy xuất
+## 3. Evaluating Retrieval Quality
 
-Giả sử retrieval trả về danh sách có thứ tự `L = [d1, d2, ..., dK]`, còn `R` là tập tài liệu liên quan đã gán nhãn. Các chỉ số phổ biến:
+Suppose retrieval returns an ordered list `L = [d1, d2, ..., dK]`, and `R` is the labeled set of relevant documents. Common metrics:
 
-| Chỉ số | Ý nghĩa | Công thức / cách diễn giải | Dùng khi |
+| Metric | Meaning | Formula / Interpretation | When to Use |
 | --- | --- | --- | --- |
-| **Hit@K** | Trong K kết quả đầu có *ít nhất một* tài liệu liên quan hay không? | `1` nếu `L[:K] ∩ R` khác rỗng; ngược lại `0` | Câu hỏi chỉ cần tìm được một bằng chứng |
-| **Precision@K** | Bao nhiêu vị trí trong K kết quả đầu là liên quan? | `số tài liệu liên quan trong top K / K` | Muốn giảm nhiễu và token ngữ cảnh |
-| **Recall@K** | Trong tất cả bằng chứng cần tìm, đã lấy được bao nhiêu? | Số tài liệu liên quan trong top K chia cho số phần tử của tập `R` | Câu hỏi cần tổng hợp đủ nhiều nguồn |
-| **MRR@K** | Tài liệu liên quan đầu tiên nằm cao đến đâu? | Trung bình `1 / rank` của tài liệu liên quan đầu tiên; không có thì `0` | Muốn bằng chứng xuất hiện sớm |
-| **nDCG@K** | Chất lượng thứ hạng khi tài liệu có nhiều mức liên quan | Điểm lợi ích giảm dần theo thứ hạng, chuẩn hóa theo thứ tự lý tưởng | Có nhãn liên quan phân mức |
+| **Hit@K** | Is there *at least one* relevant document in the top K results? | `1` if `L[:K] ∩ R` is non-empty; otherwise `0` | Questions that only require finding a single piece of evidence |
+| **Precision@K** | How many positions in the top K results are relevant? | `number of relevant documents in top K / K` | When you want to reduce noise and context tokens |
+| **Recall@K** | Out of all required evidence, how much was retrieved? | Number of relevant documents in top K divided by the size of set `R` | Questions that require synthesizing multiple sources |
+| **MRR@K** | How high up does the first relevant document appear? | Average `1 / rank` of the first relevant document; `0` if none | When you want evidence to appear early |
+| **nDCG@K** | Ranking quality when documents have graded relevance levels | Discounted gain by rank, normalized by the ideal ordering | When graded relevance labels are available |
 
-Với ví dụ trên, retrieval trả `[D01, D07, D02]` cho `K = 3`:
+With the example above, retrieval returns `[D01, D07, D02]` for `K = 3`:
 
-- `Hit@3 = 1` vì thấy ít nhất một tài liệu liên quan.
-- `Precision@3 = 2/3 ≈ 0,67` vì hai trong ba vị trí là bằng chứng cần thiết.
-- `Recall@3 = 2/2 = 1,00` vì đã tìm thấy cả `D01` và `D02`.
-- Reciprocal rank của truy vấn là `1/1 = 1` vì bằng chứng liên quan đầu tiên nằm ở vị trí số 1.
+- `Hit@3 = 1` because at least one relevant document was found.
+- `Precision@3 = 2/3 ≈ 0.67` because two out of three positions contain necessary evidence.
+- `Recall@3 = 2/2 = 1.00` because both `D01` and `D02` were found.
+- The reciprocal rank of the query is `1/1 = 1` because the first relevant evidence is at position 1.
 
-Một truy vấn có `Hit@3 = 1` vẫn có thể có `Recall@3` thấp: tìm được `D01` nhưng bỏ sót `D02` sẽ khiến model không có dữ liệu về người phê duyệt. Vì vậy, **không dùng Hit@K thay Recall@K** cho câu hỏi đòi nhiều mảnh bằng chứng.
+A query with `Hit@3 = 1` can still have low `Recall@3`: finding `D01` while missing `D02` leaves the model without data on the approver. Therefore, **do not use Hit@K in place of Recall@K** for questions requiring multiple pieces of evidence.
 
-Các chỉ số trên cần được tính trên **nhiều câu hỏi** rồi lấy trung bình hoặc phân tích theo nhóm. Nếu `R` rỗng (câu hỏi không thể trả lời từ corpus), `Recall@K` không được định nghĩa theo cách thông thường; hãy đánh giá riêng khả năng phát hiện *không có bằng chứng*, tránh gán máy móc điểm 100%.
+These metrics should be computed across **many questions** and then averaged or analyzed by group. If `R` is empty (the question cannot be answered from the corpus), `Recall@K` is not defined in the usual way; evaluate the ability to detect *missing evidence* separately and avoid mechanically assigning a 100% score.
 
-Ngoài nhãn ID, nên chấm **độ liên quan của nội dung ngữ cảnh**: đoạn có thực sự chứa mệnh đề cần thiết không, có lỗi OCR/chunk gây mất điều kiện quan trọng không, có bị lấy nhầm phiên bản cũ không? Điểm vector similarity cao không đồng nghĩa với bằng chứng đúng.
+Beyond ID labels, you should also score **content relevance of the context**: does the chunk actually contain the needed statement, did OCR/chunking errors strip an important condition, or was an outdated version retrieved? High vector similarity scores do not automatically mean the evidence is right.
 
-### Đánh giá trước và sau khi tạo context
+### Evaluating Before and After Context Assembly
 
-Một pipeline có thể dùng truy vấn viết lại, tìm kiếm kết hợp vector/từ khóa, reranker, metadata filter, rồi mới nén context. Khi chẩn đoán, hãy lưu hai danh sách:
+A pipeline may apply query rewriting, hybrid vector/keyword search, a reranker, metadata filtering, and then context compression. When diagnosing issues, store two lists:
 
-1. **Candidates:** tài liệu retrieval đã tìm thấy trước bước rerank/lọc/cắt.
-2. **Context thực gửi:** những đoạn và phiên bản nội dung có mặt trong prompt cuối.
+1. **Candidates:** documents found by retrieval before reranking, filtering, or truncation.
+2. **Actual sent context:** the chunks and content versions present in the final prompt.
 
-Nếu `D02` có trong candidates nhưng không có trong context, lỗi nằm ở **rerank, filter, nén hoặc ngân sách token**, chưa thể kết luận vector search thất bại.
+If `D02` is in candidates but missing from the context, the fault lies in **reranking, filtering, compression, or the token budget**—you cannot yet conclude that vector search failed.
 
-## 4. Đánh giá chất lượng sinh câu trả lời
+## 4. Evaluating Generation Quality
 
-Chấm generation bằng **câu hỏi + ngữ cảnh model thực sự nhận + câu trả lời được sinh**, và khi cần thì thêm câu trả lời chuẩn hoặc nguồn kiểm chứng độc lập. Có thể dùng reviewer con người, quy tắc xác định, hoặc LLM-as-a-judge kèm rubric rõ ràng.
+Score generation using **the question + the context the model actually received + the generated answer**, and add a reference answer or independent verification source when needed. You can use human reviewers, deterministic rules, or an LLM-as-a-judge with a clear rubric.
 
-| Tiêu chí | Câu hỏi khi chấm | Dấu hiệu lỗi |
+| Criterion | Question When Scoring | Failure Signs |
 | --- | --- | --- |
-| **Answer relevance** | Có trả lời đúng vấn đề và phạm vi người dùng hỏi? | Nêu nhiều thông tin liên quan chủ đề nhưng không đưa kết luận cần tìm |
-| **Groundedness / faithfulness** | Mỗi nhận định quan trọng có được ngữ cảnh *đã cấp* hỗ trợ? | Bịa thêm người duyệt, con số hoặc điều kiện không có trong context |
-| **Factual correctness** | Nội dung có đúng so với đáp án chuẩn/nguồn đáng tin cậy? | Lấy nhầm quy định cũ và đưa thông tin sai thực tế |
-| **Completeness** | Có đủ tất cả ý bắt buộc để giải quyết câu hỏi? | Đúng thời hạn nhưng bỏ sót người duyệt |
-| **Citation accuracy** | Dẫn nguồn có thực sự chứng minh câu gắn với trích dẫn? | Gắn `[D07]` vào nhận định về thời hạn trong khi D07 chỉ nói về tiền ăn |
-| **Abstention / uncertainty** | Có nói không đủ dữ liệu khi không thể kiểm chứng? | Tự suy đoán dù không tìm thấy bằng chứng |
-| **Format / safety constraints** | Có tuân thủ cấu trúc đầu ra và ràng buộc tác vụ? | Trả JSON sai schema, tiết lộ thông tin bị giới hạn quyền |
+| **Answer relevance** | Does it address the exact issue and scope the user asked about? | Includes lots of topic-related info without giving the needed conclusion |
+| **Groundedness / faithfulness** | Is every key claim supported by the *provided* context? | Fabricates approvers, numbers, or conditions absent from the context |
+| **Factual correctness** | Is the content accurate compared to the reference answer/trusted source? | Uses an outdated rule and outputs factually wrong information |
+| **Completeness** | Are all mandatory points included to resolve the question? | Gets the deadline right but omits the approver |
+| **Citation accuracy** | Does the cited source actually support the statement attached to it? | Attaches `[D07]` to a deadline claim when D07 only covers meal allowances |
+| **Abstention / uncertainty** | Does it state there is insufficient data when claims cannot be verified? | Guesses even when no evidence was found |
+| **Format / safety constraints** | Does it obey output structure and task constraints? | Returns invalid JSON schema or leaks restricted information |
 
-Phân biệt hai câu hỏi thường bị nhập làm một:
+Distinguish two questions that are often conflated:
 
-- **“Có căn cứ trong context không?”** là đánh giá groundedness. Một tài liệu cũ sai nhưng model chép đúng theo tài liệu ấy vẫn có thể *grounded*.
-- **“Có đúng thực tế/chính sách hiện hành không?”** là đánh giá factual correctness. Cần tham chiếu độc lập hoặc corpus đã được kiểm soát phiên bản.
+- **“Is it grounded in the context?”** evaluates groundedness. If a source document is outdated and wrong, yet the model copies it faithfully, the answer can still be *grounded*.
+- **“Is it true to reality / current policy?”** evaluates factual correctness. This requires an independent reference or a version-controlled corpus.
 
-Ví dụ, context nói “gửi trước **3 ngày làm việc**”, nhưng câu trả lời ghi “**2 ngày**”. Retrieval có thể đạt `Recall@3 = 1`, còn groundedness và factual correctness của câu trả lời đều kém. Ngược lại, nếu context chỉ có `D02` mà model vẫn đoán đúng “3 ngày” từ dữ liệu bên ngoài, câu trả lời có vẻ đúng nhưng **chưa được context cung cấp chứng cứ**.
+For example, the context says “submit **3 business days** in advance,” but the answer says “**2 days**.” Retrieval may achieve `Recall@3 = 1`, while both groundedness and factual correctness of the answer are poor. Conversely, if the context only contains `D02` yet the model still guesses “3 days” from external knowledge, the answer looks right but **is not backed by evidence provided in the context**.
 
-### Rubric cho người chấm hoặc LLM-as-a-judge
+### Rubric for Human Reviewers or LLM-as-a-Judge
 
-Với một câu trả lời, có thể chấm riêng theo ba mức:
+For a given answer, you can score separately on three levels:
 
-- `0` — **Sai/không có căn cứ:** bỏ qua câu hỏi, bịa thông tin trọng yếu hoặc mâu thuẫn bằng chứng.
-- `1` — **Một phần:** đúng một số ý nhưng thiếu điều kiện quan trọng hoặc có nhận định chưa được hỗ trợ.
-- `2` — **Đạt:** trả lời đúng các ý bắt buộc, không thêm nhận định thiếu chứng cứ, trích dẫn khớp.
+- `0` — **Incorrect / ungrounded:** ignores the question, fabricates material facts, or contradicts the evidence.
+- `1` — **Partial:** gets some points right, but misses important conditions or includes unsupported claims.
+- `2` — **Pass:** answers all mandatory points accurately, adds no unsupported claims, and has matching citations.
 
-Không gộp ngay các chiều thành một “điểm chất lượng” duy nhất. Cần lưu **nhận định nào sai, đoạn chứng cứ nào được dùng và lý do chấm** để có thể sửa lỗi. Khi dùng LLM-as-a-judge, cố định rubric và phiên bản judge, kiểm tra mức đồng thuận với người chấm trên tập mẫu, xem xét các trường hợp bất đồng. Judge cũng có thể thiên lệch và trả điểm khác nhau giữa các lần chạy.
+Do not immediately collapse all dimensions into a single “quality score.” Record **which claim was wrong, which evidence chunk was used, and the scoring rationale** so issues can be fixed. When using LLM-as-a-judge, pin the rubric and judge version, check agreement with human reviewers on a sample set, and inspect disagreements. A judge can also exhibit bias and return different scores across runs.
 
-## 5. Một câu hỏi, bốn loại kết quả
+## 5. One Question, Four Outcome Types
 
-Tiếp tục sử dụng `D01` (3 ngày làm việc), `D02` (trưởng bộ phận), `D07` (hạn mức tiền ăn):
+Continuing with `D01` (3 business days), `D02` (department head), and `D07` (meal allowance):
 
-| Tình huống | Context thực gửi cho model | Câu trả lời | Chẩn đoán |
+| Scenario | Actual Context Sent to Model | Answer | Diagnosis |
 | --- | --- | --- | --- |
-| **A** | `D01, D07, D02` | “Nộp trước **2 ngày**, **nhân sự** duyệt.” | **Retrieval đủ**, **generation sai**: model bỏ qua/diễn giải sai nguồn |
-| **B** | `D07, D02` | “Nộp trước **3 ngày làm việc**, trưởng bộ phận duyệt.” | **Retrieval thiếu D01**; con số 3 ngày **không grounded** dù trùng đáp án chuẩn |
-| **C** | `D01, D07, D02` | “Nộp trước **ít nhất 3 ngày làm việc [D01]**; **trưởng bộ phận duyệt [D02]**.” | Truy xuất và sinh đều đạt yêu cầu ví dụ |
-| **D** | Candidates có `D01, D02`; prompt cuối chỉ còn `D01` | “Nộp trước 3 ngày; không xác định ai duyệt.” | Search tìm đúng; **context assembly** làm mất `D02` |
+| **A** | `D01, D07, D02` | “Submit **2 days** in advance, approved by **HR**.” | **Retrieval sufficient**, **generation wrong**: model ignored or misinterpreted sources |
+| **B** | `D07, D02` | “Submit **3 business days** in advance, approved by the department head.” | **Retrieval missed D01**; the “3 days” figure is **ungrounded** even though it matches the reference answer |
+| **C** | `D01, D07, D02` | “Submit **at least 3 business days in advance [D01]**; **approved by the department head [D02]**.” | Both retrieval and generation meet the example requirements |
+| **D** | Candidates had `D01, D02`; final prompt only kept `D01` | “Submit 3 days in advance; approver unknown.” | Search found the right docs; **context assembly** dropped `D02` |
 
-Ma trận gợi ý hành động:
+Action recommendation matrix:
 
-| Retrieval/context | Generation | Hướng điều tra ưu tiên |
+| Retrieval / Context | Generation | Priority Investigation Area |
 | --- | --- | --- |
-| Đủ bằng chứng | Đúng, có căn cứ | Theo dõi độ ổn định, latency, cost |
-| Đủ bằng chứng | Sai hoặc thiếu ý | Prompt, model, decoding, cách diễn giải nguồn, citation |
-| Thiếu bằng chứng | Sai hoặc phải từ chối | Chunking, embedding, query rewrite, hybrid search, reranker, filter, `topK` |
-| Thiếu bằng chứng | Trả lời có vẻ đúng | Kiểm tra groundedness và nguy cơ model tự bổ sung kiến thức ngoài corpus |
+| Sufficient evidence | Correct, grounded | Monitor stability, latency, and cost |
+| Sufficient evidence | Wrong or incomplete | Prompt, model, decoding, source interpretation, citation |
+| Missing evidence | Wrong or must abstain | Chunking, embedding, query rewrite, hybrid search, reranker, filter, `topK` |
+| Missing evidence | Answer looks right | Check groundedness and risk of the model injecting out-of-corpus knowledge |
 
-Không nên quy trách nhiệm cho model chỉ vì đầu ra sai, cũng không nên tăng `topK` vô hạn: quá nhiều đoạn nhiễu có thể tăng chi phí, độ trễ và làm câu trả lời kém chính xác.
+Do not blame the model solely because the output is wrong, and do not increase `topK` indefinitely: too many noisy chunks can raise cost, increase latency, and degrade answer accuracy.
 
-## 6. Cách khoanh vùng lỗi bằng thí nghiệm có kiểm soát
+## 6. Isolating Faults with Controlled Experiments
 
-### Thí nghiệm A — Chỉ đánh giá retrieval
+### Experiment A — Evaluate Retrieval Alone
 
-Chạy cùng bộ câu hỏi trên các cấu hình retrieval, **chưa gọi LLM sinh**. So sánh `Recall@K`, `Precision@K`, `MRR@K` và tỉ lệ ngữ cảnh thực gửi còn đủ bằng chứng. Giữ cố định corpus và cách gán nhãn; ghi rõ phiên bản chunking, embedding, index, filter, reranker và `K`.
+Run the same question set across retrieval configurations **without calling the generation LLM yet**. Compare `Recall@K`, `Precision@K`, `MRR@K`, and the rate at which the actual sent context retains sufficient evidence. Keep the corpus and labeling fixed; record the chunking, embedding, index, filter, reranker, and `K` versions.
 
-Nếu truy xuất cải thiện nhưng câu trả lời cuối không cải thiện, cần nhìn tiếp vào bước context assembly và generation. Tránh suy luận một điểm truy xuất cao sẽ kéo theo điểm sinh cao theo cùng tỉ lệ.
+If retrieval improves while the final answer does not, inspect context assembly and generation next. Avoid assuming that a higher retrieval score will raise generation scores proportionally.
 
-### Thí nghiệm B — Cố định context, chỉ thay generation
+### Experiment B — Fix Context, Vary Only Generation
 
-Dùng **cùng một bộ context** cho hai phiên bản prompt hoặc model, cùng rubric, cùng câu hỏi. So sánh completeness, groundedness, factual correctness, citation accuracy, khả năng từ chối, đồng thời ghi token và latency. Nếu cần tính ổn định, chạy nhiều lần vì đầu ra của model có thể biến thiên.
+Supply **the exact same context set** to two prompt or model versions, with the same rubric and questions. Compare completeness, groundedness, factual correctness, citation accuracy, and abstention rate, while logging tokens and latency. If stability matters, run multiple iterations because model outputs can vary.
 
-### Thí nghiệm C — Oracle context để phân biệt nguyên nhân
+### Experiment C — Oracle Context to Separate Root Causes
 
-Với mỗi câu hỏi, chạy generation hai lần bằng cùng phiên bản prompt/model:
+For each question, run generation twice using the same prompt/model version:
 
-1. **Retrieved context:** Những đoạn hệ thống hiện tại thực sự cung cấp.
-2. **Oracle context:** Những đoạn đã được xác nhận chứa đầy đủ bằng chứng (`D01 + D02`).
+1. **Retrieved context:** the chunks actually supplied by the current system.
+2. **Oracle context:** the chunks verified to contain complete evidence (`D01 + D02`).
 
-Nếu generation trả lời sai với retrieved context nhưng đúng với oracle context, hệ thống nhiều khả năng có vấn đề **lấy hoặc chuẩn bị bằng chứng**. Nếu cả hai đều sai, tập trung kiểm tra **khả năng đọc và lập luận trên bằng chứng của generation**. Đây là cách *khoanh vùng*, không phải bằng chứng nhân quả tuyệt đối; thứ tự, độ dài context và tính ngẫu nhiên cũng có thể tác động.
+If generation fails with retrieved context but succeeds with oracle context, the system likely has an issue **fetching or preparing evidence**. If both fail, focus on **the generation layer's reading and reasoning over evidence**. This is a *fault-isolation* technique, not absolute causal proof; ordering, context length, and stochasticity can also play a role.
 
-### Thí nghiệm D — Câu hỏi không thể trả lời
+### Experiment D — Unanswerable Questions
 
-Thêm câu hỏi mà tập tài liệu **không chứa câu trả lời**, ví dụ “Chính sách này có hiệu lực tại chi nhánh chưa được đề cập không?”. Hệ thống đạt yêu cầu khi nhận biết thiếu căn cứ và hỏi thêm/từ chối kết luận theo yêu cầu nghiệp vụ. Đây là lớp test quan trọng vì một câu trả lời trôi chảy không đồng nghĩa với độ tin cậy.
+Include questions whose answers **do not exist in the document corpus**, for example, “Does this policy apply to a branch not mentioned in the docs?”. The system passes when it recognizes the lack of evidence and asks for more details or declines to conclude as required by business rules. This is an important test class because a fluent answer does not equate to reliability.
 
-## 7. Gắn vào ứng dụng Spring AI
+## 7. Integrating into a Spring AI Application
 
-Ứng dụng Spring AI thường dùng `VectorStore` để tìm `Document`, sau đó chuyển context vào lời gọi `ChatClient` hoặc qua advisor trong pipeline. Để đo riêng retrieval, cần lấy danh sách ID, thứ tự, nội dung và metadata của các đoạn được truy xuất **trước khi** đánh giá câu trả lời.
+A Spring AI application typically uses a `VectorStore` to search for `Document` objects, then passes context into a `ChatClient` call or through an advisor in the pipeline. To measure retrieval independently, capture the list of IDs, order, content, and metadata of retrieved chunks **before** evaluating the answer.
 
-Đoạn Java dưới đây minh họa phép đo xác định trên tập nhãn đã biết:
+The Java snippet below illustrates deterministic measurement on a known labeled set:
 
 ```java
 import java.util.List;
@@ -218,7 +218,7 @@ public final class RetrievalEvaluationExample {
             Set<String> relevantIds, List<String> rankedIds, int k) {
         if (k <= 0 || relevantIds.isEmpty()) {
             throw new IllegalArgumentException(
-                    "K phải dương và phải có tập tài liệu liên quan đã gán nhãn");
+                    "K must be positive and a labeled relevant document set must be provided");
         }
 
         long matched = rankedIds.stream()
@@ -244,16 +244,16 @@ public final class RetrievalEvaluationExample {
     }
 }
 
-// Cách gọi trong bài test có VectorStore đã được cấu hình:
+// How to call in a test with a configured VectorStore:
 // RetrievalEvaluationExample.evaluate(
-//     vectorStore, "Ai duyệt yêu cầu công tác?", Set.of("D01", "D02"), 3);
+//     vectorStore, "Who approves a travel request?", Set.of("D01", "D02"), 3);
 ```
 
-**Điều kiện để ví dụ cho ra kết quả đúng:** `Document.getId()` phải tương ứng với hệ ID đã gán nhãn; trong hệ thống thật, thường cần lưu `source_id`/`chunk_id` ổn định trong metadata và ánh xạ về đúng cấp chấm. Mã minh họa giả định Java 17+ và API `SearchRequest.builder()` của phiên bản Spring AI tương thích. Nếu tài liệu được trả ít hơn K, công thức `Precision@K` trên vẫn lấy mẫu số K, coi vị trí thiếu là không tìm thấy; đây là quy ước cần ghi rõ.
+**Conditions for this example to produce valid results:** `Document.getId()` must correspond to the labeled ID scheme; in real systems, you often need to store a stable `source_id`/`chunk_id` in metadata and map to the right scoring level. The sample code assumes Java 17+ and a compatible Spring AI `SearchRequest.builder()` API. If fewer than K documents are returned, the `Precision@K` formula above still uses K as the denominator, treating missing slots as not found; this convention should be explicitly documented.
 
-Đối với generation, thu thập `question`, **context thực gửi**, `answer` và `citation IDs`, rồi đánh giá bằng rubric. Spring AI có những khái niệm evaluator như `RelevancyEvaluator` và `FactCheckingEvaluator` ở các phiên bản hỗ trợ; cần đối chiếu API của phiên bản đang dùng và cách truyền ngữ cảnh. **Không coi kết quả RelevancyEvaluator là Recall@K:** chấm câu trả lời có liên quan đến câu hỏi không thể thay thế việc đối chiếu danh sách tài liệu truy xuất với `relevant_doc_ids`.
+For generation, collect `question`, **actual sent context**, `answer`, and `citation IDs`, then score them using a rubric. Spring AI provides evaluator concepts such as `RelevancyEvaluator` and `FactCheckingEvaluator` in supported versions; verify the API of the version in use and how context is passed. **Do not treat RelevancyEvaluator results as Recall@K:** scoring whether an answer is relevant to a question cannot replace comparing retrieved document IDs against `relevant_doc_ids`.
 
-Một cấu trúc lưu kết quả đánh giá có thể là:
+An evaluation result record structure might look like:
 
 ```json
 {
@@ -270,94 +270,94 @@ Một cấu trúc lưu kết quả đánh giá có thể là:
   "answer_relevance": 2,
   "groundedness": 2,
   "completeness": 2,
-  "judge_notes": "Có đủ hai ý và trích dẫn phù hợp"
+  "judge_notes": "Includes both required points and appropriate citations"
 }
 ```
 
-Trong bộ dữ liệu này, các điểm `0–2` là **rubric tự định nghĩa cho ví dụ**, không phải thang điểm bắt buộc của Spring AI hoặc của một evaluator cụ thể.
+In this dataset, the `0–2` scores are a **custom rubric for the example**, not a mandatory scale from Spring AI or any specific evaluator.
 
-### Nếu pipeline có gọi công cụ (tool calling)
+### If the Pipeline Uses Tool Calling
 
-Với hệ thống RAG kết hợp tools, hãy bổ sung phép kiểm:
+For RAG systems combined with tools, add checks for:
 
-- Tool có được gọi **đúng khi cần**, với tham số phù hợp và đúng phạm vi quyền hạn?
-- Kết quả tool có được sử dụng chính xác hay model bỏ qua/diễn giải sai?
-- Model có suy đoán đầu ra của tool khi tool lỗi, timeout hoặc trả dữ liệu rỗng?
+- Was the tool called **only when needed**, with appropriate parameters and within authorized permissions?
+- Was the tool output used accurately, or did the model ignore/misinterpret it?
+- Did the model speculate about tool output when the tool errored, timed out, or returned empty data?
 
-Đây cũng là ranh giới giữa **chọn đúng nguồn dữ liệu** và **sử dụng đúng kết quả nguồn đó**. Nên lưu tool name, tham số đã được làm sạch, trạng thái, latency và bằng chứng trả về để phân tích nguyên nhân.
+This is likewise the boundary between **selecting the right data source** and **using the output from that source properly**. Store the tool name, sanitized parameters, status, latency, and returned evidence for root-cause analysis.
 
-## 8. Ghép evaluation với observability
+## 8. Combining Evaluation with Observability
 
-**Evaluation** trả lời “hệ thống có tốt không và sai ở đâu trên bộ test?”. **Observability** giúp thấy “phiên bản đang chạy đã làm gì ở từng bước?” qua metrics, traces và logs. Hai phần cần liên kết bằng `run_id`, `case_id` và `trace_id` khi có thể.
+**Evaluation** answers “is the system performing well, and where does it fail on the test suite?”. **Observability** shows “what did the running version do at each step?” via metrics, traces, and logs. Both should be linked via `run_id`, `case_id`, and `trace_id` whenever possible.
 
-| Tầng | Dữ liệu nên theo dõi | Câu hỏi được giải đáp |
+| Layer | Data to Track | Questions Answered |
 | --- | --- | --- |
-| Retrieval | Query đã chuẩn hóa, `topK`, số tài liệu trả về, ID, rank, điểm similarity, index/corpus version, độ trễ | Có thay đổi tìm kiếm, lọc hoặc thứ tự bằng chứng không? |
-| Context assembly | ID trước/sau rerank, token context, đoạn bị loại/cắt, phiên bản prompt | Có đánh mất bằng chứng dù retrieval tìm thấy không? |
-| Generation | Model/prompt version, input/output tokens, latency, timeout, retry, citation IDs | Model nào chậm hoặc tốn token hơn? |
-| Evaluation | Điểm retrieval và generation theo `case_id`, loại lỗi, judge/rubric version | Lỗi tập trung ở tầng nào và bắt đầu từ phiên bản nào? |
-| Đầu-cuối | Thành công theo tác vụ, p50/p95 latency, cost/request, tỉ lệ từ chối hợp lý | Chất lượng tăng có đáng với chi phí và độ trễ không? |
+| Retrieval | Normalized query, `topK`, document count returned, IDs, rank, similarity scores, index/corpus version, latency | Did search, filtering, or evidence ordering change? |
+| Context assembly | IDs before/after rerank, context tokens, dropped/truncated chunks, prompt version | Was evidence lost even though retrieval found it? |
+| Generation | Model/prompt version, input/output tokens, latency, timeout, retries, citation IDs | Which model is slower or uses more tokens? |
+| Evaluation | Retrieval and generation scores by `case_id`, failure category, judge/rubric version | Which layer concentrates failures, and from which version did they start? |
+| End-to-end | Task success rate, p50/p95 latency, cost/request, appropriate abstention rate | Is the quality gain worth the added cost and latency? |
 
-Micrometer Observation/Tracing và các tích hợp observability tương ứng của Spring AI có thể giúp thu thập thời gian, token và các span của pipeline tùy phiên bản/cấu hình. Tên metric hoặc span cụ thể có thể thay đổi theo phiên bản; khi triển khai cần kiểm tra dữ liệu đo **thực tế** và tránh mặc định rằng mọi lời gọi đều có usage/cost đầy đủ. Chi phí thường được **ước tính** từ số token và bảng giá ứng với model, ngày áp dụng.
+Micrometer Observation/Tracing and corresponding Spring AI observability integrations can help capture timings, tokens, and pipeline spans depending on version and configuration. Specific metric or span names may vary across versions; when implementing, inspect the **actual** measured telemetry and avoid assuming every call carries full usage/cost fields. Cost is typically **estimated** from token counts and the pricing table for the applicable model and effective date.
 
-Ví dụ đọc kết quả sau khi đổi pipeline:
+Example of reading results after a pipeline change:
 
-| Chỉ số trên cùng bộ test | Bản A | Bản B | Nhận xét |
+| Metric on the Same Test Suite | Version A | Version B | Notes |
 | --- | ---: | ---: | --- |
-| `Recall@5` | 0,82 | 0,92 | Lấy được nhiều bằng chứng chuẩn hơn |
-| Groundedness đạt rubric `2` | 0,88 | 0,76 | Câu trả lời lại ít bám vào nguồn hơn |
-| p95 latency (giây) | 2,1 | 3,4 | Chậm hơn ở nhóm yêu cầu dài |
-| Token đầu vào trung bình | 1.200 | 2.300 | Context có thể bị phình to |
+| `Recall@5` | 0.82 | 0.92 | Retrieves more ground-truth evidence |
+| Groundedness scoring rubric `2` | 0.88 | 0.76 | Answers are actually less faithful to sources |
+| p95 latency (seconds) | 2.1 | 3.4 | Slower on long-request groups |
+| Average input tokens | 1,200 | 2,300 | Context may have bloated |
 
-Các số trên hoàn toàn **giả định**. Chúng gợi ý cần kiểm tra prompt/context ở bản B và dấu hiệu nhiễu do thêm tài liệu; không thể khẳng định nguyên nhân chỉ từ bốn chỉ số tổng hợp.
+The numbers above are purely **hypothetical**. They suggest inspecting the prompt/context in version B and checking for noise introduced by extra documents; you cannot assert the root cause from four aggregate numbers alone.
 
-**Quy tắc vận hành:** Không log bí mật, thông tin cá nhân, API key hoặc nội dung nhạy cảm tùy tiện vào traces. Dùng ID, metadata đã làm sạch, lấy mẫu có kiểm soát và phân quyền khi cần xem văn bản nguồn.
+**Operational rule:** Never log secrets, personal data, API keys, or sensitive content indiscriminately into traces. Use IDs, sanitized metadata, controlled sampling, and access controls when viewing source text is necessary.
 
-## 9. Thiết kế một quy trình regression evaluation
+## 9. Designing a Regression Evaluation Workflow
 
-Một quy trình tối thiểu để đánh giá trước khi thay prompt, model, cách chunk hoặc retrieval:
+A minimal workflow to evaluate before changing prompts, models, chunking, or retrieval:
 
-1. **Chốt bộ test và corpus:** Tách dữ liệu thử nghiệm khỏi ví dụ dùng để tinh chỉnh. Có câu hỏi đơn nguồn, đa nguồn, nhiễu, không trả lời được, mâu thuẫn phiên bản, cách diễn đạt tiếng Việt khác nhau.
-2. **Chạy retrieval độc lập:** Lưu `topK` và context thực gửi; tính các metric theo từng nhóm câu hỏi, đặc biệt `Recall@K` cho ca đa nguồn.
-3. **Chạy generation có kiểm soát:** Cùng câu hỏi và rubric; đo relevance, groundedness, correctness, completeness, citation accuracy; dành các ca khó cho người duyệt.
-4. **Chẩn đoán các trường hợp thất bại:** So sánh retrieved context với oracle context, truy dấu chỗ mất bằng chứng, đối chiếu prompt/model/index version.
-5. **So sánh baseline và bản thử:** Xem độ thay đổi theo tầng, phân phối lỗi, p50/p95 latency, token/cost. Không tuyên bố cải thiện chỉ nhờ một vài ví dụ đẹp.
-6. **Đặt ngưỡng theo yêu cầu nghiệp vụ:** Chẳng hạn một tác vụ tư vấn chính sách cần groundedness và citation cao hơn tác vụ gợi ý ý tưởng. Ngưỡng phải dựa trên tập test thực tế và mức rủi ro chấp nhận được, không có con số phổ quát.
+1. **Freeze the test suite and corpus:** Separate test data from examples used for tuning. Include single-source, multi-source, noisy, unanswerable, version-conflict, and varied-phrasing questions.
+2. **Run retrieval independently:** Save `topK` and actual sent context; compute metrics per question group, especially `Recall@K` for multi-source cases.
+3. **Run generation under controlled conditions:** Same questions and rubric; measure relevance, groundedness, correctness, completeness, and citation accuracy; reserve hard cases for human review.
+4. **Diagnose failure cases:** Compare retrieved context against oracle context, trace where evidence was lost, and cross-reference prompt/model/index versions.
+5. **Compare baseline and candidate:** Inspect layer-by-layer deltas, error distributions, p50/p95 latency, and tokens/cost. Do not claim improvement based on a handful of nice examples.
+6. **Set thresholds by business requirements:** For instance, a policy advisory task requires higher groundedness and citation accuracy than a brainstorming task. Thresholds must reflect real test sets and acceptable risk levels—there is no universal number.
 
-Lấy trung bình tổng thể có thể che khuất nhóm lỗi quan trọng: hệ thống đạt `Recall@5` cao nhưng thất bại ở câu hỏi đa nguồn hoặc tài liệu vừa cập nhật. Với bộ test nhỏ, chênh lệch vài phần trăm có thể là nhiễu; nên báo số mẫu, kết quả theo nhóm, mức biến thiên và xem xét chạy lại hoặc kiểm định phù hợp trước khi quyết định.
+Overall averages can mask critical failure cohorts: a system may achieve high `Recall@5` yet fail on multi-source questions or recently updated documents. With small test suites, differences of a few percentage points may be noise; report sample counts, per-group results, and variance, and consider reruns or appropriate significance checks before deciding.
 
-### Checklist khi câu trả lời RAG sai
+### Checklist When a RAG Answer Is Wrong
 
-1. **Có tồn tại bằng chứng trong corpus đang được phép truy cập?** Nếu không, cần sửa dữ liệu hoặc cách từ chối trả lời.
-2. **Retriever có tìm thấy đúng `document/chunk`?** Nếu không, kiểm tra query, chunking, embedding, hybrid search, filter, rerank và `K`.
-3. **Bằng chứng có sống sót đến prompt cuối?** Nếu không, kiểm tra giới hạn token, nén, format và thứ tự context.
-4. **Model có đọc đúng bằng chứng, đủ ý và dẫn nguồn đúng?** Nếu không, kiểm tra prompt, model, cách ràng buộc câu trả lời, chiến lược kiểm chứng.
-5. **Có thể tái hiện bằng trace và version không?** Nếu không, bổ sung dữ liệu quan sát trước khi suy đoán.
+1. **Does the evidence exist in the currently accessible corpus?** If not, fix the data or abstention behavior.
+2. **Did the retriever find the right `document/chunk`?** If not, inspect query, chunking, embedding, hybrid search, filters, reranking, and `K`.
+3. **Did the evidence survive to the final prompt?** If not, inspect token limits, compression, formatting, and context ordering.
+4. **Did the model read the evidence accurately, cover all points, and cite correctly?** If not, inspect the prompt, model, answer constraints, and verification strategy.
+5. **Can it be reproduced via traces and versions?** If not, add observability telemetry before guessing.
 
-## 10. Bài thực hành tự kiểm tra
+## 10. Self-Check Exercise
 
-Với `R = {D01, D02}`, chạy `K = 3`. Cho hai hệ thống:
+With `R = {D01, D02}`, run `K = 3`. Given two systems:
 
-| Hệ thống | Top 3 | Câu trả lời |
+| System | Top 3 | Answer |
 | --- | --- | --- |
-| X | `[D01, D07, D02]` | “Gửi trước 2 ngày, phòng nhân sự duyệt.” |
-| Y | `[D07, D02, D09]` | “Gửi trước ít nhất 3 ngày làm việc; trưởng bộ phận duyệt.” |
+| X | `[D01, D07, D02]` | “Submit 2 days in advance, approved by HR.” |
+| Y | `[D07, D02, D09]` | “Submit at least 3 business days in advance; approved by the department head.” |
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Tính `Precision@3` và `Recall@3` cho X, Y.
-2. Giải thích vì sao không thể xem câu trả lời của Y là grounded đầy đủ.
-3. Đề xuất một thí nghiệm để xác định vấn đề của X nằm ở generation hay khâu tạo context.
+1. Compute `Precision@3` and `Recall@3` for X and Y.
+2. Explain why Y's answer cannot be considered fully grounded.
+3. Propose an experiment to determine whether X's problem lies in generation or context assembly.
 
-### Đáp án gợi ý
+### Suggested Answers
 
-- **X:** `Precision@3 = 2/3`, `Recall@3 = 2/2 = 1`. Retrieval đủ hai nguồn; câu trả lời sai cả thời hạn lẫn người duyệt, vì vậy cần kiểm tra context thực gửi và generation.
-- **Y:** `Precision@3 = 1/3`, `Recall@3 = 1/2`. Thiếu `D01` nên tuy câu trả lời trùng đáp án chuẩn, mệnh đề “3 ngày làm việc” không có bằng chứng trong context.
-- **Thí nghiệm:** Đối chiếu context thực của X với `D01, D02`; chạy cùng model/prompt một lần với context thực và một lần với oracle context. Nếu cả hai có đủ bằng chứng mà vẫn sai, tập trung vào generation; nếu context thực bị cắt mất nguồn, tập trung vào bước ghép context.
+- **X:** `Precision@3 = 2/3`, `Recall@3 = 2/2 = 1`. Retrieval found both sources; the answer got both the deadline and approver wrong, so inspect the actual sent context and generation.
+- **Y:** `Precision@3 = 1/3`, `Recall@3 = 1/2`. `D01` is missing, so even though the answer matches the reference answer, the claim “3 business days” has no evidence in the context.
+- **Experiment:** Compare X's actual context against `D01, D02`; run the same model/prompt once with the actual context and once with the oracle context. If both have full evidence and still fail, focus on generation; if the actual context truncated a source, focus on context assembly.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Retrieval quality:** *Tìm được đúng và đủ bằng chứng hay chưa?* Đo trên tài liệu/chunk truy xuất, điển hình bằng `Recall@K`, `Precision@K` và thứ hạng.
-- **Generation quality:** *Câu trả lời có đúng câu hỏi, đúng thông tin, đủ ý và bám sát nguồn đã được cấp không?* Đo trên câu trả lời với rubric và đáp án/ngữ cảnh tham chiếu.
-- **End-to-end quality:** *Toàn bộ trải nghiệm có đáp ứng chất lượng, độ trễ và chi phí không?* Đo cả kết quả tác vụ và vận hành.
-- **Để sửa đúng lỗi:** lưu kết quả ở từng ranh giới pipeline, so sánh retrieved context với oracle context, và gắn kết evaluation với metrics/traces theo phiên bản.
+- **Retrieval quality:** *Was the right and complete evidence found?* Measured on retrieved documents/chunks, typically using `Recall@K`, `Precision@K`, and rank metrics.
+- **Generation quality:** *Does the answer address the question, stay factually accurate, cover all required points, and stay faithful to the provided sources?* Measured on the generated answer using a rubric and reference answers/contexts.
+- **End-to-end quality:** *Does the overall experience meet quality, latency, and cost expectations?* Measured across both task outcomes and operational telemetry.
+- **To fix the right bug:** record outputs at every pipeline boundary, compare retrieved context with oracle context, and link evaluation with versioned metrics/traces.

@@ -1,12 +1,12 @@
-# Luồng xử lý từ Repository qua Template đến Adapter
+# Processing Flow from Repository through Template to Adapter
 
-Spring Data KeyValue tổ chức việc truy cập dữ liệu theo một chuỗi lớp rõ ràng: ứng dụng gọi **Repository**, Repository chuyển thao tác xuống **KeyValueTemplate**, rồi Template ủy quyền cho **KeyValueAdapter** để đọc hoặc ghi vào nơi lưu trữ thực tế. Mỗi lớp có một trách nhiệm riêng, nhờ đó mã nghiệp vụ có thể làm việc với entity và repository mà không cần phụ thuộc trực tiếp vào cấu trúc của kho khóa–giá trị.
+Spring Data KeyValue organizes data access along a clear chain of layers: the application calls a **Repository**, the Repository passes the operation down to **KeyValueTemplate**, and the Template delegates to **KeyValueAdapter** to read from or write to the actual storage location. Each layer has a distinct responsibility, allowing business code to work with entities and repositories without depending directly on the structure of the key–value store.
 
-Trong module `SPRING_DATA_KEY_VALUE`, luồng này là nền tảng để hiểu cách entity được gắn với keyspace và key, cách các phương thức repository được thực thi, cũng như vị trí cần mở rộng khi muốn thay Map trong bộ nhớ bằng một adapter khác. `Spring Data KeyValue` cung cấp hạ tầng và hợp đồng truy cập; độ bền dữ liệu, khả năng truy vấn và đặc tính vận hành cuối cùng phụ thuộc vào adapter được cấu hình.
+In the `SPRING_DATA_KEY_VALUE` module, this flow is foundational to understanding how entities are bound to keyspaces and keys, how repository methods are executed, and where to extend when you want to replace an in-memory Map with another adapter. `Spring Data KeyValue` provides the infrastructure and access contract; data durability, querying capabilities, and operational characteristics ultimately depend on the configured adapter.
 
-## 1. Ba lớp chính và trách nhiệm của chúng
+## 1. The Three Core Layers and Their Responsibilities
 
-Một kho khóa–giá trị có thể được hình dung bằng cấu trúc hai cấp:
+A key–value store can be visualized as a two-level structure:
 
 ```text
 keyspace
@@ -15,19 +15,19 @@ keyspace
   └── key C -> value C
 ```
 
-Keyspace nhóm các bản ghi cùng loại hoặc cùng mục đích. Key định danh một bản ghi bên trong keyspace. Value là đối tượng hoặc dữ liệu mà adapter lưu trữ. Trong Spring Data KeyValue, ba lớp tham gia vào việc ánh xạ cấu trúc này như sau:
+A keyspace groups records of the same type or purpose. A key identifies a record inside a keyspace. A value is the object or data stored by the adapter. In Spring Data KeyValue, the three layers participate in mapping this structure as follows:
 
-| Lớp | Trách nhiệm | Điều mà lớp gọi quan tâm |
+| Layer | Responsibility | What the caller cares about |
 |---|---|---|
-| Repository | Cung cấp API hướng miền như `save`, `findById`, `deleteById` và các phương thức truy vấn dẫn xuất | Entity, ID và điều kiện truy vấn |
-| `KeyValueTemplate` | Điều phối thao tác, sử dụng metadata và mapping để xác định keyspace, ID, kiểu dữ liệu và cách thực hiện truy vấn | Hợp đồng thao tác ở mức Spring Data KeyValue |
-| `KeyValueAdapter` | Thực hiện thao tác trên kho dữ liệu cụ thể | Cách lưu, tìm, đếm và xóa dữ liệu trong backend |
+| Repository | Provides domain-oriented APIs such as `save`, `findById`, `deleteById`, and derived query methods | Entity, ID, and query criteria |
+| `KeyValueTemplate` | Coordinates operations, using metadata and mapping to determine keyspace, ID, data type, and how to execute queries | Operation contract at the Spring Data KeyValue level |
+| `KeyValueAdapter` | Executes operations against a concrete data store | How to store, find, count, and delete data in the backend |
 
-`KeyValueOperations` là hợp đồng thao tác mà `KeyValueTemplate` triển khai. Repository có thể dựa vào hợp đồng này thay vì gắn chặt với một adapter cụ thể. `KeyValueAdapter` là điểm nối tới backend; `MapKeyValueAdapter` là một triển khai dùng cấu trúc Map trong bộ nhớ.
+`KeyValueOperations` is the operation contract that `KeyValueTemplate` implements. Repositories can rely on this contract instead of coupling tightly to a concrete adapter. `KeyValueAdapter` is the connection point to the backend; `MapKeyValueAdapter` is an implementation backed by an in-memory Map structure.
 
-## 2. Repository: điểm vào từ mã nghiệp vụ
+## 2. Repository: Entry Point from Business Code
 
-Repository che giấu phần lớn chi tiết truy cập dữ liệu. Ứng dụng khai báo một interface theo kiểu dữ liệu miền và kiểu ID:
+Repositories hide most data access details. The application declares an interface parameterized by the domain type and ID type:
 
 ```java
 import java.util.List;
@@ -41,7 +41,7 @@ public interface CustomerRepository
 }
 ```
 
-Entity mô tả dữ liệu cần lưu. `@Id` đánh dấu thuộc tính dùng làm key; `@KeySpace` có thể được dùng để khai báo keyspace cho entity:
+The entity describes the data to be stored. `@Id` marks the property used as the key; `@KeySpace` can be used to declare the keyspace for the entity:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -79,55 +79,55 @@ public class Customer {
 }
 ```
 
-Khi ứng dụng gọi `customerRepository.save(customer)`, nó chỉ cần biết hợp đồng Repository. Nó không cần biết dữ liệu được lưu trong Map hay trong một backend khác. Tương tự, lời gọi `findById` không phải tự xây dựng thao tác lấy value từ Map.
+When the application calls `customerRepository.save(customer)`, it only needs to know the Repository contract. It does not need to know whether the data is stored in a Map or in another backend. Similarly, calling `findById` does not require manually constructing an operation to retrieve the value from a Map.
 
-### Repository được tạo như thế nào?
+### How Is a Repository Created?
 
-Spring Data dùng hạ tầng repository để tạo proxy cho interface. Cấu hình repository của module cụ thể đăng ký factory tương ứng; với cấu hình Map, `@EnableMapRepositories` là một cách bật Map repositories. Factory tạo proxy và gắn các thao tác CRUD cơ bản với phần triển khai repository của KeyValue, thường là `SimpleKeyValueRepository`.
+Spring Data uses its repository infrastructure to create a proxy for the interface. A module-specific repository configuration registers the corresponding factory; with Map configuration, `@EnableMapRepositories` is one way to enable Map repositories. The factory creates the proxy and connects basic CRUD operations to the KeyValue repository implementation, typically `SimpleKeyValueRepository`.
 
-Khi proxy nhận một lời gọi, hạ tầng phân loại lời gọi đó:
+When the proxy receives a call, the infrastructure classifies that call:
 
-- Phương thức CRUD đã được định nghĩa trong repository base được chuyển tới phần triển khai CRUD.
-- Phương thức truy vấn dẫn xuất như `findByTier` được phân tích từ tên phương thức và tạo thành đối tượng truy vấn phù hợp.
-- Phương thức tùy chỉnh được xử lý theo cơ chế mở rộng mà repository đã cấu hình.
+- CRUD methods already defined in the base repository are routed to the CRUD implementation.
+- Derived query methods such as `findByTier` are parsed from the method name and turned into an appropriate query object.
+- Custom methods are handled according to the extension mechanism configured on the repository.
 
-Vì vậy, Repository là lớp API dành cho ứng dụng và là nơi Spring Data kết nối phương thức được khai báo với logic thực thi.
+Thus, the Repository is the API layer for the application and the place where Spring Data connects declared methods to execution logic.
 
-## 3. KeyValueTemplate: điều phối thao tác và mapping
+## 3. KeyValueTemplate: Coordinating Operations and Mapping
 
-`KeyValueTemplate` triển khai `KeyValueOperations` và nhận một `KeyValueAdapter` làm thành phần thực thi lưu trữ. Template đứng giữa Repository và adapter để các lớp phía trên không phải tự quản lý chi tiết backend.
+`KeyValueTemplate` implements `KeyValueOperations` and takes a `KeyValueAdapter` as the component that executes storage. The Template sits between the Repository and the adapter so higher layers do not have to manage backend details themselves.
 
-Trong một thao tác, Template phối hợp với metadata của entity và cơ chế mapping của Spring Data để xác định thông tin cần thiết, chẳng hạn:
+During an operation, the Template works with entity metadata and Spring Data's mapping mechanism to determine the required information, such as:
 
-- **Kiểu entity:** kiểu đối tượng mà thao tác đang đọc hoặc ghi.
-- **Keyspace:** vùng dữ liệu chứa các bản ghi của entity.
-- **ID:** key dùng để định vị một bản ghi trong keyspace.
-- **Kiểu kết quả:** kiểu đối tượng cần trả về sau khi adapter thực hiện thao tác.
-- **Thông tin truy vấn:** điều kiện, phân trang hoặc sắp xếp nếu API và adapter đang dùng hỗ trợ.
+- **Entity type:** the type of object being read or written by the operation.
+- **Keyspace:** the data region containing records of the entity.
+- **ID:** the key used to locate a record in the keyspace.
+- **Result type:** the object type to return after the adapter performs the operation.
+- **Query information:** conditions, pagination, or sorting if supported by the active API and adapter.
 
-Template sau đó gọi các thao tác tương ứng trên `KeyValueAdapter`. Với thao tác ghi, adapter nhận keyspace, key và value theo hợp đồng của nó. Với thao tác đọc, adapter trả dữ liệu để Template phối hợp mapping và tạo kết quả ở kiểu mà Repository mong đợi.
+The Template then invokes the corresponding operations on `KeyValueAdapter`. For writes, the adapter receives the keyspace, key, and value according to its contract. For reads, the adapter returns data so the Template can coordinate mapping and produce a result of the type expected by the Repository.
 
-Điểm quan trọng là `KeyValueTemplate` không phải một kho dữ liệu độc lập. Nó là lớp điều phối thao tác. Thay adapter có thể thay đổi nơi dữ liệu được lưu mà không buộc mã nghiệp vụ phải thay toàn bộ cách gọi Repository.
+The key point is that `KeyValueTemplate` is not a standalone data store. It is an operation coordinator. Swapping adapters can change where data is stored without forcing business code to rewrite all its Repository calls.
 
-### Khi nào gọi Repository, khi nào dùng Template trực tiếp?
+### When to Call the Repository vs. Using the Template Directly?
 
-Repository phù hợp với mã nghiệp vụ thường ngày vì nó diễn đạt thao tác bằng ngôn ngữ miền và kiểu dữ liệu cụ thể. `KeyValueTemplate` hữu ích khi cần thao tác linh hoạt hơn ở tầng hạ tầng, chẳng hạn một thành phần cần truy cập keyspace động hoặc thực hiện thao tác tổng quát mà không phù hợp với một repository entity cố định.
+Repositories fit everyday business code because they express operations in domain language and concrete types. `KeyValueTemplate` is useful when more flexible operations are needed at the infrastructure layer, such as a component that needs dynamic keyspace access or performs generic operations that do not fit a fixed-entity repository.
 
-Nếu dùng Template trực tiếp, thành phần gọi phải hiểu rõ keyspace, ID, kiểu dữ liệu và hợp đồng của thao tác. Vì thế, nên giữ việc sử dụng Template ở tầng cần điều phối lưu trữ; phần lớn dịch vụ nghiệp vụ vẫn nên phụ thuộc vào Repository.
+If using the Template directly, the caller must clearly understand the keyspace, ID, data type, and operation contract. Therefore, direct Template usage should generally stay in layers responsible for storage coordination; most business services should still depend on a Repository.
 
-## 4. KeyValueAdapter: cổng kết nối tới nơi lưu trữ
+## 4. KeyValueAdapter: Gateway to Storage
 
-`KeyValueAdapter` định nghĩa hợp đồng mà Template sử dụng để tương tác với backend. Các thao tác ở tầng này tương ứng với những nhu cầu lưu trữ cơ bản như đặt value theo key, lấy value, kiểm tra sự tồn tại, xóa, liệt kê hoặc truy vấn dữ liệu trong một keyspace.
+`KeyValueAdapter` defines the contract that the Template uses to interact with the backend. Operations at this layer correspond to basic storage needs such as putting a value by key, getting a value, checking existence, deleting, listing, or querying data within a keyspace.
 
-`MapKeyValueAdapter` hiện thực hợp đồng đó bằng Map trong bộ nhớ. Ở mức khái niệm, dữ liệu được tổ chức thành các nhóm keyspace, mỗi nhóm chứa các cặp key–value. Adapter chuyển yêu cầu từ Template thành thao tác trên cấu trúc Map tương ứng.
+`MapKeyValueAdapter` implements that contract using an in-memory Map. Conceptually, data is organized into keyspace groups, each containing key–value pairs. The adapter translates requests from the Template into operations on the corresponding Map structure.
 
-Ví dụ, khi lưu một `Customer` có ID là `C-100` trong keyspace `customers`, adapter cần đặt value tại vị trí tương ứng với cặp `(customers, C-100)`. Khi tìm lại theo ID, adapter tra cứu cùng keyspace và key đó. Cách tổ chức cụ thể bên trong adapter thuộc về triển khai; Repository không cần truy cập trực tiếp vào Map.
+For example, when saving a `Customer` with ID `C-100` in keyspace `customers`, the adapter must place the value at the location corresponding to the pair `(customers, C-100)`. When looking it up by ID, the adapter looks up that same keyspace and key. The concrete internal organization inside the adapter belongs to the implementation; the Repository does not need direct access to the Map.
 
-Một adapter khác có thể chuyển cùng yêu cầu sang một kho lưu trữ riêng. Adapter đó phải thực hiện đúng hợp đồng mà Template trông đợi, bao gồm cả cách diễn giải truy vấn và cách trả kết quả. Đây là ranh giới mở rộng quan trọng của Spring Data KeyValue.
+Another adapter can forward the same requests to a different store. That adapter must satisfy the contract expected by the Template, including how queries are interpreted and how results are returned. This is a critical extension boundary in Spring Data KeyValue.
 
-## 5. Theo dấu một thao tác ghi
+## 5. Tracing a Write Operation
 
-Xét đoạn mã sau:
+Consider the following code:
 
 ```java
 Customer customer = new Customer(
@@ -139,15 +139,15 @@ Customer customer = new Customer(
 Customer saved = customerRepository.save(customer);
 ```
 
-Luồng xử lý có thể mô tả theo các bước:
+The processing flow can be described in the following steps:
 
-1. Ứng dụng gọi `save` trên `CustomerRepository`.
-2. Repository proxy nhận lời gọi và chuyển thao tác tới phần triển khai CRUD của KeyValue repository.
-3. Phần triển khai repository sử dụng `KeyValueOperations` để yêu cầu lưu entity.
-4. `KeyValueTemplate` xác định metadata của `Customer`, bao gồm keyspace `customers` và ID `C-100`.
-5. Template gọi thao tác ghi tương ứng trên `KeyValueAdapter`.
-6. Adapter thực hiện việc đặt value vào backend. Với `MapKeyValueAdapter`, thao tác diễn ra trên Map trong bộ nhớ.
-7. Kết quả được trả ngược qua Template và Repository về cho ứng dụng.
+1. The application calls `save` on `CustomerRepository`.
+2. The repository proxy receives the call and delegates the operation to the KeyValue repository CRUD implementation.
+3. The repository implementation uses `KeyValueOperations` to request saving the entity.
+4. `KeyValueTemplate` resolves `Customer` metadata, including the `customers` keyspace and the `C-100` ID.
+5. The Template invokes the corresponding write operation on `KeyValueAdapter`.
+6. The adapter writes the value into the backend. With `MapKeyValueAdapter`, this happens on an in-memory Map.
+7. The result is returned back through the Template and Repository to the application.
 
 ```mermaid
 sequenceDiagram
@@ -160,24 +160,24 @@ sequenceDiagram
 
     App->>Repo: save(customer)
     Repo->>Base: dispatch CRUD call
-    Base->>Template: yêu cầu lưu entity
-    Template->>Template: đọc metadata, keyspace, ID
-    Template->>Adapter: thao tác ghi(keyspace, ID, value)
-    Adapter->>Store: ghi dữ liệu
-    Store-->>Adapter: kết quả thao tác
-    Adapter-->>Template: kết quả
-    Template-->>Base: entity đã xử lý
-    Base-->>Repo: kết quả save
+    Base->>Template: request to save entity
+    Template->>Template: read metadata, keyspace, ID
+    Template->>Adapter: write operation(keyspace, ID, value)
+    Adapter->>Store: write data
+    Store-->>Adapter: operation result
+    Adapter-->>Template: result
+    Template-->>Base: processed entity
+    Base-->>Repo: save result
     Repo-->>App: saved customer
 ```
 
-Sơ đồ thể hiện ranh giới trách nhiệm. Tên thao tác nội bộ và chi tiết chuyển đổi có thể khác theo phiên bản Spring Data hoặc adapter, nhưng hướng phụ thuộc vẫn là Repository → Template → Adapter → backend.
+The diagram illustrates responsibility boundaries. Internal operation names and conversion details may vary by Spring Data version or adapter, but the dependency direction remains Repository → Template → Adapter → backend.
 
-## 6. Theo dấu thao tác đọc và truy vấn
+## 6. Tracing Read and Query Operations
 
-### Tìm theo ID
+### Finding by ID
 
-Khi gọi:
+When calling:
 
 ```java
 import java.util.Optional;
@@ -185,37 +185,37 @@ import java.util.Optional;
 Optional<Customer> result = customerRepository.findById("C-100");
 ```
 
-Repository chuyển yêu cầu tìm kiếm xuống Template cùng thông tin entity. Template xác định keyspace và kiểu dữ liệu, sau đó yêu cầu adapter lấy value theo key `C-100`. Nếu có dữ liệu, kết quả được ánh xạ về `Customer` và trả lên dưới dạng `Optional`; nếu không có, Repository trả `Optional.empty()`.
+The Repository forwards the lookup request down to the Template along with entity information. The Template resolves the keyspace and data type, then asks the adapter to retrieve the value for key `C-100`. If data is present, the result is mapped back to `Customer` and returned as an `Optional`; if not present, the Repository returns `Optional.empty()`.
 
-### Truy vấn dẫn xuất
+### Derived Queries
 
-Với phương thức:
+With the method:
 
 ```java
 List<Customer> findByTier(String tier);
 ```
 
-Spring Data phân tích tên phương thức để nhận diện thuộc tính `tier` và điều kiện tìm kiếm tương ứng. Hạ tầng repository tạo đối tượng truy vấn, rồi chuyển yêu cầu đó qua `KeyValueOperations`. Template chuyển tiếp truy vấn tới adapter để tìm các value phù hợp trong keyspace `customers`. Kết quả được chuyển về kiểu `Customer` và trả thành danh sách.
+Spring Data parses the method name to identify the `tier` property and corresponding search condition. The repository infrastructure builds a query object and passes that request through `KeyValueOperations`. The Template forwards the query to the adapter to find matching values in the `customers` keyspace. Results are converted to `Customer` and returned as a list.
 
-Khả năng thực thi truy vấn phụ thuộc vào query abstraction và năng lực của adapter. Một adapter có thể hỗ trợ nhiều phép lọc hiệu quả; adapter đơn giản có thể phải duyệt dữ liệu trong keyspace. Vì vậy, không nên suy ra rằng mọi truy vấn dẫn xuất đều có chi phí hoặc khả năng tối ưu giống nhau trên mọi backend.
+Query execution capabilities depend on the query abstraction and the adapter's capabilities. One adapter may support many filters efficiently; a simple adapter may have to scan entries in the keyspace. Therefore, you should not assume that every derived query has the same cost or optimization capability across all backends.
 
-### Xóa theo ID
+### Deleting by ID
 
-Với `customerRepository.deleteById("C-100")`, Repository chuyển yêu cầu xóa xuống Template. Template xác định keyspace và ID, sau đó adapter xóa value tương ứng. Khi thao tác kết thúc, lời gọi quay lại ứng dụng. Cách xử lý ID không tồn tại và lỗi backend phụ thuộc hợp đồng cụ thể của thao tác cùng triển khai adapter.
+With `customerRepository.deleteById("C-100")`, the Repository passes the delete request down to the Template. The Template resolves the keyspace and ID, and the adapter deletes the corresponding value. Once finished, the call returns to the application. How missing IDs and backend errors are handled depends on the specific operation contract and adapter implementation.
 
-## 7. Bảng tổng hợp luồng thao tác
+## 7. Summary Table of Operation Flows
 
-| Yêu cầu từ ứng dụng | Repository xử lý | Template điều phối | Adapter thực hiện |
+| Request from Application | Repository Handling | Template Coordination | Adapter Execution |
 |---|---|---|---|
-| `save(entity)` | Nhận entity và gọi API lưu trữ | Xác định metadata, keyspace và ID; điều phối ghi | Đặt value theo key trong keyspace |
-| `findById(id)` | Nhận ID và kiểu entity | Xác định keyspace, yêu cầu đọc và ánh xạ kết quả | Lấy value theo key |
-| `findByTier(value)` | Phân tích phương thức truy vấn dẫn xuất | Chuyển truy vấn cùng keyspace và kiểu kết quả | Tìm các value thỏa điều kiện theo năng lực adapter |
-| `deleteById(id)` | Nhận yêu cầu xóa | Xác định keyspace và ID, điều phối xóa | Xóa value theo key |
+| `save(entity)` | Receives entity and calls storage API | Resolves metadata, keyspace, and ID; coordinates write | Stores value under key in keyspace |
+| `findById(id)` | Receives ID and entity type | Resolves keyspace, requests read, and maps result | Retrieves value by key |
+| `findByTier(value)` | Parses derived query method | Passes query with keyspace and result type | Finds values matching conditions according to adapter capability |
+| `deleteById(id)` | Receives delete request | Resolves keyspace and ID, coordinates delete | Deletes value by key |
 
-Luồng chung có thể tóm tắt như sau:
+The overall flow can be summarized as follows:
 
 ```text
-Mã nghiệp vụ
+Business code
     |
     v
 Repository proxy
@@ -233,54 +233,53 @@ KeyValueTemplate
 KeyValueAdapter
     |
     v
-Backend (Map hoặc kho lưu trữ khác)
+Backend (Map or other data store)
 ```
 
-Kết quả đọc đi ngược từ backend qua Adapter và Template, sau đó được Repository trả về cho ứng dụng.
+Read results flow back from the backend through the Adapter and Template, and are then returned by the Repository to the application.
 
-## 8. Mở rộng bằng adapter khác
+## 8. Extending with Another Adapter
 
-Khi muốn thay Map trong bộ nhớ bằng một backend khác, điểm mở rộng nằm ở `KeyValueAdapter` và cấu hình tạo `KeyValueTemplate`/repository tương ứng. Một adapter tùy chỉnh cần giải quyết các trách nhiệm sau:
+When you want to replace the in-memory Map with another backend, the extension point lies in `KeyValueAdapter` and the configuration that creates the corresponding `KeyValueTemplate`/repositories. A custom adapter needs to address the following responsibilities:
 
-1. Ánh xạ keyspace và key của Spring Data sang cách định danh trong backend.
-2. Thực hiện các thao tác đọc, ghi, kiểm tra, xóa và đếm theo hợp đồng adapter.
-3. Diễn giải hoặc chuyển tiếp truy vấn mà Template gửi xuống; xác định rõ những kiểu điều kiện mà backend hỗ trợ.
-4. Chuyển lỗi backend thành lỗi phù hợp với tầng truy cập dữ liệu và giữ nhất quán cách báo lỗi.
-5. Xử lý kết quả sao cho Template có thể ánh xạ về kiểu entity được yêu cầu.
+1. Map Spring Data's keyspace and key to identifiers in the backend.
+2. Implement read, write, existence check, delete, and count operations according to the adapter contract.
+3. Interpret or forward queries sent down by the Template; clearly define which condition types the backend supports.
+4. Translate backend errors into errors appropriate for the data access layer and maintain consistent error reporting.
+5. Handle results so the Template can map them back to the requested entity type.
 
-Sau khi có adapter, cấu hình hạ tầng cần cung cấp adapter đó cho Template và kết nối repository factory với Template tương ứng. Tên lớp cấu hình và cách đăng ký bean phụ thuộc vào module tích hợp và phiên bản Spring Data đang sử dụng.
+Once you have an adapter, infrastructure configuration must supply that adapter to the Template and wire the repository factory to the corresponding Template. Exact configuration class names and bean registration styles depend on the integration module and Spring Data version in use.
 
-Không nên xem việc triển khai một vài thao tác `put` và `get` là đủ để có một adapter hoàn chỉnh. Cần xem xét cả truy vấn, xóa, đếm, liệt kê keyspace, hành vi khi key không tồn tại và cách xử lý lỗi. Nếu backend không hỗ trợ một khả năng truy vấn nào đó, giới hạn ấy cần được thể hiện rõ trong adapter và thiết kế repository.
+Implementing just a few `put` and `get` operations should not be considered sufficient for a complete adapter. You must also account for queries, deletes, counts, keyspace enumeration, behavior when a key does not exist, and error handling. If the backend does not support a given query capability, that limitation must be reflected clearly in the adapter and repository design.
 
-## 9. Cách xác định lỗi nằm ở lớp nào
+## 9. How to Identify Which Layer Has an Error
 
-Khi thao tác repository không cho kết quả mong đợi, có thể lần theo chuỗi phụ thuộc:
+When a repository operation does not produce the expected result, you can trace down the dependency chain:
 
-| Triệu chứng | Lớp cần kiểm tra trước | Nội dung cần xác minh |
+| Symptom | Layer to Check First | What to Verify |
 |---|---|---|
-| Repository không được tạo | Repository configuration/factory | Cấu hình bật repository, package scan và adapter/Template được đăng ký |
-| Đọc không thấy bản ghi vừa lưu | Entity metadata và Template | ID thực tế, keyspace, metadata của entity và giá trị truyền khi lưu/đọc có khớp nhau không |
-| Truy vấn dẫn xuất không trả kết quả | Query execution và adapter | Tên thuộc tính, điều kiện được phân tích, cách adapter diễn giải truy vấn và dữ liệu trong keyspace |
-| Backend báo lỗi khi đọc hoặc ghi | Adapter | Kết nối, kiểu dữ liệu, thao tác backend và ánh xạ ngoại lệ |
-| Kết quả không đúng kiểu entity | Template và mapping | Kiểu domain được yêu cầu, metadata và cách chuyển đổi kết quả |
+| Repository is not created | Repository configuration/factory | Repository enabling config, package scanning, and registered adapter/Template |
+| Reading does not find a recently saved record | Entity metadata and Template | Actual ID, keyspace, entity metadata, and whether values passed on save/read match |
+| Derived query returns no results | Query execution and adapter | Property name, parsed condition, how the adapter interprets queries, and data in the keyspace |
+| Backend reports an error on read or write | Adapter | Connection, data types, backend operations, and exception mapping |
+| Result has the wrong entity type | Template and mapping | Requested domain type, metadata, and result conversion |
 
-Việc kiểm tra theo từng lớp giúp khoanh vùng nguyên nhân. Chẳng hạn, nếu `findById` không tìm thấy bản ghi, cần xác minh keyspace và ID trước khi kết luận adapter làm mất dữ liệu. Nếu CRUD hoạt động nhưng truy vấn dẫn xuất sai, cần kiểm tra cách query được chuyển xuống adapter.
+Checking layer by layer helps isolate the root cause. For instance, if `findById` does not find a record, verify the keyspace and ID before concluding that the adapter lost data. If CRUD works but derived queries fail, inspect how the query is passed down to the adapter.
 
-## 10. Giới hạn cần hiểu khi dùng MapKeyValueAdapter
+## 10. Limitations to Understand When Using MapKeyValueAdapter
 
-`MapKeyValueAdapter` hữu ích cho học tập, thử nghiệm và các tình huống dữ liệu tạm thời trong bộ nhớ. Dữ liệu của Map không tự trở thành dữ liệu bền vững sau khi tiến trình dừng. Khởi động lại ứng dụng thường đồng nghĩa với việc trạng thái Map trong tiến trình cũ không còn.
+`MapKeyValueAdapter` is useful for learning, testing, and temporary in-memory data scenarios. Data in the Map does not automatically become durable after the process stops. Restarting the application typically means the Map state from the previous process is gone.
 
-Vòng đời dữ liệu gắn với vòng đời của adapter và Map mà adapter sử dụng. Khi ứng dụng khởi tạo hạ tầng KeyValue, adapter sẵn sàng nhận các thao tác từ Template; trong thời gian ứng dụng chạy, các thao tác lưu, đọc, cập nhật và xóa thay đổi trạng thái Map. Khi tiến trình kết thúc, trạng thái trong bộ nhớ không được tự động ghi thành dữ liệu bền vững. Một lần khởi động mới tạo trạng thái bộ nhớ mới, trừ khi ứng dụng có cơ chế nạp dữ liệu riêng.
+Data lifecycle is tied to the lifecycle of the adapter and the Map it uses. When the application initializes the KeyValue infrastructure, the adapter is ready to receive operations from the Template; while the application runs, save, read, update, and delete operations modify the Map state. When the process terminates, in-memory state is not automatically written out as durable data. A fresh startup creates a fresh in-memory state unless the application has its own data-loading mechanism.
 
-Ngoài độ bền, các đặc tính như chia sẻ dữ liệu giữa nhiều instance, đồng bộ đồng thời, chỉ mục, truy vấn tối ưu, giao dịch và khả năng mở rộng đều phụ thuộc vào adapter/backend. Không nên suy rộng hành vi của Map adapter thành cam kết chung của toàn bộ Spring Data KeyValue.
+Beyond durability, characteristics such as sharing data across multiple instances, concurrent synchronization, indexing, optimized querying, transactions, and scalability all depend on the adapter/backend. Do not generalize the behavior of the Map adapter into a universal guarantee of all of Spring Data KeyValue.
 
-Kiến trúc Repository → Template → Adapter giúp thay đổi backend mà giữ được phần lớn API ở tầng ứng dụng, nhưng không làm các backend trở nên tương đương. Khi thay adapter, cần đánh giá lại ngữ nghĩa truy vấn, hiệu năng, độ bền, tính nhất quán và cách xử lý lỗi.
+The Repository → Template → Adapter architecture allows swapping backends while preserving most of the application-layer API, but it does not make backends equivalent. When changing adapters, re-evaluate query semantics, performance, durability, consistency, and error handling.
 
-## 11. Ghi nhớ
+## 11. Takeaways
 
-- Repository là API hướng miền mà ứng dụng sử dụng; Spring Data tạo proxy để kết nối các lời gọi với phần thực thi tương ứng.
-- `KeyValueTemplate` triển khai `KeyValueOperations`, điều phối thao tác và sử dụng metadata để làm việc với keyspace, ID và kiểu entity.
-- `KeyValueAdapter` là ranh giới giao tiếp với backend. `MapKeyValueAdapter` là một triển khai lưu dữ liệu trong Map ở bộ nhớ.
-- Thao tác ghi, đọc, truy vấn và xóa đều đi qua chuỗi Repository → Template → Adapter.
-- Adapter quyết định đặc tính lưu trữ thực tế. Map adapter phù hợp để học và thử nghiệm, nhưng không cung cấp độ bền dữ liệu sau khi tiến trình kết thúc.
-
+- Repositories are the domain-oriented API used by the application; Spring Data creates proxies to connect calls to the corresponding execution logic.
+- `KeyValueTemplate` implements `KeyValueOperations`, coordinates operations, and uses metadata to work with keyspaces, IDs, and entity types.
+- `KeyValueAdapter` is the communication boundary with the backend. `MapKeyValueAdapter` is an implementation that stores data in an in-memory Map.
+- Write, read, query, and delete operations all flow through the chain Repository → Template → Adapter.
+- The adapter determines actual storage characteristics. The Map adapter is suitable for learning and testing, but does not provide data durability after the process exits.

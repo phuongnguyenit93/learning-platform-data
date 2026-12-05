@@ -1,77 +1,77 @@
-# Retry cùng transaction hay transaction mới trong Spring Batch
+# Retrying in the Same Transaction vs. a New Transaction in Spring Batch
 
-> **Chương:** Retry  
-> **Mục tiêu:** Hiểu lúc nào retry còn có thể thực hiện **trong cùng transaction**, lúc nào phải **rollback rồi thử trong transaction mới**, phân biệt *stateless retry* với *stateful retry* trong chunk processing, và tránh dùng `REQUIRES_NEW` sai cách khi chạy Spring Batch đa luồng hoặc phân tán. Các ví dụ sử dụng **Spring Batch 5.2.x**, **Spring Retry 2.x**, Java 17, Spring JDBC và PostgreSQL.
+> **Chapter:** Retry  
+> **Goal:** Understand when a retry can still execute **in the same transaction** vs. when it must **roll back and retry in a new transaction**, distinguish *stateless retry* from *stateful retry* in chunk processing, and avoid misusing `REQUIRES_NEW` when running Spring Batch multi-threaded or distributed. Examples use **Spring Batch 5.2.x**, **Spring Retry 2.x**, Java 17, Spring JDBC, and PostgreSQL.
 
-## 1. Bài toán: Retry đúng số lần nhưng vẫn thất bại
+## 1. The Problem: Retrying the Right Number of Times Yet Still Failing
 
-Một job nhập hàng triệu giao dịch theo `chunk(100)`. Chunk có 100 item, writer dùng JDBC ghi vào PostgreSQL. Lần ghi đầu gặp deadlock; code bắt exception và gọi lại câu SQL ngay:
+A job imports millions of transactions in `chunk(100)`. A chunk holds 100 items, and the writer uses JDBC to write to PostgreSQL. The first write hits a deadlock; code catches the exception and re-runs the SQL statement immediately:
 
 ```java
-// PHẢN VÍ DỤ — không dùng trong writer của một chunk transaction.
+// ANTI-PATTERN — do not use inside a chunk transaction writer.
 for (int attempt = 0; attempt < 3; attempt++) {
     try {
         jdbcTemplate.update(sql, args);
         break;
     } catch (DataAccessException ex) {
-        // Hy vọng lần sau hết deadlock.
+        // Hoping the deadlock disappears next try.
     }
 }
 ```
 
-Vấn đề: **Transaction hiện tại có thể đã không còn sử dụng được**. Sau một lỗi SQL, PostgreSQL thường đưa transaction vào trạng thái *aborted*, còn Spring transaction management có thể đã đánh dấu nó *rollback-only*. Lần gọi SQL tiếp theo trong cùng transaction có thể thất bại ngay, dù lỗi deadlock ban đầu đã biến mất.
+The problem: **The current transaction may no longer be usable**. After an SQL error, PostgreSQL normally puts the transaction into an *aborted* state, and Spring transaction management may have marked it *rollback-only*. The next SQL call inside that same transaction will fail immediately, even if the original deadlock is gone.
 
-Một lập trình viên khác giải quyết bằng `@Transactional(propagation = REQUIRES_NEW)` trên từng lệnh ghi. Lần thử mới có transaction riêng, nhưng giờ có một rủi ro khác: **dữ liệu ghi có thể commit riêng trước khi chunk/metadata JobRepository commit**, khiến retry/restart sau crash phát lại item đã ghi.
+Another developer solves it by putting `@Transactional(propagation = REQUIRES_NEW)` on each write call. The new try gets its own transaction, yet introduces a different risk: **written rows can commit separately before the chunk/`JobRepository` metadata commits**, causing retries/restarts after a crash to replay already-written items.
 
-Vì vậy có hai câu hỏi **khác nhau**:
+Thus there are two **distinct** questions:
 
-1. **Có thử lại được hay không?** Quyết định bằng phân loại lỗi, retry budget và idempotency.
-2. **Thử lại trong transaction nào?** Quyết định bằng ranh giới rollback, trạng thái resource và cấu trúc retry/transaction.
+1. **Should we retry?** Decided by error classification, retry budget, and idempotency.
+2. **Within which transaction should we retry?** Decided by rollback boundaries, resource state, and retry/transaction structure.
 
-**Quy tắc ưu tiên đối với lỗi writer JDBC có rollback:** Để Spring Batch rollback chunk và thử lại trong một **transaction hợp lệ ở lượt tiếp theo**, thay vì giữ transaction đã hỏng hoặc tự tạo transaction con quanh mọi item.
+**Default rule for JDBC writer errors that roll back:** Let Spring Batch roll back the chunk and retry in a **fresh valid transaction on the next attempt**, rather than clinging to a broken transaction or wrapping every item in child transactions.
 
-## 2. Transaction boundary và retry boundary là gì?
+## 2. What Are Transaction Boundaries and Retry Boundaries?
 
-Một **transaction** là đơn vị nguyên tử của những thay đổi tham gia cùng tài nguyên/giao dịch: tất cả cùng commit hoặc rollback theo hợp đồng. Trong chunk-oriented step tiêu chuẩn:
+A **transaction** is an atomic unit of changes sharing a resource/transaction: all commit or roll back together per contract. In a standard chunk-oriented step:
 
 ```text
 BEGIN chunk transaction
     ItemReader.read() / ItemProcessor.process(...)
     ItemWriter.write(Chunk<...>)
-    cập nhật trạng thái reader/StepExecution khi phù hợp
+    update reader/StepExecution state as appropriate
 COMMIT chunk transaction
 
-Nếu có lỗi cần rollback:
+If an error requires rollback:
     ROLLBACK chunk transaction
-    áp retry/recovery theo policy
+    apply retry/recovery per policy
 ```
 
-Sơ đồ trên giản lược thứ tự nội bộ. Spring Batch có các chi tiết như buffering, stream update, skip scan và stateful retry; **không được suy rằng mọi lần gọi ItemReader đều luôn xảy ra trong cùng transaction trên mọi reader**.
+This diagram simplifies internal ordering. Spring Batch has details such as buffering, stream updates, skip scanning, and stateful retry; **never assume every `ItemReader` call always occurs inside the same transaction across all readers**.
 
-Một **retry boundary** xác định thao tác nào được gọi lại và trạng thái retry nào cần được giữ giữa các attempt.
+A **retry boundary** defines which operation is re-invoked and what retry state must be retained between attempts.
 
-- **Retry nằm trong transaction:** Một outer transaction bao trùm nhiều attempts. Chỉ an toàn khi lỗi có thể được phục hồi mà **không làm hỏng outer transaction**, không đánh dấu rollback-only và không tạo side effect lặp.
-- **Retry nằm ngoài transaction:** Mỗi attempt mở một transaction riêng, thất bại thì rollback rồi trả quyền điều khiển về retry. Attempt kế tiếp dùng transaction mới; phù hợp với lỗi JDBC thường buộc rollback.
-- **Retry xuyên chunk transaction:** Spring Batch dùng stateful retry/recovery phù hợp để tiếp tục xử lý item sau khi chunk đã rollback. Quá trình này phải tôn trọng checkpoint và `StepExecution`.
+- **Retry inside the transaction:** One outer transaction wraps multiple attempts. Safe only when errors can recover **without breaking the outer transaction**, without marking it rollback-only, and without creating duplicate side effects.
+- **Retry outside the transaction:** Each attempt opens a separate transaction, rolls back on failure, and returns control to the retry loop. The next attempt uses a fresh transaction; suits JDBC errors that force rollbacks.
+- **Retry across chunk transactions:** Spring Batch uses stateful retry/recovery to resume item processing after a chunk rolls back. This process must respect checkpoints and `StepExecution`.
 
-### Đừng nhầm các scope
+### Do Not Confuse Scopes
 
-| Scope | Bảo vệ hoặc kiểm soát | Không đồng nghĩa |
+| Scope | Protects or Controls | Does Not Mean |
 | --- | --- | --- |
-| Một chunk transaction | Các writes tham gia transaction đó | Toàn bộ job là một transaction |
-| Một retry context | Lỗi/attempts của thao tác hoặc item | Một kết nối DB duy nhất |
-| Một `StepExecution` | Metadata của một lượt thực thi step | Một worker thread, một transaction |
-| Một `JobInstance` | Danh tính logic của job | Một lần chạy duy nhất; có thể restart |
-| Broker delivery | Một lượt giao `ChunkRequest` | Chunk transaction đã commit hay chưa |
+| One chunk transaction | Writes participating in that transaction | The entire job is one transaction |
+| One retry context | Failures/attempts of an operation or item | A single DB connection |
+| One `StepExecution` | Metadata of one step execution run | One worker thread, one transaction |
+| One `JobInstance` | Logical identity of the job | A single run only; can be restarted |
+| Broker delivery | One delivery of a `ChunkRequest` | Whether the chunk transaction committed |
 
-**Retry transaction mới** không có nghĩa luôn phải có **JobExecution mới**; nhiều lần thử lại có thể xảy ra trong cùng một lần chạy step trước khi JobExecution thất bại.
+**Retrying in a new transaction** does not mean a **new `JobExecution`** is always required; multiple retries can occur inside the same step run before a `JobExecution` fails.
 
-## 3. Hai thứ tự lồng nhau dẫn đến hành vi khác nhau
+## 3. Two Nesting Orders Yield Different Behaviors
 
-Có thể hình dung kết hợp `RETRY` và `TX` theo hai cách:
+You can visualize combining `RETRY` and `TX` in two ways:
 
 ```text
-A. Một TX bao quanh mọi retry attempts:
+A. One TX wrapping all retry attempts:
 
 TX {
     RETRY {
@@ -79,7 +79,7 @@ TX {
     }
 }
 
-B. Retry bao quanh những TX độc lập:
+B. Retry wrapping independent TXs:
 
 RETRY {
     TX {
@@ -88,7 +88,7 @@ RETRY {
 }
 ```
 
-### Mẫu A — Retry cùng outer transaction
+### Pattern A — Retrying Inside the Same Outer Transaction
 
 ```mermaid
 sequenceDiagram
@@ -98,18 +98,18 @@ sequenceDiagram
     C->>TX: BEGIN
     TX->>DB: Attempt 1
     DB-->>TX: SQL error
-    Note over TX,DB: TX có thể đã aborted/rollback-only
-    TX->>DB: Attempt 2 trên cùng TX
-    DB-->>TX: Fail do TX không hợp lệ
+    Note over TX,DB: TX may already be aborted/rollback-only
+    TX->>DB: Attempt 2 on same TX
+    DB-->>TX: Fails due to invalid TX
     TX->>DB: Attempt 3
-    DB-->>TX: Tiếp tục lỗi / không được commit
+    DB-->>TX: Keeps failing / cannot commit
     TX->>TX: ROLLBACK
     TX-->>C: Failure
 ```
 
-**Điểm không an toàn:** Ngay cả khi lần cuối thao tác trả thành công, nếu outer transaction đã `rollback-only`, `commit()` vẫn không thể thành công như mong đợi; Spring có thể phát sinh `UnexpectedRollbackException`.
+**Why this is unsafe:** Even if the final attempt returns normally, if the outer transaction is marked `rollback-only`, `commit()` still cannot succeed as expected; Spring may throw `UnexpectedRollbackException`.
 
-### Mẫu B — Rollback rồi retry bằng transaction mới
+### Pattern B — Rollback Then Retry with a New Transaction
 
 ```mermaid
 sequenceDiagram
@@ -129,11 +129,11 @@ sequenceDiagram
     TM-->>C: Success
 ```
 
-Ở mẫu B, lỗi của `TX1` không làm `TX2` bị đánh dấu rollback-only. Tuy nhiên, nếu lần thử đầu có **side effect bên ngoài TX** đã thành công, retry trên TX2 vẫn có thể nhân đôi side effect ấy; transaction mới không thay thế idempotency.
+In Pattern B, `TX1`'s failure does not mark `TX2` as rollback-only. However, if the first attempt had a **side effect outside TX** that already succeeded, retrying in `TX2` can still duplicate that side effect; a new transaction does not replace idempotency.
 
-## 4. Vì sao PostgreSQL không cho retry SQL trong transaction đã lỗi?
+## 4. Why Does PostgreSQL Forbid Retrying SQL Inside a Failed Transaction?
 
-Ví dụ độc lập để hiểu semantics của PostgreSQL:
+Standalone example to understand PostgreSQL semantics:
 
 ```sql
 BEGIN;
@@ -143,59 +143,59 @@ CREATE TEMP TABLE demo_tx(id BIGINT PRIMARY KEY);
 INSERT INTO demo_tx(id) VALUES (1);
 INSERT INTO demo_tx(id) VALUES (1); -- duplicate key, SQLSTATE 23505
 
--- Nếu vẫn đang trong cùng transaction đã lỗi:
+-- If still inside the same failed transaction:
 INSERT INTO demo_tx(id) VALUES (2);
--- PostgreSQL báo: current transaction is aborted,
+-- PostgreSQL reports: current transaction is aborted,
 -- commands ignored until end of transaction block.
 
 ROLLBACK;
 
--- Sau rollback có thể mở giao dịch khác.
+-- After rollback, another transaction can be opened.
 BEGIN;
 CREATE TEMP TABLE demo_tx(id BIGINT PRIMARY KEY);
 INSERT INTO demo_tx(id) VALUES (2);
 COMMIT;
 ```
 
-**Mã SQL chỉ là thí nghiệm về transaction aborted**, không phải đề xuất retry `duplicate key`: duplicate key do dữ liệu trùng không nên thử lại chỉ vì đổi transaction. Tình huống này minh họa tại sao *transaction hỏng* và *lỗi retryable* là hai thuộc tính khác nhau.
+**This SQL is solely an experiment on aborted transactions**, not a recommendation to retry `duplicate key`: duplicate keys from duplicate data should not be retried merely by switching transactions. This scenario illustrates why *a broken transaction* and *a retryable error* are two separate properties.
 
-Với deadlock, PostgreSQL có thể chọn transaction làm nạn nhân rồi abort transaction ấy (SQLSTATE `40P01`). Muốn thử lại công việc của transaction đã bị abort, cần mở transaction hợp lệ mới.
+On a deadlock, PostgreSQL can pick a transaction as victim and abort it (SQLSTATE `40P01`). To retry the work of an aborted transaction, you must open a fresh valid transaction.
 
-| Lỗi PostgreSQL | Mức retry nên cân nhắc | Transaction hiện tại |
+| PostgreSQL Error | Retry Level to Consider | Current Transaction |
 | --- | --- | --- |
-| Deadlock `40P01` | Retry hữu hạn, ưu tiên sửa lock order | Transaction bị hủy; dùng TX mới |
-| Serialization failure `40001` | Retry **toàn transaction** với snapshot mới | Transaction thất bại |
-| Unique violation `23505` | Thường **non-retryable** hoặc xử lý conflict có chủ đích | Transaction có thể bị aborted nếu không dùng savepoint/`ON CONFLICT` |
-| Bad SQL syntax `42601` | Không retry | Transaction có thể đã lỗi |
-| Connection lost near COMMIT | Outcome **không chắc chắn** | Cần xác minh đã commit trước khi replay |
-| Query không tìm thấy item | Phụ thuộc business semantics | Không nhất thiết là lỗi transaction |
+| Deadlock `40P01` | Bounded retry; prioritize fixing lock order | Transaction aborted; use a new TX |
+| Serialization failure `40001` | Retry **entire transaction** with fresh snapshot | Transaction failed |
+| Unique violation `23505` | Usually **non-retryable** or explicit conflict handling | Transaction may abort unless using savepoint/`ON CONFLICT` |
+| Bad SQL syntax `42601` | Do not retry | Transaction likely aborted |
+| Connection lost near `COMMIT` | Outcome **uncertain** | Must verify commit status before replay |
+| Query finds no item | Depends on business semantics | Not necessarily a transaction error |
 
-**Quyết định retry phải dựa trên nguyên nhân và contract của thao tác**, không dựa đơn thuần vào việc có thể tạo transaction mới.
+**Retry decisions must depend on root cause and operation contract**, not merely on whether you can open a new transaction.
 
-## 5. Khi nào có thể retry trong cùng transaction?
+## 5. When Can You Retry Inside the Same Transaction?
 
-Có những trường hợp retry không nhất thiết cần rollback toàn outer transaction:
+There are cases where retrying does not necessarily require rolling back the entire outer transaction:
 
-1. **Thao tác không tham gia giao dịch đang mở**, ví dụ tính toán thuần trong bộ nhớ không có side effect.
-2. **Lỗi tạm thời ở dịch vụ đọc thuần** bên ngoài DB transaction, nếu operation an toàn lặp và transaction hiện tại không giữ resource quá lâu.
-3. **Thao tác đã được bảo vệ bằng savepoint/nested transaction**, driver và transaction manager hỗ trợ, lỗi được rollback về savepoint và outer transaction còn hợp lệ.
-4. **Lỗi nghiệp vụ không làm hỏng transaction**, được xử lý cục bộ theo semantics đã thiết kế; vẫn phải xem quy tắc rollback của Spring.
+1. **Operation does not participate in the open transaction**, e.g., pure in-memory computation with no side effects.
+2. **Temporary failure in a pure read service** outside the DB transaction, if the operation is safe to repeat and the open transaction does not hold resources too long.
+3. **Operation guarded by a savepoint/nested transaction**, supported by the driver and transaction manager, where the failure rolls back to the savepoint and the outer transaction remains valid.
+4. **Business error that does not taint the transaction**, handled locally per designed semantics; still inspect Spring's rollback rules.
 
-Nhưng “có thể” không đồng nghĩa “nên”. Gọi HTTP trong khi giữ transaction DB mở nhiều giây làm tăng thời gian giữ locks/connections và khiến throughput giảm khi tăng workers.
+However, "possible" does not mean "advisable." Making HTTP calls while holding a DB transaction open for several seconds extends lock/connection hold times and hurts throughput as workers scale.
 
-### Ví dụ tính toán thuần
+### Pure Computation Example
 
 ```java
-// Pseudocode cho một phép tính idempotent không tác động resource.
+// Pseudocode for an idempotent computation touching no resources.
 String normalized = retryTemplate.execute(ctx ->
         normalizeDeterministically(input));
 ```
 
-Nếu `normalizeDeterministically` chỉ đọc dữ liệu bất biến và lỗi vì nguồn phụ trợ tạm thời, retry có thể lặp an toàn. Trong trường hợp này transaction bao quanh phép tính là không cần thiết; đưa nó ra khỏi transaction thường rõ ràng hơn.
+If `normalizeDeterministically` only reads immutable data and fails due to a transient auxiliary source, retry can repeat safely. Here, wrapping the computation in a transaction is unnecessary; keeping it outside the transaction is usually cleaner.
 
-### Trường hợp savepoint không đơn giản như bắt exception
+### Savepoints Are Not as Simple as Catching Exceptions
 
-Với JDBC, savepoint có thể cho phép khôi phục **một đoạn công việc bên trong cùng outer transaction**:
+With JDBC, a savepoint can roll back **a portion of work inside the same outer transaction**:
 
 ```sql
 BEGIN;
@@ -203,69 +203,69 @@ BEGIN;
 INSERT INTO business_table(id) VALUES (10);
 
 SAVEPOINT attempt_point;
-INSERT INTO business_table(id) VALUES (10); -- lỗi duplicate
+INSERT INTO business_table(id) VALUES (10); -- duplicate error
 ROLLBACK TO SAVEPOINT attempt_point;
 
--- Transaction có thể tiếp tục sau rollback về savepoint.
+-- Transaction can continue after rolling back to the savepoint.
 INSERT INTO business_table(id) VALUES (11);
 COMMIT;
 ```
 
-Điều này **không biến duplicate thành retryable**; chỉ minh họa savepoint cô lập lỗi. Trong Spring, dùng `PROPAGATION_NESTED` cần transaction manager và JDBC driver hỗ trợ savepoint; không mặc định có trong mọi JPA/JTA setup. Spring Batch fault-tolerant chunk step cũng **không tự chọn NESTED savepoints cho mọi lỗi writer**.
+This **does not make duplicates retryable**; it only shows savepoints isolating an error. In Spring, using `PROPAGATION_NESTED` requires savepoint support from both the transaction manager and JDBC driver; it is not universally available across all JPA/JTA setups. Nor does a Spring Batch fault-tolerant chunk step **automatically choose `NESTED` savepoints for every writer error**.
 
-## 6. Spring Batch chunk retry: Tại sao stateful retry quan trọng?
+## 6. Spring Batch Chunk Retry: Why Stateful Retry Matters
 
-Trong một `TaskletStep` hướng chunk, transaction được quản lý quanh quá trình xử lý chunk, và framework cần nhớ **item đã lỗi** dù transaction bị rollback.
+In a chunk-oriented `TaskletStep`, transactions wrap chunk processing, and the framework must remember **which item failed** even when the transaction rolls back.
 
-Khái niệm **stateful retry**:
+Concept of **stateful retry**:
 
 ```text
-Lượt A:
+Pass A:
   BEGIN chunk TX1
-  xử lý item E-42 → transient failure
-  lưu thông tin retry của E-42 theo retry context
+  process item E-42 → transient failure
+  save retry info for E-42 in retry context
   ROLLBACK TX1
 
-Lượt B:
-  BEGIN chunk TX2 hợp lệ
-  nhận diện lại item E-42 / retry context
-  nếu còn budget thì retry
-  COMMIT TX2 nếu thành công
+Pass B:
+  BEGIN valid chunk TX2
+  re-identify item E-42 / retry context
+  if budget remains, retry
+  COMMIT TX2 on success
 
-Nếu hết budget:
-  đi theo recovery/skip/fail policy
+If budget exhausted:
+  follow recovery/skip/fail policy
 ```
 
-Spring Batch sử dụng cơ chế stateful retry cho các trường hợp phù hợp ở `process/write`; hạ tầng duy trì context giữa những lần transaction rollback trong quá trình step chạy. Nội dung thực tế còn phụ thuộc reader buffering, lỗi ở pha nào và cách `FaultTolerantChunkProcessor` xử lý.
+Spring Batch uses stateful retry for appropriate `process`/`write` cases; the infrastructure preserves context across transaction rollbacks while the step runs. Exact behavior also depends on reader buffering, failure phase, and how `FaultTolerantChunkProcessor` executes.
 
-**Ý nghĩa:** Khi cần rollback database, không được giữ lỗi SQL trong một transaction hỏng chỉ để hoàn tất vài attempt; **trạng thái retry phải sống qua ranh giới transaction**, còn resource state của transaction cũ được giải phóng.
+**Takeaway:** When a database rollback is required, never trap SQL errors inside a broken transaction just to squeeze in attempts; **retry state must survive across transaction boundaries**, while the old transaction's resources are released.
 
-### Stateless retry khác gì?
+### How Does Stateless Retry Differ?
 
-- **Stateless retry:** Thử lại trong một lời gọi retry, context không nhất thiết phải nhận diện lại item sau rollback. Với thao tác không ảnh hưởng transaction, nó có thể phù hợp.
-- **Stateful retry:** Có danh tính item/retry key và khả năng ghi nhớ attempt giữa những lần lỗi bị ném ra để transaction rollback; hữu ích trong chunk processing.
-- **Không nên suy:** Stateless luôn bằng “một transaction”, hoặc stateful luôn bằng “nhiều JobExecution”. Transaction manager và vị trí đặt retry boundary mới quyết định ranh giới thực tế.
+- **Stateless retry:** Retries within a single retry call; context does not need to re-identify the item after a rollback. Suitable for operations that do not affect transactions.
+- **Stateful retry:** Carries item identity/retry key and remembers attempts across thrown exceptions that roll back transactions; essential in chunk processing.
+- **Never assume:** Stateless always means "one transaction," or stateful always means "multiple `JobExecution`s." The transaction manager and retry boundary placement determine real boundaries.
 
-Ví dụ reader gọi lại `read()` sau một lỗi tạm thời không giống writer phải rollback cả chunk. Đừng áp một mô hình chung cho tất cả read/process/write.
+For instance, a reader calling `read()` again after a brief glitch differs from a writer rolling back an entire chunk. Never force one pattern across all of read/process/write.
 
-### Các extension point liên quan
+### Relevant Extension Points
 
-| Extension point trong Batch 5.2 | Dùng để làm gì? | Cạm bẫy |
+| Extension Point in Batch 5.2 | Purpose | Pitfall |
 | --- | --- | --- |
-| `retry(Class)` | Chọn exception retryable | Quá rộng gây retry cả lỗi dữ liệu |
-| `retryLimit(int)` | Giới hạn số attempts cho item theo policy | Không giới hạn tổng retries toàn job |
-| `backOffPolicy(BackOffPolicy)` | Chờ giữa các lần thử | Không chữa transaction đã aborted |
-| `keyGenerator(KeyGenerator)` | Stable key của item để tra retry context | Item mutable làm nhận dạng sai |
-| `retryContextCache(RetryContextCache)` | Giữ stateful retry context | Mặc định không phải durable restart ledger |
-| `retryPolicy(RetryPolicy)` | Policy tùy biến | Có thể thay thế cơ chế cấu hình limit/backoff của builder |
+| `retry(Class)` | Selects retryable exceptions | Too broad retries data errors too |
+| `retryLimit(int)` | Caps item attempts per policy | Does not cap job-wide total retries |
+| `backOffPolicy(BackOffPolicy)` | Waits between tries | Cannot heal an aborted transaction |
+| `keyGenerator(KeyGenerator)` | Stable item key to look up retry context | Mutable items break identification |
+| `retryContextCache(RetryContextCache)` | Holds stateful retry context | Not a durable restart ledger by default |
+| `retryPolicy(RetryPolicy)` | Custom policy | Can override builder's limit/backoff settings |
 
-**Quan trọng:** `RetryContextCache` thường nằm trong bộ nhớ của worker trong lần chạy step; sau JVM crash/Job restart, không được coi nó là nguồn lưu attempt count bền vững. Để có quota theo event xuyên nhiều ngày, cần business attempt ledger riêng.
+**Important:** `RetryContextCache` normally lives in worker memory during the step run; after a JVM crash or job restart, never treat it as a durable store of attempt counts. For multi-day per-event quotas, build a dedicated business attempt ledger.
 
-## 7. Cấu hình Spring Batch 5.2: Retry writer đúng cách
+## 7. Spring Batch 5.2 Config: Retrying the Writer Properly
 
-Giả sử input có `eventId` bất biến. Database đích cần một hàng cho mỗi event, writer phải idempotent khi chunk được xử lý lại.
+Assume inputs have an immutable `eventId`. The target database expects one row per event, and the writer must be idempotent when chunks reprocess.
 
-Schema PostgreSQL:
+PostgreSQL schema:
 
 ```sql
 CREATE TABLE imported_invoice (
@@ -309,7 +309,7 @@ public class InvoiceWriterConfig {
 }
 ```
 
-Worker step với retry:
+Worker step with retry:
 
 ```java
 package com.example.batch.retrytx;
@@ -356,21 +356,21 @@ public class InvoiceStepConfig {
 }
 ```
 
-Các điểm cần nhớ:
+Points to remember:
 
-1. `chunk(100, transactionManager)` để Spring Batch quản lý chunk transaction; **không tự gọi `TransactionTemplate` trong writer** chỉ để retry lại một câu SQL.
-2. `retry(...)` whitelist các exception có khả năng phục hồi. Không cho `BadSqlGrammarException`, lỗi dữ liệu cố định hoặc business conflict vào danh sách chỉ vì có thể rollback.
-3. `retryLimit(3)` là **ba attempts tổng cộng, gồm lần đầu**, cho một retry context/item; không phải ba lần retry bổ sung.
-4. `backOffPolicy(backoff)` giảm nguy cơ retry storm khi nhiều workers gặp contention.
-5. `JdbcTemplate` phải dùng cùng datasource/transaction manager với chunk để rollback database write đúng như mong đợi.
-6. `ON CONFLICT DO NOTHING` chống insert hai row cho cùng event ID, nhưng **chưa kiểm tra payload conflict**. Production cần fingerprint/version để phát hiện event cùng ID mang giá trị khác.
-7. Code là **mảnh cấu hình**; còn thiếu `invoiceReader`, bean `Job`, datasource, schema initialization và JobLauncher. Không sao chép vào project khác mà chưa kiểm tra phiên bản Spring Batch.
+1. `chunk(100, transactionManager)` lets Spring Batch manage the chunk transaction; **never invoke `TransactionTemplate` manually inside the writer** just to retry one SQL statement.
+2. `retry(...)` whitelists recoverable exceptions. Do not include `BadSqlGrammarException`, deterministic data errors, or business conflicts merely because they can roll back.
+3. `retryLimit(3)` grants **three total attempts, including the first attempt**, per retry context/item; not three extra retries.
+4. `backOffPolicy(backoff)` lowers retry storm risk when multiple workers hit contention.
+5. `JdbcTemplate` must share the chunk's datasource/transaction manager so database writes roll back as expected.
+6. `ON CONFLICT DO NOTHING` prevents inserting two rows for the same event ID, yet **does not check payload conflicts**. Production needs fingerprints/versions to catch matching IDs with differing values.
+7. Code is a **configuration fragment**; `invoiceReader`, `Job` bean, datasource, schema init, and `JobLauncher` are omitted. Do not copy into another project without checking Spring Batch version compatibility.
 
-Không có dòng `@Transactional(REQUIRES_NEW)` nào trong writer. Đó là **chủ đích**: ranh giới transaction của chunk do step và Spring Batch nắm quyền.
+Notice there is no `@Transactional(REQUIRES_NEW)` in the writer. That is **intentional**: the step and Spring Batch own the chunk transaction boundary.
 
-## 8. Java minh họa độc lập: Đặt RetryTemplate ngoài TransactionTemplate
+## 8. Standalone Java Illustration: Wrapping TransactionTemplate Inside RetryTemplate
 
-Để thấy rõ khác biệt giữa retry boundary và transaction boundary, dùng Spring Retry `RetryTemplate` và Spring `TransactionTemplate` trong một ví dụ **độc lập**, **không được gắn trực tiếp vào ItemWriter đang chạy dưới chunk transaction**.
+To clearly see the difference between retry boundaries and transaction boundaries, use Spring Retry `RetryTemplate` and Spring `TransactionTemplate` in a **standalone** example, **never embedded directly inside an `ItemWriter` already running under a chunk transaction**.
 
 ```java
 package com.example.batch.retrytx;
@@ -404,41 +404,41 @@ public final class StandaloneRetriedOperation {
     }
 
     public void execute() {
-        // Không có outer transaction ở thời điểm gọi execute().
+        // No outer transaction exists when execute() is called.
         retry.execute(retryContext ->
                 tx.execute(status -> {
-                    // Thao tác DB; exception phải lan ra ngoài callback
-                    // để TX rollback và RetryTemplate nhìn thấy nó.
+                    // DB work; exception must escape callback
+                    // so TX rolls back and RetryTemplate sees it.
                     writeBusinessData();
                     return null;
                 }));
     }
 
     private void writeBusinessData() {
-        // Tích hợp JDBC thực tế ở đây.
+        // Real JDBC integration goes here.
     }
 }
 ```
 
-Mô hình gọi:
+Call model:
 
 ```text
 RetryTemplate.execute
-  ├─ TransactionTemplate.execute  → TX1 → ROLLBACK nếu exception
+  ├─ TransactionTemplate.execute  → TX1 → ROLLBACK on exception
   ├─ Backoff
-  ├─ TransactionTemplate.execute  → TX2 → ROLLBACK nếu exception
+  ├─ TransactionTemplate.execute  → TX2 → ROLLBACK on exception
   ├─ Backoff
-  └─ TransactionTemplate.execute  → TX3 → COMMIT nếu thành công
+  └─ TransactionTemplate.execute  → TX3 → COMMIT on success
 ```
 
-**Điều kiện then chốt:** `TransactionTemplate` mặc định dùng `PROPAGATION_REQUIRED`. Trong ví dụ này, **không có transaction bên ngoài**, nên mỗi lần gọi `tx.execute(...)` mở một transaction mới. Nếu gọi nó từ một phương thức đã có outer `@Transactional`, `REQUIRED` **tham gia transaction đang có**; khi ấy **không còn bảo đảm mỗi attempt là một TX độc lập**.
+**Crucial precondition:** `TransactionTemplate` defaults to `PROPAGATION_REQUIRED`. In this example, **there is no outer transaction**, so each `tx.execute(...)` call opens a new transaction. If called from a method that already has an outer `@Transactional`, `REQUIRED` **joins the existing transaction**; in that case, **each attempt is no longer guaranteed an independent TX**.
 
-Ngoài ra, retry ở ví dụ là **stateless trong một lời gọi RetryTemplate**. Trong Spring Batch chunk step, cơ chế retry/recovery thực tế do framework quản lý; không chuyển nguyên vòng template này vào `ItemWriter` nếu không hiểu transaction của step.
+Additionally, retry in this example is **stateless within a single `RetryTemplate` call**. Inside a Spring Batch chunk step, the framework manages retry/recovery; never drop this template loop straight into an `ItemWriter` without understanding step transactions.
 
-### Tại sao không viết ngược thứ tự?
+### Why Not Nest in Reverse Order?
 
 ```java
-// CHỈ ĐỂ ĐỐI CHIẾU — không dùng cho JDBC deadlock.
+// FOR COMPARISON ONLY — do not use for JDBC deadlocks.
 tx.execute(status ->
         retry.execute(retryContext -> {
             writeBusinessData();
@@ -446,176 +446,176 @@ tx.execute(status ->
         }));
 ```
 
-Với cách này, toàn bộ attempts ở **cùng outer transaction**. Nếu attempt đầu gây transaction aborted/rollback-only, attempt tiếp không có transaction sạch. Việc chạy thêm retry có thể vô ích hoặc tạo `UnexpectedRollbackException` ở cuối.
+This way, all attempts share **the same outer transaction**. If the first attempt aborts the transaction or marks it rollback-only, the next attempt has no clean transaction. Extra retries are futile or raise `UnexpectedRollbackException` at the end.
 
-**Nguyên tắc diễn giải:** Vị trí các wrapper quyết định ai “bao” ai. Không phải việc có đủ hai class `RetryTemplate` và `TransactionTemplate` bảo đảm transaction mới cho mỗi lần thử.
+**Interpretation rule:** Wrapper order decides who "wraps" whom. Merely having both `RetryTemplate` and `TransactionTemplate` does not guarantee a fresh transaction per attempt.
 
-## 9. PROPAGATION_REQUIRED, REQUIRES_NEW và NESTED không tương đương
+## 9. PROPAGATION_REQUIRED, REQUIRES_NEW, and NESTED Are Not Equivalent
 
-Spring cung cấp nhiều propagation behavior; những tên này thường bị dùng để “sửa retry” nhưng có ngữ nghĩa khác nhau:
+Spring provides several propagation behaviors; these names are often misused to "fix retries," yet carry very different semantics:
 
-| Propagation | Khi đã có outer transaction | Ảnh hưởng đến retry |
+| Propagation | When an Outer Transaction Exists | Impact on Retry |
 | --- | --- | --- |
-| `REQUIRED` | Tham gia outer transaction | Lỗi có thể làm cả outer TX rollback-only; **không** tạo TX mới cho mỗi attempt |
-| `REQUIRES_NEW` | Suspend outer và mở transaction độc lập | Có TX mới, nhưng có thể **commit riêng khỏi chunk** |
-| `NESTED` | Dùng savepoint trong một physical TX nếu được hỗ trợ | Có thể rollback phần nested nhưng outer TX vẫn tồn tại; cần hỗ trợ thực tế |
-| `SUPPORTS` | Tham gia TX nếu có, nếu không thì chạy không TX | Không phải giải pháp retry/atomicity |
-| `NOT_SUPPORTED` | Chạy không có transaction | Không phù hợp với thao tác cần ghi DB nguyên tử |
+| `REQUIRED` | Joins outer transaction | Failure can mark outer TX rollback-only; does **not** create a new TX per attempt |
+| `REQUIRES_NEW` | Suspends outer and opens independent TX | Gets a new TX, but can **commit separately from the chunk** |
+| `NESTED` | Uses savepoint inside one physical TX if supported | Can roll back nested work while outer TX stays alive; requires real support |
+| `SUPPORTS` | Joins TX if present, else runs non-transactionally | Not a solution for retry/atomicity |
+| `NOT_SUPPORTED` | Runs without a transaction | Unsuitable for atomic DB writes |
 
-### Vì sao REQUIRES_NEW không phải câu trả lời mặc định?
+### Why REQUIRES_NEW Is Not the Default Answer?
 
-Phản ví dụ trong writer:
+Anti-pattern inside a writer:
 
 ```java
-// PHẢN VÍ DỤ — đừng dùng chỉ để tránh deadlock/retry rollback.
+// ANTI-PATTERN — never use just to dodge deadlock/retry rollbacks.
 @Transactional(propagation = Propagation.REQUIRES_NEW)
 public void insertOneInvoice(Invoice item) {
     jdbc.update(...);
 }
 ```
 
-Nếu nó được gọi qua Spring proxy đúng cách, inner transaction có thể **commit ngay**, còn outer chunk transaction vẫn chưa commit. Khi writer xử lý 100 item:
+When invoked properly through a Spring proxy, the inner transaction can **commit immediately** while the outer chunk transaction has not yet committed. When a writer processes 100 items:
 
 ```text
 Outer chunk TX:
     insert item 1  → REQUIRES_NEW commits
     insert item 2  → REQUIRES_NEW commits
     ...
-    item 70 → lỗi khiến outer chunk rollback
-    Step checkpoint chưa commit
+    item 70 → error rolls back outer chunk
+    Step checkpoint not committed
 
-Restart hoặc retry chunk:
-    item 1..69 có thể được phát lại dù đã commit
+Restart or chunk retry:
+    items 1..69 may be replayed even though already committed
 ```
 
-Với writer idempotent, hệ quả dữ liệu có thể được giảm nhẹ, nhưng **atomicity của chunk đã bị phá**, đồng thời tăng số transaction/connection và chi phí khi scale.
+With an idempotent writer, data corruption may be mitigated, yet **chunk atomicity is broken**, while transaction/connection counts and scaling costs climb.
 
-Một lỗi khác: `@Transactional` trên phương thức được gọi **nội bộ trong cùng bean (self-invocation)** có thể không đi qua proxy Spring, nên cấu hình propagation tưởng có hiệu lực nhưng thực tế không được áp dụng.
+Another trap: `@Transactional` on a method called **internally within the same bean (self-invocation)** can bypass the Spring proxy, so propagation settings appear configured yet never actually apply.
 
-### Khi nào REQUIRES_NEW có thể hợp lý?
+### When Can REQUIRES_NEW Make Sense?
 
-- Ghi audit độc lập **với quyết định rõ ràng rằng audit phải tồn tại dù transaction nghiệp vụ rollback**.
-- Lưu notification/attempt metadata theo giao thức riêng, có idempotency và reconciliation.
-- Một workflow độc lập không phải phần commit nguyên tử của chunk.
+- Writing independent audit logs **with an explicit requirement that audit records survive even if the business transaction rolls back**.
+- Persisting notification/attempt metadata under its own protocol with idempotency and reconciliation.
+- An independent workflow not part of the chunk's atomic commit.
 
-Nhưng ngay cả với audit, phải nêu rõ trạng thái “attempt thất bại” khác “item đã xử lý thành công”. Không được dùng một marker `SUCCESS` trong `REQUIRES_NEW` trước khi effect của chunk commit.
+Even for audits, distinguish "attempt failed" from "item processed successfully." Never commit a `SUCCESS` marker via `REQUIRES_NEW` before the chunk's effects commit.
 
-### NESTED/savepoints có thay thế được stateful retry?
+### Can NESTED/Savepoints Replace Stateful Retry?
 
-Không tự động. Savepoint có thể cô lập một lỗi mà outer TX chưa hỏng toàn bộ, nhưng:
+Not automatically. Savepoints can isolate an error when the outer TX is not wholly broken, yet:
 
-- không phải driver/transaction manager nào cũng hỗ trợ nested;
-- JPA flush/persistence context có thể không khôi phục đơn giản theo savepoint;
-- deadlock hoặc serialization failure có thể cần **retry toàn transaction**, không chỉ một câu SQL;
-- Spring Batch chunk skip/retry/checkpoint có semantics riêng.
+- not every driver/transaction manager supports nested propagation;
+- JPA flush/persistence contexts may not recover cleanly across savepoints;
+- deadlocks or serialization failures may require **retrying the entire transaction**, not just one SQL statement;
+- Spring Batch chunk skip/retry/checkpoints follow their own semantics.
 
-Nên coi NESTED là lựa chọn có chủ đích cho một kiến trúc được kiểm thử, không phải default của fault-tolerant step.
+Treat `NESTED` as an intentional choice for a tested architecture, never the default for fault-tolerant steps.
 
-## 10. Spring transaction rollback-only: Đừng nuốt exception
+## 10. Spring Transaction rollback-only: Never Swallow Exceptions
 
-Khi một method `@Transactional(REQUIRED)` bên trong đánh dấu outer transaction là rollback-only, việc caller bắt exception **không tự xóa cờ rollback-only**:
+When an inner `@Transactional(REQUIRED)` method marks the outer transaction rollback-only, catching the exception in the caller **does not clear the rollback-only flag**:
 
 ```java
 @Transactional
 public void importChunkManually() {
     try {
-        anotherTransactionalService.write(); // tham gia outer TX
+        anotherTransactionalService.write(); // joins outer TX
     } catch (DataAccessException ex) {
-        // Đã bắt lỗi không nghĩa là transaction đã được phục hồi.
+        // Catching the error does not mean the transaction recovered.
     }
 
-    // COMMIT bên ngoài vẫn có thể fail do rollback-only.
+    // Outer COMMIT can still fail due to rollback-only.
 }
 ```
 
-Trong Spring, điều này có thể xuất hiện dưới dạng `UnexpectedRollbackException` khi commit. Với PostgreSQL, một lỗi SQL cũng có thể khiến toàn transaction bị aborted dù phía Java đã bắt exception.
+In Spring, this surfaces as `UnexpectedRollbackException` on commit. In PostgreSQL, an SQL error can also abort the whole transaction even if Java caught the exception.
 
-**Đường xử lý đúng:** Cho exception thoát ra đến tầng quản lý transaction để rollback, sau đó retry từ ngoài transaction trên retry boundary hợp lệ. Với `TaskletStep`, ưu tiên cấu hình `faultTolerant()`, không tự điều phối transaction trong writer.
+**Correct path:** Let the exception escape to the transaction-management layer to roll back, then retry from outside the transaction at a valid retry boundary. In `TaskletStep`, configure `faultTolerant()` rather than manually orchestrating transactions in the writer.
 
-### Timeout khi COMMIT: Không thể đơn giản “ROLLBACK rồi thử”
+### Timeout During COMMIT: You Cannot Simply "ROLLBACK and Retry"
 
-Nếu network mất sau khi client gửi `COMMIT`, client có thể **không biết DB đã commit hay chưa**. Tạo transaction mới để thử lại không chứng minh lần đầu chưa ghi.
+If the network drops after the client sends `COMMIT`, the client may **not know whether the DB committed**. Opening a new transaction to retry does not prove the first try failed to write.
 
-Giải pháp cần thêm:
+Additional safeguards required:
 
-- business key ổn định và unique constraint;
-- query/reconciliation kết quả theo event ID;
-- writer idempotent (cùng payload no-op, payload khác báo conflict);
-- hoặc outbox/transactional ledger nếu có side effect khác.
+- stable business key and unique constraint;
+- outcome query/reconciliation by event ID;
+- idempotent writer (same payload no-op, differing payload conflict);
+- or outbox/transactional ledger when external side effects exist.
 
-**Transaction mới giải quyết TX đã hỏng; idempotency giải quyết việc không biết TX trước đã thực sự tạo effect hay chưa.**
+**A new transaction solves a broken TX; idempotency solves not knowing whether the prior TX actually produced effects.**
 
-## 11. Read, process và write: Vị trí lỗi quyết định cách retry
+## 11. Read, Process, and Write: Failure Phase Dictates How to Retry
 
-Một chunk step có ba pha quan trọng:
+A chunk step has three critical phases:
 
-| Pha | Lỗi có thể gặp | Retry cùng TX? | Khuyến nghị |
+| Phase | Possible Error | Retry in Same TX? | Recommendation |
 | --- | --- | --- | --- |
-| `ItemReader.read()` | File parse lỗi cố định | Không có ích | Skip/quarantine/fail theo business |
-| `ItemReader.read()` | Network/cursor bị mất | Phụ thuộc reader state | Thiết kế reader có checkpoint/reopen đúng, tránh mất dòng |
-| `ItemProcessor.process(item)` | Tính toán thuần, lỗi external lookup | Có thể, nếu an toàn và TX không bị hỏng | Backoff/timeout, không giữ DB locks vô ích |
-| `ItemProcessor.process(item)` | Business validation fail | Không | Fail hoặc skip có quota |
-| `ItemWriter.write(chunk)` | DB deadlock/serialization failure | **Không** trên TX đã abort | Rollback chunk rồi retry trên TX hợp lệ |
-| `ItemWriter.write(chunk)` | Unique conflict cùng payload | Không cần retry | Idempotent no-op có kiểm chứng |
-| `ItemWriter.write(chunk)` | Unique conflict payload khác | Không | Business conflict, fail/quarantine |
-| `ItemWriter.write(chunk)` | HTTP payment timeout | Không biết outcome | Reconcile và dùng idempotency key |
+| `ItemReader.read()` | Deterministic file parse error | Pointless | Skip/quarantine/fail per business rules |
+| `ItemReader.read()` | Network/cursor lost | Depends on reader state | Design reader with proper checkpoints/reopen; avoid dropped rows |
+| `ItemProcessor.process(item)` | Pure computation, transient external lookup error | Possible, if safe and TX untainted | Backoff/timeouts; do not hold DB locks needlessly |
+| `ItemProcessor.process(item)` | Business validation failure | No | Fail or quota-bounded skip |
+| `ItemWriter.write(chunk)` | DB deadlock / serialization failure | **No** on aborted TX | Roll back chunk and retry in a valid TX |
+| `ItemWriter.write(chunk)` | Unique conflict with identical payload | No retry needed | Verified idempotent no-op |
+| `ItemWriter.write(chunk)` | Unique conflict with differing payload | No | Business conflict; fail/quarantine |
+| `ItemWriter.write(chunk)` | HTTP payment timeout | Outcome unknown | Reconcile and use idempotency key |
 
-### Reader có thể đã tiến trước khi ném exception
+### Reader May Already Advance Before Throwing
 
 ```java
-// PHẢN VÍ DỤ — reader đã consume item trước khi validate.
+// ANTI-PATTERN — reader already consumed item before validating.
 Invoice item = delegate.read();
 validateMayThrow(item);
 return item;
 ```
 
-Một lần gọi lại `read()` có thể lấy item tiếp theo, làm mất item trước nếu cursor không được phục hồi. “Retry trong transaction mới” cũng không tự trả cursor về vị trí cũ nếu nguồn đọc không transactional.
+Calling `read()` again can pull the next item, losing the previous item if the cursor is not restored. "Retrying in a new transaction" also does not rewind a non-transactional input cursor.
 
-Reader cần:
+Readers need:
 
-1. Input snapshot bất biến;
-2. ordering ổn định;
-3. checkpoint và `ItemStream` lifecycle phù hợp;
-4. chính sách rõ cho read exception và lỗi không thể xác định item;
-5. test rollback/restart.
+1. Immutable input snapshot;
+2. deterministic ordering;
+3. proper checkpoints and `ItemStream` lifecycle;
+4. explicit policy for read exceptions and unidentified items;
+5. rollback/restart tests.
 
-### Processor có side effect thì phải cẩn thận
+### Be Careful with Side Effects in Processors
 
-Nếu processor gọi API gửi email, tạo UUID hoặc charge payment, rollback DB **không rollback external API**. Cần tách side effect ra outbox hoặc dùng idempotency key, ngay cả khi retry chỉ diễn ra trong một TX mới.
+If a processor calls an API to send emails, generates UUIDs, or charges payments, DB rollback **does not roll back external APIs**. Move side effects to an outbox or use idempotency keys, even when retries use a new TX.
 
-### Writer là điểm thường cần TX mới nhất
+### Writer Most Often Needs a Fresh TX
 
-Với writer JDBC, rollback chunk và retry trong transaction hợp lệ là mô hình an toàn hơn retry SQL liên tục trên TX đang aborted. Dù vậy, **không phải mọi lỗi JDBC đều retryable**: SQL syntax, permission, invalid data và business conflict phải được phân loại riêng.
+For JDBC writers, rolling back the chunk and retrying in a valid transaction is far safer than repeatedly running SQL on an aborted TX. Even so, **not every JDBC error is retryable**: SQL syntax, permissions, invalid data, and business conflicts must be classified separately.
 
-## 12. Có phải cả chunk được xử lý lại khi một item lỗi?
+## 12. Does the Entire Chunk Reprocess When One Item Fails?
 
-Trong chunk-oriented processing, transaction được commit theo chunk. Nếu writer đã ghi A/B nhưng lỗi ở C:
+In chunk-oriented processing, transactions commit per chunk. If the writer wrote A/B and failed on C:
 
 ```text
 Chunk [A, B, C, D], transaction TX1
-    write A → thành công tạm thời
-    write B → thành công tạm thời
+    write A → provisionally succeeded
+    write B → provisionally succeeded
     write C → deadlock
     ROLLBACK TX1
 ```
 
-Trong một lần thử tiếp theo, A/B có thể được process/write lại cùng với C hoặc theo cơ chế write scan/recovery của framework. Điều này dẫn tới:
+On the next attempt, A/B may be reprocessed/rewritten alongside C or via the framework's write scan/recovery mechanics. Consequently:
 
-- `retryLimit(3)` **không** chứng minh `ItemWriter.write()` cho cả chunk chỉ được gọi đúng ba lần.
-- `writeCount` của `StepExecution` không bằng số SQL statements đã chạy.
-- `rollbackCount` không phải số attempts chính xác.
-- Processor/writer có side effect ngoài transaction có nguy cơ nhân đôi.
-- Checkpoint reader phải phản ánh **phần dữ liệu đã commit**, không phải số item từng được gọi vào writer.
+- `retryLimit(3)` does **not** prove `ItemWriter.write()` for the chunk runs at most three times.
+- `StepExecution.writeCount` does not equal executed SQL statement count.
+- `rollbackCount` is not the exact attempt count.
+- Processors/writers with non-transactional side effects risk duplication.
+- Reader checkpoints must reflect **committed data**, not items merely passed into the writer.
 
-**Không tự viết vòng lặp “retry chỉ item C” bằng cách commit riêng A/B** trong transaction khác nếu mục tiêu là giữ nguyên atomicity của chunk.
+**Never write your own "retry only item C" loop by committing A/B separately** in another transaction if chunk atomicity is required.
 
-### Skip sau khi exhausted không phải commit tùy ý
+### Skipping After Exhaustion Is Not Arbitrary Committing
 
-Nếu lỗi C retry exhausted và được cấu hình `skip(...)` hợp lệ, Spring Batch có thể cô lập item lỗi để tiếp tục. Cơ chế này còn chịu skip quota và việc writer phải an toàn gọi lại. Không tự động coi lỗi database hệ thống là skippable chỉ để job chạy hết file.
+If error C exhausts retries and has a valid `skip(...)` rule, Spring Batch can isolate the bad item to continue. This still obeys skip quotas and requires the writer to be safe when re-invoked. Never blindly mark systemic database errors skippable just to finish reading a file.
 
-## 13. RetryLimit, backoff và deadline khi transaction phải mở lại
+## 13. RetryLimit, Backoff, and Deadlines When Transactions Must Reopen
 
-Ví dụ:
+Example:
 
 ```java
 .faultTolerant()
@@ -624,9 +624,9 @@ Ví dụ:
 .backOffPolicy(backoff)
 ```
 
-Ý nghĩa theo Spring Batch 5.2: **tối đa ba attempts, tính cả lần đầu**, không phải ba lần retry bổ sung. Với lỗi buộc rollback, chi phí thực tế gồm rollback transaction, mở transaction mới, xử lý lại item/chunk, chờ backoff và các câu SQL chạy lại.
+Meaning in Spring Batch 5.2: **at most three attempts, including the initial attempt**, not three extra retries. For errors forcing rollbacks, actual cost includes transaction rollback, opening a new transaction, reprocessing items/chunks, backoff waits, and re-executing SQL.
 
-Mô hình ước lượng:
+Estimation model:
 
 \[
 T_{\mathrm{total}} \approx
@@ -635,61 +635,61 @@ T_{\mathrm{total}} \approx
 +T_{\mathrm{rollback/recovery/queue}}
 \]
 
-Trong đó `N` là tổng attempts theo policy và `d_i` là delay trước attempt kế tiếp.
+Where `N` is total attempts under the policy and `d_i` is the delay before the next attempt.
 
-Ví dụ giả định:
+Hypothetical example:
 
 ```text
 retryLimit            = 3 attempts
-Time mỗi attempt      = 500 ms
+Time per attempt      = 500 ms
 Backoff               = 200 ms, 400 ms
 Rollback/recovery     = 2 × 100 ms
 
-Ước lượng tối đa = 3×500 + 200+400 + 2×100 = 2.300 ms
+Estimated max = 3×500 + 200+400 + 2×100 = 2,300 ms
 ```
 
-Đây là phép tính minh họa, không phải bound cứng nếu một attempt có network I/O bị treo. Cần timeout transaction/JDBC/HTTP phù hợp và deadline toàn job.
+This is an illustrative calculation, not a hard bound if an attempt hangs on network I/O. Enforce proper transaction/JDBC/HTTP timeouts and a job-wide deadline.
 
-### Backoff có giữ transaction mở không?
+### Does Backoff Hold the Transaction Open?
 
-**Tùy đường thực thi.** Không suy rằng mọi backoff tự giải phóng connection/lock. Một retry trong cùng outer TX có thể giữ locks khi sleep; trong cơ chế rollback rồi retry, transaction cũ đã rollback trước lần thử kế tiếp nhưng tài nguyên còn phụ thuộc framework/driver.
+**Depends on the execution path.** Do not assume every backoff automatically frees connections/locks. Retrying inside the same outer TX can hold locks while sleeping; under rollback-then-retry, the old transaction rolled back before the next try, though resource behavior still depends on framework/driver.
 
-Đo `db_pool_pending`, lock waits và `active threads`; không chỉ nhìn giá trị `backOffPeriod`.
+Measure `db_pool_pending`, lock waits, and active threads; do not look solely at `backOffPeriod`.
 
-### Đừng để retryPolicy tùy biến vô hiệu hóa cấu hình
+### Do Not Let a Custom retryPolicy Disable Config
 
-Trong Spring Batch 5.2, nếu đã cung cấp `retryPolicy(customPolicy)`, các cấu hình builder-level như `retryLimit(...)` và `backOffPolicy(...)` có thể bị bỏ qua theo Javadoc. Nếu cần một policy tùy chỉnh, hãy kiểm tra cách policy sở hữu backoff/quota, test đường thực thi thực tế thay vì ghép cấu hình mà không xác minh.
+In Spring Batch 5.2, supplying `retryPolicy(customPolicy)` may cause builder-level settings like `retryLimit(...)` and `backOffPolicy(...)` to be ignored per Javadoc. If a custom policy is needed, check how it owns backoff/quotas and test the real execution path instead of combining settings unverified.
 
-## 14. Chunk transaction và JobRepository metadata: Không phải lúc nào cũng cùng DB
+## 14. Chunk Transactions and JobRepository Metadata: Not Always the Same DB
 
-Spring Batch lưu `JobExecution`, `StepExecution` và `ExecutionContext` qua `JobRepository`. Business writer có thể ghi vào **cùng DB** hoặc một **DB khác**.
+Spring Batch stores `JobExecution`, `StepExecution`, and `ExecutionContext` via `JobRepository`. Business writers may write to **the same DB** or a **different DB**.
 
-| Cấu hình | Khi writer lỗi trước commit | Rủi ro khi restart |
+| Setup | When Writer Fails Before Commit | Restart Risk |
 | --- | --- | --- |
-| JobRepository và business writes cùng DataSource/transaction | Có thể rollback metadata và business changes cùng nhau khi đúng wiring | Vẫn phải kiểm tra reader/side effect ngoài DB |
-| Business DB và JobRepository khác DataSource/TM | Business effect và checkpoint có thể commit lệch | Replay đã ghi hoặc metadata tiến trước output |
-| Writer gọi API/email/Kafka ngoài TX | DB rollback không undo external effect | Side effect lặp hoặc mất nếu không có outbox |
-| Writer dùng `REQUIRES_NEW` nội bộ | Effect có thể commit trước chunk | Replay item đã ghi khi chunk rollback |
-| Remote worker khác JVM | Worker DB TX độc lập với manager metadata TX | Lost reply, duplicate delivery, fencing |
+| `JobRepository` and business writes share `DataSource`/TX | Can roll back metadata and business changes together when wired properly | Still check readers and external non-DB side effects |
+| Business DB and `JobRepository` use separate `DataSource`/TM | Business effects and checkpoints can commit out of sync | Replay already-written items or metadata advances ahead of output |
+| Writer calls API/email/Kafka outside TX | DB rollback does not undo external effect | Duplicate or lost side effects without outbox |
+| Writer uses `REQUIRES_NEW` internally | Effects can commit ahead of chunk | Replays already-written items on chunk rollback |
+| Remote worker in separate JVM | Worker DB TX is independent of manager metadata TX | Lost replies, duplicate delivery, fencing |
 
-**Không suy rằng mọi `JobRepository.update(...)` được gọi trực tiếp trong cùng transaction của business writer.** Phạm vi TX phụ thuộc hạ tầng Step, datasource, transaction manager và các listener/writer thực tế.
+**Never assume every `JobRepository.update(...)` runs directly inside the business writer's transaction.** TX scope depends on Step infrastructure, datasources, transaction managers, and actual listeners/writers.
 
-Để bảo đảm restart an toàn:
+To guarantee safe restarts:
 
-1. Dùng business key ổn định qua mọi `JobExecution`.
-2. Dùng idempotent writer với unique constraint/fingerprint.
-3. Đóng băng input snapshot/manifest.
-4. Để framework quản lý checkpoint `ItemStream`, `ExecutionContext` và step state.
-5. Chạy integration test kill process ở các điểm trước/sau commit.
-6. Đối chiếu dữ liệu đích, không coi `BatchStatus.COMPLETED` là chứng minh đầy đủ mọi side effect.
+1. Use stable business keys across all `JobExecution`s.
+2. Use idempotent writers with unique constraints/fingerprints.
+3. Freeze input snapshots/manifests.
+4. Let the framework manage `ItemStream`, `ExecutionContext`, and step state checkpoints.
+5. Run integration tests killing processes before/after commit.
+6. Reconcile target data; never treat `BatchStatus.COMPLETED` as full proof of all side effects.
 
-### Không sửa metadata khi lỗi optimistic locking
+### Never Edit Metadata on Optimistic Locking Errors
 
-`OptimisticLockingFailureException` trong `JobRepository` có thể là dấu hiệu hai updater ghi một `StepExecution` stale. Đây không phải lỗi deadlock nghiệp vụ cần tăng retry limit mù quáng, và không được “sửa” bằng SQL tăng cột `VERSION` hoặc ép status `COMPLETED`.
+`OptimisticLockingFailureException` in `JobRepository` can signal two updaters writing a stale `StepExecution`. This is not a business deadlock to cure by blindly raising retry limits, and never "fix" it with SQL bumping `VERSION` or forcing `COMPLETED`.
 
-## 15. Local multi-threaded step: Retry và transaction trên nhiều thread
+## 15. Local Multi-Threaded Step: Retries and Transactions Across Threads
 
-Giả sử một step dùng pool bốn worker threads. Mỗi chunk transaction thường nằm trên **thread đang xử lý chunk**; Spring transaction context theo mô hình imperative là thread-bound.
+Suppose a step uses a pool of four worker threads. Each chunk transaction normally binds to **the thread processing that chunk**; imperative Spring transaction context is thread-bound.
 
 ```mermaid
 flowchart LR
@@ -703,28 +703,28 @@ flowchart LR
     T4 --> DB
     DB -. "deadlock" .-> T2
     T2 --> RB["Rollback TX-B"]
-    RB --> NEW["Retry hợp lệ / TX-B2"]
+    RB --> NEW["Valid retry / TX-B2"]
 ```
 
-Các điều cần phân biệt:
+Key distinctions:
 
-- **TX-B rollback không làm TX-A/C/D tự rollback.** Những chunk khác có thể đã commit.
-- Retry có thể thay đổi thứ tự commit so với thứ tự đọc.
-- Reader/processor/writer dùng chung phải thread-safe hoặc có scope đúng.
-- `@StepScope` không tự tạo một `StepExecution` cho từng chunk trong **multi-threaded step**. Khi cần metadata/checkpoint tách biệt theo phần việc, cân nhắc partitioning.
-- DB pool cần đủ connection cho concurrent transactions và metadata. Tăng worker count có thể làm lock contention và retry rate cao hơn.
-- `ThreadLocal` hoặc `TransactionSynchronizationManager` không được tùy tiện truyền qua thread/executor khác.
+- **Rolling back TX-B does not automatically roll back TX-A/C/D.** Other chunks may already have committed.
+- Retries can alter commit order relative to read order.
+- Shared readers/processors/writers must be thread-safe or properly scoped.
+- `@StepScope` does not create a separate `StepExecution` per chunk in a **multi-threaded step**. When isolated metadata/checkpoints per slice are needed, consider partitioning.
+- The DB pool needs enough connections for concurrent transactions and metadata. Adding workers can raise lock contention and retry rates.
+- `ThreadLocal` or `TransactionSynchronizationManager` state does not automatically propagate across threads/executors.
 
-**Một anti-pattern:** Bắt exception trong worker A rồi dùng `CompletableFuture.supplyAsync(...)` thực hiện SQL tiếp trong thread B mà giả định nó tham gia transaction của A. Transaction context không tự đi theo task async; kết quả có thể chạy autocommit hoặc thuộc transaction khác.
+**An anti-pattern:** Catching an exception in worker A and launching `CompletableFuture.supplyAsync(...)` to run follow-up SQL on thread B assuming it shares A's transaction. Transaction context does not automatically follow async tasks; the SQL may run autocommit or in an unrelated transaction.
 
-## 16. Partitioning: Mỗi partition có StepExecution và transaction riêng
+## 16. Partitioning: Each Partition Has Its Own StepExecution and Transactions
 
-Trong local hoặc remote partitioning:
+In local or remote partitioning:
 
-- Manager chia dữ liệu thành những partition với `ExecutionContext` riêng.
-- Mỗi worker partition chạy một `StepExecution` và những chunk transaction của chính nó.
-- Một partition fail/retry không tự đảo ngược output đã commit của partition khác.
-- Restart cần giữ mapping tên partition ↔ dữ liệu ổn định.
+- The manager splits data into partitions with dedicated `ExecutionContext`s.
+- Each worker partition runs one `StepExecution` and its own chunk transactions.
+- One partition failing/retrying does not undo committed output from other partitions.
+- Restarts must keep partition name ↔ data mappings deterministic.
 
 ```text
 partition00000: StepExecution 101, chunk TX 1..N
@@ -733,19 +733,19 @@ partition00002: StepExecution 103, chunk TX 1..K
 partition00003: StepExecution 104, chunk TX 1..J
 ```
 
-Khi `partition00002` gặp deadlock:
+When `partition00002` hits a deadlock:
 
-1. Chunk transaction tương ứng rollback.
-2. Worker áp retry policy phù hợp; attempt sau dùng transaction hợp lệ.
-3. Những partition khác tiếp tục hoặc đã commit độc lập.
-4. Nếu partition 2 hết retry budget, partition có thể `FAILED`, manager tổng hợp status.
-5. Restart cần xử lý phần đã commit an toàn bằng idempotency/reader checkpoint.
+1. Its chunk transaction rolls back.
+2. The worker applies its retry policy; the next attempt uses a valid transaction.
+3. Other partitions keep running or commit independently.
+4. If partition 2 exhausts its retry budget, that partition can go `FAILED` and the manager aggregates status.
+5. Restarts must safely handle already-committed portions via idempotency/reader checkpoints.
 
-**Không sử dụng `REQUIRES_NEW` để cố làm từng partition “an toàn”**; mỗi worker partition đã có lifecycle transaction theo step. Hãy sửa nguyên nhân deadlock, chọn chunk size/concurrency hợp lý và dùng backoff.
+**Never use `REQUIRES_NEW` trying to make each partition "safe"**; each worker partition already has a step-scoped transaction lifecycle. Fix deadlock causes, pick sensible chunk sizes/concurrency, and apply backoff.
 
-## 17. Remote chunking: Transaction của worker không phải transaction của manager
+## 17. Remote Chunking: Worker Transactions Are Not Manager Transactions
 
-Remote chunking có luồng khái niệm:
+Conceptual flow for remote chunking:
 
 ```mermaid
 sequenceDiagram
@@ -758,114 +758,114 @@ sequenceDiagram
     W->>DB: BEGIN worker transaction
     W->>DB: Business write
     DB-->>W: COMMIT OK
-    Note over W: Crash trước reply / ACK
-    Q->>W: Redeliver #42 (hoặc worker khác)
-    W->>DB: Ghi idempotent cùng business key
-    DB-->>W: No-op / xác nhận đã commit
-    W-->>Q: Reply / ACK theo transport protocol
+    Note over W: Crash before reply / ACK
+    Q->>W: Redeliver #42 (or another worker)
+    W->>DB: Idempotent write with same business key
+    DB-->>W: No-op / confirm already committed
+    W-->>Q: Reply / ACK per transport protocol
     Q-->>M: ChunkResponse
 ```
 
-**Đây là mô hình nguyên lý, không phải mô tả ACK order mặc định của mọi JMS/AMQP adapter.** Ranh giới TX manager, worker DB và broker thường khác nhau.
+**This is a conceptual model, not the default ACK ordering of every JMS/AMQP adapter.** Manager TX, worker DB TX, and broker boundaries typically differ.
 
-Quan trọng:
+Crucially:
 
-- Worker có thể commit DB rồi mất reply.
-- Broker có thể redeliver request ngay cả khi business write trước đó đã commit.
-- Retry nội bộ của Spring Retry **khác với** broker redelivery và khác JobInstance restart.
-- `retryLimit(3)` trong một step không tự giới hạn số lần broker giao message.
-- Writer/worker phải idempotent theo **business item key**, không chỉ `chunkSequence`.
-- Nếu worker xử lý request ở một `IntegrationFlow` thay vì chunk step local chuẩn, **đừng giả định Spring Batch đã mở chunk transaction như ở `TaskletStep`**. Phải xác minh transaction boundary thực tế của worker processor/writer và cấu hình listener.
+- A worker can commit to the DB and lose its reply.
+- The broker can redeliver a request even after the prior business write committed.
+- Internal Spring Retry **differs from** broker redelivery and from `JobInstance` restart.
+- `retryLimit(3)` on a step does not cap broker message deliveries.
+- Writers/workers must be idempotent by **business item key**, not just `chunkSequence`.
+- If workers process requests inside an `IntegrationFlow` rather than a standard local chunk step, **do not assume Spring Batch opened a chunk transaction like `TaskletStep`**. Verify actual transaction boundaries on the worker processor/writer and listener config.
 
-Thêm `@Transactional(REQUIRES_NEW)` lên mỗi worker write không thể tạo một transaction xuyên JVM bao trùm manager + broker + database. Muốn có delivery/recovery chắc chắn cần protocol ACK/reply, dedup/ledger, outbox và observability.
+Putting `@Transactional(REQUIRES_NEW)` on each worker write cannot create a cross-JVM transaction spanning manager + broker + database. Reliable delivery/recovery requires ACK/reply protocols, dedup/ledgers, outboxes, and observability.
 
-## 18. Một bảng quyết định cho từng loại lỗi và transaction
+## 18. Decision Table by Error Type and Transaction
 
-| Lỗi / tình huống | Có retry trong cùng TX không? | Có thể retry trên TX mới không? | Điều kiện bổ sung |
+| Error / Scenario | Retry in Same TX? | Retry in New TX? | Additional Conditions |
 | --- | --- | --- | --- |
-| PostgreSQL deadlock/serialization | **Không** dùng TX đã abort | **Có**, retry transaction hợp lệ | Giới hạn, backoff, giảm contention |
-| SQL syntax/permission error | Không | Không hữu ích trước khi sửa | Fail và sửa code/hạ tầng |
-| Unique key nhưng cùng event đã commit | Không cần | Không cần thử ghi lại | Kiểm tra payload, no-op idempotent |
-| Unique key khác payload | Không | Không | Báo business conflict/quarantine |
-| HTTP GET thuần tạm 503 | Có thể nếu không ảnh hưởng TX và không giữ locks | Có thể | Timeout, rate-limit, cache/snapshot |
-| HTTP charge timeout, không biết commit | **Không retry mù** | **Không retry mù** | Idempotency key, tra cứu/reconcile |
-| Reader cursor bị mất | Không mặc định | Chỉ nếu mở lại/seek đúng offset | Checkpoint + source bất biến |
-| Processor thuần báo lỗi transient external lookup | Có thể | Có thể | Processor an toàn lặp |
-| Writer có side effect ngoài chunk TX | Cùng TX DB không giúp undo external effect | TX mới vẫn có nguy cơ lặp | Idempotency/outbox |
-| JobRepository optimistic lock failure | Không retry mù | Không retry mù | Xác định duplicate updater/ownership |
-| Chunk transaction rollback do timeout | Không tiếp tục TX đó | Có thể, nếu lỗi retryable | Tổng deadline, resource và checkpoint |
+| PostgreSQL deadlock / serialization | **Never** on aborted TX | **Yes**, retry valid TX | Bounded, backoff, reduce contention |
+| SQL syntax / permission error | No | Not useful before fixing | Fail and fix code/infrastructure |
+| Unique key with same committed event | Not needed | No need to rewrite | Verify payload; idempotent no-op |
+| Unique key with differing payload | No | No | Report business conflict/quarantine |
+| Pure HTTP GET brief 503 | Possible if TX unaffected and no locks held | Yes | Timeouts, rate-limit, cache/snapshot |
+| HTTP charge timeout, commit unknown | **Never retry blindly** | **Never retry blindly** | Idempotency key, lookup/reconcile |
+| Reader cursor lost | Not by default | Only if reopened/seeked to exact offset | Checkpoints + immutable source |
+| Pure processor transient external lookup | Possible | Yes | Processor safe to repeat |
+| Writer with side effects outside chunk TX | Same DB TX won't undo external effects | New TX still risks duplicates | Idempotency/outbox |
+| `JobRepository` optimistic lock failure | Never retry blindly | Never retry blindly | Resolve duplicate updater/ownership |
+| Chunk TX rolled back on timeout | Never continue that TX | Possible, if retryable error | Overall deadline, resources, checkpoints |
 
-**Đừng rút gọn bảng thành “mọi exception có chữ transient đều retry với `REQUIRES_NEW`”.** Transaction state, item identity và commit outcome quan trọng ngang exception class.
+**Never collapse this table into "any exception mentioning transient gets retried with `REQUIRES_NEW`."** Transaction state, item identity, and commit outcome matter just as much as exception class.
 
-## 19. Fault injection: Kiểm chứng thực sự đã đổi transaction
+## 19. Fault Injection: Proving Transactions Actually Switched
 
-Các test dưới đây phải chạy trong môi trường test/cô lập, không cố gây deadlock trên database production.
+Run these tests in an isolated/test environment—never inject intentional deadlocks on a production database.
 
-### Test A — PostgreSQL transaction aborted
+### Test A — PostgreSQL Transaction Aborted
 
-Thử hai câu SQL trong một transaction sau khi gây duplicate key. Quan sát statement thứ hai bị từ chối do transaction đã aborted. Rollback, mở transaction mới và xác nhận statement hợp lệ có thể chạy.
+Attempt two SQL statements inside one transaction after triggering a duplicate key. Observe the second statement rejected due to aborted transaction. Roll back, open a fresh transaction, and verify valid statements succeed.
 
-**Mục tiêu:** Bắt exception trong Java không phục hồi transaction hỏng.
+**Goal:** Prove catching an exception in Java does not heal a broken transaction.
 
-### Test B — Cấu trúc lồng wrapper
+### Test B — Wrapper Nesting Structure
 
-Dùng `RetryTemplate` ngoài `TransactionTemplate` **không có outer transaction**. Tiêm `CannotAcquireLockException` hai lần rồi thành công, log transaction ID ở DB mỗi attempt:
+Wrap `TransactionTemplate` inside `RetryTemplate` **with no outer transaction**. Inject `CannotAcquireLockException` twice then succeed, logging the DB transaction ID on every attempt:
 
 ```sql
 SELECT txid_current();
 ```
 
-Trên PostgreSQL, một giá trị transaction ID có thể cho thấy các attempt được thực thi trong transaction khác nhau nếu logging đúng cách. Không dùng chỉ phép đo này để kết luận commit/rollback thành công; xác minh bằng data/counters.
+On PostgreSQL, transaction ID values can show attempts running in distinct transactions when logged properly. Never rely solely on this metric to confirm commit/rollback success; verify via data and counters.
 
-### Test C — Anti-pattern cùng outer transaction
+### Test C — Same-Outer-Transaction Anti-Pattern
 
-Đổi thứ tự gọi thành `TransactionTemplate.execute(... RetryTemplate.execute(...))`. Tiêm một lỗi SQL abort transaction rồi kiểm tra lần thử tiếp không thể thực hiện như trên transaction sạch.
+Invert the call order to `TransactionTemplate.execute(... RetryTemplate.execute(...))`. Inject an SQL error that aborts the transaction and verify the next try cannot proceed as on a clean transaction.
 
-### Test D — Spring Batch chunk rollback
+### Test D — Spring Batch Chunk Rollback
 
-Tạo chunk bốn item, writer dùng cùng DataSource với transaction manager, cố tình gây deadlock sau khi ghi hai row đầu. Sau rollback, không có partial effects của transaction đó; retry trên transaction hợp lệ và final output không thiếu/trùng.
+Create a 4-item chunk whose writer shares a `DataSource` with the transaction manager, and trigger a deadlock after writing the first two rows. After rollback, confirm zero partial effects from that transaction remain; retry in a valid transaction and verify final output has no gaps or duplicates.
 
 ### Test E — Writer REQUIRES_NEW
 
-Trong sandbox test, tạo một inner service `REQUIRES_NEW` thực sự qua Spring proxy, ghi các row đầu rồi ném exception ở cuối chunk. Quan sát những row đã commit vẫn có thể tồn tại dù chunk rollback. Sau đó **gỡ inner REQUIRES_NEW**, chạy lại và xác nhận chunk atomicity.
+In a test sandbox, build a genuine inner `REQUIRES_NEW` service through a Spring proxy, write initial rows, then throw at the end of the chunk. Observe that committed inner rows persist despite chunk rollback. Then **remove inner `REQUIRES_NEW`**, re-run, and confirm chunk atomicity.
 
-### Test F — Commit outcome unknown
+### Test F — Commit Outcome Unknown
 
-Giả lập mất kết nối sau `COMMIT`. Phát lại event cùng business key với writer idempotent, xác minh chỉ một effect. Lặp với payload khác cùng ID, phải báo conflict.
+Simulate a connection drop right after `COMMIT`. Replay an event with the same business key through an idempotent writer and verify only one effect occurs. Repeat with a differing payload on the same ID and verify a conflict is raised.
 
-### Test G — Multi-threaded
+### Test G — Multi-Threaded
 
-Chạy pool 1/4/8, cùng snapshot input. Đo DB lock waits, retry attempts, rollbackCount, successful throughput và số row unique cuối. Kiểm tra reader thread safety riêng.
+Run 1/4/8 pools against the same input snapshot. Measure DB lock waits, retry attempts, `rollbackCount`, successful throughput, and final unique row counts. Test reader thread safety separately.
 
-### Test H — Partition và restart
+### Test H — Partitioning and Restarts
 
-Chia input thành bốn partition, gây lỗi ở một partition. Các partition khác có thể commit độc lập. Restart cùng JobInstance và partition mapping, xác minh kết quả đúng bằng đối soát business key.
+Split input into four partitions and inject an error in one partition. Other partitions can commit independently. Restart the same `JobInstance` and partition mapping, reconciling accurate results by business key.
 
-### Test I — Remote chunking redelivery
+### Test I — Remote Chunking Redelivery
 
-Worker commit DB rồi crash trước ACK/reply. Broker redeliver chunk; kiểm tra idempotency và khả năng manager nhận/khôi phục reply, không dựa vào riêng retryLimit.
+Have a worker commit to the DB and crash before ACK/reply. Broker redelivers the chunk; verify idempotency and manager reply recovery without relying solely on `retryLimit`.
 
-### Test J — Retry context identity
+### Test J — Retry Context Identity
 
-Dùng item có identity mutable rồi đổi field dùng trong `equals/hashCode` giữa các attempts. Quan sát stateful retry không ổn định; chuyển sang immutable business key hoặc `keyGenerator(...)` phù hợp.
+Use a mutable item and mutate fields used in `equals`/`hashCode` between attempts. Observe unstable stateful retry behavior; switch to immutable business keys or a proper `keyGenerator(...)`.
 
-### Test K — Transaction timeout/SLA
+### Test K — Transaction Timeout/SLA
 
-Đặt thời gian một attempt tối đa 1 giây và retryLimit 3, backoff 200/400 ms. Đối chiếu deadline toàn thao tác; xác nhận không để worker ngủ qua thời hạn vận hành mà vẫn tiếp tục retry.
+Set per-attempt timeout to 1 second, `retryLimit(3)`, and 200/400 ms backoff. Compare against overall operation deadline; verify workers do not sleep past operational windows while continuing retries.
 
-## 20. Observability: Phân biệt retry attempt và transaction mới
+## 20. Observability: Distinguishing Retry Attempts from Fresh Transactions
 
-Một hệ thống vận hành cần biết:
+An operational system needs to know:
 
-1. **Exception type và phase:** đọc/xử lý/ghi gì bị lỗi?
-2. **Retry attempt:** Đây là lần thử thứ mấy của item/request?
-3. **Transaction outcome:** Transaction trước rollback, commit hay uncertain?
-4. **StepExecution:** Worker đang thuộc step/partition nào?
-5. **Business effect:** Có row mới, duplicate no-op hay payload conflict?
-6. **Tài nguyên:** DB pool pending, lock waits, active threads, queue depth?
-7. **Restart:** JobInstance/JobExecution nào chứa dữ liệu đã commit?
+1. **Exception type and phase:** what failed during read/process/write?
+2. **Retry attempt:** which attempt number is this for the item/request?
+3. **Transaction outcome:** did the previous transaction roll back, commit, or end uncertain?
+4. **`StepExecution`:** which step/partition does the worker belong to?
+5. **Business effect:** new row, duplicate no-op, or payload conflict?
+6. **Resources:** DB pool waits, lock waits, active threads, queue depth?
+7. **Restart:** which `JobInstance`/`JobExecution` holds committed data?
 
-Ví dụ structured log ứng dụng:
+Illustrative application structured log:
 
 ```text
 INFO  job=invoiceImport step=invoiceWorker
@@ -880,89 +880,89 @@ INFO  job=invoiceImport step=invoiceWorker
       attempt=2 txOutcome=COMMITTED result=APPLIED_NEW
 ```
 
-Đây là **log minh họa**, không phải các key Spring Batch tự sinh. Có thể dùng `RetryListener`, `ChunkListener`, `StepExecutionListener`, Micrometer và tracing được instrument đúng chỗ.
+These are **illustrative logs**, not fields automatically generated by Spring Batch. Use properly instrumented `RetryListener`, `ChunkListener`, `StepExecutionListener`, Micrometer, and tracing.
 
-Không suy ra số lần retry từ một mình `rollbackCount`. Một rollback có thể do retry, skip scan hoặc lỗi transaction khác; ngược lại, một invocation retry có thể không tạo rollback riêng trong mọi pha.
+Never infer retry counts solely from `rollbackCount`. A rollback may stem from retries, skip scans, or other transaction errors; conversely, a retry invocation may not produce a dedicated rollback in every phase.
 
-**Đề xuất metrics:**
+**Recommended metrics:**
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `retry_attempt_total` theo exception family | Có bao nhiêu retry được thực hiện |
-| `retry_exhausted_total` | Hết số attempts của policy |
-| `chunk_rollback_total` | Số rollback chunk |
-| `transaction_start_to_commit_seconds` | Chi phí transaction |
-| `db_lock_wait_seconds` | Mức contention |
-| `db_pool_pending_connections` | Thời gian/độ sâu chờ connection |
-| `duplicate_business_event_total` | Số replay được idempotency bảo vệ |
-| `uncertain_commit_reconcile_total` | Các kết quả chưa rõ cần xác minh |
-| `worker_active_threads` | Mức song song thực |
-| `job_restart_total` | Tần suất khôi phục job |
+| `retry_attempt_total` by exception family | How many retries occurred |
+| `retry_exhausted_total` | Exhausted policy attempts |
+| `chunk_rollback_total` | Chunk rollbacks |
+| `transaction_start_to_commit_seconds` | Transaction cost |
+| `db_lock_wait_seconds` | Contention level |
+| `db_pool_pending_connections` | Connection wait depth/duration |
+| `duplicate_business_event_total` | Replays absorbed by idempotency |
+| `uncertain_commit_reconcile_total` | Unclear outcomes requiring verification |
+| `worker_active_threads` | Effective parallelism |
+| `job_restart_total` | Job recovery frequency |
 
-Không đưa `jobExecutionId`, `stepExecutionId`, `eventId` hay SQL transaction ID vào Prometheus labels; cardinality cao. Giữ ID trong structured logs/traces có kiểm soát truy cập.
+Never put `jobExecutionId`, `stepExecutionId`, `eventId`, or SQL transaction IDs into Prometheus labels; cardinality explodes. Keep IDs inside access-controlled structured logs/traces.
 
-## 21. Lỗi triển khai thường gặp
+## 21. Common Implementation Pitfalls
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Retry JDBC nhưng luôn nhận “transaction aborted” | Cố retry SQL trong cùng TX sau lỗi | Rollback TX và thử lại trên transaction hợp lệ |
-| `UnexpectedRollbackException` khi method trả về bình thường | Inner operation đánh dấu outer TX rollback-only nhưng caller nuốt lỗi | Để exception thoát khỏi TX boundary; sửa retry ngoài transaction |
-| RetryTemplate + TransactionTemplate mà không tạo TX mới | `PROPAGATION_REQUIRED` tham gia outer `@Transactional` | Xem wrapper order và ambient transaction |
-| Dùng `REQUIRES_NEW` trong writer làm row commit trước chunk | Transaction writer tách khỏi TX của step | Bỏ inner REQUIRES_NEW, để Step quản lý chunk |
-| Có partial business rows sau step rollback | Autocommit/transaction manager khác/HTTP side effect | Kiểm tra DataSource, TM, outbox và idempotency |
-| Retry deadlock gây lỗi trùng business key | Writer không idempotent hoặc commit outcome uncertain | Stable business key + conflict handling |
-| Retry hết budget nhưng step vẫn fail | Không có skip policy cho exception ấy | Đây là đúng; đừng skip system error vô tội vạ |
-| `retryLimit(3)` nhưng writer được gọi hơn ba lần | Chunk rollback/reprocess/skip scan | Theo dõi per-item retry context và invocation riêng |
-| Multi-threaded step có checkpoint sai | Reader/context shared mutable không an toàn | Step scope/partitioning, snapshot và test restart |
-| Remote chunk đã commit vẫn được giao lại | Mất reply/ACK sau commit | At-least-once + idempotent writer |
-| Retry state mất sau JVM crash | RetryContextCache ở RAM | JobRepository restart + durable attempt ledger nếu cần |
-| `backOffPolicy` không được áp dụng | Có explicit `retryPolicy` thay thế builder config | Kiểm tra Javadoc 5.2 và integration test |
-| Metadata optimistic lock tăng sau scale | Hai updater/worker dùng StepExecution stale | Sửa ownership/dedup, không tự sửa VERSION |
-| Tăng worker làm chậm job | DB pool cạn, lock contention và rollback tăng | Đo bottleneck, giảm concurrency hoặc đổi chiến lược partition |
-| Dùng `noRollback(Exception.class)` để giữ partial write | Transaction có thể đã bị DB đánh dấu lỗi | Cấm anti-pattern, giữ atomicity của chunk |
+| JDBC retry always gets "transaction aborted" | Tried re-running SQL inside the same failed TX | Roll back TX and retry in a fresh valid transaction |
+| `UnexpectedRollbackException` when method returns normally | Inner operation marked outer TX rollback-only, caller swallowed error | Let exception escape TX boundary; retry outside transaction |
+| `RetryTemplate` + `TransactionTemplate` never opens new TX | `PROPAGATION_REQUIRED` joined outer `@Transactional` | Fix wrapper nesting and ambient transaction |
+| Using `REQUIRES_NEW` in writer commits rows ahead of chunk | Writer TX detached from step TX | Remove inner `REQUIRES_NEW`; let Step manage chunks |
+| Partial business rows remain after step rollback | Autocommit / wrong transaction manager / HTTP side effects | Check `DataSource`, TM, outbox, and idempotency |
+| Deadlock retry causes duplicate business key errors | Non-idempotent writer or uncertain commit outcome | Stable business keys + conflict handling |
+| Retries exhausted yet step still fails | No skip policy for that exception | Expected behavior; never blindly skip system errors |
+| `retryLimit(3)` yet writer called more than three times | Chunk rollback / reprocessing / skip scan | Track per-item retry context and invocations separately |
+| Multi-threaded step has corrupt checkpoints | Unsafe shared mutable reader/context | Step scope/partitioning, snapshots, restart tests |
+| Committed remote chunk gets redelivered | Lost reply/ACK after commit | At-least-once + idempotent writer |
+| Retry state vanishes after JVM crash | In-RAM `RetryContextCache` | `JobRepository` restart + durable attempt ledger if needed |
+| `backOffPolicy` ignored | Explicit `retryPolicy` replaced builder settings | Check 5.2 Javadoc and integration tests |
+| Metadata optimistic locks spike after scaling | Two updaters/workers touching stale `StepExecution` | Fix ownership/dedup; never manually edit `VERSION` |
+| Adding workers slows the job down | DB pool exhausted, lock contention and rollbacks climb | Measure bottleneck, lower concurrency, or change partitioning |
+| Using `noRollback(Exception.class)` to keep partial writes | Transaction may already be aborted by DB | Ban anti-pattern; preserve chunk atomicity |
 
-## 22. Bài tập quyết định kiến trúc
+## 22. Architecture Decision Exercises
 
-**Bài 1 — Bản đồ transaction.** Cho sơ đồ `RETRY{TX{work}}` và `TX{RETRY{work}}`. Vẽ trình tự BEGIN/ROLLBACK/COMMIT khi attempt đầu gặp deadlock, rồi giải thích vì sao PostgreSQL không chấp nhận chạy tiếp SQL trong TX đã abort.
+**Exercise 1 — Transaction map.** Given `RETRY{TX{work}}` and `TX{RETRY{work}}`. Trace `BEGIN`/`ROLLBACK`/`COMMIT` when the first attempt deadlocks, then explain why PostgreSQL refuses further SQL inside an aborted TX.
 
-**Bài 2 — Tạo Step fault-tolerant.** Dùng Spring Batch 5.2 với `chunk(100)`, `retry(CannotAcquireLockException.class)`, `retryLimit(3)`, fixed backoff 200 ms. Đếm số attempts và rollback khi DB deadlock hai lần.
+**Exercise 2 — Build a fault-tolerant Step.** Use Spring Batch 5.2 with `chunk(100)`, `retry(CannotAcquireLockException.class)`, `retryLimit(3)`, and fixed 200 ms backoff. Count attempts and rollbacks when the DB deadlocks twice.
 
-**Bài 3 — Phân loại lỗi.** Với SQLSTATE `40P01`, `40001`, `23505`, `42601` và network timeout khi COMMIT, xác định trường hợp nào nên retry TX mới, trường hợp nào phải fail và trường hợp nào cần reconcile.
+**Exercise 3 — Error classification.** Given SQLSTATE `40P01`, `40001`, `23505`, `42601`, and a network timeout during `COMMIT`, identify which should retry in a new TX, which must fail, and which require reconciliation.
 
-**Bài 4 — Test `REQUIRES_NEW`.** Ghi ba item vào DB qua inner `REQUIRES_NEW`, cho chunk thất bại ở item cuối và quan sát output. Sửa về một chunk transaction rồi đối chiếu kết quả.
+**Exercise 4 — Test `REQUIRES_NEW`.** Write three items to DB via inner `REQUIRES_NEW`, fail the chunk on the last item, and inspect output. Refactor back to a single chunk transaction and compare results.
 
-**Bài 5 — Savepoint/NESTED.** Trong test DB có hỗ trợ, dùng savepoint để rollback phần lỗi bên trong outer TX. Giải thích vì sao kỹ thuật này không tự thay thế stateful retry của chunk writer.
+**Exercise 5 — Savepoint/`NESTED`.** On a supporting test DB, use a savepoint to roll back a failing piece inside an outer TX. Explain why this does not automatically replace chunk writer stateful retry.
 
-**Bài 6 — RetryTemplate và outer TX.** Dùng ví dụ phần 8. Thêm outer `@Transactional` quanh `execute()` và kiểm tra vì sao `PROPAGATION_REQUIRED` có thể không mở TX riêng. Đề xuất thiết kế tránh nhầm lẫn boundary.
+**Exercise 6 — `RetryTemplate` and outer TX.** Use the Section 8 example. Wrap `execute()` in an outer `@Transactional` and observe why `PROPAGATION_REQUIRED` fails to open a separate TX. Propose a design preventing boundary confusion.
 
-**Bài 7 — Crash sau commit.** Worker commit DB rồi process chết trước reply. Gửi lại cùng event với unique key. Kiểm tra business output chỉ có một effect, bất kể lần trước trả exception gì ở client.
+**Exercise 7 — Crash after commit.** Worker commits to DB and crashes before replying. Resend the same event with a unique key. Verify only one business effect occurs regardless of what exception the client saw earlier.
 
-**Bài 8 — Multi-threaded step.** Cho bốn thread cùng cập nhật hai hot keys. So sánh retry rate trước và sau khi ổn định lock order/reduce contention. Không dùng retry thay cho tối ưu concurrency.
+**Exercise 8 — Multi-threaded step.** Have four threads concurrently update two hot keys. Compare retry rates before and after stabilizing lock order / reducing contention. Never substitute retries for concurrency tuning.
 
-**Bài 9 — Partition/restart.** Bốn partition có StepExecution riêng; một partition FAILED. Restart với input snapshot/mapping bất biến, xác nhận không thiếu hoặc nhân đôi dữ liệu các partition đã commit.
+**Exercise 9 — Partition/restart.** Four partitions each have a `StepExecution`; one partition ends `FAILED`. Restart with immutable input snapshot/mapping and verify zero missing or duplicate records in already-committed partitions.
 
-**Bài 10 — Remote chunking.** Phân biệt worker TX, manager metadata TX và broker ACK. Đưa ra phương án idempotency + reply recovery cho lỗi mất ACK sau DB commit.
+**Exercise 10 — Remote chunking.** Distinguish worker TX, manager metadata TX, and broker ACK. Propose an idempotency + reply recovery design for a lost ACK after DB commit.
 
-**Bài 11 — Deadline.** Tính chi phí với retryLimit 3, attempt timeout 1 s, backoff 200/400 ms, rollback 100 ms/lần. Nếu job có SLA ngắn hơn tổng dự kiến, đề xuất giới hạn retry hoặc fail/requeue có delay.
+**Exercise 11 — Deadline.** Calculate cost with `retryLimit(3)`, 1 s attempt timeout, 200/400 ms backoff, and 100 ms rollback each. If the job's SLA is shorter than projected max time, propose capping retries or failing/requeuing with delay.
 
-**Bài 12 — Runbook sự cố.** Nhận log `UnexpectedRollbackException` và DB “current transaction is aborted”. Lập quy trình điều tra: exception đầu tiên, TX boundary, ownership metadata, side effects, checkpoint, test rollback và restart.
+**Exercise 12 — Incident runbook.** Logs report `UnexpectedRollbackException` and DB "current transaction is aborted." Draft an investigation procedure: first exception, TX boundaries, metadata ownership, side effects, checkpoints, rollback tests, and restart.
 
-### Checklist nghiệm thu production
+### Production Acceptance Checklist
 
-- [ ] Xác định chính xác **retry boundary** và **transaction boundary** ở read/process/write.
-- [ ] Lỗi DB abort transaction không được retry bằng cùng TX đã hỏng.
-- [ ] Retry transaction mới không được tạo bằng cách bừa bãi thêm `REQUIRES_NEW` vào writer.
-- [ ] `@Transactional` propagation và self-invocation đã được kiểm thử, không chỉ suy từ annotation.
-- [ ] Có retry whitelist, giới hạn attempts, backoff và deadline rõ ràng.
-- [ ] Reader/restart checkpoint an toàn; input snapshot bất biến.
-- [ ] Writer idempotent và không che conflict cùng business key khác payload.
-- [ ] Side effect ngoài DB có outbox/idempotency hoặc cơ chế reconciliation.
-- [ ] Multi-thread/partition/remote workers không chia sẻ sai transaction state.
-- [ ] Phân biệt retry, message redelivery và Job restart.
-- [ ] Log transaction outcome và các metrics retry/rollback/DB waits độc lập.
-- [ ] Đã thử crash trước/sau commit, retry exhausted và optimistic metadata conflict.
+- [ ] Explicitly mapped **retry boundaries** and **transaction boundaries** across read/process/write.
+- [ ] DB errors that abort transactions are never retried inside the same broken TX.
+- [ ] New retry transactions are not created by blindly slapping `REQUIRES_NEW` onto the writer.
+- [ ] `@Transactional` propagation and self-invocation are tested, not inferred from annotations.
+- [ ] Explicit retry whitelist, attempt caps, backoff, and deadlines are configured.
+- [ ] Reader/restart checkpoints are safe; input snapshots are immutable.
+- [ ] Writer is idempotent and never masks payload conflicts sharing the same business key.
+- [ ] Non-DB side effects have outboxes/idempotency or reconciliation mechanisms.
+- [ ] Multi-thread/partition/remote workers do not improperly share transaction state.
+- [ ] Retry, message redelivery, and job restart are clearly separated.
+- [ ] Logs capture transaction outcomes, and metrics track retries/rollbacks/DB waits independently.
+- [ ] Tested crashes before/after commit, exhausted retries, and optimistic metadata conflicts.
 
-## 23. Tài liệu tham khảo chính thức
+## 23. Official References
 
 - [Spring Batch 5.2 — Batch Processing and Transactions](https://docs.spring.io/spring-batch/reference/5.2/transaction-appendix.html)
 - [Spring Batch 5.2 — Configuring Retry Logic](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing/retry-logic.html)
@@ -979,6 +979,6 @@ Không đưa `jobExecutionId`, `stepExecutionId`, `eventId` hay SQL transaction 
 - [PostgreSQL — Error Codes](https://www.postgresql.org/docs/current/errcodes-appendix.html)
 - [PostgreSQL — SAVEPOINT](https://www.postgresql.org/docs/current/sql-savepoint.html)
 
-> **Giới hạn phiên bản:** Code hướng **Spring Batch 5.2.x**, Spring Retry 2.x, Spring JDBC và PostgreSQL. Những API, transaction semantics hoặc cấu hình retry có thể đổi ở Spring Batch 6/JPA/JTA/driver khác. Các sơ đồ TX và phép tính thời gian là mô hình giảng dạy; phải kiểm thử với JobRepository, DataSource, transaction manager và middleware cụ thể. Ví dụ `RetryTemplate` + `TransactionTemplate` được dùng **ngoài chunk step** để giải thích thứ tự wrapper, không phải đề nghị thay retry engine của Spring Batch.
+> **Version Scope:** Code targets **Spring Batch 5.2.x**, Spring Retry 2.x, Spring JDBC, and PostgreSQL. APIs, transaction semantics, or retry settings may change in Spring Batch 6 or other JPA/JTA/driver stacks. TX diagrams and timing calculations are instructional models; always test against your exact `JobRepository`, `DataSource`, transaction manager, and middleware. The `RetryTemplate` + `TransactionTemplate` example is used **outside a chunk step** to illustrate wrapper ordering, not as a recommendation to replace Spring Batch's retry engine.
 
-**Ghi nhớ:** Với lỗi làm **transaction bị aborted hoặc rollback-only**, không thể biến retry thành an toàn bằng cách bắt exception và chạy lại SQL trong **cùng transaction**. Cần rollback, mở transaction hợp lệ rồi thử lại theo retry policy. Trong chunk step, hãy để Spring Batch quản lý rollback/retry/checkpoint; **đừng tự thêm `REQUIRES_NEW` vào writer** để né lỗi vì nó có thể phá atomicity của chunk. Dù retry đã dùng transaction mới, vẫn cần business idempotency để xử lý trường hợp lần trước **đã commit nhưng mất phản hồi**, nhất là khi scale nhiều thread, partition hoặc remote workers.
+**Remember:** For errors that leave a **transaction aborted or rollback-only**, you cannot make retries safe by catching the exception and re-running SQL inside **the same transaction**. You must roll back, open a valid transaction, and retry under policy. In a chunk step, let Spring Batch manage rollbacks, retries, and checkpoints; **never add `REQUIRES_NEW` to the writer** to dodge errors, because doing so breaks chunk atomicity. Even when retrying in a fresh transaction, business idempotency remains mandatory for cases where the prior attempt **committed yet lost its response**, especially when scaling across threads, partitions, or remote workers.

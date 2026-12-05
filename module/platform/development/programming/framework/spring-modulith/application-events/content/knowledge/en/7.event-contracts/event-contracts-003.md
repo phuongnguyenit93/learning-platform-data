@@ -1,76 +1,76 @@
-# Người tiêu thụ hợp đồng sự kiện trong Spring Modulith
+# Event Contract Consumers in Spring Modulith
 
-Trong kiến trúc modular monolith, một module có thể phát sự kiện để thông báo rằng một sự thật nghiệp vụ vừa xảy ra. Module khác nhận sự kiện và phản ứng theo trách nhiệm của mình. **Người tiêu thụ hợp đồng** (*contract consumer*) là thành phần dựa vào một hợp đồng đã được công bố để hiểu sự kiện, ra quyết định và thực hiện công việc mà nó sở hữu.
+In a modular monolith architecture, one module can emit an event to announce that a business fact has just occurred. Other modules receive the event and react according to their own responsibilities. A **contract consumer** is a component that relies on a published contract to interpret an event, make decisions, and perform work it owns.
 
-Ví dụ, module `ordering` phát `OrderPlaced` khi đơn hàng được ghi nhận; `notification` dùng hợp đồng này để gửi xác nhận, còn `analytics` dùng nó để cập nhật báo cáo. Cả hai là consumer của **cùng một hợp đồng** nhưng có mục đích, dữ liệu cần dùng, thời hạn xử lý và chính sách lỗi khác nhau.
+For example, the `ordering` module emits `OrderPlaced` when an order is recorded; `notification` uses this contract to send a confirmation, while `analytics` uses it to update reports. Both are consumers of **the same contract**, yet they have different purposes, data needs, processing deadlines, and failure policies.
 
-Bài học thuộc chương **Hợp đồng sự kiện** của `SPRING_MODULITH_APPLICATION_EVENTS`. Trọng tâm là cách tổ chức giao tiếp giữa các module Spring Modulith bằng application events, giảm phụ thuộc và bảo vệ ranh giới nghiệp vụ, đồng thời chuẩn bị cho publisher/listener, xử lý sau commit, event publication registry, retry, kiểm thử và quan sát việc giao sự kiện đáng tin cậy.
+This lesson belongs to the **Event Contracts** chapter of `SPRING_MODULITH_APPLICATION_EVENTS`. It focuses on organizing inter-module communication in Spring Modulith via application events, reducing coupling and protecting business boundaries, while preparing for publishers/listeners, after-commit processing, the Event Publication Registry, retries, testing, and observing reliable event delivery.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định **publisher**, **event contract** và **consumer** trong một kiến trúc Spring Modulith.
-- Giải thích consumer được phép phụ thuộc vào phần nào của module phát và vì sao hợp đồng sự kiện phải được công bố rõ ràng.
-- Phân biệt nhu cầu dữ liệu, kỳ vọng nghiệp vụ và trách nhiệm xử lý lỗi của từng consumer.
-- Thiết kế listener dùng `@ApplicationModuleListener` và hiểu ranh giới transaction sau commit.
-- Đánh giá tác động của việc thêm, sửa hoặc xóa trường trong event contract tới nhiều consumer.
-- Xây dựng chính sách **idempotency**, retry, trạng thái xử lý và quan sát theo từng consumer.
-- Lập kế hoạch kiểm thử hợp đồng ở cả phía phát lẫn phía nhận mà không đánh đồng việc publish với xử lý thành công.
+- Identify the **publisher**, **event contract**, and **consumer** in a Spring Modulith architecture.
+- Explain which parts of the publishing module a consumer is permitted to depend on and why event contracts must be exposed explicitly.
+- Distinguish each consumer's data requirements, business expectations, and error-handling responsibilities.
+- Design listeners using `@ApplicationModuleListener` and understand post-commit transaction boundaries.
+- Assess the impact of adding, modifying, or removing fields in an event contract across multiple consumers.
+- Build **idempotency**, retry, processing-state, and observability policies per consumer.
+- Plan contract tests on both the publishing and consuming sides without equating publishing with successful processing.
 
-## 2. Ai là người tiêu thụ hợp đồng?
+## 2. Who Is the Contract Consumer?
 
-Xét luồng đặt hàng:
+Consider the ordering flow:
 
 ~~~mermaid
 flowchart LR
-    O["ordering<br/>Publisher"] --> E["OrderPlaced<br/>Hợp đồng sự kiện"]
+    O["ordering<br/>Publisher"] --> E["OrderPlaced<br/>Event Contract"]
     E --> N["notification<br/>Consumer"]
     E --> A["analytics<br/>Consumer"]
     E --> L["loyalty<br/>Consumer"]
 ~~~
 
-Trong sơ đồ, các mũi tên mô tả **luồng thông tin của sự kiện**. Ở cấp mã nguồn, các consumer phụ thuộc vào kiểu `OrderPlaced` do `ordering` công bố; publisher không cần import các lớp listener. Sơ đồ không ngụ ý các consumer xử lý đồng thời hoặc đã hoàn tất khi `publishEvent(...)` trả về.
+In the diagram, the arrows illustrate **the event's information flow**. At the source-code level, consumers depend on the `OrderPlaced` type published by `ordering`; the publisher does not need to import listener classes. The diagram does not imply that consumers run concurrently or have finished by the time `publishEvent(...)` returns.
 
-Ba vai trò cần phân biệt:
+Three roles must be distinguished:
 
-| Vai trò | Sở hữu điều gì? | Không nên phải biết |
+| Role | What Does It Own? | What Should It Not Have to Know? |
 | --- | --- | --- |
-| **Publisher** — `ordering` | Điều kiện phát `OrderPlaced`, ý nghĩa nghiệp vụ và dữ liệu của event | Có bao nhiêu listener; nội bộ email hoặc báo cáo |
-| **Contract** — `OrderPlaced` | Cấu trúc và ý nghĩa dữ liệu được công bố, quy tắc tương thích | Cách từng consumer cài đặt side effect |
-| **Consumer** — `notification`, `analytics`, `loyalty` | Quyết định có phản ứng, xử lý như thế nào, ghi nhận kết quả và lỗi | Entity/repository nội bộ của publisher |
+| **Publisher** — `ordering` | Conditions for emitting `OrderPlaced`, business semantics, and event data | How many listeners exist; email or reporting internals |
+| **Contract** — `OrderPlaced` | Structure and meaning of published data, compatibility rules | How each consumer implements side effects |
+| **Consumer** — `notification`, `analytics`, `loyalty` | Deciding whether to react, how to process, recording outcomes and errors | Publisher's internal entities/repositories |
 
-Consumer không nhất thiết là một hệ thống bên ngoài. Trong Spring Modulith, nó thường là **một application module trong cùng JVM** có phương thức listener nhận một Java object. Khi sự kiện được externalize sang Kafka, RabbitMQ hoặc hệ thống khác, một ứng dụng bên ngoài cũng có thể trở thành consumer, nhưng hợp đồng truyền tải và việc triển khai sẽ khác.
+A consumer is not necessarily an external system. In Spring Modulith, it is typically **an application module in the same JVM** with a listener method receiving a Java object. When events are externalized to Kafka, RabbitMQ, or another system, an external application can also become a consumer, though transport contracts and deployment differ.
 
-### Ví dụ về nhu cầu khác nhau của từng consumer
+### Examples of Different Consumer Needs
 
-| Consumer | Cần biết | Phản ứng | Mức chịu trễ / lỗi |
+| Consumer | Needs to Know | Reaction | Latency / Error Tolerance |
 | --- | --- | --- | --- |
-| `notification` | ID đơn, người nhận hoặc cách tra thông tin liên hệ qua API hợp lệ | Gửi xác nhận | Có thể retry; phải cân nhắc gửi trùng |
-| `analytics` | ID đơn, thời gian và có thể là snapshot giá trị đơn | Cập nhật thống kê | Thường chấp nhận trễ ngắn; phải tránh cộng số liệu hai lần |
-| `loyalty` | ID đơn, khách hàng, điều kiện áp điểm | Ghi nhận điểm thưởng | Cần kiểm soát idempotency và quy tắc nghiệp vụ |
-| `audit` | ID event, thời điểm, loại sự kiện | Ghi log nghiệp vụ có kiểm soát | Cần truy vết rõ ràng và chính sách lưu giữ |
+| `notification` | Order ID, recipient, or how to look up contact details via an allowed API | Send confirmation | Can retry; must consider duplicate sends |
+| `analytics` | Order ID, timestamp, and possibly a snapshot of order value | Update statistics | Usually tolerates short delays; must avoid double-counting |
+| `loyalty` | Order ID, customer, point-accrual conditions | Credit reward points | Needs idempotency control and business rule checks |
+| `audit` | Event ID, timestamp, event type | Write controlled business audit log | Requires clear traceability and retention policy |
 
-**Cùng một event không bắt buộc chứa mọi dữ liệu mà mọi consumer có thể muốn.** Publisher và consumer cần thống nhất trường nào thuộc ngữ nghĩa chung; phần dữ liệu nhạy cảm hoặc phụ thuộc triển khai không nên đưa vào chỉ để một consumer tiện sử dụng.
+**A single event is not required to contain every piece of data any consumer might ever want.** Publisher and consumers must agree on which fields belong to the shared language; sensitive data or implementation-specific details should not be added merely for one consumer's convenience.
 
-## 3. Consumer phụ thuộc vào hợp đồng, không phụ thuộc vào implementation
+## 3. Consumers Depend on the Contract, Not the Implementation
 
-Giả sử ứng dụng Spring Boot có root package `com.example.shop` và các application module trực tiếp là `ordering`, `notification`, `analytics`:
+Suppose a Spring Boot application has root package `com.example.shop` and direct application modules `ordering`, `notification`, and `analytics`:
 
 ~~~text
 com.example.shop
 ├── ShopApplication.java
 ├── ordering/
-│   ├── OrderFacade.java                    # API mặc định
+│   ├── OrderFacade.java                    # Default API
 │   ├── events/
 │   │   ├── package-info.java               # Named interface "events"
-│   │   └── OrderPlaced.java                # Hợp đồng công bố
+│   │   └── OrderPlaced.java                # Published contract
 │   └── internal/
 │       ├── OrderingService.java
 │       ├── OrderRepository.java
 │       └── OrderEntity.java
 ├── notification/
-│   ├── package-info.java                   # Giới hạn phụ thuộc
+│   ├── package-info.java                   # Dependency restriction
 │   └── internal/
 │       ├── OrderNotificationListener.java
 │       └── ReceiptDelivery.java
@@ -80,7 +80,7 @@ com.example.shop
         └── OrderMetrics.java
 ~~~
 
-Với cách phát hiện module mặc định, **root package** của một application module là API công khai mặc định; các subpackage khác được xem là nội bộ trừ khi công bố có chủ đích. Vì `OrderPlaced` nằm trong `ordering.events`, cần công bố package này qua **named interface**:
+Under default module detection, the **root package** of an application module is its default public API; other subpackages are considered internal unless intentionally exposed. Because `OrderPlaced` resides in `ordering.events`, this package must be exposed via a **named interface**:
 
 ~~~java
 // com/example/shop/ordering/events/package-info.java
@@ -88,7 +88,7 @@ Với cách phát hiện module mặc định, **root package** của một appl
 package com.example.shop.ordering.events;
 ~~~
 
-Đối với module `notification` chỉ cần hợp đồng sự kiện, có thể giới hạn phụ thuộc:
+For the `notification` module, which needs only the event contract, dependencies can be restricted:
 
 ~~~java
 // com/example/shop/notification/package-info.java
@@ -98,18 +98,18 @@ package com.example.shop.ordering.events;
 package com.example.shop.notification;
 ~~~
 
-`ordering::events` nghĩa là consumer được phép phụ thuộc vào **named interface `events` của module `ordering`**. Nó không cấp quyền dùng tất cả kiểu ở `ordering.internal` hoặc tùy tiện gọi `OrderFacade`. Những ràng buộc kiến trúc được kiểm tra bằng Spring Modulith; Java compiler không tự hiểu toàn bộ chính sách `allowedDependencies`.
+`ordering::events` means the consumer may depend on **the `events` named interface of module `ordering`**. It does not grant permission to use types in `ordering.internal` or arbitrarily call `OrderFacade`. Architectural constraints are checked by Spring Modulith; the Java compiler does not inherently enforce `allowedDependencies` policies.
 
-Ví dụ import nên tránh:
+Example imports to avoid:
 
 ~~~java
 import com.example.shop.ordering.internal.OrderRepository;
 import com.example.shop.ordering.internal.OrderEntity;
 ~~~
 
-Ngay cả nếu các class nội bộ này được khai báo `public` và code Java biên dịch được, consumer vẫn vượt qua ranh giới module. Sửa đúng là thiết kế **event payload phù hợp** hoặc **một API truy vấn được công bố rõ**, thay vì mở repository chỉ để listener lấy dữ liệu.
+Even if those internal classes were declared `public` and the Java code compiled, the consumer would still cross module boundaries. The right fix is designing an **appropriate event payload** or an **explicitly exposed query API**, rather than opening a repository just so a listener can fetch data.
 
-### Hướng phụ thuộc và hướng chạy sự kiện
+### Dependency Direction vs. Event Execution Direction
 
 ~~~mermaid
 flowchart TD
@@ -126,13 +126,13 @@ flowchart TD
     R -->|"Java dependency: import contract"| C
 ~~~
 
-Trong sơ đồ này, `OrderingService` không gọi `ReceiptDelivery`. Module `notification` tham chiếu vào event contract, còn Spring event infrastructure chuyển event tới listener ở runtime. Đây là **giảm phụ thuộc hướng publisher → consumer**, không phải loại bỏ mọi phụ thuộc.
+In this diagram, `OrderingService` does not call `ReceiptDelivery`. The `notification` module references the event contract, while Spring's event infrastructure dispatches the event to the listener at runtime. This **reduces coupling in the publisher → consumer direction**, rather than eliminating all dependencies.
 
-## 4. Consumer cần hiểu cả cấu trúc lẫn ngữ nghĩa hợp đồng
+## 4. Consumers Must Understand Both Contract Structure and Semantics
 
-Hợp đồng tốt không chỉ cho biết “record có những trường gì”, mà còn định nghĩa **điều gì đã xảy ra**, **lúc nào sự thật đó có hiệu lực**, **consumer có được suy ra điều gì** và **được phép làm gì với dữ liệu**.
+A good contract tells you not only "what fields are in the record," but also defines **what happened**, **when that fact takes effect**, **what consumers may infer**, and **what they may do with the data**.
 
-Một event cơ bản:
+A basic event:
 
 ~~~java
 package com.example.shop.ordering.events;
@@ -154,80 +154,80 @@ public record OrderPlaced(
 }
 ~~~
 
-| Trường | Cam kết của publisher | Cách consumer nên sử dụng |
+| Field | Publisher Commitment | How Consumers Should Use It |
 | --- | --- | --- |
-| `eventId` | Nhận diện **một lần xảy ra sự kiện** | Truy vết và khử trùng lặp khi nhận lại cùng event |
-| `orderId` | Nhận diện đơn hàng liên quan | Liên kết nghiệp vụ; không nhầm với event ID |
-| `occurredAt` | Thời điểm sự kiện được ghi nhận theo domain | Phân tích thứ tự/thời gian; không coi là thời điểm listener xử lý |
+| `eventId` | Identifies **a single event occurrence** | Tracing and deduplication when receiving the same event again |
+| `orderId` | Identifies the related order | Business correlation; do not confuse with event ID |
+| `occurredAt` | Timestamp when the event was recorded in the domain | Ordering/time analysis; do not treat as listener execution time |
 
-Ví dụ, `OrderPlaced` **không mặc nhiên có nghĩa** “đơn hàng đã thanh toán” hoặc “đã giao hàng”. Nếu `notification` cần gửi email “Thanh toán thành công”, nó nên nghe một sự kiện phù hợp như `PaymentCaptured` hoặc kiểm tra điều kiện nghiệp vụ tương ứng, thay vì tự diễn giải `OrderPlaced`.
+For example, `OrderPlaced` does **not automatically mean** "the order is paid" or "already shipped." If `notification` needs to send a "Payment succeeded" email, it should listen to an appropriate event such as `PaymentCaptured` or check the corresponding business condition instead of reinterpreting `OrderPlaced`.
 
-### Phân biệt sự thật nghiệp vụ và thời điểm xử lý
+### Distinguishing Business Fact Time from Processing Time
 
-Consumer cần phân biệt:
+Consumers must distinguish:
 
-- **Thời điểm xảy ra event** (`occurredAt`): khi publisher ghi nhận sự thật theo quy tắc domain.
-- **Thời điểm transaction commit**: dữ liệu của publisher được lưu bền sau commit thành công.
-- **Thời điểm listener nhận event**: phụ thuộc cơ chế sync/async, hàng đợi và tải.
-- **Thời điểm listener hoàn tất**: sau khi side effect/transaction của consumer hoàn thành theo định nghĩa.
+- **Event occurrence time** (`occurredAt`): when the publisher recorded the fact under domain rules.
+- **Transaction commit time**: publisher data is durably persisted upon successful commit.
+- **Listener delivery time**: depends on sync/async mechanics, queues, and load.
+- **Listener completion time**: after the consumer's side effect/transaction completes as defined.
 
-Không nên lấy `occurredAt` để thay cho thời điểm hoàn tất gửi email hoặc thời điểm cập nhật báo cáo. Việc phân biệt các mốc này giúp thiết kế metric chính xác và xử lý sự kiện trễ.
+Do not use `occurredAt` as a substitute for when the email finished sending or when reports were updated. Separating these timestamps supports accurate metrics and late-event handling.
 
-## 5. Consumer có quyền yêu cầu gì ở hợp đồng?
+## 5. What May a Consumer Request from the Contract?
 
-Publisher sở hữu sự thật nghiệp vụ, nhưng hợp đồng được dùng bởi nhiều consumer. Do đó, khi thiết kế contract, **nhu cầu thực tế của consumer phải được xem xét** mà không chuyển ownership nghiệp vụ sang consumer.
+The publisher owns the business fact, yet the contract serves multiple consumers. Therefore, when designing a contract, **real consumer needs must be considered** without transferring business ownership to consumers.
 
-Trước khi chốt một event, hãy hỏi:
+Before finalizing an event, ask:
 
-1. **Consumer quyết định gì sau khi nhận?** Ví dụ gửi email xác nhận, ghi điểm hoặc thống kê.
-2. **Cần dữ liệu nào để ra quyết định đúng?** ID đơn, loại sự kiện, timestamp, customer ID hay snapshot amount?
-3. **Dữ liệu nào nên truy vấn qua một API công khai?** Việc lookup sau commit có chấp nhận được không?
-4. **Cần trạng thái tại thời điểm event hay trạng thái mới nhất?** Snapshot giúp giữ ý nghĩa tại thời điểm xảy ra; query cho phép lấy giá trị hiện tại.
-5. **Nếu contract thay đổi, consumer nào bị ảnh hưởng?** Có cần lộ trình migration hoặc schema version?
-6. **Độ trễ và xử lý lặp có chấp nhận được không?** Chính sách được ghi rõ ở tiêu chuẩn vận hành của consumer.
+1. **What decision does the consumer make upon receipt?** For example, sending confirmation emails, awarding points, or recording statistics.
+2. **What data is required to make the right decision?** Order ID, event type, timestamp, customer ID, or an amount snapshot?
+3. **What data should be queried via a public API?** Is a post-commit lookup acceptable?
+4. **Does it need the state at event time or the latest state?** Snapshots preserve meaning at occurrence time; queries fetch current values.
+5. **If the contract changes, which consumers are affected?** Is a migration path or schema version needed?
+6. **Are latency and duplicate handling acceptable?** Policies are documented in each consumer's operational standards.
 
-Ví dụ, `analytics` muốn báo cáo giá trị đơn ngay lúc đặt:
+For instance, if `analytics` wants to report order value at placement time:
 
-- Nếu query lại đơn hàng nhiều giờ sau, giá trị có thể đã đổi do điều chỉnh/hoàn tiền.
-- Có thể thêm snapshot như `totalAmount` và `currency` vào một event nghiệp vụ đúng ngữ nghĩa, nếu publisher sở hữu và bảo đảm được các giá trị đó.
-- Không nên cho consumer truy cập `OrderEntity` hay toàn bộ JPA object graph.
+- Querying the order hours later might yield a changed value due to adjustments or refunds.
+- You can add a snapshot such as `totalAmount` and `currency` to a semantically appropriate business event, provided the publisher owns and guarantees those values.
+- Consumers should not access `OrderEntity` or the entire JPA object graph.
 
-Không có quy tắc tuyệt đối rằng event chỉ được chứa ID, cũng không có lý do mặc định để copy nguyên entity. **Chọn payload dựa trên ý nghĩa, nhu cầu đã được xác nhận, mức độ ổn định và yêu cầu bảo mật.**
+There is no absolute rule that events may only carry IDs, nor any default justification to copy an entire entity. **Choose payloads based on semantics, verified needs, stability, and security requirements.**
 
-### Khi nào một nhu cầu không nên làm phình contract chung?
+### When Should a Need Not Bloat the Shared Contract?
 
-Nếu chỉ một consumer yêu cầu trường kỹ thuật quá riêng, như tên bảng persistence hoặc cấu hình SMTP, trường đó không thuộc ngôn ngữ nghiệp vụ chung. Lựa chọn phù hợp có thể là API chuyên dụng, một event khác với ngữ nghĩa riêng hoặc logic nằm trong chính consumer.
+If only one consumer asks for a hyper-specific technical field, such as a persistence table name or SMTP configuration, that field does not belong in the shared business language. Better options include a dedicated API, a separate event with distinct semantics, or logic inside the consumer itself.
 
-Thêm trường vào event công khai có chi phí lâu dài: những consumer khác có thể bắt đầu dựa vào nó. **Hợp đồng càng rộng thì càng khó thay đổi an toàn**.
+Adding fields to a public event carries long-term cost: other consumers may start depending on them. **The wider the contract, the harder it is to change safely.**
 
-## 6. Một event — nhiều consumer, nhiều chính sách xử lý
+## 6. One Event — Multiple Consumers, Multiple Processing Policies
 
-Đặt hàng thành công có thể kích hoạt các phản ứng khác nhau:
+A successful order placement may trigger different reactions:
 
 ~~~text
 OrderPlaced(E-100, O-200)
     |
-    +-- notification: gửi email xác nhận
+    +-- notification: send confirmation email
     |
-    +-- analytics: ghi thêm một đơn vào báo cáo
+    +-- analytics: add one order to reports
     |
-    +-- loyalty: tạo yêu cầu xét thưởng điểm
+    +-- loyalty: create a reward-points evaluation request
 ~~~
 
-Mỗi listener cần sở hữu **cách xử lý lỗi và kết quả nghiệp vụ** của chính nó. Chẳng hạn:
+Each listener must own **its own error handling and business outcome**. For instance:
 
-| Điều xảy ra | `notification` | `analytics` | `loyalty` |
+| What Happens | `notification` | `analytics` | `loyalty` |
 | --- | --- | --- | --- |
-| Event đến sau vài giây | Thường chấp nhận được | Thường chấp nhận được | Phụ thuộc chính sách điểm |
-| Sự kiện được nhận lại | Tránh gửi email trùng nếu có thể | Không cộng trùng | Không tạo hai khoản thưởng |
-| Dịch vụ phụ thuộc tạm thời lỗi | Retry hoặc hỗ trợ xử lý thủ công | Retry xử lý thống kê | Retry/bù trừ theo trạng thái điểm |
-| Không đủ dữ liệu cần thiết | Dùng API hợp lệ hoặc báo lỗi có thể xử lý | Xác minh hợp đồng snapshot | Từ chối/ghi trạng thái thiếu điều kiện |
+| Event arrives after a few seconds | Usually acceptable | Usually acceptable | Depends on points policy |
+| Event is redelivered | Avoid duplicate emails if possible | Do not double-count | Do not create two point grants |
+| Dependent service temporarily fails | Retry or support manual intervention | Retry statistics processing | Retry/compensate per points state |
+| Required data is missing | Use an allowed API or raise a handleable error | Verify snapshot contract | Reject/record missing-precondition state |
 
-Không nên phát nhiều event chỉ vì mỗi consumer muốn một callback mang tên riêng khi tất cả đều phản ứng với cùng một sự thật. Ngược lại, nếu hai event đại diện hai mốc nghiệp vụ thật sự khác nhau (`OrderPlaced` và `OrderPaid`), không nên nhập chúng làm một để giảm số class.
+Do not emit multiple events just because each consumer wants its own custom-named callback when all react to the same business fact. Conversely, if two events represent genuinely distinct business milestones (`OrderPlaced` and `OrderPaid`), do not merge them just to reduce class count.
 
-## 7. Viết consumer trong Spring Modulith
+## 7. Writing Consumers in Spring Modulith
 
-Trong Spring Modulith, listener của một module tiêu thụ có thể nhận event qua `@ApplicationModuleListener`. Ví dụ `notification` không cần biết repository của `ordering`:
+In Spring Modulith, a consuming module's listener can receive events via `@ApplicationModuleListener`. For example, `notification` does not need to know about `ordering`'s repository:
 
 ~~~java
 package com.example.shop.notification.internal;
@@ -255,13 +255,13 @@ class OrderNotificationListener {
 }
 ~~~
 
-`ReceiptDelivery` là abstraction do **module notification** sở hữu. Phương thức `sendConfirmationOnce(eventId, orderId)` biểu thị **yêu cầu idempotency ở tầng nghiệp vụ**; đây là một API minh họa tự thiết kế, **không phải method sẵn có của Spring Modulith**. Implementation thực tế phải đảm bảo chống gửi trùng theo điều kiện của dịch vụ email và database.
+`ReceiptDelivery` is an abstraction owned by **the notification module**. The `sendConfirmationOnce(eventId, orderId)` method represents a **business-layer idempotency requirement**; it is a custom illustrative API, **not a built-in Spring Modulith method**. The real implementation must enforce duplicate prevention according to the email provider and database constraints.
 
-### `@ApplicationModuleListener` mang lại điều gì?
+### What Does `@ApplicationModuleListener` Provide?
 
-Annotation này tổng hợp các cơ chế listener giao dịch của Spring Modulith: phản ứng ở **pha sau commit**, hỗ trợ xử lý **bất đồng bộ** và thực thi với **transaction mới** cho logic listener. Hành vi thực tế phụ thuộc vào hạ tầng event, transaction và cấu hình executor/async của ứng dụng. Không nên suy ra rằng annotation tự cung cấp persistence, retry hoặc xử lý “exactly once”.
+This annotation combines Spring Modulith's transactional listener mechanics: reacting in the **after-commit phase**, supporting **asynchronous** processing, and running in a **new transaction** for listener logic. Actual behavior depends on the event infrastructure, transactions, and the application's executor/async configuration. Do not infer that the annotation alone provides persistence, retries, or "exactly-once" processing.
 
-Giả sử publisher gọi:
+Suppose the publisher calls:
 
 ~~~java
 events.publishEvent(new OrderPlaced(
@@ -271,22 +271,22 @@ events.publishEvent(new OrderPlaced(
 ));
 ~~~
 
-Đoạn code này chỉ cho biết event được đưa vào hệ thống event của Spring. Khi gọi trong một transaction đang hoạt động, transaction **có thể chưa commit** tại thời điểm publish. Với listener sau commit, consumer chỉ nên phản ứng sau khi publisher commit thành công; nếu publisher rollback, listener `AFTER_COMMIT` không chạy cho event đó.
+This snippet only shows that the event is handed to Spring's event system. When called inside an active transaction, the transaction **may not have committed yet** at publish time. With an after-commit listener, the consumer should react only after the publisher commits successfully; if the publisher rolls back, `AFTER_COMMIT` listeners do not run for that event.
 
-### Khi nào dùng một listener khác?
+### When to Use a Different Listener?
 
-| Cơ chế | Thời điểm / đặc tính điển hình | Phù hợp khi |
+| Mechanism | Typical Timing / Characteristics | Suitable When |
 | --- | --- | --- |
-| `@EventListener` thông thường | Theo mặc định, xử lý đồng bộ ngay lúc publish | Cần phản ứng tức thì trong luồng hiện tại và đã hiểu rõ hậu quả transaction |
-| `@TransactionalEventListener(AFTER_COMMIT)` | Phản ứng sau commit; theo mặc định không chạy nếu không có transaction | Consumer chỉ được phản ứng với dữ liệu đã commit |
-| `@ApplicationModuleListener` | Kết hợp sau commit, async và transaction mới theo cấu hình | Phản ứng độc lập giữa application modules |
-| Consumer qua message broker | Nhận payload sau bước externalization/transport | Consumer nằm ngoài tiến trình hoặc cần tích hợp riêng |
+| Standard `@EventListener` | By default, synchronous execution at publish time | Immediate reaction in the current flow is needed and transaction consequences are well understood |
+| `@TransactionalEventListener(AFTER_COMMIT)` | Reacts after commit; by default does not run without a transaction | Consumer must react only to committed data |
+| `@ApplicationModuleListener` | Combines after-commit, async, and a new transaction as configured | Independent reactions across application modules |
+| Consumer via message broker | Receives payload after externalization/transport | Consumer runs out-of-process or needs separate integration |
 
-Ở `@TransactionalEventListener`, `fallbackExecution = true` là lựa chọn có chủ đích khi muốn listener cũng chạy nếu không có transaction; mặc định là `false`. Với callback `AFTER_COMMIT` cần ghi dữ liệu mới, nên tạo transaction mới thích hợp thay vì mặc định cho rằng transaction nguồn vẫn sẵn sàng ghi dữ liệu.
+On `@TransactionalEventListener`, `fallbackExecution = true` is an explicit choice when you want the listener to run even without an active transaction; the default is `false`. For an `AFTER_COMMIT` callback that needs to write new data, open an appropriate new transaction rather than assuming the source transaction is still open for writes.
 
-## 8. Ranh giới transaction là một phần kỳ vọng của consumer
+## 8. Transaction Boundaries Are Part of Consumer Expectations
 
-Giả sử service đặt hàng:
+Consider the ordering service:
 
 ~~~java
 package com.example.shop.ordering.internal;
@@ -328,7 +328,7 @@ class OrderingService {
 }
 ~~~
 
-`OrderRepository`, `OrderDraft` và bean `Clock` là các thành phần minh họa; mục tiêu của ví dụ là cho thấy **publisher phát sự kiện trong transaction nghiệp vụ**. Việc gọi `publishEvent` không tự xác nhận transaction đã commit.
+`OrderRepository`, `OrderDraft`, and the `Clock` bean are illustrative components; the goal of the example is to show **the publisher emitting an event inside a business transaction**. Calling `publishEvent` does not by itself confirm that the transaction has committed.
 
 ~~~mermaid
 sequenceDiagram
@@ -336,52 +336,52 @@ sequenceDiagram
     participant DB as Database
     participant E as Spring events
     participant N as notification
-    O->>DB: Ghi đơn hàng trong transaction
+    O->>DB: Persist order in transaction
     O->>E: publish OrderPlaced
-    alt Commit thành công
+    alt Commit succeeds
         O->>DB: Commit
-        E-->>N: Sau commit: on(OrderPlaced)
-        N->>N: Gửi xác nhận
+        E-->>N: After commit: on(OrderPlaced)
+        N->>N: Send confirmation
     else Rollback
         O->>DB: Rollback
-        Note over E,N: Listener AFTER_COMMIT không được kích hoạt
+        Note over E,N: AFTER_COMMIT listener is not triggered
     end
 ~~~
 
-Điều consumer **có thể kỳ vọng** phải được viết rõ:
+What consumers **can expect** must be stated clearly:
 
-1. `OrderPlaced` đại diện một trạng thái nghiệp vụ đã được publisher xác định.
-2. Nếu listener được cấu hình `AFTER_COMMIT` và event publish trong transaction, consumer chỉ phản ứng khi transaction đó commit.
-3. Sau commit, lỗi của listener không thể làm “rollback ngược” transaction đặt hàng đã hoàn tất.
-4. Consumer có thể hoàn tất sau publisher và có thể được xử lý lại khi cơ chế khôi phục được cấu hình.
+1. `OrderPlaced` represents a business state validated by the publisher.
+2. When configured as `AFTER_COMMIT` and published inside a transaction, the consumer reacts only when that transaction commits.
+3. After commit, a listener failure cannot "retroactively roll back" the already-completed ordering transaction.
+4. Consumers may finish after the publisher and may be reprocessed when recovery mechanisms are configured.
 
-Nếu nghiệp vụ yêu cầu một thao tác bắt buộc **thành công trước khi xác nhận đơn hàng**, consumer xử lý sau commit không phải cơ chế phù hợp duy nhất. Khi đó cần facade/command đồng bộ hoặc workflow có trạng thái và bù trừ được thiết kế rõ.
+If the business requires an operation to **succeed before confirming the order**, an after-commit consumer is not the sole appropriate mechanism. Instead, use a synchronous facade/command or an explicitly designed stateful workflow with compensation.
 
-## 9. Consumer phải chủ động về idempotency
+## 9. Consumers Must Proactively Implement Idempotency
 
-Một event có thể bị xử lý lại khi ứng dụng retry sau lỗi, khi adapter phát lại message hoặc khi tiến trình dừng ở thời điểm nhạy cảm. Vì vậy, consumer nên giả định **có khả năng nhận trùng**, trừ khi có bảo đảm mạnh hơn được chứng minh từ toàn bộ hệ thống.
+An event may be reprocessed when the application retries after an error, when an adapter replays a message, or when a process stops at a sensitive moment. Therefore, consumers should assume **duplicate delivery is possible** unless stronger system-wide guarantees are proven.
 
-### 9.1. Phân biệt event ID và aggregate ID
+### 9.1. Distinguishing Event ID from Aggregate ID
 
-Ví dụ:
+Example:
 
 ~~~text
 OrderPlaced(eventId=E1, orderId=O10)
 OrderPaid  (eventId=E2, orderId=O10)
 ~~~
 
-Hai event khác nhau cùng liên quan tới đơn `O10`. Nếu dedupe bằng `orderId`, consumer có thể vô tình chặn sự kiện hợp lệ thứ hai. Nếu dedupe bằng `eventId`, nó nhận diện từng sự kiện độc lập. Trường hợp một consumer xử lý nhiều loại event, khóa dedupe có thể bao gồm `consumerName` và `eventId`.
+Two different events both relate to order `O10`. Deduplicating by `orderId` could accidentally block the valid second event. Deduplicating by `eventId` identifies each occurrence independently. When a consumer handles multiple event types, the deduplication key can combine `consumerName` and `eventId`.
 
-### 9.2. Thiết kế transaction xử lý local
+### 9.2. Designing Local Processing Transactions
 
-Đối với consumer chỉ ghi vào database của mình, một chiến lược thường gặp:
+For a consumer writing solely to its own database, a common pattern is:
 
-1. Bắt đầu transaction của consumer.
-2. Ghi dấu `(consumer_name, event_id)` có unique constraint.
-3. Thực hiện cập nhật nghiệp vụ của consumer trong **cùng transaction**.
-4. Commit; nếu xung đột khóa do event đã được xử lý, bỏ qua theo chính sách.
+1. Start the consumer's transaction.
+2. Insert a marker `(consumer_name, event_id)` protected by a unique constraint.
+3. Perform the consumer's business update in **the same transaction**.
+4. Commit; if a key conflict indicates the event was already processed, skip per policy.
 
-Ví dụ cấu trúc bảng minh họa:
+Illustrative table schema:
 
 ~~~sql
 CREATE TABLE consumed_event (
@@ -392,90 +392,90 @@ CREATE TABLE consumed_event (
 );
 ~~~
 
-DDL dùng kiểu `UUID` theo database có hỗ trợ; với hệ quản trị khác cần điều chỉnh kiểu dữ liệu. Việc **ghi dấu và cập nhật nghiệp vụ phải cùng transaction** để tránh đánh dấu đã xử lý rồi mất kết quả khi hệ thống lỗi. Cần xử lý đúng lỗi unique constraint nếu nhiều worker cạnh tranh.
+The DDL uses the `UUID` type where supported by the database; adjust the data type for other engines. **Recording the marker and performing the business update must share the same transaction** to avoid marking an event as processed while losing the business outcome on crash. Handle unique constraint violations properly when multiple workers compete.
 
-### 9.3. Tác dụng phụ bên ngoài khó hơn
+### 9.3. External Side Effects Are Harder
 
-Đối với gửi email hoặc gọi API bên ngoài:
+For sending emails or calling external APIs:
 
 ~~~text
-Gửi email thành công
+Email sent successfully
        |
        v
-Ứng dụng crash trước khi ghi nhận "đã xử lý"
+Application crashes before recording "processed"
        |
        v
-Retry có thể gửi lại email
+Retry may send the email again
 ~~~
 
-Không thể mặc định một transaction database local bao trùm cả hệ thống email. Nếu bên nhận hỗ trợ **idempotency key**, có thể truyền `eventId` cùng một khóa ổn định; nếu không, cần chính sách vận hành phù hợp và thừa nhận giới hạn tránh trùng trong những cửa sổ lỗi cụ thể.
+You cannot assume a local database transaction wraps an external email system. If the receiver supports an **idempotency key**, pass `eventId` with a stable key; otherwise, define an appropriate operational policy and acknowledge duplicate-avoidance limits during specific failure windows.
 
-**Idempotency là trách nhiệm thiết kế của consumer**, không phải bảo đảm tự động từ tên event hoặc annotation listener.
+**Idempotency is the consumer's design responsibility**, not an automatic guarantee from an event name or listener annotation.
 
-## 10. Consumer và Event Publication Registry
+## 10. Consumers and the Event Publication Registry
 
-Spring Modulith cung cấp **Event Publication Registry** để theo dõi các lần công bố tới listener được hỗ trợ khi ứng dụng cấu hình thành phần persistence thích hợp. Registry có thể ghi nhận publication cần xử lý, đánh dấu hoàn tất và giúp phát hiện publication chưa hoàn thành để phục vụ chiến lược khôi phục.
+Spring Modulith provides an **Event Publication Registry** to track publications to supported listeners when the application configures an appropriate persistence component. The registry can record publications needing processing, mark them complete, and identify incomplete publications to support recovery strategies.
 
-Điều này tác động trực tiếp tới consumer:
+This directly affects consumers:
 
-- Khi listener xử lý **thành công**, hạ tầng có thể ghi nhận publication đã hoàn tất theo cơ chế registry đang dùng.
-- Khi listener xử lý **lỗi**, publication có thể còn ở trạng thái chưa hoàn tất để phục vụ kiểm tra/chạy lại.
-- Khi quá trình **retry hoặc resubmission** diễn ra, consumer phải xử lý an toàn một event được gửi tới nhiều lần.
+- When a listener succeeds, infrastructure can mark the publication complete according to the active registry mechanism.
+- When a listener fails, the publication can remain incomplete for inspection and re-execution.
+- When **retries or resubmission** occur, the consumer must safely handle receiving the same event multiple times.
 
-Registry chỉ là một mắt xích của tính tin cậy. Cần phân biệt:
+The registry is only one link in reliability. Distinguish:
 
-| Câu hỏi | Thành phần chịu trách nhiệm |
+| Question | Responsible Component |
 | --- | --- |
-| Event nào đã được publisher tạo? | Publisher và hợp đồng event |
-| Publication nào cần/đã được listener xử lý? | Event Publication Registry và cấu hình ứng dụng |
-| Khi nào chạy lại publication thất bại? | Cơ chế recovery/resubmission và chính sách vận hành |
-| Chạy lại có tạo kết quả trùng không? | Logic idempotency của consumer |
-| Hệ thống ngoài có nhận message không? | Adapter externalization, broker và consumer ngoài |
+| Which event did the publisher create? | Publisher and event contract |
+| Which publications need/completed listener processing? | Event Publication Registry and application configuration |
+| When are failed publications re-run? | Recovery/resubmission mechanism and operational policy |
+| Does re-running create duplicate results? | Consumer's idempotency logic |
+| Do external systems receive messages? | Externalization adapter, broker, and external consumers |
 
-Không nên kết luận rằng cứ có registry thì mọi event có bảo đảm **exactly-once**, hoặc rằng chỉ cần `@Async` là publication sẽ được lưu bền sau crash. Mức độ delivery thực tế phụ thuộc version, dependency, storage, transaction và cách cấu hình.
+Do not conclude that having a registry gives every event an **exactly-once** guarantee, or that `@Async` alone persists publications across crashes. Actual delivery guarantees depend on versions, dependencies, storage, transactions, and configuration.
 
-## 11. Tương thích hợp đồng dưới góc nhìn consumer
+## 11. Contract Compatibility from the Consumer Perspective
 
-Trong cùng modular monolith, publisher và consumer thường được triển khai trong một bản build; thay đổi Java record sẽ khiến các chỗ sử dụng không còn tương thích **có thể bị phát hiện khi compile**. Nhưng compile thành công **chưa đủ** nếu ý nghĩa của trường đã đổi.
+Within the same modular monolith, publisher and consumers are typically deployed in a single build; changing a Java record can make incompatible usages **fail at compile time**. Yet successful compilation is **not enough** if a field's meaning has changed.
 
-Ví dụ ban đầu:
+Initial example:
 
 ~~~java
 public record OrderPlaced(UUID eventId, UUID orderId, Instant occurredAt) {}
 ~~~
 
-Sau đó publisher đổi ý nghĩa `occurredAt` từ “thời điểm chấp nhận đơn” thành “thời điểm hoàn thành thanh toán” nhưng vẫn giữ tên và kiểu. `analytics` có thể tiếp tục chạy mà báo cáo sai.
+Later, the publisher changes the meaning of `occurredAt` from "order acceptance timestamp" to "payment completion timestamp" while keeping the name and type unchanged. `analytics` may keep running and silently produce wrong reports.
 
-### Ma trận thay đổi hợp đồng
+### Contract Change Matrix
 
-| Thay đổi | Rủi ro cho consumer nội bộ | Cách xử lý |
+| Change | Risk for Internal Consumers | How to Handle |
 | --- | --- | --- |
-| Thêm trường mới vào Java record | Constructor, deserialization hoặc mã consumer liên quan có thể cần sửa | Kiểm tra toàn bộ consumer, cập nhật fixture và contract tests |
-| Đổi tên/loại trường | Mã đọc accessor có thể không còn compile | Migration có kiểm soát, cập nhật đồng thời hoặc duy trì API chuyển tiếp |
-| Đổi ý nghĩa trường, giữ nguyên kiểu | **Lỗi ngữ nghĩa âm thầm**, khó phát hiện bằng compile | Mô tả semantics và bổ sung test theo trường hợp nghiệp vụ |
-| Đổi thời điểm phát event | Consumer có thể chạy trong trạng thái khác so với trước | Thống nhất mốc nghiệp vụ và test commit/rollback |
-| Xóa event hoặc thay event type | Listener cũ không còn nhận đúng thông tin | Rà soát consumer và chuyển đổi theo lộ trình |
-| Thêm consumer mới | Không cần sửa publisher nếu contract đã đủ | Đảm bảo ranh giới, tài nguyên và lỗi của consumer mới |
+| Adding a new field to a Java record | Constructors, deserialization, or related consumer code may need updates | Audit all consumers, update fixtures, and run contract tests |
+| Renaming/changing field type | Accessor call sites may fail to compile | Coordinated migration, simultaneous updates, or transitional API |
+| Changing field semantics while keeping the same type | **Silent semantic bug**, hard to catch via compiler | Document semantics and add business-case tests |
+| Changing event emission timing | Consumers may execute under different state assumptions | Align on business milestone and test commit/rollback |
+| Removing an event or replacing event type | Legacy listeners stop receiving expected signals | Review consumers and transition along a roadmap |
+| Adding a new consumer | No publisher changes needed if the contract suffices | Enforce boundaries, resources, and error handling for the new consumer |
 
-Đối với integration event qua broker, consumer có thể chạy phiên bản độc lập. Khi đó phải quản lý **schema version, serialization, compatibility và thời gian cùng tồn tại của các phiên bản**. Đừng suy từ cách record Java được compile trong cùng JVM rằng consumer ngoài hệ thống cũng được bảo vệ như vậy.
+For integration events over a broker, consumers may run independent versions. There you must manage **schema versions, serialization, compatibility, and version coexistence windows**. Do not infer from in-JVM Java record compilation checks that external consumers enjoy the same safety net.
 
-### Consumer-driven contract có nghĩa là gì?
+### What Does Consumer-Driven Contract Mean?
 
-Đây là cách làm trong đó consumer mô tả **những phần của hợp đồng mà nó thực sự phụ thuộc** và xây dựng test để phát hiện thay đổi gây hỏng nhu cầu ấy. Nó giúp publisher hiểu tác động khi phát triển event; không có nghĩa mỗi consumer được tự ý thay đổi định nghĩa sự thật nghiệp vụ.
+This is a practice where a consumer states **the parts of the contract it genuinely depends on** and writes tests to detect changes that break those needs. It helps publishers understand impact when evolving events; it does not mean each consumer can unilaterally redefine the business fact.
 
-Ví dụ, `analytics` có thể nêu các kỳ vọng kiểm chứng:
+For example, `analytics` may state verifiable expectations:
 
-- `orderId` khác `null` và ổn định cho đơn đã ghi nhận.
-- `occurredAt` dùng cùng hệ quy chiếu thời gian và phản ánh thời điểm chấp nhận đơn.
-- Một event có thể được xử lý nhiều lần mà báo cáo không bị tăng trùng.
+- `orderId` is non-null and stable for a recorded order.
+- `occurredAt` uses a consistent time reference and reflects order acceptance time.
+- Reprocessing the same event does not double-increment report metrics.
 
-`notification` có thể có tập kỳ vọng khác: ID đơn hợp lệ, trigger chỉ sau commit, cơ chế xác định người nhận chính xác và chiến lược xử lý lỗi email.
+`notification` may hold a different set of expectations: valid order ID, triggered only after commit, an accurate recipient lookup mechanism, and an email-failure handling strategy.
 
-## 12. Kiểm thử hợp đồng từ cả hai phía
+## 12. Testing Contracts from Both Sides
 
-Để bảo vệ consumer, nên kết hợp **kiểm tra kiến trúc**, **kiểm thử publisher**, **kiểm thử logic listener** và **kiểm thử runtime khi có transaction**.
+To protect consumers, combine **architecture checks**, **publisher tests**, **listener unit tests**, and **runtime integration tests with transactions**.
 
-### 12.1. Kiểm tra module không vượt API
+### 12.1. Verifying Modules Stay Within API Boundaries
 
 ~~~java
 package com.example.shop;
@@ -492,11 +492,11 @@ class ModuleArchitectureTest {
 }
 ~~~
 
-Test này giúp phát hiện phụ thuộc vào kiểu nội bộ, phụ thuộc vòng hoặc vi phạm `allowedDependencies` theo mô hình module và các rule được cấu hình. Nó **không** kiểm tra side effect email hay tính tin cậy của listener.
+This test detects dependencies on internal types, cyclic dependencies, or `allowedDependencies` violations according to the module model and configured rules. It does **not** test email side effects or listener reliability.
 
-### 12.2. Kiểm tra publisher phát hợp đồng đúng
+### 12.2. Verifying the Publisher Emits the Right Contract
 
-Spring Modulith có `PublishedEvents` để test các event được phát trong một module test:
+Spring Modulith provides `PublishedEvents` to inspect events published during a module test:
 
 ~~~java
 package com.example.shop.ordering;
@@ -527,17 +527,17 @@ class OrderPublisherTest {
     }
 
     private PlaceOrderRequest validOrderRequest() {
-        // Điền fixture hợp lệ theo domain cụ thể của ứng dụng.
+        // Provide a valid fixture matching the application's specific domain.
         throw new UnsupportedOperationException("Create test fixture");
     }
 }
 ~~~
 
-Đây là ví dụ cách dùng API kiểm thử; phương thức `validOrderRequest()` là chỗ cần triển khai theo domain thực tế, nên **chưa phải một test hoàn chỉnh có thể chạy ngay**. Assertion `PublishedEvents` chứng minh event đã được **publish trong ngữ cảnh test**, không chứng minh mọi consumer đã nhận hoặc hoàn thành.
+This illustrates how to use the testing API; `validOrderRequest()` must be implemented for the actual domain, so this is **not yet a complete runnable test**. A `PublishedEvents` assertion proves the event was **published in the test context**, not that every consumer received or completed it.
 
-### 12.3. Kiểm tra logic của consumer bằng unit test
+### 12.3. Unit Testing Consumer Logic
 
-Ví dụ listener `notification` gọi đúng dịch vụ thuộc module của nó, có truyền `eventId` để hỗ trợ khử trùng lặp:
+For example, verifying the `notification` listener invokes its own module service and passes `eventId` for deduplication:
 
 ~~~java
 package com.example.shop.notification.internal;
@@ -573,125 +573,125 @@ class OrderNotificationListenerTest {
 }
 ~~~
 
-Test trên kiểm tra **logic truyền hợp đồng vào service consumer**. Do gọi trực tiếp method listener, nó không xác nhận `@ApplicationModuleListener` chạy đúng pha transaction, async hay registry.
+The test above verifies **the logic passing the contract into the consumer service**. Because it calls the listener method directly, it does not verify `@ApplicationModuleListener` transaction phases, async execution, or the registry.
 
-### 12.4. Integration test cho commit, rollback và retry
+### 12.4. Integration Tests for Commit, Rollback, and Retry
 
-Các kịch bản tối thiểu:
+Minimum scenarios:
 
-| Kịch bản | Điều cần xác minh |
+| Scenario | What to Verify |
 | --- | --- |
-| Publisher commit thành công | Listener sau commit có thể phản ứng và ghi nhận kết quả |
-| Publisher rollback sau publish | Listener `AFTER_COMMIT` **không** thực hiện side effect |
-| Consumer xử lý thành công | Trạng thái hoàn thành phù hợp cơ chế registry đã cấu hình |
-| Consumer gặp lỗi tạm thời | Lỗi được ghi nhận; có cơ chế khôi phục hoặc retry theo chính sách |
-| Retry cùng event ID | Không tạo kết quả nghiệp vụ trùng |
-| Hai consumer cùng nghe event | Mỗi consumer có kết quả/trạng thái độc lập theo cơ chế sử dụng |
-| Consumer không còn xử lý event | Có cảnh báo hoặc quy trình phát hiện backlog publication |
+| Publisher commits successfully | After-commit listener reacts and persists its outcome |
+| Publisher rolls back after publishing | `AFTER_COMMIT` listener does **not** perform side effects |
+| Consumer succeeds | Completion status matches the configured registry mechanism |
+| Consumer hits a transient failure | Error is recorded; recovery or retry runs per policy |
+| Retry with the same event ID | No duplicate business outcome created |
+| Two consumers listen to the same event | Each consumer has independent outcomes/state per mechanism |
+| Consumer stops processing events | Alerting or a backlog-detection workflow catches stuck publications |
 
-Một bẫy kiểm thử: nếu test itself dùng `@Transactional` rồi tự rollback ở cuối, listener `AFTER_COMMIT` có thể **không chạy** dù code production đúng. Cần thiết lập commit/rollback thật sự bằng transaction boundary phù hợp (ví dụ service Spring có `@Transactional`, `TransactionTemplate` hoặc cơ chế test transaction phù hợp), đồng thời chờ kết quả đúng cách nếu listener async.
+A testing trap: if the test itself uses `@Transactional` and rolls back at the end, `AFTER_COMMIT` listeners may **not run** even when production code is right. Trigger real commits/rollbacks via appropriate transaction boundaries (such as a `@Transactional` Spring service, `TransactionTemplate`, or proper test transaction setup), and await results properly when listeners are async.
 
-## 13. Quan sát từ góc nhìn người tiêu thụ
+## 13. Observability from the Consumer Perspective
 
-Khi có nhiều consumer, một dòng log “published OrderPlaced” không đủ để khẳng định hệ thống ổn định. Cần quan sát **theo sự kiện và theo từng consumer**.
+When multiple consumers exist, a single log line saying "published OrderPlaced" is not enough to confirm system health. Observe **per event and per consumer**.
 
-Ví dụ thông tin nên có:
+Examples of useful fields:
 
-| Thông tin | Dùng để làm gì? |
+| Field | Purpose |
 | --- | --- |
-| `eventId` | Ghép nhiều lần thử xử lý của cùng event |
-| `orderId` | Liên hệ event với nghiệp vụ đặt hàng |
-| `consumerName` / listener ID | Phân biệt notification với analytics |
-| `occurredAt` và thời điểm xử lý | Đo độ trễ end-to-end |
-| `attempt` / số lần retry | Phát hiện listener lỗi kéo dài |
-| `status` và loại lỗi | Phát hiện backlog, phân loại sự cố |
-| `correlationId` hoặc trace ID | Theo dõi luồng qua các thành phần liên quan |
+| `eventId` | Correlate multiple processing attempts of the same event |
+| `orderId` | Link the event to order business state |
+| `consumerName` / listener ID | Distinguish `notification` from `analytics` |
+| `occurredAt` and processing time | Measure end-to-end latency |
+| `attempt` / retry count | Detect persistently failing listeners |
+| `status` and error category | Detect backlogs and classify incidents |
+| `correlationId` or trace ID | Trace flow across related components |
 
-Các metric thường có ích là **số publication chưa hoàn tất**, **độ trễ từ event tới completion**, **tỷ lệ thành công/thất bại theo listener** và **số lần retry**. Tùy hệ thống, có thể phát alert khi backlog vượt ngưỡng hoặc một loại lỗi tăng đột biến.
+Useful metrics typically include **incomplete publication count**, **latency from event to completion**, **success/failure rate per listener**, and **retry counts**. Depending on the system, trigger alerts when the backlog crosses a threshold or a specific error type spikes.
 
-Không nên ghi toàn bộ payload nhạy cảm vào log để “dễ debug”. Consumer chỉ log các định danh, trường an toàn và mã lỗi cần thiết; tuân thủ quy tắc bảo vệ thông tin cá nhân và lưu giữ dữ liệu của ứng dụng.
+Do not dump entire sensitive payloads into logs for "easy debugging." Consumers should log only necessary identifiers, safe fields, and error codes while complying with privacy and data-retention rules.
 
-## 14. Những sai lầm phổ biến của consumer
+## 14. Common Consumer Mistakes
 
-| Sai lầm | Hậu quả | Hướng sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Import `ordering.internal.OrderRepository` để lấy thêm dữ liệu | Phá vỡ ranh giới module và tăng coupling | Sử dụng event payload hoặc public query API |
-| Suy `OrderPlaced` nghĩa là đã thanh toán | Kích hoạt hành vi sai trạng thái nghiệp vụ | Định nghĩa và kiểm thử ngữ nghĩa event; dùng event đúng mốc |
-| Chạy gửi email bằng `@EventListener` đồng bộ trước commit | Có thể gửi xác nhận cho đơn sau đó rollback | Chọn listener sau commit nếu nghiệp vụ yêu cầu |
-| Coi `publishEvent` là bảo đảm consumer hoàn tất | Bỏ sót lỗi và backlog | Tách publish, delivery, processing và completion |
-| Dedupe mọi event bằng `orderId` | Có thể bỏ qua event khác của cùng đơn | Phân biệt `eventId` với aggregate ID |
-| Ghi dấu đã xử lý ngoài transaction cập nhật dữ liệu | Mất kết quả hoặc báo đã hoàn tất sai | Dùng transaction và ràng buộc duy nhất phù hợp |
-| Retry email nhưng không quan tâm gửi trùng | Người dùng nhận nhiều email | Idempotency key hoặc chính sách xử lý giới hạn rõ |
-| Sửa ý nghĩa một trường nhưng không thông báo consumer | Lỗi ngữ nghĩa khó nhận biết | Test hợp đồng và quản lý thay đổi |
-| Nghĩ `@Async` thay thế registry/broker | Công việc chưa hoàn thành có thể mất khi crash | Thiết kế persistence và recovery theo yêu cầu |
-| Chỉ kiểm thử listener bằng gọi trực tiếp method | Không phát hiện lỗi transaction/async cấu hình | Bổ sung integration test theo runtime thật |
+| Importing `ordering.internal.OrderRepository` to fetch extra data | Breaks module boundaries and increases coupling | Use the event payload or a public query API |
+| Inferring `OrderPlaced` means paid | Triggers actions in the wrong business state | Define and test event semantics; use the event at the right milestone |
+| Sending emails via synchronous `@EventListener` before commit | May send confirmations for orders that subsequently roll back | Choose an after-commit listener when business rules require it |
+| Treating `publishEvent` as proof of consumer completion | Misses failures and backlogs | Separate publish, delivery, processing, and completion |
+| Deduplicating every event by `orderId` | May skip other valid events for the same order | Distinguish `eventId` from aggregate ID |
+| Recording processed markers outside the data-update transaction | Lost results or false completion states | Use a shared transaction and appropriate unique constraints |
+| Retrying emails without caring about duplicates | Users receive multiple emails | Idempotency keys or clearly bounded retry policies |
+| Changing a field's meaning without notifying consumers | Subtle semantic failures | Contract tests and change governance |
+| Assuming `@Async` replaces a registry/broker | Unfinished work may be lost on crash | Design persistence and recovery as required |
+| Testing listeners only via direct method calls | Misses transaction/async configuration bugs | Add integration tests under real runtime behavior |
 
-## 15. Bài thực hành: ba consumer của một hợp đồng
+## 15. Hands-On Exercise: Three Consumers of One Contract
 
-**Bối cảnh:** Ứng dụng `com.example.shop` có module `ordering` phát `OrderPlaced`, còn `notification`, `analytics` và `loyalty` có ba phản ứng khác nhau.
+**Context:** Application `com.example.shop` has module `ordering` emitting `OrderPlaced`, while `notification`, `analytics`, and `loyalty` implement three distinct reactions.
 
-### Phần A — Xác định trách nhiệm
+### Part A — Define Responsibilities
 
-1. Với mỗi consumer, mô tả **đầu vào cần thiết**, **side effect**, **mức độ chịu trễ**, **điều kiện thành công** và **cách xử lý lặp**.
-2. Chỉ ra đâu là dữ liệu thực sự thuộc `OrderPlaced` và đâu là dữ liệu nên lấy từ public query API hoặc do consumer tự quản lý.
-3. Giải thích vì sao `ordering` không nên gọi trực tiếp ba service tiêu thụ khi đó chỉ là các phản ứng sau commit.
+1. For each consumer, specify **required inputs**, **side effects**, **latency tolerance**, **success criteria**, and **duplicate handling**.
+2. Identify which data truly belongs in `OrderPlaced` and which data should come from a public query API or be managed by the consumer itself.
+3. Explain why `ordering` should not directly invoke the three consuming services when those are purely post-commit reactions.
 
-### Phần B — Tạo hợp đồng và listener
+### Part B — Create the Contract and Listeners
 
-1. Tạo `OrderPlaced(UUID eventId, UUID orderId, Instant occurredAt)` trong `ordering.events`.
-2. Công bố `ordering.events` qua `@NamedInterface("events")`.
-3. Giới hạn module `notification` bằng `allowedDependencies = "ordering::events"`.
-4. Viết `@ApplicationModuleListener` trong `notification.internal`, chỉ dùng event contract và một service thuộc chính module `notification`.
-5. Thêm `analytics` listener mà không sửa module publisher; kiểm tra hướng import Java.
+1. Create `OrderPlaced(UUID eventId, UUID orderId, Instant occurredAt)` in `ordering.events`.
+2. Expose `ordering.events` via `@NamedInterface("events")`.
+3. Restrict module `notification` with `allowedDependencies = "ordering::events"`.
+4. Write `@ApplicationModuleListener` in `notification.internal`, using only the event contract and a service owned by `notification`.
+5. Add an `analytics` listener without modifying the publishing module; verify Java import direction.
 
-### Phần C — Bảo đảm hợp đồng khi có lỗi
+### Part C — Protect the Contract Under Failure
 
-1. Tạo test kiến trúc `ApplicationModules.of(ShopApplication.class).verify()`.
-2. Kiểm tra publisher phát event đúng `orderId` và `eventId`.
-3. Tạo transaction rollback sau khi publish; listener sau commit phải không thực hiện side effect.
-4. Mô phỏng listener email lỗi sau commit; theo dõi publication chưa hoàn tất theo hạ tầng đã cấu hình.
-5. Thử xử lý lại cùng `eventId` trong từng consumer, xác minh không cộng thống kê hoặc điểm thưởng hai lần.
-6. Thử thay đổi ngữ nghĩa `occurredAt` mà không đổi kiểu; giải thích vì sao compile có thể vẫn PASS nhưng consumer có thể diễn giải sai.
+1. Create an architecture test `ApplicationModules.of(ShopApplication.class).verify()`.
+2. Verify the publisher emits events with the expected `orderId` and `eventId`.
+3. Trigger a transaction rollback after publishing; after-commit listeners must produce no side effects.
+4. Simulate the email listener failing after commit; observe incomplete publications under the configured infrastructure.
+5. Reprocess the same `eventId` in each consumer, verifying statistics and reward points are not double-counted.
+6. Try altering the semantics of `occurredAt` without changing its type; explain why compilation can still PASS while consumers may misinterpret it.
 
-### Phần D — Bảng nghiệm thu đề xuất
+### Part D — Suggested Acceptance Table
 
-| Tiêu chí | Bằng chứng mong đợi |
+| Criterion | Expected Evidence |
 | --- | --- |
-| Module consumer chỉ biết hợp đồng công khai | `verify()` PASS, không có import nội bộ |
-| Mỗi consumer xử lý nghiệp vụ riêng | Code listener/service trong đúng module sở hữu |
-| Sự kiện có ý nghĩa ổn định | Định nghĩa rõ `OrderPlaced` và ba trường |
-| Sau rollback không có side effect sau commit | Integration test transaction PASS |
-| Retry không nhân đôi kết quả | Test idempotency với cùng `eventId` PASS |
-| Có thể chẩn đoán consumer thất bại | Log/metric/registry nhận diện đúng event và listener |
+| Consumer modules know only the public contract | `verify()` PASSES, no internal imports |
+| Each consumer handles its own business logic | Listener/service code resides in the owning module |
+| Event has stable semantics | Clear definition of `OrderPlaced` and its three fields |
+| Rollback leaves no after-commit side effects | Transaction integration test PASSES |
+| Retries do not duplicate outcomes | Idempotency test with the same `eventId` PASSES |
+| Consumer failures are diagnosable | Logs/metrics/registry accurately identify event and listener |
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-**Câu 1. Consumer của `OrderPlaced` có cần biết publisher dùng JDBC hay JPA không?**
+**Question 1. Does an `OrderPlaced` consumer need to know whether the publisher uses JDBC or JPA?**
 
-Không. Đó là chi tiết triển khai của `ordering`. Consumer chỉ cần hợp đồng sự kiện và, nếu thật sự cần, các API công khai được cho phép.
+No. That is an implementation detail of `ordering`. The consumer needs only the event contract and, if genuinely required, permitted public APIs.
 
-**Câu 2. Consumer có thể yêu cầu thêm trường vào event không?**
+**Question 2. Can a consumer request adding fields to an event?**
 
-Có thể đề xuất theo nhu cầu nghiệp vụ rõ ràng. Tuy nhiên publisher sở hữu ngữ nghĩa của sự thật; việc thêm trường phải cân nhắc tính ổn định, bảo mật và những consumer khác.
+Yes, based on clear business needs. However, the publisher owns the semantics of the fact; adding fields must weigh stability, security, and other consumers.
 
-**Câu 3. Hai listener nhận `OrderPlaced` có bắt buộc hoàn tất cùng lúc không?**
+**Question 3. Must two listeners receiving `OrderPlaced` finish at the same time?**
 
-Không. Mỗi listener có chính sách xử lý và thời gian hoàn thành riêng. Nếu async, thứ tự và thời gian hoàn tất phụ thuộc hạ tầng thực thi.
+No. Each listener has its own processing policy and completion time. When async, execution order and completion timing depend on the runtime executor.
 
-**Câu 4. Vì sao `eventId` thường quan trọng với consumer hơn trong retry so với chỉ dùng `orderId`?**
+**Question 4. Why is `eventId` usually more important to consumers during retries than relying solely on `orderId`?**
 
-Vì một đơn có thể tạo nhiều sự kiện hợp lệ. `eventId` định danh lần xảy ra cụ thể; `orderId` định danh aggregate nghiệp vụ.
+Because one order can generate multiple valid events. `eventId` identifies the specific occurrence; `orderId` identifies the business aggregate.
 
-**Câu 5. `PublishedEvents` xác nhận có event là đã đủ chứng minh consumer gửi email thành công chưa?**
+**Question 5. Is `PublishedEvents` confirming an event sufficient to prove the consumer sent the email successfully?**
 
-Chưa. Nó xác minh việc phát event trong test. Cần test listener, transaction, hạ tầng gửi và cơ chế xử lý lỗi độc lập.
+No. It verifies event emission in the test. You must test listeners, transactions, delivery infrastructure, and error handling independently.
 
-**Câu 6. Event Publication Registry có loại bỏ nhu cầu idempotency ở consumer không?**
+**Question 6. Does the Event Publication Registry eliminate the need for consumer idempotency?**
 
-Không. Với retry và các cửa sổ lỗi sau side effect, consumer vẫn cần bảo vệ trước xử lý trùng.
+No. With retries and failure windows after side effects, consumers still need protection against duplicate processing.
 
-## 17. Kết luận
+## 17. Conclusion
 
-Người tiêu thụ hợp đồng sự kiện là bên **đọc và diễn giải một sự thật nghiệp vụ đã được công bố** rồi tự chịu trách nhiệm về phản ứng tương ứng. Trong Spring Modulith, consumer nên phụ thuộc vào API hoặc named interface công khai của publisher, giữ service/repository nội bộ trong module sở hữu và dùng application events để mở rộng phản ứng mà không buộc publisher biết từng listener.
+An event contract consumer is the party that **reads and interprets a published business fact** and takes responsibility for its corresponding reaction. In Spring Modulith, consumers should depend on the publisher's public API or named interfaces, keep internal services/repositories inside their owning modules, and use application events to extend reactions without forcing the publisher to know every listener.
 
-Hợp đồng có giá trị khi các consumer hiểu thống nhất **ngữ nghĩa dữ liệu, thời điểm sự kiện có hiệu lực, giới hạn của transaction và điều kiện xử lý lại**. Để giao sự kiện đáng tin cậy, cần kết hợp listener sau commit phù hợp, Event Publication Registry và chiến lược recovery khi được cấu hình, idempotency của từng consumer, kiểm thử kiến trúc/hành vi và quan sát kết quả theo event ID. Những yếu tố đó cho phép nhiều module tiến hóa độc lập mà vẫn giữ được trách nhiệm và tính nhất quán của nghiệp vụ.
+A contract is valuable when consumers share a unified understanding of **data semantics, when the event takes effect, transaction boundaries, and reprocessing conditions**. Achieving reliable event delivery requires combining appropriate after-commit listeners, the Event Publication Registry and recovery strategies when configured, per-consumer idempotency, architectural/behavioral testing, and per-`eventId` observability. Together, these elements allow multiple modules to evolve independently while preserving business accountability and consistency.

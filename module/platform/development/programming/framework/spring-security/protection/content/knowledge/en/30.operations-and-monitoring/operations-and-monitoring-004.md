@@ -1,60 +1,60 @@
-# Theo dõi lỗi CSRF và phân biệt lỗi tích hợp với yêu cầu bất thường
+# Monitoring CSRF Failures and Distinguishing Integration Bugs from Anomalous Requests
 
-## Mục tiêu và bối cảnh vận hành
+## Objectives and Operational Context
 
-Trong chương **Vận hành và giám sát** thuộc dịch vụ **SPRING_SECURITY_HTTP_PROTECTION**, Spring Security bảo vệ HTTP và trình duyệt bằng **CSRF, CORS, security headers, CSP, HSTS, HTTP firewall và bảo vệ session**. Một ứng dụng đã bật **CsrfFilter** trên Servlet hoặc **CsrfWebFilter** trên Reactive/WebFlux vẫn cần theo dõi **vì sao request bị từ chối** để vừa ngăn CSRF thật sự, vừa không làm gián đoạn người dùng hợp lệ vì lỗi tích hợp.
+In the **Operations and Monitoring** chapter of the **SPRING_SECURITY_HTTP_PROTECTION** service, Spring Security protects HTTP and browsers through **CSRF, CORS, security headers, CSP, HSTS, HTTP firewall, and session protection**. An application with **`CsrfFilter`** enabled on Servlet or **`CsrfWebFilter`** on Reactive/WebFlux still needs visibility into **why requests are rejected** so it can block genuine CSRF while avoiding breaking legitimate users with integration bugs.
 
-Ví dụ, một request từ site lạ không có token và một SPA không làm mới token sau login có thể cùng nhận **403 Forbidden**. Nếu chỉ nhìn số lượng 403 tăng rồi tắt CSRF, lỗi tích hợp có thể biến thành lỗ hổng. Ngược lại, nếu coi mọi 403 là tấn công, đội vận hành có thể bỏ qua lỗi cookie SameSite, preflight CORS, token raw/XOR hoặc mất session sau nâng cấp.
+For instance, a cross-site request without a token and an SPA that failed to refresh its token after login may both receive **403 Forbidden**. Looking only at a rising 403 count and disabling CSRF turns an integration bug into a vulnerability. Conversely, treating every 403 as an attack causes operations teams to overlook broken `SameSite` cookies, CORS preflight failures, raw/XOR token mismatches, or session loss after an upgrade.
 
-Bài này triển khai quy trình **phân loại → thu tín hiệu an toàn → so sánh baseline → phân tích browser/gateway/filter chain → xử lý sự cố hoặc rollback**. Nội dung áp dụng cho API/SPA, form login, Servlet, Reactive và nhiều instance sau proxy/CDN.
+This lesson walks through the workflow: **classify → collect safe signals → compare baselines → inspect browser/gateway/filter chain → resolve incident or rollback**. It applies to API/SPA, form login, Servlet, Reactive, and multi-instance setups behind proxies/CDNs.
 
-Sau bài học, người học có thể:
+After completing this lesson, you will be able to:
 
-1. Phân biệt lỗi **thiếu/sai CSRF token**, authorization 403, authentication 401, CORS preflight, HTTP firewall và gateway rejection.
-2. Phân tích token lifecycle qua session, login/logout, deferred token, raw token trong repository và XOR-masked representation.
-3. Nhận diện lỗi tích hợp frontend/backend và mẫu lưu lượng bất thường mà **không gán động cơ tấn công từ một request đơn lẻ**.
-4. Thiết kế structured events, dashboard và alert với **low-cardinality labels**, không lộ CSRF token, Cookie, JWT hay session ID.
-5. Instrument và kiểm thử Servlet/Reactive, nắm giới hạn của 403-only observer và exception-class instrumentation.
-6. Xây dựng kịch bản MockMvc, WebTestClient, browser/edge và canary probes để bảo đảm bảo vệ vẫn hiệu lực.
-7. Dùng runbook điều tra, phân loại incident, phối hợp vận hành và rollback an toàn.
+1. Distinguish **missing/invalid CSRF token** errors from authorization 403s, authentication 401s, CORS preflight failures, HTTP firewall rejections, and gateway rejections.
+2. Trace token lifecycles across sessions, login/logout, deferred tokens, raw repository tokens, and XOR-masked representations.
+3. Identify frontend/backend integration bugs and anomalous traffic patterns without **inferring attack intent from a single request**.
+4. Design structured events, dashboards, and alerts with **low-cardinality labels** that never leak CSRF tokens, Cookies, JWTs, or session IDs.
+5. Instrument and test Servlet/Reactive stacks while understanding the limits of 403-only observers and exception-class instrumentation.
+6. Build MockMvc, WebTestClient, browser/edge, and canary probe scenarios to prove protections remain active.
+7. Use runbooks for investigation, incident classification, operational coordination, and safe rollbacks.
 
-## 1. HTTP 403 không đồng nghĩa CSRF: phải xác định tầng đưa ra quyết định
+## 1. HTTP 403 Does Not Equal CSRF: Identify the Layer Making the Decision
 
-CSRF lợi dụng khả năng trình duyệt tự đính kèm **ambient credentials**, thường là cookie phiên, vào request. Với phương thức thay đổi trạng thái, Spring Security yêu cầu một CSRF token mà trang hợp lệ lấy được và **chủ động gửi** qua header hoặc form field.
+CSRF exploits the browser's automatic attachment of **ambient credentials**, typically session cookies, to requests. For state-changing methods, Spring Security requires a CSRF token fetched by the legitimate page and **explicitly submitted** via a header or form field.
 
-Một HTTP 403 có thể xuất phát từ nhiều lớp.
+An HTTP 403 can originate from several layers.
 
-| Triệu chứng | Khả năng | Cần xác minh |
+| Symptom | Possibility | What to Verify |
 | --- | --- | --- |
-| **403 do CSRF** | Expected token không có, actual token không khớp hoặc thiếu | CSRF exception category, token lifecycle, repository/handler |
-| **403 do authorization** | User đã xác thực nhưng không đủ role/scope/ownership | AccessDeniedException ngoài CSRF, authorization audit |
-| **401 Unauthorized** | Không đăng nhập, session/JWT không hợp lệ | AuthenticationEntryPoint, credential state |
-| **302 redirect login** | Form-login flow thay vì JSON API response | Location, Accept, security chain |
-| **CORS error** | OPTIONS bị 401/403, allow headers/origin sai | Browser Network, OPTIONS và CORS headers |
-| **400/RequestRejected** | HTTP firewall, URL decoding/path normalization | Firewall/gateway logs đã scrub |
-| **404/405** | Route/method không hợp đồng API | Controller mapping, gateway rewrite |
+| **403 due to CSRF** | Expected token missing, actual token mismatched or missing | CSRF exception category, token lifecycle, repository/handler |
+| **403 due to authorization** | Authenticated user lacks role/scope/ownership | Non-CSRF `AccessDeniedException`, authorization audit |
+| **401 Unauthorized** | Unauthenticated, invalid session/JWT | `AuthenticationEntryPoint`, credential state |
+| **302 redirect to login** | Form-login flow instead of JSON API response | `Location`, `Accept`, security chain |
+| **CORS error** | `OPTIONS` gets 401/403, wrong allow headers/origin | Browser Network, `OPTIONS`, and CORS headers |
+| **400/RequestRejected** | HTTP firewall, URL decoding/path normalization | Scrubbed firewall/gateway logs |
+| **404/405** | Route/method outside API contract | Controller mapping, gateway rewrite |
 | **429/503** | Rate limit/WAF/overload | Gateway status, WAF decision |
-| **419/440 custom** | Hệ thống riêng báo session/CSRF expiry | Không phải status mặc định Spring Security |
+| **Custom 419/440** | Custom system signaling session/CSRF expiry | Not a default Spring Security status |
 
-Spring Security **không mặc định dùng 419** cho CSRF expired. Nhiều cấu hình trả **403**. Không viết dashboard với giả định mọi 403 là CsrfFilter hoặc mọi 419 là CSRF.
+Spring Security **does not use 419 by default** for expired CSRF. Most setups return **403**. Never build dashboards assuming every 403 is `CsrfFilter` or every 419 is CSRF.
 
-### 1.1. MissingCsrfTokenException và InvalidCsrfTokenException
+### 1.1. MissingCsrfTokenException and InvalidCsrfTokenException
 
-Ở Servlet Spring Security thường gặp hai loại:
+In Servlet Spring Security, two subclasses commonly appear:
 
-- **MissingCsrfTokenException**: không có expected CSRF token phù hợp trong repository ở nhánh xử lý request. **Không suy ra chắc chắn** frontend không gửi token.
-- **InvalidCsrfTokenException**: actual CSRF token không hợp lệ so với expected (bao gồm trường hợp actual vắng trong khi expected tồn tại).
-- **CsrfException**: lớp lỗi CSRF chung, hữu ích để phân loại khác với authorization 403.
+- **`MissingCsrfTokenException`**: no matching expected CSRF token exists in the repository along the request path. **Do not assume for certain** that the frontend failed to send a token.
+- **`InvalidCsrfTokenException`**: the actual CSRF token fails validation against the expected token (including when actual is absent while expected exists).
+- **`CsrfException`**: common CSRF base exception, useful for separating CSRF from authorization 403s.
 
-Do đó tên metrics nên trung tính: **missing_expected_token**, **invalid_or_missing_actual**. Một Boolean **csrf_header_present** (có/không) có thể bổ trợ, nhưng **không ghi giá trị header**.
+Accordingly, metric names should stay neutral: **`missing_expected_token`**, **`invalid_or_missing_actual`**. A boolean **`csrf_header_present`** (true/false) can help, provided **the header value is never recorded**.
 
-Trên Reactive, CsrfWebFilter và cơ chế xử lý exception đi qua các WebFilters/ServerAccessDeniedHandler tùy version. Cần **WebTestClient xác minh đúng handler thực sự nhận lỗi** thay vì assume mọi 403 cùng một đường đi.
+In Reactive, `CsrfWebFilter` and exception handling flow through WebFilters/`ServerAccessDeniedHandler` depending on version. Use **`WebTestClient` to verify which handler actually catches the error** rather than assuming every 403 follows one path.
 
-### 1.2. Một lỗi từ chối không chứng minh ai là kẻ tấn công
+### 1.2. A Single Denial Does Not Prove Who Is an Attacker
 
-CSRF deny nghĩa là **request không qua được CSRF validation**, không chứng minh động cơ. Một request có CSRF token hợp lệ cũng không chứng minh đủ authorization, không có XSS hay gian lận nghiệp vụ.
+A CSRF denial means **the request failed CSRF validation**, not proof of malicious intent. Likewise, a request with a valid CSRF token does not prove sufficient authorization, absence of XSS, or absence of business fraud.
 
-Sự kiện vận hành có thể mang:
+An operational event can carry:
 
 ~~~text
 decision=denied
@@ -64,39 +64,39 @@ confidence=confirmed_by_csrf_handler
 suspected_abuse=unknown
 ~~~
 
-Chỉ nâng nghi vấn dựa trên **nhiều nguồn độc lập**: request pattern, tốc độ, WAF signals, origin context, session state, attempts trên nhiều routes và dữ liệu hành vi. Hạn chế phân loại “attack confirmed” chỉ từ một 403.
+Escalate suspicion only from **multiple independent signals**: request patterns, rates, WAF signals, origin context, session state, multi-route probing attempts, and behavioral telemetry. Avoid labeling `"attack confirmed"` from a single 403.
 
-## 2. Đường đi request và các điểm quan sát
+## 2. Request Path and Observation Points
 
 ~~~mermaid
 flowchart TD
     A["Browser / SPA"] --> B["CDN, WAF, gateway"]
     B --> C{"Preflight?"}
-    C -->|Có| D["CORS processing"]
-    C -->|Không| E["Spring Security chain"]
+    C -->|Yes| D["CORS processing"]
+    C -->|No| E["Spring Security chain"]
     D --> E
-    E --> F{"Unsafe request thuộc CSRF matcher?"}
-    F -->|Không| G["Authn, authz và application"]
-    F -->|Có| H["Load expected + resolve actual token"]
-    H --> I{"Token được chấp nhận?"}
-    I -->|Không| J["CSRF denied + safe audit"]
-    I -->|Có| G
+    E --> F{"Unsafe request matches CSRF matcher?"}
+    F -->|No| G["Authn, authz, and application"]
+    F -->|Yes| H["Load expected + resolve actual token"]
+    H --> I{"Token accepted?"}
+    I -->|No| J["CSRF denied + safe audit"]
+    I -->|Yes| G
     J --> K["Response 403"]
-    G --> L["Response nghiệp vụ"]
+    G --> L["Business response"]
 ~~~
 
-Thứ tự thực tế tùy security chain, matcher, CORS configuration và framework version; sơ đồ mô tả **trách nhiệm logic**, không cam kết thứ tự filter tuyệt đối.
+Actual ordering depends on the security chain, matchers, CORS configuration, and framework version; the diagram depicts **logical responsibilities**, not an invariant filter order.
 
-### 2.1. Bốn nơi phải đối chiếu
+### 2.1. Four Places to Cross-Check
 
-1. **Browser:** preflight, response status, cookie bị chặn, fetch credentials mode, token refresh, CSP connect-src, lỗi JS.
-2. **Gateway/edge:** method/route template, WAF decision, redirect, path rewrite, CORS headers và release/region.
-3. **Spring Security:** CSRF exception category nếu instrument đúng, authentication/authorization decision, security chain và session-present flag.
-4. **Nghiệp vụ:** state có bị thay đổi trước khi từ chối không, tỷ lệ hoàn tất login/checkout và request idempotency.
+1. **Browser:** preflight, response status, blocked cookies, fetch credentials mode, token refresh, CSP `connect-src`, JS errors.
+2. **Gateway/edge:** method/route template, WAF decision, redirects, path rewrites, CORS headers, and release/region.
+3. **Spring Security:** CSRF exception category when properly instrumented, authentication/authorization decisions, security chain, and session-present flag.
+4. **Business layer:** whether state changed prior to denial, login/checkout completion rates, and request idempotency.
 
-Nếu browser báo CORS error, backend có thể **chưa nhận actual POST**. Nếu gateway phát 403, ứng dụng có thể **không có CsrfException**. Nếu app báo 403, nó không tự cho biết browser có lưu được cookie hay không.
+If the browser reports a CORS error, the backend may **never have received the actual POST**. If the gateway emits 403, the app may **have zero `CsrfException`s**. If the app emits 403, it cannot tell by itself whether the browser saved the cookie.
 
-### 2.2. Correlation ID độc lập với token
+### 2.2. Correlation IDs Independent of Tokens
 
 ~~~text
 timestamp=...
@@ -109,86 +109,86 @@ control=csrf
 reason=invalid_or_missing_actual
 ~~~
 
-Correlation ID phải được tạo/quản lý riêng, không dùng CSRF token, JSESSIONID hay JWT làm request ID, metrics label, tracing baggage hoặc log context. Nếu chấp nhận request ID từ client, validate chiều dài và ký tự để tránh log injection hoặc cardinality bùng nổ.
+Correlation IDs must be generated and managed independently; never use CSRF tokens, `JSESSIONID`, or JWTs as request IDs, metric labels, tracing baggage, or log context. If accepting request IDs from clients, validate length and characters to prevent log injection or cardinality explosions.
 
-## 3. Lỗi tích hợp hay request bất thường: so pattern, không chỉ một status
+## 3. Integration Bug or Anomalous Request: Compare Patterns, Not Single Statuses
 
-### 3.1. Dấu hiệu nghiêng về regression tích hợp
+### 3.1. Signals Pointing Toward an Integration Regression
 
-- CSRF 403 tăng **ngay sau frontend/backend/gateway release**.
-- Chủ yếu ở **một flow hợp lệ** như POST /api/profile sau login hoặc POST /logout.
-- Tập trung ở một client version/browser, còn các phiên bản khác thành công.
-- GET /api/csrf không trả token đúng, không materialize deferred token hoặc bị CDN cache.
-- SPA tái sử dụng token cũ sau session rotation, login/logout, session timeout, đổi account.
-- Header X-CSRF-TOKEN/X-XSRF-TOKEN bị interceptor bỏ qua hoặc gửi sai tên.
-- CORS OPTIONS không cho custom header hoặc bị redirect login.
-- Cookie session không được browser gửi do SameSite/Secure/Domain/Path/credentials.
-- Raw token từ XSRF cookie và XOR-masked request handler không tương thích sau nâng Spring Security.
-- Pod A thành công nhưng pod B trả 403 vì session store/config drift.
-- Tab cũ giữ token hoặc request GET token đến trễ ghi đè token mới.
+- CSRF 403s spike **right after a frontend/backend/gateway release**.
+- Concentrated on **one legitimate flow**, such as `POST /api/profile` after login or `POST /logout`.
+- Isolated to one client version/browser while other versions succeed.
+- `GET /api/csrf` fails to return a valid token, fails to materialize a deferred token, or is CDN-cached.
+- The SPA reuses stale tokens after session rotation, login/logout, session timeout, or account switching.
+- `X-CSRF-TOKEN`/`X-XSRF-TOKEN` headers are skipped by an interceptor or sent under the wrong header name.
+- CORS `OPTIONS` omits custom headers or redirects to login.
+- The browser does not send the session cookie due to `SameSite`/`Secure`/`Domain`/`Path`/credentials.
+- Raw tokens from an XSRF cookie clash with an XOR-masked request handler after a Spring Security upgrade.
+- Pod A succeeds while Pod B returns 403 due to session store/config drift.
+- An older tab holds a stale token or a delayed `GET` token response overwrites a newer token.
 
-Đây là **giả thuyết**, không phải kết luận. Một tác nhân độc hại cũng có thể gây lưu lượng trùng thời điểm deploy; cần kiểm tra browser, code, revision và lịch sử trạng thái.
+These are **hypotheses**, not conclusions. A malicious actor can also generate traffic coinciding with a deploy; inspect browser behavior, code, revisions, and state history.
 
-### 3.2. Dấu hiệu cần điều tra như lưu lượng bất thường
+### 3.2. Signals Warranting Investigation as Anomalous Traffic
 
-- Nhiều unsafe requests tới nhiều endpoints không có flow GET/bootstrap liên quan.
-- Thử các route lỗi thời, admin paths, path encoding lạ hoặc nhiều methods không đúng contract.
-- CSRF deny xuất hiện cùng 401/403 authorization, RequestRejectedException và WAF alerts.
-- Tần suất request cao, lặp lại sau khi bị từ chối, automation fingerprints.
-- Origin hoặc Referer không phải trusted browser app; **các header này có thể vắng hoặc giả mạo**, không dùng một mình để kết luận.
-- Nhiều request không có session/cookie nhưng vẫn thử POST hàng loạt.
-- Bất thường theo route group/region/client class, không giống pattern một frontend release.
+- Many unsafe requests targeting multiple endpoints without preceding `GET`/bootstrap flows.
+- Probing obsolete routes, admin paths, strange path encodings, or contract-invalid methods.
+- CSRF denials appearing alongside 401s, authorization 403s, `RequestRejectedException`s, and WAF alerts.
+- High request rates, repeated retries after denials, or automation fingerprints.
+- `Origin` or `Referer` outside trusted browser apps; **these headers can be absent or spoofed**, so never rely on them alone.
+- High-volume POST attempts without any session or cookie.
+- Anomalies skewed by route group/region/client class rather than matching a frontend release pattern.
 
-**Không dùng IP, quốc gia hoặc User-Agent đơn lẻ làm thước đo hành vi**: NAT/proxy và client libraries gây false positives; attacker có thể thay chúng.
+**Never use IP, country, or `User-Agent` alone as behavioral proof**: NAT/proxies and client libraries cause false positives, and attackers rotate them easily.
 
-### 3.3. Ma trận phân loại để triage
+### 3.3. Triage Classification Matrix
 
-| Quan sát | Giả thuyết ưu tiên | Kiểm tra tiếp |
+| Observation | Priority Hypothesis | Next Check |
 | --- | --- | --- |
-| 403 sau SPA release, một route | Frontend token bootstrap/interceptor | GET token, POST header presence, version |
-| 403 sau login/logout | CSRF/session rotation | Test flow login → token mới → unsafe POST |
-| 403 chỉ trên trình duyệt cụ thể | SameSite/third-party cookie | DevTools cookie blocked reason |
-| 403 khác nhau giữa pods | Session/config drift | Revision, session storage và routing |
-| OPTIONS 401, POST không thấy | CORS filter/preflight | OPTIONS không cookie, allow headers |
-| CSRF đúng nhưng 403 | Authorization không đủ | Role/scope/object ownership |
-| 403 rải nhiều routes và tốc độ lớn | Có thể probing/automation | Request classes, WAF, side effects |
-| 403 sau idle dài | Session expiry, tab stale | TTL, refresh và multi-tab |
-| Webhook máy-máy 403 CSRF | Sai security boundary | Xem signature/Bearer-only, cookie fallback |
-| POST thiếu CSRF vẫn tạo dữ liệu | Bypass nghiêm trọng | Dừng rollout, kiểm chain/matcher và DB |
+| 403 after SPA release, single route | Frontend token bootstrap/interceptor | `GET` token, POST header presence, version |
+| 403 after login/logout | CSRF/session rotation | Test login → fresh token → unsafe POST |
+| 403 only on a specific browser | `SameSite`/third-party cookies | DevTools cookie blocked reasons |
+| 403 differs across pods | Session/config drift | Revision, session storage, and routing |
+| OPTIONS 401, no POST seen | CORS filter/preflight | Cookie-free OPTIONS, allow headers |
+| Valid CSRF yet 403 | Insufficient authorization | Role/scope/object ownership |
+| 403 spread across routes at high rate | Possible probing/automation | Request classes, WAF, side effects |
+| 403 after long idle time | Session expiry, stale tab | TTL, refresh, and multi-tab handling |
+| Machine-to-machine webhook 403 CSRF | Wrong security boundary | Signature/Bearer-only check, cookie fallback |
+| POST without CSRF still mutates data | Critical bypass | Halt rollout, inspect chain/matchers and DB |
 
-### 3.4. Đánh giá theo baseline và cohort
+### 3.4. Evaluating Against Baseline and Cohort
 
-Một số chỉ số cần so sánh **trước/sau release**, giữa canary/control, theo route và client:
+Compare metrics **before/after release**, between canary/control, by route, and by client:
 
 ~~~text
 before:
-  csrf_denied_rate(/api/profile) = thấp
-  valid_post_success_rate = ổn định
+  csrf_denied_rate(/api/profile) = low
+  valid_post_success_rate = stable
 
 after:
-  csrf_denied_rate(/api/profile) = tăng nhanh
-  valid_post_success_rate = giảm
+  csrf_denied_rate(/api/profile) = spiking
+  valid_post_success_rate = dropping
   frontend_release = r52
-  other_routes = ít thay đổi
+  other_routes = minimally changed
 ~~~
 
-Tình huống minh họa này **nghiêng về integration regression**; chưa thể kết luận cho đến khi xác nhận nguyên nhân ở token/CSRF handler/cookie/browser. Nếu 403 tăng nhưng valid POST success không đổi và bị từ chối ở các route scanning, đó có thể là dấu hiệu phòng vệ đang hoạt động đúng.
+This illustrative scenario **leans toward an integration regression**; do not conclude until verifying the root cause in tokens/CSRF handler/cookies/browser. If 403s rise while valid POST success holds steady and denials hit scanned routes, defenses may simply be working as intended.
 
-## 4. Vòng đời token và các lỗi sau đăng nhập, đăng xuất
+## 4. Token Lifecycle and Failures After Login/Logout
 
-### 4.1. Session-backed và cookie-backed token
+### 4.1. Session-Backed vs Cookie-Backed Tokens
 
-| Repository hoặc stack | Nơi expected token được duy trì | Nguồn mismatch cần điều tra |
+| Repository or Stack | Where Expected Token Lives | Mismatch Sources to Investigate |
 | --- | --- | --- |
-| **HttpSessionCsrfTokenRepository** (Servlet) | Server-side HttpSession | Session timeout, login session rotation, đổi pod không chia session |
-| **CookieCsrfTokenRepository** (Servlet) | Cookie do browser giữ | XSRF cookie host/path/scope, frontend không đọc được, raw/header mismatch |
-| **WebSessionServerCsrfTokenRepository** (WebFlux) | Reactive WebSession | WebSession expiry, distributed state, token Mono chưa materialize |
-| **CookieServerCsrfTokenRepository** (WebFlux) | Reactive cookie | Cookie scope/HttpOnly/frontend contract |
-| **Custom repository** | Tùy triển khai | Token signing, serialization, TTL, key rotation, multi-instance consistency |
+| **`HttpSessionCsrfTokenRepository`** (Servlet) | Server-side `HttpSession` | Session timeout, login session rotation, pod hop without shared session |
+| **`CookieCsrfTokenRepository`** (Servlet) | Browser-held cookie | XSRF cookie host/path/scope, unreadable by frontend, raw/header mismatch |
+| **`WebSessionServerCsrfTokenRepository`** (WebFlux) | Reactive `WebSession` | `WebSession` expiry, distributed state, unmaterialized token `Mono` |
+| **`CookieServerCsrfTokenRepository`** (WebFlux) | Reactive cookie | Cookie scope/`HttpOnly`/frontend contract |
+| **Custom repository** | Implementation-dependent | Token signing, serialization, TTL, key rotation, multi-instance consistency |
 
-CSRF token **không phải cookie đăng nhập độc lập**. Dù token lộ riêng lẻ không tự tạo được authenticated session, nó vẫn là thành phần bảo vệ cần không được đưa vào log, URL hoặc cache công khai.
+A CSRF token **is not an independent login cookie**. Although a leaked CSRF token alone cannot mint an authenticated session, it remains a protective secret that must never enter logs, URLs, or public caches.
 
-### 4.2. Luồng token A → B → C quanh login/logout
+### 4.2. Token Flow A → B → C Around Login/Logout
 
 ~~~mermaid
 sequenceDiagram
@@ -200,56 +200,56 @@ sequenceDiagram
     SEC->>REP: Materialize expected token A
     SEC-->>SPA: Token A + no-store
     SPA->>SEC: POST login, cookie, token A
-    SEC->>REP: Authentication success, có thể clear token A
+    SEC->>REP: Authentication success, may clear token A
     SEC-->>SPA: Session/auth transition
     SPA->>SEC: GET /api/csrf authenticated
     SEC->>REP: Materialize token B
     SEC-->>SPA: Token B + no-store
-    SPA->>SEC: POST /api/orders với token B
-    SEC-->>SPA: Kết quả theo CSRF + authz
-    SPA->>SEC: POST logout với token B
-    SEC->>REP: Logout, có thể clear token B
-    SPA->>SEC: GET /api/csrf anonymous nếu cần
+    SPA->>SEC: POST /api/orders with token B
+    SEC-->>SPA: Result per CSRF + authz
+    SPA->>SEC: POST logout with token B
+    SEC->>REP: Logout, may clear token B
+    SPA->>SEC: GET /api/csrf anonymous if needed
     SEC-->>SPA: Token C
 ~~~
 
-Trong Servlet, **CsrfAuthenticationStrategy** và **CsrfLogoutHandler** tham gia xóa token ở các luồng authentication/logout tiêu chuẩn. Do đó frontend phải lấy **token mới sau auth transition**; không xóa token trước khi gửi POST logout nếu logout cần token hiện tại.
+In Servlet, **`CsrfAuthenticationStrategy`** and **`CsrfLogoutHandler`** clear tokens during standard authentication/logout transitions. Frontends must fetch a **fresh token after auth transitions**; do not wipe the token before sending `POST /logout` if logout itself requires the current token.
 
-Không đưa token A/B/C thật vào APM, log hoặc test report. Chỉ ghi **token_refresh_attempted**, **token_refresh_success**, stage anonymous/authenticated và **session_present** dạng Boolean khi cần.
+Never emit real tokens A/B/C into APM, logs, or test reports. Record only booleans/enums like **`token_refresh_attempted`**, **`token_refresh_success`**, anonymous/authenticated stage, and **`session_present`** when needed.
 
-### 4.3. Deferred token, XOR masking và sai hợp đồng SPA
+### 4.3. Deferred Tokens, XOR Masking, and SPA Contract Mismatches
 
-Spring Security 6.x hỗ trợ **deferred CSRF token loading**: controller GET /api/csrf cần truy cập token để materialize theo repository. Trên Servlet, **XorCsrfTokenRequestAttributeHandler** có thể trình bày token dạng masked nhằm giảm một số tấn công nén response như BREACH.
+Spring Security 6.x supports **deferred CSRF token loading**: a `GET /api/csrf` controller must access the token to materialize it in the repository. On Servlet, **`XorCsrfTokenRequestAttributeHandler`** may present tokens in masked form to mitigate response-compression attacks like BREACH.
 
-Một SPA đọc **raw XSRF-TOKEN cookie** thường cần request handler xử lý raw header, trong khi HTML form hoặc JSON bootstrap có thể được cấp representation masked. Không thể chỉ xem hai chuỗi khác nhau rồi kết luận token bị giả mạo.
+An SPA reading a **raw `XSRF-TOKEN` cookie** usually requires a request handler supporting raw headers, whereas HTML forms or JSON bootstraps may receive masked representations. Never conclude a token was forged merely because two representations look different.
 
-Dấu hiệu đặc trưng:
+Characteristic symptoms:
 
-- GET token 200, cookie và header đều có, nhưng POST **invalid** đồng loạt sau upgrade Spring Security.
-- Form SSR POST thành công còn SPA POST thất bại, hoặc ngược lại.
-- Một request handler kỳ vọng raw header nhưng frontend gửi token masked JSON.
-- Deferred token chưa được truy cập nên cookie XSRF mong đợi chưa xuất hiện.
-- Frontend gửi tên header khác repository/request handler contract.
+- `GET` token returns 200 with cookie and header present, yet POSTs fail **`invalid`** across the board after a Spring Security upgrade.
+- SSR form POSTs succeed while SPA POSTs fail, or vice versa.
+- A request handler expects a raw header while the frontend sends a masked JSON token.
+- The deferred token was never accessed, so the expected XSRF cookie never appears.
+- The frontend sends a different header name from the repository/request handler contract.
 
-**Kiểm tra cấu hình** CsrfTokenRepository/ServerCsrfTokenRepository, CsrfTokenRequestHandler tương ứng, headerName, lifecycle và integration tests cùng cookie session. Không cần in expected/actual token để debug.
+**Inspect configuration** of `CsrfTokenRepository`/`ServerCsrfTokenRepository`, the matching `CsrfTokenRequestHandler`, `headerName`, lifecycle, and integration tests with session cookies. You do not need to print expected/actual tokens to debug this.
 
-### 4.4. Multi-tab và race condition
+### 4.4. Multi-Tab and Race Conditions
 
-Một số vấn đề không tái lập qua một request đơn:
+Some issues cannot be reproduced with a single request:
 
-- Tab A logout, tab B vẫn dùng token B đã cũ trong memory.
-- GET token A phát trước login nhưng response đến muộn, ghi đè token B.
-- Một request POST khởi động trong lúc session được rotate.
-- Một SPA tự retry POST nguy hiểm sau 403 hoặc timeout; request trước có thể đã tạo side effect.
-- Hai môi trường frontend release khác nhau chia session cookie nhưng có cách gửi token khác nhau.
+- Tab A logs out while Tab B still holds stale token B in memory.
+- `GET` token A started before login arrives late and overwrites token B.
+- A POST launches concurrently while the session rotates.
+- An SPA automatically retries unsafe POSTs after 403 or timeout when the prior request may already have mutated state.
+- Two frontend release versions share a session cookie yet send tokens differently.
 
-Giải pháp: quản lý **epoch/generation** theo auth transition, lấy token mới khi login/logout xác nhận, đồng bộ trạng thái tabs khi cần, không tự retry mutation không idempotent. Metrics nên ghi **client release, auth stage và refresh outcome**, không có token text.
+Mitigation: track an **epoch/generation** across auth transitions, fetch a fresh token once login/logout confirms, synchronize state across tabs when needed, and never auto-retry non-idempotent mutations. Metrics should record **client release, auth stage, and refresh outcome**, never token text.
 
-## 5. Cookie, CORS, CSP, gateway: lỗi tích hợp trông giống CSRF
+## 5. Cookies, CORS, CSP, and Gateways: Integration Errors That Look Like CSRF
 
-### 5.1. Browser cookie + CSRF request hợp lệ
+### 5.1. Valid Browser Cookie + CSRF Request
 
-Một SPA ở app.example.com gọi API ở api.example.com theo session cookie:
+An SPA at `app.example.com` calls an API at `api.example.com` using session cookies:
 
 ~~~http
 GET /api/csrf HTTP/1.1
@@ -268,9 +268,9 @@ Content-Type: application/json
 {"headerName":"X-CSRF-TOKEN","token":"<synthetic-token>"}
 ~~~
 
-SPA nhận token (JSON hoặc XSRF cookie theo kiến trúc) rồi chủ động gửi CSRF header trong **unsafe request với cùng session**. Các giá trị là ký hiệu, không phải credential thực.
+The SPA obtains the token (via JSON or XSRF cookie per architecture) and explicitly sends the CSRF header on **unsafe requests sharing that session**. Values above are illustrative notation, not real credentials.
 
-### 5.2. Browser CORS preflight không mang cookie như POST
+### 5.2. Browser CORS Preflight Does Not Carry Cookies Like POST
 
 ~~~http
 OPTIONS /api/orders HTTP/1.1
@@ -280,47 +280,47 @@ Access-Control-Request-Method: POST
 Access-Control-Request-Headers: content-type,x-csrf-token
 ~~~
 
-Nếu OPTIONS bị 401/403, redirect login, hoặc Allow-Headers thiếu CSRF header, browser có thể **không phát POST thực**. Khi đó lỗi frontend “không POST được vì CSRF” thực ra xuất phát từ **CORS**.
+If `OPTIONS` receives 401/403, redirects to login, or `Allow-Headers` lacks the CSRF header, the browser **never sends the actual POST**. In that case, a frontend complaint of "POST failing on CSRF" actually stems from **CORS**.
 
-CORS phải xử lý preflight **trước authentication** theo Spring Security integration. Dùng **exact trusted origin** với credentialed browser, không mở wildcard Allow-Origin cùng Allow-Credentials true. Preflight thành công cũng **không chứng minh CSRF đang bật** trên POST — cần negative test riêng.
+CORS must process preflights **before authentication** per Spring Security integration. Use an **exact trusted origin** for credentialed browsers; never combine wildcard `Allow-Origin` with `Allow-Credentials: true`. Passing preflight also **does not prove CSRF is enabled** on POST — run a separate negative test.
 
-### 5.3. Session cookie không đến được server
+### 5.3. Session Cookie Fails to Reach the Server
 
-| Cấu hình/trạng thái | Tác động có thể thấy |
+| Setting / State | Observable Impact |
 | --- | --- |
-| **Secure** | Cookie HTTPS có thể không đến một endpoint HTTP sai scheme |
-| **HttpOnly** | Đúng cho session cookie; JS không cần và không được đọc JSESSIONID |
-| **SameSite** | Cross-site vs same-site quyết định một số bối cảnh browser tự gửi cookie |
-| **Domain/Path** | Cookie host-only API không đọc được ở SPA hostname khác |
-| **Fetch credentials include** | Thiếu có thể làm request cross-origin không gửi cookie |
-| **Third-party cookie policy** | Browser có thể chặn dù Set-Cookie xuất hiện trong response |
-| **Expiry/rotation** | Session hết hạn/đổi ID, frontend giữ token cũ |
-| **Multiple pods** | Session không được chia sẻ, cookie signing/session config khác revision |
+| **`Secure`** | An HTTPS cookie will not be sent to an HTTP endpoint with the wrong scheme |
+| **`HttpOnly`** | Correct for session cookies; JS must not need or read `JSESSIONID` |
+| **`SameSite`** | Cross-site vs same-site determines when browsers attach cookies |
+| **`Domain`/`Path`** | An API host-only cookie is unreadable from a different SPA hostname |
+| **Fetch `credentials: include`** | Omitting it prevents cross-origin requests from sending cookies |
+| **Third-party cookie policy** | Browsers may block cookies even when `Set-Cookie` is in the response |
+| **Expiry/rotation** | Session expires or rotates ID while frontend retains an old token |
+| **Multiple pods** | Unshared sessions or mismatched cookie signing/session config revisions |
 
-**Khác origin không đồng nghĩa khác site.** CORS và SameSite giải quyết hai vấn đề khác nhau. Một response có Set-Cookie không chứng minh browser thật sự lưu/gửi cookie; dùng DevTools **Network/Storage và blocked reason**.
+**Cross-origin does not automatically mean cross-site.** CORS and `SameSite` address different problems. Seeing `Set-Cookie` in a response does not prove the browser saved or sent it; inspect DevTools **Network/Storage and blocked reasons**.
 
-### 5.4. Header, proxy và CDN có thể thay failure mode
+### 5.4. Headers, Proxies, and CDNs Can Alter Failure Modes
 
-| Thành phần | Lỗi hay gặp | Triệu chứng |
+| Component | Common Fault | Symptom |
 | --- | --- | --- |
-| **CSP connect-src** | Chặn GET CSRF bootstrap | SPA không nhận token; console báo CSP, không phải CSRF 403 |
-| **HSTS/TLS redirect** | Sai HTTPS host/scheme sau reverse proxy | Secure cookie bị mất, login loop |
-| **HTTP firewall** | Reject URL chứa encoding bất thường | 400/403 trước controller |
-| **WAF/gateway** | Chặn unsafe route hoặc OPTIONS | 403 từ edge, Spring không nhận request |
-| **CDN caching** | Cache GET /api/csrf theo URL, không theo phiên | Token mismatch/rò response nhạy cảm |
-| **SecurityFilterChain matcher** | Route trúng chain Bearer-only thay vì cookie chain | CSRF thiếu hoặc yêu cầu sai nơi |
-| **Authorization** | Role/scope không đủ | 403 dù CSRF token đúng |
-| **Session store** | Node A/B có state khác | Lỗi chỉ xuất hiện khi chuyển pod |
+| **CSP `connect-src`** | Blocks `GET` CSRF bootstrap | SPA gets no token; console shows CSP error, not CSRF 403 |
+| **HSTS/TLS redirect** | Wrong HTTPS host/scheme behind reverse proxy | `Secure` cookie dropped, login loop |
+| **HTTP firewall** | Rejects URLs with unusual encoding | 400/403 before controller |
+| **WAF/gateway** | Blocks unsafe routes or `OPTIONS` | Edge 403, Spring never sees the request |
+| **CDN caching** | Caches `GET /api/csrf` by URL, ignoring session | Token mismatch / sensitive response leak |
+| **`SecurityFilterChain` matcher** | Route hits Bearer-only chain instead of cookie chain | CSRF missing or enforced in wrong place |
+| **Authorization** | Insufficient role/scope | 403 despite valid CSRF token |
+| **Session store** | Node A and B hold divergent state | Failure only on pod switches |
 
-Với TLS termination cần kiểm tra **trusted forwarded headers**, Set-Cookie Secure/Domain/Path và HSTS trên public HTTPS edge; **không tin X-Forwarded-Proto/Host do client ngoài internet tự gửi**.
+With TLS termination, inspect **trusted forwarded headers**, `Set-Cookie` `Secure`/`Domain`/`Path`, and HSTS at the public HTTPS edge; **never trust `X-Forwarded-Proto`/`Host` sent directly by internet clients**.
 
-Nếu frontend HTML được serve từ CDN, CSP của document cần ở **HTML origin**. CSP response JSON API không tự bảo vệ HTML đó; ngược lại một CSP sai connect-src trên HTML có thể làm GET token thất bại trước khi chạm CSRF filter.
+If frontend HTML is served by a CDN, document CSP belongs on the **HTML origin**. CSP on a JSON API response does not protect that HTML; conversely, a broken `connect-src` in HTML CSP can break token bootstrap before a request ever reaches the CSRF filter.
 
-## 6. Structured audit không tiết lộ token hoặc credential
+## 6. Structured Auditing Without Exposing Tokens or Credentials
 
-### 6.1. Event schema tối thiểu
+### 6.1. Minimal Event Schema
 
-Một sự kiện có thể chứa:
+An audit event can carry:
 
 ~~~json
 {
@@ -342,25 +342,25 @@ Một sự kiện có thể chứa:
 }
 ~~~
 
-Đây là **schema đề xuất**, không phải event mặc định của Spring Security. Những field như **authPresent/sessionPresent/headerPresent** chỉ mang Boolean; chúng không phải bằng chứng tuyệt đối về browser identity hoặc nguyên nhân. Tránh cố ghi đầy đủ thông tin user để phân loại lỗi.
+This is a **suggested schema**, not a built-in Spring Security event. Fields like **`authPresent`/`sessionPresent`/`headerPresent`** carry booleans only; they are not absolute proof of browser identity or root cause. Avoid dumping full user details to classify errors.
 
-### 6.2. Những dữ liệu không được lưu
+### 6.2. Data You Must Never Record
 
-| Dữ liệu | Lý do tránh ghi |
+| Data | Reason to Avoid Recording |
 | --- | --- |
-| Actual/expected raw hoặc XOR CSRF token | Giá trị bảo vệ request theo phiên, có thể bị lạm dụng trong ngữ cảnh phù hợp |
-| JSESSIONID, Cookie header | Session credential |
-| Authorization Bearer/JWT/refresh token | Credential có thể bị sử dụng trực tiếp |
-| Request/response body | Có thể chứa mật khẩu, CSRF, PII, dữ liệu nghiệp vụ |
-| Full URL query/fragment | Có thể chứa token, email, dữ liệu nhạy cảm |
-| Raw Origin/Referer bất kỳ | Có thể lộ URL hoặc tạo cardinality lớn |
-| Raw exception message/stack dump chứa request | Có thể lộ dữ liệu chưa scrub |
-| CSP report raw script sample | Có thể chứa code hoặc dữ liệu cá nhân |
-| CSRF token hash công khai | Không mặc định an toàn: có thể tạo tracking identifier hoặc kiểm tra token đoán được |
+| Actual/expected raw or XOR CSRF tokens | Per-session request protection values that could be abused in context |
+| `JSESSIONID`, `Cookie` headers | Session credentials |
+| `Authorization` Bearer/JWT/refresh tokens | Directly usable credentials |
+| Request/response bodies | May contain passwords, CSRF tokens, PII, business data |
+| Full URL queries/fragments | May contain tokens, emails, sensitive data |
+| Arbitrary raw `Origin`/`Referer` | Can leak URLs or create high cardinality |
+| Raw exception messages/stack dumps with request data | May leak unscrubbed input |
+| CSP report raw script samples | May contain code or personal data |
+| Public hashes of CSRF tokens | Not safe by default: can become tracking identifiers or allow guessing checks |
 
-Không log “token prefix” hoặc “last four characters” chỉ để hỗ trợ debug. **Biết header có mặt, loại repository, stage và request correlation thường đã đủ** cho các câu hỏi tích hợp.
+Never log a "token prefix" or "last four characters" just for debugging. **Knowing header presence, repository type, stage, and request correlation is usually sufficient** for integration troubleshooting.
 
-### 6.3. Logging allowlist thay vì redaction muộn
+### 6.3. Logging Allowlists Over Late Redaction
 
 ~~~text
 timestamp=...
@@ -373,7 +373,7 @@ reason=invalid_or_missing_actual
 release=r52
 ~~~
 
-Không ghi:
+Never record:
 
 ~~~text
 cookie=JSESSIONID=...
@@ -384,19 +384,19 @@ requestBody={"_csrf":"..."}
 url=/orders?csrf=...
 ~~~
 
-**Ưu tiên allowlist** fields được phép gửi sang logging/APM hơn là dump mọi thứ rồi filter vài tên field. Redaction phải đặt **trước khi dữ liệu truyền sang bên thứ ba**; Cache-Control no-store không ngăn APM đọc request/response body.
+**Prefer an allowlist** of fields permitted into logs/APM over dumping everything and trying to strip a few field names afterward. Redaction must happen **before data leaves to third parties**; `Cache-Control: no-store` does not stop APM agents from capturing request/response bodies.
 
-### 6.4. Tránh đo sai do logger/handler vị trí không phù hợp
+### 6.4. Avoiding Measurement Errors from Misplaced Loggers/Handlers
 
-Một filter chỉ nhìn **response status == 403** có thể đếm **CSRF, authorization và gateway errors** chung vào một nhóm. Muốn biết đúng **MissingCsrfTokenException/InvalidCsrfTokenException**, cần instrument tại **chính đường CsrfFilter/CsrfWebFilter từ chối**, hoặc handler đã được xác minh thực sự nhận exception đó.
+A filter inspecting only **`response status == 403`** lumps **CSRF, authorization, and gateway errors** together. To observe **`MissingCsrfTokenException`/`InvalidCsrfTokenException`** accurately, instrument at the **exact `CsrfFilter`/`CsrfWebFilter` denial path** or a handler verified to receive that exception.
 
-Một AccessDeniedHandler dành cho authorization có thể **không** tự động nhìn thấy mọi CSRF exception nếu CSRF filter có handler nội bộ hoặc filter order khác. Trên Reactive, Mono error path có thể được một WebFilter khác chuyển thành response; phải test từng trường hợp.
+An `AccessDeniedHandler` intended for authorization may **not** automatically see every CSRF exception if the CSRF filter uses its own handler or sits in a different order. In Reactive, a `Mono` error path may be converted into a response by another `WebFilter`; test each case.
 
-**Quy tắc đo lường:** Ghi 403 tổng trong một counter, ghi **csrf_denied_confirmed** chỉ khi có bằng chứng filter/exception đủ tin cậy. Không cộng hai lần cùng một event vào tổng.
+**Measurement rule:** Record aggregate 403s in one counter, and record **`csrf_denied_confirmed`** only when backed by trustworthy filter/exception evidence. Never double-count the same event into totals.
 
-## 7. Metrics và dashboard: đo tín hiệu, không đo token
+## 7. Metrics and Dashboards: Measure Signals, Not Tokens
 
-### 7.1. Các metrics tự định nghĩa
+### 7.1. Custom Application Metrics
 
 ~~~text
 http_security_denials_total{
@@ -430,67 +430,67 @@ csrf_browser_flow_outcome_total{
 }
 ~~~
 
-Tên metrics chỉ là **gợi ý để tự instrument/ghi từ observability**, không phải mặc định của Spring Security/Micrometer. Cần map phù hợp phiên bản thực, tránh phát metric per token.
+Metric names are **illustrative suggestions for custom instrumentation**, not Spring Security/Micrometer defaults. Map them to your actual version and never emit per-token metrics.
 
-### 7.2. Low-cardinality dimensions nên có
+### 7.2. Recommended Low-Cardinality Dimensions
 
-- Environment, workload/region group và release revision hữu hạn.
-- HTTP method và **route template/group**, không raw path có user ID.
-- Decision: success/denied/error.
-- Control: csrf/authentication/authorization/cors/firewall/gateway.
-- Reason category ổn định: missing_expected, invalid_actual, authz_denied, cors_preflight_failed.
-- Client class: SPA/mobile SSR/test (do chính ứng dụng phân loại, không tin một chuỗi tự khai từ client).
-- Auth stage: anonymous/authenticated/unknown, không chứa user identity.
-- Browser family ở mức hữu hạn nếu có telemetry đã được chuẩn hóa.
+- Bounded `environment`, workload/region group, and `release` revision.
+- HTTP method and **route template/group**, never raw paths carrying user IDs.
+- Decision: `success`/`denied`/`error`.
+- Control: `csrf`/`authentication`/`authorization`/`cors`/`firewall`/`gateway`.
+- Stable reason category: `missing_expected`, `invalid_actual`, `authz_denied`, `cors_preflight_failed`.
+- Client class: SPA/mobile/SSR/test (classified by the app itself, never trusting self-reported client strings).
+- Auth stage: `anonymous`/`authenticated`/`unknown`, carrying no user identity.
+- Bounded browser family if normalized telemetry exists.
 
-**Không dùng** IP thô, UUID phiên, request ID, user ID, JWT, Origin bất kỳ hoặc token làm metric label vì cardinality và dữ liệu nhạy cảm. Request ID có thể nằm trong audit logs có kiểm soát để điều tra, không phải Prometheus dimension.
+**Never use** raw IPs, session UUIDs, request IDs, user IDs, JWTs, arbitrary Origins, or tokens as metric labels due to cardinality and sensitivity. Request IDs belong in access-controlled audit logs for investigation, not as Prometheus dimensions.
 
-### 7.3. Dashboard theo hành trình nghiệp vụ
+### 7.3. Journey-Oriented Dashboards
 
-Một dashboard thực dụng nên cho thấy:
+A practical dashboard should show:
 
-1. **Tổng request unsafe và tỷ lệ bị CSRF từ chối** theo route/release; nhớ mẫu số chỉ tính request phù hợp.
-2. **MISSING_EXPECTED vs INVALID_ACTUAL** theo thời gian; không đoán nguyên nhân header từ tên exception.
-3. Tỷ lệ **GET /api/csrf thành công** và lỗi sau login/logout.
-4. **OPTIONS preflight** thành công ở trusted origins; phân biệt lỗi do browser không gửi POST.
-5. **Session expiry/login success** và tỷ lệ flow login → first unsafe POST.
-6. **Authorization 403** tách riêng, tránh một biểu đồ 403 trộn mọi tầng.
-7. **WAF/HTTP firewall decisions**, request rejected theo route group và vùng.
+1. **Total unsafe requests and CSRF denial rate** by route/release; ensure the denominator includes only applicable requests.
+2. **`MISSING_EXPECTED` vs `INVALID_ACTUAL`** over time; do not infer header causes solely from exception names.
+3. **`GET /api/csrf` success rate** and failures after login/logout.
+4. **`OPTIONS` preflight** success for trusted origins; isolate cases where browsers never send the POST.
+5. **Session expiry/login success** and the login → first unsafe POST flow rate.
+6. **Authorization 403s** separated out, rather than one 403 chart mixing every layer.
+7. **WAF/HTTP firewall decisions**, rejected requests by route group and region.
 8. **Canary vs control**: valid POST success, frontend errors, CSRF denied.
-9. **Pod/config revisions**: drift của CSRF repository/handler/session store.
-10. **Security negative probes**: POST thiếu token vẫn bị từ chối và không side effect.
+9. **Pod/config revisions**: drift in CSRF repository/handler/session store.
+10. **Security negative probes**: POSTs missing tokens remain denied with zero side effects.
 
-### 7.4. Tỷ lệ phải có mẫu số và định nghĩa
+### 7.4. Rates Need Proper Denominators and Definitions
 
-Không đánh giá từ số tuyệt đối 403. Ví dụ:
+Never judge from raw 403 counts alone. For example:
 
 \[
 \text{CSRF deny rate} =
-\frac{\text{Unsafe requests bị CSRF filter từ chối}}
-{\text{Unsafe requests vào CSRF-protected routes}}
+\frac{\text{Unsafe requests rejected by CSRF filter}}
+{\text{Unsafe requests to CSRF-protected routes}}
 \]
 
-Nếu ở lớp edge chỉ đếm toàn bộ requests mà không phân biệt protected routes, mẫu số có thể sai. Một canary nhận rất ít request sẽ có tỷ lệ dao động mạnh; cần confidence/traffic minimum và độ trễ dữ liệu phù hợp.
+If the edge counts all requests without separating protected routes, the denominator is skewed. A low-traffic canary will swing wildly; require minimum sample size/confidence and account for telemetry lag.
 
-Với SPA, nên quan sát thêm:
+For SPAs, also track:
 
 \[
 \text{First POST success after login} =
-\frac{\text{Login sessions có first unsafe POST thành công}}
-{\text{Login sessions thực sự thực hiện first unsafe POST}}
+\frac{\text{Login sessions with successful first unsafe POST}}
+{\text{Login sessions that actually attempt first unsafe POST}}
 \]
 
-Đây là **định nghĩa product telemetry theo phiên đã ẩn danh/aggregate**, không yêu cầu log session IDs trong metrics. Dùng event correlation an toàn theo chính sách dữ liệu nội bộ, tránh biến nó thành khả năng theo dõi danh tính không cần thiết.
+This is an **anonymized/aggregated product telemetry definition** and does not require logging session IDs in metrics. Perform correlation safely under internal data policies without turning it into unnecessary identity tracking.
 
-### 7.5. Không mặc định 403 tăng nghĩa là phải giảm bảo vệ
+### 7.5. Never Assume Rising 403s Mean Protection Must Be Reduced
 
-Một đợt bot scanning có thể làm 403/WAF rejections tăng trong khi legitimate flow success ổn định. Một regression có thể làm 403 tăng ít nhưng phá một bước thanh toán có doanh thu lớn. **Alert nên kết hợp baseline, traffic quality, route criticality, release timing và hành vi user hợp lệ**.
+A bot scan can spike 403/WAF rejections while legitimate flow success stays rock solid. Conversely, a regression may cause only a small 403 uptick yet break a high-value checkout step. **Alerts should combine baselines, traffic quality, route criticality, release timing, and legitimate user outcomes.**
 
-## 8. Servlet: quan sát status 403 và phân loại đúng tại CSRF denial handler
+## 8. Servlet: Observing 403 Statuses and Classifying at the CSRF Denial Handler
 
-Các ví dụ dùng **Spring Boot 3.x, Spring Security 6.x và Java 17+**. Trên Boot 3, Servlet APIs nằm trong **jakarta.servlet**. Mục tiêu là minh họa hai tầng đo **khác nhau**: 403 tổng hợp và CSRF exception đã xác nhận.
+Examples use **Spring Boot 3.x, Spring Security 6.x, and Java 17+**. On Boot 3, Servlet APIs live in **`jakarta.servlet`**. The goal is to illustrate **two distinct** measurement layers: aggregate 403s and confirmed CSRF exceptions.
 
-### 8.1. Observer cho mọi status 403 — không gắn nhãn CSRF
+### 8.1. Observer for All 403 Statuses — Never Label as CSRF
 
 ~~~java
 import java.io.IOException;
@@ -516,7 +516,7 @@ final class ForbiddenStatusObserver extends OncePerRequestFilter {
         chain.doFilter(request, response);
 
         if (response.getStatus() == 403) {
-            // Không log requestURI, query, headers hay body.
+            // Do not log requestURI, query, headers, or body.
             LOG.info("http_denied status=403 method={}",
                 request.getMethod());
         }
@@ -524,26 +524,26 @@ final class ForbiddenStatusObserver extends OncePerRequestFilter {
 }
 ~~~
 
-Observer này có thể được đặt **trước CsrfFilter** để bao một phần security chain:
+This observer can be placed **before `CsrfFilter`** to wrap part of the security chain:
 
 ~~~java
 import org.springframework.security.config.Customizer;
 import org.springframework.security.web.csrf.CsrfFilter;
 
-// Đoạn nằm trong cấu hình HttpSecurity của browser chain.
+// Snippet inside browser chain HttpSecurity configuration.
 http
     .csrf(Customizer.withDefaults())
     .addFilterBefore(
         new ForbiddenStatusObserver(), CsrfFilter.class);
 ~~~
 
-**Điều phải hiểu:** 403 từ observer là **403 tổng hợp**, bao gồm authorization hoặc xử lý khác ở phía dưới chain. Không đặt tên metric là csrf_invalid chỉ vì status 403. Ngoài ra, response do gateway/WAF phát **trước Spring app** không vào observer. Với một số đường error dispatch/filter order, observer có thể không nhìn được status cuối; kiểm tra bằng integration tests.
+**Crucial point:** 403s seen by this observer are **aggregate 403s**, including authorization or downstream rejections. Never name the metric `csrf_invalid` purely from status 403. Moreover, gateway/WAF 403s emitted **before reaching the Spring app** never enter this observer. On certain error dispatches/filter orderings, the observer may miss the final status; verify with integration tests.
 
-Trong production nên dùng instrumentation chuẩn của hệ thống HTTP/observability nếu có, thay vì tự tạo filter cho mọi request mà không đánh giá hiệu năng, double count và async dispatch.
+In production, prefer standard HTTP/observability instrumentation if available rather than adding custom per-request filters without evaluating overhead, double counting, and async dispatches.
 
-### 8.2. Phân loại CsrfException tại chính CSRF denial path
+### 8.2. Classifying CsrfException at the Actual CSRF Denial Path
 
-Để có độ tin cậy cao hơn, một **AccessDeniedHandler dùng bởi CsrfFilter thực tế** có thể phân biệt Missing/Invalid. Đây là ví dụ handler **độc lập**, chưa phải cấu hình tự động gắn cho mọi filter.
+For higher fidelity, an **`AccessDeniedHandler` invoked by the actual `CsrfFilter`** can separate Missing vs Invalid. This is a **standalone** handler example, not auto-wired into every filter.
 
 ~~~java
 import java.io.IOException;
@@ -595,37 +595,37 @@ final class SafeCsrfDeniedHandler implements AccessDeniedHandler {
                 headerPresent);
         }
 
-        // Dùng xử lý 403 tương thích thay vì phản hồi chứa token.
+        // Use compatible 403 handling instead of a response containing tokens.
         delegate.handle(request, response, denied);
     }
 }
 ~~~
 
-**Không tự động giả định ExceptionTranslationFilter.accessDeniedHandler đã xử lý mọi CsrfException.** CsrfFilter có thể sử dụng AccessDeniedHandler của chính nó; nếu tự tạo một CsrfFilter, API **CsrfFilter#setAccessDeniedHandler** cho phép gắn handler, nhưng phải tránh tạo **hai CsrfFilter** khi DSL CSRF mặc định đã bật. Cách tích hợp với HttpSecurity/DSL phiên bản thực cần được kiểm tra và ghi thành test: **missing expected và invalid actual thực sự gọi SafeCsrfDeniedHandler**, chứ không chỉ bean tồn tại.
+**Do not assume `ExceptionTranslationFilter.accessDeniedHandler` handles every `CsrfException`.** `CsrfFilter` may use its own `AccessDeniedHandler`; if instantiating `CsrfFilter` manually, **`CsrfFilter#setAccessDeniedHandler`** attaches the handler, though you must avoid registering **two `CsrfFilter` instances** when default CSRF DSL is enabled. Verify integration with your exact `HttpSecurity`/DSL version in tests confirming **missing expected and invalid actual actually invoke `SafeCsrfDeniedHandler`**, not just that the bean exists.
 
-**Không thay thế cấu hình bảo mật production chỉ để đo số liệu**. Nếu framework/phiên bản chưa cung cấp extension point phù hợp, giữ status-only metrics trung tính và bổ sung testing/observations có kiểm soát; đừng đọc/ghi expected token từ repository trong filter tùy tiện.
+**Never alter production security configuration solely to gather metrics.** If the framework/version lacks a convenient extension point, keep neutral status-only metrics and pair them with controlled tests/observations; never read/log expected repository tokens in arbitrary filters.
 
-### 8.3. Vì sao không log raw URL ngay cả trong CSRF deny?
+### 8.3. Why Never Log Raw URLs Even on CSRF Denials?
 
-Tránh:
+Avoid:
 
 ~~~java
-// ANTI-PATTERN: query và path có thể mang dữ liệu nhạy cảm.
+// ANTI-PATTERN: query and path may carry sensitive data.
 logger.warn("CSRF rejected request url={}",
     request.getRequestURL());
 
-// ANTI-PATTERN: có thể chứa JSESSIONID/JWT/CSRF header.
+// ANTI-PATTERN: may contain JSESSIONID/JWT/CSRF header.
 logger.warn("Headers={}", allRequestHeaders);
 
-// ANTI-PATTERN: không cần token để phân loại lỗi.
+// ANTI-PATTERN: tokens are not needed to classify errors.
 logger.warn("Actual={} Expected={}", actualToken, expectedToken);
 ~~~
 
-Một CSRF exception có thể xuất hiện **trước MVC handler mapping**, khi đó route template có thể chưa được xác định. Nếu muốn gắn route group, dùng **allowlist nhóm path tĩnh** trong telemetry (ví dụ orders, profile, login, other), không tự ghi raw servletPath/query ra logs. Nhóm này **chỉ dành cho metrics**, không thay authorization/securityMatcher.
+A CSRF exception can fire **before MVC handler mapping**, when no route template has been resolved yet. To tag a route group in telemetry, use a **static path-group allowlist** (e.g., `orders`, `profile`, `login`, `other`) rather than writing raw `servletPath`/query strings to logs. This grouping is **for metrics only** and never replaces authorization/`securityMatcher`s.
 
-### 8.4. Trả error response đúng hợp đồng mà không tiết lộ chi tiết
+### 8.4. Returning Contract-Compliant Error Responses Without Leaking Details
 
-Ví dụ một JSON response dùng cho browser API:
+Example JSON response for a browser API:
 
 ~~~json
 {
@@ -634,25 +634,25 @@ Ví dụ một JSON response dùng cho browser API:
 }
 ~~~
 
-Client có thể nhận thông tin tổng quát “request forbidden”, trong khi audit nội bộ (được bảo vệ quyền) chứa category đã scrub. Không trả **expected CSRF token, raw token hoặc session ID** trong response 403. Client không nên tự retry mọi POST/PATCH khi gặp 403; cần phân loại trước và dùng idempotency guarantees.
+Clients receive a generic "request forbidden" code, while access-controlled internal audits store the scrubbed category. Never return **expected CSRF tokens, raw tokens, or session IDs** in 403 responses. Clients should not blindly retry every POST/PATCH on 403; classify first and rely on idempotency guarantees.
 
-### 8.5. Những nơi có thể bỏ sót sự kiện
+### 8.5. Where Events Can Be Missed
 
-- Gateway/WAF trả 403 trước Spring.
-- CORS preflight OPTIONS không đi tới unsafe POST.
-- Authorization 403 đi qua handler khác CSRF.
-- Exception bị servlet container/error dispatch xử lý ở đường riêng.
-- Một SecurityFilterChain khác nhận route.
-- Async/error dispatch dẫn đến duplicate events nếu filter không kiểm soát.
-- Một số endpoint bị bỏ CSRF có chủ đích (webhook machine-to-machine, report collector) nên không phát CSRF denial dù nhận POST thiếu token.
+- Gateway/WAF returns 403 before Spring.
+- CORS preflight `OPTIONS` does not reach unsafe POST.
+- Authorization 403 goes through a different handler from CSRF.
+- Exceptions handled separately by the servlet container/error dispatch.
+- Another `SecurityFilterChain` matches the route.
+- Async/error dispatches causing duplicate events if filters are unguarded.
+- Endpoints intentionally exempted from CSRF (machine-to-machine webhooks, report collectors) emit no CSRF denial even on tokenless POSTs.
 
-Do đó cần so **HTTP 403 tổng**, **confirmed CSRF denied**, **authorization denied** và **edge denied** như bốn nhóm có nguồn độc lập. Không cộng bừa chúng thành một “attack counter”.
+Therefore track **total HTTP 403**, **confirmed CSRF denied**, **authorization denied**, and **edge denied** as four independent categories rather than adding them into one "attack counter".
 
-## 9. Reactive/WebFlux: phân tách HTTP outcome và CsrfWebFilter exception
+## 9. Reactive/WebFlux: Separating HTTP Outcomes and CsrfWebFilter Exceptions
 
-Trên WebFlux sử dụng **ServerHttpSecurity, SecurityWebFilterChain, CsrfWebFilter, ServerWebExchange và WebSession**. Không copy HttpServletRequest, servlet filter hoặc StrictHttpFirewall vào Reactive app.
+WebFlux uses **`ServerHttpSecurity`, `SecurityWebFilterChain`, `CsrfWebFilter`, `ServerWebExchange`, and `WebSession`**. Do not copy `HttpServletRequest`, servlet filters, or `StrictHttpFirewall` into Reactive apps.
 
-### 9.1. WebFilter đếm status 403 tổng hợp
+### 9.1. WebFilter Counting Aggregate 403 Statuses
 
 ~~~java
 import org.slf4j.Logger;
@@ -692,13 +692,13 @@ final class ReactiveForbiddenObserver implements WebFilter {
 }
 ~~~
 
-**Chức năng chỉ là thống kê 403**, không phân biệt CSRF/authorization. Một số exception có thể được xử lý ngoài WebFilter chain hoặc status được đặt sau callback, nên cần test end-to-end theo ứng dụng; không mặc định observer thấy 100% request/edge responses. Tránh cả **doOnError** dump Throwable và request body khi điều tra.
+**This only counts 403s** and does not distinguish CSRF from authorization. Some exceptions may be handled outside the `WebFilter` chain or status set after the callback, so verify end-to-end in your app; never assume the observer sees 100% of request/edge responses. Also avoid **`doOnError`** dumping `Throwable`s and request bodies during investigation.
 
-Nếu dùng Micrometer/Observations đã có sẵn để đếm HTTP statuses, không nên tạo thêm counter trùng. Dùng webfilter ở đây để minh họa **vị trí** và giới hạn của telemetry, không phải khuyến nghị luôn instrument bằng filter thủ công.
+If existing Micrometer/Observations already count HTTP statuses, do not create duplicate counters. This `WebFilter` illustrates telemetry **placement** and limits, not a mandate to hand-roll filter instrumentation everywhere.
 
-### 9.2. Phân loại AccessDeniedException tại đường Reactive được xác minh
+### 9.2. Classifying AccessDeniedException on a Verified Reactive Path
 
-Một **ServerAccessDeniedHandler** là một extension point cho một số đường 403 của WebFlux:
+A **`ServerAccessDeniedHandler`** is an extension point for certain WebFlux 403 paths:
 
 ~~~java
 import org.slf4j.Logger;
@@ -734,13 +734,13 @@ final class ReactiveDeniedAuditHandler
 }
 ~~~
 
-Ví dụ ở trên **không tự gắn handler vào CsrfWebFilter**. Nếu cấu hình exceptionHandling trong ServerHttpSecurity để dùng handler, vẫn phải test liệu CsrfWebFilter từ chối đi qua handler đó ở **version đang triển khai**. Không được tuyên bố quan sát chính xác CSRF chỉ vì một ServerAccessDeniedHandler bean đã tạo thành công.
+The example above **does not automatically attach the handler to `CsrfWebFilter`**. Even when wired via `exceptionHandling` in `ServerHttpSecurity`, test whether `CsrfWebFilter` rejections actually flow through that handler in your **deployed version**. Never claim accurate CSRF visibility simply because a `ServerAccessDeniedHandler` bean compiles.
 
-Một giải pháp đặc thù version có thể phải instrument ở **security WebFilter exception path** hoặc dùng audit/observation framework phù hợp. Tránh cài custom WebFilter tự so sánh token vì có nguy cơ làm thay đổi CSRF logic và raw/XOR semantics.
+A version-specific solution may require instrumenting the **security `WebFilter` exception path** or using an appropriate audit/observation hook. Avoid writing custom `WebFilter`s that compare tokens manually, as that risks altering CSRF logic and raw/XOR semantics.
 
-### 9.3. Deferred Mono<CsrfToken> và WebSession
+### 9.3. Deferred Mono\<CsrfToken\> and WebSession
 
-Một WebFlux GET bootstrap thường truy cập attribute kiểu **Mono<CsrfToken>** từ ServerWebExchange và **materialize token trong response pipeline**:
+A WebFlux `GET` bootstrap typically reads a **`Mono<CsrfToken>`** attribute from `ServerWebExchange` and **materializes the token inside the response pipeline**:
 
 ~~~java
 import java.util.Map;
@@ -776,34 +776,34 @@ class ReactiveCsrfBootstrapController {
 }
 ~~~
 
-**Không gọi block()** trên reactive request thread để lấy token. GET bootstrap trả token theo WebSession, nhưng **response body chứa token không được log** hoặc chia sẻ qua cache.
+**Never call `block()`** on a reactive request thread to read the token. The `GET` bootstrap returns the token bound to `WebSession`, and the **token-bearing response body must never be logged** or shared via caches.
 
-### 9.4. Reactivity, sampling và thứ tự events
+### 9.4. Reactivity, Sampling, and Event Ordering
 
-Một chuỗi Reactor có thể hoàn tất khác request/response blocking. Hãy xác minh:
+A Reactor pipeline completes differently from blocking request/response execution. Verify:
 
-- Response status được đo đúng sau security filter handling.
-- Request bị cancel/timeout không bị đếm là completed 403 giả.
-- Một lỗi không bị double-count giữa WebFilter, global exception handler và HTTP server observations.
-- Metrics không kích hoạt blocking operations trong event loop.
-- CORS preflight và error responses từ gateway được tính ở nguồn phù hợp.
-- Trace correlation dùng request ID an toàn, không dựa vào thread-local request object một cách mặc định.
+- Response status is recorded accurately after security filter handling.
+- Cancelled or timed-out requests are not counted as false completed 403s.
+- Errors are not double-counted across `WebFilter`, global exception handlers, and HTTP server observations.
+- Metrics never trigger blocking operations on the event loop.
+- CORS preflights and gateway error responses are attributed at the right source.
+- Trace correlation uses safe request IDs instead of assuming thread-local request objects.
 
-## 10. Ranh giới cookie-authenticated browser và Bearer-only API
+## 10. Boundary Between Cookie-Authenticated Browsers and Bearer-Only APIs
 
-### 10.1. Khi nào route thực sự có rủi ro CSRF?
+### 10.1. When Does a Route Truly Carry CSRF Risk?
 
-**Bearer token chỉ được JavaScript chủ động gắn trong Authorization header**, không dựa vào cookie browser auto-send, thường có threat model khác một API dùng cookie phiên. Tuy nhiên:
+**Bearer tokens explicitly attached by JavaScript in the `Authorization` header**, without relying on browser auto-sent cookies, typically have a different threat model from session-cookie APIs. However:
 
-- Nếu backend cho phép **JSESSIONID hoặc refresh cookie** xác thực một unsafe route, cần đánh giá CSRF.
-- JWT được lưu trong **cookie** vẫn có tính ambient credential; “JWT” không tự có nghĩa stateless hoặc miễn CSRF.
-- Một API nhận **cả Bearer header và session cookie** có thể bị CSRF ở fallback cookie branch nếu không phân ranh rõ.
-- Webhook machine-to-machine dùng HMAC/signature hoặc Bearer-only có thể có ngoại lệ CSRF hẹp; authentication/authorization riêng vẫn bắt buộc.
-- Endpoint báo cáo CSP hoặc machine-to-machine cần exempt **đúng path/method** nếu không gửi CSRF; không loại bỏ CsrfFilter trên toàn application.
+- If the backend permits **`JSESSIONID` or a refresh cookie** to authenticate an unsafe route, assess CSRF.
+- A JWT stored inside a **cookie** still acts as an ambient credential; "JWT" does not automatically mean stateless or CSRF-exempt.
+- An API accepting **both Bearer headers and session cookies** can be vulnerable to CSRF on the cookie fallback branch if boundaries are blurred.
+- Machine-to-machine webhooks using HMAC/signatures or Bearer-only auth may warrant a narrow CSRF exemption; independent authentication/authorization remains mandatory.
+- CSP reporting or machine-to-machine endpoints must exempt **only exact paths/methods** when they do not send CSRF; never strip `CsrfFilter` application-wide.
 
-### 10.2. Nhiều SecurityFilterChain có thể khiến mọi phép đo sai
+### 10.2. Multiple SecurityFilterChains Can Skew Every Measurement
 
-Ví dụ kiến trúc:
+Architectural example:
 
 ~~~text
 /api/browser/**  -> session cookie + CsrfFilter + CORS
@@ -812,29 +812,29 @@ Ví dụ kiến trúc:
 /actuator/**     -> private management network/auth
 ~~~
 
-Những route này cần **securityMatcher và ordering** có test. Một POST mobile trả 403 không tự động là “lỗi CSRF”; một POST browser **không bị CSRF chặn** có thể là lỗ hổng nghiêm trọng nếu match nhầm mobile chain.
+These routes need tested **`securityMatcher`s and ordering**. A mobile POST returning 403 is not automatically a "CSRF error"; conversely, a browser POST **not blocked by CSRF** can be a critical vulnerability if it accidentally matches the mobile chain.
 
-Trên Servlet và WebFlux, bộ lọc/chain khác nhau nhưng cùng yêu cầu kiểm tra:
+On both Servlet and WebFlux, filters/chains differ yet share the same verification requirements:
 
-1. Cookie browser auth chỉ được dùng ở chain được bảo vệ CSRF.
-2. Bearer-only route không có implicit cookie fallback.
-3. Đúng CORS origin/headers cho browser flow.
-4. Authorization dựa trên role/scope/ownership sau khi CSRF pass.
-5. Error response có status và audit category đúng.
-6. GET bootstrap token và POST được bảo vệ dùng repository/request handler tương thích.
-7. Không có đường bypass do proxy rewrite hoặc HTTP firewall relaxation.
+1. Browser cookie auth is permitted only on CSRF-protected chains.
+2. Bearer-only routes have no implicit cookie fallback.
+3. Exact CORS origins/headers apply to browser flows.
+4. Authorization checks role/scope/ownership after CSRF passes.
+5. Error responses carry the right status and audit category.
+6. `GET` bootstrap tokens and protected POSTs use compatible repositories and request handlers.
+7. No bypass exists via proxy rewrites or relaxed HTTP firewalls.
 
-### 10.3. Không tự động refresh rồi retry mọi 403
+### 10.3. Never Auto-Refresh and Retry Every 403
 
-Một SPA có thể retry GET token khi một request bị 403 do CSRF **đã xác minh**, nhưng **POST/PUT/PATCH/DELETE không idempotent** không nên được phát lại tự động mà không biết side effects. Một 403 còn có thể là thiếu quyền; refresh token không giải quyết authorization.
+An SPA may retry `GET` token when a request fails with a **verified** CSRF 403, yet **non-idempotent `POST`/`PUT`/`PATCH`/`DELETE`** should never be blindly replayed without knowing side effects. A 403 can also indicate missing permissions, which refreshing tokens will not fix.
 
-Tốt hơn là trả error code ổn định, phân loại nội bộ, hiển thị lỗi cho người dùng và chỉ retry khi **có giao thức idempotency hoặc thao tác đã được chứng minh an toàn**. Không đưa expected CSRF token mới vào response lỗi hoặc log để “giúp frontend tự sửa”.
+Prefer returning a stable error code, classifying internally, surfacing errors to users, and retrying only when **an idempotency protocol or proven-safe operation exists**. Never send a new expected CSRF token in error responses or logs to "help the frontend self-heal".
 
-## 11. Kiểm thử Servlet/MockMvc: từ 403 đến nguyên nhân có thể tái lập
+## 11. Servlet/MockMvc Testing: From 403 to Reproducible Root Cause
 
-Ví dụ dùng Spring Boot 3, Spring Security 6.x và **spring-security-test**, giả định ứng dụng có route **POST /api/orders** dùng session cookie/CSRF và user Alice có quyền tạo đơn hàng. Các đoạn code chỉ kiểm chứng điều kiện được nêu; controller, repository và business validation thật phải được cấu hình trong project.
+Examples use Spring Boot 3, Spring Security 6.x, and **`spring-security-test`**, assuming route **`POST /api/orders`** uses session cookies/CSRF and user Alice is authorized to place orders. Snippets verify only the stated conditions; real controllers, repositories, and business validation must exist in the project.
 
-### 11.1. Unsafe POST không có token phải bị từ chối
+### 11.1. Unsafe POST Without Token Must Be Denied
 
 ~~~java
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
@@ -876,13 +876,13 @@ class ServletCsrfMonitoringRegressionTests {
 }
 ~~~
 
-**Đặt assertion database trong trường hợp bị 403** để chứng minh đơn hàng không được tạo. Nếu mock Alice không có quyền hoặc payload sai thì request có CSRF đúng vẫn có thể trả 403/400; cần test authorization/business validation riêng. Hai helper user() và csrf() **không tái hiện login/session rotation thật**.
+**Include a database assertion in the 403 case** to prove no order was created. If mock Alice lacks permission or the payload is invalid, even a request with valid CSRF may return 403/400; test authorization and business validation separately. The `user()` and `csrf()` helpers **do not simulate real login or session rotation**.
 
-Mục tiêu monitoring của test: observer 403 tổng có sự kiện, còn **confirmed CSRF counter** phải có sự kiện chỉ khi handler thực tế được gắn đúng. Nếu chỉ thêm một bean SafeCsrfDeniedHandler nhưng chưa wire vào CsrfFilter, request 403 vẫn xảy ra mà event CSRF riêng có thể không xuất hiện.
+Monitoring goal of the test: the aggregate 403 observer sees an event, while the **confirmed CSRF counter** increments only when the real handler is wired properly. If you merely define a `SafeCsrfDeniedHandler` bean without wiring it into `CsrfFilter`, 403 responses still occur while the dedicated CSRF event never fires.
 
-### 11.2. Endpoint bootstrap token trên Servlet
+### 11.2. Servlet Bootstrap Token Endpoint
 
-Một endpoint GET dành cho SPA dùng session-backed repository có thể trả token JSON và không cache:
+A `GET` endpoint for SPAs using a session-backed repository can return JSON tokens without caching:
 
 ~~~java
 import jakarta.servlet.http.HttpServletRequest;
@@ -916,9 +916,9 @@ class ServletCsrfBootstrapController {
 }
 ~~~
 
-Đọc **getToken()** materialize deferred token. Tùy repository/request handler, token trình bày qua attribute có thể masked. Không log body JSON hoặc cache nó chung giữa sessions.
+Reading **`getToken()`** materializes a deferred token. Depending on the repository/request handler, the token exposed via the attribute may be masked. Never log the JSON body or shared-cache it across sessions.
 
-### 11.3. Dùng session thực từ GET bootstrap cho POST
+### 11.3. Reusing the Real Session from GET Bootstrap for POST
 
 ~~~java
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
@@ -932,7 +932,7 @@ import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.test.web.servlet.MvcResult;
 
-// Đoạn thân test trong class có MockMvc mvc.
+// Test body snippet inside a class with MockMvc mvc.
 @Test
 void realBootstrapTokenWorksWithSameSession() throws Exception {
     MvcResult boot = mvc.perform(get("/api/csrf"))
@@ -959,18 +959,18 @@ void realBootstrapTokenWorksWithSameSession() throws Exception {
 }
 ~~~
 
-Giả định **HttpSessionCsrfTokenRepository** và đúng Servlet request handler. Nếu CookieCsrfTokenRepository được dùng, cần tái hiện đúng cookie jar và raw/XOR header contract. **Không bật MockMvc print()** cho response chứa token trong CI logs.
+This assumes **`HttpSessionCsrfTokenRepository`** and a compatible Servlet request handler. When using `CookieCsrfTokenRepository`, replicate the exact cookie jar and raw/XOR header contract. **Never enable MockMvc `print()`** on token-bearing responses in CI logs.
 
-Bài test này chứng minh token GET/POST cùng session hoạt động, **không kiểm chứng login thật** chỉ bởi user("alice"). Cần full integration test login → token mới → POST, logout → token mới và multi-tab nếu ứng dụng dùng những flows đó.
+This test verifies `GET`/`POST` token behavior within one session, **not real login** when using `user("alice")`. Add full integration tests for login → fresh token → POST, logout → fresh token, and multi-tab flows if your app uses them.
 
-### 11.4. CORS preflight phải được test độc lập
+### 11.4. CORS Preflight Must Be Tested Independently
 
 ~~~java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-// Test thuộc class có mvc, app có exact origin CORS source.
+// Test inside a class with mvc, app has exact-origin CORS source.
 mvc.perform(options("/api/orders")
         .header("Origin", "https://app.example.com")
         .header("Access-Control-Request-Method", "POST")
@@ -982,33 +982,33 @@ mvc.perform(options("/api/orders")
         "https://app.example.com"));
 ~~~
 
-Preflight test **không gửi session cookie**. Nếu OPTIONS fail, browser có thể không gửi POST; không đếm OPTIONS 403 đó thành lỗi missing CSRF ở POST. Test Origin ngoài allowlist phải không được cấp quyền đọc credentialed response.
+Preflight tests **omit session cookies**. If `OPTIONS` fails, the browser will not send the POST; do not count that `OPTIONS` 403 as a missing-CSRF error on POST. Test an Origin outside the allowlist to verify it cannot read credentialed responses.
 
-### 11.5. Kiểm thử event phân loại, không chỉ HTTP response
+### 11.5. Test Classification Events, Not Only HTTP Responses
 
-Cần bổ sung assertions trên metrics/audit trong project thực:
+Add assertions on metrics/audits in real projects:
 
-| Tình huống | HTTP mong đợi | Audit category được kiểm chứng |
+| Scenario | Expected HTTP | Audited Category Verified |
 | --- | --- | --- |
-| POST cookie-auth không actual token, expected đã tồn tại | 403 | CSRF invalid/missing actual |
-| POST expected token không còn sau session timeout | 403 hoặc auth flow khác theo contract | CSRF missing expected hoặc authentication/session outcome |
-| POST token đúng nhưng role không đủ | 403 | authorization denied, **không** tăng confirmed CSRF counter |
-| POST token đúng và đủ quyền | 2xx | success, không tăng deny count |
-| OPTIONS trusted Origin | 2xx | CORS preflight, không tính unsafe CSRF deny |
-| Request bị WAF trước app | 403 edge | WAF deny, Spring CSRF event không có |
-| Route Bearer-only thực | Theo auth contract | Không tạo false-positive CSRF deny |
+| Cookie-auth POST missing actual token, expected exists | 403 | CSRF invalid/missing actual |
+| POST when expected token is gone after session timeout | 403 or other auth flow per contract | CSRF missing expected or authentication/session outcome |
+| POST with valid token yet insufficient role | 403 | Authorization denied; **does not** increment confirmed CSRF counter |
+| POST with valid token and sufficient role | 2xx | Success; no denial increment |
+| `OPTIONS` from trusted Origin | 2xx | CORS preflight; not counted as unsafe CSRF denial |
+| Request blocked by WAF before app | 403 edge | WAF denial; no Spring CSRF event |
+| True Bearer-only route | Per auth contract | No false-positive CSRF denial |
 
-Không cứng hóa expected exception cho **mọi trường hợp** nếu framework/repository quyết định nhánh khác; hãy verify bằng test gắn với version đang pin và điều chỉnh category mapping theo kết quả đã hiểu. Điều bất biến là **không tạo side effect khi security denied**.
+Do not hardcode one expected exception for **every case** if the framework/repository chooses a different branch; verify via tests pinned to your version and align category mappings accordingly. What remains invariant is **zero side effects on security denial**.
 
-## 12. WebTestClient: kiểm thử CSRF, WebSession và status trên Reactive
+## 12. WebTestClient: Testing CSRF, WebSession, and Statuses on Reactive
 
-### 12.1. CsrfWebFilter từ chối unsafe request không token
+### 12.1. CsrfWebFilter Rejects Unsafe Requests Without Tokens
 
 ~~~java
 import static org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers.csrf;
 import static org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers.mockUser;
 
-// Đoạn test trong WebFlux context có WebTestClient và POST route thật.
+// Test snippet in a WebFlux context with WebTestClient and an actual POST route.
 webTestClient.mutateWith(mockUser("alice"))
     .post().uri("/api/orders")
     .bodyValue(Map.of("sku", "P100", "quantity", 1))
@@ -1022,11 +1022,11 @@ webTestClient.mutateWith(mockUser("alice")).mutateWith(csrf())
     .expectStatus().is2xxSuccessful();
 ~~~
 
-Cần import java.util.Map trong test hoàn chỉnh. Helpers mockUser()/csrf() là **test-only**, không kiểm tra WebSession cookie thật hoặc JavaScript bootstrap. Khi xác nhận metrics, observer chỉ nhìn status 403 phải được đặt tên tổng quát, còn CsrfException confirmed phải đến từ handler path được WebTestClient thực sự thực thi.
+Import `java.util.Map` in complete test classes. The `mockUser()`/`csrf()` helpers are **test-only** and do not verify real `WebSession` cookies or JavaScript bootstraps. When verifying metrics, a status-403-only observer must carry a generic name, while confirmed `CsrfException` metrics must originate from a handler path actually exercised by `WebTestClient`.
 
-### 12.2. Reactive GET token cùng WebSession
+### 12.2. Reactive GET Token with WebSession
 
-Ví dụ Reactive controller materialize Mono<CsrfToken>:
+Example Reactive controller materializing `Mono<CsrfToken>`:
 
 ~~~java
 import java.util.Map;
@@ -1060,14 +1060,14 @@ class ReactiveCsrfBootstrapController {
 }
 ~~~
 
-Không gọi block() trong Reactive controller. Sử dụng **test client duy trì cookie/WebSession qua GET và POST** để xác minh một cách end-to-end, bao gồm token sau login/logout và cookie-based repository nếu dùng.
+Never call `block()` in a Reactive controller. Use a **test client preserving cookies/`WebSession` across GET and POST** to verify end-to-end, including tokens after login/logout and cookie-based repositories if used.
 
-### 12.3. Kiểm tra no-store và preflight trên WebFlux
+### 12.3. Verifying no-store and Preflight on WebFlux
 
 ~~~java
 import org.springframework.http.HttpHeaders;
 
-// Đoạn thân test trong WebFlux test context có CORS exact origins.
+// Test body snippet in a WebFlux test context with exact-origin CORS.
 webTestClient.get().uri("/api/csrf")
     .exchange()
     .expectStatus().isOk()
@@ -1086,57 +1086,57 @@ webTestClient.options().uri("/api/orders")
         "https://app.example.com");
 ~~~
 
-CORS source Reactive phải được cấu hình cho đúng origin/path/method/headers. Mock WebTestClient không tự chứng minh browser SameSite policy hoặc CDN headers thật; cần thêm browser/edge tests.
+The Reactive CORS source must match the right origins, paths, methods, and headers. Mock `WebTestClient` does not prove browser `SameSite` policies or real CDN headers; add browser/edge tests.
 
-### 12.4. Không tự biến 403 thành CSRF khi filter không gửi exception tới handler
+### 12.4. Never Turn 403 into CSRF When the Filter Does Not Route Exceptions to the Handler
 
-Dùng hai test riêng:
+Use two separate tests:
 
-1. WebTestClient unsafe request thiếu/sai CSRF, ghi nhận **expected confirmed CSRF event** nếu handler có đường nối.
-2. WebTestClient với token đúng nhưng user không có quyền, ghi nhận **authorization denied event**, không tăng CSRF confirmed.
+1. `WebTestClient` unsafe request missing/wrong CSRF, recording an **expected confirmed CSRF event** if the handler is wired.
+2. `WebTestClient` with valid token but unauthorized user, recording an **authorization denied event** without incrementing confirmed CSRF.
 
-Nếu hai test đều tạo cùng category “csrf”, instrumentation đang **gán nhãn sai**. Nếu cả hai chỉ tăng HTTP 403 tổng, đó là đo **chưa đủ chi tiết**, không phải thất bại CSRF protection; không sửa bằng cách log token.
+If both emit category `"csrf"`, instrumentation is **mislabeling**. If both only increment aggregate HTTP 403s, telemetry lacks **granularity**, not CSRF protection — never fix that by logging tokens.
 
-## 13. Browser và edge integration tests: xác định request có thật sự tới filter
+## 13. Browser and Edge Integration Tests: Confirming Requests Reach the Filter
 
-### 13.1. Ma trận request cần có trước production
+### 13.1. Pre-Production Request Matrix
 
-| Kịch bản | Dấu hiệu quan sát | Phải chứng minh |
+| Scenario | Observable Signal | Must Prove |
 | --- | --- | --- |
-| Anonymous GET /api/csrf | Response JSON, cookie nếu repository cần | Token bootstrap, no-store |
-| GET token sau login | Session/cookie transition | Token hiện hành sử dụng được |
-| Unsafe POST thiếu header | Browser request thực | 403, không side effect |
-| Unsafe POST token sai | Invalid CSRF | 403, category đúng |
-| Unsafe POST token đúng, role thiếu | Authorization denied | 403 ngoài CSRF |
-| Unsafe POST token đúng, đủ quyền | Thành công | Không phát CSRF deny |
-| OPTIONS trusted Origin | Không Cookie, đúng method/headers | Preflight không bị auth chặn |
-| OPTIONS untrusted Origin | CORS policy | Không cấp credentialed browser access |
-| Cookie blocked trong browser | DevTools Storage/Network | Lý do SameSite/Secure/third-party |
-| Session timeout | Auth state + token stale | Luồng refresh/relogin rõ ràng |
-| Login/logout và multi-tab | Token rotate/invalidated | Không dùng token cũ bất ngờ |
-| Pod A/B và canary/control | CSRF denied theo revision | Không có session/config drift |
-| CDN cache GET token | Age/X-Cache và hai sessions giả | Không shared-cache token |
-| Webhook Bearer/signature | Security chain riêng | CSRF exception không bắt nhầm machine-to-machine |
-| HTTP firewall unusual path | 400/RequestRejected | Không bypass matcher/authorization |
-| WAF deny trước app | Edge event | Không tạo fake CsrfException từ ứng dụng |
-| CSP connect-src failure | Browser console | Không nhầm network blocked với CSRF 403 |
+| Anonymous `GET /api/csrf` | JSON response, cookie if repository requires | Token bootstrap, `no-store` |
+| `GET` token after login | Session/cookie transition | Current token works |
+| Unsafe POST missing header | Real browser request | 403, no side effects |
+| Unsafe POST wrong token | Invalid CSRF | 403, right category |
+| Unsafe POST valid token, missing role | Authorization denied | Non-CSRF 403 |
+| Unsafe POST valid token, authorized | Succeeds | No CSRF denial emitted |
+| `OPTIONS` trusted Origin | No Cookie, right method/headers | Preflight unblocked by auth |
+| `OPTIONS` untrusted Origin | CORS policy | No credentialed browser access |
+| Cookie blocked in browser | DevTools Storage/Network | `SameSite`/`Secure`/third-party reason |
+| Session timeout | Auth state + stale token | Clear refresh/relogin flow |
+| Login/logout and multi-tab | Token rotated/invalidated | No unexpected stale token usage |
+| Pod A/B and canary/control | CSRF denials per revision | No session/config drift |
+| CDN caching `GET` token | `Age`/`X-Cache` and two test sessions | No shared-cached tokens |
+| Bearer/signature webhook | Separate security chain | CSRF exemption does not leak to browsers |
+| HTTP firewall unusual path | 400/`RequestRejected` | No matcher/authorization bypass |
+| WAF denial before app | Edge event | No fake app `CsrfException` |
+| CSP `connect-src` failure | Browser console | Not confused with CSRF 403 |
 
-### 13.2. Browser DevTools quan sát đúng bản chất
+### 13.2. Inspecting the Real Cause in Browser DevTools
 
-- **Network**: có OPTIONS trước POST không, OPTIONS status/headers là gì?
-- **Request Headers**: có tên CSRF header không; **không copy giá trị** vào ticket.
-- **Cookies**: session cookie được gửi hay bị browser chặn? Set-Cookie xuất hiện nhưng không lưu vì sao?
-- **Response Headers**: Cache-Control no-store cho token, CORS exact origin, redirect Location đúng HTTPS.
-- **Console**: CSP connect-src chặn token bootstrap hay frontend JS error?
-- **Initiator**: request xuất phát từ flow hợp lệ nào, interceptor nào?
-- **Application/Storage**: cookie Secure/HttpOnly/SameSite/Domain/Path thực tế.
-- **Browser version**: có giới hạn third-party cookie hoặc WebView riêng không?
+- **Network**: was an `OPTIONS` sent before POST, and what were `OPTIONS` status/headers?
+- **Request Headers**: is the CSRF header name present? **Never copy its value** into tickets.
+- **Cookies**: was the session cookie sent or blocked by the browser? If `Set-Cookie` appeared, why wasn't it saved?
+- **Response Headers**: `Cache-Control: no-store` for tokens, exact-origin CORS, HTTPS redirect `Location`.
+- **Console**: did CSP `connect-src` block token bootstrap, or did frontend JS error out?
+- **Initiator**: did the request originate from a legitimate flow and interceptor?
+- **Application/Storage**: actual cookie `Secure`/`HttpOnly`/`SameSite`/`Domain`/`Path`.
+- **Browser version**: are there third-party cookie restrictions or WebView quirks?
 
-Không dùng curl/Postman thành công để kết luận browser CORS/SameSite/CSP đúng. Curl không thực thi các hạn chế này theo cách browser.
+Never rely on successful curl/Postman calls to conclude browser CORS/`SameSite`/CSP work. Curl does not enforce those rules like a browser.
 
-### 13.3. Edge trace và request sampling
+### 13.3. Edge Tracing and Request Sampling
 
-Một request có thể đi qua CDN/WAF/gateway rồi bị 403 **trước khi tới Spring**. Để phân biệt, dùng request ID an toàn và metadata:
+A request may pass through CDN/WAF/gateway and receive 403 **before reaching Spring**. To distinguish layers, use safe request IDs and metadata:
 
 ~~~text
 edge:
@@ -1152,7 +1152,7 @@ spring:
   status=403
 ~~~
 
-Hoặc:
+Or:
 
 ~~~text
 edge:
@@ -1165,169 +1165,169 @@ spring:
   no matching request event
 ~~~
 
-Mẫu thứ hai **gợi ý** edge đã chặn, nhưng vẫn cần tính đến sampling/drop logs; absence of log không phải bằng chứng tuyệt đối rằng request chưa tới Spring. Dùng gateway counters/trace propagation và synthetic requests để xác minh.
+The second pattern **suggests** the edge blocked it, yet still account for log sampling/drops; absence of an app log is not absolute proof the request never reached Spring. Use gateway counters, trace propagation, and synthetic requests to verify.
 
-### 13.4. Tách token/session thật khỏi tài liệu điều tra
+### 13.4. Keeping Real Tokens/Sessions Out of Investigation Artifacts
 
-Khi xuất HAR, screenshot, browser logs hoặc network traces, cần **redact Cookie, Authorization, CSRF/XSRF headers, request/response body, query secrets** trước khi chia sẻ. Không dán token thật vào issue để “chứng minh mismatch”; người phụ trách có thể tái hiện với account test, event class và request ID.
+Before sharing HAR files, screenshots, browser logs, or network traces, **redact `Cookie`, `Authorization`, CSRF/XSRF headers, request/response bodies, and query secrets**. Never paste real tokens into issues to "prove a mismatch"; engineers can reproduce with test accounts, event classes, and request IDs.
 
-## 14. Alerting và rollout gates: không để fix tích hợp làm yếu phòng vệ
+## 14. Alerting and Rollout Gates: Never Let Integration Fixes Weaken Defenses
 
-### 14.1. Những tình huống nên chặn rollout ngay
+### 14.1. Conditions That Should Halt Rollout Immediately
 
-- POST browser cookie-auth không token mà vẫn được xử lý và **tạo side effect**.
-- SecurityFilterChain matcher hoặc CsrfConfigurer vô tình bỏ qua CSRF trên route browser cần bảo vệ.
-- Credentialed CORS mở wildcard/phản chiếu untrusted Origin.
-- Session cookie production mất Secure/HttpOnly hoặc bị phát sang host/path ngoài policy.
-- GET CSRF bootstrap không còn no-store và bị shared cache.
-- Frontend release làm phần lớn login → first POST thất bại, đặc biệt ở flow trọng yếu.
-- Telemetry mới bắt đầu log raw CSRF token/JSESSIONID/JWT.
-- One-pod config drift làm route quan trọng bị bypass CSRF.
+- A cookie-authenticated browser POST without a token is processed and **creates side effects**.
+- A `SecurityFilterChain` matcher or `CsrfConfigurer` accidentally skips CSRF on a browser route requiring protection.
+- Credentialed CORS opens a wildcard or reflects untrusted Origins.
+- Production session cookies lose `Secure`/`HttpOnly` or leak to out-of-policy hosts/paths.
+- `GET` CSRF bootstrap loses `no-store` and gets shared-cached.
+- A frontend release causes widespread login → first POST failures, especially on critical flows.
+- New telemetry starts logging raw CSRF tokens/`JSESSIONID`/JWTs.
+- Single-pod config drift allows CSRF bypass on a key route.
 
-### 14.2. Khi nào không nên mở incident chỉ vì 403 tăng?
+### 14.2. When Should Rising 403s Not Trigger an Incident?
 
-Nếu traffic WAF/CSRF-denied tăng từ các route scanning, còn **legitimate user-flow success**, security negative tests và policy invariants vẫn đạt, có thể là hệ thống phòng vệ đang hoạt động bình thường. Cần phân loại traffic và điều chỉnh alert theo baseline, không tắt CsrfFilter.
+If WAF/CSRF-denied traffic rises on scanned routes while **legitimate user-flow success**, negative security tests, and policy invariants stay green, defenses may be working normally. Classify the traffic and tune baseline-relative alerts rather than disabling `CsrfFilter`.
 
-Ngược lại, một tỷ lệ lỗi tổng thấp nhưng tập trung ở thanh toán/MFA của user hợp lệ có thể đáng ưu tiên rất cao. Các ngưỡng phải tính theo **flow criticality, release timing, baseline và số request đủ lớn**, không có một threshold đúng cho mọi công ty.
+Conversely, a low aggregate error rate concentrated on legitimate user checkout/MFA can merit top priority. Set thresholds using **flow criticality, release timing, baseline, and sufficient request volume** — no single threshold fits every organization.
 
-### 14.3. Gate theo tầng
+### 14.3. Tiered Gates
 
 ~~~mermaid
 flowchart LR
     A["Build + security unit tests"] --> B["Staging browser/edge"]
-    B --> C["Canary một phần"]
+    B --> C["Partial canary"]
     C --> D["CSRF negative/positive probes"]
-    D --> E["Metrics 403 theo category + UX"]
-    E --> F{"Bảo vệ và user flows PASS?"}
-    F -->|Có| G["Rollout rộng"]
-    F -->|Không| H["Stop, triage, rollback"]
-    G --> I["Drift + monitoring định kỳ"]
-    H --> J["Khôi phục artifact + config + edge policy"]
+    D --> E["Categorized 403 metrics + UX"]
+    E --> F{"Protection and user flows PASS?"}
+    F -->|Yes| G["Broad rollout"]
+    F -->|No| H["Stop, triage, rollback"]
+    G --> I["Periodic drift + monitoring"]
+    H --> J["Restore artifact + config + edge policy"]
     J --> D
 ~~~
 
-Trong deployment record lưu **artifact digest, Spring Security dependency revision, CSRF repository/handler policy, config revision, gateway/CDN revision và frontend release**. Không lưu token hay secret values vào manifest.
+Record **artifact digest, Spring Security dependency revision, CSRF repository/handler policy, config revision, gateway/CDN revision, and frontend release** in deployment metadata. Never store tokens or secrets in manifests.
 
-### 14.4. Rollback phải xét trạng thái browser/session
+### 14.4. Rollbacks Must Account for Browser/Session State
 
-Rollback Java artifact nhưng để lại frontend build mới hoặc CDN header rules cũ có thể không giải quyết lỗi. Một migration repository/handler có thể khiến **token cũ** không còn hợp lệ; phải thiết kế refresh/relogin rõ ràng. **HSTS browser cache**, CORS preflight cache và service worker/cached SPA shell cũng có thể giữ behavior cũ sau deploy.
+Rolling back a Java artifact while leaving a new frontend build or old CDN header rules behind may not resolve the failure. A repository/handler migration can invalidate **existing tokens**, requiring clear refresh/relogin handling. **Browser HSTS caches**, CORS preflight caches, and service-worker/cached SPA shells can also retain old behavior after deploy.
 
-Sau rollback, test GET token → POST hợp lệ, POST không token bị chặn, login/logout và cookie scope trên browser thật. **Không đánh dấu rollback thành công chỉ vì pod HEALTHY**.
+After rollback, test `GET` token → valid POST, tokenless POST blocked, login/logout, and cookie scope in a real browser. **Never declare a rollback successful just because pods report HEALTHY.**
 
-## 15. Runbook điều tra sự cố và quy trình phối hợp
+## 15. Incident Investigation Runbooks and Coordination Workflow
 
-### 15.1. Runbook A — CSRF 403 tăng ngay sau deploy frontend/backend
+### 15.1. Runbook A — CSRF 403 Spike Immediately After Frontend/Backend Deploy
 
-**Dấu hiệu:** Người dùng hợp lệ gặp nhiều 403 ở một form/SPA route ngay sau phát hành, tỷ lệ hoàn tất workflow giảm.
+**Symptoms:** Legitimate users hit elevated 403s on a form/SPA route right after release, and workflow completion drops.
 
-1. **Ghim mốc thời gian**: frontend release, backend artifact, Spring Security/BOM, gateway/CDN config và active profiles.
-2. Phân tách **confirmed CSRF** với authorization 403 và gateway denied. Không dùng một biểu đồ 403 tổng làm bằng chứng.
-3. So tỷ lệ lỗi theo **route, client release, browser family, canary/control và pod**.
-4. Xem GET /api/csrf trước POST có thành công và **no-store** không; cookie/session có được giữ cùng request không.
-5. Kiểm tra frontend gửi **đúng tên CSRF header** và token mode raw/XOR tương thích repository/request handler.
-6. Tái hiện với **test account và browser DevTools**, không cần token production thật.
-7. Chạy POST thiếu token để chứng minh CSRF vẫn chặn; chạy POST token đúng với authz đúng để chứng minh chức năng.
-8. Nếu regression ảnh hưởng nhiều user, **stop rollout/rollback cặp frontend + backend/config tương thích**.
-9. Sau remediation, chạy lại canary, theo dõi valid-flow success và audit category; ghi nguyên nhân gốc vào postmortem.
+1. **Pin the timeline**: frontend release, backend artifact, Spring Security/BOM, gateway/CDN config, and active profiles.
+2. Separate **confirmed CSRF** from authorization 403s and gateway denials. Never use one aggregate 403 chart as proof.
+3. Break down failure rates by **route, client release, browser family, canary/control, and pod**.
+4. Check whether `GET /api/csrf` before POST succeeds with **`no-store`** and preserves cookies/sessions across requests.
+5. Check whether the frontend sends the **right CSRF header name** and raw/XOR token mode matching the repository/request handler.
+6. Reproduce with a **test account and browser DevTools**, without needing real production tokens.
+7. Run a tokenless POST to confirm CSRF still blocks; run a valid-token authorized POST to confirm functionality.
+8. If the regression impacts broad users, **halt rollout / roll back the compatible frontend + backend/config pair**.
+9. After remediation, re-run canary, monitor valid-flow success and audit categories, and document root cause in the postmortem.
 
-**Không sửa bằng csrf.disable() hoặc ignoringRequestMatchers("/api/**")**. Điều này làm 403 giảm nhưng có thể mở lỗ hổng.
+**Never fix with `csrf.disable()` or `ignoringRequestMatchers("/api/**")`.** That lowers 403s by opening a vulnerability.
 
-### 15.2. Runbook B — 403 chỉ sau login/logout hoặc khi đổi account
+### 15.2. Runbook B — 403 Only After Login/Logout or Account Switch
 
-**Dấu hiệu:** Login thành công, nhưng POST đầu tiên hoặc logout tiếp theo bị 403; refresh browser có thể “sửa tạm”.
+**Symptoms:** Login succeeds, yet the subsequent first POST or logout returns 403; refreshing the browser may "temporarily fix" it.
 
-1. Xác minh **POST login có token trước login** và session cookie đang hợp lệ.
-2. Kiểm tra sau thành công **CsrfAuthenticationStrategy/CsrfLogoutHandler** có xóa token cũ như thiết kế không.
-3. Kiểm tra frontend có **clear stale token và GET token mới** sau auth transition.
-4. Đối chiếu request race: GET token cũ đến muộn, multi-tab logout hoặc chuyển account.
-5. Kiểm tra session ID rotation/session fixation protection có làm cookie jar thay đổi không.
-6. Nếu dùng SPA memory token, sử dụng **epoch** để loại response bootstrap cũ và đồng bộ tabs phù hợp.
-7. Test login → GET token B → POST → POST logout với token B → GET token C; ghi **trạng thái**, không ghi token strings.
-8. Không retry POST không idempotent chỉ để vượt 403.
+1. Verify the **login POST carried the pre-login token** and a valid session cookie.
+2. Check whether **`CsrfAuthenticationStrategy`/`CsrfLogoutHandler`** clears old tokens on success as designed.
+3. Check whether the frontend **clears stale tokens and fetches a fresh token** after auth transitions.
+4. Check for request races: late pre-login `GET` token responses, multi-tab logouts, or account switches.
+5. Check whether session ID rotation / session fixation protection altered the cookie jar.
+6. When keeping tokens in SPA memory, use an **epoch** to discard stale bootstrap responses and synchronize tabs appropriately.
+7. Test login → `GET` token B → POST → `POST /logout` with token B → `GET` token C; record **states**, never token strings.
+8. Never retry non-idempotent POSTs just to get past 403.
 
-### 15.3. Runbook C — “CSRF lỗi” nhưng thực ra CORS preflight không qua
+### 15.3. Runbook C — "CSRF Error" That Is Actually a Blocked CORS Preflight
 
-**Dấu hiệu:** Browser console báo CORS/preflight failure; server thấy OPTIONS 401/403, không thấy POST tương ứng.
+**Symptoms:** Browser console logs CORS/preflight failures; server sees `OPTIONS` 401/403 and no matching POST.
 
-1. Gửi OPTIONS **không Cookie** trong staging/public edge với Origin, Access-Control-Request-Method và Access-Control-Request-Headers phù hợp.
-2. Kiểm tra exact Access-Control-Allow-Origin, Allow-Methods, Allow-Headers và Allow-Credentials.
-3. Kiểm tra CorsFilter/CorsWebFilter chạy trước authentication và gateway không redirect OPTIONS đến login.
-4. Đối chiếu API origin, frontend origin, request method và CSRF header name sau deploy.
-5. Tái hiện **actual POST** sau khi preflight đúng; lúc này mới đánh giá CsrfFilter.
-6. Test untrusted Origin vẫn không có credentialed access; không mở wildcard làm “fix”.
-7. Thêm CORS preflight regression cho login/logout/refresh endpoints ngoài /api/** nếu SPA gọi chúng cross-origin.
+1. Send `OPTIONS` **without Cookies** in staging/public edge with matching `Origin`, `Access-Control-Request-Method`, and `Access-Control-Request-Headers`.
+2. Inspect exact `Access-Control-Allow-Origin`, `Allow-Methods`, `Allow-Headers`, and `Allow-Credentials`.
+3. Check whether `CorsFilter`/`CorsWebFilter` runs before authentication and whether the gateway redirects `OPTIONS` to login.
+4. Reconcile API origin, frontend origin, request method, and CSRF header name after deploy.
+5. Reproduce the **actual POST** once preflight succeeds; only then evaluate `CsrfFilter`.
+6. Confirm untrusted Origins still lack credentialed access; never use a wildcard as a "fix".
+7. Add CORS preflight regression tests for login/logout/refresh endpoints outside `/api/**` if the SPA calls them cross-origin.
 
-### 15.4. Runbook D — 403 tập trung ở một browser hoặc sau idle dài
+### 15.4. Runbook D — 403 Concentrated on One Browser or After Long Idle
 
-**Dấu hiệu:** Safari/WebView hoặc tab mở lâu gặp 403, browser desktop khác bình thường.
+**Symptoms:** Safari/WebView or long-open tabs hit 403 while desktop browsers work normally.
 
-1. Quan sát cookie blocked reason, Secure/HttpOnly/SameSite/Domain/Path trong DevTools.
-2. Phân biệt same-origin và same-site; kiểm tra third-party cookie policy của browser.
-3. Xem request fetch có **credentials include** và backend CORS có Allow-Credentials cho exact origin không.
-4. Kiểm tra session timeout, CSRF token trong memory và logic refresh sau idle.
-5. Thử chuyển tab/logout/tái đăng nhập và nhiều phiên đồng thời.
-6. Kiểm tra CSP connect-src không chặn token bootstrap.
-7. Nếu phải đổi cookie architecture, đánh giá an toàn toàn flow và rollout có canary; không bỏ HttpOnly cho session.
+1. Inspect cookie blocked reasons and `Secure`/`HttpOnly`/`SameSite`/`Domain`/`Path` in DevTools.
+2. Distinguish same-origin from same-site; inspect browser third-party cookie policies.
+3. Confirm Fetch includes **`credentials: include`** and backend CORS returns `Allow-Credentials` for the exact origin.
+4. Check session timeouts, in-memory CSRF tokens, and post-idle refresh logic.
+5. Test tab switching, logout/relogin, and concurrent sessions.
+6. Confirm CSP `connect-src` does not block token bootstrap.
+7. If cookie architecture must change, review end-to-end security and canary the rollout; never drop `HttpOnly` from session cookies.
 
-### 15.5. Runbook E — 403 không đều giữa nhiều pods/regions
+### 15.5. Runbook E — 403 Uneven Across Pods/Regions
 
-**Dấu hiệu:** Request hợp lệ thành công lần này nhưng 403 lần khác, đặc biệt khi load balancing.
+**Symptoms:** Valid requests succeed sometimes and 403 other times, especially under load balancing.
 
-1. Phân chia tỷ lệ 403 theo **release, region, workload, pod group**, tránh metric per pod ID cardinality quá lớn nếu cluster động.
-2. So config fingerprint **không chứa secrets**, token repository và request handler version.
-3. Kiểm tra HttpSession/WebSession store, sticky routing, session expiry và cookie signing keys.
-4. Xác minh gateway path rewrite hay securityMatcher có khác giữa các revisions không.
-5. Tái hiện với **hai test sessions tách biệt**, không dùng real session token trong logs.
-6. Nếu một nhóm instance có cấu hình yếu hơn hoặc không bảo vệ CSRF, cô lập canary/rollback theo policy.
-7. Sau khi đồng bộ artifact + config + edge rules, test session/token xuyên pods và kiểm tra lại dashboard.
+1. Slice 403 rates by **release, region, workload, and pod group**, avoiding per-pod-ID metric cardinality explosions in dynamic clusters.
+2. Compare **secret-free** config fingerprints, token repositories, and request handler versions.
+3. Inspect `HttpSession`/`WebSession` stores, sticky routing, session expiry, and cookie signing keys.
+4. Verify whether gateway path rewrites or `securityMatcher`s differ across revisions.
+5. Reproduce with **two separate test sessions**, never putting real session tokens in logs.
+6. If a group of instances has weaker configuration or lacks CSRF protection, isolate canary/roll back per policy.
+7. Once artifact + config + edge rules align, test sessions/tokens across pods and re-check dashboards.
 
-### 15.6. Runbook F — 403 tăng mạnh trên nhiều route, nghi traffic bất thường
+### 15.6. Runbook F — Broad 403 Surge Across Routes Suspected as Anomalous Traffic
 
-**Dấu hiệu:** Nhiều unsafe paths không bình thường bị CSRF denial, kèm 401/authorization denial hoặc WAF signals.
+**Symptoms:** Many unusual unsafe paths hit CSRF denials alongside 401/authorization denials or WAF signals.
 
-1. Xác nhận traffic xuất hiện **trên tầng nào** và có user flow hợp lệ bị ảnh hưởng không.
-2. Dùng route group, method, request rate theo time window, WAF rule class và auth status. Không cần copy headers/token thô.
-3. Phân biệt internet scanners và integration clients gọi sai: có release/change timeline hoặc pattern chuẩn của một đối tác hợp lệ không?
-4. Kiểm tra **negative test POST thiếu CSRF vẫn bị chặn**, không có database side effects.
-5. Nếu cần giảm tải, cân nhắc rate limits/WAF/bot mitigation có review, không dùng disable CSRF.
-6. Theo dõi false positives và tác động tới người dùng ở NAT hoặc mạng doanh nghiệp.
-7. Chỉ phân loại **suspected abuse** khi có nhiều bằng chứng; kích hoạt incident response nếu có dấu hiệu bypass, credential leak hoặc thành công trái phép.
+1. Confirm **which layer** sees the traffic and whether legitimate user flows are impacted.
+2. Use route group, method, windowed request rate, WAF rule class, and auth status — never raw headers/tokens.
+3. Distinguish internet scanners from misconfigured partner integrations: is there a release timeline or recognizable partner pattern?
+4. Run **negative tests confirming tokenless POSTs remain blocked** with zero database side effects.
+5. To shed load, consider reviewed rate limits/WAF/bot mitigation — never disable CSRF.
+6. Monitor false positives and impact on users behind NAT or corporate proxies.
+7. Classify as **suspected abuse** only with multiple corroborating signals; trigger incident response if any bypass, credential leak, or unauthorized success appears.
 
-### 15.7. Runbook G — 403 từ gateway/WAF hoặc firewall, không có CsrfException
+### 15.7. Runbook G — 403 from Gateway/WAF or Firewall with Zero CsrfException
 
-1. Đối chiếu request ID giữa **edge và Spring**; xem có edge deny event không.
-2. Kiểm tra status/Location/response signature của WAF, reverse proxy hoặc container.
-3. Với path encoding bất thường, so gateway normalization, **StrictHttpFirewall** (Servlet), security matcher và MVC mapping.
-4. Đảm bảo redirect HTTPS, forwarded headers được sanitize từ trusted proxy.
-5. Chạy test đường đi qua public edge và app direct; không chỉ curl localhost.
-6. Không nới StrictHttpFirewall hoặc bỏ HTTP filters để giảm số lượng 403 khi chưa đánh giá bypass.
-7. Nếu có xung đột trong ingress, sửa đúng layer/owner và thêm regression tests.
+1. Correlate request IDs between **edge and Spring**; check for edge denial events.
+2. Inspect status/`Location`/response signatures from WAF, reverse proxy, or container.
+3. For unusual path encodings, compare gateway normalization, **`StrictHttpFirewall`** (Servlet), security matchers, and MVC mappings.
+4. Ensure HTTPS redirects and forwarded headers are sanitized from trusted proxies.
+5. Test both via public edge and direct to app, not only localhost curl.
+6. Never relax `StrictHttpFirewall` or drop HTTP filters solely to cut 403 counts without evaluating bypass risks.
+7. If ingress conflicts exist, fix at the true layer/owner and add regression tests.
 
-### 15.8. Runbook H — CSRF token hoặc session credential lộ trong telemetry
+### 15.8. Runbook H — CSRF Token or Session Credential Leaked in Telemetry
 
-**Dấu hiệu:** Một sự kiện debug/HTTP dump chứa JSESSIONID, raw/XOR CSRF token, Bearer token, query secret hoặc response JSON token.
+**Symptoms:** A debug event or HTTP dump contains `JSESSIONID`, raw/XOR CSRF tokens, Bearer tokens, query secrets, or token JSON responses.
 
-1. Hạn chế truy cập, tạm dừng logging/body capture gây lộ **trước khi gửi tiếp lên APM**.
-2. Không copy nguyên payload ra ticket, email hoặc kênh chat.
-3. Xác định loại credential/token, phạm vi truy cập và thời điểm lộ.
-4. Nếu session/JWT/refresh token cũng bị lộ, thực hiện quy trình credential/session revocation/rotation theo mức độ.
-5. Với CSRF token đơn lẻ, đánh giá session binding và TTL; không khẳng định mọi leak đều tương đương chiếm tài khoản.
-6. Nếu CDN đã cache token response, sửa no-store/edge bypass và purge/invalidate cache.
-7. Làm việc với owner logs/APM về retention, xóa dữ liệu và nghĩa vụ bảo mật.
-8. Dùng **synthetic canary trong staging** để kiểm chứng redaction, đồng thời giữ được metadata audit hữu ích.
+1. Restrict access and halt the leaking logging/body capture **before forwarding further to APM**.
+2. Never paste raw payloads into tickets, emails, or chat channels.
+3. Identify credential/token types, access scope, and exposure window.
+4. If sessions/JWTs/refresh tokens also leaked, execute credential/session revocation/rotation per severity.
+5. For a standalone CSRF token, evaluate session binding and TTL; do not assume every leak equals full account takeover.
+6. If the CDN cached a token response, fix `no-store`/edge bypass and purge/invalidate the cache.
+7. Coordinate with log/APM owners on retention, deletion, and security obligations.
+8. Use a **staging synthetic canary** to verify redaction while preserving useful audit metadata.
 
-### 15.9. Cây quyết định rút gọn
+### 15.9. Condensed Decision Tree
 
 ~~~mermaid
 flowchart TD
-    A["Browser/app ghi nhận 403"] --> B{"Request đến Spring?"}
-    B -->|Chưa rõ / không| C["Kiểm tra gateway, WAF, CORS OPTIONS"]
-    B -->|Có| D{"Confirmed CsrfException?"}
-    D -->|Không| E["Authorization/authentication/firewall/other"]
-    D -->|Có| F{"Nhiều user hợp lệ sau release?"}
-    F -->|Có| G["Kiểm tra token lifecycle, cookie, raw-XOR, revision"]
-    F -->|Không| H["Đối chiếu baseline, WAF, route patterns"]
-    G --> I["Reproduce + safe canary, sửa hoặc rollback"]
+    A["Browser/app records 403"] --> B{"Did request reach Spring?"}
+    B -->|Unclear / No| C["Check gateway, WAF, CORS OPTIONS"]
+    B -->|Yes| D{"Confirmed CsrfException?"}
+    D -->|No| E["Authorization/authentication/firewall/other"]
+    D -->|Yes| F{"Many valid users after release?"}
+    F -->|Yes| G["Check token lifecycle, cookies, raw-XOR, revision"]
+    F -->|No| H["Compare baseline, WAF, route patterns"]
+    G --> I["Reproduce + safe canary, fix or rollback"]
     H --> J["Triage suspected abuse, false positives"]
     I --> K["Negative tests + user-flow success PASS"]
     J --> K
@@ -1335,84 +1335,84 @@ flowchart TD
     E --> K
 ~~~
 
-Không biến cây quyết định thành hệ thống phán đoán tự động duy nhất. Một incident thực có thể gồm **nhiều lỗi đồng thời**, ví dụ CORS preflight lỗi trên SPA và bot scan làm 403 tăng cùng lúc.
+Never treat a decision tree as a sole automated oracle. Real incidents often combine **multiple concurrent failures**, such as a broken SPA CORS preflight alongside bot scans spiking 403s simultaneously.
 
-## 16. Bài tập thực hành
+## 16. Hands-On Exercises
 
-**Bài A — Phân biệt 403:** Tạo endpoint Servlet cookie-auth và hai request: POST thiếu CSRF, POST CSRF đúng nhưng user thiếu quyền. Quan sát status đều 403 nhưng phân loại reason khác, không log token.
+**Exercise A — Separate 403s:** Create a Servlet cookie-auth endpoint and two requests: POST missing CSRF, and POST with valid CSRF by an unauthorized user. Observe both return 403 yet produce distinct reason categories without logging tokens.
 
-**Bài B — Missing vs invalid:** Dùng session-backed repository, thử không có expected token so với actual token không đúng. Kiểm tra category do Spring Security thực sự tạo ở phiên bản đang pin; nêu lý do **MissingCsrfTokenException không tương đương luôn “thiếu header”**.
+**Exercise B — Missing vs Invalid:** Using a session-backed repository, test an absent expected token vs an invalid actual token. Inspect which exception Spring Security emits on your pinned version and explain why **`MissingCsrfTokenException` does not always mean "missing header"**.
 
-**Bài C — SPA sau login:** Mô phỏng login → token bị clear → frontend dùng token cũ, sau đó sửa bằng GET bootstrap token mới. Xem first POST success rate trước/sau.
+**Exercise C — Post-Login SPA:** Simulate login → token cleared → frontend sends stale token, then fix by fetching a fresh `GET` bootstrap token. Compare first-POST success rates before and after.
 
-**Bài D — Multi-tab race:** Mở hai tabs cùng session; logout từ tab A, POST từ tab B. Thiết kế thông báo trạng thái auth và epoch guard cho token refresh.
+**Exercise D — Multi-Tab Race:** Open two tabs sharing a session; log out in Tab A and POST from Tab B. Design auth-state notifications and an epoch guard for token refreshes.
 
-**Bài E — Cookie/CORS:** SPA app.example.com, API api.example.com. Kiểm tra OPTIONS không Cookie, Fetch credentials, SameSite và cookie host-only. Không dùng wildcard credentials.
+**Exercise E — Cookies/CORS:** SPA on `app.example.com`, API on `api.example.com`. Test cookie-free `OPTIONS`, Fetch credentials, `SameSite`, and host-only cookies without using wildcard credentials.
 
-**Bài F — Raw/XOR:** Cho frontend gửi raw XSRF cookie trong khi server request handler kỳ vọng masked token; viết test tái hiện 403 rồi sửa contract; không in token trong CI log.
+**Exercise F — Raw/XOR:** Have the frontend send a raw XSRF cookie while the server request handler expects a masked token; write a test reproducing 403, then align the contract without printing tokens in CI logs.
 
-**Bài G — Metrics low-cardinality:** Thiết kế dashboards cho CSRF/authorization/WAF denials, route template và release. Giải thích vì sao IP hoặc session ID không được dùng làm Prometheus label.
+**Exercise G — Low-Cardinality Metrics:** Design dashboards for CSRF/authorization/WAF denials, route templates, and releases. Explain why IPs or session IDs must never be Prometheus labels.
 
-**Bài H — Servlet audit:** Gắn status-only filter và CSRF denial handler trên đúng đường xử lý. Kiểm tra không đếm authorization 403 là CSRF confirmed và không double-count.
+**Exercise H — Servlet Audit:** Wire a status-only filter and a CSRF denial handler on the exact processing path. Verify authorization 403s are never counted as confirmed CSRF and no double-counting occurs.
 
-**Bài I — WebFlux parity:** Tạo WebTestClient tests cho CsrfWebFilter missing/valid token, WebSession expiry và safe metrics. Đảm bảo handler thực sự nhìn thấy exception trước khi báo confirmed CSRF.
+**Exercise I — WebFlux Parity:** Write `WebTestClient` tests for `CsrfWebFilter` missing/valid tokens, `WebSession` expiry, and safe metrics. Confirm the handler actually observes the exception before reporting confirmed CSRF.
 
-**Bài J — Gateway/WAF:** Cho một request bị edge chặn trước Spring. Dùng request ID chứng minh phải giữ số đếm edge riêng; không suy luận thiếu app log là thiếu tấn công.
+**Exercise J — Gateway/WAF:** Simulate a request blocked at the edge before Spring. Use request IDs to prove edge counts must stay separate rather than inferring zero attacks from absent app logs.
 
-**Bài K — Canary regression:** Frontend release bỏ CSRF header trên POST /api/profile. Thiết kế canary stop gate dựa trên valid-flow success và confirmed CSRF denials; không “fix” bằng csrf.disable().
+**Exercise K — Canary Regression:** A frontend release drops the CSRF header on `POST /api/profile`. Design a canary stop gate using valid-flow success and confirmed CSRF denials without "fixing" via `csrf.disable()`.
 
-**Bài L — Session store drift:** Để staging có hai pods cấu hình session repository khác nhau. Xác minh 403 chỉ ở pod sai và giải pháp nhất quán sau rollback.
+**Exercise L — Session Store Drift:** Configure two staging pods with mismatched session repository settings. Verify 403s hit only the misconfigured pod and confirm consistency after rollback.
 
-**Bài M — Log privacy:** Bơm synthetic canary ở staging, kiểm tra logs/APM/traces không thu CSRF/Cookie/Authorization/body, chỉ giữ reason category và request ID.
+**Exercise M — Log Privacy:** Inject a synthetic canary in staging and confirm logs/APM/traces capture zero CSRF/Cookie/Authorization/body values, retaining only reason category and request ID.
 
-**Bài N — Phản ứng sự cố:** Tạo một bảng triage trong đó cùng lúc có bot scanner gây hàng nghìn 403 và một lỗi thanh toán hợp lệ sau deploy. Chọn ưu tiên theo nguy cơ và tác động, không chỉ số đếm.
+**Exercise N — Incident Response:** Build a triage table where a bot scanner simultaneously causes thousands of 403s alongside a real post-deploy checkout failure. Prioritize by risk and impact rather than raw counts.
 
-## 17. Checklist phát hành, giám sát và xử lý sự cố
+## 17. Release, Monitoring, and Incident Response Checklist
 
-### 17.1. Checklist triển khai
+### 17.1. Deployment Checklist
 
-| Nhóm kiểm soát | Tiêu chí PASS |
+| Control Group | PASS Criteria |
 | --- | --- |
-| **Bản đồ route** | Biết route cookie-auth cần CSRF và Bearer-only route không có cookie fallback |
-| **Filter chain** | Servlet/Reactive chain đúng matcher/order, không bỏ qua CSRF ngoài chủ đích |
-| **Token bootstrap** | GET /api/csrf trả token phù hợp repository/handler, no-store |
-| **Token lifecycle** | Login/logout/session timeout yêu cầu token mới khi thích hợp |
-| **Raw/XOR contract** | SPA cookie raw, JSON masked, handler và header name khớp nhau |
-| **CSRF negative test** | POST thiếu/sai token bị chặn và **không có side effect** |
-| **Authorization** | POST token đúng nhưng user thiếu quyền vẫn bị chặn |
-| **CORS** | Trusted preflight không cookie thành công; untrusted Origin không được credentialed access |
-| **Cookie/session** | Secure/HttpOnly/SameSite/Domain/Path và session store đúng deployment |
-| **HTTP firewall/gateway** | URL normalization không bypass matcher và edge denies được đo riêng |
-| **CSP/HSTS** | Không chặn token bootstrap ngoài ý muốn, TLS/redirect/cookie đúng |
-| **Servlet monitoring** | Status-only counter không gắn nhãn CSRF; confirmed handler được test thực |
-| **Reactive monitoring** | WebFilter status và CsrfException path được phân loại riêng |
-| **Metrics** | Low-cardinality labels, không chứa IP/token/session/JWT/raw URL |
-| **Audit/logs** | No raw headers/body, reason category và request ID an toàn |
-| **Dashboards** | Theo route/release/client class, so valid-flow success và baseline |
-| **Canary** | Có stop/rollback gate cho bypass CSRF hoặc integration regression |
-| **Rollback** | Artifact, frontend, config, gateway/CDN policy known-good được xác định |
-| **Incident response** | Có runbooks cho integration, abuse traffic, session, CORS và data leak |
+| **Route map** | Cookie-auth routes requiring CSRF vs Bearer-only routes without cookie fallback are mapped |
+| **Filter chain** | Servlet/Reactive chains have right matchers/order, no unintended CSRF bypasses |
+| **Token bootstrap** | `GET /api/csrf` returns token matching repository/handler with `no-store` |
+| **Token lifecycle** | Login/logout/session timeouts require fresh tokens where appropriate |
+| **Raw/XOR contract** | SPA cookie raw vs JSON masked, handler, and header name align |
+| **CSRF negative test** | POST missing/wrong token is blocked with **zero side effects** |
+| **Authorization** | POST with valid token but insufficient user privileges is still blocked |
+| **CORS** | Cookie-free trusted preflight succeeds; untrusted Origins get no credentialed access |
+| **Cookie/session** | `Secure`/`HttpOnly`/`SameSite`/`Domain`/`Path` and session store match deployment |
+| **HTTP firewall/gateway** | URL normalization cannot bypass matchers; edge denials tracked separately |
+| **CSP/HSTS** | Does not inadvertently block token bootstrap; TLS/redirects/cookies intact |
+| **Servlet monitoring** | Status-only counter never labeled CSRF; confirmed handler tested end-to-end |
+| **Reactive monitoring** | `WebFilter` statuses and `CsrfException` paths categorized separately |
+| **Metrics** | Low-cardinality labels; zero IPs/tokens/sessions/JWTs/raw URLs |
+| **Audit/logs** | No raw headers/bodies; safe reason categories and request IDs |
+| **Dashboards** | Broken down by route/release/client class against valid-flow success and baseline |
+| **Canary** | Stop/rollback gates active for CSRF bypasses or integration regressions |
+| **Rollback** | Known-good artifact, frontend, config, and gateway/CDN policy identified |
+| **Incident response** | Runbooks ready for integration, abuse traffic, sessions, CORS, and data leaks |
 
-### 17.2. Mười hai nguyên tắc cốt lõi
+### 17.2. Twelve Core Principles
 
-1. **Không phải mọi 403 đều là CSRF**. Phải xác minh tầng từ chối và reason.
-2. **MissingCsrfTokenException không luôn có nghĩa frontend thiếu header**; cần hiểu expected/actual token context.
-3. **Lỗi CSRF không chứng minh động cơ tấn công**; kết luận dựa trên nhiều tín hiệu độc lập.
-4. **CSRF token có vòng đời theo session/auth**, có thể đổi sau login/logout và không nên được giữ stale trong SPA.
-5. **Raw cookie token, XOR-masked representation và deferred loading** cần một hợp đồng nhất quán giữa frontend và server.
-6. **CORS preflight không phải POST CSRF**, browser có thể chưa gửi actual request nếu OPTIONS thất bại.
-7. **SameSite/CORS/CSP/HSTS/firewall là lớp khác nhau**; chẩn đoán từng lớp, không tắt để chữa lỗi chung.
-8. **Status-only 403 observer không được gắn nhãn confirmed CSRF**; phân loại exception chỉ khi handler có bằng chứng.
-9. **Không log CSRF token, Cookie, JWT hay request body**; dùng route template, category, revision và request ID.
-10. **So canary/control, baseline và business-flow success**, không chỉ số lượng request bị chặn.
-11. **POST thiếu token phải bị từ chối không side effect**, ngay cả khi hệ thống đang bị tấn công hay gặp regression.
-12. **Rollback và remediation không được làm yếu bảo vệ**: khôi phục artifact/config/frontend/edge policy đồng bộ và chạy negative tests sau sửa.
+1. **Not every 403 is CSRF.** Verify the denying layer and reason.
+2. **`MissingCsrfTokenException` does not always mean the frontend omitted a header**; understand the expected/actual token context.
+3. **A CSRF failure does not prove malicious intent**; base conclusions on multiple independent signals.
+4. **CSRF tokens follow session/auth lifecycles**, can change after login/logout, and must not stay stale in SPAs.
+5. **Raw cookie tokens, XOR-masked representations, and deferred loading** require a consistent frontend-server contract.
+6. **CORS preflight is not POST CSRF**; browsers never send the actual request if `OPTIONS` fails.
+7. **`SameSite`, CORS, CSP, HSTS, and firewalls are distinct layers**; diagnose each layer rather than disabling defenses to mask symptoms.
+8. **Status-only 403 observers must never be labeled confirmed CSRF**; classify exceptions only where handlers have proof.
+9. **Never log CSRF tokens, Cookies, JWTs, or request bodies**; use route templates, categories, revisions, and request IDs.
+10. **Compare canary/control, baselines, and business-flow success**, not merely blocked request counts.
+11. **Tokenless POSTs must fail without side effects**, even during active attacks or regressions.
+12. **Rollbacks and fixes must never weaken defenses**: restore artifact/config/frontend/edge policy in sync and re-run negative tests afterward.
 
-**Kết luận:** Giám sát CSRF hiệu quả không phải là dựng một đồ thị HTTP 403. Đó là khả năng **nhận diện đường từ chối thật, giải thích token/session lifecycle, so sánh dữ liệu theo release và client, nhận diện giao thoa giữa CORS, CSP, gateway, authorization và CSRF**, rồi ra quyết định vận hành bảo toàn cả an toàn lẫn chức năng. Khi thiếu/sai token và request bất thường được phân loại bằng audit an toàn, tests nhiều tầng và runbooks, đội vận hành có thể sửa lỗi tích hợp mà không mở ra đường bypass CSRF.
+**Conclusion:** Effective CSRF monitoring is not merely plotting an HTTP 403 graph. It is the capability to **pinpoint real denial paths, explain token/session lifecycles, slice data by release and client, recognize interactions across CORS, CSP, gateways, authorization, and CSRF**, and make operational decisions preserving both security and availability. When missing/invalid tokens and anomalous requests are classified via safe audits, multi-layer tests, and runbooks, operations teams can resolve integration bugs without opening CSRF bypasses.
 
-## Tài liệu tham khảo chính thức và bổ trợ
+## Official References and Supplementary Material
 
-- [Spring Security 6.5 — Servlet CSRF, SPA và request handlers](https://docs.spring.io/spring-security/reference/6.5/servlet/exploits/csrf.html)
+- [Spring Security 6.5 — Servlet CSRF, SPA, and Request Handlers](https://docs.spring.io/spring-security/reference/6.5/servlet/exploits/csrf.html)
 - [Spring Security 6.5 — Reactive CSRF](https://docs.spring.io/spring-security/reference/6.5/reactive/exploits/csrf.html)
 - [Spring Security 6.5 — Servlet CORS](https://docs.spring.io/spring-security/reference/6.5/servlet/integrations/cors.html)
 - [Spring Security 6.5 — Reactive CORS](https://docs.spring.io/spring-security/reference/6.5/reactive/integrations/cors.html)
@@ -1423,11 +1423,6 @@ Không biến cây quyết định thành hệ thống phán đoán tự động
 - [MDN — Cross-Origin Resource Sharing](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS)
 - [MDN — Set-Cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie)
 - [MDN — Cache-Control](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Cache-Control)
-- [OWASP — Cross-Site Request Forgery Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html)
+- [OWASP — Cross-Site Request Forgery Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Request_Forgery_Prevention_Cheat_Sheet.html)
 - [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html)
 - [OWASP — Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html)
-
-
-
-
-

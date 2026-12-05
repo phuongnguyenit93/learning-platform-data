@@ -1,36 +1,36 @@
-# Nhận diện full scan, số bước duyệt lớn và tích Descartes
+# Recognizing Full Scans, Excessive Traversal Depth, and Cartesian Products
 
-Hiệu năng của truy vấn graph phụ thuộc nhiều vào cách Neo4j tìm node bắt đầu, mở rộng relationship và kết hợp các pattern. Một truy vấn có thể chậm dù chỉ trả về vài dòng vì database đã quét hàng triệu node, duyệt qua một vùng graph lớn hoặc tạo ra số tổ hợp trung gian khổng lồ trước khi lọc kết quả.
+Graph query performance depends heavily on how Neo4j locates starting nodes, expands relationships, and combines patterns. A query can be slow even when it returns only a few rows because the database scanned millions of nodes, traversed a huge region of the graph, or generated an enormous number of intermediate combinations before filtering the final results.
 
-Trong Spring Data Neo4j (SDN), các truy vấn này có thể đến từ derived query, @Query, Cypher-DSL hoặc Neo4jClient. SDN ánh xạ và thực thi Cypher; việc chọn access path và operator thực thi do Cypher planner của Neo4j quyết định. Vì vậy, cần đọc execution plan của chính câu Cypher được chạy với dữ liệu và tham số đại diện.
+In Spring Data Neo4j (SDN), these queries can originate from derived queries, @Query, Cypher-DSL, or Neo4jClient. SDN maps and executes Cypher; choosing access paths and execution operators is handled by Neo4j's Cypher planner. Therefore, inspect the execution plan of the exact Cypher statement executed with representative data and parameters.
 
-Bài học tập trung vào ba dấu hiệu thường gặp: full scan, traversal có quá nhiều bước hoặc nhánh, và Cartesian product giữa các pattern không liên kết. Mục tiêu là tìm đúng nguyên nhân, sửa query mà vẫn giữ nguyên ý nghĩa nghiệp vụ và đo lại hiệu quả.
+This lesson focuses on three common warning signs: full scans, traversals with too many hops or branches, and Cartesian products across disconnected patterns. The goal is to find the right root cause, fix the query while preserving business semantics, and re-measure effectiveness.
 
-## 1. Ba nguồn gây tốn kém thường gặp
+## 1. Three Common Sources of Overhead
 
-Một truy vấn graph thường có ba phần:
+A graph query usually consists of three parts:
 
-1. Tìm node hoặc relationship làm điểm bắt đầu.
-2. Mở rộng qua các relationship để lấy phần graph liên quan.
-3. Kết hợp, lọc, sắp xếp và trả kết quả.
+1. Finding starting nodes or relationships.
+2. Expanding across relationships to retrieve the relevant subgraph.
+3. Combining, filtering, sorting, and returning results.
 
-Ba vấn đề trong bài thường xuất hiện ở các phần này:
+The three issues in this lesson typically appear in these parts:
 
-| Dấu hiệu | Điều gì xảy ra | Hệ quả |
+| Symptom | What Happens | Consequence |
 | --- | --- | --- |
-| Full scan | Neo4j kiểm tra toàn bộ node hoặc toàn bộ node mang một label để tìm dữ liệu phù hợp | Tốn DB Hits và thời gian khi tập dữ liệu lớn |
-| Traversal quá rộng | Truy vấn mở rộng qua nhiều relationship, nhiều tầng hoặc nhiều nhánh | Số đường đi và node trung gian tăng nhanh |
-| Cartesian product | Hai tập pattern độc lập được kết hợp thành mọi cặp có thể | Số dòng trung gian bằng tích kích thước hai tập |
+| Full scan | Neo4j inspects all nodes or all nodes with a label to find matching data | High DB Hits and latency on large datasets |
+| Overly broad traversal | The query expands across many relationships, hops, or branches | Path count and intermediate nodes grow rapidly |
+| Cartesian product | Two independent pattern sets are combined into every possible pair | Intermediate row count equals the product of both set sizes |
 
-Một query trả về 10 dòng không có nghĩa nó chỉ xử lý 10 đối tượng. Hãy nhìn số dòng và DB Hits ở từng operator trong execution plan, không chỉ nhìn số kết quả cuối cùng.
+A query returning 10 rows does not mean it only processed 10 items. Inspect row counts and DB Hits at each operator in the execution plan, not just the final result count.
 
-## 2. Đọc execution plan bằng EXPLAIN và PROFILE
+## 2. Reading Execution Plans with EXPLAIN and PROFILE
 
-EXPLAIN yêu cầu Neo4j lập kế hoạch thực thi nhưng không chạy truy vấn. Nó hữu ích để xem planner dự định dùng scan, index seek, traversal hay phép kết hợp nào.
+EXPLAIN asks Neo4j to build an execution plan without running the query. It is useful to see whether the planner intends to use a scan, index seek, traversal, or join strategy.
 
-PROFILE thực thi truy vấn và trả về số liệu của các operator. Dùng PROFILE cho query đọc trên dữ liệu đại diện để xem số dòng thực tế, DB Hits, thời gian và thông tin page cache. Với truy vấn ghi, PROFILE có thể thực hiện thay đổi dữ liệu; chỉ chạy trên môi trường kiểm thử hoặc với dữ liệu an toàn.
+PROFILE executes the query and returns per-operator metrics. Use PROFILE on read queries over representative data to inspect actual row counts, DB Hits, timing, and page cache info. For write queries, PROFILE can mutate data; only run it in test environments or on safe data.
 
-Ví dụ:
+Example:
 
 ~~~cypher
 EXPLAIN
@@ -46,40 +46,40 @@ WHERE person.email = $email
 RETURN person
 ~~~
 
-Khi đọc plan, chú ý các thông tin:
+When reading a plan, pay attention to these metrics:
 
-| Chỉ số | Cách hiểu |
+| Metric | How to Understand It |
 | --- | --- |
-| Operator | Loại thao tác planner chọn, ví dụ scan, seek, expand, sort hoặc CartesianProduct |
-| Estimated Rows | Số dòng planner ước lượng operator sẽ phát ra |
-| Rows | Số dòng thực tế operator phát ra khi PROFILE |
-| DB Hits | Số lần operator truy cập các cấu trúc dữ liệu của storage engine; đây không phải số lần đọc đĩa |
-| Page Cache Hits/Misses | Thông tin truy cập page cache nếu phiên bản và cách hiển thị plan cung cấp |
-| Time | Thời gian thực thi được ghi nhận cho operator hoặc query |
-| Memory | Bộ nhớ operator sử dụng nếu plan hiển thị |
+| Operator | The operation chosen by the planner, such as scan, seek, expand, sort, or CartesianProduct |
+| Estimated Rows | Number of rows the planner estimates the operator will emit |
+| Rows | Actual number of rows emitted by the operator during PROFILE |
+| DB Hits | Number of times the operator accesses storage engine data structures; this is not the number of disk reads |
+| Page Cache Hits/Misses | Page cache access metrics if provided by the version and plan display |
+| Time | Execution time recorded for the operator or query |
+| Memory | Memory used by the operator if displayed by the plan |
 
-Plan thường được hiển thị dưới dạng cây. Hãy theo dõi từ các operator đầu vào ở phía dưới lên operator kết quả ở phía trên. Một operator phát ra rất nhiều Rows có thể khiến tất cả operator phía trên phải xử lý lượng dữ liệu lớn hơn.
+Plans are usually displayed as a tree. Trace from the input operators at the bottom up to the result operator at the top. An operator emitting a huge number of Rows can force every operator above it to process much larger data volumes.
 
-DB Hits cao là dấu hiệu cần điều tra, nhưng không tự nó chứng minh có disk I/O cao. Tương tự, một operator có nhiều Rows có thể đúng với yêu cầu nếu ứng dụng thực sự cần tất cả kết quả đó. Phải so sánh số liệu với ý nghĩa truy vấn.
+High DB Hits are a signal to investigate, but do not by themselves prove high disk I/O. Likewise, an operator producing many Rows may be appropriate if the application truly requires all of those results. Compare metrics against the query's intent.
 
-Tên operator có thể thay đổi giữa các phiên bản Neo4j và các chiến lược planner. Các tên trong bài là những operator thường gặp, không phải danh sách cố định cho mọi phiên bản.
+Operator names can vary across Neo4j versions and planner strategies. The names in this lesson are common operators, not a fixed list for every version.
 
-## 3. Nhận diện full scan
+## 3. Recognizing Full Scans
 
-Full scan xảy ra khi Neo4j phải kiểm tra một tập node lớn để tìm những node thỏa điều kiện. Trong plan, các operator thường cần chú ý:
+A full scan occurs when Neo4j must inspect a large set of nodes to find matching ones. In a plan, operators to watch for include:
 
-| Operator | Ý nghĩa |
+| Operator | Meaning |
 | --- | --- |
-| AllNodesScan | Quét toàn bộ node trong database |
-| NodeByLabelScan | Quét các node có một label cụ thể |
-| NodeIndexScan | Duyệt các entry của index thay vì seek tới một vùng chọn lọc |
-| NodeIndexSeek | Dùng index để định vị các entry phù hợp với điều kiện |
+| AllNodesScan | Scans every node in the database |
+| NodeByLabelScan | Scans nodes carrying a specific label |
+| NodeIndexScan | Traverses index entries instead of seeking to a selective range |
+| NodeIndexSeek | Uses an index to locate entries matching a predicate |
 
-NodeByLabelScan không giống AllNodesScan: nó giới hạn ở một label, nhưng vẫn có thể tốn kém nếu label đó chứa phần lớn graph. NodeIndexScan cũng không đồng nghĩa với lookup chọn lọc; operator này có thể duyệt nhiều entry index. NodeIndexSeek thường cho biết planner có thể định vị theo một predicate phù hợp.
+NodeByLabelScan is not identical to AllNodesScan: it restricts the scan to one label, though it can still be expensive if that label holds most of the graph. NodeIndexScan is also not synonymous with a selective lookup; this operator may read many index entries. NodeIndexSeek usually indicates the planner could target entries via a suitable predicate.
 
-### 3.1. Truy vấn không có điểm neo chọn lọc
+### 3.1. Queries Without a Selective Anchor
 
-Ví dụ tìm Person bằng email:
+Example: finding a Person by email:
 
 ~~~cypher
 MATCH (person:Person)
@@ -87,9 +87,9 @@ WHERE person.email = $email
 RETURN person
 ~~~
 
-Nếu chưa có index phù hợp trên Person.email, plan có thể dùng NodeByLabelScan rồi Filter. Nếu label Person có hàng triệu node, database phải kiểm tra nhiều node dù kết quả chỉ có một người.
+Without a suitable index on Person.email, the plan may use NodeByLabelScan followed by Filter. If the Person label has millions of nodes, the database must check many nodes even though only one person matches.
 
-Tạo range index phù hợp:
+Create an appropriate range index:
 
 ~~~cypher
 CREATE RANGE INDEX person_email IF NOT EXISTS
@@ -97,9 +97,9 @@ FOR (person:Person)
 ON (person.email)
 ~~~
 
-Sau khi index đã ONLINE, chạy lại PROFILE với cùng tham số. Planner có thể dùng NodeIndexSeek để tìm Person theo email.
+Once the index is ONLINE, re-run PROFILE with the same parameter. The planner can use NodeIndexSeek to locate Person by email.
 
-Nếu email phải duy nhất, hãy chọn uniqueness constraint ngay từ đầu thay cho index độc lập ở ví dụ trên:
+If email must be unique, choose a uniqueness constraint from the start instead of the standalone index in the example above:
 
 ~~~cypher
 CREATE CONSTRAINT person_email_unique IF NOT EXISTS
@@ -107,11 +107,11 @@ FOR (person:Person)
 REQUIRE person.email IS UNIQUE
 ~~~
 
-Constraint bảo vệ tính duy nhất và được Neo4j hỗ trợ bằng backing index. Không tạo thêm index trùng mục đích nếu constraint đã cung cấp index cần thiết.
+A constraint enforces uniqueness and is backed by an index managed by Neo4j. Do not create a redundant index for the same purpose if a constraint already provides the needed index.
 
-### 3.2. Thiếu label hoặc predicate không khai thác được index
+### 3.2. Missing Labels or Predicates That Cannot Leverage an Index
 
-Truy vấn sau tìm tất cả node có property email, không giới hạn label:
+The following query searches all nodes with an email property without restricting the label:
 
 ~~~cypher
 MATCH (node)
@@ -119,7 +119,7 @@ WHERE node.email = $email
 RETURN node
 ~~~
 
-Nếu domain chỉ lưu email trên Person, thêm label giúp giới hạn phạm vi:
+If the domain only stores emails on Person nodes, adding the label narrows the scope:
 
 ~~~cypher
 MATCH (person:Person)
@@ -127,7 +127,7 @@ WHERE person.email = $email
 RETURN person
 ~~~
 
-Một biểu thức áp dụng hàm lên property cũng có thể khiến planner không dùng được index thông thường theo cách mong đợi:
+An expression applying a function to a property can also prevent the planner from using a standard index as expected:
 
 ~~~cypher
 MATCH (person:Person)
@@ -135,32 +135,32 @@ WHERE toLower(person.email) = toLower($email)
 RETURN person
 ~~~
 
-Nếu ứng dụng cần so sánh không phân biệt chữ hoa/thường, cân nhắc chuẩn hóa email khi ghi và chuẩn hóa tham số trước khi truy vấn, sau đó so sánh trực tiếp property với parameter. Chỉ làm vậy nếu quy tắc chuẩn hóa phù hợp với domain và dữ liệu hiện có đã được backfill.
+If the application needs case-insensitive comparison, consider normalizing email on write and normalizing the parameter before querying, then comparing the property directly with the parameter. Only do so if the normalization rule fits the domain and existing data has been backfilled.
 
-Không loại bỏ label hoặc điều kiện chỉ để query ngắn hơn. Label, property predicate và index cùng nhau giúp planner xác định điểm bắt đầu phù hợp.
+Do not omit labels or predicates just to make a query shorter. Labels, property predicates, and indexes work together to help the planner identify a good starting point.
 
-### 3.3. Full scan không phải lúc nào cũng là lỗi
+### 3.3. A Full Scan Is Not Always a Bug
 
-Scan có thể hợp lý khi tập dữ liệu nhỏ, query cần phần lớn node, predicate ít chọn lọc hoặc chi phí seek cộng với việc đọc kết quả lớn hơn chi phí scan. Một truy vấn báo cáo cần đọc toàn bộ Person có thể không được cải thiện chỉ bằng cách thêm index.
+Scanning can be reasonable when the dataset is small, the query needs most of the nodes, the predicate has low selectivity, or the cost of seeking plus reading results exceeds scanning. A reporting query that reads all Person nodes may not improve simply by adding an index.
 
-Không đặt mục tiêu loại bỏ mọi scan. Mục tiêu là tránh scan lớn không cần thiết trong query có thể bắt đầu từ một tập dữ liệu chọn lọc hơn.
+Do not aim to eliminate every scan. The goal is to avoid unnecessary large scans in queries that could start from a more selective subset.
 
-## 4. Nhận diện traversal có quá nhiều bước
+## 4. Recognizing Traversals with Too Many Hops
 
-Graph traversal bắt đầu từ node rồi đi qua relationship. Một traversal có thể tốn kém khi:
+Graph traversal starts at nodes and follows relationships. A traversal can become expensive when:
 
-- Đi qua quá nhiều tầng relationship.
-- Dùng relationship type quá rộng hoặc không chỉ định hướng.
-- Bắt đầu từ một tập node lớn thay vì một node neo chọn lọc.
-- Có degree cao, tức một node nối tới rất nhiều node khác.
-- Dùng variable-length path với giới hạn sâu hoặc không giới hạn.
-- Giữ lại nhiều path trung gian trong khi nghiệp vụ chỉ cần node đích hoặc câu trả lời có/không.
+- Crossing too many relationship hops.
+- Using overly broad relationship types or omitting direction.
+- Starting from a large set of nodes rather than a selective anchor node.
+- Encountering high degree, where one node connects to very many others.
+- Using variable-length paths with deep or unbounded limits.
+- Retaining many intermediate paths when business logic only needs target nodes or a yes/no answer.
 
-Các operator thường thấy trong plan gồm Expand(All), VarLengthExpand(All), Expand(Into) hoặc các biến thể theo phiên bản. Hãy xem Rows và DB Hits sau mỗi bước mở rộng để biết graph tăng nhanh ở đâu.
+Common operators in the plan include Expand(All), VarLengthExpand(All), Expand(Into), or version-specific variants. Inspect Rows and DB Hits after each expansion step to see where the graph explodes.
 
-### 4.1. Variable-length traversal quá rộng
+### 4.1. Overly Broad Variable-Length Traversal
 
-Ví dụ tìm mọi người có thể tiếp cận từ một Person qua quan hệ KNOWS:
+Example: finding everyone reachable from a Person via KNOWS relationships:
 
 ~~~cypher
 MATCH (start:Person {businessId: $personId})
@@ -168,9 +168,9 @@ MATCH path = (start)-[:KNOWS*1..8]->(target:Person)
 RETURN path
 ~~~
 
-Nếu mỗi người có trung bình nhiều hàng chục quan hệ KNOWS, số nhánh có thể tăng rất nhanh theo độ sâu. Đây là tăng trưởng tổ hợp theo số tầng và degree, không phải chỉ là chi phí tuyến tính theo độ dài đường đi.
+If each person averages dozens of KNOWS relationships, the number of branches can explode with depth. This is combinatorial growth across hops and degree, not merely linear cost with path length.
 
-Nếu use case chỉ cần tìm người ở tối đa ba bước, giới hạn đúng phạm vi:
+If the use case only needs people within at most three hops, bound the depth properly:
 
 ~~~cypher
 MATCH (start:Person {businessId: $personId})
@@ -178,9 +178,9 @@ MATCH (start)-[:KNOWS*1..3]->(target:Person)
 RETURN DISTINCT target
 ~~~
 
-Việc giới hạn độ sâu phải xuất phát từ quy tắc nghiệp vụ. Không giảm giới hạn tùy tiện nếu ứng dụng thực sự cần tìm đường dài hơn.
+Depth limits must come from business rules. Do not arbitrarily shrink the bound if the application genuinely needs longer paths.
 
-Nếu chỉ cần kiểm tra có tồn tại đường đi hay không, dùng EXISTS thay vì trả về mọi path:
+If you only need to check whether a path exists, use EXISTS instead of returning all paths:
 
 ~~~cypher
 MATCH (start:Person {businessId: $personId})
@@ -189,18 +189,18 @@ RETURN EXISTS {
 } AS connected
 ~~~
 
-Cách này thể hiện rõ mục tiêu kiểm tra tồn tại và tránh trả toàn bộ path cho client.
+This clearly expresses an existence check and avoids sending full paths to the client.
 
-### 4.2. Chỉ rõ relationship type và hướng
+### 4.2. Specifying Relationship Type and Direction
 
-Mẫu không chỉ rõ relationship type hoặc hướng có thể mở rộng sang nhiều cạnh hơn nghiệp vụ cần:
+A pattern without an explicit relationship type or direction can traverse far more edges than the business logic needs:
 
 ~~~cypher
 MATCH (start:Person {businessId: $personId})-[relationship*1..3]-(target)
 RETURN target
 ~~~
 
-Nếu nghiệp vụ chỉ đi theo hướng từ người giới thiệu tới người được giới thiệu, chỉ định relationship type và hướng:
+If the business rule only follows referrals from referrer to referee, specify both relationship type and direction:
 
 ~~~cypher
 MATCH (start:Person {businessId: $personId})
@@ -209,13 +209,13 @@ MATCH (start:Person {businessId: $personId})
 RETURN DISTINCT target
 ~~~
 
-Việc chỉ rõ type và direction thu hẹp tập cạnh có thể được duyệt. Chỉ áp dụng hướng nếu mô hình dữ liệu thực sự có ý nghĩa định hướng; không thay đổi hướng chỉ để cải thiện tốc độ rồi làm sai kết quả.
+Specifying type and direction narrows the set of traversable edges. Only apply a direction if the data model genuinely carries directional semantics; never alter direction just for speed at the cost of wrong results.
 
-### 4.3. Bắt đầu từ node có tính chọn lọc
+### 4.3. Starting from a Selective Node
 
-Nếu query bắt đầu bằng tất cả Person rồi mới lọc sâu trong graph, lượng node phải mở rộng có thể rất lớn.
+If a query starts with all Person nodes before filtering deep into the graph, the number of nodes expanded can be huge.
 
-Ví dụ nên bắt đầu từ một node có khóa nghiệp vụ được index:
+For example, start from a node identified by an indexed business key:
 
 ~~~cypher
 MATCH (start:Person {
@@ -227,13 +227,13 @@ WHERE team.status = "ACTIVE"
 RETURN team
 ~~~
 
-Index trên tổ hợp tenantId và businessId giúp tìm điểm bắt đầu trong shared database. Sau đó query chỉ mở rộng từ node đó.
+An index on the combination of tenantId and businessId helps locate the starting point in a shared database. The query then expands only from that node.
 
-Nếu query cần tìm từ nhiều điểm bắt đầu, hãy đo số node đầu vào và cân nhắc lọc chúng trước khi traversal. Việc giảm số điểm bắt đầu thường hiệu quả hơn chỉ giảm một bước ở cuối graph.
+If a query must start from multiple nodes, measure the input node count and consider filtering them prior to traversal. Reducing starting nodes is often more effective than trimming a single step near the end of the graph.
 
-### 4.4. Không materialize path khi chỉ cần node hoặc boolean
+### 4.4. Avoid Materializing Paths When Only Nodes or a Boolean Are Needed
 
-Nếu query trả path:
+If a query returns paths:
 
 ~~~cypher
 MATCH path = (start:Person {businessId: $personId})
@@ -242,7 +242,7 @@ MATCH path = (start:Person {businessId: $personId})
 RETURN path
 ~~~
 
-Neo4j phải giữ thông tin đường đi để trả về. Nếu ứng dụng chỉ cần danh sách node đích, trả node đích và loại bỏ trùng nếu đúng semantics:
+Neo4j must retain path metadata to return it. If the application only needs the list of target nodes, return target nodes and deduplicate if semantics require it:
 
 ~~~cypher
 MATCH (start:Person {businessId: $personId})
@@ -251,30 +251,30 @@ MATCH (start:Person {businessId: $personId})
 RETURN DISTINCT target
 ~~~
 
-DISTINCT có chi phí khử trùng lặp và có thể cần bộ nhớ. Chỉ dùng khi nghiệp vụ cần mỗi target xuất hiện một lần; nếu số path hoặc số lần kết nối là kết quả cần thiết, không được loại bỏ chúng.
+DISTINCT incurs deduplication cost and may require memory. Only use it when business logic wants each target once; if path counts or connection counts are required results, do not deduplicate them away.
 
-## 5. Hiểu độ tăng trưởng của traversal
+## 5. Understanding Traversal Growth
 
-Giả sử một node có trung bình b relationship phù hợp ở mỗi bước. Với độ sâu d, số nhánh có thể tăng theo tổng b + b² + ... + bᵈ trong trường hợp đơn giản. Đây chỉ là mô hình ước lượng trực quan; graph thực tế có degree không đồng đều, chu trình, quy tắc uniqueness và các predicate lọc.
+Suppose a node has on average b matching relationships per step. Up to depth d, the branch count can grow roughly like b + b² + ... + bᵈ in a simple tree case. This is only an intuitive estimation model; real graphs have uneven degrees, cycles, uniqueness rules, and filtering predicates.
 
-Ví dụ nếu mỗi node trung bình có 8 cạnh phù hợp, mở rộng tới 4 tầng có thể xem xét hàng nghìn đường đi ứng viên từ một điểm bắt đầu. Một vài node có degree đặc biệt cao còn có thể tạo ra phần lớn chi phí.
+For example, if each node averages 8 matching edges, expanding 4 hops can examine thousands of candidate paths from a single starting node. A few supernodes with unusually high degree can also account for most of the cost.
 
-Hãy đo:
+Measure:
 
-- Số node bắt đầu trước traversal.
-- Số relationship được mở rộng.
-- Số Rows sau từng Expand hoặc VarLengthExpand.
-- Số target cuối cùng.
-- Số path trung gian nếu query trả path.
-- DB Hits và thời gian của operator mở rộng.
+- Number of starting nodes before traversal.
+- Number of relationships expanded.
+- Rows after each Expand or VarLengthExpand.
+- Final target count.
+- Intermediate paths if the query returns paths.
+- DB Hits and time of expansion operators.
 
-Đừng chỉ nhìn độ sâu. Một traversal ba bước trên node có degree hàng chục nghìn có thể đắt hơn traversal sáu bước trên graph thưa.
+Do not look at depth alone. A three-hop traversal through a node with tens of thousands of edges can be far costlier than a six-hop traversal in a sparse graph.
 
-## 6. Nhận diện Cartesian product
+## 6. Recognizing Cartesian Products
 
-Cartesian product xuất hiện khi hai tập pattern độc lập được kết hợp mà không có relationship hoặc điều kiện nối giữa chúng. Nếu tập A có m dòng và tập B có n dòng, phép kết hợp có thể tạo m × n dòng.
+A Cartesian product arises when two independent pattern sets are combined without a relationship or join condition between them. If set A has m rows and set B has n rows, the combination can yield m × n rows.
 
-Ví dụ:
+Example:
 
 ~~~cypher
 MATCH (person:Person)
@@ -284,13 +284,13 @@ WHERE person.status = "ACTIVE"
 RETURN person, team
 ~~~
 
-Nếu có 20.000 Person active và 500 Team ở region được chọn, query có thể tạo 10 triệu cặp Person-Team trước khi trả kết quả. Nếu nghiệp vụ muốn tìm các team mà mỗi person thực sự là thành viên, truy vấn đã thiếu relationship pattern.
+With 20,000 active Person nodes and 500 Team nodes in the chosen region, the query can generate 10 million Person-Team pairs before returning results. If the business goal is to find teams each person actually belongs to, the query is missing a relationship pattern.
 
-Plan có thể hiển thị operator CartesianProduct. Hãy kiểm tra số Rows từ hai nhánh đầu vào và số Rows sau operator này. Đây thường là dấu hiệu rõ ràng của hai pattern rời rạc.
+The plan may display a CartesianProduct operator. Inspect the Rows from both input branches and the Rows emitted after this operator. This is typically a clear sign of two disconnected patterns.
 
-### 6.1. Nối các pattern bằng relationship đúng với domain
+### 6.1. Connecting Patterns with Domain-Accurate Relationships
 
-Nếu mục tiêu là lấy Team mà Person là thành viên, truy vấn nên biểu diễn quan hệ graph:
+If the goal is to retrieve each Team a Person belongs to, the query should express the graph relationship:
 
 ~~~cypher
 MATCH (person:Person)
@@ -301,9 +301,9 @@ WHERE person.status = "ACTIVE"
 RETURN person, team
 ~~~
 
-Bây giờ mỗi cặp kết quả phải có relationship MEMBER_OF thực sự. Query không tạo mọi cặp Person-Team độc lập.
+Now each returned pair must share an actual MEMBER_OF relationship. The query no longer builds every independent Person-Team pair.
 
-Nếu có tenant boundary, thêm tenant predicate vào node và relationship theo mô hình dữ liệu:
+If there is a tenant boundary, add the tenant predicate to nodes and relationships per your data model:
 
 ~~~cypher
 MATCH (person:Person {
@@ -318,11 +318,11 @@ MATCH (person:Person {
 RETURN person, team
 ~~~
 
-Không thêm relationship chỉ để loại Cartesian product nếu nghiệp vụ thực sự cần kết hợp hai tập độc lập. Khi đó hãy biểu đạt rõ phép kết hợp và giới hạn dữ liệu đầu vào.
+Do not invent a relationship just to eliminate a Cartesian product if the business requirement genuinely needs all combinations of two independent sets. In that case, express the combination explicitly and bound the input data.
 
-### 6.2. Khi cần thống kê hai tập độc lập
+### 6.2. When You Need Independent Statistics on Two Sets
 
-Nếu mục tiêu là đếm số Person active và số Team theo region, không cần tạo từng cặp Person-Team. Có thể aggregate từng tập trong subquery:
+If the goal is to count active Person nodes and Team nodes by region, you do not need to build individual Person-Team pairs. You can aggregate each set inside a subquery:
 
 ~~~cypher
 CALL {
@@ -338,19 +338,19 @@ CALL {
 RETURN activePeople, regionalTeams
 ~~~
 
-Mỗi subquery trả một dòng tổng hợp, nên query không cần tạo tích giữa toàn bộ Person và Team.
+Each subquery returns a single aggregated row, so the query avoids computing the full product of all Person and Team nodes.
 
-### 6.3. Cartesian product có thể là chủ đích
+### 6.3. Cartesian Products Can Be Intentional
 
-Có trường hợp nghiệp vụ thật sự cần mọi tổ hợp, ví dụ tạo ma trận so sánh giữa các kịch bản và các khu vực. Khi đó Cartesian product là một phần của yêu cầu, không phải lỗi planner.
+There are cases where business requirements genuinely need every combination, such as building a comparison matrix between scenarios and regions. Here a Cartesian product is part of the requirement, not a planner flaw.
 
-Tuy nhiên, hãy ước lượng kích thước kết quả trước khi chạy. Nếu cần mọi cặp, hãy giới hạn quy mô đầu vào, phân trang hoặc xử lý theo batch. LIMIT đặt ở cuối không nhất thiết ngăn database tạo và xử lý phần lớn tổ hợp trung gian trước khi áp dụng giới hạn.
+However, estimate the result size before running it. If all pairs are needed, bound input sizes, paginate, or process in batches. Putting LIMIT at the end does not necessarily prevent the database from generating and processing most intermediate combinations before applying the limit.
 
-## 7. Lọc sớm và giảm số dòng trung gian
+## 7. Filtering Early and Reducing Intermediate Rows
 
-WITH có thể giúp tách các giai đoạn của query, nhưng bản thân WITH không tự làm query nhanh hơn. Lợi ích xuất hiện khi nó đi cùng predicate, aggregation, DISTINCT hoặc LIMIT phù hợp để giảm số dòng được chuyển sang giai đoạn tiếp theo.
+WITH can help separate stages of a query, though WITH by itself does not automatically make a query faster. The benefit comes when it is paired with predicates, aggregation, DISTINCT, or an appropriate LIMIT to shrink the rows passed to the next stage.
 
-Ví dụ lọc Person theo tenant và trạng thái trước khi mở rộng:
+Example: filtering Person by tenant and status before expanding:
 
 ~~~cypher
 MATCH (person:Person {tenantId: $tenantId})
@@ -361,15 +361,15 @@ WHERE team.status = "ACTIVE"
 RETURN person, team
 ~~~
 
-Nếu có index phù hợp trên tenantId/status, planner có thể giảm tập node đầu vào trước traversal. Hãy kiểm tra plan để xác nhận, vì planner có thể tự di chuyển predicate khi an toàn và phù hợp.
+With a suitable index on tenantId/status, the planner can shrink the input node set before traversal. Check the plan to confirm, as the planner can also move predicates automatically when safe and beneficial.
 
-Không đặt LIMIT sớm nếu nó làm thay đổi semantics, ví dụ chỉ lấy 100 Person đầu tiên trong khi nghiệp vụ yêu cầu mọi Person active. Tối ưu phải giữ đúng tập kết quả.
+Do not place LIMIT early if it changes semantics—for instance, taking only the first 100 Person nodes when the business requirement asks for all active Person nodes. Optimizations must preserve exact result sets.
 
-## 8. Sửa truy vấn trong Spring Data Neo4j
+## 8. Fixing Queries in Spring Data Neo4j
 
-Các vấn đề trong execution plan có thể bắt nguồn từ bất kỳ nơi nào tạo Cypher. Hãy kiểm tra cả repository và code gọi client.
+Execution plan issues can originate from anywhere Cypher is produced. Check both repositories and client-calling code.
 
-Repository với @Query:
+Repository with @Query:
 
 ~~~java
 import java.util.Collection;
@@ -394,7 +394,7 @@ public interface PersonRepository extends Neo4jRepository<Person, String> {
 }
 ~~~
 
-Neo4jClient cũng cần dùng parameter binding:
+Neo4jClient should also use parameter binding:
 
 ~~~java
 var people = neo4jClient.query("""
@@ -410,15 +410,15 @@ var people = neo4jClient.query("""
     .all();
 ~~~
 
-Ở ví dụ Neo4jClient, fetch().all() trả về các record dưới dạng map; nếu cần ánh xạ thành entity/DTO, bổ sung fetchAs(...).mappedBy(...) theo kiểu kết quả mong muốn.
+In the Neo4jClient example, fetch().all() returns records as maps; if you need mapping to an entity/DTO, add fetchAs(...).mappedBy(...) matching the desired result type.
 
-Parameter binding giúp tái sử dụng query plan và tách dữ liệu khỏi cấu trúc Cypher. Nó không tự loại bỏ full scan, traversal quá rộng hoặc Cartesian product. Cần tối ưu query shape và schema tương ứng.
+Parameter binding enables query plan reuse and separates data from Cypher structure. It does not by itself eliminate full scans, overly broad traversals, or Cartesian products. Query shapes and schemas must be tuned accordingly.
 
-Với Cypher-DSL, hãy kiểm tra Cypher được render cuối cùng. Đừng chỉ review biểu thức DSL vì pattern rời rạc hoặc điều kiện thiếu vẫn có thể xuất hiện trong câu query cuối.
+With Cypher-DSL, inspect the final rendered Cypher. Do not review only the DSL expression, as disconnected patterns or missing predicates can still appear in the rendered query.
 
-## 9. So sánh trước và sau khi tối ưu
+## 9. Comparing Before and After Optimization
 
-Giả sử query tìm Person theo email ban đầu có plan:
+Suppose a query finding a Person by email initially produces this plan:
 
 ~~~text
 ProduceResults
@@ -426,85 +426,84 @@ ProduceResults
     NodeByLabelScan
 ~~~
 
-Sau khi tạo index và giữ predicate phù hợp, plan có thể trở thành:
+After creating an index and keeping a matching predicate, the plan may become:
 
 ~~~text
 ProduceResults
   NodeIndexSeek
 ~~~
 
-Đây là một thay đổi access path có thể giảm số node cần kiểm tra. Nhưng chỉ số liệu PROFILE mới cho biết mức cải thiện thực tế.
+This is an access path change that can reduce the number of nodes inspected. However, only PROFILE metrics reveal the actual improvement.
 
-Với traversal, so sánh Rows và DB Hits ở operator Expand/VarLengthExpand trước và sau khi giới hạn đúng độ sâu, chỉ rõ relationship type hoặc giảm điểm bắt đầu.
+For traversals, compare Rows and DB Hits at Expand/VarLengthExpand operators before and after properly bounding depth, specifying relationship types, or narrowing starting nodes.
 
-Với Cartesian product, so sánh số Rows trước và sau operator CartesianProduct. Sau khi nối pattern bằng relationship hoặc aggregate hai nhánh độc lập, số dòng trung gian có thể giảm mạnh.
+For Cartesian products, compare Rows before and after the CartesianProduct operator. After linking patterns via a relationship or aggregating two independent branches, intermediate row counts can drop sharply.
 
-Ghi lại cùng một bộ thông tin cho mỗi lần đo:
+Record the same set of details for every measurement:
 
-| Thông tin | Trước tối ưu | Sau tối ưu |
+| Detail | Before Optimization | After Optimization |
 | --- | --- | --- |
-| Query và parameter đại diện | Ghi lại | Giữ nguyên |
-| Operator chính | Scan/Expand/CartesianProduct | Seek/traversal hẹp hơn hoặc plan phù hợp |
-| Rows trung gian | Số liệu PROFILE | Số liệu PROFILE |
-| DB Hits | Số liệu PROFILE | Số liệu PROFILE |
-| Page cache hits/misses | Nếu có | Nếu có |
-| Thời gian thực thi | Đo nhiều lần | Đo nhiều lần |
-| Kích thước kết quả | Số dòng và payload | Phải giữ đúng semantics |
+| Query and representative parameters | Record | Keep identical |
+| Main operator | Scan/Expand/CartesianProduct | Seek/narrower traversal or appropriate plan |
+| Intermediate Rows | PROFILE metric | PROFILE metric |
+| DB Hits | PROFILE metric | PROFILE metric |
+| Page cache hits/misses | If available | If available |
+| Execution time | Measure multiple runs | Measure multiple runs |
+| Result size | Row count and payload | Must preserve semantics |
 
-Đo nhiều lần để giảm ảnh hưởng của cache warm-up và dao động hệ thống. Dùng dữ liệu có quy mô, phân bố degree và cardinality gần production. Không so sánh một lần chạy lạnh với một lần chạy nóng rồi kết luận index đã cải thiện query.
+Measure multiple times to reduce cache warm-up and system jitter effects. Use data whose scale, degree distribution, and cardinality resemble production. Do not compare a cold run with a warm run and conclude that an index improved the query.
 
-## 10. Quy trình chẩn đoán một query chậm
+## 10. Workflow for Diagnosing a Slow Query
 
-1. Lấy đúng Cypher được thực thi và parameter đại diện từ repository, Neo4jClient hoặc Cypher-DSL.
-2. Xác nhận kết quả mong đợi và số dòng đầu ra hợp lý.
-3. Chạy EXPLAIN để xem planner dự định dùng operator nào.
-4. Chạy PROFILE trên query đọc hoặc môi trường an toàn.
-5. Kiểm tra AllNodesScan, NodeByLabelScan, NodeIndexScan và khả năng dùng NodeIndexSeek.
-6. Kiểm tra Expand và VarLengthExpand, số Rows sau mỗi tầng và degree của node bắt đầu.
-7. Kiểm tra CartesianProduct và các pattern không có relationship/điều kiện nối.
-8. Tìm predicate có thể lọc sớm mà không thay đổi semantics.
-9. Thay đổi một yếu tố: index, điểm bắt đầu, độ sâu, relationship type/direction hoặc cách nối pattern.
-10. PROFILE lại với cùng tham số và dữ liệu tương đương.
-11. Đo cả read latency, write cost và dung lượng index nếu thay đổi schema.
-12. Lưu lại query plan và số liệu để theo dõi hồi quy hiệu năng.
+1. Capture the exact executed Cypher and representative parameters from the repository, Neo4jClient, or Cypher-DSL.
+2. Confirm the expected output and reasonable output row count.
+3. Run EXPLAIN to see which operators the planner intends to use.
+4. Run PROFILE on read queries or in a safe environment.
+5. Check for AllNodesScan, NodeByLabelScan, NodeIndexScan, and opportunities for NodeIndexSeek.
+6. Check Expand and VarLengthExpand, Rows after each hop, and starting node degrees.
+7. Check for CartesianProduct and patterns lacking relationships or join predicates.
+8. Identify predicates that can filter earlier without changing semantics.
+9. Change one factor: index, starting point, depth, relationship type/direction, or how patterns are connected.
+10. Re-run PROFILE with the same parameters and equivalent data.
+11. Measure read latency, write cost, and index storage size if the schema changed.
+12. Save the query plan and metrics to track performance regressions.
 
-Nếu query chạy nhanh trên local nhưng chậm ở production, kiểm tra chênh lệch số lượng node, phân bố property, degree, index state, cache và concurrency. Execution plan phụ thuộc dữ liệu và thống kê; cùng một query có thể có chi phí khác nhau giữa hai môi trường.
+If a query runs fast locally but slowly in production, check differences in node counts, property distributions, node degrees, index states, cache sizing, and concurrency. Execution plans depend on data and statistics; the same query can have different costs across two environments.
 
-## 11. Những ngộ nhận thường gặp
+## 11. Common Misconceptions
 
-| Ngộ nhận | Thực tế |
+| Misconception | Reality |
 | --- | --- |
-| Mọi NodeByLabelScan đều phải được thay bằng index | Scan có thể phù hợp với tập nhỏ hoặc query cần phần lớn dữ liệu |
-| Có NodeIndexSeek nghĩa là query đã tối ưu | Các operator phía sau vẫn có thể mở rộng graph hoặc tạo nhiều dòng |
-| Query trả ít kết quả thì chắc chắn rẻ | Có thể đã xử lý lượng dữ liệu trung gian rất lớn |
-| Thêm DISTINCT luôn sửa được Cartesian product | DISTINCT chỉ loại dòng trùng sau khi các dòng đã được tạo và có thể tốn bộ nhớ |
-| Thêm LIMIT ở cuối luôn giảm công việc | Operator phía trước vẫn có thể phải xử lý phần lớn input |
-| Dùng WITH là query tự động nhanh hơn | WITH chỉ hữu ích khi giảm hoặc kiểm soát dòng trung gian |
-| Parameter binding loại bỏ full scan | Binding bảo vệ và tái sử dụng query; index và query shape mới quyết định access path |
-| Traversal càng ít tầng càng tốt trong mọi trường hợp | Độ sâu phải phản ánh đúng nghiệp vụ; cần tối ưu cả degree và điểm bắt đầu |
+| Every NodeByLabelScan must be replaced with an index | A scan can suit small sets or queries needing most of the data |
+| Having NodeIndexSeek means the query is already optimal | Subsequent operators can still expand the graph broadly or emit many rows |
+| A query returning few results is guaranteed to be cheap | It may have processed massive intermediate data |
+| Adding DISTINCT always fixes a Cartesian product | DISTINCT only deduplicates after rows are generated and can consume memory |
+| Adding LIMIT at the end always reduces work | Preceding operators may still process most of the input |
+| Using WITH automatically makes a query faster | WITH helps only when it reduces or controls intermediate rows |
+| Parameter binding eliminates full scans | Binding protects and reuses queries; indexes and query shape govern access paths |
+| Fewer traversal hops is always better in every case | Depth must reflect business rules; degree and starting nodes must also be tuned |
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-Check Exercises
 
-1. AllNodesScan khác NodeByLabelScan và NodeIndexSeek như thế nào?
-2. Vì sao NodeIndexScan vẫn có thể đọc nhiều entry?
-3. Khi nào full scan là lựa chọn hợp lý của planner?
-4. Những yếu tố nào làm variable-length traversal tăng nhanh về chi phí?
-5. Vì sao chỉ rõ relationship type và direction có thể giảm số nhánh được duyệt?
-6. Khi nào nên trả node đích thay vì trả toàn bộ path?
-7. Cartesian product tạo ra bao nhiêu dòng nếu hai đầu vào có m và n dòng?
-8. Làm thế nào để thay Cartesian product bằng relationship pattern đúng domain?
-9. Khi hai tập dữ liệu cần được thống kê độc lập, vì sao aggregate trong subquery hiệu quả hơn tạo mọi cặp?
-10. EXPLAIN và PROFILE khác nhau ở điểm nào?
-11. DB Hits có đồng nghĩa với số lần đọc đĩa không?
-12. Vì sao cần đo lại query bằng cùng parameter và dữ liệu đại diện sau mỗi thay đổi?
+1. How does AllNodesScan differ from NodeByLabelScan and NodeIndexSeek?
+2. Why can NodeIndexScan still read many entries?
+3. When is a full scan a reasonable choice by the planner?
+4. What factors cause variable-length traversal cost to grow rapidly?
+5. Why can specifying relationship type and direction reduce traversed branches?
+6. When should you return target nodes instead of full paths?
+7. How many rows does a Cartesian product generate if two inputs have m and n rows?
+8. How can you replace a Cartesian product with a domain-accurate relationship pattern?
+9. When two datasets need independent statistics, why is aggregating in subqueries more efficient than forming all pairs?
+10. How do EXPLAIN and PROFILE differ?
+11. Are DB Hits synonymous with disk reads?
+12. Why should you re-measure a query with identical parameters and representative data after every change?
 
-Khi hoàn thành bài học, bạn cần đọc được plan để nhận diện scan lớn, traversal quá rộng và Cartesian product; biết chọn điểm bắt đầu, relationship pattern và cách lọc phù hợp; đồng thời chứng minh thay đổi bằng số liệu PROFILE. Đây là nền tảng để tối ưu truy vấn Cypher được gọi từ repository, Neo4jClient và các thành phần khác của Spring Data Neo4j.
+By completing this lesson, you should be able to read plans to spot large scans, overly broad traversals, and Cartesian products; choose appropriate starting points, relationship patterns, and filters; and validate changes with PROFILE metrics. This forms the foundation for tuning Cypher queries executed from repositories, Neo4jClient, and other Spring Data Neo4j components.
 
-## Tài liệu tham khảo
+## References
 
 - [Neo4j Cypher Manual – Query tuning](https://neo4j.com/docs/cypher-manual/current/planning-and-tuning/)
 - [Neo4j Cypher Manual – Execution plans](https://neo4j.com/docs/cypher-manual/current/planning-and-tuning/execution-plans/)
 - [Neo4j Cypher Manual – Indexes](https://neo4j.com/docs/cypher-manual/current/indexes/)
 - [Neo4j Cypher Manual – Variable-length patterns](https://neo4j.com/docs/cypher-manual/current/patterns/variable-length-patterns/)
 - [Spring Data Neo4j – Custom queries and repositories](https://docs.spring.io/spring-data/neo4j/reference/repositories/query-methods-details.html)
-

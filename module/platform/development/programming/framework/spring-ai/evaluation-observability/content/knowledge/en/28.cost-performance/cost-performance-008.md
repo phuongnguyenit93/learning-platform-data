@@ -1,388 +1,388 @@
-# Đánh giá chi phí lưu trữ log, metric và trace
+# Evaluating Log, Metric, and Trace Storage Costs
 
-Khi ứng dụng Spring AI tăng traffic, chi phí observability có thể tăng nhanh dù chi phí gọi model không đổi. Mỗi request tạo log, span và metric; một thay đổi nhỏ như thêm `request_id` vào label metric có thể làm số time series tăng đột biến. Log được index để tìm kiếm nhanh thường tốn nhiều dung lượng hơn kích thước event ban đầu. Trace có nhiều span, còn hệ thống metrics có thể giữ hàng triệu mẫu mỗi ngày.
+As a Spring AI application's traffic grows, observability costs can surge even if model invocation costs stay flat. Every request generates logs, spans, and metrics; a small change like adding `request_id` to metric labels can cause time series counts to explode. Logs indexed for fast search often consume more storage than the raw event size. Traces carry multiple spans, while metric backends may store millions of samples every day.
 
-Muốn kiểm soát chi phí, cần biết dữ liệu nào đang được tạo, tốc độ ingest, kích thước sau nén, chi phí index, số bản sao, thời hạn lưu và tần suất truy vấn. Không thể chỉ lấy kích thước file log nhân số ngày retention để dự báo toàn bộ chi phí.
+To control costs, you need to know what data is being generated, ingestion rates, compressed sizes, indexing overhead, replica counts, retention periods, and query frequencies. You cannot simply multiply raw log file size by retention days to forecast the entire bill.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Ước tính dung lượng log, metric và trace từ traffic và cấu hình instrumentation.
-- Phân tích cardinality của metrics và tác động của label có giá trị biến thiên cao.
-- Tính chi phí ingest, index, hot storage, archive, replica và truy vấn.
-- Chọn sampling, aggregation, downsampling và retention phù hợp.
-- Thiết kế pipeline lọc và nén dữ liệu trước khi gửi đến observability backend.
-- Đọc dashboard dung lượng để tìm nguồn tăng trưởng bất thường và tối ưu có kiểm soát.
+- Estimate log, metric, and trace volumes from traffic and instrumentation configs.
+- Analyze metric cardinality and the impact of high-variance label values.
+- Calculate ingestion, indexing, hot storage, archive, replica, and query costs.
+- Choose appropriate sampling, aggregation, downsampling, and retention strategies.
+- Design pipelines to filter and compress data before sending it to the observability backend.
+- Read capacity dashboards to pinpoint abnormal growth sources and optimize safely.
 
-## 1. Các thành phần tạo nên chi phí observability
+## 1. Components Driving Observability Costs
 
-Một nền tảng observability thường có nhiều khoản phí riêng. Cần xác định mô hình tính phí của backend đang sử dụng vì một số dịch vụ tính theo GB ingest, một số tính theo active series, span, dung lượng lưu hoặc truy vấn.
+An observability platform typically has several distinct cost items. Determine the billing model of your backend, since some services bill by GB ingested, while others bill by active series, spans, stored volume, or queries.
 
-| Thành phần | Chi phí phát sinh từ | Yếu tố làm tăng chi phí |
+| Component | Cost source | Factors that increase cost |
 |---|---|---|
-| Log ingestion | Dữ liệu gửi vào backend | Nhiều event/request, event lớn, log debug, payload lặp |
-| Log indexing | Phân tích và lập chỉ mục field để tìm kiếm | Nhiều field index, field có cardinality cao, index retention dài |
-| Metrics ingestion | Số mẫu và active time series | Scrape interval ngắn, nhiều label, histogram bucket |
-| Trace ingestion | Số trace/span được thu thập | Nhiều span/request, sampling cao, attribute lớn |
-| Hot storage | Dữ liệu cần truy vấn nhanh | Retention dài, replica, index và metadata |
-| Archive storage | Dữ liệu giữ lâu với tần suất truy cập thấp | Nhiều bản sao, lifecycle không xóa, truy xuất archive |
-| Query/compute | Dashboard, ad hoc query, alert và export | Query rộng, nhiều dashboard refresh nhanh, scan dữ liệu lớn |
-| Network/replication | Truyền dữ liệu giữa vùng hoặc cụm | Cross-region, egress, collector và replica |
+| Log ingestion | Data sent into the backend | Many events/request, large events, debug logs, repeated payloads |
+| Log indexing | Parsing and indexing fields for search | Many indexed fields, high-cardinality fields, long index retention |
+| Metrics ingestion | Sample counts and active time series | Short scrape intervals, many labels, histogram buckets |
+| Trace ingestion | Collected traces/spans | Many spans/request, high sampling rate, large attributes |
+| Hot storage | Data requiring fast query access | Long retention, replicas, indexes, and metadata |
+| Archive storage | Long-term data queried infrequently | Multiple copies, missing deletion lifecycles, archive restores |
+| Query/compute | Dashboards, ad hoc queries, alerts, and exports | Broad queries, fast dashboard refreshes, large data scans |
+| Network/replication | Data transfer across regions or clusters | Cross-region traffic, egress, collectors, and replicas |
 
-Phân biệt **ingest cost** với **storage cost**. Nếu nhà cung cấp tính phí theo GB ingest, giảm retention có thể giảm dung lượng lưu nhưng không giảm phí ingest. Ngược lại, nếu tính theo active series, giảm label cardinality có thể giảm chi phí ngay cả khi tổng số request không đổi.
+Distinguish **ingest cost** from **storage cost**. If a vendor bills by GB ingested, shortening retention reduces stored volume without lowering ingestion fees. Conversely, if billing is by active series, reducing label cardinality lowers costs even when request volume stays unchanged.
 
-## 2. Ước tính dung lượng log
+## 2. Estimating Log Volume
 
-Log thường được tính theo số event và kích thước trung bình của mỗi event. Công thức cơ bản:
+Logs are typically estimated from event counts and average event size. Basic formula:
 
 \[
 V_{log/day} = R \times E \times S \times 86\,400
 \]
 
-Trong đó:
+Where:
 
-- (R): số request mỗi giây.
-- (E): số event log trung bình trên một request.
-- (S): kích thước trung bình mỗi event tính bằng byte.
-- (86\,400): số giây trong một ngày.
+- (R): requests per second.
+- (E): average log events per request.
+- (S): average size per event in bytes.
+- (86\,400): seconds in a day.
 
-Nếu có event nền không gắn với request như scheduler, health check hoặc batch job, cộng riêng lượng event đó. Cần đo kích thước event thực tế sau serialization vì JSON field name, timestamp, trace context và metadata cũng chiếm dung lượng.
+If background events exist outside user requests—such as schedulers, health checks, or batch jobs—add their volume separately. Measure actual serialized event size, because JSON field names, timestamps, trace contexts, and metadata also consume space.
 
-### 2.1. Ví dụ tính log ingest
+### 2.1. Log Ingest Calculation Example
 
-Giả sử dịch vụ xử lý trung bình 25 request/giây, mỗi request tạo 4 event và mỗi event có kích thước 1,2 KB:
+Suppose a service handles an average of 25 requests/second, each request emits 4 events, and each event averages 1.2 KB:
 
 \[
 25 \times 4 \times 1.2\text{ KB} \times 86\,400
-= 10.368\text{ GB/ngày}
+= 10.368\text{ GB/day}
 \]
 
-Trong 30 ngày, dữ liệu thô vào khoảng:
+Over 30 days, raw data volume is roughly:
 
 \[
 10.368 \times 30 = 311.04\text{ GB}
 \]
 
-Đây là dung lượng event trước nén và index. Backend có thể lưu dữ liệu nén nhỏ hơn, nhưng cũng có thể tạo thêm index, metadata và replica. Dùng số đo từ backend để hiệu chỉnh dự báo, không mặc định mọi log có tỷ lệ nén giống nhau.
+This is event volume before compression and indexing. Backends may compress stored data smaller, yet also add indexes, metadata, and replicas. Calibrate forecasts using actual measurements from your backend rather than assuming uniform compression across all logs.
 
-### 2.2. Những yếu tố làm log lớn bất ngờ
+### 2.2. Factors That Make Logs Unexpectedly Large
 
-- Ghi toàn bộ prompt, câu hỏi, câu trả lời hoặc context RAG ở nhiều chặng.
-- Ghi stack trace lặp lại ở nhiều lớp cho cùng một exception.
-- Bật `DEBUG` hoặc `TRACE` trên package rộng trong production.
-- Ghi từng token hoặc từng chunk của response streaming.
-- Lưu object JSON lớn, header không cần thiết hoặc field lặp lại.
-- Index quá nhiều field, đặc biệt field có giá trị duy nhất theo request.
+- Logging full prompts, questions, answers, or RAG contexts across multiple stages.
+- Logging duplicate stack traces across multiple layers for the same exception.
+- Enabling `DEBUG` or `TRACE` across broad packages in production.
+- Logging individual tokens or chunks during streaming responses.
+- Logging large JSON objects, unnecessary headers, or repeated fields.
+- Indexing too many fields, especially fields unique per request.
 
-Với ứng dụng Spring AI, log vận hành nên giữ metadata như `request_id`, `trace_id`, model, prompt version, index version, token usage, status và duration. Payload cần tái hiện nên có kho lưu riêng, quyền truy cập và retention phù hợp; log thường chỉ giữ `evidence_ref`.
+For Spring AI applications, operational logs should carry metadata such as `request_id`, `trace_id`, model, prompt version, index version, token usage, status, and duration. Payloads needed for reproduction belong in a dedicated store with proper access controls and retention; logs should usually carry only an `evidence_ref`.
 
-## 3. Ước tính dung lượng metrics và cardinality
+## 3. Estimating Metric Volume and Cardinality
 
-Metrics khác log: hệ thống lưu các mẫu số theo thời gian cho mỗi time series. Một time series được xác định bởi tên metric và tập label. Số active series có thể tăng rất nhanh khi thêm label mới.
+Metrics differ from logs: the system stores numeric samples over time for each time series. A time series is identified by the metric name and its label set. Active series counts can explode when a new label is introduced.
 
-Ví dụ metric `spring_ai_request_duration_seconds` với các label:
+Example metric `spring_ai_request_duration_seconds` with labels:
 
 ```text
-model = 3 giá trị
-operation = 4 giá trị
-status = 3 giá trị
-environment = 2 giá trị
+model = 3 values
+operation = 4 values
+status = 3 values
+environment = 2 values
 ```
 
-Số series tối đa theo tích Descartes của các label trên là:
+The maximum series count from the Cartesian product of these labels is:
 
 \[
 3 \times 4 \times 3 \times 2 = 72\text{ series}
 \]
 
-Nếu thêm `tenant_id` với 5.000 giá trị, số series lý thuyết tăng lên:
+Adding `tenant_id` with 5,000 values raises the theoretical series count to:
 
 \[
 72 \times 5\,000 = 360\,000\text{ series}
 \]
 
-Một label tưởng như hữu ích để lọc dashboard có thể làm tăng active series hàng nghìn lần. Không dùng `request_id`, `trace_id`, `conversation_id`, email, user ID, document ID hoặc câu hỏi làm label metrics. Các giá trị này phù hợp với log hoặc trace có quyền truy cập phù hợp.
+A label that looks handy for dashboard filtering can multiply active series by thousands. Never use `request_id`, `trace_id`, `conversation_id`, email, user ID, document ID, or question text as metric labels. Those belong in access-controlled logs or traces.
 
-### 3.1. Tính số mẫu theo scrape interval
+### 3.1. Calculating Samples by Scrape Interval
 
-Với pull-based metrics, số mẫu thô mỗi ngày có thể ước tính:
+For pull-based metrics, daily raw sample count can be estimated as:
 
 \[
 Samples/day = ActiveSeries \times \frac{86\,400}{ScrapeIntervalSeconds}
 \]
 
-Ví dụ có 1.500 active series và scrape mỗi 15 giây:
+For example, with 1,500 active series scraped every 15 seconds:
 
 \[
-1\,500 \times \frac{86\,400}{15} = 8.64\text{ triệu mẫu/ngày}
+1\,500 \times \frac{86\,400}{15} = 8.64\text{ million samples/day}
 \]
 
-Nếu scrape mỗi 5 giây, số mẫu tăng gấp ba. Một số backend tính phí theo active series thay vì số mẫu, nhưng scrape interval vẫn ảnh hưởng đến ingest, network và dung lượng lưu. Hãy kiểm tra mô hình tính phí cụ thể.
+Scraping every 5 seconds triples the sample count. Some backends bill by active series rather than sample count, yet scrape intervals still affect ingestion, network traffic, and storage footprint. Check the specific billing model.
 
-Nếu chỉ dùng giả định đơn giản 16 byte cho mỗi sample:
+Using a simple assumption of 16 bytes per sample:
 
 \[
-8.64\text{ triệu} \times 16\text{ byte} = 138.24\text{ MB/ngày}
+8.64\text{ million} \times 16\text{ bytes} = 138.24\text{ MB/day}
 \]
 
-Con số này chỉ là payload mẫu thô để minh họa phép tính. Storage engine thực tế cần thêm timestamp encoding, index, chunk metadata, replication và overhead; compression cũng có thể làm giảm dung lượng. Không dùng 16 byte/sample làm cam kết dung lượng backend.
+This figure represents only raw sample payload to illustrate the math. Real storage engines add timestamp encoding, indexes, chunk metadata, replication, and overhead, while compression can shrink storage. Never treat 16 bytes/sample as a backend storage guarantee.
 
-### 3.2. Histogram làm tăng số series
+### 3.2. Histograms Multiply Series Counts
 
-Histogram thường tạo nhiều bucket cho mỗi tổ hợp label, cộng thêm series `_sum` và `_count`. Nếu một metric histogram có 12 bucket và 72 tổ hợp label, số series có thể xấp xỉ:
+Histograms typically create multiple buckets per label combination, plus `_sum` and `_count` series. If a histogram metric has 12 buckets and 72 label combinations, total series can approach:
 
 \[
 72 \times (12 + 2) = 1\,008\text{ series}
 \]
 
-Số bucket thực tế phụ thuộc cấu hình và backend. Histogram rất hữu ích để tính percentile như p95, nhưng cần chọn bucket phù hợp SLO. Không bật histogram cho mọi metric nếu không có nhu cầu phân tích phân phối.
+Exact bucket counts depend on configuration and backend. Histograms are invaluable for computing percentiles like p95, so pick buckets aligned with SLOs. Do not enable histograms on every metric unless distribution analysis is truly needed.
 
-### 3.3. Quy tắc thiết kế label
+### 3.3. Label Design Rules
 
-| Label phù hợp | Label cần tránh |
+| Appropriate labels | Labels to avoid |
 |---|---|
-| `model` với danh sách model giới hạn | `request_id` |
-| `operation` như `chat`, `embedding`, `rerank` | `conversation_id` |
-| `status` như `success`, `error`, `rate_limited` | `user_id`, email |
-| `environment` như `dev`, `staging`, `prod` | `document_id`, `chunk_id` |
-| `tenant_tier` như `free`, `standard`, `enterprise` | `prompt_text`, URL có ID biến thiên |
-| `error_type` từ danh sách mã hữu hạn | Exception message nguyên văn |
+| `model` from a bounded model list | `request_id` |
+| `operation` such as `chat`, `embedding`, `rerank` | `conversation_id` |
+| `status` such as `success`, `error`, `rate_limited` | `user_id`, email |
+| `environment` such as `dev`, `staging`, `prod` | `document_id`, `chunk_id` |
+| `tenant_tier` such as `free`, `standard`, `enterprise` | `prompt_text`, URLs with variable IDs |
+| `error_type` from a finite code list | Verbatim exception messages |
 
-Nếu cần phân tích theo tenant cụ thể, truy vấn log hoặc billing/usage store có kiểm soát. Có thể dùng tenant tier hoặc nhóm đã phân loại làm label metric.
+When per-tenant analysis is required, query access-controlled logs or billing/usage stores. You can use tenant tiers or bounded tenant groups as metric labels.
 
-## 4. Ước tính dung lượng trace
+## 4. Estimating Trace Volume
 
-Một trace có thể gồm nhiều span: nhận request, truy xuất, embedding, gọi model, tool call, retry và post-processing. Kích thước trace phụ thuộc số span, attribute, event và sampling rate.
+A trace can include multiple spans: request ingress, retrieval, embedding, model calls, tool calls, retries, and post-processing. Trace size depends on span count, attributes, events, and sampling rate.
 
 \[
 V_{trace/day} = R \times P \times N_s \times S_s \times 86\,400
 \]
 
-Trong đó:
+Where:
 
-- (R): request mỗi giây.
-- (P): tỷ lệ trace được giữ lại, từ 0 đến 1.
-- (N_s): số span trung bình mỗi trace.
-- (S_s): kích thước trung bình mỗi span.
+- (R): requests per second.
+- (P): fraction of traces retained, from 0 to 1.
+- (N_s): average spans per trace.
+- (S_s): average size per span.
 
-Giả sử 25 request/giây, lấy mẫu 10% trace, mỗi trace có 8 span và mỗi span trung bình 1 KB:
+Assume 25 requests/second, 10% trace sampling, 8 spans per trace, and 1 KB average span size:
 
 \[
 25 \times 0.10 \times 8 \times 1\text{ KB} \times 86\,400
-= 1.728\text{ GB/ngày}
+= 1.728\text{ GB/day}
 \]
 
-Trong 30 ngày, dung lượng span thô xấp xỉ 51,84 GB. Đây chưa tính index, metadata, replica và overhead của trace backend.
+Over 30 days, raw span volume is roughly 51.84 GB, excluding indexes, metadata, replicas, and trace backend overhead.
 
-### 4.1. Sampling trace có chủ đích
+### 4.1. Intentional Trace Sampling
 
-Head-based sampling quyết định giữ trace ngay khi bắt đầu request. Cách này đơn giản và kiểm soát dung lượng tốt, nhưng có thể bỏ lỡ trace lỗi nếu quyết định lấy mẫu không phù hợp.
+Head-based sampling decides whether to keep a trace as soon as the request begins. It is simple and bounds volume well, but it can drop error traces if sampled out upfront.
 
-Tail-based sampling quyết định sau khi collector nhận đủ trace, dựa trên status, latency hoặc attribute. Có thể giữ toàn bộ trace lỗi, trace chậm và chỉ một phần trace thành công. Đổi lại, collector cần buffer, memory và khả năng gom các span cùng trace trước khi quyết định.
+Tail-based sampling decides after the collector receives the full trace, using status, latency, or attributes. It can retain all error traces, slow traces, and a small fraction of healthy traces. In exchange, collectors require buffers, memory, and routing to gather all spans of a trace before deciding.
 
-Một policy tham khảo:
+A reference policy:
 
-- Giữ 100% trace có lỗi đã phân loại hoặc vượt ngưỡng latency.
-- Giữ 5–10% trace thành công theo sampling ngẫu nhiên.
-- Giữ tỷ lệ cao hơn trong staging hoặc canary khi cần đánh giá release.
-- Giới hạn số span, attribute và event trên mỗi trace.
-- Không ghi nội dung prompt, response hoặc toàn bộ tài liệu vào span attribute.
+- Retain 100% of traces with classified errors or latency threshold breaches.
+- Retain 5–10% of successful traces via random sampling.
+- Retain higher percentages in staging or canary environments during release evaluations.
+- Cap maximum spans, attributes, and events per trace.
+- Never attach prompts, responses, or full documents as span attributes.
 
-Tỷ lệ trên chỉ là ví dụ. Nếu traffic lớn, 100% trace lỗi cũng có thể tạo tải cao khi lỗi lan rộng. Cần có giới hạn dung lượng, ưu tiên trace và cảnh báo khi collector buffer gần đầy. Không được để sampling làm mất log lỗi hoặc metric tổng hợp cần cho SLO.
+These percentages are illustrative. Under heavy traffic, keeping 100% of error traces during a cascading failure can still overload collectors. Enforce volume limits, trace prioritization, and alerts when collector buffers fill up. Never let sampling drop error logs or aggregate metrics required for SLOs.
 
-## 5. Tính tổng dung lượng và chi phí lưu trữ
+## 5. Calculating Total Volume and Storage Costs
 
-Sau khi ước tính ba nguồn dữ liệu, có thể tính dung lượng thô:
+Once all three telemetry sources are estimated, raw daily volume is:
 
 \[
 V_{raw/day} = V_{log/day} + V_{metric/day} + V_{trace/day}
 \]
 
-Metric backend thường lưu theo block và nén theo thời gian; không phải mọi hệ thống đều có thể ước lượng bằng byte/sample cố định. Để lập ngân sách sơ bộ, có thể dùng số đo ingest và storage thực tế của backend sau một giai đoạn chạy thử.
+Metric backends typically store blocks with time-series compression; not every system can be estimated using a fixed bytes-per-sample constant. For preliminary budgeting, calibrate against actual ingest and storage measurements from a pilot run.
 
-### 5.1. Ví dụ tổng hợp
+### 5.1. Combined Example
 
-Sử dụng các giả định ở trên:
+Using the assumptions above:
 
-| Nguồn | Dung lượng thô/ngày | Dung lượng thô/30 ngày |
+| Source | Raw volume/day | Raw volume/30 days |
 |---|---:|---:|
-| Logs | 10,368 GB | 311,04 GB |
-| Metrics | 0,138 GB | 4,15 GB |
-| Traces | 1,728 GB | 51,84 GB |
-| **Tổng** | **12,234 GB** | **367,027 GB** |
+| Logs | 10.368 GB | 311.04 GB |
+| Metrics | 0.138 GB | 4.15 GB |
+| Traces | 1.728 GB | 51.84 GB |
+| **Total** | **12.234 GB** | **367.027 GB** |
 
-Tổng chính xác theo các số chưa làm tròn là khoảng **12,23424 GB/ngày** và **367,0272 GB/30 ngày**. Bảng được làm tròn đến ba chữ số thập phân; khi lập ngân sách hãy giữ số chính xác trong bảng tính.
+The exact unrounded total is roughly **12.23424 GB/day** and **367.0272 GB/30 days**. The table rounds to three decimal places; keep unrounded values in your budgeting spreadsheets.
 
-### 5.2. Từ dung lượng thô đến physical storage
+### 5.2. From Raw Volume to Physical Storage
 
-Dung lượng backend có thể ước tính theo:
+Backend footprint can be approximated as:
 
 \[
 V_{physical} \approx V_{raw} \times C \times I \times R_p
 \]
 
-Trong đó:
+Where:
 
-- (C): tỷ lệ dung lượng sau nén so với dữ liệu thô.
-- (I): hệ số index và metadata; nếu biểu diễn overhead theo tỷ lệ, ví dụ 0,4 thì hệ số nhân là 1,4.
-- (R_p): hệ số replica hoặc bản sao lưu được tính vào storage.
+- (C): post-compression ratio relative to raw data.
+- (I): index and metadata multiplier; e.g., 40% overhead gives a factor of 1.4.
+- (R_p): replica or backup copy factor counted toward storage.
 
-Các hệ số này phụ thuộc backend, loại dữ liệu, cấu hình và cách nhà cung cấp tính phí. Với SaaS, giá ingest và retention có thể đã bao gồm một phần overhead; không nhân thêm nếu bảng giá đã tính sẵn.
+These factors depend on the backend, data type, configuration, and vendor billing rules. For SaaS platforms, ingest and retention prices may already bundle part of this overhead; do not multiply again if pricing already accounts for it.
 
-### 5.3. Mô hình chi phí tổng thể
+### 5.3. Overall Cost Model
 
-Một mô hình ngân sách tổng quát:
+A general budget model:
 
 \[
 Cost_{total} = Cost_{ingest} + Cost_{hot} + Cost_{archive} + Cost_{query} + Cost_{network}
 \]
 
-Ví dụ:
+For example:
 
-- `Cost_ingest`: GB log/trace ingest hoặc active metric series theo bảng giá.
-- `Cost_hot`: GB-month ở storage có index và truy vấn nhanh.
-- `Cost_archive`: GB-month ở storage rẻ hơn và phí restore/query.
-- `Cost_query`: compute, scan, dashboard refresh, alert evaluation hoặc export.
-- `Cost_network`: replication, cross-region transfer và egress.
+- `Cost_ingest`: GB of logs/traces ingested or active metric series per price list.
+- `Cost_hot`: GB-months in fast, indexed, queryable storage.
+- `Cost_archive`: GB-months in cheaper cold storage plus restore/query fees.
+- `Cost_query`: compute, scans, dashboard refreshes, alert evaluations, or exports.
+- `Cost_network`: replication, cross-region transfers, and egress.
 
-Đừng lấy một mức giá GB duy nhất nhân tổng dung lượng rồi xem đó là toàn bộ hóa đơn. Hãy tách cost driver theo từng loại dữ liệu và đối chiếu với invoice/backend usage report.
+Never multiply a single per-GB rate by total volume and assume that represents the full bill. Separate cost drivers by telemetry type and reconcile against invoices/backend usage reports.
 
-## 6. Lưu trữ nóng, lạnh và retention theo mục đích
+## 6. Hot Storage, Cold Archive, and Purpose-Driven Retention
 
-Hot storage dành cho dữ liệu cần tìm kiếm nhanh trong vận hành hằng ngày. Archive phù hợp với dữ liệu còn mục đích lưu giữ nhưng ít truy vấn. Aggregation hoặc downsampling phù hợp với metrics cần xem xu hướng dài hạn.
+Hot storage serves data requiring fast queries in daily operations. Archives fit data retained for compliance or long-term reference with rare queries. Aggregation or downsampling fits metrics needed for long-term trend analysis.
 
-| Dữ liệu | Hot tier | Tier dài hạn | Cách giảm dung lượng |
+| Data | Hot tier | Long-term tier | Volume reduction methods |
 |---|---|---|---|
-| Logs | Event đã lọc, index field cần thiết | Archive nén hoặc xóa khi hết mục đích | Giảm event lặp, bỏ payload, giảm index field |
-| Metrics | Độ phân giải đầy đủ trong cửa sổ vận hành | Downsample theo phút/giờ hoặc giữ aggregate | Giảm cardinality, scrape interval phù hợp |
-| Traces | Trace lỗi/chậm và sample thành công | Thường chỉ giữ metadata tổng hợp hoặc archive có mục đích | Sampling, giới hạn span/attribute, retention ngắn |
+| Logs | Filtered events, essential indexed fields | Compressed archive or delete when purpose expires | Cut duplicate events, drop payloads, trim indexed fields |
+| Metrics | Full resolution over operational window | Downsample to minutes/hours or keep aggregates | Cut cardinality, tune scrape intervals |
+| Traces | Error/slow traces and sampled successes | Usually keep aggregate metadata or targeted archives | Sampling, cap spans/attributes, short retention |
 
-Không phải mọi dữ liệu đều cần archive. Nếu payload hoặc trace chi tiết không còn mục đích, xóa theo policy thường phù hợp hơn lưu lạnh vô thời hạn. Bản sao, backup, export và cache cũng phải nằm trong vòng đời dữ liệu.
+Not all data belongs in an archive. Once detailed payloads or traces outlive their purpose, policy-driven deletion is usually better than indefinite cold storage. Copies, backups, exports, and caches must also follow the data lifecycle.
 
-## 7. Tối ưu pipeline trước khi gửi dữ liệu
+## 7. Optimizing the Pipeline Before Sending Data
 
-Giảm dữ liệu ở collector hoặc ứng dụng trước khi ingest thường rẻ hơn lọc sau khi đã trả phí ingest. Một pipeline hợp lý có thể thực hiện:
+Trimming data in the application or collector before ingestion is usually far cheaper than filtering after paying ingestion fees. A well-structured pipeline performs:
 
-1. **Normalize:** chuẩn hóa tên field, timestamp, severity và resource attributes.
-2. **Redact:** loại bỏ secret, dữ liệu cá nhân và payload không được phép.
-3. **Filter:** bỏ health check hoặc event lặp không có giá trị điều tra.
-4. **Aggregate:** tổng hợp event lặp thành counter/summary khi phù hợp.
-5. **Sample:** áp dụng sampling có kiểm soát cho trace hoặc debug event.
-6. **Batch/compress:** gom batch và nén trước khi gửi.
-7. **Route:** chuyển audit, log vận hành, trace và metric đến backend hoặc tier phù hợp.
+1. **Normalize:** standardize field names, timestamps, severities, and resource attributes.
+2. **Redact:** strip secrets, personal data, and disallowed payloads.
+3. **Filter:** drop health checks or repetitive events with no diagnostic value.
+4. **Aggregate:** roll repetitive events into counters/summaries where appropriate.
+5. **Sample:** apply controlled sampling to traces or debug events.
+6. **Batch/compress:** batch and compress payloads before shipping.
+7. **Route:** send audit records, operational logs, traces, and metrics to the right backend or tier.
 
-### 7.1. Giảm log mà không mất bằng chứng
+### 7.1. Reducing Logs Without Losing Evidence
 
-Với mỗi chặng Spring AI, ghi một event hoàn tất có cấu trúc thay vì nhiều câu log trùng lặp. Ví dụ một `ai.model.completed` có thể chứa model, prompt version, token usage, finish reason, retry count và duration. Nếu cần điều tra sâu, dùng `trace_id` để mở span tương ứng.
+For each Spring AI stage, emit a single structured completion event instead of multiple redundant log lines. For instance, one `ai.model.completed` event can hold model, prompt version, token usage, finish reason, retry count, and duration. When deeper inspection is needed, use `trace_id` to jump to the corresponding span.
 
-Không ghi lại toàn bộ `ChatRequest`, `ChatResponse`, `Prompt`, message history, tool arguments hoặc retrieved document chỉ để tiện debug. Hãy dùng allowlist field. Nếu cần payload, lưu riêng và chỉ ghi `evidence_ref` trong event.
+Do not log entire `ChatRequest`, `ChatResponse`, `Prompt`, message histories, tool arguments, or retrieved documents merely for debugging convenience. Use a field allowlist. When payloads are required, store them separately and log only an `evidence_ref`.
 
-### 7.2. Giảm metrics cardinality
+### 7.2. Reducing Metric Cardinality
 
-- Dùng label có miền giá trị hữu hạn.
-- Không thêm label từ input người dùng hoặc ID sinh theo request.
-- Giới hạn số model, operation và error type được phép xuất thành label.
-- Chỉ bật histogram cho metric cần percentile.
-- Tăng scrape interval với metric ít biến động nếu yêu cầu vận hành cho phép.
-- Dùng recording rule để tổng hợp query tốn kém và dashboard dài hạn.
+- Use labels with finite value domains.
+- Never attach labels derived from user inputs or per-request generated IDs.
+- Cap the set of models, operations, and error types allowed as labels.
+- Enable histograms only for metrics requiring percentiles.
+- Lengthen scrape intervals for slow-changing metrics when operational needs allow.
+- Use recording rules to pre-aggregate expensive queries and long-range dashboards.
 
-Trước khi thêm label mới, ước tính số series bằng tích số giá trị có thể có của tất cả label. Theo dõi active series và churn; một label có thể có ít giá trị cùng lúc nhưng thay đổi liên tục vẫn gây churn và tăng chi phí.
+Before adding any new label, estimate series count as the Cartesian product of all label value counts. Monitor active series and churn; even a label with few simultaneous values can drive up churn and costs if values rotate constantly.
 
-### 7.3. Tối ưu traces
+### 7.3. Optimizing Traces
 
-- Tạo span cho operation có ý nghĩa: retrieval, model call, tool call và dependency.
-- Không tạo span cho từng token hoặc từng dòng xử lý nhỏ nếu không cần.
-- Giữ attribute hữu ích như model, operation, status và retry count.
-- Tránh gắn prompt, response, user ID hoặc tài liệu vào span attribute.
-- Dùng parent-child span và trace context thay vì sao chép metadata lớn ở mọi span.
-- Áp dụng tail sampling nếu cần giữ lỗi/chậm và collector đủ năng lực.
+- Create spans for meaningful operations: retrieval, model calls, tool calls, and downstream dependencies.
+- Do not create spans for individual tokens or trivial helper steps unnecessarily.
+- Keep helpful attributes such as model, operation, status, and retry count.
+- Avoid attaching prompts, responses, user IDs, or documents as span attributes.
+- Use parent-child spans and trace context instead of duplicating bulky metadata across every span.
+- Apply tail sampling when keeping error/slow traces and collector capacity supports it.
 
-## 8. Theo dõi ngân sách observability
+## 8. Monitoring the Observability Budget
 
-Một dashboard chi phí observability nên hiển thị:
+An observability cost dashboard should display:
 
-| Panel | Chỉ số |
+| Panel | Metrics |
 |---|---|
-| Ingest volume | GB log/ngày, spans/ngày, metric samples/ngày |
-| Active cardinality | Active series, series mới, label churn |
+| Ingest volume | Log GB/day, spans/day, metric samples/day |
+| Active cardinality | Active series, new series, label churn |
 | Storage footprint | Hot GB, archive GB, index GB, replica GB |
-| Retention | Dữ liệu theo tuổi, số ngày còn giữ, backlog xóa |
-| Query usage | Query count, scan bytes, dashboard refresh và query latency |
-| Cost | Ingest cost, hot/archive cost, query/network cost, tổng theo service |
-| Top contributors | Logger/package, service, environment hoặc dataset chiếm nhiều dung lượng |
+| Retention | Data by age, remaining retention days, deletion backlog |
+| Query usage | Query count, bytes scanned, dashboard refreshes, and query latency |
+| Cost | Ingest cost, hot/archive cost, query/network cost, totals by service |
+| Top contributors | Loggers/packages, services, environments, or datasets consuming the most volume |
 
-Theo dõi cả mức hiện tại và tốc độ tăng. Ví dụ, active series tăng 30% sau một release có thể chỉ ra một label mới bị thêm vào metric. Log ingest tăng gấp đôi trong khi request rate không đổi có thể do debug logging, event duplication hoặc payload vô tình được ghi.
+Monitor both absolute levels and growth rates. For example, a 30% jump in active series after a release likely signals a newly introduced metric label. Log ingest doubling while request rates remain flat points to debug logging, event duplication, or accidental payload logging.
 
-### 8.1. Phân bổ chi phí theo service
+### 8.1. Allocating Costs by Service
 
-Để phân bổ chi phí, gắn resource attribute có miền giá trị hữu hạn như `service.name`, `environment`, `team` hoặc `deployment`. Có thể dùng tenant tier thay cho tenant ID. Tránh đưa thông tin định danh hoặc dữ liệu cá nhân vào resource attribute.
+To allocate costs, attach bounded-cardinality resource attributes such as `service.name`, `environment`, `team`, or `deployment`. You can use `tenant_tier` instead of `tenant_id`. Avoid putting identifying information or personal data in resource attributes.
 
-Nếu nhiều service dùng chung collector/backend, hãy xác định tỷ lệ phân bổ cho ingest, storage và query. Có thể phân bổ theo GB ingest, active series hoặc tỷ lệ query compute. Ghi rõ phương pháp phân bổ vì một service có thể tạo nhiều dữ liệu nhưng ít query, service khác tạo ít dữ liệu nhưng truy vấn nặng.
+When multiple services share a collector or backend, define allocation keys for ingest, storage, and queries. You can allocate by GB ingested, active series, or query compute share. Document the allocation rule, because one service may emit heavy telemetry with few queries while another emits light telemetry with heavy querying.
 
-## 9. Ví dụ phân tích một đợt tăng chi phí
+## 9. Example Analysis of a Cost Spike
 
-Sau khi triển khai release mới của trợ lý Spring AI, hóa đơn observability tăng 45% trong khi số request chỉ tăng 5%. Dashboard cho thấy:
+After deploying a new release of the Spring AI assistant, the observability bill jumped 45% while request volume grew only 5%. Dashboards showed:
 
-- Log ingest tăng 70%.
-- Active metric series tăng 2,5 lần.
-- Trace ingest tăng 15%.
-- Hot storage tăng 30%.
+- Log ingest increased 70%.
+- Active metric series grew 2.5x.
+- Trace ingest increased 15%.
+- Hot storage grew 30%.
 
-Điều tra lần lượt:
+Investigate step by step:
 
-1. So sánh log event/request trước và sau release. Nếu tăng mạnh, kiểm tra logger mới hoặc log lặp trong retry loop.
-2. So sánh schema metric. Tìm label mới có giá trị biến thiên cao như `conversation_id` hoặc `document_id`.
-3. Kiểm tra trace span/request và sampling rate. Nếu tăng ít, trace không phải nguồn chi phí chính.
-4. Kiểm tra index field, replica và retention để hiểu vì sao hot storage tăng.
-5. Kiểm tra dashboard query có scan toàn bộ thời gian hoặc refresh quá thường xuyên không.
-6. Ước tính tác động của việc bỏ label, giảm event lặp và chuyển dữ liệu cũ sang archive.
-7. Triển khai thay đổi theo từng bước và theo dõi chi phí cùng khả năng điều tra sau tối ưu.
+1. Compare log events/request before and after the release. If it spiked, inspect new loggers or duplicate logging inside retry loops.
+2. Diff metric schemas. Look for newly added high-variance labels such as `conversation_id` or `document_id`.
+3. Inspect trace spans/request and sampling rates. Small growth indicates traces are not the primary cost driver.
+4. Check indexed fields, replicas, and retention to explain hot storage growth.
+5. Check whether dashboard queries scan full time ranges or refresh excessively fast.
+6. Estimate savings from dropping the offending label, trimming duplicate events, and archiving older data.
+7. Roll out changes incrementally and verify both cost and diagnostic capability post-optimization.
 
-Không giảm sampling hoặc xóa log một cách mù quáng chỉ để làm hóa đơn giảm. Trước khi thay đổi, xác định tín hiệu cần cho SLO, incident response, security audit và evaluation. Sau tối ưu, kiểm tra một sự cố mô phỏng để bảo đảm người vận hành vẫn tìm được request và trace liên quan.
+Never slash sampling or delete logs blindly just to shrink the bill. Before modifying pipelines, identify which signals are essential for SLOs, incident response, security audits, and evaluations. After optimizing, run a simulated incident drill to confirm operators can still locate affected requests and traces.
 
-## 10. Các sai lầm thường gặp
+## 10. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ tính dung lượng log thô | Bỏ sót index, replica, metadata và query cost | Đo physical storage và invoice thực tế |
-| Dùng ID duy nhất làm metric label | Cardinality tăng rất nhanh | Đưa ID vào log/trace; metric dùng label hữu hạn |
-| Scrape quá thường xuyên | Tăng sample và network không cần thiết | Chọn interval theo nhu cầu freshness |
-| Bật mọi histogram bucket | Nhân số active series | Chỉ bật histogram cho SLO/percentile cần thiết |
-| Giữ 100% trace thành công ở traffic lớn | Trace ingest và storage tăng cao | Sampling có chủ đích, giữ lỗi/chậm theo policy |
-| Ghi prompt và context vào mọi span | Span lớn, rủi ro dữ liệu và chi phí cao | Dùng metadata và evidence reference |
-| Chỉ giảm retention | Giảm storage nhưng không nhất thiết giảm ingest | Tối ưu nguồn phát và mô hình billing |
-| Archive nhưng không đặt lifecycle | Dữ liệu tiếp tục tích lũy | Đặt thời hạn cuối và kiểm tra xóa |
-| Tối ưu chi phí mà không kiểm thử điều tra | Mất bằng chứng khi xảy ra incident | Thực hiện incident drill sau mỗi thay đổi lớn |
+| Estimating only raw log size | Misses indexes, replicas, metadata, and query costs | Measure physical storage and actual invoices |
+| Using unique IDs as metric labels | Cardinality explodes rapidly | Keep IDs in logs/traces; use bounded labels in metrics |
+| Scraping overly aggressively | Unnecessary sample and network growth | Pick intervals matching freshness needs |
+| Enabling all histogram buckets | Multiplies active series | Enable histograms only for required SLO/percentiles |
+| Keeping 100% of success traces at high traffic | Trace ingest and storage balloon | Sample intentionally; retain error/slow traces per policy |
+| Logging prompts and contexts in every span | Bloated spans, data risk, and high cost | Store metadata and evidence references |
+| Cutting retention alone | Shrinks storage without cutting ingest fees | Optimize emission sources and check billing model |
+| Archiving without a deletion lifecycle | Data accumulates forever | Enforce final expiration and verify deletion |
+| Cutting costs without testing investigations | Missing evidence during incidents | Run incident drills after major changes |
 
-## 11. Bài tập thực hành
+## 11. Practice Exercise
 
-Một ứng dụng Spring AI xử lý 25 request/giây. Mỗi request tạo 4 log event, trung bình 1,2 KB/event. Hệ thống có 1.500 active metric series, scrape interval 15 giây. Mỗi request tạo 8 span, mỗi span trung bình 1 KB và trace sampling hiện tại là 10%.
+A Spring AI application processes 25 requests/second. Each request produces 4 log events averaging 1.2 KB/event. The system has 1,500 active metric series with a 15-second scrape interval. Each request generates 8 spans averaging 1 KB each, and current trace sampling is 10%.
 
-Hãy thực hiện:
+Perform the following:
 
-1. Tính log ingest thô mỗi ngày và dung lượng 30 ngày.
-2. Tính số metric samples mỗi ngày. Nếu giả định 16 byte/sample, ước tính dung lượng thô trước overhead.
-3. Tính trace ingest mỗi ngày và 30 ngày.
-4. Tính tổng dung lượng thô, sau đó liệt kê các yếu tố cần cộng thêm để ước tính physical storage.
-5. Đề xuất thay đổi để giảm 30% chi phí mà vẫn giữ được trace lỗi, metric SLO và bằng chứng điều tra.
-6. Xác định label metric có rủi ro cardinality cao và thay thế bằng cách nào.
-7. Xây dựng dashboard theo dõi ingest, active series, hot/archive storage, retention và query cost.
-8. Đề xuất một incident drill để xác minh tối ưu không làm mất khả năng truy vết.
+1. Calculate raw daily log ingest and 30-day volume.
+2. Calculate daily metric samples. Assuming 16 bytes/sample, estimate raw payload volume before overhead.
+3. Calculate daily and 30-day trace ingest.
+4. Compute total raw volume, then list the multipliers needed to estimate physical storage.
+5. Propose changes to cut costs by 30% while keeping error traces, SLO metrics, and diagnostic evidence.
+6. Identify high-cardinality metric label risks and how to replace them.
+7. Design a dashboard tracking ingest, active series, hot/archive storage, retention, and query costs.
+8. Propose an incident drill to verify optimizations did not break traceability.
 
-**Tiêu chí tự kiểm tra:** mọi phép tính có đơn vị và giả định rõ ràng; phân biệt raw ingest với physical storage; nhận diện được cardinality, index, replica và query cost; và mỗi biện pháp tiết kiệm đều có cách kiểm tra ảnh hưởng đến chất lượng observability.
+**Self-verification criteria:** every calculation states clear units and assumptions; raw ingest is distinguished from physical storage; cardinality, indexing, replication, and query costs are accounted for; and every cost-saving measure has a check for its impact on observability quality.
 
-## 12. Checklist trước khi đưa observability vào production
+## 12. Pre-Production Observability Checklist
 
-- [ ] Đã đo request rate, event/request, span/request và active metric series.
-- [ ] Đã ước tính log, metric và trace ingest theo ngày/tháng.
-- [ ] Đã kiểm tra mô hình billing: ingest, active series, storage, query và network.
-- [ ] Metrics labels có cardinality hữu hạn và không chứa ID request/user.
-- [ ] Histogram chỉ bật cho metric cần percentile.
-- [ ] Trace sampling giữ lỗi/chậm theo policy và có giới hạn collector buffer.
-- [ ] Log và span không chứa payload nhạy cảm hoặc dữ liệu lặp không cần thiết.
-- [ ] Compression, batch, index field và replica đã được tính trong dự báo.
-- [ ] Hot/archive tier có lifecycle và thời hạn xóa cuối cùng.
-- [ ] Dashboard hiển thị ingest, active series, storage, retention và cost theo service.
-- [ ] Có cảnh báo cho ingest spike, cardinality churn và backlog xóa.
-- [ ] Có incident drill sau khi thay đổi sampling, retention hoặc schema metric.
+- [ ] Request rate, events/request, spans/request, and active metric series are measured.
+- [ ] Daily and monthly log, metric, and trace ingest volumes are estimated.
+- [ ] Billing model is verified across ingest, active series, storage, queries, and network.
+- [ ] Metric labels have bounded cardinality and contain no request/user IDs.
+- [ ] Histograms are enabled only on metrics requiring percentiles.
+- [ ] Trace sampling retains error/slow traces per policy and bounds collector buffers.
+- [ ] Logs and spans exclude sensitive payloads and unnecessary duplicate data.
+- [ ] Compression, batching, indexed fields, and replicas are factored into forecasts.
+- [ ] Hot/archive tiers have lifecycles and final deletion dates.
+- [ ] Dashboards show ingest, active series, storage, retention, and cost per service.
+- [ ] Alerts exist for ingest spikes, cardinality churn, and deletion backlogs.
+- [ ] Incident drills run after changing sampling, retention, or metric schemas.
 
-Chi phí observability được quyết định từ lúc dữ liệu được tạo, không chỉ ở bước lưu trữ. Khi đo đúng log event rate, metric cardinality, span volume và chi phí backend, nhóm phát triển có thể giảm dữ liệu thừa, chọn tier và sampling phù hợp, đồng thời giữ đủ bằng chứng để vận hành và đánh giá chất lượng ứng dụng Spring AI.
+Observability costs are decided the moment telemetry is emitted, not only at storage time. By accurately measuring log event rates, metric cardinality, span volumes, and backend billing drivers, engineering teams can eliminate redundant telemetry, choose suitable tiers and sampling, and still retain the evidence needed to operate and evaluate Spring AI applications.

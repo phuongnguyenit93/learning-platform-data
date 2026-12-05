@@ -1,40 +1,40 @@
-# Kiểm thử event publication metric
+# Testing Event Publication Metrics
 
-## 1. Vì sao cần kiểm thử event publication metric?
+## 1. Why Test Event Publication Metrics?
 
-Trong chương **Kiểm thử** của học phần **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**, chúng ta tìm hiểu cách xác minh các metrics mà Spring Modulith ghi nhận khi application module publish domain event. Khi ứng dụng có các module như `order`, `payment` và `inventory`, event publication là một cách quan trọng để các module giao tiếp mà không cần phụ thuộc trực tiếp vào implementation của nhau.
+In the **Testing** chapter of the **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY** module, we learn how to verify the metrics that Spring Modulith records when application modules publish domain events. When an application has modules such as `order`, `payment`, and `inventory`, event publication is a key way for modules to communicate without depending directly on each other's implementations.
 
-Spring Modulith cung cấp observability metrics để đếm các domain event được publish. Những counter này giúp trả lời các câu hỏi vận hành:
+Spring Modulith provides observability metrics to count published domain events. These counters help answer operational questions:
 
-- Module nào đang phát event?
-- Loại event nào xuất hiện nhiều?
-- Tần suất publish event có tăng bất thường sau một lần triển khai không?
-- Một luồng nghiệp vụ có phát event đúng như kỳ vọng không?
-- Custom tags có được thêm vào counter riêng của event không?
+- Which module is publishing events?
+- Which event types occur most frequently?
+- Did event publishing frequency spike unexpectedly after a deployment?
+- Does a business flow publish events as expected?
+- Are custom tags added to an event's individual counter?
 
-Kiểm thử metric cần xác nhận **sự kiện được publish làm counter tăng đúng** và các tag nhận diện module/event có giá trị mong đợi. Một bài test như vậy bổ sung cho kiểm thử nghiệp vụ event publication, đồng thời giúp phát hiện lỗi cấu hình observability trước khi triển khai dashboard.
+Metric testing needs to verify that **publishing an event increments the counters accurately** and that tags identifying the module and event carry the expected values. Such tests complement business-level event publication testing while catching observability configuration errors before deploying dashboards.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-1. Hiểu hai counter event publication do Spring Modulith đăng ký.
-2. Phân biệt metric đếm event được publish với Event Publication Registry theo dõi listener lifecycle.
-3. Cấu hình observability support và MeterRegistry trong ứng dụng.
-4. Viết integration test kiểm tra aggregate counter và counter theo từng event type.
-5. Kiểm thử custom tags bằng `ModulithEventMetricsCustomizer`.
-6. Xác minh metrics qua Actuator và Prometheus exposition.
-7. Xử lý counter tích lũy, async listener, test context và cardinality.
-8. Chẩn đoán khi event đã được publish nhưng metric không xuất hiện.
+1. Understand the two event publication counters registered by Spring Modulith.
+2. Distinguish event publication count metrics from the Event Publication Registry that tracks listener lifecycles.
+3. Configure observability support and MeterRegistry in the application.
+4. Write integration tests verifying both the aggregate counter and per-event-type counters.
+5. Test custom tags using `ModulithEventMetricsCustomizer`.
+6. Verify metrics through Actuator and Prometheus exposition.
+7. Handle cumulative counters, async listeners, test contexts, and cardinality.
+8. Diagnose cases where an event is published but metrics do not appear.
 
-## 2. Event publication metric đo điều gì?
+## 2. What Do Event Publication Metrics Measure?
 
-Spring Modulith observability đăng ký hai dạng counter cho domain events được publish trong ứng dụng.
+Spring Modulith observability registers two counter forms for domain events published in an application.
 
-| Metric | Ý nghĩa | Low-cardinality tags |
+| Metric | Meaning | Low-cardinality tags |
 | --- | --- | --- |
-| `module.events.published` | Counter tổng hợp các event publication | `module.event.type`, `module.identifier`, `module.name` |
-| `module.events.published.$moduleIdentifier.$simpleEventTypeName` | Counter riêng cho một event type trong module | `module.identifier`, `module.name` |
+| `module.events.published` | Aggregate counter of event publications | `module.event.type`, `module.identifier`, `module.name` |
+| `module.events.published.$moduleIdentifier.$simpleEventTypeName` | Dedicated counter for an event type within a module | `module.identifier`, `module.name` |
 
-Ví dụ, module `order` publish event `OrderCompleted`. Hai counter tương ứng có thể được biểu diễn như sau:
+For example, suppose the `order` module publishes the `OrderCompleted` event. The two corresponding counters can be represented as follows:
 
 ```text
 module.events.published
@@ -49,39 +49,39 @@ module.events.published.order.OrderCompleted
   count = 1
 ```
 
-Counter tổng hợp giúp phân tích event publication trên toàn ứng dụng hoặc lọc theo module/event type. Counter riêng theo event giúp xem một loại domain event cụ thể mà không cần dựa vào tag event type của metric tổng hợp.
+The aggregate counter helps analyze event publications across the whole application or filter by module/event type. The per-event counter makes it easy to inspect a specific domain event type without relying on the event type tag of the aggregate metric.
 
-Tên metric riêng được ghép từ technical module identifier và simple event type name. Khi xây dựng test, hãy dùng đúng identifier thực tế mà Spring Modulith phát hiện từ package/module arrangement.
+The dedicated metric name is composed of the technical module identifier and the simple event type name. When writing tests, use the exact identifier detected by Spring Modulith from your package/module arrangement.
 
-### 2.1. Metric là counter, không phải timer
+### 2.1. The Metric Is a Counter, Not a Timer
 
-Event publication metrics là counter. Giá trị tăng khi event được publish; bản thân counter không đo:
-- Thời gian listener xử lý event.
-- Số listener xử lý thành công.
-- Số event đang chờ.
-- Số lần retry hoặc số publication bị abandon.
-- Thời gian từ lúc publish đến lúc listener hoàn thành.
+Event publication metrics are counters. Their value increases when an event is published; the counter itself does not measure:
+- How long listeners take to process the event.
+- How many listeners succeeded.
+- How many events are pending.
+- Retry counts or abandoned publication counts.
+- Latency from publication to listener completion.
 
-Có thể dùng `rate()` hoặc `increase()` trên counter trong Prometheus để tính tốc độ hoặc tổng lượng event theo một khoảng thời gian. Counter không thay thế tracing/timer nếu cần đo latency của listener. Nếu cần theo dõi trạng thái xử lý, hãy dùng Event Publication Registry hoặc metric nghiệp vụ riêng.
+You can use `rate()` or `increase()` on the counter in Prometheus to compute rates or total event volume over a time window. A counter does not replace tracing/timers when you need to measure listener latency. To track processing status, use the Event Publication Registry or dedicated business metrics.
 
-### 2.2. Metric publication và Event Publication Registry khác nhau
+### 2.2. Publication Metrics and the Event Publication Registry Are Different
 
-Đây là hai cơ chế có mục đích khác nhau:
+These two mechanisms serve different purposes:
 
-| Cơ chế | Theo dõi điều gì? | Dùng khi |
+| Mechanism | What does it track? | When to use |
 | --- | --- | --- |
-| Event publication metric | Số lượng domain event được publish | Dashboard, trend, throughput và alert |
-| Event Publication Registry | Trạng thái publication đối với từng transactional listener | Theo dõi pending, processing, completed, failed và resubmission |
+| Event publication metric | Number of published domain events | Dashboards, trends, throughput, and alerts |
+| Event Publication Registry | Publication status per transactional listener | Tracking pending, processing, completed, failed, and resubmissions |
 
-Trong Spring Modulith 2.x, publication có lifecycle như `PUBLISHED`, `PROCESSING`, `COMPLETED`, `FAILED`, `RESUBMITTED` và `ABANDONED` (trạng thái ABANDONED từ 2.2). Metric tổng hợp không thay thế các trạng thái này.
+In Spring Modulith 2.x, a publication has a lifecycle such as `PUBLISHED`, `PROCESSING`, `COMPLETED`, `FAILED`, `RESUBMITTED`, and `ABANDONED` (the ABANDONED state was added in 2.2). Aggregate metrics do not replace these states.
 
-Ví dụ: counter `module.events.published` tăng khi order phát `OrderCompleted`. Điều đó không chứng minh listener inventory đã xử lý thành công. Muốn xác minh listener hoàn tất, hãy kiểm tra publication registry hoặc kết quả nghiệp vụ tương ứng.
+For example: the `module.events.published` counter increments when order publishes `OrderCompleted`. That does not prove the inventory listener succeeded. To verify listener completion, check the publication registry or the corresponding business outcome.
 
-## 3. Chuẩn bị dependency và MeterRegistry
+## 3. Preparing Dependencies and MeterRegistry
 
-### 3.1. Bật Spring Modulith observability
+### 3.1. Enabling Spring Modulith Observability
 
-Có thể dùng Spring Modulith Insight starter để đưa actuator và observability support vào ứng dụng:
+You can use the Spring Modulith Insight starter to bring actuator and observability support into the application:
 
 ```groovy
 dependencies {
@@ -94,7 +94,7 @@ dependencies {
 
     runtimeOnly "org.springframework.modulith:spring-modulith-starter-insight"
 
-    // Nếu cần xuất metrics qua Prometheus.
+    // If exporting metrics to Prometheus is needed.
     runtimeOnly "io.micrometer:micrometer-registry-prometheus"
 
     testImplementation "org.springframework.boot:spring-boot-starter-test"
@@ -102,13 +102,13 @@ dependencies {
 }
 ```
 
-Dùng phiên bản Spring Modulith BOM tương thích với dòng Spring Boot của dự án. Insight starter bao gồm observability support; ứng dụng vẫn cần MeterRegistry phù hợp và có thể thêm exporter/registry theo nền tảng monitoring.
+Use a Spring Modulith BOM version compatible with your project's Spring Boot line. The Insight starter includes observability support; the application still needs an appropriate MeterRegistry and can add exporters/registries depending on the monitoring platform.
 
-Nếu chỉ cần event metrics mà không cần module actuator, có thể dùng `spring-modulith-observability-core` ở runtime thay cho Insight starter. Không cần khai báo cả hai nếu Insight starter đã đưa observability core vào dependency graph.
+If you only need event metrics without the module actuator, you can use `spring-modulith-observability-core` at runtime instead of the Insight starter. You do not need to declare both if the Insight starter already pulls observability core into the dependency graph.
 
-### 3.2. Thêm API khi cần customizer
+### 3.2. Adding the API When a Customizer Is Needed
 
-Nếu ứng dụng muốn tùy chỉnh counter theo event type, thêm `spring-modulith-observability-api` ở compile scope:
+If the application needs to customize counters per event type, add `spring-modulith-observability-api` at compile scope:
 
 ```groovy
 dependencies {
@@ -116,26 +116,26 @@ dependencies {
 }
 ```
 
-Artifact này cung cấp API `ModulithEventMetricsCustomizer` để cấu hình custom tags hoặc cách tạo counter cho một loại event. Việc thêm customizer không thay thế observability core runtime.
+This artifact provides the `ModulithEventMetricsCustomizer` API to configure custom tags or counter creation for an event type. Adding the customizer API does not replace observability core runtime.
 
-### 3.3. MeterRegistry trong test
+### 3.3. MeterRegistry in Tests
 
-Spring Boot auto-configures MeterRegistry khi có Micrometer registry trên classpath. Trong integration test, có thể inject `MeterRegistry` để kiểm tra counter trực tiếp. Nếu test profile không có registry nào, hãy bổ sung một registry test như `SimpleMeterRegistry` hoặc cấu hình registry riêng trong test context.
+Spring Boot auto-configures a MeterRegistry when a Micrometer registry is on the classpath. In integration tests, you can inject `MeterRegistry` to inspect counters directly. If a test profile has no registry, add a test registry such as `SimpleMeterRegistry` or configure a dedicated registry in the test context.
 
-Ví dụ test chỉ cần đọc giá trị counter:
+Example when a test only needs to read counter values:
 
 ```java
 @Autowired
 MeterRegistry meterRegistry;
 ```
 
-Không nên tạo một registry riêng trong test rồi kiểm tra registry đó nếu ứng dụng thực tế lại ghi metrics vào một registry khác. Hãy inject đúng bean mà instrumentation đang sử dụng.
+Do not create a separate registry in the test and assert against it if the application actually records metrics into a different registry. Always inject the exact bean used by instrumentation.
 
-## 4. Chuẩn bị module và domain event mẫu
+## 4. Preparing a Sample Module and Domain Event
 
-Giả sử ứng dụng có root package `com.acme.shop` và module `order` nằm trong `com.acme.shop.order`. Module này publish `OrderCompleted` khi đơn hàng hoàn tất.
+Suppose the application has root package `com.acme.shop` and an `order` module in `com.acme.shop.order`. This module publishes `OrderCompleted` when an order completes.
 
-Có thể đánh dấu lớp khởi động của ứng dụng bằng `@Modulithic` để khai báo rõ root package mà Spring Modulith dùng để phát hiện application modules:
+You can annotate the application's main class with `@Modulithic` to explicitly declare the root package Spring Modulith uses to detect application modules:
 
 ```java
 package com.acme.shop;
@@ -148,7 +148,7 @@ import org.springframework.modulith.Modulithic;
 public class ShopApplication {}
 ```
 
-### 4.1. Khai báo event
+### 4.1. Declaring the Event
 
 ```java
 package com.acme.shop.order;
@@ -161,7 +161,7 @@ public record OrderCompleted(
 ) {}
 ```
 
-Đặt enum ở file riêng `SalesChannel.java` trong cùng package:
+Place the enum in a separate file `SalesChannel.java` in the same package:
 
 ```java
 package com.acme.shop.order;
@@ -171,9 +171,9 @@ public enum SalesChannel {
 }
 ```
 
-`SalesChannel` là enum có số giá trị hữu hạn. Ví dụ này sẽ dùng nó làm custom metric tag ở phần sau.
+`SalesChannel` is an enum with a finite set of values. This example will use it later as a custom metric tag.
 
-### 4.2. Publish event từ service thuộc module
+### 4.2. Publishing the Event from a Module Service
 
 ```java
 package com.acme.shop.order;
@@ -193,17 +193,17 @@ public class OrderManagement {
     }
 
     public void complete(UUID orderId, SalesChannel channel) {
-        // Các bước chuyển trạng thái đơn hàng được thực hiện ở đây.
+        // Order state transition steps are executed here.
         events.publishEvent(new OrderCompleted(orderId, channel));
     }
 }
 ```
 
-Trong test, gọi `OrderManagement.complete(…)` để event được publish từ một component thuộc module `order`. Cách này giúp Spring Modulith có ngữ cảnh module phù hợp để gắn identifier và name vào metric.
+In tests, call `OrderManagement.complete(…)` so the event is published from a component belonging to the `order` module. This gives Spring Modulith the appropriate module context to attach identifier and name tags to the metric.
 
-Nếu event được publish từ một test helper nằm ngoài package/module hoặc từ một component không được quản lý bởi Spring, kết quả module metadata có thể không giống luồng chạy thật. Hãy test qua entry point nghiệp vụ của module.
+If an event is published from a test helper outside the module package or from a non-Spring-managed component, the resulting module metadata may differ from the real execution path. Always test through the module's business entry point.
 
-Để minh họa tương tác giữa hai module, module inventory có thể đăng ký listener cho event này:
+To illustrate interaction between two modules, the inventory module can register a listener for this event:
 
 ```java
 package com.acme.shop.inventory;
@@ -217,18 +217,18 @@ class InventoryManagement {
 
     @ApplicationModuleListener
     void on(OrderCompleted event) {
-        // Xử lý nghiệp vụ tồn kho.
+        // Inventory business processing.
     }
 }
 ```
 
-Trong ứng dụng thực tế, `@ApplicationModuleListener` thường xử lý event sau transaction commit. Integration test chỉ kiểm tra publication counter không cần chờ listener hoàn tất; nếu kiểm tra side effect tồn kho, hãy cấu hình transaction và chờ kết quả listener riêng.
+In real applications, `@ApplicationModuleListener` typically processes events after transaction commit. Integration tests checking only publication counters do not need to wait for the listener to finish; if testing inventory side effects, configure transactions and wait for listener outcomes separately.
 
-## 5. Kiểm thử aggregate counter và per-event counter
+## 5. Testing Aggregate and Per-Event Counters
 
-Integration test nên khởi động application context thật để observability auto-configuration, module detection, event publisher và MeterRegistry cùng hoạt động.
+Integration tests should start a real application context so observability auto-configuration, module detection, event publisher, and MeterRegistry work together.
 
-### 5.1. Viết integration test
+### 5.1. Writing the Integration Test
 
 ```java
 package com.acme.shop.order;
@@ -295,27 +295,27 @@ class OrderEventMetricsIntegrationTests {
 }
 ```
 
-Test này xác minh hai điều:
-- Counter tổng hợp tăng một đơn vị cho event `OrderCompleted` thuộc module `order`.
-- Counter riêng của `OrderCompleted` trong module `order` cũng tăng một đơn vị.
+This test verifies two things:
+- The aggregate counter increases by one for the `OrderCompleted` event belonging to the `order` module.
+- The dedicated counter for `OrderCompleted` in the `order` module also increases by one.
 
-Tên tag và giá trị phải khớp với module metadata thực tế. Nếu module có display name khác `Order`, điều đó không ảnh hưởng đến truy vấn trong ví dụ vì test lọc bằng `module.identifier`.
+Tag names and values must match actual module metadata. If the module has a display name other than `Order`, that does not affect the query in this example because the test filters by `module.identifier`.
 
-### 5.2. Vì sao so sánh delta thay vì giá trị tuyệt đối?
+### 5.2. Why Compare Deltas Instead of Absolute Values?
 
-MeterRegistry thường sống cùng application context. Nếu nhiều test dùng chung context, counter có thể đã được tăng bởi test trước. Vì vậy, đừng luôn khẳng định counter phải bằng đúng `1`.
+MeterRegistry usually lives as long as the application context. If multiple tests share the same context, a counter may already have been incremented by an earlier test. Therefore, do not always assert that the counter equals exactly `1`.
 
-Cách an toàn là:
-1. Đọc giá trị trước khi thực hiện hành động.
-2. Gọi đúng một lần nghiệp vụ publish event.
-3. Đọc lại counter.
-4. Kiểm tra hiệu số tăng đúng một đơn vị.
+A safe approach is:
+1. Read the value before performing the action.
+2. Call the business action that publishes the event once.
+3. Read the counter again.
+4. Assert that the difference increased by exactly one.
 
-Nếu test yêu cầu trạng thái ban đầu hoàn toàn sạch, có thể dùng context riêng hoặc làm mới context cho test class. Không reset registry dùng chung giữa các test song song vì có thể ảnh hưởng test khác.
+If a test requires a completely clean initial state, use a separate context or refresh the context for that test class. Do not reset a shared registry across parallel tests because it can interfere with other tests.
 
-### 5.3. Kiểm tra nhiều lần publish
+### 5.3. Testing Multiple Publications
 
-Có thể mở rộng test để publish hai event và xác minh delta là hai:
+You can extend the test to publish two events and verify a delta of two:
 
 ```java
 double before = count(
@@ -336,13 +336,13 @@ double after = count(
 assertThat(after - before).isEqualTo(2.0);
 ```
 
-Không đưa `orderId` vào tag chỉ để phân biệt hai event. Mỗi ID mới sẽ tạo một time series mới và làm tăng cardinality.
+Do not put `orderId` into a tag just to distinguish two events. Each new ID creates a new time series and increases cardinality.
 
-## 6. Kiểm thử custom tags với ModulithEventMetricsCustomizer
+## 6. Testing Custom Tags with ModulithEventMetricsCustomizer
 
-Spring Modulith cho phép thêm tags vào counter riêng của event type bằng `ModulithEventMetricsCustomizer`. Đây là cách phù hợp khi dashboard cần phân nhóm theo một thuộc tính nghiệp vụ có số giá trị giới hạn, ví dụ channel, region tier hoặc event category.
+Spring Modulith allows adding tags to an event type's individual counter via `ModulithEventMetricsCustomizer`. This is appropriate when dashboards need to group by a business attribute with a bounded set of values, such as channel, region tier, or event category.
 
-### 6.1. Khai báo customizer
+### 6.1. Declaring the Customizer
 
 ```java
 package com.acme.shop.observability;
@@ -367,13 +367,13 @@ class EventMetricsConfiguration {
 }
 ```
 
-Customizer ở ví dụ này thêm `sales_channel` vào counter riêng của `OrderCompleted`. Giá trị chỉ có `WEB` hoặc `STORE` nên cardinality có giới hạn.
+The customizer in this example adds `sales_channel` to the dedicated counter of `OrderCompleted`. Since the values are only `WEB` or `STORE`, cardinality is bounded.
 
-Theo API, `customize(Class, BiConsumer)` nhận event instance và `Counter.Builder` đã được khởi tạo theo event type. Có overload khác nhận `Function` để tùy chỉnh cách tạo builder. Nếu chỉ thêm tags, overload `BiConsumer` là đủ.
+According to the API, `customize(Class, BiConsumer)` receives the event instance and a `Counter.Builder` initialized for the event type. Another overload accepts a `Function` to customize how the builder is created. If you are only adding tags, the `BiConsumer` overload is sufficient.
 
-### 6.2. Kiểm thử custom tag
+### 6.2. Testing the Custom Tag
 
-Bổ sung assertion cho counter riêng:
+Add an assertion for the individual counter:
 
 ```java
 double before = count(
@@ -393,22 +393,22 @@ double after = count(
 assertThat(after - before).isEqualTo(1.0);
 ```
 
-Counter tổng hợp `module.events.published` giữ bộ tag chuẩn của nó. Customizer được tài liệu Spring Modulith mô tả để làm giàu **individual event metrics**. Vì vậy hãy kiểm tra custom tag trên meter riêng của event type.
+The aggregate counter `module.events.published` keeps its standard tag set. The customizer is documented by Spring Modulith to enrich **individual event metrics**. Therefore, check custom tags on the dedicated meter for the event type.
 
-### 6.3. Chọn custom tag có cardinality thấp
+### 6.3. Choosing Low-Cardinality Custom Tags
 
-Nên dùng các thuộc tính:
-- Có tập giá trị nhỏ và được kiểm soát.
-- Có ý nghĩa phân tích trên dashboard.
-- Không thay đổi liên tục theo từng event.
-- Không chứa thông tin nhận dạng hoặc dữ liệu nhạy cảm.
+Use attributes that:
+- Have a small, controlled set of values.
+- Provide analytical meaning on dashboards.
+- Do not change continuously per event.
+- Contain no identifying or sensitive data.
 
-Không nên dùng `orderId`, email, customer ID, UUID, request ID hoặc payload làm metric tag. Những giá trị đó có thể khác nhau ở gần như mỗi event và khiến số time series tăng nhanh.
-## 7. Kiểm thử event publication bằng PublishedEvents
+Do not use `orderId`, email, customer ID, UUID, request ID, or payload as metric tags. Those values can differ on nearly every event and cause the number of time series to grow rapidly.
+## 7. Testing Event Publication with PublishedEvents
 
-`PublishedEvents` và event publication metrics kiểm tra hai khía cạnh khác nhau. `PublishedEvents` xác minh event nghiệp vụ có được phát ra hay không; MeterRegistry xác minh counter observability có tăng hay không.
+`PublishedEvents` and event publication metrics test two different aspects. `PublishedEvents` verifies whether a business event was published; MeterRegistry verifies whether observability counters incremented.
 
-Ví dụ dùng `@ApplicationModuleTest`:
+Example using `@ApplicationModuleTest`:
 
 ```java
 package com.acme.shop.order;
@@ -439,13 +439,13 @@ class OrderModuleEventTests {
 }
 ```
 
-Đây là module test tập trung vào event publication. Nó không tự xác minh metric counter. Nếu muốn kiểm tra cả hai trong cùng test, cần cấu hình observability và inject MeterRegistry; với bài kiểm thử metrics, full application context thường thuận tiện hơn để bảo đảm instrumentation được auto-configure.
+This is a module test focused on event publication. It does not automatically verify metric counters. If you want to test both in the same test, you need to configure observability and inject MeterRegistry; for metric tests, a full application context is usually more convenient to ensure instrumentation is auto-configured.
 
-## 8. Xác minh qua Actuator và Prometheus
+## 8. Verifying Through Actuator and Prometheus
 
-### 8.1. Expose metrics endpoint
+### 8.1. Exposing Metrics Endpoints
 
-Để kiểm tra trực tiếp trên môi trường chạy, expose endpoint metrics và Prometheus:
+To inspect directly in a running environment, expose the metrics and Prometheus endpoints:
 
 ```yaml
 management:
@@ -455,39 +455,39 @@ management:
         include: "health,metrics,prometheus"
 ```
 
-Trong production, chỉ expose endpoint theo chính sách bảo mật của hệ thống. Không mở management endpoint công khai chỉ để kiểm tra metric.
+In production, expose endpoints only according to the system's security policy. Do not open management endpoints publicly just to check metrics.
 
-### 8.2. Đọc aggregate counter qua Actuator
+### 8.2. Reading the Aggregate Counter via Actuator
 
-Gọi endpoint:
+Call the endpoint:
 
 ```bash
 curl "http://localhost:8080/actuator/metrics/module.events.published"
 ```
 
-Có thể lọc theo module và event type:
+You can filter by module and event type:
 
 ```bash
 curl "http://localhost:8080/actuator/metrics/module.events.published?tag=module.identifier:order&tag=module.event.type:OrderCompleted"
 ```
 
-Response metrics endpoint thường chứa:
-- Tên metric.
-- Measurement có statistic `COUNT`.
-- Giá trị counter.
-- Danh sách available tags và các giá trị có thể lọc.
+The metrics endpoint response typically includes:
+- Metric name.
+- Measurement with statistic `COUNT`.
+- Counter value.
+- List of available tags and filterable values.
 
-Để xem counter riêng của event, dùng tên metric tương ứng:
+To inspect the per-event counter, use its corresponding metric name:
 
 ```bash
 curl "http://localhost:8080/actuator/metrics/module.events.published.order.OrderCompleted"
 ```
 
-Nếu endpoint trả 404, hãy kiểm tra observability support, tên metric thực tế và registry đã đăng ký meter hay chưa.
+If the endpoint returns 404, check observability support, the actual metric name, and whether the registry has registered the meter.
 
-### 8.3. Kiểm tra Prometheus exposition
+### 8.3. Checking Prometheus Exposition
 
-Khi dùng Prometheus registry, endpoint `/actuator/prometheus` xuất metric theo tên và tag đã được chuẩn hóa. Ví dụ aggregate counter có dạng gần như sau:
+When using the Prometheus registry, the `/actuator/prometheus` endpoint outputs metrics with normalized names and tags. For example, the aggregate counter looks roughly like:
 
 ```text
 module_events_published_total{
@@ -497,129 +497,129 @@ module_events_published_total{
 } 1.0
 ```
 
-Micrometer chuyển dấu chấm trong tên metric/tag thành định dạng phù hợp với Prometheus. Hãy kiểm tra output thật của phiên bản registry đang dùng trước khi viết PromQL hoặc alert rule.
+Micrometer converts dots in metric/tag names into Prometheus-compatible formatting. Check the actual output of the registry version in use before writing PromQL queries or alert rules.
 
-## 9. Kiểm thử khi listener bất đồng bộ
+## 9. Testing When Listeners Are Asynchronous
 
-Một module có thể publish event và module khác xử lý bằng `@ApplicationModuleListener`. Listener thường được xử lý theo cơ chế transactional/asynchronous của Spring Modulith.
+One module may publish an event and another module may handle it via `@ApplicationModuleListener`. Listeners are typically processed using Spring Modulith's transactional/asynchronous mechanism.
 
-Điều cần nhớ:
-- Event publication metric đếm event được publish.
-- Listener có thể bắt đầu hoặc hoàn tất sau thời điểm counter đã tăng.
-- Không chờ listener hoàn thành chỉ để assert counter publication.
-- Nếu test side effect của listener, cần đợi điều kiện xử lý thực tế bằng cơ chế đồng bộ phù hợp như Awaitility hoặc Scenario API.
-- Nếu listener thất bại, counter publication không biến thành counter failure tự động.
+Remember:
+- The event publication metric counts published events.
+- A listener may start or finish after the counter has already incremented.
+- Do not wait for listener completion solely to assert the publication counter.
+- If testing listener side effects, wait for actual processing conditions using an appropriate synchronization mechanism such as Awaitility or the Scenario API.
+- If a listener fails, the publication counter does not automatically turn into a failure counter.
 
-Ví dụ: order publish `OrderCompleted` và inventory xử lý cập nhật tồn kho. Counter của order tăng khi event được publish. Để xác minh tồn kho đã cập nhật, cần assert trạng thái tồn kho hoặc publication status; không suy luận từ counter.
+For example: order publishes `OrderCompleted` and inventory updates stock. Order's counter increments when the event is published. To verify that stock was updated, assert inventory state or publication status; do not infer it from the counter.
 
-### 9.1. Kiểm tra Event Publication Registry riêng biệt
+### 9.1. Testing the Event Publication Registry Separately
 
-Với transactional listener, Event Publication Registry lưu publication theo listener và theo dõi lifecycle. Trong Spring Modulith 2.x, trạng thái có thể gồm:
+For transactional listeners, the Event Publication Registry stores publications per listener and tracks their lifecycle. In Spring Modulith 2.x, statuses can include:
 
-| Status | Ý nghĩa |
+| Status | Meaning |
 | --- | --- |
-| `PUBLISHED` | Đã ghi nhận publication và đang chờ xử lý |
-| `PROCESSING` | Listener đã nhận publication và đang chạy |
-| `COMPLETED` | Listener hoàn tất thành công |
-| `FAILED` | Listener thất bại hoặc publication bị đánh dấu stale |
-| `RESUBMITTED` | Publication lỗi đã được gửi lại |
-| `ABANDONED` | Chính sách quyết định dừng retry (từ 2.2) |
+| `PUBLISHED` | Publication recorded and awaiting processing |
+| `PROCESSING` | Listener picked up the publication and is running |
+| `COMPLETED` | Listener finished successfully |
+| `FAILED` | Listener failed or publication was marked stale |
+| `RESUBMITTED` | Failed publication was resubmitted |
+| `ABANDONED` | Policy decided to stop retrying (since 2.2) |
 
-Nếu mục tiêu là kiểm tra listener hoàn tất, hãy dùng Event Publication Registry API phù hợp và cấu hình persistence cần thiết. Metric counter không thể thay thế kiểm tra trạng thái này. Với JDBC hoặc JPA, Spring Modulith có các starter persistence tương ứng như `spring-modulith-starter-jdbc` và `spring-modulith-starter-jpa`. Hạ tầng lưu publication này chỉ cần khi muốn kiểm tra/recover lifecycle; bài test counter metrics không cần dựng publication store.
+If the goal is verifying listener completion, use the appropriate Event Publication Registry API and configure required persistence. Metric counters cannot replace this status check. For JDBC or JPA, Spring Modulith offers corresponding persistence starters such as `spring-modulith-starter-jdbc` and `spring-modulith-starter-jpa`. This publication storage infrastructure is only needed when inspecting/recovering lifecycles; counter metric tests do not require setting up a publication store.
 
-## 10. Các tình huống kiểm thử nên có
+## 10. Recommended Test Scenarios
 
-| Trường hợp | Hành động | Kỳ vọng |
+| Case | Action | Expectation |
 | --- | --- | --- |
-| Một event được publish | Gọi service publish một event | Aggregate và per-event counter tăng 1 |
-| Hai event cùng loại | Publish hai instance cùng event type | Counter tương ứng tăng 2 |
-| Hai event type khác nhau | Publish hai loại event | Aggregate counter tăng cho từng event; per-event counter tách biệt |
-| Hai module publish event | Gọi service ở hai module | Tag module identifier phân biệt nguồn phát |
-| Custom tag hợp lệ | Publish event có channel WEB | Per-event counter có tag `sales_channel=WEB` |
-| Listener chạy async | Publish event có listener async | Publication counter tăng; listener completion được kiểm tra riêng |
-| Listener thất bại | Cố ý làm listener ném exception | Counter publication vẫn phản ánh event đã phát; registry status phản ánh lỗi |
-| Không bật observability | Chạy context thiếu observability support | Không có Modulith event counter; test cấu hình phải phát hiện |
-| Counter đã có từ test trước | Dùng chung context/registry | So sánh delta, cô lập test và kiểm tra call path |
+| Single event published | Call service to publish one event | Aggregate and per-event counters increment by 1 |
+| Two events of same type | Publish two instances of same event type | Corresponding counters increment by 2 |
+| Two different event types | Publish two event types | Aggregate counter increments for each; per-event counters are separate |
+| Two modules publish events | Call services in two modules | `module.identifier` tag distinguishes publishers |
+| Valid custom tag | Publish event with channel WEB | Per-event counter has tag `sales_channel=WEB` |
+| Listener runs async | Publish event with async listener | Publication counter increments; listener completion verified separately |
+| Listener fails | Deliberately make listener throw exception | Publication counter still reflects published event; registry status reflects failure |
+| Observability disabled | Run context without observability support | No Modulith event counters present; configuration test catches it |
+| Counter carried over from prior test | Shared context/registry | Compare deltas, isolate tests, and check call paths |
 
-Không phải mọi ứng dụng đều cần toàn bộ các case trên. Chọn những case phản ánh luồng event quan trọng và quy ước tag của hệ thống.
+Not every application needs all of the cases above. Pick the cases that reflect critical event flows and the system's tag conventions.
 
-## 11. Troubleshooting khi metric không xuất hiện
+## 11. Troubleshooting When Metrics Do Not Appear
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | What to check |
 | --- | --- | --- |
-| Không có `module.events.published` | Thiếu observability core/Insight hoặc MeterRegistry | Kiểm tra dependency runtime và registry bean |
-| Có metric nhưng không có module tag như mong đợi | Event được publish ngoài module context hoặc module detection không nhận package | Publish qua Spring bean thuộc module và kiểm tra package/module arrangement |
-| Có aggregate metric nhưng thiếu per-event metric | Đang truy vấn sai tên event hoặc sai technical module identifier | Kiểm tra simple event type name và meter names đã đăng ký |
-| Counter không tăng trong test | Test không gọi service publish event hoặc dùng registry khác | Inject service thật và đúng MeterRegistry trong application context |
-| Counter tăng nhiều hơn kỳ vọng | Test context dùng chung, test khác cũng publish cùng event, hoặc nghiệp vụ publish nhiều lần | So sánh delta, cô lập test và kiểm tra call path |
-| Custom tag không xuất hiện | Thiếu observability API compile dependency hoặc customizer không được đăng ký | Kiểm tra bean và `spring-modulith-observability-api` |
-| Custom tag xuất hiện trên sai meter | Đang kiểm tra aggregate metric thay vì individual event metric | Kiểm tra counter riêng theo module/event type |
-| Prometheus endpoint không có metric | Endpoint chưa expose hoặc registry không phải Prometheus | Kiểm tra `management.endpoints.web.exposure.include` và registry |
-| Prometheus metric name khác | Micrometer chuẩn hóa tên meter/tag | Kiểm tra raw `/actuator/prometheus` output |
-| Metric tăng nhưng listener chưa xử lý xong | Metric đếm publication, không đếm listener completion | Kiểm tra listener và Event Publication Registry |
-| Metric có cardinality quá cao | Customizer thêm order ID/customer ID hoặc dữ liệu động | Loại bỏ high-cardinality tags, dùng enum/category hữu hạn |
+| Missing `module.events.published` | Missing observability core/Insight or MeterRegistry | Check runtime dependencies and registry bean |
+| Metric exists without expected module tags | Event published outside module context or module detection missed package | Publish via a module-owned Spring bean and check package/module arrangement |
+| Aggregate metric exists but per-event metric is missing | Querying wrong event name or wrong technical module identifier | Check simple event type name and registered meter names |
+| Counter does not increment in test | Test did not call event-publishing service or used a different registry | Inject the real service and the application context's MeterRegistry |
+| Counter increments more than expected | Shared test context, another test publishes the same event, or business flow publishes multiple times | Compare deltas, isolate tests, and inspect call paths |
+| Custom tag missing | Missing observability API compile dependency or customizer bean not registered | Check beans and `spring-modulith-observability-api` |
+| Custom tag appears on wrong meter | Inspecting aggregate metric instead of individual event metric | Check the per-module/event-type dedicated counter |
+| Prometheus endpoint lacks metric | Endpoint not exposed or registry is not Prometheus | Check `management.endpoints.web.exposure.include` and registry |
+| Prometheus metric name differs | Micrometer normalizes meter/tag names | Check raw `/actuator/prometheus` output |
+| Metric increments but listener has not finished | Metric counts publication, not listener completion | Check listener and Event Publication Registry |
+| Metric cardinality too high | Customizer adds order ID/customer ID or dynamic data | Remove high-cardinality tags; use bounded enums/categories |
 
-### Thứ tự debug đề xuất
+### Recommended Debug Order
 
-1. Xác nhận ứng dụng đã bật Spring Modulith observability.
-2. Xác nhận MeterRegistry được Spring Boot quản lý.
-3. Gọi service thực tế để publish event trong module.
-4. Kiểm tra tên metric tổng hợp và metric riêng theo event.
-5. Kiểm tra tags mặc định: module identifier, module name và event type.
-6. Kiểm tra customizer bean nếu dùng custom tags.
-7. Kiểm tra Actuator endpoint và Prometheus exposition.
-8. Nếu cần biết listener có thành công không, kiểm tra publication registry riêng.
+1. Confirm that the application has Spring Modulith observability enabled.
+2. Confirm that MeterRegistry is managed by Spring Boot.
+3. Call the actual service to publish an event within the module.
+4. Check both the aggregate metric name and the per-event metric name.
+5. Check default tags: module identifier, module name, and event type.
+6. Check the customizer bean if using custom tags.
+7. Check Actuator endpoints and Prometheus exposition.
+8. If you need to know whether a listener succeeded, check the publication registry separately.
 
-## 12. Quy tắc để test metrics ổn định
+## 12. Rules for Stable Metric Tests
 
-- Dùng integration test với application context thật khi xác minh auto-configuration.
-- Gọi service nghiệp vụ thuộc module để tạo event.
-- Dùng counter delta để tránh phụ thuộc trạng thái registry từ test khác.
-- Không dùng thời gian chờ cố định để kiểm tra publication counter nếu event publish diễn ra đồng bộ.
-- Nếu listener bất đồng bộ, chờ side effect của listener bằng điều kiện rõ ràng; không dùng metric publication làm tín hiệu hoàn tất.
-- Dùng module identifier và event type ổn định trong truy vấn.
-- Chỉ thêm custom tags có tập giá trị giới hạn.
-- Tránh reset MeterRegistry toàn cục trong test chạy song song.
-- Tách test publication metric khỏi test Event Publication Registry lifecycle.
-- Kiểm tra output Prometheus thực tế trước khi viết query/dashboard phụ thuộc vào tên đã chuẩn hóa.
+- Use integration tests with a real application context when verifying auto-configuration.
+- Invoke a module business service to generate events.
+- Use counter deltas to avoid depending on registry state from other tests.
+- Do not use fixed sleep times to test publication counters if event publishing is synchronous.
+- If a listener is asynchronous, wait for listener side effects using an explicit condition; do not use publication metrics as a completion signal.
+- Use stable module identifiers and event types in queries.
+- Add only custom tags with a bounded set of values.
+- Avoid resetting a global MeterRegistry in tests running in parallel.
+- Separate publication metric tests from Event Publication Registry lifecycle tests.
+- Inspect real Prometheus output before writing queries/dashboards that depend on normalized names.
 
-## 13. Bài tập thực hành
+## 13. Hands-On Exercise
 
-Ứng dụng bán hàng có module `order` và `inventory`. Module order publish `OrderCompleted` sau khi đơn hàng được hoàn tất. Module inventory nhận event qua `@ApplicationModuleListener` để cập nhật tồn kho. Dashboard cần hiển thị tổng số event và số event theo sales channel.
+An e-commerce application has `order` and `inventory` modules. The order module publishes `OrderCompleted` after an order completes. The inventory module receives the event via `@ApplicationModuleListener` to update stock. Dashboards need to show total events and events by sales channel.
 
-**Yêu cầu**
+**Requirements**
 
-1. Khai báo dependency để bật Spring Modulith event metrics.
-2. Viết integration test xác minh aggregate counter `module.events.published` tăng sau khi gọi `OrderManagement.complete`.
-3. Xác minh counter riêng `module.events.published.order.OrderCompleted` tăng đúng một.
-4. Tạo `ModulithEventMetricsCustomizer` thêm tag `sales_channel` từ enum.
-5. Viết assertion cho counter riêng với tag `sales_channel=WEB`.
-6. Giải thích vì sao không thêm `orderId` vào metric tag.
-7. Giải thích vì sao publication metric tăng không chứng minh inventory listener đã hoàn thành.
-8. Nêu cách kiểm tra trạng thái listener bằng Event Publication Registry.
+1. Declare dependencies to enable Spring Modulith event metrics.
+2. Write an integration test verifying that the aggregate counter `module.events.published` increments after calling `OrderManagement.complete`.
+3. Verify that the dedicated counter `module.events.published.order.OrderCompleted` increments by exactly one.
+4. Create a `ModulithEventMetricsCustomizer` adding the `sales_channel` tag from the enum.
+5. Write an assertion for the individual counter with tag `sales_channel=WEB`.
+6. Explain why `orderId` should not be added as a metric tag.
+7. Explain why the publication metric incrementing does not prove the inventory listener has completed.
+8. State how to check listener status using the Event Publication Registry.
 
-**Gợi ý đáp án**
+**Suggested Answers**
 
-- Dùng Spring Modulith Insight starter hoặc observability core runtime; dùng BOM tương thích Spring Boot.
-- Inject MeterRegistry trong `@SpringBootTest` và so sánh giá trị counter trước/sau khi publish.
-- Dùng tên counter riêng ghép từ module identifier và simple event type name.
-- Customizer thêm tag từ enum có tập giá trị hữu hạn; customizer API cần artifact `spring-modulith-observability-api` ở compile scope.
-- `orderId` có cardinality cao, không phù hợp làm metric label.
-- Counter đo event publication; listener completion cần kiểm tra trạng thái publication hoặc side effect.
-- Dùng Event Publication Registry để kiểm tra `PUBLISHED`, `PROCESSING`, `COMPLETED`, `FAILED` và trạng thái liên quan.
+- Use the Spring Modulith Insight starter or observability core runtime; use a BOM compatible with Spring Boot.
+- Inject MeterRegistry in `@SpringBootTest` and compare counter values before/after publishing.
+- Use the dedicated counter name composed of module identifier and simple event type name.
+- The customizer adds a tag from an enum with a finite set of values; the customizer API requires `spring-modulith-observability-api` at compile scope.
+- `orderId` has high cardinality and is unsuitable as a metric label.
+- Counters measure event publication; listener completion requires checking publication status or side effects.
+- Use the Event Publication Registry to inspect `PUBLISHED`, `PROCESSING`, `COMPLETED`, `FAILED`, and related statuses.
 
-## 14. Ghi nhớ
+## 14. Takeaway
 
-**Kiểm thử event publication metric là kiểm tra counter tăng đúng khi module publish domain event.** Spring Modulith cung cấp counter tổng hợp `module.events.published` và counter riêng theo module/event type. Aggregate counter có tags event type, module identifier và module name; counter riêng có module identifier và module name. `ModulithEventMetricsCustomizer` cho phép bổ sung tags cho individual event metrics.
+**Testing event publication metrics verifies that counters increment properly when modules publish domain events.** Spring Modulith provides the aggregate counter `module.events.published` and per-module/event-type counters. The aggregate counter carries event type, module identifier, and module name tags; dedicated counters carry module identifier and module name. `ModulithEventMetricsCustomizer` allows enriching individual event metrics with additional tags.
 
-Hãy dùng integration test với MeterRegistry thật của application context, gọi service thuộc module để publish event, rồi so sánh counter trước và sau. Kiểm tra custom tags với giá trị cardinality thấp. Phân biệt rõ publication metric với Event Publication Registry: metric đếm event đã phát, còn registry theo dõi trạng thái xử lý của từng transactional listener. Nhờ đó, test xác minh đúng tín hiệu cần quan sát và dashboard không diễn giải nhầm publication thành xử lý thành công.
+Use integration tests with the application context's real MeterRegistry, invoke a module service to publish events, and compare counters before and after. Verify custom tags with low-cardinality values. Clearly distinguish publication metrics from the Event Publication Registry: metrics count published events, whereas the registry tracks processing status for each transactional listener. This ensures tests verify the right signal and dashboards do not misinterpret publication as successful processing.
 
-## Tài liệu tham khảo
+## References
 
-1. [Spring Modulith – Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): event publication counters, tags mặc định và ModulithEventMetricsCustomizer.
-2. [Spring Modulith – ModulithEventMetrics API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/ModulithEventMetrics.html): tùy chỉnh Counter.Builder theo event type.
-3. [Spring Modulith – ModulithEventMetricsCustomizer API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/ModulithEventMetricsCustomizer.html): contract của customizer bean.
-4. [Spring Modulith – ModulithMetrics API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/ModulithMetrics.html): định nghĩa aggregate event metric và low-cardinality keys.
-5. [Spring Modulith – Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): event publication, ApplicationModuleListener, Event Publication Registry và lifecycle.
-6. [Spring Boot – Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): MeterRegistry, Actuator metrics endpoint và registry integrations.
-7. [Spring Modulith – Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `@ApplicationModuleTest`, `PublishedEvents` và kiểm thử theo application module.
+1. [Spring Modulith – Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): event publication counters, default tags, and ModulithEventMetricsCustomizer.
+2. [Spring Modulith – ModulithEventMetrics API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/ModulithEventMetrics.html): customizing Counter.Builder per event type.
+3. [Spring Modulith – ModulithEventMetricsCustomizer API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/ModulithEventMetricsCustomizer.html): contract for the customizer bean.
+4. [Spring Modulith – ModulithMetrics API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/ModulithMetrics.html): definition of aggregate event metric and low-cardinality keys.
+5. [Spring Modulith – Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): event publication, ApplicationModuleListener, Event Publication Registry, and lifecycle.
+6. [Spring Boot – Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): MeterRegistry, Actuator metrics endpoint, and registry integrations.
+7. [Spring Modulith – Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `@ApplicationModuleTest`, `PublishedEvents`, and application-module-scoped testing.

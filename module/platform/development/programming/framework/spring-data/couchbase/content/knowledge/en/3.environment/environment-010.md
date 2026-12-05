@@ -1,100 +1,100 @@
-# Tổ chức cấu hình riêng cho phát triển, kiểm thử và triển khai
+# Organizing Separate Configurations for Development, Testing, and Deployment
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Một ứng dụng **Spring Data Couchbase** có thể dùng cùng mã Java để chạy trên Couchbase Docker ở máy lập trình, cluster dành riêng cho integration test và Couchbase Capella ở staging/production. Tuy nhiên, **đường kết nối, thông tin xác thực, bucket, quyền truy cập, dữ liệu mẫu và yêu cầu vận hành không giống nhau**. Nếu lưu trực tiếp tất cả vào một `application.yml`, rất dễ kết nối nhầm cơ sở dữ liệu hoặc đưa mật khẩu lên Git.
+A **Spring Data Couchbase** application can use the exact same Java codebase to run against Couchbase Docker on a developer machine, a dedicated integration-test cluster, and Couchbase Capella in staging/production. However, **connection paths, credentials, buckets, access permissions, sample data, and operational requirements differ**. Putting everything directly into a single `application.yml` makes it all too easy to connect to the wrong database or commit passwords to Git.
 
-Trong module **SPRING_DATA_COUCHBASE**, cấu hình ảnh hưởng trực tiếp đến việc sử dụng **document mapping**, **CouchbaseRepository**, **CouchbaseTemplate**, truy vấn **SQL++**, chỉ mục, TTL, CAS, giao dịch và API reactive. Bài thuộc chương **Môi trường** này tập trung vào **cách tổ chức cấu hình** và quy trình kiểm chứng theo vòng đời phát triển, kiểm thử, triển khai; không phải hướng dẫn tạo mới toàn bộ Couchbase cluster.
+Within the **SPRING_DATA_COUCHBASE** module, configuration directly affects how you use **document mapping**, **CouchbaseRepository**, **CouchbaseTemplate**, **SQL++** queries, indexes, TTL, CAS, transactions, and reactive APIs. This lesson in the **Environment** chapter focuses on **how to organize configuration** and verify it across the development, testing, and deployment lifecycle—not on provisioning an entire Couchbase cluster from scratch.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Tách **cấu hình chung**, **cấu hình theo Spring Profile** và **secret do môi trường cung cấp**.
-- Thiết kế các profile `local`, `test`, `staging`, `prod` mà **không cần build bốn bản ứng dụng khác nhau**.
-- Hiểu thứ tự ưu tiên của `application.yml`, `application-{profile}.yml`, biến môi trường, command-line và nguồn cấu hình dành cho test.
-- Dùng Docker trên máy phát triển, môi trường integration test riêng và Capella staging/production mà không lộ credential.
-- Ngăn bài kiểm thử vô tình truy cập hoặc ghi dữ liệu production; tách unit test, integration test và smoke test.
-- Phân biệt **cấu hình client** với **provisioning Server** (bucket/scope/collection/index/RBAC).
-- Xác minh profile, endpoint, quyền, dữ liệu và chỉ mục trước khi chạy ứng dụng hoặc triển khai.
+- Separate **shared configuration**, **Spring Profile configuration**, and **environment-supplied secrets**.
+- Design `local`, `test`, `staging`, and `prod` profiles **without building four separate application artifacts**.
+- Understand precedence across `application.yml`, `application-{profile}.yml`, environment variables, command-line args, and test configuration sources.
+- Use Docker on a developer machine, an isolated integration-test environment, and Capella staging/production without leaking credentials.
+- Prevent tests from accidentally accessing or writing to production data; separate unit tests, integration tests, and smoke tests.
+- Distinguish **client configuration** from **Server provisioning** (buckets/scopes/collections/indexes/RBAC).
+- Verify profiles, endpoints, permissions, data, and indexes before running or deploying the application.
 
-> **Nguyên tắc cốt lõi:** Cùng một artifact ứng dụng, nhưng cấu hình runtime và quyền truy cập được cấp riêng cho từng môi trường. **Profile không phải cơ chế bảo mật**: chọn profile `test` không tự động chặn kết nối tới production nếu người chạy cấp nhầm endpoint hoặc credential.
+> **Core principle:** One application artifact, with runtime configuration and permissions provisioned separately for each environment. **Profiles are not a security mechanism**: activating the `test` profile does not automatically block production connections if someone supplies the wrong endpoint or credentials.
 
-## 1. Vì sao phải phân tách môi trường?
+## 1. Why Separate Environments?
 
 ```mermaid
 flowchart LR
-    SRC["Một codebase Spring Boot"]
-    BUILD["Một artifact có phiên bản<br/>JAR / container image"]
+    SRC["One Spring Boot codebase"]
+    BUILD["One versioned artifact<br/>JAR / container image"]
     SRC --> BUILD
     BUILD --> LOCAL["local<br/>Docker Couchbase"]
-    BUILD --> TEST["test<br/>Couchbase cô lập"]
+    BUILD --> TEST["test<br/>Isolated Couchbase"]
     BUILD --> STAGE["staging<br/>Capella staging"]
     BUILD --> PROD["prod<br/>Capella production"]
-    C["Config + Secrets + RBAC<br/>riêng theo môi trường"]
+    C["Per-environment Config +<br/>Secrets + RBAC"]
     C --> LOCAL
     C --> TEST
     C --> STAGE
     C --> PROD
 ```
 
-| Môi trường | Mục tiêu | Couchbase thường dùng | Quyền và dữ liệu | Điều không nên làm |
+| Environment | Goal | Typical Couchbase | Permissions & Data | What Not to Do |
 | --- | --- | --- | --- | --- |
-| **local** | Phát triển nhanh, debug repository/template | Couchbase Server trong Docker, có thể single-node | Bộ dữ liệu mẫu nhỏ, tài khoản riêng của lab | Dùng credential production; công khai port quản trị ra Internet |
-| **test** | Test tự động, lặp lại, kiểm tra integration | Testcontainers hoặc cluster/bucket dùng riêng | Seed xác định, tên tài nguyên riêng, cleanup có kiểm soát | Dùng bucket production hoặc chia sẻ key cố định giữa các job chạy song song |
-| **staging** | Kiểm thử phiên bản gần production, migration/index, smoke | Capella staging hoặc cluster tự quản lý dành riêng | RBAC gần giống prod, dữ liệu thử/ẩn danh, secret staging | Đổi index trên production để sửa staging; dùng dữ liệu khách hàng thật không được phép |
-| **prod** | Phục vụ người dùng thực, yêu cầu HA/giám sát | Capella production hoặc Couchbase cluster production | Secret từ vault, quyền tối thiểu, backup/DR và theo dõi | Hardcode secret, tự động xóa dữ liệu, đưa script reset bucket vào runtime |
+| **local** | Rapid development, debugging repositories/templates | Couchbase Server in Docker, can be single-node | Small sample dataset, dedicated lab account | Use production credentials; expose admin ports to the Internet |
+| **test** | Automated, repeatable integration testing | Testcontainers or dedicated cluster/bucket | Deterministic seed, dedicated resource names, controlled cleanup | Use a production bucket or share fixed keys across concurrent jobs |
+| **staging** | Pre-production testing, migrations/indexes, smoke checks | Capella staging or dedicated self-managed cluster | Production-like RBAC, mock/anonymized data, staging secrets | Edit production indexes to fix staging; use unauthorized real customer data |
+| **prod** | Serve real users with HA/monitoring requirements | Capella production or production Couchbase cluster | Secrets from vault, least privilege, backup/DR, observability | Hardcode secrets, auto-delete data, or embed bucket-reset scripts in runtime |
 
-Phân biệt hai trục:
+Distinguish two axes:
 
-1. **Profile của Spring** quyết định cấu hình bean và property của ứng dụng (`local`, `test`, `staging`, `prod`).
-2. **Couchbase deployment** là một hệ thống thực tế có network, users, bucket, scope, collection, chỉ mục, quota và quyền riêng.
+1. **Spring Profiles** govern application beans and properties (`local`, `test`, `staging`, `prod`).
+2. **Couchbase deployment** is a live system with its own networking, users, buckets, scopes, collections, indexes, quotas, and permissions.
 
-Chỉ đổi `SPRING_PROFILES_ACTIVE` không tạo bucket mới, không khởi động Index Service và không tự thay đổi RBAC trên cluster.
+Changing `SPRING_PROFILES_ACTIVE` alone does not create a bucket, start the Index Service, or change RBAC on the cluster.
 
-### 1.1. Những giá trị phải tách theo môi trường
+### 1.1. Values That Must Be Separated by Environment
 
-| Nhóm cấu hình | Khác nhau ở đâu? | Cách quản lý |
+| Config Group | How It Differs | How to Manage |
 | --- | --- | --- |
-| Connection string | `couchbase://127.0.0.1` ở host local; `couchbase://couchbase` trong mạng Docker; `couchbases://...` tại Capella | Biến môi trường hoặc secret/config được mount ở runtime |
-| Username/password | Mỗi môi trường dùng account riêng; prod không dùng Administrator | Secret manager, không đặt trong repo |
-| Bucket | `training` ở local, `it_orders_...` ở test, bucket staging/prod riêng | Biến môi trường `CB_BUCKET_NAME` hoặc provisioning config |
-| Scope/collection | Thường giữ cùng tên nghiệp vụ, ví dụ `commerce.orders`; thay khi cần cách ly test | Cấu hình mapping có chủ đích, không để mặc định `_default` |
-| Chỉ mục | Có thể khác thông số replica, partitions, thời điểm tạo | Migration/provisioning có version; không tạo trên mỗi request |
-| TTL/durability/replica | Lab có thể đơn giản; prod phải phù hợp SLA và topology | Chính sách Server/collection/mutation cùng thiết kế hạ tầng |
-| Scan consistency, timeout | Phụ thuộc yêu cầu nghiệp vụ và độ trễ môi trường | Cấu hình có kiểm chứng/metrics; không tăng timeout để giấu lỗi |
-| Logs/health/metrics | Local có thể chi tiết; prod hạn chế dữ liệu nhạy cảm | Cấu hình logging/Actuator và observability riêng |
+| Connection string | `couchbase://127.0.0.1` on local host; `couchbase://couchbase` on Docker network; `couchbases://...` on Capella | Environment variables or runtime-mounted config/secrets |
+| Username/password | Each environment uses its own account; prod never uses Administrator | Secret manager, never stored in the repo |
+| Bucket | `training` in local, `it_orders_...` in test, separate staging/prod buckets | `CB_BUCKET_NAME` environment variable or provisioning config |
+| Scope/collection | Usually keeps the same domain names, e.g. `commerce.orders`; changed if test isolation needs it | Intentional mapping config, never left on `_default` by accident |
+| Indexes | May differ in replica count, partitions, and creation timing | Versioned migrations/provisioning; never created per request |
+| TTL/durability/replicas | Lab can stay simple; prod must meet SLAs and topology | Server/collection/mutation policies aligned with infrastructure design |
+| Scan consistency, timeouts | Depends on business requirements and environment latency | Measured/metric-backed settings; never inflate timeouts to hide bugs |
+| Logs/health/metrics | Local can be verbose; prod restricts sensitive data | Dedicated logging/Actuator and observability config |
 
-## 2. Cấu trúc file khuyến nghị trong dự án Spring Boot
+## 2. Recommended File Layout in a Spring Boot Project
 
-Trong **dự án ứng dụng** của người học, bố trí:
+In the learner's **application project**, organize as:
 
 ```text
 order-service/
-├── build.gradle                        # Spring Boot plugin và BOM
+├── build.gradle                        # Spring Boot plugin and BOM
 ├── gradlew
 ├── gradlew.bat
 ├── src/
 │   ├── main/
-│   │   ├── java/...                    # entity, repository, service, config
+│   │   ├── java/...                    # entities, repositories, services, config
 │   │   └── resources/
-│   │       ├── application.yml         # phần CHUNG, không secret
-│   │       ├── application-local.yml   # default an toàn cho lab local
-│   │       ├── application-staging.yml # staging overlay không chứa secret
-│   │       └── application-prod.yml    # prod overlay không chứa secret
+│   │       ├── application.yml         # SHARED config, no secrets
+│   │       ├── application-local.yml   # safe defaults for local lab
+│   │       ├── application-staging.yml # non-secret staging overlay
+│   │       └── application-prod.yml    # non-secret prod overlay
 │   └── test/
-│       ├── java/...                    # unit + integration test
+│       ├── java/...                    # unit + integration tests
 │       └── resources/
-│           └── application-test.yml    # chỉ dùng khi profile test được bật
-├── deploy/                             # manifest/Helm/IaC nếu có
-└── .gitignore                          # loại local secrets/.env khỏi Git
+│           └── application-test.yml    # only active when test profile is enabled
+├── deploy/                             # manifests/Helm/IaC if applicable
+└── .gitignore                          # exclude local secrets/.env from Git
 ```
 
-**Không bắt buộc** có tất cả file; điều quan trọng là quy ước rõ ràng và không nhân bản một bộ thông tin kết nối chứa secret ở mọi nơi. Trong nhiều hệ thống, staging/prod chỉ cần **một** file `application.yml` chung và môi trường triển khai cấp `CB_*` hoàn toàn từ ngoài. Profile-specific file chỉ nên chứa những **khác biệt có chủ đích**.
+It is **not mandatory** to have every file; what matters is a clear convention and never duplicating secret-bearing connection details across files. In many systems, staging/prod need only **one** shared `application.yml` while deployment environments inject `CB_*` entirely from outside. Profile-specific files should contain only **intentional differences**.
 
-Spring Boot mặc định nạp `application.yml` và các file `application-{profile}.yml` ứng với profile đang bật. File trong `src/test/resources` chỉ có mặt trên test classpath, không được đóng gói như tài nguyên runtime thông thường.
+Spring Boot loads `application.yml` and `application-{profile}.yml` matching active profiles by default. Files under `src/test/resources` exist only on the test classpath and are not packaged as normal runtime resources.
 
-## 3. Cấu hình chung bằng `application.yml`
+## 3. Shared Configuration in `application.yml`
 
-Ví dụ dành cho ứng dụng `order-service` dùng Spring Data Couchbase:
+Example for an `order-service` application using Spring Data Couchbase:
 
 ```yaml
 # src/main/resources/application.yml
@@ -110,20 +110,20 @@ spring:
       bucket-name: ${CB_BUCKET_NAME}
 ```
 
-**Giải thích các khóa:**
+**Explanation of keys:**
 
-- `spring.couchbase.connection-string`: địa chỉ seed để Java SDK bootstrap/khám phá cluster. Không nhầm địa chỉ seed với mọi node/port sau bootstrap.
-- `spring.couchbase.username` và `password`: thông tin xác thực **dữ liệu** được cấp cho ứng dụng, không phải tài khoản quản trị Capella Console.
-- `spring.data.couchbase.bucket-name`: bucket mà Spring Data Couchbase dùng để tạo client factory/template/repository.
-- `${CB_...}` là cú pháp placeholder của Spring: lấy giá trị từ môi trường runtime; nếu thiếu và không có override hợp lệ, cấu hình phụ thuộc vào giá trị đó không thể hoạt động. **Không thêm mật khẩu mặc định như `:admin123`**.
+- `spring.couchbase.connection-string`: seed address for the Java SDK to bootstrap/discover the cluster. Do not confuse the seed address with all post-bootstrap nodes/ports.
+- `spring.couchbase.username` and `password`: **data** credentials issued to the application, not a Capella Console admin account.
+- `spring.data.couchbase.bucket-name`: bucket used by Spring Data Couchbase to create client factories/templates/repositories.
+- `${CB_...}` is Spring's placeholder syntax: reads from the runtime environment; if missing with no valid override, config depending on it cannot start. **Never add default passwords like `:admin123`**.
 
-**Vì sao không ghi `spring.profiles.active: local` vào file chung?** Một cấu hình chung bị đóng gói trong JAR có thể vô tình kéo profile local vào staging/prod nếu người triển khai quên override. Trong bài này, profile phải được chọn **bên ngoài** bằng biến môi trường, tham số khi chạy, hoặc `@ActiveProfiles` trong test.
+**Why not set `spring.profiles.active: local` in the shared file?** A shared config packaged inside the JAR could accidentally activate the local profile in staging/prod if a deployer forgets to override it. In this lesson, profiles must be chosen **externally** via environment variables, launch arguments, or `@ActiveProfiles` in tests.
 
-> Thuộc tính `spring.couchbase.*` và `spring.data.couchbase.bucket-name` là **cấu hình thực được Spring Boot hỗ trợ**. Không có nghĩa Spring Boot tự đọc những key tùy ý như `app.orders.collection`: chúng chỉ có tác dụng khi code của bạn dùng `@ConfigurationProperties` hoặc một cơ chế binding phù hợp.
+> `spring.couchbase.*` and `spring.data.couchbase.bucket-name` are **real properties supported by Spring Boot**. That does not mean Spring Boot automatically reads arbitrary keys like `app.orders.collection`: those only take effect if your code binds them with `@ConfigurationProperties` or a similar binding mechanism.
 
-### 3.1. Scope và collection được quản lý ở đâu?
+### 3.1. Where Are Scope and Collection Managed?
 
-Trong nhiều ứng dụng, tên nghiệp vụ **không đổi giữa các môi trường**:
+In many applications, domain names **stay the same across environments**:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -149,13 +149,13 @@ public class Order {
 }
 ```
 
-Nếu local/test/staging/prod đều có scope `commerce` và collection `orders` **trong các bucket khác nhau**, chỉ cần đổi `CB_BUCKET_NAME`, không cần nhân bốn class entity.
+If local/test/staging/prod all have scope `commerce` and collection `orders` **inside separate buckets**, you only need to change `CB_BUCKET_NAME` without duplicating four entity classes.
 
-Nếu tên scope/collection thực sự **phải khác theo môi trường**, hãy dùng cơ chế mapping/configuration được Spring Data Couchbase của phiên bản đang chạy hỗ trợ, ví dụ cấu hình repository/`CouchbaseTemplate` có scope/collection được chọn rõ ràng. Không nghĩ rằng khai báo `app.couchbase.scope` trong YAML là đủ để tự thay đổi `@Scope("commerce")`. Trong thiết kế production, giữ tên collection ổn định thường giúp giảm cấu hình trôi (configuration drift).
+If scope/collection names truly **must differ by environment**, use a mapping/configuration mechanism supported by your running Spring Data Couchbase version—such as explicit scope/collection selection in repository/`CouchbaseTemplate` configuration. Do not assume adding `app.couchbase.scope` in YAML automatically alters `@Scope("commerce")`. In production design, keeping collection names stable reduces configuration drift.
 
-## 4. Cấu hình riêng cho local: Docker
+## 4. Dedicated Configuration for Local: Docker
 
-Tạo file:
+Create the file:
 
 ```yaml
 # src/main/resources/application-local.yml
@@ -170,37 +170,37 @@ spring:
       bucket-name: ${CB_BUCKET_NAME:training}
 ```
 
-**Điểm quan trọng:** chỉ endpoint và bucket có default thuận tiện cho lab; `CB_USERNAME` và `CB_PASSWORD` vẫn **bắt buộc** từ môi trường hoặc cấu hình bí mật khác. Default `couchbase://127.0.0.1` chỉ đúng khi Spring Boot chạy **trên máy host** và Couchbase container đã publish cổng thích hợp. Nếu Spring Boot là container cùng Docker Compose network, đặt `CB_CONNECTION_STRING=couchbase://couchbase` theo tên service thực tế.
+**Important point:** only the endpoint and bucket have convenient lab defaults; `CB_USERNAME` and `CB_PASSWORD` are still **required** from the environment or another secret configuration. The `couchbase://127.0.0.1` default is only valid when Spring Boot runs **on the host machine** and the Couchbase container publishes the matching ports. If Spring Boot runs as a container on the same Docker Compose network, set `CB_CONNECTION_STRING=couchbase://couchbase` to match the service name.
 
-Để chạy ứng dụng từ Bash/Linux/macOS:
+To run the application from Bash/Linux/macOS:
 
 ```bash
 export SPRING_PROFILES_ACTIVE=local
 export CB_USERNAME=training-app
-# Điền CB_PASSWORD bằng secret manager/thiết lập không ghi vào shell history.
+# Supply CB_PASSWORD via a secret manager or a method not logged in shell history.
 ./gradlew bootRun
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 $env:SPRING_PROFILES_ACTIVE = "local"
 $env:CB_USERNAME = "training-app"
-# Cấu hình CB_PASSWORD qua môi trường/IDE an toàn trước khi chạy.
+# Configure CB_PASSWORD securely via environment/IDE before running.
 .\gradlew.bat bootRun
 ```
 
-Không commit lệnh có mật khẩu thật vào README, shell script hay ví dụ. Ngoài biến môi trường, có thể chạy:
+Never commit commands containing real passwords into READMEs, shell scripts, or examples. Alternatively, you can run:
 
 ```bash
 ./gradlew bootRun --args='--spring.profiles.active=local'
 ```
 
-Đây là **lựa chọn thay thế** khi người học không muốn export profile; vẫn phải cung cấp secret. Với cấu hình local qua container, tránh chạy một container Couchbase thứ hai khi cổng `8091/8093/11210` đang được sử dụng.
+This is an **alternative** when learners prefer not to export the profile; secrets must still be supplied. For containerized local setups, avoid starting a second Couchbase container while ports `8091/8093/11210` are already occupied.
 
-### 4.1. Docker Compose: cùng network hay chạy trên host?
+### 4.1. Docker Compose: Shared Network or Running on Host?
 
-Ví dụ Compose **chỉ mô tả ứng dụng** khi Couchbase service đã được thêm vào cùng project. `mycompany/order-service:dev` là image **người học phải tự build**, không phải image có sẵn:
+This Compose snippet **describes only the app** once the Couchbase service is already defined in the same project. `mycompany/order-service:dev` is an image **learners must build themselves**, not a prebuilt public image:
 
 ```yaml
 services:
@@ -216,17 +216,17 @@ services:
       - couchbase
 ```
 
-`depends_on` chỉ điều khiển thứ tự khởi động, **không bảo đảm Couchbase đã hoàn tất Setup New Cluster, bucket ready, index online**. Ứng dụng cần startup readiness/retry có giới hạn hoặc một bước provisioning/check riêng.
+`depends_on` only controls startup order and **does not guarantee Couchbase has finished Setup New Cluster, bucket readiness, or online indexes**. The app needs bounded startup readiness/retry logic or a separate provisioning/check step.
 
-**Chú ý bảo mật:** Dù Compose lấy mật khẩu từ môi trường hoặc `.env`, giá trị vẫn có thể xuất hiện trong thông tin cấu hình/container mà người có quyền Docker đọc được. `.env` không phải secret manager; thêm `.env` vào `.gitignore` và dùng Docker secrets/Kubernetes Secrets/secret manager khi yêu cầu bảo mật cao. Tránh gửi output `docker compose config` lên log vì nó có thể chứa giá trị đã nội suy.
+**Security note:** Even when Compose reads passwords from the environment or `.env`, values can still show up in container/config inspection output readable by anyone with Docker privileges. `.env` is not a secret manager; add `.env` to `.gitignore` and use Docker secrets/Kubernetes Secrets/a secret manager when stronger security is needed. Avoid pasting `docker compose config` output into logs, as it can contain interpolated values.
 
-## 5. Cấu hình riêng cho kiểm thử tích hợp
+## 5. Dedicated Configuration for Integration Testing
 
-**Unit test** có thể dùng mock repository và không cần kết nối Couchbase. **Integration test** phải xác minh hành vi thật với bucket/scope/collection/index và dữ liệu seed; vì vậy phải có tài nguyên **cô lập**, không dùng bucket sản xuất.
+**Unit tests** can mock repositories and need no Couchbase connection. **Integration tests** must verify real behavior against a bucket/scope/collection/index and seed data; therefore they must use **isolated** resources and never touch production buckets.
 
-### 5.1. Profile test nhận biến chuyên biệt
+### 5.1. Test Profile Reading Dedicated Variables
 
-Trong `src/test/resources/application-test.yml`:
+In `src/test/resources/application-test.yml`:
 
 ```yaml
 spring:
@@ -242,9 +242,9 @@ spring:
       bucket-name: ${CB_IT_BUCKET_NAME}
 ```
 
-**Tại sao dùng tiền tố `CB_IT_*` thay vì tái sử dụng `CB_*`?** Nếu CI runner đã có `CB_CONNECTION_STRING` và `CB_PASSWORD` dành cho deployment, integration test sẽ không tự "thừa hưởng" chúng một cách dễ dàng. Khi không được cấp `CB_IT_*`, test phải **FAIL trước khi thử ghi**. Đây chỉ là một lớp giảm rủi ro; bạn còn cần tách tài khoản, network và bucket để **cấm truy cập production thực sự**.
+**Why use the `CB_IT_*` prefix instead of reusing `CB_*`?** If a CI runner already holds deployment variables `CB_CONNECTION_STRING` and `CB_PASSWORD`, integration tests will not accidentally "inherit" them. When `CB_IT_*` is absent, the test must **FAIL before attempting any write**. This is only one risk-reduction layer; you still must separate accounts, networks, and buckets to **truly block production access**.
 
-Ví dụ `@ActiveProfiles("test")` trên test class:
+Example `@ActiveProfiles("test")` on a test class:
 
 ```java
 package com.example.orders;
@@ -273,50 +273,50 @@ class CouchbaseEnvironmentIT {
 }
 ```
 
-**Giới hạn của kiểm tra này:** tên bucket `it_*` là một quy ước, không phải biện pháp xác thực hạ tầng. Cần xác minh endpoint/user và **policy IAM/RBAC/network** để CI **không được** truy cập production. Một test có tên bucket đẹp nhưng credential admin trỏ vào production vẫn nguy hiểm.
+**Limitation of this check:** an `it_*` bucket naming convention is not an infrastructure security control. Verify endpoints/users and **IAM/RBAC/network policies** so CI **cannot** access production. A test with a clean bucket name yet admin credentials pointing at production is still dangerous.
 
-Khi ứng dụng dùng `@Scope("commerce")` và `@Collection("orders")`, bước chuẩn bị test phải tạo **đúng hai tài nguyên đó** trong bucket `it_*`. Việc đặt `spring.data.couchbase.bucket-name` không tự tạo scope, collection hay secondary index.
+When the app uses `@Scope("commerce")` and `@Collection("orders")`, test setup must create **both of those resources** inside the `it_*` bucket. Setting `spring.data.couchbase.bucket-name` does not automatically create scopes, collections, or secondary indexes.
 
-### 5.2. Dữ liệu seed, TTL và trạng thái test
+### 5.2. Seed Data, TTL, and Test State
 
-Mỗi lượt integration test cần tiêu chí rõ ràng:
+Every integration test run needs clear rules:
 
-- **Seed**: tạo các key trong phạm vi test, ví dụ `order::it-1001`, chỉ dùng dữ liệu giả.
-- **Idempotency**: script provisioning có thể chạy lại mà không ghi đè document không thuộc lượt test.
-- **Isolation**: không để nhiều job CI chia sẻ cùng bucket + key trừ khi test được thiết kế chịu đồng thời; ưu tiên bucket/scope/collection khác hoặc prefix ID theo run.
-- **Cleanup**: chỉ xóa dữ liệu test do job tạo; không gọi `Flush Bucket` hay `DROP COLLECTION` trên cluster dùng chung.
-- **TTL**: bài kiểm tra expiry phải chủ động đặt expiry ở document/collection theo semantics tương ứng; không dùng thời gian hệ thống giả định.
-- **CAS**: test xung đột cần hai phiên bản CAS trên **cùng key test**, không thay đổi đơn hàng thật.
-- **SQL++**: index được tạo trước khi chạy derived query; chọn scan consistency phù hợp khi đọc ngay sau mutation.
+- **Seed**: create keys within test scope, e.g. `order::it-1001`, using mock data only.
+- **Idempotency**: provisioning scripts should be safe to re-run without overwriting documents outside the test run.
+- **Isolation**: do not let parallel CI jobs share the same bucket + keys unless tests are explicitly concurrency-safe; prefer separate buckets/scopes/collections or per-run key prefixes.
+- **Cleanup**: delete only test data created by that job; never call `Flush Bucket` or `DROP COLLECTION` on a shared cluster.
+- **TTL**: expiry tests must explicitly set document/collection expiry per matching semantics; do not rely on assumed wall-clock timing.
+- **CAS**: conflict tests need two CAS versions on the **same test key**, never modifying real orders.
+- **SQL++**: create indexes before running derived queries; choose appropriate scan consistency when reading right after mutations.
 
-**Cảnh báo về transaction:** một Couchbase container single-node với replica = 0 không đại diện cho HA/durability. Bài test transaction/durable writes phải có topology, quyền metadata collection và phiên bản Server/SDK hỗ trợ tính năng đang kiểm thử.
+**Transaction warning:** a single-node Couchbase container with replica = 0 does not represent HA/durability. Transaction/durable-write tests must have topology, metadata collection permissions, and Server/SDK versions supporting the tested feature.
 
-### 5.3. Chạy test theo profile mà không làm bẩn test khác
+### 5.3. Running Tests by Profile Without Polluting Other Tests
 
-Các lệnh sau chỉ là ví dụ **để người học chạy trong dự án của mình**:
+The command below is an example **for learners to run in their own project**:
 
 ```bash
 ./gradlew test --tests "com.example.orders.CouchbaseEnvironmentIT"
 ```
 
-Vì test đã khai báo `@ActiveProfiles("test")`, Spring TestContext sử dụng profile này theo thiết kế. **Đừng dựa vào `SPRING_PROFILES_ACTIVE=prod` của CI runner để quyết định profile của test**; `@ActiveProfiles` có quy tắc riêng và được khai báo rõ trên test. Trong pipeline, ưu tiên tách **unit test job** với **integration test job**, và chỉ cấp `CB_IT_*` cho job cần Couchbase.
+Because the test declares `@ActiveProfiles("test")`, Spring TestContext activates that profile by design. **Do not rely on `SPRING_PROFILES_ACTIVE=prod` on a CI runner to dictate test profiles**; `@ActiveProfiles` follows its own rules and is declared explicitly on the test. In pipelines, prefer separating **unit test jobs** from **integration test jobs**, and inject `CB_IT_*` only into jobs needing Couchbase.
 
-Thực tế nên tạo một Gradle task riêng cho integration tests hoặc cấu hình chọn JUnit `@Tag("integration")`. Các lựa chọn phụ thuộc vào Gradle/JUnit/Boot version đang dùng; chỉ đặt suffix `IT` **không tự động** bảo đảm Gradle `test` loại trừ chúng.
+In practice, create a dedicated Gradle task for integration tests or filter by JUnit `@Tag("integration")`. Exact options depend on your Gradle/JUnit/Boot versions; an `IT` class suffix alone **does not automatically** exclude tests from Gradle's `test` task.
 
-## 6. Lựa chọn tự động hóa bằng Testcontainers
+## 6. Automation Option Using Testcontainers
 
-Thay vì một cluster test dùng chung, bạn có thể để **Testcontainers khởi tạo Couchbase tạm thời cho từng suite**. Mục tiêu là **container + bucket/credentials sinh động**, rồi lập trình provisioning scope, collection, index và dữ liệu seed cần thiết.
+Instead of a shared test cluster, you can let **Testcontainers spin up an ephemeral Couchbase instance per suite**. The goal is a **dynamically created container + bucket/credentials**, followed by programmatically provisioning scopes, collections, indexes, and required seed data.
 
-### 6.1. Hai phương thức tích hợp với Spring Boot
+### 6.1. Two Integration Approaches with Spring Boot
 
-| Cách | Ưu điểm | Điều cần chú ý |
+| Approach | Advantage | What to Watch |
 | --- | --- | --- |
-| **`@ServiceConnection`** của Spring Boot Testcontainers | Boot nhận `CouchbaseConnectionDetails` từ container mà không cần tự gán từng property kết nối. | Cần module `spring-boot-testcontainers` và loại `CouchbaseContainer` được hỗ trợ; bucket/provisioning vẫn cần cấu hình. |
-| **`@DynamicPropertySource`** | Có thể cấp connection string, user/password và bucket từ container qua registry, linh hoạt cho phiên bản/cấu trúc test. | Cần giữ test/container lifecycle đúng và đảm bảo property được đăng ký trước context start. |
+| Spring Boot Testcontainers **`@ServiceConnection`** | Boot receives `CouchbaseConnectionDetails` from the container without manually wiring each connection property. | Requires `spring-boot-testcontainers` and a supported `CouchbaseContainer` type; bucket/provisioning must still be configured. |
+| **`@DynamicPropertySource`** | Supplies connection string, user/password, and bucket from the container via registry; flexible across versions/test layouts. | Keep test/container lifecycles aligned and ensure properties register before context startup. |
 
-**Dependency:** dùng module Testcontainers Couchbase phù hợp BOM/version, ví dụ với Testcontainers **2.x** là `org.testcontainers:testcontainers-couchbase` và các module JUnit Jupiter tương ứng. Với một số tổ hợp Testcontainers 1.x, tọa độ artifact và package class khác. **Không ghim một version ngẫu nhiên** rồi đồng thời dùng API/package của một major khác; tra [Testcontainers Couchbase Module](https://java.testcontainers.org/modules/databases/couchbase/).
+**Dependencies:** use the Testcontainers Couchbase module matching your BOM/version—for example, with Testcontainers **2.x**, `org.testcontainers:testcontainers-couchbase` and matching JUnit Jupiter modules. In some Testcontainers 1.x setups, artifact coordinates and package classes differ. **Do not pin a random version** while mixing APIs/packages from another major release; check [Testcontainers Couchbase Module](https://java.testcontainers.org/modules/databases/couchbase/).
 
-Trong Spring Boot có BOM tương thích, một cấu hình dependency minh họa:
+In a Spring Boot project with a compatible BOM, an illustrative dependency block:
 
 ```groovy
 dependencies {
@@ -324,17 +324,17 @@ dependencies {
 
     testImplementation 'org.springframework.boot:spring-boot-starter-test'
     testImplementation 'org.springframework.boot:spring-boot-testcontainers'
-    // Tên module và version do Testcontainers BOM/đúng major của dự án quản lý.
+    // Module names and versions managed by your project's Testcontainers BOM/major line.
     testImplementation 'org.testcontainers:testcontainers-couchbase'
     testImplementation 'org.testcontainers:testcontainers-junit-jupiter'
 }
 ```
 
-Đoạn trên **giả định BOM/Testcontainers 2.x** đã được cấu hình để quản lý version. Nếu dependency không resolve, cần chọn tên module/BOM đúng major thay vì vội thêm hardcoded version vào từng artifact. Với Spring Boot release khác, tham khảo version management chính thức.
+The snippet above **assumes a Testcontainers 2.x BOM** is configured to manage versions. If dependencies fail to resolve, pick module names/BOM matching the right major version rather than rushing to hardcode versions on individual artifacts. For other Spring Boot releases, consult official version management docs.
 
-### 6.2. Ví dụ container với `@ServiceConnection`
+### 6.2. Container Example with `@ServiceConnection`
 
-Đây là **phần khai báo container** trong một lớp JUnit test dùng Testcontainers 2.x, khi dự án đã thêm đúng dependency ở trên:
+This is the **container declaration** inside a JUnit test class using Testcontainers 2.x, once the project includes the dependencies above:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -361,15 +361,15 @@ class CouchbaseContainerIT {
 
     @Test
     void testWithProvisionedResources() {
-        // Setup commerce.orders, seed và index bằng cơ chế provisioning
-        // riêng trước khi thực hiện các kiểm tra repository/query.
+        // Set up commerce.orders, seed data, and indexes via a separate
+        // provisioning mechanism before running repository/query checks.
     }
 }
 ```
 
-Tạo bucket bằng `withBucket` **không mặc nhiên** tạo scope `commerce`, collection `orders`, GSI, quyền RBAC chi tiết hoặc data seed. Trong ví dụ, phương thức test chưa chứa phép kiểm tra nghiệp vụ: hãy bổ sung provisioner (idempotent), chờ index online rồi viết assertion.
+Creating a bucket via `withBucket` **does not automatically** create scope `commerce`, collection `orders`, GSIs, fine-grained RBAC, or seed data. In the example, the test method does not yet contain business checks: add an idempotent provisioner, wait for indexes to become online, and then write assertions.
 
-**Lưu ý cấu hình:** Khi sử dụng `@ServiceConnection`, thông tin kết nối được cung cấp qua `ConnectionDetails` và **ưu tiên hơn** các property kết nối thông thường. Do đó không viết assertion chỉ dựa vào chuỗi `spring.couchbase.connection-string` rồi cho rằng đó nhất thiết là giá trị client dùng. Cần kiểm tra cluster thực tế và bucket test. Vì profile `test` ở mục 5 yêu cầu `CB_IT_*`, ví dụ này chủ động dùng profile `testcontainers` riêng. Bạn có thể tạo `src/test/resources/application-testcontainers.yml`:
+**Configuration note:** When using `@ServiceConnection`, connection details are supplied via `ConnectionDetails` and **take precedence over** standard connection properties. Therefore, do not write assertions checking `spring.couchbase.connection-string` assuming it is what the client actually uses. Inspect the live cluster and test bucket instead. Because the `test` profile in Section 5 requires `CB_IT_*`, this example intentionally uses a separate `testcontainers` profile. You can create `src/test/resources/application-testcontainers.yml`:
 
 ```yaml
 spring:
@@ -377,8 +377,8 @@ spring:
     activate:
       on-profile: testcontainers
   couchbase:
-    # Chỉ là giá trị dự phòng cho binding cấu hình.
-    # @ServiceConnection phải cung cấp CouchbaseConnectionDetails thực.
+    # Fallback values for config binding only.
+    # @ServiceConnection must provide the real CouchbaseConnectionDetails.
     connection-string: couchbase://127.0.0.1
     username: unused-test-only
     password: unused-test-only
@@ -387,13 +387,13 @@ spring:
       bucket-name: it_orders
 ```
 
-Các chuỗi `unused-test-only` **không phải** mật khẩu của cluster test, và không được dùng để kết nối production. Nếu `@ServiceConnection` không được nhận diện thì test phải FAIL thay vì âm thầm dùng credential thực; cần kiểm tra Boot/Testcontainers versions, `ConnectionDetails` và endpoint thực tế trước khi thực hiện thao tác ghi. Không bắt buộc `CB_IT_CONNECTION_STRING` trong nhánh này vì container quản lý connection details.
+The `unused-test-only` strings are **not** test cluster passwords, and must never be used to connect to production. If `@ServiceConnection` is not picked up, the test must FAIL rather than silently falling back to real credentials; check Boot/Testcontainers versions, `ConnectionDetails`, and the actual endpoint before performing writes. `CB_IT_CONNECTION_STRING` is not required on this branch because the container supplies connection details.
 
-**Lựa chọn một mô hình test mỗi lần:** `application-test.yml` ở mục 5 dùng **cluster test có sẵn với CB_IT_***, còn `@ServiceConnection` ở đây dùng **container do test tạo**. Không trộn cả hai mà không quy định rõ nguồn cấu hình cuối cùng.
+**Choose one test model at a time:** `application-test.yml` in Section 5 uses an **existing test cluster with `CB_IT_*`**, whereas `@ServiceConnection` here uses a **test-managed container**. Do not mix both without clearly defining the final configuration source.
 
-### 6.3. Với `@DynamicPropertySource`
+### 6.3. With `@DynamicPropertySource`
 
-Nếu không dùng `@ServiceConnection`, có thể cung cấp property động do container cấp:
+If not using `@ServiceConnection`, you can supply dynamic properties from the container:
 
 ```java
 @org.springframework.test.context.DynamicPropertySource
@@ -410,19 +410,19 @@ static void couchbaseProperties(
 }
 ```
 
-Đây là **snippet** đặt trong lớp test đã khai báo container `couchbase`, không phải file Java độc lập. `@DynamicPropertySource` có độ ưu tiên cao trong Spring TestContext; cách này tiện khi port/credentials chỉ được biết sau khi Testcontainers khởi động.
+This is a **snippet** placed inside a test class that already declares the `couchbase` container, not a standalone Java file. `@DynamicPropertySource` has high precedence in Spring TestContext; it is handy when ports/credentials are only known after Testcontainers starts.
 
-**Tài nguyên và tốc độ:** Couchbase Server khởi động lâu hơn một database in-memory. Không dùng Testcontainers cho mọi unit test; chia suite theo mục tiêu. Khi muốn kiểm chứng multi-node durability, Capella TLS hoặc replica/HA, cần môi trường test phù hợp — một container Community single-node không thể thay thế.
+**Resources and speed:** Couchbase Server takes longer to start than an in-memory database. Do not use Testcontainers for every unit test; split suites by goal. When verifying multi-node durability, Capella TLS, or replicas/HA, use a matching test environment—a single-node Community container cannot substitute for that.
 
-Nguồn: [Spring Boot — Testcontainers](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html), [Testcontainers — Couchbase](https://java.testcontainers.org/modules/databases/couchbase/), [Spring TestContext — `@ActiveProfiles`](https://docs.spring.io/spring-framework/reference/testing/annotations/integration-spring/annotation-activeprofiles.html).
+Sources: [Spring Boot — Testcontainers](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html), [Testcontainers — Couchbase](https://java.testcontainers.org/modules/databases/couchbase/), [Spring TestContext — `@ActiveProfiles`](https://docs.spring.io/spring-framework/reference/testing/annotations/integration-spring/annotation-activeprofiles.html).
 
-## 7. Staging và production: cùng mã, secret và hạ tầng riêng
+## 7. Staging and Production: Same Code, Separate Secrets and Infrastructure
 
-Giả sử staging/production dùng **Couchbase Capella**. Connection string được lấy từ **Connect → SDK**, thường bắt đầu bằng `couchbases://` (TLS). Cluster Access Credentials và IP allowlist/public egress/private network phải được thiết lập từ hạ tầng, không do Spring Profile tự làm.
+Suppose staging/production use **Couchbase Capella**. The connection string comes from **Connect → SDK**, typically starting with `couchbases://` (TLS). Cluster Access Credentials and IP allowlist/public egress/private networking must be provisioned in infrastructure, not by Spring Profiles.
 
-### 7.1. Profile staging và prod chỉ mô tả khác biệt không bí mật
+### 7.1. Staging and Prod Profiles Describe Non-Secret Differences Only
 
-Ví dụ `application-staging.yml`:
+Example `application-staging.yml`:
 
 ```yaml
 spring:
@@ -435,7 +435,7 @@ spring:
         connect: ${CB_CONNECT_TIMEOUT:10s}
 ```
 
-Ví dụ `application-prod.yml`:
+Example `application-prod.yml`:
 
 ```yaml
 spring:
@@ -448,41 +448,41 @@ spring:
         connect: ${CB_CONNECT_TIMEOUT:10s}
 ```
 
-`spring.couchbase.env.timeouts.connect` là thuộc tính được Spring Boot hỗ trợ để tùy chỉnh connect timeout. **10s chỉ là giá trị minh họa**, phải đo đạc và lựa chọn theo latency và SLO của hệ thống. Tránh tăng timeout tùy tiện khi nguyên nhân thực là DNS, firewall, chứng chỉ hoặc role.
+`spring.couchbase.env.timeouts.connect` is a Spring Boot-supported property for tuning connect timeout. **10s is only an illustrative value**; measure and choose it based on your system's latency and SLOs. Avoid arbitrarily raising timeouts when the real cause is DNS, firewall, certificates, or roles.
 
-**Staging và prod không cần chứa endpoint khác nhau ngay trong hai file này.** Cả hai kế thừa `application.yml` và nhận **CB_CONNECTION_STRING/CB_USERNAME/CB_PASSWORD/CB_BUCKET_NAME** từ hai môi trường triển khai **độc lập**. Điều này giúp đóng gói một image cho cả hai môi trường và giảm nguy cơ commit hostname/bucket nhạy cảm hoặc secret vào source.
+**Staging and prod do not need different endpoints hardcoded in these two files.** Both inherit `application.yml` and receive `CB_CONNECTION_STRING/CB_USERNAME/CB_PASSWORD/CB_BUCKET_NAME` from two **independent** deployment environments. This lets you package one image for both environments and reduces the risk of committing sensitive hostnames/buckets or secrets to source control.
 
-Ví dụ bảng cung cấp cấu hình ở **orchestrator/secret manager**, không phải nội dung cần ghi vào Git:
+Example configuration table in the **orchestrator/secret manager**, not content to commit to Git:
 
-| Key | Staging (ví dụ) | Production (ví dụ) |
+| Key | Staging (Example) | Production (Example) |
 | --- | --- | --- |
 | `SPRING_PROFILES_ACTIVE` | `staging` | `prod` |
-| `CB_CONNECTION_STRING` | Chuỗi `couchbases://...` của Capella staging | Chuỗi `couchbases://...` của Capella production |
-| `CB_USERNAME` | User ứng dụng staging | User ứng dụng production riêng |
-| `CB_PASSWORD` | Secret staging | Secret production riêng |
+| `CB_CONNECTION_STRING` | Capella staging `couchbases://...` string | Capella production `couchbases://...` string |
+| `CB_USERNAME` | Staging app user | Dedicated production app user |
+| `CB_PASSWORD` | Staging secret | Dedicated production secret |
 | `CB_BUCKET_NAME` | `orders_staging` | `orders_prod` |
-| Đường mạng | Allowed IP/private route của staging | Allowed IP/private route của production |
+| Network path | Staging allowed IP/private route | Production allowed IP/private route |
 
-Không đặt username/password production trong biến dành cho staging, và không cấp cùng một tài khoản quyền trên cả hai cluster. Khi nhiều service truy cập chung một cluster, mỗi service nên có user/role riêng theo chức năng.
+Never place production usernames/passwords in staging variables, and never grant one account permissions across both clusters. When multiple services share a cluster, each service should have its own user/roles scoped to its function.
 
-### 7.2. Các điều kiện kết nối Capella
+### 7.2. Capella Connection Prerequisites
 
-Trước mỗi triển khai:
+Before every deployment:
 
-1. Kiểm tra **endpoint thật** do Capella Console cấp; không tự tạo hostname.
-2. Dùng `couchbases://` và Java SDK có trust chain phù hợp. Không tắt certificate validation.
-3. Kiểm tra DNS SRV và **IPv4** từ **môi trường chạy ứng dụng**; tránh dựa vào kết quả trên laptop cá nhân.
-4. Public endpoint yêu cầu public egress/NAT IP có trong **Allowed IP Addresses** và đã active; hoặc chuẩn bị private connectivity đúng tài liệu.
-5. Cấp **Cluster Access Credentials** riêng; không dùng tài khoản Capella Console làm user dữ liệu.
-6. Kiểm tra bucket/scope/collection, Data/Query/Index, index online và RBAC trước khi nhận traffic.
+1. Verify the **actual endpoint** issued by Capella Console; never fabricate hostnames.
+2. Use `couchbases://` and a Java SDK with a valid trust chain. Never disable certificate validation.
+3. Verify DNS SRV and **IPv4** from the **application runtime environment**; avoid relying on results from a personal laptop.
+4. Public endpoints require the public egress/NAT IP in **Allowed IP Addresses** with Active status; or configure private connectivity per the documentation.
+5. Issue dedicated **Cluster Access Credentials**; never use a Capella Console account as a data user.
+6. Verify bucket/scope/collection, Data/Query/Index, online indexes, and RBAC before accepting traffic.
 
-Nguồn: [Capella — Connect to Your Cluster](https://docs.couchbase.com/cloud/get-started/connect.html), [Capella — Allowed IP Addresses](https://docs.couchbase.com/cloud/clusters/allow-ip-address.html).
+Sources: [Capella — Connect to Your Cluster](https://docs.couchbase.com/cloud/get-started/connect.html), [Capella — Allowed IP Addresses](https://docs.couchbase.com/cloud/clusters/allow-ip-address.html).
 
-### 7.3. Docker/Kubernetes/CI: tại sao không nhúng secret vào image?
+### 7.3. Docker/Kubernetes/CI: Why Never Bake Secrets Into Images?
 
-Image/JAR được **build một lần** và chạy nhiều môi trường. Nếu mật khẩu nằm trong `application-prod.yml` trong JAR hoặc một Docker `ARG`/`ENV` dùng khi build, nó có thể lộ qua layer/history, registry, log hoặc artifact. Thay vào đó, cấp secret khi **khởi động container/pod** qua secret manager; giới hạn quyền đọc secret và xoay khóa định kỳ.
+Images/JARs are **built once** and run across multiple environments. If a password lives inside `application-prod.yml` in the JAR or in a build-time Docker `ARG`/`ENV`, it can leak via image layers/history, registries, logs, or build artifacts. Instead, inject secrets when **starting the container/pod** via a secret manager; restrict secret read access and rotate keys regularly.
 
-Một cách lưu secret dạng **mounted files** trong Kubernetes là cấu hình tree. Ví dụ, secret volume có:
+One way to mount secrets as **mounted files** in Kubernetes is a config tree. For example, a secret volume contains:
 
 ```text
 /run/secrets/
@@ -490,7 +490,7 @@ Một cách lưu secret dạng **mounted files** trong Kubernetes là cấu hìn
   spring.couchbase.password
 ```
 
-Trong một **phương án cấu hình thay thế cho container đã mount secret**, import:
+In an **alternative configuration approach for containers with mounted secrets**, import:
 
 ```yaml
 spring:
@@ -498,58 +498,58 @@ spring:
     import: "configtree:/run/secrets/"
 ```
 
-Spring Boot ánh xạ tên file thành property name, ví dụ `spring.couchbase.password`. Đây là cơ chế thay thế hoặc override theo quy tắc ưu tiên nguồn cấu hình; **không nhất thiết cần cả biến `CB_PASSWORD` và mounted secret cho cùng giá trị**. Với production, không thêm `optional:` nếu **thiếu secret phải là lỗi startup**. Cần kiểm tra quyền file, lifetime, reload/rotation semantics và sự phối hợp với cấu hình `application.yml` để tránh override bất ngờ.
+Spring Boot maps filenames to property names, such as `spring.couchbase.password`. This acts as an alternative or override following property source precedence; **you do not necessarily need both `CB_PASSWORD` and a mounted secret for the same value**. For production, omit `optional:` if a **missing secret should fail startup**. Check file permissions, lifetimes, reload/rotation semantics, and interaction with `application.yml` to avoid unexpected overrides.
 
-> `configtree:` là cú pháp **Spring Boot**, không phải một tính năng riêng của Couchbase. Không để secret tree nằm trong thư mục đồng bộ Git hoặc public volume.
+> `configtree:` is **Spring Boot** syntax, not a Couchbase-specific feature. Never place secret trees inside Git-synced folders or public volumes.
 
-## 8. Hiểu thứ tự ưu tiên cấu hình và tránh override ngoài ý muốn
+## 8. Understanding Configuration Precedence and Avoiding Accidental Overrides
 
-Spring Boot dùng các **PropertySource** theo thứ tự ưu tiên. Rút gọn cho những nguồn thường gặp:
+Spring Boot evaluates **PropertySource** layers in precedence order. Simplified for common sources:
 
 ```text
-Thấp hơn
-  application.yml trong JAR
-  application-{profile}.yml trong JAR
-  application.yml ở vị trí cấu hình ngoài JAR
-  application-{profile}.yml ngoài JAR
+Lower
+  application.yml inside JAR
+  application-{profile}.yml inside JAR
+  application.yml in external config location
+  application-{profile}.yml outside JAR
   OS environment variables
   Java system properties (-D...)
   Command-line arguments (--...)
-  Test property / @DynamicPropertySource / @TestPropertySource (khi chạy test)
-Cao hơn (theo quy tắc cụ thể của từng nguồn)
+  Test properties / @DynamicPropertySource / @TestPropertySource (during tests)
+Higher (subject to source-specific rules)
 ```
 
-Đây là mô hình **rút gọn**. Tài liệu Spring Boot còn có default properties, JNDI, `SPRING_APPLICATION_JSON` và các nguồn đặc biệt; vị trí `spring.config.import`, grouping, hồ sơ và property được test override có quy tắc chi tiết. Dùng tài liệu [Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html) để xử lý các trường hợp phức tạp.
+This is a **simplified** model. Spring Boot documentation also covers default properties, JNDI, `SPRING_APPLICATION_JSON`, and special sources; `spring.config.import` placement, profile groups, and test overrides have detailed rules. Consult [Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html) for complex cases.
 
-### 8.1. Ví dụ ai thắng?
+### 8.1. Example: Who Wins?
 
-Giả sử:
+Suppose:
 
-- `application.yml` đặt `spring.data.couchbase.bucket-name: ${CB_BUCKET_NAME}`.
-- `application-local.yml` override bằng `${CB_BUCKET_NAME:training}`.
-- Môi trường đặt `CB_BUCKET_NAME=training_alternate`.
+- `application.yml` sets `spring.data.couchbase.bucket-name: ${CB_BUCKET_NAME}`.
+- `application-local.yml` overrides with `${CB_BUCKET_NAME:training}`.
+- The environment sets `CB_BUCKET_NAME=training_alternate`.
 
-Kết quả local dùng bucket `training_alternate` vì **giá trị biến môi trường** được giải trong placeholder. Nhưng nếu truyền tham số:
+Locally, the app uses bucket `training_alternate` because the **environment variable value** resolves inside the placeholder. However, if you pass:
 
 ```bash
 java -jar order-service.jar --spring.profiles.active=local --spring.data.couchbase.bucket-name=manual_override
 ```
 
-Thì **command-line argument** có độ ưu tiên cao hơn cấu hình file và có thể chọn `manual_override`. Đây là công cụ tiện khi debug nhưng **nguy hiểm nếu pipeline chèn tham số ngoài ý muốn**.
+Then the **command-line argument** takes precedence over file config and selects `manual_override`. This is handy when debugging, yet **dangerous if a pipeline injects unintended arguments**.
 
-### 8.2. Hai lỗi profile thường gặp
+### 8.2. Two Common Profile Mistakes
 
-**Lỗi 1 — Bật nhiều profile xung đột.**
+**Mistake 1 — Enabling conflicting profiles simultaneously.**
 
-`SPRING_PROFILES_ACTIVE=local,prod` khiến các file profile đều có thể được nạp; với cùng property, thứ tự ưu tiên profile và vị trí cấu hình quyết định giá trị cuối. Không dựa vào hành vi "profile cuối thắng" để phân ranh giới an toàn. Trong pipeline, chỉ cho phép **một profile môi trường** trong `local/test/staging/prod`; profile bổ sung cho chức năng (nếu có) không được tự mang endpoint/secret trái ngược.
+`SPRING_PROFILES_ACTIVE=local,prod` allows both profile files to load; for the same property, profile order and config location determine the winner. Never rely on "last profile wins" as a safety boundary. In pipelines, allow only **one environment profile** from `local/test/staging/prod`; any extra functional profile must not carry conflicting endpoints/secrets.
 
-**Lỗi 2 — `spring.profiles.active` nằm trong file profile-specific.**
+**Mistake 2 — Putting `spring.profiles.active` inside a profile-specific file.**
 
-Spring Boot quy định `spring.profiles.active` và `spring.profiles.default` **không được đặt trong tài liệu YAML đã được kích hoạt bằng `spring.config.activate.on-profile`** hoặc trong `application-{profile}.yml`. Hãy chọn profile từ môi trường/command-line hoặc tệp cấu hình không thuộc profile. Đây là lỗi cấu hình, không phải lỗi Couchbase.
+Spring Boot specifies that `spring.profiles.active` and `spring.profiles.default` **must not appear in YAML documents activated by `spring.config.activate.on-profile`** or inside `application-{profile}.yml`. Choose profiles from the environment, command line, or non-profile config. This is a configuration error, not a Couchbase bug.
 
-### 8.3. Cấu hình nhiều tài liệu YAML
+### 8.3. Multi-Document YAML Configuration
 
-Spring Boot cho phép một file `application.yml` có các tài liệu ngăn bằng `---`; document sau có thể có:
+Spring Boot allows a single `application.yml` with documents separated by `---`; a subsequent document can have:
 
 ```yaml
 spring:
@@ -560,64 +560,64 @@ spring:
     connection-string: couchbase://127.0.0.1
 ```
 
-Ví dụ trên là **một document profile-specific**, chỉ dùng để minh họa. Trong dự án nhiều môi trường, file `application-local.yml` riêng thường dễ đọc và review hơn. **Không** đặt `spring.profiles.active` bên trong document activated, và không sao chép mật khẩu thật giữa các document.
+The snippet above is **one profile-specific document**, for illustration only. In multi-environment projects, separate `application-local.yml` files are usually easier to read and review. **Do not** place `spring.profiles.active` inside an activated document, and never copy real passwords across documents.
 
-## 9. Cấu hình Server và client là hai trách nhiệm khác nhau
+## 9. Server Configuration and Client Configuration Are Separate Responsibilities
 
-Một lỗi kiến trúc phổ biến là cho rằng đổi `application-prod.yml` sẽ tự chỉnh Couchbase Server. Thực tế:
+A common architectural mistake is assuming editing `application-prod.yml` automatically adjusts Couchbase Server. In reality:
 
-| Thứ cần chuẩn bị | Nằm ở đâu? | Ai nên thực hiện? |
+| What Needs Preparation | Where Does It Live? | Who Should Perform It? |
 | --- | --- | --- |
 | Connection string, username, password, bucket name | Spring Boot runtime config | Deployment/secret manager |
-| Bucket, scope, collection | Couchbase Server/Capella | IaC/provisioning hoặc admin, trước khi app nhận request |
-| Role Data Reader/Writer, Query Select, Transaction metadata permissions | RBAC của Couchbase | Security/provisioning theo edition và nghiệp vụ |
-| Secondary index phục vụ `findByStatus`/`@Query` | Index Service của Couchbase | Migration/provisioner có quyền tạo index |
-| Bucket/collection Max TTL | Server schema | Provisioning và data retention policy |
-| Expiry từng document | Mutation option trong SDK/Spring Data | Business logic khi cần |
-| CAS/`@Version` | Metadata/version của document | SDK, entity mapping và concurrency logic |
-| Durability, replica, multi-node topology | Server cluster và operation options | Hạ tầng + kiến trúc dữ liệu |
-| Scan consistency, timeout, retry | SDK/Spring Data và business operation | App code/config có đo lường |
-| Backup/restore, HA/DR | Nền tảng vận hành | DevOps/SRE/DBA |
+| Bucket, scope, collection | Couchbase Server/Capella | IaC/provisioning or admin, before the app serves traffic |
+| Data Reader/Writer, Query Select, Transaction metadata permissions | Couchbase RBAC | Security/provisioning matching edition and business needs |
+| Secondary indexes for `findByStatus`/`@Query` | Couchbase Index Service | Migration/provisioner authorized to create indexes |
+| Bucket/collection Max TTL | Server schema | Provisioning and data retention policy |
+| Per-document expiry | Mutation option in SDK/Spring Data | Business logic where required |
+| CAS/`@Version` | Document metadata/version | SDK, entity mapping, and concurrency logic |
+| Durability, replicas, multi-node topology | Server cluster and operation options | Infrastructure + data architecture |
+| Scan consistency, timeouts, retries | SDK/Spring Data and business ops | App code/config backed by measurements |
+| Backup/restore, HA/DR | Operations platform | DevOps/SRE/DBA |
 
-**Phân quyền theo edition:** Couchbase Community Edition self-managed có thể chỉ cho gán bộ role giới hạn; các role Data Reader/Writer, Query Select **theo scope/collection** thường cần Enterprise/Capella. Khi môi trường khác edition, đừng kỳ vọng cùng tập RBAC; kiểm tra tài liệu và role thực tế trước khi đánh dấu integration test đã đủ quyền.
+**Permissions by edition:** Self-managed Couchbase Community Edition may allow only a limited role set; scope/collection-scoped Data Reader/Writer and Query Select roles **typically require Enterprise/Capella**. Across different editions, do not expect identical RBAC; verify docs and actual roles before marking integration tests authorized.
 
-**Index consistency:** KV write thành công không luôn khiến query trên secondary index nhìn thấy mutation ngay lập tức. Khi cần read-your-own-write, cấu hình scan consistency theo khả năng và API phiên bản đang dùng (ví dụ `REQUEST_PLUS` hoặc cơ chế dựa trên mutation tokens) thay vì thêm `sleep` cố định vào test.
+**Index consistency:** A successful KV write does not always make the mutation immediately visible to secondary-index queries. When read-your-own-write is required, configure scan consistency supported by your version/API (e.g., `REQUEST_PLUS` or mutation-token-based mechanisms) instead of adding fixed `sleep` calls in tests.
 
-## 10. Tách cấu hình và quyền giữa đồng bộ, reactive và các tính năng nâng cao
+## 10. Separating Config and Permissions Across Sync, Reactive, and Advanced Features
 
-`spring-boot-starter-data-couchbase` và `spring-boot-starter-data-couchbase-reactive` đưa vào các abstraction khác nhau, nhưng đều dựa trên Couchbase SDK và cluster config. Không tạo profile `reactive` chỉ vì dự án có `Mono`/`Flux`, trừ khi kiến trúc thực sự cần bean/config khác.
+`spring-boot-starter-data-couchbase` and `spring-boot-starter-data-couchbase-reactive` bring in different abstractions, yet both rely on the Couchbase SDK and cluster configuration. Do not create a `reactive` profile solely because the project uses `Mono`/`Flux`, unless the architecture genuinely requires different beans/config.
 
-| Trường hợp | Điều phải đảm bảo từ môi trường |
+| Scenario | What the Environment Must Guarantee |
 | --- | --- |
-| `findById`/`save`/KV template | Data Service, scope/collection đúng, Data Reader/Writer tương ứng |
-| `findByStatus`/SQL++ template | Query Service, Query Select, index thích hợp và consistency |
-| Reactive repository theo key | Cùng quyền KV và endpoint; thêm kiểm thử cancellation/backpressure phù hợp |
-| CAS/optimistic locking | `@Version`/CAS và điều kiện xung đột; test có nhiều mutation cùng document |
-| TTL của sessions | Policy bucket/collection, expiry từng document; test có clock/timing phù hợp |
-| Durable write và transaction | Server/SDK hỗ trợ, replica/quorum/topology, transaction metadata, timeout và quyền cần thiết |
+| `findById`/`save`/KV template | Data Service, right scope/collection, matching Data Reader/Writer |
+| `findByStatus`/SQL++ template | Query Service, Query Select, matching index, and consistency |
+| Key-based reactive repository | Same KV permissions and endpoints; add appropriate cancellation/backpressure tests |
+| CAS/optimistic locking | `@Version`/CAS and conflict handling; test concurrent mutations on the same document |
+| Session TTL | Bucket/collection policy, per-document expiry; tests with suitable clock/timing checks |
+| Durable writes and transactions | Server/SDK support, replicas/quorum/topology, transaction metadata, timeouts, and required roles |
 
-**Không copy topology single-node từ local sang prod.** Một lab Docker có replica = 0 có thể chạy CRUD, nhưng không chứng minh khả năng chịu lỗi hoặc đáp ứng độ bền yêu cầu. Đối với transaction hay durable writes, phải chạy suite riêng trên cluster staging phù hợp.
+**Do not copy a single-node topology from local to prod.** A Docker lab with replica = 0 can run CRUD, yet proves nothing about fault tolerance or required durability. For transactions or durable writes, run a dedicated suite against a properly provisioned staging cluster.
 
-## 11. Kiểm tra cấu hình trước khi chạy hoặc triển khai
+## 11. Verifying Configuration Before Running or Deploying
 
-### 11.1. Ma trận GO/NO-GO
+### 11.1. GO/NO-GO Matrix
 
-| Gate | Kiểm tra | Kỳ vọng |
+| Gate | Check | Expected |
 | --- | --- | --- |
-| **C0 — Profile** | Xác nhận active profile chính xác; không có `local+prod` vô ý | Một profile môi trường tương ứng runtime |
-| **C1 — Secret** | Các biến/secret đã cấp đủ, không in password; không có default password | App auth dùng account môi trường đó |
-| **C2 — Endpoint** | Scheme `couchbase://` local hoặc `couchbases://` Capella; DNS/TLS/routing đúng | SDK bootstrap không lỗi |
-| **C3 — Server** | Server version/edition, Data/Query/Index Service, quota/topology đúng nhu cầu | Không có cảnh báo chặn ứng dụng |
-| **C4 — Keyspace** | Bucket/scope/collection tồn tại, tên không trỏ nhầm môi trường | App user có quyền đúng keyspace |
-| **C5 — Data/Index** | Fixture riêng, index online, query plan phù hợp | Test KV + SQL++ theo đường thực |
-| **C6 — Isolation** | Test job không có production secret, network/RBAC giới hạn | Không thể tác động prod ngoài ý muốn |
-| **C7 — Advanced** | TTL/CAS/durability/transaction/reactive test nếu dùng | Gate chuyên biệt PASS trên topology tương ứng |
+| **C0 — Profile** | Confirm exact active profile; no accidental `local+prod` | Single environment profile matching runtime |
+| **C1 — Secret** | All variables/secrets supplied, no password logging; no default passwords | App authenticates with that environment's account |
+| **C2 — Endpoint** | `couchbase://` local or `couchbases://` Capella; DNS/TLS/routing valid | SDK bootstraps without error |
+| **C3 — Server** | Server version/edition, Data/Query/Index Services, quotas/topology meet needs | No blocking cluster warnings |
+| **C4 — Keyspace** | Bucket/scope/collection exist, names do not target wrong environment | App user authorized on target keyspace |
+| **C5 — Data/Index** | Isolated fixture, index online, query plan appropriate | KV + SQL++ tested on real paths |
+| **C6 — Isolation** | Test jobs lack production secrets, network/RBAC restricted | Impossible to impact prod accidentally |
+| **C7 — Advanced** | TTL/CAS/durability/transaction/reactive tests if used | Specialized gates PASS on matching topology |
 
-Đừng dùng `SpringApplication.run` thành công làm bằng chứng C5–C7. Repository có thể chưa chạy truy vấn thực nào khi application context được tạo.
+Do not treat `SpringApplication.run` succeeding as proof of C5–C7. Repositories may not have executed any real queries yet during context startup.
 
-### 11.2. Hai phép thử chỉ đọc
+### 11.2. Two Read-Only Checks
 
-Sau khi Spring Boot auto-configure `com.couchbase.client.java.Cluster`, một smoke test KV:
+Once Spring Boot auto-configures `com.couchbase.client.java.Cluster`, a KV smoke test:
 
 ```java
 var bucket = cluster.bucket(bucketName);
@@ -628,9 +628,9 @@ var result = orders.exists("order::demo-1001");
 System.out.println("KV reachable, seed exists = " + result.exists());
 ```
 
-**Kết quả `exists = false`** không nhất thiết là lỗi kết nối: seed có thể chưa nạp. Đối với bài test có fixture, hãy đánh dấu FAIL của bước seed; đối với deployment production không có key demo, **không dùng key demo làm liveness probe**.
+**`exists = false`** is not necessarily a connection failure: the seed may simply not be loaded yet. For fixture-based tests, fail the seed step; for production deployments without demo keys, **never use a demo key as a liveness probe**.
 
-Phép thử SQL++ theo key, cần Query Service và Query Select nhưng **không cần secondary index**:
+Key-based SQL++ check, requiring Query Service and Query Select **without needing a secondary index**:
 
 ```java
 var rows = cluster.query(
@@ -647,11 +647,11 @@ var rows = cluster.query(
 System.out.println("SQL++ rows = " + rows.size());
 ```
 
-**Chú ý:** chuỗi SQL++ trên cố ý dùng bucket lab `training`, không phải tên biến `bucketName`. Khi chạy staging/test/prod phải dùng **keyspace mục tiêu được cấu hình và xác minh**, không sao chép nguyên câu lab. Nếu tạo SQL++ động, không nối trực tiếp tên keyspace từ input người dùng; dùng identifier đã được allowlist/validate, còn giá trị lọc dùng query parameters.
+**Note:** the SQL++ string above intentionally uses the lab bucket `training`, not the `bucketName` variable. In staging/test/prod, use the **configured and verified target keyspace** rather than copying the lab query verbatim. If building SQL++ dynamically, never concatenate keyspace names directly from user input; use allowlisted/validated identifiers and pass filter values via query parameters.
 
-### 11.3. Phép thử theo thuộc tính và index
+### 11.3. Attribute and Index Check
 
-Trên tài khoản provisioning/test có quyền thích hợp:
+With a properly authorized provisioning/test account:
 
 ```sql
 SELECT name, state, bucket_id, scope_id, keyspace_id
@@ -664,112 +664,112 @@ FROM `training`.`commerce`.`orders` AS o
 WHERE o.status = "NEW";
 ```
 
-Đây là truy vấn **lab `training`**. Trong staging/prod, kiểm tra index đúng bucket bằng tài khoản có quyền quan sát; runtime user không bắt buộc được đọc `system:indexes`. Tránh tạo/drop index trên mỗi app startup. Nếu index chưa online, dừng bài integration test phụ thuộc truy vấn theo thuộc tính trước khi nó sinh lỗi hàng loạt.
+This is a **lab `training`** query. In staging/prod, check indexes on the right bucket using an authorized observability account; the runtime user does not need read access to `system:indexes`. Avoid creating/dropping indexes on every app startup. If an index is not online yet, halt attribute-query integration tests before they generate a wave of failures.
 
-### 11.4. Health, logging và observability
+### 11.4. Health, Logging, and Observability
 
-| Loại kiểm tra | Nên làm | Tránh |
+| Check Type | Do | Avoid |
 | --- | --- | --- |
-| Liveness | Kiểm tra tiến trình ứng dụng còn chạy | Gắn với một query Couchbase nặng khiến mọi pod bị restart khi DB chậm |
-| Readiness | Đánh giá các dependency tối thiểu để instance nhận request | Cứ mỗi vài giây ghi/xóa dữ liệu hoặc quét toàn bucket |
-| CI integration preflight | Kiểm tra sâu: auth, keyspace, seed, index, permissions | Chạy trên production vì thiếu môi trường test |
-| Logging | Ghi active profile, tên app, phiên bản, loại lỗi và correlation ID | Ghi password, full secret env, token hay raw document chứa dữ liệu nhạy cảm |
+| Liveness | Check whether the app process is still alive | Tying it to a heavy Couchbase query that restarts all pods whenever the DB slows down |
+| Readiness | Evaluate minimal dependencies to accept requests | Writing/deleting data or scanning an entire bucket every few seconds |
+| CI integration preflight | Deep checks: auth, keyspace, seed, indexes, permissions | Running against production due to a missing test environment |
+| Logging | Log active profile, app name, version, error category, and correlation ID | Logging passwords, full secret env vars, tokens, or raw documents with sensitive data |
 
-Nếu dùng Spring Boot Actuator, kiểm tra health indicator Couchbase theo version và cấu hình; HTTP 200 ở endpoint health **không tự chứng minh** quyền Query Select hoặc index. Điều chỉnh mức độ công bố health details trong production để tránh lộ thông tin nội bộ.
+If using Spring Boot Actuator, inspect Couchbase health indicators for your Boot version and configuration; HTTP 200 on the health endpoint **does not automatically prove** Query Select permissions or online indexes. Tune health detail exposure in production to avoid leaking internal details.
 
-## 12. Quy trình chuyển cấu hình từ local sang staging/prod
+## 12. Process for Promoting Configuration from Local to Staging/Prod
 
-1. **Review mã và dependency:** cùng commit và cùng artifact, kiểm tra Spring Boot BOM/Java SDK tương thích với Server/Capella mục tiêu.
-2. **Provision tài nguyên** qua IaC/migration: tạo bucket, scope, collection, roles, chỉ mục; xác minh quota/replica/TTL và độ sẵn sàng index.
-3. **Cấp endpoint và secret** từ runtime của staging; cấu hình Capella Allowed IP/private connectivity và TLS.
-4. **Bật profile staging**, chạy readiness và integration smoke trên dữ liệu staging không nhạy cảm.
-5. **Đánh giá thay đổi schema/index** và chỉ tiêu latency/consistency, tránh copy cứng các thông số local sang prod.
-6. **Thúc đẩy đúng artifact** sang prod, cấp secret/endpoint **prod** riêng, tuyệt đối không copy file `.env` từ máy developer.
-7. **Triển khai có quan sát**: rollout/canary theo quy trình tổ chức, xác nhận error rate/timeout, không để migration destructive chạy tự động mỗi lần app start.
-8. **Rollback an toàn**: rollback mã không nhất thiết rollback được schema/index/format dữ liệu đã nâng cấp. Có phương án migration tương thích ngược, backup và kế hoạch phục hồi riêng.
+1. **Review code and dependencies:** using the same commit and artifact, verify Spring Boot BOM/Java SDK compatibility with the target Server/Capella.
+2. **Provision resources** via IaC/migrations: create buckets, scopes, collections, roles, and indexes; verify quotas/replicas/TTL and index readiness.
+3. **Supply endpoints and secrets** from staging runtime; configure Capella Allowed IP/private connectivity and TLS.
+4. **Activate the staging profile** and run readiness and integration smoke checks on non-sensitive staging data.
+5. **Evaluate schema/index changes** along with latency/consistency targets; avoid copy-pasting local settings directly into prod.
+6. **Promote the exact artifact** to prod, supply separate **prod** secrets/endpoints, and never copy `.env` files from developer laptops.
+7. **Deploy with observability**: follow your organization's rollout/canary process, monitor error rates/timeouts, and never run destructive migrations automatically on every app startup.
+8. **Safe rollback:** rolling back code does not automatically roll back upgraded schemas/indexes/data formats. Maintain backward-compatible migrations, backups, and a dedicated recovery plan.
 
-**Cần tránh "works on my machine":** local Docker có thể dùng không TLS và một node; Capella staging/prod dùng TLS, DNS SRV, IP allowlist, multi-node và RBAC chi tiết. Sự khác biệt này phải được ghi vào **deployment contract** chứ không ẩn trong default config.
+**Avoid "works on my machine":** local Docker may run single-node without TLS; Capella staging/prod uses TLS, DNS SRV, IP allowlists, multi-node clusters, and fine-grained RBAC. Document these differences in a **deployment contract** instead of hiding them in defaults.
 
-## 13. Sai lầm thường gặp
+## 13. Common Mistakes
 
-| Triệu chứng | Nguyên nhân phổ biến | Cách xử lý |
+| Symptom | Common Cause | How to Fix |
 | --- | --- | --- |
-| App chạy với `application-local.yml` trên production | Profile active bị hardcode ở file chung hoặc entrypoint. | Không set `spring.profiles.active` trong file chung; chọn profile từ deployment và xác minh khi startup. |
-| Profile test vẫn dùng bucket production | Test kế thừa `CB_*`/profile prod hoặc injected config không rõ nguồn. | Dùng `CB_IT_*`, account/network/bucket test riêng; guard chống tài nguyên prod. |
-| Hai profile bật cùng lúc, endpoint không như mong đợi | Last-wins và precedence giữa profile/config file. | Chỉ cho một profile môi trường, kiểm tra effective config không chứa secret. |
-| Capella TLS handshake fail | Dùng `couchbase://` thay `couchbases://`, sai DNS hoặc trust chain. | Lấy endpoint từ Capella Connect, kiểm tra CA/TLS và DNS SRV. |
-| Docker host chạy được, container app lại không kết nối | `127.0.0.1` là container app; node addresses sau bootstrap không route được. | Dùng Docker service DNS, kiểm tra network/alternate addresses. |
-| Spring Boot báo thiếu `spring.couchbase.password` | Chưa cấp secret hoặc mounted file/configtree sai. | Xác minh nguồn secret và quyền truy cập; không thêm password mặc định vào Git. |
-| `@Scope("commerce")` vẫn ghi vào collection khác | Entity/repository mapping đang dùng config khác hoặc default collection. | Đọc annotations và actual SDK keyspace; không chỉ thay bucket name. |
-| KV PASS, repository `findByStatus` FAIL | Query Select thiếu, index chưa online, Query Service hoặc metadata `_class` chưa phù hợp. | Tách KV/SQL++ gate, xem query thực và index. |
-| Spring Boot `@SpringBootTest` PASS nhưng integration test FAIL | Context load không kiểm tra mọi data operation. | Kiểm tra bằng app user, data seed và SQL++ thực tế. |
-| Testcontainers không tạo được `commerce.orders` | Container dựng cluster/bucket, chưa provisioning scope/collection. | Thêm bước tạo keyspace/index idempotent và chờ sẵn sàng. |
-| Testcontainers module không resolve | Trộn tọa độ/class của Testcontainers 1.x với 2.x. | Tra BOM và artifact/module của đúng major. |
-| Production log lộ `CB_PASSWORD` | In cả environment/Compose resolved config hoặc actuator env không hạn chế. | Redact, kiểm soát endpoints/log, rotate secret bị lộ. |
-| CI chạy integration tests trước khi Couchbase ready | Container start không đồng nghĩa cluster/index ready. | Chờ readiness theo service/keyspace/index, retry có giới hạn. |
-| Giao dịch/durability test fail trên local một node | Không có replica/quorum hoặc cấu hình transaction phù hợp. | Dùng cluster multi-node/staging được provisioning đúng điều kiện. |
-| Application query ngay sau KV write không thấy record | Index consistency/scan lag, không nhất thiết lỗi connection. | Chọn consistency phù hợp; test đúng semantics thay vì `Thread.sleep`. |
+| App runs with `application-local.yml` in production | Active profile hardcoded in shared config or entrypoint. | Never set `spring.profiles.active` in shared files; select profile from deployment and verify on startup. |
+| Test profile still hits production bucket | Tests inherit `CB_*`/prod profile or unclear injected config. | Use `CB_IT_*` and isolated test accounts/networks/buckets; guard against prod resources. |
+| Two profiles active at once, unexpected endpoint | Last-wins precedence across profiles/config files. | Allow only one environment profile; inspect effective config without printing secrets. |
+| Capella TLS handshake fails | Used `couchbase://` instead of `couchbases://`, wrong DNS, or broken trust chain. | Copy endpoint from Capella Connect; check CA/TLS and DNS SRV. |
+| Works on Docker host, app container fails to connect | `127.0.0.1` is the app container; post-bootstrap node addresses are unroutable. | Use Docker service DNS and verify network/alternate addresses. |
+| Spring Boot reports missing `spring.couchbase.password` | Secret not supplied or mounted file/configtree misconfigured. | Check secret source and file permissions; never add default passwords to Git. |
+| `@Scope("commerce")` still writes to another collection | Entity/repository mapping overridden elsewhere or targeting default collection. | Inspect annotations and actual SDK keyspace; do not change only the bucket name. |
+| KV PASS, repository `findByStatus` FAIL | Missing Query Select, index offline, Query Service, or `_class` metadata mismatch. | Separate KV/SQL++ gates; inspect actual query and index. |
+| Spring Boot `@SpringBootTest` PASS yet integration test FAIL | Context loading does not exercise data operations. | Test with app user, seed data, and live SQL++. |
+| Testcontainers fails to create `commerce.orders` | Container creates cluster/bucket, not scope/collection. | Add idempotent keyspace/index provisioning and readiness wait. |
+| Testcontainers module fails to resolve | Mixing coordinates/classes between Testcontainers 1.x and 2.x. | Check the BOM and artifacts/modules for the right major version. |
+| Production logs expose `CB_PASSWORD` | Printing full env/Compose resolved config or unrestricted actuator env. | Redact, lock down endpoints/logs, and rotate any exposed secret. |
+| CI runs integration tests before Couchbase is ready | Container start does not mean cluster/indexes are ready. | Wait for service/keyspace/index readiness with bounded retries. |
+| Transaction/durability tests fail on local single node | Lacks replicas/quorum or matching transaction config. | Use a properly provisioned multi-node/staging cluster. |
+| App queries right after KV write and misses record | Index consistency/scan lag, not necessarily a connection error. | Choose appropriate consistency; test exact semantics instead of `Thread.sleep`. |
 
-## 14. Bài tập tự đánh giá
+## 14. Self-Assessment Exercises
 
-### Bài 1 — Một artifact, bốn môi trường
+### Exercise 1 — One Artifact, Four Environments
 
-Bạn có file `application.yml` đang hardcode `couchbase://127.0.0.1`, username `Administrator`, password rõ trong Git. Hãy đề xuất cấu trúc mới.
+You have an `application.yml` hardcoding `couchbase://127.0.0.1`, username `Administrator`, and a plaintext password in Git. Propose a new structure.
 
-**Đáp án gợi ý:** Dùng base `application.yml` chứa `${CB_CONNECTION_STRING}`, `${CB_USERNAME}`, `${CB_PASSWORD}` và `${CB_BUCKET_NAME}`; local profile chỉ default non-secret cho loopback/bucket; test dùng `CB_IT_*`; staging/prod nhận secret từ deployment. Thu hồi/xoay mật khẩu đã đưa lên Git và xóa/khử ảnh hưởng secret khỏi lịch sử theo quy trình tổ chức — sửa commit hiện tại **không tự làm secret cũ hết bị lộ**.
+**Suggested answer:** Use a base `application.yml` with `${CB_CONNECTION_STRING}`, `${CB_USERNAME}`, `${CB_PASSWORD}`, and `${CB_BUCKET_NAME}`; the `local` profile supplies non-secret defaults only for loopback/bucket; `test` uses `CB_IT_*`; staging/prod inject secrets at deployment. Revoke/rotate the password pushed to Git and scrub/mitigate secret exposure from history per organizational policy—amending only the latest commit **does not un-expose an already leaked secret**.
 
-### Bài 2 — Integration test dùng sai bucket
+### Exercise 2 — Integration Test Using the Wrong Bucket
 
-CI runner có biến `CB_BUCKET_NAME=orders_prod`. Lớp `@SpringBootTest` đang dùng `@ActiveProfiles("test")` nhưng không có file test-specific và không override bucket. Điều gì có thể xảy ra?
+A CI runner has `CB_BUCKET_NAME=orders_prod`. A `@SpringBootTest` class uses `@ActiveProfiles("test")` without a test-specific file or bucket override. What can happen?
 
-**Đáp án gợi ý:** Test có thể nhận bucket prod từ base config. Chuyển sang `application-test.yml` với `CB_IT_BUCKET_NAME` bắt buộc, thêm guard `it_*`, dùng CI credential/network không thể truy cập production; kiểm tra effective config và luôn dùng fixture giả.
+**Suggested answer:** The test could pick up the prod bucket from base config. Switch to `application-test.yml` requiring `CB_IT_BUCKET_NAME`, add an `it_*` guard, use CI credentials/networks blocked from production, check effective config, and always use mock fixtures.
 
-### Bài 3 — Profile staging có TLS mà local không cần
+### Exercise 3 — Staging Needs TLS While Local Does Not
 
-Staging dùng Capella; local dùng Couchbase Server Docker. Có nên đặt `spring.couchbase.env.ssl.enabled: false` mặc định trong `application.yml` rồi kỳ vọng `couchbases://` tự sửa không?
+Staging uses Capella; local uses Couchbase Server in Docker. Should you set `spring.couchbase.env.ssl.enabled: false` by default in `application.yml` and expect `couchbases://` to override it?
 
-**Đáp án gợi ý:** Không nên áp một override SSL mặc định có thể xung đột với scheme Capella. Dùng connection string `couchbase://` cho lab không TLS, `couchbases://` từ Capella Console cho staging/prod; nếu cần tùy chỉnh trust material thì cấu hình rõ theo profile/deployment và kiểm tra handshake. Không tắt certificate validation.
+**Suggested answer:** Avoid setting a default SSL override that can conflict with Capella's scheme. Use `couchbase://` for the non-TLS local lab and `couchbases://` from Capella Console for staging/prod; if custom trust material is needed, configure it explicitly per profile/deployment and verify handshakes. Never disable certificate validation.
 
-### Bài 4 — Testcontainers chạy nhưng repository query lỗi
+### Exercise 4 — Testcontainers Starts, Yet Repository Queries Fail
 
-Testcontainers đã tạo bucket `it_orders` và Spring Boot inject `Cluster` thành công, nhưng `findByStatus` báo collection không tồn tại hoặc thiếu index. Cần làm gì?
+Testcontainers creates the `it_orders` bucket and Spring Boot injects `Cluster` fine, yet `findByStatus` reports a missing collection or missing index. What should be done?
 
-**Đáp án gợi ý:** Bước `withBucket` không tạo `commerce.orders` và secondary index. Viết provisioning idempotent tạo scope/collection, index online, seed dữ liệu; sau đó chạy assertions theo đúng entity mapping/metadata.
+**Suggested answer:** `withBucket` does not create `commerce.orders` or secondary indexes. Write an idempotent provisioner to create the scope/collection, wait for the online index, and seed data; then run assertions aligned with entity mapping/metadata.
 
-### Bài 5 — Prod deployment có cấu hình đúng nhưng vẫn timeout
+### Exercise 5 — Prod Deployment Has Valid Config Yet Still Times Out
 
-Ứng dụng dùng `couchbases://...`, user/password đúng và profile `prod` đã bật; KV vẫn timeout. Có thể kết luận Spring Profile lỗi không?
+The app uses `couchbases://...`, valid credentials, and active profile `prod`, yet KV still times out. Can you conclude the Spring Profile is broken?
 
-**Đáp án gợi ý:** Chưa. Kiểm tra public egress IP trong Capella allowlist, DNS SRV/IPv4 từ runtime, private route, TLS trust chain, node topology, port/service và SDK diagnostics trước khi chỉnh file profile.
+**Suggested answer:** Not yet. Check the public egress IP in Capella's allowlist, DNS SRV/IPv4 from runtime, private routes, TLS trust chain, node topology, ports/services, and SDK diagnostics before changing profile files.
 
-### Bài 6 — Vì sao không nên tự tạo index khi mỗi pod startup?
+### Exercise 6 — Why Not Create Indexes on Every Pod Startup?
 
-Một service `order-service` có 20 pod; mỗi pod đều cố chạy `CREATE INDEX` nếu không thấy index. Điều gì cần thay đổi?
+An `order-service` has 20 pods; every pod tries to run `CREATE INDEX` if an index isn't found. What needs to change?
 
-**Đáp án gợi ý:** Chuyển index provisioning vào migration/IaC job có phối hợp và quyền riêng, chờ index online trước rollout. App runtime chỉ cần quyền dữ liệu và Query Select phù hợp, không cần quyền DDL. Tránh race condition và thay đổi schema ngoài ý muốn.
+**Suggested answer:** Move index provisioning into a coordinated migration/IaC job with dedicated permissions, and wait for indexes to go online before rolling out. App runtime needs only data permissions and Query Select, never DDL rights. Avoid race conditions and unintended schema changes.
 
-### Bài 7 — Phân biệt test KV và SQL++
+### Exercise 7 — Separating KV and SQL++ Tests
 
-`findById` PASS, `findByStatus` FAIL trên Capella staging. Có nên đánh dấu tất cả kết nối là FAIL?
+`findById` passes while `findByStatus` fails on Capella staging. Should you mark all connectivity as FAILED?
 
-**Đáp án gợi ý:** Chỉ kết luận **KV READY**; SQL++ cần Query Service, Query Select, index và metadata mapping. Tách gate, xem error code và query plan; đừng đổi connection string chỉ vì một derived query lỗi.
+**Suggested answer:** Mark only **KV READY**; SQL++ needs Query Service, Query Select, indexes, and mapping metadata. Separate the gates, inspect error codes and query plans, and do not alter connection strings solely because a derived query failed.
 
-## 15. Checklist sẵn sàng cho dự án đa môi trường
+## 15. Multi-Environment Readiness Checklist
 
-- [ ] Một codebase và một artifact có thể chạy `local`, `test`, `staging`, `prod` bằng cấu hình ngoài.
-- [ ] `application.yml` chỉ có giá trị chung và placeholder; không chứa secret hoặc profile active cố định.
-- [ ] Các file `application-{profile}.yml` được dùng đúng mục đích, không bật profile xung đột.
-- [ ] Local có endpoint/bucket mặc định **chỉ dành cho lab**, credential riêng không commit.
-- [ ] Integration test dùng `CB_IT_*`/Testcontainers hoặc môi trường tách biệt, không có quyền tác động production.
-- [ ] Nếu dùng Testcontainers, chọn module/Boot/Testcontainers major tương thích và provisioning đầy đủ scope/collection/index.
-- [ ] Staging/prod lấy `couchbases://` và credentials từ Capella/deployment runtime, có TLS/CA, DNS và Allowed IP đúng.
-- [ ] Bucket, scope, collection, RBAC, index, quota, TTL và replica được quản lý qua provisioning/migration, không dựa vào profile để tự tạo.
-- [ ] Đã kiểm tra quyền KV và SQL++ riêng bằng user của ứng dụng; không sử dụng `Administrator` cho runtime.
-- [ ] Health/readiness và test data seed được tách khỏi liveness; không làm đột biến dữ liệu production để test.
-- [ ] Logging/Actuator/Compose output không tiết lộ secret; có chính sách rotation và audit.
-- [ ] Đã kiểm chứng tính tương thích Spring Boot/Java SDK/Server theo môi trường và lập kế hoạch rollback cấu hình/schema an toàn.
+- [ ] One codebase and one artifact can run `local`, `test`, `staging`, and `prod` via external configuration.
+- [ ] `application.yml` holds only shared properties and placeholders; no secrets or hardcoded active profiles.
+- [ ] `application-{profile}.yml` files are used intentionally with no conflicting profiles activated together.
+- [ ] Local has endpoint/bucket defaults **for lab use only**, with uncommitted dedicated credentials.
+- [ ] Integration tests use `CB_IT_*`/Testcontainers or isolated environments with no permission to affect production.
+- [ ] If using Testcontainers, chose compatible Boot/Testcontainers major versions/modules and provisioned scope/collection/indexes completely.
+- [ ] Staging/prod obtain `couchbases://` and credentials from Capella/runtime deployment, with proper TLS/CA, DNS, and Allowed IPs.
+- [ ] Buckets, scopes, collections, RBAC, indexes, quotas, TTL, and replicas are managed via provisioning/migrations rather than relying on profiles to create them.
+- [ ] Verified KV and SQL++ permissions separately using the application user; never use `Administrator` for runtime.
+- [ ] Health/readiness and seed data are decoupled from liveness; never mutate production data for tests.
+- [ ] Logging/Actuator/Compose outputs never expose secrets; rotation and audit policies are in place.
+- [ ] Verified Spring Boot/Java SDK/Server compatibility per environment and planned safe config/schema rollbacks.
 
-### Tài liệu chính thức
+### Official Documentation
 
 1. [Spring Boot — Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html).
 2. [Spring Boot — Profiles](https://docs.spring.io/spring-boot/reference/features/profiles.html).
@@ -784,4 +784,4 @@ Một service `order-service` có 20 pod; mỗi pod đều cố chạy `CREATE I
 11. [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html).
 12. [Couchbase Java SDK — Managing Connections](https://docs.couchbase.com/java-sdk/current/howtos/managing-connections.html).
 
-**Kết luận:** Tổ chức cấu hình theo **profile + nguồn bên ngoài + secret tách biệt** giúp một ứng dụng Spring Data Couchbase chạy nhất quán giữa local Docker, integration test và Capella mà không đổi mã nguồn. Tuy nhiên, an toàn thật sự cần **môi trường test độc lập, credentials/role riêng, provisioner rõ ràng và kiểm chứng KV/SQL++/index**. Nhờ vậy, khi học document mapping, repository, `CouchbaseTemplate`, TTL/CAS, giao dịch hoặc reactive, bạn có thể phân biệt đúng lỗi cấu hình môi trường với lỗi logic ứng dụng.
+**Conclusion:** Organizing configuration by **profiles + externalized sources + separated secrets** allows one Spring Data Couchbase application to run consistently across local Docker, integration tests, and Capella without changing source code. True safety, however, requires **isolated test environments, dedicated credentials/roles, explicit provisioners, and KV/SQL++/index verification**. With that in place, as you learn document mapping, repositories, `CouchbaseTemplate`, TTL/CAS, transactions, or reactive APIs, you can cleanly distinguish environment configuration issues from application logic bugs.

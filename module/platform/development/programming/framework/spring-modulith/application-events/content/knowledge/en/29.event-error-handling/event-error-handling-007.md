@@ -1,16 +1,16 @@
-# Không nuốt lỗi
+# Do Not Swallow Errors
 
-Trong hệ thống hướng sự kiện, exception là tín hiệu cho biết listener chưa hoàn tất công việc theo hợp đồng xử lý. Nếu listener bắt exception rồi kết thúc bình thường, framework có thể hiểu rằng event đã được xử lý thành công. Publication được đánh dấu hoàn tất, message có thể được xác nhận và hệ thống mất cơ hội retry hoặc phục hồi.
+In an event-driven system, an exception is the signal that a listener has not finished its work under the processing contract. If a listener catches an exception and exits normally, the framework may assume the event was processed successfully. The publication is marked completed, the message may be acknowledged, and the system loses the chance to retry or recover.
 
-**Không nuốt lỗi** nghĩa là không che giấu một thất bại chưa được xử lý. Khi listener không thể hoàn thành công việc, nó cần để exception đi tới thành phần chịu trách nhiệm retry hoặc quản lý lỗi. Nếu ứng dụng đã xử lý lỗi theo một quyết định nghiệp vụ hợp lệ, kết quả đó phải được ghi nhận rõ ràng trước khi listener kết thúc bình thường.
+**Do not swallow errors** means never hiding an unhandled failure. When a listener cannot complete its work, it must let the exception reach the component responsible for retries or error management. If the application has already handled the error according to a valid business decision, that outcome must be explicitly recorded before the listener exits normally.
 
-Trong Spring Modulith, application events giúp các module giao tiếp qua hợp đồng nghiệp vụ. Event Publication Registry theo dõi việc giao event tới listener và hỗ trợ phục hồi publication chưa hoàn tất. Cơ chế này chỉ có ý nghĩa khi listener phản ánh đúng kết quả xử lý. Nuốt exception có thể biến một lần xử lý thất bại thành một publication được coi là hoàn tất.
+In Spring Modulith, application events enable modules to communicate across business contracts. The Event Publication Registry tracks event delivery to listeners and supports recovering incomplete publications. This mechanism is only meaningful when listeners accurately reflect processing outcomes. Swallowing an exception can turn a failed execution into a publication considered completed.
 
-## 1. Nuốt lỗi là gì?
+## 1. What Is Error Swallowing?
 
-Nuốt lỗi xảy ra khi code bắt exception nhưng không truyền lỗi tiếp, không thực hiện hành động thay thế đầy đủ và cũng không ghi nhận trạng thái thất bại có thể phục hồi.
+Error swallowing happens when code catches an exception without propagating it, taking a sufficient compensating action, or recording a recoverable failure state.
 
-Ví dụ:
+Example:
 
 ~~~java
 @ApplicationModuleListener
@@ -23,68 +23,68 @@ void on(OrderPaid event) {
 }
 ~~~
 
-Nếu recordPayment thất bại, listener vẫn kết thúc bình thường. Với cơ chế quản lý publication, việc listener trả về bình thường có thể được xem là xử lý xong. Hệ thống không còn tín hiệu đáng tin cậy để biết công việc chưa hoàn tất và cần retry.
+If `recordPayment` fails, the listener still finishes normally. To the publication management mechanism, the listener returning normally can be treated as completed processing. The system no longer has a reliable signal that the work is unfinished and requires retry.
 
-Một biến thể còn nguy hiểm hơn là chỉ ghi log hoặc bỏ qua exception:
+An even more dangerous variant is merely logging or ignoring the exception:
 
 ~~~java
 try {
     inventoryService.reserve(event.orderId());
 } catch (RuntimeException ignored) {
-    // bỏ qua
+    // ignored
 }
 ~~~
 
-Log không thay thế trạng thái xử lý. Nếu không có retry, dead-letter, compensation hoặc quyết định nghiệp vụ được lưu lại, event có thể bị coi là đã xử lý dù tồn kho chưa được giữ.
+Logs do not replace processing state. Without a retry, dead-letter, compensation, or persisted business decision, the event can be treated as processed even though stock was never reserved.
 
-Nuốt lỗi thường xuất phát từ ý định giữ ứng dụng chạy liên tục hoặc tránh làm gián đoạn publisher. Nhưng với event bất đồng bộ, che giấu lỗi ở listener thường khiến công việc bị mất dấu và tạo ra trạng thái nghiệp vụ không nhất quán.
+Error swallowing often comes from trying to keep the application running smoothly or avoid disrupting the publisher. However, with asynchronous events, hiding errors in a listener usually drops work silently and creates inconsistent business state.
 
-## 2. Vì sao exception quan trọng với event publication?
+## 2. Why Exceptions Matter for Event Publications
 
-Event Publication Registry theo dõi publication tới từng listener. Khi listener hoàn tất bình thường, publication tương ứng có thể được đánh dấu hoàn tất. Khi listener thất bại và exception được truyền ra khỏi lời gọi xử lý, publication có thể tiếp tục ở trạng thái chưa hoàn tất để được phục hồi theo chính sách của ứng dụng.
+The Event Publication Registry tracks publications to each listener. When a listener completes normally, the corresponding publication can be marked completed. When a listener fails and an exception propagates out of the handler call, the publication can remain incomplete so it can be recovered according to application policy.
 
-Luồng khái quát:
+High-level flow:
 
 ~~~mermaid
 flowchart TD
-    A["Event được phát"] --> B["Registry ghi publication"]
-    B --> C["Listener xử lý"]
-    C --> D{"Xử lý hoàn tất?"}
-    D -->|Có| E["Publication hoàn tất"]
-    D -->|Không, exception được truyền ra| F["Publication còn incomplete"]
-    F --> G["Retry hoặc phục hồi"]
+    A["Event emitted"] --> B["Registry records publication"]
+    B --> C["Listener processes"]
+    C --> D{"Processing completed?"}
+    D -->|Yes| E["Publication completed"]
+    D -->|No, exception propagated| F["Publication remains incomplete"]
+    F --> G["Retry or recover"]
     G --> C
-    D -->|Nuốt exception và trả về bình thường| H["Có thể bị đánh dấu hoàn tất"]
-    H --> I["Công việc lỗi bị mất dấu"]
+    D -->|Swallow exception and return normally| H["May be marked completed"]
+    H --> I["Failed work lost"]
 ~~~
 
-Registry theo dõi việc giao publication, không hiểu ý nghĩa nghiệp vụ của exception. Nó không thể biết listener đã thực hiện thanh toán, cập nhật kho hay ghi sổ thành công nếu listener báo kết thúc bình thường.
+The registry tracks publication delivery; it does not understand the business meaning of exceptions. It cannot know whether the listener actually processed a payment, updated inventory, or posted a ledger entry if the listener reports normal completion.
 
-Vì vậy, listener cần tuân thủ một quy tắc đơn giản:
+Therefore, listeners should follow a simple rule:
 
-- Hoàn tất đúng công việc hoặc đã xử lý lỗi bằng một kết quả nghiệp vụ được ghi nhận rõ ràng: kết thúc bình thường.
-- Chưa hoàn tất và cần thử lại hoặc phục hồi: ném exception để cơ chế quản lý lỗi nhận biết thất bại.
-- Lỗi không thể tự phục hồi: chuyển sang trạng thái cách ly hoặc quy trình xử lý thủ công có lưu vết, sau đó mới kết thúc theo chính sách đã định.
+- Completed the work properly, or handled the error via a clearly recorded business outcome: finish normally.
+- Incomplete and needs retry or recovery: throw an exception so the error-management mechanism detects the failure.
+- Unrecoverable error: move to quarantine or a tracked manual-handling workflow, and only then exit according to the defined policy.
 
-Không nên dùng log message làm cơ chế điều khiển retry. Exception và trạng thái publication phải phản ánh chính xác kết quả xử lý.
+Do not use log messages as a retry-control mechanism. Exceptions and publication states must accurately reflect processing results.
 
-## 3. Phân biệt listener đồng bộ và bất đồng bộ
+## 3. Distinguishing Synchronous and Asynchronous Listeners
 
-Cách exception lan truyền phụ thuộc cách listener được gọi.
+How exceptions propagate depends on how the listener is invoked.
 
-### Listener đồng bộ
+### Synchronous Listeners
 
-Với listener đồng bộ, lời gọi listener diễn ra trong luồng phát event. Nếu listener ném exception, exception có thể truyền ngược về publisher. Publisher có thể nhận biết lời gọi thất bại và xử lý theo ranh giới transaction hiện tại.
+With synchronous listeners, the listener invocation happens inline in the event-publishing flow. If the listener throws an exception and nothing intercepts it, the exception can propagate back to the publisher. When the event is published inside a transaction, the exception may roll back the transaction depending on exception type and transaction configuration.
 
-Tuy nhiên, cần phân biệt listener đồng bộ thông thường với listener được gắn transaction phase. Nếu listener chạy sau khi transaction commit, exception xảy ra ở thời điểm sau commit không thể rollback giao dịch nghiệp vụ đã hoàn tất.
+However, distinguish ordinary synchronous listeners from listeners bound to a transaction phase. If a listener runs after transaction commit, an exception occurring post-commit cannot roll back the already-completed business transaction.
 
-### Listener bất đồng bộ
+### Asynchronous Listeners
 
-ApplicationModuleListener được Spring Modulith cung cấp để khai báo listener ở ranh giới module với cơ chế xử lý bất đồng bộ và transaction riêng theo cấu hình của framework. Vì listener chạy ở luồng xử lý riêng, publisher ban đầu không thể nhận exception như một lời gọi đồng bộ thông thường.
+`@ApplicationModuleListener` is provided by Spring Modulith to declare module-boundary listeners with asynchronous execution and separate transactions per framework configuration. Because the listener runs on a separate thread, the initial publisher cannot receive exceptions like a standard synchronous call.
 
-Trong trường hợp này, exception vẫn phải được truyền ra khỏi listener để hạ tầng xử lý bất đồng bộ và publication registry nhận biết lần xử lý chưa hoàn tất. Nếu listener bắt exception rồi trả về, hệ thống có thể ghi nhận publication hoàn tất dù công việc thất bại.
+In this case, exceptions must still propagate out of the listener so the asynchronous infrastructure and publication registry recognize the incomplete execution. If the listener catches the exception and returns, the system may record the publication complete even though the work failed.
 
-Ví dụ listener giữ nguyên exception:
+Example of a listener preserving exceptions:
 
 ~~~java
 @Component
@@ -103,7 +103,7 @@ class AccountingListener {
 }
 ~~~
 
-Service chịu trách nhiệm transaction và để exception truyền ra:
+The service owns the transaction and lets exceptions propagate:
 
 ~~~java
 @Service
@@ -120,23 +120,23 @@ class AccountingService {
 }
 ~~~
 
-Nếu repository ném exception, listener không bắt rồi bỏ qua. Transaction của bước xử lý có thể rollback và framework có thể nhận biết listener thất bại.
+If the repository throws an exception, the listener does not catch and ignore it. The handler step's transaction can roll back and the framework can recognize that the listener failed.
 
-Chi tiết transaction phase, executor, retry và publication storage phụ thuộc cấu hình ứng dụng và phiên bản Spring Modulith. Cần xác minh cơ chế thực tế đang sử dụng; không giả định mọi listener đều chạy đồng bộ hoặc mọi exception đều quay về publisher.
+Exact transaction phase, executor, retry, and publication storage details depend on application configuration and Spring Modulith version. Verify the actual mechanism in use; do not assume every listener runs synchronously or that every exception returns to the publisher.
 
-## 4. Khi nào được bắt exception?
+## 4. When Is Catching an Exception Acceptable?
 
-Bắt exception là cần thiết khi ứng dụng có thể đưa ra quyết định cụ thể dựa trên loại lỗi. Vấn đề nằm ở việc bắt lỗi mà không xử lý kết quả.
+Catching an exception is necessary when the application can make a concrete decision based on the error type. The problem is catching errors without handling the outcome.
 
-Một số trường hợp hợp lệ:
+Valid cases include:
 
-- Bổ sung context vào log rồi ném lại exception.
-- Chuyển exception kỹ thuật thành exception miền có ý nghĩa hơn rồi ném lại.
-- Phân loại lỗi để chọn retry hoặc dead-letter.
-- Thực hiện compensation hoặc cập nhật trạng thái lỗi trong một transaction riêng.
-- Xử lý một kết quả từ chối nghiệp vụ đã được định nghĩa trong contract và lưu lại kết quả đó.
+- Adding context to logs and then rethrowing the exception.
+- Translating a technical exception into a more meaningful domain exception and rethrowing it.
+- Classifying errors to select retry or dead-letter routing.
+- Executing compensation or updating error state in a separate transaction.
+- Handling a business rejection defined in the contract and persisting that outcome.
 
-Ví dụ ghi log rồi ném lại:
+Example of logging and rethrowing:
 
 ~~~java
 @ApplicationModuleListener
@@ -154,7 +154,7 @@ void on(OrderPaid event) {
 }
 ~~~
 
-Ví dụ chuyển exception kỹ thuật thành exception xử lý được ở tầng ứng dụng:
+Example of translating a technical exception into an application-level handleable exception:
 
 ~~~java
 try {
@@ -167,55 +167,55 @@ try {
 }
 ~~~
 
-Exception mới vẫn phải được ném ra nếu bước nghiệp vụ chưa hoàn tất. Việc phân loại giúp retry policy quyết định hành động tiếp theo.
+The new exception must still be thrown if the business step has not finished. Classification helps the retry policy decide the next action.
 
-Không bắt Exception hoặc Throwable ở mọi tầng chỉ để giữ luồng chạy. Bắt quá rộng có thể che giấu lỗi lập trình nghiêm trọng, lỗi cấu hình hoặc lỗi mà tầng hiện tại không biết cách xử lý.
+Do not catch `Exception` or `Throwable` at every layer just to keep execution flowing. Catching too broadly can hide serious programming bugs, configuration errors, or failures that the current layer does not know how to handle.
 
-## 5. Phân biệt lỗi kỹ thuật và kết quả nghiệp vụ
+## 5. Distinguishing Technical Errors from Business Outcomes
 
-Không phải mọi kết quả không thành công đều cần exception. Cần phân biệt lỗi kỹ thuật với một kết quả nghiệp vụ hợp lệ.
+Not every unsuccessful outcome requires an exception. Distinguish technical errors from valid business outcomes.
 
-Ví dụ, một yêu cầu thanh toán có thể bị ngân hàng từ chối. Đây có thể là kết quả nghiệp vụ bình thường, không phải lỗi hạ tầng. Module Thanh toán có thể ghi nhận trạng thái DECLINED và phát PaymentDeclined. Process manager hoặc module Đơn hàng nhận event này để quyết định hủy đơn hoặc yêu cầu phương thức thanh toán khác.
+For example, a payment request may be declined by a bank. That can be a normal business outcome rather than an infrastructure failure. The Payment module can record `DECLINED` and emit `PaymentDeclined`. A process manager or Order module receives this event to decide whether to cancel the order or request another payment method.
 
-Ngược lại, nếu gọi ngân hàng bị timeout và không biết giao dịch đã được xử lý hay chưa, đây là trạng thái kỹ thuật không xác định. Không nên chuyển thành PaymentDeclined chỉ để listener kết thúc bình thường.
+Conversely, if calling the bank times out and it is unknown whether the transaction was processed, that is an unknown technical state. Do not turn it into `PaymentDeclined` just to let the listener finish normally.
 
-| Tình huống | Phân loại | Hành vi phù hợp |
+| Scenario | Classification | Appropriate Behavior |
 |---|---|---|
-| Thẻ bị từ chối theo quy tắc ngân hàng | Kết quả nghiệp vụ | Lưu DECLINED và phát event kết quả |
-| Dịch vụ thanh toán trả HTTP 503 | Lỗi tạm thời | Ném exception để retry theo chính sách |
-| Kết nối timeout, chưa biết giao dịch đã thành công chưa | Kết quả chưa xác định | Đối soát hoặc truy vấn trạng thái trước khi thử lại |
-| Payload thiếu trường bắt buộc | Lỗi dữ liệu/contract | Cách ly hoặc dead-letter, tránh retry vô hạn |
-| Vi phạm invariant do lỗi lập trình | Lỗi ứng dụng | Để lỗi được nhận diện, cảnh báo và xử lý |
-| Đơn hàng không còn ở trạng thái cho phép giao hàng | Kết quả nghiệp vụ hoặc stale event | Ghi nhận quyết định nghiệp vụ theo quy tắc |
+| Card declined by bank rules | Business outcome | Persist `DECLINED` and emit outcome event |
+| Payment service returns HTTP 503 | Transient error | Throw exception to retry per policy |
+| Connection times out, unclear if transaction succeeded | Unknown outcome | Reconcile or query status before retrying |
+| Payload missing required field | Data/contract error | Quarantine or dead-letter, avoid infinite retries |
+| Invariant violation from programming bug | Application error | Let error be detected, alerted, and fixed |
+| Order no longer in state allowing shipment | Business outcome or stale event | Record business decision per rules |
 
-Một kết quả nghiệp vụ từ chối cần được biểu diễn trong domain model hoặc event contract. Không sử dụng exception làm cách duy nhất để biểu diễn mọi trường hợp nghiệp vụ không thành công.
+A business rejection must be represented in the domain model or event contract. Do not use exceptions as the sole mechanism to express every unsuccessful business outcome.
 
-## 6. Phân loại lỗi để quyết định retry
+## 6. Classifying Errors to Decide Retries
 
-Khi listener ném exception, hệ thống cần một chính sách xác định lỗi nào có thể thử lại và lỗi nào cần cách ly. Không nên retry vô hạn mọi loại exception.
+When a listener throws an exception, the system needs a policy specifying which errors can be retried and which need isolation. Do not infinitely retry every exception type.
 
-| Nhóm lỗi | Ví dụ | Hướng xử lý |
+| Error Category | Examples | Handling Direction |
 |---|---|---|
-| Tạm thời | Timeout, connection reset, HTTP 503 | Retry với backoff và jitter |
-| Quá tải | Rate limit, broker hoặc dịch vụ đích quá tải | Giảm tốc độ và retry sau khoảng chờ |
-| Cấu hình | Credential sai, destination không tồn tại | Cảnh báo, sửa cấu hình rồi phục hồi |
-| Dữ liệu không hợp lệ | Payload thiếu trường, schema không tương thích | Dead-letter và điều tra |
-| Lỗi lập trình | Null bất ngờ, lỗi mapping | Ghi nhận, cảnh báo và sửa lỗi |
-| Vi phạm nghiệp vụ | Trạng thái không cho phép hành động | Ghi nhận kết quả hoặc compensation theo quy tắc |
+| Transient | Timeout, connection reset, HTTP 503 | Retry with backoff and jitter |
+| Overload | Rate limit, broker or target service overloaded | Slow down and retry after a wait interval |
+| Configuration | Wrong credentials, nonexistent destination | Alert, fix configuration, then recover |
+| Invalid data | Payload missing fields, incompatible schema | Dead-letter and investigate |
+| Programming bug | Unexpected null, mapping bug | Record, alert, and fix code |
+| Business rule violation | State forbids action | Record outcome or compensate per rules |
 
-Một retry policy nên quy định số lần thử tối đa, khoảng chờ, nhóm exception được retry, điều kiện chuyển dead-letter và người chịu trách nhiệm phục hồi.
+A retry policy should define max attempts, backoff intervals, retryable exception groups, dead-letter conditions, and recovery ownership.
 
-Ví dụ, lỗi timeout có thể retry sau 5 giây, 30 giây và 2 phút. Payload sai schema không nên bị gửi lại hàng nghìn lần vì nguyên nhân sẽ không tự biến mất.
+For example, timeout errors might retry after 5 seconds, 30 seconds, and 2 minutes. Malformed-schema payloads should not be resent thousands of times because the root cause will not disappear on its own.
 
-Cần chú ý rằng Event Publication Registry và API resubmit publication chưa hoàn tất không tự định nghĩa đầy đủ retry policy nghiệp vụ. Ứng dụng phải quản lý lịch retry, giới hạn lượt thử, dead-letter và thao tác vận hành phù hợp.
+Note that the Event Publication Registry and incomplete-publication resubmission APIs do not by themselves define a complete business retry policy. The application must manage retry schedules, attempt limits, dead-lettering, and appropriate operational workflows.
 
-## 7. Transaction rollback và exception
+## 7. Transaction Rollbacks and Exceptions
 
-Exception chỉ có thể dẫn đến rollback khi nó xảy ra trong một transaction còn hiệu lực và phù hợp với quy tắc rollback của transaction manager.
+An exception can only trigger a rollback when it occurs inside an active transaction and matches the transaction manager's rollback rules.
 
-Với listener chạy sau commit, transaction phát event đã hoàn tất trước khi listener xử lý. Nếu listener thất bại, không thể rollback giao dịch ban đầu chỉ bằng cách ném exception. Thay vào đó, transaction riêng của listener có thể rollback và publication cần được phục hồi.
+With post-commit listeners, the event-publishing transaction has already completed before the listener runs. If the listener fails, you cannot roll back the original transaction merely by throwing an exception. Instead, the listener's own transaction can roll back and the publication must be recovered.
 
-Với Spring transaction, mặc định các unchecked exception như RuntimeException thường kích hoạt rollback; checked exception không mặc định rollback trong mọi cấu hình. Có thể khai báo rollbackFor khi nghiệp vụ cần rollback với checked exception:
+With Spring transactions, unchecked exceptions like `RuntimeException` trigger rollback by default; checked exceptions do not roll back by default in all configurations. You can declare `rollbackFor` when business logic requires rollback on checked exceptions:
 
 ~~~java
 @Transactional(rollbackFor = ExternalServiceException.class)
@@ -226,13 +226,13 @@ public void applyPayment(OrderPaid event)
 }
 ~~~
 
-Cần đặt transaction ở ranh giới phù hợp và kiểm tra exception thực tế. Nếu exception bị bắt bên trong phương thức transactional rồi phương thức trả về bình thường, transaction có thể commit. Nếu transaction đã bị đánh dấu rollback-only ở tầng dưới, việc bắt exception không làm transaction trở lại trạng thái có thể commit.
+Place transactions at appropriate boundaries and check actual exception behavior. If an exception is caught inside a transactional method and the method returns normally, the transaction may commit. If a lower layer already marked the transaction rollback-only, catching the exception will not restore the transaction to a committable state.
 
-Không dùng noRollbackFor hoặc bắt exception để che giấu một thay đổi dữ liệu chưa hoàn chỉnh. Chỉ chọn chính sách commit khi trạng thái sau xử lý thực sự hợp lệ.
+Do not use `noRollbackFor` or catch exceptions to conceal an incomplete data change. Only choose commit policies when the resulting state is genuinely valid.
 
-## 8. Không biến lỗi thành thành công bằng cách trả về mặc định
+## 8. Do Not Turn Errors into Success by Returning Defaults
 
-Một kiểu nuốt lỗi khác là bắt exception rồi trả về giá trị mặc định:
+Another form of swallowing errors is catching an exception and returning a default value:
 
 ~~~java
 boolean reserveInventory(UUID orderId) {
@@ -244,9 +244,9 @@ boolean reserveInventory(UUID orderId) {
 }
 ~~~
 
-Nếu caller không phân biệt false do thiếu tồn kho với false do dịch vụ bị timeout, hệ thống có thể đưa ra quyết định nghiệp vụ sai.
+If the caller cannot distinguish `false` due to insufficient stock from `false` due to a service timeout, the system can make wrong business decisions.
 
-Hãy biểu diễn kết quả rõ ràng:
+Represent outcomes explicitly:
 
 ~~~java
 sealed interface ReservationResult {
@@ -258,21 +258,21 @@ sealed interface ReservationResult {
 }
 ~~~
 
-Kết quả từ chối nghiệp vụ có thể được trả về và lưu trạng thái bình thường. Lỗi kỹ thuật chưa có kết quả đáng tin cậy cần được ném ra hoặc biểu diễn bằng một kiểu kết quả chưa xác định mà workflow biết cách phục hồi. Không ép lỗi kỹ thuật thành một kết quả nghiệp vụ giả.
+A business rejection can be returned and persisted normally. Technical errors lacking a reliable outcome must be thrown or represented by an explicit unknown result type that the workflow knows how to recover. Never force a technical error into a fake business outcome.
 
-## 9. Xử lý lỗi có chủ đích và kết thúc publication
+## 9. Deliberate Error Handling and Completing Publications
 
-Có những trường hợp ứng dụng quyết định không retry một event. Ví dụ, payload cũ không còn tương thích hoặc một đơn hàng đã bị hủy theo quy tắc nghiệp vụ. Trong trường hợp này, listener có thể hoàn tất bình thường sau khi đã lưu quyết định xử lý.
+There are cases where the application decides not to retry an event—for instance, an old incompatible payload or an order already cancelled by business rules. In these cases, the listener may finish normally after persisting the handling decision.
 
-Điều kiện để kết thúc bình thường cần rõ:
+Conditions for finishing normally must be explicit:
 
-1. Đã xác định lỗi hoặc kết quả nghiệp vụ.
-2. Đã lưu trạng thái quyết định, lý do và event ID.
-3. Đã tạo dead-letter record, yêu cầu compensation hoặc tác vụ điều tra nếu cần.
-4. Đã bảo đảm các thao tác lưu trạng thái có transaction phù hợp.
-5. Có audit trail để người vận hành biết tại sao event không tiếp tục.
+1. The error or business outcome has been identified.
+2. The decision state, reason, and event ID have been persisted.
+3. A dead-letter record, compensation request, or investigation task has been created if needed.
+4. State persistence operations run under appropriate transactions.
+5. An audit trail exists so operators know why the event did not continue.
 
-Ví dụ, một handler có thể đưa event không hợp lệ vào bảng quarantine:
+For example, a handler can place an invalid event into a quarantine table:
 
 ~~~java
 @Transactional
@@ -286,52 +286,52 @@ public void quarantine(InvalidOrderEvent event, String reason) {
 }
 ~~~
 
-Nếu thao tác quarantine thành công và chính sách quy định event được cách ly thay vì retry, listener có thể kết thúc bình thường. Nếu việc lưu quarantine thất bại, exception cần được truyền ra để publication chưa bị coi là hoàn tất.
+If the quarantine operation succeeds and policy dictates isolating the event rather than retrying, the listener can finish normally. If saving to quarantine fails, the exception must propagate out so the publication is not treated as completed.
 
-Không chỉ log rồi trả về. Log có thể bị mất, không có unique constraint và không đủ để replay hoặc đối soát.
+Do not merely log and return. Logs can be lost, lack unique constraints, and are insufficient for replay or reconciliation.
 
-## 10. Kết hợp Event Publication Registry với retry
+## 10. Combining the Event Publication Registry with Retries
 
-Event Publication Registry ghi nhận publication cho từng listener. Khi listener thất bại, publication có thể còn incomplete để được resubmit sau khi nguyên nhân được khắc phục.
+The Event Publication Registry records publications per listener. When a listener fails, the publication can remain incomplete to be resubmitted once the root cause is resolved.
 
-Trong Spring Modulith, có thể sử dụng API quản lý incomplete publication, chẳng hạn IncompleteEventPublications, để tra cứu hoặc resubmit các publication chưa hoàn tất theo chính sách của ứng dụng. API cụ thể và cách cấu hình storage cần phù hợp với phiên bản Spring Modulith đang dùng.
+In Spring Modulith, you can use incomplete-publication management APIs, such as `IncompleteEventPublications`, to query or resubmit incomplete publications per application policy. Exact APIs and storage configuration must match your Spring Modulith version.
 
-Một quy trình phục hồi có kiểm soát thường gồm:
+A controlled recovery workflow typically includes:
 
-1. Tìm publication chưa hoàn tất và xác định listener thất bại.
-2. Xem event ID, loại event, thời điểm lỗi và exception gần nhất.
-3. Phân loại lỗi là tạm thời, cấu hình, dữ liệu hay nghiệp vụ.
-4. Khắc phục nguyên nhân hoặc chọn dead-letter/compensation.
-5. Kiểm tra listener có idempotent để chịu được lần giao lại.
-6. Resubmit đúng publication cần phục hồi.
-7. Xác nhận publication hoàn tất hoặc được cách ly có audit.
+1. Find incomplete publications and identify the failing listener.
+2. Inspect the event ID, event type, failure timestamp, and latest exception.
+3. Classify the error as transient, configuration, data, or business.
+4. Fix the root cause or choose dead-letter/compensation.
+5. Verify the listener is idempotent to tolerate redelivery.
+6. Resubmit the specific publications needing recovery.
+7. Confirm publications complete or are quarantined with an audit trail.
 
-Không resubmit hàng loạt một cách mù quáng khi listener đang gặp lỗi diện rộng. Điều đó có thể tạo tải lớn và làm tình trạng sự cố nghiêm trọng hơn.
+Do not blindly bulk-resubmit while a listener is experiencing widespread failures. That can generate heavy load and worsen the incident.
 
-Registry cũng không thay thế inbox/idempotency. Listener có thể đã commit side effect nhưng publication chưa kịp được đánh dấu hoàn tất; lần resubmit cần được xử lý an toàn.
+Nor does the registry replace an inbox/idempotency store. A listener may have committed its side effect before the publication could be marked completed; resubmissions must be handled safely.
 
-## 11. Lỗi trong listener bất đồng bộ cần được quan sát riêng
+## 11. Errors in Asynchronous Listeners Must Be Observed Separately
 
-Với listener bất đồng bộ, publisher ban đầu không chờ listener hoàn tất. Vì vậy, việc không thấy exception ở API request hoặc transaction phát event không chứng minh listener đã thành công.
+With asynchronous listeners, the initial publisher does not wait for the listener to finish. Therefore, seeing no exception in an HTTP API request or publishing transaction does not prove the listener succeeded.
 
-Cần theo dõi trạng thái listener bằng các tín hiệu riêng:
+Monitor listener status via dedicated signals:
 
-- Số publication incomplete theo listener.
-- Tuổi của publication incomplete lâu nhất.
-- Tỷ lệ listener thất bại và retry thành công.
-- Số event chuyển vào quarantine hoặc dead-letter.
-- Số compensation được kích hoạt.
-- Thời gian từ lúc event được phát tới lúc listener hoàn tất.
+- Incomplete publication count per listener.
+- Age of the oldest incomplete publication.
+- Listener failure rate and retry success rate.
+- Count of events moved to quarantine or dead-letter.
+- Count of compensations triggered.
+- Time from event emission to listener completion.
 
-Log có cấu trúc nên chứa event ID, event type, listener ID, module nhận, correlation ID, attempt number và exception type. Không ghi toàn bộ payload nếu có dữ liệu nhạy cảm.
+Structured logs should include event ID, event type, listener ID, receiving module, correlation ID, attempt number, and exception type. Do not log full payloads if they contain sensitive data.
 
-Cảnh báo cần dựa trên tác động nghiệp vụ. Ví dụ, publication của event thanh toán bị treo lâu có thể cần cảnh báo sớm hơn một event phân tích chạy theo lô.
+Alerts should be based on business impact. For instance, a stalled payment-event publication requires earlier alerting than a batch analytics event.
 
-## 12. Idempotency khi listener được retry
+## 12. Idempotency When Listeners Are Retried
 
-Không nuốt lỗi giúp framework biết listener thất bại, nhưng retry có thể khiến listener được gọi nhiều lần. Do đó, mọi side effect cần có cơ chế idempotency phù hợp.
+Not swallowing errors lets the framework know a listener failed, but retries mean the listener can be called multiple times. Hence, every side effect needs an appropriate idempotency mechanism.
 
-Với side effect trong cùng database, có thể lưu event ID đã xử lý trong cùng transaction với thay đổi nghiệp vụ. Unique constraint giúp hai lần giao đồng thời không cùng thực hiện side effect.
+For side effects in the same database, you can store the processed event ID in the same transaction as the business mutation. A unique constraint prevents two concurrent deliveries from executing the side effect twice.
 
 ~~~java
 @Transactional
@@ -350,54 +350,53 @@ public void handle(OrderPaid event) {
 }
 ~~~
 
-registerIfAbsent cần là thao tác insert nguyên tử dựa trên unique constraint. Nếu thay đổi doanh thu thất bại, inbox marker phải rollback cùng transaction.
+`registerIfAbsent` must be an atomic insert backed by a unique constraint. If recording revenue fails, the inbox marker must roll back in the same transaction.
 
-Nếu listener gọi hệ thống ngoài, hãy truyền event ID hoặc idempotency key ổn định tới dịch vụ đích nếu dịch vụ hỗ trợ. Nếu kết quả timeout không rõ, truy vấn trạng thái hoặc đối soát trước khi gọi lại thao tác có thể tạo tác dụng phụ.
+If the listener calls an external system, pass a stable event ID or idempotency key to the target service if supported. If a timeout outcome is unclear, query state or reconcile before re-invoking an operation that can produce side effects.
 
-Không bắt exception để tránh retry nếu chưa có cơ chế idempotency. Điều đó chỉ che giấu lỗi và làm mất khả năng phục hồi.
+Do not catch exceptions to avoid retries simply because you lack idempotency. That only hides errors and destroys recoverability.
 
-## 13. Các lỗi thường gặp
+## 13. Common Mistakes
 
-**Bắt exception rồi chỉ ghi log.** Listener kết thúc bình thường và publication có thể bị đánh dấu hoàn tất. Hãy ném lại exception nếu công việc chưa hoàn tất.
+**Catching an exception and only logging it.** The listener finishes normally and the publication may be marked complete. Rethrow the exception if work is incomplete.
 
-**Bắt exception rồi trả về giá trị mặc định.** Lỗi kỹ thuật có thể bị hiểu thành kết quả nghiệp vụ. Hãy phân biệt rõ rejected, failed và unknown.
+**Catching an exception and returning a default value.** Technical errors get misinterpreted as business outcomes. Distinguish clearly between rejected, failed, and unknown.
 
-**Nuốt exception trong listener bất đồng bộ.** Publisher không nhận được lỗi và registry có thể không biết listener thất bại. Hãy để exception truyền tới cơ chế quản lý listener.
+**Swallowing exceptions in asynchronous listeners.** The publisher never sees the error and the registry may not know the listener failed. Let exceptions reach listener-management infrastructure.
 
-**Cho rằng exception luôn rollback transaction phát event.** Listener chạy sau commit có transaction riêng. Hãy hiểu rõ transaction phase và rollback boundary.
+**Assuming exceptions always roll back the publishing transaction.** Post-commit listeners run in separate transactions. Understand transaction phases and rollback boundaries.
 
-**Retry vô hạn mọi exception.** Lỗi dữ liệu hoặc cấu hình không tự hết. Hãy phân loại lỗi, giới hạn retry và dùng dead-letter/quarantine.
+**Infinitely retrying every exception.** Data or configuration errors do not heal themselves. Classify errors, bound retries, and use dead-letter/quarantine.
 
-**Catch Throwable ở mọi tầng.** Điều này có thể che giấu cả lỗi nghiêm trọng của JVM. Chỉ bắt loại exception mà tầng hiện tại có thể xử lý có chủ đích.
+**Catching `Throwable` at every layer.** This can hide severe JVM errors. Catch only exception types the current layer can handle purposefully.
 
-**Đánh dấu publication hoàn tất sau khi chỉ ghi log lỗi.** Log không phải trạng thái nghiệp vụ bền vững. Hãy lưu quyết định quarantine, compensation hoặc kết quả xử lý rõ ràng.
+**Marking publications complete after only logging errors.** Logs are not durable business state. Persist an explicit quarantine, compensation, or processing outcome.
 
-**Không thiết kế idempotency.** Khi exception được retry, side effect có thể lặp. Hãy dùng inbox, unique constraint và idempotency key.
+**Omitting idempotency design.** When exceptions trigger retries, side effects can repeat. Use an inbox, unique constraints, and idempotency keys.
 
-## 14. Kiểm thử hành vi khi listener thất bại
+## 14. Testing Failure Behavior in Listeners
 
-Kiểm thử cần chứng minh exception không bị che giấu và publication giữ trạng thái phù hợp.
+Tests must prove exceptions are not hidden and publications retain proper state.
 
-Các tình huống nên kiểm tra:
+Scenarios to verify:
 
-- Listener thành công thì publication được đánh dấu hoàn tất.
-- Listener ném exception thì publication còn incomplete theo cơ chế registry.
-- Listener catch rồi rethrow vẫn giữ được tín hiệu thất bại.
-- Listener catch rồi return được nhận diện là hành vi có thể đánh dấu hoàn tất, để tránh vô tình dùng sai.
-- Transaction listener rollback khi gặp exception thuộc rollback policy.
-- Listener chạy sau commit không làm rollback transaction phát event.
-- Lỗi tạm thời được retry theo giới hạn và backoff đã cấu hình.
-- Lỗi dữ liệu không bị retry vô hạn mà được cách ly.
-- Lỗi khi lưu quarantine vẫn được truyền ra.
-- Resubmit không tạo side effect trùng nhờ idempotency.
-- Listener bất đồng bộ được quan sát qua publication registry, log và metric.
-- Event được xử lý theo quyết định nghiệp vụ từ chối vẫn có trạng thái và audit rõ ràng.
+- When a listener succeeds, the publication is marked complete.
+- When a listener throws an exception, the publication remains incomplete per registry behavior.
+- When a listener catches and rethrows, the failure signal is preserved.
+- Catching and returning is recognized as behavior that can mark completion, preventing accidental misuse.
+- Listener transaction rolls back on exceptions matching the rollback policy.
+- Post-commit listener does not roll back the event-publishing transaction.
+- Transient errors are retried per configured limits and backoff.
+- Data errors are quarantined instead of retried infinitely.
+- Failures while persisting quarantine entries still propagate out.
+- Resubmission does not produce duplicate side effects thanks to idempotency.
+- Asynchronous listeners are observed via the publication registry, logs, and metrics.
+- Events handled under a business-rejection decision preserve clear state and audit trails.
 
-Nên dùng integration test với publication registry và storage thực tế của ứng dụng để kiểm tra trạng thái incomplete. Unit test chỉ xác minh listener ném exception chưa đủ để chứng minh registry và transaction manager hoạt động đúng.
+Use integration tests with the application's real publication registry and storage to verify incomplete state. Unit tests that only assert a listener throws an exception are insufficient to prove the registry and transaction manager behave accurately.
 
-## Kết luận
+## Conclusion
 
-Không nuốt lỗi giúp giữ đúng tín hiệu giữa listener, transaction và Event Publication Registry. Khi công việc chưa hoàn tất, exception cần được truyền tới cơ chế retry hoặc phục hồi. Khi lỗi đã được xử lý bằng một quyết định nghiệp vụ, ứng dụng phải lưu kết quả đó rõ ràng trước khi listener kết thúc bình thường.
+Not swallowing errors preserves the proper signal between listeners, transactions, and the Event Publication Registry. When work is incomplete, exceptions must reach the retry or recovery mechanism. When an error is handled via a business decision, the application must persist that outcome clearly before the listener finishes normally.
 
-Trong Spring Modulith, listener bất đồng bộ và xử lý sau commit có ranh giới lỗi riêng với publisher ban đầu. Kết hợp exception propagation, phân loại lỗi, retry có giới hạn, quarantine, idempotency và observability giúp event không bị đánh dấu hoàn tất sai và các module có thể phục hồi công việc mà vẫn bảo vệ ranh giới nghiệp vụ.
-
+In Spring Modulith, asynchronous and post-commit listeners have separate failure boundaries from the original publisher. Combining exception propagation, error classification, bounded retries, quarantine, idempotency, and observability ensures events are never falsely marked complete and modules can recover work while protecting business boundaries.

@@ -1,55 +1,55 @@
-# Xác định consumer bên ngoài
+# Identifying External Consumers
 
-Event externalization đưa application event từ một ứng dụng Spring Modulith ra một hệ thống khác, thường thông qua message broker. Để định tuyến đúng, cần xác định rõ **hệ thống nào cần nhận sự kiện, nó đăng ký nhận qua đích giao tiếp nào và nó sẽ xử lý hợp đồng dữ liệu ra sao**.
+Event externalization moves application events from a Spring Modulith application to another system, typically via a message broker. To route properly, clearly identify **which system needs to receive the event, which communication destination it subscribes to, and how it will handle the data contract**.
 
-Spring Modulith giúp đánh dấu event cần externalize và gắn event với một target identifier. Target này là thông tin định tuyến để integration adapter chuyển sự kiện ra bên ngoài. Nó không phải danh sách consumer đang hoạt động và cũng không tự khám phá các ứng dụng đã subscribe. Consumer thực tế được xác định qua cấu hình topic, exchange, queue, subscription, consumer group và quyền truy cập của hạ tầng messaging.
+Spring Modulith helps mark events for externalization and attach a target identifier to them. This target serves as routing information for the integration adapter to forward the event externally. It is not a list of active consumers and does not automatically discover subscribed applications. Actual consumers are determined through topic, exchange, queue, subscription, consumer group, and access control configurations on the messaging infrastructure.
 
-## 1. Phân biệt consumer, destination và subscription
+## 1. Distinguishing consumers, destinations, and subscriptions
 
-Ba khái niệm thường bị gộp làm một nhưng có vai trò khác nhau:
+Three concepts are often conflated despite serving distinct roles:
 
-| Khái niệm | Trả lời câu hỏi | Ví dụ |
+| Concept | Answers the question | Example |
 |---|---|---|
-| External consumer | Ứng dụng hoặc hệ thống nào sử dụng dữ liệu? | billing-service, analytics-service |
-| Destination | Sự kiện được gửi đến đâu? | Kafka topic orders.order-paid, AMQP exchange orders.events |
-| Subscription | Consumer nhận thông điệp bằng cấu hình nào? | Kafka consumer group billing-service; queue billing.order-paid được bind vào exchange |
-| Event contract | Consumer phải hiểu payload theo cấu trúc nào? | OrderPaid với eventId, orderId, occurredAt, total |
+| External consumer | Which application or system uses the data? | billing-service, analytics-service |
+| Destination | Where is the event sent? | Kafka topic orders.order-paid, AMQP exchange orders.events |
+| Subscription | With what configuration does the consumer receive messages? | Kafka consumer group billing-service; queue billing.order-paid bound to exchange |
+| Event contract | In what structure must the consumer parse the payload? | OrderPaid with eventId, orderId, occurredAt, total |
 
-Một destination có thể phục vụ nhiều consumer. Ví dụ, billing-service và analytics-service đều cần biết một đơn hàng đã thanh toán. Producer có thể phát một event vào destination chung; mỗi consumer đăng ký subscription độc lập để nhận bản sao theo cơ chế của broker.
+One destination can serve multiple consumers. For instance, both billing-service and analytics-service need to know an order was paid. The producer can emit a single event to a shared destination; each consumer registers an independent subscription to receive a copy per broker semantics.
 
-Tên consumer không nhất thiết là tên destination. Nếu đặt topic theo từng consumer ngay từ đầu, producer sẽ phải biết danh sách ứng dụng nhận sự kiện và thường phải thay đổi khi có consumer mới. Destination theo event hoặc nhóm hợp đồng nghiệp vụ thường giữ producer ít phụ thuộc hơn. Chỉ tạo destination riêng cho một consumer khi có lý do rõ ràng như dữ liệu khác nhau, quyền truy cập khác nhau, yêu cầu lưu giữ khác nhau hoặc chính sách vận hành riêng.
+Consumer names do not have to match destination names. Naming topics after individual consumers from the outset forces the producer to know the list of receiving applications and change whenever a new consumer arrives. Destinations organized by event or business contract group keep producers loosely coupled. Only create a dedicated destination for a single consumer when clear reasons apply, such as differing data, differing access rights, differing retention requirements, or separate operational policies.
 
-## 2. Xác định ai thực sự cần nhận event
+## 2. Identifying who truly needs to receive an event
 
-Trước khi cấu hình externalization, hãy bắt đầu từ nhu cầu nghiệp vụ. Một event chỉ nên được gửi ra ngoài khi có hệ thống khác cần phản ứng với sự kiện đó hoặc cần dùng dữ liệu đó cho một mục đích được xác định.
+Before configuring externalization, start from business requirements. An event should only be sent outside when another system needs to react to that event or use that data for a defined purpose.
 
-Có thể lập danh sách consumer theo các câu hỏi sau:
+Catalog consumers by answering these questions:
 
-- **Tên ứng dụng:** hệ thống nào sẽ nhận và xử lý event?
-- **Chủ sở hữu:** nhóm nào chịu trách nhiệm vận hành consumer và xử lý lỗi?
-- **Mục đích:** consumer dùng event để cập nhật dữ liệu, kích hoạt quy trình hay phân tích?
-- **Phạm vi dữ liệu:** consumer cần toàn bộ payload hay chỉ một phần thông tin?
-- **Độ trễ:** xử lý trong vài giây, vài phút hay theo lô?
-- **Mức độ quan trọng:** nếu consumer ngừng hoạt động, nghiệp vụ nào bị ảnh hưởng?
-- **Bảo mật:** consumer có được phép nhận các trường dữ liệu đó không?
-- **Khả năng phát lại:** consumer có thể xử lý lại cùng một event mà không tạo tác dụng phụ trùng lặp không?
+- **Application name:** which system will receive and process the event?
+- **Owner:** which team is responsible for operating the consumer and handling errors?
+- **Purpose:** does the consumer use the event to update data, trigger a workflow, or run analytics?
+- **Data scope:** does the consumer need the entire payload or only a subset of fields?
+- **Latency:** must processing occur within seconds, minutes, or in batches?
+- **Criticality:** if the consumer stops running, which business workflows are impacted?
+- **Security:** is the consumer authorized to receive each of those fields?
+- **Replayability:** can the consumer reprocess the same event without creating duplicate side effects?
 
-Ví dụ với OrderPaid, có thể có hai consumer độc lập:
+For example, with OrderPaid, there may be two independent consumers:
 
-| Consumer | Mục đích | Dữ liệu cần | Cách nhận |
+| Consumer | Purpose | Required data | Delivery setup |
 |---|---|---|---|
-| billing-service | Ghi nhận giao dịch thanh toán | Mã đơn, số tiền, thời điểm, mã giao dịch | Subscription riêng |
-| analytics-service | Cập nhật số liệu doanh thu | Mã đơn, số tiền, thời điểm, loại tiền | Subscription riêng |
+| billing-service | Record payment transaction | Order ID, amount, timestamp, transaction ID | Dedicated subscription |
+| analytics-service | Update revenue metrics | Order ID, amount, timestamp, currency | Dedicated subscription |
 
-Nếu analytics-service bị dừng, billing-service vẫn cần tiếp tục nhận event. Hai consumer không nên dùng chung một hàng đợi theo kiểu competing consumers nếu mỗi hệ thống đều cần nhận mọi event. Với Kafka, hai consumer cần group ID khác nhau để mỗi group nhận luồng bản ghi độc lập. Với RabbitMQ, mỗi consumer cần queue riêng được bind vào exchange/routing key phù hợp.
+If analytics-service stops, billing-service must continue receiving events. Two consumers should not share a single competing-consumers queue when each system needs to receive every event. With Kafka, the two consumers need distinct group IDs so each group receives an independent stream of records. With RabbitMQ, each consumer needs its own queue bound to the appropriate exchange and routing key.
 
-Danh sách consumer nên được ghi nhận trong tài liệu hợp đồng tích hợp hoặc catalog do đội sở hữu nền tảng quản lý. Thông tin này cần có owner, môi trường, destination, subscription, quyền truy cập và quy trình liên hệ khi có thay đổi. Annotation ở producer không thay thế catalog đó.
+The consumer inventory should be documented in an integration contract document or catalog managed by the platform team. That record should include owner, environment, destination, subscription, access permissions, and a contact process for changes. Annotations on the producer do not replace that catalog.
 
-## 3. Đặt target identifier cho event trong Spring Modulith
+## 3. Setting a target identifier for events in Spring Modulith
 
-Spring Modulith sử dụng annotation **@Externalized** để đánh dấu event cần được đưa ra ngoài. Giá trị của annotation là target identifier mà externalization integration dùng để định tuyến. Cách target được ánh xạ thành topic, exchange hoặc destination cụ thể phụ thuộc transport adapter và cấu hình của ứng dụng.
+Spring Modulith uses the **@Externalized** annotation to mark events to be sent outward. The annotation's value is the target identifier used by the externalization integration for routing. How the target maps to a concrete topic, exchange, or destination depends on the transport adapter and application configuration.
 
-Ví dụ, event thanh toán đơn hàng:
+For example, an order payment event:
 
 ~~~java
 import java.math.BigDecimal;
@@ -69,9 +69,9 @@ public record OrderPaid(
 ) {}
 ~~~
 
-orders.order-paid là target identifier được chọn theo hợp đồng nghiệp vụ. Nó mô tả loại thông điệp cần đưa ra ngoài, không gắn chặt với tên một consumer cụ thể. Nếu sau này có thêm hệ thống phân tích, đối soát hoặc thông báo cần nhận event, các hệ thống đó có thể đăng ký subscription phù hợp mà producer không phải thêm một lệnh gửi riêng cho từng ứng dụng.
+orders.order-paid is a target identifier chosen around the business contract. It describes the type of message exported externally rather than tying tightly to the name of a specific consumer. If analytics, reconciliation, or notification systems later need the event, those systems can register appropriate subscriptions without the producer adding a separate send call per application.
 
-Publisher vẫn phát application event trong luồng nghiệp vụ:
+The publisher continues emitting the application event in its business flow:
 
 ~~~java
 @Component
@@ -84,8 +84,8 @@ class OrderPaymentService {
     }
 
     void confirmPayment(Order order, Payment payment) {
-        // Cập nhật trạng thái đơn và ghi nhận thanh toán
-        // trong giao dịch nghiệp vụ hiện tại.
+        // Update order status and record payment
+        // within the current business transaction.
 
         events.publishEvent(new OrderPaid(
             UUID.randomUUID(),
@@ -99,17 +99,17 @@ class OrderPaymentService {
 }
 ~~~
 
-Event được đánh dấu @Externalized sẽ được Spring Modulith nhận diện cho luồng externalization khi ứng dụng đã cấu hình integration phù hợp. Producer không cần gọi trực tiếp API của từng consumer. Việc phát event và việc chuyển event tới broker là hai bước có thể được theo dõi và phục hồi theo cơ chế publication mà ứng dụng cấu hình.
+Events annotated with @Externalized are recognized by Spring Modulith for externalization once the application configures the matching integration. The producer does not call each consumer's API directly. Publishing the event and forwarding it to the broker are two steps that can be tracked and recovered according to the publication mechanism configured by the application.
 
-Không nên đưa tên máy chủ, thông tin đăng nhập, địa chỉ kết nối hoặc tên instance đang chạy vào target identifier. Những giá trị đó thuộc cấu hình môi trường và broker. Target nên ổn định qua các môi trường; cấu hình triển khai sẽ ánh xạ target tới tài nguyên messaging tương ứng.
+Do not embed hostnames, login credentials, connection addresses, or running instance names in target identifiers. Those values belong in environment and broker configuration. Targets should remain stable across environments; deployment configuration maps targets to the corresponding messaging resources.
 
-## 4. Ánh xạ target sang cơ chế nhận của broker
+## 4. Mapping targets to broker consumption mechanisms
 
-Target identifier là điểm nối giữa event trong ứng dụng và destination bên ngoài. Khi chọn transport, cần làm rõ cách một target được ánh xạ sang tài nguyên messaging.
+The target identifier connects an in-app event to an external destination. When selecting a transport, clarify how a target maps to messaging resources.
 
 ### Kafka
 
-Với Kafka, target có thể được ánh xạ tới một topic như orders.order-paid. Mỗi ứng dụng nhận độc lập nên có consumer group riêng:
+With Kafka, a target can map to a topic such as orders.order-paid. Each independent receiving application should have its own consumer group:
 
 ~~~text
 Target identifier: orders.order-paid
@@ -124,9 +124,9 @@ Consumer:
   group.id = analytics-service
 ~~~
 
-Các instance của cùng một ứng dụng thường dùng chung group ID để chia nhau xử lý partition. Những ứng dụng độc lập cần nhận đầy đủ luồng sự kiện nên dùng group ID khác nhau. Nếu hai ứng dụng dùng chung group ID, Kafka phân phối bản ghi giữa các instance trong group; mỗi ứng dụng có thể chỉ nhận một phần bản ghi thay vì cùng nhận toàn bộ.
+Instances of the same application typically share a group ID to split partition processing. Independent applications that each need the complete event stream should use distinct group IDs. If two applications share the same group ID, Kafka distributes records across instances in that group; each application might receive only a subset of records instead of the full stream.
 
-Ví dụ consumer dùng Spring Kafka ở phía ứng dụng nhận:
+Example consumer using Spring Kafka in a receiving application:
 
 ~~~java
 @KafkaListener(
@@ -138,18 +138,18 @@ void on(OrderPaidPayload event) {
 }
 ~~~
 
-Đây là ví dụ ở phía consumer. Cách deserialize payload, cấu hình serializer, tên topic và cơ chế xác thực phải khớp với adapter externalization và cấu hình Kafka đang triển khai. Consumer có thể được viết bằng Spring, framework khác hoặc ngôn ngữ khác, miễn là tuân thủ event contract.
+This is a consumer-side example. Payload deserialization, serializer configuration, topic names, and authentication mechanisms must align with the externalization adapter and Kafka setup deployed. Consumers can be written in Spring, another framework, or another language, provided they adhere to the event contract.
 
-### RabbitMQ hoặc AMQP
+### RabbitMQ or AMQP
 
-Với AMQP, cần phân biệt exchange, routing key và queue:
+With AMQP, distinguish exchanges, routing keys, and queues:
 
-- Exchange nhận thông điệp do producer gửi.
-- Routing key giúp exchange định tuyến thông điệp.
-- Queue giữ thông điệp cho một subscription.
-- Consumer đọc thông điệp từ queue đó.
+- Exchanges receive messages sent by producers.
+- Routing keys help exchanges route messages.
+- Queues hold messages for a subscription.
+- Consumers read messages from that queue.
 
-Một cách tổ chức fan-out là dùng exchange chung cho event của đơn hàng, routing key mô tả loại event và một queue riêng cho từng ứng dụng:
+One way to organize fan-out is using a shared exchange for order events, a routing key describing the event type, and a separate queue per application:
 
 ~~~text
 Exchange: orders.events
@@ -162,165 +162,164 @@ Queue: analytics.order-paid
   binding: orders.events + order.paid
 ~~~
 
-Khi một event được publish với routing key order.paid, cả hai queue đã bind phù hợp đều có thể nhận bản sao. Nhiều instance của billing-service đọc cùng queue sẽ chia nhau xử lý thông điệp của queue đó. analytics-service đọc queue riêng nên không tranh thông điệp với billing.
+When an event is published with routing key order.paid, both properly bound queues can receive a copy. Multiple instances of billing-service reading the same queue share processing of messages in that queue. analytics-service reads its own queue, so it does not compete for messages with billing.
 
-Tên exchange, routing key và queue trong ví dụ là quy ước thiết kế. Adapter cụ thể có thể yêu cầu cách khai báo hoặc ánh xạ target khác; hãy đối chiếu cấu hình của integration đang sử dụng thay vì giả định target luôn bằng tên exchange hoặc queue.
+The exchange, routing key, and queue names in the example are design conventions. A specific adapter may require different declaration or target-mapping rules; verify the configuration of the integration in use rather than assuming the target always equals the exchange or queue name.
 
-### Chọn mô hình phân phối
+### Choosing a delivery model
 
-| Nhu cầu | Mô hình thường phù hợp |
+| Requirement | Commonly suitable model |
 |---|---|
-| Nhiều ứng dụng độc lập đều phải nhận mọi event | Một destination chung với subscription độc lập cho mỗi ứng dụng |
-| Nhiều instance của cùng ứng dụng chia tải | Cùng consumer group hoặc cùng queue |
-| Consumer có quyền dữ liệu khác nhau | Destination, payload hoặc subscription được phân tách theo quyền |
-| Consumer cần nhịp xử lý hoặc thời hạn lưu trữ khác nhau | Subscription hoặc tài nguyên messaging riêng |
-| Consumer chỉ cần một tập event | Filter hoặc binding theo loại event/routing key, tùy broker |
+| Multiple independent applications must each receive every event | One shared destination with an independent subscription per application |
+| Multiple instances of the same application share load | Same consumer group or same queue |
+| Consumers have different data permissions | Destinations, payloads, or subscriptions separated by authorization |
+| Consumers require different processing cadences or retention periods | Separate subscriptions or messaging resources |
+| Consumer only needs a subset of events | Filtering or bindings by event type/routing key, depending on the broker |
 
-Chọn mô hình theo ngữ nghĩa phân phối trước khi chọn tên tài nguyên. Nếu cần fan-out, hãy bảo đảm cấu hình broker thực sự tạo bản sao độc lập cho từng consumer.
+Choose the model based on distribution semantics before choosing resource names. If fan-out is required, verify that broker configuration actually creates independent copies for each consumer.
 
-## 5. Thiết kế event contract cho consumer
+## 5. Designing event contracts for consumers
 
-Một external consumer có thể được triển khai độc lập và thay đổi theo lịch phát hành riêng. Vì vậy, payload cần là hợp đồng ổn định, có thể đọc mà không phụ thuộc vào class nội bộ hoặc mô hình persistence của producer.
+An external consumer may be deployed independently and evolve on its own release schedule. Therefore, the payload must be a stable contract readable without depending on the producer's internal classes or persistence model.
 
-Một event contract nên có:
+An event contract should include:
 
-- **Event ID:** định danh duy nhất và ổn định khi phát lại.
-- **Event type:** tên loại sự kiện có ý nghĩa nghiệp vụ.
-- **Occurred at:** thời điểm sự kiện xảy ra theo chuẩn thời gian thống nhất.
-- **Schema version:** phiên bản cấu trúc payload hoặc cơ chế versioning được tổ chức sử dụng.
-- **Business identifiers:** các ID cần thiết để consumer liên kết dữ liệu.
-- **Payload tối thiểu:** chỉ những trường consumer được phép và thực sự cần dùng.
+- **Event ID:** unique identifier that stays stable during replays.
+- **Event type:** business-meaningful event type name.
+- **Occurred at:** timestamp when the event occurred under an agreed time standard.
+- **Schema version:** payload structure version or organizational versioning mechanism.
+- **Business identifiers:** IDs needed for consumers to correlate data.
+- **Minimal payload:** strictly the fields consumers are authorized and genuinely need to use.
 
-Ví dụ OrderPaid chứa mã đơn, số tiền, loại tiền, thời điểm và event ID. Không nên gửi cả entity JPA, lazy relation, thông tin nội bộ của database hoặc toàn bộ hồ sơ khách hàng chỉ vì producer đang có sẵn các đối tượng đó.
+For instance, OrderPaid carries the order ID, amount, currency, timestamp, and event ID. Do not send entire JPA entities, lazy relations, internal database details, or full customer profiles simply because the producer has those objects handy.
 
-Hãy đặt tên event theo sự kiện nghiệp vụ đã xảy ra, chẳng hạn OrderPaid, OrderCancelled hoặc ShipmentDispatched. Tránh tên phụ thuộc vào chi tiết kỹ thuật như OrderRowUpdated hay PaymentTableChanged. Tên event và ý nghĩa của nó cần ổn định để consumer hiểu được ngay cả khi producer thay đổi cấu trúc module hoặc database.
+Name events after business occurrences that happened, such as OrderPaid, OrderCancelled, or ShipmentDispatched. Avoid names tied to technical details like OrderRowUpdated or PaymentTableChanged. Event names and meanings must remain stable so consumers understand them even when the producer refactors modules or databases.
 
-Khi mở rộng schema, ưu tiên thay đổi tương thích ngược: thêm trường có thể bỏ qua, giữ nguyên ý nghĩa trường hiện có và không đổi kiểu dữ liệu tùy tiện. Nếu cần thay đổi phá vỡ tương thích, hãy công bố phiên bản hoặc loại event mới, lập thời gian chuyển đổi và xác định consumer nào đã sẵn sàng. Có thể dùng schema registry hoặc tài liệu contract để kiểm soát tương thích giữa producer và consumer.
+When extending schemas, prioritize backward-compatible changes: add ignorable fields, preserve meanings of existing fields, and avoid arbitrary data type changes. If a breaking change is needed, publish a new version or event type, establish a migration window, and verify which consumers are ready. A schema registry or contract documentation can help enforce compatibility between producers and consumers.
 
-Không dùng schema version như một cách che giấu thay đổi ý nghĩa. Nếu trường total trước đây là số tiền trước thuế nhưng nay chuyển thành số tiền sau thuế, consumer cũ có thể tiếp tục đọc được dữ liệu nhưng xử lý sai nghiệp vụ. Mọi thay đổi ngữ nghĩa cần được công bố rõ ràng.
+Never use schema versions to mask a change in meaning. If a total field previously meant pre-tax total and now becomes post-tax total, older consumers may continue reading the data while misprocessing business logic. All semantic changes must be announced explicitly.
 
-## 6. Xử lý nhiều consumer và thay đổi danh sách consumer
+## 6. Handling multiple consumers and consumer list changes
 
-Khi có consumer mới, quy trình thông thường là:
+When onboarding a new consumer, the typical workflow is:
 
-1. Xác định mục đích nghiệp vụ và owner của consumer.
-2. Xác nhận event contract hiện tại đã chứa dữ liệu cần thiết và được phép chia sẻ.
-3. Chọn destination và mô hình subscription phù hợp.
-4. Cấp quyền đọc destination, cấu hình consumer group hoặc queue, cùng chính sách retry và dead-letter ở phía broker.
-5. Triển khai consumer ở môi trường thử nghiệm và kiểm tra với payload thực tế.
-6. Theo dõi lag, lỗi xử lý, tỷ lệ thành công và khả năng phát lại trước khi đưa vào vận hành.
+1. Identify the business purpose and owner of the consumer.
+2. Confirm the existing event contract already contains required data and is permitted to be shared.
+3. Choose an appropriate destination and subscription model.
+4. Grant read permissions on the destination, configure the consumer group or queue, and set broker-side retry and dead-letter policies.
+5. Deploy the consumer in a test environment and verify against realistic payloads.
+6. Monitor lag, processing errors, success rate, and replay behavior before going live.
 
-Nếu consumer cần dữ liệu nhạy cảm hoặc cấu trúc khác với event công khai hiện có, hãy cân nhắc tạo một event contract hoặc projection riêng. Không thêm dữ liệu nhạy cảm vào payload dùng chung chỉ để phục vụ một consumer mới.
+If a consumer needs sensitive data or a structure different from existing public events, consider creating a dedicated event contract or projection. Do not add sensitive fields to a shared payload merely to accommodate one new consumer.
 
-Khi ngừng một consumer, cần xác định thời điểm dừng subscription, xử lý thông điệp còn tồn, lưu trữ dữ liệu cần đối soát và thu hồi quyền truy cập. Việc xóa consumer khỏi tài liệu không tự động xóa queue, consumer group hoặc credential trong broker. Những tài nguyên đó phải được quản lý trong quy trình hạ tầng tương ứng.
+When retiring a consumer, schedule when to stop the subscription, drain remaining messages, archive reconciliation data, and revoke access permissions. Removing a consumer from documentation does not automatically remove queues, consumer groups, or credentials in the broker. Those resources must be managed through the corresponding infrastructure workflow.
 
-Nếu consumer đổi tên hoặc được tách thành nhiều ứng dụng, hãy giữ ổn định destination nếu hợp đồng event không đổi. Điều chỉnh subscription và quyền truy cập ở phía hạ tầng. Cách này giúp tránh buộc producer phát hành lại chỉ vì topology consumer thay đổi.
+If a consumer is renamed or split into multiple applications, keep the destination stable when the event contract is unchanged. Adjust subscriptions and permissions on the infrastructure side. This avoids forcing the producer to re-release merely because consumer topology changed.
 
-## 7. Giao event đáng tin cậy và giới hạn bảo đảm
+## 7. Reliable event delivery and guarantee boundaries
 
-Event Publication Registry của Spring Modulith theo dõi publication tới listener mà framework quản lý. Với externalization được cấu hình đúng, publication liên quan tới việc chuyển event ra ngoài có thể được lưu bền vững và xem xét resubmit khi chưa hoàn tất. Điều này giúp ứng dụng phục hồi khi việc gửi ra broker gặp lỗi hoặc tiến trình dừng giữa chừng.
+Spring Modulith's Event Publication Registry tracks publications to framework-managed listeners. When externalization is properly configured, publications associated with forwarding events externally can be durably persisted and considered for resubmission when incomplete. This helps the application recover when broker delivery fails or the process stops mid-flight.
 
-Cần phân biệt các mốc xác nhận:
+Distinguish these confirmation milestones:
 
-1. Giao dịch nghiệp vụ của producer commit.
-2. Spring Modulith ghi nhận publication cần externalize.
-3. Integration gửi thông điệp tới broker và nhận kết quả theo cơ chế xác nhận của adapter.
-4. Broker lưu hoặc định tuyến thông điệp theo cấu hình.
-5. External consumer nhận thông điệp.
-6. Consumer xử lý nghiệp vụ và xác nhận thông điệp theo cơ chế của broker.
+1. Producer's business transaction commits.
+2. Spring Modulith records the publication to externalize.
+3. Integration sends the message to the broker and receives a result per the adapter's acknowledgement mechanism.
+4. Broker stores or routes the message per configuration.
+5. External consumer receives the message.
+6. Consumer executes business logic and acknowledges the message per broker mechanics.
 
-Publication được đánh dấu hoàn tất ở phía producer không chứng minh rằng consumer đã hoàn tất nghiệp vụ. Nó chỉ phản ánh mức hoàn tất mà listener externalization và transport adapter có thể xác nhận. Muốn theo dõi đến bước xử lý cuối cùng, consumer cần có log, metric, trạng thái xử lý hoặc acknowledgment phù hợp ở phía mình.
+A publication marked complete on the producer side does not prove the consumer finished business processing. It only reflects the completion level observable by the externalization listener and transport adapter. To track through to final processing, the consumer needs its own logs, metrics, processing status, or appropriate acknowledgements.
 
-Hệ thống messaging có thể giao trùng trong một số tình huống retry hoặc phục hồi. Consumer nên thiết kế idempotency dựa trên event ID hoặc khóa nghiệp vụ. Nếu cùng một event được nhận lại, consumer cần nhận diện và tránh tạo thanh toán, hóa đơn hoặc side effect trùng lặp.
+Messaging systems can deliver duplicates during certain retry or recovery scenarios. Consumers should implement idempotency based on event ID or a business key. If the same event is received again, the consumer must detect it and avoid creating duplicate payments, invoices, or side effects.
 
-Ví dụ, consumer ghi nhận event ID đã xử lý cùng giao dịch với thay đổi dữ liệu của nó:
+For example, a consumer records processed event IDs in the same transaction as its data update:
 
 ~~~text
 BEGIN TRANSACTION
 
-Nếu eventId đã có trong processed_events:
-    kết thúc xử lý như một lần giao trùng
-Ngược lại:
-    áp dụng thay đổi nghiệp vụ
-    lưu eventId vào processed_events
+If eventId already exists in processed_events:
+    finish processing as a duplicate delivery
+Otherwise:
+    apply business changes
+    insert eventId into processed_events
 
 COMMIT
 ACK message
 ~~~
 
-Dấu mốc xử lý và thay đổi nghiệp vụ phải có ranh giới nhất quán. Nếu consumer gọi dịch vụ bên ngoài, cần idempotency key ở dịch vụ đích hoặc quy trình đối soát riêng. Không đánh dấu message thành công trước khi bảo đảm công việc cần thiết đã hoàn tất theo chính sách của consumer.
+The processing marker and business state change must share a consistent boundary. If the consumer calls external services, use an idempotency key on the target service or a separate reconciliation workflow. Never mark a message successful before ensuring required work has completed according to consumer policy.
 
-## 8. Bảo mật và quản trị quyền truy cập
+## 8. Security and access governance
 
-Xác định consumer cũng là xác định ai được quyền đọc dữ liệu. Mỗi ứng dụng nên có identity riêng trong broker, được cấp quyền tối thiểu trên destination cần dùng. Không dùng chung credential giữa nhiều consumer vì sẽ khó thu hồi quyền, truy vết và phân tích sự cố.
+Identifying consumers also means identifying who is permitted to read data. Each application should have its own identity in the broker, granted least-privilege permissions on required destinations. Never share credentials across multiple consumers, as that complicates revocation, auditing, and incident analysis.
 
-Trước khi externalize một event, hãy phân loại dữ liệu:
+Before externalizing an event, classify the data:
 
-- Trường nào là dữ liệu nghiệp vụ cần thiết?
-- Trường nào chứa thông tin cá nhân hoặc bí mật?
-- Consumer nào có căn cứ nghiệp vụ để nhận từng trường?
-- Dữ liệu được lưu trong broker và hệ thống nhận trong bao lâu?
-- Log có vô tình ghi toàn bộ payload hay không?
+- Which fields are essential business data?
+- Which fields contain personal information or secrets?
+- Which consumers have a business justification to receive each field?
+- How long is data retained in the broker and receiving systems?
+- Might logs inadvertently print the full payload?
 
-Có thể tạo event projection chỉ chứa trường đã được phê duyệt thay vì gửi nguyên đối tượng nội bộ. Với dữ liệu nhạy cảm, cân nhắc mã hóa, phân quyền theo destination, chính sách retention và audit truy cập. Không đưa token, mật khẩu, credential, thông tin xác thực hoặc dữ liệu thanh toán nhạy cảm vào event.
+Consider creating an event projection containing only approved fields instead of sending raw internal objects. For sensitive data, evaluate encryption, per-destination authorization, retention policies, and access auditing. Never put tokens, passwords, credentials, authentication details, or sensitive payment data into events.
 
-## 9. Quan sát hoạt động theo từng consumer
+## 9. Per-consumer observability
 
-Một destination có thể có nhiều consumer với tốc độ và mức độ ổn định khác nhau. Vì thế, dashboard và cảnh báo nên phân biệt được destination với từng subscription hoặc consumer group.
+A single destination may serve multiple consumers with varying throughput and stability. Therefore, dashboards and alerts should distinguish the destination from individual subscriptions or consumer groups.
 
-Các chỉ số cần theo dõi gồm:
+Metrics to monitor include:
 
-- Số event được externalize và tỷ lệ gửi thành công.
-- Số publication chưa hoàn tất và tuổi publication lâu nhất ở phía producer.
-- Kafka consumer lag hoặc độ dài queue ở phía broker.
-- Tỷ lệ xử lý thành công, retry và dead-letter ở từng consumer.
-- Thời gian từ lúc event xảy ra đến khi consumer hoàn tất nghiệp vụ.
-- Số event bị từ chối do schema không tương thích hoặc dữ liệu không hợp lệ.
+- Count of externalized events and send success rate.
+- Count of incomplete publications and age of the oldest publication on the producer side.
+- Kafka consumer lag or queue depth on the broker side.
+- Processing success, retry, and dead-letter rates per consumer.
+- Duration from event occurrence to consumer business completion.
+- Count of events rejected due to schema incompatibility or invalid data.
 
-Log nên có event ID, event type, target identifier, destination, consumer/group hoặc queue, correlation ID và thời điểm xử lý. Producer và consumer cần truyền correlation ID xuyên suốt để điều tra một giao dịch từ lúc phát event tới lúc consumer xử lý xong.
+Logs should include event ID, event type, target identifier, destination, consumer/group or queue, correlation ID, and processing timestamp. Producers and consumers should propagate correlation IDs end-to-end to trace a transaction from event emission to consumer completion.
 
-Cảnh báo nên gắn với tác động nghiệp vụ. Consumer thanh toán bị lag có thể cần ngưỡng cảnh báo chặt hơn consumer phân tích dữ liệu chạy theo lô. Khi một consumer lỗi liên tục, cần xác định lỗi nằm ở producer, broker, cấu hình subscription hay logic xử lý phía consumer trước khi replay hàng loạt.
+Alerts should align with business impact. A lagging billing consumer may need tighter alert thresholds than a batch analytics consumer. When a consumer fails continuously, pinpoint whether the fault lies in the producer, broker, subscription configuration, or consumer processing logic before performing bulk replays.
 
-## 10. Các lỗi thường gặp khi xác định consumer
+## 10. Common mistakes when identifying consumers
 
-**Dùng tên consumer làm target mặc định.** Cách này khiến producer phải biết mọi ứng dụng nhận. Hãy chọn target theo event contract hoặc destination nghiệp vụ khi nhiều consumer cần cùng một event.
+**Using consumer names as default targets.** This forces the producer to know every receiving application. Choose targets around event contracts or business destinations when multiple consumers need the same event.
 
-**Cho rằng @Externalized tự tìm consumer.** Annotation đánh dấu event và cung cấp target identifier cho externalization. Việc ứng dụng nào subscribe destination do broker và cấu hình phía consumer quyết định.
+**Assuming @Externalized discovers consumers automatically.** The annotation marks the event and provides a target identifier for externalization. Which applications subscribe to the destination is determined by broker and consumer-side configuration.
 
-**Dùng chung một consumer group cho các ứng dụng độc lập.** Các ứng dụng có thể chia nhau bản ghi thay vì mỗi ứng dụng nhận đầy đủ luồng. Hãy dùng group ID riêng khi cần fan-out trên Kafka.
+**Sharing one consumer group across independent applications.** Applications end up splitting records rather than each receiving the full stream. Use distinct group IDs when fan-out is needed on Kafka.
 
-**Dùng chung một queue cho các consumer cần cùng nhận mọi event.** Các consumer đọc cùng queue sẽ cạnh tranh thông điệp. Hãy tạo queue riêng và bind phù hợp cho từng subscription độc lập trong mô hình AMQP fan-out.
+**Sharing one queue for consumers that all need every event.** Consumers reading the same queue compete for messages. Create separate queues with appropriate bindings for each independent subscription in AMQP fan-out topologies.
 
-**Đổi destination chỉ vì consumer đổi tên.** Consumer identity và event contract là hai khái niệm khác nhau. Giữ target ổn định khi hợp đồng không đổi và cập nhật subscription ở phía hạ tầng.
+**Renaming destinations simply because a consumer was renamed.** Consumer identity and event contracts are distinct concepts. Keep targets stable when contracts do not change and update subscriptions on the infrastructure side.
 
-**Gửi payload chứa entity nội bộ hoặc dữ liệu thừa.** Điều này làm consumer phụ thuộc vào cấu trúc database và tăng rủi ro lộ dữ liệu. Hãy công bố DTO bất biến với trường tối thiểu.
+**Sending payloads with internal entities or redundant data.** This couples consumers to database structure and increases exposure risk. Publish immutable DTOs with minimal fields.
 
-**Coi producer publication hoàn tất là consumer đã xử lý xong.** Registry của producer không theo dõi toàn bộ nghiệp vụ ở ứng dụng nhận. Consumer cần cơ chế xác nhận, retry, idempotency và quan sát riêng.
+**Treating producer publication completion as consumer completion.** The producer's registry does not track business completion inside receiving applications. Consumers need their own confirmation, retries, idempotency, and observability.
 
-**Không chuẩn bị cho event giao trùng hoặc schema thay đổi.** Retry và phát lại có thể tạo lần giao lặp; producer có thể phát hành phiên bản contract mới. Hãy thiết kế idempotency và chính sách tương thích ngay từ đầu.
+**Failing to prepare for duplicate deliveries or schema evolution.** Retries and replays can cause duplicate deliveries; producers may release new contract versions. Design idempotency and compatibility policies from the start.
 
-## 11. Quy trình kiểm tra trước khi công bố consumer
+## 11. Pre-launch verification checklist for consumers
 
-Trước khi đưa một consumer mới vào sử dụng, hãy xác nhận các điểm sau:
+Before putting a new consumer into production, verify the following items:
 
-| Hạng mục | Điều cần xác nhận |
+| Item | What to confirm |
 |---|---|
-| Consumer identity | Có tên ứng dụng, owner và môi trường rõ ràng |
-| Nhu cầu nghiệp vụ | Có lý do cụ thể để nhận event |
-| Event contract | Có event type, event ID, thời điểm, schema và ý nghĩa trường |
-| Target | Đã chọn target identifier ổn định và hiểu cách adapter ánh xạ |
-| Destination | Topic/exchange/queue tồn tại và có cấu hình phù hợp |
-| Subscription | Consumer group hoặc queue bảo đảm đúng semantics phân phối |
-| Security | Identity riêng và quyền tối thiểu |
-| Reliability | Có retry, dead-letter, idempotency và quy trình replay phù hợp |
-| Observability | Có metric, log, cảnh báo và correlation ID |
-| Lifecycle | Có owner, quy trình nâng cấp, ngừng hoạt động và thu hồi quyền |
+| Consumer identity | Clear application name, owner, and environment |
+| Business need | Specific justification to receive the event |
+| Event contract | Defined event type, event ID, timestamp, schema, and field meanings |
+| Target | Stable target identifier chosen and adapter mapping understood |
+| Destination | Topic/exchange/queue exists and is properly configured |
+| Subscription | Consumer group or queue enforces the right delivery semantics |
+| Security | Dedicated identity and least-privilege permissions |
+| Reliability | Retries, dead-lettering, idempotency, and replay procedures in place |
+| Observability | Metrics, logs, alerts, and correlation IDs configured |
+| Lifecycle | Owner, upgrade process, retirement process, and access revocation defined |
 
-Nếu một consumer chưa có owner hoặc chưa xác định được cách xử lý event giao trùng, chưa nên coi tích hợp đã sẵn sàng vận hành.
+If a consumer lacks an owner or a defined way to handle duplicate deliveries, do not consider the integration production-ready.
 
-## Kết luận
+## Conclusion
 
-Trong Spring Modulith, @Externalized đánh dấu event cần được đưa ra ngoài và cung cấp target identifier cho integration. Để xác định consumer bên ngoài, cần kết hợp event contract với cấu hình destination và subscription ở broker. Consumer identity, target, topic, exchange, queue và consumer group có trách nhiệm khác nhau; hiểu đúng từng khái niệm giúp thiết kế fan-out, chia tải và phân quyền chính xác.
+In Spring Modulith, @Externalized marks events to be forwarded externally and supplies a target identifier to the integration. Identifying external consumers requires pairing event contracts with broker destination and subscription configurations. Consumer identity, targets, topics, exchanges, queues, and consumer groups each have distinct responsibilities; understanding each concept accurately enables proper fan-out, load sharing, and access control.
 
-Khi consumer được xác định bằng nhu cầu nghiệp vụ, có owner, hợp đồng dữ liệu ổn định và cơ chế vận hành rõ ràng, producer có thể công bố event mà không phụ thuộc trực tiếp vào từng ứng dụng nhận. Các consumer mới có thể đăng ký độc lập, trong khi ranh giới module và khả năng phục hồi của luồng event vẫn được duy trì.
-
+When consumers are identified by business need, have clear owners, rely on stable data contracts, and follow explicit operational procedures, producers can publish events without directly depending on individual receivers. New consumers can subscribe independently while module boundaries and event stream resilience are preserved.

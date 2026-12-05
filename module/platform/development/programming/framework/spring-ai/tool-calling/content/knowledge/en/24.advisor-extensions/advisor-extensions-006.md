@@ -1,134 +1,134 @@
-# Bổ sung trường vào schema bằng AugmentedToolCallbackProvider khi hỗ trợ
+# Augmenting Tool Input Schemas with AugmentedToolCallbackProvider When Supported
 
-Một công cụ Spring AI thường có các tham số nghiệp vụ cố định: `orderId` để tra cứu đơn hàng, `customerId` để xem hồ sơ hoặc `keyword` để tìm tài liệu. Đôi khi ứng dụng muốn mô hình cung cấp **thông tin bổ sung về chính lần gọi công cụ** như mục đích truy vấn, loại câu trả lời sẽ dùng kết quả, hoặc nhãn phục vụ phân tích. Những thông tin này có ích cho việc quan sát, nhưng không nhất thiết phải thêm tham số vào mọi method `@Tool`.
+A Spring AI tool typically has fixed business parameters: `orderId` to look up an order, `customerId` to view a profile, or `keyword` to search documents. Sometimes an application wants the model to supply **additional context about the tool call itself**, such as the query purpose, which answer section will use the result, or an analytics label. That information is helpful for observability, yet adding extra parameters to every `@Tool` method is unnecessary.
 
-`AugmentedToolCallbackProvider<T>` của Spring AI cho phép bọc các callback hiện có rồi **bổ sung các thuộc tính vào JSON Schema đầu vào mà model nhìn thấy**. Model được yêu cầu trả thêm các trường đó; callback bọc sẽ trích xuất chúng thành một Java `record` và gửi cho một `Consumer`. Theo cấu hình mặc định, các trường tăng cường được **loại khỏi JSON arguments trước khi gọi tool gốc**. Nhờ vậy, method nghiệp vụ không cần thay đổi chữ ký.
+Spring AI's `AugmentedToolCallbackProvider<T>` lets you wrap existing callbacks and **add properties to the input JSON Schema seen by the model**. The model is asked to return those extra fields; the wrapping callback extracts them into a Java `record` and sends them to a `Consumer`. By default, augmented fields are **stripped from the JSON arguments before calling the underlying tool**. As a result, business method signatures stay untouched.
 
-Khả năng này **phụ thuộc phiên bản Spring AI**: tài liệu chính thức của nhánh 1.1.x và 2.x mô tả `AugmentedToolCallbackProvider`, còn tài liệu 1.0.9 không mô tả API này. Bài học hướng dẫn theo Spring AI **2.1.0**, đồng thời nêu rõ cách đăng ký khác ở 1.1.x và các phương án thay thế khi phiên bản đang dùng không hỗ trợ.
+This capability **depends on the Spring AI version**: official documentation for the 1.1.x and 2.x branches describes `AugmentedToolCallbackProvider`, whereas 1.0.9 docs do not describe this API. This lesson follows Spring AI **2.1.0**, while noting the different registration style in 1.1.x and fallback options when your version does not support it.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **input schema augmentation** với việc sửa method nghiệp vụ, sửa tool result và truyền `ToolContext`.
-- Giải thích luồng model nhìn thấy schema mở rộng, gửi JSON arguments, consumer nhận metadata rồi delegate được gọi.
-- Tạo Java `record` với `@ToolParam` để mô tả các trường bổ sung.
-- Sử dụng `AugmentedToolCallbackProvider.builder()` với `toolObject(...)`, `argumentType(...)` và `argumentConsumer(...)`.
-- Phân biệt `toolObject(...)` và `delegate(ToolCallbackProvider)`.
-- Hiểu `removeExtraArgumentsAfterProcessing(true/false)` và tác động lên tool gốc.
-- Kiểm tra điều kiện hỗ trợ theo phiên bản và tên API của `ChatClient`.
-- Giữ metadata do model tự tạo ở mức **không đáng tin**, không dùng làm định danh, phân quyền hoặc bằng chứng chắc chắn.
-- Kiểm thử schema, payload gửi cho delegate, metadata event và trường hợp model trả giá trị thiếu/sai.
-- Tránh thêm trường thừa làm tăng token, xung đột tên hoặc rò rỉ dữ liệu qua logs.
+- Distinguish **input schema augmentation** from modifying business methods, modifying tool results, and passing `ToolContext`.
+- Explain the flow where the model sees the augmented schema, sends JSON arguments, the consumer receives metadata, and the delegate is called.
+- Define a Java `record` with `@ToolParam` to describe extra fields.
+- Use `AugmentedToolCallbackProvider.builder()` with `toolObject(...)`, `argumentType(...)`, and `argumentConsumer(...)`.
+- Distinguish `toolObject(...)` from `delegate(ToolCallbackProvider)`.
+- Understand `removeExtraArgumentsAfterProcessing(true/false)` and its impact on the underlying tool.
+- Check version support prerequisites and `ChatClient` API names.
+- Treat model-generated metadata as **untrusted**, never using it for identity, authorization, or authoritative proof.
+- Test the schema, payload sent to the delegate, metadata events, and cases where the model returns missing/invalid values.
+- Avoid adding superfluous fields that increase tokens, collide with names, or leak data through logs.
 
-## Cần mở rộng đầu vào khi nào?
+## When Should You Augment Inputs?
 
-Giả sử tool hiện tại chỉ cần một mã đơn hàng:
+Suppose an existing tool only needs an order ID:
 
 ~~~java
-@Tool(description = "Tra cứu trạng thái đơn hàng theo mã")
+@Tool(description = "Look up order status by ID")
 public OrderStatus getOrderStatus(String orderId) {
     return orderService.findStatus(orderId);
 }
 ~~~
 
-Model được cung cấp schema chỉ có `orderId`. Nhưng trợ lý đôi khi cần đánh dấu **kết quả sẽ dùng để làm gì**: trả lời trực tiếp cho người dùng, đối chiếu với nguồn khác hoặc tổng hợp vào báo cáo. Thay vì sửa hàng chục method thành:
+The model is given a schema containing only `orderId`. Yet the assistant may sometimes need to tag **what the result will be used for**: answering the user directly, cross-checking another source, or summarizing into a report. Instead of modifying dozens of methods into:
 
 ~~~java
-// Không nên thêm trường phụ chỉ để telemetry vào mọi method.
+// Do not add extra telemetry-only fields to every method.
 public OrderStatus getOrderStatus(
         String orderId,
         String requestPurpose,
         String answerSection) { /* ... */ }
 ~~~
 
-ứng dụng có thể giữ nguyên chữ ký của tool gốc, rồi khai báo `requestPurpose` và `answerSection` ở lớp augmentation.
+the application can keep the original tool signature untouched, and declare `requestPurpose` and `answerSection` in the augmentation layer.
 
-Các trường nên thể hiện **thông tin mà model có thể ước lượng từ cuộc hội thoại**. Chúng không phù hợp để yêu cầu model cung cấp tenant ID đáng tin cậy, user ID đã xác thực, access token, mã phê duyệt hoặc thời điểm đọc dữ liệu từ server.
+Fields should represent **information the model can reasonably estimate from the conversation**. They are unsuitable for asking the model to supply a trusted tenant ID, authenticated user ID, access token, approval code, or server-side read timestamp.
 
-| Nhu cầu | Cơ chế phù hợp | Ai cung cấp dữ liệu? |
+| Need | Suitable mechanism | Who supplies the data? |
 |---|---|---|
-| `orderId` để tra cứu | Tham số `@Tool` / input schema gốc | Model từ yêu cầu người dùng |
-| `requestPurpose` để phân loại nhu cầu | Augmented input schema | Model mô tả ngắn |
-| `answerSection` cho phân tích nội dung | Augmented input schema | Model tự chọn |
-| `tenantId`, `userId`, quyền truy cập | `ToolContext` và security principal | Backend đã xác thực |
+| `orderId` for lookup | Original `@Tool` parameter / input schema | Model from user request |
+| `requestPurpose` to classify intent | Augmented input schema | Short description by model |
+| `answerSection` for content analytics | Augmented input schema | Chosen by model |
+| `tenantId`, `userId`, access permissions | `ToolContext` and security principal | Authenticated backend |
 | `requestId`, trace ID | `ToolContext` / observability context | Backend |
-| `retrievedAt` của API nguồn | Metadata từ gateway/service | Ứng dụng hoặc nguồn |
-| Kết quả và thông tin nguồn trả cho model | Tool result DTO | Callback/service nghiệp vụ |
+| Source API `retrievedAt` | Metadata from gateway/service | Application or source |
+| Results and source info returned to model | Tool result DTO | Callback / business service |
 
-**Điểm mấu chốt:** schema augmentation làm model tạo thêm **đối số đầu vào**, không biến dữ liệu model tạo thành ngữ cảnh nội bộ đáng tin.
+**Key point:** schema augmentation makes the model produce extra **input arguments**; it does not turn model-generated data into trusted internal context.
 
-## Luồng xử lý trước và sau khi augmentation
+## Flow Before and After Augmentation
 
-### Không dùng augmentation
+### Without Augmentation
 
 ~~~mermaid
 flowchart LR
-    A[Tool gốc: getOrderStatus] --> B[ToolDefinition + inputSchema]
+    A[Original tool: getOrderStatus] --> B[ToolDefinition + inputSchema]
     B --> C[Model]
     C -->|orderId| D[ToolCallback]
     D --> E[OrderService]
     E --> F[Tool result]
 ~~~
 
-Model chỉ biết tham số `orderId`; Spring AI chuyển arguments cho callback và callback thực thi tool.
+The model only knows parameter `orderId`; Spring AI passes arguments to the callback and the callback executes the tool.
 
-### Dùng AugmentedToolCallbackProvider
+### Using AugmentedToolCallbackProvider
 
 ~~~mermaid
 flowchart TD
-    A[Tool gốc / ToolCallbackProvider] --> B[AugmentedToolCallbackProvider]
-    R[Java record chứa trường mở rộng] --> B
-    B --> C[ToolDefinition với inputSchema mở rộng]
+    A[Original tool / ToolCallbackProvider] --> B[AugmentedToolCallbackProvider]
+    R[Java record containing extra fields] --> B
+    B --> C[ToolDefinition with augmented inputSchema]
     C --> M[Chat Model]
     M -->|JSON: orderId + requestPurpose + answerSection| W[AugmentedToolCallback]
-    W --> X[Trích xuất record bổ sung]
+    W --> X[Extract extra record]
     X --> H[AugmentedArgumentEvent]
     H --> U[argumentConsumer]
-    W --> P[Loại trường bổ sung nếu bật true]
-    P --> D[ToolCallback gốc]
-    D --> S[Service nghiệp vụ]
+    W --> P[Strip extra fields if true]
+    P --> D[Original ToolCallback]
+    D --> S[Business service]
     S --> Z[Tool result]
 ~~~
 
-Quy trình:
+Workflow:
 
-1. Lấy `ToolCallback` gốc cùng `ToolDefinition.inputSchema()`.
-2. Dùng kiểu Java `record` để tạo schema cho các trường bổ sung.
-3. Hợp nhất schema thành input schema mà model nhìn thấy; **không** thay chữ ký của tool gốc.
-4. Model trả tool call chứa các arguments gốc và các trường tăng cường.
-5. `AugmentedToolCallback` trích xuất những trường tăng cường thành record; `argumentConsumer` nhận `AugmentedArgumentEvent`.
-6. Nếu `removeExtraArgumentsAfterProcessing(true)`, wrapper loại các trường đó khỏi input rồi gọi callback gốc.
-7. Kết quả nghiệp vụ trả về cho vòng tool calling như bình thường.
+1. Obtain the original `ToolCallback` along with `ToolDefinition.inputSchema()`.
+2. Use a Java `record` type to generate schemas for the extra fields.
+3. Merge schemas into the input schema visible to the model; **do not** change the original tool's signature.
+4. The model returns a tool call containing original arguments plus augmented fields.
+5. `AugmentedToolCallback` extracts the augmented fields into the record; `argumentConsumer` receives `AugmentedArgumentEvent`.
+6. If `removeExtraArgumentsAfterProcessing(true)`, the wrapper removes those fields from the input before calling the original callback.
+7. The business result returns to the tool calling loop as normal.
 
-`AugmentedToolCallbackProvider` là một **`ToolCallbackProvider`**, không phải một `Advisor`. Trong chương “Mở rộng advisor”, nó vẫn thuộc **lớp callback/schema** của vòng tool calling; không cần tự tạo một advisor mới chỉ để thêm trường.
+`AugmentedToolCallbackProvider` is a **`ToolCallbackProvider`**, not an `Advisor`. Within the "Advisor Extensions" chapter, it still operates at the **callback/schema layer** of the tool calling loop; there is no need to write a new advisor merely to add fields.
 
-## Điều kiện hỗ trợ theo phiên bản
+## Version Support Prerequisites
 
-| Phiên bản | Tình trạng tài liệu và API cần dùng | Cách cung cấp cho ChatClient |
+| Version | Documentation status and required API | How to supply to ChatClient |
 |---|---|---|
-| Spring AI 1.0.9 | Trang Tool Calling không mô tả `AugmentedToolCallbackProvider`. Không giả định có class này trong dependency. | Nếu thiếu API, tự bọc `ToolCallback` hoặc dùng tham số nghiệp vụ riêng |
-| Spring AI 1.1.8 | Có phần *Tool Argument Augmentation*, `AugmentedToolCallbackProvider` và `AugmentedArgumentEvent` | Ví dụ tài liệu dùng `defaultToolCallbacks(provider)` |
-| Spring AI 2.0.x | Có package `org.springframework.ai.tool.augment` và các callback wrappers | Ví dụ tài liệu dùng `defaultTools(provider)` |
-| Spring AI 2.1.0 | Tài liệu stable tiếp tục mô tả provider, wrapper và utility | `defaultTools(provider)` hoặc `prompt().tools(provider)` |
+| Spring AI 1.0.9 | Tool Calling docs do not describe `AugmentedToolCallbackProvider`. Do not assume this class exists in dependencies. | If API is absent, wrap `ToolCallback` manually or use explicit business parameters |
+| Spring AI 1.1.8 | Has *Tool Argument Augmentation* section, `AugmentedToolCallbackProvider`, and `AugmentedArgumentEvent` | Documentation example uses `defaultToolCallbacks(provider)` |
+| Spring AI 2.0.x | Has package `org.springframework.ai.tool.augment` and callback wrappers | Documentation example uses `defaultTools(provider)` |
+| Spring AI 2.1.0 | Stable docs continue describing provider, wrapper, and utilities | `defaultTools(provider)` or `prompt().tools(provider)` |
 
-Khi nâng cấp, cần so sánh cả **Spring AI BOM**, Javadoc và chữ ký `ChatClient`. Một ví dụ dùng `defaultToolCallbacks(...)` cho nhánh 1.1 không thể copy nguyên sang mã theo API 2.1.0 mà không kiểm tra.
+When upgrading, compare the **Spring AI BOM**, Javadoc, and `ChatClient` signatures. A documentation snippet using `defaultToolCallbacks(...)` from 1.1 cannot be copied verbatim into code targeting 2.1.0 without checking.
 
-### Các điều kiện cần thiết khác
+### Other Prerequisites
 
-- **Java record:** kiểu augmentation `T` được ràng buộc là `T extends Record`. Dùng Java đủ phiên bản cho record và đúng mức JDK mà Spring AI/BOM yêu cầu.
-- **Tool calling:** model/provider phải hỗ trợ khai báo tool và trả JSON arguments theo schema. Provider có thể có yêu cầu riêng về strict schemas và tùy chọn `required`.
-- **Schema hợp lệ:** schema gốc phải là JSON Schema đầu vào phù hợp, các tên trường bổ sung không xung đột tên gốc.
-- **Tool nguồn tồn tại:** cần object chứa `@Tool` hoặc một `ToolCallbackProvider` hợp lệ.
-- **Chính sách logging:** dữ liệu augmented xuất phát từ model, có thể chứa nội dung người dùng hoặc nội dung không an toàn; phải có quy tắc lọc trước khi ghi telemetry.
+- **Java record:** the augmentation type `T` is bounded as `T extends Record`. Use a Java version supporting records and matching the JDK level required by Spring AI/BOM.
+- **Tool calling:** the model/provider must support declaring tools and returning JSON arguments matching schemas. Providers may impose rules on strict schemas and `required` flags.
+- **Valid schema:** the original schema must be a valid JSON input schema, and extra field names must not collide with original parameter names.
+- **Source tool exists:** requires an object with `@Tool` methods or a valid `ToolCallbackProvider`.
+- **Logging policy:** augmented data originates from the model and may contain user content or unsafe text; filtering rules must exist before writing telemetry.
 
-Đây là API Spring AI quản lý bên phía ứng dụng. Không yêu cầu provider model có một tính năng tên “augmented tool callback” riêng. Model chỉ cần thấy và có thể điền input schema mở rộng.
+This is a Spring AI API managed on the application side. It does not require the model provider to have a special feature named "augmented tool callback". The model simply needs to see and populate the expanded input schema.
 
-## Bắt đầu với một tool Java cục bộ
+## Starting with a Local Java Tool
 
-### Bước 1: Giữ method nghiệp vụ gọn
+### Step 1: Keep the Business Method Clean
 
-Ví dụ service tra cứu trạng thái đơn hàng và cần áp dụng quyền:
+Example service looking up order status with authorization:
 
 ~~~java
 import org.springframework.ai.chat.model.ToolContext;
@@ -146,10 +146,10 @@ public class OrderTools {
 
     @Tool(
         name = "getOrderStatus",
-        description = "Tra cứu trạng thái đơn hàng thuộc quyền người dùng"
+        description = "Look up status of an order the user is authorized to view"
     )
     public OrderStatus getOrderStatus(
-            @ToolParam(description = "Mã đơn hàng cần tra cứu") String orderId,
+            @ToolParam(description = "Order ID to look up") String orderId,
             ToolContext toolContext) {
 
         String tenantId =
@@ -164,33 +164,33 @@ public class OrderTools {
 }
 ~~~
 
-`OrderQueryService` và `OrderStatus` là kiểu nghiệp vụ minh họa. Dù model chọn đúng `orderId`, service vẫn phải xác minh user thuộc tenant và có quyền xem đơn hàng. `ToolContext` do backend tạo trong request, không do model tạo.
+`OrderQueryService` and `OrderStatus` are illustrative business types. Even if the model supplies a valid `orderId`, the service must still verify that the user belongs to the tenant and is allowed to view the order. `ToolContext` is built by the backend per request, not by the model.
 
-### Bước 2: Khai báo các trường mở rộng bằng record
+### Step 2: Declare Extra Fields with a Record
 
 ~~~java
 import org.springframework.ai.tool.annotation.ToolParam;
 
 public record ModelUseMetadata(
     @ToolParam(
-        description = "Mục đích sử dụng kết quả, mô tả ngắn gọn",
+        description = "Purpose of using the result, brief description",
         required = false
     )
     String requestPurpose,
 
     @ToolParam(
-        description = "Nhãn sử dụng: SUMMARY, CROSS_CHECK hoặc OTHER",
+        description = "Usage label: SUMMARY, CROSS_CHECK, or OTHER",
         required = false
     )
     String answerSection
 ) {}
 ~~~
 
-Hai trường là **tùy chọn**. Model có thể không cung cấp chúng, và không được ép model bịa một mục đích hoặc một nhãn không xác định.
+Both fields are **optional**. The model may omit them, and you should not force the model to fabricate a purpose or unknown label.
 
-`@ToolParam` ở các component của record giúp `ToolInputSchemaAugmenter` tạo tên, mô tả, kiểu và thông tin required. Nếu field thực sự bắt buộc theo hợp đồng, có thể đặt `required = true`; khi đó model được yêu cầu cung cấp giá trị nhưng backend **vẫn phải kiểm tra**. Đánh dấu required không biến giá trị thành đáng tin.
+`@ToolParam` on record components helps `ToolInputSchemaAugmenter` generate names, descriptions, types, and required flags. If a field is genuinely required by contract, you can set `required = true`; the model is then asked to supply a value, yet the backend **must still validate it**. Marking required does not make a value trustworthy.
 
-### Bước 3: Bọc tool bằng AugmentedToolCallbackProvider
+### Step 3: Wrap the Tool with AugmentedToolCallbackProvider
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -215,14 +215,14 @@ public class AugmentedToolConfiguration {
                         return;
                     }
 
-                    // Chỉ ghi số đếm, không log rawInput() hoặc text tự do.
+                    // Only record counts; do not log rawInput() or free-form text.
                     meterRegistry.counter(
                             "ai.tool.augmented.call",
                             "tool",
                             event.toolDefinition().name()
                     ).increment();
 
-                    // Nếu cần ghi nhãn, chỉ dùng danh sách nhãn đã kiểm tra.
+                    // If recording labels, use only a checked allowlist of labels.
                     String label = switch (
                             metadata.answerSection() == null
                                 ? ""
@@ -245,13 +245,13 @@ public class AugmentedToolConfiguration {
 }
 ~~~
 
-Các thành phần khác như `MeterRegistry` đến từ hệ thống metrics của ứng dụng. Ví dụ dùng một danh sách nhãn nhỏ, không dùng chuỗi do model tạo trực tiếp làm metric tag vì nguy cơ cardinality cao.
+Other components such as `MeterRegistry` come from the application's metrics infrastructure. The example uses a small label set rather than passing model-generated strings directly as metric tags due to high-cardinality risks.
 
-Với `toolObject(orderTools)`, wrapper tạo những callback tương ứng với method `@Tool` có trong object và tăng cường các schema của chúng. Khi muốn chỉ áp dụng cho **một tool**, dùng object có một tool hoặc bọc đúng callback qua `ToolCallbackProvider.from(...)`, tránh tăng cường toàn bộ tool một cách vô ý.
+With `toolObject(orderTools)`, the wrapper creates callbacks matching the `@Tool` methods on the object and augments their schemas. When you want to apply augmentation to **only one tool**, use an object with one tool or wrap that specific callback via `ToolCallbackProvider.from(...)` to avoid accidentally augmenting every tool.
 
-### Bước 4: Đăng ký với ChatClient
+### Step 4: Register with ChatClient
 
-Với Spring AI **2.0.x/2.1.0**:
+With Spring AI **2.0.x/2.1.0**:
 
 ~~~java
 ChatClient chatClient = ChatClient.builder(chatModel)
@@ -259,11 +259,11 @@ ChatClient chatClient = ChatClient.builder(chatModel)
         .build();
 ~~~
 
-Hoặc chỉ thêm provider cho request phù hợp:
+Or add the provider only on the relevant request:
 
 ~~~java
 String answer = chatClient.prompt()
-        .user("Kiểm tra trạng thái đơn DH-1024")
+        .user("Check status of order DH-1024")
         .tools(orderToolProvider)
         .toolContext(Map.of(
                 "tenantId", authenticatedUser.tenantId(),
@@ -273,9 +273,9 @@ String answer = chatClient.prompt()
         .content();
 ~~~
 
-Ở đây `authenticatedUser` phải đến từ nguồn xác thực đáng tin cậy của backend.
+Here `authenticatedUser` must come from a trusted backend authentication source.
 
-Với Spring AI **1.1.x**, tài liệu ví dụ sử dụng:
+With Spring AI **1.1.x**, the documentation examples use:
 
 ~~~java
 ChatClient chatClient = ChatClient.builder(chatModel)
@@ -283,13 +283,13 @@ ChatClient chatClient = ChatClient.builder(chatModel)
         .build();
 ~~~
 
-Không trộn hai dạng đăng ký chỉ để “an toàn hơn”. Hãy sử dụng API của chính phiên bản dự án và không đăng ký cùng một callback hai lần dưới cùng tên.
+Do not mix both registration styles just to be "safer". Use the API of your project's exact version and never register the same callback twice under the same name.
 
-## Schema trước và sau khi mở rộng
+## Schema Before and After Augmentation
 
-Đây là minh họa khái niệm cho tool `getOrderStatus`. JSON Schema cụ thể có thể chứa thêm các trường như `additionalProperties` hoặc mô tả do generator/version cung cấp.
+This is a conceptual illustration for `getOrderStatus`. Actual JSON Schemas may contain extra fields such as `additionalProperties` or descriptions produced by the generator/version.
 
-### Schema gốc
+### Original Schema
 
 ~~~json
 {
@@ -297,14 +297,14 @@ Không trộn hai dạng đăng ký chỉ để “an toàn hơn”. Hãy sử d
   "properties": {
     "orderId": {
       "type": "string",
-      "description": "Mã đơn hàng cần tra cứu"
+      "description": "Order ID to look up"
     }
   },
   "required": ["orderId"]
 }
 ~~~
 
-### Schema tăng cường đưa cho model
+### Augmented Schema Sent to Model
 
 ~~~json
 {
@@ -312,41 +312,41 @@ Không trộn hai dạng đăng ký chỉ để “an toàn hơn”. Hãy sử d
   "properties": {
     "orderId": {
       "type": "string",
-      "description": "Mã đơn hàng cần tra cứu"
+      "description": "Order ID to look up"
     },
     "requestPurpose": {
       "type": "string",
-      "description": "Mục đích sử dụng kết quả, mô tả ngắn gọn"
+      "description": "Purpose of using the result, brief description"
     },
     "answerSection": {
       "type": "string",
-      "description": "Nhãn sử dụng: SUMMARY, CROSS_CHECK hoặc OTHER"
+      "description": "Usage label: SUMMARY, CROSS_CHECK, or OTHER"
     }
   },
   "required": ["orderId"]
 }
 ~~~
 
-Model có thể gửi:
+The model may send:
 
 ~~~json
 {
   "orderId": "DH-1024",
-  "requestPurpose": "Trả lời câu hỏi tiến độ giao hàng",
+  "requestPurpose": "Answer delivery progress question",
   "answerSection": "SUMMARY"
 }
 ~~~
 
-`argumentConsumer` nhận record:
+`argumentConsumer` receives the record:
 
 ~~~java
 new ModelUseMetadata(
-    "Trả lời câu hỏi tiến độ giao hàng",
+    "Answer delivery progress question",
     "SUMMARY"
 )
 ~~~
 
-Với `removeExtraArgumentsAfterProcessing(true)`, callback gốc nhận arguments tương đương:
+With `removeExtraArgumentsAfterProcessing(true)`, the original callback receives arguments equivalent to:
 
 ~~~json
 {
@@ -354,50 +354,50 @@ Với `removeExtraArgumentsAfterProcessing(true)`, callback gốc nhận argumen
 }
 ~~~
 
-Method `getOrderStatus(String orderId, ToolContext ctx)` không cần tham số `requestPurpose` hay `answerSection`. `ToolContext` tiếp tục được truyền theo request như trước.
+The method `getOrderStatus(String orderId, ToolContext ctx)` does not need `requestPurpose` or `answerSection` parameters. `ToolContext` continues to be passed per request as before.
 
-> **Lưu ý:** Bộ chuyển schema điều chỉnh **đầu vào tool mà model nhìn thấy**, không tự thêm thuộc tính vào DTO kết quả hoặc thay đổi chữ ký Java. Những gì consumer nhận do model khai báo không được tự coi là telemetry đã được hệ thống xác thực.
+> **Note:** The schema transformer adjusts **tool inputs seen by the model**; it does not automatically add properties to result DTOs or change Java signatures. Data received by the consumer from the model must never be treated as system-verified telemetry.
 
-## Vai trò các thành phần trong package augment
+## Roles of Components in the augment Package
 
-Spring AI cung cấp các thành phần chính tại `org.springframework.ai.tool.augment`:
+Spring AI provides the main components under `org.springframework.ai.tool.augment`:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| `AugmentedToolCallbackProvider<T extends Record>` | Bọc một object chứa tools hoặc một `ToolCallbackProvider` khác, sinh các callback tăng cường |
-| `AugmentedToolCallback<T extends Record>` | Bọc một callback riêng, thay input schema và xử lý arguments mở rộng trước khi ủy quyền |
-| `AugmentedArgumentEvent<T>` | Chứa `toolDefinition()`, `rawInput()` và `arguments()` |
-| `ToolInputSchemaAugmenter` | Utility cấp thấp để bổ sung một/một nhóm trường vào JSON Schema |
-| `ToolInputSchemaAugmenter.AugmentedArgumentType` | Mô tả tên, kiểu, description và required của trường mới |
+| `AugmentedToolCallbackProvider<T extends Record>` | Wraps an object containing tools or another `ToolCallbackProvider`, producing augmented callbacks |
+| `AugmentedToolCallback<T extends Record>` | Wraps an individual callback, swaps input schema, and handles extra arguments before delegating |
+| `AugmentedArgumentEvent<T>` | Holds `toolDefinition()`, `rawInput()`, and `arguments()` |
+| `ToolInputSchemaAugmenter` | Low-level utility to add one or a group of fields to a JSON Schema |
+| `ToolInputSchemaAugmenter.AugmentedArgumentType` | Describes name, type, description, and required flag of a new field |
 
-### AugmentedArgumentEvent gồm những gì?
+### What Does AugmentedArgumentEvent Contain?
 
-`argumentConsumer(event -> ...)` nhận một event có:
+`argumentConsumer(event -> ...)` receives an event with:
 
-- `event.toolDefinition()`: định nghĩa công cụ liên quan đến lời gọi.
-- `event.rawInput()`: JSON nguyên bản của lời gọi tool, gồm cả arguments nghiệp vụ và phần mở rộng.
-- `event.arguments()`: record `T` đã trích xuất; theo Javadoc, giá trị có thể `null`.
+- `event.toolDefinition()`: the tool definition associated with the call.
+- `event.rawInput()`: raw JSON of the tool call, including both business arguments and augmented fields.
+- `event.arguments()`: extracted record `T`; per Javadoc, this value may be `null`.
 
-Consumer có thể nhận các event từ nhiều tool nếu provider bọc một object chứa nhiều method. Khi cần phân luồng xử lý, hãy dùng tên tool từ `event.toolDefinition().name()` và kiểm tra giá trị record.
+The consumer may receive events from multiple tools if the provider wraps an object with multiple methods. When routing logic is needed, inspect `event.toolDefinition().name()` and check the record value.
 
-**Không log toàn bộ `rawInput()`** trong production: nó có thể chứa thông tin người dùng, đối số truy vấn hoặc dữ liệu cá nhân. Nếu cần audit, hãy lưu metadata đã lọc hoặc một mã tương quan backend tạo và tuân thủ retention policy.
+**Do not log full `rawInput()`** in production: it may contain user identifiers, query parameters, or personal data. If auditing is needed, store filtered metadata or a backend-generated correlation ID and follow retention policies.
 
-### Tool metadata có còn nguyên không?
+### Is Tool Metadata Preserved?
 
-Javadoc Spring AI 2.1.0 của `AugmentedToolCallback` mô tả `getToolMetadata()` ủy quyền metadata của callback gốc, nhằm giữ các thuộc tính như `returnDirect()` và `requiresConfirmation()`. Vì vậy augment schema không nên tự biến tool đã cần xác nhận thành tool không cần xác nhận.
+Spring AI 2.1.0 Javadoc for `AugmentedToolCallback` states that `getToolMetadata()` delegates to the underlying callback's metadata, preserving attributes such as `returnDirect()` and `requiresConfirmation()`. Therefore, schema augmentation should not silently turn a confirmation-required tool into an unconfirmed one.
 
-Dù vậy, với tool có side effect, cần có integration test xác minh policy của đúng phiên bản đang dùng. Đừng dựa vào augmentation như một cơ chế approval, phân quyền hay hạn chế dữ liệu.
+Even so, for tools with side effects, write integration tests verifying policy behavior on your exact version. Never rely on augmentation as an approval, authorization, or data-restriction mechanism.
 
-## Bọc một ToolCallbackProvider có sẵn
+## Wrapping an Existing ToolCallbackProvider
 
-Không phải lúc nào bạn sở hữu class có `@Tool`. Có thể đã có callback từ `FunctionToolCallback`, từ một library hoặc từ MCP client.
+You do not always own the class with `@Tool`. You might already have callbacks from `FunctionToolCallback`, a library, or an MCP client.
 
-Builder hỗ trợ hai nguồn thay thế nhau:
+The builder supports two mutually alternative sources:
 
-- `.toolObject(existingToolObject)`: quét object chứa method `@Tool` và bọc các callback tạo ra.
-- `.delegate(existingProvider)`: lấy các callback từ provider khác rồi bọc chúng.
+- `.toolObject(existingToolObject)`: scans an object with `@Tool` methods and wraps generated callbacks.
+- `.delegate(existingProvider)`: takes callbacks from another provider and wraps them.
 
-Ví dụ từ một callback của function:
+Example from a function callback:
 
 ~~~java
 import org.springframework.ai.tool.FunctionToolCallback;
@@ -406,7 +406,7 @@ import org.springframework.ai.tool.augment.AugmentedToolCallbackProvider;
 
 FunctionToolCallback original = FunctionToolCallback
         .builder("lookupOrder", orderService::lookup)
-        .description("Tra cứu đơn hàng theo mã")
+        .description("Look up order by ID")
         .inputType(OrderLookupRequest.class)
         .build();
 
@@ -431,42 +431,42 @@ AugmentedToolCallbackProvider<ModelUseMetadata> augmented =
                 .build();
 ~~~
 
-`metrics.recordToolSelection(...)` là method của ứng dụng cần kiểm tra/sanitise nhãn trước khi ghi; không phải API Spring AI. `OrderLookupRequest`, `OrderService` cũng là kiểu nghiệp vụ minh họa. Có thể dùng `.tools(augmented)` trong request hoặc `.defaultTools(augmented)` trên builder.
+`metrics.recordToolSelection(...)` is an application method that must validate/sanitize labels before recording; it is not a Spring AI API. `OrderLookupRequest` and `OrderService` are also illustrative business types. You can pass `.tools(augmented)` per request or `.defaultTools(augmented)` on the builder.
 
-Nếu delegate là một MCP `ToolCallbackProvider`, cơ chế schema augmentation vẫn diễn ra ở phía Spring AI client trên callbacks mà provider trả về. Tuy nhiên cần kiểm tra MCP server có chấp nhận extra arguments khi `removeExtraArgumentsAfterProcessing(false)` hay không. Thực tế nên giữ `true` để MCP server nhận đúng schema gốc; đồng thời test callback name, refresh catalog và các trường metadata cần chuyển sang `_meta`.
+If the delegate is an MCP `ToolCallbackProvider`, schema augmentation still runs on the Spring AI client side over callbacks returned by that provider. However, check whether the MCP server accepts extra arguments if `removeExtraArgumentsAfterProcessing(false)` is set. In practice, keep `true` so the MCP server receives the exact original schema; also test callback names, catalog refreshes, and metadata fields forwarded to `_meta`.
 
 ## removeExtraArgumentsAfterProcessing(true/false)
 
-Đây là cấu hình quyết định **input nào được chuyển cho callback gốc**, không quyết định model có nhìn thấy fields mới hay không.
+This setting determines **which input is forwarded to the original callback**, not whether the model sees the new fields.
 
-| Giá trị | Tác động | Khuyến nghị |
+| Value | Effect | Recommendation |
 |---|---|---|
-| `true` (mặc định) | Trích xuất metadata, loại các trường tăng cường trước khi gọi delegate | Mặc định tốt nhất khi không muốn thay hợp đồng tool gốc |
-| `false` | Vẫn trích xuất metadata, nhưng giữ các trường bổ sung trong JSON gửi delegate | Chỉ dùng khi delegate rõ ràng chấp nhận hoặc bỏ qua field thừa |
+| `true` (default) | Extracts metadata, removes augmented fields before calling delegate | Best default when you do not want to alter the original tool contract |
+| `false` | Still extracts metadata, but retains extra fields in JSON sent to delegate | Use only when the delegate explicitly accepts or ignores unknown fields |
 
-Ví dụ:
+Example:
 
 ~~~java
 .removeExtraArgumentsAfterProcessing(true)
 ~~~
 
-Dù model trả thêm `requestPurpose`, tool gốc chỉ nhận `orderId`.
+Even though the model returns `requestPurpose`, the original tool receives only `orderId`.
 
-Nếu đặt:
+If set to:
 
 ~~~java
 .removeExtraArgumentsAfterProcessing(false)
 ~~~
 
-tool gốc có thể nhận cả `requestPurpose` và `answerSection`. Với DTO có unknown-property checking, schema validation chặt hoặc MCP server kiểm tra input schema, những trường này có thể gây lỗi. Không bật `false` chỉ vì muốn consumer xử lý metadata — consumer đã nhận record trước khi delegate chạy.
+the original tool may receive `requestPurpose` and `answerSection` as well. For DTOs with unknown-property checks, strict schema validation, or MCP servers validating input schemas, those extra fields can cause errors. Do not set `false` simply to let the consumer read metadata — the consumer already receives the record before the delegate runs.
 
-**Nguyên tắc:** nếu không có yêu cầu nghiệp vụ rõ ràng, giữ `true`.
+**Rule of thumb:** unless there is an explicit business requirement, keep `true`.
 
-## Thêm trường bằng ToolInputSchemaAugmenter cấp thấp
+## Adding Fields with Low-Level ToolInputSchemaAugmenter
 
-`AugmentedToolCallbackProvider` là lựa chọn mức cao khi muốn thay schema và xử lý extras trước khi gọi delegate. Khi chỉ muốn thao tác schema, `ToolInputSchemaAugmenter` có API cụ thể.
+`AugmentedToolCallbackProvider` is the high-level option when you want to alter schemas and handle extras before invoking the delegate. When you only want to manipulate schemas, `ToolInputSchemaAugmenter` provides a dedicated API.
 
-Ví dụ thêm một thuộc tính:
+Example adding one property:
 
 ~~~java
 import org.springframework.ai.tool.augment.ToolInputSchemaAugmenter;
@@ -475,67 +475,67 @@ String schema = ToolInputSchemaAugmenter.augmentToolInputSchema(
         originalCallback.getToolDefinition().inputSchema(),
         "requestPurpose",
         String.class,
-        "Mục đích sử dụng kết quả do model mô tả",
+        "Purpose of using the result described by the model",
         false
 );
 ~~~
 
-Phương thức trên nhận: schema gốc, tên property, kiểu Java, description và cờ required. Utility còn có overload nhận danh sách `AugmentedArgumentType` và `toAugmentedArgumentTypes(YourRecord.class)` để lấy mô tả fields từ record.
+This method takes: original schema, property name, Java type, description, and required flag. The utility also has overloads accepting a list of `AugmentedArgumentType` and `toAugmentedArgumentTypes(YourRecord.class)` to extract field descriptors from a record.
 
-**Cảnh báo:** chỉ sửa `ToolDefinition.inputSchema()` mà không có wrapper xử lý JSON arguments có thể khiến tool gốc nhận tham số ngoài hợp đồng. Nếu cần tăng cường và tách arguments an toàn, dùng `AugmentedToolCallbackProvider` hoặc `AugmentedToolCallback` thay vì sửa schema đơn độc.
+**Warning:** modifying `ToolDefinition.inputSchema()` alone without a wrapper processing JSON arguments can send out-of-contract parameters to the original tool. If you need safe augmentation and argument extraction, use `AugmentedToolCallbackProvider` or `AugmentedToolCallback` rather than altering the schema alone.
 
-### Tránh xung đột tên và cấu trúc
+### Avoiding Name and Structural Collisions
 
-- Không thêm một field cùng tên với tham số gốc, ví dụ thêm `orderId` lần nữa.
-- Không tái sử dụng một tên augmented field với hai ý nghĩa khác nhau qua các version.
-- Tránh các kiểu dữ liệu phức tạp nếu model/provider không hỗ trợ schema tương ứng.
-- Dùng `@ToolParam(description=..., required=...)` rõ nghĩa.
-- Không yêu cầu các thông tin mà model không có căn cứ để xác định.
-- Nếu schema gốc có `additionalProperties: false`, kiểm tra schema sau augmentation và payload delegate thay vì tự ghép JSON bằng chuỗi.
+- Never add a field with the same name as an original parameter, such as adding `orderId` again.
+- Never reuse an augmented field name with two different meanings across versions.
+- Avoid complex data types if the model/provider does not support the corresponding schema.
+- Write clear `@ToolParam(description=..., required=...)` annotations.
+- Do not ask for information the model has no basis to know.
+- If the original schema specifies `additionalProperties: false`, test the augmented schema and delegate payload instead of concatenating JSON strings manually.
 
-## Phân biệt augmentation, ToolContext và advisor
+## Distinguishing Augmentation, ToolContext, and Advisors
 
-Ba cơ chế có chức năng khác nhau:
+These three mechanisms serve different purposes:
 
-| Cơ chế | Dữ liệu model có nhìn thấy? | Tác dụng |
+| Mechanism | Is data visible to the model? | Purpose |
 |---|---|---|
-| Input schema gốc | Có | Các tham số nghiệp vụ của tool |
-| Augmented tool input schema | Có | Cho model thêm metadata vào tool arguments |
-| `ToolContext` | Không gửi trong tool schema | Dữ liệu request nội bộ do ứng dụng cấp: user, tenant, request ID |
-| `ToolCallingAdvisor` | Không phải một schema field | Điều phối vòng gọi model–tool và trả tool result |
-| `ToolCallbackProvider` | Model chỉ thấy định nghĩa callback cuối | Cung cấp một hoặc nhiều callbacks cho request |
-| Tool result converter | Model thấy output sau khi tool chạy | Chuyển giá trị trả về từ callback sang kết quả tool |
+| Original input schema | Yes | Business parameters of the tool |
+| Augmented tool input schema | Yes | Lets the model attach metadata to tool arguments |
+| `ToolContext` | Not sent in tool schema | Internal request data supplied by app: user, tenant, request ID |
+| `ToolCallingAdvisor` | Not a schema field | Orchestrates the model–tool calling loop and returns tool results |
+| `ToolCallbackProvider` | Model sees only final callback definitions | Supplies one or more callbacks to the request |
+| Tool result converter | Model sees output after tool runs | Converts callback return value into a tool result |
 
-Ví dụ nhu cầu “biết người dùng nào gọi tool” phải dùng principal và `ToolContext`, không dùng:
+For example, the need "know which user invoked the tool" must use the authenticated principal and `ToolContext`, not:
 
 ~~~java
-// Không được tin: model có thể tự bịa userId.
+// Untrusted: the model can fabricate userId.
 public record UnsafeMetadata(String userId, String tenantId) {}
 ~~~
 
-Tương tự, nếu muốn ghi thời điểm thực tế tool đọc database, backend phải tạo timestamp bằng `Clock`. Một field `readAt` do model tự trả trong augmented JSON không chứng minh khi nào dữ liệu được đọc.
+Similarly, to record the actual timestamp when a tool read the database, the backend must generate the timestamp via `Clock`. A `readAt` field emitted by the model in augmented JSON does not prove when data was read.
 
-Với chương “Mở rộng advisor”, cần nhớ augmentation diễn ra ở **ranh giới callback**; nó không tự thêm một advisor, không tự thực thi authorization và không thay logic điều phối nhiều vòng của `ToolCallingAdvisor`.
+Regarding the "Advisor Extensions" chapter, remember that augmentation happens at the **callback boundary**; it does not add an advisor, enforce authorization, or replace the multi-round orchestration logic of `ToolCallingAdvisor`.
 
-## Dùng metadata model tự tạo một cách an toàn
+## Using Model-Generated Metadata Safely
 
-### Metadata là nhận định của model, không phải bằng chứng
+### Metadata Is a Model Claim, Not Evidence
 
-`requestPurpose` hoặc `answerSection` có thể giúp phân tích cách model đang dùng tool, nhưng không phải “sự thật hệ thống”. Model có thể chọn nhãn sai, trả text không tuân mô tả hoặc bị nội dung người dùng tác động.
+`requestPurpose` or `answerSection` can help analyze how the model uses tools, but they are not "system ground truth". The model can pick the wrong label, return text violating the description, or be influenced by user content.
 
-Vì vậy:
+Therefore:
 
-- Chỉ dùng nhãn cho telemetry hoặc gợi ý phân loại mức thấp.
-- Không dựa vào nhãn để cấp quyền, chọn tenant hoặc quyết định bỏ qua approval.
-- Không để model tự quyết định security classification, role hoặc policy enforcement.
-- Không diễn giải `confidence` do model khai báo như xác suất đã hiệu chỉnh hoặc độ tin cậy bảo đảm.
-- Không dùng một trường “reasoning” để yêu cầu/trích xuất suy luận nội bộ của model. Nếu cần giải thích quyết định, yêu cầu **mô tả mục đích ngắn, mức cao**; không xem đó là chuỗi suy luận riêng tư.
+- Use labels only for telemetry or low-stakes categorization hints.
+- Never rely on labels to grant permissions, select tenants, or bypass approval.
+- Never let the model decide security classification, role, or policy enforcement.
+- Never interpret a model-reported `confidence` field as a calibrated probability or guaranteed reliability.
+- Do not use a "reasoning" field to request/extract internal model reasoning. If an explanation is needed, ask for a **brief, high-level purpose description**; do not treat it as a private chain of thought.
 
-### Tránh rò rỉ qua logging và metrics
+### Avoiding Leaks via Logging and Metrics
 
-`event.rawInput()` có thể chứa mã khách hàng, câu truy vấn hoặc nội dung nhạy cảm. Không ghi toàn bộ payload nếu chưa có chính sách và biện pháp làm sạch. `event.arguments()` cũng bắt nguồn từ JSON do model tạo.
+`event.rawInput()` may contain customer IDs, search queries, or sensitive content. Do not log full payloads without policies and sanitization. `event.arguments()` also comes from model-generated JSON.
 
-Nếu ghi metric, phải hạn chế label set:
+If recording metrics, constrain the label set:
 
 ~~~java
 String section = switch (String.valueOf(metadata.answerSection())) {
@@ -547,64 +547,64 @@ String section = switch (String.valueOf(metadata.answerSection())) {
 counter("ai.tool.section", "section", section).increment();
 ~~~
 
-Không dùng `requestPurpose` tùy ý làm metric tag. Chuỗi tự do có thể tạo cardinality vô hạn, tăng chi phí và làm hệ thống quan sát quá tải.
+Never use free-form `requestPurpose` as a metric tag. Unbounded strings create unbounded cardinality, raise costs, and overload observability systems.
 
-Nếu cần lưu text để phân tích, chỉ lưu trong một luồng kiểm soát riêng với retention, quyền truy cập, khử PII và audit. Không thực hiện I/O nặng hoặc chờ lâu ngay trong `argumentConsumer`; đó là một phần của đường thực thi tool, có thể làm tăng latency.
+If text must be stored for analytics, store it only in a separately controlled pipeline with retention, access controls, PII scrubbing, and audit logging. Do not perform heavy I/O or long blocking waits inside `argumentConsumer`; it sits on the tool execution path and will add latency.
 
-### Consumer có thể lỗi
+### Consumers Can Fail
 
-Javadoc cho phép `event.arguments()` có giá trị `null`. Cần xử lý null, trường thiếu, giá trị không đúng enum và các lỗi deserialize/validation theo hợp đồng của phiên bản.
+Javadoc allows `event.arguments()` to be `null`. Handle nulls, missing fields, out-of-enum values, and deserialization/validation errors per version contract.
 
-Nếu consumer throw exception trước khi delegate được gọi, tool call có thể không hoàn tất theo dự kiến. Đối với telemetry không quan trọng, nên dùng đường ghi có giới hạn và chính sách xử lý lỗi rõ ràng; đối với policy bắt buộc, cần validate và trả lỗi an toàn thay vì dựa vào giá trị do model tự tạo.
+If the consumer throws an exception before the delegate runs, the tool call may fail to complete as expected. For non-critical telemetry, use bounded writes and explicit error handling; for mandatory policies, validate and fail safely rather than trusting model-generated values.
 
-## Nhiều tool trong một provider
+## Multiple Tools in One Provider
 
-Khi `toolObject(...)` có nhiều method `@Tool`, provider sẽ bọc tất cả callbacks tương ứng. Record augmentation giống nhau có thể được thêm vào mỗi schema.
+When `toolObject(...)` has multiple `@Tool` methods, the provider wraps all matching callbacks. The same augmentation record is added to every schema.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Component
 class CustomerTools {
-    @Tool(description = "Tra cứu khách hàng")
+    @Tool(description = "Look up customer")
     CustomerSummary getCustomer(String customerId) { /* ... */ }
 
-    @Tool(description = "Liệt kê đơn hàng")
+    @Tool(description = "List orders")
     List<OrderSummary> getOrders(String customerId) { /* ... */ }
 }
 ~~~
 
-Nếu bọc cả object bằng `ModelUseMetadata`, cả `getCustomer` và `getOrders` đều được yêu cầu cho phép `requestPurpose` và `answerSection`. Có thể theo dõi tool name trong `AugmentedArgumentEvent.toolDefinition()`.
+If the whole object is wrapped with `ModelUseMetadata`, both `getCustomer` and `getOrders` expose `requestPurpose` and `answerSection`. You can check the tool name via `AugmentedArgumentEvent.toolDefinition()`.
 
-Cần cân nhắc:
+Consider:
 
-1. Các trường tăng cường có thật sự phù hợp với **mọi** tool không?
-2. Có tăng token schema cho những tool không cần metadata không?
-3. Có tool đặc biệt như tool ghi dữ liệu hoặc tool của MCP server yêu cầu schema chặt hơn không?
-4. Có cần dùng nhiều provider nhỏ thay vì bọc toàn bộ catalog không?
+1. Are the augmented fields truly appropriate for **every** tool?
+2. Does it inflate schema tokens for tools that need no metadata?
+3. Do special tools like write tools or MCP server tools require stricter schemas?
+4. Should you use multiple smaller providers rather than wrapping the entire catalog?
 
-Với danh mục công cụ lớn, augmentation làm mỗi input schema dài hơn và có thể ảnh hưởng chi phí token. Không nên mặc định bọc mọi tool nếu chỉ một vài tool cần metadata phụ.
+For large tool catalogs, augmentation lengthens every input schema and increases token costs. Avoid wrapping every tool by default when only a few need extra metadata.
 
-## Bảo toàn các cơ chế thực thi nghiệp vụ
+## Preserving Business Execution Mechanisms
 
-Schema augmentation không thay thế các cơ chế khác của Spring AI:
+Schema augmentation does not replace other Spring AI mechanisms:
 
-- **`ToolCallbackResolver`:** vẫn cần tìm callback theo tên nếu ứng dụng dùng phân giải động.
-- **`ToolContext`:** vẫn mang dữ liệu backend đáng tin đến tool.
-- **`ToolCallingAdvisor`:** vẫn điều phối vòng tool calling và các lần gọi model.
-- **`ToolMetadata.returnDirect`:** vẫn quyết định kết quả có trả thẳng thay vì đưa lại model theo hành vi của phiên bản.
-- **`ToolMetadata.requiresConfirmation`:** vẫn quyết định thao tác cần approval khi tính năng tương ứng được bật.
-- **Retry/deadline/idempotency:** vẫn là trách nhiệm của lớp service và orchestration.
+- **`ToolCallbackResolver`:** still needed to look up callbacks by name when using dynamic resolution.
+- **`ToolContext`:** still carries trusted backend data to tools.
+- **`ToolCallingAdvisor`:** still orchestrates the tool calling loop and model calls.
+- **`ToolMetadata.returnDirect`:** still decides whether results return directly instead of back to the model per version behavior.
+- **`ToolMetadata.requiresConfirmation`:** still determines whether an operation needs approval when that feature is enabled.
+- **Retry/deadline/idempotency:** remain responsibilities of the service and orchestration layers.
 
-Một tool có metadata `requiresConfirmation` không được tự động “được phê duyệt” chỉ vì consumer nhận được `requestPurpose = "approved"`. Phê duyệt phải đến từ cơ chế xác nhận đáng tin của ứng dụng.
+A tool with `requiresConfirmation` metadata does not become automatically "approved" simply because the consumer receives `requestPurpose = "approved"`. Approval must come from the application's trusted confirmation mechanism.
 
-## Kiểm thử schema augmentation
+## Testing Schema Augmentation
 
-Nên test ở ít nhất ba mức: sinh schema, gọi callback và tích hợp ChatClient.
+Test at least three levels: schema generation, callback invocation, and `ChatClient` integration.
 
-### 1. Unit test schema mở rộng
+### 1. Unit Test Augmented Schema
 
-Tạo một tool giả hoặc method `@Tool` và provider bọc tương ứng. Lấy callback đã tăng cường:
+Create a test tool or `@Tool` method and its wrapping provider. Retrieve the augmented callback:
 
 ~~~java
 ToolCallback[] callbacks = augmentedProvider.getToolCallbacks();
@@ -621,11 +621,11 @@ assertThat(schema.path("properties").has("answerSection")).isTrue();
 assertThat(schema.path("required").toString()).contains("orderId");
 ~~~
 
-Vì các trường trong `ModelUseMetadata` được đánh dấu `required = false`, cũng kiểm tra `requestPurpose` và `answerSection` không nằm trong mảng `required`. Không so sánh toàn bộ JSON bằng một chuỗi cố định; thứ tự property hoặc chi tiết schema generator có thể khác giữa các phiên bản.
+Since fields in `ModelUseMetadata` are marked `required = false`, also verify `requestPurpose` and `answerSection` are absent from the `required` array. Avoid comparing the whole JSON against a rigid string; property ordering or generator formatting can vary across versions.
 
-### 2. Unit test consumer và delegate
+### 2. Unit Test Consumer and Delegate
 
-Dùng object test có một method `@Tool` nhận tham số gốc. Truyền JSON có thêm fields:
+Use a test object with a `@Tool` method accepting the original parameter. Pass JSON containing extra fields:
 
 ~~~java
 AtomicReference<ModelUseMetadata> captured = new AtomicReference<>();
@@ -643,7 +643,7 @@ ToolCallback callback = provider.getToolCallbacks()[0];
 String result = callback.call("""
     {
       "orderId": "DH-1024",
-      "requestPurpose": "Kiểm tra tiến độ giao hàng",
+      "requestPurpose": "Check delivery progress",
       "answerSection": "SUMMARY"
     }
     """);
@@ -653,33 +653,33 @@ assertThat(captured.get().answerSection()).isEqualTo("SUMMARY");
 assertThat(result).contains("DH-1024");
 ~~~
 
-`testTools` phải là một fixture của test có method `@Tool` trả kết quả chứa mã đơn hàng. Để xác nhận việc strip extras, có thể bọc delegate spy và kiểm tra JSON thực nhận **không chứa** `requestPurpose` và `answerSection`. Nếu `removeExtraArgumentsAfterProcessing(false)`, làm test ngược lại để xác nhận behavior và khả năng delegate chấp nhận field thừa.
+`testTools` must be a test fixture with a `@Tool` method returning output containing the order ID. To verify extra stripping, wrap a spy delegate and assert the received JSON **does not contain** `requestPurpose` or `answerSection`. For `removeExtraArgumentsAfterProcessing(false)`, write the inverse test verifying behavior and that the delegate accepts extra fields.
 
-### 3. Integration test qua ChatClient
+### 3. Integration Test via ChatClient
 
-Dùng fake `ChatModel` trả tool call theo schema mới rồi kiểm tra:
+Use a fake `ChatModel` returning a tool call matching the new schema and verify:
 
-1. Model nhận schema có các fields tăng cường.
-2. Model trả arguments gồm `orderId` và metadata bổ sung.
-3. Consumer nhận một `AugmentedArgumentEvent` đúng tool name.
-4. Callback gốc được thực thi một lần với `orderId`.
-5. `ToolContext` chứa tenant/user từ request, không bị thay bằng metadata do model tạo.
-6. Tool result được trả về model qua `ToolCallingAdvisor` để sinh câu trả lời cuối.
-7. Không có lỗi khi model bỏ các trường tùy chọn.
-8. Unknown/invalid label được chuẩn hóa hoặc xử lý theo chính sách.
-9. Nếu tool gốc yêu cầu approval/returnDirect, metadata vẫn được giữ và kiểm tra đúng.
+1. The model receives the schema with augmented fields.
+2. The model returns arguments including `orderId` and extra metadata.
+3. The consumer receives one `AugmentedArgumentEvent` with the exact tool name.
+4. The original callback executes once with `orderId`.
+5. `ToolContext` contains tenant/user from the request, never replaced by model-generated metadata.
+6. The tool result returns to the model through `ToolCallingAdvisor` to generate the final answer.
+7. No error occurs when the model omits optional fields.
+8. Unknown/invalid labels are normalized or handled per policy.
+9. If the original tool requires approval/returnDirect, metadata is preserved and checked properly.
 
-Nên có test riêng cho callback từ `ToolCallbackProvider.from(...)`, test từ `toolObject(...)` và test khi version dependency không có class augmentation (build của nhánh legacy phải dùng implementation thay thế).
+Add separate tests for callbacks from `ToolCallbackProvider.from(...)`, from `toolObject(...)`, and for builds where the dependency version lacks the augmentation class (legacy branch builds must use an alternative implementation).
 
-## Khi phiên bản hoặc provider không hỗ trợ
+## When the Version or Provider Does Not Support It
 
-Nếu dự án dùng Spring AI 1.0.x hoặc API thực tế không có `org.springframework.ai.tool.augment.AugmentedToolCallbackProvider`, không giả định rằng chỉ cần copy import từ tài liệu 2.1 là chạy.
+If your project uses Spring AI 1.0.x or lacks `org.springframework.ai.tool.augment.AugmentedToolCallbackProvider`, do not assume copying imports from 2.1 documentation will compile or run.
 
-Các lựa chọn thay thế:
+Alternatives:
 
-### Cách A: Thêm tham số vào DTO nghiệp vụ khi trường thực sự cần cho thao tác
+### Option A: Add Parameters to the Business DTO When Needed for the Operation
 
-Nếu trường bổ sung là một tham số nghiệp vụ bắt buộc, đưa thẳng vào method hoặc DTO:
+If the extra field is a genuine business parameter, put it directly into the method or DTO:
 
 ~~~java
 public record SearchRequest(
@@ -687,72 +687,72 @@ public record SearchRequest(
         String desiredFormat
 ) {}
 
-@Tool(description = "Tìm tài liệu và trả ở định dạng yêu cầu")
+@Tool(description = "Search documents and return in requested format")
 public SearchResult search(SearchRequest request) {
     return searchService.search(request);
 }
 ~~~
 
-Cách này rõ ràng hơn augmentation vì `desiredFormat` là một phần hợp đồng của tool, không phải metadata telemetry.
+This is clearer than augmentation because `desiredFormat` is part of the tool's contract, not telemetry metadata.
 
-### Cách B: Tự viết ToolCallback wrapper khi version cũ không có API
+### Option B: Write a Custom ToolCallback Wrapper on Older Versions Without the API
 
-Một wrapper có thể:
+A wrapper can:
 
-1. Nhận `ToolDefinition` của callback gốc.
-2. Tạo schema mở rộng bằng API phù hợp hoặc xử lý JSON Schema có kiểm soát.
-3. Khi `call(...)`, parse JSON arguments của model.
-4. Lấy các trường bổ sung đưa vào consumer.
-5. Xóa các trường đó khỏi JSON trước khi gọi delegate.
-6. Giữ nguyên `ToolMetadata` và chuyển tiếp `ToolContext`.
-7. Trả nguyên kết quả delegate.
+1. Read `ToolDefinition` of the original callback.
+2. Build an augmented schema using an appropriate API or controlled JSON Schema manipulation.
+3. On `call(...)`, parse the model's JSON arguments.
+4. Extract extra fields and pass them to the consumer.
+5. Remove those fields from JSON before calling the delegate.
+6. Preserve `ToolMetadata` and forward `ToolContext`.
+7. Return the delegate's result unchanged.
 
-Đây là cách cần nhiều code và test hơn, nhất là với `required`, `additionalProperties` và exception handling. Tránh sửa thô JSON Schema bằng chuỗi.
+This approach requires more code and testing, especially around `required`, `additionalProperties`, and exception handling. Avoid editing JSON Schemas via raw string concatenation.
 
-### Cách C: Dùng ToolContext nếu giá trị phải do ứng dụng cung cấp
+### Option C: Use ToolContext When the Application Must Supply the Value
 
-Nếu mục tiêu thực chất là user ID, tenant, trace ID hoặc policy version, không cần augmentation. Hãy đặt giá trị vào `ToolContext` từ backend và giữ chúng ngoài JSON Schema gửi model.
+If the real goal is user ID, tenant, trace ID, or policy version, augmentation is unnecessary. Put those values into `ToolContext` from the backend and keep them out of the JSON Schema sent to the model.
 
-## Các lỗi thường gặp
+## Common Mistakes
 
-- **Nghĩ augmentation thêm tham số vào method Java:** nó tăng schema model nhìn thấy và bọc callback; method gốc vẫn giữ chữ ký.
-- **Nhầm với thay output schema:** API này xử lý **tool input schema**, không biến đổi tool result DTO.
-- **Cho rằng metadata do model tạo là đáng tin:** model có thể đoán, bị prompt injection hoặc trả giá trị sai.
-- **Dùng augmented field làm tenant/user ID:** phải lấy từ security principal và `ToolContext`.
-- **Đặt `required = true` cho trường model không biết:** model có thể bịa thông tin để điền.
-- **Không đặt `removeExtraArgumentsAfterProcessing(true)` khi delegate chặt:** JSON thừa có thể gây lỗi.
-- **Quên xử lý `event.arguments() == null`:** consumer có thể ném exception.
-- **Ghi toàn bộ `rawInput()`:** có thể làm lộ thông tin nhạy cảm trong logs.
-- **Dùng text tự do làm metric label:** tạo cardinality lớn và tăng chi phí.
-- **Bọc nhiều tool nhưng chỉ một tool cần metadata:** mọi schema đều dài hơn không cần thiết.
-- **Dùng `defaultToolCallbacks(...)` của 1.1.x trong code 2.x không kiểm tra:** API đăng ký đã thay đổi.
-- **Dùng class không có trong BOM của nhánh 1.0.x:** phải đối chiếu version hoặc viết wrapper tương thích.
-- **Bỏ qua approval/authorization vì consumer nhận được nhãn "approved":** đó chỉ là text của model.
-- **Chỉnh `ToolDefinition` nhưng quên xử lý JSON khi thực thi:** tool gốc có thể nhận tham số ngoài hợp đồng.
+- **Thinking augmentation adds parameters to Java methods:** it expands the schema seen by the model and wraps callbacks; original methods keep their signatures.
+- **Confusing it with changing output schemas:** this API handles **tool input schemas**, not transforming tool result DTOs.
+- **Assuming model-generated metadata is trustworthy:** the model may guess, suffer prompt injection, or return invalid values.
+- **Using augmented fields for tenant/user IDs:** obtain those from the security principal and `ToolContext`.
+- **Setting `required = true` for fields the model cannot know:** the model may hallucinate values to satisfy the field.
+- **Forgetting `removeExtraArgumentsAfterProcessing(true)` with strict delegates:** leftover JSON fields may fail deserialization/validation.
+- **Forgetting to handle `event.arguments() == null`:** the consumer may throw an exception.
+- **Logging full `rawInput()`:** may expose sensitive information in logs.
+- **Using free-form text as metric labels:** creates high cardinality and increases cost.
+- **Wrapping many tools when only one needs metadata:** bloats every schema unnecessarily.
+- **Using 1.1.x `defaultToolCallbacks(...)` blindly in 2.x code:** registration APIs changed.
+- **Using classes absent from the 1.0.x BOM:** verify the version or write a compatible wrapper.
+- **Skipping approval/authorization because consumer received label `"approved"`:** that is merely model text.
+- **Modifying `ToolDefinition` without handling JSON at execution:** the original tool may receive unexpected parameters.
 
-## Checklist trước khi áp dụng
+## Pre-Adoption Checklist
 
-- [ ] Đã xác định Spring AI version và package `org.springframework.ai.tool.augment` có trên classpath.
-- [ ] Dùng đúng `defaultToolCallbacks(...)` cho 1.1.x hoặc `defaultTools(...)` cho 2.x theo tài liệu.
-- [ ] Model/provider hỗ trợ input schema được mở rộng.
-- [ ] Augmented Java type là record với `@ToolParam` rõ nghĩa.
-- [ ] Tên augmented fields không trùng tên parameters gốc.
-- [ ] Chỉ yêu cầu field mà model có căn cứ để cung cấp.
-- [ ] Mặc định strip extras trước khi gọi delegate.
-- [ ] Consumer xử lý record null, label sai và lỗi phù hợp.
-- [ ] Không dùng augmented metadata làm nguồn phân quyền hay phê duyệt.
-- [ ] Không log toàn bộ tool raw input; telemetry được hạn chế cardinality.
-- [ ] `ToolContext` vẫn được truyền từ backend, không bị lẫn vào augmented schema.
-- [ ] Có test schema/required flags, consumer, delegate input, metadata và ChatClient loop.
-- [ ] Tool có side effect vẫn giữ approval, authorization, deadline và idempotency.
+- [ ] Verified Spring AI version and that package `org.springframework.ai.tool.augment` is on the classpath.
+- [ ] Used `defaultToolCallbacks(...)` for 1.1.x or `defaultTools(...)` for 2.x per documentation.
+- [ ] Model/provider supports the augmented input schema.
+- [ ] Augmented Java type is a record with clear `@ToolParam` annotations.
+- [ ] Augmented field names do not collide with original parameter names.
+- [ ] Only requested fields the model has a valid basis to provide.
+- [ ] Kept stripping extras enabled by default before calling delegates.
+- [ ] Consumer handles null records, invalid labels, and errors safely.
+- [ ] Never used augmented metadata as a source of authorization or approval.
+- [ ] Never logged raw tool input; telemetry uses bounded cardinality.
+- [ ] `ToolContext` is still passed from backend, never mixed into augmented schema.
+- [ ] Tests cover schema/required flags, consumer, delegate input, metadata, and `ChatClient` loop.
+- [ ] Tools with side effects still enforce approval, authorization, deadlines, and idempotency.
 
-## Ghi nhớ
+## Key Takeaways
 
-`AugmentedToolCallbackProvider` là wrapper của các `ToolCallback` cho phép **mở rộng input schema** mà model nhìn thấy. Các trường bổ sung được mô tả bằng Java record, trích xuất cho `argumentConsumer` rồi mặc định loại khỏi JSON gửi đến tool gốc. Nó hữu ích cho metadata phân tích hoặc mục đích sử dụng kết quả, **không** phù hợp cho dữ liệu định danh và quyền truy cập do backend phải xác thực.
+`AugmentedToolCallbackProvider` is a wrapper for `ToolCallback`s that **expands the input schema** visible to the model. Extra fields are declared via a Java record, extracted for `argumentConsumer`, and by default stripped from the JSON sent to the underlying tool. It is useful for analytics metadata or usage intent, and **unsuitable** for identity and access-control data that the backend must authenticate.
 
-API có trong tài liệu Spring AI 1.1.x và 2.x; cách đăng ký provider với `ChatClient` khác nhau theo phiên bản. Với Spring AI 1.0.x hoặc môi trường không có API đó, cần dùng DTO nghiệp vụ, `ToolContext` hoặc tự viết callback wrapper. Luôn kiểm tra schema thực tế, payload đến delegate và quyền thực thi nghiệp vụ bằng test, thay vì giả định model điền đúng mọi trường.
+The API is documented in Spring AI 1.1.x and 2.x; how the provider is registered with `ChatClient` varies by version. On Spring AI 1.0.x or environments lacking this API, use business DTOs, `ToolContext`, or a custom callback wrapper. Always verify the actual schema, delegate payload, and business execution permissions with tests rather than assuming the model fills every field accurately.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI 2.1.0 — Tool Calling, Tool Argument Augmentation](https://docs.spring.io/spring-ai/reference/api/tools.html)
 - [Spring AI 2.0.2 — Tool Calling, Tool Argument Augmentation](https://docs.spring.io/spring-ai/reference/2.0/api/tools.html)
@@ -761,4 +761,3 @@ API có trong tài liệu Spring AI 1.1.x và 2.x; cách đăng ký provider v�
 - [Spring AI API — AugmentedToolCallbackProvider.Builder](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/tool/augment/AugmentedToolCallbackProvider.Builder.html)
 - [Spring AI API — AugmentedArgumentEvent](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/tool/augment/AugmentedArgumentEvent.html)
 - [Spring AI API — ToolInputSchemaAugmenter](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/tool/augment/ToolInputSchemaAugmenter.html)
-

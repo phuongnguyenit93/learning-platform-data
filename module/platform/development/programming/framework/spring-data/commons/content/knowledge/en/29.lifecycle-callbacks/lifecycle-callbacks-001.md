@@ -1,116 +1,116 @@
-# EntityCallback và các điểm can thiệp vào vòng đời entity
+# EntityCallback and Entity Lifecycle Intervention Points
 
-## 1. Vì sao cần can thiệp vào vòng đời entity?
+## 1. Why Do We Need to Intervene in the Entity Lifecycle?
 
-Trong chương **Vòng đời và callback** của **SPRING_DATA_COMMONS**, `EntityCallback` giúp tổ chức các thao tác gắn với quá trình mapping và lưu/đọc entity tại những điểm mà module Spring Data hỗ trợ.
+In the **Lifecycle and Callbacks** chapter of **SPRING_DATA_COMMONS**, `EntityCallback` helps organize operations tied to entity mapping and saving/loading at the points supported by a Spring Data module.
 
-Ví dụ, một sản phẩm có mã SKU do người dùng nhập. Ứng dụng quy định mã lưu trữ phải bỏ khoảng trắng đầu/cuối và viết hoa. Nếu logic chuẩn hóa bị lặp trong từng service trước mỗi lần save, một đường ghi mới có thể quên thực hiện quy tắc đó.
+For example, a product has a user-entered SKU code. The application requires stored codes to have leading/trailing whitespace trimmed and be uppercased. If normalization logic is repeated across individual services before each save, a new write path might forget to apply that rule.
 
-Một callback trước khi chuyển entity sang biểu diễn lưu trữ có thể thực hiện phép chuẩn hóa tại điểm phù hợp. Tuy nhiên, callback chỉ bảo đảm hành vi trên những đường thực sự gọi nó. Nó không tự bao phủ mọi thao tác cập nhật, bulk operation hoặc truy cập trực tiếp driver.
+A callback before converting the entity into its storage representation can perform the normalization at the appropriate point. However, a callback only guarantees behavior on the paths that actually invoke it. It does not automatically cover every update operation, bulk operation, or direct driver access.
 
-Bài này giúp bạn xác định:
+This lesson helps you determine:
 
-- Vai trò của SPI `EntityCallback` trong Commons và callback cụ thể của module store.
-- Nên thay đổi entity trước hay sau bước mapping.
-- Vì sao phải sử dụng entity được callback trả về.
-- Thứ tự thực thi, lỗi, transaction và khác biệt giữa đồng bộ với reactive.
-- Cách phối hợp callback với auditing, lifecycle events và các quy tắc nghiệp vụ.
+- The role of the `EntityCallback` SPI in Commons and store-specific callbacks.
+- Whether to modify the entity before or after the mapping step.
+- Why the entity returned by a callback must be used.
+- Execution order, errors, transactions, and differences between synchronous and reactive pipelines.
+- How to coordinate callbacks with auditing, lifecycle events, and business rules.
 
-## 2. `EntityCallback` là SPI nền tảng, không phải một hook save hoàn chỉnh
+## 2. `EntityCallback` Is a Foundational SPI, Not a Complete Save Hook
 
-Interface nằm trong package:
+The interface resides in the package:
 
 ```java
 import org.springframework.data.mapping.callback.EntityCallback;
 ```
 
-`EntityCallback<T>` là marker interface cho nhóm callback liên quan đến entity. Bản thân nó không khai báo một phương thức chung như `beforeSave(T)` để mọi store cùng gọi.
+`EntityCallback<T>` is a marker interface for the entity-related callback family. By itself, it does not declare a common method such as `beforeSave(T)` for every store to invoke.
 
-Module store định nghĩa các interface con với chữ ký phù hợp. Các interface này mô tả rõ giai đoạn, kiểu entity, kiểu kết quả và metadata bổ sung, chẳng hạn collection, bảng hoặc biểu diễn dữ liệu đã mapping.
+Store modules define sub-interfaces with appropriate signatures. These interfaces explicitly describe the stage, entity type, result type, and additional metadata, such as the collection, table, or mapped data representation.
 
 ```text
 Commons
   EntityCallback<T>
        |
-       +-- Callback cụ thể do module store định nghĩa
+       +-- Store-specific callbacks defined by the module
               |
-              +-- Implementation của ứng dụng
+              +-- Application implementation
 ```
 
-Chỉ viết một lớp `implements EntityCallback<Product>` chưa tạo ra một điểm được gọi tự động khi repository lưu sản phẩm. Cần triển khai đúng interface callback của module và đăng ký vào hạ tầng mà module đó sử dụng.
+Merely writing a class that `implements EntityCallback<Product>` does not create a hook that is automatically invoked when a repository saves a product. You must implement the module's exact callback interface and register it with the infrastructure that the module uses.
 
-### 2.1. Tách ba trách nhiệm
+### 2.1. Separating Three Responsibilities
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| `EntityCallback<T>` trong Commons | Định danh abstraction callback và kiểu entity liên quan |
-| Interface callback của store | Xác định thời điểm gọi và hợp đồng phương thức |
-| Mapping/template/repository infrastructure | Gọi callback tại điểm được module hỗ trợ |
-| Callback của ứng dụng | Thực hiện logic hẹp, trả về kết quả theo hợp đồng |
+| `EntityCallback<T>` in Commons | Identifies the callback abstraction and associated entity type |
+| Store callback interface | Defines invocation timing and method contract |
+| Mapping/template/repository infrastructure | Invokes callbacks at points supported by the module |
+| Application callback | Executes narrow logic and returns a result per the contract |
 
-Commons có hạ tầng điều phối như `EntityCallbacks` và `ReactiveEntityCallbacks`. Việc chúng được tích hợp vào save/load như thế nào thuộc về module, cấu hình và đường thao tác cụ thể.
+Commons provides dispatching infrastructure such as `EntityCallbacks` and `ReactiveEntityCallbacks`. How they are integrated into save/load depends on the specific module, configuration, and execution path.
 
-Một interface callback tự định nghĩa cũng cần một nơi chủ động gọi nó. Marker interface không khiến framework tự tìm ra vị trí vòng đời thích hợp cho một hook mới.
+A custom callback interface also needs an active caller. A marker interface does not cause the framework to automatically discover the appropriate lifecycle point for a new hook.
 
-### 2.2. Không đồng nhất với callback của JPA provider
+### 2.2. Do Not Equate with JPA Provider Callbacks
 
-Spring Data JPA thường dựa vào vòng đời entity do JPA provider quản lý, với các cơ chế như `@PrePersist`, `@PreUpdate`, `@PostLoad` hoặc entity listener của JPA.
+Spring Data JPA typically relies on the entity lifecycle managed by the JPA provider, using mechanisms such as `@PrePersist`, `@PreUpdate`, `@PostLoad`, or JPA entity listeners.
 
-Không lấy một callback MongoDB hoặc relational mapping rồi mặc định nó được provider JPA gọi. Cùng sử dụng repository abstraction không có nghĩa các module sử dụng cùng pipeline persistence.
+Do not take a MongoDB or relational mapping callback and assume the JPA provider will invoke it. Sharing the repository abstraction does not mean modules share the same persistence pipeline.
 
-## 3. Nhìn vòng đời theo ranh giới mapping
+## 3. Viewing the Lifecycle Across the Mapping Boundary
 
-Một đường ghi có hỗ trợ các giai đoạn tương ứng có thể được hình dung như sau:
+A write path that supports the corresponding stages can be visualized as follows:
 
 ```mermaid
 flowchart TD
-    A[Entity từ ứng dụng] --> B[Callback trước conversion]
-    B --> C[Mapping entity sang dữ liệu lưu trữ]
-    C --> D[Callback trước ghi]
-    D --> E[Thao tác ghi của store hoặc driver]
-    E --> F[Callback sau ghi]
-    F --> G[Entity kết quả trả về ứng dụng]
+    A[Entity from application] --> B[Before-conversion callback]
+    B --> C[Map entity to storage representation]
+    C --> D[Before-save callback]
+    D --> E[Store or driver write operation]
+    E --> F[After-save callback]
+    F --> G[Resulting entity returned to application]
 ```
 
-Sơ đồ không phải hợp đồng chung cho mọi store hoặc mọi phương thức CRUD. Nó giúp phân biệt hai thời điểm dễ nhầm: trước khi tạo biểu diễn lưu trữ và sau khi biểu diễn đó đã tồn tại.
+This diagram is not a universal contract for every store or every CRUD method. It helps distinguish two easily confused moments: before the storage representation is created and after that representation already exists.
 
-Một đường đọc có thể gồm:
+A read path may include:
 
 ```text
-Dữ liệu từ store
-    -> mapping/materialize thành entity
-    -> callback sau conversion nếu đường đọc hỗ trợ
-    -> entity trả về ứng dụng
+Data from store
+    -> map/materialize into entity
+    -> after-conversion callback if supported by the read path
+    -> entity returned to application
 ```
 
-Nếu module có lifecycle events ở mức dữ liệu thô, vị trí của chúng phải được xét riêng. Không tự suy ra rằng mỗi mũi tên đều có một `EntityCallback` tương ứng.
+If a module has lifecycle events at the raw data level, their placement must be examined separately. Do not assume that every arrow has a corresponding `EntityCallback`.
 
-### 3.1. Các giai đoạn tiêu biểu trong MongoDB
+### 3.1. Representative Stages in MongoDB
 
-Bảng sau minh họa bằng các callback của **Spring Data MongoDB**, không phải danh sách bắt buộc cho mọi module:
+The following table illustrates using **Spring Data MongoDB** callbacks, not a mandatory list for every module:
 
-| Callback đồng bộ | Điểm can thiệp | Hướng sử dụng |
+| Synchronous Callback | Intervention Point | Usage Guidance |
 | --- | --- | --- |
-| `BeforeConvertCallback<T>` | Trước khi entity được chuyển sang biểu diễn ghi | Chuẩn hóa hoặc bổ sung giá trị domain cần mapping |
-| `BeforeSaveCallback<T>` | Sau conversion, trước thao tác ghi | Điều chỉnh biểu diễn `Document` hoặc metadata lưu trữ theo hợp đồng |
-| `AfterSaveCallback<T>` | Sau bước ghi tại vị trí module gọi callback | Xử lý entity kết quả; không mặc định đã commit transaction |
-| `AfterConvertCallback<T>` | Sau khi dữ liệu đọc được chuyển thành entity | Điều chỉnh entity trả về theo nhu cầu phù hợp |
+| `BeforeConvertCallback<T>` | Before the entity is converted to the write representation | Normalize or populate domain values that need mapping |
+| `BeforeSaveCallback<T>` | After conversion, before the write operation | Adjust the `Document` representation or storage metadata per the contract |
+| `AfterSaveCallback<T>` | After the write step where the module invokes the callback | Process the resulting entity; do not assume the transaction has committed |
+| `AfterConvertCallback<T>` | After loaded data is converted into an entity | Adjust the returned entity as appropriate |
 
-Các callbacks này có thể nhận metadata như tên collection và `Document`. Những module khác có thể truyền kiểu metadata khác hoặc cung cấp tập giai đoạn khác.
+These callbacks can receive metadata such as the collection name and `Document`. Other modules may pass different metadata types or provide a different set of stages.
 
-### 3.2. Điểm can thiệp phải khớp thứ bạn muốn thay đổi
+### 3.2. The Intervention Point Must Match What You Want to Change
 
-Nếu cần lưu `sku` đã chuẩn hóa, thay đổi entity trước conversion là lựa chọn tự nhiên. Mapper sau đó nhìn thấy giá trị mới và tạo dữ liệu lưu trữ tương ứng.
+If you need to persist a normalized `sku`, modifying the entity before conversion is the natural choice. The mapper then sees the new value and produces the corresponding storage data.
 
-Nếu đã ở giai đoạn trước save mà `Document` đã được tạo, việc chỉ trả một entity khác có `sku` mới không bảo đảm document tự được mapping lại. Cần hiểu hợp đồng của callback và sửa đúng biểu diễn mà bước ghi sắp sử dụng.
+If you are already at the before-save stage where the `Document` has been created, simply returning a different entity with a new `sku` does not guarantee the document will be re-mapped automatically. You must understand the callback contract and modify the representation that the write step is about to use.
 
-Tương tự, thay đổi entity trong callback sau save không tự tạo thêm một lần ghi. Entity trả về có thể khác dữ liệu đã được lưu nếu logic bị đặt sai giai đoạn.
+Similarly, modifying the entity in an after-save callback does not trigger an additional write. The returned entity may differ from the persisted data if logic is placed in the wrong stage.
 
-## 4. Ví dụ: chuẩn hóa SKU trước conversion trong MongoDB
+## 4. Example: Normalizing SKU Before Conversion in MongoDB
 
-Ví dụ sau dùng API của **Spring Data MongoDB đồng bộ**. Nó yêu cầu module tương ứng và cấu hình template/repository nhận diện callback beans.
+The following example uses the **synchronous Spring Data MongoDB** API. It requires the corresponding module and template/repository configuration that detects callback beans.
 
-### 4.1. Mô hình bất biến
+### 4.1. Immutable Model
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -128,11 +128,11 @@ public record Product(
 }
 ```
 
-Ví dụ dùng record nên cần phiên bản Java phù hợp. Hàm `withSku` tạo object mới và giữ nguyên các thành phần còn lại.
+The example uses a record, so a compatible Java version is required. The `withSku` method creates a new object while keeping the remaining components intact.
 
-Với một model có thêm version, trạng thái hoặc metadata khác, hàm copy cũng phải bảo toàn đúng những giá trị đó. Một lỗi thường gặp là tạo lại entity nhưng vô tình làm mất ID hoặc giá trị phục vụ optimistic locking.
+For a model with additional version, state, or other metadata, the copy method must also preserve those exact values. A common bug is recreating the entity while accidentally dropping the ID or optimistic locking value.
 
-### 4.2. Callback có kiểu entity cụ thể
+### 4.2. Entity-Typed Callback
 
 ```java
 import java.util.Locale;
@@ -167,65 +167,65 @@ public final class NormalizeProductSkuCallback
 }
 ```
 
-Quy tắc viết hoa toàn bộ SKU là quy ước nghiệp vụ được chọn cho ví dụ. `Locale.ROOT` làm phép chuyển hoa không phụ thuộc locale mặc định của máy chạy.
+The rule to uppercase the entire SKU is a business convention chosen for this example. `Locale.ROOT` ensures uppercasing does not depend on the runtime machine's default locale.
 
-`BeforeConvertCallback<Product>` thể hiện rõ callback dành cho `Product`. Khai báo generic cụ thể cũng giúp hạ tầng xác định phạm vi entity của callback; một implementation không thể hiện rõ kiểu có thể làm việc lọc/định tuyến kém rõ ràng hơn.
+`BeforeConvertCallback<Product>` clearly expresses that the callback targets `Product`. A concrete generic declaration also helps the infrastructure determine the entity scope of the callback; an implementation without an explicit type can make filtering/routing less clear.
 
-`@Component` đăng ký callback trong mô hình component scanning của ví dụ. Có thể dùng cấu hình bean tường minh thay thế, nhưng cần tránh vô tình đăng ký hai instance thực hiện cùng logic.
+`@Component` registers the callback in the example's component-scanning model. Explicit bean configuration can be used instead, but take care to avoid accidentally registering two instances executing the same logic.
 
-### 4.3. Kết quả mong muốn
+### 4.3. Expected Outcome
 
-Đoạn minh họa lời gọi:
+Sample invocation:
 
 ```java
 Product input = new Product("p-001", " ab-42 ", "Keyboard");
 Product saved = mongoTemplate.save(input);
 ```
 
-Với đường save đi qua callback đã cấu hình, kết quả mong đợi:
+With the save path passing through the configured callback, the expected outcome is:
 
 ```text
 input.sku() = " ab-42 "
 saved.sku() = "AB-42"
-Giá trị sku được mapping để lưu = "AB-42"
+Mapped sku value to be stored = "AB-42"
 ```
 
-`input` là record bất biến nên không bị thay đổi. Callback trả về một instance khác để các bước kế tiếp sử dụng.
+`input` is an immutable record, so it is not mutated. The callback returns a different instance for subsequent steps to use.
 
-Đây là kết quả dự kiến của ví dụ, không phải báo cáo một lần chạy trên database. Khi triển khai, cần kiểm chứng cả object trả về lẫn dữ liệu lưu thực tế.
+This is the expected outcome of the example, not a report from an actual database run. When implementing, you should verify both the returned object and the data actually persisted.
 
-## 5. Vì sao kết quả callback phải được nối tiếp trong pipeline?
+## 5. Why Must Callback Results Be Chained in the Pipeline?
 
-Một callback thay đổi giá trị có thể trả lại cùng instance hoặc một instance thay thế. Hạ tầng cần tiếp tục bằng kết quả đó để hỗ trợ mô hình bất biến.
+A callback that modifies values can return the same instance or a replacement instance. The infrastructure must continue with that result to support immutable models.
 
-Với nhiều callback cùng giai đoạn:
+With multiple callbacks in the same stage:
 
 ```text
-entity ban đầu
+initial entity
     -> callback A
-    -> entity do A trả về
+    -> entity returned by A
     -> callback B
-    -> entity do B trả về
-    -> bước mapping hoặc ghi kế tiếp
+    -> entity returned by B
+    -> next mapping or write step
 ```
 
-Điều này khác với việc phát một thông báo cho nhiều listener rồi bỏ qua giá trị trả về.
+This differs from broadcasting a notification to multiple listeners and ignoring return values.
 
-### 5.1. Không trả null để diễn đạt “bỏ qua”
+### 5.1. Do Not Return Null to Express "Skip"
 
-Với callback có hợp đồng trả entity, hãy trả entity hợp lệ. Không dùng null như một cách ngầm định để hủy save; hạ tầng có thể từ chối kết quả hoặc phát sinh lỗi ở bước kế tiếp.
+For callbacks whose contract returns an entity, always return a valid entity. Do not use null as an implicit way to cancel a save; the infrastructure may reject the result or fail in a subsequent step.
 
-Nếu dữ liệu không hợp lệ, cần từ chối bằng cơ chế lỗi phù hợp với API đồng bộ hoặc reactive. Nếu quy trình nghiệp vụ quyết định không lưu, quyết định đó nên được thể hiện rõ ở tầng điều phối thay vì dựa vào null ngoài hợp đồng.
+If data is invalid, reject it with an error mechanism appropriate for the synchronous or reactive API. If a business workflow decides not to save, that decision should be expressed explicitly in the orchestration layer rather than relying on an out-of-contract null.
 
-### 5.2. Cập nhật reference ở phía gọi
+### 5.2. Update References on the Caller Side
 
-Với lời gọi save có trả entity, phía ứng dụng nên sử dụng kết quả trả về khi cần ID, version hoặc các thay đổi được mapping/callback thực hiện.
+For save calls that return an entity, the application side should use the returned result when needing the ID, version, or changes applied by mapping/callbacks.
 
-Không mặc định đối tượng đầu vào đã chứa mọi giá trị mới, đặc biệt khi entity bất biến. Đây cũng là lý do một test chỉ kiểm tra object đầu vào có thể bỏ sót hành vi thực tế.
+Do not assume the input object already holds all new values, especially when entities are immutable. This is also why a test that only inspects the input object can miss actual behavior.
 
-## 6. Callback trước save và biểu diễn dữ liệu đã mapping
+## 6. Before-Save Callbacks and Mapped Data Representations
 
-Giả sử cần thêm một trường kỹ thuật vào BSON document mà không đưa nó vào domain record. Một ví dụ riêng cho MongoDB:
+Suppose you need to add a technical field to the BSON document without putting it into the domain record. A MongoDB-specific example:
 
 ```java
 import org.bson.Document;
@@ -249,143 +249,143 @@ public final class ProductStorageMetadataCallback
 }
 ```
 
-Ở giai đoạn này, `document` là biểu diễn sắp được lưu theo hợp đồng của callback. Việc thêm `storageFormat` tác động trực tiếp đến biểu diễn đó.
+At this stage, `document` is the representation about to be persisted according to the callback contract. Adding `storageFormat` directly affects that representation.
 
-Trường `storageFormat` trong ví dụ không phải thuộc tính của record `Product`. Do đó, đừng suy ra entity trả về tự có một accessor mới hoặc derived query tự có một persistent property cùng tên. Nếu ứng dụng cần làm việc với trường đó qua domain metadata, nên mô hình hóa nó phù hợp.
+The `storageFormat` field in the example is not a property of the `Product` record. Therefore, do not assume the returned entity automatically gains a new accessor or that derived queries gain a persistent property with that name. If the application needs to work with that field through domain metadata, model it appropriately.
 
-### 6.1. Tránh entity và document không nhất quán
+### 6.1. Avoiding Entity and Document Inconsistency
 
-Xét một lỗi thiết kế:
+Consider a design mistake:
 
 ```text
-BeforeSave nhận:
+BeforeSave receives:
   entity.sku = AB-42
   document.sku = AB-42
 
-Callback chỉ trả entity mới có sku = XY-99
-Callback giữ nguyên document.sku = AB-42
+Callback only returns a new entity with sku = XY-99
+Callback leaves document.sku = AB-42 unchanged
 ```
 
-Nếu đường ghi sử dụng document đã tạo, dữ liệu được lưu có thể vẫn là `AB-42`, còn kết quả phía Java lại mang `XY-99`.
+If the write path uses the already-created document, the stored data may still be `AB-42`, while the Java-side result carries `XY-99`.
 
-Đối với thuộc tính domain cần persist, ưu tiên thay đổi trước conversion. Nếu phải sửa ở giai đoạn sau mapping, phải giữ nhất quán giữa những giá trị liên quan theo hợp đồng của module, không giả định framework tự mapping lại.
+For domain properties that need to be persisted, prefer modifying them before conversion. If you must modify them at a post-mapping stage, maintain consistency across related values according to the module's contract; do not assume the framework re-maps automatically.
 
-### 6.2. Phân biệt với property converter
+### 6.2. Distinguishing from Property Converters
 
-Một converter mô tả cách biến một giá trị từ kiểu hoặc biểu diễn này sang kiểu/biểu diễn khác. Callback mô tả hành vi tại một giai đoạn vòng đời.
+A converter describes how to transform a value from one type or representation to another. A callback describes behavior at a lifecycle stage.
 
-| Nhu cầu | Điểm mở rộng nên xem xét |
+| Need | Extension Point to Consider |
 | --- | --- |
-| Đổi value object thành kiểu lưu trữ | Custom conversion của module |
-| Một thuộc tính có biểu diễn riêng | Property conversion nếu module hỗ trợ |
-| Chuẩn hóa nhiều thuộc tính trước mapping | Callback trước conversion hoặc quy tắc domain phù hợp |
-| Thêm metadata vào dữ liệu đã mapping | Callback phù hợp của store |
-| Quyết định nghiệp vụ nhiều aggregate | Service/use case điều phối |
+| Convert a value object to a storage type | Module custom conversion |
+| A property with a custom representation | Property conversion if supported by the module |
+| Normalize multiple properties before mapping | Before-conversion callback or appropriate domain rule |
+| Add metadata to mapped data | Appropriate store callback |
+| Multi-aggregate business decisions | Orchestrating service/use case |
 
-Không dùng callback chỉ để lặp lại cơ chế converter đã giải quyết đúng bài toán. Ngược lại, converter của một property cũng không thay thế thao tác cần biết toàn bộ entity.
+Do not use a callback merely to duplicate a converter mechanism that already solves the problem cleanly. Conversely, a single-property converter cannot replace an operation that needs awareness of the entire entity.
 
-## 7. Thứ tự callback và quan hệ với auditing
+## 7. Callback Ordering and Relationship with Auditing
 
-Khi nhiều callback cùng áp dụng, thứ tự có thể quyết định kết quả. Hạ tầng callback hỗ trợ cơ chế ordering; cách rõ ràng trong ví dụ là triển khai `Ordered`.
+When multiple callbacks apply, order can determine the outcome. Callback infrastructure supports ordering mechanisms; the explicit approach in the example is implementing `Ordered`.
 
-Giá trị order nhỏ hơn được ưu tiên trước giá trị lớn hơn trong thứ tự sắp xếp tương ứng. Tuy nhiên, order chỉ có ý nghĩa trong phạm vi các callback được điều phối tại cùng điểm thích hợp.
+Lower order values take precedence over higher values in the corresponding sort order. However, order is only meaningful within the scope of callbacks dispatched at the same appropriate point.
 
 ```text
 BeforeConvert A, order 100
 BeforeConvert B, order 200
-    -> A chạy trước B
+    -> A runs before B
 ```
 
-Một `BeforeSave` có order nhỏ hơn không vì thế chạy trước `BeforeConvert`. Hai callback thuộc hai giai đoạn khác nhau; cấu trúc pipeline vẫn quyết định vị trí của từng giai đoạn.
+A `BeforeSave` with a lower order will not therefore run before `BeforeConvert`. The two callbacks belong to two different stages; the pipeline structure still dictates the position of each stage.
 
-### 7.1. Không dựa vào thứ tự đăng ký ngẫu nhiên
+### 7.1. Do Not Rely on Accidental Registration Order
 
-Nếu một callback mặc định SKU còn callback khác chuẩn hóa SKU, hãy xác định rõ thứ tự và kết quả mong đợi. Không dựa vào tên class, thứ tự file hoặc thứ tự bean tình cờ xuất hiện.
+If one callback defaults the SKU and another normalizes the SKU, explicitly define the order and expected result. Do not rely on class names, file order, or accidental bean registration order.
 
-Nếu hai callback có cùng mức ưu tiên, tránh để tính đúng đắn của nghiệp vụ phụ thuộc một thứ tự không được quy định rõ. Có thể tách lại trách nhiệm hoặc gộp một chuỗi biến đổi có quan hệ chặt vào một implementation dễ kiểm chứng.
+If two callbacks share the same priority, avoid letting business correctness depend on an unspecified order. You can re-split responsibilities or consolidate a tightly coupled transformation chain into a single, easily verifiable implementation.
 
-### 7.2. Auditing là một phần cần phối hợp
+### 7.2. Auditing Is a Component Requiring Coordination
 
-Các module có thể tích hợp auditing thông qua callback hoặc cơ chế vòng đời tương ứng. Các giá trị như người tạo, thời điểm tạo, người sửa và thời điểm sửa được điền theo cấu hình auditing của module.
+Modules can integrate auditing through callbacks or corresponding lifecycle mechanisms. Values such as created-by, created-date, last-modified-by, and last-modified-date are populated according to the module's auditing configuration.
 
-Khi callback tùy chỉnh tác động đến cùng metadata, cần kiểm tra:
+When custom callbacks affect the same metadata, check:
 
-- Callback auditing thực tế nằm ở giai đoạn nào.
-- Thứ tự của auditing so với callback ứng dụng.
-- Entity mới được tạo lại có giữ các giá trị auditing hay không.
-- Nguồn auditor và thời gian có đúng phạm vi đồng bộ/reactive không.
+- Which stage the auditing callback actually runs in.
+- The order of auditing relative to application callbacks.
+- Whether a recreated entity preserves auditing values.
+- Whether the auditor and time providers match the synchronous/reactive scope.
 
-Không suy ra con số `200` trong ví dụ tự bảo đảm chạy trước hay sau mọi callback auditing của tất cả module. Nó chỉ là thứ tự do ví dụ khai báo; tương quan thực tế cần đối chiếu cấu hình/module đang dùng.
+Do not infer that the number `200` in the example automatically guarantees running before or after every auditing callback across all modules. It is merely an order declared for the example; actual precedence must be checked against the configuration and module in use.
 
-### 7.3. Tránh thay đổi ID hoặc version như một phép chuẩn hóa thông thường
+### 7.3. Avoid Modifying ID or Version as Routine Normalization
 
-ID, trạng thái entity mới và version có thể ảnh hưởng cách hạ tầng chọn thao tác ghi hoặc kiểm tra cạnh tranh. Một số quyết định đã được thực hiện trước điểm callback mà ứng dụng đang xử lý.
+ID, new-entity state, and version can affect how the infrastructure chooses write operations or checks concurrency. Some decisions are already made before the callback point the application is handling.
 
-Không dùng việc đổi ID trong một callback để ngầm chuyển một thao tác insert thành update hoặc ngược lại. Không tự tăng hay đặt lại field optimistic locking nếu module đang quản lý nó. Các trường này cần được xử lý theo hợp đồng persistence cụ thể.
+Do not change an ID in a callback to implicitly turn an insert into an update or vice versa. Do not manually increment or reset an optimistic locking field if the module manages it. These fields must be handled according to the specific persistence contract.
 
-## 8. Callback khác lifecycle event ở điểm nào?
+## 8. How Do Callbacks Differ from Lifecycle Events?
 
-Spring Data có thể cung cấp cả callback và lifecycle events. Hai cơ chế có thể xuất hiện ở cùng một module nhưng phục vụ các hợp đồng khác nhau.
+Spring Data may provide both callbacks and lifecycle events. Both mechanisms can appear in the same module, but they serve different contracts.
 
-| Khía cạnh | Entity callback | Lifecycle event/listener |
+| Aspect | Entity Callback | Lifecycle Event/Listener |
 | --- | --- | --- |
-| Cách nối kết quả | Entity trả về có thể trở thành đầu vào bước sau | Thường quan sát/xử lý event, không có hợp đồng trả entity thay thế tương tự |
-| Phù hợp với entity bất biến | Có thể trả một instance mới | Thay entity bằng return value không phải hợp đồng listener thông thường |
-| Thực thi | Đồng bộ hoặc reactive theo callback API | Phụ thuộc publisher/multicaster và listener |
-| Ordering | Theo cơ chế điều phối callback | Theo cơ chế event và cấu hình liên quan |
-| Vị trí vòng đời | Do module gọi tại điểm cụ thể | Do module phát event tại điểm cụ thể |
+| Result chaining | Returned entity can become input to the next step | Typically observes/handles events; lacks an equivalent replacement-entity return contract |
+| Fit for immutable entities | Can return a new instance | Replacing the entity via return value is not a standard listener contract |
+| Execution | Synchronous or reactive per callback API | Depends on publisher/multicaster and listener |
+| Ordering | Per callback dispatch mechanism | Per event mechanism and related configuration |
+| Lifecycle position | Invoked by the module at specific points | Published by the module at specific points |
 
-Trong pipeline MongoDB có hỗ trợ cả hai, các mapping events tương ứng được phát trước lời gọi entity callbacks tại giai đoạn liên quan. Nếu listener được cấu hình chạy bất đồng bộ, thời điểm listener hoàn tất còn phụ thuộc cơ chế thực thi đó.
+In a MongoDB pipeline that supports both, the corresponding mapping events are emitted before entity callbacks are invoked at the relevant stage. If a listener is configured to run asynchronously, when the listener finishes also depends on that execution mechanism.
 
-Không đặt hai nửa của cùng một phép chuẩn hóa vào event listener và callback rồi dựa vào việc listener luôn hoàn tất trước. Với một chuỗi biến đổi entity cần kết quả nối tiếp rõ ràng, callback phù hợp hơn.
+Do not split two halves of the same normalization between an event listener and a callback while relying on the listener always finishing first. For an entity transformation chain requiring explicit result chaining, callbacks are a better fit.
 
-Event cũng không tự đồng nghĩa “sau commit”. Cần phân biệt event mapping của store với cơ chế sự kiện gắn với transaction ở tầng ứng dụng.
+Events also do not automatically mean "after commit". Distinguish store mapping events from transaction-bound application event mechanisms.
 
-## 9. Callback sau save chưa có nghĩa transaction đã commit
+## 9. An After-Save Callback Does Not Mean the Transaction Has Committed
 
-`AfterSaveCallback` nói về vị trí sau bước ghi trong pipeline của module. Nó không phải một bảo đảm chung rằng transaction bên ngoài đã commit và dữ liệu đã vượt qua mọi ranh giới độ bền mà ứng dụng yêu cầu.
+`AfterSaveCallback` refers to the position after the write step in the module's pipeline. It is not a general guarantee that the outer transaction has committed and data has crossed every durability boundary required by the application.
 
-Ví dụ:
+For example:
 
 ```text
-Bắt đầu transaction
+Begin transaction
     -> save entity
-    -> callback sau save
-    -> thực hiện bước nghiệp vụ tiếp theo
-    -> lỗi
-    -> rollback transaction
+    -> after-save callback
+    -> perform next business step
+    -> error
+    -> roll back transaction
 ```
 
-Callback có thể đã chạy trước khi thao tác bị rollback. Nếu callback gửi thông báo ra hệ thống khác, hệ thống đó có thể nhìn thấy một thay đổi cuối cùng không được commit.
+The callback may have already run before the operation is rolled back. If the callback sends a notification to another system, that system may observe a change that is ultimately never committed.
 
-Với tác động chỉ nên xảy ra sau commit, sử dụng cơ chế phối hợp transaction phù hợp. Nếu cần ghi nhận việc phải phát một thông điệp cùng với dữ liệu nghiệp vụ, có thể xem xét outbox theo thiết kế hệ thống; cần triển khai và kiểm chứng riêng, không chỉ đổi tên callback.
+For side effects that must only happen after commit, use an appropriate transaction-coordination mechanism. If you need to record that a message must be emitted alongside business data, consider an outbox per system design; implement and verify it separately rather than just renaming a callback.
 
-### 9.1. Lỗi trước và sau ghi có hệ quả khác nhau
+### 9.1. Errors Before and After Write Have Different Consequences
 
-| Thời điểm lỗi | Điều cần hiểu |
+| Error Timing | What to Understand |
 | --- | --- |
-| Callback trước bước ghi | Đường thao tác có thể bị dừng trước khi ghi bản ghi đó |
-| Driver/store từ chối ghi | Callback sau save của nhánh thành công không mặc định được thực hiện |
-| Callback sau ghi phát sinh lỗi | Ứng dụng có thể nhận lỗi trong khi bước ghi đã diễn ra |
-| Lỗi trong transaction đang bao quanh | Kết quả cuối còn phụ thuộc rollback và cấu hình transaction |
+| Callback before write step | The operation path may abort before writing that record |
+| Driver/store rejects write | The success-branch after-save callback is not invoked by default |
+| Callback after write throws error | The application may receive an error while the write step already occurred |
+| Error in enclosing transaction | Final outcome depends on rollback and transaction configuration |
 
-Không có transaction phù hợp thì một exception ở callback sau save không tự đảo ngược thao tác ghi đã thành công. Khi xử lý lỗi hoặc retry, phải kiểm tra trạng thái thực tế và tính lặp an toàn.
+Without an appropriate transaction, an exception in an after-save callback does not automatically revert a write that already succeeded. When handling errors or retries, check actual state and idempotency.
 
-### 9.2. Callback không có bảo đảm thực thi đúng một lần
+### 9.2. Callbacks Have No Exactly-Once Execution Guarantee
 
-Retry, thao tác save lặp hoặc cách chia batch có thể làm cùng logic được gọi nhiều lần. Một phép chuẩn hóa như bỏ khoảng trắng và viết hoa có tính lặp ổn định:
+Retries, repeated saves, or batch splitting can cause the same logic to be invoked multiple times. A normalization such as trimming whitespace and uppercasing is idempotent:
 
 ```text
 normalize(normalize(sku)) = normalize(sku)
 ```
 
-Ngược lại, cộng một bộ đếm hoặc phát một thông báo mỗi lần callback chạy có thể tạo kết quả lặp. Những tác động đó cần cơ chế kiểm soát riêng nếu bài toán thực sự yêu cầu.
+Conversely, incrementing a counter or emitting a notification on every callback run can produce duplicate effects. Those side effects require separate control mechanisms if the problem domain truly demands them.
 
-## 10. Callback reactive là một hợp đồng riêng
+## 10. Reactive Callbacks Are a Separate Contract
 
-Hạ tầng đồng bộ và reactive có các interface callback khác nhau. Không mặc định callback đồng bộ sẽ được dùng trong đường reactive, hoặc callback reactive sẽ được dùng trong template đồng bộ.
+Synchronous and reactive infrastructures have different callback interfaces. Do not assume a synchronous callback will be used in a reactive path, or a reactive callback will be used in a synchronous template.
 
-Ví dụ riêng cho MongoDB reactive:
+A reactive MongoDB-specific example:
 
 ```java
 import java.util.Locale;
@@ -418,150 +418,150 @@ public final class ReactiveNormalizeProductSkuCallback
 }
 ```
 
-Đây là phương án minh họa cho pipeline reactive. Cần chọn callback đúng API đang dùng; không đăng ký cả hai chỉ để kỳ vọng mọi đường tự phối hợp giống nhau.
+This is an illustrative approach for a reactive pipeline. Choose the callback matching the API in use; do not register both expecting all paths to coordinate identically on their own.
 
-### 10.1. Trả publisher để hạ tầng nối vào chuỗi
+### 10.1. Return a Publisher for the Infrastructure to Chain
 
-Callback reactive trả một publisher chứa entity kết quả. Hạ tầng có thể nối kết quả đó vào các bước mapping và ghi tiếp theo.
+A reactive callback returns a publisher containing the resulting entity. The infrastructure can chain that result into subsequent mapping and write steps.
 
-Không gọi `subscribe()` riêng trong callback để thực hiện một phép thay đổi rồi trả entity ngay lập tức. Cách đó tách công việc khỏi chuỗi đang điều phối: bước ghi có thể chạy trước khi công việc hoàn tất, lỗi không còn truyền đúng và ngữ cảnh transaction có thể bị tách rời.
+Do not call `subscribe()` directly inside a callback to perform a mutation and immediately return the entity. That detaches the work from the orchestrating chain: the write step may run before the work completes, errors no longer propagate properly, and transaction context may be detached.
 
-Nếu cần một thao tác reactive bổ sung, hãy compose nó vào publisher trả về theo hợp đồng của module.
+If an additional reactive operation is needed, compose it into the returned publisher according to the module's contract.
 
-### 10.2. Entity rỗng và lỗi không phải cùng một ý nghĩa
+### 10.2. Empty Entity and Error Do Not Mean the Same Thing
 
-Đừng dùng publisher rỗng như một quy ước ngầm để hủy ghi nếu callback yêu cầu một entity kết quả. Hành vi khi không có giá trị phải theo hợp đồng được module hỗ trợ.
+Do not use an empty publisher as an implicit convention to cancel a write if the callback requires a resulting entity. Behavior when no value is emitted must follow the contract supported by the module.
 
-Với dữ liệu không hợp lệ, hãy trả lỗi trong chuỗi reactive hoặc để phép tính được trì hoãn phát lỗi như ví dụ. Không nuốt lỗi rồi tiếp tục ghi một entity chưa được chuẩn hóa.
+For invalid data, emit an error in the reactive chain or let deferred computation emit the error as shown in the example. Do not swallow the error and proceed to persist an unnormalized entity.
 
-### 10.3. Ngữ cảnh và blocking
+### 10.3. Context and Blocking
 
-Một callback reactive có thể chạy khác thread so với nơi tạo request. Nếu cần auditor hoặc tenant, sử dụng nguồn ngữ cảnh phù hợp với pipeline reactive thay vì mặc định `ThreadLocal` luôn có dữ liệu đúng.
+A reactive callback may run on a different thread from where the request originated. If an auditor or tenant is needed, use a context source compatible with the reactive pipeline rather than assuming `ThreadLocal` always holds the right data.
 
-Không gọi một thao tác blocking kéo dài trong callback reactive. Việc lấy thêm dữ liệu cần được thiết kế theo cơ chế thực thi và transaction phù hợp; chuẩn hóa SKU trong ví dụ chỉ là tính toán cục bộ.
+Do not perform a long-running blocking operation inside a reactive callback. Fetching additional data must be designed with appropriate execution and transaction mechanisms; normalizing the SKU in the example is purely local computation.
 
-## 11. Những thao tác không được suy ra từ một lần save thành công
+## 11. Operations Not to Infer from One Successful Save
 
-Điểm can thiệp vòng đời thuộc về một đường xử lý cụ thể. Repository, template và driver có nhiều kiểu thao tác khác nhau.
+Lifecycle intervention points belong to a specific execution path. Repositories, templates, and drivers offer many different operation types.
 
-| Đường thao tác | Câu hỏi cần kiểm tra |
+| Operation Path | Question to Check |
 | --- | --- |
-| Save một entity | Giai đoạn nào được gọi và entity kết quả được dùng ra sao? |
-| Lưu nhiều entity | Module xử lý từng entity, batch và lỗi thế nào? |
-| Update theo điều kiện | Có materialize entity và chạy callback tương ứng không? |
-| Bulk operation | Có bỏ qua pipeline entity thông thường không? |
-| Driver trực tiếp | Có đi qua hạ tầng Spring Data mapping không? |
-| Delete | Module cung cấp event/callback gì cho đường xóa đó? |
-| Projection hoặc đọc một phần | Có tạo entity thuộc kiểu callback đang nhắm đến không? |
+| Save a single entity | Which stages are invoked and how is the resulting entity used? |
+| Save multiple entities | How does the module handle each entity, batching, and errors? |
+| Conditional update | Does it materialize the entity and run corresponding callbacks? |
+| Bulk operation | Does it bypass the regular entity pipeline? |
+| Direct driver access | Does it go through Spring Data mapping infrastructure? |
+| Delete | Which events/callbacks does the module provide for that delete path? |
+| Projection or partial read | Does it instantiate an entity of the type targeted by the callback? |
 
-Không tự đặt tên một `BeforeDeleteCallback` chung rồi kỳ vọng mọi module có hỗ trợ. Tập callback phải được xác định từ module thực tế.
+Do not invent a generic `BeforeDeleteCallback` name and assume every module supports it. The set of callbacks must be determined from the actual module.
 
-Với MongoDB, một update dựa trên query không cần tải toàn bộ entity thường không đi qua chuỗi save một entity như ví dụ. Nếu quy tắc SKU phải được giữ trên mọi đường, cần thiết kế cả API cập nhật, validation và ràng buộc dữ liệu phù hợp.
+In MongoDB, a query-based update that does not load the full entity typically does not go through the single-entity save chain shown in the example. If the SKU rule must hold across all paths, design update APIs, validation, and data constraints accordingly.
 
-### Callback không thay thế hoàn toàn invariant và constraint
+### Callbacks Do Not Completely Replace Invariants and Constraints
 
-Một quy tắc quan trọng có thể cần được thể hiện ở nhiều lớp với trách nhiệm rõ ràng:
+An important rule may need to be expressed across multiple layers with clear responsibilities:
 
-- Domain model hoặc use case từ chối trạng thái không hợp lệ.
-- Callback chuẩn bị dữ liệu ở đường mapping được hỗ trợ.
-- Store constraint hoặc index bảo vệ ràng buộc mà store có thể thực thi, chẳng hạn uniqueness.
+- Domain model or use case rejects invalid state.
+- Callback prepares data along supported mapping paths.
+- Store constraint or index enforces constraints that the store can enforce, such as uniqueness.
 
-Kiểm tra SKU không rỗng trong callback không tự bảo đảm SKU duy nhất giữa hai thao tác ghi đồng thời. Ràng buộc uniqueness cần thiết kế riêng theo store và phạm vi tenant nếu có.
+Checking for a non-empty SKU in a callback does not by itself guarantee SKU uniqueness across two concurrent writes. Uniqueness constraints must be designed specifically for the store and tenant scope if applicable.
 
-## 12. Kiểm chứng callback ở mức nào?
+## 12. At What Level Should Callbacks Be Verified?
 
-Các kịch bản dưới đây là hướng dẫn triển khai. Chúng không phải kết quả kiểm thử đã chạy trong bài học.
+The scenarios below are implementation guidelines. They are not test results run inside this lesson.
 
-### 12.1. Kiểm tra logic cục bộ
+### 12.1. Checking Local Logic
 
-Với `NormalizeProductSkuCallback`, xác nhận:
+For `NormalizeProductSkuCallback`, verify:
 
-| Đầu vào | Kết quả mong đợi |
+| Input | Expected Outcome |
 | --- | --- |
-| SKU `" ab-42 "` | SKU mới `"AB-42"` |
-| SKU đã là `"AB-42"` | Giá trị được giữ nguyên |
-| SKU null hoặc chuỗi trắng | Lỗi theo hợp đồng |
-| Entity bất biến | Object đầu vào giữ nguyên; kết quả có dữ liệu chuẩn hóa |
-| Chuẩn hóa hai lần | Cùng giá trị như chuẩn hóa một lần |
-| Entity có ID và tên | Các giá trị đó được bảo toàn |
+| SKU `" ab-42 "` | New SKU `"AB-42"` |
+| SKU already `"AB-42"` | Value preserved |
+| Null or blank SKU | Error per contract |
+| Immutable entity | Input object unchanged; result has normalized data |
+| Normalized twice | Same value as normalized once |
+| Entity with ID and name | Those values are preserved |
 
-Bài kiểm tra logic này không xác nhận component scanning, dispatcher hoặc pipeline mapping của store.
+This logic check does not verify component scanning, dispatchers, or the store's mapping pipeline.
 
-### 12.2. Kiểm tra tích hợp trên đúng module
+### 12.2. Integration Checking on the Actual Module
 
-Một kịch bản tích hợp hữu ích:
+A useful integration scenario:
 
-1. Đăng ký callback đúng cách và lưu một sản phẩm có SKU chưa chuẩn hóa.
-2. Kiểm tra entity mà save trả về.
-3. Đọc biểu diễn lưu trữ để xác nhận `sku` đã chuẩn hóa thật.
-4. Nếu có callback trước save thêm `storageFormat`, kiểm tra trường đó trên document.
-5. Đọc lại sản phẩm và kiểm tra các giá trị domain cần giữ.
+1. Register the callback properly and save a product with an unnormalized SKU.
+2. Inspect the entity returned by save.
+3. Read the storage representation to confirm `sku` was truly normalized.
+4. If a before-save callback adds `storageFormat`, verify that field on the document.
+5. Reload the product and verify the domain values that must be preserved.
 
-Việc chỉ kiểm tra `saved.sku()` có thể bỏ sót lỗi entity/document không nhất quán ở giai đoạn sau conversion.
+Checking only `saved.sku()` can miss entity/document inconsistency bugs in post-conversion stages.
 
-### 12.3. Kiểm tra thứ tự và phạm vi
+### 12.3. Checking Order and Scope
 
-Nếu nhiều callbacks cùng tác động, xác nhận callback sau nhận entity do callback trước trả về. Thử một entity ngoài phạm vi `Product` để xác nhận logic không bị áp dụng ngoài ý định.
+If multiple callbacks apply together, verify that the later callback receives the entity returned by the earlier callback. Test an entity outside the `Product` scope to confirm the logic is not applied unintentionally.
 
-Kiểm tra đúng các đường ghi ứng dụng sử dụng. Nếu có update theo query hoặc bulk operation, hãy xác nhận chúng có thực thi quy tắc hay cần một cơ chế riêng.
+Test the exact write paths the application uses. If there are query-based updates or bulk operations, verify whether they enforce the rule or need a separate mechanism.
 
-### 12.4. Kiểm tra transaction và reactive khi thực sự sử dụng
+### 12.4. Checking Transactions and Reactive When Actually Used
 
-Với transaction, thử trường hợp lỗi sau save và quan sát dữ liệu cuối cùng cùng tác động bên ngoài. Với reactive, bảo đảm callback được nối vào publisher, lỗi được truyền và context cần thiết được giữ qua các điểm chuyển luồng.
+With transactions, test an error occurring after save and observe both the final persisted data and external side effects. With reactive, ensure the callback is chained into the publisher, errors propagate, and required context is preserved across thread switches.
 
-Không mở rộng test chỉ để lặp lại cấu trúc implementation. Ưu tiên các hành vi có thể sai dù phương thức callback riêng lẻ đã trả kết quả đúng.
+Do not expand tests merely to mirror the implementation structure. Prioritize behaviors that could fail even when an individual callback method returns the right value.
 
-## 13. Các lỗi thường gặp
+## 13. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân cần kiểm tra | Cách khoanh vùng |
+| Symptom | Cause to Check | How to Isolate |
 | --- | --- | --- |
-| Callback không được gọi | Sai module/interface, bean chưa đăng ký hoặc đường thao tác bỏ qua callback | Xác định template và phương thức thực tế |
-| Entity trả về thay đổi nhưng dữ liệu lưu không đổi | Sửa entity sau khi biểu diễn ghi đã được tạo | Kiểm tra giai đoạn callback và dữ liệu ghi |
-| Record đầu vào không thay đổi | Callback trả instance mới | Dùng kết quả save và kiểm tra pipeline nối kết quả |
-| ID/version hoặc auditing bị mất | Hàm copy tạo lại entity không bảo toàn metadata | Kiểm tra mọi thành phần được copy |
-| Kết quả phụ thuộc thứ tự bean tình cờ | Các callback có quan hệ nhưng không định nghĩa ordering | Đặt thứ tự rõ hoặc tổ chức lại phép biến đổi |
-| Update theo query không có chuẩn hóa | Đường update không chạy save callback như kỳ vọng | Thiết kế quy tắc cho đường update đó |
-| Ghi đã thành công nhưng phương thức trả lỗi | Lỗi xuất hiện sau bước ghi hoặc transaction có hợp đồng khác | Kiểm tra thời điểm lỗi và trạng thái commit |
-| Thông báo bị phát nhiều lần | Callback được gọi lại hoặc retry | Tách và kiểm soát tác động có yêu cầu chống lặp |
-| Reactive save chạy trước công việc trong callback | Callback tự subscribe thay vì compose | Trả chuỗi publisher chứa công việc cần chờ |
-| Auditing ghi đè giá trị tùy chỉnh | Cùng tác động một field nhưng chưa rõ giai đoạn/thứ tự | Đối chiếu callback auditing và cấu hình module |
+| Callback is not invoked | Wrong module/interface, unregistered bean, or operation path bypasses callbacks | Identify the actual template and method |
+| Returned entity changed but stored data did not | Modified entity after the write representation was already built | Inspect callback stage and written data |
+| Input record did not change | Callback returned a new instance | Use the save return value and verify pipeline result chaining |
+| ID/version or auditing lost | Copy method recreating the entity failed to preserve metadata | Inspect every copied component |
+| Result depends on accidental bean order | Related callbacks lack defined ordering | Set explicit order or reorganize transformations |
+| Query-based update lacks normalization | Update path does not run save callbacks as assumed | Design rule enforcement for that update path |
+| Write succeeded but method threw error | Error occurred after write step or transaction has a different contract | Check error timing and commit state |
+| Notification emitted multiple times | Callback invoked again or retried | Separate and control side effects requiring deduplication |
+| Reactive save runs before callback work | Callback subscribed directly instead of composing | Return a publisher chain containing the awaited work |
+| Auditing overwrites custom value | Both affect the same field without clear stage/order | Cross-check auditing callbacks and module configuration |
 
-Không nên chữa lỗi callback không chạy bằng cách tự gọi nó thêm ở nhiều nơi mà chưa hiểu pipeline. Cách đó có thể làm một đường khác xử lý hai lần và che khuất nguyên nhân đăng ký sai.
+Do not fix an uninvoked callback by manually calling it in multiple places without understanding the pipeline. That can cause another path to process twice and mask a misregistration root cause.
 
-## 14. Tự kiểm tra mức hiểu
+## 14. Self-Check
 
-**Chỉ triển khai `EntityCallback<Product>` có đủ để nhận sự kiện save không?**
+**Is implementing only `EntityCallback<Product>` enough to receive save events?**
 
-Chưa. Đây là marker SPI; cần interface callback cụ thể và điểm gọi của module hoặc hạ tầng do ứng dụng cấu hình.
+No. It is a marker SPI; you need a concrete callback interface and an invocation point from the module or application-configured infrastructure.
 
-**Muốn thay đổi một thuộc tính domain để nó được mapping vào dữ liệu ghi, nên ưu tiên giai đoạn nào?**
+**If you want to modify a domain property so it gets mapped into the write data, which stage should you prefer?**
 
-Giai đoạn trước conversion khi module cung cấp hook tương ứng. Mapper sau đó sử dụng entity đã được thay đổi.
+The before-conversion stage when the module provides that hook. The mapper then uses the modified entity.
 
-**Vì sao callback cần trả về entity?**
+**Why does a callback need to return an entity?**
 
-Để hạ tầng nối entity kết quả vào bước sau và hỗ trợ object bất biến, thay vì chỉ dựa vào mutation tại chỗ.
+So the infrastructure can chain the resulting entity into subsequent steps and support immutable objects, rather than relying only on in-place mutation.
 
-**Một callback sau save có bảo đảm transaction đã commit không?**
+**Does an after-save callback guarantee the transaction has committed?**
 
-Không. Nó mô tả vị trí trong pipeline; commit của transaction bên ngoài có thể xảy ra sau đó.
+No. It describes a position in the pipeline; the outer transaction commit may happen afterward.
 
-**Order nhỏ hơn có làm `BeforeSave` chạy trước `BeforeConvert` không?**
+**Does a smaller order make `BeforeSave` run before `BeforeConvert`?**
 
-Không. Thứ tự giai đoạn do pipeline quyết định; ordering sắp xếp các callback trong phạm vi điều phối tương ứng.
+No. Stage order is dictated by the pipeline; ordering sorts callbacks within the corresponding dispatch scope.
 
-**Vì sao chuẩn hóa SKU trong callback chưa đủ để bảo vệ mọi update?**
+**Why is normalizing SKU in a callback insufficient to protect all updates?**
 
-Vì các đường update/bulk/driver có thể không đi qua callback đó. Cần xác định và bảo vệ các đường ghi ứng dụng thực sự sử dụng.
+Because update/bulk/driver paths may not pass through that callback. You must identify and protect the write paths the application actually uses.
 
-**Trong callback reactive, vì sao không tự gọi `subscribe()`?**
+**In a reactive callback, why shouldn't you call `subscribe()` yourself?**
 
-Vì nó tách công việc khỏi chuỗi đang điều phối, làm sai quan hệ chờ kết quả, truyền lỗi và ngữ cảnh. Công việc cần được compose vào publisher trả về.
+Because it detaches the work from the orchestrating chain, breaking awaiting, error propagation, and context. Work must be composed into the returned publisher.
 
-## 15. Nguyên tắc áp dụng
+## 15. Application Principles
 
-Dùng entity callback cho một phép xử lý hẹp, đúng giai đoạn và đúng module. Đặt phép thay đổi domain trước conversion khi cần mapper nhìn thấy giá trị mới; đặt thao tác với biểu diễn lưu trữ ở điểm mà module cung cấp biểu diễn đó.
+Use entity callbacks for narrow processing in the right stage and the right module. Place domain modifications before conversion when the mapper needs to see the new values; place operations on the storage representation at the point where the module provides that representation.
 
-Luôn bảo toàn metadata cần thiết khi tạo entity thay thế, xác định thứ tự nếu callbacks có quan hệ và kiểm tra dữ liệu lưu thực tế. Với auditing, reactive hoặc transaction, đánh giá thêm hợp đồng ngữ cảnh và thời điểm thực thi tương ứng.
+Always preserve required metadata when creating replacement entities, define ordering if callbacks are interdependent, and verify the actually persisted data. With auditing, reactive, or transactions, evaluate the corresponding context and execution-timing contracts as well.
 
-Một tích hợp đúng cần thống nhất **điểm gọi của module, entity kết quả, biểu diễn dữ liệu và ranh giới thao tác/transaction**. Callback giúp tổ chức vòng đời, còn tính đầy đủ của quy tắc ứng dụng phụ thuộc toàn bộ các đường truy cập dữ liệu đã được thiết kế.
+A correct integration aligns **the module's invocation point, the resulting entity, the data representation, and the operation/transaction boundary**. Callbacks help organize the lifecycle, while the completeness of application rules depends on all designed data-access paths.

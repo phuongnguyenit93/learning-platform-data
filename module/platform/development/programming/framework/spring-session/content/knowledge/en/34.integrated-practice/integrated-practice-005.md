@@ -1,18 +1,18 @@
-# Giới hạn số phiên, liệt kê phiên của người dùng và thu hồi theo yêu cầu
+# Limiting Sessions, Listing User Sessions, and Revoking on Demand
 
-Spring Session cho phép ứng dụng lưu session trong Redis, JDBC hoặc kho dùng chung để nhiều instance cùng phục vụ một người dùng. Khi hệ thống có nhiều thiết bị hoặc nhiều trình duyệt, một tài khoản có thể đồng thời giữ nhiều phiên. Ứng dụng cần xác định giới hạn số phiên, cho người dùng xem những phiên còn hiệu lực và cho phép thu hồi một phiên hoặc tất cả phiên khác khi phát hiện thiết bị lạ.
+Spring Session lets applications store sessions in Redis, JDBC, or a shared store so multiple instances can serve the same user. When a system supports multiple devices or browsers, a single account can hold several sessions simultaneously. The application must define session limits, let users view their active sessions, and allow revoking a single session or all other sessions when an unrecognized device appears.
 
-Ba khả năng này liên quan chặt chẽ nhưng là ba nghiệp vụ riêng:
+These three capabilities are closely related yet distinct business functions:
 
-- **Giới hạn phiên:** quyết định có cho phép đăng nhập mới khi tài khoản đã đạt ngưỡng hay không, hoặc phiên cũ nào sẽ bị hết hiệu lực.
-- **Liệt kê phiên:** tìm các session thuộc một principal đã xác thực, sau đó hiển thị metadata an toàn như thời điểm tạo và truy cập gần nhất.
-- **Thu hồi phiên:** xóa hoặc vô hiệu hóa session ở repository để những request tiếp theo không thể tiếp tục dùng phiên đó.
+- **Session limiting:** deciding whether to allow a new login when an account reaches its threshold, or which older session should be invalidated.
+- **Listing sessions:** finding sessions belonging to an authenticated principal, then displaying safe metadata such as creation time and last access time.
+- **Revoking sessions:** deleting or invalidating sessions in the repository so subsequent requests can no longer continue using those sessions.
 
-Không nên lưu một danh sách session riêng trong bộ nhớ từng node. Danh sách đó sẽ lệch khi request chuyển node, pod restart hoặc một phiên bị xóa ở nơi khác. Hãy dùng repository có hỗ trợ tìm session theo principal, phối hợp với Spring Security cho giới hạn đăng nhập và áp dụng quyền truy cập chặt chẽ cho API quản lý phiên.
+Do not maintain a separate session list in each node's memory. That list will drift when requests move across nodes, pods restart, or a session is deleted elsewhere. Use a repository that supports looking up sessions by principal, integrate with Spring Security for login limits, and apply strict access control to session management APIs.
 
-## 1. Kiến trúc quản lý phiên trên nhiều instance
+## 1. Multi-Instance Session Management Architecture
 
-Một hệ thống nhiều instance thường có load balancer phân phối request tới nhiều node. Cookie chứa session ID giúp request tiếp theo tìm đúng phiên trong kho dữ liệu chung.
+A multi-instance system typically uses a load balancer distributing requests across nodes. A cookie containing the session ID helps subsequent requests locate the right session in the shared data store.
 
 ~~~mermaid
 flowchart TD
@@ -29,31 +29,31 @@ flowchart TD
     O[Session administration API] --> R
 ~~~
 
-Repository dùng chung là nguồn dữ liệu cho trạng thái phiên. Khi node A tạo session, node B có thể tìm thấy session đó nếu cùng repository, namespace, serializer và cấu hình. Tương tự, thao tác thu hồi từ node C phải làm cho lần lookup kế tiếp trên node A hoặc B không còn tìm thấy session.
+The shared repository is the source of truth for session state. When node A creates a session, node B can find it if both share the repository, namespace, serializer, and configuration. Similarly, a revocation executed on node C must ensure subsequent lookups on node A or B no longer find the session.
 
-Nếu chỉ giữ SessionRegistry trong RAM của từng JVM, node A có thể biết một phiên còn sống trong khi node B không biết. Điều này làm giới hạn số phiên và thao tác revoke không nhất quán. Với Spring Session, nên dùng SpringSessionBackedSessionRegistry cùng repository có hỗ trợ index principal khi tích hợp Spring Security.
+If `SessionRegistry` is kept only in each JVM's RAM, node A may consider a session alive while node B does not. This makes session limits and revocation inconsistent. With Spring Session, use `SpringSessionBackedSessionRegistry` alongside a repository supporting principal indexing when integrating with Spring Security.
 
-## 2. Phân biệt principal, session ID và session reference
+## 2. Distinguishing Principal, Session ID, and Session Reference
 
-Ba giá trị sau không được dùng thay thế cho nhau:
+These three values must never be used interchangeably:
 
-| Giá trị | Ý nghĩa | Có thể đưa ra client? |
+| Value | Meaning | Safe to Expose to Client? |
 |---|---|---|
-| Principal name | Danh tính đã xác thực dùng để nhóm các session của cùng tài khoản | Chỉ khi API được phép và giá trị đã được thiết kế để công khai |
-| Session ID | Credential dạng bearer để tiếp tục phiên | Không |
-| Session reference | Mã tham chiếu giả danh do ứng dụng tạo cho giao diện quản lý phiên | Có thể, nếu không thể dùng trực tiếp để xác thực |
+| Principal name | Authenticated identity used to group sessions of the same account | Only when the API is authorized and the value is designed to be public |
+| Session ID | Bearer credential used to resume a session | No |
+| Session reference | Pseudonymous reference generated by the app for the session management UI | Yes, provided it cannot be used directly to authenticate |
 
-Session ID phải được coi là bí mật. Nếu API liệt kê trả nguyên ID, người gọi có thể sao chép giá trị đó và dùng như cookie đăng nhập. Không trả session ID trong JSON, URL, log, metric hoặc thông báo hỗ trợ.
+The session ID must be treated as a secret. If a listing API returns the raw ID, a caller could copy that value and use it as a login cookie. Never return session IDs in JSON, URLs, logs, metrics, or support messages.
 
-Principal dùng để tìm nhóm phiên nên ổn định. Ưu tiên subject ID bất biến từ hệ thống danh tính thay vì email hoặc username có thể đổi. Nếu tên principal không nhất quán về chữ hoa/thường hoặc tenant, hai node có thể lập chỉ mục khác nhau cho cùng người dùng.
+The principal used to group sessions should be stable. Prefer an immutable subject ID from the identity system rather than a mutable email or username. If principal names are inconsistent in casing or tenant formatting, two nodes may index the same user differently.
 
-Session reference chỉ là cách giao diện chọn một phiên để thu hồi. Nó không được chấp nhận ở middleware xác thực như một session credential.
+A session reference is solely how the UI selects a session to revoke. It must never be accepted by authentication middleware as a session credential.
 
-## 3. Repository cần hỗ trợ tìm theo principal
+## 3. The Repository Must Support Principal Lookup
 
-SessionRepository cơ bản có các thao tác create, save, findById và deleteById. Để liệt kê tất cả session thuộc một principal, cần repository mở rộng FindByIndexNameSessionRepository.
+A basic `SessionRepository` provides `create`, `save`, `findById`, and `deleteById`. To list all sessions belonging to a principal, you need a repository extending `FindByIndexNameSessionRepository`.
 
-API quan trọng:
+Key API:
 
 ~~~java
 Map<String, ? extends Session> sessions =
@@ -63,15 +63,15 @@ Map<String, ? extends Session> sessions =
     );
 ~~~
 
-Map trả về ánh xạ session ID tới Session. ID chỉ nên được dùng nội bộ trong service để so sánh hoặc gọi deleteById. Không serialize nguyên map ra response.
+The returned `Map` maps session IDs to `Session` instances. IDs must only be used internally within the service for comparisons or calling `deleteById`. Never serialize the entire map into a response.
 
-Index principal cần được cấu hình và cập nhật đúng lúc đăng nhập. Với Spring Security, Spring Session có thể lấy principal từ SecurityContext được lưu trong session. Repository/index resolver cụ thể quyết định cách giá trị này được trích xuất.
+The principal index must be configured and updated properly at login time. With Spring Security, Spring Session can extract the principal from the `SecurityContext` saved in the session. The specific repository/index resolver determines how that value is extracted.
 
-Nếu repository không hỗ trợ index principal, việc quét toàn bộ session để tìm user là không phù hợp ở production: tốn chi phí, khó mở rộng và có thể đọc nhiều dữ liệu nhạy cảm. Hãy chọn repository indexed hoặc xây dựng một index nhất quán có kiểm soát.
+If the repository does not support principal indexing, scanning all sessions to find a user is unsuitable for production: it is expensive, scales poorly, and may read excessive sensitive data. Choose an indexed repository or build a controlled, consistent index.
 
-## 4. Redis và JDBC: bật khả năng lập chỉ mục
+## 4. Redis and JDBC: Enabling Indexing Capabilities
 
-Với Redis, dùng repository có hỗ trợ index, chẳng hạn RedisIndexedSessionRepository được cấu hình qua annotation tương ứng trong phiên bản Spring Session đang sử dụng:
+With Redis, use a repository supporting indexes, such as `RedisIndexedSessionRepository`, configured via the appropriate annotation for your Spring Session version:
 
 ~~~java
 @Configuration
@@ -80,28 +80,28 @@ class RedisSessionConfiguration {
 }
 ~~~
 
-Không nhầm repository indexed với repository Redis chỉ lưu session mà không hỗ trợ tìm theo principal. Kiểm tra đúng annotation, bean và dependency version trong ứng dụng. Khi dùng Redis, index principal và session record cần cùng namespace, cùng serializer và cùng vòng đời.
+Do not confuse an indexed repository with a Redis repository that only stores sessions without principal lookup support. Verify the right annotation, bean, and dependency version in your application. With Redis, the principal index and session records must share the same namespace, serializer, and lifecycle.
 
-Với JDBC, Spring Session cung cấp JdbcIndexedSessionRepository trong các cấu hình hỗ trợ. Bảng session có thể chứa principal name cùng các cột metadata và bảng attributes. Schema/index phải khớp phiên bản thư viện. Nếu tự sửa schema, cần kiểm tra migration script và index cho principal lookup.
+With JDBC, Spring Session provides `JdbcIndexedSessionRepository` in supported setups. The session table can hold a principal name column alongside metadata columns and an attributes table. Schemas and indexes must match the library version. If customizing the schema, check migration scripts and indexes for principal lookup.
 
-Bảng so sánh:
+Comparison table:
 
-| Tiêu chí | Redis indexed | JDBC indexed |
+| Criterion | Redis indexed | JDBC indexed |
 |---|---|---|
-| Lưu session | Key/hash và cấu trúc phụ trợ | Bảng session và bảng attributes |
-| Tìm theo principal | Principal index | Principal column/index |
-| Hết hạn | TTL và cơ chế expiration/cleanup | Expiry time và cleanup job |
-| Thu hồi | Xóa session và dữ liệu index liên quan | Xóa row session/attributes theo repository |
-| Vận hành | Theo dõi memory, replication, keyspace events | Theo dõi index, transaction, pool và cleanup |
-| Nhất quán | Phụ thuộc Redis topology và repository implementation | Phụ thuộc transaction/isolation và database |
+| Session storage | Keys/hashes and auxiliary structures | Session table and attributes table |
+| Principal lookup | Principal index | Principal column/index |
+| Expiration | TTL and expiration/cleanup mechanism | Expiry time and cleanup job |
+| Revocation | Deletes session and related index data | Deletes session/attribute rows via repository |
+| Operations | Monitor memory, replication, keyspace events | Monitor indexes, transactions, pools, and cleanup |
+| Consistency | Depends on Redis topology and repository implementation | Depends on transactions/isolation and database |
 
-Không suy luận rằng hai repository phát event hết hạn giống nhau. Khả năng tìm theo principal, cleanup và event lifecycle phụ thuộc implementation và cấu hình.
+Do not assume both repositories emit identical expiration events. Principal lookup capability, cleanup, and event lifecycles depend on implementation and configuration.
 
-## 5. Principal index được cập nhật từ đâu?
+## 5. Where Is the Principal Index Updated From?
 
-Khi người dùng đăng nhập, Spring Security tạo Authentication và lưu SecurityContext vào session theo cấu hình. Principal index resolver có thể đọc tên principal từ SecurityContext đó để đưa session vào nhóm của người dùng.
+When a user logs in, Spring Security creates an `Authentication` and stores the `SecurityContext` in the session per configuration. The principal index resolver can read the principal name from that `SecurityContext` to group the session under the user.
 
-Một số ứng dụng có thể đặt principal index tường minh:
+Some applications may set the principal index explicitly:
 
 ~~~java
 session.setAttribute(
@@ -110,48 +110,48 @@ session.setAttribute(
 );
 ~~~
 
-Chỉ làm điều này khi API và repository implementation của phiên bản đang dùng hỗ trợ cách lập chỉ mục đó. Không tự đặt một attribute tùy ý rồi giả định mọi repository sẽ tự động tạo index.
+Only do this when the API and repository implementation of your active version support that indexing approach. Do not set an arbitrary attribute and assume every repository will automatically index it.
 
-Các yêu cầu cần bảo đảm:
+Requirements to guarantee:
 
-- Principal được chuẩn hóa giống nhau trên mọi node.
-- Chỉ dữ liệu xác thực server-side được dùng để xác định principal.
-- Không lấy principal name từ request parameter để gán index.
-- Session anonymous không được xếp nhầm vào một tài khoản.
-- Khi đăng nhập đổi principal, index cũ phải được cập nhật hoặc session được thay mới theo security flow.
-- Khi logout hoặc revoke, index liên quan phải được dọn theo semantics repository.
+- Principals are normalized identically across all nodes.
+- Only server-side authenticated data is used to determine the principal.
+- Never take a principal name from a request parameter to assign the index.
+- Anonymous sessions must not be mistakenly grouped under an account.
+- When a login changes the principal, the old index must be updated or the session replaced per security flow.
+- On logout or revocation, related indexes must be cleaned up per repository semantics.
 
-Nếu index không có dữ liệu, findByIndexNameAndIndexValue có thể trả map rỗng dù session record vẫn tồn tại. Khi đó, hãy kiểm tra quá trình đăng nhập, SecurityContext persistence và cấu hình indexed repository.
+If the index has no data, `findByIndexNameAndIndexValue` may return an empty map even when the session record exists. When that happens, inspect the login flow, `SecurityContext` persistence, and indexed repository configuration.
 
-## 6. Định nghĩa chính sách giới hạn số phiên
+## 6. Defining a Session Limit Policy
 
-Trước khi cấu hình kỹ thuật, hãy quyết định giới hạn áp dụng cho đối tượng nào:
+Before technical configuration, decide what scope the limit applies to:
 
-- Mỗi tài khoản toàn hệ thống.
-- Mỗi tài khoản trong một ứng dụng.
-- Mỗi tài khoản theo tenant.
-- Mỗi loại client, ví dụ web và mobile.
-- Mỗi thiết bị hoặc mỗi trình duyệt.
-- Tổng số phiên đăng nhập, không tính session anonymous.
+- Per account system-wide.
+- Per account within a single application.
+- Per account per tenant.
+- Per client type, such as web and mobile.
+- Per device or per browser.
+- Total authenticated sessions, excluding anonymous sessions.
 
-Một chính sách mẫu:
+A sample policy:
 
-| Chính sách | Giới hạn | Khi đạt ngưỡng |
+| Policy | Limit | When Threshold Is Reached |
 |---|---:|---|
-| Tài khoản thông thường | 3 | Từ chối đăng nhập mới |
-| Tài khoản hỗ trợ | 5 | Hết hiệu lực phiên ít hoạt động nhất |
-| Tài khoản đặc quyền | 2 | Yêu cầu xác nhận và audit |
-| Session anonymous | Theo TTL riêng | Không tính vào số phiên xác thực |
+| Standard account | 3 | Reject new login |
+| Support account | 5 | Expire least recently active session |
+| Privileged account | 2 | Require confirmation and audit |
+| Anonymous session | Per separate TTL | Not counted toward authenticated sessions |
 
-Không chọn chính sách dựa trên số cookie ở browser. Một browser có thể có nhiều cookie, còn một session có thể được dùng trên nhiều tab. Nguồn đếm phải là session đã xác thực trong repository.
+Do not base policies on cookie counts in a browser. A single browser can hold multiple cookies, while a single session can span multiple tabs. The counting source must be authenticated sessions in the repository.
 
-Nếu giới hạn theo tenant hoặc loại client, index principal đơn lẻ có thể chưa đủ. Có thể cần index bổ sung hoặc truy vấn theo principal kết hợp tenant/client. Không đưa giá trị tùy ý từ client vào index key.
+If limiting per tenant or client type, a single principal index alone may be insufficient. You may need secondary indexes or queries combining principal with tenant/client. Never put arbitrary client-supplied values into index keys.
 
-## 7. Giới hạn phiên bằng Spring Security
+## 7. Limiting Sessions with Spring Security
 
-Spring Security Servlet hỗ trợ concurrent session control thông qua session management và SessionRegistry. Với Spring Session, dùng SpringSessionBackedSessionRegistry để registry truy vấn repository dùng chung thay vì chỉ giữ trạng thái cục bộ.
+Spring Security Servlet supports concurrent session control via session management and `SessionRegistry`. With Spring Session, use `SpringSessionBackedSessionRegistry` so the registry queries the shared repository instead of keeping only local state.
 
-Ví dụ bean:
+Bean example:
 
 ~~~java
 @Bean
@@ -161,7 +161,7 @@ SpringSessionBackedSessionRegistry<? extends Session> sessionRegistry(
 }
 ~~~
 
-Sau đó cấu hình giới hạn:
+Then configure the limit:
 
 ~~~java
 @Bean
@@ -180,37 +180,37 @@ SecurityFilterChain securityFilterChain(
 }
 ~~~
 
-Đây là cấu hình minh họa cho Servlet stack; cần ghép vào SecurityFilterChain hiện có và kiểm tra đúng phiên bản Spring Security/Spring Session. Không tạo một filter chain thứ hai chỉ để thêm maximumSessions nếu ứng dụng đã có cấu hình bảo mật.
+This is an illustrative configuration for the Servlet stack; merge it into your existing `SecurityFilterChain` and verify your Spring Security/Spring Session version. Do not create a second filter chain solely to add `maximumSessions` if the application already has a security configuration.
 
-Hai lựa chọn chính:
+Two main options:
 
-- maxSessionsPreventsLogin(true): khi đã đủ phiên, đăng nhập mới bị từ chối.
-- maxSessionsPreventsLogin(false): đăng nhập mới được chấp nhận và phiên cũ nhất có thể bị đánh dấu hết hiệu lực theo chiến lược concurrent-session control.
+- `maxSessionsPreventsLogin(true)`: once the limit is reached, new logins are rejected.
+- `maxSessionsPreventsLogin(false)`: new logins are accepted and the oldest session may be marked expired according to the concurrent-session control strategy.
 
-Hãy chọn theo yêu cầu sản phẩm. Nếu từ chối đăng nhập mới, giao diện cần giải thích giới hạn và hướng dẫn người dùng thu hồi phiên cũ. Nếu hết hiệu lực phiên cũ, người dùng có thể mất dữ liệu chưa lưu trên thiết bị đó.
+Choose based on product requirements. If rejecting new logins, the UI must explain the limit and guide users to revoke an old session. If expiring old sessions, users may lose unsaved work on that device.
 
-## 8. SpringSessionBackedSessionRegistry khác registry trong RAM thế nào?
+## 8. How Does SpringSessionBackedSessionRegistry Differ from an In-Memory Registry?
 
-SessionRegistry trong bộ nhớ theo dõi các phiên trong một JVM. Trong cụm nhiều node, registry của node A không tự biết session do node B tạo nếu không có cơ chế đồng bộ bổ sung.
+An in-memory `SessionRegistry` tracks sessions inside a single JVM. In a multi-node cluster, node A's registry does not automatically know about sessions created by node B without additional synchronization.
 
-SpringSessionBackedSessionRegistry dùng FindByIndexNameSessionRepository để tìm session theo principal. Do đó, các node cùng truy vấn kho session chung và có thể thấy cùng danh sách phiên.
+`SpringSessionBackedSessionRegistry` uses `FindByIndexNameSessionRepository` to look up sessions by principal. Consequently, all nodes query the shared session store and observe the same session list.
 
-Điều kiện cần:
+Prerequisites:
 
-- Repository có hỗ trợ tìm theo principal.
-- Principal index được cập nhật.
-- Mọi node dùng cùng namespace/schema.
-- Session được lưu vào repository trước khi node khác tìm.
-- Các thao tác expire/delete được phản ánh theo semantics repository.
-- Phiên bản code và serializer tương thích giữa các node.
+- The repository supports lookup by principal.
+- The principal index is populated.
+- Every node shares the same namespace/schema.
+- The session is persisted to the repository before another node searches for it.
+- Expire/delete operations are reflected per repository semantics.
+- Code versions and serializers are compatible across nodes.
 
-Không dùng registry backed-by-session nếu repository chỉ implement SessionRepository mà không có principal index. Hãy kiểm tra kiểu bean được inject thực tế.
+Do not use the session-backed registry if the repository only implements `SessionRepository` without a principal index. Inspect the actual injected bean type.
 
-## 9. Giới hạn số phiên và race khi đăng nhập đồng thời
+## 9. Session Limits and Concurrent Login Race Conditions
 
-Concurrent-session control thường kiểm tra số session hiện có rồi quyết định cho đăng nhập hoặc hết hiệu lực một phiên cũ. Trong cụm nhiều node, hai login request có thể cùng đọc số lượng trước khi session mới của request kia được lưu.
+Concurrent-session control typically checks the current session count and then decides whether to allow login or expire an older session. In a multi-node cluster, two login requests can read the count simultaneously before the other request's new session is saved.
 
-Ví dụ khi giới hạn là 1:
+Example when the limit is 1:
 
 ~~~mermaid
 sequenceDiagram
@@ -223,26 +223,26 @@ sequenceDiagram
     R-->>B: 0 active sessions
     A->>R: Save new session A
     B->>R: Save new session B
-    Note over R: Có thể xuất hiện 2 session nếu admission không atomic
+    Note over R: 2 sessions may appear if admission is not atomic
 ~~~
 
-Một registry dùng chung cải thiện khả năng nhìn thấy session giữa node, nhưng bản thân việc đọc số lượng rồi ghi session không nhất thiết là một transaction atomic trên toàn cụm.
+A shared registry improves cross-node visibility, but reading the count and writing a session are not inherently a cluster-wide atomic transaction.
 
-Nếu giới hạn là quy tắc cứng, cần một cơ chế admission có tính nguyên tử:
+If the limit is a hard rule, you need an atomic admission mechanism:
 
-- Khóa theo principal ở kho dùng chung, có TTL và fencing token.
-- Bảng slot phiên với unique constraint và transaction.
-- Redis Lua script hoặc thao tác atomic phù hợp để đặt chỗ.
-- Version/CAS khi cập nhật tập session.
-- Serialize login theo principal ở một dịch vụ admission.
+- Per-principal locking in a shared store, with TTL and fencing tokens.
+- A session slot table with unique constraints and transactions.
+- Redis Lua scripts or suitable atomic operations to reserve a slot.
+- Versioning/CAS when updating the session set.
+- Serializing logins per principal in an admission service.
 
-Phải định nghĩa thời điểm đặt chỗ và giải phóng slot khi login thất bại, session hết hạn hoặc logout. Distributed lock đơn giản không có fencing có thể hết hạn khi tác vụ cũ vẫn chạy. Không tuyên bố giới hạn tuyệt đối nếu chỉ dùng kiểm tra count không atomic.
+You must define when slots are reserved and released on failed login, session expiration, or logout. Simple distributed locks without fencing can expire while an older task is still running. Do not claim strict hard limits if relying solely on non-atomic count checks.
 
-## 10. Liệt kê phiên của người dùng hiện tại
+## 10. Listing Sessions of the Current User
 
-Endpoint tự phục vụ nên lấy principal từ Authentication hiện tại, không nhận username tùy ý từ query parameter.
+Self-service endpoints must take the principal from the current `Authentication`, never an arbitrary username from a query parameter.
 
-Ví dụ service:
+Service example:
 
 ~~~java
 public record SessionSummary(
@@ -298,9 +298,9 @@ class UserSessionService {
 }
 ~~~
 
-Ví dụ dùng record Java hiện đại; nếu dự án dùng Java version cũ hơn, thay record bằng DTO thông thường và điều chỉnh toList() thành collector phù hợp.
+This example uses modern Java records; if the project uses an older Java version, replace the record with a regular DTO and adjust `toList()` to an appropriate collector.
 
-Controller có thể lấy principal và session hiện tại:
+The controller can obtain the principal and current session:
 
 ~~~java
 @GetMapping("/api/me/sessions")
@@ -318,34 +318,34 @@ List<SessionSummary> mySessions(
 }
 ~~~
 
-Đảm bảo endpoint chỉ truy cập sau xác thực. Không gọi getSession(true) chỉ để lấy current ID vì nó có thể tạo session mới khi người dùng chỉ muốn xem danh sách.
+Ensure the endpoint is accessible only after authentication. Do not call `getSession(true)` merely to fetch the current ID, as it could create a new session when the user only wants to view the list.
 
-## 11. Chỉ trả metadata cần thiết
+## 11. Return Only Necessary Metadata
 
-Một danh sách session hữu ích không cần chứa mọi thuộc tính trong session. Các trường thường đủ:
+A useful session list does not need every attribute stored in the session. Commonly sufficient fields:
 
-- Mã tham chiếu giả danh.
-- Thời điểm tạo.
-- Thời điểm truy cập gần nhất.
-- Thời lượng idle tối đa hoặc thời điểm hết hạn ước tính.
-- Đánh dấu phiên hiện tại.
-- Nhãn thiết bị nếu ứng dụng đã thu thập an toàn và có lý do rõ ràng.
+- Pseudonymous reference identifier.
+- Creation timestamp.
+- Last access timestamp.
+- Max idle duration or estimated expiration timestamp.
+- Flag indicating the current session.
+- Device label if collected safely and for a clear reason.
 
-Không trả:
+Never return:
 
 - Session ID.
 - Cookie value.
-- SecurityContext.
-- Principal object đầy đủ.
-- Access token hoặc refresh token.
-- Toàn bộ session attributes.
-- Redis key hoặc JDBC primary key nội bộ.
+- `SecurityContext`.
+- Full principal object.
+- Access tokens or refresh tokens.
+- All session attributes.
+- Internal Redis keys or JDBC primary keys.
 
-User-Agent và IP có thể giúp nhận diện thiết bị nhưng là dữ liệu riêng tư, có thể không chính xác và dễ bị giả mạo. Nếu sản phẩm cần hiển thị “Chrome trên Windows” hoặc vị trí gần đúng, hãy thu thập có chủ đích, giảm độ chi tiết và thông báo rõ cho người dùng. Không dùng IP/User-Agent làm yếu tố xác thực.
+User-Agent and IP can assist device recognition, but they are private data, can be inaccurate, and are easily spoofed. If the product needs to show “Chrome on Windows” or an approximate location, collect it purposefully, reduce granularity, and inform the user clearly. Never use IP/User-Agent as an authentication factor.
 
-## 12. Tạo session reference không tiết lộ ID gốc
+## 12. Generating a Session Reference Without Exposing the Raw ID
 
-Một cách là tạo HMAC-SHA-256 từ session ID bằng secret key do ứng dụng quản lý:
+One approach is computing an HMAC-SHA-256 of the session ID using an application-managed secret key:
 
 ~~~java
 final class SessionReferenceEncoder {
@@ -375,23 +375,23 @@ final class SessionReferenceEncoder {
 }
 ~~~
 
-HMAC tạo ra reference ổn định với cùng session ID và cùng key, nhưng không thể dùng trực tiếp làm session credential. Khi người dùng yêu cầu revoke, service liệt kê các session thuộc principal đã xác thực, tính reference cho từng ID và so sánh với reference được gửi lên.
+HMAC produces a deterministic reference for the same session ID and key, yet cannot be used directly as a session credential. When a user requests revocation, the service lists sessions belonging to the authenticated principal, computes the reference for each ID, and compares it with the submitted reference.
 
-Yêu cầu bảo vệ:
+Protection requirements:
 
-- Secret key lấy từ secret manager/KMS, không hard-code.
-- Không ghi key hoặc session ID vào log.
-- Dùng key version để hỗ trợ rotation.
-- Reference không được chấp nhận ở endpoint xác thực.
-- Có thể dùng MessageDigest.isEqual để so sánh byte array theo cách giảm rò rỉ timing.
-- Không dùng reference làm metric label.
-- Coi reference vẫn là dữ liệu có thể liên kết các sự kiện và giới hạn retention.
+- Load the secret key from a secret manager/KMS; never hard-code it.
+- Never write the key or session ID to logs.
+- Use key versions to support rotation.
+- References must never be accepted at authentication endpoints.
+- Use `MessageDigest.isEqual` to compare byte arrays in a way that reduces timing leaks.
+- Do not use references as metric labels.
+- Treat references as correlatable data and limit retention.
 
-Nếu không cần reference ổn định, có thể tạo random handle lưu mapping server-side với TTL. Khi đó phải quản lý mapping, dọn mapping sau revoke và bảo vệ endpoint tương tự.
+If stable references are not needed, you can generate random handles stored in a server-side mapping with a TTL. In that case, manage the mapping, clean it up after revocation, and protect the endpoints similarly.
 
-## 13. Thu hồi một phiên theo yêu cầu
+## 13. Revoking a Single Session on Demand
 
-Khi nhận yêu cầu revoke, service phải xác minh reference thuộc một session của principal đang thao tác. Không nhận session ID thô từ client.
+Upon receiving a revoke request, the service must verify the reference belongs to a session of the acting principal. Never accept raw session IDs from clients.
 
 Pseudocode:
 
@@ -412,7 +412,7 @@ revoke(principal, sessionReference):
     return revoked
 ~~~
 
-Ví dụ triển khai:
+Implementation example:
 
 ~~~java
 boolean revokeSession(
@@ -448,13 +448,13 @@ private boolean constantTimeEquals(String left, String right) {
 }
 ~~~
 
-Service chỉ xóa ID tìm được trong tập session của principal đã xác thực. Nếu reference không thuộc principal đó, trả kết quả không tìm thấy hoặc không được phép theo quy ước API; không tiết lộ session có thuộc tài khoản khác hay không.
+The service only deletes an ID found within the authenticated principal's session set. If the reference does not belong to that principal, return not-found or forbidden per your API convention; never disclose whether the session belongs to another account.
 
-Repository deleteById là thao tác đồng bộ trong ví dụ Servlet. Với reactive stack, dùng API reactive tương ứng và compose publisher vào request pipeline; không gọi block().
+Repository `deleteById` is synchronous in this Servlet example. On a reactive stack, use the corresponding reactive API and compose the publisher into the request pipeline; never call `block()`.
 
-## 14. Thu hồi tất cả phiên khác
+## 14. Revoking All Other Sessions
 
-Nhiều sản phẩm cần nút “Đăng xuất khỏi các thiết bị khác”. Khi đó, giữ phiên hiện tại để người dùng tiếp tục quản lý tài khoản, đồng thời xóa mọi phiên còn lại.
+Many products need a “Log out of other devices” button. In that case, keep the current session so the user can continue managing their account, while deleting all remaining sessions.
 
 ~~~java
 int revokeOtherSessions(
@@ -480,31 +480,31 @@ int revokeOtherSessions(
 }
 ~~~
 
-Đây là ví dụ cơ bản. Nếu có login đồng thời trong lúc revoke, một session mới có thể được tạo sau khi danh sách đã được đọc. Nếu yêu cầu “revoke tất cả phiên khác” phải có semantics mạnh, cần phối hợp với admission control hoặc tăng phiên bản bảo mật của principal để từ chối các session được tạo trước mốc thu hồi.
+This is a basic example. If a concurrent login occurs during revocation, a new session may be created after the list was read. If “revoke all other sessions” requires strong semantics, coordinate with admission control or increment a principal security version to reject sessions created before the revocation point.
 
-Nếu muốn revoke tất cả kể cả phiên hiện tại, thao tác xóa current session sẽ khiến request tiếp theo cần xác thực lại. Response cũng cần xóa cookie đúng tên, Path và Domain. Không giả định xóa repository record tự động xóa mọi cookie của browser.
+If revoking all sessions including the current one, deleting the current session causes the next request to require re-authentication. The response should also clear the cookie with the exact name, `Path`, and `Domain`. Do not assume deleting a repository record automatically deletes every browser cookie.
 
-## 15. Thu hồi ngay lập tức có giới hạn gì?
+## 15. What Are the Limits of Immediate Revocation?
 
-Xóa session khỏi repository bảo đảm các lần lookup sau khi xóa được nhìn thấy sẽ không tải lại session đó. Tuy nhiên, một request đã tải session vào bộ nhớ và đang chạy có thể tiếp tục tới khi hoàn tất. Một số cache hoặc replication topology cũng có thể làm thời điểm quan sát xóa khác nhau.
+Deleting a session from the repository guarantees subsequent lookups that observe the deletion will not reload that session. However, an in-flight request that already loaded the session into memory may run to completion. Certain caches or replication topologies can also introduce differences in when deletion becomes visible.
 
-Cần xác định mức bảo đảm:
+Define the guarantee level:
 
-| Mức | Ý nghĩa |
+| Level | Meaning |
 |---|---|
-| Revoke cho request kế tiếp | Request mới lookup repository sẽ không thấy session |
-| Revoke có propagation | Các node nhận biết thay đổi qua repository/event/cache invalidation |
-| Revoke mạnh | Request đang chạy cũng phải kiểm tra trạng thái thu hồi trước thao tác nhạy cảm |
+| Revoke for next request | New requests querying the repository will not find the session |
+| Revoke with propagation | Nodes observe the change via repository/events/cache invalidation |
+| Strong revocation | In-flight requests also re-check revocation status before sensitive actions |
 
-Nếu cần revoke mạnh cho thao tác chuyển tiền hoặc thay đổi bảo mật, không chỉ dựa vào session đã tải ở đầu request. Có thể cần kiểm tra session version/revocation epoch tại thời điểm commit nghiệp vụ, hoặc kiểm tra trạng thái thu hồi gần thời điểm thực hiện hành động.
+If strong revocation is needed for money transfers or security changes, do not rely solely on the session loaded at the start of the request. You may need to verify a session version/revocation epoch at business commit time, or check revocation status close to executing the action.
 
-Không dùng event bất đồng bộ làm bằng chứng duy nhất rằng mọi node đã dừng dùng session. Event hỗ trợ thông báo và cleanup; repository hoặc revocation state mới là nguồn kiểm tra.
+Do not rely on asynchronous events as the sole proof that every node has stopped using a session. Events assist notification and cleanup; the repository or revocation state is the authoritative check.
 
-## 16. Kết hợp với Spring Security concurrent-session control
+## 16. Combining with Spring Security Concurrent-Session Control
 
-Spring Security quản lý số phiên đồng thời qua maximumSessions. Khi tích hợp Spring Session, SpringSessionBackedSessionRegistry giúp registry tra cứu session từ repository dùng chung.
+Spring Security manages concurrent session counts via `maximumSessions`. When integrated with Spring Session, `SpringSessionBackedSessionRegistry` enables the registry to query sessions from the shared repository.
 
-Một cấu hình giới hạn 2 phiên và cho phép đăng nhập mới thay thế phiên cũ:
+A configuration limiting to 2 sessions and allowing new logins to replace old ones:
 
 ~~~java
 http.sessionManagement(session -> session
@@ -514,9 +514,9 @@ http.sessionManagement(session -> session
 );
 ~~~
 
-Hành vi chính xác khi session cũ bị đánh dấu expired phụ thuộc Spring Security strategy và filter xử lý concurrent session. Cần kiểm thử request tiếp theo từ session bị hết hiệu lực và đảm bảo người dùng được chuyển về xác thực lại.
+Exact behavior when an old session is marked expired depends on the Spring Security strategy and concurrent session filter. Test subsequent requests from the invalidated session and ensure the user is redirected to re-authenticate.
 
-Nếu muốn chặn login mới:
+To block new logins instead:
 
 ~~~java
 http.sessionManagement(session -> session
@@ -526,139 +526,139 @@ http.sessionManagement(session -> session
 );
 ~~~
 
-Không nhầm hai hành vi:
+Do not confuse the two behaviors:
 
-- **Reject new login:** giữ các session hiện có và từ chối phiên mới.
-- **Expire old session:** cho login mới nhưng làm một phiên cũ mất hiệu lực.
+- **Reject new login:** keeps existing sessions and denies the new session.
+- **Expire old session:** permits the new login while invalidating an older session.
 
-Giao diện cần giải thích chính sách. Nếu người dùng chọn “đăng xuất thiết bị cũ”, API revoke thủ công có thể phù hợp hơn với việc tự động chọn session cũ nhất.
+The UI should explain the policy. If users choose “log out old device”, a manual revoke API may fit better than automatically picking the oldest session.
 
-## 17. Phối hợp logout, revoke và session fixation
+## 17. Coordinating Logout, Revocation, and Session Fixation
 
-Logout thông thường của người dùng nên:
-- Xóa SecurityContext.
-- Invalidate HttpSession.
-- Xóa session khỏi repository.
-- Hết hạn cookie session.
-- Phát event lifecycle nếu repository hỗ trợ.
+Standard user logout should:
+- Clear `SecurityContext`.
+- Invalidate `HttpSession`.
+- Delete the session from the repository.
+- Expire the session cookie.
+- Emit lifecycle events if supported by the repository.
 
-Khi revoke một phiên từ thiết bị khác, không thể gửi response tới browser đang ở thiết bị đó để xóa cookie ngay. Cookie vẫn nằm trong browser, nhưng ID đã bị thu hồi ở server. Khi request tiếp theo gửi cookie cũ, repository không tìm thấy session và ứng dụng yêu cầu đăng nhập lại.
+When revoking a session on another device, you cannot send a response to that device's browser to delete its cookie immediately. The cookie remains in the browser, but the ID has been revoked on the server. When the next request sends the old cookie, the repository finds no session and the application requires re-login.
 
-Sau đăng nhập, Spring Security có thể đổi session ID để chống session fixation. Principal index phải theo dõi đúng session hiện tại sau khi ID đổi. Test cần xác nhận danh sách phiên không tạo bản ghi trùng hoặc để lại index cũ.
+After login, Spring Security may rotate the session ID to defend against session fixation. The principal index must accurately track the current session after the ID changes. Tests should verify that the session list does not contain duplicate records or leave stale index entries behind.
 
-Không chỉ xóa cookie trên thiết bị đang gọi API quản lý phiên. Revoke phải xóa session record của thiết bị mục tiêu ở server-side repository.
+Do not just delete the cookie on the device calling the session management API. Revocation must delete the target device's session record in the server-side repository.
 
-## 18. Bảo vệ API quản lý phiên
+## 18. Protecting Session Management APIs
 
-Các endpoint quản lý session có thể ảnh hưởng trực tiếp tới quyền truy cập tài khoản. Cần bảo vệ như API bảo mật:
+Session management endpoints directly impact account access. Protect them as security-critical APIs:
 
-| Endpoint | Quyền |
+| Endpoint | Authorization |
 |---|---|
-| GET /api/me/sessions | Người dùng đã xác thực, chỉ xem phiên của mình |
-| DELETE /api/me/sessions/{reference} | Người dùng đã xác thực, chỉ thu hồi phiên thuộc mình |
-| POST /api/me/sessions/revoke-others | Người dùng đã xác thực, thu hồi tất cả phiên khác |
-| GET /api/admin/users/{id}/sessions | Chỉ role quản trị phù hợp |
-| DELETE /api/admin/users/{id}/sessions/{reference} | Quyền quản trị đặc biệt và audit |
+| GET /api/me/sessions | Authenticated user, viewing only their own sessions |
+| DELETE /api/me/sessions/{reference} | Authenticated user, revoking only their own session |
+| POST /api/me/sessions/revoke-others | Authenticated user, revoking all other sessions |
+| GET /api/admin/users/{id}/sessions | Appropriate admin role only |
+| DELETE /api/admin/users/{id}/sessions/{reference} | Elevated admin privileges and auditing |
 
-Nguyên tắc:
+Principles:
 
-- Lấy principal từ SecurityContext, không tin principal trong request body.
-- API admin phải kiểm tra quyền trên target user/tenant.
-- Dùng CSRF protection nếu xác thực bằng cookie.
-- Dùng POST/DELETE cho thao tác thay đổi trạng thái, không dùng GET.
-- Có rate limit cho revoke-all và thao tác admin.
-- Yêu cầu re-authentication hoặc MFA cho hành động rủi ro cao.
-- Không trả session ID hoặc raw repository key.
-- Không tiết lộ sự tồn tại của session thuộc tài khoản khác.
-- Audit actor, target principal đã giả danh, action, outcome và trace ID; không audit raw session ID.
+- Obtain the principal from `SecurityContext`; never trust a principal in the request body.
+- Admin APIs must check authorization on the target user/tenant.
+- Use CSRF protection when authentication relies on cookies.
+- Use POST/DELETE for state-changing operations, never GET.
+- Rate-limit revoke-all and admin operations.
+- Require re-authentication or MFA for high-risk actions.
+- Never return session IDs or raw repository keys.
+- Never reveal whether a session belongs to another account.
+- Audit the actor, pseudonymized target principal, action, outcome, and trace ID; never audit raw session IDs.
 
-Nếu người dùng có thể thu hồi phiên hiện tại, UI phải cảnh báo rằng request tiếp theo sẽ cần đăng nhập lại.
+If users can revoke their current session, the UI must warn that the next request will require signing in again.
 
-## 19. Xử lý index cũ và session hết hạn
+## 19. Handling Stale Indexes and Expired Sessions
 
-Index principal có thể không phản ánh hoàn hảo dữ liệu session nếu expiration cleanup bị trễ hoặc event bị mất. Khi liệt kê phiên:
+The principal index may not perfectly reflect session data if expiration cleanup is delayed or events are lost. When listing sessions:
 
-- Chỉ dựa vào repository indexed API được hỗ trợ.
-- Nếu API trả session đã hết hạn theo implementation, lọc theo lastAccessedTime và maxInactiveInterval khi có đủ metadata.
-- Không refresh TTL chỉ vì đang liệt kê.
-- Không coi một index entry là bằng chứng session vẫn có thể xác thực.
-- Ghi nhận metric cho stale entry/lookup miss mà không log ID.
+- Rely only on supported indexed repository APIs.
+- If the API returns sessions that are already expired per implementation behavior, filter using `lastAccessedTime` and `maxInactiveInterval` when sufficient metadata exists.
+- Do not refresh TTL merely by listing sessions.
+- Do not treat an index entry as proof that a session can still authenticate.
+- Record metrics for stale entries/lookup misses without logging IDs.
 
-Công thức ước tính hết hạn idle:
+Idle expiration estimation formula:
 
 ~~~text
 estimatedExpiry =
     lastAccessedTime + maxInactiveInterval
 ~~~
 
-Đây chỉ là ước tính dựa trên metadata và đồng hồ. TTL backend, thời điểm truy cập và cleanup job có thể làm thời gian quan sát khác nhau. Không dùng giá trị hiển thị này để cấp quyền hoặc quyết định bảo mật.
+This is only an estimate based on metadata and clocks. Backend TTL, access timing, and cleanup jobs can cause observed times to vary. Never use this display value to grant access or make security decisions.
 
-Khi revoke, repository deleteById nên xử lý cả dữ liệu phiên và index liên quan theo implementation. Nếu index được quản lý riêng, kiểm tra cleanup sau delete/expire.
+Upon revocation, repository `deleteById` should handle both session data and related indexes per implementation. If indexes are managed separately, verify cleanup after deletion/expiration.
 
-## 20. Giới hạn phiên theo principal, tenant và loại client
+## 20. Limiting Sessions by Principal, Tenant, and Client Type
 
-Nếu ứng dụng multi-tenant, cùng một username có thể tồn tại ở nhiều tenant. Principal index nên chứa định danh duy nhất, ví dụ subject kết hợp tenant theo quy tắc chuẩn hóa. Không ghép chuỗi thiếu delimiter hoặc dùng giá trị client tự gửi.
+In multi-tenant applications, the same username may exist across multiple tenants. The principal index should store a unique identifier, such as subject combined with tenant using canonical normalization rules. Never concatenate strings without delimiters or trust client-submitted values.
 
-Nếu muốn giới hạn riêng cho web và mobile, có thể lưu một attribute client type đã được xác minh ở server-side khi tạo session. Tuy nhiên, index principal chuẩn có thể chỉ trả tất cả session của principal; service phải lọc loại client dựa trên metadata đáng tin cậy.
+To enforce separate limits for web and mobile, you can store a server-verified client-type attribute when creating the session. However, standard principal indexes may return all sessions for the principal; the service must filter client types based on trusted metadata.
 
-Không cho client tự sửa attribute client type sau đăng nhập. Không tin User-Agent để quyết định quyền. Session metadata nên được thiết lập tại authentication success handler hoặc một điểm server-side có kiểm soát.
+Never allow clients to modify the client-type attribute after login. Never trust `User-Agent` for authorization decisions. Session metadata should be established in an authentication success handler or a controlled server-side point.
 
-## 21. Kiểm thử giới hạn số phiên
+## 21. Testing Session Limits
 
-Các bài kiểm thử cần bao phủ:
+Tests should cover:
 
-- Đăng nhập lần đầu tạo một session được index theo principal.
-- Đăng nhập lần hai khi chưa đạt ngưỡng.
-- Đăng nhập khi đã đạt ngưỡng và chính sách reject.
-- Đăng nhập khi đã đạt ngưỡng và chính sách expire-old.
-- Session hết hạn không còn được tính như phiên hoạt động.
-- Logout làm giảm số phiên có thể tìm thấy.
-- Hai login đồng thời trên hai node không vượt ngưỡng nếu chính sách yêu cầu hard limit.
-- Principal của tenant A không ảnh hưởng tenant B.
-- Session anonymous không bị tính vào số phiên xác thực.
+- First login creates a session indexed under the principal.
+- Second login while below the threshold.
+- Login at the threshold under the reject policy.
+- Login at the threshold under the expire-old policy.
+- Expired sessions no longer count as active sessions.
+- Logout reduces the count of discoverable sessions.
+- Two concurrent logins across two nodes do not exceed the threshold if policy mandates a hard limit.
+- Tenant A's principal does not affect tenant B.
+- Anonymous sessions are not counted toward authenticated sessions.
 
-Không chỉ unit test strategy. Cần integration test với SessionRepository và Spring Security filter chain để kiểm tra đăng nhập thực tế.
+Do not rely solely on strategy unit tests. Write integration tests with `SessionRepository` and the Spring Security filter chain to verify actual logins.
 
-## 22. Kiểm thử liệt kê và thu hồi
+## 22. Testing Listing and Revocation
 
-Ma trận test cho API quản lý:
+Test matrix for management APIs:
 
-| Ca kiểm thử | Kết quả mong đợi |
+| Test Case | Expected Result |
 |---|---|
-| User A liệt kê session | Chỉ thấy session của A |
-| User A gửi reference của B | Không revoke được session B |
-| Reference không tồn tại | Trả kết quả không tìm thấy theo API contract |
-| Revoke một session khác | Lookup session đó không còn thấy |
-| Revoke current session | Request tiếp theo yêu cầu xác thực lại |
-| Revoke all others | Current session còn hiệu lực, các phiên khác bị xóa |
-| Hai request cùng revoke một session | Thao tác lặp an toàn |
-| Session đã hết hạn | Không hiển thị như phiên hoạt động |
-| Repository unavailable | Trả lỗi hạ tầng, không báo danh sách rỗng giả |
-| Index principal thiếu | Phát hiện lỗi cấu hình qua test |
-| Session ID | Không xuất hiện trong response/log/metric |
-| CSRF | Request thay đổi trạng thái thiếu token bị từ chối |
+| User A lists sessions | Sees only A's sessions |
+| User A submits B's reference | Cannot revoke B's session |
+| Nonexistent reference | Returns not-found per API contract |
+| Revoke another session | Lookup no longer finds that session |
+| Revoke current session | Next request requires re-authentication |
+| Revoke all others | Current session stays valid; other sessions are deleted |
+| Two requests revoke the same session | Idempotent/safe repeated operation |
+| Expired session | Not displayed as an active session |
+| Repository unavailable | Returns infrastructure error, not a fake empty list |
+| Missing principal index | Configuration error caught by test |
+| Session ID | Does not appear in responses/logs/metrics |
+| CSRF | State-changing request without token is rejected |
 
-Nên dùng test fixture với session ID giả lập và kiểm tra response body không chứa marker đó.
+Use a test fixture with a synthetic session ID marker and assert the response body does not contain that marker.
 
-## 23. Kiểm thử nhiều node và race condition
+## 23. Testing Multiple Nodes and Race Conditions
 
-Dùng Redis hoặc database dùng chung để chạy hai application context hoặc hai instance test. Các tình huống:
+Use shared Redis or a shared database to run two application contexts or two test instances. Scenarios:
 
-1. Node A tạo session và đăng nhập.
-2. Node B liệt kê session theo principal và thấy session đó.
-3. Node B revoke session.
-4. Node A nhận request tiếp theo với cookie cũ.
-5. Request không còn được xác thực.
-6. Node A tạo session mới nếu người dùng đăng nhập lại.
-7. Kiểm tra index không giữ entry mồ côi.
+1. Node A creates a session and logs in.
+2. Node B lists sessions by principal and sees that session.
+3. Node B revokes the session.
+4. Node A receives the next request with the old cookie.
+5. The request is no longer authenticated.
+6. Node A creates a new session if the user logs in again.
+7. Verify indexes retain no orphaned entries.
 
-Với concurrent login, đồng bộ hai request bằng barrier để chúng cùng kiểm tra số lượng trước khi lưu. Nếu hard limit là 1, test phải chứng minh cơ chế admission atomic chứ không chỉ chạy hai login tuần tự.
+For concurrent logins, synchronize two requests with a barrier so both check the count before saving. If the hard limit is 1, the test must prove the atomic admission mechanism rather than running two logins sequentially.
 
-Với revoke-all, tạo một login mới đồng thời với thao tác revoke. Định nghĩa rõ session mới có được giữ hay cũng phải bị thu hồi. Dùng version/epoch hoặc khóa theo principal nếu cần bảo đảm.
+For revoke-all, execute a new login concurrently with revocation. Explicitly define whether the new session should survive or also be revoked. Use versioning/epochs or per-principal locks if guarantees are required.
 
-## 24. Session revocation epoch cho yêu cầu mạnh
+## 24. Session Revocation Epoch for Strong Requirements
 
-Một mô hình nâng cao là lưu security epoch/version cho principal. Mỗi session chứa epoch lúc được tạo. Khi người dùng chọn revoke all, ứng dụng tăng epoch hiện tại của principal. Request nhạy cảm chỉ được chấp nhận nếu epoch trong session khớp epoch hiện hành.
+An advanced pattern stores a security epoch/version per principal. Each session captures the epoch at creation time. When the user chooses revoke-all, the application increments the principal's current epoch. Sensitive requests are accepted only if the session's epoch matches the current epoch.
 
 ~~~mermaid
 flowchart TD
@@ -670,35 +670,35 @@ flowchart TD
     G[Revoke all sessions] --> H[Increment principal epoch]
 ~~~
 
-Cách này giúp thu hồi theo mốc phiên bản, kể cả khi xóa danh sách session không atomic. Tuy nhiên, nó yêu cầu kho epoch dùng chung, kiểm tra ở đúng điểm bảo mật và xử lý cache nhất quán. Nếu cache epoch quá lâu, revoke có thể bị trễ. Đây là thiết kế bổ sung, không phải hành vi tự động của Spring Session.
+This supports version-based revocation even when deleting the session list is not atomic. However, it requires a shared epoch store, checks at the right security hooks, and consistent cache handling. If epochs are cached too long, revocation is delayed. This is an additive design, not automatic Spring Session behavior.
 
-Không tăng epoch cho một thao tác revoke một session nếu nghiệp vụ chỉ muốn thu hồi một thiết bị. Với revoke all, epoch có thể đơn giản hóa việc từ chối mọi session cũ, nhưng vẫn cần cleanup dữ liệu vật lý.
+Do not increment the epoch for a single-session revocation if the business only intends to revoke one device. For revoke-all, an epoch simplifies rejecting all older sessions, though physical data cleanup is still required.
 
-## 25. Event và audit khi thu hồi
+## 25. Events and Auditing Upon Revocation
 
-Spring Session có thể phát event tạo, xóa hoặc hết hạn tùy repository. Listener có thể dùng để:
+Spring Session can emit creation, deletion, or expiration events depending on the repository. Listeners can be used to:
 
-- Cập nhật metric session lifecycle.
-- Gửi thông báo tới WebSocket hoặc thiết bị khác.
-- Dọn cache phụ trợ.
-- Ghi audit event không chứa ID thô.
-- Kích hoạt cleanup tác vụ liên quan.
+- Update session lifecycle metrics.
+- Notify WebSockets or other devices.
+- Clear auxiliary caches.
+- Write audit events without raw IDs.
+- Trigger cleanup of related tasks.
 
-Không dùng event làm nguồn duy nhất cho session list hoặc authorization. Event có thể trễ, mất hoặc lặp. Revoke cần cập nhật repository trước; event là tín hiệu phụ trợ.
+Do not use events as the sole source of truth for session lists or authorization. Events can be delayed, lost, or duplicated. Revocation must update the repository first; events are auxiliary signals.
 
-Audit event nên chứa:
-- Actor principal giả danh hoặc internal subject reference.
-- Target principal theo chính sách dữ liệu.
-- Action: revoke_one, revoke_others, revoke_all, expire.
-- Outcome: success, not_found, failed.
+Audit events should include:
+- Pseudonymized actor principal or internal subject reference.
+- Target principal per data policy.
+- Action: `revoke_one`, `revoke_others`, `revoke_all`, `expire`.
+- Outcome: `success`, `not_found`, `failed`.
 - Timestamp, application version, node pool.
 - Trace ID/request ID.
 
-Không ghi session ID, cookie, HMAC secret hoặc toàn bộ session attributes vào audit log.
+Never record session IDs, cookies, HMAC secrets, or full session attributes in audit logs.
 
-## 26. API response mẫu
+## 26. Sample API Responses
 
-Một response liệt kê có thể như sau:
+A listing response might look like this:
 
 ~~~json
 {
@@ -722,9 +722,9 @@ Một response liệt kê có thể như sau:
 }
 ~~~
 
-Các reference là dữ liệu minh họa. API không trả raw session ID. Nếu không thể tính estimatedExpiresAt đáng tin cậy, chỉ trả lastAccessedAt và maxInactiveInterval.
+References are illustrative values. The API never returns raw session IDs. If `estimatedExpiresAt` cannot be calculated reliably, return only `lastAccessedAt` and `maxInactiveInterval`.
 
-Response revoke:
+Revoke response:
 
 ~~~json
 {
@@ -732,61 +732,61 @@ Response revoke:
 }
 ~~~
 
-Không trả thêm ID đã bị xóa. Với reference không tồn tại, chọn 404 hoặc 204 theo API contract; không tiết lộ một ID có thuộc người dùng khác hay không.
+Do not return the deleted ID. For nonexistent references, choose 404 or 204 per API contract; never disclose whether an ID belongs to another user.
 
-## 27. Những lỗi thường gặp
+## 27. Common Issues
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Danh sách session luôn rỗng | Repository không indexed hoặc principal không được lập chỉ mục | Dùng indexed repository và kiểm tra SecurityContext/index resolver |
-| Node A thấy phiên, node B không thấy | Dùng registry trong RAM hoặc namespace lệch | SpringSessionBackedSessionRegistry và shared repository |
-| Người dùng vượt giới hạn khi login đồng thời | Kiểm tra count và save không atomic | Admission control có transaction/CAS/lock có fencing |
-| Revoke thành công nhưng session còn dùng được | Xóa nhầm namespace hoặc request đã tải session trước đó | Kiểm tra repository, cache và yêu cầu revoke mạnh |
-| Revoke reference của user khác | Service không giới hạn lookup theo principal | Tìm reference trong tập session của principal đã xác thực |
-| API làm lộ session ID | Serialize map repository trực tiếp | Trả DTO với reference giả danh |
-| Logout không xóa cookie | Sai cookie name, Path hoặc Domain | Hết hạn đúng cookie scope |
-| Session đã hết hạn vẫn hiển thị | Index/cleanup trễ | Lọc metadata và xác minh repository semantics |
-| Revoke-all bỏ sót login mới | Login xảy ra sau lúc list | Dùng principal epoch hoặc admission coordination |
-| JDBC lookup principal chậm | Thiếu index hoặc query không phù hợp | Kiểm tra schema/index và execution plan |
-| Redis memory tăng do index mồ côi | Expiration/delete cleanup không hoạt động | Kiểm tra event, TTL và index cleanup |
-| User bị logout nhầm ở tenant khác | Principal key không phân biệt tenant | Dùng canonical tenant-scoped principal |
+| Session list is always empty | Unindexed repository or principal not indexed | Use indexed repository and check SecurityContext/index resolver |
+| Node A sees session, node B does not | In-memory registry or mismatched namespace | Use SpringSessionBackedSessionRegistry and shared repository |
+| Users exceed limit on concurrent logins | Non-atomic count check and save | Atomic admission control with transaction/CAS/fenced lock |
+| Revoke succeeds yet session still works | Wrong namespace deleted or request already loaded session | Check repository, caches, and strong revocation requirements |
+| Revoked another user's reference | Service did not scope lookup to principal | Look up reference only within authenticated principal's sessions |
+| API leaks session ID | Directly serializing repository map | Return DTO with pseudonymous reference |
+| Logout fails to delete cookie | Wrong cookie name, Path, or Domain | Expire matching the exact cookie scope |
+| Expired sessions still shown | Delayed index/cleanup | Filter metadata and verify repository semantics |
+| Revoke-all misses new logins | Login happened after listing | Use principal epoch or admission coordination |
+| Slow JDBC principal lookup | Missing index or suboptimal query | Inspect schema/indexes and execution plan |
+| Redis memory grows from orphaned indexes | Expiration/delete cleanup not working | Inspect events, TTL, and index cleanup |
+| Users accidentally logged out in another tenant | Principal key does not distinguish tenant | Use canonical tenant-scoped principal |
 
-## 28. Checklist trước khi phát hành
+## 28. Pre-Release Checklist
 
-**Repository và index**
-- Repository hỗ trợ FindByIndexNameSessionRepository.
-- Redis/JDBC indexed implementation được bật đúng.
-- Principal index lấy từ danh tính server-side ổn định.
-- Mọi node dùng cùng namespace, schema và serializer.
-- Expiration/delete dọn index theo semantics đã xác minh.
+**Repository and Indexing**
+- Repository supports `FindByIndexNameSessionRepository`.
+- Redis/JDBC indexed implementation is properly enabled.
+- Principal index derives from a stable server-side identity.
+- Every node uses the same namespace, schema, and serializer.
+- Expiration/deletion cleans up indexes per verified semantics.
 
-**Giới hạn phiên**
-- Chính sách số phiên được định nghĩa theo account/tenant/client.
-- SpringSessionBackedSessionRegistry được cấu hình.
-- Chọn rõ reject login mới hay expire phiên cũ.
-- Kiểm thử hai login đồng thời trên nhiều node.
-- Nếu hard limit, có admission control atomic.
+**Session Limits**
+- Session count policy is defined per account/tenant/client.
+- `SpringSessionBackedSessionRegistry` is configured.
+- Choice between rejecting new logins vs. expiring old sessions is explicit.
+- Concurrent logins tested across multiple nodes.
+- Atomic admission control is present if hard limits are required.
 
-**Liệt kê và thu hồi**
-- API list lấy principal từ SecurityContext.
-- Response không chứa session ID hoặc cookie.
-- Session reference được tạo bằng HMAC hoặc random handle.
-- Revoke chỉ tìm trong tập session của principal được phép.
-- Có revoke một phiên, revoke phiên khác và revoke tất cả theo nhu cầu.
-- Revoke-all xử lý login đồng thời theo semantics rõ ràng.
-- CSRF, authorization, re-authentication và rate limit được áp dụng.
+**Listing and Revocation**
+- List API obtains principal from `SecurityContext`.
+- Responses contain no session IDs or cookies.
+- Session references are generated via HMAC or random handles.
+- Revocation searches only within the authorized principal's sessions.
+- Single-session, other-sessions, and all-sessions revocation work as required.
+- Revoke-all handles concurrent logins with clear semantics.
+- CSRF, authorization, re-authentication, and rate limiting are enforced.
 
-**Vận hành**
-- Có metric số session, lookup miss, revoke outcome và repository latency.
-- Không dùng session ID/user ID làm metric label.
-- Audit không chứa ID thô.
-- Có test Redis/JDBC thật, TTL, expiration và nhiều node.
-- Có runbook khi index hỏng hoặc repository unavailable.
-- Xác định rõ mức đảm bảo revoke đối với request đang chạy.
+**Operations**
+- Metrics exist for session count, lookup misses, revoke outcomes, and repository latency.
+- Neither session IDs nor user IDs are used as metric labels.
+- Audit logs contain no raw IDs.
+- Tests cover real Redis/JDBC, TTL, expiration, and multiple nodes.
+- Runbooks exist for corrupted indexes or unavailable repositories.
+- Revocation guarantees for in-flight requests are clearly defined.
 
-Giới hạn số phiên, liệt kê và thu hồi phải dựa trên cùng một nguồn dữ liệu phiên có thể truy vấn theo principal. Dùng indexed SessionRepository và SpringSessionBackedSessionRegistry để phối hợp với Spring Security trên nhiều instance. API tự phục vụ chỉ được liệt kê phiên của principal hiện tại, trả metadata an toàn và dùng session reference giả danh để thu hồi. Với hard limit hoặc revoke-all cần tính đúng các race khi login và request xảy ra đồng thời; một lần đọc danh sách rồi xóa không tự tạo ra transaction toàn cụm. Kiểm thử trên Redis/JDBC thật, bảo vệ API bằng authorization/CSRF phù hợp và tuyệt đối không công bố session ID như một giá trị hiển thị.
+Session limiting, listing, and revocation must rely on a single session data source queryable by principal. Use an indexed `SessionRepository` and `SpringSessionBackedSessionRegistry` to coordinate with Spring Security across instances. Self-service APIs must only list sessions for the current principal, return safe metadata, and use pseudonymous session references for revocation. For hard limits or revoke-all, account for races when logins and requests occur concurrently; reading a list and deleting does not automatically form a cluster-wide transaction. Test against real Redis/JDBC, protect APIs with proper authorization and CSRF, and never expose raw session IDs for display.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Session — FindByIndexNameSessionRepository API](https://docs.spring.io/spring-session/reference/api/java/org/springframework/session/FindByIndexNameSessionRepository.html)
 - [Spring Session — Redis Indexed Sessions](https://docs.spring.io/spring-session/reference/configuration/redis.html)
@@ -795,4 +795,3 @@ Giới hạn số phiên, liệt kê và thu hồi phải dựa trên cùng mộ
 - [Spring Security — Session Management](https://docs.spring.io/spring-security/reference/servlet/authentication/session-management.html)
 - [Spring Security — Concurrent Session Control](https://docs.spring.io/spring-security/reference/servlet/authentication/session-management.html#servlet-authentication-session-management-concurrency)
 - [OWASP — Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html)
-

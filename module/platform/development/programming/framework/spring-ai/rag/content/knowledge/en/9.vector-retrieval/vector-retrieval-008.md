@@ -1,82 +1,82 @@
-# Truy xuất có điều kiện trước khi chọn topK và hỗ trợ của từng backend
+# Conditional Retrieval Before Selecting topK and Per-Backend Support
 
-Trong ứng dụng **SPRING_AI_RAG**, tìm các vector gần câu hỏi nhất chưa đủ để tạo ra tập bằng chứng hợp lệ. Một chunk có thể rất giống câu hỏi nhưng thuộc tenant khác, nhóm người dùng không có quyền truy cập, phiên bản đã hết hiệu lực hoặc loại tài liệu không được phép dùng. Truy xuất có điều kiện (filtered retrieval) kết hợp độ tương đồng ngữ nghĩa với các điều kiện metadata để chọn đúng tập tài liệu đủ điều kiện trước khi lấy `topK` kết quả.
+In a **SPRING_AI_RAG** application, finding the vectors closest to a question is not enough to build a valid evidence set. A chunk may closely match the question yet belong to another tenant, a user group lacking read permissions, an expired document version, or a disallowed document type. Conditional (filtered) retrieval combines semantic similarity with metadata conditions to select the right eligible document pool before choosing the `topK` results.
 
-Spring AI biểu diễn điều kiện truy xuất bằng `SearchRequest.filterExpression`. API chung giúp ứng dụng viết filter theo một DSL thống nhất, nhưng backend sẽ chuyển biểu thức đó sang cơ chế riêng. Vì vậy, cần hiểu cả hai lớp: **điều kiện logic mà ứng dụng yêu cầu** và **cách vector database thực thi điều kiện trong thuật toán tìm kiếm**. Khác biệt này quyết định số lượng kết quả, recall, độ trễ và khả năng cách ly dữ liệu.
+Spring AI represents retrieval conditions via `SearchRequest.filterExpression`. The unified API lets applications write filters in a single DSL, while each backend translates that expression into its own engine mechanism. You therefore need to understand both layers: **the logical conditions requested by the application** and **how the vector database executes those conditions within its search algorithm**. This distinction determines result count, recall, latency, and data isolation.
 
-## 1. Truy xuất có điều kiện là gì?
+## 1. What Is Conditional Retrieval?
 
-Truy xuất vector thông thường nhận câu hỏi, tạo embedding, tìm các vector gần nhất và trả về tối đa `topK` Document. Nếu kho tri thức chứa nhiều tenant, loại tài liệu hoặc phiên bản, kết quả gần nhất về ngữ nghĩa có thể không phải kết quả được phép sử dụng.
+Standard vector retrieval takes a question, builds an embedding, finds the nearest vectors, and returns up to `topK` Documents. If a knowledge base holds multiple tenants, document types, or versions, the semantically closest results may not be permissible to use.
 
-Ví dụ, người dùng hỏi “Quy trình cấp quyền truy cập production là gì?”. Vector store có các chunk tương tự trong:
+For example, a user asks “What is the production access provisioning procedure?”. The vector store holds similar chunks across:
 
-- Chính sách nội bộ của tenant hiện tại.
-- Tài liệu công khai của một dự án khác.
-- Bản nháp chưa được phê duyệt.
-- Phiên bản chính sách đã hết hiệu lực.
-- Hướng dẫn chỉ dành cho nhóm vận hành bảo mật.
+- Internal policies of the current tenant.
+- Public documentation from another project.
+- Unapproved drafts.
+- Expired policy editions.
+- Guidelines restricted to the security operations team.
 
-Truy xuất có điều kiện yêu cầu tập ứng viên thỏa các điều kiện metadata trước khi xếp hạng và chọn số lượng kết quả mong muốn. Điều kiện thường gồm tenant, ACL, trạng thái phát hành, phiên bản, ngôn ngữ, thời điểm hiệu lực, loại tài liệu hoặc phạm vi sản phẩm.
+Conditional retrieval requires candidates to satisfy metadata conditions prior to ranking and selecting the target result count. Conditions typically cover tenant, ACL, publication status, version, language, effective timeframe, document type, or product scope.
 
 ```mermaid
 flowchart TD
-    A[Câu hỏi và danh tính đã xác thực] --> B[Tạo điều kiện metadata]
+    A[Question and authenticated identity] --> B[Build metadata conditions]
     B --> C[SearchRequest: query + filter + topK]
-    C --> D[Backend áp dụng filter trong truy vấn]
-    D --> E[Tìm vector gần nhất trong tập đủ điều kiện]
-    E --> F[Chọn topK và áp dụng ngưỡng tương đồng]
-    F --> G[Document được phép dùng làm context]
-    G --> H[Prompt và mô hình sinh câu trả lời]
+    C --> D[Backend applies filter during query]
+    D --> E[Find nearest vectors within eligible set]
+    E --> F[Select topK and apply similarity threshold]
+    F --> G[Documents permitted for context]
+    G --> H[Prompt and answer generation model]
 ```
 
-Filter metadata trả lời câu hỏi **“tài liệu nào đủ điều kiện được tìm?”**. Embedding similarity trả lời câu hỏi **“trong số tài liệu đủ điều kiện, tài liệu nào gần ý nghĩa câu hỏi nhất?”**. Hai bước này bổ sung cho nhau.
+Metadata filters answer **“which documents are eligible to be searched?”**. Embedding similarity answers **“among eligible documents, which ones are closest in meaning to the question?”**. The two steps complement each other.
 
-## 2. Phân biệt điều kiện cứng và điều kiện mềm
+## 2. Distinguishing Hard and Soft Conditions
 
-Không phải mọi điều kiện đều có cùng mức độ bắt buộc. Nên phân loại trước khi xây dựng filter:
+Not every condition carries the same level of enforcement. Categorize them before building filters:
 
-| Loại điều kiện | Ví dụ | Cách xử lý |
+| Condition Type | Examples | How to Handle |
 | --- | --- | --- |
-| Cứng về bảo mật | `tenant_id`, ACL, access group, data classification | Bắt buộc áp dụng ở tầng truy xuất hoặc partition/namespace tương ứng; không được tự động nới lỏng |
-| Cứng về tính hợp lệ | `status = PUBLISHED`, thời gian hiệu lực, revision active | Phải thỏa trước khi nội dung được đưa vào prompt |
-| Cứng về nghiệp vụ | `product_id`, `region`, `document_type` được yêu cầu rõ ràng | Lọc theo phạm vi câu hỏi và quy tắc nghiệp vụ |
-| Mềm về mức ưu tiên | Ngôn ngữ ưu tiên, loại nội dung ưu tiên, thời gian cập nhật gần đây | Có thể dùng filter, query fallback hoặc reranking nếu chính sách cho phép |
+| Hard security constraints | `tenant_id`, ACL, access group, data classification | Must be enforced at retrieval or via a dedicated partition/namespace; never relax automatically |
+| Hard validity constraints | `status = PUBLISHED`, effective timeframe, active revision | Must hold before content enters the prompt |
+| Hard business constraints | Explicitly requested `product_id`, `region`, `document_type` | Filter per question scope and business rules |
+| Soft preferences | Preferred language, preferred content type, recency | Can use filters, query fallbacks, or reranking if policy permits |
 
-Ví dụ, `tenant_id` và nhóm quyền không bao giờ được bỏ chỉ vì truy vấn trả về quá ít kết quả. Nếu người dùng ưu tiên tiếng Việt nhưng kho tri thức chỉ có tài liệu tiếng Anh, ứng dụng có thể tìm thêm tài liệu tiếng Anh rồi yêu cầu mô hình trả lời bằng tiếng Việt, nếu nghiệp vụ cho phép. Đây là fallback của điều kiện mềm.
+For example, `tenant_id` and permission groups must never be dropped simply because a query returned too few results. If a user prefers Vietnamese while the knowledge base only has English documentation, the application may also retrieve English documentation and ask the model to reply in Vietnamese, if business rules allow. That is a fallback on a soft condition.
 
-Không biến điều kiện mềm thành ràng buộc cứng ngoài ý muốn. Chẳng hạn, lọc `language = 'vi-VN'` tuyệt đối có thể loại bỏ tài liệu `vi` hoặc `en` chứa bằng chứng cần thiết. Hãy định nghĩa chính sách fallback ngôn ngữ rõ ràng và đánh giá trên tập câu hỏi thực tế.
+Do not turn soft conditions into accidental hard barriers. For instance, strictly filtering `language = 'vi-VN'` could exclude `vi` or `en` documents holding necessary evidence. Define an explicit language fallback policy and evaluate it on real queries.
 
-## 3. Vì sao phải lọc trước khi chọn topK?
+## 3. Why Filter Before Selecting topK?
 
-Giả sử vector store có 10.000 chunk, trong đó chỉ 800 chunk thuộc tenant hiện tại. Nếu tìm top 5 trên toàn bộ index rồi mới loại chunk sai tenant, kết quả có thể chỉ còn 1 hoặc 2 chunk dù trong 800 chunk hợp lệ vẫn có nhiều bằng chứng liên quan hơn.
+Suppose a vector store contains 10,000 chunks, of which only 800 belong to the current tenant. If you find the top 5 across the entire index and only afterward discard wrong-tenant chunks, you might end up with just 1 or 2 chunks even though those 800 valid chunks contain plenty of relevant evidence.
 
 ```text
-Ví dụ topK = 5 trên toàn index:
+Example topK = 5 across the entire index:
 
-Xếp hạng vector toàn cục:  A  B  C  D  E  F  G  H
-Tenant hợp lệ:             x     x        x  x
-Sau post-filter:           A     C        F  G
+Global vector ranking:     A  B  C  D  E  F  G  H
+Valid tenant:              x     x        x  x
+After post-filter:         A     C        F  G
 
-Kết quả chỉ còn 4, dù các chunk hợp lệ khác có thể xếp hạng cao hơn
-nếu chỉ so sánh trong tập tài liệu của tenant.
+Only 4 results remain, even though other valid chunks might rank higher
+if compared solely within the tenant's document set.
 ```
 
-Khi backend thực hiện filter trong quá trình tìm kiếm, thuật toán có thể tìm đủ `topK` kết quả gần nhất trong tập thỏa điều kiện. Nếu ứng dụng post-filter sau khi backend đã chọn `topK`, các vị trí bị loại không được tự động thay bằng ứng viên kế tiếp. Hệ thống có thể trả ít kết quả hơn, làm giảm context và chất lượng câu trả lời.
+When the backend applies filters during search, the algorithm can find all `topK` nearest results inside the qualifying set. If the application post-filters after the backend has already picked `topK`, dropped slots are not automatically backfilled with the next candidates. The system may return fewer results, degrading context and answer quality.
 
-Với dữ liệu nhiều tenant, filter sau khi lấy topK còn tạo nguy cơ nghiêm trọng nếu ứng dụng quên loại kết quả trước khi dựng prompt. Không bao giờ gửi chunk chưa được xác thực quyền truy cập đến mô hình. Lọc tenant và ACL phải được áp dụng ở server-side retrieval, hoặc dùng partition/namespace/index riêng để tách dữ liệu.
+With multi-tenant data, filtering after topK also poses severe risk if the application forgets to strip results before building the prompt. Never send unauthorized chunks to the model. Tenant and ACL filtering must be enforced in server-side retrieval, or via separate partitions, namespaces, or indexes to isolate data.
 
-## 4. Spring AI biểu diễn filter trong SearchRequest
+## 4. How Spring AI Represents Filters in SearchRequest
 
-Spring AI cung cấp hai cách tạo metadata filter:
+Spring AI offers two ways to create metadata filters:
 
-1. Chuỗi biểu thức qua `SearchRequest.Builder.filterExpression(String)`.
-2. Cây biểu thức có kiểu qua `FilterExpressionBuilder` và `Filter.Expression`.
+1. A string expression via `SearchRequest.Builder.filterExpression(String)`.
+2. A typed expression tree via `FilterExpressionBuilder` and `Filter.Expression`.
 
-Ví dụ chuỗi filter:
+String filter example:
 
 ```java
 SearchRequest request = SearchRequest.builder()
-        .query("Quy trình cấp quyền truy cập production")
+        .query("Production access provisioning procedure")
         .topK(8)
         .similarityThreshold(0.72)
         .filterExpression(
@@ -86,7 +86,7 @@ SearchRequest request = SearchRequest.builder()
 List<Document> results = vectorStore.similaritySearch(request);
 ```
 
-Ví dụ dùng DSL có kiểu:
+Typed DSL example:
 
 ```java
 import org.springframework.ai.vectorstore.SearchRequest;
@@ -100,7 +100,7 @@ Filter.Expression filter = b.and(
 ).build();
 
 SearchRequest request = SearchRequest.builder()
-        .query("Quy trình cấp quyền truy cập production")
+        .query("Production access provisioning procedure")
         .topK(8)
         .filterExpression(filter)
         .build();
@@ -108,13 +108,13 @@ SearchRequest request = SearchRequest.builder()
 List<Document> results = vectorStore.similaritySearch(request);
 ```
 
-DSL hỗ trợ các phép so sánh như `eq`, `ne`, `gt`, `gte`, `lt`, `lte`, các phép kết hợp `and`, `or`, `not` và các phép tập hợp như `in`, `nin`. Hỗ trợ thực tế của từng phép toán phụ thuộc adapter; `IS NULL` và `IS NOT NULL` chưa được triển khai ở tất cả vector store. Xem [Spring AI Metadata Filters](https://docs.spring.io/spring-ai/reference/api/vectordbs.html).
+The DSL supports comparisons such as `eq`, `ne`, `gt`, `gte`, `lt`, `lte`, logical combinators `and`, `or`, `not`, and set operators such as `in`, `nin`. Actual support for each operator depends on the adapter; `IS NULL` and `IS NOT NULL` are not implemented across every vector store. See [Spring AI Metadata Filters](https://docs.spring.io/spring-ai/reference/api/vectordbs.html).
 
-Nên ưu tiên DSL có kiểu khi xây dựng filter động từ dữ liệu ứng dụng. Tránh nối trực tiếp chuỗi người dùng nhập vào filter expression. Nếu dùng dạng chuỗi, chỉ cho phép field từ allowlist và phải mã hóa/kiểm tra giá trị theo cú pháp của DSL.
+Prefer the typed DSL when building dynamic filters from application data. Avoid concatenating user-entered strings directly into filter expressions. If using strings, allow only fields from an allowlist and encode/validate values according to the DSL syntax.
 
-## 5. Ví dụ lọc theo tenant, quyền, trạng thái và thời điểm hiệu lực
+## 5. Example: Filtering by Tenant, Permission, Status, and Effective Time
 
-Một truy vấn RAG thực tế thường phải kết hợp nhiều điều kiện. Ví dụ sau chỉ lấy tài liệu thuộc tenant đã xác thực, nhóm người dùng được phép truy cập, phiên bản đã phát hành, ngôn ngữ tiếng Việt và đang có hiệu lực tại thời điểm truy vấn:
+A production RAG query often needs to combine multiple conditions. The following example retrieves only documents belonging to the authenticated tenant, an authorized user group, a published version, Vietnamese language, and currently effective at query time:
 
 ```java
 import java.time.Instant;
@@ -172,232 +172,232 @@ public class ConditionalRetriever {
 }
 ```
 
-Các tham số `authenticatedTenantId` và `authorizedAccessGroup` phải được tầng ứng dụng backend xác định từ principal, security context hoặc dịch vụ phân quyền đã xác thực. Không lấy chúng từ câu hỏi, query parameter hoặc metadata trong file người dùng tải lên. `asOf` cũng nên được tạo ở server hoặc từ yêu cầu lịch sử đã được kiểm tra quyền.
+The parameters `authenticatedTenantId` and `authorizedAccessGroup` must be resolved by the backend application layer from the authenticated principal, security context, or authorization service. Never pull them from the question, query parameters, or metadata inside user-uploaded files. `asOf` should also be generated server-side or taken from an authorized historical request.
 
-Ví dụ dùng khoảng hiệu lực nửa mở `[valid_from, valid_until)`: tại đúng thời điểm `valid_from`, tài liệu đã có hiệu lực; tại đúng `valid_until`, tài liệu không còn hiệu lực. Nếu hệ thống không có thời điểm kết thúc, hãy dùng quy ước giá trị kết thúc nhất quán trong metadata thay vì đưa `null` vào filter.
+The example uses a half-open effective interval `[valid_from, valid_until)`: at exact `valid_from`, the document is already in effect; at exact `valid_until`, it is no longer in effect. If a system has no end timestamp, use a consistent sentinel convention in metadata rather than putting `null` into filters.
 
-`similarityThreshold(0.70)` chỉ là giá trị minh họa. Cần hiệu chỉnh theo embedding model, distance metric, cách adapter chuyển score và bộ câu hỏi đánh giá. Điểm tương đồng không phải xác suất câu trả lời đúng. Nếu ngưỡng quá cao, truy vấn có thể trả ít hơn `topK` dù filter đúng.
+`similarityThreshold(0.70)` is illustrative only. Calibrate it against your embedding model, distance metric, adapter score conversion, and evaluation question set. Similarity score is not answer correctness probability. If the threshold is too high, the query may return fewer than `topK` results even when the filter matches.
 
-## 6. TopK, similarity threshold và số ứng viên
+## 6. TopK, Similarity Threshold, and Candidate Count
 
-Ba tham số có vai trò khác nhau:
+Three parameters serve distinct roles:
 
-| Tham số | Ý nghĩa | Cách chọn |
+| Parameter | Meaning | How to Choose |
 | --- | --- | --- |
-| Filter expression | Xác định tập tài liệu đủ điều kiện | Áp dụng tenant, ACL, trạng thái, phiên bản và các điều kiện nghiệp vụ trước khi mô hình thấy nội dung |
-| `topK` | Số lượng kết quả gần nhất tối đa cần trả | Chọn theo độ bao phủ bằng chứng và ngân sách context; không đặt quá lớn theo cảm tính |
-| `similarityThreshold` | Loại kết quả có điểm tương đồng dưới ngưỡng | Đánh giá riêng theo model, metric và backend; có thể làm kết quả ít hơn topK |
+| Filter expression | Defines the eligible document set | Enforce tenant, ACL, status, version, and business rules before the model sees content |
+| `topK` | Maximum number of nearest results to return | Choose by evidence coverage and context budget; do not set arbitrarily large |
+| `similarityThreshold` | Drops results scoring below threshold | Calibrate per model, metric, and backend; may yield fewer than topK results |
 
-`SearchRequest` hiện có `DEFAULT_TOP_K = 4` và `SIMILARITY_THRESHOLD_ACCEPT_ALL = 0.0`. Nếu không đặt rõ, ứng dụng sẽ dùng mặc định. Trong production nên cấu hình tường minh để có thể kiểm soát chất lượng và chi phí. <https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/vectorstore/SearchRequest.html>
+`SearchRequest` currently defines `DEFAULT_TOP_K = 4` and `SIMILARITY_THRESHOLD_ACCEPT_ALL = 0.0`. If omitted, the application uses these defaults. In production, configure them explicitly to control quality and cost. <https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/vectorstore/SearchRequest.html>
 
-Một số backend dùng tham số nội bộ như `numCandidates`, `efSearch`, `nprobe`, `num_candidates` hoặc `fetch_k` để điều khiển lượng ứng viên mà thuật toán ANN duyệt trước khi trả topK. Các tham số này không đồng nghĩa với `topK` của Spring AI. Ví dụ MongoDB Atlas có `numCandidates`; Elasticsearch có `num_candidates`; pgvector có `hnsw.ef_search` hoặc `ivfflat.probes`. Tăng số ứng viên thường cải thiện recall nhưng có thể tăng latency và CPU.
+Some backends expose internal parameters such as `numCandidates`, `efSearch`, `nprobe`, `num_candidates`, or `fetch_k` to control how many candidates the ANN algorithm inspects before returning topK. These parameters are not identical to Spring AI's `topK`. For example, MongoDB Atlas uses `numCandidates`; Elasticsearch uses `num_candidates`; pgvector uses `hnsw.ef_search` or `ivfflat.probes`. Increasing candidate count generally improves recall at the cost of higher latency and CPU.
 
-Với RAG, thường cần phân biệt `retrievalTopK` và `contextTopK`: truy xuất nhiều chunk đủ điều kiện để đánh giá/rerank, sau đó chỉ chọn số chunk phù hợp với ngân sách prompt. Nếu dùng `VectorStore` đơn giản, `topK` là giới hạn kết quả ở bước retrieval; reranker và bước chọn context có thể chạy sau đó.
+In RAG, it helps to distinguish `retrievalTopK` from `contextTopK`: retrieve enough eligible chunks to evaluate/rerank, then pick only the chunks fitting the prompt budget. With a simple `VectorStore` call, `topK` caps the retrieval step; reranking and context selection can run afterward.
 
-## 7. Phân biệt pre-filter, in-search filter và post-filter
+## 7. Distinguishing Pre-Filter, In-Search Filter, and Post-Filter
 
-Các backend có thể áp dụng điều kiện ở những vị trí khác nhau:
+Backends apply filter conditions at different stages:
 
-| Cách thực thi | Mô tả | Ảnh hưởng |
+| Execution Mode | Description | Impact |
 | --- | --- | --- |
-| Pre-filter | Lọc tập bản ghi trước khi tính nearest neighbors | Bảo đảm topK được chọn trong tập hợp lệ; có thể tốn kém nếu filter khớp phần lớn dữ liệu và cần quét nhiều bản ghi |
-| Filter trong thuật toán tìm kiếm | Thuật toán ANN kết hợp filter khi duyệt graph/index | Cân bằng recall và latency; cần index hoặc chiến lược riêng cho filter |
-| Post-filter | Tìm topK vector trước, sau đó loại kết quả không thỏa điều kiện | Có thể trả ít hơn topK và bỏ lỡ các chunk hợp lệ xếp hạng thấp hơn trong tìm kiếm toàn cục |
+| Pre-filter | Filters the record set before computing nearest neighbors | Guarantees topK comes from the valid set; can be costly if the filter matches most data and requires scanning many records |
+| In-search filter | ANN algorithm integrates the filter while traversing the graph/index | Balances recall and latency; requires dedicated indexes or filter strategies |
+| Post-filter | Finds topK vectors first, then discards results failing conditions | May return fewer than topK and miss valid chunks ranked lower in global search |
 
-Không nên kết luận backend hỗ trợ pre-filter chỉ vì adapter nhận `filterExpression`. Spring AI cung cấp một biểu thức logic chung, còn adapter dịch nó sang truy vấn native. Vị trí filter trong truy vấn native và cách thuật toán ANN thực thi có thể khác nhau theo backend, phiên bản engine và loại index.
+Do not conclude a backend performs pre-filtering merely because its adapter accepts `filterExpression`. Spring AI provides a portable logical expression, while the adapter translates it into a native query. Filter placement in the native query and ANN execution behavior vary by backend, engine version, and index type.
 
-### Tình huống post-filter
+### Post-Filter Scenario
 
-Giả sử `topK = 10`, trong đó 10 ứng viên đầu tiên có 7 chunk sai tenant và 3 chunk đúng tenant. Nếu backend lấy 10 ứng viên toàn cục rồi mới lọc, kết quả còn 3. Trong khi đó, tìm kiếm trong tập tenant hợp lệ có thể tìm đủ 10 chunk khác có điểm tương đồng cao.
+Suppose `topK = 10`, where the top 10 global candidates contain 7 wrong-tenant chunks and 3 right-tenant chunks. If the backend grabs 10 global candidates and filters afterward, only 3 remain. Meanwhile, searching strictly within the valid tenant pool could have found all 10 high-similarity chunks.
 
-Post-filter có thể chấp nhận được cho điều kiện mềm, ít chọn lọc hoặc khi mục đích là lọc hiển thị sau truy vấn. Với điều kiện tenant, ACL và phân loại dữ liệu, phải bảo đảm kết quả không đủ quyền bị loại trước khi tạo prompt; tốt hơn là đẩy filter vào backend hoặc tách index/namespace.
+Post-filtering can be acceptable for soft conditions, low-selectivity conditions, or post-query display filtering. For tenant, ACL, and data-classification constraints, ensure unauthorized results are excluded before prompt assembly; better yet, push filters into the backend or isolate indexes/namespaces.
 
-## 8. Hỗ trợ metadata filter theo backend
+## 8. Metadata Filter Support by Backend
 
-Tài liệu Spring AI 2.1.0 có ví dụ chuyển `Filter.Expression` hoặc filter string sang ngôn ngữ riêng của nhiều adapter. Bảng sau tóm tắt các adapter thường gặp và những điểm cần cấu hình/kiểm chứng:
+Spring AI 2.1.0 documentation provides examples translating `Filter.Expression` or filter strings into native dialects across adapters. The table below summarizes common adapters and points to configure/verify:
 
-| Backend | Hỗ trợ filter trong Spring AI | Đặc điểm cần chú ý |
+| Backend | Filter Support in Spring AI | Key Considerations |
 | --- | --- | --- |
-| PostgreSQL + PGVector | Có; chuyển thành PostgreSQL JSON path expression | Với HNSW/IVFFlat approximate index, pgvector có thể lọc sau khi quét index và trả ít kết quả; cân nhắc iterative index scans, partial index hoặc partition |
-| Qdrant | Có; chuyển thành payload filter | Filter được phối hợp trong quá trình tìm kiếm; tạo payload index cho field hay lọc để hỗ trợ filterable HNSW và ước lượng độ chọn lọc |
-| Redis | Có; chuyển thành RediSearch query | Khai báo metadata fields và kiểu TAG/TEXT/NUMERIC trong schema; Redis chọn chiến lược filter trong KNN như BATCHES hoặc ADHOC_BF |
-| Elasticsearch | Có; chuyển thành Query String Query | Với native kNN, filter đặt trong `knn.filter` là pre-filter; filter ở ngoài kNN có thể là post-filter. Kiểm tra truy vấn native của adapter/phiên bản |
-| OpenSearch | Có; chuyển thành Query String Query | Cách filter phụ thuộc engine và vị trí trong truy vấn k-NN; `post_filter` luôn chạy sau search. Kiểm tra loại engine/index và truy vấn thực tế |
-| MongoDB Atlas | Có; chuyển thành filter của `$vectorSearch` | Khai báo `metadata-fields-to-filter`; filter native của `$vectorSearch` là pre-filter; `numCandidates` ảnh hưởng chất lượng/chi phí ANN |
-| Chroma | Có; chuyển thành `where` expression | Dùng metadata scalar và các toán tử mà Chroma hỗ trợ; kiểm thử kiểu dữ liệu và toán tử trên phiên bản Chroma triển khai |
-| Pinecone | Có; chuyển thành metadata filter | Namespace có thể dùng làm ranh giới dữ liệu; kiểm tra metadata filter theo kiểu field và giới hạn của index |
-| Typesense | Có; chuyển thành Typesense Search Filters | Field phải phù hợp schema và khả năng `filter_by`; kiểm tra kiểu field và cú pháp lọc của collection |
-| Milvus | Có; chuyển thành Milvus filter expression | Chú ý kiểu metadata khi đọc lại: số nguyên có thể được deserialize thành `Long`, số thập phân thành `Double` |
-| Apache Cassandra | Có; chuyển thành CQL | Metadata column phải là primary key hoặc được SAI index thì mới searchable |
-| MariaDB Vector | Có; chuyển thành JSON path expression | Kiểm tra kiểu metadata và khả năng index/query JSON của schema đang dùng |
-| Neo4j | Có; chuyển thành biểu thức `WHERE` | Field metadata được ánh xạ vào node property; kiểm tra index và kiểu dữ liệu cho các điều kiện thường dùng |
-| Couchbase | Có; chuyển thành SQL++ filter | Xác minh field path, kiểu dữ liệu và index phù hợp với truy vấn |
+| PostgreSQL + PGVector | Yes; translates to PostgreSQL JSON path expression | With HNSW/IVFFlat approximate indexes, pgvector may filter after scanning the index and return fewer results; consider iterative index scans, partial indexes, or partitioning |
+| Qdrant | Yes; translates to payload filter | Filters are coordinated during search; create payload indexes on frequently filtered fields to support filterable HNSW and selectivity estimation |
+| Redis | Yes; translates to RediSearch query | Declare metadata fields and TAG/TEXT/NUMERIC types in schema; Redis picks KNN filter strategies such as BATCHES or ADHOC_BF |
+| Elasticsearch | Yes; translates to Query String Query | In native kNN, filters inside `knn.filter` act as pre-filters; filters placed outside kNN may act as post-filters. Inspect the adapter/version native query |
+| OpenSearch | Yes; translates to Query String Query | Filtering depends on engine and placement in k-NN queries; `post_filter` always runs after search. Verify engine/index type and actual query |
+| MongoDB Atlas | Yes; translates to `$vectorSearch` filter | Declare `metadata-fields-to-filter`; native `$vectorSearch` filter is a pre-filter; `numCandidates` affects ANN quality/cost |
+| Chroma | Yes; translates to `where` expression | Use scalar metadata and Chroma-supported operators; test data types and operators on your deployed Chroma version |
+| Pinecone | Yes; translates to metadata filter | Namespaces can act as data boundaries; verify metadata filters against field types and index limits |
+| Typesense | Yes; translates to Typesense Search Filters | Fields must match schema and `filter_by` capabilities; verify field types and collection filter syntax |
+| Milvus | Yes; translates to Milvus filter expression | Watch metadata types on readback: integers may deserialize as `Long`, decimals as `Double` |
+| Apache Cassandra | Yes; translates to CQL | Metadata columns must be primary keys or SAI-indexed to be searchable |
+| MariaDB Vector | Yes; translates to JSON path expression | Verify metadata types and JSON indexing/querying capabilities of your schema |
+| Neo4j | Yes; translates to `WHERE` clause | Metadata fields map to node properties; check indexes and types for common conditions |
+| Couchbase | Yes; translates to SQL++ filter | Verify field paths, data types, and indexes matching the query |
 
-Các liên kết adapter chính thức: [PGVector](https://docs.spring.io/spring-ai/reference/api/vectordbs/pgvector.html), [Qdrant](https://docs.spring.io/spring-ai/reference/api/vectordbs/qdrant.html), [Redis](https://docs.spring.io/spring-ai/reference/api/vectordbs/redis.html), [Elasticsearch](https://docs.spring.io/spring-ai/reference/api/vectordbs/elasticsearch.html), [OpenSearch](https://docs.spring.io/spring-ai/reference/api/vectordbs/opensearch.html), [MongoDB Atlas](https://docs.spring.io/spring-ai/reference/api/vectordbs/mongodb.html), [Chroma](https://docs.spring.io/spring-ai/reference/api/vectordbs/chroma.html), [Pinecone](https://docs.spring.io/spring-ai/reference/api/vectordbs/pinecone.html), [Typesense](https://docs.spring.io/spring-ai/reference/api/vectordbs/typesense.html), [Milvus](https://docs.spring.io/spring-ai/reference/api/vectordbs/milvus.html), [Cassandra](https://docs.spring.io/spring-ai/reference/api/vectordbs/apache-cassandra.html), [MariaDB](https://docs.spring.io/spring-ai/reference/api/vectordbs/mariadb.html), [Neo4j](https://docs.spring.io/spring-ai/reference/api/vectordbs/neo4j.html) và [Couchbase](https://docs.spring.io/spring-ai/reference/api/vectordbs/couchbase.html).
+Official adapter links: [PGVector](https://docs.spring.io/spring-ai/reference/api/vectordbs/pgvector.html), [Qdrant](https://docs.spring.io/spring-ai/reference/api/vectordbs/qdrant.html), [Redis](https://docs.spring.io/spring-ai/reference/api/vectordbs/redis.html), [Elasticsearch](https://docs.spring.io/spring-ai/reference/api/vectordbs/elasticsearch.html), [OpenSearch](https://docs.spring.io/spring-ai/reference/api/vectordbs/opensearch.html), [MongoDB Atlas](https://docs.spring.io/spring-ai/reference/api/vectordbs/mongodb.html), [Chroma](https://docs.spring.io/spring-ai/reference/api/vectordbs/chroma.html), [Pinecone](https://docs.spring.io/spring-ai/reference/api/vectordbs/pinecone.html), [Typesense](https://docs.spring.io/spring-ai/reference/api/vectordbs/typesense.html), [Milvus](https://docs.spring.io/spring-ai/reference/api/vectordbs/milvus.html), [Cassandra](https://docs.spring.io/spring-ai/reference/api/vectordbs/apache-cassandra.html), [MariaDB](https://docs.spring.io/spring-ai/reference/api/vectordbs/mariadb.html), [Neo4j](https://docs.spring.io/spring-ai/reference/api/vectordbs/neo4j.html), and [Couchbase](https://docs.spring.io/spring-ai/reference/api/vectordbs/couchbase.html).
 
-Danh sách này mô tả hỗ trợ được tài liệu hóa ở Spring AI 2.1.0. Một adapter tùy chỉnh, phiên bản cũ hoặc backend được triển khai với schema khác có thể có khả năng khác. Hãy kiểm tra đúng release train và integration test trên hệ thống thực tế.
+This list reflects support documented in Spring AI 2.1.0. Custom adapters, older releases, or backends deployed with different schemas may behave differently. Verify against your exact release train and run integration tests on your live setup.
 
-## 9. Khác biệt quan trọng khi dùng PGVector
+## 9. Key Considerations When Using PGVector
 
-PGVector cho phép viết metadata filter thành JSON path expression trong câu truy vấn SQL. Với tìm kiếm exact nearest neighbor, điều kiện SQL có thể thu hẹp tập dữ liệu trước khi sắp xếp. Tuy nhiên, khi dùng approximate HNSW hoặc IVFFlat, pgvector có thể quét một lượng ứng viên từ vector index trước rồi mới áp dụng `WHERE` filter.
+PGVector converts metadata filters into JSON path expressions inside SQL queries. With exact nearest neighbor search, SQL conditions can narrow the dataset before sorting. However, when using approximate HNSW or IVFFlat indexes, pgvector may scan a batch of candidates from the vector index first and then apply the `WHERE` filter.
 
-Ví dụ, nếu filter chỉ khớp 5% dữ liệu, một lần quét ANN có thể không tìm đủ `topK` dù còn nhiều bản ghi hợp lệ. Đây là đặc tính của quá trình tìm kiếm approximate có filter, không nhất thiết là lỗi `SearchRequest`.
+For example, if a filter matches only 5% of rows, a single ANN scan might not return all `topK` results even when plenty of valid records exist. This is a property of filtered approximate search, not necessarily a `SearchRequest` bug.
 
-Các hướng xử lý:
+Approaches to handle this:
 
-- Bật iterative index scans trong pgvector khi phiên bản và cấu hình hỗ trợ, để tiếp tục quét cho đến khi có đủ kết quả hoặc đạt giới hạn scan.
-- Tạo partial HNSW index khi truy vấn thường xuyên lọc theo một giá trị cố định hoặc một nhóm nhỏ giá trị.
-- Partition bảng theo tenant hoặc phạm vi dữ liệu nếu mô hình truy cập phù hợp.
-- So sánh recall của ANN có filter với exact search trên tập test để biết số kết quả thiếu đến từ filter hay do ANN.
+- Enable iterative index scans in pgvector where supported by your version and configuration so scanning continues until enough results are found or scan limits are hit.
+- Create partial HNSW indexes when queries routinely filter by a fixed value or small set of values.
+- Partition tables by tenant or data scope if your access pattern fits.
+- Compare filtered ANN recall against exact search on a test set to separate missing results caused by filters from those caused by ANN.
 
-Tài liệu pgvector giải thích rõ việc filter sau khi quét approximate index và iterative scans tại [pgvector Filtering](https://github.com/pgvector/pgvector#filtering). Spring AI dùng JSON path filter cho PGVector; hãy đánh giá cả truy vấn SQL thực tế lẫn cấu hình HNSW/IVFFlat.
+The pgvector documentation details post-index filtering and iterative scans at [pgvector Filtering](https://github.com/pgvector/pgvector#filtering). Spring AI uses JSON path filters for PGVector; evaluate both the generated SQL query and HNSW/IVFFlat settings.
 
-## 10. Filter-aware search ở Qdrant và Redis
+## 10. Filter-Aware Search in Qdrant and Redis
 
 ### Qdrant
 
-Qdrant phối hợp payload filter trong quá trình tìm kiếm. Payload index giúp xác định tập điểm thỏa điều kiện, ước lượng số lượng điểm khớp và tạo các liên kết filterable cho HNSW. Nên tạo payload index trước khi ingest trên các field hay lọc như `tenant_id`, `status`, `language` hoặc `access_group`.
+Qdrant integrates payload filters during search. Payload indexes identify qualifying points, estimate match counts, and build filterable HNSW links. Create payload indexes prior to ingestion on frequently filtered fields such as `tenant_id`, `status`, `language`, or `access_group`.
 
-Khi kết hợp nhiều điều kiện rất chọn lọc, recall của HNSW có thể giảm nếu các điểm cùng thỏa mọi điều kiện không được kết nối tốt trong graph. Qdrant có ACORN để cải thiện trường hợp filter kết hợp nghiêm ngặt, nhưng chi phí tìm kiếm tăng. Hãy so sánh với exact search trên bộ truy vấn đại diện trước khi bật. Xem [Qdrant Filtering](https://qdrant.tech/documentation/search-design/vector-search-filtering/).
+When combining several highly selective conditions, HNSW recall can drop if points satisfying all criteria are poorly connected in the graph. Qdrant offers ACORN to improve strict multi-filter searches, though search cost rises. Compare against exact search on a representative query suite before enabling. See [Qdrant Filtering](https://qdrant.tech/documentation/search-design/vector-search-filtering/).
 
 ### Redis
 
-Redis Search biểu diễn truy vấn hybrid bằng cú pháp filter trước rồi đến KNN, dạng `{filter query}=>[KNN ...]`. Redis có thể chọn chiến lược BATCHES hoặc ADHOC_BF dựa trên độ chọn lọc và cấu trúc index. Điều này cho phép filter tham gia vào truy vấn KNN thay vì chỉ loại kết quả ở ứng dụng.
+Redis Search expresses hybrid queries with pre-filter syntax followed by KNN, shaped like `{filter query}=>[KNN ...]`. Redis chooses strategies like BATCHES or ADHOC_BF based on selectivity and index structure. This lets filters participate in KNN execution rather than merely stripping results in application code.
 
-Trong Spring AI, cần khai báo metadata field để Redis tạo schema phù hợp. Field chuỗi thường dùng TAG, nội dung tìm kiếm toàn văn dùng TEXT và số dùng NUMERIC. Field đã lưu nhưng không được khai báo trong schema có thể không xuất hiện trong kết quả search hoặc không dùng được theo cách mong đợi. Xem [Redis Vector Search](https://redis.io/docs/latest/develop/ai/search-and-query/advanced-concepts/query_syntax/) và [Spring AI Redis](https://docs.spring.io/spring-ai/reference/api/vectordbs/redis.html).
+In Spring AI, metadata fields must be declared so Redis builds the proper schema. String fields typically use TAG, full-text search fields use TEXT, and numbers use NUMERIC. Stored fields omitted from schema declarations may not appear in search results or behave as expected. See [Redis Vector Search](https://redis.io/docs/latest/develop/ai/search-and-query/advanced-concepts/query_syntax/) and [Spring AI Redis](https://docs.spring.io/spring-ai/reference/api/vectordbs/redis.html).
 
-## 11. Elasticsearch, OpenSearch và MongoDB Atlas
+## 11. Elasticsearch, OpenSearch, and MongoDB Atlas
 
 ### Elasticsearch
 
-Elasticsearch hỗ trợ metadata filter qua Spring AI và chuyển filter portable sang Query String Query. Ở native kNN query, vị trí filter rất quan trọng: `filter` đặt bên trong mệnh đề `knn` được áp dụng trong quá trình approximate kNN search; filter ở các vị trí Query DSL khác có thể là post-filter và làm số hit cuối cùng ít hơn `k`.
+Elasticsearch supports metadata filters via Spring AI and translates portable filters into Query String Queries. In native kNN queries, filter placement matters: a `filter` inside the `knn` clause applies during approximate kNN search; filters placed elsewhere in Query DSL may act as post-filters and reduce final hits below `k`.
 
-Nếu cần bảo đảm pre-filter, hãy kiểm tra request native mà adapter phát ra trong phiên bản đang dùng hoặc dùng native client để đặt điều kiện vào đúng `knn.filter`. Xem [Elasticsearch kNN pre-filter and post-filter](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-knn-query).
+If pre-filtering must be guaranteed, inspect the native request emitted by the adapter in your version or use the native client to place conditions inside `knn.filter`. See [Elasticsearch kNN pre-filter and post-filter](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-knn-query).
 
 ### OpenSearch
 
-OpenSearch có nhiều engine và cách triển khai k-NN khác nhau. Filter trong truy vấn k-NN có thể được xử lý hiệu quả tùy engine/index; `post_filter` được định nghĩa rõ là chạy sau khi kết quả search đã được lấy. Đừng đặt filter bảo mật ở `post_filter` rồi cho rằng nó đã giới hạn tập ứng viên trước topK.
+OpenSearch supports multiple k-NN engines and implementations. Filters inside k-NN queries can be processed efficiently depending on engine/index; `post_filter` is explicitly defined to run after search results are retrieved. Never place security filters in `post_filter` assuming they restricted candidates before topK.
 
-Khi cần native pre-filter, hãy xác minh filter nằm trong cấu trúc k-NN mà engine hỗ trợ và kiểm tra tài liệu cho loại index (Lucene, Faiss hoặc engine đang dùng). Xem [OpenSearch k-NN filtering](https://docs.opensearch.org/latest/vector-search/filter-search-knn/post-filtering/) và [OpenSearch Vector Store](https://docs.spring.io/spring-ai/reference/api/vectordbs/opensearch.html).
+When native pre-filtering is needed, verify the filter sits within the k-NN structure supported by your engine and check docs for your index type (Lucene, Faiss, or active engine). See [OpenSearch k-NN filtering](https://docs.opensearch.org/latest/vector-search/filter-search-knn/post-filtering/) and [OpenSearch Vector Store](https://docs.spring.io/spring-ai/reference/api/vectordbs/opensearch.html).
 
 ### MongoDB Atlas
 
-MongoDB Atlas Vector Search có trường `filter` trong `$vectorSearch` để pre-filter theo metadata trước khi trả nearest neighbors. Trong Spring AI, khai báo các metadata field được phép lọc qua `metadata-fields-to-filter`. Nếu field không có trong cấu hình/index, truy vấn filter có thể thất bại hoặc không hoạt động như mong đợi.
+MongoDB Atlas Vector Search provides a `filter` field inside `$vectorSearch` to pre-filter metadata before returning nearest neighbors. In Spring AI, declare filterable metadata fields via `metadata-fields-to-filter`. If a field is missing from configuration/index, filtered queries may fail or behave unexpectedly.
 
-`numCandidates` điều khiển số ứng viên ANN cần xem xét để chọn kết quả; giá trị quá thấp có thể làm giảm recall, còn giá trị cao tăng chi phí. Đây là tham số của Atlas vector index, khác với `topK` của `SearchRequest`. Xem [MongoDB Vector Search pre-filter](https://www.mongodb.com/docs/atlas/atlas-search/operators-collectors/vectorsearch/) và [Spring AI MongoDB Atlas](https://docs.spring.io/spring-ai/reference/api/vectordbs/mongodb.html).
+`numCandidates` governs how many ANN candidates are examined to choose results; too low a value lowers recall, while high values raise cost. This is an Atlas vector index parameter, distinct from `SearchRequest`'s `topK`. See [MongoDB Vector Search pre-filter](https://www.mongodb.com/docs/atlas/atlas-search/operators-collectors/vectorsearch/) and [Spring AI MongoDB Atlas](https://docs.spring.io/spring-ai/reference/api/vectordbs/mongodb.html).
 
-## 12. Thiết kế metadata và index field cho filter
+## 12. Designing Metadata and Index Fields for Filtering
 
-Filter chỉ hoạt động tốt khi metadata được lưu nhất quán và backend có schema phù hợp. Nên thiết kế field theo mục đích truy xuất:
+Filters work reliably only when metadata is stored consistently and the backend has a matching schema. Design fields around retrieval purposes:
 
-| Field | Kiểu gợi ý | Dùng cho |
+| Field | Recommended Type | Purpose |
 | --- | --- | --- |
-| `tenant_id` | String | Phân vùng tenant |
-| `access_group` | String | ACL theo nhóm hoặc vai trò |
+| `tenant_id` | String | Tenant partitioning |
+| `access_group` | String | Group- or role-based ACL |
 | `status` | String enum | `PUBLISHED`, `DRAFT`, `WITHDRAWN` |
-| `document_version` | String hoặc Integer | Chọn revision |
-| `language` | String | Locale như `vi-VN`, `en-US` |
-| `valid_from_epoch_ms` | Long | Điều kiện thời gian bắt đầu |
-| `valid_until_epoch_ms` | Long | Điều kiện thời gian kết thúc |
+| `document_version` | String or Integer | Revision selection |
+| `language` | String | Locale such as `vi-VN`, `en-US` |
+| `valid_from_epoch_ms` | Long | Effective start time condition |
+| `valid_until_epoch_ms` | Long | Effective end time condition |
 | `document_type` | String | Policy, manual, FAQ, runbook |
-| `product_id` | String | Phạm vi sản phẩm |
+| `product_id` | String | Product scope |
 
-Các field dùng trong filter nên là scalar và có kiểu nhất quán trên mọi chunk. Tránh lúc lưu `version_seq` dưới dạng số, lúc khác lại lưu chuỗi; tránh lúc lưu thời gian epoch, lúc khác lưu ISO string. Không dùng `null` làm trạng thái “không giới hạn” nếu backend xử lý null khác nhau; hãy chọn quy ước rõ ràng.
+Fields used in filters should be scalar and consistently typed across every chunk. Avoid storing `version_seq` sometimes as a number and other times as a string; avoid mixing epoch timestamps with ISO strings. Do not rely on `null` to mean “unbounded” when backends treat nulls differently; establish an explicit convention.
 
-Một số backend cần khai báo hoặc tạo index cho metadata field:
+Some backends require declaring or indexing metadata fields:
 
-- Redis: khai báo `MetadataField` với kiểu phù hợp trong schema.
-- MongoDB Atlas: khai báo `metadata-fields-to-filter` và cấu hình vector search index.
-- Cassandra: metadata column cần là primary key hoặc có SAI index.
-- Qdrant: tạo payload index cho field hay lọc.
-- Elasticsearch/OpenSearch: dùng mapping đúng kiểu, ví dụ keyword cho exact match và numeric/date cho range.
-- Typesense: field phải có schema phù hợp với filter query.
+- Redis: declare `MetadataField` with the right type in the schema.
+- MongoDB Atlas: declare `metadata-fields-to-filter` and configure the vector search index.
+- Cassandra: metadata columns need to be primary keys or SAI-indexed.
+- Qdrant: create payload indexes on frequently filtered fields.
+- Elasticsearch/OpenSearch: use proper mappings, such as keyword for exact match and numeric/date for ranges.
+- Typesense: fields must match the filter-query schema.
 
-Hãy lập danh sách field được phép lọc và kiểm tra schema trong CI/deployment. Không cho client tự gửi tên metadata field tùy ý vào truy vấn.
+Maintain an allowlist of filterable fields and validate schemas in CI/deployment. Never let clients supply arbitrary metadata field names in queries.
 
-## 13. Xử lý truy vấn không đủ kết quả
+## 13. Handling Queries with Insufficient Results
 
-Sau khi áp dụng filter, có thể không có kết quả hoặc ít hơn `topK`. Cần xác định nguyên nhân trước khi nới điều kiện:
+After applying filters, results may be empty or fewer than `topK`. Diagnose the cause before relaxing conditions:
 
-1. **Không có tài liệu thỏa filter**: kiểm tra metadata khi ingest, tenant, status, version, language và khoảng hiệu lực.
-2. **Filter quá chặt**: kiểm tra điều kiện mềm như ngôn ngữ hoặc loại tài liệu; áp dụng fallback đã được nghiệp vụ phê duyệt.
-3. **ANN chưa tìm đủ ứng viên**: kiểm tra số ứng viên, `efSearch`, `nprobe`, `numCandidates`, iterative scan hoặc filter-aware index.
-4. **Similarity threshold quá cao**: kiểm tra phân phối score và giảm ngưỡng nếu đánh giá chứng minh cần thiết.
-5. **Embedding không phù hợp**: kiểm tra model, ngôn ngữ, preprocessing và nội dung chunk.
+1. **No documents match the filter**: check ingestion metadata, tenant, status, version, language, and effective window.
+2. **Filter too tight**: check soft conditions like language or document type; apply business-approved fallbacks.
+3. **ANN did not find enough candidates**: inspect candidate counts, `efSearch`, `nprobe`, `numCandidates`, iterative scans, or filter-aware indexes.
+4. **Similarity threshold too high**: inspect score distributions and lower the threshold if evaluation justifies it.
+5. **Unsuitable embeddings**: inspect model, language, preprocessing, and chunk contents.
 
-Một fallback có thể thực hiện truy vấn tiếng Việt trước, sau đó tìm thêm `vi` hoặc tài liệu đa ngôn ngữ nếu thiếu bằng chứng. Khi hợp nhất kết quả từ nhiều truy vấn, cần loại trùng theo chunk ID và giữ thông tin nguồn.
+A fallback can query Vietnamese first, then add `vi` or multilingual documents if evidence is lacking. When merging results across queries, deduplicate by chunk ID and preserve source metadata.
 
-Không được tự động bỏ `tenant_id`, ACL, data classification hoặc trạng thái hợp lệ để đạt đủ `topK`. Nếu không có bằng chứng đủ điều kiện, ứng dụng nên trả lời rằng chưa tìm thấy tài liệu phù hợp thay vì mở rộng sang dữ liệu không được phép.
+Never automatically drop `tenant_id`, ACL, data classification, or valid status just to reach `topK`. If no eligible evidence exists, the application should reply that no matching documents were found rather than expanding into unauthorized data.
 
-## 14. Đánh giá và kiểm thử filtered retrieval
+## 14. Evaluating and Testing Filtered Retrieval
 
-Tạo bộ truy vấn kiểm thử bao gồm cả trường hợp có và không có tài liệu thỏa điều kiện. Mỗi test nên xác định tenant, người dùng/nhóm quyền, thời điểm truy vấn, ngôn ngữ và các nguồn được phép xuất hiện.
+Build a test query suite covering both cases with matching documents and cases without. Each test should define tenant, user/permission group, query timestamp, language, and allowed sources.
 
-| Ca kiểm thử | Thiết lập | Kết quả mong đợi |
+| Test Case | Setup | Expected Result |
 | --- | --- | --- |
-| Đúng tenant | Hai tenant có nội dung tương tự | Chỉ trả chunk thuộc tenant hiện tại |
-| ACL | Hai nhóm có quyền khác nhau | Không trả chunk ngoài nhóm được phép |
-| Trạng thái | Có `PUBLISHED`, `DRAFT`, `WITHDRAWN` | Chỉ trả trạng thái được policy cho phép |
-| Hiệu lực | Có phiên bản trước, hiện tại và tương lai | Chỉ trả phiên bản hiệu lực tại `asOf` |
-| Ngôn ngữ | Có `vi-VN`, `vi`, `en-US` | Kết quả tuân thủ locale và fallback đã định nghĩa |
-| Filter chọn lọc cao | Chỉ một phần nhỏ index thỏa điều kiện | Đo số kết quả, recall và latency |
-| TopK | Có nhiều chunk đủ điều kiện | Trả tối đa K chunk gần nhất trong tập hợp lệ |
-| Threshold | Tất cả kết quả dưới ngưỡng | Trả danh sách rỗng, không tự nới điều kiện |
-| Field thiếu | Chunk không có metadata bắt buộc | Ingestion bị chặn hoặc chunk không được đưa vào truy xuất |
-| Post-filter | So sánh native prefilter với lọc sau topK | Phát hiện underfill và chênh lệch recall |
-| Backend migration | Cùng query set chạy trên hai adapter | So sánh semantics, kết quả và hiệu năng |
+| Right tenant | Two tenants with similar content | Returns only chunks belonging to the current tenant |
+| ACL | Two groups with different permissions | Returns zero chunks outside allowed groups |
+| Status | Contains `PUBLISHED`, `DRAFT`, `WITHDRAWN` | Returns only policy-permitted statuses |
+| Validity | Contains past, current, and future editions | Returns only editions active at `asOf` |
+| Language | Contains `vi-VN`, `vi`, `en-US` | Results obey defined locale and fallback rules |
+| High-selectivity filter | Only a small fraction of the index matches | Measure result count, recall, and latency |
+| TopK | Many eligible chunks exist | Returns at most K closest chunks within the valid set |
+| Threshold | All results fall below threshold | Returns empty list without auto-relaxing conditions |
+| Missing field | Chunk lacks required metadata | Ingestion blocked or chunk excluded from retrieval |
+| Post-filter | Compare native pre-filter vs post-topK filter | Detect underfill and recall gaps |
+| Backend migration | Same query set run across two adapters | Compare semantics, results, and performance |
 
-Các chỉ số cần theo dõi:
+Metrics to monitor:
 
-- `Recall@K` và `Precision@K` trên tập tài liệu đã lọc.
-- Tỷ lệ truy vấn trả đủ K, trả ít hơn K và không có kết quả.
-- Recall của filtered ANN so với exact search trên cùng tập điều kiện.
-- Độ trễ p50/p95, số ứng viên nội bộ và chi phí truy vấn.
-- Tỷ lệ kết quả bị loại ở bước hậu xử lý và lý do loại.
-- Số trường hợp vi phạm tenant/ACL; mục tiêu phải bằng 0.
+- `Recall@K` and `Precision@K` on the filtered document set.
+- Share of queries returning full K, fewer than K, and zero results.
+- Filtered ANN recall compared against exact search under identical conditions.
+- p50/p95 latency, internal candidate counts, and query cost.
+- Rate of results dropped during post-processing and drop reasons.
+- Tenant/ACL violation count; target must be 0.
 
-Khi đổi vector store hoặc nâng cấp adapter, chạy lại test filter. Một biểu thức portable không đảm bảo mọi backend có cùng hiệu năng, cách xử lý null, kiểu dữ liệu hoặc thứ tự thực thi.
+When changing vector stores or upgrading adapters, re-run filter tests. A portable expression does not guarantee every backend shares identical performance, null handling, data types, or execution order.
 
-## 15. Quan sát pipeline và bảo mật
+## 15. Pipeline Observability and Security
 
-Để điều tra một truy vấn thiếu kết quả hoặc trả nhầm tài liệu, log có cấu trúc nên ghi:
+To investigate queries returning missing or wrong documents, structured logs should record:
 
-- Request ID, backend/adapter và tên index/collection/namespace.
-- `topK`, threshold, filter version hoặc tên policy đã áp dụng.
-- Số tài liệu thỏa filter, số ứng viên tìm được và số kết quả cuối.
-- Thời gian embedding truy vấn, thời gian vector search và thời gian hậu xử lý.
-- Loại filter (tenant, ACL, status, language, date) và trạng thái thực thi, không nhất thiết ghi giá trị nhạy cảm.
-- ID chunk và source reference ở mức được phép để kiểm tra citation.
+- Request ID, backend/adapter, and index/collection/namespace name.
+- `topK`, threshold, filter version, or applied policy name.
+- Eligible document count, candidate count found, and final result count.
+- Query embedding duration, vector search duration, and post-processing duration.
+- Filter categories (tenant, ACL, status, language, date) and execution status, without necessarily logging sensitive values.
+- Chunk IDs and permitted source references for citation verification.
 
-Không log raw access token, thông tin cá nhân hoặc toàn bộ nội dung chunk. Không đưa giá trị tenant/ACL có cardinality cao vào metric label; dùng trace/log có kiểm soát. Bảo đảm filter được tạo ở server sau khi xác thực và không cho mô hình tự quyết định tenant hoặc quyền truy cập.
+Never log raw access tokens, personal data, or full chunk contents. Avoid placing high-cardinality tenant/ACL values in metric labels; use controlled traces/logs instead. Ensure filters are constructed server-side after authentication and never let the model decide tenant or access permissions.
 
-Nếu hệ thống dùng một vector index chung cho nhiều tenant, phải áp dụng filter tenant trên mọi truy vấn, kể cả truy vấn fallback, rerank hoặc MMR. Với yêu cầu cách ly cao, cân nhắc namespace, partition, collection hoặc index riêng cho từng tenant. Filter metadata là một lớp kiểm soát truy xuất; nó không thay thế authorization ở API tải tài liệu nguồn.
+If the system shares a single vector index across multiple tenants, apply the tenant filter on every query—including fallback, rerank, or MMR queries. For strict isolation needs, consider separate namespaces, partitions, collections, or indexes per tenant. Metadata filtering is a retrieval control layer; it does not replace authorization on source-document download APIs.
 
-## 16. Quy trình triển khai trong Spring AI RAG
+## 16. Implementation Workflow in Spring AI RAG
 
-1. Xác định các điều kiện cứng và mềm cho từng loại câu hỏi.
-2. Chuẩn hóa metadata trên mọi chunk trước khi ghi vector store.
-3. Thiết kế schema/index cho field cần lọc theo backend.
-4. Lấy tenant và quyền từ security context, không nhận từ nội dung người dùng.
-5. Tạo `Filter.Expression` bằng DSL và ghép vào `SearchRequest` cùng `topK` và threshold.
-6. Kiểm tra backend có thực thi filter trong search hay post-filter; dùng native query/partition khi cần bảo đảm prefilter.
-7. Đo filtered recall, số kết quả, latency và chi phí trên tập câu hỏi đại diện.
-8. Thiết kế fallback chỉ cho điều kiện mềm; không nới điều kiện bảo mật.
-9. Kiểm tra lại citation và quyền truy cập khi mở tài liệu nguồn.
-10. Chạy integration test sau mỗi lần đổi adapter, schema, index hoặc phiên bản Spring AI.
+1. Identify hard and soft conditions for each question category.
+2. Normalize metadata across every chunk before writing to the vector store.
+3. Design backend schemas/indexes for filterable fields.
+4. Obtain tenant and permissions from the security context, never from user content.
+5. Build `Filter.Expression` via the DSL and pass it into `SearchRequest` with `topK` and threshold.
+6. Verify whether the backend executes filters in-search or post-filter; use native queries/partitions when pre-filtering must be guaranteed.
+7. Measure filtered recall, result counts, latency, and cost on a representative question set.
+8. Design fallbacks strictly for soft conditions; never relax security constraints.
+9. Re-verify citations and access permissions when opening source documents.
+10. Run integration tests after every adapter, schema, index, or Spring AI version change.
 
-Truy xuất có điều kiện giúp hệ thống chọn bằng chứng trong đúng phạm vi dữ liệu và quyền truy cập. Khi filter được áp dụng đúng trước bước chọn topK theo semantics của backend, Spring AI RAG có thể giảm nhiễu, tránh underfill do post-filter, giữ ranh giới tenant và đưa ngữ cảnh phù hợp hơn vào mô hình.
+Conditional retrieval helps the system select evidence within the right data scope and access boundaries. When filters are enforced prior to topK selection per backend semantics, Spring AI RAG can reduce noise, prevent post-filter underfill, preserve tenant boundaries, and supply cleaner context to the model.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI 2.1.0 — Vector Databases](https://docs.spring.io/spring-ai/reference/api/vectordbs.html): `SearchRequest`, `topK`, similarity threshold và metadata filter DSL.
-- [Spring AI 2.1.x — SearchRequest API](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/vectorstore/SearchRequest.html): default topK, threshold và filter expression.
-- [Spring AI 2.1.x — FilterExpressionBuilder API](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/vectorstore/filter/FilterExpressionBuilder.html): các phép so sánh và kết hợp biểu thức filter.
+- [Spring AI 2.1.0 — Vector Databases](https://docs.spring.io/spring-ai/reference/api/vectordbs.html): `SearchRequest`, `topK`, similarity threshold, and metadata filter DSL.
+- [Spring AI 2.1.x — SearchRequest API](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/vectorstore/SearchRequest.html): default topK, threshold, and filter expression.
+- [Spring AI 2.1.x — FilterExpressionBuilder API](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/vectorstore/filter/FilterExpressionBuilder.html): comparison operators and filter expression composition.
 - [Spring AI — PGVector](https://docs.spring.io/spring-ai/reference/api/vectordbs/pgvector.html): metadata JSON path filter.
-- [pgvector — Filtering](https://github.com/pgvector/pgvector#filtering): filter với approximate index và iterative index scans.
-- [Spring AI — Qdrant](https://docs.spring.io/spring-ai/reference/api/vectordbs/qdrant.html) và [Qdrant — Vector Search Filtering](https://qdrant.tech/documentation/search-design/vector-search-filtering/): payload filter, payload index và filter-aware HNSW.
-- [Spring AI — Redis](https://docs.spring.io/spring-ai/reference/api/vectordbs/redis.html) và [Redis — Query Syntax](https://redis.io/docs/latest/develop/ai/search-and-query/advanced-concepts/query_syntax/): filter kết hợp KNN.
-- [Spring AI — Elasticsearch](https://docs.spring.io/spring-ai/reference/api/vectordbs/elasticsearch.html) và [Elasticsearch — kNN Filter](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-knn-query): pre-filter và post-filter.
-- [Spring AI — OpenSearch](https://docs.spring.io/spring-ai/reference/api/vectordbs/opensearch.html) và [OpenSearch — k-NN Filtering](https://docs.opensearch.org/latest/vector-search/filter-search-knn/post-filtering/): filter trong truy vấn k-NN và post-filter.
-- [Spring AI — MongoDB Atlas](https://docs.spring.io/spring-ai/reference/api/vectordbs/mongodb.html) và [MongoDB — Vector Search Filter](https://www.mongodb.com/docs/atlas/atlas-search/operators-collectors/vectorsearch/): metadata fields và pre-filter.
-- [Spring AI — Chroma](https://docs.spring.io/spring-ai/reference/api/vectordbs/chroma.html), [Pinecone](https://docs.spring.io/spring-ai/reference/api/vectordbs/pinecone.html), [Typesense](https://docs.spring.io/spring-ai/reference/api/vectordbs/typesense.html), [Milvus](https://docs.spring.io/spring-ai/reference/api/vectordbs/milvus.html), [Cassandra](https://docs.spring.io/spring-ai/reference/api/vectordbs/apache-cassandra.html), [MariaDB](https://docs.spring.io/spring-ai/reference/api/vectordbs/mariadb.html), [Neo4j](https://docs.spring.io/spring-ai/reference/api/vectordbs/neo4j.html) và [Couchbase](https://docs.spring.io/spring-ai/reference/api/vectordbs/couchbase.html): cú pháp metadata filter theo adapter.
+- [pgvector — Filtering](https://github.com/pgvector/pgvector#filtering): filtering with approximate indexes and iterative index scans.
+- [Spring AI — Qdrant](https://docs.spring.io/spring-ai/reference/api/vectordbs/qdrant.html) and [Qdrant — Vector Search Filtering](https://qdrant.tech/documentation/search-design/vector-search-filtering/): payload filters, payload indexes, and filter-aware HNSW.
+- [Spring AI — Redis](https://docs.spring.io/spring-ai/reference/api/vectordbs/redis.html) and [Redis — Query Syntax](https://redis.io/docs/latest/develop/ai/search-and-query/advanced-concepts/query_syntax/): filters combined with KNN.
+- [Spring AI — Elasticsearch](https://docs.spring.io/spring-ai/reference/api/vectordbs/elasticsearch.html) and [Elasticsearch — kNN Filter](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-knn-query): pre-filter and post-filter.
+- [Spring AI — OpenSearch](https://docs.spring.io/spring-ai/reference/api/vectordbs/opensearch.html) and [OpenSearch — k-NN Filtering](https://docs.opensearch.org/latest/vector-search/filter-search-knn/post-filtering/): k-NN query filtering and post-filtering.
+- [Spring AI — MongoDB Atlas](https://docs.spring.io/spring-ai/reference/api/vectordbs/mongodb.html) and [MongoDB — Vector Search Filter](https://www.mongodb.com/docs/atlas/atlas-search/operators-collectors/vectorsearch/): metadata fields and pre-filter.
+- [Spring AI — Chroma](https://docs.spring.io/spring-ai/reference/api/vectordbs/chroma.html), [Pinecone](https://docs.spring.io/spring-ai/reference/api/vectordbs/pinecone.html), [Typesense](https://docs.spring.io/spring-ai/reference/api/vectordbs/typesense.html), [Milvus](https://docs.spring.io/spring-ai/reference/api/vectordbs/milvus.html), [Cassandra](https://docs.spring.io/spring-ai/reference/api/vectordbs/apache-cassandra.html), [MariaDB](https://docs.spring.io/spring-ai/reference/api/vectordbs/mariadb.html), [Neo4j](https://docs.spring.io/spring-ai/reference/api/vectordbs/neo4j.html), and [Couchbase](https://docs.spring.io/spring-ai/reference/api/vectordbs/couchbase.html): per-adapter metadata filter syntax.

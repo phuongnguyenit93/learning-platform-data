@@ -1,150 +1,150 @@
-# Hiệu chỉnh topK và ngưỡng tương đồng bằng dữ liệu đánh giá
+# Tuning topK and Similarity Threshold Using Evaluation Data
 
-Một truy vấn vector thường trả về danh sách document được xếp theo mức tương đồng. Hai tham số ảnh hưởng trực tiếp tới danh sách này là `topK` — số kết quả tối đa cần lấy — và `similarityThreshold` — ngưỡng điểm tương đồng tối thiểu để giữ kết quả. Chọn `topK` quá nhỏ có thể bỏ sót bằng chứng; chọn quá lớn đưa nhiều đoạn nhiễu vào context và tăng chi phí token. Đặt threshold quá thấp giữ cả kết quả không liên quan; đặt quá cao khiến truy xuất thiếu hoặc trả danh sách rỗng.
+A vector query typically returns a list of documents ranked by similarity. Two parameters directly control this list: `topK`—the maximum number of results to fetch—and `similarityThreshold`—the minimum similarity score required to retain a result. Choosing `topK` too small risks missing evidence; choosing it too large introduces noisy passages into the context and increases token cost. Setting the threshold too low admits irrelevant results; setting it too high causes under-retrieval or empty result sets.
 
-Với **SPRING_AI_EMBEDDINGS_VECTOR_STORE**, không nên chọn hai tham số này chỉ bằng cảm giác hoặc sao chép một con số phổ biến. Cần có tập truy vấn đại diện, nhãn liên quan (relevance judgments), metric đánh giá và thử nghiệm nhiều cấu hình. Sau đó chọn cấu hình cân bằng độ bao phủ, độ chính xác, thứ hạng, độ trễ và ngân sách context theo mục tiêu của ứng dụng.
+With **SPRING_AI_EMBEDDINGS_VECTOR_STORE**, these two parameters should not be chosen by intuition or copied from a popular default. You need a representative query set, relevance judgments, evaluation metrics, and experiments across multiple configurations. Then select a configuration that balances coverage, precision, ranking quality, latency, and context budget according to your application's goals.
 
-## 1. Vai trò của topK và similarity threshold
+## 1. Roles of topK and similarity threshold
 
-`topK` xác định số document tối đa mà vector store được yêu cầu trả về cho một truy vấn. Nếu `topK = 5`, hệ thống chỉ xét tối đa năm kết quả đầu tiên theo thứ hạng similarity. Kết quả thực tế có thể ít hơn do filter metadata, threshold hoặc collection không có đủ point phù hợp.
+`topK` specifies the maximum number of documents requested from the vector store for a query. If `topK = 5`, the system considers at most the top five results by similarity rank. The actual returned count can be fewer due to metadata filters, thresholds, or insufficient matching points in the collection.
 
-`similarityThreshold` là ngưỡng điểm similarity tối thiểu. Trong Spring AI 2.1.x, `SearchRequest.Builder.similarityThreshold(double)` nhận giá trị từ `0.0` đến `1.0`; chỉ document có score bằng hoặc lớn hơn ngưỡng mới được giữ. `0.0` tắt lọc theo threshold và chấp nhận mọi score; `1.0` yêu cầu exact match theo semantics của score. `SearchRequest` mặc định dùng `topK = 4` và threshold `0.0`.
+`similarityThreshold` is the minimum similarity score cutoff. In Spring AI 2.1.x, `SearchRequest.Builder.similarityThreshold(double)` accepts values from `0.0` to `1.0`; only documents with a score greater than or equal to the threshold are kept. `0.0` disables threshold filtering and accepts all scores; `1.0` requires an exact match under the score semantics. `SearchRequest` defaults to `topK = 4` and threshold `0.0`.
 
-Hai tham số giải quyết hai vấn đề khác nhau:
+The two parameters address two different questions:
 
-| Tham số | Câu hỏi | Tác động |
+| Parameter | Question | Impact |
 |---|---|---|
-| `topK` | Cần xem xét bao nhiêu kết quả đứng đầu? | Điều khiển độ rộng danh sách ứng viên và số context có thể nhận |
-| `similarityThreshold` | Kết quả có đủ gần để chấp nhận không? | Loại document có score thấp hơn ngưỡng |
+| `topK` | How many top results should be considered? | Controls candidate list width and maximum context volume |
+| `similarityThreshold` | Is a result close enough to accept? | Filters out documents scoring below the cutoff |
 
-`topK` không có nghĩa mọi kết quả đều liên quan. `similarityThreshold` cũng không thể tìm lại tài liệu phù hợp nằm ngoài topK. Vì vậy phải hiệu chỉnh hai tham số cùng nhau trên cùng tập đánh giá.
+`topK` does not guarantee every returned result is relevant. Likewise, `similarityThreshold` cannot recover relevant documents falling outside `topK`. Both parameters must therefore be tuned together on the same evaluation set.
 
-## 2. Hiểu score trước khi đặt ngưỡng
+## 2. Understanding scores before setting a threshold
 
-Spring AI biểu diễn mức liên quan của document qua `Document.getScore()`, trả về `Double` có thể null nếu store không cung cấp score. Với các implementation chuẩn hóa score, giá trị lớn hơn biểu thị document gần truy vấn hơn. Ví dụ PgVector trong Spring AI 2.1 chuyển distance thành score theo công thức `1.0 - distance`.
+Spring AI exposes a document's relevance score via `Document.getScore()`, which returns a `Double` that may be null if the store does not supply scores. In implementations that normalize scores, larger values indicate closer matches to the query. For example, PgVector in Spring AI 2.1 converts distance to score using `1.0 - distance`.
 
-Không nên coi score là xác suất tài liệu đúng hoặc xác suất câu trả lời đúng. Score phụ thuộc embedding model, distance metric, cách backend chuẩn hóa và implementation của vector store. Một score `0.78` ở một backend/model không nhất thiết tương đương `0.78` ở backend/model khác. Sau khi đổi embedding model, dimensions, distance metric hoặc vector store, cần đánh giá lại threshold.
+Do not interpret a score as the probability that a document is right or that an answer is correct. Scores depend on the embedding model, distance metric, backend normalization, and vector store implementation. A score of `0.78` on one backend/model is not necessarily equivalent to `0.78` on another. Whenever you change embedding models, dimensions, distance metrics, or vector stores, re-evaluate the threshold.
 
-Trong Spring AI 2.1.x, threshold của `SearchRequest` được áp dụng như bước hậu xử lý ở phía client theo API documentation. Nghĩa là store lấy danh sách ứng viên theo `topK`, sau đó threshold loại những kết quả không đạt. Nếu `topK = 5` và chỉ hai document đạt threshold, request trả hai kết quả; không tự động truy vấn thêm để lấp đầy năm vị trí. Threshold cũng không thay thế metadata filter được thực thi ở backend.
+In Spring AI 2.1.x, the `SearchRequest` threshold is applied as a client-side post-processing step per the API documentation. That means the store retrieves candidates up to `topK`, and then the threshold discards entries that fall short. If `topK = 5` and only two documents pass the threshold, the request returns two results; it does not automatically issue another query to backfill five slots. Thresholding also does not replace backend-enforced metadata filters.
 
-## 3. Xây dựng tập dữ liệu đánh giá
+## 3. Building an evaluation dataset
 
-Một tập đánh giá (evaluation set) gồm các truy vấn đại diện cho cách người dùng thực sự tìm kiếm và các nhãn cho biết document nào liên quan tới từng truy vấn. Tập này thường được gọi là *golden set* hoặc *test collection*.
+An evaluation set consists of queries representing how real users search, paired with labels indicating which documents are relevant to each query. This is often called a *golden set* or *test collection*.
 
-Mỗi truy vấn cần có:
+Each query should include:
 
-- Nội dung query nguyên bản, không sửa để phù hợp với retriever.
-- Ngữ cảnh nghiệp vụ cần thiết như tenant, quyền truy cập hoặc filter metadata.
-- Danh sách document/chunk có liên quan.
-- Mức độ liên quan của từng document nếu dùng graded relevance.
-- Nhóm truy vấn để phân tích riêng, ví dụ FAQ, quy trình, chính sách, câu hỏi nhiều bước hoặc câu hỏi không có đáp án trong corpus.
+- Original query text, never edited to suit the retriever.
+- Required business context such as tenant, access permissions, or metadata filters.
+- List of relevant documents/chunks.
+- Degree of relevance per document if using graded relevance.
+- Query category for segmented analysis, such as FAQ, procedures, policies, multi-step questions, or questions with no answer in the corpus.
 
-Ví dụ cấu trúc dữ liệu đánh giá dạng JSONL:
+Example evaluation dataset in JSONL format:
 
 ```json
-{"queryId":"q-001","query":"Nhân viên cần gửi yêu cầu nghỉ phép trước bao lâu?","tenantId":"acme","relevant":{"leave-policy-chunk-03":3,"leave-faq-chunk-02":2,"manager-guide-chunk-11":1}}
-{"queryId":"q-002","query":"Ai phê duyệt yêu cầu truy cập dữ liệu khách hàng?","tenantId":"acme","relevant":{"data-access-policy-07":3,"security-roles-04":2}}
-{"queryId":"q-003","query":"Công ty có hỗ trợ thuê du thuyền cá nhân không?","tenantId":"acme","relevant":{}}
+{"queryId":"q-001","query":"How far in advance must employees submit a leave request?","tenantId":"acme","relevant":{"leave-policy-chunk-03":3,"leave-faq-chunk-02":2,"manager-guide-chunk-11":1}}
+{"queryId":"q-002","query":"Who approves customer data access requests?","tenantId":"acme","relevant":{"data-access-policy-07":3,"security-roles-04":2}}
+{"queryId":"q-003","query":"Does the company subsidize private yacht rentals?","tenantId":"acme","relevant":{}}
 ```
 
-Có thể dùng mức liên quan 0–3:
+You can use a 0–3 relevance scale:
 
-| Nhãn | Ý nghĩa |
+| Label | Meaning |
 |---:|---|
-| 0 | Không liên quan hoặc sai nội dung |
-| 1 | Có liên quan một phần, cung cấp bối cảnh phụ |
-| 2 | Liên quan rõ, hỗ trợ trả lời một phần |
-| 3 | Rất liên quan, trực tiếp chứa bằng chứng cần thiết |
+| 0 | Not relevant or wrong content |
+| 1 | Weakly relevant, provides secondary background |
+| 2 | Clearly relevant, supports answering part of the query |
+| 3 | Highly relevant, directly contains the required evidence |
 
-Query thứ ba là ví dụ *no-answer query*: corpus hiện không có bằng chứng phù hợp. Loại query này rất quan trọng khi hiệu chỉnh threshold vì retriever phải có khả năng trả ít hoặc không trả kết quả thay vì luôn chọn một document gần nhất dù nó không liên quan.
+The third query is an example of a *no-answer query*: the corpus currently holds no supporting evidence. This query type is essential when tuning thresholds because the retriever must be able to return fewer or zero results rather than always picking the nearest document even when it is irrelevant.
 
-## 4. Chọn query đại diện và tránh leakage
+## 4. Choosing representative queries and preventing leakage
 
-Tập đánh giá nên phản ánh độ đa dạng của workload production:
+The evaluation set should reflect production workload diversity:
 
-- Câu hỏi ngắn, dài, dùng từ đồng nghĩa, viết tắt hoặc có lỗi chính tả.
-- Câu hỏi yêu cầu một fact và câu hỏi cần tổng hợp nhiều đoạn.
-- Câu hỏi về tài liệu mới, cũ, đã hết hiệu lực hoặc nhiều phiên bản.
-- Query có metadata filter như tenant, loại tài liệu, trạng thái hoặc thời gian.
-- Query có rất ít bằng chứng và query có nhiều bằng chứng liên quan.
-- Query không có đáp án trong corpus.
+- Short and long questions, synonyms, abbreviations, or typos.
+- Single-fact questions and questions requiring synthesis across multiple passages.
+- Questions about current, legacy, expired, or multi-versioned documents.
+- Queries with metadata filters such as tenant, document type, status, or time range.
+- Queries with scarce evidence and queries with many relevant pieces of evidence.
+- Queries with no answer in the corpus.
 
-Không chỉ lấy những truy vấn mà hệ thống hiện tại trả lời tốt. Nếu chỉ đánh giá trên các query dễ, metric sẽ cao nhưng không phản ánh trường hợp khó. Có thể lấy query từ log đã ẩn danh, câu hỏi hỗ trợ, test nghiệp vụ và câu hỏi do chuyên gia tạo.
+Do not collect only queries the current system answers well. Evaluating only on easy queries yields inflated metrics that miss difficult cases. You can draw queries from anonymized logs, support tickets, business test suites, and expert-authored scenarios.
 
-Chia dữ liệu thành các phần:
+Split the dataset into partitions:
 
-| Phần | Mục đích | Cách sử dụng |
+| Split | Purpose | Usage |
 |---|---|---|
-| Development/tuning | Thử nhiều cấu hình `topK` và threshold | Dùng để tìm vùng tham số tốt |
-| Validation | Chọn cấu hình cuối và kiểm tra ổn định | Không dùng để liên tục sửa theo từng query |
-| Test holdout | Ước lượng hiệu năng cuối | Chỉ mở sau khi đã khóa cấu hình |
+| Development/tuning | Test multiple `topK` and threshold configurations | Used to locate promising parameter regions |
+| Validation | Pick the final configuration and verify stability | Not used for iterative per-query tweaking |
+| Test holdout | Estimate final performance | Opened only after locking configuration |
 
-Nếu query hoặc document của cùng một tình huống xuất hiện ở cả tuning và test, kết quả có thể bị lạc quan. Khi có thể, chia theo thời gian, nhóm tài liệu hoặc nhóm nghiệp vụ để giảm rò rỉ thông tin.
+If queries or documents from the same scenario appear in both tuning and test splits, metrics can become overly optimistic. When possible, split by time, document group, or business domain to reduce information leakage.
 
-## 5. Tạo relevance judgments đáng tin cậy
+## 5. Creating reliable relevance judgments
 
-Relevance judgment (qrels) là nhãn chuẩn dùng để so sánh kết quả retrieval với điều người dùng thực sự cần. Nhãn nên được xác định bởi người hiểu nghiệp vụ và dựa trên nội dung tài liệu, không dựa vào score của retriever đang được đánh giá.
+Relevance judgments (qrels) are the ground truth used to compare retrieval outputs against what users actually need. Labels should be assigned by domain-knowledgeable reviewers based on document content, not on scores from the retriever being evaluated.
 
-Quy trình gợi ý:
+Recommended workflow:
 
-1. Xác định một tập query độc lập.
-2. Thu thập candidate documents từ nhiều nguồn: lexical search, vector search với topK rộng, tài liệu do chuyên gia chỉ định và kết quả hiện hành.
-3. Ẩn thông tin về thứ hạng/score của hệ thống đang đánh giá khi người gán nhãn xem nội dung.
-4. Gán mức liên quan theo rubric thống nhất.
-5. Cho hai người đánh giá độc lập một phần dữ liệu và phân xử các trường hợp bất đồng.
-6. Lưu version của qrels cùng corpus snapshot và quy tắc gán nhãn.
+1. Define an independent query set.
+2. Gather candidate documents from multiple sources: lexical search, broad-`topK` vector search, expert-nominated documents, and current production outputs.
+3. Hide ranking/score details from the system under evaluation while annotators review content.
+4. Assign relevance grades using a consistent rubric.
+5. Have two independent annotators label a subset of data and adjudicate disagreements.
+6. Version qrels alongside the corpus snapshot and labeling rules.
 
-Nếu qrels bỏ sót tài liệu liên quan, Recall@k bị đánh giá thấp hoặc thứ hạng bị đánh giá sai. Do đó, khi một cấu hình mới tìm ra tài liệu liên quan chưa có trong qrels, cần xem xét cập nhật nhãn qua quy trình review độc lập, không tự động coi kết quả mới là đúng.
+If qrels omit relevant documents, Recall@k will be underestimated or rankings misjudged. Therefore, when a new configuration surfaces relevant documents missing from qrels, review and update labels through an independent review process instead of automatically assuming new outputs are right.
 
-## 6. Các metric cần dùng
+## 6. Metrics to use
 
-Không có một metric duy nhất mô tả toàn bộ chất lượng retrieval. Nên kết hợp metric về độ chính xác, độ bao phủ và thứ hạng.
+No single metric captures full retrieval quality. Combine accuracy, coverage, and ranking metrics.
 
 ### Precision@k
 
-Precision@k đo tỷ lệ kết quả liên quan trong k vị trí đầu:
+Precision@k measures the fraction of relevant results in the first k positions:
 
 \[
 Precision@k = \frac{|R_k \cap Rel|}{k}
 \]
 
-Trong đó `R_k` là tập kết quả top-k, `Rel` là tập document được gán nhãn liên quan. Precision cao nghĩa là danh sách có ít kết quả nhiễu. Với phép đo cố định k, nếu threshold khiến chỉ trả hai kết quả trong khi k = 5, ba vị trí còn thiếu được tính là không có kết quả liên quan; cần giữ cùng một quy ước khi so sánh các cấu hình.
+Where `R_k` is the top-k result set and `Rel` is the set of documents labeled relevant. High precision means low noise in the list. Under a fixed-k convention, if thresholding returns only two results when k = 5, the three empty slots count as non-relevant; apply one consistent convention across all configuration comparisons.
 
 ### Recall@k
 
-Recall@k đo tỷ lệ tài liệu liên quan đã tìm thấy trong top-k:
+Recall@k measures the fraction of relevant documents found within the top-k:
 
 \[
 Recall@k = \frac{|R_k \cap Rel|}{|Rel|}
 \]
 
-Recall cao nghĩa là retriever bỏ sót ít bằng chứng đã biết. Metric này quan trọng khi câu trả lời cần nhiều nguồn hoặc nhiều đoạn để đầy đủ.
+High recall means the retriever misses little known evidence. This metric is crucial when answers require multiple sources or passages for completeness.
 
 ### HitRate@k
 
-HitRate@k đo tỷ lệ query có ít nhất một kết quả liên quan trong top-k:
+HitRate@k measures the proportion of queries with at least one relevant result in the top-k:
 
 \[
 HitRate@k = \frac{1}{|Q|}\sum_{q \in Q} \mathbb{1}[R_{q,k} \cap Rel_q \neq \emptyset]
 \]
 
-Metric này hữu ích khi chỉ cần biết mỗi câu hỏi có tìm được ít nhất một bằng chứng hay không.
+This metric is useful when you only need to know whether each question found at least one piece of evidence.
 
 ### Mean Reciprocal Rank (MRR)
 
-MRR đánh giá vị trí của kết quả liên quan đầu tiên:
+MRR evaluates the position of the first relevant result:
 
 \[
 MRR = \frac{1}{|Q|}\sum_{q \in Q}\frac{1}{rank_q}
 \]
 
-`rank_q` là vị trí của document liên quan đầu tiên; nếu không tìm thấy kết quả liên quan, reciprocal rank của query đó bằng 0. MRR cao nghĩa là người dùng thường thấy một kết quả hữu ích sớm.
+`rank_q` is the position of the first relevant document; if none is found, the query's reciprocal rank is 0. High MRR means users typically encounter a useful result early.
 
-Với query không có tài liệu liên quan (`|Rel| = 0`), Recall@k không xác định vì mẫu số bằng 0. MRR thường được quy ước bằng 0 khi không có kết quả liên quan, nhưng nhóm no-answer vẫn cần được báo cáo riêng vì mục tiêu ở đây là từ chối đúng, không phải tìm thấy một tài liệu. Không gán Recall = 1 hoặc loại query này âm thầm. Hãy đo riêng false-positive rate, tỷ lệ trả rỗng đúng và tỷ lệ hệ thống abstain trên nhóm no-answer.
+For queries with no relevant documents (`|Rel| = 0`), Recall@k is undefined because the denominator is 0. MRR is conventionally 0 when no relevant result exists, yet the no-answer group must still be reported separately since its goal is proper refusal rather than finding a document. Never set Recall = 1 or silently drop these queries. Measure false-positive rate, true empty-result rate, and system abstention rate separately on the no-answer group.
 
 ### nDCG@k
 
-nDCG@k đánh giá thứ hạng khi mỗi document có mức liên quan khác nhau. Một document rất hữu ích ở vị trí đầu được thưởng nhiều hơn một document chỉ liên quan một phần hoặc nằm ở cuối danh sách.
+nDCG@k evaluates ranking when documents carry varying degrees of relevance. A highly useful document near the top earns more credit than a partially relevant one or one near the bottom.
 
 \[
 DCG@k = \sum_{i=1}^{k}\frac{2^{rel_i}-1}{\log_2(i+1)}
@@ -154,11 +154,11 @@ DCG@k = \sum_{i=1}^{k}\frac{2^{rel_i}-1}{\log_2(i+1)}
 nDCG@k = \frac{DCG@k}{IDCG@k}
 \]
 
-`rel_i` là nhãn liên quan của kết quả tại vị trí i; `IDCG@k` là DCG lý tưởng khi sắp xếp các tài liệu theo nhãn tốt nhất. nDCG nằm trong khoảng 0 đến 1; càng gần 1, thứ hạng càng gần lý tưởng.
+`rel_i` is the relevance grade of the result at rank i; `IDCG@k` is the ideal DCG obtained by sorting documents by their best possible grades. nDCG lies between 0 and 1; closer to 1 indicates ranking closer to ideal.
 
-## 7. Tính metric bằng một ví dụ
+## 7. Worked example computing metrics
 
-Giả sử query có bốn document liên quan, với mức liên quan:
+Suppose a query has four relevant documents with relevance grades:
 
 | Document | Relevance |
 |---|---:|
@@ -167,7 +167,7 @@ Giả sử query có bốn document liên quan, với mức liên quan:
 | `doc-C` | 1 |
 | `doc-D` | 1 |
 
-Retriever trả về top-5 theo thứ tự:
+The retriever returns the following top-5 order:
 
 | Rank | Document | Relevance |
 |---:|---|---:|
@@ -177,106 +177,106 @@ Retriever trả về top-5 theo thứ tự:
 | 4 | `doc-B` | 2 |
 | 5 | `doc-Z` | 0 |
 
-Kết quả:
+Results:
 
 - `Precision@5 = 2/5 = 0.40`.
 - `Recall@5 = 2/4 = 0.50`.
-- `HitRate@5 = 1` vì có ít nhất một tài liệu liên quan.
-- `MRR = 1/2 = 0.50` vì tài liệu liên quan đầu tiên ở rank 2.
-- `DCG@5 = 7/log2(3) + 3/log2(5) ≈ 5.71`; `IDCG@5 = 7 + 3/log2(3) + 1/log2(4) + 1/log2(5) ≈ 9.82`, do đó `nDCG@5 ≈ 0.58`.
+- `HitRate@5 = 1` because at least one relevant document appeared.
+- `MRR = 1/2 = 0.50` because the first relevant document is at rank 2.
+- `DCG@5 = 7/log2(3) + 3/log2(5) ≈ 5.71`; `IDCG@5 = 7 + 3/log2(3) + 1/log2(4) + 1/log2(5) ≈ 9.82`, hence `nDCG@5 ≈ 0.58`.
 
-Ví dụ cho thấy một truy vấn có thể có HitRate tốt nhưng Precision và Recall vẫn thấp. Chỉ báo cáo “có tìm thấy kết quả” là chưa đủ để đánh giá chất lượng danh sách.
+This example shows a query can have strong HitRate while Precision and Recall remain low. Reporting only “a result was found” is insufficient to assess list quality.
 
-## 8. Tìm vùng topK phù hợp
+## 8. Finding the right topK range
 
-`topK` quá thấp có thể cắt mất tài liệu liên quan trước khi threshold được áp dụng. `topK` quá cao tăng số candidate cần xử lý, số token đưa vào prompt và khả năng context chứa đoạn trùng lặp hoặc nhiễu.
+Setting `topK` too low can cut off relevant documents before thresholding even runs. Setting `topK` too high increases candidates to process, prompt token count, and risk of duplicate or noisy context passages.
 
-Hãy thử một dải giá trị phù hợp với context budget và workload, ví dụ:
+Test a range suited to your context budget and workload, for example:
 
 ```text
 topK ∈ {2, 3, 5, 8, 10, 15, 20}
 ```
 
-Đây là dải thử nghiệm minh họa, không phải giá trị khuyến nghị cố định. Với mỗi giá trị, đo ít nhất:
+This is an illustrative sweep range, not a fixed recommendation. For each value, measure at least:
 
-- Recall@k và HitRate@k để biết độ bao phủ.
-- Precision@k và nDCG@k để biết chất lượng và thứ hạng.
-- Số document thực tế trả về sau threshold.
-- Tổng token của context và độ trễ retrieval.
-- Tỷ lệ query trả rỗng hoặc chỉ có kết quả không liên quan.
+- Recall@k and HitRate@k for coverage.
+- Precision@k and nDCG@k for quality and ranking.
+- Actual document count returned after thresholding.
+- Total context tokens and retrieval latency.
+- Rate of queries returning empty or containing only irrelevant results.
 
-Nếu dùng reranker, `topK` của vector search thường là candidate pool đầu vào cho reranker. Khi đó cần phân biệt `candidateK` với `finalK`: lấy đủ candidate để reranker có cơ hội tìm bằng chứng tốt, sau đó chỉ đưa một số nhỏ kết quả đã xếp hạng lại vào prompt. Đừng đánh giá `candidateK` như số document cuối cùng gửi cho LLM.
+If using a reranker, vector search `topK` typically serves as the input candidate pool to the reranker. Distinguish `candidateK` from `finalK`: fetch enough candidates so the reranker can find strong evidence, then pass only a small number of reranked items into the prompt. Do not treat `candidateK` as the final document count sent to the LLM.
 
-## 9. Hiệu chỉnh similarity threshold
+## 9. Tuning the similarity threshold
 
-Threshold tạo một cổng chấp nhận kết quả. Tăng threshold thường giảm số document trả về và có thể tăng Precision; đồng thời Recall có thể giảm nếu loại nhầm các đoạn có score vừa phải nhưng vẫn hữu ích.
+The threshold acts as an acceptance gate. Raising the threshold generally reduces returned document counts and can improve Precision; at the same time, Recall can drop if moderately scored yet useful passages are filtered out.
 
-Thử một dải threshold trên tập tuning, ví dụ:
+Sweep a range of thresholds on the tuning set, for example:
 
 ```text
 threshold ∈ {0.00, 0.50, 0.55, 0.60, 0.65, 0.70, 0.75, 0.80, 0.85, 0.90}
 ```
 
-Không coi `0.70` hoặc `0.80` là ngưỡng phổ quát. Ngưỡng tốt phụ thuộc model embedding, metric, corpus, chất lượng chunk, ngôn ngữ, loại query, filter và cách backend chuẩn hóa score.
+Do not treat `0.70` or `0.80` as a universal cutoff. Good thresholds depend on embedding model, metric, corpus, chunk quality, language, query type, filters, and backend score normalization.
 
-Với mỗi threshold:
+For each threshold:
 
-1. Chạy retrieval cùng corpus snapshot, query set và topK.
-2. Lưu ID, thứ hạng và score của từng document.
-3. Áp dụng threshold theo cùng semantics với production.
-4. Tính Precision@k, Recall@k, MRR, nDCG@k, HitRate@k và tỷ lệ kết quả rỗng.
-5. Phân tích riêng query có đáp án và no-answer query.
-6. Đối chiếu latency và context token budget.
+1. Run retrieval with identical corpus snapshot, query set, and `topK`.
+2. Record IDs, ranks, and scores of each document.
+3. Apply the threshold using exact production semantics.
+4. Compute Precision@k, Recall@k, MRR, nDCG@k, HitRate@k, and empty-result rate.
+5. Analyze answerable queries and no-answer queries separately.
+6. Check latency and context token budget.
 
-Nếu threshold được áp dụng ở client sau khi lấy topK, cần đo số kết quả còn lại sau bước lọc. Một threshold làm Precision tăng nhưng khiến phần lớn query chỉ còn 0–1 document có thể không phù hợp với RAG cần nhiều bằng chứng.
+If thresholding runs client-side after fetching `topK`, measure how many results survive filtering. A threshold that raises Precision while leaving most queries with 0–1 documents may fail RAG tasks needing multiple pieces of evidence.
 
-## 10. Chọn threshold theo mục tiêu nghiệp vụ
+## 10. Choosing thresholds by business objective
 
-Không nên tối ưu threshold bằng cách tối đa hóa một metric duy nhất nếu metric đó không đại diện cho chi phí sai lầm trong ứng dụng.
+Do not tune thresholds by maximizing a single metric if that metric fails to reflect the cost of errors in your application.
 
-| Mục tiêu | Metric ưu tiên | Cách chọn tham số |
+| Objective | Priority metrics | Parameter selection strategy |
 |---|---|---|
-| Không bỏ sót bằng chứng quan trọng | Recall@k, HitRate@k | Chọn K đủ rộng; tránh threshold quá cao |
-| Kết quả ngắn, ít nhiễu | Precision@k, nDCG@k | Tăng threshold có kiểm soát; xem xét reranker |
-| Kết quả hữu ích xuất hiện sớm | MRR, nDCG@k | Cải thiện thứ hạng và chọn K phù hợp |
-| Câu hỏi có thể không có đáp án | No-answer false-positive rate, precision | Hiệu chỉnh threshold và cơ chế abstain |
-| Context có ngân sách token thấp | Recall@k trên finalK, token/query | Chọn candidateK và finalK riêng, loại chunk dư thừa |
-| Tìm kiếm đa tenant hoặc nhiều loại tài liệu | Metric theo từng filter slice | Hiệu chỉnh trên từng nhóm, bảo đảm filter đúng |
+| Avoid missing critical evidence | Recall@k, HitRate@k | Pick sufficiently wide K; avoid overly high threshold |
+| Concise results with low noise | Precision@k, nDCG@k | Raise threshold carefully; consider a reranker |
+| Useful result appears early | MRR, nDCG@k | Improve ranking and pick appropriate K |
+| Questions may be unanswerable | No-answer false-positive rate, precision | Calibrate threshold and abstention mechanism |
+| Tight context token budget | Recall@k at `finalK`, tokens/query | Tune `candidateK` and `finalK` separately, drop redundant chunks |
+| Multi-tenant or multi-document-type search | Per-filter-slice metrics | Tune per slice, ensure accurate filtering |
 
-Trong hệ thống RAG, thường ưu tiên recall ở candidate retrieval để không bỏ lỡ bằng chứng, sau đó dùng reranking, deduplication và context selection để giữ precision ở danh sách cuối. Tuy nhiên, nếu tài liệu nhạy cảm hoặc việc đưa nội dung sai vào context có hậu quả lớn, cần ưu tiên precision và kiểm soát no-answer chặt hơn.
+In RAG systems, teams often prioritize recall during candidate retrieval to avoid missing evidence, then apply reranking, deduplication, and context selection to preserve precision in the final list. However, when documents are sensitive or feeding wrong context carries high risk, prioritize precision and tighten no-answer controls.
 
-## 11. Đánh giá no-answer và khả năng từ chối
+## 11. Evaluating no-answer and abstention behavior
 
-Vector search luôn có thể tìm ra một vector gần nhất ngay cả khi corpus không chứa câu trả lời. Do đó, “có kết quả” không đồng nghĩa “có bằng chứng”.
+Vector search can always find a nearest vector even when the corpus contains no answer. Thus, “returning results” does not mean “having evidence.”
 
-Tập đánh giá nên chứa query mà corpus không có đáp án. Với nhóm này, đo:
+The evaluation set should include queries with no answer in the corpus. On this group, measure:
 
-- Tỷ lệ trả ít nhất một document không liên quan.
-- Tỷ lệ threshold loại toàn bộ kết quả.
-- Tỷ lệ hệ thống vẫn sinh câu trả lời khi không có bằng chứng.
-- Tỷ lệ từ chối đúng hoặc chuyển sang yêu cầu làm rõ.
+- Rate of returning at least one irrelevant document.
+- Rate at which the threshold filters out all results.
+- Rate at which the system still generates an answer despite lacking evidence.
+- Rate of proper refusal or fallback to clarification requests.
 
-Có thể định nghĩa `NoAnswerFalsePositiveRate` là số query no-answer trả về ít nhất một document vượt threshold chia cho tổng số query no-answer. `CorrectAbstentionRate` là số query no-answer trả về danh sách rỗng và hệ thống không sinh câu trả lời thiếu căn cứ chia cho tổng số query no-answer. Hãy cố định định nghĩa này trong báo cáo để các lần benchmark dùng cùng quy ước.
+You can define `NoAnswerFalsePositiveRate` as the number of no-answer queries returning at least one document above the threshold divided by total no-answer queries. `CorrectAbstentionRate` is the number of no-answer queries returning an empty list where the system does not generate an unsupported answer divided by total no-answer queries. Lock these definitions in reports so benchmarks follow the same convention.
 
-Threshold có thể hỗ trợ quyết định abstain, nhưng không phải cơ chế phân quyền hoặc kiểm tra sự thật. Ứng dụng cần định nghĩa rõ khi nào trả “không tìm thấy tài liệu đủ liên quan”, khi nào yêu cầu người dùng làm rõ và khi nào chuyển sang nguồn dữ liệu khác.
+Thresholds can assist abstention decisions, but they are neither an authorization mechanism nor a fact-checking tool. Applications must define clearly when to reply “no sufficiently relevant documents found,” when to ask the user for clarification, and when to route to another data source.
 
-## 12. Lưu ý với metadata filter
+## 12. Notes on metadata filters
 
-Kết quả retrieval cần được đánh giá trong điều kiện filter giống production. Ví dụ query của tenant `acme` phải chỉ tìm trong tài liệu mà tenant đó được phép đọc. Nếu đánh giá trên corpus không filter, metric có thể cao nhưng hệ thống production lại thiếu kết quả sau khi áp dụng ACL/tenant filter.
+Retrieval quality must be evaluated under production-like filter conditions. For example, a query from tenant `acme` must search only documents that tenant is allowed to read. Evaluating over an unfiltered corpus can show high metrics while production fails to return results once ACL/tenant filters apply.
 
-Nên báo cáo metric theo từng slice:
+Report metrics broken down by slice:
 
-- Tenant hoặc nhóm quyền.
-- Document type và trạng thái hiệu lực.
-- Query ngắn/dài, tiếng Việt/đa ngôn ngữ.
-- Nguồn mới/cũ và chunk ngắn/dài.
-- Query có một bằng chứng, nhiều bằng chứng và no-answer.
+- Tenant or permission group.
+- Document type and effective status.
+- Short/long queries, Vietnamese/multilingual queries.
+- Old/new sources and short/long chunks.
+- Single-evidence, multi-evidence, and no-answer queries.
 
-Filter sai hoặc quá chặt có thể làm Recall thấp dù embedding model tốt. Vì vậy, tách lỗi metadata/filter khỏi lỗi ranking vector trong phân tích.
+Broken or overly strict filters can depress Recall even with a strong embedding model. Separate metadata/filter defects from vector ranking issues during analysis.
 
-## 13. Dùng SearchRequest trong Spring AI
+## 13. Using SearchRequest in Spring AI
 
-Spring AI cung cấp `SearchRequest` để điều khiển `topK`, `similarityThreshold` và metadata filter. Ví dụ:
+Spring AI provides `SearchRequest` to control `topK`, `similarityThreshold`, and metadata filters. Example:
 
 ```java
 import java.util.List;
@@ -318,13 +318,13 @@ public class EvaluatedRetrievalService {
 }
 ```
 
-Ví dụ trên minh họa các tham số truy xuất. Trong production, giá trị tenant phải được lấy từ principal đã xác thực; `FilterExpressionBuilder` giúp tạo biểu thức có kiểu thay vì nối trực tiếp input chưa tin cậy vào chuỗi filter.
+The example illustrates retrieval parameters. In production, the tenant value must come from an authenticated principal; `FilterExpressionBuilder` builds typed expressions instead of concatenating untrusted input directly into filter strings.
 
-`SearchRequest` hiện có `DEFAULT_TOP_K = 4`, `SIMILARITY_THRESHOLD_ACCEPT_ALL = 0.0` và builder `similarityThresholdAll()` để tắt threshold. Hãy đặt giá trị tường minh trong benchmark để kết quả có thể tái lập, không phụ thuộc default có thể thay đổi giữa phiên bản.
+`SearchRequest` currently defines `DEFAULT_TOP_K = 4`, `SIMILARITY_THRESHOLD_ACCEPT_ALL = 0.0`, and builder method `similarityThresholdAll()` to disable thresholding. Set values explicitly in benchmarks so runs stay reproducible and do not depend on defaults that may change across versions.
 
-## 14. Thu thập score và kết quả để đánh giá
+## 14. Collecting scores and results for evaluation
 
-`Document.getScore()` trả về score liên quan nếu vector store cung cấp. Giá trị có thể null; không ép null thành 0 mà không ghi nhận vì điều đó làm sai metric và phân tích score distribution.
+`Document.getScore()` returns the relevance score when provided by the vector store. The value may be null; do not coerce null to 0 silently, as doing so skews metrics and score-distribution analysis.
 
 ```java
 List<Document> documents = vectorStore.similaritySearch(request);
@@ -342,68 +342,68 @@ for (int rank = 0; rank < documents.size(); rank++) {
 }
 ```
 
-Log benchmark nên lưu `queryId`, `corpusVersion`, `embeddingModel`, `vectorStore`, metric, `topK`, threshold, filter version, document IDs, rank, score, latency và token count. Không cần lưu toàn bộ nội dung nhạy cảm của document; dùng ID và snapshot tham chiếu để người đánh giá có thể mở đúng bằng chứng khi được phép.
+Benchmark logs should store `queryId`, `corpusVersion`, `embeddingModel`, `vectorStore`, metric, `topK`, threshold, filter version, document IDs, ranks, scores, latency, and token counts. You do not need to log full sensitive document content; rely on IDs and snapshot references so authorized reviewers can inspect exact evidence.
 
-## 15. Phân biệt retrieval quality và answer quality
+## 15. Distinguishing retrieval quality from answer quality
 
-Retrieval metric đo xem bằng chứng đúng có được tìm thấy và xếp hạng tốt hay không. Chúng không trực tiếp đo câu trả lời của LLM có đúng hay được trích dẫn chính xác hay không.
+Retrieval metrics measure whether the right evidence is found and ranked well. They do not directly measure whether the LLM's answer is accurate or properly cited.
 
-Nên đánh giá theo hai tầng:
+Evaluate across two layers:
 
-| Tầng | Câu hỏi | Ví dụ metric |
+| Layer | Question | Example metrics |
 |---|---|---|
-| Retrieval | Có tìm đúng chunk và đưa nó lên thứ hạng phù hợp không? | Recall@k, Precision@k, MRR, nDCG@k |
-| Generation | Câu trả lời có được hỗ trợ bởi context và trả đúng câu hỏi không? | Faithfulness, answer relevance, citation correctness, task success |
+| Retrieval | Were the right chunks found and ranked appropriately? | Recall@k, Precision@k, MRR, nDCG@k |
+| Generation | Is the answer supported by context and does it answer the question? | Faithfulness, answer relevance, citation correctness, task success |
 
-Nếu retrieval tốt nhưng answer sai, cần xem prompt, context formatting, context truncation và generation model. Nếu answer sai vì thiếu bằng chứng, cần xem retrieval trước. Không dùng điểm đánh giá answer để thay thế metric retrieval.
+If retrieval is strong yet answers fail, inspect prompts, context formatting, context truncation, and the generation model. If answers fail due to missing evidence, inspect retrieval first. Never substitute answer-level scores for retrieval metrics.
 
-## 16. Reranking và final context selection
+## 16. Reranking and final context selection
 
-Khi vector search có Recall@k tốt nhưng nDCG hoặc Precision chưa đạt, có thể thêm reranker. Vector search lấy candidate pool rộng; reranker đọc query cùng từng candidate và xếp hạng lại theo mức liên quan chi tiết hơn.
+When vector search achieves good Recall@k but nDCG or Precision falls short, add a reranker. Vector search gathers a broad candidate pool; the reranker reads the query alongside each candidate and re-scores relevance in greater detail.
 
-Một pipeline minh họa:
+An illustrative pipeline:
 
 ```mermaid
 flowchart TD
     A[Query] --> B[Vector search: candidateK]
     B --> C[Metadata/ACL filter]
     C --> D[Reranker]
-    D --> E[Deduplicate và chọn finalK]
+    D --> E[Deduplicate and select finalK]
     E --> F[Context token budget]
     F --> G[LLM generation]
     G --> H[Answer + citations]
 ```
 
-Đánh giá riêng từng stage:
+Evaluate each stage independently:
 
-- Candidate retrieval: Recall@candidateK.
-- Reranker: nDCG@finalK, MRR và Precision@finalK.
-- Context selection: số token, độ trùng lặp, coverage của các bằng chứng.
-- Generation: faithfulness và citation correctness.
+- Candidate retrieval: Recall@`candidateK`.
+- Reranker: nDCG@`finalK`, MRR, and Precision@`finalK`.
+- Context selection: token count, duplication rate, evidence coverage.
+- Generation: faithfulness and citation correctness.
 
-Nếu candidateK quá nhỏ, reranker không thể khôi phục tài liệu chưa được lấy ra. Nếu finalK quá lớn, context có thể bị nhiễu hoặc bị cắt theo token budget.
+If `candidateK` is too small, the reranker cannot recover omitted documents. If `finalK` is too large, context can become noisy or get truncated by the token budget.
 
-## 17. Quy trình benchmark và hiệu chỉnh
+## 17. Benchmarking and tuning workflow
 
-Một quy trình có thể lặp lại:
+A reproducible workflow:
 
-1. Chốt corpus snapshot, parser/chunker version, embedding model và vector index configuration.
-2. Chọn evaluation queries đại diện, có cả no-answer và các nhóm filter.
-3. Hoàn thiện qrels và rubric relevance.
-4. Chạy baseline với threshold `0.0` và nhiều giá trị topK.
-5. Tính Recall@k, Precision@k, HitRate@k, MRR và nDCG@k.
-6. Quét threshold trên cùng topK và lưu số kết quả thực tế sau threshold.
-7. Chọn một số cấu hình trên Pareto frontier giữa recall, precision, latency và token cost.
-8. Kiểm tra cấu hình trên validation set và phân tích theo query slice.
-9. Chạy test holdout một lần sau khi khóa cấu hình.
-10. Đưa cấu hình vào staging, so sánh với baseline production và theo dõi query không có kết quả.
-11. Lưu kết quả, qrels, tham số và phiên bản model để lần sau có thể tái lập.
+1. Freeze corpus snapshot, parser/chunker version, embedding model, and vector index configuration.
+2. Select representative evaluation queries, including no-answer and filtered groups.
+3. Finalize qrels and the relevance rubric.
+4. Run a baseline with threshold `0.0` across several `topK` values.
+5. Compute Recall@k, Precision@k, HitRate@k, MRR, and nDCG@k.
+6. Sweep thresholds at fixed `topK` values and record post-filter result counts.
+7. Pick candidate configurations along the Pareto frontier balancing recall, precision, latency, and token cost.
+8. Validate configurations on the validation set and inspect query slices.
+9. Run the test holdout set once after locking the configuration.
+10. Deploy to staging, compare against the production baseline, and monitor empty-result queries.
+11. Archive results, qrels, parameters, and model versions for future reproducibility.
 
-Không chỉ chọn cấu hình có nDCG cao nhất nếu nó làm latency hoặc token cost vượt ngân sách. Dùng Pareto frontier để nhìn các lựa chọn không bị cấu hình khác vượt trội đồng thời trên mọi tiêu chí.
+Do not blindly pick the configuration with the highest nDCG if it pushes latency or token cost over budget. Use the Pareto frontier to identify options not strictly dominated across all criteria.
 
-## 18. Ví dụ ma trận thử nghiệm
+## 18. Example experiment matrix
 
-Giả sử đang thử ba giá trị topK và bốn threshold. Bảng kết quả có thể có dạng:
+Suppose you are testing three `topK` values and four thresholds. A results table might look like:
 
 | topK | Threshold | Recall@k | Precision@k | nDCG@k | Empty rate | p95 latency |
 |---:|---:|---:|---:|---:|---:|---:|
@@ -414,58 +414,58 @@ Giả sử đang thử ba giá trị topK và bốn threshold. Bảng kết qu�
 | 20 | 0.00 | 0.94 | 0.31 | 0.75 | 0.0% | 61 ms |
 | 20 | 0.70 | 0.84 | 0.65 | 0.83 | 4.0% | 62 ms |
 
-Các số liệu trong bảng là số minh họa để giải thích cách đọc, không phải benchmark của một provider hoặc vector store cụ thể. Cấu hình `topK=20`, threshold `0.70` có thể là lựa chọn tốt nếu ưu tiên recall và nDCG; nhưng cần xem token cost và số document thực tế đưa vào context trước khi quyết định.
+Figures in this table are illustrative examples explaining how to read results, not benchmarks for any specific provider or vector store. `topK=20`, threshold `0.70` might look attractive if recall and nDCG are prioritized, yet token cost and the actual count of documents entering context must be checked before deciding.
 
-## 19. Theo dõi sau khi triển khai
+## 19. Post-deployment monitoring
 
-Sau khi chọn cấu hình, theo dõi metric theo thời gian để phát hiện drift:
+After selecting a configuration, monitor metrics over time to catch drift:
 
-- Tỷ lệ query có ít nhất một kết quả.
-- Số document trả về trung bình và phân phối theo query.
-- Score distribution của kết quả được chấp nhận và bị loại.
-- Tỷ lệ query chạm topK tối đa.
-- Latency p50/p95/p99 của vector search và reranker.
-- Token count trung bình của context.
-- Tỷ lệ người dùng mở/click nguồn, đánh giá hữu ích hoặc hỏi lại.
-- Metric offline định kỳ trên golden set cố định.
+- Rate of queries returning at least one result.
+- Average and per-query distribution of returned document counts.
+- Score distributions of accepted and rejected results.
+- Rate of queries hitting the `topK` ceiling.
+- p50/p95/p99 latency of vector search and reranker.
+- Average context token count.
+- Rate at which users open/click sources, rate helpfulness, or re-ask questions.
+- Periodic offline metrics on a fixed golden set.
 
-Nếu score distribution thay đổi sau khi cập nhật embedding model, chunker, corpus hoặc index, threshold cũ có thể không còn phù hợp. Không tự động tăng threshold chỉ vì score trung bình giảm; cần chạy lại golden set để xác định thay đổi đến từ ranking, corpus, filter hay normalization.
+If score distributions shift after updating embedding models, chunkers, corpora, or indexes, old thresholds may no longer hold. Do not automatically raise or lower thresholds just because mean scores moved; rerun the golden set to determine whether the shift stems from ranking, corpus, filters, or normalization.
 
-## 20. Lỗi thường gặp
+## 20. Common pitfalls
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Pitfall | Consequence | Mitigation |
 |---|---|---|
-| Chọn topK theo cảm tính | Bỏ sót bằng chứng hoặc đưa quá nhiều chunk vào prompt | Benchmark nhiều K với qrels |
-| Dùng threshold chung cho mọi model/store | Score không cùng phân phối và semantics | Hiệu chỉnh lại theo từng model, metric và backend |
-| Coi score là xác suất | Diễn giải sai độ tin cậy | Xem score là tín hiệu ranking, không phải probability |
-| Threshold cao khi topK nhỏ | Danh sách trả về rỗng hoặc thiếu | Quét K và threshold cùng nhau |
-| Chỉ đánh giá Precision | Bỏ sót tài liệu liên quan không được phát hiện | Báo cáo cả Recall và ranking metric |
-| Chỉ đánh giá HitRate | Một kết quả nhiễu vẫn được tính là thành công | Kết hợp Precision, Recall, MRR, nDCG |
-| Không có no-answer query | Retriever luôn trả kết quả gần nhất nhưng không có bằng chứng | Bổ sung query không có đáp án và đo false positives |
-| Qrels thiếu tài liệu liên quan | Metric đánh giá sai cấu hình | Review độc lập và cập nhật qrels có version |
-| Không đánh giá theo filter production | Metric offline cao nhưng production thiếu kết quả | Dùng đúng tenant/ACL/filter khi benchmark |
-| Trộn retrieval metric với answer metric | Không xác định được tầng gây lỗi | Đo retrieval và generation riêng |
+| Choosing `topK` by guesswork | Misses evidence or floods prompt with chunks | Benchmark multiple K values against qrels |
+| Using one threshold across models/stores | Scores lack shared scale and semantics | Recalibrate per model, metric, and backend |
+| Treating scores as probabilities | Misinterprets confidence | Treat scores as ranking signals, not probabilities |
+| High threshold with small `topK` | Empty or incomplete result lists | Sweep K and threshold together |
+| Evaluating only Precision | Misses undiscovered relevant documents | Report Recall and ranking metrics too |
+| Evaluating only HitRate | A single lucky hit alongside noise counts as success | Combine Precision, Recall, MRR, and nDCG |
+| Omitting no-answer queries | Retriever always returns nearest docs without evidence | Add unanswerable queries and measure false positives |
+| Incomplete qrels | Metrics misjudge configurations | Review independently and maintain versioned qrels |
+| Ignoring production filters | High offline metrics, missing production results | Apply exact tenant/ACL/filters in benchmarks |
+| Mixing retrieval and answer metrics | Cannot isolate failing layer | Measure retrieval and generation separately |
 
-## 21. Checklist hiệu chỉnh
+## 21. Tuning checklist
 
-- [ ] Corpus snapshot và embedding model được cố định cho mỗi lần benchmark.
-- [ ] Evaluation set có query đại diện, query khó và no-answer query.
-- [ ] Qrels có rubric rõ ràng và được review độc lập.
-- [ ] Đã đo Precision@k, Recall@k, HitRate@k, MRR và nDCG@k.
-- [ ] Đã quét nhiều giá trị `topK`.
-- [ ] Đã quét threshold và ghi nhận số kết quả còn lại sau lọc.
-- [ ] Đã phân tích score distribution theo relevance label.
-- [ ] Đã đánh giá riêng theo tenant, metadata filter và nhóm query.
-- [ ] Đã tính latency, context token cost và empty-result rate.
-- [ ] CandidateK và finalK được tách riêng nếu có reranker.
-- [ ] Cấu hình được kiểm tra trên validation và holdout set.
-- [ ] Golden set, qrels, tham số và kết quả được version hóa để regression test.
+- [ ] Corpus snapshot and embedding model are locked for each benchmark run.
+- [ ] Evaluation set includes representative, hard, and no-answer queries.
+- [ ] Qrels have a clear rubric and independent review.
+- [ ] Measured Precision@k, Recall@k, HitRate@k, MRR, and nDCG@k.
+- [ ] Swept multiple `topK` values.
+- [ ] Swept thresholds and recorded surviving result counts after filtering.
+- [ ] Analyzed score distributions across relevance grades.
+- [ ] Evaluated separately by tenant, metadata filter, and query group.
+- [ ] Measured latency, context token cost, and empty-result rate.
+- [ ] Separated `candidateK` and `finalK` if a reranker is used.
+- [ ] Verified configuration on validation and holdout sets.
+- [ ] Versioned golden set, qrels, parameters, and outputs for regression testing.
 
-## 22. Kết luận
+## 22. Conclusion
 
-`topK` quyết định độ rộng danh sách kết quả; `similarityThreshold` quyết định score tối thiểu được chấp nhận. Cả hai cần được hiệu chỉnh bằng dữ liệu đánh giá có nhãn, với query đại diện và cả trường hợp không có đáp án. Precision@k và Recall@k đo chất lượng/độ bao phủ; MRR và nDCG@k đánh giá thứ hạng; HitRate@k cho biết query có tìm được ít nhất một bằng chứng hay không. Trong Spring AI, `SearchRequest` cung cấp hai tham số này cùng metadata filter, nhưng threshold là bước hậu xử lý và score không phải xác suất. Hãy benchmark nhiều tổ hợp K/threshold, phân tích theo nhóm query, cân bằng retrieval quality với latency và token budget, rồi khóa cấu hình trên tập holdout trước khi triển khai.
+`topK` governs result list breadth; `similarityThreshold` sets the minimum accepted score. Both must be calibrated with labeled evaluation data containing representative queries and unanswerable cases. Precision@k and Recall@k measure quality and coverage; MRR and nDCG@k assess ranking; HitRate@k checks whether at least one piece of evidence is found. In Spring AI, `SearchRequest` exposes both parameters alongside metadata filters, though thresholding happens as post-processing and scores are not probabilities. Benchmark multiple K/threshold combinations, slice by query group, balance retrieval quality against latency and token budget, and lock your configuration on a holdout set before deploying.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
 - [Spring AI Vector Store API — SearchRequest, topK and similarity threshold](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/rag/vector-store/index.html)
 - [Spring AI SearchRequest API 2.1.x](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/vectorstore/SearchRequest.html)

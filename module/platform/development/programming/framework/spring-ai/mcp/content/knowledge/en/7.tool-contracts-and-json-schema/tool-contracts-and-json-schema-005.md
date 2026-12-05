@@ -1,88 +1,88 @@
-# Kiểm tra đầu vào ở lớp schema và lớp nghiệp vụ
+# Input Validation at the Schema Layer and Business Layer
 
-> **Chương:** Thiết kế hợp đồng công cụ và JSON Schema  
+> **Chapter:** Tool Contracts and JSON Schema Design  
 > **Module:** SPRING_AI_MCP  
-> **Bối cảnh:** Spring AI triển khai Model Context Protocol (MCP) để ứng dụng AI truy cập tools, resources và prompts theo hợp đồng thống nhất. Khi `ChatClient` hoặc MCP Client gọi tool, dữ liệu đầu vào có thể đến từ mô hình AI, người dùng hoặc hệ thống bên ngoài. MCP Server phải kiểm tra cả **cấu trúc dữ liệu** lẫn **quy tắc nghiệp vụ** trước khi thực hiện hành động.
+> **Context:** Spring AI implements the Model Context Protocol (MCP) so AI applications can access tools, resources, and prompts under a unified contract. When `ChatClient` or an MCP Client invokes a tool, incoming arguments may originate from an AI model, a user, or an external system. The MCP Server must validate both **data structure** and **business rules** before performing any action.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt validation bằng JSON Schema với validation nghiệp vụ, xác thực và phân quyền.
-2. Thiết kế `inputSchema` cho một tool MCP có ràng buộc kiểu, trường bắt buộc, giới hạn và định dạng.
-3. Hiểu vì sao metadata schema được công bố qua `tools/list` không đồng nghĩa mọi đầu vào đã được kiểm tra ở server.
-4. Áp dụng kiểm tra tại ranh giới tool và lớp service trong ứng dụng Spring AI.
-5. Phân loại lỗi JSON-RPC, lỗi tham số tool và lỗi nghiệp vụ; trả thông tin đủ dùng mà không lộ dữ liệu nhạy cảm.
-6. Kiểm thử các tình huống thiếu/sai tham số, hết tài nguyên, thiếu quyền, xử lý đồng thời và gọi trùng.
+1. Distinguish JSON Schema validation from business validation, authentication, and authorization.
+2. Design an `inputSchema` for an MCP tool with type constraints, required fields, bounds, and formats.
+3. Understand why publishing schema metadata via `tools/list` does not mean every input is automatically validated on the server.
+4. Apply checks at both the tool boundary and the service layer in a Spring AI application.
+5. Classify JSON-RPC errors, tool argument errors, and business errors; return actionable information without leaking sensitive data.
+6. Test scenarios covering missing/invalid parameters, exhausted resources, insufficient permissions, concurrency, and duplicate calls.
 
-## 1. Hai lớp validation giải quyết hai câu hỏi khác nhau
+## 1. Two Validation Layers Answer Different Questions
 
-Giả sử một MCP Server quản lý tồn kho có tool `reserve_stock` để giữ số lượng hàng trước khi tạo đơn. Client gửi các tham số:
+Suppose an inventory-management MCP Server exposes a `reserve_stock` tool to hold stock before creating an order. The client sends:
 
-- `sku`: mã sản phẩm như `SKU-001`.
-- `warehouseId`: mã kho như `WH-A1`.
-- `quantity`: số lượng cần giữ.
-- `requestKey`: khóa chống xử lý trùng một yêu cầu có tác dụng phụ.
+- `sku`: product code such as `SKU-001`.
+- `warehouseId`: warehouse code such as `WH-A1`.
+- `quantity`: quantity to reserve.
+- `requestKey`: key preventing duplicate execution of a side-effecting request.
 
-Một JSON Schema có thể từ chối `quantity: "4"` vì đây là chuỗi thay vì số nguyên, hoặc từ chối `quantity: -1` vì thấp hơn giới hạn. Nhưng schema không tự biết kho còn bao nhiêu hàng, SKU đó có tồn tại hay không, hoặc người gọi có quyền thao tác ở kho tương ứng không.
+JSON Schema can reject `quantity: "4"` because it is a string rather than an integer, or reject `quantity: -1` because it falls below the minimum. However, a schema cannot know how much inventory remains in the warehouse, whether that SKU exists, or whether the caller is authorized to operate on that warehouse.
 
-| Lớp | Câu hỏi cần trả lời | Ví dụ |
+| Layer | Question Answered | Example |
 | --- | --- | --- |
-| **Schema validation** | Đối số có đúng hình dạng và quy tắc tĩnh của hợp đồng không? | `quantity` là integer từ 1 đến 50 |
-| **Business validation** | Đối số có hợp lệ đối với dữ liệu và trạng thái nghiệp vụ hiện tại không? | Kho còn đủ hàng để giữ 4 đơn vị |
-| **Authentication/authorization** | Ai đang gọi và người đó có được phép làm thao tác không? | Nhân viên thuộc tenant được quản lý kho WH-A1 |
-| **Transaction/idempotency** | Thao tác có an toàn khi chạy đồng thời hoặc được gửi lại không? | Hai lần retry không giữ hàng hai lần |
+| **Schema validation** | Do arguments match the shape and static rules of the contract? | `quantity` is an integer from 1 to 50 |
+| **Business validation** | Are arguments valid against current domain state and rules? | The warehouse has enough stock to reserve 4 units |
+| **Authentication/authorization** | Who is calling and are they permitted to perform this operation? | Staff member in the tenant managing warehouse `WH-A1` |
+| **Transaction/idempotency** | Is the operation safe under concurrency or retries? | Two retries do not reserve stock twice |
 
 ~~~mermaid
 flowchart TD
-    A["ChatClient / MCP Client"] --> B["MCP Server nhận tools/call"]
-    B --> C{"Đầu vào đúng schema?"}
-    C -- "Không" --> D["Từ chối: dữ liệu đầu vào sai"]
-    C -- "Có" --> E["Lấy danh tính từ nguồn tin cậy"]
-    E --> F{"Có quyền thao tác?"}
-    F -- "Không" --> G["Từ chối theo chính sách"]
-    F -- "Có" --> H{"Quy tắc nghiệp vụ hợp lệ?"}
-    H -- "Không" --> I["Trả lỗi nghiệp vụ"]
-    H -- "Có" --> J["Thực thi nguyên tử / chống trùng"]
-    J --> K["Trả kết quả MCP có cấu trúc"]
+    A["ChatClient / MCP Client"] --> B["MCP Server receives tools/call"]
+    B --> C{"Valid against input schema?"}
+    C -- "No" --> D["Reject: invalid input data"]
+    C -- "Yes" --> E["Resolve identity from trusted source"]
+    E --> F{"Authorized to act?"}
+    F -- "No" --> G["Reject per policy"]
+    F -- "Yes" --> H{"Business rules satisfied?"}
+    H -- "No" --> I["Return business error"]
+    H -- "Yes" --> J["Execute atomically / deduplicate"]
+    J --> K["Return structured MCP result"]
 ~~~
 
-**Điểm cốt lõi:** schema mô tả hợp đồng và có thể hỗ trợ kiểm tra hình dạng dữ liệu; lớp service phải bảo vệ tính đúng đắn của nghiệp vụ và quyền truy cập ở thời điểm thực thi. Không được thay thế một lớp bằng lớp còn lại.
+**Core point:** the schema describes the contract and can assist structural validation; the service layer must safeguard domain correctness and access control at execution time. Neither layer can replace the other.
 
-## 2. JSON Schema trong công cụ MCP
+## 2. JSON Schema in MCP Tools
 
-MCP Server công bố metadata công cụ qua `tools/list`. Một tool có tên, mô tả và `inputSchema`; client có thể đọc schema để sinh đối số phù hợp.
+An MCP Server publishes tool metadata via `tools/list`. Each tool has a name, description, and `inputSchema`; clients read the schema to construct valid arguments.
 
-Ví dụ tool `reserve_stock`:
+Example `reserve_stock` tool:
 
 ~~~json
 {
   "name": "reserve_stock",
-  "description": "Giữ số lượng hàng tại một kho mà người gọi được phép quản lý.",
+  "description": "Reserve stock quantity at a warehouse the caller is authorized to manage.",
   "inputSchema": {
     "type": "object",
     "properties": {
       "sku": {
         "type": "string",
-        "description": "Mã hàng, ví dụ SKU-001.",
+        "description": "Product SKU, e.g., SKU-001.",
         "minLength": 3,
         "maxLength": 32,
         "pattern": "^[A-Z0-9-]+$"
       },
       "warehouseId": {
         "type": "string",
-        "description": "Mã kho, ví dụ WH-A1.",
+        "description": "Warehouse ID, e.g., WH-A1.",
         "pattern": "^WH-[A-Z0-9]{2,12}$"
       },
       "quantity": {
         "type": "integer",
-        "description": "Số lượng cần giữ.",
+        "description": "Quantity to reserve.",
         "minimum": 1,
         "maximum": 50
       },
       "requestKey": {
         "type": "string",
-        "description": "Khóa duy nhất cho yêu cầu nghiệp vụ.",
+        "description": "Unique key for the business request.",
         "minLength": 8,
         "maxLength": 80
       }
@@ -93,31 +93,31 @@ Ví dụ tool `reserve_stock`:
 }
 ~~~
 
-Đây là **schema chủ đích** để dạy cách thiết kế hợp đồng; nó không phải lời khẳng định rằng Spring AI tự suy ra tất cả `pattern`, `minimum` và `additionalProperties` từ một phương thức Java. Khi dùng schema tự sinh, phải kiểm tra `inputSchema` thực tế mà MCP Server công bố.
+This is a **deliberate target schema** to teach contract design; it does not claim Spring AI automatically derives all `pattern`, `minimum`, and `additionalProperties` keywords from a Java method. When using auto-generated schemas, inspect the actual `inputSchema` published by the MCP Server.
 
-### 2.1. Những từ khóa cần biết
+### 2.1. Keywords to Know
 
-| Từ khóa | Chức năng | Ví dụ |
+| Keyword | Function | Example |
 | --- | --- | --- |
-| `type` | Kiểu dữ liệu JSON | `object`, `string`, `integer`, `number`, `boolean`, `array` |
-| `properties` | Các trường trong object | `sku`, `quantity` |
-| `required` | Danh sách tên trường bắt buộc xuất hiện | `["sku", "quantity"]` |
-| `additionalProperties` | Kiểm soát trường không khai báo | `false` để từ chối trường lạ |
-| `enum` | Tập giá trị được phép | `["NORMAL", "PRIORITY"]` |
-| `minimum` / `maximum` | Giới hạn số | 1 đến 50 |
-| `minLength` / `maxLength` | Giới hạn độ dài chuỗi | 8 đến 80 |
-| `pattern` | Ràng buộc mẫu chuỗi | `^[A-Z0-9-]+$` |
-| `items` / `minItems` / `maxItems` | Schema và kích thước của mảng | Danh sách SKU |
-| `description` | Giải thích ý nghĩa cho client và mô hình | “Mã kho mà bạn được phép quản lý” |
-| `default` | Giá trị mặc định mang tính khai báo | `false` cho cờ tùy chọn |
+| `type` | JSON data type | `object`, `string`, `integer`, `number`, `boolean`, `array` |
+| `properties` | Fields inside an object | `sku`, `quantity` |
+| `required` | List of mandatory property names | `["sku", "quantity"]` |
+| `additionalProperties` | Controls undeclared properties | `false` to reject unknown fields |
+| `enum` | Set of permitted values | `["NORMAL", "PRIORITY"]` |
+| `minimum` / `maximum` | Numeric bounds | 1 to 50 |
+| `minLength` / `maxLength` | String length bounds | 8 to 80 |
+| `pattern` | String regex constraint | `^[A-Z0-9-]+$` |
+| `items` / `minItems` / `maxItems` | Array element schema and size bounds | List of SKUs |
+| `description` | Explains semantics to clients and models | "Warehouse ID you are permitted to manage" |
+| `default` | Declarative default value | `false` for optional flag |
 
-**`description` không thực thi validation.** `default` cũng không bảo đảm validator hoặc MCP SDK tự điền giá trị bị thiếu. Nếu dùng giá trị mặc định, mã server cần áp dụng nó rõ ràng.
+**`description` does not enforce validation.** `default` also does not guarantee a validator or MCP SDK injects missing values. If you rely on defaults, server code must apply them explicitly.
 
-`format` như `date` hoặc `date-time` có thể mô tả định dạng, nhưng việc kiểm tra tự động phụ thuộc dialect, thư viện validator và cấu hình. Khi ngày giờ ảnh hưởng nghiệp vụ, hãy parse và kiểm tra ở server.
+`format` values like `date` or `date-time` describe intended formatting, yet automatic enforcement depends on dialect, validator library, and configuration. When dates or times affect business logic, parse and validate them on the server.
 
-### 2.2. Phân biệt thiếu trường, null và sai kiểu
+### 2.2. Distinguishing Missing Fields, Null, and Wrong Types
 
-So sánh:
+Compare:
 
 ~~~json
 {"sku": "SKU-001"}
@@ -135,13 +135,13 @@ So sánh:
 {"sku": "SKU-001", "quantity": 0}
 ~~~
 
-Nếu `quantity` nằm trong `required`, object thứ nhất thiếu trường. Object thứ hai có trường nhưng `null` không thuộc kiểu `integer`. Object thứ ba gửi chuỗi. Object thứ tư gửi integer nhưng vi phạm `minimum: 1`. Một validator tuân thủ schema sẽ xem các trường hợp này là không hợp lệ theo ràng buộc tương ứng.
+If `quantity` is in `required`, the first object is missing the field. The second includes the field, but `null` is not `integer`. The third passes a string. The fourth passes an integer that violates `minimum: 1`. A schema-compliant validator marks each of these invalid under its corresponding constraint.
 
-Đừng mặc định mapper Java sẽ từ chối hoặc tự ép kiểu chính xác theo ý bạn. Một số mapper có thể chuyển chuỗi số sang `Integer`; vì thế cần kiểm thử hành vi thực tế trên endpoint MCP và không dựa vào ép kiểu ngầm.
+Do not assume a Java mapper rejects or coerces values exactly as you expect. Some mappers convert numeric strings into `Integer`; test actual behavior on the MCP endpoint instead of relying on implicit coercion.
 
-### 2.3. Thêm trường tùy chọn
+### 2.3. Adding Optional Fields
 
-Nếu `lookup_stock` có thêm `includeReserved`:
+If `lookup_stock` adds `includeReserved`:
 
 ~~~json
 {
@@ -150,7 +150,7 @@ Nếu `lookup_stock` có thêm `includeReserved`:
     "sku": { "type": "string", "minLength": 1 },
     "includeReserved": {
       "type": "boolean",
-      "description": "Có tính hàng đã giữ hay không.",
+      "description": "Whether to include reserved stock.",
       "default": false
     }
   },
@@ -158,11 +158,11 @@ Nếu `lookup_stock` có thêm `includeReserved`:
 }
 ~~~
 
-Client cũ vẫn có thể gửi chỉ `sku`. Server cần gán mặc định `false` trong logic, không giả định schema sẽ tự làm điều đó. Thêm trường mới vào `required` thường phá vỡ các request cũ chưa có trường đó.
+Legacy clients can still send only `sku`. The server must assign `false` as the default in code rather than assuming the schema does it automatically. Adding a new field to `required` usually breaks legacy requests that omit it.
 
-## 3. Dữ liệu đi từ `tools/call` đến lớp nghiệp vụ
+## 3. Data Flow from `tools/call` to the Business Layer
 
-Một MCP Client có thể gửi:
+An MCP Client may send:
 
 ~~~json
 {
@@ -181,49 +181,49 @@ Một MCP Client có thể gửi:
 }
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `method: "tools/call"` thuộc giao thức MCP.
-- `params.name` là tên công cụ nghiệp vụ.
-- `params.arguments` chứa dữ liệu cần được đối chiếu với `inputSchema`.
-- `id` là ID JSON-RPC để ghép request/response, **khác** `requestKey` của thao tác giữ hàng.
+- `method: "tools/call"` belongs to the MCP protocol.
+- `params.name` is the business tool name.
+- `params.arguments` holds the payload to validate against `inputSchema`.
+- `id` is the JSON-RPC ID correlating request and response—**distinct** from the reservation operation's `requestKey`.
 
-**Không dùng JSON-RPC request ID làm khóa chống xử lý trùng.** Client có thể retry với ID mới; ID cũng có phạm vi tương quan giao thức và không mang đủ ngữ nghĩa giao dịch.
+**Never use the JSON-RPC request ID as an idempotency key.** Clients may retry with a fresh ID; JSON-RPC IDs have protocol-level correlation scope and lack transaction semantics.
 
-### 3.1. Server có bắt buộc tự validate toàn bộ schema không?
+### 3.1. Must the Server Validate the Full Schema Itself?
 
-MCP yêu cầu công bố hợp đồng phù hợp, nhưng **không được giả định** rằng mọi phiên bản MCP SDK hoặc Spring AI tự động thực thi tất cả từ khóa JSON Schema mà bạn công bố. Trong một số trường hợp framework kiểm tra kiểu/tham số cơ bản; các quy tắc bổ sung cần validator hoặc logic riêng.
+MCP requires publishing an accurate contract, yet **you must not assume** every MCP SDK or Spring AI version automatically enforces every JSON Schema keyword you publish. Sometimes the framework performs basic type/parameter checks; additional constraints require a dedicated validator or custom logic.
 
-| Vị trí | Công dụng | Điểm còn thiếu |
+| Location | Purpose | What Is Still Missing |
 | --- | --- | --- |
-| MCP Client/model | Hỗ trợ tạo tham số đúng | Caller khác có thể bỏ qua; mô hình vẫn có thể sai |
-| Bộ giải mã JSON-RPC | Kiểm tra cú pháp và dạng bản tin | Không biết trạng thái nghiệp vụ |
-| Validator schema tại server | Kiểm tra `arguments` theo schema đã công bố | Không tự kiểm tồn kho hoặc quyền |
-| Tool adapter / service | Kiểm tra ranh giới nghiệp vụ | Phải được triển khai thực sự |
-| Database/transaction | Bảo vệ dữ liệu khi đồng thời | Không thay thế validation đối số rõ ràng |
+| MCP Client/model | Helps build valid arguments | Other callers may bypass it; models still make mistakes |
+| JSON-RPC decoder | Validates syntax and message framing | Unaware of domain state |
+| Server schema validator | Checks `arguments` against published schema | Cannot verify stock levels or permissions |
+| Tool adapter / service | Enforces domain boundaries | Must actually be implemented |
+| Database/transaction | Protects data under concurrency | Does not replace explicit argument validation |
 
-Vì server có thể nhận yêu cầu từ client khác hoặc một bản model mới, **kiểm tra phía server là bắt buộc về mặt thiết kế an toàn**, dù client đã đọc `tools/list`.
+Because a server may receive calls from other clients or newer models, **server-side validation is mandatory for safe design**, even when clients have already read `tools/list`.
 
-## 4. Validation nghiệp vụ khác schema ở đâu?
+## 4. How Does Business Validation Differ from Schema Validation?
 
-| Quy tắc | Lớp chính | Lý do |
+| Rule | Primary Layer | Reason |
 | --- | --- | --- |
-| `quantity` là integer | Schema | Quy tắc kiểu tĩnh |
-| `quantity` từ 1 đến 50 | Schema + server | Giới hạn tĩnh |
-| `sku` đúng mẫu mã | Schema | Cú pháp chuỗi |
-| `warehouseId` phải có mặt | Schema | Trường bắt buộc |
-| SKU tồn tại trong cơ sở dữ liệu | Nghiệp vụ | Trạng thái động |
-| Kho đang bán SKU đó | Nghiệp vụ | Quan hệ giữa thực thể |
-| Người gọi có quyền quản lý kho | Phân quyền | Phụ thuộc danh tính |
-| Kho còn đủ hàng | Nghiệp vụ/database | Thay đổi theo thời gian |
-| Một yêu cầu chưa được thực hiện với khóa cũ | Idempotency | Phụ thuộc lịch sử giao dịch |
-| Hai lần giữ hàng đồng thời không vượt tồn kho | Transaction | Cần tính nguyên tử |
+| `quantity` is an integer | Schema | Static type rule |
+| `quantity` is between 1 and 50 | Schema + server | Static range |
+| `sku` matches code pattern | Schema | String syntax |
+| `warehouseId` must be present | Schema | Required field |
+| SKU exists in the database | Business | Dynamic state |
+| Warehouse stocks that SKU | Business | Cross-entity relationship |
+| Caller has permission to manage warehouse | Authorization | Identity-dependent |
+| Warehouse has sufficient available stock | Business/database | Changes over time |
+| Request was not already processed for this key | Idempotency | Depends on transaction history |
+| Two concurrent reservations cannot oversell stock | Transaction | Requires atomicity |
 
-Một schema chỉ kiểm tra rằng `warehouseId` trông giống mã kho, không xác định kho thuộc tenant nào. Một `sku` khớp regex vẫn có thể là mã không tồn tại. Và `quantity: 4` đúng schema vẫn không thể thực thi nếu hiện chỉ còn 2 sản phẩm.
+A schema only verifies that `warehouseId` looks like a warehouse code; it does not determine which tenant owns the warehouse. A regex-matching `sku` might not exist at all. And a schema-valid `quantity: 4` still cannot proceed when only 2 units remain.
 
-## 5. Ví dụ Spring AI: `@Tool` và lớp service
+## 5. Spring AI Example: `@Tool` and Service Layer
 
-Với dòng Spring AI hỗ trợ `@Tool` và `@ToolParam`, có thể tổ chức tool như sau:
+In Spring AI releases supporting `@Tool` and `@ToolParam`, a tool can be structured as follows:
 
 ~~~java
 import org.springframework.ai.tool.annotation.Tool;
@@ -243,29 +243,29 @@ public class InventoryTools {
 
     @Tool(
         name = "reserve_stock",
-        description = "Giữ hàng tại kho được phép quản lý."
+        description = "Reserve stock at an authorized warehouse."
     )
     public ReservationOutcome reserveStock(
-            @ToolParam(description = "Mã SKU") String sku,
-            @ToolParam(description = "Mã kho") String warehouseId,
-            @ToolParam(description = "Số lượng") Integer quantity,
-            @ToolParam(description = "Khóa chống xử lý trùng") String requestKey) {
+            @ToolParam(description = "Product SKU") String sku,
+            @ToolParam(description = "Warehouse ID") String warehouseId,
+            @ToolParam(description = "Quantity") Integer quantity,
+            @ToolParam(description = "Idempotency request key") String requestKey) {
 
         InputChecks.validate(sku, warehouseId, quantity, requestKey);
 
-        // Lấy danh tính đáng tin cậy từ ứng dụng, không từ arguments.
+        // Obtain trusted identity from the application, never from arguments.
         String tenantId = callerContext.requireTenantId();
 
-        // Service phải kiểm quyền, tồn kho và giao dịch nguyên tử.
+        // Service must verify permissions, stock, and execute atomically.
         return inventoryService.reserveAtomically(
                 tenantId, sku, warehouseId, quantity, requestKey);
     }
 }
 ~~~
 
-`InventoryService`, `CallerContext`, `ReservationOutcome` và `InputChecks` trong ví dụ là **lớp ứng dụng cần tự định nghĩa**, không phải những lớp có sẵn của Spring AI. Tool phải được đăng ký vào MCP Server theo API của starter/bản SDK đang dùng.
+`InventoryService`, `CallerContext`, `ReservationOutcome`, and `InputChecks` in this example are **application classes you define yourself**, not built-in Spring AI types. The tool must be registered with the MCP Server using the API of your starter/SDK version.
 
-Kiểm tra tĩnh ở server có thể viết:
+Static server-side checks can be written as:
 
 ~~~java
 final class InputChecks {
@@ -297,27 +297,27 @@ final class InputChecks {
 }
 ~~~
 
-Trong production có thể dùng JSON Schema validator hoặc Jakarta Bean Validation. Tuy nhiên, **`@ToolParam` là metadata mô tả tham số**, không thể mặc định nó tự thực thi mọi giới hạn `minimum`, `pattern` hay `additionalProperties`. Tương tự, viết `@Min` hoặc `@NotNull` trên một đối tượng không bảo đảm validation được kích hoạt qua MCP nếu chưa cấu hình và kiểm tra nơi `Validator` thực sự được gọi.
+In production, you can use a JSON Schema validator or Jakarta Bean Validation. However, **`@ToolParam` is descriptive parameter metadata**; do not assume it enforces `minimum`, `pattern`, or `additionalProperties` automatically. Similarly, putting `@Min` or `@NotNull` on a parameter object does not guarantee validation triggers through MCP unless you configure and test where `Validator` is actually invoked.
 
-Ví dụ trên minh họa vị trí và ý nghĩa validation; không phải ứng dụng Spring Boot độc lập có thể chạy mà không triển khai những lớp service còn thiếu.
+The snippet above illustrates validation placement and semantics; it is not a standalone Spring Boot application ready to run without implementing the missing service classes.
 
-### 5.1. Xác minh schema được công bố
+### 5.1. Verifying the Published Schema
 
-Sau khi đăng ký tool:
+After registering the tool:
 
-1. Gọi `tools/list` từ MCP Client hoặc công cụ chẩn đoán.
-2. Lưu `inputSchema` thực tế.
-3. So sánh với giới hạn được thiết kế: `required`, `type`, `minimum`, `pattern` và `additionalProperties`.
-4. Nếu schema tự sinh thiếu ràng buộc, dùng cơ chế cung cấp schema tùy chỉnh của **phiên bản SDK cụ thể** hoặc mô tả/validation rõ ràng ở phía ứng dụng.
-5. Gọi `tools/call` với các tham số cố tình sai; xác minh server từ chối trước khi có tác dụng phụ.
+1. Call `tools/list` from an MCP Client or diagnostic inspector.
+2. Save the actual `inputSchema`.
+3. Compare it against your design constraints: `required`, `type`, `minimum`, `pattern`, and `additionalProperties`.
+4. If the generated schema omits constraints, use the custom schema mechanism supported by your **specific SDK version** or reinforce with explicit application descriptions and validation.
+5. Invoke `tools/call` with intentionally invalid inputs; verify the server rejects them before any side effects occur.
 
-Không tự suy rằng Java nhận `Integer quantity` thì mọi chuỗi `"4"` đều bị từ chối. Có thể cần kiểm tra raw arguments trước ánh xạ hoặc dùng validator được cấu hình đúng.
+Never assume that because Java accepts `Integer quantity`, every string `"4"` is automatically rejected. You may need raw-argument validation prior to binding or a properly configured validator.
 
-## 6. Kiểm tra quyền và trạng thái nghiệp vụ
+## 6. Checking Permissions and Business State
 
-### 6.1. Danh tính phải đến từ nguồn tin cậy
+### 6.1. Identity Must Come from a Trusted Source
 
-Không cho client tự khai rằng họ thuộc tenant khác:
+Never allow clients to claim they belong to another tenant:
 
 ~~~json
 {
@@ -329,9 +329,9 @@ Không cho client tự khai rằng họ thuộc tenant khác:
 }
 ~~~
 
-Các trường `tenantId` và `isAdmin` do caller đưa vào không chứng minh người đó có quyền. Với schema kín (`additionalProperties: false`), chúng cũng là thuộc tính không được khai báo.
+Caller-supplied `tenantId` and `isAdmin` fields prove nothing about permissions. Under a closed schema (`additionalProperties: false`), they are also undeclared properties.
 
-Lớp nghiệp vụ nên lấy danh tính từ ngữ cảnh xác thực của ứng dụng hoặc security context tin cậy, sau đó kiểm:
+The business layer should resolve identity from the application's authenticated request context or trusted security context, then enforce:
 
 ~~~text
 caller = securityContext.requireAuthenticatedCaller()
@@ -342,23 +342,23 @@ require(product != null && warehouse != null)
 require(product.allowedAt(warehouse))
 ~~~
 
-Đây là **pseudocode**, không phải API Spring Security. Nếu công bố MCP Server qua HTTP, xác thực và scope phải được kiểm tra theo chính sách. Nếu qua STDIO, cần hiểu ranh giới tin cậy của tiến trình. Dù chọn transport nào, lớp service vẫn phải bảo vệ quyền thao tác.
+This is **pseudocode**, not a Spring Security API. When exposing an MCP Server over HTTP, enforce authentication and scopes per policy. Over STDIO, understand process trust boundaries. Regardless of transport, the service layer must enforce operation permissions.
 
-Đôi khi cần trả lỗi chung cho đối tượng không có quyền, tránh tiết lộ rằng một SKU/kho của tenant khác tồn tại.
+Sometimes a generic error should be returned for unauthorized entities to avoid revealing that another tenant's SKU or warehouse exists.
 
-### 6.2. Tránh lỗi đồng thời khi kiểm tồn kho
+### 6.2. Avoiding Concurrency Bugs When Checking Inventory
 
-Cách xử lý sau có race condition:
+The following pattern suffers from a race condition:
 
 ~~~text
-available = readStock(sku, warehouseId)  // đọc được 5
+available = readStock(sku, warehouseId)  // reads 5
 if available >= 4:
     writeStock(available - 4)
 ~~~
 
-Hai request cùng lúc có thể đều đọc 5 và cả hai cho rằng đủ 4 sản phẩm. Để tránh điều này, service phải dùng transaction/cập nhật có điều kiện/khóa phù hợp.
+Two concurrent requests can both read 5 and both conclude 4 units are available. To prevent this, the service must use transactions, conditional updates, or appropriate locking.
 
-Ví dụ cập nhật nguyên tử:
+Atomic update example:
 
 ~~~sql
 UPDATE inventory
@@ -369,35 +369,35 @@ WHERE tenant_id = :tenant_id
   AND available_quantity >= :quantity;
 ~~~
 
-Sau đó kiểm tra số hàng được cập nhật. Nếu 0, không giả định chắc chắn SKU không tồn tại; có thể hết hàng, không có quyền hoặc không khớp điều kiện khác. Thiết kế phản hồi theo chính sách và dữ liệu được phép nhìn thấy.
+Then inspect the affected row count. If 0, do not blindly assume the SKU does not exist; stock may be exhausted, permission may be missing, or another condition may not match. Design responses according to policy and permitted visibility.
 
-SQL trên là **một phần minh họa**, không bao gồm toàn bộ việc ghi reservation, audit hay bảo toàn giao dịch. Hệ thống thật cần transaction phù hợp với database và mô hình tồn kho.
+The SQL above is an **illustrative fragment**, omitting reservation row insertion, auditing, and full transaction boundaries. Production systems require transactions matching their database and inventory model.
 
-### 6.3. Chống thực thi trùng
+### 6.3. Preventing Duplicate Execution
 
-`reserve_stock` có tác dụng phụ. Nếu kết nối bị ngắt sau khi server ghi nhận giữ hàng, MCP Client có thể không nhận được kết quả và thử lại.
+`reserve_stock` has side effects. If the connection drops after the server commits the reservation, the MCP Client may miss the response and retry.
 
-`requestKey` chỉ có tác dụng khi server bảo đảm:
+`requestKey` works only when the server guarantees:
 
-- Khóa được ràng buộc với danh tính/tenant và loại thao tác.
-- Cùng khóa, cùng payload thì trả lại trạng thái hoặc kết quả đã xử lý mà **không ghi lần hai**.
-- Cùng khóa nhưng payload khác phải bị từ chối như xung đột.
-- Việc kiểm và ghi khóa phải nguyên tử với giao dịch liên quan; không chỉ lưu trong RAM của một instance nếu có nhiều server.
-- Ứng dụng quản lý khóa theo cách đáng tin cậy; không trông chờ mô hình AI luôn nhớ và tái sử dụng đúng khóa.
+- The key is scoped to identity/tenant and operation type.
+- Same key + same payload returns the previously recorded state or outcome **without writing a second time**.
+- Same key + different payload is rejected as a conflict.
+- Checking and recording the key is atomic with the underlying mutation; never keep it solely in one instance's RAM across multi-instance deployments.
+- The application manages keys reliably; never expect the AI model to always remember and reuse the exact key.
 
-`id` JSON-RPC chỉ ghép request/response. Nó không thay thế `requestKey` ở tầng nghiệp vụ.
+The JSON-RPC `id` only pairs requests and responses. It never replaces `requestKey` at the business layer.
 
-## 7. Biểu diễn lỗi input và lỗi nghiệp vụ
+## 7. Representing Input Errors and Business Errors
 
-Có ba nhóm lỗi cần phân biệt:
+Distinguish three error categories:
 
-| Nhóm lỗi | Ví dụ | Ý nghĩa |
+| Error Category | Examples | Meaning |
 | --- | --- | --- |
-| Lỗi giao thức | JSON không hợp lệ, method JSON-RPC không tồn tại | Request không được xử lý đúng ở tầng giao thức |
-| Lỗi tham số tool | `quantity` sai kiểu, thiếu `sku` | Đầu vào không đáp ứng contract |
-| Lỗi nghiệp vụ/quyền | Hết hàng, chưa được phép quản lý kho | Hình dạng đúng nhưng thao tác không hợp lệ |
+| Protocol error | Malformed JSON, unknown JSON-RPC method | Request could not be processed properly at protocol level |
+| Tool argument error | Wrong type for `quantity`, missing `sku` | Input fails contract requirements |
+| Business/permission error | Out of stock, unauthorized for warehouse | Valid shape, but operation is invalid |
 
-JSON-RPC có đối tượng `error` ở cấp giao thức, ví dụ:
+JSON-RPC defines a protocol-level `error` object, for example:
 
 ~~~json
 {
@@ -410,9 +410,9 @@ JSON-RPC có đối tượng `error` ở cấp giao thức, ví dụ:
 }
 ~~~
 
-Mã `-32602` là mã chuẩn JSON-RPC cho tham số không hợp lệ. **Không được mặc định** rằng mọi lần tool nhận input sai sẽ luôn trả `-32602`; một số MCP SDK hoặc adapter có thể chuyển lỗi sang kết quả của công cụ.
+Code `-32602` is the standard JSON-RPC code for invalid parameters. **Do not assume** every invalid tool input automatically produces `-32602`; some MCP SDKs or adapters map validation errors into tool execution results instead.
 
-Nếu công cụ đã được gọi nhưng nghiệp vụ thất bại, MCP có thể biểu diễn lỗi thực thi bằng `CallToolResult` với `isError: true`:
+When a tool is invoked but business execution fails, MCP can represent execution failure via `CallToolResult` with `isError: true`:
 
 ~~~json
 {
@@ -422,7 +422,7 @@ Nếu công cụ đã được gọi nhưng nghiệp vụ thất bại, MCP có 
     "content": [
       {
         "type": "text",
-        "text": "INSUFFICIENT_STOCK: Không đủ hàng để giữ số lượng yêu cầu."
+        "text": "INSUFFICIENT_STOCK: Not enough inventory to reserve the requested quantity."
       }
     ],
     "isError": true
@@ -430,64 +430,64 @@ Nếu công cụ đã được gọi nhưng nghiệp vụ thất bại, MCP có 
 }
 ~~~
 
-Đây là ví dụ **thông điệp trên wire khi adapter tạo kết quả tool lỗi**. Nếu phương thức Java chỉ trả một DTO như `ReservationOutcome` thì SDK có thể chuyển nó thành kết quả tool bình thường; để có `isError: true` cần sử dụng API xử lý kết quả/lỗi của MCP SDK đang dùng. Tương tự, việc ném `IllegalArgumentException` không đảm bảo tự sinh đúng một cấu trúc JSON-RPC cụ thể.
+This illustrates the **wire message when an adapter builds a failed tool result**. If a Java method simply returns a DTO like `ReservationOutcome`, the SDK may serialize it as a normal tool result; emitting `isError: true` requires using your MCP SDK's error/result API. Likewise, throwing `IllegalArgumentException` does not guarantee a specific JSON-RPC error structure by itself.
 
-### 7.1. Quy tắc thiết kế phản hồi lỗi
+### 7.1. Guidelines for Designing Error Responses
 
-1. Trả mã lỗi rõ ràng, ổn định như `INVALID_QUANTITY`, `INSUFFICIENT_STOCK`, `REQUEST_CONFLICT`.
-2. Chỉ hướng người gọi nên **sửa input**, **yêu cầu quyền**, **thử sau** hoặc **truy vấn trạng thái**.
-3. Không trả stack trace, SQL, token, giá trị bí mật hoặc nội dung của tenant khác cho mô hình.
-4. Không xem timeout là bằng chứng thao tác chưa được thực hiện.
-5. Ghi log với tên tool, request ID, thời gian và mã lỗi; ẩn thông tin nhạy cảm trong arguments.
-6. Phân biệt lỗi transport, lỗi JSON-RPC và lỗi nghiệp vụ trong metric/test.
+1. Return clear, stable error codes such as `INVALID_QUANTITY`, `INSUFFICIENT_STOCK`, `REQUEST_CONFLICT`.
+2. Guide callers on whether to **fix input**, **request access**, **retry later**, or **check status**.
+3. Never return stack traces, SQL, tokens, secrets, or another tenant's data to the model.
+4. Never treat a timeout as proof that the operation did not execute.
+5. Log tool name, request ID, timestamp, and error code; redact sensitive fields inside arguments.
+6. Separate transport errors, JSON-RPC errors, and business errors in metrics and tests.
 
-Nếu một ứng dụng chủ động trả object `{"accepted":false,"code":"INSUFFICIENT_STOCK"}` trong kết quả tool thành công, client phải hiểu hợp đồng đó. Không suy rằng mọi client sẽ tự xem `accepted: false` là `isError: true`.
+If an application intentionally returns `{"accepted":false,"code":"INSUFFICIENT_STOCK"}` inside a successful tool result, clients must understand that convention. Do not assume clients automatically interpret `accepted: false` as `isError: true`.
 
-## 8. Giữ hợp đồng nhất quán khi nâng cấp
+## 8. Keeping Contracts Consistent Across Upgrades
 
-Khi thay đổi schema, cần đánh giá ảnh hưởng tới client cũ.
+When altering a schema, assess impact on legacy clients.
 
-| Thay đổi | Đánh giá |
+| Change | Assessment |
 | --- | --- |
-| Thêm trường tùy chọn có mặc định giữ nguyên hành vi | Thường tương thích |
-| Bắt buộc thêm một trường mới | Phá vỡ request cũ |
-| Đổi `quantity` từ integer sang string | Phá vỡ kiểu |
-| Thu hẹp `maximum` từ 50 xuống 20 | Có thể phá vỡ các lời gọi cũ |
-| Thêm `additionalProperties: false` | Có thể phá vỡ caller trước đây gửi trường phụ |
-| Đổi ý nghĩa mã trạng thái kết quả | Có thể phá vỡ ngữ nghĩa dù JSON vẫn parse được |
-| Đổi quyền truy cập | Cần chuyển đổi theo chính sách, không được bỏ kiểm quyền |
-| Đổi transport hoặc capability MCP | Có thể khiến client cũ không kết nối được |
+| Add optional field with default preserving current behavior | Usually compatible |
+| Require a brand-new field | Breaks legacy requests |
+| Change `quantity` from integer to string | Breaks type compatibility |
+| Tighten `maximum` from 50 to 20 | May break existing calls |
+| Add `additionalProperties: false` | May break callers previously sending extra fields |
+| Change meaning of result status codes | Breaks semantics even though JSON still parses |
+| Change access permissions | Must migrate per policy; never skip permission checks |
+| Change transport or MCP capabilities | May prevent older clients from connecting |
 
-Nếu thay đổi lớn, có thể duy trì tool v1 và công bố `reserve_stock_v2`. Hai phiên bản vẫn dùng service nghiệp vụ có kiểm tra quyền/transaction đúng. Việc cần kiểm thử là **request cũ vẫn làm điều đã cam kết**, không chỉ việc JSON cũ còn parse được.
+For major changes, keep v1 running and publish `reserve_stock_v2`. Both versions can share the underlying business service with proper authorization and transactions. What must be tested is that **legacy requests still perform their promised behavior**, not merely that legacy JSON still parses.
 
-Spring AI BOM quản lý phiên bản module thư viện; nó không đảm bảo inputSchema và validation nghiệp vụ của các tool không đổi. Khi nâng cấp, phải đọc lại `tools/list` và thử `tools/call` trên MCP Client/Server phiên bản thật.
+The Spring AI BOM manages library dependency versions; it does not guarantee tool `inputSchema` or business validation remains unchanged. On upgrades, re-check `tools/list` and run `tools/call` against live MCP Client/Server builds.
 
-## 9. Kiểm thử validation theo từng lớp
+## 9. Testing Validation Layer by Layer
 
-Một bộ ca kiểm thử nên bao gồm:
+A test suite should include:
 
-| Ca | Input hoặc điều kiện | Kỳ vọng |
+| Case | Input or Condition | Expectation |
 | --- | --- | --- |
-| S1 | Thiếu `sku` | Từ chối input, không gọi nghiệp vụ ghi |
-| S2 | `quantity: "4"` | Từ chối sai kiểu theo schema |
-| S3 | `quantity: null` | Từ chối nếu hợp đồng đòi integer |
-| S4 | `quantity: 0` | Từ chối dưới minimum |
-| S5 | `quantity: 51` | Từ chối trên maximum |
-| S6 | `sku: "sku 001"` | Từ chối sai pattern |
-| S7 | Có `isAdmin` không khai báo | Từ chối nếu áp dụng `additionalProperties: false` |
-| S8 | `requestKey` quá ngắn | Từ chối sai độ dài |
-| B1 | Input đúng schema, SKU không tồn tại | Lỗi nghiệp vụ, không ghi giữ hàng |
-| B2 | Input đúng schema, người gọi không có quyền | Từ chối theo chính sách |
-| B3 | Input đúng schema, số lượng vượt tồn kho | `INSUFFICIENT_STOCK`, không ghi |
-| B4 | Hai lời gọi cùng giữ vượt lượng còn | Không tạo tồn kho âm |
-| B5 | Retry cùng khóa/cùng payload | Không thực thi trùng |
-| B6 | Cùng khóa nhưng khác payload | Lỗi `REQUEST_CONFLICT` |
-| B7 | Timeout sau khi ghi thành công | Truy vấn trạng thái/retry an toàn |
-| B8 | Client cũ không gửi tham số tùy chọn mới | Vẫn có hành vi mặc định tương thích |
+| S1 | Missing `sku` | Reject input; write logic not called |
+| S2 | `quantity: "4"` | Reject type mismatch per schema |
+| S3 | `quantity: null` | Reject when contract requires integer |
+| S4 | `quantity: 0` | Reject below minimum |
+| S5 | `quantity: 51` | Reject above maximum |
+| S6 | `sku: "sku 001"` | Reject pattern mismatch |
+| S7 | Undeclared `isAdmin` present | Reject if `additionalProperties: false` is enforced |
+| S8 | `requestKey` too short | Reject length violation |
+| B1 | Schema-valid input, non-existent SKU | Business error; no reservation written |
+| B2 | Schema-valid input, unauthorized caller | Denied per policy |
+| B3 | Schema-valid input, quantity exceeds stock | `INSUFFICIENT_STOCK`; no write |
+| B4 | Two concurrent calls exceeding remaining stock | Never creates negative inventory |
+| B5 | Retry with same key and payload | No duplicate execution |
+| B6 | Same key with different payload | `REQUEST_CONFLICT` error |
+| B7 | Timeout after write committed | Safe status lookup / retry behavior |
+| B8 | Legacy client omitting new optional field | Preserves backward-compatible default behavior |
 
-### 9.1. Kiểm thử JSON Schema độc lập
+### 9.1. Standalone JSON Schema Testing
 
-Lấy `inputSchema` thực tế từ `tools/list`, dùng validator thích hợp cho hai đối tượng:
+Fetch the actual `inputSchema` from `tools/list` and test both objects with a compatible validator:
 
 ~~~json
 {"sku":"SKU-001","warehouseId":"WH-A1","quantity":4,"requestKey":"reserve-2026-001"}
@@ -497,87 +497,87 @@ Lấy `inputSchema` thực tế từ `tools/list`, dùng validator thích hợp 
 {"sku":"SKU-001","warehouseId":"WH-A1","quantity":"4","requestKey":"reserve-2026-001"}
 ~~~
 
-Theo schema ví dụ, object đầu hợp lệ còn object sau sai kiểu. Nếu validator ở client nhận biết đúng mà server vẫn chấp nhận bản sai, cần kiểm tra mapper/validator ở ranh giới server.
+Under the example schema, the first object is valid while the second fails type checking. If a client-side validator rejects the second payload yet the server still accepts it, inspect the mapper/validator at the server boundary.
 
-### 9.2. Kiểm thử bằng MCP Client thật
+### 9.2. Testing with a Real MCP Client
 
-1. Kết nối và gọi `initialize`, đối chiếu phiên bản MCP và capability.
-2. Gọi `tools/list`, lấy `inputSchema` được công bố.
-3. Gọi `tools/call` với dữ liệu đúng, xác nhận kết quả.
-4. Gọi các trường hợp S1–S8, ghi nhận hình dạng lỗi thực tế theo SDK.
-5. Gọi các trường hợp B1–B8, kiểm chứng database và quyền chứ không chỉ so sánh text.
-6. Kiểm tra hai request đồng thời và timeout/retry với tool có tác dụng phụ.
-7. Thử từ `ChatClient` với một số câu hỏi tự nhiên, quan sát tool được chọn và arguments do mô hình sinh.
+1. Connect and call `initialize`; verify MCP version and capabilities.
+2. Call `tools/list` and capture the published `inputSchema`.
+3. Call `tools/call` with valid payloads and verify results.
+4. Execute cases S1–S8 and record the actual SDK error shapes.
+5. Execute cases B1–B8 and verify database state and permissions rather than just comparing text.
+6. Test two concurrent requests as well as timeout/retry flows on side-effecting tools.
+7. Test via `ChatClient` with natural-language prompts, observing selected tools and model-generated arguments.
 
-Kiểm thử `ChatClient` có thể biến thiên theo model. Bộ kiểm thử contract bằng JSON-RPC trực tiếp phải giữ vai trò căn cứ chính xác cho schema validation.
+`ChatClient` tests vary across models. Direct JSON-RPC contract tests must remain the authoritative baseline for schema validation.
 
-### 9.3. Đối chiếu quy tắc công bố với thực thi
+### 9.3. Cross-Checking Published Rules Against Enforcement
 
-| Field | Schema công bố | Service cần kiểm tra |
+| Field | Published Schema | Service Must Enforce |
 | --- | --- | --- |
-| `sku` | String, pattern, độ dài 3–32 | Đúng format, tồn tại, thuộc tenant |
-| `warehouseId` | String theo pattern kho | Kho tồn tại và người gọi có quyền |
-| `quantity` | Integer 1–50 | Còn đủ hàng, cập nhật nguyên tử |
-| `requestKey` | String dài 8–80 | Khóa duy nhất phù hợp ngữ cảnh và payload |
+| `sku` | String, pattern, length 3–32 | Valid format, exists, belongs to tenant |
+| `warehouseId` | String matching warehouse pattern | Warehouse exists and caller is authorized |
+| `quantity` | Integer 1–50 | Sufficient stock, atomic update |
+| `requestKey` | String length 8–80 | Unique key bound to context and payload |
 
-Cả hai cột cần có kiểm thử. Đừng để schema tuyên bố một giới hạn trong khi service âm thầm áp dụng một quy tắc tĩnh khác mà client không thể biết.
+Both columns require tests. Never publish one constraint in the schema while the service silently enforces a different static rule unknown to clients.
 
-## 10. Sai lầm thường gặp
+## 10. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| “LLM đã đọc schema nên không cần kiểm tra” | Đối số sai vẫn lọt server | Validation phía server |
-| Chỉ viết `description` hoặc `@ToolParam` | Ràng buộc có thể chỉ là metadata | Kiểm tra schema công bố và enforcement |
-| Tin `tenantId`/`isAdmin` từ arguments | Vượt quyền | Lấy danh tính từ ngữ cảnh xác thực |
-| Kiểm tồn kho rồi cập nhật tách rời | Race condition | Transaction hoặc cập nhật nguyên tử |
-| Retry theo JSON-RPC `id` | Có thể giữ hàng lần hai | Idempotency ở tầng nghiệp vụ |
-| Trả exception stack trace cho model | Lộ cấu trúc hệ thống | Trả lỗi ổn định, log chi tiết có che dữ liệu |
-| Đồng nhất lỗi nghiệp vụ với `-32602` | Client xử lý sai | Tách lớp lỗi và kiểm thử |
-| Thay required/schema mà không thử client cũ | Phá vỡ tương thích | Regression test trên request thực |
-| Không kiểm tra unknown fields | Có thể bỏ sót tham số không mong muốn | Whitelist/validator phía server |
+| "The LLM read the schema so no validation is needed" | Invalid arguments reach the server | Server-side validation |
+| Writing only `description` or `@ToolParam` | Constraints may remain metadata-only | Verify published schema and enforcement |
+| Trusting `tenantId`/`isAdmin` from `arguments` | Privilege escalation | Resolve identity from trusted auth context |
+| Separate stock read followed by stock write | Race condition | Transactions or atomic conditional updates |
+| Deduplicating by JSON-RPC `id` | Retries can reserve stock twice | Business-layer idempotency key |
+| Returning exception stack traces to the model | Leaks system internals | Return stable error codes; log redacted details |
+| Conflating business errors with `-32602` | Client mishandles errors | Separate error layers and test |
+| Changing required/schema rules without testing old clients | Breaks compatibility | Regression tests on realistic requests |
+| Ignoring unknown fields | Unexpected parameters slip through | Server-side allowlist/validator |
 
-## 11. Bài thực hành
+## 11. Hands-On Exercise
 
-Bạn xây dựng một **Spring AI MCP Server** công bố tool `reserve_stock` và một ứng dụng **MCP Client + `ChatClient`** gọi tool để hỗ trợ nhân viên bán hàng.
+Build a **Spring AI MCP Server** exposing `reserve_stock` and an **MCP Client + `ChatClient`** application to assist sales staff.
 
-**Yêu cầu:** tool nhận `sku`, `warehouseId`, `quantity` và `requestKey`. Schema từ chối kiểu sai, thiếu trường, mã không đúng mẫu, số lượng ngoài 1–50 và trường lạ. Service chỉ cho phép kho thuộc quyền người gọi, SKU tồn tại, tồn kho đủ và thao tác nguyên tử. Retry cùng yêu cầu không ghi lần hai. Lỗi trả về rõ ràng, không lộ bí mật.
+**Requirements:** the tool accepts `sku`, `warehouseId`, `quantity`, and `requestKey`. The schema rejects wrong types, missing fields, malformed codes, quantities outside 1–50, and unknown fields. The service permits only warehouses authorized for the caller, existing SKUs, sufficient inventory, and atomic execution. Retrying the same request must not write twice. Errors must be clear and leak no secrets.
 
-**Các bước thực hiện:**
+**Steps:**
 
-1. Thiết kế `inputSchema` và một bộ request đúng/sai.
-2. Đăng ký tool với Spring AI MCP Server đúng phiên bản SDK.
-3. Gọi `tools/list` và đối chiếu schema trả về với thiết kế; cấu hình bổ sung nếu bộ sinh schema chưa công bố đầy đủ.
-4. Thực thi validation tĩnh tại server; thêm service kiểm quyền, quan hệ SKU–kho và tồn kho.
-5. Kiểm tra thao tác ghi nguyên tử và ràng buộc `requestKey` theo tenant/payload.
-6. Chạy ca S1–S8, B1–B8, đặc biệt thử hai lời gọi song song và retry sau timeout.
-7. Gọi qua `ChatClient` và quan sát arguments mô hình sinh ra; xử lý lỗi đúng ở phía client.
-8. Ghi log chẩn đoán đã che dữ liệu nhạy cảm. Nếu dùng STDIO, giữ log trên stderr để không làm bẩn stdout.
+1. Design `inputSchema` and a suite of valid/invalid requests.
+2. Register the tool with Spring AI MCP Server for your SDK version.
+3. Call `tools/list` and compare the returned schema against your design; configure explicit schema overrides if auto-generation omits constraints.
+4. Implement static validation on the server; add service logic for authorization, SKU-warehouse association, and stock checks.
+5. Verify atomic writes and `requestKey` binding to tenant and payload.
+6. Run cases S1–S8 and B1–B8, specifically testing concurrent calls and timeout retries.
+7. Invoke via `ChatClient`, inspect model-generated arguments, and handle errors properly on the client.
+8. Emit diagnostic logs with sensitive data masked. If using STDIO transport, write logs to stderr so stdout stays clean.
 
-**Tiêu chí hoàn thành:** `tools/list` có schema đúng; đầu vào sai không được thực thi; lớp service giữ được các bất biến khi có đồng thời và retry; người gọi trái quyền bị từ chối; MCP Client nhận thông tin lỗi có thể xử lý.
+**Completion criteria:** `tools/list` publishes the intended schema; invalid inputs never execute; the service preserves invariants under concurrency and retries; unauthorized callers are blocked; and the MCP Client receives actionable error details.
 
-## 12. Tự kiểm tra
+## 12. Self-Check
 
-**1. `quantity: 4` hợp lệ theo schema, vì sao tool vẫn có thể từ chối?**  
-Vì có thể không đủ tồn kho, kho không thuộc quyền, SKU không được bán tại kho đó hoặc request đã được xử lý. Đây là nghiệp vụ và phân quyền.
+**1. `quantity: 4` is schema-valid; why might the tool still reject it?**  
+Because stock may be insufficient, the caller may lack warehouse permission, the SKU may not be stocked there, or the request was already processed. Those are business and authorization checks.
 
-**2. `required` chứa `quantity` thì `quantity: null` đã hợp lệ chưa?**  
-Chưa. Trường đã xuất hiện nhưng giá trị null không đáp ứng `type: "integer"`.
+**2. If `required` includes `quantity`, is `quantity: null` valid?**  
+No. The field is present, yet `null` does not satisfy `type: "integer"`.
 
-**3. `@ToolParam` có bảo đảm mọi quy tắc JSON Schema được thực thi?**  
-Không. Cần xác minh schema mà server công bố và chạy validator ở server/service theo phiên bản SDK thực tế.
+**3. Does `@ToolParam` guarantee every JSON Schema rule is enforced?**  
+No. Verify the schema actually published by the server and run server/service validators matching your SDK version.
 
-**4. Hết hàng có bắt buộc trả `-32602 Invalid params`?**  
-Không. Input có thể đúng nhưng nghiệp vụ thất bại; adapter có thể biểu diễn bằng kết quả tool `isError: true` hoặc một hợp đồng lỗi nghiệp vụ nhất quán.
+**4. Must out-of-stock always return `-32602 Invalid params`?**  
+No. Inputs can be syntactically valid while business logic fails; adapters may represent this as a tool result with `isError: true` or a consistent business error contract.
 
-**5. Hai request đồng thời cùng đọc tồn kho còn 5 và đều giữ 4, cần sửa lớp nào?**  
-Lớp service/database phải bảo đảm cập nhật nguyên tử hoặc transaction phù hợp.
+**5. Two concurrent requests both read 5 items in stock and reserve 4; which layer needs fixing?**  
+The service/database layer must guarantee atomic updates or proper transactions.
 
-**6. `id` JSON-RPC có thể dùng như idempotency key mặc định?**  
-Không. `id` chỉ tương quan response; chống trùng cần khóa nghiệp vụ duy trì qua retry và ràng buộc danh tính/payload.
+**6. Can the JSON-RPC `id` serve as the default idempotency key?**  
+No. `id` only correlates responses; duplicate prevention requires a business key persisted across retries and bound to identity and payload.
 
-**7. Có thể tin `tenantId` hoặc `isAdmin` được gửi trong `arguments`?**  
-Không. Quyền phải dựa trên ngữ cảnh xác thực tin cậy, không dựa vào dữ liệu do mô hình/client tự khai.
+**7. Can `tenantId` or `isAdmin` sent inside `arguments` be trusted?**  
+No. Authorization must rely on a trusted authentication context, never self-asserted client/model fields.
 
-## Ghi nhớ
+## Key Takeaways
 
-Trong Spring AI MCP, `inputSchema` mô tả **dữ liệu mà tool chấp nhận** để client và mô hình sinh đối số phù hợp. MCP Server phải thực thi validation ở ranh giới đầu vào, còn lớp nghiệp vụ tiếp tục kiểm tra **quyền, dữ liệu hiện tại, tính nguyên tử và chống xử lý trùng**. Kiểm tra schema được `tools/list` công bố, phân loại lỗi giao thức với lỗi công cụ và thử cả input sai lẫn tác vụ chạy đồng thời. Một tool đáng tin cậy vẫn bảo vệ dữ liệu ngay cả khi mô hình hoặc MCP Client gửi tham số không như mong đợi.
+In Spring AI MCP, `inputSchema` describes **what data a tool accepts** so clients and models construct valid arguments. The MCP Server must enforce validation at the input boundary, while the business layer checks **permissions, live state, atomicity, and idempotency**. Verify the schema published by `tools/list`, distinguish protocol errors from tool errors, and test both malformed inputs and concurrent execution. A reliable tool protects data even when a model or MCP Client sends unexpected arguments.

@@ -1,70 +1,70 @@
-# PropertyReferenceException và tên phương thức bị phân tích sai
+# PropertyReferenceException and misparsed method names
 
-## 1. Lỗi này cho biết điều gì?
+## 1. What does this error indicate?
 
-Trong chương **Lỗi và chẩn đoán** của **SPRING_DATA_COMMONS**, PropertyReferenceException thường xuất hiện khi hạ tầng phân giải một đường dẫn property nhưng không tìm thấy một thành phần trên kiểu domain đang xét.
+In the **Errors and diagnostics** chapter of **SPRING_DATA_COMMONS**, `PropertyReferenceException` typically occurs when the infrastructure resolves a property path and cannot find a component on the domain type under inspection.
 
-Với derived query, tên phương thức repository là một phần của hợp đồng truy vấn. Một identifier hợp lệ trong Java chưa chắc là một tên truy vấn hợp lệ đối với Spring Data.
+With derived queries, the repository method name is part of the query contract. A valid Java identifier is not necessarily a valid query name to Spring Data.
 
-Ví dụ:
+For example:
 
 ~~~java
 List<Customer> findByEmailAdress(String email);
 ~~~
 
-Nếu domain chỉ có property emailAddress, phần EmailAdress bị viết thiếu một chữ d. Code vẫn có thể biên dịch, nhưng khi hạ tầng tạo query từ tên phương thức, việc phân giải property sẽ thất bại.
+If the domain only has the property `emailAddress`, `EmailAdress` is missing the letter `d`. The code may still compile, but when the infrastructure derives a query from the method name, property resolution fails.
 
-Thông báo có thể có dạng minh họa:
+An illustrative message may look like:
 
 ~~~text
 No property 'emailAdress' found for type 'Customer'
 ~~~
 
-Lỗi có thể được bọc trong QueryCreationException, lỗi tạo bean hoặc lỗi dependency. Cần đọc cả phương thức repository liên quan và chuỗi nguyên nhân, thay vì chỉ nhìn exception ở ngoài cùng.
+The error may be wrapped in `QueryCreationException`, a bean creation error, or a dependency error. Read both the relevant repository method and the cause chain rather than looking only at the outermost exception.
 
-Tuy nhiên, không phải mọi PropertyReferenceException đều bắt nguồn trực tiếp từ tên method. Property path trong Sort hoặc cơ chế truy vấn động cũng có thể là nguồn lỗi.
+However, not every `PropertyReferenceException` originates directly from a method name. Property paths in `Sort` or dynamic query mechanisms can also be the source.
 
-## 2. Tên method được xử lý theo nhiều bước
+## 2. Method names are processed in multiple steps
 
-Có thể hình dung quá trình tạo derived query:
+You can picture derived query creation as:
 
 ~~~text
-Xác định repository và kiểu domain gốc
-  → Nhận diện subject và predicate của tên method
-    → Tách điều kiện, toán tử và sort tĩnh
-      → Phân giải đường dẫn property
-        → Tạo truy vấn theo module
-          → Bind tham số và thực thi trên store
+Identify repository and root domain type
+  → Identify subject and predicate of the method name
+    → Split conditions, operators, and static sort
+      → Resolve property paths
+        → Build module-specific query
+          → Bind parameters and execute against the store
 ~~~
 
-Commons cung cấp những thành phần phân tích dùng chung; module store thực hiện các phần tích hợp và tạo query cụ thể.
+Commons provides shared parsing components; the store module handles integration and concrete query generation.
 
-PropertyReferenceException thuộc nhóm lỗi phân giải property. Nó không tự chứng minh database mất kết nối hoặc thiếu index.
+`PropertyReferenceException` belongs to the property resolution category. It does not by itself prove that the database lost connection or lacks an index.
 
-Cũng không được suy ra rằng phân tích property thành công thì query chắc chắn chạy được. Mapping, kiểu tham số, khả năng hỗ trợ toán tử và cấu trúc store vẫn có thể gây lỗi ở bước sau.
+Nor should you conclude that successful property parsing guarantees the query will run. Mapping, parameter types, operator support, and store structure can still fail in a later step.
 
-### Ví dụ tên hợp lệ
+### Valid name example
 
 ~~~java
 List<Customer> findByEmailAddressAndActiveTrue(String emailAddress);
 ~~~
 
-Có thể đọc ý định:
+The intent can be read as:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| find | Dạng tìm kiếm |
-| By | Bắt đầu phần điều kiện |
-| EmailAddress | Property emailAddress |
-| And | Nối điều kiện |
-| Active | Property active |
-| True | Điều kiện boolean, không cần tham số cho active |
+| find | Query kind |
+| By | Start of conditions |
+| EmailAddress | Property `emailAddress` |
+| And | Combines conditions |
+| Active | Property `active` |
+| True | Boolean condition, no parameter needed for `active` |
 
-Khả năng hỗ trợ kiểu query và từ khóa cần được kiểm tra trong module cụ thể. Không coi mọi store hỗ trợ cùng một tập phép toán chỉ vì dùng chung tên repository abstraction.
+Support for query types and keywords must be verified in the specific module. Do not assume every store supports the same set of operations just because they share the repository abstraction.
 
-## 3. Bắt đầu từ domain gốc thực sự
+## 3. Start from the actual root domain
 
-Xét:
+Consider:
 
 ~~~java
 import org.springframework.data.repository.Repository;
@@ -76,44 +76,44 @@ public interface CustomerRepository
 }
 ~~~
 
-Đường dẫn emailAddress được phân giải theo domain Customer, không phải mặc định theo kiểu projection CustomerView.
+The `emailAddress` path is resolved against domain `Customer`, not against the projection type `CustomerView` by default.
 
-Nếu repository vô tình được khai báo với domain khác, một method trông đúng đối với Customer vẫn có thể sai đối với kiểu thực tế.
+If the repository was accidentally declared with a different domain, a method that looks valid for `Customer` may still be invalid for the actual type.
 
-Cần đối chiếu:
+Check:
 
-1. Generic domain của repository.
-2. Kiểu ID.
-3. Base interface mà repository kế thừa.
-4. Kiểu domain được module nhận diện.
-5. Property tồn tại và được mapping theo mô hình nào.
+1. The repository's generic domain type.
+2. The ID type.
+3. Base interfaces extended by the repository.
+4. The domain type recognized by the module.
+5. Existing properties and how they are mapped under the model.
 
-Đừng đổi tên method nhiều lần khi lỗi thực sự là repository đang trỏ đến nhầm domain.
+Do not rename the method repeatedly when the actual bug is that the repository points to the wrong domain.
 
-### Property Java khác tên cột hoặc field lưu trữ
+### Java properties differ from storage columns or fields
 
-Ví dụ domain có:
+For example, the domain has:
 
 ~~~text
 Java property: emailAddress
-Tên cột: email_address
+Column name: email_address
 ~~~
 
-Derived query thông thường sử dụng property Java:
+Standard derived queries use the Java property:
 
 ~~~java
 List<Customer> findByEmailAddress(String emailAddress);
 ~~~
 
-Không đổi thành Email_address chỉ vì database dùng snake_case. Dấu gạch dưới còn có vai trò đặc biệt trong đường dẫn property, nên có thể tạo ra cách phân tích khác.
+Do not change it to `Email_address` just because the database uses `snake_case`. Underscores have a special role in property paths, so they can trigger a different parse.
 
-Điều tương tự áp dụng cho field được đổi tên bằng mapping annotation trong document store. Derived property path và tên lưu trữ vật lý thuộc hai tầng khác nhau.
+The same applies to fields renamed via mapping annotations in document stores. Derived property paths and physical storage names belong to two different layers.
 
-Với query khai báo tường minh, quy tắc đặt tên còn phụ thuộc ngôn ngữ query: query trên entity có thể dùng property domain, còn native query có thể dùng tên vật lý. Không trộn các quy tắc đó với query derivation.
+For explicitly declared queries, naming rules also depend on the query language: entity queries may use domain properties, whereas native queries may use physical names. Do not mix those rules with query derivation.
 
-## 4. Camel case có thể khiến một đường dẫn bị hiểu khác ý định
+## 4. Camel case can cause a path to be interpreted differently from intent
 
-Giả sử domain có cấu trúc:
+Suppose the domain has the structure:
 
 ~~~java
 class Customer {
@@ -127,116 +127,116 @@ class Address {
 }
 ~~~
 
-Ý định là tìm theo address.zipCode:
+The intent is to query by `address.zipCode`:
 
 ~~~java
 List<Customer> findByAddressZipCode(String zipCode);
 ~~~
 
-Người đọc có thể hiểu Address + ZipCode. Nhưng thuật toán phân giải property cần tìm đường dẫn theo cấu trúc tên thực tế.
+A human reader may read `Address + ZipCode`. Yet the property resolution algorithm must look up the path according to the actual name structure.
 
-Một cách hình dung quá trình:
+One way to visualize the process:
 
-1. Thử property trực tiếp addressZipCode.
-2. Nếu không có, thử tách theo ranh giới camel case từ phía phải.
-3. Có thể tìm thấy addressZip rồi tiếp tục tìm code trên kiểu của addressZip.
-4. Vì addressZip là String, phần code không tồn tại theo ý định này.
+1. Try the direct property `addressZipCode`.
+2. If not found, split along camel-case boundaries from the right.
+3. It may find `addressZip` and continue looking for `code` on the type of `addressZip`.
+4. Because `addressZip` is a `String`, `code` does not exist as intended.
 
-Thông báo lúc đó có thể nói không tìm thấy code trên String, dù người viết đang nghĩ đến zipCode của Address.
+The message at that point may say `code` was not found on `String`, even though the author was thinking of `zipCode` on `Address`.
 
-Điểm cần đọc trong lỗi là **đường dẫn đã được đi qua**, không chỉ từ khóa cuối cùng bị báo thiếu.
+What matters in the error is **the path already traversed**, not only the final token reported missing.
 
-### Dùng dấu gạch dưới để chỉ ranh giới traversal
+### Use underscores to mark traversal boundaries
 
-Có thể diễn đạt rõ:
+You can express it explicitly:
 
 ~~~java
 List<Customer> findByAddress_ZipCode(String zipCode);
 ~~~
 
-Ở đây, dấu gạch dưới chỉ ra ranh giới giữa address và zipCode.
+Here, the underscore marks the boundary between `address` and `zipCode`.
 
-Đây là cách phân định property path, không phải yêu cầu đổi tên field Java thành address_zipCode. Nên dùng tên property Java theo quy ước camel case để tránh nhập nhằng không cần thiết.
+This is a way to delimit property paths, not a requirement to rename the Java field to `address_zipCode`. Keep Java property names in camel case to avoid unnecessary ambiguity.
 
-Module vẫn phải hỗ trợ query trên đường dẫn được phân giải đó. Việc Commons hiểu address.zipCode không tự tạo ra một quan hệ join hoặc kiểu tham chiếu mà store không hỗ trợ.
+The module must still support querying along that resolved path. Commons understanding `address.zipCode` does not automatically create a join or reference style unsupported by the store.
 
-## 5. Có trường hợp phân tích sai ý định nhưng không ném exception
+## 5. Cases where intent is misparsed without throwing an exception
 
-Nếu Customer còn có property trực tiếp:
+If `Customer` also has a direct property:
 
 ~~~java
 String addressZipCode;
 ~~~
 
-thì tên AddressZipCode có thể được phân giải thành property trực tiếp này, thay vì đi qua address.zipCode.
+then `AddressZipCode` can resolve to this direct property instead of traversing `address.zipCode`.
 
-Lúc đó query có thể được tạo thành công nhưng lọc sai trường so với yêu cầu nghiệp vụ.
+In that case, the query may be constructed successfully while filtering on the wrong field relative to business requirements.
 
-Do vậy:
+Therefore:
 
 ~~~text
-Không có PropertyReferenceException
-không đồng nghĩa tên method đang biểu đạt đúng ý định.
+No PropertyReferenceException
+does not mean the method name expresses the intended meaning.
 ~~~
 
-Một test tốt cần fixture phân biệt hai đường dẫn:
+A good test needs a fixture distinguishing the two paths:
 
 | Customer | address.zipCode | addressZipCode |
 | --- | --- | --- |
 | A | 70000 | 10000 |
 | B | 10000 | 70000 |
 
-Nếu yêu cầu tìm theo address.zipCode bằng 70000, kết quả phải là A. Một test chỉ có hai field mang cùng giá trị sẽ không phát hiện việc query đang dùng nhầm property.
+If the requirement is to search by `address.zipCode` equal to `70000`, the result must be `A`. A test where both fields hold the same value will not catch the query using the wrong property.
 
-Dấu phân định rõ và integration test có dữ liệu đối chứng giúp phát hiện cả lỗi không khởi tạo được query lẫn lỗi query hợp lệ nhưng sai nghĩa.
+Explicit delimiters and integration tests with contrasting data help detect both unbuildable queries and valid queries with the wrong semantics.
 
-## 6. Toán tử ở cuối tên cũng có thể tạo nhập nhằng
+## 6. Trailing operators in names can also create ambiguity
 
-Spring Data nhận diện những hậu tố như In, Between, LessThan, IsNull, True hoặc IgnoreCase theo ngữ pháp hỗ trợ.
+Spring Data recognizes suffixes such as `In`, `Between`, `LessThan`, `IsNull`, `True`, or `IgnoreCase` according to supported grammar.
 
-Ví dụ thông thường:
+Common example:
 
 ~~~java
 List<Customer> findByStatusIn(Collection<CustomerStatus> statuses);
 ~~~
 
-Trong trường hợp này, Status là property và In là toán tử.
+In this case, `Status` is the property and `In` is the operator.
 
-Nhưng nếu domain có property tên checkIn, tên sau có thể gây hiểu nhầm với toán tử In trong bộ phân tích dựa trên PartTree:
+But if the domain has a property named `checkIn`, the following name may cause confusion with the `In` operator in the `PartTree`-based parser:
 
 ~~~java
 List<Visit> findByCheckIn(String value);
 ~~~
 
-Người viết có thể muốn so sánh bằng property checkIn, còn parser có thể đọc Check + In và đi tìm property check.
+The author may want an equality comparison on property `checkIn`, while the parser might read `Check + In` and look for property `check`.
 
-Một cách biểu đạt điều kiện bằng rõ hơn là:
+A clearer way to express equality is:
 
 ~~~java
 List<Visit> findByCheckInIs(String value);
 ~~~
 
-Hậu tố Is diễn đạt phép so sánh đơn giản, để phần property là CheckIn. Cần xác nhận với mô hình và module đang dùng.
+The `Is` suffix expresses a simple equality comparison, leaving the property as `CheckIn`. Verify against the active model and module.
 
-Bài học không phải là mọi tên kết thúc giống keyword đều sai. Cần đọc phần predicate thành property và toán tử, rồi xác nhận parser thực sự tạo ra cấu trúc mong đợi.
+The lesson is not that every name ending like a keyword is invalid. Read the predicate into property and operator, and confirm the parser builds the expected structure.
 
-### Casing và thứ tự keyword
+### Casing and keyword order
 
-IgnoreCase, OrderBy và các keyword khác cần được viết theo ngữ pháp được hỗ trợ. Một lỗi casing có thể khiến đoạn tưởng là keyword trở thành một phần tên property.
+`IgnoreCase`, `OrderBy`, and other keywords must be written according to supported grammar. A casing mistake can turn what was meant to be a keyword into part of the property name.
 
-Ví dụ, nếu IgnoreCase không được nhận diện đúng, parser có thể tìm một property dài hơn dự kiến thay vì báo “keyword viết sai”.
+For example, if `IgnoreCase` is not recognized properly, the parser may search for a longer property name than expected rather than reporting a "misspelled keyword."
 
-Khi method trở nên khó đọc hoặc khó phân định, nên cân nhắc query tường minh hoặc repository fragment thay vì tiếp tục kéo dài tên.
+When a method becomes hard to read or disambiguate, consider an explicit query or a repository fragment instead of lengthening the name further.
 
-## 7. Đừng nhầm method dành riêng với derived query thông thường
+## 7. Do not confuse reserved methods with regular derived queries
 
-Một số method kế thừa từ repository có ý nghĩa dành riêng, chẳng hạn findById. Chúng nhắm đến identifier của entity theo mapping, không đơn giản là một property bất kỳ có tên id.
+Some inherited repository methods carry reserved semantics, such as `findById`. They target the entity's mapped identifier, not merely any property named `id`.
 
-Giả sử:
+Suppose:
 
 ~~~text
-Account.pk: identifier theo mapping của store.
-Account.id: một mã nghiệp vụ kiểu String.
+Account.pk: the store-mapped identifier.
+Account.id: a String business code.
 ~~~
 
 Repository:
@@ -249,22 +249,22 @@ public interface AccountRepository
 }
 ~~~
 
-Với mô hình đó:
+With that model:
 
-- findById(Long) kế thừa nhắm đến identifier pk.
-- findAccountById(String) có phần mô tả Account trong subject, để truy vấn được dẫn xuất theo property id trong ví dụ này.
+- The inherited `findById(Long)` targets the identifier `pk`.
+- `findAccountById(String)` includes `Account` in the subject, so the query is derived against the `id` property in this example.
 
-Cần khai báo mapping identifier bằng cơ chế phù hợp với module cụ thể. Không có một annotation identifier áp dụng theo cùng cách cho mọi store.
+Declare identifier mapping using the mechanism suited to the specific module. There is no single identifier annotation that applies identically across all stores.
 
-Đây có thể là lỗi hành vi không gây PropertyReferenceException: query chạy được nhưng tìm theo identifier khác với điều người viết nghĩ.
+This can be a behavioral bug that throws no `PropertyReferenceException`: the query runs, yet searches by a different identifier than the author assumed.
 
-Đừng sửa bằng cách đổi bừa kiểu ID của repository. Trước hết cần xác định identifier thật và property nghiệp vụ cần truy vấn.
+Do not fix this by blindly changing the repository's ID type. First establish the true identifier and the business property to query.
 
-## 8. Method tùy biến bị đưa vào query derivation
+## 8. Custom methods routed into query derivation
 
-Không phải mọi method khai báo trong repository đều nên được hiểu là một derived query.
+Not every method declared on a repository is meant to be interpreted as a derived query.
 
-Giả sử ứng dụng muốn một tìm kiếm tùy biến:
+Suppose the application wants a custom search:
 
 ~~~java
 public interface CustomerLookup {
@@ -276,96 +276,96 @@ public interface CustomerRepository
 }
 ~~~
 
-Nếu fragment implementation không được tìm thấy hoặc không được ghép đúng, hạ tầng có thể cố xử lý method đó như query method. Phần tên không có ý nghĩa property phù hợp có thể dẫn đến lỗi tạo query, trong đó có PropertyReferenceException.
+If the fragment implementation is not found or not wired properly, the infrastructure may try to process that method as a query method. A name lacking meaningful properties can lead to query creation errors, including `PropertyReferenceException`.
 
-Những điểm cần kiểm tra:
+Items to check:
 
-- Fragment interface có được repository kế thừa không?
-- Implementation có được phát hiện hoặc cấu hình đúng không?
-- Tên implementation có khớp quy ước postfix đang dùng không?
-- Package scan và dependency injection có đưa đúng implementation vào không?
-- Có nhầm tên class hoặc signature giữa interface và implementation không?
+- Does the repository extend the fragment interface?
+- Is the implementation detected or configured properly?
+- Does the implementation name match the configured postfix convention?
+- Do package scanning and dependency injection bring in the right implementation?
+- Is there a class name or signature mismatch between interface and implementation?
 
-Với quy ước fragment phổ biến dùng hậu tố Impl, một class mang tên Adapter không tự chắc chắn được phát hiện như implementation tương ứng. Cần đối chiếu cấu hình thực tế.
+Under the common fragment convention using the `Impl` postfix, a class named `Adapter` is not guaranteed to be detected as the corresponding implementation. Check the actual configuration.
 
-Không sửa method tùy biến thành một tên derived query dài chỉ để tránh lỗi, nếu yêu cầu thực sự cần logic riêng.
+Do not convert a custom method into a long derived query name just to avoid an error if the requirement truly needs custom logic.
 
-## 9. Query khai báo tường minh không được nhận diện
+## 9. Explicitly declared queries not recognized
 
-Spring Data có các query lookup strategy với ý nghĩa khác nhau:
+Spring Data has query lookup strategies with different meanings:
 
-| Strategy | Ý nghĩa khái quát |
+| Strategy | General meaning |
 | --- | --- |
-| CREATE | Tạo query từ tên method |
-| USE_DECLARED_QUERY | Tìm query đã được khai báo và báo lỗi nếu không có |
-| CREATE_IF_NOT_FOUND | Ưu tiên query khai báo, nếu không có thì thử tạo từ tên |
+| CREATE | Create query from method name |
+| USE_DECLARED_QUERY | Look up a declared query and fail if missing |
+| CREATE_IF_NOT_FOUND | Prefer a declared query; if absent, try deriving from the name |
 
-Khả năng và cấu hình cụ thể thuộc module đang sử dụng.
+Specific capabilities and settings belong to the module in use.
 
-Một method có tên không phù hợp để derivation có thể gây lỗi property nếu người viết tưởng query tường minh đã được nhận diện, nhưng hạ tầng lại rơi vào nhánh tạo query từ tên.
+A method whose name is unsuitable for derivation can trigger a property error if the author assumed the explicit query was recognized, while the infrastructure fell back to deriving a query from the name.
 
-Cần kiểm tra:
+Check:
 
-1. Annotation Query được import từ module nào.
-2. Query đã gắn đúng method chưa.
-3. Named query có đúng tên và được nạp không.
-4. Lookup strategy đang áp dụng.
-5. Repository có thuộc module mà người viết dự kiến không.
+1. Which module the `Query` annotation was imported from.
+2. Whether the query is attached to the right method.
+3. Whether the named query has the exact name and is loaded.
+4. Which lookup strategy is active.
+5. Whether the repository belongs to the module the author expects.
 
-Annotation Query của Spring Data JPA và annotation Query của Spring Data MongoDB không phải cùng một annotation. Không chỉ nhìn tên ngắn trong IDE rồi cho rằng chúng có thể thay nhau.
+Spring Data JPA's `Query` annotation and Spring Data MongoDB's `Query` annotation are not the same annotation. Do not look only at the short name in the IDE and assume they are interchangeable.
 
-Không đổi lookup strategy chỉ để che lỗi wiring. Strategy mới có thể đổi cách toàn bộ repository chọn query.
+Do not change the lookup strategy just to hide a wiring error. A new strategy can alter how every repository selects queries.
 
-## 10. Sort cũng có thể là nguồn lỗi property
+## 10. `Sort` can also be a source of property errors
 
-Xét method có tên đúng:
+Consider a properly named method:
 
 ~~~java
 List<Customer> findByActiveTrue(Sort sort);
 ~~~
 
-Nếu caller truyền:
+If the caller passes:
 
 ~~~java
 Sort.by("email_address");
 ~~~
 
-trong khi domain chỉ có property emailAddress, lỗi có thể xuất hiện khi phân giải sort.
+while the domain only has property `emailAddress`, an error can happen during sort resolution.
 
-Với derived query thông thường, nên diễn đạt:
+With standard derived queries, express it as:
 
 ~~~java
 Sort.by("emailAddress");
 ~~~
 
-Sau đó module chuyển property path sang biểu diễn phù hợp của store.
+Then the module translates the property path to the store's representation.
 
-Query tùy biến, alias hoặc native query có thể có quy tắc khác; cần xem đúng API đang dùng. Không áp dụng một kết luận về Sort cho mọi dạng query.
+Custom queries, aliases, or native queries may follow different rules; check the exact API in use. Do not apply one rule about `Sort` to every kind of query.
 
-Khi lỗi chỉ xuất hiện ở một request thay vì lúc khởi động, hãy kiểm tra cả sort động từ Pageable hoặc tham số truy vấn, không chỉ tên method.
+When an error appears only on a request rather than at startup, inspect dynamic sorts from `Pageable` or query parameters as well, not just method names.
 
-### Sort tĩnh trong tên method
+### Static sort in method names
 
-Tên như:
+Names like:
 
 ~~~java
 List<Customer> findByActiveTrueOrderByCreatedAtDesc();
 ~~~
 
-vẫn cần property createdAt hợp lệ. Viết sai trong phần OrderBy có thể gây lỗi property tương tự sai phần filter.
+still require a valid `createdAt` property. A typo in the `OrderBy` section can trigger property errors just like a typo in the filter section.
 
-Nên phân biệt rõ lỗi thuộc:
+Distinguish clearly whether the error belongs to:
 
 ~~~text
 Predicate
 Traversal
-Sort tĩnh
-Sort động
+Static sort
+Dynamic sort
 ~~~
 
-## 11. Đọc exception từ ngoài vào trong rồi quay lại method
+## 11. Read the exception from outside in, then return to the method
 
-Một chuỗi lỗi minh họa:
+An illustrative error chain:
 
 ~~~text
 BeanCreationException
@@ -373,47 +373,47 @@ BeanCreationException
     → PropertyReferenceException
 ~~~
 
-Quy trình đọc hiệu quả:
+An effective reading process:
 
-1. Tìm repository và method được nêu trong thông báo tạo query.
-2. Xác định property bị báo thiếu.
-3. Xác định type mà parser đang tìm property đó.
-4. Đọc đường dẫn đã traverse nếu có.
-5. Đối chiếu với domain thật và cách tách tên.
-6. Kiểm tra nguồn property có đến từ Sort hoặc cơ chế động không.
+1. Locate the repository and method named in the query creation message.
+2. Identify the property reported missing.
+3. Identify the type on which the parser is looking up that property.
+4. Read the traversed path, if shown.
+5. Cross-check against the real domain and name splitting.
+6. Check whether the property source comes from `Sort` or a dynamic mechanism.
 
-Không phải lúc nào chỉ đọc dòng cuối cùng cũng đủ. Dòng cuối có thể nói về một type lồng nhau, còn method gây ra nó nằm ở phần wrapper phía trên.
+Reading only the last line is not always enough. The last line may mention a nested type, while the offending method sits in the outer wrapper above.
 
-### Ví dụ diễn giải
+### Interpretation example
 
 ~~~text
-Property bị thiếu: code.
-Type đang xét: String.
-Đường dẫn đã đi qua: Customer.addressZip.
+Missing property: code.
+Inspected type: String.
+Traversed path: Customer.addressZip.
 Method: findByAddressZipCode.
 ~~~
 
-Dữ liệu này hướng tới nhập nhằng AddressZip + Code, thay vì lỗi field zipCode trong Address.
+This evidence points toward `AddressZip + Code` ambiguity, rather than an error in `zipCode` on `Address`.
 
-Nếu chỉ sửa Address.zipCode vì nhìn thấy chữ Code, bạn có thể sửa sai tầng mà không thay đổi nguyên nhân.
+If you only inspect `Address.zipCode` upon seeing the word `Code`, you may edit the wrong layer without touching the root cause.
 
-## 12. Quy trình chẩn đoán có thứ tự
+## 12. Ordered diagnostic workflow
 
-### Bước 1: Xác định lời gọi đang thất bại
+### Step 1: Identify the failing call
 
-Lỗi xảy ra khi tạo repository, lần gọi query đầu tiên hay khi truyền sort động? Bootstrap mode và cơ chế tạo query có thể làm thời điểm lỗi khác nhau.
+Does the error happen during repository creation, on the first query invocation, or when passing a dynamic sort? Bootstrap mode and query creation strategies can change when the error surfaces.
 
-Không giả định mọi derived query sai đều phải làm ứng dụng dừng ngay ở cùng một thời điểm.
+Do not assume every invalid derived query must stop the application at the exact same moment.
 
-### Bước 2: Xác nhận domain và property
+### Step 2: Confirm the domain and properties
 
-Đọc kiểu domain thật, generic repository và property path cần truy vấn. Kiểm tra spelling, casing và các kiểu lồng nhau.
+Inspect the actual domain type, repository generics, and property path being queried. Check spelling, casing, and nested types.
 
-Property tồn tại trong Java chưa chứng minh nó là thuộc tính truy vấn hợp lệ theo mapping. Một field không persistent hoặc quan hệ không được hỗ trợ có thể tạo lỗi ở tầng khác.
+A property existing in Java does not prove it is a valid queryable attribute under the mapping. A non-persistent field or unsupported relationship can fail at another layer.
 
-### Bước 3: Tách method bằng tay
+### Step 3: Split the method by hand
 
-Ghi rõ:
+Write down clearly:
 
 ~~~text
 Subject: findCustomer
@@ -421,33 +421,33 @@ Predicate: EmailAddressAndActiveTrue
 Sort: OrderByCreatedAtDesc
 ~~~
 
-Sau đó đối chiếu từng phần với ngữ pháp của module, thay vì nhìn tên như một câu tiếng Anh.
+Then match each piece against the module's grammar, instead of reading the name as an English sentence.
 
-### Bước 4: Kiểm tra nhập nhằng
+### Step 4: Check for ambiguity
 
-Tìm property trực tiếp có thể được ưu tiên hoặc đoạn camel case có thể đi vào nhánh khác. Dùng dấu phân định traversal khi phù hợp.
+Look for a direct property that might take precedence or a camel-case segment that could take a different branch. Use traversal delimiters when appropriate.
 
-### Bước 5: Kiểm tra việc chọn implementation/query
+### Step 5: Check implementation/query selection
 
-Nếu method không định dùng derivation, kiểm tra fragment, query annotation, named query và lookup strategy.
+If the method is not meant for derivation, check fragments, query annotations, named queries, and lookup strategy.
 
-### Bước 6: Kiểm tra nguồn tên động
+### Step 6: Check dynamic name sources
 
-Đối chiếu Sort, Pageable và các property string được truyền từ caller.
+Cross-check `Sort`, `Pageable`, and property strings passed from callers.
 
-### Bước 7: Tái hiện bằng trường hợp nhỏ
+### Step 7: Reproduce with a minimal case
 
-Giữ method và phần domain liên quan, rồi xác nhận lỗi thuộc parser, mapping hay store. Không cần thử thay đổi đồng thời nhiều cấu hình.
+Keep just the method and relevant domain parts, then verify whether the error belongs to the parser, mapping, or store. Avoid changing multiple configurations at once.
 
-### Bước 8: Kiểm chứng cả khởi tạo và kết quả
+### Step 8: Verify both initialization and results
 
-Sau khi hết exception, gọi query thật với fixture phân biệt các trường có thể bị nhầm. Khởi động được chưa đủ chứng minh query đúng nghĩa.
+Once the exception is gone, invoke the real query with a fixture distinguishing potentially confused fields. Starting up cleanly is not enough to prove the query means the right thing.
 
-## 13. Unit test cho cấu trúc phân tích bằng Commons
+## 13. Unit testing parse structure with Commons
 
-Có thể dùng PartTree để kiểm tra một tên method được tách thành property path nào. Đây là kiểm tra parser, không cần khởi động store.
+You can use `PartTree` to check which property path a method name splits into. This tests the parser without needing to start a store.
 
-Ví dụ JUnit Jupiter và AssertJ:
+Example with JUnit Jupiter and AssertJ:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -497,83 +497,83 @@ class DerivedPropertyPathTest {
 }
 ~~~
 
-Các model lồng trong test chỉ nhằm minh họa cấu trúc property cho parser, không phải entity đã có mapping store hoàn chỉnh.
+The nested models in the test only illustrate property structure for the parser; they are not entities with complete store mapping.
 
-Test parser giúp kiểm tra cách tách method, nhưng chưa chứng minh:
+Parser tests verify method splitting, but do not yet prove:
 
-- Toán tử được store hỗ trợ.
-- Mapping và tên cột/field đúng.
-- Tham số được bind đúng.
-- Query trả đúng dữ liệu.
-- Fragment hoặc declared query được chọn như dự kiến.
+- The operator is supported by the store.
+- Mapping and column/field names are right.
+- Parameters bind properly.
+- The query returns the right data.
+- A fragment or declared query is chosen as expected.
 
-Vì vậy, không dùng nó thay cho mọi integration test repository.
+Therefore, do not use them as a replacement for all repository integration tests.
 
-## 14. Integration test cần có dữ liệu đối chứng
+## 14. Integration tests need contrasting data
 
-Một phép kiểm chứng tốt nên:
+A thorough verification should:
 
-1. Tạo repository thật của module.
-2. Nạp domain mapping thật.
-3. Có fixture phân biệt property trực tiếp và đường dẫn lồng.
-4. Gọi đúng method với tham số cụ thể.
-5. Assertion chính xác ID hoặc tập kết quả mong muốn.
+1. Create the module's real repository.
+2. Load real domain mapping.
+3. Have a fixture distinguishing direct properties from nested paths.
+4. Call the exact method with specific arguments.
+5. Assert the exact expected IDs or result set.
 
-Ví dụ với hai customer A và B ở phần trước:
+Example with the two customers `A` and `B` from earlier:
 
 ~~~text
-Query theo address.zipCode = 70000 → chỉ A.
-Query theo addressZipCode = 70000 → chỉ B.
+Query by address.zipCode = 70000 → only A.
+Query by addressZipCode = 70000 → only B.
 ~~~
 
-Nếu test chỉ assert kết quả không rỗng, cả hai query đều có thể vượt qua. Assertion cần phân biệt hành vi.
+If the test only asserts a non-empty result, both queries could pass. Assertions need to distinguish behavior.
 
-Mock repository không phân tích tên method. Stub một method viết sai vẫn có thể trả kết quả do test cấu hình, nên không xác minh được query derivation.
+Mock repositories do not parse method names. Stubbing a misspelled method can still return configured test results, so it does not verify query derivation.
 
-Cần có thêm ca cho sort động nếu ứng dụng cho caller lựa chọn sort. Một method đúng không bảo vệ mọi chuỗi property được truyền vào lúc chạy.
+Add cases for dynamic sorting if the application lets callers choose sort fields. A valid method name does not protect arbitrary property strings passed at runtime.
 
-## 15. Chọn cách sửa theo nguyên nhân
+## 15. Choose the fix according to the cause
 
-| Nguyên nhân | Cách sửa phù hợp |
+| Cause | Appropriate fix |
 | --- | --- |
-| Sai spelling hoặc casing | Đồng bộ tên method với property domain |
-| Dùng tên cột thay property | Dùng property Java trong derived query |
-| Sai domain generic | Sửa repository trỏ đúng domain và ID |
-| Traversal nhập nhằng | Phân định path rõ hoặc viết query tường minh |
-| Property trùng với đoạn keyword | Diễn đạt toán tử rõ và kiểm tra parser |
-| Fragment chưa được ghép | Sửa implementation discovery hoặc wiring |
-| Query annotation sai module | Dùng annotation và cấu hình đúng module |
-| Named query không được tìm thấy | Sửa tên, nơi khai báo và cấu hình nạp |
-| Sort động sai property | Chuẩn hóa tên sort theo hợp đồng được hỗ trợ |
-| Query hợp lệ nhưng sai nghĩa | Sửa ý định truy vấn và thêm fixture đối chứng |
+| Spelling or casing error | Align method name with domain property |
+| Using column name instead of property | Use the Java property in derived queries |
+| Wrong generic domain | Fix repository to point to the right domain and ID |
+| Ambiguous traversal | Delimit path clearly or write an explicit query |
+| Property collides with a keyword | Express operator explicitly and verify parser |
+| Fragment not wired | Fix implementation discovery or wiring |
+| Query annotation from wrong module | Use annotation and config for the right module |
+| Named query not found | Fix name, declaration location, and loading config |
+| Invalid property in dynamic sort | Normalize sort names against the supported contract |
+| Valid query with wrong semantics | Fix query intent and add contrasting fixtures |
 
-Không thêm một property giả vào domain chỉ để làm parser hết lỗi nếu nghiệp vụ không cần property đó. Cách này có thể biến lỗi cấu hình rõ ràng thành query chạy được nhưng trả sai dữ liệu.
+Do not add a dummy property to the domain just to stop the parser from failing if business logic does not need that property. That can turn an obvious configuration error into a runnable query returning wrong data.
 
-Không bắt PropertyReferenceException rồi trả danh sách rỗng như thể “không có kết quả”. Lỗi cấu trúc truy vấn khác với một truy vấn hợp lệ không tìm thấy dữ liệu.
+Do not catch `PropertyReferenceException` and return an empty list as if "no results were found." A query structure error is different from a valid query finding no data.
 
-Retry cùng tên method và cùng metadata thường không giải quyết một lỗi phân giải property mang tính cấu hình. Cần sửa cấu trúc hoặc nguồn metadata gây lỗi.
+Retrying the same method name with the same metadata usually will not resolve a structural property-resolution error. Fix the underlying structure or metadata source causing the error.
 
-## 16. Những điều không nên suy ra từ exception
+## 16. Things not to infer from the exception
 
-- Không phải cứ có PropertyReferenceException là thiếu cột trong database.
-- Không phải kiểu được nêu trong lỗi luôn là root entity.
-- Không phải hết exception là query đã đúng ý định.
-- Không phải thêm underscore vào mọi tên method đều tốt hơn.
-- Không phải một tên hợp lệ trong PartTree được mọi module thực thi.
-- Không phải repository mock xanh là derived query hợp lệ.
-- Không phải mọi lỗi tạo query đều là lỗi property.
+- A `PropertyReferenceException` does not automatically mean a database column is missing.
+- The type named in the error is not always the root entity.
+- The absence of an exception does not mean the query matches business intent.
+- Adding underscores to every method name is not always better.
+- A name valid in `PartTree` is not executable by every module.
+- A green test using a repository mock does not mean the derived query is valid.
+- Not every query creation error is a property error.
 
-Lỗi từ ngôn ngữ query, constraint, conversion hoặc binding có thể có exception khác. Cần phân loại theo nguyên nhân thực tế, tránh sửa tên method khi vấn đề nằm ở tầng khác.
+Errors from query language, constraints, conversion, or binding can raise different exceptions. Classify by actual cause rather than editing method names when the problem lies in another layer.
 
-## 17. Bài tập áp dụng
+## 17. Practice exercises
 
-1. Tạo một method viết sai emailAddress và đọc chuỗi nguyên nhân đến property bị thiếu.
-2. Dựng domain có address cùng addressZip và kiểm tra cách phân tích AddressZipCode.
-3. Viết lại method với Address_ZipCode, xác nhận path bằng PartTree.
-4. Thêm property trực tiếp addressZipCode và dùng fixture phân biệt để phát hiện query sai nghĩa.
-5. Mô phỏng một Sort dùng tên cột thay property rồi sửa đúng hợp đồng.
-6. Kiểm tra một method tùy biến: nó được fragment xử lý hay đang rơi vào query derivation?
-7. Phân biệt findById kế thừa với một derived method tìm theo property nghiệp vụ id.
-8. Gọi repository thật để kiểm chứng kết quả sau khi đã sửa lỗi parser.
+1. Create a method with a misspelled `emailAddress` and trace the cause chain to the missing property.
+2. Build a domain with `address` and `addressZip` and inspect how `AddressZipCode` is parsed.
+3. Rewrite the method with `Address_ZipCode` and confirm the path with `PartTree`.
+4. Add a direct property `addressZipCode` and use a contrasting fixture to catch a semantically wrong query.
+5. Simulate a `Sort` using a column name instead of a property, then fix it to match the contract.
+6. Test a custom method: is it handled by a fragment or falling into query derivation?
+7. Distinguish the inherited `findById` from a derived method querying a business property `id`.
+8. Call the real repository to verify results after fixing the parser error.
 
-Chẩn đoán hiệu quả cần xác định parser đang tìm property nào, trên kiểu nào và từ nguồn tên nào. Khi đường dẫn đã đúng, vẫn cần kiểm chứng query với mapping, khả năng của store và dữ liệu thể hiện rõ ý định nghiệp vụ.
+Effective diagnosis identifies which property the parser is searching for, on which type, and from which name source. Once the path is right, still verify the query against mapping, store capabilities, and data that clearly tests business intent.

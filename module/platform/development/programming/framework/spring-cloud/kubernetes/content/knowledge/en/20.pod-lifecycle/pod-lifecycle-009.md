@@ -1,44 +1,44 @@
-# Rolling update và tương thích giữa các phiên bản ứng dụng
+# Rolling Updates and Compatibility Across Application Versions
 
-Trong chương **Vòng đời Pod** của **SPRING_CLOUD_KUBERNETES**, rolling update là cách thay dần các Pod của một ứng dụng bằng các Pod mang cấu hình triển khai mới. Trong một khoảng thời gian, phiên bản cũ và mới cùng tồn tại, cùng được khám phá và có thể cùng nhận lưu lượng.
+In the **Pod Lifecycle** chapter of **SPRING_CLOUD_KUBERNETES**, a rolling update is how an application's Pods are gradually replaced with Pods carrying a new deployment configuration. For a period of time, old and new versions coexist, are discovered together, and can receive traffic simultaneously.
 
-Kubernetes điều phối số lượng và vòng đời Pod. Ứng dụng phải bảo đảm các phiên bản cùng tồn tại vẫn hiểu được API, dữ liệu, thông điệp và cấu hình của nhau. Một rollout có tất cả Pod Ready vẫn có thể làm hỏng nghiệp vụ nếu phiên bản mới ghi dữ liệu mà phiên bản cũ không đọc được.
+Kubernetes orchestrates Pod counts and lifecycles. The application must ensure coexisting versions still understand each other's APIs, data, messages, and configuration. A rollout where every Pod is Ready can still break business logic if the new version writes data the old version cannot read.
 
-Bài học sử dụng dịch vụ `order-service` có ba replica. Phiên bản v2 bổ sung thông tin tiền tệ vào phản hồi nhưng duy trì hợp đồng cũ trong thời gian chuyển đổi. Phần cấu hình ứng dụng minh họa dùng Java 17 và Spring Boot 3.5.x; các tính năng Spring Cloud Kubernetes được liên hệ theo vai trò discovery, load balancing và cập nhật cấu hình, không phải điều kiện bắt buộc để Deployment rolling update.
+This lesson uses a three-replica `order-service`. Version v2 adds currency information to the response while maintaining the old contract during the transition window. The illustrative application configuration uses Java 17 and Spring Boot 3.5.x; Spring Cloud Kubernetes features are related through discovery, load balancing, and configuration updates, rather than being prerequisites for Deployment rolling updates.
 
-## 1. Rolling update tạo ra một hệ thống có nhiều phiên bản
+## 1. Rolling Updates Create a Multi-Version System
 
-Khi `spec.template` của Deployment thay đổi, Deployment controller quản lý một ReplicaSet mới và thay dần Pod thuộc ReplicaSet cũ. Thay image, biến môi trường hoặc tên ConfigMap được tham chiếu trong Pod template đều có thể tạo thay đổi cần rollout. [Kubernetes: cập nhật Deployment](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#updating-a-deployment).
+When a Deployment's `spec.template` changes, the Deployment controller manages a new ReplicaSet and gradually replaces Pods belonging to the old ReplicaSet. Changing the image, environment variables, or the name of a ConfigMap referenced in the Pod template can all trigger a rollout. [Kubernetes: Updating a Deployment](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#updating-a-deployment).
 
-Trong tình huống thông thường:
+In a typical scenario:
 
 ~~~mermaid
 flowchart LR
-    Client[Client cũ hoặc mới] --> Service[Service order-service]
+    Client[Old or new client] --> Service[Service order-service]
     Service --> OldA[Pod v1]
     Service --> OldB[Pod v1]
     Service --> NewA[Pod v2]
-    OldA --> DB[(Dữ liệu dùng chung)]
+    OldA --> DB[(Shared data)]
     OldB --> DB
     NewA --> DB
-    OldA --> Queue[Hàng đợi và cache]
+    OldA --> Queue[Queues and caches]
     NewA --> Queue
 ~~~
 
-Service có selector ổn định theo ứng dụng nên không tự phân loại request theo phiên bản API. Hai request liên tiếp của cùng một client có thể đến hai phiên bản khác nhau. Một kết nối dài cũng có thể giữ client trên một Pod cũ lâu hơn dự kiến.
+A Service uses a stable application selector, so it does not classify requests by API version. Two consecutive requests from the same client can hit two different versions. A long-lived connection can also keep a client pinned to an old Pod longer than expected.
 
-Do đó, một lượt triển khai phải giải quyết đồng thời:
+Therefore, a deployment rollout must solve four concerns together:
 
-- **Khả năng phục vụ:** còn đủ Pod sẵn sàng và đủ tài nguyên trong lúc thay thế.
-- **Tương thích hợp đồng:** client cũ và mới gọi được những server đang cùng tồn tại.
-- **Tương thích trạng thái:** các phiên bản hiểu được dữ liệu, session, cache và thông điệp dùng chung.
-- **Khả năng quay lại:** bản cũ được chọn để rollback vẫn hoạt động với trạng thái đã thay đổi.
+- **Serving capacity:** enough Ready Pods and resources remain during replacement.
+- **Contract compatibility:** old and new clients can call the coexisting servers.
+- **State compatibility:** versions understand shared data, sessions, caches, and messages.
+- **Rollback capability:** the version chosen for rollback still works with state that has already changed.
 
-Các Pod hết v1 trong Deployment chưa chắc toàn hệ thống hết thành phần cũ. Một worker ở Deployment khác, một client chưa nâng cấp hoặc thông điệp trong hàng đợi vẫn có thể dùng hợp đồng cũ.
+Zero v1 Pods left in the Deployment does not guarantee zero old components remain across the system. A worker in another Deployment, an unupgraded client, or messages sitting in a queue may still rely on the old contract.
 
-## 2. Những tham số nào điều khiển tiến độ thay Pod?
+## 2. Which Parameters Control Pod Replacement Pace?
 
-Ví dụ:
+Example:
 
 ~~~yaml
 spec:
@@ -52,78 +52,78 @@ spec:
       maxSurge: 1
 ~~~
 
-### maxUnavailable và maxSurge
+### maxUnavailable and maxSurge
 
-| Tham số | Ý nghĩa trong ví dụ |
+| Parameter | Meaning in the Example |
 | --- | --- |
-| `replicas: 3` | Mức replica mong muốn khi ổn định là ba |
-| `maxUnavailable: 0` | Controller không chủ động giảm mức available xuống dưới ba trong quá trình rollout bình thường |
-| `maxSurge: 1` | Có thể tạo thêm một replica để thay dần |
-| `minReadySeconds: 10` | Pod mới cần giữ Ready đủ thời gian trước khi được Deployment tính là available |
-| `progressDeadlineSeconds: 300` | Báo rollout không tiến triển sau khoảng thời gian cấu hình |
+| `replicas: 3` | Desired steady-state replica count is three |
+| `maxUnavailable: 0` | Controller does not intentionally drop available Pods below three during a normal rollout |
+| `maxSurge: 1` | One extra replica may be created to replace Pods gradually |
+| `minReadySeconds: 10` | A new Pod must stay Ready long enough before the Deployment counts it as available |
+| `progressDeadlineSeconds: 300` | Reports rollout stalled after the configured interval |
 
-Hai giá trị rolling update có thể là số tuyệt đối hoặc phần trăm. Khi dùng phần trăm, `maxUnavailable` làm tròn xuống và `maxSurge` làm tròn lên. Chúng không được đồng thời bằng 0. [Hướng dẫn rolling update của Kubernetes](https://kubernetes.io/docs/tasks/run-application/update-deployment-rolling/).
+Both rolling update values can be absolute numbers or percentages. When using percentages, `maxUnavailable` rounds down and `maxSurge` rounds up. Both cannot be 0 simultaneously. [Kubernetes Rolling Update Guide](https://kubernetes.io/docs/tasks/run-application/update-deployment-rolling/).
 
-Với ba replica, `25%` tương ứng với unavailable bằng 0 và surge bằng 1. Trong bài thực hành, dùng số tuyệt đối để nhìn rõ ý định.
+With three replicas, `25%` corresponds to 0 unavailable and 1 surge. In the lab, absolute numbers are used to make intent obvious.
 
-Một trình tự minh họa:
+An illustrative progression:
 
-| Giai đoạn | Pod v1 | Pod v2 | Điều cần quan sát |
+| Phase | Pod v1 | Pod v2 | What to Observe |
 | --- | --- | --- | --- |
-| Trước cập nhật | 3 | 0 | Ba replica cũ phục vụ |
-| Pod mới đang khởi động | 3 | 1 chưa Ready | Chưa rút Pod cũ chỉ vì Pod mới đã Running |
-| Pod mới Ready nhưng chưa đủ thời gian | 3 | 1 Ready | Pod mới có thể đã nhận lưu lượng |
-| Pod mới được tính available | Giảm dần | Tăng dần | Controller tiếp tục từng đợt |
-| Hoàn tất | 0 | 3 available | Toàn bộ replica mong muốn dùng template mới |
+| Before update | 3 | 0 | Three old replicas serving |
+| New Pod starting | 3 | 1 not Ready | Do not remove old Pod just because new Pod is Running |
+| New Pod Ready, not long enough yet | 3 | 1 Ready | New Pod may already receive traffic |
+| New Pod counted available | Decreasing | Increasing | Controller continues batch by batch |
+| Complete | 0 | 3 available | All desired replicas run the new template |
 
-Đây là cách đọc ý định rollout, không phải chuỗi sự kiện có thời gian cố định. Các Pod đang terminating có thể còn tiêu thụ tài nguyên, khiến tổng số Pod hiện hữu và mức dùng tài nguyên tạm thời vượt con số ba cộng một. [Deployment và Pod đang kết thúc](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#rolling-update-deployment).
+This illustrates rollout intent, not a fixed-timing sequence. Terminating Pods can still consume resources, causing total existing Pods and resource usage to temporarily exceed three plus one. [Deployment and Terminating Pods](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#rolling-update-deployment).
 
-### Ready khác với available của Deployment
+### Ready Differs from Deployment Available
 
-`minReadySeconds` phục vụ việc Deployment đánh giá Pod đã đủ ổn định để tiếp tục rollout. Nó **không trì hoãn việc Service gửi lưu lượng thêm 10 giây sau khi Pod Ready**.
+`minReadySeconds` lets the Deployment judge whether a Pod is stable enough to continue the rollout. It **does not delay the Service from sending traffic for an extra 10 seconds after the Pod becomes Ready**.
 
-Readiness phải phản ánh việc instance đã có khả năng nhận request. Không dùng `minReadySeconds` để bù cho một readiness probe báo thành công quá sớm. [Deployment API: minReadySeconds](https://kubernetes.io/docs/reference/kubernetes-api/apps/deployment-v1/).
+Readiness must reflect that the instance is already able to accept requests. Never use `minReadySeconds` to compensate for a readiness probe that succeeds too early. [Deployment API: minReadySeconds](https://kubernetes.io/docs/reference/kubernetes-api/apps/deployment-v1/).
 
-### Progress deadline không phải lệnh tự rollback
+### Progress Deadline Is Not an Automatic Rollback Command
 
-Khi rollout không tiến triển đúng hạn, Kubernetes công bố condition có lý do `ProgressDeadlineExceeded`; controller vẫn có thể tiếp tục xử lý. Trường này không tự chọn revision cũ rồi phục hồi cho bạn.
+When a rollout fails to make progress on time, Kubernetes publishes a condition with reason `ProgressDeadlineExceeded`; the controller may still keep reconciling. This field does not automatically pick a prior revision and roll back for you.
 
-Tương tự, `kubectl rollout status --timeout=...` giới hạn thời gian CLI chờ kết quả, không phải timeout áp đặt cho mọi công việc trong ứng dụng. [Deployment API: progressDeadlineSeconds](https://kubernetes.io/docs/reference/kubernetes-api/apps/deployment-v1/).
+Similarly, `kubectl rollout status --timeout=...` caps how long the CLI waits for a result, not a timeout imposed on in-app work. [Deployment API: progressDeadlineSeconds](https://kubernetes.io/docs/reference/kubernetes-api/apps/deployment-v1/).
 
-Nếu Pod mới không schedule được do thiếu CPU, quota hoặc capacity cho surge, rollout có thể dừng tiến độ dù các Pod cũ vẫn khỏe. `maxUnavailable: 0` không phải bảo đảm tuyệt đối không có lỗi request khi node hỏng hoặc ứng dụng có lỗi.
+If new Pods cannot be scheduled due to insufficient CPU, quota, or surge capacity, the rollout can stall even while old Pods remain healthy. `maxUnavailable: 0` is not an absolute guarantee against request errors when nodes fail or the application has bugs.
 
-## 3. Xác định hợp đồng phải tương thích
+## 3. Identifying Contracts That Must Remain Compatible
 
-Một release cần xét nhiều hợp đồng hơn JSON trả về cho HTTP:
+A release must account for more contracts than HTTP response JSON:
 
-| Hợp đồng | Ví dụ thay đổi | Điều có thể hỏng khi cùng chạy |
+| Contract | Example Change | What Can Break While Coexisting |
 | --- | --- | --- |
-| HTTP request | Thêm trường bắt buộc, đổi kiểu số | Client cũ không gửi được dữ liệu cần thiết |
-| HTTP response | Xóa trường, thêm enum mới | Client cũ giải mã hoặc xử lý sai |
-| Database | Đổi tên cột, thêm ràng buộc | Pod cũ đọc/ghi không còn hợp lệ |
-| Thông điệp | Đổi schema hoặc ý nghĩa event | Consumer cũ không hiểu event mới |
-| Cache/session | Đổi định dạng lưu Redis | Pod v1 không đọc được dữ liệu do v2 ghi |
-| Cấu hình | Đổi tên key hoặc đơn vị | Hai phiên bản hiểu cùng giá trị theo hai cách |
-| Credential | Thu hồi credential cũ quá sớm | Pod còn sống hoặc client cũ mất quyền |
-| Hành vi nghiệp vụ | Thay quy tắc tính phí | Cùng request cho kết quả khác tùy Pod |
+| HTTP request | Adding a required field, changing number types | Old clients cannot send required data |
+| HTTP response | Removing a field, adding a new enum value | Old clients fail to deserialize or misprocess |
+| Database | Renaming a column, adding a constraint | Old Pods' reads/writes become invalid |
+| Messages | Changing schema or event semantics | Old consumers cannot understand new events |
+| Cache/session | Changing Redis storage format | v1 Pods cannot read data written by v2 |
+| Configuration | Renaming a key or changing units | Two versions interpret the same value differently |
+| Credentials | Revoking old credentials too early | Living Pods or old clients lose access |
+| Business behavior | Changing fee calculation rules | Same request yields different results depending on Pod |
 
-Tương thích ngược là một chiều: server mới vẫn hỗ trợ client hoặc dữ liệu cũ. Trong rolling update còn cần kiểm tra chiều còn lại: client hoặc dữ liệu do bản mới tạo có làm bản cũ đang sống thất bại không?
+Backward compatibility is one direction: new servers still support old clients or old data. In a rolling update you must check the other direction too: do new clients or data produced by the new version break still-living old versions?
 
-### Ma trận HTTP tối thiểu
+### Minimum HTTP Matrix
 
 | Client | Server v1 | Server v2 |
 | --- | --- | --- |
-| Client v1 | Hành vi nền đã có | Phải giữ hợp đồng cũ trong cửa sổ hỗ trợ |
-| Client v2 ở chế độ chuyển tiếp | Phải chấp nhận phản hồi cũ và gửi request v1 hiểu được | Hoạt động với phần mở rộng |
-| Client v2 đã bật tính năng chỉ v2 có | Có thể không hoạt động | Chỉ bật khi đích gọi được bảo đảm phù hợp |
+| Client v1 | Existing baseline behavior | Must keep the old contract during the support window |
+| Client v2 in transition mode | Must accept old responses and send v1-compatible requests | Works with extensions |
+| Client v2 with v2-only features enabled | May not work | Enable only once targets are guaranteed compatible |
 
-Không chỉ thử tổ hợp “client mới gọi server mới”. Tổ hợp client mới gọi server cũ là nguồn lỗi phổ biến trong giai đoạn chuyển tiếp.
+Do not test only the "new client calls new server" combination. New clients calling old servers are a common source of failures during transition windows.
 
-Nếu client mới bắt đầu gọi `/api/v2/orders` trong khi Service vẫn có Pod v1 chưa hỗ trợ đường dẫn đó, một số request có thể trả 404. Tạo đường dẫn mới không tự bảo đảm request được chuyển đến đúng phiên bản server.
+If a new client starts calling `/api/v2/orders` while the Service still has v1 Pods lacking that route, some requests may return 404. Creating a new path does not automatically route requests only to the matching server version.
 
-## 4. Ví dụ mở rộng API đơn hàng
+## 4. Order API Expansion Example
 
-Phản hồi v1:
+v1 response:
 
 ~~~json
 {
@@ -133,7 +133,7 @@ Phản hồi v1:
 }
 ~~~
 
-Phản hồi v2 trong giai đoạn tương thích:
+v2 response during the compatibility window:
 
 ~~~json
 {
@@ -144,225 +144,225 @@ Phản hồi v2 trong giai đoạn tương thích:
 }
 ~~~
 
-Trong ví dụ, đơn hàng mẫu dùng VND ở cả hai phiên bản. V2 giữ tên, kiểu và ý nghĩa của ba trường cũ, đồng thời bổ sung `currency`.
+In the example, sample orders use VND in both versions. v2 preserves the names, types, and semantics of the three old fields while adding `currency`.
 
-Điều kiện để chuyển đổi an toàn:
+Conditions for a safe transition:
 
-- Client v1 đã được kiểm chứng chấp nhận trường JSON chưa biết.
-- Client v2 không bắt buộc phản hồi phải có `currency` trong thời gian còn server v1.
-- Giá trị mặc định VND chỉ hợp lệ vì hợp đồng dữ liệu cũ của ví dụ đã xác định mọi đơn hàng đó dùng VND.
-- Request mới gửi đến server v1 vẫn tuân thủ hợp đồng mà server v1 hiểu.
+- Client v1 is verified to tolerate unknown JSON fields.
+- Client v2 does not require `currency` in responses while v1 servers still exist.
+- Defaulting to VND is valid only because the example's legacy data contract guaranteed all such orders used VND.
+- New requests sent to v1 servers still conform to the contract v1 understands.
 
-Không suy ra “thêm trường luôn an toàn”. Client kiểm tra schema nghiêm ngặt, chữ ký payload hoặc logic so sánh toàn bộ JSON có thể không chấp nhận phần mở rộng.
+Do not assume "adding a field is always safe." Clients with strict schema validation, payload signatures, or full-JSON comparisons may reject the extension.
 
-### Các thay đổi trông nhỏ nhưng có thể phá vỡ hợp đồng
+### Changes That Look Small Yet Break Contracts
 
-| Thay đổi | Rủi ro |
+| Change | Risk |
 | --- | --- |
-| Đổi `amount` từ số thành chuỗi | Client cũ có thể không deserialize được |
-| Đổi đơn vị từ đồng sang nghìn đồng | Kiểu dữ liệu vẫn đúng nhưng số tiền sai |
-| Thêm status `PENDING_REVIEW` | Client dùng enum đóng có thể thất bại |
-| Đổi trường tùy chọn thành bắt buộc | Request cũ bị từ chối |
-| Đổi cách xử lý `null` hoặc chuỗi rỗng | Kết quả nghiệp vụ có thể thay đổi |
-| Trả HTTP status khác cho cùng tình huống | Retry hoặc xử lý lỗi phía client thay đổi |
+| Changing `amount` from number to string | Old clients may fail deserialization |
+| Changing units from VND to thousands of VND | Data type still matches yet monetary amounts are wrong |
+| Adding status `PENDING_REVIEW` | Clients with closed enums may fail |
+| Making an optional field required | Old requests get rejected |
+| Changing how `null` or empty strings are handled | Business outcomes may diverge |
+| Returning a different HTTP status for the same condition | Client retries or error handling change |
 
-Nếu cần thay đổi không tương thích, tạo một hợp đồng có phiên bản và kế hoạch chuyển client rõ ràng. Có thể dùng Service/route riêng cho phiên bản mới, nhưng vẫn phải xử lý tương thích của database và những thành phần dùng chung.
+If an incompatible change is needed, create a versioned contract and an explicit client migration plan. You can use a separate Service/route for the new version, but you still must handle compatibility for the database and shared components.
 
-### Tách triển khai khỏi bật tính năng
+### Separate Deployment from Feature Activation
 
-Một trình tự thực dụng:
+A practical sequence:
 
 ~~~text
-1. Triển khai server có khả năng hiểu cả hợp đồng cũ và mới.
-2. Giữ hành vi phát sinh request/event mới ở trạng thái tắt.
-3. Xác nhận các server và consumer cần thiết đã hỗ trợ.
-4. Bật tính năng theo phạm vi kiểm soát được.
-5. Quan sát lỗi nghiệp vụ, dữ liệu và khả năng quay lại.
-6. Chỉ gỡ hợp đồng cũ sau khi kết thúc cửa sổ hỗ trợ.
+1. Deploy servers capable of understanding both old and new contracts.
+2. Keep behavior that emits new requests/events turned off.
+3. Confirm all required servers and consumers support the new format.
+4. Enable the feature in controlled scopes.
+5. Monitor business errors, data integrity, and rollback readiness.
+6. Remove the old contract only after the support window closes.
 ~~~
 
-Feature flag cần có nghĩa rõ ràng ở từng phiên bản. Không để một key cấu hình mới được v1 bỏ qua nhưng v2 dùng để tạo dữ liệu mà v1 không đọc được, rồi coi việc “v1 không lỗi khi đọc config” là đủ.
+Feature flags must have clear semantics in every version. Never introduce a new config key that v1 ignores while v2 uses it to write data v1 cannot read, and treat "v1 did not error when reading config" as sufficient.
 
-## 5. Database: thay đổi theo nhiều giai đoạn
+## 5. Databases: Multi-Stage Changes
 
-Một database dùng chung có thể được đọc/ghi bởi Pod v1 và v2 trong cùng thời điểm. Đổi tên cột trực tiếp hoặc xóa cột ở lúc v2 khởi động sẽ làm Pod v1 đang phục vụ gặp lỗi ngay.
+A shared database can be read from and written to by v1 and v2 Pods at the same time. Renaming or dropping a column as soon as v2 starts immediately breaks serving v1 Pods.
 
-Ví dụ đổi `customer_name` thành `display_name` với cùng ý nghĩa nghiệp vụ.
+Example: renaming `customer_name` to `display_name` with the same business meaning.
 
-### 5.1. Expand: mở rộng schema trước
+### 5.1. Expand: Widen the Schema First
 
-Ví dụ SQL PostgreSQL:
+PostgreSQL SQL example:
 
 ~~~sql
 ALTER TABLE customer
 ADD COLUMN display_name TEXT;
 ~~~
 
-Thêm cột nullable cho phép code cũ tiếp tục ghi mà chưa biết cột mới. Tránh lập tức thêm `NOT NULL` nếu writer cũ không có cách cung cấp giá trị. Các câu lệnh thay schema, ràng buộc và dữ liệu có hành vi riêng về khóa và chi phí; cần lên kế hoạch theo database thực tế. [PostgreSQL: thay đổi bảng](https://www.postgresql.org/docs/current/ddl-alter.html).
+Adding a nullable column lets old code keep writing without knowing about the new column. Avoid adding `NOT NULL` immediately if old writers have no way to supply a value. DDL statements altering schemas, constraints, and data have specific locking and cost behaviors; plan according to your actual database. [PostgreSQL: Altering Tables](https://www.postgresql.org/docs/current/ddl-alter.html).
 
-Chưa đổi tên hoặc xóa `customer_name` trong giai đoạn này.
+Do not rename or drop `customer_name` in this phase.
 
-### 5.2. Bản chuyển tiếp: xác định một nguồn dữ liệu có thẩm quyền
+### 5.2. Transition Release: Define One Authoritative Read Source
 
-Một lỗi thiết kế dễ gặp là:
-
-~~~text
-V2 đọc display_name nếu có, nếu không mới đọc customer_name.
-V2 đã ghi cả hai cột.
-V1 cập nhật customer_name nhưng không biết display_name.
-V2 tiếp tục đọc display_name cũ và trả tên đã lỗi thời.
-~~~
-
-Chỉ thêm fallback không giải quyết được các writer cũ còn hoạt động.
-
-Trong phương án minh họa, bản chuyển tiếp B thực hiện:
+An easy design mistake:
 
 ~~~text
-Đọc: customer_name vẫn là nguồn có thẩm quyền.
-Ghi: cập nhật customer_name và display_name trong cùng giao dịch.
+v2 reads display_name if present, otherwise falls back to customer_name.
+v2 writes both columns.
+v1 updates customer_name without knowing about display_name.
+v2 keeps reading the stale display_name and returns an outdated name.
 ~~~
 
-Khi v1 cập nhật cột cũ, bản B vẫn đọc đúng nguồn chính. Cột mới có thể chưa đồng bộ hoàn toàn; chưa được dùng làm nguồn chính chỉ vì nó khác null.
+Merely adding a fallback fails when old writers remain active.
 
-### 5.3. Backfill và chuyển nguồn đọc sau khi đủ điều kiện
+In the illustrative plan, transition release B does:
 
-Trình tự đầy đủ có thể là:
+~~~text
+Read: customer_name remains the authoritative source.
+Write: update both customer_name and display_name in the same transaction.
+~~~
 
-| Giai đoạn | Code đang được hỗ trợ | Nguồn đọc chính | Cách ghi |
+When v1 updates the old column, release B still reads the right primary source. The new column may not be fully synchronized yet; never treat it as authoritative just because it is non-null.
+
+### 5.3. Backfill and Switch the Read Source Once Conditions Are Met
+
+A complete sequence can look like:
+
+| Phase | Supported Code | Authoritative Read Source | Write Behavior |
 | --- | --- | --- | --- |
-| A | v1 | Cột cũ | Cột cũ |
-| Expand | v1 | Cột cũ | Cột cũ; schema đã có cột mới |
-| B chuyển tiếp | v1 và B trong lúc rollout | Cột cũ | v1 ghi cũ; B ghi cả hai |
-| Hoàn tất B, đóng rollback về v1 | Chỉ B hoặc bản tương thích hơn | Cột cũ | Tất cả writer ghi cả hai |
-| Backfill và xác minh | B | Cột cũ | Đồng bộ dữ liệu mới có kiểm soát |
-| C chuyển nguồn đọc | B và C | B đọc cũ; C đọc mới | Cả hai tiếp tục ghi cả hai |
-| D ngừng dùng cột cũ | C và D trong lúc rollout | Cột mới | C ghi cả hai; D có thể chỉ ghi mới |
-| Contract | Chỉ D và các bản không dùng cột cũ | Cột mới | Có thể bỏ cột cũ sau khi đóng rollback về C |
+| A | v1 | Old column | Old column |
+| Expand | v1 | Old column | Old column; schema now has new column |
+| B transition | v1 and B during rollout | Old column | v1 writes old; B writes both |
+| B complete, close v1 rollback | Only B or more compatible versions | Old column | All writers write both |
+| Backfill and verify | B | Old column | Controlled synchronization of new data |
+| C switch read source | B and C | B reads old; C reads new | Both continue writing both |
+| D stop using old column | C and D during rollout | New column | C writes both; D may write new only |
+| Contract | Only D and versions not using old column | New column | Old column can be dropped after closing rollback to C |
 
-Ở bước C, rollback về B còn an toàn vì cả B và C ghi cả hai cột. Nhưng không được cho v1 trở lại làm writer đơn cột sau khi đã chuyển nguồn đọc, trừ khi có cơ chế đồng bộ tương ứng.
+At step C, rolling back to B is still safe because both B and C write both columns. However, v1 must never return as a single-column writer after switching the read source, unless an equivalent synchronization mechanism exists.
 
-Ở bước D, dữ liệu cột cũ có thể không còn đầy đủ do D chỉ ghi mới. Vì vậy không còn coi rollback về B là lựa chọn mặc định. Trước khi xóa cột cũ, cũng phải loại bỏ mọi bản C có thể còn ghi vào cột đó.
+At step D, old-column data may become incomplete because D only writes the new column. Thus rolling back to B is no longer a default option. Before dropping the old column, remove any C instances that may still write to it.
 
-Đây là kế hoạch minh họa; nếu cần giữ rollback về v1 lâu hơn, phải giữ nguồn cũ làm nguồn chính lâu hơn hoặc thiết kế đồng bộ tại database phù hợp.
+This is an illustrative plan; if you need to keep v1 rollback open longer, keep the old source authoritative longer or design database-level synchronization.
 
-### 5.4. Backfill không chỉ là một câu UPDATE
+### 5.4. Backfill Is Not Just a Single UPDATE
 
-Một backfill cần xem xét:
+A backfill must consider:
 
-- Chia phạm vi xử lý để không giữ giao dịch hoặc khóa quá lâu.
-- Tránh ghi đè dữ liệu mới bằng ảnh chụp cũ trong lúc ứng dụng tiếp tục cập nhật.
-- Có checkpoint và khả năng chạy lại.
-- Kiểm tra độ đầy đủ, độ nhất quán và ý nghĩa dữ liệu.
-- Tính cả các writer ngoài HTTP: batch job, consumer, công cụ quản trị và worker ở Deployment khác.
+- Batching work so transactions or locks are not held too long.
+- Avoiding overwriting newer data with stale snapshots while the application keeps updating rows.
+- Checkpointing and safe re-runnability.
+- Verifying completeness, consistency, and semantic correctness.
+- Accounting for non-HTTP writers: batch jobs, consumers, admin tools, and workers in other Deployments.
 
-Đừng để mọi Pod mới cùng thực hiện một migration phá vỡ tương thích ngay lúc startup. Chọn cơ chế điều phối migration có kiểm soát và biết rõ phần nào được thực hiện một lần, phần nào được phép lặp lại.
+Never let every new Pod execute a compatibility-breaking migration simultaneously at startup. Choose controlled migration orchestration and know which steps run once versus which steps are safely repeatable.
 
-Một thao tác rollout undo chỉ khôi phục Pod template. Nó không tự đảo ngược migration, dữ liệu đã ghi hoặc backfill đã chạy.
+A `rollout undo` only restores the Pod template. It does not automatically reverse migrations, written data, or executed backfills.
 
-## 6. Thông điệp, cache và session cũng đi qua nhiều phiên bản
+## 6. Messages, Caches, and Sessions Also Span Multiple Versions
 
-### Thông điệp cần tương thích với consumer còn tồn tại
+### Messages Must Remain Compatible with Surviving Consumers
 
-Nếu v2 bắt đầu phát một event mà consumer v1 chưa hiểu, lỗi có thể xuất hiện sau khi HTTP rollout đã hoàn tất. Hàng đợi còn giữ event và consumer có thể được rollback độc lập.
+If v2 starts emitting an event that v1 consumers do not understand, failures can appear after the HTTP rollout already finished. Queues retain events and consumers may be rolled back independently.
 
-Cần kiểm tra cả hai chiều:
-
-~~~text
-Producer v1 -> Consumer v2: consumer mới đọc được event cũ.
-Producer v2 -> Consumer v1: event mới còn được phát ở dạng v1 hiểu.
-~~~
-
-Một cách chuyển đổi là triển khai consumer có khả năng đọc schema cũ và mới trước, sau đó mới cho producer phát schema mới. Nếu không có một dạng payload tương thích, dùng loại event hoặc luồng có phiên bản riêng và kế hoạch chuyển consumer.
-
-Giữ rõ ý nghĩa của trường, đơn vị, định dạng thời gian và giá trị enum. Thêm một giá trị enum mới có thể gây lỗi dù JSON vẫn parse được.
-
-Khi consumer hoặc HTTP handler được thử lại sau khi Pod kết thúc, khóa idempotency phải giữ ổn định cho cùng thao tác nghiệp vụ. Rolling update và graceful shutdown không tự tạo ra bảo đảm xử lý exactly-once.
-
-### Cache và session phải có chính sách đọc/ghi rõ ràng
-
-Ví dụ v2 thay định dạng một giá trị Redis nhưng vẫn ghi vào khóa mà v1 đang đọc. Một request tiếp theo rơi vào v1 có thể thất bại dù không có thay đổi database.
-
-Các lựa chọn có thể gồm:
-
-- Duy trì dạng serialization chung trong cửa sổ cùng tồn tại.
-- Thêm phiên bản vào payload và hỗ trợ đọc các dạng còn hiệu lực.
-- Dùng namespace khóa riêng khi cache có thể xây dựng lại và chấp nhận được chi phí chuyển tiếp.
-- Chuyển session sang cơ chế dùng chung với định dạng tương thích, thay vì giữ trạng thái cần thiết chỉ trong bộ nhớ Pod.
-
-Sticky session có thể làm lỗi ít xuất hiện hơn nhưng không chứng minh tương thích. Pod cũ vẫn sẽ bị thay hoặc kết nối có thể chuyển sang replica khác.
-
-Thời hạn tương thích vì vậy có thể dài hơn thời gian rollout: phải tính client chưa nâng cấp, retention của event, TTL session/cache, credential còn hiệu lực và thời gian cho phép rollback.
-
-## 7. Cấu hình và quyền truy cập là một phần của release
-
-Một release nên được mô tả bằng nhiều thông tin hơn image:
+Verify both directions:
 
 ~~~text
-Image hoặc digest
-+ revision cấu hình
-+ schema dữ liệu được hỗ trợ
-+ trạng thái feature flag
-+ phiên bản credential hoặc tập khóa được chấp nhận.
+Producer v1 -> Consumer v2: new consumer can read old events.
+Producer v2 -> Consumer v1: new events are still emitted in a form v1 understands.
 ~~~
 
-### 7.1. Dùng cấu hình ổn định cho từng release
+One transition pattern is deploying consumers capable of reading both old and new schemas first, and only then letting producers emit the new schema. If no compatible payload shape exists, use a versioned event type or topic and a consumer migration plan.
 
-Nếu các Pod v1 và v2 cùng tham chiếu một ConfigMap đang bị sửa, cả hai có thể nhìn thấy cấu hình mới theo thời điểm khác nhau, tùy cách tiêu thụ.
+Keep field semantics, units, timestamp formats, and enum values clear. Adding a new enum value can break consumers even if JSON parses cleanly.
 
-Với biến môi trường lấy từ ConfigMap, cập nhật ConfigMap không tự thay đổi environment của container đang chạy. Với volume thông thường, dữ liệu được chiếu cập nhật theo cơ chế eventual; việc ứng dụng nạp lại giá trị là câu chuyện khác. [Kubernetes ConfigMap: các cách sử dụng](https://kubernetes.io/docs/concepts/configuration/configmap/).
+When a consumer or HTTP handler retries after a Pod terminates, idempotency keys must stay stable for the same business operation. Rolling updates and graceful shutdown do not automatically guarantee exactly-once processing.
 
-Một phương án dễ truy vết là tạo ConfigMap có tên theo revision, ví dụ `orders-config-r1` và `orders-config-r2`, rồi đổi tham chiếu trong Pod template cùng lúc đổi image. Pod cũ tiếp tục dùng r1, Pod mới dùng r2.
+### Caches and Sessions Need Explicit Read/Write Policies
 
-Nếu dùng `immutable: true`, nội dung object không được cập nhật theo cách thông thường. Tạo revision mới thay vì sửa object cũ. Vẫn cần giữ các object cũ trong thời gian mà rollback còn tham chiếu đến chúng.
+For example, v2 changes a Redis value's serialization format while writing to the same key v1 reads. A subsequent request hitting v1 can fail even with no database change.
 
-Đổi nội dung ConfigMap cùng tên không tự tạo revision Deployment mới. Annotation checksum trong Pod template có thể được công cụ triển khai dùng để kích hoạt rollout khi cấu hình thay đổi, nhưng đó phải là hành vi được thiết kế trong công cụ, không phải sự suy luận tự động của Deployment.
+Options include:
 
-### 7.2. Configuration Watcher không phải cơ chế rolling update
+- Maintaining a common serialization format during the coexistence window.
+- Embedding a format version in the payload and supporting reading all active formats.
+- Using versioned key namespaces when caches can be rebuilt and transition cost is acceptable.
+- Moving sessions to a shared store with a compatible format instead of keeping essential state only in Pod memory.
 
-Spring Cloud Kubernetes Configuration Watcher có thể gửi yêu cầu refresh hoặc sự kiện Bus để các instance nạp lại cấu hình; nó cũng có chiến lược shutdown tùy cấu hình. [Spring Cloud Kubernetes Configuration Watcher 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/spring-cloud-kubernetes-configuration-watcher.html).
+Sticky sessions can make failures appear less frequently without proving compatibility. Old Pods will still be replaced or connections can shift to another replica.
 
-Refresh nhiều instance không phải một giao dịch đồng thời toàn cụm. Trong lúc refresh, có thể tồn tại cả hai tổ hợp “binary cũ với config mới” và “binary mới với config cũ”.
+Compatibility windows can therefore outlast the rollout itself: account for unupgraded clients, event retention, session/cache TTLs, still-valid credentials, and rollback windows.
 
-Nếu một cơ chế bên ngoài gọi shutdown vào nhiều instance, không thể lấy `maxUnavailable` của Deployment rollout làm bảo đảm rằng chỉ một instance bị ảnh hưởng. Giới hạn đó điều khiển quá trình thay replica do Deployment quản lý; nó không bao phủ mọi nguyên nhân ứng dụng dừng hoặc mất readiness.
+## 7. Configuration and Permissions Are Part of the Release
 
-Chọn rõ một quy trình cho từng loại thay đổi:
+A release should be described by more than just an image:
 
-| Loại cấu hình | Cách triển khai có thể phù hợp |
+~~~text
+Image or digest
++ configuration revision
++ supported data schema
++ feature flag state
++ accepted credential versions or key sets.
+~~~
+
+### 7.1. Use Stable Configuration per Release
+
+If v1 and v2 Pods reference the same mutable ConfigMap being edited in place, both can see new config at different times depending on consumption mode.
+
+For environment variables sourced from a ConfigMap, updating the ConfigMap does not automatically update the environment of running containers. For standard volumes, projected files update eventually; whether the application reloads those values is a separate question. [Kubernetes ConfigMap: usage patterns](https://kubernetes.io/docs/concepts/configuration/configmap/).
+
+A traceable pattern is creating revisioned ConfigMaps such as `orders-config-r1` and `orders-config-r2`, and updating the reference in the Pod template alongside the image. Old Pods keep using r1; new Pods use r2.
+
+With `immutable: true`, object contents cannot be updated in place. Create a new revision instead of editing the old object. Keep old objects around as long as rollbacks still reference them.
+
+Editing the contents of an identically named ConfigMap does not automatically create a new Deployment revision. A checksum annotation on the Pod template can be used by deployment tooling to trigger a rollout when config changes, but that must be designed into your tooling rather than assumed from Deployment itself.
+
+### 7.2. Configuration Watcher Is Not a Rolling Update Mechanism
+
+Spring Cloud Kubernetes Configuration Watcher can send refresh requests or Bus events so instances reload configuration; it also has shutdown strategies depending on configuration. [Spring Cloud Kubernetes Configuration Watcher 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/spring-cloud-kubernetes-configuration-watcher.html).
+
+Refreshing multiple instances is not a cluster-wide atomic transaction. During refresh, both "old binary with new config" and "new binary with old config" combinations can exist simultaneously.
+
+If an external mechanism invokes shutdown on multiple instances, you cannot rely on a Deployment rollout's `maxUnavailable` to guarantee only one instance is affected. That setting governs replica replacement managed by Deployment; it does not cover every cause of application shutdown or readiness loss.
+
+Choose one explicit workflow per change type:
+
+| Configuration Type | Suitable Deployment Approach |
 | --- | --- |
-| Tham số tương thích, đã kiểm chứng hỗ trợ refresh | Refresh có giám sát |
-| Thay đổi bắt buộc đi cùng binary | Config revision và image trong cùng Pod template |
-| Tính năng chỉ bật sau khi toàn bộ thành phần hỗ trợ | Bật flag sau giai đoạn triển khai khả năng |
-| Thay đổi cần restart để có hiệu lực | Rollout có kiểm soát và readiness phù hợp |
+| Compatible tuning parameter, verified refresh-safe | Monitored refresh |
+| Change coupled to binary code | Config revision and image together in Pod template |
+| Feature enabled only after all components support it | Flip flag after capability deployment phase |
+| Change requiring restart to take effect | Controlled rollout with proper readiness |
 
-Không đồng thời dùng một thay đổi ConfigMap để refresh toàn bộ Pod cũ và triển khai image mới nếu chưa xác định tính hợp lệ của mọi tổ hợp.
+Do not simultaneously use a ConfigMap change to refresh all old Pods and deploy a new image unless every combination has been validated.
 
-### 7.3. Secret rotation cần khoảng chồng lấp
+### 7.3. Secret Rotation Needs an Overlap Window
 
-Một Pod cũ có thể vẫn giữ credential cũ trong environment hoặc connection pool. Tạo Secret mới không đồng nghĩa mọi kết nối cũ đã đổi credential.
+An old Pod may still hold old credentials in its environment or connection pools. Creating a new Secret does not mean existing connections have switched credentials.
 
-Trình tự thường cần có khoảng thời gian hệ thống đích chấp nhận cả credential cũ và mới, chuyển các instance sang credential mới, xác nhận sử dụng rồi mới thu hồi credential cũ. Với token hoặc chữ ký, còn phải xét token đã phát trước đó và thời hạn của chúng.
+The sequence typically needs a window where target systems accept both old and new credentials, instances roll over to the new credentials, usage is verified, and only then are old credentials revoked. For tokens or signing keys, also consider previously issued tokens and their lifetimes.
 
-Kubernetes có các quy tắc cập nhật Secret theo cách sử dụng: volume, environment hoặc truy cập API. Không suy ra tất cả cách này có cùng hành vi cập nhật. [Kubernetes Secrets](https://kubernetes.io/docs/concepts/configuration/secret/).
+Kubernetes has distinct Secret update behaviors by consumption method: volumes, environment variables, or API access. Do not assume all methods update identically. [Kubernetes Secrets](https://kubernetes.io/docs/concepts/configuration/secret/).
 
-Trong log release, chỉ ghi định danh revision hoặc phiên bản khóa; không ghi giá trị Secret.
+In release logs, log only revision identifiers or key versions; never log Secret values.
 
-### 7.4. Cấp quyền cần thiết trước khi Pod mới dùng đến
+### 7.4. Grant Required Permissions Before New Pods Need Them
 
-Ví dụ bản client mới chuyển từ Endpoints sang EndpointSlices. ServiceAccount của client phải có quyền đọc tài nguyên API mới trước khi triển khai client đó; quyền cũ còn cần được duy trì trong cửa sổ mà Pod cũ sử dụng nó.
+For example, a new client version switches from Endpoints to EndpointSlices. The client's ServiceAccount must have permission to read the new API resource before deploying that client; old permissions must also stay in place while old Pods still use them.
 
-Spring Cloud Kubernetes có tùy chọn sử dụng EndpointSlices và yêu cầu RBAC tương ứng cho tài nguyên `endpointslices` thuộc nhóm `discovery.k8s.io`. [DiscoveryClient 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/discovery-client.html).
+Spring Cloud Kubernetes has an option to use EndpointSlices and requires corresponding RBAC for `endpointslices` in the `discovery.k8s.io` group. [DiscoveryClient 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/discovery-client.html).
 
-Đây là thay đổi quyền có tính mở rộng trước, thu hẹp sau. Server chỉ phục vụ HTTP và được kubelet probe không cần quyền đọc Kubernetes API chỉ để tham gia rollout.
+This is an expand-permissions-first, contract-later change. A server that only serves HTTP and gets probed by the kubelet does not need Kubernetes API read permissions just to participate in a rollout.
 
-## 8. Ứng dụng mẫu quan sát hợp đồng v1 và v2
+## 8. Sample Application Observing v1 and v2 Contracts
 
-Dự án mẫu cần `spring-boot-starter-web` và `spring-boot-starter-actuator`, với phiên bản do parent/BOM Spring Boot tương thích quản lý.
+The sample project needs `spring-boot-starter-web` and `spring-boot-starter-actuator`, with versions managed by a compatible Spring Boot parent/BOM.
 
-Các tên tệp và image trong phần thực hành là hướng dẫn chuẩn bị dự án mẫu. Chúng không đại diện cho image đã được build sẵn. Thay image ví dụ bằng artifact thực tế của môi trường thực hành và giữ chúng ổn định bằng tag không đổi nội dung hoặc digest đã xác minh.
+File and image names in the practice section are instructions for preparing the sample project. They do not represent pre-built images. Replace example images with actual artifacts from your practice environment and keep them immutable via fixed tags or verified digests.
 
-### 8.1. Mã Java
+### 8.1. Java Code
 
-Ứng dụng chính:
+Main application:
 
 ~~~java
 package example.rollout;
@@ -379,7 +379,7 @@ public class OrderApplication {
 }
 ~~~
 
-Controller minh họa dùng cấu hình release để biểu diễn phần phản hồi bổ sung:
+Illustrative controller using release configuration to toggle the added response field:
 
 ~~~java
 package example.rollout;
@@ -430,11 +430,11 @@ public class OrderController {
 }
 ~~~
 
-Đặt hai lớp trong hai tệp Java riêng cùng package `example.rollout`. Phản hồi là dữ liệu mẫu cố định; nó giúp kiểm chứng đường định tuyến và hợp đồng JSON, chưa triển khai đọc/ghi đơn hàng thật.
+Place both classes in separate Java files within the `example.rollout` package. The response returns fixed sample data; it verifies routing and the JSON contract rather than implementing real order persistence.
 
-Hai image thực hành có thể dùng khung controller này, còn release revision quyết định có phát trường `currency` không. Trong dự án thật, cần chạy ma trận hợp đồng với chính binary v1 và v2, vì mã của chúng có thể khác nhiều hơn phần minh họa.
+Both practice images can use this controller skeleton while the release revision decides whether to emit `currency`. In a real project, run the compatibility matrix against the actual v1 and v2 binaries, because their code may differ much more than this illustration.
 
-Cấu hình `application.yml`:
+`application.yml` configuration:
 
 ~~~yaml
 spring:
@@ -458,13 +458,13 @@ management:
         enabled: true
 ~~~
 
-Graceful shutdown cho web server có thời gian hoàn tất các request đang xử lý khi application context đóng. Cách từ chối request mới phụ thuộc web server và việc dùng kết nối lâu dài. `timeout-per-shutdown-phase` là timeout theo phase, không phải thời gian đóng tối đa cho mọi thành phần cộng lại. [Spring Boot 3.5: graceful shutdown](https://docs.spring.io/spring-boot/3.5/reference/web/graceful-shutdown.html).
+Graceful shutdown gives the web server time to finish in-flight requests when the application context closes. How new requests are rejected depends on the web server and persistent connection usage. `timeout-per-shutdown-phase` is a per-phase timeout, not a maximum combined shutdown limit across all components. [Spring Boot 3.5: graceful shutdown](https://docs.spring.io/spring-boot/3.5/reference/web/graceful-shutdown.html).
 
-Image cần chuyển tín hiệu dừng đến tiến trình Java đúng cách, chẳng hạn chạy Java bằng exec-form entrypoint thay vì giữ một shell không chuyển tiếp tín hiệu.
+The image must deliver stop signals properly to the Java process, such as running Java with an exec-form entrypoint instead of wrapping it in a shell that does not forward signals.
 
-### 8.2. Manifest triển khai ban đầu
+### 8.2. Initial Deployment Manifest
 
-Ví dụ `orders-v1.yaml`:
+Example `orders-v1.yaml`:
 
 ~~~yaml
 apiVersion: v1
@@ -575,19 +575,19 @@ spec:
       targetPort: http
 ~~~
 
-Service chọn `app: order-service`, nên cả release v1 và v2 đều có thể phục vụ. Nhãn `release` dùng để quan sát, không nằm trong selector cố định của Deployment.
+The Service selects `app: order-service`, so both release v1 and v2 can serve. The `release` label is for observation and is not part of the Deployment's immutable selector.
 
-Các resource request/limit là giá trị lab để bắt đầu quan sát, cần đo lại theo ứng dụng. Cụm còn phải đủ chỗ cho surge và các Pod cũ đang kết thúc.
+Resource requests/limits are starting lab values and should be measured for your application. The cluster also needs enough capacity for surge Pods and terminating old Pods.
 
-`terminationGracePeriodSeconds: 45` tạo ngân sách kết thúc cho Pod. Nếu dùng preStop, thời gian hook cũng nằm trong ngân sách đó; còn phải tính các phase dừng và xử lý nền. Khi ngân sách hết, tiến trình chưa dừng có thể bị kết thúc cưỡng bức. [Kubernetes: trình tự kết thúc Pod](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/#pod-termination-flow).
+`terminationGracePeriodSeconds: 45` sets the Pod's termination budget. If using `preStop`, hook time counts against that budget; shutdown phases and background work also count. When the budget expires, a still-running process can be forcibly terminated. [Kubernetes: Pod termination flow](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/#pod-termination-flow).
 
-Mẫu không thêm thời gian sleep cố định vào preStop. Trong triển khai thật, việc cập nhật endpoint và dừng web server diễn ra qua các đường điều phối có độ trễ; cần kiểm chứng drain và kết nối thực tế thay vì xem một con số sleep là bảo đảm không mất request.
+The sample does not add a fixed sleep to `preStop`. In real deployments, endpoint updates and web server shutdown proceed through coordination paths with latency; verify draining and real connections rather than treating a sleep number as a guarantee of zero dropped requests.
 
-## 9. Thực hành rollout và quan sát hai phiên bản
+## 9. Practicing a Rollout and Observing Two Versions
 
-Các lệnh sau dành cho namespace lab sau khi đã chuẩn bị các image và tệp minh họa. Đây là quy trình để người học thực hiện, không phải kết quả của một lần chạy đã có sẵn.
+The commands below target the lab namespace once images and sample files are prepared. This is a procedure for the learner to run, not pre-captured output.
 
-### 9.1. Đưa v1 về trạng thái nền ổn định
+### 9.1. Bring v1 to a Stable Baseline
 
 ~~~powershell
 kubectl apply -f orders-v1.yaml
@@ -595,9 +595,9 @@ kubectl rollout status deployment/order-service -n rollout-lab --timeout=360s
 kubectl rollout history deployment/order-service -n rollout-lab
 ~~~
 
-Ghi lại revision, image và ConfigMap tương ứng với bản nền đã kiểm chứng. Revision số 1 chỉ đúng khi đây thực sự là rollout đầu của Deployment trong lab.
+Record the revision, image, and ConfigMap matching the verified baseline. Revision 1 applies only if this really is the Deployment's first rollout in the lab.
 
-Mở các cửa sổ quan sát:
+Open observation windows:
 
 ~~~powershell
 kubectl get pods -n rollout-lab -l app=order-service -L release,pod-template-hash -w
@@ -607,33 +607,33 @@ kubectl get pods -n rollout-lab -l app=order-service -L release,pod-template-has
 kubectl get replicasets -n rollout-lab -l app=order-service -w
 ~~~
 
-Có thể đọc trạng thái endpoint khi cần:
+Inspect endpoint state when needed:
 
 ~~~powershell
 kubectl get endpointslices -n rollout-lab -l kubernetes.io/service-name=order-service -o yaml
 ~~~
 
-### 9.2. Gọi qua Service từ trong cụm
+### 9.2. Call via the Service from Inside the Cluster
 
-Mở một Pod công cụ có curl. Ví dụ dùng image `curlimages/curl`; có thể thay bằng image công cụ được registry lab cung cấp:
+Start a tool Pod with curl. The example uses `curlimages/curl`; substitute a tool image provided by your lab registry if needed:
 
 ~~~powershell
 kubectl run rollout-caller -n rollout-lab --image=curlimages/curl --restart=Never --rm -it --command -- sh
 ~~~
 
-Trong shell của Pod công cụ, thực hiện nhiều lần:
+Inside the tool Pod's shell, invoke multiple times:
 
 ~~~sh
 curl -i --http1.1 -H 'Connection: close' --max-time 3 http://order-service/api/orders/O-1001
 ~~~
 
-Ghi lại `X-App-Version`, `X-Pod-Name`, mã HTTP và nội dung JSON. Mỗi lần gọi mới giúp giảm việc phép thử chỉ bám một kết nối đã tồn tại.
+Record `X-App-Version`, `X-Pod-Name`, HTTP status code, and JSON body. Opening a new connection on each call avoids pinning the test to one existing connection.
 
-Khi đang ở v1, ba trường `orderId`, `amount`, `status` phải có ý nghĩa đã định. Với hệ thống thật, sử dụng chính client hoặc bộ kiểm thử hợp đồng cần duy trì để xác nhận, thay vì chỉ nhìn JSON trong terminal.
+While on v1, the three fields `orderId`, `amount`, and `status` must match their defined semantics. In real systems, use the actual client or maintained contract test suite to verify, rather than just eyeballing JSON in a terminal.
 
-### 9.3. Đổi image và config reference trong một lần cập nhật
+### 9.3. Update Both Image and Config Reference in One Update
 
-Chuẩn bị tệp `orders-v2.patch.json`:
+Prepare `orders-v2.patch.json`:
 
 ~~~json
 {
@@ -664,152 +664,152 @@ Chuẩn bị tệp `orders-v2.patch.json`:
 }
 ~~~
 
-Sau khi thay image bằng artifact thực tế, áp dụng:
+After replacing the image with your real artifact, apply:
 
 ~~~powershell
 kubectl patch deployment order-service -n rollout-lab --type=strategic --patch-file orders-v2.patch.json
 kubectl rollout status deployment/order-service -n rollout-lab --timeout=360s
 ~~~
 
-Strategic merge cập nhật container theo tên `app`, giữ các trường không bị thay như probe, port và tài nguyên; danh sách `envFrom` của ví dụ được đổi sang ConfigMap r2.
+Strategic merge updates the container named `app` while keeping untouched fields such as probes, ports, and resources; the example's `envFrom` list is switched to ConfigMap r2.
 
-Ghép hai thay đổi trong một lần cập nhật tránh vô tình tạo một revision trung gian “image mới nhưng cấu hình cũ” chỉ do thao tác triển khai tách rời. Dù vậy, vẫn phải kiểm chứng mọi tổ hợp có thể xảy ra do refresh hoặc những nguồn cấu hình khác nếu hệ thống có dùng chúng.
+Combining both changes in a single update avoids accidentally creating an intermediate revision with "new image, old config" from split deploy steps. Even so, verify every combination that could still occur from refreshes or other config sources if your system uses them.
 
-Trong môi trường GitOps, cập nhật nguồn khai báo tương ứng để bộ điều phối không đưa Deployment về template cũ. Các lệnh patch ở đây phục vụ bài lab trực tiếp.
+In a GitOps environment, update the declarative source so the reconciler does not revert the Deployment to the old template. The patch commands here are for direct lab practice.
 
-### 9.4. Điều cần thấy trong lúc rollout
+### 9.4. What to Observe During the Rollout
 
-Khi tiếp tục gọi qua Service:
+While continuing to call via the Service:
 
-- Có giai đoạn endpoint của cả v1 và v2 cùng đủ điều kiện phục vụ.
-- `X-App-Version` và tên Pod giúp nhận biết request đến phiên bản nào.
-- Cả hai phản hồi đều còn `orderId`, `amount`, `status` với cùng kiểu và ý nghĩa.
-- Phản hồi v2 bổ sung `currency`; client ở chế độ chuyển tiếp phải chấp nhận cả hai dạng.
-- ReplicaSet mới tăng dần, ReplicaSet cũ giảm dần.
-- Pod cũ cần dừng có kiểm soát; không chỉ đo tổng số Pod Ready.
+- There is a window where endpoints for both v1 and v2 are simultaneously eligible to serve.
+- `X-App-Version` and Pod name identify which version handled each request.
+- Both responses still contain `orderId`, `amount`, and `status` with the same types and semantics.
+- v2 responses add `currency`; clients in transition mode must accept both shapes.
+- The new ReplicaSet scales up gradually while the old ReplicaSet scales down.
+- Old Pods should terminate gracefully; do not look only at total Ready Pods.
 
-Không yêu cầu response luân phiên v1/v2, cũng không suy ra `maxSurge: 1` tương đương một tỷ lệ phần trăm lưu lượng cố định. RollingUpdate kiểm soát replica, không cung cấp cơ chế cân trọng số request.
+Do not expect responses to alternate strictly v1/v2, and do not assume `maxSurge: 1` equates to a fixed traffic percentage. RollingUpdate manages replicas, not weighted traffic splitting.
 
-Sau khi rollout hoàn tất, tiếp tục quan sát nghiệp vụ trong một khoảng phù hợp. Kết quả `rollout status` thành công cho biết tiến độ Deployment, không thay thế kiểm chứng dữ liệu và hành vi.
+After the rollout completes, continue monitoring business behavior for an appropriate period. A successful `rollout status` reports Deployment progress; it does not replace verifying data and behavior.
 
-## 10. Kiểm chứng tương thích trước khi cho phép phát hành đầy đủ
+## 10. Verifying Compatibility Before Full Release
 
-Bài thực hành HTTP chỉ minh họa một phần nhỏ của release. Một bộ kiểm chứng có ý nghĩa cần tập trung vào ranh giới giữa các phiên bản.
+The HTTP lab illustrates only a small slice of a release. A meaningful verification suite focuses on the boundaries between versions.
 
-| Kịch bản | Kết quả cần xác nhận |
+| Scenario | Result to Confirm |
 | --- | --- |
-| Client v1 gọi server v2 | Deserialize được và giữ đúng hành vi đã hỗ trợ |
-| Client v2 chuyển tiếp gọi server v1 | Xử lý trường thiếu hợp lệ; không dùng tính năng chỉ v2 có |
-| V1 ghi, v2 đọc | Bản mới hiểu dữ liệu được tạo theo hợp đồng cũ |
-| V2 ghi, v1 đọc | Bản cũ không lỗi với dữ liệu mới được tạo trong cửa sổ hỗ trợ |
-| Hai phiên bản cùng cập nhật | Không để hai nguồn dữ liệu lệch nhau hoặc mất cập nhật |
-| Producer mới, consumer cũ | Không phát schema mà consumer đang sống chưa hiểu |
-| Consumer mới đọc backlog cũ | Event cũ còn được xử lý theo nghĩa đúng |
-| Rollback sau khi v2 đã ghi | Binary cũ chạy được với trạng thái hiện tại |
-| Một Pod bị kết thúc khi đang xử lý | Retry và checkpoint không tạo hiệu ứng trùng ngoài dự kiến |
-| Pod dùng config cũ và mới cùng tồn tại | Mọi tổ hợp được cho phép đều có nghĩa rõ ràng |
+| Client v1 calls server v2 | Deserializes cleanly and preserves supported behavior |
+| Transitional client v2 calls server v1 | Handles missing fields validly; avoids v2-only features |
+| v1 writes, v2 reads | New version understands data created under the old contract |
+| v2 writes, v1 reads | Old version does not fail on new data created during support window |
+| Both versions update concurrently | No divergence between two data sources or lost updates |
+| New producer, old consumer | Never emits schemas that living consumers cannot understand |
+| New consumer reads old backlog | Old events are still processed with correct semantics |
+| Rollback after v2 has written | Old binary still runs cleanly against current state |
+| Pod terminated mid-processing | Retries and checkpoints cause no unexpected duplicate side effects |
+| Pods with old and new config coexist | Every permitted combination has well-defined behavior |
 
-Nên dùng fixture dữ liệu và client thực tế từ bản cũ. Một test mới viết lại theo cách hiểu của bản mới có thể bỏ qua chính giới hạn của bản cũ.
+Use real data fixtures and actual client binaries from the old version. A fresh test rewritten from the new version's perspective can overlook the old version's exact constraints.
 
-Với v2 thêm `currency`, ngoài trường hợp VND cần kiểm tra điều gì xảy ra khi xuất hiện loại tiền khác. Nếu v1 chỉ có thể hiểu VND, không bật tạo đơn khác tiền tệ khi v1 còn được phép đọc các đơn đó. Cấu trúc JSON không đổi không có nghĩa ý nghĩa dữ liệu vẫn tương thích.
+With v2 adding `currency`, beyond VND also test what happens when another currency appears. If v1 can only understand VND, do not enable creating non-VND orders while v1 is still allowed to read those orders. Unchanged JSON structure does not guarantee compatible data semantics.
 
-### Quan sát theo phiên bản
+### Version-Segmented Observability
 
-Các tín hiệu hữu ích gồm:
+Useful signals include:
 
-- Tỷ lệ lỗi HTTP, timeout và lỗi parse theo release.
-- Độ trễ p95/p99, số request và kết nối đang xử lý.
-- Lỗi constraint, lỗi đọc schema hoặc sai lệch dữ liệu.
-- Consumer lag, retry, dead-letter và lỗi đọc event.
-- Restart, readiness dao động và thời gian khởi động.
-- Số thao tác bị loại do idempotency hoặc được phục hồi từ checkpoint.
+- HTTP error rates, timeouts, and parse errors segmented by release.
+- p95/p99 latency, in-flight requests, and active connections.
+- Constraint violations, schema read errors, or data discrepancies.
+- Consumer lag, retries, dead-letter counts, and event deserialization errors.
+- Restarts, readiness flapping, and startup durations.
+- Operations deduplicated by idempotency or recovered from checkpoints.
 
-Ghi image/release và config revision để liên hệ thay đổi với triệu chứng. Tổng error rate có thể che khuất một v2 mới chỉ nhận ít request; cần xem đúng nhóm phiên bản.
+Tag logs and metrics with image/release and config revision to correlate changes with symptoms. An aggregate error rate can mask a new v2 canary receiving only a small share of traffic; inspect each version cohort specifically.
 
-Lỗi nghiệp vụ có thể không trả 5xx. Ví dụ amount vẫn là số nhưng bị hiểu sai đơn vị sẽ qua health check và nhiều metric HTTP thông thường.
+Business bugs may not return 5xx. For instance, an `amount` that remains a number yet shifts units will pass health checks and many generic HTTP metrics.
 
-## 11. Rollback là một lần chuyển đổi khác
+## 11. Rollback Is Another Transition
 
-Rollback cũng tạo giai đoạn cùng tồn tại. Khi đưa v1 trở lại, các Pod v2 có thể còn đang phục vụ hoặc hoàn tất phần việc; dữ liệu mới đã tồn tại và thông điệp có thể còn trong hàng đợi.
+A rollback also creates a coexistence window. When bringing v1 back, v2 Pods may still be serving or finishing in-flight work; new data already exists and new events may still sit in queues.
 
-Trước khi rollback, cần trả lời:
+Before rolling back, answer:
 
-1. Revision nào đã được kiểm chứng tốt?
-2. Image và ConfigMap/Secret mà revision đó tham chiếu còn tồn tại không?
-3. Schema hiện tại có còn hỗ trợ bản đó không?
-4. Dữ liệu và event v2 đã tạo có được bản đó hiểu không?
-5. Feature flag hoặc credential mới có cần điều chỉnh theo kế hoạch phục hồi không?
+1. Which revision was actually verified healthy?
+2. Do the image and ConfigMap/Secret referenced by that revision still exist?
+3. Does the current schema still support that version?
+4. Can that version understand data and events already produced by v2?
+5. Do feature flags or new credentials need adjustment as part of recovery?
 
-### Thực hành khôi phục Pod template đã biết
+### Practicing Restoring a Known Pod Template
 
-Xem lịch sử:
+View history:
 
 ~~~powershell
 kubectl rollout history deployment/order-service -n rollout-lab
 ~~~
 
-Chọn revision nền thực sự phù hợp; trong lab mới tạo, đó có thể là 1:
+Pick the genuinely appropriate baseline revision; in a freshly created lab, that may be 1:
 
 ~~~powershell
 $goodRevision = 1
 kubectl rollout history deployment/order-service -n rollout-lab --revision=$goodRevision
 ~~~
 
-Sau khi kiểm tra đúng template, thực hiện:
+After inspecting the template, run:
 
 ~~~powershell
 kubectl rollout undo deployment/order-service -n rollout-lab --to-revision=$goodRevision
 kubectl rollout status deployment/order-service -n rollout-lab --timeout=360s
 ~~~
 
-Trong mẫu, template r1 có cả image v1 và tham chiếu `orders-config-r1`. Vì ConfigMap r1 vẫn được giữ nguyên, Pod quay lại dùng đúng cấu hình đó. Nếu chỉ giữ lịch sử Deployment nhưng xóa ConfigMap r1 hoặc thay nội dung cùng tên, khả năng phục hồi không còn tương đương.
+In the sample, template r1 holds both image v1 and the `orders-config-r1` reference. Because ConfigMap r1 was preserved intact, Pods return to that exact configuration. If you kept Deployment history while deleting ConfigMap r1 or mutating an identically named ConfigMap, recoverability is no longer equivalent.
 
-Revision Deployment được lưu qua ReplicaSet được giữ trong lịch sử. `revisionHistoryLimit` cần phù hợp với kế hoạch rollback và việc lưu artifact. [Deployment: revision history](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#revision-history-limit).
+Deployment revisions are stored via retained ReplicaSets. `revisionHistoryLimit` must match your rollback plan and artifact retention. [Deployment: revision history](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#revision-history-limit).
 
-### Khi rollout đang bị pause
+### When a Rollout Is Paused
 
-Có thể pause để điều tra hoặc gom thay đổi, nhưng pause không biến các Pod v2 đã khỏe thành endpoint bị loại và không hoàn tác dữ liệu chúng đã ghi.
+You can pause to investigate or batch changes, but pausing does not pull healthy v2 Pods out of endpoints and does not undo data they already wrote.
 
-Kubernetes không cho rollback Deployment đang pause cho đến khi resume. Nếu đang ở trạng thái này, lên kế hoạch sửa template hoặc resume rồi thực hiện rollback phù hợp; không xem pause là cách cách ly lưu lượng tự động. [Deployment: pause và resume](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#pausing-and-resuming-a-rollout-of-a-deployment).
+Kubernetes does not allow rolling back a paused Deployment until it is resumed. If in this state, plan template fixes or resume and then perform the proper rollback; never treat pause as automatic traffic isolation. [Deployment: pausing and resuming](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#pausing-and-resuming-a-rollout-of-a-deployment).
 
-### Khi rollback binary không còn an toàn
+### When Binary Rollback Is No Longer Safe
 
-Ví dụ đã xóa cột mà v1 cần, hoặc v2 đã ghi trạng thái enum v1 không hiểu. Lúc này, lệnh undo thành công về mặt điều khiển vẫn có thể đưa lỗi cũ trở lại.
+For example, a column v1 needs has already been dropped, or v2 has already written an enum state v1 cannot parse. At that point, a control-plane undo succeeding can still reintroduce failures.
 
-Các hướng phục hồi có thể là tắt phần tính năng gây lỗi, sửa tiến bằng một bản tương thích, khôi phục hỗ trợ schema hoặc thực hiện quy trình dữ liệu đã được chuẩn bị. Không tự coi việc chạy migration ngược là an toàn, nhất là khi nó có thể làm mất dữ liệu hợp lệ đã phát sinh.
+Recovery options include disabling the offending feature flag, rolling forward with a compatible fix, restoring schema support, or executing a prepared data-recovery procedure. Never assume running a downward migration is safe, especially when it could destroy valid newly generated data.
 
-Chỉ kết thúc cửa sổ rollback của một bản khi đã biết rõ từ thời điểm nào code đó không còn được phép chạy.
+Close a version's rollback window only once you know for certain when that code is no longer permitted to run.
 
-## 12. Liên hệ DiscoveryClient và Spring Cloud LoadBalancer
+## 12. Relationship to DiscoveryClient and Spring Cloud LoadBalancer
 
-Trong rollout, một Service name ổn định thường trỏ đến endpoint của cả Pod cũ và mới còn Ready. DiscoveryClient khám phá instance không tự chứng minh các instance có cùng hợp đồng nghiệp vụ.
+During a rollout, a stable Service name normally points to endpoints of both old and new Pods that are Ready. DiscoveryClient discovering instances does not itself prove those instances share the same business contract.
 
-Nếu Spring Cloud LoadBalancer chọn Pod trực tiếp, cache danh sách instance và connection pool có thể làm một client tiếp tục sử dụng thông tin cũ trong một khoảng thời gian. Nếu gọi qua Service, cơ chế mạng của cụm quản lý backend. Cả hai đường đều cần ứng dụng chịu được thời gian chuyển tiếp.
+If Spring Cloud LoadBalancer selects Pods directly, instance-list caches and connection pools can keep a client using stale targets for some time. When calling via a Service, cluster networking manages backends. Both paths require the application to tolerate transition windows.
 
-Các nguyên tắc áp dụng:
+Principles to apply:
 
-- Dùng readiness để không đưa Pod khởi tạo dở vào tập đích thông thường.
-- Không bật lấy địa chỉ chưa ready cho client nghiệp vụ chỉ để nhìn thấy Pod mới sớm hơn.
-- Giữ Service và namespace đúng phạm vi mong muốn, tránh trộn nhầm các nhóm ứng dụng.
-- Nếu dùng nhãn version để định tuyến, phải có bộ lọc hoặc Service/route thực sự sử dụng nhãn đó.
-- Duy trì quyền RBAC phù hợp với client ở cả hai phiên bản trong thời gian chuyển đổi.
+- Use readiness to keep half-initialized Pods out of regular serving targets.
+- Do not enable fetching not-ready addresses for business clients merely to see new Pods sooner.
+- Keep Services and namespaces strictly scoped to avoid mixing application groups.
+- If routing by version labels, use a filter or dedicated Service/route that actually honors those labels.
+- Maintain appropriate RBAC permissions for clients across both versions during the transition.
 
-Một Service v2 riêng có selector `release: v2` có thể tạo đường gọi riêng cho API mới. Nhưng nếu nó cùng dùng database, event hoặc cache với v1, vẫn phải giải quyết tương thích trạng thái.
+A dedicated v2 Service with selector `release: v2` can establish a separate call path for a new API. Yet if it shares a database, events, or caches with v1, state compatibility still has to be solved.
 
-Khi cần điều chỉnh tỷ lệ lưu lượng, đánh giá canary hoặc routing có trọng số theo cơ chế triển khai đang dùng. Không lấy số lượng surge làm thay thế cho kiểm soát lưu lượng.
+When you need traffic percentage splitting, evaluate canary or weighted routing via your deployment infrastructure. Never treat surge replica count as a substitute for traffic control.
 
-## 13. Chẩn đoán lỗi rollout theo triệu chứng
+## 13. Diagnosing Rollout Failures by Symptom
 
-| Hiện tượng | Khả năng cần kiểm tra | Hướng điều tra |
+| Symptom | Possibility to Check | Investigation Path |
 | --- | --- | --- |
-| Pod mới Pending, Pod cũ còn đủ | Thiếu tài nguyên surge, quota hoặc ràng buộc scheduling | Events, request/limit, quota và capacity |
-| Pod mới Running nhưng không available | Readiness, startup hoặc minReadySeconds | Kết quả probe, log khởi tạo, điều kiện Deployment |
-| Rollout hoàn tất nhưng một nhóm client lỗi | Hợp đồng response/request bị đổi | Client version, strict schema, enum và kiểu dữ liệu |
-| Lỗi database chỉ xảy ra ở v1 | Migration đã phá schema cũ | Cột, ràng buộc, truy vấn của binary cũ |
-| Dữ liệu lúc đúng lúc sai tùy Pod | Hai nguồn dữ liệu hoặc quy tắc nghiệp vụ không đồng nhất | Writer cũ, dual write và nguồn đọc chính |
-| Config revision không đi cùng image | Cập nhật template tách rời hoặc refresh ngoài kế hoạch | Pod spec, env source, watcher và nguồn khai báo |
-| V2 khỏe nhưng v1 mất quyền truy cập phụ thuộc | Credential cũ bị thu hồi hoặc RBAC thu hẹp sớm | Tập credential được chấp nhận và quyền của từng client |
-| HTTP ổn nhưng consumer lag tăng | Event mới chưa được consumer hỗ trợ | Producer/consumer schema, retry và backlog |
-| Undo xong nhưng hệ thống vẫn lỗi | Trạng thái dùng chung đã vượt khả năng của bản cũ | Schema, dữ liệu, config, key và event đã phát |
+| New Pod Pending while old Pods remain | Insufficient surge resources, quota, or scheduling constraints | Events, requests/limits, quotas, and cluster capacity |
+| New Pod Running yet not available | Readiness, startup, or minReadySeconds | Probe outcomes, startup logs, Deployment conditions |
+| Rollout completes yet a client cohort errors | Broken response/request contract | Client version, strict schemas, enums, and data types |
+| Database errors occur only in v1 | Migration broke the old schema | Columns, constraints, and queries of the old binary |
+| Data flips between right and wrong by Pod | Two divergent data sources or business rules | Old writers, dual writes, and authoritative read source |
+| Config revision out of sync with image | Split template updates or unplanned refresh | Pod spec, env sources, watchers, and declarative source |
+| v2 healthy yet v1 loses dependency access | Old credentials revoked or RBAC narrowed too early | Accepted credential set and per-client permissions |
+| HTTP healthy yet consumer lag climbs | New events unsupported by surviving consumers | Producer/consumer schemas, retries, and backlogs |
+| Undo finished yet system still fails | Shared state already moved past old version's capability | Schema, data, config, keys, and emitted events |
 
-Một release có thể được xem là sẵn sàng tiếp tục khi bản mới phục vụ đúng hợp đồng ở trạng thái cùng tồn tại, các tín hiệu theo phiên bản ổn định và đường phục hồi đã được kiểm chứng với trạng thái thật sau chuyển đổi. Việc gỡ trường API, cột dữ liệu, quyền cũ hoặc credential cũ nên là bước riêng sau khi các thành phần còn phụ thuộc đã hết cửa sổ hỗ trợ.
+A release can be considered ready to proceed when the new version honors contracts during coexistence, version-segmented signals stay stable, and recovery paths have been verified against actual post-transition state. Removing old API fields, database columns, permissions, or credentials should be a separate follow-up step once all remaining dependents have passed their support window.

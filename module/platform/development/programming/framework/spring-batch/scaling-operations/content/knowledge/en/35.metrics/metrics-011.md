@@ -1,135 +1,135 @@
-# Baseline và regression threshold: Phát hiện suy giảm hiệu năng khi mở rộng Spring Batch
+# Baselines and Regression Thresholds: Detecting Performance Degradation When Scaling Spring Batch
 
-> **Chương:** Metrics  
-> **Mục tiêu:** Xây dựng **performance baseline** đáng tin cho Spring Batch, đặt **regression threshold** theo throughput, latency, transaction/retry, tài nguyên và chất lượng đầu ra; so sánh công bằng giữa các lần chạy multi-threaded step, parallel flows, local/remote partitioning và remote chunking. Bài sử dụng **Spring Batch 5.2.x**, Java 17, JDBC JobRepository, Micrometer, Prometheus và PostgreSQL để minh họa.  
-> **Nguyên tắc:** Baseline là tập số liệu có điều kiện và bằng chứng, **không phải một con số tốt nhất từng đo**. Ngưỡng regression phải phân biệt suy giảm thực với nhiễu tải, thay đổi input và sự khác nhau về kiến trúc.
+> **Chapter:** Metrics  
+> **Goal:** Build reliable **performance baselines** for Spring Batch, set **regression thresholds** for throughput, latency, transactions/retries, resources, and output quality, and compare fairly across multi-threaded steps, parallel flows, local/remote partitioning, and remote chunking. Examples use **Spring Batch 5.2.x**, Java 17, JDBC `JobRepository`, Micrometer, Prometheus, and PostgreSQL.  
+> **Principle:** A baseline is a conditional, evidence-backed distribution—**not a single best number ever recorded**. Regression thresholds must separate true degradation from load noise, input shifts, and architectural differences.
 
-## 1. Bài toán: Tăng từ 4 lên 12 worker nhưng job chạy chậm hơn
+## 1. The Problem: Scaling from 4 to 12 Workers Yet the Job Runs Slower
 
-Một job nhập dữ liệu giao dịch từ file, xử lý và ghi PostgreSQL. Nhóm phát triển nâng số worker từ 4 lên 12 với mục tiêu tăng throughput.
+A job ingests transaction data from files, processes it, and writes to PostgreSQL. The team raises workers from 4 to 12 to boost throughput.
 
 ```text
-Lần chạy A: 4 workers
-    input                  5.000.000 records
-    dữ liệu đầu ra hợp lệ   4.990.000 records
-    elapsed                1.000 giây
-    throughput             4.990 records/giây
+Run A: 4 workers
+    input                  5,000,000 records
+    valid output data      4,990,000 records
+    elapsed                1,000 seconds
+    throughput             4,990 records/second
     rollbackCount          40
-    p95 chunk duration     0,32 giây
+    p95 chunk duration     0.32 seconds
 
-Lần chạy B: 12 workers
-    input                  5.000.000 records
-    dữ liệu đầu ra hợp lệ   4.990.000 records
-    elapsed                1.220 giây
-    throughput             4.090 records/giây (xấp xỉ)
-    rollbackCount          2.700
-    p95 chunk duration     1,50 giây
+Run B: 12 workers
+    input                  5,000,000 records
+    valid output data      4,990,000 records
+    elapsed                1,220 seconds
+    throughput             4,090 records/second (approx.)
+    rollbackCount          2,700
+    p95 chunk duration     1.50 seconds
 ```
 
-Đây là **số liệu giả định**, chưa phải benchmark đã đo. B chậm hơn dù có nhiều workers, có thể do deadlock, DB connection pool, hot rows hoặc chi phí retry/rollback.
+These are **hypothetical numbers**, not a measured benchmark. Run B is slower despite more workers, possibly due to deadlocks, DB connection pools, hot rows, or retry/rollback overhead.
 
-Nhưng nếu B xử lý file có nhiều dòng lớn hơn, thêm validation logic hoặc chạy vào giờ cao điểm, việc quy kết “12 workers gây regression” **chưa có cơ sở**.
+Yet if Run B processed larger records, added validation logic, or ran during peak hours, concluding "12 workers caused a regression" is **unfounded**.
 
-Cần trả lời ba câu hỏi:
+You need to answer three questions:
 
-1. **So với cái gì?** Baseline cùng điều kiện hoặc mô hình đã điều chỉnh theo workload.
-2. **Thay đổi lớn đến mức nào mới được xem là suy giảm?** Threshold có đơn vị, hướng tăng/giảm và độ nhiễu.
-3. **Nếu vượt ngưỡng, sẽ làm gì?** Chặn release, giảm concurrency, điều tra nguyên nhân hay chỉ cảnh báo?
+1. **Compared to what?** A baseline under the same conditions or a workload-adjusted model.
+2. **How large a change counts as degradation?** A threshold with units, direction, and noise allowance.
+3. **If breached, what happens?** Block release, lower concurrency, investigate root cause, or alert only?
 
-**Mục tiêu của baseline và threshold là hỗ trợ quyết định**, không phải làm đẹp dashboard.
+**The purpose of baselines and thresholds is to drive decisions**, not to make dashboards look pretty.
 
-## 2. Khái niệm: Baseline khác benchmark, SLO và threshold
+## 2. Concepts: Baseline vs. Benchmark, SLO, and Threshold
 
-| Khái niệm | Định nghĩa | Ví dụ |
+| Concept | Definition | Example |
 | --- | --- | --- |
-| **Baseline** | Phân phối quan sát từ các lần chạy đủ điều kiện, có bối cảnh tương đồng | Median throughput của 20 đêm xử lý loại input X |
-| **Benchmark** | Thử nghiệm có thiết kế, workload và biến được kiểm soát để so sánh | Chạy 4/8/12 workers trên cùng snapshot |
-| **Regression** | Chỉ số trở nên tệ hơn so với tham chiếu đáng tin | Throughput giảm 18% khi cùng workload |
-| **Threshold** | Quy tắc quyết định suy giảm đáng kể hoặc vi phạm giới hạn | Giảm >10% và vượt noise floor |
-| **SLO** | Mục tiêu mức dịch vụ/chất lượng đã thống nhất | 99% đêm hoàn tất trước 05:30 |
-| **SLA** | Cam kết dịch vụ có hậu quả/thỏa thuận, tùy tổ chức | Deadline xử lý đã ký kết |
-| **Guardrail** | Giới hạn không được vượt dù throughput tốt hơn | Không mất bản ghi, rollback pressure <=2% |
-| **Alert** | Thông báo cần hành động theo rule | P95 chunk >2× baseline trong 3 lần chạy cùng cohort |
+| **Baseline** | Observed distribution from qualifying runs in a comparable context | Median throughput over 20 nights processing input type X |
+| **Benchmark** | Designed experiment with controlled workload and variables for comparison | Running 4/8/12 workers on the exact same snapshot |
+| **Regression** | A metric worsens relative to a trusted reference | Throughput drops 18% on the same workload |
+| **Threshold** | Decision rule for significant degradation or limit breach | Drop > 10% and exceeding noise floor |
+| **SLO** | Agreed service-level / quality objective | 99% of nightly runs finish before 05:30 |
+| **SLA** | Formal service commitment with consequences/terms per organization | Contractually signed processing deadline |
+| **Guardrail** | Hard limit that must never be breached even for higher throughput | Zero lost records; rollback pressure <= 2% |
+| **Alert** | Actionable notification triggered by a rule | Chunk P95 > 2× baseline across 3 runs in same cohort |
 
-Không được thay SLO bằng baseline. Nếu baseline cũ vốn đã quá chậm, “không regression so với baseline” vẫn có thể **không đạt deadline**.
+Never substitute a baseline for an SLO. If an old baseline was already too slow, "no regression vs. baseline" can still **miss the deadline**.
 
-### Threshold có ba hướng
+### Thresholds Have Three Directions
 
-- **Higher is worse:** job duration, p95 latency, rollback pressure, skipped items, DB lock waits.
-- **Lower is worse:** throughput, goodput, business records applied/s khi có cùng input.
-- **Exact/zero tolerance:** business reconciliation mismatch, duplicate financial effect, missing required rows, dữ liệu phiên bản sai.
+- **Higher is worse:** job duration, P95 latency, rollback pressure, skipped items, DB lock waits.
+- **Lower is worse:** throughput, goodput, business records applied/s on the same input.
+- **Exact / zero tolerance:** business reconciliation mismatches, duplicate financial effects, missing required rows, wrong data versions.
 
-Không gộp tất cả KPI vào một phép trừ `new - old` mà không xác định trước hướng cải thiện.
+Never lump all KPIs into `new - old` without specifying improvement direction first.
 
-## 3. Thiết kế từ yêu cầu nghiệp vụ trước khi đo
+## 3. Designing from Business Requirements Before Measuring
 
-Giả sử dịch vụ phải nạp 20 triệu records trong cửa sổ từ 01:00 đến 05:00, nhưng chỉ có **3 giờ xử lý hữu ích** vì cần thời gian staging và graceful stop.
+Suppose a service must ingest 20 million records within the 01:00–05:00 window, leaving only **3 useful processing hours** after staging and graceful-stop buffers.
 
-Yêu cầu tối thiểu (bỏ qua kích thước/độ phức tạp khác nhau):
+Minimum requirement (ignoring per-record size/complexity differences):
 
 \[
 q_{\min} = \frac{20\,000\,000}{3\times3600}
 \approx 1\,852\ \text{records/s}.
 \]
 
-Nếu vẫn cần quality gate, downstream publishing và reconciliation sau nhập, throughput phải có thêm capacity margin.
+If quality gates, downstream publishing, and post-ingest reconciliation also sit inside the window, throughput needs extra capacity margin.
 
-Một bản KPI contract hữu ích:
+A practical KPI contract:
 
-| KPI | Đơn vị | Điều kiện đo | Decision |
+| KPI | Unit | Measurement condition | Decision |
 | --- | --- | --- | --- |
-| End-to-end elapsed | s | Từ accepted start tới terminal + quality gate nếu contract quy định | <= hard runtime budget |
-| Goodput | distinct valid events/s | Chỉ effects nghiệp vụ đã đối soát | Không giảm quá ngưỡng |
-| Step/Chunk p95 | s | Cùng step, chunk config, sample đủ lớn | Không tăng bất thường |
-| Rollback pressure | tỷ lệ transaction outcomes | Cùng topology và transaction semantics | Phải giữ trong guardrail |
-| Retry exhausted | events/run | Cùng lỗi/đầu vào | Bằng 0 hoặc được chấp thuận |
-| Business mismatches | events | Đối soát source/target | Thường bằng 0 |
-| Memory peak | GiB | Cùng JVM/pod limit | Không vượt giới hạn an toàn |
-| DB pool pending | connections/s hoặc wait s | Cùng DB pool và tải nền | Không tăng tới saturation |
-| Deadline miss | runs | Tính theo business window | Chặn publish hoặc escalation |
+| End-to-end elapsed | s | From accepted start to terminal + quality gate if contracted | <= hard runtime budget |
+| Goodput | distinct valid events/s | Reconciled business effects only | Must not drop past threshold |
+| Step/Chunk P95 | s | Same step, chunk config, sufficient samples | Must not spike abnormally |
+| Rollback pressure | ratio of transaction outcomes | Same topology and transaction semantics | Stay within guardrail |
+| Retry exhausted | events/run | Same error/input conditions | Zero or explicitly approved |
+| Business mismatches | events | Source/target reconciliation | Typically zero |
+| Memory peak | GiB | Same JVM/pod limits | Must not exceed safe limit |
+| DB pool pending | connections/s or wait s | Same DB pool and background load | Must not climb to saturation |
+| Deadline miss | runs | Measured against business window | Block publish or escalate |
 
-**Điểm then chốt:** Khi job cần “không mất hoặc ghi trùng dữ liệu”, correctness **được đánh giá trước** performance. Một bản release chạy nhanh nhờ bỏ qua lỗi hay giảm validation không được coi là tối ưu.
+**Key takeaway:** When a job requires "zero lost or duplicated data," correctness is **evaluated before** performance. A release that runs faster by skipping errors or weakening validation is not an optimization.
 
-## 4. Chọn đơn vị phân tích: JobInstance, JobExecution hay StepExecution?
+## 4. Choosing the Unit of Analysis: JobInstance, JobExecution, or StepExecution?
 
-Spring Batch có các cấp metadata khác nhau:
+Spring Batch has distinct metadata scopes:
 
-| Scope | Phù hợp đo | Cạm bẫy |
+| Scope | Suited for measuring | Pitfall |
 | --- | --- | --- |
-| `JobInstance` | Một kỳ công việc logic theo identifying JobParameters | Có thể có nhiều attempts do restart |
-| `JobExecution` | Một lượt chạy thực tế với start/end/status | Failed run và retry/restart không được tùy tiện bỏ |
-| `StepExecution` | Counters, latency và status của một step/worker partition | Partition manager có thể đã aggregate worker counters |
-| Chunk | Tail latency, I/O spikes, rollback/retry behavior | Số chunks và kích thước khác nhau giữa runs |
-| File/partition | Skew, straggler, data distribution | Nhiều small files khác big files |
-| Business event | Goodput, duplicate/reconcile correctness | Không nhất thiết 1 record = 1 effect |
+| `JobInstance` | One logical work run by identifying `JobParameters` | May span multiple attempts due to restarts |
+| `JobExecution` | One actual run attempt with start/end/status | Failed runs and retries/restarts must not be dropped arbitrarily |
+| `StepExecution` | Counters, latency, and status of one step/worker partition | Partition manager may aggregate worker counters |
+| Chunk | Tail latency, I/O spikes, rollback/retry behavior | Chunk counts and sizes differ across runs |
+| File/partition | Skew, stragglers, data distribution | Many small files differ from one huge file |
+| Business event | Goodput, duplicate/reconcile correctness | Not necessarily 1 record = 1 effect |
 
-**Đừng so JobExecution #2 của một JobInstance đã xử lý 95% input ở lượt trước với một JobExecution chạy từ đầu.** Lần restart sau có thể rất nhanh vì khối lượng còn lại nhỏ, nhưng điều đó không chứng minh bản code tốt hơn.
+**Never compare `JobExecution` #2 of a `JobInstance` that already finished 95% earlier against a cold `JobExecution` running from scratch.** A restart may look fast simply because little work remained—not because the new code is faster.
 
-### Hai khái niệm throughput
+### Two Throughput Concepts
 
 \[
 \text{Batch throughput}
 = \frac{\text{StepExecution.writeCount}}{\text{step elapsed seconds}}
 \]
 
-và
+and
 
 \[
 \text{Business goodput}
 = \frac{\text{distinct newly applied valid business events}}{\text{elapsed seconds}}.
 \]
 
-Chúng có thể khác nhau: writer `ON CONFLICT DO NOTHING` nhận 1.000 items nhưng chỉ thêm 900 rows. Với business SLA, **goodput đã xác minh** thường hữu ích hơn.
+They can diverge: an `ON CONFLICT DO NOTHING` writer receives 1,000 items yet inserts only 900 rows. For business SLAs, **verified goodput** is usually far more useful.
 
-### Một Job COMPLETED chưa chắc quality PASS
+### A `COMPLETED` Job Is Not Automatically a Quality `PASS`
 
-Một step có skip limit hoặc filtered data có thể kết thúc `COMPLETED` nhưng thiếu records bắt buộc. Trước khi đưa run vào baseline “healthy”, phải kiểm tra status, data reconciliation, skip quota, corrupt output, schema và release marker.
+A step with a skip limit or filtered data can finish `COMPLETED` while missing mandatory records. Before admitting any run into a "healthy" baseline, check status, data reconciliation, skip quotas, corrupt output, schema, and release markers.
 
-## 5. Baseline phải theo cohort tương đương
+## 5. Baselines Must Follow Comparable Cohorts
 
-Một **cohort** là tập run có bối cảnh đủ giống nhau để so sánh công bằng.
+A **cohort** is a set of runs sharing a sufficiently similar context for fair comparison.
 
-Ví dụ định nghĩa cohort:
+Example cohort definition:
 
 ```text
 jobName               = invoiceImport
@@ -146,79 +146,79 @@ businessWindow        = off-peak
 comparisonVersion     = release-2026-11-A
 ```
 
-Không nhất thiết tạo một metric label cho mọi trường ở trên. Cohort này có thể là **metadata trong một warehouse/reporting table**, còn Prometheus labels nên giới hạn cardinality.
+You do not need a Prometheus label for every field above. This cohort can live as **metadata in a warehouse/reporting table**, while Prometheus labels stay low-cardinality.
 
-### Các biến nhiễu quan trọng
+### Key Confounding Variables
 
-- **Input:** số row, bytes, độ rộng record, file count, số dòng invalid, phân bố business keys, gzip/compression ratio.
-- **Business semantics:** validation, enrichment rules, event dedup, API calls, số output tables.
-- **App runtime:** Java version, GC, CPU limit, heap, Spring Batch version, JDBC driver.
-- **Parallelism:** worker count, `gridSize`, partition count, thread pool, chunk size.
-- **Persistence:** DB instance, schema/index, connection pool, isolation level, hot keys, I/O capacity.
-- **Infrastructure:** node size, noisy neighbors, network RTT, object storage, TLS, cold/warm cache.
-- **Scheduling:** giờ chạy, data ingestion backlog, downstream rate limiting, maintenance window.
-- **Correctness:** skip/filter settings, retryLimit, noRollback exceptions, reader checkpoint.
-- **Restart:** cold run vs resumed run; số chunks đã commit ở lượt trước.
+- **Input:** row count, bytes, record width, file count, invalid rows, business-key distribution, gzip/compression ratio.
+- **Business semantics:** validation, enrichment rules, event dedupe, API calls, number of output tables.
+- **App runtime:** Java version, GC, CPU limits, heap, Spring Batch version, JDBC driver.
+- **Parallelism:** worker count, `gridSize`, partition count, thread pools, chunk size.
+- **Persistence:** DB instance, schema/indexes, connection pools, isolation level, hot keys, I/O capacity.
+- **Infrastructure:** node size, noisy neighbors, network RTT, object storage, TLS, cold/warm caches.
+- **Scheduling:** run time, data ingestion backlog, downstream rate limiting, maintenance windows.
+- **Correctness:** skip/filter settings, `retryLimit`, `noRollback` exceptions, reader checkpoints.
+- **Restart:** cold run vs. resumed run; chunks already committed earlier.
 
-**Không gộp 4-worker và 16-worker vào một baseline duy nhất rồi lấy trung bình** nếu mục tiêu là phát hiện regression của một cấu hình cố định. Khi muốn đánh giá lợi ích tăng concurrency, dùng một **thử nghiệm so sánh hai cohorts có workload được giữ tương đương**.
+**Never pool 4-worker and 16-worker runs into one averaged baseline** when trying to detect regressions in a fixed configuration. To evaluate concurrency changes, use a **controlled experiment comparing two cohorts on equivalent workloads**.
 
-## 6. Snapshot, manifest và reproducibility
+## 6. Snapshots, Manifests, and Reproducibility
 
-Một benchmark hữu ích cần cùng một tập input bất biến:
+A useful benchmark relies on an identical immutable input set:
 
 ```text
 snapshotId = invoices-2026-11-25-v1
-recordCount = 5.000.000
+recordCount = 5,000,000
 fileCount = 420
-totalBytes = 9,8 GiB
+totalBytes = 9.8 GiB
 checksumManifest = SHA256(...)
 schemaVersion = 3
-invalidRows = 10.000
+invalidRows = 10,000
 businessKeyDistribution = documented
 ```
 
-Cần lưu snapshot ID/version hoặc hash, không chỉ đường dẫn `/incoming/latest`. Khi test 4 vs 12 workers, đọc **đúng bytes** hoặc một workload tương đương có bằng chứng.
+Record the snapshot ID/version or hash—never just `/incoming/latest`. When comparing 4 vs. 12 workers, read the **exact same bytes** or a verified equivalent workload.
 
-Nếu nguồn chứa PII, không log raw payload hay public checksum có thể tiết lộ thông tin. Chỉ lưu fingerprints cần thiết trong kho bảo mật.
+If sources contain PII, never log raw payloads or publish revealing checksums; store only necessary fingerprints in secured storage.
 
-### File skew quan trọng hơn tổng số bytes
+### File Skew Matters More Than Total Bytes
 
-Hai datasets đều 10 GiB có thể khác xa:
+Two 10 GiB datasets can behave very differently:
 
-- Dataset A: 1.000 file ~10 MiB.
-- Dataset B: 9 file nhỏ + 1 file 9,9 GiB.
+- Dataset A: 1,000 files of ~10 MiB each.
+- Dataset B: 9 small files + one 9.9 GiB file.
 
-Với one-file-per-partition, dataset B có một **straggler** khiến 15 workers hoàn thành sớm, một worker làm nốt file lớn. Baseline phải mô tả phân phối file size/chunk cost, không chỉ tổng row count.
+With one-file-per-partition, Dataset B creates a **straggler** where 15 workers finish early and one worker grinds through the giant file. Baselines must describe file-size/chunk-cost distributions, not just total row counts.
 
-### Restart có làm thay đổi baseline?
+### Do Restarts Change the Baseline?
 
-Phải tách:
+Keep these separate:
 
-- **Fresh-start benchmark:** Toàn bộ input chưa xử lý.
-- **Recovery benchmark:** Đã commit X%, crash rồi restart.
-- **Full logical completion:** Tổng thời gian qua tất cả JobExecutions, downtime và reconciliation theo một JobInstance.
+- **Fresh-start benchmark:** 100% unprocessed input.
+- **Recovery benchmark:** X% committed, crash, then restart.
+- **Full logical completion:** total elapsed time across all `JobExecution`s, downtime, and reconciliation for one `JobInstance`.
 
-Ba phép đo trả lời ba câu hỏi khác nhau. Không đánh đồng `execution duration` ngắn của restart với end-to-end completion time.
+Three measurements answer three different questions. Never equate a short restart `execution duration` with full end-to-end completion time.
 
-## 7. Thu thập metrics từ Spring Batch 5.2
+## 7. Collecting Metrics from Spring Batch 5.2
 
-Spring Batch 5.2 cung cấp Micrometer timers với prefix `spring.batch`:
+Spring Batch 5.2 exposes Micrometer timers under the `spring.batch` prefix:
 
-| Metric Micrometer | Loại | Mục đích |
+| Micrometer metric | Type | Purpose |
 | --- | --- | --- |
-| `spring.batch.job` | Timer | Thời gian JobExecution |
-| `spring.batch.job.active` | Long-task timer | Job đang hoạt động |
-| `spring.batch.step` | Timer | Thời gian StepExecution |
-| `spring.batch.step.active` | Long-task timer | Step đang hoạt động |
-| `spring.batch.item.read` | Timer | Thời gian đọc item |
-| `spring.batch.item.process` | Timer | Thời gian processor |
-| `spring.batch.chunk.write` | Timer | Thời gian writer cho chunk |
+| `spring.batch.job` | Timer | `JobExecution` duration |
+| `spring.batch.job.active` | Long-task timer | Currently active jobs |
+| `spring.batch.step` | Timer | `StepExecution` duration |
+| `spring.batch.step.active` | Long-task timer | Currently active steps |
+| `spring.batch.item.read` | Timer | Item read duration |
+| `spring.batch.item.process` | Timer | Item process duration |
+| `spring.batch.chunk.write` | Timer | Chunk write duration |
 
-Danh sách trên theo [Spring Batch 5.2 Monitoring and Metrics](https://docs.spring.io/spring-batch/reference/5.2/monitoring-and-metrics.html). Những timer này **không tự cung cấp mọi KPI** như end-to-end goodput, retry attempt count, DB lock wait, business mismatch hoặc một metric transaction `commitCount` riêng.
+This list follows [Spring Batch 5.2 Monitoring and Metrics](https://docs.spring.io/spring-batch/reference/5.2/monitoring-and-metrics.html). These timers **do not automatically supply every KPI**, such as end-to-end goodput, retry attempt counts, DB lock waits, business mismatches, or a dedicated `commitCount` transaction metric.
 
-### Đọc counters từ StepExecution
+### Reading Counters from StepExecution
 
-Các counter thông dụng:
+Commonly used counters:
 
 ```java
 stepExecution.getReadCount();
@@ -231,22 +231,22 @@ stepExecution.getCommitCount();
 stepExecution.getRollbackCount();
 ```
 
-**`commitCount` và `rollbackCount` không bằng số item thành công/thất bại**, không bằng số RetryTemplate attempts; chúng phản ánh giao dịch của StepExecution theo semantics của framework.
+**`commitCount` and `rollbackCount` do not equal successful/failed item counts**, nor `RetryTemplate` attempt counts; they reflect `StepExecution` transactions under framework semantics.
 
-### Không lấy thời gian từ một nguồn duy nhất
+### Do Not Pull Timing from Only One Source
 
-Để so sánh end-to-end performance, định nghĩa rõ:
+To compare end-to-end performance, clearly define:
 
-- `JobExecution start/end` từ JobRepository;
-- application stopwatch quanh công việc đo, dùng monotonic clock nếu muốn elapsed accuracy nội bộ;
-- time queue/wait/launch/staging và quality gate;
-- wall-clock schedule window từ start request tới kết quả đã đối soát.
+- `JobExecution` start/end from `JobRepository`;
+- an application stopwatch around measured work, using a monotonic clock for internal elapsed accuracy;
+- queue/wait/launch/staging and quality-gate times;
+- the schedule wall-clock window from start request to reconciled results.
 
-Timer của `spring.batch.job` không tự gồm toàn bộ thời gian chờ lịch hoặc publish sau job, trừ khi những phần đó được đặt trong phạm vi job thực sự.
+The `spring.batch.job` timer does not automatically include scheduler wait times or post-job publishing unless those stages execute inside the job itself.
 
-## 8. Thu thập run summary trong Java bằng StepExecutionListener
+## 8. Capturing Run Summaries in Java with StepExecutionListener
 
-Một listener ghi **snapshot các counters cuối step**; không biến một listener gọi lại thành tăng Counter vô hạn:
+A listener logs a **snapshot of end-of-step counters**—never turn a callback listener into an unbounded incrementing Counter:
 
 ```java
 package com.example.batch.metrics;
@@ -286,13 +286,13 @@ public final class BaselineStepSummaryListener
             step.getRollbackCount()
         );
 
-        // Giữ nguyên ExitStatus.
+        // Preserve existing ExitStatus.
         return null;
     }
 }
 ```
 
-Đăng ký trong một StepBuilder của Batch 5.2:
+Register it on a Batch 5.2 `StepBuilder`:
 
 ```java
 return new StepBuilder("invoiceImportStep", jobRepository)
@@ -303,21 +303,21 @@ return new StepBuilder("invoiceImportStep", jobRepository)
         .build();
 ```
 
-**Ranh giới của listener:**
+**Listener boundaries:**
 
-- `afterStep` có thể **không chạy** nếu process bị SIGKILL/OOM/node loss. Cần thu thập bổ sung từ `JobExplorer`/JDBC JobRepository.
-- Listener chỉ log snapshot; không sửa `StepExecution.commitCount`/`VERSION` vì framework quản lý metadata.
-- Trong partitioning, **manager aggregate** có thể chứa tổng counter workers. Gộp cả manager và worker sẽ đếm đôi.
-- Log INFO cho mỗi chunk rất tốn I/O ở workload lớn; nên log một lần/StepExecution rồi sampling chunks nếu cần.
-- Với multi-threaded step, listener bean shared phải không chứa mutable state không thread-safe. Mẫu trên chỉ dùng immutable logger.
+- `afterStep` may **not run** on `SIGKILL`, OOM, or node loss. Supplement collection from `JobExplorer`/JDBC `JobRepository`.
+- The listener only logs a snapshot; never mutate `StepExecution.commitCount`/`VERSION` since the framework owns metadata.
+- In partitioning, a **manager aggregate** can hold the sum of worker counters. Mixing manager and workers double-counts.
+- Logging INFO on every chunk incurs heavy I/O on large workloads; log once per `StepExecution` and sample chunks if needed.
+- In multi-threaded steps, shared listener beans must hold no unsafe mutable state. The snippet above uses only an immutable logger.
 
-### Mở rộng thành run report bền vững
+### Extending to Durable Run Reports
 
-Khi xử lý dữ liệu lớn, nên đưa counters đã persist từ `JobRepository`, thời gian thực và business reconciliation sang **bảng reporting riêng** qua một exporter idempotent sau khi JobExecution terminal. Không chèn thêm metadata tùy ý vào `BATCH_STEP_EXECUTION`.
+For large workloads, push persisted `JobRepository` counters, wall-clock timings, and business reconciliation into a **dedicated reporting table** via an idempotent exporter after `JobExecution` reaches a terminal state. Never inject custom metadata into `BATCH_STEP_EXECUTION`.
 
-## 9. Bảng reporting cho baseline: Ghi đủ context và outcome
+## 9. Reporting Table for Baselines: Record Full Context and Outcomes
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ```sql
 CREATE TABLE batch_benchmark_run (
@@ -348,88 +348,88 @@ CREATE INDEX idx_benchmark_baseline
     );
 ```
 
-Schema là **mô hình báo cáo**, không phải một phần của Spring Batch JobRepository. Cần:
+This schema is a **reporting model**, not part of Spring Batch's `JobRepository`. Ensure you:
 
-1. Ghi `job_execution_id` như primary key để exporter chạy lại không tạo hai rows.
-2. Ghi `cohort_key` theo quy tắc có version; giữ chi tiết context trong bảng metadata phụ/JSON được kiểm soát khi cần.
-3. Chỉ tin `applied_valid_events` nếu đã đối soát business output thật, không tự lấy nguyên `writeCount` khi writer idempotent.
-4. Lưu cả **FAILED/STOPPED runs** để theo dõi reliability, dù baseline throughput healthy chỉ chọn runs hợp lệ.
-5. Khi `elapsed_seconds` NULL hoặc không đo được, đánh dấu missing; không tự đặt bằng 0.
-6. Không chứa PII, token hoặc raw business event keys.
-7. Nếu dữ liệu đầu vào chứa corrections/backfill, phân loại scenario riêng.
-8. Lưu phiên bản benchmark config và môi trường, tránh thay baseline âm thầm sau nâng cấp DB/JDK.
+1. Use `job_execution_id` as the primary key so re-running the exporter never creates duplicate rows.
+2. Version `cohort_key` rules; store extra context details in controlled metadata/JSON tables if needed.
+3. Trust `applied_valid_events` only after reconciling real business output—never copy raw `writeCount` blindly for idempotent writers.
+4. Store **`FAILED`/`STOPPED` runs** as well to track reliability, even though healthy throughput baselines filter to valid runs.
+5. When `elapsed_seconds` is NULL or unmeasured, mark it missing—never force it to 0.
+6. Exclude PII, tokens, and raw business event keys.
+7. Tag corrections/backfill inputs under a separate scenario.
+8. Record benchmark config version and environment to avoid silent baseline shifts after DB/JDK upgrades.
 
-### Không ghi một sample cho từng item vào bảng reporting
+### Never Write One Row per Item into the Reporting Table
 
-Với hàng chục triệu items, việc insert telemetry row per item có thể làm benchmark chính nó chậm đi. Ghi histogram/timers ở instrumentation, kết thúc run thì tổng hợp counters và business outcomes.
+Across tens of millions of items, inserting a telemetry row per item slows down the benchmark itself. Record histograms/timers in instrumentation, then summarize counters and business outcomes at run end.
 
-## 10. Baseline tối thiểu cần đủ nhiều lần chạy
+## 10. A Valid Baseline Needs Enough Runs
 
-**Một lần chạy tốt nhất** không phải baseline; có thể chỉ may mắn nhờ cache nóng và ít lock contention. Ví dụ cùng workload trong một môi trường:
+**One best run** is not a baseline; it may just be luck from warm caches and zero lock contention. For example, on the same workload and environment:
 
 ```text
-Throughput (events/s) của 10 run hợp lệ:
-    9.800 10.050 9.900 10.100 9.750
-    9.950 10.000 9.870 10.200 9.920
+Throughput (events/s) across 10 valid runs:
+    9,800 10,050 9,900 10,100 9,750
+    9,950 10,000 9,870 10,200 9,920
 ```
 
-Median gần **9.935 events/s** (giá trị minh họa); nó phản ánh trung tâm phân phối mà không bị kéo mạnh bởi một outlier.
+The median is near **9,935 events/s** (illustrative value); it captures the distribution center without being pulled by an outlier.
 
-### Những thống kê hữu ích
+### Useful Statistics
 
-| Thống kê | Dùng để làm gì? | Giới hạn |
+| Statistic | What is it for? | Limitation |
 | --- | --- | --- |
-| Median | Trung tâm bền hơn average khi có outliers | Không mô tả tail |
-| p10 throughput | Mức kém trong các runs | Cần đủ samples để ước lượng ổn định |
-| p90/p95 duration | Các runs chậm bất thường | Ít runs thì p95 rất nhiễu |
-| MAD | Độ phân tán robust quanh median | Có thể bằng 0 nếu số làm tròn/coarse |
-| Coefficient of variation | So sánh độ biến động nếu phân phối phù hợp | Nhạy với outliers/mean gần 0 |
-| Failure rate | Reliability theo số failed/total runs | Cần kể cả failed runs, không lọc hết |
-| Deadline miss rate | Khả năng đáp ứng thời hạn | Phải giữ nguyên định nghĩa deadline |
-| Reconciliation mismatch | Correctness | Không được đánh đổi để tăng throughput |
+| Median | Center more robust than mean against outliers | Does not describe the tail |
+| P10 throughput | Poor end of runs | Needs enough samples for stability |
+| P90/P95 duration | Unusually slow runs | Very noisy with few runs |
+| MAD | Robust spread around the median | Can be 0 if values are coarse/rounded |
+| Coefficient of variation | Compares dispersion when distribution suits | Sensitive to outliers and near-zero means |
+| Failure rate | Reliability via failed/total runs | Must include failed runs, never filter them out |
+| Deadline miss rate | Ability to meet SLAs | Must keep deadline definition fixed |
+| Reconciliation mismatch | Correctness | Never trade off for higher throughput |
 
-### Median absolute deviation (MAD)
+### Median Absolute Deviation (MAD)
 
-Với các giá trị `x_i`:
+For values `x_i`:
 
 \[
 m=\operatorname{median}(x_i),\quad
 \mathrm{MAD}=\operatorname{median}(|x_i-m|).
 \]
 
-Nếu cần ước lượng độ lệch chuẩn từ dữ liệu gần chuẩn, đôi khi dùng `1.4826×MAD`. **Đừng áp nó như một bằng chứng dữ liệu batch có phân phối chuẩn**; các runs có thể đa đỉnh vì cold/warm caches hoặc sự cố DB.
+To approximate standard deviation on roughly normal data, `1.4826 × MAD` is sometimes used. **Do not assume batch runtimes follow a normal distribution**; runs can be multimodal due to cold/warm caches or DB hiccups.
 
-Chọn baseline từ **các runs hợp lệ cùng cohort** và một khoảng thời gian đủ ngắn để vẫn đại diện môi trường hiện tại, đủ dài để có mẫu. Ví dụ 20–30 runs nếu chạy hằng ngày; khi số mẫu thấp, báo **insufficient baseline** thay vì ngụy tạo p99 chính xác.
+Build baselines from **valid runs in the same cohort** over a window short enough to reflect the current environment yet long enough for sufficient samples—e.g., 20–30 runs for daily jobs; when sample count is low, report **insufficient baseline** instead of faking an exact P99.
 
-## 11. Baseline tĩnh, rolling và theo phiên bản
+## 11. Static, Rolling, and Versioned Baselines
 
-Có ba cách quản lý:
+Three management styles:
 
-| Loại baseline | Ưu điểm | Rủi ro |
+| Baseline type | Advantage | Risk |
 | --- | --- | --- |
-| **Pinned baseline** từ release đã chấp thuận | Ổn định, dễ audit | Môi trường thay đổi theo thời gian |
-| **Rolling baseline** 14–30 run gần nhất | Bắt nhịp drift theo môi trường | Có thể “học” luôn regression dài hạn |
-| **Versioned cohort baseline** | Cân bằng release và scenario | Cần quản lý metadata và vòng đời |
+| **Pinned baseline** from an approved release | Stable, easy to audit | Environment drifts over time |
+| **Rolling baseline** over last 14–30 runs | Adapts to environmental drift | Can "learn" gradual regressions as normal |
+| **Versioned cohort baseline** | Balances releases and scenarios | Requires metadata and lifecycle management |
 
-**Khuyến nghị cho change validation:** Dùng pinned/reference baseline đã QA cho release gate, đồng thời rolling baseline cho vận hành hàng ngày. Nếu rolling baseline liên tục hấp thụ các runs chậm, dashboard có thể coi một regression kéo dài là “bình thường mới”.
+**Recommendation for change validation:** Use a QA-approved pinned/reference baseline for release gates, alongside a rolling baseline for daily ops. If a rolling baseline steadily absorbs slower runs, dashboards can treat a creeping regression as the "new normal."
 
-### Quy tắc cập nhật baseline
+### Baseline Update Rules
 
-Baseline mới chỉ được phê duyệt khi:
+Approve a new baseline only when:
 
-- Đủ runs hợp lệ, có quality gate;
-- biết thay đổi code, DB/JDK/infrastructure và scenario;
-- đã so với pinned baseline và SLO;
-- quyết định regression/optimization được review;
-- lưu version, người duyệt, ngày hiệu lực và điều kiện rollback.
+- Sufficient valid runs pass quality gates;
+- code, DB/JDK/infrastructure, and scenario changes are documented;
+- runs are compared against the pinned baseline and SLOs;
+- any regression/optimization trade-off is reviewed;
+- version, approver, effective date, and rollback criteria are recorded.
 
-Không cho job thất bại hoặc data corruption tự cập nhật baseline để ngưỡng ngày sau dễ vượt hơn.
+Never let failed jobs or corrupted data update a baseline and make tomorrow's gate easier to pass.
 
-## 12. Thiết kế regression threshold có hướng và noise floor
+## 12. Designing Directional Regression Thresholds with a Noise Floor
 
-Giả sử baseline throughput median là `10.000 events/s`, bản mới đạt `8.800 events/s`.
+Suppose baseline median throughput is `10,000 events/s` and a candidate achieves `8,800 events/s`.
 
-Với **higher-is-better**:
+For **higher-is-better**:
 
 \[
 d_q = \frac{q_{\mathrm{baseline}}-q_{\mathrm{candidate}}}
@@ -440,22 +440,22 @@ d_q = \frac{q_{\mathrm{baseline}}-q_{\mathrm{candidate}}}
 d_q=\frac{10000-8800}{10000}=0.12=12\%.
 \]
 
-Với **lower-is-better**, ví dụ duration baseline 1.000 s, candidate 1.140 s:
+For **lower-is-better**, e.g., baseline duration 1,000 s vs. candidate 1,140 s:
 
 \[
 d_t=\frac{t_{\mathrm{candidate}}-t_{\mathrm{baseline}}}
 {t_{\mathrm{baseline}}}=14\%.
 \]
 
-### Kết hợp threshold tương đối và tuyệt đối
+### Combining Relative and Absolute Thresholds
 
-Một rule minh họa:
+An illustrative rule:
 
 ```text
 WARN throughput:
     candidate_goodput < baseline_median × 0.90
     AND absolute_loss > 300 events/s
-    AND comparisons cùng cohort + enough samples
+    AND comparisons share cohort + enough samples
 
 FAIL throughput:
     candidate_goodput < baseline_median × 0.80
@@ -465,52 +465,51 @@ FAIL correctness:
     business_mismatch_count > 0
 ```
 
-Nếu baseline chỉ 20 events/s, giảm 2 events/s tương đương 10% nhưng có thể nằm trong sai số đo rất lớn; vì vậy cần **absolute floor** và guardrail theo nghiệp vụ.
+If a baseline is only 20 events/s, losing 2 events/s is 10% yet may sit well within measurement noise—hence the **absolute floor** and business guardrails.
 
-Nếu baseline 10.000 events/s, tụt 8% (800 events/s) có thể rất quan trọng dù chưa qua threshold 10%; SLO và impact được đánh giá độc lập.
+If a baseline is 10,000 events/s, an 8% drop (800 events/s) can still matter operationally even before hitting 10%; evaluate SLOs and impact independently.
 
-### Threshold theo noise: Không đơn giản lấy số đẹp
+### Noise-Aware Thresholds: Don't Just Pick Round Numbers
 
-Một cách đặt bound robust cho metric higher-is-worse:
+A robust upper bound for higher-is-worse metrics:
 
 \[
 U=\max\left(m(1+r),\;m+k\cdot \mathrm{MAD},\;m+a\right)
 \]
 
-Trong đó:
+Where:
 
-- `m` là median baseline;
-- `r` là mức dung sai tương đối;
-- `a` là dung sai tuyệt đối (đơn vị của metric);
-- `k` là hệ số nhiễu dùng để giảm false positive.
+- `m` is baseline median;
+- `r` is relative tolerance;
+- `a` is absolute tolerance (in metric units);
+- `k` is the noise multiplier reducing false positives.
 
-Nếu candidate `x>U`, coi là **có tín hiệu regression**, rồi xác minh cohort, sample quality, correctness và tài nguyên. Công thức là một **policy thiết kế**, không phải kiểm định thống kê chứng minh nhân quả. Với higher-is-better có thể dùng bound dưới tương ứng:
+If candidate `x > U`, treat it as a **regression signal**, then verify cohort, sample quality, correctness, and resources. This formula is an **engineering policy**, not a statistical proof of causality. For higher-is-better, use the symmetric lower bound:
 
 \[
 L=\min\left(m(1-r),\;m-k\cdot \mathrm{MAD},\;m-a\right).
 \]
 
-Điều kiện warning: `x<L`. Bound **không thể thay cho SLO**; một baseline đã tệ hơn SLA không được trở thành ngưỡng đủ tốt.
+Warning condition: `x < L`. Bounds **never replace SLOs**; a baseline already worse than the SLA cannot serve as an acceptable target.
 
-> **Chọn ngưỡng theo quy tắc rõ:** Dùng `max` ở upper bound hay `min` ở lower bound nghĩa là **chỉ cảnh báo khi vượt tất cả mức dung sai đã định**. Nếu mục tiêu là phát hiện sớm bất kỳ rủi ro nào, dùng logic `OR`/ngưỡng chặt hơn với review; phải thể hiện rõ trong policy, không đổi âm thầm khi triển khai.
+> **Choose rule semantics explicitly:** Using `max` on an upper bound or `min` on a lower bound means **alerting only when all configured tolerances are exceeded**. If the goal is early detection of any risk, use `OR` logic or tighter thresholds with review; state this explicitly in policy rather than changing it silently during implementation.
 
+## 13. Quantitative Example: From Baseline to Regression Verdict
 
-## 13. Ví dụ định lượng: Từ baseline tới quyết định regression
+Given a valid baseline for `invoiceImport` in cohort 8 workers, `chunk(200)`, 5 million records:
 
-Có một baseline hợp lệ của job `invoiceImport` trong cohort 8 workers, `chunk(200)`, 5 triệu records:
-
-| Chỉ số | Baseline median | MAD | Candidate A | Candidate B |
+| Metric | Baseline median | MAD | Candidate A | Candidate B |
 | --- | ---: | ---: | ---: | ---: |
-| Goodput, events/s | 10.000 | 120 | 9.650 | 8.800 |
+| Goodput, events/s | 10,000 | 120 | 9,650 | 8,800 |
 | End-to-end duration, s | 500 | 12 | 515 | 585 |
-| p95 chunk duration, ms | 350 | 20 | 370 | 690 |
-| Rollback pressure | 0,5% | 0,2 điểm % | 0,7% | 6,0% |
+| P95 chunk duration, ms | 350 | 20 | 370 | 690 |
+| Rollback pressure | 0.5% | 0.2 pp | 0.7% | 6.0% |
 | Business mismatch | 0 | 0 | 0 | 0 |
 | Job status | COMPLETED | — | COMPLETED | COMPLETED |
 
-Đây là **bảng số liệu giả định**; MAD đo trên **phân phối các run-level values**, không phải lấy MAD của một chunk.
+This is a **hypothetical table**; MAD is computed over the **distribution of run-level values**, not across chunks of one run.
 
-Đặt chính sách minh họa:
+Illustrative policy:
 
 ```text
 Goodput: lower bound = min(
@@ -526,13 +525,13 @@ Duration: upper bound = max(
 )
 
 Rollback guardrail:
-    pressure > 3% ⇒ WARN/FAIL theo workload policy
+    pressure > 3% ⇒ WARN/FAIL per workload policy
 
 Correctness:
-    mismatches > 0 ⇒ FAIL ngay
+    mismatches > 0 ⇒ FAIL immediately
 ```
 
-Tính:
+Calculations:
 
 \[
 L_q = \min(9000,9640,9700)=9000\ \text{events/s}
@@ -542,18 +541,18 @@ L_q = \min(9000,9640,9700)=9000\ \text{events/s}
 U_t = \max(550,536,530)=550\ \text{s}
 \]
 
-- **Candidate A:** goodput 9.650 ≥ 9.000, duration 515 ≤ 550; quality PASS. Không có tín hiệu regression theo rule minh họa.
-- **Candidate B:** goodput 8.800 `<` 9.000, duration 585 > 550; rollback pressure 6% vượt guardrail. **Regression signal mạnh** và cần điều tra, dù BatchStatus vẫn COMPLETED.
+- **Candidate A:** goodput 9,650 ≥ 9,000, duration 515 ≤ 550; quality PASS. No regression signal under the illustrative rule.
+- **Candidate B:** goodput 8,800 `<` 9,000, duration 585 > 550; rollback pressure 6% breaches guardrail. **Strong regression signal** requiring investigation even though `BatchStatus` is still `COMPLETED`.
 
-Điều này **chưa chứng minh** nguyên nhân là code. Muốn kết luận 12 workers gây chậm phải so thiết kế có cùng input/DB state và kiểm soát concurrency. Cũng không nên xét chỉ một candidate run nếu baseline có biến động lớn.
+This **does not yet prove** code caused it. Concluding 12 workers caused the slowdown requires comparable input/DB state and controlled concurrency. Nor should you judge from a single candidate run when baseline variance is high.
 
-### Threshold != quality gate
+### Threshold != Quality Gate
 
-Nếu Candidate A có một duplicate financial effect, outcome phải **FAIL correctness**, dù mọi chỉ số performance đều tốt.
+If Candidate A produced even one duplicate financial effect, the outcome must **FAIL correctness**, even if every performance metric looks great.
 
-## 14. PostgreSQL: Lấy median và MAD từ reporting table
+## 14. PostgreSQL: Computing Median and MAD from the Reporting Table
 
-Không sửa JobRepository chỉ để tính baseline. Với bảng `batch_benchmark_run` ở phần 9, truy vấn chỉ lấy các runs **healthy** trong cùng cohort:
+Never modify `JobRepository` just to compute baselines. Using `batch_benchmark_run` from section 9, query only **healthy** runs in the same cohort:
 
 ```sql
 WITH eligible AS (
@@ -584,9 +583,9 @@ SELECT sample_count, median_goodput
 FROM median_result;
 ```
 
-**Đây là PostgreSQL SQL với named bind parameters của ứng dụng**, không phải SQL literal chạy trực tiếp trong `psql` nếu chưa bind values. Các điều kiện về release, hardware, DB version, row-size bucket có thể được mã hóa trong `cohort_key` hoặc lọc thêm ở bảng dimension.
+**This is PostgreSQL SQL with application named bind parameters**, not literal SQL to run unedited in `psql` without binding values. Release, hardware, DB version, and row-size bucket filters can be encoded in `cohort_key` or joined via dimension tables.
 
-Tính MAD đúng theo hai bước:
+Compute MAD cleanly in two steps:
 
 ```sql
 WITH eligible AS (
@@ -622,22 +621,22 @@ SELECT
 FROM deviations;
 ```
 
-**Điều kiện an toàn khi dùng kết quả:**
+**Safety conditions when using results:**
 
-- `sample_count` phải đạt min sample của policy trước khi lấy threshold.
-- `NULL` median/MAD khi không có sample không được chuyển thành “không regression”.
-- Không dùng số liệu candidate để tạo baseline rồi so chính nó, vì đó là **data leakage**.
-- Khi nhiều versions khác nhau chạy song song, cần phân biệt `app_version` hoặc version của baseline được ghim.
-- Chọn `window_start`/`candidate_start` trước khi tính, không thay cửa sổ theo kết quả mong muốn.
-- Query median từ reporting table là kết quả **per run**, không tự tạo percentile của mọi chunks trên toàn bộ cluster.
+- `sample_count` must meet the policy minimum before computing thresholds.
+- Never turn `NULL` median/MAD from zero samples into "no regression."
+- Never include candidate runs inside the baseline they are compared against (**data leakage**).
+- When multiple versions run in parallel, separate `app_version` or the pinned baseline version.
+- Fix `window_start`/`candidate_start` before computing—never shift windows to get desired outcomes.
+- Querying medians from the reporting table yields **per-run** centers, not cluster-wide chunk percentiles.
 
-### Baseline selection không được che reliability
+### Baseline Filtering Must Not Hide Reliability
 
-Nếu chỉ lấy `COMPLETED` làm baseline performance, các runs FAILED bị loại khỏi throughput distribution là hợp lý để so các runs hoàn tất, **nhưng phải có reliability metric riêng**. Một release gây 30% FAILED nhưng 70% thành công rất nhanh không được coi là tối ưu.
+Filtering performance baselines to `COMPLETED` runs makes sense when comparing completed throughputs, **provided a separate reliability metric tracks failures**. A release with 30% `FAILED` runs and 70% fast successes is never an optimization.
 
-## 15. Java 17: Regression gate typed, không so sánh string
+## 15. Java 17: Typed Regression Gate Without Fragile String Comparisons
 
-Mẫu evaluator thuần Java dễ unit-test, không phụ thuộc trực tiếp vào JobRepository:
+Pure-Java evaluator easy to unit-test with zero direct dependency on `JobRepository`:
 
 ```java
 package com.example.batch.metrics;
@@ -723,7 +722,7 @@ public final class RegressionGate {
 }
 ```
 
-Sử dụng:
+Usage:
 
 ```java
 var baseline = new RegressionGate.Baseline(
@@ -740,37 +739,37 @@ var evaluation = RegressionGate.evaluate(
 // evaluation.threshold() = 9_000.0
 ```
 
-**Giới hạn quan trọng của snippet:**
+**Key limitations of this snippet:**
 
-1. Evaluator chỉ nhận **metrics đã được chuẩn hóa và cùng cohort**. Nó không biết JobInstance/StepExecution identity hay business correctness.
-2. `PASS` của một metric không chứng minh run đạt mọi SLO; quality, deadline và những metrics khác phải được kiểm tra độc lập.
-3. Với baseline median bằng 0, cần rule riêng cho zero-target counters như `mismatchCount`, không dùng công thức chia/nhân phổ quát.
-4. Nếu `rule.direction()` là `null`, đoạn mã chưa validate null; production nên dùng validation của DTO/config và unit tests.
-5. Những tham số rule phải được version hóa, không thay ngay giữa một thử nghiệm.
-6. Lấy `candidate` bằng một run đơn lẻ có thể gây false alarm; trong CI nên dùng nhiều repeats hoặc thiết kế A/B có kiểm soát.
-7. `Double.NaN` được dùng làm sentinel nội bộ. Khi xuất JSON, nên chuyển sang status/reason rõ thay vì serialize NaN như một số chuẩn JSON.
+1. The evaluator only consumes **normalized same-cohort metrics**. It knows nothing of `JobInstance`/`StepExecution` identity or business correctness.
+2. `PASS` on one metric does not prove the run passed all SLOs; quality, deadlines, and other metrics must be checked independently.
+3. For zero-target counters like `mismatchCount` where baseline median is 0, write a dedicated zero-tolerance rule instead of using multiplicative/relative formulas.
+4. The snippet does not check `rule.direction() == null`; production DTOs/configs should enforce validation and unit tests.
+5. Version rule parameters and never alter them mid-experiment.
+6. Evaluating a single `candidate` run risks false alarms; CI should use repeated runs or controlled A/B setups.
+7. `Double.NaN` acts as an internal sentinel; map it to explicit status/reason strings when serializing JSON rather than emitting `NaN`.
 
-### Không nên tính confidence từ một phép compare đơn lẻ
+### Do Not Infer Statistical Confidence from One Comparison
 
-Một ngưỡng dựa trên median/MAD là **heuristic engineering**, không phải phép chứng minh thống kê rằng thay đổi code đã gây regression. Có thể bổ sung bootstrap confidence interval, kiểm định phù hợp và effect-size khi cần, nhưng không dùng p-value để bỏ qua một vi phạm correctness/SLO rõ ràng.
+A median/MAD threshold is an **engineering heuristic**, not a statistical proof that a code change caused a regression. Add bootstrap confidence intervals, proper tests, and effect sizes when needed—yet never use a p-value to excuse a clear correctness or SLO breach.
 
-## 16. p95/p99: Không lấy trung bình percentile của các workers
+## 16. P95/P99: Never Average Worker Percentiles
 
-Một lỗi thường gặp khi mở rộng Spring Batch:
+A common mistake when scaling Spring Batch:
 
 ```text
-Worker A: p95 chunk = 200 ms
-Worker B: p95 chunk = 800 ms
-Dashboard: avg(p95_A, p95_B) = 500 ms  ← KHÔNG phải p95 toàn cluster
+Worker A: P95 chunk = 200 ms
+Worker B: P95 chunk = 800 ms
+Dashboard: avg(p95_A, p95_B) = 500 ms  ← NOT cluster-wide P95
 ```
 
-Percentile **không cộng tuyến tính**. Nếu số chunks của worker A là 200.000 và B là 100, trung bình hai p95 càng sai lệch.
+Percentiles **do not combine linearly**. If worker A ran 200,000 chunks and worker B ran 100, averaging the two P95s is wildly distorted.
 
-### Micrometer Timer và Prometheus histogram
+### Micrometer Timers and Prometheus Histograms
 
-Theo tài liệu Spring Batch 5.2, timer `spring.batch.chunk.write` có sẵn. Nhưng **Prometheus histogram bucket series không mặc định tồn tại chỉ vì có Timer**: cần cấu hình histogram/distribution phù hợp ở Micrometer/exporter.
+Per Spring Batch 5.2 docs, `spring.batch.chunk.write` is provided. Yet **Prometheus histogram bucket series do not exist automatically just because a `Timer` exists**: enable histogram/distribution config in Micrometer/the exporter.
 
-Một ví dụ custom timer riêng để minh họa:
+Illustrative custom timer example:
 
 ```java
 package com.example.batch.metrics;
@@ -805,9 +804,9 @@ public final class ChunkLatencyMeter {
 }
 ```
 
-**Lưu ý:** Mẫu giữ chính `MeterRegistry` được inject và dùng nó cho cả `Timer.start(registry)` và timer đã đăng ký; không trộn hai registry khác nhau. Khi instrument thực tế, đo đúng một work unit có định nghĩa rõ, không bọc double quanh cả Spring Batch timer mặc định rồi suy đó là hai metrics độc lập.
+**Note:** This sample uses the injected `MeterRegistry` for both `Timer.start(registry)` and registering the timer; never mix two different registries. Measure one clearly defined unit of work—do not double-wrap Spring Batch's built-in timer and treat them as two independent metrics.
 
-Một mẫu PromQL với **classic histogram đã được bật**:
+PromQL example with **classic histograms enabled**:
 
 ```promql
 histogram_quantile(
@@ -818,30 +817,30 @@ histogram_quantile(
 )
 ```
 
-Tên metric và nhãn là kết quả phụ thuộc registry/naming convention; cần **xác minh trong `/actuator/prometheus` hoặc endpoint exporter thực tế**. Nếu dùng histogram bản native, PromQL và biểu diễn series khác; đừng copy truy vấn bucket classic cho tất cả backends.
+Metric names and labels depend on registry/naming conventions; **verify at `/actuator/prometheus` or your live exporter endpoint**. Native histograms use different PromQL syntax and series representation—never copy classic bucket queries blindly across all backends.
 
-**Đừng dùng:**
+**Never use:**
 
 ```promql
 avg(app_batch_chunk_duration_seconds{quantile="0.95"})
 ```
 
-để làm “p95 toàn cluster”. Tài liệu Prometheus giải thích vì sao summary quantiles không aggregate được, còn histogram buckets có thể cộng sau rate khi bucket boundaries tương thích.
+as "cluster-wide P95." Prometheus documentation explains why summary quantiles cannot be aggregated, whereas histogram buckets can be summed after `rate` when bucket boundaries match.
 
-### p95 chunk khác p95 job duration
+### Chunk P95 Differs from Job Duration P95
 
-- `p95 chunk write` mô tả tail của thời gian writer, không nhất thiết gồm đọc, process, transaction commit và queue.
-- `p95 full chunk` cần instrumentation span phù hợp.
-- `p95 JobExecution duration` cần **nhiều JobExecutions** đủ mẫu, không lấy từ một job duy nhất.
-- `max partition duration` thường quyết định thời gian hoàn tất manager khi một partition straggler.
+- `p95 chunk write` captures writer tail latency, omitting read, process, transaction commit, and queue time.
+- `p95 full chunk` needs a span covering the full chunk.
+- `p95 JobExecution duration` requires **many `JobExecution`s** for sufficient samples, never a single job.
+- `max partition duration` usually governs manager completion time when one partition straggles.
 
-Đừng gộp p95 của worker, job và source file vào một “latency p95” không có unit/scope.
+Never mash worker, job, and source-file P95s into an un-scoped "latency P95."
 
-## 17. Multi-threaded step: Speedup, efficiency và bottleneck
+## 17. Multi-Threaded Step: Speedup, Efficiency, and Bottlenecks
 
-Khi thay đổi số workers, đánh giá **scaling experiment** riêng khỏi regression của một cấu hình cố định.
+When varying worker count, evaluate a **scaling experiment** separately from regressions on a fixed config.
 
-Với cùng input:
+On the same input:
 
 \[
 \mathrm{speedup}(p)=\frac{T(1)}{T(p)},
@@ -849,32 +848,32 @@ Với cùng input:
 \mathrm{efficiency}(p)=\frac{\mathrm{speedup}(p)}{p}.
 \]
 
-Ví dụ:
+Example:
 
-| Workers | Elapsed (s) | Speedup so với 1 | Efficiency |
+| Workers | Elapsed (s) | Speedup vs. 1 | Efficiency |
 | ---: | ---: | ---: | ---: |
-| 1 | 2.400 | 1,00× | 100% |
-| 4 | 700 | 3,43× | 85,7% |
-| 8 | 420 | 5,71× | 71,4% |
-| 16 | 390 | 6,15× | 38,5% |
+| 1 | 2,400 | 1.00× | 100% |
+| 4 | 700 | 3.43× | 85.7% |
+| 8 | 420 | 5.71× | 71.4% |
+| 16 | 390 | 6.15× | 38.5% |
 
-Số liệu **giả định**. Tăng 8 lên 16 worker chỉ giảm 30 giây nhưng tiêu thụ thêm tài nguyên, có thể làm DB contention tăng.
+**Hypothetical** numbers. Raising 8 to 16 workers shaves only 30 seconds while consuming far more resources and potentially increasing DB contention.
 
-### Không gọi 16 workers “regression” chỉ vì efficiency giảm
+### Do Not Call 16 Workers a "Regression" Just Because Efficiency Drops
 
-Efficiency có xu hướng giảm khi gặp phần việc không song song được, coordination overhead hoặc giới hạn DB. Phải xác định **mục tiêu tối ưu**:
+Efficiency naturally declines with serial portions, coordination overhead, or DB limits. Define your **optimization objective**:
 
 - Minimize elapsed time?
 - Maximize events/s/cost?
-- Giữ DB dành cho online traffic dưới 50% utilization?
-- Giữ rollback pressure thấp để restart an toàn?
-- Đáp ứng deadline với ít workers nhất?
+- Keep DB utilization below 50% for online traffic?
+- Keep rollback pressure low for safe restarts?
+- Meet the deadline with the fewest workers?
 
-Nếu 8 workers đã đạt deadline với 30% CPU margin và DB không cạn pool, nó có thể là lựa chọn tốt hơn 16 workers, dù 16 nhanh hơn một chút.
+If 8 workers already meet the deadline with 30% CPU margin and zero DB pool exhaustion, it may beat 16 workers even if 16 is slightly faster.
 
-### Counter interplay
+### Counter Interplay
 
-Nếu khi tăng workers:
+If raising workers causes:
 
 ```text
 rollbackCount     ↑↑
@@ -884,55 +883,55 @@ p95 chunk latency ↑
 goodput           ↓
 ```
 
-thì nghi ngờ **contention/hot key/lock order**. Nhưng commit/rollback count của `StepExecution` **không** là số retries chính xác; cần ghi exception family, SQLSTATE, retry attempts riêng.
+suspect **contention, hot keys, or lock ordering**. Still, `StepExecution` commit/rollback counts are **not** exact retry counts; log exception families, SQLSTATEs, and retry attempts separately.
 
-## 18. Partitioning: Straggler và double-count manager
+## 18. Partitioning: Stragglers and Manager Double-Counting
 
-Partitioning thường có `manager StepExecution` tổng hợp counters từ worker `StepExecutions`. Với `DefaultStepExecutionAggregator`, `commitCount`, `rollbackCount` và counters tương tự **được cộng từ children** vào manager.
+Partitioning typically uses a `manager StepExecution` aggregating worker `StepExecution` counters. With `DefaultStepExecutionAggregator`, `commitCount`, `rollbackCount`, and similar counters are **summed from children** into the manager.
 
-Ví dụ:
+Example:
 
 ```text
-fileManager              writeCount=1.000.000 (aggregate)
-fileWorker:partition0    writeCount=250.000
-fileWorker:partition1    writeCount=250.000
-fileWorker:partition2    writeCount=250.000
-fileWorker:partition3    writeCount=250.000
+fileManager              writeCount=1,000,000 (aggregate)
+fileWorker:partition0    writeCount=250,000
+fileWorker:partition1    writeCount=250,000
+fileWorker:partition2    writeCount=250,000
+fileWorker:partition3    writeCount=250,000
 
-Sai: SUM(5 rows) = 2.000.000
-Đúng về output Batch trong ví dụ: 1.000.000
+Wrong: SUM(5 rows) = 2,000,000
+Right for Batch output in this example: 1,000,000
 ```
 
-Khi so baseline goodput hoặc rollback pressure theo job, **chọn một mức tổng hợp**:
+When comparing job goodput or rollback pressure against a baseline, **pick one aggregation level**:
 
-1. Dùng manager aggregate **sau khi hoàn tất**, nếu semantics phù hợp.
-2. Hoặc cộng **chỉ worker leaves** đã được xác nhận, không gồm manager.
-3. Nếu nhiều JobExecutions của cùng JobInstance, xác định rõ có cộng attempts/replays không.
+1. Use the manager aggregate **after completion**, if semantics match.
+2. Or sum **only verified worker leaves**, excluding the manager.
+3. Across multiple `JobExecution`s of one `JobInstance`, state explicitly whether attempts/replays are included.
 
-### Critical path quan trọng hơn average worker duration
+### Critical Path Matters More Than Average Worker Duration
 
 ```mermaid
 flowchart LR
-    M["Manager 8 partitions"] --> A["P0: 4 phút"]
-    M --> B["P1: 4 phút"]
-    M --> C["P2: 5 phút"]
-    M --> D["P3: 19 phút"]
-    D --> END["Manager chờ partition chậm nhất"]
+    M["Manager 8 partitions"] --> A["P0: 4 min"]
+    M --> B["P1: 4 min"]
+    M --> C["P2: 5 min"]
+    M --> D["P3: 19 min"]
+    D --> END["Manager waits for slowest partition"]
 ```
 
-Nếu p95 chung của nhiều chunks không thay đổi nhưng một partition file rất lớn kéo dài tới 19 phút, tổng job elapsed vẫn có thể regression. Cần baseline theo:
+If overall chunk P95 stays unchanged while one huge partition file takes 19 minutes, total job elapsed still regresses. Baseline:
 
 - `max(partition_elapsed)`;
-- p95 partition duration **có đủ partitions**;
-- rows/bytes per partition, skew ratio;
-- worker utilization và thời gian chờ queue;
-- dispatcher/JobRepository overhead.
+- P95 partition duration **when enough partitions exist**;
+- rows/bytes per partition and skew ratio;
+- worker utilization and queue wait time;
+- dispatcher/`JobRepository` overhead.
 
-Partition có nhiều rows hơn chưa chắc chậm hơn do code; phải chuẩn hóa theo bytes, record complexity hoặc phân tích skew.
+A partition with more rows is not necessarily slower due to code; normalize by bytes, record complexity, or skew analysis.
 
-## 19. Remote chunking và remote partitioning: Tách lỗi mạng khỏi compute
+## 19. Remote Chunking and Remote Partitioning: Separate Network Faults from Compute
 
-Trong remote processing, end-to-end throughput chịu ảnh hưởng từ **hệ thống điều phối và middleware**, không chỉ logic ItemProcessor/ItemWriter.
+In remote processing, end-to-end throughput depends on **coordination and middleware**, not only `ItemProcessor`/`ItemWriter` logic.
 
 ```mermaid
 flowchart TD
@@ -944,112 +943,111 @@ flowchart TD
     M --> JR[("JobRepository")]
 ```
 
-Cần đo tối thiểu:
+Baseline at minimum:
 
-| Phạm vi | Chỉ số cần baseline |
+| Scope | Metrics to baseline |
 | --- | --- |
-| Manager | Read throughput, requests created, time waiting for replies |
+| Manager | Read throughput, created requests, reply wait time |
 | Broker | Queue backlog, delivery latency, redelivery count, DLQ |
-| Worker | Processing/writing p95, active workers, DB waits |
-| Business DB | Committed applied events, locks, connection pool |
-| Correlation | Request/reply timeout, duplicates, uncertain outcomes |
-| JobRepository | StepExecution updates, metadata transaction waits |
+| Worker | Processing/writing P95, active workers, DB waits |
+| Business DB | Committed applied events, locks, connection pools |
+| Correlation | Request/reply timeouts, duplicates, uncertain outcomes |
+| `JobRepository` | `StepExecution` updates, metadata transaction waits |
 | Recovery | Retries, restarts, lease/fencing events |
 
-**Không gọi `manager StepExecution.rollbackCount` là tổng rollback của worker database** nếu worker đang ghi ở transaction riêng. Cũng không dùng message ACK count như số successful business events.
+**Never treat manager `StepExecution.rollbackCount` as total worker DB rollbacks** when workers write in independent transactions. Nor treat broker ACK counts as successful business events.
 
-### Lost reply có thể tạo “regression giả” trên message metrics
+### Lost Replies Can Cause "Phantom Regressions" on Message Metrics
 
-Worker commit business DB nhưng response bị mất. Broker redeliver cùng chunk, làm request count tăng; goodput thật có thể vẫn như cũ do idempotent writer. Nếu chỉ nhìn số messages processed, hệ có vẻ nhanh hơn (xử lý nhiều messages), nhưng **không tạo thêm business effect**.
+A worker commits to the business DB and loses its response. The broker redelivers the chunk, raising request counts while real goodput stays unchanged thanks to an idempotent writer. Looking only at messages processed makes the system appear faster (handling more messages) while producing **zero extra business effects**.
 
-Khi đặt threshold cho remote processing:
+When setting remote-processing thresholds:
 
-- Ưu tiên goodput đã đối soát.
-- Cùng lúc theo dõi `redelivery / unique business effects`.
-- Có guardrail về duplicate/no-op/reconcile backlog.
-- Đo time-to-terminal thật của JobExecution và các worker còn in-flight.
-- Không hạ threshold bằng cách chỉ đo các workers đã COMPLETED rồi bỏ sót slow/failing workers.
+- Prioritize reconciled goodput.
+- Simultaneously watch `redelivery / unique business effects`.
+- Add guardrails on duplicate/no-op/reconcile backlogs.
+- Measure true time-to-terminal of `JobExecution` and in-flight workers.
+- Never lower thresholds by measuring only `COMPLETED` workers and ignoring slow/failing ones.
 
-## 20. So sánh có kiểm soát: Paired runs và canary
+## 20. Controlled Comparisons: Paired Runs and Canaries
 
-Một thay đổi như tăng worker count, đổi chunk size hoặc JDBC fetch size nên được thử theo thiết kế.
+Changes like worker count, chunk size, or JDBC fetch size should follow an experimental design.
 
-### Thử nghiệm A/B minh họa
+### Illustrative A/B Experiment
 
 ```text
-A = cấu hình baseline đã QA, 8 workers
-B = thay đổi cần đánh giá, 12 workers
+A = QA-approved baseline config, 8 workers
+B = candidate change under test, 12 workers
 
-Giữ cố định:
-    input snapshot và version
+Hold constant:
+    input snapshot and version
     business rules
-    database schema/index
+    database schema/indexes
     hardware/cgroup limits
-    upstream/downstream quota
-    JobParameters business identity cho từng run test có kiểm soát
-    kế hoạch cleanup/output namespace riêng
+    upstream/downstream quotas
+    JobParameters business identity per controlled test run
+    isolated cleanup/output namespace
 
-Thực hiện:
-    warm-up theo protocol
-    đo A, B luân phiên hoặc randomize thứ tự
-    lặp đủ số runs
-    ghi throughput, latency, rollback, resource, quality
-    quyết định theo policy đã cố định trước
+Execute:
+    warm-up per protocol
+    alternate A and B or randomize order
+    repeat enough runs
+    capture throughput, latency, rollbacks, resources, quality
+    decide using pre-committed policy
 ```
 
-Một thiết kế **ABBA** hoặc randomize order có thể giúp giảm sai lệch do cache/DB nhiệt, nhưng **không bảo đảm loại bỏ hết biến động**. Khi các runs cạnh tranh cùng database/broker, chúng không độc lập; có thể phải chạy tuần tự trên môi trường cô lập hoặc đo interference riêng.
+An **ABBA** or randomized design reduces cache/warm-DB bias, yet **does not guarantee zero variance**. When runs contend on the same DB/broker, they are not independent; run sequentially in isolated environments or measure interference explicitly.
 
-### Canaries trong production
+### Production Canaries
 
-Đối với job có side effects, không thể cho version A và B cùng xử lý **cùng business events** trên cùng output chỉ để so tốc độ. Các lựa chọn:
+For jobs with side effects, versions A and B cannot process the **exact same business events** into the same output just to compare speed. Options:
 
-- Chạy **shadow read-only/dry-run** với output tách biệt và không publish;
-- Chia business keys/ranges **không chồng** với stratification, lưu số liệu khác biệt;
-- Dùng bản snapshot replay trên môi trường test có data anonymized/production-like;
-- Triển khai B trên một cohort/cửa sổ nhỏ có khả năng rollback release, có guardrail.
+- Run **read-only/dry-run shadows** with isolated output and no publishing;
+- Split **non-overlapping** business keys/ranges with stratification and separate metrics;
+- Replay production-like/anonymized snapshots in a staging environment;
+- Roll out B on a small cohort/window with fast rollback and tight guardrails.
 
-Tạo môi trường benchmark có data thật phải tuân thủ bảo mật; không copy dữ liệu nhạy cảm ra hệ không có kiểm soát.
+Benchmark environments using real data must obey security policies—never copy sensitive data to uncontrolled environments.
 
-### Guardrail thứ tự quyết định
+### Guardrail Decision Order
 
-1. Source/target correctness, schema, idempotency, reconciliation.
-2. Reliability, retry exhausted, failed/timeout/deadline.
-3. Resource safety: DB lock contention, CPU/memory/connection pool.
-4. Throughput/latency/cost và so baseline.
-5. Nếu có regression: rollback release hoặc giảm concurrency/chunk tùy nguyên nhân.
+1. Source/target correctness, schemas, idempotency, reconciliation.
+2. Reliability, exhausted retries, failures/timeouts/deadlines.
+3. Resource safety: DB lock contention, CPU/memory/connection pools.
+4. Throughput/latency/cost vs. baseline.
+5. On regression: roll back the release or lower concurrency/chunk size per root cause.
 
-Một release chạy nhanh hơn 15% nhưng làm thiếu 0,01% giao dịch **không đạt**.
+A release that runs 15% faster while dropping 0.01% of transactions **fails**.
 
+## 21. Release Gate: PASS, WARN, FAIL, and INSUFFICIENT_DATA
 
-## 21. Release gate: PASS, WARN, FAIL và INSUFFICIENT_DATA
-
-Để regression threshold có tác dụng, mỗi kết quả phải dẫn tới một hành động xác định.
+For regression thresholds to matter, every verdict must map to a deterministic action.
 
 ```mermaid
 flowchart TD
-    IN["Candidate run(s) + metadata"] --> Q{"Correctness và<br/>reconciliation PASS?"}
-    Q -->|Không| F["FAIL: block release/publish"]
-    Q -->|Có| V{"Cùng cohort, đầy đủ<br/>metric, đủ baseline samples?"}
-    V -->|Không| U["INSUFFICIENT_DATA:<br/>run benchmark / review thủ công"]
-    V -->|Có| S{"SLO hoặc hard resource<br/>guardrail bị vi phạm?"}
-    S -->|Có| F
-    S -->|Không| T{"Perf regression threshold?"}
-    T -->|Không| P["PASS"]
-    T -->|Một run tín hiệu nhẹ| W["WARN + theo dõi / reproduce"]
-    T -->|Lặp lại nhiều run / impact lớn| F
+    IN["Candidate run(s) + metadata"] --> Q{"Correctness and<br/>reconciliation PASS?"}
+    Q -->|No| F["FAIL: block release/publish"]
+    Q -->|Yes| V{"Same cohort, complete<br/>metrics, enough baseline samples?"}
+    V -->|No| U["INSUFFICIENT_DATA:<br/>run benchmark / manual review"]
+    V -->|Yes| S{"SLO or hard resource<br/>guardrail breached?"}
+    S -->|Yes| F
+    S -->|No| T{"Perf regression threshold?"}
+    T -->|No| P["PASS"]
+    T -->|Single-run mild signal| W["WARN + monitor / reproduce"]
+    T -->|Repeated / high impact| F
 ```
 
-| Verdict | Điều kiện điển hình | Quyết định |
+| Verdict | Typical condition | Decision |
 | --- | --- | --- |
-| **PASS** | Quality PASS, sample đủ, không vi phạm guardrail, metrics trong ngưỡng | Có thể tiếp tục release process |
-| **WARN** | Dấu hiệu nhẹ, một run bất thường, chưa đủ chứng cứ nhân quả | Chạy lại so sánh, giám sát canary |
-| **FAIL** | Correctness lỗi, SLO hard violation, resource exhaustion hoặc regression tái lập | Block/revert/tối ưu trước rollout |
-| **INSUFFICIENT_DATA** | Baseline thiếu, dữ liệu không tương đương, timer series không đủ | Không tự động coi là PASS |
-| **INVALID** | Zero duration, negative counters, snapshot mismatch, exporter lỗi | Sửa measurement pipeline trước khi quyết định |
+| **PASS** | Quality PASS, enough samples, zero guardrail breaches, metrics within bounds | Safe to proceed with release |
+| **WARN** | Mild signal, single anomalous run, insufficient causal proof | Re-run comparison, watch canary |
+| **FAIL** | Correctness error, hard SLO breach, resource exhaustion, or reproducible regression | Block/revert/optimize before rollout |
+| **INSUFFICIENT_DATA** | Missing baseline, non-comparable data, sparse time series | Never auto-promote as PASS |
+| **INVALID** | Zero duration, negative counters, snapshot mismatch, broken exporter | Fix measurement pipeline first |
 
-**Một pipeline tốt không ép mọi kết quả về PASS/FAIL.** Khi chỉ có 2 sample nhưng rule đòi 20, kết luận đúng là **chưa đủ dữ liệu**, không phải “không regression”.
+**A sound pipeline does not force everything into PASS/FAIL.** When only 2 samples exist and the rule requires 20, the right verdict is **insufficient data**, not "no regression."
 
-### Chính sách mẫu ở dạng cấu hình
+### Sample Policy as Configuration
 
 ```yaml
 metricPolicy:
@@ -1076,135 +1074,135 @@ metricPolicy:
     insufficient: manual-review
 ```
 
-File YAML là **ví dụ policy độc lập**, **không phải schema Spring Batch tạo sẵn**. Một ứng dụng cần tự viết parser/validator và kiểm soát phiên bản. Trong thực tế, nếu có hard guardrail vượt ở một run, không nhất thiết đợi hai runs để fail.
+This YAML is an **illustrative standalone policy example**, **not a built-in Spring Batch schema**. Your app must implement its own parser/validator and versioning. In practice, breaching a hard guardrail on even a single run should fail immediately rather than waiting for two runs.
 
-### Tránh “hạ ngưỡng cho xanh dashboard”
+### Avoid "Lowering Thresholds to Make Dashboards Green"
 
-Một threshold thay đổi sau khi đã thấy candidate fail là **post-hoc tuning**. Nếu thật sự cần đổi tiêu chí do workload/architecture mới, tạo policy version mới, lý do, reviewer và baseline/experiment độc lập.
+Changing a threshold after watching a candidate fail is **post-hoc tuning**. If criteria genuinely need updating for a new workload/architecture, create a new policy version with rationale, reviewers, and an independent baseline/experiment.
 
-## 22. Alert vận hành khác regression gate trong CI
+## 22. Operational Alerts Differ from CI Regression Gates
 
-**CI/release gate** so một phiên bản candidate với benchmark/reference có kiểm soát. **Production alert** theo dõi hệ đang chạy với điều kiện thay đổi liên tục. Hai mục tiêu cần thiết kế khác nhau.
+A **CI/release gate** tests a candidate against a controlled benchmark/reference. **Production alerts** watch a live system amid constantly changing conditions. Both serve distinct purposes.
 
-| Ngữ cảnh | Khi đo | Hành động |
+| Context | When measured | Action |
 | --- | --- | --- |
-| PR performance test | Có repeatable test environment | Cảnh báo developer, kiểm tra candidate |
-| Pre-release benchmark | Dataset và infrastructure chuẩn | PASS/WARN/FAIL release gate |
-| Canary production | Workload thật nhưng giới hạn phạm vi | Dừng rollout/rollback nếu guardrail vi phạm |
-| Nightly operations | Mỗi kỳ chạy có biến động tự nhiên | So với cohort và SLO, triage |
-| Long-term capacity planning | Nhiều tuần/tháng | Đo drift, headroom và cost |
-| Incident investigation | Khi job fail/timeout | Correlate metrics, logs, traces và DB |
+| PR performance test | Repeatable test environment | Warn developer, inspect candidate |
+| Pre-release benchmark | Standardized dataset & infrastructure | PASS/WARN/FAIL release gate |
+| Production canary | Live workload, limited blast radius | Halt rollout/rollback if guardrails breach |
+| Nightly operations | Natural run-to-run variance | Compare vs. cohort and SLO, triage |
+| Long-term capacity planning | Weeks/months | Track drift, headroom, and cost |
+| Incident investigation | When a job fails/times out | Correlate metrics, logs, traces, and DB |
 
-### Alert cần đủ evidence
+### Alerts Need Sufficient Evidence
 
-Một chính sách minh họa:
+Illustrative policy:
 
 ```text
-1. Nếu mismatchCount > 0
+1. If mismatchCount > 0
      → critical, block publish
 
-2. Nếu JobExecution.status = FAILED
-     → investigate; không suy luôn là perf regression
+2. If JobExecution.status = FAILED
+     → investigate; do not automatically assume perf regression
 
-3. Nếu quality PASS và 2 trong 3 healthy runs gần nhất:
+3. If quality PASS and 2 of last 3 healthy runs:
        goodput < threshold
-       AND DB lock wait tăng hoặc chunk p95 xấu đi
+       AND DB lock wait rose or chunk P95 worsened
      → performance regression warning/incident
 
-4. Nếu baseline sample count thấp
-     → insufficient data; không đánh dấu PASS giả
+4. If baseline sample count is low
+     → insufficient data; do not mark false PASS
 ```
 
-Đây là **quy tắc minh họa**, không phải default Spring Batch.
+These are **illustrative rules**, not Spring Batch defaults.
 
-### Multiplicity và alert fatigue
+### Multiplicity and Alert Fatigue
 
-Khi kiểm tra 100 metrics mỗi phút với ngưỡng nhạy, một số metrics có thể vượt ngưỡng ngẫu nhiên. Giảm nhiễu bằng:
+Checking 100 metrics every minute with hair-trigger thresholds causes random breaches. Cut noise by:
 
-- Chọn vài **primary KPI**; secondary metrics để giải thích.
-- Yêu cầu số samples/cycles tối thiểu.
-- Dùng hysteresis (ngưỡng vào/ra khác nhau) và cooldown.
-- Tách hard correctness guardrail khỏi performance anomaly.
-- Không lặp notification mỗi lần poll cùng một JobExecution.
-- Giữ audit lịch sử rule version/threshold đã dùng.
+- Picking a few **primary KPIs** and using secondary metrics for explanation.
+- Requiring minimum sample counts/cycles.
+- Using hysteresis (distinct trigger/clear thresholds) and cooldowns.
+- Separating hard correctness guardrails from performance anomalies.
+- Avoiding repeat notifications on every poll of the same `JobExecution`.
+- Auditing rule versions and thresholds over time.
 
-**Không đợi nhiều lần** đối với mất dữ liệu, duplicate side effect hoặc lộ dữ liệu; đó là hard failure chứ không phải nhiễu thống kê.
+**Never wait for multiple occurrences** on data loss, duplicate side effects, or data leaks—those are hard failures, not statistical noise.
 
-## 23. Regression triage: Từ chỉ số tới nguyên nhân
+## 23. Regression Triage: From Metrics to Root Cause
 
-Một đường điều tra nên bắt đầu từ **khả năng so sánh**, sau đó tới dấu hiệu tài nguyên.
+An investigation should verify **comparability** first, then resource signals.
 
-### Bước 1 — Xác minh cohort và measurement
+### Step 1 — Verify Cohort and Measurements
 
-- Candidate có cùng input snapshot hoặc cùng loại workload đã được điều chỉnh chưa?
-- Có thay đổi SQL schema/index, driver, JVM, memory limits hoặc database class?
-- Input records/bytes/file sizes có đổi đáng kể?
-- Job đã restart hay thực sự xử lý từ đầu?
-- Writer có no-op duplicate nhiều hơn?
-- Sample count và timer/histogram có đủ dữ liệu không?
-- Manager partition count có bị cộng đôi với workers không?
+- Did the candidate use the same input snapshot or comparable adjusted workload?
+- Did SQL schemas/indexes, drivers, JVM, memory limits, or database class change?
+- Did input records/bytes/file sizes shift significantly?
+- Was the job restarted or genuinely a fresh run?
+- Did the writer hit more duplicate no-ops?
+- Do sample counts and timers/histograms have enough data?
+- Were manager partition counts double-counted with workers?
 
-### Bước 2 — Xác định bottleneck
+### Step 2 — Pinpoint the Bottleneck
 
-| Tín hiệu | Giả thuyết cần kiểm tra | Hướng đo tiếp |
+| Signal | Hypothesis to test | Next measurements |
 | --- | --- | --- |
-| Goodput giảm, CPU worker thấp | DB/network wait | Pool pending, DB waits, broker queues |
-| Goodput giảm, CPU 100% | CPU-bound processor/serialization | Profiling, allocation, GC |
-| Rollback pressure tăng + deadlock tăng | Contention/hot key | Lock graph, SQLSTATE, update order |
-| p95 writer tăng nhưng read latency ổn | Sink chậm | Query plan, indexes, batch size |
-| Read throughput giảm, staging wait cao | File/object storage | GET latency, bytes/s, file count |
-| Một partition kéo dài bất thường | Skew/straggler | Max partition duration, bytes/partition |
-| Memory/GC pauses tăng | Object churn/chunk quá lớn | Heap, GC pause, allocation profile |
-| Message redelivery tăng | Lost ACK/reply/worker fail | Broker timeout, worker TX outcome |
-| Step writeCount tăng nhưng goodput đứng yên | Replays/duplicates no-op | Unique business effects, idempotency ledger |
-| Job duration tăng dù chunk p95 ổn | Launch/queue/metadata/quality stage | End-to-end timeline |
+| Goodput drops, worker CPU low | DB/network waits | Pool pending, DB waits, broker queues |
+| Goodput drops, CPU 100% | CPU-bound processor/serialization | Profiling, allocations, GC |
+| Rollback pressure + deadlocks rise | Contention / hot keys | Lock graphs, SQLSTATEs, update ordering |
+| Writer P95 rises while read latency stays steady | Slow sink | Query plans, indexes, batch size |
+| Read throughput drops, high staging waits | File/object storage | GET latency, bytes/s, file counts |
+| One partition drags abnormally long | Skew/straggler | Max partition duration, bytes/partition |
+| Memory/GC pauses rise | Object churn / oversized chunks | Heap, GC pauses, allocation profiles |
+| Message redeliveries rise | Lost ACKs/replies/worker failures | Broker timeouts, worker TX outcomes |
+| Step `writeCount` rises while goodput stays flat | Replays/duplicate no-ops | Unique business effects, idempotency ledger |
+| Job duration rises while chunk P95 holds steady | Launch/queue/metadata/quality stage | End-to-end timeline |
 
-Không tự suy **nhân quả** từ hai đồ thị cùng tăng: lock wait và rollback cùng tăng có thể do chung nguyên nhân khác, hoặc rollback làm tăng lock load. Cần kiểm tra SQL traces, nguồn event và thử giảm concurrency trong một controlled experiment.
+Never infer **causality** just because two charts rise together: lock waits and rollbacks can both stem from a third cause, or rollbacks can fuel extra lock load. Inspect SQL traces, event sources, and test lowering concurrency in a controlled experiment.
 
-### Bước 3 — Chọn remediation có thể kiểm chứng
+### Step 3 — Choose Verifiable Remediations
 
-- Giảm worker count nếu DB là nút thắt.
-- Sửa khóa/index và thứ tự lock thay vì tăng retry vô hạn.
-- Chuyển partition từ theo file sang theo business key nếu hot keys khiến contention.
-- Dùng immutable input snapshot, sửa skew và reader state.
-- Tách external HTTP side effects khỏi chunk transaction bằng outbox/idempotency.
-- Thêm rate limit hoặc backpressure nếu downstream quá tải.
-- Cân nhắc đổi chunk size dựa trên p99 transaction và latency, không chỉ average.
-- Sửa correlation/ACK/reply protocol khi remote chunking tạo duplicate work.
-- Sau thay đổi, **đo lại cùng cohort/benchmark protocol** và so cả correctness.
+- Lower worker count if the DB is the bottleneck.
+- Fix keys/indexes and lock ordering rather than raising retries endlessly.
+- Partition by business key rather than file if hot keys cause contention.
+- Use immutable input snapshots and fix skew/reader state.
+- Separate external HTTP side effects from chunk transactions via outbox/idempotency.
+- Add rate limits or backpressure when downstream saturates.
+- Tune chunk size using P99 transaction times and latencies—not averages alone.
+- Fix correlation/ACK/reply protocols when remote chunking creates duplicate work.
+- After any fix, **re-measure using the exact same cohort/benchmark protocol** and verify correctness.
 
-## 24. CI benchmark pipeline và reproducibility
+## 24. CI Benchmark Pipelines and Reproducibility
 
-Một pipeline kiểm thử performance nên có:
+A performance-testing pipeline should include:
 
 ```mermaid
 flowchart LR
     CODE["Candidate commit / artifact"] --> ENV["Provision comparable environment"]
     ENV --> DATA["Restore immutable dataset<br/>schema + indexes"]
-    DATA --> WARM["Warm-up theo protocol"]
+    DATA --> WARM["Warm-up per protocol"]
     WARM --> RUN["Repeated A/B runs"]
     RUN --> CAPTURE["Capture JobExplorer, Micrometer,<br/>DB and business outcomes"]
     CAPTURE --> QUAL{"Quality/reconciliation PASS?"}
-    QUAL -->|Không| FAIL["FAIL"]
-    QUAL -->|Có| METRIC["Aggregate matched cohorts"]
+    QUAL -->|No| FAIL["FAIL"]
+    QUAL -->|Yes| METRIC["Aggregate matched cohorts"]
     METRIC --> GATE["Versioned regression policy"]
     GATE --> REPORT["Report PASS/WARN/FAIL/INSUFFICIENT"]
 ```
 
-### Những artifact nên giữ để audit
+### Artifacts to Retain for Audits
 
 1. Commit hash/container digest, JDK/Spring Batch/driver versions.
-2. Database schema migration version, index snapshot và instance class.
-3. Dataset manifest/hash, record/byte/file counts, skew description.
-4. `JobParameters` identifying vs non-identifying, JobInstance/JobExecution IDs.
-5. Worker count, chunk size, gridSize, thread pool, pool size, retry/backoff policy.
-6. Raw elapsed durations, counters, histogram buckets và resource metrics.
+2. Database schema migration version, index snapshot, and instance class.
+3. Dataset manifest/hash, record/byte/file counts, skew profile.
+4. Identifying vs. non-identifying `JobParameters`, `JobInstance`/`JobExecution` IDs.
+5. Worker count, chunk size, `gridSize`, thread pools, pool sizes, retry/backoff policy.
+6. Raw elapsed durations, counters, histogram buckets, and resource metrics.
 7. Business reconciliation result.
-8. Baseline policy ID, thresholds và sample count.
-9. Decision/reviewer và incident links.
-10. Reproduction commands/configuration (không chứa credentials).
+8. Baseline policy ID, thresholds, and sample count.
+9. Verdict/reviewer and incident links.
+10. Reproduction commands/configs (with zero credentials).
 
-### Ví dụ output report theo định dạng máy đọc
+### Example Machine-Readable Output Report
 
 ```json
 {
@@ -1230,96 +1228,96 @@ flowchart LR
 }
 ```
 
-Đây là **schema báo cáo minh họa**, không phải output của một lệnh Spring Batch có sẵn.
+This is an **illustrative report schema**, not output generated by a built-in Spring Batch command.
 
-### Tránh benchmark làm thay đổi dữ liệu thật
+### Prevent Benchmarks from Mutating Real Data
 
-Nếu cùng dataset được chạy lặp nhiều lần, phải dùng:
+When running the same dataset repeatedly, use:
 
-- database/sink test có snapshot reset;
-- output namespace riêng cho mỗi lần test;
-- hoặc business model hỗ trợ idempotent replay có đối soát;
-- không chạy destructive/charge/payment effects trong thử nghiệm.
+- a test DB/sink with snapshot resets;
+- a separate output namespace per test run;
+- or an idempotent replayable business model with reconciliation;
+- and never trigger destructive/billing/payment side effects during benchmarks.
 
-Một benchmark có duplicate no-op vì output của lần trước còn nguyên sẽ **không đo được** chi phí ghi như production fresh run.
+A benchmark full of duplicate no-ops because old outputs were left behind will **fail to measure** real fresh-run write costs.
 
-## 25. Fault injection và bài tập
+## 25. Fault Injection and Exercises
 
-**Bài A — Phân biệt baseline và SLO.** Có 20 runs healthy với median 100 phút, trong khi SLA quy định phải xong trong 60 phút. Candidate 95 phút không regression theo baseline, nhưng quyết định release thế nào? Giải thích.
+**Exercise A — Baseline vs. SLO.** 20 healthy runs have a median of 100 minutes while the SLA requires completion within 60 minutes. A 95-minute candidate shows no regression against baseline—what is the release decision? Explain.
 
-**Bài B — Đặt cohort.** Chọn các trường cần tách cohort cho job đọc CSV lớn, có PostgreSQL writer, chạy 1/4/8 workers và `chunk(100/500)`. Giải thích vì sao worker count là biến cấu hình cần ghi nhận.
+**Exercise B — Defining Cohorts.** Pick the cohort fields for a large CSV ingestion job with a PostgreSQL writer running 1/4/8 workers and `chunk(100/500)`. Explain why worker count must be recorded in configuration.
 
-**Bài C — Cùng bytes khác file distribution.** Hai snapshots cùng 10 GiB nhưng file size skew khác nhau. Đo max partition duration, total duration, queue wait và bytes/s. Thiết kế normalized comparison.
+**Exercise C — Same Bytes, Different File Distribution.** Two 10 GiB snapshots have different file-size skew. Measure max partition duration, total duration, queue wait, and bytes/s. Design a normalized comparison.
 
-**Bài D — Median.** Với 10 giá trị throughput ở phần 10, tính median và MAD. Xác định tại sao một best run 10.200 events/s không thể làm baseline duy nhất.
+**Exercise D — Median.** Given the 10 throughput values in section 10, compute the median and MAD. Explain why a single best run of 10,200 events/s cannot be the sole baseline.
 
-**Bài E — Regression higher-is-better.** Baseline median 10.000 events/s, relative tolerance 10%, absolute 300, MAD 120, k=3. Tính lower bound và so candidate 8.800.
+**Exercise E — Higher-is-Better Regression.** Baseline median 10,000 events/s, relative tolerance 10%, absolute 300, MAD 120, k=3. Compute the lower bound and evaluate candidate 8,800.
 
-**Bài F — Regression lower-is-better.** Baseline duration 500 s, MAD 12, relative 10%, absolute 30 s, k=3. Tính upper bound và so candidate 585 s.
+**Exercise F — Lower-is-Better Regression.** Baseline duration 500 s, MAD 12, relative 10%, absolute 30 s, k=3. Compute the upper bound and evaluate candidate 585 s.
 
-**Bài G — Không có baseline.** Cohort mới chỉ có 3 healthy runs, policy yêu cầu ít nhất 20. Kết quả phải là `INSUFFICIENT_DATA`; thiết kế quy trình manual review/chạy thêm benchmark.
+**Exercise G — Missing Baseline.** A new cohort has only 3 healthy runs while policy requires at least 20. The verdict must be `INSUFFICIENT_DATA`; design the manual review / additional benchmark workflow.
 
-**Bài H — Data quality guardrail.** Candidate nhanh hơn 30% nhưng bỏ sót 12 mandatory events. Gate phải fail; thiết kế reconciliation query độc lập `writeCount`.
+**Exercise H — Data Quality Guardrail.** A candidate runs 30% faster yet drops 12 mandatory events. The gate must fail; design a reconciliation query independent of `writeCount`.
 
-**Bài I — Retry và rollback.** Cho DB deadlock tăng khi worker count tăng. Quan sát `rollbackCount`, SQLSTATE `40P01`, p95 writer, lock wait, goodput. Đừng coi rollbackCount bằng retry attempts.
+**Exercise I — Retries and Rollbacks.** Induce rising DB deadlocks as worker count increases. Observe `rollbackCount`, SQLSTATE `40P01`, writer P95, lock waits, and goodput. Never equate `rollbackCount` with retry attempts.
 
-**Bài J — Micrometer baseline.** Bật `spring.batch.job`, `spring.batch.step` và `spring.batch.chunk.write`. Xác minh timer names/labels thực tế tại exporter, không giả định histogram buckets mặc định xuất hiện.
+**Exercise J — Micrometer Baseline.** Enable `spring.batch.job`, `spring.batch.step`, and `spring.batch.chunk.write`. Verify live timer names/labels at the exporter without assuming histogram buckets exist by default.
 
-**Bài K — p95 toàn cluster.** Hai workers có khác số samples. Chứng minh `avg(worker_p95)` không ra p95 chung; bật compatible histogram buckets và viết PromQL `histogram_quantile`.
+**Exercise K — Cluster-Wide P95.** Two workers have different sample counts. Prove `avg(worker_p95)` does not yield true combined P95; enable compatible histogram buckets and write PromQL `histogram_quantile`.
 
-**Bài L — Partition manager double count.** Đọc counters manager/child partitions rồi so `SUM(all StepExecution rows)` với `SUM(worker leaves)`. Xác định cấp tổng hợp đúng của dashboard.
+**Exercise L — Partition Manager Double-Counting.** Read manager and child partition counters, then compare `SUM(all StepExecution rows)` against `SUM(worker leaves)`. Identify the right aggregation level for dashboards.
 
-**Bài M — Straggler.** Tạo một file lớn hơn 20 lần các file còn lại. Đo max partition elapsed và critical path trước/sau cân bằng partition. Đừng chỉ nhìn average partition throughput.
+**Exercise M — Straggler.** Create one file 20× larger than the rest. Measure max partition elapsed and critical path before/after rebalancing partitions. Do not look only at average partition throughput.
 
-**Bài N — Remote chunking redelivery.** Worker commit DB rồi mất reply; broker giao lại chunk. So message throughput, worker CPU và **unique business goodput**. Đề xuất guardrail retry amplification.
+**Exercise N — Remote Chunking Redelivery.** Worker commits to DB then drops its reply; broker redelivers the chunk. Compare message throughput, worker CPU, and **unique business goodput**. Propose a retry-amplification guardrail.
 
-**Bài O — Paired A/B.** Chạy 8 vs 12 workers trên cùng immutable snapshot, DB reset mỗi run. Lặp A/B/B/A hoặc randomized order, ghi môi trường/cache/GC và xác định confidence hạn chế.
+**Exercise O — Paired A/B.** Run 8 vs. 12 workers on the same immutable snapshot with DB reset per run. Repeat A/B/B/A or randomized ordering, log environment/cache/GC, and state confidence limits.
 
-**Bài P — Cold/warm baseline.** Chạy cùng input sau cold start và sau warm-up. Chứng minh trộn hai nhóm làm MAD cao và threshold kém nhạy.
+**Exercise P — Cold/Warm Baselines.** Run the same input after cold start and after warm-up. Show how mixing both inflates MAD and desensitizes thresholds.
 
-**Bài Q — Restart metrics.** JobExecution 1 FAILED khi đã commit 80%, JobExecution 2 hoàn thành phần còn lại. So duration của lần restart với full logical JobInstance duration và giải thích vì sao không so cùng baseline fresh run.
+**Exercise Q — Restart Metrics.** `JobExecution` 1 `FAILED` after committing 80%; `JobExecution` 2 finishes the remainder. Compare restart duration against full logical `JobInstance` duration and explain why it must not share a fresh-run baseline.
 
-**Bài R — Drift.** Một rolling median giảm 2% mỗi tuần trong 8 tuần do DB latency tăng. So với pinned baseline để phát hiện “slow regression” bị rolling baseline hấp thụ.
+**Exercise R — Drift.** A rolling median drops 2% per week for 8 weeks due to rising DB latency. Compare against the pinned baseline to catch the "slow regression" masked by the rolling baseline.
 
-**Bài S — Alert fatigue.** Mô phỏng 50 metrics có threshold nhạy với vài mẫu. Thiết kế primary KPI, hysteresis, cooldown và volume threshold, không làm trễ hard correctness alert.
+**Exercise S — Alert Fatigue.** Simulate 50 metrics with sensitive thresholds over few samples. Design primary KPIs, hysteresis, cooldowns, and volume thresholds without delaying hard correctness alerts.
 
-**Bài T — Capacity.** Tính speedup/efficiency với bảng 1/4/8/16 workers ở phần 17. Chọn cấu hình đạt deadline với resource cost hợp lý, không chỉ tối ưu elapsed thấp nhất.
+**Exercise T — Capacity.** Compute speedup/efficiency from the 1/4/8/16 worker table in section 17. Pick a config meeting the deadline at reasonable resource cost rather than chasing lowest elapsed time alone.
 
-**Bài U — Exporter duplication.** Job report exporter chạy hai lần sau network timeout. Đảm bảo bảng `batch_benchmark_run` dùng primary key execution ID và upsert idempotent, không tạo duplicate baseline samples.
+**Exercise U — Exporter Duplication.** The job report exporter runs twice after a network timeout. Ensure `batch_benchmark_run` uses execution ID as primary key with idempotent upsert so no duplicate baseline samples are created.
 
-**Bài V — Benchmark reproduction.** Thay đổi JDBC fetch size, giữ workload và những cấu hình khác cố định, kiểm tra read latency, DB roundtrips, GC và end-to-end goodput trước/sau.
+**Exercise V — Benchmark Reproduction.** Change JDBC fetch size while holding workload and all other settings constant; inspect read latency, DB round-trips, GC, and end-to-end goodput before and after.
 
-**Bài W — Hard deadline.** Candidate không vi phạm throughput threshold nhưng hoàn tất muộn hơn hard deadline của cửa sổ. Đưa ra verdict và kế hoạch giảm tail latency/overlap.
+**Exercise W — Hard Deadline.** A candidate stays within throughput thresholds yet finishes past the window's hard deadline. Issue a verdict and plan to cut tail latency/overlap.
 
-**Bài X — Incident runbook.** Candidate có throughput giảm 15%, p95 writer tăng gấp đôi, rollback pressure tăng 10×. Xây chuỗi điều tra từ cohort → snapshot → database locks → concurrency → retry → quality gate → controlled mitigation.
+**Exercise X — Incident Runbook.** A candidate shows 15% lower throughput, 2× higher writer P95, and 10× higher rollback pressure. Build an investigation sequence from cohort → snapshot → database locks → concurrency → retries → quality gates → controlled mitigation.
 
-### Checklist nghiệm thu
+### Acceptance Checklist
 
-- [ ] Baseline có **cohort key** và phiên bản, không lấy best run duy nhất.
-- [ ] Dataset/manifest/version bất biến; có record/byte/file counts và skew.
-- [ ] Đơn vị KPI, scope JobExecution/StepExecution/partition/worker rõ ràng.
-- [ ] Phân biệt `writeCount` với distinct business effects.
-- [ ] Có baseline sample minimum và cách xử lý missing/invalid values.
-- [ ] Không gộp fresh run với resumed/restarted run.
-- [ ] Regression threshold có hướng, relative/absolute tolerance và noise policy.
-- [ ] SLO và correctness guardrail độc lập với baseline.
-- [ ] p95/p99 không lấy trung bình từ các workers.
-- [ ] Histogram buckets/PromQL đúng cấu hình exporter thực tế.
-- [ ] Partition manager aggregate không bị cộng đôi với worker counters.
-- [ ] Có resource telemetry: DB, CPU, GC, I/O, broker, JobRepository.
-- [ ] CI/canary có repeated matched runs và quality gate.
-- [ ] Baseline không tự “học” regression khi dùng rolling window.
-- [ ] Dashboard có PASS/WARN/FAIL/INSUFFICIENT_DATA rõ ràng.
-- [ ] Alert có owner, escalation, cooldown và runbook.
-- [ ] Report đủ ngữ cảnh để một người khác tái hiện phép đo.
-- [ ] Không thay threshold sau khi nhìn thấy kết quả chỉ để làm xanh release.
+- [ ] Baselines have a **cohort key** and version—never a single best run.
+- [ ] Datasets/manifests/versions are immutable, recording record/byte/file counts and skew.
+- [ ] KPI units and `JobExecution`/`StepExecution`/partition/worker scopes are explicit.
+- [ ] `writeCount` is distinguished from distinct business effects.
+- [ ] Minimum baseline sample counts and missing/invalid value handling are defined.
+- [ ] Fresh runs are never pooled with resumed/restarted runs.
+- [ ] Regression thresholds include direction, relative/absolute tolerances, and noise policies.
+- [ ] SLOs and correctness guardrails remain independent of baselines.
+- [ ] P95/P99 values are never averaged across workers.
+- [ ] Histogram buckets/PromQL match the live exporter configuration.
+- [ ] Partition manager aggregates are never double-counted with worker counters.
+- [ ] Resource telemetry covers DB, CPU, GC, I/O, broker, and `JobRepository`.
+- [ ] CI/canaries run repeated matched trials and quality gates.
+- [ ] Rolling baselines do not silently "learn" regressions.
+- [ ] Dashboards clearly display `PASS`/`WARN`/`FAIL`/`INSUFFICIENT_DATA`.
+- [ ] Alerts include owners, escalation paths, cooldowns, and runbooks.
+- [ ] Reports preserve enough context for another engineer to reproduce measurements.
+- [ ] Thresholds are never lowered after seeing a bad result just to turn a release green.
 
-## 26. Tài liệu tham khảo chính thức
+## 26. Official References
 
 - [Spring Batch 5.2 — Monitoring and metrics](https://docs.spring.io/spring-batch/reference/5.2/monitoring-and-metrics.html)
 - [Spring Batch 5.2 — The Domain Language of Batch](https://docs.spring.io/spring-batch/reference/5.2/domain.html)
 - [Spring Batch 5.2 — Meta-Data Schema](https://docs.spring.io/spring-batch/reference/5.2/schema-appendix.html)
-- [Spring Batch 5.2 — Advanced Meta-Data Usage và JobExplorer](https://docs.spring.io/spring-batch/reference/5.2/job/advanced-meta-data.html)
+- [Spring Batch 5.2 — Advanced Meta-Data Usage and JobExplorer](https://docs.spring.io/spring-batch/reference/5.2/job/advanced-meta-data.html)
 - [Spring Batch 5.2 — Chunk-Oriented Processing](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing.html)
 - [Spring Batch 5.2 — Configuring Retry Logic](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing/retry-logic.html)
 - [Spring Batch 5.2 — Configuring Skip Logic](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing/configuring-skip.html)
@@ -1333,6 +1331,6 @@ Một benchmark có duplicate no-op vì output của lần trước còn nguyên
 - [Prometheus — Query Functions / histogram_quantile](https://prometheus.io/docs/prometheus/latest/querying/functions/)
 - [PostgreSQL — Ordered-set aggregate percentile_cont](https://www.postgresql.org/docs/current/functions-aggregate.html)
 
-> **Phạm vi và giới hạn:** Bài dùng **Spring Batch 5.2.x**; Spring Batch 6 thay đổi một số package/API, cần đối chiếu Javadoc khi nâng cấp. Các snippets SQL, Java, PromQL và policy YAML là **mô hình để học và tích hợp**, không tạo sẵn job/repository/exporter/runbook hoàn chỉnh; benchmark table riêng không thuộc schema Spring Batch. Những bảng số và threshold 10%/MAD multiplier trong bài chỉ là **ví dụ minh họa**, không phải SLO mặc định hay kết quả đo production. Mọi quyết định release phải kiểm tra workload comparability, số mẫu, correctness và hạ tầng thực tế.
+> **Scope and limits:** This lesson uses **Spring Batch 5.2.x**; Spring Batch 6 changes several packages/APIs, so verify Javadoc when upgrading. SQL, Java, PromQL, and YAML policy snippets are **models for learning and integration**, not turnkey jobs, repositories, exporters, or runbooks; custom benchmark tables are not part of Spring Batch's schema. Numerical tables and thresholds like 10%/MAD multipliers are **illustrative examples**, not default SLOs or measured production data. Every release decision must check workload comparability, sample counts, correctness, and actual infrastructure.
 
-**Ghi nhớ:** **Baseline** là phân phối kết quả của những runs **đúng cohort, đủ mẫu, đúng chất lượng dữ liệu**, không phải kết quả nhanh nhất. **Regression threshold** là quy tắc đo được về mức suy giảm có ý nghĩa, gồm hướng metric, dung sai tương đối/tuyệt đối, độ nhiễu và các **hard guardrails**. Khi scale Spring Batch, hãy phân biệt Batch counters với business goodput, partition manager với worker, chunk p95 với job duration, restart với fresh run và metric của middleware với side effects thực tế. Chỉ khi **đo đúng, so công bằng và có quality gate** thì dashboard hay CI mới giúp quyết định tăng thread, partition hoặc triển khai phiên bản mới an toàn.
+**Key takeaway:** A **baseline** is the outcome distribution of runs that share the **right cohort, sufficient samples, and verified data quality**—never a single fastest run. A **regression threshold** is a measurable rule for meaningful degradation encompassing metric direction, relative/absolute tolerances, noise allowance, and **hard guardrails**. When scaling Spring Batch, separate Batch counters from business goodput, partition managers from workers, chunk P95 from job duration, restarts from fresh runs, and middleware metrics from real side effects. Only when you **measure accurately, compare fairly, and enforce quality gates** can dashboards or CI safely guide adding threads, partitioning, or shipping a new release.

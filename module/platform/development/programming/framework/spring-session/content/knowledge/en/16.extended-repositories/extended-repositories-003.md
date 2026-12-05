@@ -1,16 +1,16 @@
-# Kho Hazelcast nhúng, client-server và các yêu cầu triển khai
+# Embedded Hazelcast store, client-server, and deployment requirements
 
-Spring Session có thể dùng Hazelcast làm kho lưu session phân tán. Ứng dụng Servlet tiếp tục thao tác với HttpSession, còn session được lưu trong distributed map của Hazelcast để nhiều instance cùng truy cập. Hazelcast có hai topology phổ biến: **embedded/member**, trong đó mỗi tiến trình ứng dụng cũng là một thành viên cluster; và **client-server**, trong đó cluster Hazelcast chạy riêng còn ứng dụng kết nối bằng client.
+Spring Session can use Hazelcast as a distributed session store. The Servlet application continues interacting with HttpSession, while sessions are stored in Hazelcast's distributed map so multiple instances can access them. Hazelcast has two common topologies: **embedded/member**, where each application process is also a cluster member; and **client-server**, where the Hazelcast cluster runs separately and the application connects using a client.
 
-Hai topology ảnh hưởng khác nhau đến triển khai, mở rộng, bộ nhớ, discovery, bảo mật và xử lý sự cố. Bài học này giải thích cách Spring Session kết nối với HazelcastInstance, cách chọn topology, yêu cầu mạng và cấu hình map, cùng các vấn đề TTL, backup, serialization, rolling deployment và kiểm thử nhiều node.
+The two topologies affect deployment, scaling, memory, discovery, security, and troubleshooting differently. This lesson explains how Spring Session connects to HazelcastInstance, how to choose a topology, network and map configuration requirements, as well as TTL, backups, serialization, rolling deployments, and multi-node testing.
 
-## 1. Hazelcast trong kiến trúc Spring Session
+## 1. Hazelcast in the Spring Session architecture
 
-Spring Session thay lớp lưu session mặc định của Servlet container bằng một SessionRepository. Với integration Hazelcast, repository dùng distributed map để lưu session và thuộc tính phiên. SessionRepositoryFilter bọc request/response, đọc session ID từ cookie hoặc resolver, tải session qua repository và lưu thay đổi theo chính sách Spring Session.
+Spring Session replaces the Servlet container's default session storage layer with a SessionRepository. With the Hazelcast integration, the repository uses a distributed map to store sessions and session attributes. SessionRepositoryFilter wraps the request/response, reads the session ID from a cookie or resolver, loads the session through the repository, and persists changes according to Spring Session's policy.
 
 ```mermaid
 flowchart TD
-    B[Trình duyệt] -->|Cookie session ID| LB[Load balancer]
+    B[Browser] -->|Session ID cookie| LB[Load balancer]
     LB --> A[Spring instance A]
     LB --> C[Spring instance B]
     A --> F1[SessionRepositoryFilter]
@@ -22,13 +22,13 @@ flowchart TD
     H --> N[Hazelcast cluster]
 ```
 
-Các instance Spring cần dùng cùng cluster và cùng cấu hình map. Khi request đầu được xử lý ở A và request tiếp theo đến B, B phải tra cứu được cùng session ID trong distributed map. Cookie chỉ mang định danh; dữ liệu phiên nằm trong Hazelcast.
+Spring instances need to use the same cluster and the same map configuration. When the first request is handled on A and the next request arrives at B, B must be able to look up the same session ID in the distributed map. The cookie only carries the identifier; the session data resides in Hazelcast.
 
-Hazelcast không thay thế filter, cookie serializer hoặc cơ chế xác thực. Nó cung cấp kho dữ liệu dùng chung; thuộc tính session, timeout và vòng đời vẫn được quản lý qua Spring Session.
+Hazelcast does not replace the filter, cookie serializer, or authentication mechanism. It provides the shared data store; session attributes, timeouts, and lifecycle are still managed through Spring Session.
 
-## 2. Dependency và cấu hình tích hợp
+## 2. Dependencies and integration configuration
 
-Với phiên bản Spring Session có module Hazelcast, ứng dụng có thể thêm dependency:
+With a Spring Session version that includes the Hazelcast module, the application can add the dependencies:
 
 ```groovy
 dependencies {
@@ -38,9 +38,9 @@ dependencies {
 }
 ```
 
-Dùng Spring Boot dependency management hoặc BOM phù hợp để chọn phiên bản Spring Session và Hazelcast tương thích. Không tự ghép phiên bản mới với integration cũ mà chưa kiểm tra compatibility. Tên module, annotation và API cấu hình có thể thay đổi theo dòng phiên bản; ví dụ sau minh họa mô hình Servlet phổ biến.
+Use Spring Boot dependency management or an appropriate BOM to select compatible Spring Session and Hazelcast versions. Do not combine a newer version with an older integration without checking compatibility. Module names, annotations, and configuration APIs can change across version lines; the following examples illustrate the common Servlet model.
 
-Spring Session Hazelcast thường được bật bằng annotation tích hợp và một bean HazelcastInstance:
+Spring Session Hazelcast is typically enabled with an integration annotation and a HazelcastInstance bean:
 
 ```java
 import com.hazelcast.core.HazelcastInstance;
@@ -54,19 +54,19 @@ public class HazelcastSessionConfiguration {
 
     @Bean(destroyMethod = "shutdown")
     HazelcastInstance hazelcastInstance() {
-        // Trả về member hoặc client theo topology triển khai.
+        // Return member or client according to deployment topology.
         return createHazelcastInstance();
     }
 }
 ```
 
-createHazelcastInstance() là hàm minh họa cần thay bằng cấu hình member hoặc client ở các phần sau; đây không phải API Hazelcast có sẵn. Integration dùng bean HazelcastInstance để truy cập map. Chỉ đăng ký một cách tạo repository/filter; tránh vừa bật annotation vừa tự đăng ký filter/repository trùng lặp.
+createHazelcastInstance() is an illustrative helper function to be replaced by the member or client configuration in later sections; it is not a built-in Hazelcast API. The integration uses the HazelcastInstance bean to access the map. Register only one way of creating the repository/filter; avoid simultaneously enabling the annotation and manually registering duplicate filters/repositories.
 
-Nếu phiên bản integration không cung cấp EnableHazelcastHttpSession hoặc có API khác, dùng cơ chế mà tài liệu đúng phiên bản hỗ trợ. Nguyên tắc kiến trúc vẫn là repository Spring Session dùng một HazelcastInstance kết nối tới cluster chứa distributed map session.
+If your integration version does not provide EnableHazelcastHttpSession or has a different API, use the mechanism supported by the documentation for that exact version. The architectural principle remains that the Spring Session repository uses a HazelcastInstance connected to the cluster containing the session distributed map.
 
-## 3. Topology embedded/member
+## 3. Embedded/member topology
 
-Ở topology embedded, mỗi tiến trình Spring Boot khởi tạo một Hazelcast member. Các member khám phá nhau và tạo thành cluster. Ứng dụng vừa xử lý HTTP vừa tham gia lưu trữ và phân phối dữ liệu Hazelcast.
+In the embedded topology, each Spring Boot process starts a Hazelcast member. Members discover one another and form a cluster. The application both handles HTTP traffic and participates in storing and distributing Hazelcast data.
 
 ```mermaid
 flowchart TD
@@ -81,9 +81,9 @@ flowchart TD
     C --> M
 ```
 
-### 3.1. Khởi tạo member
+### 3.1. Initializing a member
 
-Ví dụ cấu hình embedded member:
+Example of configuring an embedded member:
 
 ```java
 import com.hazelcast.config.Config;
@@ -95,43 +95,43 @@ HazelcastInstance hazelcastMember() {
     Config config = new Config();
     config.setClusterName("shop-session-cluster");
 
-    // Tắt multicast nếu môi trường không hỗ trợ multicast discovery.
+    // Disable multicast if the environment does not support multicast discovery.
     config.getNetworkConfig()
             .getJoin()
             .getMulticastConfig()
             .setEnabled(false);
 
-    // Production phải cấu hình TCP/IP member list hoặc discovery plugin.
+    // Production must configure a TCP/IP member list or discovery plugin.
     return Hazelcast.newHazelcastInstance(config);
 }
 ```
 
-Đoạn code tắt multicast để nhấn mạnh rằng production cần cấu hình discovery rõ ràng. Nếu tắt multicast mà không bật TCP/IP discovery hoặc plugin discovery, các member có thể không tìm thấy nhau và mỗi tiến trình hình thành cluster riêng. Khi đó session bị chia thành nhiều nhóm dữ liệu độc lập.
+The snippet disables multicast to emphasize that production requires explicit discovery configuration. If multicast is disabled without enabling TCP/IP discovery or a discovery plugin, members may fail to find one another and each process will form its own isolated cluster. Sessions are then split into independent data groups.
 
-Trong môi trường nhỏ có địa chỉ member ổn định, có thể dùng TCP/IP member list. Với Kubernetes hoặc cloud có địa chỉ pod thay đổi, nên dùng discovery mechanism phù hợp nền tảng thay vì hard-code IP. Discovery phải nhất quán trên mọi member và chỉ cho phép node thuộc cluster được tham gia.
+In small environments with stable member addresses, a TCP/IP member list can be used. With Kubernetes or cloud environments where pod addresses change, use a platform-appropriate discovery mechanism instead of hardcoding IPs. Discovery must be consistent across all members and allow only nodes belonging to the cluster to join.
 
-### 3.2. Ưu điểm và chi phí
+### 3.2. Advantages and costs
 
-Ưu điểm:
+Advantages:
 
-- Không cần vận hành cluster Hazelcast tách biệt ngay từ đầu.
-- Mỗi member ứng dụng trực tiếp tham gia phân phối partition và backup.
-- Phù hợp với hệ thống nhỏ hoặc môi trường mà ứng dụng và kho session có cùng vòng đời.
-- Có thể tăng dung lượng cluster bằng cách tăng application instance nếu CPU và heap còn đủ.
+- No need to operate a separate Hazelcast cluster from the outset.
+- Every application member participates directly in partition distribution and backups.
+- Fits small systems or environments where the application and session store share the same lifecycle.
+- Cluster capacity can grow by adding application instances if CPU and heap remain sufficient.
 
-Chi phí và giới hạn:
+Costs and limitations:
 
-- Mỗi instance dành heap, CPU và network cho Hazelcast ngoài workload HTTP.
-- Scale ứng dụng đồng thời làm thay đổi số member, gây partition migration và network traffic.
-- Rolling deployment hoặc restart ứng dụng cũng làm membership cluster thay đổi.
-- GC pause hoặc sự cố ở ứng dụng có thể ảnh hưởng khả năng phục vụ dữ liệu cluster.
-- Cần quản lý discovery, firewall, cluster identity và compatibility trên mọi application node.
+- Each instance reserves heap, CPU, and network bandwidth for Hazelcast alongside HTTP workloads.
+- Scaling the application simultaneously changes member count, triggering partition migrations and network traffic.
+- Rolling deployments or application restarts also alter cluster membership.
+- GC pauses or application failures can impact the cluster's ability to serve data.
+- Discovery, firewalls, cluster identity, and compatibility must be managed across every application node.
 
-Embedded phù hợp khi quy mô và yêu cầu vận hành cho phép ghép vòng đời ứng dụng với cluster. Nếu cần scale độc lập hoặc deployment thường xuyên, cân nhắc client-server.
+Embedded fits when scale and operational requirements allow coupling the application lifecycle with the cluster. If independent scaling or frequent deployments are needed, consider client-server.
 
-## 4. Topology client-server
+## 4. Client-server topology
 
-Ở topology client-server, Hazelcast cluster chạy trên các node riêng. Các tiến trình Spring Boot khởi tạo Hazelcast client để kết nối cluster. Client không trở thành member, không sở hữu partition và không tham gia phân phối dữ liệu.
+In the client-server topology, the Hazelcast cluster runs on dedicated nodes. Spring Boot processes initialize a Hazelcast client to connect to the cluster. Clients do not become members, do not own partitions, and do not participate in data distribution.
 
 ```mermaid
 flowchart TD
@@ -149,7 +149,7 @@ flowchart TD
     M3 <--> M1
 ```
 
-Ví dụ tạo Hazelcast client:
+Example of creating a Hazelcast client:
 
 ```java
 import com.hazelcast.client.HazelcastClient;
@@ -169,74 +169,74 @@ HazelcastInstance hazelcastClient() {
 }
 ```
 
-Địa chỉ trong ví dụ là endpoint member hoặc endpoint được expose cho client trong mạng nội bộ. Production cần bổ sung TLS, authentication/credentials, retry và connection timeout theo Hazelcast version và chính sách hạ tầng. Không expose cổng cluster ra Internet.
+The addresses in the example are member endpoints or client-exposed endpoints on the internal network. Production needs TLS, authentication/credentials, retries, and connection timeouts according to the Hazelcast version and infrastructure policy. Never expose cluster ports to the internet.
 
-### 4.1. Ưu điểm và chi phí
+### 4.1. Advantages and costs
 
-Ưu điểm:
+Advantages:
 
-- Scale application instance độc lập với số Hazelcast member.
-- Restart ứng dụng ít làm thay đổi membership của cluster dữ liệu.
-- Có thể cấp tài nguyên, giám sát, backup và nâng cấp Hazelcast riêng.
-- Các ứng dụng khác có thể dùng chung cluster nếu có phân vùng dữ liệu và quyền phù hợp.
+- Scale application instances independently of the number of Hazelcast members.
+- Application restarts rarely change data cluster membership.
+- Hazelcast can be provisioned, monitored, backed up, and upgraded separately.
+- Other applications can share the cluster with proper data partitioning and permissions.
 
-Chi phí và giới hạn:
+Costs and limitations:
 
-- Cần triển khai và vận hành cluster Hazelcast riêng.
-- Request session phụ thuộc kết nối mạng từ ứng dụng đến cluster.
-- Cần quản lý client connection, reconnect, timeout, TLS và authentication.
-- Sự cố cluster có thể ảnh hưởng đồng thời nhiều application instance.
-- Cần thiết kế quota/isolation để workload khác không làm session traffic bị thiếu tài nguyên.
+- Requires deploying and operating a separate Hazelcast cluster.
+- Session requests depend on network connectivity from the application to the cluster.
+- Client connections, reconnects, timeouts, TLS, and authentication must be managed.
+- A cluster outage can affect multiple application instances simultaneously.
+- Quotas/isolation must be designed so other workloads do not starve session traffic of resources.
 
-Client-server thường phù hợp khi session store là hạ tầng dùng chung quan trọng, ứng dụng có nhiều instance hoặc deployment thường xuyên, và đội vận hành muốn scale cluster dữ liệu độc lập.
+Client-server usually fits when the session store is critical shared infrastructure, the application has many instances or frequent deployments, and the operations team wants to scale the data cluster independently.
 
-## 5. So sánh embedded và client-server
+## 5. Comparing embedded and client-server
 
-| Tiêu chí | Embedded/member | Client-server |
+| Criterion | Embedded/member | Client-server |
 | --- | --- | --- |
-| Hazelcast chạy ở đâu? | Trong JVM ứng dụng | Trong cluster riêng |
-| Thành phần ứng dụng | Hazelcast member | Hazelcast client |
-| Phân phối partition | Member ứng dụng tham gia | Hazelcast member chuyên dụng |
-| Scale ứng dụng | Làm thay đổi membership cluster | Scale client độc lập |
-| Tài nguyên heap | Dùng chung heap ứng dụng | Heap session store nằm ở member |
-| Deployment | Restart ứng dụng làm member join/leave | Restart client ít ảnh hưởng membership |
-| Network | Member-to-member | Client-to-member và member-to-member |
-| Phù hợp | Hệ thống nhỏ, vòng đời đơn giản | Production nhiều instance, cần cô lập vận hành |
+| Where does Hazelcast run? | Inside the application JVM | In a dedicated cluster |
+| Application component | Hazelcast member | Hazelcast client |
+| Partition distribution | Application members participate | Dedicated Hazelcast members |
+| Application scaling | Changes cluster membership | Scales clients independently |
+| Heap resources | Shared with application heap | Session store heap lives on members |
+| Deployment | App restarts trigger member join/leave | Client restarts have minimal membership impact |
+| Network | Member-to-member | Client-to-member and member-to-member |
+| Best suited for | Small systems, simple lifecycle | Multi-instance production needing operational isolation |
 
-Không topology nào tự động bảo đảm session không mất. Cả hai đều cần cấu hình backup, xử lý member failure, quản lý cluster và kiểm thử tình huống mất node.
+Neither topology automatically guarantees zero session loss. Both require backup configuration, handling member failures, cluster management, and testing node loss scenarios.
 
-## 6. Cluster name, discovery và network
+## 6. Cluster name, discovery, and networking
 
-Mọi member trong cùng cluster phải dùng cùng cluster name và cấu hình bảo mật tương thích. Client cũng phải chỉ định đúng cluster name. Cluster name giúp ngăn node vô tình tham gia nhầm cluster; nó không thay thế authentication hoặc network isolation.
+Every member in the same cluster must use the same cluster name and compatible security configuration. Clients must also specify the exact cluster name. Cluster name helps prevent nodes from accidentally joining the wrong cluster; it does not replace authentication or network isolation.
 
-Các yêu cầu mạng:
+Network requirements:
 
-- Mở cổng member-to-member giữa Hazelcast members theo cấu hình.
-- Mở cổng client-to-member từ application subnet đến cluster.
-- Chỉ cho phép nguồn kết nối được phê duyệt; không mở cổng cluster công khai.
-- Cấu hình discovery theo môi trường: TCP/IP, Kubernetes discovery hoặc plugin tương ứng.
-- Đảm bảo DNS/service discovery phản ánh member đang hoạt động.
-- Kiểm tra NAT, firewall, security group và network policy không chặn cluster traffic.
-- Cấu hình TLS và authentication nếu hạ tầng yêu cầu; bảo vệ secret của client.
+- Open member-to-member ports between Hazelcast members as configured.
+- Open client-to-member ports from the application subnet to the cluster.
+- Permit only approved connection sources; never open cluster ports publicly.
+- Configure discovery according to the environment: TCP/IP, Kubernetes discovery, or the corresponding plugin.
+- Ensure DNS/service discovery reflects active members.
+- Verify NAT, firewalls, security groups, and network policies do not block cluster traffic.
+- Configure TLS and authentication if required by infrastructure; protect client secrets.
 
-Không dùng multicast discovery trong production cloud/Kubernetes nếu nền tảng không hỗ trợ multicast đáng tin cậy. Không dùng danh sách IP cũ khi pod hoặc VM có thể thay đổi địa chỉ. Discovery sai có thể khiến các member tạo cluster riêng; triệu chứng là mỗi instance nhìn thấy session của nhóm mình nhưng không thấy session do node khác tạo.
+Do not use multicast discovery in production cloud/Kubernetes environments if the platform does not reliably support multicast. Do not use stale IP lists when pods or VMs can change addresses. Misconfigured discovery can cause members to form separate clusters; the symptom is that each instance sees sessions from its own group but not sessions created by other nodes.
 
-## 7. Distributed map và cấu hình dữ liệu session
+## 7. Distributed map and session data configuration
 
-Spring Session Hazelcast lưu session trong distributed map. Hazelcast chia dữ liệu map thành partition và phân phối trên các member. Các bản sao backup có thể được lưu ở member khác để tiếp tục phục vụ khi một member mất.
+Spring Session Hazelcast stores sessions in a distributed map. Hazelcast splits map data into partitions and distributes them across members. Backup copies can be stored on other members to continue serving when one member is lost.
 
-Khi triển khai, cần xác định:
+When deploying, determine:
 
-- Tên map mà integration Spring Session sử dụng hoặc được cấu hình.
-- Số backup đồng bộ và bất đồng bộ phù hợp yêu cầu availability.
-- TTL/max idle policy của map có tương thích timeout session.
-- Memory limit, eviction policy và giới hạn kích thước session.
-- Serialization format và class compatibility giữa các node.
-- Quyền truy cập map và network segment được phép sử dụng.
+- The map name used by or configured for the Spring Session integration.
+- Synchronous and asynchronous backup counts matching availability requirements.
+- Whether the map's TTL/max idle policy is compatible with the session timeout.
+- Memory limits, eviction policy, and session size limits.
+- Serialization format and class compatibility across nodes.
+- Map access permissions and permitted network segments.
 
-Không đặt map TTL ngắn hơn idle timeout của session nếu integration không chủ động gia hạn theo cùng semantics. Nếu Hazelcast tự xóa entry trước khi Spring Session xem phiên hết hạn, người dùng bị mất session sớm. Ngược lại, map entry sống lâu hơn session có thể chiếm bộ nhớ cho đến khi cleanup chạy. Hãy kiểm tra cách repository áp dụng expiration trong phiên bản đang dùng trước khi đặt TTL ở MapConfig; tránh cấu hình TTL cạnh tranh với chính sách repository.
+Do not set a map TTL shorter than the session idle timeout if the integration does not actively renew it with the same semantics. If Hazelcast deletes the entry before Spring Session considers the session expired, users lose their sessions early. Conversely, map entries living longer than the session can occupy memory until cleanup runs. Verify how the repository enforces expiration in your current version before setting TTL in MapConfig; avoid TTL settings that compete with the repository's policy.
 
-Ví dụ khái niệm về MapConfig:
+Conceptual example of MapConfig:
 
 ```java
 MapConfig sessionMap = new MapConfig("map-name-used-by-session-integration");
@@ -244,183 +244,183 @@ sessionMap.setBackupCount(1);
 config.addMapConfig(sessionMap);
 ```
 
-Tên map ở đây là placeholder. Cần xác định tên map thực tế mà phiên bản Spring Session Hazelcast đang dùng rồi mới áp dụng cấu hình. Không tự tạo map có tên gần giống và cho rằng repository sẽ sử dụng nó. MapConfig không khớp tên map sẽ không tác động đến dữ liệu session.
+The map name here is a placeholder. Determine the actual map name used by your Spring Session Hazelcast version before applying the configuration. Do not create a similarly named map and assume the repository will use it. A MapConfig that does not match the map name has no effect on session data.
 
-Backup count là số bản sao dữ liệu trên member khác theo chính sách Hazelcast. Backup trong memory giúp chịu lỗi member đơn lẻ, nhưng không tương đương backup bền vững hoặc bản sao lưu database. Nếu toàn cluster mất dữ liệu hoặc restart mà không có persistence phù hợp, session có thể mất và người dùng phải đăng nhập lại.
+Backup count is the number of data copies on other members according to Hazelcast's policy. In-memory backups help survive single-member failures, but are not equivalent to durable backups or database backups. If the entire cluster loses data or restarts without appropriate persistence, sessions can be lost and users must log in again.
 
-## 8. TTL, max inactive interval và cleanup
+## 8. TTL, max inactive interval, and cleanup
 
-Spring Session xác định idle timeout theo session. Hazelcast lưu entry trong map và có cơ chế expiration/eviction riêng. Hai lớp thời hạn cần được cấu hình tương thích:
+Spring Session determines idle timeout per session. Hazelcast stores entries in a map and has its own expiration/eviction mechanisms. Both expiration layers must be configured compatibly:
 
-1. Spring Session quyết định một phiên đã hết hạn theo maxInactiveInterval.
-2. Hazelcast quản lý thời gian tồn tại của map entry và giải phóng dữ liệu theo map policy.
+1. Spring Session decides whether a session has expired based on maxInactiveInterval.
+2. Hazelcast manages map entry lifetime and reclaims data according to map policy.
 
-Không dùng eviction theo LRU làm cơ chế thay thế session timeout. Eviction do thiếu bộ nhớ có thể xóa session còn hiệu lực; người dùng bị đăng xuất sớm dù chưa hết idle timeout. Nếu bật eviction, cần hiểu chính sách và xác định hành vi ứng dụng khi session bị loại khỏi map.
+Do not use LRU eviction as a substitute for session timeout. Eviction under memory pressure can remove valid sessions; users are logged out early before reaching the idle timeout. If enabling eviction, understand the policy and define application behavior when a session is evicted from the map.
 
-Với map session, cần theo dõi:
+For the session map, monitor:
 
-- Số entry session đang lưu.
-- Memory used và số lượng entry bị evict/expired.
-- Phân bố kích thước session attributes.
-- Thời gian lưu session và tần suất gia hạn.
-- Lỗi serialization/deserialization.
-- Tình trạng cleanup và event listener nếu integration cung cấp sự kiện vòng đời.
+- Number of stored session entries.
+- Memory used and counts of evicted/expired entries.
+- Size distribution of session attributes.
+- Session lifetime and renewal frequency.
+- Serialization/deserialization errors.
+- Cleanup status and event listeners if the integration provides lifecycle events.
 
-Không giả định entry bị xóa đúng vào mili giây TTL về 0. Expiration có thể chạy bất đồng bộ. Khi cần hành động nghiệp vụ quan trọng lúc session hết hạn, thiết kế listener idempotent và cơ chế đối soát; không dựa vào thời điểm entry biến mất để đảm bảo exactly-once.
+Do not assume an entry is deleted at the exact millisecond TTL reaches 0. Expiration can run asynchronously. When critical business actions are needed upon session expiration, design idempotent listeners and reconciliation mechanisms; do not rely on entry disappearance timing for exactly-once guarantees.
 
-## 9. Serialization và tương thích rolling deployment
+## 9. Serialization and rolling deployment compatibility
 
-Session attributes có thể được lưu dưới dạng object. Khi member Hazelcast hoặc application node trao đổi dữ liệu, chúng phải hiểu định dạng serialization và class tương ứng. Nếu một node ghi object theo class version mới trong khi node khác vẫn chạy code cũ không đọc được, request có thể lỗi khi khôi phục session.
+Session attributes can be stored as objects. When Hazelcast members or application nodes exchange data, they must understand the serialization format and corresponding classes. If one node writes an object using a new class version while another node still runs old code unable to read it, requests can fail when restoring the session.
 
-Nguyên tắc thiết kế:
+Design principles:
 
-- Ưu tiên kiểu dữ liệu đơn giản, nhỏ và ổn định như string, number, boolean, enum có kiểm soát và DTO rõ ràng.
-- Tránh lưu entity ORM có lazy proxy, object gắn persistence context, Spring bean, request/response object hoặc object chứa connection.
-- Nếu dùng Java serialization, hiểu rủi ro tương thích class và kiểm soát serialVersionUID; không xem Java serialization là định dạng bền vững cho mọi lần nâng cấp.
-- Với Hazelcast serialization chuyên dụng, chọn serializer có schema/versioning rõ ràng và cấu hình giống nhau trên các member/client cần giải mã.
-- Khi rolling deployment, bảo đảm phiên bản cũ và mới đọc được dữ liệu session do nhau ghi trong thời gian cùng chạy.
-- Không đổi class package, tên field hoặc định dạng session attribute đột ngột nếu session cũ vẫn còn hiệu lực.
+- Prefer simple, small, and stable types such as strings, numbers, booleans, controlled enums, and well-defined DTOs.
+- Avoid storing ORM entities with lazy proxies, objects attached to a persistence context, Spring beans, request/response objects, or objects holding connections.
+- If using Java serialization, understand class compatibility risks and control serialVersionUID; do not treat Java serialization as a durable format across arbitrary upgrades.
+- With dedicated Hazelcast serialization, choose a serializer with explicit schema/versioning and apply identical configuration on all members/clients that need to decode it.
+- During rolling deployments, ensure old and new versions can read session data written by each other while running concurrently.
+- Do not abruptly change class packages, field names, or session attribute formats while old sessions remain active.
 
-Một chiến lược an toàn là lưu ID hoặc trạng thái tối thiểu trong session, còn dữ liệu nghiệp vụ nằm trong database. Khi cần đổi cấu trúc session, có thể đọc cả định dạng cũ và mới trong giai đoạn chuyển tiếp, sau đó ngừng ghi định dạng cũ khi toàn bộ node đã nâng cấp.
+A safe strategy is storing only IDs or minimal state in the session while keeping business data in a database. When changing session structure is necessary, support reading both old and new formats during the transition period, then stop writing the old format once all nodes are upgraded.
 
-## 10. Availability, backup và split-brain
+## 10. Availability, backups, and split-brain
 
-Hazelcast là hệ thống phân tán; cần chuẩn bị cho member failure, network partition, rolling restart và cluster merge. Backup count có thể giúp dữ liệu partition được phục vụ khi member chính mất, nhưng kết quả phụ thuộc cấu hình backup, thời điểm replication và loại failure.
+Hazelcast is a distributed system; prepare for member failures, network partitions, rolling restarts, and cluster merges. Backup count can keep partition data available when a primary member is lost, though results depend on backup configuration, replication timing, and failure type.
 
-Các điểm cần quyết định:
+Decisions to make:
 
-- Số member tối thiểu để phân phối partition và backup.
-- Backup count phù hợp với mức độ mất session có thể chấp nhận.
-- Chính sách khi cluster không đủ member hoặc không truy cập được.
-- Split-brain protection và merge policy theo topology, phiên bản Hazelcast và yêu cầu session.
-- Có cần persistence hoặc backup dữ liệu theo edition/capability Hazelcast đang sử dụng không.
-- Ứng dụng phản hồi thế nào khi session store tạm thời không khả dụng.
+- Minimum number of members for distributing partitions and backups.
+- Backup count aligned with acceptable session loss tolerance.
+- Policy when the cluster lacks enough members or becomes unreachable.
+- Split-brain protection and merge policy based on topology, Hazelcast version, and session requirements.
+- Whether persistence or data backup is needed based on the Hazelcast edition/capabilities in use.
+- How the application responds when the session store is temporarily unavailable.
 
-Session thường có thể chấp nhận mất trong một số sự cố nếu người dùng chỉ cần đăng nhập lại; dữ liệu nghiệp vụ thì không. Không dùng session map làm nguồn lưu duy nhất cho đơn hàng, thanh toán hoặc dữ liệu cần durability cao.
+Sessions can often tolerate loss during certain outages if users only need to log in again; business data cannot. Never use the session map as the sole store for orders, payments, or data requiring high durability.
 
-Khi cluster tách mạng thành hai nhóm, mỗi nhóm có thể có góc nhìn khác nhau về dữ liệu. Khi merge, policy quyết định cách xử lý xung đột map entry. Không giả định mọi cập nhật session tự hợp nhất theo ý nghiệp vụ. Kiểm thử split-brain/merge theo topology được hỗ trợ và chọn policy có hành vi rõ ràng.
+When a cluster splits across a network partition into two groups, each group may develop a different view of the data. Upon merge, the merge policy determines how map entry conflicts are resolved. Do not assume session updates automatically merge according to business intent. Test split-brain/merge under supported topologies and pick a policy with clear behavior.
 
-Nếu cluster hoàn toàn không khả dụng, request cần đọc hoặc ghi session có thể thất bại. Không tự động chuyển từng application instance sang map cục bộ như fallback, vì điều đó tạo nhiều nguồn session không đồng bộ. Xác định timeout, lỗi HTTP phù hợp, retry có giới hạn và kế hoạch phục hồi cluster.
+If the cluster is completely unavailable, requests needing to read or write sessions may fail. Do not automatically fall back to a local map on each application instance, because that creates multiple unsynchronized session sources. Define timeouts, appropriate HTTP errors, bounded retries, and a cluster recovery plan.
 
-## 11. Bảo mật Hazelcast cluster
+## 11. Securing the Hazelcast cluster
 
-Session map chứa dữ liệu liên quan đến phiên xác thực. Người có quyền đọc map có thể lấy session attributes và có thể tìm được session ID tùy integration. Bảo vệ cluster tương đương bảo vệ một kho credential:
+The session map holds data tied to authenticated sessions. Anyone permitted to read the map can extract session attributes and potentially obtain session IDs depending on the integration. Securing the cluster is equivalent to securing a credential store:
 
-- Chỉ mở member/client port trong mạng riêng và giới hạn nguồn truy cập.
-- Dùng TLS giữa client và member, cũng như giữa các member khi yêu cầu.
-- Bật authentication/identity cho client theo khả năng Hazelcast version/edition.
-- Tạo quyền tối thiểu cho map session; không cho client không liên quan đọc toàn bộ map.
-- Bảo vệ cluster name, credential, certificate và secret bằng secret manager.
-- Không bật Management Center hoặc endpoint quản trị ra Internet.
-- Che session ID, cookie và session attributes trong log, tracing và công cụ giám sát.
-- Cập nhật Hazelcast và Spring Session theo bản vá bảo mật được hỗ trợ.
+- Open member/client ports only on private networks and restrict access sources.
+- Use TLS between clients and members, as well as between members when required.
+- Enable client authentication/identity according to Hazelcast version/edition capabilities.
+- Enforce least-privilege permissions on the session map; prevent unrelated clients from reading all maps.
+- Protect cluster names, credentials, certificates, and secrets using a secret manager.
+- Never expose Management Center or administrative endpoints to the public internet.
+- Mask session IDs, cookies, and session attributes in logs, tracing, and monitoring tools.
+- Keep Hazelcast and Spring Session updated with supported security patches.
 
-Không xem cluster name hoặc địa chỉ IP nội bộ là cơ chế xác thực. Network segmentation cần đi cùng authentication và TLS.
+Do not treat cluster names or internal IP addresses as authentication mechanisms. Network segmentation must be paired with authentication and TLS.
 
-## 12. Triển khai và vận hành nhiều instance
+## 12. Deploying and operating multiple instances
 
-Trước khi đưa vào production, xác định rõ topology và vòng đời.
+Before going to production, clearly define the topology and lifecycle.
 
-**Với embedded:**
+**With embedded:**
 
-- Mỗi application instance khởi tạo đúng một Hazelcast member.
-- Tất cả member có cluster name và discovery config giống nhau.
-- Cấu hình heap đủ cho cả ứng dụng và partition/backup session.
-- Rolling deployment cần theo dõi member join/leave và partition migration.
-- Không để dev instance vô tình tham gia production cluster.
+- Each application instance starts exactly one Hazelcast member.
+- All members share identical cluster names and discovery configurations.
+- Allocate sufficient heap for both the application and session partitions/backups.
+- Rolling deployments must monitor member join/leave events and partition migrations.
+- Prevent development instances from accidentally joining the production cluster.
 
-**Với client-server:**
+**With client-server:**
 
-- Cluster Hazelcast được triển khai và scale độc lập.
-- Ứng dụng khởi tạo Hazelcast client, không khởi tạo member.
-- Client dùng đúng cluster name và danh sách endpoint/service discovery.
-- Cấu hình connection timeout, retry, TLS, authentication và lifecycle shutdown.
-- Theo dõi số client, connection, request queue và tải trên member.
+- The Hazelcast cluster is deployed and scaled independently.
+- Applications initialize a Hazelcast client, not a member.
+- Clients use the exact cluster name and endpoint/service discovery list.
+- Configure connection timeouts, retries, TLS, authentication, and graceful shutdown.
+- Monitor client counts, connections, request queues, and member load.
 
-Trong cả hai mô hình:
+In both models:
 
-- Mọi application instance dùng cùng cluster và cùng map/session configuration.
-- Mọi node dùng phiên bản tương thích và serialization config giống nhau.
-- Cookie name, path, domain, SameSite và session timeout phải thống nhất.
-- Session map không bị chia namespace ngoài ý muốn giữa các phiên bản ứng dụng.
-- Có runbook cho cluster unavailable, member loss, client reconnect và session loss.
+- All application instances use the same cluster and the same map/session configuration.
+- All nodes run compatible versions and identical serialization configurations.
+- Cookie name, path, domain, SameSite, and session timeout must be consistent.
+- The session map is not unintentionally shared across incompatible application versions without namespace isolation.
+- Maintain runbooks for cluster unavailability, member loss, client reconnects, and session loss.
 
-## 13. Kiểm thử topology và hành vi session
+## 13. Testing topology and session behavior
 
-Kiểm thử chỉ chạy một instance local không chứng minh cluster hoạt động đúng. Nên có integration test với ít nhất hai application instance và Hazelcast member/client theo topology dự kiến.
+Testing a single local instance does not prove the cluster works properly. Run integration tests with at least two application instances and Hazelcast members/clients matching the intended topology.
 
-Các kịch bản cần có:
+Scenarios to cover:
 
-1. Tạo session qua instance A, lưu cookie và marker test.
-2. Gửi cookie đó đến instance B, xác nhận B đọc được cùng marker.
-3. Cập nhật thuộc tính qua B rồi đọc lại qua A.
-4. Logout qua A, sau đó dùng cookie cũ gọi B và xác nhận session không còn hợp lệ.
-5. Để session không hoạt động vượt idle timeout và xác minh hết hạn.
-6. Dừng một Hazelcast member và kiểm tra session có còn truy cập được theo backup policy.
-7. Restart một application instance trong embedded mode và quan sát member leave/join, partition migration.
-8. Restart application client trong client-server mode và xác nhận client reconnect tới cluster.
-9. Thử rolling deployment với hai phiên bản ứng dụng và session attribute tương thích.
-10. Thử dữ liệu serialization không tương thích trong môi trường test để xác nhận lỗi được phát hiện và log không lộ session ID.
-11. Mô phỏng Hazelcast cluster unavailable để xác nhận timeout và cách ứng dụng phản hồi.
+1. Create a session via instance A, capturing the cookie and a test marker.
+2. Send that cookie to instance B, confirming B reads the same marker.
+3. Update attributes via B, then read them back via A.
+4. Log out via A, then call B with the old cookie and confirm the session is no longer valid.
+5. Let the session sit idle past the idle timeout and verify expiration.
+6. Stop one Hazelcast member and verify whether sessions remain accessible per the backup policy.
+7. Restart an application instance in embedded mode and observe member leave/join and partition migration.
+8. Restart an application client in client-server mode and confirm the client reconnects to the cluster.
+9. Test a rolling deployment with two application versions and compatible session attributes.
+10. Test incompatible serialization data in a test environment to verify errors are detected and logs do not leak session IDs.
+11. Simulate an unavailable Hazelcast cluster to verify timeouts and application response handling.
 
-Dùng Hazelcast cluster test riêng hoặc giải pháp test tương ứng phiên bản Hazelcast. Không dùng chung cluster production cho test. Với test đa instance, bảo đảm request thực sự đến hai tiến trình khác nhau thay vì để sticky session luôn đưa request về cùng node.
+Use a dedicated test Hazelcast cluster or a testing solution matching your Hazelcast version. Never share the production cluster for testing. For multi-instance tests, ensure requests genuinely hit two separate processes rather than letting sticky sessions route everything to the same node.
 
-## 14. Chẩn đoán lỗi phổ biến
+## 14. Common failure diagnostics
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | What to check |
 | --- | --- | --- |
-| A tạo session nhưng B không đọc được | Hai member/client vào hai cluster khác nhau; cluster name hoặc discovery sai | So sánh cluster name, member list, discovery và map name |
-| Mỗi app instance có session riêng | Mỗi tiến trình khởi tạo cluster đơn member do discovery không hoạt động | Kiểm tra cluster membership và network policy |
-| Ứng dụng không khởi động | Hazelcast member/client không kết nối hoặc annotation/dependency không tương thích | Kiểm tra version, bean HazelcastInstance, startup log |
-| Session mất khi restart app | Embedded cluster không còn member/backup hoặc dữ liệu không persistent | Kiểm tra backup topology và persistence capability |
-| Session bị mất sớm | Map TTL/eviction ngắn hơn session timeout | Kiểm tra MapConfig, eviction và repository expiration |
-| Lỗi deserialize khi rolling deploy | Class/serializer không tương thích giữa phiên bản | Kiểm tra session attributes và serializer version |
-| Request tăng độ trễ | Cluster network, partition migration, member GC hoặc client retry | Theo dõi latency, GC, queue, connection và cluster events |
-| Client liên tục reconnect | DNS, firewall, TLS, authentication hoặc cluster endpoint sai | Kiểm tra endpoint, certificate, credentials và timeout |
+| A creates a session but B cannot read it | Two members/clients joined different clusters; wrong cluster name or discovery | Compare cluster name, member list, discovery, and map name |
+| Every app instance has isolated sessions | Each process started a single-member cluster because discovery failed | Check cluster membership and network policies |
+| Application fails to start | Hazelcast member/client cannot connect or incompatible annotations/dependencies | Check versions, HazelcastInstance bean, and startup logs |
+| Sessions lost on app restart | Embedded cluster lost remaining members/backups or data is non-persistent | Check backup topology and persistence capability |
+| Sessions disappear early | Map TTL/eviction is shorter than session timeout | Check MapConfig, eviction, and repository expiration |
+| Deserialization errors during rolling deploy | Incompatible classes/serializers across versions | Check session attributes and serializer versions |
+| Request latency spikes | Cluster networking, partition migration, member GC, or client retries | Monitor latency, GC, queues, connections, and cluster events |
+| Client repeatedly reconnects | Wrong DNS, firewall, TLS, authentication, or cluster endpoints | Check endpoints, certificates, credentials, and timeouts |
 
-Khi chẩn đoán, ghi cluster health, member count, map size và correlation ID. Không ghi session ID, cookie hoặc nội dung session vào log. Tránh xóa map hoặc sửa entry nội bộ bằng tay khi chưa xác định ảnh hưởng đến tất cả instance.
+When diagnosing, log cluster health, member count, map size, and correlation IDs. Never log session IDs, cookies, or session contents. Avoid manually clearing maps or editing internal entries without assessing the impact on all instances.
 
-## 15. Các lỗi thiết kế thường gặp
+## 15. Common design mistakes
 
-- **Khởi tạo member trong mọi ứng dụng dù muốn client-server:** làm ứng dụng vô tình gia nhập cluster và tiêu thụ tài nguyên member.
-- **Tắt multicast nhưng quên discovery khác:** mỗi node có thể tạo cluster riêng.
-- **Dùng cluster name khác nhau giữa các node:** client hoặc member không kết nối được cluster mong muốn.
-- **Không cấu hình backup:** mất member có thể làm mất partition session đang giữ.
-- **Đặt map TTL quá ngắn:** Hazelcast xóa session trước idle timeout của Spring Session.
-- **Bật eviction không hiểu tác động:** session còn hạn vẫn có thể bị loại khỏi map khi thiếu memory.
-- **Lưu object không tương thích:** rolling deployment làm node cũ không deserialize được session mới.
-- **Coi backup trong memory là backup bền vững:** toàn cluster restart hoặc mất dữ liệu vẫn có thể làm mất phiên.
-- **Mở cluster port công khai:** tăng nguy cơ truy cập trái phép vào dữ liệu session.
-- **Chỉ test một node:** không phát hiện discovery sai hoặc session không chia sẻ giữa instance.
+- **Starting a member in every application when client-server was intended:** causes applications to join the cluster unintentionally and consume member resources.
+- **Disabling multicast but forgetting alternative discovery:** each node can form its own isolated cluster.
+- **Using different cluster names across nodes:** clients or members fail to connect to the intended cluster.
+- **Configuring zero backups:** losing a member can lose the session partitions it held.
+- **Setting map TTL too short:** Hazelcast deletes sessions before Spring Session's idle timeout expires.
+- **Enabling eviction without understanding its impact:** valid sessions can still be evicted from the map under memory pressure.
+- **Storing incompatible objects:** rolling deployments prevent older nodes from deserializing newer sessions.
+- **Treating in-memory backups as durable backups:** a full cluster restart or data loss can still wipe out sessions.
+- **Exposing cluster ports publicly:** increases risk of unauthorized access to session data.
+- **Testing only a single node:** misses broken discovery or sessions not shared across instances.
 
-## 16. Checklist chọn topology và triển khai
+## 16. Topology selection and deployment checklist
 
-Trước khi phát hành, xác nhận:
+Before releasing, confirm:
 
-- [ ] Đã chọn embedded/member hoặc client-server dựa trên cách scale và vận hành.
-- [ ] Spring Session integration và Hazelcast version tương thích.
-- [ ] Mỗi ứng dụng dùng đúng một HazelcastInstance phù hợp topology.
-- [ ] Embedded member có discovery hoạt động; client-server có endpoint và cluster name chính xác.
-- [ ] Tất cả node dùng cùng cluster name, map name và cấu hình session.
-- [ ] TTL/eviction của map không xung đột với idle timeout của Spring Session.
-- [ ] Backup count và chính sách persistence phù hợp mức mất session chấp nhận được.
-- [ ] Session attributes có serialization ổn định qua rolling deployment.
-- [ ] TLS, authentication, network segmentation và quyền map được cấu hình.
-- [ ] Đã kiểm thử hai application instance đọc/ghi cùng một session.
-- [ ] Đã kiểm thử member/client restart, cluster unavailable và session expiration.
-- [ ] Có monitoring cho member health, client connection, map size, memory, backup và serialization errors.
+- [ ] Embedded/member or client-server has been chosen based on scaling and operational needs.
+- [ ] Spring Session integration and Hazelcast versions are compatible.
+- [ ] Each application uses exactly one HazelcastInstance matching the topology.
+- [ ] Embedded members have working discovery; client-server has accurate endpoints and cluster names.
+- [ ] All nodes use the same cluster name, map name, and session configuration.
+- [ ] Map TTL/eviction settings do not conflict with Spring Session's idle timeout.
+- [ ] Backup count and persistence policy match acceptable session loss tolerance.
+- [ ] Session attributes maintain stable serialization across rolling deployments.
+- [ ] TLS, authentication, network segmentation, and map permissions are configured.
+- [ ] Two application instances have been tested reading/writing the same session.
+- [ ] Member/client restarts, cluster unavailability, and session expiration have been tested.
+- [ ] Monitoring is in place for member health, client connections, map size, memory, backups, and serialization errors.
 
-## 17. Tự kiểm tra kiến thức
+## 17. Self-check questions
 
-Bạn đã hiểu bài học nếu có thể trả lời:
+You have mastered this lesson if you can answer:
 
-- Hazelcast embedded khác client-server ở vị trí member và cách phân phối tài nguyên như thế nào?
-- Vì sao ứng dụng client-server không nên khởi tạo một member mới trong mỗi JVM?
-- HazelcastInstance được Spring Session dùng để làm gì?
-- Vì sao tắt multicast mà không cấu hình discovery thay thế có thể tạo nhiều cluster riêng?
-- Map TTL và eviction có thể làm session hết hạn sớm như thế nào?
-- Backup count khác persistence/backup bền vững ở điểm nào?
-- Vì sao session attributes cần tương thích serialization trong rolling deployment?
-- Cần kiểm thử những tình huống nào để chứng minh nhiều instance dùng cùng Hazelcast cluster?
+- How does embedded Hazelcast differ from client-server in member placement and resource distribution?
+- Why should a client-server application avoid starting a new member inside every JVM?
+- What does Spring Session use HazelcastInstance for?
+- Why can disabling multicast without configuring alternative discovery create multiple separate clusters?
+- How can map TTL and eviction cause sessions to expire prematurely?
+- How does backup count differ from durable persistence/backups?
+- Why must session attributes remain serialization-compatible during rolling deployments?
+- Which scenarios must be tested to prove multiple instances share the same Hazelcast cluster?
 
-Hazelcast có thể cung cấp kho session dùng chung cho Spring Session theo cả topology embedded và client-server. Embedded giúp bắt đầu đơn giản nhưng ghép vòng đời ứng dụng với cluster; client-server tách workload và cho phép scale độc lập nhưng cần vận hành hạ tầng Hazelcast riêng. Dù chọn mô hình nào, cần cấu hình discovery, map TTL, backup, serialization, network security và kiểm thử qua nhiều instance để bảo đảm session được chia sẻ và có hành vi rõ ràng khi node hoặc cluster gặp sự cố.
+Hazelcast can provide a shared session store for Spring Session in both embedded and client-server topologies. Embedded makes starting simple but couples the application lifecycle to the cluster; client-server separates workloads and enables independent scaling, at the cost of operating dedicated Hazelcast infrastructure. Whichever model you choose, configure discovery, map TTL, backups, serialization, and network security properly, and test across multiple instances to ensure sessions are shared and behave predictably during node or cluster failures.

@@ -1,19 +1,19 @@
 # Relation collection
 
-Trong hypermedia, một tài nguyên có thể cần chỉ ra collection mà nó thuộc về, còn collection có thể công bố các tài nguyên thành viên. IANA đăng ký hai link relation `collection` và `item` để diễn đạt hai chiều liên kết này. Relation `collection` cho biết đích của link là một tài nguyên đại diện cho collection; relation `item` cho biết đích là một thành viên của collection được biểu diễn bởi tài nguyên chứa link.
+In hypermedia, a resource may need to indicate the collection it belongs to, and a collection may advertise its member resources. IANA registers two link relations, `collection` and `item`, to express these two link directions. The `collection` relation indicates that the link target is a resource representing a collection; the `item` relation indicates that the target is a member of the collection represented by the resource containing the link.
 
-Spring HATEOAS cung cấp `IanaLinkRelations.COLLECTION` và `IanaLinkRelations.ITEM` để tạo các link này mà không phải tự gõ tên relation. Khi serialize HAL, chúng xuất hiện trong `_links`. Cần phân biệt link relation IANA `collection`/`item` với relation dùng làm khóa `_embedded`, chẳng hạn `orders`, do `@Relation` hoặc `LinkRelationProvider` xác định.
+Spring HATEOAS provides `IanaLinkRelations.COLLECTION` and `IanaLinkRelations.ITEM` to create these links without typing relation names manually. When serialized as HAL, they appear in `_links`. Be sure to distinguish the IANA link relations `collection`/`item` from the relation used as the `_embedded` key, such as `orders`, determined by `@Relation` or `LinkRelationProvider`.
 
-## Ý nghĩa của collection trong IANA registry
+## Meaning of collection in the IANA registry
 
-`collection` và `item` được định nghĩa trong RFC 6573, *The Item and Collection Link Relations*. Chúng là link relation chuẩn được đăng ký trong IANA Link Relation Type Registry.
+`collection` and `item` are defined in RFC 6573, *The Item and Collection Link Relations*. They are standard link relations registered in the IANA Link Relation Type Registry.
 
-| Relation | Ý nghĩa | Hướng liên kết thường gặp |
+| Relation | Meaning | Common link direction |
 | --- | --- | --- |
-| `collection` | Target IRI trỏ đến resource đại diện cho một collection. | Từ một resource đến collection liên quan, thường là collection chứa item đó. |
-| `item` | Target IRI trỏ đến resource là thành viên của collection được biểu diễn bởi context IRI. | Từ collection đến từng item thành viên. |
+| `collection` | Target IRI points to a resource representing a collection. | From a resource to a related collection, typically the collection containing that item. |
+| `item` | Target IRI points to a resource that is a member of the collection represented by the context IRI. | From a collection to each member item. |
 
-Ví dụ một đơn hàng riêng lẻ có thể liên kết đến collection đơn hàng:
+For example, an individual order can link to the order collection:
 
 ```http
 GET /api/orders/o-42 HTTP/1.1
@@ -29,9 +29,9 @@ Link: </api/orders>; rel="collection"
 }
 ```
 
-Trong response trên, context là representation của `/api/orders/o-42`; target của relation `collection` là `/api/orders`, resource đại diện cho tập hợp đơn hàng. Relation chỉ khẳng định target là collection; việc collection đó có chứa context resource hay không cần được xác định bởi semantics của API.
+In the response above, the context is the representation of `/api/orders/o-42`; the target of the `collection` relation is `/api/orders`, the resource representing the set of orders. The relation only asserts that the target is a collection; whether that collection contains the context resource is determined by the API's semantics.
 
-Ở chiều ngược lại, collection có thể liên kết đến từng item:
+In the opposite direction, a collection can link to each item:
 
 ```http
 GET /api/orders HTTP/1.1
@@ -47,23 +47,23 @@ Link: </api/orders/o-43>; rel="item"
 }
 ```
 
-Ở đây, context là collection `/api/orders`; mỗi target `item` là một resource thành viên. Một collection có thể có nhiều link cùng relation `item`.
+Here, the context is the `/api/orders` collection; each `item` target is a member resource. A collection can have multiple links with the `item` relation.
 
-## Phân biệt collection với self, up và các relation khác
+## Distinguishing collection from self, up, and other relations
 
-Các relation này có ý nghĩa riêng, dù chúng có thể cùng xuất hiện trên một representation:
+These relations have distinct meanings, even though they may appear together on a single representation:
 
-| Relation | Ý nghĩa | Ví dụ |
+| Relation | Meaning | Example |
 | --- | --- | --- |
-| `self` | URI định danh chính representation hiện tại. | Order `o-42` tự liên kết đến `/api/orders/o-42`. |
-| `collection` | URI của resource đại diện cho collection. | Order `o-42` liên kết đến `/api/orders`. |
-| `item` | URI của một member trong collection. | Collection orders liên kết đến `/api/orders/o-42`. |
-| `up` | URI của resource cấp trên trong cấu trúc phân cấp. | Item lồng trong order liên kết lên order cha. |
-| `next` / `prev` | URI của trang kế tiếp hoặc trang trước trong điều hướng phân trang. | Trang 0 liên kết `next` đến trang 1. |
+| `self` | URI identifying the current representation itself. | Order `o-42` links to itself at `/api/orders/o-42`. |
+| `collection` | URI of a resource representing a collection. | Order `o-42` links to `/api/orders`. |
+| `item` | URI of a member within a collection. | The orders collection links to `/api/orders/o-42`. |
+| `up` | URI of a parent resource in a hierarchy. | A nested line item within an order links up to the parent order. |
+| `next` / `prev` | URI of the next or previous page in paginated navigation. | Page 0 links with `next` to page 1. |
 
-Không thay `collection` bằng `up` chỉ vì collection nằm ở cấp trên trong URL. `up` biểu diễn quan hệ phân cấp; `collection` xác định target là resource collection theo semantics của RFC 6573. Tương tự, `next` không phải link đến collection nói chung mà là link điều hướng đến trang kế tiếp.
+Do not replace `collection` with `up` merely because the collection sits higher in the URL path. `up` expresses a hierarchical relationship; `collection` identifies the target as a collection resource according to RFC 6573 semantics. Similarly, `next` is not a link to a collection in general, but a navigation link to the next page.
 
-Một resource có thể có cả `self` và `collection`:
+A resource can have both `self` and `collection`:
 
 ```json
 {
@@ -79,11 +79,11 @@ Một resource có thể có cả `self` và `collection`:
 }
 ```
 
-`self` giúp client nhận diện URI của order; `collection` cho client biết nơi có resource collection liên quan. Client có thể theo link này mà không phải tự suy ra `/api/orders` từ URI item.
+`self` helps the client identify the order's URI; `collection` tells the client where the related collection resource resides. The client can follow this link instead of deriving `/api/orders` from the item URI.
 
-## Relation collection trong HAL
+## The collection relation in HAL
 
-Trong HAL, link relation được đặt dưới `_links`. Một order có thể công bố `collection` như sau:
+In HAL, link relations are placed under `_links`. An order can advertise `collection` as follows:
 
 ```json
 {
@@ -100,7 +100,7 @@ Trong HAL, link relation được đặt dưới `_links`. Một order có thể
 }
 ```
 
-Collection có thể công bố các link `item`:
+A collection can advertise `item` links:
 
 ```json
 {
@@ -120,17 +120,17 @@ Collection có thể công bố các link `item`:
 }
 ```
 
-HAL cho phép một relation có nhiều link; khi có nhiều target cùng relation, giá trị của relation được serialize thành mảng link. Tuy nhiên, không bắt buộc collection phải công bố mọi item bằng `_links.item` nếu các item đã được nhúng trong `_embedded` và có link riêng. Hãy chọn cách biểu diễn phù hợp với kích thước collection và nhu cầu điều hướng của client.
+HAL allows a relation to have multiple links; when multiple targets share the same relation, the relation value is serialized as an array of links. However, a collection is not required to advertise every item via `_links.item` if the items are already embedded in `_embedded` with their own links. Choose the representation style that fits the collection size and the client's navigation needs.
 
-## Phân biệt IANA item link với embedded relation
+## Distinguishing IANA item links from embedded relations
 
-Đây là điểm dễ nhầm khi dùng Spring HATEOAS:
+This is a common point of confusion when using Spring HATEOAS:
 
-- `IanaLinkRelations.ITEM` là link relation trong `_links`, có nghĩa target là một member của collection hiện tại.
-- `@Relation(itemRelation = "order", collectionRelation = "orders")` đặt tên cho embedded item và collection trong `_embedded`.
-- `_embedded.orders` là một mảng representation được nhúng; tên `orders` không tự động trở thành IANA relation `item`.
+- `IanaLinkRelations.ITEM` is a link relation in `_links`, meaning the target is a member of the current collection.
+- `@Relation(itemRelation = "order", collectionRelation = "orders")` names the embedded item and collection keys in `_embedded`.
+- `_embedded.orders` is an array of embedded representations; the name `orders` does not automatically become the IANA `item` relation.
 
-Ví dụ một collection HAL có thể có cả hai cấu trúc:
+For example, a HAL collection can contain both structures:
 
 ```json
 {
@@ -162,11 +162,11 @@ Ví dụ một collection HAL có thể có cả hai cấu trúc:
 }
 ```
 
-Trong nhiều API, chỉ `_embedded.orders` cùng self link của từng item đã đủ để client duyệt collection. Các link `item` tường minh có thể hữu ích cho client chỉ muốn khám phá URI thành viên mà không cần đọc embedded payload. Không nên thêm cả hai một cách máy móc nếu chúng không đem lại lợi ích cho client.
+In many APIs, `_embedded.orders` together with each item's `self` link is sufficient for clients to browse the collection. Explicit `item` links can be useful for clients that only want to discover member URIs without reading embedded payloads. Do not add both mechanically if they provide no benefit to clients.
 
-## Dùng IanaLinkRelations trong Spring HATEOAS
+## Using IanaLinkRelations in Spring HATEOAS
 
-Spring HATEOAS cung cấp `IanaLinkRelations` trong package `org.springframework.hateoas`. Dùng các hằng chuẩn giúp tránh lỗi chính tả và làm rõ ý nghĩa relation trong code:
+Spring HATEOAS provides `IanaLinkRelations` in the `org.springframework.hateoas` package. Using standard constants prevents typos and makes the relation semantics explicit in code:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -182,15 +182,15 @@ Link itemLink = linkTo(methodOn(OrderController.class)
         .one(order.getId())).withRel(IanaLinkRelations.ITEM);
 ```
 
-`methodOn(...)` mô tả mapping của controller để Spring HATEOAS tạo URI theo route đang khai báo. Nó không gọi endpoint thật. `withRel(...)` gắn relation IANA vào link; serializer HAL đưa link vào `_links`.
+`methodOn(...)` describes the controller mapping so Spring HATEOAS can build the URI from the declared route. It does not invoke the actual endpoint. `withRel(...)` attaches the IANA relation to the link; the HAL serializer places the link under `_links`.
 
-Không nên viết `withRel("orders")` rồi cho rằng đó là relation IANA `collection`. `orders` có thể là một relation mở rộng theo hợp đồng API hoặc là collection relation của embedded model, còn relation chuẩn IANA là token `collection`.
+Do not write `withRel("orders")` and assume it is the IANA `collection` relation. `orders` may be an extension relation defined by the API contract or the collection relation for an embedded model, whereas the standard IANA relation is the token `collection`.
 
-## Công bố collection và item links trong CollectionModel
+## Advertising collection and item links in CollectionModel
 
-`CollectionModel<T>` biểu diễn một collection resource trong Spring HATEOAS. Các item có thể là `RepresentationModel` riêng, mỗi item có self link; collection có self link và có thể thêm các link `item` tường minh.
+`CollectionModel<T>` represents a collection resource in Spring HATEOAS. Items can be individual `RepresentationModel` instances, each with a `self` link; the collection has a `self` link and can optionally include explicit `item` links.
 
-Khai báo model cho một order:
+Declaring the model for an order:
 
 ```java
 import java.util.UUID;
@@ -219,7 +219,7 @@ public class OrderResource extends RepresentationModel<OrderResource> {
 }
 ```
 
-Assembler cho item thêm self link và link về collection:
+The item assembler adds a `self` link and a link to the collection:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -245,7 +245,7 @@ class OrderResourceAssembler {
 }
 ```
 
-Controller tạo collection model:
+Controller creating the collection model:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -290,29 +290,29 @@ class OrderController {
 }
 ```
 
-Ví dụ trên chủ động thêm một link `item` cho mỗi item dựa trên self link của resource. Với collection lớn hoặc đã phân trang, việc lặp và công bố mọi item link có thể làm response nặng; thường chỉ cần `_embedded.orders` với self link trên từng embedded resource, hoặc dùng link phân trang. `Order`, `OrderService` và truy vấn `findAll()` là thành phần domain của ứng dụng.
+The example above explicitly adds an `item` link for each item based on the resource's `self` link. For large or paginated collections, looping and advertising every `item` link can bloat the response; usually `_embedded.orders` with a `self` link on each embedded resource, or pagination links, is enough. `Order`, `OrderService`, and the `findAll()` query are domain components of the application.
 
-Nếu chỉ cần `CollectionModel` với embedded item, không cần thêm `_links.item` cho mọi item. `@Relation` xác định khóa `_embedded.orders`; `IanaLinkRelations.ITEM` chỉ cần dùng khi muốn công bố quan hệ link chuẩn đó một cách tường minh.
+If you only need a `CollectionModel` with embedded items, you do not need to add `_links.item` for every item. `@Relation` determines the `_embedded.orders` key; `IanaLinkRelations.ITEM` is only needed when you want to explicitly advertise that standard link relationship.
 
-## Collection trong API phân trang
+## Collection in paginated APIs
 
-Collection lớn thường được chia thành nhiều trang. Trong trường hợp đó, resource trang có thể có:
+Large collections are typically divided into pages. In that case, a page resource can include:
 
-- `self`: URI của trang hiện tại.
-- `first` và `last`: trang đầu và cuối nếu API cung cấp.
-- `prev` và `next`: trang liền trước và kế tiếp khi tồn tại.
-- `collection`: link đến resource collection tổng thể nếu API có một collection URI riêng.
-- `_embedded.orders`: các item thuộc trang hiện tại.
+- `self`: URI of the current page.
+- `first` and `last`: first and last pages if provided by the API.
+- `prev` and `next`: previous and next pages when they exist.
+- `collection`: link to the overall collection resource if the API defines a separate collection URI.
+- `_embedded.orders`: items belonging to the current page.
 
-Không dùng `item` để thay `next`. `item` dẫn đến một thành viên của collection; `next` dẫn đến một trang khác. Nếu client cần mở một order cụ thể, theo link `item` hoặc self link của embedded order. Nếu cần tiếp tục duyệt trang, theo `next`.
+Do not use `item` in place of `next`. `item` leads to a member of the collection; `next` leads to another page. If the client needs to open a specific order, it follows the `item` link or the embedded order's `self` link. If it needs to continue paging, it follows `next`.
 
-Với `PagedResourcesAssembler`, các link phân trang được tạo dựa trên `Page` và request hiện tại. Có thể bổ sung relation `collection` nếu hợp đồng của API định nghĩa một URI collection ổn định ngoài URI của trang. Không gán relation `collection` cho mọi link `self` của trang nếu điều đó làm mờ ý nghĩa của resource đích.
+With `PagedResourcesAssembler`, pagination links are generated based on the `Page` and the current request. You can add the `collection` relation if the API contract defines a stable collection URI distinct from the page URI. Do not assign the `collection` relation to every page's `self` link if doing so blurs the meaning of the target resource.
 
-## Collection relation và tiến hóa API
+## Collection relation and API evolution
 
-Relation chuẩn có lợi thế là client có thể nhận biết semantics mà không cần học một tên mở rộng riêng. Nếu một resource công bố `collection`, client hiểu target đại diện cho collection. Nếu collection công bố `item`, client hiểu target là một member.
+Standard relations have the advantage that clients can recognize their semantics without learning custom extension names. If a resource advertises `collection`, the client knows the target represents the collection. If a collection advertises `item`, the client knows the target is a member.
 
-Khi thay đổi route hoặc cấu trúc backend, server có thể giữ nguyên relation nhưng đổi `href`:
+When changing routes or backend layout, the server can keep the relation intact while changing `href`:
 
 ```json
 {
@@ -324,13 +324,13 @@ Khi thay đổi route hoặc cấu trúc backend, server có thể giữ nguyên
 }
 ```
 
-Client tiếp tục theo relation `collection` mà không cần tự tạo đường dẫn. Nếu ý nghĩa target thay đổi, hãy chọn relation phù hợp khác hoặc một relation mở rộng có định nghĩa rõ; không tái sử dụng `collection` cho một resource không đại diện collection.
+Clients continue following the `collection` relation without constructing paths themselves. If the target's meaning changes, choose another appropriate relation or a clearly defined extension relation; do not reuse `collection` for a resource that does not represent a collection.
 
-Với association domain đặc thù như `ordersForCustomer`, có thể dùng relation mở rộng nếu semantics khác với collection tổng quát. Relation mở rộng nên được tài liệu hóa, và với API công khai có thể dùng URI relation để tránh xung đột tên. Không dùng một token ngắn tùy ý rồi kỳ vọng mọi client đều hiểu ngữ nghĩa IANA.
+For domain-specific associations such as `ordersForCustomer`, an extension relation can be used if the semantics differ from a general collection. Extension relations should be documented, and for public APIs, URI-based relations can be used to avoid naming conflicts. Do not pick an arbitrary short token and expect every client to understand IANA semantics.
 
-## Kiểm thử collection và item relation
+## Testing collection and item relations
 
-MockMvc có thể xác nhận item resource công bố link về collection và collection response có self link, embedded relation ổn định:
+MockMvc can verify that an item resource advertises a link to its collection and that a collection response has a `self` link and a stable embedded relation:
 
 ```java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -375,30 +375,30 @@ class CollectionRelationTest {
 }
 ```
 
-Nếu collection có công bố link `item` tường minh, bổ sung assertion cho `$._links.item`. Khi có nhiều item cùng relation, HAL thường serialize giá trị đó thành mảng link; test cần fixture có ít nhất hai item. Nếu API chỉ dùng `_embedded.orders`, không nên ép test phải có `_links.item`.
+If the collection advertises explicit `item` links, add an assertion for `$._links.item`. When multiple items share the same relation, HAL usually serializes that value as an array of links; the test needs a fixture with at least two items. If the API only uses `_embedded.orders`, do not force the test to expect `_links.item`.
 
-Các test nên bao gồm collection rỗng, item có link `collection`, và route đích thực sự trả resource collection. Không khóa test vào hostname tuyệt đối nếu môi trường có thể chạy sau reverse proxy; kiểm tra path hoặc theo link để xác minh điều hướng.
+Tests should cover an empty collection, an item with a `collection` link, and verifying that the target route actually returns the collection resource. Do not lock tests to an absolute hostname if the environment may run behind a reverse proxy; check the path or follow the link to verify navigation.
 
-## Lỗi thường gặp
+## Common mistakes
 
-| Vấn đề | Hệ quả | Cách xử lý |
+| Issue | Consequence | Resolution |
 | --- | --- | --- |
-| Dùng `collection` cho link đến một item | Client hiểu sai kiểu resource ở target. | Chỉ dùng khi target đại diện collection. |
-| Dùng `item` cho link đến trang kế tiếp | Client nhầm trang với member của collection. | Dùng `next` cho trang kế tiếp. |
-| Nhầm `collection` với `up` | Ngữ nghĩa quan hệ bị sai khi cấu trúc URL thay đổi. | Dùng `collection` cho collection resource; `up` cho parent hierarchy. |
-| Coi `@Relation(collectionRelation = "orders")` là IANA `collection` | Nhầm khóa `_embedded` với link relation trong `_links`. | Phân biệt `orders` embedded relation và token IANA `collection`. |
-| Nghĩ `CollectionModel` tự thêm `_links.item` | Mong đợi link item dù model chỉ chứa embedded resources. | Thêm `IanaLinkRelations.ITEM` tường minh nếu hợp đồng cần. |
-| Công bố link item cho collection rất lớn | Response chứa quá nhiều link và tăng kích thước payload. | Dùng pagination và embedded item/self link hoặc chỉ công bố link cần thiết. |
+| Using `collection` for a link to a single item | Clients misinterpret the target resource type. | Only use when the target represents a collection. |
+| Using `item` for a link to the next page | Clients confuse a page with a collection member. | Use `next` for the next page. |
+| Confusing `collection` with `up` | Relationship semantics break when URL structure changes. | Use `collection` for the collection resource; `up` for the parent in a hierarchy. |
+| Treating `@Relation(collectionRelation = "orders")` as IANA `collection` | Confuses the `_embedded` key with a link relation in `_links`. | Distinguish the `orders` embedded relation from the IANA `collection` token. |
+| Assuming `CollectionModel` automatically adds `_links.item` | Expecting item links when the model only contains embedded resources. | Add `IanaLinkRelations.ITEM` explicitly if required by the contract. |
+| Advertising item links for very large collections | Responses contain too many links and inflate payload size. | Use pagination and embedded item/self links, or advertise only necessary links. |
 
-## Nguyên tắc thiết kế
+## Design principles
 
-- Dùng `collection` khi target là resource đại diện cho một collection.
-- Dùng `item` khi target là member của collection hiện tại.
-- Phân biệt hai relation này với `self`, `up`, `next` và `prev`.
-- Trong Spring HATEOAS, ưu tiên `IanaLinkRelations.COLLECTION` và `IanaLinkRelations.ITEM`.
-- Dùng `CollectionModel` cho collection representation và `@Relation` để đặt tên `_embedded` ổn định.
-- Không nhầm IANA item link trong `_links` với embedded relation trong `_embedded`.
-- Chỉ công bố link item tường minh khi client có nhu cầu; cân nhắc payload khi collection lớn.
-- Kiểm thử relation, href và khả năng theo link đến collection/member.
+- Use `collection` when the target is a resource representing a collection.
+- Use `item` when the target is a member of the current collection.
+- Distinguish these two relations from `self`, `up`, `next`, and `prev`.
+- In Spring HATEOAS, prefer `IanaLinkRelations.COLLECTION` and `IanaLinkRelations.ITEM`.
+- Use `CollectionModel` for collection representations and `@Relation` for stable `_embedded` names.
+- Do not confuse IANA `item` links in `_links` with embedded relations in `_embedded`.
+- Only advertise explicit `item` links when clients need them; consider payload size for large collections.
+- Test relations, hrefs, and link traversal to the collection and its members.
 
-Relation `collection` giúp một item công bố resource collection mà nó thuộc về; relation `item` giúp collection chỉ ra các thành viên của nó. Khi dùng đúng semantics IANA và các hằng `IanaLinkRelations` trong Spring HATEOAS, client có thể khám phá mối quan hệ giữa collection và item qua hypermedia thay vì phụ thuộc vào tên route hoặc cấu trúc URL nội bộ.
+The `collection` relation lets an item advertise the collection resource it belongs to; the `item` relation lets a collection point to its members. When using proper IANA semantics and `IanaLinkRelations` constants in Spring HATEOAS, clients can discover the relationship between collections and items through hypermedia instead of depending on route names or internal URL structures.

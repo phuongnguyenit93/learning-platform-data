@@ -1,53 +1,53 @@
-# Last-write-wins và giới hạn khi diễn giải thứ tự nghiệp vụ
+# Last-Write-Wins and Its Limits When Interpreting Business Order
 
-Apache Cassandra sử dụng **timestamp của từng mutation/cell** để giải quyết các phiên bản dữ liệu xung đột trên các replica. Cơ chế này thường được gọi là **last-write-wins (LWW)**, nhưng chữ *last* rất dễ gây hiểu lầm: Cassandra ưu tiên giá trị có **write timestamp lớn hơn**, chứ không nhất thiết ưu tiên câu lệnh **đến server cuối cùng**, được **client gửi sau cùng**, hay sự kiện **xảy ra muộn nhất trong nghiệp vụ**.
+Apache Cassandra uses the **timestamp of each mutation/cell** to resolve conflicting data versions across replicas. This mechanism is commonly called **last-write-wins (LWW)**, but the word *last* is easy to misunderstand: Cassandra favors the value with the **larger write timestamp**, not necessarily the statement that **reached the server last**, was **sent by the client last**, or represents the event that **occurred latest in business time**.
 
-Bài học thuộc chương **Timestamp và xung đột** của module **`SPRING_DATA_CASSANDRA`**. Module tập trung vào truy cập Cassandra qua entity mapping, Repository, `CassandraTemplate` và CQL; đồng thời học thiết kế bảng theo truy vấn, partition key, mức nhất quán, paging và hiệu năng trong hệ dữ liệu phân tán. Ở đây, chúng ta sẽ phân biệt cơ chế hòa giải phiên bản dữ liệu của Cassandra với **thứ tự trạng thái nghiệp vụ** như “đã giữ chỗ → đã xác nhận → đã hủy”.
+This lesson belongs to the **Timestamps and Conflicts** chapter of the **`SPRING_DATA_CASSANDRA`** module. The module focuses on accessing Cassandra via entity mapping, Repositories, `CassandraTemplate`, and CQL, as well as query-driven table design, partition keys, consistency levels, paging, and performance in a distributed data system. Here we distinguish Cassandra's data-version reconciliation mechanism from **business state ordering** such as "reserved -> confirmed -> cancelled."
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-1. Giải thích vì sao LWW so sánh **write timestamp theo microsecond**, không dựa trên thứ tự request đến.
-2. Phân biệt **write timestamp**, cột thời gian nghiệp vụ, event time, processing time và commit/acknowledgement time.
-3. Quan sát `WRITETIME`, kiểm soát `USING TIMESTAMP` và `BoundStatement.setQueryTimestamp` khi thực sự cần.
-4. Nhận biết ảnh hưởng của lệch đồng hồ, timestamp bằng nhau, ghi theo từng cột, tombstone và TTL.
-5. Hiểu vì sao tăng consistency level hoặc dùng prepared statement **không biến last-write-wins thành kiểm tra thứ tự nghiệp vụ**.
-6. Thiết kế **state machine**, LWT (`IF`), idempotency và version check khi cần bảo vệ invariant.
-7. Viết các bài kiểm tra và quy trình quan sát xung đột trên bảng Cassandra mà không phá dữ liệu thật.
+1. Explain why LWW compares **microsecond write timestamps**, rather than relying on request arrival order.
+2. Distinguish **write timestamp**, business time columns, event time, processing time, and commit/acknowledgement time.
+3. Inspect `WRITETIME`, and control `USING TIMESTAMP` and `BoundStatement.setQueryTimestamp` when genuinely needed.
+4. Recognize the effects of clock skew, equal timestamps, per-column writes, tombstones, and TTL.
+5. Understand why raising the consistency level or using prepared statements **does not turn last-write-wins into business-order enforcement**.
+6. Design **state machines**, LWT (`IF`), idempotency, and version checks when invariants must be protected.
+7. Write tests and conflict-observation procedures on Cassandra tables without corrupting real data.
 
-## 1. “Last” trong last-write-wins nghĩa là gì?
+## 1. What Does "Last" in Last-Write-Wins Mean?
 
-Trong một hệ thống chỉ có một tiến trình tuần tự, ta dễ nghĩ: request A chạy trước, request B chạy sau, vậy B thắng. Cassandra là **hệ dữ liệu phân tán**: các replica nhận mutation qua mạng, request có thể đến không đồng đều, bị retry và xuất phát từ nhiều client có đồng hồ không hoàn toàn đồng bộ.
+In a single sequential process, it is natural to think: request A runs first, request B runs second, so B wins. Cassandra is a **distributed data store**: replicas receive mutations over the network, requests can arrive unevenly, be retried, and originate from multiple clients whose clocks are not perfectly synchronized.
 
-Đối với các ô dữ liệu thông thường, Cassandra lưu **write timestamp** cùng giá trị để hòa giải các phiên bản:
+For regular data cells, Cassandra stores a **write timestamp** alongside the value to reconcile versions:
 
 ```text
-Cell status trên replica R1:
+Cell status on replica R1:
     value = "CONFIRMED"
     write timestamp = 500
 
-Cell status trên replica R2:
+Cell status on replica R2:
     value = "CANCELLED"
     write timestamp = 700
 
-Khi reconcile cùng cell:
-    700 > 500 → "CANCELLED" được ưu tiên
+When reconciling the same cell:
+    700 > 500 -> "CANCELLED" takes precedence
 ```
 
-Các số `500`, `700` ở đây chỉ để minh họa thứ tự; timestamp CQL thực tế dùng **số nguyên microsecond tính từ Unix epoch**. Một mutation đến muộn với timestamp thấp hơn vẫn có thể bị che khuất bởi mutation đến trước với timestamp cao hơn.
+The numbers `500` and `700` here are only for illustrating order; real CQL timestamps use **integer microseconds since Unix epoch**. A late-arriving mutation with a lower timestamp can still be shadowed by an earlier-arriving mutation with a higher timestamp.
 
-### Điều Cassandra không làm trong quá trình LWW
+### What Cassandra Does Not Do During LWW
 
-- Không đọc một cột `updated_at` rồi lấy giá trị đó để xếp thứ tự ghi, trừ khi **ứng dụng chủ động dùng giá trị ấy làm CQL write timestamp**.
-- Không biết sự kiện “đã thanh toán” có phải xảy ra hợp lệ sau sự kiện “đã hủy” hay không.
-- Không biến `status = 'CONFIRMED'` thành một trạng thái có thứ tự ưu tiên lớn hơn `status = 'PENDING'`.
-- Không đảm bảo cả hàng luôn được chọn như một object phiên bản thống nhất nếu các lần ghi thay đổi **những cột khác nhau**.
-- Không dùng thứ tự replica nhận gói tin làm quy tắc thắng/thua chính khi hòa giải.
+- Does not read an `updated_at` column and use it to order writes, unless **the application explicitly uses that value as the CQL write timestamp**.
+- Does not know whether a "paid" event is valid after a "cancelled" event.
+- Does not give `status = 'CONFIRMED'` higher priority than `status = 'PENDING'`.
+- Does not guarantee the whole row is selected as one consistent versioned object if writes modify **different columns**.
+- Does not use the order in which replicas received packets as the primary win/loss rule during reconciliation.
 
-**Kết luận:** LWW là **quy tắc kỹ thuật chọn phiên bản dữ liệu**, không phải bộ máy hiểu luật chuyển trạng thái của ứng dụng.
+**Conclusion:** LWW is a **technical rule for picking a data version**, not an engine that understands your application's state-transition rules.
 
-## 2. Chuẩn bị bảng CQL cho ví dụ
+## 2. Preparing a CQL Table for the Example
 
-Giả sử một hệ thống quản lý booking cần tra cứu nhanh trạng thái hiện tại theo mã booking:
+Suppose a booking management system needs fast lookups of current state by booking ID:
 
 ```sql
 CREATE TABLE IF NOT EXISTS booking_state_by_id (
@@ -60,20 +60,20 @@ CREATE TABLE IF NOT EXISTS booking_state_by_id (
 );
 ```
 
-**Đọc schema:**
+**Reading the schema:**
 
-| Cột | Vai trò | Lưu ý |
+| Column | Role | Notes |
 | --- | --- | --- |
-| `booking_id` | Partition key duy nhất | Định vị các replica của một booking |
-| `status` | Trạng thái hiển thị | Một cell chịu quy tắc hòa giải theo write timestamp |
-| `owner_id` | Thực thể liên quan | Có thể được ghi ở thời điểm khác `status` |
-| `business_version` | Phiên bản do nghiệp vụ quản lý | **Không tự được Cassandra dùng cho LWW** |
-| `last_event_id` | ID sự kiện nghiệp vụ cuối đã áp dụng | Phục vụ idempotency/audit theo thiết kế |
-| `updated_at` | Thời điểm được ứng dụng ghi thành một **cột dữ liệu** | Không phải metadata `WRITETIME(status)` |
+| `booking_id` | Sole partition key | Locates the replicas for a booking |
+| `status` | Displayed status | A cell subject to write-timestamp reconciliation |
+| `owner_id` | Related entity | Can be written at a different time than `status` |
+| `business_version` | Business-managed version | **Not automatically used by Cassandra for LWW** |
+| `last_event_id` | ID of the last applied business event | Supports idempotency/auditing by design |
+| `updated_at` | Point in time written by the app as a **data column** | Not `WRITETIME(status)` metadata |
 
-Ví dụ này cố ý có cả `business_version` và `updated_at` để cho thấy **thông tin nghiệp vụ không tự điều khiển quy tắc conflict resolution**. Nếu writer chỉ thay `status` mà quên cập nhật `business_version`, Cassandra không phát hiện đây là một chuyển trạng thái sai luật.
+This example intentionally includes both `business_version` and `updated_at` to show that **business fields do not automatically govern conflict resolution**. If a writer changes only `status` and forgets to update `business_version`, Cassandra does not detect an illegal state transition.
 
-### Truy vấn theo đúng partition key
+### Querying by the Exact Partition Key
 
 ```sql
 SELECT booking_id, status, owner_id,
@@ -82,88 +82,88 @@ FROM booking_state_by_id
 WHERE booking_id = 761714ad-9fe5-4288-a766-f7c18335a83d;
 ```
 
-Vì đã có đầy đủ `booking_id`, truy vấn có đường đọc hợp lý. Tuy nhiên, một truy vấn hiệu quả **không đồng nghĩa** với cập nhật đúng thứ tự nghiệp vụ: partition key giải quyết **nơi lưu/đọc**, còn LWW giải quyết **phiên bản dữ liệu nào thắng**.
+Because the full `booking_id` is supplied, the query has a sound read path. However, an efficient query **does not imply** business-ordered updates: the partition key solves **where data is stored/read**, while LWW decides **which data version wins**.
 
-## 3. Write timestamp được lưu ở cấp cell
+## 3. Write Timestamps Are Stored at the Cell Level
 
-Một cách đơn giản để hình dung:
+A simple way to visualize this:
 
 ```mermaid
 flowchart TD
-    A["Mutation trên booking_id = X"] --> B["status = CONFIRMED, ts = 200"]
+    A["Mutation on booking_id = X"] --> B["status = CONFIRMED, ts = 200"]
     A --> C["owner_id = U1, ts = 200"]
-    D["Mutation khác"] --> E["status = CANCELLED, ts = 300"]
-    F["Replica reconciliation"] --> G["status: ts 300 thắng"]
-    F --> H["owner_id: ts 200 vẫn còn"]
+    D["Another mutation"] --> E["status = CANCELLED, ts = 300"]
+    F["Replica reconciliation"] --> G["status: ts 300 wins"]
+    F --> H["owner_id: ts 200 remains"]
     B --> F
     C --> F
     E --> F
 ```
 
-Các cột thông thường được lưu với metadata timestamp riêng. Vì thế khi nhiều writer cập nhật **những tập cột khác nhau**, một hàng có thể chứa dữ liệu từ nhiều mutation:
+Regular columns are stored with their own timestamp metadata. Therefore, when multiple writers update **different sets of columns**, a row can contain data from multiple mutations:
 
-| Cell | Giá trị còn hiệu lực | Write timestamp minh họa |
+| Cell | Effective value | Illustrative write timestamp |
 | --- | --- | ---: |
 | `status` | `CANCELLED` | 300 |
 | `owner_id` | `U1` | 200 |
 | `business_version` | `1` | 200 |
-| `updated_at` | Thời điểm do ứng dụng lưu | 200 |
+| `updated_at` | Time saved by the application | 200 |
 
-Đây là một lý do **không dùng `updated_at` như bằng chứng chắc chắn rằng tất cả các cột cùng được ghi ở thời điểm ấy**. Nó chỉ là một cell độc lập trừ khi mọi đường ghi áp dụng chính sách đồng bộ được kiểm soát.
+This is one reason **never to treat `updated_at` as definitive proof that every column was written at that time**. It is just an independent cell unless all write paths enforce a controlled synchronization policy.
 
-### Có phải Cassandra hoàn toàn không có atomicity?
+### Does Cassandra Lack Atomicity Entirely?
 
-Không nên suy ngược rằng **mỗi câu lệnh ghi đơn lẻ** nhất thiết lộ trạng thái nửa chừng. Cassandra có các bảo đảm atomicity cho mutation theo phạm vi partition và loại thao tác được hỗ trợ. Điểm đang nói ở đây là **hòa giải nhiều mutation cạnh tranh hoặc cập nhật các tập cột khác nhau được thực hiện ở cấp cell**. Một thao tác thành công trên từng cột **không tạo ra transaction đọc-sửa-ghi có điều kiện giữa các writer**.
+Do not invert this into thinking **a single write statement** necessarily exposes half-written state. Cassandra provides atomicity guarantees for mutations within partition scope and supported operations. The point here is that **reconciliation of competing mutations or updates to different column sets occurs per cell**. A successful column-level operation **does not create a conditional read-modify-write transaction across writers**.
 
-### Ngoại lệ và cấu trúc lồng nhau
+### Exceptions and Nested Structures
 
-- **Counter columns** có ngữ nghĩa cộng dồn riêng, không nên dùng công thức LWW scalar cho counters.
-- **Frozen collection/UDT/tuple** thường được xử lý như một giá trị tổng hợp khi ghi; cần chú ý thay toàn bộ giá trị.
-- Với collection **không frozen**, các phần tử có thể có metadata/tombstone riêng; không coi cả collection luôn là một scalar duy nhất khi phân tích xung đột.
+- **Counter columns** have dedicated accumulation semantics; do not apply scalar LWW formulas to counters.
+- **Frozen collections/UDTs/tuples** are generally treated as a single composite value on write; be mindful of full-value replacement.
+- For **non-frozen** collections, elements can carry individual metadata/tombstones; do not treat the entire collection as a single scalar when analyzing conflicts.
 
-## 4. Timestamp thắng có thể không phải request đến sau
+## 4. The Winning Timestamp May Not Be the Last Request to Arrive
 
-Giả sử hai request tác động lên cùng cell:
+Suppose two requests target the same cell:
 
 ```text
-Thời gian wall-clock mà hệ thống quan sát:
+Wall-clock time observed by the system:
 
-10:00:00  Request A được gửi:
+10:00:00  Request A is sent:
           status = CONFIRMED, write timestamp = 2_000_000
 
-10:00:01  Request B được gửi sau:
+10:00:01  Request B is sent later:
           status = CANCELLED, write timestamp = 1_000_000
 
-Kết quả reconcile:
-          CONFIRMED thắng vì 2_000_000 > 1_000_000
-          Dù request B được gửi/nhận sau.
+Reconciliation result:
+          CONFIRMED wins because 2_000_000 > 1_000_000
+          Even though request B was sent/received later.
 ```
 
-<text color="secondary">Các giá trị microsecond nhỏ trong sơ đồ chỉ là số mẫu để minh họa thứ tự; không phải timestamp thời gian thực của năm 2026.</text>
+<text color="secondary">The small microsecond values in this diagram are sample numbers illustrating order, not real 2026 timestamps.</text>
 
-Lý do có thể xảy ra ngoài đời:
+Reasons this happens in practice:
 
-1. **Đồng hồ lệch (clock skew)** giữa hai client hoặc hai coordinator.
-2. Writer B chủ động sử dụng timestamp cũ (ví dụ backfill dữ liệu lịch sử).
-3. Một mutation được retry/gửi lại với timestamp đã tạo từ trước.
-4. Các thao tác đến server theo thứ tự khác lúc ứng dụng phát lệnh.
-5. Một writer vô tình dùng timestamp **trong tương lai**, che khuất các mutation hợp lệ phát sinh sau.
+1. **Clock skew** between two clients or two coordinators.
+2. Writer B intentionally uses an older timestamp (e.g., historical backfill).
+3. A mutation is retried/re-sent with a previously generated timestamp.
+4. Operations reach servers in a different order than the application issued them.
+5. A writer accidentally uses a **future** timestamp, shadowing valid subsequent mutations.
 
-**Ghi nhớ:** Cassandra so sánh **timestamp đã gắn cho cell**, không lấy “lệnh nào có kết quả HTTP sau cùng” làm dữ liệu hòa giải.
+**Remember:** Cassandra compares **the timestamp attached to the cell**, rather than using "whichever command received the last HTTP result" for reconciliation.
 
-## 5. Phân biệt năm loại thời gian
+## 5. Distinguishing Five Kinds of Time
 
-Trong ứng dụng đặt chỗ, một từ “timestamp” có thể được dùng cho nhiều ý nghĩa:
+In a booking application, the word "timestamp" can refer to several meanings:
 
-| Loại thời gian | Ví dụ | Có tự quyết định LWW không? |
+| Kind of time | Example | Automatically decides LWW? |
 | --- | --- | --- |
-| **Cassandra write timestamp** | Microsecond gắn với cell status | **Có** đối với hòa giải phiên bản của cell đó |
-| **Event time** | Thời điểm khách nhấn xác nhận booking | **Không** nếu chỉ là payload/cột Java |
-| **Processing time** | Thời điểm worker bắt đầu xử lý event | Không |
-| **`updated_at`** | Cột CQL `timestamp` trong bảng | Không; đây là giá trị dữ liệu |
-| **Acknowledgement time** | Thời điểm client nhận response thành công | Không |
+| **Cassandra write timestamp** | Microseconds attached to the `status` cell | **Yes**, for version reconciliation of that cell |
+| **Event time** | When the customer clicked Confirm Booking | **No** if only a payload/Java field |
+| **Processing time** | When the worker began processing the event | No |
+| **`updated_at`** | CQL `timestamp` column in the table | No; this is a data value |
+| **Acknowledgement time** | When the client received a success response | No |
 
-Ví dụ ứng dụng ghi:
+Suppose the application writes:
 
 ```sql
 UPDATE booking_state_by_id
@@ -172,37 +172,37 @@ SET status = 'CONFIRMED',
 WHERE booking_id = 761714ad-9fe5-4288-a766-f7c18335a83d;
 ```
 
-Giá trị `updated_at` ở đây là **một thời điểm được lưu trong cột**, không phải `USING TIMESTAMP`. Nếu driver/server phát write timestamp khác, LWW dùng write timestamp đó. Không nên nhầm `updated_at` với metadata `WRITETIME(updated_at)`.
+Here `updated_at` is **a point in time stored in a column**, not `USING TIMESTAMP`. If the driver/server assigns a different write timestamp, LWW uses that write timestamp. Do not confuse `updated_at` with `WRITETIME(updated_at)` metadata.
 
-### Vì sao điều này quan trọng?
+### Why Does This Matter?
 
-Một event có `eventTime = 10:03` được xử lý trước event có `eventTime = 10:01`. Nếu hai mutation được gắn write timestamps theo **processing time**, event xử lý sau có thể thắng dù là event nghiệp vụ cũ. Ngược lại, nếu gắn write timestamp trực tiếp bằng event time, bạn phải xử lý **timestamp trùng nhau, clock sai, backfill và các bước trạng thái không tương đương thứ tự thời gian**.
+An event with `eventTime = 10:03` gets processed before an event with `eventTime = 10:01`. If both mutations receive write timestamps from **processing time**, the later-processed event can win even though it is logically older. Conversely, if you set write timestamps directly from `eventTime`, you must handle **duplicate timestamps, skewed clocks, backfills, and state transitions that do not align with chronological time**.
 
-**Không chọn nguồn timestamp theo cảm tính.** Hãy định nghĩa thứ tự nào mới thực sự là nguồn sự thật cho nghiệp vụ.
+**Do not choose a timestamp source by intuition.** Explicitly define what ordering serves as the true source of authority for your domain.
 
-## 6. Write timestamp do ai tạo?
+## 6. Who Generates the Write Timestamp?
 
-CQL cho phép xác định timestamp tường minh bằng `USING TIMESTAMP`; nếu không, đường driver/server được cấu hình sẽ xác định timestamp thích hợp.
+CQL allows specifying an explicit timestamp with `USING TIMESTAMP`; otherwise, the configured driver/server path determines the timestamp.
 
-Trong **Java Driver 4.x**, một **timestamp generator** phía client thường được sử dụng theo cấu hình mặc định của driver. Một generator có thể giúp tạo giá trị tăng dần **trong phạm vi tiến trình/instance**, nhưng **không** giải quyết sự đồng bộ giữa tất cả ứng dụng, worker, datacenter hay các công cụ ghi CQL khác. Nếu client không cung cấp timestamp, server cũng có khả năng gán timestamp dựa trên đường xử lý tương ứng.
+In **Java Driver 4.x**, a client-side **timestamp generator** is used under default driver configuration. A generator can produce monotonically increasing values **within a process/instance**, yet **does not** coordinate synchronization across all applications, workers, datacenters, or other CQL writers. If the client provides no timestamp, the server assigns one along the corresponding execution path.
 
-| Nguồn | Rủi ro cần nhớ |
+| Source | Risk to keep in mind |
 | --- | --- |
-| Driver timestamp generator | Monotonic cục bộ không có nghĩa monotonic giữa các client |
-| Server-side timestamp | Phụ thuộc clock/coordinator, không phải business sequence |
-| `USING TIMESTAMP` | Caller phải chịu trách nhiệm về đơn vị, độ lớn và tính tương thích |
-| Java Driver `setQueryTimestamp(...)` | Override theo statement; có thể làm dữ liệu bị che khuất nếu dùng sai |
-| Job nhập dữ liệu lịch sử | Dễ tạo phiên bản cũ hoặc timestamp tương lai nếu quy ước sai |
+| Driver timestamp generator | Local monotonicity does not mean monotonicity across clients |
+| Server-side timestamp | Depends on coordinator clock, not business sequence |
+| `USING TIMESTAMP` | Caller is responsible for units, magnitude, and compatibility |
+| Java Driver `setQueryTimestamp(...)` | Per-statement override; can shadow data if misused |
+| Historical import job | Easy to write stale versions or future timestamps if conventions mismatch |
 
-### Đồng hồ phải được quản trị
+### Clocks Must Be Managed
 
-Việc đồng bộ clock bằng hệ thống như NTP/chrony là một yêu cầu vận hành quan trọng của Cassandra. Tuy vậy **đồng hồ tốt không tự tạo transaction nghiệp vụ**: ngay cả khi mọi clock đồng bộ tương đối chính xác, hai thao tác đọc-sửa-ghi cạnh tranh vẫn có thể vi phạm invariant nếu không có điều kiện nguyên tử.
+Clock synchronization via NTP/chrony is a critical Cassandra operational requirement. Even so, **accurate clocks do not automatically create business transactions**: even if every clock is reasonably synchronized, two concurrent read-modify-write operations can violate invariants without atomic conditions.
 
-Đừng tự chuyển sang timestamp “rất lớn” để bảo đảm một cập nhật thắng. Một write có timestamp sai trong tương lai có thể **che khuất những write sau trong thời gian dài**, cho đến khi timestamp thực tế bắt kịp hoặc dữ liệu được sửa theo quy trình có kiểm soát.
+Do not resort to "huge" timestamps to guarantee an update wins. A write with an erroneous future timestamp can **shadow subsequent writes for a long time**, until real timestamps catch up or the data is repaired under controlled procedures.
 
-## 7. Quan sát write timestamp bằng WRITETIME
+## 7. Observing Write Timestamps with `WRITETIME`
 
-Cassandra có hàm CQL `WRITETIME(column)` để kiểm tra write timestamp của một **cột không phải primary key** thuộc các kiểu được hỗ trợ.
+Cassandra provides the CQL `WRITETIME(column)` function to inspect the write timestamp of a **non-primary-key column** of supported types.
 
 ```sql
 SELECT booking_id,
@@ -214,26 +214,26 @@ FROM booking_state_by_id
 WHERE booking_id = 761714ad-9fe5-4288-a766-f7c18335a83d;
 ```
 
-`WRITETIME(...)` trả **microseconds từ Unix epoch** của cell đang khả kiến; không phải chuỗi ISO 8601 và không phải thời điểm client nhận acknowledgement.
+`WRITETIME(...)` returns **microseconds since Unix epoch** for the visible cell — not an ISO 8601 string and not the time the client received an acknowledgment.
 
-### Vì sao hai WRITETIME có thể khác nhau?
+### Why Can Two `WRITETIME` Values Differ?
 
-Giả sử ứng dụng ban đầu ghi `status` và `updated_at`, sau đó một thao tác chỉ cập nhật `status`. Hai cột có thể có write timestamps khác nhau. Điều đó không nhất thiết là lỗi Cassandra: **mỗi cell có lịch sử cập nhật riêng**.
+Suppose the application initially writes `status` and `updated_at`, and later an operation updates only `status`. The two columns can have different write timestamps. That is not a Cassandra bug: **each cell has its own update history**.
 
-**Hạn chế của WRITETIME:**
+**Limitations of `WRITETIME`:**
 
-- Không dùng cho primary key như `booking_id` để suy ra “ngày tạo partition”.
-- Không xem `WRITETIME` là log đầy đủ của mọi lần sửa; nó chỉ cho biết metadata của phiên bản đang thắng/được trả về.
-- Counter và collection có những giới hạn/semantics riêng; cần kiểm tra hàm được phép áp dụng lên đúng kiểu cột ở phiên bản server.
-- Khi cột đã bị xóa/không còn giá trị khả kiến, đừng trông chờ `SELECT WRITETIME(...)` liệt kê toàn bộ tombstone bị che khuất.
+- Do not use it on primary keys such as `booking_id` to infer "partition creation date."
+- Do not treat `WRITETIME` as a full log of every edit; it only reports metadata for the winning/returned version.
+- Counters and collections have specific limitations/semantics; verify which column types support the function on your server version.
+- Once a column is deleted and no live value remains, do not expect `SELECT WRITETIME(...)` to list all shadowed tombstones.
 
-Nếu cần **lịch sử trạng thái**, hãy thiết kế bảng event/audit riêng; `WRITETIME` không phải history API.
+If you need **status history**, design a dedicated event/audit table; `WRITETIME` is not a history API.
 
-## 8. Thử nghiệm USING TIMESTAMP để thấy LWW
+## 8. Experimenting with `USING TIMESTAMP` to Observe LWW
 
-Trong CQL, `USING TIMESTAMP` cho phép ứng dụng chỉ định timestamp microsecond cho mutation được hỗ trợ. Hãy sử dụng **một booking ID thử nghiệm chưa từng được ghi trước đó** và không trộn dữ liệu có timestamps mặc định lớn hơn.
+In CQL, `USING TIMESTAMP` lets the application specify a microsecond timestamp for supported mutations. Use **a fresh test booking ID never written before** and avoid mixing it with data carrying larger default timestamps.
 
-**Bước 1 — Ghi timestamp 2.000.000:**
+**Step 1 — Write with timestamp 2,000,000:**
 
 ```sql
 INSERT INTO booking_state_by_id (booking_id, status)
@@ -243,7 +243,7 @@ VALUES (
 ) USING TIMESTAMP 2000000;
 ```
 
-**Bước 2 — Gửi cập nhật mới hơn về thời điểm thực thi nhưng timestamp thấp hơn:**
+**Step 2 — Send an update executed later, but with a lower timestamp:**
 
 ```sql
 UPDATE booking_state_by_id USING TIMESTAMP 1000000
@@ -251,7 +251,7 @@ SET status = 'CANCELLED'
 WHERE booking_id = 9c064c7b-9d82-4253-ae5c-8ddc67d13de1;
 ```
 
-**Bước 3 — Đọc lại:**
+**Step 3 — Read back:**
 
 ```sql
 SELECT status, WRITETIME(status)
@@ -259,9 +259,9 @@ FROM booking_state_by_id
 WHERE booking_id = 9c064c7b-9d82-4253-ae5c-8ddc67d13de1;
 ```
 
-Kỳ vọng khi schema/trạng thái hoàn toàn sạch: `CONFIRMED` với timestamp `2000000` vẫn thắng. Lệnh `UPDATE` ở bước 2 **không tự thắng** chỉ vì thực thi sau.
+Expected on a completely clean schema/state: `CONFIRMED` with timestamp `2000000` still wins. The `UPDATE` in step 2 **does not win** merely because it executed afterward.
 
-**Bước 4 — Ghi timestamp cao hơn:**
+**Step 4 — Write with a higher timestamp:**
 
 ```sql
 UPDATE booking_state_by_id USING TIMESTAMP 3000000
@@ -269,39 +269,39 @@ SET status = 'CANCELLED'
 WHERE booking_id = 9c064c7b-9d82-4253-ae5c-8ddc67d13de1;
 ```
 
-Đọc lại sẽ thấy `CANCELLED` với timestamp `3000000`, nếu không có mutation cạnh tranh khác.
+Reading back returns `CANCELLED` with timestamp `3000000`, assuming no other competing mutations.
 
-### Vì sao ví dụ dùng timestamp nhỏ?
+### Why Does the Example Use Small Timestamps?
 
-Các timestamp nhỏ giúp thấy quan hệ so sánh. Chúng tương ứng thời điểm sát Unix epoch, **không phù hợp để trộn với những bản ghi đang được ghi bằng timestamp của năm 2026**. Nếu một cell đã từng có timestamp khoảng 1,7 triệu tỷ microsecond, mutation `3000000` có thể bị che khuất hoàn toàn. Chỉ thực hiện thử nghiệm trên **key mới / môi trường test**, không chép những giá trị này vào production.
+Small timestamps make relative comparisons easy to read. They correspond to times right near the Unix epoch and **must not be mixed with records written using 2026 timestamps**. If a cell already received a timestamp around 1.7 quadrillion microseconds, a mutation at `3000000` will be completely shadowed. Run experiments only on **fresh keys / test environments**, and never copy these values into production.
 
-## 9. Timestamp bằng nhau: đừng coi là “hòa thì ai đến sau thắng”
+## 9. Equal Timestamps: Do Not Assume "Tie Goes to Last Arrival"
 
-Nếu hai mutation cùng tác động một cell với **write timestamp bằng nhau**, Cassandra có những **quy tắc hòa giải mang tính xác định ở mức lưu trữ**, bao gồm so sánh giá trị và ưu tiên tombstone theo trường hợp. Đây không phải cơ chế lấy thứ tự arrival làm tie-breaker.
+If two mutations modify the same cell with **equal write timestamps**, Cassandra applies **deterministic storage-level reconciliation rules**, including value comparison and tombstone precedence where applicable. This is not an arrival-order tie-breaker.
 
-Giả sử:
+Suppose:
 
 ```text
 Write A: status = "HELD"      timestamp = T
 Write B: status = "CANCELLED" timestamp = T
 ```
 
-**Không được kết luận** rằng B thắng chỉ vì gửi sau. Quy tắc so sánh giá trị trên byte/kiểu dữ liệu có thể tạo ra kết quả ổn định nhưng **không mang ý nghĩa thứ tự nghiệp vụ**.
+**Never conclude** that B wins because it was sent second. Byte/type-level value comparison produces a deterministic outcome, yet **carries no business-order meaning**.
 
-### Thiết kế để tránh dựa vào tie-breaker
+### Designing to Avoid Relying on Tie-Breakers
 
-- Không cố tạo các write timestamps trùng nhau để “để Cassandra chọn”.
-- Nếu version nghiệp vụ bằng nhau nhưng payload khác, **phát hiện conflict** thay vì coi một giá trị lexicographically lớn hơn là hợp lệ.
-- Đừng encode mức độ ưu tiên trạng thái bằng tên chuỗi rồi dựa vào tie-breaker của Cassandra.
-- Khi có invariant như “không thể chuyển từ CANCELLED ngược về CONFIRMED”, dùng state machine/LWT, không dựa vào timestamp tie.
+- Never intentionally generate duplicate write timestamps "to let Cassandra pick."
+- If business versions match while payloads differ, **detect a conflict** rather than treating a lexicographically larger string as valid.
+- Do not encode status priority into string names expecting Cassandra's tie-breaker to enforce it.
+- When invariants such as "cannot move from CANCELLED back to CONFIRMED" exist, use a state machine/LWT rather than timestamp ties.
 
-**Tombstone** cũng có quy tắc hòa giải riêng tại timestamp bằng nhau. Điều quan trọng đối với thiết kế là **không dùng timestamp bằng nhau như một API ordering đáng tin cậy**.
+**Tombstones** also have specific reconciliation rules at equal timestamps. For design purposes, **never rely on equal timestamps as a trustworthy ordering API**.
 
-## 10. DELETE và tombstone có timestamp
+## 10. `DELETE` and Tombstones Have Timestamps
 
-Xóa một giá trị trong Cassandra không đơn thuần là “bỏ byte khỏi ổ đĩa ngay”. Mutation xóa thường tạo **tombstone**, mang thông tin thời gian để replica có thể hòa giải với các phiên bản cũ.
+Deleting a value in Cassandra does not simply "erase bytes off disk immediately." A delete mutation normally creates a **tombstone**, carrying timestamp metadata so replicas can reconcile against older versions.
 
-Ví dụ tiếp tục trên **booking test**:
+Continuing with the **test booking**:
 
 ```sql
 DELETE status FROM booking_state_by_id
@@ -309,26 +309,26 @@ USING TIMESTAMP 4000000
 WHERE booking_id = 9c064c7b-9d82-4253-ae5c-8ddc67d13de1;
 ```
 
-Với một tombstone có timestamp cao hơn giá trị trước, một mutation có timestamp **cũ hơn** không thể đơn giản làm giá trị sống lại:
+With a tombstone carrying a higher timestamp than the prior value, a mutation with an **older** timestamp cannot simply resurrect the value:
 
 ```sql
--- Giá trị này có write timestamp thấp hơn tombstone của status.
+-- This value has a write timestamp lower than status's tombstone.
 UPDATE booking_state_by_id USING TIMESTAMP 3500000
 SET status = 'CONFIRMED'
 WHERE booking_id = 9c064c7b-9d82-4253-ae5c-8ddc67d13de1;
 ```
 
-Trong phạm vi hòa giải bình thường, tombstone mới hơn tiếp tục che phiên bản cũ. Việc tombstone được thu gom vật lý qua compaction là một câu chuyện khác, phụ thuộc chính sách giữ tombstone, repair và trạng thái replica.
+Under normal reconciliation, the newer tombstone keeps shadowing the older version. Physical removal of tombstones via compaction is another matter, governed by tombstone retention, repairs, and replica state.
 
-### Vì sao tombstone liên quan đến xung đột?
+### Why Do Tombstones Matter for Conflicts?
 
-Nếu replica A đã nhận xóa nhưng replica B từng bỏ lỡ xóa, hệ thống cần đủ thông tin tombstone/repair để tránh B đưa lại dữ liệu cũ. Khi các điều kiện vận hành về repair và dọn tombstone không được duy trì, có thể xuất hiện **zombie data** trong một số tình huống. Vì vậy conflict resolution không tách rời khỏi **vận hành anti-entropy repair, compaction và retention**.
+If replica A received a delete while replica B missed it, the system needs sufficient tombstone/repair coverage to prevent B from reintroducing old data. When operational requirements for repair and tombstone purging are neglected, **zombie data** can appear in certain scenarios. Thus conflict resolution is inseparable from **anti-entropy repair, compaction, and retention operations**.
 
-**Đừng tăng/giảm `gc_grace_seconds` một cách tùy tiện để “sửa” lost update**; thông số đó liên quan vòng đời tombstone và các yêu cầu sửa chữa replica, không làm ứng dụng có business ordering.
+**Do not arbitrarily raise or lower `gc_grace_seconds` to "fix" lost updates**; that setting governs tombstone lifecycle and replica repair safety, not application business ordering.
 
-## 11. TTL cũng tương tác với LWW
+## 11. TTL Also Interacts with LWW
 
-TTL (time-to-live) cho một cell xác định khoảng thời gian sống logic trước khi giá trị hết hạn và được xử lý như dữ liệu đã xóa. Nó không phải cách gắn **business version**.
+TTL (time-to-live) for a cell sets its logical lifetime before the value expires and is treated as deleted data. It is not a **business version** mechanism.
 
 ```sql
 INSERT INTO booking_state_by_id (
@@ -339,7 +339,7 @@ INSERT INTO booking_state_by_id (
 ) USING TTL 3600;
 ```
 
-Với cột có TTL, bạn có thể quan sát:
+For a column with TTL, you can inspect:
 
 ```sql
 SELECT status,
@@ -349,22 +349,22 @@ FROM booking_state_by_id
 WHERE booking_id = 27205c6e-ae7e-44b6-93f1-66b3856733da;
 ```
 
-Ba thứ cần phân biệt:
+Three things to distinguish:
 
-- `TTL(status)`: số giây còn lại của giá trị nếu đang có TTL và còn khả kiến.
-- `WRITETIME(status)`: write timestamp của phiên bản đang thắng.
-- `updated_at`: một **cột nghiệp vụ** độc lập nếu được ghi.
+- `TTL(status)`: remaining seconds if the value has a TTL and is still live.
+- `WRITETIME(status)`: write timestamp of the winning version.
+- `updated_at`: an independent **business column** if written.
 
-### Hai rủi ro thực tế
+### Two Practical Risks
 
-1. Một giá trị với TTL hết hạn có thể để lại tombstone, ảnh hưởng các giá trị có timestamp thấp hơn.
-2. Retry/upsert một cell với timestamp và TTL mới có thể thay đổi thời điểm hết hạn theo ngữ nghĩa CQL/driver; không giả định một request viết lại luôn giữ nguyên expiration ban đầu.
+1. An expired TTL value can leave behind a tombstone, affecting values with lower timestamps.
+2. Retrying/upserting a cell with a new timestamp and TTL can change its expiration time under CQL/driver semantics; never assume a rewritten request preserves the original expiration.
 
-Trong hệ thống booking, TTL có thể phù hợp với dữ liệu tạm, nhưng **không nên sử dụng TTL đơn độc để bảo đảm một slot được giải phóng đúng trạng thái nghiệp vụ** nếu còn tác vụ thanh toán, hoàn tiền hoặc side effect cần đối soát.
+In a booking system, TTL can fit temporary holds, yet **should not be used alone to guarantee a slot is released in a clean business state** when payments, refunds, or external side effects require reconciliation.
 
-## 12. Java Driver 4.x: gắn timestamp cho một statement
+## 12. Java Driver 4.x: Attaching a Timestamp to a Statement
 
-Khi thật sự cần quyền kiểm soát, Java Driver 4.x cho phép đặt query timestamp trên statement.
+When fine-grained control is truly needed, Java Driver 4.x lets you set a query timestamp on a statement.
 
 ```java
 package example.booking.data;
@@ -403,23 +403,23 @@ public class TimestampedBookingWriter {
 }
 ```
 
-**Giải thích:**
+**Explanation:**
 
-- `sourceTime` là nguồn timestamp do **caller quyết định**. Đoạn code không chứng minh đây là nguồn phù hợp với thứ tự nghiệp vụ.
-- `setQueryTimestamp(long)` nhận microseconds tính từ Unix epoch, không phải milliseconds của `System.currentTimeMillis()`.
-- `Math.multiplyExact`/`addExact` bảo vệ khỏi tràn `long` đối với thời điểm bất thường. Với thời điểm bình thường, việc chuyển nanoseconds sang microseconds làm tròn xuống dưới microsecond.
-- `PreparedStatement` được tái sử dụng; `BoundStatement` mang values/options cho một lần thực thi.
-- `CqlSession` là bean dùng chung của ứng dụng Spring, không tạo/đóng mỗi request.
+- `sourceTime` is a timestamp source **chosen by the caller**. This snippet does not prove it matches business order.
+- `setQueryTimestamp(long)` accepts microseconds since Unix epoch, not milliseconds from `System.currentTimeMillis()`.
+- `Math.multiplyExact`/`addExact` guard against `long` overflow for extreme instants. For normal instants, converting nanoseconds to microseconds truncates sub-microsecond fractions.
+- `PreparedStatement` is reused; `BoundStatement` holds bound values and options for a single execution.
+- `CqlSession` is a shared Spring application bean, not created and closed per request.
 
-### Khi nào không nên dùng setQueryTimestamp?
+### When Should You Avoid `setQueryTimestamp`?
 
-Đối với luồng booking thông thường, **không cần tự đặt write timestamp chỉ để “chắc chắn cập nhật mới nhất”**. Driver/cluster đã có chính sách timestamp phù hợp theo cấu hình; việc override tùy tiện có thể làm tăng xung đột khó dự báo.
+For normal booking flows, **do not manually set write timestamps just to "make sure the latest update wins."** The driver/cluster already applies a configured timestamp policy; arbitrary overrides make conflicts harder to predict.
 
-**Quan trọng:** không gắn explicit timestamp vào một conditional LWT theo kiểu này. CQL/driver có quy tắc riêng về timestamp khi dùng conditional statements/Paxos; ví dụ này dành cho **UPDATE thông thường không có `IF`**.
+**Important:** never attach an explicit timestamp like this to a conditional LWT. CQL and the driver enforce separate timestamp rules on conditional/Paxos statements; the example above is for **regular `UPDATE`s without `IF`**.
 
-## 13. Spring Data Cassandra: entity mapping không đổi quy tắc LWW
+## 13. Spring Data Cassandra: Entity Mapping Does Not Change LWW Rules
 
-Với entity:
+Given the entity:
 
 ```java
 package example.booking.data;
@@ -452,7 +452,7 @@ public class BookingState {
 
     public BookingState() {}
 
-    // Bổ sung constructor, getters, setters theo mô hình Spring Data.
+    // Add constructor, getters, and setters per Spring Data conventions.
 }
 ```
 
@@ -467,9 +467,9 @@ public interface BookingStateRepository
 }
 ```
 
-Khi gọi `repository.save(state)`, Spring Data Cassandra giúp ánh xạ entity thành mutation dựa trên mapping/phiên bản framework. **Nhưng tên `save` không có nghĩa “chỉ ghi nếu version nghiệp vụ tăng một”** và cũng không mặc nhiên biểu diễn compare-and-swap.
+When calling `repository.save(state)`, Spring Data Cassandra maps the entity into a mutation per mapping rules and framework version. **Yet the name `save` does not mean "write only if business version incremented by one,"** nor does it implicitly perform compare-and-set.
 
-Một mẫu dùng `CassandraTemplate` để cập nhật có chọn lọc:
+A pattern using `CassandraTemplate` for selective updates:
 
 ```java
 import org.springframework.data.cassandra.core.CassandraTemplate;
@@ -485,15 +485,15 @@ Update mutation = Update.update("status", "CANCELLED");
 cassandraTemplate.update(key, mutation, BookingState.class);
 ```
 
-**Cập nhật đúng một cột** giúp thể hiện rõ phạm vi mutation, nhưng **vẫn dùng LWW thông thường** nếu không có điều kiện CAS. Nếu một writer khác cập nhật `status` cùng lúc, giá trị cuối phụ thuộc timestamps/conflict resolution.
+**Updating a single column** keeps the mutation scope clear, yet **still uses standard LWW** without a CAS condition. If another writer updates `status` concurrently, the final value depends on timestamps and conflict resolution.
 
-### Cột updatedAt không tự quyết định thứ tự
+### The `updatedAt` Column Does Not Automatically Decide Order
 
-Giả sử `BookingState.updatedAt = Instant.now()`. Spring Data serialize giá trị vào cột `updated_at`, nhưng Cassandra **không lấy giá trị đó làm write timestamp cho `status`** một cách tự động. Nếu muốn dùng một thứ tự nghiệp vụ, cần một cơ chế kiểm tra **version/state transition** riêng.
+Suppose `BookingState.updatedAt = Instant.now()`. Spring Data serializes that value into the `updated_at` column, but Cassandra **does not automatically use that value as the write timestamp for `status`**. If you need business ordering, implement an explicit **version/state-transition** check.
 
-## 14. Tình huống lost update từ hai worker
+## 14. Lost Update Scenario from Two Workers
 
-Trạng thái ban đầu:
+Initial state:
 
 ```text
 booking_id = X
@@ -501,7 +501,7 @@ status = PENDING
 business_version = 1
 ```
 
-Hai worker đọc gần như cùng lúc:
+Two workers read almost simultaneously:
 
 ```mermaid
 sequenceDiagram
@@ -516,20 +516,20 @@ sequenceDiagram
     B->>C: UPDATE status = CANCELLED
     C-->>A: Write acknowledged
     C-->>B: Write acknowledged
-    Note over C: LWW chọn version theo write timestamp, không theo state machine
+    Note over C: LWW picks version by write timestamp, not state machine
 ```
 
-Nếu cả hai câu UPDATE **không có điều kiện**, cả hai writer có thể được xác nhận ghi thành công. Cassandra sau đó hòa giải cell theo timestamp; bên thua có thể đã gửi thông báo “xác nhận thành công” hoặc một side effect không thể thu hồi.
+If both `UPDATE` statements are **unconditional**, both writers receive write acknowledgments. Cassandra then reconciles the cell by timestamp; the losing worker may already have sent a "booking confirmed" notification or triggered an irreversible side effect.
 
-**Vấn đề nghiệp vụ:** từ `PENDING`, ứng dụng có thể yêu cầu một quyết định duy nhất: `CONFIRMED` **hoặc** `CANCELLED`. LWW chỉ chọn dữ liệu thắng, **không ngăn cả hai worker tin rằng mình đã hoàn tất chuyển trạng thái**.
+**Business problem:** from `PENDING`, the application may allow only one decision: `CONFIRMED` **or** `CANCELLED`. LWW merely chooses the winning stored value; **it does not prevent both workers from believing they completed the transition**.
 
-### Tăng regular consistency có sửa không?
+### Does Raising Regular Consistency Fix This?
 
-Không tự sửa. `LOCAL_QUORUM` hoặc `QUORUM` tăng yêu cầu phản hồi replica, nhưng **không thêm điều kiện “status vẫn là PENDING”** vào một UPDATE thông thường. LWW và read-modify-write vẫn không thành CAS.
+Not automatically. `LOCAL_QUORUM` or `QUORUM` raises replica acknowledgment requirements, yet **does not add a condition like "status is still PENDING"** to a regular `UPDATE`. LWW plus read-modify-write still does not become CAS.
 
-## 15. Business version không tự làm được optimistic locking
+## 15. A Business Version Does Not Perform Optimistic Locking on Its Own
 
-Một cách phổ biến trong domain model là thêm `business_version`:
+A common pattern in domain models is adding `business_version`:
 
 ```text
 version 1: PENDING
@@ -537,7 +537,7 @@ version 2: CONFIRMED
 version 3: FULFILLED
 ```
 
-Nhưng nếu writer thực hiện:
+Yet if a writer executes:
 
 ```sql
 UPDATE booking_state_by_id
@@ -546,20 +546,20 @@ SET status = 'CONFIRMED',
 WHERE booking_id = ?;
 ```
 
-thì đây vẫn là **upsert không có điều kiện**. Writer khác có thể ghi `business_version = 2` cùng lúc với trạng thái khác hoặc ghi version cũ với timestamp cao hơn; Cassandra không tự phát hiện version sai.
+this is still an **unconditional upsert**. Another writer can write `business_version = 2` concurrently with a different status, or write an older version with a higher timestamp; Cassandra does not detect a version mismatch automatically.
 
-**Muốn kiểm soát version phải kiểm tra nó trong thao tác ghi nguyên tử**, ví dụ qua CQL `IF`/LWT khi phù hợp.
+**To enforce version control, check it inside an atomic write operation**, such as via CQL `IF`/LWT when appropriate.
 
-### Phân biệt hai nghĩa của version
+### Distinguishing Two Meanings of "Version"
 
-- **Business version** là số được ứng dụng định nghĩa theo logic, có thể tăng 1 sau mỗi trạng thái hợp lệ.
-- **Write timestamp** là metadata gắn vào cell để Cassandra hòa giải phiên bản.
+- **Business version** is an application-defined logical number, e.g., incremented by 1 on each valid state transition.
+- **Write timestamp** is metadata attached to a cell so Cassandra can reconcile replicas.
 
-Một version lớn hơn **không được Cassandra ưu tiên** nếu cell chứa nó có write timestamp thấp hơn. Ngược lại, một ghi `business_version = 1` với timestamp cao có thể che `business_version = 2` ở timestamp thấp nếu không có CAS bảo vệ.
+A larger business version **is not favored by Cassandra** if its cell carries a lower write timestamp. Conversely, writing `business_version = 1` with a high timestamp can shadow `business_version = 2` at a lower timestamp if no CAS protects it.
 
-## 16. Khi cần thứ tự nghiệp vụ: dùng conditional update/LWT
+## 16. When Business Order Matters: Use Conditional Updates / LWT
 
-Nếu yêu cầu là: “Chỉ được chuyển `PENDING` thành `CONFIRMED` **khi trạng thái và version chưa thay đổi**”, hãy đưa điều kiện vào một mutation Cassandra:
+If the requirement is: "Only transition `PENDING` to `CONFIRMED` **when both status and version are unchanged**," put the condition into a Cassandra mutation:
 
 ```sql
 UPDATE booking_state_by_id
@@ -570,9 +570,9 @@ WHERE booking_id = 761714ad-9fe5-4288-a766-f7c18335a83d
 IF status = 'PENDING' AND business_version = 1;
 ```
 
-Câu `UPDATE ... IF` dùng **lightweight transaction (LWT)/Paxos** để đánh giá điều kiện theo phạm vi đồng thuận, không chỉ ghi rồi hòa giải bằng last-write-wins như UPDATE thường.
+`UPDATE ... IF` uses **lightweight transactions (LWT)/Paxos** to evaluate the condition within consensus scope, rather than writing unconditionally and reconciling via LWW like a regular `UPDATE`.
 
-### Điều kiện tạo hàng lần đầu
+### Conditional First-Time Row Creation
 
 ```sql
 INSERT INTO booking_state_by_id (
@@ -583,13 +583,13 @@ INSERT INTO booking_state_by_id (
 ) IF NOT EXISTS;
 ```
 
-`IF NOT EXISTS` giúp ngăn hai writer **đều coi là đã tạo mới thành công cùng một booking ID** khi chúng cạnh tranh trên đối tượng cùng khóa và cùng chính sách LWT.
+`IF NOT EXISTS` prevents two writers from **both believing they newly created the same booking ID** when racing on the same key under the same LWT policy.
 
-**Không dùng `USING TIMESTAMP` tự đặt timestamp cho conditional LWT**: đây là hai cơ chế với ràng buộc khác nhau; Cassandra quản lý timestamp của thao tác điều kiện qua giao thức đồng thuận.
+**Do not use custom `USING TIMESTAMP` on conditional LWT**: those are separate mechanisms with conflicting rules; Cassandra manages conditional operation timestamps via the consensus protocol.
 
-## 17. Java Driver: đọc đúng kết quả [applied]
+## 17. Java Driver: Reading `[applied]` Correctly
 
-Ở tầng Java Driver 4.x, kết quả LWT chứa cột `[applied]`. Ví dụ:
+At the Java Driver 4.x level, an LWT result includes the `[applied]` column. Example:
 
 ```java
 import java.time.Instant;
@@ -623,84 +623,84 @@ if (response == null) {
 boolean applied = response.getBoolean("[applied]");
 ```
 
-**Vì sao có hai consistency levels?** `LOCAL_QUORUM` là regular consistency của thao tác; `LOCAL_SERIAL` xác định phạm vi pha Paxos trong DC cục bộ. Với nhiều datacenter và writer cùng cạnh tranh trên một key, việc dùng `LOCAL_SERIAL` phải được xem xét kỹ theo invariant, topology và chính sách ownership. Có thể cần `SERIAL` hoặc điều phối writer về một phạm vi an toàn.
+**Why are there two consistency levels?** `LOCAL_QUORUM` is the regular consistency of the operation; `LOCAL_SERIAL` scopes the Paxos phase to the local DC. With multiple datacenters and writers competing on the same key, `LOCAL_SERIAL` must be evaluated carefully against invariants, topology, and ownership policies. You may need `SERIAL` or writer routing into a single safe scope.
 
-### Ba loại kết quả phải phân biệt
+### Three Outcomes You Must Distinguish
 
-| Outcome | Ý nghĩa | Nên làm |
+| Outcome | Meaning | What to do |
 | --- | --- | --- |
-| `[applied] = true` | Điều kiện đạt và mutation được xác nhận | Tiến hành side effect kế tiếp theo quy tắc idempotency |
-| `[applied] = false` | Điều kiện không đạt | Đọc trạng thái mới, trả conflict hoặc xử lý như đã hoàn tất nếu cùng event |
-| Timeout/unknown outcome | Client **không biết chắc** mutation đã được áp dụng chưa | Reconcile theo ID/version, không retry mù quáng |
+| `[applied] = true` | Condition met and mutation committed | Proceed with downstream side effects per idempotency rules |
+| `[applied] = false` | Condition not met | Read current state; return conflict or treat as already done if same event |
+| Timeout / unknown outcome | Client **does not know** whether the mutation applied | Reconcile by ID/version; never retry blindly |
 
-**Không bắt exception rồi coi là `[applied] = false`**. Một request có thể đã commit nhưng client chưa nhận response. Việc này đặc biệt quan trọng khi bước sau là thu tiền, gửi email hoặc cấp quyền truy cập.
+**Do not catch an exception and treat it as `[applied] = false`.** A request may have committed even though the client missed the response. This is critical when the next step charges money, sends email, or grants access.
 
-## 18. State machine: thứ tự nghiệp vụ không chỉ là số tăng
+## 18. State Machines: Business Order Is More Than an Incrementing Number
 
-Giả sử domain quy định:
+Suppose the domain specifies:
 
 ```mermaid
 stateDiagram-v2
     [*] --> PENDING
-    PENDING --> CONFIRMED: Xác nhận thành công
-    PENDING --> CANCELLED: Người dùng hủy
-    CONFIRMED --> FULFILLED: Hoàn tất
-    CONFIRMED --> CANCELLED: Hủy theo chính sách
+    PENDING --> CONFIRMED: Confirmation succeeded
+    PENDING --> CANCELLED: User cancelled
+    CONFIRMED --> FULFILLED: Fulfilled
+    CONFIRMED --> CANCELLED: Cancelled per policy
     FULFILLED --> [*]
     CANCELLED --> [*]
 ```
 
-Đây là **quy tắc nghiệp vụ** do ứng dụng xác định:
+These are **business rules** defined by the application:
 
-- `FULFILLED` thường không được quay về `PENDING`.
-- `CANCELLED` có thể là trạng thái cuối, dù có event cũ `CONFIRMED` đến sau.
-- Quyền chuyển trạng thái có thể phụ thuộc thời hạn, thanh toán, actor và version.
+- `FULFILLED` normally cannot revert to `PENDING`.
+- `CANCELLED` may be terminal even if a stale `CONFIRMED` event arrives later.
+- Allowed transitions can depend on deadlines, payment state, actor, and version.
 
-LWW không biết bất kỳ quy tắc nào trên. Nếu một event `CONFIRMED` được xử lý muộn với timestamp kỹ thuật cao hơn event `CANCELLED`, nó có thể che trạng thái cancel dù **là event cũ về mặt nghiệp vụ**.
+LWW knows none of these rules. If a `CONFIRMED` event is processed late with a higher technical timestamp than `CANCELLED`, it can shadow the cancelled state even though it is **a logically older business event**.
 
-**Thiết kế tốt hơn:** xác định **các transition được phép** và thực hiện condition check trên đúng key. Với workflow phức tạp, hãy phối hợp state machine, version, event ID và reconciliation; đừng chỉ dựa vào so sánh tên trạng thái hay timestamp.
+**Better design:** define **permitted transitions** and evaluate condition checks on the right key. For complex workflows, combine state machines, versions, event IDs, and reconciliation rather than relying solely on status names or timestamps.
 
-## 19. Event time và late-arriving events
+## 19. Event Time and Late-Arriving Events
 
-Trong hệ thống event-driven, các sự kiện không nhất thiết đến theo thứ tự sinh ra:
+In event-driven systems, events do not always arrive in the order they were generated:
 
 ```text
 Event E1: booking CREATED    eventTime 10:00
 Event E2: booking CONFIRMED  eventTime 10:01
 Event E3: booking CANCELLED  eventTime 10:03
 
-Thứ tự worker nhận được:
-E1 → E3 → E2
+Order received by worker:
+E1 -> E3 -> E2
 ```
 
-Nếu worker ghi `status` theo **processing time**, E2 đến cuối có thể thắng và làm trạng thái trở về `CONFIRMED`. Nếu đặt write timestamp = eventTime, E3 có thể thắng về mặt thời gian, nhưng giải pháp này chỉ đúng khi **event time thực sự biểu diễn quan hệ thứ tự nghiệp vụ được bảo đảm**, và còn phải xử lý timestamp trùng, sửa dữ liệu cũ, clock skew hoặc event phụ thuộc logic khác.
+If the worker writes `status` using **processing time**, E2 arriving last can win and revert the status to `CONFIRMED`. Setting write timestamp = eventTime lets E3 win chronologically, yet only works when **event time truly represents a guaranteed business partial/total order**, and still requires handling duplicate timestamps, corrections to past data, clock skew, and conditional domain logic.
 
-### Những trường hợp event time không đủ
+### When Event Time Is Not Enough
 
-- Hai nguồn phát event có clock không đồng bộ.
-- Một event mang timestamp cũ nhưng có quyền **bù trừ/sửa sai** sau này.
-- Cùng millisecond có nhiều event trong khi Cassandra so sánh microsecond.
-- Quy tắc state transition không tương ứng với thứ tự tuyệt đối theo thời gian.
-- Một sự kiện thanh toán đến muộn nhưng vẫn phải tạo side effect riêng thay vì chỉ cập nhật trạng thái hiển thị.
+- Two event producers have unsynchronized clocks.
+- An event carries an older timestamp but is authorized to **compensate/correct** later state.
+- Multiple events share the same millisecond while Cassandra compares microseconds.
+- State transition rules do not correspond strictly to wall-clock time.
+- A late payment event must still trigger dedicated side effects rather than only updating display status.
 
-**Khuyến nghị:** khi cần thứ tự xử lý có thể kiểm chứng, dùng **event sequence/version hoặc một hàng state có LWT**, không coi event time là giải pháp tổng quát cho mọi xung đột.
+**Recommendation:** when verifiable processing order is required, use **event sequences/versions or a state row guarded by LWT**, rather than treating event time as a universal conflict-resolution cure-all.
 
-## 20. Thiết kế event log bất biến thay cho viết đè lịch sử
+## 20. Designing an Immutable Event Log Instead of Overwriting History
 
-Một mô hình thường hữu ích là tách **trạng thái hiện tại** và **lịch sử sự kiện**:
+A common useful pattern separates **current state** from **event history**:
 
 ```text
 booking_state_by_id
     partition key: booking_id
-    -> status hiện tại, business_version, last_event_id
+    -> current status, business_version, last_event_id
 
 booking_events_by_id
     partition key: booking_id
     clustering: event_sequence / event_id
-    -> lịch sử sự kiện (append-oriented)
+    -> append-oriented event history
 ```
 
-Ví dụ bảng lịch sử:
+Example history table:
 
 ```sql
 CREATE TABLE IF NOT EXISTS booking_events_by_id (
@@ -714,35 +714,35 @@ CREATE TABLE IF NOT EXISTS booking_events_by_id (
 );
 ```
 
-**Lưu ý:** ở schema này `event_sequence` là clustering key; `event_id` được lưu để đối soát và deduplicate. Nó không tự được Cassandra cấp số thứ tự toàn cục. **Ứng dụng phải bảo đảm cách phát sequence hợp lệ** khi có nhiều writer, ví dụ qua một authority hoặc workflow có điều kiện.
+**Note:** in this schema `event_sequence` is a clustering key, and `event_id` is stored for reconciliation and deduplication. Cassandra does not assign `event_sequence` globally automatically. **The application must ensure valid sequence generation** when multiple writers exist, such as through an authoritative coordinator or conditional workflow.
 
-Lợi ích:
+Benefits:
 
-- Không làm mất lịch sử vì các mutation ghi đè một cell `status`.
-- Có thể phát hiện event trùng, late arrival và xử lý lại (replay) trong phạm vi được thiết kế.
-- Bảng state phục vụ truy vấn nhanh theo ID; bảng event phục vụ audit/reconciliation.
+- Preserves history instead of losing it when mutations overwrite a single `status` cell.
+- Detects duplicate events, late arrivals, and supports controlled replays.
+- The state table serves fast lookups by ID; the event table supports auditing/reconciliation.
 
-Đánh đổi:
+Trade-offs:
 
-- Ghi state và event ở **hai bảng** không tự là một transaction ACID đa bảng.
-- Cần outbox/event delivery, idempotent consumer, retry và reconciliation để xử lý lỗi giữa các bước.
-- Partition lịch sử của một booking có thể lớn; cần giới hạn retention/bucket nếu workload yêu cầu.
+- Writing state and events across **two tables** is not an atomic multi-table ACID transaction.
+- Requires outbox/event delivery, idempotent consumers, retries, and reconciliation for partial failures.
+- A booking's history partition can grow large; apply retention or bucketing if the workload requires it.
 
-## 21. Idempotency: cùng yêu cầu được gửi lại không phải một “event mới”
+## 21. Idempotency: Resending the Same Request Is Not a "New Event"
 
-Một request có thể bị retry vì timeout mạng dù mutation trước đã được áp dụng. Nếu mỗi retry tạo `event_id` hoàn toàn mới, hệ thống khó phân biệt thao tác lặp với nghiệp vụ mới.
+A request may retry after a network timeout even though the previous mutation applied. If each retry generates a brand-new `event_id`, the system cannot distinguish a duplicate attempt from a new business action.
 
-Một chiến lược:
+One strategy:
 
-1. Phát **event/request ID ổn định** tại biên nghiệp vụ.
-2. Lưu `last_event_id` hoặc dùng bảng idempotency theo yêu cầu lưu nhiều ID, tùy khả năng.
-3. Khi thực thi LWT, kiểm tra state/version và xác định liệu cùng event đã được áp dụng hay chưa.
-4. Nếu cùng event đã hoàn tất, trả kết quả **idempotent** thay vì tăng version lần nữa.
-5. Side effects như thông báo/thu tiền phải có cơ chế idempotency riêng ở hệ đích.
+1. Generate a **stable event/request ID** at the business boundary.
+2. Store `last_event_id` or use an idempotency table if multiple IDs must be retained.
+3. When executing LWT, check state/version and verify whether that exact event was already applied.
+4. If the same event already completed, return an **idempotent** response instead of incrementing the version again.
+5. External side effects such as notifications or charges must enforce their own idempotency on target systems.
 
-`Last-write-wins` chỉ chọn một phiên bản cell. Nó **không tự khử bản sao của request**, không kiểm soát một charge được thực hiện hai lần và không hứa trả cùng response cho cùng một request ID.
+`Last-write-wins` only picks one cell version. It **does not deduplicate requests**, prevent double charges, or promise identical responses for the same request ID.
 
-### Ví dụ đọc xác minh sau timeout
+### Example Verification Read After Timeout
 
 ```sql
 SELECT status, business_version, last_event_id
@@ -750,162 +750,162 @@ FROM booking_state_by_id
 WHERE booking_id = ?;
 ```
 
-Nếu `last_event_id` trùng ID đang retry và version/state phù hợp, ứng dụng có cơ sở quyết định request đã hoàn thành; nếu không, cần state machine/reconciliation theo nghiệp vụ. Việc đọc xác minh cũng phải chọn consistency phù hợp và xử lý trường hợp replica chưa đồng thuận tại thời điểm đọc.
+If `last_event_id` matches the retried ID and version/state align, the application can determine the request already completed; otherwise, apply business state-machine/reconciliation rules. Verification reads must also pick an appropriate consistency level and account for replicas not yet converged at read time.
 
-## 22. Consistency level, LWW và khả năng đọc thấy dữ liệu
+## 22. Consistency Levels, LWW, and Data Visibility
 
-Khi chọn `ONE`, `LOCAL_QUORUM`, `QUORUM` hay mức khác, bạn đang đặt điều kiện số replica tham gia phản hồi, **không đổi quy tắc chọn phiên bản dữ liệu khi timestamps xung đột**.
+Choosing `ONE`, `LOCAL_QUORUM`, `QUORUM`, or another level sets how many replicas must respond, **without changing how versions are selected when timestamps conflict**.
 
-| Cơ chế | Giải quyết vấn đề nào? | Không tự giải quyết |
+| Mechanism | Problem it solves | Does not solve on its own |
 | --- | --- | --- |
-| Regular consistency | Điều kiện replica phản hồi cho read/write | Thứ tự business events, CAS |
-| LWW | Chọn phiên bản cell theo write timestamp | Kiểm tra state transition |
-| `USING TIMESTAMP` | Chủ động chỉ định metadata timestamp cho ghi thường | Giao dịch/concurrency control |
-| LWT/Paxos `IF` | Kiểm tra điều kiện và cập nhật có đồng thuận theo key/phạm vi | ACID đa bảng, side effects ngoài Cassandra |
-| Event sequence | Biểu diễn thứ tự do domain định nghĩa | Không tự atomic nếu writer không bảo vệ sequence |
-| Idempotency | Chống xử lý lặp cùng ý định | Không thay thế partition key và query design |
+| Regular consistency | Replica acknowledgment rules for reads/writes | Business event ordering, CAS |
+| LWW | Picks cell version by write timestamp | State transition validation |
+| `USING TIMESTAMP` | Explicitly sets timestamp metadata for regular writes | Transactions / concurrency control |
+| LWT/Paxos `IF` | Evaluates condition and performs consensus update per key/scope | Multi-table ACID, side effects outside Cassandra |
+| Event sequence | Represents domain-defined ordering | Not atomic unless writers guard sequence allocation |
+| Idempotency | Prevents duplicate execution of the same intent | Does not replace partition keys and query design |
 
-### Read-your-writes không phải “business order”
+### Read-Your-Writes Is Not "Business Order"
 
-Việc một client đọc lại giá trị vừa ghi còn liên quan **replication, regular CL, khả năng replica phản hồi và đường đọc**. Ngay cả khi client đọc đúng phiên bản mới nhất theo timestamp, một business transition **không hợp lệ** vẫn có thể đã được ghi và được xem là phiên bản thắng.
+Whether a client immediately reads back what it wrote also depends on **replication, regular CL, replica availability, and read paths**. Even when a client reads the latest version by timestamp, an **invalid** business transition may still have been written and become the winning version.
 
-Trong multi-DC, nếu người dùng ở hai vùng cùng viết trạng thái một booking, các vấn đề clock skew, đường truyền, replication lag và writer ownership càng đáng quan tâm. **Tăng mức nhất quán không biến một cột status thành state machine**.
+In multi-DC deployments, if users in two regions concurrently write a booking's status, clock skew, WAN links, replication lag, and writer ownership become critical. **Raising consistency does not turn a `status` column into a state machine.**
 
-## 23. Multi-datacenter và đồng hồ lệch
+## 23. Multi-Datacenter and Clock Skew
 
-Giả sử hai service ở hai datacenter:
+Suppose two services run in two datacenters:
 
 ```text
-DC A: đồng hồ đi trước thực tế 5 phút
-DC B: đồng hồ chuẩn
+DC A: clock is 5 minutes ahead of real time
+DC B: accurate clock
 
-DC A ghi status = CONFIRMED, writeTs = 10:05
-DC B ghi status = CANCELLED, writeTs = 10:01
+DC A writes status = CONFIRMED, writeTs = 10:05
+DC B writes status = CANCELLED, writeTs = 10:01
 
-DC B đã ghi sau theo thời gian thực.
-Nhưng nếu cả hai là write thường trên cùng cell, timestamp 10:05 vẫn có thể thắng.
+DC B wrote later in real time.
+Yet if both are regular writes to the same cell, timestamp 10:05 can still win.
 ```
 
-Một khi timestamp “tương lai” đã được ghi vào cell, các mutation có timestamp thấp hơn có thể bị che khuất trong những lần ghi kế tiếp. Đây là lý do việc vận hành **time synchronization/clock monitoring** có ý nghĩa đối với Cassandra.
+Once a "future" timestamp is written to a cell, mutations with lower timestamps can be shadowed on subsequent writes. That is why **time synchronization and clock monitoring** matter operationally for Cassandra.
 
-**Các biện pháp nên áp dụng:**
+**Recommended safeguards:**
 
-- Theo dõi clock skew trên mọi node ứng dụng và Cassandra.
-- Tránh tự chỉ định timestamp từ thiết bị người dùng không đáng tin cậy.
-- Không để các vùng viết cùng stateful invariant mà không có ownership/quy tắc đồng thuận.
-- Với CAS quan trọng ở nhiều DC, xác định chính sách `SERIAL`/`LOCAL_SERIAL` và routing writer phù hợp.
-- Đưa yêu cầu độ trễ liên DC, retry và failover vào thiết kế trước khi triển khai.
+- Monitor clock skew across all application and Cassandra nodes.
+- Avoid assigning timestamps from untrusted end-user devices.
+- Do not let multiple regions mutate the same stateful invariant without ownership or consensus rules.
+- For critical multi-DC CAS, evaluate `SERIAL`/`LOCAL_SERIAL` policies and writer routing carefully.
+- Factor inter-DC latency, retries, and failover into your design before launch.
 
-**Không coi `LOCAL_QUORUM` ở mỗi DC là một trình tự nghiệp vụ toàn cục**. Nó là phạm vi phản hồi regular consistency; nếu cần điều kiện cạnh tranh toàn cầu, phải có chiến lược bảo vệ invariant tương ứng.
+**Do not treat `LOCAL_QUORUM` in each DC as a global business sequence.** It is a regular consistency acknowledgment scope; global competitive invariants require dedicated protection strategies.
 
-## 24. Backfill và migration: đừng vô tình áp đảo dữ liệu mới
+## 24. Backfills and Migrations: Do Not Accidentally Shadow Fresh Data
 
-Một job migration có thể cần nạp lại trạng thái cũ vào bảng đang nhận dữ liệu trực tuyến. Nếu job dùng **timestamp mặc định tại thời điểm backfill**, các giá trị lịch sử có thể có write timestamp **mới hơn** và che khuất trạng thái hiện tại.
+A migration job may need to load historical states into a table already receiving live traffic. If the job uses **default timestamps at backfill runtime**, historical values can receive **newer** write timestamps and overwrite live status.
 
-Ví dụ:
+Example:
 
 ```text
-Trạng thái hiện tại: CONFIRMED (writeTs = 1000)
-Dữ liệu lịch sử:    PENDING   (eventTime = trước đó)
+Current state:   CONFIRMED (writeTs = 1000)
+Historical data: PENDING   (earlier eventTime)
 
-Job backfill lúc này ghi PENDING với writeTs = 2000
-→ PENDING thắng theo LWW, dù đây là dữ liệu cũ.
+Backfill job runs now and writes PENDING with writeTs = 2000
+-> PENDING wins under LWW, even though it is old data.
 ```
 
-### Những phương án phải cân nhắc
+### Options to Evaluate
 
-1. **Không ghi đè state hiện tại**: đưa dữ liệu lịch sử vào bảng event/audit riêng.
-2. Nếu dùng explicit timestamp để giữ thứ tự nguồn, **xác minh nguồn timestamp đáng tin**, đơn vị microseconds, quy tắc tie và mọi writer liên quan.
-3. Nếu cần state transition hợp lệ, dùng **conditional logic/version check** thay vì chỉ so sánh timestamp.
-4. Có dry-run, snapshot/backup thích hợp, số lượng mẫu đối chiếu và rollback/reconciliation plan.
-5. Đo tombstone/compaction/partition size khi cập nhật hàng loạt.
+1. **Do not overwrite live state**: load historical data into a dedicated event/audit table.
+2. If using explicit timestamps to preserve source order, **verify a trusted timestamp source**, microsecond units, tie rules, and all active writers.
+3. If valid state transitions matter, use **conditional logic/version checks** instead of timestamp comparisons alone.
+4. Perform dry-runs, take appropriate snapshots/backups, compare sample counts, and prepare a rollback/reconciliation plan.
+5. Measure tombstones, compaction, and partition sizes during bulk updates.
 
-**Không dùng một timestamp rất lớn để “ép migration thắng”** trên production; việc đó có thể làm những cập nhật hợp lệ sau này bị che khuất.
+**Never use a huge timestamp to "force a migration to win"** in production; doing so can shadow legitimate future updates.
 
-## 25. Khi nào có thể chủ động sử dụng write timestamp?
+## 25. When Can You Intentionally Use Write Timestamps?
 
-Không phải việc đặt timestamp thủ công lúc nào cũng sai. Có các trường hợp cần điều khiển thời gian lưu trữ, ví dụ:
+Manual timestamp control is not always wrong. Valid cases exist, such as:
 
-- Nhập dữ liệu từ một nguồn có **version/timestamp đáng tin cậy và được chuẩn hóa**.
-- Backfill một cột riêng, với quy tắc rõ về dữ liệu nguồn và những writer đã/đang tác động.
-- Tương thích với một pipeline ingestion đã thống nhất metadata timestamp và thứ tự ưu tiên.
+- Ingesting data from a source with **trusted, normalized versions/timestamps**.
+- Backfilling a specific column with clear rules on source data and active/past writers.
+- Integrating with an ingestion pipeline that standardizes timestamp metadata and precedence.
 
-Nhưng trước khi chọn, trả lời:
+Before choosing it, answer:
 
-| Câu hỏi | Tại sao phải trả lời? |
+| Question | Why must you answer it? |
 | --- | --- |
-| Timestamp có theo **microseconds** không? | Tránh dùng milliseconds/seconds sai đơn vị |
-| Có đến từ **một nguồn có clock được kiểm soát** không? | Tránh client tự tạo future timestamp |
-| Có hai event khác nhau cùng timestamp không? | Tie-breaker của Cassandra không phải business order |
-| Tất cả writers cùng một chính sách không? | Tránh trộn timestamp server/client/manual bất ngờ |
-| Có delete/TTL/tombstone nào mới hơn không? | Write cũ có thể bị che khuất |
-| Cần giữ **history** hay chỉ **current state**? | LWW không lưu đầy đủ event history |
-| Có invariant chuyển trạng thái không? | Timestamp không thay thế CAS/state machine |
-| Có kiểm thử multi-DC/repair/failover không? | Tránh sai khác dưới tải và sự cố |
+| Is the timestamp in **microseconds**? | Avoid millisecond/second unit mistakes |
+| Does it come from a **controlled-clock source**? | Prevent clients from injecting future timestamps |
+| Can two distinct events share the same timestamp? | Cassandra's tie-breaker is not business order |
+| Do all writers follow the same policy? | Avoid mixing server/client/manual timestamps unexpectedly |
+| Could newer deletes/TTL/tombstones exist? | Older writes may be shadowed |
+| Do you need **history** or just **current state**? | LWW does not retain full event history |
+| Are there state-transition invariants? | Timestamps do not replace CAS/state machines |
+| Have you tested multi-DC/repair/failover? | Avoid divergence under load and failures |
 
-**Nguyên tắc:** write timestamp là **metadata hòa giải**. Không biến nó thành một “đồng hồ nghiệp vụ vạn năng” trừ khi đã chứng minh quy tắc này đáp ứng toàn bộ yêu cầu dữ liệu.
+**Principle:** write timestamps are **reconciliation metadata**. Do not turn them into a "universal business clock" unless proven to satisfy all data requirements.
 
-## 26. Hiệu năng: giải pháp chính xác cũng cần chi phí hợp lý
+## 26. Performance: Correctness Must Also Have Reasonable Cost
 
-Một số cách ngăn ghi sai (LWT, event log, reconciliation) có chi phí:
+Mechanisms preventing bad writes (LWT, event logs, reconciliation) carry costs:
 
-| Giải pháp | Chi phí/đánh đổi cần đo |
+| Approach | Cost / Trade-off to measure |
 | --- | --- |
-| Regular UPDATE + LWW | Nhanh và đơn giản hơn trong nhiều trường hợp nhưng không có CAS |
-| LWT `IF` | Phối hợp Paxos, contention và latency lớn hơn |
-| Event log bất biến | Thêm bảng/ghi và chi phí lưu trữ, cần thiết kế bucket/retention |
-| Reconciliation job | CPU, I/O, consistency read, độ trễ khôi phục trạng thái |
-| Single-writer ownership | Điểm điều phối/khả năng sẵn sàng, failover phức tạp |
-| Business sequence | Quản lý phát version/sequence và idempotency |
+| Regular UPDATE + LWW | Faster and simpler in many cases, but lacks CAS |
+| LWT `IF` | Paxos coordination, contention, and higher latency |
+| Immutable event log | Extra table/writes and storage; requires bucketing/retention design |
+| Reconciliation job | CPU, I/O, read consistency, state recovery lag |
+| Single-writer ownership | Coordination bottleneck / availability and failover complexity |
+| Business sequence | Managing sequence/version allocation and idempotency |
 
-**Hãy đo:**
+**Measure:**
 
-- p50/p95/p99 latency của cập nhật state.
-- Tỷ lệ business conflict và LWT `[applied] = false`.
-- Timeout và số request có outcome chưa xác định.
-- QPS/hot partition, CPU/heap, retry và network qua DC.
-- Tombstone scanned, compaction backlog và số bytes mỗi partition.
-- Số sự kiện cần reconciliation, thời gian để dữ liệu state/event khớp lại.
+- p50/p95/p99 latency of state updates.
+- Business conflict rate and LWT `[applied] = false` rate.
+- Timeouts and requests with unknown outcomes.
+- QPS/hot partitions, CPU/heap, retries, and cross-DC network traffic.
+- Tombstones scanned, compaction backlog, and bytes per partition.
+- Volume of events needing reconciliation and convergence time between state and event tables.
 
-Không đánh đổi tính đúng của nghiệp vụ chỉ dựa trên phép đo **write throughput** khi so sánh regular UPDATE với LWT: hai cách có **semantics khác nhau**.
+Do not compromise business correctness solely based on **write throughput** benchmarks comparing regular `UPDATE` against LWT: the two approaches have **different semantics**.
 
-### Truy vấn theo partition key vẫn là nền tảng
+### Partition-Key Queries Remain Fundamental
 
-Trong ví dụ, mọi update/read state đều có `WHERE booking_id = ?`. Nếu muốn tìm mọi booking có `status = 'CANCELLED'`, không phải đổi mức consistency/LWW, mà cần **bảng/index thiết kế theo query**. Đặc biệt tránh `ALLOW FILTERING` như giải pháp mặc định cho tìm kiếm trên bảng lớn.
+In our examples, every state read/update uses `WHERE booking_id = ?`. If you want to find all bookings with `status = 'CANCELLED'`, neither consistency levels nor LWW help — you need a **query-driven table/index**. Especially avoid relying on `ALLOW FILTERING` as a default search pattern on large tables.
 
-## 27. Các lỗi phổ biến và cách chẩn đoán
+## 27. Common Bugs and How to Diagnose Them
 
-| Dấu hiệu | Nguyên nhân có thể | Cách xác minh/sửa |
+| Symptom | Possible cause | How to verify / fix |
 | --- | --- | --- |
-| UPDATE báo thành công nhưng status không đổi | Mutation có write timestamp thấp hơn cell hiện tại | Đọc `WRITETIME(status)`, kiểm tra timestamp generator/manual |
-| Dữ liệu cũ từ backfill ghi đè trạng thái mới | Backfill dùng timestamp hiện tại quá cao | Tách historical import hoặc dùng CAS/version phù hợp |
-| `updated_at` mới hơn nhưng status có vẻ cũ | Hai cột có write timestamps và đường cập nhật khác nhau | So `WRITETIME` từng cell và kiểm tra write paths |
-| Hai worker đều báo cập nhật thành công | Regular UPDATE không có điều kiện | Dùng LWT/state machine cho invariant |
-| Một số update “không bao giờ thắng” | Client ghi future timestamp hoặc clock skew | Monitor đồng hồ, kiểm tra metadata và xử lý sửa dữ liệu có kiểm soát |
-| Đã DELETE nhưng dữ liệu cũ xuất hiện lại | Tombstone/repair/retention sai hoặc write mới có timestamp cao hơn | Điều tra write timestamps, repair, gc_grace_seconds, compaction |
-| LWT trả `[applied] = false` | Điều kiện không còn thỏa | Đọc version/state hiện tại, trả conflict phù hợp |
-| LWT timeout và business state không rõ | Outcome uncertain, không phải chắc chắn thất bại | Read/reconcile bằng event ID và idempotency |
-| Trạng thái có version 1 sau khi từng là version 2 | Write không điều kiện, timestamp/order hoặc concurrent writers | Áp dụng CAS bảo vệ version |
-| Hàng có các cột “không cùng phiên bản” | Updates chạm những tập cell khác nhau | Thiết kế mutation/state model, kiểm thử concurrency |
-| Sắp xếp timeline sai sau backfill | Event time không phải write timestamp, query sort theo clustering | Thiết kế clustering key cho timeline, không suy từ `WRITETIME` |
-| CPU/timeout tăng khi dùng CAS | Contention, nhiều Paxos rounds, hot partition | Đo conflict và concurrency, cân nhắc ownership/batching hợp lý |
+| UPDATE reports success yet status stays unchanged | Mutation had lower write timestamp than existing cell | Read `WRITETIME(status)`; check timestamp generator/manual overrides |
+| Old backfill data overwrites fresh state | Backfill used high current runtime timestamp | Separate historical imports or use CAS/version checks |
+| `updated_at` looks newer while status looks older | Two columns have different write timestamps and write paths | Compare `WRITETIME` per cell and audit write paths |
+| Both workers report update succeeded | Regular unconditional `UPDATE`s | Use LWT/state machine for invariants |
+| Some updates "never win" | Client wrote a future timestamp or has clock skew | Monitor clocks, inspect metadata, and repair data carefully |
+| Deleted data reappears | Incorrect tombstone/repair/retention or newer write with higher TS | Inspect write timestamps, repair, `gc_grace_seconds`, compaction |
+| LWT returns `[applied] = false` | Condition is no longer satisfied | Read current version/state; return appropriate conflict |
+| LWT times out and business state is unknown | Outcome uncertain, not guaranteed failure | Read/reconcile by event ID and idempotency |
+| Row shows version 1 after previously being version 2 | Unconditional write, timestamp/order issue, or concurrent writers | Enforce version checks with CAS |
+| Row mixes columns from "different versions" | Updates touched different cell subsets | Redesign mutation/state model; test concurrency |
+| Timeline sorts wrong after backfill | Event time differs from write timestamp; query sorts by clustering | Design clustering key for timeline, never infer from `WRITETIME` |
+| CPU/timeouts spike when using CAS | Contention, extra Paxos rounds, hot partitions | Measure conflicts and concurrency; consider ownership/batching |
 
-**Quy trình chẩn đoán theo tầng:**
+**Layered diagnostic process:**
 
-1. Xác định **partition key, CQL và các cột** đang được cập nhật.
-2. Đọc giá trị hiện tại cùng `WRITETIME` của những cột phù hợp.
-3. Kiểm tra nguồn timestamp: driver generator, server hay explicit timestamp.
-4. So sánh wall-clock, event time, business version và ID thao tác; **không gộp chúng thành một**.
-5. Xác nhận có writer nào dùng unconditional update, TTL, delete hay backfill.
-6. Nếu có CAS, phân biệt applied/not applied/timeout và regular/serial consistency.
-7. Tái hiện trên môi trường test với timestamp, data và concurrency có kiểm soát.
-8. Thiết kế lại write path/invariant nếu lỗi thuộc business ordering, không chỉ thay thời gian chờ query.
+1. Identify the exact **partition key, CQL, and columns** being updated.
+2. Read current values together with `WRITETIME` on the relevant columns.
+3. Determine the timestamp source: driver generator, server, or explicit timestamp.
+4. Compare wall-clock time, event time, business version, and operation IDs; **never collapse them into one**.
+5. Check whether any writer uses unconditional updates, TTL, deletes, or backfills.
+6. If CAS is involved, distinguish applied, not applied, timeout, and regular/serial consistency.
+7. Reproduce in a test environment with controlled timestamps, data, and concurrency.
+8. Redesign write paths/invariants if the root cause is business ordering, rather than merely increasing query timeouts.
 
-## 28. Bài thực hành: kiểm chứng last-write-wins
+## 28. Hands-On Lab: Verifying Last-Write-Wins
 
-**Mục tiêu:** quan sát trực tiếp trường hợp “ghi sau nhưng timestamp thấp hơn” và hiểu vì sao cần CAS cho state.
+**Goal:** directly observe "written later, lower timestamp" and understand why state requires CAS.
 
-### Bước 1 — Tạo bảng test
+### Step 1 — Create the Test Table
 
 ```sql
 CREATE TABLE IF NOT EXISTS booking_state_by_id (
@@ -918,11 +918,11 @@ CREATE TABLE IF NOT EXISTS booking_state_by_id (
 );
 ```
 
-Chỉ chạy trên keyspace thực hành đã được cấp quyền, không chạm dữ liệu production.
+Run only in an authorized practice keyspace; never touch production data.
 
-### Bước 2 — Ghi các timestamps được kiểm soát
+### Step 2 — Write Controlled Timestamps
 
-Sử dụng **booking ID mới** `9c064c7b-9d82-4253-ae5c-8ddc67d13de1` theo ví dụ mục 8. Thực hiện:
+Use a **fresh booking ID** `9c064c7b-9d82-4253-ae5c-8ddc67d13de1` as in Section 8. Execute:
 
 ```sql
 INSERT INTO booking_state_by_id (booking_id, status)
@@ -940,9 +940,9 @@ FROM booking_state_by_id
 WHERE booking_id = 9c064c7b-9d82-4253-ae5c-8ddc67d13de1;
 ```
 
-**Kỳ vọng:** `CONFIRMED` vẫn thắng vì `2000000 > 1000000`.
+**Expected:** `CONFIRMED` still wins because `2000000 > 1000000`.
 
-### Bước 3 — Ghi timestamp lớn hơn
+### Step 3 — Write a Larger Timestamp
 
 ```sql
 UPDATE booking_state_by_id USING TIMESTAMP 3000000
@@ -954,11 +954,11 @@ FROM booking_state_by_id
 WHERE booking_id = 9c064c7b-9d82-4253-ae5c-8ddc67d13de1;
 ```
 
-**Kỳ vọng:** `CANCELLED` với `WRITETIME(status) = 3000000`.
+**Expected:** `CANCELLED` with `WRITETIME(status) = 3000000`.
 
-### Bước 4 — Chứng minh metadata và updated_at khác nhau
+### Step 4 — Prove Metadata and `updated_at` Differ
 
-Với **key test mới khác** để tránh trộn timestamps:
+Use **another fresh test key** to avoid mixing timestamps:
 
 ```sql
 INSERT INTO booking_state_by_id (booking_id, status, updated_at)
@@ -978,23 +978,23 @@ FROM booking_state_by_id
 WHERE booking_id = 31d30bec-6d32-42d7-b5bb-8f32d091315b;
 ```
 
-**Kỳ vọng:** `WRITETIME(status)` = 5000000 nhưng `WRITETIME(updated_at)` = 4000000. Cột `updated_at` vẫn chứa giá trị timestamp nghiệp vụ `2026-11-25T02:00:00Z`.
+**Expected:** `WRITETIME(status)` = 5000000 while `WRITETIME(updated_at)` = 4000000. The `updated_at` column still holds the business timestamp `2026-11-25T02:00:00Z`.
 
-### Bước 5 — Thực hành tombstone
+### Step 5 — Practice Tombstones
 
-Trên **key test chỉ dành cho xóa**, thực hiện `DELETE status ... USING TIMESTAMP 6000000`, sau đó thử `UPDATE status ... USING TIMESTAMP 5500000`. Quan sát trạng thái khả kiến. Không dùng cùng khóa test bị cập nhật bằng timestamp mặc định của hiện tại, vì timestamp thực có thể đã lớn hơn rất nhiều.
+On a **dedicated test key for deletion**, run `DELETE status ... USING TIMESTAMP 6000000`, then try `UPDATE status ... USING TIMESTAMP 5500000`. Observe the visible state. Do not reuse a test key previously written with current default timestamps, as real timestamps will already be vastly larger.
 
-### Bước 6 — Thử hai worker ghi không điều kiện
+### Step 6 — Try Two Workers Performing Unconditional Writes
 
-Tạo hai tác vụ Java cùng chạy `UPDATE status = ... WHERE booking_id = ?` và ghi nhận:
+Create two Java tasks concurrently executing `UPDATE status = ... WHERE booking_id = ?` and observe:
 
-- Hai lần gọi có thể cùng được xác nhận ghi thành công.
-- Giá trị cuối được quyết định bởi timestamp/conflict resolution.
-- Không thể suy ra quy tắc state transition chỉ từ việc ai nhận response trước.
+- Both calls can be acknowledged as successful writes.
+- The final value is decided by timestamps/conflict resolution.
+- You cannot deduce state-transition legality solely from who received a response first.
 
-### Bước 7 — Chuyển sang LWT
+### Step 7 — Switch to LWT
 
-Khởi tạo booking mới bằng `INSERT ... IF NOT EXISTS`, sau đó cho hai worker cạnh tranh:
+Initialize a new booking with `INSERT ... IF NOT EXISTS`, then have two workers race:
 
 ```sql
 UPDATE booking_state_by_id
@@ -1003,133 +1003,133 @@ WHERE booking_id = ?
 IF status = 'PENDING' AND business_version = 1;
 ```
 
-Một worker khác thử chuyển sang `CANCELLED` cùng version cũ. Khi các request thực thi thành công qua cùng chính sách Paxos, chỉ một transition từ version 1 được áp dụng; worker còn lại nhận not applied và phải xử lý conflict.
+Another worker attempts to transition to `CANCELLED` with the same old version. When both requests execute under the same Paxos policy, only one transition from version 1 applies; the other worker receives not-applied and must handle the conflict.
 
-### Bước 8 — Viết bản kiểm thử bằng Java Driver
+### Step 8 — Write a Java Driver Test
 
-Sử dụng `PreparedStatement`, `BoundStatement.setQueryTimestamp(...)` cho **UPDATE thường** và `setSerialConsistencyLevel(...)` cho **LWT**; không trộn explicit timestamp vào conditional query. Đọc `[applied]` và phân biệt lỗi timeout.
+Use `PreparedStatement`, `BoundStatement.setQueryTimestamp(...)` for **regular `UPDATE`s**, and `setSerialConsistencyLevel(...)` for **LWT**; do not mix explicit timestamps into conditional queries. Read `[applied]` and distinguish timeout errors.
 
-### Bước 9 — Ghi lại kết luận
+### Step 9 — Record Conclusions
 
-Lập bảng gồm **thứ tự thực thi**, **write timestamp**, **business version**, **giá trị cuối**, **LWT applied**. Giải thích vì sao **“ghi cuối” theo thời gian thực** khác **“thắng” theo write timestamp**, và vì sao **một transition hợp lệ** cần thêm cơ chế nghiệp vụ.
+Build a table tracking **execution order**, **write timestamp**, **business version**, **final value**, and **LWT applied**. Explain why **"written last" in real time** differs from **"winning" by write timestamp**, and why **valid state transitions** require additional business mechanisms.
 
-## 29. Câu hỏi tự kiểm tra
+## 29. Self-Check Questions
 
-**Câu 1.** Tại sao một `UPDATE` gửi lúc 10:05 có thể không thắng `UPDATE` được gửi lúc 10:04?
-
-<details>
-<summary>Gợi ý trả lời</summary>
-
-Vì Cassandra hòa giải cell theo **write timestamp**, không theo thời điểm request được gửi/nhận. Nếu update lúc 10:05 có write timestamp thấp hơn, nó có thể bị che khuất.
-</details>
-
-**Câu 2.** Giá trị `updated_at = '2026-11-25T03:00:00Z'` có nhất thiết bằng `WRITETIME(status)` không?
+**Q1.** Why can an `UPDATE` sent at 10:05 fail to beat an `UPDATE` sent at 10:04?
 
 <details>
-<summary>Gợi ý trả lời</summary>
+<summary>Suggested answer</summary>
 
-Không. `updated_at` là **giá trị của một cột timestamp**; `WRITETIME(status)` là metadata microsecond của cell `status`. Chúng khác kiểu ý nghĩa và có thể khác nhau.
+Because Cassandra reconciles cells by **write timestamp**, not by request send/arrival time. If the 10:05 update carries a lower write timestamp, it can be shadowed.
 </details>
 
-**Câu 3.** Vì sao Cassandra có thể trả một hàng có `status` và `owner_id` từ hai mutation khác nhau?
+**Q2.** Must `updated_at = '2026-11-25T03:00:00Z'` equal `WRITETIME(status)`?
 
 <details>
-<summary>Gợi ý trả lời</summary>
+<summary>Suggested answer</summary>
 
-Vì các cột thông thường có metadata hòa giải riêng. Khi nhiều mutation thay đổi các tập cell khác nhau, phiên bản thắng của từng cell không nhất thiết đến từ cùng một lần cập nhật.
+No. `updated_at` is a **column timestamp value**; `WRITETIME(status)` is the microsecond metadata of the `status` cell. They represent different concepts and can differ.
 </details>
 
-**Câu 4.** Nếu hai write timestamps bằng nhau, Cassandra có dùng thứ tự arrival để chọn trạng thái nghiệp vụ cuối cùng không?
+**Q3.** Why can Cassandra return a row whose `status` and `owner_id` came from two different mutations?
 
 <details>
-<summary>Gợi ý trả lời</summary>
+<summary>Suggested answer</summary>
 
-Không nên kỳ vọng như vậy. Có quy tắc hòa giải ở mức storage cho trường hợp tie; chúng không phải business sequence. Cần tránh phụ thuộc vào tie-breaker để bảo vệ chuyển trạng thái.
+Because regular columns carry individual reconciliation metadata. When multiple mutations touch different subsets of cells, each cell's winning version does not necessarily come from the same write.
 </details>
 
-**Câu 5.** `repository.save(entity)` và `cassandraTemplate.update(...)` có tự bảo đảm optimistic locking theo `business_version` không?
+**Q4.** If two write timestamps are equal, does Cassandra use arrival order to choose the final business state?
 
 <details>
-<summary>Gợi ý trả lời</summary>
+<summary>Suggested answer</summary>
 
-Không tự động chỉ vì entity có field version do nghiệp vụ đặt tên. Cần dùng cơ chế optimistic locking được hỗ trợ/cấu hình đúng hoặc CQL `UPDATE ... IF business_version = ?`, rồi kiểm tra kết quả conditional.
+Do not expect that. Storage-level tie-breaking rules handle equal timestamps; they are not a business sequence. Avoid relying on tie-breakers to guard state transitions.
 </details>
 
-**Câu 6.** Khi LWT trả `[applied] = false`, đó có phải write timeout không?
+**Q5.** Do `repository.save(entity)` and `cassandraTemplate.update(...)` automatically enforce optimistic locking on `business_version`?
 
 <details>
-<summary>Gợi ý trả lời</summary>
+<summary>Suggested answer</summary>
 
-Không. `false` là điều kiện không đạt. Timeout có thể để lại outcome chưa xác định, cần reconciliation/idempotency.
+Not automatically just because an entity has a version field. Use a supported and properly configured optimistic locking mechanism or CQL `UPDATE ... IF business_version = ?`, and inspect the conditional result.
 </details>
 
-**Câu 7.** Tăng regular consistency lên `ALL` có khiến Cassandra từ chối một transition `CANCELLED → PENDING` bất hợp lệ không?
+**Q6.** When LWT returns `[applied] = false`, does that mean a write timeout?
 
 <details>
-<summary>Gợi ý trả lời</summary>
+<summary>Suggested answer</summary>
 
-Không. Consistency level quyết định điều kiện replica phản hồi, không tự kiểm tra state machine. Cần condition write/LWT hoặc cơ chế nghiệp vụ phù hợp.
+No. `false` means the condition was not met. A timeout leaves an unknown outcome requiring reconciliation/idempotency.
 </details>
 
-**Câu 8.** Vì sao một job backfill với timestamp hiện tại có thể nguy hiểm?
+**Q7.** Does raising regular consistency to `ALL` make Cassandra reject an invalid `CANCELLED -> PENDING` transition?
 
 <details>
-<summary>Gợi ý trả lời</summary>
+<summary>Suggested answer</summary>
 
-Vì dữ liệu lịch sử được ghi sau với write timestamp lớn hơn có thể che khuất dữ liệu online mới về nghiệp vụ. Phải có chiến lược import/ordering/version rõ ràng.
+No. Consistency level governs replica response requirements, not state-machine validation. Use conditional writes/LWT or an appropriate business mechanism.
 </details>
 
-**Câu 9.** `USING TIMESTAMP` có thể thay thế bảng event history không?
+**Q8.** Why can a backfill job running with current timestamps be dangerous?
 
 <details>
-<summary>Gợi ý trả lời</summary>
+<summary>Suggested answer</summary>
 
-Không. LWW chỉ giữ giá trị thắng của cell theo các quy tắc lưu trữ; nó không lưu toàn bộ sự kiện hoặc side effects. Muốn audit/history cần thiết kế event table/log riêng.
+Because historical data written later with higher write timestamps can shadow logically newer live online data. Use a clear import/ordering/versioning strategy.
 </details>
 
-**Câu 10.** Một write có timestamp trong tương lai gây ra vấn đề gì?
+**Q9.** Can `USING TIMESTAMP` replace an event history table?
 
 <details>
-<summary>Gợi ý trả lời</summary>
+<summary>Suggested answer</summary>
 
-Nó có thể tiếp tục thắng các write hợp lệ được thực hiện sau nhưng có timestamp thực tế thấp hơn. Cần monitoring clock skew và quy trình sửa có kiểm soát, không tự đẩy timestamp lên mãi.
+No. LWW retains only the winning cell value per storage rules; it does not retain all events or side effects. For auditing/history, design a dedicated event table/log.
 </details>
 
-## 30. Checklist khi review đường cập nhật booking
+**Q10.** What problem does a write with a future timestamp cause?
 
-Trước khi đưa một write path vào production:
+<details>
+<summary>Suggested answer</summary>
 
-1. **Partition key** có đại diện đúng đối tượng cần bảo vệ invariant không?
-2. Đã xác định **business state machine** và các transition hợp lệ chưa?
-3. Có writer nào dùng `save`/unconditional `UPDATE` bỏ qua version check không?
-4. Timestamp nguồn từ driver/server hay được `USING TIMESTAMP`/`setQueryTimestamp` chỉ định?
-5. Mọi client và node có đồng bộ clock và monitoring clock skew không?
-6. Có lẫn **seconds, milliseconds và microseconds** ở bất kỳ nơi nào không?
-7. Có quy định ứng xử khi **write timestamps bằng nhau** hoặc clock nhảy lùi không?
-8. Có dùng `WRITETIME` để chẩn đoán trên **đúng cell** thay vì nhầm `updated_at` không?
-9. Có TTL/delete/tombstone hoặc backfill ảnh hưởng state không?
-10. Nếu cần CAS, có **`IF`/LWT** phù hợp và đọc `[applied]` không?
-11. Có tách **not applied**, **unknown timeout** và **transport/schema error** không?
-12. Business event có **event ID/idempotency key** ổn định để retry/reconcile không?
-13. Các đường ghi ở nhiều DC có chung **serial consistency/writer ownership** không?
-14. Có test cạnh tranh nhiều worker, retry và out-of-order events không?
-15. Có quan sát p95/p99, conflict, hot partition, tombstone và latency liên DC không?
-16. Nếu cần history, có bảng event/audit và cơ chế đồng bộ riêng không?
+It can keep beating valid subsequent writes whose real-time timestamps are lower. Monitor clock skew and use controlled remediation rather than endlessly bumping timestamps higher.
+</details>
 
-## 31. Ghi nhớ
+## 30. Checklist for Reviewing Booking Update Paths
 
-- **Last-write-wins trong Cassandra ưu tiên write timestamp lớn nhất của cell**, không phải request đến cuối theo đồng hồ nghiệp vụ.
-- **Write timestamp dùng microseconds từ Unix epoch**; `WRITETIME(column)` giúp xem metadata đang khả kiến. `updated_at` là cột dữ liệu độc lập, không tự là write timestamp.
-- **Mỗi cell có thể có phiên bản/timestamp khác nhau**; các mutation tác động lên nhiều tập cột có thể tạo ra hàng chứa dữ liệu từ nhiều lần ghi.
-- **Timestamp bằng nhau không được dùng để điều khiển business order**; các quy tắc tie-breaker/tombstone là quy tắc lưu trữ, không phải state machine.
-- **Clock skew và future timestamps** có thể khiến dữ liệu mới về nghiệp vụ bị che khuất trong thời gian dài.
-- **DELETE/TTL tạo tương tác với tombstone**; repair, compaction và retention ảnh hưởng khả năng loại bỏ phiên bản cũ.
-- **Repository, CassandraTemplate và CqlSession đều tuân quy tắc LWW** nếu thực thi mutation thông thường không có điều kiện.
-- **Tăng consistency level không biến UPDATE thành CAS**. Với invariant và state transition, cần `IF`/LWT, version check, idempotency và xử lý `[applied]`.
-- **Không trộn ghi điều kiện và ghi không điều kiện** trên cùng invariant; backfill, admin jobs và failover cũng phải tuân quy tắc.
-- **Timestamp không thay thế event log, business sequence hay reconciliation** khi cần lịch sử và thứ tự nghiệp vụ có thể kiểm chứng.
+Before shipping a write path to production:
 
-### Tài liệu tham khảo
+1. Does the **partition key** accurately represent the object whose invariant needs protection?
+2. Are the **business state machine** and valid transitions defined?
+3. Does any writer use `save` or unconditional `UPDATE` bypassing version checks?
+4. Do timestamps come from the driver/server, or from `USING TIMESTAMP`/`setQueryTimestamp`?
+5. Do all clients and nodes synchronize clocks and monitor clock skew?
+6. Are **seconds, milliseconds, and microseconds** ever mixed anywhere?
+7. Is behavior defined for **equal write timestamps** or backward clock jumps?
+8. Is `WRITETIME` used to diagnose **the exact cell** instead of confusing it with `updated_at`?
+9. Do TTLs, deletes, tombstones, or backfills affect state?
+10. When CAS is needed, is **`IF`/LWT** applied and `[applied]` checked?
+11. Are **not applied**, **unknown timeout**, and **transport/schema error** handled distinctly?
+12. Do business events carry stable **event IDs/idempotency keys** for retries and reconciliation?
+13. Do multi-DC write paths align on **serial consistency/writer ownership**?
+14. Are multi-worker contention, retries, and out-of-order events tested?
+15. Are p95/p99 latency, conflicts, hot partitions, tombstones, and inter-DC latency monitored?
+16. If history is needed, is there a separate event/audit table and sync mechanism?
+
+## 31. Key Takeaways
+
+- **Last-write-wins in Cassandra favors a cell's largest write timestamp**, not the last request to arrive in business clock time.
+- **Write timestamps use microseconds since Unix epoch**; `WRITETIME(column)` inspects visible metadata. `updated_at` is an independent data column, not automatically a write timestamp.
+- **Each cell can hold a different version/timestamp**; mutations touching different column subsets can produce rows combining values from multiple writes.
+- **Equal timestamps must never drive business order**; tie-breakers and tombstone precedence are storage rules, not a state machine.
+- **Clock skew and future timestamps** can shadow logically newer data for extended periods.
+- **`DELETE`/TTL interact with tombstones**; repair, compaction, and retention affect how old versions are purged.
+- **`Repository`, `CassandraTemplate`, and `CqlSession` all obey LWW** when executing regular unconditional mutations.
+- **Raising consistency level does not turn `UPDATE` into CAS**. For invariants and state transitions, use `IF`/LWT, version checks, idempotency, and `[applied]` handling.
+- **Do not mix conditional and unconditional writes** on the same invariant; backfills, admin jobs, and failovers must follow the same rules.
+- **Timestamps do not replace event logs, business sequences, or reconciliation** when verifiable history and business ordering are required.
+
+### References
 
 - [Apache Cassandra – Storage engine](https://cassandra.apache.org/doc/stable/cassandra/architecture/storage-engine.html)
 - [Apache Cassandra – CQL data manipulation](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/dml.html)

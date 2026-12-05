@@ -1,328 +1,327 @@
-# Retention và xóa dữ liệu
+# Retention and Data Deletion
 
-Trong module **SPRING_MODULITH_APPLICATION_EVENTS**, application events giúp các module trao đổi thông tin nghiệp vụ và hỗ trợ phục hồi xử lý khi có lỗi. Để làm được điều đó, hệ thống thường lưu event ở nhiều nơi: Event Publication Registry, transactional outbox, inbox hoặc deduplication store, broker, dead-letter queue, log, trace, read model và backup. Mỗi bản sao có mục đích, thời hạn lưu và cách xóa khác nhau.
+In the **SPRING_MODULITH_APPLICATION_EVENTS** module, application events allow modules to exchange business information and support processing recovery on failure. To achieve this, systems often store events in many places: the Event Publication Registry, transactional outboxes, inboxes or deduplication stores, brokers, dead-letter queues, logs, traces, read models, and backups. Each copy has a different purpose, retention period, and deletion mechanism.
 
-**Retention** là chính sách xác định dữ liệu nào được giữ, giữ trong bao lâu, ở đâu và khi nào được xóa hoặc ẩn danh. **Data deletion** là quy trình xóa dữ liệu khỏi những nơi đang lưu hoặc xử lý dữ liệu đó, theo yêu cầu nghiệp vụ, quyền riêng tư, hợp đồng và quy định áp dụng. Hai việc phải được thiết kế cùng nhau: giữ event đủ lâu để giao nhận và phục hồi đáng tin cậy, đồng thời tránh lưu payload chứa dữ liệu cá nhân lâu hơn mục đích cần thiết.
+**Retention** is the policy defining which data is kept, for how long, where, and when it is deleted or anonymized. **Data deletion** is the process of removing data from places where it is stored or processed, per business, privacy, contractual, and regulatory requirements. Both must be designed together: retain events long enough for reliable delivery and recovery while avoiding storing payloads containing personal data longer than necessary.
 
-Một chính sách tốt không chỉ đặt TTL cho broker. Nó theo dõi vòng đời của dữ liệu từ lúc event được tạo, qua publication, transport và consumer, tới các bản sao trong projection, log, archive và backup. Chính sách cũng phải xử lý message đang chờ, retry, replay và event cũ đến sau khi dữ liệu đã được xóa.
+A solid policy does more than set a broker TTL. It tracks the data lifecycle from event creation, through publication, transport, and consumers, down to copies in projections, logs, archives, and backups. The policy must also address pending messages, retries, replays, and old events arriving after data has already been deleted.
 
-## 1. Vì sao event cần chính sách retention?
+## 1. Why Do Events Need a Retention Policy?
 
-Event thường được xem là bản ghi về điều đã xảy ra. Tuy nhiên, event có thể chứa thông tin cá nhân, dữ liệu tài chính, địa chỉ giao hàng, thông tin thiết bị hoặc dữ liệu kinh doanh nhạy cảm. Một event có thể được sao chép sang nhiều hệ thống và tồn tại lâu hơn bản ghi nghiệp vụ ban đầu.
+Events are often viewed as records of what happened. However, events can contain personal details, financial data, shipping addresses, device details, or sensitive business data. A single event can be copied across multiple systems and outlive the original business record.
 
-Các lý do cần retention rõ ràng:
+Reasons for explicit retention:
 
-- **Phục hồi:** giữ publication và message đủ lâu để retry sau outage hoặc restart.
-- **Đối soát:** lưu dấu vết cần thiết để giải thích một quyết định nghiệp vụ.
-- **Replay:** cho phép xây dựng lại projection hoặc xử lý lại event trong một khoảng thời gian được kiểm soát.
-- **Vận hành:** giới hạn dung lượng của broker, registry, inbox, log và archive.
-- **Quyền riêng tư:** giảm thời gian lưu dữ liệu cá nhân và hỗ trợ yêu cầu xóa khi có căn cứ.
-- **Bảo mật:** giảm lượng dữ liệu có thể bị lộ nếu một kho hoặc tài khoản bị xâm phạm.
+- **Recovery:** keep publications and messages long enough to retry after outages or restarts.
+- **Reconciliation:** retain necessary audit trails to explain business decisions.
+- **Replay:** allow rebuilding projections or reprocessing events within a controlled window.
+- **Operations:** bound storage growth of brokers, registries, inboxes, logs, and archives.
+- **Privacy:** shorten personal data retention and support justified deletion requests.
+- **Security:** reduce the volume of data exposed if a store or account is compromised.
 
-Giữ dữ liệu vô thời hạn làm tăng chi phí lưu trữ, bề mặt tấn công và phạm vi ảnh hưởng khi có sự cố. Xóa quá sớm lại có thể làm mất khả năng retry, điều tra hoặc xây dựng lại dữ liệu. Vì vậy, thời hạn phải xuất phát từ mục đích sử dụng và rủi ro cụ thể của từng loại dữ liệu.
+Retaining data indefinitely increases storage costs, attack surface, and incident blast radius. Deleting too early can break retry, investigation, or rebuild capabilities. Therefore, retention periods must derive from the specific purpose and risk profile of each data category.
 
-## 2. Phân loại dữ liệu trước khi đặt thời hạn
+## 2. Classify Data Before Setting Retention Periods
 
-Không phải mọi thứ liên quan đến một event đều có cùng độ nhạy hoặc cùng nhu cầu lưu trữ. Hãy phân loại riêng payload, metadata, trạng thái xử lý và telemetry.
+Not everything associated with an event carries the same sensitivity or retention requirement. Classify payloads, metadata, processing states, and telemetry separately.
 
-| Loại dữ liệu | Ví dụ | Cân nhắc retention |
+| Data Category | Examples | Retention Considerations |
 |---|---|---|
-| Payload nghiệp vụ | Tên, địa chỉ, số tiền, nội dung đơn hàng | Chỉ giữ trong thời gian cần cho mục đích đã xác định |
-| Event metadata | eventId, eventType, occurredAt, schemaVersion | Có thể giữ lâu hơn payload nếu không nhận diện cá nhân |
-| Publication state | listener, trạng thái completed/incomplete, thời điểm | Giữ theo nhu cầu retry, vận hành và audit |
-| Outbox/inbox | message ID, trạng thái gửi/nhận, attempt | Giữ qua retry/replay horizon và thời gian đối soát |
-| Broker message | body, headers, routing metadata | Phụ thuộc queue/topic retention, TTL và DLQ policy |
-| Log và trace | exception, correlation ID, span attributes | Giới hạn thời gian, nội dung và quyền truy cập |
-| Projection/cache | bản sao dữ liệu phục vụ truy vấn | Phải có cơ chế cập nhật và xóa theo nguồn |
-| Backup/archive | bản sao database hoặc event store | Có lịch hết hạn và quy trình xử lý yêu cầu xóa |
+| Business payload | Name, address, amount, order contents | Retain only as long as needed for the defined purpose |
+| Event metadata | `eventId`, `eventType`, `occurredAt`, `schemaVersion` | May be retained longer than payloads if non-identifying |
+| Publication state | Listener, completed/incomplete status, timestamps | Retain per retry, operational, and audit needs |
+| Outbox/inbox | Message ID, send/receive status, attempts | Retain across the retry/replay horizon and reconciliation window |
+| Broker message | Body, headers, routing metadata | Depends on queue/topic retention, TTL, and DLQ policy |
+| Logs and traces | Exceptions, correlation IDs, span attributes | Bound duration, contents, and access rights |
+| Projections/caches | Copies serving queries | Must support updates and deletions matching the source |
+| Backups/archives | Database or event store copies | Have expiration schedules and workflows for deletion requests |
 
-Phân loại cũng cần xác định dữ liệu nào có thể nhận diện trực tiếp một người, dữ liệu nào có thể liên kết lại bằng khóa khác và dữ liệu nào thực sự đã được ẩn danh. Một mã định danh ngẫu nhiên không mặc nhiên là anonymous nếu hệ thống vẫn có bảng ánh xạ tới chủ thể.
+Classification must also distinguish data that directly identifies a person, data linkable via another key, and truly anonymous data. A random identifier is not automatically anonymous if a mapping table back to the subject still exists.
 
-Nên lập data inventory cho từng event type: producer, consumer, field được công bố, nơi lưu, mục đích, owner, thời hạn và cách xóa. Đây là cơ sở để đánh giá tác động khi thay đổi schema hoặc nhận yêu cầu xóa dữ liệu.
+Maintain a data inventory per event type: producer, consumers, published fields, storage locations, purpose, owner, retention duration, and deletion method. This serves as the foundation for impact analysis during schema changes or data deletion requests.
 
-## 3. Data minimization ngay từ lúc thiết kế event
+## 3. Data Minimization at Event Design Time
 
-Cách hiệu quả nhất để giảm gánh nặng retention là không đưa dữ liệu không cần thiết vào event. Integration event nên chỉ chứa field mà consumer cần để thực hiện use case đã xác định.
+The most effective way to reduce retention burden is to keep unnecessary data out of events. Integration events should contain only fields consumers need for defined use cases.
 
-Ví dụ, event OrderConfirmed có thể mang orderId, eventId, occurredAt và các giá trị tổng hợp cần cho consumer. Nếu consumer chỉ cần địa chỉ để tạo nhãn giao hàng, hãy cân nhắc gửi một tham chiếu tới hồ sơ giao hàng hoặc một snapshot có thời hạn phù hợp, thay vì đưa toàn bộ hồ sơ khách hàng vào mọi event.
+For example, `OrderConfirmed` can carry `orderId`, `eventId`, `occurredAt`, and aggregated values required by consumers. If a consumer only needs an address to print a shipping label, consider sending a reference to the delivery profile or an appropriately scoped snapshot instead of embedding the entire customer profile in every event.
 
-Một số nguyên tắc:
+Key principles:
 
-- Không đưa mật khẩu, access token, secret hoặc thông tin xác thực vào event.
-- Không sao chép toàn bộ entity hoặc object graph vào payload.
-- Tách thông tin nhận diện khỏi dữ liệu nghiệp vụ khi có thể.
-- Dùng reference có kiểm soát khi consumer có thể lấy dữ liệu cần thiết từ module sở hữu.
-- Đặt mục đích và thời hạn cho field nhạy cảm ngay trong contract.
-- Tránh đưa payload vào log, trace, metric label hoặc exception message.
-- Version schema có xét tới việc loại bỏ field nhạy cảm ở phiên bản sau.
+- Never put passwords, access tokens, secrets, or credentials into events.
+- Never copy entire entities or object graphs into payloads.
+- Separate identifying details from business data whenever possible.
+- Use controlled references when consumers can fetch required details from the owning module.
+- Document purpose and retention for sensitive fields directly in the contract.
+- Avoid putting payloads into logs, traces, metric labels, or exception messages.
+- Version schemas with an eye toward removing sensitive fields in later versions.
 
-Data minimization không có nghĩa mọi consumer đều phải gọi ngược producer cho từng field. Cần cân bằng giữa coupling runtime, khả năng hoạt động độc lập và lượng dữ liệu được sao chép. Nếu snapshot là cần thiết để xử lý đúng tại thời điểm event xảy ra, hãy giới hạn snapshot ở dữ liệu thực sự cần và quản lý retention của mọi bản sao.
+Data minimization does not mean every consumer must call back to the producer for every field. Balance runtime coupling, independent availability, and duplicated data volume. When a snapshot is required for accurate point-in-time processing, restrict the snapshot to genuinely needed data and manage retention across all copies.
 
-## 4. Retention theo từng kho dữ liệu
+## 4. Retention by Data Store
 
-Một event có thể đi qua nhiều kho có vòng đời khác nhau. Bảng sau là khung thiết kế; thời hạn cụ thể phải được xác định theo SLO, retry horizon, yêu cầu nghiệp vụ và quy định áp dụng, không dùng một con số chung cho mọi hệ thống.
+An event can pass through multiple stores with distinct lifecycles. The table below provides a design framework; concrete durations must be set according to SLOs, retry horizons, business needs, and applicable regulations rather than a single universal number.
 
-| Kho | Dữ liệu được giữ | Điều kiện kết thúc vòng đời |
+| Store | Data Retained | Lifecycle End Condition |
 |---|---|---|
-| Event Publication Registry | Event publication và trạng thái listener | Publication hoàn tất, hết thời hạn phục hồi và qua thời gian audit cần thiết |
-| Transactional outbox | Event/command chờ gửi và trạng thái gửi | Đã gửi/đối soát xong, qua retention vận hành |
-| Consumer inbox/dedup | Message identity và trạng thái xử lý | Hết retry/replay horizon và không còn yêu cầu chống trùng |
-| Broker queue/topic | Message body, header và offset | Hết retention hoặc đã được tiêu thụ theo chính sách |
-| Retry queue/DLQ | Message lỗi và metadata điều tra | Đã xử lý, replay hoặc hết thời hạn lưu lỗi |
-| Log/trace | Sự kiện vận hành và dấu vết xử lý | Hết thời hạn giám sát/điều tra |
-| Read model/cache | Bản sao phục vụ truy vấn | Được cập nhật, invalidated hoặc xóa theo nguồn |
-| Backup/archive | Bản sao phục hồi hoặc lưu trữ | Hết lịch backup/archive và hoàn tất xử lý deletion theo chính sách |
+| Event Publication Registry | Event publications and listener states | Publication completed, recovery window elapsed, and required audit period passed |
+| Transactional outbox | Pending events/commands and delivery status | Dispatched/reconciled and operational retention elapsed |
+| Consumer inbox/dedup | Message identity and processing status | Retry/replay horizon elapsed and deduplication no longer required |
+| Broker queue/topic | Message body, headers, and offsets | Retention expired or consumed per policy |
+| Retry queue/DLQ | Failed messages and investigative metadata | Resolved, replayed, or error-retention period expired |
+| Logs/traces | Operational events and processing traces | Monitoring/investigation window elapsed |
+| Read models/caches | Query-serving copies | Updated, invalidated, or deleted per source |
+| Backups/archives | Recovery or archival copies | Backup/archive schedule expired and deletion policies satisfied |
 
-Không xóa một publication chỉ vì nó đã cũ. Publication incomplete có thể là dấu hiệu listener hoặc adapter đang gặp sự cố. Trước khi purge, cần xác định event đã được xử lý hay chưa, có thể resubmit an toàn không và có nghĩa vụ đối soát nào còn tồn tại. Publication completed có thể được dọn theo retention đã định sau khi không còn cần cho vận hành.
+Do not delete a publication simply because it is old. An incomplete publication may signal a failing listener or adapter. Before purging, determine whether the event was processed, whether it can be safely resubmitted, and whether reconciliation obligations remain. Completed publications can be cleaned up per defined retention once no longer operationally needed.
 
-Với outbox, bản ghi đã gửi thường được giữ thêm một khoảng để đối soát và điều tra. Với inbox, dấu dedup phải tồn tại ít nhất trong khoảng thời gian message có thể được giao lại hoặc replay. Nếu broker cho phép replay rất lâu, cần một business ledger hoặc khóa idempotency bền vững hơn TTL ngắn của inbox.
+For outboxes, dispatched records are often kept briefly for reconciliation and troubleshooting. For inboxes, deduplication markers must survive at least as long as messages can be redelivered or replayed. If a broker permits very long replays, use a business ledger or more durable idempotency keys rather than relying on short inbox TTLs.
 
-## 5. Xác định retention window từ mục đích
+## 5. Deriving Retention Windows from Purpose
 
-Mỗi loại dữ liệu nên có một retention window được giải thích bằng mục đích, không chỉ là giá trị cấu hình.
+Every data category should have a retention window justified by purpose, not an arbitrary config value.
 
-Hãy trả lời các câu hỏi:
+Answer these questions:
 
-1. Dữ liệu cần cho mục đích nghiệp vụ hoặc pháp lý nào?
-2. Consumer có thể xử lý trễ tối đa bao lâu?
-3. Retry, DLQ và replay có thể kéo dài tới thời điểm nào?
-4. Cần lưu lịch sử bao lâu để điều tra sự cố hoặc đối soát?
-5. Có dữ liệu cá nhân hoặc bí mật nào trong payload?
-6. Ai sở hữu dữ liệu và ai phê duyệt việc xóa?
-7. Khi xóa bản gốc, những bản sao nào phải được cập nhật hoặc xóa?
-8. Backup có hết hạn theo lịch riêng hay không?
-9. Có legal hold hoặc yêu cầu lưu trữ bắt buộc đang áp dụng không?
+1. For which business or legal purpose is the data needed?
+2. What is the maximum expected consumer processing delay?
+3. How long can retries, DLQs, and replays extend?
+4. How much history is needed for incident investigation or reconciliation?
+5. Does the payload contain personal data or secrets?
+6. Who owns the data and who approves deletion?
+7. When deleting the primary record, which copies must be updated or deleted?
+8. Do backups expire on their own schedule?
+9. Do legal holds or mandatory retention obligations apply?
 
-Retention window cho inbox thường liên quan tới thời gian tối đa broker có thể redeliver hoặc operator có thể replay. Retention của log có thể ngắn hơn vì log chỉ cần phục vụ giám sát và điều tra trong một khoảng nhất định. Dữ liệu giao dịch có thể phải lưu lâu hơn theo nghĩa vụ kế toán hoặc hợp đồng, nhưng không vì thế mà mọi payload event chứa dữ liệu cá nhân cũng phải được giữ nguyên trong cùng thời gian.
+Inbox retention windows usually correlate with the maximum time a broker can redeliver or an operator can replay. Log retention can be shorter because logs primarily serve monitoring and finite investigation windows. Transaction data may require longer retention under accounting or contractual obligations, yet that does not automatically justify keeping every event payload containing personal data intact for the same duration.
 
-Chính sách cần nêu rõ owner, thời hạn bắt đầu tính từ mốc nào, timezone, hành động khi hết hạn và ngoại lệ. Ví dụ, retention có thể tính từ lúc event được tạo, publication completed, tài khoản đóng hoặc mục đích xử lý kết thúc. Mốc bắt đầu khác nhau sẽ tạo kết quả xóa khác nhau.
+Policies must state the owner, starting trigger for the clock, timezone, expiration action, and exceptions. For example, retention might start when the event is created, when the publication completes, when an account closes, or when the processing purpose ends. Different starting points yield different deletion outcomes.
 
-## 6. Event Publication Registry và publication retention
+## 6. Event Publication Registry and Publication Retention
 
-Spring Modulith Event Publication Registry theo dõi publication của application event tới các transactional listeners. Tùy cấu hình persistence, dữ liệu publication có thể chứa hoặc tham chiếu tới event cần được listener xử lý lại. Vì vậy, registry có thể lưu payload nghiệp vụ chứ không chỉ một cờ trạng thái.
+The Spring Modulith Event Publication Registry tracks publications of application events to transactional listeners. Depending on persistence configuration, publication rows may contain or reference the event needed for listener recovery. Consequently, the registry can store business payloads rather than just a status flag.
 
-Cần thiết kế vòng đời riêng cho registry:
+Design a dedicated lifecycle for the registry:
 
-- Giữ publication incomplete để điều tra và phục hồi.
-- Theo dõi tuổi publication, listener liên quan và lỗi cuối cùng.
-- Sau khi publication completed, chỉ purge khi đã qua khoảng thời gian vận hành/audit cần thiết.
-- Không xóa publication incomplete hàng loạt bằng một tác vụ cleanup không kiểm tra.
-- Xem xét dữ liệu event được lưu trong registry có chứa thông tin cá nhân hay không.
-- Khi có yêu cầu xóa, xác định publication còn tồn tại trong registry và khả năng resubmit sau khi xóa.
+- Retain incomplete publications for investigation and recovery.
+- Monitor publication age, associated listeners, and last failure.
+- After publications complete, purge them only after the required operational/audit window elapses.
+- Never bulk-delete incomplete publications with an unchecked cleanup job.
+- Review whether event data persisted in the registry contains personal information.
+- When handling deletion requests, check for remaining publications in the registry and the risk of post-deletion resubmission.
 
-Nếu một event đã bị xóa dữ liệu theo yêu cầu nhưng publication cũ vẫn có thể được resubmit, dữ liệu có thể xuất hiện lại trong consumer. Cần có cơ chế ngăn replay event đã bị thu hồi hoặc bảo đảm payload được redacted trước khi resubmit, tùy yêu cầu và kiến trúc.
+If an event's data was deleted upon request while an old publication can still be resubmitted, deleted data could reappear in consumers. Implement mechanisms to block replaying revoked events or ensure payloads are redacted prior to resubmission, depending on requirements and architecture.
 
-API, endpoint quản lý và cơ chế cleanup cụ thể phụ thuộc phiên bản Spring Modulith cùng loại persistence đang sử dụng. Hãy kiểm tra cấu hình thực tế của ứng dụng trước khi chọn cách purge; không giả định registry tự xóa mọi publication completed hoặc tự xử lý yêu cầu xóa dữ liệu cá nhân.
+Exact APIs, management endpoints, and cleanup mechanisms depend on your Spring Modulith version and persistence implementation. Inspect your application's actual configuration before choosing a purge approach; never assume the registry automatically purges all completed publications or handles personal data deletion requests on its own.
 
-## 7. Outbox, inbox và deduplication retention
+## 7. Outbox, Inbox, and Deduplication Retention
 
-Transactional outbox giữ event hoặc command cần gửi sau khi transaction nghiệp vụ commit. Bản ghi outbox chưa gửi là dữ liệu vận hành quan trọng; xóa nó có thể làm mất thông điệp cần giao. Bản ghi đã gửi có thể được archive hoặc purge sau khi đáp ứng thời gian đối soát và audit.
+A transactional outbox holds events or commands to send after the business transaction commits. Unsent outbox records are critical operational state; deleting them can lose messages awaiting delivery. Sent records can be archived or purged once reconciliation and audit windows are satisfied.
 
-Inbox hoặc deduplication store giữ dấu message đã xử lý. Nếu xóa dấu quá sớm, một message cũ được redeliver hoặc replay có thể chạy tác dụng phụ lần nữa. Do đó, retention của inbox phải bao phủ retry horizon, broker retention, DLQ retention và khoảng thời gian replay được cho phép.
+An inbox or deduplication store records processed message markers. Deleting markers too soon allows redelivered or replayed messages to trigger side effects a second time. Therefore, inbox retention must cover the retry horizon, broker retention, DLQ retention, and permitted replay window.
 
-Một số nguyên tắc:
+Key principles:
 
-- Không purge outbox ở trạng thái PENDING hoặc đang được dispatcher claim.
-- Chỉ dọn bản ghi SENT sau khi qua thời hạn đối soát được quy định.
-- Không xóa inbox PROCESSING khi lease còn hiệu lực.
-- Với inbox COMPLETED, giữ dấu ít nhất tới khi không còn đường giao lại hợp lệ.
-- Nếu replay được phép vô thời hạn, cân nhắc lưu idempotency ledger lâu dài hoặc tách replay thành consumer generation mới.
-- Ghi nhận số lượng và kết quả của mỗi batch cleanup.
+- Never purge outbox entries in `PENDING` state or currently claimed by a dispatcher.
+- Clean up `SENT` entries only after the defined reconciliation window passes.
+- Never delete `PROCESSING` inbox entries while their lease remains active.
+- For `COMPLETED` inbox entries, keep markers at least until no valid redelivery path remains.
+- If unbounded replay is permitted, consider a long-lived idempotency ledger or separating replays into a new consumer generation.
+- Record counts and outcomes for every cleanup batch.
 
-Dọn inbox và outbox nên dùng batch nhỏ, có giới hạn và có thể tiếp tục sau lỗi. Tránh một transaction xóa hàng triệu bản ghi gây lock kéo dài, tăng replication lag hoặc ảnh hưởng xử lý event mới.
+Outbox and inbox cleanup should use small, bounded batches resumable after failures. Avoid single transactions deleting millions of rows that cause long locks, increase replication lag, or disrupt new event processing.
 
-## 8. Broker retention, message TTL và dead-letter queue
+## 8. Broker Retention, Message TTL, and Dead-Letter Queues
 
-Broker có thể giữ message theo nhiều chính sách: thời hạn message, thời gian lưu log/segment, giới hạn dung lượng queue, số lượng message hoặc cấu hình dead-letter. Các khái niệm này khác nhau giữa RabbitMQ, Kafka và các transport khác.
+Brokers can retain messages under several policies: message expiration, log/segment retention time, queue size limits, message counts, or dead-letter configuration. These concepts differ across RabbitMQ, Kafka, and other transports.
 
-Với RabbitMQ, queue/message TTL và dead-letter topology có thể ảnh hưởng thời gian message tồn tại hoặc được chuyển sang DLQ. Với Kafka, retention theo thời gian hoặc dung lượng áp dụng cho segment của topic; consumer offset và compaction có semantics riêng. Không thể dùng một cấu hình TTL chung cho mọi broker.
+In RabbitMQ, queue/message TTLs and dead-letter topologies govern how long messages survive or move to a DLQ. In Kafka, time- or size-based retention applies to topic segments; consumer offsets and log compaction carry distinct semantics. No single TTL configuration applies universally across brokers.
 
-Cần xác định:
+Determine:
 
-- Message hết hạn có bị loại bỏ hay dead-letter?
-- DLQ giữ payload trong bao lâu?
-- Operator được phép replay DLQ trong khoảng thời gian nào?
-- Message có thể tồn tại trong queue không hoạt động hoặc consumer bị dừng bao lâu?
-- Broker backup/replication có giữ bản sao sau khi message hết retention không?
-- Header có chứa thông tin cá nhân hoặc secret không?
+- Are expired messages discarded or dead-lettered?
+- How long does the DLQ retain payloads?
+- Over what window may operators replay from the DLQ?
+- How long can messages accumulate in inactive queues or with stopped consumers?
+- Do broker backups/replicas retain copies after messages expire from retention?
+- Do headers contain personal information or secrets?
 
-DLQ thường chứa payload lỗi, có thể gồm dữ liệu nhạy cảm. Giới hạn quyền đọc DLQ, đặt retention, mã hóa và quy trình export. Không dùng DLQ làm kho lưu trữ vô thời hạn. Nếu cần giữ mẫu lỗi để điều tra, cân nhắc lưu metadata đã giảm thiểu hoặc payload được mã hóa trong kho có kiểm soát riêng.
+DLQs typically contain failing payloads, which may include sensitive data. Restrict DLQ read access, configure retention, enable encryption, and govern export workflows. Never use a DLQ as an indefinite archive. If failure samples are needed for investigation, store minimized metadata or encrypted payloads in a separately controlled store.
 
-## 9. Quy trình xóa dữ liệu xuyên qua các consumer
+## 9. Cross-Consumer Data Deletion Workflows
 
-Một yêu cầu xóa có thể ảnh hưởng tới nhiều module và hệ thống. Producer thường không thể tự xóa dữ liệu trong database, cache hoặc archive của tất cả consumer. Cần một quy trình phối hợp qua các hợp đồng được công bố.
+A deletion request can affect multiple modules and systems. Producers usually cannot directly delete data inside every consumer's database, cache, or archive. Establish a coordinated workflow across published contracts.
 
-Một luồng khái quát:
+A high-level flow:
 
 ~~~mermaid
 flowchart TD
-    A["Yêu cầu xóa được xác thực"] --> B["Xác định subject và phạm vi dữ liệu"]
-    B --> C["Tạo deletion operation"]
-    C --> D["Ghi command/event xóa bền vững"]
-    D --> E["Consumer nhận yêu cầu"]
-    E --> F["Xóa hoặc ẩn danh bản sao cục bộ"]
-    F --> G["Ghi nhận kết quả và version"]
-    G --> H["Phát deletion acknowledgement"]
-    H --> I["Theo dõi đủ consumer"]
-    I --> J["Đóng yêu cầu hoặc chuyển ngoại lệ"]
+    A["Deletion request authenticated"] --> B["Identify subject and data scope"]
+    B --> C["Create deletion operation"]
+    C --> D["Persist deletion command/event durably"]
+    D --> E["Consumer receives request"]
+    E --> F["Delete or anonymize local copy"]
+    F --> G["Record outcome and version"]
+    G --> H["Emit deletion acknowledgement"]
+    H --> I["Track all consumers"]
+    I --> J["Close request or escalate exceptions"]
 ~~~
 
-Một deletion operation nên có định danh riêng, phạm vi dữ liệu, chủ thể hoặc business key được bảo vệ, thời điểm yêu cầu, trạng thái và correlation ID. Event xóa không nên chứa toàn bộ dữ liệu cá nhân cần xóa. Chỉ truyền định danh tối thiểu để consumer tìm bản sao, với kiểm soát quyền truy cập và xác thực nguồn yêu cầu.
+A deletion operation should carry a unique ID, data scope, protected subject or business key, request timestamp, status, and correlation ID. Deletion events should not carry all the personal data being deleted. Transmit only the minimal identifier needed for consumers to locate local copies, paired with access control and origin verification.
 
-Mỗi consumer chịu trách nhiệm xóa hoặc ẩn danh dữ liệu thuộc phạm vi mình quản lý, sau đó trả kết quả. Producer hoặc process manager theo dõi consumer nào đã xác nhận, consumer nào đang retry và trường hợp nào cần xử lý thủ công. Một lần publish deletion event thành công không đồng nghĩa toàn bộ bản sao đã được xóa.
+Each consumer is responsible for deleting or anonymizing data within its own scope and returning an outcome. The producer or process manager tracks which consumers acknowledged, which are retrying, and which require manual intervention. Publishing a deletion event once does not mean every copy has been deleted.
 
-## 10. Ngăn event cũ làm dữ liệu xuất hiện trở lại
+## 10. Preventing Old Events from Resurrecting Deleted Data
 
-Một rủi ro quan trọng là dữ liệu bị xóa nhưng event cũ vẫn nằm trong broker, DLQ, archive hoặc publication registry. Nếu event được replay sau khi xóa, consumer có thể tái tạo dữ liệu đã bị xóa.
+A major risk is deleting data while old events still linger in brokers, DLQs, archives, or the publication registry. If an event is replayed after deletion, consumers may recreate the deleted data.
 
-Cần có cơ chế chống tái xuất hiện:
+Anti-resurrection mechanisms are required:
 
-- Lưu deletion marker hoặc tombstone theo subject/business key.
-- Gắn version hoặc deletion generation vào dữ liệu và event.
-- Consumer kiểm tra marker trước khi áp dụng event cũ.
-- Từ chối event có version thấp hơn deletion generation.
-- Giữ marker đủ lâu để bao phủ mọi retry và replay có thể xảy ra.
-- Khi rebuild projection, áp dụng deletion marker trước hoặc đồng bộ với event history.
+- Store deletion markers or tombstones keyed by subject/business key.
+- Attach versions or deletion generations to data and events.
+- Consumers check markers before applying older events.
+- Reject events with versions lower than the deletion generation.
+- Retain markers long enough to cover all possible retries and replays.
+- When rebuilding projections, apply deletion markers upfront or in sync with event history.
 
-Ví dụ, CustomerDeleted tạo một tombstone với customerId và generation 12. Một CustomerAddressChanged cũ mang generation 11 đến sau đó phải bị bỏ qua hoặc cách ly. Nếu chỉ xóa row hiện tại mà không lưu marker, event cũ có thể tạo lại row.
+For example, `CustomerDeleted` creates a tombstone for `customerId` at generation 12. An older `CustomerAddressChanged` carrying generation 11 arriving afterward must be ignored or quarantined. Simply deleting the current row without saving a marker allows old events to recreate the row.
 
-Tombstone cũng là dữ liệu và cần retention riêng. Nếu event log có thể replay vô thời hạn, marker phải tồn tại đủ lâu hoặc quá trình rebuild phải có danh sách xóa bền vững khác. Xóa tombstone quá sớm có thể làm mất hiệu lực của yêu cầu xóa.
+Tombstones are themselves data and require dedicated retention. If event logs can be replayed indefinitely, markers must persist long enough or rebuild processes must consult a durable deletion list. Deleting tombstones too early can undo prior deletion requests.
 
-## 11. Xóa, ẩn danh và pseudonymization
+## 11. Deletion, Anonymization, and Pseudonymization
 
-Ba hành động này có ý nghĩa khác nhau:
+These three actions have distinct meanings:
 
-| Hành động | Kết quả | Lưu ý |
+| Action | Outcome | Notes |
 |---|---|---|
-| Xóa (deletion) | Loại bỏ dữ liệu khỏi nơi lưu theo phạm vi xác định | Cần xét bản sao, index, cache và backup |
-| Ẩn danh (anonymization) | Biến dữ liệu thành dạng không thể liên kết lại với cá nhân bằng phương tiện hợp lý | Không giữ bảng ánh xạ hoặc khóa tái nhận diện |
-| Giả danh (pseudonymization) | Thay định danh trực tiếp bằng mã khác | Vẫn có thể là dữ liệu cá nhân nếu có thể liên kết lại |
+| Deletion | Removes data from storage within a defined scope | Account for copies, indexes, caches, and backups |
+| Anonymization | Transforms data so it cannot reasonably be linked back to an individual | No mapping tables or re-identification keys retained |
+| Pseudonymization | Replaces direct identifiers with substitute codes | Remains personal data if still linkable |
 
-Hash email hoặc mã hóa định danh không tự động biến dữ liệu thành anonymous. Nếu hệ thống vẫn có thể đối chiếu hoặc giải mã, dữ liệu thường vẫn cần được quản lý như dữ liệu có thể nhận diện.
+Hashing an email or encrypting an identifier does not automatically make data anonymous. While the system can still match or decrypt it, that data generally must still be governed as identifiable data.
 
-Nếu nghiệp vụ cần giữ số liệu tổng hợp, hãy xem xét anonymization thực sự hoặc aggregation trước khi xóa dữ liệu nhận diện. Cần đánh giá khả năng tái nhận diện khi kết hợp nhiều trường như thời gian, địa điểm, giá trị giao dịch và nhóm nhỏ.
+If the business needs aggregate statistics, apply genuine anonymization or aggregation before deleting identifying data. Evaluate re-identification risks from combining multiple fields such as timestamps, locations, transaction amounts, and small cohorts.
 
-Với dữ liệu cần giữ vì nghĩa vụ pháp lý hoặc tranh chấp, có thể cần hạn chế mục đích truy cập, tách kho lưu trữ và đặt legal hold theo quy trình được phê duyệt. Không nên gọi dữ liệu là đã xóa nếu nó vẫn còn ở một kho hoạt động mà người dùng hoặc consumer có thể truy cập.
+For data retained due to legal obligations or disputes, restrict processing purposes, isolate storage, and apply legal holds under approved procedures. Never report data as deleted if it remains in an active store accessible to users or consumers.
 
-## 12. Cryptographic erasure và giới hạn của nó
+## 12. Cryptographic Erasure and Its Limits
 
-Cryptographic erasure là cách làm dữ liệu không thể giải mã bằng cách hủy khóa mã hóa cần thiết. Cách này có thể hữu ích với dữ liệu được mã hóa bằng khóa riêng theo chủ thể hoặc theo nhóm dữ liệu, nhưng chỉ hiệu quả khi mọi bản sao ciphertext đều phụ thuộc vào khóa đã hủy và không còn bản sao khóa có thể khôi phục.
+Cryptographic erasure renders data undecryptable by destroying required encryption keys. This helps when data is encrypted with per-subject or per-group keys, yet works only when every ciphertext copy depends on the destroyed key and no recoverable key copies remain.
 
-Cần kiểm tra:
+Verify:
 
-- Payload đã được mã hóa trước khi lưu ở tất cả kho liên quan chưa?
-- Khóa có được tách biệt và quản lý qua KMS/HSM không?
-- Backup có chứa bản sao khóa hoặc plaintext không?
-- Log, trace, index và cache có lưu dữ liệu chưa mã hóa không?
-- Khóa có được dùng chung cho nhiều chủ thể không?
-- Có bản export hoặc archive bên ngoài quy trình key management không?
+- Were payloads encrypted before storage across all relevant stores?
+- Were keys isolated and managed via KMS/HSM?
+- Do backups contain key copies or plaintext?
+- Do logs, traces, indexes, and caches hold unencrypted data?
+- Are keys shared across multiple subjects?
+- Do exports or archives exist outside key-management control?
 
-Nếu một khóa mã hóa được dùng chung cho nhiều khách hàng, hủy khóa sẽ ảnh hưởng tới tất cả dữ liệu dùng khóa đó. Nếu plaintext đã được ghi vào log hoặc backup, hủy khóa của database không xóa các bản plaintext đó. Cryptographic erasure cần được thiết kế từ đầu và được kiểm chứng; nó không phải cách khắc phục tự động cho hệ thống đã lưu dữ liệu không mã hóa.
+If one encryption key is shared across multiple customers, destroying it impacts every customer sharing that key. If plaintext was already written to logs or backups, destroying the database key does not erase those plaintext copies. Cryptographic erasure must be designed upfront and verified; it is not an automatic retrofit for systems that already stored unencrypted data.
 
-## 13. Backup, archive và khôi phục sau xóa
+## 13. Backups, Archives, and Post-Deletion Restores
 
-Backup là một phần thường bị bỏ sót trong quy trình xóa. Dữ liệu có thể đã được xóa khỏi database chính nhưng vẫn tồn tại trong snapshot, backup offline, archive hoặc bản sao ở môi trường phục hồi thảm họa.
+Backups are frequently overlooked in deletion workflows. Data deleted from the primary database can persist in snapshots, offline backups, archives, or disaster-recovery replicas.
 
-Chính sách cần xác định:
+Policies must determine:
 
-- Backup có thời hạn hết hạn tự động và được kiểm soát truy cập không?
-- Yêu cầu xóa có được áp dụng trực tiếp vào mọi backup hay thông qua expiry theo lịch?
-- Khi restore một backup cũ, làm thế nào áp dụng lại deletion marker và yêu cầu xóa đã phát sinh sau thời điểm backup?
-- Có cách nào ngăn dữ liệu đã xóa được phục hồi vào môi trường production?
-- Archive nào phải giữ vì nghĩa vụ pháp lý và ai được quyền truy cập?
+- Do backups expire automatically with controlled access?
+- Are deletion requests applied directly to backups or satisfied via scheduled expiration?
+- When restoring an older backup, how are deletion markers and post-backup deletion requests re-applied?
+- How is deleted data prevented from re-entering production during restores?
+- Which archives must be kept for legal obligations, and who can access them?
 
-Một mẫu thường dùng là giữ deletion ledger hoặc tombstone bên ngoài backup snapshot. Khi restore, hệ thống áp dụng lại các yêu cầu xóa đã ghi nhận sau thời điểm snapshot trước khi mở dữ liệu cho người dùng hoặc consumer. Ledger phải được bảo vệ và có retention phù hợp để không bị mất cùng backup cũ.
+A common pattern keeps a deletion ledger or tombstones outside backup snapshots. During a restore, the system re-applies deletions recorded after the snapshot timestamp before exposing restored data to users or consumers. The ledger itself must be protected with appropriate retention so it is not lost alongside old backups.
 
-Không nên tuyên bố xóa hoàn toàn ngay khi bản ghi bị xóa khỏi database chính nếu backup còn tồn tại và chính sách yêu cầu chờ hết chu kỳ backup. Hãy mô tả chính xác trạng thái: đã xóa khỏi hệ thống hoạt động, đang chờ backup hết hạn hoặc đã hoàn tất theo quy trình đã định.
+Never claim total deletion the moment a primary database row is removed if backups remain and policy relies on backup cycle expiration. Report status accurately: deleted from active systems, awaiting backup expiration, or completed per defined procedure.
 
-## 14. Legal hold và ngoại lệ lưu trữ
+## 14. Legal Holds and Retention Exceptions
 
-Có thể có trường hợp dữ liệu cần được giữ lại vì nghĩa vụ kế toán, tranh chấp, kiểm toán hoặc yêu cầu pháp lý hợp lệ. Legal hold cần có quy trình xác nhận, phạm vi, owner, ngày bắt đầu, lý do, người phê duyệt và điều kiện kết thúc.
+Data may need to be retained for accounting obligations, disputes, audits, or valid legal requests. Legal holds require validation workflows, defined scope, owner, start date, justification, approver, and release criteria.
 
-Khi legal hold có hiệu lực:
+While a legal hold is active:
 
-- Chỉ giữ đúng dữ liệu nằm trong phạm vi hold.
-- Hạn chế quyền đọc và sử dụng dữ liệu theo mục đích đã phê duyệt.
-- Không để hold tự động lan sang toàn bộ event hoặc mọi dữ liệu của chủ thể nếu không cần.
-- Ghi audit tối thiểu cho thao tác truy cập và thay đổi trạng thái hold.
-- Đánh giá lại định kỳ và giải phóng hold khi căn cứ không còn.
-- Sau khi hold kết thúc, đưa dữ liệu trở lại lịch retention/xóa bình thường.
+- Retain strictly the data within the hold's scope.
+- Restrict read and usage rights to the approved purpose.
+- Prevent holds from automatically spreading to unrelated events or subjects unnecessarily.
+- Audit access operations and hold state transitions minimally.
+- Review periodically and release holds once the basis no longer applies.
+- Once a hold ends, return data to normal retention/deletion schedules.
 
-Không tự suy luận rằng mọi event giao dịch phải được giữ vĩnh viễn vì có thể cần audit. Hãy xác định nghĩa vụ thực tế theo loại dữ liệu, khu vực pháp lý và chính sách tổ chức; cần owner pháp lý hoặc compliance phê duyệt các ngoại lệ.
+Never assume all transactional events must be kept forever just in case an audit happens. Establish concrete obligations by data category, jurisdiction, and organizational policy; require legal or compliance owners to approve exceptions.
 
-## 15. Audit việc xóa mà không giữ lại dữ liệu đã xóa
+## 15. Auditing Deletions Without Retaining Deleted Data
 
-Hệ thống thường cần chứng minh yêu cầu xóa đã được tiếp nhận và xử lý. Audit record nên ghi metadata tối thiểu:
+Systems often must prove that deletion requests were received and processed. Audit records should capture minimal metadata:
 
-- deletionOperationId;
-- loại dữ liệu hoặc nhóm consumer;
-- thời điểm nhận và hoàn tất;
-- trạng thái từng bước;
-- kết quả hoặc mã lý do;
-- người hoặc service khởi tạo theo định danh phù hợp;
-- ngoại lệ, legal hold hoặc phần việc còn chờ.
+- `deletionOperationId`;
+- data category or consumer group;
+- receipt and completion timestamps;
+- per-step statuses;
+- outcome or reason code;
+- initiating user or service via an appropriate identifier;
+- exceptions, legal holds, or pending items.
 
-Tránh ghi lại payload gốc, email, địa chỉ hoặc nội dung nhạy cảm trong audit chỉ để chứng minh rằng dữ liệu đã được xóa. Có thể dùng subject reference được bảo vệ, mã định danh giả danh hoặc hash có kiểm soát nếu cần liên kết tiến trình. Tuy nhiên, hash có thể vẫn cho phép liên kết hoặc dò ngược với miền giá trị nhỏ, nên không mặc định nó là anonymous.
+Avoid recording raw payloads, emails, addresses, or sensitive contents in audits just to prove deletion occurred. Protected subject references, pseudonymous identifiers, or controlled hashes can correlate workflows if needed. Remember that hashes over small value spaces can still enable linkage or dictionary lookup, so never assume they are anonymous.
 
-Audit log cần có quyền truy cập hạn chế, integrity protection và retention riêng. Khi audit record tự chứa dữ liệu cá nhân, nó cũng phải nằm trong data inventory và chính sách xóa tương ứng.
+Audit logs require restricted access, integrity protection, and separate retention. Whenever audit records themselves contain personal data, include them in the data inventory and corresponding deletion policies.
 
-## 16. Retention và cleanup an toàn trong vận hành
+## 16. Safe Retention and Cleanup Operations
 
-Tác vụ cleanup cần hoạt động như một quy trình có kiểm soát. Một câu lệnh xóa diện rộng theo timestamp có thể xóa nhầm publication chưa hoàn tất, inbox đang xử lý hoặc outbox chưa gửi.
+Cleanup jobs must run as controlled processes. A sweeping timestamp-based delete can accidentally wipe incomplete publications, in-flight inboxes, or unsent outboxes.
 
-Một cleanup job nên:
+A cleanup job should:
 
-1. Chỉ chọn loại bản ghi và trạng thái đủ điều kiện purge.
-2. Loại trừ legal hold, claim còn hiệu lực và dữ liệu đang phục hồi.
-3. Xóa theo batch giới hạn để tránh transaction dài.
-4. Ghi nhận số lượng được chọn, xóa thành công, bỏ qua và lỗi.
-5. Có checkpoint để tiếp tục sau khi process dừng.
-6. Có dry-run hoặc báo cáo số lượng trước khi áp dụng với thay đổi rủi ro cao.
-7. Giới hạn quyền của service account chỉ trên bảng/kho cần cleanup.
-8. Cảnh báo khi backlog cleanup tăng hoặc dữ liệu vượt retention.
-9. Có quy trình phục hồi khi xóa nhầm, nếu bản chất dữ liệu và chính sách cho phép.
+1. Select only record types and statuses eligible for purge.
+2. Exclude legal holds, active claims/leases, and records undergoing recovery.
+3. Delete in bounded batches to avoid long-running transactions.
+4. Record counts selected, deleted, skipped, and failed.
+5. Maintain checkpoints to resume after process interruptions.
+6. Support dry-runs or pre-execution count reports for high-risk changes.
+7. Restrict the cleanup service account's privileges strictly to target tables/stores.
+8. Alert when cleanup backlogs grow or data exceeds retention limits.
+9. Have recovery procedures for accidental deletions, where data nature and policy permit.
 
-Không dùng thời gian tạo bản ghi đơn lẻ làm điều kiện duy nhất. Ví dụ, outbox createdAt đã cũ nhưng status vẫn PENDING thì chưa đủ điều kiện xóa. Inbox PROCESSING đã quá lâu có thể cần lease recovery trước khi purge. Publication incomplete cần được điều tra trước khi cleanup.
+Never use creation timestamp alone as the sole condition. For instance, an outbox row with an old `createdAt` that is still `PENDING` is not eligible for deletion. An inbox row stuck in `PROCESSING` may need lease recovery before purging. Incomplete publications must be investigated before cleanup.
 
-## 17. Kiểm thử retention và deletion
+## 17. Testing Retention and Deletion
 
-Kiểm thử cần chứng minh dữ liệu được giữ đủ lâu cho retry và được xóa đúng phạm vi khi hết hạn hoặc có yêu cầu hợp lệ. Một test chỉ xác nhận cleanup job chạy không chứng minh mọi bản sao đã được xử lý.
+Tests must prove data is retained long enough for retries and deleted within the proper scope upon expiration or valid requests. Testing merely that a cleanup job runs does not prove every copy was handled.
 
-Các kịch bản nên có:
+Recommended test scenarios:
 
-1. **Retention eligibility:** chỉ bản ghi vượt retention và đúng trạng thái mới được chọn purge.
-2. **Incomplete publication:** publication chưa hoàn tất không bị cleanup xóa nhầm.
-3. **Pending outbox:** command/event chưa gửi vẫn được giữ.
-4. **Inbox horizon:** dấu dedup còn tồn tại trong toàn bộ retry/replay horizon.
-5. **Broker/DLQ:** message hết TTL hoặc được chuyển DLQ theo cấu hình đã xác định.
-6. **Deletion propagation:** tất cả consumer được liệt kê đều nhận và xác nhận yêu cầu xóa.
-7. **Late event:** event cũ đến sau deletion marker không tái tạo dữ liệu.
-8. **Projection/cache:** dữ liệu được xóa hoặc cập nhật trong read model, cache và search index.
-9. **Backup restore:** deletion ledger được áp dụng trước khi dữ liệu restore được mở lại.
-10. **Legal hold:** dữ liệu thuộc phạm vi hold không bị purge và được giới hạn truy cập.
-11. **Audit minimization:** audit chứng minh tiến trình nhưng không lưu lại payload nhạy cảm không cần thiết.
-12. **Partial failure:** consumer mất kết nối có thể retry và yêu cầu xóa tiếp tục được theo dõi.
-13. **Idempotent deletion:** nhận cùng deletion operation nhiều lần không gây lỗi hoặc xóa nhầm dữ liệu khác.
-14. **Cleanup recovery:** job dừng giữa batch có thể tiếp tục mà không bỏ sót hoặc xử lý sai trạng thái.
+1. **Retention eligibility:** only records past retention and in eligible states are selected for purge.
+2. **Incomplete publications:** incomplete publications are never accidentally deleted by cleanup.
+3. **Pending outboxes:** unsent commands/events remain intact.
+4. **Inbox horizon:** deduplication markers persist across the entire retry/replay horizon.
+5. **Broker/DLQ:** messages expire by TTL or route to DLQ per configured rules.
+6. **Deletion propagation:** all listed consumers receive and acknowledge deletion requests.
+7. **Late events:** old events arriving after deletion markers do not recreate data.
+8. **Projections/caches:** data is deleted or updated across read models, caches, and search indexes.
+9. **Backup restores:** deletion ledgers are re-applied before restored data becomes accessible.
+10. **Legal holds:** data under hold is immune to purge and access-restricted.
+11. **Audit minimization:** audits prove completion without retaining unnecessary sensitive payloads.
+12. **Partial failures:** disconnected consumers can retry while deletion requests stay tracked.
+13. **Idempotent deletion:** receiving the same deletion operation multiple times causes no errors or unintended deletions.
+14. **Cleanup recovery:** jobs interrupted mid-batch resume without skipping records or corrupting state.
 
-Với Spring Modulith, cần kiểm thử publication registry trong các trạng thái completed và incomplete, bao gồm tình huống resubmit sau khi dữ liệu đã bị xóa. Kiểm thử broker cần xác nhận retention, TTL, DLQ và replay theo semantics của transport đang dùng. Kiểm thử backup phải bao gồm restore rehearsal, không chỉ xác nhận file backup tồn tại.
+With Spring Modulith, test the publication registry in both completed and incomplete states, including resubmission attempts after data deletion. Broker tests should verify retention, TTL, DLQ, and replay semantics for your specific transport. Backup tests must include actual restore rehearsals, not merely checking that backup files exist.
 
-## 18. Quy trình thiết kế retention và xóa dữ liệu event
+## 18. Event Retention and Deletion Design Workflow
 
-Khi thêm một event type hoặc consumer mới, hãy thực hiện theo trình tự:
+When adding a new event type or consumer, follow this sequence:
 
-1. Liệt kê payload, metadata và dữ liệu có thể nhận diện cá nhân.
-2. Xác định mục đích sử dụng và module sở hữu từng field.
-3. Giảm thiểu dữ liệu công bố và xác định schema/version.
-4. Lập bản đồ mọi nơi event được lưu: registry, outbox, inbox, broker, DLQ, log, trace, projection, cache, archive và backup.
-5. Đặt retention window riêng cho từng kho dựa trên retry, replay, audit và nghĩa vụ áp dụng.
-6. Xác định deletion operation, consumer nhận lệnh và cơ chế acknowledgement.
-7. Thiết kế tombstone/version để ngăn event cũ tái tạo dữ liệu đã xóa.
-8. Xác định anonymization, pseudonymization, encryption và key lifecycle nếu cần.
-9. Thiết kế legal hold và audit tối thiểu.
-10. Xây cleanup job có batch, checkpoint, metrics và quyền hạn giới hạn.
-11. Kiểm thử retry, partial failure, late event, replay, backup restore và deletion propagation.
-12. Theo dõi dữ liệu vượt retention, yêu cầu xóa còn pending và consumer chưa xác nhận.
+1. Inventory payloads, metadata, and personally identifiable data.
+2. Define business purpose and owning module for every field.
+3. Minimize published data and define schema/versioning.
+4. Map every storage location: registry, outbox, inbox, broker, DLQ, logs, traces, projections, caches, archives, and backups.
+5. Set store-specific retention windows based on retries, replays, audits, and obligations.
+6. Define deletion operations, target consumers, and acknowledgement mechanisms.
+7. Design tombstones/versions to prevent old events from resurrecting deleted data.
+8. Define anonymization, pseudonymization, encryption, and key lifecycles if needed.
+9. Design legal holds and minimal audits.
+10. Build cleanup jobs with batching, checkpoints, metrics, and least-privilege permissions.
+11. Test retries, partial failures, late events, replays, backup restores, and deletion propagation.
+12. Monitor data exceeding retention, pending deletion requests, and unacknowledged consumers.
 
-Retention và xóa dữ liệu là một phần của vòng đời application event, từ lúc thiết kế payload đến khi mọi bản sao hết mục đích lưu trữ. Khi từng kho có owner và thời hạn rõ ràng, deletion được lan truyền có xác nhận, tombstone ngăn event cũ tái tạo dữ liệu, còn backup và audit được xử lý riêng, hệ thống có thể duy trì khả năng phục hồi mà vẫn kiểm soát lượng dữ liệu được lưu và thời gian lưu dữ liệu đó.
-
+Retention and data deletion are integral parts of the application event lifecycle, from payload design until every copy fulfills its storage purpose. When each store has an explicit owner and expiration period, deletions propagate with acknowledgements, tombstones prevent old events from resurrecting data, and backups and audits are handled deliberately, systems maintain recoverability while governing how much data is kept and for how long.

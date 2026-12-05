@@ -1,94 +1,94 @@
-# SASL và xác thực bằng chứng chỉ khi hạ tầng hỗ trợ
+# SASL and Certificate-Based Authentication When Infrastructure Supports It
 
-Trong **SPRING_DATA_LDAP**, ứng dụng Java kết nối LDAP directory bằng `ContextSource`, thực thi `LdapTemplate` hoặc Spring Data LDAP repository, đọc/ghi các entry có DN (*Distinguished Name*), `objectClass` và các thuộc tính theo schema. Mỗi kết nối cần được bảo vệ khỏi nghe lén, giả mạo máy chủ; mỗi thao tác còn phải chạy dưới **danh tính LDAP được xác thực** và chịu sự kiểm soát của **ACL** (*Access Control List*).
+In **SPRING_DATA_LDAP**, a Java application connects to an LDAP directory via `ContextSource`, executes `LdapTemplate` or Spring Data LDAP repositories, and reads/writes entries with DNs (*Distinguished Names*), `objectClass` values, and schema-defined attributes. Every connection must be protected against eavesdropping and server impersonation; every operation must also run under an **authenticated LDAP identity** governed by **ACLs** (*Access Control Lists*).
 
-Cấu hình phổ biến nhất là **SIMPLE Bind qua TLS**: ứng dụng gửi bind DN và mật khẩu trên một kênh đã mã hóa. Tuy nhiên, khi hạ tầng có **PKI**, LDAP server yêu cầu chứng chỉ client và hỗ trợ **SASL EXTERNAL**, ứng dụng có thể xác thực bằng chứng chỉ X.509 mà không phải gửi mật khẩu bind LDAP. Trong hệ thống Kerberos, **SASL GSSAPI** lại là một lựa chọn khác không dựa vào chứng chỉ X.509 của client.
+The most common setup is **SIMPLE Bind over TLS**: the application sends a bind DN and password over an encrypted channel. However, when infrastructure includes a **PKI**, and the LDAP server requests client certificates and supports **SASL EXTERNAL**, the application can authenticate using an X.509 certificate without sending an LDAP bind password. In Kerberos environments, **SASL GSSAPI** is another option that does not rely on client X.509 certificates.
 
-Điều kiện **“khi hạ tầng hỗ trợ”** là trọng tâm: chỉ có chứng chỉ trong Java keystore hoặc chỉ đổi `ldap://` thành `ldaps://` **không tự làm LDAP Bind chuyển sang xác thực bằng chứng chỉ**. Directory server phải hỗ trợ cơ chế tương ứng, cấu hình yêu cầu/kiểm tra chứng chỉ và ánh xạ danh tính xác thực sang quyền truy cập hợp lệ.
+The condition **"when infrastructure supports it"** is central: merely having a certificate in a Java keystore or changing `ldap://` to `ldaps://` **does not automatically switch LDAP Bind to certificate-based authentication**. The directory server must support the corresponding mechanism, be configured to request/verify certificates, and map the authenticated identity to authorized permissions.
 
-Sau bài này, người học có thể:
+After this lesson, you will be able to:
 
-- Phân biệt TLS, mutual TLS (*mTLS*), LDAP Bind, SASL, authorization và LDAP ACL.
-- Chọn đúng giữa SIMPLE Bind qua TLS, SASL EXTERNAL với client certificate và SASL GSSAPI/Kerberos.
-- Hiểu trình tự kết nối qua **LDAPS** hoặc **StartTLS**; tránh gửi credential trên kênh chưa bảo vệ.
-- Cấu hình `LdapContextSource` với `ExternalTlsDirContextAuthenticationStrategy` khi dùng StartTLS, hoặc JNDI SASL EXTERNAL qua LDAPS.
-- Quản lý keystore/truststore, kiểm chứng hostname, luân chuyển chứng chỉ và kiểm thử cấu hình *fail closed*.
-- Chẩn đoán các lỗi bắt tay TLS, chứng chỉ client, mapping identity, Bind và quyền đọc/ghi LDAP.
+- Distinguish TLS, mutual TLS (*mTLS*), LDAP Bind, SASL, authorization, and LDAP ACLs.
+- Choose properly between SIMPLE Bind over TLS, SASL EXTERNAL with a client certificate, and SASL GSSAPI/Kerberos.
+- Understand the connection sequence over **LDAPS** or **StartTLS**, and avoid sending credentials on an unprotected channel.
+- Configure `LdapContextSource` with `ExternalTlsDirContextAuthenticationStrategy` when using StartTLS, or JNDI SASL EXTERNAL over LDAPS.
+- Manage keystores/truststores, verify hostnames, rotate certificates, and test *fail-closed* configurations.
+- Diagnose TLS handshake errors, client certificate issues, identity mapping failures, Bind errors, and LDAP read/write permission failures.
 
-## 1. Bốn lớp dễ bị nhầm lẫn
+## 1. Four Layers That Are Easily Confused
 
-Một kết nối LDAP an toàn có nhiều bước **khác nhau**:
+A secure LDAP connection involves multiple **distinct** steps:
 
 ```text
-Ứng dụng Java / Spring Data LDAP
+Java / Spring Data LDAP Application
              |
-             | 1. Kết nối TCP
+             | 1. TCP Connection
              v
-LDAP endpoint: ldap://:389 hoặc ldaps://:636
+LDAP endpoint: ldap://:389 or ldaps://:636
              |
-             | 2. TLS bảo mật kênh và xác minh server certificate
-             |    (có thể xác minh thêm client certificate nếu mTLS)
+             | 2. TLS secures the channel and verifies server certificate
+             |    (optionally verifies client certificate under mTLS)
              v
-Kênh kết nối được bảo vệ
+Protected communication channel
              |
              | 3. LDAP Bind:
              |    SIMPLE / SASL EXTERNAL / SASL GSSAPI / ...
              v
-Danh tính đã được LDAP server xác nhận
+Identity confirmed by the LDAP server
              |
-             | 4. Mapping danh tính + ACL/authorization
+             | 4. Identity mapping + ACL/authorization
              v
 Search / lookup / add / modify / delete
 ```
 
-| Lớp | Câu hỏi được trả lời | Cơ chế ví dụ |
+| Layer | Question Answered | Example Mechanisms |
 |---|---|---|
-| **TLS server authentication** | “Tôi có đang nói chuyện với LDAP server đúng tên, đúng chứng chỉ không?” | X.509 server cert, trust chain, hostname verification |
-| **TLS client authentication / mTLS** | “Client của kết nối TLS có chứng chỉ hợp lệ không?” | Client X.509 cert + private key, server yêu cầu và kiểm tra |
-| **LDAP authentication (Bind)** | “Danh tính LDAP/SASL nào đang thực hiện các thao tác?” | SIMPLE, SASL EXTERNAL, SASL GSSAPI |
-| **Authorization** | “Danh tính đó được đọc hay sửa entry nào?” | Mapping authc/authz identity, LDAP ACL, policy của directory |
+| **TLS server authentication** | "Am I talking to the LDAP server with the right name and valid certificate?" | X.509 server cert, trust chain, hostname verification |
+| **TLS client authentication / mTLS** | "Does the client of the TLS connection hold a valid certificate?" | Client X.509 cert + private key; server requests and verifies |
+| **LDAP authentication (Bind)** | "Which LDAP/SASL identity is performing the operations?" | SIMPLE, SASL EXTERNAL, SASL GSSAPI |
+| **Authorization** | "Which entries may that identity read or modify?" | authc/authz identity mapping, LDAP ACLs, directory policy |
 
-**TLS không đồng nghĩa với LDAP Bind.** Một kết nối `ldaps://` có thể chạy SIMPLE Bind, SASL EXTERNAL hoặc một cơ chế được server hỗ trợ. Ngược lại, mTLS chứng minh client sở hữu private key tương ứng với chứng chỉ, nhưng không tự cho phép người đó sửa `cn=admins,ou=groups,...`.
+**TLS does not equal LDAP Bind.** An `ldaps://` connection can run SIMPLE Bind, SASL EXTERNAL, or another server-supported mechanism. Conversely, mTLS proves the client holds the private key matching a certificate, but it does not automatically grant that client permission to edit `cn=admins,ou=groups,...`.
 
-Thuật ngữ:
+Terminology:
 
-- **Authentication identity (authcID):** danh tính được dùng để xác thực.
-- **Authorization identity (authzID):** danh tính mà server sử dụng để xét quyền; có thể được ánh xạ từ authcID và không nhất thiết là cùng chuỗi.
-- **SASL:** *Simple Authentication and Security Layer* (RFC 4422), khung cơ chế xác thực, **không phải một thuật toán mã hóa TLS**.
+- **Authentication identity (authcID):** the identity used to authenticate.
+- **Authorization identity (authzID):** the identity the server uses to evaluate permissions; it may be mapped from authcID and is not necessarily the same string.
+- **SASL:** *Simple Authentication and Security Layer* (RFC 4422), an authentication framework, **not a TLS encryption algorithm**.
 
-## 2. Chọn cơ chế đúng thay vì cấu hình theo cảm tính
+## 2. Choosing the Right Mechanism Instead of Guessing
 
-| Phương án | Credential client dùng để xác thực LDAP | Điều kiện hạ tầng | Khi phù hợp |
+| Option | Client Credential Used for LDAP Auth | Infrastructure Requirements | When Appropriate |
 |---|---|---|---|
-| **SIMPLE Bind qua LDAPS** | Bind DN + password | TLS server, tài khoản LDAP, chính sách bảo mật phù hợp | Service account phổ biến, dễ vận hành |
-| **SIMPLE Bind qua StartTLS** | Bind DN + password **sau khi StartTLS thành công** | Server hỗ trợ StartTLS, client bắt tay thành công | Endpoint `ldap://:389` hỗ trợ nâng cấp kênh |
-| **SASL EXTERNAL qua mTLS** | Xác thực ở lớp TLS bằng client cert/private key; SASL EXTERNAL dùng danh tính đã xác thực | PKI, server yêu cầu/kiểm tra client cert, hỗ trợ EXTERNAL và ánh xạ quyền | Service-to-directory khi đã có PKI và nhu cầu bỏ bind password |
-| **SASL GSSAPI** | Kerberos ticket/service principal | KDC, DNS/SPN, đồng bộ giờ, JAAS/GSSAPI, LDAP server hỗ trợ | Môi trường tích hợp Kerberos/AD theo chính sách tổ chức |
-| **SASL EXTERNAL qua Unix socket** | Danh tính hệ điều hành/peer credentials | `ldapi:///`, server có hỗ trợ và chính sách tương ứng | Công cụ quản trị local; **không phải** chứng chỉ TLS |
+| **SIMPLE Bind over LDAPS** | Bind DN + password | Server TLS, LDAP account, appropriate security policy | Common service accounts, straightforward operations |
+| **SIMPLE Bind over StartTLS** | Bind DN + password **after StartTLS succeeds** | Server supports StartTLS, client handshake succeeds | `ldap://:389` endpoint supporting channel upgrade |
+| **SASL EXTERNAL over mTLS** | Authenticated at TLS layer via client cert/private key; SASL EXTERNAL uses that verified identity | PKI, server requests/verifies client cert, supports EXTERNAL and permission mapping | Service-to-directory when PKI exists and bind passwords are to be avoided |
+| **SASL GSSAPI** | Kerberos ticket/service principal | KDC, DNS/SPN, time sync, JAAS/GSSAPI, LDAP server support | Kerberos/AD-integrated environments per organizational policy |
+| **SASL EXTERNAL over Unix socket** | OS identity/peer credentials | `ldapi:///`, server support and matching policy | Local admin tools; **not** TLS certificates |
 
-SASL EXTERNAL nghĩa là dùng **danh tính đã được xác thực bởi một lớp bên ngoài**. Với TLS, lớp đó có thể là **chứng chỉ client**; với OpenLDAP qua `ldapi:///`, danh tính có thể là UID/GID của tiến trình. Vì vậy nói “EXTERNAL luôn bằng chứng chỉ” là chưa chính xác.
+SASL EXTERNAL means using an **identity already authenticated by an external layer**. With TLS, that layer can be a **client certificate**; with OpenLDAP over `ldapi:///`, the identity can be the process UID/GID. Therefore, saying "EXTERNAL always uses certificates" is inaccurate.
 
-**Không có cơ chế nào thay thế ACL.** Sau Bind thành công, server vẫn phải hạn chế đúng quyền theo từng entry/attribute. Không gán quyền quản trị chỉ vì client có một chứng chỉ do CA nội bộ cấp.
+**No mechanism replaces ACLs.** After Bind succeeds, the server must still restrict permissions per entry/attribute. Never grant admin privileges simply because a client holds a certificate issued by an internal CA.
 
-## 3. LDAPS và StartTLS khác nhau ở bước nào?
+## 3. Where Do LDAPS and StartTLS Differ?
 
-### 3.1. LDAPS: TLS ngay khi thiết lập kết nối
+### 3.1. LDAPS: TLS at Connection Establishment
 
 ```text
 Client                       LDAP server :636
   | -------- TCP -----------------> |
   | <======= TLS handshake ======> |
-  |   xác minh server cert         |
-  |   client cert nếu server yêu cầu
+  |   verify server cert           |
+  |   client cert if server asks   |
   |                                |
   | -- LDAP Bind (SIMPLE/EXTERNAL) ->|
   | <-------- Bind result -------- |
   | -- Search / Modify -----------> |
 ```
 
-Ví dụ URL: `ldaps://ldap.example.org:636`. TLS đã được thiết lập **trước** LDAP Bind. Cần kiểm tra chứng chỉ máy chủ, tên host và trust chain; khi dùng SASL EXTERNAL còn cần chứng chỉ client và cơ chế mapping phù hợp.
+Example URL: `ldaps://ldap.example.org:636`. TLS is established **before** LDAP Bind. You must verify the server certificate, hostname, and trust chain; when using SASL EXTERNAL, you also need a client certificate and appropriate mapping rules.
 
-### 3.2. StartTLS: nâng cấp kết nối LDAP thường
+### 3.2. StartTLS: Upgrading a Plain LDAP Connection
 
 ```text
 Client                       LDAP server :389
@@ -96,73 +96,73 @@ Client                       LDAP server :389
   | -- StartTLS ExtendedRequest --> |
   | <---- StartTLS success ------- |
   | <======= TLS handshake ======> |
-  |   xác minh server/client cert  |
+  |   verify server/client cert    |
   |                                |
   | -- LDAP Bind ---------------->  |
   | <-------- Bind result -------- |
   | -- Search / Modify -----------> |
 ```
 
-Ví dụ URL: `ldap://ldap.example.org:389` kèm thao tác **StartTLS** theo RFC 4511. Với credential cần bảo mật, bắt buộc thành công ở bước StartTLS **trước** khi thực hiện Bind. Nếu server không hỗ trợ nâng cấp, client phải **từ chối** luồng yêu cầu bảo mật, không tự hạ cấp về SIMPLE trên kết nối chưa mã hóa.
+Example URL: `ldap://ldap.example.org:389` with the **StartTLS** operation per RFC 4511. For credentials requiring protection, StartTLS must succeed **before** performing Bind. If the server does not support upgrading, the client must **reject** the secure flow rather than downgrading to SIMPLE on an unencrypted connection.
 
-| Vấn đề | LDAPS | StartTLS |
+| Aspect | LDAPS | StartTLS |
 |---|---|---|
-| TLS được thiết lập | Ngay đầu kết nối | Sau LDAP StartTLS Extended Operation |
-| URL thường gặp | `ldaps://...:636` | `ldap://...:389` |
-| Có thể dùng SASL EXTERNAL với cert | Có, **nếu server hỗ trợ** | Có, **nếu server hỗ trợ** |
-| Có thể dùng SIMPLE qua TLS | Có | Có, **sau khi nâng cấp thành công** |
-| Cấu hình Spring LDAP đặc trưng | URL LDAPS hoặc JNDI SSL | `DefaultTlsDirContextAuthenticationStrategy` / `ExternalTlsDirContextAuthenticationStrategy` |
+| When TLS is established | At connection start | After the LDAP StartTLS Extended Operation |
+| Common URL | `ldaps://...:636` | `ldap://...:389` |
+| Can use SASL EXTERNAL with cert | Yes, **if server supports it** | Yes, **if server supports it** |
+| Can use SIMPLE over TLS | Yes | Yes, **after upgrade succeeds** |
+| Typical Spring LDAP config | LDAPS URL or JNDI SSL | `DefaultTlsDirContextAuthenticationStrategy` / `ExternalTlsDirContextAuthenticationStrategy` |
 
-Không kết hợp **`ldaps://` và chiến lược tự gọi StartTLS** chỉ vì muốn “bảo mật gấp đôi”. Chúng là hai cách thiết lập kênh TLS khác nhau; chọn đúng một cách theo endpoint và tài liệu server.
+Do not combine **`ldaps://` with a strategy that invokes StartTLS** thinking it provides "double security." They are two different ways of establishing a TLS channel; pick the single mechanism matching your endpoint and server documentation.
 
-## 4. Điều kiện hạ tầng để SASL EXTERNAL dùng chứng chỉ
+## 4. Infrastructure Prerequisites for SASL EXTERNAL with Certificates
 
-Một hệ thống thực sự có thể xác thực LDAP bằng chứng chỉ khi **cả phía Java và phía LDAP server** được chuẩn bị.
+A system can genuinely authenticate LDAP with certificates only when **both the Java side and the LDAP server side** are prepared.
 
-### 4.1. Phía Java client
+### 4.1. Java Client Side
 
-1. Có **chứng chỉ X.509 dành cho client authentication** và private key tương ứng.
-2. Private key nằm trong **keystore** bảo vệ, ví dụ PKCS#12, hoặc secret store/HSM tương thích.
-3. Có **truststore** chứa CA đáng tin để kiểm tra chứng chỉ server, nếu CA không có sẵn trong truststore mặc định.
-4. TLS stack chọn đúng chứng chỉ/client key khi LDAP server yêu cầu; kiểm tra thời hạn, chuỗi tin cậy và chính sách mở rộng *Extended Key Usage* khi cần.
-5. Endpoint LDAP có hostname hợp lệ, khớp chứng chỉ máy chủ và đáp ứng yêu cầu phiên bản TLS/cipher suite.
-6. Ứng dụng cấu hình **SASL EXTERNAL**, không vô tình gửi SIMPLE Bind username/password.
+1. Possess an **X.509 certificate for client authentication** and its matching private key.
+2. Store the private key in a protected **keystore**, such as PKCS#12, or a compatible secret store/HSM.
+3. Have a **truststore** containing trusted CAs to verify the server certificate, if the CA is not already in the default truststore.
+4. Ensure the TLS stack selects the right client certificate/key when requested by the LDAP server; check validity dates, trust chain, and *Extended Key Usage* policies as needed.
+5. Ensure the LDAP endpoint has a valid hostname matching the server certificate and meets TLS version/cipher suite requirements.
+6. Configure the application for **SASL EXTERNAL**, without accidentally sending a SIMPLE Bind username/password.
 
-### 4.2. Phía LDAP server
+### 4.2. LDAP Server Side
 
-1. Cấu hình LDAPS hoặc StartTLS và cung cấp **server certificate** hợp lệ.
-2. Cấu hình **yêu cầu hoặc chấp nhận client certificate** ở TLS handshake, có trust chain kiểm chứng CA cấp chứng chỉ client.
-3. Hỗ trợ cơ chế **SASL EXTERNAL** và cho phép sử dụng nó trên kết nối tương ứng.
-4. Có quy tắc **ánh xạ chứng chỉ/Subject DN** sang LDAP authentication/authorization identity được phép.
-5. ACL chỉ cấp quyền cần thiết cho danh tính sau ánh xạ.
-6. Có quy trình thu hồi/rotation chứng chỉ và theo dõi lỗi TLS/Bind.
+1. Configure LDAPS or StartTLS and present a valid **server certificate**.
+2. Configure the server to **require or accept client certificates** during the TLS handshake, with trust anchors validating the CA that issued client certificates.
+3. Support the **SASL EXTERNAL** mechanism and permit its use on the corresponding connection.
+4. Define rules **mapping the certificate/Subject DN** to an authorized LDAP authentication/authorization identity.
+5. Enforce ACLs granting only required permissions to the mapped identity.
+6. Maintain certificate revocation/rotation procedures and monitor TLS/Bind errors.
 
-Ví dụ với **OpenLDAP**, server cần chính sách `TLSVerifyClient` phù hợp như `try` hoặc `demand` để yêu cầu chứng chỉ; nếu `never`, client thường không được mời trình bày certificate và SASL EXTERNAL dựa trên TLS không xuất hiện. Cách cấu hình cụ thể khác nhau giữa OpenLDAP, Active Directory, 389 Directory Server và sản phẩm thương mại; **không sao chép cấu hình vendor này sang vendor khác**.
+For example, with **OpenLDAP**, the server needs an appropriate `TLSVerifyClient` policy such as `try` or `demand` to request certificates; if set to `never`, clients are normally not prompted to present a certificate and TLS-based SASL EXTERNAL will not be available. Exact configuration varies across OpenLDAP, Active Directory, 389 Directory Server, and commercial products; **never copy configuration from one vendor blindly to another**.
 
-Lưu ý: kiểm tra certificate hợp lệ ở TLS có thể thành công nhưng **SASL Bind vẫn thất bại** nếu server không ánh xạ được certificate sang account. Không gộp hai loại lỗi này thành một.
+Note: TLS certificate validation can succeed while **SASL Bind still fails** if the server cannot map the certificate to an account. Do not conflate these two error categories.
 
-## 5. Chứng chỉ máy chủ, chứng chỉ client, keystore và truststore
+## 5. Server Certificate, Client Certificate, Keystore, and Truststore
 
-Hai nhóm chứng chỉ có mục đích khác nhau:
+These two sets of artifacts serve distinct purposes:
 
-| Vật liệu | Ai sở hữu? | Dùng để làm gì? | Có private key không? |
+| Material | Who Owns It? | What Is It Used For? | Has Private Key? |
 |---|---|---|---|
-| LDAP **server certificate** | LDAP server | Client xác minh endpoint server | Server có private key của mình |
-| **Client certificate** | Ứng dụng Java | Server kiểm tra danh tính TLS client | Java client cần private key tương ứng |
-| Java **keystore** (client) | Ứng dụng Java | Chứa private key + certificate chain của client | **Có** |
-| Java **truststore** (client) | Ứng dụng Java | Chứa CA/certificate đáng tin để xác minh server | Thông thường **không** chứa client private key |
-| Server trust anchors | LDAP server | Xác minh certificate chain của client | Không cần private key của client |
+| LDAP **server certificate** | LDAP server | Client verifies server endpoint | Server holds its own private key |
+| **Client certificate** | Java application | Server checks TLS client identity | Java client needs matching private key |
+| Java **keystore** (client) | Java application | Holds client private key + certificate chain | **Yes** |
+| Java **truststore** (client) | Java application | Holds trusted CAs/certificates to verify server | Usually does **not** hold client private key |
+| Server trust anchors | LDAP server | Verifies client certificate chain | Does not need client private key |
 
-Ví dụ triển khai:
+Deployment example:
 
 ```text
 /run/secrets/ldap-client.p12        # PKCS12: PrivateKeyEntry + certificate chain
-/etc/ssl/private/ldap-trust.p12     # PKCS12: CA tin cậy của LDAP server
+/etc/ssl/private/ldap-trust.p12     # PKCS12: Trusted CA of the LDAP server
 ```
 
-Các đường dẫn trên chỉ là ví dụ Linux/container. Trên Windows có thể dùng Windows Certificate Store hoặc cơ chế quản lý bí mật được doanh nghiệp phê duyệt. Không đặt certificate private key trong repository; không in password keystore ra log, trace hay lệnh shell hiển thị trong lịch sử.
+These paths are Linux/container examples. On Windows, you can use the Windows Certificate Store or an enterprise-approved secret management mechanism. Never store certificate private keys in a repository; never print keystore passwords to logs, traces, or shell commands stored in history.
 
-JSSE thường đọc các JVM system properties tương tự:
+JSSE typically reads JVM system properties such as:
 
 ```properties
 javax.net.ssl.keyStore=/run/secrets/ldap-client.p12
@@ -171,22 +171,22 @@ javax.net.ssl.trustStore=/etc/ssl/private/ldap-trust.p12
 javax.net.ssl.trustStoreType=PKCS12
 ```
 
-**Lưu ý:** đây là các **JVM system properties**, không phải mặc định là key trong `application.yml` của Spring Boot. Cần thiết lập qua cách khởi chạy JVM/secret manager hoặc qua một `SSLContext`/`SSLSocketFactory` được cấu hình rõ ràng. Password của private key/keystore/truststore phải được cấp bằng cơ chế bí mật an toàn phù hợp; không viết giá trị thật trong tài liệu hoặc source code.
+**Note:** these are **JVM system properties**, not default keys in Spring Boot's `application.yml`. They must be set via JVM launch configuration/secret manager or through an explicitly configured `SSLContext`/`SSLSocketFactory`. Private key/keystore/truststore passwords must be supplied via an appropriate secure secrets mechanism; never write real values in documentation or source code.
 
-Các system properties JSSE có phạm vi **toàn JVM** theo cách dùng mặc định. Ứng dụng kết nối nhiều LDAP directory/tenant với các chứng chỉ client khác nhau có thể cần `SSLContext` và socket factory riêng, thay vì thay đổi `System.setProperty(...)` ở runtime giữa các request.
+JSSE system properties have **JVM-wide** scope by default. Applications connecting to multiple LDAP directories/tenants with different client certificates may need dedicated `SSLContext` and socket factory instances instead of mutating `System.setProperty(...)` at runtime between requests.
 
-**Không tắt hostname verification** và không dùng một `TrustManager` “tin mọi chứng chỉ” để làm test production chạy được. Nếu gặp `PKIX path building failed`, phải sửa trust chain/server certificate; nếu gặp hostname mismatch, sửa URL/SAN/certificate hoặc DNS, không bỏ xác minh tên máy chủ.
+**Never disable hostname verification** and never use a "trust all certificates" `TrustManager` to make tests or production pass. If you see `PKIX path building failed`, fix the trust chain/server certificate; if you see a hostname mismatch, fix the URL/SAN/certificate or DNS rather than turning off hostname checks.
 
-## 6. Spring LDAP: StartTLS + SASL EXTERNAL bằng client certificate
+## 6. Spring LDAP: StartTLS + SASL EXTERNAL Using a Client Certificate
 
-Spring LDAP có `DirContextAuthenticationStrategy` cho các trường hợp tạo `DirContext` cần TLS và cơ chế Bind không phải SIMPLE mặc định.
+Spring LDAP provides `DirContextAuthenticationStrategy` for creating `DirContext` instances that need TLS and a Bind mechanism other than the default SIMPLE Bind.
 
-- `DefaultTlsDirContextAuthenticationStrategy`: StartTLS, sau đó **SIMPLE Bind** bằng user DN/password.
-- `ExternalTlsDirContextAuthenticationStrategy`: StartTLS, sau đó **SASL EXTERNAL**, dùng danh tính chứng chỉ client đã xác thực tại TLS.
+- `DefaultTlsDirContextAuthenticationStrategy`: StartTLS, then **SIMPLE Bind** with user DN/password.
+- `ExternalTlsDirContextAuthenticationStrategy`: StartTLS, then **SASL EXTERNAL**, using the client certificate identity authenticated during TLS.
 
-### 6.1. Cấu hình bean chuyên biệt
+### 6.1. Dedicated Bean Configuration
 
-Ví dụ dưới đây giả định endpoint `ldap://ldap.example.org:389` hỗ trợ StartTLS + SASL EXTERNAL và JVM đã nạp đúng keystore/truststore.
+The example below assumes endpoint `ldap://ldap.example.org:389` supports StartTLS + SASL EXTERNAL and the JVM has already loaded the appropriate keystore/truststore.
 
 **`CertificateLdapConfiguration.java`**
 
@@ -209,11 +209,11 @@ public class CertificateLdapConfiguration {
     public LdapContextSource certificateContextSource() {
         LdapContextSource source = new LdapContextSource();
 
-        // StartTLS phải bắt đầu từ ldap://, không phải ldaps://.
+        // StartTLS must begin with ldap://, not ldaps://.
         source.setUrl("ldap://ldap.example.org:389");
         source.setBase("dc=example,dc=org");
         source.setAnonymousReadOnly(false);
-        source.setPooled(false); // Tắt native JNDI connection pooling.
+        source.setPooled(false); // Disable native JNDI connection pooling.
 
         source.setAuthenticationStrategy(
                 new ExternalTlsDirContextAuthenticationStrategy());
@@ -222,8 +222,8 @@ public class CertificateLdapConfiguration {
                 "com.sun.jndi.ldap.connect.timeout", "3000",
                 "com.sun.jndi.ldap.read.timeout", "5000"));
 
-        // Không set userDn/password của SIMPLE Bind trong ví dụ EXTERNAL.
-        // Credential thực tế được cung cấp bởi TLS client certificate.
+        // Do not set SIMPLE Bind userDn/password in the EXTERNAL example.
+        // The actual credential is supplied by the TLS client certificate.
         return source;
     }
 
@@ -236,17 +236,17 @@ public class CertificateLdapConfiguration {
 }
 ```
 
-Ứng dụng Spring gọi `afterPropertiesSet()` trong vòng đời bean; nếu tự khởi tạo `LdapContextSource` **ngoài Spring**, phải gọi phương thức khởi tạo cần thiết sau khi đặt thuộc tính.
+Spring invokes `afterPropertiesSet()` during the bean lifecycle; if instantiating `LdapContextSource` **outside Spring**, invoke the required initialization method after setting properties.
 
-**Các giả định không thể bỏ qua:**
+**Non-negotiable assumptions:**
 
-- `source.setUrl("ldap://...:389")` dùng **StartTLS** do chiến lược thực hiện; nếu server không có StartTLS, việc tạo context phải thất bại.
-- Chứng chỉ client/private key nằm trong keystore hoặc TLS socket factory đã cấu hình; Java không tự lấy certificate của LDAP server rồi xem nó là client credential.
-- Phải chứng minh server nhận và ánh xạ danh tính từ certificate vào LDAP account với ACL đúng.
-- `setPooled(false)` tắt **native JNDI pooling**. Nếu cần context pooling vì lưu lượng cao, dùng cơ chế Spring LDAP pooling phù hợp sau khi kiểm thử vòng đời TLS/context và tránh tái sử dụng sai identity.
-- `read.timeout` khác `connect.timeout` và cũng khác giới hạn thời gian một LDAP search; điều chỉnh theo SLO và môi trường.
+- `source.setUrl("ldap://...:389")` relies on **StartTLS** executed by the strategy; if the server lacks StartTLS, context creation must fail.
+- The client certificate/private key resides in the configured keystore or TLS socket factory; Java will not automatically take the LDAP server's certificate and treat it as a client credential.
+- You must verify that the server accepts and maps the certificate identity to an LDAP account with the right ACLs.
+- `setPooled(false)` disables **native JNDI pooling**. If context pooling is needed for high throughput, use appropriate Spring LDAP pooling after testing the TLS/context lifecycle and preventing cross-identity reuse.
+- `read.timeout` differs from `connect.timeout` and also from an LDAP search's time limit; tune according to SLOs and environment.
 
-### 6.2. Dùng LdapTemplate với identity đã được ánh xạ
+### 6.2. Using `LdapTemplate` with the Mapped Identity
 
 **`CertificateDirectoryReader.java`**
 
@@ -275,7 +275,7 @@ public class CertificateDirectoryReader {
 
     public String readNameByUid(String uid) {
         if (uid == null || uid.isBlank()) {
-            throw new IllegalArgumentException("uid không được rỗng");
+            throw new IllegalArgumentException("uid must not be blank");
         }
 
         Name dn = LdapNameBuilder.newInstance("ou=people")
@@ -285,7 +285,7 @@ public class CertificateDirectoryReader {
         AttributesMapper<String> mapper = attrs -> {
             Attribute cn = attrs.get("cn");
             if (cn == null || cn.size() == 0) {
-                throw new InvalidAttributeValueException("Thiếu cn");
+                throw new InvalidAttributeValueException("Missing cn");
             }
             return (String) cn.get();
         };
@@ -295,13 +295,13 @@ public class CertificateDirectoryReader {
 }
 ```
 
-Đoạn code chỉ đọc `cn` theo DN tương đối với base `dc=example,dc=org`. Nếu hạ tầng server ánh xạ certificate thành **service account chỉ được đọc `ou=people`**, truy vấn có thể thành công; nếu ACL cấm, nó phải thất bại hoặc không trả đủ thuộc tính theo semantics server. **Không kiểm tra certificate chỉ bằng việc Java bean khởi tạo thành công**; cần chạy một truy vấn có xác nhận danh tính/ACL.
+This snippet reads only `cn` by a DN relative to base `dc=example,dc=org`. If server infrastructure maps the certificate to a **service account allowed only to read `ou=people`**, the query succeeds; if ACLs deny it, it must fail or omit attributes per server semantics. **Never validate certificate setup solely by seeing the Java bean initialize**; execute a query that verifies identity/ACLs.
 
-Khi ứng dụng đồng thời cấu hình Spring Boot LDAP auto-configuration, cần bảo đảm **repository và `LdapTemplate` thực sự dùng `certificateContextSource`**, không vô tình dùng một `ContextSource` khác có SIMPLE Bind. Có thể đặt tên bean/`@Qualifier` rõ ràng như ví dụ.
+When an application also enables Spring Boot LDAP auto-configuration, ensure **repositories and `LdapTemplate` actually use `certificateContextSource`** rather than accidentally wiring another `ContextSource` configured for SIMPLE Bind. Use explicit bean names/`@Qualifier` annotations as shown above.
 
-## 7. JNDI thuần: LDAPS + SASL EXTERNAL
+## 7. Plain JNDI: LDAPS + SASL EXTERNAL
 
-Nếu endpoint cung cấp **LDAPS ngay từ đầu**, có thể dùng JNDI với `Context.SECURITY_AUTHENTICATION="EXTERNAL"`. Ví dụ sau sử dụng Java 17 và JSSE system properties đã được cấu hình trước khi chạy.
+If the endpoint offers **LDAPS from the start**, you can use JNDI with `Context.SECURITY_AUTHENTICATION="EXTERNAL"`. The following example uses Java 17 with JSSE system properties configured before launch.
 
 **`ExternalBindExample.java`**
 
@@ -327,8 +327,8 @@ public final class ExternalBindExample {
         env.put("com.sun.jndi.ldap.connect.timeout", "3000");
         env.put("com.sun.jndi.ldap.read.timeout", "5000");
 
-        // Không đặt Context.SECURITY_PRINCIPAL / SECURITY_CREDENTIALS.
-        // Danh tính dùng cho EXTERNAL đến từ TLS/client certificate.
+        // Do not set Context.SECURITY_PRINCIPAL / SECURITY_CREDENTIALS.
+        // The identity for EXTERNAL comes from the TLS client certificate.
         DirContext context = new InitialLdapContext(env, null);
         try {
             Attributes attrs = context.getAttributes(
@@ -337,7 +337,7 @@ public final class ExternalBindExample {
 
             Attribute cn = attrs.get("cn");
             System.out.println(
-                    cn == null ? "<không đọc được cn>" : cn.get());
+                    cn == null ? "<unable to read cn>" : cn.get());
         } finally {
             context.close();
         }
@@ -345,120 +345,120 @@ public final class ExternalBindExample {
 }
 ```
 
-Với `ldaps://`, JNDI mở kênh TLS từ đầu; ví dụ **không gọi StartTLS một lần nữa**. Nếu LDAP server không cấp certificate identity thích hợp hoặc không hỗ trợ EXTERNAL, Bind phải thất bại. Trên một số provider, kết nối không có client certificate có thể dẫn đến hành vi khác mong đợi; **đừng coi việc có `EXTERNAL` trong environment là bằng chứng đã xác thực đúng service account**.
+With `ldaps://`, JNDI opens the TLS channel immediately; the example **does not call StartTLS again**. If the LDAP server does not receive a valid certificate identity or does not support EXTERNAL, Bind must fail. On some providers, connecting without a client certificate may behave unexpectedly; **never treat having `EXTERNAL` in the environment map as proof that the intended service account authenticated**.
 
-**Khác biệt với code Spring LDAP:** ở JNDI thuần không có `ContextSource.base`, nên ví dụ `getAttributes(...)` dùng **DN đầy đủ**. Với `LdapContextSource.setBase("dc=example,dc=org")`, các lời gọi `LdapTemplate` thường truyền DN **tương đối**.
+**Difference from Spring LDAP code:** plain JNDI has no `ContextSource.base`, so the `getAttributes(...)` example passes the **full DN**. With `LdapContextSource.setBase("dc=example,dc=org")`, `LdapTemplate` calls typically pass **relative** DNs.
 
-## 8. SASL GSSAPI: phương án khác cho môi trường Kerberos
+## 8. SASL GSSAPI: Alternative for Kerberos Environments
 
-SASL GSSAPI dùng Kerberos v5, **không dùng client TLS certificate làm credential chính của cơ chế này**. Nó có thể phù hợp khi hạ tầng doanh nghiệp đã có Kerberos KDC, LDAP service principal và quy trình quản lý keytab/ticket.
+SASL GSSAPI uses Kerberos v5 and **does not use a client TLS certificate as the primary credential for this mechanism**. It fits when enterprise infrastructure already operates a Kerberos KDC, LDAP service principals, and keytab/ticket management.
 
 ```text
 Java service
     |
-    | JAAS/Kerberos: có Ticket Granting Ticket / service ticket
+    | JAAS/Kerberos: obtains Ticket Granting Ticket / service ticket
     v
 KDC / Kerberos realm
     |
-    | GSSAPI trao đổi token SASL trong LDAP Bind
+    | GSSAPI exchanges SASL tokens inside LDAP Bind
     v
-LDAP server: xác thực principal, ánh xạ identity, áp dụng ACL
+LDAP server: authenticates principal, maps identity, enforces ACLs
 ```
 
-Trong JNDI:
+In JNDI:
 
 ```java
-// Mã minh họa một phần cấu hình, không phải chương trình hoàn chỉnh.
+// Illustrative partial configuration snippet, not a complete program.
 env.put(Context.SECURITY_AUTHENTICATION, "GSSAPI");
 
-// Tùy chính sách backend và provider:
+// Depending on backend and provider policy:
 env.put("javax.security.sasl.qop", "auth-int");
 
-// Trước khi tạo context:
-// - JAAS/Subject phải có Kerberos credentials thích hợp;
-// - DNS, FQDN, SPN ldap/<host>@REALM phải đúng;
-// - KDC/time sync và ticket lifetime phải hợp lệ.
+// Before creating the context:
+// - JAAS/Subject must hold valid Kerberos credentials;
+// - DNS, FQDN, and SPN ldap/<host>@REALM must be accurate;
+// - KDC/time sync and ticket lifetime must be valid.
 ```
 
-Các giá trị SASL QOP thường gặp:
+Common SASL QOP values:
 
-| QOP | Ý nghĩa | Lưu ý |
+| QOP | Meaning | Note |
 |---|---|---|
-| `auth` | Chỉ xác thực | Không tự mã hóa mọi dữ liệu ứng dụng |
-| `auth-int` | Xác thực + bảo vệ tính toàn vẹn | Cần provider/server hỗ trợ |
-| `auth-conf` | Xác thực + toàn vẹn + bảo mật nội dung | Cần provider/server hỗ trợ |
+| `auth` | Authentication only | Does not encrypt application payloads |
+| `auth-int` | Authentication + integrity protection | Requires provider/server support |
+| `auth-conf` | Authentication + integrity + confidentiality | Requires provider/server support |
 
-Khi dùng GSSAPI, nhiều hệ thống vẫn triển khai thêm TLS để xác minh endpoint và đáp ứng chính sách mã hóa. Không dựa vào `auth-int` như thể nó có cùng bảo đảm bí mật với `auth-conf` hoặc TLS. **Không chuyển sang SIMPLE trên TCP rõ** khi Kerberos thất bại.
+When using GSSAPI, many systems still layer TLS underneath to verify the endpoint and satisfy encryption policies. Do not rely on `auth-int` as if it offered the same confidentiality guarantees as `auth-conf` or TLS. **Never fall back to SIMPLE over cleartext TCP** if Kerberos fails.
 
-Đối với ứng dụng dùng Kerberos, phải thiết lập chính xác JAAS, `Subject`/execution context, quản lý keytab/ticket renewal và quy tắc mapping principal của server. Đây là luồng cấu hình khác với `ExternalTlsDirContextAuthenticationStrategy`.
+Applications using Kerberos must properly configure JAAS, `Subject`/execution context, keytab/ticket renewal, and server principal mapping rules. That is a different configuration path from `ExternalTlsDirContextAuthenticationStrategy`.
 
-## 9. Ánh xạ chứng chỉ X.509 sang danh tính LDAP
+## 9. Mapping X.509 Certificates to LDAP Identities
 
-Chứng chỉ client có thể có Subject:
+A client certificate may have a Subject like:
 
 ```text
 CN=directory-reader,OU=Applications,O=Example Org,C=VN
 ```
 
-Đó là **X.509 Subject DN**, không nhất thiết chính là DN entry trong directory:
+That is an **X.509 Subject DN**, not necessarily the DN of an entry in the directory:
 
 ```text
 X.509 Subject DN:
   CN=directory-reader,OU=Applications,O=Example Org,C=VN
 
-LDAP authorization identity có thể được ánh xạ thành:
+LDAP authorization identity may be mapped to:
   cn=directory-reader,ou=service,dc=example,dc=org
 ```
 
-Ở OpenLDAP, SASL EXTERNAL lấy thông tin identity từ kết nối đã xác thực; cơ chế **authz-regexp** hoặc cấu hình mapping tương ứng có thể chuyển authentication identity thành LDAP authorization DN. Sản phẩm LDAP khác có thể ánh xạ bằng SAN, Subject, issuer, certificate mapping rules hoặc thuộc tính tài khoản.
+In OpenLDAP, SASL EXTERNAL obtains the identity from the authenticated connection; **authz-regexp** rules or equivalent mapping config can translate the authentication identity into an LDAP authorization DN. Other LDAP products may map by SAN, Subject, issuer, certificate mapping rules, or account attributes.
 
-**Cần thiết kế mapping chặt chẽ:**
+**Mappings must be designed tightly:**
 
-1. Một chứng chỉ service phải tương ứng **đúng danh tính ứng dụng** được phép.
-2. Kiểm chứng CA, mục đích certificate, thời hạn và chính sách thu hồi theo PKI của tổ chức.
-3. Không coi “có chữ `CN=admin`” trong Subject là đủ quyền admin.
-4. Không dùng một quy tắc mapping quá rộng làm nhiều chứng chỉ khác nhau cùng thành account đặc quyền.
-5. Nếu dùng nhiều tenant/directory, bảo đảm mapping xác định đúng phạm vi và tránh cấp quyền chéo.
-6. Kiểm tra **authorization identity thực tế** sau Bind, không suy luận từ client keystore alias.
+1. One service certificate should correspond to **the exact allowed application identity**.
+2. Validate CA, certificate purpose, validity dates, and revocation policies per organizational PKI.
+3. Never treat "contains `CN=admin`" in a Subject as granting admin rights.
+4. Never use overly broad mapping rules that collapse multiple distinct certificates into a privileged account.
+5. In multi-tenant/multi-directory setups, ensure mappings scope accurately and prevent cross-tenant privilege escalation.
+6. Verify the **actual authorization identity** after Bind rather than inferring it from a client keystore alias.
 
-Ví dụ nếu mapping đưa service thành `cn=directory-reader,ou=service,dc=example,dc=org`, ACL nên chỉ cho phép đọc các thuộc tính danh bạ phục vụ ứng dụng. Việc đổi email, xóa người dùng hoặc quản lý `groupOfNames.member` phải sử dụng service identity có quyền phù hợp hoặc bị từ chối theo chính sách.
+For instance, if mapping resolves the service to `cn=directory-reader,ou=service,dc=example,dc=org`, ACLs should allow reading only the directory attributes needed by the application. Updating emails, deleting users, or managing `groupOfNames.member` must require a service identity with explicit privileges or be denied by policy.
 
-**Phân biệt ba tên:** X.509 Subject DN, LDAP entry DN và DN truyền cho `LdapTemplate.lookup(...)` có thể đều là chuỗi trông giống DN, nhưng **không đại diện cho cùng một thực thể**.
+**Distinguish three names:** the X.509 Subject DN, the LDAP entry DN, and the DN passed to `LdapTemplate.lookup(...)` may all look like DN strings, yet they **do not represent the same entity**.
 
-## 10. Kiểm tra từ ngoài ứng dụng trước khi tích hợp Spring
+## 10. Testing Outside the Application Before Integrating Spring
 
-Trước khi sửa cấu hình Spring Boot, kiểm tra endpoint/server bằng công cụ LDAP của hạ tầng. Ví dụ cho **OpenLDAP client tools** trên Linux:
+Before editing Spring Boot configuration, test the endpoint/server with infrastructure LDAP tools. Example for **OpenLDAP client tools** on Linux:
 
 ```bash
-# Cấu hình file PEM client cert/key cho ldap-utils, không phải Java PKCS12.
+# Configure PEM client cert/key files for ldap-utils, not Java PKCS12.
 export LDAPTLS_CACERT=/etc/ldap/tls/ldap-ca.pem
 export LDAPTLS_CERT=/run/secrets/ldap-client.pem
 export LDAPTLS_KEY=/run/secrets/ldap-client.key
 
-# StartTLS bắt buộc (-ZZ), rồi SASL EXTERNAL:
+# Mandatory StartTLS (-ZZ), then SASL EXTERNAL:
 ldapwhoami -H ldap://ldap.example.org:389 -ZZ -Y EXTERNAL
 
-# Hoặc LDAPS ngay từ đầu:
+# Or LDAPS from the start:
 ldapwhoami -H ldaps://ldap.example.org:636 -Y EXTERNAL
 
-# Tra cứu một entry chỉ đọc sau khi bind thành công:
+# Read-only lookup of an entry after successful bind:
 ldapsearch -LLL \
   -H ldap://ldap.example.org:389 -ZZ -Y EXTERNAL \
   -b "ou=people,dc=example,dc=org" \
   -s one "(uid=lan)" dn cn
 ```
 
-Các lệnh giả định đã cài LDAP client tools và certificate files được cấp quyền truy cập phù hợp. Thư viện Java **không tự đọc** các biến `LDAPTLS_CERT`/`LDAPTLS_KEY` của OpenLDAP tools; Java dùng JSSE keystore/truststore hoặc TLS socket factory theo cấu hình riêng.
+These commands assume LDAP client tools are installed and certificate files have appropriate permissions. Java libraries **do not automatically read** OpenLDAP's `LDAPTLS_CERT`/`LDAPTLS_KEY` environment variables; Java uses JSSE keystores/truststores or a custom TLS socket factory.
 
-Khi xác thực thành công, `ldapwhoami` có thể hiển thị authz identity thực tế; đối chiếu với account và ACL mong đợi. Nếu Bind thất bại ngay khi thiếu cert, đó là tín hiệu quan trọng để xác minh chính sách server — **không sửa bằng cách bật anonymous read hoặc tắt kiểm tra certificate**.
+Upon successful authentication, `ldapwhoami` typically displays the resulting authz identity; compare it against the expected account and ACLs. If Bind fails immediately when the cert is absent, that is an important signal verifying server policy—**never "fix" it by enabling anonymous reads or disabling certificate verification**.
 
-Nếu directory là sản phẩm khác OpenLDAP, sử dụng CLI và hướng dẫn tương ứng. Không mặc định mọi server hiển thị danh tính hoặc hỗ trợ SASL EXTERNAL theo đúng cấu trúc của OpenLDAP.
+If your directory is not OpenLDAP, use its corresponding CLI and documentation. Do not assume every server displays identities or supports SASL EXTERNAL in the exact same way as OpenLDAP.
 
-## 11. Pooling, vòng đời TLS và xác thực người dùng cuối
+## 11. Pooling, TLS Lifecycle, and End-User Authentication
 
-### 11.1. Không bật native JNDI pooling tùy tiện với StartTLS
+### 11.1. Do Not Arbitrarily Enable Native JNDI Pooling with StartTLS
 
-Spring LDAP khuyến nghị **tắt native LDAP pooling** khi dùng các `TlsDirContextAuthenticationStrategy`. Cơ chế StartTLS thay đổi trạng thái kênh và quản lý đóng TLS có các yêu cầu riêng; dùng pooling sai có thể tái sử dụng kết nối không đúng trạng thái hoặc khó kiểm soát.
+Spring LDAP recommends **disabling native LDAP pooling** when using `TlsDirContextAuthenticationStrategy` implementations. StartTLS alters channel state and has specific TLS teardown requirements; improper pooling can reuse connections in an inconsistent state or complicate lifecycle control.
 
 ```java
 source.setPooled(false);
@@ -466,45 +466,45 @@ source.setAuthenticationStrategy(
         new ExternalTlsDirContextAuthenticationStrategy());
 ```
 
-Nếu tải cao, có thể xem xét **Spring LDAP pooling support** (Commons Pool 2) theo phiên bản và khả năng tương thích. Cần quan sát context active/idle/waiters, thời gian mượn context, lỗi kết nối/TLS, thời hạn certificate và cách trả context về pool. Không trộn native pooling với Spring pool một cách ngẫu nhiên.
+Under heavy load, evaluate **Spring LDAP pooling support** (Commons Pool 2) per library version and compatibility. Monitor active/idle/waiting contexts, borrow duration, connection/TLS errors, certificate expiry, and context return behavior. Never mix native pooling with Spring pooling haphazardly.
 
-### 11.2. Không tái sử dụng service certificate như xác thực end user
+### 11.2. Do Not Reuse a Service Certificate as End-User Authentication
 
-Có hai bài toán khác nhau:
+These are two separate problems:
 
-- **Service-to-directory:** Spring ứng dụng dùng certificate service account để đọc/ghi entry theo ACL được cấp.
-- **User authentication:** chứng minh người dùng cuối có credential tương ứng với tài khoản của họ.
+- **Service-to-directory:** the Spring application uses a service account certificate to read/write entries per granted ACLs.
+- **User authentication:** proving that an end user possesses credentials matching their account.
 
-Một `LdapTemplate.lookup(...)` dùng service certificate thành công **không xác minh password của người dùng cuối**. Khi ứng dụng cho phép người dùng đăng nhập bằng mật khẩu, cần một luồng xác thực riêng (ví dụ bind user theo mô hình được phê duyệt) hoặc giải pháp identity provider/SSO. Không coi `ldapTemplate.authenticate(...)` hoặc pool service certificate là cách tự động “nhập vai” từng user.
+A successful `LdapTemplate.lookup(...)` using a service certificate **does not verify an end user's password**. When an application lets users sign in with passwords, use a dedicated authentication flow (such as user bind under an approved pattern) or an identity provider/SSO solution. Never treat `ldapTemplate.authenticate(...)` or a service-certificate pool as a way to automatically "impersonate" individual users.
 
-Nếu có nhiều service identity/certificate, chọn đúng identity cho từng loại nghiệp vụ; tránh chia sẻ một context đã xác thực với quyền admin cho mọi request do người dùng cuối điều khiển.
+If multiple service identities/certificates exist, select the right identity per business flow; avoid sharing a single admin-privileged authenticated context across all end-user-driven requests.
 
-## 12. Bảo mật trong vòng đời chứng chỉ và kết nối
+## 12. Security Across the Certificate and Connection Lifecycle
 
-| Rủi ro | Biện pháp |
+| Risk | Mitigation |
 |---|---|
-| Keystore chứa private key bị lộ | Secret manager/HSM, mount read-only, quyền file tối thiểu, không commit lên Git |
-| Mật khẩu keystore xuất hiện trong shell history/log | Cấp secret qua cơ chế runtime an toàn, không hard-code/print |
-| Server certificate không hợp lệ | Duy trì trust chain và hostname verification, không sử dụng `trustAll` |
-| Certificate client hết hạn | Giám sát hạn sử dụng và kế hoạch rotation trước khi hết hạn |
-| Certificate bị thu hồi nhưng vẫn được dùng | Áp dụng chính sách revocation/CRL/OCSP theo khả năng PKI và LDAP server |
-| Mapping certificate quá rộng | Quy tắc identity mapping rõ ràng, ACL least privilege và kiểm thử negative cases |
-| StartTLS thất bại rồi tự gửi SIMPLE Bind | **Fail closed**, không downgrade sang cleartext |
-| Sai endpoint/referral sang host khác | Allowlist, xác minh TLS hostname/CA và credential forwarding policy |
-| Dùng certificate vừa rotate nhưng pool giữ connection cũ | Thiết kế restart/rebuild TLS context và drain connection an toàn |
-| LDAP log chứa password, certificate private key hoặc thông tin user | Sanitize log, không ghi TLS key material/filter có dữ liệu cá nhân |
+| Keystore holding private key is exposed | Secret manager/HSM, read-only mount, least-privilege file permissions, never commit to Git |
+| Keystore password appears in shell history/logs | Supply secrets via secure runtime injection, never hardcode or print |
+| Invalid server certificate | Maintain trust chain and hostname verification; never use `trustAll` |
+| Client certificate expires | Monitor expiry and schedule rotation before expiration |
+| Revoked certificate remains accepted | Enforce revocation/CRL/OCSP policies per PKI and LDAP server capabilities |
+| Overly broad certificate mapping | Explicit identity mapping rules, least-privilege ACLs, and negative tests |
+| StartTLS fails and falls back to SIMPLE Bind | **Fail closed**; never downgrade to cleartext |
+| Misrouted endpoint or referral to another host | Allowlists, TLS hostname/CA validation, and credential forwarding policies |
+| Rotated certificate deployed, but pool keeps old connections | Design safe restart/SSLContext rebuild and connection draining |
+| LDAP logs contain passwords, private keys, or user info | Sanitize logs; never log TLS key material or filters containing personal data |
 
-**Rotation:** thay file keystore dưới cùng đường dẫn không nhất thiết làm các connection hoặc `SSLContext` đã được tạo **nạp lại chứng chỉ mới**. Tùy cơ chế TLS, cần tái khởi tạo bean/SSLContext, drain pool hoặc rolling restart. Thiết kế quá trình này trước khi certificate gần hết hạn.
+**Rotation:** replacing the keystore file at the same path does not necessarily cause existing connections or an already-initialized `SSLContext` to **reload the new certificate**. Depending on the TLS mechanism, you may need to recreate beans/`SSLContext`, drain pools, or perform a rolling restart. Plan this procedure before certificates approach expiration.
 
-**TLS policy:** dùng phiên bản giao thức và cipher suite được bảo trì (thường TLS 1.2/1.3 theo quy định tổ chức), kiểm tra SAN/hostname và chuỗi tin cậy. Không bật giao thức/cipher cũ chỉ để tương thích mà chưa đánh giá rủi ro.
+**TLS policy:** use actively maintained protocol versions and cipher suites (typically TLS 1.2/1.3 per org policy), and enforce SAN/hostname and trust chain checks. Never re-enable legacy protocols/ciphers for compatibility without a formal risk review.
 
-## 13. Kiểm thử tích hợp: xác thực thành công lẫn thất bại
+## 13. Integration Testing: Verify Both Success and Failure
 
-Không thể chứng minh cơ chế EXTERNAL bằng unit test chỉ mock `LdapTemplate`. Cần LDAP directory test hoặc môi trường staging có endpoint TLS, certificate authority, client certificate, mapping và ACL tương đương production.
+You cannot prove EXTERNAL authentication using unit tests that merely mock `LdapTemplate`. You need a test LDAP directory or staging environment with a TLS endpoint, certificate authority, client certificates, identity mappings, and ACLs matching production.
 
-### 13.1. Dữ liệu và danh tính giả lập
+### 13.1. Sample Fixtures and Identities
 
-Ví dụ test:
+Test example:
 
 ```text
 LDAP endpoint:
@@ -525,70 +525,70 @@ Test entry:
 ```
 
 ```java
-// PSEUDOCODE tích hợp (cần môi trường TLS/LDAP thật):
-// 1. Tạo ContextSource với ExternalTlsDirContextAuthenticationStrategy.
-// 2. Lấy context -> StartTLS thành công -> EXTERNAL Bind thành công.
-// 3. Thực hiện read CN của uid=lan bằng LdapTemplate.
-// 4. Xác minh identity đã bind (ldapwhoami/server audit).
-// 5. Thử một thao tác mà reader KHÔNG được phép ghi:
-//    LDAP server phải từ chối theo ACL, không ghi dữ liệu.
+// Integration PSEUDOCODE (requires a real TLS/LDAP environment):
+// 1. Create ContextSource with ExternalTlsDirContextAuthenticationStrategy.
+// 2. Acquire context -> StartTLS succeeds -> EXTERNAL Bind succeeds.
+// 3. Read CN of uid=lan using LdapTemplate.
+// 4. Verify bound identity (ldapwhoami / server audit).
+// 5. Attempt a write operation disallowed for reader:
+//    LDAP server must reject per ACL without modifying data.
 ```
 
-### 13.2. Ma trận trường hợp cần kiểm chứng
+### 13.2. Verification Matrix
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 |---|---|
-| Cert client hợp lệ, mapping đúng, đủ ACL đọc | Bind EXTERNAL thành công; đọc đúng thuộc tính được phép |
-| Không cung cấp client certificate | Luồng yêu cầu cert không được xác thực thành service identity |
-| Client certificate hết hạn/không được tin cậy | TLS hoặc Bind thất bại theo chính sách server |
-| Client certificate hợp lệ nhưng không có mapping | Không tự có quyền của tài khoản khác; lỗi xác thực/authorization rõ ràng |
-| Mapping thành reader nhưng cố ghi nhóm admin | Server từ chối theo ACL |
-| Server certificate do CA lạ cấp | Java từ chối trust chain; không dùng trust-all |
-| Server certificate có SAN không khớp hostname | Java từ chối hoặc test phát hiện sai cấu hình; không tắt endpoint identification |
-| Server không hỗ trợ StartTLS | Kết nối bắt buộc TLS thất bại; không gửi credential trên cleartext |
-| Server hỗ trợ TLS nhưng không hỗ trợ EXTERNAL | EXTERNAL Bind thất bại; không tự fallback sang SIMPLE |
-| TLS được thiết lập nhưng certificate client không được gửi | Phát hiện cấu hình key material/server request sai |
-| Native pooling bật nhầm khi StartTLS | Test config fail hoặc sửa về `setPooled(false)` |
-| Cert rotation khi nhiều context còn sống | Kết nối mới dùng credential mới; không kéo dài dùng cert cũ vô hạn |
-| GSSAPI thiếu ticket, SPN hoặc lệch giờ | Bind thất bại có nguyên nhân Kerberos riêng, không nhầm lỗi cert |
-| Referral sang host khác | Không gửi credential/certificate ra endpoint chưa được cho phép |
+| Valid client cert, right mapping, sufficient read ACL | EXTERNAL Bind succeeds; permitted attributes read accurately |
+| No client certificate supplied | Cert-requiring flow fails to authenticate as the service identity |
+| Expired/untrusted client certificate | TLS or Bind fails per server policy |
+| Valid client certificate, but unmapped | Does not inherit another account's rights; clear authc/authz failure |
+| Mapped as reader, attempts write to admin group | Server rejects per ACL |
+| Server certificate signed by unknown CA | Java rejects trust chain; no trust-all |
+| Server certificate SAN mismatches hostname | Java rejects or test detects misconfiguration; endpoint identification stays enabled |
+| Server does not support StartTLS | TLS-mandatory connection fails; no credentials sent in cleartext |
+| Server supports TLS, but not EXTERNAL | EXTERNAL Bind fails; no automatic fallback to SIMPLE |
+| TLS established, but client certificate not sent | Detects misconfigured key material/server request |
+| Native pooling accidentally enabled with StartTLS | Config test fails or enforces `setPooled(false)` |
+| Cert rotation while contexts remain alive | New connections use new credentials; old cert does not persist indefinitely |
+| GSSAPI missing ticket, SPN, or clock skew | Bind fails with Kerberos-specific cause, not misread as cert error |
+| Referral to another host | Credentials/certificates not sent to unauthorized endpoints |
 
-Các trường hợp tiêu cực nên có **assertion về danh tính và ACL thực tế**, không chỉ `assertThrows(Exception.class)`. Với test có thao tác ghi, dùng naming context riêng và tài khoản có quyền giới hạn; không chạy test ghi/xóa trên directory production.
+Negative tests should include **assertions on actual identity and ACLs**, not just `assertThrows(Exception.class)`. For write tests, use a dedicated naming context and limited-privilege account; never run write/delete tests against a production directory.
 
-### 13.3. Kiểm thử cấu hình Spring
+### 13.3. Testing Spring Configuration
 
-Một số test tự động nên kiểm tra:
+Automated tests should also verify:
 
 ```java
-// PSEUDOCODE JUnit/Spring:
+// JUnit/Spring PSEUDOCODE:
 // assertSame(certificateContextSource,
 //            beanFactory.getBean("certificateContextSource"));
 // assertFalse(certificateContextSource.isPooled());
 // assertEquals("dc=example,dc=org",
 //              certificateContextSource.getBaseLdapPathAsString());
-// Integration test cần mở TLS và bind thật;
-// kiểm tra bean bằng reflection/config KHÔNG chứng minh xác thực thành công.
+// Integration tests must open real TLS and bind;
+// inspecting beans via reflection/config does NOT prove authentication works.
 ```
 
-Khi có nhiều `ContextSource` trong một ứng dụng, cần xác minh repository của Spring Data LDAP thực sự được kết nối với bean đúng. Nếu không, một bài test `LdapTemplate` có certificate thành công vẫn chưa chứng minh code repository đang dùng EXTERNAL thay vì credential khác.
+When multiple `ContextSource` beans exist in one application, verify that Spring Data LDAP repositories actually wire to the right bean. Otherwise, a passing `LdapTemplate` certificate test does not prove repository code uses EXTERNAL rather than another credential.
 
-## 14. Chẩn đoán lỗi theo từng lớp
+## 14. Layer-by-Layer Troubleshooting
 
-| Triệu chứng | Nguyên nhân cần xem | Hướng xử lý |
+| Symptom | Causes to Inspect | Resolution |
 |---|---|---|
-| `SSLHandshakeException`, `PKIX path building failed` | Client không tin CA/server certificate chain | Cài đúng CA trong truststore, kiểm tra chain và thời hạn |
-| Hostname mismatch | URL endpoint khác SAN của server cert | Sửa DNS/SAN/URL, không tắt verification |
-| TLS handshake đòi client cert nhưng không có | Keystore thiếu `PrivateKeyEntry`, alias sai, server yêu cầu cert khác | Kiểm tra private key, certificate chain, TLS client auth policy |
-| `AuthenticationNotSupportedException` / unsupported mechanism | Server không quảng bá/cho phép EXTERNAL hoặc GSSAPI | Kiểm tra `supportedSASLMechanisms`, chính sách server sau TLS |
-| TLS thành công nhưng `invalidCredentials (49)` hoặc Bind lỗi | Mapping certificate, account, SASL policy sai | Kiểm tra authc/authz mapping và audit phía server |
-| Bind thành công nhưng search rỗng/bị từ chối | ACL, base DN, scope, filter hoặc thuộc tính thiếu quyền | Kiểm tra quyền và DN, không suy ra cert lỗi |
-| StartTLS strategy dùng với `ldaps://` | Nhầm hai cơ chế TLS | Dùng `ldap://` cho StartTLS strategy hoặc JNDI LDAPS thuần |
-| SASL GSSAPI báo thiếu credential | JAAS/`Subject`/keytab/ticket sai | Kiểm tra Kerberos login, SPN, KDC, clock skew |
-| Mỗi lần restart phải sửa keystore path | Chứng chỉ/secret chưa được mount hoặc cấu hình runtime sai | Chuẩn hóa secret provisioning, startup validation |
-| Sau rotation vẫn thấy client cert cũ | SSLContext/connection pool chưa refresh | Drain/recreate TLS contexts, rolling restart |
-| Một user đăng nhập thành công chỉ vì service cert đọc được entry | Nhầm service-to-directory với user authentication | Dùng luồng xác thực người dùng riêng |
+| `SSLHandshakeException`, `PKIX path building failed` | Client does not trust CA/server certificate chain | Install the right CA in truststore; inspect chain and expiry |
+| Hostname mismatch | Endpoint URL differs from server cert SAN | Fix DNS/SAN/URL; do not disable verification |
+| TLS handshake requests client cert, none sent | Keystore lacks `PrivateKeyEntry`, wrong alias, server requires different cert | Check private key, certificate chain, and TLS client auth policy |
+| `AuthenticationNotSupportedException` / unsupported mechanism | Server does not advertise/allow EXTERNAL or GSSAPI | Check `supportedSASLMechanisms` and post-TLS server policy |
+| TLS succeeds, yet `invalidCredentials (49)` or Bind fails | Certificate mapping, account, or SASL policy error | Inspect authc/authz mapping and server-side audit logs |
+| Bind succeeds, yet search is empty/denied | ACL, base DN, scope, filter, or missing attribute permission | Check permissions and DN; do not assume a cert failure |
+| StartTLS strategy used with `ldaps://` | Mixed up two TLS mechanisms | Use `ldap://` for StartTLS strategy or plain JNDI LDAPS |
+| SASL GSSAPI reports missing credentials | Wrong JAAS/`Subject`/keytab/ticket | Check Kerberos login, SPN, KDC, and clock skew |
+| Keystore path fails on every restart | Cert/secret not mounted or wrong runtime config | Standardize secret provisioning and startup validation |
+| Old client cert still used after rotation | SSLContext/connection pool not refreshed | Drain/recreate TLS contexts; rolling restart |
+| User logs in successfully merely because service cert read the entry | Confused service-to-directory with end-user auth | Implement a separate end-user authentication flow |
 
-Tại bước điều tra, ưu tiên log **phase** và **error category**:
+During investigation, prioritize logging **phase** and **error category**:
 
 ```text
 event=ldap_connect_failed phase=tls_handshake reason=untrusted_server_cert
@@ -596,48 +596,48 @@ event=ldap_bind_failed phase=sasl_external reason=identity_mapping
 event=ldap_operation_denied phase=search reason=insufficient_access
 ```
 
-Đây là ví dụ cách đặt tên sự kiện, **không phải log thực tế của một sản phẩm LDAP**. Không log private key, password, mã token Kerberos hoặc dữ liệu attribute nhạy cảm; DN người dùng và Subject certificate có thể là dữ liệu cá nhân nên cần kiểm soát mức log.
+This is an event-naming illustration, **not actual log output from a specific LDAP product**. Never log private keys, passwords, Kerberos tokens, or sensitive attribute payloads; user DNs and certificate Subjects may constitute personal data and require log-level controls.
 
-## 15. Checklist triển khai production
+## 15. Production Readiness Checklist
 
-Trước khi bật xác thực bằng certificate:
+Before enabling certificate-based authentication:
 
-1. **Chọn cơ chế có thật:** xác nhận LDAP server hỗ trợ StartTLS/LDAPS, yêu cầu client cert và SASL EXTERNAL; hoặc chọn GSSAPI nếu tổ chức dùng Kerberos.
-2. **Chuẩn hóa trust:** xác minh CA, SAN/hostname, certificate chain, thời hạn, revocation và chính sách TLS.
-3. **Bảo vệ private key:** dùng secret store, file permission tối thiểu, không commit keystore hoặc mật khẩu.
-4. **Kiểm tra mapped identity:** biết chính xác sau Bind server cấp authzID nào và ACL cho phép gì.
-5. **Fail closed:** nếu TLS hoặc SASL EXTERNAL thất bại, không tự hạ cấp sang SIMPLE không mã hóa hoặc anonymous.
-6. **Tách vai trò:** certificate service dùng cho service-to-directory, không tự chứng minh người dùng cuối.
-7. **Kiểm soát pooling:** tắt native pooling với StartTLS strategy và kiểm thử context lifecycle khi cần Spring pooling.
-8. **Giới hạn kết nối:** connect/read timeout, search scope và projection phù hợp; không cấp quyền đọc/ghi toàn directory ngoài nhu cầu.
-9. **Kiểm thử chứng chỉ và ACL:** cả happy path lẫn cert sai, không mapping, thiếu quyền, rotation và failover.
-10. **Quan sát vận hành:** latency handshake/bind/search, tỷ lệ thất bại theo lớp lỗi và thời hạn cert — không đưa credential vào metrics/logs.
+1. **Verify real capability:** confirm the LDAP server supports StartTLS/LDAPS, requests client certs, and enables SASL EXTERNAL; or select GSSAPI if the organization uses Kerberos.
+2. **Standardize trust:** verify CAs, SAN/hostnames, certificate chains, expiry, revocation, and TLS policies.
+3. **Protect private keys:** use a secret store, least-privilege file permissions, and never commit keystores or passwords.
+4. **Verify mapped identity:** know the exact authzID granted by the server after Bind and what its ACLs permit.
+5. **Fail closed:** if TLS or SASL EXTERNAL fails, never downgrade to unencrypted SIMPLE or anonymous access.
+6. **Separate roles:** service certificates authenticate service-to-directory connections, not end users.
+7. **Control pooling:** disable native pooling with StartTLS strategies and test context lifecycles if Spring pooling is required.
+8. **Bound connections:** set appropriate connect/read timeouts, search scopes, and projections; do not grant directory-wide read/write rights beyond need.
+9. **Test certificates and ACLs:** cover happy paths as well as invalid certs, missing mappings, insufficient rights, rotation, and failover.
+10. **Operational observability:** track handshake/bind/search latency, failure rates by error layer, and cert expiration—never put credentials in metrics or logs.
 
-## 16. Câu hỏi tự đánh giá
+## 16. Self-Assessment Questions
 
-1. TLS server authentication, TLS client authentication, LDAP Bind và ACL khác nhau thế nào?
-2. Vì sao chỉ đổi `ldap://` sang `ldaps://` không làm LDAP tự chuyển từ SIMPLE sang SASL EXTERNAL?
-3. SASL EXTERNAL dùng danh tính từ đâu? Khi nào nó không dựa vào chứng chỉ TLS?
-4. `DefaultTlsDirContextAuthenticationStrategy` và `ExternalTlsDirContextAuthenticationStrategy` khác nhau ở bước xác thực nào?
-5. Vì sao StartTLS phải thành công **trước** khi gửi SIMPLE Bind credential?
-6. Keystore chứa private key của ai, còn truststore chứa CA để xác minh ai?
-7. Một client certificate hợp lệ nhưng không có identity mapping trên LDAP server sẽ gây vấn đề gì?
-8. Vì sao X.509 Subject DN có thể khác LDAP authorization DN và DN của entry cần `lookup`?
-9. SASL GSSAPI cần hạ tầng nào? Nó có bắt buộc dùng client X.509 certificate không?
-10. Khi kết nối LDAP dùng StartTLS, tại sao cần tránh native JNDI pooling nếu chưa có thiết kế cụ thể?
-11. Vì sao `LdapTemplate.lookup` bằng service certificate thành công không chứng minh người dùng cuối đã đăng nhập?
-12. Nên phản ứng thế nào nếu server certificate không được tin cậy hoặc server không hỗ trợ SASL EXTERNAL?
+1. How do TLS server authentication, TLS client authentication, LDAP Bind, and ACLs differ?
+2. Why doesn't simply changing `ldap://` to `ldaps://` automatically switch LDAP from SIMPLE to SASL EXTERNAL?
+3. Where does SASL EXTERNAL obtain its identity? When is it not based on TLS certificates?
+4. At which authentication step do `DefaultTlsDirContextAuthenticationStrategy` and `ExternalTlsDirContextAuthenticationStrategy` differ?
+5. Why must StartTLS succeed **before** sending SIMPLE Bind credentials?
+6. Whose private key does a keystore hold, and whom does a truststore's CA verify?
+7. What goes wrong when a client certificate is valid yet has no identity mapping on the LDAP server?
+8. Why can an X.509 Subject DN differ from both the LDAP authorization DN and the DN passed to `lookup`?
+9. What infrastructure does SASL GSSAPI require? Does it require client X.509 certificates?
+10. When an LDAP connection uses StartTLS, why should native JNDI pooling be avoided unless specifically designed for?
+11. Why doesn't a successful `LdapTemplate.lookup` using a service certificate prove an end user has logged in?
+12. How should the application respond if the server certificate is untrusted or the server does not support SASL EXTERNAL?
 
-**Ghi nhớ:** xác thực bằng chứng chỉ chỉ khả thi khi **LDAP server yêu cầu/kiểm tra client X.509 certificate, hỗ trợ SASL EXTERNAL và ánh xạ danh tính đó đến ACL phù hợp**. Spring LDAP hỗ trợ `ExternalTlsDirContextAuthenticationStrategy` cho StartTLS + EXTERNAL; JNDI cũng có thể dùng `EXTERNAL` trên LDAPS. Với Kerberos, `GSSAPI` là cơ chế SASL khác. TLS bảo vệ kênh, SASL/Bind xác lập danh tính, còn LDAP ACL quyết định quyền. Không đánh đổi an toàn bằng cách tắt kiểm chứng TLS, dùng fallback rõ dữ liệu hoặc chia sẻ credential sai vai trò.
+**Remember:** Certificate-based authentication is only viable when **the LDAP server requests/verifies client X.509 certificates, supports SASL EXTERNAL, and maps that identity to appropriate ACLs**. Spring LDAP supports `ExternalTlsDirContextAuthenticationStrategy` for StartTLS + EXTERNAL; JNDI can also use `EXTERNAL` over LDAPS. For Kerberos, `GSSAPI` is an alternative SASL mechanism. TLS secures the channel, SASL/Bind establishes identity, and LDAP ACLs determine permissions. Never trade away security by disabling TLS checks, falling back to cleartext, or sharing credentials across roles.
 
-### Tài liệu tham khảo
+### References
 
-- IETF [RFC 4513 — LDAP Authentication Methods and Security Mechanisms](https://www.rfc-editor.org/rfc/rfc4513): các cơ chế LDAP Bind, sử dụng SASL và bảo mật kênh.
-- IETF [RFC 4422 — Simple Authentication and Security Layer (SASL)](https://www.rfc-editor.org/rfc/rfc4422): khung cơ chế SASL, authentication/authorization identity và EXTERNAL.
-- IETF [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511): LDAP Bind, StartTLS Extended Operation và kết quả giao thức.
-- Spring LDAP Reference — [Configuration: TLS / Authentication Strategies](https://docs.spring.io/spring-ldap/reference/configuration.html): `DefaultTlsDirContextAuthenticationStrategy`, `ExternalTlsDirContextAuthenticationStrategy` và cảnh báo native pooling.
+- IETF [RFC 4513 — LDAP Authentication Methods and Security Mechanisms](https://www.rfc-editor.org/rfc/rfc4513): LDAP Bind mechanisms, SASL usage, and channel security.
+- IETF [RFC 4422 — Simple Authentication and Security Layer (SASL)](https://www.rfc-editor.org/rfc/rfc4422): SASL framework, authentication/authorization identities, and EXTERNAL.
+- IETF [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511): LDAP Bind, StartTLS Extended Operation, and protocol result codes.
+- Spring LDAP Reference — [Configuration: TLS / Authentication Strategies](https://docs.spring.io/spring-ldap/reference/configuration.html): `DefaultTlsDirContextAuthenticationStrategy`, `ExternalTlsDirContextAuthenticationStrategy`, and native pooling warnings.
 - Spring LDAP API — [`ExternalTlsDirContextAuthenticationStrategy`](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/support/ExternalTlsDirContextAuthenticationStrategy.html), [`AbstractContextSource`](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/support/AbstractContextSource.html).
-- Oracle Java JNDI — [SSL and Custom Sockets](https://docs.oracle.com/javase/tutorial/jndi/ldap/ssl.html): LDAPS, TLS client certificate và SASL EXTERNAL.
-- Oracle — [Java SASL API Programming and Deployment Guide](https://docs.oracle.com/en/java/javase/12/security/java-sasl-api-programming-and-deployment-guide1.html): GSSAPI, Kerberos, JAAS và SASL QOP.
-- OpenLDAP — [Administrator's Guide: Using SASL](https://openldap.com/doc/admin25/sasl.html): SASL EXTERNAL, danh tính certificate và `ldapi`.
-- OpenLDAP — [Administrator's Guide: Using TLS](https://directory.openldap.org/doc/admin26/guide.html): TLS client certificate, `TLSVerifyClient` và yêu cầu server.
+- Oracle Java JNDI — [SSL and Custom Sockets](https://docs.oracle.com/javase/tutorial/jndi/ldap/ssl.html): LDAPS, TLS client certificates, and SASL EXTERNAL.
+- Oracle — [Java SASL API Programming and Deployment Guide](https://docs.oracle.com/en/java/javase/12/security/java-sasl-api-programming-and-deployment-guide1.html): GSSAPI, Kerberos, JAAS, and SASL QOP.
+- OpenLDAP — [Administrator's Guide: Using SASL](https://openldap.com/doc/admin25/sasl.html): SASL EXTERNAL, certificate identities, and `ldapi`.
+- OpenLDAP — [Administrator's Guide: Using TLS](https://directory.openldap.org/doc/admin26/guide.html): TLS client certificates, `TLSVerifyClient`, and server requirements.

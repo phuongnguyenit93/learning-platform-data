@@ -1,52 +1,52 @@
-# Liên kết conversation ID và tập công cụ ở phạm vi trace
+# Linking Conversation ID and Tool Set at Trace Scope
 
-## 1. Vì sao cần liên kết conversation ID với tool set?
+## 1. Why link conversation ID with the tool set?
 
-Một trợ lý chăm sóc khách hàng có thể xử lý nhiều lượt trong cùng một cuộc hội thoại:
+A customer support assistant can handle multiple turns within the same conversation:
 
-- Lượt 1: người dùng hỏi tình trạng đơn hàng.
-- Lượt 2: người dùng hỏi chính sách đổi trả của đơn hàng đó.
-- Lượt 3: người dùng yêu cầu tạo phiếu hỗ trợ.
+- Turn 1: the user asks about order status.
+- Turn 2: the user asks about the return policy for that order.
+- Turn 3: the user asks to create a support ticket.
 
-Mỗi lượt có thể tạo một lần gọi ChatClient, một hoặc nhiều model operations và một số tool executions. Nếu chỉ nhìn metric tổng, đội vận hành khó trả lời:
+Each turn can trigger one `ChatClient` invocation, one or more model operations, and several tool executions. Looking only at aggregate metrics makes it hard for operations teams to answer:
 
-- Các trace nào thuộc cùng một cuộc hội thoại?
-- Lượt nào được cung cấp tập tools nào?
-- Model được gửi những tool definitions nào?
-- Tool nào thực sự được gọi, ở thời điểm nào và với call ID nào?
-- Một lỗi tool có ảnh hưởng tới câu trả lời cuối của lượt đó không?
-- Chất lượng, latency và chi phí thay đổi ra sao khi thay tool set hoặc prompt?
+- Which traces belong to the same conversation?
+- Which tool set was provided to each turn?
+- Which tool definitions were sent to the model?
+- Which tools actually ran, when, and with what call ID?
+- Did a tool error affect the final answer of that turn?
+- How did quality, latency, and cost change when switching tool sets or prompts?
 
-Spring AI cung cấp các observation attributes để đưa **conversation ID** và **tên tools** vào phạm vi trace. Khi kết hợp với các span của ChatModel và tool execution, người vận hành có thể lần theo một lượt xử lý và đối chiếu nhiều lượt thuộc cùng một hội thoại.
+Spring AI provides observation attributes to put **conversation ID** and **tool names** at trace scope. Combined with `ChatModel` and tool execution spans, operators can follow a single processing turn and compare multiple turns belonging to the same conversation.
 
-Bài thuộc chương **ChatClient và advisor** của module **SPRING_AI_EVALUATION_OBSERVABILITY**. Module tập trung đánh giá ứng dụng Spring AI bằng dataset, relevance, fact checking, kiểm thử RAG/tool calling và theo dõi metrics, traces, chi phí, độ trễ qua từng phiên bản prompt, model và pipeline.
+This lesson belongs to the **ChatClient and Advisors** chapter of the **SPRING_AI_EVALUATION_OBSERVABILITY** module. The module focuses on evaluating Spring AI applications using datasets, relevance, fact checking, RAG/tool calling tests, and tracking metrics, traces, cost, and latency across prompt, model, and pipeline versions.
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt conversation ID, trace ID, span ID, tool call ID và evaluation run ID.
-2. Đọc đúng các attributes **spring.ai.chat.client.conversation.id** và **spring.ai.chat.client.tool.names**.
-3. Phân biệt tập tools được truyền vào ChatClient, tool definitions gửi cho model và tool thực sự được thực thi.
-4. Dùng Session Memory hoặc MemoryAdvisor để cung cấp conversation ID cho mỗi request.
-5. Liên kết ChatClient, ChatModel và tool observations mà không giả định mọi span luôn được nối hoàn hảo.
-6. Tránh đưa high-cardinality data hoặc nội dung nhạy cảm vào metrics và traces ngoài chủ đích.
-7. Kết nối trace với dataset, prompt/model/tool-set version và kết quả đánh giá chất lượng.
+1. Distinguish conversation ID, trace ID, span ID, tool call ID, and evaluation run ID.
+2. Correctly interpret **spring.ai.chat.client.conversation.id** and **spring.ai.chat.client.tool.names**.
+3. Distinguish the tool set passed to `ChatClient`, tool definitions sent to the model, and tools actually executed.
+4. Use Session Memory or `MemoryAdvisor` to supply a conversation ID on every request.
+5. Correlate `ChatClient`, `ChatModel`, and tool observations without assuming every span is always linked seamlessly.
+6. Prevent high-cardinality data or sensitive content from entering metrics and traces unintentionally.
+7. Connect traces to datasets, prompt/model/tool-set versions, and quality evaluation verdicts.
 
-> Tên observation và attributes trong bài lấy tài liệu Spring AI **2.1.0** làm mốc. API Session Memory, cấu hình provider, tracing bridge và hành vi tool calling cần được đối chiếu với release mà dự án thực tế đang dùng.
+> Observation and attribute names in this lesson follow Spring AI **2.1.0** documentation. Session Memory APIs, provider settings, tracing bridges, and tool-calling behavior should be verified against your project's actual release.
 
-## 2. Phân biệt các loại ID trước khi thiết kế trace
+## 2. Distinguish ID types before designing traces
 
-Các ID sau có phạm vi khác nhau và không thể thay thế cho nhau:
+The following IDs have distinct scopes and cannot be substituted for one another:
 
-| ID | Phạm vi | Vòng đời | Dùng để trả lời |
+| ID | Scope | Lifecycle | Used to answer |
 |---|---|---|---|
-| conversationId / sessionId | Một cuộc hội thoại logic | Có thể kéo dài qua nhiều lượt ChatClient | Những lượt nào thuộc cùng hội thoại? |
-| traceId | Một distributed trace | Thường gắn với một lần xử lý hoặc một chuỗi hoạt động liên quan | Những span nào thuộc cùng một lần thực thi? |
-| spanId | Một operation cụ thể trong trace | Bắt đầu và kết thúc theo operation | Bước nào đang được đo? |
-| toolCallId | Một tool call do model yêu cầu | Một lần gọi công cụ cụ thể | Kết quả tool nào trả lời đúng yêu cầu gọi nào? |
-| runId | Một lần chạy pipeline/evaluation do ứng dụng định nghĩa | Theo lần chạy dataset hoặc thí nghiệm | Kết quả đánh giá nào thuộc lần chạy nào? |
-| caseId | Một case trong dataset | Có thể xuất hiện trong nhiều runs | Case nào pass/fail qua các phiên bản? |
+| conversationId / sessionId | One logical conversation | Can span multiple `ChatClient` turns | Which turns belong to the same conversation? |
+| traceId | One distributed trace | Usually tied to one execution or related chain of operations | Which spans belong to the same execution? |
+| spanId | One specific operation in a trace | Starts and ends with the operation | Which step is being measured? |
+| toolCallId | One tool call requested by the model | One specific tool invocation | Which tool result answers which call request? |
+| runId | One application-defined pipeline/evaluation run | Per dataset run or experiment | Which evaluation results belong to which run? |
+| caseId | One case in a dataset | Can appear across multiple runs | Which cases pass/fail across versions? |
 
-Một cuộc hội thoại có thể có nhiều trace:
+One conversation can span multiple traces:
 
 ~~~text
 conversationId = conv-7f31
@@ -67,88 +67,88 @@ conversationId = conv-7f31
     Tool createSupportTicket
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- conversationId giống nhau để nhóm ba lượt hội thoại.
-- traceId khác nhau để điều tra từng lần thực thi.
-- Mỗi operation có spanId riêng.
-- Mỗi tool invocation có thể có toolCallId riêng.
-- runId và caseId thuộc tầng đánh giá nếu ứng dụng đang chạy dataset.
+- `conversationId` stays the same to group the three conversation turns.
+- `traceId` differs so each execution can be investigated independently.
+- Each operation has its own `spanId`.
+- Each tool invocation can carry its own `toolCallId`.
+- `runId` and `caseId` belong to the evaluation layer when the application runs a dataset.
 
-**Không dùng conversation ID làm trace ID.** Nếu gán cùng một trace ID cho toàn bộ cuộc hội thoại dài ngày, trace sẽ phình to, khó tìm lỗi của từng lượt và vượt giới hạn vòng đời của tracing backend.
+**Never use conversation ID as trace ID.** Assigning a single trace ID to a long-running conversation causes traces to bloat, makes per-turn debugging difficult, and exceeds tracing backend lifecycle limits.
 
-## 3. Quy tắc cardinality trong Spring AI
+## 3. Cardinality rules in Spring AI
 
-Spring AI dựa trên Micrometer Observation. Tài liệu Spring AI 2.1.0 phân loại attributes thành hai nhóm:
+Spring AI builds on Micrometer Observation. Spring AI 2.1.0 documentation groups attributes into two categories:
 
-- **Low-cardinality keys**: được thêm vào metrics và traces.
-- **High-cardinality keys**: chỉ được thêm vào traces.
+- **Low-cardinality keys**: added to both metrics and traces.
+- **High-cardinality keys**: added only to traces.
 
-Lý do là metrics cần tập nhãn hữu hạn để tổng hợp ổn định. Nếu mỗi conversation ID tạo một nhãn riêng, số time series có thể tăng theo số người dùng và số lượt gọi.
+This is because metrics require finite label sets for stable aggregation. Giving every conversation ID its own metric label would grow time series counts alongside user and request volume.
 
-### 3.1. Các attributes của ChatClient
+### 3.1. ChatClient attributes
 
-Observation **spring.ai.chat.client** được ghi khi gọi ChatClient **call()** hoặc **stream()**.
+The **spring.ai.chat.client** observation is recorded when calling `ChatClient` **call()** or **stream()**.
 
-| Attribute | Cardinality | Ý nghĩa |
+| Attribute | Cardinality | Meaning |
 |---|---|---|
-| **gen_ai.operation.name** | Thấp | Luôn là **framework** |
-| **gen_ai.system** | Thấp | Luôn là **spring_ai** |
-| **spring.ai.chat.client.stream** | Thấp | **true** hoặc **false** |
-| **spring.ai.kind** | Thấp | **chat_client** |
-| **spring.ai.chat.client.advisors** | Cao | Danh sách advisor được cấu hình |
-| **spring.ai.chat.client.conversation.id** | Cao | ID cuộc hội thoại khi dùng chat memory |
-| **spring.ai.chat.client.tool.names** | Cao | Tên tools được truyền cho ChatClient |
+| **gen_ai.operation.name** | Low | Always **framework** |
+| **gen_ai.system** | Low | Always **spring_ai** |
+| **spring.ai.chat.client.stream** | Low | **true** or **false** |
+| **spring.ai.kind** | Low | **chat_client** |
+| **spring.ai.chat.client.advisors** | High | Configured advisor list |
+| **spring.ai.chat.client.conversation.id** | High | Conversation ID when using chat memory |
+| **spring.ai.chat.client.tool.names** | High | Tool names passed to `ChatClient` |
 
-Hai attributes cần nhớ cho bài này:
+Two attributes to remember for this lesson:
 
 ~~~text
 spring.ai.chat.client.conversation.id
 spring.ai.chat.client.tool.names
 ~~~
 
-Chúng cho phép xem một ChatClient invocation thuộc cuộc hội thoại nào và được cung cấp những tools nào. Theo quy ước, chúng thuộc **trace**, không phải metric labels.
+They let you see which conversation a `ChatClient` invocation belonged to and which tools were provided. By convention, they belong in **traces**, not metric labels.
 
-### 3.2. Attributes của ChatModel
+### 3.2. ChatModel attributes
 
-Observation **gen_ai.client.operation** được ghi khi gọi ChatModel **call()** hoặc **stream()**.
+The **gen_ai.client.operation** observation is recorded when calling `ChatModel` **call()** or **stream()**.
 
-Một attribute liên quan đến tập tools là:
+An attribute related to the tool set is:
 
-| Attribute | Cardinality | Ý nghĩa |
+| Attribute | Cardinality | Meaning |
 |---|---|---|
-| **spring.ai.model.request.tool.names** | Cao | Danh sách tool definitions được cung cấp cho model trong request |
+| **spring.ai.model.request.tool.names** | High | List of tool definitions supplied to the model in the request |
 
-Attribute này hữu ích khi cần so sánh danh sách tools đã được truyền cho ChatClient với danh sách definitions thực sự đi vào một model request. Hai danh sách có thể khác nhau nếu advisor bổ sung tools động, có bộ lọc hoặc có cơ chế progressive tool disclosure.
+This attribute helps compare the tools passed into `ChatClient` with the definitions actually sent in a model request. The two lists can differ if advisors add tools dynamically, filters apply, or progressive tool disclosure is used.
 
-### 3.3. Attributes của tool execution
+### 3.3. Tool execution attributes
 
-Spring AI ghi observation **spring.ai.tool** khi thực thi tool trong một tương tác chat model.
+Spring AI records the **spring.ai.tool** observation when executing a tool in a chat model interaction.
 
-| Attribute | Cardinality | Ý nghĩa |
+| Attribute | Cardinality | Meaning |
 |---|---|---|
-| **gen_ai.operation.name** | Thấp | **execute_tool** |
-| **gen_ai.system** | Thấp | **spring_ai** |
-| **spring.ai.kind** | Thấp | **tool_call** |
-| **spring.ai.tool.definition.name** | Thấp | Tên tool |
-| **spring.ai.tool.type** | Thấp | Loại tool; mặc định **function** |
-| **spring.ai.tool.definition.description** | Cao | Mô tả tool |
-| **spring.ai.tool.definition.schema** | Cao | Schema tham số tool |
-| **spring.ai.tool.call.id** | Cao | ID tool call do model cung cấp |
-| **spring.ai.tool.call.arguments** | Cao, tùy chọn | Arguments của tool call |
-| **spring.ai.tool.call.result** | Cao, tùy chọn | Kết quả thực thi tool |
+| **gen_ai.operation.name** | Low | **execute_tool** |
+| **gen_ai.system** | Low | **spring_ai** |
+| **spring.ai.kind** | Low | **tool_call** |
+| **spring.ai.tool.definition.name** | Low | Tool name |
+| **spring.ai.tool.type** | Low | Tool type; defaults to **function** |
+| **spring.ai.tool.definition.description** | High | Tool description |
+| **spring.ai.tool.definition.schema** | High | Tool parameter schema |
+| **spring.ai.tool.call.id** | High | Tool call ID provided by the model |
+| **spring.ai.tool.call.arguments** | High, optional | Tool call arguments |
+| **spring.ai.tool.call.result** | High, optional | Tool execution result |
 
-**spring.ai.tool.definition.name** mô tả **tool đã được thực thi**. Nó khác với **spring.ai.chat.client.tool.names**, vốn mô tả tập tools được truyền vào ChatClient.
+**spring.ai.tool.definition.name** describes the **executed tool**. It differs from **spring.ai.chat.client.tool.names**, which describes the set of tools passed into `ChatClient`.
 
-## 4. Ba tập hợp cần phân biệt khi đọc trace
+## 4. Three sets to distinguish when reading a trace
 
-Một hệ thống tool calling có ít nhất ba góc nhìn:
+A tool-calling system has at least three perspectives:
 
-1. **Tools passed to ChatClient**: tập tools ứng dụng đăng ký cho invocation.
-2. **Tool definitions sent to model**: các định nghĩa model thực sự được nhận trong một model request.
-3. **Tools executed**: những tool mà model yêu cầu và ứng dụng thực thi.
+1. **Tools passed to ChatClient**: the tools registered by the application for the invocation.
+2. **Tool definitions sent to model**: the definitions the model actually receives in a model request.
+3. **Tools executed**: the tools requested by the model and executed by the application.
 
-Ví dụ:
+Example:
 
 ~~~text
 ChatClient span:
@@ -164,43 +164,43 @@ Tool execution spans:
   spring.ai.tool.definition.name = getShipment
 ~~~
 
-Diễn giải:
+Interpretation:
 
-- ChatClient được cung cấp ba tools.
-- Model request có ba tool definitions.
-- Model chỉ yêu cầu thực thi hai tools trong ví dụ.
-- getReturnPolicy có trong tập khả dụng nhưng không có tool execution span.
+- `ChatClient` was given three tools.
+- The model request contained three tool definitions.
+- The model requested execution of only two tools in this example.
+- `getReturnPolicy` was in the available set but has no tool execution span.
 
-**Có tên tool trong tool.names không chứng minh tool đó đã chạy.** Muốn xác nhận thực thi, xem **spring.ai.tool** observation và kết quả từ tool callback.
+**Seeing a tool name in `tool.names` does not prove that tool ran.** To confirm execution, inspect **spring.ai.tool** observations and tool callback results.
 
-### 4.1. Tập tools có thể thay đổi giữa các model rounds
+### 4.1. Tool sets can change between model rounds
 
-Một tool-calling loop có thể thực hiện nhiều model requests trong một ChatClient invocation. Advisor có thể bổ sung, loại bỏ hoặc tìm kiếm tools giữa các vòng. Vì vậy, **spring.ai.model.request.tool.names** có thể phản ánh tập definitions của từng request model, còn **spring.ai.chat.client.tool.names** phản ánh tập tools được truyền vào ChatClient invocation.
+A tool-calling loop can issue multiple model requests inside one `ChatClient` invocation. Advisors can add, remove, or discover tools between rounds. Thus, **spring.ai.model.request.tool.names** can reflect the definition set per model request, while **spring.ai.chat.client.tool.names** reflects the tools passed into the `ChatClient` invocation.
 
-Không giả định hai attributes luôn bằng nhau khi ứng dụng có:
+Never assume the two attributes are always identical when an application uses:
 
-- Advisor thêm tools động.
-- Tool Search hoặc progressive tool disclosure.
-- MCP providers và tool filters.
-- Tool definitions được chọn theo quyền hoặc ngữ cảnh.
-- Một custom tool-calling loop.
+- Advisors adding tools dynamically.
+- Tool Search or progressive tool disclosure.
+- MCP providers and tool filters.
+- Tool definitions filtered by permissions or context.
+- A custom tool-calling loop.
 
-Khi hai danh sách khác nhau, hãy kiểm tra từng model operation và các advisor thay đổi request.
+When the two lists differ, inspect each model operation and any advisors mutating the request.
 
-## 5. Gắn conversation ID qua Session Memory trong Spring AI 2.1
+## 5. Attaching conversation ID via Session Memory in Spring AI 2.1
 
-Trong Spring AI 2.1.0, Session Memory là hướng được khuyến nghị thay cho API **ChatMemory** và **MessageChatMemoryAdvisor** cũ, vốn đã deprecated từ 2.1.0 để chuyển sang session advisors.
+In Spring AI 2.1.0, Session Memory is the recommended replacement for the legacy **ChatMemory** and **MessageChatMemoryAdvisor** APIs, which were deprecated starting in 2.1.0 in favor of session advisors.
 
-Session advisors gồm hai thành phần:
+Session advisors comprise two components:
 
-- **SessionTurnAdvisor**: chạy ở phạm vi một ChatClient call, bên ngoài tool-calling loop.
-- **SessionMemoryAdvisor**: xử lý lịch sử ở từng model call, bên trong tool-calling loop.
+- **SessionTurnAdvisor**: runs once at `ChatClient` call scope, outside the tool-calling loop.
+- **SessionMemoryAdvisor**: manages history on each model call, inside the tool-calling loop.
 
-**SessionAdvisors.session(sessionId)** đặt session ID vào context của request. Key **SessionMemoryAdvisor.SESSION_ID_CONTEXT_KEY** có giá trị **chat_memory_conversation_id**, bằng **MemoryAdvisor.CONVERSATION_ID**. Spring AI dùng thông tin memory này để ghi attribute **spring.ai.chat.client.conversation.id** trên ChatClient observation.
+**SessionAdvisors.session(sessionId)** places the session ID into the request context. The key **SessionMemoryAdvisor.SESSION_ID_CONTEXT_KEY** has value **chat_memory_conversation_id**, matching **MemoryAdvisor.CONVERSATION_ID**. Spring AI reads this memory info to populate **spring.ai.chat.client.conversation.id** on the `ChatClient` observation.
 
-### 5.1. Đăng ký SessionAdvisors
+### 5.1. Registering SessionAdvisors
 
-Ví dụ cấu hình:
+Example configuration:
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -226,11 +226,11 @@ class AssistantConfiguration {
 }
 ~~~
 
-**SessionService** có thể được cung cấp bởi cấu hình session repository phù hợp. Spring AI có repository in-memory cho test/demo và JDBC repository cho lưu trữ lâu dài theo starter tương ứng.
+**SessionService** can be supplied by a matching session repository configuration. Spring AI provides an in-memory repository for tests/demos and a JDBC repository for persistent storage via the corresponding starter.
 
-**SessionAdvisors** nằm trong artifact **spring-ai-session-advisor**; các kiểu session và service cốt lõi thuộc module **spring-ai-session**. Nếu dùng starter JDBC session của Spring AI, hãy kiểm tra starter/version đã kéo đúng các module này vào dependency graph.
+**SessionAdvisors** lives in artifact **spring-ai-session-advisor**; core session types and services belong to module **spring-ai-session**. If using Spring AI's JDBC session starter, verify that the starter/version pulls those modules into your dependency graph.
 
-### 5.2. Truyền session ID ở mỗi lần gọi
+### 5.2. Passing the session ID on every call
 
 ~~~java
 import org.springframework.ai.session.advisor.SessionAdvisors;
@@ -242,25 +242,25 @@ String answer = assistantChatClient.prompt()
     .content();
 ~~~
 
-Mỗi lần gọi phải cung cấp session ID. Không có session ID mặc định. Nếu thiếu, session advisor ném **IllegalStateException**; một session dùng chung cho mọi người dùng có thể làm trộn lịch sử của nhiều người.
+Every call must supply a session ID. There is no default session ID. If omitted, the session advisor throws **IllegalStateException**; sharing one session across all users would mix different users' histories.
 
-**Nguồn của conversationId phải do ứng dụng kiểm soát.** Thông thường backend xác định session hiện tại sau khi xác thực người dùng, kiểm tra quyền sở hữu và tenant. Không lấy một ID bất kỳ do client gửi rồi dùng nó để truy cập session mà không kiểm tra quyền.
+**The source of `conversationId` must be controlled by the application.** Normally, the backend resolves the current session after authenticating the user and verifying ownership and tenant scope. Never accept an arbitrary client-supplied ID to access a session without authorization checks.
 
-### 5.3. Conversation ID xuất hiện ở đâu?
+### 5.3. Where does Conversation ID appear?
 
-Khi memory/session advisor được cấu hình và session ID được truyền đúng, ChatClient observation có thể mang:
+When a memory/session advisor is configured and the session ID is passed properly, the `ChatClient` observation can carry:
 
 ~~~text
 spring.ai.chat.client.conversation.id = conv-7f31
 ~~~
 
-Mỗi ChatClient call trong cùng hội thoại có thể có cùng conversation ID nhưng trace ID riêng.
+Every `ChatClient` call in the same conversation can share the same conversation ID while having its own trace ID.
 
-Nếu ứng dụng không dùng chat memory/session advisor, đừng mặc định attribute conversation ID sẽ tự xuất hiện. Một trường sessionId trong prompt hoặc message metadata không tự động thay thế context key của memory advisor.
+If the application does not use a chat memory/session advisor, never assume the conversation ID attribute will appear automatically. A `sessionId` field in prompt text or message metadata does not automatically replace the memory advisor's context key.
 
-## 6. Tương thích với ChatMemory API cũ
+## 6. Compatibility with the legacy ChatMemory API
 
-Một số dự án vẫn dùng **MessageChatMemoryAdvisor**. Với API cũ, conversation ID phải được truyền qua **MemoryAdvisor.CONVERSATION_ID** trong mỗi call:
+Some projects still use **MessageChatMemoryAdvisor**. With the legacy API, conversation ID must be passed via **MemoryAdvisor.CONVERSATION_ID** on every call:
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -281,15 +281,15 @@ String answer = chatClient.prompt()
     .content();
 ~~~
 
-Nếu không truyền parameter, Spring AI ném **IllegalArgumentException**. Không có default conversation ID.
+If the parameter is omitted, Spring AI throws **IllegalArgumentException**. There is no default conversation ID.
 
-**Lưu ý phiên bản:** tài liệu Spring AI 2.1.0 đánh dấu **MessageChatMemoryAdvisor** và API **ChatMemory** deprecated để chuyển sang session memory. Với dự án mới, ưu tiên **SessionAdvisors**; với dự án cũ, giữ đúng cơ chế ID của API hiện tại và lên kế hoạch migration theo release notes.
+**Version note:** Spring AI 2.1.0 documentation marks **MessageChatMemoryAdvisor** and the **ChatMemory** API deprecated in favor of session memory. For new projects, prefer **SessionAdvisors**; for existing projects, keep the current API's ID mechanism and plan migration per release notes.
 
-## 7. Truyền tập tools vào ChatClient
+## 7. Passing the tool set to ChatClient
 
-Tên tool được lấy từ các tool definitions mà ứng dụng đăng ký. Có thể truyền tools ở cấp ChatClient hoặc từng invocation.
+Tool names are taken from the tool definitions registered by the application. Tools can be passed at the `ChatClient` level or per invocation.
 
-Ví dụ khai báo tool:
+Example tool declaration:
 
 ~~~java
 import org.springframework.ai.tool.annotation.Tool;
@@ -297,31 +297,31 @@ import org.springframework.ai.tool.annotation.ToolParam;
 
 public class OrderTools {
 
-    @Tool(description = "Tra cứu trạng thái đơn hàng theo mã đơn")
+    @Tool(description = "Look up order status by order ID")
     public String lookupOrder(
-            @ToolParam(description = "Mã đơn hàng") String orderId) {
-        return "Đơn hàng " + orderId + " đang được vận chuyển.";
+            @ToolParam(description = "Order ID") String orderId) {
+        return "Order " + orderId + " is currently in transit.";
     }
 
-    @Tool(description = "Tra cứu chính sách đổi trả")
+    @Tool(description = "Look up return policy")
     public String getReturnPolicy(String productCategory) {
-        return "Chính sách đổi trả cho nhóm " + productCategory;
+        return "Return policy for category " + productCategory;
     }
 }
 ~~~
 
-Truyền tools theo từng request:
+Passing tools per request:
 
 ~~~java
 String answer = assistantChatClient.prompt()
-    .user("Kiểm tra đơn A123")
+    .user("Check order A123")
     .tools(orderTools)
     .advisors(SessionAdvisors.session(conversationId))
     .call()
     .content();
 ~~~
 
-Hoặc đăng ký tools mặc định khi build ChatClient:
+Or registering default tools when building `ChatClient`:
 
 ~~~java
 ChatClient assistantChatClient = builder
@@ -332,27 +332,27 @@ ChatClient assistantChatClient = builder
     .build();
 ~~~
 
-Khi tools được truyền vào ChatClient, observation **spring.ai.chat.client** có thể ghi danh sách tên tại **spring.ai.chat.client.tool.names**.
+When tools are passed to `ChatClient`, the **spring.ai.chat.client** observation can record the name list in **spring.ai.chat.client.tool.names**.
 
-Không cần đưa tên tools vào prompt chỉ để tạo trace attribute. Tool definitions và tool observation có cơ chế observability riêng.
+Never stuff tool names into the prompt just to create a trace attribute. Tool definitions and tool observations have their own dedicated observability mechanism.
 
-### 7.1. MCP tools và tập tools động
+### 7.1. MCP tools and dynamic tool sets
 
-Local **@Tool** methods và remote MCP tools đều có thể được đưa vào ChatClient thông qua **ToolCallback** hoặc **ToolCallbackProvider**. Nếu ứng dụng dùng MCP, cần chủ động truyền provider vào **.tools(...)** hoặc **.defaultTools(...)** theo cấu hình tương ứng.
+Both local **@Tool** methods and remote MCP tools can be passed to `ChatClient` via **ToolCallback** or **ToolCallbackProvider**. If your app uses MCP, explicitly pass the provider to **.tools(...)** or **.defaultTools(...)** per your configuration.
 
-Tập tools có thể khác theo request do:
+Tool sets can vary per request because:
 
-- Tool provider trả về tập callback khác nhau.
-- MCP tool filters giới hạn tool theo server hoặc tên.
-- Advisor thêm tool theo ngữ cảnh.
-- Tool Search chỉ đưa các tool đã được khám phá vào model request.
-- Quyền hoặc chính sách ứng dụng quyết định tool nào được cung cấp.
+- Tool providers return different callback sets.
+- MCP tool filters restrict tools by server or name.
+- Advisors add tools based on context.
+- Tool Search includes only discovered tools in the model request.
+- Permissions or application policies determine which tools are exposed.
 
-Trace giúp quan sát danh sách tên ở từng ranh giới. Tuy nhiên, danh sách tên không thay thế việc kiểm tra authorization hoặc nguồn gốc của tool callback.
+Traces let you inspect the name list at each boundary. However, a name list does not replace authorization checks or verifying the origin of a tool callback.
 
-## 8. Đọc một trace có conversation ID và tool names
+## 8. Reading a trace with conversation ID and tool names
 
-Sơ đồ dưới đây thể hiện **quan hệ logic mong muốn** khi instrumentation và context propagation tạo được cây span đầy đủ:
+The diagram below illustrates the **expected logical relationships** when instrumentation and context propagation produce a complete span tree:
 
 ~~~mermaid
 flowchart TD
@@ -372,72 +372,72 @@ flowchart TD
     TOOL2 --> FINAL
 ~~~
 
-Khi mở trace, đọc theo thứ tự:
+When opening a trace, read in order:
 
-1. Xem ChatClient span và lấy **spring.ai.chat.client.conversation.id**.
-2. Xem **spring.ai.chat.client.tool.names** để biết tập tools được truyền vào invocation.
-3. Mở từng ChatModel operation và so **spring.ai.model.request.tool.names**.
-4. Mở từng **spring.ai.tool** span để biết tool thực sự được gọi.
-5. Dùng **spring.ai.tool.call.id** để phân biệt các tool calls.
-6. Đối chiếu kết quả tool và response cuối trong hệ thống log/report có quyền truy cập phù hợp.
+1. Open the `ChatClient` span and read **spring.ai.chat.client.conversation.id**.
+2. Inspect **spring.ai.chat.client.tool.names** to see which tools were passed into the invocation.
+3. Open each `ChatModel` operation and compare **spring.ai.model.request.tool.names**.
+4. Open each **spring.ai.tool** span to see which tools actually ran.
+5. Use **spring.ai.tool.call.id** to distinguish individual tool calls.
+6. Cross-check tool results and the final response in an appropriately access-controlled logging/reporting system.
 
-Nếu có nhiều model rounds, có thể có nhiều ChatModel spans và tool spans trong cùng một lượt ChatClient. Đừng giả định một ChatClient invocation chỉ có một model operation.
+With multiple model rounds, multiple `ChatModel` spans and tool spans can appear within one `ChatClient` turn. Never assume one `ChatClient` invocation has only one model operation.
 
-## 9. Giới hạn quan trọng: tool spans có thể không nối liền ChatClient span
+## 9. Important limitation: tool spans may not nest under the ChatClient span
 
-Tài liệu Spring AI 2.1.0 nêu một giới hạn triển khai: tool calling là luồng imperative/blocking, trong khi ChatClient kết hợp imperative và reactive. Điều này có thể tạo **partial hoặc interrupted Micrometer observations**; ví dụ ChatClient span và tool calling spans không được nối với nhau, và span đầu có thể còn ở trạng thái incomplete.
+Spring AI 2.1.0 documentation notes an implementation limitation: tool calling uses an imperative/blocking flow, while `ChatClient` combines imperative and reactive paths. This can produce **partial or interrupted Micrometer observations**; for instance, the `ChatClient` span and tool-calling spans may appear disconnected, and the initial span may remain in an incomplete state.
 
-Điều đó có nghĩa:
+What this means:
 
-- Cây span trên là mô hình logic để hiểu dữ liệu cần liên kết.
-- Không phải mọi provider/stack đều bảo đảm trace viewer hiển thị đúng cây parent-child như sơ đồ.
-- Không có tool span nằm dưới ChatClient span không tự chứng minh tool không được thực thi.
-- Một ChatClient span chưa hoàn tất có thể là giới hạn observation của đường tool-calling, không nhất thiết là request vẫn đang chạy.
-- Cần kiểm tra trace ID, span status, tool observation, log có correlation và behavior của phiên bản provider thực tế.
+- The span tree above is a logical model showing what data needs correlation.
+- Not every provider/stack guarantees a trace viewer renders the exact parent-child tree shown.
+- Absence of a tool span nested under the `ChatClient` span does not by itself prove the tool did not execute.
+- An incomplete `ChatClient` span may reflect an observation limitation on the tool-calling path, not necessarily that the request is still running.
+- Check trace ID, span status, tool observations, correlated logs, and the actual provider version's behavior.
 
-Spring AI ghi tool observations và truyền tracing context khi có **Tracer**, nhưng việc liên kết span còn phụ thuộc đường thực thi và context propagation. Nếu cần audit từng vòng tool, hãy lưu thêm một **runId** hoặc correlation ID ở tầng ứng dụng và đối soát bằng dữ liệu có kiểm soát.
+Spring AI records tool observations and propagates tracing context when a **Tracer** is present, yet span linking still depends on execution paths and context propagation. If you need per-round tool auditing, also store an application-level **runId** or correlation ID and reconcile using controlled records.
 
-## 10. Conversation ID không tự động trở thành ToolContext
+## 10. Conversation ID does not automatically become ToolContext
 
-Một lỗi thiết kế phổ biến là nghĩ rằng vì ChatClient span có conversation.id, mọi tool method cũng tự nhận được ID đó.
+A common design mistake is assuming that because the `ChatClient` span has `conversation.id`, every tool method automatically receives that ID.
 
-Hai cơ chế khác nhau:
+These are two separate mechanisms:
 
-| Cơ chế | Mục đích | Model có nhận giá trị không? |
+| Mechanism | Purpose | Does the model receive the value? |
 |---|---|---|
-| Observation attribute | Truy vết operation | Không phải dữ liệu prompt |
-| Session/memory context | Chọn lịch sử hội thoại | Không tự động gửi ID thành nội dung model |
-| **ToolContext** | Truyền dữ liệu nội bộ cho tool | Không; dữ liệu ToolContext không được gửi cho model |
-| Tool arguments | Tham số do model yêu cầu | Có; model tạo các arguments này |
+| Observation attribute | Operation tracing | Not prompt data |
+| Session/memory context | Selecting conversation history | Does not automatically inject the ID as model content |
+| **ToolContext** | Passing internal data to tools | No; `ToolContext` data is not sent to the model |
+| Tool arguments | Parameters requested by the model | Yes; the model generates these arguments |
 
-**ToolContext** dùng để truyền dữ liệu như tenant ID, user ID hoặc request scope đến tool method. Ví dụ:
+**ToolContext** passes internal data such as tenant ID, user ID, or request scope to tool methods. Example:
 
 ~~~java
 String answer = chatClient.prompt()
-    .user("Tra cứu khách hàng 42")
+    .user("Look up customer 42")
     .tools(customerTools)
     .toolContext(Map.of("tenantId", tenantId))
     .call()
     .content();
 ~~~
 
-Tool có thể nhận **ToolContext** để kiểm tra phạm vi dữ liệu. Các giá trị trong ToolContext được chuyển trực tiếp tới tool execution, không qua model.
+Tools can accept **ToolContext** to enforce data scoping. Values inside `ToolContext` go straight to tool execution without passing through the model.
 
-### 10.1. Có nên đưa session ID vào mọi tool?
+### 10.1. Should session ID be passed to every tool?
 
-Với SessionAdvisors, **sessionIdInToolContext(true)** có thể đưa session ID vào ToolContext của mỗi tool call. Tùy chọn này mặc định tắt.
+With `SessionAdvisors`, **sessionIdInToolContext(true)** can inject the session ID into the `ToolContext` of every tool call. This option is off by default.
 
-Khi bật:
+When enabled:
 
-- Mọi tool của invocation có thể nhìn thấy session ID.
-- MCP servers có thể nhận session ID dưới dạng request metadata.
-- Phạm vi dữ liệu được chia sẻ với tools rộng hơn.
+- Every tool in the invocation can see the session ID.
+- MCP servers may receive the session ID as request metadata.
+- Data scope shared with tools widens.
 
-Chỉ bật khi tool thực sự cần session ID và chính sách quyền riêng tư cho phép. Conversation ID trên trace không có nghĩa mọi tool cần nhận nó.
+Enable it only when tools genuinely need the session ID and privacy policies permit it. Having conversation ID on traces does not mean every tool should receive it.
 
-## 11. Arguments và kết quả tool: chỉ bật export khi có lý do
+## 11. Tool arguments and results: enable export only with good reason
 
-Theo tài liệu Spring AI 2.1.0, arguments và results của tool không được xuất ra span attributes mặc định vì có thể chứa thông tin nhạy cảm.
+According to Spring AI 2.1.0 documentation, tool arguments and results are not exported as span attributes by default because they can contain sensitive information.
 
 Property:
 
@@ -449,69 +449,69 @@ spring:
         include-content: false
 ~~~
 
-**spring.ai.tools.observations.include-content** mặc định là **false**. Khi bật, tool call arguments và results có thể xuất hiện dưới dạng high-cardinality span attributes.
+**spring.ai.tools.observations.include-content** defaults to **false**. When enabled, tool call arguments and results can appear as high-cardinality span attributes.
 
-Những dữ liệu có thể nhạy cảm:
+Potentially sensitive data includes:
 
-- Mã khách hàng, email, số điện thoại hoặc địa chỉ.
-- Tenant ID, account ID và thông tin phân quyền.
-- Dữ liệu đơn hàng, thanh toán hoặc hồ sơ hỗ trợ.
-- Kết quả truy vấn database.
-- Nội dung tài liệu nội bộ được tool trả về.
-- Token, khóa truy cập hoặc thông tin cấu hình vô tình nằm trong arguments.
+- Customer IDs, emails, phone numbers, or addresses.
+- Tenant IDs, account IDs, and authorization details.
+- Order, payment, or support ticket data.
+- Database query results.
+- Internal document contents returned by tools.
+- Tokens, access keys, or configuration values accidentally passed in arguments.
 
-Không bật export toàn bộ arguments/results chỉ để điều tra một lỗi. Ưu tiên log có redaction, quyền truy cập giới hạn, retention ngắn và quy trình audit.
+Never enable full export of arguments/results just to debug one bug. Prefer redacted logs, restricted access, short retention, and proper auditing.
 
-### 11.1. Prompt và completion cũng mặc định không được log
+### 11.1. Prompts and completions are also not logged by default
 
-ChatClient có các property:
+`ChatClient` exposes these properties:
 
-| Property | Default | Ý nghĩa |
+| Property | Default | Meaning |
 |---|---|---|
-| **spring.ai.chat.client.observations.log-prompt** | **false** | Có log prompt của ChatClient không |
-| **spring.ai.chat.client.observations.log-completion** | **false** | Có log completion của ChatClient không |
+| **spring.ai.chat.client.observations.log-prompt** | **false** | Whether to log `ChatClient` prompts |
+| **spring.ai.chat.client.observations.log-completion** | **false** | Whether to log `ChatClient` completions |
 
-Nội dung prompt và completion thường lớn, có thể chứa dữ liệu riêng tư. Nếu bật để debug, cần xác định dữ liệu nào được phép log, redaction ở đâu, ai có quyền xem và lưu bao lâu.
+Prompt and completion contents are often large and may hold private data. If enabled for debugging, define what data may be logged, where redaction occurs, who has read access, and how long it is retained.
 
-## 12. High cardinality không phải là metric dimension
+## 12. High cardinality does not belong in metric dimensions
 
-Ví dụ một hệ thống có 100.000 conversations và mỗi conversation có 20 turns. Nếu gắn **conversation.id** vào metric label, chỉ riêng dimension này đã có thể tạo ra rất nhiều time series.
+Suppose a system has 100,000 conversations and 20 turns per conversation. Attaching **conversation.id** to a metric label creates massive time series counts from this single dimension alone.
 
-Không nên tạo metric kiểu:
+Avoid creating metrics like:
 
 ~~~text
 chat_requests_total{conversation_id="conv-7f31"}
 tool_calls_total{conversation_id="conv-7f31", tool="lookupOrder"}
 ~~~
 
-Thay vào đó:
+Instead:
 
-- Dùng **conversation.id** trong traces để tìm một hội thoại.
-- Dùng **spring.ai.tool.definition.name** để tổng hợp tool execution theo tên tool nếu danh mục hữu hạn.
-- Dùng metrics low-cardinality cho tổng số call, latency và error rate.
-- Lưu conversation/run/case identifiers trong trace hoặc evaluation store có kiểm soát.
-- Dùng tool-set version hữu hạn nếu cần so sánh cấu hình qua metrics.
+- Use **conversation.id** in traces to locate a conversation.
+- Use **spring.ai.tool.definition.name** to aggregate tool executions by tool name if the catalog is finite.
+- Use low-cardinality metrics for total calls, latency, and error rates.
+- Store conversation/run/case identifiers in traces or an access-controlled evaluation store.
+- Use a finite `toolSetVersion` if you need to compare configurations in metrics.
 
-Một tool name đơn lẻ có thể có tập giá trị nhỏ, nhưng danh sách kết hợp nhiều tools trên mỗi request có thể tạo rất nhiều biến thể. Vì vậy **spring.ai.chat.client.tool.names** được phân loại high-cardinality.
+A single tool name may have a small value set, yet combinations of multiple tools per request can yield huge variation. That is why **spring.ai.chat.client.tool.names** is classified as high-cardinality.
 
-### 12.1. Ví dụ bảng chọn nơi lưu dữ liệu
+### 12.1. Example storage selection table
 
-| Dữ liệu | Trace | Metrics | Evaluation store |
+| Data | Trace | Metrics | Evaluation store |
 |---|---|---|---|
-| Conversation ID | Có, high-cardinality | Không | Có nếu cần |
-| Trace ID / span ID | Theo tracing system | Không làm label | Lưu làm correlation |
-| Tool names list | Có, high-cardinality | Không dùng list làm label | Có theo run/version |
-| Một tool name ổn định | Có | Có thể dùng low-cardinality | Có |
-| Tool call ID | Có, high-cardinality | Không | Có nếu cần audit |
-| Tool arguments/results | Mặc định không | Không | Chỉ lưu nếu có chính sách |
-| Prompt version | Có thể thêm custom attribute | Chỉ khi tập version hữu hạn | Có |
-| Dataset case ID | Trace khi cần điều tra | Không làm label | Có |
+| Conversation ID | Yes, high-cardinality | No | Yes if needed |
+| Trace ID / span ID | Per tracing system | Not as a label | Store for correlation |
+| Tool names list | Yes, high-cardinality | Do not use list as label | Yes per run/version |
+| Single stable tool name | Yes | Can be low-cardinality | Yes |
+| Tool call ID | Yes, high-cardinality | No | Yes if needed for audit |
+| Tool arguments/results | Off by default | No | Store only under policy |
+| Prompt version | Can add custom attribute | Only if version set is finite | Yes |
+| Dataset case ID | Trace when investigating | Not as a label | Yes |
 
-## 13. Liên kết conversation ID với evaluation run
+## 13. Linking conversation ID with an evaluation run
 
-Khi chạy evaluation dataset, một case có thể được thực thi nhiều lần với prompt/model/tool-set khác nhau.
+When running an evaluation dataset, a single case may be executed multiple times across different prompts, models, or tool sets.
 
-Nên lưu các khóa liên kết ở tầng orchestration/report:
+Store linking keys at the orchestration/reporting layer:
 
 ~~~json
 {
@@ -537,58 +537,58 @@ Nên lưu các khóa liên kết ở tầng orchestration/report:
 }
 ~~~
 
-Đây là schema do ứng dụng thiết kế, không phải JSON tự động do Spring AI xuất.
+This is an application-designed schema, not JSON emitted automatically by Spring AI.
 
-Cách liên kết:
+How keys correlate:
 
-- **conversationId**: nhóm nhiều lượt trong cùng cuộc hội thoại.
-- **traceId**: mở đúng distributed trace của lượt thực thi.
-- **runId**: xác định lần chạy evaluation hoặc experiment.
-- **caseId**: xác định case trong dataset.
-- **toolCallId**: xác định một lần model yêu cầu tool cụ thể.
-- **toolSetVersion**: cho biết tập tool definitions được cấu hình ở phiên bản nào.
+- **conversationId**: groups multiple turns within one conversation.
+- **traceId**: opens the exact distributed trace of the execution turn.
+- **runId**: identifies the evaluation or experiment run.
+- **caseId**: identifies the dataset case.
+- **toolCallId**: identifies a specific tool request from the model.
+- **toolSetVersion**: indicates which version of tool definitions was configured.
 
-Không đưa tất cả các khóa này vào metrics. Hãy giữ dữ liệu chi tiết trong trace/report và dùng metrics cho thống kê tổng hợp.
+Do not put all these keys into metrics. Keep granular details in traces/reports and use metrics for aggregate statistics.
 
-### 13.1. So sánh tool set qua các phiên bản
+### 13.1. Comparing tool sets across versions
 
-Ví dụ hai phiên bản:
+Example across two versions:
 
-| Phiên bản | Tools được cung cấp | Tools thực thi | Factuality pass rate |
+| Version | Provided tools | Executed tools | Factuality pass rate |
 |---|---|---|---:|
 | **tools-v3** | lookupOrder, getShipment | lookupOrder | 91% |
 | **tools-v4** | lookupOrder, getShipment, getReturnPolicy | lookupOrder, getReturnPolicy | 95% |
 
-Số liệu chỉ minh họa. Để giải thích pass rate tăng, mở các traces tương ứng, xác nhận model thực sự được cung cấp tool definitions nào và kết quả tool nào được dùng làm bằng chứng.
+Illustrative numbers. To explain why pass rate improved, open the corresponding traces, confirm which tool definitions the model actually received, and see which tool outputs served as evidence.
 
-Nếu chỉ so danh sách tools đã đăng ký, bạn chưa biết model có gọi chúng hay không. Nếu chỉ so tool execution spans, bạn có thể bỏ qua tools được cung cấp nhưng không được chọn.
+Comparing only registered tool lists tells you nothing about whether the model called them. Comparing only tool execution spans overlooks tools that were supplied but never chosen.
 
-## 14. Khi cần custom trace attributes
+## 14. When custom trace attributes are needed
 
-Các attributes có sẵn của Spring AI bao phủ conversation ID, advisors và tool names. Ứng dụng có thể cần thêm thông tin như:
+Built-in Spring AI attributes cover conversation ID, advisors, and tool names. Applications may also need metadata such as:
 
-- runId
-- caseId
-- promptVersion
-- retrieverVersion
-- toolSetVersion
-- judgeVersion
+- `runId`
+- `caseId`
+- `promptVersion`
+- `retrieverVersion`
+- `toolSetVersion`
+- `judgeVersion`
 
-Không mặc định message metadata hoặc một biến Java bất kỳ sẽ tự xuất hiện trong span. Nếu cần custom attributes, dùng extension point observability phù hợp như **ChatClientObservationConvention** hoặc instrumentation tại tầng orchestration; sau đó xác minh attribute thực tế trong backend tracing.
+Never assume message metadata or an arbitrary Java variable automatically appears on spans. When custom attributes are required, use an appropriate observability extension point such as **ChatClientObservationConvention** or orchestration-layer instrumentation, then verify the actual attributes in your tracing backend.
 
-Quy tắc thiết kế:
+Design rules:
 
-1. Attribute cần tập giá trị hữu hạn và có ích cho thống kê có thể cân nhắc cho metrics.
-2. ID duy nhất theo từng run/case chỉ nên ở traces hoặc evaluation store.
-3. Không thêm raw prompt, tool arguments hoặc user identity vào custom attributes.
-4. Dùng tên/version rõ ràng để tránh nhầm model version với tool-set version.
-5. Giữ cùng convention giữa môi trường test, staging và production.
+1. Attributes with finite value sets useful for statistics can be considered for metrics.
+2. Unique per-run or per-case IDs belong strictly in traces or the evaluation store.
+3. Never add raw prompts, tool arguments, or user identities to custom attributes.
+4. Use clear names/versions so model version is never confused with tool-set version.
+5. Keep conventions consistent across test, staging, and production environments.
 
-## 15. Cấu hình tracing và kiểm tra observability
+## 15. Configuring tracing and verifying observability
 
-Spring AI dựa trên Spring Boot Actuator và Micrometer. Để xem metrics/traces, ứng dụng cần registry, tracing bridge và exporter tương ứng với backend đang sử dụng.
+Spring AI relies on Spring Boot Actuator and Micrometer. To inspect metrics and traces, the application needs the registry, tracing bridge, and exporter matching your backend.
 
-Ví dụ cấu hình endpoint metrics và giữ nội dung nhạy cảm tắt:
+Example configuring metrics endpoints while keeping sensitive content off:
 
 ~~~yaml
 management:
@@ -609,48 +609,48 @@ spring:
         include-content: false
 ~~~
 
-Đoạn YAML trên không tự cài tracing exporter hoặc bật distributed tracing. Hãy thêm các dependency và cấu hình Micrometer Tracing phù hợp với Spring Boot/backend đang dùng.
+This YAML snippet does not by itself install a tracing exporter or enable distributed tracing. Add the Micrometer Tracing dependencies and configuration matching your Spring Boot version and backend.
 
-Trong Spring Boot, ưu tiên dùng **ChatClient.Builder** đã auto-configure. Nếu tự tạo ChatClient bằng **ChatClient.create(chatModel)** hoặc **ChatClient.builder(chatModel)** mà không cấu hình lại observability, có thể bỏ qua các customizers và wiring observability của Boot. Khi có nhiều ChatModel, dùng **ChatClientBuilderConfigurer** và các convention tương ứng để giữ cấu hình.
+In Spring Boot, prefer the auto-configured **ChatClient.Builder**. Creating `ChatClient` via **ChatClient.create(chatModel)** or **ChatClient.builder(chatModel)** without reconfiguring observability can bypass Boot's customizers and observability wiring. With multiple `ChatModel` beans, use **ChatClientBuilderConfigurer** and the corresponding conventions to preserve configuration.
 
-## 16. Quy trình điều tra một tool call cụ thể
+## 16. Workflow for investigating a specific tool call
 
-Giả sử người dùng báo “Tôi hỏi đơn A123 nhưng hệ thống trả thông tin đơn khác”.
+Suppose a user reports: "I asked about order A123, but the system returned information for a different order".
 
-Thực hiện theo trình tự:
+Follow this sequence:
 
-1. Tìm ChatClient trace theo conversation ID hoặc trace ID đã lưu.
-2. Xác nhận **spring.ai.chat.client.tool.names** để biết tools được cung cấp.
-3. Mở từng ChatModel operation, kiểm tra **spring.ai.model.request.tool.names**.
-4. Tìm tool execution spans và đọc **spring.ai.tool.definition.name**.
-5. Dùng **spring.ai.tool.call.id** để xác định tool call cần điều tra.
-6. Nếu arguments/results không được export, đối chiếu audit log hoặc execution record đã redaction.
-7. Xác nhận tool nhận đúng arguments, tenant/user context và trả đúng dữ liệu.
-8. Đối chiếu câu trả lời cuối với tool result và dataset expected answer.
-9. Lưu kết luận vào evaluation report cùng runId, caseId và version.
+1. Locate the `ChatClient` trace using the stored conversation ID or trace ID.
+2. Check **spring.ai.chat.client.tool.names** to see which tools were supplied.
+3. Open each `ChatModel` operation and inspect **spring.ai.model.request.tool.names**.
+4. Find tool execution spans and read **spring.ai.tool.definition.name**.
+5. Use **spring.ai.tool.call.id** to isolate the specific tool call under investigation.
+6. If arguments/results are not exported, check redacted audit logs or execution records.
+7. Confirm the tool received the right arguments and tenant/user context and returned valid data.
+8. Compare the final answer against the tool result and expected dataset answer.
+9. Record findings in the evaluation report alongside `runId`, `caseId`, and versions.
 
-Nếu ChatClient span và tool spans bị tách do giới hạn imperative tool-calling observations, hãy đối chiếu thêm trace ID, tool call ID, application correlation ID và log có kiểm soát. Không kết luận tool không chạy chỉ vì trace viewer không vẽ nó dưới ChatClient span.
+If the `ChatClient` span and tool spans are disconnected due to imperative tool-calling observation limits, cross-reference trace ID, tool call ID, application correlation ID, and controlled logs. Never conclude a tool did not run merely because the trace viewer does not render it beneath the `ChatClient` span.
 
-## 17. Kiểm thử conversation ID và tool set
+## 17. Testing conversation ID and tool sets
 
-Một bộ integration test nên xác nhận cả dữ liệu được cấu hình lẫn hành vi thực tế.
+An integration test suite should verify both configured metadata and actual runtime behavior.
 
-| Kịch bản | Điều cần xác minh |
+| Scenario | What to verify |
 |---|---|
-| Hai lượt dùng cùng session ID | Cùng spring.ai.chat.client.conversation.id, hai lần gọi được truy vết riêng |
-| Hai session ID khác nhau | Lịch sử không bị trộn |
-| Thiếu session ID | Session advisor từ chối request theo contract |
-| ChatClient nhận hai tools | spring.ai.chat.client.tool.names phản ánh tools được truyền |
-| Model nhận tool definitions | spring.ai.model.request.tool.names phản ánh definitions của request |
-| Model chỉ gọi một tool | Chỉ có tool execution tương ứng, không suy ra mọi tool đều chạy |
-| Một tool được gọi nhiều lần | Các tool call IDs phân biệt được từng lần |
-| Tool content export tắt | Arguments/results không xuất hiện trong span attributes |
-| Tool execution lỗi | Tool observation/log phản ánh lỗi theo instrumentation |
-| Dùng MCP tools | Tên tools, provider/filter và tool execution được đối chiếu |
+| Two turns using the same session ID | Same `spring.ai.chat.client.conversation.id`, two separately traced invocations |
+| Two different session IDs | Conversation histories never mix |
+| Missing session ID | Session advisor rejects request per contract |
+| ChatClient receives two tools | `spring.ai.chat.client.tool.names` reflects the passed tools |
+| Model receives tool definitions | `spring.ai.model.request.tool.names` reflects request definitions |
+| Model calls only one tool | Only that tool execution appears; do not infer all tools ran |
+| One tool called multiple times | Distinct `tool.call.id` values differentiate each call |
+| Tool content export disabled | Arguments/results do not appear in span attributes |
+| Tool execution error | Tool observation/log reflects error per instrumentation |
+| Using MCP tools | Tool names, provider/filters, and tool execution match |
 
-### 17.1. Kiểm tra hai lượt cùng conversation
+### 17.1. Testing two turns in the same conversation
 
-Kịch bản test:
+Test scenario:
 
 ~~~text
 Call 1:
@@ -664,16 +664,16 @@ Call 2:
   tool.names = [lookupOrder, getReturnPolicy]
 
 Expected:
-  conversation.id giống nhau
-  trace.id khác nhau
-  tool.names phản ánh tập của từng invocation
+  conversation.id is identical
+  trace.id is different
+  tool.names reflects each invocation's set
 ~~~
 
-Test này chứng minh conversation grouping và per-call trace khác nhau. Nó không yêu cầu hai lượt phải dùng cùng tập tools.
+This test verifies conversation grouping and per-call trace separation. It does not require both turns to share the same tool set.
 
-### 17.2. Kiểm tra không trộn hội thoại
+### 17.2. Testing conversation isolation
 
-Tạo hai session IDs khác nhau, gọi ChatClient xen kẽ:
+Create two distinct session IDs and call `ChatClient` interleaved:
 
 ~~~text
 User A -> session-A -> trace-1
@@ -681,115 +681,115 @@ User B -> session-B -> trace-2
 User A -> session-A -> trace-3
 ~~~
 
-Kiểm tra:
+Verify:
 
-- Trace 1 và trace 3 cùng conversation ID.
-- Trace 2 mang conversation ID khác.
-- Memory của User A không chứa message riêng của User B.
-- Authorization ở tầng session/service xác nhận chủ sở hữu trước khi truy cập lịch sử.
+- Trace 1 and Trace 3 share the same conversation ID.
+- Trace 2 carries a different conversation ID.
+- User A's memory contains no private messages from User B.
+- Session/service-layer authorization verifies ownership before reading history.
 
-Đây là test bảo vệ dữ liệu quan trọng hơn việc chỉ kiểm tra span attribute.
+This data-protection test matters even more than simply asserting span attributes.
 
-## 18. Các sai lầm thường gặp
+## 18. Common mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng conversation ID làm trace ID | Gộp nhiều lượt thành một trace dài | Một conversation ID, nhiều trace IDs |
-| Không truyền ID vào memory advisor | Không có đúng conversation context hoặc runtime exception | Truyền session/conversation ID ở mọi call |
-| Dùng một session mặc định cho mọi người | Trộn lịch sử nhiều người dùng | Session ID riêng, kiểm tra owner/tenant |
-| Đưa conversation ID vào metric label | Cardinality tăng theo số hội thoại | Chỉ dùng trong trace/evaluation store |
-| Coi tool.names là danh sách tool đã chạy | Nhầm tool khả dụng với tool thực thi | Xem spring.ai.tool spans |
-| Coi tool execution span là toàn bộ tool set | Bỏ sót tools đã cung cấp nhưng không được gọi | So ChatClient và ChatModel attributes |
-| Coi tool.call.id là conversation ID | Nhầm một lần gọi với một cuộc hội thoại | Phân biệt ID theo phạm vi |
-| Giả định mọi tool span đều là child của ChatClient | Chẩn đoán sai khi observation bị ngắt | Kiểm tra trace limitation và correlation khác |
-| Bật export arguments/results toàn cục | Có thể lộ PII, secrets và dữ liệu nghiệp vụ | Mặc định tắt, redaction và giới hạn quyền |
-| Cho rằng ToolContext tự xuất hiện trong prompt | Lộ dữ liệu nội bộ hoặc thiết kế sai | ToolContext là dữ liệu nội bộ của tool |
-| Cho rằng message metadata tự thành trace attribute | Không tìm được thuộc tính trong backend | Dùng built-in attributes/custom convention |
-| Chỉ lưu trace ID, không lưu run/case ID | Khó đối chiếu evaluation dataset | Lưu correlation trong report store |
-| Tìm lỗi chỉ bằng aggregate metrics | Không xác định được tool call cụ thể | Drill down theo trace và tool call ID |
+| Using conversation ID as trace ID | Merges many turns into one giant trace | One conversation ID, multiple trace IDs |
+| Omitting ID when calling memory advisor | Missing conversation context or runtime exception | Pass session/conversation ID on every call |
+| Sharing one default session across all users | Mixes histories across users | Distinct session IDs; enforce owner/tenant checks |
+| Putting conversation ID in metric labels | Cardinality grows with conversation count | Use only in traces and evaluation stores |
+| Treating `tool.names` as executed tools | Confuses available tools with executed tools | Inspect `spring.ai.tool` spans |
+| Treating tool execution spans as the entire tool set | Misses tools supplied but not called | Compare `ChatClient` and `ChatModel` attributes |
+| Treating `tool.call.id` as conversation ID | Confuses a single call with a conversation | Distinguish IDs by scope |
+| Assuming every tool span nests under `ChatClient` | Misdiagnoses interrupted observations | Check trace limits and other correlation fields |
+| Enabling arguments/results export globally | Can leak PII, secrets, and business data | Keep off by default; enforce redaction and access control |
+| Assuming `ToolContext` appears in the prompt | Leaks internal data or breaks design | `ToolContext` is strictly internal tool data |
+| Assuming message metadata becomes trace attributes | Attributes missing in backend | Use built-in attributes or custom conventions |
+| Storing only trace ID without run/case ID | Hard to match evaluation datasets | Persist correlation in the report store |
+| Debugging only from aggregate metrics | Cannot pinpoint a specific tool call | Drill down by trace and tool call ID |
 
-## 19. Bài tập tự kiểm tra
+## 19. Self-check exercises
 
-### Bài 1 — Một conversation, ba traces
+### Exercise 1 — One conversation, three traces
 
-Một người dùng có ba lượt hỏi, mỗi lượt gọi ChatClient một lần. Conversation ID có cần thay đổi sau mỗi lượt không?
+A user asks three questions, invoking `ChatClient` once per turn. Should the conversation ID change on each turn?
 
-**Đáp án:** Không. Nếu vẫn cùng một session, conversation ID giữ nguyên; mỗi lượt có trace ID riêng để điều tra từng lần thực thi.
+**Answer:** No. Within the same session, the conversation ID stays constant; each turn gets its own trace ID for per-execution investigation.
 
-### Bài 2 — Tool names không có nghĩa tool đã chạy
+### Exercise 2 — Tool names do not mean tools ran
 
-ChatClient span ghi [lookupOrder, getShipment], nhưng chỉ có một spring.ai.tool span mang tên lookupOrder. Có phải thiếu trace của getShipment?
+The `ChatClient` span records `[lookupOrder, getShipment]`, yet only one `spring.ai.tool` span named `lookupOrder` appears. Is `getShipment` missing a trace?
 
-**Đáp án:** Chưa có cơ sở kết luận. Danh sách ChatClient mô tả tools được cung cấp; tool span mô tả tool thực thi. Model có thể không chọn getShipment.
+**Answer:** Not necessarily. The `ChatClient` list shows available tools; tool spans show executed tools. The model may simply have chosen not to call `getShipment`.
 
-### Bài 3 — Vì sao model request tool names khác ChatClient tool names?
+### Exercise 3 — Why do model request tool names differ from ChatClient tool names?
 
-ChatClient có ba tool names nhưng model request chỉ có hai definitions. Có thể do đâu?
+`ChatClient` has three tool names, while the model request has only two definitions. What could cause this?
 
-**Đáp án:** Kiểm tra advisor thay đổi tool set, tool filters, progressive tool disclosure hoặc cơ chế cung cấp tools động. Hai attributes thuộc hai ranh giới khác nhau.
+**Answer:** Check advisors modifying the tool set, tool filters, progressive tool disclosure, or dynamic tool provision. The two attributes sit at different boundaries.
 
-### Bài 4 — Có nên dùng conversation ID làm metric tag?
+### Exercise 4 — Should conversation ID be a metric tag?
 
-Một hệ thống có hàng triệu conversations. Có nên tạo counter với label conversation ID?
+A system serves millions of conversations. Should you create a counter labeled with conversation ID?
 
-**Đáp án:** Không. Conversation ID là high-cardinality và chỉ nên xuất trong traces theo quy ước Spring AI. Metrics nên tổng hợp theo các chiều hữu hạn.
+**Answer:** No. Conversation ID is high-cardinality and should appear only in traces per Spring AI conventions. Metrics should aggregate over finite dimensions.
 
-### Bài 5 — Tool arguments không thấy trong trace
+### Exercise 5 — Tool arguments missing from trace
 
-Một tool span có tên tool và call ID nhưng không có arguments/result. Có thể do đâu?
+A tool span has tool name and call ID, but no arguments or result. Why?
 
-**Đáp án:** spring.ai.tools.observations.include-content mặc định false. Arguments/results không được xuất mặc định vì lý do nhạy cảm.
+**Answer:** `spring.ai.tools.observations.include-content` defaults to `false`. Arguments and results are omitted by default for sensitivity reasons.
 
-### Bài 6 — Session ID có tự tới tool không?
+### Exercise 6 — Does session ID reach tools automatically?
 
-ChatClient trace có conversation ID. Tool method không nhận được session ID. Đây có phải lỗi tracing?
+The `ChatClient` trace has a conversation ID, yet the tool method did not receive the session ID. Is this a tracing bug?
 
-**Đáp án:** Không. Trace attribute và ToolContext là hai cơ chế khác nhau. Muốn tool nhận session ID phải truyền context theo API/cấu hình phù hợp; sessionIdInToolContext(true) là lựa chọn riêng và mặc định tắt.
+**Answer:** No. Trace attributes and `ToolContext` are separate mechanisms. To pass session ID to tools, supply context via the appropriate API/config; `sessionIdInToolContext(true)` is an explicit opt-in and off by default.
 
-### Bài 7 — Tool span không nằm dưới ChatClient span
+### Exercise 7 — Tool span is not nested under ChatClient span
 
-Trace viewer cho thấy tool observation không được nối dưới ChatClient span. Có thể kết luận tool không chạy?
+The trace viewer shows a tool observation not nested beneath the `ChatClient` span. Can you conclude the tool never ran?
 
-**Đáp án:** Không. Spring AI 2.1.0 có giới hạn partial/interrupted observations với imperative tool calling. Kiểm tra tool observation, trace IDs, call IDs và log correlation.
+**Answer:** No. Spring AI 2.1.0 documents partial/interrupted observation limitations with imperative tool calling. Check tool observations, trace IDs, call IDs, and correlated logs.
 
-### Bài 8 — Liên kết evaluation case
+### Exercise 8 — Linking an evaluation case
 
-Một case dataset được chạy với hai prompt versions và hai tool sets. Cần giữ những khóa nào để so sánh?
+A dataset case runs with two prompt versions and two tool sets. Which keys should be saved for comparison?
 
-**Đáp án:** Ít nhất caseId, runId, conversationId nếu dùng session, traceId, prompt version, model version, tool-set version và rubric/judge version. Lưu các khóa chi tiết trong report store, không làm metric labels duy nhất.
+**Answer:** At least `caseId`, `runId`, `conversationId` (if using sessions), `traceId`, prompt version, model version, tool-set version, and rubric/judge version. Store granular keys in the report store, never as unique metric labels.
 
-## 20. Checklist triển khai
+## 20. Implementation checklist
 
-- [ ] Đã phân biệt conversation ID, trace ID, span ID, tool call ID, run ID và case ID?
-- [ ] Có session/conversation ID ổn định cho mỗi cuộc hội thoại?
-- [ ] Backend xác thực quyền sở hữu session và tenant trước khi dùng ID?
-- [ ] Memory/session advisor nhận ID ở mọi ChatClient call?
-- [ ] Đã kiểm tra spring.ai.chat.client.conversation.id trong trace?
-- [ ] Đã kiểm tra spring.ai.chat.client.tool.names phản ánh tập tools truyền vào?
-- [ ] Đã so với spring.ai.model.request.tool.names ở từng model request?
-- [ ] Đã phân biệt tools được cung cấp với tools thực sự có spring.ai.tool execution span?
-- [ ] Có dùng spring.ai.tool.call.id để phân biệt từng tool invocation?
-- [ ] Không dùng conversation ID hoặc tool-name list làm metric labels?
-- [ ] spring.ai.tools.observations.include-content giữ tắt nếu không có nhu cầu được kiểm soát?
-- [ ] Prompt/completion logging mặc định tắt hoặc có redaction và retention?
-- [ ] Không giả định conversation ID tự được chuyển vào ToolContext?
-- [ ] Đã kiểm tra giới hạn trace nesting của imperative tool calling?
-- [ ] Có run ID/case ID để liên kết trace với dataset evaluation?
-- [ ] Có integration test cho nhiều turns, nhiều tool calls và session isolation?
+- [ ] Distinguished conversation ID, trace ID, span ID, tool call ID, run ID, and case ID?
+- [ ] Maintained stable session/conversation IDs per conversation?
+- [ ] Verified session ownership and tenant scope in the backend before using IDs?
+- [ ] Passed the ID to memory/session advisors on every `ChatClient` call?
+- [ ] Verified `spring.ai.chat.client.conversation.id` in traces?
+- [ ] Verified `spring.ai.chat.client.tool.names` reflects the passed tool set?
+- [ ] Compared against `spring.ai.model.request.tool.names` per model request?
+- [ ] Distinguished supplied tools from tools with actual `spring.ai.tool` execution spans?
+- [ ] Used `spring.ai.tool.call.id` to differentiate individual tool invocations?
+- [ ] Excluded conversation IDs and tool-name lists from metric labels?
+- [ ] Kept `spring.ai.tools.observations.include-content` disabled unless explicitly approved?
+- [ ] Kept prompt/completion logging off by default or paired with redaction and retention?
+- [ ] Avoided assuming conversation ID automatically enters `ToolContext`?
+- [ ] Accounted for trace nesting limitations of imperative tool calling?
+- [ ] Captured `runId`/`caseId` to correlate traces with dataset evaluations?
+- [ ] Added integration tests for multi-turn flows, multi-tool calls, and session isolation?
 
-## 21. Tổng kết và tài liệu tham khảo
+## 21. Summary and references
 
-Spring AI cung cấp hai attributes quan trọng ở ChatClient trace: **spring.ai.chat.client.conversation.id** và **spring.ai.chat.client.tool.names**. Chúng cho biết một invocation thuộc cuộc hội thoại nào và được cung cấp tập tools nào. ChatModel trace có **spring.ai.model.request.tool.names** để thể hiện tool definitions được gửi cho model; tool execution observation **spring.ai.tool** ghi tên tool và call ID của từng lần thực thi.
+Spring AI provides two key attributes on `ChatClient` traces: **spring.ai.chat.client.conversation.id** and **spring.ai.chat.client.tool.names**. They reveal which conversation an invocation belonged to and which tool set was supplied. `ChatModel` traces provide **spring.ai.model.request.tool.names** to show tool definitions sent to the model; the tool execution observation **spring.ai.tool** records the tool name and call ID of each execution.
 
-Hãy dùng conversation ID để nhóm nhiều lượt, trace ID để điều tra một lần xử lý, và tool call ID để phân biệt từng lần gọi công cụ. Đưa high-cardinality identifiers vào traces/report có kiểm soát; giữ metrics ở các chiều hữu hạn. Khi trace tool calling bị ngắt, đối chiếu thêm tool observations và correlation data thay vì kết luận từ một cây span chưa đầy đủ.
+Use conversation ID to group multiple turns, trace ID to investigate one execution, and tool call ID to distinguish individual tool invocations. Keep high-cardinality identifiers in controlled traces/reports and keep metrics on finite dimensions. When tool-calling traces are interrupted, cross-check tool observations and correlation data rather than judging from an incomplete span tree.
 
-**Tài liệu chính thức:**
+**Official documentation:**
 
-1. [Spring AI 2.1.0 — Observability](https://docs.spring.io/spring-ai/reference/observability/): ChatClient conversation ID, tool names, model request tool names, tool observation attributes và cấu hình include-content.
-2. [Spring AI 2.1.0 — ChatClient API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): truyền advisors, tools, auto-configuration, memory ID và implementation notes về tool calling.
-3. [Spring AI 2.1.0 — Session Memory](https://docs.spring.io/spring-ai/reference/api/session.html): session, SessionService, repository và cách lưu lịch sử.
-4. [Spring AI 2.1.0 — ChatClient Integration](https://docs.spring.io/spring-ai/reference/api/session/chat-client.html): SessionAdvisors, session ID context key, memory advisor và tool context.
-5. [Spring AI 2.1.0 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): tool definitions, tool context, tool execution, arguments/results và tracing.
-6. [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html) và [Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): registry, tracing bridge, exporter và sampling.
+1. [Spring AI 2.1.0 — Observability](https://docs.spring.io/spring-ai/reference/observability/): `ChatClient` conversation ID, tool names, model request tool names, tool observation attributes, and `include-content` configuration.
+2. [Spring AI 2.1.0 — ChatClient API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): passing advisors and tools, auto-configuration, memory IDs, and tool-calling implementation notes.
+3. [Spring AI 2.1.0 — Session Memory](https://docs.spring.io/spring-ai/reference/api/session.html): sessions, `SessionService`, repositories, and history persistence.
+4. [Spring AI 2.1.0 — ChatClient Integration](https://docs.spring.io/spring-ai/reference/api/session/chat-client.html): `SessionAdvisors`, session ID context key, memory advisors, and tool context.
+5. [Spring AI 2.1.0 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): tool definitions, tool context, tool execution, arguments/results, and tracing.
+6. [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html) and [Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): registry, tracing bridge, exporters, and sampling.
 
-*Các sơ đồ trace, run records và test scenarios trong bài là ví dụ giảng dạy. Cấu trúc span thực tế phụ thuộc Spring AI, provider, tracing bridge và cách tool được thực thi. Hãy kiểm tra trace thật trên release đang chạy, bảo vệ conversation IDs và tool data, rồi mới dùng dữ liệu đó để kết luận về chất lượng hoặc chi phí.*
+*Trace diagrams, run records, and test scenarios in this lesson are teaching examples. Actual span structures depend on Spring AI, the provider, tracing bridges, and how tools execute. Inspect real traces on your running release and protect conversation IDs and tool data before drawing quality or cost conclusions.*

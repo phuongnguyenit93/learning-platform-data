@@ -1,55 +1,55 @@
-# Xử lý kết quả rỗng, null và công cụ không trả dữ liệu
+# Handling Empty, Null, and No-Data Tool Results
 
-Một tool call có thể chạy thành công nhưng không tìm thấy dữ liệu phù hợp. Ví dụ, truy vấn sản phẩm không có kết quả, mã đơn hàng không tồn tại hoặc dịch vụ tra cứu trả về một danh sách rỗng. Đây là kết quả nghiệp vụ hợp lệ và cần được biểu diễn rõ ràng để mô hình biết rằng ứng dụng đã tra cứu nhưng không có dữ liệu.
+A tool call can run successfully yet find no matching data. For example, a product search returns no matches, an order ID does not exist, or a lookup service returns an empty list. This is a valid business outcome and must be represented clearly so the model knows the application performed the lookup and found no data.
 
-Trong Spring AI 2.x, giá trị Java do phương thức công cụ trả về được chuyển thành chuỗi qua `ToolCallResultConverter`. Mặc định, `DefaultToolCallResultConverter` dùng Jackson để serialize kết quả. Vì vậy, `null`, chuỗi rỗng, danh sách rỗng và một kết quả “không tìm thấy” có thể tạo ra các payload khác nhau. Ứng dụng cần thiết kế hợp đồng kết quả có ý nghĩa, tránh để mô hình tự đoán liệu một payload trống là không có dữ liệu, lỗi hệ thống hay thao tác đã hoàn tất.
+In Spring AI 2.x, the Java value returned by a tool method is converted into a string via `ToolCallResultConverter`. By default, `DefaultToolCallResultConverter` uses Jackson to serialize the result. Therefore, `null`, an empty string, an empty list, and a "not found" outcome can produce different payloads. The application needs to design a meaningful result contract, avoiding forcing the model to guess whether an empty payload means no data, a system error, or a completed operation.
 
-Trong module `SPRING_AI_TOOL_CALLING`, ứng dụng chịu trách nhiệm thực thi công cụ và diễn giải kết quả. Mô hình chỉ nhận chuỗi tool response rồi quyết định cách tiếp tục hội thoại. Bài học này tập trung vào việc phân biệt kết quả rỗng với lỗi, chọn kiểu trả về phù hợp, tùy chỉnh chuyển đổi khi cần và kiểm thử các trường hợp không có dữ liệu.
+In the `SPRING_AI_TOOL_CALLING` module, the application is responsible for executing tools and interpreting results. The model only receives the tool response string and decides how to continue the conversation. This lesson focuses on distinguishing empty results from errors, choosing appropriate return types, customizing conversion when needed, and testing no-data scenarios.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt `null`, `void`, chuỗi rỗng, collection rỗng và kết quả không tìm thấy.
-- Hiểu cách `ToolCallResultConverter` chuyển kết quả Java thành chuỗi gửi cho mô hình.
-- Thiết kế DTO kết quả biểu diễn rõ trạng thái có dữ liệu và không có dữ liệu.
-- Chuyển dữ liệu `null` từ service cũ thành kết quả nghiệp vụ rõ nghĩa.
-- Phân biệt no-data với lỗi thực thi và chọn cách xử lý exception phù hợp.
-- Kiểm thử callback, tool response, `returnDirect` và cách mô hình xử lý kết quả không có dữ liệu.
+- Distinguish `null`, `void`, empty strings, empty collections, and not-found results.
+- Understand how `ToolCallResultConverter` converts Java results into strings sent to the model.
+- Design result DTOs that clearly express data-present and no-data states.
+- Convert `null` values from legacy services into meaningful business outcomes.
+- Distinguish no-data outcomes from execution errors and choose appropriate exception handling.
+- Test callbacks, tool responses, `returnDirect`, and how the model handles no-data results.
 
-## 1. Không có dữ liệu vẫn có thể là một lần thực thi thành công
+## 1. No data can still be a successful execution
 
-Hãy xét công cụ tìm sản phẩm theo từ khóa. Người dùng hỏi “Có sản phẩm nào tên là `camera-x99` không?”. Service truy vấn database và không tìm thấy bản ghi phù hợp. Công cụ đã thực thi đúng; kết quả nghiệp vụ là không có kết quả.
+Consider a keyword product search tool. The user asks "Is there any product named `camera-x99`?". The service queries the database and finds no matching record. The tool executed properly; the business outcome is no results.
 
-Phân biệt hai nhóm tình huống:
+Distinguish two categories of scenarios:
 
-| Nhóm | Ví dụ | Ý nghĩa |
+| Category | Example | Meaning |
 |---|---|---|
-| Kết quả nghiệp vụ không có dữ liệu | Không có sản phẩm khớp, không có lịch hẹn, mã khách hàng không tồn tại | Công cụ đã chạy và trả lời được câu hỏi nghiệp vụ |
-| Lỗi thực thi | Database timeout, thiếu quyền, service ngoài không khả dụng, lỗi serialize | Ứng dụng không hoàn thành thao tác theo hợp đồng |
+| Business outcome with no data | No matching products, no appointments, customer ID does not exist | The tool ran and answered the business question |
+| Execution failure | Database timeout, missing permissions, external service unavailable, serialization failure | The application failed to complete the operation per contract |
 
-Không nên biến mọi trường hợp “không tìm thấy” thành exception. Nếu không có sản phẩm phù hợp là kết quả bình thường, hãy trả một payload biểu diễn `NO_RESULTS`. Mô hình có thể nói rõ “không tìm thấy sản phẩm phù hợp” thay vì phải suy luận từ một lỗi hoặc một chuỗi trống.
+Do not turn every "not found" case into an exception. If finding no matching products is a normal outcome, return a payload representing `NO_RESULTS`. The model can clearly state "no matching products were found" rather than guessing from an error or an empty string.
 
-Ngược lại, không nên trả `NO_RESULTS` khi database không truy cập được. Một lỗi hạ tầng không chứng minh rằng không có dữ liệu. Nếu trộn hai trường hợp, mô hình có thể trả lời sai rằng một đơn hàng hoặc sản phẩm không tồn tại trong khi hệ thống chỉ đang gặp sự cố.
+Conversely, do not return `NO_RESULTS` when the database is unreachable. An infrastructure failure does not prove that no data exists. If you conflate the two cases, the model may falsely tell the user that an order or product does not exist when the system is merely experiencing an outage.
 
-## 2. Các dạng kết quả khác nhau
+## 2. Different forms of results
 
-Các giá trị dưới đây không tương đương nhau:
+The values below are not equivalent:
 
-| Giá trị Java | Ý nghĩa thường gặp | Dạng dữ liệu sau chuyển đổi JSON mặc định |
+| Java value | Typical meaning | Shape after default JSON conversion |
 |---|---|---|
-| `null` | Không có object kết quả | `null` |
-| `""` | Có một chuỗi nhưng nội dung rỗng | `""` |
-| `List.of()` | Truy vấn thành công, không có phần tử | `[]` |
-| `Map.of()` | Object kết quả không có property | `{}` |
-| `void` | Phương thức không khai báo giá trị trả về | Phụ thuộc converter và phiên bản; không nên dùng làm hợp đồng kết quả cho mô hình |
-| DTO trạng thái `NO_RESULTS` | Không có dữ liệu theo một quy tắc nghiệp vụ cụ thể | JSON object có status, count và message |
+| `null` | No result object | `null` |
+| `""` | A string exists, but its content is empty | `""` |
+| `List.of()` | Query succeeded, zero items | `[]` |
+| `Map.of()` | Result object has no properties | `{}` |
+| `void` | Method declares no return value | Depends on converter and version; should not be used as a model result contract |
+| `NO_RESULTS` status DTO | No data according to a specific business rule | JSON object with status, count, and message |
 
-Các dạng trên chỉ mô tả payload sau chuyển đổi. Chúng không tự nói lên nguyên nhân nghiệp vụ. Ví dụ, `null` có thể là “không tìm thấy” trong một service cũ, nhưng cũng có thể là lỗi lập trình do một nhánh code quên trả kết quả.
+These shapes only describe the post-conversion payload. They do not self-explain the business cause. For instance, `null` might mean "not found" in a legacy service, or it could be a programming bug where a code branch forgot to return a result.
 
-Với Spring AI 2.1.0, `ToolCallResultConverter` nhận object và kiểu trả về rồi tạo một `String`. Converter mặc định dùng Jackson để serialize object. Vì vậy, một giá trị `null` được serialize thành JSON literal `null`, còn một collection rỗng được serialize thành `[]`. Nếu cần ý nghĩa ổn định cho caller và mô hình, nên trả DTO thay vì phụ thuộc vào cách diễn giải một payload trống.
+In Spring AI 2.1.0, `ToolCallResultConverter` accepts the object and return type and produces a `String`. The default converter uses Jackson to serialize the object. Thus, a `null` value serializes to the JSON literal `null`, while an empty collection serializes to `[]`. If you need stable semantics for both the caller and the model, return a DTO rather than relying on how an empty payload is interpreted.
 
-## 3. Vai trò của `ToolCallResultConverter`
+## 3. Role of `ToolCallResultConverter`
 
-Mọi `ToolCallback` trả về chuỗi kết quả. Với method tool hoặc function tool, Spring AI chuyển giá trị Java thành chuỗi bằng `ToolCallResultConverter`:
+Every `ToolCallback` returns a result string. For method tools or function tools, Spring AI converts the Java value into a string via `ToolCallResultConverter`:
 
 ```java
 @FunctionalInterface
@@ -58,27 +58,27 @@ public interface ToolCallResultConverter {
 }
 ```
 
-`DefaultToolCallResultConverter` là implementation mặc định và dùng Jackson. Có thể cấu hình converter riêng qua thuộc tính `resultConverter` của `@Tool` hoặc metadata của callback.
+`DefaultToolCallResultConverter` is the default implementation and uses Jackson. You can configure a custom converter via `@Tool`'s `resultConverter` attribute or callback metadata.
 
-Luồng dữ liệu:
+Data flow:
 
 ```mermaid
 flowchart TD
-    A[Tool method / function] --> B[Giá trị Java]
+    A[Tool method / function] --> B[Java value]
     B --> C[ToolCallResultConverter]
-    C --> D[Chuỗi tool result]
+    C --> D[Tool result string]
     D --> E[ToolResponseMessage]
-    E --> F{Đường trả kết quả}
-    F -->|returnDirect false| G[Gửi tool result về mô hình]
-    F -->|returnDirect true| H[Trả trực tiếp cho caller]
-    G --> I[Mô hình diễn giải hoặc gọi tool tiếp]
+    E --> F{Result return path}
+    F -->|returnDirect false| G[Send tool result back to model]
+    F -->|returnDirect true| H[Return directly to caller]
+    G --> I[Model interprets or calls next tool]
 ```
 
-Converter chỉ định dạng kết quả. Nó không thể tự xác định một bản ghi `null` có nghĩa là “không tìm thấy”, “chưa tính được” hay “lỗi nghiệp vụ”. Ý nghĩa đó phải được xác định ở service hoặc adapter trước khi serialize.
+The converter only formats the result. It cannot determine on its own whether a `null` record means "not found," "not yet computed," or "business error." That meaning must be established in the service or adapter before serialization.
 
-## 4. Vì sao không nên trả `null` cho trường hợp không tìm thấy?
+## 4. Why shouldn't you return `null` for not-found cases?
 
-Giả sử service cũ có chữ ký:
+Suppose a legacy service has the signature:
 
 ```java
 public Product findBySku(String sku) {
@@ -86,14 +86,14 @@ public Product findBySku(String sku) {
 }
 ```
 
-Nếu không tìm thấy SKU, tool method trả `null`. Converter mặc định có thể serialize thành `null`, nhưng mô hình không biết liệu:
+If the SKU is not found, the tool method returns `null`. The default converter may serialize it to `null`, leaving the model unsure whether:
 
-- SKU không tồn tại;
-- truy vấn trả về null do dữ liệu chưa đồng bộ;
-- service có lỗi và một nhánh code đã trả null để che lỗi;
-- công cụ có chủ ý trả về “không có nội dung”.
+- the SKU does not exist;
+- the query returned null because data is not yet synchronized;
+- the service errored and a code branch returned null to swallow the error;
+- the tool intentionally returned "no content."
 
-Để kết quả rõ ràng, chuyển giá trị nullable thành một DTO trạng thái ở lớp tool adapter:
+To make the outcome explicit, convert nullable values into a status DTO in the tool adapter layer:
 
 ```java
 public record ProductLookupResult(
@@ -104,13 +104,13 @@ public record ProductLookupResult(
 ) {
     public static ProductLookupResult found(ProductSummary product) {
         return new ProductLookupResult(
-            "FOUND", true, product, "Đã tìm thấy sản phẩm."
+            "FOUND", true, product, "Product found."
         );
     }
 
     public static ProductLookupResult notFound() {
         return new ProductLookupResult(
-            "NOT_FOUND", false, null, "Không tìm thấy sản phẩm theo mã đã cung cấp."
+            "NOT_FOUND", false, null, "No product found for the provided SKU."
         );
     }
 }
@@ -128,10 +128,10 @@ public class ProductTools {
         this.productService = productService;
     }
 
-    @Tool(description = "Tra cứu một sản phẩm theo SKU. "
-        + "Kết quả có status FOUND hoặc NOT_FOUND.")
+    @Tool(description = "Look up a product by SKU. "
+        + "The result has status FOUND or NOT_FOUND.")
     public ProductLookupResult lookupProduct(
-            @ToolParam(description = "Mã SKU cần tra cứu") String sku) {
+            @ToolParam(description = "SKU code to look up") String sku) {
 
         ProductSummary product = productService.findBySku(sku);
         if (product == null) {
@@ -143,15 +143,15 @@ public class ProductTools {
 }
 ```
 
-Mô hình nhận một object có `status` rõ ràng. Nếu status là `NOT_FOUND`, nó có thể trả lời rằng không tìm thấy sản phẩm mà không phải đoán ý nghĩa của `null`.
+The model receives an object with an explicit `status`. If the status is `NOT_FOUND`, it can state that the product was not found without guessing what `null` means.
 
-DTO là hợp đồng ổn định hơn cho tool. Nếu cần thay đổi cấu trúc kết quả trong tương lai, có thể bổ sung trường như `source`, `searchedAt` hoặc `suggestions` mà không thay đổi ý nghĩa của `FOUND` và `NOT_FOUND`.
+A DTO is a more stable contract for the tool. If you need to evolve the result structure later, you can add fields such as `source`, `searchedAt`, or `suggestions` without changing the meaning of `FOUND` and `NOT_FOUND`.
 
-## 5. Biểu diễn danh sách tìm kiếm rỗng
+## 5. Representing an empty search list
 
-Với truy vấn có thể trả về nhiều bản ghi, một danh sách rỗng thường hợp lý hơn `null`. Tuy vậy, chỉ trả `[]` có thể chưa đủ thông tin cho mô hình: nó không cho biết truy vấn đã chạy thành công, đã tìm đúng phạm vi hay bị giới hạn kết quả.
+For queries that can return multiple records, an empty list is usually more reasonable than `null`. Even so, returning just `[]` may not give the model enough context: it does not indicate whether the query succeeded, searched the right scope, or hit a result limit.
 
-Có thể trả envelope:
+You can return an envelope:
 
 ```java
 public record ProductSearchResult(
@@ -168,7 +168,7 @@ public record ProductSearchResult(
     public static ProductSearchResult noResults(String query) {
         return new ProductSearchResult(
             "NO_RESULTS", query, 0, List.of(),
-            "Không có sản phẩm phù hợp với từ khóa."
+            "No products matched the keyword."
         );
     }
 
@@ -176,21 +176,21 @@ public record ProductSearchResult(
             String query, List<ProductSummary> items) {
         return new ProductSearchResult(
             "FOUND", query, items.size(), items,
-            "Đã tìm thấy sản phẩm phù hợp."
+            "Matching products found."
         );
     }
 }
 ```
 
 ```java
-@Tool(description = "Tìm sản phẩm theo từ khóa. "
-    + "Trả về status FOUND hoặc NO_RESULTS và danh sách items.")
+@Tool(description = "Search products by keyword. "
+    + "Returns status FOUND or NO_RESULTS along with the items list.")
 public ProductSearchResult searchProducts(String query) {
     List<ProductSummary> items = productService.search(query);
 
     if (items == null) {
         throw new IllegalStateException(
-            "ProductService phải trả danh sách rỗng thay vì null khi không có kết quả."
+            "ProductService must return an empty list instead of null when there are no results."
         );
     }
 
@@ -202,47 +202,47 @@ public ProductSearchResult searchProducts(String query) {
 }
 ```
 
-Kết quả `NO_RESULTS` có ba tín hiệu nhất quán: `count` bằng 0, `items` là danh sách rỗng và `message` giải thích trạng thái. Tránh trả `count = 0` nhưng `items` có dữ liệu hoặc status `FOUND` với danh sách rỗng.
+A `NO_RESULTS` result has three consistent signals: `count` equals 0, `items` is an empty list, and `message` explains the state. Avoid returning `count = 0` with non-empty `items` or status `FOUND` with an empty list.
 
-Với API phân trang, có thể bổ sung `page`, `pageSize`, `hasNext` và `totalCount`. Không dùng `items = null` để biểu diễn trang rỗng; hãy dùng danh sách rỗng và giữ các metadata phân trang rõ ràng.
+For paginated APIs, you can add `page`, `pageSize`, `hasNext`, and `totalCount`. Do not use `items = null` to represent an empty page; use an empty list and keep pagination metadata clear.
 
-## 6. Phân biệt input optional với output không có dữ liệu
+## 6. Distinguishing optional input from no-data output
 
-Một tham số đầu vào không được cung cấp khác với kết quả tra cứu không tìm thấy.
+An omitted input parameter is different from a lookup result that found nothing.
 
-Ví dụ, `category` là bộ lọc tùy chọn:
+For example, `category` is an optional filter:
 
 ```java
-@Tool(description = "Tìm sản phẩm theo từ khóa và bộ lọc tùy chọn")
+@Tool(description = "Search products by keyword and optional filter")
 public ProductSearchResult searchProducts(
-        @ToolParam(description = "Từ khóa tìm kiếm") String query,
-        @ToolParam(description = "Danh mục lọc, có thể bỏ qua", required = false)
+        @ToolParam(description = "Search keyword") String query,
+        @ToolParam(description = "Category filter, optional", required = false)
         String category) {
 
     return productService.search(query, category);
 }
 ```
 
-`@ToolParam(required = false)` cho phép mô hình bỏ qua trường `category`. Ở runtime, giá trị có thể là `null`; tool method phải xác định cách hiểu, ví dụ không áp dụng bộ lọc danh mục.
+`@ToolParam(required = false)` allows the model to omit the `category` field. At runtime, its value may be `null`; the tool method must define how to interpret that, such as applying no category filter.
 
-Spring AI cũng hỗ trợ `@Nullable` để đánh dấu tham số có thể không có. Với method tool, `Optional` không phải kiểu thay thế được hỗ trợ cho tham số hoặc kết quả; hãy dùng `@Nullable` hoặc `@ToolParam(required = false)` cho input tùy chọn. Đừng trả `Optional.empty()` với kỳ vọng framework tự biến nó thành `NOT_FOUND`.
+Spring AI also supports `@Nullable` to mark a parameter as optional. For method tools, `Optional` is not a supported substitute for parameters or return values; use `@Nullable` or `@ToolParam(required = false)` for optional inputs. Do not return `Optional.empty()` expecting the framework to automatically turn it into `NOT_FOUND`.
 
-Quy tắc nên giữ:
+Rules to maintain:
 
-- Input optional: cho phép thiếu giá trị và xử lý mặc định trong tool method.
-- Output no-data: trả trạng thái nghiệp vụ như `NOT_FOUND` hoặc `NO_RESULTS`.
-- Output `null`: chỉ dùng khi `null` là một phần rõ ràng của hợp đồng và converter/caller đã được kiểm thử.
+- Optional input: allow missing values and apply defaults inside the tool method.
+- No-data output: return a business status such as `NOT_FOUND` or `NO_RESULTS`.
+- `null` output: use only when `null` is an explicit part of the contract and both converter and caller have been tested.
 
-## 7. Phương thức `void` và thao tác không có payload
+## 7. `void` methods and payload-less operations
 
-Một phương thức `void` phù hợp với thao tác mà caller chỉ cần biết đã thực hiện, chẳng hạn gửi một tín hiệu hoặc ghi một audit event. Tuy nhiên, `void` không thể diễn đạt nhiều trạng thái nghiệp vụ như:
+A `void` method fits operations where the caller only needs to know execution occurred, such as sending a signal or recording an audit event. However, `void` cannot express multiple business states such as:
 
-- Thao tác đã hoàn tất;
-- Đối tượng mục tiêu không tồn tại;
-- Thao tác bị bỏ qua vì trạng thái hiện tại;
-- Không có thay đổi nào cần áp dụng.
+- Operation completed;
+- Target object does not exist;
+- Operation skipped due to current state;
+- No changes needed to be applied.
 
-Nếu mô hình cần biết điều gì đã xảy ra, hãy trả một DTO xác nhận:
+If the model needs to know what happened, return a confirmation DTO:
 
 ```java
 public record UpdateResult(
@@ -253,7 +253,7 @@ public record UpdateResult(
 ```
 
 ```java
-@Tool(description = "Cập nhật địa chỉ giao hàng và trả trạng thái cập nhật")
+@Tool(description = "Update shipping address and return the update status")
 public UpdateResult updateShippingAddress(
         String orderId, String newAddress) {
 
@@ -261,28 +261,28 @@ public UpdateResult updateShippingAddress(
     if (!updated) {
         return new UpdateResult(
             "NOT_UPDATED", false,
-            "Không cập nhật được; đơn hàng không tồn tại hoặc không còn cho phép sửa."
+            "Unable to update; order does not exist or can no longer be modified."
         );
     }
 
-    return new UpdateResult("UPDATED", true, "Địa chỉ giao hàng đã được cập nhật.");
+    return new UpdateResult("UPDATED", true, "Shipping address has been updated.");
 }
 ```
 
-Đừng giả định `void` luôn tương đương chuỗi rỗng. Giá trị tool response cuối cùng phụ thuộc result converter và phiên bản Spring AI. Nếu caller hoặc mô hình cần dựa vào kết quả, trả kiểu có cấu trúc rõ ràng và kiểm thử payload sau chuyển đổi.
+Do not assume `void` always equates to an empty string. The final tool response value depends on the result converter and Spring AI version. If the caller or model relies on the outcome, return a clearly structured type and test the converted payload.
 
-## 8. Dùng chuỗi rỗng khi nào?
+## 8. When should you use an empty string?
 
-Một chuỗi rỗng thường là hợp đồng yếu vì nó không nói lý do nội dung trống. Ví dụ:
+An empty string is usually a weak contract because it does not explain why the content is empty. For example:
 
 ```java
-@Tool(description = "Lấy ghi chú công khai của khách hàng")
+@Tool(description = "Get customer's public note")
 public String getPublicNote(String customerId) {
     return customerService.findPublicNote(customerId).orElse("");
 }
 ```
 
-Khi tool trả `""`, mô hình không biết khách hàng không có ghi chú, khách hàng không tồn tại hay service không lấy được ghi chú. Hãy dùng DTO hoặc ít nhất một chuỗi có trạng thái:
+When the tool returns `""`, the model does not know whether the customer has no note, the customer does not exist, or the service failed to retrieve the note. Use a DTO, or at least a status-bearing structure:
 
 ```java
 public record NoteLookupResult(
@@ -292,50 +292,50 @@ public record NoteLookupResult(
 ) {}
 ```
 
-Nếu dữ liệu thật sự là văn bản có thể rỗng — ví dụ trường mô tả do người dùng nhập — hãy giữ giá trị rỗng như một giá trị dữ liệu hợp lệ, nhưng đừng dùng nó thay cho trạng thái `NOT_FOUND` hoặc `ERROR`.
+If the data is genuinely nullable/emptyable text—such as a user-entered description field—preserve the empty string as a valid data value, but do not use it in place of a `NOT_FOUND` or `ERROR` status.
 
-## 9. Không có dữ liệu khác với không có tool call
+## 9. No data is different from no tool call
 
-Hai trường hợp này nằm ở hai tầng khác nhau:
+These two cases sit at different layers:
 
-| Tình huống | Điều gì đã xảy ra? | Có tool response không? |
+| Scenario | What happened? | Is there a tool response? |
 |---|---|---|
-| Mô hình không yêu cầu công cụ | Không có tool call trong phản hồi assistant | Không |
-| Mô hình yêu cầu công cụ, kết quả `NO_RESULTS` | Callback đã chạy và trả kết quả nghiệp vụ rỗng | Có |
-| Mô hình yêu cầu công cụ, callback trả `null` | Callback đã chạy và converter chuyển giá trị null | Có |
-| Mô hình yêu cầu công cụ, callback ném lỗi | Thực thi thất bại và exception processor xử lý | Tùy chính sách lỗi; có thể là error tool response hoặc exception cho caller |
+| Model does not request a tool | No tool call in assistant response | No |
+| Model requests a tool, `NO_RESULTS` outcome | Callback ran and returned an empty business outcome | Yes |
+| Model requests a tool, callback returns `null` | Callback ran and converter transformed null | Yes |
+| Model requests a tool, callback throws error | Execution failed and exception processor handled it | Depends on error policy; may be error tool response or exception to caller |
 
-Đừng kiểm tra `ChatResponse.hasToolCalls()` để suy ra có dữ liệu hay không. `hasToolCalls()` chỉ cho biết phản hồi của mô hình có yêu cầu thực thi công cụ. Dữ liệu được trả về sau đó nằm trong tool response message và conversation history.
+Do not inspect `ChatResponse.hasToolCalls()` to infer whether data exists. `hasToolCalls()` only indicates that the model's response requested tool execution. The data returned afterward resides in the tool response message and conversation history.
 
-Với `ChatClient`, `ToolCallingAdvisor` thực thi callback, thêm kết quả vào lịch sử rồi gửi lịch sử cho mô hình tiếp tục. Mô hình có thể tạo câu trả lời cuối như “Không tìm thấy sản phẩm nào”. Nếu công cụ dùng `returnDirect = true`, kết quả được trả trực tiếp cho caller và mô hình không diễn giải thêm.
+With `ChatClient`, `ToolCallingAdvisor` executes the callback, appends the result to history, and sends history back to the model to continue. The model can generate a final answer such as "No products were found." If the tool uses `returnDirect = true`, the result is returned directly to the caller and the model does not interpret it further.
 
-## 10. Xử lý lỗi thực thi riêng biệt
+## 10. Handling execution errors separately
 
-Khi tool method ném exception, Spring AI bọc lỗi trong `ToolExecutionException` và chuyển cho `ToolExecutionExceptionProcessor`.
+When a tool method throws an exception, Spring AI wraps the error in `ToolExecutionException` and delegates to `ToolExecutionExceptionProcessor`.
 
-Với cấu hình mặc định:
+Under default configuration:
 
-- Thông điệp của `RuntimeException` được gửi lại cho mô hình dưới dạng tool result để mô hình có thể xử lý hoặc giải thích.
-- Checked exception và `Error` được ném ra caller.
-- Có thể đặt `spring.ai.tools.throw-exception-on-error=true` để yêu cầu lỗi công cụ được ném cho caller xử lý.
+- The message of a `RuntimeException` is sent back to the model as a tool result so the model can handle or explain it.
+- Checked exceptions and `Error`s are thrown to the caller.
+- You can set `spring.ai.tools.throw-exception-on-error=true` to require tool errors to be thrown to the caller for handling.
 
-Ví dụ cấu hình:
+Configuration example:
 
 ```properties
 spring.ai.tools.throw-exception-on-error=true
 ```
 
-Hãy chọn theo hợp đồng ứng dụng. Với câu hỏi “không có sản phẩm phù hợp”, trả `NO_RESULTS` như kết quả thành công. Với database timeout, nên báo lỗi thực thi và để caller xử lý retry hoặc trả thông báo dịch vụ tạm thời không khả dụng.
+Choose based on your application contract. For "no matching products," return `NO_RESULTS` as a successful outcome. For a database timeout, report an execution error and let the caller handle retries or return a service-temporarily-unavailable message.
 
-Không ném `RuntimeException("No product found")` nếu `NOT_FOUND` là tình huống bình thường. Theo cấu hình mặc định, thông điệp RuntimeException có thể được đưa lại mô hình như một kết quả lỗi; mô hình có thể hiểu sai nếu thông điệp không rõ ràng. Nếu cần dùng exception cho lỗi nghiệp vụ, hãy phân loại và làm sạch thông điệp, tránh gửi stack trace, SQL hoặc dữ liệu nhạy cảm.
+Do not throw `RuntimeException("No product found")` if `NOT_FOUND` is a normal scenario. Under default settings, a RuntimeException message can be fed back to the model as an error result; the model may misinterpret unclear messages. If you must use exceptions for business errors, categorize and sanitize messages, avoiding stack traces, SQL, or sensitive data.
 
-Nếu tự triển khai `ToolCallback`, hãy ném `ToolExecutionException` khi callback thất bại để `ToolExecutionExceptionProcessor` xử lý theo cơ chế của Spring AI.
+If implementing `ToolCallback` directly, throw `ToolExecutionException` when the callback fails so `ToolExecutionExceptionProcessor` handles it via Spring AI's mechanism.
 
-## 11. Tùy chỉnh `ToolCallResultConverter`
+## 11. Customizing `ToolCallResultConverter`
 
-DTO có trạng thái thường là lựa chọn đầu tiên. Chỉ tạo converter riêng khi nhiều tool cần cùng một quy tắc serialize, cần chuẩn hóa output hoặc phải loại bỏ trường không được gửi cho mô hình.
+A status-bearing DTO is usually the first choice. Create a custom converter only when multiple tools share the same serialization rule, need output normalization, or must strip fields that must not reach the model.
 
-Ví dụ converter biến `null` thành một JSON envelope cụ thể:
+Example converter turning `null` into a specific JSON envelope:
 
 ```java
 import java.lang.reflect.Type;
@@ -352,7 +352,7 @@ public class NullAsNoDataConverter implements ToolCallResultConverter {
     public String convert(@Nullable Object result, @Nullable Type returnType) {
         if (result == null) {
             return """
-                {"status":"NO_DATA","found":false,"message":"Không có dữ liệu phù hợp."}
+                {"status":"NO_DATA","found":false,"message":"No matching data found."}
                 """;
         }
 
@@ -361,11 +361,11 @@ public class NullAsNoDataConverter implements ToolCallResultConverter {
 }
 ```
 
-Có thể gắn converter vào phương thức:
+You can attach the converter to a method:
 
 ```java
 @Tool(
-    description = "Tra cứu hồ sơ theo mã",
+    description = "Look up profile by ID",
     resultConverter = NullAsNoDataConverter.class
 )
 public CustomerProfile findProfile(String customerId) {
@@ -373,60 +373,60 @@ public CustomerProfile findProfile(String customerId) {
 }
 ```
 
-Converter ở ví dụ cần có constructor không tham số để framework khởi tạo theo annotation. Nếu converter cần dependency phức tạp, cân nhắc cấu hình callback tường minh hoặc chuyển đổi kết quả ngay trong tool method thay vì cố inject service vào converter.
+The converter in the example needs a no-argument constructor so the framework can instantiate it from the annotation. If the converter needs complex dependencies, consider configuring the callback explicitly or transforming the result directly in the tool method instead of trying to inject services into the converter.
 
-Không nên áp dụng quy tắc “mọi null là NO_DATA” cho toàn hệ thống nếu một số tool dùng null để biểu thị lỗi hoặc trạng thái khác. Chỉ dùng converter như vậy khi hợp đồng của tất cả tool gắn converter thống nhất và đã được kiểm thử. Nếu không, chuyển đổi null thành DTO ở từng tool sẽ rõ ràng hơn.
+Do not apply a "treat every null as NO_DATA" rule globally if some tools use null to signal errors or other states. Use such a converter only when every tool attached to it shares a tested, consistent contract. Otherwise, converting null to a DTO in each tool is clearer.
 
-## 12. `returnDirect` với kết quả rỗng
+## 12. `returnDirect` with empty results
 
-Mặc định, tool result được gửi lại mô hình để mô hình diễn giải và tiếp tục hội thoại. Khi `returnDirect = true`, kết quả đi thẳng tới caller mà không được mô hình xử lý thêm.
+By default, the tool result is sent back to the model for interpretation and conversation continuation. When `returnDirect = true`, the result goes straight to the caller without further model processing.
 
-Với công cụ trả `NO_RESULTS`, hãy quyết định caller muốn nhận gì:
+For a tool returning `NO_RESULTS`, decide what the caller expects:
 
-- Nếu caller là một API backend, JSON envelope `NO_RESULTS` có thể là hợp đồng phù hợp.
-- Nếu caller là giao diện người dùng, có thể cần lớp application service chuyển DTO thành thông báo dễ đọc.
-- Nếu muốn mô hình giải thích kết quả và gợi ý từ khóa khác, để `returnDirect = false`.
+- If the caller is a backend API, the `NO_RESULTS` JSON envelope may be the right contract.
+- If the caller is a user interface, an application service layer may be needed to translate the DTO into a readable message.
+- If you want the model to explain the outcome and suggest alternative keywords, leave `returnDirect = false`.
 
-Nếu mô hình yêu cầu nhiều tool call trong một lượt, `returnDirect` chỉ được áp dụng khi tất cả công cụ trong batch đều đặt `returnDirect = true`. Nếu có ít nhất một công cụ không bật cờ, kết quả được đưa lại mô hình.
+If the model requests multiple tool calls in one turn, `returnDirect` is applied only if every tool in the batch sets `returnDirect = true`. If at least one tool does not have the flag enabled, results are returned to the model.
 
-Không bật `returnDirect` chỉ vì kết quả rỗng. Một kết quả không có dữ liệu vẫn có thể cần mô hình giải thích phạm vi tìm kiếm hoặc hỏi người dùng bổ sung thông tin.
+Do not enable `returnDirect` merely because the result is empty. A no-data result may still need the model to explain the search scope or ask the user for additional details.
 
-## 13. Hướng dẫn mô hình diễn giải no-data
+## 13. Guiding the model to interpret no-data
 
-Kết quả cấu trúc giúp mô hình biết trạng thái, nhưng system prompt vẫn nên quy định cách phản hồi:
+Structured results tell the model the status, yet the system prompt should still specify how to respond:
 
 ```text
-Khi tool result có status = NOT_FOUND hoặc NO_RESULTS:
-- Nói rõ hệ thống không tìm thấy dữ liệu phù hợp.
-- Không suy đoán hoặc tự tạo bản ghi thay thế.
-- Không nói rằng hệ thống gặp lỗi nếu tool không báo lỗi.
-- Chỉ đề xuất bước tiếp theo nếu có dữ liệu hỗ trợ, ví dụ hỏi lại mã SKU.
+When the tool result has status = NOT_FOUND or NO_RESULTS:
+- Clearly state that the system found no matching data.
+- Do not guess or fabricate replacement records.
+- Do not claim the system encountered an error if the tool did not report an error.
+- Suggest a next step only when supported by context, such as asking for the SKU again.
 
-Khi tool result có status = ERROR hoặc callback báo lỗi:
-- Không trình bày lỗi kỹ thuật như một kết quả nghiệp vụ.
-- Nói rằng chưa thể xác minh dữ liệu nếu thao tác tra cứu thất bại.
+When the tool result has status = ERROR or the callback reports an error:
+- Do not present a technical failure as a business outcome.
+- State that the data could not be verified because the lookup failed.
 ```
 
-System prompt hỗ trợ cách diễn đạt. Quyền truy cập, tính đúng đắn và trạng thái thực tế phải được bảo đảm bởi service và DTO, không dựa vào lời nhắc mô hình.
+The system prompt guides phrasing. Access control, correctness, and true state must be guaranteed by services and DTOs, not by prompting instructions alone.
 
-## 14. Kiểm thử các dạng kết quả
+## 14. Testing result shapes
 
-Nên kiểm thử cả giá trị Java trước chuyển đổi và chuỗi kết quả sau chuyển đổi.
+Test both the Java value before conversion and the resulting string after conversion.
 
-| Trường hợp | Assertion cần có |
+| Case | Required assertion |
 |---|---|
-| Service tìm thấy một bản ghi | `status = FOUND`, `found = true`, payload có bản ghi |
-| Service không tìm thấy bản ghi | `status = NOT_FOUND`, `found = false`, không có object sản phẩm |
-| Search không có kết quả | `status = NO_RESULTS`, `count = 0`, `items = []` |
-| Service trả null ngoài dự kiến | Adapter chuyển thành trạng thái rõ nghĩa hoặc test phát hiện null không hợp lệ |
-| Chuỗi rỗng là dữ liệu hợp lệ | Output vẫn phân biệt được với `NOT_FOUND` |
-| Collection rỗng | JSON output là `[]` hoặc envelope có `items: []` |
-| Tool method trả void | Kiểm tra payload thực tế theo converter/phiên bản; không dựa vào giả định chuỗi rỗng |
-| Database timeout | Lỗi được chuyển qua exception processor hoặc ném ra caller theo cấu hình |
-| Converter tùy chỉnh nhận null | Kết quả đúng schema JSON đã quy định |
-| `returnDirect = true` | Caller nhận payload trực tiếp; không có lượt mô hình diễn giải tiếp |
+| Service finds a record | `status = FOUND`, `found = true`, payload has the record |
+| Service finds no record | `status = NOT_FOUND`, `found = false`, no product object |
+| Search yields no results | `status = NO_RESULTS`, `count = 0`, `items = []` |
+| Service unexpectedly returns null | Adapter turns it into a clear status or test catches invalid null |
+| Empty string is valid data | Output remains distinguishable from `NOT_FOUND` |
+| Empty collection | JSON output is `[]` or envelope has `items: []` |
+| Tool method returns void | Verify actual payload per converter/version; do not rely on empty-string assumptions |
+| Database timeout | Error routed via exception processor or thrown to caller per config |
+| Custom converter receives null | Result matches the defined JSON schema |
+| `returnDirect = true` | Caller receives payload directly; no follow-up model interpretation turn |
 
-Ví dụ unit test cho kết quả không tìm thấy:
+Example unit test for a not-found result:
 
 ```java
 @Test
@@ -438,11 +438,11 @@ void returnsNotFoundWhenSkuDoesNotExist() {
     assertThat(result.status()).isEqualTo("NOT_FOUND");
     assertThat(result.found()).isFalse();
     assertThat(result.product()).isNull();
-    assertThat(result.message()).contains("Không tìm thấy");
+    assertThat(result.message()).contains("No product found");
 }
 ```
 
-Và kiểm thử payload tool callback sau khi chuyển đổi:
+And testing the converted tool callback payload:
 
 ```java
 @Test
@@ -459,40 +459,40 @@ void callbackSerializesNoResultsEnvelope() {
               "query": "camera-x99",
               "count": 0,
               "items": [],
-              "message": "Không có sản phẩm phù hợp với từ khóa."
+              "message": "No products matched the keyword."
             }
             """);
 }
 ```
 
-Ở mức tích hợp với `ChatClient`, dùng model giả để xác nhận tool response có đúng tool call ID và nội dung được gửi lại cho mô hình. Kiểm tra mô hình nhận `NO_RESULTS` và tạo câu trả lời không bịa ra sản phẩm.
+At the integration level with `ChatClient`, use a mock model to verify the tool response carries the right tool call ID and content sent back to the model. Verify that the model receives `NO_RESULTS` and produces an answer without fabricating products.
 
-## 15. Lỗi thường gặp
+## 15. Common pitfalls
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Remedy |
 |---|---|---|
-| Mô hình nói “đã tìm thấy” dù danh sách rỗng | Tool trả `[]` mà không có trạng thái rõ nghĩa | Trả envelope `NO_RESULTS` và `count = 0` |
-| Mô hình không hiểu kết quả `null` | Null không diễn tả lý do không có object | Chuyển null thành `NOT_FOUND` hoặc `NO_DATA` ở adapter |
-| Không phân biệt được chuỗi rỗng và không tìm thấy | Dùng `""` cho cả hai trường hợp | Dùng DTO có status riêng |
-| Database timeout bị diễn giải thành không có bản ghi | Catch exception rồi trả danh sách rỗng | Tách lỗi hạ tầng khỏi kết quả nghiệp vụ |
-| Tool trả `Optional` và lỗi serialize | `Optional` không được hỗ trợ cho method tool | Trả DTO hoặc giá trị nullable theo hợp đồng |
-| Caller không nhận được payload trực tiếp | `returnDirect` chưa bật hoặc không phải tất cả tool trong batch đều bật | Kiểm tra metadata của từng callback |
-| Converter trả JSON sai định dạng | Converter tùy chỉnh tạo chuỗi không hợp lệ | Parse và kiểm thử JSON trước khi gửi cho mô hình |
-| Log chứa dữ liệu nội bộ | Ghi nguyên arguments hoặc result vào span/log | Che dữ liệu và chỉ ghi trường cần thiết |
+| Model claims "found" despite an empty list | Tool returned `[]` without an explicit status | Return a `NO_RESULTS` envelope and `count = 0` |
+| Model misunderstands `null` result | Null does not explain why there is no object | Convert null to `NOT_FOUND` or `NO_DATA` in the adapter |
+| Cannot distinguish empty string from not found | Used `""` for both cases | Use a DTO with an explicit status |
+| Database timeout interpreted as no records | Caught exception and returned an empty list | Separate infrastructure errors from business outcomes |
+| Tool returns `Optional` and fails serialization | `Optional` is unsupported for method tools | Return a DTO or nullable value per contract |
+| Caller does not receive payload directly | `returnDirect` is off or not all tools in batch enable it | Check metadata on every callback |
+| Converter returns malformed JSON | Custom converter built an invalid string | Parse and test JSON before sending to the model |
+| Logs contain internal data | Logged raw arguments or results into spans/logs | Mask data and log only necessary fields |
 
-## 16. Ghi nhớ
+## 16. Takeaways
 
-- `null`, `""`, `[]`, `{}` và `void` là các dạng khác nhau; không dùng chúng thay thế tùy tiện.
-- `ToolCallResultConverter` biến giá trị Java thành chuỗi tool response. Mặc định Spring AI dùng Jackson để serialize kết quả.
-- Không tìm thấy dữ liệu là kết quả nghiệp vụ bình thường nếu truy vấn đã chạy thành công; database timeout hoặc lỗi quyền là lỗi thực thi.
-- DTO có `status`, `found`, `count`, `items` và `message` giúp mô hình diễn giải kết quả không mơ hồ.
-- Với method tool, tránh `Optional`; dùng `@Nullable` hoặc `@ToolParam(required = false)` cho input tùy chọn.
-- `ToolExecutionExceptionProcessor` xử lý lỗi callback; lỗi không được ngụy trang thành kết quả rỗng.
-- `returnDirect` quyết định kết quả đi thẳng tới caller hay quay lại mô hình; hãy chọn theo hợp đồng đầu ra.
+- `null`, `""`, `[]`, `{}`, and `void` are distinct shapes; do not use them interchangeably.
+- `ToolCallResultConverter` turns Java values into tool response strings. By default Spring AI uses Jackson to serialize results.
+- Finding no data is a normal business outcome if the query succeeded; database timeouts or permission errors are execution failures.
+- DTOs with `status`, `found`, `count`, `items`, and `message` help the model interpret results unambiguously.
+- For method tools, avoid `Optional`; use `@Nullable` or `@ToolParam(required = false)` for optional inputs.
+- `ToolExecutionExceptionProcessor` handles callback errors; errors must not be disguised as empty results.
+- `returnDirect` decides whether the result goes directly to the caller or back to the model; choose based on the output contract.
 
-Khi một công cụ không tìm thấy dữ liệu, hãy trả kết quả có trạng thái rõ ràng và giữ lỗi thực thi ở một nhánh riêng. Chuyển đổi giá trị Java thành payload ổn định, kiểm thử chuỗi thực tế mà mô hình nhận được và hướng dẫn mô hình nói rõ khi không có dữ liệu. Nhờ đó, “không tìm thấy” không bị nhầm với “hệ thống không hoạt động” hoặc một câu trả lời được suy đoán.
+When a tool finds no data, return a result with an explicit status and keep execution errors on a separate path. Convert Java values into stable payloads, test the actual string the model receives, and instruct the model to state clearly when no data is present. That prevents "not found" from being mistaken for "system is down" or a hallucinated answer.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI 2.1.0 — Tool Calling](https://docs.spring.io/spring-ai/reference/2.1/api/tools.html)
 - [Spring AI 2.1.0 — Tool Specification Reference](https://docs.spring.io/spring-ai/reference/2.1/tools/reference.html)

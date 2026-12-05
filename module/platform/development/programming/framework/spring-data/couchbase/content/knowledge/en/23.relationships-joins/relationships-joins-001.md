@@ -1,32 +1,32 @@
-# Nhúng tài liệu, tham chiếu khóa và phi chuẩn hóa theo nhu cầu trong Spring Data Couchbase
+# Embedding Documents, Key References, and On-Demand Denormalization in Spring Data Couchbase
 
-Trong cơ sở dữ liệu quan hệ, nhóm phát triển thường bắt đầu từ bảng, khóa ngoại và `JOIN`. Với Couchbase, điểm khởi đầu phù hợp hơn là **mẫu truy cập dữ liệu**: ứng dụng cần lấy những gì cùng lúc, đối tượng nào được cập nhật độc lập, số lượng phần tử liên quan có thể tăng đến đâu, và khi dữ liệu thay đổi thì cần nhất quán đến mức nào.
+In relational databases, development teams typically start with tables, foreign keys, and `JOIN`. With Couchbase, a more suitable starting point is **data access patterns**: what the application needs to fetch together, which objects are updated independently, how large the number of related elements can grow, and how consistent the data needs to be when changes occur.
 
-Ba kỹ thuật quan trọng để biểu diễn quan hệ giữa các thực thể trong Couchbase là:
+Three key techniques for representing relationships between entities in Couchbase are:
 
-1. **Nhúng (embedding):** đặt object hoặc mảng con ngay trong document cha, để có thể đọc hoặc thay đổi như một đơn vị dữ liệu.
-2. **Tham chiếu bằng khóa (key reference):** lưu document ID của thực thể liên quan, truy cập nó bằng KV API hoặc kết hợp dữ liệu qua SQL++ khi cần.
-3. **Phi chuẩn hóa có chủ đích (denormalization):** lưu thêm một phần thông tin từ thực thể khác để tối ưu truy vấn hoặc bảo tồn bản chụp lịch sử, kèm chính sách xử lý khi dữ liệu nguồn thay đổi.
+1. **Embedding:** placing nested objects or arrays directly inside the parent document so they can be read or modified as a single unit of data.
+2. **Key referencing:** storing the document ID of the related entity, accessing it via the KV API or combining data via SQL++ when needed.
+3. **Intentional denormalization:** storing a subset of fields from another entity to optimize queries or preserve a historical snapshot, accompanied by a policy for handling changes in the source data.
 
-Không có lựa chọn nào tốt nhất cho tất cả quan hệ. Nhúng mọi thứ có thể tạo document quá lớn và điểm ghi nóng; tham chiếu mọi thứ có thể khiến ứng dụng phải thực hiện nhiều lượt đọc; sao chép mọi thứ lại dẫn đến khó đồng bộ và sai lệch dữ liệu.
+No single option is best for every relationship. Embedding everything can create oversized documents and write hot spots; referencing everything can force the application to perform many round-trip reads; duplicating everything leads to synchronization overhead and data drift.
 
-Bài thuộc chương **Quan hệ và JOIN** của module **SPRING_DATA_COUCHBASE**. Nội dung gắn với document mapping, repository, `CouchbaseTemplate` và SQL++, thiết kế bucket/scope/collection, secondary index, TTL, CAS, giao dịch và reactive API. Mục tiêu xuyên suốt là **chọn mô hình dữ liệu phù hợp với từng nhu cầu đọc–ghi và yêu cầu vận hành**, thay vì mô phỏng nguyên xi quan hệ trong một hệ quản trị SQL.
+This lesson belongs to the **Relationships and JOINs** chapter of the **SPRING_DATA_COUCHBASE** module. It connects to document mapping, repositories, `CouchbaseTemplate` and SQL++, bucket/scope/collection design, secondary indexes, TTL, CAS, transactions, and the reactive API. The overarching goal is to **choose a data model suited to each read–write pattern and operational requirement**, rather than replicating relational structures verbatim from an SQL DBMS.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích điểm khác biệt giữa nhúng object, tham chiếu document ID và phi chuẩn hóa dữ liệu trong Couchbase.
-2. Chọn cách biểu diễn cho quan hệ một–một, một–nhiều và nhiều–nhiều dựa trên cardinality, vòng đời, tần suất đọc/ghi và chủ sở hữu dữ liệu.
-3. Tổ chức entity Spring Data Couchbase với `@Document`, `@Id`, `@Scope` và `@Collection`; phân biệt một field ID tham chiếu với cơ chế tự động tải quan hệ.
-4. Truy cập quan hệ bằng KV repository, `CouchbaseTemplate` hoặc SQL++ `JOIN ... ON KEYS`; phân biệt `JOIN` với `UNNEST` trên mảng đã nhúng.
-5. Xác định cách lập chỉ mục cho bên lọc, bên tìm kiếm và collection chứa phần tử tách rời.
-6. Thiết kế quy tắc đồng bộ, làm mới snapshot, xóa/TTL, CAS, giao dịch và xử lý quan hệ bị đứt.
-7. Nhận biết khi nào cần chuyển một mảng nhúng lớn thành collection riêng hoặc tạo read model phi chuẩn hóa.
+1. Explain the differences between embedding objects, referencing document IDs, and denormalizing data in Couchbase.
+2. Choose representations for one-to-one, one-to-many, and many-to-many relationships based on cardinality, lifecycle, read/write frequency, and data ownership.
+3. Organize Spring Data Couchbase entities with `@Document`, `@Id`, `@Scope`, and `@Collection`; distinguish a reference ID field from automatic relationship loading.
+4. Access relationships via KV repositories, `CouchbaseTemplate`, or SQL++ `JOIN ... ON KEYS`; distinguish `JOIN` from `UNNEST` on embedded arrays.
+5. Determine how to index the filtering side, lookup side, and collections holding separated elements.
+6. Design rules for synchronization, snapshot refresh, deletion/TTL, CAS, transactions, and handling broken relationships.
+7. Recognize when to move a large embedded array into a separate collection or create a denormalized read model.
 
-## 2. Tình huống nghiệp vụ: khách hàng, đơn hàng, dòng hàng và sản phẩm
+## 2. Business Scenario: Customers, Orders, Order Lines, and Products
 
-Giả sử hệ thống bán hàng lưu trong bucket `commerce`:
+Suppose an e-commerce system stores data in the `commerce` bucket:
 
 ```text
 commerce
@@ -36,19 +36,19 @@ commerce
 │   └── collection products
 └── scope sales
     ├── collection orders
-    ├── collection order_lines   (chỉ khi cần tách dòng hàng)
-    └── collection order_views   (chỉ khi cần read model)
+    ├── collection order_lines   (only when line items need to be split)
+    └── collection order_views   (only when a read model is needed)
 ```
 
-Có ba nhóm dữ liệu với hành vi khác nhau:
+There are three groups of data with different behaviors:
 
-| Dữ liệu | Nhu cầu chính | Đặc tính thay đổi |
+| Data | Primary Need | Change Characteristics |
 | --- | --- | --- |
-| Khách hàng | Xem hồ sơ, email, tên hiển thị và địa chỉ mặc định | Có thể đổi tên/email/địa chỉ |
-| Đơn hàng | Đọc chi tiết, trạng thái, giá thanh toán, địa chỉ nhận hàng tại thời điểm mua | Trạng thái thay đổi; giá đã chốt phải có ý nghĩa lịch sử |
-| Sản phẩm | Tra cứu tồn tại, giá hiện tại, mô tả và catalog | Giá và tên có thể thay đổi theo thời gian |
+| Customer | View profile, email, display name, and default address | Name/email/address may change |
+| Order | Read details, status, checkout price, shipping address at purchase time | Status changes; locked-in price carries historical meaning |
+| Product | Look up existence, current price, description, and catalog | Price and name may change over time |
 
-Ví dụ document khách hàng, ID `customer::C-42` tại `commerce.crm.customers`:
+Example customer document, ID `customer::C-42` at `commerce.crm.customers`:
 
 ```json
 {
@@ -63,20 +63,20 @@ Ví dụ document khách hàng, ID `customer::C-42` tại `commerce.crm.customer
 }
 ```
 
-Document sản phẩm, ID `product::SKU-42` tại `commerce.catalog.products`:
+Product document, ID `product::SKU-42` at `commerce.catalog.products`:
 
 ```json
 {
   "_class": "product",
   "tenantId": "TENANT-A",
   "sku": "SKU-42",
-  "name": "Binh giu nhiet",
+  "name": "Insulated bottle",
   "currentPrice": 390000,
   "status": "ACTIVE"
 }
 ```
 
-Document đơn hàng, ID `order::1001` tại `commerce.sales.orders`:
+Order document, ID `order::1001` at `commerce.sales.orders`:
 
 ```json
 {
@@ -95,7 +95,7 @@ Document đơn hàng, ID `order::1001` tại `commerce.sales.orders`:
     {
       "lineId": "L1",
       "productId": "product::SKU-42",
-      "productNameAtPurchase": "Binh giu nhiet",
+      "productNameAtPurchase": "Insulated bottle",
       "unitPriceAtPurchase": 350000,
       "quantity": 2
     }
@@ -105,48 +105,48 @@ Document đơn hàng, ID `order::1001` tại `commerce.sales.orders`:
 }
 ```
 
-Document đơn hàng này cố ý **kết hợp cả ba kỹ thuật**:
+This order document intentionally **combines all three techniques**:
 
-- `shippingAddress` và `items` là dữ liệu **nhúng**, phục vụ đọc đầy đủ đơn hàng và lưu thông tin cần chốt theo đơn.
-- `customerId` và `productId` là **document ID tham chiếu**, dùng khi cần hồ sơ khách hàng hoặc sản phẩm hiện tại.
-- `customerNameAtPurchase`, `productNameAtPurchase` và `unitPriceAtPurchase` là dữ liệu **phi chuẩn hóa dạng snapshot**, không nhằm luôn khớp giá trị catalog hiện tại.
+- `shippingAddress` and `items` are **embedded** data, serving full order reads and storing information that must be locked in per order.
+- `customerId` and `productId` are **referenced document IDs**, used when the current customer or product profile is needed.
+- `customerNameAtPurchase`, `productNameAtPurchase`, and `unitPriceAtPurchase` are **snapshot denormalized** data, not intended to always match current catalog values.
 
-Đây là một mô hình minh họa, không phải schema bắt buộc. Việc document ID có tiền tố chỉ là quy ước để dễ định danh; cần đảm bảo ID không va chạm và có phạm vi tenant rõ ràng trong kiến trúc thật.
+This is an illustrative model, not a mandatory schema. Prefixing document IDs is merely a convention for readability; you must ensure IDs do not collide and have clear tenant scoping in a real architecture.
 
-## 3. Chọn mô hình từ câu hỏi truy cập dữ liệu
+## 3. Choosing a Model from Data Access Questions
 
-### 3.1. Bốn trục quyết định
+### 3.1. Four Decision Axes
 
-Trước khi viết Java entity, hãy trả lời:
+Before writing Java entities, answer:
 
-| Câu hỏi | Khi thiên về nhúng | Khi thiên về tham chiếu |
+| Question | Favors Embedding | Favors Referencing |
 | --- | --- | --- |
-| **Đọc cùng nhau?** | Phần con gần như luôn được trả cùng cha | Phần con thường được truy cập riêng |
-| **Vòng đời?** | Phần con thuộc về cha và thường bị xóa cùng cha | Thực thể có vòng đời/owner độc lập |
-| **Quy mô?** | Số phần tử nhỏ, có giới hạn rõ ràng | Số phần tử lớn hoặc tăng không giới hạn |
-| **Cập nhật?** | Thay đổi cùng cha, ít tranh chấp ghi | Cập nhật độc lập/tần suất cao |
+| **Read together?** | Child data is almost always returned with the parent | Child data is frequently accessed separately |
+| **Lifecycle?** | Child belongs to the parent and is usually deleted with it | Entity has an independent lifecycle/owner |
+| **Scale?** | Small number of elements with a clear upper bound | Large or unbounded number of elements |
+| **Updates?** | Changes together with the parent, low write contention | Independent or high-frequency updates |
 
-Thêm trục thứ năm: **ý nghĩa lịch sử và độ mới**. Một field cần giữ nguyên tại thời điểm tạo đơn nên có thể phải được sao chép vào đơn hàng; một thông tin cần luôn mới, như trạng thái tài khoản hiện tại, nên có nguồn dữ liệu được định danh rõ và chiến lược lấy/đồng bộ phù hợp.
+Add a fifth axis: **historical meaning and freshness**. A field that must remain fixed at order creation time may need to be copied into the order; information that must always be current, such as present account status, should have a clearly designated source of truth and an appropriate fetch/sync strategy.
 
-### 3.2. Bảng lựa chọn nhanh
+### 3.2. Quick Selection Table
 
-| Bài toán | Lựa chọn khởi đầu hợp lý | Vì sao |
+| Problem | Reasonable Starting Choice | Why |
 | --- | --- | --- |
-| Địa chỉ giao hàng được chốt theo đơn | Nhúng snapshot vào order | Thuộc lịch sử đơn và đọc cùng đơn |
-| Vài dòng hàng trong một đơn có giới hạn | Nhúng mảng `items` | Đọc/ghi một aggregate nhỏ |
-| Hồ sơ khách hàng dùng lại ở nhiều đơn | Tham chiếu bằng `customerId` | Khách hàng có vòng đời và quyền cập nhật riêng |
-| Giá và tên sản phẩm tại thời điểm mua | Nhúng snapshot giá/tên, đồng thời giữ `productId` | Không làm hóa đơn cũ đổi khi catalog thay đổi |
-| 100.000 sự kiện của một đơn | Collection sự kiện riêng, tham chiếu `orderId` | Cardinality lớn, ghi và phân trang độc lập |
-| Danh sách dashboard cần tên khách hàng rất thường xuyên | Read model phi chuẩn hóa có hợp đồng độ mới | Tránh join lặp lại, nhưng phải duy trì bản sao |
-| Danh sách đơn hàng theo ID cụ thể | KV `findById` | Không cần query index chỉ để tra ID |
+| Shipping address locked in per order | Embed snapshot into order | Part of order history and read with the order |
+| A few bounded line items in an order | Embed `items` array | Read/write a small aggregate |
+| Customer profile reused across many orders | Reference via `customerId` | Customer has its own lifecycle and update ownership |
+| Product price and name at purchase time | Embed price/name snapshot while keeping `productId` | Prevents old invoices from changing when catalog updates |
+| 100,000 events for a single order | Separate events collection, referencing `orderId` | High cardinality, independent writes and pagination |
+| Dashboard list frequently needing customer names | Denormalized read model with a freshness contract | Avoids repeated joins, though copies must be maintained |
+| Fetching an order by a known ID | KV `findById` | No query index needed just to look up an ID |
 
-Đây là điểm xuất phát để thiết kế. Nếu workload hay yêu cầu nhất quán khác đi, lựa chọn có thể thay đổi.
+This is a design starting point. If the workload or consistency requirements differ, the choice may change.
 
-## 4. Nhúng object và mảng: coi đơn hàng là một aggregate
+## 4. Embedding Objects and Arrays: Treating the Order as an Aggregate
 
-### 4.1. Đọc một document lấy đủ thông tin của aggregate
+### 4.1. Reading One Document Fetches the Entire Aggregate
 
-Với `shippingAddress` và `items` nằm trong đơn hàng:
+With `shippingAddress` and `items` stored inside the order:
 
 ```sql
 SELECT META(o).id AS orderId,
@@ -158,15 +158,15 @@ FROM `commerce`.`sales`.`orders` AS o
 USE KEYS "order::1001";
 ```
 
-Hoặc dùng repository `findById("order::1001")` theo KV. Khi biết ID, KV thường là đường truy cập trực tiếp; không cần secondary index của Query Service cho thao tác này.
+Or use repository `findById("order::1001")` over KV. When the ID is known, KV is usually the direct access path; no Query Service secondary index is required for this operation.
 
-Một document thể hiện các dữ liệu được quản lý cùng nhau. Khi ứng dụng thay đổi toàn bộ document như một KV mutation thành công, không có tình huống chỉ cập nhật được một nửa nội dung của chính mutation đó. Tuy nhiên, việc kiểm soát xung đột ghi vẫn quan trọng khi nhiều request cùng cập nhật mảng `items` hoặc `status`.
+A single document represents data managed together. When the application updates the entire document as a single successful KV mutation, there is no case where only half of that mutation is applied. However, write-conflict control remains important when multiple requests concurrently update the `items` array or `status`.
 
-### 4.2. Vì sao địa chỉ giao hàng nên nhúng?
+### 4.2. Why Should the Shipping Address Be Embedded?
 
-Địa chỉ mặc định của khách hàng có thể thay đổi, nhưng địa chỉ đã được dùng để giao đơn ngày 20/11 phải giữ lại để tra cứu vận chuyển, đối soát và khiếu nại. Nếu chỉ lưu `customerId` rồi luôn đọc `defaultAddress` hiện tại, hệ thống có thể hiển thị **địa chỉ mới cho một đơn cũ**.
+A customer's default address can change, but the address used to deliver an order on Nov 20 must be retained for shipping lookup, reconciliation, and disputes. If you only store `customerId` and always read the current `defaultAddress`, the system might display **the new address on an old order**.
 
-Do đó:
+Therefore:
 
 ```json
 {
@@ -179,24 +179,24 @@ Do đó:
 }
 ```
 
-là một lựa chọn có ý nghĩa nghiệp vụ: `shippingAddress` là **snapshot của đơn**, không phải bản copy phải đồng bộ liên tục với hồ sơ khách hàng.
+is a choice with business meaning: `shippingAddress` is an **order snapshot**, not a copy that must stay continuously synchronized with the customer profile.
 
-### 4.3. Vì sao mảng dòng hàng vừa tốt vừa nguy hiểm?
+### 4.3. Why Are Line Item Arrays Both Useful and Risky?
 
-Nhúng `items` phù hợp khi:
+Embedding `items` works well when:
 
-- Số dòng hàng tối đa có thể quản lý được.
-- Dòng hàng gắn chặt với đơn và thường được đọc cùng đơn.
-- Phần lớn thay đổi dòng hàng diễn ra trong cùng luồng cập nhật đơn.
-- Không cần thường xuyên phân trang từng dòng hàng qua nhiều request.
+- The maximum number of line items is manageable.
+- Line items are tightly bound to the order and are typically read with the order.
+- Most line item changes happen within the same order update flow.
+- There is no frequent need to paginate individual line items across requests.
 
-Nhưng hãy cẩn trọng khi `items` tăng không giới hạn, nhiều tác nhân cùng sửa các phần tử khác nhau hoặc cần đọc từng item độc lập. Một thay đổi trong mảng lớn có thể dẫn đến nhiều dữ liệu phải xử lý hơn, tăng kích thước document và làm khó xử lý xung đột cập nhật.
+However, be cautious when `items` grows unbounded, multiple actors concurrently edit different elements, or individual items need to be read independently. A change in a large array can mean processing more data, increasing document size, and making update conflicts harder to resolve.
 
-Couchbase có các giới hạn về kích thước document theo phiên bản/cấu hình. Không dựa vào việc “hiện tại mới có 10 item” nếu nghiệp vụ có thể cho phép hàng trăm nghìn item trong tương lai.
+Couchbase enforces document size limits depending on version and configuration. Do not rely on "there are only 10 items right now" if the business could allow hundreds of thousands of items in the future.
 
-### 4.4. Khi query bên trong mảng, đó không phải `JOIN` giữa hai collection
+### 4.4. Querying Inside an Array Is Not a `JOIN` Between Two Collections
 
-Tìm đơn có SKU:
+Find orders containing a SKU:
 
 ```sql
 SELECT META(o).id AS orderId, o.status
@@ -207,7 +207,7 @@ WHERE o.tenantId = "TENANT-A"
       END;
 ```
 
-Nếu cần một hàng kết quả cho mỗi dòng hàng, dùng `UNNEST`:
+If you need one result row per line item, use `UNNEST`:
 
 ```sql
 SELECT META(o).id AS orderId,
@@ -220,13 +220,13 @@ WHERE o.tenantId = "TENANT-A"
   AND i.productId = "product::SKU-42";
 ```
 
-`ANY` trả **document cha nào thỏa**; `UNNEST` mở rộng phần tử mảng thành những **hàng riêng**. Hai phép có ngữ nghĩa và cardinality khác nhau. `UNNEST` không yêu cầu tạo một collection `items` riêng: dữ liệu vốn nằm trong JSON của order.
+`ANY` returns **matching parent documents**; `UNNEST` expands array elements into **separate rows**. The two operations have different semantics and cardinality. `UNNEST` does not require creating a separate `items` collection: the data already resides inside the order JSON.
 
-## 5. Tham chiếu document ID: khi dữ liệu có vòng đời độc lập
+## 5. Document ID References: When Data Has an Independent Lifecycle
 
-### 5.1. Lưu ID, không lưu toàn bộ khách hàng trong mọi đơn
+### 5.1. Store the ID, Not the Entire Customer in Every Order
 
-Order chỉ giữ:
+The order keeps only:
 
 ```json
 {
@@ -236,62 +236,62 @@ Order chỉ giữ:
 }
 ```
 
-Customer được lưu độc lập ở `commerce.crm.customers`. Nhờ vậy, khi email khách hàng thay đổi, không cần sửa email trên hàng nghìn order nếu order không chủ đích lưu email lịch sử.
+The customer is stored independently in `commerce.crm.customers`. Thus, when a customer's email changes, you do not need to update the email across thousands of orders unless the order intentionally stores a historical email.
 
-**ID tham chiếu không phải foreign key tự kiểm tra.** Một document order có thể chứa `customerId` không tồn tại, đã bị xóa, hoặc thuộc tenant khác nếu ứng dụng không kiểm soát. Couchbase không tự áp đặt ràng buộc khóa ngoại kiểu SQL chỉ vì có chuỗi `customerId`.
+**A reference ID is not a self-enforced foreign key.** An order document can contain a `customerId` that does not exist, has been deleted, or belongs to another tenant if the application does not enforce it. Couchbase does not automatically enforce SQL-style foreign key constraints simply because a `customerId` string exists.
 
-### 5.2. Dùng KV lookup nếu đã biết ID của cả hai bên
+### 5.2. Use KV Lookups When Both IDs Are Known
 
-Một luồng lấy chi tiết đơn và tên khách hàng:
+A flow that fetches order details and the customer name:
 
 ```text
-GET order::1001 từ sales.orders
+GET order::1001 from sales.orders
     |
     +-- customerId = customer::C-42
            |
-           +-- GET customer::C-42 từ crm.customers
+           +-- GET customer::C-42 from crm.customers
     |
-    +-- kết hợp kết quả trong service
+    +-- combine results in service
 ```
 
-Đây có thể là hai lượt KV read từ hai collection. Với một màn hình chi tiết, chi phí đơn giản và dễ kiểm soát. Nếu trang list có 100 order của 100 khách hàng, thực hiện một KV read độc lập cho mỗi hàng có thể dẫn đến **N+1 reads** ở tầng service. Khi đó cần xem xét bulk fetch, SQL++ join hoặc read model.
+This can be two KV reads from two collections. For a detail screen, the cost is simple and predictable. If a list page displays 100 orders from 100 customers, issuing an independent KV read per row can cause **N+1 reads** in the service layer. In that case, consider bulk fetching, a SQL++ join, or a read model.
 
-### 5.3. Đừng coi quan hệ là association tự tải giống ORM
+### 5.3. Do Not Treat References Like ORM Auto-Loaded Associations
 
-Một field Java:
+A Java field:
 
 ```java
 private String customerId;
 ```
 
-là **giá trị ID**. Nó không tự biến thành navigation property có lazy loading, cascade save/delete hay foreign-key constraint như một mô hình JPA/Hibernate. Các cơ chế hỗ trợ association cụ thể phụ thuộc phiên bản/thư viện, nhưng thiết kế an toàn ở đây là **ứng dụng chủ động quyết định khi nào lấy customer và xử lý kết quả không tồn tại**.
+is **an ID value**. It does not automatically become a navigation property with lazy loading, cascade save/delete, or foreign-key constraints like a JPA/Hibernate model. Specific association helpers depend on the version/library, but the safe baseline design here is that **the application explicitly decides when to fetch the customer and how to handle missing results**.
 
-Nếu dùng một API/thư viện có tính năng ánh xạ tham chiếu riêng, vẫn phải đánh giá cách nó sinh truy vấn, độ trễ và vòng đời dữ liệu; không giả định phép JOIN được thực hiện hoàn toàn miễn phí.
+If you use an API/library with dedicated reference-mapping features, you must still evaluate how it generates queries, its latency, and its data lifecycle; never assume a JOIN comes for free.
 
-## 6. Phi chuẩn hóa có chủ đích: cache đọc hay snapshot nghiệp vụ?
+## 6. Intentional Denormalization: Read Cache or Business Snapshot?
 
-Hai kiểu sao chép nhìn giống nhau trong JSON nhưng cần chính sách cập nhật khác nhau.
+Two kinds of duplication look similar in JSON but require different update policies.
 
-### 6.1. Snapshot bất biến theo sự kiện nghiệp vụ
+### 6.1. Immutable Snapshot Tied to a Business Event
 
-Khi khách mua sản phẩm có giá 350.000 VND, catalog có thể tăng giá ngày hôm sau lên 390.000 VND. Nếu đơn hàng chỉ tham chiếu `productId` rồi luôn lấy `currentPrice` từ catalog, hóa đơn cũ sẽ tính sai.
+When a customer buys a product priced at 350,000 VND, the catalog might raise the price to 390,000 VND the next day. If the order only referenced `productId` and always read `currentPrice` from the catalog, old invoices would be calculated incorrectly.
 
-Do đó, dòng hàng nên lưu:
+Therefore, the line item should store:
 
 ```json
 {
   "productId": "product::SKU-42",
-  "productNameAtPurchase": "Binh giu nhiet",
+  "productNameAtPurchase": "Insulated bottle",
   "unitPriceAtPurchase": 350000,
   "quantity": 2
 }
 ```
 
-`productId` cho phép truy cập catalog hiện tại, còn `unitPriceAtPurchase` và `productNameAtPurchase` bảo tồn thông tin của giao dịch. Nếu chính sách nghiệp vụ cho phép điều chỉnh hóa đơn, đó phải là một sự kiện/luồng thay đổi được quản lý rõ, không phải tự đồng bộ snapshot khi giá sản phẩm đổi.
+`productId` provides access to the current catalog item, while `unitPriceAtPurchase` and `productNameAtPurchase` preserve transaction details. If business policy allows invoice adjustments, that must be an explicitly managed event/workflow, not an automatic snapshot sync whenever catalog prices change.
 
-### 6.2. Bản sao để tăng tốc đọc, cần quy tắc làm mới
+### 6.2. Duplicated Copy to Speed Up Reads Requires a Refresh Rule
 
-Một dashboard thường hiển thị tên khách hàng ngay cạnh order:
+A dashboard often displays the customer name right next to the order:
 
 ```json
 {
@@ -301,47 +301,47 @@ Một dashboard thường hiển thị tên khách hàng ngay cạnh order:
 }
 ```
 
-Đây là **read cache/denormalized field** có thể cần cập nhật khi customer đổi tên. Khác với `customerNameAtPurchase`, field `customerDisplayNameCache` thể hiện tên hiện tại **trong một giới hạn độ trễ được chấp nhận**.
+This is a **read cache/denormalized field** that may need updating when the customer changes their name. Unlike `customerNameAtPurchase`, `customerDisplayNameCache` reflects the current name **within an acceptable staleness window**.
 
-Phải định nghĩa:
+You must define:
 
-- **Nguồn chân lý:** `commerce.crm.customers`.
-- **Đơn vị bản sao:** field nào được copy, field nào không.
-- **Trigger cập nhật:** thay đổi hồ sơ, event, job đồng bộ hoặc on-demand refresh.
-- **Độ trễ chấp nhận:** vài giây, vài phút hay phải nhất quán tức thời?
-- **Chống ghi cũ đè ghi mới:** version, CAS hoặc sequencing sự kiện.
-- **Khả năng sửa sai:** backfill/reconciliation nếu consumer bỏ lỡ sự kiện.
+- **Source of truth:** `commerce.crm.customers`.
+- **Unit of replication:** which fields are copied and which are not.
+- **Update trigger:** profile update, event, sync job, or on-demand refresh.
+- **Acceptable lag:** a few seconds, a few minutes, or immediate consistency?
+- **Stale-overwrite protection:** version, CAS, or event sequencing.
+- **Repair capability:** backfill/reconciliation if a consumer misses events.
 
-Nếu ứng dụng không có khả năng bảo trì bản sao, hãy ưu tiên đọc tham chiếu trực tiếp hoặc giữ một snapshot bất biến có tên field diễn đạt rõ ý nghĩa.
+If the application cannot maintain the duplicated copy, prefer reading the reference directly or keeping an immutable snapshot whose field name clearly communicates its meaning.
 
-### 6.3. Phân biệt hai cột tên ngay từ lúc thiết kế
+### 6.3. Distinguish Both Name Fields at Design Time
 
-| Trường | Ý nghĩa | Có cập nhật khi Customer đổi tên? |
+| Field | Meaning | Updated When Customer Changes Name? |
 | --- | --- | --- |
-| `customerId` | Khóa tham chiếu đến Customer | Thường không; thay khách hàng là nghiệp vụ khác |
-| `customerNameAtPurchase` | Tên chụp tại thời điểm mua | Không, trừ nghiệp vụ điều chỉnh lịch sử có kiểm soát |
-| `customerDisplayNameCache` | Tên hiện tại được sao chép để tối ưu đọc | Có, theo chính sách làm mới |
-| `Customer.displayName` | Nguồn chân lý cho tên hiện tại | Có, khi hồ sơ được sửa |
+| `customerId` | Reference key to Customer | Usually no; changing customers is a different operation |
+| `customerNameAtPurchase` | Name captured at purchase time | No, except under controlled historical adjustment |
+| `customerDisplayNameCache` | Current name copied to optimize reads | Yes, according to the refresh policy |
+| `Customer.displayName` | Source of truth for current name | Yes, whenever the profile is edited |
 
-Sử dụng cùng một tên field `customerName` cho cả snapshot và cache có thể làm chính sách cập nhật mơ hồ. Đặt tên phản ánh **hợp đồng dữ liệu** giúp tránh lỗi nghiệp vụ.
+Using the same field name `customerName` for both a snapshot and a cache makes the update policy ambiguous. Naming fields to reflect the **data contract** helps prevent business bugs.
 
-## 7. Mô hình quan hệ một–một, một–nhiều và nhiều–nhiều
+## 7. Modeling One-to-One, One-to-Many, and Many-to-Many Relationships
 
-### 7.1. Một–một hoặc một–ít
+### 7.1. One-to-One or One-to-Few
 
-Ví dụ hồ sơ thanh toán có một `billingAddress` và một `shippingAddress` cho mỗi đơn. Nếu chúng gắn chặt với đơn, tương đối nhỏ và ít được cập nhật độc lập, nhúng phù hợp.
+For example, a payment record has one `billingAddress` and one `shippingAddress` per order. If they are tightly coupled to the order, relatively small, and rarely updated independently, embedding is appropriate.
 
-Nếu một đối tượng cần phân quyền khác, chứa dữ liệu nhạy cảm hoặc có vòng đời xóa khác (ví dụ hồ sơ xác minh danh tính), cân nhắc collection riêng dù quan hệ chỉ một–một. **Cardinality thấp không tự quyết định phải nhúng.**
+If an object requires different access permissions, contains sensitive data, or has a different deletion lifecycle (e.g., an identity verification record), consider a separate collection even if the relationship is one-to-one. **Low cardinality alone does not dictate embedding.**
 
-### 7.2. Một–nhiều có giới hạn
+### 7.2. Bounded One-to-Many
 
-Order có 1–20 dòng hàng, việc đọc chi tiết gần như luôn cần cả danh sách: nhúng `items` có thể tiết kiệm lượt đọc và đơn giản hóa tính toàn vẹn trong một aggregate.
+An order has 1–20 line items, and reading order details almost always requires the whole list: embedding `items` can save reads and simplify integrity within a single aggregate.
 
-Vẫn cần kiểm tra ngưỡng nghiệp vụ. Nếu sản phẩm cho phép mỗi order có hàng chục nghìn dòng, chiến lược nhúng ban đầu có thể không còn đúng.
+Still, verify business thresholds. If the product allows tens of thousands of lines per order, the initial embedding strategy may no longer hold.
 
-### 7.3. Một–nhiều tăng không giới hạn
+### 7.3. Unbounded One-to-Many
 
-Một order có thể có hàng chục nghìn sự kiện trạng thái/fulfillment sau nhiều năm. Thay vì tăng mãi mảng `events` trong document:
+An order could accumulate tens of thousands of status/fulfillment events over years. Instead of growing an `events` array forever inside the document:
 
 ```json
 {
@@ -351,7 +351,7 @@ Một order có thể có hàng chục nghìn sự kiện trạng thái/fulfillm
 }
 ```
 
-lưu mỗi sự kiện dưới một ID riêng tại `commerce.sales.order_events`. Có thể phân trang và lập index:
+store each event under its own ID in `commerce.sales.order_events`. It can then be paginated and indexed:
 
 ```sql
 CREATE INDEX ix_events_by_order_time
@@ -362,11 +362,11 @@ ON `commerce`.`sales`.`order_events`(
 );
 ```
 
-Tham chiếu `orderId` cho phép truy vấn các sự kiện liên quan mà không phải cập nhật document cha sau mọi lần thêm event.
+Referencing `orderId` lets you query related events without updating the parent document on every appended event.
 
-### 7.4. Nhiều–nhiều
+### 7.4. Many-to-Many
 
-Ví dụ người dùng theo dõi nhiều danh sách yêu thích, một sản phẩm thuộc nhiều danh sách. Nếu số quan hệ lớn hoặc cần thêm metadata như thời điểm theo dõi và vai trò, có thể biểu diễn **document liên kết**:
+For example, users follow multiple wishlists, and a product belongs to multiple wishlists. If the relationship count is large or requires metadata such as follow timestamp and role, you can represent a **link document**:
 
 ```json
 {
@@ -377,9 +377,9 @@ Ví dụ người dùng theo dõi nhiều danh sách yêu thích, một sản ph
 }
 ```
 
-Lưu vào collection `wishlist_items` với document ID ổn định/duy nhất theo quy tắc nghiệp vụ, chẳng hạn được xác định từ cặp `listId`–`productId`. Cần cân nhắc escape/chuẩn hóa ID để tránh va chạm và không làm lộ thông tin nhạy cảm.
+Store it in the `wishlist_items` collection with a deterministic/unique document ID per business rules, such as one derived from the `listId`–`productId` pair. Consider ID escaping/normalization to avoid collisions and avoid exposing sensitive information.
 
-Một index cho chiều “các sản phẩm của danh sách” và một index khác cho chiều “danh sách chứa sản phẩm” có thể cần thiết, nhưng chỉ tạo khi có truy vấn thực:
+One index for "products in a list" and another for "lists containing a product" may be needed, though you should only create them when real queries exist:
 
 ```sql
 CREATE INDEX ix_wishlist_items_by_list
@@ -393,13 +393,13 @@ ON `commerce`.`sales`.`wishlist_items`(
 );
 ```
 
-Index của collection `wishlist_items` không tự lập chỉ mục cho `products` hoặc `orders`.
+Indexes on the `wishlist_items` collection do not automatically index `products` or `orders`.
 
-## 8. Spring Data Couchbase: mapping nhúng và field tham chiếu
+## 8. Spring Data Couchbase: Embedded Mapping and Reference Fields
 
-### 8.1. Entity Order dùng nhúng và reference ID
+### 8.1. Order Entity Using Embedding and Reference IDs
 
-Ví dụ Java:
+Java example:
 
 ```java
 import java.time.Instant;
@@ -431,18 +431,18 @@ public class SalesOrder {
     private List<OrderLine> items;
     private long total;
 
-    // Constructor, getter, setter được lược bỏ.
+    // Constructors, getters, and setters omitted.
 }
 ```
 
-Hai kiểu `ShippingAddress` và `OrderLine` là các lớp giá trị bình thường được mapping vào các field nested của JSON:
+`ShippingAddress` and `OrderLine` are plain value classes mapped into nested JSON fields:
 
 ```java
 public class ShippingAddress {
     private String city;
     private String district;
     private String line1;
-    // Constructor, getter, setter được lược bỏ.
+    // Constructors, getters, and setters omitted.
 }
 
 public class OrderLine {
@@ -451,15 +451,15 @@ public class OrderLine {
     private String productNameAtPurchase;
     private long unitPriceAtPurchase;
     private int quantity;
-    // Constructor, getter, setter được lược bỏ.
+    // Constructors, getters, and setters omitted.
 }
 ```
 
-Ở mô hình này, `OrderLine` **không** là entity Couchbase riêng và không có repository riêng. Spring Data lưu danh sách `items` như các object lồng trong document `SalesOrder`. Khi cần đọc một order theo ID, dữ liệu dòng hàng đã nằm trong cùng JSON.
+In this model, `OrderLine` is **not** a separate Couchbase entity and has no separate repository. Spring Data stores the `items` list as nested objects inside the `SalesOrder` document. When reading an order by ID, the line item data is already inside the same JSON.
 
-`@Version` trên entity Couchbase được Spring Data dùng hỗ trợ optimistic concurrency dựa trên CAS theo cơ chế phiên bản phù hợp; cách lưu/thao tác metadata cần được kiểm tra theo phiên bản Spring Data Couchbase đang dùng. CAS giúp phát hiện việc ghi đè phiên bản cũ, chứ không phải tự động merge mọi thay đổi mảng của hai request cạnh tranh.
+`@Version` on a Couchbase entity is used by Spring Data to support CAS-based optimistic concurrency under the appropriate version mechanism; how metadata is stored and handled should be verified against your Spring Data Couchbase version. CAS detects overwriting a stale version, rather than automatically merging array changes from two concurrent requests.
 
-### 8.2. Entity Customer độc lập
+### 8.2. Independent Customer Entity
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -478,13 +478,13 @@ public class Customer {
     private String tenantId;
     private String displayName;
     private String email;
-    // Constructor, getter, setter được lược bỏ.
+    // Constructors, getters, and setters omitted.
 }
 ```
 
-Bucket `commerce` không được tự suy ra từ hai annotation `@Scope`/`@Collection`; nó phải đến từ cấu hình Couchbase/operations mapping đang hoạt động. Nếu order và customer thuộc bucket khác nhau, cần xác định rõ bucket ở mỗi đường truy cập.
+The `commerce` bucket is not inferred automatically from `@Scope`/`@Collection`; it must come from the active Couchbase/operations mapping configuration. If orders and customers belong to different buckets, the bucket must be specified explicitly on each access path.
 
-### 8.3. Repository chỉ đọc quan hệ khi service yêu cầu
+### 8.3. Repositories Read Relationships Only When the Service Requests Them
 
 ```java
 import org.springframework.data.couchbase.repository.CouchbaseRepository;
@@ -498,7 +498,7 @@ public interface CustomerRepository
 }
 ```
 
-Service có thể lấy hai document bằng ID:
+The service can fetch both documents by ID:
 
 ```java
 import java.util.Optional;
@@ -529,32 +529,32 @@ public class OrderDetailsService {
 }
 ```
 
-Đoạn code dùng các getter được lược bỏ ở entity và Java record (Java 16+). Việc trả `customer = null` là **chính sách minh họa** khi reference không còn hợp lệ hoặc tenant không khớp; API thật có thể chọn lỗi `404`, fallback snapshot hoặc cảnh báo dữ liệu tùy nghiệp vụ.
+This snippet relies on the omitted entity getters and Java records (Java 16+). Returning `customer = null` is an **illustrative policy** when a reference is no longer valid or the tenant does not match; a real API might choose a `404` error, snapshot fallback, or data warning depending on business requirements.
 
-Quan trọng: vì đây là **hai lượt đọc độc lập**, không thể mặc nhiên khẳng định kết quả thể hiện cùng một thời điểm snapshot toàn hệ thống. Nếu cần nhất quán nhiều document theo giao dịch, thiết kế truy cập/transaction riêng theo API Couchbase được hỗ trợ.
+Important: because these are **two independent reads**, you cannot assume the result reflects a single system-wide snapshot timestamp. If multi-document transactional consistency is needed, design dedicated access/transactions using the supported Couchbase APIs.
 
-### 8.4. Với nhiều order, tránh vòng lặp N+1
+### 8.4. For Multiple Orders, Avoid the N+1 Loop
 
-Một cách thường chậm:
+A typically slow pattern:
 
 ```java
 for (SalesOrder order : ordersPage) {
     Customer c = customerRepository
         .findById(order.getCustomerId())
         .orElse(null);
-    // Tạo một dòng của trang danh sách.
+    // Build one row of the list page.
 }
 ```
 
-Nó có thể phát sinh một lượt KV read cho mỗi order. Nếu nhiều order thuộc cùng customer, nên **khử trùng lặp customerId**, lấy dữ liệu theo lô hoặc dùng join/read model phù hợp. `findAllById` và các API bulk/reactive cụ thể cần được sử dụng theo phiên bản; không mặc định một API bulk tương đương một round trip vật lý.
+This can trigger one KV read per order. If multiple orders belong to the same customer, **deduplicate `customerId` values**, fetch in batches, or use an appropriate join/read model. `findAllById` and specific bulk/reactive APIs must be used according to your version; do not assume a bulk API translates to a single physical round trip.
 
-Ngoài tổng số lượt đọc, hãy đo p95 latency, mức đồng thời, timeout, số customer phân biệt và phân bố dữ liệu. Một số trường hợp truy vấn SQL++ join gọn hơn; một số trường hợp KV lookup ít và dữ liệu đã cache lại hiệu quả hơn.
+Beyond total read counts, measure p95 latency, concurrency, timeouts, distinct customer counts, and data distribution. In some cases a SQL++ join query is cleaner; in others, a few KV lookups combined with cached data perform better.
 
-## 9. SQL++ `JOIN ... ON KEYS`: kết hợp hai document đã có khóa
+## 9. SQL++ `JOIN ... ON KEYS`: Combining Two Keyed Documents
 
-### 9.1. Key join khi bên phải được tìm theo document ID
+### 9.1. Key Join When the Right Side Is Looked Up by Document ID
 
-Order giữ `customerId = "customer::C-42"`, trùng với document ID bên customer. SQL++ có thể dùng **key join**:
+An order holds `customerId = "customer::C-42"`, matching the customer's document ID. SQL++ can use a **key join**:
 
 ```sql
 SELECT META(o).id AS orderId,
@@ -571,18 +571,18 @@ ORDER BY o.createdAt DESC
 LIMIT 20;
 ```
 
-Ý nghĩa:
+Meaning:
 
-- Tập `orders` là phía trái; `customerId` của mỗi order chỉ ra document ID của phía phải.
-- `JOIN ... ON KEYS o.customerId` yêu cầu kết hợp theo khóa của document customer, không phải theo một cột SQL có foreign key constraint.
-- `c.tenantId = o.tenantId` là điều kiện kiểm soát dữ liệu cùng tenant trong ví dụ. Quyền truy cập nghiệp vụ vẫn phải kiểm tra ở tầng service/API.
-- Với inner join, order **không có customer tương ứng** sẽ không tạo hàng kết quả.
+- `orders` is the left side; each order's `customerId` points to the right-side document ID.
+- `JOIN ... ON KEYS o.customerId` joins by the customer document's key, not by an SQL column with a foreign key constraint.
+- `c.tenantId = o.tenantId` is a same-tenant guard in this example. Business authorization must still be enforced at the service/API layer.
+- With an inner join, an order **without a matching customer** produces no result row.
 
-Đây là một câu SQL++ mẫu với đường dẫn collection đầy đủ. Để tối ưu thực tế, phải kiểm tra `EXPLAIN` trên phiên bản Couchbase đang dùng, chỉ mục phục vụ việc lọc/sắp xếp phía order và đường lookup bên customer.
+This is a sample SQL++ query using full collection paths. To optimize in practice, inspect `EXPLAIN` on your Couchbase version, the index serving filtering/sorting on the order side, and the customer lookup path.
 
-### 9.2. `LEFT JOIN` khi cần giữ đơn dù khách hàng đã không còn
+### 9.2. `LEFT JOIN` When Orders Must Be Kept Even If the Customer Is Gone
 
-Trong hệ thống có chính sách xóa/tách customer, có thể vẫn cần hiển thị các đơn hàng lịch sử. Ví dụ:
+In systems with customer deletion/archival policies, historical orders may still need to be displayed. For example:
 
 ```sql
 SELECT META(o).id AS orderId,
@@ -596,13 +596,13 @@ WHERE o.tenantId = "TENANT-A"
 LIMIT 20;
 ```
 
-Đối với order có customer thiếu, những field của phía customer trong kết quả có thể là `MISSING`/`NULL` tùy phép chiếu và ngữ nghĩa SQL++. Nếu API cần giá trị dự phòng, có thể dùng một biểu thức như `COALESCE` trong projection sau khi đã thống nhất cách xử lý dữ liệu thiếu.
+For an order missing its customer, fields from the customer side in the result may be `MISSING`/`NULL` depending on projection and SQL++ semantics. If the API needs a fallback value, you can use an expression like `COALESCE` in the projection after agreeing on how missing data should be handled.
 
-**Lưu ý:** Nếu thêm `AND c.tenantId = o.tenantId` vào `WHERE` của left join mà không xử lý trường hợp vắng customer, điều kiện đó có thể loại luôn order chưa join được, khiến hành vi giống inner join. Muốn giữ order, hãy thiết kế predicate và fallback cẩn thận, kiểm thử trường hợp `MISSING`.
+**Note:** Adding `AND c.tenantId = o.tenantId` in the `WHERE` clause of a left join without handling the missing-customer case can filter out unmatched orders, making it behave like an inner join. To preserve orders, design predicates and fallbacks carefully and test the `MISSING` case.
 
-### 9.3. `JOIN ... ON` theo điều kiện không phải document ID
+### 9.3. `JOIN ... ON` Using a Non-ID Condition
 
-Khi liên kết theo một thuộc tính, ví dụ customer có field `externalCode` và order lưu `customerExternalCode`, có thể cần một dạng ANSI join:
+When joining by an attribute—for example, the customer has an `externalCode` field and the order stores `customerExternalCode`—an ANSI join form may be required:
 
 ```sql
 SELECT META(o).id AS orderId, c.displayName
@@ -613,27 +613,27 @@ WHERE o.tenantId = "TENANT-A"
   AND c.tenantId = o.tenantId;
 ```
 
-Truy vấn này **không** có khóa document bên phải trong order, nên không phải key join. Cần xem chỉ mục cho trường `externalCode`, lọc tenant, cardinality, plan join và nguy cơ mã trùng. Nếu có thể lưu document ID ổn định của customer, tham chiếu theo ID thường làm quan hệ rõ ràng hơn.
+This query does **not** hold the right-side document key inside the order, so it is not a key join. You must check indexes on `externalCode`, tenant filtering, cardinality, join plans, and the risk of duplicate codes. If storing a stable customer document ID is feasible, ID referencing usually makes the relationship clearer.
 
-Không nên kết luận mọi `JOIN` đều chậm hoặc mọi key join đều nhanh: chi phí còn phụ thuộc số bản ghi phía trái, số field trả về, dữ liệu, chỉ mục và kế hoạch thực.
+Do not assume every `JOIN` is slow or every key join is fast: cost also depends on left-side row counts, projected fields, data shape, indexes, and the execution plan.
 
-## 10. `UNNEST` khác `JOIN`: làm việc với dữ liệu đã nhúng
+## 10. `UNNEST` vs. `JOIN`: Working with Embedded Data
 
-So sánh các mô hình:
+Comparing the models:
 
 ```text
-Order + items nhúng:
-  orders JSON -> UNNEST o.items -> từng item trong cùng document
+Order + embedded items:
+  orders JSON -> UNNEST o.items -> individual items within the same document
 
-Order + Customer tham chiếu:
-  orders.customerId -> JOIN customers ON KEYS -> document ở collection khác
+Order + referenced Customer:
+  orders.customerId -> JOIN customers ON KEYS -> document in another collection
 ```
 
-### 10.1. Không nhầm số hàng với số đơn
+### 10.1. Do Not Confuse Row Count with Order Count
 
-Một order có 3 item, câu `UNNEST` có thể tạo 3 hàng. Nếu đặt `LIMIT 20` sau `UNNEST`, đó là giới hạn **hàng item**, không nhất thiết là 20 order phân biệt.
+An order with 3 items produces 3 rows under `UNNEST`. Placing `LIMIT 20` after `UNNEST` limits **item rows**, not necessarily 20 distinct orders.
 
-Ví dụ:
+Example:
 
 ```sql
 SELECT META(o).id AS orderId,
@@ -646,19 +646,19 @@ ORDER BY o.createdAt DESC
 LIMIT 20;
 ```
 
-Khi UI yêu cầu “20 đơn mới nhất”, hãy lấy 20 order trước và quyết định bước mở rộng item phù hợp; không tự động áp `LIMIT 20` lên kết quả đã unnest rồi hiểu đó là 20 đơn. Cần test với order nhiều item và mảng rỗng.
+When the UI asks for "the 20 newest orders," fetch 20 orders first and decide the appropriate item-expansion step; do not blindly apply `LIMIT 20` to unnested results and treat it as 20 orders. Test with multi-item orders and empty arrays.
 
-### 10.2. Bài toán hai cấp mảng lồng nhau
+### 10.2. Two-Level Nested Arrays
 
-Nếu một order có `packages[*].lines[*]`, có thể dùng `UNNEST` nhiều lần. Nhưng cardinality tăng theo số phần tử ở mỗi cấp; rất nhiều hàng trung gian có thể làm `ORDER BY`, tổng hợp hoặc phân trang tốn kém.
+If an order has `packages[*].lines[*]`, you can apply `UNNEST` multiple times. However, cardinality multiplies across levels; huge intermediate row counts can make `ORDER BY`, aggregation, or pagination expensive.
 
-Nếu màn hình thường cần duyệt mọi dòng hàng theo đơn và phân trang sâu, mô hình `order_lines` riêng có thể phù hợp hơn mảng lồng nhiều cấp; khi đó index theo `orderId` sẽ phục vụ đường đọc.
+If screens routinely browse all line items of an order with deep pagination, a separate `order_lines` model may fit better than deeply nested arrays; an index on `orderId` will then serve the read path.
 
-## 11. Tách phần tử thành document riêng khi mảng tăng lớn
+## 11. Splitting Elements into Separate Documents When Arrays Grow Large
 
-### 11.1. Mô hình `order_lines` độc lập
+### 11.1. Independent `order_lines` Model
 
-Thay vì nhúng toàn bộ dòng hàng, một line được lưu ở `commerce.sales.order_lines`:
+Instead of embedding all line items, each line is stored in `commerce.sales.order_lines`:
 
 ```json
 {
@@ -668,13 +668,13 @@ Thay vì nhúng toàn bộ dòng hàng, một line được lưu ở `commerce.s
   "lineId": "L1",
   "position": 1,
   "productId": "product::SKU-42",
-  "productNameAtPurchase": "Binh giu nhiet",
+  "productNameAtPurchase": "Insulated bottle",
   "unitPriceAtPurchase": 350000,
   "quantity": 2
 }
 ```
 
-Order giữ tổng tiền, trạng thái và metadata cấp đơn. Dòng hàng có ID riêng, có thể đọc/ghi/phân trang độc lập. Một query:
+The order retains the total, status, and order-level metadata. Each line has its own ID and can be read, written, and paginated independently. A query:
 
 ```sql
 SELECT META(l).id AS lineDocumentId,
@@ -687,7 +687,7 @@ ORDER BY l.position ASC
 LIMIT 50;
 ```
 
-Index ứng viên:
+Candidate index:
 
 ```sql
 CREATE INDEX ix_order_lines_by_order_position
@@ -696,27 +696,27 @@ ON `commerce`.`sales`.`order_lines`(
 );
 ```
 
-### 11.2. Lợi ích và đánh đổi
+### 11.2. Benefits and Trade-Offs
 
-**Lợi ích:** không cần đọc tất cả dòng hàng chỉ để lấy trang đầu, giảm document cha quá lớn, cập nhật độc lập dễ hơn và có thể phân bổ tài nguyên theo collection.
+**Benefits:** no need to read every line item just to fetch the first page, avoids oversized parent documents, makes independent updates easier, and allows resource allocation per collection.
 
-**Đánh đổi:** một order nay gồm **nhiều document**. Tạo order và các lines không còn là một KV mutation nguyên tử. Cần xác định:
+**Trade-offs:** one order now spans **multiple documents**. Creating the order and its lines is no longer a single atomic KV mutation. You must decide:
 
-- Có dùng transaction khi phải đảm bảo tạo đầy đủ order/lines không?
-- Có chấp nhận trạng thái trung gian, và nếu có thì làm sao không hiển thị order chưa hoàn tất?
-- Khi xóa order, những line còn lại được xử lý ra sao?
-- Tổng tiền `total` được cập nhật và đối soát với các lines thế nào?
-- Có cần idempotency key để retry tạo line mà không sinh bản ghi trùng?
+- Whether to use a transaction when full order/line creation must be guaranteed?
+- Whether intermediate states are acceptable, and if so, how to prevent incomplete orders from being shown?
+- When an order is deleted, how are remaining lines handled?
+- How is `total` updated and reconciled against the lines?
+- Is an idempotency key needed so line-creation retries do not create duplicates?
 
-**Không tách mảng chỉ vì “NoSQL luôn không nên nhúng”.** Chỉ tách khi giới hạn kích thước, nhu cầu truy cập độc lập, concurrency hoặc phân trang làm mô hình nhúng không còn hợp lý.
+**Do not split arrays just because "NoSQL should never embed."** Split only when size limits, independent access needs, concurrency, or pagination make embedding impractical.
 
-## 12. Chỉ mục cho từng cách mô hình hóa quan hệ
+## 12. Indexing for Each Relationship Modeling Pattern
 
-### 12.1. Tham chiếu theo ID và key join
+### 12.1. ID References and Key Joins
 
-Nếu order có `customerId` là document ID, bên customer có thể được tra theo khóa trong key join hoặc KV. Không cần tạo secondary index trên `customers.id` chỉ vì muốn tìm theo document ID; tên trường `@Id` là metadata của KV lookup, không đồng nghĩa phải tạo primary index SQL++.
+If an order holds `customerId` as a document ID, the customer side can be looked up by key in a key join or via KV. You do not need a secondary index on `customers.id` just to look up by document ID; `@Id` is metadata for KV lookups, not a requirement for a SQL++ primary index.
 
-Nhưng query cần tìm **tất cả order của một customer**:
+However, a query that finds **all orders for a customer**:
 
 ```sql
 SELECT META(o).id AS orderId, o.createdAt, o.status
@@ -727,7 +727,7 @@ ORDER BY o.createdAt DESC
 LIMIT 20;
 ```
 
-nên cân nhắc index trên **phía chứa reference**:
+should consider an index on **the side holding the reference**:
 
 ```sql
 CREATE INDEX ix_orders_by_customer_time
@@ -736,11 +736,11 @@ ON `commerce`.`sales`.`orders`(
 );
 ```
 
-Index này khác hoàn toàn thao tác KV lấy customer theo ID. Một loại phục vụ **tìm nhiều order theo reference**, loại còn lại phục vụ **lấy customer cụ thể**.
+This index is completely different from a KV lookup fetching a customer by ID. One serves **finding many orders by reference**, while the other serves **fetching a specific customer**.
 
-### 12.2. Tra customer theo thuộc tính
+### 12.2. Looking Up Customers by Attribute
 
-Nếu query tìm customer theo email:
+If a query finds a customer by email:
 
 ```sql
 SELECT META(c).id AS customerId, c.displayName
@@ -749,7 +749,7 @@ WHERE c.tenantId = "TENANT-A"
   AND c.email = "an@example.test";
 ```
 
-index ứng viên:
+candidate index:
 
 ```sql
 CREATE INDEX ix_customers_by_tenant_email
@@ -758,11 +758,11 @@ ON `commerce`.`crm`.`customers`(
 );
 ```
 
-Chỉ mục này thuộc **collection customers**, còn `ix_orders_by_customer_time` thuộc **orders**. Không tồn tại một secondary index duy nhất tự trải qua cả hai collection.
+This index belongs to the **customers collection**, whereas `ix_orders_by_customer_time` belongs to **orders**. There is no single secondary index that spans both collections automatically.
 
-### 12.3. Query trên mảng nhúng
+### 12.3. Querying Embedded Arrays
 
-Với `ANY ... SATISFIES` theo `items`, có thể cần array index:
+For `ANY ... SATISFIES` over `items`, an array index may be needed:
 
 ```sql
 CREATE INDEX ix_orders_tenant_item_product
@@ -772,190 +772,190 @@ ON `commerce`.`sales`.`orders`(
 );
 ```
 
-Index mảng có thể tăng số entry theo số phần tử và giá trị phân biệt; nếu mảng lớn hoặc bị cập nhật nhiều, phải đo chi phí ghi. `EXPLAIN` sẽ cho biết query thực dùng array index hay vẫn phải đọc document gốc rồi lọc.
+Array indexes can grow in entry count with the number of elements and distinct values; if arrays are large or frequently updated, measure write overhead. `EXPLAIN` shows whether the query actually uses the array index or still fetches and filters full documents.
 
-### 12.4. Read model và covering index
+### 12.4. Read Models and Covering Indexes
 
-Một dashboard chỉ cần ID order, trạng thái, thời gian và tên khách hàng có thể dùng collection `order_views` chứa dữ liệu đã tổng hợp. Chỉ mục trên `order_views` phải được thiết kế theo `WHERE`/`ORDER BY` của dashboard, không sao chép máy móc index của `orders`.
+A dashboard needing only order ID, status, timestamp, and customer name can use an `order_views` collection containing aggregated data. Indexes on `order_views` must be tailored to the dashboard's `WHERE`/`ORDER BY`, rather than mechanically copying indexes from `orders`.
 
-Trong một số trường hợp, thay vì tạo read model riêng, chỉ cần index bao phủ các field đã phi chuẩn hóa ngay trên `orders`. Cả hai cách đều tăng chi phí duy trì; hãy đo và chọn phương án đơn giản nhất đáp ứng SLA.
+In some cases, instead of building a separate read model, a covering index over denormalized fields directly on `orders` suffices. Both approaches increase maintenance overhead; measure and pick the simplest option that meets the SLA.
 
-## 13. Tính nhất quán khi có nhiều document
+## 13. Consistency Across Multiple Documents
 
-### 13.1. Một document: cập nhật nguyên tử không đồng nghĩa miễn xung đột
+### 13.1. Single Document: Atomic Updates Do Not Mean Conflict-Free
 
-Nhúng aggregate giúp một lần mutation của document bao gồm tất cả field cần cập nhật. Tuy nhiên, nếu hai request cùng đọc cùng một phiên bản order rồi thay `status` và `items`, request ghi sau có thể ghi đè thay đổi của request trước nếu không có kiểm soát.
+Embedding an aggregate ensures a single document mutation includes all updated fields. However, if two requests read the same order version and modify `status` and `items`, the second write can overwrite the first without concurrency control.
 
-CAS hoặc optimistic locking qua `@Version` giúp phát hiện trường hợp cạnh tranh và buộc ứng dụng quyết định retry/merge theo nghiệp vụ. **CAS không tự động hợp nhất hai object graph**.
+CAS or optimistic locking via `@Version` detects concurrent edits and forces the application to retry or merge according to business logic. **CAS does not automatically merge two object graphs.**
 
-### 13.2. Nhiều document: phải định nghĩa bất biến nghiệp vụ
+### 13.2. Multiple Documents: Define Business Invariants
 
-Với order và customer riêng, thay đổi tên customer không cần transaction với hàng nghìn order **nếu** order chỉ giữ snapshot lịch sử. Nếu order chứa cache tên hiện tại, việc cập nhật có thể chấp nhận eventual consistency với cơ chế phát sự kiện và sửa lệch.
+With separate orders and customers, changing a customer's name does not require a transaction across thousands of orders **if** orders only hold historical snapshots. If orders hold a current-name cache, updates can accept eventual consistency backed by events and drift repair.
 
-Nhưng nếu tạo order và nhiều `order_lines` riêng, yêu cầu “đơn ở trạng thái CONFIRMED phải có đủ tất cả line đã tính vào total” là một bất biến nhiều document. Khi đó cần thiết kế transaction, quy trình ghi nhiều bước với trạng thái trung gian, hoặc một cơ chế phù hợp với yêu cầu nhất quán và tính sẵn sàng.
+By contrast, when creating an order and multiple separate `order_lines`, the requirement "an order in `CONFIRMED` status must have all lines included in `total`" is a multi-document invariant. That requires designing transactions, a multi-step write flow with intermediate states, or another mechanism aligned with consistency and availability goals.
 
-### 13.3. Giao dịch không thay thế thiết kế quan hệ
+### 13.3. Transactions Do Not Replace Relational Modeling
 
-Couchbase có các khả năng giao dịch cho một phạm vi hoạt động được hỗ trợ theo SDK/version. Tuy nhiên, không nên tạo nhiều document quan hệ phức tạp rồi giả định “dùng transaction là mọi thứ miễn phí”. Giao dịch làm tăng độ phức tạp, thời gian/chi phí thao tác và yêu cầu xử lý retry/timeout; cũng không loại nhu cầu lập index cho SQL++.
+Couchbase provides transaction capabilities within supported scopes depending on SDK/server version. Still, you should not create complex multi-document schemas assuming "using transactions makes everything free." Transactions add complexity, latency/operation overhead, and retry/timeout handling; nor do they remove the need for SQL++ indexes.
 
-Chỉ dùng giao dịch khi cần tính nguyên tử của nhiều thao tác và đã kiểm tra API, giới hạn và ngữ nghĩa commit/rollback của phiên bản đang triển khai.
+Only use transactions when multi-operation atomicity is required and after verifying the API, limits, and commit/rollback semantics of your deployed version.
 
-### 13.4. DCP, event và đồng bộ read model
+### 13.4. DCP, Events, and Read Model Synchronization
 
-Nếu duy trì `order_views` hoặc `customerDisplayNameCache`, có thể dùng event từ ứng dụng hoặc cơ chế CDC/stream tương ứng để cập nhật bản sao. Thiết kế phải chịu được:
+If maintaining `order_views` or `customerDisplayNameCache`, you can use application events or an appropriate CDC/streaming mechanism to update copies. The design must tolerate:
 
-- Event trễ, lặp hoặc xử lý sai thứ tự.
-- Consumer tạm ngừng rồi hoạt động lại.
-- Bản ghi nguồn bị xóa hoặc hết hạn.
-- Cùng một thay đổi được retry nhiều lần.
-- Backfill trong khi stream vẫn tiếp tục cập nhật.
+- Delayed, duplicate, or out-of-order events.
+- Consumers pausing and later resuming.
+- Source records being deleted or expiring.
+- The same change being retried multiple times.
+- Backfills running while live stream updates continue.
 
-Một hướng là lưu `sourceVersion`/thời điểm hoặc sequence được kiểm soát và xử lý update idempotent; không chấp nhận event version cũ ghi đè mới. Bổ sung job đối soát để phát hiện và sửa bản sao bị lệch.
+One approach is storing a controlled `sourceVersion`, timestamp, or sequence and making updates idempotent; reject older-version events overwriting newer state. Add a reconciliation job to detect and fix drifted copies.
 
-### 13.5. TTL và xóa dữ liệu liên quan
+### 13.5. TTL and Deleting Related Data
 
-TTL trên order không tự xóa customer, và TTL trên customer không tự xóa các đơn đã tham chiếu customer đó. Tương tự, xóa order không tự xóa `order_lines` hay `order_events` trong collection riêng.
+TTL on an order does not automatically delete the customer, and TTL on a customer does not automatically delete orders referencing that customer. Likewise, deleting an order does not automatically delete `order_lines` or `order_events` in separate collections.
 
-Phải đặt chính sách rõ:
+Establish explicit policies:
 
-| Quan hệ | Khi nguồn bị xóa/hết hạn | Chính sách khả dĩ |
+| Relationship | When Source Is Deleted/Expired | Possible Policy |
 | --- | --- | --- |
-| Order → Customer | Customer không còn | Giữ order và snapshot; thông báo reference thiếu |
-| Order → OrderLine riêng | Order bị xóa | Xóa có điều phối hoặc giữ theo retention |
-| Customer → OrderView | Customer đổi tên/bị xóa | Làm mới, ẩn dữ liệu hoặc tombstone theo chính sách |
-| Product → Order item snapshot | Product ngừng bán | Giữ giá/tên đã chốt; reference hiện tại có thể không tìm thấy |
+| Order → Customer | Customer no longer exists | Keep order and snapshot; flag missing reference |
+| Order → Separate OrderLine | Order is deleted | Coordinated deletion or retain per retention policy |
+| Customer → OrderView | Customer renames/is deleted | Refresh, mask data, or tombstone per policy |
+| Product → Order item snapshot | Product discontinued | Keep locked-in price/name; current reference may be missing |
 
-Nhất là dữ liệu cá nhân, cần đánh giá retention, phân quyền và yêu cầu xóa theo quy định áp dụng. Phi chuẩn hóa có thể làm thông tin được sao chép sang nhiều collection, khiến việc xóa hoặc cập nhật chính sách trở nên khó hơn.
+Especially for personal data, evaluate retention, access control, and deletion requirements under applicable regulations. Denormalization spreads copies across multiple collections, making deletion or policy updates harder to enforce.
 
-### 13.6. Scan consistency tách biệt tính nguyên tử
+### 13.6. Scan Consistency Is Separate from Atomicity
 
-Global Secondary Index (GSI) được cập nhật bất đồng bộ. Sau khi lưu order, SQL++ tìm theo `customerId` có thể tạm chưa thấy mutation nếu dùng chế độ không chờ index bắt kịp:
+Global Secondary Indexes (GSI) are updated asynchronously. After saving an order, a SQL++ query searching by `customerId` might temporarily miss the mutation if using a mode that does not wait for the index to catch up:
 
-| Scan consistency | Ý nghĩa |
+| Scan Consistency | Meaning |
 | --- | --- |
-| `NOT_BOUNDED` | Không yêu cầu chờ index bắt kịp mutation trước query; có thể trả dữ liệu tạm cũ |
-| `REQUEST_PLUS` | Chờ index bắt kịp mutation liên quan tại thời điểm query; dữ liệu mới hơn nhưng có thể tăng độ trễ |
+| `NOT_BOUNDED` | Does not wait for indexes to catch up with mutations before querying; may return stale results |
+| `REQUEST_PLUS` | Waits for indexes to catch up with relevant mutations at query time; fresher data at the cost of higher latency |
 
-Điều này không thay thế CAS hoặc transaction. **CAS/transaction** quản lý tính đúng của thao tác ghi; **scan consistency** điều chỉnh việc Query Service đọc index mới đến đâu. Khi biết document ID vừa ghi và cần đọc lại chính document ấy, KV lookup thường đơn giản hơn truy vấn SQL++ theo thuộc tính.
+This does not replace CAS or transactions. **CAS/transactions** govern write correctness; **scan consistency** controls how fresh the index view is when the Query Service reads it. When you already know the ID of a newly written document and need to read it back, a KV lookup is usually simpler than a SQL++ attribute query.
 
-## 14. Đọc nhiều quan hệ: KV, SQL++ JOIN hay read model?
+## 14. Reading Related Data: KV, SQL++ JOIN, or Read Model?
 
-### 14.1. So sánh hướng thực thi
+### 14.1. Comparing Execution Approaches
 
-| Cách đọc | Phù hợp nhất | Chi phí/rủi ro cần đánh giá |
+| Read Pattern | Best Suited For | Costs/Risks to Evaluate |
 | --- | --- | --- |
-| Một KV read lấy aggregate nhúng | Trang chi tiết một order có item/address | Document quá lớn, cập nhật chồng chéo |
-| KV order rồi KV customer | Trang chi tiết, số reference ít | Nhiều lượt đọc, kết quả khác thời điểm |
-| Bulk KV nhiều reference | Một trang nhiều order, nhiều customer ID phân biệt | Memory, concurrency, mapping và batch-size |
-| SQL++ `JOIN ... ON KEYS` | Query liên kết theo document ID, filter/sort phía trái | Query planning, join cardinality, số Fetch |
-| SQL++ ANSI `JOIN ... ON` | Join theo thuộc tính thay vì document ID | Có thể cần GSI phía join và lọc tốt |
-| `UNNEST` | Query từng item của mảng nhúng | Tăng số hàng trung gian, phân trang khác |
-| Read model phi chuẩn hóa | Dashboard đọc rất nhiều, projection ổn định | Event/CDC, độ trễ đồng bộ, backfill và lưu trữ |
+| Single KV read for embedded aggregate | Single order detail page with items/address | Oversized documents, overlapping updates |
+| Order KV then Customer KV | Detail page with few references | Multiple round trips, results from different points in time |
+| Bulk KV across references | List page of orders, many distinct customer IDs | Memory, concurrency, mapping, and batch sizing |
+| SQL++ `JOIN ... ON KEYS` | Joining by document ID with left-side filtering/sorting | Query planning, join cardinality, Fetch count |
+| SQL++ ANSI `JOIN ... ON` | Joining on an attribute instead of document ID | May need GSI on join side and selective filters |
+| `UNNEST` | Querying individual items of an embedded array | Expands intermediate rows, affects pagination |
+| Denormalized read model | Read-heavy dashboard with stable projection | Events/CDC, sync lag, backfill, and storage |
 
-Quyết định nên dựa trên số liệu có thật: p95/p99 latency, số lượt KV fetch, entries scanned, số hàng join/unnest, lượng data chuyển về Java, mutation throughput và chi phí maintain index/read model.
+Base decisions on real metrics: p95/p99 latency, KV fetch counts, entries scanned, join/unnest row counts, payload size transferred to Java, mutation throughput, and index/read-model maintenance cost.
 
-### 14.2. Tránh so sánh thiếu công bằng
+### 14.2. Avoid Apples-to-Oranges Benchmarks
 
-Nếu so sánh một `JOIN` trả cả customer với một KV lookup chỉ trả order ID, đó là hai hợp đồng dữ liệu khác nhau. Hãy xác định cùng tập field cần trả, cùng filter, cùng kích thước trang và yêu cầu độ mới. SQL++ `EXPLAIN` cho kế hoạch dự kiến; Query Profile/metrics cho chi phí thực tế.
+Comparing a `JOIN` returning full customer details against a KV lookup returning only order IDs tests two different data contracts. Align the projected fields, filters, page sizes, and freshness requirements. SQL++ `EXPLAIN` shows the planned execution; Query Profile/metrics show actual runtime cost.
 
-### 14.3. Reactive không làm biến mất N+1 hoặc JOIN tốn kém
+### 14.3. Reactive Does Not Eliminate N+1 or Expensive JOINs
 
-`ReactiveCouchbaseRepository` hoặc API reactive của template/SDK cho phép xử lý bất đồng bộ. Nhưng viết:
+`ReactiveCouchbaseRepository` or reactive template/SDK APIs enable asynchronous execution. Yet writing:
 
 ```java
 ordersFlux.flatMap(order ->
     reactiveCustomerRepository.findById(order.getCustomerId())
-        .map(customer -> /* ghép order và customer */ customer)
+        .map(customer -> /* combine order and customer */ customer)
 );
 ```
 
-vẫn có thể tạo nhiều KV reads. Reactive không tự biến N lượt lookup thành một phép đọc; phải chủ động giới hạn concurrency, khử trùng lặp ID, batch hoặc thay chiến lược bằng join/read model khi phù hợp.
+can still issue many KV reads. Reactive execution does not turn N lookups into a single read; you must actively bound concurrency, deduplicate IDs, batch, or switch to a join/read model when appropriate.
 
-Đo cả mức đồng thời của ứng dụng và tải KV/Query Service. Không chỉ tăng `flatMap` concurrency để che latency nếu việc đó làm cụm quá tải.
+Measure both application concurrency and KV/Query Service load. Do not simply raise `flatMap` concurrency to mask latency if doing so overloads the cluster.
 
-## 15. Quyền truy cập và đa tenant khi đi qua reference
+## 15. Access Control and Multi-Tenancy Across References
 
-Một ID `customer::C-42` không chứng minh customer thuộc tenant đang đăng nhập. Với mỗi lần join/fetch qua reference:
+An ID like `customer::C-42` does not prove the customer belongs to the authenticated tenant. On every join or fetch across a reference:
 
-1. Đảm bảo request đã được xác thực và có quyền trên tenant.
-2. Giới hạn query order theo `tenantId` từ context tin cậy, không chỉ lấy tenant do client tự nhập.
-3. Kiểm tra customer/prod/line có `tenantId` tương thích nếu mô hình cho phép nhiều tenant chia collection.
-4. Không hiển thị dữ liệu nhạy cảm chỉ vì một document chứa reference ID.
-5. Áp dụng RBAC theo bucket/scope/collection và kiểm soát nghiệp vụ riêng.
+1. Ensure the request is authenticated and authorized for the tenant.
+2. Scope order queries by `tenantId` from a trusted context, never solely from client-supplied input.
+3. Verify that referenced customer/product/line documents have a matching `tenantId` if tenants share collections.
+4. Never expose sensitive fields simply because a document holds a reference ID.
+5. Apply RBAC at the bucket/scope/collection level alongside business authorization checks.
 
-Index chứa `tenantId` giúp lọc hiệu quả, **không thay thế authorization**. Trong schema multi-tenant, cần quy ước ID nhất quán và xem xét khả năng trùng ID giữa các collection/tenant, kể cả khi tên collection được dùng ở nhiều scope.
+An index containing `tenantId` speeds up filtering; it **does not replace authorization**. In multi-tenant schemas, maintain consistent ID conventions and watch for ID collisions across collections/tenants, even when collection names repeat across scopes.
 
-Phi chuẩn hóa tên, email hoặc thông tin khách hàng vào order cũng làm tăng số nơi phải kiểm soát truy cập và xử lý yêu cầu xóa dữ liệu; cần chọn tối thiểu những trường thật sự cần cho API.
+Denormalizing names, emails, or customer details into orders also increases the number of places where access control and deletion requests must be enforced; copy only the minimum fields genuinely required by the API.
 
-## 16. Quy trình chuyển đổi mô hình quan hệ khi ứng dụng đã chạy
+## 16. Evolving Relationship Models in Production
 
-### 16.1. Từ mảng nhúng sang document line riêng
+### 16.1. From Embedded Array to Separate Line Documents
 
-Nếu sau một thời gian `items` vượt ngưỡng thiết kế, một migration an toàn cần:
+If `items` outgrows design thresholds over time, a safe migration requires:
 
-1. Xác định schema mới, collection `order_lines` và ID ổn định cho từng line.
-2. Tạo index trên collection mới trước khi chuyển truy vấn phụ thuộc.
-3. Backfill từ `orders.items` sang `order_lines`, có khả năng retry idempotent.
-4. Xử lý các mutation mới phát sinh trong lúc backfill (dual-write hoặc luồng đồng bộ có kiểm soát).
-5. Đối soát số lượng, đơn giá, quantity và tổng tiền giữa mô hình cũ/mới.
-6. Chuyển đọc theo canary/feature flag, quan sát latency và lỗi.
-7. Chỉ gỡ dữ liệu nhúng cũ khi không còn code/job phụ thuộc và đủ điều kiện rollback.
+1. Defining the new schema, `order_lines` collection, and stable IDs for each line.
+2. Creating indexes on the new collection before switching dependent queries.
+3. Backfilling from `orders.items` to `order_lines` with idempotent retries.
+4. Handling new mutations occurring during backfill (dual-write or controlled sync stream).
+5. Reconciling item counts, unit prices, quantities, and totals between old and new models.
+6. Canary/feature-flagging reads while monitoring latency and errors.
+7. Removing old embedded data only after no code or jobs depend on it and rollback criteria are met.
 
-Không dùng việc “index mới online” làm bằng chứng rằng dữ liệu đã được chuyển đủ; đó là hai vấn đề độc lập.
+Do not treat "the new index is online" as proof that data migration is complete; those are two independent steps.
 
-### 16.2. Thêm snapshot khách hàng vào order cũ
+### 16.2. Adding a Customer Snapshot to Historical Orders
 
-Nếu bổ sung `customerNameAtPurchase` cho dữ liệu lịch sử, phải xác định **có thể khôi phục đúng giá trị tại thời điểm mua hay không**. Lấy `displayName` hiện tại rồi gán ngược cho tất cả order cũ sẽ tạo lịch sử giả nếu khách đã đổi tên.
+When adding `customerNameAtPurchase` for historical data, determine **whether the true value at purchase time can be recovered**. Copying current `displayName` retroactively onto old orders fabricates history if customers have renamed themselves.
 
-Có thể chọn:
+Options include:
 
-- Chỉ ghi snapshot cho order mới.
-- Backfill từ event/audit lịch sử nếu có nguồn đáng tin cậy.
-- Để `MISSING` cho order cũ và có fallback UI được ghi rõ là “tên hiện tại”.
+- Recording the snapshot only for new orders.
+- Backfilling from historical events/audit logs if a reliable source exists.
+- Leaving `MISSING` on old orders with a UI fallback explicitly labeled "current name."
 
-Không gán nhãn `AtPurchase` cho dữ liệu mà hệ thống không thực sự biết tại thời điểm mua.
+Do not label data `AtPurchase` if the system does not genuinely know its value at purchase time.
 
-### 16.3. Version dữ liệu và read model
+### 16.3. Data Versioning and Read Models
 
-Khi thêm `customerDisplayNameCache` hoặc `order_views`, triển khai theo *expand → backfill → validate → switch → observe → contract*. Trong giai đoạn chuyển tiếp, phải xác định ứng dụng đọc schema nào và sự kiện mới được đồng bộ ra sao.
+When introducing `customerDisplayNameCache` or `order_views`, roll out via *expand → backfill → validate → switch → observe → contract*. During transition, specify which schema the application reads and how new events stay synchronized.
 
-Rollback code không đồng nghĩa nên xóa collection/index mới ngay. Giữ khả năng phục hồi và chỉ thu hồi sau khi xác định các phiên bản ứng dụng/batch không còn phụ thuộc.
+Rolling back application code does not mean immediately dropping the new collection or index. Preserve recoverability and clean up only after confirming no application versions or batch jobs still depend on them.
 
-## 17. Các sai lầm phổ biến và cách chẩn đoán
+## 17. Common Pitfalls and Diagnostics
 
-| Dấu hiệu | Nguyên nhân điển hình | Hướng xử lý |
+| Symptom | Typical Cause | Resolution |
 | --- | --- | --- |
-| Order có mảng con tăng mãi | Nhúng một quan hệ không giới hạn | Xem cardinality, tách collection và index theo `orderId` |
-| Trang list phát hàng trăm KV lookups | N+1 khi lấy customer cho từng order | Khử trùng lặp ID, batch, SQL++ join hoặc read model |
-| Đổi tên khách làm hóa đơn cũ đổi theo | Chỉ đọc tên hiện tại qua reference | Lưu snapshot có ý nghĩa lịch sử |
-| Đổi tên khách nhưng dashboard không đổi | Dữ liệu cache không có cơ chế làm mới | Event/CDC, version, retry và reconciliation |
-| Giá đơn hàng cũ biến động theo catalog | Không chốt `unitPriceAtPurchase` | Lưu giá snapshot khi checkout |
-| Order tham chiếu ID không tồn tại | Không có ràng buộc FK tự động | Kiểm tra khi ghi, chính sách thiếu reference và job đối soát |
-| `LEFT JOIN` làm mất các order thiếu customer | Lọc field phía customer trong `WHERE` | Kiểm tra ngữ nghĩa join và xử lý `MISSING` |
-| Query `UNNEST` trả “quá nhiều order” | Mỗi item biến thành một hàng | Phân biệt số order với số item, thiết kế phân trang phù hợp |
-| Cập nhật song song làm mất item | Ghi đè document cũ không kiểm CAS | Dùng optimistic locking và retry/merge theo nghiệp vụ |
-| Tách line ra collection riêng rồi có “đơn nửa chừng” | Nhiều document không còn nguyên tử mặc định | Transaction hoặc state machine với trạng thái trung gian |
-| SQL++ join chậm dù customer lookup theo ID | Phía order scan rộng, join nhiều hàng | Kiểm tra index lọc order, `EXPLAIN` và Query Profile |
-| Query order vừa ghi chưa xuất hiện | GSI chưa bắt kịp mutation | Chọn consistency hoặc KV theo ID khi phù hợp |
-| Xóa customer nhưng PII vẫn trong order cache | Phi chuẩn hóa nhiều nơi, thiếu chính sách retention | Kiểm kê dữ liệu copy, xử lý theo yêu cầu xóa phù hợp |
+| Order has an ever-growing nested array | Embedding an unbounded relationship | Review cardinality, split to a collection indexed by `orderId` |
+| List page triggers hundreds of KV lookups | N+1 fetching customers per order | Deduplicate IDs, batch, SQL++ join, or read model |
+| Customer rename changes old invoices | Only reading current name via reference | Store a historically meaningful snapshot |
+| Customer rename does not update dashboard | Cached copy lacks a refresh mechanism | Events/CDC, versioning, retries, and reconciliation |
+| Old order prices shift with catalog | `unitPriceAtPurchase` was not locked in | Store price snapshot at checkout |
+| Order references a non-existent ID | No automatic FK enforcement | Validate on write, missing-reference policy, reconciliation job |
+| `LEFT JOIN` drops orders missing a customer | Filtering customer fields in `WHERE` | Check join semantics and handle `MISSING` |
+| `UNNEST` query returns "too many orders" | Each item becomes a separate row | Distinguish order count from item count, design pagination properly |
+| Concurrent updates lose an item | Overwriting stale documents without CAS | Use optimistic locking and business retry/merge |
+| Splitting lines creates "half-written orders" | Multiple documents are no longer atomic by default | Transactions or state machine with intermediate states |
+| SQL++ join is slow despite ID-based customer lookup | Broad scan on order side, joining many rows | Check order-side filter index, `EXPLAIN`, and Query Profile |
+| Newly saved order missing from query results | GSI has not caught up with mutation | Choose scan consistency or KV by ID where appropriate |
+| Deleted customer's PII remains in order cache | Denormalized across places without retention policy | Inventory copied fields and enforce deletion workflows |
 
-## 18. Bài thực hành: thiết kế ba cách lưu đơn hàng
+## 18. Hands-On Exercise: Designing Three Order Storage Approaches
 
-### Bước 1 — Xác định hợp đồng đọc
+### Step 1 — Define Read Contracts
 
-Giả sử có ba màn hình:
+Assume three screens:
 
-| Màn hình | Dữ liệu yêu cầu | Tần suất ví dụ |
+| Screen | Required Data | Example Frequency |
 | --- | --- | --- |
-| Chi tiết đơn | Tất cả item, địa chỉ, giá chốt, tên người mua tại thời điểm mua | Cao |
-| Danh sách đơn | ID, status, createdAt, tên khách hiện tại | Rất cao |
-| Dòng thời gian giao vận | Các event của một order, phân trang theo thời điểm | Trung bình, có thể tăng dài hạn |
+| Order details | All items, address, locked price, buyer name at purchase time | High |
+| Order list | ID, status, createdAt, current customer name | Very high |
+| Shipping timeline | Events for an order, paginated by timestamp | Medium, may grow long-term |
 
-Hãy quyết định mỗi trường nên nhúng, tham chiếu hay phi chuẩn hóa. Đặc biệt giải thích vì sao **giá tại thời điểm mua** khác **tên khách hiện tại** về chính sách đồng bộ.
+Decide whether each field should be embedded, referenced, or denormalized. Specifically explain why **price at purchase time** differs from **current customer name** regarding synchronization policy.
 
-### Bước 2 — Thiết kế hai mô hình thay thế
+### Step 2 — Design Two Alternative Models
 
-**Mô hình A — nhúng item:**
+**Model A — embedded items:**
 
 ```json
 {
@@ -972,7 +972,7 @@ Hãy quyết định mỗi trường nên nhúng, tham chiếu hay phi chuẩn h
 }
 ```
 
-**Mô hình B — dòng hàng riêng:**
+**Model B — separate order lines:**
 
 ```text
 sales.orders:
@@ -983,11 +983,11 @@ sales.order_lines:
   line::1001::L2 -> orderId=order::1001, price, quantity
 ```
 
-Lập bảng so sánh số document, số KV read cho màn hình chi tiết, khả năng phân trang line, chi phí update và yêu cầu atomicity. Không cần ép mô hình B tốt hơn: nếu đơn hàng luôn chỉ có vài dòng, mô hình A có thể đơn giản và hiệu quả hơn.
+Build a comparison table covering document count, KV reads for the detail screen, line pagination capability, update cost, and atomicity requirements. Do not force Model B to win: if orders always have only a few lines, Model A may be simpler and more efficient.
 
-### Bước 3 — Thử key join trên reference
+### Step 3 — Test a Key Join on References
 
-Chuẩn bị customer và order trong hai collection. Chạy:
+Prepare customer and order documents in the two collections. Run:
 
 ```sql
 EXPLAIN
@@ -1000,30 +1000,30 @@ WHERE o.tenantId = "TENANT-A"
   AND c.tenantId = o.tenantId;
 ```
 
-Sau đó thử `LEFT JOIN` và xóa customer trong lab. So sánh số order còn hiển thị, giá trị field customer và phương án fallback snapshot. **Không** làm thí nghiệm xóa trên production.
+Next, test `LEFT JOIN` and delete a customer in the lab. Compare remaining order counts, customer field values, and snapshot fallback strategies. **Do not** run deletion experiments in production.
 
-### Bước 4 — Thử `ANY` và `UNNEST`
+### Step 4 — Test `ANY` and `UNNEST`
 
 ```sql
--- Những đơn có một item chứa productId
+-- Orders that have an item containing productId
 SELECT META(o).id AS orderId
 FROM `commerce`.`sales`.`orders` AS o
 WHERE ANY i IN o.items
       SATISFIES i.productId = "product::SKU-42"
       END;
 
--- Những dòng hàng cụ thể khớp productId
+-- Specific line items matching productId
 SELECT META(o).id AS orderId, i.lineId, i.quantity
 FROM `commerce`.`sales`.`orders` AS o
 UNNEST o.items AS i
 WHERE i.productId = "product::SKU-42";
 ```
 
-Với một order chứa hai item có cùng product ID, hãy giải thích tại sao câu đầu chỉ trả một order nhưng câu sau có thể trả hai hàng. Đo plan, số hàng và chi phí khi mảng lớn hơn.
+Given an order containing two items with the same product ID, explain why the first query returns one order while the second can return two rows. Measure the plan, row count, and cost as the array grows.
 
-### Bước 5 — Thiết kế read model cho trang list
+### Step 5 — Design a Read Model for the List Page
 
-Phác thảo document `order_views`:
+Sketch the `order_views` document:
 
 ```json
 {
@@ -1037,42 +1037,42 @@ Phác thảo document `order_views`:
 }
 ```
 
-Chọn nguồn chân lý, trigger tạo/cập nhật, thứ tự xử lý event, cách idempotent retry và job đối soát. Chạy thử một sự kiện tên version 13, rồi một sự kiện cũ version 12 đến muộn; hệ thống phải tránh ghi đè bản sao mới bằng dữ liệu cũ.
+Choose the source of truth, create/update triggers, event ordering, idempotent retry strategy, and reconciliation job. Simulate a version 13 name event followed by a late version 12 event; the system must prevent stale data from overwriting the newer copy.
 
-### Bước 6 — Thiết kế dữ liệu thiếu và xóa
+### Step 6 — Design for Missing Data and Deletion
 
-Viết phương án khi:
+Write a plan for when:
 
-- `customerId` không tồn tại nhưng order đã thanh toán.
-- Product bị ngừng bán nhưng order cần hóa đơn lịch sử.
-- Order bị hủy/xóa còn nhiều `order_lines` riêng.
-- Document `order_views` đang giữ dữ liệu cá nhân nhưng customer yêu cầu xóa theo chính sách áp dụng.
+- `customerId` does not exist yet the order is already paid.
+- A product is discontinued while orders still need historical invoices.
+- An order with many separate `order_lines` is canceled/deleted.
+- `order_views` documents hold personal data while a customer requests deletion under applicable policy.
 
-Đối với mỗi tình huống, nêu rõ cần transaction, sự kiện, cleanup theo lô, tombstone hay fallback snapshot, và lý do.
+For each scenario, specify whether you need transactions, events, batch cleanup, tombstones, or snapshot fallback, and why.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao `shippingAddress` của một order thường phù hợp để nhúng hơn `Customer.defaultAddress`?
-2. `customerId` có phải foreign key do Couchbase tự kiểm tra không?
-3. Vì sao nhúng toàn bộ sự kiện lịch sử của order vào một mảng có thể gây vấn đề dài hạn?
-4. Khi nào nên lưu `productNameAtPurchase` và `unitPriceAtPurchase` dù đã có `productId`?
-5. Sự khác nhau giữa `customerNameAtPurchase` và `customerDisplayNameCache` là gì?
-6. `JOIN ... ON KEYS` cần kiểu liên kết nào? Nó khác `JOIN ... ON` theo field ra sao?
-7. `UNNEST` thay đổi cardinality thế nào và tại sao `LIMIT 20` sau unnest không đồng nghĩa 20 order?
-8. Tách `order_lines` thành collection riêng giúp gì cho phân trang và ảnh hưởng atomicity thế nào?
-9. Vì sao reactive `flatMap(findById)` vẫn có thể gây N+1 lookups?
-10. CAS giải quyết vấn đề gì khi hai request đồng thời sửa mảng `items`?
-11. Khi nào cần transaction nhiều document, khi nào chấp nhận eventual consistency với sự kiện?
-12. Vì sao scan consistency `REQUEST_PLUS` không thay thế transaction/CAS?
-13. Phải kiểm tra điều gì khi xóa dữ liệu gốc đã được phi chuẩn hóa sang nhiều collection?
-14. Trước khi quyết định thêm index cho `JOIN`, cần xem `EXPLAIN` và Query Profile của bên nào?
+1. Why is an order's `shippingAddress` usually better embedded than referencing `Customer.defaultAddress`?
+2. Is `customerId` a foreign key automatically enforced by Couchbase?
+3. Why can embedding an order's entire event history into an array cause long-term problems?
+4. When should `productNameAtPurchase` and `unitPriceAtPurchase` be stored even though `productId` is already present?
+5. What is the difference between `customerNameAtPurchase` and `customerDisplayNameCache`?
+6. What kind of link does `JOIN ... ON KEYS` require? How does it differ from field-based `JOIN ... ON`?
+7. How does `UNNEST` change cardinality, and why does `LIMIT 20` after unnesting not mean 20 orders?
+8. How does splitting `order_lines` into a separate collection help pagination, and how does it affect atomicity?
+9. Why can reactive `flatMap(findById)` still trigger N+1 lookups?
+10. What problem does CAS solve when two requests concurrently modify the `items` array?
+11. When are multi-document transactions needed, and when is eventual consistency with events acceptable?
+12. Why does `REQUEST_PLUS` scan consistency not replace transactions/CAS?
+13. What must be checked when deleting source data that has been denormalized across multiple collections?
+14. Before deciding to add an index for a `JOIN`, which side's `EXPLAIN` and Query Profile should you inspect?
 
-## 19. Tổng kết
+## 19. Summary
 
-Thiết kế quan hệ trong Couchbase không bắt đầu từ câu hỏi “làm sao ánh xạ mọi khóa ngoại?”, mà từ **ranh giới aggregate và cách ứng dụng thực sự đọc–ghi**:
+Designing relationships in Couchbase does not start with "how do I map every foreign key?", but with **aggregate boundaries and how the application actually reads and writes**:
 
-- **Nhúng** khi dữ liệu nhỏ, có giới hạn, có cùng vòng đời và thường được đọc/cập nhật cùng cha.
-- **Tham chiếu ID** khi dữ liệu có vòng đời riêng, được dùng lại và cần truy cập độc lập; lựa chọn KV lookup, bulk read hoặc SQL++ `JOIN` theo nhu cầu.
-- **Phi chuẩn hóa** khi cần snapshot lịch sử hoặc tối ưu màn hình đọc nhiều; phải phân biệt dữ liệu bất biến với cache cần làm mới.
+- **Embed** when data is small, bounded, shares the same lifecycle, and is typically read/updated with the parent.
+- **Reference by ID** when data has its own lifecycle, is reused, and needs independent access; choose KV lookups, bulk reads, or SQL++ `JOIN` according to need.
+- **Denormalize** when you need historical snapshots or read-heavy screen optimization; clearly distinguish immutable data from caches requiring refresh.
 
-Trong **Spring Data Couchbase**, hãy đặt entity đúng bucket/scope/collection, tránh kỳ vọng chuỗi `customerId` tự tải quan hệ, dùng `UNNEST` cho mảng nhúng và `JOIN ... ON KEYS` cho document tham chiếu phù hợp. Sau đó thiết kế index theo đường truy vấn thật, kiểm tra `EXPLAIN`, đo tải đọc/ghi và quy định rõ CAS, giao dịch, TTL, đồng bộ event, tính nhất quán và quyền truy cập. Một mô hình quan hệ tốt phải **đúng nghiệp vụ, đủ nhanh, có khả năng mở rộng và có kế hoạch duy trì khi dữ liệu thay đổi**.
+In **Spring Data Couchbase**, place entities in the proper bucket/scope/collection, avoid expecting a `customerId` string to auto-load relationships, use `UNNEST` for embedded arrays, and use `JOIN ... ON KEYS` for appropriate referenced documents. Then design indexes around real query paths, inspect `EXPLAIN`, measure read/write load, and explicitly define CAS, transactions, TTL, event sync, consistency, and access control. A good relationship model must be **business-correct, fast enough, scalable, and maintainable as data evolves**.

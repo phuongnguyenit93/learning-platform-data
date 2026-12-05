@@ -1,12 +1,12 @@
-# Đọc Cypher sinh tự động để xác minh đúng ý nghĩa nghiệp vụ
+# Reading Generated Cypher to Verify Business Semantics
 
-Spring Data Neo4j (SDN) cho phép viết truy vấn bằng tên phương thức repository, chẳng hạn `findByStatusAndReleaseYearGreaterThanEqual`. Spring Data phân tích tên phương thức, tạo Cypher và ánh xạ kết quả về entity hoặc projection. Cách viết này ngắn gọn, nhưng tên phương thức chỉ thể hiện ý định ở mức Java. Để chắc chắn truy vấn thực hiện đúng quy tắc nghiệp vụ, cần biết cách đọc Cypher được sinh ra và đối chiếu từng phần với dữ liệu thực tế.
+Spring Data Neo4j (SDN) lets you write queries using repository method names, such as `findByStatusAndReleaseYearGreaterThanEqualOrderByReleaseYearAscTitleAsc`. Spring Data parses the method name, generates Cypher, and maps the results back to entities or projections. While concise, a method name only expresses intent at the Java level. To be sure the query enforces the right business rules, you need to know how to read the generated Cypher and check every part against real data.
 
-Việc kiểm tra không dừng ở câu `MATCH` và `WHERE`. Hãy xem cả tham số được bind, hướng relationship, điều kiện `null`, thứ tự sắp xếp, giới hạn kết quả và cấu trúc `RETURN` mà SDN cần để ánh xạ entity. Sau đó xác minh bằng integration test và kế hoạch thực thi khi truy vấn cần tối ưu.
+Verification does not stop at `MATCH` and `WHERE`. Inspect the bound parameters, relationship directions, `null` conditions, sort ordering, result limits, and the `RETURN` structure SDN needs for entity mapping. Then confirm with integration tests and execution plans when a query needs tuning.
 
-## 1. Từ tên phương thức đến Cypher
+## 1. From method name to Cypher
 
-Giả sử ứng dụng quản lý phim với entity:
+Suppose an application manages movies with the entity:
 
 ```java
 @Node("Movie")
@@ -26,7 +26,7 @@ public class Movie {
 }
 ```
 
-Repository khai báo truy vấn:
+The repository declares the query:
 
 ```java
 public interface MovieRepository extends Neo4jRepository<Movie, Long> {
@@ -37,20 +37,20 @@ public interface MovieRepository extends Neo4jRepository<Movie, Long> {
 }
 ```
 
-Đọc tên phương thức theo các phần:
+Breaking down the method name:
 
-| Phần tên | Ý nghĩa |
+| Name part | Meaning |
 |---|---|
-| `findBy` | Tìm entity phù hợp |
-| `Status` | Property `status` |
-| `And` | Kết hợp hai điều kiện bằng logic AND |
-| `ReleaseYear` | Property `releaseYear` |
-| `GreaterThanEqual` | Giá trị lớn hơn hoặc bằng tham số |
-| `OrderByReleaseYearAscTitleAsc` | Sắp xếp tăng dần theo năm rồi theo tiêu đề |
+| `findBy` | Find matching entities |
+| `Status` | `status` property |
+| `And` | Combines two conditions with logical AND |
+| `ReleaseYear` | `releaseYear` property |
+| `GreaterThanEqual` | Value greater than or equal to parameter |
+| `OrderByReleaseYearAscTitleAsc` | Sort ascending by year, then by title |
 
-Ý nghĩa nghiệp vụ dự kiến là: lấy các phim có trạng thái bằng giá trị truyền vào, có năm phát hành từ năm chỉ định trở đi, sau đó sắp xếp theo năm và tiêu đề tăng dần.
+The expected business semantics are: retrieve movies whose status equals the passed value and whose release year is from the specified year onward, sorted ascending by year and title.
 
-Cypher minh họa về logic có thể tương đương như sau:
+Conceptually equivalent Cypher logic could look like:
 
 ```cypher
 MATCH (movie:Movie)
@@ -60,25 +60,25 @@ RETURN movie
 ORDER BY movie.releaseYear ASC, movie.title ASC;
 ```
 
-Đây là cách diễn đạt logic để đọc và đối chiếu, không phải cam kết chuỗi Cypher chính xác mà mọi phiên bản SDN sẽ phát ra. Truy vấn thực tế có thể chứa alias, biểu thức chiếu property, ID kỹ thuật hoặc phần mở rộng để ánh xạ entity và relationship. Khi xác minh, hãy xem câu truy vấn thực tế từ đúng phiên bản ứng dụng đang chạy.
+This is a logical illustration for reading and cross-checking, not a guarantee of the exact Cypher string every SDN version will emit. The actual query may contain aliases, property projection expressions, technical IDs, or expansions for mapping entities and relationships. When verifying, inspect the actual query produced by the exact application version you are running.
 
-## 2. Vì sao phải đọc Cypher được sinh ra?
+## 2. Why read the generated Cypher?
 
-Một tên phương thức có thể trông hợp lý nhưng vẫn không phản ánh đầy đủ ý định nghiệp vụ. Một số lỗi chỉ xuất hiện khi xem truy vấn hoặc kết quả trên dữ liệu đại diện:
+A method name can look reasonable while still failing to reflect the full business intent. Some bugs only show up when inspecting the query or results on representative data:
 
-- Dùng `GreaterThan` trong khi quy tắc cần bao gồm cả giá trị tại ngưỡng.
-- Dùng `Not` nhưng quên rằng property không tồn tại không thỏa phép so sánh khác.
-- Truy vấn qua relationship theo sai hướng hoặc sai type.
-- Kết hợp `And` và `Or` với nhóm điều kiện khác dự kiến.
-- Sắp xếp trước khi phân trang theo tiêu chí không ổn định.
-- Trả về dữ liệu không đủ để ánh xạ entity hoặc trả quá nhiều dữ liệu không cần thiết.
-- Điều kiện lọc đúng nhưng kế hoạch thực thi quét quá nhiều node hoặc relationship.
+- Using `GreaterThan` when the rule requires including the threshold value itself.
+- Using `Not` while forgetting that missing properties do not satisfy inequality comparisons.
+- Traversing relationships in the wrong direction or with the wrong type.
+- Combining `And` and `Or` with a different condition grouping than expected.
+- Sorting before pagination using an unstable criterion.
+- Returning insufficient data for entity mapping, or returning far more data than needed.
+- Filter conditions are right, but the execution plan scans too many nodes or relationships.
 
-Đọc Cypher giúp chuyển câu hỏi từ “tên phương thức có vẻ đúng” thành “database đang tìm pattern nào, áp dụng điều kiện nào và trả dữ liệu gì?”.
+Reading Cypher shifts the question from "does the method name look right?" to "what pattern is the database matching, which conditions is it applying, and what data is it returning?"
 
-## 3. Bật log để quan sát truy vấn
+## 3. Enabling logging to observe queries
 
-Trong môi trường phát triển, có thể tăng mức log của package Spring Data Neo4j để quan sát hoạt động mapping và truy vấn. Ví dụ cấu hình Spring Boot:
+In development, you can raise log levels on the Spring Data Neo4j packages to observe mapping and query activity. Example Spring Boot configuration:
 
 ```yaml
 logging:
@@ -87,22 +87,22 @@ logging:
     org.neo4j.driver: INFO
 ```
 
-Mức logger và nội dung log cụ thể có thể khác theo phiên bản SDN, Neo4j Java Driver và cấu hình logging. Nếu chưa thấy câu Cypher, hãy kiểm tra tài liệu logging của đúng phiên bản đang dùng và logger của thành phần thực thi truy vấn. Chỉ tăng lên `TRACE` trong thời gian ngắn khi cần chẩn đoán sâu.
+Exact logger names and log output can vary by SDN version, Neo4j Java Driver version, and logging configuration. If you do not see the Cypher statements yet, check the logging documentation for your exact version and the logger for the query execution component. Only raise to `TRACE` briefly when deep diagnostics are needed.
 
-Quy trình quan sát nên thực hiện trong môi trường local hoặc integration test:
+Run your observation steps in a local environment or integration test:
 
-1. Bật mức log cần thiết.
-2. Khởi động ứng dụng với một database thử nghiệm.
-3. Gọi đúng phương thức repository cần kiểm tra.
-4. Tìm log tương ứng với lần thực thi đó.
-5. Ghi lại câu Cypher và các tham số cần thiết để đối chiếu.
-6. Tắt log chi tiết sau khi hoàn tất.
+1. Enable the required log level.
+2. Start the application against a test database.
+3. Call the exact repository method under inspection.
+4. Locate the log entry corresponding to that execution.
+5. Record the Cypher statement and necessary parameters for verification.
+6. Disable verbose logging once finished.
 
-Không bật log tham số nhạy cảm trong production nếu chưa có chính sách bảo vệ log. Truy vấn có thể chứa email, tên, token hoặc dữ liệu nghiệp vụ riêng tư. Khi chia sẻ log để review, hãy che dữ liệu cá nhân và thông tin xác thực.
+Do not enable sensitive parameter logging in production without a log-redaction policy. Queries can contain emails, names, tokens, or private business data. When sharing logs for review, mask personal data and credentials.
 
-### Phân biệt câu truy vấn và tham số
+### Distinguishing the query string from parameters
 
-Cypher được sinh thường dùng tham số thay vì ghép giá trị trực tiếp vào chuỗi. Ví dụ:
+Generated Cypher typically uses parameters rather than concatenating values into the string. Example:
 
 ```cypher
 MATCH (m:Movie)
@@ -111,18 +111,18 @@ WHERE m.status = $status
 RETURN m;
 ```
 
-Các giá trị thực tế được bind riêng:
+Actual values are bound separately:
 
 ```text
 status = "PUBLISHED"
 year = 2020
 ```
 
-Khi đọc log, hãy xác minh cả hai phần. Một câu Cypher đúng nhưng bind nhầm tham số hoặc bind sai kiểu vẫn có thể cho kết quả sai. Việc truyền tham số cũng giúp tránh ghép input người dùng trực tiếp vào Cypher.
+When reading logs, verify both parts. A correct Cypher statement with misbound parameters or wrong types can still produce wrong results. Parameter binding also avoids concatenating user input directly into Cypher.
 
-## 4. Đọc từng phần trong Cypher
+## 4. Reading Cypher clause by clause
 
-Khi mở log, có thể phân tích truy vấn theo thứ tự sau:
+When inspecting logs, analyze the query in this order:
 
 ```cypher
 MATCH (m:Movie)
@@ -134,54 +134,54 @@ SKIP $skip
 LIMIT $limit;
 ```
 
-| Thành phần | Câu hỏi cần kiểm tra |
+| Component | Question to check |
 |---|---|
-| `MATCH` | Có tìm đúng label và pattern node/relationship không? |
-| `WHERE` | Có đúng property, toán tử và cách nhóm điều kiện không? |
-| Tham số | Có bind đúng giá trị, kiểu và thứ tự không? |
-| `RETURN` | Có trả về node, relationship hoặc projection đúng với kiểu kết quả không? |
-| `ORDER BY` | Có sắp xếp theo đúng thứ tự và chiều tăng/giảm không? |
-| `SKIP`, `LIMIT` | Có phân trang đúng và có thứ tự ổn định không? |
+| `MATCH` | Does it match the right labels and node/relationship patterns? |
+| `WHERE` | Are the properties, operators, and condition groupings right? |
+| Parameters | Are values, types, and order bound accurately? |
+| `RETURN` | Does it return nodes, relationships, or projections matching the return type? |
+| `ORDER BY` | Does it sort in the right order and asc/desc direction? |
+| `SKIP`, `LIMIT` | Is pagination accurate with a stable sort order? |
 
-Không phải derived query nào cũng sinh đủ tất cả các mệnh đề trên. Ví dụ, truy vấn không yêu cầu phân trang sẽ không nhất thiết có `SKIP` hoặc `LIMIT`.
+Not every derived query generates all of these clauses. For example, a query that does not request pagination will not necessarily include `SKIP` or `LIMIT`.
 
-### Kiểm tra MATCH và label
+### Checking MATCH and labels
 
-Nếu repository tìm `Movie`, hãy xác nhận pattern sử dụng đúng label. Một lỗi phổ biến là entity dùng label khác với dữ liệu đang lưu, hoặc dữ liệu cũ có label chưa được chuẩn hóa. Khi `MATCH` không tìm được node, hãy kiểm tra label trước khi kết luận điều kiện `WHERE` sai.
+If a repository queries `Movie`, confirm the pattern uses the right label. A common bug is an entity using a label different from stored data, or legacy data having unnormalized labels. When `MATCH` finds no nodes, check the label before concluding the `WHERE` condition is wrong.
 
-Nếu truy vấn có relationship, đọc đầy đủ pattern:
+If the query includes relationships, read the full pattern:
 
 ```cypher
 MATCH (a:Actor)-[:ACTED_IN]->(m:Movie)
 ```
 
-Pattern trên chỉ đi theo chiều từ `Actor` tới `Movie`. Nếu nghiệp vụ cần tìm phim từ một diễn viên qua relationship lưu theo chiều ngược, phải kiểm tra hướng trong Cypher được sinh và mapping `@Relationship(direction = ...)` của entity.
+This pattern only traverses from `Actor` to `Movie`. If business logic needs to find movies from an actor through a relationship stored in the opposite direction, inspect the direction in the generated Cypher and the entity's `@Relationship(direction = ...)` mapping.
 
-### Kiểm tra WHERE và biên so sánh
+### Checking WHERE and comparison boundaries
 
-Đối chiếu toán tử với ngôn ngữ nghiệp vụ:
+Cross-check operators against business language:
 
-| Yêu cầu | Cypher cần thấy |
+| Requirement | Cypher to look for |
 |---|---|
-| Lớn hơn 8 | `rating > 8` |
-| Từ 8 trở lên | `rating >= 8` |
-| Nhỏ hơn 5 | `rating < 5` |
-| Không vượt quá 5 | `rating <= 5` |
-| Từ năm 2018 đến hết năm 2022 | `year >= 2018 AND year <= 2022` |
+| Greater than 8 | `rating > 8` |
+| 8 or higher | `rating >= 8` |
+| Less than 5 | `rating < 5` |
+| No more than 5 | `rating <= 5` |
+| From 2018 through the end of 2022 | `year >= 2018 AND year <= 2022` |
 
-Hãy thử dữ liệu đúng tại biên. Nếu chỉ kiểm tra các giá trị nằm xa biên, test có thể không phát hiện nhầm lẫn giữa `>` và `>=`.
+Test values right on the boundaries. If you only test values far from the boundary, tests can miss a mix-up between `>` and `>=`.
 
-### Kiểm tra RETURN và mapping
+### Checking RETURN and mapping
 
-Repository trả về `Movie` cần có kết quả phù hợp để SDN ánh xạ entity. Khi dùng projection, các alias trong `RETURN` cần phù hợp với tên property hoặc accessor của projection. Với truy vấn có relationship, hãy xác minh dữ liệu cần thiết cho mapping có nằm trong kết quả hay không.
+A repository returning `Movie` must return data structured for SDN to map entities. When using projections, aliases in `RETURN` must match the projection's property or accessor names. For queries with relationships, verify that the data needed for mapping is included in the returned result.
 
-Không nên kết luận rằng truy vấn trả về một node thì mọi relationship của node đó đều được tải. Cấu trúc dữ liệu trả về và mapping của SDN quyết định object graph được tạo. Nếu chỉ cần vài trường để hiển thị, projection thường phù hợp hơn việc tải entity graph lớn.
+Do not assume that returning a node loads all of its relationships. The returned structure and SDN's mapping rules determine the object graph built. If you only need a few fields for display, a projection is often more appropriate than loading a large entity graph.
 
-## 5. Xác minh ngữ nghĩa của các toán tử
+## 5. Verifying operator semantics
 
-Tên phương thức chỉ là cú pháp khai báo. Điều quan trọng là Cypher và kết quả thực tế có khớp quy tắc nghiệp vụ hay không.
+Method names are merely declaration syntax. What matters is whether the Cypher and actual results match business rules.
 
-### Bằng và khác
+### Equality and inequality
 
 ```java
 List<Movie> findByStatus(String status);
@@ -189,9 +189,9 @@ List<Movie> findByStatus(String status);
 List<Movie> findByStatusNot(String status);
 ```
 
-Phương thức thứ nhất kiểm tra giá trị bằng. Phương thức thứ hai kiểm tra giá trị khác. Trong Cypher, so sánh với property không tồn tại hoặc `null` không cho kết quả `true`. Vì vậy, truy vấn `status <> $status` không tự động lấy cả node không có `status`.
+The first method checks equality. The second checks inequality. In Cypher, comparing against a missing or `null` property does not evaluate to `true`. Therefore, `status <> $status` does not automatically include nodes lacking a `status` property.
 
-Nếu nghiệp vụ yêu cầu “mọi phim chưa được đánh dấu ARCHIVED, kể cả phim chưa có status”, điều kiện phải diễn đạt cả hai trường hợp, ví dụ:
+If business logic requires "all movies not marked ARCHIVED, including movies without a status", the condition must express both cases, for example:
 
 ```cypher
 MATCH (m:Movie)
@@ -199,22 +199,22 @@ WHERE m.status IS NULL OR m.status <> $status
 RETURN m;
 ```
 
-Hãy kiểm tra trường hợp thiếu property riêng biệt với trường hợp property có chuỗi rỗng. Hai trạng thái này không nhất thiết có cùng ý nghĩa.
+Test missing properties separately from empty-string properties. Those two states do not necessarily share the same business meaning.
 
-### Khoảng giá trị
+### Value ranges
 
-`Between` thường biểu đạt khoảng bao gồm hai biên. Khi xem Cypher, xác minh cả cận dưới và cận trên đều được áp dụng đúng toán tử. Với thời gian, khoảng nửa mở thường hữu ích:
+`Between` typically expresses an inclusive range at both endpoints. When reading Cypher, verify both lower and upper bounds use the expected operators. For time values, half-open intervals are often useful:
 
 ```cypher
 WHERE event.createdAt >= $fromInclusive
   AND event.createdAt < $toExclusive
 ```
 
-Ví dụ lọc tháng 3: cận dưới là đầu ngày 1 tháng 3, cận trên là đầu ngày 1 tháng 4. Cách này tránh phải tự tạo thời điểm cuối ngày và không bỏ sót giá trị có độ chính xác cao hơn.
+For example, filtering for March: the lower bound is the start of March 1, and the upper bound is the start of April 1. This avoids constructing end-of-day timestamps and avoids missing values with higher time precision.
 
-### And và Or
+### And and Or
 
-Tên phương thức có cả `And` và `Or` có thể khó đọc. Hãy xem Cypher để biết các điều kiện được nhóm như thế nào. Ví dụ, hai ý nghĩa sau khác nhau:
+Method names containing both `And` and `Or` can be hard to read. Inspect the Cypher to see how conditions are grouped. For example, these two meanings differ:
 
 ```cypher
 WHERE m.status = $status
@@ -226,20 +226,20 @@ WHERE (m.status = $status AND m.releaseYear >= $year)
    OR m.rating >= $rating
 ```
 
-Truy vấn đầu yêu cầu status luôn khớp. Truy vấn thứ hai có thể lấy cả phim không khớp status nếu rating đạt điều kiện. Nếu biểu thức nghiệp vụ cần nhóm rõ ràng, `@Query` thường dễ review hơn một tên phương thức rất dài.
+The first query requires status to always match. The second can return movies that do not match status if their rating meets the condition. When business expressions need explicit grouping, `@Query` is usually easier to review than an extremely long method name.
 
-## 6. Xác minh truy vấn có relationship
+## 6. Verifying queries with relationships
 
-Derived query có thể tham chiếu property của đối tượng liên quan nếu mô hình và quy tắc đặt tên cho phép. Khi truy vấn qua relationship, cần kiểm tra:
+Derived queries can reference properties of related objects when the model and naming rules allow. When querying across relationships, check:
 
-- Label của node nguồn và node đích.
+- Labels of source and target nodes.
 - Relationship type.
-- Hướng relationship.
-- Property được lọc nằm trên node nào.
-- Một node nguồn có thể khớp nhiều đường đi hay không.
-- Kết quả có bị nhân bản do nhiều đường đi cùng thỏa điều kiện hay không.
+- Relationship direction.
+- Which node holds the filtered property.
+- Whether a single source node can match multiple paths.
+- Whether results are duplicated because multiple paths satisfy the condition.
 
-Ví dụ nghiệp vụ: tìm phim có ít nhất một diễn viên tên An. Logic Cypher minh họa:
+Business example: finding movies with at least one actor named An. Illustrative Cypher logic:
 
 ```cypher
 MATCH (m:Movie)<-[:ACTED_IN]-(a:Actor)
@@ -247,19 +247,19 @@ WHERE a.name = $actorName
 RETURN DISTINCT m;
 ```
 
-`DISTINCT` quan trọng nếu một phim có nhiều relationship phù hợp với điều kiện. Khi đọc truy vấn được sinh, kiểm tra xem kết quả có cần loại trùng theo node phim hay nghiệp vụ muốn một hàng cho mỗi credit. Không thêm `DISTINCT` một cách máy móc vì nó có thể làm mất ý nghĩa của các bản ghi relationship riêng biệt.
+`DISTINCT` matters if one movie has multiple relationships matching the condition. When reading the generated query, verify whether results need deduplication by movie node or whether business rules expect one row per credit. Do not add `DISTINCT` mechanically, as it can erase the distinction of individual relationship records.
 
-Nếu phương thức repository trả về `List<Movie>`, hãy kiểm thử trường hợp cùng một phim được nối tới nhiều node hoặc nhiều relationship thỏa điều kiện. Xác nhận số phần tử và ý nghĩa mỗi phần tử đúng với hợp đồng API.
+If the repository method returns `List<Movie>`, test cases where the same movie is connected to multiple matching nodes or relationships. Confirm the element count and meaning of each element match the API contract.
 
-## 7. Đọc ORDER BY và phân trang
+## 7. Reading ORDER BY and pagination
 
-Sắp xếp là một phần của ngữ nghĩa nghiệp vụ, đặc biệt khi kết hợp phân trang. Ví dụ:
+Sorting is part of business semantics, especially when paired with pagination. Example:
 
 ```java
 Page<Movie> findByStatus(String status, Pageable pageable);
 ```
 
-Khi gọi với `PageRequest`, kiểm tra truy vấn có sắp xếp theo đúng property, chiều và giới hạn hay không. Nếu dữ liệu có nhiều node cùng giá trị sắp xếp, nên thêm tiêu chí phụ ổn định như ID để giảm hiện tượng bản ghi thay đổi vị trí giữa các trang:
+When calling with `PageRequest`, check whether the query sorts by the exact property, direction, and limits. If data has many nodes sharing the same sort value, add a stable tie-breaker such as ID to prevent records from shifting across pages:
 
 ```java
 PageRequest.of(
@@ -268,11 +268,11 @@ PageRequest.of(
         Sort.by(Sort.Order.asc("releaseYear"), Sort.Order.asc("id")));
 ```
 
-Đọc phần `ORDER BY`, `SKIP` và `LIMIT` trong Cypher. Xác nhận offset của trang thứ hai là đúng và kích thước trang không vượt quá yêu cầu. Với dữ liệu thay đổi liên tục, offset pagination vẫn có thể dịch chuyển kết quả giữa các lần gọi; nếu cần duyệt tập dữ liệu rất lớn và ổn định, cân nhắc keyset/seek pagination bằng điều kiện trên khóa sắp xếp.
+Inspect `ORDER BY`, `SKIP`, and `LIMIT` in Cypher. Confirm the offset for page two is accurate and the page size never exceeds the requested limit. On continuously changing data, offset pagination can still shift results between calls; if you need to scan very large datasets stably, consider keyset/seek pagination using conditions on the sort key.
 
-## 8. Từ Cypher đến kế hoạch thực thi: EXPLAIN và PROFILE
+## 8. From Cypher to execution plans: EXPLAIN and PROFILE
 
-Cypher đúng về logic chưa chắc chạy hiệu quả. Khi cần tối ưu, sao chép câu truy vấn đã quan sát được, giữ nguyên cấu trúc và thay tham số bằng giá trị thử nghiệm phù hợp. Sau đó dùng `EXPLAIN` hoặc `PROFILE` trong Neo4j Browser, cypher-shell hoặc công cụ quản trị tương ứng.
+Logically valid Cypher is not guaranteed to run efficiently. When tuning is needed, copy the observed query, preserve its structure, and substitute suitable test values for parameters. Then run `EXPLAIN` or `PROFILE` in Neo4j Browser, cypher-shell, or the corresponding admin tool.
 
 ```cypher
 EXPLAIN
@@ -282,24 +282,24 @@ WHERE m.status = $status
 RETURN m;
 ```
 
-`EXPLAIN` lập kế hoạch thực thi nhưng không chạy truy vấn. `PROFILE` thực thi truy vấn và cung cấp số liệu thực tế như số hàng qua từng operator, số lần truy cập dữ liệu và lượng công việc. Vì `PROFILE` thực sự chạy truy vấn, hãy cẩn trọng với câu lệnh ghi và dữ liệu production; ưu tiên dùng trên môi trường thử nghiệm hoặc với truy vấn đọc.
+`EXPLAIN` builds the execution plan without running the query. `PROFILE` executes the query and reports actual metrics such as rows per operator, database hits, and work performed. Because `PROFILE` actually runs the query, be careful with write statements and production data; prefer test environments or read-only queries.
 
-Khi đọc kế hoạch, chú ý:
+When reading the plan, watch for:
 
-- `NodeIndexSeek` hoặc operator tìm kiếm qua index cho điều kiện chọn lọc.
-- `NodeByLabelScan` có thể hợp lý với tập dữ liệu nhỏ, nhưng cần xem xét nếu label có rất nhiều node.
-- Số hàng tăng mạnh sau `Expand` có thể cho thấy truy vấn đi qua quá nhiều relationship.
-- `Filter` loại nhiều hàng sau khi đã đọc dữ liệu có thể gợi ý cần index hoặc thay đổi điểm bắt đầu truy vấn.
-- `Sort` trên tập kết quả lớn có thể tốn tài nguyên.
-- Chênh lệch lớn giữa số hàng ước tính và thực tế có thể ảnh hưởng lựa chọn kế hoạch.
+- `NodeIndexSeek` or index lookup operators for selective conditions.
+- `NodeByLabelScan`, which may be fine for small datasets, but needs review if the label has very many nodes.
+- Sharp row expansion after `Expand`, which can indicate the query traverses too many relationships.
+- `Filter` discarding many rows after already reading data, suggesting an index is needed or the query starting point should change.
+- `Sort` on large result sets, which can consume significant resources.
+- Large discrepancies between estimated and actual rows, which can affect plan selection.
 
-Không đánh giá hiệu năng chỉ dựa trên thời gian một lần chạy. Dùng dữ liệu gần quy mô thực, lặp lại phép đo và kiểm tra index/constraint phù hợp. `PROFILE` có overhead đo đạc, vì vậy số liệu của nó không nhất thiết bằng latency mà ứng dụng quan sát trong điều kiện production.
+Do not judge performance from a single run's timing. Use data close to production scale, repeat measurements, and verify appropriate indexes and constraints. `PROFILE` adds instrumentation overhead, so its timings do not necessarily match production application latency.
 
-## 9. Viết integration test để khóa ngữ nghĩa
+## 9. Writing integration tests to lock in semantics
 
-Log cho biết câu truy vấn được sinh, nhưng integration test mới xác nhận kết quả phù hợp với quy tắc nghiệp vụ trên dữ liệu cụ thể. Test nên tạo dữ liệu có trường hợp đúng, sai, thiếu property và nằm đúng biên.
+Logs show the generated query, while integration tests verify that results match business rules on concrete data. Tests should create data covering matching, non-matching, missing-property, and exact-boundary cases.
 
-Ví dụ kiểm tra truy vấn phim phát hành từ năm 2020 trở đi:
+Example testing a query for movies released from 2020 onward:
 
 ```java
 @DataNeo4jTest
@@ -328,47 +328,47 @@ class MovieRepositoryTest {
 }
 ```
 
-Ví dụ lược bỏ constructor và getter của `Movie`; `@DataNeo4jTest` cần được cấu hình với Neo4j test instance hoặc Testcontainers. Dữ liệu ở đúng biên năm 2020 giúp phát hiện nhầm lẫn giữa `>` và `>=`. Phim `DRAFT` xác minh điều kiện status, còn thứ tự kết quả xác minh `OrderBy`.
+This example omits `Movie` constructors and getters; `@DataNeo4jTest` must be configured with a Neo4j test instance or Testcontainers. Data right on the 2020 boundary catches mix-ups between `>` and `>=`. The `DRAFT` movie verifies the status filter, while result ordering verifies `OrderBy`.
 
-Với truy vấn có `Not`, hãy thêm node thiếu property. Với truy vấn thời gian, tạo dữ liệu ở đúng đầu kỳ, ngay trước cận trên và đúng cận trên. Với relationship, tạo nhiều đường đi cùng khớp để kiểm tra kết quả trùng. Test không nên chỉ kiểm tra số lượng; hãy xác nhận ID hoặc nội dung từng kết quả.
+For queries with `Not`, include nodes missing the property. For temporal queries, create data right at the start of the period, just before the upper bound, and right on the upper bound. For relationships, create multiple matching paths to check for duplicate results. Tests should not assert only counts; assert the IDs or contents of each returned item.
 
-## 10. Quy trình review một derived query
+## 10. Process for reviewing a derived query
 
-Khi review một phương thức repository, thực hiện theo trình tự:
+When reviewing a repository method, proceed in order:
 
-1. **Viết lại yêu cầu bằng ngôn ngữ nghiệp vụ.** Xác định đối tượng, điều kiện bắt buộc, điều kiện tùy chọn, biên và thứ tự.
-2. **Đọc tên phương thức.** Tách property, toán tử, `And`/`Or`, sắp xếp và phân trang.
-3. **Quan sát Cypher thực tế.** Bật log trong môi trường phát triển và gọi đúng phương thức.
-4. **Kiểm tra tham số.** Xác nhận tên, giá trị, kiểu dữ liệu và thứ tự bind.
-5. **Đối chiếu pattern.** Xác nhận label, relationship type, hướng và property được truy vấn.
-6. **Kiểm tra kết quả.** Xem `RETURN`, mapping entity/projection, loại trùng, sắp xếp và giới hạn.
-7. **Khóa ngữ nghĩa bằng integration test.** Bao gồm dữ liệu ở biên và trường hợp thiếu property.
-8. **Đánh giá kế hoạch khi cần.** Dùng `EXPLAIN`/`PROFILE`, index và dữ liệu đại diện để tìm điểm tốn kém.
-9. **Chọn abstraction phù hợp.** Giữ derived query khi tên ngắn và rõ; chuyển sang `@Query` nếu logic khó diễn đạt hoặc cần kiểm soát Cypher.
+1. **Restate the requirement in business terms.** Identify the target entity, mandatory conditions, optional conditions, boundaries, and ordering.
+2. **Read the method name.** Break down properties, operators, `And`/`Or`, sorting, and pagination.
+3. **Observe the actual Cypher.** Enable logging in development and invoke the exact method.
+4. **Inspect parameters.** Verify parameter names, values, data types, and binding order.
+5. **Cross-check the pattern.** Confirm labels, relationship types, directions, and queried properties.
+6. **Check results.** Inspect `RETURN`, entity/projection mapping, deduplication, sorting, and limits.
+7. **Lock semantics with integration tests.** Include boundary data and missing-property cases.
+8. **Evaluate execution plans when needed.** Use `EXPLAIN`/`PROFILE`, indexes, and representative data to locate costly steps.
+9. **Choose the right abstraction.** Keep derived queries when names are short and clear; switch to `@Query` if logic is hard to express or requires Cypher control.
 
-## 11. Những lỗi thường gặp khi đọc Cypher sinh tự động
+## 11. Common mistakes when reading generated Cypher
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | How to handle |
 |---|---|---|
-| Chỉ đọc tên phương thức mà không kiểm tra query | Không phát hiện pattern hoặc điều kiện ngoài dự kiến | Quan sát Cypher thực tế trên phiên bản đang chạy |
-| Chỉ đọc Cypher mà bỏ qua tham số | Truy vấn đúng nhưng kết quả sai do bind nhầm | Kiểm tra cả giá trị và kiểu tham số |
-| Không thử giá trị đúng tại biên | Nhầm `>` với `>=` hoặc khoảng bao gồm/loại trừ biên | Tạo test cho giá trị bằng cận dưới và cận trên |
-| Nghĩ `Not` bao gồm property thiếu | Bỏ sót ngữ nghĩa `null` của Cypher | Xử lý `IS NULL` tường minh nếu cần |
-| Không xem hướng relationship | Không tìm thấy node hoặc tìm sai đường đi | Đối chiếu `MATCH` với mô hình và direction |
-| Bỏ qua `DISTINCT` và số đường đi | Có thể trả nhiều kết quả cho cùng node | Xác định đơn vị kết quả là node hay relationship |
-| Chỉ kiểm tra `RETURN` có node | Entity hoặc projection có thể thiếu dữ liệu cần ánh xạ | Xác nhận cấu trúc trả về phù hợp kiểu kết quả |
-| Dùng `PROFILE` tùy tiện trên truy vấn ghi production | Thực thi thay đổi dữ liệu ngoài ý muốn | Dùng môi trường thử nghiệm hoặc truy vấn đọc |
-| Chia sẻ log chứa dữ liệu thật | Lộ thông tin cá nhân hoặc dữ liệu nhạy cảm | Che tham số và giới hạn log chi tiết |
+| Reading only the method name without inspecting the query | Missing unexpected patterns or conditions | Observe actual Cypher on the running version |
+| Reading only Cypher while ignoring parameters | Query is right, but results are wrong due to misbinding | Check both parameter values and types |
+| Not testing exact boundary values | Mixing up `>` with `>=` or inclusive/exclusive ranges | Write tests for values equal to lower and upper bounds |
+| Assuming `Not` includes missing properties | Overlooking Cypher's `null` semantics | Handle `IS NULL` explicitly if needed |
+| Ignoring relationship direction | Finding no nodes or traversing the wrong path | Match `MATCH` against the model and direction |
+| Ignoring `DISTINCT` and path multiplicity | May return multiple results for the same node | Decide whether the result unit is a node or relationship |
+| Checking only that `RETURN` includes the node | Entities or projections may lack data needed for mapping | Confirm the returned structure matches the result type |
+| Running `PROFILE` carelessly on production write queries | Executes unintended data mutations | Use a test environment or read-only queries |
+| Sharing logs containing real data | Exposes personal info or sensitive data | Mask parameters and limit verbose logging |
 
-## 12. Tự kiểm tra
+## 12. Self-check
 
-1. Vì sao Cypher minh họa từ tên phương thức không nhất thiết giống hoàn toàn chuỗi query SDN sinh ra?
-2. Khi xem log, vì sao cần kiểm tra cả câu Cypher lẫn tham số được bind?
-3. Làm thế nào xác nhận `GreaterThanEqual` được sinh thành điều kiện bao gồm cận?
-4. Vì sao `status <> $status` không bao gồm node thiếu property `status`?
-5. Khi truy vấn qua relationship, cần xác minh những thành phần nào trong `MATCH`?
-6. Khi nào `DISTINCT` là cần thiết và khi nào nó có thể làm mất ý nghĩa kết quả?
-7. Khác biệt giữa `EXPLAIN` và `PROFILE` là gì?
-8. Integration test nên có những dữ liệu nào để xác minh một derived query có điều kiện khoảng?
+1. Why might the illustrative Cypher from a method name not match the exact query string emitted by SDN?
+2. When inspecting logs, why check both the Cypher statement and the bound parameters?
+3. How do you verify `GreaterThanEqual` generates an inclusive boundary condition?
+4. Why does `status <> $status` exclude nodes missing the `status` property?
+5. When querying across relationships, what elements in `MATCH` must be verified?
+6. When is `DISTINCT` necessary, and when can it erase meaningful result distinctions?
+7. What is the difference between `EXPLAIN` and `PROFILE`?
+8. What test data should an integration test include to verify a derived query with range conditions?
 
-Khi có thể đọc Cypher được sinh và đối chiếu từng điều kiện với yêu cầu nghiệp vụ, người học sẽ review derived query có căn cứ, phát hiện lỗi về biên, `null`, relationship và mapping, đồng thời biết khi nào cần tối ưu hoặc chuyển sang Cypher tường minh trong Spring Data Neo4j.
+When you can read generated Cypher and verify every condition against business requirements, you can review derived queries with confidence, catch boundary, `null`, relationship, and mapping bugs, and know when to optimize or switch to explicit Cypher in Spring Data Neo4j.

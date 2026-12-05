@@ -1,19 +1,19 @@
-# ServiceAccount, Role và RoleBinding
+# ServiceAccount, Role, and RoleBinding
 
-## 1. Tại sao Pod cần một danh tính?
+## 1. Why Does a Pod Need an Identity?
 
-Khi ứng dụng Spring chỉ gọi một Service qua DNS, Pod thường không cần đọc Kubernetes API. Nhưng các tính năng như discovery qua Kubernetes, đọc ConfigMap hoặc Secret bằng API, và một số cơ chế theo dõi cấu hình cần gửi yêu cầu tới API server. Kubernetes phải biết yêu cầu đó đến từ ai và danh tính đó được phép làm gì.
+When a Spring application only calls a Service via DNS, the Pod typically does not need to read the Kubernetes API. However, features such as discovery via Kubernetes, reading a `ConfigMap` or `Secret` through the API, and some configuration-watching mechanisms must send requests to the API server. Kubernetes must know who those requests come from and what that identity is allowed to do.
 
-RBAC tách ba câu hỏi:
+RBAC separates three questions:
 
-1. **Ai gọi API?** ServiceAccount cung cấp danh tính cho workload.
-2. **Được làm thao tác nào trên tài nguyên nào?** Role hoặc một loại quyền tương đương mô tả các quy tắc.
-3. **Quy tắc được gắn cho ai ở phạm vi nào?** RoleBinding liên kết danh tính với quyền trong một namespace.
+1. **Who is calling the API?** A `ServiceAccount` provides the identity for a workload.
+2. **Which operations on which resources are allowed?** A `Role` or an equivalent permission resource describes the rules.
+3. **Who receives the rules and in what scope?** A `RoleBinding` links the identity to permissions within a namespace.
 
-Mối quan hệ khái quát:
+High-level relationship:
 
 ```text
-Pod Spring
+Spring Pod
     |
     | serviceAccountName
     v
@@ -25,16 +25,16 @@ Role
     |
     | apiGroups + resources + verbs
     v
-Kubernetes API quyết định allow/deny
+Kubernetes API decides allow/deny
 ```
 
-ServiceAccount là danh tính, không phải danh sách quyền. Role là tập quy tắc, không tự cấp quyền cho Pod. RoleBinding là liên kết, không phải một tài khoản mới. Chỉ khi ba phần được ghép đúng, request của ứng dụng mới được phép.
+A `ServiceAccount` is an identity, not a permission list. A `Role` is a set of rules, and does not grant permissions to a Pod by itself. A `RoleBinding` is a link, not a new account. Only when all three parts are assembled properly are the application's requests permitted.
 
-Bài học thuộc phần **Nền tảng Kubernetes** của module **Spring Cloud Kubernetes**. Mục tiêu là cấp quyền vừa đủ cho DiscoveryClient, ConfigMap, Secret hoặc Configuration Watcher mà vẫn giữ ranh giới namespace và giảm phạm vi ảnh hưởng khi một Pod bị xâm nhập.
+This lesson belongs to the **Kubernetes Foundations** section of the **Spring Cloud Kubernetes** module. The goal is to grant just enough permissions for `DiscoveryClient`, `ConfigMap`, `Secret`, or Configuration Watcher while preserving namespace boundaries and limiting blast radius if a Pod is compromised.
 
-## 2. ServiceAccount: danh tính của workload
+## 2. ServiceAccount: Workload Identity
 
-Một namespace có thể dùng ServiceAccount mặc định, nhưng ứng dụng nên có ServiceAccount riêng để dễ truy vết và giới hạn quyền:
+A namespace can use the default `ServiceAccount`, but an application should have its own `ServiceAccount` for traceability and permission scoping:
 
 ```yaml
 apiVersion: v1
@@ -44,7 +44,7 @@ metadata:
   namespace: shop
 ```
 
-Pod hoặc Deployment dùng danh tính này qua `serviceAccountName`:
+A Pod or Deployment uses this identity via `serviceAccountName`:
 
 ```yaml
 apiVersion: apps/v1
@@ -71,21 +71,21 @@ spec:
               containerPort: 8080
 ```
 
-Tên ServiceAccount phải nằm trong cùng namespace với Pod. Việc khai báo tên không tự tạo RoleBinding. Nếu không có binding, API server vẫn có thể trả `403 Forbidden`.
+The `ServiceAccount` name must live in the same namespace as the Pod. Declaring the name does not automatically create a `RoleBinding`. Without a binding, the API server can still return `403 Forbidden`.
 
-Nếu Pod không chỉ định `serviceAccountName`, Kubernetes thường dùng ServiceAccount `default` của namespace. Đây là lý do không nên cấp quyền rộng cho `default`: một workload mới trong cùng namespace có thể vô tình thừa hưởng quyền mà nó không cần.
+If a Pod does not specify `serviceAccountName`, Kubernetes typically uses the namespace's `default` ServiceAccount. This is why broad permissions should never be granted to `default`: a new workload in the same namespace could accidentally inherit permissions it does not need.
 
-ServiceAccount không đồng nghĩa với tài khoản người dùng. Nó đại diện cho workload trong cluster, có tên dạng namespace và tên tài khoản. Ví dụ:
+A `ServiceAccount` is not synonymous with a user account. It represents a workload inside the cluster, formatted with namespace and account name. For example:
 
 ```text
 system:serviceaccount:shop:order-runtime
 ```
 
-Khi kiểm tra RoleBinding, cần đối chiếu đúng namespace, đúng tên và đúng loại subject. Một RoleBinding cho ServiceAccount `shop/order-runtime` không cấp quyền cho ServiceAccount cùng tên ở namespace khác.
+When inspecting a `RoleBinding`, match the exact namespace, name, and subject kind. A `RoleBinding` for `ServiceAccount` `shop/order-runtime` does not grant permissions to a `ServiceAccount` of the same name in another namespace.
 
-## 3. Role mô tả quyền theo tài nguyên
+## 3. Role Describes Permissions by Resource
 
-Role chứa các quy tắc RBAC trong một namespace:
+A `Role` holds RBAC rules inside one namespace:
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -102,30 +102,30 @@ rules:
     verbs: ["get", "list", "watch"]
 ```
 
-Mỗi rule thường trả lời bốn phần:
+Each rule typically answers four parts:
 
-| Thành phần | Câu hỏi |
+| Component | Question |
 |---|---|
-| `apiGroups` | Tài nguyên thuộc API group nào? |
-| `resources` | Được truy cập loại tài nguyên nào? |
-| `verbs` | Được thực hiện thao tác gì? |
-| `resourceNames` | Có giới hạn vào một số tên tài nguyên cụ thể không? |
+| `apiGroups` | Which API group does the resource belong to? |
+| `resources` | Which resource types may be accessed? |
+| `verbs` | Which operations are permitted? |
+| `resourceNames` | Is access restricted to specific resource names? |
 
-API group rỗng `[""]` là core API group, nơi có Service, ConfigMap, Secret và Pod. EndpointSlice thuộc `discovery.k8s.io`. Một lỗi thường gặp là cấp quyền trên `endpoints` nhưng integration lại đọc EndpointSlice, hoặc ngược lại.
+The empty API group `[""]` is the core API group, containing `Service`, `ConfigMap`, `Secret`, and `Pod`. `EndpointSlice` belongs to `discovery.k8s.io`. A common mistake is granting permissions on `endpoints` while the integration actually reads `EndpointSlice`, or vice versa.
 
-Các verb thường gặp:
+Common verbs:
 
-- `get`: đọc một tài nguyên theo tên.
-- `list`: đọc danh sách tài nguyên.
-- `watch`: theo dõi thay đổi để cập nhật cache.
-- `create`, `update`, `patch`: tạo hoặc thay đổi tài nguyên.
-- `delete`: xóa tài nguyên.
+- `get`: read a single resource by name.
+- `list`: read a list of resources.
+- `watch`: stream changes to keep caches updated.
+- `create`, `update`, `patch`: create or modify resources.
+- `delete`: delete resources.
 
-Ứng dụng đọc discovery thường chỉ cần `get/list/watch`. Không thêm `create`, `update`, `patch` hoặc `delete` nếu ứng dụng không điều khiển tài nguyên. Quyền ghi có thể biến một lỗi trong ứng dụng hoặc một lỗ hổng dependency thành thay đổi hạ tầng.
+Applications reading discovery usually only need `get/list/watch`. Do not add `create`, `update`, `patch`, or `delete` if the application does not manage resources. Write permissions can turn an application bug or dependency vulnerability into infrastructure modification.
 
-### 3.1. Quyền đọc ConfigMap
+### 3.1. Permissions to Read ConfigMaps
 
-Nếu ứng dụng cần đọc ConfigMap bằng Kubernetes API, có thể cấp quyền theo namespace:
+If an application must read ConfigMaps via the Kubernetes API, permissions can be granted per namespace:
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -139,13 +139,13 @@ rules:
     verbs: ["get", "list", "watch"]
 ```
 
-Cần xác định integration dùng cách nào. Một ứng dụng đọc đúng một ConfigMap đã biết tên có thể chỉ cần `get`, nhưng cơ chế refresh hoặc discovery theo nhãn có thể cần `list/watch`. Không tự rút gọn quyền chỉ theo ý định “chỉ đọc cấu hình” nếu chưa biết request API thực tế.
+Determine how the integration operates. An application reading a single known `ConfigMap` name may only need `get`, whereas label-based discovery or refresh mechanisms may need `list/watch`. Do not trim permissions blindly based on "only reading config" before verifying the actual API requests.
 
-Nếu dùng ConfigMap được mount thành file hoặc biến môi trường, ứng dụng có thể không cần quyền API để lấy giá trị đó. Khi ấy thay đổi ConfigMap vẫn có quy tắc cập nhật riêng: biến môi trường thường gắn với vòng đời container, còn file mount có độ trễ cập nhật và không tự làm bean Spring đổi giá trị.
+If using ConfigMaps mounted as files or environment variables, the application may not need API permissions to retrieve those values. In that case, `ConfigMap` updates still follow their own rules: environment variables are tied to container lifecycle, while mounted files update with delay and do not automatically alter Spring beans.
 
-### 3.2. Quyền đọc Secret
+### 3.2. Permissions to Read Secrets
 
-Secret nhạy cảm hơn ConfigMap:
+Secrets are more sensitive than ConfigMaps:
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -160,21 +160,21 @@ rules:
     resourceNames: ["order-credentials"]
 ```
 
-`resourceNames` có thể thu hẹp quyền đọc khi client dùng thao tác theo tên. Nhưng nếu cơ chế cần `list` hoặc `watch`, việc giới hạn theo tên có thể không đáp ứng được hành vi đó. Cần kiểm tra thiết kế và thư viện trước khi chọn cách ràng buộc.
+`resourceNames` can narrow read permissions when a client reads by name. However, if a mechanism requires `list` or `watch`, restricting by name may not satisfy that behavior. Check the design and library before choosing constraints.
 
-Quyền đọc Secret có thể cho phép lấy nội dung dữ liệu bí mật, không chỉ xem tên. Vì vậy:
+Permission to read Secrets can allow retrieving secret payloads, not just listing names. Therefore:
 
-- Chỉ cấp quyền khi ứng dụng thật sự cần tự đọc Secret.
-- Không ghi token, mật khẩu hoặc nội dung Secret vào log.
-- Cân nhắc mount Secret hoặc dùng secret manager nếu ứng dụng không cần API.
-- Không cấp `list secrets` cho tiện lợi nếu chỉ cần một Secret đã biết tên.
-- Đánh giá vòng đời khi Secret thay đổi: tiến trình có đọc lại, khởi tạo lại kết nối hay cần rollout?
+- Only grant permissions when the application genuinely needs to read Secrets itself.
+- Never write tokens, passwords, or Secret contents to logs.
+- Consider mounting Secrets or using a secret manager if the application does not need the API.
+- Do not grant `list secrets` for convenience when only one named Secret is needed.
+- Evaluate the lifecycle when a Secret rotates: does the process re-read, reinitialize connections, or require a rollout?
 
-Dữ liệu Secret được biểu diễn bằng base64 trong manifest hoặc API không có nghĩa là dữ liệu đã được mã hóa theo cách bảo vệ khỏi mọi bên có quyền đọc.
+Secret data encoded in base64 in manifests or the API does not mean the data is encrypted against parties who hold read permissions.
 
-## 4. RoleBinding gắn quyền với danh tính
+## 4. RoleBinding Links Permissions to an Identity
 
-RoleBinding nối một Role với một hoặc nhiều subject trong namespace:
+A `RoleBinding` binds a `Role` to one or more subjects in a namespace:
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -192,27 +192,27 @@ roleRef:
   name: order-discovery-reader
 ```
 
-Ba điểm phải khớp:
+Three points must align:
 
-- `subjects[].kind` là `ServiceAccount`.
-- `subjects[].name` là tên ServiceAccount.
-- `subjects[].namespace` và namespace của binding là namespace chứa danh tính và Role.
+- `subjects[].kind` is `ServiceAccount`.
+- `subjects[].name` is the ServiceAccount name.
+- `subjects[].namespace` and the binding's namespace are the namespace holding the identity and Role.
 
-`roleRef` trỏ tới Role bằng tên. Sau khi tạo RoleBinding, sửa rule của Role sẽ ảnh hưởng tới các subject đang được binding. Không cần tạo một binding mới cho mỗi thay đổi nhỏ trong rule.
+`roleRef` points to the `Role` by name. After creating a `RoleBinding`, editing rules in the `Role` affects the bound subjects. You do not need to create a new binding for every small rule change.
 
-Một RoleBinding có thể tham chiếu ClusterRole. Khi đó quyền được định nghĩa ở ClusterRole nhưng binding vẫn giới hạn việc gắn quyền trong namespace của RoleBinding. Đây là khác biệt quan trọng với ClusterRoleBinding:
+A `RoleBinding` can also reference a `ClusterRole`. In that case, permissions are defined in the `ClusterRole`, while the binding still restricts where those permissions apply to the `RoleBinding`'s namespace. This is an important difference from `ClusterRoleBinding`:
 
-| Kiểu | Quyền được định nghĩa | Phạm vi gắn quyền |
+| Pattern | Where permissions are defined | Scope of grant |
 |---|---|---|
-| Role + RoleBinding | Trong Role của namespace | Một namespace |
-| ClusterRole + RoleBinding | Trong ClusterRole | Namespace của RoleBinding |
-| ClusterRole + ClusterRoleBinding | Trong ClusterRole | Toàn cluster hoặc tài nguyên cấp cluster |
+| `Role` + `RoleBinding` | In a namespace `Role` | Single namespace |
+| `ClusterRole` + `RoleBinding` | In a `ClusterRole` | The `RoleBinding`'s namespace |
+| `ClusterRole` + `ClusterRoleBinding` | In a `ClusterRole` | Entire cluster or cluster-scoped resources |
 
-Nếu ứng dụng chỉ hoạt động trong namespace `shop`, Role và RoleBinding thường dễ kiểm soát hơn. ClusterRoleBinding cấp quyền trên nhiều namespace và nên dành cho nhu cầu thật sự cần phạm vi đó, chẳng hạn một controller quản lý tài nguyên toàn cluster.
+If an application operates solely in namespace `shop`, `Role` and `RoleBinding` are usually easier to control. `ClusterRoleBinding` grants permissions across namespaces and should be reserved for cases genuinely needing cluster-wide scope, such as a controller managing cluster-wide resources.
 
-## 5. Ví dụ hoàn chỉnh cho DiscoveryClient
+## 5. Complete Example for DiscoveryClient
 
-Giả sử `order-service` cần lấy danh sách backend của Service trong namespace `shop`. Một bộ manifest tối giản có thể gồm:
+Suppose `order-service` needs to retrieve Service backend lists in namespace `shop`. A minimal manifest set might include:
 
 ```yaml
 apiVersion: v1
@@ -249,7 +249,7 @@ roleRef:
   name: order-discovery-reader
 ```
 
-Deployment cần trỏ tới ServiceAccount:
+The Deployment must point to the `ServiceAccount`:
 
 ```yaml
 spec:
@@ -258,73 +258,73 @@ spec:
       serviceAccountName: order-runtime
 ```
 
-Quyền trên chỉ là điểm bắt đầu minh họa. Integration cụ thể có thể cần đọc `endpoints`, `pods`, `configmaps` hoặc metadata khác tùy cấu hình. Cũng có thể cần quyền trên nhiều namespace nếu ứng dụng được thiết kế để discovery xuyên namespace. Khi đó nên xem xét lại ranh giới kiến trúc thay vì mặc định cấp ClusterRoleBinding.
+The permissions above are only an illustrative starting point. Specific integrations may also need to read `endpoints`, `pods`, `configmaps`, or other metadata depending on configuration. Permissions across multiple namespaces might also be needed if the application is designed for cross-namespace discovery. Even then, review architectural boundaries rather than defaulting to `ClusterRoleBinding`.
 
-Nếu Order chỉ gọi `inventory-service.shop.svc` qua DNS, có thể bỏ phần discovery API khỏi Pod Order. Khi đó Service/DNS đảm nhiệm điểm truy cập; Pod không cần Role đọc Service hoặc EndpointSlice chỉ cho lời gọi HTTP cố định.
+If `order-service` only calls `inventory-service.shop.svc` via DNS, you can omit discovery API access from the Order Pod. Service/DNS handles the access point, and the Pod needs no `Role` to read Services or EndpointSlices just for fixed HTTP calls.
 
-## 6. Quyền cho Configuration Watcher và cập nhật cấu hình
+## 6. Permissions for Configuration Watcher and Config Updates
 
-Một ứng dụng có thể đọc ConfigMap hoặc Secret trực tiếp. Một Configuration Watcher riêng cũng có thể theo dõi thay đổi rồi gửi tín hiệu refresh tới ứng dụng. Hai thiết kế có phạm vi quyền khác nhau.
+An application can read `ConfigMap` or `Secret` directly. Alternatively, a separate Configuration Watcher can watch changes and send a refresh signal to the application. The two designs have different permission scopes.
 
-### 6.1. Ứng dụng trực tiếp đọc cấu hình
+### 6.1. Application Directly Reading Configuration
 
 ```text
-Pod ứng dụng
-    | ServiceAccount của ứng dụng
-    | get/list/watch ConfigMap hoặc Secret
+Application Pod
+    | Application ServiceAccount
+    | get/list/watch ConfigMap or Secret
     v
 Kubernetes API
 ```
 
-Ứng dụng cần quyền đọc tài nguyên cấu hình. Nếu chỉ dùng file mount, ứng dụng có thể không cần Role tương ứng, nhưng phải xử lý việc đọc lại file và áp dụng giá trị mới.
+The application needs permission to read configuration resources. If using file mounts only, the application may not need a corresponding `Role`, though it must handle re-reading files and applying new values.
 
-### 6.2. Watcher đọc cấu hình
+### 6.2. Watcher Reading Configuration
 
 ```text
 Configuration Watcher
-    | ServiceAccount của watcher
-    | watch tài nguyên cấu hình
+    | Watcher ServiceAccount
+    | watch configuration resources
     v
 Kubernetes API
 
-Watcher -> thông báo refresh -> ứng dụng Spring
+Watcher -> refresh notification -> Spring application
 ```
 
-Tách watcher không tự xóa mọi quyền của ứng dụng. Nếu sau khi nhận tín hiệu, ứng dụng vẫn gọi API để đọc ConfigMap mới, ứng dụng vẫn cần quyền đọc. Nếu watcher gửi cả giá trị cấu hình qua một kênh khác, có thể giảm phần quyền API của ứng dụng nhưng phải bảo vệ kênh và dữ liệu.
+Separating a watcher does not automatically remove all permissions from the application. If, upon receiving a signal, the application still calls the API to read the updated `ConfigMap`, the application still needs read permissions. If the watcher pushes configuration payloads over another channel, the application's API permissions can be reduced, but that channel and payload must be secured.
 
-Cần cấp ServiceAccount riêng cho watcher và ứng dụng khi hai thành phần có nhu cầu khác nhau. Không dùng một tài khoản có quyền đọc Secret cho mọi Pod chỉ vì việc chia sẻ manifest dễ hơn.
+Assign separate `ServiceAccount`s to the watcher and the application when the two components have different needs. Do not reuse a Secret-reading account across every Pod just because sharing manifests is easier.
 
-## 7. Token và cách Pod xác thực
+## 7. Tokens and How Pods Authenticate
 
-Trong cluster, client Kubernetes thường sử dụng thông tin ServiceAccount được cung cấp cho Pod để xác thực với API server. Cách thư viện đọc token, CA và địa chỉ API server phụ thuộc client và phiên bản nền tảng.
+Inside a cluster, Kubernetes clients usually use the `ServiceAccount` credentials mounted into the Pod to authenticate with the API server. How a library reads the token, CA, and API server address depends on the client and platform version.
 
-Một số nguyên tắc vận hành:
+Operational principles:
 
-- Không coi token là bí mật có thể đưa vào log hoặc đưa vào image.
-- Không tắt xác minh TLS để vượt qua lỗi chứng thư.
-- Không copy kubeconfig quản trị vào container.
-- Kiểm tra Pod thực sự chạy với ServiceAccount nào.
-- Hiểu cách token được cấp và thay mới trong môi trường hiện tại.
-- Cân nhắc tắt việc tự gắn token cho Pod không cần Kubernetes API, sau khi kiểm tra các thành phần trong Pod.
+- Never treat tokens as non-sensitive or log/bake them into images.
+- Never disable TLS verification to bypass certificate errors.
+- Never copy an admin kubeconfig into a container.
+- Verify which `ServiceAccount` the Pod is actually running with.
+- Understand how tokens are issued and rotated in the current environment.
+- Consider disabling automatic token mounting for Pods that do not need the Kubernetes API, after checking all components in the Pod.
 
-Tự gắn token và quyền RBAC là hai lớp khác nhau. Tắt token không thay thế việc thu hẹp Role; cấp token không đồng nghĩa token đó có quyền đọc tài nguyên.
+Token automounting and RBAC permissions are two separate layers. Disabling token mounting does not replace narrowing a `Role`; issuing a token does not mean that token has permission to read resources.
 
-Khi chạy ngoài cluster trong môi trường phát triển, client có thể dùng kubeconfig của người lập trình. Điều này dễ che giấu lỗi RBAC vì tài khoản phát triển thường có quyền rộng hơn ServiceAccount sản xuất. Cần kiểm thử bằng danh tính có phạm vi tương đương production.
+When running outside a cluster during development, clients may use a developer's kubeconfig. This easily masks RBAC errors because developer accounts usually have far broader permissions than production ServiceAccounts. Test with an identity carrying production-equivalent scope.
 
-## 8. Kiểm tra quyền theo bằng chứng
+## 8. Evidence-Based Permission Checks
 
-Khi ứng dụng nhận `403 Forbidden`, kiểm tra theo thứ tự:
+When an application receives `403 Forbidden`, check in order:
 
-1. Pod có dùng đúng `serviceAccountName` không?
-2. ServiceAccount có nằm trong đúng namespace không?
-3. RoleBinding có trỏ đúng subject không?
-4. RoleBinding có trỏ đúng Role hoặc ClusterRole không?
-5. Rule có đúng `apiGroups`, `resources` và `verbs` không?
-6. Client đang đọc namespace nào?
-7. Client đang gọi EndpointSlice hay Endpoints?
-8. Có NetworkPolicy hoặc TLS làm lỗi trước khi RBAC được đánh giá không?
+1. Does the Pod use the expected `serviceAccountName`?
+2. Is the `ServiceAccount` in the right namespace?
+3. Does the `RoleBinding` reference the exact subject?
+4. Does the `RoleBinding` reference the right `Role` or `ClusterRole`?
+5. Do the rules list the exact `apiGroups`, `resources`, and `verbs`?
+6. Which namespace is the client reading?
+7. Is the client calling `EndpointSlice` or `Endpoints`?
+8. Is a `NetworkPolicy` or TLS failing before RBAC is even evaluated?
 
-Có thể kiểm tra theo nguyên tắc “can I” bằng công cụ quản trị phù hợp:
+You can check permissions following the "can I" principle using an admin CLI:
 
 ```text
 kubectl auth can-i list endpointslices \
@@ -333,91 +333,91 @@ kubectl auth can-i list endpointslices \
   -n shop
 ```
 
-Lệnh trên là ví dụ điều tra của người vận hành, không phải mã mà ứng dụng cần chạy. Kết quả `yes` chỉ xác nhận một thao tác cụ thể; nó không chứng minh ServiceAccount có mọi quyền cần thiết.
+The command above is an operator diagnostic example, not code the application runs. A `yes` result only confirms one specific operation; it does not prove the `ServiceAccount` has every permission needed.
 
-Bảng suy luận nhanh:
+Quick troubleshooting table:
 
-| Lỗi quan sát được | Khả năng cần kiểm tra |
+| Observed error | Possibilities to check |
 |---|---|
-| `401 Unauthorized` | Token, thông tin xác thực hoặc endpoint API |
-| `403 Forbidden` | ServiceAccount, RoleBinding, resource, verb, namespace |
-| DNS gọi Service thất bại | DNS, Service, mạng; không mặc định là RBAC |
-| Discovery rỗng | Quyền đọc, bộ lọc, namespace, endpoint hoặc cache |
-| ConfigMap đổi nhưng ứng dụng giữ giá trị cũ | Cơ chế refresh và khả năng áp dụng của bean |
-| Pod mới có token nhưng gọi API bị từ chối | Token có danh tính nhưng thiếu binding hoặc rule |
+| `401 Unauthorized` | Token, authentication credentials, or API endpoint |
+| `403 Forbidden` | `ServiceAccount`, `RoleBinding`, resource, verb, namespace |
+| Service DNS call fails | DNS, Service, network; do not default to blaming RBAC |
+| Discovery returns empty | Read permissions, filters, namespace, endpoints, or cache |
+| `ConfigMap` changed yet app keeps old value | Refresh mechanism and whether beans support updates |
+| New Pod has a token yet API calls are denied | Token carries identity, but binding or rule is missing |
 
-Không chữa mọi lỗi bằng cách cấp ClusterRoleBinding hoặc `cluster-admin`. Hãy lấy request cụ thể bị từ chối làm cơ sở mở rộng đúng một phần quyền cần thiết.
+Do not fix every error by granting `ClusterRoleBinding` or `cluster-admin`. Use the exact rejected request as the basis to add only the specific missing permission.
 
-## 9. Mô hình cấp quyền tối thiểu
+## 9. Least-Privilege Granting Model
 
-Một quy trình thực tế:
+A practical workflow:
 
-1. Liệt kê tính năng thực sự bật: DNS, DiscoveryClient, ConfigMap, Secret, watcher hay controller.
-2. Xác định thành phần nào trực tiếp gọi Kubernetes API.
-3. Ghi nhận request cần dùng: API group, resource, namespace và verb.
-4. Tạo ServiceAccount riêng cho từng workload có ranh giới quyền khác nhau.
-5. Tạo Role trong namespace nhỏ nhất có thể.
-6. Binding đúng ServiceAccount và không dùng tài khoản mặc định cho quyền nhạy cảm.
-7. Kiểm thử khởi động, refresh, mất API tạm thời và rollout Pod.
-8. Quan sát lỗi `401/403`, thời điểm watch và nội dung cache mà không lộ dữ liệu bí mật.
-9. Loại bỏ quyền thừa sau khi xác nhận tính năng vẫn hoạt động.
+1. List the features actually enabled: DNS, `DiscoveryClient`, `ConfigMap`, `Secret`, watcher, or controller.
+2. Identify which components directly call the Kubernetes API.
+3. Record required requests: API group, resource, namespace, and verb.
+4. Create dedicated `ServiceAccount`s per workload with distinct permission boundaries.
+5. Create `Role`s in the smallest possible namespace scope.
+6. Bind the right `ServiceAccount` and avoid using `default` for sensitive permissions.
+7. Test startup, refresh, temporary API outages, and Pod rollouts.
+8. Monitor `401/403` errors, watch timestamps, and cache state without leaking secrets.
+9. Remove excess permissions once functionality is verified.
 
-Sơ đồ lựa chọn:
+Decision tree:
 
 ```text
-Ứng dụng chỉ gọi Service/DNS?
+Does the application only call Service/DNS?
     |
-    +-- Có --> Không cần RBAC đọc API cho lời gọi đó
+    +-- Yes --> No API read RBAC needed for that call
     |
-    '-- Không --> Cần API?
+    '-- No  --> Needs API?
                 |
-                +-- Discovery --> ServiceAccount + Role đọc discovery
-                +-- ConfigMap --> Role đọc ConfigMap
-                +-- Secret --> Role đọc Secret, giới hạn chặt hơn
-                '-- Watcher/controller --> Tài khoản riêng theo phạm vi quản lý
+                +-- Discovery --> ServiceAccount + discovery read Role
+                +-- ConfigMap --> Role reading ConfigMap
+                +-- Secret --> Role reading Secret, tighter bounds
+                '-- Watcher/controller --> Dedicated account matching management scope
 ```
 
-Mục tiêu không phải là làm Role ngắn nhất bằng mọi giá. Mục tiêu là quyền đủ cho chức năng, dễ giải thích và không mở rộng sang tài nguyên mà workload không sở hữu.
+The goal is not to write the shortest `Role` at any cost. The goal is permissions sufficient for functionality, easy to explain, and not extending to resources the workload does not own.
 
-## 10. Những nhầm lẫn dễ gây lỗi
+## 10. Common Mistakes That Cause Bugs
 
-### “ServiceAccount đã có sẵn thì ứng dụng có thể đọc API”
+### "If a ServiceAccount exists, the application can already read the API"
 
-ServiceAccount chỉ cung cấp danh tính. Không có RoleBinding phù hợp, request có thể bị từ chối.
+A `ServiceAccount` only provides an identity. Without a matching `RoleBinding`, requests can still be denied.
 
-### “Role trong namespace nào cũng cấp quyền cho Pod”
+### "A Role in any namespace grants permissions to the Pod"
 
-Role chỉ có ý nghĩa trong phạm vi namespace của nó. Pod ở namespace khác không tự nhận quyền từ Role đó.
+A `Role` only applies within its own namespace. Pods in another namespace do not automatically inherit permissions from that `Role`.
 
-### “RoleBinding và ClusterRoleBinding chỉ khác tên”
+### "RoleBinding and ClusterRoleBinding only differ in name"
 
-RoleBinding giới hạn việc gắn quyền trong một namespace, dù nó có thể tham chiếu ClusterRole. ClusterRoleBinding có phạm vi rộng hơn và cần thận trọng hơn.
+A `RoleBinding` restricts the grant to a single namespace, even when it references a `ClusterRole`. A `ClusterRoleBinding` applies cluster-wide and requires greater caution.
 
-### “Đọc một Secret cũng giống đọc một ConfigMap”
+### "Reading a Secret is just like reading a ConfigMap"
 
-Secret chứa dữ liệu nhạy cảm và quyền đọc có thể dẫn tới lộ thông tin xác thực. Hãy cấp riêng, giới hạn theo tên khi phù hợp và tránh log.
+Secrets hold sensitive data and read access can expose credentials. Grant separately, restrict by `resourceNames` where suitable, and never log contents.
 
-### “Cấp quyền list là chỉ thấy danh sách tên”
+### "Granting list only reveals resource names"
 
-Với nhiều tài nguyên, đặc biệt Secret, quyền đọc danh sách có thể cho phép nhận dữ liệu mà ứng dụng không cần. Không dùng list thay cho get một cách tùy tiện.
+For many resources, especially Secrets, list access can return full payloads the application does not need. Do not arbitrarily substitute `list` for `get`.
 
-### “Có watcher thì ứng dụng không cần quyền cấu hình”
+### "With a watcher, the application needs no config permissions"
 
-Nếu ứng dụng vẫn đọc nguồn mới sau khi nhận tín hiệu, quyền đọc vẫn cần tồn tại. Cần phân tích toàn bộ luồng dữ liệu.
+If the application still reads the updated source after receiving a signal, read permissions are still required. Analyze the entire data flow.
 
-## 11. Checklist trước khi triển khai
+## 11. Pre-Deployment Checklist
 
-- Pod có dùng ServiceAccount riêng với tên rõ nghĩa không?
-- ServiceAccount có nằm đúng namespace không?
-- Role có đúng API group và resource mà client gọi không?
-- Có dùng `watch` khi integration cần theo dõi thay đổi không?
-- RoleBinding có subject và `roleRef` chính xác không?
-- Quyền có bị mở sang namespace hoặc resource không cần thiết không?
-- Có thực sự cần đọc Secret qua API không?
-- Có thể dùng Service/DNS hoặc mount cấu hình để giảm quyền không?
-- Deployment mới có giữ đúng `serviceAccountName` không?
-- Đã kiểm thử bằng danh tính production tương đương chưa?
-- Đã có cách quan sát `401`, `403`, lỗi refresh và độ cũ cache chưa?
-- Khi thu hồi quyền, ứng dụng phản ứng và báo lỗi có dễ hiểu không?
+- Does the Pod use a dedicated `ServiceAccount` with a clear name?
+- Is the `ServiceAccount` in the right namespace?
+- Does the `Role` list the exact API groups and resources called by the client?
+- Is `watch` included when the integration needs to track changes?
+- Does the `RoleBinding` have the right subject and `roleRef`?
+- Do permissions accidentally extend to unnecessary namespaces or resources?
+- Is reading Secrets via the API truly necessary?
+- Can Service/DNS or config mounts reduce API permissions?
+- Does the new Deployment retain the right `serviceAccountName`?
+- Has it been tested using an identity with production-equivalent permissions?
+- Are `401`, `403`, refresh errors, and cache staleness observable?
+- When permissions are revoked, does the application react and report errors clearly?
 
-ServiceAccount, Role và RoleBinding tạo thành nền tảng kiểm soát truy cập cho các tích hợp Spring Cloud Kubernetes. Tách rõ danh tính, quy tắc và binding giúp ứng dụng dùng DiscoveryClient, ConfigMap, Secret hoặc Configuration Watcher theo nhu cầu thực tế, đồng thời giữ quyền RBAC ở mức có thể kiểm soát.
+`ServiceAccount`, `Role`, and `RoleBinding` form the access-control foundation for Spring Cloud Kubernetes integrations. Separating identity, rules, and bindings lets applications use `DiscoveryClient`, `ConfigMap`, `Secret`, or Configuration Watcher according to real requirements while keeping RBAC controllable.

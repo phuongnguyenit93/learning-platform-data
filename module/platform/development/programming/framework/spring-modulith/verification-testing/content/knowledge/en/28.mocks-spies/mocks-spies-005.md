@@ -1,8 +1,8 @@
-# Tránh verify thứ tự gọi không được đặc tả
+# Avoiding Verification of Unspecified Call Order
 
-## 1. Khi một bài test đúng cú pháp nhưng sai mục tiêu
+## 1. When a Test Is Syntactically Right Yet Targets the Wrong Thing
 
-Trong Mockito, `InOrder` cho phép xác nhận các lời gọi diễn ra theo một thứ tự nhất định. Ví dụ:
+In Mockito, `InOrder` lets you assert that calls occur in a particular sequence. For example:
 
 ~~~java
 InOrder inOrder = inOrder(pricing, customers);
@@ -10,79 +10,79 @@ inOrder.verify(pricing).quoteFor(skuId);
 inOrder.verify(customers).canPlaceOrder(customerId);
 ~~~
 
-Đoạn mã kiểm tra rằng lời gọi báo giá xảy ra trước lời gọi kiểm tra khách hàng. Nhưng hãy đặt câu hỏi: **nghiệp vụ có yêu cầu thứ tự đó không?** Nếu hai thao tác độc lập, và dù chạy theo thứ tự nào thì đơn hàng vẫn có giá đúng, khách hàng vẫn hợp lệ, dữ liệu vẫn được lưu và `OrderPlaced` vẫn được phát, bài test đã thêm một ràng buộc không có trong hợp đồng.
+This code checks that the price quote call happens before the customer eligibility call. Ask yourself, however: **does the business require that order?** If the two operations are independent, and regardless of which runs first the order still gets the right price, the customer is still validated, data is still persisted, and `OrderPlaced` is still published, the test has added a constraint that is not in the contract.
 
-Hậu quả thường thấy:
+Typical consequences:
 
-- Một refactor vô hại — đổi chỗ hai lời gọi độc lập — làm test thất bại.
-- Developer phải sửa test mặc dù không có lỗi nghiệp vụ.
-- Test cản trở tối ưu hóa, thực thi song song hoặc cache.
-- Số lượng lời gọi được kiểm tra nhiều nhưng dữ liệu cuối cùng và sự kiện lại ít được assert.
-- CI có false alarm, gây tốn thời gian và làm giảm niềm tin vào những kiểm tra thực sự quan trọng.
+- A harmless refactoring — swapping two independent calls — breaks the test.
+- Developers must fix tests even though there is no business bug.
+- Tests block optimizations, parallel execution, or caching.
+- Many calls are verified while final data and events receive few assertions.
+- CI suffers false alarms, wasting time and eroding trust in checks that truly matter.
 
-**Nguyên tắc:** Chỉ verify thứ tự khi **thứ tự là một phần hợp đồng được mô tả rõ**: quy tắc nghiệp vụ, bảo mật, giao thức hoặc ràng buộc dữ liệu. Nếu hợp đồng chỉ yêu cầu các tác vụ được thực hiện và kết quả đúng, hãy kiểm tra **đúng lời gọi cần thiết + trạng thái cuối**, không ép buộc một thứ tự ngẫu nhiên của implementation.
+**Principle:** Verify ordering only when **order is an explicitly specified part of the contract**: a business rule, security policy, protocol, or data constraint. If the contract only requires that tasks execute and outcomes are right, verify **the required calls + final state**, without enforcing an accidental implementation order.
 
-Bài thuộc chương **Mock và spy** của học phần **SPRING_MODULITH_VERIFICATION_TESTING**. Học phần giúp kiểm chứng ranh giới kiến trúc Spring Modulith bằng `ApplicationModules`, các quy tắc phụ thuộc module, `@ApplicationModuleTest`, kiểm thử sự kiện/database/tích hợp và quality gate CI. Trong bối cảnh đó, thứ tự giữa hai **collaborator ngoài module** và thứ tự thực thi bên trong một module cần được phân biệt cẩn thận.
+This lesson belongs to the **Mocks and Spies** chapter of the **SPRING_MODULITH_VERIFICATION_TESTING** course. The course builds skills in verifying Spring Modulith architectural boundaries with `ApplicationModules`, module dependency rules, `@ApplicationModuleTest`, event/database/integration testing, and CI quality gates. In this context, ordering between two **cross-module collaborators** and execution order within a module must be distinguished carefully.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **thứ tự được đặc tả**, **thứ tự ngẫu nhiên của code** và **thứ tự không bảo đảm vì xử lý bất đồng bộ**.
-2. Giải thích cách `Mockito.inOrder(...)` và `InOrder.verify(...)` hoạt động và giới hạn của chúng.
-3. Viết `@ApplicationModuleTest(STANDALONE)` dùng `@MockitoBean` ở public boundary nhưng **không over-verify** thứ tự các lời gọi độc lập.
-4. Kết hợp Mockito interaction checks với JPA state, `PublishedEvents` và kiểm thử lỗi nghiệp vụ.
-5. Chỉ sử dụng `InOrder` cho các trường hợp như **kiểm tra quyền trước khi thực hiện side effect** hoặc thứ tự bước được quy định bởi protocol.
-6. Hiểu **partial order** (một số bước phải trước bước khác) khác với ép **total order** (mọi bước phải nối tiếp).
-7. Tránh dùng thứ tự invocation để khẳng định transaction commit, callback `AFTER_COMMIT`, thứ tự broker hoặc exactly-once side effect.
-8. Bổ sung architecture test, provider contract test, integration test và quality gate CI phù hợp.
+1. Distinguish **specified order**, **accidental code order**, and **order unguaranteed due to async processing**.
+2. Explain how `Mockito.inOrder(...)` and `InOrder.verify(...)` work and their limits.
+3. Write `@ApplicationModuleTest(STANDALONE)` using `@MockitoBean` at public boundaries without **over-verifying** independent call order.
+4. Combine Mockito interaction checks with JPA state, `PublishedEvents`, and business failure testing.
+5. Use `InOrder` only for cases such as **permission checks before side effects** or protocol-mandated step sequences.
+6. Understand **partial order** (certain steps must precede another) vs. enforcing **total order** (every step strictly serialized).
+7. Avoid using invocation order to claim transaction commits, `AFTER_COMMIT` callbacks, broker ordering, or exactly-once side effects.
+8. Add appropriate architecture tests, provider contract tests, integration tests, and CI quality gates.
 
-## 2. Ba loại thứ tự cần phân biệt
+## 2. Three Kinds of Ordering to Distinguish
 
-| Loại | Mô tả | Có nên verify bằng InOrder? |
+| Type | Description | Should you verify with InOrder? |
 | --- | --- | --- |
-| **Thứ tự bắt buộc theo hợp đồng** | Bắt buộc kiểm tra quyền/consent trước khi gọi gateway có side effect; protocol yêu cầu `begin → send → ack`. | **Có thể**, tại đúng boundary; còn cần kiểm tra kết quả. |
-| **Thứ tự triển khai không được đặc tả** | Kiểm tra khách hàng rồi lấy giá, hoặc lấy giá rồi kiểm tra khách hàng, khi hai thao tác độc lập. | **Không**. Verify arguments và assert outcome. |
-| **Thứ tự chạy không có cam kết** | Hai `@ApplicationModuleListener` bất đồng bộ cùng nhận event, hoặc nhiều worker/retry trên broker. | **Không suy ra từ InOrder**; cần thiết kế sequencing/ordering nếu nghiệp vụ yêu cầu. |
+| **Contract-mandated order** | Permission/consent check required before calling a gateway with side effects; protocol mandates `begin → send → ack`. | **Possibly**, at the right boundary; outcomes must still be asserted. |
+| **Unspecified implementation order** | Checking customer then fetching price, or fetching price then checking customer, when the two lookups are independent. | **No**. Verify arguments and assert outcomes. |
+| **Unguaranteed execution order** | Two async `@ApplicationModuleListener`s reacting to the same event, or multiple workers/retries on a broker. | **Do not infer from InOrder**; design sequencing/ordering explicitly if business requires it. |
 
-Ví dụ cùng một kết quả:
+Example with the same outcome:
 
 ~~~text
-Phương án A:
+Option A:
   pricing.quoteFor(SKU)
   customers.canPlaceOrder(customer)
   orders.save(order)
   publishEvent(OrderPlaced)
 
-Phương án B:
+Option B:
   customers.canPlaceOrder(customer)
   pricing.quoteFor(SKU)
   orders.save(order)
   publishEvent(OrderPlaced)
 
-Hợp đồng (nếu hai lookup độc lập):
-  - đúng SKU được báo giá
-  - đúng customer được xác minh
-  - chỉ lưu và phát event khi đủ điều kiện
-  - số tiền cuối cùng chính xác
-  - KHÔNG quy định hai lookup nào bắt đầu trước
+Contract (if the two lookups are independent):
+  - exact SKU is quoted
+  - exact customer is verified
+  - only save and publish event when eligible
+  - final amount is accurate
+  - DOES NOT specify which of the two lookups starts first
 ~~~
 
-Một test yêu cầu phương án A có thể thất bại với phương án B, dù cả hai đáp ứng toàn bộ hợp đồng đã nêu.
+A test mandating Option A can fail against Option B, even though both satisfy every clause of the stated contract.
 
-### 2.1. “Không có quy định” khác với “mọi thứ đều có thể xảy ra”
+### 2.1. "Unspecified" Differs from "Anything Goes"
 
-Không verify thứ tự giữa **hai lookup** không có nghĩa bỏ qua quy tắc **chỉ lưu order khi đã xác minh điều kiện**. Những quan hệ nhân quả thật sự vẫn quan trọng:
+Not verifying the order between **two lookups** does not mean ignoring the rule **only save the order after verifying eligibility**. Genuine causal relationships still matter:
 
-- Không chấp nhận kết quả `DENIED` rồi lưu order.
-- Không phát `OrderPlaced` cho một transaction đã rollback khi kiểm tra side effect sau commit.
-- Không charge trước khi biết khách có quyền thanh toán.
+- Do not accept `DENIED` and still save the order.
+- Do not emit `OrderPlaced` for a rolled-back transaction when testing post-commit side effects.
+- Do not charge before knowing the customer is authorized to pay.
 
-Hãy chọn assertion thể hiện chính xác quan hệ ấy. Nhiều khi **assert không có row/event sau lỗi** mạnh hơn việc verify một dãy method calls của các helper nội bộ.
+Choose assertions that express that exact relationship. Often, **asserting no row/event exists after failure** is stronger than verifying a sequence of internal helper calls.
 
-## 3. Mockito InOrder thực sự đo điều gì?
+## 3. What Does Mockito InOrder Actually Measure?
 
-Mockito cho phép:
+Mockito allows:
 
 ~~~java
 InOrder order = inOrder(mockA, mockB);
@@ -91,15 +91,15 @@ order.verify(mockA).firstAction();
 order.verify(mockB).secondAction();
 ~~~
 
-Nó kiểm tra **thứ tự những invocation Mockito ghi nhận trên các mock được truyền vào**, không kiểm tra toàn bộ tiến trình nghiệp vụ ở mọi thành phần. Các điểm dễ bỏ qua:
+It checks **the order of invocations Mockito observed on the passed mocks**, not the entire business flow across all components. Easily overlooked points:
 
-1. `order.verify(...)` chỉ quan sát **mock/spy** có trong `InOrder`, không tự quan sát database, transaction, broker hay một service thật không được spy.
-2. Mockito hỗ trợ xác minh **một phần chuỗi invocation**: nếu không yêu cầu kiểm tra hết, các lời gọi khác có thể tồn tại.
-3. `order.verifyNoMoreInteractions()` có semantics riêng về các tương tác chưa được kiểm chứng theo thứ tự; không phải bằng chứng “toàn hệ thống không còn công việc”.
-4. Một lời gọi trên mock thành công không đồng nghĩa network request được broker/provider xử lý thành công.
-5. Nếu một callback chạy ở thread khác, thứ tự quan sát bị ảnh hưởng scheduling; test có thể flaky dù nghiệp vụ không sai.
+1. `order.verify(...)` only observes **mocks/spies** passed into `InOrder`; it does not automatically observe databases, transactions, brokers, or unspied real services.
+2. Mockito supports verifying a **subsequence of invocations**: unless instructed otherwise, additional calls may exist.
+3. `order.verifyNoMoreInteractions()` has specific semantics for unverified interactions relative to order; it is not proof that "the whole system has no remaining work."
+4. A call succeeding on a mock does not mean a network request succeeded at a broker/provider.
+5. If a callback runs on another thread, observed order depends on scheduling; tests can flake even when business logic is right.
 
-### 3.1. Ví dụ đơn giản về thứ tự
+### 3.1. Simple Ordering Example
 
 ~~~java
 Gateway gateway = mock(Gateway.class);
@@ -115,15 +115,15 @@ order.verify(audit).recordPreparation();
 order.verify(gateway).submit();
 ~~~
 
-Đây chỉ là ví dụ cú pháp; cần khai báo `Gateway` và `Audit` thích hợp trong unit test. **Không đưa `InOrder` vào test chỉ vì ba method hiện đang được viết theo ba dòng này.** Trước tiên hãy có một điều khoản hợp đồng giải thích tại sao audit phải nằm giữa prepare và submit.
+This is solely a syntax example; declare `Gateway` and `Audit` appropriately in a unit test. **Do not add `InOrder` to a test just because three methods happen to be written in those three lines.** First have a contract clause explaining why audit must sit between prepare and submit.
 
-## 4. Thiết kế ví dụ Spring Modulith theo ranh giới thực
+## 4. Designing the Spring Modulith Example Along Real Boundaries
 
-Giả sử `ShopApplication` ở `com.example.shop`. Hai module cung cấp API được module `orders` sử dụng:
+Suppose `ShopApplication` is in `com.example.shop`. Two modules provide APIs used by the `orders` module:
 
-- `pricing` cung cấp `PriceQuoteService.quoteFor(skuId)`.
-- `customers` cung cấp `CustomerEligibility.canPlaceOrder(customerId)`.
-- `orders` dùng kết quả để lưu order và phát `OrderPlaced`.
+- `pricing` provides `PriceQuoteService.quoteFor(skuId)`.
+- `customers` provides `CustomerEligibility.canPlaceOrder(customerId)`.
+- `orders` uses the results to save orders and publish `OrderPlaced`.
 
 ~~~text
 com.example.shop
@@ -155,7 +155,7 @@ com.example.shop
         └── package-info.java
 ~~~
 
-Mô hình dependency mong muốn:
+Desired dependency model:
 
 ~~~mermaid
 flowchart LR
@@ -166,13 +166,13 @@ flowchart LR
     T["@ApplicationModuleTest orders"] -.->|"@MockitoBean"| P
     T -.->|"@MockitoBean"| C
     T --> O
-    R --> DB[("Database test")]
+    R --> DB[("Test database")]
     E --> EV["PublishedEvents"]
 ~~~
 
-Trong `STANDALONE`, module `orders` chạy thật; các bean implementation thuộc `pricing` và `customers` không được bootstrap, nên ta thay **public interface** của chúng bằng mock. Đây là lý do kiểm thử module giữ được sự cô lập mà không phải mock chính `OrderService`, database hoặc publisher.
+In `STANDALONE`, `orders` runs for real; implementation beans belonging to `pricing` and `customers` are not bootstrapped, so we replace their **public interfaces** with mocks. That is why module tests maintain isolation without mocking `OrderService` itself, the database, or the publisher.
 
-### 4.1. Định nghĩa public API
+### 4.1. Defining Public APIs
 
 File `pricing/api/PriceQuote.java`:
 
@@ -228,7 +228,7 @@ File `customers/api/package-info.java`:
 package com.example.shop.customers.api;
 ~~~
 
-`orders` chỉ import hai API công khai; không biết tên class implementation, repository hoặc schema của các module ngoài.
+`orders` imports only the two public APIs; it knows no implementation class names, repositories, or schemas of external modules.
 
 File `orders/package-info.java`:
 
@@ -242,9 +242,9 @@ File `orders/package-info.java`:
 package com.example.shop.orders;
 ~~~
 
-Các tên này là các application module được phát hiện theo package con trực tiếp trong ví dụ; ở một dự án có chiến lược phát hiện khác, cần đối chiếu mô hình module thực tế.
+These names correspond to application modules detected by direct subpackages in this example; in a project using a different detection strategy, check against the actual module model.
 
-## 5. Business code: hai lookup độc lập, một quyết định cuối cùng
+## 5. Business Code: Two Independent Lookups, One Final Decision
 
 File `orders/internal/OrderEntity.java`:
 
@@ -333,7 +333,7 @@ public class OrderRejectedException extends RuntimeException {
 }
 ~~~
 
-### 5.1. OrderService triển khai theo thứ tự A — báo giá rồi kiểm tra khách
+### 5.1. OrderService Implemented in Order A — Quote First, Then Customer Check
 
 ~~~java
 package com.example.shop.orders;
@@ -375,7 +375,7 @@ public class OrderService {
         Objects.requireNonNull(skuId);
         Objects.requireNonNull(customerId);
 
-        // Hai lookup có thể hoán đổi thứ tự theo contract ví dụ.
+        // Two lookups whose order can be swapped under the example contract.
         var quote = pricing.quoteFor(skuId);
         boolean eligible = customers.canPlaceOrder(customerId);
 
@@ -397,13 +397,13 @@ public class OrderService {
 }
 ~~~
 
-Ví dụ cố ý không quy định **pricing trước customers** hay ngược lại: hai collaborator độc lập, không tạo side effect tính phí trong mô hình này. Hợp đồng của use case chỉ yêu cầu một order hợp lệ khi cả giá và eligibility hợp lệ.
+The example intentionally does not mandate **pricing before customers** or vice versa: the two collaborators are independent and incur no billed side effects in this model. The use case contract requires only a valid order when both price and eligibility are valid.
 
-Nếu `PriceQuoteService` tính phí mỗi lần gọi, có hạn mức, trả giá biến động theo thời điểm hoặc chỉ được gọi sau consent, **thứ tự có thể trở thành một phần hợp đồng thật**. Khi ấy cần bổ sung quy tắc ấy trước khi viết verification. Không suy từ tên API rằng mọi thứ tự đều vô hại.
+If `PriceQuoteService` charges per call, has quotas, returns time-sensitive prices, or may only be called after consent, **ordering can become part of a real contract**. In that case, document the rule before writing verification. Do not assume from API names that every order is harmless.
 
-### 5.2. Phương án B — đổi chỗ hai lookup, nhưng giữ nguyên hành vi
+### 5.2. Option B — Swapping the Two Lookups While Keeping Behavior Identical
 
-Một refactor có thể thay phần đầu method bằng:
+A refactoring might replace the start of the method with:
 
 ~~~java
 boolean eligible = customers.canPlaceOrder(customerId);
@@ -416,14 +416,14 @@ if (quote == null || quote.amount().signum() <= 0) {
     throw new IllegalArgumentException("Invalid price quote");
 }
 
-// Phần save + publish còn lại giữ nguyên.
+// Remaining save + publish stays identical.
 ~~~
 
-Đây là **đoạn thay thế**, không phải method thứ hai cùng tồn tại trong production. Nếu cả hai lookup trả kết quả hợp lệ, dữ liệu cuối cùng và event không thay đổi. Test kiểm tra đúng hợp đồng phải **pass với cả hai phương án**.
+This is a **replacement snippet**, not a second method coexisting in production. When both lookups return valid results, final data and events do not change. A test verifying the right contract must **pass with either option**.
 
-Với nhánh lỗi, lựa chọn thứ tự có thể làm khác số lần gọi collaborator hoặc exception nào xuất hiện trước. Điều này chỉ có thể coi là tương đương nếu contract **không cam kết thứ tự/lỗi ưu tiên** và không có side effect bị cấm. Những yếu tố đó cần được đánh giá trong thiết kế use case, không bỏ qua một cách tùy tiện.
+On error paths, changing order can alter how many collaborator calls occur or which exception surfaces first. That can only be treated as equivalent if the contract **makes no promise on ordering/error precedence** and no forbidden side effect occurs. Those factors must be evaluated in use case design rather than ignored casually.
 
-## 6. Test không tốt: InOrder đóng băng một chi tiết triển khai
+## 6. Bad Test: InOrder Freezing an Implementation Detail
 
 ~~~java
 @Test
@@ -446,34 +446,34 @@ void fragileOrderVerification() {
 }
 ~~~
 
-Trong một module test đã có các bean/fixture tương ứng, test này sẽ **pass với phương án A** và **fail với phương án B**, dù cả hai có thể đáp ứng hợp đồng đặt hàng. Nếu không có yêu cầu kiểm tra giá trước quyền đặt hàng, câu `sequence.verify(pricing)...` đang biến **implementation detail thành API của test**.
+In a module test with the corresponding beans/fixtures, this test will **pass with Option A** and **fail with Option B**, even though both satisfy the ordering contract. Without a requirement to check price before eligibility, `sequence.verify(pricing)...` turns an **implementation detail into the test's API**.
 
-### 6.1. Tác hại khi refactor
+### 6.1. Harm During Refactoring
 
-Giả sử team tối ưu hệ thống:
+Suppose the team optimizes the system:
 
-- Cho chạy kiểm tra khách hàng trước để từ chối sớm.
-- Cache giá và loại bỏ một lời gọi.
-- Gộp hai bước vào một application service có trả một kết quả.
-- Chạy các lookup song song khi không có phụ thuộc dữ liệu.
+- Check customer eligibility first to fail fast.
+- Cache prices and skip a lookup call.
+- Combine two steps into an application service returning a single result.
+- Run lookups in parallel when there is no data dependency.
 
-Nếu chúng không thay đổi contract và kết quả, test InOrder đang ngăn những refactor hợp lệ. Nhiều test như vậy làm suite trở nên giòn (brittle) và khuyến khích sửa test thay vì đánh giá correctness thực.
+When these changes do not alter the contract or outcomes, an `InOrder` test blocks valid refactorings. Too many such tests make the suite brittle and encourage editing tests instead of evaluating real correctness.
 
-### 6.2. Vì sao InOrder pass cũng không đủ?
+### 6.2. Why Does Passing InOrder Still Not Suffice?
 
-Ngay cả khi thứ tự hiện tại đúng, InOrder **không khẳng định**:
+Even when the current order holds, `InOrder` **does not assert**:
 
-- `OrderEntity` đã được ghi đúng giá.
-- Transaction thực sự commit.
-- `OrderPlaced` có đúng `orderId` và amount.
-- Không có một call khác tới customer hoặc pricing với sai ID nếu test không kiểm tra.
-- Module thật của `customers`/`pricing` tuân thủ contract đã stub.
+- `OrderEntity` was persisted with the right price.
+- The transaction actually committed.
+- `OrderPlaced` carries the right `orderId` and amount.
+- No extra call went to customer or pricing with the wrong ID if unchecked.
+- Real `customers`/`pricing` modules conform to the stubbed contracts.
 
-Một bài test chỉ đếm/so thứ tự các mock có thể pass dù method `orders.save` bị xóa.
+A test that only counts/orders mocks can pass even if `orders.save` is deleted.
 
-## 7. Test nên viết: verify hợp đồng hai API, assert state/event thật
+## 7. The Test to Write: Verify Both API Contracts, Assert Real State/Events
 
-Đặt lớp test trong package `com.example.shop.orders`:
+Place the test class in `com.example.shop.orders`:
 
 ~~~java
 package com.example.shop.orders;
@@ -502,7 +502,7 @@ class OrderModuleBehaviorTests {
     @Autowired OrderService service;
     @Autowired OrderRepository repository;
 
-    // Public collaborators thuộc hai module ngoài orders.
+    // Public collaborators belonging to two modules outside orders.
     @MockitoBean PriceQuoteService pricing;
     @MockitoBean CustomerEligibility customers;
 
@@ -522,11 +522,11 @@ class OrderModuleBehaviorTests {
 
         service.place(orderId, skuId, customerId);
 
-        // Hợp đồng tham số: đúng SKU, đúng khách.
+        // Parameter contract: exact SKU, exact customer.
         verify(pricing).quoteFor(skuId);
         verify(customers).canPlaceOrder(customerId);
 
-        // Không có InOrder: hợp đồng không quy định hai lookup nào trước.
+        // No InOrder: the contract does not specify which lookup runs first.
         assertThat(repository.findById(orderId))
                 .get()
                 .satisfies(order -> {
@@ -551,39 +551,39 @@ class OrderModuleBehaviorTests {
 }
 ~~~
 
-**Giá trị:** test pass với hai cách tổ chức lookup hợp lệ, nhưng vẫn phát hiện bug gọi sai `skuId`, `customerId`, lưu nhầm số tiền hoặc quên phát event.
+**Value:** the test passes under both valid lookup arrangements, yet still catches bugs passing the wrong `skuId` or `customerId`, saving the wrong amount, or forgetting to publish the event.
 
-Đoạn ví dụ giả định dự án đã có Spring Boot, Spring Modulith test dependency, JPA, test datasource, schema và transaction manager. `@MockitoBean` thuộc Spring Framework 6.2+; với Boot cũ cần lựa chọn annotation tương thích. Không gắn `@Transactional` ngoài ý muốn lên test nếu cần service commit riêng khi mở rộng sang listener `AFTER_COMMIT`.
+This example assumes the project has Spring Boot, the Spring Modulith test dependency, JPA, a test datasource, schema, and transaction manager. `@MockitoBean` comes from Spring Framework 6.2+; older Boot versions require compatible annotations. Do not attach an unintended `@Transactional` to the test if you need the service to commit on its own when extending to `AFTER_COMMIT` listeners.
 
-### 7.1. Verify đúng input có khác verify đúng thứ tự không?
+### 7.1. Does Verifying Exact Inputs Differ from Verifying Order?
 
-Có. Nếu `pricing.quoteFor(otherSkuId)` là bug, `verify(pricing).quoteFor(skuId)` không pass. Đây là **điều khoản dữ liệu** của contract.
+Yes. If `pricing.quoteFor(otherSkuId)` is a bug, `verify(pricing).quoteFor(skuId)` fails. That is a **data clause** of the contract.
 
-Nếu `pricing.quoteFor(skuId)` diễn ra trước hay sau `customers.canPlaceOrder(customerId)` mà kết quả không thay đổi, thêm `InOrder` không tạo thêm độ tin cậy — chỉ tạo một ràng buộc không cần thiết.
+If `pricing.quoteFor(skuId)` running before or after `customers.canPlaceOrder(customerId)` yields identical outcomes, adding `InOrder` adds no confidence — only an unnecessary constraint.
 
-### 7.2. Khi số lần gọi là một phần contract
+### 7.2. When Invocation Count Is Part of the Contract
 
-Nếu cả hai API được định nghĩa **chỉ một lần trong mỗi lần thực thi command**, có thể:
+If both APIs are specified as **exactly once per command execution**, you can write:
 
 ~~~java
 verify(pricing, times(1)).quoteFor(skuId);
 verify(customers, times(1)).canPlaceOrder(customerId);
 ~~~
 
-Nhưng `verify(mock).method(x)` vốn đã tương đương `times(1)` cho invocation match. Muốn bảo đảm không gọi thêm cùng method với ID khác, cần một assertion rộng hơn hoặc captor, ví dụ:
+However, `verify(mock).method(x)` is already equivalent to `times(1)` for matching invocations. To ensure the same method was not called again with a different ID, you need a broader check or captor, such as:
 
 ~~~java
 verify(pricing, times(1)).quoteFor(any(UUID.class));
 verify(pricing).quoteFor(skuId);
 ~~~
 
-Không nên tự thêm ràng buộc “đúng một lần” nếu sau này retries/caching hoặc retry policy hợp lệ làm thay đổi số invocation. Bảo đảm “đúng một side effect” là câu hỏi khác với method invocation count.
+Do not arbitrarily enforce "exactly once" if legitimate retries, caching, or retry policies may later change invocation counts. Guaranteeing "exactly one side effect" is a different question from counting method invocations.
 
-## 8. Nhánh bị từ chối: điều gì cần kiểm chứng?
+## 8. Rejected Branch: What Must Be Verified?
 
-Khi `customers.canPlaceOrder` trả `false`, hợp đồng đặt hàng yêu cầu **không lưu và không phát sự kiện**. Nó không nhất thiết yêu cầu **không gọi pricing**, bởi hợp đồng ví dụ chưa quy định thứ tự hai lookup.
+When `customers.canPlaceOrder` returns `false`, the order contract requires **no persistence and no event publication**. It does not necessarily forbid **calling pricing**, because the example contract did not specify an ordering between the two lookups.
 
-Trong cùng lớp `OrderModuleBehaviorTests`:
+In the same `OrderModuleBehaviorTests` class:
 
 ~~~java
 @Test
@@ -594,8 +594,8 @@ void rejectedCustomerDoesNotCreateOrderOrEvent(
     UUID skuId = UUID.randomUUID();
     UUID customerId = UUID.randomUUID();
 
-    // Không stub pricing: test này không yêu cầu pricing phải
-    // được gọi hay phải chạy trước/sau kiểm tra khách hàng.
+    // Do not stub pricing: this test does not require pricing to
+    // be called or to run before/after the customer check.
     when(customers.canPlaceOrder(customerId))
             .thenReturn(false);
 
@@ -611,19 +611,19 @@ void rejectedCustomerDoesNotCreateOrderOrEvent(
 }
 ~~~
 
-Thêm import:
+Add import:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 ~~~
 
-**Không cần** `InOrder` giữa price và eligibility. Và cũng **không nên** thêm `verify(pricing, never()).quoteFor(...)` nếu chưa đặc tả rằng một khách bị từ chối **phải tránh mọi báo giá**. Với implementation A, lời gọi báo giá có thể xảy ra hợp lệ trước khi nhận kết quả `false`.
+**No `InOrder` is needed** between price and eligibility. And **do not** add `verify(pricing, never()).quoteFor(...)` unless it is explicitly specified that a rejected customer **must avoid all price quotes**. Under Implementation A, the price quote call can legitimately occur before receiving `false`.
 
-Nếu báo giá thực sự tốn phí, hoặc có yêu cầu quyền riêng tư “chỉ được hỏi giá sau khi xác minh khách”, hãy nâng điều kiện đó thành **hợp đồng công khai** rồi thay cả implementation lẫn test tương ứng. Không để assertion ngầm tự quyết định chính sách.
+If pricing calls actually incur fees, or there is a privacy rule "only query pricing after verifying the customer," promote that condition to an **explicit public contract** and update both the implementation and tests accordingly. Do not let hidden test assertions decide policy.
 
-### 8.1. Khi không được gọi collaborator: never hoặc verifyNoInteractions
+### 8.1. When a Collaborator Must Not Be Called: never or verifyNoInteractions
 
-Một case khác: input `orderId` null cần bị từ chối **trước mọi I/O**. Khi đó negative interaction chính là yêu cầu:
+Another case: a null `orderId` input must be rejected **before any I/O**. There, negative interaction is the requirement:
 
 ~~~java
 @Test
@@ -642,13 +642,13 @@ void nullOrderIdDoesNotCallExternalModules(
 }
 ~~~
 
-Test này giả định dữ liệu các test khác đã được cô lập và mock được reset phù hợp. `verifyNoInteractions` kiểm tra cả hai mock **tại thời điểm assertion**; không có nghĩa bảo đảm sẽ không bao giờ có một callback async về sau. Với phương thức đồng bộ của ví dụ, đây là phép kiểm chứng hợp đồng rõ ràng.
+This test assumes data from other tests is isolated and mocks are reset appropriately. `verifyNoInteractions` checks both mocks **at the moment of assertion**; it does not guarantee an async callback will never arrive later. For the synchronous method in this example, it is a clear contract verification.
 
-## 9. Khi nào InOrder là cần thiết: kiểm tra quyền trước side effect
+## 9. When InOrder Is Necessary: Checking Permission Before Side Effects
 
-Không nên cực đoan “không bao giờ dùng InOrder”. Giả sử hệ thống có một lệnh **thực hiện tác động không thể tự đảo ngược**: chuyển tiền, phát thông điệp marketing, mở khóa tài nguyên nhạy cảm hoặc gửi lệnh giao dịch cho đối tác. Hợp đồng yêu cầu **kiểm tra quyền trước khi kích hoạt side effect**.
+Avoid the extreme "never use InOrder." Suppose a system has a command **performing an action that cannot be automatically undone**: transferring funds, sending marketing messages, unlocking sensitive resources, or submitting a partner transaction. The contract requires **checking authorization before triggering the side effect**.
 
-Ví dụ hai port:
+Example with two ports:
 
 ~~~java
 interface AuthorizationPort {
@@ -677,7 +677,7 @@ final class PaymentCaptureWorkflow {
 }
 ~~~
 
-Trong ví dụ này, **thứ tự là contract**: không được capture khi chưa kiểm tra quyền. Test unit:
+In this example, **ordering is the contract**: never capture before checking authorization. Unit test:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -710,11 +710,11 @@ class PaymentCaptureWorkflowTests {
 }
 ~~~
 
-**Vì sao hợp lý?** Đổi `capture(...)` lên trước `requireAllowed(...)` làm vi phạm một điều khoản nghiệp vụ/bảo mật, dù code vẫn biên dịch. InOrder phát hiện chính xác lỗi ấy.
+**Why does this make sense?** Moving `capture(...)` ahead of `requireAllowed(...)` violates a business/security clause even though the code still compiles. `InOrder` catches that exact bug.
 
-### 9.1. Kết hợp test lỗi quyền
+### 9.1. Pairing with Permission Failure Tests
 
-Một test bổ sung nên yêu cầu khi authorization từ chối, gateway **không được gọi**:
+A companion test should require that when authorization refuses, the gateway **must not be called**:
 
 ~~~java
 @Test
@@ -740,19 +740,19 @@ void deniedAuthorizationNeverCaptures() {
 }
 ~~~
 
-Đây là snippet đặt trong cùng test class cùng imports AssertJ/Mockito. Test này **không cần InOrder**: xác minh authorization đã xảy ra, còn capture tuyệt đối không xảy ra là điều khoản mạnh hơn kiểm tra thứ tự trên nhánh lỗi.
+This snippet sits in the same test class with AssertJ/Mockito imports. This test **does not need InOrder**: confirming authorization ran while capture never occurred is a stronger clause than checking order on the failure path.
 
-**Giới hạn:** InOrder chỉ chứng minh thứ tự lời gọi hai Java ports trong process. Nó không chứng minh authorization server đã commit dữ liệu, hoặc payment provider chỉ charge đúng một lần. Các hiệu ứng đó cần contract/integration/idempotency tests.
+**Limitation:** `InOrder` only proves the call sequence across two Java ports in-process. It does not prove the authorization server committed data, or that the payment provider charged only once. Those effects require contract/integration/idempotency tests.
 
-## 10. Partial order khác total order
+## 10. Partial Order vs. Total Order
 
-Một workflow có ba bước:
+A workflow has three steps:
 
-- A: kiểm tra quyền.
-- B: kiểm tra giới hạn giao dịch.
-- C: thực hiện giao dịch.
+- A: check authorization.
+- B: check transaction limits.
+- C: execute transaction.
 
-Hợp đồng có thể là **A và B phải xong trước C**, nhưng **A không bắt buộc trước B**. Đây là một **partial order**:
+The contract may state **A and B must finish before C**, yet **A does not have to precede B**. This is a **partial order**:
 
 ~~~mermaid
 flowchart TD
@@ -760,7 +760,7 @@ flowchart TD
     B["Limit check passed"] --> C
 ~~~
 
-Không nên viết:
+Do not write:
 
 ~~~java
 InOrder order = inOrder(authorization, limits, capture);
@@ -769,11 +769,11 @@ order.verify(limits).check(...);
 order.verify(capture).capture(...);
 ~~~
 
-nếu bản đặc tả không yêu cầu `authorization` phải trước `limits`. Test này ép **total order** A → B → C và có thể fail khi team đổi B → A → C dù C vẫn an toàn.
+if the specification does not require `authorization` to come before `limits`. This test enforces a **total order** A → B → C and will fail if the team switches to B → A → C even though C remains safe.
 
-### 10.1. Một cách kiểm tra các quan hệ cần thiết
+### 10.1. One Way to Check Only the Required Relationships
 
-Với một unit workflow có mock `authorization`, `limits`, `capture` và fixture phù hợp, có thể xác minh riêng hai quan hệ:
+In a unit workflow with mocked `authorization`, `limits`, `capture`, and matching fixtures, you can verify the two relationships independently:
 
 ~~~java
 InOrder authBeforeCapture = inOrder(authorization, capture);
@@ -785,24 +785,24 @@ limitBeforeCapture.verify(limits).check(paymentId);
 limitBeforeCapture.verify(capture).capture(paymentId);
 ~~~
 
-Hai kiểm tra độc lập chỉ áp đặt **A trước C** và **B trước C**, không vô tình áp đặt **A trước B**. Đây là snippet minh họa cho API có chữ ký như đã ghi; cần định nghĩa interfaces và các fixture trong test thực tế.
+Two independent checks enforce only **A before C** and **B before C**, without accidentally imposing **A before B**. This is an illustrative snippet for APIs with the shown signatures; define interfaces and fixtures in actual tests.
 
-### 10.2. Dùng state machine khi thứ tự là thuộc tính nghiệp vụ
+### 10.2. Use a State Machine When Ordering Is a Domain Property
 
-Khi nhiều bước có thể chạy song song, không nên phóng to một chuỗi `InOrder` đến mức mô phỏng toàn bộ scheduler. Một cách vững hơn là biểu diễn invariant trong domain state:
+When multiple steps can run concurrently, do not inflate `InOrder` chains to simulate an entire scheduler. A sturdier approach is modeling the invariant in domain state:
 
 ~~~text
 PENDING
   ├── authorization = APPROVED
   ├── limits = PASSED
-  └── chỉ khi cả hai đúng mới chuyển sang CAPTURE_REQUESTED
+  └── transition to CAPTURE_REQUESTED only when both hold
 ~~~
 
-Test sau đó xác minh state transition và tác động bị cấm khi điều kiện thiếu. Điều này có giá trị lâu dài hơn việc đo chi tiết thứ tự lời gọi giữa nhiều thread.
+Tests then verify state transitions and actions forbidden when preconditions are missing. This has longer-lasting value than measuring exact call order across threads.
 
-## 11. Tại sao thứ tự giữa các @ApplicationModuleListener thường không được bảo đảm?
+## 11. Why Is Order Between @ApplicationModuleListeners Usually Unguaranteed?
 
-Trong Spring Modulith, `@ApplicationModuleListener` kết hợp hành vi transactional event listener với xử lý bất đồng bộ và transaction mới theo cấu hình/hạ tầng của framework. Một sự kiện `OrderPlaced` có thể được gửi tới nhiều listener:
+In Spring Modulith, `@ApplicationModuleListener` combines transactional event listener behavior with asynchronous execution and a new transaction per framework configuration/infrastructure. A single `OrderPlaced` event may be dispatched to multiple listeners:
 
 ~~~java
 @ApplicationModuleListener
@@ -811,7 +811,7 @@ void on(OrderPlaced event) {
 }
 ~~~
 
-và:
+and:
 
 ~~~java
 @ApplicationModuleListener
@@ -820,9 +820,9 @@ void on(OrderPlaced event) {
 }
 ~~~
 
-Nếu hai listener thuộc hai module khác nhau và cùng phản ứng sau commit, không nên mặc định rằng listener `inventory` **phải hoàn tất trước** listener `notifications`. Thread scheduling, transaction mở riêng, I/O latency và retry có thể làm thứ tự kết thúc thay đổi.
+If both listeners belong to different modules and react after commit, you should not assume the `inventory` listener **must finish before** the `notifications` listener. Thread scheduling, separate transactions, I/O latency, and retries can change completion order.
 
-### 11.1. Anti-pattern: kiểm tra chuỗi listener bất đồng bộ
+### 11.1. Anti-Pattern: Asserting Sequence Across Async Listeners
 
 ~~~java
 InOrder order = inOrder(inventoryGateway, notificationGateway);
@@ -830,11 +830,11 @@ order.verify(inventoryGateway).reserve(orderId);
 order.verify(notificationGateway).scheduleEmail(orderId);
 ~~~
 
-Không nên dùng như một “quy tắc tự nhiên” chỉ vì producer phát `OrderPlaced` một lần. Nếu không có contract yêu cầu email phải đợi tồn kho, test này có thể flaky và áp đặt coupling không cần thiết giữa các module.
+Do not treat this as a "natural rule" just because the producer published `OrderPlaced` once. Without a contract requiring email to wait on inventory, this test can flake and imposes unnecessary coupling between modules.
 
-### 11.2. Test đúng khi hai listener độc lập
+### 11.2. Right Test When Two Listeners Are Independent
 
-Kiểm tra mỗi **kết quả cuối cùng** riêng, với deadline rõ:
+Check each **final outcome** separately, with a clear deadline:
 
 ~~~java
 await().atMost(Duration.ofSeconds(10))
@@ -846,13 +846,13 @@ await().atMost(Duration.ofSeconds(10))
         });
 ~~~
 
-Đây là snippet của integration test đã có repositories/transaction manager và Awaitility; không phải class tự chạy. Các assertions không quan tâm reservation hay notification record xuất hiện trước, chỉ quan tâm **cả hai được xử lý thành công**.
+This snippet comes from an integration test that already has repositories/transaction manager and Awaitility; it is not a standalone runnable class. The assertions do not care whether the reservation or notification record appears first, only that **both completed successfully**.
 
-Spring Modulith cũng cung cấp `Scenario` để diễn đạt kích hoạt event và chờ state change ở module test. Với callback async, ưu tiên điều kiện trạng thái thay vì `Thread.sleep` và `InOrder` giữa các mock.
+Spring Modulith also provides `Scenario` to express triggering an event and awaiting state changes in module tests. For async callbacks, prefer state conditions over `Thread.sleep` and `InOrder` across mocks.
 
-### 11.3. Nếu một listener thật sự phụ thuộc listener khác?
+### 11.3. What If One Listener Truly Depends on Another?
 
-Nếu nghiệp vụ yêu cầu **chỉ gửi thông báo sau khi inventory giữ hàng thành công**, hãy biểu diễn dependency bằng sự kiện kế tiếp:
+If business requires **only sending a notification after inventory successfully reserves stock**, represent the dependency with a subsequent event:
 
 ~~~mermaid
 sequenceDiagram
@@ -865,11 +865,11 @@ sequenceDiagram
     Notifications->>Notifications: Schedule email
 ~~~
 
-Khi đó `StockReserved` là **hợp đồng nghiệp vụ** của bước tiếp theo, chứ không chỉ là kỳ vọng timing giữa hai listener vốn được kích hoạt bởi cùng một event. Test nên kiểm tra `StockReserved` chỉ phát khi reservation thành công và notification chỉ phản ứng với `StockReserved` sau commit. Không dùng Mockito order thay cho thiết kế orchestration.
+Then `StockReserved` is the **business contract** for the next step, rather than an implicit timing expectation between two listeners triggered by the same event. Tests should verify `StockReserved` is published only when reservation succeeds and notifications reacts only to `StockReserved` after commit. Do not use Mockito ordering in place of orchestration design.
 
-## 12. Thời điểm publish không đồng nghĩa thời điểm commit
+## 12. Publish Time Does Not Equal Commit Time
 
-Một service có thể phát event **trong transaction**:
+A service may publish an event **inside a transaction**:
 
 ~~~java
 @Transactional
@@ -879,75 +879,75 @@ public void place(UUID id) {
 }
 ~~~
 
-Những mốc cần tách:
+Milestones to keep separate:
 
-1. **`publishEvent` được gọi** trong thread của service.
-2. Transaction nguồn **commit hoặc rollback**.
-3. `@TransactionalEventListener(AFTER_COMMIT)` được kích hoạt nếu commit.
-4. Listener bất đồng bộ xử lý trên executor/transaction riêng.
-5. Event Publication Registry, nếu cấu hình persistence, ghi nhận completion theo target.
+1. **`publishEvent` is called** on the service thread.
+2. The source transaction **commits or rolls back**.
+3. `@TransactionalEventListener(AFTER_COMMIT)` triggers if committed.
+4. Async listeners run on their own executor/transaction.
+5. The Event Publication Registry, if configured for persistence, records completion per target.
 
-Một `InOrder` giữa `repository.save` mock và `publisher.publishEvent` mock **không chứng minh** commit thành công hoặc callback after-commit đã chạy.
+An `InOrder` between a mock `repository.save` and mock `publisher.publishEvent` **does not prove** commit succeeded or after-commit callbacks ran.
 
-### 12.1. PublishedEvents nhìn thấy gì?
+### 12.1. What Does PublishedEvents Observe?
 
-`PublishedEvents` trong `@ApplicationModuleTest` quan sát những event được phát. Nó có thể thấy event được `publishEvent` trước khi transaction rollback. Vì vậy:
+`PublishedEvents` in `@ApplicationModuleTest` observes published events. It can see an event passed to `publishEvent` before a transaction rolls back. Therefore:
 
-- Producer test: dùng `PublishedEvents` để kiểm tra type, payload và số lần phát.
-- Transaction integration test: xác minh dữ liệu commit/rollback bằng DB thật.
-- Listener test: kiểm tra callback after-commit và side effect bằng điều kiện chờ.
-- Registry test: kiểm tra publication incomplete/completed theo target nếu cần reliability.
+- Producer tests: use `PublishedEvents` to verify type, payload, and publish count.
+- Transaction integration tests: verify data commit/rollback with a real DB.
+- Listener tests: verify after-commit callbacks and side effects using wait conditions.
+- Registry tests: check incomplete/completed publications per target when reliability requires it.
 
-Không suy ra “đã phát event” đồng nghĩa “listener đã xử lý” hay “external broker đã nhận message”.
+Do not equate "event published" with "listener processed" or "external broker received message."
 
-### 12.2. @Transactional trên test gây hiểu lầm về thứ tự
+### 12.2. @Transactional on Tests Can Mislead Ordering Expectations
 
-Nếu cả lớp `@ApplicationModuleTest` được bọc `@Transactional` và test mặc định rollback cuối cùng, `OrderService.place` có thể tham gia transaction ngoài. Khi đó `AFTER_COMMIT` listener không chạy giữa các assertions; một test kiểm tra “listener A trước listener B” có thể thất bại **không phải vì thứ tự**, mà vì chưa có commit.
+If an entire `@ApplicationModuleTest` class is wrapped in `@Transactional` and rolls back at the end by default, `OrderService.place` may join the outer transaction. Then `AFTER_COMMIT` listeners will not run between assertions; a test checking "listener A before listener B" could fail **not due to ordering**, but because no commit happened.
 
-Nếu cần kiểm tra callback sau commit, không bọc transaction test vô thức; có thể dùng `TransactionTemplate` hoặc `TestTransaction` để điều khiển commit, rồi chờ callback thật.
+When testing post-commit callbacks, avoid blindly wrapping tests in a transaction; use `TransactionTemplate` or `TestTransaction` to control commits, then await real callbacks.
 
-## 13. Timeout, after và sự nguy hiểm của xác minh theo đồng hồ
+## 13. Timeout, after, and the Danger of Clock-Based Verification
 
-Mockito hỗ trợ:
+Mockito supports:
 
 ~~~java
 verify(gateway, timeout(2_000)).send(orderId);
 ~~~
 
-`timeout(2_000)` chờ invocation khớp xuất hiện trong giới hạn và **có thể kết thúc sớm** ngay khi đủ điều kiện. Nó không có nghĩa sau hai giây sẽ không còn lời gọi mới.
+`timeout(2_000)` waits for a matching invocation within the limit and **can finish early** as soon as the condition is satisfied. It does not mean no new calls will happen after two seconds.
 
-Vì vậy:
+Thus:
 
-- `verify(gateway, timeout(2_000).times(1)).send(orderId)` có thể pass khi lời gọi thứ nhất xuất hiện, rồi lời gọi thứ hai đến sau.
-- `verify(gateway, never()).send(orderId)` kiểm tra ở thời điểm hiện tại, không bảo đảm không có future callback.
-- `after(2_000)` có semantics chờ theo khoảng thời gian nhưng vẫn không bảo đảm tương lai vô hạn.
-- `InOrder` giữa các mock bị gọi bởi các thread khác nhau có thể phản ánh lịch scheduling thay vì một thứ tự nghiệp vụ có cam kết.
+- `verify(gateway, timeout(2_000).times(1)).send(orderId)` can pass when the first call arrives, while a second call arrives later.
+- `verify(gateway, never()).send(orderId)` checks at the current moment, not guaranteeing zero future callbacks.
+- `after(2_000)` waits for the full duration yet still cannot guarantee infinity afterward.
+- `InOrder` across mocks called from different threads may reflect thread scheduling rather than a guaranteed business sequence.
 
-### 13.1. Nếu thứ tự thời gian là SLA thực sự
+### 13.1. When Timing Order Is a Real SLA
 
-Ví dụ yêu cầu **acknowledge trong vòng hai giây sau khi commit**, không nên chỉ viết `InOrder`. Hãy đo:
+For example, requiring **acknowledgement within two seconds after commit** should not rely solely on `InOrder`. Measure:
 
-- Timestamp hoặc observation/span tại mốc commit/publish.
-- Thời điểm side effect được hoàn tất.
-- Các trạng thái database hoặc registry được lưu bền vững.
-- Trường hợp timeout, retry hoặc stale publication.
+- Timestamps or observations/spans at commit/publish.
+- Time when the side effect completed.
+- Durable database or registry states.
+- Timeout, retry, or stale publication cases.
 
-Khi đó test SLA ở mức integration với thời gian kiểm soát hợp lý. Đừng biến thời gian wall-clock ngẫu nhiên trên CI thành ràng buộc giòn không liên quan đến contract.
+Test SLAs at the integration level with controlled timing. Do not turn arbitrary wall-clock CI jitter into brittle constraints unrelated to the contract.
 
-## 14. Retry làm thay đổi số lần và thứ tự attempt
+## 14. Retries Change Attempt Counts and Order
 
-Một downstream timeout có thể kích hoạt retry. Phân biệt:
+A downstream timeout can trigger retries. Distinguish:
 
-| Khái niệm | Ví dụ | Mockito có chứng minh đầy đủ không? |
+| Concept | Example | Does Mockito prove this completely? |
 | --- | --- | --- |
-| **Invocation** | Mock gateway bị gọi lần 1, lần 2. | `verify(times(2))` đếm lời gọi trong test. |
-| **Publication attempt** | Listener xử lý lại event chưa completed. | Cần Registry/observability và test recovery. |
-| **Broker delivery** | Kafka nhận hai record cùng eventId. | Cần broker integration/consumer evidence. |
-| **Business effect** | Khách thực nhận một email hoặc bị charge một lần. | Cần idempotency/DB/provider reconciliation. |
+| **Invocation** | Mock gateway called attempt 1, attempt 2. | `verify(times(2))` counts calls in the test. |
+| **Publication attempt** | Listener re-processes an incomplete event. | Needs Registry/observability and recovery tests. |
+| **Broker delivery** | Kafka receives two records with the same `eventId`. | Needs broker integration/consumer evidence. |
+| **Business effect** | Customer receives one email or is charged once. | Needs idempotency/DB/provider reconciliation. |
 
-Nếu API hỗ trợ retry hợp lệ, test `times(1)` có thể tạo false failure. Ngược lại, `atLeastOnce()` có thể che duplicate ngoài ý muốn. Hãy verify số lần **khi đã đặc tả chính xác scope**: một phương thức trong một execution, một logical command, hay một lần gọi provider.
+When an API allows legitimate retries, a `times(1)` test can produce false failures. Conversely, `atLeastOnce()` can mask unwanted duplicates. Verify invocation counts **only once the scope is explicitly defined**: one method in one execution, one logical command, or one provider call.
 
-### 14.1. Ví dụ stubbing lỗi rồi thành công
+### 14.1. Example of Stubbing Failure Then Success
 
 ~~~java
 when(pricing.quoteFor(skuId))
@@ -956,17 +956,17 @@ when(pricing.quoteFor(skuId))
                 new BigDecimal("100000.00"), "VND"));
 ~~~
 
-Stubbing liên tiếp **không tự bật retry**. Nếu service hiện tại không có retry policy, lần gọi thứ nhất ném lỗi và kết thúc. Muốn lần hai xảy ra phải gọi lại service, hoặc test cơ chế Spring Retry/Resilience4j thực sự được cấu hình và proxy hóa.
+Consecutive stubbing **does not enable retries automatically**. If the current service has no retry policy, the first call throws and stops. For the second call to happen, you must invoke the service again, or test a real Spring Retry/Resilience4j policy configured and proxied.
 
-Không dùng InOrder để “chứng minh retry đúng” nếu test chỉ sắp xếp các invocations mock mà không kiểm tra transaction/side effect sau khi phục hồi.
+Do not use `InOrder` to "prove retry works" if the test merely sequences mock invocations without verifying transactions/side effects after recovery.
 
-### 14.2. Đúng một event không đồng nghĩa đúng một business effect
+### 14.2. One Event Does Not Mean One Business Effect
 
-Một `OrderPlaced` có thể được xử lý nhiều lần sau lỗi listener. Ngay cả khi producer chỉ gọi `publishEvent` một lần, Event Publication Registry vẫn có thể resubmit **publication theo target**. Consumer cần idempotency dựa vào `eventId`/business key và constraint hoặc cơ chế provider, không dựa vào thứ tự callback ở một test.
+A single `OrderPlaced` event can be processed multiple times after a listener failure. Even when the producer calls `publishEvent` once, the Event Publication Registry can resubmit **publications per target**. Consumers need idempotency based on `eventId`/business keys and constraints or provider mechanisms, not callback order in a single test.
 
-## 15. verifyNoMoreInteractions có phải phương án thay thế InOrder?
+## 15. Is verifyNoMoreInteractions an Alternative to InOrder?
 
-Không nên chữa over-verification bằng cách kiểm soát **mọi interaction**:
+Do not fix over-verification by locking down **every interaction**:
 
 ~~~java
 verify(pricing).quoteFor(skuId);
@@ -974,120 +974,120 @@ verify(customers).canPlaceOrder(customerId);
 verifyNoMoreInteractions(pricing, customers);
 ~~~
 
-Phần cuối này assert không còn các invocation chưa verify trên hai mock. Nó có thể hợp lý khi contract thật sự **cấm mọi tương tác bổ sung** vì chi phí, bảo mật hoặc side effect. Nhưng nếu API có thêm một lời gọi hợp lệ để đọc metadata/cache, test sẽ fail dù kết quả vẫn đúng.
+The final line asserts no unverified invocations remain on either mock. That can be justified when the contract genuinely **forbids all extra interactions** due to cost, security, or side effects. Yet if the API adds a valid call to read metadata/cache, the test fails even though the outcome remains right.
 
-### 15.1. Chọn negative assertion đúng phạm vi
+### 15.1. Choosing Right-Scoped Negative Assertions
 
-| Muốn bảo vệ | Assertion gợi ý |
+| What to protect | Suggested assertion |
 | --- | --- |
-| Không gọi pricing khi input ngay từ đầu không hợp lệ. | `verifyNoInteractions(pricing)`. |
-| Không gửi lệnh charge nếu kiểm tra quyền thất bại. | `verifyNoInteractions(captureGateway)` hoặc `never().capture(...)`. |
-| Một lần lấy quote đúng SKU trong một command không retry. | `verify(pricing).quoteFor(skuId)`; nếu cần, thêm `times(1)` toàn method. |
-| Giá trị order đã được lưu và event đúng. | Assert database + `PublishedEvents`, **không phải** `verifyNoMoreInteractions`. |
-| Tồn tại A trước C và B trước C. | Kiểm tra partial order hoặc state-machine invariant. |
+| Do not call pricing when input is invalid upfront. | `verifyNoInteractions(pricing)`. |
+| Do not send charge command if authorization fails. | `verifyNoInteractions(captureGateway)` or `never().capture(...)`. |
+| Single quote lookup for exact SKU in a non-retrying command. | `verify(pricing).quoteFor(skuId)`; if needed, add method-wide `times(1)`. |
+| Order value persisted and event accurate. | Assert database + `PublishedEvents`, **not** `verifyNoMoreInteractions`. |
+| Ensure A before C and B before C. | Check partial order or state-machine invariants. |
 
-Chỉ dùng mức kiểm tra chặt khi có **lý do được giải thích trong test name hoặc contract comment**.
+Use strict checks only when there is a **reason documented in the test name or contract comment**.
 
-## 16. BDD và tên test nên nói về hợp đồng, không kể lại code
+## 16. BDD and Test Names Should Describe Contracts, Not Narrate Code
 
-So sánh hai test names:
+Compare two test names:
 
 ~~~java
 void callsPricingThenCustomersThenRepositoryThenPublisher()
 ~~~
 
-và:
+and:
 
 ~~~java
 void eligibleOrderUsesCorrectPriceAndPublishesOrderPlaced()
 ~~~
 
-Tên thứ nhất khóa implementation detail; tên thứ hai bảo vệ kết quả nghiệp vụ. Khi thứ tự không được đặc tả, tên test không nên ám chỉ một thứ tự cố định.
+The first locks down implementation details; the second protects business outcomes. When order is unspecified, test names should not imply a fixed order.
 
-### 16.1. Given–When–Then khi không quan trọng thứ tự
+### 16.1. Given–When–Then When Order Does Not Matter
 
 ~~~java
-// Given: các collaborator trả dữ liệu đúng hợp đồng.
+// Given: collaborators return contract-compliant data.
 given(pricing.quoteFor(skuId))
         .willReturn(new PriceQuote(amount, "VND"));
 given(customers.canPlaceOrder(customerId))
         .willReturn(true);
 
-// When: xử lý command thật.
+// When: execute the real command.
 service.place(orderId, skuId, customerId);
 
-// Then: xác minh tham số và kết quả.
+// Then: verify arguments and outcomes.
 then(pricing).should().quoteFor(skuId);
 then(customers).should().canPlaceOrder(customerId);
 assertThat(repository.existsById(orderId)).isTrue();
 ~~~
 
-`given` và `then` của `BDDMockito` giúp diễn đạt intent; chúng **không tự tăng độ đúng**. Với module test, vẫn cần `PublishedEvents` và assertions về giá trị row. Không thêm `InOrder` giữa hai `then(...)` nếu contract không yêu cầu.
+`BDDMockito`'s `given` and `then` express intent; they **do not automatically increase correctness**. For module tests, `PublishedEvents` and row-value assertions are still required. Do not insert `InOrder` between the two `then(...)` checks unless the contract requires it.
 
-## 17. Không dùng spy để đóng băng thứ tự implementation
+## 17. Do Not Use Spies to Freeze Implementation Order
 
-`@MockitoSpyBean` wrap một **bean thật** và cho phép `verify` method invocation. Trong Spring Framework 6.2+, spy cần có đúng một bean hiện diện; khác với `@MockitoBean` mặc định có thể tạo mock cho collaborator vắng mặt.
+`@MockitoSpyBean` wraps a **real bean** and allows verifying method invocations. In Spring Framework 6.2+, a spy requires an exact bean to be present; unlike default `@MockitoBean`, which can create a mock for an absent collaborator.
 
-Ví dụ anti-pattern:
+Anti-pattern example:
 
 ~~~java
 @MockitoSpyBean OrderTotalCalculator calculator;
 @MockitoSpyBean OrderFormatter formatter;
 
-// Sau khi chạy use case:
+// After running the use case:
 InOrder sequence = inOrder(calculator, formatter);
 sequence.verify(calculator).calculate(...);
 sequence.verify(formatter).format(...);
 ~~~
 
-Nếu chính quy tắc nghiệp vụ chỉ yêu cầu tổng tiền và nội dung hiển thị đúng, verify trên spy của hai implementation details này thêm coupling với code nội bộ mà không tăng độ tin cậy. Hãy assert total, currency và output format.
+If the business rule only requires an accurate total and display output, spying on these two implementation details couples tests to internal code without increasing confidence. Assert the total, currency, and output format instead.
 
-### 17.1. Khi spy thực sự hữu ích?
+### 17.1. When Is a Spy Actually Useful?
 
-Spy có thể phù hợp để quan sát một callback **đang được thực thi thật**, khi invocation là một phần hợp đồng và khó xác minh bằng state. Nhưng vẫn cần:
+A spy can fit observing a callback **executing for real**, when the invocation itself is part of the contract and hard to observe via state. Even then:
 
-- Bean thật được bootstrap.
-- Không stub method thật vô ý: `when(spy.method())` có thể gọi method thật **ngay khi setup**.
-- Khi cần, dùng `doReturn(...).when(spy).method()` để tránh side effect lúc stubbing, và cân nhắc Spring AOP proxy.
-- Không thay test outcome/transaction bằng interaction-only assertion.
+- The real bean must be bootstrapped.
+- Avoid accidental real-method stubbing: `when(spy.method())` can invoke the real method **during setup**.
+- When needed, use `doReturn(...).when(spy).method()` to avoid side effects while stubbing, and account for Spring AOP proxies.
+- Never replace outcome/transaction tests with interaction-only assertions.
 
-Trong `@ApplicationModuleTest(STANDALONE)` của `orders`, `@MockitoSpyBean PriceQuoteService` thường không phù hợp nếu implementation thuộc module `pricing` không được nạp. Để test API thật, chuyển sang `DIRECT_DEPENDENCIES` hoặc integration test, không dùng spy như mock “mạnh hơn”.
+In `@ApplicationModuleTest(STANDALONE)` for `orders`, `@MockitoSpyBean PriceQuoteService` usually does not apply if the `pricing` module's implementation is unloaded. To test the real API, switch to `DIRECT_DEPENDENCIES` or an integration test rather than treating a spy as a "stronger mock."
 
-## 18. MockitoBean và bootstrap modes quyết định ranh giới test
+## 18. MockitoBean and Bootstrap Modes Define Test Boundaries
 
-| Cấu hình | Context nạp | Cách kiểm tra |
+| Configuration | Loaded context | Testing approach |
 | --- | --- | --- |
-| `@ApplicationModuleTest` / `STANDALONE` | Chỉ module chứa test. | Mock public APIs ngoài module; giữ service/repository/publisher của module thật. |
-| `DIRECT_DEPENDENCIES` | Module hiện tại và các dependency trực tiếp. | Dùng implementation thật khi mục tiêu là contract/wiring giữa hai module. |
-| `ALL_DEPENDENCIES` | Module hiện tại và toàn cây phụ thuộc. | Kiểm tra sâu hơn nhưng context/test fixture lớn hơn. |
-| JUnit + `MockitoExtension` | Không có Spring context. | Dùng `@Mock`/constructor; không chứng minh JPA/transaction/event dispatch. |
+| `@ApplicationModuleTest` / `STANDALONE` | Only the module containing the test. | Mock cross-module public APIs; keep module services/repositories/publishers real. |
+| `DIRECT_DEPENDENCIES` | Current module and direct dependencies. | Use real implementations when contracts/wiring between two modules is the goal. |
+| `ALL_DEPENDENCIES` | Current module and the entire dependency tree. | Deeper coverage, yet larger context and test fixtures. |
+| JUnit + `MockitoExtension` | No Spring context. | Use `@Mock`/constructors; does not prove JPA/transactions/event dispatch. |
 
-### 18.1. @MockitoBean mặc định replace-or-create
+### 18.1. @MockitoBean Defaults to replace-or-create
 
 ~~~java
 @MockitoBean PriceQuoteService pricing;
 ~~~
 
-Trong `STANDALONE`, Spring Test có thể tạo mock cho API ngoài module không được bootstrap. Nếu dùng:
+In `STANDALONE`, Spring Test can create a mock for an unbootstrapped cross-module API. If you use:
 
 ~~~java
 @MockitoBean(enforceOverride = true)
 PriceQuoteService pricing;
 ~~~
 
-thì test yêu cầu **bean phù hợp đã hiện diện để thay thế**. Khi implementation thật của `pricing` bị loại khỏi context, cấu hình này thường gây lỗi khởi động.
+the test requires **a matching bean to already exist for replacement**. When the real `pricing` implementation is excluded from the context, this setting typically causes startup failure.
 
-Đừng nhầm `@Mock` của Mockito với `@MockitoBean` của Spring Test: `@Mock` không tự tạo bean cho constructor injection vào một Spring-managed `OrderService`.
+Do not confuse Mockito's `@Mock` with Spring Test's `@MockitoBean`: `@Mock` does not create a bean for constructor injection into a Spring-managed `OrderService`.
 
-### 18.2. Tương thích phiên bản
+### 18.2. Version Compatibility
 
-`@MockitoBean`/`@MockitoSpyBean` nằm trong Spring Framework 6.2+ (ví dụ Spring Boot 3.4+). Trong Boot cũ có thể thấy `@MockBean`/`@SpyBean`; các annotation cũ được deprecated từ Boot 3.4 để chuyển sang Framework equivalents. Đối chiếu dependency đang dùng trước khi thay import, không chạy theo một ví dụ không khớp version.
+`@MockitoBean`/`@MockitoSpyBean` live in Spring Framework 6.2+ (such as Spring Boot 3.4+). Older Boot versions use `@MockBean`/`@SpyBean`; the old annotations were deprecated starting in Boot 3.4 in favor of their Framework equivalents. Check your actual dependencies before changing imports rather than blindly copying an example from a different version.
 
-## 19. Architecture test: mock không hợp thức hóa dependency sai
+## 19. Architecture Tests: Mocks Do Not Legalize Invalid Dependencies
 
-Một service `orders` import `pricing.internal.PriceRepository` là lỗi ranh giới nếu module `pricing` chỉ công bố `pricing :: api`. Mock repository ấy để `@ApplicationModuleTest` khởi động **không sửa được vi phạm**.
+An `orders` service importing `pricing.internal.PriceRepository` is a boundary error if `pricing` only exposes `pricing :: api`. Mocking that repository so `@ApplicationModuleTest` starts **does not fix the violation**.
 
-Phải kiểm chứng kiến trúc độc lập:
+Architecture must be verified independently:
 
 ~~~java
 package com.example.shop;
@@ -1104,17 +1104,17 @@ class ModuleArchitectureTests {
 }
 ~~~
 
-`verify()` phát hiện phụ thuộc vòng, truy cập API không công bố và vi phạm `allowedDependencies` theo các quy tắc Spring Modulith. Nó **không** chứng minh `pricing.quoteFor` và `customers.canPlaceOrder` đã được gọi, không chạy Kafka và không kiểm tra event payload.
+`verify()` detects dependency cycles, unexposed API access, and `allowedDependencies` violations under Spring Modulith rules. It does **not** prove `pricing.quoteFor` and `customers.canPlaceOrder` were called, does not run Kafka, and does not inspect event payloads.
 
-### 19.1. Không cần đổi thứ tự để qua architecture test
+### 19.1. No Need to Change Call Order to Pass Architecture Tests
 
-Module dependency graph không phụ thuộc thứ tự mà methods được gọi trong một use case. Nếu `orders` hợp lệ phụ thuộc `pricing :: api` và `customers :: api`, việc hoán đổi hai lời gọi không tạo một cycle mới.
+The module dependency graph does not depend on the order in which methods are called inside a use case. If `orders` validly depends on `pricing :: api` and `customers :: api`, swapping those two calls does not create a new cycle.
 
-Chỉ khi các module thật bắt đầu **gọi ngược lại nhau** hoặc truy cập implementation nội bộ, mới cần đánh giá cấu trúc và API, chứ không phải xử lý bằng `InOrder`.
+Only when real modules start **calling back into each other** or accessing internal implementations must structure and APIs be revisited — not patched with `InOrder`.
 
-## 20. Khi nào cần contract/integration test với module thật?
+## 20. When Are Contract/Integration Tests with Real Modules Needed?
 
-Trong `@ApplicationModuleTest`, mock trả:
+In `@ApplicationModuleTest`, the mock returns:
 
 ~~~java
 when(pricing.quoteFor(skuId))
@@ -1124,14 +1124,14 @@ when(customers.canPlaceOrder(customerId))
         .thenReturn(true);
 ~~~
 
-Đó là **giả định của test về contract của provider**, không chứng minh provider thật hoạt động đúng. Cần:
+That is the **test's assumption about the provider contract**, not proof that the real provider behaves properly. You need:
 
-1. Test module `pricing` với dữ liệu giá thật để đảm bảo amount/currency và lỗi theo contract.
-2. Test module `customers` để đảm bảo `canPlaceOrder` trả true/false đúng trạng thái.
-3. `@ApplicationModuleTest(DIRECT_DEPENDENCIES)` hoặc `@SpringBootTest` phù hợp để kiểm tra wiring/integration thật giữa các module.
-4. Adapter tests cho HTTP/broker nếu implementation ngoài có I/O, bằng fake server/Testcontainers phù hợp.
+1. `pricing` module tests with real pricing data ensuring amount/currency and errors match the contract.
+2. `customers` module tests ensuring `canPlaceOrder` returns true/false accurately by state.
+3. `@ApplicationModuleTest(DIRECT_DEPENDENCIES)` or `@SpringBootTest` as appropriate to test real wiring/integration between modules.
+4. Adapter tests for HTTP/brokers when external implementations perform I/O, using fake servers/Testcontainers.
 
-Ví dụ skeleton:
+Skeleton example:
 
 ~~~java
 @ApplicationModuleTest(
@@ -1157,50 +1157,50 @@ class OrdersWithRealDependenciesTests {
 }
 ~~~
 
-`PricingFixture` và `CustomerFixture` là **test fixtures cần triển khai**, không phải bean sẵn có của Spring Modulith. Test integration này **không mock chính public APIs** cần kiểm chứng. Hành vi và wiring thật được xác nhận mà không cần áp đặt thứ tự hai lookup vốn không được đặc tả.
+`PricingFixture` and `CustomerFixture` are **test fixtures you must implement**, not built-in Spring Modulith beans. This integration test **does not mock the public APIs** under verification. Real behavior and wiring are confirmed without imposing an unspecified order on the two lookups.
 
-## 21. CI quality gate: chống lỗi thật, không chống refactor hợp lệ
+## 21. CI Quality Gates: Catch Real Bugs, Not Valid Refactorings
 
-| Quality gate | Mục tiêu | Assertion phù hợp |
+| Quality gate | Objective | Appropriate assertion |
 | --- | --- | --- |
-| **Architecture** | Không cycle/truy cập API nội bộ sai. | `ApplicationModules.of(...).verify()`. |
-| **Unit business logic** | Validation và phép tính đúng. | State/output assertions; không spy để verify mọi helper. |
-| **Orders module test** | Dữ liệu và event đúng, gọi public APIs đúng tham số. | `@MockitoBean` boundary, repository thật, `PublishedEvents`. |
-| **Negative path** | Không lưu/phát khi customer bị từ chối. | Exception + DB/event assertions; không cần InOrder lookup. |
-| **Prohibited side effect** | Không charge/gửi khi chưa được phép. | `verifyNoInteractions`/ `never` trên gateway. |
-| **Required sequencing** | Kiểm tra quyền trước irreversible action. | `InOrder` giữa các **contract ports**. |
-| **Provider contract** | API pricing/customers thật có semantics đã stub. | Module tests phía provider. |
-| **Wiring integration** | Các module có thể phối hợp đúng với bean thật. | `DIRECT_DEPENDENCIES`/integration test. |
-| **Async listener** | Side effect từng listener hoàn tất theo SLA. | `Scenario`/Awaitility và DB/registry state. |
-| **Retry/idempotency** | Replay không nhân đôi business effect. | Database unique marker hoặc provider idempotency test. |
-| **External protocol** | Kafka/HTTP payload/ordering contract nếu có. | Broker/fake server integration tests. |
+| **Architecture** | No cycles or illegal internal API access. | `ApplicationModules.of(...).verify()`. |
+| **Unit business logic** | Accurate validation and calculations. | State/output assertions; no spies verifying every helper. |
+| **`orders` module test** | Accurate data/events, right arguments to public APIs. | `@MockitoBean` boundaries, real repository, `PublishedEvents`. |
+| **Negative path** | No save/publish when customer is rejected. | Exception + DB/event assertions; no lookup `InOrder` needed. |
+| **Prohibited side effect** | Never charge/send without permission. | `verifyNoInteractions`/`never` on the gateway. |
+| **Required sequencing** | Check permission before irreversible actions. | `InOrder` across **contract ports**. |
+| **Provider contract** | Real `pricing`/`customers` APIs match stubbed semantics. | Provider-side module tests. |
+| **Wiring integration** | Modules collaborate properly with real beans. | `DIRECT_DEPENDENCIES`/integration tests. |
+| **Async listener** | Each listener's side effect completes within SLA. | `Scenario`/Awaitility and DB/registry state. |
+| **Retry/idempotency** | Replays do not duplicate business effects. | Database unique markers or provider idempotency tests. |
+| **External protocol** | Kafka/HTTP payload/ordering contracts if applicable. | Broker/fake server integration tests. |
 
-### 21.1. Metamorphic test: hoán đổi thứ tự mà không thay đổi kết quả
+### 21.1. Metamorphic Test: Swap Order Without Changing Outcomes
 
-Một cách đánh giá chất lượng test (ở mức thiết kế, không yêu cầu sửa production chỉ để test) là hỏi:
+One way to evaluate test quality (at the design level, without modifying production just to test) is to ask:
 
-> “Nếu developer hoán đổi `pricing.quoteFor` và `customers.canPlaceOrder`, nhưng mọi kết quả hợp lệ giữ nguyên, test nào nên pass?”
+> "If a developer swaps `pricing.quoteFor` and `customers.canPlaceOrder`, keeping all valid outputs unchanged, which tests should still pass?"
 
-Test state/event + verify arguments **nên pass**. Test dùng `InOrder` một cách vô cớ sẽ fail. Đây là cách tự đánh giá xem suite đang bảo vệ **business contract** hay đang đóng băng implementation.
+State/event tests + argument verification **should pass**. Unjustified `InOrder` tests will fail. This is a self-check for whether the suite protects **business contracts** or freezes implementation details.
 
-Với tình huống có side effect, cần kiểm tra giả định độc lập trước. Không hoán đổi thật các thao tác khi contract yêu cầu order, quyền truy cập hoặc transaction propagation cụ thể.
+When side effects are present, verify independence assumptions first. Never reorder real operations when the contract mandates specific sequencing, access checks, or transaction propagation.
 
-### 21.2. Làm sao nhận diện over-specification trong code review?
+### 21.2. How to Spot Over-Specification in Code Review
 
-Đặt các câu hỏi:
+Ask:
 
-- Vì sao test yêu cầu A trước B? Điều đó được ghi ở đâu trong nghiệp vụ/API protocol?
-- Nếu đổi A ↔ B, người dùng/hệ thống ngoài có quan sát sự khác biệt không?
-- Test có assert DB state và event payload không, hay chỉ InOrder?
-- Có retry/async làm thứ tự không được bảo đảm không?
-- Có thể dùng state machine, `never()` hoặc outcome assertion thay vì thứ tự toàn chuỗi không?
-- Liệu test đang spy helper nội bộ chỉ để theo dõi cách thực hiện?
+- Why does the test require A before B? Where is that stated in business requirements or API protocol?
+- If A ↔ B is swapped, can a user or external system observe any difference?
+- Does the test assert DB state and event payloads, or only `InOrder`?
+- Do retries or async execution make order unguaranteed?
+- Could state machines, `never()`, or outcome assertions replace full-chain ordering?
+- Is the test spying on internal helpers purely to trace how work is done?
 
-Nếu không giải thích được một thứ tự bằng hợp đồng, **loại bỏ InOrder** và giữ những assertion có ý nghĩa.
+If an order cannot be justified by the contract, **remove `InOrder`** and keep meaningful assertions.
 
-## 22. Những anti-pattern thường gặp
+## 22. Common Anti-Patterns
 
-### 22.1. InOrder hai lookup độc lập
+### 22.1. InOrder Across Two Independent Lookups
 
 ~~~java
 InOrder sequence = inOrder(pricing, customers);
@@ -1208,9 +1208,9 @@ sequence.verify(pricing).quoteFor(skuId);
 sequence.verify(customers).canPlaceOrder(customerId);
 ~~~
 
-Không có điều khoản “pricing phải trước customers”; test sẽ gãy khi refactor đổi thứ tự.
+There is no "pricing must precede customers" clause; the test breaks on order-swapping refactors.
 
-### 22.2. Verify một loạt helper nội bộ
+### 22.2. Verifying a Sequence of Internal Helpers
 
 ~~~java
 sequence.verify(normalizer).normalize(...);
@@ -1218,124 +1218,124 @@ sequence.verify(calculator).applyDiscount(...);
 sequence.verify(formatter).format(...);
 ~~~
 
-Đây có thể chỉ là chi tiết triển khai; ưu tiên assert số tiền, currency, format và kết quả cuối cùng.
+These may merely be implementation details; prefer asserting amounts, currency, format, and final results.
 
-### 22.3. Dùng InOrder để thay test transaction
+### 22.3. Using InOrder Instead of Transaction Tests
 
 ~~~java
 sequence.verify(repository).save(...);
 sequence.verify(publisher).publishEvent(...);
 ~~~
 
-Không chứng minh database commit hay listener after-commit. Dùng repository/transaction integration test và `PublishedEvents`/listener state.
+Proves neither database commit nor after-commit listener execution. Use repository/transaction integration tests and `PublishedEvents`/listener state.
 
-### 22.4. Dùng InOrder giữa hai listener async
+### 22.4. Using InOrder Between Two Async Listeners
 
 ~~~java
 sequence.verify(inventory).reserve(...);
 sequence.verify(notifications).send(...);
 ~~~
 
-Không có bảo đảm thứ tự theo scheduler; nếu nghiệp vụ thực cần phụ thuộc, đổi thiết kế thành event chain/explicit coordinator.
+No ordering guarantee exists under thread scheduling; if business truly needs sequencing, change the design to an event chain or explicit coordinator.
 
-### 22.5. Dùng timeout(times(1)) rồi kết luận exactly once
+### 22.5. Using timeout(times(1)) and Concluding Exactly-Once
 
-Assertion có thể pass trước lời gọi duplicate đến muộn; business exactly-once cần idempotency và integration test.
+The assertion can pass before a late duplicate call arrives; business exactly-once requires idempotency and integration tests.
 
-### 22.6. Dùng verifyNoMoreInteractions mọi nơi
+### 22.6. Using verifyNoMoreInteractions Everywhere
 
-Chặn những tương tác được phép và làm test giòn; chỉ dùng khi mọi tương tác ngoài danh sách thực sự bị cấm.
+Blocks legitimate auxiliary calls and makes tests brittle; use only when all unlisted interactions are genuinely forbidden.
 
-### 22.7. Mock repository và publisher trong module integration test
+### 22.7. Mocking Repositories and Publishers in Module Integration Tests
 
-Chỉ còn đo invocation thay vì chứng minh JPA state hoặc event thật. Với test module, giữ hai thành phần đó thật khi mục tiêu yêu cầu.
+Ends up measuring invocations instead of proving JPA state or real events. In module tests, keep both real when that is the objective.
 
-### 22.8. Mock implementation nội bộ của module khác
+### 22.8. Mocking Internal Implementations of Another Module
 
-Mockito không chữa vi phạm `allowedDependencies`; thay bằng public API/named interface và architecture test.
+Mockito does not cure `allowedDependencies` violations; replace with public APIs/named interfaces and architecture tests.
 
-### 22.9. Dùng @MockitoSpyBean khi bean thật không được bootstrap
+### 22.9. Using @MockitoSpyBean When Real Beans Are Not Bootstrapped
 
-Spy cần real bean để wrap; trong `STANDALONE`, implementation module ngoài thường không hiện diện. Dùng `@MockitoBean` cho public boundary hoặc mở rộng bootstrap nếu cần test implementation thật.
+Spies need real beans to wrap; in `STANDALONE`, external module implementations are usually absent. Use `@MockitoBean` at public boundaries or widen bootstrap when testing real implementations.
 
-### 22.10. Quên đối chứng nhánh lỗi và điều kiện cấm gọi
+### 22.10. Forgetting Failure Branches and Forbidden-Call Guards
 
-Nếu quyền bị từ chối, nên assert **không thực hiện tác động không được phép**; test InOrder của happy path không bảo vệ nhánh này.
+When authorization is denied, assert **no forbidden side effect occurred**; happy-path `InOrder` tests do not protect that branch.
 
-## 23. Bài tập tình huống
+## 23. Case Study Exercise
 
-Hệ thống Spring Modulith có module `checkout` gọi:
+A Spring Modulith system has a `checkout` module calling:
 
-- `pricing.api.QuoteProvider.quote(cartId)` để tính giá.
-- `customers.api.CustomerEligibility.isEligible(customerId)` để đánh giá khách hàng.
-- `payments.api.PaymentAuthorization.authorize(request)` để cho phép thanh toán.
-- `payments.api.PaymentCapture.capture(request)` để thực hiện side effect với provider.
-- Sau khi hoàn tất giao dịch, `checkout` phát `CheckoutCompleted` để `notifications` và `analytics` xử lý bất đồng bộ.
+- `pricing.api.QuoteProvider.quote(cartId)` to compute prices.
+- `customers.api.CustomerEligibility.isEligible(customerId)` to evaluate the customer.
+- `payments.api.PaymentAuthorization.authorize(request)` to authorize payment.
+- `payments.api.PaymentCapture.capture(request)` to execute the side effect with the provider.
+- Upon transaction completion, `checkout` publishes `CheckoutCompleted` for `notifications` and `analytics` to process asynchronously.
 
-Hợp đồng được mô tả:
+Stated contract:
 
-1. Pricing và eligibility độc lập, có thể thực hiện theo bất kỳ thứ tự nào.
-2. Không capture nếu authorization bị từ chối.
-3. Capture chỉ được bắt đầu **sau khi authorization thành công**.
-4. `notifications` và `analytics` xử lý độc lập sau commit; không quy định cái nào xong trước.
-5. Provider có thể retry network với cùng idempotency key; số attempts không mặc nhiên bằng một.
+1. Pricing and eligibility are independent and may run in any order.
+2. Never capture if authorization is denied.
+3. Capture may start **only after authorization succeeds**.
+4. `notifications` and `analytics` run independently after commit; neither is required to finish first.
+5. The provider may perform network retries with the same idempotency key; attempt count is not necessarily one.
 
-### Câu hỏi
+### Questions
 
-1. Có nên viết `InOrder(pricing, eligibility)` không? Vì sao?
-2. Với pricing/eligibility, nên verify những gì và assert những kết quả nào ở database/event?
-3. Nếu `authorization` bị từ chối, `verify(capture, never()).capture(...)` hoặc `verifyNoInteractions(capture)` bảo vệ điều gì?
-4. Nên dùng InOrder nào để bảo vệ điều khoản “authorize trước capture”?
-5. Nếu có thêm bước fraud check độc lập với pricing, tất cả cùng phải xong trước capture, nên áp đặt total order hay partial order?
-6. Có nên dùng InOrder giữa listener `notifications` và `analytics` không?
-7. `verify(capture, times(1))` có bảo đảm provider chỉ charge đúng một lần khi mất ack không?
-8. `PublishedEvents` thấy `CheckoutCompleted` có chứng minh hai listener đã completed không?
-9. Khi đổi chỗ pricing và eligibility mà test InOrder fail, nên sửa production hay test?
-10. Mockito tests đều pass nhưng `checkout` import `payments.internal.PaymentRepository`: phép kiểm tra nào bắt lỗi?
+1. Should you write `InOrder(pricing, eligibility)`? Why or why not?
+2. For pricing/eligibility, what should you verify and what database/event outcomes should you assert?
+3. If `authorization` is denied, what do `verify(capture, never()).capture(...)` or `verifyNoInteractions(capture)` protect?
+4. Which `InOrder` should protect "authorize before capture"?
+5. If an independent fraud check is added alongside pricing and both must finish before capture, should you enforce total order or partial order?
+6. Should you use `InOrder` between the `notifications` and `analytics` listeners?
+7. Does `verify(capture, times(1))` guarantee the provider charges only once if an ack is lost?
+8. Does `PublishedEvents` seeing `CheckoutCompleted` prove both listeners completed?
+9. When swapping pricing and eligibility breaks an `InOrder` test, should you fix production or the test?
+10. All Mockito tests pass yet `checkout` imports `payments.internal.PaymentRepository`: which check catches the error?
 
-### Đáp án tham khảo
+### Reference Answers
 
-1. **Không**, vì contract xác nhận hai lookup độc lập, không quy định thứ tự.
-2. Verify đúng `cartId`/`customerId`, assert tổng tiền cuối, trạng thái checkout, event payload; không verify method chain nội bộ.
-3. Bảo đảm không thực hiện **side effect bị cấm** trên nhánh authorization failed; chọn matcher/port phù hợp phạm vi điều khoản.
-4. `InOrder(authorization, capture)` để xác minh lời gọi authorize có trước capture; thêm negative test khi authorization từ chối.
-5. **Partial order**: mỗi bước cần hoàn tất trước capture, nhưng không áp đặt thứ tự giữa các bước độc lập.
-6. Không. Hai listener chạy sau commit và không có hợp đồng hoàn tất theo thứ tự; chờ side effects riêng.
-7. Không. Invocation count trong test khác provider side effect; cần idempotency key, retry policy và integration/reconciliation.
-8. Không. Nó chứng minh producer phát event; callback after-commit, Registry và side effect là các mốc khác.
-9. Nếu hợp đồng không đổi, **sửa test over-specified** bằng outcome/contract assertions. Nếu thực tế có quy tắc cần thứ tự, làm rõ contract rồi mới thay code/test.
-10. `ApplicationModules.of(...).verify()` bảo vệ module boundaries và `allowedDependencies`.
+1. **No**, because the contract confirms the two lookups are independent with no ordering requirement.
+2. Verify exact `cartId`/`customerId`, assert final totals, checkout status, and event payload; do not verify internal method chains.
+3. Ensures **no forbidden side effect** executes on the authorization-failed path; choose matchers/ports fitting the clause's scope.
+4. `InOrder(authorization, capture)` to verify the authorize call precedes capture; add a negative test when authorization refuses.
+5. **Partial order**: each precondition must finish before capture, without imposing order among independent preconditions.
+6. No. Both listeners run after commit with no ordered-completion contract; await their side effects separately.
+7. No. Invocation counts in tests differ from provider side effects; idempotency keys, retry policies, and integration/reconciliation are required.
+8. No. It proves the producer published the event; after-commit callbacks, the Registry, and side effects are separate milestones.
+9. If the contract has not changed, **fix the over-specified test** using outcome/contract assertions. If a real rule actually requires ordering, clarify the contract first before updating code/tests.
+10. `ApplicationModules.of(...).verify()` protects module boundaries and `allowedDependencies`.
 
-## 24. Checklist trước khi dùng InOrder
+## 24. Checklist Before Using InOrder
 
-- [ ] Có điều khoản hợp đồng **nêu rõ A phải trước B** hoặc một dependency nhân quả tương đương.
-- [ ] Đã xác định các bước độc lập **không có ràng buộc** và không đưa chúng vào total order vô cớ.
-- [ ] Nếu chỉ cần đúng arguments, dùng `verify`/captor thay cho `InOrder`.
-- [ ] Nếu cần bảo vệ kết quả, assert **database state, exception và event** thật thay vì chỉ method calls.
-- [ ] Nếu cấm một side effect ở nhánh lỗi, dùng `never`/`verifyNoInteractions` theo đúng phạm vi.
-- [ ] `verifyNoMoreInteractions` chỉ xuất hiện khi mọi interaction bổ sung thực sự bị cấm.
-- [ ] Không dùng spy của business helper nội bộ chỉ để đóng băng thứ tự tính toán.
-- [ ] Nếu sử dụng `@ApplicationModuleTest(STANDALONE)`, chỉ mock public API của module ngoài hoặc I/O boundary cần cô lập.
-- [ ] `OrderService`, repository và `ApplicationEventPublisher` chạy thật nếu test cần bảo vệ transaction, DB và `PublishedEvents`.
-- [ ] Test không vô tình bọc transaction ngoài làm listener `AFTER_COMMIT` không chạy.
-- [ ] Với listener async, dùng `Scenario`/Awaitility và side-effect assertions, không giả định callback order.
-- [ ] Nếu một listener phụ thuộc listener khác, hợp đồng được biểu diễn bằng event chain/coordinator hoặc state machine.
-- [ ] Không coi `timeout(times(1))` hay `InOrder` là bằng chứng exactly-once business effect.
-- [ ] Với retry, có idempotency và integration tests kiểm chứng duplicate/recovery.
-- [ ] Provider module có contract tests riêng, vì mock chỉ giả định response.
-- [ ] Có wiring/integration test không override public API khi kiểm tra hợp tác thật giữa module.
-- [ ] Architecture gate `ApplicationModules.verify()` bảo vệ named interfaces/`allowedDependencies`.
-- [ ] CI test names mô tả **nghiệp vụ mong muốn**, không kể lại thứ tự từng method call.
-- [ ] Code review trả lời được: nếu hoán đổi hai bước độc lập, test có nên tiếp tục pass?
+- [ ] Have a contract clause **explicitly stating A must precede B** or an equivalent causal dependency.
+- [ ] Identified independent steps with **no ordering constraint** and kept them out of arbitrary total orders.
+- [ ] When only exact arguments matter, use `verify`/captors instead of `InOrder`.
+- [ ] When protecting outcomes, assert real **database state, exceptions, and events** instead of just method calls.
+- [ ] When forbidding a side effect on an error path, use right-scoped `never`/`verifyNoInteractions`.
+- [ ] `verifyNoMoreInteractions` appears only when every extra interaction is genuinely forbidden.
+- [ ] Never use spies on internal business helpers just to freeze calculation order.
+- [ ] Under `@ApplicationModuleTest(STANDALONE)`, mock only cross-module public APIs or isolated I/O boundaries.
+- [ ] `OrderService`, repositories, and `ApplicationEventPublisher` run for real when protecting transactions, DB, and `PublishedEvents`.
+- [ ] Tests do not accidentally wrap themselves in an outer transaction that prevents `AFTER_COMMIT` listeners from running.
+- [ ] For async listeners, use `Scenario`/Awaitility and side-effect assertions rather than assuming callback order.
+- [ ] If one listener depends on another, model the contract via an event chain, coordinator, or state machine.
+- [ ] Never treat `timeout(times(1))` or `InOrder` as proof of exactly-once business effects.
+- [ ] For retries, enforce idempotency and write integration tests verifying duplicate/recovery handling.
+- [ ] Provider modules have separate contract tests, since mocks only assume responses.
+- [ ] Have wiring/integration tests without overriding public APIs when verifying real cross-module collaboration.
+- [ ] Architecture gate `ApplicationModules.verify()` protects named interfaces/`allowedDependencies`.
+- [ ] CI test names describe **desired business behavior**, not a play-by-play of method calls.
+- [ ] Code review can answer: if two independent steps are swapped, should the test keep passing?
 
-**Kết luận:** `Mockito.inOrder` không sai; **sai là dùng nó để biến thứ tự không được đặc tả thành điều kiện phải giữ mãi**. Trong Spring Modulith, hãy bảo vệ đúng hợp đồng tại module boundary: gọi đúng API với đúng dữ liệu, cấm side effect khi không đủ điều kiện, bảo đảm thứ tự **chỉ khi nghiệp vụ hoặc protocol thực sự đòi hỏi**. Phần còn lại nên được kiểm tra bằng trạng thái database, `PublishedEvents`, provider contract/integration tests và `ApplicationModules.verify()`. Cách này cho phép refactor hợp lệ mà vẫn phát hiện lỗi có ý nghĩa.
+**Conclusion:** `Mockito.inOrder` is not inherently wrong; **what is wrong is using it to turn an unspecified order into a permanent constraint**. In Spring Modulith, guard the real contracts at module boundaries: call the right APIs with the right data, forbid side effects when preconditions fail, and enforce ordering **only when business rules or protocols genuinely require it**. Verify everything else through database state, `PublishedEvents`, provider contract/integration tests, and `ApplicationModules.verify()`. That lets valid refactorings proceed smoothly while still catching meaningful bugs.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Modulith — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `@ApplicationModuleTest`, `PublishedEvents`, bootstrap modes và mocking dependency ngoài module.
-- [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): module boundaries, named interfaces và dependency rules.
-- [Spring Framework — @MockitoBean and @MockitoSpyBean](https://docs.spring.io/spring-framework/reference/testing/annotations/integration-spring/annotation-mockitobean.html): bean override, spy và qualifier.
-- [Mockito — Mockito API](https://javadoc.io/doc/org.mockito/mockito-core/latest/org.mockito/Mockito.html): `InOrder`, `verify`, `times`, `never`, `timeout` và `verifyNoMoreInteractions`.
-- [Spring Framework — Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html): listener phases và `AFTER_COMMIT`.
+- [Spring Modulith — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `@ApplicationModuleTest`, `PublishedEvents`, bootstrap modes, and mocking cross-module dependencies.
+- [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): module boundaries, named interfaces, and dependency rules.
+- [Spring Framework — @MockitoBean and @MockitoSpyBean](https://docs.spring.io/spring-framework/reference/testing/annotations/integration-spring/annotation-mockitobean.html): bean overrides, spies, and qualifiers.
+- [Mockito — Mockito API](https://javadoc.io/doc/org.mockito/mockito-core/latest/org.mockito/Mockito.html): `InOrder`, `verify`, `times`, `never`, `timeout`, and `verifyNoMoreInteractions`.
+- [Spring Framework — Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html): listener phases and `AFTER_COMMIT`.
 
-> Ghi chú áp dụng: ví dụ dùng Spring Framework 6.2+, Spring Modulith, JUnit 5, Mockito và Spring Data JPA theo phiên bản tương thích. Các fixtures, schema và hạ tầng test cần được thiết lập theo dự án. Đây là tài liệu được biên soạn ở STEP_4; chưa chạy Gradle hoặc vòng Content QA chuyên môn.
+> Application note: examples use Spring Framework 6.2+, Spring Modulith, JUnit 5, Mockito, and Spring Data JPA at compatible versions. Fixtures, schemas, and test infrastructure must be set up per project. This material was authored at STEP_4 and has not yet undergone Gradle execution or specialist Content QA.

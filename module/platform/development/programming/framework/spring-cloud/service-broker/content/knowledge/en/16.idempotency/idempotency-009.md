@@ -1,81 +1,81 @@
-# Cơ chế phục hồi sau sự cố giữa lúc gọi nhà cung cấp và lưu trạng thái
+# Recovery Mechanism After a Failure Between Calling the Provider and Saving State
 
-## Bài toán hai hệ thống không cùng một transaction
+## The Problem of Two Systems Outside One Transaction
 
-Một service broker thường phải phối hợp hai nơi lưu trạng thái độc lập:
+A service broker typically has to coordinate two independent state stores:
 
-- Kho dữ liệu của broker lưu service instance, binding, operation và ánh xạ đến tài nguyên nhà cung cấp.
-- Hệ thống nhà cung cấp (provider) thực sự tạo, cập nhật hoặc xóa database, cluster, queue, volume hay credential.
+- The broker's own data store holding service instances, bindings, operations, and mappings to provider resources.
+- The provider system that actually creates, updates, or deletes databases, clusters, queues, volumes, or credentials.
 
-Khi broker provision một PostgreSQL instance, nó có thể gọi API của provider để tạo database rồi ghi `provider_resource_id` và trạng thái `READY` vào database nội bộ. Hai hành động này không nằm trong cùng một transaction ACID. Provider có thể đã tạo database thành công nhưng broker bị dừng trước khi lưu kết quả. Khi khởi động lại, broker chỉ thấy operation còn dang dở và không biết chắc provider đã thực hiện đến đâu.
+When a broker provisions a PostgreSQL instance, it may call the provider API to create the database and then write `provider_resource_id` and `READY` state into its internal database. These two actions do not reside in the same ACID transaction. The provider may have created the database successfully, yet the broker stops before saving the result. Upon restart, the broker sees only an unfinished operation and cannot be certain how far the provider progressed.
 
-Nếu broker gọi lệnh tạo lại một cách mù quáng, có thể xuất hiện database thứ hai, credential trùng hoặc tài nguyên phát sinh chi phí ngoài dự kiến. Nếu broker kết luận thất bại và bỏ qua tài nguyên đã tạo, tài nguyên đó trở thành orphan. Vì vậy, phục hồi phải dựa trên **idempotency, dấu vết operation bền vững và reconciliation với provider**.
+If the broker blindly re-issues the create command, a second database, duplicate credentials, or unexpected billing charges can appear. If the broker declares failure and ignores the created resource, that resource becomes an orphan. Therefore, recovery must rely on **idempotency, durable operation traces, and reconciliation with the provider**.
 
-Trong module `SPRING_CLOUD_SERVICE_BROKER`, các thao tác provision, update, deprovision và binding đều cần xử lý tình huống này. Spring Cloud Open Service Broker cung cấp lớp tích hợp Open Service Broker API (OSB API); ứng dụng vẫn phải thiết kế cơ chế phối hợp giữa trạng thái nội bộ và side effect ở provider.
+In the `SPRING_CLOUD_SERVICE_BROKER` module, provision, update, deprovision, and binding operations all need to handle this scenario. Spring Cloud Open Service Broker provides the Open Service Broker API (OSB API) integration layer; the application must still design the coordination mechanism between internal state and provider-side effects.
 
-## Vì sao không thể dựa vào một lần gọi HTTP?
+## Why Can't We Rely on a Single HTTP Call?
 
-Giả sử broker gửi yêu cầu tạo tài nguyên và chờ provider trả response. Có thể xảy ra các tình huống:
+Suppose the broker sends a resource-creation request and waits for the provider response. Several outcomes can occur:
 
-1. Broker chưa gửi request thì tiến trình bị dừng.
-2. Provider nhận request nhưng chưa thực hiện xong.
-3. Provider đã tạo tài nguyên, nhưng response bị mất trên mạng.
-4. Broker nhận response thành công, nhưng bị dừng trước khi commit database.
-5. Broker đã commit database, nhưng mất kết nối trước khi xác nhận job hoặc response cho nền tảng.
+1. The broker process stops before sending the request.
+2. The provider receives the request but has not finished executing it.
+3. The provider creates the resource, but the response is lost on the network.
+4. The broker receives a successful response, but crashes before committing to the database.
+5. The broker commits to the database, but loses connectivity before acknowledging the job or responding to the platform.
 
-Ở các tình huống 3 và 4, broker không thể suy ra kết quả provider chỉ từ việc request timeout hoặc transaction nội bộ chưa hoàn tất. **Timeout không chứng minh provider chưa thực hiện thao tác.** Đây là điểm quan trọng nhất khi thiết kế retry.
+In cases 3 and 4, the broker cannot deduce the provider outcome merely from a request timeout or an incomplete internal transaction. **A timeout does not prove the provider did not execute the operation.** This is the single most important insight when designing retries.
 
-Không có một transaction thông thường nào tự động bao trùm database của broker và API của provider. Nếu hai hệ thống không hỗ trợ một giao thức giao dịch phân tán chung, broker không thể bảo đảm một lệnh tạo tài nguyên chỉ được thực thi đúng một lần bằng cách dùng transaction nội bộ. Mục tiêu thực tế là tạo ra kết quả *effectively once*: request có thể được gửi lại, nhưng cùng một ý định nghiệp vụ không tạo ra nhiều tài nguyên ngoài ý muốn.
+No ordinary transaction automatically spans both the broker's database and the provider's API. Without both systems participating in a shared distributed transaction protocol, the broker cannot guarantee a resource-creation command runs strictly once using local transactions alone. The practical goal is an *effectively once* outcome: requests may be resent, but the same business intent does not produce unintended duplicate resources.
 
-## Bốn nguyên tắc phục hồi
+## Four Recovery Principles
 
-| Nguyên tắc | Cách áp dụng | Lợi ích |
+| Principle | How to Apply | Benefit |
 |---|---|---|
-| Ghi nhận ý định trước khi gọi provider | Lưu operation và công việc cần thực hiện trong transaction nội bộ. | Broker biết request đã được tiếp nhận kể cả khi worker bị dừng. |
-| Dùng khóa idempotency ổn định | Mọi lần retry cùng một ý định dùng lại cùng provider idempotency key. | Provider có thể trả lại kết quả cũ thay vì tạo tài nguyên mới. |
-| Tra cứu trước khi thực hiện lại | Tìm tài nguyên theo khóa, tên xác định hoặc operation marker. | Phát hiện side effect đã xảy ra nhưng broker chưa lưu kết quả. |
-| Reconciliation trước trạng thái không chắc chắn | So sánh operation record với trạng thái thật ở provider. | Khôi phục mapping và tránh tạo/xóa nhầm tài nguyên. |
+| Record intent before calling provider | Persist the operation and work to perform in a local transaction. | The broker knows the request was accepted even if a worker crashes. |
+| Use a stable idempotency key | Every retry of the same intent reuses the same provider idempotency key. | The provider can return the existing result instead of creating a new resource. |
+| Look up before re-executing | Search for the resource by key, deterministic name, or operation marker. | Detects side effects that already occurred before the broker saved the result. |
+| Reconcile on uncertain states | Compare the operation record against actual state on the provider. | Restores mappings and avoids mistakenly creating or deleting resources. |
 
-Các nguyên tắc này cần phối hợp. Chỉ có operation log mà không có cách nhận diện tài nguyên ở provider thì vẫn khó phục hồi sau khi response bị mất. Chỉ có idempotency key mà không lưu key ổn định thì retry sau restart có thể vô tình tạo một key mới.
+These principles must work together. Having an operation log without a way to identify the provider resource still makes recovery difficult after a lost response. Having an idempotency key without persisting it stably can cause a retry after restart to accidentally generate a new key.
 
-## Ghi operation và outbox trước khi gọi provider
+## Writing the Operation and Outbox Before Calling the Provider
 
-Khi nhận request OSB API, broker nên ghi nhận ý định nghiệp vụ trong database trước khi thực hiện side effect. Với thao tác bất đồng bộ, có thể dùng transactional outbox để lưu operation và event cần xử lý trong cùng transaction.
+When receiving an OSB API request, the broker should record the business intent in its database before executing side effects. For asynchronous operations, a transactional outbox can save the operation and the event to process within the same transaction.
 
-Ví dụ transaction tiếp nhận provision:
+Example provision intake transaction:
 
-1. Xác thực `instance_id`, `service_id`, `plan_id` và parameters.
-2. Tính fingerprint của ý định provision và xác định operation key ổn định.
-3. Tạo operation record ở trạng thái `PENDING`.
-4. Tạo bản ghi outbox chứa lệnh provision cần worker xử lý.
-5. Chuyển instance sang trạng thái nội bộ `PROVISIONING`.
-6. Commit một transaction database.
-7. Sau commit, worker đọc outbox và gọi provider.
+1. Validate `instance_id`, `service_id`, `plan_id`, and parameters.
+2. Compute the provision intent fingerprint and determine a stable operation key.
+3. Create an operation record in `PENDING` state.
+4. Create an outbox record containing the provision command for a worker to process.
+5. Transition the instance to internal state `PROVISIONING`.
+6. Commit a single database transaction.
+7. After commit, a worker reads the outbox and calls the provider.
 
 ```mermaid
 flowchart TD
-    R["OSB request"] --> V["Validate và tạo intent"]
-    V --> TX["Transaction broker DB"]
-    TX --> OP["Lưu operation PENDING"]
-    TX --> OB["Lưu outbox event"]
+    R["OSB request"] --> V["Validate and create intent"]
+    V --> TX["Broker DB transaction"]
+    TX --> OP["Save PENDING operation"]
+    TX --> OB["Save outbox event"]
     TX --> ST["Instance = PROVISIONING"]
     OP --> COMMIT["Commit"]
     OB --> COMMIT
     ST --> COMMIT
-    COMMIT --> W["Worker đọc outbox"]
-    W --> P["Gọi provider với key ổn định"]
-    P --> REC["Lưu provider result và trạng thái"]
+    COMMIT --> W["Worker reads outbox"]
+    W --> P["Call provider with stable key"]
+    P --> REC["Persist provider result and state"]
 ```
 
-Transactional outbox bảo đảm việc ghi operation và yêu cầu phát job vào outbox cùng commit hoặc cùng rollback. Nó tránh tình huống broker đã ghi operation nhưng không có job được gửi đi, hoặc đã gửi job nhưng không có bản ghi operation tương ứng.
+The transactional outbox guarantees that persisting the operation and enqueuing the job into the outbox either commit together or roll back together. It prevents situations where the broker saved the operation without dispatching a job, or dispatched a job without a corresponding operation record.
 
-Outbox không tự giải quyết transaction giữa broker và provider. Worker vẫn có thể gọi provider thành công rồi bị dừng trước khi đánh dấu event hoàn tất. Vì vậy worker phải có khả năng nhận lại event và thực hiện lại an toàn bằng idempotency key hoặc reconciliation.
+The outbox does not by itself solve the transaction gap between broker and provider. A worker can still call the provider successfully and crash before marking the event complete. Therefore, the worker must be able to receive the event again and execute safely using an idempotency key or reconciliation.
 
-## Khóa idempotency phải ổn định qua retry và restart
+## Idempotency Keys Must Remain Stable Across Retries and Restarts
 
-Một khóa idempotency đại diện cho một ý định nghiệp vụ cụ thể. Broker cần lưu khóa đó trước khi gọi provider và dùng lại nó ở mọi lần retry của cùng operation.
+An idempotency key represents a specific business intent. The broker must persist that key before calling the provider and reuse it across every retry of the same operation.
 
-Có thể xây dựng khóa từ các thành phần:
+A key can be constructed from components:
 
 ```text
 provider_idempotency_key = HMAC(
@@ -84,24 +84,24 @@ provider_idempotency_key = HMAC(
 )
 ```
 
-Đây là công thức minh họa. `operation_id` phải được tạo và lưu một lần khi broker tiếp nhận ý định, không được tạo lại mỗi lần worker retry. Nếu provider giới hạn độ dài hoặc định dạng khóa, broker cần chuyển digest sang dạng phù hợp.
+This is an illustrative formula. `operation_id` must be generated and persisted once when the broker accepts the intent, never regenerated each time a worker retries. If the provider restricts key length or format, the broker must encode the digest into a compliant format.
 
-Phạm vi khóa cần phân biệt các thao tác hợp lệ khác nhau. Ví dụ:
+The key scope must distinguish distinct valid operations. For example:
 
-- Retry cùng một provision cho cùng `instance_id` phải dùng lại khóa của operation provision đó.
-- Một lần update mới trên instance đã tồn tại phải có operation ID mới, kể cả khi nó cùng loại với lần update trước.
-- Deprovision có khóa riêng, không dùng lại khóa provision.
-- Mỗi binding có operation riêng dựa trên cặp `(instance_id, binding_id)` và loại thao tác.
+- Retrying the same provision for the same `instance_id` must reuse that provision operation's key.
+- A new update on an existing instance must get a new operation ID, even if it is the same kind of update as a prior one.
+- Deprovision gets its own key rather than reusing the provision key.
+- Each binding has its own operation based on the `(instance_id, binding_id)` pair and operation type.
 
-Không nên chỉ tạo khóa từ `instance_id` và `operation_type`, vì một instance có thể có nhiều lần update hợp lệ. Ngược lại, không nên sinh UUID ngẫu nhiên mới trong mỗi lần retry, vì provider sẽ coi mỗi lần là một yêu cầu khác nhau.
+Do not construct keys solely from `instance_id` and `operation_type`, because one instance can have multiple valid updates. Conversely, do not generate a new random UUID on each retry, as the provider will treat each attempt as a separate request.
 
-Nếu provider hỗ trợ `Idempotency-Key`, broker gửi khóa ổn định đó trong header hoặc field mà provider quy định. Provider thường giữ kết quả của request đầu tiên và trả lại kết quả tương ứng khi nhận lại cùng key. Thời hạn lưu key của provider cũng quan trọng: nếu broker retry sau khi provider đã quên key, broker cần tra cứu tài nguyên trước khi phát lệnh tạo lại.
+If the provider supports `Idempotency-Key`, the broker sends that stable key in the header or field prescribed by the provider. Providers typically retain the result of the first request and return the corresponding result upon receiving the same key again. The provider's key retention window also matters: if the broker retries after the provider has expired the key, the broker must look up the resource before issuing another create command.
 
-## Dùng định danh tài nguyên xác định khi provider không hỗ trợ idempotency key
+## Using Deterministic Resource Identifiers When the Provider Lacks Idempotency Keys
 
-Không phải provider nào cũng có API idempotency. Trong trường hợp đó, broker có thể tạo tên tài nguyên xác định từ ID của broker và lưu marker để tra cứu.
+Not every provider offers an idempotency API. In that case, the broker can derive a deterministic resource name from broker IDs and attach markers for lookup.
 
-Ví dụ:
+Example:
 
 ```text
 instance_id:       inst-orders-001
@@ -110,65 +110,65 @@ provider_resource: broker-inst-orders-001
 operation_marker:  broker-op-provision-8f31
 ```
 
-Broker có thể dùng tên `broker-inst-orders-001` khi yêu cầu tạo database và gắn tag/label `broker-operation-id=...` nếu provider hỗ trợ. Khi retry sau sự cố, broker tra cứu theo tên hoặc marker trước:
+The broker can use the name `broker-inst-orders-001` when requesting database creation and attach a tag/label `broker-operation-id=...` if supported by the provider. When retrying after a failure, the broker looks up by name or marker first:
 
-- Nếu tài nguyên chưa tồn tại, tiếp tục tạo.
-- Nếu tài nguyên đã tồn tại và marker khớp, nhận diện đây là kết quả của operation trước và tiếp tục lưu mapping.
-- Nếu tài nguyên tồn tại nhưng marker hoặc cấu hình không khớp, dừng tự động và xử lý xung đột/reconciliation.
+- If the resource does not yet exist, proceed to create it.
+- If the resource already exists and the marker matches, recognize it as the result of the prior operation and persist the mapping.
+- If the resource exists but the marker or configuration mismatches, stop automatic execution and handle the conflict/reconciliation.
 
-Tên xác định không phải bằng chứng tuyệt đối rằng tài nguyên thuộc operation. Cần xác minh provider account, project, tenant, owner tag và các thuộc tính quan trọng trước khi nhận tài nguyên đó làm của broker. Không được chiếm một tài nguyên trùng tên do người dùng hoặc hệ thống khác tạo.
+A deterministic name is not absolute proof that the resource belongs to the operation. Verify provider account, project, tenant, owner tags, and key attributes before adopting that resource as the broker's own. Never hijack a resource with a colliding name created by another user or system.
 
-Nếu provider không hỗ trợ idempotency key, không có API tra cứu và cũng không cho gắn marker, broker không thể tự động phân biệt chắc chắn “provider chưa làm” với “provider đã làm nhưng response mất”. Với thao tác tạo có tác dụng phụ lớn, cần đưa operation vào `RECONCILIATION_REQUIRED` hoặc hàng chờ xử lý thủ công thay vì retry mù quáng.
+If the provider lacks idempotency keys, lacks a lookup API, and also disallows attaching markers, the broker cannot reliably distinguish "provider did not execute" from "provider executed but response was lost." For creation operations with heavy side effects, place the operation into `RECONCILIATION_REQUIRED` or a manual queue instead of blindly retrying.
 
-## Kịch bản quan trọng: provider đã thành công nhưng broker chưa lưu kết quả
+## Critical Scenario: Provider Succeeded but Broker Has Not Saved State
 
-Đây là cửa sổ lỗi thường gặp nhất. Trình tự có thể diễn ra như sau:
+This is the most common failure window. The sequence may unfold as follows:
 
 ```mermaid
 sequenceDiagram
     participant B as Broker worker
     participant P as Provider
     participant DB as Broker database
-    B->>DB: Đọc operation PENDING + idempotency key K
+    B->>DB: Read PENDING operation + idempotency key K
     B->>P: Create resource, key K
-    P-->>B: Thành công, resource R-123
-    Note over B: Tiến trình bị dừng trước khi persist
-    Note over DB: Operation vẫn CALLING_PROVIDER
-    B->>DB: Sau restart, đọc lại operation và key K
-    B->>P: Tra cứu key K hoặc retry cùng key K
-    P-->>B: Trả lại resource R-123
-    B->>DB: Lưu provider_resource_id=R-123
+    P-->>B: Success, resource R-123
+    Note over B: Process crashes before persisting
+    Note over DB: Operation remains CALLING_PROVIDER
+    B->>DB: After restart, re-read operation and key K
+    B->>P: Look up key K or retry with same key K
+    P-->>B: Return resource R-123
+    B->>DB: Save provider_resource_id=R-123
     B->>DB: Operation=SUCCEEDED, instance=READY
 ```
 
-Quy trình phục hồi:
+Recovery workflow:
 
-1. Worker mới nhận lại operation chưa terminal.
-2. Đọc lại provider idempotency key và provider request metadata đã lưu.
-3. Tra cứu provider theo key, operation marker hoặc resource name xác định nếu API hỗ trợ.
-4. Nếu tìm thấy kết quả khớp, xác minh cấu hình và quyền sở hữu.
-5. Lưu `provider_resource_id`, kết quả và trạng thái instance trong transaction nội bộ.
-6. Đánh dấu operation `SUCCEEDED` và kết thúc job.
+1. A new worker picks up the non-terminal operation.
+2. It reads the stored provider idempotency key and provider request metadata.
+3. It queries the provider by key, operation marker, or deterministic resource name if supported by the API.
+4. If a matching result is found, it verifies configuration and ownership.
+5. It persists `provider_resource_id`, outcome, and instance state in a local transaction.
+6. It marks the operation `SUCCEEDED` and finishes the job.
 
-Nếu provider hỗ trợ idempotency key nhưng không có API tra cứu riêng, worker có thể retry cùng request và cùng key theo hợp đồng provider. Nếu provider trả lại response đã lưu, broker tiếp tục persist kết quả. Không được tạo key mới cho lần retry này.
+If the provider supports idempotency keys without a separate lookup API, the worker can retry the same request with the same key per the provider contract. When the provider returns the stored response, the broker proceeds to persist the result. Never generate a new key for this retry.
 
-## Ma trận phục hồi theo điểm crash
+## Recovery Matrix by Crash Point
 
-| Điểm xảy ra sự cố | Dấu vết broker | Cách phục hồi an toàn |
+| Failure Point | Broker Trace | Safe Recovery |
 |---|---|---|
-| Trước transaction tiếp nhận | Chưa có operation/outbox. | Nền tảng retry request; broker tiếp nhận như lần đầu. |
-| Sau commit operation/outbox, trước khi worker gọi provider | Operation `PENDING`, outbox chưa hoàn tất. | Worker đọc lại outbox và bắt đầu xử lý. |
-| Trong lúc gọi provider, chưa biết kết quả | Operation `CALLING_PROVIDER`. | Tra cứu theo key/marker; nếu chưa xác định được thì reconciliation. |
-| Provider đã tạo tài nguyên, response bị mất | Broker chưa có provider ID. | Retry cùng provider key hoặc tìm theo marker/tên xác định. |
-| Broker nhận response, crash trước khi persist | Operation vẫn chưa terminal. | Dùng lại key hoặc lookup để lấy lại kết quả và lưu mapping. |
-| Broker đã commit kết quả, crash trước khi ack job | Operation đã terminal nhưng message có thể được gửi lại. | Worker đọc operation terminal và kết thúc message mà không gọi provider. |
-| Provider thực hiện một phần workflow | Operation có checkpoint hoặc đang ở bước cụ thể. | Reconcile từng bước; tiếp tục hoặc bù trừ theo workflow. |
+| Before intake transaction | No operation/outbox exists yet. | Platform retries request; broker accepts it as new. |
+| After committing operation/outbox, before worker calls provider | Operation `PENDING`, outbox unfinished. | Worker reads outbox again and begins processing. |
+| During provider call, outcome unknown | Operation `CALLING_PROVIDER`. | Look up by key/marker; if still undetermined, reconcile. |
+| Provider created resource, response lost | Broker lacks provider ID. | Retry with same provider key or search by marker/deterministic name. |
+| Broker received response, crashed before persisting | Operation still non-terminal. | Reuse key or lookup to retrieve result and save mapping. |
+| Broker committed result, crashed before acking job | Operation already terminal, message may be redelivered. | Worker reads terminal operation and completes message without calling provider. |
+| Provider executed partial workflow | Operation has a checkpoint or is at a specific step. | Reconcile per step; resume or compensate per workflow. |
 
-Điều quan trọng là mọi điểm crash đều phải có một dấu vết bền vững đủ để worker biết mình đang phục hồi operation nào và provider call nào. Nếu broker không lưu request identity, key hoặc checkpoint, sau restart rất khó phân biệt retry với một yêu cầu mới.
+Every crash point must leave a durable trace sufficient for a worker to know which operation and which provider call it is recovering. If the broker fails to persist request identity, keys, or checkpoints, distinguishing a retry from a new request after restart becomes very hard.
 
-## Thiết kế operation record và checkpoint
+## Designing Operation Records and Checkpoints
 
-Một operation record có thể lưu:
+An operation record can store:
 
 ```text
 broker_operation
@@ -192,33 +192,33 @@ updated_at
 completed_at
 ```
 
-Các trường là mô hình nội bộ gợi ý. `provider_request_reference` có thể là ID request/job do provider trả về; không nhất thiết phải lưu toàn bộ payload. `step_name` và `attempt_count` giúp worker tiếp tục workflow nhiều bước. `lease_until` giúp thu hồi job bị worker giữ khi tiến trình chết.
+These fields are a suggested internal model. `provider_request_reference` can be a request/job ID returned by the provider; storing the full payload is not always necessary. `step_name` and `attempt_count` help workers resume multi-step workflows. `lease_until` allows reclaiming jobs held by a worker when its process dies.
 
-Một số trạng thái nội bộ có thể gồm:
+Internal states may include:
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 |---|---|
-| `PENDING` | Operation đã được lưu, chưa gọi provider. |
-| `CALLING_PROVIDER` | Worker đang gọi provider hoặc chưa xác định được kết quả cuộc gọi trước. |
-| `PROVIDER_CONFIRMED` | Đã xác nhận side effect ở provider, đang lưu kết quả vào broker. |
-| `RECONCILIATION_REQUIRED` | Không thể kết luận kết quả bằng retry thông thường. |
-| `SUCCEEDED` | Kết quả đã được lưu bền vững và instance state đã được cập nhật. |
-| `FAILED` | Operation thất bại và kết quả lỗi đã được ghi nhận. |
+| `PENDING` | Operation persisted, provider not called yet. |
+| `CALLING_PROVIDER` | Worker is calling the provider or prior call outcome is undetermined. |
+| `PROVIDER_CONFIRMED` | Side effect confirmed on provider; persisting result in broker. |
+| `RECONCILIATION_REQUIRED` | Outcome cannot be determined via ordinary retries. |
+| `SUCCEEDED` | Result durably persisted and instance state updated. |
+| `FAILED` | Operation failed and failure outcome recorded. |
 
-Đây là state nội bộ, không phải các giá trị `state` của OSB API `last_operation`. Khi trả `last_operation`, broker ánh xạ trạng thái chưa terminal sang `in progress`, thành công sang `succeeded`, thất bại sang `failed` theo đúng hợp đồng.
+These are internal states, not the OSB API `last_operation` `state` values. When responding to `last_operation`, the broker maps non-terminal states to `in progress`, success to `succeeded`, and failure to `failed` strictly per contract.
 
-## Transactional outbox và worker có thể chạy lại
+## Transactional Outbox and Re-Runnable Workers
 
-Worker nên coi message từ outbox/queue là có thể được giao nhiều lần. Không dựa vào giả định queue chỉ giao đúng một lần. Một worker an toàn cần:
+Workers should treat messages from the outbox/queue as potentially delivered multiple times. Do not assume the queue delivers strictly once. A safe worker needs to:
 
-1. Nhận `operation_id` từ message.
-2. Lấy lease hoặc khóa xử lý operation để tránh nhiều worker cùng thực hiện.
-3. Đọc operation; nếu đã `SUCCEEDED` hoặc `FAILED`, ack message và kết thúc.
-4. Nếu chưa terminal, dùng provider key đã lưu để tra cứu hoặc thực hiện tiếp.
-5. Persist kết quả và trạng thái trong transaction.
-6. Chỉ ack message sau khi kết quả đã được lưu bền vững.
+1. Receive `operation_id` from the message.
+2. Acquire a lease or lock on the operation to prevent multiple workers from executing simultaneously.
+3. Read the operation; if already `SUCCEEDED` or `FAILED`, ack the message and finish.
+4. If non-terminal, use the persisted provider key to look up or continue execution.
+5. Persist the result and state within a transaction.
+6. Ack the message only after the result has been durably persisted.
 
-Ví dụ pseudo-SQL để claim operation:
+Pseudo-SQL example for claiming an operation:
 
 ```sql
 UPDATE broker_operation
@@ -230,13 +230,13 @@ WHERE operation_id = :operation_id
   AND (lease_until IS NULL OR lease_until < CURRENT_TIMESTAMP);
 ```
 
-Worker chỉ được tiếp tục nếu claim thành công. Trong hệ thống nhiều replica, cần fencing token hoặc revision tăng dần để worker cũ không thể ghi đè kết quả của worker mới sau khi lease hết hạn. Lease đơn thuần mà không có fencing có thể vẫn cho phép worker bị treo tiếp tục gửi lệnh sau khi một worker khác đã nhận operation.
+The worker proceeds only if the claim succeeds. In a multi-replica system, a fencing token or monotonically increasing revision is needed so an old worker cannot overwrite a new worker's result after a lease expires. Leases alone without fencing can still let a stalled worker send commands after another worker has taken over the operation.
 
-## Request fingerprint và phát hiện retry khác ý định
+## Request Fingerprints and Detecting Different-Intent Retries
 
-Idempotency không có nghĩa mọi request cùng `instance_id` đều giống nhau. Một instance có thể có một lần provision, nhiều lần update và một lần deprovision. Broker cần xác định hai request có cùng ý định hay đang yêu cầu hai thay đổi khác nhau.
+Idempotency does not mean every request with the same `instance_id` is identical. An instance can have one provision, multiple updates, and one deprovision. The broker must determine whether two requests share the same intent or request two different changes.
 
-Có thể tạo request fingerprint từ dữ liệu đã chuẩn hóa:
+A request fingerprint can be built from normalized data:
 
 ```text
 fingerprint = HMAC(
@@ -245,33 +245,33 @@ fingerprint = HMAC(
 )
 ```
 
-Khi nhận request trùng khóa:
+When receiving a request matching an existing key:
 
-- Nếu fingerprint giống nhau và operation đang chạy, trả lại kết quả tiếp nhận/operation tương ứng.
-- Nếu fingerprint giống nhau và operation đã hoàn tất, trả kết quả nhất quán theo hợp đồng OSB API.
-- Nếu cùng resource nhưng fingerprint khác, xác định đó là operation mới hợp lệ hay xung đột với operation đang chạy; không gộp hai ý định khác nhau thành một.
+- If the fingerprint matches and the operation is running, return the corresponding acceptance/operation result.
+- If the fingerprint matches and the operation has completed, return a consistent result per the OSB API contract.
+- If the resource matches but the fingerprint differs, determine whether it is a valid new operation or conflicts with a running operation; never merge two different intents into one.
 
-Canonicalization phải ổn định: sắp xếp key object, chuẩn hóa kiểu dữ liệu và xử lý giá trị mặc định nhất quán. Không lưu password/token dạng rõ chỉ để so sánh fingerprint. Với tham số nhạy cảm, dùng HMAC có secret hoặc fingerprint theo các thuộc tính không nhạy cảm nhưng đủ phân biệt request.
+Canonicalization must be deterministic: sort object keys, normalize data types, and handle defaults consistently. Do not store plaintext passwords/tokens merely to compare fingerprints. For sensitive parameters, use HMAC with a secret or fingerprint non-sensitive attributes sufficient to distinguish requests.
 
-## Áp dụng cho provision, update, binding và deprovision
+## Applying to Provision, Update, Binding, and Deprovision
 
-Mỗi loại thao tác có side effect và chiến lược phục hồi khác nhau:
+Each operation type has distinct side effects and recovery strategies:
 
-| Thao tác | Side effect | Cách phục hồi |
+| Operation | Side Effect | Recovery Strategy |
 |---|---|---|
-| Provision | Tạo tài nguyên mới. | Idempotency key ổn định, tên/marker xác định, lookup trước khi tạo lại. |
-| Update | Thay đổi cấu hình hoặc plan hiện tại. | Lưu desired state và revision; đọc trạng thái provider trước khi áp dụng lại. |
-| Bind | Tạo credential, role, grant hoặc policy. | Khóa theo `(instance_id, binding_id)`; tra cứu credential/resource theo binding marker. |
-| Unbind | Thu hồi credential hoặc quyền của một binding. | Kiểm tra quyền đã bị thu hồi chưa; lặp thao tác thu hồi an toàn. |
-| Deprovision | Xóa tài nguyên instance. | Xác minh resource còn tồn tại; xóa theo resource ID đã lưu và xử lý trạng thái đã xóa như kết quả idempotent nếu provider cho phép. |
+| Provision | Creates a new resource. | Stable idempotency key, deterministic name/marker, lookup before re-creating. |
+| Update | Modifies current configuration or plan. | Persist desired state and revision; read provider state before re-applying. |
+| Bind | Creates credentials, role, grant, or policy. | Key by `(instance_id, binding_id)`; look up credential/resource by binding marker. |
+| Unbind | Revokes credentials or permissions of a binding. | Verify whether permissions are already revoked; repeat revocation safely. |
+| Deprovision | Deletes the instance resource. | Verify resource existence; delete by saved resource ID and treat already-deleted state as idempotent success if provider permits. |
 
-Với update nhiều bước, có thể dùng saga hoặc workflow checkpoint. Ví dụ thay đổi cấu hình gồm tăng volume, cập nhật database config và restart. Nếu bước restart thất bại sau khi volume đã tăng, broker phải lưu bước đã hoàn tất, đánh giá trạng thái thực tế và tiếp tục hoặc thực hiện compensation có kiểm soát. Không phải mọi thay đổi đều có thể rollback an toàn; compensation là một thao tác nghiệp vụ mới, không phải phép đảo ngược transaction tự động.
+For multi-step updates, a saga or workflow checkpoint can be used. For example, a configuration change involves expanding a volume, updating database config, and restarting. If the restart step fails after the volume already expanded, the broker must persist completed steps, evaluate actual state, and resume or run controlled compensation. Not every change can be rolled back safely; compensation is a new business action, not an automatic transaction reversal.
 
-Với deprovision, provider có thể trả “not found” khi retry xóa tài nguyên đã xóa ở lần trước. Nếu broker xác minh đúng tài nguyên thuộc operation, trạng thái không còn tồn tại có thể được xem là mục tiêu đã đạt. Không được coi mọi lỗi 404 là thành công nếu URL hoặc resource ID có thể sai phạm vi.
+For deprovision, the provider may return "not found" when retrying deletion of a resource deleted on the previous attempt. Once the broker verifies the resource belonged to the operation, its non-existence can be treated as reaching the target state. Never treat every `404` as success if the URL or resource ID could be mis-scoped.
 
-## Ví dụ coordinator phục hồi bằng idempotency key
+## Example Coordinator Recovering via Idempotency Key
 
-Pseudocode dưới đây minh họa luồng provision. Tên lớp và chữ ký là thiết kế domain nội bộ, không phải API cố định của Spring Cloud Open Service Broker:
+The pseudocode below illustrates a provision flow. Class names and signatures represent an internal domain design, not fixed APIs of Spring Cloud Open Service Broker:
 
 ```java
 public Mono<Void> processProvision(String operationId) {
@@ -300,101 +300,101 @@ public Mono<Void> processProvision(String operationId) {
 }
 ```
 
-Đoạn mã chỉ mô tả ý tưởng. Trong triển khai thực tế, `findByIdempotencyKey` và `createResource` phụ thuộc khả năng provider; `switchIfEmpty` phải được dùng sao cho chỉ tạo mới khi việc tra cứu đã hoàn tất và xác nhận không có tài nguyên. Cần thêm lease/fencing, xử lý lỗi, timeout, kiểm tra fingerprint và transaction phù hợp. Không giữ transaction database mở trong khi gọi provider.
+This snippet only describes the concept. In a real implementation, `findByIdempotencyKey` and `createResource` depend on provider capabilities; `switchIfEmpty` must only create a new resource after the lookup has completed and confirmed no resource exists. Add leases/fencing, error handling, timeouts, fingerprint verification, and proper transaction boundaries. Never keep a database transaction open while calling the provider.
 
-Nếu provider không có API tra cứu theo idempotency key, thay bước lookup bằng tìm theo resource name hoặc marker đã lưu. Nếu không có cả hai khả năng, chuyển sang reconciliation thay vì giả định có thể retry an toàn.
+If the provider lacks a lookup-by-idempotency-key API, replace the lookup step with searching by resource name or persisted marker. If neither capability exists, transition to reconciliation rather than assuming safe retries.
 
-## Reconciliation khi kết quả vẫn chưa rõ
+## Reconciliation When the Outcome Remains Unknown
 
-Reconciliation là quy trình so sánh trạng thái broker với trạng thái thực tế của provider để giải quyết sai lệch. Nó đặc biệt cần thiết khi:
+Reconciliation is the process of comparing broker state against actual provider state to resolve discrepancies. It is especially critical when:
 
-- Provider timeout và không có response xác định.
-- Provider đã hoàn tất nhưng broker chưa persist.
-- Worker chết sau side effect.
-- Provider thực hiện một phần workflow.
-- Operation đã vượt deadline nhưng tài nguyên vẫn xuất hiện muộn.
+- The provider timed out with no definitive response.
+- The provider completed, yet the broker had not persisted it.
+- A worker died right after a side effect.
+- The provider executed only part of a workflow.
+- An operation exceeded its deadline, yet the resource materialized late.
 
-Một quy trình reconciliation có thể gồm:
+A reconciliation workflow can include:
 
-1. Lấy danh sách operation quá hạn hoặc ở `RECONCILIATION_REQUIRED`.
-2. Tra cứu provider bằng idempotency key, provider job ID, resource name hoặc ownership marker.
-3. Xác minh tài nguyên thuộc đúng broker, tenant và operation.
-4. So sánh cấu hình thực tế với desired state đã lưu.
-5. Nếu tài nguyên đúng và thao tác đã hoàn tất, cập nhật mapping và operation thành công.
-6. Nếu tài nguyên chưa tồn tại, retry bằng cùng key khi provider bảo đảm idempotency.
-7. Nếu chỉ hoàn thành một phần, tiếp tục từ checkpoint hoặc chạy compensation đã được xác định.
-8. Nếu không thể xác minh quyền sở hữu hoặc kết quả, giữ trạng thái cần can thiệp thay vì tự ý xóa/tạo tài nguyên.
+1. Querying overdue operations or operations in `RECONCILIATION_REQUIRED`.
+2. Looking up the provider by idempotency key, provider job ID, resource name, or ownership marker.
+3. Verifying the resource belongs to the right broker, tenant, and operation.
+4. Comparing actual configuration against the stored desired state.
+5. If the resource matches and the operation completed, updating the mapping and marking the operation succeeded.
+6. If the resource does not yet exist, retrying with the same key when the provider guarantees idempotency.
+7. If only partially completed, resuming from the checkpoint or running defined compensation.
+8. If ownership or outcome cannot be verified, retaining the intervention-required state rather than arbitrarily deleting or creating resources.
 
 ```mermaid
 flowchart TD
-    O["Operation không terminal / quá hạn"] --> Q["Query provider theo key, job ID hoặc marker"]
-    Q --> F{"Tìm thấy tài nguyên?"}
-    F -->|"Có"| V["Xác minh owner và desired state"]
-    V --> M{"Khớp?"}
-    M -->|"Có"| S["Persist mapping và SUCCEEDED"]
-    M -->|"Không"| C["RECONCILIATION_REQUIRED / xử lý xung đột"]
-    F -->|"Không"| I{"Retry có idempotency an toàn?"}
-    I -->|"Có"| R["Retry cùng key"]
-    I -->|"Không"| C
+    O["Non-terminal / overdue operation"] --> Q["Query provider by key, job ID, or marker"]
+    Q --> F{"Resource found?"}
+    F -->|"Yes"| V["Verify owner and desired state"]
+    V --> M{"Matches?"}
+    M -->|"Yes"| S["Persist mapping and SUCCEEDED"]
+    M -->|"No"| C["RECONCILIATION_REQUIRED / conflict handling"]
+    F -->|"No"| I{"Is idempotent retry safe?"}
+    I -->|"Yes"| R["Retry with same key"]
+    I -->|"No"| C
 ```
 
-Reconciliation nên chạy định kỳ và cũng có thể được kích hoạt ngay sau khi phát hiện timeout. Cần giới hạn số lần query, backoff và tải lên provider để tránh một sự cố tạo ra bão request tra cứu.
+Reconciliation should run periodically and can also be triggered immediately upon detecting a timeout. Limit query counts, apply backoff, and cap load on the provider so an outage does not trigger a storm of lookup requests.
 
-## Bảo vệ dữ liệu và dấu vết phục hồi
+## Protecting Data and Recovery Traces
 
-Operation record và outbox giúp phục hồi nhưng có thể chứa thông tin nhạy cảm. Cần áp dụng các nguyên tắc:
+Operation records and the outbox assist recovery, yet they can hold sensitive data. Apply these principles:
 
-- Không lưu password, token hoặc private key dạng rõ trong outbox hay log.
-- Chỉ lưu provider credential reference hoặc secret ID; secret thực tế nằm trong secret store.
-- Hạn chế quyền đọc operation payload và outbox theo service account.
-- Mã hóa dữ liệu nhạy cảm khi lưu và truyền.
-- Không dùng idempotency key như credential; key chỉ là định danh kỹ thuật và vẫn cần bảo vệ theo chính sách hệ thống.
-- Giữ audit record đủ để truy vết ai/điều gì khởi tạo operation, nhưng áp dụng retention và masking.
-- Dùng HMAC hoặc hash có kiểm soát khi tạo fingerprint từ dữ liệu có secret.
+- Never store plaintext passwords, tokens, or private keys in the outbox or logs.
+- Store only provider credential references or secret IDs; actual secrets live in a secret store.
+- Restrict read permissions on operation payloads and the outbox to appropriate service accounts.
+- Encrypt sensitive data at rest and in transit.
+- Do not treat idempotency keys as credentials; keys are technical identifiers and still require protection per system policy.
+- Retain enough audit records to trace who/what initiated an operation, while applying retention and masking rules.
+- Use HMAC or controlled hashing when generating fingerprints from data containing secrets.
 
-Không ghi request body đầy đủ vào log chỉ để điều tra retry. Nên log `operation_id`, `resource_id`, provider request reference, attempt count, state transition và mã lỗi đã chuẩn hóa.
+Do not log full request bodies merely to investigate retries. Log `operation_id`, `resource_id`, provider request references, attempt counts, state transitions, and normalized error codes instead.
 
-## Kiểm thử các cửa sổ crash
+## Testing Crash Windows
 
-Một bài kiểm thử idempotency có ý nghĩa phải mô phỏng sự cố ở các thời điểm giữa provider call và persist, không chỉ gửi cùng một request hai lần khi hệ thống hoạt động bình thường.
+A meaningful idempotency test must inject failures at points between calling the provider and persisting state, not merely send the same request twice under normal operation.
 
-| Điểm chèn lỗi | Kỳ vọng sau restart/retry |
+| Injection Point | Expectation After Restart/Retry |
 |---|---|
-| Sau khi ghi outbox, trước khi worker nhận job | Job được xử lý sau khi worker hoạt động lại. |
-| Sau khi provider nhận request, trước khi trả response | Broker lookup/retry cùng key và không tạo tài nguyên trùng. |
-| Sau khi provider tạo tài nguyên, trước khi broker persist ID | Broker tìm lại đúng tài nguyên và lưu mapping. |
-| Sau khi persist kết quả, trước khi ack queue | Worker đọc operation terminal và không gọi provider lần nữa. |
-| Hai worker cùng nhận một operation | Lease/fencing hoặc unique constraint ngăn side effect trùng. |
-| Provider trả timeout nhưng tài nguyên vẫn được tạo | Operation chuyển qua reconciliation, không retry bằng key mới. |
-| Provider chỉ hoàn tất một phần workflow update | Broker tiếp tục từ checkpoint hoặc compensation theo policy. |
+| After writing outbox, before worker picks up job | Job gets processed once worker recovers. |
+| After provider receives request, before returning response | Broker looks up/retries with same key and creates no duplicate resource. |
+| After provider creates resource, before broker persists ID | Broker locates the exact resource and persists the mapping. |
+| After persisting result, before acking queue | Worker reads terminal operation and does not call provider again. |
+| Two workers claim the same operation | Lease/fencing or unique constraint prevents duplicate side effects. |
+| Provider times out yet resource was still created | Operation routes to reconciliation, never retries with a new key. |
+| Provider completes only part of an update workflow | Broker resumes from checkpoint or compensates per policy. |
 
-Các assertion quan trọng:
+Key assertions:
 
-1. Chỉ có một provider resource cho một ý định provision.
-2. Mọi retry của cùng operation sử dụng cùng provider idempotency key.
-3. `provider_resource_id` cuối cùng khớp với tài nguyên đã được xác minh.
-4. Operation không được đánh dấu `SUCCEEDED` trước khi kết quả và mapping được persist.
-5. Worker restart không làm mất operation hoặc tạo job không thể phục hồi.
-6. Operation không xác định được kết quả được giữ ở trạng thái reconciliation, không tự chuyển thành thành công.
-7. Request mới có fingerprint khác không bị gộp nhầm vào operation cũ.
+1. Only one provider resource exists for one provision intent.
+2. Every retry of the same operation uses the same provider idempotency key.
+3. The final `provider_resource_id` matches the verified resource.
+4. The operation is never marked `SUCCEEDED` before results and mappings are persisted.
+5. Worker restarts do not lose operations or leave unrecoverable jobs.
+6. Operations with undetermined outcomes remain in reconciliation state rather than automatically flipping to succeeded.
+7. New requests with different fingerprints are not mistakenly merged into an old operation.
 
-## Checklist triển khai
+## Implementation Checklist
 
-1. Operation được lưu trước provider call.
-2. Outbox và operation được commit trong cùng transaction khi cần enqueue job.
-3. Provider idempotency key được tạo một lần và lưu bền vững.
-4. Retry không tạo key mới cho cùng operation.
-5. Broker có lookup theo provider key, resource name hoặc marker khi khả thi.
-6. Worker có lease/fencing để xử lý nhiều replica an toàn.
-7. Operation terminal được kiểm tra trước khi gọi provider.
-8. Provider timeout được xem là kết quả chưa xác định, không mặc định là thất bại.
-9. Mapping provider resource và operation state được persist trong transaction nội bộ.
-10. Có reconciliation cho operation quá hạn hoặc kết quả không rõ.
-11. Update nhiều bước có checkpoint và compensation policy.
-12. Fingerprint phân biệt retry cùng ý định với request mới hợp lệ.
-13. Secret không bị ghi vào outbox, fingerprint log hoặc log ứng dụng dạng rõ.
-14. Có kiểm thử crash injection tại các điểm giữa provider call và persist.
+1. Operations are persisted before calling the provider.
+2. Outbox and operation commit in the same transaction when enqueuing jobs.
+3. Provider idempotency keys are generated once and stored durably.
+4. Retries do not generate new keys for the same operation.
+5. The broker supports lookup by provider key, resource name, or marker where feasible.
+6. Workers use leases/fencing for safe multi-replica execution.
+7. Terminal operations are checked before calling the provider.
+8. Provider timeouts are treated as unknown outcomes, never assumed failures.
+9. Provider resource mappings and operation states are persisted in a local transaction.
+10. Reconciliation exists for overdue operations or unknown outcomes.
+11. Multi-step updates have checkpoints and compensation policies.
+12. Fingerprints distinguish same-intent retries from valid new requests.
+13. Secrets are never written in plaintext to the outbox, fingerprint logs, or application logs.
+14. Crash-injection tests cover points between provider calls and persistence.
 
-## Kết luận
+## Conclusion
 
-Sự cố giữa lúc provider thực hiện side effect và lúc broker lưu trạng thái là ranh giới quan trọng của idempotency. Broker cần ghi operation trước, dùng provider key ổn định, thiết kế worker có thể chạy lại, tra cứu tài nguyên sau timeout và reconciliation khi kết quả chưa rõ. Với Spring Cloud Open Service Broker, các cơ chế này nên nằm trong domain coordinator, repository, outbox và provider adapter để mọi thao tác provision, update, binding và deprovision có thể phục hồi sau restart mà không tạo tài nguyên trùng hoặc làm sai trạng thái nền tảng.
+Failures occurring between when a provider executes a side effect and when a broker persists state represent a critical boundary of idempotency. The broker must persist operations beforehand, use stable provider keys, design re-runnable workers, look up resources after timeouts, and reconcile when outcomes remain uncertain. With Spring Cloud Open Service Broker, these mechanisms belong in the domain coordinator, repositories, outbox, and provider adapters so provision, update, binding, and deprovision operations can recover after restarts without creating duplicate resources or corrupting platform state.

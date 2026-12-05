@@ -1,35 +1,35 @@
-# Giảm số cột đọc, lượng dữ liệu truyền và số partition truy cập trong Spring Data Cassandra
+# Reducing Columns Read, Bytes Transferred, and Partitions Accessed in Spring Data Cassandra
 
-Khi tối ưu một truy vấn Apache Cassandra, thời gian trả kết quả không chỉ phụ thuộc vào số dòng (*rows*) mà còn vào **số partition phải truy cập**, **dữ liệu phải đọc/xử lý** và **số byte truyền giữa Cassandra với ứng dụng**. Trong Spring Data Cassandra, một lệnh ở `CassandraRepository` hoặc `CassandraTemplate` cuối cùng vẫn trở thành truy vấn CQL do Java Driver thực thi. Vì vậy, tối ưu hiệu năng bắt đầu từ mô hình bảng và hình dạng truy vấn, sau đó mới đến mapping và API Java.
+When optimizing an Apache Cassandra query, response time depends not only on the number of rows, but also on the **number of partitions accessed**, the **data that must be read and processed**, and the **bytes transferred between Cassandra and the application**. In Spring Data Cassandra, a call on `CassandraRepository` or `CassandraTemplate` ultimately becomes a CQL query executed by the Java Driver. Therefore, performance optimization starts with the table model and query shape, and only then moves to mapping and Java APIs.
 
-Bài thuộc chương **Hiệu năng** của module `SPRING_DATA_CASSANDRA`. Mục tiêu là biết cách trả về đúng dữ liệu màn hình hoặc nghiệp vụ cần, giới hạn kết quả và tổ chức bảng theo partition key, tránh biến một thao tác đọc nhỏ thành truy vấn rải rác trên nhiều node hoặc quét một partition quá lớn. Các nguyên tắc này có liên hệ trực tiếp với entity mapping, repository, `CassandraTemplate`, CQL, paging và đặc tính phân tán của Cassandra.
+This lesson belongs to the **Performance** chapter of the `SPRING_DATA_CASSANDRA` module. The goal is to learn how to return strictly the data needed by a screen or business flow, cap results, and organize tables by partition key—avoiding turning a small read into a scatter query across many nodes or a scan over an oversized partition. These principles connect directly to entity mapping, repositories, `CassandraTemplate`, CQL, paging, and Cassandra's distributed characteristics.
 
-## 1. Tách ba đòn bẩy tối ưu
+## 1. Separating the Three Optimization Levers
 
-| Đòn bẩy | Câu hỏi cần trả lời | Tác động thường thấy |
+| Lever | Question to Answer | Typical Impact |
 | --- | --- | --- |
-| **Giảm cột đọc** (*projection*) | API thật sự cần những cột nào? | Giảm dữ liệu kết quả, công giải mã/ánh xạ object, chi phí serialization |
-| **Giảm lượng dữ liệu truyền** | Mỗi request lấy bao nhiêu dòng và bao nhiêu byte? Có phân trang/giới hạn không? | Giảm băng thông, bộ nhớ, thời gian xử lý phía client và áp lực lên kết nối |
-| **Giảm partition truy cập** | CQL có ràng buộc đủ partition key không? Có đang dùng `IN`, index hoặc filtering để mở rộng vùng đọc? | Giảm số vị trí lưu trữ/coordinator phải xử lý, giảm fan-out và biến động độ trễ |
+| **Reduce columns read** (*projection*) | Which columns does the API actually need? | Reduces response data, object decoding/mapping work, and serialization cost |
+| **Reduce data transferred** | How many rows and bytes does each request pull? Are paging/limits applied? | Reduces bandwidth, memory, client processing time, and connection pressure |
+| **Reduce partitions accessed** | Does CQL constrain the full partition key? Are `IN`, indexes, or filtering expanding the read scope? | Reduces storage locations/coordinators involved, fan-out, and latency variance |
 
-Ba đòn bẩy có liên quan nhưng **không thay thế nhau**:
+These three levers are related, yet **they do not substitute for one another**:
 
-- Chuyển `SELECT *` thành `SELECT id, title` có thể giảm nhiều byte phản hồi, nhưng **không tự sửa** truy vấn thiếu partition key.
-- Dùng `LIMIT 20` giảm số dòng trả về, nhưng không nhất thiết giảm tương ứng số row/tombstone phải kiểm tra hoặc số partition phải truy cập.
-- Truy vấn đúng một partition vẫn có thể chậm nếu partition đó khổng lồ, có nhiều tombstone hoặc phải đọc payload lớn.
-- Truy vấn 20 partition nhỏ có thể thích hợp với nhu cầu có kiểm soát; không phải mục tiêu tuyệt đối là “luôn chỉ một partition”, mà là **số partition dự đoán và giới hạn được**.
+- Changing `SELECT *` to `SELECT id, title` can save many response bytes, but **does not fix** a query missing its partition key.
+- Using `LIMIT 20` caps returned rows, but does not necessarily proportionally reduce rows/tombstones inspected or partitions accessed.
+- Querying a single partition can still be slow if that partition is huge, packed with tombstones, or carries large payloads.
+- Querying 20 small partitions can fit a controlled requirement; the absolute goal is not "always a single partition," but rather a **predictable and bounded partition count**.
 
-Có thể dùng mô hình tư duy:
+A helpful mental model is:
 
-`chi phí đọc ≈ chi phí tìm partition + chi phí duyệt dữ liệu trong partition + byte truyền về + chi phí xử lý/mapping phía client`.
+`read cost ≈ partition lookup cost + in-partition scan cost + returned bytes + client processing/mapping cost`.
 
-Đây là mô hình định tính, không phải công thức latency chính xác. Replication, cache, compaction, consistency level, kích thước partition, tombstone, topology mạng và mức tải đồng thời có thể thay đổi kết quả đáng kể.
+This is a qualitative model, not an exact latency formula. Replication, caches, compaction, consistency level, partition size, tombstones, network topology, and concurrent load can change results dramatically.
 
-## 2. Ví dụ xuyên suốt: đọc lịch sử sự kiện khách hàng
+## 2. Running Example: Reading Customer Event History
 
-Một hệ thống cần hiển thị **50 sự kiện mới nhất của một khách hàng trong một ngày**, chỉ gồm thời điểm, mã sự kiện và tiêu đề. Nội dung đầy đủ (*details*) cùng payload nhị phân phục vụ màn hình chi tiết, không cần có mặt ở danh sách.
+A system needs to display the **50 most recent events for a customer on a given day**, showing only the timestamp, event ID, and title. Full content (*details*) and a binary payload are for the detail screen and are not needed in the list view.
 
-Một schema định hướng truy vấn:
+A query-driven schema:
 
 ~~~sql
 CREATE KEYSPACE IF NOT EXISTS activity
@@ -50,29 +50,29 @@ CREATE TABLE IF NOT EXISTS activity.events_by_customer_day (
 ) WITH CLUSTERING ORDER BY (event_time DESC, event_id ASC);
 ~~~
 
-Script này minh họa **cấu trúc bảng**. Hãy thay tên datacenter và replication factor theo topology thật; cấu hình replication factor 3 không phù hợp để chạy nguyên trạng trên một Cassandra node duy nhất.
+This script illustrates the **table structure**. Replace datacenter names and replication factors to match your real topology; a replication factor of 3 is not suitable to run verbatim on a single Cassandra node.
 
-Trong bảng trên:
+In this table:
 
-- Partition key là cặp `(customer_id, event_day)`. Hai giá trị xác định **một partition logic** để đọc sự kiện của một khách hàng trong một ngày.
-- `event_time` và `event_id` là clustering columns. Chúng tổ chức dữ liệu trong partition; cấu hình `event_time DESC` hỗ trợ đọc sự kiện mới trước.
-- `title`, `details`, `payload` là các cột dữ liệu. Màn hình danh sách chỉ cần `title` cùng hai cột định danh/thời gian.
-- `event_day` là **bucket theo ngày**, giúp giới hạn độ lớn partition nếu số sự kiện phân bố hợp lý. Bucket theo ngày chỉ phù hợp nếu lượng sự kiện theo từng khách hàng/ngày không khiến partition quá lớn hoặc tạo quá nhiều partition cực nhỏ.
+- The partition key is the pair `(customer_id, event_day)`. Those two values pinpoint **one logical partition** for reading a customer's events on a given day.
+- `event_time` and `event_id` are clustering columns. They organize data inside the partition; `event_time DESC` supports reading newest events first.
+- `title`, `details`, and `payload` are regular data columns. The list screen needs only `title` plus the identifier and timestamp columns.
+- `event_day` acts as a **daily bucket**, bounding partition size if event volume is well distributed. Daily bucketing only fits if per-customer/day event counts neither create oversized partitions nor produce too many tiny partitions.
 
-Sơ đồ phạm vi dữ liệu:
+Data scope diagram:
 
 ~~~mermaid
 flowchart TD
-    Q["Trang lịch sử: khách A, ngày 2026-11-25"] --> K["Partition key: (A, 2026-11-25)"]
-    K --> R1["Sự kiện mới nhất"]
-    K --> R2["Sự kiện kế tiếp"]
-    K --> R3["... tối đa 50 dòng"]
-    Q2["Truy vấn thiếu customer_id / event_day"] --> M["Nhiều partition hoặc truy vấn không được CQL hỗ trợ"]
+    Q["History page: customer A, date 2026-11-25"] --> K["Partition key: (A, 2026-11-25)"]
+    K --> R1["Newest event"]
+    K --> R2["Next event"]
+    K --> R3["... up to 50 rows"]
+    Q2["Query missing customer_id / event_day"] --> M["Multiple partitions or query unsupported by CQL"]
 ~~~
 
-### Câu đọc rộng và câu đọc gọn
+### Broad Read vs. Lean Read
 
-**Đọc rộng, chỉ nên dùng nếu nghiệp vụ thật sự cần mọi cột:**
+**Broad read—use only if the business logic genuinely needs every column:**
 
 ~~~sql
 SELECT *
@@ -82,7 +82,7 @@ WHERE customer_id = ?
 LIMIT 50;
 ~~~
 
-**Đọc đúng cột cho màn hình danh sách:**
+**Targeted column read for the list screen:**
 
 ~~~sql
 SELECT event_time, event_id, title
@@ -92,34 +92,34 @@ WHERE customer_id = ?
 LIMIT 50;
 ~~~
 
-Hai truy vấn xác định cùng một partition và có cùng giới hạn dòng. Truy vấn thứ hai không trả về `details` và `payload`, nên tránh gửi các cột có thể rất lớn qua kết nối và không phải ánh xạ chúng vào object.
+Both queries target the same partition and share the same row limit. The second query omits `details` and `payload`, avoiding sending potentially huge columns over the wire and avoiding mapping them into objects.
 
-**Điểm cần hiểu đúng:** Cassandra không phải cơ sở dữ liệu cột theo cách mà chọn ít cột luôn tương đương chỉ đọc đúng lượng byte tương ứng từ đĩa. Chi phí đọc thực tế còn phụ thuộc cách lưu trữ, SSTable, cache, compaction và tombstone. Điều chắc chắn hơn là **ít dữ liệu hơn được trả về và giải mã**, còn tiết kiệm I/O phía server cần đo trên workload thật.
+**Important nuance:** Cassandra is not a columnar store in the sense that selecting fewer columns always equals reading strictly those bytes from disk. Actual read cost also depends on storage layout, SSTables, caches, compaction, and tombstones. What is much more certain is that **less data is returned over the network and decoded**, while server-side I/O savings should be measured on a real workload.
 
-## 3. Projection: dùng SELECT danh sách cột thay vì SELECT *
+## 3. Projection: Select Specific Columns Instead of `SELECT *`
 
-Câu lệnh `SELECT *` thuận tiện khi phát triển nhưng gây chi phí ẩn nếu entity chứa nội dung lớn. Nếu `payload` là file, JSON dài, ảnh thu nhỏ nhúng hoặc binary vài KiB, chi phí băng thông có thể áp đảo phần metadata.
+`SELECT *` is convenient during development but introduces hidden cost when an entity carries large fields. If `payload` holds a file, long JSON, embedded thumbnail, or multi-KiB binary data, bandwidth cost can dwarf metadata.
 
-Một ví dụ tính dung lượng gần đúng:
+An approximate size illustration:
 
-- Mỗi dòng chứa khoảng 2 KiB `details + payload` mà màn hình danh sách không dùng.
-- Một request đọc 200 dòng dư thừa khoảng `200 × 2 KiB = 400 KiB` ở mức dữ liệu thô.
-- 1.000 request tương tự tạo khoảng 400 MiB dữ liệu thô dư thừa, chưa kể protocol overhead, object allocation và các khác biệt do nén.
+- Each row carries ~2 KiB of `details + payload` unused by the list screen.
+- One request reading 200 rows carries ~`200 × 2 KiB = 400 KiB` of excess raw data.
+- 1,000 similar requests generate ~400 MiB of excess raw data, before protocol overhead, object allocation, and compression differences.
 
-Đây chỉ là ví dụ minh họa về mức độ; byte thực tế phải đo từ payload và driver/transport. Không thể suy ra latency chỉ từ con số byte.
+This illustrates order of magnitude only; actual bytes must be measured from real payloads and driver/transport telemetry. Latency cannot be deduced from byte counts alone.
 
-### Cách tổ chức read model
+### Organizing Read Models
 
-Nên tách:
+Separate:
 
-1. **Đối tượng dữ liệu đầy đủ** dùng để lưu hoặc hiển thị trang chi tiết.
-2. **Read model dạng tóm tắt** chỉ có các trường màn hình danh sách cần.
-3. **Query chuyên biệt** chỉ lấy đúng các cột cho read model.
+1. **The full data object** used for persistence or rendering the detail page.
+2. **A summary read model** containing only the fields needed by the list view.
+3. **A dedicated query** selecting strictly the columns for that read model.
 
-Không nên lấy entity đầy đủ rồi tạo DTO bằng Java như sau nếu mục tiêu là giảm băng thông:
+Do not fetch the full entity and map it into a DTO in Java like this if your goal is saving bandwidth:
 
 ~~~java
-// Cách này vẫn có thể tải đủ các cột của entity từ Cassandra.
+// This approach may still load all entity columns from Cassandra.
 List<EventEntity> entities = repository.findBy...(...);
 List<EventPreview> previews = entities.stream()
     .map(e -> new EventPreview(e.getEventId(),
@@ -128,11 +128,11 @@ List<EventPreview> previews = entities.stream()
     .toList();
 ~~~
 
-DTO ở bước cuối chỉ giúp giảm dữ liệu của **JSON API trả ra ngoài**; nó không làm câu CQL trước đó tự chọn ít cột hơn. Cần kiểm tra câu CQL do repository/template phát ra.
+Converting to a DTO at the end only shrinks the **outbound JSON API payload**; it does not make the preceding CQL query select fewer columns. Inspect the actual CQL emitted by your repository or template.
 
-### Truy vấn projection từ ứng dụng Spring bằng CqlSession
+### Querying a Projection from a Spring App via `CqlSession`
 
-Vì Spring Data Cassandra sử dụng DataStax/Apache Cassandra Java Driver, một service có thể tiêm `CqlSession` do Spring Boot quản lý khi cần kiểm soát CQL và mapping read model ở mức thấp:
+Because Spring Data Cassandra builds on the DataStax/Apache Cassandra Java Driver, a service can inject the Spring Boot-managed `CqlSession` when low-level control over CQL and read-model mapping is needed:
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -181,13 +181,13 @@ public class EventPreviewReader {
 }
 ~~~
 
-Mã minh họa sử dụng Java 17 và Java Driver 4.x, phù hợp với nhiều dự án Spring Boot 3.x. `CqlSession` được container Spring quản lý; **không tạo session mới cho từng request**. Prepared statement giúp tái sử dụng câu CQL có bind variables, an toàn hơn so với nối chuỗi tham số vào câu query. Giá trị ngày dùng `java.time.LocalDate` tương ứng kiểu `date` trong CQL; thời điểm dùng `Instant` tương ứng `timestamp`.
+This snippet uses Java 17 and Java Driver 4.x, suitable for many Spring Boot 3.x projects. `CqlSession` is managed by the Spring container; **never create a new session per request**. Prepared statements reuse parameterized CQL safely instead of concatenating parameter strings into queries. Date values use `java.time.LocalDate` for CQL `date`, and instants use `Instant` for `timestamp`.
 
-Trong luồng dùng `CassandraTemplate` hoặc `CassandraRepository`, có thể triển khai mục đích tương tự qua query/projection API được phiên bản Spring Data Cassandra hỗ trợ. Hãy đối chiếu CQL thực tế: chỉ đặt tên method là `findPreview` hoặc đổi kiểu trả về DTO **chưa chứng minh** server đã ngừng trả `details` và `payload`. Với projection dựa trên entity, cần kiểm tra cả cách map cột và yêu cầu primary key của phiên bản đang dùng.
+In a `CassandraTemplate` or `CassandraRepository` flow, you can achieve the same effect via the query/projection APIs supported by your Spring Data Cassandra version. Always verify the actual CQL emitted: naming a method `findPreview` or changing the return type to a DTO **does not prove** the server stopped sending `details` and `payload`. For entity-based projections, also verify column mapping and primary key requirements in your version.
 
-## 4. Giới hạn số dòng và bytes trên mỗi request
+## 4. Limiting Rows and Bytes per Request
 
-Không chỉ cần giảm cột, còn cần giới hạn số record một API được quyền yêu cầu. Truy vấn này có thể hợp lý:
+Reducing columns is not enough—you must also cap how many records an API is allowed to request. This query may be reasonable:
 
 ~~~sql
 SELECT event_time, event_id, title
@@ -197,54 +197,54 @@ WHERE customer_id = ?
 LIMIT 50;
 ~~~
 
-Nhưng nếu API cho client tự nhập `limit=1000000`, mục tiêu giảm dung lượng không còn được đảm bảo. Nên đặt giới hạn cấp ứng dụng cho page size/limit, ví dụ:
+However, if the API lets clients pass `limit=1000000`, the data-reduction goal breaks down. Enforce an application-level ceiling on page size/limit, for example:
 
 ~~~java
 int normalizedPageSize = Math.min(Math.max(requestedSize, 1), 100);
 ~~~
 
-Chọn giá trị 100 là **ví dụ chính sách**, cần điều chỉnh bằng số dòng, kích thước cột và mục tiêu latency thật. Trong một partition có sự kiện lớn, 100 dòng có thể vẫn quá nhiều.
+Choosing `100` is a **policy example**; tune it using real row counts, column sizes, and latency goals. In a partition with large events, 100 rows might still be excessive.
 
-### LIMIT khác fetch size/paging
+### `LIMIT` vs. Fetch Size / Paging
 
-| Cơ chế | Ý nghĩa | Sai lầm thường gặp |
+| Mechanism | Meaning | Common Mistake |
 | --- | --- | --- |
-| `LIMIT n` trong CQL | Giới hạn tối đa số dòng trả về cho câu truy vấn | Tưởng `LIMIT` luôn giới hạn số partition hoặc I/O server |
-| Driver page size / fetch size | Kiểm soát số dòng được lấy mỗi lần trả kết quả qua các trang của driver | Tưởng page size là tổng số dòng cần đọc |
-| Cursor/paging state | Cho phép tiếp tục từ trang kế tiếp theo cơ chế phân trang Cassandra | Cố dùng `OFFSET` như SQL quan hệ |
-| Giới hạn response ở API | Bảo vệ payload và bộ nhớ phục vụ mỗi request | Cắt danh sách sau khi đã tải toàn bộ dữ liệu |
+| CQL `LIMIT n` | Caps total rows returned for the query | Assuming `LIMIT` always bounds partitions touched or server I/O |
+| Driver page size / fetch size | Controls how many rows are fetched per driver page | Assuming page size is the total number of rows read |
+| Cursor / paging state | Allows resuming from the next page via Cassandra paging | Trying to use `OFFSET` like in relational SQL |
+| API response cap | Protects payload size and memory per request | Truncating a list after loading all data into memory |
 
-CQL `LIMIT` và driver page size có thể được dùng cùng nhau: query giới hạn tối đa 500 dòng, driver tải dần các trang, mỗi trang 100 dòng. **Nếu ứng dụng duyệt toàn bộ ResultSet**, Java Driver đồng bộ có thể tự tải trang tiếp theo; cấu hình page size không tự bảo đảm chỉ truyền một trang cho một HTTP request.
+CQL `LIMIT` and driver page size can work together: a query caps at 500 rows while the driver fetches pages of 100 rows at a time. **If the application iterates through the entire `ResultSet`**, the synchronous Java Driver automatically fetches subsequent pages; setting a page size alone does not guarantee only one page is transferred per HTTP request.
 
-Ví dụ giới hạn fetch size bằng Java Driver 4:
+Example capping fetch size with Java Driver 4:
 
 ~~~java
 var bound = latestInDay.bind(customerId, day)
     .setPageSize(20);
 
 var resultSet = session.execute(bound);
-// Duyệt resultSet có thể khiến driver tự tải thêm trang.
+// Iterating through resultSet may cause the driver to automatically fetch additional pages.
 ~~~
 
-Ví dụ trên vẫn dùng CQL `LIMIT 50` của prepared statement trước đó. Nếu muốn API trả đúng **một trang và cursor cho request tiếp theo**, cần quản lý paging state bằng API phù hợp của Java Driver hoặc Spring Data Cassandra, và chỉ đọc số dòng mong muốn. Không được tiếp tục duyệt vô hạn rồi mới cắt về 20 dòng trong controller.
+The example above still inherits CQL `LIMIT 50` from the earlier prepared statement. If an API should return **strictly one page plus a cursor for the next request**, manage the paging state using the appropriate Java Driver or Spring Data Cassandra API and consume only the desired number of rows. Never keep iterating unboundedly and slice down to 20 rows in the controller.
 
-**Paging state** phải đi kèm truy vấn tương ứng, bind parameters, policy và phiên bản/định dạng phù hợp; không xem nó là giá trị ổn định để chuyển qua mọi thay đổi query hoặc driver. Hãy xem nó như cursor mờ (*opaque*), bảo vệ khỏi chỉnh sửa hoặc lạm dụng khi đưa ra ngoài API.
+**Paging state** is tied to its matching query, bind parameters, policies, and compatible format/version; do not treat it as durable across arbitrary query or driver changes. Treat it as an *opaque* cursor and protect it against tampering or abuse when exposed externally.
 
-### Tránh COUNT(*) chỉ để hiển thị tổng trang
+### Avoid `COUNT(*)` Just to Show Total Pages
 
-Nếu API phân trang cần nút “tiếp”, cách thông thường là dùng `Slice`/paging state hoặc cơ chế cursor dựa trên khóa phù hợp, thay vì thực hiện `SELECT COUNT(*)` trên một vùng dữ liệu lớn để tính tổng số trang như nhiều hệ SQL. Đếm lượng dữ liệu lớn có thể gây công đọc đáng kể; Cassandra không bảo đảm phép đếm khối lượng lớn là thao tác metadata O(1).
+If a paginated API needs a "Next" button, prefer `Slice`/paging state or key-based cursors rather than running `SELECT COUNT(*)` across large datasets to compute total page counts as in many SQL systems. Counting large datasets can trigger substantial read work; Cassandra does not guarantee large-scale counts are `O(1)` metadata operations.
 
-## 5. Giảm số partition truy cập bằng partition key
+## 5. Reducing Partitions Accessed via Partition Keys
 
-Trong Cassandra, partition key quyết định vị trí lưu trữ dữ liệu. Truy vấn cung cấp **đủ tất cả thành phần partition key** thường cho phép driver/coordinator xác định một partition đích hiệu quả.
+In Cassandra, the partition key determines where data lives. Queries supplying **all partition key components** typically let the driver/coordinator locate the target partition efficiently.
 
-Với bảng mẫu:
+With our sample table:
 
 ~~~sql
 PRIMARY KEY ((customer_id, event_day), event_time, event_id)
 ~~~
 
-**Một partition, có giới hạn:**
+**Single partition, bounded:**
 
 ~~~sql
 SELECT event_time, event_id, title
@@ -254,7 +254,7 @@ WHERE customer_id = ?
 LIMIT 50;
 ~~~
 
-**Giới hạn thêm phần clustering key khi cần đọc một khoảng:**
+**Further restricting clustering keys for a range read:**
 
 ~~~sql
 SELECT event_time, event_id, title
@@ -265,113 +265,113 @@ WHERE customer_id = ?
 LIMIT 50;
 ~~~
 
-Ràng buộc `event_time` giúp lấy phần dữ liệu cần trong một partition. Query range phải tuân theo quy tắc CQL đối với clustering columns; với bảng này, khóa clustering đầu tiên là `event_time`.
+Constraining `event_time` narrows the slice read within the partition. Range predicates must follow CQL rules for clustering columns; in this table, the first clustering column is `event_time`.
 
-**Ví dụ không phù hợp với primary key của bảng:**
+**Example incompatible with the table's primary key:**
 
 ~~~sql
--- Không có customer_id và event_day để định vị partition.
+-- Missing customer_id and event_day to locate the partition.
 SELECT event_time, event_id, title
 FROM activity.events_by_customer_day
 WHERE event_time >= ?;
 ~~~
 
-Cassandra thường từ chối truy vấn thiếu khóa phù hợp hoặc buộc dùng cơ chế lọc/index nếu schema hỗ trợ. Thêm `ALLOW FILTERING` để ép query chạy có thể dẫn đến số lượng dữ liệu/partition phải xét lớn và khó dự đoán. Không nên coi `ALLOW FILTERING` là công cụ tối ưu hiệu năng.
+Cassandra normally rejects queries lacking appropriate key restrictions, or requires an index if the schema supports one. Adding `ALLOW FILTERING` to force execution can inspect an unpredictable number of rows and partitions. Never treat `ALLOW FILTERING` as a performance optimization tool.
 
-### Vì sao LIMIT không cứu được truy vấn rải rác?
+### Why `LIMIT` Cannot Rescue a Scatter Query
 
-Giả sử yêu cầu là “50 sự kiện mới nhất của **tất cả khách hàng**”, trong khi bảng được thiết kế theo `(customer_id, event_day)`. Không thể chỉ thêm `LIMIT 50` vào một truy vấn thiếu partition key và giả định Cassandra sẽ tự tìm 50 dòng mới nhất một cách tối ưu. Dữ liệu đã được tổ chức cho truy vấn **theo khách hàng và ngày**, không phải feed toàn hệ thống.
+Suppose the requirement is "the 50 most recent events across **all customers**," while the table is keyed by `(customer_id, event_day)`. You cannot simply slap `LIMIT 50` onto a query without a partition key and expect Cassandra to find the 50 newest rows efficiently. The data is organized **by customer and day**, not as a global feed.
 
-Giải pháp có thể là một read model/bảng khác, ví dụ `recent_events_by_tenant_day`, được viết đồng thời theo kiến trúc denormalization phù hợp. Bảng mới phải được thiết kế partition/bucket cẩn thận, tránh tạo một global hot partition. Đánh đổi gồm chi phí ghi thêm, đồng bộ dữ liệu, vòng đời TTL và mô hình consistency giữa các bảng.
+The solution may be a separate read model/table—such as `recent_events_by_tenant_day`—populated alongside writes using an intentional denormalization strategy. That new table must partition/bucket carefully to avoid creating a single global hot partition. Trade-offs include extra write cost, data synchronization, TTL alignment, and cross-table consistency models.
 
-Không có một primary key đơn lẻ tối ưu cho mọi truy vấn. Spring Data Cassandra không loại bỏ yêu cầu này chỉ bằng một repository method.
+No single primary key is optimal for every query. Spring Data Cassandra cannot bypass that constraint with a repository method name.
 
-## 6. Cẩn trọng với IN, nhiều bucket và fan-out
+## 6. Be Careful with `IN`, Multi-Bucket Reads, and Fan-Out
 
-Một truy vấn có điều kiện `IN` trên partition key có thể chạm **nhiều partition**; tùy phiên bản CQL và hình dạng key, cú pháp/thao tác được phép còn chịu các ràng buộc cụ thể. Ví dụ ứng dụng cần đọc dữ liệu của 7 ngày liên tiếp nên dự tính việc đọc tối đa khoảng 7 bucket ngày cho một khách hàng, thay vì mặc định “một truy vấn = một partition”.
+A query using `IN` on a partition key can touch **multiple partitions**; depending on CQL version and key shape, allowed syntax and operations also carry specific restrictions. For instance, an application reading 7 consecutive days should plan for reading up to roughly 7 daily buckets for a customer, rather than assuming "one query = one partition."
 
-Với bài toán “lấy 50 sự kiện mới nhất trong 7 ngày của khách A”, phương án dễ hiểu và kiểm soát là:
+For the task "fetch the 50 newest events over the last 7 days for customer A," a clean and bounded strategy is:
 
-1. Tính danh sách tối đa 7 ngày trong phạm vi người dùng được phép xem.
-2. Truy vấn các partition theo ngày, bắt đầu từ ngày mới nhất.
-3. Lấy một số bản ghi có giới hạn và gộp kết quả đúng thứ tự thời gian.
-4. Dừng khi đủ 50 kết quả; tránh đọc hết tất cả ngày khi đã đủ.
-5. Giới hạn concurrency và độ dài lookback để không tạo fan-out vô hạn.
+1. Compute the list of up to 7 allowed days in the user's range.
+2. Query daily partitions starting from the newest day.
+3. Fetch bounded slices and merge results in chronological order.
+4. Stop once 50 results are collected; avoid reading remaining days once full.
+5. Cap concurrency and lookback window so fan-out never becomes unbounded.
 
-Điều này cần logic cursor cẩn thận: paging state của một partition không tự đại diện cho vị trí đang duyệt qua 7 partition. Cursor của API có thể cần ghi nhận ngày hiện tại, khóa sắp xếp và paging state tương ứng. Khi dữ liệu mới xuất hiện trong quá trình phân trang, cần quy định rõ tính nhất quán của trải nghiệm duyệt trang.
+This requires careful cursor logic: a single partition's paging state does not represent position across 7 partitions. The API cursor may need to encode the current day, tie-breaking sort keys, and that partition's paging state. Also define pagination consistency rules when new events arrive mid-scroll.
 
 ~~~mermaid
 flowchart TD
-    A["API: 50 sự kiện mới nhất của khách A, 7 ngày"] --> B["Ngày 7: partition (A, D7)"]
-    B --> C{"Đủ 50 kết quả?"}
-    C -->|Có| E["Trả kết quả gọn + cursor"]
-    C -->|Không| D["Ngày 6, rồi ngày 5..."]
+    A["API: 50 newest events for customer A, 7 days"] --> B["Day 7: partition (A, D7)"]
+    B --> C{"50 results collected?"}
+    C -->|Yes| E["Return lean results + cursor"]
+    C -->|No| D["Day 6, then Day 5..."]
     D --> C
-    C -->|Hết phạm vi| E
+    C -->|Range exhausted| E
 ~~~
 
-**Đánh đổi giữa số và kích thước partition:** bucket quá dài có thể tạo *wide partition*, quá ngắn làm tăng số partition và số lần truy vấn. Chọn ngày/giờ/tháng dựa vào histogram số row, byte trên mỗi partition, TTL, mô hình đọc và partition hotness thực tế. Không có kích thước bucket cố định đúng cho mọi hệ thống.
+**Trade-off between partition count and partition size:** overly wide buckets risk *wide partitions*, while overly narrow buckets increase partition counts and query round-trips. Choose day/hour/month buckets based on row/byte histograms per partition, TTL, read patterns, and real partition hotness. No single bucket size fits every system.
 
-### Giới hạn concurrency
+### Cap Concurrency
 
-Khi buộc đọc nhiều partition, đừng phát hàng nghìn truy vấn song song chỉ để làm “nhanh hơn”. Tăng concurrency có thể vượt connection pool/in-flight request capacity của driver và làm coordinator quá tải. Tăng dần concurrency có giới hạn và đo p95/p99 latency cùng tỷ lệ timeout trước khi mở rộng.
+When multi-partition reads are unavoidable, do not fire thousands of parallel queries just to make it "faster." Unchecked concurrency can exhaust the driver's connection pool and in-flight request limits and overload coordinators. Increase concurrency gradually within explicit bounds while measuring `p95/p99` latency and timeout rates before scaling further.
 
-## 7. Phân biệt row ít với partition tốt
+## 7. Distinguish Few Returned Rows from a Healthy Partition
 
-Một partition lớn có nhiều row hoặc tombstone vẫn có thể tốn công đọc dù bạn yêu cầu `LIMIT 10`. Ví dụ:
+A large partition with many rows or tombstones can still be expensive to read even with `LIMIT 10`. For example:
 
-- Bảng dùng TTL ngắn cho hàng triệu sự kiện và truy vấn phần cũ.
-- Dữ liệu đã xóa để lại tombstone trước khi compaction dọn được.
-- Một khách hàng tạo lượng sự kiện lớn bất thường trong một bucket.
-- Truy vấn lọc theo điều kiện ngoài primary key và phải xem xét nhiều row.
+- Short-TTL tables holding millions of events where queries touch older slices.
+- Deleted data leaving tombstones behind before compaction cleans them up.
+- One customer generating an abnormally high volume of events inside a single bucket.
+- Queries filtering on non-key columns that force inspecting many rows.
 
-Khi đó có thể phát sinh read amplification và cảnh báo tombstone. Cần đánh giá thêm:
+This triggers read amplification and tombstone warnings. Also evaluate:
 
-- Kích thước partition và phân phối phần đuôi (*tail distribution*), không chỉ trung bình.
-- Số row/tombstone quét so với số row trả về.
-- Clustering key có khớp cách giới hạn và sort dữ liệu không.
-- TTL, compaction strategy và lịch sử ghi/xóa dữ liệu.
-- Bảng có chứa payload lớn đáng lẽ nên tách khỏi read model danh sách hay không.
+- Partition size and **tail distribution**, not just the mean.
+- Rows/tombstones scanned relative to rows returned.
+- Whether clustering keys align with filtering and sort order.
+- TTLs, compaction strategy, and write/delete history.
+- Whether the table holds large payloads that belong outside the list read model.
 
-Tách `payload` thành bảng chi tiết khác theo event ID có thể giảm kích thước hàng của bảng danh sách và tránh cả việc payload đi cùng truy vấn thường xuyên. Tuy nhiên, phải đánh giá số lần đọc thêm khi người dùng mở chi tiết và chi phí đồng bộ dữ liệu. Một bảng chỉ chứa bản tóm tắt và một bảng chi tiết là mẫu denormalization thường gặp trong Cassandra khi hai kiểu truy vấn có nhu cầu khác nhau.
+Splitting `payload` into a separate detail table keyed by event ID shrinks list-table row size and keeps heavy blobs off frequent list queries. However, weigh the extra read when users open detail views and the cost of keeping tables synchronized. Having one summary table and one detail table is a common Cassandra denormalization pattern when two access patterns have distinct needs.
 
-## 8. Spring Data Cassandra: chọn API phù hợp
+## 8. Spring Data Cassandra: Choosing the Right API
 
-| Tình huống | Hướng dùng API | Điều cần kiểm tra |
+| Scenario | Recommended API Approach | What to Verify |
 | --- | --- | --- |
-| CRUD entity đầy đủ theo khóa | `CassandraRepository`, `CassandraTemplate` | Tên bảng, mapping, primary key, số row |
-| Danh sách chỉ cần vài cột | Projection/query CQL rõ các cột; Spring Data projection nếu phiên bản hỗ trợ | CQL phát ra thật sự không phải `SELECT *` |
-| Query thay đổi theo nhiều điều kiện hợp lệ | `CassandraTemplate` với query object, tiêu chí trên partition/clustering key | Điều kiện có phù hợp primary key/index hay không |
-| Read model đặc thù hoặc mapping tối giản | `CqlSession`/prepared CQL qua session của Spring | Bind variables, cột trả về, paging, quản lý session |
-| Duyệt dataset theo trang | API paging của Spring Data/Java Driver phù hợp | Cursor, page size, số byte và không giữ toàn bộ data trong bộ nhớ |
+| Full-entity CRUD by key | `CassandraRepository`, `CassandraTemplate` | Table name, mapping, primary key, row count |
+| List needing only a few columns | Explicit CQL projection/column list; Spring Data projections if supported by version | Emitted CQL is genuinely not `SELECT *` |
+| Queries varying across valid predicates | `CassandraTemplate` with `Query` and criteria on partition/clustering keys | Predicates match primary key or index cleanly |
+| Specialized read model or minimal mapping | `CqlSession` / prepared CQL via Spring-managed session | Bind variables, selected columns, paging, session reuse |
+| Paginated dataset traversal | Appropriate Spring Data / Java Driver paging API | Cursor, page size, bytes returned, avoiding full in-memory buffering |
 
-Có thể giữ `CassandraRepository` cho thao tác đọc/ghi nguyên entity, trong khi một component khác phục vụ endpoint danh sách bằng projection. Đừng thêm abstraction chỉ để “tối ưu” mà không thể quan sát CQL phía dưới.
+You can keep `CassandraRepository` for full-entity reads/writes while another component serves list endpoints using projections. Never add abstractions to "optimize" if they obscure the underlying CQL.
 
-### Lưu ý khi entity bị đọc thiếu cột
+### Caution with Partially Loaded Entities
 
-Nếu dùng một entity đầy đủ để hứng kết quả của `SELECT` chỉ lấy một phần cột, các trường không có trong result có thể mang `null` hoặc default tùy mapping. **Không đưa object đó trở lại `save()` như entity hoàn chỉnh**, vì có thể làm mất dữ liệu ở những cột không được tải. Nên dùng read DTO/projection riêng cho các query tóm tắt, và giữ entity đầy đủ cho đường ghi dữ liệu.
+If you hydrate a full entity class from a `SELECT` that only fetched a subset of columns, unloaded fields may default to `null` or type defaults depending on mapping. **Never pass that partial object back to `save()` as a full entity**, or you risk overwriting unloaded columns with nulls/tombstones. Use separate read DTOs/projections for summary queries and keep full entity models for write paths.
 
-### Bỏ qua cột trong JSON chưa đủ
+### Excluding Fields in JSON Is Not Enough
 
-Các annotation như `@JsonIgnore` hoặc công đoạn chuyển entity sang DTO trong controller chỉ ảnh hưởng dữ liệu ở **lớp HTTP**, không nhất thiết ảnh hưởng số cột Cassandra đã trả cho driver. Tối ưu đúng tầng đòi hỏi kiểm chứng CQL.
+Annotations like `@JsonIgnore` or controller-level entity-to-DTO mapping only affect **HTTP serialization**—they do not change which columns Cassandra returned to the driver. Layer-appropriate optimization requires inspecting the CQL.
 
-## 9. Đo tác động thay vì đoán
+## 9. Measure Impact Instead of Guessing
 
-Tối ưu chỉ có ý nghĩa khi có số liệu trước/sau trên cùng workload và dữ liệu đại diện. Nên ghi nhận ít nhất:
+Optimization only counts with before/after numbers on the same workload and representative data. Record at least:
 
-| Chỉ số | Tại sao cần |
+| Metric | Why It Matters |
 | --- | --- |
-| p50, p95, p99 latency của truy vấn và API | Trung bình có thể che những lần đọc chậm do node/partition |
-| Số row và tổng byte kết quả trả về | Kiểm chứng mục tiêu giảm dữ liệu |
-| Số partition/bucket mỗi thao tác dự kiến truy cập | Phát hiện fan-out từ thiết kế query |
-| Page size, số page thực sự tải | Phát hiện việc code vô tình duyệt toàn bộ kết quả |
-| Read timeout, unavailable, retry, lỗi driver | Đánh giá tải bổ sung hoặc query không ổn định |
-| Tombstone warnings, partition size, latency coordinator/server | Phát hiện chi phí lưu trữ dù client nhận ít row |
-| JVM allocation, GC, memory và CPU tại service | Đo tác động mapping entity và JSON serialization |
+| Query and API `p50`, `p95`, `p99` latency | Averages hide slow reads caused by hot nodes or wide partitions |
+| Rows and total bytes returned | Verifies data-transfer reduction goals |
+| Expected partitions/buckets accessed per operation | Detects fan-out from query design |
+| Page size and actual pages fetched | Catches code accidentally consuming the entire result set |
+| Read timeouts, unavailable errors, retries, driver errors | Evaluates extra load or unstable queries |
+| Tombstone warnings, partition size, coordinator/server latency | Exposes storage cost even when the client receives few rows |
+| Service JVM allocation, GC, memory, and CPU | Measures entity mapping and JSON serialization overhead |
 
-**Không phải tất cả chỉ số có sẵn mặc định.** Tùy phiên bản Java Driver, Spring Boot/Micrometer và cấu hình cluster, cần bật metrics hoặc tracing phù hợp. Số partition được chạm trong một thao tác thường phải suy ra từ key và logic fan-out, hoặc lấy qua công cụ tracing/diagnostic được cho phép; không nên tuyên bố driver luôn cung cấp sẵn một metric tổng hợp chính xác.
+**Not all metrics are enabled by default.** Depending on Java Driver version, Spring Boot/Micrometer setup, and cluster configuration, enable the relevant metrics or tracing. The number of partitions touched per operation must often be inferred from keys and fan-out logic, or captured via permitted tracing/diagnostic tools; do not assume the driver always exposes an exact aggregate metric out of the box.
 
-Ở môi trường kiểm thử, có thể dùng truy vấn CQL có bật tracing mẫu:
+In a test environment, you can run a sample CQL query with tracing enabled:
 
 ~~~sql
 TRACING ON;
@@ -385,43 +385,43 @@ LIMIT 50;
 TRACING OFF;
 ~~~
 
-Phần này dùng trong `cqlsh` khi có bảng và dữ liệu thích hợp. Tracing làm tăng overhead, vì vậy chỉ dùng có chọn lọc để phân tích, không bật tràn lan trên production. Truy vấn `SELECT` không có dữ liệu cũng không đại diện cho workload có dữ liệu.
+Run this in `cqlsh` once the table and representative data exist. Tracing adds overhead, so use it selectively for analysis—never enable it broadly in production. Likewise, tracing `SELECT` on an empty table does not represent a populated workload.
 
-### Quy trình so sánh công bằng
+### Fair Comparison Workflow
 
-1. Chọn một request đang có triệu chứng cụ thể: ví dụ màn hình danh sách sự kiện p95 chậm và payload lớn.
-2. Thu thập CQL, điều kiện lọc, số row, kích thước response, số partition liên quan và latency ở baseline.
-3. Thay **một nhóm yếu tố**: `SELECT *` → danh sách cột; sau đó đo lại trên cùng phân phối dữ liệu.
-4. Nếu vẫn chậm, kiểm tra partition key, wide partition, tombstone và fan-out; thiết kế read model phù hợp nếu cần.
-5. Tăng mức tải dần; so sánh p95/p99, throughput, CPU, GC và lỗi, không chỉ một lượt test.
-6. Kiểm chứng tính đúng đắn: kết quả không bị mất cột cần thiết, trùng/lệch thứ tự, sai cursor hoặc sai phạm vi phân quyền khách hàng.
+1. Pick a request with a concrete symptom: e.g., slow `p95` and large payloads on the event list screen.
+2. Capture baseline CQL, filter predicates, row count, response size, partitions touched, and latency.
+3. Change **one factor group**: `SELECT *` → explicit column list; re-measure on the exact same data distribution.
+4. If still slow, inspect partition keys, wide partitions, tombstones, and fan-out; redesign the read model if needed.
+5. Ramp load gradually; compare `p95/p99`, throughput, CPU, GC, and errors across multiple runs rather than one trial.
+6. Verify correctness: confirm no required columns were dropped, ordering is intact, cursors work, and tenant authorization boundaries hold.
 
-Testcontainers với một Cassandra node phù hợp để xác nhận **CQL, mapping, paging và số cột trả về**. Nó không đủ để kết luận hiệu năng và fan-out trên cluster production đa node. Benchmark phải dùng topology, replication, consistency level, network và dữ liệu đại diện với môi trường mục tiêu.
+Single-node Testcontainers works well for verifying **CQL, mapping, paging, and selected columns**. It is insufficient to prove performance or fan-out behavior on a multi-node production cluster. Benchmarks must use topology, replication, consistency levels, network conditions, and data representative of the target environment.
 
-## 10. Chống các “tối ưu” sai chỗ
+## 10. Avoiding Misplaced "Optimizations"
 
-| Cách làm dễ mắc | Vì sao có vấn đề | Giải pháp tốt hơn |
+| Common Pitfall | Why It Is Problematic | Better Solution |
 | --- | --- | --- |
-| `SELECT *` rồi map entity thành DTO | Vẫn có thể truyền mọi cột từ Cassandra | SELECT/projection chỉ gồm cột cần |
-| `LIMIT 20` trên query thiếu partition key | Không bảo đảm chỉ xem một partition; query có thể bị từ chối | Thiết kế bảng đúng truy vấn, ràng buộc partition key |
-| Luôn tăng page size để giảm số round-trip | Có thể tăng byte/heap/latency mỗi page | Đo theo kích thước row và yêu cầu API |
-| Nối chuỗi `IN` với hàng nghìn khóa | Fan-out lớn, dễ gây tải đột biến | Giới hạn keys, chia batch có kiểm soát hoặc thêm read model |
-| Dùng `ALLOW FILTERING` làm cách chung | Có thể quét lượng dữ liệu khó kiểm soát | Sửa schema/query hoặc dùng index phù hợp, đánh giá chi phí |
-| Đưa tất cả dữ liệu của khách hàng vào một partition | Partition có thể quá lớn hoặc trở thành điểm nóng | Bucket theo thời gian/ngữ cảnh phù hợp |
-| Bucket quá nhỏ cho mọi bảng | Tăng số partition và công hợp nhất kết quả | Chọn kích thước bucket theo phân phối dữ liệu |
-| `SELECT COUNT(*)` trên nhiều partition để phân trang | Tốn chi phí đọc lớn và không phù hợp offset pagination | Dùng paging state/cursor, hoặc read model cho thống kê |
-| Thấy test một node nhanh rồi kết luận production nhanh | Không phản ánh replica, mạng, concurrency và cache | Đo trên topology và dữ liệu đủ đại diện |
-| Cắt kết quả trong Java sau khi tải toàn bộ | Băng thông và memory đã phát sinh | Giới hạn query và duyệt trang có kiểm soát |
+| `SELECT *` followed by mapping entity to DTO | Still transfers all columns from Cassandra | `SELECT`/projection with only needed columns |
+| `LIMIT 20` on a query missing its partition key | Does not guarantee reading one partition; query may be rejected | Design tables for the query and supply the full partition key |
+| Always raising page size to cut round-trips | Can spike bytes, heap usage, and per-page latency | Size pages using real row sizes and API requirements |
+| Passing thousands of keys in `IN` | Heavy fan-out and bursty coordinator load | Bound key counts, batch cleanly, or introduce a read model |
+| Using `ALLOW FILTERING` as a general pattern | Scans unpredictable amounts of data | Fix schema/query or evaluate an appropriate index with benchmarks |
+| Putting all of a customer's data in one partition | Partition can grow huge or turn into a hotspot | Bucket by time or relevant context |
+| Making buckets tiny across every table | Inflates partition count and multi-query merge work | Choose bucket size from real data distributions |
+| `SELECT COUNT(*)` across partitions for pagination | Expensive reads and unsuited for offset pagination | Use paging state/cursors or a dedicated stats read model |
+| Seeing fast single-node tests and assuming production is fast | Ignores replicas, network, concurrency, and cache behavior | Benchmark on representative topology and data |
+| Truncating results in Java after fetching everything | Bandwidth and memory were already spent | Limit in the query and paginate deliberately |
 
-### Trường hợp dùng index
+### When Using Indexes
 
-Secondary index hoặc Storage-Attached Index (SAI, khi phiên bản Cassandra/triển khai hỗ trợ) có thể hữu ích cho một số truy vấn phụ, nhưng không phải cách mặc định để thay thế thiết kế partition key theo workload. Hiệu năng phụ thuộc loại điều kiện, cardinality, phân phối dữ liệu, độ chọn lọc và topology. Cần đo truy vấn thực tế thay vì suy ra “có index thì không quét nhiều partition”.
+Secondary indexes or Storage-Attached Indexes (SAI, where supported by your Cassandra version/distribution) can help certain auxiliary queries, but they are not a default replacement for workload-driven partition-key design. Performance depends on predicate shape, cardinality, data distribution, selectivity, and topology. Benchmark real queries rather than assuming "an index avoids scanning many partitions."
 
-## 11. Bài tập thực hành
+## 11. Practice Exercises
 
-### Bài tập 1: Chỉ hiển thị tiêu đề sự kiện
+### Exercise 1: Displaying Only Event Titles
 
-Endpoint đang chạy:
+An endpoint currently runs:
 
 ~~~sql
 SELECT * FROM activity.events_by_customer_day
@@ -429,46 +429,45 @@ WHERE customer_id = ? AND event_day = ?
 LIMIT 100;
 ~~~
 
-Màn hình chỉ hiển thị thời điểm, mã và tiêu đề. Có nên thêm `@JsonIgnore` cho `details` và `payload` để tối ưu truy vấn Cassandra?
+The UI shows only timestamp, ID, and title. Should you add `@JsonIgnore` to `details` and `payload` to optimize the Cassandra query?
 
-**Gợi ý đáp án:** `@JsonIgnore` chỉ tác động serialization JSON ở API. Thay câu CQL bằng `SELECT event_time, event_id, title ...` và trả read DTO/projection riêng. Kiểm tra query thực tế do Spring Data phát ra để xác nhận server chỉ gửi các cột cần.
+**Suggested Answer:** `@JsonIgnore` only affects JSON serialization at the API layer. Change the CQL query to `SELECT event_time, event_id, title ...` and return a dedicated read DTO/projection. Inspect the actual query generated by Spring Data to confirm the server only sends the needed columns.
 
-### Bài tập 2: Một API đọc 30 ngày
+### Exercise 2: An API Reading 30 Days
 
-Trang báo cáo cần 50 sự kiện mới nhất trong 30 ngày nhưng API đang đọc toàn bộ 30 partition ngày, tất cả cột và mọi row, rồi `sort` và `take(50)` trong Java.
+A report screen needs the 50 newest events across 30 days, but the API currently reads all 30 daily partitions, all columns, and all rows, then runs `sort` and `take(50)` in Java.
 
-**Gợi ý đáp án:** Truy vấn theo thứ tự ngày mới nhất, lấy projection ít cột và dừng khi đủ kết quả. Đặt giới hạn rõ cho lookback, số partition và concurrency. Nếu workload lớn/lặp lại, cân nhắc một bảng/read model riêng cho kiểu truy vấn liên ngày; cursor phải phản ánh được ngày/partition đang đọc.
+**Suggested Answer:** Query in newest-day-first order using a lean column projection and stop once 50 results are collected. Enforce strict limits on lookback, partition count, and concurrency. If the workload is heavy/frequent, consider a dedicated cross-day read model/table; cursors must track the active day/partition being traversed.
 
-### Bài tập 3: LIMIT nhỏ nhưng latency vẫn cao
+### Exercise 3: Small `LIMIT` Yet High Latency
 
-Một query theo đủ partition key với `LIMIT 10` đôi khi chậm, nhất là trên vài khách hàng có hàng triệu sự kiện và TTL/delete nhiều.
+A query with a full partition key and `LIMIT 10` is occasionally slow, especially for a few customers with millions of events and heavy TTL/deletes.
 
-**Gợi ý đáp án:** Kiểm tra wide partition, tombstone, clustering range, partition hotspot, compaction và workload thực tế. `LIMIT 10` không cam kết server chỉ phải xem 10 bản ghi ở storage. Cân nhắc điều chỉnh bucket, TTL/mô hình xóa và đường đọc.
+**Suggested Answer:** Check wide partitions, tombstones, clustering ranges, partition hotspots, compaction, and real workload shape. `LIMIT 10` does not guarantee the storage engine only inspects 10 records. Consider adjusting bucketing, TTL/deletion modeling, and the read path.
 
-### Bài tập 4: Phân trang quá lớn
+### Exercise 4: Overly Large Page Size
 
-Một endpoint đặt driver page size bằng 10.000 trên bảng có payload 8 KiB và giới hạn CQL nhiều nghìn row.
+An endpoint sets driver page size to 10,000 on a table with 8 KiB payloads and a CQL limit of several thousand rows.
 
-**Gợi ý đáp án:** Ước tính khối lượng dữ liệu/page có thể rất lớn; giảm cột hoặc tách payload, giới hạn page size theo byte và dữ liệu thực, đo heap/GC/p95. Driver page size chỉ kiểm soát cách fetch, không tự hạn chế tổng số row nếu vẫn duyệt tất cả.
+**Suggested Answer:** Estimate per-page payload size—it can become huge; trim columns or split out `payload`, bound page size by byte budget and real data, and measure heap/GC/`p95`. Driver page size only controls fetch chunks; it does not cap total rows if the caller keeps iterating.
 
-### Bài tập 5: Đổi schema theo truy vấn mới
+### Exercise 5: Adapting Schema for a New Query
 
-Yêu cầu mới: “lấy sự kiện gần nhất theo `event_id` mà không biết khách hàng và ngày”. Có thể tái sử dụng `events_by_customer_day` bằng cách bỏ ràng buộc partition key không?
+New requirement: "fetch the latest event by `event_id` without knowing the customer or date." Can you reuse `events_by_customer_day` by dropping the partition key constraint?
 
-**Gợi ý đáp án:** Không nên dựa vào một truy vấn thiếu partition key như vậy. Cần đánh giá read model bảng tra cứu theo `event_id` (hoặc giải pháp index hỗ trợ và đã đo đạc), kèm chi phí ghi/đồng bộ phù hợp. Bảng hiện tại tối ưu cho lịch sử theo khách hàng và ngày.
+**Suggested Answer:** Do not rely on a query missing its partition key. Evaluate a dedicated lookup table/read model keyed by `event_id` (or a supported and benchmarked index solution), factoring in write/sync overhead. The current table is optimized for per-customer daily history.
 
-## 12. Checklist đánh giá trước khi đưa vào production
+## 12. Pre-Production Evaluation Checklist
 
-- [ ] Mỗi endpoint có **access pattern** rõ: lọc theo gì, sort theo gì, lấy bao nhiêu dòng, trả cột nào.
-- [ ] Câu CQL dùng projection đúng dữ liệu cần; không vô tình trả `payload` lớn cho danh sách.
-- [ ] Query có partition key phù hợp hoặc fan-out đã được thiết kế, giới hạn và đo lường.
-- [ ] Đã cân nhắc cả kích thước partition, hot partition, tombstone và TTL.
-- [ ] `LIMIT`, page size và cursor đều có quy tắc rõ; không fetch hết rồi mới cắt trong Java.
-- [ ] Mapping entity/projection không làm ghi đè các cột không được load.
-- [ ] Câu CQL dùng prepared statement và bind variables, không nối dữ liệu người dùng vào query.
-- [ ] Đã đo byte trả về, row/page, p95/p99 latency, timeout, memory và mức tải.
-- [ ] Test chức năng được xác nhận bằng Spring Data Cassandra; test tải được tiến hành trên môi trường đại diện.
-- [ ] Khi thêm read model/bảng denormalized, đã tính đến chi phí ghi và yêu cầu nhất quán giữa các bảng.
+- [ ] Each endpoint has a clear **access pattern**: filter keys, sort order, row cap, and returned columns.
+- [ ] CQL queries project strictly the needed columns; large `payload` fields are never pulled accidentally for list views.
+- [ ] Queries provide the appropriate partition key, or fan-out is deliberately designed, bounded, and measured.
+- [ ] Partition sizes, hot partitions, tombstones, and TTLs have all been evaluated.
+- [ ] `LIMIT`, page size, and cursors have explicit rules; code never fetches everything only to slice in Java.
+- [ ] Entity/projection mapping cannot overwrite unloaded columns on save.
+- [ ] CQL uses prepared statements and bind variables, never concatenating user input into queries.
+- [ ] Bytes returned, rows/pages, `p95/p99` latency, timeouts, memory, and load levels have been measured.
+- [ ] Functional tests are verified with Spring Data Cassandra; load tests run on a representative environment.
+- [ ] When adding read models/denormalized tables, write amplification and cross-table consistency requirements are accounted for.
 
-**Ghi nhớ:** Ba mục tiêu **đọc ít cột, truyền ít byte, truy cập ít partition** phải được thiết kế cùng nhau. Trong Spring Data Cassandra, hãy bắt đầu từ access pattern và partition key; dùng projection CQL cho từng mục đích đọc; giới hạn và phân trang đúng cách; cuối cùng đo trên dữ liệu và topology đại diện trước khi kết luận truy vấn đã nhanh hơn.
-
+**Remember:** The three goals—**read fewer columns, transfer fewer bytes, access fewer partitions**—must be designed together. In Spring Data Cassandra, start from the access pattern and partition key; use CQL projections tailored to each read purpose; limit and paginate deliberately; and finally benchmark on representative data and topology before declaring a query faster.

@@ -1,48 +1,48 @@
-# Truy xuất đoạn nhỏ rồi mở rộng ngữ cảnh về tài liệu cha
+# Retrieving Small Chunks and Expanding Context to Parent Documents
 
-Trong RAG, một tài liệu dài thường cần được chia thành các đoạn nhỏ để embedding phản ánh đúng chủ đề cục bộ. Nhưng nếu chỉ đưa đoạn nhỏ nhất vào mô hình ngôn ngữ, hệ thống có thể làm mất định nghĩa ở phần trước, điều kiện ở phần sau, quan hệ giữa các mục hoặc ngoại lệ nằm ở một đoạn khác. Truy xuất đoạn nhỏ rồi mở rộng ngữ cảnh về tài liệu cha giải quyết hai yêu cầu này: tìm đúng bằng chứng bằng child chunk, sau đó lấy thêm phần nội dung có liên quan từ parent document.
+In RAG, a long document often needs to be split into small chunks so embeddings accurately reflect localized topics. However, passing only the smallest chunk to the language model can omit definitions earlier in the text, conditions later on, relationships across sections, or exceptions located in another passage. Retrieving small chunks and expanding context to the parent document solves both requirements: locating exact evidence via the child chunk, then fetching additional relevant content from the parent document.
 
-Trong kiến trúc này, vector store lưu các đoạn nhỏ cùng metadata nhận diện tài liệu cha. Nội dung đầy đủ của tài liệu cha được lưu trong một repository, relational database hoặc object storage. Sau khi similarity search trả về child chunks, tầng ứng dụng nhóm các kết quả theo parent ID, kiểm tra quyền truy cập và tải phần ngữ cảnh cần thiết. Với tài liệu dài, ứng dụng thường mở rộng tới section hoặc cửa sổ lân cận thay vì gửi toàn bộ tài liệu vào prompt.
+In this architecture, the vector store holds small chunks alongside metadata identifying the parent document. The full content of parent documents resides in a repository, relational database, or object storage. After similarity search returns child chunks, the application layer groups results by parent ID, verifies access permissions, and loads the required context. For long documents, applications typically expand to a section or neighboring window rather than sending the entire document into the prompt.
 
-Spring AI cung cấp `VectorStore`, `VectorStoreRetriever`, `SearchRequest` và metadata trên `Document` để xây dựng phần tìm kiếm child chunk. Từ Spring AI 2.1.0, `DocumentMetadata.CONTENT_REF` cung cấp metadata key chuẩn để lưu pointer tới nội dung bên ngoài. Vector store coi pointer này là metadata thông thường; ứng dụng phải tự resolve và tải nội dung. Bài viết trình bày mô hình dữ liệu, ingestion, retrieval, mở rộng ngữ cảnh, code orchestration, bảo mật, versioning và cách đánh giá chất lượng.
+Spring AI provides `VectorStore`, `VectorStoreRetriever`, `SearchRequest`, and metadata on `Document` to implement child chunk search. Starting in Spring AI 2.1.0, `DocumentMetadata.CONTENT_REF` provides a standard metadata key for storing pointers to external content. The vector store treats this pointer as ordinary metadata; the application itself must resolve and fetch the content. This article covers the data model, ingestion, retrieval, context expansion, orchestration code, security, versioning, and quality evaluation.
 
-## 1. Vì sao tìm đoạn nhỏ nhưng cần ngữ cảnh lớn hơn?
+## 1. Why search small passages when larger context is needed?
 
-Hai mục tiêu của retrieval thường có độ dài khác nhau:
+Two retrieval goals often operate at different lengths:
 
-- **Matching:** đoạn đủ ngắn để embedding tập trung vào một ý hoặc một bằng chứng cụ thể.
-- **Understanding:** ngữ cảnh đủ rộng để mô hình hiểu điều kiện, định nghĩa, ngoại lệ và quan hệ xung quanh bằng chứng đó.
+- **Matching:** a passage short enough for the embedding to focus on one specific idea or piece of evidence.
+- **Understanding:** context broad enough for the model to grasp surrounding conditions, definitions, exceptions, and relationships.
 
-Ví dụ, một quy định có đoạn:
+For example, a regulation contains the passage:
 
-> Nhân viên được phép truy cập dữ liệu khách hàng khi có yêu cầu nghiệp vụ hợp lệ.
+> Employees are permitted to access customer data when there is a valid business request.
 
-Nếu chỉ truy xuất đoạn này, mô hình có thể bỏ qua phần ngay sau đó:
+Retrieving only this passage may cause the model to miss the sentence immediately following it:
 
-> Quyền truy cập phải được phê duyệt bởi quản lý dữ liệu, giới hạn theo thời hạn của yêu cầu và ghi lại trong audit log.
+> Access must be approved by the data manager, bounded by the duration of the request, and recorded in the audit log.
 
-Child chunk đầu có thể rất phù hợp với câu hỏi “Khi nào nhân viên được phép truy cập dữ liệu khách hàng?”, nhưng câu trả lời đầy đủ cần cả điều kiện phê duyệt, thời hạn và audit. Parent context giúp lấy phần liên quan nằm ngoài ranh giới của child chunk.
+The first child chunk matches the question "When are employees permitted to access customer data?" very well, yet a complete answer requires the approval, duration, and audit conditions. Parent context recovers relevant content outside the child chunk's boundaries.
 
-Một số tình huống khác:
+Other common scenarios:
 
-| Loại tài liệu | Child chunk giúp tìm | Parent context giúp hiểu |
+| Document Type | Child chunk helps find | Parent context helps understand |
 |---|---|---|
-| Chính sách | Một điều khoản cụ thể | Phạm vi, định nghĩa, ngoại lệ và trách nhiệm |
-| Hướng dẫn kỹ thuật | Một bước hoặc một cấu hình | Điều kiện tiên quyết, bước trước/sau và kết quả mong đợi |
-| Hợp đồng | Một điều khoản | Định nghĩa, phụ lục và điều khoản tham chiếu |
-| Báo cáo | Một số liệu hoặc nhận định | Phương pháp, kỳ báo cáo và phần giải thích |
-| Tài liệu API | Một endpoint hoặc tham số | Authentication, request/response và lỗi liên quan |
+| Policy | A specific clause | Scope, definitions, exceptions, and responsibilities |
+| Technical guide | A step or configuration setting | Prerequisites, preceding/following steps, and expected outcomes |
+| Contract | A clause | Definitions, appendices, and cross-referenced clauses |
+| Report | A figure or finding | Methodology, reporting period, and explanations |
+| API documentation | An endpoint or parameter | Authentication, request/response, and related errors |
 
-Chỉ lấy parent document nguyên vẹn cũng không phải lúc nào tốt. Nếu parent là một cuốn sách hoặc tài liệu hàng trăm trang, việc đưa toàn bộ vào prompt tốn token, làm loãng bằng chứng và có thể vượt context window. Mục tiêu là mở rộng vừa đủ để giữ ý nghĩa của child chunk.
+Fetching the entire parent document intact is not always ideal either. If the parent is a book or a hundred-page manual, stuffing all of it into the prompt wastes tokens, dilutes evidence, and can overflow the context window. The goal is to expand just enough to preserve the child chunk's meaning.
 
-## 2. Mô hình Parent–Child Retrieval
+## 2. Parent–Child Retrieval model
 
-Mô hình có hai thực thể:
+The model involves two entities:
 
-- **Parent document:** tài liệu nguồn hoặc một đơn vị nội dung lớn hơn như chương, section hay policy.
-- **Child chunk:** đoạn nhỏ được tách từ parent và được embedding để tìm kiếm.
+- **Parent document:** the source document or a larger content unit such as a chapter, section, or policy.
+- **Child chunk:** a small passage split from the parent and embedded for search.
 
-Quan hệ:
+Relationship:
 
 ~~~text
 Parent document
@@ -85,101 +85,101 @@ Child chunks + embeddings + metadata
        Context for the LLM
 ~~~
 
-Parent không nhất thiết là toàn bộ file gốc. Nó có thể là một section hoặc một đoạn lớn hơn child chunk. Cấu trúc phân cấp nhiều tầng thường hữu ích:
+A parent does not have to be the entire original file. It can be a section or a passage larger than a child chunk. A multi-level hierarchy is often helpful:
 
 ~~~text
-Tài liệu
+Document
   |
-  +-- Chương
+  +-- Chapter
         |
         +-- Section
               |
               +-- Child chunks
 ~~~
 
-Nếu child chunk trỏ tới section làm parent, ứng dụng có thể mở rộng thêm lên chương khi câu hỏi cần nhiều ngữ cảnh hơn. Cách phân tầng này hạn chế việc tải một tài liệu quá lớn.
+If a child chunk points to a section as its parent, the application can expand further up to the chapter when a question requires broader context. This layering avoids loading oversized documents unnecessarily.
 
-## 3. So sánh các chiến lược retrieval
+## 3. Comparing retrieval strategies
 
-| Chiến lược | Cách hoạt động | Điểm mạnh | Giới hạn |
+| Strategy | How It Works | Strengths | Limitations |
 |---|---|---|---|
-| Retrieve child only | Trả trực tiếp các chunk gần query | Context ngắn, tập trung | Có thể thiếu điều kiện xung quanh |
-| Retrieve full parent | Tìm child rồi tải toàn bộ parent | Giữ đầy đủ cấu trúc tài liệu | Tốn token với parent lớn |
-| Retrieve parent section | Tìm child rồi tải section chứa nó | Cân bằng độ rộng và chi phí | Section có thể vẫn quá dài |
-| Retrieve neighboring window | Tải child và các đoạn liền kề | Giữ ngữ cảnh cục bộ | Cần vị trí chunk ổn định |
-| Hierarchical expansion | Mở rộng child → section → chapter theo nhu cầu | Linh hoạt với tài liệu lớn | Cần quản lý nhiều cấp ID |
-| Multi-vector per parent | Tạo nhiều child embedding cho cùng parent | Tăng cơ hội tìm đúng ý | Cần deduplicate và nhóm parent |
+| Retrieve child only | Returns chunks closest to query directly | Short, focused context | May lack surrounding conditions |
+| Retrieve full parent | Finds child then loads entire parent | Preserves full document structure | Expensive in tokens for large parents |
+| Retrieve parent section | Finds child then loads containing section | Balances breadth and cost | Section may still be too long |
+| Retrieve neighboring window | Loads child plus adjacent chunks | Preserves local context | Requires stable chunk positions |
+| Hierarchical expansion | Expands child -> section -> chapter as needed | Flexible for large documents | Requires managing multi-level IDs |
+| Multi-vector per parent | Creates multiple child embeddings for one parent | Improves chance of matching intent | Requires deduplication and parent grouping |
 
-Một lựa chọn thực tế là bắt đầu bằng child retrieval, sau đó mở rộng tới section. Chỉ tải toàn bộ parent khi tài liệu đủ ngắn hoặc câu hỏi thực sự cần toàn bộ nội dung.
+A practical choice is starting with child retrieval and expanding to the section. Load the full parent only when the document is short enough or the question genuinely requires the entire text.
 
-## 4. Phân tách VectorStore và Parent Document Store
+## 4. Separating VectorStore and Parent Document Store
 
-Không bắt buộc phải lưu parent content trong cùng vector database. Hai kho có trách nhiệm khác nhau:
+You do not have to store parent content inside the vector database. The two stores serve different responsibilities:
 
-| Thành phần | Dữ liệu | Truy cập chính |
+| Component | Data | Primary Access |
 |---|---|---|
-| VectorStore | Child text, embedding, parent ID, version, offsets và metadata filter | Similarity search |
-| ParentDocumentStore | Parent text hoặc section content, title, version, source và ACL | Fetch theo ID |
-| Object storage | File gốc hoặc nội dung lớn | Fetch theo object key |
-| Document catalog | Quan hệ parent–child, version, trạng thái và provenance | Quản lý vòng đời |
+| `VectorStore` | Child text, embedding, parent ID, version, offsets, and metadata filters | Similarity search |
+| `ParentDocumentStore` | Parent text or section content, title, version, source, and ACL | Fetch by ID |
+| Object storage | Original files or large payloads | Fetch by object key |
+| Document catalog | Parent–child relationships, versions, status, and provenance | Lifecycle management |
 
-ParentDocumentStore có thể là:
+`ParentDocumentStore` can be:
 
-- Spring Data JPA/JDBC repository.
-- Document database.
-- Object storage như S3-compatible storage.
-- Content service nội bộ.
-- Một hệ thống quản lý tài liệu có API đọc theo document ID và version.
+- A Spring Data JPA/JDBC repository.
+- A document database.
+- Object storage such as S3-compatible storage.
+- An internal content service.
+- A document management system offering a read API by document ID and version.
 
-VectorStore chỉ cần lưu một pointer ổn định để ứng dụng tìm parent. Tách parent content ra khỏi vector index giúp thay đổi cách lưu file mà không cần tạo lại embeddings nếu nội dung và chunk không thay đổi.
+`VectorStore` only needs to store a stable pointer so the application can locate the parent. Keeping parent content outside the vector index lets you change file storage without regenerating embeddings as long as content and chunks stay unchanged.
 
-## 5. Metadata cần lưu trên child chunk
+## 5. Metadata to store on child chunks
 
-Mỗi child chunk nên có đủ metadata để xác định parent và vị trí của nó.
+Each child chunk should carry enough metadata to identify its parent and position.
 
-| Metadata key | Ví dụ | Mục đích |
+| Metadata key | Example | Purpose |
 |---|---|---|
-| parentDocumentId | policy-042 | ID tài liệu cha |
-| parentVersion | 7 | Phiên bản parent |
-| tenantId | tenant-a | Phạm vi tenant |
-| sourceId | policy-source-042 | Nguồn gốc tài liệu |
-| sectionId | section-2 | Section chứa child |
-| chunkIndex | 12 | Vị trí chunk trong section hoặc parent |
-| startChar | 1840 | Offset bắt đầu trong nội dung chuẩn hóa |
-| endChar | 2260 | Offset kết thúc |
-| content_ref | docs/policy-042/v7 | Pointer tới nội dung parent |
-| sourceType | policy | Phân loại nguồn |
-| language | vi | Ngôn ngữ |
-| aclGroup | compliance | Nhóm quyền nếu dùng policy filter |
+| `parentDocumentId` | `policy-042` | Parent document ID |
+| `parentVersion` | `7` | Parent version |
+| `tenantId` | `tenant-a` | Tenant scope |
+| `sourceId` | `policy-source-042` | Document origin |
+| `sectionId` | `section-2` | Section containing the child |
+| `chunkIndex` | `12` | Chunk position within section or parent |
+| `startChar` | `1840` | Start offset in normalized content |
+| `endChar` | `2260` | End offset |
+| `content_ref` | `docs/policy-042/v7` | Pointer to parent content |
+| `sourceType` | `policy` | Source category |
+| `language` | `vi` | Language |
+| `aclGroup` | `compliance` | Permission group when using policy filters |
 
-Các key quan trọng nhất là parent ID, version và tenant/ACL scope. Section ID và offsets hỗ trợ mở rộng ngữ cảnh chính xác hơn.
+The most critical keys are parent ID, version, and tenant/ACL scope. Section ID and offsets support more accurate context expansion.
 
-### 5.1. Offset phải theo cùng một biểu diễn nội dung
+### 5.1. Offsets must reference the same content representation
 
-Nếu lưu startChar/endChar, cần xác định offset được tính trên chuỗi nào:
+If storing `startChar`/`endChar`, define clearly which string representation the offsets measure:
 
-- Nội dung raw hay nội dung đã chuẩn hóa?
-- Sau khi bỏ header/footer hay trước khi bỏ?
-- Sau khi chuẩn hóa newline hay trước?
-- Theo UTF-16 code unit, Unicode code point hay byte offset?
+- Raw content or normalized content?
+- After stripping headers/footers or before?
+- After newline normalization or before?
+- Measured in UTF-16 code units, Unicode code points, or byte offsets?
 
-Java `String.substring` dùng chỉ số UTF-16 code unit. Nếu offset được tính bằng byte UTF-8 hoặc code point, không thể dùng trực tiếp với `substring`. Hãy lưu offset theo đúng representation và quy ước của hệ thống tạo chunk.
+Java `String.substring` indexes UTF-16 code units. If offsets are computed in UTF-8 bytes or code points, they cannot be passed directly to `substring`. Store offsets matching the exact representation and indexing convention of your chunking system.
 
-Nếu nội dung có cấu trúc, sectionId và chunkIndex thường bền vững hơn offsets thuần túy. Có thể lưu cả hai để vừa định vị chính xác vừa hỗ trợ fallback.
+For structured documents, `sectionId` and `chunkIndex` are often more durable than raw character offsets. Storing both gives you exact positioning plus a structural fallback.
 
-### 5.2. ID ổn định
+### 5.2. Stable IDs
 
-Child ID nên được tạo từ các thành phần ổn định, ví dụ:
+Child IDs should be derived from deterministic components, for example:
 
 ~~~text
 tenant / parentDocumentId / version / sectionId / chunkIndex
 ~~~
 
-Không dùng vị trí ngẫu nhiên hoặc UUID mới mỗi lần ingest nếu muốn upsert idempotent. Khi nội dung hoặc chunking strategy thay đổi, version phải thay đổi để không ghi đè nhầm dữ liệu cũ.
+Do not generate random positions or fresh UUIDs on every ingestion if you want idempotent upserts. When content or chunking strategy changes, bump the version so older data is not overwritten mistakenly.
 
 ## 6. Indexing pipeline
 
-Quy trình ingest nên lưu parent trước, sau đó tạo child chunks và ghi vào vector store.
+The ingestion pipeline should persist the parent first, then create child chunks and write them to the vector store.
 
 ~~~text
 Source file
@@ -208,23 +208,23 @@ Persist parent content   Build sections
                       VectorStore
 ~~~
 
-Các bước:
+Steps:
 
-1. Đọc nguồn và tạo một representation chuẩn.
-2. Xác định parent ID và version.
-3. Lưu parent content hoặc section content vào ParentDocumentStore.
-4. Chia parent thành sections nếu tài liệu có cấu trúc.
-5. Chia section thành child chunks theo token/character budget.
-6. Ghi parent ID, version, tenant, section, index và offsets vào metadata.
-7. Gọi `VectorStore.add()` để tạo embedding cho child text.
-8. Xác minh số lượng child đã ghi và trạng thái version.
-9. Chỉ đánh dấu parent version là searchable khi parent và child index đã nhất quán.
+1. Read the source and produce a canonical representation.
+2. Determine parent ID and version.
+3. Save parent content or section content into `ParentDocumentStore`.
+4. Split the parent into sections if the document is structured.
+5. Split sections into child chunks according to token/character budgets.
+6. Record parent ID, version, tenant, section, index, and offsets in metadata.
+7. Call `VectorStore.add()` to embed child text.
+8. Verify the written child count and version status.
+9. Mark the parent version as searchable only once parent and child indexes are consistent.
 
-Lưu parent trước khi ghi child giúp tránh trường hợp search trả về child nhưng parent chưa tồn tại. Với pipeline bất đồng bộ, cần trạng thái ingestion và cơ chế retry để xử lý trường hợp một phần child ghi thành công.
+Saving the parent before writing children prevents searches from returning a child whose parent does not yet exist. For asynchronous pipelines, maintain ingestion state and retry handling for partial child-write failures.
 
-## 7. Ví dụ tạo child Document trong Spring AI
+## 7. Example: creating a child Document in Spring AI
 
-Spring AI dùng `Document` để chứa text và metadata. Ví dụ sau tạo một child chunk có pointer tới parent:
+Spring AI uses `Document` to hold text and metadata. The following example creates a child chunk carrying a pointer to its parent:
 
 ~~~java
 import java.util.Map;
@@ -262,21 +262,21 @@ public class ChildChunkFactory {
 }
 ~~~
 
-Đây là ví dụ dùng Spring AI 2.1.0, nơi `DocumentMetadata.CONTENT_REF` là metadata key chuẩn cho pointer tới nội dung ngoài vector store. Nếu dự án dùng phiên bản cũ hơn chưa có enum này, có thể dùng một key ứng dụng ổn định như `parentContentRef`.
+This example uses Spring AI 2.1.0, where `DocumentMetadata.CONTENT_REF` is the standard metadata key for pointing to content outside the vector store. If a project uses an older version without this enum, define a stable application key such as `parentContentRef`.
 
-Vì child có text thực, có thể ghi bằng:
+Because the child has actual text, it can be written using:
 
 ~~~java
 vectorStore.add(List.of(childDocument));
 ~~~
 
-`add()` dùng EmbeddingModel của store để tạo embedding từ child text. Pointer không được Spring AI tự resolve khi search; ứng dụng đọc metadata rồi gọi ParentDocumentStore hoặc ContentStore.
+`add()` uses the store's `EmbeddingModel` to generate embeddings from the child text. Spring AI does not automatically resolve the pointer on search; the application reads the metadata and calls `ParentDocumentStore` or `ContentStore`.
 
-Không dùng `upsert()` chỉ vì child có `CONTENT_REF`. Theo API hiện hành, `upsert()` dành cho trường hợp ứng dụng cung cấp sẵn embedding; một row không có text nhưng chỉ có pointer cũng cần upsert vì không có nội dung để `add()` embed.
+Do not use `upsert()` merely because the child carries `CONTENT_REF`. Per the current API, `upsert()` is intended for cases where the application supplies precomputed embeddings; a textless row carrying only a pointer also requires `upsert()` because there is no text content for `add()` to embed.
 
-## 8. Lưu parent content và version
+## 8. Storing parent content and versions
 
-Một abstraction nhỏ giúp ứng dụng không phụ thuộc trực tiếp vào loại storage:
+A lightweight abstraction decouples the application from storage details:
 
 ~~~java
 import java.util.Optional;
@@ -300,15 +300,15 @@ public record ParentDocument(
 ) {}
 ~~~
 
-Implementation có thể dùng JPA, JDBC hoặc object storage. Với nội dung lớn, record có thể chỉ chứa object key; khi fetch, repository tải file và trả về representation đã chuẩn hóa.
+Implementations can use JPA, JDBC, or object storage. For large payloads, the record may store only an object key; on fetch, the repository downloads the file and returns the normalized representation.
 
-Việc fetch phải kiểm tra đồng thời tenant, parent ID và version. Không chỉ tìm theo parent ID vì có thể tồn tại nhiều version hoặc cùng ID ở các tenant khác nhau.
+Fetches must verify tenant, parent ID, and version together. Never look up by parent ID alone, because multiple versions or identical IDs across different tenants may exist.
 
-## 9. Truy xuất child chunks bằng VectorStoreRetriever
+## 9. Retrieving child chunks with VectorStoreRetriever
 
-Tầng retrieval chỉ cần quyền đọc. Spring AI cung cấp `VectorStoreRetriever` để expose similarity search mà không cho service gọi add/delete.
+The retrieval layer needs read-only access. Spring AI provides `VectorStoreRetriever` to expose similarity search without allowing services to invoke add/delete operations.
 
-Ví dụ:
+Example:
 
 ~~~java
 SearchRequest request = SearchRequest.builder()
@@ -320,9 +320,9 @@ SearchRequest request = SearchRequest.builder()
 List<Document> childHits = vectorStoreRetriever.similaritySearch(request);
 ~~~
 
-TopK ở đây là số child candidate. Nó thường lớn hơn số parent cuối cùng vì nhiều child có thể thuộc cùng một parent. Giá trị 20 chỉ là ví dụ; cần hiệu chỉnh theo corpus, chunk size và latency.
+Here `topK` is the number of child candidates. It is typically larger than the final parent count because multiple children may belong to the same parent. The value 20 is illustrative only; tune it based on corpus, chunk size, and latency.
 
-Nếu hệ thống multi-tenant, thêm metadata filter lấy từ security context:
+In a multi-tenant system, attach a metadata filter derived from the security context:
 
 ~~~java
 import org.springframework.ai.vectorstore.filter.FilterExpressionBuilder;
@@ -338,13 +338,13 @@ SearchRequest request = SearchRequest.builder()
     .build();
 ~~~
 
-Không lấy tenant ID hoặc ACL scope trực tiếp từ query text. Filter của child search phải dùng đúng phạm vi quyền mà parent store sẽ áp dụng khi fetch nội dung.
+Never extract tenant ID or ACL scope directly from query text. The child search filter must enforce the exact same permission scope that the parent store checks when fetching content.
 
-## 10. Nhóm child hits theo parent
+## 10. Grouping child hits by parent
 
-Một query có thể trả về nhiều child thuộc cùng parent. Trước khi fetch parent, cần nhóm theo khóa gồm tenant, parent ID và version.
+A query can return multiple children from the same parent. Before fetching parents, group hits by a composite key of tenant, parent ID, and version.
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.util.ArrayList;
@@ -393,29 +393,29 @@ public class ParentHitGrouper {
 }
 ~~~
 
-Dùng `LinkedHashMap` giữ thứ tự parent xuất hiện lần đầu trong danh sách child hits. Nếu VectorStore trả về theo relevance order, parent có child hit xếp hạng cao sẽ được xét trước.
+Using `LinkedHashMap` preserves the order in which parents first appear in `childHits`. If `VectorStore` returns hits in relevance order, parents with higher-ranking child hits are processed first.
 
-Trong production, không nên âm thầm bỏ qua metadata thiếu. Hãy ghi metric hoặc structured log cho child thiếu parent ID/version vì đây là lỗi dữ liệu ingestion. Ví dụ trên bỏ qua để minh họa; hệ thống có thể chọn reject request hoặc đưa record vào dead-letter workflow.
+In production, never silently ignore missing metadata. Emit metrics or structured logs for children missing parent ID/version, as that indicates an ingestion data bug. The example skips them for illustration; a system may choose to reject the request or route records to a dead-letter workflow.
 
-## 11. Mở rộng context từ parent
+## 11. Expanding context from the parent
 
-Có nhiều cách mở rộng sau khi đã xác định parent:
+Once a parent is identified, there are several ways to expand context:
 
-### 11.1. Lấy toàn bộ parent
+### 11.1. Fetching the full parent
 
-Phù hợp khi parent là FAQ, policy ngắn hoặc một trang hướng dẫn có độ dài giới hạn.
+Fits well when the parent is an FAQ, short policy, or bounded guide page.
 
-Ưu điểm là đơn giản và giữ đủ nội dung. Nhược điểm là tốn token nếu parent dài, đồng thời có thể đưa vào prompt nhiều phần không liên quan.
+The advantage is simplicity and complete content retention. The drawback is token cost for long parents, plus potential injection of irrelevant sections into the prompt.
 
-### 11.2. Lấy section chứa child
+### 11.2. Fetching the section containing the child
 
-Nếu parent có cấu trúc chương/section, child metadata nên có sectionId. Sau khi group theo parent, lấy section chứa child hit.
+If the parent has chapter/section structure, child metadata should record `sectionId`. After grouping by parent, fetch the section containing the child hit.
 
-Cách này thường phù hợp với tài liệu kỹ thuật, quy trình, hợp đồng và chính sách. Nó giữ được tiêu đề và các đoạn cùng chủ đề mà không cần tải toàn bộ tài liệu.
+This approach usually fits technical docs, procedures, contracts, and policies. It preserves headings and topically aligned paragraphs without loading the entire document.
 
-### 11.3. Lấy cửa sổ lân cận
+### 11.3. Fetching a neighboring window
 
-Nếu tài liệu được đánh số chunk tuần tự, lấy child hit cùng một số chunk trước và sau:
+If chunks are numbered sequentially within a document, fetch the child hit plus a number of preceding and following chunks:
 
 ~~~text
 Chunk 08  ─┐
@@ -427,13 +427,13 @@ Chunk 12  ─┘
       Matched child
 ~~~
 
-Ví dụ lấy hai chunk trước và hai chunk sau. Số lượng lân cận là tham số cần đánh giá; ranh giới section có thể làm cửa sổ dừng sớm hơn để tránh trộn hai chủ đề.
+For example, take two chunks before and two chunks after. The neighbor count is a tunable parameter; section boundaries can terminate the window early to avoid mixing two topics.
 
-### 11.4. Hợp nhất nhiều cửa sổ
+### 11.4. Merging multiple windows
 
-Nếu một parent có nhiều child hits ở các vị trí khác nhau, tạo cửa sổ cho từng hit rồi hợp nhất các cửa sổ chồng lấn.
+If a parent has multiple child hits at different locations, build a window per hit and merge overlapping windows.
 
-Ví dụ:
+Example:
 
 ~~~text
 Parent document
@@ -441,26 +441,26 @@ Parent document
       [Window A]       [Window B]
        ^ hit 1          ^ hit 2
 
-Nếu hai cửa sổ chồng lấn:
+If the two windows overlap:
       [--------- merged window ---------]
 ~~~
 
-Không nên lấy min(start) đến max(end) một cách mù quáng. Nếu hai hit ở rất xa nhau, thao tác đó có thể đưa gần như toàn bộ parent vào context. Hãy giữ nhiều cửa sổ riêng hoặc chọn section liên quan trong giới hạn token budget.
+Never blindly take `min(start)` to `max(end)`. If two hits sit far apart, doing so pulls nearly the whole parent into context. Keep separate windows or select relevant sections within the token budget.
 
-### 11.5. Mở rộng theo nhiều tầng
+### 11.5. Multi-level expansion
 
-Với tài liệu rất dài:
+For very long documents:
 
-1. Retrieve child chunk.
-2. Fetch section cha.
-3. Nếu section vẫn thiếu định nghĩa hoặc điều kiện, fetch chapter hoặc appendix được tham chiếu.
-4. Dừng khi đủ bằng chứng hoặc đạt token budget.
+1. Retrieve the child chunk.
+2. Fetch the parent section.
+3. If the section still lacks referenced definitions or conditions, fetch the referenced chapter or appendix.
+4. Stop once sufficient evidence is gathered or the token budget is reached.
 
-Không cần mở rộng mọi kết quả lên toàn bộ parent. Có thể chọn mức mở rộng dựa trên độ dài parent, loại tài liệu và câu hỏi.
+You do not need to expand every result to the full parent. Expansion depth can depend on parent length, document type, and the question.
 
-## 12. Tách ContextExpander thành một thành phần riêng
+## 12. Extracting ContextExpander into a dedicated component
 
-Cách mở rộng phụ thuộc định dạng tài liệu. Nên đặt logic này trong một abstraction riêng:
+Expansion logic depends on document formatting. Encapsulate this logic behind a dedicated abstraction:
 
 ~~~java
 import java.util.List;
@@ -477,20 +477,20 @@ public interface ParentContextExpander {
 }
 ~~~
 
-Implementation có thể:
+Implementations can:
 
-- Tải section theo sectionId.
-- Dùng startChar/endChar để tạo cửa sổ.
-- Lấy các sibling chunk theo chunkIndex.
-- Hợp nhất cửa sổ chồng lấn.
-- Giới hạn số token và giữ tiêu đề/heading.
-- Trả về các source spans để tạo citation.
+- Load sections by `sectionId`.
+- Use `startChar`/`endChar` to build windows.
+- Fetch sibling chunks by `chunkIndex`.
+- Merge overlapping windows.
+- Enforce token budgets while preserving titles/headings.
+- Return source spans for citations.
 
-Không cần dùng một thuật toán duy nhất cho mọi corpus. Tài liệu pháp lý nên ưu tiên điều khoản và heading; tài liệu API nên ưu tiên endpoint cùng request/response; log hoặc transcript có thể mở rộng theo khoảng thời gian.
+You do not need one universal algorithm for every corpus. Legal documents should prioritize clauses and headings; API docs should prioritize endpoints with request/response payloads; logs or transcripts can expand by time intervals.
 
-## 13. Ví dụ ParentContextRetriever ở tầng ứng dụng
+## 13. Example: ParentContextRetriever in the application layer
 
-Ví dụ dưới đây ghép các thành phần: tìm child, nhóm theo parent, fetch đúng version và gọi expander.
+The example below wires the components together: finding children, grouping by parent, fetching the exact version, and invoking the expander.
 
 ~~~java
 import java.util.ArrayList;
@@ -626,15 +626,15 @@ public class ParentContextRetriever {
 }
 ~~~
 
-Đây là orchestration do ứng dụng định nghĩa. `ParentDocumentStore`, `ParentContextExpander`, `ParentKey` và `ParentContext` là kiểu của ứng dụng, không phải class có sẵn của Spring AI.
+This orchestration is application-defined. `ParentDocumentStore`, `ParentContextExpander`, `ParentKey`, and `ParentContext` are application types, not built-in Spring AI classes.
 
-Trong production, cần bổ sung giới hạn số parent, timeout cho parent fetch, xử lý parent version đã bị xóa, metric cho expansion và chính sách partial failure. Nếu một parent không tải được, không được âm thầm thay bằng nội dung của version mới hơn vì điều đó có thể làm lệch bằng chứng mà child hit đại diện.
+In production, add caps on parent counts, timeouts on parent fetches, handling for deleted parent versions, expansion metrics, and a partial-failure policy. If a parent fails to load, never silently substitute a newer version's content, as that can distort the evidence represented by the child hit.
 
-## 14. Dùng DocumentMetadata.CONTENT_REF
+## 14. Using DocumentMetadata.CONTENT_REF
 
-Spring AI 2.1.0 bổ sung `DocumentMetadata.CONTENT_REF`, một metadata key chuẩn để lưu pointer tới nội dung được giữ bên ngoài vector store.
+Spring AI 2.1.0 adds `DocumentMetadata.CONTENT_REF`, a standard metadata key for storing pointers to content kept outside the vector store.
 
-Một child chunk vẫn có text nên có thể được ghi bằng `VectorStore.add()`:
+A child chunk still carries text, so it can be written via `VectorStore.add()`:
 
 ~~~java
 Document child = Document.builder()
@@ -651,7 +651,7 @@ Document child = Document.builder()
 vectorStore.add(List.of(child));
 ~~~
 
-Sau similarity search, ứng dụng đọc pointer:
+After similarity search, the application reads the pointer:
 
 ~~~java
 List<Document> childHits =
@@ -669,34 +669,34 @@ for (Document hit : childHits) {
 }
 ~~~
 
-Điểm cần nhớ:
+Key points to remember:
 
-- `CONTENT_REF` chỉ là metadata pointer.
-- Spring AI không tự fetch hoặc validate nội dung được trỏ tới.
-- Ứng dụng chịu trách nhiệm resolve pointer.
-- Parent content có thể nằm trong database, S3-compatible storage hoặc content service.
-- Nếu child vẫn có text, dùng `add()` để Spring AI tạo embedding.
-- Nếu vector row không có text và chỉ trỏ tới media/content bên ngoài, cần cung cấp embedding bằng `upsert()` theo API và capability của store.
+- `CONTENT_REF` is solely a metadata pointer.
+- Spring AI does not automatically fetch or validate the referenced content.
+- The application is responsible for resolving the pointer.
+- Parent content may reside in a database, S3-compatible storage, or a content service.
+- If the child still has text, use `add()` so Spring AI generates its embedding.
+- If a vector row has no text and points solely to external media/content, supply the embedding via `upsert()` according to the store's API and capabilities.
 
-Với backend chỉ trả về các metadata field được khai báo trong index, phải bảo đảm pointer field được cấu hình để đọc lại. Tài liệu Spring AI nêu Redis là ví dụ cần khai báo `content_ref` trong metadata fields của store. Các provider khác cũng có thể có quy tắc metadata riêng.
+For backends that return only metadata fields declared in the index schema, ensure the pointer field is configured for retrieval. Spring AI documentation notes Redis as an example where `content_ref` must be declared in the store's metadata fields. Other providers may also impose metadata rules.
 
-Nếu dùng Spring AI trước 2.1.0, có thể định nghĩa custom metadata key như `parentContentRef`; không cần tự tạo enum framework.
+If using Spring AI prior to 2.1.0, define a custom metadata key such as `parentContentRef`; there is no need to recreate framework enums yourself.
 
-## 15. Xây dựng cửa sổ ngữ cảnh bằng offsets
+## 15. Building context windows with offsets
 
-Nếu ingestion lưu startChar/endChar trên child, expander có thể tìm vùng nội dung cần lấy trong parent.
+If ingestion stores `startChar`/`endChar` on each child, the expander can locate the exact spans to pull from the parent.
 
-Nguyên tắc:
+Principles:
 
-1. Lấy offset của tất cả child hits cùng parent.
-2. Mở rộng mỗi khoảng bằng một margin phù hợp.
-3. Giới hạn khoảng theo ranh giới section.
-4. Sắp xếp các khoảng theo vị trí trong parent.
-5. Hợp nhất các khoảng chồng lấn hoặc gần nhau.
-6. Chọn các khoảng theo relevance và token budget.
-7. Giữ title, heading và citation location.
+1. Extract offsets of all child hits belonging to the same parent.
+2. Expand each span by an appropriate margin.
+3. Clamp spans to section boundaries.
+4. Sort spans by position within the parent.
+5. Merge overlapping or adjacent spans.
+6. Select spans according to relevance and token budget.
+7. Preserve titles, headings, and citation locations.
 
-Ví dụ:
+Example:
 
 ~~~java
 public record TextWindow(int start, int end) {}
@@ -750,101 +750,101 @@ public List<TextWindow> mergeWindows(
 }
 ~~~
 
-Đây là thuật toán minh họa; production code cần validate offset, xử lý metadata thiếu và cắt theo section boundary. Nếu các window xa nhau, giữ chúng tách biệt để không kéo cả đoạn nội dung không liên quan vào context.
+This algorithm is illustrative; production code must validate offsets, handle missing metadata, and respect section boundaries. When windows sit far apart, keep them separate rather than pulling a massive irrelevant span into context.
 
-Margin không nên là một con số cố định cho mọi loại tài liệu. Có thể tính theo token budget, số câu, paragraph boundary hoặc cấu trúc heading.
+Margins should not be a fixed number across every document type. You can calculate them by token budget, sentence counts, paragraph boundaries, or heading structure.
 
-## 16. Chọn parent và xếp hạng kết quả
+## 16. Selecting parents and ranking results
 
-Một parent có thể có nhiều child hits. Có một số cách xếp hạng parent:
+A parent may have multiple child hits. Several ways exist to rank parents:
 
-- **Best child rank:** dùng vị trí của child tốt nhất trong parent.
-- **Best similarity:** dùng similarity tốt nhất nếu score được provider cung cấp và semantics rõ ràng.
-- **Aggregate score:** kết hợp một vài child score hoặc rank.
-- **Section coverage:** ưu tiên parent có nhiều section liên quan khi câu hỏi cần tổng hợp.
+- **Best child rank:** use the rank of the parent's highest-ranked child.
+- **Best similarity:** use the highest similarity if scores are provided and semantics are clear.
+- **Aggregate score:** combine several child scores or ranks.
+- **Section coverage:** prioritize parents with multiple matching sections when the question requires synthesis.
 
-Không nên cộng điểm của mọi child một cách máy móc. Parent có nhiều chunk hơn sẽ có nhiều cơ hội nhận điểm, kể cả khi chỉ có một phần nhỏ liên quan.
+Do not mechanically sum scores across all children. A parent with more chunks gets more opportunities to accumulate score, even if only a tiny slice is relevant.
 
-Một quy tắc dễ kiểm soát là giữ thứ tự parent theo child hit tốt nhất, sau đó giới hạn số parent và số context window cho mỗi parent. Nếu dùng aggregate score, cần benchmark để tránh ưu tiên tài liệu dài chỉ vì nó tạo ra nhiều chunk.
+An easy-to-control rule is ordering parents by their best child hit, then capping the number of parents and context windows per parent. If using aggregate scoring, benchmark carefully to avoid favoring long documents merely because they produce more chunks.
 
-Nếu vector store trả metadata distance, cần biết distance càng thấp hay similarity càng cao theo provider. Không so sánh score thô giữa các store hoặc metric khác nhau nếu chưa chuẩn hóa.
+If the vector store returns distance metadata, verify whether lower distance or higher similarity indicates a better match for that provider. Never compare raw scores across different stores or metrics without normalization.
 
-## 17. Deduplicate và tránh lặp nội dung
+## 17. Deduplication and avoiding repeated content
 
-Một parent có thể được truy xuất nhiều lần qua các child chunks khác nhau. Trước khi gửi context cho LLM:
+A parent can be retrieved multiple times via different child chunks. Before sending context to the LLM:
 
-- Nhóm theo tenant + parent ID + version.
-- Loại child trùng ID.
-- Hợp nhất các window chồng lấn.
-- Tránh thêm lại section đã được parent khác bao phủ.
-- Giữ nhiều vùng riêng nếu chúng chứa bằng chứng khác nhau.
-- Ghi nguồn và vị trí của từng vùng để citation.
+- Group by tenant + parent ID + version.
+- Deduplicate child IDs.
+- Merge overlapping windows.
+- Avoid re-adding sections already covered by another parent.
+- Retain distinct regions if they contain separate evidence.
+- Record sources and positions of each region for citations.
 
-Không loại toàn bộ các child hits khác nhau chỉ vì chúng cùng parent. Hai đoạn trong một policy có thể trả lời hai phần khác nhau của câu hỏi.
+Do not discard distinct child hits simply because they share a parent. Two passages inside one policy can answer two separate parts of the question.
 
-## 18. Bảo mật và authorization khi fetch parent
+## 18. Security and authorization when fetching parents
 
-Vector search filter là bước đầu, không phải ranh giới bảo mật duy nhất. Sau khi có child hits, ứng dụng phải kiểm tra quyền trước khi tải parent content.
+Vector search filters are the first line of defense, not the sole security boundary. After receiving child hits, the application must verify permissions before loading parent content.
 
-Các nguyên tắc:
+Principles:
 
-1. Lấy tenant và principal từ security context đã xác thực.
-2. Áp dụng tenant/ACL filter trong child search.
-3. Fetch parent bằng tenant + parent ID + version.
-4. ParentDocumentStore phải kiểm tra ACL độc lập.
-5. Nếu dùng content_ref là URL hoặc object key, chỉ cho phép bucket/prefix hoặc host đã được cấu hình.
-6. Không fetch arbitrary URL do metadata không tin cậy cung cấp.
-7. Không log nội dung parent hoặc pointer nhạy cảm.
-8. Citation endpoint cũng phải kiểm tra quyền trước khi trả nguồn.
+1. Obtain tenant and principal from the authenticated security context.
+2. Apply tenant/ACL filters during child search.
+3. Fetch parents by tenant + parent ID + version.
+4. `ParentDocumentStore` must verify ACLs independently.
+5. If `content_ref` is a URL or object key, allow only configured buckets/prefixes or hosts.
+6. Never fetch arbitrary URLs supplied by untrusted metadata.
+7. Never log sensitive parent contents or pointers.
+8. Citation endpoints must also check permissions before returning sources.
 
-Nếu child có quyền truy cập nhưng parent đã đổi ACL, parent fetch phải từ chối. Không dùng metadata từ vector store như nguồn xác thực cuối cùng vì ACL có thể thay đổi sau lần ingest.
+If a child appears accessible yet the parent's ACL has since changed, parent fetch must deny access. Never treat vector-store metadata as the final authorization authority because ACLs can change after ingestion.
 
-## 19. Versioning và nhất quán giữa parent với child
+## 19. Versioning and consistency between parent and child
 
-Parent và child phải thuộc cùng một version. Nếu parent content thay đổi nhưng vector index vẫn giữ child cũ, hệ thống có thể trả đoạn cũ rồi mở rộng sang parent mới, tạo context mâu thuẫn.
+Parents and children must belong to the same version. If parent content changes while the vector index still holds stale children, the system could match an old passage and expand into a newer parent, producing contradictory context.
 
-Một quy trình cập nhật an toàn:
+A safe update workflow:
 
-1. Tạo parent version mới.
-2. Lưu parent content bất biến theo version.
-3. Tạo child chunks từ đúng representation đó.
-4. Ghi child metadata chứa parentVersion.
-5. Ghi vector cho version mới.
-6. Xác minh số child và truy vấn mẫu.
-7. Đổi active version trong document catalog.
-8. Khi reader đã chuyển sang version mới, retire child và parent version cũ theo retention policy.
+1. Create a new parent version.
+2. Store immutable parent content keyed by version.
+3. Generate child chunks from that exact representation.
+4. Write child metadata containing `parentVersion`.
+5. Index vectors for the new version.
+6. Verify child counts and run sample queries.
+7. Flip the active version in the document catalog.
+8. Once readers have switched to the new version, retire old child and parent versions per retention policy.
 
-Có thể dùng outbox hoặc job state để đảm bảo parent persistence và vector indexing được retry. Không đánh dấu version active trước khi parent và child đã sẵn sàng.
+You can use an outbox or job state to ensure parent persistence and vector indexing are retried reliably. Never mark a version active before both parent and child data are ready.
 
-Nếu cần rollback, giữ version cũ trong thời gian được quy định. Không cập nhật nội dung tại cùng parent ID mà không có version nếu child index có thể vẫn tham chiếu dữ liệu cũ.
+If rollback is required, retain old versions for a defined retention period. Never overwrite content under the same parent ID without versioning if the child index may still reference earlier data.
 
-## 20. Xử lý parent lớn và token budget
+## 20. Handling large parents and token budgets
 
-Context expansion có thể làm tăng đáng kể lượng token đưa vào LLM. Cần đặt giới hạn ở nhiều cấp:
+Context expansion can sharply increase the tokens sent to the LLM. Enforce limits at multiple levels:
 
-- Số child candidate.
-- Số parent tối đa.
-- Số section hoặc window trên mỗi parent.
-- Token budget cho một parent.
-- Tổng token budget cho toàn bộ context.
-- Số citation tối đa.
+- Number of child candidates.
+- Maximum number of parents.
+- Number of sections or windows per parent.
+- Token budget per parent.
+- Total token budget across the entire context.
+- Maximum number of citations.
 
-Ví dụ một request có budget 8.000 token cho retrieved context. Có thể phân bổ:
+Suppose a request has an 8,000-token budget for retrieved context. It can be allocated as:
 
-| Thành phần | Budget minh họa |
+| Component | Illustrative Budget |
 |---|---:|
-| Parent/section quan trọng nhất | 3.000 |
-| Parent thứ hai | 2.000 |
-| Các window bổ sung | 2.000 |
-| Tiêu đề, citation và metadata hiển thị | 1.000 |
+| Top-ranked parent/section | 3,000 |
+| Second parent | 2,000 |
+| Additional windows | 2,000 |
+| Titles, citations, and display metadata | 1,000 |
 
-Đây chỉ là cách phân bổ minh họa. Budget thực tế phụ thuộc context window của chat model, độ dài câu hỏi, system prompt và phần token dành cho câu trả lời.
+This allocation is purely illustrative. Real budgets depend on the chat model's context window, question length, system prompt, and output token reservation.
 
-Nếu parent quá lớn, chia thành section trước khi fetch hoặc dùng một bước retrieval thứ hai để tìm section liên quan trong parent. Không cắt chuỗi tùy ý làm mất heading hoặc câu điều kiện.
+If a parent is too large, split it into sections before fetching or run a second retrieval pass to locate relevant sections inside the parent. Never truncate strings arbitrarily in ways that sever headings or conditional clauses.
 
-## 21. Kết hợp parent expansion với RAG
+## 21. Integrating parent expansion with RAG
 
-Sau khi tạo ParentContext, tầng RAG nên giữ nguồn và vị trí của bằng chứng:
+After assembling `ParentContext`, the RAG layer should preserve evidence sources and locations:
 
 ~~~text
 User question
@@ -871,181 +871,181 @@ ChatModel
 Answer + citations
 ~~~
 
-Ví dụ format context:
+Example context formatting:
 
 ~~~text
 [Source: policy-042, version 7, Section 2.1]
-...nội dung section mở rộng...
+...expanded section content...
 
 [Matched child: chunk 12, chars 1840-2260]
-...đoạn trực tiếp khớp câu hỏi...
+...passage directly matching the question...
 
 [Source: runbook-018, version 3, Section 4]
-...nội dung section mở rộng...
+...expanded section content...
 ~~~
 
-Nên giữ matched child và expanded context riêng trong DTO. Khi câu trả lời cần trích dẫn, ứng dụng có thể chỉ ra đoạn trực tiếp khớp và phần ngữ cảnh được mở rộng. Không gắn toàn bộ parent vào citation của một child nếu không thể xác định chính xác nguồn bằng chứng.
+Keep matched children and expanded context separate in your DTO. When an answer requires citations, the application can point to both the directly matched passage and the expanded context. Avoid attributing an entire parent to a single child's citation if the exact evidence span cannot be identified.
 
-## 22. Khi nào cần truy xuất lại trong parent?
+## 22. When is re-retrieval inside a parent needed?
 
-Có thể có parent chứa nhiều section nhưng child search chỉ tìm được một đoạn. Nếu câu hỏi có nhiều phần, một lượt parent expansion có thể chưa đủ.
+A parent may contain many sections while child search matched only one passage. If a question has multiple parts, a single parent expansion pass might not be enough.
 
-Một chiến lược hai bước:
+A two-step strategy:
 
-1. Child retrieval tìm parent và section ban đầu.
-2. Dùng câu hỏi hoặc sub-question tìm kiếm trong nội dung parent đã xác định để lấy thêm section liên quan.
+1. Child retrieval locates the initial parent and section.
+2. Search within that identified parent's content using the question or sub-questions to find additional relevant sections.
 
-Cần giới hạn truy vấn bước hai trong tập parent đã được xác thực. Không mở rộng thành một vector search toàn corpus lần nữa nếu không có lý do, vì điều đó có thể đưa vào context nhiều parent không liên quan.
+Constrain the second-step query to the already-verified parent set. Do not fall back to another corpus-wide vector search without reason, as that can pull unrelated parents into context.
 
-Với câu hỏi tổng hợp, có thể tách thành các sub-question rồi retrieve child riêng cho từng phần. Sau đó hợp nhất parent sections và deduplicate.
+For synthesis questions, split into sub-questions and retrieve children separately for each part. Then merge parent sections and deduplicate.
 
-## 23. Hiệu năng và caching
+## 23. Performance and caching
 
-Parent fetch có thể là một round trip riêng sau vector search. Một số biện pháp:
+Parent fetching can introduce an extra network round-trip after vector search. Mitigations include:
 
-- Batch fetch nhiều parent IDs thay vì gọi repository tuần tự từng ID.
-- Cache parent theo tenant + ID + version.
-- Cache section theo section ID và version.
-- Chỉ tải content khi parent có ít nhất một child hit hợp lệ.
-- Dùng object storage range read nếu định dạng và layout cho phép.
-- Giới hạn concurrency khi fetch nhiều parent.
-- Đo riêng child search latency và parent expansion latency.
+- Batch-fetch multiple parent IDs instead of calling the repository sequentially per ID.
+- Cache parents by tenant + ID + version.
+- Cache sections by section ID and version.
+- Load content only when a parent has at least one valid child hit.
+- Use object storage range reads when format and layout permit.
+- Bound concurrency when fetching multiple parents.
+- Measure child search latency and parent expansion latency separately.
 
-Cache key phải chứa tenant và version. Cache chỉ theo parent ID có thể trả nội dung của tenant hoặc version khác nếu ID không global unique.
+Cache keys must include tenant and version. Caching solely by parent ID risks serving content from another tenant or version if IDs are not globally unique.
 
-Không cache parent content vô thời hạn khi ACL có thể thay đổi. Có thể dùng TTL ngắn, invalidation theo version hoặc policy version.
+Never cache parent content indefinitely when ACLs can change. Use short TTLs or invalidation keyed by version or policy version.
 
-## 24. Đánh giá chất lượng parent expansion
+## 24. Evaluating parent expansion quality
 
-Đánh giá cả hai tầng:
+Evaluate both layers:
 
 ### 24.1. Child retrieval
 
-- Recall@k: có tìm được chunk chứa bằng chứng không?
-- MRR: chunk liên quan đầu tiên xuất hiện ở vị trí nào?
-- nDCG@k: ranking child có ưu tiên bằng chứng quan trọng không?
+- Recall@k: does search find chunks containing evidence?
+- MRR: at what rank does the first relevant chunk appear?
+- nDCG@k: does child ranking prioritize key evidence?
 
 ### 24.2. Parent expansion
 
-- Parent recall: parent chứa bằng chứng có được tải không?
-- Context precision: bao nhiêu phần context mở rộng thực sự liên quan?
-- Context coverage: điều kiện/ngoại lệ cần thiết có nằm trong context không?
-- Duplicate ratio: có nhiều vùng lặp không?
-- Token expansion ratio: context cuối dài gấp bao nhiêu lần child hits?
-- Parent fetch latency: thời gian tải parent/section.
-- Missing-parent rate: child trỏ tới parent không còn tồn tại.
+- Parent recall: are parents containing evidence loaded?
+- Context precision: how much of the expanded context is actually relevant?
+- Context coverage: are necessary conditions/exceptions present in context?
+- Duplicate ratio: are there many repeated regions?
+- Token expansion ratio: how many times longer is final context than the child hits?
+- Parent fetch latency: time spent loading parents/sections.
+- Missing-parent rate: rate of children pointing to nonexistent parents.
 
 ### 24.3. End-to-end RAG
 
 - Answer groundedness.
 - Citation correctness.
-- Completeness của câu trả lời.
-- Tỷ lệ hallucination do thiếu ngữ cảnh.
-- Latency tổng.
+- Answer completeness.
+- Hallucination rate caused by missing context.
+- Overall latency.
 - Token cost.
 
-Một cấu hình có thể cải thiện context coverage nhưng làm token cost tăng mạnh. Cần so sánh child-only, full-parent và section/window expansion trên cùng bộ câu hỏi có nhãn.
+A configuration might improve context coverage while spiking token costs. Compare child-only, full-parent, and section/window expansion on the same labeled question set.
 
-## 25. Những lỗi thường gặp
+## 25. Common pitfalls
 
-### 25.1. Child chunk không có parent ID
+### 25.1. Child chunk missing parent ID
 
-Search trả về child nhưng ứng dụng không biết tải tài liệu cha nào. Bắt buộc ghi parent ID/version vào metadata khi ingest.
+Search returns a child, yet the application does not know which parent document to load. Always record parent ID and version in metadata at ingestion.
 
-### 25.2. Parent ID có nhưng parent store không có nội dung
+### 25.2. Parent ID exists, but parent store has no content
 
-Có thể parent chưa được lưu, bị xóa sớm hoặc ingestion thất bại một phần. Kiểm tra trạng thái version và retry job.
+The parent may not have been persisted yet, was deleted prematurely, or ingestion partially failed. Check version status and retry jobs.
 
-### 25.3. Parent content đã đổi version
+### 25.3. Parent content changed version
 
-Child thuộc version cũ nhưng parent fetch lấy bản mới. Lưu parentVersion và fetch đúng version bất biến.
+The child belongs to an old version while parent fetch loads the latest version. Store `parentVersion` and fetch the matching immutable version.
 
-### 25.4. Lấy toàn bộ parent quá lớn
+### 25.4. Loading oversized full parents
 
-Context vượt budget và làm loãng bằng chứng. Mở rộng theo section, window hoặc hierarchical retrieval.
+Context exceeds budget and dilutes evidence. Expand by section, window, or hierarchical retrieval.
 
-### 25.5. Gộp hai hit xa nhau thành một window khổng lồ
+### 25.5. Merging two distant hits into one giant window
 
-Dùng nhiều window riêng và hợp nhất khi chồng lấn; đặt giới hạn token cho mỗi parent.
+Use separate windows and merge only when overlapping; cap tokens per parent.
 
-### 25.6. Chỉ deduplicate theo parent ID
+### 25.6. Deduplicating solely by parent ID
 
-Có thể làm mất hai đoạn bằng chứng khác nhau trong cùng tài liệu. Deduplicate theo child ID/window và chỉ group parent để fetch.
+This can discard two distinct pieces of evidence inside the same document. Deduplicate by child ID/window and group by parent only for fetching.
 
-### 25.7. Tin content_ref mà không kiểm tra quyền
+### 25.7. Trusting content_ref without authorization checks
 
-Pointer có thể trỏ tới dữ liệu ngoài tenant hoặc URL không an toàn. Resolve qua repository/service có authorization và allowlist.
+Pointers could reference data outside the tenant or unsafe URLs. Resolve through an authorized repository/service with an allowlist.
 
-### 25.8. Dùng filter của child search nhưng bỏ qua khi fetch parent
+### 25.8. Filtering child search while skipping checks during parent fetch
 
-Có thể trả nội dung mà user không được phép xem. Parent store phải kiểm tra quyền độc lập.
+This can expose content the user is not allowed to see. The parent store must enforce permissions independently.
 
-### 25.9. Coi CONTENT_REF là tính năng tự fetch của Spring AI
+### 25.9. Assuming CONTENT_REF triggers automatic fetching in Spring AI
 
-Spring AI lưu pointer dưới dạng metadata nhưng không tự đọc nội dung đích. Ứng dụng phải tự triển khai resolver.
+Spring AI stores the pointer as metadata without automatically reading the target content. Applications must implement their own resolver.
 
-### 25.10. Không có chiến lược khi parent fetch lỗi
+### 25.10. Lacking a failure policy when parent fetch fails
 
-Không nên thay parent version hoặc bỏ qua lỗi mà không ghi nhận. Có thể bỏ parent đó khỏi context và ghi metric, hoặc trả lỗi retrieval tùy yêu cầu nghiệp vụ.
+Never substitute another parent version or swallow errors silently. Either omit that parent from context and record a metric, or return a retrieval error depending on business rules.
 
-## 26. Runbook triển khai
+## 26. Implementation runbook
 
-1. Xác định parent unit: whole document, chapter hay section.
-2. Chọn child chunking strategy theo cấu trúc và embedding model.
-3. Thiết kế stable parent ID, version và child ID.
-4. Lưu parent content trong ParentDocumentStore.
-5. Ghi parent ID/version, tenant, section, chunk index và offsets vào child metadata.
-6. Ghi child bằng VectorStore.add().
-7. Chạy similarity search và xác minh child metadata được trả về.
-8. Nhóm hits theo tenant + parent ID + version.
-9. Fetch parent/section đúng version và kiểm tra ACL.
-10. Mở rộng bằng section hoặc context windows.
-11. Hợp nhất window chồng lấn và giữ các vùng độc lập.
-12. Áp dụng token budget và citation markers.
-13. Benchmark child-only, full-parent và window expansion.
-14. Kiểm thử version update, delete, partial failure và parent missing.
-15. Theo dõi parent fetch latency, missing-parent rate, token expansion và citation quality.
+1. Choose the parent unit: whole document, chapter, or section.
+2. Choose a child chunking strategy suited to document structure and embedding model.
+3. Design deterministic parent IDs, versions, and child IDs.
+4. Persist parent content in `ParentDocumentStore`.
+5. Store parent ID/version, tenant, section, chunk index, and offsets in child metadata.
+6. Write children via `VectorStore.add()`.
+7. Run similarity search and verify child metadata is returned.
+8. Group hits by tenant + parent ID + version.
+9. Fetch the matching parent/section version and verify ACLs.
+10. Expand using sections or context windows.
+11. Merge overlapping windows while keeping distant regions separate.
+12. Enforce token budgets and add citation markers.
+13. Benchmark child-only, full-parent, and window expansion.
+14. Test version updates, deletions, partial failures, and missing parents.
+15. Monitor parent fetch latency, missing-parent rate, token expansion, and citation quality.
 
-## 27. Checklist production
+## 27. Production checklist
 
-- [ ] Đã xác định parent là whole document, chapter hay section.
-- [ ] Mỗi child có parentDocumentId và parentVersion ổn định.
-- [ ] Có tenant/ACL metadata trên child.
-- [ ] Có sectionId, chunkIndex hoặc offsets để mở rộng chính xác.
-- [ ] Offset được tính trên representation chuẩn hóa và có quy ước rõ.
-- [ ] Parent content được lưu trước khi child trở thành searchable.
-- [ ] Child chunks được ghi với ID ổn định để retry idempotent.
-- [ ] VectorStore trả lại đủ metadata cần thiết để resolve parent.
-- [ ] Nếu dùng CONTENT_REF, ứng dụng có resolver riêng.
-- [ ] Parent fetch kiểm tra tenant, ACL, ID và version.
-- [ ] Pointer tới object storage được giới hạn theo allowlist.
-- [ ] Child search dùng topK phù hợp và filter từ security context.
-- [ ] Nhiều child cùng parent được group trước khi fetch.
-- [ ] Các child evidence khác nhau không bị loại chỉ vì chung parent.
-- [ ] Parent lớn được mở rộng theo section/window thay vì luôn tải toàn bộ.
-- [ ] Window chồng lấn được merge và window xa nhau giữ riêng.
-- [ ] Context có token budget và citation/source markers.
-- [ ] Có xử lý parent missing, version mismatch và partial failure.
-- [ ] Update parent có quy trình versioning và switch active version.
-- [ ] Có cache key chứa tenant và version nếu caching parent.
-- [ ] Đã đo parent recall, context precision, token expansion và latency.
-- [ ] Đã kiểm thử quyền truy cập ở cả vector search và parent fetch.
+- [ ] Defined parent granularity as whole document, chapter, or section.
+- [ ] Every child carries stable `parentDocumentId` and `parentVersion`.
+- [ ] Tenant/ACL metadata is present on every child.
+- [ ] `sectionId`, `chunkIndex`, or offsets are stored for accurate expansion.
+- [ ] Offsets are computed on a normalized representation with a clear convention.
+- [ ] Parent content is persisted before children become searchable.
+- [ ] Child chunks are written with deterministic IDs for idempotent retries.
+- [ ] `VectorStore` returns all metadata needed to resolve parents.
+- [ ] If using `CONTENT_REF`, the application provides its own resolver.
+- [ ] Parent fetch verifies tenant, ACL, ID, and version.
+- [ ] Object storage pointers are restricted via an allowlist.
+- [ ] Child search uses an appropriate `topK` and security-context filters.
+- [ ] Multiple children of the same parent are grouped before fetching.
+- [ ] Distinct child evidence is not dropped merely for sharing a parent.
+- [ ] Large parents expand by section/window instead of loading full documents unconditionally.
+- [ ] Overlapping windows merge while distant windows remain separate.
+- [ ] Context enforces token budgets and citation/source markers.
+- [ ] Missing parents, version mismatches, and partial failures are handled.
+- [ ] Parent updates follow a versioned workflow and atomic active-version switch.
+- [ ] Parent caches include tenant and version in cache keys.
+- [ ] Parent recall, context precision, token expansion, and latency are measured.
+- [ ] Access controls are tested on both vector search and parent fetch.
 
-## 28. Ghi nhớ
+## 28. Takeaways
 
-- Child chunk nhỏ giúp embedding tập trung vào một ý; parent context bổ sung điều kiện, định nghĩa và quan hệ xung quanh.
-- Spring AI cung cấp VectorStoreRetriever/SearchRequest cho child similarity search; parent lookup và expansion là orchestration ở tầng ứng dụng.
-- Lưu parent ID, version, tenant và section/chunk position trong metadata của child.
-- Spring AI 2.1.0 có DocumentMetadata.CONTENT_REF để lưu pointer tới nội dung bên ngoài; framework không tự resolve pointer.
-- Child có text thực có thể dùng VectorStore.add(); chỉ dùng upsert khi ứng dụng cung cấp embedding hoặc row không có text để embed.
-- Nhóm child hits theo tenant + parent ID + version trước khi fetch.
-- Chọn full parent, section hoặc neighboring window theo độ dài và cấu trúc tài liệu.
-- Hợp nhất window chồng lấn nhưng không gộp các hit xa nhau thành một context quá lớn.
-- Parent fetch phải kiểm tra ACL và version độc lập với filter của vector search.
-- Giữ matched child, expanded context và citation location để câu trả lời có thể truy vết.
-- Đánh giá cả child recall, parent/context coverage, token cost và end-to-end answer quality.
+- Small child chunks help embeddings focus on one idea; parent context restores surrounding conditions, definitions, and relationships.
+- Spring AI provides `VectorStoreRetriever`/`SearchRequest` for child similarity search; parent lookup and expansion are application-layer orchestration.
+- Store parent ID, version, tenant, and section/chunk position in child metadata.
+- Spring AI 2.1.0 includes `DocumentMetadata.CONTENT_REF` for pointers to external content; the framework does not resolve pointers automatically.
+- Children with actual text can use `VectorStore.add()`; use `upsert()` only when supplying embeddings manually or when rows lack text to embed.
+- Group child hits by tenant + parent ID + version before fetching.
+- Choose full parent, section, or neighboring windows based on document length and structure.
+- Merge overlapping windows, but never combine distant hits into one oversized block.
+- Parent fetches must verify ACLs and versions independently of vector search filters.
+- Preserve matched children, expanded context, and citation locations so answers remain traceable.
+- Evaluate child recall, parent/context coverage, token cost, and end-to-end answer quality.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI Reference – Vector Databases](https://docs.spring.io/spring-ai/reference/api/vectordbs.html)
 - [Spring AI Reference – Vector Store API](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/rag/vector-store/index.html)
@@ -1053,5 +1053,4 @@ Không nên thay parent version hoặc bỏ qua lỗi mà không ghi nhận. Có
 - [Spring AI Reference – Metadata Filters](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/rag/vector-store/filters.html)
 - [Spring AI Reference – Retrieval Augmented Generation](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html)
 
-Các API, metadata field và filter capabilities có thể khác theo phiên bản Spring AI và provider VectorStore. Hãy kiểm tra BOM cùng backend implementation của dự án, đặc biệt khả năng lưu/trả metadata và hỗ trợ filter, trước khi triển khai parent expansion trên dữ liệu production.
-
+APIs, metadata fields, and filter capabilities may vary by Spring AI version and `VectorStore` provider. Verify your project's BOM and backend implementation—especially metadata storage/retrieval support and filter capabilities—before deploying parent expansion on production data.

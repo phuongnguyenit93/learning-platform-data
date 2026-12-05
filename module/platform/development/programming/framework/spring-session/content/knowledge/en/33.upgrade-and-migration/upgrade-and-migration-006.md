@@ -1,26 +1,26 @@
-# Đổi repository cơ bản, có chỉ mục hoặc chuyển kho lưu trữ
+# Switching Basic Repositories, Indexed Repositories, or Storage Backends
 
-Spring Session tách API HttpSession khỏi nơi lưu dữ liệu bằng SessionRepository. Nhờ abstraction này, ứng dụng có thể thay implementation lưu session mà controller và service vẫn làm việc với HttpSession. Tuy nhiên, thay repository không phải lúc nào cũng chỉ là đổi một dependency hoặc một property. Repository cơ bản, repository có chỉ mục và các backend Redis/JDBC có thể khác nhau về khả năng tra cứu, cấu trúc key/bảng, serializer, TTL, event và cách lưu attributes.
+Spring Session separates the `HttpSession` API from where data is stored via `SessionRepository`. Thanks to this abstraction, an application can swap the session storage implementation while controllers and services continue working with `HttpSession`. However, changing repositories is not always just swapping a dependency or property. Basic repositories, indexed repositories, and Redis/JDBC backends can differ in lookup capabilities, key/table structures, serializers, TTLs, events, and how attributes are stored.
 
-Khi nâng cấp hoặc di chuyển, cần phân biệt hai thay đổi:
+When upgrading or migrating, distinguish between two types of changes:
 
-- **Đổi khả năng repository:** ví dụ từ SessionRepository cơ bản sang FindByIndexNameSessionRepository để tra cứu session theo principal.
-- **Đổi kho lưu trữ:** ví dụ từ Redis sang JDBC hoặc ngược lại. Đây là thay đổi backend và thường kéo theo chuyển đổi dữ liệu, schema, serializer, expiration và vận hành.
+- **Changing repository capabilities:** for example, moving from a basic `SessionRepository` to `FindByIndexNameSessionRepository` to look up sessions by principal.
+- **Changing the storage backend:** for example, moving from Redis to JDBC or vice versa. This is a backend change and usually entails migrating data, schemas, serializers, expiration, and operations.
 
-Một session ID đang nằm trong cookie chỉ là định danh. Dữ liệu session và index nằm trong repository. Nếu đổi sang một kho mới chưa có record tương ứng, request mang cookie cũ sẽ không tìm thấy session và người dùng cần đăng nhập lại hoặc được chuyển dữ liệu bằng một quy trình migration có kiểm soát.
+A session ID carried in a cookie is merely an identifier. Session data and indexes live in the repository. If you switch to a new store that does not yet hold the corresponding records, requests carrying old cookies will not find the session and users will need to log in again or have their data migrated via a controlled migration workflow.
 
-## 1. Hiểu các abstraction của Spring Session
+## 1. Understanding Spring Session Abstractions
 
-Các API chính:
+Core APIs:
 
-- Session mô tả một phiên, gồm ID, creation time, last accessed time, max inactive interval và attributes.
-- SessionRepository cung cấp createSession, save, findById và deleteById.
-- FindByIndexNameSessionRepository mở rộng repository để tra cứu các session theo một index name và index value, thường dùng principal name.
-- Các implementation cụ thể lưu session trong Redis, JDBC hoặc một kho do ứng dụng tự xây dựng.
+- `Session` represents a session, including ID, creation time, last accessed time, max inactive interval, and attributes.
+- `SessionRepository` provides `createSession`, `save`, `findById`, and `deleteById`.
+- `FindByIndexNameSessionRepository` extends the repository to look up sessions by an index name and index value, typically the principal name.
+- Concrete implementations store sessions in Redis, JDBC, or an application-built store.
 
-SessionRepository phù hợp khi ứng dụng chỉ cần làm việc với session ID đã biết. FindByIndexNameSessionRepository hữu ích khi cần tìm tất cả session gắn với một principal, ví dụ trang quản lý thiết bị đăng nhập hoặc giới hạn số phiên đồng thời.
+`SessionRepository` is sufficient when the application only needs to work with a known session ID. `FindByIndexNameSessionRepository` is useful when you need to find all sessions tied to a principal, such as a logged-in devices management page or concurrent session limits.
 
-Sơ đồ quan hệ:
+Relationship diagram:
 
 ~~~mermaid
 classDiagram
@@ -41,43 +41,43 @@ classDiagram
     FindByIndexNameSessionRepository <|.. JdbcRepository
 ~~~
 
-Sơ đồ chỉ thể hiện quan hệ khái niệm. Tên class, package, generic type và việc implementation cụ thể hỗ trợ interface nào phụ thuộc phiên bản Spring Session đang dùng. Hãy kiểm tra API của dependency dự án trước khi đổi kiểu bean hoặc import.
+The diagram illustrates conceptual relationships only. Class names, packages, generic types, and which interfaces a concrete implementation supports depend on the Spring Session version in use. Check your project dependency's API before changing bean types or imports.
 
-## 2. Repository cơ bản và repository có chỉ mục khác nhau ở đâu?
+## 2. How Do Basic and Indexed Repositories Differ?
 
-Repository cơ bản biết cách lưu và tìm session bằng ID. Nó không nhất thiết cung cấp khả năng truy vấn ngược từ principal sang các session ID.
+A basic repository knows how to store and look up a session by ID. It does not necessarily support reverse querying from a principal to session IDs.
 
-Repository có chỉ mục duy trì thêm thông tin tra cứu, ví dụ principal name được ánh xạ đến các session. Nhờ vậy, ứng dụng có thể tìm session của một người dùng mà không cần biết trước ID của từng session.
+An indexed repository maintains additional lookup metadata, such as mapping principal names to sessions. This enables the application to find a user's sessions without knowing each session ID in advance.
 
-| Nhu cầu | Repository cơ bản | Repository có chỉ mục |
+| Need | Basic Repository | Indexed Repository |
 | --- | --- | --- |
-| Tải session từ cookie/session ID | Có | Có |
-| Lưu và cập nhật attributes | Có | Có |
-| Xóa session theo ID | Có | Có |
-| Tìm tất cả session theo principal | Không được bảo đảm | Có qua index API |
-| Quản lý nhiều thiết bị đăng nhập | Cần tự xây thêm dữ liệu | Có thể dùng principal index |
-| Giới hạn số session của người dùng | Cần tự tra cứu | Có thể tra cứu qua index rồi áp dụng chính sách |
+| Load session from cookie/session ID | Yes | Yes |
+| Save and update attributes | Yes | Yes |
+| Delete session by ID | Yes | Yes |
+| Find all sessions by principal | Not guaranteed | Yes via index API |
+| Manage multiple logged-in devices | Must build extra data yourself | Can use principal index |
+| Limit user's session count | Must track lookups yourself | Can look up via index and apply policy |
 
-Index không thay thế session record. Nó là dữ liệu phụ trợ để tìm session. Nếu index thiếu hoặc stale, thao tác findById vẫn có thể hoạt động trong khi tìm theo principal cho kết quả không đầy đủ hoặc chứa ID không còn hợp lệ.
+An index does not replace the session record. It is auxiliary metadata for locating sessions. If an index is missing or stale, `findById` may still work while principal lookups return incomplete results or stale IDs.
 
-Không dùng một repository có index chỉ vì tên implementation có chữ Indexed. Hãy xác định chức năng thực tế mà ứng dụng cần, loại index được hỗ trợ và chi phí duy trì index.
+Do not choose an indexed repository merely because its implementation name includes `Indexed`. Identify the actual functionality the application requires, the supported index types, and the cost of maintaining indexes.
 
-## 3. Khi nào cần chuyển sang repository có chỉ mục?
+## 3. When Should You Switch to an Indexed Repository?
 
-Các trường hợp phổ biến:
+Common use cases:
 
-- Hiển thị danh sách thiết bị hoặc phiên đang đăng nhập của người dùng.
-- Đăng xuất một phiên cụ thể từ trang quản lý tài khoản.
-- Đăng xuất tất cả thiết bị sau khi đổi mật khẩu hoặc phát hiện credential bị lộ.
-- Giới hạn số session đồng thời cho một principal.
-- Thu hồi session theo người dùng khi tài khoản bị khóa.
-- Giám sát số session đang hoạt động theo principal.
+- Displaying a user's active devices or sessions list.
+- Signing out a specific session from an account management page.
+- Signing out all devices after a password change or suspected credential compromise.
+- Limiting concurrent sessions per principal.
+- Revoking a user's sessions when an account is locked.
+- Monitoring active session counts per principal.
 
-Nếu ứng dụng chỉ nhận session ID từ cookie và tải đúng session đó, repository cơ bản có thể đủ. Index làm tăng chi phí lưu và cập nhật metadata, do đó không nên thêm chỉ mục nếu không có use case cần truy vấn ngược.
+If the application only receives a session ID from a cookie and loads that session, a basic repository may suffice. Indexes increase storage and metadata update costs, so avoid adding indexes if there is no reverse-lookup use case.
 
-## 4. API tra cứu theo principal
+## 4. Principal Lookup API
 
-Spring Session định nghĩa tên index chuẩn cho principal:
+Spring Session defines a standard index name for principals:
 
 ~~~java
 import java.util.Map;
@@ -101,307 +101,307 @@ class ActiveSessionQuery {
 }
 ~~~
 
-Đoạn code minh họa kiểu API. Generic type và khả năng inject bean phụ thuộc repository implementation/version. Nếu ứng dụng chỉ inject SessionRepository, không thể gọi phương thức principal lookup một cách an toàn bằng cách ép kiểu tùy tiện.
+This snippet illustrates the API shape. Generic types and bean injection behavior depend on the repository implementation/version. If the application only injects `SessionRepository`, you cannot safely call principal lookup methods through arbitrary casting.
 
-Giá trị principalName phải được lấy từ danh tính đã xác thực và được chuẩn hóa nhất quán. Không nhận một username tùy ý từ request rồi trả về danh sách session của người đó nếu người gọi không có quyền quản trị tương ứng.
+The `principalName` value must come from an authenticated identity and be consistently normalized. Never accept an arbitrary username from a request and return that user's sessions unless the caller holds the corresponding administrative privilege.
 
-Tra cứu principal index cũng không tự động xác minh quyền trên từng session. Trước khi thu hồi hoặc hiển thị thông tin, ứng dụng cần kiểm tra quyền và phạm vi tenant.
+Principal index lookup also does not automatically verify permissions on each session. Before revoking or displaying details, the application must check authorization and tenant scope.
 
-## 5. Principal index được tạo và duy trì như thế nào?
+## 5. How Is the Principal Index Created and Maintained?
 
-Repository có index cần biết principal name của session. Trong ứng dụng Spring Security, principal thường nằm trong SecurityContext được lưu trong session. Spring Session có cơ chế tích hợp để trích xuất principal name từ session theo implementation và cấu hình.
+An indexed repository needs to know the session's principal name. In Spring Security applications, the principal usually lives in the `SecurityContext` stored inside the session. Spring Session provides built-in mechanisms to extract the principal name from the session depending on the implementation and configuration.
 
-Các yếu tố cần đồng bộ:
+Factors to keep consistent:
 
-- Principal name phải ổn định qua các lần đăng nhập.
-- Cách chuẩn hóa chữ hoa/thường phải nhất quán.
-- Nếu username có thể trùng giữa tenant, cần định danh principal không nhập nhằng, ví dụ subject ID toàn cục hoặc giá trị có tenant scope.
-- Thay đổi principal name hoặc cách resolver trích principal cần có kế hoạch cập nhật index.
-- Logout, expiration và delete phải dọn index phụ trợ theo implementation.
+- The principal name must remain stable across logins.
+- Case normalization must be consistent.
+- If usernames can collide across tenants, use an unambiguous principal identifier such as a global subject ID or a tenant-scoped value.
+- Changing the principal name or how the resolver extracts the principal requires a plan to update indexes.
+- Logout, expiration, and deletion must clean up auxiliary indexes per the implementation.
 
-Không tự lưu principal index bằng một attribute tùy ý rồi giả định repository sẽ lập chỉ mục. Dùng cơ chế index mà implementation hỗ trợ và kiểm tra tài liệu của đúng phiên bản.
+Do not store a principal index manually via an arbitrary attribute assuming the repository will index it. Use the indexing mechanism supported by the implementation and check the documentation for your exact version.
 
-## 6. Chuyển từ repository cơ bản sang repository có chỉ mục
+## 6. Moving from a Basic Repository to an Indexed Repository
 
-Đây là thay đổi khả năng tra cứu, nhưng dữ liệu hiện có không nhất thiết tự động có index mới. Cần trả lời:
+This is a lookup capability upgrade, yet existing data does not necessarily receive the new index automatically. Answer these questions:
 
-1. Repository cũ và mới có cùng định dạng session record không?
-2. Các session hiện hữu có principal metadata cần thiết không?
-3. Index có được tạo khi session được save tiếp theo hay cần backfill?
-4. Có API công khai để rebuild index không?
-5. Nếu không thể xác định principal của session cũ, chính sách là giữ session nhưng không tra cứu được, hay yêu cầu đăng nhập lại?
+1. Do the old and new repositories share the same session record format?
+2. Do existing sessions contain the necessary principal metadata?
+3. Is the index created on the next session save, or is a backfill needed?
+4. Is there a public API to rebuild indexes?
+5. If an old session's principal cannot be determined, is the policy to keep the session unindexed or require re-login?
 
-Không giả định việc đổi bean từ basic sang indexed sẽ tự quét toàn bộ session cũ và dựng index. Một số implementation chỉ cập nhật index khi session được lưu hoặc khi có sự kiện tương ứng. Các session không hoạt động có thể không bao giờ được backfill trước khi hết hạn.
+Do not assume switching the bean from basic to indexed will automatically scan all existing sessions and build indexes. Some implementations update indexes only when a session is saved or when corresponding events occur. Idle sessions may never be backfilled before expiring.
 
-### Chiến lược chuyển đổi
+### Transition Strategies
 
-| Chiến lược | Cách làm | Khi phù hợp |
+| Strategy | Approach | When Appropriate |
 | --- | --- | --- |
-| Chờ session mới | Deploy repository có index; index được tạo khi session được cập nhật hoặc tạo mới | Chấp nhận index chưa đầy đủ trong giai đoạn chuyển tiếp |
-| Re-authentication | Xóa/để hết hạn session cũ, người dùng đăng nhập lại để tạo session mới có index | Ưu tiên đơn giản và tính đúng đắn |
-| Backfill có kiểm soát | Dùng migration job đọc session cũ, xác định principal rồi tạo index | Có cách đọc dữ liệu được hỗ trợ và cần giữ session |
-| Dual-write tạm thời | Ghi cả cấu trúc cũ và mới theo một giao thức rõ ràng | Chỉ khi cần giảm downtime và có cơ chế nhất quán, đối soát |
+| Wait for new sessions | Deploy indexed repository; indexes are created as sessions are updated or created | Incomplete indexes during transition are acceptable |
+| Re-authentication | Delete/expire old sessions; users log in again to create indexed sessions | Simplicity and correctness take priority |
+| Controlled backfill | Run a migration job that reads old sessions, identifies principals, and creates indexes | Supported data reading exists and sessions must be preserved |
+| Temporary dual-write | Write both old and new structures under an explicit protocol | Only when minimizing downtime with consistency and reconciliation checks |
 
-Không viết trực tiếp key index nội bộ nếu không có hợp đồng được hỗ trợ. Key layout có thể thay đổi theo phiên bản. Nếu không có API backfill an toàn, lựa chọn re-authentication thường ít rủi ro hơn so với tự dựng index bằng cách ghi key thủ công.
+Do not write internal index keys directly without a supported contract. Key layouts can change between versions. Without a safe backfill API, re-authentication is usually less risky than manually crafting index keys.
 
-## 7. Chuyển giữa Redis repository cơ bản và indexed repository
+## 7. Switching Between Basic and Indexed Redis Repositories
 
-Spring Session Redis có các implementation với khả năng khác nhau. Trong các phiên bản hỗ trợ, repository cơ bản tập trung vào session ID; indexed repository bổ sung principal index và khả năng tra cứu theo principal.
+Spring Session Redis provides implementations with different capabilities. In supported versions, the basic repository focuses on session IDs; the indexed repository adds principal indexes and principal lookups.
 
-Trước khi đổi:
+Before switching:
 
-- Kiểm tra class implementation và interface mà nó triển khai.
-- Xác nhận namespace Redis.
-- Kiểm tra serializer và cấu trúc session hash.
-- Kiểm tra key phụ trợ, TTL và expiration handling.
-- Xác nhận cách principal được trích xuất và index được cập nhật.
-- Đọc migration note của phiên bản Spring Session đang nâng cấp.
+- Check the implementation class and the interfaces it implements.
+- Confirm the Redis namespace.
+- Check the serializer and session hash structure.
+- Check auxiliary keys, TTL, and expiration handling.
+- Confirm how the principal is extracted and how indexes are updated.
+- Read the migration notes of the Spring Session version you are upgrading to.
 
-Không giả định hai implementation dùng chung toàn bộ key schema chỉ vì cùng lưu ở Redis. Nếu schema tương thích theo tài liệu phiên bản, vẫn cần test trên bản sao dữ liệu thực tế. Nếu không có cam kết tương thích, hãy coi đó là một thay đổi storage format.
+Do not assume two implementations share the entire key schema just because both store data in Redis. Even if the schema is compatible per version documentation, test against a copy of realistic data. Without a compatibility guarantee, treat it as a storage format change.
 
-Ví dụ cấu hình Redis repository thường được quản lý qua Spring Boot auto-configuration hoặc annotation cấu hình của Spring Session. Chọn đúng một đường cấu hình và kiểm tra repository thực tế được inject vào SessionRepositoryFilter. Không tạo hai SessionRepositoryFilter hoặc hai repository bean cùng cạnh tranh xử lý request.
+Redis repository configuration is typically managed via Spring Boot auto-configuration or Spring Session configuration annotations. Choose a single configuration path and inspect the actual repository injected into `SessionRepositoryFilter`. Never create two `SessionRepositoryFilter` beans or two competing repository beans handling requests.
 
-## 8. Chuyển giữa JDBC repository cơ bản và indexed repository
+## 8. Switching Between Basic and Indexed JDBC Repositories
 
-JDBC repository sử dụng schema bảng để lưu metadata và attributes. Repository có index có thể cần thêm cột, index SQL hoặc cấu trúc phụ trợ để tra cứu principal. Chi tiết schema thay đổi theo phiên bản.
+The JDBC repository uses a table schema to store metadata and attributes. An indexed repository may require extra columns, SQL indexes, or auxiliary structures for principal lookups. Schema details vary by version.
 
-Trước khi migration:
+Before migrating:
 
-- Lấy schema mẫu từ đúng phiên bản Spring Session đang dùng.
-- So sánh schema hiện tại với schema đích.
-- Xác định migration SQL cần thiết và thứ tự deploy.
-- Kiểm tra index database có phù hợp query pattern không.
-- Kiểm tra dữ liệu session cũ có thể gắn principal hay không.
-- Dùng Flyway/Liquibase hoặc quy trình migration có kiểm soát.
+- Obtain the sample schema from the exact Spring Session version in use.
+- Compare the current schema with the target schema.
+- Determine the required SQL migrations and deployment order.
+- Verify database indexes match query patterns.
+- Check whether existing session data can be linked to principals.
+- Use Flyway/Liquibase or a controlled migration workflow.
 
-Không sửa bảng Spring Session bằng cách thêm cột tùy ý rồi kỳ vọng repository tự dùng nó. Dùng schema được hỗ trợ và migration theo tài liệu phiên bản. Chạy migration trước khi deploy code mới nếu code mới yêu cầu schema mới; tránh để node cũ ghi vào schema mà nó không hiểu.
+Do not alter Spring Session tables by adding arbitrary columns expecting the repository to use them automatically. Use the supported schema and migrate per version documentation. Run schema migrations before deploying new code if the new code requires the new schema; avoid letting old nodes write to a schema they do not understand.
 
-## 9. Khi nào chuyển cả kho lưu trữ?
+## 9. When Should You Switch the Entire Storage Backend?
 
-Các tình huống:
+Scenarios:
 
-- Redis sang JDBC để dùng database quan hệ hiện có.
-- JDBC sang Redis để giảm độ trễ hoặc tách tải session khỏi database nghiệp vụ.
-- Redis cluster này sang cluster khác hoặc sang managed Redis.
-- Database/schema cũ sang database/schema mới.
-- Custom repository sang implementation Spring Session chuẩn.
+- Redis to JDBC to leverage an existing relational database.
+- JDBC to Redis to lower latency or offload session traffic from the business database.
+- One Redis cluster to another cluster or managed Redis.
+- Old database/schema to a new database/schema.
+- Custom repository to a standard Spring Session implementation.
 
-Đổi backend có nhiều khác biệt hơn đổi capability:
+Changing backends involves more differences than changing capabilities:
 
-| Thành phần | Cần kiểm tra |
+| Component | What to Verify |
 | --- | --- |
-| Session ID | ID có được giữ nguyên hoặc ánh xạ sang ID mới? |
-| Attributes | Serializer và kiểu dữ liệu có tương thích? |
-| Metadata | creationTime, lastAccessedTime, maxInactiveInterval có được giữ? |
-| Expiration | TTL và idle timeout có giữ đúng thời điểm hết hạn? |
-| Principal index | Index có được tái tạo và cập nhật? |
-| Events | SessionCreated/Deleted/Expired có hành vi tương ứng? |
-| Cookie/header | Resolver có tiếp tục đọc đúng ID? |
-| SecurityContext | Phiên bản class và cách serialize có tương thích? |
-| Cleanup | Job dọn session hết hạn có được cấu hình lại? |
-| HA | Backup, replication, failover và monitoring có tương đương? |
+| Session ID | Are IDs preserved or mapped to new IDs? |
+| Attributes | Are serializers and data types compatible? |
+| Metadata | Are `creationTime`, `lastAccessedTime`, and `maxInactiveInterval` preserved? |
+| Expiration | Do TTL and idle timeout preserve exact expiration timestamps? |
+| Principal index | Are indexes recreated and updated? |
+| Events | Do SessionCreated/Deleted/Expired behave equivalently? |
+| Cookie/header | Does the resolver continue reading the right ID? |
+| SecurityContext | Are class versions and serialization compatible? |
+| Cleanup | Are expired-session cleanup jobs reconfigured? |
+| HA | Are backup, replication, failover, and monitoring equivalent? |
 
-Nếu các điểm trên không được xác minh, không coi việc đổi connection string là một migration hoàn chỉnh.
+If the items above are unverified, do not consider changing a connection string a complete migration.
 
-## 10. Vì sao không nên mặc định session record có thể copy nguyên dạng?
+## 10. Why You Should Not Assume Session Records Can Be Copied As-Is
 
-Redis và JDBC có cách biểu diễn dữ liệu khác nhau. Redis repository có thể lưu session trong hash và key phụ trợ; JDBC repository có thể chia metadata và attributes thành nhiều hàng. Serializer cũng có thể khác.
+Redis and JDBC represent data differently. A Redis repository may store sessions in hashes and auxiliary keys; a JDBC repository may split metadata and attributes across multiple rows. Serializers can also differ.
 
-Ngay cả khi cả hai backend đều lưu cùng tên attribute:
+Even when both backends store the same attribute names:
 
-- Byte serialization có thể khác.
-- Class name hoặc package có thể đã đổi.
-- Một backend có thể lưu metadata ở cột riêng, backend khác lưu trong hash.
-- Principal index có thể không tồn tại ở nguồn.
-- TTL có thể được biểu diễn bằng expiration của key hoặc thời điểm trong metadata.
-- Event và cleanup có thể phụ thuộc cơ chế riêng.
+- Byte serialization may differ.
+- Class names or packages may have changed.
+- One backend may store metadata in dedicated columns while the other stores it in a hash.
+- Principal indexes may not exist at the source.
+- TTL may be represented via key expiration or timestamps in metadata.
+- Events and cleanup may rely on separate mechanisms.
 
-Không copy trực tiếp Redis dump sang bảng JDBC hoặc ngược lại. Cần migration tool hiểu schema nguồn và đích, hoặc chọn cutover yêu cầu người dùng xác thực lại.
+Never copy a Redis dump directly into JDBC tables or vice versa. You need a migration tool that understands both source and target schemas, or a cutover requiring users to re-authenticate.
 
-## 11. Lựa chọn cutover: giữ session hay yêu cầu đăng nhập lại?
+## 11. Cutover Choice: Preserve Sessions or Require Re-Login?
 
-Với nhiều ứng dụng, session có vòng đời ngắn và có thể tạo lại bằng login. Khi đó, cutover rõ ràng và an toàn thường là:
+For many applications, sessions are short-lived and easily recreated via login. In such cases, a clean and safe cutover is usually:
 
-1. Thông báo maintenance hoặc triển khai trong cửa sổ phù hợp.
-2. Dừng hoặc drain request ghi session vào repository cũ.
-3. Chuyển toàn bộ instance sang repository mới cùng lúc hoặc qua một cơ chế rollout tương thích.
-4. Dùng namespace/schema mới để tránh đọc nhầm dữ liệu cũ.
-5. Xóa cookie/định danh cũ nếu cần, hoặc để request cũ nhận session miss.
-6. Yêu cầu xác thực lại.
-7. Theo dõi login success, session creation và repository error.
+1. Announce maintenance or deploy within an appropriate window.
+2. Stop or drain requests writing sessions to the old repository.
+3. Switch all instances to the new repository together or via a compatible rollout mechanism.
+4. Use a new namespace/schema to avoid misreading old data.
+5. Clear old cookies/identifiers if needed, or let old requests hit a session miss.
+6. Require re-authentication.
+7. Monitor login success, session creation, and repository errors.
 
-Ưu điểm là không cần chuyển đổi serialized attributes hay principal index cũ. Nhược điểm là người dùng phải đăng nhập lại và các workflow tạm trong session có thể mất. Dữ liệu nghiệp vụ quan trọng không nên chỉ tồn tại trong session.
+The advantage is avoiding conversion of old serialized attributes or principal indexes. The drawback is that users must log in again and temporary in-session workflows may be lost. Critical business data should never exist solely in the session.
 
-Nếu phải giữ session, cần kế hoạch migration dữ liệu có kiểm soát, xác định TTL còn lại, principal, attributes, index và rollback. Không reset toàn bộ timeout về thời lượng mới trong lúc copy; làm vậy có thể kéo dài session vượt thời hạn bảo mật ban đầu.
+If sessions must be preserved, you need a controlled data migration plan covering remaining TTL, principals, attributes, indexes, and rollback. Never reset the entire timeout to a full duration while copying; doing so can extend sessions beyond their original security lifetime.
 
-## 12. Migration có thời gian chuyển tiếp
+## 12. Migration with a Transition Period
 
-Khi không thể yêu cầu tất cả người dùng đăng nhập lại cùng lúc, có thể thiết kế read-through migration:
+When you cannot require all users to log in again at once, a read-through migration can be designed:
 
-1. Request mang session ID được tìm trong repository mới.
-2. Nếu không có, migration layer có thể tìm trong repository cũ.
-3. Nếu tìm thấy và dữ liệu được xác minh tương thích, chuyển session sang repository mới.
-4. Lưu session mới với TTL còn lại, không khởi động lại idle timeout tùy tiện.
-5. Chỉ xóa bản cũ sau khi bản mới đã được ghi và kiểm tra thành công.
+1. Requests carrying a session ID look up the session in the new repository.
+2. If absent, the migration layer can check the old repository.
+3. If found and verified compatible, migrate the session to the new repository.
+4. Save the new session with the remaining TTL rather than resetting the idle timeout arbitrarily.
+5. Delete the old record only after the new record is written and verified.
 
-Đây là kiến trúc migration tùy chỉnh, không phải hành vi mặc định của Spring Session. Phải giải quyết:
+This is a custom migration architecture, not default Spring Session behavior. You must handle:
 
-- Hai request đồng thời cùng migrate một ID.
-- Logout/delete ở kho cũ trong lúc migrate.
-- Session cũ hết hạn giữa read và write.
-- Ghi mới thành công nhưng xóa cũ thất bại.
-- Ghi mới thất bại nhưng ID cookie vẫn được trả về.
-- Một node chạy phiên bản mới, node khác vẫn dùng repository cũ.
-- Rollback khi một phần session đã chuyển.
+- Two concurrent requests migrating the same ID.
+- Logout/deletion in the old store during migration.
+- The old session expiring between read and write.
+- New write succeeding while old delete fails.
+- New write failing while the cookie ID is still returned.
+- One node running the new version while another still uses the old repository.
+- Rollback when part of the sessions has already migrated.
 
-Nếu triển khai read-through, dùng migration marker/version, thao tác idempotent và cơ chế khóa hoặc compare-and-set phù hợp. Tránh dual-write không có transaction phân tán: hai backend có thể lệch trạng thái nếu một write thành công còn write kia thất bại.
+If implementing read-through, use migration markers/versions, idempotent operations, and appropriate locking or compare-and-set. Avoid dual-writes without distributed transactions: the two backends can drift if one write succeeds while the other fails.
 
-## 13. Bảo toàn TTL và thời hạn session
+## 13. Preserving TTL and Session Expiration
 
-Session có idle timeout; repository có thể lưu lastAccessedTime và maxInactiveInterval. Khi migrate, cần tính thời gian còn lại:
+Sessions have an idle timeout; repositories can store `lastAccessedTime` and `maxInactiveInterval`. When migrating, calculate the remaining lifetime:
 
 \[
 remaining = maxInactiveInterval - (now - lastAccessedTime)
 \]
 
-Nếu remaining nhỏ hơn hoặc bằng 0, session đã hết hạn và không nên được migrate thành phiên mới có thời hạn đầy đủ.
+If `remaining` is less than or equal to 0, the session has already expired and must not be migrated as a fresh session with a full lifetime.
 
-Ví dụ:
+For example:
 
-- maxInactiveInterval: 30 phút.
-- lastAccessedTime: 12 phút trước.
-- Thời gian còn lại: khoảng 18 phút.
+- `maxInactiveInterval`: 30 minutes.
+- `lastAccessedTime`: 12 minutes ago.
+- Remaining time: approximately 18 minutes.
 
-Nếu migration ghi session đích với timeout 30 phút tính từ lúc copy, session được kéo dài thêm 12 phút so với chính sách ban đầu. Đây là lỗi có thể mở rộng cửa sổ sử dụng credential.
+If migration writes the target session with a 30-minute timeout starting at copy time, the session is extended by 12 minutes beyond the original policy. This bug can widen the credential exposure window.
 
-Tính toán cần dùng clock nhất quán và xử lý độ lệch đồng hồ giữa instance. Với migration offline, dừng ghi hoặc chụp snapshot nhất quán giúp tránh thời gian truy cập thay đổi trong lúc tính TTL.
+Calculations must use consistent clocks and account for clock skew between instances. For offline migrations, halting writes or taking a consistent snapshot prevents access timestamps from shifting while calculating TTLs.
 
-## 14. Giữ nguyên session ID hay phát ID mới?
+## 14. Keep the Same Session ID or Issue a New ID?
 
-Giữ session ID có thể giúp browser tiếp tục gửi cookie hiện tại, nhưng chỉ an toàn khi:
+Keeping the session ID allows browsers to continue sending the existing cookie, but is only safe when:
 
-- Dữ liệu đích được chuyển đúng và đầy đủ.
-- ID vẫn duy nhất trong namespace đích.
-- Không có nguy cơ session fixation hoặc ID bị lộ.
-- Các node cũ/mới không diễn giải ID theo kho khác nhau.
+- Target data is migrated accurately and completely.
+- The ID remains unique in the target namespace.
+- There is no risk of session fixation or ID exposure.
+- Old and new nodes do not interpret the ID against different stores.
 
-Phát ID mới có thể giảm rủi ro khi đổi security boundary hoặc định dạng lưu trữ. Tuy nhiên, cần phát cookie mới, ánh xạ request và đảm bảo ID cũ bị thu hồi.
+Issuing a new ID can reduce risk when changing security boundaries or storage formats. However, you must issue a new cookie, map requests, and ensure the old ID is revoked.
 
-Trong Spring Security, đăng nhập thường có session fixation protection để đổi session ID sau authentication. Migration giữa repository không tự thay thế cơ chế này. Không tự tái sử dụng ID cũ nếu yêu cầu bảo mật hoặc chính sách session fixation yêu cầu rotate.
+In Spring Security, login typically applies session fixation protection to rotate the session ID after authentication. Migrating between repositories does not replace this mechanism. Never reuse an old ID if security requirements or session fixation policies require rotation.
 
-## 15. Cấu hình repository và resolver phải thay đổi nhất quán
+## 15. Repository and Resolver Configurations Must Change Consistently
 
-Các instance trong cùng một cụm phải đồng nhất:
+All instances in a cluster must agree on:
 
 - Repository implementation.
 - Backend endpoint/database/schema.
-- Redis namespace hoặc JDBC table/schema.
-- Serializer và classpath.
-- FlushMode/SaveMode nếu backend hỗ trợ.
+- Redis namespace or JDBC table/schema.
+- Serializer and classpath.
+- `FlushMode`/`SaveMode` if supported by the backend.
 - Session timeout.
-- HttpSessionIdResolver và cookie/header name.
+- `HttpSessionIdResolver` and cookie/header name.
 - Principal index resolver.
 - Expiration/cleanup configuration.
 
-Không deploy một node dùng Redis repository mới và node khác dùng JDBC repository cũ nếu cả hai cùng nhận request với một cookie mà không có routing/migration layer được thiết kế rõ. Request có thể đến node bất kỳ và một node sẽ không tìm thấy session.
+Never deploy one node using a new Redis repository and another node using an old JDBC repository if both receive requests with the same cookie without an explicitly designed routing/migration layer. Requests can hit any node and one node will fail to find the session.
 
-Nếu rolling deployment buộc chạy song song hai phiên bản, cần giữ khả năng tương thích dữ liệu hoặc tách traffic/namespace rõ ràng. Không dựa vào sticky session để che giấu schema mismatch.
+If rolling deployment forces two versions to run in parallel, maintain data compatibility or isolate traffic/namespaces cleanly. Do not rely on sticky sessions to mask schema mismatches.
 
-## 16. Kiểm thử trước và sau migration
+## 16. Testing Before and After Migration
 
-Một migration test cần dùng dữ liệu đại diện:
+A migration test must use representative data:
 
-| Kịch bản | Điều cần xác nhận |
+| Scenario | What to Verify |
 | --- | --- |
-| Session cơ bản | ID và attributes được đọc lại đúng |
-| Session có SecurityContext | Principal và authentication state được xử lý đúng |
-| Session có nhiều attributes | Serializer tương thích |
-| Session gần hết hạn | TTL còn lại không bị kéo dài |
-| Session đã hết hạn | Không được migrate thành phiên hợp lệ |
-| Principal index | Tra cứu theo principal trả đủ session mong đợi |
-| Logout | Delete ở kho mới không để session cũ tiếp tục được dùng |
-| Hai request đồng thời | Không tạo hai bản migration mâu thuẫn |
-| Redis/JDBC outage | Không trả session giả hoặc fail-open |
-| Rollback | Phiên bản cũ có thể đọc dữ liệu mới hoặc có kế hoạch invalidation |
-| Cookie/header | Client tiếp tục dùng đúng resolver hoặc nhận định danh mới |
-| Expiration event | Event/cleanup hoạt động theo implementation mới |
+| Basic session | ID and attributes are read back accurately |
+| Session with `SecurityContext` | Principal and authentication state are handled properly |
+| Session with many attributes | Serializers are compatible |
+| Session near expiration | Remaining TTL is not extended |
+| Expired session | Not migrated into a valid session |
+| Principal index | Lookup by principal returns all expected sessions |
+| Logout | Deletion in the new store prevents old sessions from continuing to work |
+| Two concurrent requests | Do not produce two conflicting migrations |
+| Redis/JDBC outage | Does not return a synthetic session or fail-open |
+| Rollback | Old version can read new data or an invalidation plan is in place |
+| Cookie/header | Clients continue using the right resolver or receive the new identifier |
+| Expiration event | Events/cleanup work per the new implementation |
 
-Chạy test trên Redis/JDBC thật hoặc Testcontainers. Mock repository không xác nhận schema SQL, TTL Redis, index key, serialization và transaction behavior.
+Run tests against real Redis/JDBC or Testcontainers. Mock repositories do not verify SQL schemas, Redis TTLs, index keys, serialization, or transaction behavior.
 
-## 17. Kế hoạch triển khai an toàn
+## 17. Safe Deployment Plan
 
-Một kế hoạch migration nên có các giai đoạn:
+A migration plan should include these phases:
 
-### Giai đoạn 1: Khảo sát
+### Phase 1: Assessment
 
-- Xác định repository hiện tại và interface đang dùng.
-- Đếm session hoạt động, kích thước attributes và TTL.
-- Xác định use case cần principal index.
-- Kiểm tra serializer, schema, namespace và event behavior.
-- Chọn cutover yêu cầu login lại hay giữ session.
+- Identify the current repository and interface in use.
+- Measure active session counts, attribute sizes, and TTLs.
+- Identify use cases requiring a principal index.
+- Inspect serializers, schemas, namespaces, and event behavior.
+- Decide between a cutover requiring re-login or preserving sessions.
 
-### Giai đoạn 2: Chuẩn bị đích
+### Phase 2: Target Preparation
 
-- Tạo Redis/database/schema đích.
-- Thiết lập ACL, TLS, backup và monitoring.
-- Áp dụng schema migration nếu dùng JDBC.
-- Cấu hình namespace, timeout, serializer và index.
-- Chạy contract/integration tests trên repository đích.
+- Provision the target Redis/database/schema.
+- Set up ACLs, TLS, backups, and monitoring.
+- Apply schema migrations if using JDBC.
+- Configure namespaces, timeouts, serializers, and indexes.
+- Run contract/integration tests against the target repository.
 
-### Giai đoạn 3: Chuyển đổi
+### Phase 3: Cutover
 
-- Drain request hoặc bật migration layer đã kiểm thử.
-- Chuyển cấu hình tất cả instance theo kế hoạch.
-- Kiểm tra health, session lookup, save/delete và principal index.
-- Theo dõi login failures, session misses, repository latency và errors.
+- Drain requests or enable the tested migration layer.
+- Switch configurations across all instances according to plan.
+- Verify health, session lookups, saves/deletes, and principal indexes.
+- Monitor login failures, session misses, repository latency, and errors.
 
-### Giai đoạn 4: Xác nhận và dọn kho cũ
+### Phase 4: Verification and Old Store Cleanup
 
-- Xác nhận không còn node ghi vào kho cũ.
-- Đối chiếu số session/index nếu có migration dữ liệu.
-- Giữ backup theo retention và bảo vệ dữ liệu cũ.
-- Chỉ xóa kho cũ sau thời gian rollback đã thống nhất.
+- Confirm no nodes are still writing to the old store.
+- Reconcile session/index counts if data migration was performed.
+- Retain backups per retention policy and protect old data.
+- Delete the old store only after the agreed rollback window expires.
 
-## 18. Rollback cần tính đến dữ liệu đã ghi ở kho mới
+## 18. Rollback Must Account for Data Written to the New Store
 
-Rollback code không tự đưa dữ liệu từ repository mới về repository cũ. Nếu người dùng đã đăng nhập hoặc cập nhật session trong kho mới, phiên bản cũ có thể không nhìn thấy những thay đổi đó.
+Rolling back code does not automatically move data from the new repository back to the old repository. If users logged in or updated sessions in the new store, the old version may not see those changes.
 
-Các lựa chọn:
+Options:
 
-- Nếu cutover đã invalidated session, rollback cũng yêu cầu người dùng đăng nhập lại.
-- Nếu dùng read-through migration, giữ bản cũ cho đến khi hết cửa sổ rollback và có quy trình reconcile.
-- Nếu hai định dạng không tương thích, không bật node cũ đọc dữ liệu mới.
-- Không xóa kho mới trước khi xác nhận rollback không còn cần dữ liệu đó.
+- If the cutover already invalidated sessions, rollback will also require users to log in again.
+- If using read-through migration, keep the old record until the rollback window ends and have a reconciliation procedure.
+- If the two formats are incompatible, do not let old nodes read new data.
+- Do not delete the new store before confirming rollback no longer needs that data.
 
-Định nghĩa trước điều kiện rollback, thời gian giữ kho cũ, cách xử lý session được tạo sau cutover và việc logout trong cửa sổ chuyển đổi.
+Define rollback conditions, old store retention periods, handling of post-cutover sessions, and logout behavior during the transition window upfront.
 
-## 19. Những lỗi thường gặp
+## 19. Common Errors
 
-| Biểu hiện | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution Direction |
 | --- | --- | --- |
-| API tìm session theo principal trả rỗng | Repository cơ bản không hỗ trợ index hoặc session cũ chưa được index | Dùng indexed repository và backfill/re-auth theo kế hoạch |
-| findById vẫn hoạt động nhưng findByPrincipalName thiếu session | Index chưa được tạo hoặc stale | Kiểm tra principal resolver và index lifecycle |
-| Sau đổi repository người dùng bị logout | Kho mới chưa có session ID cũ | Migration dữ liệu hoặc cutover yêu cầu đăng nhập lại |
-| Session lỗi deserialize | Serializer/classpath không tương thích | Chuyển đổi DTO hoặc invalidation có kế hoạch |
-| Session được kéo dài sau migration | TTL được reset thay vì giữ thời gian còn lại | Tính remaining lifetime từ lastAccessedTime |
-| Logout ở repository mới nhưng phiên cũ vẫn còn | Dual-write/delete không đồng bộ | Thu hồi ở cả hai nơi hoặc dùng migration marker/tombstone |
-| Một số node đọc được, node khác không | Cấu hình repository/namespace/schema khác nhau | Đồng bộ cấu hình trước khi mở traffic |
-| JDBC query principal chậm | Thiếu index SQL hoặc query không phù hợp | Kiểm tra schema/index và query plan |
-| Principal index nhầm tenant | Principal name không duy nhất hoặc resolver sai | Dùng subject/tenant-qualified key và kiểm tra quyền |
+| Principal lookup API returns empty | Basic repository does not support indexes or old sessions lack indexes | Use indexed repository and plan backfill/re-auth |
+| `findById` works but `findByPrincipalName` misses sessions | Index not created or stale | Check principal resolver and index lifecycle |
+| Users logged out after switching repositories | New store lacks old session IDs | Data migration or cutover requiring re-login |
+| Session deserialization error | Incompatible serializer/classpath | Convert DTOs or perform planned invalidation |
+| Sessions extended after migration | TTL reset instead of preserving remaining time | Compute remaining lifetime from `lastAccessedTime` |
+| Logged out in new repository but old session persists | Unsynchronized dual-write/delete | Revoke in both places or use migration markers/tombstones |
+| Some nodes read fine, others fail | Divergent repository/namespace/schema configs | Synchronize configs before opening traffic |
+| Slow JDBC principal queries | Missing SQL indexes or unsuitable query | Check schema/indexes and query plan |
+| Principal index leaks across tenants | Principal name not unique or wrong resolver | Use subject/tenant-qualified keys and verify authorization |
 
-## 20. Checklist nâng cấp và di chuyển
+## 20. Upgrade and Migration Checklist
 
-- [ ] Xác định ứng dụng cần SessionRepository cơ bản hay FindByIndexNameSessionRepository.
-- [ ] Xác minh implementation thực tế hỗ trợ interface và index nào.
-- [ ] Kiểm tra cách principal name được trích xuất, chuẩn hóa và lưu.
-- [ ] Xác định session cũ có index hay cần backfill/re-authentication.
-- [ ] Kiểm tra key schema Redis hoặc table/schema JDBC theo đúng phiên bản.
-- [ ] Kiểm tra serializer, DTO, SecurityContext và classpath.
-- [ ] Lập kế hoạch giữ session hay yêu cầu người dùng đăng nhập lại.
-- [ ] Nếu migrate dữ liệu, bảo toàn TTL còn lại và xử lý race/logout.
-- [ ] Đồng bộ repository, namespace, resolver, timeout và cleanup trên mọi node.
-- [ ] Kiểm thử find/save/delete, principal index, expiration, failover và rollback.
-- [ ] Giữ backup kho cũ và chỉ xóa sau khi hết cửa sổ rollback.
-- [ ] Theo dõi session miss, login failure, repository latency và index consistency.
+- [ ] Determine whether the application needs basic `SessionRepository` or `FindByIndexNameSessionRepository`.
+- [ ] Verify which interfaces and indexes the actual implementation supports.
+- [ ] Check how the principal name is extracted, normalized, and stored.
+- [ ] Determine whether old sessions have indexes or require backfill/re-authentication.
+- [ ] Check the Redis key schema or JDBC tables/schema for the exact version.
+- [ ] Verify serializers, DTOs, `SecurityContext`, and the classpath.
+- [ ] Plan whether to preserve sessions or require users to log in again.
+- [ ] If migrating data, preserve remaining TTL and handle races/logout.
+- [ ] Synchronize repository, namespace, resolver, timeout, and cleanup across all nodes.
+- [ ] Test find/save/delete, principal index, expiration, failover, and rollback.
+- [ ] Keep backups of the old store and delete only after the rollback window closes.
+- [ ] Monitor session misses, login failures, repository latency, and index consistency.
 
-Đổi từ repository cơ bản sang repository có chỉ mục chủ yếu bổ sung khả năng tra cứu và dữ liệu index; đổi Redis sang JDBC hoặc ngược lại còn thay đổi schema, serializer, TTL và vận hành. Spring Session cung cấp abstraction để ứng dụng dùng HttpSession nhất quán, nhưng không tự động chuyển mọi session record hoặc principal index giữa các implementation. Hãy kiểm tra hợp đồng của repository, chọn cutover phù hợp, bảo toàn thời hạn session nếu migrate dữ liệu và kiểm thử logout, index, concurrency cùng rollback trước khi chuyển production.
+Switching from a basic repository to an indexed repository primarily adds lookup capabilities and index data; switching from Redis to JDBC or vice versa also changes schemas, serializers, TTLs, and operations. Spring Session provides the abstraction so applications use `HttpSession` consistently, yet it does not automatically migrate every session record or principal index across implementations. Inspect the repository contract, select an appropriate cutover, preserve session lifetimes if migrating data, and test logout, indexes, concurrency, and rollback before moving to production.

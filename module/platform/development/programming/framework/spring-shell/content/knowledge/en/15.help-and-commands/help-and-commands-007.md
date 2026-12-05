@@ -1,61 +1,61 @@
-# Lịch sử nhập lệnh và khả năng lưu hoặc tìm lại theo terminal
+# Command History and Recalling or Searching by Terminal
 
-Khi làm việc với CLI, nhiều thao tác thường được lặp lại: xem trạng thái, kiểm tra cấu hình, tìm một bản ghi hoặc triển khai một môi trường. Gõ lại toàn bộ command vừa tốn thời gian vừa dễ sai. Spring Shell kết hợp với JLine để lưu các dòng lệnh đã nhập, cho phép người dùng gọi lại bằng bàn phím, tìm kiếm nội dung cũ và xuất lịch sử thành file để dùng lại.
+When working with a CLI, many operations are repeated: checking status, inspecting configuration, looking up a record, or deploying an environment. Retyping the entire command is both time-consuming and error-prone. Spring Shell integrates with JLine to record entered command lines, letting users recall them via keyboard, search old entries, and export history to a file for reuse.
 
-Trong Spring Shell 3.x cần phân biệt ba cách làm việc với lịch sử:
+In Spring Shell 3.x, distinguish three ways of working with history:
 
-- **Gọi lại trong terminal:** dùng phím điều hướng và tìm kiếm của JLine khi đang ở phiên shell tương tác.
-- **Lưu lịch sử giữa các phiên:** Spring Shell ghi history vào file theo cấu hình; lần chạy sau có thể nạp lại để người dùng tiếp tục tra cứu.
-- **Xuất lịch sử thành script:** built-in command `history` có thể ghi các command đã chạy vào một file mà built-in command `script` đọc và thực thi.
+- **Terminal recall:** using JLine navigation keys and search while in an interactive shell session.
+- **Cross-session history persistence:** Spring Shell writes history to a file according to configuration; subsequent runs can reload it so users can continue looking up past commands.
+- **Exporting history to a script:** the built-in `history` command can write executed commands into a file that the built-in `script` command reads and executes.
 
-Ba khả năng này liên quan với nhau nhưng không phải cùng một thao tác. Phím mũi tên giúp sửa và chạy lại một dòng trong phiên tương tác; file history giúp giữ lịch sử qua lần khởi động; file script là danh sách command có thể thực thi lại.
+These three capabilities are related, but they are not the same operation. Arrow keys help edit and rerun a single line in an interactive session; the history file preserves history across restarts; a script file is a list of commands that can be re-executed.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Dùng phím mũi tên và tìm kiếm ngược để gọi lại command trong terminal.
-- Xem lịch sử bằng built-in command `history`.
-- Hiểu file history mặc định và cấu hình tên, vị trí lưu.
-- Phân biệt cấu hình lưu history với cấu hình bật/tắt command `history`.
-- Xuất lịch sử thành file và chạy lại bằng `script`.
-- Nhận biết giới hạn giữa phiên tương tác và chế độ non-interactive.
-- Bảo vệ thông tin nhạy cảm được ghi trong lịch sử command.
+- Use arrow keys and reverse search to recall commands in the terminal.
+- View history using the built-in `history` command.
+- Understand the default history file and configure its name and storage location.
+- Distinguish history file persistence configuration from enabling/disabling the `history` command.
+- Export history to a file and rerun it with `script`.
+- Recognize the boundary between interactive sessions and non-interactive mode.
+- Protect sensitive information recorded in command history.
 
-> Nội dung tập trung vào Spring Shell 3.3.x và JLine 3. Một số phím tắt có thể khác khi terminal dùng keymap Vi, cấu hình JLine tùy chỉnh hoặc môi trường không cấp terminal tương tác.
+> Content focuses on Spring Shell 3.3.x and JLine 3. Some keyboard shortcuts may differ when the terminal uses Vi keymap, custom JLine configuration, or environments that do not allocate an interactive terminal.
 
-## 1. Lịch sử command được tạo và dùng ở đâu?
+## 1. Where Is Command History Created and Used?
 
-Trong phiên tương tác, JLine đọc dòng nhập, cung cấp chức năng chỉnh sửa và quản lý các command người dùng đã gửi. Spring Shell dùng lịch sử này để hỗ trợ gọi lại, tìm kiếm và hiển thị qua command `history`.
+In an interactive session, JLine reads input lines, provides editing capabilities, and manages the commands submitted by the user. Spring Shell uses this history to support recall, search, and display via the `history` command.
 
-Luồng cơ bản:
+Basic flow:
 
 ~~~mermaid
 flowchart TD
-    A[Người dùng nhập command] --> B[JLine LineReader nhận dòng]
-    B --> C[Command được gửi tới Spring Shell]
-    C --> D[Spring Shell phân giải và thực thi]
-    D --> E[JLine History ghi dòng đã nhập]
-    E --> F[Điều hướng và tìm kiếm trong terminal]
-    E --> G[File history được lưu theo cấu hình]
-    E --> H[history xuất ra file script]
-    H --> I[script đọc và thực thi lại]
+    A[User enters command] --> B[JLine LineReader receives line]
+    B --> C[Command is sent to Spring Shell]
+    C --> D[Spring Shell resolves and executes]
+    D --> E[JLine History records entered line]
+    E --> F[Navigate and search in terminal]
+    E --> G[History file saved per config]
+    E --> H[history exports to script file]
+    H --> I[script reads and re-executes]
 ~~~
 
-Lịch sử lưu **dòng command đã nhập**, không lưu kết quả trả về, nội dung terminal hay trạng thái nghiệp vụ sau khi command chạy. Nếu command `order show --id 42` được lưu, history giữ dòng lệnh đó; nó không lưu bản chụp dữ liệu đơn hàng tại thời điểm chạy.
+History stores the **entered command line**, not the returned result, terminal output, or business state after the command ran. If `order show --id 42` is recorded, history keeps that command line; it does not save a snapshot of the order data at execution time.
 
-Một dòng chỉ trở thành lịch sử sau khi người dùng gửi nó. Nội dung đang gõ dở và chưa nhấn Enter không phải command đã thực thi.
+A line enters history only after the user submits it. Half-typed text before pressing Enter is not an executed command.
 
-## 2. Gọi lại command bằng bàn phím
+## 2. Recalling Commands with the Keyboard
 
-Trong interactive shell, JLine cung cấp các thao tác điều hướng history phổ biến:
+In the interactive shell, JLine provides common history navigation actions:
 
-| Phím | Hành vi thường gặp |
+| Key | Typical behavior |
 |---|---|
-| `Up` | Chuyển về command cũ hơn |
-| `Down` | Chuyển về command mới hơn sau khi đã điều hướng ngược |
-| `Ctrl+R` | Tìm kiếm ngược trong lịch sử theo nội dung đang nhập |
-| `Ctrl+S` | Tìm kiếm xuôi trong một số terminal/keymap; có thể bị terminal dùng cho flow control |
+| `Up` | Moves to an older command |
+| `Down` | Moves to a newer command after navigating backward |
+| `Ctrl+R` | Reverse-searches history by the text being typed |
+| `Ctrl+S` | Forward-searches in some terminals/keymaps; may be intercepted by the terminal for flow control |
 
-Ví dụ, sau khi đã chạy:
+For example, after running:
 
 ~~~text
 shell:>customer list --status ACTIVE
@@ -63,62 +63,62 @@ shell:>customer show --code C102
 shell:>invoice list --limit 20
 ~~~
 
-Nhấn `Up` một lần sẽ đưa command gần nhất trở lại dòng nhập. Có thể sửa `--limit 20` thành `--limit 50` rồi nhấn Enter để chạy lại command đã chỉnh.
+Pressing `Up` once brings the most recent command back to the input line. You can edit `--limit 20` to `--limit 50` and press Enter to rerun the modified command.
 
-### Tìm command theo một phần nội dung
+### Searching Commands by Substring
 
-Khi lịch sử dài, dùng `Ctrl+R` để tìm ngược theo chuỗi:
+When history grows long, use `Ctrl+R` to reverse-search by text:
 
-1. Nhấn `Ctrl+R`.
-2. Nhập một phần command, ví dụ `customer show`.
-3. JLine tìm một mục lịch sử phù hợp và hiển thị dòng tìm được.
-4. Tiếp tục nhấn `Ctrl+R` để chuyển tới kết quả khớp cũ hơn nếu có.
-5. Nhấn Enter để chạy dòng hiện tại, hoặc dùng phím chỉnh sửa để sửa trước khi chạy.
+1. Press `Ctrl+R`.
+2. Type part of a command, such as `customer show`.
+3. JLine finds a matching history entry and displays the matched line.
+4. Continue pressing `Ctrl+R` to cycle to older matches if available.
+5. Press Enter to run the current line, or use editing keys to modify it before running.
 
-Phím tắt cụ thể phụ thuộc keymap. Với keymap Emacs thường dùng trong terminal, `Ctrl+R` là tìm ngược; keymap Vi có thể cung cấp cách điều hướng khác. Nếu phím không hoạt động, kiểm tra terminal có đang ở chế độ tương tác và ứng dụng có dùng JLine line editor hay không.
+Exact keybindings depend on the keymap. With the Emacs keymap commonly used in terminals, `Ctrl+R` performs reverse search; the Vi keymap may provide different navigation bindings. If a key does not work, verify that the terminal is in interactive mode and the application uses the JLine line editor.
 
-### Tìm lại không đồng nghĩa với chạy lại ngay
+### Recalling Does Not Mean Immediate Re-Execution
 
-Khi một command cũ được đưa trở lại dòng nhập, người dùng vẫn có thể sửa option hoặc argument. Chỉ khi nhấn Enter thì Spring Shell mới nhận và thực thi dòng đó. Hãy kiểm tra các giá trị có tác động như mã khách hàng, môi trường, đường dẫn hoặc cờ ghi đè trước khi gửi.
+When an old command is brought back to the input line, the user can still edit options or arguments. Only upon pressing Enter does Spring Shell accept and execute the line. Double-check impactful values such as customer codes, environments, paths, or overwrite flags before submitting.
 
-## 3. Dùng built-in command history
+## 3. Using the Built-In history Command
 
-Spring Shell 3.x cung cấp built-in command `history`. Lệnh này hiển thị lịch sử các command đã thực thi. Nó cũng có thể ghi lịch sử ra một file để built-in `script` đọc được.
+Spring Shell 3.x provides the built-in `history` command. This command displays the history of executed commands. It can also write history to a file readable by the built-in `script` command.
 
-Chạy:
+Run:
 
 ~~~text
 shell:>history
 ~~~
 
-Để xem cú pháp của bản ứng dụng cụ thể, dùng:
+To see the exact syntax of a specific application version, run:
 
 ~~~text
 shell:>help history
 ~~~
 
-API legacy 3.x khai báo `history(File file)` với tham số file tùy chọn. Với tên tham số mặc định `file`, cách gọi thường dùng là:
+The legacy 3.x API declares `history(File file)` with an optional file parameter. With the default parameter name `file`, the common invocation is:
 
 ~~~text
 shell:>history --file ./commands-from-history.shell
 ~~~
 
-Lệnh xuất tạo file chứa các dòng command trong lịch sử. Đây là file script, không phải bản sao định dạng của file history nội bộ JLine. File được thiết kế để có thể đọc lại bằng built-in command `script`.
+Exporting produces a file containing command lines from history. This is a script file, not a formatted copy of JLine's internal history file. The file is designed to be read back by the built-in `script` command.
 
-Nếu cú pháp option của ứng dụng đã được tùy biến, hãy ưu tiên kết quả `help history` của chính ứng dụng thay vì đoán tên option.
+If the application's option syntax has been customized, prioritize the output of the application's own `help history` rather than guessing option names.
 
-## 4. Lưu lịch sử thành file script và thực thi lại
+## 4. Saving History as a Script File and Re-Executing It
 
-Một cách hữu ích để tái sử dụng thao tác đã chạy là xuất history thành file, kiểm tra nội dung rồi chạy file bằng command `script`.
+A practical way to reuse executed operations is to export history to a file, review its contents, and run the file with the `script` command.
 
-Ví dụ:
+Example:
 
 ~~~text
 shell:>history --file ./customer-check.shell
 shell:>script --file ./customer-check.shell
 ~~~
 
-File `customer-check.shell` có thể chứa các dòng như:
+The `customer-check.shell` file might contain lines like:
 
 ~~~text
 customer list --status ACTIVE
@@ -126,43 +126,43 @@ customer show --code C102
 invoice list --limit 20
 ~~~
 
-Built-in `script` đọc từng command và thực thi theo thứ tự trong file. Có thể thêm comment bắt đầu bằng `//` để ghi chú mục đích của từng nhóm lệnh:
+Built-in `script` reads each command and executes them in order from the file. You can add comments starting with `//` to annotate the purpose of each command group:
 
 ~~~text
-// Kiểm tra khách hàng đang hoạt động
+// Check active customers
 customer list --status ACTIVE
 customer show --code C102
 
-// Xem hóa đơn gần đây
+// View recent invoices
 invoice list --limit 20
 ~~~
 
-### Kiểm tra file trước khi replay
+### Reviewing the File Before Replaying
 
-Không nên xuất toàn bộ lịch sử rồi chạy lại ngay. Lịch sử có thể chứa:
+Do not export the entire history and rerun it immediately. History may contain:
 
-- Command đã tạo, sửa hoặc xóa dữ liệu.
-- Command triển khai hoặc khởi động lại dịch vụ.
-- Đường dẫn chỉ tồn tại trên máy hoặc môi trường cũ.
-- ID và trạng thái dữ liệu đã thay đổi.
-- Giá trị bí mật hoặc thông tin riêng tư được truyền trực tiếp trên command line.
+- Commands that created, modified, or deleted data.
+- Commands that deployed or restarted services.
+- Paths that only exist on an old machine or environment.
+- IDs and data states that have changed.
+- Secrets or private information passed directly on the command line.
 
-Hãy mở file script, loại bỏ các dòng không cần thiết, kiểm tra thứ tự và xác nhận những command có side effect trước khi chạy. Nếu cần một quy trình lặp lại ổn định, nên duy trì script đã được rà soát như một tài liệu vận hành riêng thay vì phụ thuộc toàn bộ history cá nhân.
+Open the script file, remove unnecessary lines, verify ordering, and confirm any commands with side effects before executing. If you need a stable repeatable procedure, maintain a reviewed script as a separate operational artifact instead of relying on raw personal history.
 
-## 5. File history tự động của Spring Shell
+## 5. Spring Shell's Automatic History File
 
-Spring Shell 3.3 lưu history vào log file theo mặc định. Có thể cấu hình:
+Spring Shell 3.3 saves history to a log file by default. It can be configured with:
 
-| Thuộc tính | Tác dụng |
+| Property | Effect |
 |---|---|
-| `spring.shell.history.enabled` | Bật hoặc tắt việc lưu file history |
-| `spring.shell.history.name` | Đặt tên file history |
-| `spring.shell.config.location` | Chỉ định thư mục chứa file cấu hình/history; mặc định là thư mục làm việc hiện tại |
-| `spring.application.name` | Tham gia xác định tên file history khi không đặt tên riêng |
+| `spring.shell.history.enabled` | Enables or disables saving the history file |
+| `spring.shell.history.name` | Sets the history file name |
+| `spring.shell.config.location` | Specifies the directory containing config/history files; defaults to the current working directory |
+| `spring.application.name` | Participates in determining the history file name when no custom name is set |
 
-Nếu không cấu hình tên riêng và không có tên ứng dụng để thay thế, tên file mặc định là `spring-shell.log`. Có thể dùng placeholder `{userconfig}` trong `spring.shell.config.location` để trỏ tới thư mục cấu hình dùng chung do Spring Shell phân giải.
+If no custom name is configured and no application name is available to substitute, the default file name is `spring-shell.log`. You can use the `{userconfig}` placeholder in `spring.shell.config.location` to point to the shared user config directory resolved by Spring Shell.
 
-Ví dụ cấu hình trong `application.yml`:
+Example configuration in `application.yml`:
 
 ~~~yaml
 spring:
@@ -176,11 +176,11 @@ spring:
       location: "{userconfig}/customer-shell"
 ~~~
 
-Với cấu hình trên, ứng dụng bật lưu history, đặt tên file là `customer-shell-history.log` và dùng thư mục cấu hình được chỉ định. Nếu không cần thư mục dùng chung, có thể bỏ `config.location` để sử dụng thư mục làm việc hiện tại theo mặc định.
+With the configuration above, the application enables history persistence, names the file `customer-shell-history.log`, and uses the specified config directory. If a shared directory is not needed, omit `config.location` to use the current working directory by default.
 
-### Tắt lưu file history
+### Disabling History File Persistence
 
-Nếu không muốn Spring Shell ghi file lịch sử, cấu hình:
+If you do not want Spring Shell to write a history file, configure:
 
 ~~~yaml
 spring:
@@ -189,18 +189,18 @@ spring:
       enabled: false
 ~~~
 
-Thuộc tính này điều khiển việc lưu file history. Nó khác với việc tắt built-in command `history` và khác với việc điều hướng history trong bộ nhớ của JLine trong phiên tương tác.
+This property controls saving the history file. It is distinct from disabling the built-in `history` command and distinct from JLine's in-memory history navigation during an interactive session.
 
-## 6. Phân biệt hai thuộc tính enabled
+## 6. Distinguishing the Two enabled Properties
 
-Spring Shell có hai cấu hình với mục đích khác nhau:
+Spring Shell has two configurations with different purposes:
 
-| Thuộc tính | Điều khiển |
+| Property | Controls |
 |---|---|
-| `spring.shell.history.enabled` | Việc lưu file history |
-| `spring.shell.command.history.enabled` | Việc đăng ký built-in command `history` |
+| `spring.shell.history.enabled` | Persistence of the history file |
+| `spring.shell.command.history.enabled` | Registration of the built-in `history` command |
 
-Muốn ẩn command `history` khỏi command catalog, dùng:
+To hide the `history` command from the command catalog, use:
 
 ~~~yaml
 spring:
@@ -210,37 +210,37 @@ spring:
         enabled: false
 ~~~
 
-Khi tắt command, người dùng không còn gọi `history` để xem hoặc xuất lịch sử qua built-in command. Cấu hình này không phải cách tắt riêng file history. Nếu cần điều khiển cả hai, cấu hình hai thuộc tính tương ứng.
+When the command is disabled, users can no longer invoke `history` to view or export history via the built-in command. This setting is not a way to disable the history file itself. If you need to control both, configure both corresponding properties.
 
-Spring Shell cũng cho phép thay thế built-in history command bằng cách đăng ký bean triển khai marker interface `History.Command`. Khi có bean thay thế, implementation mặc định sẽ nhường chỗ. Chỉ làm việc này khi ứng dụng cần hành vi history riêng, chẳng hạn kiểm soát quyền xem hoặc xuất lịch sử theo chính sách.
+Spring Shell also lets you replace the built-in history command by registering a bean implementing the `History.Command` marker interface. When a replacement bean is present, the default implementation backs off. Only do this when the application needs custom history behavior, such as enforcing permissions on viewing or exporting history by policy.
 
-## 7. Tìm kiếm, mở rộng và tái sử dụng history
+## 7. Searching, Expanding, and Reusing History
 
-JLine hỗ trợ nhiều khả năng ngoài việc nhấn mũi tên:
+JLine supports several capabilities beyond pressing arrow keys:
 
-| Khả năng | Ý nghĩa |
+| Capability | Meaning |
 |---|---|
-| Điều hướng trước/sau | Di chuyển qua các dòng lịch sử bằng phím điều hướng |
-| Tìm kiếm ngược | Tìm command cũ theo phần văn bản |
-| Tìm kiếm xuôi | Tìm command mới hơn nếu keymap và terminal hỗ trợ |
-| History expansion | Tham chiếu command cũ bằng cú pháp kiểu Bash nếu event expansion đang bật |
-| Lưu bền vững | Nạp và lưu lịch sử qua file giữa các phiên |
+| Forward/backward navigation | Stepping through history lines with navigation keys |
+| Reverse search | Searching older commands by text substring |
+| Forward search | Searching newer commands if the keymap and terminal support it |
+| History expansion | Referencing past commands with Bash-style syntax if event expansion is enabled |
+| Persistent storage | Loading and saving history via a file across sessions |
 
-JLine có hỗ trợ history expansion kiểu Bash như `!!`, `!n`, `!-n`, `!string` và `^old^new`. Tuy nhiên, cách diễn giải các ký tự `!` và escape phụ thuộc cấu hình event expansion. Không nên mặc định các biểu thức này luôn hoạt động trong mọi ứng dụng Spring Shell; hãy thử trong phiên shell của dự án trước khi đưa vào hướng dẫn vận hành.
+JLine supports Bash-style history expansion such as `!!`, `!n`, `!-n`, `!string`, and `^old^new`. However, how `!` characters and escapes are interpreted depends on event expansion configuration. Do not assume these expressions always work in every Spring Shell application; test them in your project's shell session before documenting them in operations guides.
 
-Ký tự `!` cũng có thể xuất hiện trong chuỗi hoặc dữ liệu hợp lệ. Đặc biệt, tài liệu JLine lưu ý việc event expansion có thể ảnh hưởng đến cách xử lý escape và đường dẫn Windows có dấu gạch chéo ngược. Nếu ứng dụng có nhu cầu đặc biệt, cần cấu hình và kiểm thử parser/expander phù hợp.
+The `!` character can also appear in valid strings or data. Notably, JLine documentation warns that event expansion can affect escape handling and Windows paths containing backslashes. If an application has special needs, configure and test the parser/expander appropriately.
 
-## 8. Interactive terminal và non-interactive mode
+## 8. Interactive Terminal and Non-Interactive Mode
 
-Điều hướng bằng phím, tìm kiếm ngược và chỉnh sửa dòng là tính năng của phiên interactive dùng JLine. Khi chạy command theo chế độ non-interactive, ví dụ:
+Keyboard navigation, reverse search, and line editing are features of an interactive session using JLine. When running a command in non-interactive mode, for example:
 
 ~~~powershell
 java -jar app.jar customer list --status ACTIVE
 ~~~
 
-ứng dụng nhận command để thực thi rồi kết thúc theo runner; không có trải nghiệm REPL để nhấn Up, Down hoặc `Ctrl+R`.
+the application accepts the command for execution and exits per the runner; there is no REPL experience for pressing Up, Down, or `Ctrl+R`.
 
-Trong Spring Shell 3.3.x, chỉ `NonInteractiveShellRunner` được bật mặc định. Nếu ứng dụng cần REPL tương tác, đặt thuộc tính `spring.shell.interactive.enabled=true`:
+In Spring Shell 3.3.x, only `NonInteractiveShellRunner` is enabled by default. If the application needs an interactive REPL, set `spring.shell.interactive.enabled=true`:
 
 ~~~yaml
 spring:
@@ -249,83 +249,83 @@ spring:
       enabled: true
 ~~~
 
-Terminal cũng cần cung cấp đầu vào tương tác và hỗ trợ line editing. Trong container hoặc CI không cấp TTY, không nên kỳ vọng các phím lịch sử hoạt động giống terminal máy phát triển. Với tác vụ tự động, dùng file script và runner phù hợp thay cho thao tác phím.
+The terminal must also provide interactive input and support line editing. In containers or CI environments without a TTY, do not expect history keys to behave like a developer workstation terminal. For automated tasks, use script files and the appropriate runner instead of keystrokes.
 
-## 9. Bảo vệ thông tin trong lịch sử
+## 9. Protecting Information in History
 
-History có thể chứa toàn bộ command line, bao gồm argument, đường dẫn và mã định danh mà người dùng đã nhập. Vì vậy, không nên đưa mật khẩu, access token, private key hoặc bí mật khác vào option của command.
+History can contain the entire command line, including arguments, paths, and identifiers entered by the user. Therefore, never pass passwords, access tokens, private keys, or other secrets as command options.
 
-Ví dụ không nên dùng:
+Example to avoid:
 
 ~~~text
 shell:>service login --username admin --password MySecret123
 ~~~
 
-Thay vào đó, dùng cơ chế nhận bí mật phù hợp như prompt che ký tự, biến môi trường được quản lý an toàn hoặc secret store của hệ thống. Tránh ghi bí mật vào history, script, log hoặc output hỗ trợ.
+Instead, use an appropriate secret input mechanism such as masked prompts, securely managed environment variables, or a system secret store. Avoid recording secrets in history, scripts, logs, or support output.
 
-Các nguyên tắc vận hành:
+Operational guidelines:
 
-- Giới hạn quyền đọc file history và file script đã xuất.
-- Không commit file history cá nhân vào Git.
-- Rà soát file trước khi gửi cho đồng nghiệp hoặc đính kèm ticket.
-- Không dùng script được xuất từ history như một artifact đã được phê duyệt.
-- Tắt lưu file history nếu chính sách môi trường yêu cầu.
-- Xóa hoặc xoay vòng file history theo chính sách lưu trữ của tổ chức.
-- Không giả định Spring Shell tự động che mọi giá trị nhạy cảm trong command.
+- Restrict read permissions on history files and exported script files.
+- Do not commit personal history files to Git.
+- Review files before sharing with teammates or attaching to tickets.
+- Do not treat scripts exported from history as approved artifacts.
+- Disable history file persistence if environment policy requires it.
+- Delete or rotate history files according to organizational retention policies.
+- Do not assume Spring Shell automatically masks every sensitive value in a command.
 
-JLine có cơ chế lọc history và giới hạn số entry ở cấp `LineReader`. Nếu cần lọc theo quy tắc riêng, cần cấu hình JLine hoặc thay thế cơ chế history phù hợp với phiên bản; không nhầm các thuộc tính đó với hai property `spring.shell.history.enabled` và `spring.shell.command.history.enabled`.
+JLine provides history filtering and entry-limit mechanisms at the `LineReader` level. If custom filtering rules are needed, configure JLine or replace the history mechanism appropriately for your version; do not confuse those settings with `spring.shell.history.enabled` and `spring.shell.command.history.enabled`.
 
-## 10. Lỗi thường gặp
+## 10. Common Mistakes
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | How to fix |
 |---|---|---|
-| Nhấn Up nhưng không có command cũ | Đang chạy non-interactive hoặc terminal không dùng JLine line editor | Bật interactive runner và kiểm tra TTY |
-| `Ctrl+R` không tìm được | Keymap khác, terminal chặn phím hoặc binding đã bị thay đổi | Thử phím mũi tên, kiểm tra keymap và cấu hình terminal |
-| `history` không tồn tại | Built-in command đã bị tắt hoặc bị thay thế | Kiểm tra `spring.shell.command.history.enabled` và bean `History.Command` |
-| Lịch sử không còn sau khi khởi động lại | File history bị tắt, thư mục lưu thay đổi hoặc file không ghi được | Kiểm tra `spring.shell.history.enabled`, `spring.shell.history.name` và `spring.shell.config.location` |
-| File history nằm ở vị trí khác | Thư mục làm việc hoặc config location khác dự kiến | Kiểm tra working directory và cấu hình `spring.shell.config.location` |
-| `history --file` không xuất được | Đường dẫn file không hợp lệ hoặc không có quyền ghi | Kiểm tra `help history`, thư mục đích và quyền filesystem |
-| Script chạy lại thao tác không mong muốn | File export chứa toàn bộ command cũ, kể cả command có side effect | Rà soát và chỉnh file script trước khi chạy |
-| History chứa bí mật | Bí mật được truyền dưới dạng argument | Thay bằng cơ chế nhận secret an toàn và xử lý file history theo chính sách |
-| Hai phiên shell ghi history đồng thời | Nhiều tiến trình cùng sử dụng file | Dùng thư mục/file phù hợp cho từng ứng dụng hoặc phiên và kiểm tra cơ chế ghi của JLine |
+| Pressing Up yields no previous command | Running non-interactively or terminal lacks JLine line editor | Enable the interactive runner and check TTY |
+| `Ctrl+R` does not search | Different keymap, terminal intercepts the key, or binding changed | Try arrow keys, check keymap and terminal settings |
+| `history` does not exist | Built-in command disabled or replaced | Check `spring.shell.command.history.enabled` and `History.Command` beans |
+| History is gone after restart | History file disabled, storage directory changed, or file not writable | Check `spring.shell.history.enabled`, `spring.shell.history.name`, and `spring.shell.config.location` |
+| History file is in a different location | Working directory or config location differs from expected | Check working directory and `spring.shell.config.location` |
+| `history --file` fails to export | Invalid file path or missing write permission | Check `help history`, target directory, and filesystem permissions |
+| Script replays unwanted actions | Exported file includes all old commands, including ones with side effects | Review and edit the script file before running |
+| History contains secrets | Secrets were passed as arguments | Switch to a secure secret input mechanism and handle the history file per policy |
+| Two shell sessions write history concurrently | Multiple processes share the same file | Use an appropriate directory/file per app or session and check JLine's write behavior |
 
-## 11. Checklist sử dụng history
+## 11. History Usage Checklist
 
-- Xác nhận ứng dụng đang chạy interactive shell nếu cần điều hướng bằng bàn phím.
-- Dùng Up/Down để gọi lại command và sửa trước khi nhấn Enter.
-- Dùng `Ctrl+R` khi cần tìm theo một phần command trong keymap hỗ trợ.
-- Dùng `history` để xem các command đã thực thi.
-- Dùng `help history` để kiểm tra cú pháp xuất file của ứng dụng.
-- Cấu hình tên và vị trí file history rõ ràng nếu cần lưu qua nhiều phiên.
-- Phân biệt `spring.shell.history.enabled` với `spring.shell.command.history.enabled`.
-- Rà soát file xuất trước khi chạy bằng `script`.
-- Không truyền mật khẩu hoặc token trực tiếp trên command line.
-- Bảo vệ quyền truy cập và thời hạn lưu của file history.
+- Confirm the application runs an interactive shell if keyboard navigation is needed.
+- Use Up/Down to recall commands and edit before pressing Enter.
+- Use `Ctrl+R` when searching by a command substring in supported keymaps.
+- Use `history` to view executed commands.
+- Use `help history` to check the application's file export syntax.
+- Explicitly configure history file name and location if persistence across sessions is needed.
+- Distinguish `spring.shell.history.enabled` from `spring.shell.command.history.enabled`.
+- Review exported files before running them with `script`.
+- Never pass passwords or tokens directly on the command line.
+- Protect access permissions and retention period of history files.
 
-## 12. Bài tập thực hành
+## 12. Hands-on Exercise
 
-Trong ứng dụng Spring Shell 3.3.x, thực hiện các bước:
+In a Spring Shell 3.3.x application, perform these steps:
 
-1. Khởi động ứng dụng ở chế độ interactive.
-2. Chạy ít nhất ba command khác nhau, chẳng hạn `help`, `version` và một command nghiệp vụ.
-3. Dùng `Up` và `Down` để điều hướng, sửa một option rồi chạy lại.
-4. Dùng `Ctrl+R` tìm một command theo từ khóa và xác nhận cách hoạt động của keymap hiện tại.
-5. Chạy `history` để xem danh sách command đã nhập.
-6. Chạy `help history` và xuất lịch sử ra file script.
-7. Mở file, thêm comment, bỏ các dòng không muốn chạy lại và kiểm tra các command có side effect.
-8. Dùng `script` để thực thi file đã rà soát.
-9. Cấu hình `spring.shell.history.name` và `spring.shell.config.location`, khởi động lại ứng dụng và kiểm tra vị trí lưu.
-10. Thử tắt riêng built-in command `history`, sau đó bật lại; tiếp tục thử tắt lưu file history và quan sát sự khác biệt.
-11. Giải thích vì sao không nên lưu mật khẩu hoặc token trong command line.
+1. Start the application in interactive mode.
+2. Run at least three different commands, such as `help`, `version`, and a business command.
+3. Use `Up` and `Down` to navigate, modify an option, and rerun.
+4. Use `Ctrl+R` to search for a command by keyword and observe how the current keymap behaves.
+5. Run `history` to view the list of entered commands.
+6. Run `help history` and export history to a script file.
+7. Open the file, add comments, remove lines you do not want to rerun, and inspect commands with side effects.
+8. Use `script` to execute the reviewed file.
+9. Configure `spring.shell.history.name` and `spring.shell.config.location`, restart the application, and verify the save location.
+10. Try disabling only the built-in `history` command, then re-enable it; next try disabling history file persistence and observe the difference.
+11. Explain why passwords or tokens should not be stored on the command line.
 
-Khi hoàn thành, hãy mô tả sự khác nhau giữa lịch sử trong bộ nhớ của phiên terminal, file history được lưu tự động và file script được xuất để chạy lại.
+When finished, describe the differences among in-memory history of a terminal session, the automatically saved history file, and a script file exported for replay.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Shell 3.3 – History](https://docs.spring.io/spring-shell/reference/3.3/commands/builtin/history.html): lệnh `history`, file log, tên file và vị trí lưu.
-- [Spring Shell 3.3 – History API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/standard/commands/History.html): khả năng hiển thị hoặc xuất history ra file đọc được bởi `Script`.
-- [Spring Shell 3.3 – History.Command API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/standard/commands/History.Command.html): thay thế hoặc tắt built-in history command.
-- [Spring Shell 3.3 – Script](https://docs.spring.io/spring-shell/reference/3.3/commands/builtin/script.html): đọc và thực thi command từ file.
-- [Spring Shell 3.3 – Getting Started](https://docs.spring.io/spring-shell/reference/3.3/getting-started.html): chế độ interactive và non-interactive; cấu hình interactive runner.
-- [JLine 3 – History](https://jline.org/versions/3.x/docs/history/): lưu bền vững, tìm kiếm, lọc, giới hạn và vòng đời history.
-- [JLine 3 – Line Reader](https://jline.org/versions/3.x/docs/line-reader/): line editing, history navigation và tìm kiếm trong terminal.
+- [Spring Shell 3.3 – History](https://docs.spring.io/spring-shell/reference/3.3/commands/builtin/history.html): `history` command, log file, filename, and save location.
+- [Spring Shell 3.3 – History API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/standard/commands/History.html): displaying or exporting history to a file readable by `Script`.
+- [Spring Shell 3.3 – History.Command API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/standard/commands/History.Command.html): replacing or disabling the built-in history command.
+- [Spring Shell 3.3 – Script](https://docs.spring.io/spring-shell/reference/3.3/commands/builtin/script.html): reading and executing commands from a file.
+- [Spring Shell 3.3 – Getting Started](https://docs.spring.io/spring-shell/reference/3.3/getting-started.html): interactive and non-interactive modes; interactive runner configuration.
+- [JLine 3 – History](https://jline.org/versions/3.x/docs/history/): persistent storage, search, filtering, limits, and history lifecycle.
+- [JLine 3 – Line Reader](https://jline.org/versions/3.x/docs/line-reader/): line editing, history navigation, and search in the terminal.

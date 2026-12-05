@@ -1,30 +1,30 @@
-# Đọc đầu vào bổ sung bằng API của terminal
+# Reading Additional Input with the Terminal API
 
-## 1. Khi nào command cần hỏi thêm dữ liệu?
+## 1. When Does a Command Need to Prompt for More Data?
 
-Thông thường, Spring Shell nhận dữ liệu đầu vào ngay trên dòng lệnh thông qua option và argument. Ví dụ:
+Normally, Spring Shell receives input directly on the command line through options and arguments. For example:
 
 ~~~text
 project create --name demo --profile prod
 ~~~
 
-Đây là cách phù hợp khi người dùng đã biết các giá trị cần truyền, khi command được chạy trong script hoặc khi muốn lưu lại câu lệnh để thực thi lần sau.
+This approach works well when the user already knows the values to pass, when the command runs in a script, or when the command line will be saved for later execution.
 
-Một số thao tác cần hỏi thêm thông tin sau khi command bắt đầu, chẳng hạn:
+Some operations need to ask for additional information after the command starts, such as:
 
-- Hỏi người dùng có thật sự muốn xóa một project hay không.
-- Yêu cầu nhập lý do trước khi khóa tài khoản.
-- Hỏi tên môi trường đích sau khi đã chọn một project.
-- Yêu cầu nhập một dòng ghi chú hoặc xác nhận cuối cùng.
-- Nhận một phím điều khiển trong một giao diện terminal tùy chỉnh.
+- Asking the user whether they really want to delete a project.
+- Requiring a reason before locking an account.
+- Asking for the target environment name after selecting a project.
+- Requesting a line of notes or a final confirmation.
+- Capturing a control key in a custom terminal UI.
 
-Spring Shell 3.4 cung cấp `CommandContext.getTerminal()` để command truy cập terminal đang được shell sử dụng. Từ `Terminal`, ứng dụng có thể dùng JLine `LineReader` để đọc cả dòng có prompt và line editing, hoặc dùng `Terminal.reader()` khi cần đọc ký tự ở mức thấp.
+Spring Shell 3.4 provides `CommandContext.getTerminal()` so commands can access the terminal currently used by the shell. From `Terminal`, the application can use JLine `LineReader` to read a whole line with a prompt and line editing, or use `Terminal.reader()` when low-level character reading is needed.
 
-Hãy chỉ hỏi thêm dữ liệu khi command đang chạy trong một phiên tương tác. Với script hoặc CI, những giá trị bắt buộc nên được truyền qua option, argument hoặc cấu hình để tiến trình không dừng lại chờ người dùng.
+Only prompt for additional data when the command is running in an interactive session. For scripts or CI, required values should be passed via options, arguments, or configuration so the process does not stall waiting for a user.
 
-## 2. Lấy Terminal từ command context
+## 2. Obtaining the Terminal from Command Context
 
-Trong Spring Shell 3.4, `CommandContext` có phương thức `getTerminal()` trả về `org.jline.terminal.Terminal`. Command dùng annotation model mới hoặc programmatic registration có thể nhận `CommandContext` để truy cập terminal của lần gọi hiện tại.
+In Spring Shell 3.4, `CommandContext` has a `getTerminal()` method returning `org.jline.terminal.Terminal`. Commands using the new annotation model or programmatic registration can accept `CommandContext` to access the terminal of the current invocation.
 
 ~~~java
 import org.jline.terminal.Terminal;
@@ -34,17 +34,17 @@ import org.springframework.shell.command.annotation.Command;
 @Command(command = "project prompt")
 public String promptProject(CommandContext context) {
     Terminal terminal = context.getTerminal();
-    terminal.writer().println("Đang chuẩn bị hỏi thông tin bổ sung");
+    terminal.writer().println("Preparing to prompt for additional information");
     terminal.writer().flush();
-    return "Terminal đã sẵn sàng";
+    return "Terminal is ready";
 }
 ~~~
 
-`CommandContext` là ngữ cảnh của lần thực thi command. Ngoài terminal, nó còn cho phép đọc giá trị option đã parse và thông tin registration. Không nên tạo một `Terminal` mới bằng `TerminalBuilder` bên trong command nếu ứng dụng đã có terminal do Spring Shell quản lý; tạo terminal thứ hai có thể đọc một input stream khác hoặc cạnh tranh với shell hiện tại.
+`CommandContext` is the context of a single command execution. Besides the terminal, it lets you read parsed option values and registration metadata. You should not create a new `Terminal` with `TerminalBuilder` inside a command when the application already has a terminal managed by Spring Shell; creating a second terminal can read from a different input stream or compete with the active shell.
 
-### Với legacy `@ShellMethod`
+### With Legacy `@ShellMethod`
 
-Nếu ứng dụng vẫn dùng legacy annotation model của Spring Shell 3.x, có thể inject bean `Terminal` do JLine auto-configuration cung cấp:
+If the application still uses the legacy annotation model of Spring Shell 3.x, you can inject the `Terminal` bean provided by JLine auto-configuration:
 
 ~~~java
 import org.jline.terminal.Terminal;
@@ -67,13 +67,13 @@ public class ProjectCommands {
 }
 ~~~
 
-Hai cách lấy terminal phục vụ hai mô hình command khác nhau. Nếu dùng `@Command` hoặc target function, lấy terminal từ `CommandContext`; nếu dùng `@ShellMethod`, inject `Terminal` vào bean. Cả hai đều dùng terminal được Spring quản lý.
+These two ways of obtaining the terminal serve two different command models. If using `@Command` or a target function, get the terminal from `CommandContext`; if using `@ShellMethod`, inject `Terminal` into the bean. Both use the Spring-managed terminal.
 
-## 3. Dùng JLine LineReader để hỏi một dòng
+## 3. Using JLine LineReader to Prompt for a Line
 
-`Terminal.reader()` là reader mức thấp. Nếu cần hỏi một dòng văn bản có prompt, xử lý phím sửa dòng và nhận kết quả sau khi người dùng nhấn Enter, hãy dùng `LineReader` của JLine.
+`Terminal.reader()` is a low-level reader. If you need to ask for a line of text with a prompt, handle line-editing keys, and receive the result after the user presses Enter, use JLine's `LineReader`.
 
-Tạo `LineReader` gắn với terminal hiện tại:
+Create a `LineReader` bound to the current terminal:
 
 ~~~java
 import org.jline.reader.LineReader;
@@ -84,12 +84,12 @@ LineReader lineReader = LineReaderBuilder.builder()
         .terminal(terminal)
         .build();
 
-String owner = lineReader.readLine("Tên chủ sở hữu: ");
+String owner = lineReader.readLine("Owner name: ");
 ~~~
 
-`LineReader` cung cấp trải nghiệm nhập dòng tốt hơn việc tự đọc từng ký tự: người dùng có thể nhập, xóa, di chuyển con trỏ và hoàn tất bằng Enter. Phương thức `readLine(prompt)` trả về chuỗi không chứa ký tự xuống dòng cuối cùng.
+`LineReader` provides a much better line-input experience than reading characters manually: users can type, delete, move the cursor, and finish with Enter. The `readLine(prompt)` method returns the string without the trailing newline character.
 
-Ví dụ command hỏi lý do triển khai:
+Example command asking for a deployment reason:
 
 ~~~java
 import org.jline.reader.EndOfFileException;
@@ -106,30 +106,30 @@ public String confirmDeploy(CommandContext context) {
             .build();
 
     try {
-        String reason = reader.readLine("Lý do triển khai: ").trim();
+        String reason = reader.readLine("Deployment reason: ").trim();
         if (reason.isEmpty()) {
-            return "Cần nhập lý do triển khai";
+            return "Deployment reason is required";
         }
 
         deploymentService.deploy(reason);
-        return "Đã gửi yêu cầu triển khai";
+        return "Deployment request submitted";
     }
     catch (UserInterruptException ex) {
-        return "Người dùng đã hủy thao tác";
+        return "Operation cancelled by user";
     }
     catch (EndOfFileException ex) {
-        return "Đầu vào đã kết thúc; không thực hiện triển khai";
+        return "Input ended; deployment aborted";
     }
 }
 ~~~
 
-`deploymentService` là service nghiệp vụ được inject vào command. Ví dụ kiểm tra chuỗi rỗng trước khi gọi service và xử lý riêng hai tình huống thường gặp: người dùng ngắt bằng Ctrl+C và đầu vào kết thúc bằng EOF, thường là Ctrl+D trên Unix-like terminal.
+`deploymentService` is an application service injected into the command. The example checks for an empty string before calling the service and handles two common cases separately: the user interrupts with Ctrl+C and input ends with EOF, typically Ctrl+D on Unix-like terminals.
 
-`UserInterruptException` và `EndOfFileException` thuộc `org.jline.reader`. Hãy quyết định rõ hành vi khi người dùng hủy hoặc input kết thúc; không coi các trường hợp này là một chuỗi rỗng hợp lệ.
+`UserInterruptException` and `EndOfFileException` belong to `org.jline.reader`. Define explicit behavior when the user cancels or input ends; do not treat these cases as a valid empty string.
 
-## 4. Đọc thêm nhiều giá trị trong cùng một command
+## 4. Reading Multiple Additional Values in One Command
 
-Có thể dùng cùng một `LineReader` để hỏi nhiều câu liên tiếp. Điều này hữu ích khi một thao tác có một vài thông tin tùy chọn chưa được truyền qua command line.
+The same `LineReader` can be used to ask multiple questions in sequence. This is useful when an operation has several optional pieces of information not passed on the command line.
 
 ~~~java
 import org.jline.reader.EndOfFileException;
@@ -146,49 +146,49 @@ public String configureWorkspace(CommandContext context) {
             .build();
 
     try {
-        String name = reader.readLine("Tên workspace: ").trim();
+        String name = reader.readLine("Workspace name: ").trim();
         String region = reader.readLine("Region [ap-southeast-1]: ").trim();
 
         if (region.isEmpty()) {
             region = "ap-southeast-1";
         }
         if (name.isEmpty()) {
-            return "Tên workspace không được để trống";
+            return "Workspace name cannot be empty";
         }
 
         workspaceService.configure(name, region);
-        return "Đã cấu hình workspace " + name;
+        return "Configured workspace " + name;
     }
     catch (UserInterruptException ex) {
-        return "Đã hủy cấu hình workspace";
+        return "Cancelled workspace configuration";
     }
     catch (EndOfFileException ex) {
-        return "Không đủ dữ liệu; chưa lưu cấu hình";
+        return "Insufficient data; configuration not saved";
     }
 }
 ~~~
 
-Ví dụ giả định `workspaceService` đã được inject. Cả hai giá trị được thu thập trước khi gọi service. Nếu một bước bị hủy hoặc EOF xảy ra, command thoát mà chưa lưu cấu hình một phần.
+The example assumes `workspaceService` has been injected. Both values are collected before calling the service. If a step is cancelled or EOF occurs, the command exits without saving a partial configuration.
 
-Khi có nhiều trường, hãy kiểm tra toàn bộ dữ liệu trong bộ nhớ trước khi ghi. Nếu cần một wizard có lựa chọn, validation và điều hướng giữa các bước, các component như `StringInput`, `ConfirmationInput` hoặc `ComponentFlow` thường phù hợp hơn việc tự tạo nhiều prompt tuần tự.
+When there are multiple fields, validate all data in memory before writing. If you need a wizard with choices, validation, and navigation between steps, components such as `StringInput`, `ConfirmationInput`, or `ComponentFlow` are usually better suited than building sequential prompts yourself.
 
-## 5. Nhập giá trị có che ký tự
+## 5. Masked Input
 
-JLine `LineReader` hỗ trợ overload `readLine(prompt, mask)`. Nếu `mask` là ký tự như `'*'`, JLine hiển thị ký tự che thay cho nội dung người dùng gõ:
+JLine `LineReader` supports the `readLine(prompt, mask)` overload. If `mask` is a character such as `'*'`, JLine displays the masking character instead of what the user types:
 
 ~~~java
-String accessCode = reader.readLine("Mã truy cập: ", '*');
+String accessCode = reader.readLine("Access code: ", '*');
 ~~~
 
-Nếu truyền `null`, ký tự được hiển thị bình thường. Nếu truyền ký tự NUL (`'\0'`), nội dung không được echo ra terminal.
+If `null` is passed, characters are displayed normally. If the NUL character (`'\0'`) is passed, input is not echoed to the terminal.
 
-Che ký tự chỉ thay đổi cách hiển thị. Giá trị trả về vẫn là `String`; ứng dụng vẫn phải bảo vệ nó khỏi log, command history, exception message và output. Không ghi giá trị bí mật vào log hoặc trả nó về màn hình.
+Masking characters only changes display. The returned value is still a `String`; the application must still protect it from logs, command history, exception messages, and output. Never log secret values or print them back to the screen.
 
-Với dữ liệu nhạy cảm có yêu cầu bảo vệ cao, ưu tiên lấy secret từ secret manager hoặc biến môi trường được bảo vệ thay vì yêu cầu người dùng gõ trực tiếp. API `InputReader.readPassword()` trả về `char[]` được giới thiệu trong Spring Shell 4.0; không nhầm API đó với `CommandContext.getTerminal()` của Spring Shell 3.4.
+For sensitive data with strict security requirements, prefer retrieving secrets from a secret manager or protected environment variables rather than asking users to type them directly. The `InputReader.readPassword()` API returning `char[]` was introduced in Spring Shell 4.0; do not confuse that API with `CommandContext.getTerminal()` in Spring Shell 3.4.
 
-## 6. Dùng Terminal.reader() để đọc ký tự trực tiếp
+## 6. Using Terminal.reader() to Read Characters Directly
 
-Khi cần nhận một phím đơn, ví dụ menu tối giản hoặc xác nhận bằng `y`/`n`, có thể truy cập `NonBlockingReader` từ `terminal.reader()`.
+When you need to capture a single key, such as in a minimal menu or `y`/`n` confirmation, you can access `NonBlockingReader` from `terminal.reader()`.
 
 ~~~java
 import java.io.IOException;
@@ -202,25 +202,25 @@ private int readCharacter(Terminal terminal) throws IOException {
 }
 ~~~
 
-`NonBlockingReader` là reader do terminal sở hữu. `read()` trả về mã ký tự hoặc `-1` khi gặp EOF; API cũng có các thao tác đọc có timeout. Tên lớp là non-blocking reader nhưng lời gọi `read()` thông thường vẫn có thể chờ input. Nếu cần trải nghiệm nhập dòng, không dùng API này để tự xây lại line editor; hãy dùng `LineReader`.
+`NonBlockingReader` is a reader owned by the terminal. `read()` returns the character code or `-1` on EOF; the API also provides read operations with a timeout. Although the class is named non-blocking reader, a plain `read()` call can still wait for input. If you need a line-input experience, do not use this API to rebuild a line editor; use `LineReader`.
 
-Ví dụ xác nhận bằng một phím:
+Example confirmation using a line:
 
 ~~~java
 private boolean confirmWithLine(Terminal terminal) {
     LineReader reader = LineReaderBuilder.builder()
             .terminal(terminal)
             .build();
-    String answer = reader.readLine("Tiếp tục? [y/N] ").trim();
+    String answer = reader.readLine("Continue? [y/N] ").trim();
     return answer.equalsIgnoreCase("y");
 }
 ~~~
 
-Với xác nhận yes/no thông thường, dùng `LineReader` để nhận trọn dòng; nếu đọc trực tiếp một ký tự trong canonical mode, phần còn lại của dòng (bao gồm Enter) có thể vẫn nằm trong input stream và ảnh hưởng lần đọc kế tiếp. Nếu muốn phản hồi ngay khi nhấn một phím mà không cần Enter, cần chuyển terminal sang raw mode và khôi phục thuộc tính sau khi đọc.
+For typical yes/no confirmations, use `LineReader` to read the whole line; if you read a single character directly in canonical mode, the remainder of the line (including Enter) may remain in the input stream and affect the next read. If you want immediate response on a single key press without pressing Enter, switch the terminal to raw mode and restore its attributes after reading.
 
-## 7. Khi cần phím đơn ngay lập tức: raw mode
+## 7. When an Immediate Single Key Is Needed: Raw Mode
 
-Trong canonical mode, terminal xử lý input theo dòng. Trong raw mode, input có thể được nhận theo từng ký tự; terminal cũng thay đổi cách xử lý echo và signal. JLine cung cấp `Terminal.enterRawMode()` để chuyển chế độ và trả lại `Attributes` ban đầu.
+In canonical mode, the terminal processes input line by line. In raw mode, input can be received character by character; the terminal also changes how echo and signals are handled. JLine provides `Terminal.enterRawMode()` to switch modes and returns the original `Attributes`.
 
 ~~~java
 import java.io.IOException;
@@ -231,7 +231,7 @@ import org.jline.terminal.Terminal;
 private int readSingleKey(Terminal terminal) throws IOException {
     Attributes original = terminal.enterRawMode();
     try {
-        terminal.writer().print("Nhấn một phím để tiếp tục: ");
+        terminal.writer().print("Press any key to continue: ");
         terminal.writer().flush();
         return terminal.reader().read();
     }
@@ -243,15 +243,15 @@ private int readSingleKey(Terminal terminal) throws IOException {
 }
 ~~~
 
-Khôi phục attributes trong `finally` là bắt buộc. Nếu command phát sinh exception hoặc bị hủy mà không khôi phục terminal, echo, line editing hoặc xử lý Ctrl+C có thể bị sai trong những command tiếp theo.
+Restoring attributes in `finally` is mandatory. If the command throws an exception or is cancelled without restoring the terminal, echo, line editing, or Ctrl+C handling may break in subsequent commands.
 
-Raw mode tắt một số xử lý đặc biệt của terminal. Vì vậy, Ctrl+C có thể được đọc như dữ liệu thay vì được chuyển thành signal; ứng dụng phải quyết định cách xử lý nếu cần. Không dùng raw mode chỉ để hỏi một dòng văn bản. `LineReader` đã quản lý line editing và terminal mode phù hợp cho tác vụ nhập dòng.
+Raw mode disables some special terminal processing. Therefore, Ctrl+C may be read as data instead of being converted into a signal; the application must decide how to handle it if necessary. Do not use raw mode just to prompt for a line of text. `LineReader` already manages line editing and appropriate terminal modes for line input.
 
-## 8. Không đóng Terminal hoặc reader do Spring quản lý
+## 8. Do Not Close Spring-Managed Terminals or Readers
 
-`Terminal` được Spring Shell/JLine tạo và quản lý theo vòng đời của application context. `terminal.reader()` và `terminal.writer()` là các stream thuộc quyền sở hữu của terminal.
+`Terminal` is created and managed by Spring Shell/JLine according to the lifecycle of the application context. `terminal.reader()` and `terminal.writer()` are streams owned by the terminal.
 
-Không gọi:
+Do not call:
 
 ~~~java
 terminal.close();
@@ -259,31 +259,31 @@ terminal.reader().close();
 terminal.writer().close();
 ~~~
 
-trong một command thông thường. Đóng chúng có thể làm shell mất khả năng nhận input hoặc ghi output cho những command sau. Hãy chỉ đóng terminal tại nơi sở hữu vòng đời của nó, thường là khi application context kết thúc.
+inside a regular command. Closing them can cause the shell to lose the ability to read input or write output for subsequent commands. Only close the terminal where its lifecycle is owned, typically when the application context shuts down.
 
-Tương tự, không tạo nhiều reader độc lập cùng đọc một terminal tại cùng thời điểm. Hai reader cùng đọc một input stream có thể lấy mất dữ liệu của nhau. Khi command đang đọc input bổ sung, hãy bảo đảm chỉ có một luồng điều khiển thực hiện thao tác đọc terminal.
+Similarly, do not create multiple independent readers reading from the same terminal at the same time. Two readers reading from the same input stream can steal data from each other. When a command is reading additional input, ensure only one control flow performs terminal reads.
 
-## 9. Phân biệt đầu vào bổ sung với option và argument
+## 9. Distinguishing Additional Input from Options and Arguments
 
-Không phải mọi dữ liệu đều nên được hỏi bằng prompt. Chọn cách nhận input dựa trên cách command được sử dụng:
+Not every piece of data should be requested via prompts. Choose the input mechanism based on how the command is used:
 
-| Nhu cầu | Cách phù hợp |
+| Need | Appropriate Approach |
 |---|---|
-| Giá trị bắt buộc khi chạy script | Option hoặc argument. |
-| Giá trị có thể mặc định | Option với default value. |
-| Một câu xác nhận trong phiên tương tác | `LineReader.readLine(...)` hoặc `ConfirmationInput`. |
-| Một vài trường nhập bổ sung | `LineReader` hoặc `ComponentFlow`. |
-| Chọn từ danh sách | `SingleItemSelector` hoặc component tương ứng. |
-| Nhập một phím điều khiển | `Terminal.reader()`; raw mode nếu cần phản hồi ngay. |
-| Secret có yêu cầu quản lý an toàn | Secret manager hoặc nguồn secret được bảo vệ; không log giá trị. |
+| Required value when running in a script | Option or argument. |
+| Value with a sensible default | Option with a default value. |
+| A confirmation question in an interactive session | `LineReader.readLine(...)` or `ConfirmationInput`. |
+| Several additional input fields | `LineReader` or `ComponentFlow`. |
+| Selecting from a list | `SingleItemSelector` or corresponding component. |
+| Capturing a control key | `Terminal.reader()`; raw mode if immediate response is needed. |
+| Secrets requiring secure management | Secret manager or protected secret source; never log values. |
 
-Nếu command luôn cần một giá trị, hãy ưu tiên khai báo option bắt buộc. Prompt chỉ nên là bước bổ sung khi người dùng thực sự đang tương tác với terminal.
+If a command always needs a value, prefer declaring a required option. Prompts should only be a supplementary step when the user is genuinely interacting with a terminal.
 
-## 10. Tránh treo script ở prompt tương tác
+## 10. Avoiding Hanging Scripts on Interactive Prompts
 
-Một command có thể hoạt động tốt trong REPL nhưng bị treo trong pipeline vì nó chờ `readLine()` trong khi không có người dùng nhập liệu. Đây là lý do cần tách rõ interactive và non-interactive use case.
+A command can work fine in a REPL yet hang in a pipeline because it waits on `readLine()` while no user is typing. That is why interactive and non-interactive use cases must be clearly separated.
 
-Ví dụ command có thể nhận option `--reason`; nếu option vắng mặt, chỉ hỏi thêm khi ứng dụng đang cho phép tương tác:
+For example, a command can accept `--reason`; if the option is absent, only prompt when the application allows interactivity:
 
 ~~~java
 import org.jline.reader.LineReader;
@@ -300,94 +300,94 @@ public String deploy(
     String finalReason = reason;
     if (finalReason == null || finalReason.isBlank()) {
         if (!promptingEnabled) {
-            return "Thiếu --reason; hãy truyền giá trị khi chạy non-interactive";
+            return "Missing --reason; pass a value when running non-interactively";
         }
 
         LineReader reader = LineReaderBuilder.builder()
                 .terminal(context.getTerminal())
                 .build();
-        finalReason = reader.readLine("Lý do triển khai: ").trim();
+        finalReason = reader.readLine("Deployment reason: ").trim();
     }
 
     if (finalReason.isBlank()) {
-        return "Lý do triển khai không được để trống";
+        return "Deployment reason cannot be empty";
     }
 
     deploymentService.deploy(finalReason);
-    return "Đã gửi yêu cầu triển khai";
+    return "Deployment request submitted";
 }
 ~~~
 
-`promptingEnabled` là cấu hình boolean của ứng dụng và `deploymentService` là service được inject. Không nên suy luận rằng có thể prompt chỉ vì một đối tượng `Terminal` tồn tại; terminal có thể được gắn với input đã redirect hoặc không có người dùng tương tác. Hãy quyết định rõ theo runner mode hoặc cấu hình ứng dụng.
+`promptingEnabled` is an application boolean configuration and `deploymentService` is an injected service. Do not assume prompting is possible solely because a `Terminal` object exists; the terminal might be attached to redirected input or have no interactive user. Decide explicitly based on runner mode or application configuration.
 
-Với automation, command nên trả lỗi rõ ràng khi thiếu option bắt buộc thay vì chờ vô hạn. Nếu cần xác nhận trong script, hãy cung cấp option tường minh như `--yes` và định nghĩa rõ tác động của nó.
+For automation, commands should return a clear error when a required option is missing instead of waiting indefinitely. If confirmation is needed in scripts, provide an explicit option such as `--yes` and clearly define its effect.
 
-## 11. Xử lý hủy, EOF và lỗi đọc input
+## 11. Handling Cancellation, EOF, and Input Read Errors
 
-Khi đọc bổ sung, cần phân biệt các tình huống:
+When reading additional input, distinguish these situations:
 
-- Người dùng nhập chuỗi hợp lệ và nhấn Enter.
-- Người dùng nhấn Ctrl+C để hủy thao tác hiện tại.
-- Input kết thúc, ví dụ Ctrl+D hoặc pipe đóng.
-- Reader phát sinh lỗi I/O.
-- Dữ liệu được nhập nhưng không vượt qua validation.
+- The user enters a valid string and presses Enter.
+- The user presses Ctrl+C to cancel the current operation.
+- Input ends, such as Ctrl+D or a closed pipe.
+- The reader throws an I/O error.
+- Data is entered but fails validation.
 
-Với `LineReader`, xử lý `UserInterruptException` và `EndOfFileException` riêng. Với `NonBlockingReader`, kiểm tra `-1` cho EOF và xử lý `IOException`. Không nuốt exception rồi tiếp tục gọi service với giá trị rỗng.
+With `LineReader`, handle `UserInterruptException` and `EndOfFileException` explicitly. With `NonBlockingReader`, check for `-1` for EOF and handle `IOException`. Do not swallow exceptions and proceed to call services with empty values.
 
-Nếu thao tác đã bắt đầu thay đổi dữ liệu trước khi hỏi bổ sung, cần xem xét transaction hoặc thiết kế lại để hoàn tất việc thu thập và xác nhận trước khi áp dụng mutation. Hủy prompt không nên để lại trạng thái một phần ngoài dự kiến.
+If the operation already started mutating data before prompting for more input, consider transactions or redesign the flow to finish collecting and confirming all inputs before applying mutations. Cancelling a prompt should not leave unexpected partial state.
 
-## 12. Kiểm thử command có đọc input bổ sung
+## 12. Testing Commands That Read Additional Input
 
-Kiểm thử cần xác nhận cả kết quả lẫn hành vi khi hủy:
+Tests should verify both results and cancellation behavior:
 
-1. Input bổ sung hợp lệ được truyền đúng vào service.
-2. Input rỗng hoặc sai định dạng bị từ chối trước khi gọi service.
-3. Ctrl+C kết thúc thao tác theo quy ước và không gọi service.
-4. EOF không bị hiểu thành chuỗi rỗng hợp lệ.
-5. Prompt không xuất hiện trong chế độ non-interactive.
-6. Terminal attributes được khôi phục sau khi đọc raw mode, kể cả khi có exception.
-7. Command tiếp theo vẫn đọc và ghi terminal bình thường.
-8. Nhiều command liên tiếp không bị mất ký tự do có nhiều reader cùng đọc một terminal.
-9. Giá trị nhạy cảm không xuất hiện trong log, output hoặc lịch sử command.
+1. Valid additional input is passed accurately to the service.
+2. Empty or malformed input is rejected before calling the service.
+3. Ctrl+C terminates the operation as specified without calling the service.
+4. EOF is not misinterpreted as a valid empty string.
+5. Prompts do not appear in non-interactive mode.
+6. Terminal attributes are restored after raw mode reads, even when an exception occurs.
+7. Subsequent commands continue reading from and writing to the terminal normally.
+8. Consecutive commands do not lose characters due to multiple readers reading the same terminal.
+9. Sensitive values do not appear in logs, output, or command history.
 
-Với `ShellTestClient`, kiểm thử command trong shell test context và cung cấp input qua session interactive phù hợp với test harness của phiên bản Spring Shell đang dùng. Với phần đọc phím raw mode, nên bổ sung kiểm thử bằng pseudo-terminal hoặc terminal emulator thật vì unit test thông thường không mô phỏng đầy đủ terminal attributes và signal.
+With `ShellTestClient`, test commands inside a shell test context and supply input via an interactive session appropriate for the Spring Shell version's test harness. For raw-mode key reading, supplement unit tests with pseudo-terminal or real terminal emulator tests because ordinary unit tests do not fully simulate terminal attributes and signals.
 
-## 13. Những lỗi thường gặp
+## 13. Common Pitfalls
 
-**Dùng `Scanner(System.in)` trong command:** scanner có thể cạnh tranh với JLine vì cả hai cùng đọc input stream. Dùng `Terminal` hiện tại và JLine `LineReader`.
+**Using `Scanner(System.in)` inside a command:** a scanner can compete with JLine because both read from the same input stream. Use the current `Terminal` and JLine `LineReader`.
 
-**Dùng `Terminal.reader()` để nhập một câu dài:** reader mức thấp không cung cấp line editing. Dùng `LineReader.readLine(prompt)`.
+**Using `Terminal.reader()` to read a long sentence:** the low-level reader provides no line editing. Use `LineReader.readLine(prompt)`.
 
-**Quên flush prompt:** người dùng có thể không thấy câu hỏi trước khi ứng dụng chờ input. Gọi `terminal.writer().flush()` khi tự in prompt bằng writer; `LineReader` tự quản lý prompt của nó.
+**Forgetting to flush the prompt:** the user may not see the question before the application waits for input. Call `terminal.writer().flush()` when printing prompts manually via the writer; `LineReader` manages its own prompt.
 
-**Không xử lý Ctrl+C hoặc EOF:** command có thể bị kết thúc bất ngờ hoặc dùng dữ liệu chưa đầy đủ. Bắt các exception JLine tương ứng và dừng trước mutation.
+**Not handling Ctrl+C or EOF:** the command may terminate unexpectedly or use incomplete data. Catch the corresponding JLine exceptions and stop before mutating state.
 
-**Đóng reader hoặc terminal:** làm hỏng input/output cho các command sau. Để Spring Shell quản lý vòng đời terminal.
+**Closing the reader or terminal:** breaks input/output for subsequent commands. Let Spring Shell manage the terminal lifecycle.
 
-**Không khôi phục raw mode:** terminal có thể tiếp tục không echo hoặc không xử lý Enter như bình thường. Luôn khôi phục `Attributes` trong `finally`.
+**Not restoring raw mode:** the terminal may continue without echo or fail to process Enter normally. Always restore `Attributes` in `finally`.
 
-**Prompt trong script:** command có thể chờ vô hạn. Dùng option/argument hoặc cấu hình non-interactive rõ ràng.
+**Prompting in scripts:** the command can wait forever. Use options/arguments or explicit non-interactive configuration.
 
-**Cho rằng masked input là secret an toàn:** ký tự chỉ bị che trên màn hình; giá trị vẫn là `String`. Không log, lưu history hoặc hiển thị lại secret.
+**Assuming masked input makes a secret safe:** characters are only hidden on screen; the value is still a `String`. Do not log, save in history, or redisplay the secret.
 
-## 14. Quy trình lựa chọn API
+## 14. API Selection Workflow
 
-1. Kiểm tra xem giá trị có thể được nhận qua option hoặc argument không.
-2. Nếu cần prompt một dòng, lấy `Terminal` từ `CommandContext` hoặc inject terminal cho legacy `@ShellMethod`.
-3. Tạo `LineReader` bằng `LineReaderBuilder` gắn với terminal hiện tại.
-4. Gọi `readLine(prompt)` và xử lý `UserInterruptException`, `EndOfFileException`.
-5. Validate input trước khi gọi service hoặc ghi dữ liệu.
-6. Nếu cần một phím đơn, dùng `terminal.reader()`; chỉ bật raw mode khi thật sự cần phản hồi tức thì.
-7. Nếu đã thay đổi terminal attributes, khôi phục trong `finally`.
-8. Không đóng terminal hoặc reader do Spring Shell quản lý.
-9. Không prompt khi chạy non-interactive; yêu cầu caller truyền dữ liệu qua command line.
-10. Kiểm thử trên pseudo-terminal và môi trường script thực tế.
+1. Check whether the value can be received via an option or argument.
+2. If a single-line prompt is needed, retrieve `Terminal` from `CommandContext` or inject the terminal for legacy `@ShellMethod`.
+3. Build a `LineReader` using `LineReaderBuilder` bound to the current terminal.
+4. Call `readLine(prompt)` and handle `UserInterruptException`, `EndOfFileException`.
+5. Validate input before calling services or writing data.
+6. If a single key is needed, use `terminal.reader()`; only enable raw mode when immediate response is truly necessary.
+7. If terminal attributes were changed, restore them in `finally`.
+8. Never close the terminal or reader managed by Spring Shell.
+9. Do not prompt when running non-interactively; require callers to pass data on the command line.
+10. Test on pseudo-terminals and in real script environments.
 
-## Kết luận
+## Conclusion
 
-Trong Spring Shell 3.4, command có thể lấy terminal qua `CommandContext.getTerminal()` hoặc inject `Terminal` khi dùng legacy `@ShellMethod`. Để hỏi thêm một dòng, dùng JLine `LineReaderBuilder` và `LineReader.readLine(...)`; để nhận ký tự trực tiếp, dùng `Terminal.reader()` với `NonBlockingReader`. Chỉ chuyển sang raw mode khi cần xử lý phím tức thì và luôn khôi phục `Attributes` trong `finally`. Không đóng terminal do Spring quản lý, không để nhiều reader cùng đọc một terminal và không prompt trong luồng automation. Với dữ liệu nhạy cảm, che ký tự không thay thế việc quản lý secret an toàn.
+In Spring Shell 3.4, commands can obtain the terminal via `CommandContext.getTerminal()` or inject `Terminal` when using legacy `@ShellMethod`. To prompt for an extra line, use JLine `LineReaderBuilder` and `LineReader.readLine(...)`; to read characters directly, use `Terminal.reader()` with `NonBlockingReader`. Only switch to raw mode when immediate key handling is required, and always restore `Attributes` in `finally`. Never close the Spring-managed terminal, never let multiple readers read from the same terminal concurrently, and never prompt in automated flows. For sensitive data, character masking does not replace secure secret management.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell 3.4.3 – Command Context](https://docs.spring.io/spring-shell/reference/3.4/appendices/techintro/commandcontext.html)
 - [Spring Shell 3.4.3 API – CommandContext](https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/command/CommandContext.html)

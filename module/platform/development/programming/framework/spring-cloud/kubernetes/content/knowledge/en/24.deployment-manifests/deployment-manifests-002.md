@@ -1,30 +1,30 @@
-# Service và selector khớp đúng Pod
+# Service and Selectors Matching the Right Pods
 
-Trong chương **Manifest triển khai** của module **SPRING_CLOUD_KUBERNETES**, bài học này giải quyết một lỗi thường gặp: ứng dụng Spring đã chạy trong Pod, Service đã có tên DNS, nhưng request vẫn không tới đúng instance. Nguyên nhân có thể nằm ở selector chọn sai tập Pod, cổng đích không phù hợp hoặc backend chưa sẵn sàng.
+In the **Deployment Manifests** chapter of the **SPRING_CLOUD_KUBERNETES** module, this lesson addresses a common issue: the Spring application is already running in a Pod, the Service already has a DNS name, yet requests still do not reach the right instance. The root cause may lie in a selector choosing the wrong set of Pods, an unsuitable target port, or a backend that is not ready.
 
-Một Service hoạt động đúng là nền tảng cho cả truy cập bằng DNS lẫn các tính năng như DiscoveryClient và Spring Cloud LoadBalancer. ConfigMap, Secret hoặc Configuration Watcher không thể tự sửa một Service đang trỏ nhầm Pod. Vì vậy, cần hiểu quan hệ giữa nhãn, selector, EndpointSlice và listener trước khi thêm các lớp tích hợp Spring Cloud Kubernetes.
+A properly working Service is the foundation for both DNS-based access and features like DiscoveryClient and Spring Cloud LoadBalancer. ConfigMap, Secret, or Configuration Watcher cannot automatically fix a Service pointing to the wrong Pods. Therefore, you need to understand the relationships among labels, selectors, EndpointSlices, and listeners before adding Spring Cloud Kubernetes integration layers.
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Đối chiếu selector của Service với nhãn thực tế trên Pod.
-- Phân biệt selector của Deployment với selector của Service.
-- Tạo Deployment và Service có danh tính ổn định qua các lần rollout.
-- Kiểm tra namespace, EndpointSlice, readiness và ánh xạ cổng theo một trình tự rõ ràng.
-- Phân biệt bộ lọc Service của DiscoveryClient với cơ chế Kubernetes chọn Pod.
+- Compare a Service's selector against the actual labels on Pods.
+- Distinguish a Deployment's selector from a Service's selector.
+- Create Deployments and Services with stable identities across rollouts.
+- Inspect namespace, EndpointSlice, readiness, and port mappings in a clear sequence.
+- Distinguish DiscoveryClient's Service filters from the Kubernetes Pod selection mechanism.
 
-Ví dụ dùng một ứng dụng Spring Boot có web starter và Actuator, phục vụ HTTP ở `8080`. Các thuộc tính probe minh họa phù hợp với Spring Boot dòng `3.5.x`; dự án cần quản lý các phiên bản Spring Cloud tương thích riêng.
+The example uses a Spring Boot application with web starter and Actuator, serving HTTP on `8080`. The illustrative probe properties match the Spring Boot `3.5.x` line; the project needs to manage compatible Spring Cloud versions separately.
 
-Bài tập trung vào **Service ClusterIP có selector**, với backend là Pod thông thường. Service không có selector, ExternalName và headless Service có cách sử dụng riêng; không suy toàn bộ kết luận về DNS hoặc định tuyến của ví dụ sang các mô hình đó.
+This lesson focuses on a **ClusterIP Service with a selector**, backed by regular Pods. Selectorless Services, ExternalName Services, and headless Services have their own usage models; do not extrapolate all DNS or routing conclusions from this example to those models.
 
-Các tên file, manifest, lệnh và kết quả dưới đây là ví dụ dành cho môi trường thực hành. Chúng không biểu thị rằng tài nguyên đã được tạo hoặc lệnh đã được chạy trong module.
+The filenames, manifests, commands, and outputs below are examples for a practice environment. They do not imply that resources have already been created or commands have already been run in the module.
 
-## 2. Service chọn một tập Pod như thế nào?
+## 2. How does a Service select a set of Pods?
 
-### 2.1. So khớp nhãn, không so khớp tên Deployment
+### 2.1. Label matching, not Deployment name matching
 
-Với một Service có selector:
+For a Service with a selector:
 
 ```yaml
 spec:
@@ -34,13 +34,13 @@ spec:
     app.kubernetes.io/component: api
 ```
 
-Một Pod được chọn khi:
+A Pod is selected when:
 
-1. Pod nằm trong cùng namespace với Service.
-2. Pod có đủ ba nhãn trên.
-3. Giá trị của từng nhãn khớp chính xác.
+1. The Pod is in the same namespace as the Service.
+2. The Pod has all three labels above.
+3. Each label's value matches exactly.
 
-Có thể diễn đạt bằng điều kiện:
+This can be expressed as the condition:
 
 ```text
 Pod.namespace = Service.namespace
@@ -49,74 +49,74 @@ AND Pod.labels["app.kubernetes.io/instance"] = "orders-main"
 AND Pod.labels["app.kubernetes.io/component"] = "api"
 ```
 
-Pod có thể mang thêm nhãn như phiên bản hoặc nhóm triển khai; các nhãn bổ sung không làm mất kết quả khớp nếu selector không yêu cầu chúng.
+A Pod may carry additional labels such as version or deployment group; extra labels do not break the match if the selector does not require them.
 
-Service không tìm Pod bằng tên Deployment, tên container, image repository hoặc tên ứng dụng Spring. Việc dùng cùng một tên cho nhiều tài nguyên là quy ước giúp đọc dễ hơn, không phải liên kết ngầm mà Kubernetes tự suy ra.
+A Service does not look up Pods by Deployment name, container name, image repository, or Spring application name. Using the same name across multiple resources is a readability convention, not an implicit link inferred by Kubernetes.
 
-### 2.2. Các điều kiện trong Service selector là AND
+### 2.2. Conditions in a Service selector are ANDed
 
-Ba dòng selector không có nghĩa là khớp bất kỳ một nhãn nào. Chúng phải đồng thời đúng.
+Three selector lines do not mean matching any single label. They must all be true simultaneously.
 
-`Service.spec.selector` là map nhãn bằng nhau. Không đặt `matchLabels`, `matchExpressions` hoặc biểu thức kiểu `version in (v1,v2)` vào vị trí này như cách dùng với một số loại selector khác.
+`Service.spec.selector` is an equality-based label map. Do not put `matchLabels`, `matchExpressions`, or expressions like `version in (v1,v2)` here as you would with some other selector types.
 
-Lệnh `kubectl get pods -l 'version in (v1,v2)'` có thể là một truy vấn hợp lệ, nhưng điều đó không làm `Service.spec.selector` hỗ trợ cùng cấu trúc biểu thức. Xem [Kubernetes: Labels and Selectors](https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/).
+`kubectl get pods -l 'version in (v1,v2)'` may be a valid query, but that does not make `Service.spec.selector` support the same expression syntax. See [Kubernetes: Labels and Selectors](https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/).
 
-### 2.3. Một bảng đối chiếu nhỏ
+### 2.3. A small comparison table
 
-Giả sử Service ở namespace `training`, dùng selector ba nhãn ở trên:
+Suppose the Service is in the `training` namespace, using the three-label selector above:
 
-| Pod giả định | Namespace | name | instance | component | Khớp selector? |
+| Hypothetical Pod | Namespace | name | instance | component | Matches selector? |
 | --- | --- | --- | --- | --- | --- |
-| orders-a | training | orders | orders-main | api | Có |
-| orders-b | training | orders | orders-main | api | Có, dù có thêm nhãn version mới |
-| orders-worker | training | orders | orders-main | worker | Không: sai component |
-| orders-test | training | orders | orders-test | api | Không: sai instance |
-| orders-prod | production | orders | orders-main | api | Không: khác namespace |
-| orders-not-ready | training | orders | orders-main | api | Có; readiness là bước đánh giá khác |
+| orders-a | training | orders | orders-main | api | Yes |
+| orders-b | training | orders | orders-main | api | Yes, even with an extra new version label |
+| orders-worker | training | orders | orders-main | worker | No: wrong component |
+| orders-test | training | orders | orders-test | api | No: wrong instance |
+| orders-prod | production | orders | orders-main | api | No: different namespace |
+| orders-not-ready | training | orders | orders-main | api | Yes; readiness is a separate evaluation step |
 
-Trong bảng, `name`, `instance` và `component` là cách viết ngắn cho ba key `app.kubernetes.io/...`. Chúng không phải trường `metadata.name` của Pod.
+In the table, `name`, `instance`, and `component` are shorthand for the three `app.kubernetes.io/...` keys. They are not the Pod's `metadata.name` field.
 
-## 3. Đặt nhãn đúng vị trí trong Deployment và Service
+## 3. Placing labels in the right locations in Deployment and Service
 
-Có ba nơi dễ bị nhầm:
+There are three easily confused places:
 
-| Vị trí | Nhãn mô tả đối tượng nào? | Có trực tiếp làm Service chọn Pod không? |
+| Location | Which object does the label describe? | Does it directly make a Service select a Pod? |
 | --- | --- | --- |
-| `Deployment.metadata.labels` | Đối tượng Deployment | Không |
-| `Deployment.spec.template.metadata.labels` | Các Pod được tạo từ template | Có, khi Pod được tạo mang các nhãn đó |
-| `Service.metadata.labels` | Đối tượng Service | Không; có thể được công cụ discovery hoặc giám sát dùng để lọc Service |
+| `Deployment.metadata.labels` | The Deployment object | No |
+| `Deployment.spec.template.metadata.labels` | Pods created from the template | Yes, when created Pods carry those labels |
+| `Service.metadata.labels` | The Service object | No; may be used by discovery or monitoring tools to filter Services |
 
-Khai báo nhãn ở `Deployment.metadata.labels` không tự sao chép nhãn đó vào Pod. Tương tự, thêm `app: orders` vào metadata của Service không tương đương với thêm điều kiện vào `Service.spec.selector`.
+Declaring a label in `Deployment.metadata.labels` does not automatically copy that label onto Pods. Similarly, adding `app: orders` to a Service's metadata is not equivalent to adding a condition to `Service.spec.selector`.
 
-Ngoài ra, Deployment có selector riêng:
+In addition, a Deployment has its own selector:
 
 ```text
 Deployment.spec.selector
-    -> xác định danh tính tập Pod mà controller quản lý
+    -> identifies the set of Pods managed by the controller
 
 Service.spec.selector
-    -> xác định tập Pod dùng làm backend của Service
+    -> identifies the set of Pods used as the Service's backends
 ```
 
-Với Deployment `apps/v1`, selector phải phù hợp với nhãn trong Pod template và không thể đổi sau khi Deployment đã được tạo. Selector của Service có thể được cập nhật, nhưng việc đổi nó làm thay đổi tập backend phục vụ traffic. Đây là hai loại thay đổi có tác động khác nhau. Xem [Kubernetes: Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/).
+With an `apps/v1` Deployment, the selector must match the labels in the Pod template and cannot be changed after the Deployment is created. A Service's selector can be updated, though changing it alters the backend set serving traffic. These are two types of changes with different impacts. See [Kubernetes: Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/).
 
-Một Service có thể phục vụ Pod từ nhiều workload nếu nhãn phù hợp. Nó không cần owner reference tới một Deployment cụ thể. Ngược lại, không nên thiết kế các controller độc lập có selector quản lý chồng lấn; việc một Service chủ động chọn nhiều nhóm Pod không đồng nghĩa controller của những nhóm đó cũng nên có selector giống nhau.
+A Service can serve Pods from multiple workloads if the labels match. It does not need an owner reference to a specific Deployment. Conversely, you should not design independent controllers with overlapping management selectors; a Service intentionally selecting multiple Pod groups does not mean those groups' controllers should share the same selector.
 
-## 4. Ví dụ manifest xuyên suốt
+## 4. End-to-end manifest example
 
-### 4.1. Chuẩn bị ứng dụng
+### 4.1. Preparing the application
 
-Ứng dụng ví dụ:
+Example application:
 
-- Tên Spring: `orders-service`.
+- Spring name: `orders-service`.
 - Deployment: `orders-api`.
 - Service: `orders-service`.
 - Namespace: `training`.
-- Cổng ứng dụng: `8080`.
-- Cổng Service: `80`.
-- Pod thuộc nhóm `orders-main` và component `api`.
+- Application port: `8080`.
+- Service port: `80`.
+- Pods belong to the `orders-main` instance and `api` component.
 
-Cấu hình tối thiểu cho ứng dụng thực hành:
+Minimal configuration for the practice application:
 
 ```yaml
 spring:
@@ -138,11 +138,11 @@ management:
         enabled: true
 ```
 
-Ứng dụng cần có Actuator và cho phép kubelet đọc đúng health paths. Nếu có Spring Security, phải tích hợp quy tắc probe phù hợp. Ở đây dùng chung cổng nghiệp vụ và Actuator để tập trung vào quan hệ Service–Pod.
+The application needs Actuator and must allow kubelet to read the proper health paths. If Spring Security is present, appropriate probe rules must be integrated. Here the business port and Actuator share the same port to focus on the Service–Pod relationship.
 
 ### 4.2. Deployment
 
-Thay `IMAGE_REF` bằng image thật đã được kiểm chứng. Namespace `training` và quyền pull image cần tồn tại trước khi triển khai.
+Replace `IMAGE_REF` with an actual verified image. The `training` namespace and image pull permissions must exist before deploying.
 
 ```yaml
 apiVersion: apps/v1
@@ -216,9 +216,9 @@ spec:
               memory: 1Gi
 ```
 
-Các giá trị tài nguyên và probe là điểm bắt đầu thực hành, cần điều chỉnh bằng số đo. Cặp nhãn phiên bản và `APP_VERSION` chỉ giúp nhận diện bản triển khai; nguồn phát hành phải giữ chúng phù hợp với image thật.
+Resource and probe values are practice starting points and must be adjusted based on measurements. The version label and `APP_VERSION` pair only help identify the deployed version; the release source must keep them aligned with the actual image.
 
-Selector của Deployment không chứa `version` hoặc `pod-template-hash`. Điều này cho phép controller thay các Pod bằng phiên bản mới mà vẫn giữ danh tính ổn định.
+The Deployment's selector does not include `version` or `pod-template-hash`. This allows the controller to replace Pods with new versions while maintaining a stable identity.
 
 ### 4.3. Service
 
@@ -244,13 +244,13 @@ spec:
       targetPort: http
 ```
 
-Ba điều kiện trong Service selector đều xuất hiện ở Pod template. Tên Deployment là `orders-api` vẫn không gây vấn đề: selector không yêu cầu tên Deployment bằng tên Service.
+All three conditions in the Service selector appear in the Pod template. Having the Deployment named `orders-api` causes no issues: the selector does not require the Deployment name to equal the Service name.
 
-Nhãn `purpose: business` nằm trên Service, phục vụ việc phân loại Service. Nó không phải điều kiện chọn Pod, vì không nằm trong `spec.selector`.
+The `purpose: business` label sits on the Service to classify the Service. It is not a Pod selection condition because it is not inside `spec.selector`.
 
-### 4.4. Một endpoint nhận diện instance cho bài thực hành
+### 4.4. An instance-identification endpoint for the practice lab
 
-Để biết request đang đến Pod nào, có thể thêm controller sau vào package được ứng dụng quét:
+To know which Pod a request reaches, you can add the following controller to a package scanned by the application:
 
 ```java
 import java.util.Map;
@@ -273,76 +273,76 @@ public class InstanceController {
 }
 ```
 
-Dữ liệu trên lấy từ biến môi trường được khai báo trong manifest; endpoint không cần quyền đọc Pod qua Kubernetes API. Nó giúp quan sát bài thực hành, không nên tùy ý cung cấp thông tin hạ tầng ra bên ngoài mà không xét quyền truy cập của ứng dụng.
+The data above is read from environment variables declared in the manifest; the endpoint does not need permission to read Pods via the Kubernetes API. It helps observe the practice lab, and infrastructure information should not be arbitrarily exposed externally without considering the application's access controls.
 
-## 5. Khớp Pod chưa đủ: phải ánh xạ đúng cổng
+## 5. Matching Pods is not enough: ports must map properly
 
-Đường đi của ví dụ:
+Path of the example:
 
 ```mermaid
 flowchart LR
-    C[Client trong cluster] --> D[DNS orders-service]
+    C[Client in cluster] --> D[DNS orders-service]
     D --> S[ClusterIP port 80]
-    S --> E[Tập backend đủ điều kiện]
+    S --> E[Eligible backend set]
     E --> P1[Pod A port 8080]
     E --> P2[Pod B port 8080]
     L[Service selector] --> E
-    R[Readiness và trạng thái endpoint] --> E
+    R[Readiness and endpoint status] --> E
 ```
 
-Các trường có ý nghĩa khác nhau:
+The fields have distinct meanings:
 
-| Trường | Trong ví dụ | Vai trò |
+| Field | In the example | Role |
 | --- | --- | --- |
-| `Service.spec.ports[].port` | `80` | Cổng client gọi trên Service |
-| `Service.spec.ports[].targetPort` | `http` | Tên cổng cần giải quyết trên Pod được chọn |
-| `container.ports[].name` | `http` | Tên cổng phía Pod |
-| `container.ports[].containerPort` | `8080` | Số cổng tương ứng với tên đó |
-| `server.port` của Spring | `8080` | Listener thực tế của ứng dụng |
+| `Service.spec.ports[].port` | `80` | Port that clients call on the Service |
+| `Service.spec.ports[].targetPort` | `http` | Port name to resolve on selected Pods |
+| `container.ports[].name` | `http` | Port name on the Pod side |
+| `container.ports[].containerPort` | `8080` | Port number corresponding to that name |
+| Spring `server.port` | `8080` | Actual listener of the application |
 
-Client cùng namespace có thể gọi:
+A client in the same namespace can call:
 
 ```text
 http://orders-service/api/instance
 ```
 
-HTTP mặc định dùng cổng `80`. Một client ở namespace khác có thể dùng tên có namespace như `orders-service.training`; việc DNS tìm được Service không làm selector của Service đó chọn Pod ở namespace của client.
+HTTP defaults to port `80`. A client in another namespace can use a namespaced name such as `orders-service.training`; DNS resolving the Service does not make that Service's selector pick Pods in the client's namespace.
 
-Khai báo `containerPort: 8080` không tự mở socket. Spring vẫn phải lắng nghe ở cổng đó và nhận kết nối qua địa chỉ Pod, thay vì chỉ bind loopback.
+Declaring `containerPort: 8080` does not open a socket automatically. Spring must still listen on that port and accept connections via the Pod IP rather than binding only to loopback.
 
-### 5.1. Named targetPort giúp thay đổi có kiểm soát
+### 5.1. Named targetPort enables controlled changes
 
-Giả sử trong một lần rollout, Pod cũ định nghĩa `http=8080`, Pod mới định nghĩa `http=9090` và ứng dụng mới thực sự nghe `9090`. Service giữ `targetPort: http` có thể ánh xạ tới số cổng phù hợp của từng Pod.
+Suppose during a rollout, old Pods define `http=8080`, new Pods define `http=9090`, and the new application actually listens on `9090`. A Service keeping `targetPort: http` can map to the appropriate port number for each Pod.
 
-Điều kiện là tên, protocol, probe và cấu hình listener của mỗi bản đều chính xác. Nếu dùng `targetPort: 8080` dạng số cố định, Pod mới chỉ nghe `9090` sẽ không được phục vụ đúng qua cấu hình đó.
+The condition is that the name, protocol, probes, and listener configuration of each version are all accurate. If a fixed numeric `targetPort: 8080` is used, new Pods listening only on `9090` will not be served properly through that configuration.
 
-Với cổng dạng số, dùng giá trị YAML là số; đừng dùng chuỗi `"8080"` để biểu diễn một cổng số. `targetPort` hỗ trợ cả số và tên, nên kiểu dữ liệu có ý nghĩa.
+For numeric ports, use a YAML number; do not use the string `"8080"` to represent a numeric port. `targetPort` supports both numbers and names, so data type matters.
 
-Service có thể ánh xạ cổng client khác cổng Pod và hỗ trợ named targetPort. Xem [Kubernetes: Service](https://kubernetes.io/docs/concepts/services-networking/service/).
+A Service can map a client port different from the Pod port and supports named targetPort. See [Kubernetes: Service](https://kubernetes.io/docs/concepts/services-networking/service/).
 
-### 5.2. Tránh chọn cổng quản trị cho request nghiệp vụ
+### 5.2. Avoid picking the management port for business requests
 
-Nếu ứng dụng mở thêm Actuator ở `8081`, Service nghiệp vụ vẫn cần trỏ đến cổng nghiệp vụ. Pod đúng nhưng cổng sai có thể trả `404`, `401` hoặc phản hồi Actuator thay vì kết quả API.
+If the application also opens Actuator on `8081`, the business Service must still point to the business port. The right Pod with the wrong port can return `404`, `401`, or Actuator responses instead of the API output.
 
-Khi Service có nhiều cổng, đặt tên rõ ràng và kiểm chứng cấu hình chọn cổng của thành phần discovery hoặc LoadBalancer. Một selector đúng không quyết định thay các thành phần đó nên gọi cổng nào.
+When a Service has multiple ports, name them clearly and verify the port selection configuration of any discovery or LoadBalancer component. A correct selector does not decide for those components which port they should call.
 
-## 6. EndpointSlice và readiness cho biết điều gì?
+## 6. What do EndpointSlice and readiness tell us?
 
-### 6.1. Từ selector đến backend
+### 6.1. From selector to backend
 
-Với Service có selector, control plane theo dõi tập Pod phù hợp và duy trì các EndpointSlice liên quan. Có thể nhìn chuỗi quan hệ như sau:
+For a Service with a selector, the control plane watches the matching Pod set and maintains the associated EndpointSlices. The chain of relationships looks like this:
 
 ```text
 Service selector
-    -> Pod có nhãn phù hợp trong cùng namespace
-    -> địa chỉ và cổng backend trong EndpointSlice
-    -> trạng thái endpoint và quy tắc định tuyến
-    -> kết nối tới listener của ứng dụng
+    -> Pods with matching labels in the same namespace
+    -> backend addresses and ports in EndpointSlice
+    -> endpoint status and routing rules
+    -> connection to the application's listener
 ```
 
-Một Service có thể có nhiều EndpointSlice. Không chỉ mở slice đầu tiên rồi kết luận đã kiểm tra toàn bộ backend. Named targetPort có số cổng khác nhau hoặc nhiều họ địa chỉ cũng có thể khiến các backend nằm ở các slice khác nhau.
+A Service can have multiple EndpointSlices. Do not just open the first slice and conclude you have checked every backend. A named targetPort resolving to different port numbers or multiple address families can also place backends in different slices.
 
-Ví dụ trích một phần thông tin đã được controller tạo:
+An illustrative excerpt of data generated by the controller:
 
 ```yaml
 metadata:
@@ -365,33 +365,33 @@ endpoints:
       name: orders-api-example-a
 ```
 
-Đây là dữ liệu minh họa để đọc, không phải manifest EndpointSlice cần tự apply cho Service đang được controller quản lý.
+This is illustrative data for reading, not an EndpointSlice manifest to manually apply for a controller-managed Service.
 
-### 6.2. Ba khái niệm cần phân biệt khi điều tra
+### 6.2. Three concepts to distinguish when investigating
 
-| Quan sát | Kết luận có thể rút ra | Điều chưa được chứng minh |
+| Observation | Conclusion that can be drawn | What is not yet proven |
 | --- | --- | --- |
-| Pod khớp nhãn | Pod thuộc tập selector nhắm tới | Pod đã ready hoặc có listener đúng |
-| Endpoint xuất hiện | Có địa chỉ được công bố trong dữ liệu backend | Endpoint đang được dùng cho traffic thông thường |
-| Endpoint đủ điều kiện ready | Có cơ sở nhận traffic theo mô hình thông thường | NetworkPolicy, TLS, quyền HTTP và nghiệp vụ đều đúng |
+| Pod matches labels | The Pod belongs to the targeted selector set | The Pod is ready or has the right listener |
+| Endpoint appears | An address is published in backend data | The endpoint is currently used for normal traffic |
+| Endpoint is ready | Eligible to receive traffic under the normal model | NetworkPolicy, TLS, HTTP permissions, and business logic are all correct |
 
-Với Service thông thường không bật `publishNotReadyAddresses`, Pod unready không được chọn cho traffic thông thường như một backend ready. Endpoint vẫn có thể xuất hiện với trạng thái không ready.
+For a normal Service without `publishNotReadyAddresses` enabled, unready Pods are not selected for normal traffic as ready backends. The endpoint may still appear with a not-ready status.
 
-Không đánh đồng `Running` với `Ready`. Container có thể còn chạy trong lúc readiness chưa thành công. Với Pod đang kết thúc, cần đọc thêm `serving` và `terminating` khi điều tra; không suy mọi trường hợp chỉ từ một địa chỉ IP.
+Do not equate `Running` with `Ready`. A container may remain running while readiness has not yet succeeded. For terminating Pods, also inspect `serving` and `terminating` during investigation; do not infer every case from an IP address alone.
 
-Không dùng `publishNotReadyAddresses: true` như cách sửa nhanh lỗi readiness hoặc selector. Tùy chọn này thay đổi cách công bố trạng thái endpoint và có mục đích riêng. Xem [Kubernetes: EndpointSlices](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/).
+Do not use `publishNotReadyAddresses: true` as a quick fix for readiness or selector errors. This option changes how endpoint status is published and has its own specific purpose. See [Kubernetes: EndpointSlices](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/).
 
-### 6.3. DNS thành công chưa chứng minh backend hoạt động
+### 6.3. DNS success does not prove backends are working
 
-Với ClusterIP Service trong ví dụ, tên DNS vẫn có thể được phân giải khi chưa có backend sẵn sàng. Do đó, `nslookup` thành công chỉ giải quyết một phần đường đi.
+With the ClusterIP Service in the example, the DNS name can still resolve even when no ready backend exists. Therefore, a successful `nslookup` only resolves part of the path.
 
-Ngược lại, Service có đúng backend nhưng DNS của client bị lỗi vẫn có thể khiến request thất bại trước khi traffic đến Service. Cần phân loại đúng tầng thay vì khởi động lại toàn bộ ứng dụng khi thấy một timeout.
+Conversely, a Service with valid backends but broken client DNS can still cause requests to fail before traffic reaches the Service. Classify the right layer instead of restarting the entire application whenever you see a timeout.
 
-## 7. Kiểm chứng bằng chính selector đã khai báo
+## 7. Verifying with the exact declared selector
 
-### 7.1. Đọc Service và Pod thực tế
+### 7.1. Reading the actual Service and Pods
 
-Trong môi trường thực hành, bắt đầu bằng:
+In the practice environment, start with:
 
 ```shell
 kubectl -n training get service orders-service -o yaml
@@ -399,74 +399,74 @@ kubectl -n training get deployment orders-api -o yaml
 kubectl -n training get pods --show-labels
 ```
 
-Không chỉ đọc manifest nguồn. Helm, Kustomize, admission hoặc một bản cập nhật khác có thể khiến cấu hình cuối đang chạy khác điều bạn nghĩ.
+Do not just read the source manifests. Helm, Kustomize, admission controllers, or another update may make the live running configuration differ from what you expect.
 
-Tiếp theo, truy vấn Pod bằng **toàn bộ** selector của Service:
+Next, query Pods using the **entire** Service selector:
 
 ```shell
 kubectl -n training get pods -l 'app.kubernetes.io/name=orders,app.kubernetes.io/instance=orders-main,app.kubernetes.io/component=api' -o wide
 ```
 
-Nếu chỉ chạy `-l app.kubernetes.io/name=orders`, bạn đang kiểm tra tập rộng hơn selector thật và có thể bỏ sót một key bị sai.
+If you only run `-l app.kubernetes.io/name=orders`, you are checking a broader set than the actual selector and may miss a mismatched key.
 
-Kết quả cần được đối chiếu với số replica mong muốn, trạng thái rollout và loại Pod được phép phục vụ. Trong rolling update, số Pod tạm thời có thể khác số replica ổn định; không coi mọi chênh lệch là selector sai.
+Compare the output against the desired replica count, rollout state, and Pod types allowed to serve. During a rolling update, the Pod count may temporarily differ from the steady-state replica count; do not treat every discrepancy as a wrong selector.
 
-### 7.2. Đọc tất cả EndpointSlice của Service
+### 7.2. Reading all EndpointSlices of the Service
 
 ```shell
 kubectl -n training get endpointslices -l kubernetes.io/service-name=orders-service -o wide
 kubectl -n training get endpointslices -l kubernetes.io/service-name=orders-service -o yaml
 ```
 
-Đối chiếu:
+Cross-check:
 
-- Namespace và nhãn `kubernetes.io/service-name`.
-- Địa chỉ backend với Pod IP của các Pod phù hợp.
-- `targetRef` với danh tính Pod.
-- Số cổng backend với listener tương ứng.
-- `ready` và các điều kiện kết thúc hoặc phục vụ liên quan.
+- Namespace and the `kubernetes.io/service-name` label.
+- Backend addresses against the Pod IPs of matching Pods.
+- `targetRef` against the Pod identities.
+- Backend port numbers against the corresponding listeners.
+- `ready` and related terminating or serving conditions.
 
-Không chỉnh tay IP hoặc điều kiện readiness trong slice do controller quản lý để chữa lỗi selector. Controller có thể ghi lại dữ liệu theo trạng thái nguồn; cần sửa nhãn, selector, cổng hoặc nguyên nhân Pod chưa sẵn sàng.
+Do not manually edit IPs or readiness conditions in controller-managed slices to patch a selector bug. The controller may overwrite the data based on source state; fix the labels, selector, port, or the reason the Pod is not ready.
 
-### 7.3. Thử từ đúng client
+### 7.3. Testing from an actual client
 
-Giả sử đã có Pod thử nghiệm `CLIENT_POD` trong namespace `training` với công cụ cần thiết và được phép kết nối:
+Suppose a test Pod `CLIENT_POD` exists in the `training` namespace with the required tools and connectivity permission:
 
 ```shell
 kubectl -n training exec CLIENT_POD -- nslookup orders-service
 kubectl -n training exec CLIENT_POD -- curl -i --connect-timeout 3 --max-time 10 http://orders-service/api/instance
 ```
 
-Thay `CLIENT_POD` bằng tên Pod thực. Nếu môi trường ứng dụng không có shell hoặc `curl`, dùng một công cụ chẩn đoán được môi trường cho phép, không mặc định cài thêm tiện ích vào runtime production.
+Replace `CLIENT_POD` with an actual Pod name. If the application environment lacks a shell or `curl`, use a diagnostic tool permitted by the environment rather than defaulting to installing utilities into a production runtime.
 
-Khi cần phân biệt đường qua Service với đường tới Pod, thay `POD_IP` bằng địa chỉ thực:
+When you need to distinguish the path through the Service from the direct path to a Pod, replace `POD_IP` with the actual address:
 
 ```shell
 kubectl -n training exec CLIENT_POD -- curl -i --connect-timeout 3 --max-time 10 http://POD_IP:8080/api/instance
 ```
 
-Ở request trực tiếp, dùng **cổng backend**, không dùng cổng Service `80`. Kiểm tra từ cùng nguồn client giúp so sánh có ý nghĩa hơn; policy có thể khác nếu đổi nguồn hoặc namespace.
+For the direct request, use the **backend port**, not Service port `80`. Testing from the same client source makes the comparison more meaningful; policies may differ if the source or namespace changes.
 
-### 7.4. Port-forward có giới hạn chứng minh
+### 7.4. Port-forward has verification limits
 
 ```shell
 kubectl -n training port-forward service/orders-service 18080:80
 ```
 
-Lệnh này hữu ích để truy cập một Pod được chọn theo Service và cổng tương ứng. Nó không kiểm thử đầy đủ luồng qua ClusterIP, dataplane mạng hoặc mọi backend.
+This command is useful for accessing a Pod selected via the Service and its corresponding port. It does not fully test the ClusterIP flow, network dataplane, or every backend.
 
-Port-forward thẳng đến Deployment còn có thể thành công dù Service selector đang sai, vì đường đó không dựa vào selector của Service. Không dùng một kết quả port-forward để kết luận mọi client trong cluster đều truy cập được Service.
+Port-forwarding directly to a Deployment can even succeed while the Service selector is broken, because that path does not rely on the Service selector. Do not use a single port-forward result to conclude that every client in the cluster can reach the Service.
 
-Trình tự kiểm tra Service, DNS, selector, backend và listener phù hợp với hướng dẫn [Kubernetes: Debug Services](https://kubernetes.io/docs/tasks/debug/debug-application/debug-service/).
+The sequence of checking Service, DNS, selector, backend, and listener aligns with [Kubernetes: Debug Services](https://kubernetes.io/docs/tasks/debug/debug-application/debug-service/).
 
-## 8. Các lỗi selector điển hình và cách sửa đúng nguồn
+## 8. Common selector errors and fixing the right source
 
-### 8.1. Khóa hoặc giá trị khác nhau
+### 8.1. Different keys or values
 
-Ví dụ lỗi:
+Error example:
 
 ```yaml
-# Nhãn thực tế trên Pod
+# Actual labels on Pod
 metadata:
   labels:
     app: orders
@@ -474,102 +474,102 @@ metadata:
 ```
 
 ```yaml
-# Selector của Service
+# Service selector
 spec:
   selector:
     application: orders
     component: api
 ```
 
-`app` và `application` là hai key khác nhau. Không có cơ chế tự suy chúng là từ đồng nghĩa.
+`app` and `application` are two different keys. There is no mechanism that infers them as synonyms.
 
-Cách sửa là quyết định quy ước chính thức rồi cập nhật manifest sở hữu nhãn hoặc selector tương ứng. Tránh sửa tay một Pod duy nhất: Pod thay thế từ Deployment template có thể lại mất nhãn vừa thêm.
+The fix is to agree on an official convention and update the manifest owning the labels or selector accordingly. Avoid hand-editing a single Pod: replacement Pods from the Deployment template will lose the manually added label.
 
-### 8.2. Nhãn chỉ tồn tại trên Deployment
+### 8.2. Label exists only on the Deployment
 
-Nếu Service yêu cầu `purpose: api` nhưng nhãn đó chỉ nằm ở `Deployment.metadata.labels`, tập Pod vẫn không đáp ứng điều kiện. Đưa nhãn cần thiết vào Pod template nếu đó thực sự là danh tính của Pod.
+If the Service requires `purpose: api` but that label only resides in `Deployment.metadata.labels`, the Pod set still fails the condition. Put the required label into the Pod template if it truly represents the Pod's identity.
 
-Thay đổi Pod template có thể tạo rollout; chỉ thêm nhãn cho đối tượng Deployment không tạo ra nhãn tương ứng cho Pod đang chạy.
+Changing the Pod template can trigger a rollout; merely adding a label to the Deployment object does not add that label to running Pods.
 
-### 8.3. Selector quá rộng
+### 8.3. Selector is too broad
 
-Selector chỉ gồm `app.kubernetes.io/name: orders` có thể chọn cả API, worker hoặc bản thử nghiệm trong cùng namespace. Worker không nghe HTTP có thể làm request lỗi không đều; một bản API khác còn nguy hiểm hơn vì trả kết quả có vẻ hợp lệ nhưng sai môi trường hoặc phiên bản mong muốn.
+A selector containing only `app.kubernetes.io/name: orders` may match the API, workers, or test builds in the same namespace. Workers not listening on HTTP can cause intermittent request failures; another API instance is even more dangerous because it returns seemingly valid responses from the wrong environment or version.
 
-Bổ sung các chiều nhận diện có ý nghĩa như `instance` và `component`. Đừng thêm nhãn ngẫu nhiên chỉ để làm tập kết quả bằng số lượng hiện tại.
+Add meaningful identifying dimensions such as `instance` and `component`. Do not add random labels just to make the result count match the current number of Pods.
 
-### 8.4. Selector quá hẹp
+### 8.4. Selector is too narrow
 
-Nếu Service chọn thêm `app.kubernetes.io/version: "1.0.0"`, Pod phiên bản `"1.1.0"` sẽ không được chọn. Sau khi Pod cũ bị thay hết, Service có thể không còn backend dù Deployment mới đã healthy.
+If the Service also selects `app.kubernetes.io/version: "1.0.0"`, Pods of version `"1.1.0"` will not be selected. After old Pods are all replaced, the Service may end up with no backends even though the new Deployment is healthy.
 
-Nếu mục tiêu là rolling update thông thường, giữ selector theo danh tính ổn định và dùng version để quan sát. Chỉ đưa version hoặc track vào selector khi có kế hoạch điều hướng traffic rõ ràng.
+If the goal is a standard rolling update, keep the selector based on stable identity and use version for observation. Only include version or track in the selector when there is an explicit traffic-routing plan.
 
-### 8.5. Cùng nhãn nhưng khác namespace
+### 8.5. Same labels but different namespace
 
-Service `training/orders-service` không tự tìm Pod ở namespace `production` bằng selector của nó. Thêm một nhãn `namespace: production` vào selector cũng không thay đổi ranh giới này; đó chỉ là một nhãn tùy chọn, không phải trường namespace của tài nguyên.
+Service `training/orders-service` does not look up Pods in the `production` namespace via its selector. Adding a `namespace: production` label to the selector does not change this boundary either; that is just an arbitrary label, not the resource's namespace field.
 
-Kiểm tra `metadata.namespace` thực tế của cả Service và Pod. Việc client tìm Service bằng tên DNS có namespace là vấn đề khác với namespace mà Service dùng để chọn backend.
+Verify the actual `metadata.namespace` of both the Service and the Pods. Clients resolving a Service via a namespaced DNS name is a separate matter from the namespace a Service uses to select backends.
 
-### 8.6. Selector bị bỏ trống
+### 8.6. Selector left empty
 
-Không bỏ `spec.selector` hoặc thay bằng map rỗng như cách “chọn tất cả để thử”. Với Service không có selector, control plane không tự tạo tập backend từ nhãn Pod theo cách của ví dụ này.
+Do not omit `spec.selector` or replace it with an empty map as a way to “select everything for testing”. For a Service without a selector, the control plane does not automatically populate backends from Pod labels in the manner of this example.
 
-Service không có selector có thể hợp lệ trong một thiết kế quản lý EndpointSlice riêng. Tuy nhiên, đó là một mô hình khác, không phải cách sửa tạm cho selector chưa hiểu rõ.
+A selectorless Service can be valid in a design that manages EndpointSlices separately. However, that is a different model, not a temporary workaround for an unclear selector.
 
-## 9. Thiết kế selector để rollout không làm mất traffic
+## 9. Designing selectors so rollouts do not drop traffic
 
-### 9.1. Rolling update thông thường
+### 9.1. Standard rolling update
 
-Trong manifest chính:
+In the main manifest:
 
-- Selector quản lý của Deployment dùng `name + instance + component`.
-- Service dùng cùng các chiều danh tính ổn định.
-- Version được đặt trên Pod template để quan sát.
-- Pod mới chỉ tham gia phục vụ thông thường sau khi đạt readiness.
+- The Deployment's management selector uses `name + instance + component`.
+- The Service uses the same stable identity dimensions.
+- Version is placed on the Pod template for observability.
+- New Pods only participate in normal serving after passing readiness.
 
-Khi cập nhật image và version, không cần đổi selector để Service nhìn thấy Pod mới. Trong thời gian chuyển tiếp, Pod cũ và mới có thể cùng nằm trong tập backend, tùy trạng thái sẵn sàng và tiến trình rollout.
+When updating the image and version, you do not need to change the selector for the Service to see new Pods. During the transition, old and new Pods may coexist in the backend set depending on readiness status and rollout progress.
 
-Một Pod mới được chọn bởi nhãn không bảo đảm quá trình chuyển tiếp không mất request. Còn phải xét shutdown, connection draining, thời gian truyền trạng thái và các policy liên quan.
+A new Pod being selected by labels does not guarantee a zero-loss transition. You must still account for shutdown, connection draining, state propagation time, and related policies.
 
-### 9.2. Blue–green có chủ đích
+### 9.2. Intentional blue–green
 
-Nếu muốn hai nhóm độc lập, có thể tổ chức:
+If you want two independent groups, you can organize them as:
 
-| Nhóm | Danh tính quản lý riêng | Nhãn dùng để chuyển traffic |
+| Group | Dedicated management identity | Label used to switch traffic |
 | --- | --- | --- |
 | Blue | instance `orders-blue` | `track: blue` |
 | Green | instance `orders-green` | `track: green` |
 
-Mỗi Deployment có selector quản lý riêng, không chồng lấn. Một Service chuyển traffic có thể chọn `name=orders`, `component=api` và `track=blue`, sau đó chuyển sang `track=green` khi nhóm mới đủ điều kiện.
+Each Deployment has its own non-overlapping management selector. A traffic-switching Service can select `name=orders`, `component=api`, and `track=blue`, then switch to `track=green` once the new group meets requirements.
 
-Selector của Service này cố ý khác selector chính ở phần 4; phải thay toàn bộ tập điều kiện theo thiết kế, không để sót `instance=orders-main` trong map cũ.
+This Service's selector intentionally differs from the main selector in section 4; replace the entire condition set according to the design rather than leaving `instance=orders-main` behind in the old map.
 
-Chuyển selector không phải thao tác đồng bộ tức thời với mọi kết nối hoặc cache. Giữ khả năng quay lại nhóm cũ trong khoảng chuyển tiếp và xác nhận endpoint thực tế trước khi thu hồi nhóm đó.
+Switching selectors is not an instantaneous synchronous operation across all connections or caches. Retain the ability to revert to the old group during the transition window and confirm live endpoints before decommissioning that group.
 
-### 9.3. Canary không có trọng số chỉ nhờ nhãn
+### 9.3. Canary without weights using labels alone
 
-Nếu một Service chọn cả stable và canary, số Pod hoặc selector không tự bảo đảm chính xác một tỷ lệ request như `90/10`. Kết nối dài, connection pool, session affinity và dataplane ảnh hưởng phân phối.
+If a Service selects both stable and canary, Pod counts or selectors alone do not guarantee an exact request ratio such as `90/10`. Long-lived connections, connection pools, session affinity, and the dataplane all influence distribution.
 
-Khi cần chính sách trọng số, header hoặc đối tượng thử nghiệm, đánh giá cơ chế định tuyến phù hợp. Không gán ý nghĩa về tỷ lệ traffic cho một label mà Kubernetes không diễn giải theo cách đó.
+When weighted policies, header matching, or test cohorts are needed, evaluate appropriate routing mechanisms. Do not ascribe traffic-ratio semantics to a label that Kubernetes does not interpret that way.
 
-## 10. Liên hệ với Spring Cloud Kubernetes
+## 10. Relationship with Spring Cloud Kubernetes
 
-### 10.1. Tên Spring không tạo Service hoặc nhãn Pod
+### 10.1. Spring name does not create Services or Pod labels
 
-`spring.application.name=orders-service` là tên trong ngữ cảnh Spring. Nó không tự tạo tài nguyên Service, đổi `metadata.name` hay thêm các nhãn Pod mà selector đang yêu cầu.
+`spring.application.name=orders-service` is a name in the Spring context. It does not automatically create a Service resource, rename `metadata.name`, or add Pod labels required by a selector.
 
-Có thể chủ động thống nhất tên Spring và tên Service để thuận tiện cho các thành phần cần xác định local service instance. Điều này vẫn không thay thế manifest.
+You may deliberately align the Spring name and Service name for convenience with components that need to identify the local service instance. That still does not replace manifests.
 
-Một ứng dụng gọi `DiscoveryClient.getServices()` thấy tên Service cũng chưa chứng minh `getInstances("orders-service")` có backend đúng và truy cập được. Cần kiểm chứng danh sách instance riêng.
+An application calling `DiscoveryClient.getServices()` and seeing a Service name also does not prove `getInstances("orders-service")` has valid, reachable backends. Verify the instance list separately.
 
-### 10.2. Hai tầng lọc có đối tượng khác nhau
+### 10.2. Two filtering layers target different objects
 
-| Cấu hình | Lọc đối tượng nào? | Kết quả |
+| Configuration | Which object does it filter? | Result |
 | --- | --- | --- |
-| `Service.spec.selector` | Pod trong namespace của Service | Tập backend Kubernetes |
-| `spring.cloud.kubernetes.discovery.service-labels` | Nhãn metadata của Service | Tập Service được discovery xem xét |
-| Lọc hoặc chọn instance phía client | Instance mà implementation cung cấp | Tập đích client có thể gọi |
+| `Service.spec.selector` | Pods in the Service's namespace | Kubernetes backend set |
+| `spring.cloud.kubernetes.discovery.service-labels` | Service metadata labels | Set of Services considered by discovery |
+| Client-side instance filtering or selection | Instances provided by the implementation | Target set the client can call |
 
-Ví dụ một client chỉ cần khám phá Service nghiệp vụ:
+Example of a client that only needs to discover business Services:
 
 ```yaml
 spring:
@@ -580,103 +580,103 @@ spring:
           purpose: business
 ```
 
-Map này đối chiếu `Service.metadata.labels`. Service ở phần 4 có `purpose: business` nên đáp ứng điều kiện đó. Không đặt `purpose` vào Pod rồi cho rằng bộ lọc metadata của Service sẽ tìm thấy.
+This map matches `Service.metadata.labels`. The Service in section 4 has `purpose: business`, so it satisfies that condition. Do not put `purpose` on Pods and assume the Service metadata filter will find it.
 
-Bộ lọc discovery không sửa selector sai. Ngược lại, selector đúng không làm Service vượt qua một bộ lọc discovery đang loại nó ra.
+Discovery filters do not fix a broken selector. Conversely, a correct selector does not make a Service bypass a discovery filter that excludes it.
 
-Namespace discovery và RBAC là hai điều kiện bổ sung khi client dùng Kubernetes API. Không mở discovery mọi namespace hoặc tăng quyền chỉ để thử chữa một label bị gõ sai. Với HTTP DiscoveryClient, cấu hình và quyền đọc tài nguyên nằm ở thành phần server liên quan. Xem [Spring Cloud Kubernetes: DiscoveryClient](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
+Discovery namespaces and RBAC are two additional conditions when the client uses the Kubernetes API. Do not open discovery across all namespaces or elevate permissions just to try fixing a mistyped label. With HTTP DiscoveryClient, configuration and resource read permissions reside on the relevant server component. See [Spring Cloud Kubernetes: DiscoveryClient](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
 
-### 10.3. Phân biệt LoadBalancer chế độ Pod và Service
+### 10.3. Distinguishing Pod mode and Service mode in LoadBalancer
 
-Spring Cloud Kubernetes có các chế độ LoadBalancer dựa trên instance Pod hoặc Service. Cần xác định đường đi đang dùng khi chẩn đoán:
+Spring Cloud Kubernetes has LoadBalancer modes based on Pod instances or Services. Identify which path is active when diagnosing:
 
-- Chế độ `POD` sử dụng thông tin instance qua DiscoveryClient; kiểm tra địa chỉ, cổng, readiness, namespace và dữ liệu client nhận được.
-- Chế độ `SERVICE` hướng request tới địa chỉ Service phù hợp; Service vẫn cần backend và ánh xạ cổng đúng.
-- Nếu chỉ dùng DNS để gọi Service, ứng dụng không nhất thiết cần thêm Spring Cloud LoadBalancer.
+- `POD` mode uses instance information via DiscoveryClient; check addresses, ports, readiness, namespace, and data received by the client.
+- `SERVICE` mode directs requests to the corresponding Service address; the Service still needs valid backends and port mappings.
+- If you only use DNS to call Services, the application does not necessarily need Spring Cloud LoadBalancer.
 
-Trong ví dụ, địa chỉ Pod dùng cổng `8080`, còn địa chỉ Service dùng cổng `80`. Không trộn hai loại địa chỉ chỉ vì chúng cùng đại diện `orders-service`.
+In the example, Pod addresses use port `8080`, whereas the Service address uses port `80`. Do not mix the two address types just because they both represent `orders-service`.
 
-Cache discovery hoặc connection pool cũng có thể tạo độ trễ quan sát sau khi thay đổi selector. Không kết luận dữ liệu control plane chưa đúng chỉ từ một request vẫn dùng kết nối cũ. Xem [Spring Cloud Kubernetes: LoadBalancer](https://docs.spring.io/spring-cloud-kubernetes/reference/load-balancer.html).
+Discovery caches or connection pools can also introduce observation lag after changing a selector. Do not conclude control plane data is wrong from a single request still reusing an old connection. See [Spring Cloud Kubernetes: LoadBalancer](https://docs.spring.io/spring-cloud-kubernetes/reference/load-balancer.html).
 
-### 10.4. Không làm mất mục tiêu readiness
+### 10.4. Do not defeat the purpose of readiness
 
-Client discovery có tùy chọn lấy cả địa chỉ chưa ready trong một số trường hợp giám sát. Không bật tùy chọn này như cách ép client nghiệp vụ gọi được một Pod đang không đủ điều kiện phục vụ.
+Discovery clients have an option to include not-ready addresses in certain monitoring scenarios. Do not enable this option to force business clients to call a Pod that is ineligible to serve.
 
-Khi điều tra, so sánh dữ liệu Kubernetes với cấu hình include-not-ready và loại API backend mà phiên bản client thực sự dùng. Không giả định mọi client hoặc phiên bản đều đọc EndpointSlice chỉ vì bạn đang dùng EndpointSlice để quan sát cluster.
+When investigating, compare Kubernetes data against the include-not-ready setting and the backend API type the client version actually uses. Do not assume every client or version reads EndpointSlice just because you use EndpointSlice to inspect the cluster.
 
-### 10.5. ConfigMap, Secret và Configuration Watcher là các liên kết khác
+### 10.5. ConfigMap, Secret, and Configuration Watcher use different links
 
-Tên hoặc nhãn dùng để tìm ConfigMap và Secret không phải selector backend của Service. Tương tự, nhãn để Watcher theo dõi cấu hình không tự làm một Pod trở thành backend.
+Names or labels used to find ConfigMaps and Secrets are not Service backend selectors. Likewise, labels watched by Configuration Watcher do not automatically turn a Pod into a backend.
 
-Nếu refresh theo HTTP tới từng instance, cần chắc danh sách instance và cổng quản trị đúng. Gửi một request refresh qua Service cân bằng tải thường chỉ tới một backend; nó không tự chứng minh tất cả replica đã nhận cấu hình mới.
+When refreshing via HTTP to each instance, make sure the instance list and management port are accurate. Sending one refresh request through a load-balanced Service typically reaches only one backend; it does not prove all replicas received the new configuration.
 
-Hãy kiểm chứng Service trước, sau đó kiểm chứng discovery, rồi mới kiểm chứng hành vi refresh hoặc load balancing cần dùng. Cách này giúp tránh thêm các tính năng Spring Cloud Kubernetes chưa cần thiết chỉ để che một lỗi manifest.
+Verify the Service first, then verify discovery, and only then verify refresh or load-balancing behavior. This avoids adding unnecessary Spring Cloud Kubernetes features just to mask a manifest error.
 
-## 11. Một trình tự chẩn đoán có điểm dừng rõ ràng
+## 11. A diagnostic sequence with clear stopping points
 
-| Bước | Câu hỏi | Nếu chưa đạt, tập trung vào |
+| Step | Question | If not met, focus on |
 | --- | --- | --- |
-| 1 | Service có tồn tại đúng namespace và tên không? | Tài nguyên và phạm vi triển khai |
-| 2 | Có Pod khớp toàn bộ selector không? | Key, value và vị trí nhãn |
-| 3 | Những Pod đó có địa chỉ và trạng thái phù hợp không? | Scheduling, startup, readiness và vòng đời |
-| 4 | EndpointSlice có backend đúng với cổng đúng không? | Named port, protocol và dữ liệu controller |
-| 5 | Client kết nối được trực tiếp tới backend phù hợp không? | Listener, policy, TLS và quyền HTTP |
-| 6 | Client gọi được qua Service và DNS không? | DNS, dataplane và đường mạng |
-| 7 | Client Spring thấy đúng ServiceInstance không? | Discovery filter, namespace, RBAC và cache |
-| 8 | Request nghiệp vụ đến đúng loại Pod và phiên bản được phép không? | Phạm vi selector và kế hoạch phát hành |
+| 1 | Does the Service exist in the right namespace and name? | Resource and deployment scope |
+| 2 | Do Pods match the full selector? | Keys, values, and label placement |
+| 3 | Do those Pods have valid addresses and states? | Scheduling, startup, readiness, and lifecycle |
+| 4 | Do EndpointSlices have the right backends and ports? | Named port, protocol, and controller data |
+| 5 | Can the client connect directly to a valid backend? | Listener, policies, TLS, and HTTP permissions |
+| 6 | Can the client call through Service and DNS? | DNS, dataplane, and network path |
+| 7 | Does the Spring client see the right ServiceInstances? | Discovery filter, namespace, RBAC, and cache |
+| 8 | Do business requests reach the right Pod type and allowed version? | Selector scope and release plan |
 
-Không sửa ngẫu nhiên nhiều tầng cùng lúc. Nếu lệnh truy vấn bằng toàn bộ selector trả về rỗng, hãy giải quyết bằng chứng đó trước khi thay dependency hoặc cấu hình LoadBalancer.
+Do not make random changes across multiple layers at once. If querying by the full selector returns empty, resolve that evidence before changing dependencies or LoadBalancer configuration.
 
-Một vài dấu hiệu cần đọc thận trọng:
+A few signals to read carefully:
 
-- `404` cho biết đã có một HTTP server trả lời, nhưng có thể đó là server hoặc path không mong muốn.
-- `403` từ Kubernetes API liên quan quyền API; `403` từ API nghiệp vụ có thể liên quan chính sách ứng dụng.
-- Timeout có thể do backend không đủ điều kiện, mạng hoặc ứng dụng chậm; riêng timeout chưa xác định được selector sai.
-- Service có địa chỉ IP không có nghĩa có backend hoạt động.
-- Hai replica không có nghĩa mỗi hai request liên tiếp phải đi qua hai Pod khác nhau.
+- `404` indicates an HTTP server responded, though it may be an unintended server or path.
+- `403` from the Kubernetes API relates to API permissions; `403` from the business API may relate to application policy.
+- Timeouts can stem from ineligible backends, networking, or a slow application; a timeout alone does not prove the selector is wrong.
+- A Service having an IP address does not mean it has working backends.
+- Two replicas do not mean every two consecutive requests must go to two different Pods.
 
-## 12. Bài thực hành và tự đánh giá
+## 12. Hands-on lab and self-assessment
 
-### 12.1. Thực hành trong namespace thử nghiệm
+### 12.1. Practicing in a test namespace
 
-Chuẩn bị ứng dụng có endpoint `/api/instance`, image thực và manifest từ phần 4. Nếu lưu các manifest thành `orders.yaml` trong dự án thực hành, có thể kiểm tra chấp nhận của API trước:
+Prepare an application with the `/api/instance` endpoint, a real image, and the manifests from section 4. If you save the manifests as `orders.yaml` in the practice project, you can check API acceptance first:
 
 ```shell
 kubectl apply --dry-run=server -f orders.yaml
 kubectl diff -f orders.yaml
 ```
 
-Dry-run kiểm tra cấu trúc và các điều kiện phía API liên quan; nó không bảo đảm Service đã có backend hoặc request sẽ thành công. Kiểm tra diff để biết tài nguyên nào sẽ đổi trước khi áp dụng ở môi trường thử nghiệm.
+Dry-run validates structure and relevant API-side conditions; it does not guarantee the Service has backends or requests will succeed. Check diff to see which resources will change before applying in the test environment.
 
-Sau khi triển khai, thực hiện tuần tự:
+After deploying, perform in order:
 
-1. Truy vấn Pod bằng toàn bộ selector và đọc tất cả EndpointSlice.
-2. Gọi endpoint nhận diện qua Service từ một client trong cluster.
-3. Trong một Service thử nghiệm tách biệt, đổi một giá trị selector thành giá trị không tồn tại. Quan sát DNS, tập Pod khớp và tập backend; sau đó khôi phục.
-4. Đánh giá selector chỉ có nhãn `name` bằng lệnh truy vấn Pod, so với selector đầy đủ. Chưa cần mở rộng Service thật để thấy tập ứng viên khác nhau.
-5. Chạy rollout sang một version mới, giữ selector ổn định. Quan sát các version được chọn trong giai đoạn chuyển tiếp.
-6. Tạo một cấu hình thử nghiệm có thêm điều kiện version cũ trong Service selector để thấy vì sao Pod mới healthy vẫn không được nhận.
-7. Nếu có DiscoveryClient, so sánh dữ liệu client nhận với Service và backend thực tế; kiểm tra riêng bộ lọc nhãn Service.
+1. Query Pods using the full selector and read all EndpointSlices.
+2. Call the identification endpoint via the Service from an in-cluster client.
+3. In an isolated test Service, change one selector value to a nonexistent value. Observe DNS, matching Pods, and backend set; then restore it.
+4. Evaluate a selector containing only the `name` label via Pod query, compared to the full selector. You do not even need to broaden the real Service to see the different candidate sets.
+5. Run a rollout to a new version while keeping the selector stable. Observe which versions are selected during the transition phase.
+6. Create a test configuration adding the old version condition to the Service selector to see why healthy new Pods still are not picked up.
+7. If using DiscoveryClient, compare data seen by the client against the actual Service and backends; test the Service label filter separately.
 
-Các thay đổi gây lỗi nên thực hiện trên tài nguyên thực hành có phạm vi rõ ràng. Kết thúc mỗi thử nghiệm bằng việc đọc lại cấu hình và xác nhận trạng thái đã được khôi phục.
+Error-inducing changes should be done on clearly scoped practice resources. End each experiment by re-reading the configuration and confirming state has been restored.
 
-### 12.2. Tiêu chí hoàn thành
+### 12.2. Completion criteria
 
-Bạn cần có bằng chứng cho ba tầng:
+You should have evidence for three layers:
 
-- **Đúng tập:** selector không chọn thiếu API cần phục vụ và không chọn lẫn worker hoặc bản thử nghiệm.
-- **Đúng đích:** backend có địa chỉ, cổng, protocol và readiness phù hợp.
-- **Đúng hành vi:** request từ client thật đến đúng API; thay Pod hoặc rollout không đòi sửa một selector vốn phải ổn định.
+- **Right set:** the selector neither misses APIs that should serve nor accidentally includes workers or test builds.
+- **Right target:** backends have valid addresses, ports, protocol, and readiness.
+- **Right behavior:** requests from real clients reach the right API; replacing Pods or rolling out does not require modifying a selector meant to stay stable.
 
-Tự trả lời các câu hỏi:
+Answer these questions for yourself:
 
-1. Vì sao Deployment và Service khác tên vẫn liên kết đúng?
-2. Nhãn nằm ở `Deployment.metadata.labels` có đủ để Service chọn Pod không?
-3. Vì sao hai điều kiện trong Service selector không phải một phép OR?
-4. Khi Pod khớp selector nhưng readiness thất bại, bạn cần đọc thêm dữ liệu nào?
-5. Nếu Service `80` trỏ `http` và Pod định nghĩa `http=8080`, request trực tiếp tới Pod dùng cổng nào?
-6. Vì sao version thường phù hợp để quan sát hơn là làm điều kiện cố định của Service trong rolling update?
-7. Bộ lọc `discovery.service-labels` và `Service.spec.selector` khác nhau ở đối tượng được lọc ra sao?
-8. Vì sao thấy tên Service trong discovery hoặc DNS chưa chứng minh nghiệp vụ truy cập được?
+1. Why do a Deployment and Service with different names still link together properly?
+2. Is a label in `Deployment.metadata.labels` enough for a Service to select Pods?
+3. Why are two conditions in a Service selector not an OR operation?
+4. When a Pod matches the selector but readiness fails, what additional data should you read?
+5. If Service `80` targets `http` and the Pod defines `http=8080`, which port does a direct request to the Pod use?
+6. Why is version generally better suited for observation rather than a fixed Service condition during a rolling update?
+7. How do `discovery.service-labels` filters and `Service.spec.selector` differ in the objects they filter?
+8. Why does seeing a Service name in discovery or DNS not prove the business endpoint is reachable?
 
-Một manifest đáng tin cậy làm rõ danh tính Pod, phạm vi selector và cổng phục vụ. Khi ba yếu tố đó được kiểm chứng cùng trạng thái backend, việc tích hợp Spring Cloud Kubernetes sẽ dựa trên một đường đi có thể giải thích và kiểm tra được.
+A reliable manifest makes Pod identity, selector scope, and serving ports explicit. Once those three factors are verified alongside backend status, Spring Cloud Kubernetes integration rests on an explainable and testable path.

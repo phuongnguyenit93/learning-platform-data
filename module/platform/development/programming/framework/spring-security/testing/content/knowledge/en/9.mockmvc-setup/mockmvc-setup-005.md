@@ -1,50 +1,50 @@
-# Vai trò của bộ xử lý TestSecurityContextHolder trong request
+# Role of the TestSecurityContextHolder Processor in Requests
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong mô-đun **SPRING_SECURITY_TESTING**, người học kiểm chứng xác thực, phân quyền và bảo vệ HTTP bằng `spring-security-test` trên ứng dụng Servlet và Reactive. Bài này tập trung vào **Servlet/Spring MVC với MockMvc**, giải thích cách `TestSecurityContextHolder` và bộ xử lý ngữ cảnh bảo mật của Spring Security Test đưa danh tính được khai báo trong test vào từng request.
+In the **SPRING_SECURITY_TESTING** module, learners verify authentication, authorization, and HTTP protection using `spring-security-test` on Servlet and Reactive applications. This lesson focuses on **Servlet/Spring MVC with MockMvc**, explaining how `TestSecurityContextHolder` and Spring Security Test's security context processor bring test-declared identities into each request.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `SecurityContextHolder` của ứng dụng với `TestSecurityContextHolder` dành cho kiểm thử.
-2. Mô tả vòng đời từ `@WithMockUser` đến request của MockMvc, qua security filters và controller.
-3. Hiểu vai trò của `TestSecurityContextHolderPostProcessor` khi áp dụng `SecurityMockMvcConfigurers.springSecurity()`.
-4. Chọn giữa `@WithMockUser`, `with(user(...))`, `with(authentication(...))` và cách thiết lập context thủ công.
-5. Tránh context cũ rò rỉ giữa test, nhầm lẫn với session đăng nhập thật và những ca kiểm thử cho kết quả sai.
+1. Distinguish the application's `SecurityContextHolder` from `TestSecurityContextHolder` used for testing.
+2. Describe the lifecycle from `@WithMockUser` to a MockMvc request, through security filters and controllers.
+3. Understand the role of `TestSecurityContextHolderPostProcessor` when applying `SecurityMockMvcConfigurers.springSecurity()`.
+4. Choose among `@WithMockUser`, `with(user(...))`, `with(authentication(...))`, and manual context setup.
+5. Avoid stale context leaking between tests, confusion with real login sessions, and test cases yielding misleading results.
 
-## 1. Hai SecurityContextHolder với hai mục đích
+## 1. Two SecurityContextHolders with Two Purposes
 
-Trong Spring Security, `SecurityContextHolder` là nơi code ứng dụng truy cập danh tính hiện tại thông qua `SecurityContextHolder.getContext().getAuthentication()`. Trên ứng dụng Servlet, nó thường dùng chiến lược lưu trữ theo thread; các security filters thiết lập context trước khi xử lý request và dọn dẹp sau khi request hoàn tất.
+In Spring Security, `SecurityContextHolder` is where application code accesses the current identity via `SecurityContextHolder.getContext().getAuthentication()`. In Servlet applications, it typically uses a thread-local storage strategy; security filters establish the context before processing a request and clear it after the request completes.
 
-Trong kiểm thử, Spring Security Test cung cấp `TestSecurityContextHolder`. Nó giữ trạng thái xác thực do test chuẩn bị để trạng thái đó có thể được chuyển vào request MockMvc ngay cả khi `SecurityContextHolder` của ứng dụng bị filter làm sạch sau một lần xử lý.
+In tests, Spring Security Test provides `TestSecurityContextHolder`. It holds test-prepared authentication state so that state can be transferred into a MockMvc request even when the application's `SecurityContextHolder` is cleared by filters after an execution.
 
-| Thành phần | Mục đích | Ai sử dụng? |
+| Component | Purpose | Who uses it? |
 | --- | --- | --- |
-| `SecurityContextHolder` | Truy cập `SecurityContext` của luồng xử lý hiện tại | Filter, controller, service, code ứng dụng |
-| `SecurityContext` | Chứa `Authentication` và các thông tin liên quan | Spring Security và ứng dụng |
-| `TestSecurityContextHolder` | Giữ context dành cho test, hỗ trợ chuyển context đó vào request mock | Spring Security Test và test code |
-| `TestSecurityContextHolderPostProcessor` | Gắn context đang lưu trong test holder vào request MockMvc | Cơ chế tích hợp MockMvc của Spring Security Test |
-| `WithSecurityContextTestExecutionListener` | Chuẩn bị và dọn context khi test dùng `@WithMockUser` hoặc `@WithSecurityContext` | Spring Test / Spring Security Test |
+| `SecurityContextHolder` | Access the `SecurityContext` of the current processing flow | Filters, controllers, services, application code |
+| `SecurityContext` | Holds `Authentication` and related information | Spring Security and the application |
+| `TestSecurityContextHolder` | Holds test-scoped context, supporting transfer into mock requests | Spring Security Test and test code |
+| `TestSecurityContextHolderPostProcessor` | Attaches the context stored in the test holder onto the MockMvc request | Spring Security Test's MockMvc integration mechanism |
+| `WithSecurityContextTestExecutionListener` | Prepares and clears context when tests use `@WithMockUser` or `@WithSecurityContext` | Spring Test / Spring Security Test |
 
-Điều quan trọng là **hai holder không thay thế nhau**. Controller và service vẫn đọc `SecurityContextHolder` như khi ứng dụng chạy thật. `TestSecurityContextHolder` là nơi test giữ trạng thái xác thực để tích hợp đó có thể tái tạo nó trong từng request.
+Crucially, **the two holders do not replace each other**. Controllers and services still read `SecurityContextHolder` just as when the application runs in production. `TestSecurityContextHolder` is where the test holds authentication state so the integration can populate it on each request.
 
-## 2. Vì sao cần TestSecurityContextHolderPostProcessor?
+## 2. Why Is TestSecurityContextHolderPostProcessor Needed?
 
-Một test có thể khai báo:
+A test may declare:
 
 ~~~java
 @Test
 @WithMockUser(username = "linh", roles = "EDITOR")
 void editorCanReadProfile() {
-    // Gọi MockMvc ở đây
+    // Call MockMvc here
 }
 ~~~
 
-`@WithMockUser` được Spring Security Test xử lý thông qua `WithSecurityContextTestExecutionListener`. Listener chuẩn bị một `SecurityContext` có `Authentication` giả lập cho test. Nhưng một request HTTP đi qua filter chain có vòng đời riêng: filter bảo mật có thể tải context từ request/session repository, thay thế context đang có trong thread và dọn context sau khi request kết thúc.
+`@WithMockUser` is handled by Spring Security Test via `WithSecurityContextTestExecutionListener`. The listener prepares a `SecurityContext` containing a mocked `Authentication` for the test. However, an HTTP request traversing the filter chain has its own lifecycle: security filters may load context from a request/session repository, replace the context currently on the thread, and clear the context once the request finishes.
 
-Nếu chỉ đặt context trên thread của test rồi gọi MockMvc mà không tích hợp đúng, trạng thái có thể không đến được request theo cách bạn mong đợi. Spring Security Test giải quyết vấn đề này bằng bộ xử lý `TestSecurityContextHolderPostProcessor`.
+If you merely set the context on the test thread and call MockMvc without proper integration, the state may not reach the request as expected. Spring Security Test solves this with the `TestSecurityContextHolderPostProcessor` processor.
 
-Khi dùng:
+When you use:
 
 ~~~java
 MockMvc mockMvc = webAppContextSetup(context)
@@ -52,7 +52,7 @@ MockMvc mockMvc = webAppContextSetup(context)
     .build();
 ~~~
 
-`SecurityMockMvcConfigurers.springSecurity()` cấu hình filter bảo mật của application context vào MockMvc và đăng ký hỗ trợ xử lý test security context. Bộ xử lý lấy context đang lưu trong `TestSecurityContextHolder`, đưa nó vào request mock để security filters có thể sử dụng khi tải context cho lần xử lý đó.
+`SecurityMockMvcConfigurers.springSecurity()` configures the application context's security filter onto MockMvc and registers support for processing the test security context. The processor reads the context stored in `TestSecurityContextHolder` and attaches it to the mock request so security filters can use it when loading context for that execution.
 
 ~~~mermaid
 sequenceDiagram
@@ -62,34 +62,34 @@ sequenceDiagram
     participant P as TestSecurityContextHolderPostProcessor
     participant F as Spring Security Filters
     participant C as Controller
-    T->>L: Bắt đầu test có @WithMockUser
-    L->>H: Đặt SecurityContext giả lập
+    T->>L: Start test with @WithMockUser
+    L->>H: Set mocked SecurityContext
     T->>P: mockMvc.perform(request)
-    P->>H: Đọc context của test
-    P->>F: Gắn context vào request
-    F->>F: Tải SecurityContext và kiểm tra quyền
-    F->>C: Chuyển request nếu được phép
-    C-->>T: Response để andExpect(...)
-    Note over F: Filter dọn SecurityContextHolder sau request
-    T->>L: Kết thúc test
-    L->>H: Dọn context kiểm thử
+    P->>H: Read test context
+    P->>F: Attach context to request
+    F->>F: Load SecurityContext and check permissions
+    F->>C: Forward request if allowed
+    C-->>T: Response for andExpect(...)
+    Note over F: Filters clear SecurityContextHolder after request
+    T->>L: End test
+    L->>H: Clear test context
 ~~~
 
-Tên lớp `TestSecurityContextHolderPostProcessor` mô tả nhiệm vụ ở ranh giới **test context → mock request**. Bạn thường không cần tự khởi tạo lớp này; hãy dùng `springSecurity()` để cài đặt tích hợp theo đúng cơ chế Spring Security Test.
+The class name `TestSecurityContextHolderPostProcessor` describes its duty at the **test context → mock request** boundary. You normally do not need to instantiate this class yourself; use `springSecurity()` to configure the integration according to Spring Security Test's standard mechanism.
 
-## 3. Vòng đời của một request có danh tính giả lập
+## 3. Lifecycle of a Request with a Mocked Identity
 
-Có thể chia quá trình thành bốn giai đoạn:
+The process can be divided into four stages:
 
-**Trước test method:** Spring Test gọi listener của Spring Security Test. Với `@WithMockUser`, listener tạo một authentication giả lập và đặt context vào hạ tầng test security context. Thời điểm thiết lập mặc định là trước khi chạy test method; annotation cho phép thay đổi thời điểm bằng thuộc tính `setupBefore`.
+**Before the test method:** Spring Test invokes Spring Security Test's listener. With `@WithMockUser`, the listener creates a mocked authentication and places the context into the test security context infrastructure. The default setup timing is before running the test method; the annotation allows changing this timing via the `setupBefore` attribute.
 
-**Khi tạo request:** `TestSecurityContextHolderPostProcessor` (được tích hợp khi cấu hình MockMvc bằng `springSecurity()`) chuyển context của test vào request. Các request post-processor như `with(user(...))` cũng có thể chuẩn bị authentication riêng cho request đó.
+**When creating the request:** `TestSecurityContextHolderPostProcessor` (integrated when configuring MockMvc with `springSecurity()`) transfers the test context onto the request. Request post-processors such as `with(user(...))` can also prepare authentication specifically for that request.
 
-**Trong security filter chain:** Filter bảo mật tải `SecurityContext` cho request, thực hiện các bước xác thực/phân quyền/CSRF theo cấu hình ứng dụng. Nếu request được phép, nó tiếp tục tới `DispatcherServlet` và controller. Code ứng dụng vẫn đọc danh tính qua `SecurityContextHolder`.
+**Inside the security filter chain:** Security filters load `SecurityContext` for the request and execute authentication/authorization/CSRF steps per the application configuration. If the request is allowed, it continues to `DispatcherServlet` and the controller. Application code still reads the identity via `SecurityContextHolder`.
 
-**Sau request và sau test:** Các filter dọn `SecurityContextHolder` theo vòng đời request. Test holder giữ trạng thái kiểm thử cho tới khi listener dọn dẹp theo vòng đời test. Vì vậy test tiếp theo không nên nhận lại danh tính của test trước.
+**After the request and after the test:** Filters clear `SecurityContextHolder` according to the request lifecycle. The test holder retains test state until the listener cleans up according to the test lifecycle. Consequently, the next test should not inherit the previous test's identity.
 
-### Sơ đồ vòng đời ngắn
+### Short Lifecycle Diagram
 
 ~~~text
 @WithMockUser
@@ -109,15 +109,15 @@ Controller / Service
 Filter cleanup → test listener cleanup
 ~~~
 
-Trong mô hình trên, `SecurityContextRepository` có thể tải context từ session hoặc request attribute tùy cấu hình. Bộ xử lý của Spring Security Test phục vụ việc đưa context giả lập vào request mock; nó không tự biến danh tính đó thành một phiên đăng nhập bền vững của người dùng trong hệ thống.
+In the model above, `SecurityContextRepository` may load context from the session or request attributes depending on configuration. Spring Security Test's processor exists to feed the mocked context into mock requests; it does not automatically turn that identity into a persistent user login session in the system.
 
-## 4. Ví dụ hoàn chỉnh với @WithMockUser
+## 4. Complete Example with @WithMockUser
 
-### 4.1. Cấu hình ứng dụng
+### 4.1. Application Configuration
 
-Ví dụ sử dụng Spring Boot Servlet, HTTP Basic và một endpoint trả về tên người dùng hiện tại.
+The example uses Spring Boot Servlet, HTTP Basic, and an endpoint returning the current username.
 
-Tệp `src/main/java/example/DemoApplication.java`:
+File `src/main/java/example/DemoApplication.java`:
 
 ~~~java
 package example;
@@ -133,7 +133,7 @@ public class DemoApplication {
 }
 ~~~
 
-Tệp `src/main/java/example/ProfileController.java`:
+File `src/main/java/example/ProfileController.java`:
 
 ~~~java
 package example;
@@ -151,7 +151,7 @@ public class ProfileController {
 }
 ~~~
 
-Tệp `src/main/java/example/SecurityConfiguration.java`:
+File `src/main/java/example/SecurityConfiguration.java`:
 
 ~~~java
 package example;
@@ -177,9 +177,9 @@ public class SecurityConfiguration {
 }
 ~~~
 
-### 4.2. Tạo MockMvc với springSecurity()
+### 4.2. Creating MockMvc with springSecurity()
 
-Tệp `src/test/java/example/TestSecurityContextHolderTest.java`:
+File `src/test/java/example/TestSecurityContextHolderTest.java`:
 
 ~~~java
 package example;
@@ -237,34 +237,34 @@ class TestSecurityContextHolderTest {
 }
 ~~~
 
-Test `annotationContextIsAvailableToRequest` là ca thể hiện rõ vai trò của bộ xử lý: test khai báo danh tính bằng annotation, không cần tự gắn `with(user(...))` vào request, nhưng controller vẫn nhận được principal `linh` vì test context đã được chuyển vào request qua tích hợp Spring Security.
+The `annotationContextIsAvailableToRequest` test clearly demonstrates the processor's role: the test declares the identity with an annotation, without needing to attach `with(user(...))` to the request itself, yet the controller receives the `linh` principal because the test context was transferred to the request via the Spring Security integration.
 
-Test `requestCanUseItsOwnUser` cho thấy một lựa chọn khác: danh tính được đặt ngay trên request. Cách này hữu ích khi một test cần gọi nhiều request với những người dùng khác nhau.
+The `requestCanUseItsOwnUser` test shows another option: the identity is placed directly on the request. This approach is helpful when one test needs to make multiple requests with different users.
 
-### 4.3. Kết quả kỳ vọng
+### 4.3. Expected Results
 
-| Test | Nguồn danh tính | Kết quả |
+| Test | Identity source | Result |
 | --- | --- | --- |
-| `anonymousRequestIsRejected` | Không có danh tính | 401 |
+| `anonymousRequestIsRejected` | No identity | 401 |
 | `annotationContextIsAvailableToRequest` | `@WithMockUser("linh")` → test holder → request | 200, body `linh` |
-| `requestCanUseItsOwnUser` | `with(user("mai"))` trên request | 200, body `mai` |
+| `requestCanUseItsOwnUser` | `with(user("mai"))` on request | 200, body `mai` |
 
-Các status trên phù hợp với HTTP Basic trong ví dụ. Nếu ứng dụng dùng form login, request ẩn danh có thể nhận 302 redirect thay vì 401.
+These statuses match HTTP Basic in the example. If the application uses form login, an anonymous request may receive a 302 redirect instead of 401.
 
-## 5. Phân biệt @WithMockUser và with(user(...))
+## 5. Distinguishing @WithMockUser and with(user(...))
 
-Hai cách thường được dùng thay thế nhau trong test nhưng phạm vi tác động khác nhau:
+Both are often used interchangeably in tests, yet their scope of effect differs:
 
-| Tiêu chí | `@WithMockUser` | `with(user(...))` |
+| Criterion | `@WithMockUser` | `with(user(...))` |
 | --- | --- | --- |
-| Phạm vi | Test method hoặc class | Một request cụ thể |
-| Cách chuẩn bị | Test execution listener và `TestSecurityContextHolder` | Request post-processor |
-| Có cần `springSecurity()` để test đầy đủ security pipeline? | Có | Có |
-| Một test nhiều danh tính | Cần thay đổi context theo cách khác hoặc dùng request post-processor | Dễ dàng gắn user khác cho từng request |
-| Mục tiêu điển hình | Nhiều assertion trong một test dùng cùng danh tính | Request riêng cần principal/authority riêng |
-| Kiểm tra mật khẩu thật? | Không | Không |
+| Scope | Test method or class | A specific request |
+| How it is prepared | Test execution listener and `TestSecurityContextHolder` | Request post-processor |
+| Requires `springSecurity()` to test the full security pipeline? | Yes | Yes |
+| Multiple identities in one test | Requires changing context another way or using a request post-processor | Easy to attach a different user per request |
+| Typical goal | Multiple assertions in one test using the same identity | An individual request needing its own principal/authorities |
+| Checks real password? | No | No |
 
-Ví dụ hai người dùng trong một test:
+Example with two users in one test:
 
 ~~~java
 @Test
@@ -281,11 +281,11 @@ void twoUsersCanBeTestedInOneMethod() throws Exception {
 }
 ~~~
 
-`with(user(...))` không cần thay đổi danh tính mặc định của toàn test method. Nó giúp tránh phụ thuộc vào trạng thái context dùng chung khi cần mô phỏng nhiều request độc lập.
+`with(user(...))` avoids changing the default identity for the entire test method. It helps prevent coupling to shared context state when simulating multiple independent requests.
 
-### Khi nào dùng with(authentication(...))?
+### When to Use with(authentication(...))?
 
-Khi cần principal hoặc authority tùy chỉnh, có thể dựng `Authentication` rồi gắn vào request:
+When you need a custom principal or authorities, you can build an `Authentication` and attach it to the request:
 
 ~~~java
 Authentication authentication =
@@ -300,11 +300,11 @@ mockMvc.perform(get("/api/reports")
     .andExpect(status().isOk());
 ~~~
 
-Đoạn ví dụ giả định route `/api/reports` được cấu hình yêu cầu authority `REPORT_READ` và đã có các import `org.springframework.security.core.Authentication`, `UsernamePasswordAuthenticationToken`, `SimpleGrantedAuthority`, `java.util.List`. Đây vẫn là **authentication giả lập**: nó kiểm tra luật phân quyền nhận một principal có authority tương ứng, không chạy cơ chế xác minh credentials.
+The snippet assumes route `/api/reports` is configured to require authority `REPORT_READ` and imports `org.springframework.security.core.Authentication`, `UsernamePasswordAuthenticationToken`, `SimpleGrantedAuthority`, and `java.util.List`. This is still **mocked authentication**: it tests an authorization rule receiving a principal with the corresponding authority, without running credential verification.
 
-## 6. Tự thiết lập TestSecurityContextHolder khi thật sự cần
+## 6. Manually Setting TestSecurityContextHolder When Truly Necessary
 
-Thông thường, hãy ưu tiên `@WithMockUser` hoặc request post-processor. Nếu một bài test cần thiết lập context động ngoài annotation, `TestSecurityContextHolder` có API để đặt và đọc context:
+Normally, prefer `@WithMockUser` or a request post-processor. If a test needs to set up context dynamically outside annotations, `TestSecurityContextHolder` has APIs to set and read context:
 
 ~~~java
 SecurityContext testContext = SecurityContextHolder.createEmptyContext();
@@ -325,15 +325,15 @@ try {
 }
 ~~~
 
-Các import cần thiết gồm `org.springframework.security.core.context.SecurityContext`, `SecurityContextHolder`, `TestSecurityContextHolder`, `UsernamePasswordAuthenticationToken`, `SimpleGrantedAuthority` và `java.util.List`. Controller ở ví dụ mục 4 trả tên principal nên request sẽ nhận tên `operator`.
+Required imports include `org.springframework.security.core.context.SecurityContext`, `SecurityContextHolder`, `TestSecurityContextHolder`, `UsernamePasswordAuthenticationToken`, `SimpleGrantedAuthority`, and `java.util.List`. The controller in section 4's example returns the principal name, so the request receives `operator`.
 
-**Luôn dọn context trong `finally`** nếu tự thiết lập thủ công. Nếu không, trạng thái có thể rò rỉ sang request hoặc test khác trong cùng thread. API `TestSecurityContextHolder.clearContext()` được thiết kế để dọn trạng thái test holder; không dựa vào việc filter tự làm sạch holder dành cho test.
+**Always clear the context in `finally`** when setting it manually. Otherwise, state can leak into other requests or tests on the same thread. `TestSecurityContextHolder.clearContext()` is designed to clean the test holder state; do not rely on filters automatically clearing the test holder.
 
-Không nên dùng `SecurityContextHolder.setContext(...)` làm cách mặc định để giả lập user trước khi gọi MockMvc. Filter chain có thể nạp context từ repository cho request và ghi đè hoặc dọn context thread hiện tại. Hãy đặt context qua cơ chế test được hỗ trợ để nó được chuyển đúng vào request.
+Avoid using `SecurityContextHolder.setContext(...)` as the default way to mock a user before calling MockMvc. The filter chain may load context from a repository for the request and overwrite or clear the current thread's context. Set context via supported test mechanisms so it is transferred properly into the request.
 
-## 7. Thời điểm chuẩn bị và dọn SecurityContext
+## 7. Timing of SecurityContext Preparation and Cleanup
 
-`@WithMockUser` và `@WithSecurityContext` cho phép điều khiển thời điểm chuẩn bị context bằng thuộc tính `setupBefore`:
+`@WithMockUser` and `@WithSecurityContext` let you control when the context is prepared using the `setupBefore` attribute:
 
 ~~~java
 @Test
@@ -348,83 +348,83 @@ void contextIsPreparedBeforeTestExecution() throws Exception {
 }
 ~~~
 
-Giá trị mặc định là `TestExecutionEvent.TEST_METHOD`, tức context được chuẩn bị trước khi thực thi test method theo vòng đời listener. `TEST_EXECUTION` cho phép chuẩn bị muộn hơn, trước giai đoạn test execution. Khác biệt có ý nghĩa khi test dùng các callback của JUnit hoặc listener khác cần quan sát trạng thái bảo mật ở thời điểm cụ thể. Đừng đổi thời điểm nếu không có yêu cầu vòng đời rõ ràng.
+The default value is `TestExecutionEvent.TEST_METHOD`, meaning context is prepared before executing the test method according to the listener lifecycle. `TEST_EXECUTION` allows preparing later, right before the test execution phase. This distinction matters when tests use JUnit callbacks or other listeners that inspect security state at a specific point. Do not change the timing without a clear lifecycle requirement.
 
-Các điểm cần nhớ về cleanup:
+Points to remember about cleanup:
 
-- `WithSecurityContextTestExecutionListener` thiết lập context cho test và dọn sau test theo vòng đời của nó.
-- `SecurityContextHolder` của ứng dụng được Spring Security filters dọn sau khi request kết thúc.
-- `TestSecurityContextHolder` phục vụ trạng thái của test; nếu tự đặt thủ công thì test phải chủ động dọn.
-- Nếu dùng `@DirtiesContext` hoặc chạy song song, đó không phải cách thay thế cho quản lý vòng đời context đúng cách.
+- `WithSecurityContextTestExecutionListener` sets up context for the test and clears it after the test per its lifecycle.
+- The application's `SecurityContextHolder` is cleared by Spring Security filters after the request finishes.
+- `TestSecurityContextHolder` serves test state; if set manually, the test must actively clean it up.
+- Using `@DirtiesContext` or running in parallel is not a substitute for proper context lifecycle management.
 
-Một test độc lập có thể chạy đúng trong isolation nhưng thất bại khi cả suite chạy chung nếu context thủ công không được dọn hoặc có shared mutable state.
+An isolated test may pass on its own yet fail when the entire suite runs together if a manually set context is not cleared or if shared mutable state exists.
 
-## 8. TestSecurityContextHolder không phải session đăng nhập thật
+## 8. TestSecurityContextHolder Is Not a Real Login Session
 
-Một hiểu lầm thường gặp là `@WithMockUser` tạo phiên đăng nhập cho người dùng. Thực tế, annotation tạo `Authentication` giả lập cho test; nó không:
+A common misconception is that `@WithMockUser` creates a login session for the user. In reality, the annotation creates a mocked `Authentication` for the test; it does not:
 
-- Gửi username/password đến login endpoint.
-- Kiểm tra password encoder hoặc user store.
-- Chạy quy trình đăng nhập form, HTTP Basic hay xác thực ngoài theo cách của client thật.
-- Tự lưu một phiên đăng nhập bền vững vào HTTP session để request kế tiếp từ client khác dùng lại.
-- Xác minh chữ ký, issuer, audience hoặc hạn dùng của JWT thật.
+- Submit username/password to the login endpoint.
+- Check the password encoder or user store.
+- Run form login, HTTP Basic, or external authentication flows the way a real client does.
+- Automatically persist a durable login session in the HTTP session for a subsequent request from another client to reuse.
+- Verify the signature, issuer, audience, or expiration of a real JWT.
 
-Nếu muốn kiểm tra session được lưu và khôi phục, cần viết test mô phỏng quy trình đăng nhập phù hợp: gửi request tới endpoint login, nhận session/cookie, sau đó gửi request tiếp theo với cùng session và xác minh danh tính được khôi phục qua `SecurityContextRepository`. `TestSecurityContextHolder` không thay thế kiểm thử này.
+To test that a session is saved and restored, write a test simulating the appropriate login flow: send a request to the login endpoint, receive the session/cookie, then send a follow-up request with the same session and verify the identity is restored via `SecurityContextRepository`. `TestSecurityContextHolder` does not replace this test.
 
-Tương tự, `with(jwt())` có thể tạo `JwtAuthenticationToken` giả lập để kiểm tra scope/authority; muốn kiểm chứng decoder và validator, gửi bearer token thực qua filter chain đã cấu hình.
+Similarly, `with(jwt())` can create a mocked `JwtAuthenticationToken` to test scopes/authorities; to verify the decoder and validator, send a real bearer token through the configured filter chain.
 
-## 9. Lỗi thường gặp
+## 9. Common Mistakes
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | How to resolve |
 | --- | --- | --- |
-| `@WithMockUser` nhưng controller không thấy principal | Thiếu tích hợp `springSecurity()` hoặc MockMvc đang dùng không phải instance đã cấu hình | Dựng bằng `webAppContextSetup(context).apply(springSecurity())` hoặc dùng Boot auto-config |
-| Có bean `TestSecurityContextHolder` nhưng request vẫn 401 | Test holder không tự gắn vào request nếu thiếu cơ chế tích hợp | Kiểm tra `springSecurity()` và post-processor |
-| Request không có `@WithMockUser` lại trả 200 | Security filters không chạy hoặc matcher cho phép truy cập | Thêm ca bị từ chối và xác minh chain/matcher |
-| Test kế tiếp nhận danh tính cũ | Test tự đặt context nhưng không dọn | Dùng `try/finally` và `TestSecurityContextHolder.clearContext()` |
-| `with(user(...))` không có tác dụng | Request dùng một MockMvc không có security filters hoặc processor không áp dụng cho request đang gọi | Kiểm tra instance và vị trí `.with(...)` |
-| POST trả 403 dù role đúng | Thiếu CSRF token | Thử `with(csrf())` và kiểm tra CSRF riêng |
-| Mock user thành công nhưng login thật thất bại | Mock user bỏ qua authentication provider/password decoder | Viết test gửi credentials hoặc bearer token qua filter thực |
-| Kết quả khác giữa test đơn và test suite | Context thủ công/shared state không được dọn hoặc thứ tự test ảnh hưởng | Dọn trạng thái, loại bỏ phụ thuộc thứ tự, chạy lại cả suite |
+| `@WithMockUser` present yet controller sees no principal | Missing `springSecurity()` integration or MockMvc in use is not the configured instance | Build with `webAppContextSetup(context).apply(springSecurity())` or use Boot auto-config |
+| `TestSecurityContextHolder` populated yet request still gets 401 | Test holder is not attached to the request automatically without the integration mechanism | Check `springSecurity()` and the post-processor |
+| Request without `@WithMockUser` returns 200 | Security filters are not running or matcher permits access | Add a denied test case and verify chains/matchers |
+| Subsequent test receives stale identity | Test set context manually without clearing | Use `try/finally` and `TestSecurityContextHolder.clearContext()` |
+| `with(user(...))` has no effect | Request uses a MockMvc without security filters or processor is not applied to the invoked request | Check the instance and placement of `.with(...)` |
+| POST returns 403 despite correct role | Missing CSRF token | Try `with(csrf())` and test CSRF separately |
+| Mock user succeeds yet real login fails | Mock user skips authentication provider/password decoder | Write tests sending credentials or bearer tokens through real filters |
+| Different results between single test and suite | Manual context/shared state not cleared or test ordering leaks | Clean state, remove order dependencies, re-run full suite |
 
-### Checklist ngắn khi debug
+### Quick Debugging Checklist
 
-1. MockMvc được tạo bằng `springSecurity()` hay Boot đã đăng ký filter?
-2. Test có dùng đúng instance MockMvc được cấu hình không?
-3. `@WithMockUser` có được xử lý bởi test execution listener không?
-4. Request có nhận context từ `TestSecurityContextHolderPostProcessor` hoặc post-processor riêng không?
-5. Filter chain có được chọn cho URL đó và có yêu cầu CSRF không?
-6. Context thủ công có được dọn sau test không?
+1. Was MockMvc built with `springSecurity()` or did Boot register filters?
+2. Does the test use the exact MockMvc instance that was configured?
+3. Was `@WithMockUser` processed by the test execution listener?
+4. Did the request receive context from `TestSecurityContextHolderPostProcessor` or a per-request post-processor?
+5. Was a filter chain selected for that URL, and does it require CSRF?
+6. Was any manually set context cleared after the test?
 
-Khi cần thêm bằng chứng, bật log `org.springframework.security.web.FilterChainProxy` ở mức `DEBUG` hoặc `TRACE` trong test để quan sát chuỗi filter được chọn. Log hỗ trợ chẩn đoán, nhưng assertion về status và body vẫn là bằng chứng hành vi chính.
+When extra evidence is needed, enable `org.springframework.security.web.FilterChainProxy` logging at `DEBUG` or `TRACE` in tests to observe which filter chain is selected. Logs assist diagnosis, while status and body assertions remain the primary behavioral evidence.
 
-## 10. Phạm vi Servlet và Reactive
+## 10. Servlet vs. Reactive Scope
 
-`TestSecurityContextHolderPostProcessor` thuộc tích hợp **Servlet MockMvc**. Ứng dụng Reactive/WebFlux có cơ chế kiểm thử riêng dựa trên `WebTestClient` và reactive security test configurer.
+`TestSecurityContextHolderPostProcessor` belongs to **Servlet MockMvc** integration. Reactive/WebFlux applications have their own testing mechanism based on `WebTestClient` and reactive security test configurers.
 
 | Servlet | Reactive |
 | --- | --- |
 | `MockMvc` | `WebTestClient` |
-| `SecurityContextHolder` theo servlet request/thread | Reactive security context gắn với Reactor Context |
-| `TestSecurityContextHolder` / `@WithMockUser` trong MockMvc | Reactive test support như `mockUser()` |
+| `SecurityContextHolder` per servlet request/thread | Reactive security context bound to Reactor Context |
+| `TestSecurityContextHolder` / `@WithMockUser` in MockMvc | Reactive test support such as `mockUser()` |
 | `SecurityMockMvcConfigurers.springSecurity()` | `SecurityMockServerConfigurers.springSecurity()` |
 | `with(user(...))` / `with(jwt())` | `mutateWith(mockUser())` / `mutateWith(mockJwt())` |
 
-Không áp dụng post-processor của Servlet cho pipeline Reactive. Khi kiểm thử WebFlux, cần gắn `WebTestClient` vào reactive application context và dùng các tiện ích security test tương ứng. Cả hai mô hình đều hướng tới việc thiết lập danh tính cho phép thử, nhưng cách lưu và truyền context khác nhau.
+Do not apply Servlet post-processors to a Reactive pipeline. When testing WebFlux, bind `WebTestClient` to the reactive application context and use the corresponding security test utilities. Both models aim to establish an identity for tests, yet differ in how context is stored and propagated.
 
-## 11. Bài tập thực hành
+## 11. Practice Exercises
 
-**Bài 1 — Theo dấu vòng đời.** Thêm log hoặc breakpoint ở test method, controller và sau khi `mockMvc.perform(...)` hoàn tất. Quan sát `TestSecurityContextHolder` và `SecurityContextHolder` ở từng thời điểm. Giải thích vì sao context ứng dụng được dọn sau request nhưng test holder còn phục vụ test.
+**Exercise 1 — Trace the lifecycle.** Add logs or breakpoints in the test method, the controller, and after `mockMvc.perform(...)` finishes. Observe `TestSecurityContextHolder` and `SecurityContextHolder` at each point. Explain why the application context is cleared after the request while the test holder remains for the test.
 
-**Bài 2 — So sánh annotation và request processor.** Viết một test dùng `@WithMockUser("linh")` và một test dùng `with(user("linh"))`. Gọi cùng `GET /api/profile` và so sánh cách danh tính đến request.
+**Exercise 2 — Compare annotation and request processor.** Write one test using `@WithMockUser("linh")` and one using `with(user("linh"))`. Call the same `GET /api/profile` and compare how the identity reaches the request.
 
-**Bài 3 — Nhiều request, nhiều người dùng.** Trong một test method, gửi hai request với `alice` và `bob` bằng `with(user(...))`. Xác nhận response phản ánh đúng từng danh tính và không có trạng thái chéo.
+**Exercise 3 — Multiple requests, multiple users.** Within a single test method, send two requests with `alice` and `bob` using `with(user(...))`. Confirm responses reflect each identity accurately with no cross-contamination.
 
-**Bài 4 — Dọn context thủ công.** Đặt context qua `TestSecurityContextHolder.setContext(...)`, thực hiện request trong `try/finally` và gọi `clearContext()`. Tạo một test sau đó để xác nhận không còn principal cũ.
+**Exercise 4 — Manual context cleanup.** Set context via `TestSecurityContextHolder.setContext(...)`, run a request inside `try/finally`, and call `clearContext()`. Add a subsequent test to confirm the old principal is gone.
 
-**Bài 5 — Phân biệt mock với login.** Dùng `@WithMockUser` để kiểm tra authorization. Sau đó viết một integration test cho login thật và request kế tiếp dùng session/cookie. Giải thích vì sao hai bài test chứng minh hai hành vi khác nhau.
+**Exercise 5 — Distinguish mock from login.** Use `@WithMockUser` to check authorization. Then write an integration test for real login and a follow-up request using the session/cookie. Explain why the two tests prove different behaviors.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-**`TestSecurityContextHolder` giữ danh tính dành cho test; `TestSecurityContextHolderPostProcessor` chuyển context đó vào request MockMvc; security filters nạp context cho lần xử lý và code ứng dụng tiếp tục đọc `SecurityContextHolder`.** `springSecurity()` là điểm tích hợp giúp các thành phần này phối hợp đúng khi dựng MockMvc thủ công.
+**`TestSecurityContextHolder` holds the test identity; `TestSecurityContextHolderPostProcessor` transfers that context into the MockMvc request; security filters load the context for processing, and application code continues reading `SecurityContextHolder`.** `springSecurity()` is the integration point that makes these components work together properly when building MockMvc manually.
 
-Hãy chọn `@WithMockUser` cho danh tính ở phạm vi test method, `with(user(...))` cho danh tính riêng từng request và context thủ công chỉ khi cần điều khiển động. Luôn có ca truy cập được phép và bị từ chối, dọn context tự thiết lập, đồng thời viết test riêng khi cần xác minh login, session hoặc token thật.
+Choose `@WithMockUser` for test-method-scoped identities, `with(user(...))` for per-request identities, and manual context only when dynamic control is necessary. Always include both allowed and denied access cases, clean up any manually set context, and write separate tests when verifying real login, sessions, or tokens.

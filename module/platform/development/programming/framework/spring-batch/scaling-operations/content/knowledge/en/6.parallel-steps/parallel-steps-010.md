@@ -1,34 +1,34 @@
-# Giới hạn số nhánh chạy đồng thời
+# Limiting the Number of Concurrently Running Branches
 
-## 1. Bài toán và mục tiêu
+## 1. Problem and Objectives
 
-Trong Spring Batch, **parallel steps** cho phép một `Job` thực thi nhiều **flow** độc lập cùng lúc bằng `split` và một `TaskExecutor`. Chẳng hạn, công việc xây dựng báo cáo cuối ngày gồm sáu nhánh: nhập đơn hàng, khách hàng, sản phẩm, tồn kho, thanh toán và vận chuyển. Chạy cả sáu đồng thời có thể rút ngắn thời gian tổng, nhưng cũng có thể làm cạn JDBC connection pool, tăng CPU/GC, gây deadlock database hoặc đẩy API đối tác vượt quota.
+In Spring Batch, **parallel steps** enable a `Job` to run multiple independent **flows** concurrently via `split` and a `TaskExecutor`. For example, an end-of-day reporting job includes six branches: importing orders, customers, products, inventory, payments, and shipments. Running all six simultaneously can cut total duration, yet it can also exhaust the JDBC connection pool, spike CPU/GC, cause database deadlocks, or push partner APIs past quota.
 
-Bởi vậy, câu hỏi vận hành không phải “có thể mở tối đa bao nhiêu thread?” mà là: **nên cho phép tối đa bao nhiêu nhánh đồng thời để hoàn tất job đúng hạn, đúng dữ liệu, với tài nguyên ổn định?**
+Therefore, the operational question is not "what is the maximum number of threads we can open?" but rather: **how many concurrent branches should we allow so the job finishes on time, with accurate data, and under stable resource usage?**
 
-Bài này thuộc chương **Parallel Steps** của module `SPRING_BATCH_SCALING_OPERATIONS`. Phạm vi là **giới hạn số flow trong một split được thực thi cùng lúc**, đồng thời xét các job khác, executor bên trong từng step, retry/restart và năng lực hạ tầng. Đây là khái niệm khác với việc tăng số thread **bên trong một multi-threaded step**.
+This lesson belongs to the **Parallel Steps** chapter of the `SPRING_BATCH_SCALING_OPERATIONS` module. Its scope is **bounding the number of flows executed concurrently inside a split**, while accounting for sibling jobs, per-step internal executors, retry/restart, and infrastructure capacity. This differs from increasing threads **inside a single multi-threaded step**.
 
-### Sau bài học, bạn có thể
+### After This Lesson, You Will Be Able To
 
-1. Phân biệt số flow trong cấu hình với số flow thực sự đang chạy.
-2. Thiết kế `ThreadPoolTaskExecutor` với `corePoolSize`, `maxPoolSize` và `queueCapacity` hợp lý cho split.
-3. Nhận biết queue đầy, `TaskRejectedException`, rủi ro `CallerRunsPolicy` và starvation khi lồng nhiều split.
-4. Ước lượng số nhánh từ CPU, DB connections, network/API quota và thời gian critical path.
-5. Đo concurrency thực tế, kiểm thử giới hạn và kiểm tra tính đúng khi một nhánh lỗi hoặc job restart.
+1. Distinguish the number of configured flows from the number of flows actually running simultaneously.
+2. Design a `ThreadPoolTaskExecutor` with appropriate `corePoolSize`, `maxPoolSize`, and `queueCapacity` for a split.
+3. Recognize queue saturation, `TaskRejectedException`, `CallerRunsPolicy` risks, and starvation when nesting splits.
+4. Estimate branch counts from CPU, DB connections, network/API quotas, and critical-path duration.
+5. Measure actual concurrency, test bounds, and verify correctness when a branch fails or a job restarts.
 
-## 2. Giới hạn đúng đối tượng: flow, step hay chunk?
+## 2. Bounding the Right Unit: Flow, Step, or Chunk?
 
-Với Spring Batch, có ba cấp dễ bị nhầm:
+In Spring Batch, three parallelism layers are easily confused:
 
-| Cấp song song | Đơn vị công việc | Cách cấu hình điển hình | Đặc điểm metadata |
+| Parallelism Layer | Unit of Work | Typical Configuration | Metadata Characteristics |
 | --- | --- | --- | --- |
-| **Parallel steps** | Các `Flow` độc lập trong một `split` | `FlowBuilder.split(taskExecutor).add(...)` | Mỗi `Step` trong flow có `StepExecution` riêng |
-| **Multi-threaded step** | Công việc bên trong **một Step** | `StepBuilder.taskExecutor(...)` | Vẫn một `StepExecution` của step đó |
-| **Partitioning** | Nhiều partition của tập dữ liệu | `PartitionStep`, `Partitioner`/`PartitionHandler` | Mỗi partition có `StepExecution` riêng |
+| **Parallel steps** | Independent `Flow`s inside a `split` | `FlowBuilder.split(taskExecutor).add(...)` | Each `Step` in a flow has its own `StepExecution` |
+| **Multi-threaded step** | Work inside **one Step** | `StepBuilder.taskExecutor(...)` | Still a single `StepExecution` for that step |
+| **Partitioning** | Multiple dataset partitions | `PartitionStep`, `Partitioner`/`PartitionHandler` | Each partition has its own `StepExecution` |
 
-**Trong bài này, một nhánh là một flow ở cấp split.** Một flow có thể chứa nhiều step chạy tuần tự qua `.next(...)`. Hai flow có thể cùng chạy, nhưng các step nối tiếp **trong cùng một flow** không mặc nhiên chạy song song.
+**In this lesson, one branch is one flow at the split level.** A flow may contain multiple steps chained sequentially via `.next(...)`. Two flows can run together, while sequential steps **within the same flow** do not run in parallel by default.
 
-Ví dụ:
+Example:
 
 ```mermaid
 flowchart TB
@@ -43,59 +43,59 @@ flowchart TB
     B1 --> B2["customers.normalize"]
     F3 --> C1["products.load"]
     F4 --> D1["inventory.load"]
-    A2 --> G["Join: chờ tất cả flow hoàn tất"]
+    A2 --> G["Join: wait for all flows to finish"]
     B2 --> G
     C1 --> G
     D1 --> G
-    G -->|Thành công| P["warehouse.publish"]
+    G -->|Success| P["warehouse.publish"]
 ```
 
-Nếu split có **4 flow** nhưng executor chỉ có **2 worker khả dụng**, thông thường tối đa hai flow đang thực thi qua executor đó, hai flow còn lại phải chờ (nếu queue còn chỗ). Spring Batch **chờ các flow kết thúc** rồi mới tổng hợp exit status và quyết định chuyển tiếp tới bước `warehouse.publish`.
+If a split has **4 flows** while the executor has only **2 available workers**, typically at most two flows execute through that executor at a time, and the remaining two wait (if queue capacity permits). Spring Batch **waits for the flows to finish** before aggregating exit statuses and deciding the transition to `warehouse.publish`.
 
-Không phải cứ có `4 flow` là có bốn thread hoạt động. Và bốn flow không tự đồng nghĩa với bốn database transaction đồng thời: số transaction tùy vào các step, thời điểm xử lý và các pool con.
+Having `4 flows` does not automatically mean four active threads. Nor do four flows automatically mean four concurrent database transactions: transaction counts depend on individual steps, execution timing, and sub-pools.
 
-## 3. Executor quyết định số nhánh có thể chạy
+## 3. The Executor Determines How Many Branches Can Run
 
-Tài liệu Spring Batch cho phép truyền một `TaskExecutor` cho `split`. Nếu dùng executor đồng bộ như `SyncTaskExecutor`, các nhánh được thực thi nối tiếp trên caller thread. Muốn song song thực sự phải dùng executor bất đồng bộ có năng lực chạy nhiều task.
+Spring Batch documentation allows passing a `TaskExecutor` to `split`. If a synchronous executor such as `SyncTaskExecutor` is used, branches run one after another on the caller thread. True parallelism requires an asynchronous executor capable of running multiple tasks.
 
-### 3.1. So sánh các executor cho split
+### 3.1. Comparing Executors for Split
 
-| Executor | Hành vi | Ý nghĩa với số nhánh |
+| Executor | Behavior | Impact on Branch Count |
 | --- | --- | --- |
-| `SyncTaskExecutor` | Chạy ngay trên caller thread, tuần tự | Không có parallelism thực sự |
-| `SimpleAsyncTaskExecutor` | Mỗi task dùng thread mới; mặc định không có trần concurrency | Dễ thử nghiệm, nhưng có thể tạo nhiều thread quá mức |
-| `SimpleAsyncTaskExecutor` với `setConcurrencyLimit(3)` | Tối đa ba task đồng thời tại executor; các lệnh submit dư phải chờ slot theo mặc định | Có giới hạn nhưng **không tái sử dụng platform thread** |
-| `ThreadPoolTaskExecutor` fixed pool 3 | Tái sử dụng tối đa ba worker thread, có queue | Phù hợp để đặt trần và quan sát tải ổn định |
-| `ThreadPoolTaskExecutor` elastic pool 2–6 | Có thể tăng worker tới sáu theo trạng thái queue | Số nhánh thực tế thay đổi, cần hiểu chiến lược queue |
+| `SyncTaskExecutor` | Runs immediately on caller thread, sequentially | No real parallelism |
+| `SimpleAsyncTaskExecutor` | Spawns a new thread per task; unbounded concurrency by default | Easy for testing, but can spawn excessive threads |
+| `SimpleAsyncTaskExecutor` with `setConcurrencyLimit(3)` | Up to three concurrent tasks in the executor; excess submissions block waiting for a slot by default | Bounded, yet **does not reuse platform threads** |
+| `ThreadPoolTaskExecutor` fixed pool of 3 | Reuses up to three worker threads with a queue | Well suited for enforcing a cap and observing steady load |
+| `ThreadPoolTaskExecutor` elastic pool 2–6 | Can grow workers to six based on queue state | Active branch count varies; requires understanding queue behavior |
 
-`TaskExecutor` chỉ quản lý những task được giao cho **chính instance executor đó**. Nếu cùng lúc còn executor khác chạy multi-threaded chunk hoặc có ba pod, phải tính tài nguyên tổng thể.
+A `TaskExecutor` governs only tasks submitted to **that specific executor instance**. If other executors concurrently run multi-threaded chunks or three pods are running, account for total system resources.
 
-### 3.2. Quy tắc cơ bản của ThreadPoolTaskExecutor
+### 3.2. Fundamental Rules of ThreadPoolTaskExecutor
 
-Với pool dựa trên `ThreadPoolExecutor` và queue dương, trình tự tiếp nhận task về cơ bản là:
+For a pool backed by `ThreadPoolExecutor` with a positive queue capacity, task acceptance essentially follows this sequence:
 
-1. Nếu số worker nhỏ hơn `corePoolSize`, tạo worker.
-2. Nếu đạt core, thử xếp task vào `queue`.
-3. Nếu queue đầy và số worker nhỏ hơn `maxPoolSize`, tạo thêm worker.
-4. Nếu cả queue và pool đều đầy, áp dụng **rejection policy**.
+1. If worker count is below `corePoolSize`, create a worker.
+2. Once core is reached, try placing the task into `queue`.
+3. If the queue is full and worker count is below `maxPoolSize`, create an extra worker.
+4. If both queue and pool are full, apply the **rejection policy**.
 
 ```mermaid
 flowchart TD
-    A["Split gửi một Flow task"] --> B{"Workers < corePoolSize?"}
-    B -->|Có| C["Tạo worker để chạy Flow"]
-    B -->|Không| D{"Queue còn chỗ?"}
-    D -->|Có| E["Xếp Flow task chờ"]
-    D -->|Không| F{"Workers < maxPoolSize?"}
-    F -->|Có| G["Tạo worker bổ sung"]
-    F -->|Không| R["Rejection policy"]
-    E -.->|"Khi worker rảnh"| C
+    A["Split submits a Flow task"] --> B{"Workers < corePoolSize?"}
+    B -->|Yes| C["Create worker to run Flow"]
+    B -->|No| D{"Queue has space?"}
+    D -->|Yes| E["Enqueue Flow task to wait"]
+    D -->|No| F{"Workers < maxPoolSize?"}
+    F -->|Yes| G["Create additional worker"]
+    F -->|No| R["Rejection policy"]
+    E -.->|"When a worker is free"| C
 ```
 
-Một điểm dễ bỏ sót: với `core=2, max=6, queue=100`, nếu chỉ có tám flow được submit gần như cùng lúc thì pool **có thể chỉ chạy hai flow**, còn sáu flow xếp hàng. Nó chưa có lý do mở đến sáu thread vì queue vẫn chưa đầy. Vì thế không nên chỉ nhìn `maxPoolSize` để đoán concurrency.
+An easily missed detail: with `core=2, max=6, queue=100`, if eight flows are submitted almost simultaneously, the pool **may run only two flows** while six wait in the queue. It has no trigger to grow to six threads because the queue is not full yet. Never look at `maxPoolSize` alone to predict concurrency.
 
-## 4. Cấu hình cố định: ba nhánh chạy, các nhánh khác chờ
+## 4. Fixed Configuration: Three Branches Running, Others Waiting
 
-Để dễ dự báo, bắt đầu bằng **fixed pool**, tức `corePoolSize == maxPoolSize`. Ví dụ một split có **6 flow** nhưng muốn tối đa **3 flow cùng lúc**:
+For predictability, start with a **fixed pool**, where `corePoolSize == maxPoolSize`. Suppose a split has **6 flows** but you want at most **3 concurrent flows**:
 
 ```java
 @Configuration
@@ -110,40 +110,40 @@ class ParallelFlowExecutorConfig {
         executor.setMaxPoolSize(3);
         executor.setQueueCapacity(6);
 
-        // Không âm thầm bỏ task khi quá tải.
+        // Never silently drop tasks on overload.
         executor.setRejectedExecutionHandler(
                 new ThreadPoolExecutor.AbortPolicy());
 
         executor.setWaitForTasksToCompleteOnShutdown(true);
         executor.setAwaitTerminationSeconds(60);
-        return executor; // Spring quản lý bean lifecycle
+        return executor; // Spring manages bean lifecycle
     }
 }
 ```
 
-**Đọc đúng cấu hình:**
+**Reading the configuration accurately:**
 
-- Tối đa **3 worker của pool** đồng thời chạy những flow task được submit.
-- Tối đa **6 task chờ trong queue** của pool.
-- Nếu tất cả worker bận và queue đầy, một task mới có thể bị reject. `ThreadPoolTaskExecutor` thông thường báo `TaskRejectedException` theo hợp đồng Spring.
-- Queue 6 không tạo thêm sáu thread.
-- Trần này áp dụng cho **một executor bean**, không phải toàn cụm hoặc mọi tác vụ nghiệp vụ.
+- At most **3 pool workers** run submitted flow tasks concurrently.
+- At most **6 tasks wait in the pool's queue**.
+- If all workers are busy and the queue is full, a new task is rejected. `ThreadPoolTaskExecutor` normally throws `TaskRejectedException` per Spring's contract.
+- A queue of 6 does not create six extra threads.
+- This cap applies to **one executor bean**, not the entire cluster or all business tasks.
 
-Nếu chỉ chạy **một split có 6 flow** và pool đang rảnh, thường ba flow nhận worker, ba flow xếp queue; `queueCapacity=3` cũng *có thể* đủ trong điều kiện lý tưởng đó. Chọn queue 6 để có khoảng đệm, nhưng **không được suy ra nó bảo đảm chịu được hai job chạy đồng thời**: khi nhiều split dùng chung executor, số task submit có thể lớn hơn chín (3 đang chạy + 6 đang chờ).
+If running **a single 6-flow split** while the pool is idle, typically three flows get workers and three queue up; `queueCapacity=3` could *also* suffice under that ideal condition. Choosing queue 6 leaves buffer room, yet **never infer it guarantees capacity for two concurrent jobs**: when multiple splits share the executor, submitted tasks can exceed nine (3 running + 6 queued).
 
-### 4.1. Vì sao không cấu hình hàng đợi cực lớn?
+### 4.1. Why Not Configure a Huge Queue?
 
-Queue lớn giúp ít gặp rejection trong burst ngắn, nhưng tăng thời gian đợi, tốn heap và che giấu tốc độ xử lý thật. Ví dụ `core=2, max=8, queue=1000` có thể chỉ dùng hai worker trong khi sáu thread tiềm năng không được mở. Với batch có deadline, backlog dài dễ khiến thời gian chạy vượt cửa sổ vận hành mà dashboard chỉ nhìn “không có lỗi”.
+Large queues reduce rejections during short bursts, yet increase wait times, consume heap, and mask actual processing throughput. For instance, `core=2, max=8, queue=1000` may stick to two workers while six potential threads never spin up. For deadline-sensitive batches, deep backlogs can push execution past the operational window while dashboards show "zero errors".
 
-### 4.2. Vì sao không chỉ đặt maxPoolSize?
+### 4.2. Why Not Set maxPoolSize Alone?
 
-`ThreadPoolTaskExecutor` có mặc định `corePoolSize=1` và queue rất lớn. Nếu chỉ cấu hình `maxPoolSize(8)`, kết quả thường vẫn gần một worker khi queue không đầy. Luôn ghi rõ **core, max, queue**, kiểm tra `activeCount`, `poolSize` và queue depth dưới tải thực.
+`ThreadPoolTaskExecutor` defaults to `corePoolSize=1` and a very large queue. Setting only `maxPoolSize(8)` usually keeps execution near one worker whenever the queue does not fill. Always specify **core, max, and queue**, and inspect `activeCount`, `poolSize`, and queue depth under real load.
 
-## 5. Ví dụ đầy đủ hơn: FlowBuilder và JobBuilder
+## 5. Fuller Example: FlowBuilder and JobBuilder
 
-Dưới đây là cấu hình minh họa theo Java DSL Spring Batch 5.x–6.x, sử dụng **bốn flow nghiệp vụ** và một bước hợp nhất. Các bean `Step` đã được định nghĩa riêng, đúng tên, đúng transaction manager; code tập trung vào ranh giới **split**. Import Java và chi tiết nguồn dữ liệu được lược bỏ.
+Below is an illustrative configuration using Spring Batch 5.x–6.x Java DSL with **four business flows** and one consolidation step. The `Step` beans are assumed to be defined separately with proper names and transaction managers; the code focuses on the **split** boundary. Java imports and data source details are omitted.
 
-### 5.1. Định nghĩa từng flow độc lập
+### 5.1. Defining Each Independent Flow
 
 ```java
 @Bean("ordersFlow")
@@ -179,9 +179,9 @@ Flow inventoryFlow(@Qualifier("inventoryLoadStep") Step load) {
 }
 ```
 
-Tên step như `orders.extract`, `customers.load` nên ổn định và duy nhất trong job để metadata/restart dễ hiểu. Lưu ý **hai step trong flow orders chạy theo thứ tự**; một worker chạy cả flow theo logic của nó, dù các flow khác có thể đang chạy đồng thời.
+Step names such as `orders.extract` and `customers.load` should be stable and unique within the job so metadata and restarts stay clear. Note that **the two steps in ordersFlow run sequentially**; a single worker executes that entire flow according to its graph, even while other flows run concurrently.
 
-### 5.2. Tạo split có giới hạn hai nhánh
+### 5.2. Creating a Split Bounded to Two Branches
 
 ```java
 @Bean("boundedSplitExecutor")
@@ -222,220 +222,220 @@ Job nightlyImportJob(
 }
 ```
 
-**Kết quả mong đợi trong điều kiện pool rảnh:** hai flow đầu có thể nhận worker, các flow khác chờ. Khi một worker giải phóng, một flow đang chờ có thể được chạy. Thứ tự bắt đầu/hoàn thành thực tế phụ thuộc scheduler, queue, thời gian từng flow và các job khác dùng chung pool.
+**Expected behavior when the pool is idle:** the first two flows acquire workers while the others wait. As soon as a worker frees up, a queued flow starts. Actual start/completion order depends on the scheduler, queue, individual flow durations, and sibling jobs sharing the pool.
 
-Đặc biệt, bước `warehousePublishStep` **không chạy ngay khi một flow kết thúc**. Split chờ tất cả flow hoàn thành, tổng hợp exit statuses, và chỉ chuyển tiếp theo flow transitions. Nếu một nhánh thất bại và không có transition xử lý khác, bước publish thông thường không được phép chạy.
+Specifically, `warehousePublishStep` **does not run immediately when one flow finishes**. Split waits for all flows to finish, aggregates exit statuses, and transitions onward only per flow rules. If one branch fails without an error-handling transition, the publish step normally cannot run.
 
-### 5.3. Có cần nhiều FlowBuilder chỉ vì muốn hạn chế số nhánh?
+### 5.3. Do You Need Multiple FlowBuilders Just to Cap Branch Count?
 
-Không cần thay đổi số flow hoặc gộp thủ công hai flow thành một chỉ để đạt concurrency 2. Giữ **đúng ranh giới nghiệp vụ** rồi dùng executor có giới hạn sẽ dễ điều chỉnh capacity hơn. Tuy vậy, khi các nhánh phụ thuộc dữ liệu nhau, phải khai báo `next(...)`/join đúng: không ép các bước phụ thuộc thành hai flow độc lập chỉ để tăng tốc.
+There is no need to alter flow counts or manually merge two flows into one just to hit concurrency 2. Keep **clean business boundaries** and use a bounded executor so capacity stays easy to tune. However, when branches have data dependencies, declare `next(...)`/joins properly: never force dependent steps into two independent flows just to go faster.
 
-## 6. Cách ước lượng số nhánh theo thời gian critical path
+## 6. Estimating Branch Count from Critical-Path Duration
 
-Số nhánh tối ưu còn phụ thuộc **thời lượng không đồng đều** giữa các flow. Một flow 20 phút và năm flow 1 phút không giống sáu flow đều 5 phút.
+Optimal branch count also depends on **uneven durations** across flows. One 20-minute flow and five 1-minute flows behave differently from six 5-minute flows.
 
-Giả sử có sáu flow độc lập, thời gian chạy giả định:
+Suppose you have six independent flows with hypothetical runtimes:
 
-| Flow | Công việc | Thời gian |
+| Flow | Task | Duration |
 | --- | --- | ---: |
-| A | Chuẩn hóa đơn hàng | 12 phút |
-| B | Đồng bộ khách hàng | 10 phút |
-| C | Nạp sản phẩm | 7 phút |
-| D | Tính tồn kho | 6 phút |
-| E | Đối soát thanh toán | 5 phút |
-| F | Đồng bộ vận chuyển | 4 phút |
+| A | Normalize orders | 12 minutes |
+| B | Sync customers | 10 minutes |
+| C | Load products | 7 minutes |
+| D | Compute inventory | 6 minutes |
+| E | Reconcile payments | 5 minutes |
+| F | Sync shipments | 4 minutes |
 
-Tổng thời gian xử lý từng flow là **44 phút**. Nếu executor cho phép nhiều flow cùng chạy và các resource khác không cạnh tranh, thời gian split lý tưởng xấp xỉ **makespan** của cách xếp sáu flow vào số worker đang có.
+Total sequential runtime across all flows is **44 minutes**. If the executor allows multiple flows concurrently without resource contention, ideal split time approximates the **makespan** of scheduling six flows onto the available workers.
 
-| Worker của split | Lịch giả định theo thứ tự A→F | Thời gian split |
+| Split Workers | Hypothetical Schedule in Order A→F | Split Duration |
 | ---: | --- | ---: |
-| 1 | A→B→C→D→E→F | 44 phút |
-| 2 | A/B; khi B xong nhận C; khi A xong nhận D; rồi E/F | 22 phút |
-| 3 | A/B/C, sau đó D/E/F khi worker trống | 16 phút |
-| 4 | A/B/C/D, sau đó E/F | 12 phút |
-| 6 | Tất cả cùng chạy | 12 phút |
+| 1 | A→B→C→D→E→F | 44 minutes |
+| 2 | A/B; when B finishes take C; when A finishes take D; then E/F | 22 minutes |
+| 3 | A/B/C, then D/E/F as workers free up | 16 minutes |
+| 4 | A/B/C/D, then E/F | 12 minutes |
+| 6 | All run together | 12 minutes |
 
-Đây là **phép tính minh họa**, chưa tính overhead submit, database lock, GC, retry hay sai lệch thời gian. Vì nhánh A tự mất 12 phút, kể cả vô hạn worker cũng **không thể làm split ngắn hơn 12 phút** nếu không tối ưu nhánh A. Khi tăng từ 4 lên 6 worker không giảm tổng thời gian, chi phí tài nguyên có thể tăng mà không đem lại lợi ích.
+This is an **illustrative calculation**, excluding submission overhead, database locks, GC, retries, and timing variance. Because branch A itself takes 12 minutes, even infinite workers **cannot shrink the split below 12 minutes** without optimizing branch A. When scaling from 4 to 6 workers yields no total time reduction, resource costs rise with zero benefit.
 
-Nếu bước publish phía sau tốn thêm 3 phút thì tổng thời gian job ở kịch bản bốn worker ít nhất khoảng **15 phút**. Tối ưu nhánh ít ảnh hưởng critical path có thể không giảm runtime job.
+If the downstream publish step takes 3 minutes, total job duration in the four-worker scenario is at least around **15 minutes**. Optimizing branches off the critical path may not reduce overall job runtime.
 
-### 6.1. Không nhầm concurrency với throughput
+### 6.1. Do Not Confuse Concurrency with Throughput
 
-Đối với các flow độc lập, có thể nhìn:
-
-```text
-Tốc độ hoàn tất job = số JobExecution hoàn tất / thời gian
-Makespan split ≈ thời điểm flow cuối kết thúc - lúc split bắt đầu
-```
-
-Đừng cộng `readCount` của các flow rồi kết luận “item/s” nếu mỗi flow đọc loại bản ghi khác nhau hoặc số bước có ý nghĩa nghiệp vụ khác nhau. Tối ưu ở cấp split tập trung vào **thời điểm join**; tối ưu bên trong từng step mới xét throughput item/s ở step đó.
-
-## 7. Cần nhiều nhánh đến mức nào? Ngân sách tài nguyên
-
-Đặt `core=max=6` không có nghĩa hệ thống đủ chỗ cho sáu flow. Có thể mỗi flow lại dùng database connection, file descriptor, thread pool HTTP hoặc CPU-intensive processing.
-
-### 7.1. CPU-bound
-
-Nếu sáu flow đều tính toán CPU nặng và container chỉ được cấp bốn vCPU, chạy sáu flow trên sáu platform threads có thể tăng context switching mà không cải thiện đáng kể makespan. Ước lượng ban đầu nên xét CPU quota thực tế và dành headroom cho GC, JobRepository, scheduler và những job khác.
-
-### 7.2. Database-bound
-
-Giả sử connection pool có tổng cộng **12 connections**, còn ứng dụng web/scheduler/JobRepository thường cần khoảng **4**. Nếu mỗi flow có thể chiếm **2 connections** ở một thời điểm, ngân sách còn lại cho flow xấp xỉ:
+For independent flows, look at:
 
 ```text
-connections có thể dùng cho flow = 12 - 4 = 8
-giới hạn flow sơ bộ <= floor(8 / 2) = 4
+Job completion rate = completed JobExecutions / time
+Split makespan ≈ last flow end time - split start time
 ```
 
-Đây là **ước lượng sơ bộ**, không phải quy tắc Spring JDBC tự tính. Connection thực tế tùy transaction, reader/writer, cách các pool được chia sẻ và luồng phụ. Nếu mỗi flow có step bên trong dùng thêm `TaskExecutor`, mức tải cao nhất có thể lớn hơn nhiều so với “một flow = một thread”.
+Do not sum `readCount` across flows to report "items/s" when each flow reads different record types or steps have different business meanings. Split-level optimization focuses on **join time**; step-level optimization examines item/s throughput within that step.
 
-### 7.3. API/network-bound
+## 7. How Many Branches Are Safe? The Resource Budget
 
-Nếu hai flow đều gọi một API đối tác giới hạn **6 request đồng thời**, đặt split pool 3 không đảm bảo chỉ có ba request: một flow có thể tự mở nhiều HTTP calls đồng thời. Cần giới hạn ở **cửa gọi API** bằng rate limiter/semaphore, pool client hoặc quota dùng chung. Với nhiều JVM/pod, giới hạn phải tính trên cả cụm.
+Setting `core=max=6` does not mean the system has headroom for six flows. Each flow may consume database connections, file descriptors, HTTP thread pools, or heavy CPU.
 
-### 7.4. Bảng ngân sách cho quyết định
+### 7.1. CPU-Bound
 
-| Resource | Kiểm tra | Biện pháp khi gần bão hòa |
+If all six flows perform heavy CPU computation and the container only has four vCPUs, running six flows on six platform threads can increase context switching without meaningfully improving makespan. Initial estimates should reflect real CPU quotas and reserve headroom for GC, `JobRepository`, schedulers, and sibling jobs.
+
+### 7.2. Database-Bound
+
+Suppose the connection pool has **12 connections** total, while the web app/scheduler/`JobRepository` normally need about **4**. If each flow can hold **2 connections** at once, the remaining budget for flows is roughly:
+
+```text
+connections available for flows = 12 - 4 = 8
+initial flow limit <= floor(8 / 2) = 4
+```
+
+This is a **rough estimate**, not a rule enforced automatically by Spring JDBC. Actual connection usage depends on transactions, readers/writers, pool sharing, and sub-threads. If a flow contains a step using an internal `TaskExecutor`, peak load can far exceed "one flow = one thread".
+
+### 7.3. API / Network-Bound
+
+If two flows both call a partner API capped at **6 concurrent requests**, setting the split pool to 3 does not guarantee at most three requests: a single flow might open multiple concurrent HTTP calls itself. Enforce limits at the **API client boundary** using a rate limiter/semaphore, client pool, or shared quota. Across multiple JVMs/pods, enforce quotas cluster-wide.
+
+### 7.4. Decision Budget Table
+
+| Resource | What to Check | Action Near Saturation |
 | --- | --- | --- |
-| CPU | Quota vCPU, CPU utilization, run queue, GC | Giảm nhánh hoặc tối ưu nhánh CPU-bound |
-| DB | Active/pending connections, query/commit time, lock/deadlock | Giảm concurrency, tối ưu index/SQL hoặc tách vùng dữ liệu |
-| HTTP/API | P95 latency, 429, request rate, concurrent calls | Rate limit, backoff và giới hạn client riêng |
-| Heap | Peak live objects, GC pause, queue backlog | Bounded queue, giảm batch/chunk size và dữ liệu giữ trong bộ nhớ |
-| Broker/file I/O | Throughput, lag, bandwidth, file locks | Điều chỉnh số consumer, backpressure hoặc phân phối luồng |
-| JobRepository | Metadata transactions, pool/DB lock, status update | Tách đo bottleneck metadata, tránh mở quá nhiều job đồng thời |
+| CPU | vCPU quota, CPU utilization, run queue, GC | Reduce branches or optimize CPU-bound branch |
+| DB | Active/pending connections, query/commit time, locks/deadlocks | Reduce concurrency, tune indexes/SQL, or partition data |
+| HTTP/API | P95 latency, 429s, request rate, concurrent calls | Rate limit, backoff, and bound individual clients |
+| Heap | Peak live objects, GC pauses, queue backlog | Use bounded queues, reduce batch/chunk sizes and in-memory state |
+| Broker / file I/O | Throughput, lag, bandwidth, file locks | Adjust consumer count, backpressure, or stream distribution |
+| JobRepository | Metadata transactions, pool/DB locks, status updates | Measure metadata bottleneck separately; avoid launching too many concurrent jobs |
 
-## 8. Vượt trần: queue, rejection và backpressure
+## 8. Exceeding the Cap: Queuing, Rejection, and Backpressure
 
-Khi một split có nhiều flow hơn worker, executor cần **xếp hàng**; khi số flow đang chạy cộng flow chờ vượt sức chứa executor, một task có thể **bị từ chối ngay lúc submit**.
+When a split has more flows than workers, the executor must **queue**; when running flows plus queued flows exceed executor capacity, a task can be **rejected at submission time**.
 
-### 8.1. Ví dụ pool hai worker, queue một
+### 8.1. Example: Two-Worker Pool, Queue Capacity One
 
-Giả sử split định submit **4 flow** gần như tức thời và pool đang rảnh:
+Suppose a split submits **4 flows** nearly instantaneously while the pool is idle:
 
 ```text
 Pool: core=2, max=2, queue=1
 Flow 1 -> worker 1
 Flow 2 -> worker 2
 Flow 3 -> queue
-Flow 4 -> từ chối nếu chưa có worker/queue trống
+Flow 4 -> rejected if no worker/queue slot has freed up
 ```
 
-**Đây là kịch bản có thể xảy ra**, không phải thứ tự/số lượng được bảo đảm khi worker hoàn thành nhanh. Với `AbortPolicy`, `ThreadPoolTaskExecutor` có thể ném `TaskRejectedException`. Đừng nhầm lỗi submit với lỗi nghiệp vụ xảy ra bên trong một step: cần kiểm tra `JobExecution`/log và xử lý saturation trước khi restart.
+**This is a possible scenario**, not a guaranteed order/count when workers finish rapidly. With `AbortPolicy`, `ThreadPoolTaskExecutor` can throw `TaskRejectedException`. Do not confuse a submission failure with a business error inside a step: inspect `JobExecution`/logs and address saturation before restarting.
 
-Nếu muốn tối đa hai flow chạy đồng thời mà vẫn chấp nhận cả bốn được nộp vào queue trong cùng một đợt, có thể đặt `queueCapacity ≥ 2` **cho tình huống một job khi pool rảnh**. Nếu hai JobExecution cùng sử dụng pool, nhu cầu queue tăng; không có queue hữu hạn nào bảo vệ được tải đến vô hạn.
+If you want at most two flows running concurrently while still accepting all four into the queue in a single burst, set `queueCapacity >= 2` **for the single-job idle-pool case**. If two `JobExecution`s share the pool, queue demand rises; no finite queue can absorb unbounded load.
 
-### 8.2. Chọn rejection policy
+### 8.2. Choosing a Rejection Policy
 
-| Policy | Khi pool và queue đầy | Phù hợp với batch? |
+| Policy | When Pool and Queue Are Full | Suitable for Batch? |
 | --- | --- | --- |
-| `AbortPolicy` | Từ chối task và báo lỗi | Có thể chấp nhận nếu job fail rõ, có runbook restart |
-| `CallerRunsPolicy` | Thread submit có thể trực tiếp chạy flow task | **Có thể phá giả định** tối đa N flow nghiệp vụ đang chạy |
-| `DiscardPolicy` | Bỏ task | Không phù hợp khi cần đủ mọi nhánh |
-| `DiscardOldestPolicy` | Loại bỏ task chờ cũ | Không phù hợp với job yêu cầu đầy đủ dữ liệu |
-| Điều tiết submit / hạn chế job đồng thời | Giảm áp lực đầu vào | Phù hợp nếu có scheduler/admission control rõ ràng |
+| `AbortPolicy` | Rejects task and throws error | Acceptable if job fails cleanly with a restart runbook |
+| `CallerRunsPolicy` | Submitting thread may run the flow task directly | **Can break the assumption** of at most N running business flows |
+| `DiscardPolicy` | Drops task silently | Unsuitable when all branches are required |
+| `DiscardOldestPolicy` | Drops oldest queued task | Unsuitable for jobs requiring complete data |
+| Submission throttling / job concurrency limit | Reduces inbound pressure | Suitable with explicit scheduler/admission control |
 
-**Cảnh báo về CallerRunsPolicy:** pool vẫn không có quá N worker, nhưng thread gọi executor có thể thực thi một flow **ngoài N worker đó**. Nếu yêu cầu “tối đa hai flow nghiệp vụ cùng chạy” là ràng buộc cứng, không được dựa duy nhất vào `maxPoolSize=2` khi bật policy này. Hơn nữa thread thực thi có thể mang context/transaction khác; phải kiểm thử trước khi dùng.
+**Warning on CallerRunsPolicy:** the pool still has no more than N workers, yet the thread calling the executor can execute a flow **in addition to those N workers**. If "at most two business flows running concurrently" is a hard constraint, do not rely solely on `maxPoolSize=2` when this policy is active. Moreover, the calling thread may carry a different context/transaction; test thoroughly before adopting it.
 
-**Không dùng các policy âm thầm bỏ task** để làm job “nhẹ hơn”; bước publish có thể chạy trên dữ liệu thiếu nếu không có kiểm soát khác. Khi quá tải, ưu tiên fail có thể quan sát hoặc giảm số JobExecution được nhận.
+**Never use silent-drop policies** to make a job "lighter"; the publish step could run on incomplete data without other guards. Under overload, prefer observable failures or reducing admitted `JobExecution`s.
 
-### 8.3. Điều phối từ scheduler
+### 8.3. Coordination from the Scheduler
 
-Một kiến trúc thực tế có thể quy định:
+A practical architecture may enforce:
 
-- Mỗi job chạy tối đa 3 nhánh ở split.
-- Chỉ 1 JobExecution của loại job này được chạy cùng lúc.
-- Nếu cần chạy thêm job, scheduler đợi hoặc đặt vào hàng chờ có giới hạn và timeout.
-- Giữ connection budget cho các job/ứng dụng khác.
+- Each job runs at most 3 branches in its split.
+- Only 1 `JobExecution` of this job type runs at a time.
+- If another run is requested, the scheduler waits or places it in a bounded queue with a timeout.
+- Reserve connection budget for other jobs/applications.
 
-**Giới hạn số job đồng thời** thường quan trọng không kém giới hạn số nhánh của từng job. Không để scheduler khởi chạy nhiều instance mới có tham số ngẫu nhiên chỉ nhằm né việc job cũ còn đang chạy.
+**Limiting concurrent jobs** is often just as important as limiting branches per job. Do not let a scheduler spawn extra instances with randomized parameters merely to bypass an already running job.
 
-## 9. Shared pool, nhiều JVM và nested split
+## 9. Shared Pools, Multiple JVMs, and Nested Splits
 
-### 9.1. Hai job có pool riêng hay dùng chung?
+### 9.1. Dedicated Pool per Job vs. Shared Pool?
 
-Giả sử Job A và Job B mỗi job có bốn flow:
+Suppose Job A and Job B each have four flows:
 
-| Kiến trúc | Trần flow worker khi cả hai job hoạt động |
+| Architecture | Flow Worker Cap When Both Jobs Active |
 | --- | --- |
-| Mỗi job một executor riêng, `core=max=2` | Có thể có **4 flow workers tổng** |
-| Hai job dùng chung **một** executor, `core=max=2` | Trần **worker pool chung = 2**, nhưng các flow có thể tranh queue |
-| Hai ứng dụng/pod, mỗi pod có executor `core=max=2` | Có thể có **4 flow workers trên cụm**; phụ thuộc scheduler và tải |
+| Dedicated executor per job, `core=max=2` | Up to **4 flow workers total** |
+| Both jobs share **one** executor, `core=max=2` | **Shared pool cap = 2**, though flows contend in the queue |
+| Two apps/pods, each with executor `core=max=2` | Up to **4 flow workers across cluster**; depends on scheduler and load |
 
-Shared pool giúp đặt budget tại một JVM nhưng cũng gây **fairness problem**: một job có sáu flow chờ có thể chiếm phần lớn queue, khiến job khẩn cấp bị đói tài nguyên. Pool riêng giúp cô lập tải nhưng phải cộng ngân sách CPU/DB ở cấp ứng dụng.
+A shared pool enforces a JVM-wide budget, yet introduces a **fairness problem**: one job with six queued flows can monopolize the queue, starving an urgent job. Dedicated pools isolate load, though CPU/DB budgets still sum at the application level.
 
-### 9.2. Nested split có thể gây starvation/deadlock
+### 9.2. Nested Splits Can Cause Starvation / Deadlock
 
-Đây là rủi ro quan trọng khi giới hạn quá chặt mà không xét **đồ thị phụ thuộc**.
+This is a major risk when capping tightly without checking the **dependency graph**.
 
-Giả sử split ngoài chạy hai flow trên một pool **2 worker**. Mỗi flow bên ngoài lại tạo **split bên trong sử dụng chính pool đó** và chờ các flow con hoàn tất:
+Suppose an outer split runs two flows on a **2-worker pool**. Each outer flow then creates an **inner split using the same pool** and waits for its child flows to finish:
 
 ```text
-Shared pool: 2 workers, queue còn chỗ
+Shared pool: 2 workers, queue still has room
 
-worker-1: chạy outerFlow-A -> chờ innerFlow-A1/A2
-worker-2: chạy outerFlow-B -> chờ innerFlow-B1/B2
+worker-1: runs outerFlow-A -> waits for innerFlow-A1/A2
+worker-2: runs outerFlow-B -> waits for innerFlow-B1/B2
 
 queue: innerFlow-A1, A2, B1, B2
-       (đợi worker trống; không worker nào rảnh)
+       (waiting for free workers; no workers are free)
 
-=> Có nguy cơ thread-starvation deadlock
+=> Risk of thread-starvation deadlock
 ```
 
-Đây là một tình huống nguy hiểm dù queue không đầy và CPU có thể rất thấp. Cách phòng ngừa: **làm phẳng flow graph** nếu có thể, hoặc dùng executor riêng với ngân sách rõ cho các tầng split lồng nhau và kiểm thử trường hợp tất cả nhánh chờ. Không khắc phục bằng queue lớn hơn, vì hàng đợi không thể tự chạy task khi toàn bộ worker đang chờ các task trong chính queue đó.
+This dangerous condition occurs even though the queue is not full and CPU may be nearly idle. Prevention: **flatten the flow graph** when possible, or assign separate executors with explicit budgets per nesting level and test the case where all branches wait. Never try to fix this with a larger queue, because a queue cannot run tasks while every worker is blocked waiting on tasks sitting inside that very queue.
 
-### 9.3. Flow có multi-threaded step bên trong
+### 9.3. Flows Containing a Multi-Threaded Step Inside
 
-Một split giới hạn **3 flow** nhưng mỗi flow lại chạy một **multi-threaded step** với executor 8 worker có thể tạo tải công việc lớn hơn nhiều so với ba thread. Cách tính phải bao gồm *mỗi lớp executor*:
+A split capped at **3 flows** where each flow runs a **multi-threaded step** with an 8-worker executor can generate far more load than three threads. Capacity math must include *every executor layer*:
 
 ```text
-Concurrency cấp flow: tối đa 3 flow đang chạy
-Concurrency bên trong step: phụ thuộc TaskExecutor của từng step
-Tải DB/API thực tế: tổng tất cả caller từ các nhánh/step/pod
+Flow-level concurrency: at most 3 running flows
+In-step concurrency: depends on each step's TaskExecutor
+Actual DB/API load: sum of all callers across branches/steps/pods
 ```
 
-Đừng nhân một cách máy móc 3 × 8 để kết luận luôn có 24 database transactions. Batch 5.x/6.x có semantics multi-threaded step khác nhau và số task hoạt động phụ thuộc workload. Nhưng **3** rõ ràng không còn là trần toàn bộ hoạt động nghiệp vụ.
+Do not mechanically multiply 3 × 8 and claim there are always 24 database transactions. Spring Batch 5.x/6.x have different multi-threaded step semantics, and active tasks depend on workload. Yet **3** is clearly no longer the ceiling of business activity.
 
-## 10. Khi một nhánh lỗi: giới hạn pool không thay đổi semantics restart
+## 10. When One Branch Fails: Pool Limits Do Not Change Restart Semantics
 
-Trong split, Spring Batch **đợi mọi flow hoàn thành** rồi tổng hợp trạng thái trước khi đi tiếp. Một flow `FAILED` **không mặc nhiên cắt ngang tức thì** những flow khác đang chạy; những transaction đã commit ở nhánh khác vẫn tồn tại.
+In a split, Spring Batch **waits for all flows to finish** and aggregates statuses before proceeding. One `FAILED` flow **does not automatically cut off** other running flows immediately; committed transactions in sibling branches remain intact.
 
-Ví dụ có bốn flow, pool hai worker:
+Example with four flows and a two-worker pool:
 
 ```text
 Execution #1:
 ordersFlow      COMPLETED
-customersFlow   FAILED (sau một số chunk commit)
+customersFlow   FAILED (after several committed chunks)
 productsFlow    COMPLETED
 inventoryFlow   COMPLETED
 split           FAILED
 publishStep     NOT STARTED
 
-Restart cùng JobInstance, nếu phù hợp:
-Các step đã COMPLETED thường được bỏ qua theo mặc định.
-Step FAILED được thử lại theo checkpoint/policy.
-publishStep chỉ chạy khi split hoàn tất thành công.
+Restart same JobInstance, if eligible:
+Already COMPLETED steps are usually skipped by default.
+FAILED step is retried per checkpoint/policy.
+publishStep runs only when split completes successfully.
 ```
 
-**Lưu ý:** “bỏ qua” ở đây nghĩa **không thực thi lại step đã completed**, không phải tạo thêm một `BatchStatus.SKIPPED`. Nếu step cấu hình `allowStartIfComplete(true)`, hành vi có thể khác. Nếu job dùng `.on("FAILED").end()`, nó có thể kết thúc `JobExecution` với `BatchStatus.COMPLETED` và không thể restart cùng JobInstance như một lần thất bại thông thường.
+**Note:** "skipped" here means **not re-executing an already completed step**, not creating a new `BatchStatus.SKIPPED` status. If a step sets `allowStartIfComplete(true)`, behavior differs. If the job uses `.on("FAILED").end()`, it can finish `JobExecution` with `BatchStatus.COMPLETED` and prevent restarting the same `JobInstance` like a normal failure.
 
-Giới hạn pool giúp tránh quá tải, **không tạo ra transaction chung của các flow**. Nếu orders đã ghi 100.000 dòng rồi customers lỗi, dữ liệu orders không tự rollback. Các writer phải **idempotent**, các bước publish phải đối soát đủ nhánh và nên dùng staging/snapshot khi yêu cầu dữ liệu nhất quán.
+Pool limits prevent overload; they **do not create a shared transaction across flows**. If orders wrote 100,000 rows and customers fails, order data does not roll back automatically. Writers must be **idempotent**, publish steps must reconcile all branches, and staging/snapshots should be used when data consistency is required.
 
-Khi nhận `TaskRejectedException` trước khi một nhánh bắt đầu, cần kiểm tra metadata xem step nào **thực sự được chạy**; không tự suy đoán mọi flow đã tạo `StepExecution`. Sau khi điều chỉnh pool/scheduler, kiểm thử restart ở JobRepository thật và đối soát record duy nhất.
+When `TaskRejectedException` occurs before a branch starts, inspect metadata to see which steps **actually ran**; never assume every flow created a `StepExecution`. After tuning pool/scheduler settings, test restarts against a real `JobRepository` and reconcile unique records.
 
-## 11. Đo concurrency thực tế thay vì dựa vào cấu hình
+## 11. Measuring Actual Concurrency Instead of Guessing from Config
 
-### 11.1. Các metric nên có
+### 11.1. Metrics You Should Collect
 
-| Cấp | Metric | Mục đích |
+| Layer | Metrics | Purpose |
 | --- | --- | --- |
-| Split executor | `poolSize`, `activeCount`, queue depth, rejection count | Xác minh giới hạn nhánh có được thực thi |
-| Flow/Step | Start/end time, status, exit code, duration | Xem overlap và critical path |
-| Job | Duration, số JobExecution đang chạy, restart count | Kiểm soát SLA và admission |
-| JVM | CPU, RAM/GC, thread count, container throttling | Phát hiện chi phí concurrency |
-| Database | Connection active/pending, lock wait, commit latency | Phát hiện downstream bão hòa |
-| External API | P95/P99 latency, timeout, 429/503, quota usage | Phát hiện vượt năng lực hệ thống ngoài |
+| Split executor | `poolSize`, `activeCount`, queue depth, rejection count | Verify branch limits are actually enforced |
+| Flow/Step | Start/end timestamps, status, exit code, duration | Inspect overlap and critical path |
+| Job | Duration, active `JobExecution` count, restart count | Control SLA and admission |
+| JVM | CPU, RAM/GC, thread count, container throttling | Detect concurrency overhead |
+| Database | Active/pending connections, lock waits, commit latency | Detect downstream saturation |
+| External API | P95/P99 latency, timeouts, 429/503s, quota usage | Detect exceeding external capacity |
 
-Ví dụ một snapshot pool:
+Example pool snapshot:
 
 ```java
 void reportSplitPool(ThreadPoolTaskExecutor pool) {
@@ -443,16 +443,16 @@ void reportSplitPool(ThreadPoolTaskExecutor pool) {
     int active = pool.getActiveCount();
     int queued = pool.getThreadPoolExecutor().getQueue().size();
 
-    // Đưa size, active, queued vào metrics.
-    // Kết hợp với thời gian thực thi của từng Flow/Step.
+    // Emit size, active, and queued to metrics.
+    // Correlate with execution windows of each Flow/Step.
 }
 ```
 
-Đây là **snapshot**, không đủ chứng minh giới hạn luôn được tuân thủ. Cần xuất metric qua Micrometer/Actuator hoặc monitoring tương đương và theo dõi xu hướng qua nhiều chu kỳ. Nếu queue ở mức 0 vì `SynchronousQueue`, vẫn có thể xảy ra rejection khi pool đầy.
+This is a **point-in-time snapshot**, insufficient by itself to prove limits are always respected. Export metrics via Micrometer/Actuator or equivalent monitoring and track trends across cycles. If queue size stays 0 due to `SynchronousQueue`, rejections can still happen when the pool is full.
 
-### 11.2. Query thời gian step để kiểm tra overlap
+### 11.2. Querying Step Timestamps to Verify Overlap
 
-Với schema mặc định Spring Batch JDBC:
+With the default Spring Batch JDBC schema:
 
 ```sql
 SELECT
@@ -468,17 +468,17 @@ WHERE se.JOB_EXECUTION_ID = :job_execution_id
 ORDER BY se.START_TIME, se.STEP_EXECUTION_ID;
 ```
 
-Nếu các step `orders.extract` và `customers.load` có khoảng thời gian **giao nhau**, đó là bằng chứng chúng từng xử lý đồng thời; tuy nhiên muốn xác nhận **số flow đồng thời cực đại**, cần tổng hợp thời gian của toàn bộ step trong mỗi flow, hoặc ghi event `flow-start/flow-end`. Vì một flow có thể chứa nhiều step nối tiếp, chỉ nhìn `START_TIME` của một step không cho biết toàn bộ thời gian giữ worker.
+If `orders.extract` and `customers.load` have **overlapping** time intervals, that is evidence they processed concurrently; however, to confirm **peak concurrent flows**, aggregate durations across all steps in each flow, or log `flow-start/flow-end` events. Because a flow can hold multiple sequential steps, looking at a single step's `START_TIME` does not show the full duration a worker was held.
 
-Tên flow thường **không có một hàng `BATCH_STEP_EXECUTION` riêng**. Dùng naming convention hoặc logging để liên hệ `stepName` với flow tương ứng. Nếu framework/schema được tùy biến, cần điều chỉnh truy vấn cho đúng.
+Flow names typically **do not have a dedicated `BATCH_STEP_EXECUTION` row**. Use naming conventions or logging to map `stepName` back to its flow. If the framework/schema is customized, adjust the query accordingly.
 
-## 12. Kiểm thử giới hạn concurrency
+## 12. Testing Concurrency Limits
 
-Một load test tốt phải kiểm tra **tốc độ và tính đúng**, không chỉ `JobExecution` trả `COMPLETED`.
+A thorough load test must verify **speed and correctness**, not just `JobExecution` returning `COMPLETED`.
 
-### 12.1. Test đo số nhánh đang chạy
+### 12.1. Test Measuring Active Branch Count
 
-Tạo một `Tasklet` dùng trong **môi trường test**, ghi nhận số tác vụ đang thực thi bằng biến atomic:
+Create a `Tasklet` for **test environments** that tracks active executions using atomics:
 
 ```java
 final class ConcurrencyProbe {
@@ -501,12 +501,12 @@ final class ConcurrencyProbe {
 }
 ```
 
-Mỗi tasklet test, tại đoạn đang giữ worker của flow, gọi:
+In each test tasklet, around the section holding the flow worker, call:
 
 ```java
 probe.enter();
 try {
-    // Chỉ dành cho test: giữ nhánh bận ngắn hạn để quan sát overlap.
+    // Test-only: briefly keep branch busy to observe overlap.
     Thread.sleep(250);
     return RepeatStatus.FINISHED;
 } finally {
@@ -514,128 +514,128 @@ try {
 }
 ```
 
-Nếu cấu hình có bốn flow độc lập, pool `core=max=2` và không dùng `CallerRunsPolicy`, với test không có executor con, **kỳ vọng `peakConcurrency() <= 2`**. Để xác nhận thực sự có parallelism, cũng cần kiểm tra đã có thời điểm `peakConcurrency() == 2` khi tải đủ và executor rảnh.
+With four independent flows, a `core=max=2` pool, no `CallerRunsPolicy`, and no child executors in the test, **expect `peakConcurrency() <= 2`**. To prove actual parallelism, also verify `peakConcurrency() == 2` is reached when load is present and the executor is free.
 
-Không đặt barrier yêu cầu **cả bốn flow cùng vào** trong khi pool chỉ có hai worker: hai flow sẽ đợi hai flow khác chưa được cấp thread, làm test bị treo. Mọi latch/barrier trong test phải có timeout và phù hợp với trần concurrency.
+Never set a barrier requiring **all four flows to enter simultaneously** when the pool only has two workers: two flows will block waiting for two others that have not received threads, deadlocking the test. Every latch/barrier in tests must have timeouts aligned with the concurrency cap.
 
-### 12.2. Các tình huống cần chạy
+### 12.2. Scenarios to Run
 
-| Test | Điều mong đợi |
+| Test | Expected Outcome |
 | --- | --- |
-| 4 flow, pool 2, queue đủ | Không quá 2 flow workers cùng xử lý; mọi nhánh được thực thi |
-| 4 flow, pool 1 | Các nhánh gần như tuần tự; không kỳ vọng tăng tốc |
-| 4 flow, pool 2, queue 1 | Có thể reject khi submit burst; lỗi rõ, không silently drop |
-| Chia sẻ pool cho 2 JobExecution | Tổng worker pool vẫn theo cấu hình; phải đánh giá fairness và queue |
-| Dùng `CallerRunsPolicy` | Kiểm tra khả năng có thêm flow chạy trên submitter thread |
-| Nested split dùng chung pool | Có test timeout để phát hiện starvation/deadlock |
-| Một flow FAILED, các flow khác chạy | Split không publish khi thiếu điều kiện, metadata/restart đúng |
-| Restart sau khi một flow COMPLETED | Không ghi trùng; step completed thường không chạy lại |
-| DB pool nhỏ hơn nhu cầu | Lỗi/latency được phát hiện, không retry vô hạn |
-| Tăng số pod cùng chạy job | Kiểm tra budget API/DB và admission cấp cụm |
+| 4 flows, pool 2, sufficient queue | At most 2 flow workers active at once; all branches execute |
+| 4 flows, pool 1 | Branches run nearly sequentially; no speedup expected |
+| 4 flows, pool 2, queue 1 | Rejects on burst submit; clear error, never silently dropped |
+| Pool shared across 2 `JobExecution`s | Total workers stay within pool config; evaluate fairness and queue |
+| Using `CallerRunsPolicy` | Verify whether an extra flow executes on the submitter thread |
+| Nested split sharing one pool | Include timeout test to catch starvation/deadlock |
+| One flow `FAILED`, others running | Split does not publish without prerequisites; metadata/restart accurate |
+| Restart after one flow `COMPLETED` | No duplicate writes; completed steps skipped by default |
+| DB pool smaller than demand | Errors/latency detected; no infinite retries |
+| Scale up pods running the job | Verify cluster-wide API/DB budgets and admission |
 
-Các test về số nhánh hoạt động nên đi kèm xác minh rằng **mọi nhánh có định danh riêng** và bước join chỉ chạy khi các điều kiện nghiệp vụ thỏa mãn. Tránh dùng chung các biến mutable hoặc một file writer không thread-safe giữa các flow.
+Active-branch tests should also verify that **every branch has a distinct identifier** and the join step runs only when business conditions hold. Avoid sharing mutable fields or a non-thread-safe file writer across flows.
 
-## 13. Quy trình chọn số nhánh thực tế
+## 13. Process for Choosing a Practical Branch Limit
 
-1. **Tách công việc theo trách nhiệm độc lập:** ví dụ nhập khách hàng, sản phẩm, tồn kho; không chia bừa những bước phụ thuộc vào cùng một thứ tự dữ liệu.
-2. **Đo baseline tuần tự:** thời gian từng flow và step, bottleneck CPU/DB/API, số record duy nhất và tổng thời gian job.
-3. **Đặt giới hạn ban đầu nhỏ:** dùng fixed pool 2 hoặc 3 worker, queue có giới hạn, chính sách rejection rõ ràng.
-4. **Đo critical path:** flow nào quyết định lúc join? Tối ưu flow đó có thể hiệu quả hơn tăng số worker.
-5. **Tăng từng bước:** thử 2 → 3 → 4 workers; giữ input, environment, chunk size và các job khác tương đương.
-6. **Kiểm tra tài nguyên dùng chung:** DB pool, rate limit, broker, heap, CPU và các pod/JobExecution khác.
-7. **Kiểm thử lỗi:** một flow thất bại, timeout, task reject, stop/restart và kết quả dữ liệu sau publish.
-8. **Chọn điểm ổn định:** đạt SLA với headroom và khả năng khôi phục; tránh tối đa hóa số thread bằng mọi giá.
+1. **Split work by independent responsibilities:** e.g., importing customers, products, inventory; never split steps coupled to the same data sequence arbitrarily.
+2. **Measure sequential baseline:** per-flow and per-step durations, CPU/DB/API bottlenecks, unique record counts, and total job duration.
+3. **Start with a low cap:** use a fixed pool of 2 or 3 workers, a bounded queue, and an explicit rejection policy.
+4. **Measure the critical path:** which flow dictates join time? Optimizing that flow may help more than adding workers.
+5. **Scale incrementally:** test 2 → 3 → 4 workers while holding inputs, environment, chunk size, and sibling jobs constant.
+6. **Check shared resources:** DB pool, rate limits, broker, heap, CPU, and sibling pods/`JobExecution`s.
+7. **Test failures:** one flow failing, timeouts, task rejections, stop/restart, and post-publish data accuracy.
+8. **Pick a stable operating point:** meet SLA with headroom and recoverability; avoid maximizing thread counts at all costs.
 
-### Khi nào dùng kiến trúc khác?
+### When to Choose a Different Architecture?
 
-| Tình huống | Lựa chọn phù hợp hơn chỉ tăng flow worker |
+| Situation | Better Option Than Simply Adding Flow Workers |
 | --- | --- |
-| Có nhiều bước nghiệp vụ **thật sự độc lập** | Parallel flows với pool giới hạn |
-| Một step xử lý hàng triệu item giống nhau, không có các nhánh nghiệp vụ riêng | Multi-threaded step hoặc local chunking theo phiên bản |
-| Dữ liệu có thể chia theo ID/date/tenant, cần checkpoint riêng | Local partitioning |
-| Cần dùng nhiều máy/worker | Remote partitioning hoặc remote chunking |
-| Bị giới hạn CPU/DB/API chung | Tối ưu truy vấn/rate/quota, thêm tài nguyên hoặc giảm concurrency |
-| Các flow phụ thuộc dữ liệu của nhau | Giữ thứ tự `next(...)` và ranh giới publish đúng |
-| Split lồng nhau gây starvation | Làm phẳng flow graph hoặc tách executor và kiểm thử ngân sách |
+| Multiple **genuinely independent** business phases | Parallel flows with a bounded pool |
+| One step processes millions of homogeneous items with no separate business branches | Multi-threaded step or local chunking depending on version |
+| Data can be sliced by ID/date/tenant requiring per-slice checkpoints | Local partitioning |
+| Need multiple machines/workers | Remote partitioning or remote chunking |
+| Bottlenecked by shared CPU/DB/API | Optimize queries/rates/quotas, add capacity, or reduce concurrency |
+| Flows depend on each other's data | Preserve `next(...)` ordering and proper publish boundaries |
+| Nested splits cause starvation | Flatten flow graph or isolate executors and test budgets |
 
-**Parallel flow không phải distributed processing**: tăng worker trong một JVM không tự mở thêm CPU ở máy khác. Muốn tăng tổng năng lực bằng nhiều node, cần kiến trúc phân tán, phối hợp JobRepository/broker, security và idempotency phù hợp.
+**Parallel flows are not distributed processing**: adding workers inside one JVM does not add CPU on other machines. To expand total capacity across nodes, use a distributed architecture with appropriate `JobRepository`/broker coordination, security, and idempotency.
 
-## 14. Tình huống vận hành: import sáu nguồn mỗi đêm
+## 14. Operational Scenario: Importing Six Nightly Sources
 
-Một doanh nghiệp nhập dữ liệu từ sáu hệ thống trong **25 phút**. Tại thời điểm cao điểm, mỗi nguồn có thể gọi PostgreSQL và HTTP services. Bản thiết kế đầu chạy sáu flow trên `SimpleAsyncTaskExecutor` không giới hạn; mỗi lần failover hoặc API timeout khiến CPU, DB connections và số retry tăng mạnh.
+An enterprise imports data from six systems within a **25-minute** window. At peak, each source can hit PostgreSQL and HTTP services. The initial design ran all six flows on an unbounded `SimpleAsyncTaskExecutor`; every failover or API timeout caused CPU, DB connections, and retries to spike sharply.
 
-Đội kỹ thuật thay đổi theo quy trình:
+Engineering revised it following this process:
 
-1. Đo thời gian từng flow; xác định một flow nhập đơn hàng mất 12 phút là critical path, các flow khác mất 4–10 phút.
-2. Dùng `ThreadPoolTaskExecutor` fixed 3 worker, queue 6. Khi đo tốt, tổng split xấp xỉ 16 phút, bước đối soát/publish thêm 3 phút → khoảng 19 phút; đạt mục tiêu 25 phút.
-3. Đo peak active workers và queue; kiểm tra DB pool chưa cạn và API không bị 429.
-4. Kiểm tra job khác có dùng chung executor/DB; nếu có, tính tổng ngân sách thay vì chỉ ba worker của job này.
-5. Cố tình làm một nguồn fail sau khi vài chunk commit. Kiểm tra các nhánh còn lại kết thúc, bước publish không chạy, Job ở trạng thái có thể restart.
-6. Sau khi sửa dữ liệu nguồn, restart cùng JobInstance và đối soát số bản ghi duy nhất.
-7. Chỉ tăng pool lên 4 nếu có bằng chứng cải thiện đáng kể tổng job time mà không tăng timeout, contention hoặc lỗi dữ liệu.
+1. Measured each flow's runtime; identified one 12-minute order import flow as the critical path, while others took 4–10 minutes.
+2. Configured a fixed 3-worker `ThreadPoolTaskExecutor` with queue 6. Under healthy runs, total split duration was roughly 16 minutes, plus 3 minutes for reconciliation/publish → ~19 minutes, meeting the 25-minute target.
+3. Measured peak active workers and queue depth; verified the DB pool was not exhausted and APIs did not return 429s.
+4. Checked whether sibling jobs shared the executor/DB; where shared, budgeted totals rather than counting only this job's three workers.
+5. Intentionally failed one source after committing several chunks. Verified remaining branches finished, publish did not run, and the Job stayed restartable.
+6. After fixing source data, restarted the exact `JobInstance` and reconciled unique record counts.
+7. Considered raising pool size to 4 only if evidence showed meaningful total runtime improvement without higher timeouts, contention, or data errors.
 
-Bài học của tình huống: **giảm concurrency có thể tăng tính ổn định và làm job hoàn thành đáng tin hơn**, ngay cả khi một lượt chạy lý tưởng với nhiều thread có vẻ nhanh.
+Lesson from this scenario: **lowering concurrency can increase stability and make jobs complete more reliably**, even when an idealized many-thread run looks faster.
 
-## 15. Những hiểu nhầm phổ biến
+## 15. Common Misconceptions
 
-| Nhận định | Sự thật |
+| Claim | Reality |
 | --- | --- |
-| “Có 6 flow trong split thì luôn có 6 flow chạy cùng lúc.” | Phụ thuộc executor, queue, scheduler và tải dùng chung. |
-| “Pool 2 worker nghĩa chỉ có 2 thread của toàn ứng dụng.” | Chỉ giới hạn worker của pool đó, không gồm các executor/pod khác. |
-| “Đặt `maxPoolSize(8)` chắc chắn chạy tới 8 flow.” | Không nếu core nhỏ và queue chưa đầy. |
-| “Queue 100 làm tăng concurrency lên 100.” | Queue chỉ chứa task đang chờ. |
-| “Pool có nhiều worker hơn số flow sẽ làm job nhanh hơn.” | Không; trần parallelism cấp split vẫn bị giới hạn bởi số flow và critical path. |
-| “`CallerRunsPolicy` vẫn bảo đảm mọi công việc chỉ chạy trong pool.” | Sai; submitter thread có thể tự thực thi flow task. |
-| “Một flow lỗi sẽ rollback những flow khác.” | Không có transaction toàn split tự động. |
-| “Step đã completed thì restart luôn chạy lại.” | Thông thường completed step được bỏ qua trừ khi cấu hình khác. |
-| “Có nhiều flow là có nhiều `JobInstance`.” | Một job vẫn có một JobInstance cho bộ identifying JobParameters tương ứng. |
-| “Chỉ cần pool của split thì đủ giới hạn API.” | Sai nếu flow mở executor con, có nhiều pod hoặc nhiều nguồn gọi API. |
-| “Bigger queue giải quyết nested split deadlock.” | Không; workers chờ tasks trong queue vẫn không thể tự giải phóng. |
+| "6 flows in a split means 6 always run simultaneously." | Depends on executor, queue, scheduler, and shared load. |
+| "A 2-worker pool means only 2 threads in the whole app." | Limits only that pool's workers, excluding other executors/pods. |
+| "Setting `maxPoolSize(8)` guarantees running up to 8 flows." | Not when core is small and the queue is not full. |
+| "Queue 100 increases concurrency to 100." | Queue only holds waiting tasks. |
+| "A pool with more workers than flows makes the job faster." | No; split-level parallelism is still bounded by flow count and critical path. |
+| "`CallerRunsPolicy` guarantees all work still runs inside the pool." | False; the submitting thread can execute a flow task itself. |
+| "One flow failing rolls back sibling flows." | No automatic split-wide transaction exists. |
+| "Already completed steps always re-run on restart." | Normally completed steps are skipped unless configured otherwise. |
+| "Multiple flows mean multiple `JobInstance`s." | One job still has one `JobInstance` per identifying `JobParameters`. |
+| "Capping the split pool alone caps API calls." | False if flows spawn child executors, multiple pods run, or multiple sources call APIs. |
+| "A bigger queue fixes nested split deadlocks." | No; workers waiting on queued tasks still cannot free themselves. |
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-**Câu 1.** Split có 5 flow; `ThreadPoolTaskExecutor` dùng `core=max=2`, `queue=3`. Trong điều kiện pool rảnh và các task chưa hoàn thành, có bao nhiêu flow chạy cùng lúc?
+**Question 1.** A split has 5 flows; `ThreadPoolTaskExecutor` uses `core=max=2`, `queue=3`. When the pool is idle and tasks have not finished yet, how many flows run simultaneously?
 
-*Gợi ý:* Tối đa hai flow workers, ba flow chờ. Pool chưa cung cấp năm worker chỉ vì có năm flow.
+*Hint:* At most two flow workers, with three flows waiting. The pool does not allocate five workers simply because five flows exist.
 
-**Câu 2.** `core=2, max=8, queue=100` với tám flow có thường mở hết tám worker ngay không?
+**Question 2.** With `core=2, max=8, queue=100` and eight flows, does the pool usually spin up all eight workers immediately?
 
-*Gợi ý:* Không; sau hai core workers, các flow còn lại có thể vào queue khi chưa đầy.
+*Hint:* No; after the two core workers, the remaining flows enter the queue since it is not full yet.
 
-**Câu 3.** Hai JobExecution chia sẻ một pool hai worker. Mỗi job có bốn flow. Tổng số flow workers của pool là bao nhiêu?
+**Question 3.** Two `JobExecution`s share a two-worker pool. Each job has four flows. How many total flow workers does that pool run?
 
-*Gợi ý:* Không vượt hai worker do pool đó quản lý; lưu ý fairness và queue có thể reject hoặc giữ task rất lâu.
+*Hint:* Never more than the two workers managed by that pool; watch fairness and note the queue may reject or hold tasks for a long time.
 
-**Câu 4.** Vì sao pool hai worker và hai nested split cùng sử dụng lại pool đó có thể bị treo dù CPU rảnh?
+**Question 4.** Why can a two-worker pool used by both an outer split and nested inner splits hang even when CPU is idle?
 
-*Gợi ý:* Hai outer flows chiếm hết worker rồi chờ inner flows nằm trong queue; không worker nào có thể chạy inner flows.
+*Hint:* Both outer flows occupy all workers while waiting for inner flows sitting in the queue; no worker is free to execute the inner flows.
 
-**Câu 5.** Một flow mất 12 phút, năm flow khác 1–10 phút. Vì sao tăng worker từ bốn lên sáu có thể không giảm thời gian split?
+**Question 5.** One flow takes 12 minutes, while five other flows take 1–10 minutes. Why might raising workers from four to six fail to reduce split runtime?
 
-*Gợi ý:* Nhánh 12 phút vẫn là critical path, không thể giảm chỉ bằng cho các nhánh khác chạy sớm hơn.
+*Hint:* The 12-minute branch remains the critical path and cannot be shortened merely by starting the other branches earlier.
 
-## 17. Checklist trước khi production
+## 17. Pre-Production Checklist
 
-- [ ] Đã xác định đúng ranh giới `Flow`, `Step`, `Job` và không nhầm với concurrency bên trong step.
-- [ ] `split` dùng asynchronous `TaskExecutor` phù hợp, không vô tình dùng `SyncTaskExecutor`.
-- [ ] `corePoolSize`, `maxPoolSize`, `queueCapacity` được định nghĩa rõ và đã benchmark.
-- [ ] Queue/rejection có hành vi quan sát được; không dùng discard policy cho các nhánh bắt buộc.
-- [ ] Có ngân sách tổng cho nhiều JobExecution, executor con và nhiều pod/JVM.
-- [ ] Đã phân tích nested split, thread starvation và fairness khi chia sẻ executor.
-- [ ] CPU/DB connection pool/API quota còn headroom ở số nhánh dự kiến.
-- [ ] Có metric pool active/queued/rejected, duration từng flow/step và critical path.
-- [ ] Một nhánh lỗi không khiến dữ liệu công bố khi chưa đủ; publish chạy sau join thành công.
-- [ ] Writer idempotent; restart cùng JobInstance đã được kiểm thử với metadata thật.
-- [ ] Đã thử stop/shutdown, timeout, overload và chạy đồng thời với job khác.
-- [ ] Concurrency được chọn theo SLA và tính đúng dữ liệu, không chỉ theo số thread tối đa.
+- [ ] Boundaries of `Flow`, `Step`, and `Job` are cleanly defined and not confused with in-step concurrency.
+- [ ] `split` uses a suitable asynchronous `TaskExecutor`, not accidentally `SyncTaskExecutor`.
+- [ ] `corePoolSize`, `maxPoolSize`, and `queueCapacity` are explicitly configured and benchmarked.
+- [ ] Queue/rejection behavior is observable; discard policies are never used for required branches.
+- [ ] Total capacity is budgeted across concurrent `JobExecution`s, child executors, and multiple pods/JVMs.
+- [ ] Nested splits, thread starvation, and fairness under shared executors have been analyzed.
+- [ ] CPU, DB connection pool, and API quotas retain headroom at the target branch count.
+- [ ] Metrics track active/queued/rejected pool stats, per-flow/step duration, and critical path.
+- [ ] A single branch failure does not publish incomplete data; publish runs only after a successful join.
+- [ ] Writers are idempotent; restarts of the exact `JobInstance` are tested with real metadata.
+- [ ] Stop/shutdown, timeouts, overload, and concurrent sibling jobs have been tested.
+- [ ] Concurrency is chosen for SLA and data correctness, not merely maximum thread count.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): parallel steps, `split`, `TaskExecutor` và việc đợi các flow hoàn tất.
-- [Spring Batch Reference — Controlling Step Flow](https://docs.spring.io/spring-batch/reference/step/controlling-flow.html): Java `FlowBuilder`, `JobBuilder`, split flows và transitions.
-- [Spring Framework Reference — Task Execution and Scheduling](https://docs.spring.io/spring-framework/reference/integration/scheduling.html): executor đồng bộ/bất đồng bộ, `SimpleAsyncTaskExecutor`, `ThreadPoolTaskExecutor`.
-- [Spring Framework API — ThreadPoolTaskExecutor](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/scheduling/concurrent/ThreadPoolTaskExecutor.html): giới hạn core/max/queue, metrics và lifecycle.
-- [Java Platform API — ThreadPoolExecutor](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.html): chính sách queue/rejection và cơ chế quản lý worker.
-- [Spring Batch Reference — Configuring a Step for Restart](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/restart.html): restart và điều kiện chạy lại step.
+- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): parallel steps, `split`, `TaskExecutor`, and awaiting flow completion.
+- [Spring Batch Reference — Controlling Step Flow](https://docs.spring.io/spring-batch/reference/step/controlling-flow.html): Java `FlowBuilder`, `JobBuilder`, split flows, and transitions.
+- [Spring Framework Reference — Task Execution and Scheduling](https://docs.spring.io/spring-framework/reference/integration/scheduling.html): synchronous/asynchronous executors, `SimpleAsyncTaskExecutor`, `ThreadPoolTaskExecutor`.
+- [Spring Framework API — ThreadPoolTaskExecutor](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/scheduling/concurrent/ThreadPoolTaskExecutor.html): core/max/queue bounds, metrics, and lifecycle.
+- [Java Platform API — ThreadPoolExecutor](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.html): queue/rejection policies and worker management.
+- [Spring Batch Reference — Configuring a Step for Restart](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/restart.html): restarts and step re-execution rules.
 
-**Ghi nhớ:** số nhánh song song trong Spring Batch được quyết định bởi **số flow sẵn sàng, executor thực sự dùng cho split và các tài nguyên còn khả dụng**. Giới hạn bằng fixed thread pool + bounded queue là cách bắt đầu dễ kiểm soát, nhưng phải tính cả nhiều job, nested split, executor con và downstream. Mục tiêu là **hoàn thành job đúng hạn và có thể restart an toàn**, không phải chạy nhiều nhánh nhất có thể.
+**Key takeaway:** the number of concurrent branches in Spring Batch is determined by **ready flows, the executor actually driving the split, and remaining available resources**. Capping with a fixed thread pool plus a bounded queue is a controllable starting point, yet you must account for multiple jobs, nested splits, child executors, and downstream systems. The goal is **completing jobs on time and remaining safely restartable**, not running as many branches as possible.

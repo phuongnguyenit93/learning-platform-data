@@ -1,48 +1,48 @@
-# formLogin và đường dẫn xử lý đăng nhập của ứng dụng
+# formLogin and the Application's Login Processing Path
 
-Trong ứng dụng Spring Security dùng form login, trang hiển thị biểu mẫu và endpoint nhận username/password là hai vai trò khác nhau. Người dùng mở trang đăng nhập bằng một request GET; khi gửi biểu mẫu, trình duyệt POST credentials tới URL mà filter đăng nhập đang lắng nghe. Nếu hai URL hoặc tên tham số không khớp cấu hình, request có thể không được xử lý như một lần đăng nhập.
+In a Spring Security application using form login, the page displaying the form and the endpoint receiving the username/password play two different roles. A user opens the login page with a GET request; upon submitting the form, the browser POSTs credentials to the URL that the login filter is listening on. If the two URLs or parameter names do not match the configuration, the request may not be processed as a login attempt.
 
-Bài học thuộc chương **Đăng nhập qua HTTP** của module `SPRING_SECURITY_TESTING`, chuyên kiểm chứng xác thực, phân quyền và bảo vệ HTTP thực tế bằng `spring-security-test` trên ứng dụng Servlet và Reactive. Người học sử dụng `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext`, JWT/OAuth2/OIDC giả lập và các ca kiểm thử được phép hoặc bị từ chối. Bài này tập trung vào `formLogin` trên Servlet: phân biệt login page với login processing URL, cấu hình tham số username/password, success/failure handler, CSRF và kiểm thử luồng đăng nhập bằng `MockMvc`.
+This lesson belongs to the **HTTP Login** chapter of the `SPRING_SECURITY_TESTING` module, which focuses on verifying real authentication, authorization, and HTTP protection using `spring-security-test` across Servlet and Reactive applications. Learners use `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext`, mocked JWT/OAuth2/OIDC, and allowed or denied test cases. This lesson focuses on `formLogin` in Servlet applications: distinguishing the login page from the login processing URL, configuring username/password parameters, success/failure handlers, CSRF, and testing the login flow with `MockMvc`.
 
-## 1. Form login có hai đường dẫn với hai nhiệm vụ
+## 1. Form Login Has Two Paths with Two Responsibilities
 
-Một cấu hình form login thường có ít nhất hai URL cần hiểu rõ:
+A form login configuration usually has at least two URLs to understand clearly:
 
-| URL | Phương thức thường dùng | Thành phần xử lý | Nhiệm vụ |
+| URL | Typical Method | Handling Component | Responsibility |
 | --- | --- | --- | --- |
-| Login page, ví dụ `GET /signin` | GET | Controller/view hoặc trang login được Spring Security sinh | Hiển thị biểu mẫu đăng nhập |
-| Login processing URL, ví dụ `POST /authenticate` | POST | `UsernamePasswordAuthenticationFilter` | Đọc credentials, gọi authentication manager và xử lý kết quả |
+| Login page, e.g. `GET /signin` | GET | Controller/view or Spring Security generated login page | Display the login form |
+| Login processing URL, e.g. `POST /authenticate` | POST | `UsernamePasswordAuthenticationFilter` | Read credentials, invoke authentication manager, and handle the outcome |
 
-Login page là nơi người dùng nhìn thấy form. Login processing URL là địa chỉ mà form gửi credentials tới. **Login processing URL thường được xử lý bởi filter, không cần một controller `@PostMapping` tương ứng.**
+The login page is where the user sees the form. The login processing URL is the address where the form submits credentials. **The login processing URL is normally handled by the filter and does not require a corresponding `@PostMapping` controller.**
 
-Với cấu hình mặc định `formLogin(Customizer.withDefaults())` của Servlet:
+With Servlet's default `formLogin(Customizer.withDefaults())` configuration:
 
-- Trang đăng nhập mặc định thường ở `GET /login`.
-- Filter mặc định xử lý `POST /login`.
-- Tên tham số mặc định là `username` và `password`.
-- Khi chưa cấu hình trang login riêng, Spring Security có thể sinh trang đăng nhập mặc định.
+- The default login page is typically at `GET /login`.
+- The default filter processes `POST /login`.
+- The default parameter names are `username` and `password`.
+- When no custom login page is configured, Spring Security can generate a default login page.
 
-Khi ứng dụng cung cấp trang riêng, ta thường cấu hình `loginPage("/signin")`. Nếu không chỉ định processing URL riêng, Spring Security mặc định dùng URL login page làm URL xử lý đăng nhập; trong trường hợp này filter nhận `POST /signin`. Khi đặt tường minh `loginProcessingUrl("/authenticate")`, form phải gửi POST tới `/authenticate`.
+When an application provides its own page, we typically configure `loginPage("/signin")`. If no separate processing URL is specified, Spring Security defaults to using the login page URL as the login processing URL; in that case the filter accepts `POST /signin`. When `loginProcessingUrl("/authenticate")` is explicitly set, the form must POST to `/authenticate`.
 
 ```mermaid
 flowchart TD
-    A["GET /signin"] --> B["Controller / View hiển thị form"]
-    B --> C["Người dùng nhập email và passcode"]
+    A["GET /signin"] --> B["Controller / View displays form"]
+    B --> C["User enters email and passcode"]
     C --> D["POST /authenticate"]
     D --> E["UsernamePasswordAuthenticationFilter"]
     E --> F["AuthenticationManager / Provider"]
-    F --> G{"Credentials hợp lệ?"}
-    G -->|Có| H["SuccessHandler"]
-    G -->|Không| I["FailureHandler"]
-    H --> J["Redirect /dashboard hoặc saved request"]
+    F --> G{"Valid credentials?"}
+    G -->|Yes| H["SuccessHandler"]
+    G -->|No| I["FailureHandler"]
+    H --> J["Redirect /dashboard or saved request"]
     I --> K["Redirect /signin?error"]
 ```
 
-Đường dẫn GET và POST có thể giống nhau theo mặc định, nhưng vai trò của chúng vẫn khác nhau: GET hiển thị form; POST được filter xử lý.
+The GET and POST paths can be identical by default, yet their roles remain distinct: GET displays the form; POST is processed by the filter.
 
-## 2. Cấu hình formLogin với loginPage và loginProcessingUrl
+## 2. Configuring formLogin with loginPage and loginProcessingUrl
 
-Ví dụ ứng dụng có trang login tại `/signin`, form gửi tới `/authenticate`, trường username được đổi thành `email` và trường password được đổi thành `passcode`.
+Suppose an application has a login page at `/signin`, the form submits to `/authenticate`, the username field is renamed to `email`, and the password field is renamed to `passcode`.
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -96,20 +96,20 @@ class FormLoginSecurityConfiguration {
 }
 ```
 
-Các cấu hình có ý nghĩa:
+Meaning of these settings:
 
-- `loginPage("/signin")` cho biết URL trang login tùy chỉnh. Ứng dụng phải cung cấp GET handler/view cho đường dẫn này.
-- `loginProcessingUrl("/authenticate")` đổi URL POST mà `UsernamePasswordAuthenticationFilter` xử lý.
-- `usernameParameter("email")` và `passwordParameter("passcode")` đổi tên form fields mà filter đọc.
-- `defaultSuccessUrl("/dashboard", true)` chuyển người dùng tới dashboard sau khi đăng nhập thành công, kể cả khi trước đó có saved request.
-- `failureUrl("/signin?error")` chọn URL chuyển hướng khi authentication thất bại.
-- `permitAll()` cho phép truy cập trang đăng nhập và đường xử lý đăng nhập khi người dùng chưa xác thực.
+- `loginPage("/signin")` specifies the custom login page URL. The application must provide a GET handler/view for this path.
+- `loginProcessingUrl("/authenticate")` changes the POST URL handled by `UsernamePasswordAuthenticationFilter`.
+- `usernameParameter("email")` and `passwordParameter("passcode")` change the form field names read by the filter.
+- `defaultSuccessUrl("/dashboard", true)` sends users to the dashboard after a successful login, even if there was a previously saved request.
+- `failureUrl("/signin?error")` sets the redirect URL when authentication fails.
+- `permitAll()` allows access to the login page and login processing URL when the user is unauthenticated.
 
-Trong ví dụ, username là email để minh họa quy ước của form. Giá trị này vẫn được chuyển tới `UserDetailsService` như username của tài khoản; nó không tự động kiểm tra định dạng email.
+In the example, the username is an email to illustrate the form convention. This value is still passed to `UserDetailsService` as the account username; it does not automatically validate email format.
 
-## 3. Cung cấp trang login và form HTML khớp cấu hình
+## 3. Providing a Login Page and HTML Form Matching the Configuration
 
-Với login page tùy chỉnh, ứng dụng phải cung cấp GET handler:
+With a custom login page, the application must provide a GET handler:
 
 ```java
 import org.springframework.stereotype.Controller;
@@ -125,7 +125,7 @@ class LoginPageController {
 }
 ```
 
-Ví dụ endpoint sau đăng nhập mà test sẽ truy cập:
+Example post-login endpoint that tests will access:
 
 ```java
 import org.springframework.security.core.Authentication;
@@ -142,7 +142,7 @@ class DashboardController {
 }
 ```
 
-View `signin.html` cần gửi form đúng URL và đúng tên tham số:
+The `signin.html` view must submit the form to the right URL with the right parameter names:
 
 ```html
 <form method="post" action="/authenticate">
@@ -153,77 +153,77 @@ View `signin.html` cần gửi form đúng URL và đúng tên tham số:
     <input id="passcode" name="passcode" type="password"
            autocomplete="current-password">
 
-    <!-- Thêm hidden CSRF input theo template engine / cấu hình ứng dụng. -->
+    <!-- Add hidden CSRF input according to the template engine / application configuration. -->
     <button type="submit">Sign in</button>
 </form>
 ```
 
-Khi dùng Thymeleaf tích hợp Spring Security, form có `th:action` tới endpoint POST sẽ được tích hợp CSRF token theo cơ chế của template integration. Nếu tự viết HTML hoặc dùng template engine khác, phải render token CSRF theo cách phù hợp. Không xóa CSRF chỉ để làm cho test POST login chạy được.
+When using Thymeleaf with Spring Security integration, a form with `th:action` pointing to a POST endpoint gets a CSRF token integrated via the template integration mechanism. If writing raw HTML or using another template engine, you must render the CSRF token appropriately. Do not remove CSRF just to make a login POST test run.
 
-Ba giá trị phải thống nhất:
+Four values must align:
 
-| Trong Security config | Trong form | Giá trị ví dụ |
+| In Security Config | In Form | Example Value |
 | --- | --- | --- |
-| `loginPage(...)` | URL người dùng mở | `/signin` |
-| `loginProcessingUrl(...)` | `action` của form | `/authenticate` |
-| `usernameParameter(...)` | `name` của input username | `email` |
-| `passwordParameter(...)` | `name` của input password | `passcode` |
+| `loginPage(...)` | URL the user opens | `/signin` |
+| `loginProcessingUrl(...)` | Form `action` | `/authenticate` |
+| `usernameParameter(...)` | Username input `name` | `email` |
+| `passwordParameter(...)` | Password input `name` | `passcode` |
 
-Nếu form vẫn gửi tới `/login` trong khi filter chỉ xử lý `/authenticate`, request sẽ không được coi là login attempt theo cấu hình mới. Tương tự, nếu input vẫn mang tên `username`/`password` nhưng filter đang đọc `email`/`passcode`, filter không nhận được giá trị như mong đợi.
+If the form still submits to `/login` while the filter only handles `/authenticate`, the request will not be treated as a login attempt under the new configuration. Similarly, if the inputs are still named `username`/`password` while the filter reads `email`/`passcode`, the filter does not receive the expected values.
 
-## 4. Login processing URL do filter xử lý, không phải controller
+## 4. The Login Processing URL Is Handled by the Filter, Not a Controller
 
-Một nhầm lẫn phổ biến là tạo controller:
+A common mistake is creating a controller:
 
 ```java
 @PostMapping("/authenticate")
 String authenticate(
         @RequestParam String email,
         @RequestParam String passcode) {
-    // Không nên tự xác thực theo cách này nếu ứng dụng
-    // đã giao form login cho Spring Security filter.
+    // Do not manually authenticate this way if the application
+    // already delegates form login to the Spring Security filter.
     return "redirect:/dashboard";
 }
 ```
 
-Khi đã cấu hình `formLogin().loginProcessingUrl("/authenticate")`, filter đăng nhập của Spring Security xử lý POST phù hợp trước khi request tới controller. Thông thường không cần và không nên tạo một `@PostMapping` cùng URL để tự xác thực lần nữa. Việc đó dễ tạo hai cơ chế đăng nhập cạnh tranh và bỏ qua các bảo vệ mà filter chain đang đảm nhiệm.
+Once `formLogin().loginProcessingUrl("/authenticate")` is configured, Spring Security's login filter handles matching POST requests before they reach any controller. Normally you do not need—and should not create—a `@PostMapping` at the same URL to authenticate manually again. Doing so easily creates two competing login mechanisms and bypasses the protections handled by the filter chain.
 
-Controller/view vẫn cần xử lý GET trang login và các trang sau đăng nhập. Filter chịu trách nhiệm nhận credentials, gọi `AuthenticationManager` và chuyển kết quả sang success/failure handler.
+Controllers/views are still needed for GETting the login page and post-login pages. The filter is responsible for reading credentials, calling `AuthenticationManager`, and passing the outcome to the success/failure handler.
 
-Nếu ứng dụng có endpoint đăng nhập JSON tùy chỉnh thay vì HTML form, đó là một cơ chế khác: cần thiết kế authentication filter/controller và lưu context rõ ràng. Không nên nhầm endpoint JSON tùy chỉnh với `loginProcessingUrl` của form login.
+If an application has a custom JSON login endpoint instead of an HTML form, that is a different mechanism: it requires designing an authentication filter/controller and saving the context explicitly. Do not confuse a custom JSON endpoint with `formLogin`'s `loginProcessingUrl`.
 
-## 5. Success URL, saved request và success handler
+## 5. Success URL, Saved Request, and Success Handler
 
-Sau khi credentials hợp lệ, Spring Security cần quyết định nơi chuyển người dùng tới. Các cách cấu hình thường gặp:
+After credentials are valid, Spring Security must decide where to send the user. Common configurations:
 
-| Cấu hình | Hành vi |
+| Configuration | Behavior |
 | --- | --- |
-| `defaultSuccessUrl("/dashboard")` | Chuyển tới dashboard nếu không có saved request phù hợp; saved request trước đó có thể được ưu tiên |
-| `defaultSuccessUrl("/dashboard", true)` | Luôn dùng dashboard làm đích sau login |
-| `successHandler(handler)` | Giao quyền quyết định response cho handler tùy chỉnh |
+| `defaultSuccessUrl("/dashboard")` | Redirects to dashboard if there is no matching saved request; a prior saved request may take precedence |
+| `defaultSuccessUrl("/dashboard", true)` | Always uses dashboard as the post-login destination |
+| `successHandler(handler)` | Delegates response decisions to a custom handler |
 
-Ví dụ dùng `defaultSuccessUrl("/dashboard", true)` để test có redirect xác định. Nếu bỏ tham số `true`, người dùng có thể được chuyển về URL họ đã yêu cầu trước khi bị chuyển tới trang login. Điều này thường hữu ích trong UX nhưng làm assertion redirect phụ thuộc lịch sử request.
+The example uses `defaultSuccessUrl("/dashboard", true)` so tests have a deterministic redirect. If you omit the `true` parameter, users may be redirected back to the URL they requested before being sent to the login page. This is often helpful for UX, but makes redirect assertions depend on request history.
 
-Nếu cần response JSON thay vì redirect, ứng dụng có thể cấu hình success handler tùy chỉnh. Khi đó test nên kiểm tra status, body hoặc header theo hợp đồng API. Không kỳ vọng `302` nếu success handler trả `200` hoặc `204`.
+If a JSON response is needed instead of a redirect, the application can configure a custom success handler. In that case, tests should assert status, body, or headers according to the API contract. Do not expect `302` if the success handler returns `200` or `204`.
 
-## 6. Failure URL và failure handler
+## 6. Failure URL and Failure Handler
 
-Khi username/password không hợp lệ, authentication filter chuyển lỗi tới failure handler. Với:
+When username/password are invalid, the authentication filter passes the error to the failure handler. With:
 
 ```java
 .formLogin(form -> form
     .failureUrl("/signin?error"))
 ```
 
-Spring Security thường redirect về `/signin?error`. Trang login có thể hiển thị thông báo chung như “Email hoặc mật khẩu không đúng”. Không nên tiết lộ ra ngoài rằng email không tồn tại hay password sai, vì điều đó hỗ trợ dò tìm tài khoản.
+Spring Security typically redirects to `/signin?error`. The login page can display a generic message such as "Invalid email or password". Do not disclose whether the email does not exist or the password is wrong, as that aids account enumeration.
 
-Có thể dùng `failureHandler(...)` nếu cần response JSON, ghi log kiểm toán hoặc áp dụng chính sách riêng. Khi đã dùng handler tùy chỉnh, test phải xác nhận chính xác response mà handler tạo ra; đừng đồng thời giả định `failureUrl` vẫn quyết định kết quả cuối cùng.
+You can use `failureHandler(...)` if you need a JSON response, audit logging, or a custom policy. Once a custom handler is used, tests must assert the exact response produced by that handler; do not simultaneously assume `failureUrl` still dictates the final outcome.
 
-## 7. CSRF bảo vệ POST đăng nhập
+## 7. CSRF Protects the Login POST
 
-Form login gửi credentials bằng POST. Khi CSRF protection được bật, request POST cần token hợp lệ. CSRF filter chạy trước filter đăng nhập; nếu token thiếu hoặc sai, request có thể bị trả `403` trước khi username/password được kiểm tra.
+Form login submits credentials via POST. When CSRF protection is enabled, POST requests require a valid token. The CSRF filter runs before the login filter; if the token is missing or invalid, the request can be rejected with `403` before username/password are checked.
 
-Trong test, dùng `csrf()` để cô lập hành vi authentication:
+In tests, use `csrf()` to isolate authentication behavior:
 
 ```java
 mockMvc.perform(post("/authenticate")
@@ -233,7 +233,7 @@ mockMvc.perform(post("/authenticate")
     .andExpect(status().is3xxRedirection());
 ```
 
-Nếu muốn kiểm tra CSRF, tạo test riêng:
+If you want to verify CSRF protection, write a separate test:
 
 ```java
 mockMvc.perform(post("/authenticate")
@@ -242,13 +242,13 @@ mockMvc.perform(post("/authenticate")
     .andExpect(status().isForbidden());
 ```
 
-Test thứ hai không chứng minh password đúng hay sai vì CSRF filter chặn request trước bước xác thực. Để kiểm tra credentials sai, phải cung cấp CSRF hợp lệ rồi gửi password sai.
+The second test does not prove whether the password is right or wrong because the CSRF filter blocks the request before the authentication step. To test an invalid password, you must supply a valid CSRF token and then send the wrong password.
 
-Không tắt CSRF chỉ để test login thuận tiện. Nếu ứng dụng có chính sách CSRF tùy chỉnh, assertions cần bám theo cấu hình đó.
+Do not disable CSRF just to make login testing convenient. If the application has a custom CSRF policy, assertions should follow that configuration.
 
-## 8. Chuẩn bị MockMvc và SecurityFilterChain
+## 8. Setting Up MockMvc and SecurityFilterChain
 
-Thêm dependency `spring-security-test` trong test scope:
+Add the `spring-security-test` dependency in the test scope:
 
 ```xml
 <dependency>
@@ -258,7 +258,7 @@ Thêm dependency `spring-security-test` trong test scope:
 </dependency>
 ```
 
-Trong Spring Boot:
+In Spring Boot:
 
 ```java
 @SpringBootTest
@@ -270,7 +270,7 @@ class FormLoginTests {
 }
 ```
 
-`@AutoConfigureMockMvc` mặc định tích hợp servlet filters từ application context. Nếu tự dựng client bằng `MockMvcBuilders`, cần áp dụng Spring Security:
+`@AutoConfigureMockMvc` registers servlet filters from the application context by default. If building the client manually with `MockMvcBuilders`, you must apply Spring Security:
 
 ```java
 import static org.springframework.security.test.web.servlet.setup
@@ -282,24 +282,24 @@ MockMvc mockMvc = MockMvcBuilders
         .build();
 ```
 
-Không tắt filter bằng `@AutoConfigureMockMvc(addFilters = false)` trong test muốn kiểm tra `UsernamePasswordAuthenticationFilter`, CSRF hoặc authorization. Nếu filter chain không chạy, test có thể chỉ kiểm tra controller/view chứ không kiểm tra login.
+Do not disable filters with `@AutoConfigureMockMvc(addFilters = false)` in tests meant to verify `UsernamePasswordAuthenticationFilter`, CSRF, or authorization. If the filter chain does not run, tests may exercise only the controller/view rather than login.
 
-## 9. Kiểm tra login page và route xử lý đăng nhập
+## 9. Testing the Login Page and Login Processing Route
 
-Với custom login page, test GET page để chắc rằng người dùng anonymous có thể mở:
+With a custom login page, test GETting the page to ensure anonymous users can open it:
 
 ```java
 mockMvc.perform(get("/signin"))
     .andExpect(status().isOk());
 ```
 
-Login page phải được cho phép truy cập khi chưa đăng nhập. Nếu quên `permitAll()` cho trang login, ứng dụng có thể chuyển hướng lặp về chính trang login hoặc trả lỗi truy cập.
+The login page must be accessible while unauthenticated. Forgetting `permitAll()` for the login page can cause the application to redirect in a loop to itself or return an access error.
 
-Cần nhớ GET page và POST processing route không giống nhau. Trang login là controller/view; URL xử lý đăng nhập là filter endpoint. Một test chỉ xác nhận GET `/signin` trả 200 không chứng minh filter đã xử lý POST credentials.
+Remember that the GET page and the POST processing route are not the same. The login page is a controller/view; the login processing URL is a filter endpoint. A test verifying only that GET `/signin` returns 200 does not prove that the filter handles POST credentials.
 
-## 10. Kiểm tra đăng nhập thành công
+## 10. Testing Successful Login
 
-Dùng đúng processing URL và tên tham số đã cấu hình:
+Use the exact processing URL and parameter names configured:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -343,18 +343,18 @@ void validFormCredentialsAuthenticateAndCreateUsableSession()
 }
 ```
 
-Test này chứng minh:
-1. POST tới đúng login processing URL.
-2. Form field names khớp với `usernameParameter` và `passwordParameter`.
-3. CSRF hợp lệ cho phép request tới authentication filter.
-4. Authentication thành công và response đi qua success handler.
-5. Session được lấy từ request login và gửi lại ở request sau để khôi phục danh tính.
+This test proves:
+1. POST hits the configured login processing URL.
+2. Form field names match `usernameParameter` and `passwordParameter`.
+3. Valid CSRF allows the request to reach the authentication filter.
+4. Authentication succeeds and the response goes through the success handler.
+5. The session is retrieved from the login request and sent back on the next request to restore the identity.
 
-`MockMvc` không tự duy trì cookie/session như trình duyệt. Muốn kiểm tra request tiếp theo dùng cùng phiên, phải gắn `.session(session)`. Nếu ứng dụng stateless hoặc có session policy khác, điều chỉnh kỳ vọng theo cấu hình thực tế.
+`MockMvc` does not persist cookies/sessions automatically like a browser. To test a subsequent request using the same session, you must attach `.session(session)`. If the application is stateless or has a different session policy, adjust expectations to match the actual configuration.
 
-## 11. Kiểm tra password sai, username không tồn tại và credentials thiếu
+## 11. Testing Wrong Password, Non-Existent Username, and Missing Credentials
 
-Khi gửi password sai nhưng CSRF hợp lệ, request tới được filter đăng nhập và được chuyển tới failure handler:
+When sending a wrong password with valid CSRF, the request reaches the login filter and is forwarded to the failure handler:
 
 ```java
 @Test
@@ -368,7 +368,7 @@ void wrongPasswordRedirectsToFailureUrl() throws Exception {
 }
 ```
 
-Username không tồn tại cũng phải thất bại:
+A non-existent username must also fail:
 
 ```java
 @Test
@@ -382,7 +382,7 @@ void unknownEmailUsesSameGenericFailureResponse() throws Exception {
 }
 ```
 
-Có thể kiểm tra POST không có trường credentials. Filter thường nhận giá trị rỗng cho tham số bị thiếu và quá trình xác thực thất bại; CSRF vẫn phải hợp lệ để request đến filter:
+You can also test a POST with no credential fields. The filter typically reads an empty value for missing parameters and authentication fails; CSRF must still be valid for the request to reach the filter:
 
 ```java
 @Test
@@ -394,7 +394,7 @@ void missingCredentialsReachFailureHandler() throws Exception {
 }
 ```
 
-Phân biệt với request GET tới trang riêng tư mà không đăng nhập:
+Distinguish this from an unauthenticated GET request to a private page:
 
 ```java
 @Test
@@ -406,13 +406,13 @@ void anonymousRequestToDashboardIsRedirectedToLoginPage()
 }
 ```
 
-Ca cuối không phải một lần gửi form credentials thiếu; đó là request tài nguyên riêng tư khi người dùng chưa có authentication. Hai tình huống có thể cùng dẫn tới trang login nhưng đi qua các nhánh xử lý khác nhau.
+The last case is not a form submission with missing credentials; it is a request to a private resource when the user has no authentication yet. Both situations may lead to the login page, yet they traverse different processing branches.
 
-## 12. Sai processing URL hoặc sai tên tham số
+## 12. Wrong Processing URL or Wrong Parameter Names
 
-Nếu filter được cấu hình xử lý `POST /authenticate` nhưng form/test gửi `POST /login`, request không khớp login filter. Nó không phải login attempt theo cấu hình hiện tại. Tương tự, nếu filter đọc `email` nhưng test gửi `username`, giá trị username có thể trở thành rỗng và authentication thất bại.
+If the filter is configured to handle `POST /authenticate` but the form/test sends `POST /login`, the request does not match the login filter. It is not a login attempt under the current configuration. Similarly, if the filter reads `email` but the test sends `username`, the username value becomes empty and authentication fails.
 
-Ví dụ request sai tên tham số:
+Example request with wrong parameter names:
 
 ```java
 @Test
@@ -426,21 +426,21 @@ void wrongParameterNamesDoNotAuthenticate() throws Exception {
 }
 ```
 
-Test này giúp phát hiện lệch hợp đồng giữa HTML form và Security config. Tuy nhiên, khi URL không khớp filter, kết quả có thể là redirect do authorization/entry point hoặc response khác theo request matcher. Để chẩn đoán, kiểm tra filter có nhận đúng method/path và test có dùng đúng tham số hay không; không chỉ assert status chung.
+This test helps catch contract mismatches between the HTML form and the Security configuration. However, when the URL does not match the filter, the outcome might be a redirect from authorization/entry point or another response depending on request matchers. To diagnose, check whether the filter matches the HTTP method/path and whether the test uses the right parameter names; do not rely solely on a generic status assertion.
 
-Checklist khi login thất bại bất ngờ:
+Checklist when login fails unexpectedly:
 
-- Form có method POST không?
-- `action` có khớp `loginProcessingUrl` không?
-- Input username có `name` đúng với `usernameParameter` không?
-- Input password có `name` đúng với `passwordParameter` không?
-- CSRF token có được gửi và hợp lệ không?
-- Request có thực sự đi qua `SecurityFilterChain` mong muốn không?
-- `UserDetailsService` có tải được tài khoản và `PasswordEncoder` có khớp password không?
+- Does the form use the POST method?
+- Does `action` match `loginProcessingUrl`?
+- Does the username input `name` match `usernameParameter`?
+- Does the password input `name` match `passwordParameter`?
+- Is a valid CSRF token sent?
+- Does the request actually pass through the intended `SecurityFilterChain`?
+- Does `UserDetailsService` load the account and does `PasswordEncoder` match the password?
 
-## 13. Success/failure handler và response tùy chỉnh
+## 13. Custom Success/Failure Handlers and Responses
 
-Nếu ứng dụng cần response JSON thay vì redirect, có thể cấu hình success và failure handler riêng. Ví dụ minh họa handler trả text để tập trung vào luồng:
+If an application requires JSON responses instead of redirects, custom success and failure handlers can be configured. The example below illustrates plain-text handlers to focus on the flow:
 
 ```java
 import jakarta.servlet.http.HttpServletResponse;
@@ -459,30 +459,30 @@ import jakarta.servlet.http.HttpServletResponse;
     .permitAll())
 ```
 
-Trong code production, nếu trả JSON hãy dùng serializer thay vì nối chuỗi thủ công, và không trả thông tin nội bộ của exception. Handler cũng cần được xem xét cùng chính sách session: nếu login stateful, context phải được lưu theo cơ chế Spring Security đã cấu hình. Khi test handler tùy chỉnh, assert status, content type, body và session theo hợp đồng thực tế thay cho redirect URL mặc định.
+In production code, if returning JSON, use a serializer instead of manual string concatenation, and do not expose internal exception details. Handlers must also align with the session policy: if login is stateful, the context must be saved according to Spring Security's configured mechanism. When testing custom handlers, assert status, content type, body, and session per the actual contract instead of the default redirect URL.
 
-Khi dùng `successHandler`, cấu hình `defaultSuccessUrl` không còn là cơ chế quyết định response thành công. Khi dùng `failureHandler`, `failureUrl` không còn là cơ chế quyết định response thất bại. Chọn một chiến lược rõ ràng cho mỗi nhánh.
+When using `successHandler`, `defaultSuccessUrl` no longer determines the success response. When using `failureHandler`, `failureUrl` no longer determines the failure response. Choose one clear strategy for each branch.
 
-## 14. Phân biệt authentication failure, authorization failure và CSRF failure
+## 14. Distinguishing Authentication Failure, Authorization Failure, and CSRF Failure
 
-Một số mã HTTP có thể giống nhau nhưng nguyên nhân khác nhau:
+Several HTTP status codes can look similar even though their causes differ:
 
-| Tình huống | Ví dụ | Phản hồi thường gặp | Tầng xử lý |
+| Scenario | Example | Typical Response | Handling Layer |
 | --- | --- | --- | --- |
-| Login password sai | POST processing URL, CSRF hợp lệ | Redirect tới failure URL hoặc status handler | Authentication filter/provider |
-| Login thiếu username/password | POST processing URL, CSRF hợp lệ | Failure URL | Authentication filter/provider |
-| CSRF thiếu/sai | POST login không token hợp lệ | `403` | CSRF filter trước login filter |
-| Anonymous gọi dashboard | GET tài nguyên cần login | Redirect tới login page | Exception translation / entry point |
-| User đăng nhập đúng nhưng thiếu role | GET admin | `403` | Authorization |
-| Login thành công | POST processing URL | Redirect hoặc response handler | Success handler |
+| Wrong login password | POST processing URL, valid CSRF | Redirect to failure URL or handler status | Authentication filter/provider |
+| Login missing username/password | POST processing URL, valid CSRF | Failure URL | Authentication filter/provider |
+| Missing/invalid CSRF | Login POST without valid token | `403` | CSRF filter before login filter |
+| Anonymous user calls dashboard | GET resource requiring login | Redirect to login page | Exception translation / entry point |
+| Logged-in user lacks role | GET admin | `403` | Authorization |
+| Login succeeds | POST processing URL | Redirect or handler response | Success handler |
 
-Đừng kết luận password sai từ một POST trả `403` nếu request không có CSRF token. Đừng kết luận login thành công chỉ vì trang login GET trả `200`. Hãy xác định request đang kiểm tra URL nào, method nào, credentials nào và filter/handler nào tạo response.
+Do not conclude a password is wrong from a POST returning `403` if the request lacked a CSRF token. Do not conclude login works just because GETting the login page returns `200`. Identify which URL, method, credentials, and filter/handler produced the response.
 
-## 15. Ranh giới Servlet và Reactive
+## 15. Boundary Between Servlet and Reactive
 
-Các ví dụ `formLogin` và `MockMvc` ở trên thuộc Servlet stack. Với WebFlux, Spring Security có `formLogin` trong `SecurityWebFilterChain` và kiểm thử bằng `WebTestClient`. Cơ chế filter là reactive web filter, không phải `UsernamePasswordAuthenticationFilter` của Servlet.
+The `formLogin` and `MockMvc` examples above belong to the Servlet stack. In WebFlux, Spring Security provides `formLogin` in `SecurityWebFilterChain` and testing via `WebTestClient`. The filter mechanism is a reactive web filter, not Servlet's `UsernamePasswordAuthenticationFilter`.
 
-Ví dụ hình thức cấu hình Reactive:
+Illustrative Reactive configuration:
 
 ```java
 @Bean
@@ -497,24 +497,23 @@ SecurityWebFilterChain webFilterChain(ServerHttpSecurity http) {
 }
 ```
 
-Đường dẫn, cách render login page và cách test form POST phải bám theo cấu hình WebFlux thực tế. Dùng `WebTestClient` đã tích hợp Spring Security; không dùng `SecurityMockMvcRequestPostProcessors` hoặc giả định Servlet filter đang xử lý request Reactive.
+The paths, login page rendering, and form POST tests must follow the actual WebFlux configuration. Use `WebTestClient` integrated with Spring Security; do not use `SecurityMockMvcRequestPostProcessors` or assume Servlet filters handle Reactive requests.
 
-Nếu chỉ muốn kiểm tra controller Reactive sau xác thực, các configurer như `mockUser()` có thể chuẩn bị principal. Nếu muốn kiểm tra username/password thực, phải gửi form credentials qua reactive form login filter và có test credentials sai/thiếu tương tự.
+If you only want to test a Reactive controller after authentication, configurers like `mockUser()` can prepare a principal. If you want to verify real username/password checking, you must submit form credentials through the reactive form login filter and include similar wrong/missing credential tests.
 
-## 16. Bài tập: kiểm tra hợp đồng login page và processing URL
+## 16. Exercise: Verifying the Login Page and Processing URL Contract
 
-Với cấu hình `/signin`, `/authenticate`, `email` và `passcode` ở trên, hãy viết các ca:
+Given the `/signin`, `/authenticate`, `email`, and `passcode` configuration above, write tests for these cases:
 
-1. GET `/signin` khi anonymous: trang login hiển thị được.
-2. POST `/authenticate` với email/password đúng và CSRF hợp lệ: success handler chuyển tới `/dashboard`.
-3. Gửi lại cùng `MockHttpSession` tới `/dashboard`: người dùng vẫn được nhận diện.
-4. POST `/authenticate` với password sai và CSRF hợp lệ: chuyển tới `/signin?error`.
-5. POST với email không tồn tại và CSRF hợp lệ: cùng failure response chung.
-6. POST không có trường email/passcode nhưng CSRF hợp lệ: đi tới failure handler.
-7. POST đúng credentials nhưng thiếu CSRF: bị từ chối trước bước xác thực.
-8. POST tới URL cũ `/login`: chứng minh request không khớp processing URL đã cấu hình.
-9. Gửi tên field `username/password` thay cho `email/passcode`: phát hiện form/config mismatch.
-10. User đã đăng nhập nhưng không có ADMIN gọi endpoint admin: phân biệt `403` authorization với lỗi login.
+1. GET `/signin` while anonymous: the login page renders.
+2. POST `/authenticate` with valid email/password and valid CSRF: the success handler redirects to `/dashboard`.
+3. Send the same `MockHttpSession` to `/dashboard`: the user remains recognized.
+4. POST `/authenticate` with wrong password and valid CSRF: redirects to `/signin?error`.
+5. POST with non-existent email and valid CSRF: returns the same generic failure response.
+6. POST with no email/passcode fields but valid CSRF: reaches the failure handler.
+7. POST with valid credentials but missing CSRF: rejected before authentication.
+8. POST to the old `/login` URL: proves the request does not match the configured processing URL.
+9. Send field names `username/password` instead of `email/passcode`: catches form/config mismatch.
+10. Logged-in user without ADMIN calls the admin endpoint: distinguishes authorization `403` from login failure.
 
-Khi hoàn thành, hãy chỉ ra **login page**, **login processing URL**, **HTTP method**, **tên tham số**, **CSRF token**, **authentication result**, **success/failure handler** và **session được gửi lại hay không**. Đây là những thành phần quyết định form login của ứng dụng hoạt động đúng và có thể được kiểm chứng một cách rõ ràng bằng `MockMvc` hoặc `WebTestClient`.
-
+When finished, state clearly the **login page**, **login processing URL**, **HTTP method**, **parameter names**, **CSRF token**, **authentication result**, **success/failure handler**, and **whether the session is resent**. These are the elements that determine whether an application's form login works properly and can be clearly verified with `MockMvc` or `WebTestClient`.

@@ -1,54 +1,54 @@
-# Tiêm service và cấu hình vào lớp khai báo lệnh
+# Injecting Services and Configuration into Command Classes
 
-Một command Spring Shell thường là điểm tiếp nhận yêu cầu từ người dùng: đọc option, kiểm tra dữ liệu đầu vào, gọi nghiệp vụ và hiển thị kết quả. Khi ứng dụng phát triển, command cần sử dụng service, client, repository hoặc các giá trị cấu hình như endpoint, số lần retry và môi trường mặc định. Spring quản lý những đối tượng này dưới dạng bean và tự động tiêm chúng vào lớp khai báo command.
+A Spring Shell command is typically the entry point for user requests: reading options, validating input data, invoking business logic, and displaying results. As an application grows, commands need to use services, clients, repositories, or configuration values such as endpoints, retry counts, and default environments. Spring manages these objects as beans and automatically injects them into the command declaration class.
 
-Bài học thuộc chương **Tích hợp Spring**. Nội dung giải thích cách Spring Shell đăng ký command class, cách constructor injection hoạt động, cách đưa service và `@ConfigurationProperties` vào command, cách cấu hình theo môi trường và cách kiểm thử wiring của application context.
+This lesson belongs to the **Spring Integration** chapter. It explains how Spring Shell registers command classes, how constructor injection works, how to pass services and `@ConfigurationProperties` into commands, how to configure by environment, and how to test application context wiring.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao command class cần được Spring quản lý như một bean.
-- Tiêm service vào command bằng constructor injection.
-- Phân biệt tham số command với dependency do Spring inject.
-- Đưa cấu hình vào command bằng `@ConfigurationProperties` hoặc `@Value`.
-- Đăng ký configuration properties bằng `@ConfigurationPropertiesScan` hoặc `@EnableConfigurationProperties`.
-- Nhận biết khác biệt đăng ký command giữa Spring Shell 3.3.x và 4.x.
-- Xử lý nhiều implementation bằng `@Qualifier` hoặc `@Primary`.
-- Tách command adapter khỏi service nghiệp vụ và kiểm thử cấu hình bean.
+- Explain why a command class needs to be managed by Spring as a bean.
+- Inject services into commands using constructor injection.
+- Distinguish command parameters from dependencies injected by Spring.
+- Pass configuration into commands using `@ConfigurationProperties` or `@Value`.
+- Register configuration properties using `@ConfigurationPropertiesScan` or `@EnableConfigurationProperties`.
+- Identify command registration differences between Spring Shell 3.3.x and 4.x.
+- Handle multiple implementations using `@Qualifier` or `@Primary`.
+- Separate command adapters from business services and test bean configuration.
 
-## Command class tham gia Spring ApplicationContext
+## Command classes participate in the Spring ApplicationContext
 
-Spring Shell không tự tạo một đối tượng command mới mỗi lần người dùng gõ lệnh. Command được đăng ký từ lớp hoặc bean trong application context. Vì vậy, lớp khai báo command có thể nhận dependency như các Spring bean thông thường.
+Spring Shell does not instantiate a new command object every time a user types a command. Commands are registered from classes or beans in the application context. Therefore, command declaration classes can receive dependencies just like regular Spring beans.
 
-Luồng xử lý điển hình:
+Typical processing flow:
 
 ```mermaid
 flowchart LR
-    A[Người dùng nhập command] --> B[Spring Shell phân tích command và option]
-    B --> C[Command method trên Spring bean]
-    C --> D[Service được constructor inject]
-    C --> E[ConfigurationProperties được inject]
-    D --> F[Repository / HTTP client / nghiệp vụ]
-    F --> G[Kết quả]
-    G --> H[Spring Shell hiển thị output]
+    A[User enters command] --> B[Spring Shell parses command and options]
+    B --> C[Command method on Spring bean]
+    C --> D[Constructor-injected service]
+    C --> E[Injected ConfigurationProperties]
+    D --> F[Repository / HTTP client / business logic]
+    F --> G[Result]
+    G --> H[Spring Shell displays output]
 ```
 
-Spring IoC container tạo bean, giải quyết các dependency của constructor rồi mới cung cấp bean đã được khởi tạo cho thành phần khác. Constructor injection giúp các dependency bắt buộc luôn có mặt và làm cho class dễ kiểm thử bằng implementation giả hoặc mock.
+The Spring IoC container creates the bean, resolves its constructor dependencies, and then provides the initialized bean to other components. Constructor injection ensures that required dependencies are always present and makes the class easy to test with fake implementations or mocks.
 
-## Cách đăng ký command thay đổi theo phiên bản
+## How command registration varies by version
 
-Spring Shell có nhiều mô hình annotation. Cần dùng đúng cách đăng ký của phiên bản đang chạy:
+Spring Shell has multiple annotation models. Use the registration approach appropriate for the version you are running:
 
-| Phiên bản/mô hình | Cách khai báo | Cách đăng ký |
+| Version/model | Declaration style | Registration method |
 | --- | --- | --- |
-| Spring Shell 3.3.x, annotation model mới | `@Command` trên method | Dùng `@CommandScan` hoặc `@EnableCommand`. |
-| Spring Shell 3.3.x, legacy annotation | `@ShellComponent` trên class và `@ShellMethod` trên method | `@ShellComponent` là stereotype của Spring `@Component`; component scanning phát hiện bean. |
-| Spring Shell 4.x, annotation model | `@Component` trên class và `@Command` trên method | Spring Boot auto-configuration đăng ký command; ngoài Spring Boot dùng `@EnableCommand`. |
+| Spring Shell 3.3.x, new annotation model | `@Command` on method | Use `@CommandScan` or `@EnableCommand`. |
+| Spring Shell 3.3.x, legacy annotation | `@ShellComponent` on class and `@ShellMethod` on method | `@ShellComponent` is a stereotype of Spring `@Component`; component scanning detects the bean. |
+| Spring Shell 4.x, annotation model | `@Component` on class and `@Command` on method | Spring Boot auto-configuration registers commands; outside Spring Boot use `@EnableCommand`. |
 
-Trong cả ba trường hợp, dependency được tiêm theo cơ chế Spring. Khác biệt nằm ở cách Spring Shell tìm và đăng ký method thành command.
+In all three cases, dependencies are injected through Spring's mechanism. The difference lies in how Spring Shell discovers and registers methods as commands.
 
-### Spring Shell 4.x: @Component và @Command
+### Spring Shell 4.x: @Component and @Command
 
-Trong Spring Shell 4.x, lớp chứa command method được khai báo là Spring component:
+In Spring Shell 4.x, the class containing command methods is declared as a Spring component:
 
 ```java
 import org.springframework.shell.core.command.annotation.Command;
@@ -57,18 +57,18 @@ import org.springframework.stereotype.Component;
 @Component
 public class GreetingCommands {
 
-    @Command(name = "greeting hello", description = "Hiển thị lời chào")
+    @Command(name = "greeting hello", description = "Display a greeting")
     public String hello() {
-        return "Xin chào";
+        return "Hello";
     }
 }
 ```
 
-Spring Boot auto-configuration xử lý đăng ký command annotation. Class vẫn phải nằm trong phạm vi component scanning. Nếu `@ComponentScan` loại trừ package chứa command class, command sẽ không xuất hiện trong shell.
+Spring Boot auto-configuration handles command annotation registration. The class must still be within component scanning scope. If `@ComponentScan` excludes the package containing the command class, the command will not appear in the shell.
 
-### Spring Shell 3.3.x: annotation model mới
+### Spring Shell 3.3.x: new annotation model
 
-Trong Spring Shell 3.3.x, `@Command` trên method cần được đăng ký thông qua `@CommandScan` hoặc `@EnableCommand`:
+In Spring Shell 3.3.x, `@Command` on methods must be registered via `@CommandScan` or `@EnableCommand`:
 
 ```java
 import org.springframework.boot.autoconfigure.SpringBootApplication;
@@ -82,7 +82,7 @@ public class CliApplication {
 }
 ```
 
-Lớp command dùng annotation `@Command` của Spring Shell:
+The command class uses Spring Shell's `@Command` annotation:
 
 ```java
 import org.springframework.shell.command.annotation.Command;
@@ -91,16 +91,16 @@ public class GreetingCommands {
 
     @Command(command = "greeting hello")
     public String hello() {
-        return "Xin chào";
+        return "Hello";
     }
 }
 ```
 
-`@CommandScan` quét các command target trong package của lớp ứng dụng và các package con. Nếu chỉ muốn đăng ký một số class cụ thể, có thể dùng `@EnableCommand(YourCommands.class)` trên lớp cấu hình.
+`@CommandScan` scans for command targets in the application class's package and its subpackages. If you only want to register specific classes, you can use `@EnableCommand(YourCommands.class)` on a configuration class.
 
 ### Spring Shell 3.3.x: legacy annotation
 
-Ứng dụng đang dùng legacy annotation có thể tiếp tục dùng `@ShellComponent` và `@ShellMethod`:
+Applications using legacy annotations can continue to use `@ShellComponent` and `@ShellMethod`:
 
 ```java
 import org.springframework.shell.standard.ShellComponent;
@@ -109,18 +109,18 @@ import org.springframework.shell.standard.ShellMethod;
 @ShellComponent
 public class GreetingCommands {
 
-    @ShellMethod(key = "greeting hello", value = "Hiển thị lời chào")
+    @ShellMethod(key = "greeting hello", value = "Display a greeting")
     public String hello() {
-        return "Xin chào";
+        return "Hello";
     }
 }
 ```
 
-`@ShellComponent` vừa đánh dấu class chứa shell method, vừa là stereotype được meta-annotate bằng `@Component`. Vì vậy, Spring có thể inject dependency vào constructor của lớp này như một bean bình thường.
+`@ShellComponent` both marks a class containing shell methods and is a stereotype meta-annotated with `@Component`. Therefore, Spring can inject dependencies into this class's constructor like any regular bean.
 
-## Constructor injection cho service
+## Constructor injection for services
 
-Giả sử ứng dụng có service triển khai chịu trách nhiệm đọc trạng thái và tạo một bản phát hành:
+Suppose an application has a deployment service responsible for reading status and creating a release:
 
 ```java
 public interface DeploymentService {
@@ -131,7 +131,7 @@ public interface DeploymentService {
 }
 ```
 
-Implementation được đăng ký thành bean bằng `@Service`:
+The implementation is registered as a bean using `@Service`:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -141,18 +141,18 @@ public class DefaultDeploymentService implements DeploymentService {
 
     @Override
     public String getStatus(String environment) {
-        // Đọc trạng thái từ API hoặc repository.
+        // Read status from API or repository.
         return "READY";
     }
 
     @Override
     public void deploy(String environment, String version, boolean dryRun) {
-        // Kiểm tra quyền, tạo yêu cầu và gọi hệ thống triển khai.
+        // Check permissions, create request, and call deployment system.
     }
 }
 ```
 
-Command class nhận interface `DeploymentService` qua constructor:
+The command class receives the `DeploymentService` interface via its constructor:
 
 ```java
 import org.springframework.shell.core.command.annotation.Command;
@@ -168,13 +168,13 @@ public class DeploymentCommands {
         this.deploymentService = deploymentService;
     }
 
-    @Command(name = "deploy status", description = "Xem trạng thái môi trường")
+    @Command(name = "deploy status", description = "View environment status")
     public String status(
             @Option(longName = "environment", required = true) String environment) {
         return deploymentService.getStatus(environment);
     }
 
-    @Command(name = "deploy start", description = "Bắt đầu triển khai")
+    @Command(name = "deploy start", description = "Start deployment")
     public String deploy(
             @Option(longName = "environment", required = true) String environment,
             @Option(longName = "version", required = true) String version,
@@ -182,38 +182,38 @@ public class DeploymentCommands {
 
         deploymentService.deploy(environment, version, dryRun);
         return dryRun
-            ? "Đã kiểm tra kế hoạch triển khai"
-            : "Đã gửi yêu cầu triển khai";
+            ? "Deployment plan checked"
+            : "Deployment request submitted";
     }
 }
 ```
 
-Spring tự tìm bean có kiểu phù hợp với tham số constructor `DeploymentService` rồi inject vào command class. Khi người dùng chạy `deploy start`, Spring Shell phân tích các option thành tham số method; command method gọi service đã được inject.
+Spring automatically locates a bean matching the `DeploymentService` constructor parameter type and injects it into the command class. When a user runs `deploy start`, Spring Shell parses the options into method parameters; the command method invokes the injected service.
 
-### Tham số command và dependency của Spring là hai việc khác nhau
+### Command parameters and Spring dependencies are two different things
 
-Trong ví dụ trên:
+In the example above:
 
-- `DeploymentService` là dependency do Spring quản lý và truyền vào constructor.
-- `environment`, `version` và `dryRun` là dữ liệu do người dùng cung cấp khi gọi command; Spring Shell phân tích chúng từ dòng lệnh.
+- `DeploymentService` is a dependency managed by Spring and passed into the constructor.
+- `environment`, `version`, and `dryRun` are user-provided data when invoking the command; Spring Shell parses them from the command line.
 
-Không đặt service làm tham số command method với kỳ vọng Spring tự inject. Các tham số command method thuộc mô hình argument/option binding của Spring Shell. Dependency của ứng dụng nên được khai báo ở constructor hoặc qua một bean factory method.
+Do not declare a service as a command method parameter expecting Spring to inject it automatically. Command method parameters belong to Spring Shell's argument/option binding model. Application dependencies should be declared in the constructor or through a bean factory method.
 
-Ví dụ cách gọi:
+Example invocation:
 
 ```text
 shell:>deploy status --environment staging
 READY
 
 shell:>deploy start --environment staging --version 2.4.0 --dry-run true
-Đã kiểm tra kế hoạch triển khai
+Deployment plan checked
 ```
 
-## Tiêm cấu hình bằng @ConfigurationProperties
+## Injecting configuration with @ConfigurationProperties
 
-Khi command cần nhiều giá trị cấu hình có liên quan, hãy gom chúng vào một kiểu dữ liệu có cấu trúc bằng `@ConfigurationProperties`. Cách này giúp cấu hình có kiểu rõ ràng, hỗ trợ relaxed binding, metadata cho IDE và validation.
+When a command needs multiple related configuration values, group them into a structured data type using `@ConfigurationProperties`. This approach gives configuration strong typing, supports relaxed binding, IDE metadata, and validation.
 
-Ví dụ cấu hình triển khai:
+Example deployment configuration:
 
 ```yaml
 deploy:
@@ -222,7 +222,7 @@ deploy:
   max-attempts: 3
 ```
 
-Khai báo record giữ cấu hình:
+Declare a record to hold the configuration:
 
 ```java
 import java.net.URI;
@@ -244,11 +244,11 @@ public record DeploymentProperties(
 }
 ```
 
-Record được bind bằng constructor binding. Không cần gắn `@Component` lên class `@ConfigurationProperties` này; hãy đăng ký nó bằng configuration properties scanning hoặc `@EnableConfigurationProperties`.
+The record is bound using constructor binding. There is no need to place `@Component` on this `@ConfigurationProperties` class; register it via configuration properties scanning or `@EnableConfigurationProperties`.
 
-### Bật configuration properties scanning
+### Enabling configuration properties scanning
 
-Với Spring Boot, thêm `@ConfigurationPropertiesScan` vào lớp ứng dụng:
+With Spring Boot, add `@ConfigurationPropertiesScan` to the application class:
 
 ```java
 import org.springframework.boot.autoconfigure.SpringBootApplication;
@@ -260,7 +260,7 @@ public class CliApplication {
 }
 ```
 
-Mặc định, scanning bắt đầu từ package chứa lớp có annotation và quét các package con. Nếu class cấu hình nằm ở package khác, có thể khai báo package cần quét:
+By default, scanning starts from the package containing the annotated class and scans subpackages. If configuration classes reside in other packages, you can specify the packages to scan:
 
 ```java
 @ConfigurationPropertiesScan({
@@ -269,7 +269,7 @@ Mặc định, scanning bắt đầu từ package chứa lớp có annotation v�
 })
 ```
 
-Một cách khác là đăng ký tường minh bằng `@EnableConfigurationProperties`:
+Another approach is explicit registration with `@EnableConfigurationProperties`:
 
 ```java
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -281,13 +281,13 @@ public class DeploymentConfiguration {
 }
 ```
 
-Chọn một cơ chế đăng ký rõ ràng để tránh nhầm lẫn khi tìm bean cấu hình.
+Choose one clear registration mechanism to avoid confusion when locating configuration beans.
 
-### Validation cho cấu hình
+### Validation for configuration
 
-`@Validated` kích hoạt validation cho configuration properties. Các annotation như `@NotBlank`, `@NotNull`, `@Min` và `@Max` giúp phát hiện cấu hình thiếu hoặc không hợp lệ khi application context khởi tạo.
+`@Validated` enables validation for configuration properties. Annotations such as `@NotBlank`, `@NotNull`, `@Min`, and `@Max` help detect missing or invalid configuration when the application context initializes.
 
-Để dùng các constraint Jakarta Validation, ứng dụng cần có implementation validation trên classpath, thường thông qua dependency:
+To use Jakarta Validation constraints, the application needs a validation implementation on the classpath, typically via the dependency:
 
 ```xml
 <dependency>
@@ -296,11 +296,11 @@ Chọn một cơ chế đăng ký rõ ràng để tránh nhầm lẫn khi tìm b
 </dependency>
 ```
 
-Nếu có object cấu hình lồng nhau và muốn validation đi sâu vào object con, đặt `@Valid` lên field hoặc record component chứa object đó.
+If there is a nested configuration object and you want validation to cascade into the child object, place `@Valid` on the field or record component holding that object.
 
-### Inject cấu hình vào command
+### Injecting configuration into commands
 
-Sau khi `DeploymentProperties` được đăng ký thành bean, command class nhận nó qua constructor cùng service:
+Once `DeploymentProperties` is registered as a bean, the command class receives it through the constructor alongside services:
 
 ```java
 @Component
@@ -325,11 +325,11 @@ public class DeploymentCommands {
 }
 ```
 
-Command sử dụng môi trường mặc định từ cấu hình. Khi cần, người dùng vẫn có thể truyền một môi trường cụ thể qua option của command. Cấu hình ứng dụng và tham số command là hai nguồn dữ liệu riêng, có thể kết hợp theo quy tắc nghiệp vụ.
+The command uses the default environment from the configuration. When needed, the user can still pass a specific environment via a command option. Application configuration and command parameters are two separate data sources that can be combined according to business rules.
 
-## Khi nào dùng @Value?
+## When to use @Value?
 
-`@Value` phù hợp khi chỉ cần một giá trị đơn lẻ, ví dụ tên ứng dụng hoặc chuỗi banner:
+`@Value` is suitable when only a single value is needed, such as an application name or a banner string:
 
 ```java
 import org.springframework.beans.factory.annotation.Value;
@@ -352,13 +352,13 @@ public class AboutCommands {
 }
 ```
 
-Nếu có một nhóm cấu hình như endpoint, timeout, số lần retry và môi trường mặc định, `@ConfigurationProperties` thường phù hợp hơn. Nó cung cấp binding theo kiểu dữ liệu, validation và metadata; `@Value` phù hợp với một vài placeholder đơn giản hoặc khi cần SpEL.
+If you have a group of configurations such as endpoint, timeout, retry count, and default environment, `@ConfigurationProperties` is usually a better fit. It provides type-safe binding, validation, and metadata; `@Value` is suitable for a few simple placeholders or when SpEL is needed.
 
-## Cấu hình theo môi trường triển khai
+## Configuring by deployment environment
 
-Spring Boot có thể đọc cấu hình từ YAML/properties, file cấu hình bên ngoài, profile, biến môi trường, system property và command-line property. Cấu hình có độ ưu tiên cao hơn có thể ghi đè giá trị trong file mặc định.
+Spring Boot can read configuration from YAML/properties, external configuration files, profiles, environment variables, system properties, and command-line properties. Higher-precedence configurations can override values in default files.
 
-Ví dụ tách cấu hình theo profile:
+Example separating configuration by profile:
 
 `application.yml`:
 
@@ -378,19 +378,19 @@ deploy:
   max-attempts: 5
 ```
 
-Kích hoạt profile khi chạy:
+Activate the profile when running:
 
 ```bash
 java -jar target/deployment-cli.jar --spring.profiles.active=prod
 ```
 
-Command class vẫn nhận cùng `DeploymentProperties`; Spring Boot chọn nguồn cấu hình theo profile đang hoạt động. Điều này giúp giữ logic command ổn định giữa môi trường phát triển, kiểm thử và production.
+The command class still receives the same `DeploymentProperties`; Spring Boot selects configuration sources according to the active profile. This keeps command logic consistent across development, testing, and production environments.
 
-Không nên ghi secret như password hoặc access token trực tiếp vào source code hay file cấu hình được commit. Dùng nguồn cấu hình bảo mật phù hợp với môi trường triển khai và chỉ inject giá trị cần thiết vào service.
+Do not hardcode secrets such as passwords or access tokens directly in source code or committed configuration files. Use secure configuration sources appropriate for your deployment environment and inject only the needed values into services.
 
-## Nhiều bean cùng kiểu: dùng @Qualifier hoặc @Primary
+## Multiple beans of the same type: using @Qualifier or @Primary
 
-Nếu application context có nhiều bean triển khai cùng một interface, Spring cần biết bean nào được inject. Có thể đánh dấu implementation mặc định bằng `@Primary`:
+If the application context has multiple beans implementing the same interface, Spring needs to know which bean to inject. You can mark the default implementation with `@Primary`:
 
 ```java
 @Service
@@ -400,7 +400,7 @@ class DefaultDeploymentService implements DeploymentService {
 }
 ```
 
-Hoặc chỉ định rõ bean cần dùng bằng `@Qualifier` ở constructor:
+Or explicitly specify the bean to use with `@Qualifier` on the constructor:
 
 ```java
 public DeploymentCommands(
@@ -411,24 +411,24 @@ public DeploymentCommands(
 }
 ```
 
-Tên trong `@Qualifier` phải khớp bean name đã đăng ký. Dùng qualifier khi command cần implementation cụ thể, ví dụ client gọi staging API và client gọi production API.
+The name in `@Qualifier` must match the registered bean name. Use qualifiers when a command needs a specific implementation, such as a client calling a staging API versus a client calling a production API.
 
-## Giữ command class mỏng, đặt nghiệp vụ trong service
+## Keep command classes thin, put business logic in services
 
-Command class là adapter giữa dòng lệnh và ứng dụng. Nó nên tập trung vào:
+A command class is an adapter between the command line and the application. It should focus on:
 
-1. Nhận argument/option do người dùng truyền.
-2. Kết hợp chúng với cấu hình cần thiết.
-3. Gọi service phù hợp.
-4. Chuyển kết quả thành thông báo hoặc dữ liệu output.
+1. Receiving user-supplied arguments/options.
+2. Combining them with necessary configuration.
+3. Calling the appropriate service.
+4. Converting the result into a message or output data.
 
-Service nên đảm nhiệm quy tắc nghiệp vụ, truy cập repository, gọi HTTP client, transaction và xử lý lỗi nghiệp vụ. Ví dụ, nếu thao tác triển khai cần transaction hoặc audit, đặt logic đó trong service thay vì viết trực tiếp trong command method.
+Services should handle business rules, repository access, HTTP client calls, transactions, and business error handling. For example, if a deployment operation requires transactions or auditing, place that logic in the service instead of writing it directly inside the command method.
 
-Tránh lưu trạng thái riêng của một lần gọi command trong field mutable của command bean. Spring bean thường là singleton; nhiều lần gọi command sẽ sử dụng cùng instance. Dữ liệu tạm của một lần gọi nên nằm trong biến local hoặc request object.
+Avoid storing per-invocation state in mutable fields of a command bean. Spring beans are typically singletons; multiple command invocations share the same instance. Temporary data for a single invocation should live in local variables or request objects.
 
-## Programmatic command cũng nhận dependency từ Spring
+## Programmatic commands also receive Spring dependencies
 
-Nếu không dùng annotation class, Spring Shell 4.x cho phép khai báo command bằng bean `Command`. Tham số của phương thức `@Bean` được Spring inject như các dependency khác:
+If you do not use annotated classes, Spring Shell 4.x allows declaring commands using a `Command` bean. Parameters of the `@Bean` method are injected by Spring like other dependencies:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -445,7 +445,7 @@ class DeploymentCommandConfiguration {
 
         return Command.builder()
             .name("deploy status")
-            .description("Xem trạng thái môi trường mặc định")
+            .description("View default environment status")
             .execute(context -> {
                 String status = deploymentService.getStatus(
                     properties.defaultEnvironment());
@@ -455,19 +455,19 @@ class DeploymentCommandConfiguration {
 }
 ```
 
-Cách này phù hợp khi muốn đăng ký command ở một lớp cấu hình hoặc tạo command từ dependency có sẵn. Với số lượng command lớn, annotation class thường dễ nhóm theo chức năng và dễ đọc hơn.
+This approach is useful when you want to register commands in a configuration class or build commands from existing dependencies. With a large number of commands, annotated classes are usually easier to group by feature and read.
 
-## Kiểm thử dependency injection
+## Testing dependency injection
 
-Nên kiểm tra cả wiring của application context và hành vi command:
+Both application context wiring and command behavior should be tested:
 
-- **Unit test:** tạo command class với service giả/mock qua constructor; kiểm tra command gọi đúng service và truyền đúng dữ liệu.
-- **Context test:** khởi động Spring context và xác nhận command bean, service bean cùng configuration properties đã được đăng ký.
-- **Command integration test:** dùng Spring Shell test support để thực thi command và kiểm tra output.
-- **Configuration test:** nạp các giá trị YAML/profile khác nhau và xác nhận command nhận đúng cấu hình.
-- **Validation test:** cung cấp cấu hình thiếu hoặc sai để xác nhận application context báo lỗi ngay khi khởi tạo.
+- **Unit test:** instantiate the command class with a fake/mock service via the constructor; verify the command calls the right service and passes the right data.
+- **Context test:** start the Spring context and verify that the command bean, service bean, and configuration properties are registered.
+- **Command integration test:** use Spring Shell test support to execute commands and verify output.
+- **Configuration test:** load different YAML/profile values and verify the command receives the expected configuration.
+- **Validation test:** provide missing or invalid configuration to verify the application context fails fast at startup.
 
-Ví dụ kiểm tra command bean được tạo trong Spring Boot:
+Example verifying that command beans are created in Spring Boot:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -495,47 +495,47 @@ class DeploymentWiringTests {
 }
 ```
 
-Trong ví dụ, interactive runner được tắt để test không mở REPL và chờ input. Nếu dự án dùng Spring Shell 3.x, hãy điều chỉnh property theo cấu hình runner của phiên bản đang sử dụng.
+In this example, the interactive runner is disabled so the test does not open a REPL and wait for input. If your project uses Spring Shell 3.x, adjust the property according to your version's runner configuration.
 
-## Lỗi thường gặp
+## Common issues
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Solution |
 | --- | --- | --- |
-| Không tìm thấy bean service khi khởi động | Implementation chưa có `@Service`/`@Component` hoặc nằm ngoài component scan. | Đăng ký bean và kiểm tra package scan. |
-| Command không xuất hiện trong `help` | Class không được đăng ký theo annotation model của phiên bản. | Kiểm tra `@Component` ở 4.x, `@CommandScan`/`@EnableCommand` ở 3.3.x hoặc `@ShellComponent` ở legacy model. |
-| Constructor báo không có bean phù hợp | Chưa đăng ký service hoặc có nhiều implementation không phân biệt. | Thêm bean, `@Primary` hoặc `@Qualifier`. |
-| Giá trị cấu hình là `null` hoặc bằng giá trị mặc định ngoài dự kiến | Configuration properties chưa được scan/enable hoặc key YAML sai. | Kiểm tra prefix, tên key và `@ConfigurationPropertiesScan`. |
-| `@ConfigurationProperties` không được inject | Class chỉ có annotation nhưng chưa được đăng ký thành bean. | Dùng `@ConfigurationPropertiesScan` hoặc `@EnableConfigurationProperties`. |
-| Constructor-bound properties không khởi tạo | Cố gắng dùng `@Component` cùng constructor binding. | Đăng ký type bằng configuration properties scanning/enable, không dùng component scanning. |
-| Cấu hình sai nhưng ứng dụng vẫn khởi động | Chưa bật validation hoặc thiếu validation implementation. | Thêm `@Validated`, constraint và starter validation. |
-| Command method không nhận dependency như mong muốn | Nhầm tham số method với constructor dependency. | Dùng constructor injection cho bean; method parameter dành cho argument/option command. |
-| Command giữ dữ liệu từ lần chạy trước | Lưu input tạm trong field của singleton command bean. | Dùng biến local hoặc request object cho mỗi lần gọi. |
-| Unit test chạy được nhưng application context lỗi | Test tự tạo command bằng `new`, bỏ qua Spring wiring. | Bổ sung context test để xác nhận bean registration và dependency resolution. |
+| Service bean not found at startup | Implementation lacks `@Service`/`@Component` or is outside component scan. | Register the bean and check package scanning. |
+| Command does not appear in `help` | Class is not registered according to the version's annotation model. | Check `@Component` in 4.x, `@CommandScan`/`@EnableCommand` in 3.3.x, or `@ShellComponent` in the legacy model. |
+| Constructor reports no matching bean | Service is not registered or multiple implementations are ambiguous. | Add the bean, `@Primary`, or `@Qualifier`. |
+| Configuration value is `null` or unexpectedly equals default value | Configuration properties are not scanned/enabled or YAML key is wrong. | Check the prefix, key names, and `@ConfigurationPropertiesScan`. |
+| `@ConfigurationProperties` is not injected | Class has the annotation but has not been registered as a bean. | Use `@ConfigurationPropertiesScan` or `@EnableConfigurationProperties`. |
+| Constructor-bound properties fail to initialize | Attempted to use `@Component` alongside constructor binding. | Register the type via configuration properties scanning/enabling, not component scanning. |
+| Invalid configuration yet application still starts | Validation is not enabled or validation implementation is missing. | Add `@Validated`, constraints, and the validation starter. |
+| Command method does not receive dependency as expected | Confused method parameters with constructor dependencies. | Use constructor injection for beans; method parameters are for command arguments/options. |
+| Command retains data from previous run | Stored temporary input in a field of a singleton command bean. | Use local variables or a request object per invocation. |
+| Unit tests pass but application context fails | Tests instantiate the command directly with `new`, bypassing Spring wiring. | Add context tests to verify bean registration and dependency resolution. |
 
-## Checklist trước khi phát hành CLI
+## Pre-release CLI checklist
 
-- [ ] Command class được đăng ký đúng theo Spring Shell version.
-- [ ] Command class và service nằm trong phạm vi component/command scanning.
-- [ ] Dependency bắt buộc được inject qua constructor.
-- [ ] Tham số method chỉ đại diện argument/option của command.
-- [ ] Cấu hình nhóm được gom vào `@ConfigurationProperties`.
-- [ ] Configuration properties đã được scan hoặc enable.
-- [ ] Validation cấu hình được bật khi có yêu cầu.
-- [ ] Bean cùng kiểu đã được phân biệt bằng `@Qualifier` hoặc `@Primary`.
-- [ ] Command class không giữ trạng thái tạm giữa các lần gọi.
-- [ ] Nghiệp vụ nằm trong service và được kiểm thử độc lập.
-- [ ] Có context test xác nhận command, service và properties bean được đăng ký.
-- [ ] Test không vô tình mở REPL và chờ input terminal.
+- [ ] Command classes are registered correctly for the Spring Shell version.
+- [ ] Command classes and services are within component/command scanning scope.
+- [ ] Required dependencies are injected via constructor.
+- [ ] Method parameters only represent command arguments/options.
+- [ ] Related configurations are grouped into `@ConfigurationProperties`.
+- [ ] Configuration properties are scanned or enabled.
+- [ ] Configuration validation is enabled when required.
+- [ ] Beans of the same type are disambiguated using `@Qualifier` or `@Primary`.
+- [ ] Command classes do not hold temporary state between invocations.
+- [ ] Business logic resides in services and is tested independently.
+- [ ] Context tests verify that command, service, and properties beans are registered.
+- [ ] Tests do not accidentally open a REPL and wait for terminal input.
 
-## Ghi nhớ
+## Key takeaways
 
-Lớp khai báo command có thể nhận service và cấu hình vì nó được Spring quản lý như một bean. Dùng constructor injection cho dependency bắt buộc; Spring Shell phân tích argument/option từ command method. Với cấu hình có cấu trúc, dùng `@ConfigurationProperties` và đăng ký bằng `@ConfigurationPropertiesScan` hoặc `@EnableConfigurationProperties`; dùng `@Value` cho một vài giá trị đơn lẻ. Spring Shell 3.3.x có `@CommandScan`/`@EnableCommand` cho annotation model mới và `@ShellComponent`/`@ShellMethod` cho legacy model; Spring Shell 4.x dùng `@Component` cùng `@Command` trong annotation model. Giữ command mỏng, đặt nghiệp vụ trong service và kiểm thử cả hành vi lẫn Spring bean wiring.
+A command declaration class can receive services and configuration because it is managed by Spring as a bean. Use constructor injection for required dependencies; Spring Shell parses arguments/options from command methods. For structured configuration, use `@ConfigurationProperties` and register it with `@ConfigurationPropertiesScan` or `@EnableConfigurationProperties`; use `@Value` for a few single values. Spring Shell 3.3.x provides `@CommandScan`/`@EnableCommand` for the new annotation model and `@ShellComponent`/`@ShellMethod` for the legacy model; Spring Shell 4.x uses `@Component` with `@Command` in the annotation model. Keep commands thin, place business logic in services, and test both behavior and Spring bean wiring.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Shell 4.0.4 — Command Registration](https://docs.spring.io/spring-shell/reference/commands/registration.html): annotation model với `@Component`/`@Command`, programmatic command bean và đăng ký command.
-- [Spring Shell 3.3.4 — Annotation](https://docs.spring.io/spring-shell/reference/3.3/commands/registration/annotation.html): `@Command`, `@CommandScan` và `@EnableCommand`.
-- [Spring Shell 3.3.4 — Legacy Annotation](https://docs.spring.io/spring-shell/reference/3.3/commands/registration/legacyannotation.html): `@ShellComponent` và `@ShellMethod`.
-- [Spring Shell 3.3.4 — Getting Started](https://docs.spring.io/spring-shell/reference/3.3/getting-started.html): starter, tạo project và command annotation.
-- [Spring Framework — Dependency Injection](https://docs.spring.io/spring-framework/reference/core/beans/dependencies/factory-collaborators.html): constructor injection, setter injection và cách container giải quyết dependency.
-- [Spring Boot — Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html): `@Value`, `@ConfigurationProperties`, binding, profiles, property sources và validation.
+- [Spring Shell 4.0.4 — Command Registration](https://docs.spring.io/spring-shell/reference/commands/registration.html): annotation model with `@Component`/`@Command`, programmatic command beans, and command registration.
+- [Spring Shell 3.3.4 — Annotation](https://docs.spring.io/spring-shell/reference/3.3/commands/registration/annotation.html): `@Command`, `@CommandScan`, and `@EnableCommand`.
+- [Spring Shell 3.3.4 — Legacy Annotation](https://docs.spring.io/spring-shell/reference/3.3/commands/registration/legacyannotation.html): `@ShellComponent` and `@ShellMethod`.
+- [Spring Shell 3.3.4 — Getting Started](https://docs.spring.io/spring-shell/reference/3.3/getting-started.html): starter, project setup, and command annotations.
+- [Spring Framework — Dependency Injection](https://docs.spring.io/spring-framework/reference/core/beans/dependencies/factory-collaborators.html): constructor injection, setter injection, and how the container resolves dependencies.
+- [Spring Boot — Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html): `@Value`, `@ConfigurationProperties`, binding, profiles, property sources, and validation.

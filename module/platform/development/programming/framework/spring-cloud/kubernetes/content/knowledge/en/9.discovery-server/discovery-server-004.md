@@ -1,42 +1,42 @@
-# Cấu hình HTTP DiscoveryClient kết nối đến server
+# Configuring HTTP DiscoveryClient to Connect to the Server
 
-## Mục tiêu trong chương Discovery Server
+## Goal in the Discovery Server Chapter
 
-Trong module **SPRING_CLOUD_KUBERNETES**, DiscoveryClient giúp ứng dụng Spring lấy danh sách dịch vụ và địa chỉ instance trên Kubernetes. Khi chọn HTTP DiscoveryClient, ứng dụng gửi yêu cầu tới **Spring Cloud Kubernetes Discovery Server**; server đảm nhiệm việc đọc dữ liệu discovery từ Kubernetes API.
+In the **SPRING_CLOUD_KUBERNETES** module, DiscoveryClient enables a Spring application to retrieve service lists and instance addresses on Kubernetes. When choosing HTTP DiscoveryClient, the application sends requests to **Spring Cloud Kubernetes Discovery Server**; the server handles reading discovery data from the Kubernetes API.
 
-Bài này hướng dẫn cấu hình phía client, chọn URL phù hợp với nơi chạy, đặt cấu hình đúng phía server và xác minh từng chặng kết nối. Sau bài học, bạn có thể:
+This lesson guides client-side configuration, choosing the right URL for where the client runs, configuring the server side properly, and verifying each hop of the connection. After this lesson, you can:
 
-- Chọn đúng starter và khai báo URL của Discovery Server.
-- Phân biệt cấu hình kết nối phía client với phạm vi namespace và RBAC phía server.
-- Đọc kết quả `getServices()` và `getInstances()` từ ứng dụng Spring.
-- Thực hành trong cluster hoặc qua port-forward khi chạy local.
-- Phân biệt lỗi lấy danh sách dịch vụ với lỗi gọi một dịch vụ đã tìm thấy.
+- Choose the right starter and declare the Discovery Server URL.
+- Distinguish client-side connection configuration from server-side namespace scope and RBAC.
+- Read `getServices()` and `getInstances()` results from a Spring application.
+- Practice inside the cluster or via port-forward when running locally.
+- Distinguish errors retrieving the service list from errors calling a discovered service.
 
-Các ví dụ dùng ứng dụng gọi `checkout`, dịch vụ đích `catalog`, namespace nghiệp vụ `learning` và namespace hạ tầng `platform`. Discovery Server được giả định đã triển khai với Service tên `discovery-server`, công bố cổng `80` và chuyển tiếp tới cổng server `8761`. Đó là quy ước của ví dụ; phải thay bằng tên, namespace và cổng thực tế khi áp dụng.
+The examples use the calling application `checkout`, the target service `catalog`, the business namespace `learning`, and the infrastructure namespace `platform`. Discovery Server is assumed to be deployed with a Service named `discovery-server`, exposing port `80` and forwarding to server port `8761`. Those are example conventions; replace them with actual names, namespaces, and ports when applying.
 
-## 1. Hiểu đúng vai trò của HTTP DiscoveryClient
+## 1. Understanding the Role of HTTP DiscoveryClient Properly
 
 ```mermaid
 flowchart LR
-    A[Ứng dụng checkout] -->|HTTP lấy danh mục| S[Discovery Server]
-    S -->|Kubernetes API với ServiceAccount| K[Kubernetes API server]
-    A -->|Request nghiệp vụ sau khi chọn instance| B[Dịch vụ catalog]
+    A[checkout application] -->|HTTP fetch catalog| S[Discovery Server]
+    S -->|Kubernetes API with ServiceAccount| K[Kubernetes API server]
+    A -->|Business request after selecting instance| B[catalog service]
 ```
 
-Có hai đường kết nối cần cấu hình và quan sát riêng:
+There are two connection paths to configure and observe separately:
 
-1. **Đường discovery:** `checkout → Discovery Server`. Mục tiêu là lấy thông tin dịch vụ.
-2. **Đường nghiệp vụ:** `checkout → catalog`. Mục tiêu là gửi request đến địa chỉ được lựa chọn.
+1. **Discovery path:** `checkout → Discovery Server`. The goal is to retrieve service information.
+2. **Business path:** `checkout → catalog`. The goal is to send requests to the selected address.
 
-Discovery Server không mặc nhiên chuyển tiếp request nghiệp vụ. Lấy được địa chỉ `10.42.2.17:8080` không có nghĩa server sẽ proxy request tới địa chỉ đó giúp client.
+Discovery Server does not by default forward business requests. Obtaining the address `10.42.2.17:8080` does not mean the server will proxy requests to that address on the client's behalf.
 
-Ứng dụng tiêu thụ HTTP discovery không cần quyền đọc Kubernetes API **cho riêng chức năng này**. Quyền đọc tài nguyên nằm ở ServiceAccount của Discovery Server. Nếu ứng dụng còn dùng tính năng khác để đọc ConfigMap hoặc Secret qua API, các nhu cầu quyền của tính năng đó vẫn phải được xét riêng.
+The application consuming HTTP discovery does not need Kubernetes API read permissions **for this function alone**. Resource read permissions reside on Discovery Server's ServiceAccount. If the application also uses other features to read ConfigMaps or Secrets via the API, the permission needs of those features must still be evaluated separately.
 
-Khi chỉ cần gọi DNS của một Kubernetes Service ổn định, bạn có thể dùng DNS trực tiếp. HTTP discovery phù hợp khi ứng dụng cần abstraction `DiscoveryClient`, thông tin instance hoặc tích hợp với thành phần Spring Cloud sử dụng danh sách instance. Quyết định sử dụng nên xuất phát từ nhu cầu này.
+When you only need to call the DNS name of a stable Kubernetes Service, you can use DNS directly. HTTP discovery is appropriate when the application needs the `DiscoveryClient` abstraction, instance details, or integration with Spring Cloud components that consume an instance list. The decision to use it should follow from this need.
 
-## 2. Chuẩn bị dependency và phiên bản
+## 2. Preparing Dependencies and Versions
 
-Starter dành cho cách kết nối này là:
+The starter for this connection approach is:
 
 ```xml
 <dependency>
@@ -45,27 +45,27 @@ Starter dành cho cách kết nối này là:
 </dependency>
 ```
 
-Đoạn trên giả định dự án đã quản lý phiên bản bằng Spring Cloud BOM phù hợp với Spring Boot. Không lấy một phiên bản starter ngẫu nhiên rồi ghép vào một release train khác. Cần đối chiếu Spring Boot, Spring Cloud, Spring Cloud Kubernetes và phiên bản image của Discovery Server trong cùng kế hoạch nâng cấp. Xem [tài liệu Spring Cloud Release](https://docs.spring.io/spring-cloud-release/reference/index.html).
+The snippet above assumes the project manages versions via a Spring Cloud BOM compatible with Spring Boot. Do not pick an arbitrary starter version and mix it into a different release train. Align Spring Boot, Spring Cloud, Spring Cloud Kubernetes, and the Discovery Server image version within the same upgrade plan. See [Spring Cloud Release documentation](https://docs.spring.io/spring-cloud-release/reference/index.html).
 
-Với một ứng dụng servlet dùng trong bài thực hành, phần web có thể đã được khai báo bằng starter riêng của dự án. Dependency discovery ở trên bổ sung khả năng tra cứu dịch vụ; nó không tự thay thế cấu hình HTTP client nghiệp vụ hoặc mọi thành phần cân bằng tải cần dùng.
+For a servlet application used in the hands-on exercise, the web layer may already be declared by the project's own starter. The discovery dependency above adds service lookup capability; it does not replace business HTTP client configuration or any load-balancing components you need.
 
-Phân biệt các lựa chọn để không vô tình đưa nhiều implementation cùng mục đích vào classpath:
+Distinguish the options so you do not accidentally put multiple implementations serving the same purpose on the classpath:
 
-| Lựa chọn | Cách lấy dữ liệu discovery |
+| Option | How discovery data is retrieved |
 |---|---|
-| HTTP DiscoveryClient trong bài | Gọi Spring Cloud Kubernetes Discovery Server |
-| DiscoveryClient dựa trên Fabric8 | Dùng Kubernetes client để đọc API |
-| DiscoveryClient dựa trên Kubernetes Java Client | Dùng Kubernetes client để đọc API |
+| HTTP DiscoveryClient in this lesson | Calls Spring Cloud Kubernetes Discovery Server |
+| Fabric8-based DiscoveryClient | Uses a Kubernetes client to read the API |
+| Kubernetes Java Client-based DiscoveryClient | Uses a Kubernetes client to read the API |
 
-Nếu nhiều starter discovery cùng xuất hiện, hãy kiểm tra dependency tree và các bean discovery thực tế. Một `CompositeDiscoveryClient` có thể kết hợp nhiều nguồn; vì vậy, chỉ nhìn thấy một bean kiểu `DiscoveryClient` chưa chứng minh ứng dụng đang dùng đúng đường HTTP dự kiến.
+If multiple discovery starters appear together, inspect the dependency tree and the actual discovery beans. A `CompositeDiscoveryClient` can combine multiple sources; therefore, simply seeing a bean of type `DiscoveryClient` does not prove the application is using the expected HTTP path.
 
-Starter HTTP được thiết kế cho Spring Cloud Kubernetes Discovery Server, như mô tả tại [DiscoveryClient for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html). Không trỏ nó tới Eureka chỉ vì hệ thống đó cũng là một discovery server hoặc tình cờ dùng cùng số cổng.
+The HTTP starter is designed for Spring Cloud Kubernetes Discovery Server, as described in [DiscoveryClient for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html). Do not point it at Eureka merely because that system is also a discovery server or happens to use the same port number.
 
-## 3. Khai báo URL kết nối phía client
+## 3. Declaring the Connection URL on the Client Side
 
-### 3.1. Cấu hình tối thiểu trong cluster
+### 3.1. Minimal In-Cluster Configuration
 
-Ví dụ trong cấu hình ứng dụng `checkout`:
+Example in the `checkout` application configuration:
 
 ```yaml
 spring:
@@ -78,31 +78,31 @@ spring:
         discovery-server-url: http://discovery-server.platform.svc.cluster.local:80
 ```
 
-Thuộc tính cần đặt đúng là:
+The exact property to set is:
 
 ```text
 spring.cloud.kubernetes.discovery.discovery-server-url
 ```
 
-Đây là URL của Discovery Server; xem [phụ lục thuộc tính Spring Cloud Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/appendix.html). Chú ý có cả đoạn `discovery` trước `discovery-server-url`.
+This is the URL of Discovery Server; see [Spring Cloud Kubernetes property appendix](https://docs.spring.io/spring-cloud-kubernetes/reference/appendix.html). Note the `discovery` segment before `discovery-server-url`.
 
-Với ví dụ trên:
+In the example above:
 
-| Thành phần URL | Ý nghĩa |
+| URL component | Meaning |
 |---|---|
-| `http` | Giao thức dùng cho chặng client tới Discovery Server |
-| `discovery-server` | Tên Service của server |
-| `platform` | Namespace của Service đó |
-| `svc.cluster.local` | Phần DNS cluster giả định trong ví dụ |
-| `80` | Cổng Service mà client truy cập |
+| `http` | Protocol used for the client-to-Discovery-Server hop |
+| `discovery-server` | Service name of the server |
+| `platform` | Namespace of that Service |
+| `svc.cluster.local` | Assumed cluster DNS suffix in the example |
+| `80` | Service port accessed by the client |
 
-Cluster có thể dùng domain khác `cluster.local`. Kiểm tra DNS thực tế thay vì sao chép hậu tố này sang mọi môi trường.
+A cluster may use a domain other than `cluster.local`. Check the actual DNS instead of copying this suffix into every environment.
 
-Cấu hình URL gốc của server; không thêm `/apps`, `/apps/catalog` hoặc `/eureka` vào giá trị trên. Các endpoint API phục vụ discovery được client gọi theo giao thức của implementation. Nếu đặt sau reverse proxy có tiền tố đường dẫn, phải kiểm chứng cách xử lý tiền tố với đúng phiên bản và cấu hình rewrite của proxy.
+Configure the server's base URL; do not append `/apps`, `/apps/catalog`, or `/eureka` to the value above. Discovery API endpoints are called by the client according to the implementation's protocol. If placed behind a reverse proxy with a path prefix, verify prefix handling with the exact version and the proxy's rewrite configuration.
 
-### 3.2. Tách URL khỏi cấu hình đóng gói
+### 3.2. Separating the URL from Packaged Configuration
 
-Có thể tham chiếu một biến môi trường do dự án tự đặt tên:
+You can reference a project-defined environment variable:
 
 ```yaml
 spring:
@@ -115,9 +115,9 @@ spring:
         discovery-server-url: ${DISCOVERY_SERVER_URL}
 ```
 
-`DISCOVERY_SERVER_URL` trong ví dụ là biến được placeholder trên tham chiếu. Nó không tự trở thành thuộc tính Spring Cloud Kubernetes nếu bạn bỏ khai báo ánh xạ trong YAML.
+`DISCOVERY_SERVER_URL` in the example is a variable referenced by the placeholder above. It does not automatically become a Spring Cloud Kubernetes property if you omit the mapping declaration in YAML.
 
-Ví dụ một đoạn cấu hình container:
+Example container configuration snippet:
 
 ```yaml
 env:
@@ -125,13 +125,13 @@ env:
     value: http://discovery-server.platform.svc.cluster.local:80
 ```
 
-Ví dụ này chủ ý không đặt giá trị mặc định là `localhost`. Nhờ đó, thiếu cấu hình ở môi trường triển khai sẽ lộ ra khi nạp cấu hình thay vì âm thầm kết nối nhầm vào chính container.
+This example intentionally avoids setting a default value of `localhost`. That way, missing configuration in a deployment environment surfaces during configuration loading instead of silently connecting to the container itself by mistake.
 
-Spring Boot hỗ trợ cấu hình từ file, biến môi trường và tham số dòng lệnh theo thứ tự ưu tiên xác định. Khi giá trị có vẻ không được áp dụng, kiểm tra profile và nguồn ghi đè trước khi thay tên thuộc tính. Xem [Externalized Configuration của Spring Boot](https://docs.spring.io/spring-boot/reference/features/external-config.html).
+Spring Boot supports configuration from files, environment variables, and command-line arguments in a defined precedence order. When a value appears not to take effect, check profiles and override sources before renaming the property. See [Spring Boot Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html).
 
-### 3.3. Chọn đúng cổng theo đường gọi
+### 3.3. Choosing the Right Port for the Call Path
 
-Giả định Service của Discovery Server như sau:
+Assume the Discovery Server Service is as follows:
 
 ```yaml
 apiVersion: v1
@@ -149,23 +149,23 @@ spec:
   type: ClusterIP
 ```
 
-Client gọi qua Service dùng `:80`; cổng tiến trình `8761` là cổng đích sau chuyển tiếp. Ghép DNS của Service với `:8761` sẽ sai nếu Service không công bố cổng đó.
+Clients calling through the Service use `:80`; process port `8761` is the target port after forwarding. Combining the Service DNS name with `:8761` will fail if the Service does not expose that port.
 
-Đoạn YAML chỉ minh họa Service; nó không tự tạo Deployment, tiến trình server hoặc ServiceAccount. Selector phải khớp nhãn Pod của Deployment thực tế. Không coi Service đã tồn tại là bằng chứng server đã có endpoint sẵn sàng.
+The YAML snippet only illustrates the Service; it does not create the Deployment, server process, or ServiceAccount. The selector must match the Pod labels of the actual Deployment. Do not treat an existing Service as proof that the server already has ready endpoints.
 
-## 4. Đặt cấu hình đúng phía client và server
+## 4. Placing Configuration Correctly on Client and Server
 
-| Nội dung | Thành phần cần cấu hình trong mô hình HTTP discovery |
+| Item | Component to configure in the HTTP discovery model |
 |---|---|
-| URL để client gọi server | Ứng dụng chạy HTTP DiscoveryClient |
-| DNS, đường mạng tới Discovery Server | Môi trường chạy client và hạ tầng mạng |
-| Namespace được tra cứu, lọc dịch vụ tại nguồn | Discovery Server |
-| Quyền đọc tài nguyên Kubernetes cho discovery | ServiceAccount của Discovery Server |
-| Địa chỉ, cổng và thông tin HTTPS của instance được công bố | Tài nguyên dịch vụ và cấu hình discovery phía server |
-| Trust material hoặc xác thực cho chặng tới server nếu được bảo vệ | HTTP transport thực tế của client và lớp bảo vệ server |
-| Timeout, TLS, xác thực của request nghiệp vụ | HTTP client gọi dịch vụ đích |
+| URL for client to call server | Application running HTTP DiscoveryClient |
+| DNS, network path to Discovery Server | Client runtime environment and network infrastructure |
+| Namespaces queried, service filtering at source | Discovery Server |
+| Kubernetes resource read permissions for discovery | Discovery Server's ServiceAccount |
+| Published instance address, port, and HTTPS info | Service resources and server-side discovery configuration |
+| Trust material or authentication for the server hop if protected | Client's actual HTTP transport and server protection layer |
+| Timeouts, TLS, authentication of business requests | HTTP client calling the target service |
 
-Trong mô hình HTTP, phạm vi namespace phải đặt ở Discovery Server. Ví dụ một đoạn cấu hình container server chỉ tra cứu namespace `learning`:
+In the HTTP model, namespace scope must be configured on Discovery Server. Example server container configuration snippet looking up only the `learning` namespace:
 
 ```yaml
 env:
@@ -175,17 +175,17 @@ env:
     value: learning
 ```
 
-Đây là nội dung ở container **server**, không phải container `checkout`. Tài liệu [DiscoveryClient for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html) nêu riêng việc cấu hình phạm vi namespace ở server khi dùng HTTP client.
+This belongs in the **server** container, not the `checkout` container. The [DiscoveryClient for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html) documentation specifically notes configuring namespace scope on the server when using the HTTP client.
 
-Khai báo phạm vi không tự cấp RBAC. Nếu server chạy bằng ServiceAccount `discovery-server` ở namespace `platform` và cần đọc `learning`, binding trong namespace được đọc phải tham chiếu đúng ServiceAccount đó. Nếu dùng EndpointSlice, quyền đọc `endpointslices` thuộc API group `discovery.k8s.io` phải phù hợp với chế độ discovery được bật.
+Declaring scope does not grant RBAC automatically. If the server runs with ServiceAccount `discovery-server` in the `platform` namespace and needs to read `learning`, the binding in the target namespace must reference that exact ServiceAccount. If using EndpointSlice, read permission on `endpointslices` in API group `discovery.k8s.io` must match the enabled discovery mode.
 
-Không mở `all-namespaces` chỉ để làm biến mất một danh sách rỗng. Trước tiên xác định namespace cần đọc, tài nguyên implementation đang dùng và quyền tương ứng. Việc mở rộng phạm vi còn tăng dữ liệu server phải theo dõi và có thể làm nhiều ứng dụng thấy dịch vụ ngoài nhu cầu của chúng.
+Do not open `all-namespaces` just to make an empty list disappear. First identify the namespace to read, the resource the implementation uses, and the corresponding permissions. Expanding scope also increases the data the server must watch and can expose services to applications beyond their needs.
 
-Hai client cùng trỏ một Discovery Server không mặc nhiên nhận hai phạm vi namespace tách biệt chỉ vì mỗi client đặt cấu hình namespace khác nhau. Nếu cần cách ly phạm vi, hãy thiết kế server và chính sách truy cập phù hợp. Một bộ lọc dữ liệu discovery cũng không thay thế cơ chế phân quyền tenant.
+Two clients pointing at the same Discovery Server do not automatically receive two isolated namespace scopes merely because each client sets a different namespace configuration. If scope isolation is required, design appropriate servers and access policies. A discovery data filter also does not replace a tenant authorization mechanism.
 
-## 5. Kiểm tra Discovery Server trước khi kiểm tra Java client
+## 5. Verifying Discovery Server Before Checking the Java Client
 
-Từ môi trường có cùng đường mạng với client, thử endpoint của server:
+From an environment sharing the same network path as the client, test the server endpoints:
 
 ```bash
 curl --fail-with-body --connect-timeout 3 --max-time 10 \
@@ -195,16 +195,16 @@ curl --fail-with-body --connect-timeout 3 --max-time 10 \
   http://discovery-server.platform.svc.cluster.local:80/apps/catalog
 ```
 
-Dùng phiên bản `curl` hỗ trợ các tùy chọn trên. Nếu server được bảo vệ, lệnh thử cũng phải dùng cách xác thực và CA phù hợp với môi trường đó.
+Use a `curl` version that supports the options above. If the server is protected, test commands must also use authentication and CA settings appropriate for that environment.
 
-Hai endpoint cần phân biệt:
+Two endpoints to distinguish:
 
-- `/apps`: lấy danh mục với tên dịch vụ và thông tin instance.
-- `/apps/{name}`: lấy các instance của một dịch vụ cụ thể.
+- `/apps`: retrieves the catalog with service names and instance information.
+- `/apps/{name}`: retrieves the instances of a specific service.
 
-Các endpoint này được mô tả trong [tài liệu Spring Cloud Kubernetes Discovery Server](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-discoveryserver.html).
+These endpoints are described in [Spring Cloud Kubernetes Discovery Server documentation](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-discoveryserver.html).
 
-Ví dụ rút gọn, giả định response cho `/apps/catalog`:
+Abbreviated, hypothetical example response for `/apps/catalog`:
 
 ```json
 [
@@ -220,15 +220,15 @@ Ví dụ rút gọn, giả định response cho `/apps/catalog`:
 ]
 ```
 
-JSON chỉ minh họa dữ liệu cần đọc; metadata và cấu trúc chi tiết phải đối chiếu với phiên bản server thực tế. Không dùng dữ liệu minh họa như kết quả kiểm thử cluster.
+The JSON only illustrates the fields to inspect; detailed metadata and structure must be checked against the actual server version. Do not use illustrative data as cluster test results.
 
-Nếu HTTP trả thành công nhưng không có instance `catalog`, hãy kiểm tra phạm vi namespace, bộ lọc, Service, selector, endpoint và readiness. Lấy được danh mục thành công chỉ xác nhận chặng tới server đang phục vụ API; nó chưa xác nhận dịch vụ nghiệp vụ có backend dùng được.
+If HTTP succeeds yet no `catalog` instances appear, check namespace scope, filters, Service, selector, endpoints, and readiness. Successfully retrieving the catalog only confirms the hop to the server is serving the API; it does not confirm the business service has usable backends.
 
-Tránh in toàn bộ metadata trong log production khi không cần thiết. Dữ liệu discovery có thể bao gồm địa chỉ nội bộ, nhãn và annotation phục vụ vận hành.
+Avoid printing full metadata in production logs unnecessarily. Discovery data may include internal addresses, labels, and operational annotations.
 
-## 6. Dùng DiscoveryClient trong ứng dụng Spring
+## 6. Using DiscoveryClient in a Spring Application
 
-Ví dụ sau đặt một kiểm tra đơn giản sau khi ứng dụng khởi động. Chỉ bật bean kiểm tra khi profile `discovery-check` được kích hoạt.
+The following example runs a simple check after the application starts. Enable the check bean only when the `discovery-check` profile is active.
 
 ```java
 package example.checkout;
@@ -268,7 +268,7 @@ public class CheckoutApplication {
                     discoveryClient.getInstances("catalog");
 
             if (instances.isEmpty()) {
-                log.warn("Khong co instance catalog trong ket qua discovery");
+                log.warn("No catalog instances found in discovery results");
             }
 
             for (ServiceInstance instance : instances) {
@@ -284,38 +284,38 @@ public class CheckoutApplication {
 }
 ```
 
-`@EnableDiscoveryClient` thể hiện rõ mục đích của ví dụ; việc tạo implementation vẫn phụ thuộc dependency, auto-configuration, môi trường và các thuộc tính bật/tắt. Annotation không sửa được URL thiếu hoặc mạng không thông.
+`@EnableDiscoveryClient` makes the example's intent clear; creating the implementation still depends on dependencies, auto-configuration, environment, and enable/disable properties. The annotation cannot fix a missing URL or broken network path.
 
-Tên truyền vào `getInstances("catalog")` phải là định danh dịch vụ mà server công bố. `spring.application.name: checkout` đặt tên cho ứng dụng gọi; nó không đổi tên Kubernetes Service đích thành `checkout` và không tự đăng ký thêm một Kubernetes Service.
+The name passed to `getInstances("catalog")` must be the service identifier published by the server. `spring.application.name: checkout` names the calling application; it does not rename the target Kubernetes Service to `checkout` and does not automatically register an additional Kubernetes Service.
 
-`getServices()` dùng để quan sát trong bài thực hành. Không thêm việc liệt kê toàn bộ danh mục vào mọi request nghiệp vụ hoặc mọi probe nếu ứng dụng không cần điều đó.
+`getServices()` is used for observation in the hands-on exercise. Do not add listing the entire catalog to every business request or every probe if the application does not need it.
 
-Mã trên sử dụng API blocking. Với ứng dụng reactive, dùng implementation và luồng reactive thích hợp; không đặt lời gọi blocking trực tiếp lên event loop chỉ để tái sử dụng ví dụ.
+The code above uses a blocking API. For reactive applications, use an appropriate reactive implementation and flow; do not place blocking calls directly on the event loop just to reuse the example.
 
-## 7. Chạy client local bằng port-forward
+## 7. Running the Client Locally with Port-Forward
 
-### 7.1. Mở đường đến Discovery Server
+### 7.1. Opening a Path to Discovery Server
 
-Trong một terminal dành cho thực hành, giả định người chạy có quyền truy cập tài nguyên và port-forward:
+In a terminal for practice, assume the user has permission to access the resource and run port-forward:
 
 ```bash
 kubectl port-forward -n platform service/discovery-server 18761:80
 ```
 
-Giữ tiến trình port-forward chạy trong thời gian thử. Với Service giả định trong bài, `80` là cổng Service, còn `18761` là cổng trên máy local.
+Keep the port-forward process running during the test. With the assumed Service in this lesson, `80` is the Service port, and `18761` is the port on the local machine.
 
-Kiểm tra đường nối:
+Verify the connection:
 
 ```bash
 curl --fail-with-body --connect-timeout 3 --max-time 10 \
   http://localhost:18761/apps/catalog
 ```
 
-Không mang `http://localhost:18761` vào Deployment của `checkout`: trong Pod, `localhost` là môi trường mạng của Pod đó, không phải máy phát triển đang chạy port-forward.
+Do not put `http://localhost:18761` into `checkout`'s Deployment: inside a Pod, `localhost` is that Pod's own network namespace, not the development machine running port-forward.
 
-### 7.2. Dùng profile cấu hình riêng cho thực hành local
+### 7.2. Using a Separate Configuration Profile for Local Practice
 
-Ví dụ nội dung cấu hình profile `local-discovery`:
+Example configuration content for the `local-discovery` profile:
 
 ```yaml
 spring:
@@ -328,28 +328,28 @@ spring:
         discovery-server-url: http://localhost:18761
 ```
 
-Có thể kích hoạt hai profile `local-discovery,discovery-check` khi chạy ứng dụng đã được build. `spring.main.cloud-platform: KUBERNETES` dùng để kích hoạt nhận biết môi trường Kubernetes cho phiên thực hành ngoài cluster khi auto-configuration yêu cầu điều đó. Cơ chế override này được mô tả trong [phần Kubernetes Ecosystem Awareness của tài liệu Spring Cloud](https://docs.spring.io/spring-cloud/docs/current/reference/htmlsingle/spring-cloud.html#_kubernetes_ecosystem_awareness).
+You can activate both profiles `local-discovery,discovery-check` when running the built application. `spring.main.cloud-platform: KUBERNETES` enables Kubernetes platform detection for an out-of-cluster practice session when auto-configuration requires it. This override mechanism is described in the [Kubernetes Ecosystem Awareness section of Spring Cloud documentation](https://docs.spring.io/spring-cloud/docs/current/reference/htmlsingle/spring-cloud.html#_kubernetes_ecosystem_awareness).
 
-Chỉ bật cấu hình này cho mục đích đã xác định. Nếu classpath còn các tính năng Kubernetes khác, việc ép nhận diện Kubernetes có thể làm chúng cũng được xét khởi tạo. Vì vậy cần kiểm tra các starter có trong ứng dụng, thay vì giả định mọi kết nối đều đi qua Discovery Server.
+Enable this configuration only for its intended purpose. If the classpath contains other Kubernetes features, forcing Kubernetes detection may cause them to be considered for initialization as well. Therefore, check which starters exist in the application instead of assuming every connection goes through Discovery Server.
 
-Nếu dự án dùng bootstrap context kiểu cũ, vị trí đặt các thuộc tính khởi tạo môi trường có thể khác; đối chiếu cấu hình khởi động của phiên bản đang dùng. Ví dụ chính của bài dùng cấu hình ứng dụng thông thường, không yêu cầu bật bootstrap để khai báo URL.
+If the project uses legacy bootstrap context, where environment initialization properties are placed may differ; check the startup configuration of the version in use. The main example in this lesson uses standard application configuration and does not require enabling bootstrap to declare the URL.
 
-### 7.3. Hiểu giới hạn của phép thử
+### 7.3. Understanding the Limits of the Test
 
-Giả sử `getInstances("catalog")` trả `10.42.2.17:8080`. Máy local có thể chưa có route tới Pod CIDR đó. Port-forward vừa mở chỉ phục vụ đường tới Discovery Server, không mở đường tới mọi instance mà server trả về.
+Suppose `getInstances("catalog")` returns `10.42.2.17:8080`. The local machine may not have a route to that Pod CIDR. The port-forward just opened only serves the path to Discovery Server, not a path to every instance the server returns.
 
-Trong tình huống này:
+In this situation:
 
 ```text
-localhost:18761/apps/catalog  -> thành công
-10.42.2.17:8080/api/products  -> có thể không truy cập được từ máy local
+localhost:18761/apps/catalog  -> succeeds
+10.42.2.17:8080/api/products  -> may not be reachable from the local machine
 ```
 
-Đây là hai điều kiện kết nối khác nhau. Để kiểm chứng request nghiệp vụ, chạy client trong cluster hoặc cung cấp kết nối mạng phù hợp tới các địa chỉ trả về. Nếu tự tạo một đường truy cập riêng cho backend, phải ghi rõ rằng đó là đường thử khác với đường gọi Pod IP do discovery cung cấp.
+These are two different connectivity conditions. To verify business requests, run the client inside the cluster or provide appropriate network connectivity to the returned addresses. If you create a separate access path to the backend, note clearly that it is a test path distinct from calling the Pod IP provided by discovery.
 
-## 8. Quản lý URL bằng ConfigMap và liên hệ cập nhật cấu hình
+## 8. Managing the URL with a ConfigMap and Relation to Configuration Updates
 
-URL nội bộ của Discovery Server thường là cấu hình không nhạy cảm. Có thể lưu riêng bằng ConfigMap:
+The internal Discovery Server URL is typically non-sensitive configuration. It can be stored separately in a ConfigMap:
 
 ```yaml
 apiVersion: v1
@@ -361,7 +361,7 @@ data:
   DISCOVERY_SERVER_URL: http://discovery-server.platform.svc.cluster.local:80
 ```
 
-Đoạn container của `checkout` nhận biến đó:
+Container snippet for `checkout` receiving that variable:
 
 ```yaml
 env:
@@ -372,48 +372,48 @@ env:
         key: DISCOVERY_SERVER_URL
 ```
 
-Kết hợp với placeholder `${DISCOVERY_SERVER_URL}` ở phần cấu hình client. Với cách đưa giá trị qua biến môi trường của container, cập nhật ConfigMap không thay đổi biến môi trường của tiến trình đang chạy. Cần tạo lại Pod theo cơ chế rollout đã chọn để lấy giá trị mới.
+Pair this with the `${DISCOVERY_SERVER_URL}` placeholder in the client configuration. When injecting values via container environment variables, updating the ConfigMap does not change environment variables of a running process. Recreate Pods through the chosen rollout mechanism to pick up the new value.
 
-Configuration Watcher không phải điều kiện để HTTP DiscoveryClient kết nối server. Nếu hệ thống dùng watcher hoặc cơ chế refresh, phải xác định cụ thể đối tượng client nào được tái tạo khi URL đổi. Một thông báo refresh không tự bảo đảm mọi HTTP transport và connection pool đã dùng URL mới.
+Configuration Watcher is not a prerequisite for HTTP DiscoveryClient to connect to the server. If the system uses a watcher or refresh mechanism, identify specifically which client object is recreated when the URL changes. A refresh notification does not by itself guarantee every HTTP transport and connection pool has switched to the new URL.
 
-Nếu server được bảo vệ bằng thông tin xác thực, lưu vật liệu nhạy cảm trong cơ chế Secret phù hợp và cấu hình đúng HTTP transport. Không đặt mật khẩu vào URL trong ConfigMap hoặc log. Việc server đọc Secret từ Kubernetes và việc client được phép truy cập endpoint discovery là hai chức năng cần thiết kế riêng.
+If the server is protected with credentials, store sensitive material in an appropriate Secret mechanism and configure the HTTP transport properly. Do not place passwords into URLs inside ConfigMaps or logs. The server reading Secrets from Kubernetes and clients being authorized to access the discovery endpoint are two functions that must be designed separately.
 
-## 9. HTTPS, mạng và tính sẵn sàng
+## 9. HTTPS, Networking, and Availability
 
-Tên gọi HTTP DiscoveryClient nói đến mô hình truy cập API của Discovery Server. Khi triển khai đường HTTPS, phải kiểm tra hỗ trợ và cấu hình TLS của HTTP transport trong phiên bản đang dùng, cùng trust material, hostname và cơ chế xác thực thực tế. Không chỉ thay `http://` thành `https://` rồi kết luận kết nối đã được bảo vệ đúng.
+The name HTTP DiscoveryClient refers to the access model for Discovery Server's API. When deploying an HTTPS path, check TLS support and configuration of the HTTP transport in the running version, along with trust material, hostname, and actual authentication mechanisms. Do not merely change `http://` to `https://` and conclude the connection is properly secured.
 
-Có thể có đồng thời hai yêu cầu TLS khác nhau:
+Two different TLS requirements may exist simultaneously:
 
 ```text
 checkout -- HTTPS --> Discovery Server
-checkout -- HTTPS hoặc HTTP --> catalog
+checkout -- HTTPS or HTTP --> catalog
 ```
 
-HTTPS ở chặng discovery không quyết định `catalog` dùng HTTPS. Ngược lại, instance `catalog` được đánh dấu secure cũng không cấu hình truststore cho chặng tới Discovery Server.
+HTTPS on the discovery hop does not determine whether `catalog` uses HTTPS. Conversely, a `catalog` instance marked as secure does not configure the truststore for the hop to Discovery Server.
 
-Một địa chỉ Service ổn định giúp client không phải giữ URL theo Pod IP của Discovery Server. Nếu triển khai nhiều replica server, cần theo dõi readiness, khả năng đồng bộ dữ liệu và kết quả tra cứu khi request đi tới các replica khác nhau. Không mặc định rằng một danh mục đọc thành công từ một replica chứng minh mọi replica đều sẵn sàng.
+A stable Service address saves the client from holding a URL based on a Discovery Server Pod IP. If deploying multiple server replicas, monitor readiness, data synchronization capability, and lookup results when requests hit different replicas. Do not assume a catalog read successfully from one replica proves all replicas are ready.
 
-Khi đặt timeout hoặc retry, phải cấu hình đúng HTTP transport mà starter đang dùng. Thuộc tính timeout dành cho Kubernetes API client phía server không mặc nhiên điều khiển request HTTP từ `checkout` tới Discovery Server. Tránh tự suy ra tên property từ một thư viện khác.
+When setting timeouts or retries, configure the exact HTTP transport used by the starter. Timeout properties for the server-side Kubernetes API client do not automatically govern HTTP requests from `checkout` to Discovery Server. Avoid guessing property names from another library.
 
-Quyết định fail khi khởi động, trả lỗi hay dùng dữ liệu cũ khi server mất kết nối phụ thuộc yêu cầu ứng dụng và các cơ chế đã được cấu hình. Không giả định có fallback hoặc cache bền vững chỉ vì đã cài starter. Nếu danh sách instance được cache bởi thành phần khác, cần tính cả độ trễ loại bỏ địa chỉ cũ khi Pod thay đổi.
+Deciding whether to fail at startup, return an error, or use stale data when the server loses connectivity depends on application requirements and configured mechanisms. Do not assume there is fallback or durable caching merely because the starter is installed. If the instance list is cached by another component, account for the delay in evicting old addresses when Pods change.
 
-## 10. Chẩn đoán theo từng lớp
+## 10. Layer-by-Layer Diagnostics
 
-| Hiện tượng | Kiểm tra đầu tiên | Hướng xử lý |
+| Symptom | Check first | Remediation |
 |---|---|---|
-| URL thiếu hoặc không hợp lệ khi khởi tạo client | Đúng key `spring.cloud.kubernetes.discovery.discovery-server-url`, placeholder và profile | Sửa nguồn cấu hình phía client |
-| Không resolve được `discovery-server...` | DNS, namespace, cluster domain và vị trí chạy client | Dùng địa chỉ phù hợp với môi trường |
-| Connection refused | Cổng Service, endpoint server và listener thật | Đối chiếu `port` với `targetPort` |
-| Timeout tới server | Đường mạng, NetworkPolicy, proxy và trạng thái server | Khoanh vùng kết nối trước khi sửa RBAC |
-| `404` khi gọi API discovery | URL gốc, proxy path hoặc trỏ nhầm loại server | Kiểm tra trực tiếp `/apps` trên đúng server |
-| `401`/`403` trên đường HTTP tới server | Lớp xác thực/ủy quyền trước Discovery Server | Cấu hình quyền truy cập HTTP phù hợp |
-| Server log báo `Forbidden` từ Kubernetes API | ServiceAccount, Role/Binding, namespace và API group | Sửa RBAC phía server |
-| API trả thành công nhưng danh sách rỗng | Phạm vi server, filter, Service, endpoint và readiness | So khớp tài nguyên của đúng namespace |
-| Java không dùng nguồn HTTP dự kiến | Starter có mặt, profile, auto-configuration và discovery bean | Kiểm tra implementation hoặc composite thực tế |
-| Đọc được instance nhưng request nghiệp vụ lỗi | Route tới host trả về, port, scheme, TLS và quyền nghiệp vụ | Kiểm tra chặng `checkout → catalog` |
-| Sau khi đổi ConfigMap vẫn gọi URL cũ | Cách đưa cấu hình vào tiến trình và vòng đời client | Rollout hoặc cơ chế tái tạo client đã được xác định |
+| Missing or invalid URL when initializing client | Exact key `spring.cloud.kubernetes.discovery.discovery-server-url`, placeholder, and profile | Fix client-side configuration source |
+| Cannot resolve `discovery-server...` | DNS, namespace, cluster domain, and where client runs | Use an address suited to the environment |
+| Connection refused | Service port, server endpoints, and actual listener | Cross-check `port` against `targetPort` |
+| Timeout reaching server | Network path, NetworkPolicy, proxy, and server status | Isolate connectivity before modifying RBAC |
+| `404` when calling discovery API | Base URL, proxy path, or pointing to wrong server type | Test `/apps` directly on the right server |
+| `401`/`403` on HTTP path to server | Authentication/authorization layer in front of Discovery Server | Configure appropriate HTTP access permissions |
+| Server logs report `Forbidden` from Kubernetes API | ServiceAccount, Role/Binding, namespace, and API group | Fix server-side RBAC |
+| API succeeds but list is empty | Server scope, filters, Service, endpoints, and readiness | Cross-check resources in the right namespace |
+| Java does not use expected HTTP source | Starter present, profile, auto-configuration, and discovery bean | Check actual implementation or composite |
+| Instances retrieved but business request fails | Route to returned host, port, scheme, TLS, and business auth | Inspect the `checkout → catalog` hop |
+| Still calls old URL after changing ConfigMap | How config is passed into process and client lifecycle | Rollout or identified client recreation mechanism |
 
-Các lệnh chỉ đọc phục vụ người thực hành kiểm tra phía Kubernetes:
+Read-only commands for learners to inspect the Kubernetes side:
 
 ```bash
 kubectl get service discovery-server -n platform -o yaml
@@ -423,20 +423,20 @@ kubectl get service catalog -n learning -o yaml
 kubectl get endpointslices -n learning -l kubernetes.io/service-name=catalog -o yaml
 ```
 
-Tên nhãn Pod và tài nguyên endpoint cần phù hợp với triển khai thực tế. Kiểm tra thêm log server để biết nó có đọc được Kubernetes API và hoàn tất khởi tạo dữ liệu hay không.
+Pod label names and endpoint resources must match the actual deployment. Also check server logs to see whether it can read the Kubernetes API and complete data initialization.
 
-Khi chẩn đoán `403`, luôn xác định nguồn phản hồi. `403` do reverse proxy chặn client truy cập Discovery Server khác với `403` server nhận từ Kubernetes API, và khác tiếp với `403` khi gọi API nghiệp vụ của `catalog`.
+When diagnosing `403`, always identify the response source. A `403` from a reverse proxy blocking a client accessing Discovery Server differs from a `403` the server receives from the Kubernetes API, and differs again from a `403` when calling `catalog`'s business API.
 
-## 11. Tiêu chí hoàn thành cấu hình thực hành
+## 11. Practice Configuration Completion Criteria
 
-Một cấu hình có thể được xác nhận theo chuỗi bằng chứng sau:
+A configuration can be confirmed through the following chain of evidence:
 
-1. Classpath có đúng HTTP discovery starter và bộ phiên bản tương thích.
-2. Client nạp đúng URL gốc, đúng profile và đúng cổng truy cập Service.
-3. Từ môi trường của client, API `/apps` và `/apps/catalog` trả dữ liệu mong đợi.
-4. Mã Java lấy được `catalog` và các instance có host, port, scheme phù hợp.
-5. Server chỉ đọc phạm vi Kubernetes cần thiết bằng ServiceAccount đã được cấp quyền tương ứng.
-6. Nếu bài thực hành có gọi nghiệp vụ, chính client truy cập được địa chỉ instance và vượt qua kiểm tra TLS/xác thực cần thiết.
-7. Khi URL hoặc backend thay đổi, hệ thống có cách cập nhật client và quan sát dữ liệu mới đã được xác định.
+1. The classpath has the right HTTP discovery starter and compatible versions.
+2. The client loads the right base URL, profile, and Service access port.
+3. From the client's environment, the `/apps` and `/apps/catalog` APIs return expected data.
+4. Java code retrieves `catalog` and instances with valid host, port, and scheme.
+5. The server reads only the necessary Kubernetes scope using a ServiceAccount granted matching permissions.
+6. If the practice includes business calls, the client itself reaches the instance address and passes required TLS/authentication checks.
+7. When the URL or backends change, the system has a defined way to update the client and observe new data.
 
-Chuỗi kiểm chứng này giúp biết chính xác phần nào đã hoạt động: nạp cấu hình, kết nối Discovery Server, đọc danh mục hay gọi dịch vụ nghiệp vụ. Ghi nhận riêng từng kết quả để việc vận hành và xử lý sự cố có căn cứ.
+This verification chain pinpoints exactly which part is working: configuration loading, Discovery Server connectivity, catalog reading, or calling the business service. Record each result separately so operations and troubleshooting rest on solid evidence.

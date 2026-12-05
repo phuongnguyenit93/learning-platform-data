@@ -1,115 +1,115 @@
-# Tiêu chí xác nhận thay đổi đã có hiệu lực trên toàn bộ bản sao
+# Criteria for Confirming a Change Is Effective Across All Replicas
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Objectives
 
-Một thay đổi ConfigMap đã được Kubernetes chấp nhận, Configuration Watcher đã gửi thông báo và một request qua Service đã thành công. Ba tín hiệu đó vẫn chưa đủ để kết luận mọi bản sao ứng dụng Spring đang sử dụng cấu hình mới.
+A ConfigMap change has been accepted by Kubernetes, Configuration Watcher has sent a notification, and a request through the Service succeeded. Those three signals are still insufficient to conclude that every Spring application replica is using the new configuration.
 
-Trong module **SPRING_CLOUD_KUBERNETES**, bài học này thuộc chương **Vận hành cấu hình**. Bài tập trung vào cách xác định phạm vi bản sao, thu thập bằng chứng từ tiến trình thực tế và đưa ra kết luận có thể kiểm chứng khi thay đổi ConfigMap hoặc Secret.
+In the **SPRING_CLOUD_KUBERNETES** module, this lesson belongs to the **Configuration Operations** chapter. It focuses on defining the replica scope, collecting evidence from actual running processes, and reaching a verifiable conclusion when changing a ConfigMap or Secret.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt dữ liệu đã được lưu, đã được nạp và đã có hiệu lực trong client.
-- Lập danh sách đầy đủ các bản sao cần xác nhận.
-- Thiết kế định danh cấu hình cùng phản hồi xác nhận cho từng tiến trình.
-- Xử lý bản sao thiếu phản hồi, khởi động lại hoặc xuất hiện trong lúc autoscaling.
-- Xác nhận hiệu lực bằng hành vi và chất lượng phục vụ.
+- Distinguish between data stored, loaded, and active inside clients.
+- Build a complete inventory of replicas requiring confirmation.
+- Design configuration identifiers and confirmation responses per process.
+- Handle replicas that fail to respond, restart, or appear during autoscaling.
+- Confirm effectiveness via behavior and service quality.
 
-Kết luận “toàn bộ bản sao” phải luôn gắn với phạm vi, thời điểm quan sát và độ mới của bằng chứng. Nó không phải cam kết rằng một Pod xuất hiện trong tương lai chắc chắn đã được kiểm tra.
+Concluding "all replicas" must always be tied to scope, observation time, and evidence freshness. It is not a guarantee that a Pod created in the future has already been verified.
 
-## 2. Phân biệt các mức bằng chứng
+## 2. Distinguishing Evidence Levels
 
-Một thay đổi đi qua nhiều lớp:
+A change passes through multiple layers:
 
 ~~~text
-Nguồn cấu hình được quản lý
-    -> ConfigMap/Secret trong API
-    -> file hoặc dữ liệu client nhận được
-    -> Environment và cấu hình đã bind
-    -> HTTP client / SDK / pool / bean sử dụng
-    -> request hoặc công việc thực tế
+Managed configuration source
+    -> ConfigMap/Secret in API
+    -> file or data received by client
+    -> Environment and bound configuration
+    -> HTTP client / SDK / pool / consuming bean
+    -> actual requests or jobs
 ~~~
 
-| Tín hiệu | Điều chứng minh được | Điều chưa chứng minh được |
+| Signal | What it can prove | What it cannot prove |
 | --- | --- | --- |
-| API ghi ConfigMap thành công | Đối tượng đã được lưu | Các Pod đã nhận dữ liệu |
-| File trong một Pod đã đổi | Dữ liệu tới filesystem của Pod đó | Client đã đọc và áp dụng lại |
-| Thông báo refresh được gửi | Đường thông báo đã được thực hiện tới một mức xác định | Mọi đích nhận và mọi bean đều áp dụng thành công |
-| Environment có giá trị mới | Nguồn thuộc tính có hiệu lực đã đổi | Đối tượng giữ bản sao giá trị đã đổi |
-| Deployment rollout hoàn tất | Việc thay thế theo Pod template đã đạt trạng thái tương ứng | Cấu hình động bên trong client đã có hiệu lực |
-| Readiness hoặc health UP | Điều kiện sức khỏe đã cấu hình đang đạt | Một thay đổi timeout, token hoặc cờ tính năng cụ thể đã hoạt động |
-| Một request qua Service thành công | Một đường gọi đã thành công | Mọi replica đã được chạm tới |
-| Mỗi tiến trình có xác nhận mới và phép thử phù hợp | Có bằng chứng theo từng bản sao trong phạm vi | Các thành phần ngoài phạm vi cũng đã chuyển |
+| API write to ConfigMap succeeds | Object was persisted | Pods received the data |
+| File inside one Pod changed | Data reached that Pod's filesystem | Client re-read and reapplied it |
+| Refresh notification sent | Notification path ran up to a point | Every target received it and every bean applied it |
+| Environment holds new value | Effective property source changed | Objects holding copies of values updated |
+| Deployment rollout complete | Replacement by Pod template reached state | Dynamic configuration inside clients took effect |
+| Readiness or health UP | Configured health checks pass | Specific timeout, token, or feature flag change works |
+| One request via Service succeeds | One call path succeeded | All replicas were reached |
+| Each process has fresh confirmation and matching check | Evidence exists per replica in scope | Components outside scope also transitioned |
 
-ConfigMap volume cập nhật theo cơ chế nhất quán cuối cùng; biến môi trường không tự đổi trong tiến trình đang chạy, còn mount bằng subPath không nhận cập nhật tự động. [Cơ chế cập nhật ConfigMap](https://kubernetes.io/docs/concepts/configuration/configmap/).
+ConfigMap volumes update via eventual consistency; environment variables do not auto-update inside running processes; and `subPath` mounts do not receive automatic updates. [ConfigMap update mechanics](https://kubernetes.io/docs/concepts/configuration/configmap/).
 
-Những khác biệt này quyết định nên chờ file, thực hiện refresh hay tạo tiến trình mới. Không dùng cùng một tín hiệu để đại diện cho mọi cách nạp cấu hình.
+These differences determine whether to wait for files, execute a refresh, or create new processes. Never use the same single signal to represent every configuration-loading method.
 
-## 3. Xác định “toàn bộ bản sao” trước khi tính tỷ lệ
+## 3. Defining "All Replicas" Before Computing Ratios
 
-### 3.1. Chọn phạm vi theo chủ thể quản lý
+### 3.1. Scope by Managing Owner
 
-Ví dụ mục tiêu là Deployment orders trong namespace config-confirmation-lab. Cần xác định Deployment cụ thể, các ReplicaSet liên quan và những Pod thuộc chúng.
+For example, suppose the target is Deployment `orders` in namespace `config-confirmation-lab`. Identify the exact Deployment, related ReplicaSets, and the Pods belonging to them.
 
-Nhãn app: orders giúp tìm kiếm ban đầu nhưng chưa phải định danh quyền sở hữu duy nhất. Một canary, Job hoặc Deployment khác có thể dùng cùng nhãn.
+The `app: orders` label helps initial lookup, but is not a unique ownership identifier. A canary, Job, or another Deployment might share the same label.
 
-Phạm vi kiểm tra nên ghi rõ:
+The verification scope should explicitly state:
 
-| Nội dung | Ví dụ cần xác định |
+| Item | Example to specify |
 | --- | --- |
-| Môi trường | Cụm và namespace |
-| Workload | Loại tài nguyên, tên và UID |
-| Container | Container thực sự đọc và dùng cấu hình |
-| Thành viên đang cần đạt | Pod thuộc thay đổi và năng lực phục vụ mong muốn |
-| Thành viên còn dùng bản cũ | Pod đang drain hoặc công việc đang chạy |
-| Consumer ngoài Service | Worker, Job hoặc ứng dụng khác dùng chung nguồn |
-| Template cho lần chạy tiếp theo | Tham chiếu của CronJob hoặc workload sẽ tạo Pod mới |
+| Environment | Cluster and namespace |
+| Workload | Resource kind, name, and UID |
+| Container | Container actually reading and using the config |
+| Target members | Pods part of the change and desired serving capacity |
+| Members still on old version | Draining Pods or in-progress jobs |
+| Non-Service consumers | Workers, Jobs, or other apps sharing the source |
+| Template for future runs | References on CronJobs or workloads spawning new Pods |
 
-Nếu chỉ kiểm tra canary, báo cáo là “canary đã đạt”. Không mở rộng kết luận thành “toàn bộ hệ thống đã đạt”.
+If you only checked a canary, report "canary passed." Never extrapolate the conclusion to "the entire system passed."
 
-### 3.2. Đừng dùng danh sách đã sẵn sàng làm mẫu số duy nhất
+### 3.2. Do Not Use Only the Ready List as Your Denominator
 
-Giả sử Deployment cần bốn replica:
-
-~~~text
-Pod A: đã dùng cấu hình mới
-Pod B: đã dùng cấu hình mới
-Pod C: đã dùng cấu hình mới
-Pod D: Pending hoặc chưa xác nhận
-~~~
-
-Nếu chỉ lấy ba Pod đã phản hồi, tỷ lệ sẽ là 3/3. Nhưng mục tiêu bốn replica vẫn chưa được đáp ứng. Kết quả đúng là ba đã đạt, một chưa có bằng chứng hoặc chưa hoạt động.
-
-Phải kiểm tra riêng:
-
-- Số bản sao cần có theo trạng thái mong muốn hiện hành.
-- Tập Pod thực tế thuộc phạm vi.
-- Tập tiến trình đã cung cấp bằng chứng hợp lệ.
-- Những Pod cũ còn có thể phục vụ hoặc đang hoàn tất công việc.
-
-Không loại Pod lỗi khỏi báo cáo chỉ để làm tỷ lệ đạt 100%.
-
-### 3.3. Service và DiscoveryClient cung cấp các góc nhìn khác nhau
-
-EndpointSlice có các điều kiện ready, serving và terminating phục vụ quyết định định tuyến. Chúng không chứa bằng chứng rằng client bên trong Pod đã dùng cấu hình mục tiêu. [Điều kiện EndpointSlice](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/).
-
-DiscoveryClient cũng có phạm vi namespace và bộ lọc Service theo cấu hình. Danh sách nó trả về không mặc nhiên là danh mục mọi consumer của một ConfigMap hoặc Secret. [Phạm vi DiscoveryClient](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
-
-Hãy đối chiếu:
+Suppose a Deployment requires four replicas:
 
 ~~~text
-Phạm vi workload cần cập nhật
-    + các đích còn có thể nhận traffic
-    + consumer không đi qua Service
-    + trạng thái của hệ thống định tuyến
+Pod A: using new config
+Pod B: using new config
+Pod C: using new config
+Pod D: Pending or unconfirmed
 ~~~
 
-Spring Cloud LoadBalancer, proxy hoặc client có thể còn giữ danh sách instance trong cache. Một Pod cũ đang drain hoặc một worker không có endpoint HTTP vẫn cần được xử lý theo phạm vi đã chọn.
+If you count only the three responding Pods, the ratio looks like 3/3. Yet the four-replica target is still unmet. The accurate result is three passed, one lacking evidence or not yet running.
 
-## 4. Định danh mục tiêu: biết chính xác điều gì cần có hiệu lực
+Check separately:
 
-### 4.1. Tách lần thay đổi khỏi nội dung cấu hình
+- Desired replica count under current desired state.
+- Actual Pod set within scope.
+- Processes that have supplied valid evidence.
+- Old Pods that may still be serving or finishing work.
 
-Có thể dùng hai định danh:
+Never omit failing Pods from the report just to achieve a 100% rate.
+
+### 3.3. Service and DiscoveryClient Provide Different Perspectives
+
+EndpointSlices track `ready`, `serving`, and `terminating` conditions for routing decisions. They do not contain evidence that clients inside Pods are using the target configuration. [EndpointSlice conditions](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/).
+
+DiscoveryClient also has configured namespace scope and Service filters. Its returned list is not automatically a catalog of every consumer of a ConfigMap or Secret. [DiscoveryClient scope](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
+
+Reconcile:
+
+~~~text
+Workload scope to update
+    + targets still able to receive traffic
+    + consumers not routed through a Service
+    + state of routing systems
+~~~
+
+Spring Cloud LoadBalancer, proxies, or clients may still hold instance lists in cache. A draining old Pod or a worker without an HTTP endpoint must still be handled according to the chosen scope.
+
+## 4. Target Identification: Know Exactly What Must Take Effect
+
+### 4.1. Separate the Change Attempt from Configuration Content
+
+You can use two identifiers:
 
 ~~~json
 {
@@ -118,64 +118,64 @@ Có thể dùng hai định danh:
 }
 ~~~
 
-changeId định danh lần điều phối. targetConfigRevision định danh nội dung hoặc bộ cấu hình mong muốn. Khi rollback, một changeId mới có thể trỏ về nội dung runtime-r41; không bắt buộc nội dung mục tiêu luôn có số lớn hơn.
+`changeId` identifies the orchestration attempt. `targetConfigRevision` identifies the desired content or configuration set. During a rollback, a new `changeId` can point back to `runtime-r41` content; target content does not always have to be numerically higher.
 
-Đây là thiết kế metadata của ứng dụng và hệ thống vận hành, không phải field có sẵn bắt buộc của Spring Cloud Kubernetes.
+This is an application and operations metadata design, not a required built-in field of Spring Cloud Kubernetes.
 
-Không dùng resourceVersion, số revision của Deployment và tên phiên bản nghiệp vụ thay thế lẫn nhau. Chúng phục vụ những cơ chế khác nhau.
+Never use `resourceVersion`, Deployment revision numbers, and business version names interchangeably. They serve distinct mechanisms.
 
-### 4.2. Marker phải gắn với dữ liệu sử dụng thật
+### 4.2. Markers Must Be Tied to Actually Used Data
 
-Nếu chỉ thêm ops.config-revision: runtime-r42 nhưng bỏ quên thay timeout, marker mới không chứng minh hành vi mới.
+If you only add `ops.config-revision: runtime-r42` while forgetting to change the timeout, the new marker does not prove new behavior.
 
-Một mục tiêu cần có cả:
+A target requires all of:
 
-- Artifact hoặc nguồn dữ liệu mong muốn.
-- Những thuộc tính và ràng buộc thực sự cần thay đổi.
-- Đối tượng sử dụng phải được cập nhật.
-- Phép thử hành vi có thể phân biệt bản cũ và bản mới.
+- Desired artifact or data source.
+- Properties and constraints that must actually change.
+- Consuming objects that must be updated.
+- Behavioral checks able to distinguish old from new versions.
 
-Ví dụ:
+Example:
 
 ~~~text
-Mục tiêu runtime-r42:
+Target runtime-r42:
   orders.remote.timeout = 750 ms
   orders.remote.max-attempts = 1
-  inventory client đã được tạo với hai giá trị này
-  phép thử timeout có kiểm soát phù hợp với cấu hình đó
+  inventory client constructed with these two values
+  controlled timeout test matching that configuration
 ~~~
 
-Các khóa trong ví dụ là hợp đồng do ứng dụng tự định nghĩa. Chúng không tự cấu hình mọi HTTP client chỉ vì xuất hiện trong ConfigMap.
+Keys in this example are application-defined contracts. They do not automatically configure every HTTP client merely by appearing in a ConfigMap.
 
-### 4.3. Cấu hình giống phiên bản không nhất thiết giống mọi giá trị
+### 4.3. Same Version Does Not Mean Every Value Is Identical
 
-Hai replica có thể hợp lệ khi cùng dùng một release cấu hình nhưng khác endpoint theo vùng, profile hoặc shard. Tiêu chí cần mô tả giá trị mong đợi cho từng nhóm thay vì yêu cầu mọi trường luôn giống nhau.
+Two replicas can validly share a configuration release while differing in regional, profile, or shard endpoints. Criteria must specify expected values per group rather than demanding every field always match verbatim.
 
-Ngược lại, cùng marker runtime-r42 nhưng một Pod bị biến môi trường ghi đè timeout thành 2 s là trường hợp chưa đạt mục tiêu.
+Conversely, having the same `runtime-r42` marker while one Pod has its timeout overridden to 2 s by an environment variable fails the target.
 
-Spring Boot có thứ tự ưu tiên giữa các nguồn cấu hình; biến môi trường hoặc tham số dòng lệnh có thể ghi đè dữ liệu nhập từ file. [Ưu tiên nguồn cấu hình](https://docs.spring.io/spring-boot/reference/features/external-config.html).
+Spring Boot defines precedence among configuration sources; environment variables or command-line arguments can override values imported from files. [Configuration source precedence](https://docs.spring.io/spring-boot/reference/features/external-config.html).
 
-Nếu dùng fingerprint, chỉ tính trên tập cấu hình không nhạy cảm đã được chuẩn hóa. Không công khai hash mật khẩu hoặc token như một cách thay thế an toàn cho định danh phiên bản.
+If using fingerprints, compute them only over normalized non-sensitive configuration sets. Never expose password or token hashes as a safe substitute for version identifiers.
 
-## 5. Hợp đồng xác nhận cho từng tiến trình
+## 5. Per-Process Confirmation Contract
 
-### 5.1. Định danh bằng Pod UID và lần chạy tiến trình
+### 5.1. Identify by Pod UID and Process Run
 
-Tên Pod có thể được sử dụng lại khi một Pod khác thay thế. Container cũng có thể khởi động lại trong cùng Pod. Vì vậy, bằng chứng nên gắn với cả định danh Pod và lần chạy ứng dụng. [Vòng đời Pod và container](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/).
+Pod names can be reused when another Pod replaces an old one. Containers can also restart inside the same Pod. Therefore, evidence should bind to both Pod identity and application run. [Pod and container lifecycle](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/).
 
-Một khóa thực tế có thể gồm:
+A practical composite key can include:
 
 ~~~text
 namespace
-+ workload UID đã đối chiếu
++ verified workload UID
 + Pod UID
 + container name
 + process instance ID
 ~~~
 
-process instance ID do ứng dụng tạo mỗi lần khởi động, hoặc một định danh lần chạy đáng tin cậy từ môi trường. Không dùng phản hồi của tiến trình đã chết để xác nhận tiến trình mới.
+The `process instance ID` is generated by the application on each startup, or is a trustworthy run identifier from the environment. Never use a response from a dead process to confirm a new process.
 
-Có thể cấp thông tin Pod qua Downward API:
+Pod fields can be supplied via the Downward API:
 
 ~~~yaml
 env:
@@ -193,25 +193,25 @@ env:
         fieldPath: metadata.uid
 ~~~
 
-Các trường này có thể được cung cấp mà không buộc ứng dụng tự gọi Kubernetes API chỉ để biết định danh Pod. [Downward API](https://kubernetes.io/docs/concepts/workloads/pods/downward-api/).
+These fields can be provided without forcing the application to call the Kubernetes API solely to learn Pod identity. [Downward API](https://kubernetes.io/docs/concepts/workloads/pods/downward-api/).
 
-Danh tính phản hồi vẫn cần được đối chiếu với inventory và đường thu thập có kiểm soát; không tin một payload tự khai báo UID mà không xác minh nguồn.
+Reported identities must still be reconciled against inventory and controlled collection paths; never trust a self-reported UID payload without verifying the source.
 
-### 5.2. Mô tả các mức áp dụng riêng biệt
+### 5.2. Represent Distinct Application Levels
 
-Một bản ghi trạng thái có thể bao gồm:
+A status record may include:
 
-| Trường | Ý nghĩa cần được triển khai |
+| Field | Semantics that must be implemented |
 | --- | --- |
-| loadedRevision | Snapshot cấu hình đã đọc và phân tích thành công |
-| activeRevision | Snapshot đang điều khiển client hoặc đối tượng thực thi |
-| verifiedRevision | Snapshot đã qua phép thử phù hợp trên đối tượng đang active |
-| processInstanceId | Lần chạy đã tạo bằng chứng |
-| result | PASS, REJECTED, APPLYING hoặc trạng thái có ngữ nghĩa rõ |
-| verificationId | Phép thử nào đã tạo kết quả |
-| verifiedAt hoặc thời điểm nhận | Kiểm tra độ mới của bằng chứng |
+| `loadedRevision` | Configuration snapshot successfully read and parsed |
+| `activeRevision` | Snapshot currently driving the live client or executor |
+| `verifiedRevision` | Snapshot that passed an appropriate test on the active object |
+| `processInstanceId` | Process run that produced the evidence |
+| `result` | `PASS`, `REJECTED`, `APPLYING`, or status with clear semantics |
+| `verificationId` | Which check produced the result |
+| `verifiedAt` or reception timestamp | Checks evidence freshness |
 
-Ví dụ giao diện nội bộ tự xây dựng:
+Example custom internal interface:
 
 ~~~json
 {
@@ -228,95 +228,95 @@ Ví dụ giao diện nội bộ tự xây dựng:
 }
 ~~~
 
-Đây là hợp đồng minh họa, không phải endpoint hoặc các metric có sẵn trong Spring.
+This is an illustrative contract, not a built-in endpoint or metric in Spring.
 
-loadedRevision chỉ được công bố sau khi đọc đúng dữ liệu. activeRevision chỉ đổi khi client tương ứng thật sự được đưa vào sử dụng. verifiedRevision chỉ đổi sau phép thử thành công của chính client đó.
+`loadedRevision` is published only after reading valid data. `activeRevision` changes only when the corresponding client is actually placed into service. `verifiedRevision` changes only after a successful test of that exact client.
 
-### 5.3. Không tạo xác nhận chỉ từ sự kiện refresh
+### 5.3. Do Not Confirm Solely from Refresh Events
 
-Refresh Scope có cơ chế proxy và khởi tạo lazy. Một bean có thể chỉ được tạo lại khi có lời gọi tiếp theo, nên sự kiện refresh hoặc HTTP phản hồi thành công chưa chứng minh lần khởi tạo đó đã thành công. [Vòng đời Refresh Scope](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/application-context-services.html).
+Refresh Scope uses proxies and lazy initialization. A bean may only be recreated on its next invocation, so a refresh event or HTTP success response does not prove initialization succeeded. [Refresh Scope lifecycle](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/application-context-services.html).
 
-Một trình tự ghi nhận hợp lý:
-
-~~~text
-Nhận tín hiệu thay đổi
-    -> đọc và kiểm tra snapshot mục tiêu
-    -> cập nhật hoặc thay đối tượng sử dụng
-    -> đánh dấu active khi chuyển đổi đã hoàn tất
-    -> thực hiện phép thử an toàn
-    -> đánh dấu verified cho đúng snapshot và tiến trình
-~~~
-
-Nếu candidate bị từ chối hoặc client mới tạo thất bại, phản hồi cần thể hiện thất bại hoặc còn đang xử lý. Không cập nhật activeRevision chỉ vì Environment đã chứa marker mới.
-
-### 5.4. Bằng chứng phải đủ mới và không lộ bí mật
-
-Một kết quả PASS cũ không đủ khi client đã thay lần nữa hoặc tiến trình vừa khởi động lại. Đặt giới hạn độ mới và thu thập lại khi định danh lần chạy thay đổi.
-
-Nếu các node có độ lệch đồng hồ, không dựa hoàn toàn vào phép trừ timestamp do Pod gửi. Có thể ghi thời điểm nhận tại bộ tổng hợp, kết hợp định danh phép kiểm tra mới và thời điểm quan sát inventory.
-
-Chỉ xuất những trường cần thiết: revision, trạng thái, thời gian và lỗi được làm sạch. Không trả toàn bộ Environment, giá trị Secret, Authorization header hoặc cấu hình client có thông tin truy cập.
-
-## 6. Tiêu chí quyết định thay đổi đã hoàn tất
-
-### 6.1. Điều kiện theo từng bản sao
-
-Một tiến trình thuộc phạm vi chỉ đạt khi đồng thời:
-
-1. Định danh của nó khớp với thành viên đang cần xác nhận.
-2. loadedRevision đúng nội dung mục tiêu của nhóm tương ứng.
-3. activeRevision chứng minh đối tượng thực thi đã sử dụng bản đó.
-4. Phép kiểm tra phù hợp tạo verifiedRevision đúng mục tiêu.
-5. Kết quả đủ mới, thuộc lần chạy hiện tại.
-6. Không còn trạng thái lỗi áp dụng hoặc ràng buộc bị vi phạm.
-
-Không nhất thiết mọi ứng dụng phải lưu đúng các field ở trên. Cần bảo đảm có bằng chứng tương đương với ngữ nghĩa rõ ràng.
-
-### 6.2. Điều kiện ở cấp toàn bộ phạm vi
-
-Có thể mô tả:
+A sound recording sequence:
 
 ~~~text
-Hoàn tất
-    = biết đầy đủ tập thành viên cần đạt
-      VÀ năng lực/số bản sao mong muốn đã được đáp ứng
-      VÀ mọi thành viên bắt buộc có bằng chứng hợp lệ
-      VÀ không còn bản cũ phục vụ ngoài chính sách chuyển tiếp
-      VÀ hành vi cùng chất lượng phục vụ đạt yêu cầu
-      VÀ trạng thái ổn định trong cửa sổ quan sát đã chọn
+Receive change signal
+    -> read and validate target snapshot
+    -> update or replace consuming object
+    -> mark active once transition completes
+    -> execute safe verification check
+    -> mark verified for that exact snapshot and process
 ~~~
 
-Tỷ lệ tham khảo:
+If a candidate is rejected or creating the new client fails, the response must show failure or in-progress status. Never update `activeRevision` simply because Environment contains the new marker.
+
+### 5.4. Evidence Must Be Fresh and Non-Leaking
+
+An old `PASS` is no longer sufficient if the client changed again or the process just restarted. Enforce freshness limits and re-collect whenever run identity changes.
+
+If nodes experience clock skew, do not rely solely on subtracting Pod-sent timestamps. Record reception timestamps at the aggregator, combined with fresh check IDs and inventory observation timestamps.
+
+Expose only necessary fields: revisions, status, timestamps, and sanitized errors. Never return the full Environment, Secret values, Authorization headers, or client configs containing credentials.
+
+## 6. Criteria to Decide a Change Is Complete
+
+### 6.1. Per-Replica Conditions
+
+A process within scope passes only when all hold simultaneously:
+
+1. Its identity matches a member currently needing confirmation.
+2. `loadedRevision` matches the target content for its cohort.
+3. `activeRevision` proves the live object uses that version.
+4. An appropriate check yields `verifiedRevision` matching target.
+5. Results are sufficiently fresh and belong to the current run.
+6. No apply errors or constraint violations remain.
+
+Not every application must store these exact field names. Ensure equivalent evidence exists with unambiguous semantics.
+
+### 6.2. Scope-Wide Conditions
+
+This can be expressed as:
 
 ~~~text
-coverage = số định danh tiến trình hiện tại có bằng chứng đạt
-           / số thành viên thực tế bắt buộc phải xác nhận
+Complete
+    = full target member set is known
+      AND desired capacity/replica count is satisfied
+      AND every mandatory member has valid evidence
+      AND no old versions remain serving outside transition policy
+      AND behavior and service quality meet requirements
+      AND state remains stable across the chosen observation window
 ~~~
 
-coverage = 100% chỉ hữu ích sau khi mẫu số đã được xác minh. Vẫn phải kiểm tra năng lực mong muốn và các Pod chưa tạo được; không để tập thành viên thực tế nhỏ đi che một replica bị thiếu.
+Reference ratio:
 
-Nếu workload đang có không replica, đừng suy ra tất cả tiến trình đã áp dụng chỉ vì không có trường hợp vi phạm. Có thể xác nhận template cho lần chạy sau, nhưng trạng thái hiệu lực runtime cần được ghi là chưa được kiểm chứng hoặc không áp dụng theo chính sách rõ ràng.
+~~~text
+coverage = count of current process IDs with passing evidence
+           / count of actual mandatory members requiring confirmation
+~~~
 
-### 6.3. Tách các kết quả vận hành
+`coverage = 100%` is meaningful only after verifying the denominator. Still check desired capacity and unscheduled Pods; do not let a shrunk actual member set hide a missing replica.
 
-| Kết quả | Khi nào dùng |
+If a workload currently has zero replicas, never infer all processes applied the change merely because zero violations occurred. You can confirm templates for future runs, while marking runtime effective state unverified or not-applicable per explicit policy.
+
+### 6.3. Separate Operational Outcomes
+
+| Outcome | When used |
 | --- | --- |
-| PENDING | Còn phân phối, áp dụng hoặc thu thập bằng chứng trong thời hạn |
-| FAILED | Có lỗi không chấp nhận được hoặc quá hạn mà tiêu chí vẫn chưa đạt |
-| SUCCEEDED | Tất cả điều kiện trong phạm vi đã đạt ở mốc đánh giá |
-| SUPERSEDED | Một thay đổi khác đã thay mục tiêu trước khi kết luận |
+| `PENDING` | Distribution, apply, or evidence collection still in progress within deadline |
+| `FAILED` | Unacceptable error occurred or deadline passed without meeting criteria |
+| `SUCCEEDED` | All conditions in scope satisfied at the evaluation checkpoint |
+| `SUPERSEDED` | Another change replaced the target before conclusion |
 
-Không dùng “không thấy lỗi” thay cho SUCCEEDED. Một replica không trả lời cần được ghi là thiếu bằng chứng, không được tự xem là đã đạt.
+Never use "no errors seen" as a substitute for `SUCCEEDED`. An unresponsive replica must be recorded as missing evidence, never assumed passed.
 
-## 7. Ví dụ: xác nhận timeout mới trên ba replica
+## 7. Example: Confirming a New Timeout Across Three Replicas
 
-### 7.1. Mục tiêu thay đổi
+### 7.1. Change Target
 
-Giả sử Deployment orders có ba replica trong config-confirmation-lab. Bản runtime-r41 dùng timeout 2 s. Bản runtime-r42 cần dùng timeout 750 ms, tối đa một lần gọi tới inventory.
+Suppose Deployment `orders` has three replicas in `config-confirmation-lab`. Version `runtime-r41` uses a 2 s timeout. Version `runtime-r42` must use a 750 ms timeout and at most one call to `inventory`.
 
-Ứng dụng có client tùy biến hỗ trợ áp dụng snapshot và có phép thử an toàn. Đây là điều kiện của môi trường thực hành; chỉ thêm thuộc tính vào ConfigMap không tự tạo khả năng đó.
+The application has a custom client supporting snapshot application and a safe verification check. That is a prerequisite of the practice environment; merely adding properties to a ConfigMap does not create that capability.
 
-ConfigMap mục tiêu minh họa:
+Illustrative target ConfigMap:
 
 ~~~yaml
 apiVersion: v1
@@ -339,7 +339,7 @@ data:
         max-attempts: 1
 ~~~
 
-Trong phương án volume, ứng dụng có thể nhập file từ thư mục được mount. Trích đoạn sau được tích hợp vào container và PodSpec đã có, không phải một Deployment hoàn chỉnh:
+In the volume approach, the application can import the file from the mounted directory. The snippet below merges into an existing container and PodSpec; it is not a complete Deployment:
 
 ~~~yaml
 containers:
@@ -369,59 +369,59 @@ volumes:
       name: orders-runtime
 ~~~
 
-Không dùng subPath cho đường cập nhật file của ví dụ này. Với phương án nạp qua API, thay phần kiểm tra file bằng bằng chứng nguồn API đã được đọc và áp dụng đúng.
+Do not use `subPath` for this example's file-update path. With API loading, replace file inspection with evidence that the API source was read and applied properly.
 
-### 7.2. Trạng thái sau khi gửi thông báo
+### 7.2. Status After Sending Notifications
 
-Giả sử bộ thu thập nhận kết quả:
+Suppose the collector receives:
 
-| Pod hiện tại | Loaded | Active client | Verified | Kết luận theo Pod |
+| Current Pod | Loaded | Active client | Verified | Per-Pod conclusion |
 | --- | --- | --- | --- | --- |
-| A | r42 | r42 | r42, PASS | Đạt |
-| B | r42 | r41 | Chưa có | Chưa đạt |
-| C | r41 | r41 | Chưa có | Chưa đạt |
+| A | r42 | r42 | r42, PASS | Passed |
+| B | r42 | r41 | None yet | Not passed |
+| C | r41 | r41 | None yet | Not passed |
 
-Cả ba Pod có thể vẫn Ready. Một request thông thường qua Service cũng có thể thành công ở cả ba vì inventory trả lời nhanh hơn cả hai timeout.
+All three Pods may still be Ready. A normal request through the Service may also succeed on all three because `inventory` responds faster than both timeouts.
 
-Kết luận lúc này là một trên ba bản sao có đủ bằng chứng. Không kết luận ba trên ba chỉ vì Watcher đã gửi ba thông báo.
+The conclusion at this moment is one out of three replicas has sufficient evidence. Never conclude three out of three simply because Watcher sent three notifications.
 
-Pod B cần được khảo sát ở bước thay client. Pod C cần được khảo sát ở bước phân phối hoặc đọc nguồn.
+Pod B needs investigation at the client-swap step. Pod C needs investigation at the distribution or source-reading step.
 
-### 7.3. Phép thử phải phân biệt được r41 và r42
+### 7.3. Checks Must Distinguish `r41` from `r42`
 
-Trong môi trường thử nghiệm, có thể dùng một API đọc an toàn của inventory simulator, có thời gian trả lời nằm giữa 750 ms và 2 s.
+In the test environment, you can use a safe read API on an inventory simulator configured with a response latency between 750 ms and 2 s.
 
-Với điều kiện đường gọi được kiểm soát:
+Under controlled call conditions:
 
-- Client r41 có thể nhận phản hồi trước timeout 2 s.
-- Client r42 phải thể hiện timeout tương ứng chính sách 750 ms.
-- Số lần gọi ở phía simulator phải phù hợp max-attempts bằng 1.
+- An `r41` client can receive a response before the 2 s timeout.
+- An `r42` client must exhibit a timeout matching the 750 ms policy.
+- Call count at the simulator must match `max-attempts` equal to 1.
 
-Không yêu cầu thời gian đo được đúng tuyệt đối 750 ms. Cần định nghĩa trước dung sai và điều kiện thử, do scheduling, mạng, handshake và cách client quản lý ngân sách đều ảnh hưởng kết quả.
+Do not demand an exact 750 ms wall-clock measurement. Define tolerances and test conditions upfront, as scheduling, networking, handshakes, and client budget handling all affect timings.
 
-Phép thử phải đi qua client đang active của từng tiến trình. Gọi trực tiếp simulator bằng curl chỉ chứng minh simulator có thể truy cập, không kiểm tra được timeout của client orders.
+The check must pass through each process's active client. Calling the simulator directly with `curl` only proves the simulator is reachable; it does not test `orders`'s client timeout.
 
-Không đưa fault injection này vào luồng có tác dụng phụ hoặc làm gián đoạn dịch vụ thật. Chọn simulator hoặc route kiểm tra được thiết kế cho phép thử.
+Never inject this latency fault into side-effecting flows or disrupt real services. Pick a simulator or test route designed for verification.
 
-### 7.4. Khi cả ba đều đạt
+### 7.4. Once All Three Pass
 
-Sau khi B và C áp dụng thành công, cần thu thập bằng chứng mới:
+After B and C apply successfully, collect fresh evidence:
 
 ~~~text
-A, UID A, process hiện tại: loaded r42, active r42, verified r42
-B, UID B, process hiện tại: loaded r42, active r42, verified r42
-C, UID C, process hiện tại: loaded r42, active r42, verified r42
+A, UID A, current process: loaded r42, active r42, verified r42
+B, UID B, current process: loaded r42, active r42, verified r42
+C, UID C, current process: loaded r42, active r42, verified r42
 ~~~
 
-Sau đó đọc lại inventory, đối chiếu khả năng phục vụ và quan sát cửa sổ ổn định. Nếu chưa có thay đổi thành viên và các điều kiện còn lại đạt, có thể kết luận phạm vi đang xét đã hội tụ tại mốc đó.
+Then re-read inventory, reconcile serving capacity, and observe the stability window. If no membership changes occurred and remaining criteria pass, you can conclude the evaluated scope converged at that milestone.
 
-Nếu HPA vừa tạo Pod D, tập ba bản sao cũ không còn đủ để kết luận về mục tiêu bốn bản sao. D phải được đưa vào phạm vi xác nhận.
+If HPA just created Pod D, the old three-replica set is no longer sufficient to conclude for a four-replica target. D must be added to the confirmation scope.
 
-## 8. Thu thập bằng chứng từ Kubernetes và ứng dụng
+## 8. Collecting Evidence from Kubernetes and the Application
 
-### 8.1. Đọc trạng thái Deployment và quyền sở hữu
+### 8.1. Reading Deployment Status and Ownership
 
-Các lệnh dưới đây là hướng dẫn trên môi trường thử nghiệm, không phải kết quả đã được chạy:
+The commands below are guides for a test environment, not outputs from a live run:
 
 ~~~bash
 kubectl get deployment orders -n config-confirmation-lab -o 'custom-columns=NAME:.metadata.name,UID:.metadata.uid,GENERATION:.metadata.generation,OBSERVED:.status.observedGeneration,DESIRED:.spec.replicas,UPDATED:.status.updatedReplicas,READY:.status.readyReplicas,AVAILABLE:.status.availableReplicas'
@@ -429,164 +429,164 @@ kubectl get replicasets -n config-confirmation-lab -l app=orders -o json
 kubectl get pods -n config-confirmation-lab -l app=orders -o 'custom-columns=NAME:.metadata.name,UID:.metadata.uid,OWNER_UID:.metadata.ownerReferences[*].uid,PHASE:.status.phase,RESTARTS:.status.containerStatuses[*].restartCount'
 ~~~
 
-Kiểm tra selector thực tế của Deployment. Từ ownerReferences, đối chiếu owner làm controller và chuỗi Pod → ReplicaSet → Deployment. Không chỉ đếm mọi tài nguyên trùng nhãn.
+Check the Deployment's actual selector. Follow `ownerReferences` to trace the owning controller and the Pod → ReplicaSet → Deployment chain. Do not merely count every resource sharing a label.
 
-Các trường observedGeneration, updatedReplicas, readyReplicas và availableReplicas mô tả trạng thái controller và Pod template theo các ý nghĩa riêng. [DeploymentStatus](https://kubernetes.io/docs/reference/kubernetes-api/apps/deployment-v1/).
+`observedGeneration`, `updatedReplicas`, `readyReplicas`, and `availableReplicas` describe controller and Pod template status with distinct meanings. [DeploymentStatus](https://kubernetes.io/docs/reference/kubernetes-api/apps/deployment-v1/).
 
-Cần xác nhận controller đã quan sát generation đang xét và năng lực mong muốn phù hợp. Tuy nhiên, một thay đổi nội dung ConfigMap cùng tên không tự biến updatedReplicas thành bộ đếm client đã nhận cấu hình.
+Confirm the controller observed the relevant generation and desired capacity matches. However, editing a same-named ConfigMap does not turn `updatedReplicas` into a counter of clients that received configuration.
 
-### 8.2. Dùng rollout status đúng phạm vi
+### 8.2. Using `rollout status` Within Its Proper Scope
 
 ~~~bash
 kubectl rollout status deployment/orders -n config-confirmation-lab --timeout=300s
 ~~~
 
-Lệnh hữu ích khi thay đổi được triển khai bằng Pod template mới. Deployment hoàn tất rollout không phải phép thử ngữ nghĩa timeout hoặc token trong ứng dụng. [Trạng thái rollout Deployment](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/).
+This command is useful when changes roll out via a new Pod template. A Deployment completing rollout is not a semantic test of timeouts or tokens inside the application. [Deployment rollout status](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/).
 
-Trong phương án refresh một ConfigMap mutable, Pod template có thể không đổi. Khi đó, rollout status có thể chỉ phản ánh rollout trước đó và không cung cấp bằng chứng cho lần refresh hiện tại.
+When refreshing a mutable ConfigMap, the Pod template may remain unchanged. In that case, `rollout status` may reflect only a prior rollout and provide zero evidence for the current refresh.
 
-Số revision Deployment hoặc pod-template-hash cũng không thay thế loadedRevision, activeRevision và phép kiểm tra hành vi.
+Deployment revision numbers or `pod-template-hash` also do not replace `loadedRevision`, `activeRevision`, and behavioral checks.
 
-### 8.3. Đối chiếu đường phục vụ
+### 8.3. Reconciling Serving Paths
 
 ~~~bash
 kubectl get service orders -n config-confirmation-lab -o yaml
 kubectl get endpointslices -n config-confirmation-lab -l kubernetes.io/service-name=orders -o yaml
 ~~~
 
-Đối chiếu những endpoint có targetRef là Pod với UID trong inventory. Không đếm số địa chỉ endpoint như số tiến trình một cách máy móc: có thể có nhiều slice, nhiều cổng hoặc nhiều họ địa chỉ.
+Match endpoints whose `targetRef` is a Pod against UIDs in inventory. Never count endpoint addresses mechanically as process counts: there can be multiple slices, ports, or address families.
 
-Kiểm tra cả đường gọi thực tế qua Service, DiscoveryClient, Spring Cloud LoadBalancer hoặc proxy. Một endpoint bị loại khỏi danh sách mới không chứng minh không còn request đang chạy hoặc cache cũ đang sử dụng nó.
+Also check live call paths through Services, DiscoveryClient, Spring Cloud LoadBalancer, or proxies. An endpoint removed from the list does not prove in-flight requests or stale caches are no longer using it.
 
-### 8.4. Truy vấn đích cụ thể và xác minh nguồn phản hồi
+### 8.4. Querying Specific Targets and Verifying Response Origin
 
-Bộ thu thập có thể gọi endpoint trạng thái nội bộ của từng Pod hoặc nhận xác nhận từ ứng dụng qua kênh được quản lý. Mỗi cách cần kiểm soát xác thực, timeout, độ mới và ánh xạ tới định danh tiến trình.
+The collector can call each Pod's internal status endpoint or receive confirmations from the application via a managed channel. Every approach must enforce authentication, timeouts, freshness, and mapping to process identity.
 
-Trong chẩn đoán thủ công, có thể mở đường tới một Pod cụ thể:
+During manual diagnostics, you can open a path to a specific Pod:
 
 ~~~bash
 kubectl port-forward -n config-confirmation-lab pod/orders-example-a 19090:9090
 ~~~
 
-Thay tên Pod, cổng và đường quản trị theo môi trường. Sau đó dùng client quản trị đã được cấu hình xác thực để đọc giao diện trạng thái tự xây dựng của ứng dụng.
+Substitute Pod name, port, and management path for your environment. Then use a management client configured with authentication to read the application's custom status interface.
 
-Port-forward tới một Pod giúp chọn đích cụ thể. Nó không chứng minh đường mạng từ Configuration Watcher tới Pod hoạt động. Phải kiểm tra đường refresh thực tế riêng.
+Port-forwarding to a Pod targets that exact instance. It does not prove the network path from Configuration Watcher to the Pod works. Test the actual refresh path separately.
 
-Nếu endpoint đi qua proxy hoặc bộ đệm, tránh trả lại bản trạng thái cũ. Xác minh Pod UID, process instance ID và thời điểm tạo bằng chứng trong phản hồi.
+If the endpoint sits behind proxies or caches, prevent returning stale status snapshots. Verify Pod UID, process instance ID, and evidence generation timestamp in the response.
 
-Actuator cung cấp công cụ sức khỏe và chẩn đoán, nhưng cần kiểm soát exposure và quyền truy cập; không bật hiển thị toàn bộ cấu hình để thay cho một hợp đồng trạng thái tối thiểu. [Actuator endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html).
+Actuator provides health and diagnostic tools, but requires controlling exposure and access permissions; never turn on full configuration display in place of a minimal status contract. [Actuator endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html).
 
-## 9. Xử lý thay đổi thành viên trong lúc kiểm tra
+## 9. Handling Membership Changes During Verification
 
-### 9.1. Autoscaling và Pod mới
+### 9.1. Autoscaling and New Pods
 
-HPA có thể thay số replica trong thời gian cấu hình đang được áp dụng. Cơ chế kiểm tra cần đọc lại trạng thái mong muốn và inventory trước khi kết luận.
+HPA can alter replica counts while configuration is being applied. The verification mechanism must re-read desired state and inventory before concluding.
 
-Một vòng đánh giá có thể là:
-
-~~~text
-Đọc mục tiêu và inventory
-    -> thu thập trạng thái từng tiến trình
-    -> kiểm tra điều kiện theo Pod
-    -> đọc lại mục tiêu và inventory
-    -> nếu có Pod mới hoặc lần chạy mới: bổ sung kiểm tra
-    -> nếu mục tiêu bị thay: đánh giá theo thay đổi mới
-    -> nếu đủ điều kiện trong cửa sổ quan sát: kết luận
-~~~
-
-Đây là thuật toán điều phối minh họa. Không phải chức năng xác nhận fleet có sẵn trong Watcher.
-
-Không cần mặc định tắt HPA để thực hiện mọi thay đổi. Cần một chính sách kiểm tra chịu được thay đổi thành viên và có thời hạn rõ ràng.
-
-### 9.2. Container khởi động lại
-
-Giả sử Pod B đã PASS bằng process-1, rồi container khởi động lại thành process-2. Pod UID có thể vẫn giữ nguyên, nhưng xác nhận của process-1 không còn chứng minh trạng thái process-2.
-
-Cần thu thập lại loaded, active và verified của lần chạy mới. restartCount có thể hỗ trợ phát hiện nhưng không nên là định danh duy nhất trong hợp đồng ứng dụng.
-
-Tương tự, không giữ một bản ghi PASS vô thời hạn trong bộ tổng hợp sau khi Pod tương ứng đã bị xóa.
-
-### 9.3. Pod cũ đang drain
-
-Tùy mục tiêu, có thể cho phép request đã bắt đầu bằng cấu hình cũ hoàn tất. Khi đó, phải ghi rõ điều kiện chuyển tiếp:
-
-- Pod cũ có còn nhận công việc mới không?
-- Client hoặc kết nối nào vẫn giữ cấu hình cũ?
-- Khi nào việc drain được xem là xong?
-- Thời hạn và bằng chứng kết thúc là gì?
-
-“Tất cả replica mới đã PASS” và “không còn hành vi dùng cấu hình cũ” là hai phát biểu khác nhau. Chọn đúng phát biểu cho loại thay đổi.
-
-Nếu cấu hình sửa một vấn đề bảo mật hoặc tính toán sai, việc tiếp tục dùng bản cũ trong request đang chạy cần được quyết định có chủ đích, không tự áp dụng cùng chính sách cho mọi thay đổi.
-
-### 9.4. Worker, Job và lần chạy tương lai
-
-Worker không có HTTP endpoint vẫn cần hợp đồng quan sát phù hợp, chẳng hạn trạng thái ứng dụng gửi về bộ tổng hợp hoặc phép thử công việc an toàn.
-
-Với Job đang chạy, xác định cấu hình đã được nạp và ảnh hưởng của việc tiếp tục thực thi. Với CronJob chưa có Pod, có thể xác nhận template đã tham chiếu đúng nguồn, nhưng chưa thể khẳng định hành vi của một tiến trình chưa xuất hiện.
-
-Báo cáo nên tách “runtime đang chạy đã xác minh” và “template cho lần chạy tiếp theo đã được cập nhật”. Nếu cần bằng chứng runtime trước khi hoàn tất, thực hiện một lần kiểm tra được kiểm soát phù hợp với tác vụ.
-
-## 10. Configuration Watcher là đường truyền thay đổi, không phải biên nhận toàn cục
-
-Configuration Watcher có thể tìm instance qua DiscoveryClient rồi gửi HTTP refresh hoặc dùng Spring Cloud Bus. Việc mount file được cập nhật và việc Spring áp dụng cấu hình là những bước riêng. [Cơ chế Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
-
-Có thể quan sát các mốc:
+An evaluation loop might look like:
 
 ~~~text
-Watcher thấy thay đổi
-    -> xác định tập đích
-    -> gửi thông báo tới từng đích
-    -> ứng dụng xử lý tín hiệu
-    -> ứng dụng nạp đúng snapshot
-    -> client áp dụng
-    -> phép thử hành vi thành công
+Read target and inventory
+    -> collect per-process status
+    -> verify per-Pod conditions
+    -> re-read target and inventory
+    -> if new Pods or new runs appeared: add checks
+    -> if target changed: evaluate against new change
+    -> if criteria pass across observation window: conclude
 ~~~
 
-Số lần gửi refresh, số đích được tìm hoặc số HTTP 2xx không thay thế tập xác nhận theo tiến trình.
+This is an illustrative orchestration algorithm, not a built-in fleet-confirmation feature in Watcher.
 
-Những nguyên nhân làm thiếu đích hoặc thiếu bằng chứng gồm:
+You do not need to disable HPA by default for every change. You need a verification policy resilient to membership churn with clear deadlines.
 
-| Điểm kiểm tra | Ví dụ vấn đề |
+### 9.2. Container Restarts
+
+Suppose Pod B passed with `process-1`, then its container restarted into `process-2`. The Pod UID may stay identical, yet `process-1`'s confirmation no longer attests to `process-2`'s state.
+
+Re-collect `loaded`, `active`, and `verified` for the new run. `restartCount` can aid detection, but should not serve as the sole run identifier in the application contract.
+
+Similarly, never keep an indefinite `PASS` record in the aggregator after the corresponding Pod has been deleted.
+
+### 9.3. Draining Old Pods
+
+Depending on the goal, requests already started on old configuration may be allowed to finish. Document the transition rules explicitly:
+
+- Can old Pods still receive new work?
+- Which clients or connections still retain old configuration?
+- When is draining considered finished?
+- What are the deadline and completion evidence?
+
+"All new replicas passed" and "no behavior still uses old configuration" are two distinct statements. Pick the right statement for the change type.
+
+If a configuration fixes a security bug or miscalculation, continuing to use the old version on in-flight requests requires an intentional decision rather than applying the same policy blindly to every change.
+
+### 9.4. Workers, Jobs, and Future Runs
+
+Workers without HTTP endpoints still need an appropriate observation contract, such as reporting status to an aggregator or running a safe work check.
+
+For running Jobs, determine which configuration was loaded and the impact of continuing execution. For CronJobs with no current Pods, you can confirm the template references the right source, while recognizing you cannot confirm behavior of a process that has not yet launched.
+
+Reports should separate "verified running runtime" from "updated template for next run." If runtime evidence is required before closing, execute a controlled test run suited to the job.
+
+## 10. Configuration Watcher Is a Change Transport, Not a Global Receipt
+
+Configuration Watcher can locate instances via DiscoveryClient and send HTTP refreshes or use Spring Cloud Bus. Mounted file updates and Spring applying configuration are separate steps. [Configuration Watcher mechanics](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
+
+Observe these milestones:
+
+~~~text
+Watcher sees change
+    -> resolves target set
+    -> sends notification to each target
+    -> application processes signal
+    -> application loads right snapshot
+    -> client applies it
+    -> behavioral check succeeds
+~~~
+
+The count of sent refreshes, discovered targets, or HTTP 2xx responses does not replace per-process confirmation.
+
+Causes of missing targets or missing evidence include:
+
+| Checkpoint | Example issue |
 | --- | --- |
-| Phạm vi nguồn | Watcher chưa theo dõi namespace hoặc Secret tương ứng |
-| Chọn ứng dụng | Tên, annotation hoặc nhãn không khớp |
-| Discovery | Bộ lọc, cache hoặc trạng thái endpoint chưa phản ánh đủ đích |
-| Kết nối quản trị | Sai cổng, NetworkPolicy, TLS hoặc xác thực |
-| Nguồn dữ liệu | File chưa cập nhật khi refresh tới |
-| Áp dụng | Bean/client không được làm mới hoặc candidate bị từ chối |
-| Xác minh | Không có phép thử sau áp dụng hoặc chưa khởi tạo bean lazy |
+| Source scope | Watcher does not monitor the target namespace or Secrets |
+| App selection | Name, annotation, or label mismatch |
+| Discovery | Filters, caches, or endpoint status miss targets |
+| Management connectivity | Wrong port, NetworkPolicy, TLS, or authentication |
+| Data source | File had not updated when refresh arrived |
+| Application | Bean/client did not refresh or candidate was rejected |
+| Verification | Post-apply check missing or lazy bean not yet initialized |
 
-Pod không nằm trong danh sách thông báo không tự biến mất khỏi phạm vi phải xác nhận.
+A Pod absent from Watcher's target list does not disappear from the scope requiring confirmation.
 
-Với volume, khoảng chờ refresh có thể giúp giảm khả năng thông báo tới trước file, nhưng một khoảng chờ cố định không phải hàng rào xác nhận đồng loạt. Cần quan sát phiên bản mà từng ứng dụng thực sự đã nạp.
+With volumes, refresh delay reduces the chance notifications arrive before files, yet a fixed delay is not a global synchronization barrier. Observe the version each application actually loaded.
 
-Nếu đường làm mới không phù hợp với đối tượng sử dụng, chuyển sang rollout hoặc cơ chế thay client được hỗ trợ. Không tăng số lần refresh vô hạn để thay thế việc xử lý nguyên nhân.
+If the refresh path does not fit the consuming object, switch to rollout or a supported client-replacement mechanism. Never raise refresh retries indefinitely instead of fixing root causes.
 
-## 11. Theo dõi tiến độ và xử lý trường hợp chưa hội tụ
+## 11. Tracking Progress and Handling Non-Converged Cases
 
-### 11.1. Dashboard phải thể hiện cả phần thiếu
+### 11.1. Dashboards Must Show What Is Missing
 
-Một báo cáo tổng hợp nên có:
+An aggregate report should include:
 
-| Số liệu | Cách hiểu |
+| Metric | Interpretation |
 | --- | --- |
-| Desired capacity | Năng lực/số replica mong muốn hiện hành |
-| Required members | Thành viên phải có bằng chứng theo phạm vi |
-| Verified members | Định danh hiện tại đạt đủ tiêu chí |
-| Missing members | Chưa nhận được bằng chứng cần thiết |
-| Stale evidence | Chỉ có bằng chứng quá cũ hoặc thuộc lần chạy trước |
-| Rejected/apply failed | Đã biết ứng dụng không áp dụng được |
-| Old serving/draining members | Bản cũ còn cần xử lý theo chính sách |
-| Change age và deadline | Thời gian đã dùng so với ngân sách |
+| Desired capacity | Current desired capacity/replica count |
+| Required members | Members requiring evidence within scope |
+| Verified members | Current identities meeting all criteria |
+| Missing members | Have not yet returned required evidence |
+| Stale evidence | Only outdated evidence or from a prior run |
+| Rejected/apply failed | Known failure to apply in application |
+| Old serving/draining members | Old versions still needing handling per policy |
+| Change age and deadline | Elapsed time compared against budget |
 
-Không dùng counter tổng số refresh thành công làm số replica đã đạt. Một Pod có thể nhận nhiều sự kiện và tạo nhiều lần tăng counter.
+Never use a cumulative counter of successful refreshes as the number of converged replicas. One Pod can receive multiple events and increment the counter multiple times.
 
-Nếu dùng metric theo từng Pod, cân nhắc cardinality và vòng đời series. Bộ tổng hợp phải đối chiếu inventory hiện tại, không đếm cả series của Pod đã chết. Các trường chi tiết và lỗi nên được lưu ở nơi phù hợp, không đưa toàn bộ vào nhãn metric.
+If emitting per-Pod metrics, watch cardinality and series lifecycles. The aggregator must reconcile against live inventory rather than counting series from dead Pods. Store detailed fields and errors in an appropriate store instead of stuffing everything into metric labels.
 
-### 11.2. Định nghĩa thời hạn theo đường áp dụng
+### 11.2. Defining Deadlines by Application Path
 
-Có thể lập ngân sách:
+Budgeting model:
 
 ~~~text
 T_confirm ≈ T_distribute
@@ -597,89 +597,89 @@ T_confirm ≈ T_distribute
           + T_margin
 ~~~
 
-Các giai đoạn có thể chồng lấn. Dùng phép đo của môi trường để chọn thời hạn, độ mới và cửa sổ ổn định; không coi một số giây cố định là quy luật của Kubernetes.
+Phases can overlap. Use measurements from your environment to pick deadlines, freshness thresholds, and stability windows; never treat a fixed number of seconds as a law of Kubernetes.
 
-Khi quá hạn mà vẫn có bản sao thiếu bằng chứng, thay đổi chưa đạt tiêu chí. Cần báo rõ Pod, lần chạy và lớp đang bị chặn.
+When the deadline expires with replicas still lacking evidence, the change has not met criteria. Report clearly which Pod, run, and layer is blocked.
 
-### 11.3. Phân biệt chưa có hiệu lực với không còn sẵn sàng
+### 11.3. Distinguish "Not Yet Effective" from "Not Ready"
 
-Một Pod có thể từ chối r42, giữ client r41 và vẫn phục vụ ổn định. Dịch vụ có thể đang sẵn sàng, nhưng lần thay đổi r42 vẫn chưa thành công.
+A Pod can reject `r42`, retain its `r41` client, and keep serving stably. The service may be Ready, yet the `r42` change has not succeeded.
 
-Ngược lại, mọi client có thể đã dùng r42 nhưng cấu hình mới làm tăng lỗi nghiệp vụ. Hiệu lực kỹ thuật đã có, còn tiêu chí chất lượng phục vụ không đạt; không nên kết luận thay đổi vận hành thành công.
+Conversely, all clients may adopt `r42` while the new configuration spikes business errors. Technical effectiveness occurred, yet service quality failed; do not declare the operational change successful.
 
-Tách hai trục trong báo cáo:
+Separate two axes in reporting:
 
 ~~~text
-Độ bao phủ áp dụng cấu hình
+Configuration application coverage
     +
-Chất lượng phục vụ sau áp dụng
+Post-application service quality
 ~~~
 
-### 11.4. Hành động theo nguyên nhân
+### 11.4. Action by Root Cause
 
-| Quan sát | Hướng điều tra |
+| Observation | Investigation direction |
 | --- | --- |
-| loaded còn cũ | Phân phối file, namespace, nguồn API hoặc đường import |
-| loaded mới nhưng active cũ | Vòng đời bean/client, trạng thái candidate, nguồn ghi đè |
-| active mới nhưng verified thiếu | Phép thử chưa chạy, đối tượng lazy hoặc đường kiểm tra lỗi |
-| verified thuộc tiến trình cũ | Khởi động lại và quản lý vòng đời bằng chứng |
-| Chỉ Service test thành công | Có thể mới kiểm tra một phần đích |
-| Pod mới xuất hiện chưa PASS | Bổ sung thành viên và thu thập lại |
-| Tất cả đã áp dụng nhưng lỗi tăng | Đánh giá nội dung cấu hình và quyết định khôi phục |
-| Bằng chứng không khớp inventory | Sai ánh xạ, dữ liệu cũ hoặc đường thu thập không đáng tin cậy |
+| `loaded` still old | File distribution, namespace, API source, or import path |
+| `loaded` new, `active` old | Bean/client lifecycle, candidate state, override sources |
+| `active` new, `verified` missing | Check has not run, lazy object, or broken test path |
+| `verified` belongs to old process | Restarts and evidence lifecycle management |
+| Only Service test succeeded | Likely tested only a subset of targets |
+| Newly spawned Pod not `PASS` | Add member and re-collect |
+| All applied but errors increased | Evaluate config content and decide on recovery |
+| Evidence mismatches inventory | Bad mapping, stale data, or untrustworthy collection path |
 
-Nếu chọn rollback, tạo một mục tiêu khôi phục rõ ràng và xác nhận lại bằng cùng nguyên tắc. Lệnh hoàn tác thành công không tự chứng minh mọi client đã trở về bản tốt.
+If choosing rollback, establish an explicit recovery target and re-confirm with the same principles. A successful undo command does not prove every client returned to the good version.
 
-## 12. Bài thực hành và mẫu kết luận
+## 12. Hands-On Practice and Conclusion Template
 
-### 12.1. Thực hiện với môi trường thử nghiệm
+### 12.1. Execute in a Test Environment
 
-Chuẩn bị ba replica orders, inventory simulator, cơ chế áp dụng và giao diện quan sát theo hợp đồng của bài.
+Prepare three `orders` replicas, the inventory simulator, an apply mechanism, and an observability interface matching this lesson's contract.
 
-1. Ghi lại inventory theo UID và process instance ID khi còn dùng r41.
-2. Đặt mục tiêu runtime-r42 cùng phép thử phân biệt timeout.
-3. Phát hành cấu hình qua cơ chế đã chọn.
-4. Thu thập loaded, active và verified theo từng tiến trình.
-5. Chủ động tạo một trường hợp nhận file nhưng chưa thay client.
-6. Thử khởi động lại một container hoặc thêm replica theo phạm vi được phép.
-7. Đọc lại inventory, loại bằng chứng cũ và kiểm tra thành viên mới.
-8. Chỉ kết luận khi đủ tiêu chí hiệu lực và chất lượng phục vụ.
+1. Record inventory by UID and process instance ID while still running `r41`.
+2. Set target `runtime-r42` with a check capable of distinguishing timeouts.
+3. Publish configuration via the chosen mechanism.
+4. Collect `loaded`, `active`, and `verified` per process.
+5. Intentionally stage a case where the file arrives without swapping the client.
+6. Test restarting one container or adding a replica within permitted scope.
+7. Re-read inventory, discard stale evidence, and verify the new member.
+8. Conclude only when both effectiveness and service quality criteria pass.
 
-Đây là kịch bản hướng dẫn, không phải một đợt thử đã được thực hiện trên cụm cụ thể.
+This is a guided scenario, not a test run already executed on a specific cluster.
 
-### 12.2. Những trường hợp hệ thống kiểm tra phải phát hiện
+### 12.2. Cases the Verification System Must Catch
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 | --- | --- |
-| Ba Pod, chỉ hai Pod có xác nhận hợp lệ | PENDING hoặc FAILED theo thời hạn |
-| Ba phản hồi đến từ cùng một Pod | Không đếm thành ba bản sao |
-| Pod mới dùng lại tên của Pod đã xóa | Không sử dụng PASS của UID cũ |
-| Container restart trong cùng Pod | Yêu cầu bằng chứng của process mới |
-| Marker r42 nhưng client vẫn có timeout r41 | Không đạt tiêu chí active/behavior |
-| HPA tăng từ ba lên bốn | Kiểm tra thành viên và năng lực mới |
-| Tất cả Ready nhưng không có phép thử cấu hình | Chưa đủ bằng chứng |
-| Endpoint trả phản hồi bị cache | Không chấp nhận như bằng chứng mới |
-| Mọi Pod áp dụng r42 nhưng lỗi tăng | Không đạt tiêu chí vận hành |
-| Workload scale về không replica | Không tự kết luận runtime đã được xác minh |
-| Một thay đổi mới thay r42 trước khi xong | Ghi mục tiêu cũ là SUPERSEDED theo chính sách |
+| Three Pods, only two have valid confirmations | `PENDING` or `FAILED` depending on deadline |
+| Three responses came from the exact same Pod | Do not count as three replicas |
+| New Pod reuses name of deleted Pod | Do not reuse `PASS` from old UID |
+| Container restarts inside same Pod | Require evidence from new process |
+| `r42` marker present while client still uses `r41` timeout | Fails active/behavior criteria |
+| HPA scales from three to four | Check new member and new capacity |
+| All Ready but zero config checks run | Insufficient evidence |
+| Endpoint returns cached response | Do not accept as fresh evidence |
+| All Pods apply `r42` while errors spike | Fails operational quality criteria |
+| Workload scaled to zero replicas | Do not auto-conclude runtime is verified |
+| A newer change supersedes `r42` before completion | Mark old target `SUPERSEDED` per policy |
 
-### 12.3. Mẫu phát biểu hoàn thành
+### 12.3. Completion Statement Template
 
-Một phát biểu có thể kiểm chứng cần nêu:
+A verifiable statement must include:
 
 ~~~text
-Phạm vi: Deployment orders trong namespace config-confirmation-lab
-Mục tiêu nội dung: runtime-r42
-Lần thay đổi: orders-change-042
-Mốc đánh giá: thời điểm do bộ tổng hợp ghi nhận
-Thành viên: danh sách UID và lần chạy hiện tại đã đối chiếu
-Bằng chứng: loaded, active và verified đạt cho mọi thành viên bắt buộc
-Năng lực: đáp ứng trạng thái mong muốn đang xét
-Bản cũ: không còn phục vụ ngoài điều kiện chuyển tiếp đã chấp nhận
-Chất lượng: phép thử và chỉ số vận hành trong cửa sổ quan sát đạt
-Kết quả: SUCCEEDED trong phạm vi và mốc đánh giá trên
+Scope: Deployment orders in namespace config-confirmation-lab
+Content target: runtime-r42
+Change ID: orders-change-042
+Evaluation timestamp: timestamp recorded by aggregator
+Members: reconciled list of live UIDs and current runs
+Evidence: loaded, active, and verified passed for all mandatory members
+Capacity: meets target desired state
+Old versions: no longer serving outside accepted transition rules
+Quality: checks and operational metrics within observation window passed
+Result: SUCCEEDED within the scope and evaluation timestamp above
 ~~~
 
-Các trường này cần được điền bằng bằng chứng thực tế khi vận hành. Chúng không phải một xác nhận đã chạy sẵn của bài học.
+These fields must be populated with real operational evidence. They are not a pre-run certification included with this lesson.
 
-Tiêu chí hoàn thành đáng tin cậy phải nối được trạng thái mong muốn với từng tiến trình đang sử dụng cấu hình và với hành vi thực tế. Thiếu một bản sao hoặc thiếu một lớp bằng chứng thì kết luận phải thể hiện đúng phần còn chưa biết.
+Trustworthy completion criteria connect desired state to each live process using the configuration and to real behavior. When a replica or an evidence layer is missing, the conclusion must accurately reflect what remains unknown.

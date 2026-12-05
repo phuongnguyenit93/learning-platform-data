@@ -1,12 +1,12 @@
-# OpenLDAP: schema, ACL và dữ liệu LDIF cho môi trường học
+# OpenLDAP: Schema, ACLs, and LDIF Data for a Learning Environment
 
-**OpenLDAP** là một máy chủ triển khai giao thức LDAP thường được dùng để học về directory và kiểm thử ứng dụng Java. Với **Spring Data LDAP**, ứng dụng có thể ánh xạ entry thành đối tượng Java và truy vấn bằng repository; tuy nhiên, kết quả thực tế vẫn chịu chi phối bởi **schema**, **quyền truy cập (ACL)**, cấu trúc **Distinguished Name (DN)** và dữ liệu đã được nạp vào LDAP server.
+**OpenLDAP** is a server implementation of the LDAP protocol commonly used for learning about directories and testing Java applications. With **Spring Data LDAP**, an application can map entries to Java objects and query them using repositories; however, actual results are still governed by the **schema**, **access control lists (ACLs)**, **Distinguished Name (DN)** structure, and the data loaded into the LDAP server.
 
-Bài học hướng dẫn xây dựng một directory OpenLDAP nhỏ có thể tái tạo bằng **LDIF**, hiểu vì sao schema chấp nhận hoặc từ chối entry, thiết lập ACL đọc hạn chế cho ứng dụng, và xác minh bằng công cụ dòng lệnh trước khi kết nối **LdapTemplate** hoặc **Spring Data LDAP Repository**. Ví dụ sử dụng tên miền giả định **dc=lab,dc=example** và tài khoản dịch vụ chỉ đọc; mọi mật khẩu và chứng chỉ phải được cấu hình riêng cho môi trường thực hành.
+This lesson guides you through building a small, reproducible OpenLDAP directory using **LDIF**, understanding why a schema accepts or rejects an entry, configuring restricted read ACLs for an application, and verifying behavior with command-line tools before connecting **LdapTemplate** or a **Spring Data LDAP Repository**. The examples use a fictional domain **dc=lab,dc=example** and a read-only service account; all passwords and certificates must be configured separately for your practice environment.
 
-## 1. OpenLDAP khác gì so với một API truy vấn LDAP?
+## 1. How Does OpenLDAP Differ from an LDAP Query API?
 
-LDAP là giao thức trao đổi giữa client và directory server. **OpenLDAP slapd** là một triển khai LDAP server, có nhiệm vụ lưu entry, áp dụng schema, xác thực bind, kiểm tra ACL và xử lý thao tác tìm kiếm/chỉnh sửa.
+LDAP is the protocol for communication between a client and a directory server. **OpenLDAP slapd** is an LDAP server implementation responsible for storing entries, enforcing schemas, authenticating binds, evaluating ACLs, and processing search/modify operations.
 
 ~~~mermaid
 flowchart TB
@@ -14,27 +14,27 @@ flowchart TB
     B --> C["JNDI LDAP provider"]
     C --> D["OpenLDAP slapd"]
     D --> E["Schema: objectClass, attributeType, matching rule"]
-    D --> F["ACL: ai được đọc / ghi / xác thực"]
-    D --> G["MDB database: entry và DN"]
-    H["LDIF: dữ liệu / thay đổi cấu hình"] --> D
+    D --> F["ACL: who can read / write / authenticate"]
+    D --> G["MDB database: entries and DNs"]
+    H["LDIF: data / configuration changes"] --> D
 ~~~
 
-Trong bối cảnh học tập, cần phân biệt:
+In a learning context, it is important to distinguish:
 
-| Thành phần | Chức năng | Ví dụ |
+| Component | Function | Example |
 | --- | --- | --- |
-| **DIT** (Directory Information Tree) | Cấu trúc cây các entry | dc=lab,dc=example → ou=people → uid=linh |
-| **Schema** | Quy định lớp đối tượng, thuộc tính và ràng buộc | inetOrgPerson cần cn và sn thông qua chuỗi kế thừa |
-| **ACL** (Access Control List) | Quyết định danh tính nào được đọc/sửa nội dung nào | uid=reader được tìm người dùng nhưng không được sửa mail |
-| **LDIF** (LDAP Data Interchange Format) | Định dạng văn bản mô tả entry hoặc lệnh thay đổi directory | Nạp một người dùng bằng ldapadd |
-| **Backend** | Cơ chế lưu trữ dữ liệu trên máy chủ | MDB là backend phổ biến ở các triển khai slapd hiện đại |
-| **JNDI / Spring LDAP / Spring Data LDAP** | API client Java để kết nối, tìm và thay đổi entry | LdapTemplate.search, LdapRepository.findByUid |
+| **DIT** (Directory Information Tree) | Hierarchical tree structure of entries | dc=lab,dc=example → ou=people → uid=linh |
+| **Schema** | Defines object classes, attributes, and constraints | inetOrgPerson requires cn and sn via its inheritance chain |
+| **ACL** (Access Control List) | Determines which identity can read/modify which content | uid=reader can search users but cannot modify mail |
+| **LDIF** (LDAP Data Interchange Format) | Text format describing entries or directory change commands | Loading a user with ldapadd |
+| **Backend** | Server-side data storage mechanism | MDB is the common backend in modern slapd deployments |
+| **JNDI / Spring LDAP / Spring Data LDAP** | Java client API to connect, search, and modify entries | LdapTemplate.search, LdapRepository.findByUid |
 
-**Schema trả lời: “Entry này có hợp lệ không?” ACL trả lời: “Danh tính này được thực hiện thao tác đó không?”** Một entry có thể hoàn toàn đúng schema nhưng vẫn không đọc được vì ACL. Ngược lại, tài khoản quản trị có đủ quyền vẫn không thể lưu dữ liệu vi phạm schema, trừ những cấu hình đặc biệt không được dùng trong bài học.
+**Schema answers: "Is this entry valid?" ACL answers: "Is this identity allowed to perform that operation?"** An entry can be completely schema-compliant yet still unreadable due to an ACL. Conversely, even an administrative account with full permissions cannot save data that violates the schema, except under special configurations not used in this lesson.
 
-## 2. Thiết kế cây thư mục dùng trong phòng thực hành
+## 2. Designing the Directory Tree for the Practice Lab
 
-Giả sử directory phục vụ việc thử nghiệm tra cứu nhân sự và nhóm phát triển:
+Suppose the directory is used to experiment with looking up staff and development groups:
 
 ~~~text
 dc=lab,dc=example
@@ -47,44 +47,44 @@ dc=lab,dc=example
     └── uid=reader
 ~~~
 
-Mỗi dòng trong cây tương ứng một **entry** có DN đầy đủ. Ví dụ:
+Each line in the tree corresponds to an **entry** with a full DN. For example:
 
-- **uid=linh,ou=people,dc=lab,dc=example** là DN của người dùng Linh.
-- **uid=linh** là RDN của entry đó; phần phía sau là DN của entry cha.
-- **ou=people,dc=lab,dc=example** là nhánh tìm kiếm nhân sự.
-- **uid=reader,ou=services,dc=lab,dc=example** là tài khoản dịch vụ dùng để bind và truy vấn bằng Spring.
+- **uid=linh,ou=people,dc=lab,dc=example** is the DN of user Linh.
+- **uid=linh** is the RDN of that entry; the part after it is the parent entry's DN.
+- **ou=people,dc=lab,dc=example** is the staff search branch.
+- **uid=reader,ou=services,dc=lab,dc=example** is the service account used by Spring to bind and query.
 
-Không dùng **uid** như một định danh bảo đảm duy nhất toàn bộ directory: tính duy nhất của **DN** chỉ được đảm bảo trong phạm vi cây hiện có; hai entry dưới hai OU khác nhau có thể có cùng uid nếu chính sách hệ thống cho phép. Nếu ứng dụng yêu cầu uid là duy nhất trên nhiều nhánh, phải áp dụng quy tắc kiểm tra/giới hạn riêng.
+Do not use **uid** as a globally guaranteed unique identifier across the entire directory: uniqueness of a **DN** is only guaranteed within the existing tree structure; two entries under two different OUs can have the same uid if system policy permits. If an application requires uid to be unique across multiple branches, separate validation rules or constraints must be applied.
 
-## 3. Schema OpenLDAP: objectClass và thuộc tính
+## 3. OpenLDAP Schema: objectClass and Attributes
 
-Schema LDAP mô tả các **attributeType**, **objectClass** và **matching rule**. Đối với entry, ba quy tắc dễ gặp nhất là:
+An LDAP schema describes **attributeTypes**, **objectClasses**, and **matching rules**. For entries, the three most commonly encountered rules are:
 
-1. **MUST**: thuộc tính bắt buộc, kể cả những thuộc tính bắt buộc do lớp cha kế thừa.
-2. **MAY**: thuộc tính được phép có nhưng không bắt buộc.
-3. **Phân loại objectClass**: thường có một chuỗi lớp **STRUCTURAL** tương thích và có thể kết hợp lớp **AUXILIARY** để bổ sung khả năng; các lớp **ABSTRACT** như **top** đứng trong chuỗi kế thừa.
+1. **MUST**: required attributes, including required attributes inherited from parent classes.
+2. **MAY**: attributes that are allowed but not required.
+3. **objectClass classification**: typically consists of one compatible **STRUCTURAL** class chain and can be combined with **AUXILIARY** classes to add capabilities; **ABSTRACT** classes such as **top** sit in the inheritance chain.
 
-Một số objectClass có sẵn thường gặp trong schema mặc định:
+Some common built-in objectClasses in the default schema:
 
-| objectClass | Loại / mục đích | Thuộc tính cần nhớ |
+| objectClass | Type / Purpose | Attributes to Remember |
 | --- | --- | --- |
-| **top** | Abstract, gốc của cây kế thừa | objectClass |
-| **domain** | Structural, biểu diễn domain | dc |
-| **dcObject** | Auxiliary, bổ sung thuộc tính domain component | dc |
-| **organization** | Structural, đơn vị/tổ chức | o |
-| **organizationalUnit** | Structural, nhánh tổ chức | ou |
-| **person** | Structural, entry kiểu người | cn, sn |
-| **organizationalPerson** | Structural, mở rộng person | Kế thừa cn, sn |
-| **inetOrgPerson** | Structural, mở rộng organizationalPerson | Thường dùng uid, mail; vẫn cần cn, sn |
-| **groupOfNames** | Structural, nhóm chứa DN thành viên | cn và ít nhất một giá trị member |
+| **top** | Abstract, root of the inheritance tree | objectClass |
+| **domain** | Structural, represents a domain | dc |
+| **dcObject** | Auxiliary, adds the domain component attribute | dc |
+| **organization** | Structural, unit/organization | o |
+| **organizationalUnit** | Structural, organizational branch | ou |
+| **person** | Structural, person-type entry | cn, sn |
+| **organizationalPerson** | Structural, extends person | Inherits cn, sn |
+| **inetOrgPerson** | Structural, extends organizationalPerson | Commonly uses uid, mail; still requires cn, sn |
+| **groupOfNames** | Structural, group containing member DNs | cn and at least one member value |
 
-**Lưu ý về schema gốc:** Trong LDIF dưới đây, entry gốc dùng **organization + dcObject**, không dùng objectClass **domain** cùng **organization** như hai structural class độc lập. Việc ghép các structural class không tương thích sẽ bị từ chối.
+**Note on the root schema:** In the LDIF below, the root entry uses **organization + dcObject**, not the **domain** objectClass alongside **organization** as two independent structural classes. Combining incompatible structural classes will be rejected.
 
-Schema dùng cho **inetOrgPerson** thường được cấp qua bộ schema core/cosine/inetorgperson, tùy gói và cách OpenLDAP được triển khai. Hãy xác nhận chúng đã được nạp trước khi tạo dữ liệu. Với cấu hình động **cn=config**, schema có thể xuất hiện dưới **cn=schema,cn=config**.
+The schema for **inetOrgPerson** is typically provided via the core/cosine/inetorgperson schema sets, depending on the packaging and how OpenLDAP is deployed. Verify that they are loaded before creating data. With dynamic **cn=config** configuration, schemas may appear under **cn=schema,cn=config**.
 
-### 3.1. Vì sao inetOrgPerson cần cn và sn?
+### 3.1. Why Does inetOrgPerson Require cn and sn?
 
-Một entry:
+Consider an entry:
 
 ~~~ldif
 dn: uid=linh,ou=people,dc=lab,dc=example
@@ -98,27 +98,27 @@ sn: Nguyen
 mail: linh@lab.example
 ~~~
 
-Lớp **inetOrgPerson** kế thừa **organizationalPerson → person**. Do **person** yêu cầu **cn** và **sn**, bỏ **sn** thường dẫn đến lỗi schema **objectClassViolation** (LDAP result code 65). Ngược lại, một entry chỉ dùng **organizationalUnit** không cần có các thuộc tính nhân sự đó.
+The **inetOrgPerson** class inherits **organizationalPerson → person**. Because **person** requires **cn** and **sn**, omitting **sn** typically leads to an **objectClassViolation** schema error (LDAP result code 65). Conversely, an entry using only **organizationalUnit** does not need those personnel attributes.
 
-Schema còn định nghĩa cách so sánh thuộc tính (ví dụ quy tắc matching cho uid hay cn), kiểu giá trị và quy tắc nhiều giá trị. Vì thế, hành vi tìm kiếm không thể suy ra đơn thuần từ cách so sánh chuỗi trong Java.
+The schema also defines how attributes are compared (for example, matching rules for uid or cn), value types, and multi-value rules. Therefore, search behavior cannot be inferred purely from Java string comparison semantics.
 
-### 3.2. objectClass không tương đương Java class
+### 3.2. An objectClass Is Not Equivalent to a Java Class
 
-Trong Spring Data LDAP, annotation **@Entry** khai báo nhóm objectClass phù hợp với entry LDAP; **@Attribute** ánh xạ thuộc tính sang trường Java. Dù có tên giống nhau, objectClass thuộc **LDAP schema**, còn Java class thuộc **mô hình domain của ứng dụng**. Một DTO có trường mới không khiến OpenLDAP tự thêm attributeType tương ứng: muốn lưu thuộc tính ngoài schema hiện hành, phải lựa chọn thuộc tính đã được cho phép hoặc mở rộng schema đúng cách.
+In Spring Data LDAP, the **@Entry** annotation declares the set of objectClasses matching an LDAP entry; **@Attribute** maps an attribute to a Java field. Even when names match, objectClass belongs to the **LDAP schema**, while a Java class belongs to the **application domain model**. Adding a new field to a DTO does not make OpenLDAP automatically add the corresponding attributeType: to store attributes outside the current schema, you must choose an already-permitted attribute or extend the schema properly.
 
-Trong môi trường học, ưu tiên các thuộc tính chuẩn như uid, cn, sn, mail trước khi tự định nghĩa schema. Khi cần schema tùy biến, phải cấp **OID** không xung đột, chọn syntax/matching rule đúng và áp dụng quy trình thay đổi schema riêng.
+In a learning environment, prefer standard attributes such as uid, cn, sn, and mail before defining custom schemas. When a custom schema is needed, you must assign a non-conflicting **OID**, choose the proper syntax/matching rules, and follow a dedicated schema change procedure.
 
-## 4. Chuẩn bị OpenLDAP để nhập dữ liệu
+## 4. Preparing OpenLDAP for Data Import
 
-Ví dụ giả định đã có một **OpenLDAP slapd** chạy với các điều kiện sau:
+The examples assume an **OpenLDAP slapd** instance is running with the following conditions:
 
 - **Suffix/base DN:** dc=lab,dc=example.
-- **Tài khoản quản trị dữ liệu:** cn=admin,dc=lab,dc=example (hoặc rootDN khác do môi trường thực tế cấu hình), có quyền ghi vào suffix.
-- **Endpoint:** ldaps://ldap.lab.example:636, với chứng chỉ hợp lệ được máy client tin cậy.
-- **Schema:** đã nạp các lớp **organizationalUnit**, **inetOrgPerson**, **groupOfNames**.
-- **Công cụ client:** ldapadd, ldapsearch, ldapmodify, ldapwhoami, ldappasswd, ldapcompare từ bộ OpenLDAP client tools.
+- **Data administration account:** cn=admin,dc=lab,dc=example (or another rootDN configured in your actual environment), with write permission to the suffix.
+- **Endpoint:** ldaps://ldap.lab.example:636, with a valid certificate trusted by the client machine.
+- **Schema:** **organizationalUnit**, **inetOrgPerson**, and **groupOfNames** classes are loaded.
+- **Client tools:** ldapadd, ldapsearch, ldapmodify, ldapwhoami, ldappasswd, and ldapcompare from the OpenLDAP client tools suite.
 
-Mọi lệnh shell phía dưới dùng cú pháp Bash trên Linux/macOS. Nếu chạy trên PowerShell, thay cách khai báo biến môi trường và truyền tham số tương ứng.
+All shell commands below use Bash syntax on Linux/macOS. If running on PowerShell, adjust environment variable declarations and parameter passing accordingly.
 
 ~~~bash
 export LDAP_URI='ldaps://ldap.lab.example:636'
@@ -127,26 +127,26 @@ export ADMIN_DN='cn=admin,dc=lab,dc=example'
 export READER_DN='uid=reader,ou=services,dc=lab,dc=example'
 ~~~
 
-Cấu hình TLS/truststore phải được thiết lập đúng trước khi bind. Có thể sử dụng **LDAPTLS_CACERT** để chỉ định CA file tin cậy cho OpenLDAP client:
+TLS/truststore configuration must be set up properly before binding. You can use **LDAPTLS_CACERT** to specify the trusted CA file for the OpenLDAP client:
 
 ~~~bash
 export LDAPTLS_CACERT='/path/to/lab-ca.crt'
 ~~~
 
-Không dùng tùy chọn bỏ xác minh chứng chỉ TLS trong một bài thực hành về bảo mật. Nếu lab chỉ có LDAP ở loopback, có thể bắt đầu bằng môi trường cô lập và cấu hình StartTLS/LDAPS trước khi gửi thông tin xác thực qua mạng.
+Do not use options that disable TLS certificate verification in a security-focused lab. If the lab only runs LDAP on loopback, you can start in an isolated environment and configure StartTLS/LDAPS before sending credentials over the network.
 
-**Kiểm tra LDAP server có phản hồi:** Root DSE thường có thể truy vấn mà không cần biết base DN:
+**Checking whether the LDAP server responds:** The Root DSE can usually be queried without knowing the base DN:
 
 ~~~bash
 ldapsearch -LLL -x -H "$LDAP_URI" \
   -s base -b "" namingContexts supportedLDAPVersion
 ~~~
 
-Các thuộc tính Root DSE thực tế tùy server/chính sách ACL. Đầu ra mong đợi có thể gồm **namingContexts: dc=lab,dc=example**; nếu không thấy, kiểm tra kết nối, quyền và cấu hình trước khi nhập dữ liệu.
+Actual Root DSE attributes depend on the server and ACL policy. Expected output may include **namingContexts: dc=lab,dc=example**; if not shown, check connectivity, permissions, and configuration before importing data.
 
-## 5. Tạo bộ LDIF dữ liệu mẫu
+## 5. Creating the Sample Data LDIF
 
-Tạo file **lab-data.ldif** với nội dung sau. Đây là định dạng LDIF cho **ldapadd** (gồm các entry mới), không phải file sửa ACL:
+Create a file named **lab-data.ldif** with the following content. This is the LDIF format for **ldapadd** (containing new entries), not a file for modifying ACLs:
 
 ~~~ldif
 dn: dc=lab,dc=example
@@ -213,16 +213,16 @@ sn: Reader
 description: Read only service identity for Spring application
 ~~~
 
-Các entry được sắp theo thứ tự **cha trước, con sau**. Nếu server đã tạo sẵn entry **dc=lab,dc=example**, hãy xóa riêng khối entry gốc khỏi file nhập để tránh lỗi **entryAlreadyExists**, đồng thời giữ nguyên base DN phù hợp với cấu hình server. Không chạy lặp lại toàn bộ file **ldapadd** trên directory đã nạp; nếu muốn lặp bài học từ đầu, cần khôi phục một môi trường lab riêng.
+Entries are ordered **parent first, child after**. If the server has already created the **dc=lab,dc=example** entry, remove that root entry block from the import file to avoid an **entryAlreadyExists** error, while keeping the base DN consistent with the server configuration. Do not re-run the entire **ldapadd** file on an already populated directory; if you want to repeat the lesson from scratch, restore a clean lab environment.
 
-Đặc điểm đáng chú ý của bộ dữ liệu:
+Notable characteristics of this dataset:
 
-1. Nhánh **ou=people** chứa hai entry **inetOrgPerson** có đủ **cn** và **sn**.
-2. Nhóm **groupOfNames** có các giá trị **member** là **DN đầy đủ** của người dùng, không phải uid đơn lẻ. **groupOfNames** phải có ít nhất một **member**.
-3. Tài khoản dịch vụ **reader** được biểu diễn như entry thông thường và chưa có **userPassword**. Mật khẩu sẽ được đặt tương tác ở bước sau; không đặt mật khẩu rõ trong file LDIF.
-4. Các giá trị mẫu chỉ gồm ASCII để có thể chép trực tiếp. Với giá trị Unicode như tên tiếng Việt có dấu, LDIF chuẩn dùng biểu diễn base64 khi giá trị không thể biểu diễn bằng SAFE-STRING theo đặc tả; công cụ xuất LDIF có thể tự biểu diễn bằng cú pháp **cn:: ...**.
+1. The **ou=people** branch contains two **inetOrgPerson** entries with both **cn** and **sn**.
+2. The **groupOfNames** group has **member** values as **full DNs** of users, not bare uids. **groupOfNames** must have at least one **member**.
+3. The **reader** service account is represented as a regular entry and does not yet have a **userPassword**. The password will be set interactively in the next step; do not place plaintext passwords in the LDIF file.
+4. Sample values are ASCII-only so they can be copied directly. For Unicode values such as Vietnamese names with diacritics, standard LDIF uses base64 representation when a value cannot be represented as a SAFE-STRING per the specification; LDIF export tools may automatically format these using the **cn:: ...** syntax.
 
-### 5.1. Nhập dữ liệu
+### 5.1. Importing Data
 
 ~~~bash
 ldapadd -x -H "$LDAP_URI" \
@@ -230,9 +230,9 @@ ldapadd -x -H "$LDAP_URI" \
   -f lab-data.ldif
 ~~~
 
-**-x** yêu cầu xác thực đơn giản; **-D** là bind DN; **-W** yêu cầu nhập mật khẩu tương tác. **-f** chỉ định file LDIF. Lệnh phải được chạy bằng tài khoản có quyền thêm entry tại các nhánh tương ứng.
+**-x** requests simple authentication; **-D** is the bind DN; **-W** prompts for the password interactively; **-f** specifies the LDIF file. The command must be run using an account with permission to add entries under the corresponding branches.
 
-Sau đó kiểm tra:
+Then verify:
 
 ~~~bash
 ldapsearch -LLL -x -H "$LDAP_URI" \
@@ -241,9 +241,9 @@ ldapsearch -LLL -x -H "$LDAP_URI" \
   '(objectClass=inetOrgPerson)' dn uid cn sn mail
 ~~~
 
-Kết quả kỳ vọng gồm người dùng **linh**, **an** và entry dịch vụ **reader**, vì cả ba đều sử dụng objectClass **inetOrgPerson**. Để chỉ lấy người dùng thuộc nhánh nhân sự, thay **-b** bằng **ou=people,dc=lab,dc=example**.
+The expected results include users **linh**, **an**, and the service entry **reader**, because all three use the **inetOrgPerson** objectClass. To retrieve only users under the staff branch, change **-b** to **ou=people,dc=lab,dc=example**.
 
-### 5.2. Đặt mật khẩu bind mà không lưu plaintext vào LDIF
+### 5.2. Setting a Bind Password Without Storing Plaintext in LDIF
 
 ~~~bash
 ldappasswd -x -H "$LDAP_URI" \
@@ -251,55 +251,55 @@ ldappasswd -x -H "$LDAP_URI" \
   "$READER_DN"
 ~~~
 
-**-S** yêu cầu nhập mật khẩu mới tương tác; **-W** yêu cầu mật khẩu quản trị để bind. Thao tác dùng LDAP Password Modify Extended Operation, cần được server hỗ trợ và cho phép; trên một số cấu hình, quyền đối với thao tác đổi mật khẩu còn phụ thuộc chính sách máy chủ. Nếu môi trường không hỗ trợ thao tác này, quản trị viên có thể tạo giá trị băm bằng **slappasswd** rồi cập nhật **userPassword** qua cơ chế quản trị phù hợp. Không ghi mật khẩu vào lịch sử shell bằng **-w** hoặc **-s** trong ví dụ chia sẻ.
+**-S** prompts interactively for the new password; **-W** prompts for the admin password to bind. This operation uses the LDAP Password Modify Extended Operation, which must be supported and permitted by the server; in some configurations, permission for password changes also depends on server policy. If your environment does not support this operation, an administrator can generate a hash using **slappasswd** and update **userPassword** through an appropriate administrative mechanism. Do not record passwords in shell history using **-w** or **-s** in shared examples.
 
-Xác nhận bind thành công:
+Verify that the bind succeeds:
 
 ~~~bash
 ldapwhoami -x -H "$LDAP_URI" \
   -D "$READER_DN" -W
 ~~~
 
-Đầu ra thường có dạng **dn:uid=reader,ou=services,dc=lab,dc=example**. Việc bind thành công chỉ xác nhận danh tính; nó **không chứng minh** tài khoản đã được đọc entry nhân sự. Quyền đọc phụ thuộc ACL ở phần tiếp theo.
+The output typically looks like **dn:uid=reader,ou=services,dc=lab,dc=example**. A successful bind only confirms identity; it **does not prove** the account can read staff entries. Read permissions depend on the ACLs in the next section.
 
-## 6. ACL của OpenLDAP: cấp quyền theo DN, thuộc tính và thao tác
+## 6. OpenLDAP ACLs: Granting Permissions by DN, Attribute, and Operation
 
-**Access Control List (ACL)** trong OpenLDAP mô tả **tài nguyên nào** có thể được truy cập bởi **danh tính nào** với **mức quyền nào**. Với cấu hình động **cn=config**, ACL thường được đặt trong thuộc tính **olcAccess** của entry database tương ứng. Cách viết trong **slapd.conf** truyền thống có cùng ý tưởng nhưng hình thức khai báo khác.
+An **Access Control List (ACL)** in OpenLDAP describes **which resource** can be accessed by **which identity** with **what level of permission**. With dynamic **cn=config** configuration, ACLs are typically stored in the **olcAccess** attribute of the corresponding database entry. Traditional **slapd.conf** syntax expresses the same concept with a different declaration format.
 
-Các mức thường gặp, từ thấp lên cao:
+Common access levels, from lowest to highest:
 
-| Mức | Ý nghĩa thực dụng |
+| Level | Practical Meaning |
 | --- | --- |
-| **none** | Không có quyền. |
-| **disclose** | Có thể biết một số thông tin tối thiểu về sự tồn tại/lỗi, không có quyền đọc. |
-| **auth** | Đủ quyền cần thiết cho thao tác xác thực, không cho phép tự đọc mật khẩu. |
-| **compare** | Cho phép thực hiện so sánh thuộc tính. |
-| **search** | Cho phép dùng thuộc tính để chọn entry trong tìm kiếm. |
-| **read** | Cho phép lấy giá trị thuộc tính/entry được cấp quyền. |
-| **write** | Cho phép thay đổi dữ liệu thuộc phạm vi quyền. |
-| **manage** | Mức quản trị cao hơn các quyền truy cập thông thường. |
+| **none** | No access. |
+| **disclose** | May reveal minimal information about existence/errors; no read permission. |
+| **auth** | Sufficient permission for authentication operations; does not allow reading the password itself. |
+| **compare** | Allows performing attribute comparisons. |
+| **search** | Allows using attributes to select entries in searches. |
+| **read** | Allows retrieving the values of granted attributes/entries. |
+| **write** | Allows modifying data within the granted scope. |
+| **manage** | Administrative level above regular access permissions. |
 
-Các mức quyền có thứ tự và được dùng trong các biểu thức ACL; chi tiết kiểm tra với các thuộc tính đặc biệt như **entry** và **children** còn quan trọng đối với thao tác tạo, xóa và đổi DN.
+Access levels are ordered and used in ACL expressions; checks on special pseudo-attributes such as **entry** and **children** are also important for create, delete, and rename (DN change) operations.
 
-### 6.1. Quy tắc đọc-only cho ứng dụng Spring
+### 6.1. Read-Only Rules for the Spring Application
 
-Mục tiêu của lab:
+Lab objectives:
 
-- Tài khoản **reader** được đọc **ou=people**, **ou=groups** và metadata cần thiết, nhưng không được thấy **userPassword** hay sửa thuộc tính.
-- Người dùng có thể xác thực bằng mật khẩu cá nhân và, trong ví dụ này, có thể đọc entry của chính mình.
-- Danh tính chưa xác thực không được duyệt danh sách người dùng; chỉ được quyền **auth** đối với **userPassword** để thực hiện bind.
-- Tài khoản quản trị **rootDN** của database được dùng riêng cho quản trị lab, không đưa vào cấu hình ứng dụng Java.
+- The **reader** account can read **ou=people**, **ou=groups**, and necessary metadata, but cannot see **userPassword** or modify attributes.
+- Users can authenticate with their personal password and, in this example, read their own entry.
+- Unauthenticated identities cannot browse the user list; they only have **auth** access to **userPassword** to perform a bind.
+- The database's **rootDN** administrative account is reserved solely for lab administration and is not placed in the Java application configuration.
 
-Trước khi sửa ACL, xác định đúng **database config DN** bằng quyền quản trị **cn=config**. Trên hệ thống được cấu hình với local SASL EXTERNAL:
+Before modifying ACLs, identify the exact **database config DN** using **cn=config** administrative privileges. On a system configured with local SASL EXTERNAL:
 
 ~~~bash
 ldapsearch -LLL -Y EXTERNAL -H ldapi:/// \
   -b cn=config '(olcDatabase=*)' dn olcSuffix
 ~~~
 
-Ví dụ một hệ thống có thể trả **dn: olcDatabase={1}mdb,cn=config** với **olcSuffix: dc=lab,dc=example**; số thứ tự **{1}** và loại backend tùy bản cài đặt. **Không giả định tên entry này là cố định.**
+For example, a system might return **dn: olcDatabase={1}mdb,cn=config** with **olcSuffix: dc=lab,dc=example**; the index **{1}** and backend type depend on the installation. **Do not assume this entry name is fixed.**
 
-Tạo file **acl-lab.ldif** bên dưới, thay DN ở dòng đầu bằng chính entry database chứa suffix của lab:
+Create the **acl-lab.ldif** file below, replacing the DN on the first line with the actual database entry containing the lab suffix:
 
 ~~~ldif
 dn: olcDatabase={1}mdb,cn=config
@@ -311,48 +311,48 @@ olcAccess: {2}to dn.subtree="ou=groups,dc=lab,dc=example" by dn.exact="uid=reade
 olcAccess: {3}to * by dn.exact="uid=reader,ou=services,dc=lab,dc=example" read by * none
 ~~~
 
-**Thứ tự các dòng olcAccess là một phần của hành vi bảo mật.** Trong mỗi rule, OpenLDAP đánh giá phần **to** để xác định tài nguyên và phần **by** để xác định danh tính truy cập. Quy tắc khớp trước thường quyết định kết quả theo cách đánh giá ACL mặc định; vì vậy quy tắc bảo vệ **userPassword** cần được đặt trước quy tắc đọc rộng. Các rule cấp quyền theo **uid=reader** so sánh với **bind DN** đã xác thực, không phải giá trị **uid** do ứng dụng đưa vào filter.
+**The order of olcAccess lines is part of the security behavior.** In each rule, OpenLDAP evaluates the **to** clause to identify the resource and the **by** clauses to identify the accessing identity. Under default ACL evaluation, the first matching rule typically determines the outcome; therefore, the rule protecting **userPassword** must appear before broad read rules. Rules granting access to **uid=reader** compare against the authenticated **bind DN**, not a **uid** value supplied in an application filter.
 
-Ý nghĩa cụ thể:
+Specific meaning:
 
-| Rule | Phạm vi | Hành vi |
+| Rule | Scope | Behavior |
 | --- | --- | --- |
-| **{0}** | userPassword của mọi entry | Chủ entry có thể thay mật khẩu của mình; anonymous chỉ có quyền dùng để xác thực; danh tính khác không được đọc mật khẩu. |
-| **{1}** | Nhánh people | Reader được đọc; người dùng được đọc entry của chính mình; chủ thể khác bị từ chối. |
-| **{2}** | Nhánh groups | Reader được đọc; những chủ thể khác bị từ chối. |
-| **{3}** | Các entry/thuộc tính còn lại | Reader được đọc phần không bị chặn trước đó; các chủ thể khác bị từ chối. |
+| **{0}** | userPassword on all entries | Entry owner can change their own password; anonymous only has auth access; other identities cannot read the password. |
+| **{1}** | people branch | Reader can read; users can read their own entry; other subjects are denied. |
+| **{2}** | groups branch | Reader can read; all other subjects are denied. |
+| **{3}** | Remaining entries/attributes | Reader can read what was not blocked earlier; other subjects are denied. |
 
-**Cẩn trọng với replace:** **replace: olcAccess** thay toàn bộ ACL hiện có của database được chọn. Chỉ thực hiện trên **database lab riêng** sau khi sao lưu cấu hình; không sao chép cấu hình này lên directory production hoặc database đang dùng chung. Nếu đã có ACL, cần hợp nhất các rule theo chính sách thực tế thay vì thay toàn bộ.
+**Caution with replace:** **replace: olcAccess** replaces all existing ACLs on the selected database. Perform this only on a **dedicated lab database** after backing up the configuration; do not copy this configuration onto a production directory or a shared database. If ACLs already exist, merge the rules according to your actual policy instead of replacing everything.
 
-Áp dụng từ máy chạy slapd (hoặc môi trường có quyền quản trị **cn=config** qua local socket):
+Apply from the machine running slapd (or an environment with **cn=config** admin access over a local socket):
 
 ~~~bash
 ldapmodify -Y EXTERNAL -H ldapi:/// \
   -f acl-lab.ldif
 ~~~
 
-Một số bản đóng gói không bật **ldapi:///** hoặc không ánh xạ peer credentials sang quyền quản trị config. Khi đó phải dùng phương thức quản trị **cn=config** hợp lệ tại môi trường đó. **cn=config** là cây cấu hình; **dc=lab,dc=example** là cây dữ liệu. Tài khoản **cn=admin,dc=lab,dc=example** không mặc nhiên có quyền sửa **cn=config**.
+Some packages do not enable **ldapi:///** or do not map peer credentials to config admin privileges. In those cases, use whichever **cn=config** administrative method is valid in that environment. **cn=config** is the configuration tree; **dc=lab,dc=example** is the data tree. The **cn=admin,dc=lab,dc=example** account does not implicitly have permission to modify **cn=config**.
 
-Xem lại cấu hình sau khi áp dụng:
+Review the configuration after applying:
 
 ~~~bash
 ldapsearch -LLL -Y EXTERNAL -H ldapi:/// \
   -b 'olcDatabase={1}mdb,cn=config' -s base olcAccess
 ~~~
 
-Thay base DN trong lệnh trên bằng database DN đã tìm được. Nếu cấu hình bị từ chối, xem chẩn đoán của slapd, cú pháp rule, thứ tự ACL và quyền của tài khoản quản trị config.
+Replace the base DN in the command above with the database DN you found earlier. If the configuration is rejected, inspect slapd diagnostics, rule syntax, ACL ordering, and the privileges of the config admin account.
 
-### 6.2. Vì sao quyền read và write không phải vấn đề của repository?
+### 6.2. Why Read and Write Permissions Are Not a Repository Concern
 
-Spring Data LDAP có thể cung cấp **save(...)**, **delete(...)** và phương thức truy vấn cho cùng một entity, nhưng quyền thực thi vẫn thuộc máy chủ. Với tài khoản bind **reader**, gọi **repository.save(...)** để thay đổi một entry ở **ou=people** sẽ bị server từ chối nếu ACL chỉ cấp **read**. Ứng dụng cần xử lý lỗi truy cập và không nên âm thầm dùng rootDN để “khắc phục” lỗi.
+Spring Data LDAP may expose **save(...)**, **delete(...)**, and query methods for the same entity, but execution permissions remain enforced by the server. With the **reader** bind account, calling **repository.save(...)** to modify an entry under **ou=people** will be rejected by the server if the ACL only grants **read**. The application must handle access errors and should never silently fall back to rootDN to "fix" the error.
 
-Một số thao tác đòi hỏi quyền lên entry cha, hoặc quyền trên **entry/children** ở cấp LDAP, nên mở rộng ACL cho ghi không thể đơn giản chỉ đổi **read → write** trên một thuộc tính. Hãy xây dựng và kiểm thử policy ghi riêng nếu cần thực hành CRUD.
+Some operations require permissions on parent entries or on **entry/children** at the LDAP level, so expanding ACLs for writes cannot simply be done by changing **read → write** on a single attribute. Build and test a dedicated write policy if you need to practice CRUD operations.
 
-## 7. Kiểm thử ACL bằng OpenLDAP client
+## 7. Testing ACLs with the OpenLDAP Client
 
-Sau khi nạp dữ liệu, đặt mật khẩu và áp dụng ACL, thực hiện các kiểm tra bằng đúng **reader DN** mà ứng dụng Java sẽ sử dụng.
+After loading data, setting the password, and applying ACLs, run checks using the exact **reader DN** that the Java application will use.
 
-### 7.1. Truy vấn người dùng thành công
+### 7.1. Querying a User Successfully
 
 ~~~bash
 ldapsearch -LLL -x -H "$LDAP_URI" \
@@ -362,9 +362,9 @@ ldapsearch -LLL -x -H "$LDAP_URI" \
   dn uid cn sn mail
 ~~~
 
-Kết quả mong đợi: một entry **uid=linh,ou=people,dc=lab,dc=example** với **uid**, **cn**, **sn** và **mail**. Với filter của dữ liệu động từ người dùng, ứng dụng Java phải dùng tham số JNDI/Spring LDAP query builder để tránh **LDAP filter injection**, không ghép chuỗi tùy ý vào dấu ngoặc của filter.
+Expected result: one entry **uid=linh,ou=people,dc=lab,dc=example** with **uid**, **cn**, **sn**, and **mail**. For filters built from dynamic user input, the Java application must use JNDI parameters or the Spring LDAP query builder to prevent **LDAP filter injection**, rather than concatenating arbitrary strings inside filter parentheses.
 
-### 7.2. Xác nhận mật khẩu không bị đọc
+### 7.2. Confirming Passwords Cannot Be Read
 
 ~~~bash
 ldapsearch -LLL -x -H "$LDAP_URI" \
@@ -373,9 +373,9 @@ ldapsearch -LLL -x -H "$LDAP_URI" \
   '(objectClass=*)' userPassword
 ~~~
 
-Reader không được nhận giá trị **userPassword** vì rule **{0}** đã hạn chế quyền đối với thuộc tính này. Kết quả có thể hiển thị DN mà không có **userPassword**, hoặc chịu các giới hạn hiển thị khác tùy server. Việc ẩn **userPassword** là cần thiết ngay cả khi máy chủ lưu mật khẩu dưới dạng hash.
+Reader must not receive the **userPassword** value because rule **{0}** restricts access to this attribute. The output may show the DN without **userPassword**, or be subject to other visibility restrictions depending on the server. Hiding **userPassword** is necessary even when the server stores passwords as hashes.
 
-### 7.3. Xác nhận người dùng chưa xác thực không duyệt được directory
+### 7.3. Confirming Unauthenticated Users Cannot Browse the Directory
 
 ~~~bash
 ldapsearch -LLL -x -H "$LDAP_URI" \
@@ -383,11 +383,11 @@ ldapsearch -LLL -x -H "$LDAP_URI" \
   '(uid=linh)' dn cn mail
 ~~~
 
-Theo ACL mẫu, truy vấn anonymous không được đọc thông tin người dùng. LDAP server có thể trả kết quả rỗng hoặc lỗi về quyền tùy cách ẩn thông tin. Đừng suy ra một entry không tồn tại chỉ từ một truy vấn bị ACL hạn chế.
+Under the sample ACLs, anonymous queries cannot read user information. The LDAP server may return an empty result or an authorization error depending on how information is concealed. Do not infer that an entry does not exist solely from a query restricted by ACLs.
 
-### 7.4. Xác nhận reader không sửa được mail
+### 7.4. Confirming Reader Cannot Modify mail
 
-Tạo file **change-mail.ldif**:
+Create a file named **change-mail.ldif**:
 
 ~~~ldif
 dn: uid=linh,ou=people,dc=lab,dc=example
@@ -396,7 +396,7 @@ replace: mail
 mail: changed@lab.example
 ~~~
 
-Thử thao tác bằng tài khoản reader:
+Attempt the operation with the reader account:
 
 ~~~bash
 ldapmodify -x -H "$LDAP_URI" \
@@ -404,9 +404,9 @@ ldapmodify -x -H "$LDAP_URI" \
   -f change-mail.ldif
 ~~~
 
-Kết quả mong đợi: **Insufficient access** (thường LDAP result code **50**). Kiểm tra lại bằng ldapsearch để xác nhận **mail** không bị thay đổi. Chỉ chạy cập nhật thành công bằng tài khoản quản trị nếu cần minh họa thao tác ghi có chủ đích trong lab.
+Expected result: **Insufficient access** (typically LDAP result code **50**). Verify with ldapsearch that **mail** remains unchanged. Only run a successful update with the admin account if you need to demonstrate an intentional write in the lab.
 
-### 7.5. Kiểm tra quan hệ thành viên nhóm
+### 7.5. Checking Group Membership
 
 ~~~bash
 ldapsearch -LLL -x -H "$LDAP_URI" \
@@ -416,11 +416,11 @@ ldapsearch -LLL -x -H "$LDAP_URI" \
   dn cn member
 ~~~
 
-Hai giá trị **member** phải là DN của **linh** và **an**. **OpenLDAP không mặc nhiên sinh thuộc tính memberOf cho entry người dùng chỉ vì groupOfNames có member**. Cơ chế backlink **memberOf** tùy việc cấu hình overlay/phần mở rộng; để kiểm tra nhóm theo dữ liệu mẫu, hãy truy vấn entry nhóm qua thuộc tính **member**.
+The two **member** values should be the DNs of **linh** and **an**. **OpenLDAP does not automatically generate a memberOf attribute on user entries just because groupOfNames lists a member.** The **memberOf** backlink mechanism depends on configuring an overlay/extension; to inspect groups with this sample dataset, query the group entry via its **member** attribute.
 
-## 8. Liên hệ trực tiếp với Spring Data LDAP
+## 8. Direct Connection to Spring Data LDAP
 
-Trong bài này, OpenLDAP là **LDAP server**; Spring LDAP/Spring Data LDAP là **client API** ở ứng dụng Java. Spring có thể khởi tạo **ContextSource** và repository từ cấu hình tương tự:
+In this lesson, OpenLDAP is the **LDAP server**; Spring LDAP/Spring Data LDAP is the **client API** in the Java application. Spring can initialize **ContextSource** and repositories from a configuration like this:
 
 ~~~yaml
 spring:
@@ -431,9 +431,9 @@ spring:
     password: ${LDAP_BIND_PASSWORD}
 ~~~
 
-Biến môi trường **LDAP_BIND_PASSWORD** chỉ chứa mật khẩu reader, không sử dụng mật khẩu quản trị. Phải cấu hình JVM truststore để Java xác minh chứng chỉ TLS. Việc chạy được lệnh **ldapsearch** trên máy phát triển không bảo đảm JVM đã có cùng cấu hình truststore.
+The **LDAP_BIND_PASSWORD** environment variable holds only the reader password—never use the admin password. The JVM truststore must be configured so Java can verify the TLS certificate. Running **ldapsearch** successfully on your development machine does not guarantee the JVM has the same truststore configuration.
 
-Ví dụ entity với các annotation LDAP ODM và repository:
+Example entity using LDAP ODM annotations and a repository:
 
 ~~~java
 import javax.naming.Name;
@@ -461,7 +461,7 @@ public class Person {
     @Attribute(name = "mail")
     private String mail;
 
-    // Constructors, getters/setters được lược bỏ.
+    // Constructors, getters/setters omitted.
 }
 ~~~
 
@@ -474,16 +474,16 @@ public interface PersonRepository extends LdapRepository<Person> {
 }
 ~~~
 
-Trường **dn** là định danh LDAP (phân cấp), không phải ID số tự tăng. **@Entry(base = "ou=people")** là DN tương đối so với base của **ContextSource**; không nên ghép **dc=lab,dc=example** hai lần. Tùy thiết lập dự án, cần bật repository scanning (ví dụ **@EnableLdapRepositories**) và các dependency Spring LDAP/Spring Data LDAP phù hợp.
+The **dn** field is a hierarchical LDAP identifier, not an auto-incrementing numeric ID. **@Entry(base = "ou=people")** is a relative DN from the **ContextSource** base; do not append **dc=lab,dc=example** twice. Depending on your project setup, enable repository scanning (for example **@EnableLdapRepositories**) and include the appropriate Spring LDAP/Spring Data LDAP dependencies.
 
-Với **PersonRepository.findByUid("linh")**:
+For **PersonRepository.findByUid("linh")**:
 
-1. Spring Data LDAP xây dựng truy vấn theo thông tin ánh xạ và filter.
-2. Spring LDAP lấy context từ **ContextSource** và giao tiếp với OpenLDAP qua JNDI.
-3. OpenLDAP kiểm tra **bind identity reader**, **ACL**, **schema** và dữ liệu dưới **ou=people**.
-4. Entry phù hợp được ánh xạ thành **Person**. Một số thuộc tính có thể không được trả về nếu ACL giới hạn.
+1. Spring Data LDAP constructs the query from the mapping metadata and filter.
+2. Spring LDAP obtains a context from **ContextSource** and communicates with OpenLDAP via JNDI.
+3. OpenLDAP checks the **reader bind identity**, **ACLs**, **schema**, and data under **ou=people**.
+4. The matching entry is mapped to a **Person**. Some attributes may not be returned if restricted by ACLs.
 
-Nếu muốn kiểm soát query rõ ràng hơn, dùng **LdapTemplate** và builder:
+If you want more explicit control over the query, use **LdapTemplate** and the query builder:
 
 ~~~java
 import java.util.List;
@@ -508,87 +508,87 @@ public class DirectoryLookup {
 }
 ~~~
 
-**query().where("uid").is(uid)** giúp xây dựng filter và escape giá trị đúng ngữ cảnh. Vì base đã được cấu hình ở ContextSource, truy vấn chỉ cần **ou=people**. Nếu schema hoặc ACL làm entry không có **cn** trong kết quả, mapper cần xử lý việc thiếu thuộc tính theo yêu cầu nghiệp vụ.
+**query().where("uid").is(uid)** builds the filter and escapes values properly for the context. Because the base is already configured on ContextSource, the query only needs **ou=people**. If schema or ACLs cause an entry to lack **cn** in the result, the mapper must handle the missing attribute according to business requirements.
 
-### 8.1. Vì sao CRUD có thể thất bại dù entity đúng?
+### 8.1. Why Can CRUD Fail Even When the Entity Is Correct?
 
-| Tình huống | Vấn đề ở OpenLDAP | Hành động cần kiểm tra |
+| Situation | Issue in OpenLDAP | What to Check |
 | --- | --- | --- |
-| **findByUid** trả rỗng | Sai base DN, scope, filter hoặc bị ACL ẩn entry | So sánh ldapsearch với cùng bind DN và base |
-| **save** báo schema violation | Thiếu cn/sn, objectClass không khớp, thuộc tính không được phép | Đối chiếu entry LDIF và schema của server |
-| **save/delete** báo insufficient access | Bind reader chỉ có quyền read | Tách tài khoản ghi có quyền tối thiểu hoặc giữ lab chỉ đọc |
-| **save** tạo DN không mong đợi | Dùng sai RDN, base hoặc mapping **@Id** | Xem DN thực của entry và cấu hình @Entry |
-| Thêm group thất bại | groupOfNames thiếu thuộc tính member | Cung cấp ít nhất một DN member |
-| Truy vấn nhóm không có memberOf | Overlay memberOf chưa được bật/không áp dụng | Truy vấn thuộc tính member của groupOfNames |
+| **findByUid** returns empty | Wrong base DN, scope, filter, or entry hidden by ACL | Compare with ldapsearch using the same bind DN and base |
+| **save** reports schema violation | Missing cn/sn, mismatched objectClass, disallowed attribute | Cross-check the LDIF entry and server schema |
+| **save/delete** reports insufficient access | Reader bind only has read permission | Separate a write account with least privilege or keep the lab read-only |
+| **save** creates an unexpected DN | Wrong RDN, base, or **@Id** mapping | Inspect the entry's actual DN and @Entry configuration |
+| Adding a group fails | groupOfNames is missing a member attribute | Provide at least one member DN |
+| Querying groups shows no memberOf | memberOf overlay is not enabled/applied | Query the member attribute of groupOfNames |
 
-Khi debug Spring LDAP, hãy ưu tiên tái hiện bằng **ldapsearch/ldapmodify dùng cùng DN và endpoint**. Việc thử lệnh với tài khoản admin thường che mất lỗi ACL mà ứng dụng thực gặp.
+When debugging Spring LDAP, prioritize reproducing the issue with **ldapsearch/ldapmodify using the same DN and endpoint**. Testing commands with an admin account often masks ACL errors that the real application encounters.
 
-## 9. Phân biệt OpenLDAP với các LDAP server khác
+## 9. Distinguishing OpenLDAP from Other LDAP Servers
 
-Giao thức LDAP đưa ra các khái niệm chung, nhưng sản phẩm server có thể khác nhau về **schema mặc định**, **ACL**, **DN dùng cho tài khoản**, **thuộc tính nhóm**, **cơ chế đồng bộ** và **cách quản trị cấu hình**.
+The LDAP protocol defines common concepts, but server products can differ in **default schemas**, **ACLs**, **account DNs**, **group attributes**, **synchronization mechanisms**, and **configuration management**.
 
-| Khía cạnh | OpenLDAP trong bài lab | Điều cần lưu ý khi dùng server khác |
+| Aspect | OpenLDAP in This Lab | What to Note on Other Servers |
 | --- | --- | --- |
-| Schema nhân sự | inetOrgPerson và thuộc tính theo RFC/schema đã nạp | Có thể có objectClass/attribute riêng; một số thuộc tính không tồn tại hoặc bị ràng buộc khác |
-| Quyền truy cập | olcAccess tại database trong cn=config | Cú pháp và cách đặt ACL có thể hoàn toàn khác |
-| Quản trị cấu hình | cn=config hoặc slapd.conf cũ | Không mặc định có cn=config giống OpenLDAP |
-| Nhóm | groupOfNames, member chứa DN | Thuộc tính nhóm/backlink có thể khác; memberOf không bảo đảm có sẵn |
-| Mật khẩu | userPassword; bind và Password Modify theo chính sách server | Phương thức xác thực, đổi mật khẩu, password policy có thể khác |
-| Chỉ mục tìm kiếm | Có thể cấu hình **olcDbIndex** cho MDB | Kiểu chỉ mục và khả năng tối ưu filter khác nhau |
+| Staff schema | inetOrgPerson and attributes per loaded RFC/schemas | May have custom objectClasses/attributes; some attributes may not exist or have different constraints |
+| Access control | olcAccess on the database in cn=config | ACL syntax and placement can be completely different |
+| Configuration management | cn=config or legacy slapd.conf | Other servers do not necessarily have an OpenLDAP-style cn=config |
+| Groups | groupOfNames, member holding DNs | Group/backlink attributes may differ; memberOf is not guaranteed to be available |
+| Passwords | userPassword; bind and Password Modify per server policy | Authentication methods, password changes, and password policies may differ |
+| Search indexes | Configurable **olcDbIndex** for MDB | Index types and filter optimization capabilities vary |
 
-Không nên viết mã Java phụ thuộc mặc định vào **olcAccess**, **olcDbIndex** hoặc **memberOf** khi ứng dụng phải chạy trên nhiều sản phẩm directory. Hãy giữ lớp cấu hình server phù hợp từng môi trường và dựa trên các thuộc tính/filter được hệ thống triển khai thực sự hỗ trợ.
+Do not write Java code that implicitly depends on **olcAccess**, **olcDbIndex**, or **memberOf** when an application must run across multiple directory products. Keep server-specific configuration tailored to each environment and rely on attributes/filters actually supported by the target deployment.
 
-## 10. Lỗi thường gặp khi thực hành
+## 10. Common Errors During Practice
 
-| Kết quả/trạng thái | Nguyên nhân điển hình | Cách xử lý |
+| Result / Status | Typical Cause | Resolution |
 | --- | --- | --- |
-| **No such object** (32) | DN cha chưa được tạo hoặc base DN không đúng | Kiểm tra suffix, nhập các entry cha trước |
-| **Invalid DN syntax** (34) | Dùng DN sai cú pháp, thiếu escaping RDN | Xem lại DN và dùng API **LdapName/Rdn** khi sinh DN từ Java |
-| **Invalid credentials** (49) | Sai DN bind, mật khẩu hoặc phương thức xác thực | Kiểm tra LDAP_URI, bind DN, mật khẩu; không ghi password ra log |
-| **Insufficient access rights** (50) | ACL không cho search/read/write | Chạy thử với đúng bind DN và kiểm tra olcAccess |
-| **Object class violation** (65) | Thiếu MUST, objectClass không hợp lệ hoặc sai chuỗi kế thừa | Kiểm tra cn/sn, group member và schema được nạp |
-| **Entry already exists** (68) | Đã nhập cùng DN trước đó | Không nhập trùng; dùng ldapmodify cho cập nhật |
-| **Unavailable / connect error** | LDAP service không chạy, sai DNS/port, TLS lỗi | Kiểm tra endpoint và TLS certificate trust |
-| **Tìm được bằng admin nhưng không được bằng reader** | Khác quyền ACL hoặc base cho tài khoản ứng dụng | So sánh cùng query với hai bind identity |
+| **No such object** (32) | Parent DN has not been created or base DN is incorrect | Check the suffix and import parent entries first |
+| **Invalid DN syntax** (34) | Malformed DN syntax, missing RDN escaping | Review the DN and use the **LdapName/Rdn** API when building DNs in Java |
+| **Invalid credentials** (49) | Wrong bind DN, password, or authentication method | Check LDAP_URI, bind DN, and password; do not log passwords |
+| **Insufficient access rights** (50) | ACL does not permit search/read/write | Test with the exact bind DN and inspect olcAccess |
+| **Object class violation** (65) | Missing MUST attribute, invalid objectClass, or wrong inheritance chain | Check cn/sn, group members, and loaded schemas |
+| **Entry already exists** (68) | The same DN was already imported earlier | Do not re-import duplicates; use ldapmodify for updates |
+| **Unavailable / connect error** | LDAP service not running, wrong DNS/port, TLS failure | Check endpoint and TLS certificate trust |
+| **Found with admin but not with reader** | Different ACL permissions or base for the application account | Compare the same query across both bind identities |
 
-Một vài mã lỗi là **LDAP result code**, có thể được chuyển thành exception khác nhau khi đi qua JNDI và Spring LDAP. Kết quả tìm kiếm rỗng không luôn có nghĩa entry không tồn tại: ACL có thể che entry, hoặc filter/base DN không phù hợp.
+Some error codes are **LDAP result codes**, which may be translated into different exceptions as they pass through JNDI and Spring LDAP. An empty search result does not always mean the entry does not exist: an ACL may hide the entry, or the filter/base DN may not match.
 
-### Kiểm thử integration đáng làm
+### Integration Tests Worth Running
 
-Trong một directory lab được khởi tạo lại được bằng LDIF, thực hiện ít nhất các kịch bản:
+In a lab directory that can be reinitialized with LDIF, run at least these scenarios:
 
-1. **Dữ liệu hợp lệ:** nhập đủ cây và kiểm tra hai nhân viên + một nhóm qua ldapsearch.
-2. **Schema:** nhập một bản ghi **inetOrgPerson** thiếu **sn** vào môi trường thử nghiệm riêng và xác nhận server từ chối.
-3. **ACL read:** reader đọc được **cn/mail** nhưng không đọc được **userPassword**.
-4. **ACL write:** reader sửa **mail** thất bại; đọc lại thấy dữ liệu không đổi.
-5. **Filter:** truy vấn **uid=linh** có kết quả; dữ liệu chứa ký tự đặc biệt không được phép thay đổi cấu trúc filter.
-6. **Spring:** repository nhận đúng **Person** với DN, uid, cn, sn, mail từ bộ dữ liệu đã tạo.
-7. **TLS:** JVM tin cậy certificate đúng; kết nối bị từ chối khi certificate không hợp lệ.
+1. **Valid data:** import the full tree and verify two employees + one group via ldapsearch.
+2. **Schema:** import an **inetOrgPerson** record missing **sn** in an isolated test environment and confirm the server rejects it.
+3. **ACL read:** reader can read **cn/mail** but cannot read **userPassword**.
+4. **ACL write:** reader fails to modify **mail**; re-reading confirms the data is unchanged.
+5. **Filter:** querying **uid=linh** returns a result; input containing special characters must not alter the filter structure.
+6. **Spring:** repository receives the **Person** with the expected DN, uid, cn, sn, and mail from the created dataset.
+7. **TLS:** JVM trusts the valid certificate; connection is rejected when the certificate is invalid.
 
-Nên tự động hóa việc dựng server kiểm thử, nạp LDIF trước mỗi nhóm bài kiểm tra và xóa toàn bộ lab sau khi chạy. Test mock repository chỉ kiểm tra logic Java, không thể chứng minh schema và ACL trên OpenLDAP hoạt động đúng.
+Automate spinning up the test server, loading the LDIF before each test suite, and tearing down the entire lab afterward. Repository mock tests only verify Java logic—they cannot prove that schema and ACLs on OpenLDAP behave correctly.
 
-## 11. Bảo mật và vận hành một lab có thể tái tạo
+## 11. Security and Operating a Reproducible Lab
 
-Ngay cả lab cũng nên duy trì vài nguyên tắc:
+Even a lab should maintain a few core principles:
 
-- **Chỉ dùng dữ liệu giả:** không sao chép thông tin người dùng thật từ directory công ty.
-- **Mật khẩu riêng:** không commit mật khẩu, hash mật khẩu thật hay private key TLS trong repository chia sẻ.
-- **Quyền tối thiểu:** dùng **reader** cho ứng dụng đọc; tài khoản admin chỉ dùng để khởi tạo dữ liệu và cấu hình.
-- **TLS được kiểm chứng:** LDAPS hoặc StartTLS; đừng gửi simple bind credentials qua mạng không mã hóa.
-- **Giới hạn truy vấn:** trong ứng dụng, đặt base DN hẹp, size/time limit và phân trang khi cần; trong server, cấu hình index phù hợp với filter phổ biến.
-- **Quản lý ACL cẩn thận:** cấu hình cần được kiểm tra trên lab độc lập và có khả năng khôi phục; đặc biệt lưu ý thao tác **replace: olcAccess**.
-- **Tái tạo có kiểm soát:** version hóa LDIF dữ liệu mẫu và cấu hình lab (không kèm secrets); xác định rõ suffix, schema cần bật và cách kiểm thử.
+- **Use fake data only:** never copy real user information from a corporate directory.
+- **Dedicated passwords:** never commit real passwords, password hashes, or TLS private keys to a shared repository.
+- **Least privilege:** use **reader** for read-only applications; use the admin account only for initializing data and configuration.
+- **Verified TLS:** LDAPS or StartTLS; do not send simple bind credentials over an unencrypted network.
+- **Query limits:** in the application, configure a narrow base DN, size/time limits, and pagination when needed; on the server, configure indexes suited to common filters.
+- **Careful ACL management:** changes should be tested on an isolated lab with rollback capability; pay special attention to **replace: olcAccess**.
+- **Controlled reproducibility:** version control sample data LDIFs and lab configuration (without secrets); clearly document the suffix, required schemas, and test steps.
 
-Đối với OpenLDAP MDB, có thể cân nhắc chỉ mục cho thuộc tính hay tìm như **uid** và **objectClass**. Cấu hình index, thống kê truy vấn và tối ưu hóa phải theo nhu cầu cụ thể: không nên tự thêm mọi thuộc tính vào index vì sẽ tăng chi phí lưu trữ/cập nhật.
+For OpenLDAP MDB, consider indexing frequently searched attributes such as **uid** and **objectClass**. Index configuration, query profiling, and optimization should be driven by actual needs: do not blindly index every attribute, as this increases storage and update overhead.
 
-## 12. Câu hỏi ôn tập và ghi nhớ
+## 12. Review Questions and Takeaways
 
-1. Vì sao **inetOrgPerson** không hợp lệ nếu thiếu **sn** dù lớp này không khai báo trực tiếp mọi thuộc tính bắt buộc?
-2. **groupOfNames.member** chứa uid hay DN? Vì sao **memberOf** không mặc định có trên người dùng OpenLDAP?
-3. Khác biệt giữa **rootDN**, **bind DN** của reader và DN của entry người dùng là gì?
-4. Nếu Spring Data LDAP đọc được uid nhưng không sửa được mail, cần xem lại cấu hình Java hay ACL máy chủ?
-5. Vì sao thứ tự **olcAccess** và cách phân biệt **cn=config** với dữ liệu **dc=lab,dc=example** quan trọng?
-6. Khi **repository.findByUid(...)** trả về rỗng, làm thế nào xác định lỗi do DN/filter hay do thiếu quyền?
-7. Vì sao test Java dùng mock repository chưa đủ để xác nhận mapping và schema LDAP?
+1. Why is **inetOrgPerson** invalid if **sn** is missing even though the class itself does not directly declare every required attribute?
+2. Does **groupOfNames.member** store a uid or a DN? Why is **memberOf** not present by default on OpenLDAP users?
+3. What is the difference between **rootDN**, the reader **bind DN**, and a user entry's DN?
+4. If Spring Data LDAP can read uid but fails to modify mail, should you review the Java configuration or the server ACLs?
+5. Why do the order of **olcAccess** rules and the distinction between **cn=config** and **dc=lab,dc=example** data matter?
+6. When **repository.findByUid(...)** returns empty, how do you determine whether the cause is a DN/filter issue or missing permissions?
+7. Why are Java tests using mock repositories insufficient to validate LDAP mapping and schema behavior?
 
-**Ghi nhớ:** **LDIF** cung cấp dữ liệu tái tạo được; **schema** kiểm tra entry hợp lệ; **ACL** quyết định danh tính có được đọc và sửa entry hay không. Spring Data LDAP giúp Java thao tác với directory qua repository, nhưng mọi truy vấn và lệnh CRUD vẫn chịu các quy tắc của OpenLDAP. Khi thiết kế một lab tốt, cần thống nhất **suffix, DN, objectClass, dữ liệu mẫu, tài khoản bind, TLS và các kịch bản kiểm thử** để kết quả học tập có thể quan sát, kiểm chứng và tái lập.
+**Takeaway:** **LDIF** provides reproducible data; **schema** validates entry structure; **ACLs** determine which identity can read and modify entries. Spring Data LDAP helps Java interact with a directory through repositories, yet every query and CRUD operation remains subject to OpenLDAP's rules. When designing a solid lab, align on the **suffix, DN, objectClass, sample data, bind account, TLS, and test scenarios** so learning outcomes can be observed, verified, and reproduced.

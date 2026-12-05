@@ -1,57 +1,57 @@
-# Cache kết quả ở tầng ứng dụng và vô hiệu hóa khi đồ thị thay đổi
+# Application-Layer Result Caching and Invalidation When the Graph Changes
 
-Một truy vấn graph có thể phải đi qua nhiều relationship, gom nhóm dữ liệu từ nhiều node hoặc tính toán kết quả tổng hợp. Nếu cùng một kết quả được đọc lặp lại trong thời gian ngắn, ứng dụng có thể cache kết quả ở tầng service để giảm số lần truy vấn Neo4j và rút ngắn thời gian phản hồi.
+A graph query may traverse many relationships, group data from numerous nodes, or compute aggregate results. When the same result is read repeatedly within a short period, the application can cache the result at the service layer to cut down Neo4j queries and shorten response times.
 
-Khó khăn lớn nhất không phải là lưu kết quả vào cache, mà là giữ kết quả đó nhất quán khi graph thay đổi. Cập nhật một node có thể làm thay đổi nhiều projection; thêm hoặc xóa một relationship có thể làm thay đổi kết quả traversal, đường đi và số lượng node tiếp cận được. Vì vậy, cache key cần mô tả đầy đủ truy vấn, còn chính sách invalidation phải gắn với mọi đường ghi dữ liệu trong ứng dụng.
+The hardest part is not storing results in a cache, but keeping cached results consistent when the graph changes. Updating one node can affect multiple projections; adding or removing a relationship can change traversal outcomes, paths, and reachable node counts. Therefore, cache keys must fully capture the query parameters, and invalidation policies must tie into every write path in the application.
 
-Spring Data Neo4j (SDN) không tự động duy trì application result cache cho repository. Có thể dùng Spring Cache abstraction ở service, kết hợp `@Cacheable`, `@CachePut`, `@CacheEvict`, cache provider có TTL và event sau commit để điều khiển vòng đời kết quả.
+Spring Data Neo4j (SDN) does not automatically maintain an application result cache for repositories. You can use the Spring Cache abstraction at the service layer, combining `@Cacheable`, `@CachePut`, `@CacheEvict`, a TTL-capable cache provider, and post-commit events to manage result lifecycles.
 
-## 1. Phân biệt application cache với cache bên trong Neo4j
+## 1. Distinguishing Application Cache from Neo4j's Internal Caches
 
-Có nhiều lớp cache khác nhau và chúng giải quyết các vấn đề khác nhau:
+Multiple caching layers exist and address different problems:
 
-| Cơ chế | Cache gì? | Ai quản lý? |
+| Mechanism | What Is Cached? | Managed By |
 |---|---|---|
-| Application result cache | DTO, projection hoặc kết quả nghiệp vụ đã tính toán | Ứng dụng, Spring Cache, Caffeine, Redis hoặc provider khác |
-| Neo4j page cache | Các page dữ liệu graph trên storage được đọc thường xuyên | Neo4j DBMS |
-| Cypher query cache | Kế hoạch thực thi (execution plan) của câu Cypher | Neo4j DBMS |
-| Driver connection pool | Kết nối Bolt được tái sử dụng | Neo4j Java Driver |
+| Application result cache | DTOs, projections, or computed business results | Application, Spring Cache, Caffeine, Redis, or other providers |
+| Neo4j page cache | Frequently read graph data pages on storage | Neo4j DBMS |
+| Cypher query cache | Execution plans of Cypher queries | Neo4j DBMS |
+| Driver connection pool | Reusable Bolt connections | Neo4j Java Driver |
 
-Neo4j query cache không lưu sẵn danh sách kết quả của một câu `MATCH`. Page cache cũng không lưu DTO đã ánh xạ cho service. Application cache lưu chính kết quả mà ứng dụng muốn trả lại, ví dụ `PersonSummary`, danh sách sản phẩm liên quan hoặc số lượng người trong mạng lưới ba bước.
+The Neo4j query cache does not pre-store result lists of a `MATCH` query. Nor does the page cache store DTOs already mapped for your service. An application cache stores the exact result your application wants to return, such as `PersonSummary`, a list of related products, or the count of people within a three-hop network.
 
-Không dùng application cache để thay thế index, constraint, query tuning hoặc page cache. Trước khi cache, hãy xác nhận truy vấn có kế hoạch thực thi tốt bằng `EXPLAIN`/`PROFILE` và chỉ cache khi có tỷ lệ đọc lặp lại đủ lớn.
+Do not use application caching as a substitute for indexes, constraints, query tuning, or page cache sizing. Before caching, confirm the query has a solid execution plan via `EXPLAIN`/`PROFILE` and cache only when repeat read rates are high enough.
 
-## 2. Chọn dữ liệu phù hợp để cache
+## 2. Selecting Suitable Data to Cache
 
-Những kết quả thường phù hợp:
+Results that usually fit well:
 
-- DTO tổng hợp từ nhiều node và relationship.
-- Danh sách tham chiếu ít thay đổi như danh mục, loại quan hệ hoặc cấu hình.
-- Kết quả traversal có chi phí cao và được nhiều request hỏi lại.
-- Projection hiển thị hồ sơ, thống kê hoặc thông tin tổng quan.
-- Kết quả tính toán có thể chấp nhận độ trễ cập nhật trong một khoảng TTL xác định.
+- DTOs aggregated from many nodes and relationships.
+- Rarely changing reference lists such as categories, relationship types, or configurations.
+- Expensive traversal results queried repeatedly by many requests.
+- Projections displaying profiles, statistics, or summary dashboards.
+- Computed outputs that can tolerate staleness within a defined TTL window.
 
-Những dữ liệu cần cân nhắc kỹ:
+Data requiring careful scrutiny:
 
-- Trạng thái giao dịch hoặc quyền truy cập cần nhất quán tức thời.
-- Kết quả graph thay đổi thường xuyên theo từng request.
-- Query trả về quá nhiều node/relationship khiến cache chiếm nhiều bộ nhớ.
-- Kết quả phụ thuộc user, tenant, locale hoặc quyền nhưng cache key không chứa các yếu tố đó.
-- Entity graph có quan hệ chưa được nạp đầy đủ hoặc chỉ là kết quả một phần của custom query.
+- Transaction state or access permissions needing immediate consistency.
+- Graph results that change frequently on every request.
+- Queries returning too many nodes/relationships, causing excessive cache memory usage.
+- Results depending on user, tenant, locale, or permissions where the cache key omits those factors.
+- Entity graphs with partially loaded relationships or partial results from custom queries.
 
-Ưu tiên cache DTO bất biến hoặc projection dành cho read model. Không nên giữ một domain entity SDN đã được nạp trong một trạng thái graph không đầy đủ rồi chia sẻ nó qua nhiều request. DTO cache có schema rõ ràng, kích thước dễ kiểm soát và không vô tình được dùng làm aggregate để ghi ngược trở lại Neo4j.
+Prefer caching immutable DTOs or read-model projections. Avoid retaining an SDN domain entity loaded in an incomplete graph state and sharing it across requests. Cached DTOs have clear schemas, predictable sizes, and cannot accidentally be passed back as aggregates to overwrite Neo4j.
 
-## 3. Cache-aside với Spring Cache
+## 3. Cache-Aside with Spring Cache
 
-Cache-aside là cách triển khai phổ biến:
+Cache-aside is the standard pattern:
 
-1. Service tra cache theo key.
-2. Nếu có dữ liệu, trả kết quả cache.
-3. Nếu cache miss, đọc Neo4j.
-4. Đưa kết quả vào cache và trả cho caller.
-5. Khi graph thay đổi, evict những key bị ảnh hưởng.
+1. The service checks the cache by key.
+2. If present, return the cached value.
+3. On a cache miss, query Neo4j.
+4. Store the result in the cache and return it to the caller.
+5. When the graph changes, evict affected keys.
 
-Spring Cache cung cấp abstraction thống nhất cho nhiều cache provider. Bật caching bằng `@EnableCaching`:
+Spring Cache provides a uniform abstraction across cache providers. Enable caching with `@EnableCaching`:
 
 ```java
 import org.springframework.cache.annotation.EnableCaching;
@@ -63,7 +63,7 @@ public class CachingEnabledConfiguration {
 }
 ```
 
-Service dùng `@Cacheable`:
+Service using `@Cacheable`:
 
 ```java
 import org.springframework.cache.annotation.Cacheable;
@@ -88,7 +88,7 @@ public class PersonQueryService {
 }
 ```
 
-`PersonSummary` là DTO dành cho màn hình đọc, không phải entity cần lưu lại:
+`PersonSummary` is a read-only DTO for display screens, not an entity to save back:
 
 ```java
 public record PersonSummary(
@@ -99,57 +99,57 @@ public record PersonSummary(
 }
 ```
 
-Repository có thể khai báo `findSummary(String code)` bằng `@Query` và trả `Optional<PersonSummary>`. Cache service không phụ thuộc cách repository tạo projection, miễn là kết quả có kiểu ổn định và cache key chứa đủ tham số.
+The repository can declare `findSummary(String code)` with `@Query` returning `Optional<PersonSummary>`. The caching service does not depend on how the repository builds the projection, as long as the result type is stable and the cache key captures all parameters.
 
-Khi key chưa có trong cache, method được gọi và kết quả được lưu. Với lần gọi sau cùng key, Spring trả giá trị cache và bỏ qua method. Ví dụ giả định `tenantId` là tenant đã được xác thực và `PersonSummary` là DTO đọc.
+When the key is absent, the method runs and its return value is cached. On subsequent calls with the same key, Spring returns the cached value and skips invoking the method. This example assumes `tenantId` is an authenticated tenant and `PersonSummary` is a read DTO.
 
-`tenantId` trong key chỉ cô lập entry cache; nó không tự chọn Neo4j database. Database selection vẫn phải được thực hiện bằng cấu hình tĩnh hoặc provider/tenant context tương ứng, và hai ngữ cảnh phải khớp nhau.
+`tenantId` in the key only isolates cache entries; it does not automatically select the Neo4j database. Database selection still requires static configuration or a matching provider/tenant context, and both contexts must stay aligned.
 
-Các biểu thức SpEL dùng tên tham số như `#tenantId` và `#personCode` khi tên tham số được giữ trong bytecode (ví dụ biên dịch Java với tùy chọn `-parameters`). Nếu dự án không giữ tên tham số, có thể dùng chỉ số như `#p0` và `#p1`, hoặc cấu hình `KeyGenerator` riêng.
+SpEL expressions referencing parameter names like `#tenantId` and `#personCode` require parameter names in bytecode (e.g., compiling Java with `-parameters`). If the project omits parameter names, use positional indexes like `#p0` and `#p1`, or configure a custom `KeyGenerator`.
 
-Spring Cache sử dụng proxy/interceptor. Vì vậy, method được cache phải được gọi qua Spring bean proxy; self-invocation như `this.getSummary(...)` trong cùng object không đi qua proxy mặc định và có thể bỏ qua cache annotation. Không gọi trực tiếp method nội bộ rồi kỳ vọng `@Cacheable` luôn được áp dụng.
+Spring Cache relies on proxies/interceptors. Consequently, cached methods must be called through the Spring bean proxy; self-invocation such as `this.getSummary(...)` within the same object bypasses standard proxying and can skip cache annotations. Do not call an internal method directly expecting `@Cacheable` to always fire.
 
-## 4. Thiết kế cache key cho dữ liệu graph
+## 4. Designing Cache Keys for Graph Data
 
-Cache key phải phân biệt mọi yếu tố có thể làm thay đổi kết quả. Với truy vấn graph, chỉ dùng node ID thường là chưa đủ.
+Cache keys must distinguish every factor capable of altering the result. For graph queries, a node ID alone is rarely sufficient.
 
-Ví dụ key của `PersonSummary` có thể gồm:
+For example, a `PersonSummary` key might look like:
 
 ```text
 tenantId : personCode : projectionVersion
 ```
 
-Với truy vấn mạng lưới quan hệ, key có thể gồm:
+For a relationship network query, a key might include:
 
 ```text
 tenantId : sourceCode : relationshipType : direction : maxDepth : statusFilter
 ```
 
-Với kết quả tìm kiếm có phân trang:
+For paginated search results:
 
 ```text
 tenantId : normalizedQuery : sort : page : size : locale : accessScope
 ```
 
-Các nguyên tắc quan trọng:
+Important principles:
 
-1. **Tenant/database:** cùng một mã node có thể tồn tại ở nhiều database. Key phải chứa tenant hoặc database identity.
-2. **Tham số truy vấn:** gồm source, target, loại relationship, chiều traversal, giới hạn hop và filter.
-3. **Projection:** kết quả DTO khác nhau cần key khác nhau hoặc cache riêng.
-4. **Phân trang/sắp xếp:** page, size và sort làm thay đổi danh sách kết quả.
-5. **Quyền truy cập:** nếu kết quả bị lọc theo role hoặc access scope, key phải phân biệt các scope đó.
-6. **Locale/format:** chỉ thêm nếu nội dung cache phụ thuộc locale hoặc định dạng.
-7. **Phiên bản schema:** có thể thêm version vào key khi DTO hoặc cách tính kết quả thay đổi giữa các lần triển khai.
+1. **Tenant/database:** the same node code can exist in multiple databases. Keys must include tenant or database identity.
+2. **Query parameters:** include source, target, relationship type, traversal direction, hop bounds, and filters.
+3. **Projection:** distinct DTO shapes need distinct keys or separate caches.
+4. **Pagination/sorting:** page, size, and sort alter the returned list.
+5. **Access scope:** if results are filtered by role or access scope, the key must differentiate scopes.
+6. **Locale/formatting:** include only if cached content depends on locale or formatting.
+7. **Schema version:** add a version segment when DTO structure or calculation rules change across deployments.
 
-Không dùng chuỗi key ghép từ object tùy ý nếu `toString()` không ổn định. Với key phức tạp, tạo kiểu key bất biến hoặc `KeyGenerator` riêng. Đừng đưa dữ liệu nhạy cảm như access token vào key; dùng một mã tenant hoặc access scope không bí mật.
+Avoid concatenating arbitrary objects whose `toString()` is unstable. For complex keys, define an immutable key record/type or a custom `KeyGenerator`. Never embed secrets like access tokens in cache keys; use a non-secret tenant or access scope identifier.
 
-## 5. Cấu hình cache provider và TTL
+## 5. Configuring Cache Providers and TTL
 
-`ConcurrentMapCacheManager` hữu ích cho ví dụ hoặc ứng dụng đơn giản, nhưng không cung cấp TTL tự động, giới hạn kích thước hay chia sẻ cache giữa nhiều instance. Với production, thường chọn cache có eviction policy rõ ràng như Caffeine cho một instance hoặc Redis cho nhiều application instance.
+`ConcurrentMapCacheManager` is handy for demos or simple apps, yet offers no automatic TTL, size bounds, or cross-instance sharing. In production, choose a provider with explicit eviction policies such as Caffeine for single-instance caches or Redis for multi-instance deployments.
 
-Ví dụ Caffeine với giới hạn kích thước và TTL:
+Caffeine example with size bounds and TTL:
 
-Đây là cấu hình thay thế cho ví dụ `ConcurrentMapCacheManager` ở phần transaction-aware cache bên dưới. Trong ứng dụng, chỉ cần một bean `CacheManager` chính được dùng bởi Spring Cache.
+This configuration replaces the `ConcurrentMapCacheManager` example in the transaction-aware cache section below. In an application, configure a single primary `CacheManager` bean for Spring Cache.
 
 ```java
 import java.time.Duration;
@@ -180,13 +180,13 @@ public class CaffeineCacheConfiguration {
 }
 ```
 
-Ví dụ cần dependency Spring Cache Caffeine và Caffeine tương thích với Spring Boot/Spring Framework của dự án. `maximumSize` giới hạn số entry; `expireAfterWrite` đặt TTL tính từ lần ghi gần nhất. Chọn TTL dựa trên mức chấp nhận dữ liệu cũ và tần suất thay đổi graph.
+This example requires the Spring Cache Caffeine and Caffeine dependencies compatible with your project's Spring Boot/Spring Framework versions. `maximumSize` caps entry count; `expireAfterWrite` sets TTL from the last write. Pick a TTL balancing staleness tolerance against graph mutation frequency.
 
-TTL là lưới an toàn khi invalidation bị bỏ sót, nhưng không thay thế invalidation cho dữ liệu cần cập nhật nhanh. TTL dài giảm tải database nhưng tăng thời gian dữ liệu có thể cũ; TTL ngắn giảm độ cũ nhưng tăng cache miss.
+TTL acts as a safety net when invalidation is missed, but does not replace explicit invalidation for rapidly changing data. Long TTLs lower database load at the expense of longer staleness windows; short TTLs reduce staleness while raising cache misses.
 
-## 6. Evict cache khi cập nhật một node
+## 6. Evicting Cache Entries When Updating a Node
 
-Khi một hồ sơ thay đổi, có thể evict summary của node đó:
+When a profile changes, you can evict that node's summary:
 
 ```java
 import org.springframework.cache.annotation.CacheEvict;
@@ -218,20 +218,20 @@ public class PersonCommandService {
 }
 ```
 
-`@CacheEvict` mặc định evict sau khi method invocation hoàn tất thành công (`beforeInvocation = false`). Nếu method ném exception, thao tác eviction mặc định không được thực hiện. Tuy nhiên, method có thể chạy bên trong một transaction lớn hơn và transaction đó chỉ commit sau khi method trả về. Vì vậy, “sau method” không đồng nghĩa “sau database commit”. Phần transaction-aware cache bên dưới giải quyết ranh giới này.
+By default, `@CacheEvict` evicts after method invocation completes normally (`beforeInvocation = false`). If the method throws an exception, eviction is skipped by default. However, a method may run inside a broader transaction that only commits after the method returns. Thus, "after method" does not automatically mean "after database commit." The transaction-aware caching section below addresses this boundary.
 
-Nếu dữ liệu summary được cache dưới nhiều cache name hoặc nhiều key, cần evict tất cả entry liên quan. Không nên chỉ evict cache key hồ sơ trong khi vẫn giữ cache `personNeighborhood` hoặc `companyOverview` phụ thuộc vào tên người đó.
+If summary data is cached across multiple cache names or keys, evict every affected entry. Do not evict only the profile key while leaving `personNeighborhood` or `companyOverview` entries displaying the person's stale name.
 
-## 7. @CachePut và @CacheEvict khác nhau
+## 7. Differences Between @CachePut and @CacheEvict
 
-| Annotation | Hành vi | Khi dùng |
+| Annotation | Behavior | When to Use |
 |---|---|---|
-| `@Cacheable` | Đọc cache; chỉ gọi method khi cache miss | Query/read model |
-| `@CachePut` | Luôn gọi method rồi đưa kết quả vào cache | Ghi mới kết quả đã tính lại, khi chắc chắn key và dữ liệu đầy đủ |
-| `@CacheEvict` | Xóa entry khỏi cache | Sau thao tác làm kết quả cũ không còn hợp lệ |
-| `@Caching` | Kết hợp nhiều cache operation trên một method | Một mutation ảnh hưởng nhiều cache |
+| `@Cacheable` | Reads cache; invokes method only on cache miss | Queries/read models |
+| `@CachePut` | Always invokes method, then stores result in cache | Refreshing recomputed results when key and full data are guaranteed |
+| `@CacheEvict` | Removes entry from cache | After mutations invalidating old cached results |
+| `@Caching` | Combines multiple cache operations on one method | Single mutations affecting multiple caches |
 
-Ví dụ `@CachePut`:
+`@CachePut` example:
 
 ```java
 import org.springframework.cache.annotation.CachePut;
@@ -246,15 +246,15 @@ public PersonSummary refreshSummary(String tenantId, String personCode) {
 }
 ```
 
-`@CachePut` không bỏ qua method khi cache hit. Nó luôn thực thi method rồi thay giá trị cache bằng kết quả trả về. Không gắn `@Cacheable` và `@CachePut` lên cùng một method nếu không có semantics rõ ràng; hai annotation có mục tiêu khác nhau và dễ gây hành vi khó hiểu.
+`@CachePut` does not skip method execution on a cache hit. It always runs the method and replaces the cached value with the return value. Do not place both `@Cacheable` and `@CachePut` on the same method without clear intent; they serve opposing goals and cause confusing behavior.
 
-Với lệnh ghi graph, evict thường an toàn hơn put vì một mutation có thể làm thay đổi nhiều projection mà service không tính lại đầy đủ. Dùng `@CachePut` khi method thực sự trả về read model hoàn chỉnh và không còn key phụ thuộc bị bỏ sót.
+For graph writes, evicting is usually safer than putting because one mutation can invalidate many projections that the command service does not recompute in full. Use `@CachePut` only when the method genuinely returns the complete read model and no dependent keys are overlooked.
 
-## 8. Một mutation có thể ảnh hưởng nhiều cache
+## 8. One Mutation Can Affect Multiple Caches
 
-Trong graph, tác động của thay đổi không chỉ nằm ở node được cập nhật.
+In a graph, the blast radius of a change extends beyond the single updated node.
 
-Ví dụ:
+Example:
 
 ```text
 (Person)-[:WORKS_AT]->(Company)
@@ -262,26 +262,26 @@ Ví dụ:
     +-- [:KNOWS] --> (Person)
 ```
 
-- Đổi tên `Person` ảnh hưởng `personSummary`, danh sách nhân viên của công ty và kết quả tìm kiếm theo tên.
-- Thêm/xóa `WORKS_AT` ảnh hưởng hồ sơ công ty, danh sách nhân viên và thống kê headcount.
-- Thêm/xóa `KNOWS` ảnh hưởng neighborhood, số bước tới node khác và kết quả shortest path.
-- Đổi trạng thái `Company` có thể ảnh hưởng danh sách công ty hoạt động và mọi query lọc người theo công ty.
+- Renaming a `Person` affects `personSummary`, company employee lists, and name search results.
+- Adding/removing `WORKS_AT` affects company profiles, employee lists, and headcount stats.
+- Adding/removing `KNOWS` affects neighborhoods, hop counts to other nodes, and shortest-path results.
+- Changing `Company` status can affect active company lists and every query filtering people by company.
 
-Hãy lập bản đồ dependency từ query/read model tới node label, relationship type và property mà nó phụ thuộc. Khi một mutation xảy ra, xác định cache nào cần invalidation.
+Build a dependency map linking each query/read model to the node labels, relationship types, and properties it relies on. Whenever a mutation happens, determine which caches require invalidation.
 
-| Mutation | Cache có thể bị ảnh hưởng |
+| Mutation | Potentially Affected Caches |
 |---|---|
-| Đổi `Person.name` | `personSummary`, search result, person list, company member display |
-| Đổi `Person.status` | person summary, active-person traversal, recommendation |
-| Tạo/xóa `KNOWS` | neighborhood, reachability, shortest path, mutual connections |
-| Tạo/xóa `WORKS_AT` | company overview, employee list, organization graph |
-| Xóa `Company` | company detail, employee membership, company search |
+| Changing `Person.name` | `personSummary`, search results, person lists, company member displays |
+| Changing `Person.status` | person summary, active-person traversals, recommendations |
+| Creating/deleting `KNOWS` | neighborhoods, reachability, shortest paths, mutual connections |
+| Creating/deleting `WORKS_AT` | company overview, employee list, organization graph |
+| Deleting `Company` | company details, employee memberships, company search |
 
-Không phải lúc nào cũng có thể tính chính xác tất cả key bị ảnh hưởng. Với truy vấn traversal rộng, một relationship mới có thể làm thay đổi nhiều kết quả ở nhiều source node. Khi invalidation chính xác quá phức tạp, dùng eviction theo vùng/tenant hoặc version namespace kết hợp TTL.
+It is not always practical to enumerate every affected key accurately. For broad traversal queries, a single new relationship can alter results across many source nodes. When fine-grained invalidation gets too complex, use scoped/tenant eviction or version namespaces combined with TTL.
 
-## 9. Evict nhiều cache bằng @Caching
+## 9. Evicting Multiple Caches with @Caching
 
-Spring Cache cho phép một mutation evict nhiều cache:
+Spring Cache lets a single mutation evict multiple caches:
 
 ```java
 import org.springframework.cache.annotation.CacheEvict;
@@ -311,15 +311,15 @@ public void updatePerson(
 }
 ```
 
-Ví dụ evict toàn bộ `personSearch` vì thay đổi tên có thể ảnh hưởng nhiều search key. Cách này đơn giản nhưng có thể làm cache miss tăng mạnh. Chỉ dùng `allEntries = true` khi phạm vi cache đủ nhỏ hoặc invalidation chính xác không đáng tin cậy.
+This example clears all of `personSearch` because a name change can impact many search keys. While simple, it can trigger a spike in cache misses. Use `allEntries = true` only when the cache scope is small enough or exact invalidation is unreliable.
 
-`@CacheEvict(allEntries = true)` xóa toàn bộ entry của cache name đó, không chỉ key của một tenant. Nếu cache dùng chung nhiều tenant, cần thiết kế cache name riêng hoặc dùng key namespace/version theo tenant để tránh xóa dữ liệu của tất cả tenant.
+`@CacheEvict(allEntries = true)` clears every entry in that cache name, not just keys for one tenant. In multi-tenant caches, use tenant-specific cache names or tenant key namespaces/versions to avoid wiping other tenants' data.
 
-## 10. Invalidation theo tenant hoặc theo generation
+## 10. Tenant-Scoped or Generation-Based Invalidation
 
-Với nhiều tenant, một mutation trong `tenant_acme` không nên làm mất cache của `tenant_globex` trừ khi cache dùng chung và không thể tách vùng. Có thể dùng cache key namespace theo tenant hoặc cache name riêng theo nhóm dữ liệu.
+In multi-tenant systems, a mutation in `tenant_acme` should not wipe caches for `tenant_globex` unless the cache is shared and cannot be partitioned. Use tenant-prefixed key namespaces or dedicated cache names per dataset.
 
-Một chiến lược cho query graph phụ thuộc nhiều node là generation key:
+One strategy for graph queries depending on many nodes is generation keys:
 
 ```text
 personNeighborhood:
@@ -327,23 +327,23 @@ personNeighborhood:
   tenant_globex : generation=4 : source=P-100 : depth=3
 ```
 
-Khi graph của `tenant_acme` thay đổi, tăng generation của tenant đó. Các key mang generation cũ không còn được đọc; chúng tự hết hạn theo TTL. Không cần biết chính xác mọi source node nào có kết quả bị ảnh hưởng.
+When `tenant_acme`'s graph changes, increment that tenant's generation. Keys carrying older generations are no longer read and expire naturally via TTL. You do not need to track every affected source node explicitly.
 
-Generation có thể được lưu trong Redis hoặc một metadata store. Nếu nhiều instance cùng đọc/ghi, thao tác tăng generation phải atomic và được chia sẻ giữa các instance. Không dùng biến `AtomicLong` trong từng JVM như generation toàn hệ thống vì mỗi instance sẽ có giá trị khác nhau.
+Generations can live in Redis or a metadata store. When multiple instances read/write concurrently, incrementing the generation must be atomic and shared across instances. Do not use a per-JVM `AtomicLong` as a system-wide generation since each instance would hold a different value.
 
-Nếu generation được lưu trong Neo4j, cần cân nhắc thêm chi phí đọc generation và cách đồng bộ cache. Nếu cập nhật generation cùng transaction với graph, mọi query phải đọc generation từ nguồn có consistency phù hợp trước khi sử dụng cache. Một generation cache riêng có thể bị trễ; hãy chọn mức consistency theo nghiệp vụ.
+If generations are stored in Neo4j, weigh the added cost of reading the generation and keeping the cache synchronized. If updated in the same transaction as the graph, queries must read the generation from a source with matching consistency before consulting the cache. A cached generation value itself can lag; choose consistency guarantees suited to the domain.
 
-## 11. Invalidation sau khi transaction commit
+## 11. Invalidating After Transaction Commit
 
-Không nên xóa cache trước khi biết transaction Neo4j đã commit thành công. Nếu cache bị evict nhưng database rollback, cache miss tiếp theo có thể nạp lại dữ liệu cũ; điều đó không sai nhưng gây cache churn. Nguy hiểm hơn là ghi giá trị mới vào cache trước commit, rồi database rollback khiến cache chứa dữ liệu chưa từng được commit.
+Do not evict cache entries before knowing the Neo4j transaction committed cleanly. Evicting before a database rollback causes unnecessary misses that reload old data (churn). Worse, writing new values into the cache before commit followed by a rollback leaves uncommitted phantom data in the cache.
 
-Có hai cách thường dùng để trì hoãn cache operation đến sau commit:
+Two common techniques defer cache operations until after commit:
 
-### Transaction-aware CacheManager
+### Transaction-Aware CacheManager
 
-Spring cung cấp `TransactionAwareCacheManagerProxy`, bọc một `CacheManager` khác và trì hoãn các thao tác `put`, `evict`, `clear` thông thường tới sau khi transaction hiện hành commit thành công.
+Spring provides `TransactionAwareCacheManagerProxy`, wrapping an underlying `CacheManager` and deferring standard `put`, `evict`, and `clear` calls until after the active transaction commits successfully.
 
-Ví dụ này dành cho imperative Spring transaction, vốn sử dụng transaction synchronization gắn với thread hiện tại. Với reactive transaction, hãy nối invalidation vào reactive transaction lifecycle thay vì dựa vào wrapper imperative này.
+This example targets imperative Spring transactions, which rely on thread-bound transaction synchronization. For reactive transactions, hook invalidation into the reactive transaction lifecycle rather than relying on this imperative wrapper.
 
 ```java
 import org.springframework.cache.CacheManager;
@@ -373,13 +373,13 @@ public class TransactionAwareCacheConfiguration {
 }
 ```
 
-Ví dụ dùng `ConcurrentMapCacheManager` để minh họa wrapper; production có thể bọc cache manager Caffeine hoặc Redis. Các thao tác cache thông thường được đăng ký đồng bộ với transaction Spring hiện hành. Nếu transaction rollback, thao tác deferred không được áp dụng.
+This example uses `ConcurrentMapCacheManager` to illustrate the wrapper; production setups can wrap Caffeine or Redis cache managers. Standard cache operations synchronize with the active Spring transaction. If the transaction rolls back, deferred operations are discarded.
 
-Wrapper có giới hạn: các API có semantics tức thời như `putIfAbsent` và `evictIfPresent` không thể trì hoãn giống `put`/`evict` thông thường. Cần hiểu API mà cache provider hoặc code đang gọi. Transaction-aware cache cũng không tạo ra distributed atomic transaction giữa Neo4j và Redis; nó chỉ trì hoãn thao tác cache tới sau commit của transaction Spring.
+The wrapper has limitations: methods with immediate semantics such as `putIfAbsent` and `evictIfPresent` cannot be deferred like standard `put`/`evict`. Understand which methods your cache provider or application invokes. Nor does a transaction-aware cache create a distributed atomic transaction across Neo4j and Redis; it simply defers cache calls until after the Spring transaction commits.
 
-### Application event sau commit
+### Post-Commit Application Events
 
-Có thể publish event trong transaction rồi evict cache ở listener chạy sau commit:
+You can publish an event inside the transaction and evict cache entries in a post-commit listener:
 
 ```java
 public record PersonChangedEvent(
@@ -444,13 +444,13 @@ public class PersonCacheInvalidator {
 }
 ```
 
-`@TransactionalEventListener` mặc định gắn với transaction hiện hành; `AFTER_COMMIT` chỉ chạy sau commit thành công. Nếu không có transaction, listener không chạy theo mặc định trừ khi bật `fallbackExecution`.
+`@TransactionalEventListener` binds to the current transaction by default; `AFTER_COMMIT` executes only after a successful commit. Without an active transaction, the listener does not run unless `fallbackExecution` is enabled.
 
-Ví dụ listener cần kiểm tra cache tồn tại trước khi evict trong ứng dụng có cache cấu hình động. Event chỉ invalidates cache trong application context hiện tại; nhiều instance cần cơ chế phát event tới các instance khác hoặc cache dùng chung.
+The listener should guard against null caches before calling `evict` if caches are configured dynamically. Application events only invalidate caches inside the local application context; multi-instance deployments need cross-instance event broadcasting or a shared cache.
 
-## 12. Cache phân tán và nhiều application instance
+## 12. Distributed Caches and Multiple Application Instances
 
-Cache cục bộ như Caffeine nằm trong bộ nhớ của từng JVM. Nếu ứng dụng chạy ba instance:
+Local caches like Caffeine reside inside each JVM's memory. If an application runs three instances:
 
 ```text
              Neo4j
@@ -462,16 +462,16 @@ Cache cục bộ như Caffeine nằm trong bộ nhớ của từng JVM. Nếu �
     Cache A Cache B Cache C
 ```
 
-Nếu App A cập nhật graph và chỉ evict Cache A, Cache B và Cache C vẫn có thể trả dữ liệu cũ. Có hai hướng chính:
+If App A mutates the graph and evicts only Cache A, Cache B and Cache C keep serving stale data. Two primary solutions exist:
 
-- Dùng distributed cache như Redis để các instance đọc/evict cùng một entry.
-- Phát invalidation event qua message broker/pub-sub để mọi instance xóa entry cục bộ tương ứng.
+- Use a distributed cache like Redis so all instances read and evict shared entries.
+- Broadcast invalidation events over a message broker/pub-sub so every instance evicts its matching local entries.
 
-Redis giúp chia sẻ entry nhưng không tự giải quyết mọi vấn đề consistency. Cần cấu hình TTL, serialization, namespace tenant và chính sách xử lý khi cache unavailable. Pub/sub có thể mất thông báo khi consumer offline hoặc subscriber ngắt kết nối; cần TTL làm safety net và cơ chế phát lại nếu yêu cầu nhất quán cao.
+Redis shares entries across nodes yet does not solve every consistency issue on its own. Configure TTL, serialization, tenant namespaces, and fallback behavior when the cache is unreachable. Pub/sub can drop notifications when consumers are offline or disconnected; keep TTL as a safety net and add replay mechanisms when strong consistency is needed.
 
-## 13. Outbox để không mất invalidation event
+## 13. Outbox Pattern to Prevent Lost Invalidation Events
 
-Nếu một thay đổi graph phải làm cache ở nhiều instance được invalidation đáng tin cậy, chỉ publish application event trong bộ nhớ có thể chưa đủ. Ứng dụng có thể ghi một outbox node cùng transaction với thay đổi graph:
+When a graph change must reliably invalidate caches across multiple instances, publishing an in-memory application event alone may be insufficient. The application can write an outbox node in the same transaction as the graph update:
 
 ```cypher
 MATCH (p:Person {code: $personCode})
@@ -488,197 +488,197 @@ CREATE (:CacheInvalidationOutbox {
 });
 ```
 
-Một worker đọc outbox chưa publish, phát thông báo invalidation tới Redis Pub/Sub hoặc message broker, sau đó đánh dấu đã publish. Worker cần xử lý lặp an toàn bằng `eventId` vì có thể crash sau khi phát message nhưng trước khi đánh dấu hoàn tất.
+A worker polls unpublished outbox entries, publishes invalidation messages to Redis Pub/Sub or a message broker, and marks them published. Workers must handle duplicate deliveries safely using `eventId` in case a crash occurs after publishing but before marking complete.
 
-Outbox bảo đảm thay đổi graph và bản ghi yêu cầu invalidation được commit cùng nhau trong một Neo4j transaction. Việc giao message vẫn thường là at-least-once; consumer phải idempotent. Không nên xóa outbox ngay sau khi phát nếu chưa có chính sách retention và quan sát lỗi phù hợp.
+The outbox guarantees the graph change and invalidation record commit atomically in one Neo4j transaction. Delivery semantics remain at-least-once; consumers must be idempotent. Avoid deleting outbox entries immediately upon publish without a retention and failure-observability policy.
 
-## 14. Invalidation khi graph thay đổi ngoài SDN
+## 14. Invalidation When the Graph Changes Outside SDN
 
-Mutation có thể đến từ nhiều nguồn:
+Mutations can arrive from many sources:
 
 - Repository `save`, `saveAll`, `delete`.
-- `@Query` có `CREATE`, `SET`, `MERGE`, `DELETE`.
-- `Neo4jClient` chạy Cypher tùy chỉnh.
-- Neo4j Java Driver được gọi trực tiếp.
-- Script migration hoặc job đồng bộ dữ liệu.
-- Một service hoặc ứng dụng khác cùng truy cập database.
+- `@Query` with `CREATE`, `SET`, `MERGE`, `DELETE`.
+- `Neo4jClient` executing custom Cypher.
+- Direct Neo4j Java Driver calls.
+- Migration scripts or data synchronization jobs.
+- Other services or applications sharing the database.
 
-Cache annotation ở một service chỉ bao phủ những lời gọi đi qua service đó. `BeforeBindCallback`, `AfterConvertCallback` hoặc `@DomainEvents` cũng không phải database trigger cho mọi client. Nếu một script hoặc ứng dụng khác thay đổi graph, cache trong service không tự biết để evict.
+Cache annotations on a service only cover calls passing through that service. `BeforeBindCallback`, `AfterConvertCallback`, or `@DomainEvents` are not database triggers across external clients either. If a separate script or service modifies the graph, your service's cache will not know to evict automatically.
 
-Hãy thống nhất đường ghi trong kiến trúc:
+Align write paths in your architecture:
 
-1. Nếu mọi mutation đi qua một command service, đặt invalidation tại service đó.
-2. Nếu có custom Cypher, gọi cùng invalidation/event logic sau khi query thành công.
-3. Nếu có nhiều writer, dùng outbox/event contract chung hoặc cơ chế change-data notification phù hợp.
-4. Với migration làm thay đổi cách đọc dữ liệu, evict namespace/cache liên quan khi triển khai hoặc tăng projection version.
-5. Dùng TTL để giới hạn thời gian stale nếu một đường ghi không thể phát invalidation ngay lập tức.
+1. If all mutations flow through a command service, centralize invalidation there.
+2. For custom Cypher writes, invoke the same invalidation/event logic once the query succeeds.
+3. When multiple writers exist, share an outbox/event contract or appropriate change-data notification mechanism.
+4. For migrations changing read semantics, evict affected namespaces/caches on rollout or bump projection versions.
+5. Use TTL to bound staleness whenever a write path cannot emit invalidations immediately.
 
-## 15. Race condition giữa cache fill và invalidation
+## 15. Race Condition Between Cache Fill and Invalidation
 
-Một tình huống dễ bỏ sót:
+An easily overlooked scenario:
 
-1. Request A cache miss và bắt đầu đọc graph cũ.
-2. Request B cập nhật node, commit và evict cache key.
-3. Request A hoàn tất query cũ sau khi B evict, rồi ghi kết quả cũ vào cache.
-4. Các request sau tiếp tục nhận dữ liệu cũ cho tới TTL.
+1. Request A misses the cache and begins reading the old graph.
+2. Request B updates the node, commits, and evicts the cache key.
+3. Request A finishes its stale read after B evicted, then writes the old result into the cache.
+4. Subsequent requests keep receiving stale data until TTL expires.
 
-Đây là race giữa cache fill và invalidation. Transaction-aware eviction bảo đảm thứ tự sau commit, nhưng không tự ngăn một read cũ ghi lại cache sau eviction.
+This is a race between cache fill and invalidation. Transaction-aware eviction ensures eviction happens post-commit, but does not stop an in-flight older read from repopulating the cache afterward.
 
-Các cách giảm rủi ro:
+Ways to mitigate this risk:
 
-- Dùng TTL ngắn cho cache có nhiều ghi đồng thời.
-- Gắn version/generation vào key và tăng version khi graph thay đổi.
-- Cache DTO có version/timestamp và chỉ chấp nhận ghi nếu version vẫn hiện hành.
-- Dùng write lock hoặc cơ chế single-flight theo key khi tải cache miss tốn kém.
-- Với dữ liệu cần consistency mạnh, đọc trực tiếp Neo4j hoặc bỏ cache cho query đó.
+- Use short TTLs for caches facing frequent concurrent writes.
+- Include a version/generation in keys and increment it on graph changes.
+- Store version/timestamp metadata in cached DTOs and only write to cache if still current.
+- Use write locks or per-key single-flight loading when expensive misses occur.
+- For strongly consistent data, read Neo4j directly or bypass caching for that query.
 
-Không có một TTL chung phù hợp cho mọi loại kết quả. Hồ sơ ít thay đổi có thể cache lâu hơn; quyền truy cập, trạng thái đơn hàng hoặc kết quả phụ thuộc quan hệ thường cần TTL ngắn hoặc không cache.
+No single TTL suits all result types. Rarely changing profiles can be cached longer; permissions, order statuses, or relationship-sensitive outputs usually require short TTLs or no caching.
 
-## 16. Cache kết quả traversal và shortest path
+## 16. Caching Traversal and Shortest-Path Results
 
-Kết quả traversal phụ thuộc nhiều hơn một node. Ví dụ key:
+Traversal results depend on more than a single node. Example key:
 
 ```text
 tenant : sourceCode : relationshipType : direction : maxDepth : filters
 ```
 
-Khi một relationship `KNOWS` được thêm giữa hai node, kết quả neighborhood của cả hai endpoint và nhiều source node khác có thể thay đổi. Nếu query trả shortest path, một cạnh mới có thể làm thay đổi path giữa nhiều cặp source/target.
+When a `KNOWS` relationship is added between two nodes, neighborhood results for both endpoints and many other source nodes may change. For shortest-path queries, one new edge can alter paths across numerous source/target pairs.
 
-Có ba chiến lược:
+Three strategies exist:
 
-| Chiến lược | Ưu điểm | Hạn chế |
+| Strategy | Pros | Cons |
 |---|---|---|
-| Evict chính xác theo key | Ít cache miss | Phải biết đầy đủ query nào phụ thuộc vào node/edge vừa đổi |
-| Evict toàn cache/tenant | Dễ bảo đảm kết quả cũ không còn được đọc | Có thể tạo cache stampede và tải Neo4j tăng |
-| Generation/version namespace | Invalidation nhanh, không cần liệt kê key cũ | Cần quản lý version atomic và key cũ vẫn chiếm bộ nhớ tới TTL |
+| Exact key eviction | Fewer cache misses | Must accurately know every query depending on the modified node/edge |
+| Evict whole cache/tenant | Easy to prevent stale reads | Can trigger cache stampedes and spike Neo4j load |
+| Generation/version namespace | Fast invalidation without enumerating old keys | Requires atomic version management; old keys occupy memory until TTL |
 
-Với neighborhood hoặc shortest path có phạm vi rộng, generation theo tenant hoặc theo graph domain thường dễ vận hành hơn cố gắng tìm mọi key bị ảnh hưởng. Nếu graph có partition/domain độc lập, có thể tăng generation theo partition để giảm invalidation blast radius.
+For broad neighborhoods or shortest paths, tenant- or graph-domain-scoped generations are usually easier to operate than tracking every impacted key. If the graph has independent partitions/domains, increment generations per partition to shrink the invalidation blast radius.
 
-## 17. Cache stampede và đồng thời tải lại
+## 17. Cache Stampedes and Concurrent Reloads
 
-Khi một key hết hạn hoặc bị evict, nhiều request cùng lúc có thể cache miss và đồng thời chạy cùng truy vấn graph. Đây là cache stampede.
+When a key expires or is evicted, many concurrent requests can miss simultaneously and run the exact same graph query at once. This is a cache stampede.
 
-Giảm rủi ro bằng cách:
+Mitigate the risk by:
 
-- Giới hạn TTL và kích thước cache hợp lý.
-- Dùng cơ chế đồng bộ load theo key nếu cache provider hỗ trợ.
-- Dùng `@Cacheable(sync = true)` khi provider và cache implementation hỗ trợ semantics đồng bộ phù hợp.
-- Làm query miss đủ nhanh và giới hạn số request đồng thời.
-- Với dữ liệu phổ biến, refresh chủ động trước khi TTL hết hạn nếu cần.
+- Setting reasonable TTLs and cache sizes.
+- Enabling synchronized per-key loading if supported by the cache provider.
+- Using `@Cacheable(sync = true)` when the provider and implementation support proper synchronization semantics.
+- Keeping fallback queries fast and capping concurrent queries.
+- Proactively refreshing hot entries before TTL expiration when needed.
 
-`sync = true` là gợi ý đồng bộ cho cache provider; không mặc định nó là distributed lock trên mọi provider. Kiểm tra tài liệu provider cụ thể trước khi dùng để bảo vệ workload nhiều instance.
+`sync = true` is a synchronization hint to the cache provider; do not assume it acts as a distributed lock across every provider. Verify your provider's documentation before relying on it across multiple instances.
 
-## 18. Reactive service và caching
+## 18. Reactive Services and Caching
 
-Reactive repository trả về `Mono`/`Flux`; cần phân biệt cache một publisher trong Reactor với application cache dùng chung giữa request.
+Reactive repositories return `Mono`/`Flux`; distinguish caching a Reactor publisher from an application cache shared across requests.
 
-`Mono.cache()` lưu tín hiệu của một publisher instance để subscription sau có thể dùng lại kết quả. Nó không tự tạo một cache có key toàn cục, TTL theo tenant hoặc invalidation liên kết với graph. Không tạo một `Mono.cache()` ở field service rồi dùng cho mọi personCode, vì có thể trả cùng một kết quả cho nhiều request.
+`Mono.cache()` caches the signals of a single publisher instance so later subscribers reuse its outcome. It does not create a globally keyed cache, per-tenant TTL, or graph-coupled invalidation. Never store one `Mono.cache()` in a service field and share it across different `personCode` values, as callers could receive each other's results.
 
-Với reactive application, chọn một cache provider có hỗ trợ async/reactive phù hợp hoặc dùng một abstraction cache riêng trả về `Mono<T>`. Đưa toàn bộ cache lookup, database fallback và cache write vào Reactor chain; không gọi `.block()` trong WebFlux. Cache key vẫn phải bao gồm tenant, query parameters và projection như imperative application.
+In reactive applications, choose a cache provider with async/reactive support or build a dedicated cache abstraction returning `Mono<T>`. Keep cache lookups, database fallbacks, and cache writes inside the Reactor chain; never call `.block()` in WebFlux. Cache keys must still include tenant, query parameters, and projections just like imperative apps.
 
-Nếu dùng Spring Cache annotation với reactive return type, hãy kiểm tra phiên bản Spring Framework và semantics của provider. Hành vi hỗ trợ `Mono`/`Flux`, việc materialize `Flux` thành collection và cách lưu publisher đã thay đổi theo phiên bản; không giả định mọi cache provider đều xử lý stream theo cùng một cách. Với kết quả lớn, tránh gom toàn bộ `Flux` vào một cache entry nếu chưa giới hạn số phần tử.
+If using Spring Cache annotations with reactive return types, check your Spring Framework version and provider semantics. Support for `Mono`/`Flux`, materializing `Flux` into collections, and storing publishers has evolved across versions; do not assume every cache provider handles reactive streams identically. For large streams, avoid stuffing an entire `Flux` into one cache entry without bounding element counts.
 
-Reactive invalidation cũng cần xảy ra sau khi reactive transaction commit. Có thể dùng reactive transaction event phù hợp hoặc nối logic invalidation sau completion của transaction publisher, đồng thời bảo đảm không evict khi transaction rollback. Với cache phân tán, dùng cùng event/outbox strategy như imperative application.
+Reactive invalidation must likewise occur after reactive transaction commit. Hook into reactive transaction events or chain invalidation after the transaction publisher completes, ensuring no eviction runs upon rollback. For distributed caches, use the same event/outbox patterns as imperative applications.
 
-## 19. Chính sách TTL, size và dữ liệu null
+## 19. Policies for TTL, Sizing, and Null Values
 
-Cache cần có giới hạn vận hành:
+Caches need operational boundaries:
 
-| Thuộc tính | Câu hỏi cần trả lời |
+| Attribute | Question to Answer |
 |---|---|
-| TTL | Kết quả có thể cũ tối đa bao lâu? |
-| Maximum size | Cache được phép giữ bao nhiêu entry/byte? |
-| Serialization | DTO có tương thích schema giữa các phiên bản ứng dụng không? |
-| Null caching | Có cache kết quả không tồn tại không, và trong bao lâu? |
-| Eviction | Khi đầy bộ nhớ, entry nào bị loại? |
-| Tenant namespace | Có thể xóa hoặc giới hạn cache theo tenant không? |
-| Failure mode | Nếu Redis/Caffeine lỗi, request có fallback đọc Neo4j được không? |
+| TTL | What is the maximum tolerable staleness? |
+| Maximum size | How many entries/bytes may the cache retain? |
+| Serialization | Are DTO schemas compatible across rolling deployments? |
+| Null caching | Should "not found" results be cached, and for how long? |
+| Eviction | Which entries are dropped when memory fills up? |
+| Tenant namespace | Can caches be cleared or bounded per tenant? |
+| Failure mode | If Redis/Caffeine fails, can requests fall back cleanly to Neo4j? |
 
-Negative caching (cache kết quả không tìm thấy) có thể giảm query lặp lại cho ID không tồn tại, nhưng TTL nên ngắn. Nếu node được tạo sau đó, cache negative phải được evict hoặc hết hạn. Tránh cache exception tùy tiện; chỉ cache một kết quả “không tồn tại” có semantics rõ ràng.
+Negative caching (caching missing results) cuts repeated lookups for nonexistent IDs, though TTLs should stay short. If the node is later created, the negative cache entry must be evicted or expire. Avoid caching arbitrary exceptions; only cache well-defined "not found" outcomes.
 
-## 20. Quan sát hiệu quả cache
+## 20. Measuring Cache Effectiveness
 
-Đo hiệu quả bằng metric thay vì chỉ bật cache rồi suy đoán. Các chỉ số hữu ích:
+Measure effectiveness with metrics instead of enabling caching blindly. Useful metrics include:
 
-- Hit rate và miss rate theo cache name.
-- Số lần evict/expire và số entry hiện tại.
-- Thời gian query Neo4j khi cache miss.
-- Latency service p50/p95/p99 trước và sau khi cache.
-- Tỷ lệ lỗi cache provider và fallback.
-- Số lượng invalidation event pending hoặc thất bại.
-- Tuổi của dữ liệu cache nếu lưu timestamp/version.
+- Hit rate and miss rate per cache name.
+- Eviction/expiration counts and current entry counts.
+- Neo4j query duration on cache misses.
+- Service p50/p95/p99 latency before and after caching.
+- Cache provider error and fallback rates.
+- Pending or failed invalidation event counts.
+- Age of cached items if storing timestamps/versions.
 
-Hit rate cao không luôn có nghĩa cache đúng. Một cache key thiếu tenant hoặc thiếu filter có thể hit rất tốt nhưng trả nhầm dữ liệu. Kết hợp metric với kiểm thử tenant isolation và freshness.
+A high hit rate does not automatically mean the cache is correct. A key missing tenant or filter dimensions can achieve great hit rates while serving wrong data. Pair metrics with tenant isolation and freshness tests.
 
-## 21. Kiểm thử cache và invalidation
+## 21. Testing Caching and Invalidation
 
-Một bộ kiểm thử nên bao phủ:
+A test suite should cover:
 
-| Tình huống | Thao tác | Kỳ vọng |
+| Scenario | Action | Expected Outcome |
 |---|---|---|
-| Cache miss | Gọi service lần đầu | Query repository chạy, kết quả được cache |
-| Cache hit | Gọi lại cùng key | Không chạy lại query |
-| Key khác | Gọi với personCode khác | Không dùng nhầm entry |
-| Tenant khác | Cùng personCode nhưng tenant khác | Hai tenant nhận dữ liệu riêng |
-| Mutation thành công | Update node rồi gọi query | Entry cũ bị evict và kết quả mới được đọc |
-| Transaction rollback | Update rồi ném exception | Cache không chứa giá trị chưa commit; deferred eviction không chạy nếu dùng transaction-aware cache |
-| Relationship mutation | Thêm/xóa edge | Neighborhood/path cache liên quan bị invalidation |
-| Custom Cypher | Ghi bằng `@Query`/`Neo4jClient` | Invalidation vẫn được gọi qua command/event path |
-| External writer | Thay đổi graph ngoài service hiện tại | Event/outbox hoặc TTL làm cache được làm mới |
-| Multi-instance | Update tại instance A, đọc tại B | Cache shared hoặc invalidation event làm B không dùng entry cũ quá chính sách |
-| Race cache fill | Read cũ chạy đồng thời với update | Version/generation hoặc chính sách freshness ngăn stale value tồn tại lâu |
+| Cache miss | First service call | Repository query runs; result is cached |
+| Cache hit | Repeat call with same key | Query does not re-run |
+| Different key | Call with another personCode | Separate cache entry used |
+| Different tenant | Same personCode, different tenant | Each tenant receives its own data |
+| Successful mutation | Update node, then query | Old entry evicted; fresh result loaded |
+| Transaction rollback | Update, then throw exception | Cache holds no uncommitted value; deferred eviction skipped with transaction-aware cache |
+| Relationship mutation | Add/delete edge | Related neighborhood/path caches invalidated |
+| Custom Cypher | Write via `@Query`/`Neo4jClient` | Invalidation still fires via command/event path |
+| External writer | Modify graph outside current service | Event/outbox or TTL refreshes cache |
+| Multi-instance | Update on instance A, read on B | Shared cache or invalidation event prevents serving stale entry beyond policy |
+| Cache-fill race | Concurrent stale read alongside update | Versioning/generation or freshness policy prevents lingering stale values |
 
-Có thể dùng `@Cacheable` cùng `CacheManager` giả lập trong unit test để kiểm tra interceptor. Với transaction semantics và Neo4j, cần integration test có database thật hoặc test container để xác minh commit/rollback và dữ liệu graph sau mutation.
+You can pair `@Cacheable` with a mock/in-memory `CacheManager` in unit tests to verify interceptor wiring. To verify transaction semantics and Neo4j state, write integration tests against a real database or test container checking commits, rollbacks, and post-mutation graph data.
 
-## 22. Lỗi thường gặp
+## 22. Common Mistakes
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Fix |
 |---|---|---|
-| Cache trả dữ liệu của tenant khác | Key không chứa tenant/database identity | Thêm tenant namespace và kiểm thử isolation |
-| Update Neo4j nhưng cache vẫn cũ | Mutation đi qua `@Query`, Driver hoặc service không evict | Chuẩn hóa command path và phát invalidation event |
-| Cache chứa dữ liệu chưa commit | Put cache trước khi transaction Neo4j commit | Dùng transaction-aware cache hoặc event `AFTER_COMMIT` |
-| Rollback nhưng cache vẫn bị evict | Eviction chạy trước khi transaction kết thúc hoặc transaction/cache advice không phối hợp | Dùng transaction-aware cache hoặc listener sau commit |
-| Neighborhood vẫn cũ sau khi thêm relationship | Chỉ evict cache của node được cập nhật, bỏ qua endpoint và traversal phụ thuộc | Evict theo tenant/graph domain hoặc generation |
-| Redis cập nhật nhưng instance khác vẫn stale | Cache cục bộ của instance không nhận invalidation | Dùng distributed cache hoặc pub/sub invalidation |
-| Cache stampede khi key hết hạn | Nhiều request cùng load lại một key | Single-flight/provider sync, TTL jitter hoặc refresh chủ động |
-| `@Cacheable` không chạy | Self-invocation hoặc bean không qua proxy | Gọi qua Spring bean proxy và kiểm tra `@EnableCaching` |
-| Cache tăng bộ nhớ không giới hạn | Không đặt TTL hoặc maximum size | Cấu hình expiration và capacity |
-| `Mono.cache()` trả sai dữ liệu | Dùng chung publisher instance cho nhiều tham số | Cache theo key trong cache provider phù hợp |
-| Evict toàn bộ cache làm tăng tải đột biến | `allEntries = true` trên cache lớn | Evict theo key/tenant hoặc generation namespace |
+| Cache serves another tenant's data | Key omits tenant/database identity | Add tenant namespace and test isolation |
+| Neo4j updated but cache stays stale | Mutation ran via `@Query`, Driver, or a service skipping eviction | Standardize command paths and emit invalidation events |
+| Cache holds uncommitted data | Cache populated before Neo4j transaction committed | Use transaction-aware cache or `AFTER_COMMIT` events |
+| Cache evicted despite rollback | Eviction ran before transaction ended or advice ordering mismatched | Use transaction-aware cache or post-commit listeners |
+| Neighborhood stays stale after adding relationship | Only modified node's key evicted, ignoring endpoints and dependent traversals | Evict by tenant/graph domain or generation |
+| Redis updated but other instances remain stale | Local per-instance caches missed invalidation | Use distributed cache or pub/sub invalidation |
+| Cache stampede on key expiration | Many requests reload the same key concurrently | Use single-flight/provider sync, TTL jitter, or proactive refresh |
+| `@Cacheable` never triggers | Self-invocation or unproxied bean call | Invoke through Spring bean proxy and verify `@EnableCaching` |
+| Unbounded cache memory growth | Missing TTL or maximum size | Configure expiration and capacity limits |
+| `Mono.cache()` returns wrong data | Same publisher instance reused across distinct parameters | Key properly in an appropriate cache provider |
+| Clearing whole cache causes load spike | `allEntries = true` on a large cache | Evict per key/tenant or via generation namespaces |
 
-## 23. Quy trình triển khai application cache cho graph
+## 23. Workflow for Implementing Application Caching on a Graph
 
-1. Chọn read model có chi phí tính toán đáng kể và được đọc lặp lại.
-2. Dùng DTO/projection bất biến thay vì cache domain entity graph không đầy đủ.
-3. Thiết kế cache key chứa tenant/database, query parameters, filter và projection.
-4. Chọn provider, TTL, maximum size, serialization và chính sách null.
-5. Dùng `@Cacheable` cho query path và đo hit/miss.
-6. Liệt kê node/relationship/property mà từng cache entry phụ thuộc.
-7. Gắn invalidation với mọi đường ghi: repository, `@Query`, `Neo4jClient`, Driver và job bên ngoài.
-8. Trì hoãn cache put/evict tới sau commit bằng transaction-aware cache hoặc `AFTER_COMMIT` event.
-9. Với nhiều instance hoặc external writer, dùng distributed cache, pub/sub hoặc transactional outbox.
-10. Xử lý race cache fill, stampede và generation version khi query phụ thuộc nhiều cạnh.
-11. Kiểm thử commit, rollback, relationship mutation, tenant isolation và multi-instance invalidation.
-12. Theo dõi freshness cùng hit rate; bỏ cache nếu chi phí invalidation lớn hơn lợi ích.
+1. Pick read models that are expensive to compute and read repeatedly.
+2. Use immutable DTOs/projections instead of caching partial entity graphs.
+3. Design cache keys capturing tenant/database, query parameters, filters, and projections.
+4. Configure provider, TTL, maximum size, serialization, and null policy.
+5. Apply `@Cacheable` on query paths and measure hit/miss rates.
+6. Inventory every node, relationship, and property each cache entry depends on.
+7. Wire invalidation into every write path: repositories, `@Query`, `Neo4jClient`, Driver, and external jobs.
+8. Defer cache puts/evicts until after commit using transaction-aware caches or `AFTER_COMMIT` events.
+9. For multi-instance apps or external writers, use distributed caches, pub/sub, or a transactional outbox.
+10. Handle fill races, stampedes, and generation versioning for multi-edge queries.
+11. Test commits, rollbacks, relationship mutations, tenant isolation, and multi-instance invalidation.
+12. Monitor freshness alongside hit rates; drop caching if invalidation cost outweighs its benefit.
 
-## 24. Tự kiểm tra
+## 24. Self-Check
 
-1. Application result cache khác Neo4j page cache và query cache như thế nào?
-2. Vì sao DTO projection thường phù hợp hơn entity graph để lưu cache?
-3. `@Cacheable`, `@CachePut` và `@CacheEvict` có semantics khác nhau ra sao?
-4. Vì sao cache key cần chứa tenant/database identity?
-5. Một relationship mới có thể ảnh hưởng những loại cache kết quả nào?
-6. Vì sao `@CacheEvict` sau method invocation chưa chắc là sau database commit?
-7. `TransactionAwareCacheManagerProxy` trì hoãn những thao tác cache nào và có giới hạn gì?
-8. Khi nào nên dùng `@TransactionalEventListener(AFTER_COMMIT)`?
-9. Vì sao application event trong một JVM không đủ cho nhiều application instance?
-10. Transactional outbox giúp bảo đảm điều gì khi phát invalidation event?
-11. Generation key giúp giảm chi phí invalidation graph traversal như thế nào?
-12. Cache stampede và race giữa cache fill với invalidation khác nhau ở điểm nào?
-13. Vì sao `Mono.cache()` không thay thế distributed application cache theo key?
-14. Cần kiểm thử những tình huống nào để chứng minh cache không làm rò dữ liệu tenant?
+1. How does an application result cache differ from Neo4j's page cache and query cache?
+2. Why are DTO projections usually better suited for caching than entity graphs?
+3. How do `@Cacheable`, `@CachePut`, and `@CacheEvict` differ in semantics?
+4. Why must cache keys include tenant/database identity?
+5. Which kinds of cached results can a single new relationship invalidate?
+6. Why is `@CacheEvict` after method invocation not necessarily after database commit?
+7. Which cache operations does `TransactionAwareCacheManagerProxy` defer, and what are its limits?
+8. When should you use `@TransactionalEventListener(AFTER_COMMIT)`?
+9. Why are single-JVM application events insufficient for multi-instance deployments?
+10. What does a transactional outbox guarantee when emitting invalidation events?
+11. How do generation keys reduce invalidation overhead for graph traversals?
+12. How does a cache stampede differ from a cache-fill/invalidation race?
+13. Why is `Mono.cache()` not a substitute for a keyed distributed application cache?
+14. Which test cases prove a cache does not leak tenant data?
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Framework — Cache Abstraction](https://docs.spring.io/spring-framework/reference/integration/cache.html)
 - [Spring Framework — Declarative Cache Annotations](https://docs.spring.io/spring-framework/reference/integration/cache/annotations.html)

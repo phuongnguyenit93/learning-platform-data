@@ -1,78 +1,78 @@
-# Kiểm tra header bảo vệ theo chính sách đã cấu hình
+# Verifying Security Headers Against the Configured Policy
 
-> **Chương:** CORS và header bảo vệ  
-> **Module:** SPRING_SECURITY_TESTING — kiểm chứng xác thực, phân quyền và bảo vệ HTTP thực tế bằng `spring-security-test` trên ứng dụng Servlet và Reactive.
+> **Chapter:** CORS and Security Headers  
+> **Module:** SPRING_SECURITY_TESTING — verifying authentication, authorization, and real HTTP protection using `spring-security-test` on Servlet and Reactive applications.
 
-## 1. Vì sao cần kiểm thử security response headers?
+## 1. Why Must We Test Security Response Headers?
 
-Một ứng dụng Spring Security có thể xác thực và phân quyền đúng nhưng vẫn trả response thiếu các header bảo vệ cần thiết. Nếu response HTML không có Content Security Policy (CSP) phù hợp, bề mặt rủi ro từ nội dung script không tin cậy tăng lên. Nếu trang quản trị có thể bị website khác nhúng trong frame, người dùng có thể đối mặt với clickjacking. Nếu response nhạy cảm bị cache sai, dữ liệu cá nhân có thể còn lại trong bộ nhớ đệm dùng chung.
+A Spring Security application can authenticate and authorize properly yet still return responses missing essential protective headers. If an HTML response lacks an appropriate Content Security Policy (CSP), the attack surface from untrusted scripts increases. If an admin page can be embedded in a frame by another website, users may face clickjacking. If sensitive responses are cached improperly, personal data can remain in shared caches.
 
-Spring Security cung cấp cơ chế ghi security headers vào response. Một số header cơ bản được bật mặc định; các chính sách cụ thể như CSP, Referrer-Policy hoặc Permissions-Policy thường cần cấu hình theo ứng dụng. Việc cấu hình writer chưa đủ: cần kiểm tra response thực tế qua filter chain, trên cả response thành công và response lỗi.
+Spring Security provides mechanisms to write security headers to responses. Some basic headers are enabled by default; specific policies such as CSP, Referrer-Policy, or Permissions-Policy usually require application-level configuration. Configuring the writers is not enough: you must verify actual responses through the filter chain, on both success and error responses.
 
-Trong module **SPRING_SECURITY_TESTING**, bài học này hướng dẫn kiểm chứng các header bảo vệ bằng **MockMvc** cho Servlet và **WebTestClient** cho Reactive, đồng thời phân biệt kiểm tra phía server với việc browser thực thi chính sách.
+In the **SPRING_SECURITY_TESTING** module, this lesson guides you through verifying security headers using **MockMvc** for Servlet and **WebTestClient** for Reactive, while distinguishing server-side verification from browser policy enforcement.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện các security response headers thường dùng và mục đích của chúng.
-- Phân biệt header Spring Security bật mặc định với header cần cấu hình.
-- Viết assertion cho giá trị header và directive của CSP.
-- Kiểm tra HSTS đúng điều kiện HTTPS và header trên response 401/403.
-- Phát hiện header bị thiếu, bị ghi đè hoặc khác nhau giữa các SecurityFilterChain.
+- Identify common security response headers and their purposes.
+- Distinguish headers enabled by default in Spring Security from headers requiring configuration.
+- Write assertions for header values and CSP directives.
+- Verify HSTS under proper HTTPS conditions and headers on 401/403 responses.
+- Detect missing, overwritten, or inconsistent headers across SecurityFilterChains.
 
-## 2. Các header bảo vệ thường gặp
+## 2. Common Security Headers
 
-| Header | Mục đích | Nội dung cần kiểm tra |
+| Header | Purpose | What to verify |
 | --- | --- | --- |
-| `X-Content-Type-Options` | Ngăn browser MIME sniffing trong các trường hợp không phù hợp | `nosniff` |
-| `X-Frame-Options` | Hạn chế trang bị nhúng trong frame/iframe | `DENY` hoặc `SAMEORIGIN` theo policy |
-| `Content-Security-Policy` | Giới hạn nguồn tải script, style, ảnh, frame và tài nguyên | `default-src`, `script-src`, `object-src`, `frame-ancestors` |
-| `Strict-Transport-Security` | Yêu cầu browser dùng HTTPS cho các lần truy cập tiếp theo | `max-age`, `includeSubDomains`, `preload` nếu được dùng |
-| `Referrer-Policy` | Kiểm soát thông tin URL được gửi qua Referer | Ví dụ `strict-origin-when-cross-origin` |
-| `Permissions-Policy` | Hạn chế browser feature như camera, microphone, geolocation | Danh sách feature được bật/tắt |
-| `Cache-Control` | Kiểm soát cache response, nhất là dữ liệu riêng tư | `no-store` hoặc policy cache phù hợp |
-| `Cross-Origin-Opener-Policy` | Cô lập browsing context trong một số tình huống cross-origin | Ví dụ `same-origin` nếu tương thích |
-| `Cross-Origin-Resource-Policy` | Kiểm soát việc tài nguyên được tải từ site/origin khác | `same-origin`, `same-site` hoặc `cross-origin` |
+| `X-Content-Type-Options` | Prevents browser MIME sniffing in inappropriate cases | `nosniff` |
+| `X-Frame-Options` | Restricts embedding the page in a frame/iframe | `DENY` or `SAMEORIGIN` per policy |
+| `Content-Security-Policy` | Restricts sources for scripts, styles, images, frames, and resources | `default-src`, `script-src`, `object-src`, `frame-ancestors` |
+| `Strict-Transport-Security` | Instructs the browser to use HTTPS for subsequent visits | `max-age`, `includeSubDomains`, `preload` if used |
+| `Referrer-Policy` | Controls URL information sent via Referer | e.g., `strict-origin-when-cross-origin` |
+| `Permissions-Policy` | Restricts browser features like camera, microphone, geolocation | List of enabled/disabled features |
+| `Cache-Control` | Controls response caching, especially for private data | `no-store` or appropriate cache policy |
+| `Cross-Origin-Opener-Policy` | Isolates the browsing context in certain cross-origin situations | e.g., `same-origin` if compatible |
+| `Cross-Origin-Resource-Policy` | Controls loading of resources from other sites/origins | `same-origin`, `same-site`, or `cross-origin` |
 
-Không phải mọi header đều phù hợp với mọi ứng dụng. `Cross-Origin-Opener-Policy: same-origin` có thể ảnh hưởng OAuth popup hoặc cửa sổ thanh toán; `Cross-Origin-Resource-Policy: same-origin` có thể chặn việc nhúng ảnh từ site khác. Chỉ bật khi đã hiểu luồng tích hợp và kiểm tra trên browser.
+Not every header suits every application. `Cross-Origin-Opener-Policy: same-origin` can break OAuth popups or payment windows; `Cross-Origin-Resource-Policy: same-origin` can block embedding images from another site. Enable them only after understanding integration flows and testing in a browser.
 
-## 3. Header mặc định và header cần cấu hình
+## 3. Default Headers vs. Configured Headers
 
-Spring Security thêm một số security headers mặc định khi sử dụng cấu hình headers mặc định. Các header thường gặp gồm:
+Spring Security adds several default security headers when using the default headers configuration. Common defaults include:
 
-- `Cache-Control` với policy không cache nội dung nhạy cảm.
+- `Cache-Control` with a policy that avoids caching sensitive content.
 - `X-Content-Type-Options: nosniff`.
-- `X-Frame-Options` theo chế độ mặc định của Spring Security.
-- `Strict-Transport-Security` khi request được xem là HTTPS/secure.
-- `X-XSS-Protection` ở các phiên bản có writer tương ứng; đây là cơ chế cũ, không thay thế CSP.
+- `X-Frame-Options` per Spring Security's default mode.
+- `Strict-Transport-Security` when the request is considered HTTPS/secure.
+- `X-XSS-Protection` in versions that include its writer; this is a legacy mechanism and does not replace CSP.
 
-Các header như **Content-Security-Policy**, **Referrer-Policy** hoặc **Permissions-Policy** cần được cấu hình theo policy ứng dụng. Không nên mặc định rằng chỉ bật Spring Security là đã có CSP phù hợp.
+Headers such as **Content-Security-Policy**, **Referrer-Policy**, or **Permissions-Policy** must be configured per application policy. Do not assume that merely enabling Spring Security gives you a proper CSP.
 
-Spring Security cho phép cấu hình qua DSL `HttpSecurity.headers(...)` trong Servlet và `ServerHttpSecurity.headers(...)` trong Reactive. Có thể giữ các header mặc định rồi bổ sung chính sách cần thiết, hoặc vô hiệu hóa một writer cụ thể khi có lý do rõ ràng. Tránh tắt toàn bộ headers chỉ để xử lý một header đơn lẻ.
+Spring Security allows configuration through the `HttpSecurity.headers(...)` DSL in Servlet and `ServerHttpSecurity.headers(...)` in Reactive. You can keep the defaults and add required policies, or disable a specific writer when there is a clear reason. Avoid disabling all headers just to work around a single header.
 
-### 3.1. Policy mẫu
+### 3.1. Sample policy
 
-Giả sử ứng dụng có trang quản trị và API:
+Suppose an application has an admin portal and an API:
 
-- Không cho trang khác nhúng ứng dụng: `X-Frame-Options: DENY` và CSP `frame-ancestors 'none'`.
-- Chặn MIME sniffing: `X-Content-Type-Options: nosniff`.
-- Chỉ tải tài nguyên từ origin của ứng dụng theo CSP cơ bản.
-- Chỉ cho phép form submit về cùng origin.
-- Không cho plugin/object nhúng: `object-src 'none'`.
-- Dùng `Referrer-Policy: strict-origin-when-cross-origin`.
-- Dùng HSTS trên HTTPS với `max-age=31536000`; chỉ bật `includeSubDomains` khi mọi subdomain liên quan đã sẵn sàng HTTPS.
-- Tắt camera, microphone và geolocation nếu ứng dụng không cần.
+- Disallow other sites from embedding the application: `X-Frame-Options: DENY` and CSP `frame-ancestors 'none'`.
+- Block MIME sniffing: `X-Content-Type-Options: nosniff`.
+- Load resources only from the application's origin as a baseline CSP.
+- Allow form submissions only to the same origin.
+- Disallow embedded plugins/objects: `object-src 'none'`.
+- Use `Referrer-Policy: strict-origin-when-cross-origin`.
+- Use HSTS over HTTPS with `max-age=31536000`; only enable `includeSubDomains` when every relevant subdomain is ready for HTTPS.
+- Disable camera, microphone, and geolocation if the application does not need them.
 
-CSP mẫu:
+Sample CSP:
 
 ~~~http
 Content-Security-Policy: default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'
 ~~~
 
-Đây là policy khởi đầu để minh họa, không phải policy hoàn chỉnh cho mọi SPA. Ứng dụng có thể cần nguồn script/style, API, font, ảnh hoặc nonce/hash cụ thể. Hãy thiết kế CSP theo tài nguyên thực tế và kiểm tra browser Console trước khi áp dụng enforcement trên production.
+This is an illustrative starter policy, not a complete policy for every SPA. Applications may need specific script/style, API, font, or image sources, or nonces/hashes. Design CSP around actual resources and inspect the browser Console before enforcing in production.
 
-## 4. Cấu hình security headers trong Servlet
+## 4. Configuring Security Headers in Servlet
 
-Ví dụ dùng Spring Security DSL để giữ header mặc định và bổ sung CSP, Referrer-Policy, frame policy, HSTS cùng Permissions-Policy:
+Example using Spring Security's DSL to retain default headers and add CSP, Referrer-Policy, frame policy, HSTS, and Permissions-Policy:
 
 ~~~java
 import static org.springframework.security.config.Customizer.withDefaults;
@@ -117,22 +117,22 @@ class ServletSecurityConfig {
 }
 ~~~
 
-Các điểm cần lưu ý:
+Key points to note:
 
-1. `contentTypeOptions` ghi `X-Content-Type-Options: nosniff`.
-2. `frameOptions(frame -> frame.deny())` yêu cầu browser không nhúng trang trong frame.
-3. `contentSecurityPolicy` cấu hình CSP enforcement; browser mới là thành phần thực thi directive.
-4. `referrerPolicy` giới hạn thông tin referrer.
-5. HSTS chỉ được ghi trên request secure/HTTPS theo cơ chế của writer; test bằng HTTP thường sẽ không thấy header này.
-6. `StaticHeadersWriter` bổ sung Permissions-Policy theo giá trị tĩnh. Nếu policy khác theo endpoint, cần thiết kế writer/filter phù hợp.
+1. `contentTypeOptions` writes `X-Content-Type-Options: nosniff`.
+2. `frameOptions(frame -> frame.deny())` tells browsers not to embed the page in a frame.
+3. `contentSecurityPolicy` configures CSP enforcement; the browser is what enforces the directives.
+4. `referrerPolicy` restricts referrer information.
+5. HSTS is written only on secure/HTTPS requests per the writer's mechanism; plain HTTP tests will not see this header.
+6. `StaticHeadersWriter` adds Permissions-Policy with a static value. If the policy varies by endpoint, design an appropriate writer/filter.
 
-HSTS `includeSubDomains` được đặt false trong ví dụ. Chỉ bật true khi mọi subdomain trong phạm vi domain đều hỗ trợ HTTPS ổn định. `preload` cũng là quyết định triển khai riêng, không nên bật chỉ để làm test pass.
+HSTS `includeSubDomains` is set to false in the example. Only set it to true when every subdomain within the domain's scope reliably supports HTTPS. `preload` is also a separate deployment decision—never enable it just to make a test pass.
 
-## 5. Kiểm thử Servlet với MockMvc
+## 5. Testing Servlet with MockMvc
 
-### 5.1. Kiểm tra header trên response thành công
+### 5.1. Checking headers on success responses
 
-Dùng `@SpringBootTest` và `@AutoConfigureMockMvc` để request đi qua filter chain thực của ứng dụng:
+Use `@SpringBootTest` and `@AutoConfigureMockMvc` so requests traverse the application's real filter chain:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -174,11 +174,11 @@ class SecurityHeadersTests {
 }
 ~~~
 
-Test giả định endpoint `/public` tồn tại và trả thành công. Khi áp dụng vào dự án, thay bằng endpoint công khai đang có. Assertion cần phản ánh policy đã thống nhất của ứng dụng, không sao chép nguyên giá trị mẫu nếu ứng dụng cần CSP khác.
+The test assumes a `/public` endpoint exists and returns success. When applying this to a real project, replace it with an existing public endpoint. Assertions must reflect the application's agreed policy rather than copying sample values verbatim if the application needs a different CSP.
 
-### 5.2. HSTS phải được kiểm tra với request HTTPS
+### 5.2. HSTS must be tested with an HTTPS request
 
-HSTS chỉ có ý nghĩa khi server nhận request secure. Với MockMvc, có thể đánh dấu request là secure:
+HSTS only applies when the server receives a secure request. With MockMvc, you can mark a request as secure:
 
 ~~~java
 @Test
@@ -191,11 +191,11 @@ void hstsDuocGhiChoSecureRequest() throws Exception {
 }
 ~~~
 
-Một test HTTP thường không nên đòi HSTS. Trong production có TLS termination ở reverse proxy, cần xác minh ứng dụng nhận diện request gốc là HTTPS qua cấu hình forwarded headers đáng tin cậy; đồng thời kiểm tra response cuối cùng qua proxy.
+A plain HTTP test should not demand HSTS. In production with TLS termination at a reverse proxy, verify the application recognizes the original request as HTTPS through trustworthy forwarded-headers configuration, and also verify the final response through the proxy.
 
-### 5.3. Header phải xuất hiện trên response lỗi phù hợp
+### 5.3. Headers must appear on appropriate error responses
 
-Security headers hữu ích cả trên response 401/403. Ví dụ endpoint yêu cầu đăng nhập:
+Security headers matter on 401/403 responses as well. Example for an endpoint requiring login:
 
 ~~~java
 @Test
@@ -209,9 +209,9 @@ void unauthorizedResponseVanCoSecurityHeaders() throws Exception {
 }
 ~~~
 
-Kỳ vọng `401` giả định ứng dụng dùng entry point trả 401 (ví dụ HTTP Basic). Nếu dùng form login, có thể nhận redirect 302. Hãy giữ assertion về security headers trên response thực tế và chọn status phù hợp với cơ chế xác thực.
+The `401` expectation assumes the application uses an entry point returning 401 (such as HTTP Basic). With form login, you may receive a 302 redirect. Keep the security header assertions on the actual response and choose the status matching your authentication mechanism.
 
-### 5.4. Kiểm tra CSP theo directive
+### 5.4. Checking CSP per directive
 
 ~~~java
 @Test
@@ -230,11 +230,11 @@ void cspCoCacDirectiveBatBuoc() throws Exception {
 }
 ~~~
 
-Có thể kiểm tra directive theo từng assertion để test failure nói rõ policy nào bị thiếu. Nếu CSP được tạo động theo nonce, không so sánh toàn bộ chuỗi header với literal cố định; kiểm tra phần directive tĩnh và định dạng nonce riêng.
+You can check directives with separate assertions so a test failure clearly states which policy directive is missing. If CSP is generated dynamically with a nonce, do not compare the entire header string to a fixed literal; assert the static directives and the nonce format separately.
 
-## 6. Cấu hình và kiểm thử Reactive
+## 6. Reactive Configuration and Testing
 
-Với WebFlux, Spring Security cấu hình security headers thông qua `ServerHttpSecurity.headers(...)`. Ví dụ cho các header cốt lõi:
+With WebFlux, Spring Security configures security headers via `ServerHttpSecurity.headers(...)`. Example for the core headers:
 
 ~~~java
 import java.time.Duration;
@@ -274,9 +274,9 @@ class ReactiveSecurityConfig {
 }
 ~~~
 
-API cấu hình header có thể khác nhẹ giữa các phiên bản Spring Security. Hãy dùng phiên bản Spring Security của dự án làm chuẩn khi áp dụng. Nếu phiên bản không có writer hoặc method cụ thể, bổ sung header qua cơ chế `ServerHttpHeadersWriter` tương ứng và vẫn kiểm thử response cuối cùng.
+The header configuration API can differ slightly across Spring Security versions. Use your project's Spring Security version as the reference when applying this. If a version lacks a specific writer or method, add the header via the corresponding `ServerHttpHeadersWriter` mechanism and still test the final response.
 
-Kiểm thử bằng WebTestClient:
+Testing with WebTestClient:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -319,111 +319,111 @@ class ReactiveSecurityHeadersTests {
 }
 ~~~
 
-Test HSTS cần chạy trên request/server được xem là HTTPS. Nếu WebTestClient bind trực tiếp vào application context không tạo secure request, không dùng assertion HSTS như trên một cách máy móc. Dùng test server HTTPS hoặc cấu hình request secure phù hợp với phiên bản framework; sau đó xác minh response qua TLS endpoint.
+HSTS tests must run against a request/server considered HTTPS. If WebTestClient bound directly to an application context does not construct a secure request, do not blindly force the HSTS assertion above. Use an HTTPS test server or configure a secure request appropriately for your framework version; then verify the response over a TLS endpoint.
 
-## 7. Kiểm tra header theo loại response và endpoint
+## 7. Checking Headers by Response Type and Endpoint
 
-Không chỉ kiểm tra một endpoint duy nhất. Header có thể khác theo route, filter chain hoặc response được tạo bởi thành phần khác.
+Do not test only a single endpoint. Headers can differ by route, filter chain, or responses produced by other components.
 
-| Nhóm response | Header cần kiểm tra | Lưu ý |
+| Response group | Headers to check | Notes |
 | --- | --- | --- |
-| Trang công khai | nosniff, frame, CSP, Referrer-Policy | Baseline của ứng dụng |
-| API JSON | nosniff, cache policy phù hợp | CSP thường có ý nghĩa hơn với HTML |
-| Trang quản trị | CSP chặt, frame deny, no-store nếu có dữ liệu nhạy cảm | Xác nhận cả 401/403 |
-| Response HTTPS | HSTS | Không đòi header trên HTTP không secure |
-| Tài nguyên tĩnh | nosniff, cache policy, CSP phù hợp | Asset versioned có thể có cache riêng |
-| Download file | nosniff, Content-Disposition, cache policy | Không chỉ dựa vào CSP |
-| Response lỗi | Security headers baseline | Exception handler/custom response có thể đi đường khác |
+| Public pages | nosniff, frame, CSP, Referrer-Policy | Application baseline |
+| JSON APIs | nosniff, appropriate cache policy | CSP is generally more meaningful for HTML |
+| Admin pages | Strict CSP, frame deny, no-store if sensitive data | Verify 401/403 as well |
+| HTTPS responses | HSTS | Do not demand on non-secure HTTP |
+| Static resources | nosniff, cache policy, appropriate CSP | Versioned assets may have separate caching |
+| File downloads | nosniff, Content-Disposition, cache policy | Do not rely solely on CSP |
+| Error responses | Baseline security headers | Exception handlers/custom responses may take a different path |
 
-Security headers thường được ghi bởi filter nên có thể xuất hiện cả khi controller không được gọi. Tuy nhiên, response do reverse proxy, CDN, servlet container hoặc error handler ngoài Spring tạo ra có thể không đi qua cùng filter chain. Cần test các đường response quan trọng.
+Security headers are typically written by filters, so they can appear even when a controller is not invoked. However, responses generated by a reverse proxy, CDN, servlet container, or error handler outside Spring may not pass through the same filter chain. Test all important response paths.
 
-## 8. Những điểm cần cẩn trọng khi kiểm thử
+## 8. Things to Be Careful About When Testing
 
-### 8.1. CSP là policy có ngữ nghĩa, không phải chuỗi tùy ý
+### 8.1. CSP is a semantic policy, not an arbitrary string
 
-Test kiểm tra header CSP có chứa `default-src 'self'` chỉ chứng minh directive đó có trong response. Nó không chứng minh toàn bộ policy không có directive mâu thuẫn hoặc nguồn nguy hiểm khác. Cần rà soát:
+A test checking that the CSP header contains `default-src 'self'` only proves that directive is present in the response. It does not prove the overall policy lacks conflicting directives or dangerous sources. Review:
 
-- `script-src`: nguồn JavaScript; cân nhắc nonce/hash thay cho `unsafe-inline`.
-- `style-src`: nguồn CSS; một số framework có inline style.
-- `img-src`: nguồn ảnh, có thể cần `data:` hoặc CDN.
-- `connect-src`: API, WebSocket hoặc telemetry.
-- `object-src 'none'`: vô hiệu hóa plugin/object.
-- `frame-ancestors`: kiểm soát ai được nhúng trang.
-- `base-uri` và `form-action`: hạn chế base URL và đích form.
+- `script-src`: JavaScript sources; consider nonces/hashes instead of `unsafe-inline`.
+- `style-src`: CSS sources; some frameworks involve inline styles.
+- `img-src`: image sources, which may need `data:` or a CDN.
+- `connect-src`: APIs, WebSockets, or telemetry.
+- `object-src 'none'`: disables plugins/objects.
+- `frame-ancestors`: controls who can embed the page.
+- `base-uri` and `form-action`: restrict base URLs and form targets.
 
-CSP có thể triển khai trước ở chế độ `Content-Security-Policy-Report-Only` để thu thập vi phạm trước khi bật enforcement. Test cần phân biệt header report-only và header enforcement; một header không thay thế header kia.
+CSP can first be rolled out in `Content-Security-Policy-Report-Only` mode to collect violations before enabling enforcement. Tests must distinguish the report-only header from the enforcement header; one does not substitute for the other.
 
-### 8.2. HSTS chỉ có tác dụng khi browser nhận qua HTTPS
+### 8.2. HSTS only takes effect when the browser receives it over HTTPS
 
-HSTS được browser lưu khi nhận từ secure connection. Test MockMvc dùng `.secure(true)` kiểm tra điều kiện request ở tầng Servlet, không thực hiện TLS handshake. Test qua HTTPS server hoặc gateway mới kiểm tra được đường truyền TLS thực tế. Không phát HSTS cho HTTP response chỉ để thỏa assertion.
+HSTS is stored by browsers only when received over a secure connection. MockMvc tests using `.secure(true)` check the Servlet-layer request condition without performing a TLS handshake. Testing through an HTTPS server or gateway verifies the real TLS path. Never emit HSTS on HTTP responses just to satisfy an assertion.
 
-### 8.3. X-Frame-Options và frame-ancestors
+### 8.3. X-Frame-Options and frame-ancestors
 
-`X-Frame-Options` có các giá trị thông dụng `DENY` và `SAMEORIGIN`. CSP `frame-ancestors` cho phép policy chi tiết hơn. Nếu đặt cả hai, hãy đảm bảo chúng nhất quán; browser hiện đại thường ưu tiên CSP frame-ancestors khi hỗ trợ. Không kiểm tra header này chỉ bằng một trang API JSON nếu mục tiêu là chống clickjacking trên trang HTML nhạy cảm.
+`X-Frame-Options` commonly uses `DENY` or `SAMEORIGIN`. CSP `frame-ancestors` allows finer-grained policies. If setting both, keep them consistent; modern browsers generally prioritize CSP `frame-ancestors` when supported. Do not test this header solely on a JSON API endpoint if the goal is preventing clickjacking on sensitive HTML pages.
 
-### 8.4. Header bảo vệ có thể khác theo loại nội dung
+### 8.4. Security headers may differ by content type
 
-CSP của trang HTML không nhất thiết áp dụng giống nhau cho API JSON hoặc file tải xuống. Có thể dùng policy theo endpoint, nhưng phải kiểm tra không tạo lỗ hổng ở đường dẫn nhạy cảm. Với nhiều SecurityFilterChain, bảo đảm từng chain có header writers phù hợp; chain đầu tiên match request mới là chain thực thi.
+An HTML page's CSP does not necessarily apply identically to a JSON API or a file download. You can use per-endpoint policies, provided you verify no gap is left on sensitive paths. With multiple SecurityFilterChains, ensure each chain has appropriate header writers; only the first chain matching the request executes.
 
-### 8.5. Không dựa vào X-XSS-Protection cũ
+### 8.5. Do not rely on legacy X-XSS-Protection
 
-`X-XSS-Protection` là cơ chế cũ, không thay thế CSP và không nên được xem là giải pháp XSS hiện đại. Chính sách nên tập trung vào output encoding, sanitization, template safety và CSP được thiết kế đúng.
+`X-XSS-Protection` is a legacy mechanism, does not replace CSP, and should not be treated as a modern XSS defense. Policies should focus on output encoding, sanitization, template safety, and a properly designed CSP.
 
-## 9. Bảng kiểm thử đề xuất
+## 9. Suggested Test Matrix
 
-| Mã | Request | Assertion |
+| ID | Request | Assertion |
 | --- | --- | --- |
-| HDR-01 | GET trang công khai | nosniff, frame, CSP, Referrer-Policy |
-| HDR-02 | GET trang quản trị đã xác thực | Policy CSP và frame theo yêu cầu |
-| HDR-03 | GET trang quản trị chưa xác thực | 401/redirect phù hợp và security headers vẫn hiện diện |
-| HDR-04 | Request HTTPS | HSTS có max-age và includeSubDomains đúng |
-| HDR-05 | API JSON | nosniff và cache policy theo yêu cầu |
-| HDR-06 | Download file | nosniff, Content-Disposition và cache policy |
-| HDR-07 | CSP | Có đủ directive bắt buộc, không xuất hiện directive bị cấm |
-| HDR-08 | Permissions-Policy | Browser feature không cần dùng bị hạn chế |
-| HDR-09 | Response 403 | Header baseline không bị mất khi authorization từ chối |
-| HDR-10 | Nhiều SecurityFilterChain | Header policy của chain được chọn đúng với path |
+| HDR-01 | GET public page | nosniff, frame, CSP, Referrer-Policy |
+| HDR-02 | Authenticated GET admin page | Required CSP and frame policy |
+| HDR-03 | Unauthenticated GET admin page | Appropriate 401/redirect and security headers still present |
+| HDR-04 | HTTPS request | HSTS has expected max-age and includeSubDomains |
+| HDR-05 | JSON API | nosniff and required cache policy |
+| HDR-06 | File download | nosniff, Content-Disposition, and cache policy |
+| HDR-07 | CSP | All mandatory directives present, no forbidden directives appear |
+| HDR-08 | Permissions-Policy | Unused browser features are restricted |
+| HDR-09 | 403 response | Baseline headers not lost when authorization denies |
+| HDR-10 | Multiple SecurityFilterChains | Header policy of the selected chain matches the path |
 
-Nên có ít nhất một test kiểm tra **giá trị chính xác** cho header đơn giản, một test kiểm tra **directive bắt buộc** cho CSP, một test HSTS trên HTTPS và một test response lỗi.
+Include at least one test verifying **exact values** for simple headers, one checking **mandatory directives** for CSP, one HSTS test over HTTPS, and one error-response test.
 
-## 10. Chẩn đoán khi test thất bại
+## 10. Diagnosing Test Failures
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to investigate |
 | --- | --- | --- |
-| Thiếu toàn bộ security headers | Filter chain không chạy, headers bị disable hoặc response do proxy tạo | Xác nhận MockMvc/WebTestClient có security filter |
-| Thiếu HSTS | Request không được xem là secure; TLS terminate tại proxy nhưng forwarded headers sai | Test HTTPS và kiểm tra cấu hình proxy |
-| Thiếu CSP | Chưa cấu hình CSP writer hoặc route đi qua chain khác | Kiểm tra chain matcher và headers DSL |
-| Có hai CSP header | Nhiều filter/proxy cùng phát policy | Kiểm tra header writers ở app và gateway |
-| CSP chặn script hợp lệ | Policy thiếu nguồn, nonce/hash hoặc directive phù hợp | Xem browser Console/Report-Only |
-| Iframe bị chặn dù cần nhúng | X-Frame-Options DENY hoặc frame-ancestors không cho parent | Rà soát yêu cầu tích hợp và allowlist parent |
-| Permissions-Policy không có | Chưa thêm writer hoặc gateway xóa header | Kiểm tra response cuối tuyến |
-| Cache-Control không đúng | Header mặc định hoặc filter khác ghi đè | Kiểm tra cache writer và policy endpoint |
-| Header có trên 200 nhưng thiếu trên 401/403 | Response lỗi đi qua đường xử lý khác | Test error path và exception handling |
+| All security headers missing | Filter chain did not run, headers disabled, or proxy generated response | Confirm MockMvc/WebTestClient includes security filters |
+| Missing HSTS | Request not seen as secure; TLS terminated at proxy with wrong forwarded headers | Test HTTPS and inspect proxy config |
+| Missing CSP | CSP writer not configured or route hit a different chain | Check chain matchers and headers DSL |
+| Two CSP headers | Multiple filters/proxies emitting policies | Check header writers in app and gateway |
+| CSP blocks legitimate script | Policy missing source, nonce/hash, or directive | Check browser Console/Report-Only |
+| Iframe blocked despite needed embed | X-Frame-Options DENY or frame-ancestors omits parent | Review integration requirements and parent allowlist |
+| Permissions-Policy missing | Writer not added or gateway stripped header | Inspect end-of-route response |
+| Wrong Cache-Control | Default header or another filter overwrote it | Check cache writer and endpoint policy |
+| Headers present on 200 but missing on 401/403 | Error response takes a different handling path | Test error paths and exception handling |
 
-MockMvc/WebTestClient xác minh header mà ứng dụng trả về. Browser E2E cần thiết khi muốn xác nhận CSP, HSTS, frame policy hoặc Permissions-Policy được browser thực thi như mong đợi. Với HSTS, cần môi trường HTTPS thực; với CSP, quan sát Console hoặc report endpoint để phát hiện vi phạm runtime.
+MockMvc/WebTestClient verify the headers returned by the application. Browser E2E tests are needed when confirming that CSP, HSTS, frame policies, or Permissions-Policy are enforced by browsers as expected. For HSTS, a real HTTPS environment is required; for CSP, observe the Console or report endpoint to detect runtime violations.
 
-## 11. Bài thực hành và tiêu chí hoàn thành
+## 11. Practice Exercise and Completion Criteria
 
-Một ứng dụng có trang `/admin/reports` và API `/api/reports`. Nhóm yêu cầu:
+An application has `/admin/reports` and API `/api/reports`. The team requires:
 
 - `X-Content-Type-Options: nosniff`.
-- `X-Frame-Options: DENY` cho trang quản trị.
-- CSP có `default-src 'self'`, `object-src 'none'` và `frame-ancestors 'none'`.
+- `X-Frame-Options: DENY` for the admin page.
+- CSP with `default-src 'self'`, `object-src 'none'`, and `frame-ancestors 'none'`.
 - `Referrer-Policy: strict-origin-when-cross-origin`.
-- HSTS `max-age=31536000` trên HTTPS.
-- Permissions-Policy tắt camera, microphone và geolocation.
-- Response quản trị nhạy cảm không được lưu cache theo policy đã thống nhất.
+- HSTS `max-age=31536000` over HTTPS.
+- Permissions-Policy disabling camera, microphone, and geolocation.
+- Sensitive admin responses not cached per the agreed policy.
 
-Hãy thực hiện:
+Perform the following:
 
-1. Cấu hình header writers trong Spring Security Servlet hoặc Reactive theo phiên bản dự án.
-2. Viết MockMvc/WebTestClient test cho response 200 và response 401/403.
-3. Kiểm tra từng header bằng giá trị hoặc directive cụ thể; không chỉ kiểm tra tồn tại.
-4. Đánh dấu request secure khi test HSTS; bổ sung kiểm thử HTTPS thực nếu hệ thống có TLS termination.
-5. Kiểm tra policy trên tất cả SecurityFilterChain áp dụng cho trang/API liên quan.
-6. Nếu CSP có nonce/hash hoặc nhiều nguồn tài nguyên, test phần tĩnh và xác minh runtime bằng browser.
-7. Nếu gateway/CDN có thêm hoặc xóa header, kiểm tra response cuối tuyến.
+1. Configure header writers in Spring Security Servlet or Reactive matching your project version.
+2. Write MockMvc/WebTestClient tests for 200 responses and 401/403 responses.
+3. Assert each header with specific values or directives; do not check existence alone.
+4. Mark requests secure when testing HSTS; add real HTTPS testing if the system uses TLS termination.
+5. Verify the policy across all SecurityFilterChains applying to the relevant pages/APIs.
+6. If CSP uses nonces/hashes or multiple resource origins, test the static parts and verify runtime behavior in a browser.
+7. If a gateway/CDN adds or strips headers, inspect the end-of-route response.
 
-**Tiêu chí hoàn thành:** bộ test chứng minh response thực sự chứa header bảo vệ theo policy đã cấu hình, bao gồm response lỗi và request HTTPS; CSP được kiểm tra theo directive, HSTS được kiểm tra đúng điều kiện secure, và các header khác không bị filter/proxy ghi đè ngoài ý muốn.
+**Completion criteria:** the test suite proves responses actually contain the security headers matching the configured policy, including error responses and HTTPS requests; CSP is checked by directive, HSTS is tested under proper secure conditions, and other headers are not inadvertently overwritten by filters or proxies.
 
-**Điểm cần nhớ:** bật header writer mới là bước cấu hình. Chỉ khi test qua filter chain thực và đối chiếu đúng giá trị trên nhiều loại response, bạn mới có bằng chứng ứng dụng đang phát policy bảo vệ mà nhóm đã yêu cầu.
+**Key takeaway:** enabling header writers is only the configuration step. Only by testing through the real filter chain and verifying exact values across multiple response types do you have evidence the application emits the protective policy your team requires.

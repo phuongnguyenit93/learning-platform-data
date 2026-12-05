@@ -1,28 +1,28 @@
-# Nạp cấu hình từ Zookeeper bằng spring.config.import
+# Loading Configuration from Zookeeper with spring.config.import
 
-Apache ZooKeeper có thể lưu các giá trị cấu hình trong một namespace phân cấp và cung cấp chúng trực tiếp cho `Environment` của ứng dụng Spring Boot. Spring Cloud Zookeeper Config tích hợp ZooKeeper như một nguồn cấu hình bên ngoài, giúp ứng dụng đọc thuộc tính theo tên application và profile ngay trong quá trình khởi động.
+Apache ZooKeeper can store configuration values in a hierarchical namespace and provide them directly to a Spring Boot application's `Environment`. Spring Cloud Zookeeper Config integrates ZooKeeper as an external configuration source, allowing the application to read properties by application name and profile right during startup.
 
-Với Spring Boot hiện đại, cách kích hoạt được khuyến nghị là khai báo `spring.config.import` với scheme `zookeeper:`. Ứng dụng dùng dependency `spring-cloud-starter-zookeeper-config`, kết nối đến ZooKeeper ensemble và nạp các property source tương ứng. Trong mô hình này, ứng dụng đọc cấu hình trực tiếp từ ZooKeeper; không cần dựng Spring Cloud Config Server chỉ để truy xuất các giá trị đó.
+In modern Spring Boot, the recommended way to enable it is to declare `spring.config.import` with the `zookeeper:` scheme. The application uses the `spring-cloud-starter-zookeeper-config` dependency, connects to the ZooKeeper ensemble, and loads the corresponding property sources. In this model, the application reads configuration directly from ZooKeeper; there is no need to set up a Spring Cloud Config Server just to retrieve those values.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích vai trò của Spring Cloud Zookeeper Config và sự khác nhau với Spring Cloud Config Server/Client.
-- Thêm dependency `spring-cloud-starter-zookeeper-config`.
-- Kích hoạt nguồn cấu hình bằng `spring.config.import=zookeeper:`.
-- Phân biệt import bắt buộc với `optional:zookeeper:`.
-- Cấu hình ZooKeeper connect string và hiểu thứ tự ưu tiên giữa import location với `spring.cloud.zookeeper.connect-string`.
-- Tổ chức znode theo root, application và profile.
-- Hiểu thứ tự ưu tiên của bốn property source mặc định.
-- Chỉ định context tùy chỉnh và thay đổi root, default context, profile separator.
-- Kiểm tra dữ liệu, refresh cấu hình, bảo vệ ACL và chẩn đoán lỗi kết nối.
+- Explain the role of Spring Cloud Zookeeper Config and how it differs from Spring Cloud Config Server/Client.
+- Add the `spring-cloud-starter-zookeeper-config` dependency.
+- Enable the configuration source with `spring.config.import=zookeeper:`.
+- Distinguish between a required import and `optional:zookeeper:`.
+- Configure the ZooKeeper connect string and understand the precedence order between the import location and `spring.cloud.zookeeper.connect-string`.
+- Organize znodes by root, application, and profile.
+- Understand the precedence order of the four default property sources.
+- Specify custom contexts and customize the root, default context, and profile separator.
+- Inspect data, refresh configuration, protect with ACLs, and troubleshoot connection issues.
 
-## 2. Spring Cloud Zookeeper Config là gì?
+## 2. What Is Spring Cloud Zookeeper Config?
 
-ZooKeeper là dịch vụ phối hợp phân tán có namespace dạng cây. Mỗi znode có thể lưu dữ liệu và có các znode con. Spring Cloud Zookeeper Config đọc các context trong namespace này, chuyển dữ liệu thành các `PropertySource` và đưa vào Spring `Environment`.
+ZooKeeper is a distributed coordination service with a tree-like namespace. Each znode can store data and have child znodes. Spring Cloud Zookeeper Config reads contexts in this namespace, converts the data into `PropertySource` instances, and adds them to the Spring `Environment`.
 
-Spring Cloud Zookeeper Config là một lựa chọn thay thế cho mô hình Config Server/Config Client khi tổ chức đã vận hành ZooKeeper và muốn ứng dụng đọc cấu hình trực tiếp từ đó.
+Spring Cloud Zookeeper Config is an alternative to the Config Server/Config Client model when an organization already operates ZooKeeper and wants applications to read configuration directly from it.
 
 ```mermaid
 flowchart LR
@@ -35,20 +35,20 @@ flowchart LR
     Env --> Beans[@ConfigurationProperties / @Value / beans]
 ```
 
-Luồng cơ bản:
+Basic flow:
 
-1. Spring Boot đọc cấu hình sớm, trong đó có `spring.config.import` và `spring.application.name`.
-2. Config Data loader của Spring Cloud Zookeeper tạo kết nối đến ZooKeeper.
-3. Client xác định các context chung, context riêng application và context theo profile.
-4. Dữ liệu trong các znode được chuyển thành property source.
-5. Spring Boot hợp nhất property source theo thứ tự ưu tiên.
-6. `Environment` cung cấp giá trị hiệu lực cho `@ConfigurationProperties`, `@Value` và các bean.
+1. Spring Boot reads early configuration, including `spring.config.import` and `spring.application.name`.
+2. The Spring Cloud Zookeeper Config Data loader creates a connection to ZooKeeper.
+3. The client determines the shared contexts, application-specific contexts, and profile-specific contexts.
+4. Data in the znodes is converted into property sources.
+5. Spring Boot merges the property sources by precedence order.
+6. `Environment` provides the effective values to `@ConfigurationProperties`, `@Value`, and beans.
 
-ZooKeeper Config không phải là Git repository và không tự cung cấp quy trình pull request, review hoặc lịch sử commit như Git. Nếu cần kiểm soát thay đổi, cần thiết kế pipeline cập nhật znode, audit và backup riêng.
+ZooKeeper Config is not a Git repository and does not natively provide pull request workflows, reviews, or commit history like Git. If change control is needed, you must design a separate znode update pipeline, auditing, and backup process.
 
-## 3. Thêm dependency
+## 3. Adding the Dependency
 
-Dependency chính là `spring-cloud-starter-zookeeper-config`.
+The primary dependency is `spring-cloud-starter-zookeeper-config`.
 
 ### Maven
 
@@ -67,13 +67,13 @@ dependencies {
 }
 ```
 
-Hãy quản lý phiên bản bằng Spring Cloud BOM tương thích với dòng Spring Boot của ứng dụng. Không tự chọn phiên bản starter độc lập khi dự án đã dùng BOM. Kiểm tra hướng dẫn tương thích ZooKeeper client/server theo release train, đặc biệt nếu hệ thống vẫn chạy ZooKeeper 3.4.
+Manage versions using the Spring Cloud BOM compatible with your application's Spring Boot release line. Do not pick a standalone starter version manually when the project already uses a BOM. Check the ZooKeeper client/server compatibility guide for your release train, especially if the system still runs ZooKeeper 3.4.
 
-## 4. Kích hoạt bằng `spring.config.import`
+## 4. Enabling with `spring.config.import`
 
-Spring Boot 2.4 trở lên hỗ trợ Config Data API qua `spring.config.import`. Đây là cách mặc định hiện nay để nạp cấu hình từ ZooKeeper.
+Spring Boot 2.4 and later support the Config Data API via `spring.config.import`. This is currently the default way to load configuration from ZooKeeper.
 
-Ví dụ trong `application.yml`:
+Example in `application.yml`:
 
 ```yaml
 spring:
@@ -83,9 +83,9 @@ spring:
     import: "zookeeper:"
 ```
 
-Nếu không chỉ định địa chỉ, Config Data import dùng địa chỉ mặc định `localhost:2181`.
+If no address is specified, the Config Data import uses the default address `localhost:2181`.
 
-Có thể chỉ định ZooKeeper connect string ngay trong import:
+You can specify the ZooKeeper connect string directly in the import:
 
 ```yaml
 spring:
@@ -95,7 +95,7 @@ spring:
     import: "zookeeper:zk-1.internal:2181"
 ```
 
-Hoặc cấu hình connect string bằng thuộc tính riêng:
+Or configure the connect string with a separate property:
 
 ```yaml
 spring:
@@ -108,13 +108,13 @@ spring:
       connect-string: "zk-1.internal:2181,zk-2.internal:2181,zk-3.internal:2181"
 ```
 
-Connect string của một ensemble có thể chứa nhiều địa chỉ host:port, phân tách bằng dấu phẩy. Nếu địa chỉ được đặt trực tiếp trong `spring.config.import`, địa chỉ trong import có độ ưu tiên cao hơn `spring.cloud.zookeeper.connect-string`.
+An ensemble connect string can contain multiple `host:port` addresses separated by commas. If an address is placed directly in `spring.config.import`, the address in the import takes higher precedence than `spring.cloud.zookeeper.connect-string`.
 
-## 5. Chọn import bắt buộc hay optional
+## 5. Choosing Required vs. Optional Import
 
-Hai cách khai báo dưới đây có hành vi khác nhau khi ZooKeeper không thể truy cập.
+The two declarations below behave differently when ZooKeeper is unreachable.
 
-**Import bắt buộc:**
+**Required import:**
 
 ```yaml
 spring:
@@ -122,9 +122,9 @@ spring:
     import: "zookeeper:zk-1.internal:2181"
 ```
 
-Nếu không thể kết nối hoặc nạp nguồn cấu hình bắt buộc, quá trình khởi động có thể thất bại. Dùng cách này khi ứng dụng không thể chạy an toàn nếu thiếu cấu hình từ ZooKeeper.
+If connecting to or loading a required configuration source fails, startup can fail. Use this approach when the application cannot run safely without configuration from ZooKeeper.
 
-**Import optional:**
+**Optional import:**
 
 ```yaml
 spring:
@@ -132,28 +132,28 @@ spring:
     import: "optional:zookeeper:zk-1.internal:2181"
 ```
 
-Tiền tố `optional:` cho phép ứng dụng tiếp tục xử lý khi nguồn import không khả dụng. Chỉ dùng khi ứng dụng có giá trị dự phòng đã được kiểm thử và việc thiếu cấu hình từ xa không tạo ra hành vi nguy hiểm.
+The `optional:` prefix allows the application to continue processing when the import source is unavailable. Use it only when the application has tested fallback values and missing remote configuration does not cause dangerous behavior.
 
-Ví dụ, nếu ZooKeeper chứa URL của dịch vụ thanh toán hoặc chính sách giới hạn giao dịch, khởi động với giá trị mặc định không phù hợp có thể gây lỗi nghiệp vụ. Trong trường hợp đó, nên để import bắt buộc để phát hiện sự cố sớm.
+For example, if ZooKeeper holds payment service URLs or transaction limit policies, starting up with inappropriate default values can cause business errors. In such cases, keep the import required so failures are detected early.
 
-Không nhầm `optional:` với việc ZooKeeper luôn có sẵn dữ liệu. Import optional không tạo ra znode còn thiếu và cũng không đảm bảo giá trị fallback là đúng.
+Do not confuse `optional:` with ZooKeeper always having data available. An optional import does not create missing znodes, nor does it guarantee that fallback values are correct.
 
-## 6. Cấu hình namespace mặc định
+## 6. Default Namespace Configuration
 
-Spring Cloud Zookeeper Config lưu cấu hình trong namespace `/config` theo mặc định. Nó tạo các property source dựa trên tên application và active profile.
+Spring Cloud Zookeeper Config stores configuration under the `/config` namespace by default. It creates property sources based on the application name and active profiles.
 
-Các thuộc tính mặc định quan trọng:
+Key default properties:
 
-| Thuộc tính | Giá trị mặc định | Ý nghĩa |
+| Property | Default value | Meaning |
 | --- | --- | --- |
-| `spring.cloud.zookeeper.config.enabled` | `true` | Bật/tắt Zookeeper Config |
-| `spring.cloud.zookeeper.config.root` | `config` | Root namespace chứa cấu hình |
-| `spring.cloud.zookeeper.config.default-context` | `application` | Context dùng chung cho các application |
-| `spring.cloud.zookeeper.config.name` | Giá trị `spring.application.name` | Tên application dùng để tìm context riêng |
-| `spring.cloud.zookeeper.config.profile-separator` | `,` | Ký tự phân tách tên application/context với profile |
-| `spring.cloud.zookeeper.connect-string` | `localhost:2181` | Địa chỉ ZooKeeper nếu import không chỉ định location |
+| `spring.cloud.zookeeper.config.enabled` | `true` | Enables/disables Zookeeper Config |
+| `spring.cloud.zookeeper.config.root` | `config` | Root namespace containing configuration |
+| `spring.cloud.zookeeper.config.default-context` | `application` | Shared context across applications |
+| `spring.cloud.zookeeper.config.name` | Value of `spring.application.name` | Application name used to look up the application-specific context |
+| `spring.cloud.zookeeper.config.profile-separator` | `,` | Character separating application/context name and profile |
+| `spring.cloud.zookeeper.connect-string` | `localhost:2181` | ZooKeeper address if the import does not specify a location |
 
-Ví dụ thay root và default context:
+Example of changing the root and default context:
 
 ```yaml
 spring:
@@ -169,13 +169,13 @@ spring:
         profile-separator: "::"
 ```
 
-Khi đó, root là `/configuration`, context dùng chung có tên `shared`, và profile separator là `::`. Các tên context cụ thể được ghép theo cấu hình này.
+In this case, the root is `/configuration`, the shared context is named `shared`, and the profile separator is `::`. Specific context names are constructed according to this configuration.
 
-Với Config Data API, các thuộc tính này có thể đặt trong `application.yml`. Nếu dự án bật legacy bootstrap processing, chẳng hạn dùng `spring.cloud.bootstrap.enabled=true`, `spring.config.use-legacy-processing=true` hoặc `spring-cloud-starter-bootstrap`, tài liệu Spring Cloud Zookeeper yêu cầu đặt các thuộc tính tùy chỉnh liên quan vào `bootstrap.yml` thay vì `application.yml`.
+With the Config Data API, these properties can be placed in `application.yml`. If the project enables legacy bootstrap processing—such as using `spring.cloud.bootstrap.enabled=true`, `spring.config.use-legacy-processing=true`, or `spring-cloud-starter-bootstrap`—the Spring Cloud Zookeeper documentation requires placing the relevant custom properties in `bootstrap.yml` instead of `application.yml`.
 
-## 7. Bốn context tự động được nạp
+## 7. Four Automatically Loaded Contexts
 
-Giả sử:
+Suppose:
 
 ```yaml
 spring:
@@ -187,22 +187,22 @@ spring:
     import: "zookeeper:"
 ```
 
-Với root mặc định `config`, default context `application` và profile separator `,`, Spring Cloud Zookeeper tạo bốn property source theo thứ tự từ cụ thể nhất đến tổng quát nhất:
+With the default root `config`, default context `application`, and profile separator `,`, Spring Cloud Zookeeper creates four property sources ordered from most specific to most general:
 
-| Thứ tự | Context trong ZooKeeper | Phạm vi |
+| Order | Context in ZooKeeper | Scope |
 | --- | --- | --- |
-| 1 | `/config/testApp,dev` | Riêng application `testApp`, profile `dev` |
-| 2 | `/config/testApp` | Riêng application `testApp`, mọi profile |
-| 3 | `/config/application,dev` | Mọi application, profile `dev` |
-| 4 | `/config/application` | Mọi application và profile |
+| 1 | `/config/testApp,dev` | Specific to application `testApp`, profile `dev` |
+| 2 | `/config/testApp` | Specific to application `testApp`, all profiles |
+| 3 | `/config/application,dev` | All applications, profile `dev` |
+| 4 | `/config/application` | All applications and profiles |
 
-Property source ở trên có độ ưu tiên cao hơn property source ở dưới. Vì vậy, nếu cùng một khóa xuất hiện trong nhiều context, giá trị trong `/config/testApp,dev` thắng giá trị ở `/config/testApp`, `/config/application,dev` và `/config/application`.
+A property source higher in the list has higher precedence than one lower in the list. Therefore, if the same key appears in multiple contexts, the value in `/config/testApp,dev` overrides the values in `/config/testApp`, `/config/application,dev`, and `/config/application`.
 
-`default-context` là tên context dùng chung, mặc định `application`; nó không phải tên Spring profile `default`. Tương tự, `spring.application.name` xác định context riêng của ứng dụng, không phải tên cluster ZooKeeper.
+`default-context` is the name of the shared context, defaulting to `application`; it is not the Spring profile name `default`. Similarly, `spring.application.name` identifies the application's own context, not the ZooKeeper cluster name.
 
-## 8. Tổ chức znode cho cấu hình
+## 8. Organizing Znodes for Configuration
 
-Có thể tổ chức namespace theo application và profile như sau:
+You can organize the namespace by application and profile as follows:
 
 ```text
 /
@@ -220,22 +220,22 @@ Có thể tổ chức namespace theo application và profile như sau:
         └── orders.checkout.enabled
 ```
 
-Mỗi context là một znode gốc cho một property source. Các znode con lưu giá trị thuộc tính. Ví dụ:
+Each context is a parent znode for a property source. Child znodes store property values. For example:
 
-- `/config/application/platform.http.connect-timeout` chứa `2s`.
-- `/config/application/platform.logging.level` chứa `INFO`.
-- `/config/orders/orders.api.max-retries` chứa `3`.
-- `/config/orders,dev/orders.api.base-url` chứa URL dịch vụ dùng trong môi trường dev.
+- `/config/application/platform.http.connect-timeout` contains `2s`.
+- `/config/application/platform.logging.level` contains `INFO`.
+- `/config/orders/orders.api.max-retries` contains `3`.
+- `/config/orders,dev/orders.api.base-url` contains the service URL used in the dev environment.
 
-Đặt giá trị trong context chung nếu nhiều ứng dụng cần dùng. Đặt giá trị trong context riêng application nếu chỉ một dịch vụ sử dụng. Đặt giá trị trong context profile khi nó chỉ phù hợp với một môi trường.
+Place a value in the shared context if multiple applications need it. Place a value in the application-specific context if only one service uses it. Place a value in a profile context when it only applies to a specific environment.
 
-Không đưa tất cả cấu hình vào một context chung nếu các ứng dụng có ranh giới bảo mật khác nhau. ACL trên znode cần phản ánh đúng ai được đọc và ai được cập nhật từng nhánh.
+Do not put all configuration into a single shared context if applications have different security boundaries. ACLs on znodes must accurately reflect who can read and who can update each branch.
 
-## 9. Tạo và kiểm tra znode bằng ZooKeeper CLI
+## 9. Creating and Inspecting Znodes with ZooKeeper CLI
 
-Ví dụ sau minh họa cách tạo context và lưu từng thuộc tính bằng `zkCli.sh`. Các lệnh phải được chạy trong môi trường đã cài ZooKeeper CLI và kết nối đúng ensemble.
+The following examples illustrate how to create contexts and store individual properties using `zkCli.sh`. Commands must be run in an environment with ZooKeeper CLI installed and connected to the right ensemble.
 
-Tạo root và context:
+Create the root and contexts:
 
 ```text
 create /config ""
@@ -244,7 +244,7 @@ create /config/orders ""
 create /config/orders,dev ""
 ```
 
-Tạo các property node:
+Create the property nodes:
 
 ```text
 create /config/application/platform.http.connect-timeout "2s"
@@ -253,13 +253,13 @@ create /config/orders/orders.api.max-retries "3"
 create /config/orders,dev/orders.api.base-url "https://orders-dev.internal"
 ```
 
-Nếu context hoặc root đã tồn tại, không tạo lại; dùng `set` để cập nhật dữ liệu của znode đã có:
+If the context or root already exists, do not recreate it; use `set` to update the data of an existing znode:
 
 ```text
 set /config/orders/orders.api.max-retries "5"
 ```
 
-Đọc và liệt kê:
+Read and list:
 
 ```text
 ls /config
@@ -267,19 +267,19 @@ ls /config/orders
 get /config/orders/orders.api.max-retries
 ```
 
-Lưu ý:
+Notes:
 
-- Parent znode phải tồn tại trước khi tạo znode con bằng lệnh `create` thông thường.
-- Dữ liệu cấu hình nên dùng persistent znode; không dùng ephemeral znode cho cấu hình cần tồn tại qua lần client disconnect.
-- Giá trị znode là dữ liệu byte. Với cấu hình văn bản, dùng encoding UTF-8 nhất quán.
-- Không lưu file nhị phân lớn hoặc toàn bộ artifact trong ZooKeeper; chỉ lưu các giá trị cấu hình nhỏ.
-- Không dùng lệnh `deleteall` hoặc xóa root khi đang vận hành nếu chưa có kế hoạch khôi phục và xác nhận phạm vi ảnh hưởng.
+- The parent znode must exist before creating a child znode with the standard `create` command.
+- Configuration data should use persistent znodes; do not use ephemeral znodes for configuration that needs to survive client disconnects.
+- Znode values are byte data. For text configuration, use UTF-8 encoding consistently.
+- Do not store large binary files or entire artifacts in ZooKeeper; store only small configuration values.
+- Do not run `deleteall` or delete the root in production without a recovery plan and confirmed impact scope.
 
-## 10. Cấu hình import chỉ định context
+## 10. Configuring Imports with Explicit Contexts
 
-Thông thường Config Client tự tính bốn context từ application name và profile. Nếu muốn nạp một tập context cụ thể, có thể khai báo path trong `spring.config.import`.
+Normally, Config Client computes the four contexts automatically from the application name and profiles. If you want to load a specific set of contexts, you can declare paths in `spring.config.import`.
 
-Ví dụ:
+Example:
 
 ```yaml
 spring:
@@ -287,17 +287,17 @@ spring:
     import: "optional:zookeeper:zk-1.internal:2181/contextone;/context/two"
 ```
 
-Trong ví dụ, Config Data import chỉ nạp các context `/contextone` và `/context/two`, không dùng bốn context tự động theo tên application/profile.
+In this example, the Config Data import loads only the `/contextone` and `/context/two` contexts, instead of using the four automatic contexts based on application name/profile.
 
-Danh sách context được phân tách bằng dấu chấm phẩy (`;`). Vì vậy, nên đặt toàn bộ giá trị import trong dấu nháy ở YAML để tránh lỗi phân tích cú pháp hoặc hiểu nhầm chuỗi.
+The list of contexts is separated by semicolons (`;`). Therefore, you should wrap the entire import value in quotes in YAML to avoid parsing errors or string misinterpretation.
 
-Chỉ định context tường minh phù hợp khi tổ chức đã có namespace riêng theo domain hoặc muốn tái sử dụng cấu trúc znode hiện có. Cần tài liệu hóa thứ tự các context và kiểm thử trường hợp trùng khóa để xác nhận property source nào thắng.
+Specifying explicit contexts is useful when an organization already has a domain-based namespace or wants to reuse an existing znode structure. Document the context order and test overlapping keys to confirm which property source wins.
 
-## 11. Thay đổi tên application và profile
+## 11. Changing Application Name and Profile
 
-Mặc định, `spring.cloud.zookeeper.config.name` lấy giá trị từ `spring.application.name`.
+By default, `spring.cloud.zookeeper.config.name` takes its value from `spring.application.name`.
 
-Ví dụ:
+Example:
 
 ```yaml
 spring:
@@ -309,7 +309,7 @@ spring:
     import: "zookeeper:"
 ```
 
-Client sẽ tìm context riêng cho `orders` và profile `prod`. Nếu muốn dùng một tên lookup khác với application name:
+The client will look for the dedicated context for `orders` and profile `prod`. If you want to use a lookup name different from the application name:
 
 ```yaml
 spring:
@@ -321,15 +321,15 @@ spring:
         name: orders
 ```
 
-Khi đó tên context riêng lấy từ `orders`. Chỉ dùng thuộc tính này nếu có chủ đích chia sẻ cấu hình hoặc duy trì tên namespace cũ; nếu không, việc tách `spring.application.name` và tên lookup có thể khiến nhóm vận hành khó xác định nguồn dữ liệu.
+Then the application-specific context name is taken from `orders`. Only use this property if you intentionally want to share configuration or preserve a legacy namespace name; otherwise, separating `spring.application.name` from the lookup name can make it harder for operations teams to identify the data source.
 
-Profile separator mặc định là dấu phẩy. Nếu đổi sang `::`, các context profile-specific sẽ dùng separator mới. Tên znode trong ZooKeeper phải được cập nhật đồng bộ với cấu hình client.
+The default profile separator is a comma. If changed to `::`, profile-specific contexts will use the new separator. Znode names in ZooKeeper must be updated to stay in sync with the client configuration.
 
-## 12. Bind giá trị vào Spring bean
+## 12. Binding Values to Spring Beans
 
-Sau khi Config Data import nạp các property source, ứng dụng có thể sử dụng cấu hình như các nguồn khác trong Spring `Environment`.
+After Config Data import loads the property sources, the application can use configuration just like other sources in Spring `Environment`.
 
-Ví dụ dữ liệu trong ZooKeeper:
+Example data in ZooKeeper:
 
 ```text
 /config/orders/orders.api.base-url = https://orders.internal
@@ -337,7 +337,7 @@ Ví dụ dữ liệu trong ZooKeeper:
 /config/orders/orders.api.read-timeout = 3s
 ```
 
-Bean cấu hình:
+Configuration bean:
 
 ```java
 import java.net.URI;
@@ -353,136 +353,136 @@ public record OrdersApiProperties(
 }
 ```
 
-Đăng ký bằng `@ConfigurationPropertiesScan` hoặc `@EnableConfigurationProperties(OrdersApiProperties.class)`. Spring Boot chuyển giá trị dạng chuỗi trong `Environment` sang kiểu Java tương ứng nếu có converter phù hợp.
+Register it with `@ConfigurationPropertiesScan` or `@EnableConfigurationProperties(OrdersApiProperties.class)`. Spring Boot converts string values in `Environment` to the corresponding Java types when a suitable converter is available.
 
-Với cấu hình quan trọng, nên dùng validation để phát hiện thiếu URL, số lần retry âm hoặc timeout không hợp lệ ngay khi khởi động. Không để ứng dụng âm thầm dùng giá trị mặc định không an toàn khi context trong ZooKeeper bị thiếu.
+For critical configuration, use validation to catch missing URLs, negative retry counts, or invalid timeouts at startup. Do not let the application silently fall back to unsafe defaults when a ZooKeeper context is missing.
 
-## 13. ZooKeeper Config và Spring Cloud Config Server khác nhau thế nào?
+## 13. How ZooKeeper Config Differs from Spring Cloud Config Server
 
-| Tiêu chí | Spring Cloud Zookeeper Config | Spring Cloud Config Server/Client |
+| Criterion | Spring Cloud Zookeeper Config | Spring Cloud Config Server/Client |
 | --- | --- | --- |
-| Nơi lưu | Znode trong ZooKeeper | Git, filesystem, Vault, JDBC và các backend được hỗ trợ |
-| Client kết nối | Ứng dụng kết nối trực tiếp đến ZooKeeper | Client gọi Config Server qua HTTP(S) |
-| Phân phối cấu hình | Property source được nạp trực tiếp vào `Environment` | Config Server tổng hợp `Environment` rồi trả cho client |
-| Version control | Không có commit/tag như Git mặc định | Có thể dùng Git branch, tag, commit |
-| ACL | ZooKeeper ACL trên znode và quyền mạng | Bảo vệ Config Server, backend và quyền của client |
-| Hạ tầng | Cần ZooKeeper ensemble | Cần Config Server và backend tương ứng |
-| Phù hợp | Hệ thống đã dùng ZooKeeper và cần cấu hình nhỏ, truy cập trực tiếp | Hệ thống cần repository quản lý phiên bản, API tập trung hoặc nhiều loại backend |
+| Storage | Znodes in ZooKeeper | Git, filesystem, Vault, JDBC, and supported backends |
+| Client connection | Application connects directly to ZooKeeper | Client calls Config Server over HTTP(S) |
+| Configuration distribution | Property sources loaded directly into `Environment` | Config Server aggregates `Environment` and returns it to the client |
+| Version control | No built-in commits/tags like Git | Can use Git branches, tags, and commits |
+| ACL | ZooKeeper ACLs on znodes and network permissions | Securing Config Server, backends, and client permissions |
+| Infrastructure | Requires a ZooKeeper ensemble | Requires Config Server and the corresponding backend |
+| Best fit | Systems already using ZooKeeper that need small configuration with direct access | Systems needing a version-controlled repository, centralized API, or multiple backend types |
 
-Không nên chọn ZooKeeper chỉ vì nó đã có trong hệ thống discovery. Discovery và Config là hai mục đích khác nhau dù cùng dùng một ensemble. Nếu dữ liệu cấu hình cần lịch sử review, rollback theo commit và quản trị thay đổi qua pull request, Git backend có thể phù hợp hơn.
+Do not choose ZooKeeper solely because it is already present for service discovery. Discovery and Config serve different purposes even when sharing the same ensemble. If configuration data requires review history, commit-based rollback, and change governance via pull requests, a Git backend may be more appropriate.
 
-## 14. Refresh sau khi thay đổi znode
+## 14. Refreshing After Znode Changes
 
-Việc cập nhật znode không đồng nghĩa mọi bean trong ứng dụng tự động thay đổi ngay lập tức. Cần phân biệt ba giai đoạn:
+Updating a znode does not mean every bean in the application automatically updates immediately. Distinguish three stages:
 
-1. Giá trị trong ZooKeeper được cập nhật.
-2. Config Client nạp lại property source vào `Environment`.
-3. Bean sử dụng giá trị mới thông qua rebind, refresh scope hoặc cơ chế cập nhật riêng.
+1. The value in ZooKeeper is updated.
+2. The Config Client reloads property sources into `Environment`.
+3. Beans consume the new value via rebinding, refresh scope, or a custom update mechanism.
 
-Tài liệu Spring Cloud Zookeeper mô tả việc nạp cấu hình khi ứng dụng khởi động và hỗ trợ gửi HTTP `POST` đến endpoint refresh để tải lại cấu hình. Với Spring Boot Actuator/Spring Cloud Context, endpoint thường được expose dưới management path, ví dụ `/actuator/refresh`, tùy phiên bản và cấu hình management.
+The Spring Cloud Zookeeper documentation describes loading configuration at application startup and supporting sending an HTTP `POST` to the refresh endpoint to reload configuration. With Spring Boot Actuator/Spring Cloud Context, the endpoint is typically exposed under the management path, such as `/actuator/refresh`, depending on version and management configuration.
 
-Ví dụ:
+Example:
 
 ```bash
 curl -X POST http://localhost:8080/actuator/refresh
 ```
 
-Endpoint refresh có thể làm thay đổi cấu hình runtime. Chỉ expose khi cần, bảo vệ bằng authentication/authorization và giới hạn network access.
+The refresh endpoint can alter runtime configuration. Expose it only when needed, protect it with authentication/authorization, and restrict network access.
 
-### Theo dõi thay đổi znode
+### Watching Znode Changes
 
-ZooKeeper hỗ trợ watch ở cấp client. Tuy nhiên, việc Spring Cloud Zookeeper Config tự động theo dõi namespace và phát refresh phụ thuộc phiên bản. Tài liệu Spring Cloud Zookeeper 5.0.2 hiện hành mô tả hỗ trợ watching; một số tài liệu của release cũ ghi rõ tính năng này chưa được triển khai.
+ZooKeeper supports client-level watches. However, whether Spring Cloud Zookeeper Config automatically watches the namespace and triggers a refresh depends on the version. The current Spring Cloud Zookeeper 5.0.2 documentation describes watch support; documentation for some older releases explicitly notes that this feature was not yet implemented.
 
-Vì vậy, hãy kiểm tra tài liệu đúng release train và thử nghiệm thay đổi znode trong môi trường staging trước khi dựa vào watch cho production. Nếu chưa xác nhận watcher hoạt động, dùng quy trình refresh tường minh hoặc rollout ứng dụng.
+Therefore, check the documentation for your exact release train and test znode changes in staging before relying on watches in production. If watcher behavior is not verified, use an explicit refresh workflow or application rollout.
 
-Ngay cả khi `Environment` đã được refresh, singleton bean giữ giá trị từ constructor có thể vẫn giữ state cũ. Dùng `@RefreshScope` hoặc cơ chế rebind phù hợp cho bean cần cập nhật; tài nguyên như connection pool có thể cần xử lý riêng.
+Even when `Environment` has been refreshed, singleton beans holding values from their constructors may still retain stale state. Use `@RefreshScope` or an appropriate rebinding mechanism for beans that need updating; resources such as connection pools may require separate handling.
 
-## 15. Bảo vệ ZooKeeper bằng ACL
+## 15. Protecting ZooKeeper with ACLs
 
-ZooKeeper ACL kiểm soát ai được đọc, ghi, tạo, xóa hoặc quản lý znode. Không nên để mọi ứng dụng dùng `world:anyone` với quyền đọc/ghi trên toàn bộ `/config`.
+ZooKeeper ACLs control who can read, write, create, delete, or administer znodes. Do not leave `world:anyone` with read/write permissions across all of `/config`.
 
-Nguyên tắc:
+Principles:
 
-- Dùng authentication scheme phù hợp với nền tảng, chẳng hạn digest hoặc SASL/Kerberos theo kiến trúc.
-- Cấp quyền `READ` cho ứng dụng chỉ cần nạp cấu hình.
-- Giới hạn quyền `CREATE`, `WRITE` và `DELETE` cho pipeline hoặc nhóm vận hành chịu trách nhiệm thay đổi cấu hình.
-- Tách ACL theo application/context nếu các service có mức độ tin cậy khác nhau.
-- Không dùng chung username/password quản trị cho mọi service.
-- Bảo vệ credential và không ghi nó vào Git, image hoặc log.
-- Kết hợp ACL với TLS, network policy và giới hạn truy cập đến client port của ZooKeeper.
+- Use an authentication scheme appropriate for your platform, such as digest or SASL/Kerberos depending on architecture.
+- Grant `READ` permission to applications that only need to load configuration.
+- Restrict `CREATE`, `WRITE`, and `DELETE` permissions to pipelines or operations teams responsible for configuration changes.
+- Separate ACLs by application/context if services have different trust levels.
+- Do not share a single administrative username/password across all services.
+- Protect credentials and never commit them to Git, images, or logs.
+- Combine ACLs with TLS, network policies, and restricted access to ZooKeeper's client port.
 
-Spring Cloud Zookeeper cho phép thêm thông tin xác thực ACL thông qua Curator/ZooKeeper client. Tài liệu chính thức minh họa việc tùy biến `CuratorFramework` và thêm auth info trong giai đoạn bootstrap, sau đó đăng ký lớp cấu hình qua cơ chế bootstrap configuration. Với Config Data import hiện đại, cần kiểm tra cách đăng ký hoặc tùy biến Curator client phù hợp phiên bản đang dùng; không mặc định rằng một ví dụ `@BootstrapConfiguration` cũ có thể áp dụng nguyên trạng cho mọi ứng dụng Config Data.
+Spring Cloud Zookeeper allows attaching ACL authentication information through the Curator/ZooKeeper client. The official documentation demonstrates customizing `CuratorFramework` and adding auth info during the bootstrap phase, then registering the configuration class via the bootstrap configuration mechanism. With modern Config Data import, check how to register or customize the Curator client for your version; do not assume an old `@BootstrapConfiguration` example applies unchanged to every Config Data application.
 
-Thông tin xác thực phải được gắn vào client trước khi client đọc các znode được bảo vệ. `username` và `password` phải lấy từ secret manager hoặc nguồn bảo mật; không hard-code giá trị thật. Cần kiểm tra ACL của từng znode và xác nhận ứng dụng chỉ đọc được context được phép.
+Authentication credentials must be attached to the client before it reads protected znodes. `username` and `password` must come from a secret manager or secure source; never hard-code real values. Inspect ACLs on each znode and verify that the application can only read permitted contexts.
 
-## 16. Độ bền và vận hành ZooKeeper ensemble
+## 16. Durability and Operating a ZooKeeper Ensemble
 
-ZooKeeper thường được triển khai thành ensemble có quorum. Khả năng đọc/ghi và tính sẵn sàng phụ thuộc số node, trạng thái leader/follower, network và dung lượng lưu trữ.
+ZooKeeper is typically deployed as a quorum-based ensemble. Read/write capability and availability depend on node count, leader/follower state, network, and storage capacity.
 
-Các nguyên tắc vận hành:
+Operational principles:
 
-- Triển khai số lượng server phù hợp để duy trì quorum khi một node lỗi; mô hình phổ biến dùng 3 hoặc 5 node.
-- Đặt các node trên failure domain khác nhau nếu hạ tầng cho phép.
-- Giám sát trạng thái quorum, latency, request rate, session expiration và dung lượng snapshot/transaction log.
-- Cấu hình connect string chứa các thành viên ensemble, không chỉ một node đơn lẻ trong production.
-- Đặt timeout/retry phù hợp với network và startup requirements.
-- Backup dữ liệu ZooKeeper theo quy trình snapshot/backup được hỗ trợ và thử restore.
-- Không dùng ZooKeeper làm kho lưu file lớn hoặc dữ liệu thay đổi liên tục với tần suất cao.
+- Deploy an appropriate number of servers to maintain quorum when a node fails; common topologies use 3 or 5 nodes.
+- Place nodes across different failure domains if the infrastructure permits.
+- Monitor quorum status, latency, request rate, session expirations, and snapshot/transaction log storage.
+- Configure the connect string with all ensemble members, not just a single node in production.
+- Set timeouts/retries appropriate for network and startup requirements.
+- Back up ZooKeeper data using supported snapshot/backup procedures and test restores.
+- Do not use ZooKeeper as storage for large files or high-frequency continuously changing data.
 
-ZooKeeper có thể lưu cấu hình, nhưng không thay thế hệ thống quản lý phiên bản. Nếu cần audit ai thay đổi giá trị nào, lúc nào và rollback về commit trước, hãy xây dựng pipeline cập nhật có log hoặc dùng backend có version control.
+ZooKeeper can store configuration, but it does not replace a version control system. If you need to audit who changed what value and when, and roll back to a previous commit, build a logged update pipeline or use a version-controlled backend.
 
-## 17. Chẩn đoán lỗi thường gặp
+## 17. Troubleshooting Common Issues
 
-| Biểu hiện | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| Ứng dụng không kết nối được ZooKeeper | Sai connect string, DNS, firewall, ensemble mất quorum hoặc port sai | Kiểm tra connect string, network và trạng thái ensemble |
-| Import không được kích hoạt | Thiếu starter hoặc thiếu `spring.config.import` | Kiểm tra dependency và log Config Data |
-| Client đọc context rỗng | Sai `spring.application.name`, profile, root hoặc default context | Đối chiếu các path `/config/...` thực tế trong ZooKeeper |
-| Giá trị application không ghi đè giá trị chung | Context cụ thể không tồn tại hoặc tên context sai | Kiểm tra application name và profile separator |
-| Profile-specific value không được nạp | Active profile không đúng hoặc znode dùng separator khác | Kiểm tra `spring.profiles.active` và `profile-separator` |
-| App vẫn chạy khi ZooKeeper lỗi | Import có tiền tố `optional:` hoặc fallback được cấu hình | Xác nhận chính sách required/optional và giá trị dự phòng |
-| `NoNode` hoặc `NONODE` | Parent/context znode chưa được tạo hoặc path sai | Tạo parent trước và kiểm tra chính tả path |
-| `NoAuth` hoặc `NoAuthException` | ACL không cấp quyền đọc hoặc auth info không được gửi | Kiểm tra auth scheme, identity và ACL của từng context |
-| Cập nhật znode nhưng bean chưa đổi | Client chưa refresh hoặc bean giữ state cũ | Gọi refresh, kiểm tra Environment và refresh scope/rebind |
-| Chỉ một số instance nhận giá trị mới | Một số instance không refresh, cache/session lỗi hoặc đang kết nối ensemble khác | Kiểm tra log và trạng thái từng replica |
-| Import location không dùng connect-string đã đặt | Location trong `spring.config.import` có độ ưu tiên cao hơn | Kiểm tra URI/location ngay trong import |
+| Application cannot connect to ZooKeeper | Wrong connect string, DNS, firewall, lost ensemble quorum, or wrong port | Check connect string, network, and ensemble health |
+| Import is not activated | Missing starter or missing `spring.config.import` | Check dependencies and Config Data logs |
+| Client reads empty contexts | Wrong `spring.application.name`, profile, root, or default context | Compare against actual `/config/...` paths in ZooKeeper |
+| Application value does not override shared value | Specific context does not exist or context name is wrong | Check application name and profile separator |
+| Profile-specific value is not loaded | Incorrect active profile or znode uses a different separator | Check `spring.profiles.active` and `profile-separator` |
+| App still starts when ZooKeeper fails | Import has `optional:` prefix or fallback is configured | Verify required/optional policy and fallback values |
+| `NoNode` or `NONODE` | Parent/context znode not created yet or wrong path | Create parent first and check path spelling |
+| `NoAuth` or `NoAuthException` | ACL denies read permission or auth info not sent | Check auth scheme, identity, and ACL of each context |
+| Znode updated but bean did not change | Client has not refreshed or bean holds stale state | Trigger refresh, inspect `Environment` and refresh scope/rebind |
+| Only some instances receive new value | Some instances did not refresh, cache/session issue, or connected to different ensemble | Check logs and status of each replica |
+| Import location ignores configured connect-string | Location in `spring.config.import` takes higher precedence | Check URI/location directly inside the import |
 
-## 18. Quy trình triển khai từng bước
+## 18. Step-by-Step Implementation Procedure
 
-1. **Chọn phiên bản:** xác định Spring Boot, Spring Cloud release train và ZooKeeper version tương thích.
-2. **Cấp dependency:** thêm `spring-cloud-starter-zookeeper-config` và quản lý phiên bản qua BOM.
-3. **Tạo ensemble:** xác nhận quorum, DNS, port, TLS/authentication và connect string.
-4. **Tạo namespace:** chuẩn bị root context, application context và profile-specific context.
-5. **Đặt dữ liệu:** tạo persistent znode cho các key cần thiết, kiểm tra UTF-8 và giá trị.
-6. **Cấu hình import:** khai báo `spring.config.import=zookeeper:` hoặc import location phù hợp.
-7. **Đặt application/profile:** xác nhận `spring.application.name` và active profile khớp context.
-8. **Kiểm tra precedence:** tạo một khóa trùng ở context chung và context riêng, xác nhận giá trị cụ thể thắng.
-9. **Bind bean:** dùng `@ConfigurationProperties` và validation.
-10. **Bảo vệ ACL:** cấp quyền đọc tối thiểu cho client và quyền ghi riêng cho pipeline.
-11. **Kiểm tra refresh:** thay znode trong staging, gọi refresh hoặc xác minh watcher theo phiên bản.
-12. **Kiểm tra nhiều replica:** xác nhận tất cả instance nạp đúng cấu hình và có chính sách fallback phù hợp.
-13. **Thiết lập backup/monitoring:** giám sát quorum, latency, session và khả năng restore.
+1. **Choose versions:** Identify compatible Spring Boot, Spring Cloud release train, and ZooKeeper versions.
+2. **Add dependency:** Add `spring-cloud-starter-zookeeper-config` and manage versions via BOM.
+3. **Set up ensemble:** Verify quorum, DNS, ports, TLS/authentication, and connect string.
+4. **Create namespace:** Prepare the root context, application contexts, and profile-specific contexts.
+5. **Populate data:** Create persistent znodes for required keys, verifying UTF-8 and values.
+6. **Configure import:** Declare `spring.config.import=zookeeper:` or the appropriate import location.
+7. **Set application/profile:** Confirm `spring.application.name` and active profiles match contexts.
+8. **Verify precedence:** Create an overlapping key in shared and specific contexts, and confirm the specific value wins.
+9. **Bind beans:** Use `@ConfigurationProperties` and validation.
+10. **Secure with ACLs:** Grant least-privilege read access to clients and dedicated write access to pipelines.
+11. **Test refresh:** Modify a znode in staging, trigger refresh, or verify watcher behavior for your version.
+12. **Test multiple replicas:** Confirm all instances load configuration properly and have an appropriate fallback policy.
+13. **Set up backup/monitoring:** Monitor quorum, latency, sessions, and restore capability.
 
-## 19. Checklist trước khi đưa vào production
+## 19. Production Readiness Checklist
 
-- [ ] Đã thêm `spring-cloud-starter-zookeeper-config` và dùng Spring Cloud BOM tương thích.
-- [ ] `spring.config.import` khai báo đúng scheme `zookeeper:`.
-- [ ] Đã chọn import bắt buộc hay optional theo mức độ quan trọng của cấu hình.
-- [ ] Connect string chứa các node ensemble cần thiết.
-- [ ] `spring.application.name` khớp application context trong ZooKeeper.
-- [ ] Active profile và profile separator khớp các znode đã tạo.
-- [ ] Root và default context được tài liệu hóa.
-- [ ] Các context chung, riêng application và profile-specific có thứ tự ưu tiên đúng.
-- [ ] Znode cấu hình dùng persistent node và dữ liệu có kích thước phù hợp.
-- [ ] ACL chỉ cấp quyền cần thiết; không dùng `world:anyone` với quyền ghi.
-- [ ] Credential được quản lý an toàn và TLS/network policy phù hợp.
-- [ ] Đã kiểm thử `@ConfigurationProperties` và validation.
-- [ ] Đã kiểm thử refresh và hành vi bean sau khi thay đổi znode.
-- [ ] Đã xác minh watcher có được hỗ trợ trong đúng phiên bản đang chạy hay chưa.
-- [ ] Đã kiểm tra mọi replica và tình huống ZooKeeper mất kết nối.
-- [ ] Có backup, restore test, audit và quy trình rollback cấu hình.
+- [ ] Added `spring-cloud-starter-zookeeper-config` and used a compatible Spring Cloud BOM.
+- [ ] `spring.config.import` declares the `zookeeper:` scheme properly.
+- [ ] Selected required or optional import based on configuration criticality.
+- [ ] Connect string includes all necessary ensemble nodes.
+- [ ] `spring.application.name` matches the application context in ZooKeeper.
+- [ ] Active profiles and profile separator match the created znodes.
+- [ ] Root and default context are documented.
+- [ ] Shared, application-specific, and profile-specific contexts follow the expected precedence order.
+- [ ] Configuration znodes use persistent nodes and appropriately sized data.
+- [ ] ACLs grant only necessary permissions; `world:anyone` does not have write access.
+- [ ] Credentials are managed securely and TLS/network policies are appropriate.
+- [ ] Tested `@ConfigurationProperties` and validation.
+- [ ] Tested refresh and bean behavior after znode changes.
+- [ ] Verified whether watches are supported in the exact running version.
+- [ ] Tested across all replicas and ZooKeeper disconnect scenarios.
+- [ ] Backup, restore testing, auditing, and configuration rollback procedures are in place.
 
-## 20. Tài liệu tham khảo
+## 20. References
 
 - [Spring Cloud Zookeeper — Distributed Configuration](https://docs.spring.io/spring-cloud-zookeeper/reference/config.html)
 - [Spring Cloud Zookeeper — Quick Start](https://docs.spring.io/spring-cloud-zookeeper/reference/)

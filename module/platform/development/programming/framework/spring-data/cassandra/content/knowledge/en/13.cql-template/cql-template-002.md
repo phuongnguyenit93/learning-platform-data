@@ -1,19 +1,19 @@
-# SELECT, INSERT, UPDATE và DELETE theo khóa với CQL và CqlTemplate
+# Key-Based SELECT, INSERT, UPDATE, and DELETE with CQL and CqlTemplate
 
-Trong **Spring Data Cassandra**, `CqlTemplate` là lớp hỗ trợ thực thi **CQL trực tiếp** trên Apache Cassandra. Nó cung cấp các phương thức đọc hàng, ánh xạ kết quả, thực hiện `INSERT`, `UPDATE`, `DELETE` và chuyển ngoại lệ từ Java Driver sang hệ ngoại lệ truy cập dữ liệu của Spring. Đổi lại, lập trình viên phải tự viết câu CQL và xác định cách chuyển hàng dữ liệu thành đối tượng Java.
+In **Spring Data Cassandra**, `CqlTemplate` is the class that supports executing **CQL directly** on Apache Cassandra. It provides methods for reading rows, mapping results, executing `INSERT`, `UPDATE`, and `DELETE`, and translating Java Driver exceptions into Spring's data access exception hierarchy. In return, developers must write the CQL statements themselves and specify how to transform data rows into Java objects.
 
-Bài học thuộc chương **CQL và CqlTemplate** của module **SPRING_DATA_CASSANDRA**. Mục tiêu là thực hiện bốn thao tác dữ liệu cơ bản **theo đúng primary key**, không chỉ học thuộc cú pháp. Bởi Cassandra lưu dữ liệu theo partition key và clustering columns, một `SELECT` hoặc `UPDATE` hợp lệ ở SQL quan hệ chưa chắc được Cassandra hỗ trợ hoặc có hiệu năng ổn định. Các ví dụ cũng liên hệ với entity mapping, repository, `CassandraTemplate`, consistency, paging và cách làm việc đúng với mô hình phân tán.
+This lesson belongs to the **CQL and CqlTemplate** chapter of the **SPRING_DATA_CASSANDRA** module. The goal is to perform the four basic data operations **using the proper primary key**, not just memorize syntax. Because Cassandra stores data by partition key and clustering columns, a `SELECT` or `UPDATE` that is valid in relational SQL may not be supported by Cassandra or may not have stable performance. The examples also connect with entity mapping, repositories, `CassandraTemplate`, consistency, paging, and proper patterns for working with a distributed model.
 
-## 1. CqlTemplate đứng ở đâu trong hệ sinh thái Spring Data Cassandra?
+## 1. Where Does CqlTemplate Fit in the Spring Data Cassandra Ecosystem?
 
-| API | Đơn vị lập trình chủ yếu | Khi nào chọn? |
+| API | Primary Programming Unit | When to Choose? |
 |---|---|---|
-| `CqlTemplate` / `CqlOperations` | Chuỗi CQL, bind parameters, `RowMapper` | Cần kiểm soát rõ statement và kết quả CQL |
-| `CassandraTemplate` / `CassandraOperations` | Entity, `Query`, `Criteria`, mapping metadata | Truy vấn theo khóa nhưng muốn framework ánh xạ entity |
-| `CassandraRepository` | Interface CRUD và query methods | Những thao tác ổn định, đơn giản theo khóa |
-| Java Driver `CqlSession` | `PreparedStatement`, `BoundStatement`, `Row` | Cần kiểm soát tùy chọn statement, paging hoặc CQL đặc biệt |
+| `CqlTemplate` / `CqlOperations` | CQL strings, bind parameters, `RowMapper` | Need explicit control over CQL statements and results |
+| `CassandraTemplate` / `CassandraOperations` | Entities, `Query`, `Criteria`, mapping metadata | Key-based queries where you want the framework to map entities |
+| `CassandraRepository` | CRUD interfaces and query methods | Stable, simple key-based operations |
+| Java Driver `CqlSession` | `PreparedStatement`, `BoundStatement`, `Row` | Need fine-grained control over statement options, paging, or special CQL |
 
-`CqlTemplate` là nền tảng CQL-level của Spring Data; nó không tương đương một ORM tự động suy ra cấu trúc khóa. Với `CqlTemplate`, thường cần tự viết `SELECT` và ánh xạ `Row`; với `CassandraTemplate`, một entity `@Table` có thể được framework ánh xạ dựa trên metadata.
+`CqlTemplate` is the CQL-level foundation of Spring Data; it is not equivalent to an ORM that automatically infers key structures. With `CqlTemplate`, you typically write `SELECT` and map `Row` manually; with `CassandraTemplate`, a `@Table` entity can be mapped by the framework based on metadata.
 
 ~~~text
 Service / DAO
@@ -31,21 +31,21 @@ Service / DAO
 Java Driver / CqlSession
     |
     v
-Cassandra cluster → replica theo partition key
+Cassandra cluster → replicas by partition key
 ~~~
 
-Cả hai template đều truy cập cùng Cassandra cluster. Việc đổi từ `CassandraRepository` sang `CqlTemplate` **không** tạo index, không sửa partition key và không cho phép dùng `WHERE` tùy ý.
+Both templates access the same Cassandra cluster. Switching from `CassandraRepository` to `CqlTemplate` does **not** create indexes, fix partition keys, or enable arbitrary `WHERE` clauses.
 
-## 2. Thiết kế bảng theo bốn thao tác cần thực hiện
+## 2. Designing a Table Around the Four Operations
 
-Giả sử ứng dụng quản lý đơn hàng cần:
+Suppose an order management application needs to:
 
-1. `SELECT` 20 đơn hàng gần nhất của **một khách hàng trong một tháng**.
-2. `INSERT` một đơn mới, có ID ổn định qua các lần retry.
-3. `UPDATE` trạng thái hoặc tổng tiền của **một hàng đã xác định**.
-4. `DELETE` một đơn theo đúng khóa hàng, khi quy trình nghiệp vụ cho phép.
+1. `SELECT` the 20 most recent orders of **a customer in a given month**.
+2. `INSERT` a new order with a stable ID across retries.
+3. `UPDATE` the status or total amount of **an identified row**.
+4. `DELETE` an order by its exact row key when business workflows allow.
 
-Bảng theo truy vấn:
+Query-driven table:
 
 ~~~sql
 CREATE TABLE orders_by_customer_month (
@@ -64,35 +64,35 @@ CREATE TABLE orders_by_customer_month (
 ) WITH CLUSTERING ORDER BY (created_at DESC, order_id ASC);
 ~~~
 
-Phân tích primary key:
+Primary key breakdown:
 
-| Cột | Vai trò | Vì sao chọn? |
+| Column | Role | Why Chosen? |
 |---|---|---|
-| `tenant_id` | Partition key, thành phần 1 | Cô lập đường truy vấn theo tenant |
-| `customer_id` | Partition key, thành phần 2 | Giới hạn dữ liệu của khách |
-| `month_bucket` | Partition key, thành phần 3 | Không để lịch sử một khách tăng vô hạn trong một partition |
-| `created_at` | Clustering column 1, giảm dần | Đọc bản ghi mới nhất trước |
-| `order_id` | Clustering column 2 | Phân biệt hai đơn cùng thời điểm |
-| `status`, `total_amount` | Cột thường | Thuộc tính nghiệp vụ có thể cập nhật |
+| `tenant_id` | Partition key, component 1 | Isolates query paths by tenant |
+| `customer_id` | Partition key, component 2 | Scopes customer data |
+| `month_bucket` | Partition key, component 3 | Prevents a single customer's history from growing unboundedly in one partition |
+| `created_at` | Clustering column 1, descending | Reads the newest records first |
+| `order_id` | Clustering column 2 | Disambiguates two orders with the same timestamp |
+| `status`, `total_amount` | Regular columns | Updatable business attributes |
 
-Với bảng này, **đủ partition key** là `(tenant_id, customer_id, month_bucket)`; **đủ primary key của một hàng** phải gồm **cả** `created_at` và `order_id`.
+With this table, the **full partition key** is `(tenant_id, customer_id, month_bucket)`; the **full primary key of a row** must **also** include `created_at` and `order_id`.
 
 ~~~text
-Partition (tenant A, customer C, tháng 11)
+Partition (tenant A, customer C, month 11)
    created_at DESC            order_id     status
    2026-11-25T09:30:00Z       id-003       PAID
    2026-11-25T09:10:00Z       id-002       NEW
    2026-11-24T15:00:00Z       id-001       PAID
 
-Partition (tenant A, customer C, tháng 10)
-   ... tập hàng khác ...
+Partition (tenant A, customer C, month 10)
+   ... another set of rows ...
 ~~~
 
-`id-001` chỉ là nhãn minh họa. Trong bảng thật, `order_id` là UUID. Nếu hệ thống cần **tra một đơn chỉ bằng `order_id`**, bảng này không trực tiếp đáp ứng vì `order_id` không đủ để tìm partition; phải có một bảng tra theo ID hoặc một đường truy cập khác được thiết kế phù hợp.
+`id-001` is only an illustrative label. In the actual table, `order_id` is a UUID. If the system needs to **look up an order solely by `order_id`**, this table does not directly satisfy that because `order_id` is insufficient to locate the partition; there must be an ID lookup table or another suitably designed access path.
 
-## 3. Chuẩn bị CqlTemplate và dữ liệu CQL
+## 3. Preparing CqlTemplate and CQL Data
 
-Khi Spring Boot đã cấu hình `CqlSession` bằng contact points, local datacenter, keyspace và credentials, có thể khai báo `CqlTemplate` một lần ở application context:
+Once Spring Boot has configured `CqlSession` with contact points, local datacenter, keyspace, and credentials, `CqlTemplate` can be declared once in the application context:
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -111,9 +111,9 @@ public class CqlAccessConfiguration {
 }
 ~~~
 
-Nếu ứng dụng đã có bean `CqlOperations` phù hợp, **không tạo thêm bean cùng mục đích** mà không kiểm soát cách inject. `CqlSession` nên là bean dùng chung, không được tạo rồi đóng trong mỗi request.
+If the application already has a suitable `CqlOperations` bean, **do not create another bean for the same purpose** without controlling how it is injected. `CqlSession` should be a shared bean, not created and closed on every request.
 
-Ví dụ cấu hình kết nối Spring Boot 3.x:
+Spring Boot 3.x connection configuration example:
 
 ~~~yaml
 spring:
@@ -128,11 +128,11 @@ spring:
     schema-action: NONE
 ~~~
 
-Các host, DC và keyspace là ví dụ, phải thay bằng giá trị thực của cluster. Keyspace **phải được tạo trước**; `schema-action: NONE` để ứng dụng không tự tạo/xóa bảng production. Không commit credentials thật vào repository. Nếu dùng TLS hoặc managed Cassandra, cấu hình kết nối phải tuân thủ hướng dẫn của môi trường đó.
+Hosts, DC, and keyspace are examples and must be replaced with the actual cluster values. The keyspace **must be created beforehand**; `schema-action: NONE` prevents the application from automatically creating or dropping production tables. Do not commit real credentials into the repository. If using TLS or managed Cassandra, connection configuration must follow that environment's guidelines.
 
-### 3.1. Xác định RowMapper trước khi đọc
+### 3.1. Defining RowMapper Before Reading
 
-`CqlTemplate` không tự tạo entity `@Table` từ `Row` trong mọi lời gọi; thường dùng `RowMapper<T>` để chỉ rõ cột nào ánh xạ vào đối tượng Java. Một projection dành cho màn hình danh sách:
+`CqlTemplate` does not automatically instantiate a `@Table` entity from a `Row` in every call; you typically use a `RowMapper<T>` to specify which columns map to a Java object. A projection for a list view:
 
 ~~~java
 package example.orders;
@@ -149,7 +149,7 @@ public record OrderSummary(
 }
 ~~~
 
-`RowMapper` là functional interface, nhận `Row` và số thứ tự hàng:
+`RowMapper` is a functional interface receiving a `Row` and the row number:
 
 ~~~java
 import org.springframework.data.cassandra.core.cql.RowMapper;
@@ -162,11 +162,11 @@ RowMapper<OrderSummary> orderMapper = (row, rowNum) ->
                 row.getBigDecimal("total_amount"));
 ~~~
 
-Kiểu `timestamp` CQL thường được giải mã thành `Instant`; `decimal` thành `BigDecimal`. Nếu nullable, getter có thể trả `null`. Cần định nghĩa chính sách kiểm tra dữ liệu thiếu và không biến `null` thành giá trị mặc định làm mất thông tin.
+The CQL `timestamp` type is typically decoded as `Instant`; `decimal` as `BigDecimal`. If nullable, getters may return `null`. You must define a policy for validating missing data and avoid converting `null` into default values that lose information.
 
-## 4. SELECT: đọc theo partition key và clustering columns
+## 4. SELECT: Reading by Partition Key and Clustering Columns
 
-### 4.1. Đọc danh sách mới nhất trong một partition
+### 4.1. Reading the Latest List in a Partition
 
 CQL:
 
@@ -179,7 +179,7 @@ WHERE tenant_id = ?
 LIMIT 20;
 ~~~
 
-Phương thức trong một DAO có `CqlOperations`:
+Method in a DAO using `CqlOperations`:
 
 ~~~java
 import java.time.LocalDate;
@@ -220,13 +220,13 @@ public class OrderCqlReader {
 }
 ~~~
 
-Đoạn này sử dụng **Java text block** (Java 15+). Với phiên bản Java cũ hơn có thể nối chuỗi thông thường. Việc truyền `tenantId`, `customerId`, `monthBucket` dưới dạng đối số cho `query(String, RowMapper<T>, Object...)` tạo đường **prepared/bound** của template; không nối giá trị người dùng vào chuỗi CQL.
+This snippet uses a **Java text block** (Java 15+). On older Java versions, standard string concatenation can be used. Passing `tenantId`, `customerId`, and `monthBucket` as arguments to `query(String, RowMapper<T>, Object...)` uses the template's **prepared/bound** path; do not concatenate user values into CQL strings.
 
-Cassandra định vị partition nhờ đủ ba cột khóa, rồi đọc theo `created_at DESC` và `order_id ASC`. `LIMIT 20` hạn chế số hàng trong kết quả **của truy vấn đúng khóa**, không phải một cơ chế giới hạn chi phí khi cố tình quét dữ liệu bằng `ALLOW FILTERING`.
+Cassandra locates the partition using all three partition key columns, then reads in `created_at DESC` and `order_id ASC` order. `LIMIT 20` caps the number of rows returned **by a properly keyed query**, not a cost-limiting mechanism when deliberately scanning data with `ALLOW FILTERING`.
 
-### 4.2. Đọc chính xác một hàng
+### 4.2. Reading Exactly One Row
 
-Khi biết toàn bộ primary key:
+When the entire primary key is known:
 
 ~~~sql
 SELECT order_id, created_at, status, total_amount
@@ -238,7 +238,7 @@ WHERE tenant_id = ?
   AND order_id = ?;
 ~~~
 
-Trong service:
+In a service:
 
 ~~~java
 public Optional<OrderSummary> findExact(
@@ -260,13 +260,13 @@ public Optional<OrderSummary> findExact(
 }
 ~~~
 
-`this.cql` và `ORDER_MAPPER` là các thành phần của lớp `OrderCqlReader` ở ví dụ trước; cần import `Optional` và `Instant`. Vì truy vấn có **đúng toàn bộ primary key**, kết quả hợp lệ có tối đa một hàng.
+`this.cql` and `ORDER_MAPPER` are members of the `OrderCqlReader` class from the previous example; `Optional` and `Instant` must be imported. Because the query specifies the **exact full primary key**, a valid result has at most one row.
 
-Có thể dùng `queryForObject(cql, mapper, args...)` nếu hợp đồng yêu cầu **đúng một hàng**. Tuy nhiên, cần nhớ rằng API dạng này có thể ném `IncorrectResultSizeDataAccessException` nếu không có hàng hoặc có số hàng khác kỳ vọng; `query(...).stream().findFirst()` diễn đạt rõ hơn tình huống không tìm thấy. Không dùng `findFirst()` để che giấu truy vấn vốn có thể trả nhiều hàng một cách bất ngờ.
+You can use `queryForObject(cql, mapper, args...)` if the contract requires **exactly one row**. However, keep in mind that this API can throw `IncorrectResultSizeDataAccessException` if there are zero rows or a different number of rows than expected; `query(...).stream().findFirst()` expresses the not-found case more clearly. Do not use `findFirst()` to mask a query that could unexpectedly return multiple rows.
 
-### 4.3. Lọc theo khoảng thời gian
+### 4.3. Filtering by Time Range
 
-Khi `created_at` là clustering column đầu tiên, truy vấn khoảng trong **một partition** có thể dùng:
+When `created_at` is the first clustering column, a range query within **a single partition** can use:
 
 ~~~sql
 SELECT order_id, created_at, status
@@ -279,7 +279,7 @@ WHERE tenant_id = ?
 LIMIT 100;
 ~~~
 
-Ví dụ bind:
+Binding example:
 
 ~~~java
 List<OrderSummary> window = cql.query(
@@ -297,23 +297,23 @@ List<OrderSummary> window = cql.query(
         Instant.parse("2026-11-25T12:00:00Z"));
 ~~~
 
-Khoảng nửa mở `[09:00, 12:00)` giúp tránh lấy trùng mốc khi chia thời gian thành nhiều khoảng liên tiếp. CQL `timestamp` có độ chính xác mili giây, nên thời gian đưa vào partition/clustering key phải có quy tắc chuẩn hóa thống nhất khi ghi và truy vấn.
+The half-open interval `[09:00, 12:00)` avoids boundary duplicates when splitting time into consecutive intervals. CQL `timestamp` has millisecond precision, so timestamps placed into partition/clustering keys must follow a consistent normalization rule during both writes and queries.
 
-### 4.4. Những SELECT không phù hợp với bảng này
+### 4.4. SELECT Queries That Do Not Fit This Table
 
-| Truy vấn muốn thực hiện | Vấn đề | Hướng xử lý |
+| Desired Query | Problem | Resolution |
 |---|---|---|
-| Chỉ `WHERE customer_id = ?` | Thiếu `tenant_id`, `month_bucket` trong partition key | Bổ sung khóa theo API hoặc thiết kế bảng khác |
-| `WHERE status = 'PAID'` toàn hệ thống | `status` là cột thường | Access table theo trạng thái, hoặc index được chứng minh phù hợp |
-| `WHERE order_id = ?` | `order_id` không định vị được partition | Dùng `orders_by_id` hoặc bảng tra cứu theo ID |
-| `ORDER BY total_amount DESC` | `total_amount` không phải clustering column | Bảng truy cập/xếp hạng phù hợp |
-| Chỉ `WHERE tenant_id = ?` | Partition key ghép chưa đầy đủ | Không xem đây là scan hiệu quả mặc định |
+| Only `WHERE customer_id = ?` | Missing `tenant_id`, `month_bucket` in partition key | Supply full key in API or design another table |
+| System-wide `WHERE status = 'PAID'` | `status` is a regular column | Status-keyed access table, or a proven suitable index |
+| `WHERE order_id = ?` | `order_id` cannot locate the partition | Use `orders_by_id` or an ID lookup table |
+| `ORDER BY total_amount DESC` | `total_amount` is not a clustering column | Dedicated access/ranking table |
+| Only `WHERE tenant_id = ?` | Composite partition key is incomplete | Do not treat as a default efficient scan |
 
-**`CqlTemplate` không tự thêm `ALLOW FILTERING`.** Không nên thêm tùy chọn này chỉ để query chạy được khi bộ lọc thiếu đường khóa; việc lọc có thể duyệt lượng dữ liệu rất lớn, không đạt SLA.
+**`CqlTemplate` does not automatically add `ALLOW FILTERING`.** Do not add this option just to make a query run when the filter lacks a key path; filtering can scan huge amounts of data and miss SLAs.
 
-## 5. INSERT: tạo một hàng bằng toàn bộ primary key
+## 5. INSERT: Creating a Row Using the Full Primary Key
 
-Trong Cassandra, `INSERT` bắt buộc cung cấp **đủ toàn bộ primary key** để xác định hàng. Ví dụ:
+In Cassandra, `INSERT` requires supplying the **entire primary key** to identify the row. Example:
 
 ~~~sql
 INSERT INTO orders_by_customer_month (
@@ -322,7 +322,7 @@ INSERT INTO orders_by_customer_month (
 ) VALUES (?, ?, ?, ?, ?, ?, ?);
 ~~~
 
-Thực thi bằng `CqlTemplate`:
+Executing with `CqlTemplate`:
 
 ~~~java
 import java.math.BigDecimal;
@@ -347,31 +347,31 @@ public boolean insertOrder(
 }
 ~~~
 
-`execute(String, Object...)` dùng prepared statement và bind giá trị. Phương thức trả `boolean` thể hiện kết quả **applied** theo ngữ nghĩa của CQL/driver, **không phải số hàng được thêm**. Với lệnh ghi vô điều kiện, việc thành công không có nghĩa trước đó chưa tồn tại hàng ở khóa ấy.
+`execute(String, Object...)` uses a prepared statement and binds values. The method returns a `boolean` representing the **applied** result under CQL/driver semantics, **not the number of rows inserted**. For an unconditional write, success does not mean no row existed at that key beforehand.
 
-### 5.1. INSERT của Cassandra là upsert
+### 5.1. Cassandra INSERT Is an Upsert
 
-Nếu hai `INSERT` sử dụng **cùng toàn bộ primary key**, Cassandra không thêm hai hàng phân biệt; nó ghi vào cùng vị trí hàng và hòa giải các giá trị cột theo cơ chế timestamp của Cassandra. Vì vậy:
+If two `INSERT` statements use the **exact same full primary key**, Cassandra does not add two distinct rows; it writes to the same row location and reconciles column values using Cassandra's timestamp mechanism. Therefore:
 
-- `INSERT` **không mặc nhiên báo lỗi trùng khóa** như một số cơ sở dữ liệu quan hệ.
-- Ghi lại cùng khóa và cùng payload thường thuận lợi cho retry, nhưng phải xem xét thời điểm ghi, TTL và tác động của các mutation cạnh tranh.
-- Nếu mỗi lần retry lại sinh `UUID.randomUUID()` hoặc `Instant.now()` làm một phần primary key, **khóa mới khác khóa cũ** và có thể xuất hiện hai hàng cho cùng một đơn nghiệp vụ.
-- Nếu cần đảm bảo một mã nghiệp vụ chỉ được tạo một lần, phải thiết kế cơ chế uniqueness riêng; không suy ra uniqueness toàn hệ thống từ UUID hay một bảng truy cập theo khách.
+- `INSERT` **does not by default raise a duplicate-key error** like some relational databases.
+- Re-writing the same key with the same payload is generally retry-friendly, though you must consider write timestamps, TTLs, and the impact of concurrent mutations.
+- If each retry generates a new `UUID.randomUUID()` or `Instant.now()` as part of the primary key, **the new key differs from the old key** and two rows can appear for the same business order.
+- If you must guarantee a business identifier is created only once, design a dedicated uniqueness mechanism; do not infer system-wide uniqueness from a UUID or a customer-scoped access table.
 
-Ví dụ tạo ID đúng:
+Example of generating a proper ID:
 
 ~~~java
 UUID orderId = UUID.randomUUID();
 Instant createdAt = Instant.parse("2026-11-25T09:30:00.123Z");
 LocalDate monthBucket = LocalDate.of(2026, 11, 1);
 
-// Sinh một lần khi nhận command, lưu vào record/message nghiệp vụ.
-// Nếu retry cùng command: tái sử dụng orderId, createdAt, monthBucket.
+// Generate once when receiving the command, store in the business record/message.
+// When retrying the same command: reuse orderId, createdAt, monthBucket.
 ~~~
 
-### 5.2. IF NOT EXISTS có ngữ nghĩa khác
+### 5.2. IF NOT EXISTS Has Different Semantics
 
-Khi nghiệp vụ cần **chỉ thêm nếu khóa hàng chưa tồn tại**, CQL hỗ trợ lightweight transaction (LWT):
+When business logic requires **inserting only if the row key does not yet exist**, CQL supports lightweight transactions (LWT):
 
 ~~~sql
 INSERT INTO orders_by_customer_month (
@@ -381,7 +381,7 @@ INSERT INTO orders_by_customer_month (
 IF NOT EXISTS;
 ~~~
 
-Với lệnh có điều kiện, kết quả applied **false** nghĩa là điều kiện không thỏa (ví dụ hàng đã tồn tại). Trường hợp này khác với lỗi mạng, timeout hoặc exception. LWT đắt hơn thao tác thông thường và **không tự tạo giao dịch nhiều bảng**; chỉ sử dụng khi hợp đồng nghiệp vụ thực sự cần.
+With a conditional statement, an applied result of **false** means the condition was not satisfied (for example, the row already existed). This case is distinct from a network error, timeout, or exception. LWTs are more expensive than regular operations and **do not automatically create multi-table transactions**; use them only when the business contract genuinely requires them.
 
 ~~~java
 boolean inserted = cql.execute(
@@ -396,15 +396,15 @@ boolean inserted = cql.execute(
         createdAt, orderId, status, totalAmount);
 
 if (!inserted) {
-    // Khóa hàng đã tồn tại; xử lý theo hợp đồng nghiệp vụ.
+    // Row key already exists; handle according to business contract.
 }
 ~~~
 
-Nếu timeout xảy ra khi thực hiện LWT, **không tự suy ra điều kiện đã thất bại hoặc thao tác chưa được áp dụng**. Cần chiến lược retry/kiểm tra idempotency phù hợp.
+If a timeout occurs while executing an LWT, **do not automatically assume the condition failed or the operation was not applied**. An appropriate retry/idempotency verification strategy is needed.
 
-## 6. UPDATE: sửa cột thường, không sửa primary key
+## 6. UPDATE: Modifying Regular Columns, Not Primary Key Columns
 
-Để đổi trạng thái một đơn, cần biết **đủ khóa hàng**:
+To change an order's status, you must know the **full row key**:
 
 ~~~sql
 UPDATE orders_by_customer_month
@@ -433,13 +433,13 @@ public boolean updateStatus(
 }
 ~~~
 
-Thứ tự các đối số bind phải khớp **thứ tự dấu `?`** trong CQL. Trong ví dụ `UPDATE`, `status` là tham số đầu tiên, còn ở `INSERT` nó nằm sau các cột khóa. Thay đổi thứ tự có thể gây lỗi kiểu hoặc ghi sai dữ liệu hợp lệ về mặt kiểu.
+The order of bind arguments must match the **order of `?` placeholders** in the CQL. In the `UPDATE` example, `status` is the first parameter, whereas in `INSERT` it comes after the key columns. Changing the order can cause type errors or write wrong data that happens to be type-compatible.
 
-### 6.1. UPDATE cũng mang tính upsert
+### 6.1. UPDATE Also Has Upsert Semantics
 
-CQL `UPDATE` vô điều kiện có thể **tạo một hàng mới** khi hàng ở primary key chưa tồn tại. Vì vậy, `boolean` trả về sau `execute` thành công **không đồng nghĩa** “đã sửa đúng một hàng có sẵn”.
+An unconditional CQL `UPDATE` can **create a new row** when no row exists at that primary key. Thus, a `true` boolean returned from `execute` **does not mean** “updated an existing row.”
 
-Nếu cần “chỉ đổi trạng thái nếu hàng tồn tại”, có thể dùng:
+If you need “update status only if the row exists,” you can use:
 
 ~~~sql
 UPDATE orders_by_customer_month
@@ -452,11 +452,11 @@ WHERE tenant_id = ?
 IF EXISTS;
 ~~~
 
-`IF EXISTS` là điều kiện LWT, làm tăng chi phí. Một bước `SELECT` trước `UPDATE` thông thường **không thay thế** nó, vì giữa hai thao tác writer khác có thể thay đổi dữ liệu.
+`IF EXISTS` is an LWT condition, increasing cost. Performing a `SELECT` before a regular `UPDATE` **does not replace** it, because another writer can modify data between the two operations.
 
-### 6.2. Điều kiện trên giá trị hiện tại: compare-and-set
+### 6.2. Conditions on Current Values: Compare-and-Set
 
-Nếu nghiệp vụ chỉ cho phép `NEW → PAID`:
+If business rules only permit `NEW → PAID`:
 
 ~~~sql
 UPDATE orders_by_customer_month
@@ -469,27 +469,27 @@ WHERE tenant_id = ?
 IF status = 'NEW';
 ~~~
 
-LWT so sánh trạng thái hiện có trước khi thực hiện mutation. Nếu điều kiện không đúng, thao tác **không được áp dụng**. Ứng dụng cần phân biệt `false` với exception; nếu cần biết trạng thái hiện tại, có thể xử lý kết quả có điều kiện bằng driver/CQL theo API phù hợp.
+LWT compares the existing status before applying the mutation. If the condition is false, the operation is **not applied**. The application must distinguish `false` from an exception; if the current status is needed, conditional results can be inspected via the driver/CQL using the appropriate API.
 
-Lưu ý: điều kiện trên `status` ở đây là **điều kiện LWT khi đã biết toàn bộ primary key**, không phải một `SELECT WHERE status = ...` chạy trên toàn bộ bảng.
+Note: the condition on `status` here is an **LWT condition when the entire primary key is already known**, not a `SELECT WHERE status = ...` scanning the whole table.
 
-### 6.3. Không sửa thành phần khóa bằng UPDATE
+### 6.3. Do Not Modify Key Components with UPDATE
 
-Không thể dùng:
+You cannot use:
 
 ~~~sql
--- Ý tưởng sai: created_at là clustering column thuộc primary key.
+-- Wrong idea: created_at is a clustering column belonging to the primary key.
 UPDATE orders_by_customer_month
 SET created_at = ?
 WHERE tenant_id = ? AND customer_id = ?
   AND month_bucket = ? AND created_at = ? AND order_id = ?;
 ~~~
 
-Muốn đổi `created_at`, `order_id` hoặc `month_bucket` đồng nghĩa **đổi primary key**. Phải ghi hàng ở khóa mới rồi xử lý hàng ở khóa cũ, với chính sách đồng bộ, retry và đối soát. Nếu cần thường xuyên sắp xếp theo “thời điểm cập nhật” đang thay đổi, nên cân nhắc **bảng truy cập khác** thay vì di chuyển hàng liên tục.
+Changing `created_at`, `order_id`, or `month_bucket` means **changing the primary key**. You must write the row at the new key and then handle the row at the old key, with synchronization, retry, and reconciliation policies. If you frequently need to sort by a changing “updated at” timestamp, consider **another access table** instead of constantly moving rows.
 
-## 7. DELETE: xóa đúng hàng, đúng cột hoặc đúng partition
+## 7. DELETE: Deleting the Exact Row, Column, or Partition
 
-Để xóa **một hàng**:
+To delete **one row**:
 
 ~~~sql
 DELETE FROM orders_by_customer_month
@@ -517,9 +517,9 @@ public boolean deleteExact(
 }
 ~~~
 
-Cassandra ghi **tombstone** để biểu diễn xóa, vì dữ liệu có thể tồn tại trên nhiều replica và SSTable. `DELETE` thành công không tương đương “đã giải phóng dung lượng vật lý ngay lập tức”.
+Cassandra writes a **tombstone** to represent deletion, because data can exist across multiple replicas and SSTables. A successful `DELETE` does not mean “physical disk space was immediately freed.”
 
-### 7.1. Xóa một cột thường
+### 7.1. Deleting a Regular Column
 
 ~~~sql
 DELETE total_amount FROM orders_by_customer_month
@@ -530,50 +530,50 @@ WHERE tenant_id = ?
   AND order_id = ?;
 ~~~
 
-Thao tác này chỉ xóa giá trị cột `total_amount` của hàng đã định danh; các cột thường khác như `status` không bị xóa vì câu lệnh đó. Ở đường đọc, `total_amount` có thể trở thành `null`, nên DTO và nghiệp vụ phải xử lý đúng tình huống thiếu dữ liệu.
+This operation only deletes the `total_amount` column value of the identified row; other regular columns like `status` are not deleted by that statement. On the read path, `total_amount` can become `null`, so DTOs and business logic must properly handle missing data.
 
-### 7.2. Xóa cả partition là một thao tác khác
+### 7.2. Deleting an Entire Partition Is a Different Operation
 
 ~~~sql
--- CẢNH BÁO: xóa tất cả các hàng của một khách trong tháng.
+-- WARNING: deletes all rows for a customer in the month.
 DELETE FROM orders_by_customer_month
 WHERE tenant_id = ?
   AND customer_id = ?
   AND month_bucket = ?;
 ~~~
 
-Do chỉ cung cấp **partition key**, câu lệnh trên không chỉ xóa một đơn, mà đánh dấu xóa **cả partition** tương ứng. Điều này có thể phù hợp với quy trình dọn dữ liệu theo chính sách lưu giữ, nhưng đặc biệt nguy hiểm nếu API được thiết kế với mục tiêu xóa đúng một đơn.
+Because only the **partition key** is supplied, this statement does not delete just one order—it marks **the entire corresponding partition** for deletion. This may fit retention cleanup workflows, but is especially dangerous if the API was intended to delete a single order.
 
-Để tránh sai sót, nên đặt tên phương thức DAO rõ ràng như `deleteExactOrder(...)` và không dùng một hàm `deleteByCustomer(...)` mơ hồ cho cả hai ý định.
+To prevent mistakes, give DAO methods clear names like `deleteExactOrder(...)` and do not use an ambiguous `deleteByCustomer(...)` for both intentions.
 
-### 7.3. DELETE không mặc định đếm số hàng đã xóa
+### 7.3. DELETE Does Not Default to Counting Deleted Rows
 
-Một `execute("DELETE ...", args)` vô điều kiện thành công **không xác nhận** có hàng tồn tại trước đó. Nếu nghiệp vụ cần “xóa nếu có” với ngữ nghĩa applied, dùng LWT `DELETE ... IF EXISTS` theo khóa cụ thể, cân nhắc chi phí.
+A successful unconditional `execute("DELETE ...", args)` **does not confirm** that a row previously existed. If business logic needs “delete if present” with applied semantics, use LWT `DELETE ... IF EXISTS` with the full key, weighing the cost.
 
-Xóa có thể để lại tombstone cho đến khi compaction và quy tắc garbage collection phù hợp; các lần xóa/cập nhật lặp lại có thể tăng chi phí đọc. Cần thận trọng với TTL, dữ liệu replica tạm không đồng nhất và chính sách retention.
+Deletes leave tombstones until compaction and garbage collection rules apply; repeated deletes/updates can increase read overhead. Exercise care with TTLs, temporarily inconsistent replica data, and retention policies.
 
-## 8. Tổng hợp: cùng một khóa cho SELECT, INSERT, UPDATE, DELETE
+## 8. Summary: Same Key Across SELECT, INSERT, UPDATE, and DELETE
 
-| Câu lệnh | Điều kiện khóa tối thiểu cho tình huống bài học | Ý nghĩa |
+| Statement | Minimum Key Condition for the Lesson Scenario | Meaning |
 |---|---|---|
-| `SELECT` danh sách đơn | Đủ `tenant_id, customer_id, month_bucket` | Đọc nhiều hàng trong một partition |
-| `SELECT` một đơn | Đủ cả năm cột primary key | Tìm chính xác một hàng |
-| `INSERT` một đơn | Có giá trị của đủ năm cột khóa | Xác định hàng cần ghi |
-| `UPDATE` trạng thái một đơn | `WHERE` có đủ năm cột khóa | Sửa cột thường của một hàng xác định |
-| `DELETE` một đơn | `WHERE` có đủ năm cột khóa | Xóa đúng một hàng |
-| `DELETE` cả tháng của khách | Chỉ đủ ba cột partition key | Xóa cả partition, **không** chỉ một đơn |
+| `SELECT` order list | Full `tenant_id, customer_id, month_bucket` | Reads multiple rows within a partition |
+| `SELECT` single order | All five primary key columns | Finds an exact single row |
+| `INSERT` single order | Values for all five key columns | Identifies the row to write |
+| `UPDATE` single order status | `WHERE` with all five key columns | Modifies regular columns of an identified row |
+| `DELETE` single order | `WHERE` with all five key columns | Deletes an exact single row |
+| `DELETE` entire customer month | Only the three partition key columns | Deletes the entire partition, **not** just one order |
 
-Khác biệt giữa `SELECT` danh sách và `UPDATE/DELETE` một hàng là điểm cốt lõi: **đường đọc nhiều hàng cần biết partition**, còn **mutation của một hàng cần biết toàn bộ primary key**. Không áp dụng máy móc suy nghĩ “biết customer ID là đủ” khi primary key thực tế còn tenant, tháng, thời gian và ID đơn.
+The difference between a list `SELECT` and a single-row `UPDATE`/`DELETE` is a core point: **multi-row read paths need the partition**, whereas **single-row mutations need the entire primary key**. Do not mechanically assume “knowing the customer ID is enough” when the actual primary key also includes tenant, month, timestamp, and order ID.
 
-### 8.1. Vì sao một orderId chưa chắc đủ?
+### 8.1. Why Might an orderId Alone Not Be Enough?
 
-Giả sử phía client chỉ gửi:
+Suppose the client only sends:
 
 ~~~text
 PATCH /orders/{orderId}/status
 ~~~
 
-Với bảng `orders_by_customer_month`, chỉ có `orderId` chưa biết partition. Một đường tra cứu chuyên biệt có thể là:
+With `orders_by_customer_month`, having only `orderId` does not identify the partition. A dedicated lookup path could be:
 
 ~~~sql
 CREATE TABLE order_locator_by_id (
@@ -585,13 +585,13 @@ CREATE TABLE order_locator_by_id (
 );
 ~~~
 
-Ứng dụng tra `order_locator_by_id` để tìm **đủ khóa**, sau đó cập nhật `orders_by_customer_month`. Tuy nhiên đây là **bảng projection bổ sung**: phải duy trì dữ liệu ở hai bảng, giải quyết event trễ, lỗi ghi từng phần và quyền tenant; nhiều bảng không phải một transaction ACID tự động.
+The application queries `order_locator_by_id` to find the **full key**, and then updates `orders_by_customer_month`. However, this is an **additional projection table**: data must be maintained across two tables, handling late events, partial write failures, and tenant authorization; multiple tables do not form an automatic ACID transaction.
 
-Nếu `order_id` chỉ duy nhất trong mỗi tenant, hãy thiết kế locator có `(tenant_id, order_id)` làm khóa thay vì giả định ID duy nhất toàn hệ thống. Mục tiêu không phải tạo thêm bảng theo thói quen, mà là phục vụ một truy vấn sản phẩm có tần suất và SLA xác định.
+If `order_id` is only unique within each tenant, design the locator keyed by `(tenant_id, order_id)` instead of assuming globally unique IDs. The goal is not to create extra tables out of habit, but to serve a product query with defined frequency and SLAs.
 
-## 9. Prepared statements và binding an toàn
+## 9. Prepared Statements and Safe Binding
 
-Với `CqlTemplate`:
+With `CqlTemplate`:
 
 ~~~java
 cql.execute(
@@ -601,11 +601,11 @@ cql.execute(
         status, tenantId, customerId, monthBucket, createdAt, orderId);
 ~~~
 
-Phương thức `execute(String, Object...)` chuẩn bị statement và bind các giá trị. Tương tự, `query(String, RowMapper<T>, Object...)` dùng cách thực thi có bind parameters. Cách này tránh việc ghép các giá trị người dùng trực tiếp vào chuỗi CQL.
+`execute(String, Object...)` prepares the statement and binds the values. Similarly, `query(String, RowMapper<T>, Object...)` executes with bound parameters. This avoids concatenating user-supplied values directly into CQL strings.
 
-**Không bind được tên bảng hoặc tên cột thay cho CQL identifier thông thường.** Không viết API cho phép client truyền `tableName`, `columnName`, `ORDER BY` rồi ghép thẳng vào statement. Những phần cấu trúc cần được xác định bằng một **danh sách lựa chọn tin cậy** ở ứng dụng, còn dữ liệu trong `WHERE`/`SET` phải được bind.
+**You cannot bind table names or column names in place of regular CQL identifiers.** Do not expose an API allowing clients to pass `tableName`, `columnName`, or `ORDER BY` and interpolate them directly into statements. Structural parts must be resolved via a **trusted allowlist** in the application, while data values in `WHERE`/`SET` must be bound.
 
-Khi một truy vấn được gọi rất thường xuyên và muốn kiểm soát vòng đời prepared statement hay cấu hình chi tiết, có thể dùng driver:
+When a query is invoked very frequently and you want fine-grained control over prepared statement lifecycle or detailed settings, you can use the driver:
 
 ~~~java
 import java.util.UUID;
@@ -624,36 +624,36 @@ public final class OrderStatusStatement {
                 "AND month_bucket = ? AND created_at = ? AND order_id = ?");
     }
 
-    // Tạo và tái sử dụng PreparedStatement, bind ở từng lần gọi.
+    // Create and reuse PreparedStatement, binding on each invocation.
 }
 ~~~
 
-Trong ví dụ, trường `update` và `session` dành cho các phương thức tiếp theo của DAO; đoạn code nhấn mạnh **prepare một lần, bind nhiều lần**. `CqlTemplate` thích hợp khi muốn Spring quản lý execution/mapping/exception translation, còn `CqlSession` cho phép khai báo chi tiết `BoundStatement`.
+In the example, the `update` and `session` fields are intended for subsequent DAO methods; the snippet highlights **prepare once, bind many times**. `CqlTemplate` is well suited when you want Spring to manage execution, mapping, and exception translation, whereas `CqlSession` allows configuring a `BoundStatement` in detail.
 
-## 10. Consistency, retry và TTL cho thao tác ghi/xóa
+## 10. Consistency, Retries, and TTL for Write/Delete Operations
 
-### 10.1. Mức nhất quán không được quyết định bởi cú pháp SELECT/UPDATE
+### 10.1. Consistency Level Is Not Determined by SELECT/UPDATE Syntax
 
-`LOCAL_ONE`, `LOCAL_QUORUM` và các mức khác mô tả yêu cầu xác nhận replica dựa trên replication của keyspace và topology. Với RF=3 ở datacenter cục bộ, `LOCAL_QUORUM` thường yêu cầu hai replica đáp ứng. Nhưng:
+`LOCAL_ONE`, `LOCAL_QUORUM`, and other levels specify replica acknowledgment requirements based on keyspace replication and topology. With RF=3 in the local datacenter, `LOCAL_QUORUM` typically requires two replicas to respond. However:
 
-- `LOCAL_QUORUM` không sửa được `WHERE` thiếu partition key.
-- `LOCAL_QUORUM` cho một mutation không làm hai bảng projection trở thành một transaction ACID.
-- Mức nhất quán nên được chọn theo SLA, khả năng chịu lỗi, yêu cầu nghiệp vụ và cấu hình cluster thực tế.
+- `LOCAL_QUORUM` cannot fix a `WHERE` clause missing the partition key.
+- `LOCAL_QUORUM` on a single mutation does not turn two projection tables into an ACID transaction.
+- Consistency levels should be chosen according to SLAs, fault tolerance, business requirements, and actual cluster configuration.
 
-`CqlTemplate` có thể dùng cấu hình mặc định phù hợp hoặc statement do driver cung cấp với consistency rõ ràng. Khi cần điều khiển statement-specific timeout, fetch size hay idempotency flag, hãy kiểm tra API Spring Data/Java Driver của phiên bản đang sử dụng.
+`CqlTemplate` can use appropriate defaults or driver-supplied statements with explicit consistency. When you need statement-specific timeouts, fetch size, or idempotency flags, check the Spring Data / Java Driver API for your version.
 
-### 10.2. Retry phải giữ khóa và ngữ nghĩa
+### 10.2. Retries Must Preserve Keys and Semantics
 
-Sau timeout, client có thể chưa biết mutation đã được áp dụng hay chưa. Với `INSERT`/upsert cùng toàn bộ primary key và cùng dữ liệu, retry thường dễ xử lý hơn thao tác tạo ID mới mỗi lần. Nhưng retry vẫn cần xem xét:
+After a timeout, the client may not know whether the mutation was applied. With an `INSERT`/upsert sharing the exact same full primary key and data, retries are usually easier to handle than operations generating new IDs each time. Still, retries must consider:
 
-- **Idempotency** của thao tác (ví dụ phép tăng counter hoặc append list không như set một giá trị).
-- **Thứ tự cập nhật**: một thao tác đến muộn không được kéo trạng thái nghiệp vụ về giá trị cũ nếu hệ thống cần tiến trình đơn điệu.
-- **LWT**: timeout có thể có kết quả chưa rõ, cần xác minh hoặc áp dụng lại theo idempotency key/quy trình.
-- **Tải cluster**: retry đồng loạt có thể tạo bão request; cần backoff, giới hạn đồng thời và observability.
+- **Idempotency** of the operation (e.g., counter increments or list appends behave differently from setting a value).
+- **Update ordering**: a late-arriving operation must not revert business state to an older value if monotonic progression is required.
+- **LWT**: a timeout can leave the outcome unknown, requiring verification or reapplication via an idempotency key/workflow.
+- **Cluster load**: simultaneous retries can trigger request storms; use backoff, concurrency limits, and observability.
 
-### 10.3. TTL trên dữ liệu cần tự hết hạn
+### 10.3. TTL on Data That Should Self-Expire
 
-CQL cho phép TTL với thao tác ghi:
+CQL allows TTL on write operations:
 
 ~~~sql
 INSERT INTO orders_by_customer_month (
@@ -663,26 +663,26 @@ INSERT INTO orders_by_customer_month (
 USING TTL 86400;
 ~~~
 
-Ví dụ 86400 giây chỉ phù hợp khi nghiệp vụ **thật sự muốn dữ liệu ghi bởi câu lệnh này hết hạn sau một ngày**. Không đặt TTL tùy tiện cho đơn hàng cần lưu trữ lâu dài. TTL áp dụng theo quy tắc từng cell/mutation của Cassandra; khi hết hạn, tombstone có thể phát sinh. Cập nhật một cột ở thời điểm khác với TTL khác có thể làm các cột có vòng đời khác nhau.
+The 86,400-second example is only appropriate when business rules **genuinely want data written by this statement to expire after one day**. Do not set arbitrary TTLs on orders meant for long-term retention. TTL applies per Cassandra's cell/mutation rules; upon expiration, tombstones may be produced. Updating one column at a different time with a different TTL can give columns different lifecycles.
 
-## 11. Paging và LIMIT: tránh đọc vô hạn
+## 11. Paging and LIMIT: Avoiding Unbounded Reads
 
-`CqlTemplate.query(...)` tiện để ánh xạ một tập hàng **đã có giới hạn nhỏ**. Nếu ứng dụng cần đọc rất nhiều đơn trong một partition, không dùng:
+`CqlTemplate.query(...)` is convenient for mapping a **small bounded** set of rows. If the application needs to read many orders in a partition, do not use:
 
 ~~~java
-// Không phù hợp nếu truy vấn có thể trả dữ liệu rất lớn.
+// Unsuitable if the query can return a very large dataset.
 List<OrderSummary> all =
         cql.query("SELECT * FROM orders_by_customer_month", ORDER_MAPPER);
 ~~~
 
-Ngoài việc thiếu partition key, truy vấn này đòi hỏi ứng dụng xử lý một tập dữ liệu lớn không xác định. Thay vào đó:
+Besides lacking a partition key, this query forces the application to process an unbounded dataset. Instead:
 
-1. Chốt đường `WHERE` với **đầy đủ partition key**.
-2. Dùng `LIMIT` cho API chỉ cần một số hàng đầu tiên.
-3. Với danh sách dài có nút “xem thêm”, dùng **paging state** của Cassandra/driver hoặc API paging của Spring Data phù hợp.
-4. Không dùng mô hình `OFFSET 100000` hoặc tải mọi hàng rồi chia trang trong bộ nhớ.
+1. Lock down the `WHERE` clause with the **full partition key**.
+2. Use `LIMIT` for APIs needing only the first few rows.
+3. For long lists with a “load more” button, use Cassandra/driver **paging state** or Spring Data's appropriate paging API.
+4. Do not use an `OFFSET 100000` pattern or load all rows and paginate in memory.
 
-Ví dụ kiểm soát `page size` ở mức Java Driver:
+Example controlling `page size` at the Java Driver level:
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -699,39 +699,39 @@ BoundStatement bs = ps.bind(tenantId, customerId, monthBucket)
         .setPageSize(20);
 
 ResultSet rs = session.execute(bs);
-// Driver có thể tự lấy thêm trang khi duyệt ResultSet.
-// Để xây API cursor từng trang, phải quản lý paging state đúng cách,
-// không lặp toàn bộ ResultSet và nghĩ rằng chỉ có 20 hàng.
+// The driver can automatically fetch more pages when iterating ResultSet.
+// To build a page-by-page cursor API, manage paging state properly
+// instead of iterating the entire ResultSet and assuming there are only 20 rows.
 ~~~
 
-`setPageSize(20)` điều khiển số hàng trên **một lần fetch** tương ứng, **không tương đương `LIMIT 20`** tổng số hàng. Khi duyệt đồng bộ `ResultSet`, driver có thể tự fetch các trang tiếp theo. Muốn API “mỗi request trả một trang”, cần sử dụng API paging/driver theo đúng ngữ nghĩa và quản lý cursor sau trang đã tiêu thụ; không chỉ đặt page size rồi `forEach` toàn bộ `ResultSet`.
+`setPageSize(20)` controls the number of rows per **individual fetch**, **not `LIMIT 20`** total rows. When iterating `ResultSet` synchronously, the driver can automatically fetch subsequent pages. To build an API where “each request returns one page,” use the paging/driver API according to its exact semantics and manage the cursor after the consumed page; do not just set page size and `forEach` over the entire `ResultSet`.
 
-Paging state gắn với statement, điều kiện và tham số tương thích. Không dùng paging state của khách C/tháng 11 cho khách khác hoặc tháng khác. Nếu cần lịch sử nhiều tháng, ứng dụng phải quản lý cursor/tập kết quả cho **nhiều partition** rồi ghép thứ tự, chứ không có một cursor toàn cục miễn phí.
+Paging state is tied to a compatible statement, condition, and parameters. Do not reuse customer C / month 11's paging state for another customer or month. If multi-month history is needed, the application must manage cursors/result sets across **multiple partitions** and merge ordering, rather than getting a free global cursor.
 
-## 12. Kiểm thử CRUD và cách xác nhận kết quả
+## 12. Testing CRUD and Verifying Results
 
-Khi đã có test Cassandra instance, keyspace và bảng fixture, nên kiểm thử bằng dữ liệu thật:
+Once you have a test Cassandra instance, keyspace, and fixture tables, test with real data:
 
-| Tình huống | Kết quả cần xác minh |
+| Scenario | Result to Verify |
 |---|---|
-| `INSERT` hàng mới | `SELECT` đúng toàn bộ primary key trả dữ liệu đã ghi |
-| Ghi lại cùng khóa/payload | Không sinh hàng thứ hai với khóa khác |
-| Retry cố tình đổi `order_id` | Chỉ ra nguy cơ sinh hàng trùng nghiệp vụ |
-| `UPDATE status` theo khóa đủ | Chỉ hàng mục tiêu đổi trạng thái |
-| `UPDATE` với khóa chưa có, không `IF EXISTS` | Hiểu nguy cơ upsert; không hiểu sai boolean |
-| `UPDATE ... IF status = 'NEW'` | Applied đúng khi trạng thái phù hợp; false khi không phù hợp |
-| `DELETE` theo đủ khóa | Không còn hàng mục tiêu, các đơn cùng partition vẫn còn |
-| `DELETE` theo chỉ partition key | Có thể xóa **cả partition**; chỉ thử trên dữ liệu test cô lập |
-| `SELECT` nhiều hàng | Thứ tự clustering đúng, `LIMIT` và paging phù hợp |
-| `null`, TTL, tombstone | Kết quả đọc phản ánh lifecycle dữ liệu, không nhầm với lỗi mapping |
+| `INSERT` a new row | `SELECT` with the exact full primary key returns the written data |
+| Re-write the same key/payload | Does not generate a second row with a different key |
+| Retry that deliberately changes `order_id` | Demonstrates the risk of creating duplicate business rows |
+| `UPDATE status` with full key | Only the target row changes status |
+| `UPDATE` with non-existent key, without `IF EXISTS` | Understand upsert risk; do not misinterpret the boolean |
+| `UPDATE ... IF status = 'NEW'` | Applied when status matches; false when it does not |
+| `DELETE` with full key | Target row is gone; other orders in the same partition remain |
+| `DELETE` with only partition key | Can delete the **entire partition**; test only on isolated test data |
+| `SELECT` multiple rows | Clustering order is correct; `LIMIT` and paging behave as expected |
+| `null`, TTL, tombstones | Read results reflect data lifecycle, not mistaken for mapping bugs |
 
-### 12.1. Khung integration test minh họa
+### 12.1. Illustrative Integration Test Skeleton
 
 ~~~java
 @Test
 void insertUpdateDeleteOneOrderByFullPrimaryKey() {
-    // Given: tạo tenantId, customerId, monthBucket, createdAt,
-    // orderId một lần; keyspace/test table đã có.
+    // Given: create tenantId, customerId, monthBucket, createdAt,
+    // orderId once; keyspace/test table already exist.
 
     boolean inserted = writer.insertOrder(
             tenantId, customerId, monthBucket,
@@ -759,11 +759,11 @@ void insertUpdateDeleteOneOrderByFullPrimaryKey() {
 }
 ~~~
 
-Đây là **khung test**, không phải code đã chạy. Để biên dịch, cần đặt các phương thức vào DAO/service tương ứng, khai báo `writer`/`reader`, import JUnit và chuẩn bị fixture trong một môi trường test. Nó minh họa việc xác nhận **giá trị sau ghi** bằng `SELECT`, thay vì chỉ nhìn boolean returned của `execute`.
+This is a **test skeleton**, not runnable code as-is. To compile, place the methods in the corresponding DAO/service, declare `writer`/`reader`, add JUnit imports, and prepare fixtures in a test environment. It illustrates verifying **post-write values** with `SELECT`, rather than only checking the boolean returned by `execute`.
 
-### 12.2. Đối chiếu dữ liệu trực tiếp bằng CQL
+### 12.2. Cross-Checking Data Directly with CQL
 
-Sau `INSERT`, có thể đọc CQL không qua mapper:
+After `INSERT`, you can read via CQL without a mapper:
 
 ~~~sql
 SELECT tenant_id, customer_id, month_bucket,
@@ -776,31 +776,31 @@ WHERE tenant_id = ?
   AND order_id = ?;
 ~~~
 
-Điều này giúp phát hiện mapping sai cột, `BigDecimal` bị đổi thành kiểu gần đúng, sai số `Instant` dưới mili giây, hay khác biệt giữa entity Java và dữ liệu CQL thật.
+This helps catch wrong column mapping, `BigDecimal` converted to an approximate type, sub-millisecond `Instant` discrepancies, or mismatches between Java entities and actual CQL data.
 
-Trong các kiểm thử tích hợp, tránh dùng `COUNT(*)` quét toàn bộ bảng lớn như một cách kiểm tra thao tác của một hàng. Hãy kiểm tra đúng khóa mục tiêu và những hàng lân cận cần bảo toàn.
+In integration tests, avoid using `COUNT(*)` scanning an entire large table as a way to verify a single-row operation. Verify the exact target key and adjacent rows that must be preserved.
 
-## 13. Lỗi phổ biến và cách khoanh vùng
+## 13. Common Errors and How to Isolate Them
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| `SELECT` thiếu điều kiện trên partition key | Không định vị được partition theo đường chuẩn | Bổ sung đủ khóa hoặc dùng bảng truy cập khác |
-| `INSERT` báo thiếu primary key | Một thành phần partition/clustering key `null` hoặc bị bỏ qua | Validate đủ năm field khóa |
-| `INSERT` không lỗi nhưng thay thế dữ liệu | Cassandra có semantics upsert | Xem lại khóa và dùng `IF NOT EXISTS` khi cần |
-| `UPDATE` chạy nhưng hàng không có trước đó | Upsert của `UPDATE` vô điều kiện | Dùng `IF EXISTS` nếu yêu cầu thật sự là cập nhật hàng tồn tại |
-| `DELETE` xóa nhiều đơn | Chỉ cung cấp partition key | Xác định đầy đủ clustering key cho thao tác xóa một hàng |
-| Cột `total_amount` đọc ra `null` | Chưa ghi, bị xóa hoặc TTL hết hạn | Xác nhận lifecycle và chính sách nullable |
-| Boolean `execute` trả true nhưng không biết số hàng thay đổi | API không trả affected-row-count theo SQL quan hệ | Đọc lại dữ liệu hoặc dùng LWT cho điều kiện cụ thể |
-| Lỗi kiểu bind `UUID/LocalDate/Instant` | Thứ tự tham số sai hoặc kiểu Java/CQL không tương thích | Đối chiếu từng dấu `?` với schema |
-| `queryForObject` ném lỗi không có hàng | API kỳ vọng đúng một hàng | Chọn `query` + `Optional` cho trường hợp not found |
-| Truy vấn chậm dù có `LIMIT` | Hot/large partition hoặc lọc ngoài đường khóa | Đo partition/tombstone, cân nhắc bucket và read model |
-| Hàng “biến mất” sau một thời gian | TTL hoặc xóa tạo tombstone | Kiểm tra TTL/schema/policy, không đổ lỗi cho RowMapper |
+| `SELECT` missing partition key condition | Cannot locate partition on standard path | Supply full key or use a different access table |
+| `INSERT` reports missing primary key | A partition/clustering key component is `null` or omitted | Validate all five key fields |
+| `INSERT` succeeds without error but replaces data | Cassandra has upsert semantics | Review keys and use `IF NOT EXISTS` when needed |
+| `UPDATE` runs even though row did not exist before | Upsert behavior of unconditional `UPDATE` | Use `IF EXISTS` if the requirement is strictly updating existing rows |
+| `DELETE` removes multiple orders | Only partition key supplied | Specify full clustering key for single-row deletion |
+| `total_amount` column reads back as `null` | Never written, deleted, or TTL expired | Verify data lifecycle and nullable policy |
+| `execute` returns `true` but affected row count is unknown | API does not return relational SQL affected-row-count | Read back data or use LWT for specific conditions |
+| Type error binding `UUID/LocalDate/Instant` | Wrong parameter order or incompatible Java/CQL type | Match every `?` against the schema |
+| `queryForObject` throws error when no row exists | API expects strictly one row | Choose `query` + `Optional` for not-found cases |
+| Query is slow despite `LIMIT` | Hot/large partition or filtering outside key path | Measure partitions/tombstones, consider bucketing and read models |
+| Rows “disappear” after some time | TTL or deletes creating tombstones | Check TTL/schema/policy rather than blaming RowMapper |
 
-Nếu driver không kết nối được contact points, sai local datacenter hoặc keyspace chưa tồn tại, sửa `SELECT`/DAO cũng không giải quyết được. Phải tách lỗi **kết nối**, **schema**, **CQL theo khóa** và **mapping** để chẩn đoán đúng.
+If the driver cannot reach contact points, has the wrong local datacenter, or the keyspace does not exist yet, fixing `SELECT`/DAO code will not help. Separate **connection**, **schema**, **keyed CQL**, and **mapping** issues to diagnose accurately.
 
-## 14. Bài tập thực hành
+## 14. Practice Exercise
 
-Một hệ thống giao nhận có API:
+A delivery system has the following API:
 
 ~~~text
 GET    /packages/{packageId}/events?day=2026-11-25&limit=50
@@ -809,7 +809,7 @@ PATCH  /packages/{packageId}/events/{eventId}
 DELETE /packages/{packageId}/events/{eventId}
 ~~~
 
-Bảng:
+Table:
 
 ~~~sql
 CREATE TABLE package_events_by_day (
@@ -823,72 +823,72 @@ CREATE TABLE package_events_by_day (
 ) WITH CLUSTERING ORDER BY (occurred_at DESC, event_id ASC);
 ~~~
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Viết `SELECT` trả 50 event mới nhất trong ngày bằng đủ partition key.
-2. Viết `INSERT` với đủ `package_id, event_day, occurred_at, event_id`; đảm bảo `event_id` và `occurred_at` được giữ nguyên qua retry.
-3. Viết `UPDATE` chỉ sửa `notes` của một event, yêu cầu đủ primary key.
-4. Viết `DELETE` một event cụ thể, tránh xóa cả partition.
-5. Giải thích vì sao `eventId` trong route `PATCH/DELETE` chưa đủ để tìm hàng khi thiếu `event_day` và `occurred_at`.
-6. Thêm một bảng locator theo event ID nếu yêu cầu tra bằng ID là phổ biến, trình bày chi phí duy trì projection và kiểm tra quyền truy cập.
+1. Write a `SELECT` returning the 50 newest events of the day using the full partition key.
+2. Write an `INSERT` with full `package_id, event_day, occurred_at, event_id`; ensure `event_id` and `occurred_at` remain unchanged across retries.
+3. Write an `UPDATE` modifying only `notes` for one event, requiring the full primary key.
+4. Write a `DELETE` for one specific event, avoiding deleting the entire partition.
+5. Explain why `eventId` in the `PATCH/DELETE` route is not enough to find the row when `event_day` and `occurred_at` are missing.
+6. Add a locator table by event ID if lookup by ID is common, describing the projection maintenance cost and access permission checks.
 
-**Lời giải CQL tham khảo:**
+**Reference CQL Solution:**
 
 ~~~sql
--- 1. SELECT danh sách trong một partition.
+-- 1. SELECT list within one partition.
 SELECT occurred_at, event_id, event_type, notes
 FROM package_events_by_day
 WHERE package_id = ? AND event_day = ?
 LIMIT 50;
 
--- 2. INSERT một event với đầy đủ primary key.
+-- 2. INSERT an event with the full primary key.
 INSERT INTO package_events_by_day (
     package_id, event_day, occurred_at, event_id, event_type, notes
 ) VALUES (?, ?, ?, ?, ?, ?);
 
--- 3. UPDATE cột thường của đúng một event.
+-- 3. UPDATE a regular column of a single event.
 UPDATE package_events_by_day SET notes = ?
 WHERE package_id = ? AND event_day = ?
   AND occurred_at = ? AND event_id = ?;
 
--- 4. DELETE đúng một hàng.
+-- 4. DELETE exactly one row.
 DELETE FROM package_events_by_day
 WHERE package_id = ? AND event_day = ?
   AND occurred_at = ? AND event_id = ?;
 ~~~
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. `CqlTemplate` khác `CassandraTemplate` ở mức trừu tượng và mapping thế nào?
-2. Vì sao `SELECT` danh sách chỉ cần partition key còn `UPDATE` một hàng phải có đủ clustering columns?
-3. `INSERT` cùng toàn bộ primary key có mặc nhiên báo lỗi trùng không?
-4. Giá trị `boolean` của `execute` có tương đương affected-row-count của SQL quan hệ không?
-5. `UPDATE ... IF EXISTS` được dùng khi nào, và chi phí chính là gì?
-6. Lệnh `DELETE` chỉ có `package_id` và `event_day` trong bảng ví dụ xóa gì?
-7. Vì sao phải bind giá trị bằng `?` thay vì nối `customerId` trực tiếp vào chuỗi CQL?
-8. `setPageSize(20)` có bắt buộc driver chỉ trả đúng 20 hàng trong toàn bộ ResultSet không?
-9. Chọn `LOCAL_QUORUM` có tự bảo đảm hai bảng projection cập nhật nguyên tử không?
+1. How does `CqlTemplate` differ from `CassandraTemplate` in abstraction level and mapping?
+2. Why does a list `SELECT` only need the partition key while a single-row `UPDATE` requires all clustering columns?
+3. Does `INSERT` with the same full primary key report a duplicate error by default?
+4. Is the `boolean` return value of `execute` equivalent to relational SQL's affected-row-count?
+5. When is `UPDATE ... IF EXISTS` used, and what is its main cost?
+6. What does a `DELETE` containing only `package_id` and `event_day` in the example table delete?
+7. Why must values be bound with `?` instead of concatenating `customerId` directly into the CQL string?
+8. Does `setPageSize(20)` force the driver to return only 20 rows across the entire ResultSet?
+9. Does choosing `LOCAL_QUORUM` automatically guarantee atomic updates across two projection tables?
 
-**Đáp án ngắn:** (1) CqlTemplate thực thi/mapping CQL trực tiếp, CassandraTemplate dựa trên entity mapping; (2) đọc một partition khác thao tác đúng một hàng; (3) không, upsert; (4) không; (5) khi muốn chỉ sửa hàng có sẵn, dùng LWT; (6) cả partition ngày của package; (7) an toàn và đúng kiểu bind; (8) không, driver có thể fetch thêm trang; (9) không.
+**Short Answers:** (1) CqlTemplate executes and maps CQL directly, while CassandraTemplate relies on entity mapping; (2) reading a partition differs from mutating a single exact row; (3) no, upsert; (4) no; (5) when you want to update only an existing row, using LWT; (6) the entire day's partition for that package; (7) safety and type-safe binding; (8) no, the driver can fetch additional pages; (9) no.
 
-## 15. Checklist trước khi triển khai CQL CRUD
+## 15. Checklist Before Implementing CQL CRUD
 
-- [ ] Nắm rõ **partition key** và **clustering columns** của bảng, không suy từ tên `id`.
-- [ ] `SELECT` danh sách có đủ partition key và giới hạn số hàng.
-- [ ] `SELECT` một hàng, `UPDATE` một hàng, `DELETE` một hàng dùng đủ primary key.
-- [ ] `INSERT` có mọi field khóa, ID và thời điểm nghiệp vụ ổn định qua retry.
-- [ ] Hiểu `INSERT`/`UPDATE` vô điều kiện là upsert; không mặc định kiểm tra trùng.
-- [ ] Dùng `IF NOT EXISTS`/`IF EXISTS`/CAS có chủ đích và đánh giá chi phí LWT.
-- [ ] Không nhầm `execute` boolean với số hàng thay đổi.
-- [ ] Bind giá trị bằng tham số `?`, whitelist tên bảng/cột nếu có lựa chọn cấu trúc.
-- [ ] Không dùng `ALLOW FILTERING` để che truy vấn sai partition key.
-- [ ] Kiểm tra nguy cơ xóa cả partition và tombstone khi `DELETE`.
-- [ ] Dùng paging state cho danh sách dài; không nhầm fetch size với tổng giới hạn.
-- [ ] Chọn consistency, TTL, retry và timeout theo replication/điều kiện nghiệp vụ.
-- [ ] So sánh kết quả đọc lại bằng CQL và integration test, có kiểm thử race condition.
-- [ ] Đo p95/p99, hot partition, tombstones, số trang và write amplification trên dữ liệu đại diện.
+- [ ] Clearly understand the table's **partition key** and **clustering columns**, without guessing from column names like `id`.
+- [ ] List `SELECT` provides the full partition key and bounds row count.
+- [ ] Single-row `SELECT`, single-row `UPDATE`, and single-row `DELETE` use the full primary key.
+- [ ] `INSERT` includes all key fields, with business IDs and timestamps stable across retries.
+- [ ] Understand unconditional `INSERT`/`UPDATE` are upserts; do not assume duplicate checking by default.
+- [ ] Use `IF NOT EXISTS`/`IF EXISTS`/CAS deliberately and evaluate LWT costs.
+- [ ] Do not confuse `execute`'s boolean return with affected row count.
+- [ ] Bind values using `?` parameters, and allowlist table/column names if structural selection exists.
+- [ ] Do not use `ALLOW FILTERING` to mask queries with missing partition keys.
+- [ ] Check for accidental whole-partition deletion and tombstone risk when running `DELETE`.
+- [ ] Use paging state for long lists; do not confuse fetch size with total limit.
+- [ ] Choose consistency, TTL, retry, and timeout settings based on replication and business constraints.
+- [ ] Verify results by reading back with CQL and integration tests, including race condition tests.
+- [ ] Measure p95/p99 latency, hot partitions, tombstones, page counts, and write amplification on representative data.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Cassandra — CQL Template API](https://docs.spring.io/spring-data/cassandra/reference/cassandra/cql-template.html).
 - [Spring Data Cassandra — Prepared Statements](https://docs.spring.io/spring-data/cassandra/reference/cassandra/prepared-statements.html).

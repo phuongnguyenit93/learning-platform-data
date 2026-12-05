@@ -1,77 +1,77 @@
-# Tái tạo môi trường từ manifest mà không phụ thuộc thao tác thủ công
+# Reproducing Environments from Manifests Without Manual Steps
 
-## Mục tiêu và tình huống
+## Objectives and Scenario
 
-Trong chương **Phát triển cục bộ** của module `SPRING_CLOUD_KUBERNETES`, một môi trường chỉ có thể chia sẻ đáng tin cậy khi người khác dựng lại được nó từ các đầu vào đã biết. “Máy tôi chạy được” chưa đủ nếu trước đó bạn đã tự tạo Secret, sửa ConfigMap trên dashboard, cấp RoleBinding bằng một lệnh quên ghi lại hoặc nạp một image khác vào node.
+In the **Local Development** chapter of the `SPRING_CLOUD_KUBERNETES` module, an environment can only be shared reliably when others can rebuild it from known inputs. "It works on my machine" is not enough if you previously created a Secret by hand, edited a ConfigMap in a dashboard, granted a RoleBinding with an unrecorded command, or loaded a different image onto the node.
 
-Bài học xây dựng một môi trường local cho `catalog-app`: cluster kind, namespace riêng, ServiceAccount/RBAC cho DiscoveryClient, hai replica, Service, ConfigMap, Secret mẫu và probe sức khỏe. Kustomize kết hợp manifest nền với cấu hình local; PowerShell thực hiện quy trình dựng môi trường và kiểm tra kết quả.
+This lesson builds a reproducible local environment for `catalog-app`: a kind cluster, a dedicated namespace, ServiceAccount/RBAC for `DiscoveryClient`, two replicas, a Service, a ConfigMap, a sample Secret, and health probes. Kustomize combines base manifests with local configuration; PowerShell drives the environment provisioning and verification workflow.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định đầy đủ đầu vào để dựng lại một môi trường Spring trên Kubernetes.
-- Tách manifest nền, biến thể môi trường và bước khởi tạo cluster.
-- Tạo ConfigMap/Secret có tham chiếu nhất quán, không cần sửa tên bằng tay.
-- Tự động hóa thứ tự render, kiểm tra, apply và chờ workload sẵn sàng.
-- Kiểm chứng bằng một lần dựng lại từ cluster sạch, đồng thời nhận biết giới hạn đối với image, dữ liệu và dịch vụ bên ngoài.
+- Identify the full set of inputs required to rebuild a Spring environment on Kubernetes.
+- Separate base manifests, environment overlays, and cluster bootstrap steps.
+- Generate ConfigMaps/Secrets with consistent references without manually editing names.
+- Automate the order of rendering, validating, applying, and waiting for workload readiness.
+- Verify reproducibility by rebuilding from a clean cluster while recognizing limits regarding images, data, and external services.
 
-## 1. Tái tạo được nghĩa là gì?
+## 1. What Does Reproducible Mean?
 
-Mục tiêu thực tế là **cùng bộ đầu vào tạo ra cùng cấu hình mong muốn và cùng hành vi cần kiểm tra**. Tên Pod, UID, địa chỉ IP, thời điểm tạo và token ServiceAccount có thể khác sau mỗi lần dựng lại.
+The practical goal is that **the same set of inputs produces the same desired configuration and the same verifiable behavior**. Pod names, UIDs, IP addresses, creation timestamps, and ServiceAccount tokens can differ on each rebuild.
 
-Có thể mô tả đầu vào như sau:
+The inputs can be described as:
 
 ```text
-Môi trường mong muốn
-  = phiên bản manifest
-  + phiên bản công cụ và cấu hình cluster
-  + artifact image đã xác định
-  + cấu hình môi trường
-  + nguồn cấp Secret
-  + các phụ thuộc và dữ liệu cần thiết
+Desired environment
+  = manifest version
+  + tool versions and cluster configuration
+  + pinned image artifact
+  + environment configuration
+  + Secret provisioning source
+  + required dependencies and data
 ```
 
-| Thành phần | Cần khai báo hoặc ghi nhận | Không nên phụ thuộc vào |
+| Component | Must declare or record | Must not rely on |
 | --- | --- | --- |
-| Cluster local | Phiên bản kind, node image, số node | Cluster đã được chỉnh trước nhưng không còn lịch sử |
-| Image ứng dụng | Artifact, checksum hoặc digest, kiến trúc phù hợp | Tag `latest` hoặc một tag bị ghi đè âm thầm |
-| Workload | Deployment, Service, replica, resource, probe | `kubectl run`, `expose`, `scale` rời rạc không được đưa lại vào nguồn cấu hình |
-| Danh tính/quyền | ServiceAccount, Role, RoleBinding | Quyền của tài khoản kubectl trên máy người viết |
-| ConfigMap | Nội dung nguồn và cách đưa vào Pod | Một lần `kubectl edit` không được lưu lại |
-| Secret | Hợp đồng tên/key và quy trình cấp giá trị | Mật khẩu chỉ tồn tại trên máy một người |
-| Phụ thuộc | Database, broker, CRD/operator, registry nếu có | Những dịch vụ “đã có sẵn” nhưng không được nêu |
-| Kiểm chứng | Điều kiện sẵn sàng và phép kiểm tra hành vi | Chỉ nhìn trạng thái `Running` |
+| Local cluster | kind version, node image, node count | A pre-tweaked cluster with no history |
+| Application image | Artifact, checksum or digest, matching architecture | `latest` tag or a silently overwritten tag |
+| Workload | Deployment, Service, replicas, resources, probes | Ad-hoc `kubectl run`, `expose`, `scale` never captured in config source |
+| Identity/permissions | ServiceAccount, Role, RoleBinding | Privileges of the author's local `kubectl` account |
+| ConfigMap | Source contents and injection method | An unsaved `kubectl edit` |
+| Secret | Key/name contract and provisioning workflow | A password existing only on one person's laptop |
+| Dependencies | Databases, brokers, CRDs/operators, registries if any | Services "already running" but left undocumented |
+| Verification | Readiness conditions and behavioral checks | Merely checking for `Running` status |
 
-Manifest không phải bản sao lưu database. Nếu ứng dụng có PVC và dữ liệu nghiệp vụ, cần thêm quy trình backup/restore, migration hoặc seed dữ liệu. Bài thực hành dùng ứng dụng không lưu trạng thái để tập trung vào cấu hình và quyền.
+Manifests are not database backups. If an application uses PVCs and business data, add backup/restore, migration, or data-seeding workflows. This lab uses a stateless application to focus on configuration and permissions.
 
-## 2. Dùng khai báo làm nguồn cấu hình
+## 2. Using Declarative Manifests as the Configuration Source
 
-Khi quản lý theo khai báo, bạn mô tả trạng thái mong muốn rồi dùng `kubectl apply` tạo hoặc cập nhật tài nguyên. Các sửa đổi cần duy trì phải quay lại manifest. Cơ chế này được mô tả trong [hướng dẫn quản lý đối tượng bằng tệp cấu hình](https://kubernetes.io/docs/tasks/manage-kubernetes-objects/declarative-config/).
+With declarative management, you describe desired state and use `kubectl apply` to create or update resources. Any changes meant to persist must go back into manifests. This model is described in [Declarative Management of Kubernetes Objects Using Configuration Files](https://kubernetes.io/docs/tasks/manage-kubernetes-objects/declarative-config/).
 
-Phân biệt hai loại thao tác:
+Distinguish two categories of operations:
 
-- **Định nghĩa môi trường:** sửa tệp, thay image đã khóa, thay cấu hình, thay quyền; các thay đổi này phải được lưu và có thể xem xét lại.
-- **Quan sát môi trường:** xem log, event, EndpointSlice hoặc port-forward để kiểm tra; các thao tác này không phải nguồn cấu hình của workload.
+- **Defining the environment:** editing files, bumping locked images, changing configuration, changing permissions; these changes must be saved and reviewable.
+- **Observing the environment:** inspecting logs, events, EndpointSlices, or `port-forward` for verification; these operations are not the workload's configuration source.
 
-`kubectl apply` không phải giao dịch nguyên tử cho toàn bộ thư mục. Một số tài nguyên có thể đã được tạo trước khi một tài nguyên khác thất bại. Vì vậy quy trình phải dừng khi gặp lỗi, báo đúng bước và có thể chạy lại sau khi sửa nguyên nhân.
+`kubectl apply` is not an atomic transaction across an entire directory. Some resources may already be created before another resource fails. Therefore, the workflow must halt on error, report the failing step, and be safe to rerun after fixing the cause.
 
 ```mermaid
 flowchart TD
-    A[Manifest và các đầu vào đã khóa] --> B[Kiểm tra công cụ và artifact]
-    B --> C[Tạo hoặc kiểm tra cluster local]
-    C --> D[Tạo namespace]
-    D --> E[Render overlay bằng Kustomize]
-    E --> F[Kiểm tra với API server]
-    F --> G[Apply đúng manifest đã render]
-    G --> H[Chờ rollout]
-    H --> I[Kiểm tra HTTP và discovery]
-    I --> J[Thử dựng lại từ cluster sạch]
+    A[Manifests and locked inputs] --> B[Verify tools and artifacts]
+    B --> C[Create or inspect local cluster]
+    C --> D[Create namespace]
+    D --> E[Render overlay with Kustomize]
+    E --> F[Validate against API server]
+    F --> G[Apply exact rendered manifest]
+    G --> H[Wait for rollout]
+    H --> I[Verify HTTP and discovery]
+    I --> J[Test clean-cluster rebuild]
 ```
 
-## 3. Cấu trúc ví dụ và điều kiện đầu vào
+## 3. Example Structure and Input Prerequisites
 
-Dùng PowerShell 7, Docker đang hoạt động và một bộ công cụ thống nhất cho nhóm. Ví dụ cố định `kind v0.31.0`, `kubectl v1.35.0` cùng node Kubernetes `v1.35.0`. Đây là bộ phiên bản minh họa cụ thể, không phải yêu cầu dùng bản mới nhất. Kustomize tích hợp đi theo phiên bản kubectl.
+Use PowerShell 7, working Docker, and a standardized toolset across the team. This example pins `kind v0.31.0`, `kubectl v1.35.0`, and Kubernetes node `v1.35.0`. This is a concrete illustrative version set, not a requirement to always use the newest release. Built-in Kustomize matches the `kubectl` version.
 
-Cấu trúc tệp của dự án thực hành:
+Practice project file layout:
 
 ```text
 dev/
@@ -91,25 +91,25 @@ dev/
       kustomization.yaml
       app.env
       .secrets.env.example
-      .secrets.env              # sinh cục bộ, không commit
+      .secrets.env              # generated locally, do not commit
 .local/
-  catalog-app.tar              # artifact nhận từ quy trình build
-  rendered.yaml               # đầu ra render, không commit
+  catalog-app.tar              # artifact received from build pipeline
+  rendered.yaml               # rendered output, do not commit
 .gitignore
 ```
 
-Các đường dẫn trên mô tả bộ tệp mà người học tạo trong dự án thực hành. Các đoạn mã trong bài không tự chạy hoặc tự tạo tài nguyên cluster.
+The paths above describe the file set you create in your practice project. The snippets in this lesson do not run or provision cluster resources automatically.
 
-Manifest, script, `image.lock.json` và cấu hình không nhạy cảm được quản lý phiên bản. Image archive được phân phối qua nơi lưu artifact; không cần đưa binary lớn vào Git. Tệp Secret cục bộ và manifest đã render được bỏ qua:
+Manifests, scripts, `image.lock.json`, and non-sensitive configuration are version-controlled. The image archive is distributed via artifact storage; large binaries do not belong in Git. Local Secret files and rendered manifests are ignored:
 
 ```gitignore
 /.local/
 /dev/overlays/local/.secrets.env
 ```
 
-### 3.1. Cấu hình cluster
+### 3.1. Cluster Configuration
 
-Tệp `dev/kind.yaml`:
+File `dev/kind.yaml`:
 
 ```yaml
 kind: Cluster
@@ -119,13 +119,13 @@ nodes:
     image: kindest/node:v1.35.0@sha256:452d707d4862f52530247495d180205e029056831160e22870e37e3f6c1ac31f
 ```
 
-Digest trên thuộc node image được công bố cho [kind v0.31.0](https://github.com/kubernetes-sigs/kind/releases/tag/v0.31.0). Khóa cả phiên bản kind và node image giúp tránh việc tạo cluster hôm sau bằng mặc định khác. Máy chạy cần đáp ứng yêu cầu của Docker và node image, gồm kiến trúc và môi trường cgroup phù hợp.
+The digest above belongs to the node image published for [kind v0.31.0](https://github.com/kubernetes-sigs/kind/releases/tag/v0.31.0). Pinning both the kind version and the node image prevents creating a cluster tomorrow with different defaults. The host machine must meet Docker and node image prerequisites, including matching architecture and cgroup environment.
 
-Tên cluster là `sck-repro`; context được script sử dụng là `kind-sck-repro`. Mọi lệnh kubectl của quy trình đều chỉ định context, thay vì dựa vào context hiện tại của cửa sổ terminal.
+The cluster name is `sck-repro`; the context used by scripts is `kind-sck-repro`. Every `kubectl` command in the workflow specifies the context explicitly rather than relying on the terminal window's current context.
 
-### 3.2. Namespace khởi tạo riêng
+### 3.2. Separate Bootstrap Namespace
 
-Tệp `dev/bootstrap/namespace.yaml`:
+File `dev/bootstrap/namespace.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -136,23 +136,23 @@ metadata:
     app.kubernetes.io/part-of: sck-repro
 ```
 
-Namespace được apply trước tài nguyên namespaced. Đặt `namespace:` trong Kustomize chỉ gán namespace cho tài nguyên; nó không tự tạo đối tượng Namespace. Tách bước này cũng tránh lỗi kiểm tra server-side trên một namespace chưa tồn tại.
+The Namespace is applied before namespaced resources. Setting `namespace:` in Kustomize only assigns namespaces to resources; it does not create the Namespace object itself. Separating this step also avoids server-side dry-run failures against a nonexistent namespace.
 
-## 4. Hợp đồng của image ứng dụng
+## 4. Application Image Contract
 
-Image `catalog-app:repro-001` là một đầu vào của bài thực hành. Nó được build từ một commit ứng dụng đã xác định, với Spring Boot/Spring Cloud BOM tương thích được khóa trong quy trình build. Không cần sửa mã ứng dụng mỗi lần dựng môi trường.
+The image `catalog-app:repro-001` is an input to this lab. It is built from a pinned application commit with compatible Spring Boot/Spring Cloud BOM versions locked in the build pipeline. You do not need to modify application code every time you rebuild the environment.
 
-Image phải có:
+The image must provide:
 
-- HTTP ở cổng `8080`, chạy được bằng người dùng không phải root.
-- Spring Web, Actuator và `spring-cloud-starter-kubernetes-fabric8`.
-- DiscoveryClient đọc đúng namespace hiện tại bằng EndpointSlice.
-- Endpoint `/demo` để trả thông điệp, namespace, trạng thái đã cấp credential và tên Service được discovery.
-- `/actuator/health/liveness` và `/actuator/health/readiness`.
+- HTTP on port `8080`, runnable as a non-root user.
+- Spring Web, Actuator, and `spring-cloud-starter-kubernetes-fabric8`.
+- `DiscoveryClient` reading only the current namespace via EndpointSlices.
+- A `/demo` endpoint returning the message, namespace, credential-configured status, and discovered Service names.
+- `/actuator/health/liveness` and `/actuator/health/readiness`.
 
-Không dùng `spring-cloud-starter-kubernetes-discoveryclient` thay cho starter Fabric8 trong ví dụ này: starter đó dành cho mô hình Discovery Server HTTP. Các lựa chọn được trình bày trong [tài liệu DiscoveryClient](https://docs.spring.io/spring-cloud-kubernetes/reference/5.0/discovery-client.html).
+Do not substitute `spring-cloud-starter-kubernetes-discoveryclient` for the Fabric8 starter in this example: that starter is for the HTTP Discovery Server model. The choices are outlined in the [DiscoveryClient documentation](https://docs.spring.io/spring-cloud-kubernetes/reference/5.0/discovery-client.html).
 
-Một controller tối thiểu, đặt trong package được ứng dụng Spring Boot quét:
+A minimal controller placed in a package scanned by the Spring Boot application:
 
 ```java
 package example.catalog;
@@ -196,9 +196,9 @@ public class DemoController {
 }
 ```
 
-Ứng dụng có lớp `@SpringBootApplication` và có thể khai báo `@EnableDiscoveryClient` theo cấu hình starter đã chọn. Giá trị credential không được đưa vào response; trường boolean chỉ chứng minh ứng dụng đã nhận một giá trị không rỗng, không phải phép thử xác thực với dịch vụ bên ngoài.
+The application has a `@SpringBootApplication` class and may declare `@EnableDiscoveryClient` per the selected starter configuration. The credential value is not returned in the response; the boolean field only proves the app received a non-blank value, not that an external service accepts it.
 
-`application.yml` được đóng gói trong image:
+`application.yml` packaged inside the image:
 
 ```yaml
 spring:
@@ -235,13 +235,13 @@ management:
       show-details: never
 ```
 
-ConfigMap/Secret trong bài đi vào biến môi trường; ứng dụng không dùng Kubernetes Config Data import để đọc chúng qua API. Hai cơ chế này có yêu cầu quyền khác nhau.
+The ConfigMap and Secret in this lesson are passed via environment variables; the app does not use Kubernetes Config Data import to read them via the API. Those two mechanisms have different permission requirements.
 
-## 5. Manifest nền: danh tính, workload và Service
+## 5. Base Manifests: Identity, Workload, and Service
 
-### 5.1. Danh tính và RBAC
+### 5.1. Identity and RBAC
 
-Tệp `dev/base/rbac.yaml`:
+File `dev/base/rbac.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -275,13 +275,13 @@ roleRef:
   name: catalog-discovery
 ```
 
-Overlay sẽ đặt namespace cho các đối tượng và subject ServiceAccount. Sau render phải kiểm tra subject trỏ đến `catalog-app` trong `sck-repro-local`.
+The overlay sets the namespace on the objects and on the ServiceAccount subject. After rendering, verify the subject points to `catalog-app` in `sck-repro-local`.
 
-Đây là bộ quyền đọc cho chức năng discovery và tra thông tin Pod, giới hạn trong namespace. Không cấp `cluster-admin`, wildcard hay quyền đọc Secret chỉ để discovery hoạt động. RBAC có tính cộng dồn; Role hẹp không hủy quyền rộng do binding khác cấp. Xem [RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
+This is a namespace-scoped read permission set for discovery and Pod inspection. Do not grant `cluster-admin`, wildcards, or Secret read permissions just to get discovery working. RBAC is additive; a narrow Role does not revoke broader permissions granted by another binding. See [RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
 
 ### 5.2. Deployment
 
-Tệp `dev/base/deployment.yaml`:
+File `dev/base/deployment.yaml`:
 
 ```yaml
 apiVersion: apps/v1
@@ -359,13 +359,13 @@ spec:
             timeoutSeconds: 2
 ```
 
-Giới hạn bộ nhớ và cách JVM sử dụng bộ nhớ phải được kiểm tra với image thực tế. Các giá trị trên là điểm khởi đầu cho ứng dụng lab nhỏ, không phải cấu hình hiệu năng chung.
+Memory limits and JVM memory usage must be verified with the actual image. The values above are a starting point for a small lab app, not a general performance tuning profile.
 
-`serviceAccountName` nằm trong Pod template; nó là phần phải được tái tạo cùng Deployment. Token do Kubernetes cấp cho Pod, không được lưu vào Git hoặc đưa sẵn vào image.
+`serviceAccountName` lives in the Pod template; it is part of what must be reproduced alongside the Deployment. Tokens are provisioned for Pods by Kubernetes, never committed to Git or baked into images.
 
-### 5.3. Service và Kustomization nền
+### 5.3. Base Service and Kustomization
 
-Tệp `dev/base/service.yaml`:
+File `dev/base/service.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -384,7 +384,7 @@ spec:
       targetPort: http
 ```
 
-Tệp `dev/base/kustomization.yaml`:
+File `dev/base/kustomization.yaml`:
 
 ```yaml
 apiVersion: kustomize.config.k8s.io/v1beta1
@@ -395,11 +395,11 @@ resources:
   - service.yaml
 ```
 
-Base giữ các thành phần chung và chưa gắn namespace cụ thể. Nó cần overlay cung cấp ConfigMap, Secret và image phù hợp; không apply base một mình rồi bổ sung các phần còn thiếu bằng lệnh thủ công.
+The base holds shared components without pinning a specific namespace. It relies on an overlay to supply the ConfigMap, Secret, and matching image; do not apply the base alone and patch in missing pieces by hand.
 
-## 6. Overlay local và cấu hình có thể dựng lại
+## 6. Local Overlay and Reproducible Configuration
 
-Tệp `dev/overlays/local/kustomization.yaml`:
+File `dev/overlays/local/kustomization.yaml`:
 
 ```yaml
 apiVersion: kustomize.config.k8s.io/v1beta1
@@ -429,42 +429,42 @@ generatorOptions:
     app.kubernetes.io/part-of: sck-repro
 ```
 
-Tệp `dev/overlays/local/app.env`:
+File `dev/overlays/local/app.env`:
 
 ```dotenv
 LAB_MESSAGE=manifest-v1
 ```
 
-Tệp `dev/overlays/local/.secrets.env.example`:
+File `dev/overlays/local/.secrets.env.example`:
 
 ```dotenv
 DEMO_API_KEY=local-demo-only
 ```
 
-Giá trị mẫu trên được công khai có chủ đích và không phải credential dùng cho hệ thống thật. Script local sao chép tệp mẫu khi chưa có `.secrets.env`, nên người học không phải nhớ tự chạy `kubectl create secret` trước mỗi lần dựng lại.
+The sample value above is intentionally public and is not a credential for any real system. The local script copies the example file if `.secrets.env` does not exist yet, so learners do not have to remember to run `kubectl create secret` manually before every rebuild.
 
-Với Secret thật, thay bước cấp giá trị bằng một nguồn đã xác định như secret manager, CI hoặc operator. Quy trình phải báo lỗi nếu thiếu giá trị bắt buộc; không âm thầm dùng credential mẫu trong môi trường thật. Không commit `.secrets.env` thật. Base64 trong Secret không phải mã hóa bảo vệ bí mật.
+For real Secrets, replace that provisioning step with an explicit source such as a secrets manager, CI, or an operator. The workflow must fail if required values are missing rather than silently falling back to sample credentials in real environments. Never commit a real `.secrets.env`. Base64 inside Secrets is not security encryption.
 
-### Cơ chế hash giúp thay đổi cấu hình đi cùng rollout
+### How Content Hashing Ties Config Changes to Rollouts
 
-Kustomize tạo tên có hậu tố hash từ nội dung và cập nhật các tham chiếu đã nhận biết trong Deployment. Ví dụ, `catalog-settings` được render thành một tên như `catalog-settings-<hash>`; bạn không tự gõ hậu tố đó vào manifest nền. Xem [Kustomize và các generator](https://kubernetes.io/docs/tasks/manage-kubernetes-objects/kustomization/).
+Kustomize appends a content-based hash suffix to generated names and updates recognized references in the Deployment. For example, `catalog-settings` renders as something like `catalog-settings-<hash>`; you do not type that suffix into the base manifest manually. See [Kustomize and Generators](https://kubernetes.io/docs/tasks/manage-kubernetes-objects/kustomization/).
 
-Khi `app.env` thay đổi:
+When `app.env` changes:
 
-1. ConfigMap được render với tên mới.
-2. Tham chiếu `envFrom.configMapRef.name` trong Pod template thay đổi.
-3. Deployment tạo replica mới theo cấu hình đó.
-4. Container mới nhận biến môi trường mới.
+1. The ConfigMap renders with a new hashed name.
+2. The `envFrom.configMapRef.name` reference in the Pod template changes.
+3. The Deployment spins up new replicas matching that configuration.
+4. New containers receive the updated environment variables.
 
-Secret generator có cách đặt tên tương tự; xem [quản lý Secret bằng Kustomize](https://kubernetes.io/docs/tasks/configmap-secret/managing-secret-using-kustomize/).
+Secret generators follow the same naming behavior; see [Managing Secrets Using Kustomize](https://kubernetes.io/docs/tasks/configmap-secret/managing-secret-using-kustomize/).
 
-Cơ chế này tạo một bản cấu hình mới và rollout workload tham chiếu nó. Nó không sửa biến môi trường của container đang sống và không phải hot reload. Không tắt hậu tố hash chỉ để tên ConfigMap nhìn ngắn hơn rồi kỳ vọng Pod tự nhận cấu hình mới.
+This mechanism creates a new configuration object and rolls out the referencing workload. It does not mutate environment variables of live containers and is not hot reload. Do not disable the hash suffix just to make ConfigMap names look shorter and then expect Pods to pick up new values automatically.
 
-## 7. Khóa artifact image, không chỉ khóa tên tag
+## 7. Locking the Image Artifact, Not Just the Tag Name
 
-Manifest có tag cố định vẫn chưa đủ nếu tag đó bị ghi đè. Khi dùng registry, ưu tiên tham chiếu image bằng digest. Digest định danh nội dung image, còn tag có thể thay đổi; xem [tài liệu image của Kubernetes](https://kubernetes.io/docs/concepts/containers/images/).
+A manifest with a fixed tag is still insufficient if that tag gets overwritten. When using a registry, prefer referencing images by digest. A digest identifies image content, whereas a tag is mutable; see [Kubernetes Images documentation](https://kubernetes.io/docs/concepts/containers/images/).
 
-Để ví dụ local không phụ thuộc registry riêng, phân phối image dưới dạng archive cùng tệp khóa. Trong quy trình tạo artifact, sau khi đã build đúng image `catalog-app:repro-001`, chạy từ thư mục gốc dự án:
+To keep this local example independent of a private registry, distribute the image as an archive alongside a lockfile. In your artifact-creation step, after building the right `catalog-app:repro-001` image, run from the project root:
 
 ```powershell
 $ErrorActionPreference = 'Stop'
@@ -485,15 +485,15 @@ if ($LASTEXITCODE -ne 0) { throw 'Image inspection failed' }
 } | ConvertTo-Json | Set-Content -LiteralPath .\dev\image.lock.json -Encoding utf8
 ```
 
-Commit `dev/image.lock.json` cùng phiên bản manifest; phân phối đúng archive cho người dựng môi trường. Checksum archive kiểm tra đúng tệp được phân phối; `imageId` kiểm tra image Docker sau khi nạp. `imageId` này không được coi là registry manifest digest để tự ghép vào trường `image:` của Kubernetes.
+Commit `dev/image.lock.json` alongside the manifest version; distribute the matching archive to anyone rebuilding the environment. The archive checksum validates the distributed file; `imageId` validates the Docker image once loaded. This `imageId` must not be confused with a registry manifest digest to paste into Kubernetes' `image:` field.
 
-Người dựng lại chỉ cần đặt artifact đã nhận tại `.local/catalog-app.tar`. Script sẽ kiểm tra, nạp archive vào Docker rồi nạp vào node kind. Không có bước nhớ ngầm rằng image “đã nằm trong node từ hôm trước”. Cách nạp image được mô tả trong [kind Quick Start](https://kind.sigs.k8s.io/docs/user/quick-start/#loading-an-image-into-your-cluster).
+Someone rebuilding the environment simply places the received artifact at `.local/catalog-app.tar`. The script verifies it, loads the archive into Docker, and loads it into the kind node. There is no implicit assumption that the image "was already left on the node from yesterday." Image loading is documented in [kind Quick Start](https://kind.sigs.k8s.io/docs/user/quick-start/#loading-an-image-into-your-cluster).
 
-Khi có bản ứng dụng mới, dùng tag mới, cập nhật overlay và tệp khóa cùng artifact. Không thay nội dung archive rồi giữ tệp khóa cũ. Quy trình này tái sử dụng một artifact đã xác định; nó không khẳng định mọi lần biên dịch lại từ cùng source sẽ tạo binary giống từng byte.
+When releasing a new application version, bump the tag and update both the overlay and lockfile together with the artifact. Never swap the archive contents while leaving the old lockfile unchanged. This workflow reuses a specific built artifact; it does not claim every recompilation from the same source yields bit-for-bit identical binaries.
 
-## 8. Script dựng môi trường có thể chạy lại
+## 8. Repeatable Environment Provisioning Script
 
-Tệp `dev/Start-Local.ps1`:
+File `dev/Start-Local.ps1`:
 
 ```powershell
 #requires -Version 7.0
@@ -605,22 +605,22 @@ Invoke-Checked -Command kubectl -Arguments @('--context', $contextName, '-n', $n
 Write-Host 'LOCAL_ENVIRONMENT=READY'
 ```
 
-Những quyết định quan trọng trong script:
+Key design choices in the script:
 
-- Kiểm tra đầu vào trước khi triển khai; archive sai checksum không được nạp vào cluster.
-- Chỉ tạo cluster khi thiếu. Với cluster có sẵn, kiểm tra phiên bản server và số node; việc này chưa chứng minh mọi cấu hình cluster đều còn nguyên.
-- Không đổi quyền ứng dụng bằng các lệnh rời rạc. ServiceAccount/RBAC nằm trong manifest được render.
-- Render một lần rồi dùng cùng tệp cho kiểm tra và apply, tránh việc mỗi bước nhận một bản cấu hình khác nhau.
-- Dừng khi lệnh native thất bại; riêng `kubectl diff` xử lý đúng quy ước: `0` không khác biệt, `1` có khác biệt, mã khác là lỗi. Xem [kubectl diff](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_diff/).
-- Chờ rollout rồi mới kiểm tra hành vi, thay vì dùng một khoảng sleep cố định và đoán ứng dụng đã lên.
+- Validate inputs before deploying; an archive with a mismatched checksum is never loaded into the cluster.
+- Create the cluster only when missing. For an existing cluster, check server version and node count; note that this does not prove all cluster internals are untouched.
+- Never alter app permissions with ad-hoc commands. ServiceAccount and RBAC live inside the rendered manifest.
+- Render once and use that exact file for validation and apply, avoiding discrepancies between steps.
+- Stop on native command failures; handle `kubectl diff` according to its convention (`0` = no diff, `1` = diff found, any other code = error). See [kubectl diff](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_diff/).
+- Wait for rollout completion before testing behavior instead of using a fixed sleep and guessing the app is up.
 
-`rendered.yaml` có cả dữ liệu Secret được mã hóa base64 và `kubectl diff` có thể hiển thị dữ liệu đó. Ví dụ chỉ dùng Secret giả; khi chuyển sang giá trị thật, phải kiểm soát tệp render và đầu ra diff, không đẩy chúng lên log công khai hoặc Git.
+`rendered.yaml` contains base64-encoded Secret data and `kubectl diff` may display it. This example uses only dummy Secrets; when switching to real values, control access to rendered files and diff output, and never push them to public logs or Git.
 
-Một lần `apply --dry-run=server` thành công chỉ xác minh request với API/admission ở thời điểm đó. Nó không chạy image, không kiểm tra credential của ứng dụng khi gọi API và không thay thế smoke test.
+A successful `apply --dry-run=server` only validates the request against the API/admission controllers at that moment. It does not run the image, verify the app's runtime credentials against the API, or replace a smoke test.
 
-## 9. Script kiểm chứng môi trường
+## 9. Environment Verification Script
 
-Tệp `dev/Test-Local.ps1` dưới đây kiểm tra replica, ServiceAccount, giới hạn quyền và endpoint thực tế. Nó tự mở port-forward ở nền rồi đóng tiến trình do chính nó tạo, kể cả khi kiểm tra thất bại.
+File `dev/Test-Local.ps1` below checks replicas, ServiceAccount assignment, permission boundaries, and live endpoints. It opens `port-forward` in the background and cleans up the process it started, even if checks fail.
 
 ```powershell
 #requires -Version 7.0
@@ -713,46 +713,46 @@ finally {
 }
 ```
 
-Script này nhắm Windows/PowerShell 7. Port `18080` cần đang trống. kind cung cấp kubeconfig quản trị cho cluster local, nên các phép kiểm tra impersonation có thể thực hiện trong lab. Trong môi trường hạn chế quyền, phải phân biệt lỗi không được impersonate với việc ServiceAccount không được truy cập tài nguyên.
+This script targets Windows/PowerShell 7. Port `18080` must be free. `kind` provides an admin `kubeconfig` for the local cluster, allowing impersonation checks to run in the lab. In restricted environments, distinguish an impersonation-denied error from the ServiceAccount lacking resource permissions.
 
-Phép kiểm tra `get secrets = no` vẫn phù hợp với việc ứng dụng nhận `DEMO_API_KEY`: kubelet cung cấp Secret theo Pod spec, ứng dụng không tự đọc Secret bằng Kubernetes API. Kiểm tra HTTP ở đây chứng minh credential đã được cấp theo hợp đồng demo; nó không kiểm tra một API key có hợp lệ với dịch vụ thật hay không.
+The `get secrets = no` check is still consistent with the application receiving `DEMO_API_KEY`: kubelet injects the Secret per the Pod spec, and the app does not read Secrets via the Kubernetes API. The HTTP check here proves the credential was supplied per the demo contract; it does not verify whether an API key is accepted by a real external service.
 
-Liveness/readiness là tín hiệu vòng đời, còn `/demo` kiểm tra thêm cấu hình và DiscoveryClient. Không dùng việc control plane tạm thời lỗi làm lý do đưa truy vấn discovery vào liveness rồi restart toàn bộ ứng dụng.
+Liveness/readiness are lifecycle signals, whereas `/demo` additionally checks configuration and `DiscoveryClient`. Do not put discovery queries into a liveness probe and let transient control-plane glitches restart the whole application.
 
-Chạy quy trình từ thư mục gốc dự án:
+Run the workflow from the project root directory:
 
 ```powershell
 pwsh -NoProfile -File .\dev\Start-Local.ps1
 ```
 
-Kết quả thành công phải có cả `SMOKE_TEST=PASS` và `LOCAL_ENVIRONMENT=READY`. Nếu thiếu artifact, sai công cụ, Secret không đủ key hoặc workload không sẵn sàng, quy trình phải dừng với lỗi, thay vì in một thông báo thành công chung chung.
+A successful run must print both `SMOKE_TEST=PASS` and `LOCAL_ENVIRONMENT=READY`. If an artifact is missing, tool versions mismatch, a Secret lacks required keys, or the workload is not ready, the workflow must fail loudly instead of printing a generic success banner.
 
-## 10. Chạy lại và dựng lại là hai phép kiểm tra khác nhau
+## 10. Rerunning and Rebuilding Are Two Different Tests
 
-### 10.1. Chạy lại trên môi trường đang có
+### 10.1. Rerunning Against an Existing Environment
 
-Chạy `Start-Local.ps1` lần thứ hai với cùng manifest, archive và đầu vào Secret. Kỳ vọng:
+Run `Start-Local.ps1` a second time with the same manifests, archive, and Secret inputs. Expected behavior:
 
-- Không tạo thêm cluster hoặc Deployment có tên khác.
-- Không yêu cầu tự tạo lại Secret hay RoleBinding.
-- Các tham chiếu ConfigMap/Secret không đổi nếu nội dung nguồn không đổi.
-- Workload vẫn có hai replica sẵn sàng và smoke test vẫn đạt.
+- No extra cluster or differently named Deployment is created.
+- No manual recreation of Secrets or RoleBindings is required.
+- ConfigMap/Secret references remain unchanged when source contents have not changed.
+- The workload still has two ready replicas and the smoke test still passes.
 
-Có thể quan sát generation và replica trước/sau:
+You can inspect generation and replicas before/after:
 
 ```powershell
 kubectl --context kind-sck-repro -n sck-repro-local get deployment catalog-app -o custom-columns='NAME:.metadata.name,GENERATION:.metadata.generation,READY:.status.readyReplicas'
 ```
 
-Không thêm timestamp ngẫu nhiên vào Pod template trong mỗi lần chạy chỉ để buộc restart. Làm như vậy khiến mọi lần apply đều tạo rollout dù đầu vào không đổi.
+Do not inject a random timestamp into the Pod template on every run just to force restarts. Doing so makes every apply trigger a rollout even when inputs did not change.
 
-Tính chạy lại được không có nghĩa mọi câu lệnh chỉ đọc. Script vẫn hội tụ cấu hình bằng apply, nạp artifact và kiểm tra trạng thái; điều cần tránh là tạo thêm tác dụng phụ ngoài ý muốn hoặc cần con người vá một bước bị thiếu.
+Idempotent reruns do not mean every command is read-only. The script still converges state via apply, loads artifacts, and verifies status; what you avoid is unintended side effects or requiring humans to patch a missing step.
 
-### 10.2. Dựng lại từ cluster sạch
+### 10.2. Rebuilding from a Clean Cluster
 
-Một cluster đã chạy lâu có thể đang che giấu tài nguyên còn thiếu trong manifest. Phép kiểm tra mạnh hơn là bỏ cluster lab rồi dựng lại từ các đầu vào đã lưu.
+A long-lived cluster may be hiding resources missing from your manifests. A stronger test is deleting the lab cluster and rebuilding from saved inputs.
 
-Chỉ thực hiện với cluster local `sck-repro` dành riêng cho bài này; lệnh sau xóa toàn bộ cluster đó và mọi dữ liệu bên trong:
+Perform this only on the `sck-repro` local cluster dedicated to this lesson; the command below deletes that entire cluster and all data inside it:
 
 ```powershell
 kind delete cluster --name sck-repro
@@ -762,31 +762,31 @@ pwsh -NoProfile -File .\dev\Start-Local.ps1
 if ($LASTEXITCODE -ne 0) { throw 'Clean recreation failed' }
 ```
 
-Tốt hơn nữa, dùng một checkout mới, bộ công cụ đã quy định và archive đúng checksum. Khi dùng Secret mẫu, script phải tự tạo đầu vào local từ tệp example. Khi dùng Secret thật, nguồn cấp Secret phải được cung cấp theo quy trình đã khai báo, không dựa vào tệp không ai biết trên máy cũ.
+Even better, test from a fresh checkout, the pinned toolset, and the checksum-verified archive. When using sample Secrets, the script should generate local inputs from the example file automatically. When using real Secrets, the Secret provisioning source must follow the documented workflow rather than relying on an undocumented file sitting on an old machine.
 
-Kết quả cần so sánh là phiên bản image, replica, cấu hình, danh tính/quyền và hành vi HTTP/discovery. Không yêu cầu tên Pod, UID, IP hoặc giá trị token giống lần trước.
+The outputs to compare are image versions, replicas, configuration, identity/permissions, and HTTP/discovery behavior. Do not expect Pod names, UIDs, IPs, or token values to match the previous run.
 
-Script chỉ kiểm tra một số đặc điểm của cluster có sẵn. Nó không phát hiện mọi thay đổi thủ công với CNI, admission hay cấu hình node. Vì vậy “chạy lại thành công” không thay thế được “tạo lại từ cluster sạch thành công”.
+The script only validates a subset of properties on an existing cluster. It does not detect arbitrary manual changes to CNI, admission controllers, or node configuration. Therefore, "rerun succeeded" cannot replace "rebuild from a clean cluster succeeded."
 
-## 11. Thay đổi cấu hình và xử lý sai lệch
+## 11. Configuration Changes and Handling Drift
 
-### 11.1. Thay đổi qua nguồn cấu hình
+### 11.1. Changing Through the Configuration Source
 
-Đổi tệp `dev/overlays/local/app.env` thành:
+Update `dev/overlays/local/app.env` to:
 
 ```dotenv
 LAB_MESSAGE=manifest-v2
 ```
 
-Chạy lại script. Kustomize tạo ConfigMap mới, Pod template trỏ tới tên mới và Deployment rollout. `Test-Local.ps1` đọc giá trị kỳ vọng từ chính `app.env`, nên kiểm tra được phiên bản thông điệp mới mà không có một bản cấu hình thứ hai phải sửa tay.
+Rerun the script. Kustomize generates a new ConfigMap, the Pod template points to the new name, and the Deployment rolls out. `Test-Local.ps1` reads the expected value directly from `app.env`, verifying the new message without a second hardcoded config file to update manually.
 
-Không chỉ chạy `kubectl edit configmap` rồi gọi endpoint refresh. Biến môi trường của tiến trình đang chạy không tự đổi theo ConfigMap. Đây là đặc tính được nêu trong [tài liệu ConfigMap](https://kubernetes.io/docs/concepts/configuration/configmap/).
+Do not merely run `kubectl edit configmap` and call a refresh endpoint. Environment variables of a running process do not automatically update when a ConfigMap changes. This property is documented in the [ConfigMap documentation](https://kubernetes.io/docs/concepts/configuration/configmap/).
 
-Nếu một thay đổi cần được dùng lâu dài, sửa nguồn, xem diff, triển khai và lưu phiên bản tương ứng. Bản render là đầu ra để kiểm tra; nó không thay thế tệp nguồn của overlay.
+When a change is meant to last, edit the source, inspect the diff, deploy, and commit the matching version. The rendered manifest is an inspection output; it does not replace overlay source files.
 
-### 11.2. Thử tạo một sai lệch có chủ đích
+### 11.2. Inducing Intentional Drift to Observe Convergence
 
-Để hiểu điều gì xảy ra khi có người sửa live state, có thể làm một phép thử tạm trong cluster lab:
+To see what happens when someone mutates live state, try a temporary experiment in the lab cluster:
 
 ```powershell
 kubectl --context kind-sck-repro -n sck-repro-local scale deployment/catalog-app --replicas=3
@@ -795,73 +795,73 @@ kubectl --context kind-sck-repro -n sck-repro-local get deployment catalog-app
 pwsh -NoProfile -File .\dev\Start-Local.ps1
 ```
 
-Ở đây thao tác `scale` là cách tạo sai lệch để thử nghiệm, không phải bước thiết lập chuẩn. Manifest local vẫn khai báo hai replica, nên lần apply kế tiếp đưa workload về cấu hình đó.
+Here, `scale` intentionally introduces drift for testing, not as a normal setup step. The local manifest still declares two replicas, so the next apply brings the workload back to that configuration.
 
-Apply không liên tục giám sát tệp Git. Giữa hai lần chạy quy trình, một thay đổi live có thể vẫn tồn tại. Nếu cần tự động phát hiện và hòa giải liên tục, dùng một quy trình GitOps hoặc bộ điều khiển phù hợp, đồng thời quy định rõ quyền sở hữu trường cấu hình. Không trộn nhiều công cụ cùng quản lý một trường mà không có chủ đích.
+`apply` does not continuously watch Git files. Between script runs, a live mutation can persist. If you need continuous automated drift detection and reconciliation, use a GitOps workflow or an appropriate controller with clearly defined field ownership. Do not let multiple tools manage the same field unintentionally.
 
-### 11.3. Tài nguyên đã bỏ khỏi manifest không tự biến mất
+### 11.3. Resources Removed from Manifests Do Not Vanish Automatically
 
-Khi ConfigMap/Secret đổi hash, các đối tượng cũ có thể vẫn còn trong namespace. `kubectl apply` thông thường không tự xóa mọi tài nguyên không xuất hiện trong đầu vào mới.
+When ConfigMap/Secret hashes change, old objects can remain in the namespace. Standard `kubectl apply` does not automatically delete every resource omitted from the new input.
 
-Hệ quả:
+Implications:
 
-- Không coi một lần apply thành công là bằng chứng namespace không có tài nguyên thừa.
-- Không giả định `kubectl delete -k` với overlay hiện tại biết hết mọi tên hash của các phiên bản cũ.
-- Cần chính sách giữ bản cấu hình cũ, rollback và dọn tài nguyên theo inventory/quyền sở hữu.
-- Với lab hoàn toàn riêng biệt, tạo lại cluster là một cách kiểm chứng sạch và loại bỏ phần dư. Với môi trường dùng chung, không thay bằng lệnh xóa hàng loạt thiếu phạm vi.
+- Do not treat a successful apply as proof that the namespace has no leftover resources.
+- Do not assume `kubectl delete -k` against the current overlay knows all hashed names from older revisions.
+- Establish policies for retaining old configs, rollbacks, and cleaning up resources by inventory/ownership.
+- In a completely isolated lab, recreating the cluster is a clean verification and clears leftovers. In shared environments, never substitute unscoped bulk deletions.
 
-Nếu muốn xóa một workload vĩnh viễn, việc bỏ tệp nguồn phải đi kèm bước xóa có kiểm soát hoặc cơ chế reconciliation có quản lý inventory. Trước khi dùng prune, cần hiểu rõ phạm vi chọn và những tài nguyên nào thuộc quyền quản lý của quy trình.
+If you want to permanently remove a workload, removing source files must be paired with controlled deletion or inventory-managed reconciliation. Before using prune flags, understand the exact selector scope and which resources the workflow owns.
 
-## 12. Chọn tính năng Spring Cloud Kubernetes theo mục tiêu
+## 12. Choosing Spring Cloud Kubernetes Features by Goal
 
-| Thành phần | Quyết định trong ví dụ | Khi nào cần mở rộng? |
+| Component | Decision in this example | When to expand? |
 | --- | --- | --- |
-| DiscoveryClient | Dùng Fabric8 và EndpointSlice trong một namespace | Khi ứng dụng cần danh sách ServiceInstance hoặc metadata Kubernetes |
-| ConfigMap | Kustomize sinh từ tệp, đưa vào env | Chỉ cần API ConfigMap khi ứng dụng thực sự phải đọc nguồn qua API |
-| Secret | Generator và `secretKeyRef`, credential giả cho local | Thay nguồn giá trị bằng cơ chế quản lý bí mật thật khi có yêu cầu |
-| Spring Cloud LoadBalancer | Không thêm cho phép thử đọc danh sách Service | Cần khi chọn instance ở phía ứng dụng; phải mô tả nguồn instance và kiểm tra đường gọi |
-| Configuration Watcher | Không triển khai; cập nhật bằng rollout | Cần khi thiết kế yêu cầu phát hiện thay đổi và refresh cấu hình đang chạy |
-| Sức khỏe Pod | Startup, readiness và liveness được khai báo | Bổ sung điều kiện readiness theo nghiệp vụ, tránh restart do phụ thuộc tạm thời lỗi |
+| `DiscoveryClient` | Fabric8 and EndpointSlices in a single namespace | When the app needs a `ServiceInstance` list or Kubernetes metadata |
+| ConfigMap | Generated by Kustomize from file, injected via env | Only enable ConfigMap API reads when the app truly needs API-based loading |
+| Secret | Generator and `secretKeyRef`, dummy credentials locally | Swap value provisioning for a real secret management workflow when needed |
+| Spring Cloud LoadBalancer | Omitted for a Service-list read test | Needed for client-side instance selection; document instance source and test call paths |
+| Configuration Watcher | Not deployed; updates via rollout | Needed when requirements demand change detection and refreshing live configs |
+| Pod health | Startup, readiness, and liveness declared | Add business-aware readiness conditions while avoiding restarts on transient dependency blips |
 
-Nếu triển khai Configuration Watcher, nó cũng phải xuất hiện trong bộ mô tả môi trường: image, Deployment, ServiceAccount/RBAC, namespace/nhãn cần quan sát và đường thông báo tới ứng dụng. Chọn HTTP refresh hay Spring Cloud Bus còn kéo theo endpoint quản trị hoặc broker tương ứng. Xem [Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
+If you deploy Configuration Watcher, it must also be part of the environment definition: image, Deployment, ServiceAccount/RBAC, watched namespaces/labels, and notification path to the application. Choosing HTTP refresh versus Spring Cloud Bus also pulls in management endpoints or a message broker. See [Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
 
-Không triển khai Watcher chỉ vì đang dùng ConfigMap. Cơ chế rollout theo hash đã đủ cho mục tiêu cập nhật cấu hình của bài này. Tương tự, một ứng dụng chỉ gọi dịch vụ qua DNS có thể không cần DiscoveryClient và quyền đọc API; khi bỏ chức năng đó, phải bỏ cả mã phụ thuộc và những quyền/token mount không còn cần.
+Do not deploy Watcher simply because you use ConfigMaps. Hash-based rollouts already satisfy this lesson's configuration update goal. Likewise, an application that calls services solely via DNS may not need `DiscoveryClient` or API read permissions; when dropping that feature, remove both dependent code and unneeded permissions/token mounts.
 
-## 13. Những phụ thuộc cần bổ sung khi môi trường lớn hơn
+## 13. Dependencies to Add as Environments Grow
 
-Một script đầy đủ cho ứng dụng không lưu trạng thái chưa tự giải quyết các trường hợp sau:
+A complete script for a stateless app does not automatically solve these cases:
 
-| Phụ thuộc | Cần thêm vào quy trình |
+| Dependency | What must be added to the workflow |
 | --- | --- |
-| Database | Cách cung cấp instance, credential, schema migration, dữ liệu mẫu và điều kiện sẵn sàng |
-| PVC | StorageClass/provisioner, chính sách giữ dữ liệu, backup/restore nếu cần |
-| CRD/operator | Cài đúng phiên bản CRD, chờ được thiết lập, chờ controller sẵn sàng rồi mới tạo Custom Resource |
-| Secret controller | Cài controller/quyền trước, chờ Secret và các key bắt buộc được cấp trước khi kiểm tra workload |
-| Registry riêng | Địa chỉ truy cập từ node, chứng chỉ và imagePullSecret hoặc danh tính registry phù hợp |
-| NetworkPolicy | Policy trong manifest và CNI thực thi policy, đường DNS/API/phụ thuộc cần cho phép |
-| Ingress hoặc TLS | Controller, route, hostname, chứng chỉ và điều kiện truy cập từ máy phát triển |
+| Database | Instance provisioning, credentials, schema migrations, seed data, and readiness checks |
+| PVC | StorageClass/provisioner, retention policies, backup/restore if needed |
+| CRD/operator | Install the exact CRD version, wait until established, wait for controller readiness before creating Custom Resources |
+| Secret controller | Install controller/permissions first, wait for Secrets and required keys to materialize before verifying workloads |
+| Private registry | Node-accessible address, certificates, and `imagePullSecret` or matching registry identity |
+| `NetworkPolicy` | Manifest policies plus an enforcing CNI, allowing DNS/API/dependency paths |
+| Ingress or TLS | Controller, routes, hostnames, certificates, and access path from dev machines |
 
-Không dùng sleep cố định để thay thế điều kiện sẵn sàng của controller. Cũng không giả định mọi loại tài nguyên đều có condition `Ready`; kiểm tra theo API và trạng thái mà controller đó thực sự cung cấp.
+Do not replace controller readiness conditions with fixed sleeps. Also do not assume every resource type exposes a `Ready` condition; check the exact API and status exposed by that controller.
 
-Nguồn cấu hình không nên chứa các trường runtime sao chép nguyên từ `kubectl get -o yaml`, như `uid`, `resourceVersion`, `creationTimestamp`, `managedFields` và `status`. Khi chuyển một tài nguyên đang có thành manifest nguồn, giữ phần ý định cấu hình và loại phần do server quản lý; kiểm tra lại bản render trước khi triển khai sang môi trường sạch.
+Source manifests must not retain runtime fields copied verbatim from `kubectl get -o yaml`, such as `uid`, `resourceVersion`, `creationTimestamp`, `managedFields`, and `status`. When turning an existing resource into source manifests, keep the configuration intent and strip server-managed fields; inspect rendered output before deploying into a clean environment.
 
-## 14. Chẩn đoán khi một lần dựng lại thất bại
+## 14. Diagnosing a Failed Rebuild
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng kiểm tra |
+| Symptom | Common root cause | Where to check |
 | --- | --- | --- |
-| Không tạo được node | Docker chưa hoạt động hoặc không đáp ứng môi trường node image | Xem `docker info`, log tạo cluster và phiên bản công cụ |
-| Lỗi checksum archive | Nhầm artifact hoặc tệp đã thay đổi | Đối chiếu đúng cặp archive và `image.lock.json`; không bỏ qua phép kiểm tra |
-| Image chạy trên máy A nhưng lỗi máy B | Khác kiến trúc, artifact thiếu hoặc image chưa vào node | Kiểm tra kiến trúc, khóa artifact và bước nạp image |
-| Kustomize không đọc được Secret input | `.secrets.env` chưa được cấp hoặc sai đường dẫn | Xem bước cấp Secret local; giữ tệp generator trong phạm vi overlay được phép đọc |
-| Namespace không tồn tại | Apply workload hoặc server dry-run trước bootstrap | Chạy quy trình đúng thứ tự, không thêm một namespace thủ công ngoài nguồn |
-| `CreateContainerConfigError` | Thiếu Secret/ConfigMap hoặc key được tham chiếu | Xem Events, tên đã render và các key bắt buộc |
-| Discovery báo `403` | RoleBinding sai subject/namespace hoặc thiếu quyền tài nguyên API | Đối chiếu manifest đã render, danh tính Pod và request bị từ chối |
-| Không có instance dù Service tồn tại | Selector, Pod chưa Ready, quyền hoặc dữ liệu EndpointSlice | So sánh nhãn, trạng thái probe và EndpointSlice |
-| Rollout hết thời gian | Ứng dụng lỗi khởi động, thiếu tài nguyên hoặc probe không đạt | Xem Events, log hiện tại và log lần trước nếu có restart |
-| HTTP test không kết nối được | Port local bị chiếm hoặc port-forward chưa hoạt động | Xem log port-forward trong `.local`, không kết luận ngay là RBAC |
-| Lần đầu thành công, lần dựng sạch thất bại | Có phụ thuộc được tạo bằng tay ở cluster cũ | So sánh inventory, bổ sung tài nguyên và nguồn cấp dữ liệu còn thiếu |
+| Node fails to create | Docker not running or incompatible with node image environment | Inspect `docker info`, cluster creation logs, and tool versions |
+| Archive checksum error | Wrong artifact or modified file | Match the exact archive and `image.lock.json` pair; never bypass the check |
+| Image runs on machine A, fails on machine B | Architecture mismatch, missing artifact, or image not loaded onto node | Check architecture, artifact lock, and image load step |
+| Kustomize cannot read Secret input | `.secrets.env` missing or wrong path | Check local Secret provisioning; keep generator inputs readable within overlay scope |
+| Namespace does not exist | Workload applied or server dry-run executed before bootstrap | Run workflow in order; never create a manual namespace outside source |
+| `CreateContainerConfigError` | Missing Secret/ConfigMap or referenced key | Check Events, rendered names, and required keys |
+| Discovery reports `403` | RoleBinding subject/namespace mismatch or missing API resource permissions | Cross-check rendered manifest, Pod identity, and denied request |
+| Zero instances despite existing Service | Selector, unready Pods, permissions, or EndpointSlice data | Compare labels, probe status, and EndpointSlices |
+| Rollout times out | Startup failure, insufficient resources, or failing probes | Check Events, current logs, and `--previous` logs if restarted |
+| HTTP test fails to connect | Local port occupied or `port-forward` not running | Check `port-forward` logs in `.local`; do not jump to blaming RBAC |
+| First run worked, clean rebuild fails | Manual dependencies were created on the old cluster | Compare inventories; add missing resources and provisioning inputs |
 
-Các lệnh quan sát không thay đổi nguồn cấu hình:
+Observation commands that do not mutate configuration sources:
 
 ```powershell
 kubectl --context kind-sck-repro -n sck-repro-local get pods -l app=catalog-app
@@ -871,17 +871,17 @@ kubectl --context kind-sck-repro -n sck-repro-local get endpointslices -l kubern
 kubectl --context kind-sck-repro -n sck-repro-local logs -l app=catalog-app --all-containers=true --tail=100
 ```
 
-Không tăng timeout liên tục để che việc thiếu tài nguyên hoặc sai quyền. Với lỗi `Forbidden`, lấy đúng danh tính, namespace, API group, resource và verb trong thông báo lỗi để sửa nguồn RBAC.
+Do not keep raising timeouts to mask missing resources or wrong permissions. For `Forbidden` errors, extract the exact identity, namespace, API group, resource, and verb from the error message to fix RBAC sources.
 
-## 15. Tiêu chí hoàn thành bài thực hành
+## 15. Lesson Completion Criteria
 
-Một môi trường đạt mục tiêu khi:
+An environment meets the goal when:
 
-- Một checkout mới với các đầu vào đã khai báo dựng được cluster và workload mà không cần `kubectl edit`, tạo Secret hay cấp quyền bằng tay.
-- Script phát hiện artifact/công cụ sai, dừng khi có lỗi và chỉ báo sẵn sàng sau khi kiểm tra đạt.
-- Hai Pod dùng đúng ServiceAccount; discovery hoạt động trong namespace đã chọn và quyền đọc Secret API vẫn bị từ chối.
-- Thay cấu hình trong nguồn tạo rollout phù hợp, không cần nhớ thêm một lệnh restart ngầm.
-- Chạy lại cùng đầu vào không tạo bản sao workload; dựng lại từ cluster sạch vẫn đạt smoke test.
-- Các phần chưa được tái tạo, như dữ liệu database hoặc dịch vụ ngoài cluster, được nêu rõ và có quy trình riêng khi bổ sung.
+- A fresh checkout with declared inputs brings up the cluster and workload without `kubectl edit`, manual Secret creation, or manual permission grants.
+- The script catches mismatched artifacts/tools, stops on error, and reports ready only after checks pass.
+- Both Pods use the right ServiceAccount; discovery works within the selected namespace while Secret API reads remain denied.
+- Changing configuration in source triggers an appropriate rollout without remembering hidden manual restart commands.
+- Rerunning with the same inputs does not duplicate workloads; rebuilding from a clean cluster still passes the smoke test.
+- Anything not yet automated, such as database data or external services, is documented explicitly with its own workflow when added.
 
-Để tự đánh giá, thử giải thích vì sao chỉ lưu Deployment là chưa đủ, vì sao tag cố định vẫn có thể thay đổi nội dung và vì sao kết quả `Running` không chứng minh môi trường đã hoạt động đúng. Sau đó dựng lại cluster lab từ đầu và ghi nhận kết quả kiểm tra theo cùng điều kiện, thay vì vá cluster cũ cho đến khi nó chạy được.
+To self-assess, try explaining why saving only the Deployment is insufficient, why a fixed tag can still change contents, and why `Running` status does not prove the environment works properly. Then rebuild the lab cluster from scratch and record verification results under the same conditions rather than patching an old cluster until it happens to work.

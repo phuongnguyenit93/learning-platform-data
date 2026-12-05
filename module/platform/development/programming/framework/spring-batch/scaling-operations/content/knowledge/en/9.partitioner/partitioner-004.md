@@ -1,25 +1,25 @@
-# Chia theo khoảng khóa chính
+# Primary-Key Range Partitioning
 
-**Chia theo khoảng khóa chính (primary-key range partitioning)** là cách tạo nhiều vùng dữ liệu độc lập từ một bảng bằng điều kiện trên khóa chính, ví dụ `id >= 1 AND id < 100001`. Trong Spring Batch, một **Partitioner** tạo `ExecutionContext` cho từng vùng, còn các **worker StepExecution** dùng các giá trị đó để đọc và xử lý những bản ghi tương ứng. Khi các vùng không giao nhau, nhiều worker có thể chạy đồng thời mà không cần cạnh tranh để lấy cùng một bản ghi nguồn.
+**Primary-key range partitioning** is a technique for creating multiple independent data slices from a table using predicates on its primary key, such as `id >= 1 AND id < 100001`. In Spring Batch, a **Partitioner** builds an `ExecutionContext` for each slice, and **worker `StepExecution`s** use those values to read and process the corresponding records. When the slices do not overlap, multiple workers can run concurrently without contending to claim the same source records.
 
-Bài học thuộc chương **Partitioner** của module **SPRING_BATCH_SCALING_OPERATIONS**. Module hướng tới mở rộng Spring Batch cho workload dữ liệu lớn qua multi-threaded step, parallel steps, partitioning và các mô hình xử lý phân tán; đo nút thắt, giữ thread safety, thiết kế retry/restart, vận hành job và lựa chọn kiến trúc theo tài nguyên thực tế. Ở bài này, trọng tâm là **thiết kế ranh giới ID, triển khai Partitioner, kiểm thử độ phủ, xử lý dữ liệu lệch và bảo vệ khả năng restart**.
+This lesson belongs to the **Partitioner** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module. The module focuses on scaling Spring Batch for large-data workloads using multi-threaded steps, parallel steps, partitioning, and appropriate distributed processing models; measuring bottlenecks, preserving thread safety, designing retries/restarts, operating jobs, and choosing architectures based on real resources. Here, the emphasis is on **designing ID boundaries, implementing a Partitioner, testing coverage, handling data skew, and protecting restartability**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vai trò của `Partitioner.partition(gridSize)` và cách manager chuyển các cặp ranh giới vào `ExecutionContext` của worker.
-2. Tạo các khoảng khóa chính **không giao nhau, không bỏ trống vùng giá trị**, kể cả khi số bản ghi không chia hết cho số partition.
-3. Phân biệt **khoảng giá trị ID** và **số bản ghi thực có** trong khoảng; nhận ra skew dữ liệu khi ID thưa hoặc tập trung vào một vùng.
-4. Kết hợp `Partitioner`, `@StepScope`, `ItemReader` và writer trong một local partitioned step của Spring Batch 5.x.
-5. Giữ ổn định ranh giới, dữ liệu nguồn và khóa idempotency khi worker retry hoặc job restart.
-6. Kiểm thử invariant của thuật toán chia, kiểm chứng không trùng/thiếu dữ liệu và đo hiệu năng để chọn `gridSize` theo hạ tầng thực tế.
+1. Explain the role of `Partitioner.partition(gridSize)` and how the manager passes boundary pairs into each worker's `ExecutionContext`.
+2. Construct primary-key ranges that are **non-overlapping and free of value gaps**, even when the number of records is not divisible by the partition count.
+3. Distinguish between **ID value span** and **actual record count** within a range; spot data skew when IDs are sparse or clustered in one region.
+4. Combine `Partitioner`, `@StepScope`, `ItemReader`, and a writer in a Spring Batch 5.x local partitioned step.
+5. Keep boundaries, source data, and idempotency keys stable during worker retries or job restarts.
+6. Test splitting invariants, verify zero duplicates or omissions, and measure performance to choose `gridSize` according to real infrastructure.
 
-**Bối cảnh xuyên suốt:** hệ thống có khoảng hai triệu đơn hàng, cần chuẩn hóa tổng tiền trong một batch bất biến trước khi ghi sang bảng kết quả. Một worker đọc tuần tự quá chậm; nhóm muốn dùng bốn worker trong một JVM trước khi cân nhắc remote partitioning.
+**Running scenario:** the system has roughly two million orders whose gross totals need to be normalized within an immutable batch before writing to a target table. A single sequential worker is too slow; the team wants to use four workers inside one JVM before considering remote partitioning.
 
-## 2. Partitioner nằm ở đâu trong Spring Batch?
+## 2. Where Does Partitioner Fit in Spring Batch?
 
-**Manager step** yêu cầu `Partitioner` tạo bản đồ gồm `partitionName -> ExecutionContext`. Mỗi entry đại diện cho một vùng công việc. **PartitionHandler** lập lịch worker step theo chiến lược đã chọn: thread pool trong cùng JVM hoặc worker ở tiến trình/máy khác. Mỗi worker step có **StepExecution riêng**, nhận ranh giới dữ liệu qua `stepExecutionContext` rồi thực hiện chunk-oriented processing như bình thường.
+The **manager step** asks `Partitioner` to produce a map of `partitionName -> ExecutionContext`. Each entry represents one slice of work. **`PartitionHandler`** schedules worker steps according to the chosen strategy: a thread pool within the same JVM or workers in separate processes/hosts. Each worker step has its **own `StepExecution`**, receives data boundaries via `stepExecutionContext`, and then runs normal chunk-oriented processing.
 
 ~~~mermaid
 flowchart TD
@@ -33,27 +33,27 @@ flowchart TD
     B --> W2["Worker StepExecution B"]
     C --> W3["Worker StepExecution C"]
     D --> W4["Worker StepExecution D"]
-    W1 --> DB[("Bảng kết quả")]
+    W1 --> DB[("Target table")]
     W2 --> DB
     W3 --> DB
     W4 --> DB
 ~~~
 
-Sơ đồ dùng một miền ID minh họa từ 1 đến 1.000.000; nó không biểu diễn toàn bộ hai triệu đơn hàng ở tình huống mở đầu.
+The diagram uses an illustrative ID domain from 1 to 1,000,000; it does not represent the entire two million orders from the opening scenario.
 
-**Phân biệt ba khái niệm dễ lẫn:**
+**Distinguishing three easily confused concepts:**
 
-| Khái niệm | Ý nghĩa | Không nên hiểu thành |
+| Concept | Meaning | Should Not Be Mistaken For |
 | --- | --- | --- |
-| `gridSize` | Số partition **đề nghị** để Partitioner lập bản đồ công việc | Chắc chắn có đúng từng ấy worker đồng thời |
-| Số entry trong map | Số partition thực tế Partitioner tạo | Số item sẽ được xử lý |
-| Kích thước thread pool | Giới hạn tài nguyên chạy worker đồng thời ở local partitioning | Số partition hoặc số transaction luôn đồng thời |
+| `gridSize` | **Suggested** number of partitions for `Partitioner` to build the work map | Guaranteed number of concurrent workers |
+| Number of map entries | Actual number of partitions created by `Partitioner` | Number of items to be processed |
+| Thread pool size | Resource limit for running workers concurrently in local partitioning | Number of partitions or always-concurrent transactions |
 
-Ví dụ `gridSize=8` nhưng chỉ có ba ID cần xử lý, thuật toán có thể trả ba partition hữu ích. Nếu pool có bốn thread và Partitioner trả tám vùng, tối đa khoảng bốn worker được lên lịch cùng lúc; số lượng thực còn phụ thuộc trạng thái thread, giới hạn khác và tài nguyên.
+For example, if `gridSize=8` yet there are only three IDs to process, the algorithm can return three useful partitions. If the pool has four threads and `Partitioner` returns eight slices, roughly up to four workers are scheduled at once; the actual active count also depends on thread state, other limits, and resources.
 
-## 3. Chọn quy ước khoảng: [bao gồm, không bao gồm)
+## 3. Choosing the Interval Convention: [inclusive, exclusive)
 
-Bài này thống nhất cách biểu diễn:
+This lesson standardizes on the representation:
 
 ~~~text
 [fromInclusive, toExclusive)
@@ -62,27 +62,27 @@ WHERE id >= :fromInclusive
   AND id <  :toExclusive
 ~~~
 
-Đầu trái được lấy; đầu phải không được lấy. Ví dụ 10 khóa chính liên tiếp, `minId=1`, `maxId=10`, `gridSize=3`:
+The left endpoint is included; the right endpoint is excluded. Example with 10 consecutive primary keys, `minId=1`, `maxId=10`, `gridSize=3`:
 
-| Partition | Cặp ranh giới | Các ID nguyên liên tiếp trong khoảng |
+| Partition | Boundary Pair | Consecutive Integer IDs in Range |
 | --- | --- | --- |
 | `partition0` | `[1, 5)` | 1, 2, 3, 4 |
 | `partition1` | `[5, 9)` | 5, 6, 7, 8 |
 | `partition2` | `[9, 11)` | 9, 10 |
 
-Điểm cuối của partition trước **bằng** điểm đầu của partition sau. Vì truy vấn sử dụng `< toExclusive`, không có ID nào khớp cả hai khoảng.
+The end of the previous partition **equals** the start of the next partition. Because the query uses `< toExclusive`, no ID matches both intervals.
 
-Để chia đúng, phải duy trì ba invariant:
+To split accurately, three invariants must hold:
 
-1. **Không chồng lấn:** các khoảng có thứ tự `toExclusive(i) <= fromInclusive(i+1)`; nếu muốn phủ kín cả miền giá trị, dấu bằng phải đúng ở ranh giới liên tiếp.
-2. **Không bỏ sót miền:** khoảng đầu bắt đầu tại `minId`, khoảng cuối kết thúc tại `maxId + 1`, với giả định phép cộng này không tràn.
-3. **Không có khoảng đảo chiều:** `fromInclusive < toExclusive` đối với mọi partition được tạo.
+1. **No overlap:** intervals are ordered with `toExclusive(i) <= fromInclusive(i+1)`; to cover the entire value domain without gaps, equality must hold at adjacent boundaries.
+2. **No domain gaps:** the first interval starts at `minId`, and the last interval ends at `maxId + 1`, assuming this addition does not overflow.
+3. **No inverted intervals:** `fromInclusive < toExclusive` for every created partition.
 
-Nếu đổi sang khoảng đóng `[minId, maxId]` cũng có thể làm đúng, nhưng phải dùng điều kiện `<=` và tính điểm bắt đầu vùng sau bằng `maxPrevious+1`. Trộn hai quy ước sẽ tạo lỗi bỏ sót hoặc đọc trùng ở đúng ranh giới.
+Switching to closed intervals `[minId, maxId]` can also work correctly, but requires using `<=` and computing the next slice's start as `maxPrevious+1`. Mixing the two conventions causes missed records or duplicate reads right at the boundaries.
 
-## 4. Thuật toán chia khoảng gần đều theo độ rộng ID
+## 4. Near-Equal ID-Width Splitting Algorithm
 
-Với miền ID nguyên không âm có `minInclusive <= maxInclusive < Long.MAX_VALUE`, đặt:
+For a non-negative integer ID domain with `minInclusive <= maxInclusive < Long.MAX_VALUE`, define:
 
 \[
 N = \text{maxInclusive} - \text{minInclusive} + 1,
@@ -90,30 +90,30 @@ N = \text{maxInclusive} - \text{minInclusive} + 1,
 w = \left\lceil\frac{N}{\text{gridSize}}\right\rceil.
 \]
 
-Ở đây **N là số giá trị khóa có thể nằm trong miền**, **không phải số dòng thực có**. Mỗi partition lấy tối đa `w` giá trị nguyên liên tiếp. Khoảng cuối được cắt tại `maxInclusive + 1`.
+Here **N is the number of possible key values in the domain**, **not the actual row count**. Each partition takes at most `w` consecutive integer values. The last interval is capped at `maxInclusive + 1`.
 
-Để tránh tràn trong biểu thức `(N + gridSize - 1) / gridSize`, khi `N` đã nằm trong `long` dùng:
+To avoid overflow in `(N + gridSize - 1) / gridSize`, once `N` fits in `long`, use:
 
 ~~~java
 long width = total / gridSize
         + (total % gridSize == 0 ? 0 : 1);
 ~~~
 
-Giả sử 20 ID từ 100 đến 119, `gridSize=3`: `width=7`. Các khoảng là `[100,107)`, `[107,114)`, `[114,120)`; vùng cuối ngắn hơn nhưng không bị bỏ qua.
+Suppose 20 IDs run from 100 to 119 with `gridSize=3`: `width=7`. The intervals are `[100,107)`, `[107,114)`, `[114,120)`; the final slice is narrower, yet nothing is omitted.
 
-### Những điều kiện đầu vào phải kiểm tra
+### Input Preconditions to Validate
 
-- `gridSize > 0`: chia cho 0 không hợp lệ, số partition âm không có ý nghĩa.
-- `minInclusive <= maxInclusive`: một khoảng ID rỗng phải được xử lý như một trường hợp nghiệp vụ riêng, chẳng hạn một job không có input.
-- Với phiên bản thuật toán dưới đây, `minInclusive >= 1` và `maxInclusive < Long.MAX_VALUE`. Chúng phù hợp khóa BIGINT dương thông dụng và ngăn `max+1` tràn.
-- Nếu bảng thực sự có khóa âm, bằng 0 hoặc bằng `Long.MAX_VALUE`, cần điều chỉnh miền được hỗ trợ hoặc dùng biểu diễn biên khác, ví dụ **khoảng đóng kết hợp BigInteger** để tính độ rộng.
-- `min/max` phải được xác định từ **cùng tập dữ liệu logic** và giữ ổn định khi restart.
+- `gridSize > 0`: dividing by 0 is invalid, and a negative partition count makes no sense.
+- `minInclusive <= maxInclusive`: an empty ID range must be handled as a distinct business case, such as a job with no input.
+- For the algorithm version below, `minInclusive >= 1` and `maxInclusive < Long.MAX_VALUE`. These suit common positive `BIGINT` keys and prevent `max+1` overflow.
+- If a table actually contains negative keys, zero, or `Long.MAX_VALUE`, adjust the supported domain or use another boundary representation, such as **closed intervals combined with `BigInteger`** for width calculation.
+- `min/max` must be determined from the **same logical dataset** and kept stable across restarts.
 
-Đừng lấy `Integer.MAX_VALUE` hoặc `Long.MAX_VALUE` làm sentinel cận trên khi SQL thực tế phải bao gồm khóa bằng giá trị đó. Nếu dùng `maxExclusive = max + 1`, phép cộng phải được xác thực.
+Never use `Integer.MAX_VALUE` or `Long.MAX_VALUE` as an upper-bound sentinel when SQL actually needs to include a key equal to that value. If using `maxExclusive = max + 1`, the addition must be validated.
 
-## 5. Cài đặt IdRangePartitioner
+## 5. Implementing IdRangePartitioner
 
-Spring Batch 5.x cung cấp interface `org.springframework.batch.core.partition.support.Partitioner` với phương thức `Map<String, ExecutionContext> partition(int gridSize)`. Ta tạo một lớp Java 17+ chỉ làm nhiệm vụ tính toán vùng ID; nó **không đọc hay ghi dữ liệu nghiệp vụ**, dễ unit test và không cần kết nối DB trong lúc tính khoảng.
+Spring Batch 5.x provides the `org.springframework.batch.core.partition.support.Partitioner` interface with `Map<String, ExecutionContext> partition(int gridSize)`. We create a Java 17+ class solely responsible for computing ID slices; it **neither reads nor writes business data**, is easy to unit test, and needs no DB connection while computing ranges.
 
 ~~~java
 import java.util.LinkedHashMap;
@@ -166,19 +166,19 @@ public final class IdRangePartitioner implements Partitioner {
 }
 ~~~
 
-**Tính chất của implementation:**
+**Properties of this implementation:**
 
-- `LinkedHashMap` giữ thứ tự đặt tên theo chiều tăng của ID, tiện cho đọc log và unit test; runtime không bảo đảm các worker kết thúc theo thứ tự map.
-- Tên `partition0`, `partition1`... là **định danh ổn định** nếu ranh giới và `gridSize` không đổi. Thay đổi cách chia khi restart có thể làm metadata partition cũ không còn tương ứng.
-- Nếu `gridSize > total`, thuật toán tạo tối đa `total` vùng, mỗi vùng có ít nhất một giá trị ID; không tạo partition rỗng chỉ để đủ số lượng.
-- `total`, `width` và phép tính `from + ...` không tràn trong miền đầu vào đã kiểm tra: các giá trị đều nằm từ 1 đến `Long.MAX_VALUE` và `to <= endExclusive`.
-- `gridSize` không nhất thiết bằng số thread trong `TaskExecutor`; hãy đo để xác định số worker thực tế đang chạy.
+- `LinkedHashMap` preserves naming order in ascending ID order, convenient for reading logs and unit tests; runtime does not guarantee workers finish in map order.
+- Names `partition0`, `partition1`, etc. are **stable identifiers** as long as boundaries and `gridSize` do not change. Altering the split on restart can misalign old partition metadata.
+- If `gridSize > total`, the algorithm creates at most `total` slices, each with at least one ID value; it does not create empty partitions just to pad the count.
+- `total`, `width`, and `from + ...` cannot overflow within the validated input domain: all values stay within 1 to `Long.MAX_VALUE` and `to <= endExclusive`.
+- `gridSize` does not necessarily equal the thread count in `TaskExecutor`; measure to determine how many workers actually run concurrently.
 
-Nếu cần **đúng N partition**, kể cả partition rỗng, bạn có thể chọn thuật toán khác, nhưng phải ghi rõ quy tắc đó và xử lý vùng rỗng ở reader. Trong đa số workload xử lý bản ghi theo ID, tránh partition rỗng giúp bớt overhead StepExecution.
+If you need **exactly N partitions**, including empty ones, you can pick another algorithm, but you must document that rule and handle empty slices in the reader. In most ID-based record processing workloads, avoiding empty partitions cuts `StepExecution` overhead.
 
-## 6. Đọc dữ liệu bằng phạm vi khóa chính của worker
+## 6. Reading Data Using Each Worker's Primary-Key Range
 
-Mỗi worker StepExecution nhận `fromInclusive` và `toExclusive` do Partitioner đặt vào `ExecutionContext`. Reader phải dùng đúng cùng quy ước trong câu SQL. Bài này minh họa bằng PostgreSQL:
+Each worker `StepExecution` receives `fromInclusive` and `toExclusive` placed into `ExecutionContext` by `Partitioner`. The reader must use the exact same convention in its SQL query. This lesson illustrates using PostgreSQL:
 
 ~~~sql
 CREATE TABLE source_order (
@@ -198,9 +198,9 @@ CREATE TABLE normalized_order (
 );
 ~~~
 
-`batch_key` xác định một **tập dữ liệu nguồn ổn định** cho lần chạy logic. Trên bảng có primary key `id`, index `(batch_key, id)` có thể hữu ích cho truy vấn lọc theo `batch_key` rồi khoảng `id`. Có nên tạo thêm index hay không phụ thuộc kích thước bảng, phân bố dữ liệu, execution plan và chi phí cập nhật index.
+`batch_key` identifies a **stable source dataset** for the logical run. On a table with primary key `id`, an index `(batch_key, id)` can help queries filtering by `batch_key` followed by an `id` range. Whether to add an extra index depends on table size, data distribution, execution plan, and index maintenance cost.
 
-Reader dùng `@StepScope` để mỗi worker StepExecution có **instance riêng** và nhận đúng biên:
+The reader uses `@StepScope` so each worker `StepExecution` gets a **separate instance** and receives the right bounds:
 
 ~~~java
 record OrderInput(long id, BigDecimal grossTotal) {}
@@ -237,17 +237,17 @@ JdbcCursorItemReader<OrderInput> orderReader(
 }
 ~~~
 
-**Ba điểm bắt buộc:**
+**Three mandatory rules:**
 
-1. Điều kiện SQL phải là `id >= from` và `id < to` như Partitioner; không thay `<` bằng `<=` vì gây trùng khóa ở ranh giới.
-2. `ORDER BY id` tạo thứ tự ổn định trong mỗi worker **nếu tập nguồn không thay đổi**, hữu ích cho reader lưu trạng thái và restart. Chỉ `ORDER BY` không đủ để bảo đảm restart an toàn khi row bị thêm, xóa hoặc đổi điều kiện lọc.
-3. `@StepScope` phân biệt reader **theo StepExecution**, không phải theo mỗi lời gọi `read()`. Mỗi partition trong ví dụ có StepExecution riêng; reader cursor là stateful nên không nên bị chia sẻ tùy ý giữa các partition.
+1. The SQL predicate must be `id >= from` and `id < to` matching `Partitioner`; never replace `<` with `<=` because that duplicates keys at boundaries.
+2. `ORDER BY id` creates a deterministic order inside each worker **provided the source set does not change**, which helps stateful readers and restarts. `ORDER BY` alone does not guarantee safe restarts if rows are inserted, deleted, or change filter eligibility.
+3. `@StepScope` isolates readers **per `StepExecution`**, not per `read()` call. Each partition in the example has its own `StepExecution`; cursor readers are stateful and must never be shared across partitions.
 
-`JdbcCursorItemReader` có thể giữ kết nối/cursor trong suốt việc đọc của worker. Với bốn worker, mức sử dụng connection pool không chỉ bằng bốn: mỗi worker còn có nhu cầu kết nối ghi, transaction và JobRepository. Đừng cấu hình pool chỉ bằng đúng số partition mà không quan sát kiểu sử dụng kết nối thực tế.
+`JdbcCursorItemReader` may hold a connection/cursor open throughout the worker's read phase. With four workers, connection pool consumption is not just four: workers also need connections for writes, transactions, and `JobRepository`. Never size the pool strictly equal to the partition count without observing real connection usage patterns.
 
-### Processor và writer minh họa
+### Illustrative Processor and Writer
 
-Processor stateless, writer dùng khóa `(batch_key, order_id)` để ghi lặp an toàn khi job retry/restart:
+The processor is stateless, and the writer uses `(batch_key, order_id)` for replay-safe writes on job retry/restart:
 
 ~~~java
 record OrderResult(long orderId, BigDecimal netTotal) {}
@@ -282,11 +282,11 @@ JdbcBatchItemWriter<OrderResult> orderWriter(
 }
 ~~~
 
-Ví dụ trên giả định giá trị đầu vào hợp lệ và quy tắc chuẩn hóa là **deterministic**. Nếu cùng `batchKey` và `orderId` có thể cho ra nhiều giá trị khác nhau vì nguồn thay đổi, UPSERT sẽ **ghi đè** thay vì phát hiện sai lệch; cần cố định snapshot, lưu version/checksum hoặc dùng chính sách reject conflict phù hợp.
+The example assumes valid input values and **deterministic** normalization rules. If the same `batchKey` and `orderId` could yield different values due to source mutations, UPSERT will **overwrite** instead of detecting discrepancies; pin a snapshot, store a version/checksum, or apply an appropriate conflict-rejection policy.
 
-## 7. Ghép Partitioner vào manager và worker Step
+## 7. Wiring Partitioner into Manager and Worker Steps
 
-Với Spring Batch 5.x, worker là chunk-oriented step bình thường; manager step cấu hình partitioner và task executor. Bài này dùng **local partitioning**, nghĩa là worker chạy ở thread pool của cùng JVM:
+In Spring Batch 5.x, the worker is a standard chunk-oriented step; the manager step configures the partitioner and task executor. This lesson uses **local partitioning**, meaning workers run in a thread pool inside the same JVM:
 
 ~~~java
 @Bean
@@ -350,9 +350,9 @@ Job orderJob(JobRepository jobRepository,
 }
 ~~~
 
-Các import, cấu hình datasource và transaction manager được lược bớt; phải cung cấp chúng trong project Spring Batch/Spring Boot tương thích. **JobParameters** cần có `batchKey`, `minId`, `maxIdInclusive` hợp lệ ngay từ khi chạy job; đừng để worker tự truy vấn lại min/max rồi lấy một miền khác manager.
+Imports, datasource configuration, and transaction manager beans are omitted; they must be provided in a compatible Spring Batch/Spring Boot project. **`JobParameters`** must supply valid `batchKey`, `minId`, and `maxIdInclusive` right from job launch; do not let workers re-query min/max on their own and end up with a different domain than the manager.
 
-Ví dụ khởi chạy về mặt khái niệm:
+Conceptual launch example:
 
 ~~~text
 batchKey = orders-2026-11-26
@@ -366,11 +366,11 @@ partition2 -> [500001, 750001)
 partition3 -> [750001, 1000001)
 ~~~
 
-Nếu muốn restart cùng JobInstance, phải giữ **identifying JobParameters** đã dùng để xác định tập dữ liệu và ranh giới. Đổi tham số định danh tạo một JobInstance khác, không tương đương restart của lần đang lỗi.
+If you want to restart the same `JobInstance`, preserve the **identifying `JobParameters`** used to determine the dataset and boundaries. Changing identifying parameters creates a different `JobInstance`, which is not a restart of the failed run.
 
-## 8. Chọn min/max và giữ tập nguồn ổn định
+## 8. Choosing min/max and Keeping the Source Set Stable
 
-Cách lấy biên ban đầu thường là:
+Initial bounds are typically fetched with:
 
 ~~~sql
 SELECT MIN(id) AS min_id, MAX(id) AS max_id, COUNT(*) AS row_count
@@ -378,106 +378,106 @@ FROM source_order
 WHERE batch_key = :batch_key;
 ~~~
 
-Tuy nhiên, trong hệ thống đang tiếp tục ghi dữ liệu, hai điều kiện phải được xem xét **trước** khi đưa min/max vào Partitioner:
+However, in systems with ongoing writes, two conditions must be examined **before** passing min/max to `Partitioner`:
 
-**A. Khóa nguồn có ổn định không?** Nếu worker đang đọc mà transaction khác thêm bản ghi ID nằm trong khoảng đã chia, các worker có thể nhìn thấy tập dữ liệu khác nhau ở từng thời điểm. Nếu bản ghi bị xóa, hoặc `batch_key` thay đổi khi đang chạy, reader có thể bỏ qua dữ liệu mà job ban đầu dự kiến xử lý.
+**A. Are source keys stable?** If another transaction inserts records with IDs inside already-split ranges while workers are reading, workers may observe different datasets at different instants. If rows are deleted or `batch_key` changes mid-run, readers can skip data the job originally expected to process.
 
-**B. Biên có ổn định qua restart không?** Nếu job thất bại rồi tính lại `MAX(id)` từ bảng live, ranh giới partition thay đổi. Một partition mang tên cũ có thể bao phủ miền mới, khiến StepExecution/ExecutionContext đã lưu không tương ứng với dữ liệu được đọc sau restart.
+**B. Are bounds stable across restarts?** If the job fails and recomputes `MAX(id)` from a live table, partition boundaries shift. A partition bearing an old name may cover a new range, causing persisted `StepExecution`/`ExecutionContext` metadata to misalign with the data read after restart.
 
-Các lựa chọn thiết kế:
+Design options:
 
-- **Batch input bất biến:** nạp dữ liệu vào bảng có `batch_key` cố định; chỉ bắt đầu job khi batch đã được đóng, không thay đổi row thuộc batch đó cho tới khi job hoàn tất.
-- **Snapshot hoặc danh sách ID đã chốt:** ghi tập ID dự kiến xử lý vào bảng staging hoặc batch manifest; worker chỉ đọc dữ liệu thuộc snapshot.
-- **High-watermark cố định:** giữ `maxIdInclusive` ở JobParameters hoặc metadata bền vững, đồng thời xác định rõ dữ liệu cũ có được cập nhật/xóa trong lúc job chạy không. Một cutoff ID **đơn độc** chỉ chặn ID mới lớn hơn cutoff, không bảo vệ trước sửa/xóa/insert vào các lỗ ID cũ.
-- **Keyset và version:** với nguồn thay đổi liên tục, có thể cần khóa kết hợp `(id, version)`, trạng thái claim hoặc mô hình CDC phù hợp; chia khoảng đơn thuần chưa đủ.
+- **Immutable input batch:** load data into a table keyed by `batch_key`; start the job only after the batch is sealed, and do not modify rows in that batch until the job finishes.
+- **Snapshot or finalized ID list:** write the target ID set into a staging table or batch manifest; workers read only data belonging to the snapshot.
+- **Fixed high-watermark:** persist `maxIdInclusive` in `JobParameters` or durable metadata, and clarify whether older rows can be updated/deleted while the job runs. An ID cutoff **alone** only blocks new IDs above the cutoff; it does not protect against updates, deletes, or inserts into older ID gaps.
+- **Keyset and version:** for continuously mutating sources, you may need composite `(id, version)` keys, claim states, or an appropriate CDC model; simple range splitting is not enough.
 
-Nếu truy vấn trả `min_id = NULL` và `max_id = NULL`, batch không có dòng. Ứng dụng nên xác định quy tắc rõ: kết thúc không xử lý, chạy no-op step hoặc báo dữ liệu đầu vào rỗng theo nghiệp vụ. Đừng tự ép NULL thành `0` hay `Long.MAX_VALUE` rồi tạo partition giả.
+If the query returns `min_id = NULL` and `max_id = NULL`, the batch has zero rows. The application should define a clear rule: exit with no processing, run a no-op step, or report empty input per business policy. Never coerce NULL into `0` or `Long.MAX_VALUE` and create dummy partitions.
 
-### Ví dụ lỗi do nguồn thay đổi
+### Example of a Bug Caused by a Mutating Source
 
-Ban đầu bảng có ID `[10,20,30,40]`, hai worker nhận `[10,26)` và `[26,41)`. Sau khi partition đã khởi động, một giao dịch chèn hàng ID `25`. Tùy thời điểm và mức isolation, worker đầu có thể thấy hoặc không thấy ID 25. Việc dừng/restart worker với query cùng khoảng có thể cho tập kết quả khác trước đó.
+Initially the table has IDs `[10,20,30,40]`; two workers receive `[10,26)` and `[26,41)`. After partitioning begins, a transaction inserts a row with ID `25`. Depending on timing and isolation level, the first worker may or may not see ID 25. Stopping and restarting a worker querying the same interval can yield a different result set than before.
 
-**Kết luận cần ghi nhớ:** partition không chồng **miền ID** không đồng nghĩa job có snapshot dữ liệu nhất quán. Cần kiểm soát **tập bản ghi thuộc job**, không chỉ khoảng số nguyên.
+**Key conclusion:** non-overlapping **ID-domain** partitions do not imply the job has a consistent data snapshot. You must control the **set of records belonging to the job**, not just integer intervals.
 
-## 9. ID thưa và skew: chia đều giá trị không đồng nghĩa chia đều công việc
+## 9. Sparse IDs and Skew: Equal Value Width Does Not Mean Equal Work
 
-Giả sử khóa chính trải từ 1 đến 1.000.000 nhưng 90% bản ghi nằm trong khoảng 900.001–1.000.000. Chia bốn khoảng bằng độ rộng ID tạo rất nhiều worker rảnh, một worker xử lý phần lớn dữ liệu. Tăng số thread có thể không giúp vì worker nặng nhất chi phối tổng thời gian job.
+Suppose primary keys span 1 to 1,000,000, yet 90% of records reside in 900,001–1,000,000. Splitting into four equal ID-width intervals leaves several workers idle while one handles most of the data. Adding more threads may not help because the heaviest worker dominates total job time.
 
-| Dữ liệu đầu vào | Chia đều theo độ rộng ID | Điều có thể xảy ra |
+| Input Data | Equal ID-Width Splitting | What Can Happen |
 | --- | --- | --- |
-| ID tăng liên tục, mật độ gần đều | Thường phân phối tương đối cân | Dễ triển khai, query range tận dụng index |
-| ID bị xóa nhiều hoặc có khoảng trống lớn | Mỗi vùng nhiều giá trị nhưng ít dòng | Một số worker xong gần như ngay |
-| 90% bản ghi tập trung cuối bảng | Vùng cuối cực nặng | Worker cuối là critical path |
-| Các ID có cost xử lý rất khác nhau | Cùng số dòng nhưng thời gian khác | Cần đo cost, không chỉ COUNT(*) |
-| Khóa UUID ngẫu nhiên | Không dễ chia khoảng số nguyên | Cân nhắc bảng staging, hash bucket hoặc chiến lược khác |
+| Contiguous IDs, roughly uniform density | Usually fairly balanced | Easy to implement; range queries leverage indexes |
+| Heavily deleted IDs or large gaps | Many values per slice, few rows | Some workers finish almost immediately |
+| 90% of records clustered at the tail | Final slice is extremely heavy | Final worker becomes the critical path |
+| IDs with vastly different per-row cost | Same row count, different duration | Must measure cost, not just `COUNT(*)` |
+| Random UUID keys | Cannot easily split numeric ranges | Consider staging table, hash buckets, or another strategy |
 
-### Biện pháp cân bằng
+### Balancing Techniques
 
-1. **Đo phân bố dữ liệu:** đếm số item và thời gian xử lý theo vùng ID; dùng histogram hoặc thống kê từ DB.
-2. **Tạo nhiều partition nhỏ hơn số thread:** ví dụ 32 vùng cho pool 4 thread, để worker rảnh tiếp nhận vùng kế tiếp. Cách này giảm tác động skew khi vùng nhỏ nhưng tăng overhead StepExecution và quản lý metadata.
-3. **Dùng ranh giới theo lượng dữ liệu (quantile):** tìm các khóa ID tại các mốc 25%, 50%, 75% của **tập nguồn đã chốt** rồi tạo khoảng `[start, boundary)`. Cần xử lý đúng record tại biên và lưu các ranh giới cố định cho restart.
-4. **Ước lượng theo chi phí thực:** nếu mỗi row có thời gian xử lý khác nhau, có thể nhóm theo loại dữ liệu, ngày hoặc business key phù hợp hơn là chỉ theo số lượng.
+1. **Measure data distribution:** count items and processing duration per ID bucket; use histograms or DB statistics.
+2. **Create more small partitions than threads:** e.g., 32 slices for a 4-thread pool so idle workers pick up the next slice. This reduces skew impact when slices are small, while increasing `StepExecution` and metadata overhead.
+3. **Use data-volume (quantile) boundaries:** find key IDs at the 25%, 50%, 75% marks of the **finalized source set** and build `[start, boundary)` ranges. Handle boundary records carefully and persist fixed boundaries for restarts.
+4. **Estimate by real cost:** if rows vary in processing time, grouping by data type, date, or business key may work better than raw counts.
 
-**Không tính lại quantile theo dữ liệu live trong cùng một lần restart.** Các mốc phải nhất quán với snapshot/manifest mà job đang xử lý. Việc truy vấn toàn bộ bảng để tính ranh giới đều có chi phí; phải so sánh chi phí chuẩn bị partition với lợi ích throughput.
+**Never recompute quantiles from live data on a restart.** Marks must stay consistent with the snapshot/manifest the job is processing. Scanning the entire table to compute boundaries also has a cost; weigh partition preparation cost against throughput gains.
 
-### Khi có hàng triệu ID nhưng chỉ vài nghìn hàng
+### When Millions of IDs Contain Only a Few Thousand Rows
 
-Chia `[1, 10_000_001)` thành 100 khoảng không gây ra lỗi nếu truy vấn SQL đúng, nhưng có thể sinh rất nhiều StepExecution gần rỗng. Một số lựa chọn thực tế:
+Splitting `[1, 10_000_001)` into 100 intervals causes no error if SQL queries are right, but can spawn many nearly empty `StepExecution`s. Practical options:
 
-- Giảm `gridSize` khi số bản ghi thực ít.
-- Lấy mẫu/quantile từ ID hiện có, tạo các khoảng có dữ liệu.
-- Dùng bảng staging chứa danh sách ID đã chốt; worker đọc theo `batch_key` và vùng/nhóm được chỉ định.
+- Lower `gridSize` when actual row counts are small.
+- Sample or compute quantiles over existing IDs to build intervals that contain data.
+- Use a staging table holding the finalized ID list; workers read by `batch_key` and assigned slice/group.
 
-Mục tiêu là **cân bằng lượng việc**, không chỉ làm cho các con số ranh giới trông đều.
+The goal is **balancing actual work**, not merely making boundary numbers look evenly spaced.
 
-## 10. Thread safety của reader, processor và writer
+## 10. Thread Safety of Reader, Processor, and Writer
 
-Local partitioning cho **mỗi partition một StepExecution**, nên `@StepScope` giúp tạo reader có trạng thái riêng theo execution. Đây là lợi thế so với mô hình **multi-threaded step**, nơi nhiều thread có thể cùng tham gia xử lý chunk trong **một** StepExecution.
+Local partitioning gives **each partition its own `StepExecution`**, so `@StepScope` creates a dedicated stateful reader per execution. This is an advantage over the **multi-threaded step** model, where multiple threads share chunk processing inside **one** `StepExecution`.
 
-| Thành phần | Lựa chọn an toàn trong ví dụ | Rủi ro nếu sai |
+| Component | Safe Choice in Example | Risk If Wrong |
 | --- | --- | --- |
-| `Partitioner` | Chỉ tính cặp biên từ tham số bất biến, không giữ cursor | Ranh giới thay đổi khi retry/restart |
-| `ItemReader` | `@StepScope`, nhận biên qua context, ORDER BY khóa ổn định | Chia sẻ vị trí cursor, đọc thiếu/trùng |
-| `ItemProcessor` | Stateless, dữ liệu bất biến theo item | Race condition do cache/counter singleton mutable |
-| `ItemWriter` | Transactional, có unique key/upsert phù hợp | Ghi trùng khi retry hoặc worker trùng vùng |
-| `JobRepository` | Bền vững, metadata mỗi StepExecution được lưu nhất quán | Không biết partition nào đã hoàn tất |
-| `DataSource` | Pool đủ cho các worker, có timeout và metric | Cạn kết nối, commit chậm, deadlock/lock wait |
+| `Partitioner` | Computes boundary pairs purely from immutable parameters; holds no cursor | Boundaries shift on retry/restart |
+| `ItemReader` | `@StepScope`, receives bounds from context, `ORDER BY` stable key | Shared cursor position, missed or duplicate reads |
+| `ItemProcessor` | Stateless, immutable per-item data | Race conditions from mutable singleton caches/counters |
+| `ItemWriter` | Transactional, with appropriate unique key/upsert | Duplicate writes on retry or overlapping workers |
+| `JobRepository` | Durable, each `StepExecution`'s metadata persisted consistently | Cannot tell which partitions completed |
+| `DataSource` | Pool sized for workers, with timeouts and metrics | Connection exhaustion, slow commits, deadlocks/lock waits |
 
-**Một cảnh báo quan trọng:** local partitioning không biến mọi thành phần thành thread-safe. Processor singleton hoặc service dùng chung vẫn có thể được gọi bởi nhiều worker. Nếu một worker step lại bật `taskExecutor` riêng cho chunk, concurrency còn tăng theo nhiều cấp và phải rà soát lại reader/writer, transaction và giới hạn pool.
+**Important caveat:** local partitioning does not automatically make every component thread-safe. Singleton processors or shared services can still be invoked concurrently by multiple workers. If a worker step also configures its own chunk `taskExecutor`, concurrency multiplies across tiers and you must re-audit reader/writer thread safety, transactions, and pool limits.
 
-## 11. Restart: giữ tên partition và biên ổn định
+## 11. Restart: Keeping Partition Names and Boundaries Stable
 
-Spring Batch sử dụng `JobRepository` để lưu `JobExecution`, `StepExecution` và `ExecutionContext`. Khi job thất bại, restart có thể dựa trên metadata để **bỏ qua những partition đã COMPLETED** và tiếp tục các partition cần xử lý, theo chính sách step và trạng thái lưu được. Nhưng cần thỏa những điều kiện:
+Spring Batch uses `JobRepository` to store `JobExecution`, `StepExecution`, and `ExecutionContext`. When a job fails, restarts can use metadata to **skip already-`COMPLETED` partitions** and resume pending ones, subject to step policies and persisted state. However, these conditions must hold:
 
-1. **Identifying JobParameters không thay đổi** nếu mục tiêu là restart cùng JobInstance.
-2. **Tên partition** ổn định: `partition0` của lần trước phải tiếp tục tương ứng cùng vùng logic nếu được tái tạo.
-3. **Cặp biên** được lưu hoặc tái tạo nhất quán, kể cả khi triển khai phiên bản mới; không tùy ý tăng `gridSize` hay đổi thuật toán giữa chừng.
-4. **Input snapshot** ổn định để reader có thể định vị lại theo state.
-5. **Writer idempotent** hoặc có đối soát rõ để việc xử lý lại chunk không nhân đôi tác động nghiệp vụ.
+1. **Identifying `JobParameters` do not change** if the goal is to restart the same `JobInstance`.
+2. **Partition names** stay stable: the previous run's `partition0` must still map to the same logical slice if regenerated.
+3. **Boundary pairs** are persisted or deterministically recomputed, even across new deployments; do not arbitrarily raise `gridSize` or swap algorithms mid-flight.
+4. **Input snapshot** remains stable so the reader can reposition via saved state.
+5. **Idempotent writer** or clear reconciliation so re-processing a chunk does not duplicate business effects.
 
-Ví dụ partition1 đã xử lý một nửa khoảng `[250001,500001)` rồi worker chết. Trong lần restart, nếu reader phục hồi từ checkpoint trên cùng nguồn ổn định, nó có thể tiếp tục phần còn lại. Nếu nguồn bị xóa/chèn giữa chừng hoặc ranh giới đổi, checkpoint đọc trước đó có thể không còn phản ánh tập item đã commit.
+For example, `partition1` processed half of `[250001,500001)` before a worker crashed. On restart, if the reader recovers from its checkpoint against the same stable source, it can continue with the rest. If the source had rows deleted/inserted mid-run or boundaries shifted, the earlier read checkpoint may no longer align with committed items.
 
-Không chỉnh trực tiếp trạng thái `StepExecution` trong bảng metadata để “đánh dấu xong” khi chưa đối chiếu. Trạng thái COMPLETED không chứng minh bảng kết quả chính xác nếu code writer hoặc dữ liệu đầu vào có lỗi.
+Never manually edit `StepExecution` status in metadata tables to "mark done" without reconciliation. A `COMPLETED` status does not prove the target table is right if writer code or input data had bugs.
 
-### Retry/rollback tại ranh giới chunk
+### Retry/Rollback at Chunk Boundaries
 
-Giả sử writer đã ghi dữ liệu nhưng kết nối worker bị đứt hoặc transaction chưa được xác nhận dứt khoát. Khi chạy lại, **một số item có thể bị xử lý lại**. UPSERT theo khóa `(batch_key, order_id)` giúp giảm rủi ro bản ghi trùng, nhưng không thay thế việc cố định input và bảo đảm các side effect khác như gửi email hoặc xuất event không bị nhân đôi.
+Suppose the writer already wrote rows when the worker connection dropped or transaction commit outcome was uncertain. On re-run, **some items may be processed again**. UPSERTing on `(batch_key, order_id)` reduces the risk of duplicate rows, but is no substitute for pinning inputs and ensuring non-DB side effects such as sending emails or publishing events are not duplicated.
 
-Nếu cần xuất message sau khi ghi DB, cân nhắc **transactional outbox** và khóa idempotency ở consumer. Không đặt một lời gọi API tạo tác động không thể rollback trực tiếp trong `ItemProcessor` rồi giả định Spring Batch sẽ undo khi chunk lỗi.
+If messages must be emitted after DB writes, consider a **transactional outbox** and consumer-side idempotency keys. Never place a non-rollbackable API call directly inside `ItemProcessor` and assume Spring Batch will undo it when a chunk rolls back.
 
-## 12. Chia partition khác với cố gắng “mỗi ID đúng một lần”
+## 12. Partitioning vs. Ensuring "Each ID Exactly Once"
 
-Hai invariant cần kiểm tra **tách biệt**:
+Two invariants must be verified **separately**:
 
-**Invariant thuật toán:** với `min=1, max=10`, mọi số nguyên từ 1 đến 10 thuộc **đúng một** khoảng. Đây là thuộc tính của Partitioner, có thể kiểm chứng hoàn toàn bằng unit test.
+**Algorithmic invariant:** with `min=1, max=10`, every integer from 1 to 10 belongs to **exactly one** interval. This is a property of `Partitioner` and can be fully proven with unit tests.
 
-**Invariant dữ liệu thực:** mỗi row thuộc batch input được xử lý cho kết quả đúng và không có bản ghi kết quả trùng business key. Đây là thuộc tính của toàn hệ thống gồm SQL reader, processor, transaction, writer, restart và trạng thái nguồn.
+**Real data invariant:** every row in the input batch is processed accurately and yields no duplicate business-key records in the output. This is a property of the entire system: SQL reader, processor, transactions, writer, restarts, and source stability.
 
-Một partitioner hoàn hảo vẫn có thể gây **dữ liệu thiếu** nếu SQL dùng `id > from`, bộ lọc `batch_key` khác nhau, tập nguồn thay đổi hoặc output bị rollback. Ngược lại, writer có unique key không bảo đảm một row chưa từng bị đọc trùng hoặc kết quả giá trị chính xác.
+A flawless partitioner can still cause **missing data** if SQL uses `id > from`, `batch_key` filters diverge, the source mutates, or outputs roll back. Conversely, a writer with a unique key does not prove a row was never read twice or that its computed value is accurate.
 
-## 13. Unit test: biên, độ phủ và không chồng lấn
+## 13. Unit Tests: Boundaries, Coverage, and Non-Overlap
 
-Vì `IdRangePartitioner` là lớp Java thuần, có thể kiểm thử mà không khởi động Spring context:
+Because `IdRangePartitioner` is a plain Java class, it can be tested without booting a Spring context:
 
 ~~~java
 @Test
@@ -494,9 +494,9 @@ void splitsTenIdsIntoThreeContiguousRanges() {
         long from = ctx.getLong("fromInclusive");
         long to = ctx.getLong("toExclusive");
 
-        assertEquals(cursor, from); // Không hở giữa các khoảng
-        assertTrue(to > from);      // Không có khoảng rỗng/đảo
-        cursor = to;                // Cận sau == cận đầu kế tiếp
+        assertEquals(cursor, from); // No gap between intervals
+        assertTrue(to > from);      // No empty/inverted intervals
+        cursor = to;                // Upper bound == next lower bound
     }
 
     assertEquals(11L, cursor);
@@ -522,29 +522,29 @@ void rejectsInvalidBoundsAndGridSize() {
 }
 ~~~
 
-### Property-based testing cho nhiều miền ngẫu nhiên
+### Property-Based Testing Across Random Domains
 
-Ngoài ví dụ cố định, tạo hàng nghìn miền nhỏ với `min <= max` và `gridSize` dương. Với mỗi miền:
+Beyond fixed examples, generate thousands of small domains with `min <= max` and positive `gridSize`. For each domain:
 
-- Kiểm tra số khoảng `<= gridSize` và số khoảng `<= số giá trị ID`.
-- Khoảng đầu bắt đầu tại `min`; khoảng cuối kết thúc tại `max+1`.
-- Tất cả khoảng được sắp nối tiếp và không có khoảng có độ dài 0.
-- Với từng ID trong miền nhỏ, đếm số khoảng thỏa `from <= id < to`; kết quả phải **đúng bằng 1**.
+- Verify slice count `<= gridSize` and slice count `<= number of ID values`.
+- First interval starts at `min`; last interval ends at `max+1`.
+- All intervals are contiguous with zero length-0 intervals.
+- For each ID in the small domain, count how many intervals satisfy `from <= id < to`; the count must equal **exactly 1**.
 
-Phép thử random có thể bắt lỗi off-by-one khó phát hiện bằng 2–3 input thủ công. Không cần dùng `Thread.sleep` vì thuộc tính này là toán học, không phụ thuộc concurrency.
+Randomized tests catch off-by-one bugs hard to spot with 2–3 hand-crafted inputs. No `Thread.sleep` is needed because this property is mathematical and independent of concurrency.
 
-## 14. Integration test: đối soát dữ liệu khi chạy nhiều worker
+## 14. Integration Tests: Data Reconciliation with Multiple Workers
 
-Trên database test tương đương production:
+Against a production-like test database:
 
-1. Nạp tập nguồn thuộc cùng `batch_key`, ví dụ các ID `1, 2, 5, 10, 11, 100, 101, 501` (có khoảng trống).
-2. Khởi chạy job với `minId=1`, `maxIdInclusive=501`, `gridSize=4`; dùng output `normalized_order`.
-3. Đợi job hoàn tất, kiểm tra từng worker StepExecution và trạng thái manager.
-4. So sánh **tập khóa đầu vào thuộc batch** với **tập khóa đầu ra**; nếu nghiệp vụ không filter/skip, hai tập phải bằng nhau.
-5. So sánh giá trị `net_total` theo từng order; không chỉ kiểm `COUNT(*)`.
-6. Chèn lỗi sau khi một số chunk/partition đã commit, cho job thất bại rồi **restart cùng JobInstance**; kiểm tra không nhân đôi tác động và partition hoàn tất không bị chạy lại ngoài ý muốn.
+1. Load source data under one `batch_key`, e.g., IDs `1, 2, 5, 10, 11, 100, 101, 501` (with gaps).
+2. Launch the job with `minId=1`, `maxIdInclusive=501`, `gridSize=4`; target output `normalized_order`.
+3. Wait for completion and inspect every worker `StepExecution` and manager status.
+4. Compare the **input key set for the batch** against the **output key set**; if business rules perform no filtering/skipping, the two sets must be equal.
+5. Compare `net_total` values per order; do not check `COUNT(*)` alone.
+6. Inject a failure after some chunks/partitions commit, let the job fail, then **restart the same `JobInstance`**; verify no duplicated effects and completed partitions are not erroneously re-run.
 
-Một phép kiểm tra row bị bỏ sót:
+A query checking for missed rows:
 
 ~~~sql
 SELECT s.id
@@ -556,91 +556,91 @@ WHERE s.batch_key = :batch_key
   AND n.order_id IS NULL;
 ~~~
 
-Nếu câu này trả dòng, có input chưa có kết quả. Nếu nghiệp vụ có filter/skip, phải điều chỉnh theo danh sách row hợp lệ cần xuất. Kiểm tra thêm tổng theo nghiệp vụ và bản ghi ngoài tập nguồn; primary key của bảng đích ngăn hai **dòng** cùng khóa nhưng không chứng minh đúng tất cả giá trị hoặc side effect bên ngoài DB.
+If this query returns rows, some inputs lack outputs. If business rules filter or skip records, adjust against the list of valid rows expected for output. Also verify business totals and check for stray records outside the source set; a target primary key prevents two **rows** with the same key, but does not prove every value or external side effect is right.
 
-**Test restart không nên dùng input live đang thay đổi**, vì sẽ rất khó biết lỗi đến từ Partitioner, checkpoint reader hay thay đổi dữ liệu.
+**Restart tests must not use a live mutating input**, or it will be very hard to tell whether a bug came from `Partitioner`, reader checkpoints, or source changes.
 
-## 15. Đo hiệu năng: chọn gridSize và pool theo nút thắt thực
+## 15. Performance Benchmarking: Choosing gridSize and Pool Size by Real Bottlenecks
 
-Giả sử dữ liệu đã chốt có 1.000.000 row và mỗi worker dùng `chunk(200)`, số chunk lý tưởng trên toàn job khoảng **5.000**, nếu không có filter/skip hoặc cơ chế gây thêm lượt xử lý. Tổng commit thực đo có thể khác do chunk cuối, rollback, retry và metadata.
+Suppose a finalized dataset has 1,000,000 rows and each worker uses `chunk(200)`; the ideal chunk count across the job is roughly **5,000**, assuming no filters, skips, or retries. Actual commit counts may differ due to partial trailing chunks, rollbacks, retries, and metadata.
 
-Một thí nghiệm kiểm soát:
+A controlled experiment:
 
-| Thử nghiệm | `gridSize` | Pool thread | Cần so sánh |
+| Experiment | `gridSize` | Pool Threads | What to Compare |
 | --- | --- | --- | --- |
-| Baseline | 1 | 1 | Tổng thời gian, read/write count, DB latency |
-| B | 4 | 2 | Có cải thiện khi hai partition hoạt động đồng thời? |
-| C | 4 | 4 | CPU/DB pool có còn khả năng tăng throughput? |
-| D | 16 | 4 | Nhiều vùng nhỏ có giảm skew so với overhead? |
-| E | 32 | 8 | Có nghẽn pool, lock hoặc JobRepository không? |
+| Baseline | 1 | 1 | Total time, read/write counts, DB latency |
+| B | 4 | 2 | Does having two active partitions improve speed? |
+| C | 4 | 4 | Can CPU/DB pool sustain higher throughput? |
+| D | 16 | 4 | Do more small slices reduce skew enough to offset overhead? |
+| E | 32 | 8 | Is there pool, lock, or `JobRepository` contention? |
 
-Nên quan sát:
+Metrics to observe:
 
-- **Theo partition:** readCount, writeCount, filterCount, skipCount, commitCount, rollbackCount, thời gian bắt đầu/kết thúc và throughput.
-- **Theo executor:** active threads, queue depth, rejected tasks, thời gian chờ lịch.
-- **Theo DB:** query plan cho range scan, index usage, latency, connection pool active/waiting, lock contention, transaction duration.
-- **Theo JVM:** CPU, heap, GC pauses, thread contention.
-- **Theo kết quả:** số khóa đầu ra, checksum/tổng tiền, lỗi nghiệp vụ và lượng bản ghi phải replay.
+- **Per partition:** `readCount`, `writeCount`, `filterCount`, `skipCount`, `commitCount`, `rollbackCount`, start/end times, and throughput.
+- **Per executor:** active threads, queue depth, rejected tasks, scheduling wait time.
+- **Per DB:** range-scan query plan, index usage, latency, active/waiting connections in pool, lock contention, transaction duration.
+- **Per JVM:** CPU, heap, GC pauses, thread contention.
+- **Per output:** output key count, checksums/monetary totals, business errors, and replayed record volume.
 
-Khi nhiều partition chạy song song, tổng thời gian thường bị chi phối bởi **partition chậm nhất** cộng overhead điều phối, cộng tranh chấp tài nguyên. Nếu một partition mất 40 phút, ba partition còn lại mất 5 phút, tăng thread lên 16 chưa chắc hiệu quả; ưu tiên phân phối lại dữ liệu, giảm skew hoặc xử lý nguyên nhân gây chậm riêng của vùng đó.
+When multiple partitions run in parallel, total duration is usually governed by the **slowest partition** plus coordination overhead and resource contention. If one partition takes 40 minutes while the other three take 5 minutes, raising threads to 16 may not help; prioritize redistributing data, reducing skew, or fixing what slows that specific slice.
 
-**Không nhầm `gridSize` với số kết nối DB an toàn.** Bốn worker có thể dùng hơn bốn connection vì read cursor, write transaction, metadata hoặc tài nguyên khác. Giới hạn concurrency theo số đo, khả năng DB và các tác vụ ngoài batch cùng dùng hạ tầng.
+**Do not confuse `gridSize` with a safe DB connection count.** Four workers can consume more than four connections due to read cursors, write transactions, metadata, or other resources. Bound concurrency by measurements, DB capacity, and non-batch workloads sharing the infrastructure.
 
-## 16. Các lỗi phổ biến và cách chẩn đoán
+## 16. Common Bugs and Troubleshooting
 
-| Triệu chứng | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Root Cause to Check | Remediation |
 | --- | --- | --- |
-| ID ở ranh giới bị ghi hai lần | Cả hai worker dùng `<= max` hoặc biên kế tiếp không nhất quán | Dùng đúng `[from, to)` ở cả Partitioner và SQL |
-| Mất ID đầu hoặc cuối | Dùng `>` ở cận trái; `max+1` tính sai | Unit test biên, kiểm tra inclusive/exclusive |
-| Partition cuối trống/bị bỏ qua | Chia làm tròn sai, `gridSize > total` không xử lý | Dùng phép chia làm tròn lên và cắt cận cuối |
-| Tràn `long` | `maxInclusive == Long.MAX_VALUE`, cộng biên không kiểm tra | Validate hoặc dùng BigInteger/biên đóng |
-| Nhiều partition xong rất nhanh, một vùng chậm | ID thưa/skew hoặc row cost lệch | Đo row-count/cost theo khoảng, dùng quantile/nhiều vùng nhỏ |
-| Restart bị thiếu/trùng dữ liệu | Đổi bounds, `gridSize`, tên partition hoặc nguồn live thay đổi | Cố định snapshot/JobParameters và writer idempotent |
-| Reader lỗi cursor hoặc state | Dùng chung reader stateful, không tách scope | `@StepScope` theo StepExecution |
-| Tăng worker khiến job chậm | Pool DB cạn, lock, disk I/O hoặc CPU đầy | Giảm concurrency và đo bottleneck |
-| Job COMPLETED nhưng sai tổng | Processor hoặc writer có race/logic không idempotent | Đối soát business invariant, thử rollback/restart |
-| Số partition không đúng dự tính | `gridSize` chỉ là yêu cầu; thuật toán trả ít entry | Ghi rõ hợp đồng Partitioner và kiểm thử map trả về |
+| Boundary ID written twice | Both workers use `<= max` or inconsistent adjacent bounds | Use `[from, to)` consistently in both `Partitioner` and SQL |
+| First or last ID missing | Left bound uses `>`; `max+1` computed incorrectly | Unit test boundaries, verify inclusive/exclusive |
+| Last partition empty/skipped | Wrong rounding on division, `gridSize > total` unhandled | Use ceiling division and cap upper bound |
+| `long` overflow | `maxInclusive == Long.MAX_VALUE`, unchecked boundary addition | Validate or use `BigInteger`/closed bounds |
+| Many partitions finish fast, one drags | Sparse IDs/skew or uneven per-row cost | Measure row count/cost per range, use quantiles/smaller slices |
+| Restart drops/duplicates data | Changed bounds, `gridSize`, partition names, or live source mutated | Pin snapshot/`JobParameters` and use idempotent writers |
+| Reader cursor or state error | Stateful reader shared without scope isolation | Use `@StepScope` per `StepExecution` |
+| Adding workers slows the job | DB pool exhausted, locks, disk I/O, or CPU saturated | Reduce concurrency and measure the bottleneck |
+| Job `COMPLETED` with wrong totals | Race in processor/writer or non-idempotent logic | Reconcile business invariants, test rollback/restart |
+| Partition count differs from expected | `gridSize` is only a hint; algorithm returns fewer entries | Document the `Partitioner` contract and unit test the returned map |
 
-## 17. Khi nào không nên chia theo khoảng khóa chính?
+## 17. When NOT to Use Primary-Key Range Partitioning?
 
-Range partitioning hoạt động tốt khi:
+Range partitioning works well when:
 
-- Khóa chính có thứ tự và hỗ trợ so sánh khoảng, thường là số nguyên tăng dần.
-- Có index phù hợp để đọc vùng dữ liệu hiệu quả.
-- Các vùng được xử lý độc lập và output có khóa chống ghi trùng.
-- Tập nguồn có thể chốt được trước khi chạy hoặc có chiến lược snapshot/restart rõ ràng.
+- The primary key is ordered and supports range comparisons, typically an increasing integer.
+- A suitable index exists to scan slices efficiently.
+- Slices can be processed independently and the target has duplicate-prevention keys.
+- The source set can be pinned before execution or has a clear snapshot/restart strategy.
 
-Cân nhắc mô hình khác nếu:
+Consider an alternative model if:
 
-- Khóa là UUID/hash không có thứ tự hữu ích cho range scan.
-- Phân bố dữ liệu quá lệch, thời gian xử lý mỗi dòng biến thiên lớn và cân bằng bằng khoảng ID kém hiệu quả.
-- Nghiệp vụ yêu cầu thứ tự xử lý theo tài khoản hoặc nhóm business key thay vì thứ tự ID.
-- Dữ liệu nguồn thay đổi liên tục, không thể chốt snapshot và cần cơ chế queue/claim/CDC để xác định item đã xử lý.
-- Một JVM không đủ tài nguyên và cần dùng **remote partitioning** qua middleware; thuật toán chia có thể giữ nguyên nhưng cần thêm retry, phản hồi và chống điều phối trùng.
+- Keys are random UUIDs/hashes lacking useful ordering for range scans.
+- Data distribution is heavily skewed, per-row processing time varies widely, and ID-width splitting balances poorly.
+- Business rules require ordering by account or business-key group rather than ID order.
+- Source data mutates continuously with no way to pin a snapshot, requiring a queue/claim/CDC mechanism to track processed items.
+- One JVM lacks resources and requires **remote partitioning** over middleware; the splitting algorithm can stay the same, though retries, replies, and duplicate-dispatch protection must be added.
 
-Các lựa chọn thay thế bao gồm **partition theo ngày/tenant**, **bảng staging chứa danh sách ID đã chốt**, **hash bucket với số bucket ổn định**, hoặc **quantile boundary** trên nguồn bất biến. Quyết định dựa trên index, tính chất truy cập, yêu cầu restart và chi phí vận hành.
+Alternatives include **date/tenant partitioning**, a **staging table holding finalized ID lists**, **hash buckets with a stable bucket count**, or **quantile boundaries** over an immutable source. Base the choice on indexing, access patterns, restart requirements, and operational cost.
 
-## 18. Bài thực hành và checklist
+## 18. Practice Lab and Checklist
 
-**Bài thực hành:** xây job Spring Batch chuẩn hóa 100.000 bản ghi có khóa `id` nhưng chủ động xóa ngẫu nhiên một số khoảng, tạo skew mạnh ở 10% miền ID cuối. Chạy cùng bộ dữ liệu với `gridSize=1,4,16` và pool `1,2,4`. Ghi lại thời gian từng partition và so sánh kết quả đầu ra.
+**Practice lab:** build a Spring Batch job normalizing 100,000 records keyed by `id`, intentionally deleting several random stretches to create heavy skew in the last 10% of the ID domain. Run the same dataset with `gridSize=1,4,16` and pool sizes `1,2,4`. Record each partition's duration and compare outputs.
 
-Tiêu chí:
+Criteria:
 
-1. Với mọi cấu hình, mọi ID nguồn hợp lệ được xử lý **đúng theo nghiệp vụ** và xuất hiện đúng một khóa kết quả.
-2. Không thiếu/trùng ở `id=1`, tại điểm chia và tại `id=maxId`.
-3. Nếu một worker fail rồi restart, các partition trước đó hoàn tất không bị xử lý lại sai và kết quả cuối vẫn chính xác.
-4. Có bằng chứng từ StepExecution/DB metrics để giải thích tại sao tăng `gridSize` hữu ích hoặc không.
-5. Có phương án cải thiện skew dựa trên số liệu, không chọn concurrency chỉ từ số core CPU.
+1. Under every configuration, every valid source ID is processed **according to business rules** and yields one exact result key.
+2. Zero omissions or duplicates at `id=1`, at split boundaries, and at `id=maxId`.
+3. If a worker fails and restarts, previously completed partitions are not erroneously re-processed and final output stays accurate.
+4. Evidence from `StepExecution`/DB metrics explains why increasing `gridSize` did or did not help.
+5. A data-driven plan exists to mitigate skew rather than choosing concurrency solely from CPU core count.
 
-Checklist trước khi dùng trong môi trường thực:
+Pre-production checklist:
 
-- [ ] Định nghĩa rõ `fromInclusive` và `toExclusive` xuyên suốt Partitioner–ExecutionContext–SQL.
-- [ ] Validate `gridSize`, min/max, trường hợp batch rỗng và phép cộng `max+1`.
-- [ ] Giữ ổn định `batch_key`, snapshot, tên partition và identifying JobParameters khi restart.
-- [ ] Reader có instance theo StepExecution, thứ tự đọc có tính xác định và checkpoint phù hợp.
-- [ ] Writer có transaction, unique key/idempotency và xử lý retry/rollback được kiểm chứng.
-- [ ] Unit test các ranh giới, dữ liệu thưa, `gridSize > total`, giá trị lớn và input không hợp lệ.
-- [ ] Integration test so sánh tập ID và giá trị đầu vào/đầu ra, kể cả sau failure/restart.
-- [ ] Đo độ lệch workload từng partition, connection pool, lock, CPU, GC và throughput.
+- [ ] Clearly define `fromInclusive` and `toExclusive` consistently across `Partitioner`–`ExecutionContext`–SQL.
+- [ ] Validate `gridSize`, min/max, empty batch handling, and `max+1` arithmetic.
+- [ ] Keep `batch_key`, snapshots, partition names, and identifying `JobParameters` stable across restarts.
+- [ ] Reader is instantiated per `StepExecution`, uses deterministic read ordering, and checkpoints properly.
+- [ ] Writer has transactions, unique keys/idempotency, and verified retry/rollback behavior.
+- [ ] Unit tests cover boundaries, sparse data, `gridSize > total`, large values, and invalid inputs.
+- [ ] Integration tests compare input/output ID sets and values, including after failure/restart.
+- [ ] Measured per-partition workload skew, connection pool, locks, CPU, GC, and throughput.
 
-**Ghi nhớ:** chia theo khoảng khóa chính giúp Spring Batch mở rộng một workload bằng những vùng dữ liệu có thể xử lý độc lập. **Tính đúng đắn** đến từ ranh giới không trùng/thiếu, tập nguồn bất biến, reader theo StepExecution và ghi có thể replay an toàn; **hiệu năng** đến từ phân bố dữ liệu thực, truy vấn có index và tài nguyên của worker/DB, chứ không chỉ từ việc tăng số partition.
+**Remember:** primary-key range partitioning lets Spring Batch scale a workload via independently processable data slices. **Correctness** comes from gap-free, non-overlapping boundaries, an immutable source set, `StepExecution`-scoped readers, and replay-safe writes; **performance** comes from real data distribution, indexed queries, and worker/DB capacity—not merely from increasing the partition count.

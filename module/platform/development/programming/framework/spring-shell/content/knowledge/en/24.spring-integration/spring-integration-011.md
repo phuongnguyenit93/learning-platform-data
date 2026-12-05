@@ -1,20 +1,20 @@
-# Tái sử dụng cùng service cho CLI, batch hoặc REST khi ứng dụng cần
+# Reusing the Same Service Across CLI, Batch, or REST When Needed
 
-Một nghiệp vụ như đăng ký khách hàng, tạo đơn hàng hoặc đồng bộ dữ liệu có thể được gọi từ nhiều nơi. Người vận hành có thể chạy command trong Spring Shell, một lịch batch có thể xử lý hàng nghìn bản ghi, còn ứng dụng web có thể cung cấp REST API cho hệ thống khác.
+A business operation such as registering a customer, creating an order, or synchronizing data can be triggered from multiple places. Operators may run commands in Spring Shell, a batch schedule may process thousands of records, and a web application may expose a REST API for other systems.
 
-Nếu mỗi giao diện tự viết lại quy tắc nghiệp vụ, kết quả dễ khác nhau: CLI kiểm tra trùng email nhưng REST bỏ sót, batch chuẩn hóa dữ liệu khác với command, hoặc mỗi nơi áp dụng một transaction boundary riêng. Cách tổ chức phù hợp là đặt use case trong một application service dùng chung, rồi để CLI, batch và REST đóng vai trò adapter chuyển input sang kiểu dữ liệu ứng dụng và chuyển kết quả thành định dạng của từng giao diện.
+If each interface reimplements business rules, behavior easily diverges: the CLI checks for duplicate emails while REST misses it, batch normalizes data differently from the command, or each entry point applies a different transaction boundary. The right organization is placing the use case in a shared application service and letting CLI, batch, and REST act as adapters that translate input into application types and format results for each interface.
 
-Bài này dùng Spring Shell 4.0.4 cho ví dụ command. Phần REST sử dụng Spring MVC; phần batch minh họa Spring Batch. Các adapter có thể cùng chạy trong một Spring `ApplicationContext`, hoặc được đóng gói thành các ứng dụng riêng nhưng vẫn gọi cùng application service/module.
+This lesson uses Spring Shell 4.0.4 for command examples. The REST section uses Spring MVC; the batch section illustrates Spring Batch. The adapters can run together in one Spring `ApplicationContext`, or be packaged as separate applications that still invoke the same application service/module.
 
-## 1. Một nghiệp vụ, nhiều cách gọi
+## 1. One business operation, multiple entry points
 
-Giả sử ứng dụng cần đăng ký khách hàng. Cùng một use case có thể được kích hoạt từ ba nguồn:
+Suppose the application needs to register customers. The same use case can be triggered from three sources:
 
-- CLI: người vận hành gõ `customer register --name ... --email ...`.
-- REST: một hệ thống khác gửi `POST /api/customers` với JSON.
-- Batch: một job đọc file hoặc message rồi đăng ký từng khách hàng.
+- CLI: an operator types `customer register --name ... --email ...`.
+- REST: another system sends `POST /api/customers` with JSON.
+- Batch: a job reads a file or message and registers each customer.
 
-Luồng phụ thuộc nên hội tụ tại application service:
+Dependencies should converge on the application service:
 
 ```text
                    +-------------------------+
@@ -32,13 +32,13 @@ Luồng phụ thuộc nên hội tụ tại application service:
        +------------+    +--------------+   +--------------+
 ```
 
-Mỗi adapter chịu trách nhiệm giao tiếp với transport của nó. Application service chịu trách nhiệm thực hiện use case và bảo vệ quy tắc nghiệp vụ. Repository hoặc gateway thực hiện truy cập database, file, queue hay dịch vụ bên ngoài.
+Each adapter handles communication with its transport. The application service executes the use case and enforces business rules. Repositories or gateways handle access to databases, files, queues, or external services.
 
-## 2. Tách application service khỏi giao diện gọi
+## 2. Decoupling the application service from caller interfaces
 
-Service không nên nhận `CommandContext`, `HttpServletRequest`, `StepContribution` hoặc kiểu dữ liệu đặc thù của terminal/web/batch. Những kiểu này thuộc adapter. Service nên nhận một command object của ứng dụng và trả về kết quả có ý nghĩa nghiệp vụ.
+A service must not accept `CommandContext`, `HttpServletRequest`, `StepContribution`, or terminal/web/batch-specific types. Those types belong to adapters. Services should accept an application command object and return a business-meaningful result.
 
-Ví dụ cấu trúc package:
+Example package structure:
 
 ```text
 com.example.customer
@@ -62,11 +62,11 @@ com.example.customer
         └── CustomerImportTasklet.java
 ```
 
-Đây là một cách tổ chức tham khảo. Dự án nhỏ có thể dùng ít package hơn, nhưng vẫn nên giữ ranh giới giữa command handler/controller/tasklet và logic nghiệp vụ.
+This is a reference layout. Small projects can use fewer packages while still keeping a clear boundary between command handlers/controllers/tasklets and business logic.
 
-## 3. Khai báo input và kết quả của use case
+## 3. Declaring use case input and output
 
-Tạo command object biểu diễn yêu cầu đăng ký khách hàng:
+Create a command object representing the customer registration request:
 
 ```java
 import jakarta.validation.constraints.Email;
@@ -78,7 +78,7 @@ public record RegisterCustomerCommand(
 }
 ```
 
-Kết quả use case không cần chứa định dạng dành riêng cho CLI hoặc HTTP:
+Use case results should not contain formatting specific to CLI or HTTP:
 
 ```java
 import java.util.UUID;
@@ -90,7 +90,7 @@ public record CustomerResult(
 }
 ```
 
-Tạo interface cho use case:
+Create an interface for the use case:
 
 ```java
 public interface RegisterCustomerUseCase {
@@ -99,11 +99,11 @@ public interface RegisterCustomerUseCase {
 }
 ```
 
-Interface này giúp các adapter phụ thuộc vào hành vi cần dùng. Chúng không cần biết implementation lưu khách hàng bằng JPA, JDBC hay một dịch vụ từ xa.
+This interface lets adapters depend on the behavior they need. They do not need to know whether the implementation stores customers via JPA, JDBC, or a remote service.
 
-## 4. Đặt quy tắc nghiệp vụ trong service dùng chung
+## 4. Putting business rules in the shared service
 
-Implementation là Spring bean. Nó nhận repository và `jakarta.validation.Validator` qua constructor injection. Service kiểm tra dữ liệu ở ranh giới use case để CLI, REST và batch đều đi qua cùng quy tắc.
+The implementation is a Spring bean. It receives the repository and `jakarta.validation.Validator` through constructor injection. The service validates data at the use case boundary so CLI, REST, and batch all enforce the same rules.
 
 ```java
 import java.util.Locale;
@@ -154,7 +154,7 @@ class CustomerRegistrationService implements RegisterCustomerUseCase {
 }
 ```
 
-`CustomerRepository`, `Customer` và các exception là kiểu của domain/infrastructure. Một hợp đồng tối thiểu có thể trông như sau:
+`CustomerRepository`, `Customer`, and the exceptions are domain/infrastructure types. A minimal contract can look like this:
 
 ```java
 import java.util.UUID;
@@ -174,7 +174,7 @@ interface CustomerRepository {
 }
 ```
 
-Các exception nghiệp vụ có thể được định nghĩa ngắn gọn:
+Business exceptions can be defined concisely:
 
 ```java
 import java.util.Set;
@@ -195,34 +195,34 @@ class InvalidCustomerInputException extends RuntimeException {
 class CustomerAlreadyExistsException extends RuntimeException {
 
     CustomerAlreadyExistsException() {
-        super("Khách hàng với địa chỉ email này đã tồn tại.");
+        super("A customer with this email address already exists.");
     }
 }
 ```
 
-Trong dự án thực tế, repository có thể là Spring Data interface và `Customer` có thể là JPA entity hoặc aggregate domain. Nếu dùng `Validator`, thêm implementation Bean Validation tương ứng, ví dụ dependency `spring-boot-starter-validation`.
+In a real project, the repository may be a Spring Data interface and `Customer` may be a JPA entity or domain aggregate. When using `Validator`, include a Bean Validation implementation such as `spring-boot-starter-validation`.
 
-Các exception như `InvalidCustomerInputException` và `CustomerAlreadyExistsException` là exception nghiệp vụ do ứng dụng định nghĩa; implementation repository có thể là Spring Data hoặc một adapter persistence khác.
+Exceptions like `InvalidCustomerInputException` and `CustomerAlreadyExistsException` are application-defined business exceptions; repository implementations can use Spring Data or another persistence adapter.
 
-Điểm quan trọng là mọi caller đều gọi `register(...)`. CLI không tự kiểm tra email trùng rồi bỏ qua service; REST không tự ghi repository; batch không có một bản sao khác của quy tắc đăng ký.
+The key point is that every caller invokes `register(...)`. The CLI does not check duplicate emails itself and bypass the service; REST does not write directly to the repository; batch does not maintain a second copy of registration rules.
 
-## 5. Transaction boundary ở use case
+## 5. Transaction boundary at the use case
 
-`@Transactional` thường đặt tại method application service đại diện cho một đơn vị nghiệp vụ cần nhất quán. Khi CLI, REST hoặc batch gọi method này thông qua Spring bean proxy, transaction interceptor có thể mở hoặc tham gia transaction theo cấu hình propagation.
+`@Transactional` is typically placed on the application service method representing a consistent business unit. When CLI, REST, or batch invokes this method through a Spring bean proxy, the transaction interceptor opens or joins a transaction according to propagation settings.
 
-Một số điểm cần nhớ:
+Points to remember:
 
-- Cần có transaction manager và transaction management được cấu hình. Trong ứng dụng Spring Boot có dependency persistence phù hợp, auto-configuration thường cung cấp hạ tầng cần thiết.
-- Với proxy mode mặc định, lời gọi từ bean khác đi qua proxy mới được áp dụng transaction advice.
-- Một method trong cùng object gọi trực tiếp method `@Transactional` khác của chính object đó (self-invocation) không đi qua proxy, nên không tạo transaction mới chỉ nhờ annotation.
-- Không giữ transaction database mở trong lúc chờ người dùng nhập lệnh, gọi API bên ngoài lâu hoặc xử lý file lớn nếu không cần thiết.
-- Với batch theo chunk, transaction của chunk thường là boundary phù hợp; service có thể tham gia transaction đang hoạt động theo propagation đã chọn.
+- A transaction manager and transaction management must be configured. In Spring Boot apps with appropriate persistence dependencies, auto-configuration usually supplies the required infrastructure.
+- In default proxy mode, only calls from another bean passing through the proxy receive transaction advice.
+- One method in the same object calling another `@Transactional` method on itself (self-invocation) bypasses the proxy and does not start a new transaction from the annotation alone.
+- Do not hold database transactions open while waiting for user input, slow external APIs, or large file processing unless necessary.
+- In chunk-based batch jobs, the chunk transaction is usually the appropriate boundary; the service can join the active transaction via default `REQUIRED` propagation.
 
-Nếu một nghiệp vụ cần ghi nhiều bảng, hãy giữ thao tác đó trong một use case có transaction rõ ràng. Adapter chỉ nên điều phối input/output, không tự mở nhiều transaction khác nhau cho cùng một nghiệp vụ.
+If a business operation must update multiple tables, keep it inside one clearly transactional use case. Adapters should only coordinate input/output, not open multiple separate transactions for the same business operation.
 
-## 6. Gọi service từ Spring Shell CLI
+## 6. Calling the service from Spring Shell CLI
 
-Spring Shell 4 đánh dấu method command bằng `@Command` trong package `org.springframework.shell.core.command.annotation`. Class chứa command phải là Spring-managed bean, ví dụ `@Component`. Trong ứng dụng Spring Boot, command scanning được auto-configuration hỗ trợ.
+Spring Shell 4 marks command methods with `@Command` from `org.springframework.shell.core.command.annotation`. The class containing commands must be a Spring-managed bean, such as `@Component`. In Spring Boot applications, command scanning is supported by auto-configuration.
 
 ```java
 import org.springframework.shell.core.command.annotation.Command;
@@ -240,7 +240,7 @@ class CustomerCommands {
 
     @Command(
         name = "customer register",
-        description = "Đăng ký khách hàng mới"
+        description = "Register a new customer"
     )
     public String register(
             @Option(longName = "name", required = true) String name,
@@ -249,27 +249,27 @@ class CustomerCommands {
         CustomerResult result = registerCustomer.register(
                 new RegisterCustomerCommand(name, email));
 
-        return "Đã đăng ký khách hàng " + result.id()
+        return "Registered customer " + result.id()
                 + " (" + result.email() + ").";
     }
 }
 ```
 
-Người vận hành gọi:
+Operator invocation:
 
 ```text
 customer register --name "Nguyen An" --email an@example.com
 ```
 
-Các ví dụ command trong bài dùng annotation Spring Shell 4 (`@Command(name = ...)`, `@Option` trong `org.springframework.shell.core.command.annotation`). Nếu dự án còn ở Spring Shell 3.3.x, cú pháp command sử dụng annotation thuộc API 3.x như `@ShellComponent`/`@ShellMethod` hoặc `@Command(command = ...)`; không trộn package và thuộc tính của hai phiên bản trong cùng source.
+The command examples in this lesson use Spring Shell 4 annotations (`@Command(name = ...)`, `@Option` in `org.springframework.shell.core.command.annotation`). If a project is still on Spring Shell 3.3.x, command syntax uses 3.x annotations such as `@ShellComponent`/`@ShellMethod` or `@Command(command = ...)`; never mix packages and attributes from both versions in the same source file.
 
-Command handler chỉ chuyển option thành `RegisterCustomerCommand`, gọi use case và chuyển kết quả thành thông báo terminal. Không đưa `CommandContext` vào service và không truy cập repository trực tiếp trong command handler.
+The command handler only converts options into `RegisterCustomerCommand`, invokes the use case, and turns the result into a terminal message. Never pass `CommandContext` into the service or access repositories directly inside the command handler.
 
-Nếu cần định dạng JSON hoặc CSV cho script, adapter CLI có thể cung cấp option `--format`; việc chuyển `CustomerResult` thành text/JSON vẫn nằm ở adapter, không làm thay đổi logic đăng ký.
+If script consumers need JSON or CSV formatting, the CLI adapter can expose a `--format` option; converting `CustomerResult` to text or JSON remains inside the adapter without changing registration logic.
 
-## 7. Gọi cùng use case từ REST controller
+## 7. Calling the same use case from a REST controller
 
-REST adapter nhận HTTP request, kiểm tra cấu trúc payload và ánh xạ sang application command. Dùng request DTO riêng để public API có thể tiến hóa độc lập với model nội bộ.
+The REST adapter receives HTTP requests, validates payload structure, and maps to an application command. Use dedicated request DTOs so the public API can evolve independently from internal models.
 
 ```java
 import jakarta.validation.Valid;
@@ -314,22 +314,22 @@ class CustomerController {
 }
 ```
 
-`@Valid` giúp Spring MVC kiểm tra request DTO trước khi gọi controller. Service vẫn giữ validation ở ranh giới use case để các caller không phải HTTP cũng được bảo vệ. Việc lặp kiểm tra định dạng ở HTTP boundary và use case là có chủ đích: boundary trả lỗi request sớm, còn application service bảo đảm quy tắc không bị bỏ qua bởi CLI hoặc batch.
+`@Valid` lets Spring MVC validate the request DTO before invoking the controller. The service still retains validation at the use case boundary so non-HTTP callers are protected too. Repeating format validation at the HTTP boundary and use case is intentional: the boundary rejects malformed requests early, while the application service ensures rules are never bypassed by CLI or batch.
 
-## 8. Ánh xạ exception theo từng giao diện
+## 8. Mapping exceptions per interface
 
-Service nên ném exception có ý nghĩa nghiệp vụ như `CustomerAlreadyExistsException` hoặc `InvalidCustomerInputException`. Không ném `ResponseStatusException`, `CommandExecutionException` hay kiểu riêng của Spring Batch từ application service.
+Services should throw business-meaningful exceptions like `CustomerAlreadyExistsException` or `InvalidCustomerInputException`. Never throw `ResponseStatusException`, `CommandExecutionException`, or Spring Batch-specific types from an application service.
 
-Mỗi adapter ánh xạ cùng exception theo giao thức riêng:
+Each adapter maps the same exception according to its own protocol:
 
-| Exception ứng dụng | CLI | REST | Batch |
+| Application exception | CLI | REST | Batch |
 |---|---|---|---|
-| Input không hợp lệ | Hiển thị field/message cần sửa | HTTP 400 với validation details | Đánh dấu record lỗi hoặc skip theo policy |
-| Khách hàng đã tồn tại | Thông báo đã có khách hàng | HTTP 409 Conflict | Ghi nhận duplicate; skip hoặc fail theo yêu cầu |
-| Database tạm thời không khả dụng | Thông báo lỗi và mã tham chiếu | HTTP 503 hoặc lỗi phù hợp | Retry theo cấu hình step |
-| Lỗi không mong đợi | Thông báo chung, log stack trace | HTTP 500, log correlation ID | Đánh dấu job/step failed |
+| Invalid input | Display fields/messages to fix | HTTP 400 with validation details | Mark record failed or skip per policy |
+| Customer already exists | Report customer already exists | HTTP 409 Conflict | Record duplicate; skip or fail as required |
+| Database temporarily unavailable | Show error message and reference code | HTTP 503 or appropriate error | Retry per step configuration |
+| Unexpected error | Generic message, log stack trace | HTTP 500, log correlation ID | Mark job/step failed |
 
-Ví dụ REST adapter dùng `@RestControllerAdvice`:
+Example REST adapter using `@RestControllerAdvice`:
 
 ```java
 import org.springframework.http.HttpStatus;
@@ -357,11 +357,11 @@ record ApiError(String code, String message) {
 }
 ```
 
-Với Spring Shell 4, có thể dùng `ExitStatusExceptionMapper` để đổi exception thành thông báo và `ExitStatus` cho command. Batch adapter dùng retry/skip/fail policy của step. Cả ba cùng nhận exception nghiệp vụ từ service nhưng không dùng chung cách trình bày lỗi.
+With Spring Shell 4, `ExitStatusExceptionMapper` can translate exceptions into messages and `ExitStatus` for commands. The batch adapter uses step retry/skip/fail policies. All three receive the same business exceptions from the service while handling error presentation independently.
 
-## 9. Gọi use case từ Spring Batch
+## 9. Calling the use case from Spring Batch
 
-Spring Batch có thể dùng cùng application service trong `Tasklet`, `ItemProcessor` hoặc `ItemWriter`. Với một tác vụ nhỏ, `Tasklet` có thể điều phối một lần import:
+Spring Batch can call the same application service inside a `Tasklet`, `ItemProcessor`, or `ItemWriter`. For a small task, a `Tasklet` can coordinate a single import:
 
 ```java
 import org.springframework.batch.core.step.tasklet.Tasklet;
@@ -389,19 +389,19 @@ class CustomerImportTasklet implements Tasklet {
 }
 ```
 
-`CustomerImportService` đọc từng dòng, tạo `RegisterCustomerCommand` rồi gọi `RegisterCustomerUseCase.register(...)`. Nó không tự viết lại quy tắc kiểm tra email, chuẩn hóa dữ liệu hoặc tạo khách hàng.
+`CustomerImportService` reads each row, constructs `RegisterCustomerCommand`, and calls `RegisterCustomerUseCase.register(...)`. It does not reimplement email checks, data normalization, or customer creation rules.
 
-Với file lớn, nên dùng chunk-oriented step thay vì đọc toàn bộ file vào bộ nhớ trong một tasklet. `ItemReader` đọc từng record, processor chuyển đổi/kiểm tra cấu trúc, và writer hoặc application service thực hiện use case theo chunk. Spring Batch quản lý transaction và checkpoint theo cấu hình step; thiết kế retry, skip và restart dựa trên đặc điểm của dữ liệu.
+For large files, use a chunk-oriented step instead of reading the entire file into memory in one tasklet. `ItemReader` reads records one by one, the processor transforms/validates structure, and the writer or application service executes the use case per chunk. Spring Batch manages transactions and checkpoints per step configuration; design retry, skip, and restart behavior according to data characteristics.
 
-Trong chunk-oriented step, `ItemWriter` nhận một `Chunk` các item đã được đọc và xử lý. Writer có thể gọi application service cho từng item hoặc một use case theo lô. Writer chạy trong transaction của chunk; `@Transactional` trên use case thường tham gia transaction đang hoạt động với propagation mặc định `REQUIRED`. Cần xác nhận transaction manager và resource được cấu hình để cùng tham gia transaction. Nếu xử lý nhiều record, đừng mở một transaction bao trùm toàn bộ file nếu chunk commit/restart là yêu cầu của job.
+In a chunk-oriented step, `ItemWriter` receives a `Chunk` of read and processed items. The writer can invoke the application service per item or a batch use case. The writer executes inside the chunk transaction; `@Transactional` on the use case normally joins the active transaction with default `REQUIRED` propagation. Ensure the transaction manager and resources are configured to participate in the same transaction. When processing many records, avoid wrapping the entire file in one huge transaction if chunk commits/restarts are required by the job.
 
-## 10. Một bean dùng chung trong cùng ApplicationContext
+## 10. One shared bean inside the same ApplicationContext
 
-Nếu CLI, REST và batch cùng được bật trong một ứng dụng Spring Boot, constructor injection sẽ đưa cùng bean `RegisterCustomerUseCase` vào các adapter. Với bean `@Service` mặc định là singleton, các adapter trong cùng application context cùng gọi một instance service/proxy.
+If CLI, REST, and batch are all enabled in one Spring Boot application, constructor injection passes the same `RegisterCustomerUseCase` bean into all adapters. Because `@Service` beans are singletons by default, adapters within the same application context invoke the same service instance/proxy.
 
-Điều đó không có nghĩa mọi state trong ứng dụng được tự động chia sẻ an toàn. Service singleton nên giữ dependency bất biến và không lưu dữ liệu request hoặc biến tạm của từng người dùng trong field mutable. Mỗi lần gọi nên nhận dữ liệu qua method parameter và dùng biến cục bộ.
+That does not mean all application state is automatically thread-safe to share. Singleton services should hold immutable dependencies and never store per-request data or per-user temporary state in mutable fields. Each invocation should receive data through method parameters and use local variables.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ```text
 ApplicationContext
@@ -411,13 +411,13 @@ ApplicationContext
   └── CustomerRepository ----------------------+
 ```
 
-Service được chia sẻ, còn input, authentication principal, output và lifecycle của mỗi request/job vẫn thuộc adapter tương ứng.
+The service is shared, while input, authentication principal, output, and lifecycle of each request/job remain owned by the respective adapter.
 
-## 11. Khi adapter chạy trong process riêng
+## 11. When adapters run in separate processes
 
-Nếu CLI và REST được triển khai thành hai ứng dụng độc lập, mỗi process tạo application context và bean instance riêng. Chúng có thể dùng chung source module hoặc thư viện application/domain, nhưng không chia sẻ cùng một object trong bộ nhớ.
+If CLI and REST are deployed as two independent applications, each process creates its own application context and bean instances. They can share source modules or an application/domain library, but they do not share the same in-memory objects.
 
-Ví dụ:
+Example:
 
 ```text
 CLI process                       REST process
@@ -428,46 +428,46 @@ CLI process                       REST process
              +------------ shared DB ----------+
 ```
 
-Khi tách process:
+When separating processes:
 
-- Cùng dùng application service code hoặc cùng triển khai use case theo một contract.
-- Mỗi process có configuration, connection pool và lifecycle riêng.
-- Database unique constraint vẫn cần để bảo vệ tính duy nhất khi hai process đăng ký cùng email đồng thời.
-- Không dùng singleton bean trong bộ nhớ làm khóa hoặc cơ chế đồng bộ giữa các process.
-- Nếu cần giao tiếp qua mạng, tạo API hoặc message contract rõ ràng; không cố chia sẻ object Java qua ranh giới process.
+- Share the application service code or implement the use case under a shared contract.
+- Each process has its own configuration, connection pool, and lifecycle.
+- Database unique constraints are still required to enforce uniqueness when two processes register the same email concurrently.
+- Never use an in-memory singleton bean as a lock or synchronization mechanism across processes.
+- If network communication is needed, define an explicit API or message contract; do not attempt to share Java objects across process boundaries.
 
-## 12. Validation ở adapter và validation trong use case
+## 12. Adapter validation vs. use case validation
 
-Validation nên được đặt theo ý nghĩa:
+Validation should be placed according to meaning:
 
-| Lớp | Trách nhiệm | Ví dụ |
+| Layer | Responsibility | Example |
 |---|---|---|
-| CLI/REST boundary | Kiểm tra cú pháp và hình dạng input | Option bắt buộc, JSON field, kiểu ngày |
-| Batch reader/processor | Kiểm tra định dạng record nguồn | Cột thiếu, encoding sai, mã khách hàng không hợp lệ |
-| Application service/domain | Bảo vệ quy tắc nghiệp vụ | Email không được trùng, trạng thái cho phép đăng ký |
-| Database | Bảo vệ invariant ở mức lưu trữ | Unique constraint, foreign key, not-null |
+| CLI/REST boundary | Syntax and input shape checks | Required options, JSON fields, date format |
+| Batch reader/processor | Source record format checks | Missing columns, wrong encoding, invalid customer code |
+| Application service/domain | Enforce business rules | Non-duplicate email, status allowing registration |
+| Database | Enforce storage-level invariants | Unique constraints, foreign keys, not-null |
 
-Không chỉ dựa vào validation của REST vì CLI và batch có thể gọi cùng service. Không chỉ dựa vào validation ở UI vì một API hoặc một job khác có thể bỏ qua adapter hiện tại.
+Do not rely solely on REST validation because CLI and batch may invoke the same service. Do not rely solely on UI validation because another API or job could bypass the current adapter.
 
-## 13. Idempotency và xử lý gọi lặp
+## 13. Idempotency and handling repeated calls
 
-Một use case có thể được gọi lại vì người dùng chạy lại command, REST client retry sau timeout hoặc Spring Batch restart job. Nếu thao tác tạo dữ liệu không idempotent, lần chạy lại có thể tạo bản ghi trùng hoặc lặp side effect.
+A use case may be invoked again because a user reruns a command, a REST client retries after a timeout, or Spring Batch restarts a job. If a write operation is not idempotent, rerunning can create duplicate records or repeat side effects.
 
-Hãy quyết định theo nghiệp vụ:
+Decide according to business requirements:
 
-- Dùng unique constraint cho khóa nghiệp vụ như email nếu yêu cầu là duy nhất.
-- Dùng idempotency key cho request có thể được gửi lại sau timeout.
-- Với batch, lưu checkpoint và định danh record để restart không xử lý sai dữ liệu đã commit.
-- Với side effect bên ngoài database, cân nhắc outbox, message key hoặc API hỗ trợ idempotency.
-- Không giả định transaction database có thể rollback email, HTTP request hoặc message đã gửi tới hệ thống khác.
+- Use unique constraints on business keys such as email when uniqueness is required.
+- Use idempotency keys for requests that may be retried after timeouts.
+- For batch jobs, store checkpoints and record identifiers so restarts do not misprocess committed data.
+- For side effects outside the database, consider outbox patterns, message keys, or idempotency-supporting APIs.
+- Never assume a database transaction can roll back emails, HTTP requests, or messages already sent to external systems.
 
-Idempotency nên nằm ở application/domain boundary hoặc cơ chế lưu trữ dùng chung để CLI, REST và batch nhận cùng một hành vi.
+Idempotency belongs at the application/domain boundary or shared persistence layer so CLI, REST, and batch behave consistently.
 
-## 14. Quyền truy cập và ngữ cảnh người gọi
+## 14. Access permissions and caller context
 
-Các adapter có cơ chế xác thực khác nhau. REST có thể dùng Spring Security; CLI có thể chạy dưới tài khoản hệ điều hành hoặc yêu cầu đăng nhập; batch thường dùng service account. Không nên để service phụ thuộc trực tiếp vào `HttpServletRequest` hoặc `SecurityContextHolder` nếu use case cần biết ai đang thực hiện thao tác.
+Adapters use different authentication mechanisms. REST may use Spring Security; CLI may run under an OS account or require login; batch often uses a service account. Do not make services depend directly on `HttpServletRequest` or `SecurityContextHolder` if a use case needs to know who is performing an action.
 
-Thay vào đó, truyền một actor/context rõ ràng khi nghiệp vụ cần:
+Instead, pass an explicit actor/context when business logic requires it:
 
 ```java
 record ActorContext(String actorId, String channel) {
@@ -479,83 +479,83 @@ record RegisterCustomerInvocation(
 }
 ```
 
-Nếu use case cần actor, thay đổi contract để nhận `RegisterCustomerInvocation` thay cho `RegisterCustomerCommand`, rồi để mỗi adapter tạo actor context từ cơ chế xác thực của nó. Trong dự án thực tế, có thể dùng một abstraction như `CurrentActor` hoặc một tham số actor trong application command. Service kiểm tra quyền nghiệp vụ ở nơi có đủ thông tin và không tin vào actor ID tùy ý do client gửi lên.
+If the use case needs the actor, update the contract to accept `RegisterCustomerInvocation` instead of `RegisterCustomerCommand`, and let each adapter build the actor context from its own authentication mechanism. In real projects, you can use an abstraction like `CurrentActor` or an actor parameter on the application command. The service enforces business authorization where full context is available and never trusts an arbitrary actor ID supplied by a client.
 
-## 15. Cấu hình ứng dụng có nhiều adapter
+## 15. Configuring applications with multiple adapters
 
-Không phải deployment nào cũng cần bật tất cả adapter. Có thể tách dependency hoặc cấu hình bằng profile/conditional configuration:
+Not every deployment needs all adapters enabled. You can split dependencies or configuration using profiles/conditional configuration:
 
-- CLI deployment chỉ đưa Spring Shell và adapter CLI vào classpath.
-- REST deployment đưa Spring Web và adapter REST vào classpath.
-- Batch deployment đưa Spring Batch và job configuration vào classpath.
-- Một ứng dụng hợp nhất có thể bật nhiều adapter nếu yêu cầu vận hành phù hợp.
+- CLI deployment puts only Spring Shell and the CLI adapter on the classpath.
+- REST deployment puts Spring Web and the REST adapter on the classpath.
+- Batch deployment puts Spring Batch and job configuration on the classpath.
+- A unified application can enable multiple adapters when operational needs warrant it.
 
-Không nên đưa dependency web hoặc batch vào module application chỉ để service biên dịch được. Module application nên phụ thuộc vào domain abstraction và các port cần thiết; adapter/infrastructure chịu trách nhiệm nối framework.
+Do not pull web or batch dependencies into the application module just to make services compile. The application module should depend only on domain abstractions and required ports; adapters/infrastructure wire up the frameworks.
 
-Nếu tất cả adapter nằm trong cùng Spring Boot application, cần kiểm tra component scan để command, controller, tasklet và service đều được đăng ký. Trong Spring Shell 4, method `@Command` phải nằm trong bean Spring và Spring Boot auto-configuration hỗ trợ command scanning.
+If all adapters live inside the same Spring Boot application, verify component scanning so commands, controllers, tasklets, and services are all registered. In Spring Shell 4, `@Command` methods must reside in Spring beans, and Spring Boot auto-configuration supports command scanning.
 
-## 16. Kiểm thử service và từng adapter
+## 16. Testing the service and each adapter
 
-Tách service khỏi adapter giúp kiểm thử nghiệp vụ mà không cần khởi động terminal, web server hoặc batch runtime.
+Decoupling services from adapters lets you test business logic without starting a terminal, web server, or batch runtime.
 
-| Loại test | Phạm vi | Điều cần xác nhận |
+| Test type | Scope | What to verify |
 |---|---|---|
-| Unit test application service | Service + mock repository/validator | Quy tắc đăng ký, chuẩn hóa, duplicate và kết quả |
-| CLI test | Command handler + mock use case hoặc `@ShellTest` | Option được ánh xạ đúng và thông báo terminal phù hợp |
-| REST MVC test | Controller + mock use case | Route, JSON, validation và HTTP status |
-| Batch step test | Tasklet/reader/writer + mock use case | Chunk, retry, skip, restart và transaction policy |
-| Integration test | Application context + database thật hoặc container | Bean wiring, transaction, unique constraint và exception mapping |
+| Application service unit test | Service + mocked repository/validator | Registration rules, normalization, duplicates, and results |
+| CLI test | Command handler + mocked use case or `@ShellTest` | Options map accurately and terminal output is appropriate |
+| REST MVC test | Controller + mocked use case | Routes, JSON, validation, and HTTP statuses |
+| Batch step test | Tasklet/reader/writer + mocked use case | Chunks, retries, skips, restarts, and transaction policy |
+| Integration test | Application context + real database or container | Bean wiring, transactions, unique constraints, and exception mapping |
 
-Một test quan trọng là gọi cùng use case qua nhiều adapter với cùng input hợp lệ rồi xác nhận kết quả nghiệp vụ giống nhau. Các adapter có thể trả format khác nhau, nhưng không được tạo ra quy tắc đăng ký khác nhau.
+An important test is invoking the same use case through multiple adapters with identical valid input and confirming the same business outcome. Adapters may return different formats, yet must never produce different registration rules.
 
-## 17. Những cách tổ chức nên tránh
+## 17. Practices to avoid
 
-- **Đặt nghiệp vụ trong command handler:** REST và batch sẽ phải sao chép logic.
-- **Controller gọi repository trực tiếp:** quy tắc nghiệp vụ bị rải trong transport layer.
-- **Service nhận `CommandContext` hoặc request HTTP:** application layer bị khóa vào một giao diện.
-- **Dùng static mutable state để chia sẻ giữa adapter:** khó kiểm thử và không hoạt động như mong đợi khi chạy nhiều process.
-- **Tự tạo service bằng `new` trong từng adapter:** bỏ qua dependency injection, proxy và transaction management của Spring.
-- **Đặt toàn bộ file import trong một transaction khổng lồ:** gây áp lực bộ nhớ/lock và làm restart khó khăn.
-- **Ánh xạ HTTP status trong service:** CLI và batch sẽ phụ thuộc vào quy ước của REST.
-- **Chỉ kiểm tra input ở adapter:** một caller khác có thể bỏ qua validation.
+- **Putting business logic in command handlers:** REST and batch would have to duplicate the logic.
+- **Controllers calling repositories directly:** business rules get scattered across the transport layer.
+- **Services accepting `CommandContext` or HTTP requests:** locks the application layer to a single interface.
+- **Using static mutable state to share across adapters:** hard to test and breaks across multiple processes.
+- **Instantiating services with `new` in each adapter:** bypasses Spring dependency injection, proxies, and transaction management.
+- **Putting an entire file import in one giant transaction:** causes memory/lock pressure and makes restarts difficult.
+- **Mapping HTTP status codes inside services:** CLI and batch become coupled to REST conventions.
+- **Validating input only in adapters:** other callers can bypass validation.
 
-## 18. Bài tập thực hành
+## 18. Hands-on exercise
 
-Xây dựng use case `RegisterCustomerUseCase` có thể được gọi từ Spring Shell, REST và Spring Batch.
+Build a `RegisterCustomerUseCase` callable from Spring Shell, REST, and Spring Batch.
 
-Hãy thực hiện:
+Complete the following steps:
 
-1. Tạo `RegisterCustomerCommand`, `CustomerResult` và interface use case.
-2. Viết `CustomerRegistrationService` kiểm tra email, chuẩn hóa dữ liệu và lưu khách hàng.
-3. Đặt transaction boundary ở method service.
-4. Tạo command `customer register` dùng constructor injection.
-5. Tạo `POST /api/customers` nhận request DTO và gọi cùng use case.
-6. Tạo batch writer hoặc tasklet đọc record rồi gọi cùng use case.
-7. Ánh xạ exception thành thông báo CLI, HTTP status và batch skip/retry policy tương ứng.
-8. Thử đăng ký cùng email từ hai adapter và xác nhận database vẫn bảo vệ unique constraint.
-9. Chạy các adapter trong cùng application context; sau đó mô phỏng CLI và REST ở hai process riêng.
-10. Viết unit test service và test riêng từng adapter.
+1. Create `RegisterCustomerCommand`, `CustomerResult`, and the use case interface.
+2. Write `CustomerRegistrationService` to validate emails, normalize data, and persist customers.
+3. Place transaction boundaries on the service method.
+4. Create the `customer register` command using constructor injection.
+5. Create `POST /api/customers` accepting a request DTO and calling the same use case.
+6. Create a batch writer or tasklet that reads records and invokes the same use case.
+7. Map exceptions to CLI messages, HTTP statuses, and batch skip/retry policies respectively.
+8. Try registering the same email from two adapters and verify the database still enforces the unique constraint.
+9. Run adapters in the same application context; then simulate CLI and REST in two separate processes.
+10. Write unit tests for the service and dedicated tests for each adapter.
 
-**Kết quả cần nộp:** sơ đồ package/adapter, application service, command handler, REST controller, batch component, cấu hình transaction và bộ test chứng minh cả ba giao diện dùng chung quy tắc nghiệp vụ.
+**Deliverables:** package/adapter diagram, application service, command handler, REST controller, batch component, transaction configuration, and a test suite proving all three interfaces share the same business rules.
 
-## 19. Checklist trước khi thêm giao diện mới
+## 19. Checklist before adding a new interface
 
-- [ ] Use case có input/output kiểu ứng dụng, không phụ thuộc transport.
-- [ ] Quy tắc nghiệp vụ được đặt trong application service/domain.
-- [ ] CLI, REST và batch chỉ làm nhiệm vụ chuyển input/output.
-- [ ] Mọi adapter đều gọi cùng interface use case.
-- [ ] Validation nghiệp vụ được thực hiện dù caller đến từ đâu.
-- [ ] Transaction boundary nằm ở method nghiệp vụ phù hợp.
-- [ ] Đã hiểu proxy semantics và tránh self-invocation với `@Transactional`.
-- [ ] Exception nghiệp vụ không chứa HTTP status hoặc command-specific type.
-- [ ] Mỗi adapter ánh xạ lỗi theo giao thức riêng.
-- [ ] Batch có chunk/retry/skip/restart policy phù hợp với kích thước dữ liệu.
-- [ ] Tác vụ có thể gọi lại được bảo vệ bằng idempotency/unique constraint.
-- [ ] Không dùng singleton mutable state để giữ dữ liệu request.
-- [ ] Phân biệt reuse cùng code với chia sẻ cùng bean instance giữa các process.
-- [ ] Đã kiểm thử service và từng adapter riêng.
+- [ ] Use case has application-level input/output types independent of transport.
+- [ ] Business rules live in the application service/domain.
+- [ ] CLI, REST, and batch only handle input/output translation.
+- [ ] Every adapter calls the same use case interface.
+- [ ] Business validation runs regardless of which caller invokes the service.
+- [ ] Transaction boundaries reside on the appropriate business method.
+- [ ] Proxy semantics are understood and self-invocation with `@Transactional` is avoided.
+- [ ] Business exceptions contain no HTTP status codes or command-specific types.
+- [ ] Each adapter maps errors according to its own protocol.
+- [ ] Batch has chunk/retry/skip/restart policies suited to data size.
+- [ ] Repeatable operations are protected by idempotency/unique constraints.
+- [ ] Singleton mutable state is never used to hold request data.
+- [ ] Code reuse is distinguished from sharing live bean instances across processes.
+- [ ] The service and each adapter are tested separately.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell 4.0 — Command Registration](https://docs.spring.io/spring-shell/reference/commands/registration.html)
 - [Spring Shell 4.0 — Command Annotation](https://docs.spring.io/spring-shell/reference/4.0-SNAPSHOT/api/org/springframework/shell/core/command/annotation/Command.html)

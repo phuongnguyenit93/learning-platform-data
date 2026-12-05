@@ -1,104 +1,104 @@
-# Tạo khóa bằng UUID hoặc thuộc tính nghiệp vụ trong Spring Data Couchbase
+# Generating Keys with UUIDs or Business Attributes in Spring Data Couchbase
 
-## 1. Bài toán: document ID được tạo từ đâu?
+## 1. The Problem: Where Does a Document ID Come From?
 
-Trong Couchbase, mỗi document có một **document ID** dùng cho các thao tác key-value (KV) như lấy, thêm, thay thế và xóa. ID phải duy nhất trong **collection** đang chứa document. Với Spring Data Couchbase, thuộc tính gắn `@Id` ánh xạ sang ID này; repository có thể đọc trực tiếp bằng `findById(id)` khi ứng dụng đã biết khóa.
+In Couchbase, every document has a **document ID** used for key-value (KV) operations such as get, insert, replace, and remove. The ID must be unique within the **collection** containing the document. With Spring Data Couchbase, the property annotated with `@Id` maps to this ID; repositories can read directly via `findById(id)` when the application already knows the key.
 
-Khi xây dựng tầng truy cập, có hai nguồn định danh phổ biến:
+When building the access layer, there are two common identity sources:
 
-- **UUID do hệ thống sinh**: tạo một giá trị kỹ thuật ổn định, ít phụ thuộc thuộc tính nghiệp vụ. Ví dụ `order::acme::cf54fb9b-9cfa-4ab1-81b9-7a025cd53b10`.
-- **Thuộc tính nghiệp vụ**: dùng mã đã tồn tại và đủ ổn định, chẳng hạn `currency::VND` hoặc `product::acme::SKU-001`.
+- **System-generated UUID**: produces a stable technical value with minimal coupling to business attributes. For example, `order::acme::cf54fb9b-9cfa-4ab1-81b9-7a025cd53b10`.
+- **Business attribute**: uses an existing, sufficiently stable code, such as `currency::VND` or `product::acme::SKU-001`.
 
-Lựa chọn này ảnh hưởng trực tiếp đến cách **tạo mới**, **đọc lại**, **xử lý retry**, **kiểm soát trùng lặp** và **đổi thông tin nghiệp vụ**. UUID giúp một thực thể giữ ID khi dữ liệu thay đổi; thuộc tính nghiệp vụ cho phép tính ID ngay từ một mã mà API đã biết. Cả hai đều cần quy ước phạm vi duy nhất và cách ghi đúng.
+This choice directly affects how you **create**, **read back**, **handle retries**, **enforce uniqueness**, and **update business data**. A UUID lets an entity keep its ID when data changes; a business attribute lets you compute the ID directly from a code the API already knows. Both require clear uniqueness scope conventions and proper write semantics.
 
-> **Mục tiêu:** xác định trường nào được phép làm định danh lâu dài, cách sinh ID đúng một lần và cách ánh xạ với `@Id`, repository, KV API và truy vấn SQL++ trong ứng dụng Spring Data Couchbase.
+> **Goal:** determine which fields may serve as long-lived identifiers, how to generate IDs exactly once, and how to map them with `@Id`, repositories, KV APIs, and SQL++ queries in a Spring Data Couchbase application.
 
-## 2. Nguyên tắc chung trước khi chọn nguồn khóa
+## 2. General Principles Before Choosing a Key Source
 
-Bất kể khóa bắt nguồn từ UUID hay thuộc tính nghiệp vụ, nên thỏa mãn những điều sau:
+Regardless of whether a key originates from a UUID or a business attribute, it should satisfy the following:
 
-| Tiêu chí | Ý nghĩa | Ví dụ |
+| Criterion | Meaning | Example |
 | --- | --- | --- |
-| Duy nhất trong collection | Hai thực thể khác nhau không được có cùng document ID | `order::acme::<uuid>` |
-| Ổn định | Sửa tên, email, trạng thái không làm đổi ID | Không đưa `status` vào khóa đơn hàng |
-| Có thể truy xuất | API đọc biết ID hoặc có đường tra cứu ID | `findById` khi biết ID; SQL++ khi chỉ có email |
-| Có phạm vi rõ ràng | Phân biệt loại document và tenant khi dùng chung collection | `product::acme::SKU-001` |
-| Chuẩn hóa nhất quán | Cùng một định danh tạo ra cùng chuỗi key | SKU viết hoa theo hợp đồng |
-| Không làm lộ thông tin nhạy cảm | ID có thể xuất hiện trong log, trace, URL, công cụ vận hành | Không nhúng email/số điện thoại trực tiếp |
-| Kiểm soát độ dài | Couchbase giới hạn document ID tối đa 250 byte | Kiểm tra UTF-8 và từ chối key quá dài |
+| Unique within the collection | Two distinct entities must not share a document ID | `order::acme::<uuid>` |
+| Stable | Editing name, email, or status does not change the ID | Do not put `status` into an order key |
+| Retrievable | Read APIs know the ID or have a lookup path for it | `findById` when ID is known; SQL++ when only email is known |
+| Clearly scoped | Distinguishes document types and tenants in a shared collection | `product::acme::SKU-001` |
+| Consistently normalized | The same identifier produces the same key string | Uppercase SKU per contract |
+| No exposure of sensitive data | IDs may appear in logs, traces, URLs, and ops tools | Do not embed emails/phone numbers directly |
+| Bounded length | Couchbase caps document IDs at 250 bytes | Check UTF-8 length and reject oversized keys |
 
-Trong ví dụ, `order`, `product` là **prefix phân loại**; `acme` là namespace tenant. Chúng là quy ước ứng dụng, không phải scope hoặc collection tự động được tạo bởi Couchbase. Cùng một ID có thể tồn tại trong **hai collection khác nhau**, còn trong một collection chỉ có một document đang tồn tại với ID đó.
+In the examples, `order` and `product` are **type prefixes**; `acme` is a tenant namespace. These are application conventions, not scopes or collections automatically created by Couchbase. The same ID can exist in **two different collections**, whereas within a single collection only one document can currently exist with that ID.
 
-Không sử dụng document key như cơ chế phân quyền: trước khi xây dựng key có chứa `tenantId`, service phải xác minh người gọi được phép truy cập tenant tương ứng.
+Do not treat the document key as an authorization mechanism: before building a key containing `tenantId`, the service must verify that the caller is permitted to access that tenant.
 
-## 3. Phát sinh khóa bằng UUID
+## 3. Generating Keys with UUIDs
 
-UUID (*Universally Unique Identifier*) là định danh 128 bit. Cách tạo UUID phù hợp khi ứng dụng không có mã nghiệp vụ đáng tin cậy, hoặc khi thực thể cần giữ nguyên danh tính dù thuộc tính nghiệp vụ thay đổi.
+A UUID (*Universally Unique Identifier*) is a 128-bit identifier. Generating a UUID fits when the application lacks a reliable business code, or when an entity must retain its identity even as business attributes change.
 
-Một UUID phiên bản 4 thường hiển thị dưới dạng chuỗi 36 ký tự:
+A version 4 UUID typically renders as a 36-character string:
 
 ```text
 cf54fb9b-9cfa-4ab1-81b9-7a025cd53b10
 ```
 
-Trong Java, `UUID.randomUUID()` sinh một UUID kiểu ngẫu nhiên (version 4). Xác suất hai ID độc lập vô tình trùng là cực nhỏ khi nguồn ngẫu nhiên hoạt động đúng, nhưng UUID **không thay thế thao tác ghi kiểm tra tồn tại** và không phải chứng minh tuyệt đối rằng không bao giờ có va chạm.
+In Java, `UUID.randomUUID()` generates a random UUID (version 4). The probability of two independent IDs colliding accidentally is vanishingly small when the random source works properly, yet a UUID **does not replace an existence-checked write operation** and is not an absolute proof that collisions can never occur.
 
-### 3.1. Khi nào UUID là lựa chọn tốt?
+### 3.1. When Is a UUID a Good Choice?
 
-- Một khách hàng có thể đổi email, số điện thoại hoặc mã hiển thị.
-- Mỗi đơn hàng, lần thanh toán, bản ghi lịch sử hoặc sự kiện là một thực thể mới.
-- ID được cấp trong nhiều instance ứng dụng, không muốn phụ thuộc một bộ đếm tập trung.
-- Hệ thống cần trả ID ổn định cho các service, sự kiện và liên kết tham chiếu.
-- Mã nghiệp vụ do bên thứ ba cấp có thể thiếu, trùng, đổi hoặc được tái sử dụng.
+- A customer can change their email, phone number, or display code.
+- Each order, payment attempt, history record, or event is a new entity.
+- IDs are issued across multiple application instances without wanting to depend on a centralized counter.
+- The system needs to return stable IDs for services, events, and reference links.
+- Third-party business codes may be missing, duplicated, changed, or reused.
 
-Ví dụ hai đơn cùng một khách nhưng là hai lần mua hàng phải mang hai UUID khác nhau:
+For example, two orders placed by the same customer are two separate purchases and must carry two distinct UUIDs:
 
 ```text
 order::acme::cf54fb9b-9cfa-4ab1-81b9-7a025cd53b10
 order::acme::d21ed76d-6a48-4faf-9151-f7b394e6a35f
 ```
 
-Trường `customerId` của cả hai đơn có thể giống nhau, vì khách hàng không phải là định danh duy nhất cho một **đơn hàng**.
+The `customerId` field of both orders can be identical, because the customer is not the unique identifier for an **order**.
 
-### 3.2. Cấp ID đúng một lần, giữ ID xuyên suốt vòng đời
+### 3.2. Issue the ID Once, Retain It Throughout the Lifecycle
 
-Một quy trình tạo đơn an toàn cần phân biệt **yêu cầu tạo đơn** với **mỗi lần thực thi lại yêu cầu**:
+A safe order-creation flow must distinguish **an order creation request** from **each retry execution of that request**:
 
 ```mermaid
 flowchart TD
-    A["Nhận yêu cầu tạo đơn"] --> B["Xác định yêu cầu đã có idempotency record?"]
-    B -->|Có| C["Lấy lại orderId / kết quả tương ứng"]
-    B -->|Chưa| D["Cấp orderId mới một lần"]
-    D --> E["Lưu quan hệ requestId → orderId theo cơ chế phù hợp"]
-    E --> F["Tạo document với key ổn định"]
+    A["Receive create-order request"] --> B["Check if request already has an idempotency record?"]
+    B -->|Yes| C["Retrieve existing orderId / corresponding result"]
+    B -->|No| D["Issue a new orderId once"]
+    D --> E["Persist requestId → orderId mapping with proper mechanism"]
+    E --> F["Create document with stable key"]
     C --> F
-    F --> G{"Insert đã tồn tại?"}
-    G -->|Không| H["Tạo thành công"]
-    G -->|Có| I["Kiểm tra đây là retry hợp lệ hay xung đột"]
+    F --> G{"Does insert already exist?"}
+    G -->|No| H["Created successfully"]
+    G -->|Yes| I["Verify whether this is a valid retry or a conflict"]
 ```
 
-Nếu một request timeout sau khi document đã được ghi, đoạn code sau là **không idempotent** khi chạy lại nguyên phương thức:
+If a request times out after the document has already been written, the following code is **not idempotent** when re-executing the method:
 
 ```java
 public String createOrderWithoutIdempotency(String tenantId) {
     UUID orderId = UUID.randomUUID();
     String key = "order::" + tenantId + "::" + orderId;
-    // Mỗi lần retry tạo một ID khác nhau.
+    // Every retry generates a different ID.
     return key;
 }
 ```
 
-Để xử lý retry, caller hoặc tầng điều phối cần duy trì một `orderId` đã cấp trước đó; hoặc dùng `requestId`/idempotency key cố định và cơ chế lưu/kiểm tra ánh xạ yêu cầu đến kết quả. **Không** chỉ đặt cùng `customerId` vào khóa: một khách có thể đặt nhiều đơn hợp lệ.
+To handle retries, the caller or orchestration layer must retain a previously issued `orderId`, or use a fixed `requestId`/idempotency key with a mechanism that stores and checks the request-to-result mapping. Do **not** simply put `customerId` alone into the key: a customer can validly place multiple orders.
 
-### 3.3. UUID có thứ tự thời gian có cần thiết không?
+### 3.3. Are Time-Ordered UUIDs Necessary?
 
-Ngoài UUID v4, nhiều hệ thống cân nhắc UUID v7 hoặc ULID để ID mang thông tin thời gian và dễ sắp xếp theo quy ước mã hóa. Chúng có thể hữu ích khi ứng dụng cần ID có xu hướng tăng theo thời gian.
+Beyond UUID v4, many systems consider UUID v7 or ULID so IDs carry time information and sort neatly by encoding convention. They can be useful when the application wants IDs that tend to increase with time.
 
-Tuy nhiên, việc chọn UUID v7/ULID **không tự làm truy vấn Couchbase theo thời gian nhanh hơn**: Couchbase phân phối document bằng khóa; muốn tìm hoặc phân trang đơn hàng mới nhất, vẫn cần trường thời gian trong body, điều kiện SQL++ và chỉ mục tương ứng. Chỉ chọn định dạng ID mới khi toàn bộ hệ thống và thư viện cùng tuân theo một hợp đồng tạo và biểu diễn ID.
+However, choosing UUID v7/ULID **does not automatically make Couchbase time-based queries faster**: Couchbase distributes documents by key; to find or paginate the newest orders, you still need a timestamp field in the body, SQL++ predicates, and an appropriate index. Only adopt a new ID format when the entire system and its libraries adhere to one shared ID generation and representation contract.
 
-## 4. Tạo khóa từ thuộc tính nghiệp vụ
+## 4. Generating Keys from Business Attributes
 
-**Khóa nghiệp vụ** lấy từ giá trị vốn có ý nghĩa trong miền ứng dụng, ví dụ mã tiền tệ ISO, mã lớp học được cam kết bất biến, hoặc mã sản phẩm ổn định.
+A **business key** comes from a value that already has meaning in the application domain, such as an ISO currency code, a class code guaranteed immutable, or a stable product code.
 
 ```text
 currency::VND
@@ -107,63 +107,63 @@ product::acme::SKU-001
 course::acme::JAVA-101
 ```
 
-Ưu điểm chính là ứng dụng **đã biết khóa khi biết mã nghiệp vụ**. Ví dụ API lấy sản phẩm theo `tenantId` và `sku` có thể tạo `product::<tenantId>::<sku>` rồi gọi KV `findById`. Không cần thực hiện SQL++ chỉ để tìm UUID của sản phẩm.
+The main advantage is that the application **already knows the key when it knows the business code**. For example, an API fetching a product by `tenantId` and `sku` can build `product::<tenantId>::<sku>` and call KV `findById`. There is no need to run SQL++ just to look up a product's UUID.
 
-### 4.1. Điều kiện để thuộc tính nghiệp vụ làm ID
+### 4.1. Conditions for Using a Business Attribute as an ID
 
-Nên dùng một mã nghiệp vụ làm document ID khi có thể trả lời chắc chắn:
+Use a business code as a document ID only when you can answer confidently:
 
-1. **Duy nhất trong phạm vi nào?** `SKU-001` có thể tồn tại ở hai tenant. Nếu chung collection, cần namespace tenant hoặc một chính sách tách collection tương đương.
-2. **Có bất biến không?** Mã có thể đổi do quy trình kinh doanh, đổi chuẩn đặt tên hay tích hợp hệ thống khác?
-3. **Có bị tái sử dụng không?** Sau khi xóa một sản phẩm, mã SKU có được cấp cho sản phẩm khác không?
-4. **Có luôn có sẵn khi đọc không?** API thường nhận mã này, hay chỉ nhận email, tên hiển thị, bộ lọc?
-5. **Chuẩn hóa thế nào?** Mã có phân biệt hoa/thường, dấu cách, ký tự Unicode, ký tự phân tách không?
-6. **Có lộ thông tin nhạy cảm không?** Không đưa dữ liệu cá nhân hoặc bí mật vào khóa dễ bị ghi log.
+1. **What is its uniqueness scope?** `SKU-001` can exist in two tenants. If sharing a collection, you need a tenant namespace or an equivalent collection-isolation policy.
+2. **Is it immutable?** Can the code change due to business processes, naming-standard changes, or external system integrations?
+3. **Can it be reused?** After deleting a product, can its SKU ever be assigned to another product?
+4. **Is it always available on reads?** Do read APIs normally receive this code, or only an email, display name, or filters?
+5. **How is it normalized?** Is the code sensitive to casing, whitespace, Unicode characters, or delimiter characters?
+6. **Does it expose sensitive information?** Never put personal data or secrets into keys that are prone to being logged.
 
-**Ví dụ phù hợp:** mã `VND` thuộc danh mục tiền tệ chuẩn, ổn định và thường có mặt khi tra cứu.
+**Good example:** the `VND` code from a standard currency catalog, which is stable and routinely present on lookups.
 
-**Ví dụ cần cân nhắc:** email của khách hàng. Email có thể đổi, nhập khác kiểu chữ, chứa dữ liệu cá nhân và không nhất thiết duy nhất mãi mãi. Nên dùng ID kỹ thuật cho customer, lưu email trong body, rồi thiết kế tra cứu và ràng buộc duy nhất riêng.
+**Example requiring caution:** a customer's email. Emails can change, be entered in different casing, contain personal data, and are not necessarily unique forever. Use a technical ID for the customer, store the email in the body, and design lookup and uniqueness enforcement separately.
 
-**Ví dụ rủi ro:** SKU sản phẩm. Một số doanh nghiệp bảo đảm SKU không bao giờ thay đổi, số khác cho phép sửa SKU. Không thể quyết định từ tên trường `sku`; phải dựa vào **hợp đồng nghiệp vụ thật**.
+**Risky example:** product SKU. Some businesses guarantee SKUs never change, while others allow editing SKUs. You cannot decide from the field name `sku`; you must rely on the **actual business contract**.
 
-### 4.2. Khóa từ nhiều thuộc tính nghiệp vụ
+### 4.2. Keys from Multiple Business Attributes
 
-Khi một thuộc tính không duy nhất nhưng tổ hợp nhiều thuộc tính là duy nhất, có thể tạo khóa ghép dạng chuỗi:
+When a single attribute is not unique but a combination of attributes is, you can form a string-based composite key:
 
 ```text
 progress::acme::learner-17::course-42
 balance::acme::warehouse-hcm::SKU-001
 ```
 
-Trong đó mỗi thành phần phải ổn định và được phân tách/escape không nhập nhằng. Hai biến thể sau là **hai khóa khác nhau** dù có thể mô tả cùng thực thể nếu ứng dụng không chuẩn hóa:
+Here each component must be stable and delimited/escaped unambiguously. The following two variants are **two different keys** even if they might describe the same entity when the application skips normalization:
 
 ```text
 product::acme::SKU-001
 product::acme::sku-001
 ```
 
-Cần thận trọng với việc đưa kho, cửa hàng, trạng thái hoặc mã ngoại vào khóa ghép. Nếu nghiệp vụ cho phép di chuyển một sản phẩm từ kho này sang kho khác mà vẫn coi cùng một bản ghi, `warehouseId` không nên là thành phần bất biến của ID cho bản ghi đó. Ngược lại, với mô hình **một số dư hiện tại cho mỗi cặp kho–sản phẩm**, `warehouseId + productId` lại là tổ hợp định danh hợp lý.
+Be cautious about putting warehouse, store, status, or external codes into composite keys. If business rules allow moving a product from one warehouse to another while treating it as the same record, `warehouseId` should not be an immutable ID component for that record. Conversely, for a model with **one current balance per warehouse–product pair**, `warehouseId + productId` is a sound identifying combination.
 
-## 5. So sánh trực tiếp UUID và khóa nghiệp vụ
+## 5. Direct Comparison: UUID vs. Business Key
 
-| Tiêu chí | UUID | Thuộc tính nghiệp vụ |
+| Criterion | UUID | Business Attribute |
 | --- | --- | --- |
-| Nguồn ID | Hệ thống sinh | Dữ liệu nghiệp vụ đã có |
-| Ví dụ | `order::acme::<uuid>` | `product::acme::SKU-001` |
-| Khi tạo | Cấp một UUID và giữ lại | Kiểm tra tính hợp lệ, chuẩn hóa mã |
-| Khi đọc bằng KV | Cần biết UUID | Có thể tính trực tiếp từ mã đã biết |
-| Khi mã nghiệp vụ đổi | ID thường không đổi | Có thể phải chuyển document sang ID mới |
-| Khi retry | Phải tái sử dụng UUID hoặc idempotency key | Key có thể xác định lại, nhưng vẫn cần kiểm soát replay |
-| Tránh trùng theo quy tắc nghiệp vụ | Cần cơ chế riêng nếu có unique email/SKU | Key giúp tranh chấp cùng mã, nếu mã đúng phạm vi |
-| Phạm vi đa tenant | Prefix/namespace khi cần | Prefix/namespace thường rất quan trọng |
-| Khả năng đoán ID | UUID v4 khó đoán hơn mã liên tiếp | Mã có thể đoán; phân quyền vẫn bắt buộc |
-| Nhược điểm chính | Cần tra cứu ID khi chỉ biết thuộc tính ngoài | Phụ thuộc tính bất biến và chính sách tái sử dụng mã |
+| ID source | System-generated | Existing business data |
+| Example | `order::acme::<uuid>` | `product::acme::SKU-001` |
+| On creation | Issue a UUID once and retain it | Validate and normalize the code |
+| On KV read | Must know the UUID | Can compute directly from the known code |
+| When business code changes | ID usually stays unchanged | May have to migrate the document to a new ID |
+| On retry | Must reuse the UUID or idempotency key | Key can be recomputed, but replay control is still needed |
+| Business-rule duplicate prevention | Needs a separate mechanism for unique email/SKU | Key arbitrates contention on the same code, if scoped right |
+| Multi-tenant scoping | Prefix/namespace as needed | Prefix/namespace is usually critical |
+| ID predictability | UUID v4 is harder to guess than sequential codes | Codes may be guessable; authorization is still mandatory |
+| Main drawback | Requires ID lookup when only external attributes are known | Depends on immutability and code reuse policy |
 
-Có thể **kết hợp cả hai**: `order::acme::<uuid>` là key ghép prefix/namespace với UUID, còn `progress::acme::<learnerUuid>::<courseUuid>` là một key ghép hai định danh thay thế. “UUID hay nghiệp vụ?” chỉ nói đến **nguồn của phần định danh**, không cấm dùng prefix và namespace.
+You can **combine both**: `order::acme::<uuid>` is a key combining a prefix/namespace with a UUID, and `progress::acme::<learnerUuid>::<courseUuid>` is a key combining two surrogate identifiers. "UUID or business?" refers only to **the source of the identifying segment**; it does not forbid prefixes and namespaces.
 
-## 6. Viết KeyFactory cho cả hai cách trong Java
+## 6. Writing a KeyFactory for Both Approaches in Java
 
-Một nơi duy nhất tạo key giúp service, repository, API và job nền dùng cùng quy tắc. Ví dụ này cố tình yêu cầu tenant và SKU đã ở dạng chuẩn; nếu ứng dụng chấp nhận dạng khác, hãy chuẩn hóa ở đầu vào và kiểm tra không biến hai mã hợp lệ khác nhau thành cùng một mã.
+A single place for constructing keys ensures services, repositories, APIs, and background jobs follow the same rule. This example intentionally requires tenant and SKU to already be normalized; if the application accepts other forms, normalize at the input boundary and verify that two distinct valid codes never collapse into one.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -181,18 +181,18 @@ public final class DocumentKeys {
 
     private DocumentKeys() {}
 
-    // UUID được cấp một lần ở use case tạo mới.
+    // UUID issued once in the creation use case.
     public static String order(String tenantId, UUID orderId) {
         Objects.requireNonNull(orderId, "orderId");
         String value = "order::" + tenant(tenantId) + "::" + orderId;
         return checkLength(value);
     }
 
-    // Thuộc tính nghiệp vụ: SKU do hệ thống cam kết bất biến.
+    // Business attribute: SKU guaranteed immutable by the system.
     public static String productBySku(String tenantId, String sku) {
         Objects.requireNonNull(sku, "sku");
         if (!SKU.matcher(sku).matches()) {
-            throw new IllegalArgumentException("SKU chưa chuẩn hóa hoặc không hợp lệ");
+            throw new IllegalArgumentException("SKU is unnormalized or invalid");
         }
         String value = "product::" + tenant(tenantId) + "::" + sku;
         return checkLength(value);
@@ -201,7 +201,7 @@ public final class DocumentKeys {
     private static String tenant(String value) {
         Objects.requireNonNull(value, "tenantId");
         if (!TENANT.matcher(value).matches()) {
-            throw new IllegalArgumentException("tenantId không hợp lệ");
+            throw new IllegalArgumentException("Invalid tenantId");
         }
         return value;
     }
@@ -209,37 +209,37 @@ public final class DocumentKeys {
     private static String checkLength(String value) {
         int bytes = value.getBytes(StandardCharsets.UTF_8).length;
         if (bytes > MAX_KEY_BYTES) {
-            throw new IllegalArgumentException("Document ID vượt 250 byte");
+            throw new IllegalArgumentException("Document ID exceeds 250 bytes");
         }
         return value;
     }
 }
 ```
 
-Sử dụng:
+Usage:
 
 ```java
-UUID id = UUID.randomUUID(); // Cấp một lần cho một thực thể.
+UUID id = UUID.randomUUID(); // Issued once for an entity.
 String orderKey = DocumentKeys.order("acme", id);
 
 String productKey = DocumentKeys.productBySku("acme", "SKU-001");
 
-// Nếu key đã cấp ở lần tạo, các lần đọc/ghi sau dùng lại cùng UUID.
+// Once the key is issued at creation, subsequent reads/writes reuse the same UUID.
 String sameOrderKey = DocumentKeys.order("acme", id);
 assert orderKey.equals(sameOrderKey);
 ```
 
-Các điểm cần nhớ:
+Points to remember:
 
-- Không gọi `UUID.randomUUID()` bên trong hàm `order(tenantId, orderId)`, vì hàm tạo key dùng chung phải **thuần và xác định** với một bộ đầu vào.
-- Nếu API chưa có `orderId`, phải quyết định **nơi sinh và nơi lưu giữ** nó ở tầng use case.
-- Không lấy SKU làm ID bằng cách tự xóa khoảng trắng/dấu đặc biệt một cách tùy tiện; thao tác đó có thể biến hai mã khác nhau thành một mã.
-- Với ký tự ngoài ASCII, cần encoding/escaping không nhập nhằng và vẫn kiểm soát độ dài theo **byte UTF-8** của toàn bộ document ID.
-- Một prefix như `product::` không tự tạo collection `products`; cấu hình bucket/scope/collection vẫn là phần riêng.
+- Do not call `UUID.randomUUID()` inside `order(tenantId, orderId)`, because a shared key factory must be **pure and deterministic** for a given set of inputs.
+- If the API does not yet have `orderId`, decide **where it is generated and persisted** at the use-case layer.
+- Do not turn an SKU into an ID by arbitrarily stripping whitespace or special characters; doing so can collapse two distinct codes into one.
+- For non-ASCII characters, use unambiguous encoding/escaping and always check the length in **UTF-8 bytes** of the full document ID.
+- A prefix such as `product::` does not automatically create a `products` collection; bucket/scope/collection configuration remains separate.
 
-## 7. Spring Data Couchbase: `@Id` nhận khóa đã được tạo
+## 7. Spring Data Couchbase: `@Id` Receives the Constructed Key
 
-Giả sử ứng dụng đã cấu hình repository đúng bucket/scope/collection lưu các đơn hàng. Entity có ID dạng chuỗi, còn UUID và thuộc tính nghiệp vụ được giữ trong body để thuận tiện truy vấn hoặc hiển thị.
+Assume the application has configured the repository for the exact bucket/scope/collection storing orders. The entity has a string ID, while the UUID and business attributes are kept in the body for convenient querying or display.
 
 ```java
 import java.time.Instant;
@@ -299,7 +299,7 @@ public interface OrderRepository
 }
 ```
 
-Service lấy UUID đã cấp và tạo ID theo một quy ước:
+The service takes the issued UUID and builds the ID according to one convention:
 
 ```java
 import java.util.Optional;
@@ -312,7 +312,7 @@ public class OrderService {
         this.orders = orders;
     }
 
-    // orderId được cấp ở ranh giới nghiệp vụ và được giữ qua retry.
+    // orderId is issued at the business boundary and retained across retries.
     public OrderDocument create(String authorizedTenantId, UUID orderId,
                                 String customerId, String externalOrderCode) {
         String key = DocumentKeys.order(authorizedTenantId, orderId);
@@ -330,13 +330,13 @@ public class OrderService {
 }
 ```
 
-Trong ví dụ, `authorizedTenantId` giả định đã được xác minh từ ngữ cảnh đăng nhập. `@Id` là document ID; **không mặc định có trường JSON `id` trong body**. Nếu cần lấy ID khi chạy SQL++, dùng `META(alias).id` hoặc lưu một thuộc tính nghiệp vụ riêng.
+In this example, `authorizedTenantId` is assumed to have already been verified from the authenticated context. `@Id` is the document ID; **do not assume a JSON `id` field exists in the body**. If you need the ID in SQL++, use `META(alias).id` or store a dedicated business attribute.
 
-Đoạn code dùng `save` để minh họa cách ánh xạ entity và repository. **Không được mặc định `save` luôn mang ngữ nghĩa chỉ tạo nếu chưa tồn tại.** Khi hai request có cùng key cùng tạo mới, cần thao tác insert có điều kiện tồn tại và cơ chế xử lý lỗi trùng (phần 8). `@Version` hỗ trợ kiểm soát phiên bản dựa trên CAS trong các thao tác Spring Data phù hợp, nhưng không thay thế kiểm tra duy nhất khi tạo mới.
+The snippet uses `save` to illustrate entity and repository mapping. **Do not assume `save` always carries insert-if-absent semantics.** When two requests with the same key attempt creation concurrently, you need an existence-checked insert operation and conflict handling (Section 8). `@Version` supports CAS-based version control in appropriate Spring Data operations, but it does not replace uniqueness checks on creation.
 
-### 7.1. Khi dùng khóa nghiệp vụ với Spring Data
+### 7.1. Using a Business Key with Spring Data
 
-Một document sản phẩm có thể sử dụng chính SKU bất biến đã được chuẩn hóa làm một phần ID:
+A product document can use its normalized, immutable SKU directly as part of the ID:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -372,20 +372,20 @@ public class ProductDocument {
 }
 ```
 
-Đọc bằng repository khi biết `tenantId` và `sku`:
+Reading with the repository when `tenantId` and `sku` are known:
 
 ```java
 String key = DocumentKeys.productBySku("acme", "SKU-001");
 var product = productRepository.findById(key);
 ```
 
-Ở đây `productRepository` biểu thị một repository `CouchbaseRepository<ProductDocument, String>` đã được cấu hình tương ứng. Nếu nghiệp vụ cho phép thay SKU, mô hình này cần kế hoạch đổi khóa; phương án thường bền vững hơn là `product::<tenant>::<productUuid>` và giữ SKU trong body.
+Here `productRepository` represents a correspondingly configured `CouchbaseRepository<ProductDocument, String>`. If business rules allow changing an SKU, this model requires a key migration plan; a more resilient approach is usually `product::<tenant>::<productUuid>` while keeping SKU in the body.
 
-## 8. Tạo mới an toàn: UUID không thay cho `insert-if-absent`
+## 8. Safe Creation: UUIDs Do Not Replace `insert-if-absent`
 
-Với cả hai nguồn key, **trùng ID khi tạo mới** phải được xử lý rõ.
+With either key source, **duplicate IDs on creation** must be handled explicitly.
 
-Couchbase Java SDK có KV `insert(key, value)`: thao tác thêm chỉ thành công khi document ID chưa tồn tại trong collection đã chọn. Nếu ID đã tồn tại, SDK trả lỗi `DocumentExistsException`.
+The Couchbase Java SDK provides KV `insert(key, value)`: the insert succeeds only if the document ID does not yet exist in the selected collection. If the ID already exists, the SDK throws `DocumentExistsException`.
 
 ```java
 import com.couchbase.client.core.error.DocumentExistsException;
@@ -402,46 +402,46 @@ public void insertOrderIfAbsent(Collection collection, String key,
     try {
         collection.insert(key, body);
     } catch (DocumentExistsException e) {
-        throw new IllegalStateException("Document ID đã tồn tại: " + key, e);
+        throw new IllegalStateException("Document ID already exists: " + key, e);
     }
 }
 ```
 
-Đây là ví dụ **độc lập ở tầng SDK** để thể hiện ngữ nghĩa ghi; nếu ứng dụng kết hợp SDK và Spring Data cho cùng entity, phải duy trì body và metadata ánh xạ thống nhất. Không giả định body tối giản này có thể được mọi repository đọc mà không cần cấu hình/field tương ứng.
+This is a **standalone SDK-level example** demonstrating write semantics; if the application mixes the SDK and Spring Data for the same entity, keep the body structure and mapping metadata consistent. Do not assume this minimal body can be read by every repository without the corresponding configuration/fields.
 
-Không nên dùng quy trình `existsById(key)` → `save(document)` để làm ràng buộc chỉ có một creator: hai yêu cầu song song đều có thể thấy document chưa tồn tại trước khi một trong hai ghi. `upsert` cũng không phù hợp nếu mục tiêu là **chặn ghi đè key có sẵn**.
+Do not use an `existsById(key)` → `save(document)` flow to enforce a single creator: two concurrent requests can both observe that the document does not exist before either writes. `upsert` is also inappropriate when the goal is to **prevent overwriting an existing key**.
 
-### 8.1. Chống va chạm UUID và trùng yêu cầu
+### 8.1. Guarding Against UUID Collisions and Duplicate Requests
 
-UUID v4 có khả năng va chạm ngẫu nhiên cực nhỏ. Tuy nhiên, hệ thống vẫn cần:
+Random UUID v4 collisions are extremely unlikely. Still, the system must:
 
-- Chặn ghi đè khi cần tạo-mới bằng insert có kiểm tra tồn tại.
-- Xử lý lỗi duplicate ID một cách rõ ràng, có thể phát sinh do lỗi sinh ID, trùng cấu hình, hoặc một request được retry.
-- Với các luồng cần idempotency, xác định `requestId` ổn định và kiểm tra kết quả đã thực hiện; chỉ sinh UUID mới khi biết chắc đây là **một thực thể mới**.
+- Prevent overwrites on create-new flows using an existence-checked insert.
+- Handle duplicate-ID errors explicitly, whether caused by an ID generation bug, misconfiguration, or a retried request.
+- For flows requiring idempotency, determine a stable `requestId` and check previously executed results; generate a new UUID only when you know for certain this is **a new entity**.
 
-**Đừng coi cùng ID là cùng yêu cầu về mặt nghiệp vụ.** Nếu hai request cố ý mang cùng key nhưng body hoặc quyền truy cập khác nhau, ứng dụng phải nhận diện và xử lý xung đột.
+**Do not treat the same ID as meaning the same business request.** If two requests intentionally carry the same key but differ in body or authorization, the application must detect and handle the conflict.
 
-### 8.2. Thuộc tính nghiệp vụ có thật sự duy nhất?
+### 8.2. Is the Business Attribute Truly Unique?
 
-Nếu dùng `product::acme::SKU-001`, hai lần tạo sản phẩm với cùng SKU sẽ tranh chấp **cùng một key**; `insert` giúp chỉ một lần tạo thành công ở collection đó.
+If you use `product::acme::SKU-001`, two product creation attempts with the same SKU contend on **the same key**; `insert` ensures only one creation succeeds in that collection.
 
-Nếu dùng `customer::acme::<uuid>` nhưng email phải duy nhất theo tenant, hai UUID khác nhau vẫn có thể được tạo với cùng email. Khi đó cần cơ chế bảo đảm unique theo email độc lập, ví dụ:
+If you use `customer::acme::<uuid>` yet emails must be unique per tenant, two different UUIDs can still be created with the same email. In that case, you need an independent uniqueness mechanism for email, for example:
 
 ```text
 customer::acme::<customerUuid>
 email-reservation::acme::<opaque-email-token>
 ```
 
-Document reservation được tạo bằng `insert` theo giá trị email đã chuẩn hóa; `opaque-email-token` cần tránh để lộ email trong ID/log (hash thông thường có thể bị dò nếu miền giá trị nhỏ; cân nhắc HMAC có khóa bí mật khi phù hợp). Nếu việc tạo customer và reservation phải nguyên tử, thiết kế transaction được hỗ trợ hoặc quy trình bù trừ/khôi phục. Chỉ tạo thêm một khóa phụ không tự mang lại tính nguyên tử liên document.
+The reservation document is created via `insert` using the normalized email; `opaque-email-token` should avoid exposing the email in IDs/logs (a plain hash can be probed if the value domain is small; consider HMAC with a secret key where appropriate). If creating the customer and the reservation must be atomic, design a supported transaction or compensation/recovery flow. Creating a secondary key alone does not provide cross-document atomicity.
 
-Một chỉ mục SQL++ thông thường phục vụ tra cứu nhanh, **không tự tạo ràng buộc unique** như một unique index trong hệ quản trị quan hệ.
+A standard SQL++ index serves fast lookups; it **does not enforce a unique constraint** the way a unique index in a relational database does.
 
-## 9. Đọc theo thuộc tính nghiệp vụ khi document key là UUID
+## 9. Reading by Business Attribute When the Document Key Is a UUID
 
-Nếu API chỉ biết `tenantId` và `externalOrderCode`, trong khi document key dùng `orderUuid`, ứng dụng chưa thể gọi `findById`. Cần tìm ID bằng SQL++ và chỉ mục:
+If an API only knows `tenantId` and `externalOrderCode`, while the document key uses `orderUuid`, the application cannot call `findById` yet. It must look up the ID using SQL++ and an index:
 
 ```sql
--- Ví dụ bucket commerce, scope sales, collection orders.
+-- Example bucket commerce, scope sales, collection orders.
 CREATE INDEX ix_orders_tenant_external_code
 ON `commerce`.`sales`.`orders`(tenantId, externalOrderCode);
 ```
@@ -453,13 +453,13 @@ WHERE o.tenantId = $tenantId
   AND o.externalOrderCode = $externalOrderCode;
 ```
 
-Ứng dụng bind tham số `$tenantId` và `$externalOrderCode` qua API query, không nối trực tiếp dữ liệu người dùng vào chuỗi SQL++. Query này phụ thuộc chỉ mục, có thể chịu độ trễ đồng bộ chỉ mục tùy mức nhất quán; nếu đã có document ID và cần đọc một document ngay sau ghi, KV thường đơn giản hơn.
+The application binds parameters `$tenantId` and `$externalOrderCode` via the query API, never concatenating user data into SQL++ strings. This query depends on the index and may experience index sync lag depending on the consistency level; if you already have the document ID and need to read a single document right after writing, KV is usually simpler.
 
-Nếu `externalOrderCode` phải unique theo tenant, query trên chỉ giúp **tra cứu**, không tự chống race tạo trùng. Cần ràng buộc duy nhất ở luồng ghi như reservation hoặc quy ước key dựa trên mã nghiệp vụ bất biến.
+If `externalOrderCode` must be unique per tenant, the query above only handles **lookup**; it does not prevent concurrent duplicate-creation races. You need uniqueness enforcement on the write path such as a reservation document or a key convention based on an immutable business code.
 
-### 9.1. Liệt kê và sắp xếp vẫn cần chỉ mục
+### 9.1. Listing and Sorting Still Require Indexes
 
-Có UUID hay dùng mã nghiệp vụ làm ID cũng không biến KV thành API liệt kê theo prefix. Ví dụ để liệt kê 20 đơn mới nhất:
+Neither UUIDs nor business-code IDs turn KV into a prefix-listing API. For example, to list the 20 newest orders:
 
 ```sql
 CREATE INDEX ix_orders_tenant_created
@@ -474,64 +474,64 @@ ORDER BY o.createdAt DESC
 LIMIT 20;
 ```
 
-Cần lưu `createdAt` trong body và kiểm tra `EXPLAIN`/hiệu năng trên dữ liệu thật. Không dựa vào thứ tự từ điển của UUID hay quy ước prefix để suy ra kết quả sắp xếp của thao tác KV.
+Store `createdAt` in the body and check `EXPLAIN`/performance on realistic data. Do not rely on lexicographical ordering of UUIDs or prefix conventions to infer sorting behavior from KV operations.
 
-Trong Spring Data, `CouchbaseTemplate`, repository query và Reactive API có thể phục vụ những đường truy cập này theo phong cách khác nhau, nhưng **quyết định nguồn khóa, tính ổn định và phạm vi duy nhất không thay đổi**. Một luồng reactive cần đặc biệt chú ý không sinh UUID mới mỗi lần subscription/retry làm lặp nghiệp vụ.
+In Spring Data, `CouchbaseTemplate`, repository queries, and Reactive APIs serve these access paths in different styles, yet **decisions about key source, stability, and uniqueness scope do not change**. A reactive flow in particular must take care not to generate a new UUID on every subscription/retry and duplicate business actions.
 
-## 10. Mô hình thực tế: chọn đúng nguồn khóa cho từng loại document
+## 10. Real-World Model: Choosing the Right Key Source per Document Type
 
-Giả sử hệ thống học tập có nhiều tenant và một số collection dùng chung:
+Assume a learning system with multiple tenants and several shared collections:
 
-| Document | Dữ liệu có sẵn | Khóa đề xuất | Lý do |
+| Document | Available data | Recommended key | Reason |
 | --- | --- | --- | --- |
-| `Currency` | ISO currency code | `currency::VND` | Mã tiêu chuẩn, ổn định |
-| `Course` | Mã khóa học có thể đổi | `course::<tenant>::<courseUuid>` | Giữ ID khi đổi mã marketing |
-| `Customer` | Email và số điện thoại có thể đổi | `customer::<tenant>::<customerUuid>` | Tách định danh khỏi PII |
-| `Enrollment` | Một học viên đăng ký lại nhiều lần | `enrollment::<tenant>::<enrollmentUuid>` | Mỗi lần đăng ký là thực thể riêng |
-| `CourseProgress` | Một trạng thái hiện tại cho cặp learner–course | `progress::<tenant>::<learnerId>::<courseId>` | Tổ hợp ổn định, có đủ khi đọc |
-| `InventoryBalance` | Một số dư cho mỗi kho–mặt hàng | `balance::<tenant>::<warehouseId>::<productId>` | Tổ hợp bất biến mô tả một trạng thái |
-| `Order` | Một đơn mới, có retry | `order::<tenant>::<orderUuid>` | UUID được cấp một lần, có idempotency |
+| `Currency` | ISO currency code | `currency::VND` | Standard, stable code |
+| `Course` | Course code may change | `course::<tenant>::<courseUuid>` | Keeps ID when marketing code changes |
+| `Customer` | Email and phone number can change | `customer::<tenant>::<customerUuid>` | Decouples identity from PII |
+| `Enrollment` | A learner re-enrolls multiple times | `enrollment::<tenant>::<enrollmentUuid>` | Each enrollment is a distinct entity |
+| `CourseProgress` | One current state per learner–course pair | `progress::<tenant>::<learnerId>::<courseId>` | Stable combination, all parts known at read time |
+| `InventoryBalance` | One balance per warehouse–item pair | `balance::<tenant>::<warehouseId>::<productId>` | Immutable combination describing one state |
+| `Order` | One new order, subject to retries | `order::<tenant>::<orderUuid>` | UUID issued once, idempotent |
 
-Các đề xuất trên phụ thuộc giả định: mỗi mã dùng trong khóa ghép phải **bất biến** và cùng một cặp khóa chỉ đại diện một document. Nếu courseId hoặc warehouseId có thể đổi, cần thiết kế lại mô hình định danh thay vì chỉ đổi mẫu nối chuỗi.
+These recommendations depend on one assumption: every code used in a composite key must be **immutable**, and each key tuple represents only one document. If `courseId` or `warehouseId` can change, redesign the identity model rather than merely changing the string concatenation template.
 
-### 10.1. Bài tập: mã đơn từ đối tác
+### 10.1. Exercise: Order Codes from Partners
 
-Một nền tảng thanh toán nhận đơn hàng từ hai đối tác: `partnerA` và `partnerB`. Cả hai có thể gửi cùng `externalOrderCode = 10001`. Cùng một đối tác có thể gửi lại request khi timeout. Người dùng cần tìm đơn theo mã đối tác, nhưng cũng cần cho phép hai đối tác có đơn riêng.
+A payment platform receives orders from two partners: `partnerA` and `partnerB`. Both may send the same `externalOrderCode = 10001`. The same partner may resend a request on timeout. Users need to look up orders by partner code, while both partners must be allowed to have their own separate orders.
 
-Hãy cân nhắc hai phương án:
+Consider two options:
 
-**Phương án A — khóa nghiệp vụ ghép:**
+**Option A — composite business key:**
 
 ```text
 order::<tenant>::<partnerId>::<externalOrderCode>
 ```
 
-Phương án này hợp lý nếu đối tác cam kết mã đơn không đổi và không tái sử dụng trong phạm vi đối tác, mọi request đọc có đủ bộ ba giá trị. Ghi mới dùng `insert`; retry cùng key phải được đối chiếu nội dung yêu cầu hoặc hồ sơ idempotency.
+This option makes sense if partners guarantee order codes never change and are never reused within a partner's scope, and every read request supplies all three values. New writes use `insert`; retries with the same key must be checked against the request payload or an idempotency record.
 
-**Phương án B — UUID làm khóa chính:**
+**Option B — UUID as primary key:**
 
 ```text
 order::<tenant>::<orderUuid>
 external-order-reservation::<tenant>::<partnerId>::<externalOrderCode>
 ```
 
-Phương án này giữ khóa chính ổn định khi tích hợp đối tác đổi mã, nhưng cần quản lý reservation/ánh xạ mã ngoài và tính nhất quán khi tạo hai document. Với cả hai phương án, phải có quy tắc kiểm tra quyền tenant và chính sách xử lý khi đối tác gửi cùng mã nhưng payload khác.
+This option keeps the primary key stable when partner integrations change codes, but requires managing the external-code reservation/mapping and consistency when creating two documents. With either option, enforce tenant authorization checks and define a policy for when a partner sends the same code with a different payload.
 
-## 11. Checklist thiết kế, thử nghiệm và vận hành
+## 11. Design, Testing, and Operations Checklist
 
-1. **Xác định danh tính thực thể:** một `order`, `cart`, `progress` hoặc `event` được xem là cùng thực thể khi những thuộc tính nào giống nhau?
-2. **Phân biệt nguồn khóa:** chọn UUID khi mã nghiệp vụ biến động; chọn thuộc tính nghiệp vụ khi có hợp đồng duy nhất, bất biến và API biết mã.
-3. **Xác định phạm vi:** tenant, loại document, collection; không chỉ nhìn mỗi `id` mà bỏ qua collection thật.
-4. **Định nghĩa chuẩn hóa:** phân biệt hoa/thường, cho phép ký tự nào, escape dấu phân cách như thế nào, kiểm tra tổng độ dài 250 byte.
-5. **Đặt nơi sinh ID:** UUID cấp một lần theo thực thể; key factory nhận UUID đã được cấp và hoạt động xác định.
-6. **Thiết kế create/retry:** chọn insert-if-absent khi cần; có idempotency nếu request có thể chạy lại; xử lý duplicate một cách có ý nghĩa.
-7. **Kiểm soát thay đổi:** mã nghiệp vụ có thể đổi hay bị tái sử dụng không; nếu có, cân nhắc khóa thay thế và migration rõ ràng.
-8. **Kiểm soát update:** CAS hoặc `@Version` khi cần tránh lost update; TTL có thể cho phép ID từng tồn tại được sử dụng lại sau khi hết hạn.
-9. **Thiết kế truy vấn:** khi API không biết ID, lưu trường tìm kiếm trong body, tạo chỉ mục SQL++ thích hợp và kiểm tra mức nhất quán.
-10. **Kiểm soát bảo mật:** không để key chứa PII/bí mật; ID khó đoán không thay thế phân quyền.
-11. **Kiểm thử:** cùng input ra cùng key, khác tenant/loại ra khác key; hai `insert` đồng thời cho cùng ID có xử lý xung đột; retry không tạo thực thể mới; đổi thuộc tính không làm thay ID nếu dùng UUID.
+1. **Define entity identity:** under which matching attributes are an `order`, `cart`, `progress`, or `event` considered the same entity?
+2. **Distinguish key sources:** choose UUIDs when business codes are volatile; choose business attributes when there is a uniqueness and immutability contract and APIs know the code.
+3. **Define scope:** tenant, document type, collection; never look at `id` alone while ignoring the actual collection.
+4. **Define normalization:** case sensitivity, allowed characters, delimiter escaping, and 250-byte total length check.
+5. **Place ID generation explicitly:** UUID issued once per entity; key factory accepts the issued UUID and operates deterministically.
+6. **Design create/retry:** use insert-if-absent when required; implement idempotency if requests can replay; handle duplicates meaningfully.
+7. **Control change:** can business codes change or be reused; if so, consider surrogate keys and an explicit migration path.
+8. **Control updates:** CAS or `@Version` when lost updates must be avoided; TTL can allow a previously existing ID to be reused after expiration.
+9. **Design queries:** when APIs do not know the ID, store searchable fields in the body, create suitable SQL++ indexes, and verify consistency levels.
+10. **Control security:** keep PII/secrets out of keys; unguessable IDs do not replace authorization.
+11. **Test:** identical inputs produce identical keys, different tenants/types produce distinct keys; two concurrent `insert` calls for the same ID handle conflict; retries do not create new entities; changing attributes does not alter the ID when using UUIDs.
 
-Một kiểm thử đơn vị tối thiểu cho `DocumentKeys`:
+A minimal unit test for `DocumentKeys`:
 
 ```java
 UUID id = UUID.fromString("cf54fb9b-9cfa-4ab1-81b9-7a025cd53b10");
@@ -546,8 +546,8 @@ assert DocumentKeys.productBySku("acme", "SKU-001")
         .equals("product::acme::SKU-001");
 ```
 
-Đoạn `assert` minh họa kiểm tra tính xác định; trong unit test Java thật, nên sử dụng assertion của JUnit. Việc tranh chấp `insert` và đọc dữ liệu qua repository cần integration test với Couchbase, không chỉ dựa trên unit test tạo chuỗi.
+The `assert` snippet illustrates checking determinism; in real Java unit tests, use JUnit assertions. `insert` contention and reading data via repositories require integration tests against Couchbase rather than relying solely on string-building unit tests.
 
-## Kết luận
+## Conclusion
 
-Đối với Spring Data Couchbase, **UUID** thích hợp khi một thực thể cần định danh độc lập với thuộc tính nghiệp vụ hoặc được tạo nhiều lần; **khóa theo thuộc tính nghiệp vụ** thích hợp khi mã có sẵn, được chuẩn hóa, duy nhất và ổn định trong đúng phạm vi. Dù chọn nguồn nào, tạo ID bằng một key factory nhất quán, ánh xạ qua `@Id`, lưu ID đã cấp để đọc và retry, dùng insert-if-absent khi cần chống ghi đè và thiết kế SQL++/index riêng cho các cách tìm kiếm không biết document ID. Các quyết định này liên quan trực tiếp đến CAS, TTL, giao dịch, mô hình collection và khả năng vận hành lâu dài của hệ thống Couchbase.
+For Spring Data Couchbase, **UUIDs** fit when an entity needs identity decoupled from business attributes or is created repeatedly; **business-attribute keys** fit when codes are readily available, normalized, unique, and stable within the right scope. Regardless of the source, construct IDs through a consistent key factory, map via `@Id`, retain issued IDs for reads and retries, use insert-if-absent when overwrites must be prevented, and design separate SQL++/indexed queries for lookups where the document ID is unknown. These decisions directly govern CAS, TTL, transactions, collection modeling, and the long-term operability of a Couchbase system.

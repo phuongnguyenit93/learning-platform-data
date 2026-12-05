@@ -1,48 +1,48 @@
-# Chọn phiên bản Java, Spring Boot và Spring Cloud Open Service Broker tương thích
+# Choosing Compatible Java, Spring Boot, and Spring Cloud Open Service Broker Versions
 
-Khi khởi tạo một service broker bằng Spring Cloud Open Service Broker, cần chọn các phiên bản theo cùng một ma trận tương thích. Java quyết định môi trường biên dịch và chạy; Spring Boot cung cấp nền tảng ứng dụng; Spring Cloud Open Service Broker (SCOSB) cung cấp các thành phần triển khai Open Service Broker API (OSB API). Nếu broker còn dùng những dự án Spring Cloud khác, chẳng hạn Spring Cloud Kubernetes hoặc Spring Cloud Config, cần chọn thêm đúng Spring Cloud release train tương ứng với Spring Boot.
+When initializing a service broker with Spring Cloud Open Service Broker, you must select versions from the same compatibility matrix. Java determines the compile and runtime environment; Spring Boot provides the application foundation; Spring Cloud Open Service Broker (SCOSB) provides the components implementing the Open Service Broker API (OSB API). If the broker also uses other Spring Cloud projects, such as Spring Cloud Kubernetes or Spring Cloud Config, you must also choose the Spring Cloud release train corresponding to your Spring Boot version.
 
-Không nên chọn riêng từng phiên bản theo số mới nhất hiển thị trên Maven Central. Một bộ phiên bản chỉ phù hợp khi phiên bản Java, Spring Boot, Spring Cloud Open Service Broker, Spring Cloud release train (nếu có) và nền tảng triển khai có thể làm việc cùng nhau.
+Do not pick individual versions based on the latest numbers shown on Maven Central. A set of versions is suitable only when the Java version, Spring Boot, Spring Cloud Open Service Broker, Spring Cloud release train (if any), and the deployment platform can work together.
 
-## 1. Phân biệt các phiên bản cần chọn
+## 1. Distinguishing the Versions to Choose
 
-Trong dự án service broker có một số trục phiên bản độc lập:
+In a service broker project, there are several independent version axes:
 
-| Thành phần | Vai trò | Cần kiểm tra |
+| Component | Role | What to Check |
 |---|---|---|
-| Java Development Kit (JDK) | Biên dịch và chạy ứng dụng broker | Phiên bản Java tối thiểu của Spring Boot và SCOSB; JDK được hỗ trợ trên máy phát triển, CI và môi trường chạy |
-| Spring Boot | Khởi tạo ứng dụng, cấu hình tự động, web server và quản lý dependency nền tảng | Phiên bản Java tối thiểu, Spring Framework đi kèm và ma trận tương thích của các thư viện |
-| Spring Cloud release train | Quản lý đồng bộ các dự án Spring Cloud bổ sung như Kubernetes, Config hoặc Gateway | Release train phải tương thích với phiên bản Spring Boot đang dùng |
-| Spring Cloud Open Service Broker | Cung cấp starter, controller, model và interface để triển khai OSB API | Phiên bản SCOSB phải được xây dựng cho dòng Spring Boot tương ứng và đáp ứng OSB API mà platform hỗ trợ |
-| Spring MVC hoặc Spring WebFlux | Cung cấp web stack để nhận request OSB API | Chọn một web stack phù hợp với cách xử lý I/O và các thư viện của broker |
+| Java Development Kit (JDK) | Compiles and runs the broker application | Minimum Java version required by Spring Boot and SCOSB; JDK supported on dev machines, CI, and the runtime environment |
+| Spring Boot | Initializes the application, auto-configuration, web server, and core dependency management | Minimum Java version, bundled Spring Framework, and library compatibility matrix |
+| Spring Cloud release train | Manages additional Spring Cloud projects together, such as Kubernetes, Config, or Gateway | The release train must be compatible with the Spring Boot version in use |
+| Spring Cloud Open Service Broker | Provides the starter, controllers, models, and interfaces to implement the OSB API | The SCOSB version must be built for the corresponding Spring Boot line and satisfy the OSB API supported by the platform |
+| Spring MVC or Spring WebFlux | Provides the web stack to receive OSB API requests | Choose a web stack that fits the broker's I/O model and libraries |
 
-Cần chú ý rằng **phiên bản Spring Cloud Open Service Broker không phải số phiên bản của Spring Cloud release train**. Ví dụ, SCOSB 5.2.1 là phiên bản riêng của dự án Open Service Broker. Spring Cloud 2025.1.x là release train quản lý các dự án Spring Cloud khác. Hai giá trị này có thể xuất hiện cùng trong một dự án nhưng phải được kiểm tra theo tài liệu tương thích riêng.
+Note that **the Spring Cloud Open Service Broker version is not the Spring Cloud release train version number**. For example, SCOSB 5.2.1 is the Open Service Broker project's own version. Spring Cloud 2025.1.x is the release train managing other Spring Cloud projects. These two values can appear together in the same project, but they must be verified against their respective compatibility documentation.
 
-Spring Cloud Open Service Broker cung cấp starter cho ứng dụng Spring Boot và hỗ trợ cả Spring MVC lẫn Spring WebFlux. Starter của dự án không tự kéo theo dependency của hai web stack này; ứng dụng cần khai báo một Spring Boot web starter tương ứng. [Tài liệu Spring Cloud Open Service Broker](https://docs.spring.io/spring-cloud-open-service-broker/docs/current/reference/).
+Spring Cloud Open Service Broker provides a starter for Spring Boot applications and supports both Spring MVC and Spring WebFlux. The project's starter does not pull in either web stack dependency automatically; the application must declare the corresponding Spring Boot web starter. [Spring Cloud Open Service Broker Documentation](https://docs.spring.io/spring-cloud-open-service-broker/docs/current/reference/).
 
-## 2. Chọn phiên bản Java
+## 2. Choosing a Java Version
 
-Java là nền tảng đầu tiên cần xác định vì JDK được dùng trong quá trình biên dịch, kiểm thử và chạy broker.
+Java is the first foundation to determine because the JDK is used during compilation, testing, and running the broker.
 
-### Xác định phiên bản Java tối thiểu
+### Determining the Minimum Java Version
 
-Đọc yêu cầu Java của phiên bản Spring Boot và SCOSB dự định sử dụng. Phiên bản Java của dự án phải đáp ứng yêu cầu cao hơn trong các thành phần đó. Ví dụ, tài liệu của Spring Cloud Open Service Broker 5.2.1 công bố yêu cầu Java 17 trở lên. Vì vậy, JDK 17 là mức tối thiểu cho cấu hình mẫu dùng SCOSB 5.2.1.
+Check the Java requirements of the Spring Boot and SCOSB versions you plan to use. Your project's Java version must meet the highest requirement among those components. For example, the Spring Cloud Open Service Broker 5.2.1 documentation states a requirement of Java 17 or higher. Therefore, JDK 17 is the minimum for a sample setup using SCOSB 5.2.1.
 
-Mức tối thiểu không nhất thiết là lựa chọn duy nhất. Khi triển khai thật, nên cân nhắc một bản JDK LTS còn được nhà cung cấp JDK và nền tảng vận hành hỗ trợ. Cần xác nhận phiên bản đó tương thích với Spring Boot, SCOSB, công cụ build, agent giám sát và image runtime. Nếu hạ tầng đang chuẩn hóa Java 17 thì có thể dùng Java 17 làm baseline; nếu tổ chức dùng một LTS mới hơn thì cần chạy bộ kiểm thử trên chính JDK đó trước khi phát hành.
+The minimum is not necessarily the only choice. For real deployments, consider a JDK LTS release still supported by your JDK vendor and operational platform. Confirm that the version is compatible with Spring Boot, SCOSB, build tools, monitoring agents, and runtime images. If your infrastructure standardizes on Java 17, you can use Java 17 as a baseline; if your organization uses a newer LTS, run the test suite on that exact JDK before releasing.
 
-### Đồng bộ JDK giữa các môi trường
+### Aligning the JDK Across Environments
 
-Một lỗi thường gặp là máy lập trình dùng JDK mới nhưng CI hoặc container production lại chạy JDK cũ. Khi đó mã nguồn có thể biên dịch thành công trên máy cá nhân nhưng thất bại khi build hoặc khởi động ở môi trường khác.
+A common mistake is using a newer JDK on developer machines while CI or production containers run an older JDK. In that case, source code may compile successfully locally but fail to build or start in other environments.
 
-Cần thống nhất các giá trị sau:
+Align the following values:
 
-- JDK được cài trên máy phát triển.
-- Java toolchain hoặc cấu hình compiler trong Maven/Gradle.
-- JDK được cài trên runner CI.
-- Java runtime trong container hoặc máy chủ triển khai.
-- Phiên bản Java được IDE sử dụng để import và chạy dự án.
+- The JDK installed on developer machines.
+- The Java toolchain or compiler configuration in Maven/Gradle.
+- The JDK installed on CI runners.
+- The Java runtime in deployment containers or servers.
+- The Java version used by the IDE to import and run the project.
 
-Kiểm tra nhanh bằng các lệnh sau:
+Verify quickly with the following commands:
 
 ~~~powershell
 java -version
@@ -55,74 +55,74 @@ javac -version
 .\gradlew.bat -version
 ~~~
 
-Khi làm việc trên Windows, dùng các file wrapper có đuôi .cmd hoặc .bat như ví dụ. Trên Linux và macOS có thể dùng ./mvnw và ./gradlew. Wrapper giúp nhóm phát triển thống nhất phiên bản Maven hoặc Gradle, nhưng không tự thay thế JDK: máy build vẫn phải có JDK phù hợp.
+When working on Windows, use the wrapper scripts with `.cmd` or `.bat` extensions as shown in the example. On Linux and macOS, you can use `./mvnw` and `./gradlew`. Wrappers help teams standardize Maven or Gradle versions, but they do not replace the JDK: the build machine must still have a suitable JDK installed.
 
-## 3. Chọn Spring Boot và Spring Cloud release train
+## 3. Choosing Spring Boot and the Spring Cloud Release Train
 
-Spring Boot và Spring Cloud có quan hệ tương thích theo release train. Khi dự án sử dụng các module Spring Cloud, cần chọn release train được công bố tương thích với dòng Spring Boot đang dùng.
+Spring Boot and Spring Cloud have a compatibility relationship organized by release train. When a project uses Spring Cloud modules, select a release train published as compatible with the Spring Boot line in use.
 
-Bảng dưới đây là một số mốc tương thích có liên quan đến các dòng Spring hiện đại. Đây là thông tin theo tài liệu Spring tại thời điểm biên soạn; cần kiểm tra lại trang dự án trước mỗi lần nâng cấp vì các bản service release có thể bổ sung hỗ trợ hoặc thay đổi trạng thái hỗ trợ.
+The table below shows key compatibility milestones for modern Spring lines. This reflects Spring documentation at the time of writing; check the project page before every upgrade because service releases can add support or change support status.
 
-| Spring Cloud release train | Dòng Spring Boot tương thích | Ghi chú |
+| Spring Cloud release train | Compatible Spring Boot line | Notes |
 |---|---|---|
-| 2026.0.x (Paddington) | 4.2.x | 2026.0.0 GA được xây dựng trên Spring Boot 4.2.0 |
-| 2025.1.x (Oakwood) | 4.0.x; 4.1.x từ 2025.1.2 | Phù hợp với Boot 4.1.x khi dùng bản train hỗ trợ tương ứng |
-| 2025.0.x (Northfields) | 3.5.x | Kiểm tra trạng thái hỗ trợ hiện tại trước khi chọn |
-| 2024.0.x (Moorgate) | 3.4.x | Kiểm tra trạng thái hỗ trợ hiện tại trước khi chọn |
-| 2023.0.x (Leyton) | 3.2.x và 3.3.x từ 2023.0.2 | Dòng cũ; cần xem chính sách hỗ trợ |
+| 2026.0.x (Paddington) | 4.2.x | 2026.0.0 GA is built on Spring Boot 4.2.0 |
+| 2025.1.x (Oakwood) | 4.0.x; 4.1.x from 2025.1.2 | Suitable for Boot 4.1.x when using a supporting train release |
+| 2025.0.x (Northfields) | 3.5.x | Check current support status before choosing |
+| 2024.0.x (Moorgate) | 3.4.x | Check current support status before choosing |
+| 2023.0.x (Leyton) | 3.2.x and 3.3.x from 2023.0.2 | Older line; review support policy |
 
-Tài liệu Spring Cloud đánh dấu một số release train cũ đã hết vòng đời hỗ trợ cộng đồng. Vì vậy, không nên lấy một bảng tương thích cũ rồi mặc định rằng mọi dòng trong bảng đều còn được cập nhật bảo mật. Cần kiểm tra cả hai thông tin: phiên bản có tương thích kỹ thuật hay không và phiên bản đó còn được hỗ trợ hay không.
+Spring Cloud documentation marks several older release trains as having reached end of community support. Therefore, do not take an old compatibility table and assume every line listed still receives security updates. Verify both facts: whether the version is technically compatible and whether it is still supported.
 
-Tại thời điểm biên soạn, Spring Cloud 2026.0.0 đã được phát hành GA và dựa trên Spring Boot 4.2.0. Dòng Spring Cloud 2025.1.x hỗ trợ Spring Boot 4.1.x từ bản 2025.1.2. Nếu dự án chỉ dùng Spring Cloud Open Service Broker và không dùng module Spring Cloud nào khác, không nhất thiết phải thêm Spring Cloud release train BOM chỉ để có starter OSB. Nếu có thêm Spring Cloud Kubernetes, Config hoặc module khác, hãy import BOM tương ứng để quản lý phiên bản các module đó đồng bộ.
+At the time of writing, Spring Cloud 2026.0.0 has been released as GA and is based on Spring Boot 4.2.0. The Spring Cloud 2025.1.x line supports Spring Boot 4.1.x starting from 2025.1.2. If the project only uses Spring Cloud Open Service Broker and no other Spring Cloud modules, it is not strictly necessary to import the Spring Cloud release train BOM just for the OSB starter. If you also use Spring Cloud Kubernetes, Config, or other modules, import the corresponding BOM to manage those module versions consistently.
 
-Nguồn đối chiếu: [Spring Cloud project và bảng tương thích release train](https://spring.io/projects/spring-cloud/), [thông báo Spring Cloud 2026.0.0 GA](https://spring.io/blog/2026/11/20/spring-cloud-2026-0-0-has-been-released/).
+References: [Spring Cloud project and release train compatibility table](https://spring.io/projects/spring-cloud/), [Spring Cloud 2026.0.0 GA announcement](https://spring.io/blog/2026/11/20/spring-cloud-2026-0-0-has-been-released/).
 
-## 4. Chọn phiên bản Spring Cloud Open Service Broker
+## 4. Choosing a Spring Cloud Open Service Broker Version
 
-SCOSB có vòng phát hành và ma trận tương thích riêng. Khi chọn phiên bản, cần xem phiên bản Spring Boot mà thư viện được build cùng, phiên bản Java tối thiểu, Spring Framework đi kèm và mức OSB API mà thư viện hỗ trợ.
+SCOSB has its own release cycle and compatibility matrix. When choosing a version, check which Spring Boot version the library was built against, the minimum Java version, the accompanying Spring Framework version, and the OSB API level supported.
 
-Tại ngày 27/11/2026, các mốc sau giúp minh họa cách lựa chọn:
+As of November 27, 2026, the following milestones illustrate how to choose:
 
-| Dòng SCOSB | Spring Boot được build cùng | Spring Framework | Java | OSB API | Trạng thái |
+| SCOSB Line | Built Against Spring Boot | Spring Framework | Java | OSB API | Status |
 |---|---|---|---|---|---|
 | 5.2.1 | 4.1.2 | 7.0.10 | 17+ | 2.17 | GA |
 | 5.3.x | 4.2.x | 7.1.x | 17+ | 2.17 | Prerelease |
 
-SCOSB 5.2.1 là lựa chọn ổn định cho dự án dùng Spring Boot 4.1.x. Dòng SCOSB 5.3.x được xây dựng cho Spring Boot 4.2 và Spring Framework 7.1, nhưng hiện là prerelease. Nếu mục tiêu là một broker production cần phiên bản GA, hãy ưu tiên dòng GA phù hợp với Spring Boot đã chọn. Chỉ sử dụng milestone, release candidate hoặc snapshot khi dự án chủ động chấp nhận rủi ro của phần mềm tiền phát hành và có kế hoạch kiểm thử, nâng cấp tương ứng.
+SCOSB 5.2.1 is the stable choice for projects using Spring Boot 4.1.x. The SCOSB 5.3.x line is built for Spring Boot 4.2 and Spring Framework 7.1, but is currently prerelease. If your goal is a production broker requiring GA releases, prefer a GA line matching your chosen Spring Boot version. Only use milestones, release candidates, or snapshots when your project deliberately accepts the risks of prerelease software and has corresponding testing and upgrade plans.
 
-Không suy ra rằng mọi bản SCOSB 5.x đều dùng được với mọi bản Spring Boot 4.x. Ví dụ, SCOSB 5.2.1 được xây dựng với Spring Boot 4.1.2; dòng 5.3.x mới là dòng dành cho Spring Boot 4.2. Khi chuyển từ Boot 4.1 sang 4.2, cần nâng SCOSB theo ma trận tương thích và chạy lại kiểm thử tích hợp.
+Do not assume every SCOSB 5.x version works with every Spring Boot 4.x version. For example, SCOSB 5.2.1 is built with Spring Boot 4.1.2; the 5.3.x line is the one targeting Spring Boot 4.2. When moving from Boot 4.1 to 4.2, upgrade SCOSB according to the compatibility matrix and rerun integration tests.
 
-Cũng cần kiểm tra OSB API mà nền tảng đích hỗ trợ. SCOSB 5.2.1 và dòng 5.3.x được công bố hỗ trợ OSB API 2.17. Nếu platform Cloud Foundry, Kubernetes integration hoặc marketplace nội bộ có yêu cầu phiên bản API cụ thể, cần xác nhận các header phiên bản và các trường request/response được hai phía hỗ trợ trước khi triển khai.
+Also check the OSB API version supported by the target platform. SCOSB 5.2.1 and the 5.3.x line are announced as supporting OSB API 2.17. If Cloud Foundry, a Kubernetes integration, or an internal marketplace requires a specific API version, confirm the version headers and request/response fields supported by both sides before deployment.
 
-Nguồn đối chiếu: [Spring Cloud Open Service Broker](https://spring.io/projects/spring-cloud-open-service-broker/), [ma trận và lịch sử phát hành SCOSB](https://github.com/spring-cloud/spring-cloud-open-service-broker/releases).
+References: [Spring Cloud Open Service Broker](https://spring.io/projects/spring-cloud-open-service-broker/), [SCOSB compatibility matrix and release history](https://github.com/spring-cloud/spring-cloud-open-service-broker/releases).
 
-## 5. Chọn một bộ phiên bản cụ thể
+## 5. Choosing a Concrete Version Set
 
-Với một service broker mới, nên bắt đầu bằng một bộ phiên bản rõ ràng, có trạng thái hỗ trợ và có thể tái tạo trên máy phát triển, CI và production.
+For a new service broker, start with a clear, supported version set that is reproducible across developer machines, CI, and production.
 
-### Cấu hình ổn định đề xuất
+### Recommended Stable Configuration
 
-Bộ phiên bản mẫu dưới đây sử dụng các bản GA đã được công bố tương thích:
+The sample version set below uses published compatible GA releases:
 
-| Thành phần | Phiên bản mẫu | Lý do |
+| Component | Sample Version | Rationale |
 |---|---|---|
-| JDK | 17 trở lên | Đáp ứng baseline Java của SCOSB 5.2.1 |
-| Spring Boot | 4.1.2 | Phiên bản nền mà SCOSB 5.2.1 được build cùng |
-| Spring Cloud release train | 2025.1.2 trở lên trong cùng dòng 2025.1.x, nếu dùng module Spring Cloud khác | Dòng này hỗ trợ Boot 4.1.x từ 2025.1.2 |
-| Spring Cloud Open Service Broker | 5.2.1 | Bản GA, hỗ trợ Boot 4.1.2 và OSB API 2.17 |
-| Spring Web stack | Spring MVC hoặc Spring WebFlux | Chọn một theo kiểu xử lý I/O của ứng dụng |
+| JDK | 17 or higher | Meets the Java baseline of SCOSB 5.2.1 |
+| Spring Boot | 4.1.2 | Base version that SCOSB 5.2.1 is built against |
+| Spring Cloud release train | 2025.1.2 or higher within the 2025.1.x line, if using other Spring Cloud modules | This line supports Boot 4.1.x starting from 2025.1.2 |
+| Spring Cloud Open Service Broker | 5.2.1 | GA release supporting Boot 4.1.2 and OSB API 2.17 |
+| Spring Web stack | Spring MVC or Spring WebFlux | Choose one based on the application's I/O model |
 
-Đây là cấu hình khởi đầu để học và xây dựng broker. Khi triển khai vào tổ chức cụ thể, cần thay phiên bản JDK theo chuẩn vận hành và xác nhận lại các bản vá mới nhất của dòng Spring Boot, Spring Cloud và SCOSB. Không nên cố giữ nguyên patch version lâu dài nếu đã có bản vá bảo mật hoặc sửa lỗi tương thích.
+This is a starter configuration for learning and building a broker. When deploying in a specific organization, adjust the JDK version to match operational standards and verify the latest patch releases for the Spring Boot, Spring Cloud, and SCOSB lines. Do not pin an old patch version long-term when security patches or compatibility fixes are available.
 
-### Cấu hình thử nghiệm với Spring Boot 4.2
+### Experimental Configuration with Spring Boot 4.2
 
-Nếu muốn thử Spring Boot 4.2.0 và Spring Cloud 2026.0.0, có thể nghiên cứu dòng SCOSB 5.3.x. Tuy nhiên, tại thời điểm biên soạn dòng 5.3.x vẫn là prerelease. Hãy dùng tổ hợp này cho nhánh thử nghiệm, chạy kiểm thử hồi quy và kiểm thử OSB API trên platform đích. Trước khi dùng production, chờ bản SCOSB GA tương thích hoặc có quyết định chấp nhận prerelease từ nhóm vận hành.
+If you want to try Spring Boot 4.2.0 and Spring Cloud 2026.0.0, you can evaluate the SCOSB 5.3.x line. However, at the time of writing, the 5.3.x line is still prerelease. Use this combination on an experimental branch, run regression tests, and test the OSB API against the target platform. Before using it in production, wait for a compatible SCOSB GA release or obtain formal prerelease sign-off from operations.
 
-## 6. Khai báo dependency bằng Maven
+## 6. Declaring Dependencies with Maven
 
-Maven có thể dùng Spring Boot parent để quản lý các dependency Spring Boot, đồng thời import Spring Cloud BOM nếu dự án dùng thêm các module thuộc Spring Cloud release train. Phiên bản SCOSB được khai báo rõ ràng bằng property riêng.
+Maven can use the Spring Boot parent to manage Spring Boot dependencies while importing the Spring Cloud BOM if the project uses additional modules from the Spring Cloud release train. The SCOSB version is declared explicitly via its own property.
 
-Ví dụ sau minh họa bộ ổn định ở trên:
+The following example illustrates the stable version set above:
 
 ~~~xml
 <project>
@@ -164,7 +164,7 @@ Ví dụ sau minh họa bộ ổn định ở trên:
             <version>${spring-cloud-open-service-broker.version}</version>
         </dependency>
 
-        <!-- Chọn Spring MVC cho ví dụ này. -->
+        <!-- Choose Spring MVC for this example. -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-web</artifactId>
@@ -173,9 +173,9 @@ Ví dụ sau minh họa bộ ổn định ở trên:
 </project>
 ~~~
 
-Nếu dự án chỉ cần SCOSB và không sử dụng các module Spring Cloud khác, có thể bỏ phần import Spring Cloud BOM. Việc khai báo phiên bản starter SCOSB vẫn cần được giữ rõ ràng theo tài liệu của dự án. Khi thêm Spring Cloud Kubernetes hoặc Config, hãy thêm dependency tương ứng và quản lý phiên bản qua BOM của release train đã chọn.
+If the project only needs SCOSB and uses no other Spring Cloud modules, you can omit importing the Spring Cloud BOM. The SCOSB starter version must still be declared explicitly according to the project documentation. When adding Spring Cloud Kubernetes or Config, add the corresponding dependency and manage its version through the chosen release train's BOM.
 
-Để dùng WebFlux, thay dependency Spring MVC bằng starter WebFlux:
+To use WebFlux, replace the Spring MVC dependency with the WebFlux starter:
 
 ~~~xml
 <dependency>
@@ -184,11 +184,11 @@ Nếu dự án chỉ cần SCOSB và không sử dụng các module Spring Cloud
 </dependency>
 ~~~
 
-Không thêm cả hai web starter một cách tùy tiện. Nếu cần cùng lúc MVC và WebFlux cho các endpoint khác nhau, phải hiểu rõ cách Spring Boot chọn application type và cách cấu hình server; với bài thực hành đầu tiên, nên chọn một stack.
+Do not add both web starters arbitrarily. If you need both MVC and WebFlux for different endpoints, you must understand how Spring Boot determines the application type and configures the server; for your first hands-on broker, pick one stack.
 
-## 7. Khai báo dependency bằng Gradle
+## 7. Declaring Dependencies with Gradle
 
-Với Gradle, cần khai báo phiên bản Spring Boot plugin, Java toolchain và Spring Cloud BOM. Phiên bản SCOSB vẫn được đặt tường minh:
+With Gradle, declare the Spring Boot plugin version, Java toolchain, and Spring Cloud BOM. The SCOSB version is still specified explicitly:
 
 ~~~groovy
 plugins {
@@ -222,30 +222,30 @@ dependencies {
 }
 ~~~
 
-Nếu chọn WebFlux, thay spring-boot-starter-web bằng spring-boot-starter-webflux. Dùng Java toolchain để Gradle có thể yêu cầu đúng phiên bản JDK cho tác vụ biên dịch, kể cả khi JDK mặc định trên máy phát triển khác phiên bản đó. Tuy vậy, CI và runtime vẫn phải được cấu hình tương thích.
+If you choose WebFlux, replace `spring-boot-starter-web` with `spring-boot-starter-webflux`. Use a Java toolchain so Gradle requests the exact JDK version for compilation tasks, even if the developer machine's default JDK differs. Even so, CI and the runtime must still be configured compatibly.
 
-Không khai báo thêm phiên bản Spring Framework, Reactor, Jackson hoặc các dependency nền tảng khác khi chúng đã được Spring Boot quản lý, trừ khi có lý do kỹ thuật và đã xác minh ma trận tương thích. Việc ghi đè dependency nền tảng tùy tiện có thể tạo ra lỗi ở runtime dù compile vẫn thành công.
+Do not explicitly declare versions of Spring Framework, Reactor, Jackson, or other foundational dependencies when they are already managed by Spring Boot, unless there is a clear technical reason and you have verified the compatibility matrix. Arbitrarily overriding core dependencies can cause runtime failures even when compilation succeeds.
 
-## 8. Chọn Spring MVC hay Spring WebFlux
+## 8. Choosing Spring MVC vs. Spring WebFlux
 
-Spring Cloud Open Service Broker hỗ trợ cả hai web stack. Lựa chọn này ảnh hưởng đến cách broker tích hợp với provider và xử lý I/O.
+Spring Cloud Open Service Broker supports both web stacks. This choice affects how the broker integrates with providers and handles I/O.
 
-| Tiêu chí | Spring MVC | Spring WebFlux |
+| Criterion | Spring MVC | Spring WebFlux |
 |---|---|---|
-| Mô hình xử lý | Servlet, thường dùng mô hình imperative | Reactive, hỗ trợ non-blocking I/O |
-| Phù hợp khi | Provider SDK hoặc thư viện tích hợp chủ yếu là blocking | Provider API và các tầng tích hợp hỗ trợ reactive/non-blocking |
-| Dependency | spring-boot-starter-web | spring-boot-starter-webflux |
-| Lưu ý | Có thể dùng reactive return type của SCOSB trên web stack blocking | Tránh gọi blocking I/O trực tiếp trên event-loop |
+| Processing model | Servlet, typically imperative | Reactive, supports non-blocking I/O |
+| Suitable when | Provider SDKs or integration libraries are mostly blocking | Provider APIs and integration layers support reactive/non-blocking |
+| Dependency | `spring-boot-starter-web` | `spring-boot-starter-webflux` |
+| Note | SCOSB's reactive return types can still be used on the blocking web stack | Avoid calling blocking I/O directly on the event loop |
 
-Với broker gọi SDK quản trị database hoặc cloud provider theo kiểu blocking, Spring MVC thường là lựa chọn dễ tiếp cận. Nếu các client provider đều hỗ trợ reactive và đội ngũ quen với Reactor, WebFlux có thể phù hợp. Không nên chọn WebFlux chỉ vì các interface SCOSB trả về Mono hoặc Flux; cần xem toàn bộ đường đi của I/O.
+For brokers calling database management SDKs or cloud providers in a blocking style, Spring MVC is usually the more approachable choice. If all provider clients support reactive APIs and the team is comfortable with Reactor, WebFlux can be a good fit. Do not pick WebFlux solely because SCOSB interfaces return `Mono` or `Flux`; examine the entire I/O path.
 
-Dù chọn stack nào, starter SCOSB cũng cần một Spring Boot web starter để kích hoạt auto-configuration. Thiếu dependency web có thể khiến ứng dụng khởi động nhưng các endpoint OSB không được cấu hình như mong đợi.
+Whichever stack you choose, the SCOSB starter requires a Spring Boot web starter to activate auto-configuration. Missing a web dependency can allow the application to start without configuring the OSB endpoints as expected.
 
-## 9. Xác minh phiên bản sau khi cấu hình
+## 9. Verifying Versions After Configuration
 
-Sau khi tạo project và khai báo dependency, cần xác minh cả phiên bản JDK thực tế lẫn dependency đã được build tool giải quyết.
+After creating the project and declaring dependencies, verify both the actual JDK version and the dependencies resolved by the build tool.
 
-### Kiểm tra Maven
+### Checking Maven
 
 ~~~powershell
 java -version
@@ -254,7 +254,7 @@ java -version
 .\mvnw.cmd verify
 ~~~
 
-### Kiểm tra Gradle
+### Checking Gradle
 
 ~~~powershell
 java -version
@@ -263,57 +263,56 @@ java -version
 .\gradlew.bat check
 ~~~
 
-Khi xem dependency tree, tập trung vào các nhóm sau:
+When inspecting the dependency tree, focus on these groups:
 
-- spring-boot và spring-framework phải nằm trong dòng do Spring Boot parent hoặc plugin quản lý.
-- spring-cloud-commons, spring-cloud-kubernetes và các module Spring Cloud khác phải nằm trong dòng release train đã chọn.
-- spring-cloud-starter-open-service-broker và các artifact SCOSB phải cùng một dòng phiên bản tương thích.
-- Chỉ có web stack dự kiến được kích hoạt, trừ khi dự án có cấu hình chủ đích cho cả hai.
-- Không có phiên bản SNAPSHOT, milestone hoặc release candidate ngoài chủ đích.
+- `spring-boot` and `spring-framework` must belong to the line managed by the Spring Boot parent or plugin.
+- `spring-cloud-commons`, `spring-cloud-kubernetes`, and other Spring Cloud modules must belong to the chosen release train.
+- `spring-cloud-starter-open-service-broker` and SCOSB artifacts must belong to the same compatible version line.
+- Only the intended web stack is active, unless the project intentionally configures both.
+- No unintended `SNAPSHOT`, milestone, or release candidate versions are present.
 
-Một lần build thành công chưa chứng minh broker tương thích với platform. Sau khi compile và test thành công, cần chạy contract test hoặc integration test với OSB API, kiểm tra catalog, provision, binding, polling và deprovision trên môi trường tương tự platform đích. Đồng thời xác minh các header phiên bản API mà platform gửi đến broker.
+A successful build alone does not prove the broker is compatible with the platform. After compiling and passing unit tests, run contract tests or integration tests against the OSB API to verify catalog, provision, binding, polling, and deprovision in an environment similar to the target platform. Also verify the API version headers sent by the platform to the broker.
 
-## 10. Quy trình chọn phiên bản khi bắt đầu hoặc nâng cấp
+## 10. Version Selection Workflow for New Projects or Upgrades
 
-Có thể áp dụng quy trình sau cho mỗi lần tạo dự án hoặc nâng cấp stack:
+You can follow this workflow whenever creating a project or upgrading the stack:
 
-1. **Xác định môi trường chạy.** Ghi nhận JDK mà Cloud Foundry, Kubernetes container hoặc máy chủ đích hỗ trợ; xác định chính sách LTS của tổ chức.
-2. **Chọn Java baseline.** Đối chiếu yêu cầu Java tối thiểu của Spring Boot và SCOSB, sau đó chọn JDK được hỗ trợ trên toàn bộ môi trường.
-3. **Chọn Spring Boot.** Ưu tiên bản GA còn được hỗ trợ và có bản vá phù hợp với chính sách vận hành.
-4. **Chọn Spring Cloud release train.** Nếu dùng các module Spring Cloud khác, tra bảng tương thích Boot và import đúng BOM. Nếu không dùng các module đó, không cần thêm BOM chỉ vì tên dự án có chữ Spring Cloud.
-5. **Chọn SCOSB.** Tra ma trận riêng của Spring Cloud Open Service Broker, xác minh Boot, Framework, Java và OSB API mà phiên bản đó hỗ trợ.
-6. **Chọn web stack.** Thêm Spring MVC hoặc WebFlux phù hợp với client provider và mô hình I/O.
-7. **Khóa dependency.** Dùng Maven parent/BOM hoặc Gradle dependency management; tránh để version trôi theo từ khóa latest hoặc snapshot.
-8. **Kiểm tra trên CI và platform đích.** Build bằng đúng JDK, chạy test, kiểm tra dependency tree và thực hiện contract/integration test với platform.
+1. **Identify the runtime environment.** Record the JDK supported by Cloud Foundry, Kubernetes containers, or target servers; determine the organization's LTS policy.
+2. **Choose the Java baseline.** Cross-check the minimum Java requirements of Spring Boot and SCOSB, then pick a JDK supported across all environments.
+3. **Choose Spring Boot.** Prefer a supported GA release with patches aligned with operational policy.
+4. **Choose the Spring Cloud release train.** If using other Spring Cloud modules, check the Boot compatibility table and import the right BOM. If not using those modules, do not add the BOM just because the project name includes "Spring Cloud".
+5. **Choose SCOSB.** Check Spring Cloud Open Service Broker's own matrix and verify the Boot, Framework, Java, and OSB API versions it supports.
+6. **Choose the web stack.** Add Spring MVC or WebFlux matching your provider clients and I/O model.
+7. **Lock dependencies.** Use Maven parent/BOM or Gradle dependency management; avoid floating versions via `latest` or `snapshot`.
+8. **Verify on CI and the target platform.** Build with the target JDK, run tests, inspect the dependency tree, and run contract/integration tests against the platform.
 
-Khi nâng cấp, nên thay đổi có kiểm soát. Ví dụ, nếu chuyển từ Spring Boot 4.1 lên 4.2, hãy kiểm tra lại Spring Cloud release train, SCOSB, Java runtime và các thư viện bên thứ ba trước khi đổi đồng loạt. Sau đó chạy kiểm thử hồi quy và xác minh các endpoint OSB API mà platform đang sử dụng.
+When upgrading, make controlled changes. For instance, if moving from Spring Boot 4.1 to 4.2, re-check the Spring Cloud release train, SCOSB, the Java runtime, and third-party libraries before switching everything at once. Then run regression tests and verify the OSB API endpoints used by the platform.
 
-## 11. Những lỗi chọn phiên bản thường gặp
+## 11. Common Version Selection Mistakes
 
-**Dùng phiên bản Spring Cloud mới nhất với mọi phiên bản Spring Boot.** Spring Cloud phát hành theo release train và mỗi train chỉ tương thích với những dòng Boot nhất định. Hãy tra ma trận thay vì suy luận từ số phiên bản.
+**Using the latest Spring Cloud version with any Spring Boot version.** Spring Cloud releases in release trains, and each train is compatible only with specific Boot lines. Always check the matrix instead of guessing from version numbers.
 
-**Cho rằng SCOSB có cùng số phiên bản với Spring Cloud release train.** SCOSB có phiên bản dự án riêng. Cần kiểm tra trang SCOSB và chọn starter theo ma trận tương thích của chính dự án này.
+**Assuming SCOSB shares the same version number as the Spring Cloud release train.** SCOSB has its own project versioning. Check the SCOSB page and select the starter according to its own compatibility matrix.
 
-**Dùng bản prerelease cho production mà không đánh giá rủi ro.** Milestone, release candidate và snapshot có thể thay đổi API hoặc dependency. Chỉ dùng khi có mục tiêu thử nghiệm, khóa phiên bản và kiểm thử đủ phạm vi.
+**Using prerelease versions in production without risk assessment.** Milestones, release candidates, and snapshots may change APIs or dependencies. Only use them for experimentation with pinned versions and adequate test coverage.
 
-**Chỉ đặt source compatibility mà không kiểm tra JDK chạy thật.** Cấu hình compiler không bảo đảm runtime container có cùng phiên bản Java. Phải kiểm tra cả CI và image triển khai.
+**Setting source compatibility without checking the actual runtime JDK.** Compiler settings do not guarantee the runtime container has the same Java version. You must verify both CI and deployment images.
 
-**Quên khai báo Spring MVC hoặc WebFlux.** SCOSB starter không kéo theo web stack. Cần khai báo một web starter phù hợp để auto-configuration hoạt động.
+**Forgetting to declare Spring MVC or WebFlux.** The SCOSB starter does not pull in a web stack. Declare an appropriate web starter so auto-configuration activates.
 
-**Ghi đè phiên bản dependency do Spring Boot quản lý.** Việc ép một phiên bản Spring Framework hoặc Reactor riêng có thể phá vỡ sự đồng bộ của dependency graph. Chỉ override khi có căn cứ, kiểm tra tương thích và có test chứng minh.
+**Overriding dependency versions managed by Spring Boot.** Forcing a separate Spring Framework or Reactor version can break dependency graph alignment. Override only with a clear justification, compatibility verification, and supporting tests.
 
-**Không kiểm tra phiên bản OSB API của platform.** Broker có thể khởi động bình thường nhưng platform gửi request hoặc mong đợi field mà phiên bản thư viện chưa hỗ trợ. Cần kiểm tra API version negotiation và contract test.
+**Failing to verify the platform's OSB API version.** The broker may start normally, yet the platform may send requests or expect fields unsupported by the library version. Check API version negotiation and contract tests.
 
-## Kết luận
+## Conclusion
 
-Chọn phiên bản cho Spring Cloud Service Broker là quá trình ghép nhiều ma trận tương thích. Hãy bắt đầu từ JDK mà môi trường hỗ trợ, chọn Spring Boot phù hợp, ghép Spring Cloud release train nếu có dùng các module liên quan, rồi chọn phiên bản Spring Cloud Open Service Broker theo ma trận riêng của dự án. Với bộ GA ổn định được minh họa ở đây, có thể bắt đầu bằng Java 17+, Spring Boot 4.1.2 và Spring Cloud Open Service Broker 5.2.1; nếu dùng thêm Spring Cloud modules, chọn release train 2025.1.x tương thích Boot 4.1.x từ 2025.1.2. Sau cùng, xác minh dependency tree và chạy contract test với platform đích trước khi phát hành.
+Choosing versions for Spring Cloud Service Broker is a process of aligning multiple compatibility matrices. Start with the JDK supported by your environment, choose an appropriate Spring Boot version, pair a Spring Cloud release train if using related modules, and then pick a Spring Cloud Open Service Broker version from the project's own matrix. With the stable GA set illustrated here, you can start with Java 17+, Spring Boot 4.1.2, and Spring Cloud Open Service Broker 5.2.1; if using additional Spring Cloud modules, choose the 2025.1.x release train compatible with Boot 4.1.x starting from 2025.1.2. Finally, verify the dependency tree and run contract tests against the target platform before releasing.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Cloud Open Service Broker — trang dự án và phiên bản hiện hành](https://spring.io/projects/spring-cloud-open-service-broker/)
+- [Spring Cloud Open Service Broker — project page and current versions](https://spring.io/projects/spring-cloud-open-service-broker/)
 - [Spring Cloud Open Service Broker — Reference Documentation 5.2.1](https://docs.spring.io/spring-cloud-open-service-broker/docs/current/reference/)
-- [Spring Cloud Open Service Broker — Releases và version compatibility](https://github.com/spring-cloud/spring-cloud-open-service-broker/releases)
-- [Spring Cloud — bảng tương thích Spring Boot và release train](https://spring.io/projects/spring-cloud/)
-- [Spring Cloud 2026.0.0 GA — phát hành dựa trên Spring Boot 4.2.0](https://spring.io/blog/2026/11/20/spring-cloud-2026-0-0-has-been-released/)
-- [Spring Boot 4.2.0 — thông báo phát hành](https://spring.io/blog/2026/11/19/spring-boot-4-2-0-available-now/)
-
+- [Spring Cloud Open Service Broker — Releases and version compatibility](https://github.com/spring-cloud/spring-cloud-open-service-broker/releases)
+- [Spring Cloud — Spring Boot and release train compatibility table](https://spring.io/projects/spring-cloud/)
+- [Spring Cloud 2026.0.0 GA — released on Spring Boot 4.2.0](https://spring.io/blog/2026/11/20/spring-cloud-2026-0-0-has-been-released/)
+- [Spring Boot 4.2.0 — release announcement](https://spring.io/blog/2026/11/19/spring-boot-4-2-0-available-now/)

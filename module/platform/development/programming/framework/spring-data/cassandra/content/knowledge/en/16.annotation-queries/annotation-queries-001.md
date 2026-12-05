@@ -1,38 +1,38 @@
-# Khai báo CQL tường minh trên phương thức repository
+# Declaring Explicit CQL on Repository Methods
 
-**Spring Data Cassandra** cho phép viết repository method bằng tên suy diễn, chẳng hạn `findByCustomerIdAndOrderMonth(...)`. Nhưng không phải truy vấn nghiệp vụ nào cũng được diễn tả rõ ràng bằng tên method: có truy vấn giới hạn khoảng thời gian, chọn danh sách cột cụ thể, sắp theo clustering order hoặc cần tối ưu CQL theo một access pattern đã được thiết kế.
+**Spring Data Cassandra** lets you write repository methods using derived method names, such as `findByCustomerIdAndOrderMonth(...)`. However, not every business query can be clearly expressed through a method name: some queries restrict a time range, select a specific list of columns, follow a clustering order, or need to optimize CQL for a designed access pattern.
 
-Annotation **`@Query`** của package `org.springframework.data.cassandra.repository` cho phép đặt **CQL tường minh ngay trên phương thức repository**, để Spring Data gắn tham số từ Java method và ánh xạ kết quả trả về. Đây là cơ chế khai báo truy vấn trực tiếp; **không phải JPQL/JPA Query**, không dùng entity name như tên bảng nếu CQL không có bảng đó, và không tự tạo index hay thay đổi quy tắc truy vấn của Apache Cassandra.
+The **`@Query`** annotation in the `org.springframework.data.cassandra.repository` package lets you place **explicit CQL directly on a repository method**, so Spring Data binds parameters from the Java method and maps the returned results. This is a direct query declaration mechanism; **it is not JPQL/JPA Query**, does not use an entity name as a table name if that table does not exist in CQL, and does not automatically create indexes or alter Apache Cassandra's query rules.
 
-Trong module **SPRING_DATA_CASSANDRA**, chủ đề này nối giữa entity mapping, repository, `CassandraTemplate`, bind parameters và thiết kế bảng theo truy vấn. Một `@Query` tốt phải giải quyết đồng thời hai vấn đề: **đúng Java/Spring Data API** và **đúng CQL/partition key trên hệ dữ liệu phân tán**.
+Within the **SPRING_DATA_CASSANDRA** module, this topic bridges entity mapping, repositories, `CassandraTemplate`, bind parameters, and query-driven table design. A good `@Query` must solve two concerns at once: **correct Java/Spring Data API usage** and **correct CQL/partition keys on a distributed data store**.
 
-> Các ví dụ dùng phong cách Spring Data Cassandra **4.5.x**, Apache Cassandra có hỗ trợ CQL chuẩn tương ứng và Java 17+. Nếu dự án dùng bản khác, cần kiểm tra API và dependency thực.
+> The examples follow Spring Data Cassandra **4.5.x**, an Apache Cassandra version supporting the corresponding standard CQL, and Java 17+. If your project uses different versions, verify the actual APIs and dependencies.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Chọn đúng `@Query` của **Spring Data Cassandra**, phân biệt với `@Query` của JPA.
-2. Viết CQL `SELECT` tường minh trên repository method và bind tham số bằng `?0`, `?1`.
-3. Thiết kế phương thức trả `List<T>`, `Optional<T>` hoặc `Slice<T>` phù hợp số lượng kết quả.
-4. Viết truy vấn đọc trong một **partition** và lọc theo **clustering columns**, không lạm dụng `ALLOW FILTERING`.
-5. Phân biệt query khai báo tường minh, derived query, `CassandraTemplate` và `CqlSession`.
-6. Hiểu cách dùng `@Consistency`, `QueryOptions`, `@Query(idempotent = ...)` khi phù hợp.
-7. Kiểm tra câu CQL qua cqlsh và integration test, xử lý lỗi tên cột, marker, mapping và performance.
-8. Giải thích vì sao `@Query` không thay thế partition-aware data modeling, consistency hay paging.
+1. Choose the right **`@Query`** from **Spring Data Cassandra** and distinguish it from JPA's `@Query`.
+2. Write explicit CQL `SELECT` statements on repository methods and bind parameters with `?0`, `?1`.
+3. Design methods returning `List<T>`, `Optional<T>`, or `Slice<T>` according to the expected result cardinality.
+4. Write queries that read within a single **partition** and filter on **clustering columns**, without misusing `ALLOW FILTERING`.
+5. Distinguish between explicit queries, derived queries, `CassandraTemplate`, and `CqlSession`.
+6. Understand how to use `@Consistency`, `QueryOptions`, and `@Query(idempotent = ...)` when appropriate.
+7. Verify CQL queries via `cqlsh` and integration tests, handling column name, marker, mapping, and performance issues.
+8. Explain why `@Query` does not replace partition-aware data modeling, consistency, or paging.
 
-## 2. Bối cảnh: ứng dụng cần đọc đơn hàng theo khách và tháng
+## 2. Context: An Application Reading Orders by Customer and Month
 
-Giả sử một ứng dụng bán hàng cần hai API:
+Suppose an e-commerce application needs two APIs:
 
-- **Danh sách:** lấy tối đa 20 đơn gần nhất của một khách trong một tháng.
-- **Khoảng thời gian:** lấy đơn của cùng khách/tháng trong khoảng thời gian xác định.
+- **List:** fetch up to the 20 most recent orders for a customer in a given month.
+- **Time range:** fetch orders for the same customer/month within a specific time interval.
 
-Cả hai truy vấn đều biết `customer_id` và `order_month`. Vì Cassandra định tuyến dữ liệu theo partition key, chúng ta chủ động chọn composite partition key `(customer_id, order_month)` và clustering columns `created_at`, `order_id`.
+Both queries know `customer_id` and `order_month`. Because Cassandra routes data by partition key, we intentionally choose a composite partition key `(customer_id, order_month)` and clustering columns `created_at`, `order_id`.
 
-### 2.1. Schema CQL
+### 2.1. CQL Schema
 
-Chạy trong `cqlsh` của **môi trường thực hành riêng**:
+Run this in `cqlsh` in your **dedicated practice environment**:
 
 ```sql
 CREATE KEYSPACE IF NOT EXISTS sdc_query_lab
@@ -56,26 +56,26 @@ CREATE TABLE IF NOT EXISTS sdc_query_lab.orders_by_customer_month (
 ) WITH CLUSTERING ORDER BY (created_at DESC, order_id ASC);
 ```
 
-`SimpleStrategy` với RF=1 chỉ dành cho lab một node; production nhiều datacenter thường cần `NetworkTopologyStrategy` cùng chiến lược replication/consistency được đánh giá riêng.
+`SimpleStrategy` with RF=1 is only for a single-node lab; multi-datacenter production clusters typically require `NetworkTopologyStrategy` along with a separately evaluated replication/consistency strategy.
 
-Đọc cấu trúc bảng:
+Inspect the table structure:
 
 ```sql
 DESCRIBE TABLE sdc_query_lab.orders_by_customer_month;
 ```
 
-| Cột | Kiểu CQL | Vai trò |
+| Column | CQL Type | Role |
 |---|---|---|
-| `customer_id` | `uuid` | Partition key, phần 1 |
-| `order_month` | `text` | Partition key, phần 2 |
-| `created_at` | `timestamp` | Clustering column thứ nhất, giảm dần |
-| `order_id` | `uuid` | Clustering column thứ hai, tăng dần |
+| `customer_id` | `uuid` | Partition key, part 1 |
+| `order_month` | `text` | Partition key, part 2 |
+| `created_at` | `timestamp` | First clustering column, descending |
+| `order_id` | `uuid` | Second clustering column, ascending |
 | `status` | `text` | Regular column |
 | `total` | `decimal` | Regular column |
 
-**Primary key đầy đủ** là `((customer_id, order_month), created_at, order_id)`. Một khách có đơn ở nhiều tháng thuộc nhiều partition. Hai đơn cùng `created_at` vẫn phân biệt được nếu `order_id` khác nhau.
+The **full primary key** is `((customer_id, order_month), created_at, order_id)`. A customer's orders across multiple months belong to different partitions. Two orders with the same `created_at` are still distinct as long as `order_id` differs.
 
-### 2.2. Dữ liệu thử để xác nhận truy vấn
+### 2.2. Sample Data to Verify Queries
 
 ```sql
 INSERT INTO sdc_query_lab.orders_by_customer_month
@@ -134,9 +134,9 @@ VALUES (
 );
 ```
 
-Khi dùng đúng `customer_id = 1111...` và `order_month = '2026-11'`, dự kiến đọc được **3 row**, theo `created_at` từ mới đến cũ. Lệnh `INSERT` ở Cassandra mang ý nghĩa upsert; chạy lại cùng primary key không tạo bản sao row thứ hai.
+When querying with `customer_id = 1111...` and `order_month = '2026-11'`, you expect to read **3 rows**, ordered by `created_at` from newest to oldest. An `INSERT` in Cassandra behaves as an upsert; re-running with the same primary key does not create a duplicate row.
 
-### 2.3. Thử query gốc trước khi viết Java
+### 2.3. Test the Raw Query Before Writing Java
 
 ```sql
 SELECT customer_id, order_month, created_at, order_id, status, total
@@ -146,9 +146,9 @@ WHERE customer_id = 11111111-1111-1111-1111-111111111111
 LIMIT 20;
 ```
 
-Trong một partition, kết quả theo clustering order đã khai báo (mới đến cũ). Không cần sắp xếp toàn bộ dữ liệu trong Java rồi mới `limit(20)`.
+Within a partition, results follow the declared clustering order (newest to oldest). There is no need to sort the entire dataset in Java before applying `limit(20)`.
 
-Ví dụ chỉ lấy các đơn từ ngày 20/11:
+Example fetching only orders from November 20 onward:
 
 ```sql
 SELECT customer_id, order_month, created_at, order_id, status, total
@@ -160,11 +160,11 @@ WHERE customer_id = 11111111-1111-1111-1111-111111111111
 LIMIT 50;
 ```
 
-Kỳ vọng: 2 row ngày 24 và 25/11. Câu này hợp lý vì `created_at` là clustering column đầu tiên và hai thành phần partition key đã được xác định.
+Expected result: 2 rows from November 24 and November 25. This query is valid because `created_at` is the first clustering column and both partition key components are specified.
 
-## 3. Ánh xạ entity khớp với schema
+## 3. Mapping the Entity to Match the Schema
 
-`@Query` trả row CQL; Spring Data cần metadata để chuyển row thành entity. Vì primary key có nhiều thành phần, ta dùng `@PrimaryKeyClass` và `@PrimaryKeyColumn`.
+`@Query` returns CQL rows; Spring Data needs metadata to convert each row into an entity. Because the primary key has multiple components, we use `@PrimaryKeyClass` and `@PrimaryKeyColumn`.
 
 ### 3.1. OrderKey.java
 
@@ -254,7 +254,7 @@ public class OrderKey implements Serializable {
 }
 ```
 
-Việc dùng cả `ordinal` và `type` xác định thành phần khóa, thứ tự và vai trò trong primary key. Kiểu `Instant` ánh xạ sang CQL `timestamp`; `UUID` sang `uuid`.
+Using both `ordinal` and `type` defines each key component, its position, and its role in the primary key. `Instant` maps to CQL `timestamp`; `UUID` maps to `uuid`.
 
 ### 3.2. OrderByCustomerMonth.java
 
@@ -290,7 +290,7 @@ public class OrderByCustomerMonth {
 }
 ```
 
-Ví dụ giả định `CqlSession` dùng keyspace mặc định `sdc_query_lab`. Khi dùng Spring Boot 3.x với cấu hình tương ứng:
+The examples assume `CqlSession` uses `sdc_query_lab` as the default keyspace. When using Spring Boot 3.x with corresponding configuration:
 
 ```yaml
 spring:
@@ -301,13 +301,13 @@ spring:
     keyspace-name: sdc_query_lab
 ```
 
-`datacenter1` chỉ là ví dụ của cluster lab. Cần xem tên datacenter thực tế bằng `SELECT data_center FROM system.local;` rồi thay cho phù hợp.
+`datacenter1` is only an example for a lab cluster. Check the actual datacenter name using `SELECT data_center FROM system.local;` and update accordingly.
 
-**Phạm vi mapping:** `@PrimaryKey` trong Java không tự biến một truy vấn không có `WHERE` thành partition-aware query. Spring Data chỉ ánh xạ cấu trúc kết quả và hỗ trợ tạo statement; thiết kế truy cập vẫn do CQL quyết định.
+**Scope of mapping:** `@PrimaryKey` in Java does not automatically turn a query without a `WHERE` clause into a partition-aware query. Spring Data only maps the result structure and assists in building statements; access patterns are still governed by CQL.
 
-## 4. Viết phương thức @Query đầu tiên
+## 4. Writing Your First @Query Method
 
-Tạo repository interface:
+Create the repository interface:
 
 ```java
 import java.util.List;
@@ -333,19 +333,19 @@ public interface OrderRepository
 }
 ```
 
-Giải thích từng thành phần:
+Explanation of each part:
 
-- `@Query` là `org.springframework.data.cassandra.repository.Query`.
-- Nội dung annotation là **CQL3 hợp lệ**, không phải JPQL/HQL; `FROM orders_by_customer_month` là tên bảng thực.
-- `?0` tham chiếu **tham số thứ nhất của repository method** (`customerId`), đếm từ **0**.
-- `?1` tham chiếu tham số thứ hai (`orderMonth`).
-- `List<OrderByCustomerMonth>` yêu cầu chuyển các row trả về thành entity thông qua mapping của Spring Data.
-- `LIMIT 20` đặt giới hạn theo yêu cầu màn hình, không tự tạo thứ tự toàn cục giữa các partition.
-- Câu query xác định **đủ composite partition key** nên chỉ đọc một partition logic; đây là lý do chính để nó phù hợp hệ Cassandra.
+- `@Query` is `org.springframework.data.cassandra.repository.Query`.
+- The annotation value is **valid CQL3**, not JPQL/HQL; `FROM orders_by_customer_month` is the actual table name.
+- `?0` references the **first parameter of the repository method** (`customerId`), indexed from **0**.
+- `?1` references the second parameter (`orderMonth`).
+- `List<OrderByCustomerMonth>` instructs Spring Data to convert the returned rows into entities via its mapping metadata.
+- `LIMIT 20` caps the result count according to the UI requirement; it does not establish a global ordering across partitions.
+- The query specifies the **complete composite partition key**, so it reads only one logical partition; this is the main reason it fits Cassandra well.
 
-**Quan trọng:** Java text block `""" ... """` được hỗ trợ từ Java 15 và là hằng chuỗi hợp lệ dùng làm annotation value. Nếu dự án dùng Java cũ, viết chuỗi trên một dòng hoặc ghép các **hằng** chuỗi lúc compile; không ghép giá trị từ request vào annotation.
+**Important:** Java text blocks `""" ... """` are supported since Java 15 and are valid constant strings for annotation values. If your project uses an older Java version, write the string on one line or concatenate compile-time string **constants**; never concatenate request values into the annotation.
 
-### 4.1. Gọi repository trong service
+### 4.1. Calling the Repository from a Service
 
 ```java
 import java.util.List;
@@ -370,38 +370,38 @@ public class OrderHistoryService {
 }
 ```
 
-Ở đây, Spring Data tạo phần triển khai repository, xử lý bind parameters, chạy CQL và ánh xạ row. Không cần tự viết implementation class chỉ để thực hiện câu `SELECT` này.
+Here, Spring Data generates the repository implementation, handles parameter binding, executes the CQL, and maps the rows. You do not need to write a custom implementation class just to run this `SELECT` statement.
 
-### 4.2. @Query khác method name derivation ở đâu?
+### 4.2. How Does @Query Differ from Method Name Derivation?
 
-Cùng nghiệp vụ có thể được diễn đạt bằng method name dạng:
+The same requirement can be expressed with a derived method name such as:
 
 ```java
 List<OrderByCustomerMonth>
     findByKeyCustomerIdAndKeyOrderMonth(UUID customerId, String orderMonth);
 ```
 
-Tuy nhiên, với composite key lồng trong `OrderKey`, tên method có thể dài và không nói rõ `LIMIT` hoặc danh sách cột. Dùng `@Query` khi muốn **xem ngay chính xác CQL** mà ứng dụng gửi.
+However, with a composite key nested inside `OrderKey`, the method name can become long and does not clearly show `LIMIT` or the selected column list. Use `@Query` when you want to **see the exact CQL** the application sends.
 
-Bảng so sánh:
+Comparison table:
 
-| Khía cạnh | Method suy diễn | `@Query` CQL tường minh |
+| Aspect | Derived Method | Explicit CQL `@Query` |
 |---|---|---|
-| Truy vấn đơn giản theo entity property | Ngắn gọn | Có thể dài hơn cần thiết |
-| Xác định danh sách cột trả về | Phụ thuộc mapping/projection | Viết trực tiếp trong `SELECT` |
-| Nhiều điều kiện clustering | Method có thể dài | CQL dễ đọc và kiểm tra |
-| Cú pháp CQL/index/ANN đặc thù | Có thể không diễn đạt được | Chủ động, nhưng phụ thuộc khả năng repository và server |
-| Hiệu năng | Phụ thuộc CQL tạo ra | Cũng phụ thuộc CQL được viết, không tự tốt hơn |
-| Refactor schema | Có thể dựa vào property name | Phải rà soát chuỗi CQL cứng |
-| Ràng buộc partition key | Vẫn bắt buộc | Vẫn bắt buộc |
+| Simple query by entity property | Concise | Can be more verbose than necessary |
+| Specifying returned columns | Depends on mapping/projection | Written directly in `SELECT` |
+| Multiple clustering conditions | Method name can grow long | CQL is easy to read and inspect |
+| Specific CQL/index/ANN syntax | May not be expressible | Explicit control, subject to repository and server support |
+| Performance | Depends on generated CQL | Also depends on the written CQL, not automatically faster |
+| Schema refactoring | Can rely on property names | Must audit hardcoded CQL strings |
+| Partition key constraint | Still required | Still required |
 
-Đừng viết `@Query` chỉ vì “raw query luôn nhanh hơn”. Đầu tiên hãy đánh giá **access pattern** và câu CQL thực.
+Do not write `@Query` solely under the assumption that "raw queries are always faster." First evaluate the **access pattern** and the actual CQL statement.
 
-## 5. Bind tham số: ?0, ?1 khác ? của Java driver
+## 5. Parameter Binding: ?0, ?1 vs. Java Driver's ?
 
-### 5.1. Phép gắn tham số theo chỉ số
+### 5.1. Positional Parameter Binding
 
-Trong `@Query` của Spring Data Cassandra, các placeholder có dạng **`?0`, `?1`, `?2`...**:
+In Spring Data Cassandra `@Query`, placeholders use the form **`?0`, `?1`, `?2`...**:
 
 ```java
 @Query("""
@@ -421,57 +421,57 @@ List<OrderByCustomerMonth> findWithinTimeRange(
 );
 ```
 
-Cần import `java.time.Instant` và `java.util.UUID`/`List` như ví dụ trước. Các chỉ số ánh xạ như sau:
+You need to import `java.time.Instant` and `java.util.UUID`/`List` as in the earlier example. The indices map as follows:
 
-| Marker Spring Data | Tham số Java | Kiểu dữ liệu CQL |
+| Spring Data Marker | Java Parameter | CQL Data Type |
 |---|---|---|
 | `?0` | `customerId` | `uuid` |
 | `?1` | `orderMonth` | `text` |
 | `?2` | `fromInclusive` | `timestamp` |
 | `?3` | `toExclusive` | `timestamp` |
 
-**Thứ tự quan trọng:** Nếu đổi vị trí hai tham số `Instant` cùng kiểu mà không đổi marker, câu CQL vẫn có thể hợp lệ về type nhưng trả kết quả sai. Viết integration test với hai biên thời gian khác nhau để phát hiện.
+**Order matters:** If you swap two `Instant` parameters of the same type without updating the markers, the CQL remains type-valid but returns wrong results. Write an integration test with distinct boundary timestamps to catch this.
 
-### 5.2. Phân biệt ba loại marker quen thuộc
+### 5.2. Distinguishing Three Familiar Marker Types
 
-| Bối cảnh | Ví dụ | Ai xử lý? |
+| Context | Example | Handled By |
 |---|---|---|
-| Repository `@Query` | `?0`, `?1` | Spring Data ánh xạ vào method arguments |
-| Java driver prepared statement | `?` hoặc `:customer_id` | Java driver bind giá trị vào CQL statement |
-| CQL với literal trong cqlsh | `customer_id = 1111...` | Cassandra parser đọc literal đã viết |
+| Repository `@Query` | `?0`, `?1` | Spring Data maps to method arguments |
+| Java driver prepared statement | `?` or `:customer_id` | Java driver binds values into the CQL statement |
+| CQL with literals in `cqlsh` | `customer_id = 1111...` | Cassandra parser reads the written literal |
 
-Không sao chép nguyên `?0` vào `cqlsh` và mong Cassandra hiểu đó là UUID. `?0` là **cú pháp tầng Spring Data**, không phải literal CQL cho cqlsh.
+Do not copy `?0` directly into `cqlsh` expecting Cassandra to treat it as a UUID. `?0` is **Spring Data-layer syntax**, not a CQL literal for `cqlsh`.
 
-### 5.3. Bind parameter giúp tránh ghép chuỗi nguy hiểm
+### 5.3. Parameter Binding Prevents Dangerous String Concatenation
 
-Không dùng code kiểu:
+Do not write code like:
 
 ```java
-// KHÔNG NÊN: dữ liệu từ user làm thay đổi trực tiếp câu CQL.
+// DO NOT DO THIS: user-supplied data directly alters the CQL query.
 String unsafe = "SELECT * FROM orders_by_customer_month " +
     "WHERE customer_id = " + customerId +
     " AND order_month = '" + orderMonth + "'";
 ```
 
-Với `@Query("... WHERE customer_id = ?0 AND order_month = ?1")`, giá trị được bind, không cần escape dấu nháy thủ công và không bị diễn giải thành tên cột hoặc cú pháp CQL.
+With `@Query("... WHERE customer_id = ?0 AND order_month = ?1")`, values are bound safely without manual quote escaping and cannot be interpreted as column names or CQL syntax.
 
-Bind marker **không thay thế được identifier**. Ví dụ này không hợp lệ:
+Bind markers **cannot replace identifiers**. The following example is invalid:
 
 ```sql
 SELECT * FROM ? WHERE customer_id = ?;
 ```
 
-Nếu phải chọn bảng hoặc mẫu truy vấn khác theo nghiệp vụ, hãy dùng **allowlist query shape** được định nghĩa sẵn, không cho client gửi tên bảng/cột hoặc raw CQL tùy ý.
+If you need to select different tables or query shapes dynamically by business logic, use a predefined **query-shape allowlist**—never let clients pass arbitrary table/column names or raw CQL.
 
-### 5.4. Named arguments thì sao?
+### 5.4. What About Named Arguments?
 
-Java driver hỗ trợ bind marker tên (`:name`), còn Spring Data repository `@Query` được JavaDoc Cassandra 4.5 ghi nhận rõ với **`?0`, `?1`...**. Các cơ chế parameter naming và `@Param` có thể khác theo module/phiên bản và không nên bê nguyên ví dụ của Spring Data JPA sang Cassandra mà chưa xác minh.
+The Java driver supports named bind markers (`:name`), whereas Spring Data repository `@Query` is explicitly documented in Cassandra 4.5 JavaDoc with **`?0`, `?1`...**. Parameter naming mechanisms and `@Param` can differ across Spring Data modules/versions and should not be copied verbatim from Spring Data JPA examples without verification.
 
-**Thực hành an toàn trong phạm vi bài này:** dùng các placeholder `?0`, `?1` có hỗ trợ rõ ràng và kiểm tra index sau mỗi lần refactor chữ ký method.
+**Safe practice within this lesson's scope:** use the explicitly supported `?0`, `?1` placeholders and verify indices whenever you refactor a method signature.
 
-## 6. Query có điều kiện theo clustering column
+## 6. Querying with Clustering Column Conditions
 
-Truy vấn theo khoảng thời gian thường gặp ở lịch sử đơn, nhật ký hoặc dữ liệu IoT. Do `created_at` là clustering column đầu tiên, có thể thêm điều kiện:
+Time-range queries are common for order histories, logs, or IoT data. Since `created_at` is the first clustering column, you can add range conditions:
 
 ```java
 @Query("""
@@ -491,15 +491,15 @@ List<OrderByCustomerMonth> inInterval(
 );
 ```
 
-Những quy tắc cần nhớ:
+Key rules to remember:
 
-1. Có đủ **partition key** để Cassandra định tuyến đọc.
-2. Clustering restriction phải tuân thủ thứ tự và cú pháp được Cassandra hỗ trợ.
-3. `LIMIT 50` giới hạn số row trả về, không đặt một giới hạn tổng chi phí cố định trong mọi tình huống.
-4. `created_at` nên dùng `Instant` trong Java để tránh nhập nhằng múi giờ; `order_month` phải được tính nhất quán theo quy tắc bucket của ứng dụng.
-5. Nếu query cần nhiều tháng, dùng nhiều partition/bucket và ghép kết quả có kiểm soát; không tự suy ra một `ORDER BY` toàn cluster.
+1. Provide the complete **partition key** so Cassandra can route the read.
+2. Clustering restrictions must follow the order and syntax supported by Cassandra.
+3. `LIMIT 50` caps the number of returned rows; it does not impose a fixed bound on total read cost in every scenario.
+4. `created_at` should use `Instant` in Java to avoid time-zone ambiguity; `order_month` must be computed consistently according to the application's bucketing rules.
+5. If a query spans multiple months, read multiple partitions/buckets and merge results in a controlled manner; do not assume a cluster-wide `ORDER BY`.
 
-**Validation tại service:**
+**Validation at the service layer:**
 
 ```java
 public List<OrderByCustomerMonth> loadInterval(
@@ -507,22 +507,22 @@ public List<OrderByCustomerMonth> loadInterval(
 ) {
     if (customerId == null || month == null ||
         start == null || endExclusive == null) {
-        throw new IllegalArgumentException("Thiếu tham số truy vấn");
+        throw new IllegalArgumentException("Missing query parameters");
     }
     if (!start.isBefore(endExclusive)) {
-        throw new IllegalArgumentException("Khoảng thời gian không hợp lệ");
+        throw new IllegalArgumentException("Invalid time range");
     }
     return repository.inInterval(customerId, month, start, endExclusive);
 }
 ```
 
-Chú ý: đây là fragment method đặt trong service có `repository` đã inject như mục 4.1; ví dụ tập trung vào validation, không thay thế class service hoàn chỉnh.
+Note: this is a method fragment placed in a service with `repository` injected as in section 4.1; the example focuses on validation rather than repeating a full service class.
 
-## 7. Chọn kiểu trả về: List, Optional và Slice
+## 7. Choosing a Return Type: List, Optional, and Slice
 
-Kiểu trả về giúp Spring Data hiểu cách xử lý kết quả, nhưng **không sửa CQL sai mô hình**.
+The return type tells Spring Data how to process results, but **it cannot fix a query that violates the data model**.
 
-### 7.1. List<T> cho một tập row có giới hạn rõ ràng
+### 7.1. List<T> for a Clearly Bounded Set of Rows
 
 ```java
 @Query("""
@@ -534,11 +534,11 @@ Kiểu trả về giúp Spring Data hiểu cách xử lý kết quả, nhưng **
 List<OrderByCustomerMonth> recent(UUID customerId, String month);
 ```
 
-Phù hợp khi màn hình chỉ cần danh sách nhỏ. Nếu không có giới hạn và partition cực lớn, `List` có thể khiến ứng dụng materialize nhiều entity vào heap, kể cả driver đã fetch kết quả theo nhiều trang.
+Suitable when the screen only needs a small list. Without a limit on a very large partition, `List` can cause the application to materialize many entities onto the heap, even though the driver fetches results in pages.
 
-### 7.2. Optional<T> cho query chắc chắn tối đa một row
+### 7.2. Optional<T> for Queries Guaranteed to Return at Most One Row
 
-Với bảng chi tiết theo ID:
+For a detail table keyed by ID:
 
 ```sql
 CREATE TABLE IF NOT EXISTS sdc_query_lab.orders_by_id (
@@ -549,7 +549,7 @@ CREATE TABLE IF NOT EXISTS sdc_query_lab.orders_by_id (
 );
 ```
 
-Entity cho bảng `orders_by_id` sẽ có `@PrimaryKey("order_id")` và các trường còn lại như `@Column` tương ứng. Nếu entity đặt tên `OrderById`, repository có thể khai báo:
+The entity for `orders_by_id` will have `@PrimaryKey("order_id")` and `@Column` fields for the remaining columns. If the entity is named `OrderById`, its repository can declare:
 
 ```java
 @Query("""
@@ -560,17 +560,17 @@ Entity cho bảng `orders_by_id` sẽ có `@PrimaryKey("order_id")` và các tr�
 Optional<OrderById> lookup(UUID orderId);
 ```
 
-Đây là ví dụ về **phương thức trong repository riêng của entity `OrderById`**, không đặt vào `OrderRepository` của bảng `orders_by_customer_month`. `Optional.empty()` biểu thị không tìm thấy row phù hợp.
+This is an example of a **method in a separate repository for the `OrderById` entity**, not placed in `OrderRepository` for `orders_by_customer_month`. `Optional.empty()` represents no matching row found.
 
-Nếu query có thể trả nhiều row mà lại khai báo `Optional<T>`, nó không phải lời hứa “lấy row đầu” một cách an toàn. Framework có thể báo lỗi không duy nhất; hãy sửa CQL/giới hạn và bảo đảm key phù hợp, thay vì tùy tiện thu nhỏ return type.
+If a query can return multiple rows, declaring `Optional<T>` is not a safe guarantee of "take the first row." The framework may throw a non-unique result error; fix the CQL/bounds and ensure an appropriate key rather than arbitrarily narrowing the return type.
 
-Với tra cứu trực tiếp theo `PRIMARY KEY`, `repository.findById(orderId)` thường đơn giản hơn và không cần `@Query`.
+For direct lookups by `PRIMARY KEY`, `repository.findById(orderId)` is usually simpler and requires no `@Query`.
 
-### 7.3. Slice<T> và CassandraPageRequest khi cần paging
+### 7.3. Slice<T> and CassandraPageRequest When Paging Is Needed
 
-Spring Data Cassandra cho phép repository query method nhận `Pageable` và trả `Slice<T>`. Cassandra dùng **paging state** để tiếp tục theo chiều tiến, không cung cấp offset ngẫu nhiên như SQL quan hệ.
+Spring Data Cassandra allows repository query methods to accept a `Pageable` and return a `Slice<T>`. Cassandra uses a **paging state** to move forward rather than providing random offsets like relational SQL.
 
-Ví dụ trong `OrderRepository`:
+Example in `OrderRepository`:
 
 ```java
 import org.springframework.data.domain.Pageable;
@@ -586,9 +586,9 @@ Slice<OrderByCustomerMonth> pageInMonth(
 );
 ```
 
-Phần import phía trên minh họa kiểu trả về; hãy đặt chúng tại đầu file repository Java thực tế.
+The imports above illustrate the return type; place them at the top of the actual Java repository file.
 
-Gọi từ service:
+Calling from a service:
 
 ```java
 import org.springframework.data.cassandra.core.query.CassandraPageRequest;
@@ -604,17 +604,17 @@ if (first.hasNext()) {
 }
 ```
 
-- `Slice` cung cấp thông tin trang hiện tại và khả năng có trang kế, **không cần tổng số row để biết “total pages”**.
-- `CassandraPageRequest` mang paging state cần thiết để đi tiếp.
-- `PageRequest.of(100, 20)` không tương đương “nhảy thẳng đến trang 101” trên Cassandra.
-- Không thay đổi `customerId` hoặc `month` trong khi tái sử dụng paging state của cùng chuỗi truy vấn.
-- Paging của một query **đã giới hạn một partition** khác với chia trang để duyệt `SELECT * FROM table` trên toàn cluster.
+- `Slice` provides the current page's data and whether a next page exists, **without needing a total row count to calculate "total pages."**
+- `CassandraPageRequest` carries the paging state needed to advance.
+- `PageRequest.of(100, 20)` does not behave like "jump directly to page 101" in Cassandra.
+- Do not change `customerId` or `month` while reusing the paging state of the same query series.
+- Paging a query **scoped to a single partition** is very different from paginating to scan `SELECT * FROM table` across the entire cluster.
 
-**Lưu ý:** nếu cần top 20 cố định thì dùng `LIMIT 20` và trả `List` là đủ. Nếu client muốn duyệt nhiều trang thì dùng `Slice`/paging state và không cố trộn các cách giới hạn không phù hợp mà chưa kiểm tra hành vi framework.
+**Note:** if you need a fixed top 20, `LIMIT 20` with `List` is sufficient. If clients need to browse multiple pages, use `Slice`/paging state and avoid mixing incompatible limits without verifying framework behavior.
 
-## 8. SELECT * hay danh sách cột cụ thể?
+## 8. SELECT * or an Explicit Column List?
 
-`@Query` cho phép kiểm soát danh sách cột được trả về. Viết tường minh:
+`@Query` lets you control the list of returned columns. Writing it explicitly:
 
 ```sql
 SELECT customer_id, order_month, created_at, order_id, status, total
@@ -622,14 +622,14 @@ FROM orders_by_customer_month
 WHERE customer_id = ?0 AND order_month = ?1;
 ```
 
-giúp thấy schema contract rõ ràng. Dù vậy, chú ý **mapping entity**:
+makes the schema contract clear. Still, pay attention to **entity mapping**:
 
-- Entity `OrderByCustomerMonth` có `OrderKey` với bốn cột khóa. Nếu muốn ánh xạ thành entity đầy đủ, nên trả đủ các cột khóa và thuộc tính cần sử dụng.
-- Khi chỉ select một vài cột, các thuộc tính không được trả về có thể là `null` hoặc giá trị mặc định trong Java object; điều này phụ thuộc mapping/constructor.
-- Entity chỉ được nạp một phần **không nên được ghi lại vô điều kiện** nếu có nguy cơ ghi thiếu cột hoặc biến các giá trị null thành mutation ngoài ý muốn.
-- Nếu giao diện chỉ cần ID và thời điểm, cân nhắc **projection/DTO** tương thích với phiên bản Spring Data Cassandra hoặc dùng `CassandraTemplate`/`CqlSession` để đọc theo projection xác định.
+- `OrderByCustomerMonth` has an `OrderKey` with four key columns. If you want to map into a full entity, return all required key columns and properties.
+- When selecting only a subset of columns, unreturned properties may remain `null` or default values in the Java object depending on mapping and constructors.
+- A partially loaded entity **should not be blindly saved back** if there is a risk of writing missing columns or turning null fields into unintended mutations.
+- If the UI only needs IDs and timestamps, consider a **projection/DTO** compatible with your Spring Data Cassandra version, or use `CassandraTemplate`/`CqlSession` to read a specific projection.
 
-Ví dụ query chỉ lấy khóa:
+Example query selecting only keys:
 
 ```sql
 SELECT customer_id, order_month, created_at, order_id
@@ -638,15 +638,15 @@ WHERE customer_id = ?0 AND order_month = ?1
 LIMIT 20;
 ```
 
-Nó có thể giảm dữ liệu qua mạng khi `status` và `total` không cần dùng. Nhưng không được mặc định ánh xạ partial entity rồi gọi `save()` mà không đánh giá tác động.
+This can reduce network payload when `status` and `total` are unnecessary. However, never map a partial entity by default and call `save()` without evaluating the impact.
 
-**Lưu ý về schema migration:** nếu thay tên cột ở Cassandra, chuỗi CQL trong `@Query` cần cập nhật và được integration test cùng mapping. `@Query` không tự dùng property name để đổi `createdAt` thành `created_at` trong câu literal do người viết.
+**Note on schema migration:** if a column is renamed in Cassandra, the CQL string in `@Query` must be updated and integration-tested alongside the mapping. `@Query` does not automatically translate property names like `createdAt` into `created_at` inside literal query strings.
 
-## 9. Điều khiển consistency và QueryOptions
+## 9. Controlling Consistency and QueryOptions
 
-### 9.1. @Consistency cho repository method
+### 9.1. @Consistency on Repository Methods
 
-Spring Data Cassandra có annotation `@Consistency` để chỉ định consistency level tĩnh cho query method:
+Spring Data Cassandra provides the `@Consistency` annotation to specify a static consistency level for a query method:
 
 ```java
 import com.datastax.oss.driver.api.core.DefaultConsistencyLevel;
@@ -665,15 +665,15 @@ List<OrderByCustomerMonth> recentAtLocalQuorum(
 );
 ```
 
-**Cảnh báo:** `LOCAL_QUORUM` chỉ có ý nghĩa khi replication strategy và số replica trong datacenter phù hợp. Với lab RF=1, không thể suy luận cấu hình này đúng cho production. Chọn mức consistency theo yêu cầu dữ liệu, khả dụng và kiến trúc cluster.
+**Warning:** `LOCAL_QUORUM` is only meaningful when the replication strategy and number of replicas in the datacenter match it. With a lab RF=1 setup, you cannot infer that this configuration is right for production. Choose a consistency level based on data requirements, availability goals, and cluster topology.
 
-Consistency level **không làm query đọc ít partition hơn** và không thay thế thiết kế bảng. Nó quyết định điều kiện phản hồi từ replica, không phải “bật index” hay “tạo transaction” cho câu `SELECT`.
+Consistency level **does not reduce the number of partitions read** and does not replace table design. It governs how replicas acknowledge the request, not "enabling an index" or "creating a transaction" for a `SELECT`.
 
-### 9.2. QueryOptions là tham số điều khiển, không phải bind value
+### 9.2. QueryOptions Is a Control Parameter, Not a Bind Value
 
-Tài liệu Spring Data Cassandra 4.5 cho phép truyền một tham số `QueryOptions` vào repository query method. Framework xem nó là **tham số đặc biệt** áp dụng cho statement, không phải `?2` trong CQL.
+Spring Data Cassandra 4.5 documentation allows passing a `QueryOptions` parameter to a repository query method. The framework treats it as a **special parameter** applied to the statement rather than `?2` in CQL.
 
-Ví dụ khai báo:
+Example declaration:
 
 ```java
 import org.springframework.data.cassandra.core.cql.QueryOptions;
@@ -689,13 +689,13 @@ List<OrderByCustomerMonth> recentWithOptions(
 );
 ```
 
-`QueryOptions` có thể cung cấp các tùy chọn như consistency/fetch size theo khả năng của phiên bản. **Không truyền `options` như bind variable của CQL**, không tạo thêm placeholder `?2` cho nó.
+`QueryOptions` can supply options such as consistency or fetch size depending on version capabilities. **Do not pass `options` as a CQL bind variable**, and do not add a `?2` placeholder for it.
 
-Tùy chọn truyền vào method phải được ứng dụng kiểm soát. Nếu lấy tùy ý mức consistency, timeout hoặc page size từ HTTP request chưa validate, một người dùng có thể gây tăng tải hoặc làm hành vi API khó đoán.
+Options passed into the method must be controlled by the application. Allowing unvalidated consistency levels, timeouts, or page sizes straight from an HTTP request can let callers trigger heavy load or unpredictable API behavior.
 
-### 9.3. Idempotence của @Query
+### 9.3. Idempotence of @Query
 
-JavaDoc của `org.springframework.data.cassandra.repository.Query` có thuộc tính `idempotent`. Ví dụ một câu đọc:
+The JavaDoc for `org.springframework.data.cassandra.repository.Query` includes an `idempotent` attribute. Example on a read query:
 
 ```java
 @Query(
@@ -712,15 +712,15 @@ List<OrderByCustomerMonth> recentIdempotent(
 );
 ```
 
-Đây chỉ là cách **khai báo tính idempotent của statement** để driver/retry policy có thể sử dụng. Với `SELECT`, Spring Data đã coi là idempotent mặc định; annotation ở ví dụ mang tính minh họa, không phải bắt buộc.
+This simply **declares the statement's idempotence** so the driver/retry policy can act on it. For `SELECT`, Spring Data already treats queries as idempotent by default; the attribute in the example is illustrative rather than mandatory.
 
-Không đánh dấu các mutation như counter increment là idempotent chỉ để driver retry nhiều hơn. Idempotence không đồng nghĩa đảm bảo kết quả đọc luôn giống nhau giữa các thời điểm hay mức consistency.
+Never mark mutations such as counter increments as idempotent just to let the driver retry more aggressively. Idempotence also does not guarantee identical read results across different timestamps or consistency levels.
 
-## 10. @Query và COUNT/EXISTS: đừng vô tình quét cả bảng
+## 10. @Query and COUNT/EXISTS: Don't Accidentally Scan the Whole Table
 
-Spring Data Cassandra `@Query` còn có thuộc tính `count` và `exists` cho các dạng projection thích hợp. Nhưng **có API trả về count không đồng nghĩa phép đếm rẻ** trong Cassandra.
+Spring Data Cassandra's `@Query` also supports `count` and `exists` attributes for suitable projections. However, **having an API that returns a count does not mean counting is cheap** in Cassandra.
 
-Ví dụ CQL:
+Example CQL:
 
 ```sql
 SELECT COUNT(*)
@@ -729,25 +729,25 @@ WHERE customer_id = 11111111-1111-1111-1111-111111111111
   AND order_month = '2026-11';
 ```
 
-Câu này đếm số row trong **một partition**. Khi partition lớn, nó vẫn cần đọc nhiều dữ liệu để đếm.
+This counts rows within **one partition**. When a partition grows large, it still has to read substantial data to count.
 
-Ngược lại:
+In contrast:
 
 ```sql
 SELECT COUNT(*) FROM sdc_query_lab.orders_by_customer_month;
 ```
 
-có thể đọc qua toàn bộ bảng. Đừng đưa phép `count()` toàn bảng vào mỗi request dashboard chỉ vì method một dòng.
+can scan the entire table. Do not put a table-wide `count()` on every dashboard request just because it is a one-line method.
 
-Nếu chỉ cần biết **đơn có tồn tại theo khóa đầy đủ hay không**, hãy dùng `existsById(...)`/`findById(...)` của repository có khóa đúng, hoặc query có mục tiêu; không cần quét/đếm toàn bộ row.
+If you only need to know **whether an order exists by its full key**, use `existsById(...)`/`findById(...)` on a repository with the right key, or a targeted query; there is no need to scan or count every row.
 
-Nếu muốn tạo method đếm hoặc kiểm tra tồn tại bằng `@Query(count = true)`/`@Query(exists = true)`, hãy đối chiếu JavaDoc chính xác của phiên bản đang sử dụng và xác minh CQL sinh ra bằng test. Đừng tự suy diễn rằng Spring Data sẽ tìm ra partition key bị thiếu.
+If you want to create a count or existence method using `@Query(count = true)`/`@Query(exists = true)`, consult the exact JavaDoc for your version and verify the generated CQL with tests. Never assume Spring Data will supply a missing partition key.
 
-## 11. Truy vấn sai: @Query không cứu được một access pattern không hợp lệ
+## 11. Invalid Queries: @Query Cannot Rescue a Bad Access Pattern
 
-Các câu sau cho thấy ranh giới giữa Java API và quy tắc CQL.
+The following examples show the boundary between the Java API and CQL rules.
 
-### 11.1. Thiếu một phần composite partition key
+### 11.1. Missing Part of a Composite Partition Key
 
 ```java
 @Query("""
@@ -757,15 +757,15 @@ Các câu sau cho thấy ranh giới giữa Java API và quy tắc CQL.
 List<OrderByCustomerMonth> byCustomerAcrossMonths(UUID customerId);
 ```
 
-Với schema ở mục 2, câu này **không xác định đủ composite partition key**. Cassandra thường từ chối nếu không có đường truy cập/index tương ứng. Đừng thêm `ALLOW FILTERING` để làm API lịch sử khách hàng trên nhiều tháng một cách mặc định.
+With the schema in section 2, this query **does not specify the full composite partition key**. Cassandra normally rejects it unless an appropriate access path or index exists. Do not add `ALLOW FILTERING` as a default way to build a multi-month customer history API.
 
-Thay vào đó:
+Instead:
 
-- Yêu cầu client truyền **tháng**, hoặc
-- Truy vấn lần lượt các bucket tháng đã biết và ghép dữ liệu trong giới hạn, hoặc
-- Thiết kế thêm một bảng đọc phù hợp access pattern đa tháng.
+- Require the client to pass the **month**, or
+- Query known monthly buckets sequentially and combine results within bounds, or
+- Design an additional read table tailored to the multi-month access pattern.
 
-### 11.2. WHERE theo status là regular column
+### 11.2. Filtering on Regular Column status
 
 ```java
 @Query("""
@@ -775,11 +775,11 @@ Thay vào đó:
 List<OrderByCustomerMonth> findAllByStatus(String status);
 ```
 
-`status` không thuộc primary key và chưa có index. Việc dùng `?0` hoàn toàn đúng **cú pháp bind** nhưng **không làm CQL hợp lệ** theo schema.
+`status` is not part of the primary key and has no index. Using `?0` has completely valid **bind syntax**, yet **does not make the CQL valid** against the schema.
 
-Nếu nghiệp vụ cần “các đơn đã thanh toán toàn hệ thống”, hãy cân nhắc read model riêng theo trạng thái và bucket ngày/tenant, hoặc một index phù hợp được đánh giá bằng workload. Tránh sử dụng query scan rộng trên API trực tuyến.
+If the business requires "all paid orders across the system," consider a dedicated read model keyed by status and day/tenant bucket, or a properly workload-evaluated index. Avoid wide scan queries in online APIs.
 
-### 11.3. ORDER BY regular column
+### 11.3. ORDER BY on a Regular Column
 
 ```java
 @Query("""
@@ -792,34 +792,34 @@ List<OrderByCustomerMonth> mostExpensiveInMonth(
 );
 ```
 
-Đây **không phải ORDER BY hợp lệ** của Cassandra cho bảng hiện tại: `total` là regular column, không phải clustering column. Cassandra không hỗ trợ sắp xếp tùy ý như SQL quan hệ.
+This is **not a valid ORDER BY** in Cassandra for the current table: `total` is a regular column, not a clustering column. Cassandra does not support arbitrary sorting like relational SQL.
 
-Giải pháp là thiết kế bảng theo truy vấn “đơn đắt nhất trong tháng” với clustering/key thích hợp, hoặc cân nhắc xử lý ứng dụng **sau khi đã lấy một tập nhỏ có giới hạn rõ** nếu nghiệp vụ chấp nhận.
+The solution is to design a table specifically for "most expensive orders in a month" with an appropriate clustering/key definition, or sort in the application **after fetching a small, clearly bounded subset** if the business requirements allow it.
 
-### 11.4. Query toàn bảng kèm LIMIT
+### 11.4. Full-Table Query with LIMIT
 
 ```sql
 SELECT * FROM orders_by_customer_month LIMIT 20;
 ```
 
-Câu này có thể hợp lệ nhưng **không phải 20 đơn mới nhất toàn hệ thống**. Khi không chỉ định partition, Cassandra không cam kết thứ tự toàn cục theo `created_at`. `@Query` không bổ sung bảo đảm sắp xếp mà CQL không có.
+This query may execute, but it does **not return the 20 newest orders across the whole system**. Without a specified partition, Cassandra makes no guarantee of global ordering by `created_at`. `@Query` does not add ordering guarantees that CQL lacks.
 
-## 12. @Query có dùng được để INSERT/UPDATE/DELETE không?
+## 12. Can @Query Be Used for INSERT/UPDATE/DELETE?
 
-JavaDoc của `@Query` trong Spring Data Cassandra 4.5 mô tả nó là annotation **khai báo finder queries**. Trọng tâm được bảo đảm rõ ràng là **SELECT** và các dạng count/exists query projection, không nên mặc định lấy ví dụ `@Modifying` của JPA áp dụng trực tiếp cho Cassandra.
+The JavaDoc for `@Query` in Spring Data Cassandra 4.5 describes it as an annotation for **declaring finder queries**. Its clearly supported focus is **SELECT** and count/exists query projections; you should not assume JPA's `@Modifying` patterns apply directly to Cassandra.
 
-Với nhu cầu ghi có điều kiện, TTL, batch, LWT hay mutation phức tạp, nên dùng API có semantics ghi minh bạch:
+For conditional writes, TTLs, batches, LWTs, or complex mutations, use APIs with explicit write semantics:
 
-| Nhu cầu | API phù hợp để bắt đầu |
+| Requirement | Suitable API to Start With |
 |---|---|
-| CRUD theo primary key | `CassandraRepository.save/deleteById` |
-| Insert/upsert cùng write options | `CassandraTemplate.insert(entity, InsertOptions)` |
-| Update theo criteria hoặc entity | `CassandraTemplate.update(...)` |
-| Delete theo key và options | `CassandraTemplate.delete(...)` |
-| Kiểm tra `IF NOT EXISTS` hoặc `IF version = ...` | Các phương thức có `InsertOptions`/`UpdateOptions` hoặc CQL prepared qua `CqlSession` |
-| CQL driver-specific khó diễn tả bằng entity mapping | `CqlSession.prepare(...)` và `BoundStatement` |
+| CRUD by primary key | `CassandraRepository.save/deleteById` |
+| Insert/upsert with write options | `CassandraTemplate.insert(entity, InsertOptions)` |
+| Update by criteria or entity | `CassandraTemplate.update(...)` |
+| Delete by key and options | `CassandraTemplate.delete(...)` |
+| Checking `IF NOT EXISTS` or `IF version = ...` | Methods with `InsertOptions`/`UpdateOptions`, or prepared CQL via `CqlSession` |
+| Driver-specific CQL hard to express with entity mapping | `CqlSession.prepare(...)` and `BoundStatement` |
 
-**Ví dụ CQL của conditional update:**
+**CQL example of a conditional update:**
 
 ```sql
 UPDATE sdc_query_lab.orders_by_id
@@ -828,74 +828,74 @@ WHERE order_id = 00000000-0000-0000-0000-000000000001
 IF status = 'CREATED';
 ```
 
-Để sử dụng từ Java, cần bảng `orders_by_id` tồn tại, đúng key và thực hiện qua API ghi phù hợp. Với conditional mutation, kiểm tra phản hồi `wasApplied()`; **false** nghĩa điều kiện không được đáp ứng, không phải timeout. `@Query` cho finder không tự cung cấp optimistic locking đa bảng.
+To use this from Java, the `orders_by_id` table must exist with the right key and be executed through an appropriate write API. For conditional mutations, check `wasApplied()`; **false** means the condition was not met, not a timeout. Finder `@Query` does not automatically provide multi-table optimistic locking.
 
-Đừng đưa `@Modifying` từ Spring Data JPA vào repository Cassandra rồi giả định cùng cơ chế thực thi. Mỗi Spring Data module có API và giới hạn riêng.
+Do not bring `@Modifying` from Spring Data JPA into a Cassandra repository assuming the same execution semantics. Each Spring Data module has its own API and constraints.
 
-## 13. Hệ quả về hiệu năng và consistency
+## 13. Performance and Consistency Implications
 
-Một query viết tường minh có thể rất tốt về khả năng đọc nhưng vẫn chậm nếu:
+An explicitly written query can be very readable and still perform poorly if it:
 
-- Thiếu partition key và đi theo đường scan/index không phù hợp.
-- Đọc một partition quá lớn hoặc nhiều tombstone.
-- Không có `LIMIT` khi request chỉ cần vài chục row.
-- Trả entity đầy đủ khi chỉ cần vài trường nhỏ.
-- Dùng `COUNT(*)` rộng để hiển thị tổng số.
-- Gọi query lặp lại quá nhiều lần theo cùng key nóng.
-- Áp dụng consistency level hoặc page size không phù hợp workload.
-- Truy vấn qua nhiều bucket rồi gom mọi thứ trong JVM trước khi phân trang.
+- Lacks a partition key and falls back to an unsuitable scan/index path.
+- Reads an oversized partition or encounters many tombstones.
+- Omits `LIMIT` when the request only needs a few dozen rows.
+- Returns full entities when only a couple of small fields are required.
+- Uses wide `COUNT(*)` queries to display totals.
+- Repeats the same query excessively against a hot key.
+- Applies a consistency level or page size unsuitable for the workload.
+- Queries across many buckets and collects everything in the JVM before paginating.
 
-Có thể hình dung:
+You can visualize the flow as follows:
 
 ```mermaid
 flowchart TD
-    A["Repository method @Query"] --> B["Bind tham số + tạo statement"]
-    B --> C{"CQL có đủ partition key?"}
-    C -->|"Có"| D["Đọc partition đích"]
-    C -->|"Không"| E["Cassandra từ chối hoặc đọc rộng<br/>tùy query/index"]
+    A["Repository @Query method"] --> B["Bind parameters + build statement"]
+    B --> C{"Does CQL include the full partition key?"}
+    C -->|"Yes"| D["Read target partition"]
+    C -->|"No"| E["Cassandra rejects or scans broadly<br/>depending on query/index"]
     D --> F["Clustering range + LIMIT"]
-    F --> G["Driver trả kết quả, Spring Data map entity"]
-    E --> H["Kiểm tra schema/access pattern"]
+    F --> G["Driver returns rows, Spring Data maps entities"]
+    E --> H["Review schema/access pattern"]
 ```
 
-**Tối ưu đầu tiên** không phải chuyển mọi method về `@Query` mà là chứng minh câu CQL đi đúng đường đọc đã thiết kế.
+**The first optimization** is not converting every method to `@Query`, but proving that the CQL follows the designed read path.
 
-### 13.1. Kiểm tra consistency theo thực tế
+### 13.1. Verify Consistency Against Reality
 
-Nếu dùng `@Consistency(LOCAL_QUORUM)`, cần xét số replica và replication factor. Consistency không làm một `@Query` tự tạo index và không đảm bảo dữ liệu ở nhiều bảng phi chuẩn hóa được cập nhật nguyên tử.
+If you use `@Consistency(LOCAL_QUORUM)`, evaluate the replica count and replication factor. Consistency does not make `@Query` create an index, nor does it guarantee atomic updates across multiple denormalized tables.
 
-### 13.2. Đo latency thay vì suy đoán
+### 13.2. Measure Latency Instead of Guessing
 
-Theo dõi:
+Monitor:
 
-- Latency và timeout theo loại repository method.
-- Số query đồng thời, query per request và kích thước response.
-- Các trường hợp full-table scan hoặc partition rất lớn.
-- Metrics driver: request latency, in-flight requests, paging.
-- Metrics Cassandra: tombstone read, SSTable, CPU/disk/network.
-- Consistency level, coordinator/replica và biến động topology.
+- Latency and timeouts per repository method type.
+- Concurrent queries, queries per request, and response sizes.
+- Cases of full-table scans or very large partitions.
+- Driver metrics: request latency, in-flight requests, paging.
+- Cassandra metrics: tombstone reads, SSTables, CPU/disk/network.
+- Consistency level, coordinator/replica behavior, and topology changes.
 
-Chỉ bật query tracing có chọn lọc trên môi trường và truy vấn phù hợp; tracing có overhead. Không đưa raw bind values nhạy cảm vào log để debug.
+Enable query tracing selectively only in appropriate environments and queries; tracing adds overhead. Never log sensitive raw bind values when debugging.
 
-## 14. Kiểm thử repository @Query
+## 14. Testing @Query Repositories
 
-### 14.1. Tách kiểm tra cú pháp và mapping
+### 14.1. Separating Syntax Checks from Mapping Checks
 
-Một quy trình có thể tái hiện:
+A reproducible workflow:
 
-1. **CQL schema:** tạo đúng keyspace và bảng như mục 2.
-2. **Seed:** nạp các row ví dụ có nhiều partition/tháng.
-3. **Chạy cqlsh:** kiểm tra kết quả với literal UUID, text và timestamp.
-4. **Chạy repository:** gọi `latestInMonth` và `inInterval` với cùng dữ liệu.
-5. **So sánh:** số row, thứ tự clustering và các trường mapped.
-6. **Thử sai:** thiếu một thành phần partition key hoặc đổi marker; xác định loại lỗi.
-7. **Đo tải:** tạo nhiều row và kiểm tra sự khác biệt giữa query có partition và scan rộng.
+1. **CQL schema:** create the exact keyspace and table as shown in section 2.
+2. **Seed:** insert sample rows across multiple partitions/months.
+3. **Run `cqlsh`:** verify results with literal UUID, text, and timestamp values.
+4. **Run repository:** invoke `latestInMonth` and `inInterval` against the same data.
+5. **Compare:** row counts, clustering order, and mapped fields.
+6. **Test failures:** omit part of the partition key or swap markers; identify the resulting error type.
+7. **Load test:** populate many rows and measure the difference between partition-scoped queries and wide scans.
 
-Lưu ý: `cqlsh` dùng literal thay cho `?0`; đừng sao chép nguyên annotation query vào cqlsh mà không thay các placeholder.
+Note: `cqlsh` requires literals instead of `?0`; do not copy an annotation query directly into `cqlsh` without replacing the placeholders.
 
-### 14.2. Một integration test tối thiểu
+### 14.2. A Minimal Integration Test
 
-Ví dụ JUnit 5 và Spring Boot khi có Cassandra test instance/schema được chuẩn bị riêng:
+JUnit 5 and Spring Boot example against a separately prepared Cassandra test instance/schema:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -927,11 +927,11 @@ class OrderRepositoryIT {
 }
 ```
 
-**Điều kiện:** test chỉ cho kết quả dự kiến khi đã nạp đúng dữ liệu mẫu và không có thao tác ghi cạnh tranh/TTL khác. Không kết nối đến Cassandra production để chạy test có seed. Trong CI có thể dùng Testcontainers hoặc một cluster test riêng và tạo schema trước khi gọi repository.
+**Conditions:** this test produces expected results only when the sample data has been seeded properly and no competing writes/TTLs are interfering. Never point seeded tests at a production Cassandra cluster. In CI, use Testcontainers or a dedicated test cluster and create the schema before invoking the repository.
 
-Test này không tự chứng minh truy vấn đã tối ưu: cần kiểm tra CQL, partition key và metrics khi có tải thật.
+This test alone does not prove the query is optimal: inspect the CQL, partition key, and metrics under realistic load.
 
-### 14.3. Kiểm thử trường hợp không có dữ liệu
+### 14.3. Testing Empty Results
 
 ```java
 var orders = repository.latestInMonth(
@@ -942,9 +942,9 @@ var orders = repository.latestInMonth(
 assertThat(orders).isEmpty();
 ```
 
-Một danh sách trống không phải bằng chứng CQL đúng và đã định tuyến một partition; vẫn phải xác minh câu query được gửi xuống server.
+An empty list is not proof that the CQL is correct and routed to a single partition; still verify the query sent to the server.
 
-### 14.4. Kiểm thử time range
+### 14.4. Testing Time Ranges
 
 ```java
 var selected = repository.inInterval(
@@ -957,42 +957,42 @@ var selected = repository.inInterval(
 assertThat(selected).hasSize(2);
 ```
 
-Bằng cách chọn dữ liệu với các thời điểm hai phía của ranh giới, bạn sẽ phát hiện sớm lỗi hoán đổi `?2`/`?3` hoặc dùng sai `<=` thay vì `<`.
+By picking test data on both sides of a boundary, you quickly catch swapped `?2`/`?3` markers or using `<=` instead of `<`.
 
-## 15. Những lỗi thường gặp và cách điều tra
+## 15. Common Errors and How to Investigate
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | How to Fix |
 |---|---|---|
-| `Unconfigured table` | `FROM` sai bảng/keyspace hoặc schema chưa tạo | Kiểm tra `DESCRIBE TABLE` và keyspace của session |
-| CQL lỗi dù derived query từng chạy | Chuỗi literal trong `@Query` dùng tên property Java thay cho tên cột CQL | Đối chiếu `@Column`, `@PrimaryKeyColumn` và schema |
-| Query trả 0 row ngoài dự kiến | Bind sai chỉ số `?0`/`?1` hoặc tháng khác bucket | Kiểm tra đầu vào và dữ liệu CQL theo partition |
-| `CodecNotFoundException` | Kiểu Java không hợp kiểu CQL của bind marker | Kiểm tra `UUID`, `Instant`, `BigDecimal` và converter |
-| Cassandra từ chối WHERE | Thiếu partition key, clustering restriction sai hoặc regular column chưa có index | Sửa access pattern/schema/query |
-| `ALLOW FILTERING` khiến latency cao | Lọc rộng sau khi không có đường truy cập phù hợp | Tạo read model hoặc index được kiểm chứng |
-| `ORDER BY total` bị từ chối | `total` không phải clustering column | Thiết kế read model theo thứ tự cần đọc |
-| Trả `Optional<T>` nhưng có nhiều row | Chữ ký method không tương thích cardinality | Chọn `List`/`Slice` hoặc ràng buộc khóa đúng |
-| Entity được map thiếu giá trị | `SELECT` không có các cột mà constructor/entity cần | Chọn đủ cột hoặc dùng projection/DTO |
-| `PageRequest.of(100, 20)` không hoạt động như RDBMS | Cassandra phân trang theo cursor | Dùng `CassandraPageRequest` và paging state |
-| Code JPA `@Query(nativeQuery = true)` không compile | Import sai annotation | Dùng `org.springframework.data.cassandra.repository.Query` |
-| Tưởng `@Consistency` làm query nhanh | Consistency không thay đổi truy vấn theo partition | Đo và tối ưu CQL/replication theo nhu cầu |
-| Method bị trả nhiều kết quả không mong muốn | CQL thiếu điều kiện hoặc `LIMIT` | Kiểm tra query result trong cqlsh, bổ sung khóa/giới hạn |
-| Log lộ dữ liệu người dùng | In raw query cùng literal tự ghép | Bind tham số; log metadata đã che dữ liệu nhạy cảm |
+| `Unconfigured table` | Wrong table/keyspace in `FROM` or schema not created | Check `DESCRIBE TABLE` and the session's keyspace |
+| CQL fails even though derived query worked | Literal string in `@Query` uses Java property names instead of CQL column names | Cross-check `@Column`, `@PrimaryKeyColumn`, and schema |
+| Query returns 0 rows unexpectedly | Wrong `?0`/`?1` index binding or wrong month bucket | Verify inputs and CQL data by partition |
+| `CodecNotFoundException` | Java type incompatible with the bind marker's CQL type | Check `UUID`, `Instant`, `BigDecimal`, and converters |
+| Cassandra rejects `WHERE` | Missing partition key, invalid clustering restriction, or unindexed regular column | Fix the access pattern, schema, or query |
+| `ALLOW FILTERING` causes high latency | Broad filtering without a suitable access path | Create a dedicated read model or verified index |
+| `ORDER BY total` rejected | `total` is not a clustering column | Design a read model matching the required sort order |
+| Returns `Optional<T>` when multiple rows exist | Method signature incompatible with cardinality | Use `List`/`Slice` or tighten key constraints |
+| Mapped entity has missing values | `SELECT` omits columns needed by constructor/entity | Select all needed columns or use a projection/DTO |
+| `PageRequest.of(100, 20)` does not work like RDBMS | Cassandra paginates via cursor | Use `CassandraPageRequest` and paging state |
+| JPA `@Query(nativeQuery = true)` fails to compile | Wrong annotation imported | Import `org.springframework.data.cassandra.repository.Query` |
+| Expecting `@Consistency` to speed up queries | Consistency does not change partition routing | Measure and optimize CQL/replication as needed |
+| Method returns unexpectedly many results | CQL missing conditions or `LIMIT` | Test the query in `cqlsh` and add key/limit constraints |
+| Logs leak user data | Logging raw queries with concatenated literals | Bind parameters; log sanitized metadata only |
 
-Quy trình điều tra ưu tiên:
+Priority investigation steps:
 
-1. **Đọc schema thật** và xác định partition/clustering columns.
-2. **Đọc `@Query`**, kiểm tra đây là CQL và tên bảng/cột thật, không phải property Java.
-3. **Đối chiếu marker** `?0`/`?1` với chữ ký method, kiểu và giá trị thực.
-4. **Chạy CQL tương đương ở cqlsh** với literal test hợp lệ.
-5. **Kiểm tra mapping** cột trả về, primary key, value converters.
-6. **Đo latency/tracing/driver metrics** nếu vấn đề là hiệu năng, không chỉ lỗi cú pháp.
-7. **Kiểm thử regression** sau mỗi thay đổi CQL hoặc schema migration.
+1. **Read the actual schema** and identify partition/clustering columns.
+2. **Read `@Query`**, checking that it is valid CQL using real table/column names rather than Java properties.
+3. **Match markers** `?0`/`?1` against method signature, types, and runtime values.
+4. **Run equivalent CQL in `cqlsh`** with valid test literals.
+5. **Inspect mapping** of returned columns, primary keys, and value converters.
+6. **Measure latency/tracing/driver metrics** if the issue is performance rather than syntax.
+7. **Run regression tests** after every CQL change or schema migration.
 
-## 16. Bài tập thực hành
+## 16. Hands-on Exercises
 
-### Bài 1 — Chuyển derived query thành @Query
+### Exercise 1 — Convert a Derived Query to @Query
 
-Cho method:
+Given the method:
 
 ```java
 List<OrderByCustomerMonth> findByKeyCustomerIdAndKeyOrderMonth(
@@ -1000,11 +1000,11 @@ List<OrderByCustomerMonth> findByKeyCustomerIdAndKeyOrderMonth(
 );
 ```
 
-Hãy viết `@Query` tường minh với đủ điều kiện `customer_id` và `order_month`, chỉ định danh sách cột và `LIMIT 20`.
+Write an explicit `@Query` filtering on both `customer_id` and `order_month`, specifying the column list and `LIMIT 20`.
 
-**Đáp án định hướng:** dùng `WHERE customer_id = ?0 AND order_month = ?1` và không cần `ORDER BY` khác với clustering order đã khai báo.
+**Reference answer:** use `WHERE customer_id = ?0 AND order_month = ?1`; no `ORDER BY` is needed beyond the declared clustering order.
 
-### Bài 2 — Phân biệt marker
+### Exercise 2 — Spot the Marker Mistake
 
 ```java
 @Query("""
@@ -1015,44 +1015,44 @@ Hãy viết `@Query` tường minh với đủ điều kiện `customer_id` và 
 List<OrderByCustomerMonth> mixedUp(UUID customerId, String month);
 ```
 
-**Câu hỏi:** Sai ở đâu?
+**Question:** What is wrong?
 
-**Đáp án:** `?1` đang nhận `String month` để bind vào `uuid customer_id`; `?0` đang nhận `UUID` cho `text order_month`. Có thể gây lỗi codec/type. Sửa về `?0` cho customer và `?1` cho month.
+**Answer:** `?1` binds `String month` to `uuid customer_id`, and `?0` binds `UUID` to `text order_month`. This can cause codec/type errors. Fix it to `?0` for customer and `?1` for month.
 
-### Bài 3 — Chọn kiểu trả về
+### Exercise 3 — Choose the Return Type
 
-Một method truy vấn theo **một partition** có thể trả 200 đơn. Vì sao `Optional<OrderByCustomerMonth>` không phù hợp? Hãy chọn `List<T>` cho tập nhỏ có `LIMIT` hoặc `Slice<T>` với cursor khi cần đọc nhiều trang.
+A method querying a **single partition** may return 200 orders. Why is `Optional<OrderByCustomerMonth>` unsuitable? Choose `List<T>` for a small `LIMIT`-bounded set or `Slice<T>` with a cursor when reading multiple pages.
 
-### Bài 4 — Kiểm tra CQL trên cqlsh
+### Exercise 4 — Verify CQL in cqlsh
 
-Dùng dữ liệu mục 2, lấy đơn của khách `1111...` tháng `2026-11`, sau đó truy vấn khoảng từ `2026-11-20T00:00:00Z`. Kỳ vọng lần lượt 3 và 2 row. Giải thích vì sao yêu cầu “mọi tháng của khách” không còn được định tuyến theo **một partition**.
+Using the data from section 2, fetch orders for customer `1111...` in month `2026-11`, then query the interval starting `2026-11-20T00:00:00Z`. Expect 3 and 2 rows respectively. Explain why "all months for a customer" can no longer be routed to a **single partition**.
 
-### Bài 5 — Phát hiện scan rộng
+### Exercise 5 — Detect a Wide Scan
 
 ```java
 @Query("SELECT * FROM orders_by_customer_month LIMIT 20")
 List<OrderByCustomerMonth> latestGlobal();
 ```
 
-Có được đảm bảo đây là 20 đơn mới nhất toàn hệ thống không? Nếu không, hãy thiết kế bảng đọc/bucket theo thời gian để phục vụ truy vấn này mà không tạo partition nóng.
+Is this guaranteed to return the 20 newest orders across the entire system? If not, design a time-bucketed read table to serve this query without creating a hot partition.
 
-### Bài 6 — QueryOptions và consistency
+### Exercise 6 — QueryOptions and Consistency
 
-Viết một repository method `@Query` trả `List`, có tham số `QueryOptions` đặc biệt. Nêu tại sao `QueryOptions` không cần marker CQL `?2` và vì sao consistency level không tạo index.
+Write a repository `@Query` method returning `List` with a special `QueryOptions` parameter. Explain why `QueryOptions` does not need a `?2` CQL marker and why consistency level does not create an index.
 
-### Bài 7 — Sửa ORDER BY sai
+### Exercise 7 — Fix an Invalid ORDER BY
 
-Với schema hiện tại, tại sao `ORDER BY total DESC` không hợp lệ dù có đủ partition key? Hãy đề xuất một cách thiết kế read model nếu thật sự muốn lấy đơn lớn nhất trước.
+With the current schema, why is `ORDER BY total DESC` invalid even when the full partition key is provided? Propose a read-model design if you truly need the highest-value orders first.
 
-### Bài 8 — Projection và cập nhật
+### Exercise 8 — Projections and Updates
 
-Một `@Query` chỉ `SELECT order_id, status` nhưng return type là entity có khóa tổng hợp và các trường khác. Có rủi ro gì khi ứng dụng lập tức gọi `save` lên object này?
+A `@Query` only does `SELECT order_id, status` while returning an entity that has a composite key and other fields. What risk arises if the application immediately calls `save` on that object?
 
-**Gợi ý:** Entity bị map thiếu khóa/giá trị. Dùng projection/DTO hoặc truy vấn đủ cột cần thiết; không dùng partial entity như bản ghi hoàn chỉnh.
+**Hint:** The entity is mapped with missing keys/values. Use a projection/DTO or query all required columns; never treat a partial entity as a complete record.
 
-### Bài 9 — Ngữ nghĩa của @Query
+### Exercise 9 — Semantics of @Query
 
-Một đồng nghiệp copy:
+A teammate copies:
 
 ```java
 @org.springframework.data.jpa.repository.Query(
@@ -1061,42 +1061,42 @@ Một đồng nghiệp copy:
 )
 ```
 
-Vì sao không phù hợp? Hãy sửa import và giải thích `@Query` của Cassandra nhận CQL tường minh, không dùng `nativeQuery = true` của JPA.
+Why is this inappropriate? Fix the import and explain that Cassandra's `@Query` takes explicit CQL and does not use JPA's `nativeQuery = true`.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. **`@Query` Cassandra nằm ở package nào?** `org.springframework.data.cassandra.repository`.
-2. **`?0` đại diện cho gì?** Tham số đầu tiên của repository method, theo index bắt đầu từ 0.
-3. **CQL trong `@Query` có phải JPQL không?** Không. Đó là CQL trực tiếp, dùng bảng/cột Cassandra.
-4. **Viết `@Query` có bỏ được ràng buộc partition key không?** Không.
-5. **`List` khác `Slice` ra sao?** `List` là tập kết quả materialized; `Slice` hỗ trợ phân trang theo state và không cần tổng số trang.
-6. **`@Consistency` làm gì?** Chọn consistency level cho statement khi phù hợp; không thay đổi partition routing.
-7. **`QueryOptions` có phải dữ liệu bind của `?2` không?** Không. Đây là tham số đặc biệt dùng cấu hình query execution.
-8. **`SELECT * FROM table LIMIT 20` có nghĩa 20 row mới nhất toàn cluster không?** Không.
-9. **Khi nào nên dùng `CassandraTemplate`/`CqlSession` thay `@Query`?** Khi cần kiểm soát write options, LWT, statement đặc thù hoặc mapping ngoài khả năng abstraction repository.
-10. **`@Query` có làm query nhanh hơn derived query không?** Không mặc định. Hiệu năng do schema/CQL, partition, index và tải quyết định.
-11. **Nên làm gì khi thay cột `created_at`?** Sửa schema/migration, entity mapping và chuỗi `@Query`, sau đó chạy integration test.
-12. **Tại sao không nên ghép input vào raw CQL?** Rủi ro injection, lỗi escape/kiểu dữ liệu và mất khả năng dùng bind parameters an toàn.
+1. **Which package contains Cassandra's `@Query`?** `org.springframework.data.cassandra.repository`.
+2. **What does `?0` represent?** The first parameter of the repository method, zero-indexed.
+3. **Is the CQL inside `@Query` JPQL?** No. It is direct CQL referencing Cassandra tables and columns.
+4. **Does writing `@Query` remove partition key constraints?** No.
+5. **How does `List` differ from `Slice`?** `List` materializes the full result set; `Slice` supports state-based paging without needing a total page count.
+6. **What does `@Consistency` do?** Sets the consistency level for the statement when appropriate; it does not change partition routing.
+7. **Is `QueryOptions` bound to `?2`?** No. It is a special parameter that configures query execution.
+8. **Does `SELECT * FROM table LIMIT 20` mean the 20 newest rows cluster-wide?** No.
+9. **When should you use `CassandraTemplate`/`CqlSession` instead of `@Query`?** When you need control over write options, LWTs, specialized statements, or mapping beyond repository abstractions.
+10. **Does `@Query` make queries faster than derived queries?** Not by default. Performance depends on schema/CQL, partitions, indexes, and workload.
+11. **What should you do when renaming the `created_at` column?** Update the schema/migration, entity mapping, and `@Query` strings, then run integration tests.
+12. **Why should you never concatenate user input into raw CQL?** Risk of injection, escaping/type bugs, and losing safe parameter binding.
 
-## 18. Tóm tắt
+## 18. Summary
 
-- **`@Query`** cho phép khai báo **CQL tường minh trên repository method**; dùng khi derived query trở nên dài hoặc cần CQL cụ thể.
-- Dùng **`?0`, `?1`...** để gắn dữ liệu; không nối giá trị từ request vào chuỗi query.
-- CQL phải phản ánh **partition key và clustering columns** thực tế. `@Query` không “mở khóa” truy vấn theo regular column không có index.
-- Chọn `List`, `Optional` hoặc `Slice` dựa trên số lượng row và cách trang dữ liệu; dùng `CassandraPageRequest` để duyệt theo paging state.
-- Các thuộc tính và annotation đi kèm như **`@Consistency`**, **`QueryOptions`** và **idempotent** điều chỉnh cách thực thi, không thay thế thiết kế dữ liệu.
-- Với **mutation phức tạp, LWT, TTL, batch** hoặc CQL đặc thù, dùng **`CassandraTemplate`/`CqlSession`** khi cần semantic rõ ràng và metadata ghi.
-- Kiểm chứng bằng **cqlsh + integration test + đo latency**, không chỉ dựa trên việc code compile.
+- **`@Query`** lets you declare **explicit CQL on repository methods**; use it when derived queries become unwieldy or specific CQL is required.
+- Use **`?0`, `?1`...** to bind parameters; never concatenate request values into query strings.
+- CQL must reflect the actual **partition key and clustering columns**. `@Query` does not "unlock" queries on unindexed regular columns.
+- Choose `List`, `Optional`, or `Slice` based on row cardinality and paging needs; use `CassandraPageRequest` to iterate via paging state.
+- Companion attributes and annotations such as **`@Consistency`**, **`QueryOptions`**, and **idempotent** tune execution, without replacing proper data modeling.
+- For **complex mutations, LWTs, TTLs, batches**, or specialized CQL, use **`CassandraTemplate`/`CqlSession`** where write semantics and metadata are explicit.
+- Verify with **`cqlsh` + integration tests + latency measurements**, rather than relying solely on compilation.
 
-## Tài liệu tham khảo
+## References
 
-1. [Spring Data Cassandra 4.5 — Query annotation JavaDoc](https://docs.spring.io/spring-data/cassandra/docs/4.5.x/api/org/springframework/data/cassandra/repository/Query.html): `value`, positional placeholders `?0`, `allowFiltering`, `count`, `exists` và `idempotent`.
-2. [Spring Data Cassandra 4.5 — Cassandra-specific Query Methods](https://docs.spring.io/spring-data/cassandra/reference/4.5/cassandra/repositories/query-methods.html): method derivation, `Slice`, `QueryOptions`, `@Consistency` và delete queries.
-3. [Spring Data Cassandra 4.5 — Consistency annotation JavaDoc](https://docs.spring.io/spring-data/cassandra/docs/4.5.x/api/org/springframework/data/cassandra/repository/Consistency.html): khai báo consistency cho repository query method.
-4. [Spring Data Cassandra — Repositories](https://docs.spring.io/spring-data/cassandra/reference/cassandra/repositories/repositories.html): tạo repository và query methods.
-5. [Spring Data Cassandra 4.5 — CassandraRepository JavaDoc](https://docs.spring.io/spring-data/cassandra/docs/4.5.x/api/org/springframework/data/cassandra/repository/CassandraRepository.html): kiểu repository, `Slice` và paging.
-6. [Spring Data Cassandra 4.5 — CassandraPageRequest JavaDoc](https://docs.spring.io/spring-data/cassandra/docs/4.5.x/api/org/springframework/data/cassandra/core/query/CassandraPageRequest.html): paging state và `nextPageable()`.
-7. [Spring Data Cassandra 4.5 — CassandraOperations JavaDoc](https://docs.spring.io/spring-data/cassandra/docs/4.5.x/api/org/springframework/data/cassandra/core/CassandraOperations.html): khi cần `CassandraTemplate` cho truy vấn/ghi.
-8. [Apache Cassandra — CQL Data Definition](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/ddl.html): `PRIMARY KEY`, clustering order và schema.
-9. [Apache Cassandra — CQL Data Manipulation](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/dml.html): `SELECT`, `WHERE`, `LIMIT`, `ORDER BY` và `ALLOW FILTERING`.
-10. [Apache Cassandra — Data Modeling](https://cassandra.apache.org/doc/stable/cassandra/developing/data-modeling/): thiết kế bảng theo access patterns và partition key.
+1. [Spring Data Cassandra 4.5 — Query annotation JavaDoc](https://docs.spring.io/spring-data/cassandra/docs/4.5.x/api/org/springframework/data/cassandra/repository/Query.html): `value`, positional placeholders `?0`, `allowFiltering`, `count`, `exists`, and `idempotent`.
+2. [Spring Data Cassandra 4.5 — Cassandra-specific Query Methods](https://docs.spring.io/spring-data/cassandra/reference/4.5/cassandra/repositories/query-methods.html): method derivation, `Slice`, `QueryOptions`, `@Consistency`, and delete queries.
+3. [Spring Data Cassandra 4.5 — Consistency annotation JavaDoc](https://docs.spring.io/spring-data/cassandra/docs/4.5.x/api/org/springframework/data/cassandra/repository/Consistency.html): declaring consistency for repository query methods.
+4. [Spring Data Cassandra — Repositories](https://docs.spring.io/spring-data/cassandra/reference/cassandra/repositories/repositories.html): creating repositories and query methods.
+5. [Spring Data Cassandra 4.5 — CassandraRepository JavaDoc](https://docs.spring.io/spring-data/cassandra/docs/4.5.x/api/org/springframework/data/cassandra/repository/CassandraRepository.html): repository types, `Slice`, and paging.
+6. [Spring Data Cassandra 4.5 — CassandraPageRequest JavaDoc](https://docs.spring.io/spring-data/cassandra/docs/4.5.x/api/org/springframework/data/cassandra/core/query/CassandraPageRequest.html): paging state and `nextPageable()`.
+7. [Spring Data Cassandra 4.5 — CassandraOperations JavaDoc](https://docs.spring.io/spring-data/cassandra/docs/4.5.x/api/org/springframework/data/cassandra/core/CassandraOperations.html): when to use `CassandraTemplate` for queries/writes.
+8. [Apache Cassandra — CQL Data Definition](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/ddl.html): `PRIMARY KEY`, clustering order, and schema.
+9. [Apache Cassandra — CQL Data Manipulation](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/dml.html): `SELECT`, `WHERE`, `LIMIT`, `ORDER BY`, and `ALLOW FILTERING`.
+10. [Apache Cassandra — Data Modeling](https://cassandra.apache.org/doc/stable/cassandra/developing/data-modeling/): designing tables around access patterns and partition keys.

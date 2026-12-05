@@ -1,37 +1,37 @@
-# Tách cấu hình môi trường và quản lý bí mật truy cập kho
+# Separating Environment Configuration and Managing Repository Access Secrets
 
-Spring Session thường cần kết nối đến một kho dữ liệu dùng chung như Redis hoặc cơ sở dữ liệu quan hệ qua JDBC. Khi ứng dụng được triển khai ở máy cá nhân, môi trường kiểm thử, staging và production, thông tin kết nối và chính sách vận hành có thể khác nhau. Nếu để địa chỉ máy chủ, mật khẩu hoặc cấu hình môi trường lẫn trong mã nguồn, việc triển khai dễ sai và thông tin nhạy cảm có nguy cơ bị lộ.
+Spring Session typically needs to connect to a shared data store such as Redis or a relational database via JDBC. When an application is deployed across developer machines, test environments, staging, and production, connection details and operational policies can differ. If server addresses, passwords, or environment-specific settings are mixed into source code, deployments easily break and sensitive credentials risk exposure.
 
-Tách cấu hình môi trường giúp cùng một gói ứng dụng chạy được ở nhiều môi trường với các giá trị phù hợp. Quản lý bí mật truy cập kho giúp chỉ cấp credential cho tiến trình cần dùng, giới hạn quyền và thay đổi credential có kiểm soát. Hai việc này đặc biệt quan trọng khi nhiều instance Spring cùng truy cập một kho session.
+Separating environment configuration allows the same application artifact to run in multiple environments with appropriate values. Managing repository access secrets ensures credentials are granted only to the processes that need them, permissions are scoped, and credential rotation is controlled. Both practices are especially critical when multiple Spring instances share access to a session store.
 
-## 1. Phân biệt cấu hình thông thường và bí mật
+## 1. Distinguish Regular Configuration from Secrets
 
-Không phải mọi cấu hình đều có cùng mức độ nhạy cảm. Trước khi chọn nơi lưu, hãy phân loại dữ liệu:
+Not all configuration carries the same sensitivity. Before choosing where to store values, classify the data:
 
-| Loại cấu hình | Ví dụ | Cách quản lý phù hợp |
+| Configuration Type | Examples | Appropriate Management Approach |
 | --- | --- | --- |
-| Cấu hình chung | Thời hạn session, tên cookie, chế độ lưu | application.yml hoặc cấu hình dùng chung |
-| Cấu hình theo môi trường | Host Redis, cổng database, namespace, bật TLS | Profile hoặc biến môi trường |
-| Bí mật truy cập | Mật khẩu Redis, mật khẩu database, token | Secret store, file secret được mount hoặc biến môi trường được cấp an toàn |
-| Cấu hình triển khai | Số replica, giới hạn tài nguyên, địa chỉ service | Hệ thống triển khai như Kubernetes hoặc nền tảng cloud |
+| General configuration | Session timeout, cookie name, save mode | `application.yml` or shared configuration |
+| Environment-specific configuration | Redis host, database port, namespace, TLS enabled | Profiles or environment variables |
+| Access secrets | Redis password, database password, tokens | Secret store, mounted secret files, or securely injected environment variables |
+| Deployment configuration | Replica count, resource limits, service addresses | Deployment platform such as Kubernetes or cloud infrastructure |
 
-Địa chỉ host và tên database thường không phải mật khẩu, nhưng vẫn có thể tiết lộ cấu trúc hạ tầng. Chỉ công khai chúng trong phạm vi cần thiết. Những giá trị như mật khẩu, access token, private key và credential phải được xem là bí mật.
+Hostnames and database names are typically not passwords, yet they can still reveal infrastructure topology. Expose them only as needed. Values such as passwords, access tokens, private keys, and credentials must be treated as secrets.
 
-Không đưa bí mật vào Git, Docker image, file YAML được commit, log, thông báo lỗi hoặc tài liệu hướng dẫn. Xóa một mật khẩu khỏi phiên bản mới của file không loại bỏ bản sao đã nằm trong lịch sử Git. Nếu credential đã bị commit hoặc gửi nhầm, hãy thu hồi và tạo credential mới trước khi xử lý lịch sử lưu trữ.
+Do not place secrets in Git, Docker images, committed YAML files, logs, error messages, or documentation. Removing a password from a newer version of a file does not remove copies already sitting in Git history. If a credential is accidentally committed or leaked, revoke and rotate it before cleaning up repository history.
 
-## 2. Dùng cấu hình chung và Spring Profiles
+## 2. Use Shared Configuration and Spring Profiles
 
-Spring Boot hỗ trợ nhiều nguồn cấu hình, trong đó có application.yml, file cấu hình theo profile, biến môi trường, tham số dòng lệnh và các nguồn cấu hình được import. Các nguồn này được hợp nhất theo thứ tự ưu tiên của Spring Boot. Giá trị từ nguồn có độ ưu tiên cao hơn có thể ghi đè giá trị mặc định trong file cấu hình.
+Spring Boot supports multiple configuration sources, including `application.yml`, profile-specific config files, environment variables, command-line arguments, and imported configuration sources. These sources are merged according to Spring Boot's precedence order. Values from higher-precedence sources override defaults in config files.
 
-Một cách tổ chức dễ hiểu là:
+A clear organizational layout is:
 
-- application.yml chứa thiết lập chung, không chứa mật khẩu.
-- application-local.yml chứa các giá trị phục vụ máy phát triển.
-- application-test.yml chứa thiết lập kiểm thử.
-- application-staging.yml và application-prod.yml chứa các giá trị riêng của môi trường triển khai.
-- Credential được đưa vào từ secret store hoặc nguồn bí mật do nền tảng triển khai cung cấp.
+- `application.yml` contains shared settings, with no passwords.
+- `application-local.yml` contains values for developer machines.
+- `application-test.yml` contains testing settings.
+- `application-staging.yml` and `application-prod.yml` contain environment-specific deployment values.
+- Credentials are injected from a secret store or secret mechanism provided by the deployment platform.
 
-Ví dụ application.yml cho ứng dụng dùng Spring Session Redis:
+Example `application.yml` for an application using Spring Session Redis:
 
 ~~~yaml
 spring:
@@ -47,9 +47,9 @@ spring:
       connect-timeout: 1s
 ~~~
 
-File này chứa các giá trị chung. Namespace có thể được ghi đè theo môi trường. Các replica trong cùng một môi trường phải dùng cùng namespace để cùng đọc một tập session. Mỗi môi trường nên có namespace riêng để session của máy phát triển, staging và production không trộn lẫn.
+This file contains shared values. The namespace can be overridden per environment. Replicas within the same environment must use the same namespace to read the same set of sessions. Each environment should have its own namespace so sessions from developer machines, staging, and production do not mix.
 
-Ví dụ application-local.yml:
+Example `application-local.yml`:
 
 ~~~yaml
 spring:
@@ -59,7 +59,7 @@ spring:
       port: 6379
 ~~~
 
-Ví dụ application-prod.yml:
+Example `application-prod.yml`:
 
 ~~~yaml
 spring:
@@ -76,30 +76,30 @@ spring:
       namespace: ${APP_SESSION_NAMESPACE:spring:session:shop:prod}
 ~~~
 
-Các placeholder như ${REDIS_HOST} yêu cầu giá trị được cung cấp từ môi trường hoặc nguồn cấu hình khác. Nếu biến bắt buộc không tồn tại, ứng dụng sẽ không khởi tạo được cấu hình cần thiết. Đây là hành vi hữu ích cho production vì thiếu credential cần được phát hiện ngay lúc khởi động. Với giá trị không nhạy cảm có thể có mặc định, ví dụ cổng Redis 6379; không đặt mật khẩu giả hoặc mật khẩu production làm giá trị mặc định.
+Placeholders like `${REDIS_HOST}` require a value supplied by the environment or another config source. If a required variable is missing, the application will fail to initialize the configuration. This is helpful behavior for production because missing credentials should be caught immediately at startup. Non-sensitive values can have defaults, such as Redis port `6379`; never put dummy passwords or production passwords as default values.
 
-Kích hoạt profile từ bên ngoài ứng dụng, chẳng hạn:
+Activate the profile from outside the application, for example:
 
 ~~~bash
 SPRING_PROFILES_ACTIVE=prod
 ~~~
 
-Trong PowerShell:
+In PowerShell:
 
 ~~~powershell
 $env:SPRING_PROFILES_ACTIVE = "prod"
 java -jar app.jar
 ~~~
 
-Không đặt spring.profiles.active bên trong file cấu hình riêng của profile như application-prod.yml. Profile được chọn từ môi trường chạy, tham số dòng lệnh hoặc nguồn cấu hình bên ngoài. Cách này giúp cùng một artifact được triển khai ở các môi trường khác nhau mà không phải đóng gói lại.
+Do not set `spring.profiles.active` inside a profile-specific configuration file like `application-prod.yml`. Profiles should be selected from the runtime environment, command-line arguments, or an external config source. This allows the same artifact to deploy to different environments without repackaging.
 
-Tên và cú pháp một số thuộc tính có thể thay đổi giữa các phiên bản Spring Boot. Hãy đối chiếu cấu hình với phiên bản Boot mà dự án đang dùng, đặc biệt khi nâng cấp phiên bản lớn. Ví dụ trên sử dụng các thuộc tính Spring Boot phổ biến cho Redis và Spring Session; không nên sao chép nguyên cấu hình của phiên bản khác mà không kiểm tra metadata cấu hình tương ứng.
+Some property names and syntax can change between Spring Boot versions. Cross-check configurations against the Boot version your project uses, especially during major upgrades. The examples above use common Spring Boot properties for Redis and Spring Session; do not copy configurations verbatim from another version without verifying the corresponding configuration metadata.
 
-## 3. Cấu hình JDBC theo môi trường
+## 3. Environment-Specific JDBC Configuration
 
-Khi dùng Spring Session JDBC, thông tin kết nối cơ sở dữ liệu thuộc cấu hình DataSource. Các instance phải kết nối đến cùng database và schema của môi trường đó để cùng truy cập dữ liệu session.
+When using Spring Session JDBC, database connection details belong in the `DataSource` configuration. Instances must connect to the same database and schema for that environment to share session data.
 
-Ví dụ phần cấu hình production:
+Example production configuration snippet:
 
 ~~~yaml
 spring:
@@ -117,21 +117,21 @@ spring:
     timeout: 30m
 ~~~
 
-SESSION_DB_URL, SESSION_DB_USERNAME và SESSION_DB_PASSWORD được cung cấp từ môi trường hoặc secret manager. Giá trị pool và timeout phải được điều chỉnh theo số replica, tải thực tế và giới hạn kết nối của database. Ví dụ maximum-pool-size: 20 không phải con số phù hợp cho mọi hệ thống; nếu có 10 replica thì cấu hình này có thể cho phép tối đa khoảng 200 kết nối từ các pool ứng dụng.
+`SESSION_DB_URL`, `SESSION_DB_USERNAME`, and `SESSION_DB_PASSWORD` are supplied by the environment or secret manager. Pool sizes and timeouts must be tuned based on replica count, real load, and database connection limits. For example, `maximum-pool-size: 20` does not fit every system; with 10 replicas, this setting can allow up to roughly 200 connections across application pools.
 
-Trong production, initialize-schema: never thường phù hợp khi schema được quản lý bằng quy trình migration riêng. Tài khoản chạy ứng dụng chỉ cần quyền thao tác trên các bảng session theo nhu cầu. Tài khoản migration có thể có quyền tạo hoặc thay đổi bảng, nhưng không nên dùng tài khoản quyền cao đó làm credential thường trực của mọi instance. Với môi trường thử nghiệm dùng database mới, có thể bật khởi tạo schema theo cách phù hợp với phiên bản Spring Boot và chiến lược kiểm thử.
+In production, `initialize-schema: never` is typically appropriate when the schema is managed by a separate migration workflow. The application runtime account only needs permissions to operate on session tables as needed. The migration account can hold privileges to create or alter tables, but that high-privilege account should not be used as the routine credential for every instance. For test environments using fresh databases, schema initialization can be enabled in a way appropriate to your Spring Boot version and testing strategy.
 
-Không dùng chung database production cho kiểm thử tự động. Mỗi môi trường cần database hoặc schema riêng, quyền truy cập riêng và chính sách lưu trữ riêng.
+Do not share the production database for automated testing. Each environment needs its own database or schema, access permissions, and retention policy.
 
-## 4. Cấp bí mật cho ứng dụng
+## 4. Supplying Secrets to the Application
 
-Ứng dụng cần nhận credential lúc khởi chạy hoặc từ một cơ chế quản lý bí mật được tích hợp. Một số lựa chọn thường gặp:
+The application needs to receive credentials at startup or from an integrated secret management mechanism. Common options include:
 
-### Biến môi trường
+### Environment Variables
 
-Nền tảng triển khai có thể cấp REDIS_PASSWORD hoặc SPRING_DATA_REDIS_PASSWORD cho tiến trình ứng dụng. Spring Boot hỗ trợ ánh xạ tên biến môi trường sang tên thuộc tính cấu hình.
+The deployment platform can pass `REDIS_PASSWORD` or `SPRING_DATA_REDIS_PASSWORD` to the application process. Spring Boot supports mapping environment variable names to configuration property names.
 
-Ví dụ khi chạy cục bộ, có thể đặt biến trong terminal trước khi khởi động:
+For local runs, you can set variables in the terminal before starting:
 
 ~~~bash
 export SPRING_DATA_REDIS_PASSWORD='password-from-local-secret-store'
@@ -139,15 +139,15 @@ export SPRING_PROFILES_ACTIVE=local
 java -jar app.jar
 ~~~
 
-Không ghi lệnh có chứa mật khẩu thật vào script được commit, lịch sử terminal dùng chung hoặc log CI. Trên máy phát triển, dùng kho bí mật cá nhân hoặc công cụ quản lý biến môi trường cục bộ. File .env nếu được dùng bởi công cụ phát triển phải nằm ngoài Git và chỉ chứa credential không có quyền truy cập production.
+Never put commands containing real passwords in committed scripts, shared terminal histories, or CI logs. On developer machines, use a personal secret store or a local environment variable tool. Any `.env` file used by developer tooling must stay out of Git and contain only credentials with no production access.
 
-Biến môi trường thuận tiện nhưng có thể bị lộ qua dump tiến trình, công cụ chẩn đoán, cấu hình pipeline hoặc quyền truy cập máy chủ. Hãy giới hạn người và tiến trình có thể đọc môi trường, tránh in toàn bộ environment khi debug, và ưu tiên cơ chế secret file hoặc secret manager khi nền tảng hỗ trợ.
+Environment variables are convenient, yet can leak via process dumps, diagnostic tools, pipeline configs, or host access. Restrict which users and processes can read environment variables, avoid printing the entire environment while debugging, and prefer mounted secret files or a secret manager when supported by the platform.
 
-### File secret được mount
+### Mounted Secret Files
 
-Spring Boot hỗ trợ import cấu hình dạng config tree. Mỗi file trong thư mục được mount đại diện cho một property; tên file là tên thuộc tính, nội dung file là giá trị.
+Spring Boot supports importing configuration via config trees. Each file in a mounted directory represents one property; the filename is the property name and the file contents are the value.
 
-Ví dụ cấu hình production:
+Example production configuration:
 
 ~~~yaml
 spring:
@@ -155,92 +155,92 @@ spring:
     import: "configtree:/run/secrets/"
 ~~~
 
-Nếu thư mục /run/secrets/ có file spring.data.redis.password, Spring Boot đọc nội dung file đó thành thuộc tính spring.data.redis.password. Có thể mount thêm các file như spring.data.redis.username, spring.datasource.password hoặc spring.datasource.username. Đường dẫn import ở production nên là bắt buộc để ứng dụng không âm thầm chạy mà thiếu credential; chỉ dùng tiền tố optional: khi việc thiếu thư mục thực sự được chấp nhận, chẳng hạn một cấu hình phát triển cụ thể.
+If `/run/secrets/` contains a file named `spring.data.redis.password`, Spring Boot reads that file's contents as the `spring.data.redis.password` property. Additional files such as `spring.data.redis.username`, `spring.datasource.password`, or `spring.datasource.username` can also be mounted. The import path in production should be mandatory so the application does not silently start without credentials; only use the `optional:` prefix when a missing directory is genuinely acceptable, such as in a specific development setup.
 
-Quyền đọc file phải được giới hạn cho user chạy ứng dụng. Không mount toàn bộ thư mục secret vào container không cần dùng đến chúng. Không đưa nội dung secret vào image trong lúc build; mount secret khi chạy container để có thể thay đổi credential mà không cần tạo image mới.
+File read permissions must be restricted to the user running the application. Do not mount the entire secrets directory into containers that do not need those secrets. Do not bake secret contents into images during build time; mount secrets at container runtime so credentials can be rotated without rebuilding images.
 
-### Secret manager và nền tảng điều phối
+### Secret Managers and Orchestration Platforms
 
-Trong hệ thống lớn, có thể lấy credential từ dịch vụ quản lý bí mật của cloud hoặc công cụ như Vault. Secret manager có thể hỗ trợ phân quyền, audit, phiên bản secret và luân chuyển credential. Ứng dụng hoặc nền tảng triển khai cần được cấp danh tính riêng để đọc đúng secret mà nó cần.
+In larger systems, credentials can be retrieved from a cloud secret management service or a tool such as Vault. A secret manager can provide authorization, auditing, secret versioning, and credential rotation. The application or deployment platform must be granted a dedicated identity to read only the secrets it needs.
 
-Với Kubernetes, thường tách:
+With Kubernetes, teams typically separate:
 
-- ConfigMap cho cấu hình không nhạy cảm như host, port, profile và namespace.
-- Secret cho mật khẩu hoặc token.
+- `ConfigMap` for non-sensitive settings like host, port, profile, and namespace.
+- `Secret` for passwords or tokens.
 
-Secret của Kubernetes được biểu diễn bằng dữ liệu mã hóa Base64 trong manifest/API; Base64 không phải mã hóa bảo mật. Cần bảo vệ quyền RBAC, bật mã hóa dữ liệu Secret ở etcd theo chính sách cụm, giới hạn quyền đọc, không commit manifest chứa giá trị bí mật và tránh cấp quyền list hoặc watch rộng cho tài khoản không cần thiết. Có thể mount Secret thành file hoặc đưa vào biến môi trường tùy cách triển khai.
+Kubernetes `Secret` objects represent data as Base64-encoded strings in manifests/APIs; Base64 is not security encryption. Protect RBAC permissions, enable encryption at rest for Secrets in etcd per cluster policy, restrict read access, avoid committing manifests containing real secret values, and avoid granting broad `list` or `watch` permissions to accounts that do not need them. Secrets can be mounted as files or injected into environment variables depending on deployment design.
 
-Không nên để toàn bộ cấu hình trong một Secret chỉ vì thao tác triển khai thuận tiện. Phân loại rõ dữ liệu giúp kiểm soát quyền và thay đổi độc lập.
+Do not dump all configuration into a single `Secret` purely for deployment convenience. Clear data classification enables fine-grained permissions and independent changes.
 
-## 5. Giữ cấu hình nhất quán giữa các instance
+## 5. Keep Configuration Consistent Across Instances
 
-Spring Session cho phép nhiều instance truy cập cùng một repository. Để điều đó hoạt động ổn định, mọi instance trong cùng cụm phải thống nhất các giá trị có ảnh hưởng đến việc tìm và diễn giải session:
+Spring Session allows multiple instances to access the same repository. For that to work reliably, every instance in the same cluster must agree on values that affect finding and interpreting sessions:
 
-- Cùng endpoint hoặc cùng cụm Redis/database.
-- Cùng namespace Redis hoặc cùng database/schema và tên bảng JDBC.
-- Cùng cách cấu hình cookie, tên cookie và phạm vi cookie.
-- Cùng timeout session và cách lưu tương thích.
-- Cùng khả năng tuần tự hóa và phiên bản dữ liệu mà các phiên bản ứng dụng đang chạy có thể đọc.
+- Same Redis/database endpoint or cluster.
+- Same Redis namespace or same JDBC database/schema and table names.
+- Same cookie configuration, cookie name, and cookie scope.
+- Same session timeout and compatible save modes.
+- Same serialization format and data versions readable by all running application versions.
 
-Các replica cần cùng credential hoặc danh tính có quyền tương đương để truy cập kho session. Không để mỗi replica trỏ đến một Redis riêng do biến môi trường bị cấu hình lệch. Trong một môi trường, nên cấp cấu hình từ cùng một nguồn chuẩn, ví dụ một ConfigMap và một Secret dùng cho toàn bộ Deployment.
+Replicas need the same credential or identities with equivalent permissions to access the session store. Never let individual replicas point to different Redis instances due to drifted environment variables. Within an environment, supply configuration from a single canonical source, such as one `ConfigMap` and one `Secret` shared by the entire Deployment.
 
-Giữa các môi trường, cần tách riêng endpoint, credential và namespace. Ví dụ spring:session:shop:staging và spring:session:shop:prod giúp tránh đọc nhầm dữ liệu. Namespace không phải cơ chế phân quyền; vẫn cần ACL Redis hoặc quyền database để ngăn ứng dụng staging truy cập dữ liệu production.
+Across environments, separate endpoints, credentials, and namespaces. For example, `spring:session:shop:staging` and `spring:session:shop:prod` help prevent accidentally reading the wrong data. Namespaces are not an authorization boundary; you still need Redis ACLs or database privileges to prevent staging applications from accessing production data.
 
-Một lỗi cấu hình phổ biến là tạo nhiều replica nhưng chỉ một replica nhận được password mới, hoặc một số replica dùng namespace cũ. Kết quả có thể là lỗi xác thực xen kẽ, phiên lúc tìm thấy lúc không, hoặc người dùng bị đăng xuất không nhất quán. Khi thay đổi cấu hình, triển khai theo một quy trình đồng bộ và quan sát trạng thái của toàn bộ replica.
+A common configuration failure occurs when multiple replicas run, yet only one replica receives a new password, or some replicas use an old namespace. The result can be intermittent authentication failures, sessions appearing and disappearing, or inconsistent user logouts. When changing configuration, roll out via a synchronized deployment process and observe the status of all replicas.
 
-## 6. Giới hạn quyền truy cập kho session
+## 6. Restrict Permissions on the Session Store
 
-Credential của ứng dụng chỉ nên có quyền cần thiết cho hoạt động session:
+Application credentials should grant only the permissions required for session operations:
 
-- Với Redis, tạo user riêng và dùng ACL để giới hạn key theo namespace và các lệnh cần thiết cho Spring Session. Cần kiểm thử bộ lệnh thực tế của phiên bản thư viện đang chạy trước khi áp dụng ACL quá chặt.
-- Với JDBC, tạo database user riêng cho ứng dụng và giới hạn quyền trên các bảng session. Tách tài khoản migration có quyền DDL khỏi tài khoản runtime nếu quy trình triển khai cho phép.
-- Không dùng tài khoản quản trị Redis, database owner hoặc root chỉ vì cấu hình ban đầu dễ hơn.
-- Không dùng chung một credential giữa production và staging, hoặc giữa các ứng dụng độc lập.
+- For Redis, create a dedicated user and use ACLs to restrict keys by namespace and limit commands to those required by Spring Session. Test the actual command set used by your running library version before applying overly strict ACLs.
+- For JDBC, create a dedicated database user for the application and restrict permissions to the session tables. Separate the migration account holding DDL privileges from the runtime account if your deployment pipeline supports it.
+- Do not use Redis admin accounts, database owners, or root merely because initial setup feels easier.
+- Do not share one credential between production and staging, or across independent applications.
 
-Kết nối từ ứng dụng đến kho dữ liệu nên đi qua mạng riêng và dùng TLS khi hạ tầng hỗ trợ. Khi bật TLS, cấu hình trust store hoặc CA đúng cách và xác minh chứng thư máy chủ. Không tắt kiểm tra chứng thư để xử lý nhanh lỗi kết nối.
+Connections from the application to the data store should traverse a private network and use TLS when supported by infrastructure. When enabling TLS, configure the trust store or CA properly and verify server certificates. Do not disable certificate verification as a quick workaround for connection errors.
 
-Session ID là dữ liệu nhạy cảm vì người có được một session ID hợp lệ có thể có khả năng sử dụng phiên của người khác. Không ghi cookie hoặc session ID vào log. Giới hạn quyền truy cập Redis và database, mã hóa đường truyền, bảo vệ backup và cân nhắc mã hóa dữ liệu session nếu yêu cầu bảo mật của hệ thống đòi hỏi. Cookie HttpOnly, Secure và SameSite hỗ trợ bảo vệ phía trình duyệt nhưng không thay thế việc bảo vệ kho session.
+A session ID is sensitive data because anyone possessing a valid session ID may be able to hijack another user's session. Do not log cookies or session IDs. Restrict access to Redis and databases, encrypt traffic in transit, protect backups, and consider encrypting session payloads if your system's security requirements demand it. `HttpOnly`, `Secure`, and `SameSite` cookies help protect the browser side, but do not replace securing the session store itself.
 
-## 7. Luân chuyển credential an toàn
+## 7. Rotate Credentials Safely
 
-Mật khẩu có thể cần thay đổi định kỳ hoặc ngay khi nghi ngờ bị lộ. Luân chuyển credential trong hệ thống nhiều instance cần phối hợp giữa kho dữ liệu và ứng dụng.
+Passwords may need periodic rotation or immediate rotation upon suspected exposure. Rotating credentials in a multi-instance system requires coordination between the data store and the application.
 
-Một quy trình an toàn thường gồm các bước:
+A safe workflow typically includes these steps:
 
-1. Tạo credential mới với quyền tương đương và phạm vi tối thiểu cần thiết.
-2. Nếu kho dữ liệu hỗ trợ nhiều credential đồng thời, giữ credential cũ hoạt động trong giai đoạn chuyển đổi.
-3. Cập nhật Secret hoặc secret manager để cấp credential mới cho ứng dụng.
-4. Triển khai lại hoặc refresh cấu hình theo cơ chế được hỗ trợ; không giả định mọi bean kết nối Redis hoặc connection pool tự nhận giá trị mới chỉ vì secret file đã đổi.
-5. Xác nhận tất cả replica kết nối thành công, đọc và ghi session được, và không còn instance dùng credential cũ.
-6. Thu hồi credential cũ sau khi xác nhận quá trình chuyển đổi hoàn tất.
+1. Create a new credential with equivalent permissions and the minimum required scope.
+2. If the data store supports multiple simultaneous credentials, keep the old credential active during the transition window.
+3. Update the `Secret` or secret manager to supply the new credential to the application.
+4. Redeploy or refresh configuration via a supported mechanism; do not assume every Redis connection bean or connection pool automatically picks up new values just because a secret file changed.
+5. Confirm all replicas connect successfully, read and write sessions cleanly, and no instance is still using the old credential.
+6. Revoke the old credential once the transition is confirmed complete.
 
-Với JDBC, cần chú ý connection pool có thể giữ kết nối được xác thực bằng credential cũ. Cập nhật file cấu hình không nhất thiết làm mới các kết nối đang tồn tại. Với Redis, client cũng có thể cần tạo lại kết nối sau khi credential thay đổi. Cách thực hiện phụ thuộc thư viện client, nền tảng triển khai và cách ứng dụng quản lý vòng đời kết nối.
+With JDBC, note that connection pools may keep existing connections authenticated with the old credential. Updating a config file does not necessarily refresh open connections. With Redis, clients may also need to re-establish connections after credentials change. How this is handled depends on the client library, deployment platform, and how the application manages connection lifecycles.
 
-Nếu không thể duy trì hai credential cùng lúc, cần có kế hoạch bảo trì hoặc chuyển đổi có kiểm soát để tránh toàn bộ replica mất quyền truy cập đồng thời. Luôn thử quy trình luân chuyển ở staging và có phương án quay lại credential hợp lệ nếu bước triển khai mới thất bại. Khi credential đã bị lộ, ưu tiên thu hồi và giảm thời gian bị phơi nhiễm thay vì kéo dài thời gian chuyển đổi.
+If maintaining two credentials simultaneously is not possible, plan a maintenance window or controlled cutover to avoid all replicas losing access at once. Always test rotation procedures in staging and keep a rollback path to a valid credential if a new rollout fails. When a credential is compromised, prioritize revoking it and minimizing exposure window over extending a long transition.
 
-## 8. Kiểm thử cấu hình và xử lý lỗi
+## 8. Test Configuration and Handle Failures
 
-Kiểm thử cần chứng minh rằng ứng dụng nhận đúng cấu hình theo môi trường và nhiều instance dùng cùng kho session. Có thể tổ chức kiểm thử theo các lớp:
+Tests should prove that the application picks up the right configuration per environment and that multiple instances share the same session store. You can structure tests in layers:
 
-| Kiểm thử | Điều cần xác nhận |
+| Test | What to Verify |
 | --- | --- |
-| Kiểm thử cấu hình local | Ứng dụng dùng endpoint local và không cần credential production |
-| Kiểm thử profile | Profile được chọn từ môi trường triển khai và giá trị ghi đè đúng |
-| Kiểm thử thiếu secret | Ứng dụng thất bại rõ ràng khi thiếu credential bắt buộc |
-| Kiểm thử sai credential | Lỗi xác thực được phát hiện và ghi log an toàn |
-| Kiểm thử hai instance | Hai instance cùng đọc và cập nhật session trong một kho dùng chung |
-| Kiểm thử phân tách môi trường | Staging không thể truy cập dữ liệu session production |
-| Kiểm thử luân chuyển | Các replica chuyển sang credential mới mà không mất khả năng truy cập session ngoài dự kiến |
+| Local configuration test | Application uses local endpoints and requires no production credentials |
+| Profile test | Active profile is selected from the deployment environment and overrides apply accurately |
+| Missing secret test | Application fails clearly when a required credential is absent |
+| Invalid credential test | Authentication errors are detected and logged safely |
+| Two-instance test | Two instances read and update sessions in a shared store |
+| Environment isolation test | Staging cannot access production session data |
+| Rotation test | Replicas transition to a new credential without unexpected loss of session access |
 
-Với Redis hoặc database chạy bằng container cho kiểm thử tích hợp, nên tạo kho dữ liệu dùng riêng cho mỗi lần chạy và xóa sau khi kết thúc. Không dùng dữ liệu production để kiểm thử. Kiểm tra ít nhất luồng tạo session ở instance A và đọc lại bằng instance B với cùng cookie.
+When running Redis or a database in containers for integration tests, create an isolated store per test run and tear it down afterward. Never use production data for testing. At a minimum, verify creating a session on instance A and reading it back from instance B with the same cookie.
 
-Khi kho session không truy cập được, Spring Session có thể không tải hoặc lưu được session trong quá trình xử lý yêu cầu. Cần đặt connect timeout, read timeout và connection pool hợp lý; theo dõi lỗi xác thực, số kết nối, độ trễ và tình trạng kho dữ liệu. Không tự động chuyển sang session trong bộ nhớ cục bộ khi Redis/JDBC lỗi nếu chưa thiết kế rõ cách đồng bộ, vì các instance có thể tạo ra những phiên khác nhau.
+When the session store is unreachable, Spring Session may fail to load or save sessions during request processing. Configure sensible connect timeouts, read timeouts, and connection pools; monitor authentication failures, connection counts, latency, and store health. Do not automatically fall back to local in-memory sessions when Redis/JDBC fails unless a synchronization strategy is explicitly designed, because instances can diverge into conflicting sessions.
 
-Thông báo lỗi và log nên cho biết loại lỗi, môi trường, instance và đích dịch vụ ở mức cần thiết để điều tra. Không in password, token, nội dung secret, cookie hoặc session ID. Các endpoint quản trị như Actuator env và configprops có thể chứa thông tin cấu hình; nếu bật, cần giới hạn quyền truy cập và bảo đảm giá trị nhạy cảm được che theo cấu hình phù hợp. Không mở endpoint chẩn đoán cấu hình ra Internet công khai.
+Error messages and logs should indicate the error category, environment, instance, and target service to the extent needed for investigation. Never print passwords, tokens, secret contents, cookies, or session IDs. Management endpoints such as Actuator `env` and `configprops` can expose configuration details; if enabled, restrict access and ensure sensitive values are masked appropriately. Never expose configuration diagnostic endpoints to the public Internet.
 
-## 9. Ví dụ triển khai trên Kubernetes
+## 9. Kubernetes Deployment Example
 
-Một cách phân tách thường gặp là đưa host và namespace vào ConfigMap, credential vào Secret, sau đó mount hoặc inject vào Deployment. Ví dụ rút gọn sau minh họa cách tham chiếu; giá trị Secret thực tế phải được tạo từ secret manager hoặc quy trình bảo mật của cụm.
+A common separation puts hosts and namespaces in a `ConfigMap` and credentials in a `Secret`, then mounts or injects them into a `Deployment`. The condensed example below illustrates how references work; actual `Secret` values must be provisioned from a secret manager or cluster security workflow.
 
 ~~~yaml
 apiVersion: v1
@@ -286,23 +286,23 @@ spec:
                   key: password
 ~~~
 
-Trong ví dụ này, application-prod.yml dùng các placeholder ${REDIS_HOST}, ${REDIS_PORT}, ${REDIS_USERNAME} và ${REDIS_PASSWORD}. ConfigMap chứa cấu hình không nhạy cảm; Secret chứa username và password. Manifest minh họa cách tham chiếu Secret, không chứa giá trị bí mật thật. Trong quy trình triển khai thực tế, hạn chế quyền đọc Secret và cân nhắc mount dưới dạng file nếu muốn tránh đưa credential vào environment của tiến trình.
+In this example, `application-prod.yml` uses the placeholders `${REDIS_HOST}`, `${REDIS_PORT}`, `${REDIS_USERNAME}`, and `${REDIS_PASSWORD}`. The `ConfigMap` holds non-sensitive settings; the `Secret` holds the username and password. The manifest illustrates how `Secret` references work and contains no real secret values. In real deployment pipelines, restrict `Secret` read permissions and consider mounting them as files if you want to avoid exposing credentials in process environment variables.
 
-Khi thay đổi Secret được inject dưới dạng biến môi trường, các container đang chạy thường không tự nhận giá trị mới; cần tạo rollout để tiến trình mới nhận cấu hình mới. Nếu mount Secret thành file, nền tảng có thể cập nhật nội dung mount, nhưng ứng dụng vẫn phải hỗ trợ đọc lại và tái tạo kết nối. Không coi việc file thay đổi là bằng chứng credential mới đã được sử dụng.
+When changing a `Secret` injected as environment variables, running containers usually do not pick up the new values automatically; trigger a rollout so new processes receive the updated configuration. If mounting a `Secret` as a file, the platform may update the mounted contents, but the application must still support reloading and recreating connections. Do not treat a file change alone as proof that the new credential is actively in use.
 
-## 10. Danh sách kiểm tra trước khi đưa vào production
+## 10. Pre-Production Checklist
 
-- [ ] Profile production được chọn từ cấu hình triển khai.
-- [ ] Không có mật khẩu hoặc token trong Git, image, log hay file cấu hình được commit.
-- [ ] Host, namespace, timeout và TLS được cấu hình theo môi trường.
-- [ ] Tất cả replica dùng cùng repository, namespace và cấu hình tương thích.
-- [ ] Staging và production có credential, endpoint và vùng dữ liệu riêng.
-- [ ] Tài khoản Redis/database có quyền tối thiểu cần thiết.
-- [ ] Secret được cấp qua nguồn quản lý phù hợp, có phân quyền và audit.
-- [ ] Kết nối được bảo vệ bằng TLS khi yêu cầu của hạ tầng đặt ra.
-- [ ] Thiếu hoặc sai credential được phát hiện mà không làm lộ giá trị bí mật.
-- [ ] Quy trình luân chuyển credential đã được thử nghiệm.
-- [ ] Log và endpoint quản trị không làm lộ password, cookie hoặc session ID.
-- [ ] Có cảnh báo cho lỗi kết nối, xác thực, độ trễ và dung lượng kho session.
+- [ ] Production profile is selected from deployment configuration.
+- [ ] No passwords or tokens exist in Git, images, logs, or committed config files.
+- [ ] Host, namespace, timeout, and TLS are configured per environment.
+- [ ] All replicas use the same repository, namespace, and compatible settings.
+- [ ] Staging and production have separate credentials, endpoints, and data partitions.
+- [ ] Redis/database accounts hold only the minimum required privileges.
+- [ ] Secrets are provisioned through a managed source with access control and auditing.
+- [ ] Connections are protected by TLS when required by infrastructure policy.
+- [ ] Missing or invalid credentials are detected without leaking secret values.
+- [ ] Credential rotation workflow has been tested.
+- [ ] Logs and management endpoints do not expose passwords, cookies, or session IDs.
+- [ ] Alerts exist for connection errors, authentication failures, latency, and session store capacity.
 
-Tách cấu hình môi trường giúp một artifact Spring chạy nhất quán ở nhiều nơi; quản lý secret đúng cách giới hạn rủi ro khi ứng dụng kết nối đến Redis hoặc JDBC. Với Spring Session, cần đặc biệt giữ cho các replica trong cùng môi trường dùng chung một kho và namespace, đồng thời tách credential và dữ liệu giữa các môi trường. Khi cấu hình, cấp quyền và luân chuyển secret đều được quản lý có chủ đích, session có thể được chia sẻ ổn định trong cụm mà không biến credential của kho dữ liệu thành một phần của mã nguồn.
+Separating environment configuration allows a single Spring artifact to run consistently across environments; proper secret management limits risk when connecting to Redis or JDBC. With Spring Session, take special care to keep replicas in the same environment sharing one store and namespace while isolating credentials and data across environments. When configuration, authorization, and secret rotation are deliberately managed, sessions can be shared reliably across the cluster without turning data store credentials into part of the source code.

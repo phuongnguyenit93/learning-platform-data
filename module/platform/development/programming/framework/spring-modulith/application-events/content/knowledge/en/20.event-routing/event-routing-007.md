@@ -1,44 +1,44 @@
-# Định tuyến application event theo tenant
+# Routing application events by tenant
 
-Trong ứng dụng multi-tenant, cùng một loại sự kiện có thể được tạo ra bởi nhiều tenant. Ví dụ, hai khách hàng cùng hoàn tất đơn hàng và đều phát sinh `OrderCompleted`. Hệ thống tích hợp có thể dùng chung một broker, nhưng mỗi thông điệp vẫn phải được gắn đúng tenant, chuyển tới đúng nhóm consumer và không làm lộ dữ liệu của tenant khác.
+In a multi-tenant application, the same event type can be produced by multiple tenants. For instance, two customers can complete an order and both emit `OrderCompleted`. The integration system may share a single broker, yet each message must still be tagged with the right tenant, delivered to the right consumer group, and never leak data belonging to another tenant.
 
-Spring Modulith cung cấp application event và cơ chế externalization để tổ chức việc công bố sự kiện. Việc chọn tenant đích, kiểm tra quyền truy cập và ánh xạ tenant sang destination là trách nhiệm của thiết kế ứng dụng và lớp tích hợp. `@Externalized` có thể đánh dấu event cần externalize và một target logic; annotation tự nó không thay thế chính sách định tuyến, xác thực tenant hoặc cô lập dữ liệu.
+Spring Modulith provides application events and an externalization mechanism to structure event publishing. Selecting the target tenant, enforcing access control, and mapping a tenant to a destination are the responsibility of application design and the integration layer. `@Externalized` can mark an event for externalization and specify a logical target; the annotation by itself does not replace routing policies, tenant verification, or data isolation.
 
-## 1. Bài toán định tuyến theo tenant
+## 1. The tenant-based routing problem
 
-Giả sử một nền tảng quản lý đơn hàng phục vụ nhiều doanh nghiệp. Mỗi tenant có dữ liệu, người dùng và cấu hình tích hợp riêng. Khi tenant A hoàn tất đơn hàng, event cần tới hệ thống fulfillment được cấu hình cho A. Khi tenant B phát cùng loại event, thông điệp phải được xử lý theo cấu hình của B.
+Suppose an order management platform serves multiple businesses. Each tenant has its own data, users, and integration settings. When tenant A completes an order, the event must reach the fulfillment system configured for A. When tenant B emits the same event type, the message must be handled according to B's configuration.
 
-Nếu chỉ định tuyến theo event type, mọi event `OrderCompleted` có thể đi tới cùng một destination. Cách này phù hợp khi tất cả consumer được phép nhận dữ liệu của mọi tenant và tự lọc bằng tenant ID. Nếu mỗi tenant có hệ thống nhận hoặc quyền truy cập riêng, adapter phải chọn đích theo tenant một cách có kiểm soát.
+If routing relies solely on event type, every `OrderCompleted` event may go to the same destination. That approach works when all consumers are authorized to receive data for all tenants and filter by tenant ID themselves. If each tenant has a dedicated receiving system or distinct access controls, the adapter must choose the destination per tenant in a controlled manner.
 
-Một luồng khái quát:
+A high-level flow:
 
 ```mermaid
 flowchart TD
-    A[Request đã xác thực tenant] --> B[Transaction nghiệp vụ]
-    B --> C[Application event có tenantId]
+    A[Tenant-authenticated request] --> B[Business transaction]
+    B --> C[Application event with tenantId]
     C --> D[Event Publication Registry]
     D --> E[Externalization adapter]
-    E --> F[Kiểm tra tenant và policy]
+    E --> F[Verify tenant and policy]
     F --> G[Resolve destination]
-    G --> H[Broker hoặc endpoint]
-    H --> I[Consumer xác minh tenant và xử lý]
+    G --> H[Broker or endpoint]
+    H --> I[Consumer verifies tenant and processes]
 ```
 
-Luồng này cần giữ được tenant identity từ lúc nghiệp vụ phát sinh event tới lúc consumer xử lý. Vì publication có thể được xử lý bất đồng bộ hoặc sau khi ứng dụng khởi động lại, không thể chỉ dựa vào thông tin tenant đang nằm trong request thread.
+This flow must preserve tenant identity from the moment the business operation produces the event until the consumer processes it. Because publications may be handled asynchronously or after an application restart, you cannot rely solely on tenant information residing on the request thread.
 
-## 2. Xác định tenant identity tại ranh giới nghiệp vụ
+## 2. Establishing tenant identity at the business boundary
 
-Tenant ID phải đến từ nguồn đã được xác thực, chẳng hạn security principal, tenant resolver đã kiểm tra quyền hoặc aggregate đã được truy vấn trong phạm vi tenant. Không lấy tenant ID tùy ý từ request body rồi dùng trực tiếp làm quyền định tuyến.
+The tenant ID must originate from an authenticated source, such as a security principal, an authorization-checked tenant resolver, or an aggregate queried within tenant scope. Never take an arbitrary tenant ID from a request body and use it directly as routing authority.
 
-Trước khi phát event, ứng dụng cần bảo đảm:
+Before publishing an event, the application must ensure:
 
-- Người gọi được phép thao tác trên tenant đó.
-- Aggregate được đọc và cập nhật trong đúng tenant scope.
-- Tenant ID gắn với event khớp tenant sở hữu aggregate.
-- Tenant ID được lưu dưới dạng giá trị bất biến trong event.
-- Việc thay đổi tenant context ở thread khác không thể làm đổi tenant của event đã phát.
+- The caller is authorized to act on behalf of that tenant.
+- The aggregate is read and updated within the proper tenant scope.
+- The tenant ID attached to the event matches the tenant owning the aggregate.
+- The tenant ID is stored as an immutable value inside the event.
+- Changing the tenant context on another thread cannot alter the tenant of an already published event.
 
-Ví dụ event chứa tenant ID rõ ràng:
+Example of an event carrying an explicit tenant ID:
 
 ```java
 import java.time.Instant;
@@ -56,13 +56,13 @@ public record OrderCompleted(
 ) {}
 ```
 
-`tenantId` trong ví dụ là định danh tenant nội bộ đã được xác thực và kiểm tra quyền. `orders` là target logic được dùng cho externalization; cách target này được ánh xạ sang destination cụ thể phụ thuộc adapter. Event lưu tenant ID để adapter có thể định tuyến lại ngay cả khi publication được xử lý sau request ban đầu.
+`tenantId` in this example is an internal tenant identifier that has already been authenticated and authorized. `orders` is the logical target used for externalization; how that target maps to a concrete destination depends on the adapter. The event stores the tenant ID so the adapter can resolve routing even if the publication is processed after the original request finishes.
 
-Không nên đặt toàn bộ `TenantContext`, security principal hoặc request object vào event. Những đối tượng này thường chứa trạng thái theo thread, thông tin xác thực hoặc tham chiếu không thể serialize. Hãy sao chép những giá trị bất biến cần thiết vào payload hoặc metadata đã được kiểm soát.
+Avoid placing an entire `TenantContext`, security principal, or request object into the event. Those objects often hold thread-bound state, credentials, or unserializable references. Copy only the required immutable values into a controlled payload or metadata structure.
 
-## 3. Phát event trong transaction
+## 3. Publishing events within a transaction
 
-Một application service có thể lấy tenant từ context đã được xác thực, kiểm tra aggregate và phát event cùng transaction nghiệp vụ:
+An application service can read the tenant from an authenticated context, verify the aggregate, and publish the event in the same business transaction:
 
 ```java
 @Service
@@ -100,23 +100,23 @@ class OrderApplicationService {
 }
 ```
 
-`TenantContext` và phương thức repository ở đây là thành phần minh họa do ứng dụng định nghĩa. Điểm quan trọng là service xác thực tenant trước khi truy vấn aggregate, sau đó ghi tenant ID vào event cùng transaction. Repository cũng phải bảo đảm truy vấn có tenant predicate hoặc dùng cơ chế cô lập tenant tương ứng.
+`TenantContext` and the repository method here are illustrative components defined by the application. The essential point is that the service verifies the tenant before loading the aggregate and writes the tenant ID into the event within the same transaction. The repository must also ensure queries apply a tenant predicate or use the corresponding tenant isolation mechanism.
 
-Event được phát trong transaction giúp event publication phối hợp với thay đổi nghiệp vụ theo cấu hình persistence. Nếu transaction rollback, hệ thống không nên externalize một sự kiện mô tả thay đổi chưa commit. Cơ chế transaction và Event Publication Registry cần được cấu hình đúng với phiên bản Spring Modulith và persistence đang dùng.
+Publishing the event inside the transaction coordinates event publication with the business state change according to persistence configuration. If the transaction rolls back, the system must not externalize an event describing an uncommitted change. Transaction management and the Event Publication Registry must be configured appropriately for the Spring Modulith version and persistence stack in use.
 
-## 4. Không phụ thuộc vào ThreadLocal sau khi phát event
+## 4. Do not depend on ThreadLocal after publishing
 
-Nhiều ứng dụng lưu tenant hiện tại trong `ThreadLocal` để phục vụ request đồng bộ. Cách này có thể hữu ích trong thời gian xử lý request, nhưng externalization thường chạy bất đồng bộ, sau commit hoặc sau khi ứng dụng phục hồi publication còn dang dở.
+Many applications store the current tenant in a `ThreadLocal` during synchronous requests. This works while handling the request, but externalization commonly executes asynchronously, after commit, or when the application recovers unfinished publications.
 
-Ở thời điểm đó:
+At that point:
 
-- Thread xử lý request ban đầu có thể đã kết thúc.
-- Worker xử lý publication có thể chạy trên thread khác.
-- Thread pool có thể tái sử dụng thread cho tenant khác.
-- Ứng dụng có thể khởi động lại và đọc publication từ database.
-- Không có HTTP request hoặc security context ban đầu để khôi phục.
+- The original request thread may have already finished.
+- The worker handling the publication may run on a different thread.
+- A thread pool may have reused the original thread for another tenant.
+- The application may have restarted and read the publication from the database.
+- There is no original HTTP request or security context to restore.
 
-Vì vậy, không dùng `ThreadLocal` làm nguồn tenant duy nhất cho routing. Tenant ID cần được lưu trong event hoặc metadata bền vững gắn với publication. Nếu dùng tenant context trong worker để gọi code dùng chung, phải thiết lập và xóa context trong `try/finally`, đồng thời xác minh nó được khôi phục từ dữ liệu bền vững của chính event.
+Therefore, do not rely on `ThreadLocal` as the sole source of tenant identity for routing. The tenant ID must be persisted in the event or durable metadata attached to the publication. If a worker sets a tenant context to invoke shared code, set and clear the context in a `try/finally` block, and ensure it is populated from the event's persisted data.
 
 ```java
 try {
@@ -127,40 +127,40 @@ try {
 }
 ```
 
-Đây chỉ là ví dụ về vòng đời context trong worker. Kiến trúc tốt hơn vẫn truyền tenant ID tường minh vào các thành phần cần nó, giúp luồng xử lý dễ kiểm tra và tránh rò rỉ context giữa các tác vụ trong thread pool.
+This is only an example of context lifecycle inside a worker. A cleaner architecture still passes the tenant ID explicitly to components that need it, making execution flows easier to test and preventing context leaks across pooled tasks.
 
-## 5. Chọn chiến lược destination
+## 5. Choosing a destination strategy
 
-Không có một cách phân vùng destination phù hợp cho mọi hệ thống. Lựa chọn phụ thuộc mức độ cô lập dữ liệu, số tenant, lưu lượng, yêu cầu vận hành và khả năng của broker.
+No single destination partitioning scheme fits every system. The choice depends on data isolation requirements, tenant count, traffic volume, operational needs, and broker capabilities.
 
-| Chiến lược | Cách hoạt động | Phù hợp khi | Đánh đổi |
+| Strategy | How it works | When appropriate | Trade-offs |
 |---|---|---|---|
-| Destination dùng chung | Mọi tenant gửi vào cùng topic/queue; message mang tenant ID | Nhiều tenant, consumer được phép đọc luồng chung | Consumer phải lọc và kiểm tra tenant; cần ACL và partition phù hợp |
-| Partition theo tenant | Dùng tenant ID làm partition/routing key trong destination dùng chung | Cần giữ thứ tự trong phạm vi tenant hoặc phân tải | Thứ tự thường chỉ có trong một partition; tenant lớn có thể gây lệch tải |
-| Destination riêng từng tenant | Mỗi tenant có topic/queue/exchange riêng | Cần cô lập truy cập hoặc cấu hình tích hợp riêng | Nhiều destination làm tăng chi phí quản trị và giới hạn tài nguyên |
-| Endpoint riêng theo tenant | Adapter gọi endpoint đã đăng ký cho tenant | Tenant tích hợp qua HTTP hoặc dịch vụ riêng | Cần quản lý timeout, credential, rate limit và retry theo từng tenant |
+| Shared destination | All tenants publish to the same topic/queue; messages carry tenant ID | Many tenants, consumers allowed to read a shared stream | Consumers must filter and verify tenant; requires proper ACLs and partitioning |
+| Partitioned by tenant | Uses tenant ID as partition/routing key on a shared destination | Per-tenant ordering or load distribution is needed | Ordering usually holds within one partition; large tenants can cause skew |
+| Dedicated destination per tenant | Each tenant has its own topic/queue/exchange | Strict access isolation or per-tenant integration settings needed | Many destinations increase operational overhead and resource limits |
+| Dedicated endpoint per tenant | Adapter calls the endpoint registered for the tenant | Tenants integrate via HTTP or custom services | Requires managing per-tenant timeouts, credentials, rate limits, and retries |
 
-### 5.1. Destination dùng chung
+### 5.1. Shared destination
 
-Với destination dùng chung, thông điệp có tenant ID trong payload hoặc header. Consumer đọc message rồi xác minh tenant trước khi truy cập dữ liệu. Đây là lựa chọn dễ mở rộng khi số tenant lớn và các consumer được phép nhận luồng chung.
+With a shared destination, messages carry the tenant ID in the payload or headers. Consumers read messages and validate the tenant before accessing data. This scales easily when tenant counts are high and consumers are permitted to read a shared stream.
 
-Không coi tenant ID trong header là bằng chứng xác thực. Producer phải gắn ID từ nguồn tin cậy; consumer vẫn cần kiểm tra rằng message đến từ producer được cấp quyền và tenant đó nằm trong phạm vi xử lý của consumer.
+Do not treat a tenant ID in a header as proof of authentication. The producer must attach the ID from a trusted source; the consumer must still verify that the message originated from an authorized producer and that the tenant falls within the consumer's allowed scope.
 
-### 5.2. Partition theo tenant
+### 5.2. Partitioning by tenant
 
-Nếu broker hỗ trợ partition key, có thể dùng tenant ID để các event cùng tenant đi vào cùng partition. Điều này giúp duy trì thứ tự tương đối trong partition theo semantics của broker. Nó không tự bảo đảm thứ tự giữa nhiều partition hoặc giữa nhiều destination.
+If the broker supports partition keys, you can use the tenant ID so events for the same tenant land on the same partition. This helps maintain relative order within a partition according to broker semantics. It does not automatically guarantee order across multiple partitions or multiple destinations.
 
-Tenant có lưu lượng rất lớn có thể tạo hot partition. Hãy đo phân bố lưu lượng và cân nhắc cách phân vùng khác nếu một tenant làm giảm thông lượng của các tenant còn lại.
+A tenant with very high traffic can create a hot partition. Measure traffic distribution and consider a different partitioning approach if one tenant degrades throughput for the rest.
 
-### 5.3. Destination riêng
+### 5.3. Dedicated destinations
 
-Destination riêng giúp cấp quyền và cấu hình độc lập cho từng tenant, nhưng không nên tạo destination từ một chuỗi tenant ID bất kỳ. Cần có registry cấu hình tenant được quản trị, giới hạn số destination, quy trình tạo/xóa, kiểm soát ACL và xử lý tenant bị đình chỉ.
+Dedicated destinations allow independent permissions and settings per tenant, but you should never construct a destination from an arbitrary tenant ID string. Maintain a governed tenant configuration registry, enforce destination limits, establish creation/deletion workflows, enforce ACLs, and handle suspended tenants.
 
-## 6. Tách target logic và destination vật lý
+## 6. Separating logical targets from physical destinations
 
-Trong Spring Modulith, `@Externalized("orders")` biểu thị target logic của event. Target này không nên chứa broker hostname, credential hoặc thông tin môi trường. Adapter tích hợp có thể nhận event đã externalize, đọc tenant ID và resolve target logic sang destination phù hợp.
+In Spring Modulith, `@Externalized("orders")` expresses the event's logical target. This target should not embed broker hostnames, credentials, or environment details. An integration adapter can receive the externalized event, read the tenant ID, and resolve the logical target to the appropriate destination.
 
-Một port nội bộ của ứng dụng có thể mô tả bước resolve:
+An internal application port can model the resolution step:
 
 ```java
 public interface TenantDestinationResolver {
@@ -168,7 +168,7 @@ public interface TenantDestinationResolver {
 }
 ```
 
-Đây là interface minh họa do ứng dụng định nghĩa, không phải API chuẩn của Spring Modulith. Một resolver có thể đọc cấu hình đã được quản trị:
+This is an illustrative application-defined interface, not a standard Spring Modulith API. A resolver can look up governed configuration:
 
 ```java
 public class ConfiguredTenantDestinationResolver
@@ -184,13 +184,13 @@ public class ConfiguredTenantDestinationResolver
 }
 ```
 
-`TenantIntegrationRegistry` và `Destination` cũng là kiểu minh họa. Trong triển khai thật, registry có thể lấy cấu hình từ database hoặc configuration service, có cache với thời hạn rõ ràng và có quy trình cập nhật khi tenant thay đổi cấu hình.
+`TenantIntegrationRegistry` and `Destination` are also illustrative types. In a real implementation, the registry may read configuration from a database or configuration service, cache entries with explicit TTLs, and provide a refresh workflow when tenant settings change.
 
-Điều quan trọng là resolver phải kiểm tra tenant tồn tại, đang hoạt động, được phép dùng target và có destination đã cấu hình. Nếu không có mapping, hãy trả lỗi có thể quan sát và đưa publication vào luồng xử lý lỗi phù hợp. Không tự tạo destination dựa trên dữ liệu chưa được kiểm tra.
+Crucially, the resolver must verify that the tenant exists, is active, is permitted to use the target, and has a configured destination. If no mapping exists, surface an observable error and route the publication into an appropriate error-handling flow. Never auto-provision destinations from unvalidated input.
 
-## 7. Adapter định tuyến và gửi message
+## 7. Routing and sending adapter
 
-Adapter là nơi kết hợp event contract, target logic, tenant mapping và transport. Pseudocode sau minh họa thứ tự trách nhiệm; API gửi message thực tế phụ thuộc broker và integration module được chọn:
+The adapter brings together the event contract, logical target, tenant mapping, and transport. The following pseudocode illustrates the sequence of responsibilities; actual message-sending APIs depend on the chosen broker and integration module:
 
 ```java
 public class TenantAwareOrderEventDispatcher {
@@ -218,53 +218,53 @@ public class TenantAwareOrderEventDispatcher {
 }
 ```
 
-`MessageTransport` và `IntegrationMessage` là abstraction minh họa. Khi nối vào Spring Modulith, hãy dùng extension point hoặc externalization integration được hỗ trợ bởi đúng phiên bản đang chạy; không giả định tên interface trong ví dụ tồn tại trong framework.
+`MessageTransport` and `IntegrationMessage` are illustrative abstractions. When wiring into Spring Modulith, use the extension points or externalization integrations supported by the exact version you are running; do not assume the interface names in this example exist in the framework.
 
-Adapter cần giữ các thuộc tính sau:
+The adapter must preserve these properties:
 
-- Tenant ID được lấy từ event đã lưu, không lấy từ request hoặc thread hiện tại.
-- Event ID giữ nguyên qua retry và replay.
-- Target logic được kiểm tra trước khi resolve destination.
-- Destination đến từ registry cấu hình đã được xác thực.
-- Tenant metadata được truyền cho consumer theo hợp đồng thống nhất.
-- Việc gửi có timeout và kết quả thành công/thất bại được xác định rõ.
-- Không log credential hoặc toàn bộ payload nhạy cảm.
+- The tenant ID comes from the persisted event, not from the current request or thread.
+- The event ID stays identical across retries and replays.
+- The logical target is validated before resolving a destination.
+- The destination comes from a validated configuration registry.
+- Tenant metadata is passed to consumers under a consistent contract.
+- Sending enforces timeouts with clear success/failure outcomes.
+- Credentials and full sensitive payloads are never logged.
 
-## 8. Tenant context và Event Publication Registry
+## 8. Tenant context and the Event Publication Registry
 
-Spring Modulith Event Publication Registry theo dõi publication của application event tới listener. Với cấu hình lưu trữ bền vững, registry giúp ứng dụng nhận biết publication đã hoàn tất hoặc còn dang dở để phục hồi theo cơ chế được cung cấp.
+Spring Modulith's Event Publication Registry tracks publications of application events to listeners. With persistent storage configured, the registry helps the application tell which publications are complete or still incomplete so they can be recovered via the provided mechanisms.
 
-Registry không tự trở thành bộ định tuyến multi-tenant. Nó không thay thế tenant authorization, tenant-to-destination mapping hoặc ACL ở broker. Ứng dụng cần bảo đảm dữ liệu cần để externalize, đặc biệt tenant ID, có thể được khôi phục khi publication được xử lý lại.
+The registry does not automatically act as a multi-tenant router. It does not replace tenant authorization, tenant-to-destination mapping, or broker ACLs. The application must ensure all data required for externalization, especially the tenant ID, can be reconstructed when a publication is reprocessed.
 
-Khi thiết kế persistence, cần trả lời:
+When designing persistence, answer:
 
-- Tenant ID nằm trong payload event hay metadata được lưu bền vững?
-- Serializer có giữ nguyên tenant ID sau khi đọc publication lại không?
-- Worker phục hồi publication có thể resolve đúng tenant mà không cần request context không?
-- Nếu tenant bị đình chỉ sau khi event được tạo, policy là gửi tiếp, giữ lại hay chuyển sang trạng thái cần can thiệp?
-- Nếu mapping destination thay đổi giữa lúc event được tạo và lúc retry, dùng mapping tại thời điểm nào?
+- Does the tenant ID live in the event payload or in persisted metadata?
+- Does the serializer preserve the tenant ID accurately when reading the publication back?
+- Can a recovery worker resolve the right tenant without needing a request context?
+- If a tenant is suspended after an event is created, is the policy to continue sending, hold it, or move it to an intervention state?
+- If destination mappings change between event creation and retry, which point-in-time mapping applies?
 
-Với mapping thay đổi theo thời gian, cần quyết định rõ semantics. Một số sự kiện nên dùng destination hiện hành tại thời điểm gửi; một số tích hợp yêu cầu giữ đúng endpoint đã được chấp thuận tại thời điểm phát. Nếu phải giữ lịch sử, có thể lưu phiên bản cấu hình hoặc integration key trong event metadata. Tránh lưu credential hoặc secret trực tiếp vào event.
+For mappings that evolve over time, define clear semantics. Some events should use the destination active at send time; some integrations require keeping the endpoint approved at publish time. If history must be preserved, store a configuration version or integration key in event metadata. Avoid storing credentials or secrets directly in events.
 
-## 9. Cô lập dữ liệu và bảo mật tenant
+## 9. Data isolation and tenant security
 
-Định tuyến đúng destination chưa đủ để bảo vệ dữ liệu. Cần kiểm soát cả producer, broker và consumer:
+Routing to the right destination alone is not enough to protect data. Controls are needed across producer, broker, and consumer:
 
-1. **Producer:** xác thực tenant, kiểm tra aggregate thuộc tenant, chỉ phát event với tenant ID hợp lệ.
-2. **Adapter:** xác minh tenant active, target được phép và destination thuộc cấu hình của tenant.
-3. **Broker:** dùng TLS, service identity và ACL giới hạn quyền publish/consume theo destination hoặc nhóm tenant.
-4. **Consumer:** xác minh producer, tenant metadata và phạm vi dữ liệu trước khi xử lý.
-5. **Persistence:** mọi truy vấn nghiệp vụ dùng tenant predicate hoặc cơ chế phân vùng phù hợp.
+1. **Producer:** authenticate the tenant, verify the aggregate belongs to the tenant, and only publish events with a valid tenant ID.
+2. **Adapter:** verify the tenant is active, the target is allowed, and the destination belongs to the tenant's configuration.
+3. **Broker:** use TLS, service identities, and ACLs restricting publish/consume access by destination or tenant group.
+4. **Consumer:** verify the producer, tenant metadata, and data scope before processing.
+5. **Persistence:** every business query applies a tenant predicate or appropriate partitioning isolation.
 
-Không tin tenant ID chỉ vì nó xuất hiện trong message. Nếu consumer nhận message từ broker dùng chung, nó phải xác thực nguồn gửi và áp dụng tenant scope khi truy vấn dữ liệu. Một message có tenant ID sai có thể dẫn đến truy cập chéo tenant nếu consumer chỉ dựa vào payload để chọn database schema hoặc repository.
+Do not trust a tenant ID merely because it appears in a message. If a consumer reads from a shared broker, it must verify the sender and apply tenant scoping when querying data. A message with a forged tenant ID can cause cross-tenant access if the consumer relies solely on the payload to select a database schema or repository.
 
-Nếu dùng destination riêng, ACL phải ngăn producer tenant A gửi vào destination tenant B và consumer A đọc dữ liệu của B. Nếu dùng destination chung, consumer phải có bộ lọc và kiểm tra tenant đáng tin cậy. Mã hóa đường truyền không thay thế kiểm soát quyền truy cập ở cấp message.
+When using dedicated destinations, ACLs must prevent tenant A's producer from publishing to tenant B's destination and prevent consumer A from reading B's data. When using shared destinations, consumers need reliable tenant filtering and validation. Transport encryption does not replace message-level access control.
 
-## 10. Idempotency và khóa chống trùng theo tenant
+## 10. Idempotency and per-tenant deduplication keys
 
-External event có thể được gửi lại khi broker timeout, worker khởi động lại hoặc publication được phục hồi. Consumer cần idempotency để cùng một event không tạo tác động nghiệp vụ nhiều lần.
+External events can be redelivered during broker timeouts, worker restarts, or publication recovery. Consumers require idempotency so the same event does not apply business effects multiple times.
 
-Một bảng Inbox có thể dùng khóa duy nhất gồm consumer, tenant và event ID:
+An Inbox table can use a unique key combining consumer, tenant, and event ID:
 
 ```sql
 CREATE TABLE processed_event (
@@ -276,96 +276,96 @@ CREATE TABLE processed_event (
 );
 ```
 
-Trong transaction xử lý, consumer ghi Inbox và cập nhật dữ liệu nghiệp vụ cùng lúc. Nếu khóa đã tồn tại, message đó đã được xử lý trong phạm vi consumer và tenant tương ứng. Việc đưa `tenant_id` vào khóa giúp thể hiện phạm vi định danh rõ ràng, nhưng `event_id` vẫn phải duy nhất và ổn định theo quy ước của producer.
+Inside the processing transaction, the consumer inserts into the Inbox table and updates business data atomically. If the key already exists, that message has already been processed for that consumer and tenant. Including `tenant_id` in the key makes the identifier scope explicit, though `event_id` must still be unique and stable per producer conventions.
 
-Nếu event ID được đảm bảo duy nhất toàn hệ thống, khóa `(consumer_name, event_id)` cũng có thể đủ. Chọn một quy ước thống nhất giữa producer và consumer; không để cùng một event bị coi là hai sự kiện khác nhau chỉ vì tenant metadata bị chuẩn hóa khác nhau.
+If event IDs are guaranteed globally unique, `(consumer_name, event_id)` may also suffice. Pick one consistent convention between producers and consumers; never allow the same event to be treated as two distinct events simply because tenant metadata was normalized differently.
 
-Với tác động ngoài database, hãy truyền idempotency key tới hệ thống đích nếu nó hỗ trợ. Nếu không, cần lưu trạng thái yêu cầu và có quy trình đối soát hoặc bù trừ. Routing đúng tenant không giải quyết được việc một lệnh thanh toán hoặc gửi thông báo bị thực hiện hai lần.
+For side effects outside the database, pass an idempotency key to the target system if supported. Otherwise, track request state and provide reconciliation or compensation workflows. Accurate tenant routing does not prevent a payment capture or notification from executing twice.
 
-## 11. Thứ tự sự kiện trong phạm vi tenant
+## 11. Event ordering within tenant scope
 
-Một tenant có thể phát nhiều event liên quan đến cùng aggregate. Nếu consumer yêu cầu thứ tự, cần xác định phạm vi ordering rõ ràng, chẳng hạn theo `tenantId + aggregateId`.
+A tenant may emit multiple events for the same aggregate. When consumers require ordering, define a clear ordering scope, such as `tenantId + aggregateId`.
 
-Các lựa chọn gồm:
+Options include:
 
-- Dùng broker partition key kết hợp tenant ID và aggregate ID để các event liên quan đi cùng partition.
-- Gắn sequence tăng dần theo aggregate và để consumer kiểm tra sequence kế tiếp.
-- Claim hoặc xử lý tuần tự theo aggregate khi dùng worker tự quản lý.
-- Phát hiện event đến sai thứ tự và giữ lại để xử lý sau thay vì áp dụng mù quáng.
+- Using a broker partition key combining tenant ID and aggregate ID so related events land in the same partition.
+- Attaching a monotonically increasing sequence per aggregate and having consumers check the next expected sequence.
+- Claiming or processing sequentially per aggregate when managing custom workers.
+- Detecting out-of-order events and holding them for later handling instead of applying them blindly.
 
-Không giả định rằng thứ tự publish ở một thread được giữ nguyên qua nhiều worker, nhiều partition hoặc nhiều destination. Nếu tenant có nhiều luồng aggregate độc lập, vẫn có thể xử lý song song giữa các aggregate để tránh tuần tự hóa toàn tenant.
+Never assume publishing order on a single thread is preserved across multiple workers, partitions, or destinations. If a tenant has many independent aggregate streams, aggregates can still be processed concurrently to avoid serializing an entire tenant.
 
-## 12. Retry, tenant bị lỗi và fairness
+## 12. Retries, failing tenants, and fairness
 
-Lỗi cấu hình của một tenant không nên làm dừng toàn bộ luồng externalization nếu các tenant khác vẫn hoạt động bình thường. Cần phân loại lỗi theo tenant và destination, đồng thời áp dụng retry có giới hạn.
+A configuration error for one tenant must not halt the entire externalization pipeline while other tenants are healthy. Classify errors by tenant and destination, and apply bounded retries.
 
-| Tình huống | Cách xử lý gợi ý |
+| Scenario | Suggested handling |
 |---|---|
-| Broker tạm thời không sẵn sàng | Retry với exponential backoff và jitter |
-| Endpoint riêng của một tenant lỗi | Retry riêng cho tenant đó, giới hạn concurrency |
-| Tenant bị đình chỉ | Giữ hoặc cách ly publication theo policy đã định nghĩa |
-| Tenant chưa có mapping destination | Báo lỗi cấu hình, không tự tạo destination |
-| Payload không hợp lệ | Đưa vào trạng thái cần can thiệp; không retry vô hạn |
-| Một tenant gửi lưu lượng quá lớn | Rate limit hoặc quota theo tenant |
+| Broker temporarily unavailable | Retry with exponential backoff and jitter |
+| One tenant's dedicated endpoint fails | Retry specifically for that tenant with bounded concurrency |
+| Tenant is suspended | Hold or quarantine publications per defined policy |
+| Tenant lacks a destination mapping | Report configuration error; do not auto-create destinations |
+| Invalid payload | Move to an intervention state; do not retry indefinitely |
+| One tenant sends excessive traffic | Apply per-tenant rate limits or quotas |
 
-Nếu một worker lấy batch gồm nhiều tenant, lỗi lặp của một tenant có thể chiếm worker hoặc làm chậm các tenant khác. Có thể chia queue theo nhóm, giới hạn số tác vụ đồng thời trên mỗi tenant hoặc dùng scheduler công bằng. Tránh tạo một thread riêng cho từng tenant khi số tenant không có giới hạn.
+If one worker pulls a batch spanning multiple tenants, repeated failures from one tenant can starve the worker or delay other tenants. You can shard queues by group, cap concurrent tasks per tenant, or use a fair scheduler. Avoid spawning a dedicated thread per tenant when tenant counts are unbounded.
 
-Retry nên có `eventId`, `tenantId`, target và attempt để truy vết. Nếu mapping destination thay đổi khi retry, ghi nhận mapping version hoặc destination đã chọn theo chính sách để đội vận hành hiểu message được gửi tới đâu.
+Retry logs should include `eventId`, `tenantId`, target, and attempt count for tracing. If destination mappings change during retries, record the mapping version or selected destination per policy so operators know where the message was delivered.
 
-## 13. Kiểm thử định tuyến theo tenant
+## 13. Testing tenant-based routing
 
-Kiểm thử cần chứng minh cả tính đúng đắn của routing và khả năng ngăn truy cập chéo tenant. Các tình huống nên bao gồm:
+Tests should verify both routing accuracy and protection against cross-tenant access. Scenarios should cover:
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to verify |
 |---|---|
-| Tenant A phát event | Resolver chọn destination đã cấu hình cho A |
-| Tenant B phát cùng loại event | Event được định tuyến theo cấu hình B |
-| Tenant ID trong request giả mạo | Service từ chối hoặc dùng tenant từ identity đã xác thực |
-| Aggregate thuộc tenant khác | Repository/service không cho thao tác chéo tenant |
-| Worker xử lý sau khi request kết thúc | Routing vẫn đúng nhờ tenant ID lưu trong event |
-| Publication được phục hồi sau restart | Tenant ID và mapping cần thiết vẫn được khôi phục |
-| Tenant không active hoặc thiếu mapping | Không gửi sang destination mặc định ngoài ý muốn |
-| Tenant A cố gửi tới destination B | Adapter/ACL từ chối |
-| Broker giao message lặp | Consumer idempotent trong đúng tenant scope |
-| Nhiều event cùng aggregate | Ordering được giữ nếu hợp đồng yêu cầu |
-| Một tenant quá tải | Quota/fairness bảo vệ các tenant còn lại |
+| Tenant A emits event | Resolver selects the destination configured for A |
+| Tenant B emits same event type | Event routes according to B's configuration |
+| Spoofed tenant ID in request | Service rejects it or uses tenant from authenticated identity |
+| Aggregate owned by another tenant | Repository/service denies cross-tenant operations |
+| Worker processes after request ends | Routing still succeeds using tenant ID persisted in event |
+| Publication recovered after restart | Tenant ID and required mapping are restored accurately |
+| Inactive tenant or missing mapping | Does not fall back to an unintended default destination |
+| Tenant A tries sending to destination B | Adapter/ACL rejects it |
+| Broker delivers duplicate messages | Consumer is idempotent within the right tenant scope |
+| Multiple events for same aggregate | Ordering holds when required by contract |
+| One tenant overloaded | Quotas/fairness protect remaining tenants |
 
-Một unit test cho resolver có thể cung cấp nhiều tenant và cùng target logic, sau đó xác minh destination khác nhau theo registry. Integration test cần dùng broker hoặc adapter test để kiểm tra routing key, header và ACL. Kiểm thử bất đồng bộ nên bảo đảm worker không cần request ThreadLocal để xác định tenant.
+A unit test for the resolver can supply multiple tenants with the same logical target and verify distinct destinations per the registry. Integration tests should use a broker or adapter test harness to verify routing keys, headers, and ACLs. Asynchronous tests must confirm workers do not require a request `ThreadLocal` to determine the tenant.
 
-Đối với kiểm thử bảo mật, cần có trường hợp cố tình sửa tenant ID trong payload và trường hợp consumer nhận message từ producer không được cấp quyền. Kết quả mong đợi là message bị từ chối hoặc đưa vào luồng cách ly có thể quan sát, không được âm thầm chuyển sang tenant khác.
+For security testing, include cases that deliberately tamper with the tenant ID in payloads and cases where consumers receive messages from unauthorized producers. The expected outcome is that messages are rejected or routed to an observable quarantine flow, never silently applied to another tenant.
 
-## 14. Observability và vận hành multi-tenant
+## 14. Multi-tenant observability and operations
 
-Theo dõi externalization ở cả mức tổng thể và mức tenant. Các metric hữu ích gồm:
+Monitor externalization both globally and at the tenant level. Useful metrics include:
 
-- Tổng số publication đang chờ, đã hoàn tất và thất bại.
-- Độ trễ publication theo target và nhóm tenant.
-- Số lần retry, số publication quá hạn và số lỗi resolve destination.
-- Tỷ lệ lỗi transport, timeout và authentication/ACL.
-- Số message trùng bị consumer loại bỏ.
-- Phân bố lưu lượng và mức sử dụng quota theo tenant.
+- Total pending, completed, and failed publications.
+- Publication latency by target and tenant group.
+- Retry counts, overdue publications, and destination resolution errors.
+- Transport, timeout, and authentication/ACL error rates.
+- Duplicate messages deduplicated by consumers.
+- Traffic distribution and quota utilization per tenant.
 
-Log nên có `eventId`, `tenantId`, event type, target, destination key, attempt và correlation/trace ID. Hạn chế ghi dữ liệu nghiệp vụ nhạy cảm. Với hệ thống có rất nhiều tenant, không dùng tenant ID làm metric label không giới hạn vì cardinality cao có thể làm hệ thống metrics quá tải. Có thể dùng log/tracing có kiểm soát hoặc dashboard truy vấn theo tenant khi điều tra.
+Logs should include `eventId`, `tenantId`, event type, target, destination key, attempt count, and correlation/trace ID. Limit logging of sensitive business data. In systems with a very large number of tenants, avoid using tenant ID as an unbounded metric label since high cardinality can overload the metrics backend. Use controlled logging/tracing or per-tenant query dashboards during investigations.
 
-Đặt cảnh báo cho publication chờ quá lâu, lỗi mapping tăng đột biến, một tenant vượt quota hoặc consumer nhận message có tenant không hợp lệ. Cảnh báo cần đủ thông tin để phân biệt lỗi riêng một tenant với sự cố toàn hệ thống.
+Set alerts for overly aged pending publications, sudden spikes in mapping failures, a tenant exceeding quota, or consumers receiving messages with invalid tenants. Alerts should carry enough context to distinguish an isolated tenant issue from a system-wide outage.
 
-## 15. Checklist thiết kế
+## 15. Design checklist
 
-Trước khi triển khai định tuyến theo tenant, hãy xác nhận:
+Before rolling out tenant-based routing, verify:
 
-- [ ] Tenant ID được lấy từ nguồn đã xác thực và được kiểm tra quyền.
-- [ ] Aggregate được truy cập trong đúng tenant scope.
-- [ ] Event lưu tenant ID bất biến; worker không phụ thuộc request ThreadLocal.
-- [ ] `@Externalized` và target logic được dùng đúng mục đích; mapping vật lý nằm ở adapter/configuration.
-- [ ] Chiến lược destination (dùng chung, partition hoặc riêng) phù hợp với isolation và quy mô.
-- [ ] Resolver chỉ chọn destination từ registry cấu hình được quản trị.
-- [ ] Tenant bị đình chỉ hoặc thiếu mapping có policy rõ ràng.
-- [ ] Broker ACL và consumer authorization bảo vệ ranh giới tenant.
-- [ ] Payload không chứa credential hoặc dữ liệu vượt mục đích tích hợp.
-- [ ] Event ID ổn định và consumer idempotent.
-- [ ] Ordering được xác định theo tenant/aggregate nếu nghiệp vụ yêu cầu.
-- [ ] Retry, quota và concurrency không để một tenant chiếm hết tài nguyên.
-- [ ] Có kiểm thử tenant giả mạo, routing sai, phục hồi sau restart và message trùng.
-- [ ] Metric, log và cảnh báo hỗ trợ điều tra theo tenant mà không tạo cardinality quá cao.
+- [ ] Tenant ID comes from an authenticated source and is authorized.
+- [ ] Aggregates are accessed within the proper tenant scope.
+- [ ] Events store an immutable tenant ID; workers do not depend on request `ThreadLocal`s.
+- [ ] `@Externalized` and logical targets are used appropriately; physical mapping lives in adapters/configuration.
+- [ ] Destination strategy (shared, partitioned, or dedicated) matches isolation and scale needs.
+- [ ] Resolver only picks destinations from a governed configuration registry.
+- [ ] Clear policies exist for suspended tenants or missing mappings.
+- [ ] Broker ACLs and consumer authorization protect tenant boundaries.
+- [ ] Payloads contain no credentials or data beyond integration needs.
+- [ ] Event IDs are stable and consumers are idempotent.
+- [ ] Ordering is defined per tenant/aggregate where required by the business.
+- [ ] Retries, quotas, and concurrency prevent one tenant from exhausting shared resources.
+- [ ] Tests cover spoofed tenants, misrouting, recovery across restarts, and duplicate messages.
+- [ ] Metrics, logs, and alerts support per-tenant investigation without excessive cardinality.
 
-Định tuyến theo tenant bắt đầu từ việc xác định tenant đáng tin cậy tại ranh giới nghiệp vụ và lưu tenant identity cùng event. Externalization adapter dùng dữ liệu bền vững đó để resolve target logic thành destination, trong khi broker và consumer tiếp tục kiểm tra quyền truy cập. Kết hợp routing, isolation, idempotency, retry và observability giúp một ứng dụng Spring Modulith phục vụ nhiều tenant mà vẫn giữ được ranh giới dữ liệu và vận hành rõ ràng.
+Tenant-based routing starts with establishing a trusted tenant identity at the business boundary and storing that tenant identity alongside the event. Externalization adapters use that persisted data to resolve logical targets into destinations, while brokers and consumers enforce access checks. Combining routing, isolation, idempotency, retries, and observability lets a Spring Modulith application serve multiple tenants while keeping data and operational boundaries clear.

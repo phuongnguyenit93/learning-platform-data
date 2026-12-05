@@ -1,31 +1,31 @@
-# Tùy chọn không nhận giá trị do nháy, escape, arity hoặc tên khai báo
+# Options Not Receiving Values Due to Quoting, Escaping, Arity, or Declared Names
 
-Một command Spring Shell có thể nhận đúng tên lệnh nhưng tham số option lại thành rỗng, bị cắt ở dấu cách, nhận nhầm một argument khác hoặc báo rằng option không có giá trị. Nguyên nhân thường nằm ở cách parser chia từ, cách đặt dấu nháy và escape, số token mà option được phép nhận hoặc tên option không khớp với khai báo.
+A Spring Shell command may match the right command name yet leave an option parameter empty, truncate it at a space, misbind another argument, or report that the option has no value. The cause usually lies in how the parser tokenizes input, how quotes and escapes are placed, how many tokens an option is allowed to consume, or a mismatch between the supplied option name and its declaration.
 
-Spring Shell 4 có parser riêng cho cú pháp command. Parser xử lý chuỗi input trước khi Spring bind option vào tham số method. Vì vậy, cần xác định lỗi xảy ra ở bước parse, bước nhận diện tên option hay bước chuyển kiểu dữ liệu. Chỉ nhìn giá trị cuối cùng trong method thường chưa đủ để phân biệt ba trường hợp này.
+Spring Shell 4 uses its own parser for command syntax. The parser processes the input string before Spring binds options to method parameters. Therefore, you need to identify whether the failure occurs during parsing, option-name resolution, or type conversion. Looking only at the final parameter value inside the method is usually not enough to distinguish these three cases.
 
-Bài này dùng Spring Shell 4.0.4 làm mốc. Một số khác biệt về arity và tên option là breaking change khi nâng từ Spring Shell 3.x lên 4.x.
+This guide uses Spring Shell 4.0.4 as the baseline. Several differences in option arity and naming are breaking changes when upgrading from Spring Shell 3.x to 4.x.
 
-## 1. Nhận diện triệu chứng trước khi sửa
+## 1. Identify the Symptom Before Fixing
 
-| Triệu chứng | Nguyên nhân nên kiểm tra đầu tiên |
+| Symptom | Cause to Check First |
 |---|---|
-| Giá trị chỉ còn phần trước dấu cách | Chưa quote toàn bộ giá trị hoặc lớp shell bên ngoài đã xử lý dấu nháy |
-| Giá trị có dấu nháy hoặc backslash sai | Escape không đúng hoặc đang dùng phiên bản có lỗi parser |
-| Parser báo thiếu giá trị option | Thiếu token sau option, token kế tiếp bị nhận diện là option khác hoặc tên option không đúng |
-| Option luôn nhận default value | Option không được nhận diện, không được truyền hoặc bị khai báo với tên khác |
-| Giá trị thứ hai của danh sách biến thành argument | Đang dùng option đơn trị nhưng kỳ vọng option arity kiểu 3.x |
-| Giá trị boolean không như mong đợi | Nhầm giữa boolean flag và option kiểu String |
-| Báo lỗi chuyển đổi kiểu | Parser đã lấy được giá trị nhưng giá trị không chuyển được sang kiểu tham số |
-| Option không được nhận diện | Sai short name/long name, alias cũ không còn được khai báo hoặc viết sai tên |
+| Value keeps only the part before the space | Whole value is not quoted or an outer shell processed quotes |
+| Value has incorrect quotes or backslashes | Improper escaping or running a version with a parser bug |
+| Parser reports missing option value | Missing token after option, next token parsed as another option, or wrong option name |
+| Option always receives its default value | Option was not recognized, not passed, or declared under another name |
+| Second value in a list becomes an argument | Using a single-value option while expecting 3.x-style option arity |
+| Boolean value behaves unexpectedly | Confusion between a boolean flag and a String option |
+| Type conversion error reported | Parser extracted the value, but it cannot convert to the parameter type |
+| Option not recognized | Wrong short/long name, legacy alias no longer declared, or typo |
 
-Hãy dùng một chuỗi đơn giản như **hello** để xác nhận option hoạt động trước. Sau đó thêm dấu cách, dấu nháy, backslash, nhiều token và kiểu dữ liệu phức tạp từng bước. Thay một yếu tố mỗi lần giúp khoanh vùng nguyên nhân.
+Start with a simple value like **hello** to confirm the option works first. Then introduce spaces, quotes, backslashes, multiple tokens, and complex types one step at a time. Changing one factor per test quickly isolates the cause.
 
-## 2. Kiểm tra tên option trong khai báo
+## 2. Check the Declared Option Name
 
-Trong Spring Shell 4, option được khai báo bằng **@Option** trên tham số method. **shortName** là một ký tự; **longName** là tên dài. Tên phải khớp với cú pháp người dùng nhập.
+In Spring Shell 4, options are declared with **@Option** on method parameters. **shortName** is a single character; **longName** is the full name. The name must match the syntax entered by the user.
 
-Ví dụ:
+Example:
 
 ~~~java
 import org.springframework.shell.core.command.annotation.Command;
@@ -35,7 +35,7 @@ import org.springframework.stereotype.Component;
 @Component
 public class TaskCommands {
 
-    @Command(name = "task create", description = "Tạo một công việc.")
+    @Command(name = "task create", description = "Create a task.")
     public String create(
             @Option(shortName = 't', longName = "title", required = true)
             String title,
@@ -51,26 +51,26 @@ public class TaskCommands {
 }
 ~~~
 
-Với khai báo này:
+With this declaration:
 
-| Tên nhập | Hợp lệ? | Lý do |
+| Input Name | Valid? | Reason |
 |---|---|---|
-| **--title** | Có | Khớp longName |
-| **-t** | Có | Khớp shortName |
-| **--priority** | Có | Khớp longName |
-| **-p** | Có | Khớp shortName |
-| **--t** | Không | shortName không dùng tiền tố hai dấu gạch ngang |
-| **-title** | Không | longName không dùng một dấu gạch ngang |
-| **--name** | Không | Không có option tên name |
-| **-tp** | Không | Short option không được ghép nhóm |
+| **--title** | Yes | Matches longName |
+| **-t** | Yes | Matches shortName |
+| **--priority** | Yes | Matches longName |
+| **-p** | Yes | Matches shortName |
+| **--t** | No | shortName does not use a double-dash prefix |
+| **-title** | No | longName does not use a single-dash prefix |
+| **--name** | No | No option named name exists |
+| **-tp** | No | Short options cannot be bundled |
 
-Spring Shell 4 chỉ hỗ trợ một short name và một long name cho mỗi option. Nếu code Spring Shell 3 từng khai báo nhiều alias bằng **shortNames(...)** hoặc **longNames(...)**, các alias phụ đó không tự chuyển sang phiên bản 4.
+Spring Shell 4 supports only one short name and one long name per option. If Spring Shell 3 code previously declared multiple aliases via **shortNames(...)** or **longNames(...)**, those extra aliases do not automatically carry over to version 4.
 
-Ví dụ, khai báo cũ có các tên **--title**, **--name** và **-t**. Sau migration, nếu chỉ giữ **longName = "title"** và **shortName = 't'**, lời gọi dùng **--name** sẽ không còn được nhận diện. Hãy cập nhật script, tài liệu và completion theo tên mới.
+For example, an old declaration had **--title**, **--name**, and **-t**. After migration, if only **longName = "title"** and **shortName = 't'** remain, invocations using **--name** will no longer be recognized. Update scripts, documentation, and completions to match the new names.
 
-## 3. Dùng đúng cú pháp gán giá trị
+## 3. Use the Correct Value Assignment Syntax
 
-Spring Shell 4 hỗ trợ hai dạng cho option dài và hai dạng cho option ngắn:
+Spring Shell 4 supports two forms for long options and two forms for short options:
 
 ~~~text
 task create --title=Quarterly
@@ -79,7 +79,7 @@ task create -t=Quarterly
 task create -t Quarterly
 ~~~
 
-Với giá trị không có khoảng trắng, cả hai dạng đều dễ đọc. Nếu option nhận giá trị có khoảng trắng, quote toàn bộ giá trị:
+For values without spaces, both forms are easy to read. If an option takes a value containing spaces, quote the entire value:
 
 ~~~text
 task create --title="Quarterly report"
@@ -88,136 +88,136 @@ task create -t="Quarterly report"
 task create -t 'Quarterly report'
 ~~~
 
-Trong cả bốn trường hợp, giá trị method nhận được là **Quarterly report**. Dấu nháy bao ngoài không nằm trong giá trị.
+In all four cases, the method receives **Quarterly report**. The surrounding quotes are not included in the value.
 
-Không viết option và giá trị liền nhau mà thiếu dấu bằng hoặc khoảng trắng:
+Do not run the option name and value together without an equals sign or space:
 
 ~~~text
 task create --titleQuarterly
 ~~~
 
-Parser không thể tự đoán phần nào là tên option và phần nào là giá trị. Dùng **--title=Quarterly** hoặc **--title Quarterly**.
+The parser cannot guess where the option name ends and the value begins. Use **--title=Quarterly** or **--title Quarterly**.
 
-## 4. Quote toàn bộ giá trị có khoảng trắng
+## 4. Quote the Entire Value When It Contains Spaces
 
-Spring Shell tách input thành các từ theo khoảng trắng. Nếu giá trị option chứa dấu cách, phải đặt dấu nháy bao quanh toàn bộ giá trị:
-
-~~~text
-task create --title="Báo cáo quý I"
-~~~
-
-Nếu bỏ dấu nháy:
+Spring Shell splits input into tokens on whitespace. If an option value contains spaces, wrap the entire value in quotes:
 
 ~~~text
-task create --title=Báo cáo quý I
+task create --title="Q1 Status Report"
 ~~~
 
-parser có thể hiểu **Báo cáo** là giá trị option và **quý I** là các token tiếp theo. Kết quả là method nhận một phần giá trị, còn phần còn lại có thể bị bind thành argument hoặc làm command báo lỗi.
+If you omit the quotes:
 
-Dấu nháy chỉ bị loại bỏ khi chúng bao trọn giá trị. Ví dụ:
+~~~text
+task create --title=Q1 Status Report
+~~~
+
+the parser may interpret **Q1** as the option value and **Status Report** as the following tokens. Consequently, the method receives only part of the value while the rest may bind as arguments or cause the command to fail.
+
+Quotes are stripped only when they enclose the entire value. For example:
 
 ~~~text
 task create --title=prefix"inside"value
 ~~~
 
-Các dấu nháy ở giữa chuỗi được giữ như ký tự thông thường; chúng không có tác dụng ghép các phần thành một cụm như dấu nháy bao ngoài.
+Quotes in the middle of a string are kept as literal characters; they do not join parts together the way outer quotes do.
 
-Quy tắc này áp dụng cả với positional argument:
+This rule also applies to positional arguments:
 
 ~~~text
-task search "lỗi kết nối cơ sở dữ liệu"
+task search "database connection error"
 ~~~
 
-Nếu tham số là một giá trị duy nhất có dấu cách, hãy quote cả argument hoặc option value.
+If a parameter represents a single value containing spaces, quote the entire argument or option value.
 
-## 5. Chọn loại dấu nháy phù hợp
+## 5. Choose the Right Quote Type
 
-Spring Shell hỗ trợ cả dấu nháy đơn và dấu nháy kép. Dùng loại dấu nháy còn lại để chứa dấu nháy bên trong:
+Spring Shell supports both single and double quotes. Use the opposite quote style to enclose an inner quote:
 
 ~~~text
 task create --title="I'm here"
 task create --title='He said "Done"'
 ~~~
 
-Giá trị lần lượt là:
+The values received are respectively:
 
 ~~~text
 I'm here
 He said "Done"
 ~~~
 
-Nếu nội dung cần chứa đúng loại dấu nháy đang dùng để bao ngoài, escape dấu nháy đó bằng backslash:
+If the content must contain the same quote character used to enclose it, escape that inner quote with a backslash:
 
 ~~~text
 task create --title="He said \"Done\""
 task create --title='I\'m here'
 ~~~
 
-Giá trị sau parse:
+Parsed values:
 
 ~~~text
 He said "Done"
 I'm here
 ~~~
 
-Nếu giá trị cần chứa một backslash thật bên trong vùng được quote, escape nó thành hai backslash:
+If the value must contain a literal backslash inside a quoted region, escape it as two backslashes:
 
 ~~~text
 task create --path="C:\\work\\reports\\q1.txt"
 ~~~
 
-Giá trị nhận được:
+Received value:
 
 ~~~text
 C:\work\reports\q1.txt
 ~~~
 
-Escape sequence chỉ được xử lý bên trong vùng được quote. Một dấu backslash đứng ngoài dấu nháy không có cùng ý nghĩa với backslash nằm trong giá trị đã quote.
+Escape sequences are only processed inside quoted regions. A backslash outside quotes does not behave the same way as a backslash inside a quoted value.
 
-## 6. Không để dấu nháy mở
+## 6. Do Not Leave Quotes Unclosed
 
-Input có dấu nháy không cân bằng bị parser từ chối:
+Input with unbalanced quotes is rejected by the parser:
 
 ~~~text
-task create --title="Báo cáo quý I
+task create --title="Q1 Status Report
 ~~~
 
-Lệnh này thiếu dấu nháy kép đóng. Hãy kiểm tra:
+This command is missing its closing double quote. Check:
 
-- Đã có dấu nháy mở và đóng cùng loại chưa?
-- Dấu nháy đóng có vô tình bị escape không?
-- Có đang dùng dấu nháy cong như **“ ”** hoặc **‘ ’** thay cho dấu nháy ASCII không?
-- Script có bị cắt dòng ngay giữa vùng quote không?
-- Có một lớp shell bên ngoài đã loại bỏ hoặc thay đổi dấu nháy trước khi Spring Shell nhận input không?
+- Are the opening and closing quotes of the same type?
+- Was the closing quote accidentally escaped?
+- Were curly/smart quotes like **“ ”** or **‘ ’** used instead of ASCII quotes?
+- Did a script split the line in the middle of a quoted string?
+- Did an outer shell strip or alter the quotes before Spring Shell received the input?
 
-Spring Shell chỉ nhận và phân tích chuỗi mà runner chuyển đến parser. Nếu ký tự đã bị thay đổi trước đó, sửa cú pháp bên trong Spring Shell sẽ không giải quyết được.
+Spring Shell only receives and parses the string passed by the runner to the parser. If characters were already altered earlier, adjusting syntax inside Spring Shell will not fix it.
 
-## 7. Phân biệt parser của Spring Shell với shell của hệ điều hành
+## 7. Distinguish the Spring Shell Parser from the OS Shell
 
-Khi nhập command trực tiếp tại prompt Spring Shell, parser nhận dòng input do shell tương tác cung cấp. Khi khởi chạy JAR từ Bash, PowerShell, CMD hoặc một script, shell hệ điều hành xử lý quoting trước khi JVM nhận đối số.
+When typing commands directly at the Spring Shell prompt, the parser receives the line from the interactive shell. When launching the JAR from Bash, PowerShell, CMD, or a script, the OS shell processes quoting before the JVM receives the arguments.
 
-Vì vậy có thể có hai lớp diễn giải:
+There may therefore be two layers of interpretation:
 
-1. Bash, PowerShell hoặc CMD tách command line và chuyển các argument cho JVM.
-2. Spring Shell xử lý cú pháp command theo runner và parser của ứng dụng.
+1. Bash, PowerShell, or CMD splits the command line and passes arguments to the JVM.
+2. Spring Shell parses command syntax via the application's runner and parser.
 
-Không sao chép nguyên văn một dòng chạy trong REPL sang Bash hoặc PowerShell rồi mặc định kết quả giống nhau. Hãy test cả hai đường chạy nếu sản phẩm hỗ trợ cả tương tác và automation.
+Do not copy a line verbatim from the REPL into Bash or PowerShell and assume identical results. Test both execution paths if your CLI supports both interactive and automated usage.
 
-Khi dùng **ProcessBuilder** trong test Java, mỗi phần tử trong danh sách là một argument riêng và không có shell hệ điều hành tự động phân tích chuỗi. Không thêm dấu nháy Bash hoặc CMD quanh từng phần tử chỉ để giữ khoảng trắng. Hãy tạo test process-level với đúng runner mà ứng dụng phát hành sử dụng.
+When using **ProcessBuilder** in Java tests, each element in the argument list is a separate argument and no OS shell parses the strings automatically. Do not wrap individual elements in Bash or CMD quotes just to preserve spaces. Write process-level tests with the exact runner your application ships with.
 
-Ví dụ, nếu wrapper tự tạo chuỗi command line, cần kiểm tra cách wrapper quote giá trị có dấu cách trên từng hệ điều hành. Bash, PowerShell và CMD không có cùng quy tắc escape.
+For example, if a wrapper builds a command-line string dynamically, inspect how it quotes values containing spaces on each OS. Bash, PowerShell, and CMD do not share the same escaping rules.
 
-## 8. Kiểm tra option boolean
+## 8. Check Boolean Options
 
-Option khai báo kiểu **boolean** hoặc **Boolean** có thể được gọi không cần giá trị:
+An option declared as **boolean** or **Boolean** can be invoked without a value:
 
 ~~~text
 task create --verbose
 ~~~
 
-Lời gọi này đặt **verbose = true**.
+This invocation sets **verbose = true**.
 
-Có thể truyền giá trị tường minh:
+You can also pass a value explicitly:
 
 ~~~text
 task create --verbose=true
@@ -226,58 +226,58 @@ task create --verbose true
 task create --verbose false
 ~~~
 
-Khi dùng dạng có khoảng trắng, token tiếp theo chỉ được tiêu thụ làm giá trị boolean nếu nó là **true** hoặc **false** (không phân biệt chữ hoa/chữ thường). Nếu token tiếp theo là một từ khác, token đó vẫn được xem như argument.
+When using the space-separated form, the next token is consumed as the boolean value only if it is **true** or **false** (case-insensitive). If the next token is any other word, it remains treated as an argument.
 
-Ví dụ:
+Example:
 
 ~~~text
 task create --verbose report
 ~~~
 
-Trong trường hợp này, **report** không phải giá trị boolean nên vẫn là argument. Người dùng có thể nghĩ option đã nhận giá trị report, nhưng thực tế method nhận **verbose = true** và argument report được xử lý riêng.
+In this case, **report** is not a boolean literal, so it remains an argument. A user might expect the option to receive the value report, but the method actually receives **verbose = true** and the argument report is handled separately.
 
-Các option không phải boolean cần một giá trị. Đừng gọi option String như một flag không giá trị:
+Non-boolean options require a value. Do not invoke a String option like a valueless flag:
 
 ~~~text
 task create --title
 ~~~
 
-Hãy truyền giá trị sau dấu bằng hoặc sau khoảng trắng.
+Pass the value after an equals sign or a space.
 
-Short option không được ghép nhóm. Ví dụ **-abc** không phải cách viết gộp của ba flag **-a**, **-b**, **-c**; hãy viết từng option riêng.
+Short options cannot be bundled. For example, **-abc** is not shorthand for the three flags **-a**, **-b**, and **-c**; write each option separately.
 
-## 9. Kiểm tra defaultValue và required
+## 9. Check defaultValue and required
 
-Khai báo option có thể quy định **required** và **defaultValue**:
+Option declarations can specify **required** and **defaultValue**:
 
 ~~~java
 @Option(longName = "priority", defaultValue = "normal")
 String priority
 ~~~
 
-Nếu người dùng không truyền option, Spring Shell dùng giá trị mặc định đã khai báo. Nếu option bắt buộc:
+If the user omits the option, Spring Shell uses the declared default value. If the option is required:
 
 ~~~java
 @Option(longName = "title", required = true)
 String title
 ~~~
 
-parser/binder phải báo lỗi khi thiếu option bắt buộc.
+the parser/binder reports an error when the required option is missing.
 
-Khi method luôn nhận **normal** dù người dùng đã truyền **--priority=high**, hãy kiểm tra theo thứ tự:
+When a method always receives **normal** even though the user passed **--priority=high**, check in order:
 
-1. Tên option trong lệnh có đúng longName hoặc shortName không?
-2. Option có được khai báo trên đúng command method không?
-3. Lệnh có thực sự gọi đúng command/subcommand không?
-4. Giá trị có bị tách thành argument do thiếu quote không?
-5. Có wrapper hoặc custom parser đang thay đổi input không?
-6. Method có đang ghi đè giá trị đã bind bằng một default riêng không?
+1. Does the option name in the command match longName or shortName?
+2. Is the option declared on the right command method?
+3. Did the invocation actually route to the intended command/subcommand?
+4. Was the value split into an argument due to missing quotes?
+5. Is a wrapper or custom parser modifying the input?
+6. Is the method overwriting the bound value with a local fallback?
 
-Không kết luận parser lỗi chỉ vì biến có giá trị mặc định. Trước tiên hãy xác nhận option có được nhận diện và truyền vào đúng tham số.
+Do not conclude the parser is broken just because a variable holds its default value. First confirm whether the option was recognized and bound to the right parameter.
 
-## 10. Kiểm tra thay đổi arity khi nâng từ Spring Shell 3 lên 4
+## 10. Check Arity Changes When Upgrading from Spring Shell 3 to 4
 
-Đây là nguyên nhân thường gặp khi nâng phiên bản. Spring Shell 3 hỗ trợ option nhiều giá trị qua **OptionArity**, ví dụ:
+This is a frequent issue during version upgrades. Spring Shell 3 supported multi-value options via **OptionArity**, such as:
 
 - **ZERO**
 - **ZERO_OR_ONE**
@@ -285,17 +285,17 @@ Không kết luận parser lỗi chỉ vì biến có giá trị mặc định. 
 - **ZERO_OR_MORE**
 - **ONE_OR_MORE**
 
-Spring Shell 4 đã bỏ option arity. Một option là một giá trị được đặt tên. Nếu code cũ dùng option để nhận một danh sách token, không thể giữ nguyên hành vi chỉ bằng cách đổi package hoặc đổi annotation.
+Spring Shell 4 removed option arity. An option represents a single named value. If legacy code used an option to capture a list of tokens, you cannot keep the same behavior merely by updating packages or annotations.
 
-Ví dụ cách nghĩ cũ:
+Example of the old assumption:
 
 ~~~text
 task delete --ids 101 102 103
 ~~~
 
-Nếu option **--ids** trước đây có arity nhiều giá trị, sau khi nâng cấp các token tiếp theo không còn được gom vào option theo cơ chế cũ. Token dư có thể bị xem là positional argument hoặc gây lỗi khi bind.
+If **--ids** previously used multi-value arity, after upgrading the subsequent tokens are no longer collected into the option under the old rules. Extra tokens may be treated as positional arguments or fail during binding.
 
-Trong Spring Shell 4, dữ liệu nhiều giá trị thường được mô hình hóa thành positional arguments bằng **@Arguments** trên mảng hoặc collection:
+In Spring Shell 4, multi-value inputs are normally modeled as positional arguments using **@Arguments** on an array or collection:
 
 ~~~java
 import java.util.List;
@@ -307,47 +307,47 @@ import org.springframework.stereotype.Component;
 @Component
 public class TaskDeleteCommands {
 
-    @Command(name = "task delete", description = "Xóa các công việc theo mã.")
+    @Command(name = "task delete", description = "Delete tasks by ID.")
     public String delete(
-            @Arguments(description = "Danh sách mã công việc", arity = 10)
+            @Arguments(description = "List of task IDs", arity = 10)
             List<String> ids) {
 
         if (ids.isEmpty()) {
-            return "Cần cung cấp ít nhất một mã công việc.";
+            return "At least one task ID is required.";
         }
-        return "Số công việc được chọn: " + ids.size();
+        return "Selected tasks count: " + ids.size();
     }
 }
 ~~~
 
-Lời gọi tương ứng:
+Corresponding invocation:
 
 ~~~text
 task delete 101 102 103
 ~~~
 
-**@Arguments** nhận mảng hoặc collection. Nếu không đặt arity, nó thu thập các argument còn lại. Khi đặt arity, giá trị đó giới hạn số token tối đa được gom; các token còn lại được xử lý như argument hoặc option riêng. Arity ở đây không tự bảo đảm số lượng tối thiểu hoặc chính xác theo nghiệp vụ. Nếu cần đúng hai giá trị, hãy kiểm tra kích thước collection trong command.
+**@Arguments** accepts an array or collection. Without arity, it collects the remaining arguments. When arity is set, that number caps the maximum tokens collected; remaining tokens are processed as separate arguments or options. Arity here does not automatically enforce a minimum or exact business count. If you need strictly two values, validate the collection size inside the command.
 
-Nếu bắt buộc phải giữ cú pháp có tên như **--ids**, hãy thiết kế option đó thành một giá trị đơn, ví dụ một chuỗi có định dạng được công bố rõ ràng, rồi parse và validate chuỗi trong service. Không giả định Spring Shell 4 sẽ tự gom nhiều token sau một option như Spring Shell 3.
+If you must retain a named syntax such as **--ids**, design that option as a single value—such as a string with a clearly documented delimiter format—and parse and validate it in your service. Do not assume Spring Shell 4 will collect multiple tokens after an option the way Spring Shell 3 did.
 
-## 11. Phân biệt option đơn trị với argument nhiều giá trị
+## 11. Distinguish Single-Value Options from Multi-Value Arguments
 
-Trong Spring Shell 4:
+In Spring Shell 4:
 
-| Nhu cầu | Cách khai báo |
+| Need | Declaration |
 |---|---|
-| Một chuỗi tên công việc | **@Option** hoặc **@Argument** kiểu String |
-| Một số lượng | **@Option** kiểu int hoặc long |
-| Một giá trị enum | **@Option** kiểu enum |
-| Một đường dẫn | **@Option** kiểu Path |
-| Một danh sách positional token | **@Arguments** trên List hoặc array |
-| Một số lượng token giới hạn | **@Arguments(arity = n)** |
+| A single task title string | **@Option** or **@Argument** of type String |
+| A count | **@Option** of type int or long |
+| An enum value | **@Option** of enum type |
+| A file path | **@Option** of type Path |
+| A list of positional tokens | **@Arguments** on a List or array |
+| A bounded number of tokens | **@Arguments(arity = n)** |
 
-Không dùng **@Arguments** với kỳ vọng nó sẽ thu thập nhiều giá trị cho một option có tên. Nó nhận positional arguments. Nếu cú pháp nghiệp vụ cần một option nhiều giá trị, hãy cân nhắc thay đổi cú pháp hoặc dùng một định dạng đơn trị có quy tắc parse riêng.
+Do not use **@Arguments** expecting it to collect multiple values for a named option. It binds positional arguments. If business syntax requires a multi-value option, consider changing the syntax or using a single-value format with custom parsing.
 
-## 12. Kiểm tra kiểu dữ liệu sau khi parser đã nhận giá trị
+## 12. Check Data Types After the Parser Extracts the Value
 
-Một số trường hợp option đã được parse đúng nhưng method vẫn không nhận giá trị mong đợi vì conversion hoặc validation:
+Sometimes an option is parsed properly yet the method still fails to receive the expected value due to conversion or validation:
 
 ~~~java
 @Command(name = "task limit")
@@ -357,48 +357,48 @@ public String limit(
 }
 ~~~
 
-Các lời gọi:
+Invocations:
 
 ~~~text
 task limit --count=5
 task limit --count=abc
 ~~~
 
-Lệnh đầu có thể chuyển thành số nguyên. Lệnh thứ hai có token giá trị nhưng không thể chuyển thành **int**. Đây là lỗi conversion, không phải lỗi quote hoặc tên option.
+The first command converts cleanly to an integer. The second has a value token, but it cannot be converted to **int**. This is a conversion error, not a quoting or option-naming issue.
 
-Khi chẩn đoán:
+When diagnosing:
 
-- Tạm dùng kiểu **String** để xác nhận parser đã lấy đúng văn bản.
-- Sau khi xác nhận, đổi lại kiểu domain mong muốn.
-- Kiểm tra thông báo conversion/validation riêng.
-- Không chuyển mọi tham số về String trong code production chỉ để né lỗi chuyển kiểu.
+- Temporarily use **String** to confirm the parser extracted the exact text.
+- Once verified, restore the target domain type.
+- Inspect conversion/validation error messages separately.
+- Do not change all parameters to String in production code just to dodge conversion errors.
 
-Với enum, xác nhận tên giá trị có tồn tại và đúng quy tắc chuyển đổi. Với Path hoặc số, kiểm tra giá trị có đúng định dạng và nằm trong phạm vi cho phép.
+For enums, confirm the value name exists and follows conversion rules. For Path or numeric types, check that the value is well-formed and within allowed bounds.
 
-## 13. Dùng help để xác minh khai báo
+## 13. Use help to Verify the Declaration
 
-Trước khi thử nhiều biến thể quote, xem help của đúng command:
+Before experimenting with quoting variations, inspect help for that exact command:
 
 ~~~text
 help task create
 task create --help
 ~~~
 
-Kiểm tra:
+Check:
 
-- Tên command và subcommand.
-- Short name và long name của từng option.
-- Option có bắt buộc hay có default value.
-- Kiểu dữ liệu hoặc mô tả giá trị.
-- Positional arguments và danh sách arguments.
+- Command and subcommand names.
+- Each option's short name and long name.
+- Whether the option is required or has a default value.
+- Data type or value description.
+- Positional arguments and argument lists.
 
-Nếu help không hiển thị option như mong đợi, vấn đề có thể nằm ở command registration, component scan hoặc khai báo annotation thay vì cú pháp người dùng nhập.
+If help does not display the option as expected, the issue may lie in command registration, component scanning, or annotation declarations rather than user input syntax.
 
-Trong Spring Shell 4, **@Option** có các thuộc tính **shortName**, **longName**, **description**, **required** và **defaultValue**. Hãy xác nhận method nằm trong bean Spring được quản lý và command đã được đăng ký.
+In Spring Shell 4, **@Option** provides attributes **shortName**, **longName**, **description**, **required**, and **defaultValue**. Confirm the method belongs to a Spring-managed bean and the command is registered.
 
-## 14. Kiểm tra nhanh giá trị thực tế mà method nhận
+## 14. Quickly Inspect the Actual Value Received by the Method
 
-Khi cần xác nhận parser đã bind giá trị nào, có thể tạo một command chẩn đoán tạm trong môi trường phát triển:
+When you need to confirm what value the parser bound, you can create a temporary diagnostic command in development:
 
 ~~~java
 @Command(name = "debug option")
@@ -412,7 +412,7 @@ public String debugOption(
 }
 ~~~
 
-Thử các input:
+Test inputs:
 
 ~~~text
 debug option --message=hello
@@ -421,129 +421,129 @@ debug option --message="He said \"Hi\""
 debug option --message='C:\\work\\file.txt'
 ~~~
 
-Chỉ in độ dài hoặc trạng thái có/không nếu giá trị có thể chứa token, mật khẩu hoặc dữ liệu nhạy cảm. Không ghi raw option value vào log production chỉ để chẩn đoán.
+Only print length or presence if the value might contain tokens, passwords, or sensitive data. Do not write raw option values to production logs just for troubleshooting.
 
-Sau khi xác nhận parser và binder, xóa command debug tạm hoặc giới hạn nó trong profile phát triển.
+After verifying parser and binder behavior, remove the temporary debug command or restrict it to a development profile.
 
-## 15. Kiểm tra phiên bản parser và lỗi escaped quote
+## 15. Check Parser Version and the Escaped Quote Bug
 
-Spring Shell 4.0.4 có bản sửa cho lỗi **#1374**, liên quan đến việc xử lý escaped quote không chính xác trong **DefaultCommandParser**.
+Spring Shell 4.0.4 includes a fix for issue **#1374**, involving incorrect handling of escaped quotes in **DefaultCommandParser**.
 
-Nếu ứng dụng đang dùng Spring Shell 4.0.3 hoặc cũ hơn và giá trị có dấu nháy escape bị cắt, bị giữ sai ký tự hoặc làm parser hiểu nhầm token, hãy:
+If the application is running Spring Shell 4.0.3 or earlier and values containing escaped quotes are truncated, retain stray characters, or cause the parser to misread tokens:
 
-1. Ghi lại input nhỏ nhất có thể tái hiện lỗi.
-2. Chạy lại cùng input với quote đơn và quote kép.
-3. Kiểm tra backslash trước dấu nháy có đúng quy tắc không.
-4. Nâng lên Spring Shell 4.0.4 hoặc bản vá mới hơn tương thích.
-5. Chạy lại test parser trên đúng phiên bản runtime mà ứng dụng phát hành.
+1. Record the smallest input that reproduces the issue.
+2. Re-run the same input with both single and double quotes.
+3. Verify the backslash before the quote follows syntax rules.
+4. Upgrade to Spring Shell 4.0.4 or a newer compatible patch release.
+5. Re-run parser tests against the exact runtime version the application ships.
 
-Không viết workaround escape nhiều lần trước khi xác định phiên bản. Một chuỗi đã được escape để né lỗi cũ có thể trở thành dữ liệu sai khi chạy trên phiên bản đã sửa.
+Do not pile on multiple escaping workarounds before checking the version. A string double-escaped to dodge an old bug can become corrupted data on the fixed version.
 
-## 16. Khi nào cần tùy biến CommandParser?
+## 16. When Is Customizing CommandParser Needed?
 
-Spring Shell 4 có **CommandParser** và implementation mặc định **DefaultCommandParser**. Parser mặc định hỗ trợ cú pháp option, argument, quote và escape đã mô tả ở trên.
+Spring Shell 4 provides **CommandParser** and the default implementation **DefaultCommandParser**. The default parser supports the option, argument, quoting, and escaping syntax described above.
 
-Chỉ cân nhắc parser tùy chỉnh khi ứng dụng thật sự cần một grammar khác, ví dụ:
+Consider a custom parser only when the application genuinely needs a different grammar, for example:
 
-- Muốn dùng cú pháp option riêng của một hệ thống cũ.
-- Cần quy tắc quote đặc thù không tương thích parser mặc định.
-- Cần chuyển đổi một định dạng input chuyên biệt trước khi tạo ParsedInput.
+- Supporting legacy option syntax from an older system.
+- Requiring special quoting rules incompatible with the default parser.
+- Transforming a specialized input format before creating ParsedInput.
 
-Parser tùy chỉnh được đăng ký thành bean trong application context. Trước khi thay parser, hãy xác nhận lỗi không đến từ tên option, khai báo arity cũ, version bug hoặc lớp shell của hệ điều hành.
+A custom parser is registered as a bean in the application context. Before replacing the parser, verify the problem does not stem from option names, old arity declarations, a version bug, or the OS shell layer.
 
-Một parser tự viết phải xử lý nhất quán tên command, option, argument, quote và lỗi cú pháp. Nếu chỉ cần hỗ trợ một alias cũ hoặc một định dạng danh sách, thường nên chuyển đổi ở wrapper hoặc tầng command thay vì thay toàn bộ parser.
+A custom parser must consistently handle command names, options, arguments, quoting, and syntax errors. If you only need to support an old alias or a list format, it is usually better to handle conversion in a wrapper or at the command layer rather than replacing the whole parser.
 
-## 17. Ma trận tái hiện lỗi
+## 17. Reproduction Test Matrix
 
-Sau khi sửa, chạy lại các ca sau trên đúng phiên bản Spring Shell và runner sẽ phát hành:
+After fixing, re-run the following cases on the exact Spring Shell version and runner you ship:
 
-| Nhóm | Input | Kết quả cần xác nhận |
+| Group | Input | Expected Result |
 |---|---|---|
-| Tên dài | **--title=hello** | Bind đúng option |
-| Tên dài có khoảng trắng | **--title="hello world"** | Nhận đủ chuỗi |
-| Tên ngắn | **-t=hello** | Bind đúng option |
-| Tên ngắn có khoảng trắng | **-t "hello world"** | Nhận đủ chuỗi |
-| Dấu nháy đơn | **--title='hello world'** | Bỏ dấu nháy bao ngoài |
-| Dấu nháy kép | **--title="hello world"** | Bỏ dấu nháy bao ngoài |
-| Nháy lồng khác loại | **--title='He said "Hi"'** | Giữ dấu nháy bên trong |
-| Escape nháy kép | **--title="He said \"Hi\""** | Nhận dấu nháy kép literal |
-| Escape backslash | **--path="C:\\work\\file.txt"** | Nhận backslash đúng |
-| Quote không cân bằng | **--title="hello** | Parser báo lỗi |
-| Option không tồn tại | **--name=hello** | Báo option không được khai báo |
-| Boolean flag | **--verbose** | Giá trị true |
-| Boolean false | **--verbose=false** | Giá trị false |
-| Boolean token sau option | **--verbose false** | Giá trị false |
-| Short option ghép | **-abc** | Không được coi là ba option |
-| Giá trị sai kiểu | **--count=abc** cho int | Báo lỗi conversion |
-| Option nhiều token kiểu 3.x | **--ids 1 2 3** | Không giả định option gom cả ba token trong v4 |
-| Arguments nhiều token | **task delete 1 2 3** với @Arguments | Collection nhận các token theo arity |
-| Runner bên ngoài | Gọi từ Bash/PowerShell/ProcessBuilder | Kết quả phù hợp với argv thực tế |
+| Long name | **--title=hello** | Option binds properly |
+| Long name with spaces | **--title="hello world"** | Receives full string |
+| Short name | **-t=hello** | Option binds properly |
+| Short name with spaces | **-t "hello world"** | Receives full string |
+| Single quotes | **--title='hello world'** | Outer quotes stripped |
+| Double quotes | **--title="hello world"** | Outer quotes stripped |
+| Nested opposite quotes | **--title='He said "Hi"'** | Inner quotes preserved |
+| Escaped double quotes | **--title="He said \"Hi\""** | Literal double quotes preserved |
+| Escaped backslash | **--path="C:\\work\\file.txt"** | Literal backslashes preserved |
+| Unbalanced quotes | **--title="hello** | Parser reports error |
+| Unknown option | **--name=hello** | Reports undeclared option |
+| Boolean flag | **--verbose** | Value is true |
+| Boolean false | **--verbose=false** | Value is false |
+| Boolean token after option | **--verbose false** | Value is false |
+| Bundled short options | **-abc** | Not treated as three options |
+| Wrong type value | **--count=abc** for int | Conversion error reported |
+| 3.x multi-token option | **--ids 1 2 3** | Do not expect the option to collect all three tokens in v4 |
+| Multi-token arguments | **task delete 1 2 3** with @Arguments | Collection receives tokens up to arity |
+| External runner | Run from Bash/PowerShell/ProcessBuilder | Result matches actual argv passed |
 
-## 18. Quy trình xử lý sự cố theo thứ tự
+## 18. Ordered Troubleshooting Procedure
 
-Khi người dùng báo option không nhận giá trị, xử lý theo thứ tự:
+When users report an option is not receiving its value, follow these steps in order:
 
-1. Mở help và xác nhận tên option được khai báo.
-2. Thử một giá trị đơn giản không có dấu cách: **--option=value**.
-3. Thử dạng tách token: **--option value**.
-4. Thêm dấu nháy bao quanh toàn bộ giá trị có khoảng trắng.
-5. Thử đổi loại quote và escape đúng dấu nháy bên trong.
-6. Kiểm tra có token nào bắt đầu bằng dấu gạch ngang khiến parser nhận nhầm thành option khác không.
-7. Xác nhận kiểu boolean hay kiểu dữ liệu thông thường.
-8. Kiểm tra option có arity nhiều giá trị từ code Spring Shell 3 cũ không.
-9. Xác nhận tên short/long và alias đã chuyển đúng sang Spring Shell 4.
-10. Xác nhận conversion và Bean Validation sau bước parse.
-11. Kiểm tra phiên bản, đặc biệt lỗi escaped quote được sửa trong 4.0.4.
-12. Nếu chỉ runner bên ngoài bị lỗi, kiểm tra lớp quoting của Bash/PowerShell/CMD và cách chuyển argv.
-13. Chỉ viết CommandParser tùy chỉnh khi grammar mặc định thực sự không đáp ứng yêu cầu.
+1. Open help and confirm the declared option name.
+2. Try a simple value without spaces: **--option=value**.
+3. Try the space-separated form: **--option value**.
+4. Wrap the entire value containing spaces in quotes.
+5. Try switching quote styles and escaping inner quotes properly.
+6. Check whether any token begins with a dash, causing the parser to treat it as another option.
+7. Confirm whether the parameter is boolean or a regular value type.
+8. Check whether the option relied on multi-value arity from old Spring Shell 3 code.
+9. Verify short/long names and aliases were properly migrated to Spring Shell 4.
+10. Check type conversion and Bean Validation after parsing.
+11. Check the library version, especially the escaped-quote fix in 4.0.4.
+12. If only external runners fail, inspect Bash/PowerShell/CMD quoting and how argv is passed.
+13. Write a custom CommandParser only when the default grammar truly cannot meet requirements.
 
-## 19. Lỗi thường gặp
+## 19. Common Errors
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Error | Cause | Resolution |
 |---|---|---|
-| Giá trị bị cắt tại khoảng trắng | Không quote toàn bộ giá trị | Dùng nháy đơn hoặc kép bao quanh |
-| Dấu nháy còn trong giá trị | Quote không bao toàn bộ chuỗi | Đặt quote ở đầu và cuối value |
-| Dấu nháy lồng bị mất | Chưa escape loại quote trùng với quote bao ngoài | Escape bằng backslash |
-| Backslash bị mất | Chưa escape backslash bên trong vùng quote | Dùng hai backslash cho một backslash literal |
-| Parser báo quote lỗi | Thiếu quote đóng hoặc escape nhầm quote đóng | Kiểm tra cặp quote và backslash |
-| Option không nhận diện | Sai tên khai báo hoặc dùng alias cũ | Đối chiếu @Option shortName/longName |
-| Option luôn có default | Option không được truyền hoặc tên không khớp | Kiểm tra help và tên lệnh thực tế |
-| Giá trị thứ hai không thuộc option | Kỳ vọng option arity kiểu 3.x | Chuyển sang @Arguments hoặc thiết kế option đơn trị |
-| Boolean nhận true ngoài dự kiến | Flag không có value hoặc token sau không phải true/false | Truyền --flag=false rõ ràng |
-| Short option không hoạt động | Ghép nhiều short option | Viết từng option riêng |
-| Giá trị có dấu gạch đầu dòng bị hiểu nhầm | Token trông giống option tiếp theo | Dùng dạng --key=-value để gắn giá trị cùng token |
-| Lỗi chỉ xuất hiện ngoài REPL | Shell hệ điều hành đã xử lý quote trước JVM | Kiểm thử runner và wrapper theo hệ điều hành |
-| Escape quote sai trên bản cũ | DefaultCommandParser có lỗi đã được sửa ở 4.0.4 | Nâng phiên bản và chạy regression test |
-| Method nhận chuỗi nhưng conversion thất bại | Kiểu tham số không phù hợp giá trị | Kiểm tra converter và validation |
+| Value truncated at space | Entire value was not quoted | Wrap with single or double quotes |
+| Quotes remain in value | Quotes do not enclose the entire string | Place quotes at the start and end of the value |
+| Inner quotes stripped | Same quote type as outer quotes not escaped | Escape with a backslash |
+| Backslashes lost | Backslashes inside quotes not escaped | Use two backslashes per literal backslash |
+| Parser reports quote error | Missing closing quote or closing quote accidentally escaped | Check quote pairs and backslashes |
+| Option not recognized | Wrong declared name or using legacy alias | Check @Option shortName/longName |
+| Option always has default | Option omitted or name mismatch | Check help and actual command syntax |
+| Second value excluded from option | Expecting 3.x-style option arity | Switch to @Arguments or design a single-value option |
+| Boolean unexpectedly true | Flag passed without value or next token is not true/false | Pass --flag=false explicitly |
+| Short options fail | Multiple short options bundled | Write each short option separately |
+| Leading-dash value misinterpreted | Token looks like the next option | Use --key=-value to keep value in the same token |
+| Error occurs only outside REPL | OS shell processed quotes before JVM | Test runners and wrappers per OS |
+| Escaped quotes fail on older release | DefaultCommandParser bug fixed in 4.0.4 | Upgrade version and run regression tests |
+| Method receives string but conversion fails | Parameter type does not match value | Inspect converters and validation |
 
-## 20. Checklist trước khi kết luận parser bị lỗi
+## 20. Checklist Before Concluding the Parser Is Broken
 
-- [ ] Tên option nhập vào khớp đúng shortName hoặc longName.
-- [ ] Option có một short name và một long name đúng theo Spring Shell 4.
-- [ ] Dạng --key=value hoặc --key value được viết đúng.
-- [ ] Giá trị có khoảng trắng được quote toàn bộ.
-- [ ] Dấu nháy lồng được escape đúng loại.
-- [ ] Backslash literal được escape trong vùng quote.
-- [ ] Không có dấu nháy mở chưa đóng.
-- [ ] Boolean option được phân biệt với option cần giá trị.
-- [ ] Không ghép nhóm short option.
-- [ ] Không kỳ vọng option arity của Spring Shell 3 còn hoạt động ở v4.
-- [ ] Danh sách positional được khai báo bằng @Arguments.
-- [ ] Giá trị đã parse có thể chuyển sang kiểu tham số.
-- [ ] Đã kiểm tra phiên bản Spring Shell, nhất là bản sửa escaped quote ở 4.0.4.
-- [ ] Đã test riêng REPL và runner từ hệ điều hành.
-- [ ] Chỉ tùy biến CommandParser khi thật sự cần grammar khác.
+- [ ] Input option name matches shortName or longName exactly.
+- [ ] Option has at most one short name and one long name per Spring Shell 4.
+- [ ] Form --key=value or --key value is written correctly.
+- [ ] Values containing spaces are quoted completely.
+- [ ] Nested quotes are escaped with the matching rule.
+- [ ] Literal backslashes are escaped inside quoted strings.
+- [ ] No unclosed opening quotes exist.
+- [ ] Boolean options are distinguished from options requiring values.
+- [ ] Short options are not bundled together.
+- [ ] Spring Shell 3 option arity is not expected to work in v4.
+- [ ] Positional lists are declared with @Arguments.
+- [ ] Parsed values can convert to the parameter type.
+- [ ] Spring Shell version checked, especially the escaped-quote fix in 4.0.4.
+- [ ] REPL and OS-invoked runners tested separately.
+- [ ] CommandParser customized only when a different grammar is truly necessary.
 
-Khi option không nhận giá trị, hãy kiểm tra từ tên khai báo đến token mà parser thực sự nhìn thấy. Quote đúng giúp giữ một giá trị có khoảng trắng thành một token; arity xác định số token được thu thập; shortName và longName quyết định parser có nhận diện option hay không. Phân biệt rõ các bước này sẽ giúp tìm nguyên nhân nhanh và tránh sửa nhầm logic nghiệp vụ.
+When an option fails to receive its value, trace from the declared name down to the tokens the parser actually sees. Proper quoting keeps a space-containing value in one token; arity controls how many tokens are collected; shortName and longName determine whether the parser recognizes the option. Separating these stages clearly helps pinpoint the root cause quickly without mis-editing business logic.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Shell 4 — Command Syntax](https://docs.spring.io/spring-shell/reference/commands/syntax.html) — cú pháp option/argument, quoting, escaping, boolean và parser.
-- [Spring Shell 4 API — @Option](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/annotation/Option.html) — khai báo shortName, longName, required và defaultValue.
-- [Spring Shell 4 API — @Arguments](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/annotation/Arguments.html) — gom positional arguments vào array hoặc collection và giới hạn arity.
-- [Spring Shell 4 API — CommandParser](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/CommandParser.html) — hợp đồng parser để tùy biến grammar.
-- [Spring Shell 4 API — CommandContext](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/CommandContext.html) — truy cập option và argument đã parse trong command.
-- [Spring Shell v4 Migration Guide — Command option arity changes](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide#command-option-arity-changes) — lý do option arity của v3 được thay bằng positional arguments trong v4.
-- [Spring Shell issue #1263](https://github.com/spring-projects/spring-shell/issues/1263) — thay đổi option arity và cách chuyển sang @Arguments.
-- [Spring Shell release v4.0.4](https://github.com/spring-projects/spring-shell/releases/tag/v4.0.4) — bản sửa #1374 về escaped quotes trong DefaultCommandParser.
-- [Spring Shell issue #1374](https://github.com/spring-projects/spring-shell/issues/1374) — lỗi xử lý escaped quotes được ghi nhận trong parser.
+- [Spring Shell 4 — Command Syntax](https://docs.spring.io/spring-shell/reference/commands/syntax.html) — option/argument syntax, quoting, escaping, booleans, and parser behavior.
+- [Spring Shell 4 API — @Option](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/annotation/Option.html) — declaring shortName, longName, required, and defaultValue.
+- [Spring Shell 4 API — @Arguments](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/annotation/Arguments.html) — collecting positional arguments into arrays or collections and bounding arity.
+- [Spring Shell 4 API — CommandParser](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/CommandParser.html) — parser contract for customizing grammar.
+- [Spring Shell 4 API — CommandContext](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/CommandContext.html) — accessing parsed options and arguments in commands.
+- [Spring Shell v4 Migration Guide — Command option arity changes](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide#command-option-arity-changes) — why v3 option arity was replaced by positional arguments in v4.
+- [Spring Shell issue #1263](https://github.com/spring-projects/spring-shell/issues/1263) — option arity changes and migrating to @Arguments.
+- [Spring Shell release v4.0.4](https://github.com/spring-projects/spring-shell/releases/tag/v4.0.4) — fix #1374 for escaped quotes in DefaultCommandParser.
+- [Spring Shell issue #1374](https://github.com/spring-projects/spring-shell/issues/1374) — reported parser bug handling escaped quotes.

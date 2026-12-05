@@ -1,16 +1,16 @@
-# Dọn database sau scenario
+# Cleaning Up the Database After a Scenario
 
-Test `InventoryReservations.reserve()` chạy xanh, nhưng đến test `reserveWhenInsufficientStock()` thì báo SKU đã tồn tại. Nhóm thêm `@AfterEach` với `DELETE FROM inventory_stock` để dọn sạch; khi CI chạy hai test cùng lúc, đoạn cleanup lại xóa fixture của test khác. Có trường hợp test producer đã kết thúc nhưng listener `@ApplicationModuleListener` vẫn đang ghi `picking_task`, khiến bản ghi **xuất hiện trở lại sau khi cleanup**.
+The `InventoryReservations.reserve()` test passes, yet `reserveWhenInsufficientStock()` then fails saying the SKU already exists. The team adds `@AfterEach` with `DELETE FROM inventory_stock` to wipe it clean; when CI runs two tests concurrently, cleanup deletes another test's fixtures. In another case, the producer test returns while an `@ApplicationModuleListener` is still writing `picking_task`, causing rows **to reappear after cleanup**.
 
-**Dọn database sau scenario** không đơn giản là chạy một lệnh `DELETE`. Cần xác định: **scenario sở hữu những hàng nào, transaction nào đã commit, còn tác vụ nào đang dùng dữ liệu, thứ tự xóa theo ràng buộc nào và làm sao chứng minh cleanup không xóa nhầm dữ liệu của scenario khác?**
+**Cleaning up the database after a scenario** is not as simple as running one `DELETE`. You must identify: **which rows the scenario owns, which transactions committed, which tasks still touch the data, what foreign-key deletion order applies, and how to prove cleanup never deletes another scenario's rows.**
 
-Đây là bài chuyên sâu trong chương **Database testing** của **SPRING_MODULITH_VERIFICATION_TESTING**. Mục tiêu bám sát việc kiểm chứng ranh giới kiến trúc bằng `ApplicationModules`, quy tắc dependency giữa các module, `@ApplicationModuleTest`, kiểm thử event/database/integration và quality gate CI. Các ví dụ tập trung trực tiếp vào **teardown sau một scenario thực**, thay vì lặp phần nhập môn về repository hoặc tạo fixture.
+This is an advanced lesson in the **Database testing** chapter of **SPRING_MODULITH_VERIFICATION_TESTING**. It focuses closely on verifying architectural boundaries with `ApplicationModules`, module dependency rules, `@ApplicationModuleTest`, event/database/integration testing, and CI quality gates. Examples zero in directly on **teardown after a real scenario** rather than repeating introductory material on repositories or fixture creation.
 
-> **Nguyên tắc:** Chỉ dọn dữ liệu **thuộc quyền sở hữu của scenario**, **sau khi mọi transaction/consumer liên quan đã kết thúc**, theo **thứ tự phụ thuộc an toàn**. Nếu không chứng minh được hai điều đầu, hãy cô lập database/schema và hủy cả môi trường thử nghiệm, thay vì xóa dữ liệu dùng chung khi worker vẫn còn chạy.
+> **Principle:** Only clean up data **owned by the scenario**, **after every participating transaction and consumer has finished**, in a **safe dependency order**. Whenever you cannot guarantee those first two conditions, isolate the database/schema and discard the whole test environment rather than deleting shared rows while workers are still active.
 
-## 1. Khi nào một scenario thật sự kết thúc?
+## 1. When Has a Scenario Truly Ended?
 
-Với luồng Inventory phát `StockReserved`, một phương thức JUnit trả về **chưa chắc** mọi tác dụng phụ đã kết thúc:
+In a flow where Inventory emits `StockReserved`, a JUnit method returning **does not mean** all side effects have finished:
 
 ```mermaid
 sequenceDiagram
@@ -22,73 +22,73 @@ sequenceDiagram
     I->>DB: UPDATE stock + INSERT reservation
     I->>DB: COMMIT
     I-->>T: ReservationReceipt
-    Note over T,F: Consumer có thể vẫn đang chạy
+    Note over T,F: Consumer may still be running
     F->>DB: INSERT picking_task
     F->>DB: COMMIT
-    T->>DB: DELETE picking_task (đúng reservationId)
-    T->>DB: DELETE reservation rồi stock (đúng SKU)
-    Note over T,DB: Chỉ cleanup khi không còn writer liên quan
+    T->>DB: DELETE picking_task (matching reservationId)
+    T->>DB: DELETE reservation then stock (matching SKU)
+    Note over T,DB: Clean up only once zero related writers remain
 ```
 
-Phân biệt bốn mốc:
+Distinguish four milestones:
 
-| Mốc | Điều đã biết | Điều **chưa** được bảo đảm |
+| Milestone | What is known | What is **not** guaranteed yet |
 | --- | --- | --- |
-| Test gọi xong service | Lời gọi trả kết quả hoặc ném lỗi | Nếu có transaction ngoài test, producer có thể chưa commit |
-| Transaction của producer kết thúc | Data producer đã commit/rollback | Listener async có thể chưa hoàn tất |
-| Consumer xác nhận hoàn tất | Side effect consumer đã commit theo cơ chế kiểm chứng | Những retry, scheduler hoặc workflow khác có thể còn tiếp diễn |
-| Teardown được phép bắt đầu | Không còn writer liên quan đến scenario; đã có danh sách dữ liệu cần dọn | Chưa có nghĩa mọi `DELETE` sẽ thành công nếu ràng buộc phụ thuộc không được xét |
+| Test finishes calling service | Call returned or threw | Under an enclosing test transaction, producer may not have committed |
+| Producer transaction ends | Producer data committed/rolled back | Async listeners may not have finished |
+| Consumer confirms completion | Consumer side effects committed per verification mechanism | Retries, schedulers, or downstream workflows may still run |
+| Teardown may begin | Zero scenario writers remain; cleanup targets identified | Not every `DELETE` succeeds automatically unless constraint dependencies are respected |
 
-Trong một test chỉ gọi repository bên trong test-managed transaction rồi rollback, không có consumer/external side effect, mốc kết thúc có thể đơn giản hơn. Với test event/integration, phải **chờ điều kiện hoàn tất** hoặc dùng **database độc quyền có thể bỏ đi** nếu worker không kiểm soát được.
+In a simple test calling a repository inside a test-managed transaction that rolls back, with zero consumer/external side effects, completion is straightforward. For event/integration tests, you must **await completion conditions** or use an **exclusive disposable database** when workers cannot be drained deterministically.
 
-### 1.1. Một rủi ro rất cụ thể
+### 1.1. A Very Concrete Race
 
 ```text
 Test A:
-  t0: producer commit reservation R-A
-  t1: @AfterEach xóa reservation R-A
-  t2: listener bất đồng bộ nhận StockReserved(R-A)
-  t3: listener INSERT picking_task(R-A)
+  t0: producer commits reservation R-A
+  t1: @AfterEach deletes reservation R-A
+  t2: async listener receives StockReserved(R-A)
+  t3: listener runs INSERT picking_task(R-A)
 
 Test B:
-  t4: nhìn thấy picking_task(R-A) từ scenario A
+  t4: observes picking_task(R-A) from scenario A
 ```
 
-Việc `@AfterEach` đã chạy không chứng minh database còn sạch ở `t4`. Nếu `picking_task` có FK tới reservation, listener có thể thất bại thay vì tái tạo hàng; đó vẫn là **lỗi đồng bộ hóa/lifecycle test**, không phải một cách cleanup tốt.
+Having `@AfterEach` execute does not prove the database is clean at `t4`. If `picking_task` carries an FK to reservation, the listener may fail instead of re-inserting the row; that is still a **test lifecycle/synchronization bug**, not good cleanup.
 
-### 1.2. Tiêu chí hoàn thành
+### 1.2. Completion Criteria
 
-Một teardown đáng tin nên chứng minh được:
+Trustworthy teardown should demonstrate:
 
-1. Scenario có **correlation ID** hoặc business key để phân biệt dữ liệu của nó.
-2. Những transaction cần xác minh đã **kết thúc**, không chỉ `flush()`.
-3. Không còn consumer/scheduler/retry nào có thể tiếp tục ghi dữ liệu đã được chọn để dọn, **hoặc** dữ liệu thuộc môi trường riêng sắp được hủy.
-4. Dữ liệu child/parent được dọn theo FK, domain ownership và policy lưu giữ.
-5. Sau teardown, các hàng thuộc scenario không còn; những hàng của scenario khác **không đổi**.
+1. The scenario carries a **correlation ID** or business key identifying its own rows.
+2. Transactions under verification have **finished**, not merely `flush()`ed.
+3. No consumer, scheduler, or retry can continue writing to targeted rows—**or** rows live in an isolated environment about to be destroyed.
+4. Child/parent rows delete in FK order, honoring domain ownership and retention rules.
+5. After teardown, scenario rows are gone; other scenarios' rows remain **untouched**.
 
-## 2. Chọn cơ chế cleanup theo nguồn state, không theo annotation
+## 2. Choose Cleanup Mechanisms by State Source, Not Annotations
 
-Quyết định cần dựa vào **nơi dữ liệu được commit**, không dựa vào cảm giác rằng test “có transaction”.
+Base decisions on **where data commits**, not on a vague sense that a test “has a transaction.”
 
-| State/tác vụ | Cách cleanup phù hợp | Ranh giới thường bị hiểu sai |
+| State / operation | Suitable cleanup | Frequently misunderstood boundary |
 | --- | --- | --- |
-| Repository insert trong **test-managed transaction** sẽ rollback | Dùng rollback mặc định của Spring Test | Chỉ áp cho những thao tác thật sự cùng transaction |
-| Service `@Transactional(REQUIRED)` được gọi **không có test transaction ngoài** | Cleanup committed rows theo scenario, hoặc DB/schema riêng | Service đã commit khi transactional proxy trả thành công |
-| `@Transactional(REQUIRES_NEW)` commit dữ liệu audit | Xóa audit đúng ID bằng transaction khác hoặc hủy DB riêng | Rollback transaction ngoài **không** hoàn tác audit |
-| `@Sql` seed bằng `ISOLATED` | Cleanup riêng vì seed đã commit | `@Rollback` của test không dọn được |
-| HTTP test `RANDOM_PORT` | Cleanup dữ liệu do server thread đã commit | Transaction ở JUnit thread không bao trùm server thread |
-| Listener `@ApplicationModuleListener` hoặc `@Async` | Đợi xử lý xong; dọn cả dữ liệu consumer và publication state theo policy | Method test kết thúc không phải consumer kết thúc |
-| Migration/DDL tạo bảng, index | Database/schema/container mới, reset theo môi trường | Rollback test không đưa schema trở lại version cũ |
-| Broker/cache/API bên ngoài | Namespace/sandbox và cleanup phù hợp riêng | SQL `DELETE` không hoàn tác side effect ngoài database |
+| Repository inserts in **test-managed transaction** that rolls back | Default Spring Test rollback | Applies strictly to operations joining that exact transaction |
+| `@Transactional(REQUIRED)` service called **with no outer test tx** | Clean up committed rows by scenario, or dedicated DB/schema | Service already committed when the transactional proxy returned |
+| `@Transactional(REQUIRES_NEW)` commits audit rows | Delete audit rows by ID in another tx, or discard dedicated DB | Outer rollback **does not** undo audit commits |
+| `@Sql` seed using `ISOLATED` | Dedicated cleanup because seed committed | Test `@Rollback` does not remove it |
+| `RANDOM_PORT` HTTP test | Clean up rows committed by server threads | JUnit-thread transaction does not wrap server threads |
+| `@ApplicationModuleListener` or `@Async` listener | Await completion; clean consumer rows and publication state per policy | Test method ending is not consumer completion |
+| Migrations/DDL creating tables, indexes | Fresh DB/schema/container, environment-level reset | Test rollback does not revert schema versions |
+| External brokers/caches/APIs | Isolated namespaces/sandboxes with dedicated cleanup | SQL `DELETE` never undoes out-of-DB side effects |
 
-Một chiến lược có thể kết hợp **rollback cho repository test nhỏ**, **cleanup theo ID cho integration test**, và **hủy database/schema** cho migration hoặc workflow có asynchronous retry phức tạp.
+One suite can combine **rollback for small repository tests**, **ID-scoped cleanup for integration tests**, and **dropping databases/schemas** for migrations or workflows with complex async retries.
 
-### 2.1. Bản đồ ownership của một scenario
+### 2.1. Scenario Ownership Map
 
-Ví dụ:
+Example:
 
 ```text
-ScenarioId (trong test infrastructure)
+ScenarioId (in test infrastructure)
   |
   +-- Inventory [owner: inventory]
   |      inventory_stock(sku = IT-<id>)
@@ -98,14 +98,14 @@ ScenarioId (trong test infrastructure)
   |      picking_task(reservation_id = X)
   |
   +-- Event infrastructure
-         publication(s) gắn với StockReserved(X), nếu persistence bật
+         publication(s) tied to StockReserved(X), if persistence is enabled
 ```
 
-**Inventory production code không được tự xóa bảng Fulfillment.** Nhưng một **integration test harness** quản lý toàn bộ workflow có thể được quyền teardown dữ liệu của các module tham gia, nếu đó là database test độc quyền và việc này không tạo dependency production. Khi hệ thống chạy với nhiều datasource/service riêng, việc cleanup xuyên module cần adapter test của từng owner hoặc xóa cả môi trường tạm; không thể chỉ dùng một `JdbcTemplate` cho tất cả.
+**Production Inventory code must never delete Fulfillment tables itself.** Yet an **integration test harness** orchestrating the end-to-end workflow may tear down participating modules' rows when it owns that exclusive test database and introduces no production dependency. When modules use separate datasources/services, cross-module cleanup requires per-owner test adapters or tearing down the ephemeral environment—one `JdbcTemplate` cannot reach everywhere.
 
-## 3. Chiến lược A: rollback của test-managed transaction
+## 3. Strategy A: Test-Managed Transaction Rollback
 
-Nếu test chỉ kiểm chứng repository hoặc trạng thái đồng bộ trong **cùng transaction**, rollback giúp tránh cleanup SQL dễ sai:
+When a test verifies only repositories or synchronous state inside **the same transaction**, rollback avoids error-prone SQL cleanup:
 
 ```java
 package com.example.shop.inventory;
@@ -130,43 +130,43 @@ class InventoryPersistenceTests {
         ));
 
         assertThat(stocks.findById(row.getSku())).isPresent();
-        // Spring Test rollback những thay đổi tham gia transaction này.
+        // Spring Test rolls back changes joining this transaction.
     }
 }
 ```
 
-Ví dụ giả định `StockRow`, `StockJpaRepository` thuộc package persistence nội bộ Inventory và entity có constructor/getter tương ứng. Với JPA, method `findById` trong cùng persistence context có thể đọc object chưa commit, nên test này **không chứng minh** production commit hoạt động đúng; nó chỉ phù hợp khi mục tiêu là logic persistence trong test transaction.
+This assumes `StockRow` and `StockJpaRepository` sit in Inventory's internal persistence package with matching constructors/getters. In JPA, `findById` inside the same persistence context can return an uncommitted managed object, so this test **does not prove** production commits work; it suits persistence logic inside the test transaction.
 
-### 3.1. Điều rollback **không** dọn
+### 3.1. What Rollback Does **Not** Clean Up
 
-- Công việc trong `REQUIRES_NEW` đã commit.
-- Một thread khác hoặc listener mở transaction riêng.
-- SQL seed `@SqlConfig(transactionMode = ISOLATED)` đã commit.
-- Message/event đã đưa tới hệ thống khác hoặc cache đã sửa.
-- Dữ liệu được ghi qua datasource/transaction manager khác không tham gia cùng transaction.
-- Giá trị sequence PostgreSQL đã tăng qua `nextval()`; sequence không rollback giống row.
+- Committed `REQUIRES_NEW` work.
+- Separate threads or listeners opening their own transactions.
+- Committed `@SqlConfig(transactionMode = ISOLATED)` seeds.
+- Messages/events delivered to external systems or cache updates.
+- Writes through another datasource/transaction manager outside the test transaction.
+- PostgreSQL sequence increments via `nextval()`; sequences never roll back like table rows.
 
-Nếu muốn test event `AFTER_COMMIT`, bao cả method bằng `@Transactional` mặc định rollback có thể khiến listener không chạy. **Không ép mọi integration test vào rollback chỉ để dọn dữ liệu**.
+When testing `AFTER_COMMIT` events, wrapping the method in default-rollback `@Transactional` stops the listener from firing. **Never force every integration test into rollback just for cleanup.**
 
-### 3.2. `TestTransaction` và dữ liệu đã commit
+### 3.2. `TestTransaction` and Committed Data
 
 ```java
-// Chỉ dùng trong test có test-managed transaction đang active.
+// Use only inside tests with an active test-managed transaction.
 TestTransaction.flagForCommit();
-TestTransaction.end();  // Commit transaction test tại đây.
+TestTransaction.end();  // Commits the test transaction here.
 
-// Từ đây phải tự cleanup dữ liệu đã commit.
+// From this point on, clean up committed data explicitly.
 ```
 
-Sau khi đã commit bằng `TestTransaction.end()`, không thể trông chờ rollback cuối test làm hàng biến mất. Điều này cũng đúng với `@Commit` hoặc `@Rollback(false)` khi transaction test thực sự kết thúc bằng commit.
+Once committed via `TestTransaction.end()`, end-of-test rollback cannot remove those rows. The same holds for `@Commit` or `@Rollback(false)` whenever the test transaction finishes with a commit.
 
-### 3.3. Dấu hiệu nên chuyển từ rollback sang isolation/cleanup rõ ràng
+### 3.3. Signs You Should Switch from Rollback to Explicit Isolation/Cleanup
 
-Nếu bài test cần kiểm chứng listener sau commit, HTTP request ở server thread, version conflict giữa hai transaction, event publication registry hoặc logic transaction `REQUIRES_NEW`, hãy **chủ động chọn** cơ chế cleanup committed data hoặc database/schema riêng. Đừng cố kết hợp `@Transactional` và sleep để làm một test không commit trông giống production.
+Whenever a test verifies post-commit listeners, server-thread HTTP requests, version conflicts across two transactions, the Event Publication Registry, or `REQUIRES_NEW` behavior, **deliberately adopt** committed-data cleanup or dedicated databases/schemas. Never combine `@Transactional` and sleeps trying to make a non-committing test look like production.
 
-## 4. Chiến lược B: xóa theo khóa scenario và thứ tự FK
+## 4. Strategy B: Deleting by Scenario Key and FK Order
 
-Đối với database tích hợp đã commit, một cleanup tốt phải **đúng phạm vi** và **có thể chạy lại**. Giả sử schema minh họa:
+For committed integration databases, sound cleanup must be **properly scoped** and **repeatable**. Assume an illustrative schema:
 
 ```sql
 CREATE TABLE inventory_stock (
@@ -190,14 +190,14 @@ CREATE TABLE picking_task (
 );
 ```
 
-Đây là schema **minh họa**. Trong dự án thật, test phải chạy Flyway/Liquibase migration production. Foreign key từ Fulfillment tới Inventory là coupling database cần quyết định có chủ đích; ở đây nó được sử dụng để làm rõ thứ tự cleanup.
+This schema is **illustrative**. Real projects must run production Flyway/Liquibase migrations. The foreign key from Fulfillment to Inventory represents database coupling requiring an explicit architectural decision; here it illustrates deletion ordering.
 
-### 4.1. Chuỗi xóa đúng
+### 4.1. Proper Deletion Sequence
 
-Nếu scenario có `sku = "IT-" + UUID`, và **không có scenario khác dùng SKU đó**, thứ tự cleanup:
+Given a scenario with `sku = "IT-" + UUID` and **no other scenario sharing that SKU**, cleanup runs in order:
 
 ```sql
--- 1. Child của Fulfillment.
+-- 1. Fulfillment's child.
 DELETE FROM picking_task
 WHERE reservation_id IN (
     SELECT reservation_id
@@ -205,26 +205,26 @@ WHERE reservation_id IN (
     WHERE sku = :scenarioSku
 );
 
--- 2. Child của Inventory.
+-- 2. Inventory's child.
 DELETE FROM stock_reservation
 WHERE sku = :scenarioSku;
 
--- 3. Parent Inventory.
+-- 3. Inventory parent.
 DELETE FROM inventory_stock
 WHERE sku = :scenarioSku;
 ```
 
-**Không** dùng:
+**Never** run:
 
 ```sql
 TRUNCATE picking_task, stock_reservation, inventory_stock CASCADE;
 ```
 
-trong shared database đang chạy parallel. `CASCADE` có thể xóa các hàng/quan hệ ngoài phạm vi scenario, làm lỗi bị che và khiến test khác bất ổn.
+on a shared database running tests in parallel. `CASCADE` wipes rows/relationships outside scenario scope, masking bugs and destabilizing other tests.
 
-### 4.2. Mã cleanup có transaction riêng
+### 4.2. Cleanup Code in Its Own Transaction
 
-Đặt trong **test source set** của integration test harness, không trong code production của Ordering:
+Place this in the integration harness's **test source set**, never in Ordering's production code:
 
 ```java
 package com.example.shop.testsupport;
@@ -249,7 +249,7 @@ public final class ScenarioDbCleanup {
     public void cleanInventoryScenario(String sku) {
         if (sku == null || !sku.startsWith("IT-")) {
             throw new IllegalArgumentException(
-                "Từ chối dọn SKU không thuộc test"
+                "Refusing to clean up non-test SKU"
             );
         }
         transaction.executeWithoutResult(status -> {
@@ -273,39 +273,39 @@ public final class ScenarioDbCleanup {
 }
 ```
 
-Đoạn code giả định `JdbcTemplate` và `TransactionTemplate` dùng **cùng datasource/transaction manager** và tất cả bảng đã được tạo bằng migration. Kiểm tra prefix `IT-` là **lớp phòng vệ bổ sung**, **không thay thế** quyền DB test độc quyền, kiểm tra JDBC URL/schema và chính sách không ghi cùng SKU giữa các scenarios. Nếu cần nhiều tenant, cần thêm tenant ID vào **tất cả query** liên quan.
+This assumes `JdbcTemplate` and `TransactionTemplate` share **the same datasource/transaction manager** and migrations created all tables. Checking the `IT-` prefix is an **extra safeguard**, **not a substitute** for exclusive test DB permissions, verifying JDBC URLs/schemas, and preventing cross-scenario SKU collisions. For multi-tenant models, include the tenant ID in **every** query involved.
 
-Việc dùng một transaction cho ba `DELETE` khiến cleanup hoặc commit cùng nhau, hoặc rollback khi có lỗi SQL. Nếu cleanup thất bại, phải làm test/job **đỏ**, không nuốt exception rồi giả vờ environment sạch.
+Wrapping all three `DELETE`s in one transaction ensures cleanup either commits atomically or rolls back on SQL errors. If cleanup fails, let the test/job **fail**—never swallow exceptions pretending the environment is clean.
 
-### 4.3. Cleanup nên idempotent
+### 4.3. Cleanup Should Be Idempotent
 
-Với điều kiện không còn worker ghi lại các hàng, gọi `cleanInventoryScenario(sku)` lần hai nên:
+Assuming no worker is still writing rows, calling `cleanInventoryScenario(sku)` a second time must:
 
-- Không ném lỗi vì hàng không tồn tại.
-- Không xóa hàng thuộc SKU khác.
-- Không tạo event/side effect nghiệp vụ mới.
-- Không làm schema hoặc reference data thay đổi.
+- Not throw because rows are already absent.
+- Not delete rows belonging to any other SKU.
+- Not trigger new domain events or side effects.
+- Not alter schemas or reference data.
 
-**Idempotent cleanup** không đồng nghĩa chạy cleanup sớm là an toàn. Nếu listener vẫn đang giữ event của SKU, các hàng có thể được ghi lại **sau** cả hai lần xóa.
+**Idempotent cleanup** does not mean early cleanup is safe. If a listener still holds an event for that SKU, rows can reappear **after** both delete passes.
 
-### 4.4. Đừng cleanup bằng business service nếu nó tạo side effect
+### 4.4. Never Clean Up via Business Services That Emit Side Effects
 
-Một cách làm dễ gây nhiễu:
+A noisy anti-pattern:
 
 ```java
-// Nguy cơ: gọi service để "cancel" có thể publish nhiều event mới.
+// Risk: calling service to "cancel" may publish new events.
 inventory.cancelReservation(reservationId);
 ```
 
-Nếu mục tiêu test là kiểm tra nghiệp vụ hủy, gọi service là đúng trong **When**. Nhưng nếu chỉ cần teardown, đường business service có thể kích hoạt listener, audit, email hoặc transactional outbox mới. Trên một **test database được sở hữu**, dùng cleanup infrastructure hoặc reset environment thường ít side effect hơn, miễn là chỉ dọn dữ liệu thuộc scenario.
+When testing cancellation behavior, calling the service belongs in **When**. For teardown, however, business services can trigger listeners, audits, emails, or transactional outbox rows. On an **owned test database**, infrastructure cleanup or environment resets create fewer side effects while removing only scenario rows.
 
-## 5. `@AfterEach` và `@Sql`: đúng thời điểm chưa chắc đúng transaction
+## 5. `@AfterEach` and `@Sql`: Right Hook Does Not Always Mean Right Transaction
 
-Spring Test và JUnit có nhiều điểm hook để dọn dữ liệu. Chọn hook phải đi cùng transaction mode và khả năng điều khiển **scope dữ liệu**.
+Spring Test and JUnit offer multiple teardown hooks. Align your hook choice with transaction mode and **data-scope control**.
 
-### 5.1. `@AfterEach` theo ID động của từng test
+### 5.1. `@AfterEach` Scoped by Per-Test Dynamic IDs
 
-Khi mỗi test tạo `sku`/`requestId` riêng, `@AfterEach` là nơi thuận tiện để dùng helper từ mục 4:
+When each test generates its own `sku`/`requestId`, `@AfterEach` cleanly invokes Section 4's helper:
 
 ```java
 @ApplicationModuleTest
@@ -323,8 +323,8 @@ class InventoryCommittedScenarioTests {
             "INSERT INTO inventory_stock(sku, available) VALUES (?, 5)",
             scenarioSku
         );
-        // Gọi API Inventory qua bean Spring, không bọc test transaction.
-        // Assert kết quả từ DB sau service commit.
+        // Call Inventory API via Spring bean without wrapping test transaction.
+        // Assert DB outcomes after service commits.
     }
 
     @AfterEach
@@ -337,13 +337,13 @@ class InventoryCommittedScenarioTests {
 }
 ```
 
-Các import từ JUnit/Spring phù hợp cần có, cùng helper `ScenarioDbCleanup` ở mục 4. **Giả định quan trọng:** Đây là test đang có đầy đủ bảng `picking_task` và các bảng Inventory trong test datasource; nếu chỉ bootstrap module Inventory và database migration không có bảng Fulfillment, helper tích hợp phải được điều chỉnh để chỉ xóa dữ liệu thực sự có trong scenario. Không biến một test Inventory standalone thành phụ thuộc vào service Fulfillment chỉ vì chung một helper cleanup.
+Add matching JUnit/Spring imports along with `ScenarioDbCleanup` from Section 4. **Critical assumption:** this test database contains `picking_task` as well as Inventory tables; if bootstrapping only Inventory and migrations exclude Fulfillment tables, adapt the helper so it touches only tables present in the scenario. Never make a standalone Inventory test depend on Fulfillment services just to share one cleanup helper.
 
-`@AfterEach` được JUnit gọi ngay cả khi test ném exception thông thường, nhưng cleanup cũng có thể thất bại do connection lỗi, deadlock hoặc async writer còn chạy. **Đừng nuốt lỗi cleanup**: một suite với môi trường bẩn không thể được coi là đã dọn thành công.
+JUnit invokes `@AfterEach` even when tests throw ordinary exceptions, yet cleanup itself can fail from lost connections, deadlocks, or lingering async writers. **Never swallow cleanup exceptions**: a suite with a dirty environment cannot be trusted to pass.
 
-### 5.2. `@Sql(AFTER_TEST_METHOD)` dùng cho fixture cố định
+### 5.2. `@Sql(AFTER_TEST_METHOD)` for Fixed Fixtures
 
-Với **database/schema riêng của class** và fixture dùng khóa cố định:
+With a **class-dedicated database/schema** and fixed-key fixtures:
 
 ```java
 @Sql(
@@ -355,7 +355,7 @@ Với **database/schema riêng của class** và fixture dùng khóa cố địn
 )
 ```
 
-Ví dụ `cleanup.sql` cho một class **độc quyền** sử dụng SKU `IT-CASE-001`:
+Example `cleanup.sql` for a class **exclusively** using `IT-CASE-001`:
 
 ```sql
 DELETE FROM picking_task
@@ -368,38 +368,38 @@ DELETE FROM stock_reservation WHERE sku = 'IT-CASE-001';
 DELETE FROM inventory_stock WHERE sku = 'IT-CASE-001';
 ```
 
-`ISOLATED` yêu cầu script chạy trong transaction riêng, commit theo cấu hình Spring Test/transaction manager tương ứng. Vì thế cleanup có thể dọn **dữ liệu đã commit** từ scenario, khác với cleanup tham gia một test-managed transaction sắp rollback.
+`ISOLATED` runs the script in its own transaction and commits per Spring Test/transaction manager configuration. Thus it cleans **committed data** from the scenario, unlike cleanup joining a rolling-back test-managed transaction.
 
-Tuy nhiên:
+Still:
 
-- `@Sql` với một file tĩnh **không tự biết** ID mà test vừa sinh ngẫu nhiên.
-- Nếu hai test dùng cùng SKU hoặc script xóa toàn bảng, `AFTER_TEST_METHOD` vẫn có thể xóa dữ liệu của test khác đang chạy.
-- Khi test có `@Transactional`, cách script tham gia transaction phụ thuộc `@SqlConfig`/manager; cleanup mặc định có thể rollback cùng test và **không** dọn side effect đã commit nơi khác.
-- Nếu listener async chưa kết thúc, script chạy sau method vẫn có thể quá sớm.
+- A static `@Sql` file **cannot know** random IDs generated dynamically in a test.
+- If two tests share a SKU or a script deletes whole tables, `AFTER_TEST_METHOD` can wipe another running test's rows.
+- When a test has `@Transactional`, script participation depends on `@SqlConfig`/manager; default cleanup can roll back with the test and **fail** to remove side effects committed elsewhere.
+- If async listeners are still running, post-method scripts still fire too early.
 
-**Khuyến nghị:** Dùng `@Sql` cho fixture/reset của database độc quyền, hoặc dữ liệu static thật sự thuộc riêng test. Với các scenario nhận ID động và có khả năng chạy song song, cleanup theo correlation key bằng JDBC/test helper thường rõ phạm vi hơn.
+**Recommendation:** Use `@Sql` for fixtures/resets on exclusive databases or genuinely static per-test records. For parallel-capable scenarios with dynamic IDs, correlation-key cleanup via JDBC/test helpers keeps scope explicit.
 
-### 5.3. Các callback transaction của Spring Test
+### 5.3. Spring Test Transaction Callbacks
 
-| Điểm hook | Vị trí tương đối với test-managed transaction | Nên dùng khi |
+| Hook | Position relative to test-managed transaction | When to use |
 | --- | --- | --- |
-| `@BeforeEach` | Thường trong transaction của test khi `@Transactional` active | Tạo dữ liệu sẽ được rollback cùng test |
-| `@AfterEach` | Thường vẫn trong transaction của test khi `@Transactional` active | Cleanup/test assertions trong cùng transaction |
-| `@BeforeTransaction` | Trước khi test transaction bắt đầu | Seed baseline **đã commit** cho bài test rollback |
-| `@AfterTransaction` | Sau khi test transaction kết thúc | Assert hậu điều kiện rollback/commit bằng scope mới |
-| `@Sql` `AFTER_TEST_METHOD` | Phase sau test method; transaction mode quyết định scope | Script teardown có kiểm soát |
+| `@BeforeEach` | Normally inside test tx when `@Transactional` active | Seed data meant to roll back with the test |
+| `@AfterEach` | Normally still inside test tx when `@Transactional` active | In-transaction cleanup/assertions |
+| `@BeforeTransaction` | Before test transaction starts | Seed **committed** baseline for rollback tests |
+| `@AfterTransaction` | After test transaction ends | Assert rollback/commit postconditions in a fresh scope |
+| `@Sql` `AFTER_TEST_METHOD` | After test method phase; transaction mode sets scope | Controlled teardown scripts |
 
-Không lẫn **sau khi method kết thúc** với **sau khi transaction commit**. Nếu test dùng `@Transactional` và mặc định rollback, callback `AFTER_COMMIT` của ứng dụng sẽ không hoạt động như khi production service commit.
+Never confuse **after method ends** with **after transaction commits**. If a test uses `@Transactional` with default rollback, application `AFTER_COMMIT` callbacks will not run as they do during production commits.
 
-### 5.4. Có thể dọn bằng `TRUNCATE` không?
+### 5.4. Can You Clean Up Using `TRUNCATE`?
 
-Có, **chỉ khi** đã cấp một database/schema riêng và toàn bộ bảng trong danh sách đều thuộc môi trường được phép reset. Ví dụ performance/migration test trên DB disposable có thể dùng truncate để khôi phục baseline nhanh. Trên database chia sẻ, `TRUNCATE ... CASCADE` hoặc `DELETE` không lọc là rủi ro cao cho dữ liệu của test khác.
+Yes, **only when** you provisioned a dedicated database/schema and every listed table belongs to that resettable environment. For example, performance/migration tests on a disposable DB can truncate to restore baselines quickly. On shared databases, `TRUNCATE ... CASCADE` or unfiltered `DELETE`s risk wiping other tests' rows.
 
-Đối với bảng có identity/sequence, `TRUNCATE ... RESTART IDENTITY` còn thay đổi sequence state; chỉ dùng khi việc reset sequence được sở hữu bởi test. Không viết assertion mặc định `id=1` sau mọi lần reset nếu suite có nhiều scenario độc lập.
+For identity/sequence columns, `TRUNCATE ... RESTART IDENTITY` also alters sequence state; use it only when sequence resets are test-owned. Never assume `id=1` after resets in suites running multiple independent scenarios.
 
-## 6. Listener bất đồng bộ và Event Publication Registry: chờ xong mới dọn
+## 6. Async Listeners and Event Publication Registry: Wait Until Done Before Cleaning
 
-Giả sử service Inventory gọi:
+Suppose Inventory calls:
 
 ```java
 events.publishEvent(new StockReserved(
@@ -407,20 +407,20 @@ events.publishEvent(new StockReserved(
 ));
 ```
 
-và Fulfillment lắng nghe:
+and Fulfillment listens:
 
 ```java
 @ApplicationModuleListener
 void on(StockReserved event) {
-    // Ghi picking_task trong transaction xử lý event.
+    // Write picking_task inside the event-handling transaction.
 }
 ```
 
-`@ApplicationModuleListener` ở các cấu hình Spring Modulith hỗ trợ transactional listener và xử lý bất đồng bộ. Vì vậy sau `InventoryReservations.reserve(...)` return, **không thể tự kết luận** consumer đã ghi `picking_task`.
+`@ApplicationModuleListener` in Spring Modulith setups supports transactional listeners and asynchronous execution. Therefore, when `InventoryReservations.reserve(...)` returns, **you cannot assume** the consumer already persisted `picking_task`.
 
-### 6.1. Chờ một điều kiện DB đã commit
+### 6.1. Awaiting a Committed DB Condition
 
-Một test full integration có thể dùng Awaitility (khi dependency có trong test scope):
+A full integration test can use Awaitility (when included in test scope):
 
 ```java
 await()
@@ -434,74 +434,74 @@ await()
     });
 ```
 
-Điểm quan trọng:
+Key requirements:
 
-1. Đọc bằng connection/transaction mới ngoài một test transaction dài, để thấy thay đổi consumer đã commit.
-2. Lọc theo **đúng `reservationId`**, không đếm tất cả picking tasks.
-3. Có timeout hữu hạn: consumer lỗi hoặc không được bootstrap thì test **phải đỏ**.
-4. Không dùng `Thread.sleep(1000)` như một cam kết về thời gian hoàn tất.
-5. Đợi **toàn bộ** hậu xử lý liên quan trước khi cleanup, không chỉ tác vụ đầu tiên nếu workflow còn nhiều bước.
+1. Query using a fresh connection/transaction outside any long-lived test transaction so consumer commits are visible.
+2. Filter by the **exact `reservationId`**, never counting all picking tasks.
+3. Enforce a finite timeout: if the consumer fails or wasn't bootstrapped, the test **must fail**.
+4. Never use `Thread.sleep(1000)` as a proxy for completion timing.
+5. Wait for **all** related post-processing before cleanup, not just the first step in a multi-step workflow.
 
-### 6.2. Một hàng xuất hiện chưa chắc mọi retry đã kết thúc
+### 6.2. One Row Appearing Does Not Guarantee All Retries Are Done
 
-Khi bật Event Publication Registry, có thể còn publication đang chờ retry/resubmission ngay cả sau khi một side effect đã có. Ví dụ:
+With the Event Publication Registry enabled, publications awaiting retry/resubmission can persist even after a side effect appears. For example:
 
 ```text
-Listener INSERT picking_task và commit
-Process lỗi trước khi ghi nhận publication đã hoàn tất
-→ publication vẫn có thể được resubmit
-→ listener được gọi lại sau khi test cleanup
+Listener runs INSERT picking_task and commits
+Process fails before marking publication complete
+→ publication remains eligible for resubmission
+→ listener is invoked again after test cleanup ran
 ```
 
-Nếu consumer được thiết kế idempotent (ví dụ `picking_task.reservation_id UNIQUE`), replay trong lúc row còn tồn tại sẽ không tạo task thứ hai. **Nhưng nếu cleanup xóa row trước khi retry kết thúc, replay có thể tạo lại row**. Do đó cần một trong các chính sách:
+When consumers are idempotent (e.g., `picking_task.reservation_id UNIQUE`), a replay while the row still exists creates no duplicate. **Yet if cleanup deletes the row before retries finish, replay recreates the row.** Adopt one of these policies:
 
-- **Drain/quiescence:** Điều khiển listener, retry/scheduler và registry để xác nhận không còn publication liên quan đến scenario cần xử lý, trước khi dọn hàng.
-- **Resource isolation:** Đưa workflow vào database/broker namespace riêng và hủy tài nguyên sau test, thay vì kỳ vọng xóa hàng là đủ.
-- **Test-specific coordination:** Cơ chế completion/probe cho từng event và từng consumer, có timeout; không phải chỉ đợi một lần INSERT.
+- **Drain/quiescence:** Coordinate listeners, retry schedulers, and the registry to confirm zero pending publications remain for the scenario before deleting rows.
+- **Resource isolation:** Run the workflow in an isolated database/broker namespace and destroy the resource after the test instead of relying on row deletes alone.
+- **Test-specific coordination:** Per-event/per-consumer completion probes with timeouts rather than waiting on a single `INSERT`.
 
-Không hard-code tên bảng/field registry vì nó phụ thuộc Spring Modulith persistence module và phiên bản sử dụng; kiểm tra thông qua infrastructure/API đã cấu hình. Một probe chỉ báo “listener đã bắt đầu” **không** đủ: phải biết transaction consumer đã commit/rollback và có còn retry không.
+Never hardcode registry table/column names—they vary by Spring Modulith persistence module and version; inspect via configured infrastructure/APIs. A probe reporting only “listener started” is **insufficient**: confirm consumer transactions committed/rolled back and no retries remain.
 
-### 6.3. Nếu consumer không hoàn tất trước timeout
+### 6.3. When a Consumer Fails to Finish Before Timeout
 
-**Không nên xóa các bảng shared một cách mù quáng ngay sau timeout.** Worker có thể tiếp tục INSERT sau khi xóa, tạo dữ liệu mồ côi hoặc làm đỏ test khác.
+**Never blindly wipe shared tables right after a timeout.** A slow worker could still `INSERT` after deletion, leaving orphan rows or breaking the next test.
 
-Quy trình an toàn hơn:
+Safer procedure:
 
-1. Đánh dấu test thất bại rõ, giữ correlation ID và log lỗi.
-2. Yêu cầu consumer dừng/drain thông qua cơ chế được hỗ trợ, nếu test harness kiểm soát được.
-3. Khi chắc chắn không còn writer, mới cleanup theo ID.
-4. Nếu không thể chắc chắn, **bỏ cả database/container/sandbox chỉ thuộc scenario**, không trả môi trường đang bị ảnh hưởng cho test khác.
+1. Fail the test explicitly while preserving correlation IDs and error logs.
+2. Stop/drain the consumer via supported harness hooks if controllable.
+3. Clean up by ID only once sure zero writers remain.
+4. Whenever unsure, **discard the scenario's dedicated database/container/sandbox** rather than returning a tainted environment to other tests.
 
-Việc “chờ xong” cần đúng scope: nếu producer publish nhiều event hoặc listener tạo tác vụ thứ hai, một picking task tồn tại không đảm bảo toàn bộ workflow đã quiescent. Từng bài test phải xác định **completion contract** phù hợp.
+“Waiting until done” must match the real scope: if a producer emits multiple events or a listener spawns secondary tasks, one picking task existing does not prove the workflow is quiescent. Each test must define its **completion contract**.
 
-### 6.4. Không thể rollback side effect ngoài DB chỉ bằng SQL
+### 6.4. Non-DB Side Effects Cannot Roll Back via SQL
 
-Nếu Fulfillment còn gọi email provider hoặc queue, việc xóa `picking_task` không xóa email đã gửi. Integration test nên dùng provider sandbox, fake transport có reset đúng scope, hoặc môi trường message broker/queue được cấp riêng. Cần kiểm tra **data cleanup và external side-effect cleanup** như hai việc khác nhau.
+If Fulfillment calls an email provider or queue, deleting `picking_task` does not erase sent emails. Integration tests should use provider sandboxes, resettable fake transports, or isolated test queues/brokers. Treat **data cleanup and external side-effect cleanup** as separate tasks.
 
-## 7. Chiến lược C: xóa cả schema/database/container thay vì từng hàng
+## 7. Strategy C: Dropping the Entire Schema/Database/Container Instead of Individual Rows
 
-Trong các kịch bản sau, **hủy môi trường** thường an toàn và đơn giản hơn dọn từng bảng:
+In the following situations, **destroying the environment** is safer and simpler than per-row cleanup:
 
-- Test chạy migration version cũ → mới, thay đổi DDL/index/schema history.
-- Test event có nhiều consumer, retries, registry và async jobs khó chứng minh đã hoàn tất.
-- Test tạo hàng trăm bảng/khóa ngoại và cần reset toàn bộ state.
-- Test dùng transaction/concurrency hoặc fault injection có thể khiến worker sống quá vòng đời test.
-- CI chạy nhiều shards/forks cần database riêng, tránh `TRUNCATE` từ job này xóa fixture job kia.
+- Tests running old → new schema migrations modifying DDL, indexes, or schema history.
+- Event tests involving multiple consumers, retries, registries, and async jobs hard to prove quiescent.
+- Tests touching hundreds of tables/FKs needing a full state reset.
+- Transaction/concurrency or fault-injection tests where workers might outlive the test method.
+- CI running multiple shards/forks needing separate databases so one job's `TRUNCATE` never wipes another's fixtures.
 
-### 7.1. Phạm vi cô lập và chi phí
+### 7.1. Isolation Scopes and Costs
 
-| Chiến lược | Sở hữu state | Mạnh ở đâu | Giới hạn |
+| Strategy | State ownership | Where it shines | Limitations |
 | --- | --- | --- | --- |
-| **Cleanup theo key** | Các hàng có correlation/tenant/test key | Nhanh, không cần DB mới; có thể chạy parallel nếu đúng namespace | Không xử lý DDL/sequence/retry không rõ owner |
-| **Schema riêng** | Tables/index/history thuộc schema được cấp | Fresh schema, migration và fixture cô lập phần lớn | JDBC `search_path`, JPA schema, Flyway và SQL hard-coded phải thống nhất |
-| **Database riêng** | Toàn DB state, history, constraints | Dễ bỏ toàn bộ khi lỗi, phù hợp integration | Provision/teardown và quyền kết nối |
-| **Container riêng** | Engine/DB process test | Cô lập mạnh và gần production | Tốn startup/RAM, cần quản lý context cache/lifecycle |
+| **Key-scoped cleanup** | Rows carrying correlation/tenant/test key | Fast, no fresh DB needed; parallel-safe with strict namespaces | Does not reset DDL, sequences, or untracked retries |
+| **Dedicated schema** | Tables/indexes/history in assigned schema | Isolates fresh schemas, migrations, and most fixtures | JDBC `search_path`, JPA schemas, Flyway, and hardcoded SQL must align |
+| **Dedicated database** | Full DB state, history, constraints | Easy to discard on failure; fits integration tests | Provision/teardown and privilege management |
+| **Dedicated container** | Engine/DB test process | Strongest isolation, near-production | Startup/RAM cost; align context cache/lifecycles |
 
-Một PostgreSQL container duy nhất dùng chung bởi nhiều test class **không** cho isolation từng class nếu tất cả trỏ vào cùng database/schema.
+One PostgreSQL container shared across test classes provides **zero** per-class isolation if all classes connect to the same database and schema.
 
-### 7.2. Testcontainers và vòng đời Spring context
+### 7.2. Testcontainers and Spring Context Lifecycles
 
-Ví dụ đơn giản:
+Simple example:
 
 ```java
 @SpringBootTest
@@ -514,34 +514,34 @@ class FullWorkflowIT {
     static PostgreSQLContainer<?> postgres =
         new PostgreSQLContainer<>("postgres:16-alpine");
 
-    // Một scenario đầy đủ; container được dùng trong phạm vi class.
+    // One complete scenario; container is scoped to this class.
 }
 ```
 
-Ví dụ cần các dependency Spring Boot Testcontainers, JUnit Jupiter/Testcontainers, PostgreSQL driver và runtime container phù hợp. `@DirtiesContext` làm Spring Test loại context cache theo lifecycle tương ứng; **nó không tự xóa dữ liệu PostgreSQL**. Việc bỏ dữ liệu ở ví dụ này phụ thuộc **container thực sự riêng, được stop/remove theo lifecycle**, và không sử dụng chế độ reuse/shared database ngoài dự định.
+This requires Spring Boot Testcontainers, JUnit Jupiter/Testcontainers, PostgreSQL driver, and a container runtime. `@DirtiesContext` evicts Spring's cached context per lifecycle; **it does not delete PostgreSQL rows**. Discarding state here depends on **the dedicated container stopping and being removed** without unintended reuse/shared DB settings.
 
-Một lỗi thường gặp là để context được cache giữ datasource trỏ tới **container đã stop**, rồi class khác tái sử dụng context đó. Khi dùng per-class container, quản lý context scope/cache rõ ràng; khi dùng suite-wide singleton container, giữ container sống đủ lâu và tách schema/namespace cho các test song song.
+A common pitfall is a cached context keeping a datasource pointing to **a stopped container** that another class reuses. With per-class containers, manage context cache scopes cleanly; with suite-wide singletons, keep the container alive throughout and partition schemas/namespaces for parallel tests.
 
-### 7.3. Flyway/Liquibase không phải cleanup của từng test
+### 7.3. Flyway/Liquibase Are Not Per-Test Cleanup
 
-Muốn test migration từ schema cũ, phải dựng **schema/database tạm ở version cũ**, seed dữ liệu, rồi chạy migration; rollback của test không hạ schema version. Hạn chế `Flyway.clean()` chỉ trong môi trường test được cấp riêng, vì nó phá hủy các object thuộc schema được cấu hình. Đừng gọi `clean()` hoặc `DROP SCHEMA ... CASCADE` trên shared database để “tiết kiệm thời gian”.
+To test upgrading from an old schema, build an **ephemeral schema/database at the old version**, seed data, and migrate forward; test rollback never downgrades schema versions. Restrict `Flyway.clean()` strictly to dedicated test environments because it drops objects across configured schemas. Never run `clean()` or `DROP SCHEMA ... CASCADE` on shared databases “to save time.”
 
-Nếu dùng schema-per-job, teardown chỉ xóa **schema có định danh job đã được cấp**, sau khi toàn bộ connection/worker của job kết thúc. Kiểm tra JDBC URL, database name, schema và quyền thực tế trước câu lệnh phá hủy.
+With schema-per-job, teardown drops **only the job's assigned schema identifier** after all connections and workers stop. Verify JDBC URL, database name, schema, and privileges before destructive commands.
 
-### 7.4. Vì sao `@DirtiesContext` hoặc reset singleton không đủ?
+### 7.4. Why `@DirtiesContext` or Singleton Resets Are Insufficient
 
-Một `ApplicationContext` mới không xóa row đã commit trên database external. Một `@DirtiesContext` còn có thể khiến job chậm hơn khi nạp lại Spring context mà vẫn để data leak. **Reset state đúng tài nguyên**: database do database/schema/container lifecycle quyết định, cache do context lifecycle quyết định, event broker do namespace/consumer lifecycle quyết định.
+A fresh `ApplicationContext` does not delete committed rows in an external database. Overusing `@DirtiesContext` slows builds down reloading Spring contexts while still leaking data. **Reset state on the right resource**: databases via DB/schema/container lifecycles, caches via context lifecycles, and brokers via namespace/consumer lifecycles.
 
-## 8. Ví dụ Java/JUnit tích hợp: commit → quan sát → teardown
+## 8. Java/JUnit Integration Example: Commit → Observe → Teardown
 
-Ta kiểm chứng luồng **Inventory giữ hàng → phát `StockReserved` sau commit → Fulfillment tạo picking task**, rồi xóa dữ liệu scenario. Để tách hẳn rủi ro của listener async khỏi test khác, ví dụ chọn **một PostgreSQL container dành riêng cho test class có một scenario**.
+Let's verify the flow **Inventory holds stock → emits `StockReserved` post-commit → Fulfillment creates picking task**, then delete scenario rows. To isolate async listener risk from other tests cleanly, this example uses **a dedicated PostgreSQL container for a single-scenario test class**.
 
-### 8.1. Contract và điều kiện tiền đề
+### 8.1. Contracts and Preconditions
 
-Giả sử API công khai của Inventory:
+Assume Inventory's public API:
 
 ```java
-// Các kiểu nằm trong com.example.shop.inventory.reservations
+// Types reside in com.example.shop.inventory.reservations
 public record ReserveStock(
     String sku,
     int quantity,
@@ -555,18 +555,18 @@ public interface InventoryReservations {
 }
 ```
 
-Ví dụ giả định Spring service `reserve` dùng `@Transactional`: giảm tồn + lưu `stock_reservation` cùng transaction và publish `StockReserved` mang `reservationId`. Fulfillment có listener `@ApplicationModuleListener` tạo một `picking_task` (khóa `reservation_id UNIQUE`). PostgreSQL schema được tạo bằng migration thật, không phải Hibernate `create-drop`.
+The example assumes a `@Transactional` Spring `reserve` service: decrementing stock + saving `stock_reservation` in one transaction and publishing `StockReserved` carrying `reservationId`. Fulfillment has an `@ApplicationModuleListener` inserting one `picking_task` (with `reservation_id UNIQUE`). The PostgreSQL schema comes from real migrations, not Hibernate `create-drop`.
 
-Tách đúng hai loại test:
+Keep these two test kinds distinct:
 
-| Loại | Bootstrap | Mục tiêu |
+| Kind | Bootstrap | Goal |
 | --- | --- | --- |
-| `@ApplicationModuleTest` ở Inventory | Module owner theo bootstrap mode | Kiểm tra reservation, contract event và DB của Inventory; không giả định Fulfillment đã được nạp |
-| `@SpringBootTest` full integration | Inventory **và** Fulfillment cùng event infrastructure | Kiểm tra listener thực sự hoàn tất, transaction consumer và teardown xuyên module |
+| `@ApplicationModuleTest` in Inventory | Owning module per bootstrap mode | Verify reservations, event contracts, and Inventory DB without assuming Fulfillment loaded |
+| Full `@SpringBootTest` integration | Inventory **and** Fulfillment plus event infrastructure | Verify real listener completion, consumer transactions, and cross-module teardown |
 
-Ở ví dụ thứ hai, `@SpringBootTest` là chủ đích: **Fulfillment cần được bootstrap**. Dùng `@ApplicationModuleTest(STANDALONE)` ở Inventory rồi poll bảng Fulfillment có thể luôn timeout vì listener không tồn tại.
+In the second case, `@SpringBootTest` is intentional: **Fulfillment must be bootstrapped**. Using `@ApplicationModuleTest(STANDALONE)` in Inventory and polling Fulfillment's table will always time out because the listener isn't running.
 
-### 8.2. Một scenario có cleanup tường minh
+### 8.2. A Scenario with Explicit Cleanup
 
 ```java
 package com.example.shop;
@@ -596,7 +596,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class StockReservationCleanupIT {
 
-    // Lớp chỉ có một scenario và container không chia sẻ với lớp khác.
+    // Class contains a single scenario and an unshared container.
     @Container
     @ServiceConnection
     static PostgreSQLContainer<?> postgres =
@@ -612,7 +612,7 @@ class StockReservationCleanupIT {
 
     @Test
     void cleansOnlyAfterFulfillmentHasPersistedItsTask() {
-        // GIVEN: fixture thuộc riêng scenario này, đã commit.
+        // GIVEN: committed fixture belonging exclusively to this scenario.
         sku = "IT-" + UUID.randomUUID();
         UUID requestId = UUID.randomUUID();
         jdbc.update(
@@ -620,7 +620,7 @@ class StockReservationCleanupIT {
             sku
         );
 
-        // WHEN: transaction producer commit qua Spring proxy.
+        // WHEN: producer transaction commits through Spring proxy.
         var receipt = inventory.reserve(
             new ReserveStock(sku, 2, requestId)
         );
@@ -632,7 +632,7 @@ class StockReservationCleanupIT {
             """, Integer.class, reservationId);
         assertThat(producerRows).isEqualTo(1);
 
-        // THEN: chờ consumer commit qua một query độc lập.
+        // THEN: await consumer commit via an independent query.
         await()
             .atMost(Duration.ofSeconds(10))
             .untilAsserted(() -> {
@@ -643,7 +643,7 @@ class StockReservationCleanupIT {
                 assertThat(tasks).isEqualTo(1);
             });
 
-        // Giả định một consumer ổn định, không có retry pending.
+        // Assumes a steady consumer with zero pending retries.
         consumerCompleted = true;
     }
 
@@ -654,16 +654,16 @@ class StockReservationCleanupIT {
         }
 
         if (!consumerCompleted) {
-            // Test đã thất bại hoặc consumer chưa hoàn tất.
-            // KHÔNG xóa dữ liệu khi async writer còn có thể chạy.
-            // Container riêng của class sẽ bị loại bỏ sau class.
+            // Test failed or consumer did not finish.
+            // DO NOT delete rows while an async writer may still run.
+            // The class-dedicated container will be discarded after the class.
             return;
         }
 
         new ScenarioDbCleanup(jdbc, transactionManager)
             .cleanInventoryScenario(sku);
 
-        // Assert teardown, không chỉ hy vọng DELETE thành công.
+        // Assert teardown rather than merely hoping DELETE worked.
         Integer stockRows = jdbc.queryForObject("""
             SELECT count(*) FROM inventory_stock WHERE sku = ?
             """, Integer.class, sku);
@@ -682,36 +682,36 @@ class StockReservationCleanupIT {
 }
 ```
 
-### 8.3. Tại sao đây không phải một mẫu cleanup dùng cho mọi suite?
+### 8.3. Why Is This Not a Universal Cleanup Template for Every Suite?
 
-Ví dụ có **các giả định rõ ràng**:
+This example relies on **explicit assumptions**:
 
-1. **Một scenario trong một test class với container riêng**. Nếu test fail trước `consumerCompleted = true`, bỏ dữ liệu cho container disposable, **không** cho một test tiếp theo dùng lại DB đó.
-2. `@ServiceConnection` cần Spring Boot/Testcontainers integration hỗ trợ và dependency tương thích. PostgreSQL image là ví dụ; chọn engine gần production.
-3. `@DirtiesContext` giúp context của class không bị tái dùng sau khi container bị stop; nó **không** dọn database.
-4. Dữ liệu mới có `sku`/`reservationId` riêng, `jdbc` dùng datasource đã được cấu hình bởi container.
-5. Consumer Fulfillment thật sự nằm trong full context, ghi bảng cùng PostgreSQL datasource, và migration tương ứng đã chạy.
-6. Test không có `@Transactional` trên class/method; service producer tự commit.
-7. `consumerCompleted` ở đây chỉ chứng minh **task đã xuất hiện ở DB**. Nếu Event Publication Registry có retries còn pending hoặc workflow có nhiều consumer, **không được coi cờ này là bằng chứng quiescence**; khi đó tốt nhất bỏ container mà không làm row cleanup thủ công, hoặc bổ sung test harness để drain và xác minh toàn bộ publication.
+1. **One scenario per test class with a dedicated container**. If the test fails before `consumerCompleted = true`, data stays inside the disposable container rather than risking a shared DB for the next test.
+2. `@ServiceConnection` requires compatible Spring Boot/Testcontainers integration. The PostgreSQL image is illustrative; match your production engine.
+3. `@DirtiesContext` keeps this class's context from being reused after its container stops; it **does not** clean the database.
+4. New data uses unique `sku`/`reservationId` values, and `jdbc` uses the container's configured datasource.
+5. Fulfillment's consumer is active in the full context, writes to the same PostgreSQL datasource, and migrations ran.
+6. No `@Transactional` sits on the test class or method; the producer commits itself.
+7. `consumerCompleted` here proves only that **the task appeared in the DB**. If the Event Publication Registry has pending retries or multiple consumers exist, **never treat this flag as proof of quiescence**; in those cases, discard the container without manual row cleanup or build a harness that drains and verifies every publication.
 
-Chính vì điều 7, ví dụ này thích hợp để giải thích **teardown theo một completion contract hẹp** trong DB disposable. **Không copy nguyên `@AfterEach` sang database shared** mà không kiểm soát retry; việc một row đã xuất hiện không ngăn listener khác ghi thêm sau cleanup.
+Because of point 7, this example explains **teardown under a narrow completion contract** in a disposable DB. **Never copy this `@AfterEach` verbatim onto a shared database** without controlling retries; seeing one row appear does not prevent another listener from writing after cleanup.
 
-### 8.4. Nếu không dùng container riêng cho mỗi class?
+### 8.4. What If You Do Not Spin Up a Container Per Class?
 
-Khi toàn test suite dùng một PostgreSQL server để tiết kiệm startup, cần cấp:
+When an entire suite shares one PostgreSQL server to save startup time, allocate:
 
-- **Schema/database riêng theo suite/job**, hoặc
-- **Namespace theo test case** kết hợp cleanup thật sự có thể chứng minh các worker đã hoàn tất.
+- **Dedicated schemas/databases per suite/job**, or
+- **Per-test-case namespaces** paired with cleanup that genuinely verifies workers finished.
 
-Không áp `DELETE FROM picking_task` toàn bảng, không hard-code SKU `IT-001` dùng ở nhiều worker, và không dựa vào `@ResourceLock` của JUnit để điều phối giữa **các JVM forks hoặc CI jobs**. Nó chỉ có hiệu lực trong phạm vi execution engine tương ứng.
+Never run whole-table `DELETE FROM picking_task`, never hardcode `IT-001` across workers, and never rely on JUnit `@ResourceLock` to coordinate across **JVM forks or CI jobs**. It applies strictly inside a single execution engine.
 
-## 9. Kiểm chứng teardown bằng các ca phá giả định
+## 9. Verifying Teardown with Assumption-Breaking Cases
 
-Đừng chỉ test “xóa xong không còn hàng”. Cần kiểm tra cả **phạm vi xóa**, **khả năng chạy lại** và **hành vi khi test thất bại**.
+Do not only test “after deleting, zero rows remain.” Also test **deletion scope**, **repeatability**, and **failure behavior**.
 
-### 9.1. Cleanup A không được xóa B
+### 9.1. Cleaning A Must Never Delete B
 
-Một test riêng dùng cùng `ScenarioDbCleanup`, nhưng tạo **hai scenario độc lập trong chính phương thức test**:
+A standalone test using `ScenarioDbCleanup` creates **two independent scenarios inside the same test method**:
 
 ```java
 @Test
@@ -731,7 +731,7 @@ void cleanupIsScopedAndIdempotent() {
 
     try {
         cleanup.cleanInventoryScenario(skuA);
-        cleanup.cleanInventoryScenario(skuA); // Lần 2 phải an toàn.
+        cleanup.cleanInventoryScenario(skuA); // Second call must be safe.
 
         Integer remainingA = jdbc.queryForObject(
             "SELECT count(*) FROM inventory_stock WHERE sku = ?",
@@ -750,13 +750,13 @@ void cleanupIsScopedAndIdempotent() {
 }
 ```
 
-Đặt trong test class có `JdbcTemplate jdbc`, `PlatformTransactionManager transactionManager`, migration đầy đủ cho các bảng mà helper cần. Đoạn này không phát event, nên có thể kiểm tra tính đúng đắn của **scope cleanup** tách khỏi vấn đề async.
+Place this in a test class with `JdbcTemplate jdbc`, `PlatformTransactionManager transactionManager`, and full migrations for tables touched by the helper. Since it emits no events, it isolates **cleanup scoping** from async concerns.
 
-Test này đặc biệt quan trọng khi CI chạy parallel: một cleanup dùng `DELETE FROM inventory_stock` không lọc sẽ khiến assertion với `skuB` thất bại. Tuy nhiên nó **không đủ** để chứng minh không có race với listener/transaction khác; phải test hạ tầng async riêng.
+This test is crucial when CI runs in parallel: an unfiltered `DELETE FROM inventory_stock` immediately breaks the assertion on `skuB`. Still, it **does not** prove freedom from async listener/transaction races; test async infrastructure separately.
 
-### 9.2. Bảo vệ cleanup khi phần `When` ném exception
+### 9.2. Guarding Cleanup When `When` Throws an Exception
 
-Một scenario tiêu cực cũng phải dọn fixture:
+Negative scenarios must clean up fixtures too:
 
 ```java
 @Test
@@ -784,26 +784,26 @@ void cleanupRunsEvenWhenScenarioThrows() {
 }
 ```
 
-Đoạn này minh họa **`try/finally` luôn chạy cleanup** nếu không có sự cố nghiêm trọng của JVM. Với test JUnit thực, `@AfterEach` cũng thường là lựa chọn phù hợp; cần xem những side effect không tham gia cùng transaction và trạng thái async như mục 6.
+This illustrates **`try/finally` always running cleanup** barring fatal JVM crashes. In real JUnit tests, `@AfterEach` works similarly; just keep out-of-tx side effects and async states from Section 6 in mind.
 
-### 9.3. Khi cleanup lỗi, có nên tiếp tục chạy test khác trên cùng DB?
+### 9.3. When Cleanup Fails, Should Subsequent Tests Keep Using the Same DB?
 
-Không nên mặc định **có**. Ví dụ cleanup bị lỗi FK do một bảng child không được tính đến. Nếu bỏ qua exception, các test kế tiếp sẽ dùng một DB bẩn và tạo kết quả không đáng tin.
+Never assume **yes**. For instance, cleanup hits an FK error due to an unaccounted-for child table. Swallowing the exception leaves a dirty DB that poisons subsequent tests.
 
-Chính sách:
+Policy:
 
-- Log scenario ID, schema, bảng/constraint và exception (không log secrets).
-- Fail test/job, không cố “chữa nhanh” bằng `TRUNCATE CASCADE` trên DB shared.
-- Với DB riêng, có thể loại bỏ toàn DB/container sau khi worker dừng.
-- Với DB shared, cách ly shard/test group bị ảnh hưởng, sửa cleanup query hoặc fixture ownership trước khi rerun.
+- Log scenario ID, schema, table/constraint, and exception (never secrets).
+- Fail the test/job rather than “quick-fixing” with `TRUNCATE CASCADE` on a shared DB.
+- On dedicated DBs, discard the whole DB/container once workers stop.
+- On shared DBs, quarantine the affected shard/group and fix cleanup queries or fixture ownership before rerunning.
 
-### 9.4. Cleanup không đồng nghĩa logic production đã đúng
+### 9.4. Cleanup Does Not Mean Production Logic Worked
 
-Nếu test chỉ assert bảng đã được dọn, nó có thể xanh dù `InventoryReservations.reserve()` tạo reservation sai. **Thứ tự chuẩn:** assert use case trước, chờ consumer theo contract, cleanup sau, rồi assert dữ liệu scenario biến mất. Không để cleanup chạy trước khi kịp kiểm tra business state.
+If a test asserts only that tables are empty afterward, it passes even if `InventoryReservations.reserve()` wrote the wrong reservation. **Proper order:** assert the use case first, await consumers per contract, run cleanup next, and then assert scenario rows vanished. Never run cleanup before inspecting business state.
 
-### 9.5. Test độc lập không cần test khác dọn hộ
+### 9.5. Independent Tests Do Not Rely on Another Test to Clean Up
 
-Không chia thành:
+Never split into:
 
 ```text
 Test A: create reservation
@@ -811,15 +811,15 @@ Test B: assert reservation
 Test C: delete reservation
 ```
 
-Đó là **một workflow** bị chia nhỏ thành ba phương thức phụ thuộc thứ tự. Nếu muốn test create–assert–cleanup, gói các bước trong **cùng scenario**; hoặc mỗi test tự cấp fixture và teardown theo lifecycle riêng. Không dùng `@TestMethodOrder` như cách bảo vệ một luồng có state leak.
+That is **one workflow** broken into three order-dependent methods. To test create–assert–cleanup, keep those steps in **one scenario**, or give each test its own fixture and lifecycle teardown. Never use `@TestMethodOrder` to prop up leaky state.
 
-## 10. Quality gate CI và ranh giới module sau cleanup
+## 10. CI Quality Gates and Module Boundaries After Cleanup
 
-Dọn database đúng là **một bằng chứng về isolation**, không thay thế kiểm thử nghiệp vụ và kiến trúc. Trong Spring Modulith, các lỗi khác nhau cần các gate khác nhau.
+Proper database cleanup is **evidence of isolation**, not a substitute for business and architectural testing. In Spring Modulith, distinct defects need distinct gates.
 
-### 10.1. Kiểm tra dependency được phép
+### 10.1. Verifying Allowed Dependencies
 
-Ví dụ Inventory công bố API và event:
+Example where Inventory exposes its API and events:
 
 ```java
 // inventory/reservations/package-info.java
@@ -849,7 +849,7 @@ package com.example.shop.ordering;
 package com.example.shop.fulfillment;
 ```
 
-Kiểm chứng:
+Verification:
 
 ```java
 package com.example.shop;
@@ -866,72 +866,72 @@ class ModularityTests {
 }
 ```
 
-`verify()` giúp kiểm tra các điều kiện như phụ thuộc vòng và việc dùng API/named interface theo quy tắc đã khai báo. Nhưng nó **không** tự biết một `JdbcTemplate` trong code production đang chạy câu SQL ghi bảng của module khác.
+`verify()` checks rules such as acyclicity and honoring declared APIs/named interfaces. However, it **does not** detect a `JdbcTemplate` in production code running SQL against another module's table.
 
-**Phân ranh:** Test helper `ScenarioDbCleanup` có thể xóa dữ liệu của nhiều module trong **test infrastructure**, khi nó sở hữu workflow/integration database đó. Ngược lại, Ordering production không được có method `clearInventoryTestData()` hoặc import repository nội bộ của Fulfillment. Đừng đem helper cleanup test vào dependency runtime để lách module boundary.
+**Boundary distinction:** Test helper `ScenarioDbCleanup` may delete rows across multiple modules inside **test infrastructure** when it owns that workflow/integration database. Conversely, production Ordering must never expose `clearInventoryTestData()` or import Fulfillment's internal repository. Never bring test cleanup helpers into runtime dependencies to bypass module boundaries.
 
-### 10.2. CI phải kiểm chứng cả nội dung và isolation
+### 10.2. CI Must Verify Both Functional Behavior and Isolation
 
 ```text
 Pull request
   |
   +-- Architecture gate
   |     ApplicationModules.verify()
-  |     → Chặn import internal, vòng phụ thuộc, allowedDependencies sai
+  |     → Block internal imports, cycles, disallowed dependencies
   |
   +-- Module DB gate
   |     @ApplicationModuleTest, rollback/transaction behavior
-  |     → Fixture và repository của module owner
+  |     → Fixtures and repositories of the owning module
   |
   +-- Full integration gate (PostgreSQL)
   |     Service commit + event consumer + teardown
-  |     → Dữ liệu consumer đã commit mới được cleanup
+  |     → Consumer rows committed before cleanup runs
   |
   +-- Isolation gate
-  |     A và B cùng tồn tại; dọn A không ảnh hưởng B
-  |     → Không xóa nhầm key/schema
+  |     A and B coexist; cleaning A leaves B untouched
+  |     → Zero accidental key/schema deletions
   |
   +-- Parallel/repeatability gate
-  |     Chạy lại test, đảo thứ tự và chia class/shard
-  |     → Không phụ thuộc state còn sót
+  |     Re-run tests, randomize order, split across classes/shards
+  |     → Zero reliance on leftover state
   |
-  +-- Tất cả gate bắt buộc đạt
+  +-- All required gates pass
 ```
 
-Khi CI có Maven/Gradle forks hoặc shards, `@ResourceLock` trong JUnit **không** khóa các JVM/process khác. Nếu các job trỏ cùng PostgreSQL, cần cấp database/schema riêng theo `runId/shardId`, hoặc một cơ chế isolation có phạm vi đúng. Một class test có `@Execution(SAME_THREAD)` cũng không ngăn class khác xóa cùng bảng.
+When CI spawns Maven/Gradle forks or shards, JUnit's `@ResourceLock` **does not** lock other JVMs/processes. If jobs share a PostgreSQL instance, allocate dedicated databases/schemas per `runId/shardId` or another properly scoped isolation mechanism. Putting `@Execution(SAME_THREAD)` on one test class also never prevents another class from wiping the same table.
 
-### 10.3. Bằng chứng tối thiểu trong log khi teardown lỗi
+### 10.3. Minimum Log Evidence When Teardown Fails
 
-| Ghi nhận | Vì sao cần |
+| Record | Why needed |
 | --- | --- |
-| Test class/scenario ID | Gắn lỗi với đúng luồng |
-| JDBC database/schema (không credentials) | Xác định có kết nối nhầm DB không |
-| SKU/request ID/reservation ID | Biết những hàng nào thuộc scenario |
-| Consumer completion/retry state | Biết có writer còn chạy không |
-| Thứ tự và số hàng bị xóa theo bảng | Phát hiện child/FK/cleanup thiếu |
-| Transaction manager/exception | Phân biệt rollback và lỗi commit cleanup |
-| Thời điểm container/schema bị hủy | Xác minh không tái sử dụng DB bẩn |
+| Test class / scenario ID | Tie failure to exact flow |
+| JDBC database/schema (no credentials) | Confirm no wrong-DB connection |
+| SKU / request ID / reservation ID | Identify rows owned by the scenario |
+| Consumer completion / retry state | Spot active background writers |
+| Deletion order and affected row counts per table | Catch missing child/FK cleanup steps |
+| Transaction manager / exception | Distinguish rollback vs. cleanup commit errors |
+| Container/schema teardown timestamp | Confirm tainted DBs are never reused |
 
-Không log dữ liệu nhạy cảm từ production hoặc connection secrets. Nếu cleanup thất bại vì timeout, hãy giữ log correlation ID để điều tra; **không** retry tự động một lệnh xóa toàn bảng nhằm khiến CI xanh.
+Never log sensitive production data or connection secrets. If cleanup times out, retain correlation-ID logs for investigation; **never** auto-retry a whole-table wipe just to turn CI green.
 
-### 10.4. Ba lỗi làm quality gate “xanh giả”
+### 10.4. Three Bugs Creating “False-Green” Quality Gates
 
-1. **Test không được discover:** Class `StockReservationCleanupIT` dùng hậu tố `IT`; cần cấu hình test task/Surefire/Failsafe hoặc Gradle tương ứng để **thực sự chạy** nó.
-2. **Container unavailable thì skip:** Với quality gate cần PostgreSQL, thiếu Docker/container runtime phải báo lỗi; không âm thầm dùng H2 và coi locking/DDL tương đương.
-3. **Cleanup lỗi nhưng bị swallow:** `try { cleanup(); } catch (Exception ignored) {}` khiến test qua gate dù môi trường vẫn bẩn. Phải báo failure và bỏ môi trường không còn đáng tin.
+1. **Undiscovered tests:** `StockReservationCleanupIT` uses the `IT` suffix; configure Surefire/Failsafe or Gradle test tasks so it **actually runs**.
+2. **Skipping when containers are unavailable:** For gates requiring PostgreSQL, missing Docker/container runtimes must fail loudly rather than silently falling back to H2 as equivalent for locking/DDL.
+3. **Swallowed cleanup errors:** `try { cleanup(); } catch (Exception ignored) {}` passes the gate while leaving a dirty environment. Fail loudly and discard untrusted environments.
 
-## 11. Bài thực hành và checklist nghiệm thu
+## 11. Hands-On Exercise and Acceptance Checklist
 
-### 11.1. Tình huống Booking–SeatAllocation–Payment
+### 11.1. Booking–SeatAllocation–Payment Scenario
 
-Một modular monolith có:
+A modular monolith has:
 
-- `seatallocation` sở hữu `seat_hold(hold_id, show_id, seat_code, status)`.
-- `booking` sở hữu `booking(booking_id, hold_id, status)`, gọi `SeatHolds.hold(...)`.
-- `payment` sở hữu `payment_request(payment_id, booking_id, status)`, nghe `BookingPlaced` qua `@ApplicationModuleListener`.
-- Event Publication Registry được bật với persistence; consumer có thể retry.
+- `seatallocation` owning `seat_hold(hold_id, show_id, seat_code, status)`.
+- `booking` owning `booking(booking_id, hold_id, status)`, calling `SeatHolds.hold(...)`.
+- `payment` owning `payment_request(payment_id, booking_id, status)`, listening to `BookingPlaced` via `@ApplicationModuleListener`.
+- Event Publication Registry enabled with persistence; consumers can retry.
 
-Test hiện tại:
+Current test:
 
 ```java
 @Test
@@ -947,61 +947,61 @@ void cleanup() {
 }
 ```
 
-**Vấn đề:** Test dùng key cố định, sleep không chứng minh consumer hoàn tất, chỉ xóa `seat_hold` mà không xét `booking`/`payment_request` hoặc registry, và có thể xóa nhầm dữ liệu của test khác.
+**Problems:** Hardcoded keys, `sleep` never proves consumer completion, deleting only `seat_hold` ignores `booking`/`payment_request` and the registry, and it can wipe another test's data.
 
-### 11.2. Nhiệm vụ thực hành
+### 11.2. Practice Tasks
 
-1. Tạo một `scenarioId`, `showId`, `seatCode`, `bookingId` thuộc riêng test.
-2. Cấp database/schema riêng hoặc phân vùng fixture theo scenario để chạy song song.
-3. Gọi API `Booking` thật, để transaction producer commit; không bọc toàn test bằng transaction rollback nếu cần kiểm chứng event `AFTER_COMMIT`.
-4. Dùng Awaitility chờ `payment_request` theo đúng `bookingId`, có timeout.
-5. Kiểm tra **consumer đã hoàn tất và không còn publication cần retry** theo infrastructure đang dùng, trước khi xóa hàng; nếu không thể, hủy môi trường disposable.
-6. Thiết kế thứ tự xóa dựa trên FK thực. Ví dụ nếu `payment_request → booking → seat_hold → seat`, xóa child trước parent. **Không** dựa vào thứ tự module trong source code để đoán FK.
-7. Viết cleanup dùng `WHERE booking_id = ?`, `WHERE hold_id = ?` hoặc `WHERE show_id = ?` đúng owner; không `DELETE` toàn bảng trên shared DB.
-8. Thử chạy cleanup hai lần và kiểm tra không ném lỗi/không xóa dữ liệu khác.
-9. Seed thêm scenario B, dọn scenario A rồi assert B vẫn nguyên vẹn.
-10. Giả lập consumer timeout: test phải thất bại và **không tái sử dụng database có writer còn sống**.
-11. Chạy `ApplicationModules.verify()` và chứng minh `booking` không inject `seatallocation.internal.SeatHoldRepository`; `payment` chỉ import event API đã công bố.
-12. Bổ sung các ca vào CI để chúng thật sự chạy khi test order thay đổi hoặc có nhiều worker.
+1. Generate per-test `scenarioId`, `showId`, `seatCode`, and `bookingId`.
+2. Allocate a dedicated database/schema or partition fixtures per scenario for parallel runs.
+3. Call the real `Booking` API and let the producer transaction commit; omit wrapping test rollback when verifying `AFTER_COMMIT` events.
+4. Use Awaitility to await `payment_request` matching `bookingId` with a timeout.
+5. Verify **the consumer finished and zero retryable publications remain** per active infrastructure before deleting rows; otherwise discard the disposable environment.
+6. Derive deletion order from actual FKs—e.g., `payment_request → booking → seat_hold → seat`, deleting children before parents. **Never** guess FK order from source-module ordering.
+7. Scope cleanup with `WHERE booking_id = ?`, `WHERE hold_id = ?`, or `WHERE show_id = ?` per owner; never run whole-table `DELETE` on shared DBs.
+8. Run cleanup twice to verify it neither throws nor touches unrelated data.
+9. Seed scenario B alongside A, clean up A, and assert B remains intact.
+10. Simulate a consumer timeout: the test must fail and **never reuse a database with live writers**.
+11. Run `ApplicationModules.verify()` proving `booking` does not inject `seatallocation.internal.SeatHoldRepository` and `payment` imports only the published event API.
+12. Wire these cases into CI so they execute under randomized ordering and multiple workers.
 
-### 11.3. Ma trận nghiệm thu
+### 11.3. Acceptance Matrix
 
-| Case | Đầu vào | Kết quả mong đợi |
+| Case | Input | Expected result |
 | --- | --- | --- |
-| C1 — Rollback scope | Insert trong test transaction thuần | Không còn row sau rollback |
-| C2 — Service commit | Dữ liệu producer đã commit | Teardown xóa đúng rows theo scenario |
-| C3 — `REQUIRES_NEW` | Có audit/side effect đã commit riêng | Rollback ngoài không che rò dữ liệu; cleanup đúng scope |
-| C4 — Async consumer | Event sau commit tạo payment/picking task | Chờ completion rồi mới xóa |
-| C5 — Async timeout | Listener chưa hoàn tất | Fail rõ; giữ hoặc hủy database riêng, không xóa shared DB mù quáng |
-| C6 — Idempotency cleanup | Dọn cùng scenario hai lần | Không còn row; lần hai không ảnh hưởng khác |
-| C7 — Scope isolation | Hai scenario A, B cùng DB | Dọn A, B còn nguyên |
-| C8 — FK order | Parent và nhiều child đã commit | Xóa child trước parent trong một transaction |
-| C9 — Registry retry | Publication chưa hoàn tất | Không teardown shared state khi còn khả năng replay |
-| C10 — CI + architecture | Nhiều test/forks và dependency rules | Không state leak, `verify()` đạt |
+| C1 — Rollback scope | Insert inside pure test transaction | Zero rows remain after rollback |
+| C2 — Service commit | Committed producer data | Teardown deletes only scenario rows |
+| C3 — `REQUIRES_NEW` | Independently committed audit/side effect | Outer rollback does not mask leak; scoped cleanup removes it |
+| C4 — Async consumer | Post-commit event creates payment/picking task | Awaits completion before deleting |
+| C5 — Async timeout | Listener fails to finish | Fails loudly; preserves/discards dedicated DB instead of wiping shared DB blindly |
+| C6 — Idempotent cleanup | Clean same scenario twice | Zero rows; second pass affects nothing else |
+| C7 — Scope isolation | Scenarios A and B share DB | Cleaning A leaves B intact |
+| C8 — FK order | Committed parent and multiple children | Deletes children before parent in one transaction |
+| C9 — Registry retry | Incomplete publication remains | Never tears down shared state while replay is possible |
+| C10 — CI + architecture | Multiple tests/forks and dependency rules | Zero state leaks, `verify()` passes |
 
-### 11.4. Checklist trước khi xác nhận teardown thành công
+### 11.4. Pre-Approval Teardown Checklist
 
-- [ ] Biết rõ **scenario key** nào phân biệt dữ liệu test với dữ liệu khác.
-- [ ] Dữ liệu được tạo thuộc transaction nào; test có `@Transactional` hay service tự commit?
-- [ ] Không kỳ vọng test rollback dọn `REQUIRES_NEW`, HTTP thread, listener hoặc `@Sql(ISOLATED)`.
-- [ ] Đã assert hành vi nghiệp vụ **trước** khi cleanup xóa hậu điều kiện.
-- [ ] Đã chờ producer commit và những consumer cần thiết hoàn tất.
-- [ ] Nếu có registry/retry, đã xác định chính sách quiescence hoặc dùng DB/container disposable.
-- [ ] Không dùng “sleep đủ lâu” thay cho completion condition có timeout.
-- [ ] Không dựa trên một query trả `0` tức thời để kết luận async writer không còn sống.
-- [ ] Mọi câu DELETE có điều kiện theo key/tenant/scenario **hoặc** đang chạy trên DB/schema độc quyền.
-- [ ] Đã kiểm tra thứ tự FK và các bảng child/association thực tế.
-- [ ] Cleanup không publish thêm event/email/audit ngoài dự định.
-- [ ] Cleanup dữ liệu đã commit bằng transaction phù hợp, và lỗi cleanup làm test/job thất bại.
-- [ ] Cleanup có thể chạy lại; không xóa hàng thuộc scenario B.
-- [ ] Nếu test bị lỗi/timeout, không tái sử dụng một database còn worker liên quan.
-- [ ] Các tài nguyên ngoài DB (broker, cache, sandbox) có chiến lược cleanup riêng.
-- [ ] Test dùng schema/database/container có lifecycle phối hợp với Spring context cache.
-- [ ] Không dùng `@DirtiesContext` như một giải pháp thay cho database cleanup.
-- [ ] Không dùng Flyway `clean()` hoặc `DROP SCHEMA CASCADE` ngoài môi trường được cấp riêng.
-- [ ] `@ApplicationModuleTest` được dùng đúng phạm vi; full integration test bootstrap đủ listener.
-- [ ] `ApplicationModules.verify()` chạy để bảo vệ ranh giới Java và named interfaces.
-- [ ] Helper cleanup xuyên module chỉ thuộc **test infrastructure**, không trở thành dependency production.
-- [ ] CI thực thi cả các case thành công, lỗi, parallel/repeat và cleanup scope.
+- [ ] Know the exact **scenario key** separating this test's rows from all others.
+- [ ] Know which transaction owns inserted rows: test `@Transactional` or independent service commit?
+- [ ] Never expect test rollback to erase `REQUIRES_NEW`, HTTP threads, listeners, or `@Sql(ISOLATED)`.
+- [ ] Assert business outcomes **before** cleanup deletes postconditions.
+- [ ] Wait for producer commits and all required consumers to finish.
+- [ ] With registries/retries, enforce a quiescence policy or use disposable DBs/containers.
+- [ ] Never substitute “sleep long enough” for a bounded completion condition.
+- [ ] Never treat a single immediate `0` query as proof no async writer remains alive.
+- [ ] Every `DELETE` filters by key/tenant/scenario **or** runs on an exclusive DB/schema.
+- [ ] Verify actual FK ordering and all child/association tables.
+- [ ] Cleanup never emits unintended business events, emails, or audits.
+- [ ] Clean up committed data in an appropriate transaction, failing tests/jobs if cleanup errors.
+- [ ] Cleanup is idempotent and never touches rows belonging to scenario B.
+- [ ] On failures/timeouts, never reuse a database still holding live scenario workers.
+- [ ] External non-DB resources (brokers, caches, sandboxes) have dedicated cleanup strategies.
+- [ ] Schema/database/container lifecycles align with Spring context caching.
+- [ ] Never use `@DirtiesContext` as a substitute for database cleanup.
+- [ ] Never run Flyway `clean()` or `DROP SCHEMA CASCADE` outside exclusively provisioned environments.
+- [ ] `@ApplicationModuleTest` matches module scope; full integration tests bootstrap required listeners.
+- [ ] `ApplicationModules.verify()` runs to guard Java boundaries and named interfaces.
+- [ ] Cross-module cleanup helpers live strictly in **test infrastructure**, never as runtime dependencies.
+- [ ] CI runs success, failure, parallel/repeat, and cleanup-scope verification cases.
 
-**Kết luận:** Dọn database sau scenario là một **hợp đồng về sở hữu dữ liệu và thời điểm hoàn tất**, không phải một câu `DELETE` ở `@AfterEach`. Rollback phù hợp với những thay đổi nằm trong cùng test transaction; cleanup theo correlation key phù hợp với dữ liệu đã commit **và các worker đã dừng**; schema/database/container disposable phù hợp khi có migration, listener và retry khó kiểm soát. Kết hợp các bằng chứng đó với `@ApplicationModuleTest`, integration test PostgreSQL và `ApplicationModules.verify()` sẽ giúp quality gate vừa bắt được hồi quy nghiệp vụ, vừa không tự tạo lỗi do state rò giữa các test.
+**Conclusion:** Cleaning up the database after a scenario is a **contract over data ownership and completion timing**, not a bare `DELETE` in `@AfterEach`. Rollback fits changes inside one test transaction; correlation-key cleanup fits committed rows **once workers have stopped**; disposable schemas, databases, or containers fit migrations, listeners, and hard-to-drain retries. Combining those guarantees with `@ApplicationModuleTest`, PostgreSQL integration tests, and `ApplicationModules.verify()` builds a quality gate that catches business regressions without introducing cross-test state leaks.

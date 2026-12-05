@@ -1,75 +1,75 @@
-# Đăng ký convention để bổ sung thuộc tính phù hợp
+# Registering Conventions to Enrich Observations with Proper Attributes
 
-> **Chương:** Quan sát tùy chỉnh
+> **Chapter:** Custom Observability
 >
-> **Module:** SPRING_AI_EVALUATION_OBSERVABILITY — đánh giá chất lượng ứng dụng Spring AI bằng tập dữ liệu, tiêu chí relevance, fact checking và kiểm thử luồng RAG hoặc gọi công cụ. Đồng thời đo metrics, traces, chi phí và độ trễ để phát hiện nguyên nhân suy giảm chất lượng qua từng phiên bản prompt, model và pipeline.
+> **Module:** SPRING_AI_EVALUATION_OBSERVABILITY — evaluate Spring AI application quality using datasets, relevance criteria, fact checking, and testing RAG or tool-calling flows. Also measure metrics, traces, cost, and latency to identify causes of quality degradation across prompt, model, and pipeline versions.
 >
-> **Bối cảnh kỹ thuật:** Java 21, Spring Boot 4.2.x và Spring AI 2.1.x. Các ví dụ sử dụng Micrometer Observation API. Hãy đối chiếu API extension point và dependency versions với BOM thực tế của ứng dụng trước khi tích hợp.
+> **Technical context:** Java 21, Spring Boot 4.2.x, and Spring AI 2.1.x. Examples use the Micrometer Observation API. Verify extension point APIs and dependency versions against your application's actual BOM before integrating.
 
-## 1. Vì sao cần ObservationConvention?
+## 1. Why Do We Need ObservationConvention?
 
-Một business Observation cho biết một tác vụ nghiệp vụ đang diễn ra. Nhưng để metrics và traces hữu ích, mỗi observation cần một bộ thuộc tính nhất quán.
+A business Observation tells you that a business task is taking place. However, for metrics and traces to be useful, each observation needs a consistent set of attributes.
 
-Ví dụ, các workflow Spring AI có thể cần những thuộc tính như:
+For example, Spring AI workflows may need attributes such as:
 
-- workflow nào đang chạy;
-- operation đang được thực hiện;
-- scenario là RAG, tool calling hay no-context;
-- model đang đóng vai trò generator, judge hay embedding;
-- kết quả cuối là success, abstained, rejected hay error;
-- prompt revision nào được dùng;
-- evaluation run nào tạo ra trace.
+- which workflow is running;
+- which operation is being performed;
+- whether the scenario is RAG, tool calling, or no-context;
+- whether the model is acting as generator, judge, or embedding;
+- whether the final outcome is success, abstained, rejected, or error;
+- which prompt revision was used;
+- which evaluation run produced the trace.
 
-Nếu mỗi service tự thêm tags theo cách riêng, hệ thống sẽ nhanh chóng xuất hiện nhiều tên key và value không thống nhất: flow, workflow_name, task_type, scenario_type, modelRole, model_role... Dashboard khó tổng hợp và query phải biết tất cả biến thể.
+If each service adds tags in its own way, the system quickly ends up with inconsistent key names and values: flow, workflow_name, task_type, scenario_type, modelRole, model_role... Dashboards become hard to aggregate and queries have to know every variant.
 
-**ObservationConvention** là extension point của Micrometer Observation dùng để chuẩn hóa tên và thuộc tính của một loại Observation dựa trên context của nó. Convention tách chính sách metadata khỏi business code.
+**ObservationConvention** is Micrometer Observation's extension point for standardizing the name and attributes of an Observation type based on its context. Conventions separate metadata policy from business code.
 
-Thay vì để mọi nơi tự quyết định tags, application service cung cấp một context có kiểu rõ ràng; convention đọc context đó và trả về bộ low-cardinality/high-cardinality key-values theo quy tắc chung.
+Instead of deciding tags everywhere in business logic, the application service provides a strongly typed context; the convention reads that context and returns low-cardinality and high-cardinality key-values according to shared rules.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vai trò của ObservationConvention trong Micrometer.
-2. Thiết kế custom Observation.Context cho một business task.
-3. Viết convention để chuẩn hóa observation name và contextual name.
-4. Bổ sung low-cardinality và high-cardinality key-values đúng mục đích.
-5. Đăng ký convention vào ObservationRegistry hoặc gắn trực tiếp vào một observation.
-6. Giới hạn convention chỉ áp dụng cho đúng context type.
-7. Kết hợp convention với Spring Boot ObservationRegistryCustomizer.
-8. Hiểu ranh giới giữa business convention và Spring AI built-in conventions.
-9. Kiểm thử key-values, lifecycle và convention selection.
-10. Tránh duplicate keys, high-cardinality metrics và dữ liệu nhạy cảm.
+1. Explain the role of ObservationConvention in Micrometer.
+2. Design a custom Observation.Context for a business task.
+3. Write a convention to standardize observation names and contextual names.
+4. Populate low-cardinality and high-cardinality key-values for their intended purpose.
+5. Register a convention with ObservationRegistry or attach it directly to an observation.
+6. Restrict a convention so it applies only to the intended context type.
+7. Combine conventions with Spring Boot ObservationRegistryCustomizer.
+8. Understand the boundary between business conventions and Spring AI built-in conventions.
+9. Test key-values, lifecycle behavior, and convention selection.
+10. Avoid duplicate keys, high-cardinality metrics, and sensitive data leaks.
 
-## 2. ObservationConvention làm gì trong lifecycle?
+## 2. What Does ObservationConvention Do in the Lifecycle?
 
-Micrometer Observation chia instrumentation thành hai phần:
+Micrometer Observation splits instrumentation into two parts:
 
-- **Context:** dữ liệu của operation đang được quan sát.
-- **Convention:** quy tắc diễn giải context thành tên và key-values.
+- **Context:** data about the operation being observed.
+- **Convention:** rules that translate the context into names and key-values.
 
-Một convention thường cung cấp:
+A convention typically provides:
 
-| Method | Mục đích |
+| Method | Purpose |
 |---|---|
-| supportsContext(...) | Xác định convention có áp dụng cho context này không |
-| getName() | Tên observation ổn định |
-| getContextualName(context) | Tên dễ đọc cho span/operation nếu handler hỗ trợ |
-| getLowCardinalityKeyValues(context) | Tags có tập giá trị hữu hạn để dùng cho metrics |
-| getHighCardinalityKeyValues(context) | Attributes có giá trị biến thiên, chủ yếu phục vụ trace |
+| supportsContext(...) | Determines whether this convention applies to the context |
+| getName() | Stable observation name |
+| getContextualName(context) | Human-readable name for spans/operations if supported by the handler |
+| getLowCardinalityKeyValues(context) | Tags with a finite set of values used for metrics |
+| getHighCardinalityKeyValues(context) | Attributes with variable values, primarily used for traces |
 
-Convention không thực thi nghiệp vụ, không gọi model, không truy vấn database và không tự gửi telemetry. Nó chỉ cung cấp metadata khi Observation lifecycle được tạo và xử lý bởi registry/handlers.
+A convention does not execute business logic, call models, query databases, or export telemetry directly. It only supplies metadata when the Observation lifecycle is created and processed by the registry and handlers.
 
-### Luồng hoạt động
+### Flow of Execution
 
 ~~~text
 Business application service
         |
-        | tạo BusinessTaskContext
+        | creates BusinessTaskContext
         v
 Observation factory / ObservationRegistry
         |
-        | chọn convention phù hợp
+        | selects matching convention
         v
 ObservationConvention
         |
@@ -86,39 +86,39 @@ Meter handler          Tracing handler
 Timer/counter           Span/trace
 ~~~
 
-Convention được chọn dựa trên context và cơ chế đăng ký. Một convention chỉ nên nhận những context mà nó hiểu rõ.
+The convention is selected based on the context and registration mechanism. A convention should only accept contexts it clearly understands.
 
-## 3. Phân biệt context, convention và handler
+## 3. Distinguishing Context, Convention, and Handler
 
-Ba thành phần có trách nhiệm khác nhau:
+These three components have distinct responsibilities:
 
-| Thành phần | Câu hỏi nó trả lời |
+| Component | Question it answers |
 |---|---|
-| Context | Operation này đang mang dữ liệu gì? |
-| Convention | Dữ liệu nào nên trở thành tên và attributes? |
-| Handler | Khi observation start/error/stop, cần ghi nhận hoặc export gì? |
+| Context | What data does this operation carry? |
+| Convention | Which data should become names and attributes? |
+| Handler | When the observation starts/errors/stops, what should be recorded or exported? |
 
-Ví dụ business task context chứa:
+For example, a business task context holds:
 - workflow = support_answer;
 - scenario = rag;
 - model role = generator;
 - prompt revision = support-v12.
 
-Convention quyết định:
+The convention decides:
 - observation name = app.ai.business.task;
 - contextual name = support-answer;
 - low-cardinality keys = workflow, scenario, model_role;
-- high-cardinality keys = prompt revision hoặc opaque execution reference nếu policy cho phép.
+- high-cardinality keys = prompt revision or an opaque execution reference if policy permits.
 
-Handler quyết định các thông tin đó được chuyển thành timer, span hoặc telemetry output nào.
+The handler decides what timer, span, or telemetry output that information turns into.
 
-Không nên đặt logic business trong convention hoặc logic export trong context.
+Do not place business logic in a convention or export logic in a context.
 
-## 4. Chọn context type riêng cho business Observation
+## 4. Choosing a Dedicated Context Type for Business Observations
 
-Một convention có thể làm việc với một context type chuyên biệt. Điều này giúp tránh việc convention vô tình áp dụng cho mọi Observation trong ứng dụng.
+A convention can work with a specialized context type. This prevents the convention from accidentally applying to every Observation in the application.
 
-Ví dụ, định nghĩa context cho một business task:
+For example, define a context for a business task:
 
 ~~~java
 package com.example.ai.observability;
@@ -202,13 +202,13 @@ public final class BusinessTaskContext extends Observation.Context {
 }
 ~~~
 
-Dùng enum cho các thuộc tính cần làm metric tags giúp tập giá trị được kiểm soát. Prompt revision và run reference là dữ liệu có thể thay đổi theo từng lần chạy, vì vậy ví dụ giữ chúng riêng để convention đưa vào high-cardinality values nếu được phép.
+Using enums for attributes intended as metric tags keeps the value set bounded. Prompt revision and run reference can change per run, so this example keeps them separate for the convention to emit as high-cardinality values when permitted.
 
-Không đưa raw prompt, user ID, email, order reference hoặc nội dung document vào context chỉ để convention xuất ra telemetry.
+Do not put raw prompts, user IDs, emails, order references, or document contents into the context just so the convention can export them to telemetry.
 
-## 5. Viết BusinessTaskObservationConvention
+## 5. Writing BusinessTaskObservationConvention
 
-Micrometer convention sử dụng context để tạo metadata. Ví dụ:
+A Micrometer convention uses the context to generate metadata. Example:
 
 ~~~java
 package com.example.ai.observability;
@@ -262,23 +262,23 @@ public final class BusinessTaskObservationConvention
 }
 ~~~
 
-### Vì sao các method được thiết kế như vậy?
+### Why Are the Methods Designed This Way?
 
-- supportsContext chỉ nhận BusinessTaskContext, không nhận mọi Observation.Context.
-- getName trả về một tên ổn định cho loại business operation.
-- getContextualName dùng mapping đóng, không ghép user input vào tên span.
-- getLowCardinalityKeyValues chỉ trả enum values có tập hữu hạn.
-- getHighCardinalityKeyValues giữ revision/reference để điều tra trace, không dùng làm Prometheus labels.
+- supportsContext only accepts BusinessTaskContext, not arbitrary Observation.Context instances.
+- getName returns one stable name for this business operation type.
+- getContextualName uses a closed mapping and never concatenates user input into span names.
+- getLowCardinalityKeyValues returns only finite enum values.
+- getHighCardinalityKeyValues retains revision/reference for trace investigation, not as Prometheus labels.
 
-Nếu context không phải BusinessTaskContext, convention không nên cố ép kiểu hoặc tự suy đoán thuộc tính.
+If the context is not a BusinessTaskContext, the convention must not force a cast or guess attributes.
 
-### Không gắn terminal outcome vào convention khởi tạo parent span
+### Do Not Attach Terminal Outcome to the Convention Starting the Parent Span
 
-Khi Observation bắt đầu, kết quả cuối cùng của workflow thường chưa tồn tại. Nếu tạo context với outcome mặc định là success, trace và timer có thể mang nhãn sai khi tác vụ sau đó timeout hoặc bị reject.
+When an Observation starts, the final outcome of the workflow usually does not exist yet. Creating the context with a default outcome of success can leave traces and timers mislabeled if the task later times out or gets rejected.
 
-Convention của parent task nên chứa thuộc tính đã biết lúc bắt đầu như workflow, scenario, model role và prompt revision. Ghi terminal outcome bằng counter/event tại điểm kết thúc, hoặc dùng một completion record riêng có lifecycle ngắn. Exception vẫn được ghi qua Observation error lifecycle.
+The parent task convention should carry attributes known at start time, such as workflow, scenario, model role, and prompt revision. Record the terminal outcome via a counter/event at the completion point, or use a dedicated short-lived completion record. Exceptions are still captured through the Observation error lifecycle.
 
-Ví dụ metric outcome có vocabulary đóng:
+Example outcome metric with a closed vocabulary:
 
 ~~~text
 app.ai.business.task.completed
@@ -286,39 +286,39 @@ app.ai.business.task.completed
   outcome=success|abstained|rejected|not_found|error|timeout
 ~~~
 
-Không dùng raw exception message làm tag. Nếu cần outcome trong trace, cập nhật context theo lifecycle API được phiên bản Micrometer hỗ trợ và kiểm tra handler/exporter đọc giá trị ở thời điểm nào; đừng giả định convention sẽ tự tính lại tags sau khi start.
+Do not use raw exception messages as tags. If you need the outcome on a trace, update the context via the lifecycle API supported by your Micrometer version and verify when the handler/exporter reads the value; do not assume the convention will recompute tags after start.
 
-## 6. Low-cardinality và high-cardinality: quyết định trước khi thêm key
+## 6. Low-Cardinality and High-Cardinality: Decide Before Adding Keys
 
-Đừng chọn cardinality dựa trên tên field. Hãy xem số lượng giá trị có thể xuất hiện và backend sẽ sử dụng field đó ra sao.
+Do not choose cardinality based on field names. Look at how many distinct values can appear and how the backend will use the field.
 
-| Attribute | Phân loại đề xuất | Lý do |
+| Attribute | Recommended classification | Reason |
 |---|---|---|
-| workflow | Low | Tập workflow đã đăng ký |
+| workflow | Low | Registered set of workflows |
 | scenario | Low | RAG/tool/no-context |
 | model_role | Low | generator/judge/embedding |
-| outcome | Low | Enum kết quả |
+| outcome | Low | Result enum |
 | environment | Low | dev/staging/prod |
-| prompt revision | High hoặc trace metadata | Có thể tăng theo lần phát hành |
-| model deployment revision | High hoặc trace metadata | Thay đổi theo rollout |
-| evaluation run reference | High | Gần như mỗi run có một giá trị |
-| case ID | High, nếu policy cho phép | Hữu ích cho trace drilldown nhưng có thể nhạy cảm |
-| raw prompt | Không xuất | Nội dung người dùng |
-| user/account ID | Không xuất trực tiếp | PII/identifier nhạy cảm |
+| prompt revision | High or trace metadata | Can grow with releases |
+| model deployment revision | High or trace metadata | Changes across rollouts |
+| evaluation run reference | High | Almost every run has a unique value |
+| case ID | High, if policy allows | Useful for trace drilldown but may be sensitive |
+| raw prompt | Do not export | User content |
+| user/account ID | Do not export directly | Sensitive PII/identifier |
 
-High-cardinality không có nghĩa là được phép ghi mọi thứ. Trace storage cũng cần retention, access control và redaction.
+High-cardinality does not mean everything is allowed. Trace storage also requires retention limits, access control, and redaction.
 
-### Một nguyên tắc hữu ích
+### A Useful Principle
 
-- Metrics trả lời xu hướng tổng hợp, nên tags phải có tập giá trị nhỏ.
-- Traces trả lời điều gì xảy ra trong một execution cụ thể, có thể mang một số attributes biến thiên.
-- Business database lưu dữ liệu nghiệp vụ đầy đủ theo access policy riêng.
+- Metrics answer aggregate trends, so tags must have small value sets.
+- Traces answer what happened in a specific execution and can carry select variable attributes.
+- The business database stores full business data under its own access policy.
 
-Đừng biến metrics backend thành nơi lưu dữ liệu từng request.
+Do not turn your metrics backend into a per-request data store.
 
-## 7. Đăng ký convention trực tiếp cho một Observation
+## 7. Registering a Convention Directly for an Observation
 
-Với custom business operation, có thể tạo observation bằng convention và context supplier:
+For custom business operations, you can create observations using a convention and a context supplier:
 
 ~~~java
 package com.example.ai.observability;
@@ -356,15 +356,15 @@ public class BusinessTaskObservationFactory {
 }
 ~~~
 
-Cách này làm rõ convention áp dụng cho observation nào: caller cung cấp context đúng type và factory truyền convention tường minh.
+This approach makes it explicit which convention applies to an observation: the caller supplies the typed context and the factory passes the convention explicitly.
 
-Không tạo context khác với operation thực tế. Nếu outcome chỉ biết sau khi xử lý xong, ghi terminal outcome bằng counter/event riêng với vocabulary đóng.
+Do not create a context that diverges from the actual operation. If the outcome is only known after processing completes, record the terminal outcome with a separate counter/event using a closed vocabulary.
 
-Đừng tạo một Observation mới chỉ để ghi kết quả cuối rồi tính duration hai lần.
+Do not create a second Observation just to record the final result and double-count duration.
 
-## 8. Đăng ký convention với ObservationRegistry
+## 8. Registering a Convention with ObservationRegistry
 
-Khi muốn registry chọn convention dựa trên context, có thể đăng ký convention trong ObservationConfig. Trong Spring Boot, dùng ObservationRegistryCustomizer để áp dụng cấu hình cho registry do Boot quản lý.
+When you want the registry to select a convention based on context, you can register the convention in ObservationConfig. In Spring Boot, use ObservationRegistryCustomizer to configure the Boot-managed registry.
 
 ~~~java
 package com.example.ai.observability;
@@ -388,30 +388,30 @@ public class BusinessObservationConfiguration {
 }
 ~~~
 
-Đăng ký registry-level phù hợp khi nhiều call sites cùng sử dụng context type và convention. Convention phải có supportsContext chính xác để không ảnh hưởng observations của Spring MVC, database, messaging hoặc Spring AI component khác.
+Registry-level registration fits well when multiple call sites share the same context type and convention. The convention must implement `supportsContext` accurately so it does not affect Spring MVC, database, messaging, or other Spring AI component observations.
 
-API customizer và cách registry chọn convention có thể khác giữa các phiên bản Spring Boot/Micrometer. Nếu dependency version của ứng dụng không có method/overload trên, kiểm tra API đúng BOM và dùng factory truyền convention tường minh ở mục trước. Không tự tạo một registry riêng chỉ để né cấu hình của Spring Boot.
+The customizer API and how the registry selects conventions can differ across Spring Boot/Micrometer versions. If your application's dependency version lacks the method/overload above, check the API in your BOM and use the explicit convention-passing factory from the previous section. Do not create a separate standalone registry just to bypass Spring Boot's configuration.
 
-### Không đăng ký trùng lặp
+### Avoid Duplicate Registration
 
-Chọn một cách làm chủ đạo:
-- factory truyền convention trực tiếp; hoặc
-- registry-level convention selection cho custom context.
+Choose one primary pattern:
+- a factory that passes the convention directly; or
+- registry-level convention selection for a custom context.
 
-Không thêm cùng convention nhiều lần vào registry. Cũng không vừa đăng ký global vừa thêm convention lặp lại cho cùng một observation nếu không có chủ đích.
+Do not add the same convention multiple times to the registry. Also avoid registering it globally and simultaneously re-supplying it on the same observation without a clear reason.
 
-## 9. Convention selection và nhiều convention cùng tồn tại
+## 9. Convention Selection and Coexisting Conventions
 
-Một ứng dụng có thể có nhiều convention:
+An application may have multiple conventions:
 
-- business task convention;
-- convention cho evaluation case;
-- convention cho một integration nội bộ;
-- convention tùy chỉnh cho một component có sẵn.
+- a business task convention;
+- an evaluation case convention;
+- a convention for an internal integration;
+- a custom convention for an existing component.
 
-Mỗi convention cần supportsContext cụ thể. Tránh một convention generic luôn trả true vì nó có thể chiếm các context không thuộc phạm vi của nó.
+Each convention needs a specific supportsContext check. Avoid a generic convention that always returns true, as it can hijack contexts outside its scope.
 
-Ví dụ:
+Example:
 
 | Convention | Context type |
 |---|---|
@@ -419,19 +419,19 @@ Ví dụ:
 | EvaluationCaseObservationConvention | EvaluationCaseContext |
 | InternalProviderObservationConvention | ProviderCallContext |
 
-Nếu hai convention cùng support một context, việc lựa chọn phụ thuộc thứ tự/selection semantics của phiên bản registry. Hãy tránh overlap hoặc định nghĩa rõ precedence bằng cấu hình được hỗ trợ và integration test. Không dựa vào thứ tự đăng ký tình cờ.
+If two conventions both support the same context, selection depends on the ordering/selection semantics of your registry version. Avoid overlap or define precedence explicitly using supported configuration and integration tests. Do not rely on accidental registration order.
 
-## 10. Chuẩn hóa key names và value vocabulary
+## 10. Standardizing Key Names and Value Vocabularies
 
-Một schema metadata tốt cần:
-- key names thống nhất;
-- vocabulary có tài liệu;
-- value casing ổn định;
-- mapping cho legacy values;
-- owner cho từng key;
-- revision khi semantics thay đổi.
+A sound metadata schema requires:
+- consistent key names;
+- a documented vocabulary;
+- stable value casing;
+- mappings for legacy values;
+- an owner for each key;
+- revisions when semantics change.
 
-Ví dụ schema:
+Example schema:
 
 | Key | Type | Allowed values / format | Cardinality |
 |---|---|---|---|
@@ -442,63 +442,63 @@ Ví dụ schema:
 | prompt.revision | String | revision ID | High |
 | evaluation.run.reference | String | opaque reference | High |
 
-Đừng dùng cùng key model để lúc thì lưu provider, lúc thì lưu role, lúc thì lưu model ID. Tách:
+Do not reuse the same `model` key to store provider in one place, role in another, and model ID elsewhere. Separate them:
 - model.provider;
 - model.role;
 - model.family;
 - model.revision.
 
-Chỉ đưa các field cần thiết vào telemetry; không cần export toàn bộ manifest.
+Only send necessary fields to telemetry; there is no need to export the entire manifest.
 
-## 11. Tránh duplicate attributes và conflicting ownership
+## 11. Avoiding Duplicate Attributes and Conflicting Ownership
 
-Khi application code, convention, ObservationFilter và handler cùng bổ sung key-values, một key có thể xuất hiện nhiều lần hoặc bị ghi đè tùy API/handler.
+When application code, conventions, ObservationFilters, and handlers all add key-values, a key may appear multiple times or get overwritten depending on the API/handler.
 
-Quy định ownership:
+Define ownership clearly:
 
-| Metadata | Nơi chịu trách nhiệm |
+| Metadata | Owner |
 |---|---|
 | workflow/scenario | BusinessTaskContext + convention |
-| prompt/model revision | Context + convention theo trace policy |
+| prompt/model revision | Context + convention per trace policy |
 | trace/span IDs | Tracing handler |
 | service.name/environment | Resource/registry configuration |
 | exception type | Observation error lifecycle/handler |
 | terminal business outcome | Application outcome policy |
 | exporter-specific labels | Exporter configuration |
 
-Không để mỗi layer tự đặt lại cùng một key. Nếu muốn thay semantics, version schema và cập nhật dashboard/alerts cùng lúc.
+Do not let every layer re-set the same key. If semantics must change, version the schema and update dashboards/alerts together.
 
-### ObservationFilter có thay thế convention không?
+### Does ObservationFilter Replace a Convention?
 
-Không. Convention xác định metadata theo context type và observation kind. Filter phù hợp để áp dụng một biến đổi chung sau khi observation được tạo, chẳng hạn bổ sung một key chung hoặc chuẩn hóa context. Dùng convention cho taxonomy của loại operation; dùng filter cho cross-cutting transformation có phạm vi rõ.
+No. A convention defines metadata by context type and observation kind. A filter is suited for applying a shared transformation after an observation is created, such as adding a global key or normalizing context. Use conventions for operation-type taxonomy; use filters for narrowly scoped cross-cutting transformations.
 
-## 12. Context nên chứa gì và không nên chứa gì?
+## 12. What Should and Should Not Go into Context?
 
-Context nên chứa dữ liệu cần thiết để mô tả operation, không phải một bản sao của request.
+Context should hold only the data needed to describe the operation, not a copy of the entire request.
 
-Nên có:
-- enum workflow/scenario/role/outcome;
-- revision IDs cần cho trace;
+Should contain:
+- workflow/scenario/role/outcome enums;
+- revision IDs needed for traces;
 - operation mode;
 - retry classification;
 - bounded numeric buckets;
-- opaque correlation reference đã được phê duyệt.
+- approved opaque correlation references.
 
-Không nên có:
-- raw prompt;
-- toàn bộ conversation history;
+Should not contain:
+- raw prompts;
+- full conversation history;
 - document content;
-- embedding vector;
+- embedding vectors;
 - credentials/secrets;
 - full tool arguments;
-- user profile;
-- dữ liệu thanh toán/đơn hàng.
+- user profiles;
+- payment/order details.
 
-Một context nhỏ dễ kiểm thử, ít rủi ro và ổn định hơn khi schema thay đổi.
+A small context is easier to test, carries lower risk, and remains more stable as schemas evolve.
 
-## 13. Bổ sung attributes cho RAG workflow
+## 13. Adding Attributes for RAG Workflows
 
-Một RAG business task có thể cần các thuộc tính:
+A RAG business task may need the following attributes:
 
 | Stage | Low-cardinality | Trace metadata |
 |---|---|---|
@@ -508,42 +508,42 @@ Một RAG business task có thể cần các thuộc tính:
 | Generation | model_role, response_mode | prompt revision |
 | Validation | validator_type, validation_outcome | rubric revision |
 
-Ví dụ convention có thể bổ sung:
+For example, a convention might add:
 - scenario=rag;
 - retrieval.mode=hybrid;
 - context.outcome=truncated.
 
-retrieval.mode và context.outcome chỉ nên là low-cardinality nếu chúng đến từ enum/configuration có tập giá trị hữu hạn. Nếu giá trị được lấy trực tiếp từ query/filter expression, không đưa vào metric tags.
+retrieval.mode and context.outcome should only be low-cardinality if they come from a finite enum/configuration. If a value comes directly from a user query or filter expression, do not put it in metric tags.
 
-Không gắn document IDs hoặc raw search query thành low-cardinality keys.
+Do not attach document IDs or raw search queries as low-cardinality keys.
 
-## 14. Bổ sung attributes cho tool workflow
+## 14. Adding Attributes for Tool Workflows
 
-Tool calling cần phân biệt:
-- tool được chọn;
-- tool execution có thành công không;
-- validation arguments có pass không;
-- tool result có được dùng để trả lời không;
-- workflow có side effect hay read-only.
+Tool calling needs to distinguish:
+- which tool was selected;
+- whether tool execution succeeded;
+- whether argument validation passed;
+- whether the tool result was used in the answer;
+- whether the workflow has side effects or is read-only.
 
-Một schema gợi ý:
+Suggested schema:
 
 | Key | Example | Cardinality |
 |---|---|---|
-| tool.name | order_status | Low nếu allowlist |
+| tool.name | order_status | Low if allowlisted |
 | tool.mode | read_only / mutation | Low |
 | tool.outcome | success / rejected / error | Low |
 | tool.schema.revision | v4 | Trace metadata |
 | tool.execution.reference | opaque reference | High |
 | tool.argument.validation | valid / invalid | Low |
 
-Nếu có hàng trăm dynamic tool names do plugin/user tạo, không mặc định coi tool.name là low-cardinality. Phải kiểm tra số lượng tool và policy trước.
+If you have hundreds of dynamic tool names created by plugins or users, do not assume tool.name is low-cardinality. Check the tool count and policy first.
 
-Không lưu raw arguments vào attributes. Với mutation, lưu audit event trong hệ thống nghiệp vụ theo policy, rồi chỉ giữ reference đã bảo vệ trong trace.
+Do not store raw arguments in attributes. For mutations, record an audit event in your business system per policy and keep only a protected reference in the trace.
 
-## 15. Bổ sung attributes cho evaluation observations
+## 15. Adding Attributes for Evaluation Observations
 
-Evaluation case thường cần metadata khác serving request:
+Evaluation cases typically need different metadata from serving requests:
 
 - evaluation suite;
 - dataset revision;
@@ -554,7 +554,7 @@ Evaluation case thường cần metadata khác serving request:
 - outcome;
 - severity.
 
-Ví dụ:
+Example:
 
 ~~~text
 app.ai.evaluation.case
@@ -569,79 +569,79 @@ app.ai.evaluation.case
     case.reference=case-opaque-013
 ~~~
 
-Dataset revision có thể có tập giá trị tương đối nhỏ nhưng thay đổi theo thời gian. Quyết định low/high phải theo backend và cardinality budget thực tế. Nếu cần lọc theo revision trong dashboard, có thể dùng bounded release label hoặc report store thay vì gắn mọi revision vào metric series vĩnh viễn.
+Dataset revision may have a relatively small value set that still grows over time. Deciding between low and high cardinality must follow your actual backend and cardinality budget. If dashboards need filtering by revision, consider a bounded release label or a report store rather than attaching every revision permanently to metric series.
 
-## 16. Spring AI built-in observations có convention riêng
+## 16. Spring AI Built-In Observations Have Their Own Conventions
 
-Custom business convention không tự động sửa metadata của mọi observation do Spring AI tạo.
+A custom business convention does not automatically modify metadata on every observation emitted by Spring AI.
 
-Phân biệt hai phạm vi:
+Distinguish two scopes:
 
-1. **Business Observation:** do ứng dụng tạo, mô tả workflow tổng thể.
-2. **Spring AI component Observation:** do framework tạo cho ChatClient, ChatModel, EmbeddingModel, VectorStore, tool hoặc advisor tùy component/version.
+1. **Business Observation:** created by the application, describing the overall workflow.
+2. **Spring AI component Observation:** created by the framework for ChatClient, ChatModel, EmbeddingModel, VectorStore, tools, or advisors depending on component/version.
 
-Nếu muốn bổ sung metadata cho component observation:
-- kiểm tra extension point/convention interface mà đúng phiên bản Spring AI cung cấp;
-- sử dụng convention type tương ứng của component;
-- xác minh supportsContext và attributes được exporter nhận;
-- không thay convention mặc định bằng một convention generic không tương thích;
-- kiểm tra việc auto-configuration có còn áp dụng convention mong muốn.
+If you want to customize metadata for a component observation:
+- check the extension point/convention interface provided by your exact Spring AI version;
+- use the corresponding component convention type;
+- verify supportsContext and confirm the exporter receives the attributes;
+- do not replace the default convention with an incompatible generic convention;
+- verify whether auto-configuration still applies the expected convention.
 
-Không giả định một BusinessTaskObservationConvention có thể nhận ChatModelObservationContext. Nó được thiết kế cho BusinessTaskContext; hai context có trách nhiệm riêng.
+Do not assume BusinessTaskObservationConvention can accept ChatModelObservationContext. It is designed for BusinessTaskContext; the two contexts have separate responsibilities.
 
-## 17. Convention và Spring Boot configuration
+## 17. Conventions and Spring Boot Configuration
 
-Spring Boot có thể tự cấu hình ObservationRegistry, handlers và tracing bridge khi dependency phù hợp có mặt. Ứng dụng nên dùng registry do container quản lý.
+Spring Boot can auto-configure ObservationRegistry, handlers, and tracing bridges when the right dependencies are present. Applications should use the container-managed registry.
 
-Một cấu hình có thể có:
+A setup may include:
 - ObservationRegistryCustomizer;
 - convention beans;
 - observation handlers;
 - observation filters/predicates;
-- MeterRegistry và tracing exporter.
+- MeterRegistry and tracing exporters.
 
-Convention là metadata policy, không phải exporter. Nếu muốn gửi trace tới backend, cần tracing bridge/exporter. Nếu muốn có metrics, cần meter registry/exporter tương ứng.
+A convention is a metadata policy, not an exporter. To send traces to a backend, you need a tracing bridge/exporter. To collect metrics, you need the corresponding meter registry/exporter.
 
-### Cấu hình cần xác minh
+### Configuration to Verify
 
-- Actuator/Observation infrastructure có trên classpath.
-- Convention bean được tạo và đăng ký đúng registry.
-- Custom context supplier thực sự được dùng.
-- Convention support context type mong đợi.
-- Low/high cardinality values xuất hiện ở đúng backend.
-- Không có duplicate key/span.
-- Sampling và retention policy phù hợp.
+- Actuator/Observation infrastructure is on the classpath.
+- The convention bean is created and registered on the right registry.
+- The custom context supplier is actually used.
+- The convention supports the expected context type.
+- Low/high-cardinality values appear in the expected backend.
+- There are no duplicate keys or spans.
+- Sampling and retention policies are appropriate.
 
-Không expose metrics/tracing configuration hoặc actuator endpoints ra public network nếu chưa có authentication/network controls.
+Do not expose metrics/tracing configuration or actuator endpoints on a public network without authentication and network controls.
 
-## 18. Convention trong async và reactive workflows
+## 18. Conventions in Async and Reactive Workflows
 
-Convention chỉ tạo metadata từ context. Nó không tự giải quyết context propagation.
+A convention only produces metadata from context. It does not solve context propagation on its own.
 
-Khi task chuyển qua executor:
-- context phải được truyền qua Micrometer Context Propagation;
-- child observations phải được tạo trong propagated scope;
-- không dùng convention để nhét parent span ID thủ công.
+When a task hops across an executor:
+- context must be propagated via Micrometer Context Propagation;
+- child observations must be created inside the propagated scope;
+- do not use a convention to manually inject a parent span ID.
 
-Với CompletableFuture, dùng executor có ContextPropagatingTaskDecorator hoặc cơ chế propagation tương thích.
+With CompletableFuture, use an executor configured with ContextPropagatingTaskDecorator or a compatible propagation mechanism.
 
-Với Reactor:
-- giữ observation/tracing context trong Reactor Context;
-- dùng reactive instrumentation hỗ trợ subscription lifecycle;
-- không dùng synchronous Observation wrapper quanh publisher rồi nghĩ convention sẽ sửa lifecycle.
+With Reactor:
+- keep observation/tracing context in Reactor Context;
+- use reactive instrumentation that supports the subscription lifecycle;
+- do not wrap a publisher in a synchronous Observation wrapper expecting the convention to fix the lifecycle.
 
-Convention có thể thêm workflow/scenario attributes cho các operation sau khi context được khôi phục; nó không thể tự nối hai trace đã mất parent context.
+A convention can attach workflow/scenario attributes to operations once context is restored; it cannot stitch together two traces that already lost their parent context.
 
-## 19. Kiểm thử convention độc lập
+## 19. Unit-Testing a Convention in Isolation
 
-Convention là một class Java thuần, nên có thể test trực tiếp:
-- context type được support;
-- observation name ổn định;
-- contextual name đúng mapping;
-- low-cardinality values chỉ chứa enum vocabulary;
-- high-cardinality keys đúng schema;
-- không có prompt, PII hoặc raw IDs;
-- null/invalid context bị từ chối từ constructor.
+Because a convention is a plain Java class, you can test it directly:
+- supported context types;
+- stable observation name;
+- accurate contextual name mapping;
+- low-cardinality values contain only enum vocabulary;
+- high-cardinality keys match the schema;
+- no prompts, PII, or raw IDs;
+- null/invalid contexts rejected by the constructor.
 
 ### File BusinessTaskObservationConventionTest.java
 
@@ -707,11 +707,11 @@ class BusinessTaskObservationConventionTest {
 }
 ~~~
 
-Test trên xác minh convention output. Nó chưa chứng minh registry/tracing exporter thực sự áp dụng convention; phần đó cần integration test.
+The test above verifies convention output. It does not prove that the registry/tracing exporter actually applies the convention; that requires an integration test.
 
-## 20. Kiểm thử convention được áp dụng qua ObservationRegistry
+## 20. Testing Convention Selection via ObservationRegistry
 
-Một integration-style unit test có thể tạo registry, đăng ký convention và kiểm tra observation context được chọn.
+An integration-style unit test can create a registry, register the convention, and inspect the observed context.
 
 ~~~java
 package com.example.ai.observability;
@@ -785,65 +785,65 @@ class BusinessConventionRegistryTest {
 }
 ~~~
 
-API registry-level convention selection và overload nhận context supplier phải được xác nhận với Micrometer version trong BOM. Nếu version đang dùng không có overload đó, dùng Observation.createNotStarted(convention, () -> context, registry) để gắn convention tường minh; giữ test selection phù hợp API thực tế.
+Registry-level convention selection APIs and overloads accepting a context supplier must be verified against the Micrometer version in your BOM. If your version lacks that overload, use `Observation.createNotStarted(convention, () -> context, registry)` to attach the convention explicitly, and adjust the selection test to match the actual API.
 
-## 21. Convention versioning và migration
+## 21. Convention Versioning and Migration
 
-Khi thêm, đổi hoặc bỏ một key, dashboard/alert có thể bị ảnh hưởng.
+When adding, renaming, or removing a key, dashboards and alerts can break.
 
-Ví dụ:
-- v1 dùng workflow=support;
-- v2 đổi thành workflow=support_answer;
-- v1 dùng modelRole;
-- v2 chuẩn hóa thành model_role.
+Example:
+- v1 uses workflow=support;
+- v2 changes to workflow=support_answer;
+- v1 uses modelRole;
+- v2 standardizes on model_role.
 
-Không đổi semantics âm thầm. Hãy:
-1. ghi schema revision;
-2. cập nhật convention;
-3. cập nhật dashboard/alerts;
-4. xác định thời gian dual-read/dual-write nếu cần;
-5. kiểm tra cardinality mới;
-6. bỏ key cũ sau migration window.
+Do not change semantics silently. Follow these steps:
+1. record the schema revision;
+2. update the convention;
+3. update dashboards/alerts;
+4. define a dual-read/dual-write window if needed;
+5. verify the new cardinality;
+6. drop the old key after the migration window.
 
-Không tạo key mới cho cùng một ý nghĩa chỉ vì một team muốn naming riêng.
+Do not create a new key for the exact same meaning simply because one team prefers a different naming style.
 
-## 22. Sai lầm thường gặp
+## 22. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Convention supportsContext luôn true | Áp dụng nhầm observation | Check custom context type |
-| Đưa request ID vào low-cardinality | Cardinality tăng không giới hạn | Chỉ dùng trace reference có kiểm soát |
-| Ghi raw prompt vào high-cardinality | Rò rỉ dữ liệu và storage tăng | Không export prompt |
-| Trả dynamic observation name | Metrics bị phân mảnh | Name ổn định, contextual name từ enum |
-| Dùng một key cho nhiều nghĩa | Dashboard không nhất quán | Schema ownership và key riêng |
-| Đăng ký convention nhiều lần | Metadata lặp hoặc selection khó hiểu | Một registration path rõ ràng |
-| Convention cố gọi provider | Tăng latency, side effect | Convention chỉ map context |
-| Nhầm convention với handler | Không export được telemetry | Cấu hình handlers/exporters riêng |
-| Nghĩ business convention sửa Spring AI spans | Component metadata vẫn giữ convention riêng | Dùng extension point đúng component |
-| Đưa prompt revision vào metric labels vô hạn | Time-series tăng theo release | Trace metadata hoặc bounded release dimension |
-| Thay key mà không version | Alert/dashboard hỏng | Convention/schema migration |
-| Không test context type | Convention áp dụng ngoài ý muốn | Unit + registry integration tests |
+| Convention supportsContext always returns true | Applies to wrong observations | Check custom context type |
+| Putting request ID in low-cardinality | Unbounded cardinality growth | Use controlled trace references only |
+| Writing raw prompt to high-cardinality | Data leak and storage bloat | Never export prompts |
+| Returning dynamic observation names | Fragmented metrics | Fixed name, enum-based contextual name |
+| Reusing one key for multiple meanings | Inconsistent dashboards | Enforce schema ownership and distinct keys |
+| Registering a convention multiple times | Duplicate metadata or unclear selection | One clear registration path |
+| Convention calling an external provider | Latency spike, side effects | Conventions only map context |
+| Confusing convention with handler | Telemetry is not exported | Configure handlers/exporters separately |
+| Expecting business convention to edit Spring AI spans | Component metadata keeps its own convention | Use the component's own extension point |
+| Putting prompt revision in unbounded metric labels | Time-series grow per release | Trace metadata or bounded release dimension |
+| Changing keys without versioning | Broken alerts/dashboards | Convention/schema migration |
+| Not testing context type checks | Convention applies unexpectedly | Unit + registry integration tests |
 
-## 23. Bài thực hành: convention cho business task và RAG evaluation
+## 23. Hands-On Exercise: Conventions for Business Tasks and RAG Evaluation
 
-Xây hai context/convention:
+Build two context/convention pairs:
 1. BusinessTaskContext + BusinessTaskObservationConvention.
 2. EvaluationCaseContext + EvaluationCaseObservationConvention.
 
-### Yêu cầu
+### Requirements
 
-- Mỗi convention có observation name riêng.
-- supportsContext chỉ nhận đúng context type.
-- Workflow/scenario là low-cardinality enum của business task; outcome là low-cardinality value cho completion event sau khi đã có kết quả.
-- Dataset revision, prompt revision và run reference được phân loại có chủ đích.
-- Không đưa raw prompt, case text, PII hoặc tool arguments vào telemetry.
-- Convention được đăng ký qua registry hoặc factory rõ ràng.
-- Có unit test cho key-values.
-- Có registry test để xác nhận convention selection.
-- Có integration trace để xác minh attributes xuất hiện đúng span.
-- Có cardinality review trước khi bật trên production traffic.
+- Each convention has a distinct observation name.
+- supportsContext accepts only its matching context type.
+- Workflow/scenario are low-cardinality enums on the business task; outcome is a low-cardinality value on the completion event once the result is known.
+- Dataset revision, prompt revision, and run reference are classified intentionally.
+- Never put raw prompts, case text, PII, or tool arguments into telemetry.
+- Conventions are registered via a clear registry or factory mechanism.
+- Unit tests verify key-values.
+- Registry tests verify convention selection.
+- Integration traces verify attributes appear on the right spans.
+- Conduct a cardinality review before enabling on production traffic.
 
-### Ví dụ kết quả mong đợi
+### Expected Output Example
 
 ~~~text
 app.ai.business.task
@@ -870,63 +870,63 @@ app.ai.evaluation.case
     case.reference=case-opaque-013
 ~~~
 
-Các giá trị trên là minh họa. Terminal outcome được ghi trong completion event sau khi tác vụ kết thúc; case.reference hoặc run reference chỉ xuất vào trace khi policy cho phép và cần có retention phù hợp.
+The values above are illustrative. Terminal outcomes are recorded in the completion event after the task finishes; case.reference or run references are exported to traces only when permitted by policy and under appropriate retention rules.
 
-## 24. Quy trình review convention trước khi merge
+## 24. Convention Review Workflow Before Merging
 
-1. Xác định context type và owner.
-2. Liệt kê mọi key-value mà convention trả về.
-3. Phân loại low/high cardinality.
-4. Kiểm tra vocabulary và số lượng giá trị tối đa.
-5. Kiểm tra dữ liệu nhạy cảm.
-6. Xác nhận convention chỉ support context mong đợi.
-7. Kiểm tra registry/factory registration.
-8. Chạy unit tests và integration trace tests.
-9. Xem thử metric series count và trace attributes ở staging.
+1. Identify the context type and owner.
+2. List every key-value the convention returns.
+3. Classify low vs. high cardinality.
+4. Check the vocabulary and maximum distinct value count.
+5. Check for sensitive data.
+6. Confirm the convention supports only the expected context.
+7. Verify registry/factory registration.
+8. Run unit tests and integration trace tests.
+9. Inspect metric series count and trace attributes in staging.
 10. Review dashboard/alert impact.
-11. Ghi schema revision và migration plan.
-12. Chỉ bật production sau khi owner chấp thuận.
+11. Document the schema revision and migration plan.
+12. Enable in production only after owner sign-off.
 
-### Review questions
+### Review Questions
 
-- Mỗi key trả lời câu hỏi vận hành nào?
-- Ai sở hữu semantics của key?
-- Giá trị có bị lấy trực tiếp từ user input không?
-- Số lượng series tối đa có thể phát sinh là bao nhiêu?
-- Key có chứa PII, secret hoặc business data không?
-- Convention có áp dụng nhầm component observations không?
-- Khi đổi value vocabulary, dashboard cũ xử lý ra sao?
+- What operational question does each key answer?
+- Who owns the key's semantics?
+- Is any value taken directly from user input?
+- What is the maximum number of series that can be generated?
+- Does any key contain PII, secrets, or business data?
+- Could the convention accidentally apply to component observations?
+- When the value vocabulary changes, how do existing dashboards handle it?
 
-## 25. Checklist trước khi đăng ký convention
+## 25. Pre-Registration Checklist for Conventions
 
-- [ ] Có context type riêng và constructor validation.
-- [ ] supportsContext kiểm tra đúng context type.
-- [ ] Observation name ổn định.
-- [ ] Contextual name dùng mapping có kiểm soát.
-- [ ] Low-cardinality keys chỉ chứa vocabulary hữu hạn.
-- [ ] High-cardinality keys có use case trace và retention rõ.
-- [ ] Không export raw prompt, PII, secrets, document text hoặc raw tool arguments.
-- [ ] Key names có schema/owner thống nhất.
-- [ ] Không duplicate attributes giữa context, convention và filter.
-- [ ] Convention không chứa business logic hoặc network calls.
-- [ ] Convention được đăng ký một lần theo cơ chế rõ ràng.
-- [ ] Business convention không vô tình thay Spring AI built-in conventions.
-- [ ] Async/reactive context propagation được kiểm tra riêng.
-- [ ] Unit tests kiểm tra name, contextual name và KeyValues.
-- [ ] Registry/integration tests xác nhận convention được chọn.
-- [ ] Cardinality được review ở staging.
-- [ ] Dashboard/alerts có kế hoạch migration khi schema thay đổi.
-- [ ] Observation handlers/exporters được cấu hình riêng và an toàn.
-- [ ] Có tài liệu mô tả semantics cho từng key.
+- [ ] Dedicated context type with constructor validation exists.
+- [ ] supportsContext checks the exact context type.
+- [ ] Observation name is stable.
+- [ ] Contextual name uses a controlled mapping.
+- [ ] Low-cardinality keys use only finite vocabularies.
+- [ ] High-cardinality keys have clear trace use cases and retention policies.
+- [ ] No raw prompts, PII, secrets, document text, or raw tool arguments are exported.
+- [ ] Key names have a consistent schema and owner.
+- [ ] No duplicate attributes across context, convention, and filters.
+- [ ] Convention contains no business logic or network calls.
+- [ ] Convention is registered once through a clear mechanism.
+- [ ] Business conventions do not unintentionally override Spring AI built-in conventions.
+- [ ] Async/reactive context propagation is verified separately.
+- [ ] Unit tests check name, contextual name, and KeyValues.
+- [ ] Registry/integration tests confirm convention selection.
+- [ ] Cardinality has been reviewed in staging.
+- [ ] Dashboards/alerts have a migration plan for schema changes.
+- [ ] Observation handlers/exporters are configured separately and securely.
+- [ ] Documentation describes the semantics of every key.
 
-## Tài liệu tham khảo
+## References
 
-1. [Micrometer Observation](https://docs.micrometer.io/micrometer/reference/observation.html): Observation lifecycle, context, conventions và handlers.
-2. [Micrometer Observation API](https://docs.micrometer.io/micrometer/reference/observation/instrumenting.html): tạo Observation và sử dụng ObservationConvention.
-3. [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): ObservationRegistry, customizers, metrics và tracing.
-4. [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/): instrumentation và observations trong Spring AI.
-5. [Micrometer Context Propagation](https://docs.micrometer.io/context-propagation/reference/): truyền context qua ThreadLocal và reactive contexts.
-6. [OpenTelemetry — Trace API](https://opentelemetry.io/docs/specs/otel/trace/api/): span context, attributes và trace lifecycle.
-7. [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): bảo vệ dữ liệu nhạy cảm trong telemetry/logging.
+1. [Micrometer Observation](https://docs.micrometer.io/micrometer/reference/observation.html): Observation lifecycle, contexts, conventions, and handlers.
+2. [Micrometer Observation API](https://docs.micrometer.io/micrometer/reference/observation/instrumenting.html): creating Observations and using ObservationConvention.
+3. [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): ObservationRegistry, customizers, metrics, and tracing.
+4. [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/): instrumentation and observations in Spring AI.
+5. [Micrometer Context Propagation](https://docs.micrometer.io/context-propagation/reference/): propagating context across ThreadLocal and reactive contexts.
+6. [OpenTelemetry — Trace API](https://opentelemetry.io/docs/specs/otel/trace/api/): span context, attributes, and trace lifecycle.
+7. [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): protecting sensitive data in telemetry and logging.
 
-> **Ghi nhớ:** Context lưu dữ liệu của operation; ObservationConvention quyết định dữ liệu nào trở thành tên và attributes; handler quyết định cách ghi nhận và export. Hãy dùng context có kiểu rõ ràng, convention có phạm vi hẹp, low-cardinality tags có vocabulary cố định và trace attributes được kiểm soát.
+> **Key Takeaway:** Context holds data about the operation; ObservationConvention decides which data becomes names and attributes; handlers decide how to record and export it. Use strongly typed contexts, narrowly scoped conventions, low-cardinality tags with fixed vocabularies, and controlled trace attributes.

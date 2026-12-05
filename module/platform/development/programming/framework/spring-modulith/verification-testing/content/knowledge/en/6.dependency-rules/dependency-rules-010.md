@@ -1,24 +1,24 @@
-# Phân biệt dependency thật với liên kết dữ liệu đơn thuần
+# Distinguishing True Dependencies from Mere Data Associations
 
-Khi phân tích kiến trúc Spring Modulith, câu hỏi **“module `orders` có phụ thuộc module `customers` không?”** cần được đặt trong một ngữ cảnh rõ ràng. Một đối tượng đơn hàng có thể lưu `customerId = "C-001"`, nhưng **chỉ riêng giá trị đó chưa tạo một cạnh phụ thuộc kiểu Java** từ `orders` đến `customers`. Ngược lại, nếu class trong `orders` có trường kiểu `customers.CustomerProfile`, cạnh phụ thuộc kiến trúc `orders → customers` đã hình thành, dù code chưa gọi phương thức nào của `CustomerProfile`.
+When analyzing a Spring Modulith architecture, the question **"does the `orders` module depend on the `customers` module?"** must be placed in a clear context. An order object may store `customerId = "C-001"`, yet **that value alone does not create a Java-type dependency edge** from `orders` to `customers`. Conversely, if a class in `orders` has a field of type `customers.CustomerProfile`, the architectural dependency edge `orders → customers` is formed, even if the code never calls a single method on `CustomerProfile`.
 
-Hai cách thiết kế đều có thể liên quan tới cùng một khách hàng trong nghiệp vụ. Vì thế, cần phân biệt:
+Both design options can relate to the same customer in business terms. Therefore, we must distinguish:
 
-1. **Dependency theo mô hình module/Java**: mã A tham chiếu kiểu hoặc thành viên do B sở hữu; loại này là đối tượng chính của quy tắc phụ thuộc trong Spring Modulith.
-2. **Liên kết dữ liệu**: dữ liệu của A mang khóa, định danh, giá trị hoặc tham chiếu logic đến dữ liệu do B quản lý, nhưng bản thân biểu diễn đó không nhất thiết tham chiếu kiểu Java của B.
-3. **Coupling ở runtime hoặc hợp đồng nghiệp vụ**: hai module phụ thuộc vào schema, tên topic, ý nghĩa của mã định danh, sự tồn tại của bản ghi hay một hệ thống bên ngoài. Những phụ thuộc này có thể **rất thực tế** dù kiểm tra tĩnh không luôn nhìn thấy.
+1. **Dependency in the module/Java model**: code in A references types or members owned by B; this is the primary subject of dependency rules in Spring Modulith.
+2. **Data association**: A's data carries a key, identifier, value, or logical reference to data managed by B, without that representation itself necessarily referencing a Java type in B.
+3. **Runtime coupling or business contracts**: two modules depend on schemas, topic names, identifier semantics, record existence, or an external system. These dependencies can be **very real** even though static checks do not always see them.
 
-Bài thuộc chương **Dependency rules** của học phần `SPRING_MODULITH_VERIFICATION_TESTING`. Mục tiêu học phần là dùng `ApplicationModules` và quy tắc phụ thuộc để kiểm chứng ranh giới ứng dụng, thực hành `@ApplicationModuleTest`, kiểm thử sự kiện, cơ sở dữ liệu, tích hợp và quality gate CI nhằm ngăn phụ thuộc sai và hồi quy. Trọng tâm bài này là **phân loại đúng quan hệ đang xét trước khi quyết định đó có phải vi phạm module boundary hay không**.
+This lesson belongs to the **Dependency rules** chapter of the `SPRING_MODULITH_VERIFICATION_TESTING` course. The module's goal is using `ApplicationModules` and dependency rules to verify application boundaries, practicing `@ApplicationModuleTest`, event testing, database testing, integration testing, and CI quality gates to prevent invalid dependencies and regressions. The focus of this lesson is **accurately classifying the relationship under examination before deciding whether it is a module boundary violation**.
 
-## 1. “Dependency thật” phải được hiểu theo loại quan hệ nào?
+## 1. What Kind of Relationship Should Be Understood as a "True Dependency"?
 
-Trong ngữ cảnh kiểm chứng cấu trúc bằng Spring Modulith, ta tập trung vào **cạnh phụ thuộc giữa application module do tham chiếu Java tạo ra**. Quy ước:
+In the context of structural verification with Spring Modulith, we focus on **dependency edges between application modules created by Java references**. Convention:
 
 ```text
-A → B = code của module A sử dụng kiểu/thành viên thuộc module B
+A → B = code in module A uses a type/member belonging to module B
 ```
 
-Ví dụ trong module `orders`:
+Example in the `orders` module:
 
 ```java
 import com.example.shop.customers.CustomerProfile;
@@ -28,9 +28,9 @@ class OrderEnricher {
 }
 ```
 
-Kiểu `CustomerProfile` do `customers` sở hữu. Không cần đối tượng thật được tạo hoặc Spring context chạy thì phụ thuộc Java đã tồn tại.
+The `CustomerProfile` type is owned by `customers`. No real object needs to be created and no Spring context needs to run for this Java dependency to exist.
 
-Đối chiếu:
+Compare with:
 
 ```java
 package com.example.shop.orders;
@@ -42,13 +42,13 @@ public record OrderSnapshot(
 ) {}
 ```
 
-Chỉ từ `String customerId`, không thể xác định `OrderSnapshot` **tham chiếu kiểu của module `customers`**. `String` thuộc thư viện Java chuẩn, `OrderSnapshot` thuộc chính `orders`. Nhưng dữ liệu `customerId` vẫn mang ý nghĩa liên kết đến khách hàng và có thể cần kiểm tra tính hợp lệ tại runtime.
+From `String customerId` alone, you cannot conclude that `OrderSnapshot` **references a type from the `customers` module**. `String` belongs to the standard Java library, and `OrderSnapshot` belongs to `orders` itself. Still, the `customerId` data carries an associative meaning to a customer and may require runtime validity checks.
 
-**Nguyên tắc:** “Không có dependency theo Java module graph” **không đồng nghĩa** “không có quan hệ nghiệp vụ” hoặc “không có rủi ro khi thay đổi”.
+**Principle:** "No dependency in the Java module graph" **does not mean** "no business relationship" or "no risk when making changes".
 
-## 2. Ví dụ nền: ba module của hệ thống bán hàng
+## 2. Baseline Example: Three Modules in an E-Commerce System
 
-Giả sử có ứng dụng Spring Boot:
+Suppose we have a Spring Boot application:
 
 ```text
 com.example.shop
@@ -71,24 +71,24 @@ com.example.shop
         └── InventoryEntity.java
 ```
 
-Theo quy ước nhận diện module mặc định, các package `orders`, `customers`, `inventory` là ba application module. Với **module đóng**, package gốc là API mặc định; package con `*.internal` thuộc nội bộ và không được module khác tham chiếu kiểu tùy ý trừ khi được công bố phù hợp.
+Under default module detection conventions, `orders`, `customers`, and `inventory` are three application modules. With **closed modules**, the root package is the default API; `*.internal` sub-packages are internal and must not be arbitrarily type-referenced by other modules unless properly exposed.
 
-Ví dụ nghiệp vụ: đơn hàng lưu `orderId`, `customerId` và các dòng `sku/quantity`. Dữ liệu khách hàng được quản lý bởi `customers`; số lượng tồn kho thuộc `inventory`.
+Business example: an order stores `orderId`, `customerId`, and `sku/quantity` lines. Customer data is managed by `customers`; stock quantities belong to `inventory`.
 
 ```mermaid
 flowchart LR
     O["orders<br/>OrderSnapshot(customerId, sku)"]
     C["customers<br/>CustomerEntity"]
     I["inventory<br/>InventoryEntity"]
-    O -.->|"customerId: liên kết dữ liệu"| C
-    O -.->|"sku: liên kết dữ liệu"| I
+    O -.->|"customerId: data link"| C
+    O -.->|"sku: data link"| I
 ```
 
-Sơ đồ đường đứt mô tả **liên kết dữ liệu/ý nghĩa nghiệp vụ**, không khẳng định có hai cạnh phụ thuộc kiểu Java `orders → customers` và `orders → inventory`. Để vẽ cạnh kiểu, phải xem **mã Java thực tế**.
+The dashed diagram depicts **data associations / business meaning**; it does not assert the existence of two Java-type dependency edges `orders → customers` and `orders → inventory`. To draw type edges, you must inspect **actual Java code**.
 
-## 3. Trường hợp A: cùng một `customerId` nhưng chưa có cạnh Java xuyên module
+## 3. Case A: Sharing `customerId` Without a Cross-Module Java Edge
 
-Một cách lưu thông tin đơn hàng:
+One way to store order details:
 
 ```java
 // orders/OrderLine.java
@@ -110,18 +110,18 @@ public record OrderSnapshot(
 ) {}
 ```
 
-Hai kiểu đều thuộc `orders`; chúng dùng `String` và `List` của Java. **Không có tham chiếu kiểu trực tiếp đến `customers` hay `inventory` từ hai khai báo này**. Dù vậy, dữ liệu `"C-001"` và `"SKU-001"` được ứng dụng hiểu là định danh của khách hàng và sản phẩm/tồn kho.
+Both types belong to `orders`; they use Java's `String` and `List`. **There is no direct type reference to `customers` or `inventory` from these two declarations**. Even so, values `"C-001"` and `"SKU-001"` are understood by the application as identifiers for customers and products/stock.
 
-Điều này có hai mặt:
+This has two sides:
 
-- **Ưu điểm về ranh giới kiểu:** `orders` không phải import entity hoặc DTO nội bộ của `customers` chỉ để giữ một mã khách hàng.
-- **Rủi ro về ngữ nghĩa:** giá trị `customerId` có thể không tồn tại, bị xóa, hoặc đổi quy ước định dạng; `sku` có thể không còn hợp lệ. Không có tham chiếu kiểu Java không tự đảm bảo toàn vẹn nghiệp vụ.
+- **Type-boundary advantage:** `orders` does not have to import entities or internal DTOs from `customers` merely to hold a customer identifier.
+- **Semantic risk:** a `customerId` value might not exist, be deleted, or change formatting conventions; a `sku` might become invalid. Lacking a Java type reference does not automatically guarantee business integrity.
 
-Trong thiết kế DDD/modular monolith, lưu một **định danh của aggregate khác** thường giúp tránh kéo toàn bộ object graph qua ranh giới. Tuy nhiên, dự án vẫn phải xác định **ai chịu trách nhiệm kiểm tra định danh và xử lý khi bản ghi đích thay đổi**.
+In DDD/modular monolith design, storing an **identifier of another aggregate** often avoids pulling an entire object graph across boundaries. However, the project must still define **who is responsible for validating identifiers and handling changes to target records**.
 
-## 4. Trường hợp B: thêm kiểu `CustomerProfile` là tạo cạnh dependency thật
+## 4. Case B: Adding `CustomerProfile` Creates a True Dependency Edge
 
-Giả sử `customers` công bố một DTO:
+Suppose `customers` exposes a DTO:
 
 ```java
 // customers/CustomerProfile.java
@@ -130,7 +130,7 @@ package com.example.shop.customers;
 public record CustomerProfile(String id, String displayName) {}
 ```
 
-Trong `orders`, một developer mở rộng DTO:
+In `orders`, a developer expands a DTO:
 
 ```java
 // orders/OrderView.java
@@ -141,40 +141,40 @@ import com.example.shop.customers.CustomerProfile;
 public record OrderView(String orderId, CustomerProfile customer) {}
 ```
 
-Giờ `OrderView` **tham chiếu trực tiếp kiểu `CustomerProfile`**, do đó tạo **`orders → customers`**.
+Now `OrderView` **directly references the `CustomerProfile` type**, thereby creating **`orders → customers`**.
 
 ```mermaid
 flowchart LR
     O["orders<br/>OrderView"]
     C["customers<br/>CustomerProfile"]
-    O -->|"kiểu CustomerProfile"| C
+    O -->|"CustomerProfile type"| C
 ```
 
-Đây là phụ thuộc kiểu có thể được Spring Modulith/ArchUnit phân tích. Nó **không mặc nhiên vi phạm**: nếu `CustomerProfile` thuộc API được công bố của `customers`, `orders` được phép phụ thuộc `customers` và không tạo chu trình, quan hệ có thể hợp lệ.
+This is a type dependency analyzable by Spring Modulith/ArchUnit. It is **not automatically a violation**: if `CustomerProfile` belongs to `customers`'s published API, `orders` is allowed to depend on `customers`, and no cycle is created, the relationship can be valid.
 
-Tuy nhiên, nếu `orders` thay bằng `customers.internal.CustomerEntity` thì đây là **truy cập nội bộ xuyên module** trong mô hình module đóng thông thường, dù class entity có modifier `public`. Chỉ sửa trường dữ liệu từ `String customerId` thành `CustomerEntity customer` đã thay đổi **kiến trúc phụ thuộc**, không chỉ thay đổi format payload.
+However, if `orders` replaces it with `customers.internal.CustomerEntity`, that becomes **cross-module internal access** under the typical closed-module model, even if the entity class has the `public` modifier. Merely changing a field from `String customerId` to `CustomerEntity customer` changes **the dependency architecture**, not just payload formatting.
 
-**Tình huống review:** khi thêm một kiểu vào DTO/API của A, cần hỏi nó có khiến A công khai mô hình của B ra ngoài hay không. Một kiểu trả về chứa DTO B khiến cả consumer của A có thể bị kéo theo hợp đồng B, làm tăng chi phí thay đổi API.
+**Review question:** when adding a type to A's DTO/API, ask whether it causes A to expose B's model externally. A return type containing B's DTO can pull A's consumers into B's contract as well, increasing the cost of API changes.
 
-## 5. Bảng quyết định: loại quan hệ nào đang hiện diện?
+## 5. Decision Table: What Kind of Relationship Is Present?
 
-| Khai báo trong `orders` | Cạnh kiểu `orders → customers`? | Coupling khác cần chú ý |
+| Declaration in `orders` | Type edge `orders → customers`? | Other coupling to watch out for |
 | --- | --- | --- |
-| `String customerId` | **Không suy ra từ riêng khai báo này** | Quy ước ID, sự tồn tại khách hàng |
-| `UUID customerId` | **Không**, nếu `UUID` chỉ là `java.util.UUID` | Quy ước và vòng đời định danh |
-| `CustomerProfile profile` (kiểu ở `customers`) | **Có** | Hợp đồng DTO của B |
-| `CustomerLookup lookup` (interface ở `customers`) | **Có** | Hợp đồng API và bean wiring |
-| `CustomerEntity entity` (kiểu ở `customers.internal`) | **Có** | Thêm rủi ro vi phạm API nội bộ |
-| `String topic = "customers.changed"` | **Không chỉ từ chuỗi** | Hợp đồng event/topic runtime |
-| `Class.forName("...customers.internal.CustomerEntity")` | **Không có class literal trực tiếp chỉ từ chuỗi** | Runtime reflection tới class nội bộ |
-| `@ManyToOne CustomerEntity customer` | **Có** do kiểu `CustomerEntity` | Đồng thời có quan hệ ORM/database |
-| `@Column(name = "customer_id") String customerId` | **Không chỉ từ tên cột** | Mapping schema, có thể có foreign key |
+| `String customerId` | **Not inferred from this declaration alone** | ID format conventions, customer existence |
+| `UUID customerId` | **No**, if `UUID` is just `java.util.UUID` | Identifier lifecycle and conventions |
+| `CustomerProfile profile` (type in `customers`) | **Yes** | B's DTO contract |
+| `CustomerLookup lookup` (interface in `customers`) | **Yes** | API contract and bean wiring |
+| `CustomerEntity entity` (type in `customers.internal`) | **Yes** | Additional risk of violating internal API |
+| `String topic = "customers.changed"` | **Not from the string alone** | Runtime event/topic contract |
+| `Class.forName("...customers.internal.CustomerEntity")` | **No direct class literal from string alone** | Runtime reflection to internal class |
+| `@ManyToOne CustomerEntity customer` | **Yes** due to `CustomerEntity` type | Also creates ORM/database relationship |
+| `@Column(name = "customer_id") String customerId` | **Not from the column name alone** | Schema mapping, possible foreign key |
 
-Đây là bảng xét **tham chiếu đến module `customers` từ khai báo được chỉ ra**. Một class có thể tạo cạnh ấy ở những field, method, annotation hoặc lời gọi khác. Cũng không nên đồng nhất `import` chưa dùng với phụ thuộc bytecode thực tế; hãy đối chiếu mã biên dịch và kết quả kiểm chứng.
+This table examines **references to the `customers` module from the listed declaration itself**. A class may still create that edge via other fields, methods, annotations, or calls. Also avoid equating an unused `import` with an actual bytecode dependency; cross-check compiled code and verification output.
 
-## 6. Dùng API có kiểu để kiểm tra liên kết dữ liệu
+## 6. Using a Typed API to Validate Data Associations
 
-Để xác thực khách hàng trước khi tạo đơn, `customers` có thể công bố một hợp đồng:
+To validate customers before placing an order, `customers` can expose a contract:
 
 ```java
 // customers/CustomerLookup.java
@@ -185,7 +185,7 @@ public interface CustomerLookup {
 }
 ```
 
-Implementation do `customers` sở hữu:
+Implementation owned by `customers`:
 
 ```java
 // customers/internal/DefaultCustomerLookup.java
@@ -199,13 +199,13 @@ class DefaultCustomerLookup implements CustomerLookup {
 
     @Override
     public boolean exists(String customerId) {
-        // Dữ liệu cố định để minh họa; thực tế có thể gọi repository.
+        // Fixed data for illustration; in practice this could call a repository.
         return "C-001".equals(customerId);
     }
 }
 ```
 
-Module `orders` tiêu thụ API:
+The `orders` module consumes the API:
 
 ```java
 // orders/OrderAdmissionService.java
@@ -229,46 +229,46 @@ public class OrderAdmissionService {
 }
 ```
 
-Đây là một **phụ thuộc thực sự theo đồ thị Java: `orders → customers`** qua `CustomerLookup`, nhưng là phụ thuộc **được biểu đạt bằng hợp đồng công khai**, không phải truy cập entity nội bộ. Nó có thể là cách thiết kế tốt hơn việc để `orders` mở repository của `customers` rồi tự truy vấn bảng khách hàng.
+This is a **true dependency in the Java graph: `orders → customers`** via `CustomerLookup`, yet it is a dependency **expressed through a published contract**, rather than accessing internal entities. It can be a far better design than letting `orders` open `customers`'s repository and query the customer table itself.
 
-### Lưu ID hay dùng API: không phải lựa chọn loại trừ nhau
+### Storing an ID vs. Calling an API: Not Mutually Exclusive
 
-Trong nhiều trường hợp, cách phù hợp là **vừa lưu `customerId` trong `OrderSnapshot`, vừa gọi `CustomerLookup` tại thời điểm cần xác thực**. Phụ thuộc kiểu xuất hiện do API lookup, **không phải** do biến `customerId`.
+In many cases, the right design is **both storing `customerId` in `OrderSnapshot` and calling `CustomerLookup` when validation is needed**. The type dependency arises from the lookup API, **not** from the `customerId` variable.
 
-Vì vậy, không nên kết luận:
+Therefore, do not conclude:
 
-- “Có `customerId` nên chắc chắn module `orders` phụ thuộc trực tiếp vào `customers` theo ArchUnit” — **sai** nếu chỉ dựa vào tên/giá trị trường.
-- “Dùng `customerId` nên module `orders` không cần quan tâm dữ liệu khách hàng” — **cũng sai**, vì còn yêu cầu kiểm tra, xử lý khách hàng bị xóa và tính nhất quán.
+- "It has `customerId`, so `orders` definitely depends directly on `customers` according to ArchUnit" — **false** if based solely on field name/value.
+- "It uses `customerId`, so `orders` does not need to care about customer data" — **also false**, since validation, deleted-customer handling, and consistency requirements remain.
 
-## 7. Một giá trị mã định danh có thể trở thành phụ thuộc kiểu ở đâu?
+## 7. Where Can an Identifier Value Become a Type Dependency?
 
-Cách diễn đạt ID quyết định bề mặt phụ thuộc:
+How an ID is represented determines the dependency surface:
 
 ```java
-// Trong module customers:
+// In the customers module:
 package com.example.shop.customers;
 
 public record CustomerId(String value) {}
 ```
 
-Nếu `orders` dùng:
+If `orders` uses:
 
 ```java
-// Trong module orders:
+// In the orders module:
 private com.example.shop.customers.CustomerId customerId;
 ```
 
-thì **`orders → customers`** vẫn tồn tại, dù `CustomerId` chỉ bọc một chuỗi. Việc đổi `String` thành value object của B đã tạo tham chiếu kiểu Java.
+then **`orders → customers`** still exists, even though `CustomerId` merely wraps a string. Switching from `String` to B's value object introduced a Java type reference.
 
-Đây không nhất thiết là vấn đề: dùng `CustomerId` công khai có thể giúp kiểm tra kiểu và giảm nhầm ID khách hàng với ID đơn hàng. Quyết định tùy vào **chính sách phụ thuộc và độ ổn định của hợp đồng**.
+This is not necessarily a problem: using a public `CustomerId` can strengthen type checking and prevent mixing up customer IDs with order IDs. The decision depends on **dependency policies and contract stability**.
 
-Nếu kiến trúc yêu cầu `orders` không phụ thuộc vào `customers` theo Java graph, cần cân nhắc ID trung lập do `orders` sở hữu hoặc một hợp đồng do module phù hợp sở hữu. Tránh tạo module `common` mơ hồ chỉ để di chuyển mọi ID: module dùng chung vẫn có quyền sở hữu, vòng đời và tác động thay đổi riêng.
+If the architecture requires `orders` not to depend on `customers` in the Java graph, consider an `orders`-owned neutral ID or a contract owned by the appropriate module. Avoid creating a vague `common` module just to relocate all IDs: a shared module still has its own ownership, lifecycle, and change impact.
 
-**Bài học thiết kế:** “Dữ liệu trông đơn giản” không quyết định có cạnh kiến trúc hay không; **module sở hữu kiểu dữ liệu** mới là yếu tố cần xét.
+**Design lesson:** "Simple-looking data" does not decide whether an architectural edge exists; **which module owns the data type** is what matters.
 
-## 8. Database: foreign key không đồng nghĩa phụ thuộc kiểu Java
+## 8. Databases: Foreign Keys Do Not Equal Java Type Dependencies
 
-Xét bảng đơn hàng và khách hàng:
+Consider orders and customers tables:
 
 ```sql
 CREATE TABLE customers (
@@ -284,11 +284,11 @@ CREATE TABLE orders (
 );
 ```
 
-Khóa ngoại `fk_orders_customer` tạo **ràng buộc toàn vẹn ở tầng cơ sở dữ liệu**: không thể tùy ý lưu `customer_id` trỏ đến bản ghi không tồn tại (tùy cấu hình và trạng thái constraint). Nhưng việc đặt foreign key trong DDL **không tự tạo một tham chiếu kiểu Java** `orders → customers`.
+The foreign key `fk_orders_customer` creates an **integrity constraint at the database layer**: you cannot arbitrarily store a `customer_id` pointing to a nonexistent record (depending on constraint configuration and state). Yet placing a foreign key in DDL **does not by itself create a Java type reference** `orders → customers`.
 
-So sánh hai cách ORM:
+Compare two ORM approaches:
 
-**Cách 1 — lưu ID thuần trong entity của `orders`:**
+**Approach 1 — store a raw ID in `orders`'s entity:**
 
 ```java
 // orders/internal/OrderEntity.java
@@ -311,33 +311,33 @@ class OrderEntity {
 }
 ```
 
-`OrderEntity` không dùng class `CustomerEntity`. Với riêng khai báo này, không có cạnh kiểu Java đến `customers`, **dù schema có foreign key liên bảng**.
+`OrderEntity` does not use `CustomerEntity`. From this declaration alone, there is no Java type edge to `customers`, **even though the schema has an inter-table foreign key**.
 
-**Cách 2 — quan hệ object JPA xuyên module:**
+**Approach 2 — cross-module JPA object association:**
 
 ```java
-// Ví dụ phản diện trong orders, giả sử class đích có quyền truy cập Java
+// Anti-pattern example in orders, assuming Java visibility to the target class
 @jakarta.persistence.ManyToOne
 @jakarta.persistence.JoinColumn(name = "customer_id")
 private com.example.shop.customers.internal.CustomerEntity customer;
 ```
 
-Ở cách 2, `CustomerEntity` là kiểu do module `customers` sở hữu, lại nằm trong package nội bộ; vì vậy có **cạnh phụ thuộc Java và rủi ro vi phạm API module**. Quan hệ JPA không khiến quy tắc Spring Modulith tự bỏ qua một tham chiếu kiểu không hợp lệ.
+In Approach 2, `CustomerEntity` is a type owned by `customers` and resides in an internal package; therefore, there is a **Java dependency edge and a module API violation risk**. JPA relationships do not cause Spring Modulith rules to overlook an invalid type reference.
 
-### Vì sao phụ thuộc dữ liệu vẫn cần được quản lý?
+### Why Must Data Dependencies Still Be Managed?
 
-Ngay cả khi dùng `String customerId`, `orders` vẫn có thể chịu tác động khi:
+Even when using `String customerId`, `orders` can still be affected when:
 
-- `customers` thay quy tắc tạo/xóa ID hoặc cho phép hợp nhất khách hàng.
-- Database migration đổi tên cột, kiểu khóa hoặc chính sách foreign key.
-- Hai module cùng ghi vào bảng do một module sở hữu, làm xung đột transaction.
-- Một truy vấn của `orders` join thẳng bảng `customers` và phụ thuộc vào cột nội bộ.
+- `customers` changes ID generation/deletion rules or permits customer merges.
+- A database migration renames columns, key types, or foreign-key policies.
+- Two modules both write to a table owned by one module, causing transaction conflicts.
+- A query in `orders` directly joins the `customers` table and relies on internal columns.
 
-**Không nên gọi đây là “hoàn toàn không có dependency”.** Chính xác hơn: “chưa có **cạnh Java module dependency** từ những khai báo đã xét, nhưng có **data/schema coupling**”. Cần migration test, integration test và nguyên tắc sở hữu dữ liệu để kiểm soát phần còn lại.
+**Do not label this as "zero dependency".** More accurately: "there is no **Java module dependency edge** from the examined declarations yet, but there is **data/schema coupling**". Migration tests, integration tests, and data-ownership rules are needed to govern the rest.
 
-## 9. Event: liên kết bằng ID khác với dùng kiểu event của module khác
+## 9. Events: Associating by ID vs. Using Another Module's Event Type
 
-Giả sử module `customers` phát sự kiện khách hàng thay đổi:
+Suppose the `customers` module publishes an event when a customer changes:
 
 ```java
 // customers/CustomerRenamed.java
@@ -346,7 +346,7 @@ package com.example.shop.customers;
 public record CustomerRenamed(String customerId, String newName) {}
 ```
 
-Module `orders` lắng nghe:
+The `orders` module listens:
 
 ```java
 // orders/internal/CustomerRenamedListener.java
@@ -361,70 +361,70 @@ class CustomerRenamedListener {
 
     @EventListener
     void on(CustomerRenamed event) {
-        // Ví dụ: cập nhật bản sao tên khách hàng nếu nghiệp vụ cần.
+        // Example: update cached customer name copy if business logic requires it.
     }
 }
 ```
 
-Ở đây `CustomerRenamed` **là kiểu Java do `customers` sở hữu** nên listener tạo cạnh **`orders → customers`**. Việc record chứa hai `String` không làm mất cạnh: **tham số listener** tham chiếu chính kiểu `CustomerRenamed`.
+Here `CustomerRenamed` **is a Java type owned by `customers`**, so the listener creates the **`orders → customers`** edge. The fact that the record contains two `String` fields does not remove the edge: **the listener parameter** references the `CustomerRenamed` type itself.
 
-Ngược lại, khi hai ứng dụng/module tích hợp qua một message broker với tên topic `"customers.renamed"` và payload JSON chỉ chứa `customerId`/`newName`, **chuỗi topic và nội dung JSON không tự tạo tham chiếu kiểu Java đến module `customers`**. Tuy nhiên, consumer phụ thuộc vào hợp đồng message tại runtime. Đổi field JSON, phiên bản schema hoặc topic có thể gây lỗi dù kiểm tra tĩnh PASS.
+Conversely, when two applications/modules integrate over a message broker using the topic name `"customers.renamed"` and a JSON payload containing only `customerId`/`newName`, **the topic string and JSON body do not themselves create a Java type reference to the `customers` module**. However, the consumer depends on the runtime message contract. Changing JSON fields, schema versions, or topic names can cause failures even when static checks pass.
 
 ```mermaid
 flowchart LR
     O["orders listener"]
     C["customers event type"]
-    O -->|"CustomerRenamed (kiểu Java)"| C
-    J["orders JSON consumer"] -.->|"customers.renamed (hợp đồng message)"| T["topic / schema"]
+    O -->|"CustomerRenamed (Java type)"| C
+    J["orders JSON consumer"] -.->|"customers.renamed (message contract)"| T["topic / schema"]
 ```
 
-**Lưu ý chiều:** nếu `customers` phát `CustomerRenamed` và `orders` nhận nó, dòng sự kiện runtime thường từ `customers` sang `orders`, nhưng tham chiếu kiểu listener là **`orders → customers`**. Đừng vẽ cạnh Java theo hướng dữ liệu di chuyển.
+**Direction note:** if `customers` publishes `CustomerRenamed` and `orders` receives it, runtime event flow goes from `customers` to `orders`, yet the listener's type reference is **`orders → customers`**. Do not draw Java edges according to data flow direction.
 
-## 10. HTTP, JSON, resource và tên bean cũng cần được phân loại
+## 10. HTTP, JSON, Resources, and Bean Names Must Also Be Classified
 
-Các tương tác theo tên thường không để lại tham chiếu trực tiếp đến kiểu của module nghiệp vụ đích:
+Name-based interactions often leave no direct reference to types in the target business module:
 
 ```java
-// Ví dụ chỉ là metadata/string, không import kiểu customers:
+// Example metadata/strings only, not importing customers types:
 String url = "/customers/C-001";
 String topic = "customers.renamed";
 String file = "classpath:customers/default-profile.json";
 String beanName = "customerLookup";
 ```
 
-Nhưng nếu `orders` thực sự gọi endpoint, đọc resource hoặc lookup bean bằng các giá trị này thì có thể có **phụ thuộc vận hành**:
+Yet if `orders` actually calls that endpoint, reads that resource, or looks up a bean using these values, an **operational dependency** can exist:
 
-| Cơ chế | Cạnh Java đến B chỉ từ tên? | Rủi ro thực tế |
+| Mechanism | Java edge to B from name alone? | Real-world risk |
 | --- | --- | --- |
-| HTTP path `"/customers/{id}"` | Không | API contract, status code, auth, latency |
-| JSON chứa `"customerId"` | Không | Schema/versioning và tính hợp lệ của ID |
-| `ApplicationContext.getBean("customerLookup")` | Không suy ra kiểu B từ riêng tên | Bean wiring, profile, thay tên bean |
-| `@Qualifier("customerLookup") CustomerLookup x` | **Có**, do kiểu `CustomerLookup` thuộc B | Cả ràng buộc kiểu và qualifier |
-| `ClassPathResource("customers/default-profile.json")` | Không | Đường dẫn, định dạng và chủ sở hữu resource |
-| `Class.forName("...customers.internal.CustomerEntity")` | Không có class literal từ chuỗi | Reflection runtime, phụ thuộc nội bộ khó thấy |
+| HTTP path `"/customers/{id}"` | No | API contract, status codes, auth, latency |
+| JSON containing `"customerId"` | No | Schema/versioning and ID validity |
+| `ApplicationContext.getBean("customerLookup")` | Does not infer B's type from name alone | Bean wiring, profiles, bean renames |
+| `@Qualifier("customerLookup") CustomerLookup x` | **Yes**, because `CustomerLookup` belongs to B | Both type constraint and qualifier constraint |
+| `ClassPathResource("customers/default-profile.json")` | No | Resource path, format, and owner |
+| `Class.forName("...customers.internal.CustomerEntity")` | No class literal from string | Runtime reflection, hard-to-see internal coupling |
 
-Do đó, review cần đọc **nơi tiêu thụ chuỗi** chứ không chỉ tìm tên module trong code. Một URL literal chưa được sử dụng chỉ là dữ liệu; một HTTP client gọi API thật là quan hệ tích hợp. Tương tự, ID đứng riêng trong một record chưa chứng minh có lời gọi qua ranh giới.
+Therefore, code reviews should inspect **where the string is consumed** rather than merely searching for module names in code. An unused URL literal is just data; an HTTP client calling a real API is an integration relationship. Likewise, an ID sitting inside a record does not prove a cross-boundary call.
 
-## 11. Khi nào data link đã đủ và khi nào phải gọi API?
+## 11. When Is a Data Link Enough, and When Must You Call an API?
 
-Không có công thức duy nhất; hãy chọn theo yêu cầu nhất quán và trách nhiệm nghiệp vụ:
+There is no single formula; choose based on consistency requirements and domain responsibilities:
 
-| Nhu cầu | Thiết kế thường hợp lý | Cần kiểm chứng |
+| Need | Typically sound design | What to verify |
 | --- | --- | --- |
-| Lưu tham chiếu để tra cứu sau | Lưu `customerId`/`sku` trong entity của A | Tính hợp lệ theo thời điểm và chính sách xóa |
-| Từ chối tạo đơn khi khách không tồn tại | Gọi `customers.CustomerLookup` qua API công khai | Unit/module test cho điều kiện nghiệp vụ |
-| Hiển thị tên khách đã được snapshot lúc mua | Lưu chuỗi tên snapshot trong A, quy định lúc nào cập nhật | Semantics snapshot, không tự đồng bộ theo B |
-| Phản ứng khi khách đổi tên | Event có hợp đồng công khai hoặc message versioned | Event integration, retry/idempotency |
-| Bảo đảm tham chiếu không mồ côi trong cùng DB | Foreign key nếu phù hợp mô hình sở hữu/schema | Migration, transaction, deletion policy |
-| Truy vấn thuộc tính riêng của khách | API/query service do B công bố thay vì đọc bảng nội bộ | Boundary review, integration test |
+| Store reference for later lookup | Store `customerId`/`sku` in A's entity | Point-in-time validity and deletion policy |
+| Reject order creation when customer does not exist | Call `customers.CustomerLookup` via public API | Unit/module tests for business condition |
+| Display customer name snapshotted at purchase time | Store snapshot name string in A, define update rules | Snapshot semantics, not auto-synced with B |
+| React when customer changes name | Publicly contracted event or versioned message | Event integration, retry/idempotency |
+| Prevent orphaned references in the same DB | Foreign key if aligned with ownership/schema model | Migrations, transactions, deletion policy |
+| Query customer-specific attributes | API/query service published by B instead of reading internal table | Boundary review, integration tests |
 
-Ví dụ, tạo đơn có thể cần **xác thực đồng bộ** rằng khách còn hoạt động, trong khi lịch sử đơn hàng nên giữ **snapshot tên khách tại thời điểm mua**. Sử dụng cùng một `customerId` không nhất thiết có cùng nhu cầu consistency ở hai trường hợp.
+For instance, order creation may require **synchronous validation** that the customer is active, whereas order history should preserve **a snapshot of the customer's name at purchase time**. Using the same `customerId` does not imply identical consistency demands in both cases.
 
-Nếu muốn module tương đối độc lập, hãy tránh gọi qua lại liên tục chỉ để lấy từng field. Thiết kế hợp đồng đúng mức, xác định eventual consistency/snapshot khi phù hợp, và không thay thế quy tắc nghiệp vụ bằng việc “có ID là đủ”.
+If you want modules to stay relatively independent, avoid frequent back-and-forth calls just to fetch individual fields. Design contracts at the right granularity, adopt eventual consistency/snapshots where appropriate, and never substitute "having an ID is enough" for business rules.
 
-## 12. Spring Modulith kiểm chứng cạnh nào?
+## 12. Which Edges Does Spring Modulith Verify?
 
-Một bài JUnit kiểm chứng cấu trúc:
+A JUnit structural verification test:
 
 ```java
 // src/test/java/com/example/shop/ModularityTests.java
@@ -442,19 +442,19 @@ class ModularityTests {
 }
 ```
 
-`verify()` đánh giá các quy tắc kiến trúc được áp dụng cho application module, thường gồm:
+`verify()` evaluates the architectural rules applied to application modules, typically including:
 
-1. **Không có dependency cycle** giữa các application module.
-2. **Không truy cập nội bộ** của module khác ngoài phần API/named interface được công bố.
-3. **Tuân thủ `allowedDependencies`** khi module khai báo các phụ thuộc được phép.
+1. **No dependency cycles** between application modules.
+2. **No accessing internals** of other modules outside exposed APIs/named interfaces.
+3. **Compliance with `allowedDependencies`** when modules declare permitted dependencies.
 
-Trong những ví dụ trên, `orders.OrderView` dùng `customers.CustomerProfile` hoặc `orders.OrderAdmissionService` dùng `customers.CustomerLookup` đều tạo cạnh **`orders → customers`**. Việc hợp lệ hay không còn tùy API công bố và danh sách phụ thuộc cho phép.
+In the examples above, `orders.OrderView` using `customers.CustomerProfile` or `orders.OrderAdmissionService` using `customers.CustomerLookup` both create the **`orders → customers`** edge. Validity depends on exposed APIs and the allowed-dependencies list.
 
-Ngược lại, một record chỉ có `String customerId`, một cột `customer_id` hoặc chuỗi topic `"customers.renamed"` **không tự chứng minh có cạnh kiểu Java**. `verify()` PASS không xác nhận foreign key, giá trị ID, file JSON hay hợp đồng HTTP đều đúng; những thứ đó nằm ngoài phạm vi mà phân tích kiểu tự động chứng minh.
+Conversely, a record holding only `String customerId`, a `customer_id` column, or a `"customers.renamed"` topic string **does not by itself prove a Java type edge**. `verify()` passing does not confirm foreign keys, ID values, JSON payloads, or HTTP contracts are correct; those lie outside what automated type analysis proves.
 
-### Khai báo phụ thuộc được phép
+### Declaring Allowed Dependencies
 
-Để cho `orders` phụ thuộc API của `customers`, có thể khai báo:
+To allow `orders` to depend on `customers`'s API, you can declare:
 
 ```java
 // orders/package-info.java
@@ -464,9 +464,9 @@ Ngược lại, một record chỉ có `String customerId`, một cột `custome
 package com.example.shop.orders;
 ```
 
-Chuỗi `"customers"` biểu thị **chính sách**; tự nó chưa tạo cạnh thực tế. Nếu `orders` còn dùng API của `inventory`, cần xem lại danh sách cho phép theo thiết kế thật thay vì mặc định chỉ dùng `customers`.
+The `"customers"` string states **a policy**; by itself it creates no actual edge. If `orders` also uses `inventory`'s API, review the allowed list against the real design rather than assuming `customers` alone.
 
-Nếu `customers` công bố phần API riêng ở package `customers.api`:
+If `customers` exposes a dedicated API slice in `customers.api`:
 
 ```java
 // customers/api/package-info.java
@@ -474,11 +474,11 @@ Nếu `customers` công bố phần API riêng ở package `customers.api`:
 package com.example.shop.customers.api;
 ```
 
-thì `orders` có thể giới hạn `allowedDependencies = "customers::api"` và chỉ dùng những kiểu được công bố tương ứng. Điều đó **không khiến mỗi chuỗi `customerId` trở thành phụ thuộc đến named interface**. Cơ chế này bảo vệ **bề mặt kiểu Java** khi mã thực sự sử dụng nó.
+then `orders` can restrict `allowedDependencies = "customers::api"` and use only the correspondingly exposed types. That **does not turn every `customerId` string into a dependency on the named interface**. This mechanism protects **the Java type surface** when code actually uses it.
 
-## 13. `@ApplicationModuleTest` để kiểm chứng tương tác thực
+## 13. `@ApplicationModuleTest` to Verify Real Interactions
 
-`ApplicationModules.verify()` là kiểm tra **cấu trúc**. Để xác nhận bean của `orders` thật sự gọi được API khách hàng và xử lý ID đúng, có thể dùng module integration test:
+`ApplicationModules.verify()` is a **structural** check. To confirm `orders` beans actually invoke the customer API and handle IDs properly, use a module integration test:
 
 ```java
 // src/test/java/com/example/shop/orders/OrdersModuleTests.java
@@ -508,145 +508,145 @@ class OrdersModuleTests {
 }
 ```
 
-Test này dùng implementation minh họa `DefaultCustomerLookup` đã nêu; ở một ứng dụng thật, cần chuẩn bị bean/repository và dữ liệu kiểm thử tương ứng. Chế độ `DIRECT_DEPENDENCIES` mở rộng phạm vi Spring context sang các module mà module được kiểm thử phụ thuộc trực tiếp theo mô hình Spring Modulith.
+This test uses the illustrative `DefaultCustomerLookup` implementation shown earlier; in a real application, prepare corresponding beans/repositories and test data. `DIRECT_DEPENDENCIES` expands the Spring context scope to modules that the tested module directly depends on according to the Spring Modulith model.
 
-Kiểm thử này chứng minh **hành vi trong context của test**, không thay thế `verify()` và không đảm bảo cấu hình production, transaction hay dữ liệu thực giống hệt. Đặc biệt, khi dependency chỉ được biểu diễn bằng chuỗi tên bean/resource, module graph có thể không nhận diện được module đích; test bootstrap giới hạn không tự đảm bảo mọi ghép nối ngầm đều được phát hiện.
+This test proves **behavior within the test context**, does not replace `verify()`, and does not guarantee identical production configuration, transactions, or live data. In particular, when a dependency is expressed solely via bean/resource name strings, the module graph may not detect the target module; scoped test bootstrapping does not automatically guarantee all implicit coupling is caught.
 
-### Với quan hệ dữ liệu, cần thêm kiểm thử tương ứng
+### For Data Relationships, Add Matching Tests
 
-- **Repository/DB:** test constraint, migration, transaction và các kịch bản khách hàng bị xóa/hợp nhất; không chỉ test method getter `customerId`.
-- **Sự kiện:** test phát và nhận event, payload, tính idempotent, retry và thời điểm commit; tránh giả định event chỉ có field `String` thì không có hợp đồng.
-- **HTTP/message:** test versioning, schema, timeout và failure behavior nếu A dùng API/message của B.
-- **Resource/name:** test location, profile và bean wiring nếu module đọc file hoặc tra cứu bean theo tên.
+- **Repository/DB:** test constraints, migrations, transactions, and customer deletion/merge scenarios; do not only test a `customerId` getter.
+- **Events:** test event publication and consumption, payloads, idempotency, retries, and commit timing; avoid assuming an event with only `String` fields has no contract.
+- **HTTP/messages:** test versioning, schemas, timeouts, and failure behavior when A uses B's API/messages.
+- **Resources/names:** test locations, profiles, and bean wiring if modules read files or look up beans by name.
 
-Đây là các lớp kiểm chứng **bổ sung**: kiểm thử chạy đúng không tự làm hợp lệ một tham chiếu Java vào `customers.internal`, còn kiểm chứng kiến trúc PASS không chứng minh database constraint hay dữ liệu đã chính xác.
+These are **complementary** verification layers: a passing runtime test does not legitimize a Java reference into `customers.internal`, while a passing architecture test does not prove database constraints or data are accurate.
 
-## 14. Data association không đồng nghĩa được phép truy cập internals
+## 14. Data Association Does Not Mean Permission to Access Internals
 
-Hai câu sau có ý nghĩa rất khác nhau:
+The following two statements mean very different things:
 
-> “Đơn hàng lưu mã khách hàng để biết đơn thuộc về ai.”
+> "An order stores the customer ID to know whom the order belongs to."
 
-> “Module đơn hàng đọc bảng hoặc dùng entity nội bộ của module khách hàng.”
+> "The orders module reads the customer module's table or uses its internal entity."
 
-Câu thứ nhất mô tả **quan hệ dữ liệu**. Câu thứ hai mô tả **cách triển khai tích hợp**; nếu sử dụng kiểu `CustomerEntity` hoặc repository nội bộ, có thể tạo cạnh Java trái phép. Nếu dùng SQL chuỗi đọc bảng `customers`, có thể **không tạo cạnh Java**, nhưng vẫn tạo data coupling và làm module `orders` phụ thuộc schema riêng của `customers`.
+The first describes a **data relationship**. The second describes an **integration implementation**: using `CustomerEntity` or an internal repository can create a forbidden Java edge. Using a SQL string to read the `customers` table may **create no Java edge**, yet still creates data coupling and ties `orders` to `customers`'s private schema.
 
-Trách nhiệm khi review:
+Review responsibilities:
 
-- Xác định module **sở hữu dữ liệu** và định nghĩa các quy tắc về vòng đời ID.
-- Kiểm tra A đang **lưu một mã** hay **truy cập hiện trạng của B**.
-- Nếu truy cập hiện trạng, ưu tiên API/hợp đồng của B hoặc integration contract được thống nhất.
-- Không “sửa” vi phạm API nội bộ bằng việc chuyển import sang reflection/chuỗi SQL để làm `verify()` không thấy.
-- Đặt test cho ràng buộc dữ liệu và nghiệp vụ tương ứng với cách tích hợp đã chọn.
+- Identify the module that **owns the data** and defines ID lifecycle rules.
+- Check whether A is **storing an identifier** or **reading B's live state**.
+- If reading live state, prefer B's API/contract or an agreed integration contract.
+- Never "fix" an internal API violation by switching an import to reflection/SQL strings so `verify()` misses it.
+- Write tests for data constraints and business logic matching the chosen integration approach.
 
-**Phụ thuộc có thể bị ẩn, chứ không biến mất, khi thay kiểu Java bằng chuỗi.**
+**Dependencies can be hidden, not eliminated, when Java types are replaced with strings.**
 
-## 15. Sơ đồ quyết định khi review thay đổi
+## 15. Decision Flow When Reviewing a Change
 
 ```mermaid
 flowchart TD
-    S["Có quan hệ A với dữ liệu/chức năng của B"]
-    T{"Mã A dùng kiểu/thành viên Java thuộc B?"}
-    R["Ghi nhận cạnh kiểu A → B"]
-    Q["Kiểm API, allowedDependencies, cycle"]
-    U{"Có gọi/đọc dữ liệu B qua chuỗi, ID hoặc cấu hình?"}
-    V["Đánh giá contract nghiệp vụ/runtime/schema"]
-    N["Chưa đủ bằng chứng có cạnh xuyên module từ khai báo này"]
-    X["Unit/module/integration test thích hợp"]
+    S["Relationship between A and B's data/functionality"]
+    T{"Does A's code use Java types/members owned by B?"}
+    R["Record type edge A → B"]
+    Q["Check API, allowedDependencies, cycles"]
+    U{"Does A call/read B's data via strings, IDs, or config?"}
+    V["Evaluate business/runtime/schema contract"]
+    N["Insufficient evidence of a cross-module edge from this declaration"]
+    X["Appropriate unit/module/integration tests"]
     S --> T
-    T -->|Có| R --> Q --> X
-    T -->|Không| U
-    U -->|Có| V --> X
-    U -->|Chưa thấy| N
+    T -->|Yes| R --> Q --> X
+    T -->|No| U
+    U -->|Yes| V --> X
+    U -->|Not seen| N
 ```
 
-Đây không phải thuật toán tự động đánh giá hợp lệ mọi hệ thống; đó là **bảng hỏi phân loại**. Một class có thể đồng thời có cả cạnh Java A → B và phụ thuộc data/schema. Hãy xét toàn bộ mã và luồng nghiệp vụ, không chỉ một dòng khai báo.
+This is not an automated algorithm validating every system; it is a **classification checklist**. A single class can simultaneously hold both a Java edge A → B and data/schema dependencies. Examine the full code and business flow, not just one declaration line.
 
-## 16. Quality gate CI: kiểm cả kiến trúc lẫn dữ liệu
+## 16. CI Quality Gates: Checking Both Architecture and Data
 
-Một pipeline minh họa:
+An illustrative pipeline:
 
 ```text
 Pull request
     ↓
-Compile Java và test classes
+Compile Java and test classes
     ↓
 JUnit ModularityTests
     └── ApplicationModules.verify()
-        ├── Không có cycle?
-        ├── Không truy cập internals?
-        └── allowedDependencies hợp lệ?
+        ├── No cycles?
+        ├── No accessing internals?
+        └── Valid allowedDependencies?
     ↓
-Unit test
-    └── Xử lý customerId, validation nghiệp vụ, mapping
+Unit tests
+    └── customerId handling, business validation, mapping
     ↓
 @ApplicationModuleTest
-    └── Wiring API giữa orders và customers, test hành vi
+    └── API wiring between orders and customers, behavioral tests
     ↓
-Integration test
-    └── Foreign key, migration, repository, event/message
+Integration tests
+    └── Foreign keys, migrations, repositories, events/messages
     ↓
-Merge khi các gate bắt buộc đều PASS
+Merge when required gates PASS
 ```
 
-Khi triển khai, bảo đảm job CI **thực sự chạy** `ModularityTests` và các integration test được yêu cầu; không bỏ qua test bằng filter hoặc cấu hình `skipTests`. Test dữ liệu cần môi trường tái tạo được, nhất là khi kiểm tra foreign key, migration hay transaction.
+When deploying, ensure the CI job **actually runs** `ModularityTests` and required integration tests; do not skip tests via filters or `skipTests` settings. Data tests require reproducible environments, especially when testing foreign keys, migrations, or transactions.
 
-**Ví dụ hồi quy cần chặn:** một developer thay `String customerId` trong entity đơn hàng bằng `customers.internal.CustomerEntity`. Unit test có thể vẫn PASS, nhưng `verify()` nên được kỳ vọng phát hiện tham chiếu kiểu vào nội bộ của module khác. Ngược lại, một migration đổi tên cột `customer_id` có thể phá SQL của `orders` dù `verify()` vẫn PASS; integration test DB mới là lớp bảo vệ phù hợp.
+**Example regression to block:** a developer replaces `String customerId` in the order entity with `customers.internal.CustomerEntity`. Unit tests might still pass, yet `verify()` should be expected to detect the type reference into another module's internals. Conversely, a migration renaming the `customer_id` column can break `orders`'s SQL even though `verify()` still passes; DB integration tests are the proper safeguard there.
 
-## 17. Bài tập phân loại dependency
+## 17. Exercise: Classifying Dependencies
 
-Giả sử `orders` là A, `customers` là B. Module B đóng, API công khai ở package gốc; `customers.internal` không được công bố.
+Suppose `orders` is A and `customers` is B. Module B is closed, with its public API in its root package; `customers.internal` is not exposed.
 
-| Tình huống | Có cạnh kiểu A → B từ khai báo đó không? | Rủi ro/bài test |
+| Scenario | Type edge A → B from that declaration? | Risk / test |
 | --- | --- | --- |
-| `record Order(String customerId)` | Không | Kiểm tính hợp lệ của ID theo nghiệp vụ |
-| `record Order(CustomerProfile customer)` với `CustomerProfile` ở B | Có | Kiểm API/named interface và `allowedDependencies` |
-| `private CustomerEntity customer` với `CustomerEntity` ở `B.internal` | Có | Vi phạm ranh giới nội bộ |
-| `@Column(name = "customer_id") String customerId` | Không chỉ từ annotation/cột | Kiểm DB mapping và schema |
-| `@ManyToOne CustomerEntity customer` | Có | Cạnh kiểu và coupling ORM/schema |
-| `@EventListener void on(CustomerRenamed event)` với `CustomerRenamed` ở B | Có | Contract event Java và test listener |
-| `String topic = "customers.renamed"` | Không chỉ từ chuỗi | Test broker/schema/message |
-| `CustomerLookup lookup` với kiểu do B công bố | Có | API công khai và wiring |
+| `record Order(String customerId)` | No | Validate ID per business rules |
+| `record Order(CustomerProfile customer)` with `CustomerProfile` in B | Yes | Check API/named interface and `allowedDependencies` |
+| `private CustomerEntity customer` with `CustomerEntity` in `B.internal` | Yes | Internal boundary violation |
+| `@Column(name = "customer_id") String customerId` | Not from annotation/column alone | Check DB mapping and schema |
+| `@ManyToOne CustomerEntity customer` | Yes | Type edge and ORM/schema coupling |
+| `@EventListener void on(CustomerRenamed event)` with `CustomerRenamed` in B | Yes | Java event contract and listener tests |
+| `String topic = "customers.renamed"` | Not from string alone | Broker/schema/message tests |
+| `CustomerLookup lookup` with type exposed by B | Yes | Public API and wiring |
 
-### Câu hỏi 1 — Đổi biểu diễn ID
+### Question 1 — Changing ID Representation
 
-Module `orders` đổi `String customerId` thành `customers.CustomerId`, trong đó `CustomerId` là `record` công khai của B. Có còn là liên kết dữ liệu đơn thuần không?
+The `orders` module changes `String customerId` to `customers.CustomerId`, where `CustomerId` is a public `record` in B. Is it still a mere data association?
 
-**Đáp án:** Không phải chỉ có liên kết dữ liệu nữa. `orders` đã tham chiếu **kiểu `customers.CustomerId`**, nên tồn tại cạnh Java `orders → customers`. Điều này có thể hợp lệ nếu hợp đồng được công bố và quy tắc phụ thuộc cho phép.
+**Answer:** It is no longer just a data association. `orders` now references **the `customers.CustomerId` type**, so a Java edge `orders → customers` exists. This can be valid if the contract is exposed and dependency rules allow it.
 
-### Câu hỏi 2 — Khóa ngoại
+### Question 2 — Foreign Key
 
-Schema có `orders.customer_id REFERENCES customers(id)`, nhưng entity `OrderEntity` chỉ lưu `String customerId`, không import kiểu của B. `verify()` có chứng minh foreign key hợp lệ không?
+The schema has `orders.customer_id REFERENCES customers(id)`, while `OrderEntity` only stores `String customerId` without importing any type from B. Does `verify()` prove the foreign key is valid?
 
-**Đáp án:** Không. Có **phụ thuộc dữ liệu** ở DB; riêng đoạn mã Java không tạo cạnh kiểu tới B. Cần integration/migration test kiểm tra schema và thao tác lưu/xóa.
+**Answer:** No. There is a **data dependency** in the DB; the Java code itself creates no type edge to B. Integration/migration tests are needed to check the schema and insert/delete behavior.
 
-### Câu hỏi 3 — Event qua kiểu và qua JSON
+### Question 3 — Events via Type vs. via JSON
 
-`orders` lắng nghe `customers.CustomerRenamed` bằng `@EventListener`. Sau đó hệ thống chuyển sang nhận JSON từ topic `"customers.renamed"` và map bằng DTO chỉ thuộc `orders`. Loại phụ thuộc nào thay đổi?
+`orders` listens to `customers.CustomerRenamed` using `@EventListener`. Later, the system switches to receiving JSON from the `"customers.renamed"` topic and mapping it to an `orders`-only DTO. Which kind of dependency changes?
 
-**Đáp án:** Tham chiếu kiểu Java đến `customers.CustomerRenamed` có thể được loại bỏ nếu không còn chỗ dùng khác. Tuy nhiên, `orders` vẫn phụ thuộc **hợp đồng message** tại runtime: tên topic, cấu trúc JSON, ý nghĩa ID và quy tắc phiên bản. Test cấu trúc không thay cho test message contract.
+**Answer:** The Java type reference to `customers.CustomerRenamed` can be eliminated if no other usage remains. However, `orders` still depends on the runtime **message contract**: topic name, JSON structure, ID semantics, and versioning rules. Structural tests do not replace message contract tests.
 
-### Câu hỏi 4 — Hai chiều và cycle
+### Question 4 — Bidirectional and Cycles
 
-`orders` dùng `customers.CustomerLookup`. `customers` lại tham chiếu `orders.OrderSummary` trong một field. Dù hai module chỉ trao đổi những record chứa ID, có cycle không?
+`orders` uses `customers.CustomerLookup`. `customers` in turn references `orders.OrderSummary` in a field. Even if both modules only exchange records containing IDs, is there a cycle?
 
-**Đáp án:** Có. `orders → customers` do `CustomerLookup`, và `customers → orders` do `OrderSummary`. Nội dung record chứa `String` không làm hai cạnh kiểu Java biến mất. Cần đổi quyền sở hữu hợp đồng hoặc thiết kế ranh giới để phá vòng.
+**Answer:** Yes. `orders → customers` via `CustomerLookup`, and `customers → orders` via `OrderSummary`. Having `String` fields inside the records does not make the two Java type edges disappear. Contract ownership or boundary design must change to break the cycle.
 
-### Câu hỏi 5 — Tên bean
+### Question 5 — Bean Names
 
-`orders` chỉ gọi `context.getBean("customerLookup")`, không import API B. `verify()` PASS. Có đủ cơ sở khẳng định A hoàn toàn độc lập B không?
+`orders` only calls `context.getBean("customerLookup")`, without importing B's API. `verify()` passes. Is there sufficient basis to claim A is completely independent of B?
 
-**Đáp án:** Không. Bean được giải quyết tại runtime; chuỗi tên không tự chứng minh cạnh kiểu Java, nhưng có thể tạo ghép nối thực với bean do B đăng ký. Cần test Spring context và cân nhắc API có kiểu nếu đây là hợp đồng ổn định.
+**Answer:** No. The bean is resolved at runtime; a name string does not establish a Java type edge, yet can create real coupling to a bean registered by B. Run Spring context tests and consider a typed API if this is a stable contract.
 
-## 18. Tổng kết
+## 18. Summary
 
-**Một ID, khóa ngoại, tên topic hoặc đường dẫn resource có thể liên kết dữ liệu của hai module mà không trực tiếp tạo cạnh phụ thuộc kiểu Java.** Ngược lại, một field, tham số, kiểu trả về, annotation hay lời gọi có tham chiếu kiểu do module khác sở hữu là dấu hiệu **dependency thật theo mô hình Java module graph** mà Spring Modulith hướng đến kiểm chứng.
+**An ID, foreign key, topic name, or resource path can link two modules' data without directly creating a Java-type dependency edge.** Conversely, a field, parameter, return type, annotation, or call referencing a type owned by another module signals a **true dependency in the Java module graph** that Spring Modulith aims to verify.
 
-Không nên gọi những liên kết dữ liệu/runtime là “không có dependency” theo nghĩa tuyệt đối: chúng có thể ảnh hưởng đến thay đổi schema, phiên bản event, tính nhất quán giao dịch và việc xóa/sửa dữ liệu. Cách đánh giá đúng là **phân loại quan hệ**, sau đó kết hợp `ApplicationModules.verify()` cho ranh giới cấu trúc với `@ApplicationModuleTest`, unit test và integration test cho hợp đồng, dữ liệu và hành vi vận hành. Giữ những kiểm tra đó trong CI giúp tránh cả hồi quy kiến trúc lẫn lỗi tích hợp.
+Never call data/runtime associations "zero dependency" in an absolute sense: they can still impact schema changes, event versioning, transactional consistency, and data deletion/updates. The proper approach is **classifying the relationship**, then combining `ApplicationModules.verify()` for structural boundaries with `@ApplicationModuleTest`, unit tests, and integration tests for contracts, data, and operational behavior. Keeping these checks in CI prevents both architectural regressions and integration failures.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Modulith — Fundamentals: Application Modules, Named Interfaces và Allowed Dependencies](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
+- [Spring Modulith — Fundamentals: Application Modules, Named Interfaces, and Allowed Dependencies](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)
 - [Spring Modulith — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html)
 - [ArchUnit User Guide — Dependencies and Architecture Rules](https://www.archunit.org/userguide/html/000_Index.html)

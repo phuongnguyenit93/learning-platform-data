@@ -1,40 +1,40 @@
-# Mảng, Collection và cách phân tách nhiều giá trị
+# Arrays, Collections, and Splitting Multiple Values
 
-Một command Spring Shell có thể nhận nhiều giá trị theo hai cách chính: thu thập nhiều argument vị trí vào một mảng hoặc Collection bằng `@Arguments`, hoặc nhận một chuỗi từ option rồi tự phân tách chuỗi đó theo dấu phân cách đã quy ước.
+A Spring Shell command can accept multiple values in two primary ways: collecting multiple positional arguments into an array or Collection with `@Arguments`, or accepting a single string from an option and splitting that string by an agreed-upon delimiter.
 
-Hai cách này giải quyết hai nhu cầu khác nhau. `@Arguments` thu thập nhiều token mà người dùng nhập trên dòng lệnh; cách phân tách chuỗi xử lý một giá trị duy nhất có nội dung như `backend,urgent,release`. Chọn đúng cách giúp hợp đồng CLI rõ ràng, dễ kiểm tra và dễ dùng trong script.
+These two approaches solve different needs. `@Arguments` collects multiple tokens entered by the user on the command line; string splitting processes a single value whose content looks like `backend,urgent,release`. Choosing the right approach keeps the CLI contract clear, easy to test, and convenient in scripts.
 
-Bài học sử dụng annotation declarative của Spring Shell 4.x, với API được đối chiếu theo tài liệu 4.0.4.
+This lesson uses declarative annotations from Spring Shell 4.x, with APIs verified against the 4.0.4 documentation.
 
-## 1. Khi nào cần nhận nhiều giá trị?
+## 1. When Do You Need Multiple Values?
 
-Một command thường nhận một option hoặc argument đơn lẻ, chẳng hạn tên project hay mã người dùng. Một số thao tác cần nhận nhiều phần tử:
+A command usually accepts a single option or argument, such as a project name or a user ID. Certain operations need multiple elements:
 
-- Gửi thông báo cho nhiều người nhận.
-- Gắn nhiều nhãn cho một issue.
-- Chọn nhiều mã sản phẩm để xuất dữ liệu.
-- Tính toán trên một dãy số.
-- Nhận nhiều file đầu vào trong một lần chạy.
+- Sending notifications to multiple recipients.
+- Attaching multiple labels to an issue.
+- Selecting multiple product codes to export data.
+- Performing calculations over a sequence of numbers.
+- Accepting multiple input files in a single run.
 
-Ví dụ, người dùng muốn truyền ba tên project:
+For example, a user wants to pass three project names:
 
 ```text
 project export alpha beta gamma
 ```
 
-Hoặc muốn truyền danh sách nhãn qua một option:
+Or wants to pass a list of labels via an option:
 
 ```text
 issue create --tags=backend,urgent,release
 ```
 
-Ở lệnh đầu, các giá trị là nhiều token vị trí. Ở lệnh thứ hai, option `tags` nhận một chuỗi duy nhất chứa dấu phẩy; ứng dụng sẽ tách chuỗi đó thành danh sách nhãn.
+In the first command, the values are multiple positional tokens. In the second command, the `tags` option receives a single comma-containing string; the application splits that string into a list of labels.
 
-## 2. Dùng @Arguments để thu thập nhiều argument vị trí
+## 2. Using @Arguments to Collect Multiple Positional Arguments
 
-Spring Shell 4.x cung cấp annotation `@Arguments` cho tham số phương thức có kiểu mảng hoặc Collection. Framework thu thập các token argument còn lại của command và chuyển chúng thành các phần tử của tham số đó.
+Spring Shell 4.x provides the `@Arguments` annotation for method parameters of array or Collection types. The framework collects the command's remaining argument tokens and converts them into elements of that parameter.
 
-Ví dụ dùng mảng:
+Example using an array:
 
 ```java
 import java.util.Arrays;
@@ -48,10 +48,10 @@ public class ProjectCommands {
 
     @Command(
         name = "project export",
-        description = "Xuất dữ liệu của nhiều project"
+        description = "Export data for multiple projects"
     )
     public String export(
-            @Arguments(description = "Các mã project cần xuất")
+            @Arguments(description = "Project codes to export")
             String[] projectCodes) {
 
         return "Exporting: " + Arrays.toString(projectCodes);
@@ -59,25 +59,25 @@ public class ProjectCommands {
 }
 ```
 
-Người dùng gọi:
+User invokes:
 
 ```text
 project export alpha beta gamma
 ```
 
-Tham số `projectCodes` nhận mảng:
+The `projectCodes` parameter receives the array:
 
 ```text
 ["alpha", "beta", "gamma"]
 ```
 
-`@Arguments` phù hợp khi command cần thu thập một số lượng argument thay đổi theo đầu vào. Với kiểu mảng, dùng `Arrays.toString(...)` để hiển thị nội dung; nối trực tiếp mảng vào chuỗi sẽ hiển thị kiểu và địa chỉ tham chiếu thay vì các phần tử.
+`@Arguments` fits when a command needs to collect a variable number of arguments based on user input. For array types, use `Arrays.toString(...)` to display contents; concatenating an array directly to a string prints its type and reference address rather than its elements.
 
-## 3. Dùng Collection như List hoặc Set
+## 3. Using Collections Like List or Set
 
-Tham số đánh dấu `@Arguments` cũng có thể dùng kiểu Collection, chẳng hạn `List<String>` hoặc `Set<String>`.
+A parameter annotated with `@Arguments` can also use Collection types, such as `List<String>` or `Set<String>`.
 
-Ví dụ dùng `List<String>`:
+Example using `List<String>`:
 
 ```java
 import java.util.List;
@@ -91,15 +91,15 @@ public class NotificationCommands {
 
     @Command(
         name = "notify",
-        description = "Gửi thông báo cho nhiều người nhận"
+        description = "Send notifications to multiple recipients"
     )
     public String notify(
-            @Arguments(description = "Danh sách người nhận")
+            @Arguments(description = "Recipient list")
             List<String> recipients) {
 
         if (recipients.isEmpty()) {
             throw new IllegalArgumentException(
-                "Cần cung cấp ít nhất một người nhận"
+                "At least one recipient must be provided"
             );
         }
 
@@ -108,33 +108,33 @@ public class NotificationCommands {
 }
 ```
 
-Lệnh gọi:
+Invocation:
 
 ```text
 notify alice@example.com bob@example.com carol@example.com
 ```
 
-Kết quả:
+Output:
 
 ```text
 Recipients: alice@example.com, bob@example.com, carol@example.com
 ```
 
-Chọn kiểu dữ liệu theo yêu cầu xử lý:
+Choose the data type according to processing requirements:
 
-| Kiểu tham số | Khi phù hợp |
+| Parameter type | When suitable |
 |---|---|
-| `String[]` | Cần mảng có kích thước cố định sau khi nhận dữ liệu hoặc dùng API yêu cầu mảng |
-| `List<String>` | Cần giữ thứ tự nhập và có thể thêm, xóa hoặc duyệt phần tử |
-| `Set<String>` | Cần tập phần tử duy nhất, không muốn giữ các giá trị trùng lặp |
+| `String[]` | Need a fixed-size array after receiving data or calling APIs requiring arrays |
+| `List<String>` | Need to preserve input order and add, remove, or iterate elements |
+| `Set<String>` | Need a unique set of elements without keeping duplicate values |
 
-Nếu thứ tự người dùng nhập có ý nghĩa, ưu tiên mảng hoặc `List`. `Set` loại bỏ phần tử trùng theo quy tắc equality của phần tử; không nên chọn Set nếu cần giữ nguyên mọi lần xuất hiện của giá trị.
+If the order entered by the user is meaningful, prefer an array or `List`. `Set` deduplicates elements according to element equality rules; do not choose `Set` if every occurrence of a value must be preserved.
 
-## 4. Kiểm soát số lượng bằng arity
+## 4. Controlling Count with Arity
 
-Mặc định, `@Arguments` thu thập tất cả argument còn lại của command. Thuộc tính `arity` cho phép giới hạn số token tối đa được thu thập vào tham số đó.
+By default, `@Arguments` collects all remaining arguments of the command. The `arity` attribute lets you cap the maximum number of tokens collected into that parameter.
 
-Ví dụ:
+Example:
 
 ```java
 @Command(name = "math sum-pair")
@@ -143,7 +143,7 @@ public double sumPair(
 
     if (numbers.length != 2) {
         throw new IllegalArgumentException(
-            "Cần truyền đúng hai số"
+            "Exactly two numbers must be passed"
         );
     }
 
@@ -151,27 +151,27 @@ public double sumPair(
 }
 ```
 
-Lệnh gọi:
+Invocation:
 
 ```text
 math sum-pair 12 30
 ```
 
-Kết quả:
+Output:
 
 ```text
 42.0
 ```
 
-Với `@Arguments(arity = 2)`, framework thu thập tối đa hai argument cho tham số đó. `arity` là giới hạn trên của số argument được thu thập; nếu nghiệp vụ yêu cầu chính xác hai giá trị, command vẫn nên kiểm tra số phần tử nhận được.
+With `@Arguments(arity = 2)`, the framework collects at most two arguments for that parameter. `arity` is an upper limit on the number of collected arguments; if business logic requires exactly two values, the command should still verify the received element count.
 
-Thuộc tính `arity` được bổ sung từ Spring Shell 4.0.2. Nếu dự án dùng bản 4.0.0 hoặc 4.0.1, hãy kiểm tra API của bản đang dùng trước khi sử dụng thuộc tính này.
+The `arity` attribute was added in Spring Shell 4.0.2. If your project uses 4.0.0 or 4.0.1, check the API of your version before using this attribute.
 
-### 4.1. Chia nhiều nhóm giá trị bằng nhiều tham số @Arguments
+### 4.1. Splitting Multiple Value Groups Using Multiple @Arguments Parameters
 
-Có thể khai báo nhiều tham số `@Arguments` khi mỗi tham số có giới hạn arity riêng. Cách này hữu ích khi command nhận các nhóm giá trị có ý nghĩa khác nhau.
+You can declare multiple `@Arguments` parameters when each parameter has its own arity limit. This is useful when a command accepts groups of values with different meanings.
 
-Ví dụ tính phần thực của tích hai số phức:
+Example computing the real part of the product of two complex numbers:
 
 ```java
 import org.springframework.shell.core.command.annotation.Arguments;
@@ -188,7 +188,7 @@ public class ComplexNumberCommands {
 
         if (realParts.length != 2 || imaginaryParts.length != 2) {
             throw new IllegalArgumentException(
-                "Cần truyền hai phần thực và hai phần ảo"
+                "Must pass two real parts and two imaginary parts"
             );
         }
 
@@ -198,25 +198,25 @@ public class ComplexNumberCommands {
 }
 ```
 
-Lệnh gọi:
+Invocation:
 
 ```text
 complex real-product 1 2 3 4
 ```
 
-Hai phần tử đầu được đưa vào `realParts`; hai phần tử tiếp theo được đưa vào `imaginaryParts`. Kết quả là:
+The first two elements go into `realParts`; the next two elements go into `imaginaryParts`. Output:
 
 ```text
 -10.0
 ```
 
-Khi dùng nhiều tham số `@Arguments`, hãy đặt arity rõ ràng để ranh giới giữa các nhóm không mơ hồ. Không nên để nhiều tham số cùng thu thập toàn bộ argument còn lại.
+When using multiple `@Arguments` parameters, set explicit arities so boundaries between groups are unambiguous. Avoid letting multiple parameters try to collect all remaining arguments.
 
-## 5. Kết hợp @Arguments với @Option
+## 5. Combining @Arguments with @Option
 
-Argument vị trí và option có tên có thể cùng xuất hiện trong một command. Spring Shell cho phép option và argument xuất hiện theo nhiều thứ tự; `@Arguments` thu thập các token vị trí còn lại.
+Positional arguments and named options can appear together in the same command. Spring Shell allows options and arguments in various orders; `@Arguments` collects the remaining positional tokens.
 
-Ví dụ, cho phép người dùng chọn kênh gửi thông báo và truyền nhiều người nhận:
+Example allowing users to choose a notification channel and pass multiple recipients:
 
 ```java
 import java.util.List;
@@ -234,14 +234,14 @@ public class NotificationCommands {
             @Option(
                 longName = "channel",
                 defaultValue = "email",
-                description = "Kênh gửi thông báo"
+                description = "Notification channel"
             ) String channel,
-            @Arguments(description = "Danh sách người nhận")
+            @Arguments(description = "Recipient list")
             List<String> recipients) {
 
         if (recipients.isEmpty()) {
             throw new IllegalArgumentException(
-                "Cần ít nhất một người nhận"
+                "At least one recipient is required"
             );
         }
 
@@ -251,28 +251,28 @@ public class NotificationCommands {
 }
 ```
 
-Hai cách gọi sau đều có thể dùng:
+Both of the following invocations work:
 
 ```text
 notify --channel=email alice@example.com bob@example.com
 notify alice@example.com bob@example.com --channel=email
 ```
 
-`@Option` đại diện cho giá trị có tên; `@Arguments` đại diện cho các giá trị vị trí. Nên dùng option cho cấu hình có ý nghĩa rõ ràng như kênh gửi, định dạng hoặc chế độ thực thi; dùng arguments cho danh sách phần tử chính mà command thao tác.
+`@Option` represents a named value; `@Arguments` represents positional values. Use options for settings with clear meanings such as delivery channel, format, or execution mode; use arguments for the primary list of elements the command operates on.
 
-## 6. Tách nhiều giá trị từ một option bằng dấu phân cách
+## 6. Splitting Multiple Values from a Single Option Using a Delimiter
 
-Không phải lúc nào người dùng cũng muốn gõ mỗi phần tử thành một token riêng. Đôi khi một option cần nhận một chuỗi có nhiều giá trị, ví dụ:
+Users do not always want to type every item as a separate token. Sometimes an option needs to receive a string containing multiple values, for example:
 
 ```text
 issue create --tags=backend,urgent,release
 ```
 
-Trong trường hợp này, `@Option` nhận một giá trị chuỗi. Ứng dụng tự tách chuỗi theo dấu phẩy và chuyển thành Collection.
+In this case, `@Option` receives a single string value. The application splits the string by commas and converts it into a Collection.
 
-Trong annotation API Spring Shell 4.0.4, `@Option` không có thuộc tính `arity`. Không sao chép trực tiếp ví dụ `@ShellOption(arity = ...)` từ mô hình legacy vào `@Option` của 4.x. Với nhiều argument vị trí, dùng `@Arguments`; với một option chứa danh sách trong cùng chuỗi, nhận `String` rồi tách theo delimiter do ứng dụng quy định.
+In the Spring Shell 4.0.4 annotation API, `@Option` has no `arity` attribute. Do not copy `@ShellOption(arity = ...)` examples directly from the legacy model into 4.x `@Option`. For multiple positional arguments, use `@Arguments`; for an option holding a list inside a single string, accept `String` and split by a delimiter defined by your application.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.ArrayList;
@@ -297,7 +297,7 @@ public class IssueCommands {
 
             if (tag.isEmpty()) {
                 throw new IllegalArgumentException(
-                    "Danh sách tags không được chứa phần tử rỗng"
+                    "Tags list must not contain empty elements"
                 );
             }
 
@@ -309,190 +309,189 @@ public class IssueCommands {
 }
 ```
 
-Lệnh gọi:
+Invocation:
 
 ```text
 issue create --tags="backend, urgent, release"
 ```
 
-Sau khi tách và loại bỏ khoảng trắng ở hai đầu, ứng dụng nhận:
+After splitting and trimming leading/trailing whitespace, the application receives:
 
 ```text
 ["backend", "urgent", "release"]
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `rawTags` là một chuỗi duy nhất mà parser chuyển vào tham số option.
-- `split(",", -1)` tách chuỗi theo dấu phẩy và giữ lại phần tử rỗng ở cuối để có thể kiểm tra dữ liệu sai.
-- `trim()` loại bỏ khoảng trắng thừa quanh từng phần tử.
-- Kiểm tra `isEmpty()` giúp phát hiện đầu vào như `backend,,release` hoặc `backend,`.
+- `rawTags` is a single string passed by the parser to the option parameter.
+- `split(",", -1)` splits the string by commas and preserves trailing empty elements so malformed input can be detected.
+- `trim()` removes extra whitespace around each element.
+- Checking `isEmpty()` catches inputs such as `backend,,release` or `backend,`.
 
-Dấu phẩy không tự động biến một option đơn thành nhiều tham số Java. Việc tách là quy tắc do ứng dụng định nghĩa. Nếu chọn dấu phẩy làm delimiter, hãy ghi rõ trong mô tả hoặc help của command để người dùng biết cách nhập.
+Commas do not automatically turn a single option into multiple Java parameters. Splitting is an application-defined rule. If you choose a comma as the delimiter, state this clearly in the command's description or help so users know how to enter it.
 
-## 7. Chọn delimiter phù hợp
+## 7. Choosing an Appropriate Delimiter
 
-Delimiter là ký tự hoặc chuỗi phân cách các phần tử trong một giá trị. Dấu phẩy thường dễ đọc, nhưng không phù hợp với mọi loại dữ liệu.
+A delimiter is a character or string that separates elements within a single value. Commas are usually easy to read, but they do not suit every kind of data.
 
-| Delimiter | Ví dụ đầu vào | Khi phù hợp |
+| Delimiter | Example input | When suitable |
 |---|---|---|
-| Dấu phẩy | `--tags=backend,urgent,release` | Tên nhãn ngắn, không chứa dấu phẩy |
-| Dấu chấm phẩy | `--paths=src;test;docs` | Dữ liệu thường có dấu phẩy bên trong |
-| Dấu hai chấm | `--coordinates=10:20:30` | Chuỗi có cấu trúc cố định, không chứa dấu hai chấm |
-| Token khoảng trắng | `command one two three` | Muốn mỗi phần tử là một argument riêng, dùng `@Arguments` |
+| Comma | `--tags=backend,urgent,release` | Short tag names containing no commas |
+| Semicolon | `--paths=src;test;docs` | Data commonly contains commas internally |
+| Colon | `--coordinates=10:20:30` | Fixed-structure strings containing no colons |
+| Whitespace tokens | `command one two three` | Want each element as a separate argument; use `@Arguments` |
 
-Không chọn delimiter chỉ vì nó dễ gõ. Hãy xét xem dữ liệu thực tế có thể chứa delimiter đó hay không. Nếu giá trị phần tử có thể chứa chính delimiter, cần định nghĩa quy tắc escape hoặc dùng định dạng có cấu trúc như JSON.
+Do not pick a delimiter merely because it is easy to type. Consider whether real data might contain that delimiter. If element values can contain the delimiter itself, define an escape rule or use a structured format such as JSON.
 
-Lưu ý rằng `String.split()` nhận biểu thức chính quy, không nhận delimiter dạng ký tự thuần. Với delimiter có ý nghĩa đặc biệt trong regex như dấu chấm hoặc dấu gạch đứng, hãy dùng `Pattern.quote(delimiter)`:
+Note that `String.split()` takes a regular expression, not a literal character delimiter. For delimiters with special meaning in regex such as a dot or vertical bar, use `Pattern.quote(delimiter)`:
 
 ```java
 String[] values = rawValue.split(Pattern.quote(delimiter), -1);
 ```
 
-Đoạn mã này cần import `java.util.regex.Pattern`. Với dấu phẩy hoặc dấu chấm phẩy, có thể truyền trực tiếp vào `split()` như các ví dụ trước.
+This snippet requires importing `java.util.regex.Pattern`. For commas or semicolons, you can pass them directly to `split()` as in the previous examples.
 
-### 7.1. Giới hạn của cách split đơn giản
+### 7.1. Limitations of Simple Splitting
 
-Ví dụ `--tags=backend,urgent,release` có thể tách bằng `split(",")` vì mỗi nhãn không chứa dấu phẩy. Nhưng nếu một giá trị hợp lệ là `"customer, priority"`, cách split đơn giản sẽ chia nó thành hai phần tử.
+For example, `--tags=backend,urgent,release` can be split with `split(",")` because no tag contains a comma. However, if a valid value is `"customer, priority"`, simple splitting breaks it into two elements.
 
-Dấu nháy của command parser chỉ giúp giữ khoảng trắng trong một option value; nó không tự động biến dấu phẩy thành delimiter có khả năng escape. Nếu cần hỗ trợ delimiter nằm bên trong dữ liệu, hãy thiết kế một định dạng rõ ràng, chẳng hạn:
+Command parser quotes only preserve whitespace inside a single option value; they do not automatically turn commas into an escapable delimiter. If you need to support delimiters inside data values, design a clear format, such as:
 
-- Dùng JSON array: `--tags='["backend","customer, priority"]'`.
-- Dùng dấu phân cách khác mà dữ liệu không sử dụng.
-- Định nghĩa cú pháp escape và viết parser cho định dạng đó.
+- Using a JSON array: `--tags='["backend","customer, priority"]'`.
+- Using a different delimiter that the data does not use.
+- Defining an escape syntax and writing a parser for that format.
 
-Với JSON, ứng dụng cần parse chuỗi bằng thư viện JSON và xử lý lỗi định dạng. Không nên dùng `split(",")` cho một định dạng lồng nhau hoặc có quy tắc escape phức tạp.
+With JSON, the application must parse the string with a JSON library and handle format errors. Do not use `split(",")` for nested formats or formats with complex escaping rules.
 
-## 8. Phân biệt nhiều token và một chuỗi chứa delimiter
+## 8. Distinguishing Multiple Tokens from a Delimiter-Separated String
 
-Hai lệnh dưới đây có thể biểu diễn cùng một danh sách, nhưng hợp đồng đầu vào khác nhau:
+The two commands below can represent the same list, but their input contracts differ:
 
 ```text
 project export alpha beta gamma
 project export --codes=alpha,beta,gamma
 ```
 
-| Tiêu chí | `@Arguments` | Option có delimiter |
+| Criterion | `@Arguments` | Option with delimiter |
 |---|---|---|
-| Đầu vào | Nhiều token vị trí | Một chuỗi option |
-| Cách khai báo | `@Arguments String[]` hoặc Collection | `@Option String` |
-| Tách phần tử | Spring Shell thu thập token | Ứng dụng tự tách chuỗi |
-| Giữ thứ tự | Có với array/List | Có nếu ứng dụng dùng List |
-| Kiểm tra phần tử rỗng | Kiểm tra Collection sau khi bind | Kiểm tra sau khi split |
-| Dữ liệu có delimiter bên trong | Không liên quan đến delimiter chuỗi | Cần quy tắc escape hoặc định dạng khác |
+| Input | Multiple positional tokens | Single option string |
+| Declaration | `@Arguments String[]` or Collection | `@Option String` |
+| Element splitting | Spring Shell collects tokens | Application splits string itself |
+| Preserves order | Yes with array/List | Yes if application uses List |
+| Empty element check | Check Collection after binding | Check after splitting |
+| Data containing delimiter | Unrelated to string delimiter | Needs escape rule or another format |
 
-Hãy chọn `@Arguments` khi mỗi phần tử tự nhiên là một token. Chọn delimiter khi muốn truyền cả danh sách qua một option duy nhất, đặc biệt khi option đó là một phần của cấu hình command.
+Choose `@Arguments` when each element is naturally a token. Choose a delimiter when you want to pass an entire list through a single option, especially when that option is part of command configuration.
 
-## 9. Dùng dấu nháy khi phần tử chứa khoảng trắng
+## 9. Using Quotes When Elements Contain Spaces
 
-Spring Shell tách input thành các từ dựa trên khoảng trắng. Nếu một phần tử có khoảng trắng, hãy đặt phần tử đó trong dấu nháy đơn hoặc nháy kép.
+Spring Shell splits input into words based on whitespace. If an element contains spaces, wrap that element in single or double quotes.
 
-Ví dụ dùng `@Arguments List<String>`:
+Example using `@Arguments List<String>`:
 
 ```text
 notify "Alice Nguyen" "Bob Tran"
 ```
 
-Danh sách nhận được gồm hai phần tử:
+The received list contains two elements:
 
 ```text
 ["Alice Nguyen", "Bob Tran"]
 ```
 
-Ví dụ dùng option chứa chuỗi delimiter:
+Example using an option containing a delimited string:
 
 ```text
 issue create --tags="backend, customer priority, release"
 ```
 
-Sau khi parser bỏ dấu nháy bao quanh, giá trị option là:
+After the parser strips the outer quotes, the option value is:
 
 ```text
 backend, customer priority, release
 ```
 
-Ứng dụng tách theo dấu phẩy thành ba phần tử, trong đó `customer priority` vẫn là một nhãn. Dấu nháy giữ nguyên khoảng trắng; delimiter mới quyết định ranh giới các phần tử.
+The application splits on commas into three elements, where `customer priority` stays a single tag. Quotes preserve whitespace; the delimiter determines element boundaries.
 
-## 10. Validation và xử lý danh sách
+## 10. Validation and List Processing
 
-Sau khi nhận mảng hoặc Collection, ứng dụng vẫn cần xác định các quy tắc dữ liệu:
+After receiving an array or Collection, the application still needs to enforce data rules:
 
-- Danh sách có được để trống không?
-- Có giới hạn số phần tử tối đa không?
-- Phần tử có được phép trùng lặp không?
-- Có cần loại bỏ khoảng trắng đầu/cuối không?
-- Có cần kiểm tra định dạng từng phần tử không?
-- Có cần xác thực phần tử có tồn tại trong hệ thống không?
+- Can the list be empty?
+- Is there a maximum element count limit?
+- Are duplicate elements allowed?
+- Should leading/trailing whitespace be trimmed?
+- Should each element's format be validated?
+- Should elements be verified to exist in the system?
 
-Ví dụ kiểm tra danh sách mã project:
+Example validating a list of project codes:
 
 ```java
 private void validateProjectCodes(List<String> codes) {
     if (codes.isEmpty()) {
         throw new IllegalArgumentException(
-            "Cần chọn ít nhất một project"
+            "At least one project must be selected"
         );
     }
 
     if (codes.size() > 20) {
         throw new IllegalArgumentException(
-            "Chỉ được chọn tối đa 20 project"
+            "At most 20 projects may be selected"
         );
     }
 
     for (String code : codes) {
         if (code.isBlank()) {
             throw new IllegalArgumentException(
-                "Mã project không được để trống"
+                "Project code must not be blank"
             );
         }
     }
 }
 ```
 
-Với danh sách lấy từ delimiter, kiểm tra phần tử rỗng ngay sau bước split. Với `@Arguments`, kiểm tra kích thước Collection trước khi gọi service nghiệp vụ.
+For lists parsed via delimiters, check for empty elements right after splitting. For `@Arguments`, check Collection size before calling the business service.
 
-Không nên chỉ kiểm tra số lượng phần tử ở command handler nếu quy tắc đó cũng cần được bảo vệ khi use case được gọi từ REST API hoặc tác vụ nền. Các quy tắc nghiệp vụ quan trọng nên nằm trong application service hoặc domain.
+Do not enforce element count rules only in the command handler if that rule must also hold when the use case is invoked from a REST API or background job. Important business rules belong in the application service or domain layer.
 
-## 11. Lỗi thường gặp
+## 11. Common Mistakes
 
-**Dùng @Argument thay vì @Arguments.** `@Argument` ánh xạ một vị trí argument; `@Arguments` thu thập nhiều argument vào mảng hoặc Collection.
+**Using @Argument instead of @Arguments.** `@Argument` maps a single argument position; `@Arguments` collects multiple arguments into an array or Collection.
 
-**Khai báo @Arguments với kiểu không phải mảng hoặc Collection.** Tham số phải có kiểu mảng hoặc Collection, ví dụ `String[]`, `List<String>` hoặc `Set<String>`.
+**Declaring @Arguments with a non-array, non-Collection type.** The parameter must be an array or Collection type, such as `String[]`, `List<String>`, or `Set<String>`.
 
-**Quên rằng @Arguments mặc định thu thập tất cả argument còn lại.** Nếu command còn có các nhóm argument khác, hãy đặt `arity` rõ ràng để chia ranh giới.
+**Forgetting that @Arguments defaults to collecting all remaining arguments.** If the command has other argument groups, set `arity` explicitly to define boundaries.
 
-**Nhầm arity là số phần tử tối thiểu và tối đa.** Trong API `@Arguments` 4.x, `arity` xác định số lượng tối đa được thu thập vào tham số đó. Nếu cần chính xác một số lượng, kiểm tra kích thước sau khi bind.
+**Mistaking arity for both a minimum and maximum count.** In the 4.x `@Arguments` API, `arity` specifies the maximum count collected into that parameter. If an exact count is required, check size after binding.
 
-**Kỳ vọng option đơn tự tách thành Collection.** `@Option` nhận giá trị theo hợp đồng option. Nếu người dùng truyền `--tags=a,b,c`, ứng dụng phải tự định nghĩa cách tách chuỗi thành danh sách.
+**Expecting a single option to automatically split into a Collection.** `@Option` accepts a value per the option contract. If the user passes `--tags=a,b,c`, the application must define how to split the string into a list.
 
-**Dùng split(",") mà không xử lý phần tử rỗng.** Đầu vào như `a,,b,` có thể tạo dữ liệu không hợp lệ. Dùng `split(",", -1)` để giữ phần tử rỗng và kiểm tra chúng.
+**Using split(",") without handling empty elements.** Inputs like `a,,b,` can produce invalid data. Use `split(",", -1)` to keep empty elements and validate them.
 
-**Không xử lý phần tử có delimiter bên trong.** Nếu dữ liệu có thể chứa dấu phẩy, delimiter đơn giản sẽ làm mất ranh giới mong muốn. Hãy dùng escape hoặc định dạng có cấu trúc.
+**Not handling elements that contain the delimiter.** If data may contain commas, a simple delimiter breaks intended boundaries. Use escaping or a structured format.
 
-**Dùng Set khi thứ tự có ý nghĩa.** Set phù hợp để loại bỏ phần tử trùng; nếu cần giữ thứ tự người dùng nhập, dùng array hoặc List.
+**Using Set when order matters.** `Set` is appropriate for deduplication; if user-entered order must be preserved, use an array or `List`.
 
-**Không kiểm tra danh sách rỗng hoặc quá dài.** Collection có thể hợp lệ về cú pháp nhưng không hợp lệ theo nghiệp vụ. Xác định giới hạn và thông báo lỗi rõ ràng.
+**Not checking for empty or overly long lists.** A Collection can be syntactically valid yet invalid according to business rules. Define bounds and display clear error messages.
 
-## 12. Checklist thiết kế command nhận nhiều giá trị
+## 12. Checklist for Designing Multi-Value Commands
 
-- [ ] Dùng `@Arguments` cho nhiều argument vị trí.
-- [ ] Chọn mảng, List hoặc Set theo yêu cầu về thứ tự và tính duy nhất.
-- [ ] Đặt `arity` khi cần giới hạn số token cho từng nhóm argument.
-- [ ] Nhớ rằng `arity` của `@Arguments` là giới hạn tối đa.
-- [ ] Dùng `@Option` cho cấu hình có tên.
-- [ ] Nếu option chứa danh sách trong một chuỗi, công bố delimiter rõ ràng.
-- [ ] Tách chuỗi và kiểm tra phần tử rỗng, khoảng trắng và dữ liệu trùng.
-- [ ] Dùng dấu nháy cho phần tử có khoảng trắng.
-- [ ] Định nghĩa escape hoặc định dạng có cấu trúc nếu phần tử có thể chứa delimiter.
-- [ ] Kiểm tra số lượng phần tử và quy tắc nghiệp vụ trước khi gọi service.
-- [ ] Dùng named option khi cần tránh nhầm lẫn với argument vị trí.
+- [ ] Use `@Arguments` for multiple positional arguments.
+- [ ] Choose array, List, or Set based on ordering and uniqueness requirements.
+- [ ] Set `arity` when limiting token counts per argument group.
+- [ ] Remember that `arity` on `@Arguments` is a maximum limit.
+- [ ] Use `@Option` for named configuration.
+- [ ] If an option holds a list in a single string, document the delimiter clearly.
+- [ ] Split strings and check for empty elements, whitespace, and duplicates.
+- [ ] Use quotes for elements containing spaces.
+- [ ] Define escaping or a structured format if elements may contain the delimiter.
+- [ ] Validate element counts and business rules before invoking services.
+- [ ] Use named options when needed to avoid confusion with positional arguments.
 
-## 13. Tài liệu tham khảo chính thức
+## 13. Official References
 
-- [Spring Shell 4.0.4 — Command Syntax](https://docs.spring.io/spring-shell/reference/commands/syntax.html): khai báo option, argument, `@Arguments`, arity, thứ tự token, quoting và escaping.
-- [Spring Shell 4.0.4 — Arguments API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/annotation/Arguments.html): kiểu tham số được hỗ trợ, giới hạn arity và description.
-- [Spring Shell 4.0.4 — Option API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/annotation/Option.html): tên option, required và default value.
+- [Spring Shell 4.0.4 — Command Syntax](https://docs.spring.io/spring-shell/reference/commands/syntax.html): declaring options, arguments, `@Arguments`, arity, token ordering, quoting, and escaping.
+- [Spring Shell 4.0.4 — Arguments API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/annotation/Arguments.html): supported parameter types, arity limit, and description.
+- [Spring Shell 4.0.4 — Option API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/annotation/Option.html): option names, required, and default value.
 
-Khi command cần nhiều giá trị, hãy xác định người dùng đang truyền nhiều token hay một chuỗi chứa danh sách. `@Arguments` xử lý trường hợp đầu bằng cách bind các token vào mảng hoặc Collection; delimiter xử lý trường hợp sau và cần được ứng dụng tách, kiểm tra theo một quy ước rõ ràng.
-
+When a command needs multiple values, determine whether the user is passing multiple tokens or a single string containing a list. `@Arguments` handles the former by binding tokens into an array or Collection; a delimiter handles the latter and must be split and validated by the application according to an explicit convention.

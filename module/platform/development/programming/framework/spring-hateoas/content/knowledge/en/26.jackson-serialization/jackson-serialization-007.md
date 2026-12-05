@@ -1,20 +1,20 @@
-# Custom Jackson serializer trong Spring HATEOAS
+# Custom Jackson serializers in Spring HATEOAS
 
-Spring HATEOAS dùng Jackson để chuyển representation model thành JSON theo media type như HAL. Phần lớn trường dữ liệu có thể được serialize bằng cơ chế mặc định của Jackson. Tuy nhiên, đôi khi một kiểu dữ liệu cần có định dạng JSON riêng: một value object tiền tệ cần công bố amount và currency, một kiểu trạng thái cần biểu diễn bằng mã ổn định, hoặc một trường thời gian cần định dạng theo hợp đồng API.
+Spring HATEOAS uses Jackson to convert representation models into JSON according to a media type such as HAL. Most data fields can be serialized using Jackson's default mechanism. However, sometimes a data type needs a custom JSON format: a monetary value object needs to expose `amount` and `currency`, a status type needs to be represented as a stable code, or a temporal field needs formatting dictated by the API contract.
 
-Jackson cho phép tạo custom serializer cho một kiểu Java hoặc một thuộc tính cụ thể. Khi dùng cùng Spring HATEOAS, cần đăng ký serializer vào đúng `ObjectMapper` được HTTP message converter sử dụng, đồng thời giữ nguyên các module xử lý `Link`, `RepresentationModel`, `CollectionModel` và `PagedModel`. Bài học này trình bày cách viết, đăng ký, giới hạn phạm vi và kiểm thử custom serializer mà không làm hỏng cấu trúc hypermedia.
+Jackson allows creating custom serializers for a specific Java type or property. When used alongside Spring HATEOAS, you need to register the serializer on the exact `ObjectMapper` used by the HTTP message converter while keeping the modules that handle `Link`, `RepresentationModel`, `CollectionModel`, and `PagedModel` intact. This lesson explains how to write, register, scope, and test custom serializers without breaking the hypermedia structure.
 
-## 1. Custom serializer là gì?
+## 1. What is a custom serializer?
 
-Serializer là thành phần chuyển một giá trị Java thành nội dung JSON. Jackson có serializer mặc định cho các kiểu phổ biến như `String`, số, boolean, collection, record và Java bean. Khi định dạng mặc định không phù hợp với hợp đồng API, có thể cung cấp một serializer riêng.
+A serializer is a component that converts a Java value into JSON content. Jackson has default serializers for common types like `String`, numbers, booleans, collections, records, and Java beans. When the default format does not fit the API contract, a custom serializer can be supplied.
 
-Ví dụ, ứng dụng có value object:
+For example, an application has a value object:
 
 ```java
 public record Money(BigDecimal amount, Currency currency) {}
 ```
 
-Với serializer mặc định, JSON có thể phụ thuộc vào cách Jackson nhìn thấy record và các kiểu con. API có thể muốn một cấu trúc ổn định, dễ hiểu:
+With the default serializer, the JSON can depend on how Jackson sees the record and its nested types. The API may want a stable, easy-to-understand structure:
 
 ```json
 {
@@ -23,46 +23,46 @@ Với serializer mặc định, JSON có thể phụ thuộc vào cách Jackson 
 }
 ```
 
-Custom serializer định nghĩa chính xác cách ghi cấu trúc đó. Nó chịu trách nhiệm cho giá trị `Money`; các phần khác của representation vẫn do Jackson và Spring HATEOAS xử lý.
+A custom serializer defines exactly how that structure is written. It is responsible for the `Money` value; other parts of the representation remain handled by Jackson and Spring HATEOAS.
 
-## 2. Khi nào nên viết custom serializer?
+## 2. When should you write a custom serializer?
 
-Chỉ nên viết serializer riêng khi các cấu hình Jackson đơn giản không đáp ứng được hợp đồng.
+Only write a custom serializer when simple Jackson configurations cannot satisfy the contract.
 
-| Nhu cầu | Cách nên xem xét trước |
+| Requirement | Approach to consider first |
 | --- | --- |
-| Đổi tên thuộc tính JSON | `@JsonProperty` hoặc naming strategy. |
-| Bỏ qua một thuộc tính | `@JsonIgnore` hoặc `@JsonInclude`. |
-| Định dạng ngày/giờ | `@JsonFormat` và Java Time module. |
-| Serialize một value object thành một cấu trúc JSON riêng | Custom `JsonSerializer`. |
-| Chọn serializer cho một thuộc tính cụ thể | `@JsonSerialize(using = ...)`. |
-| Áp dụng serializer cho một kiểu trên toàn ứng dụng | Jackson `Module` hoặc Spring Boot `@JsonComponent`. |
-| Thay đổi cách serialize link HAL hoặc relation | Cấu hình Spring HATEOAS tương ứng, không ghi lại serializer của `Link` một cách tùy tiện. |
+| Rename a JSON property | `@JsonProperty` or a naming strategy. |
+| Omit a property | `@JsonIgnore` or `@JsonInclude`. |
+| Format dates/times | `@JsonFormat` and the Java Time module. |
+| Serialize a value object into a custom JSON structure | Custom `JsonSerializer`. |
+| Choose a serializer for a specific property | `@JsonSerialize(using = ...)`. |
+| Apply a serializer for a type application-wide | Jackson `Module` or Spring Boot `@JsonComponent`. |
+| Change how HAL links or relations are serialized | Corresponding Spring HATEOAS configuration, do not arbitrarily rewrite `Link` serializers. |
 
-Custom serializer hữu ích khi có quy tắc chuyển đổi có cấu trúc, chẳng hạn `Money` luôn được xuất thành amount và currency. Nếu chỉ cần đổi tên hoặc định dạng đơn giản, annotation thường dễ đọc và ít mã hơn.
+A custom serializer is useful when there is a structured conversion rule, such as `Money` always being emitted as `amount` and `currency`. If you only need renaming or simple formatting, annotations are usually easier to read and require less code.
 
-## 3. Vị trí custom serializer trong luồng serialize hypermedia
+## 3. Where a custom serializer fits in the hypermedia serialization flow
 
-Khi controller trả `EntityModel<OrderView>`, Spring HATEOAS chịu trách nhiệm serialize phần model và link theo media type được chọn. Jackson serialize các giá trị bên trong payload, bao gồm những kiểu có custom serializer đã đăng ký.
+When a controller returns `EntityModel<OrderView>`, Spring HATEOAS is responsible for serializing the model and links according to the selected media type. Jackson serializes the values inside the payload, including types with registered custom serializers.
 
 ```mermaid
 flowchart TD
-    A[Controller trả EntityModel] --> B[HTTP message converter]
+    A[Controller returns EntityModel] --> B[HTTP message converter]
     B --> C[Spring HATEOAS Jackson support]
     C --> D[Serialize payload properties]
-    D --> E[Custom serializer cho Money]
-    C --> F[Serialize _links và relation]
+    D --> E[Custom serializer for Money]
+    C --> F[Serialize _links and relations]
     E --> G[HAL JSON]
     F --> G
 ```
 
-Custom serializer cho `Money` định dạng trường `total`. Serializer HAL của Spring HATEOAS vẫn tạo `_links`, `_embedded` và các phần tử hypermedia khác. Đây là ranh giới quan trọng: tùy chỉnh giá trị trong payload không đòi hỏi thay thế serializer của toàn bộ `EntityModel` hoặc `Link`.
+The custom serializer for `Money` formats the `total` field. Spring HATEOAS's HAL serializer still creates `_links`, `_embedded`, and other hypermedia elements. This is an important boundary: customizing a value inside the payload does not require replacing the serializer for the entire `EntityModel` or `Link`.
 
-## 4. Viết serializer bằng JsonSerializer hoặc StdSerializer
+## 4. Writing a serializer with JsonSerializer or StdSerializer
 
-Jackson cung cấp `JsonSerializer<T>` làm lớp cơ sở. `StdSerializer<T>` là lớp tiện dụng hơn khi muốn khai báo kiểu dữ liệu mà serializer xử lý.
+Jackson provides `JsonSerializer<T>` as the base class. `StdSerializer<T>` is a more convenient class when you want to declare the data type the serializer handles.
 
-Ví dụ serializer cho `Money`:
+Example serializer for `Money`:
 
 ```java
 import com.fasterxml.jackson.core.JsonGenerator;
@@ -94,13 +94,13 @@ public class MoneySerializer extends StdSerializer<Money> {
 }
 ```
 
-`serialize(...)` nhận giá trị Java, `JsonGenerator` để ghi JSON và `SerializerProvider` để truy cập các dịch vụ serialize khác. Ở đây serializer tạo một object JSON có hai field. `BigDecimal` được ghi dưới dạng JSON number; mã tiền tệ được ghi dưới dạng chuỗi ISO như `VND`.
+`serialize(...)` receives the Java value, a `JsonGenerator` to write JSON, and a `SerializerProvider` to access other serialization services. Here the serializer writes a JSON object with two fields. `BigDecimal` is written as a JSON number; the currency code is written as an ISO string such as `VND`.
 
-Ví dụ giả định `amount` và `currency` không null theo invariant của `Money`. Nếu kiểu dữ liệu cho phép null, cần xác định rõ cách biểu diễn và xử lý null thay vì để lỗi phát sinh khi gọi `getCurrencyCode()`.
+The example assumes `amount` and `currency` are non-null per the invariant of `Money`. If the data type permits nulls, define clearly how nulls are represented and handled rather than letting an error occur when calling `getCurrencyCode()`.
 
-## 5. Đăng ký serializer bằng Spring Boot JsonComponent
+## 5. Registering a serializer with Spring Boot JsonComponent
 
-Nếu ứng dụng dùng Spring Boot, có thể đánh dấu serializer bằng `@JsonComponent`. Spring Boot sẽ phát hiện và đăng ký serializer với cấu hình Jackson mà nó quản lý.
+If the application uses Spring Boot, the serializer can be annotated with `@JsonComponent`. Spring Boot discovers and registers the serializer with the Jackson configuration it manages.
 
 ```java
 import com.fasterxml.jackson.core.JsonGenerator;
@@ -131,13 +131,13 @@ public class MoneyJsonSerializer extends StdSerializer<Money> {
 }
 ```
 
-`@JsonComponent` phù hợp khi serializer thuộc ứng dụng Spring Boot và cần được đăng ký theo cơ chế Jackson của Boot. Có thể đặt serializer và deserializer cùng một component nếu ứng dụng cần cả hai chiều.
+`@JsonComponent` fits when the serializer belongs to a Spring Boot application and should be registered via Boot's Jackson mechanism. Both a serializer and a deserializer can be placed in the same component if the application needs both directions.
 
-Không đăng ký cùng một serializer đồng thời bằng nhiều cơ chế nếu không có lý do cụ thể. Hãy chọn một cách đăng ký để tránh cấu hình khó theo dõi.
+Do not register the same serializer via multiple mechanisms simultaneously without a specific reason. Pick one registration mechanism to avoid hard-to-trace configuration.
 
-## 6. Đăng ký serializer bằng Jackson Module
+## 6. Registering a serializer via a Jackson Module
 
-Một lựa chọn khác là tạo `SimpleModule` và thêm serializer vào module. Cách này hữu ích khi muốn gom nhiều serializer liên quan hoặc không muốn gắn annotation Spring Boot lên class serializer.
+Another option is creating a `SimpleModule` and adding the serializer to the module. This is helpful when grouping multiple related serializers or when avoiding Spring Boot annotations on the serializer class.
 
 ```java
 import com.fasterxml.jackson.databind.Module;
@@ -157,13 +157,13 @@ class JacksonConfiguration {
 }
 ```
 
-Trong cấu hình Spring Boot thông thường, các bean Jackson `Module` được dùng để tùy chỉnh mapper do Boot xây dựng. Nếu ứng dụng tự cấu hình HTTP message converter hoặc `ObjectMapper` riêng cho HAL, cần bảo đảm module được đăng ký trên mapper thực sự serialize response hypermedia.
+In a standard Spring Boot setup, Jackson `Module` beans are applied to customize the mapper built by Boot. If the application configures a custom HTTP message converter or a dedicated `ObjectMapper` for HAL, ensure the module is registered on the mapper that actually serializes hypermedia responses.
 
-Không nên tạo một `ObjectMapper` độc lập trong service rồi kỳ vọng serializer của nó tự động ảnh hưởng tới response từ controller. HTTP response được ghi bởi message converter, vì vậy phải cấu hình đúng mapper/converter của luồng HTTP.
+Do not create a standalone `ObjectMapper` inside a service and expect its serializers to automatically affect responses from controllers. HTTP responses are written by the message converter, so the mapper/converter in the HTTP pipeline must be configured properly.
 
-## 7. Áp dụng serializer cho một thuộc tính bằng JsonSerialize
+## 7. Applying a serializer to a single property with JsonSerialize
 
-Nếu chỉ một thuộc tính cần định dạng riêng, có thể dùng `@JsonSerialize` trên field hoặc accessor:
+If only one property needs special formatting, `@JsonSerialize` can be used on the field or accessor:
 
 ```java
 public class OrderView {
@@ -174,22 +174,22 @@ public class OrderView {
     @JsonSerialize(using = MoneySerializer.class)
     private Money total;
 
-    // Constructor và getter.
+    // Constructors and getters.
 }
 ```
 
-Cách này giới hạn serializer ở thuộc tính `total` của model này. Những thuộc tính `Money` ở các class khác vẫn dùng serializer mặc định hoặc serializer được đăng ký theo cấu hình toàn cục.
+This scopes the serializer to the `total` property of this model. `Money` properties on other classes continue using the default serializer or a globally registered serializer.
 
-Chọn giữa annotation và module theo phạm vi mong muốn:
+Choose between the annotation and a module based on the desired scope:
 
-- Dùng `@JsonSerialize` khi quy tắc chỉ thuộc về một thuộc tính.
-- Dùng module hoặc `@JsonComponent` khi mọi giá trị thuộc kiểu đó cần có cùng định dạng.
+- Use `@JsonSerialize` when the rule belongs solely to one property.
+- Use a module or `@JsonComponent` when all values of that type need the same format.
 
-Không nên vừa gắn annotation vừa đăng ký serializer toàn cục cho cùng một mục đích nếu chưa xác định rõ ưu tiên và phạm vi. Một cấu hình nhất quán sẽ dễ kiểm thử hơn.
+Avoid both annotating and globally registering a serializer for the same purpose unless precedence and scope are clearly established. A consistent configuration is easier to test.
 
-## 8. Dùng custom serializer bên trong EntityModel
+## 8. Using a custom serializer inside EntityModel
 
-Giả sử output DTO chứa `Money`:
+Suppose the output DTO contains `Money`:
 
 ```java
 public record OrderView(
@@ -199,7 +199,7 @@ public record OrderView(
 ) {}
 ```
 
-Assembler bọc DTO trong `EntityModel` và thêm self link:
+The assembler wraps the DTO in `EntityModel` and adds a self link:
 
 ```java
 @Component
@@ -221,7 +221,7 @@ class OrderModelAssembler {
 }
 ```
 
-Khi serializer `Money` được đăng ký trên mapper xử lý response, HAL JSON có thể có cấu trúc:
+When the `Money` serializer is registered on the mapper handling the response, the HAL JSON can look like:
 
 ```json
 {
@@ -239,38 +239,38 @@ Khi serializer `Money` được đăng ký trên mapper xử lý response, HAL J
 }
 ```
 
-Trường `total` được custom serializer xử lý. `_links.self` vẫn do Spring HATEOAS serialize. Điều này cho phép tùy chỉnh định dạng một value object mà không làm mất hypermedia metadata.
+The `total` field is handled by the custom serializer. `_links.self` is still serialized by Spring HATEOAS. This lets you customize the formatting of a value object without losing hypermedia metadata.
 
-## 9. Không ghi lại serializer của RepresentationModel hoặc Link một cách tùy tiện
+## 9. Do not arbitrarily rewrite RepresentationModel or Link serializers
 
-Spring HATEOAS đăng ký các thành phần Jackson riêng để chuyển `Link`, relation, `EntityModel`, `CollectionModel`, `PagedModel` và affordance sang cấu trúc media type. Nếu thay thế serializer cho các kiểu này bằng serializer tự viết mà không tái tạo toàn bộ quy tắc HATEOAS, response có thể mất `_links`, `_embedded`, page metadata hoặc cấu trúc HAL-FORMS.
+Spring HATEOAS registers dedicated Jackson components to convert `Link`, relations, `EntityModel`, `CollectionModel`, `PagedModel`, and affordances into the media type's structure. If you replace the serializers for these types with custom-written ones without reproducing every HATEOAS rule, responses can lose `_links`, `_embedded`, page metadata, or HAL-FORMS structure.
 
-Ví dụ, không nên viết custom serializer cho `EntityModel<?>` chỉ để thay đổi cách trường `Money` hiển thị. Hãy serialize `Money` riêng như các phần trước. Cũng không nên tự ghi `_links` trong serializer của `OrderView`; link thuộc trách nhiệm của model hypermedia và Spring HATEOAS.
+For example, do not write a custom serializer for `EntityModel<?>` just to change how a `Money` field is displayed. Serialize `Money` independently as shown in previous sections. Likewise, do not manually write `_links` inside a serializer for `OrderView`; links are the responsibility of hypermedia models and Spring HATEOAS.
 
-Nếu mục tiêu là thay đổi cách relation được đặt tên, cách link được render hoặc một quy tắc HAL cụ thể, hãy tìm cấu hình chuyên biệt của Spring HATEOAS như relation provider, `HalConfiguration` hoặc affordance model. Custom Jackson serializer chỉ nên là lựa chọn khi cần kiểm soát JSON của một kiểu dữ liệu thực sự.
+If the goal is to change how relations are named, how links are rendered, or a specific HAL rule, look for Spring HATEOAS's dedicated configuration such as relation providers, `HalConfiguration`, or affordance models. Custom Jackson serializers should only be used when you need to control the JSON of an actual data type.
 
-## 10. Serializer toàn cục có thể ảnh hưởng nhiều media type
+## 10. Global serializers can affect multiple media types
 
-Một serializer đăng ký cho `Money` ở cấp `ObjectMapper` có thể ảnh hưởng tới mọi response dùng mapper đó, không chỉ HAL. Nếu cùng DTO được trả ở `application/json` và `application/hal+json`, trường `Money` có thể có cùng cấu trúc trong cả hai response.
+A serializer registered for `Money` at the `ObjectMapper` level can affect every response using that mapper, not just HAL. If the same DTO is returned for both `application/json` and `application/hal+json`, the `Money` field may have the same structure in both responses.
 
-Điều này thường tốt nếu định dạng `Money` là một phần ổn định của hợp đồng dữ liệu. Nhưng nếu chỉ muốn thay đổi cách hiển thị trong một media type, cần giới hạn serializer ở mapper/converter tương ứng hoặc dùng DTO representation riêng cho media type đó.
+This is usually desirable if the `Money` format is a stable part of the data contract. However, if you only want to change presentation in one media type, scope the serializer to the corresponding mapper/converter or use a separate DTO representation for that media type.
 
-Khi ứng dụng có nhiều converter hoặc nhiều `ObjectMapper`, đừng giả định tất cả đều dùng chung module. Hãy kiểm thử từng đường content negotiation thực tế và xác nhận serializer có mặt ở mapper đang xử lý response.
+When an application has multiple converters or multiple `ObjectMapper` instances, do not assume they all share the same modules. Test each actual content negotiation path and confirm the serializer is present on the mapper handling the response.
 
-## 11. Kết hợp với các tính năng Jackson khác
+## 11. Combining with other Jackson features
 
-Custom serializer có thể phối hợp với các cấu hình Jackson khác, nhưng cần hiểu mỗi thành phần giải quyết việc gì:
+Custom serializers can work alongside other Jackson configurations, provided you understand what each feature solves:
 
-- `@JsonProperty` đổi tên property.
-- `@JsonInclude` kiểm soát điều kiện đưa property vào JSON.
-- `@JsonFormat` định dạng một số kiểu ngày giờ hoặc giá trị được hỗ trợ.
-- `@JsonSerialize` chọn serializer cho kiểu hoặc thuộc tính.
-- Jackson `Module` đăng ký serializer, deserializer, mixin hoặc các thành phần mở rộng.
-- `@JsonComponent` là cơ chế Spring Boot để phát hiện serializer/deserializer.
+- `@JsonProperty` renames properties.
+- `@JsonInclude` controls conditions for including properties in JSON.
+- `@JsonFormat` formats certain date/time types or supported values.
+- `@JsonSerialize` selects a serializer for a type or property.
+- Jackson `Module` registers serializers, deserializers, mixins, or extensions.
+- `@JsonComponent` is Spring Boot's mechanism for discovering serializers/deserializers.
 
-Nếu serializer tự ghi toàn bộ object, một số annotation trên các property bên trong object có thể không được áp dụng theo cách bạn mong đợi, vì serializer đang tự quyết định nội dung JSON. Khi muốn tái sử dụng serializer mặc định cho một giá trị con, có thể dùng `SerializerProvider.defaultSerializeValue(...)` thay vì tự xử lý mọi kiểu dữ liệu.
+If a serializer writes an entire object manually, some annotations on inner properties of that object may not apply as expected because the serializer decides the JSON output itself. When you want to reuse the default serializer for a nested value, you can use `SerializerProvider.defaultSerializeValue(...)` instead of handling every data type manually.
 
-Ví dụ:
+Example:
 
 ```java
 generator.writeStartObject();
@@ -280,29 +280,29 @@ generator.writeStringField("currency", value.currency().getCurrencyCode());
 generator.writeEndObject();
 ```
 
-## 12. Tránh đệ quy và lỗi trong custom serializer
+## 12. Avoiding recursion and bugs in custom serializers
 
-Một lỗi phổ biến là gọi lại chính serializer đang thực thi cho cùng giá trị. Ví dụ, bên trong `MoneySerializer`, gọi `provider.defaultSerializeValue(value, generator)` sẽ tìm lại serializer cho `Money` và có thể gây đệ quy vô hạn.
+A common bug is invoking the currently executing serializer again for the same value. For example, inside `MoneySerializer`, calling `provider.defaultSerializeValue(value, generator)` looks up the serializer for `Money` again and can cause infinite recursion.
 
-Hãy chỉ serialize các thành phần con như `amount` hoặc `currency`, hoặc ủy quyền cho serializer của một kiểu khác. Không gọi `ObjectMapper.writeValueAsString(value)` trên cùng object từ bên trong serializer của chính object đó.
+Only serialize child components such as `amount` or `currency`, or delegate to the serializer of a different type. Never call `ObjectMapper.writeValueAsString(value)` on the same object from inside that object's own serializer.
 
-Một số nguyên tắc an toàn:
+Some safety rules:
 
-- Luôn ghi cặp `writeStartObject()`/`writeEndObject()` hoặc cấu trúc JSON tương ứng hợp lệ.
-- Không ghi field name trùng ngoài ý muốn.
-- Xử lý null theo hợp đồng; Jackson thường dùng null serializer riêng thay vì gọi `serialize(...)` cho giá trị null.
-- Ném `IOException` hoặc lỗi serialize phù hợp khi dữ liệu không thể biểu diễn.
-- Không thực hiện truy vấn database hoặc gọi dịch vụ mạng trong serializer.
-- Không lưu trạng thái mutable theo từng request trong serializer singleton.
-- Giữ kết quả serialize ổn định để cache và client dễ dự đoán.
+- Always write balanced `writeStartObject()`/`writeEndObject()` pairs or valid matching JSON structures.
+- Avoid writing duplicate field names unintentionally.
+- Handle nulls according to the contract; Jackson normally uses a separate null serializer rather than calling `serialize(...)` for null values.
+- Throw `IOException` or an appropriate serialization exception when data cannot be represented.
+- Do not perform database queries or network calls inside a serializer.
+- Do not store per-request mutable state in a singleton serializer.
+- Keep serialization output deterministic so caches and clients behave predictably.
 
-Serializer chỉ nên chuyển đổi dữ liệu đã có thành JSON. Logic nghiệp vụ, phân quyền và tải dữ liệu nên được xử lý ở service hoặc assembler trước đó.
+A serializer should only convert existing data to JSON. Business logic, authorization, and data loading should be handled beforehand in the service or assembler.
 
-## 13. Custom serializer khác custom deserializer
+## 13. Custom serializer vs. custom deserializer
 
-Serializer xử lý chiều Java object sang JSON. Deserializer xử lý chiều JSON sang Java object. Hai chiều không tự động đối xứng.
+A serializer handles the Java-object-to-JSON direction. A deserializer handles the JSON-to-Java-object direction. The two directions are not automatically symmetric.
 
-Ví dụ, API có thể serialize `Money` thành:
+For example, the API may serialize `Money` as:
 
 ```json
 {
@@ -311,13 +311,13 @@ Ví dụ, API có thể serialize `Money` thành:
 }
 ```
 
-Nhưng request đầu vào có thể dùng một DTO khác, chẳng hạn `MoneyInput`, hoặc chấp nhận một chuỗi như `125000 VND`. Không nên giả định custom serializer tự làm cho Jackson đọc được định dạng tương ứng.
+However, an input request might use a different DTO, such as `MoneyInput`, or accept a string like `125000 VND`. Do not assume a custom serializer automatically enables Jackson to read the corresponding format.
 
-Nếu cần nhận JSON theo cấu trúc riêng, hãy viết `JsonDeserializer<Money>` hoặc dùng DTO input và chuyển đổi trong service. Với REST API, tách input DTO khỏi output representation thường giúp kiểm soát trường được phép ghi và tránh vô tình cho client cập nhật dữ liệu chỉ đọc.
+If you need to receive JSON in a custom structure, write a `JsonDeserializer<Money>` or use an input DTO and convert it in the service. In REST APIs, separating input DTOs from output representations typically helps control writable fields and prevents clients from accidentally updating read-only data.
 
-## 14. Kiểm thử custom serializer độc lập
+## 14. Testing a custom serializer in isolation
 
-Trước tiên, kiểm tra serializer bằng `ObjectMapper` trong unit test để xác nhận cấu trúc JSON của kiểu dữ liệu:
+First, test the serializer with an `ObjectMapper` in a unit test to verify the data type's JSON structure:
 
 ```java
 @Test
@@ -338,11 +338,11 @@ void serializesMoneyAsAmountAndCurrency() throws Exception {
 }
 ```
 
-Unit test này chỉ xác nhận logic serializer. Nó chưa chứng minh module đã được đăng ký trong Spring Boot hoặc mapper dùng bởi HAL converter.
+This unit test only verifies the serializer logic. It does not prove that the module is registered in Spring Boot or on the mapper used by the HAL converter.
 
-## 15. Kiểm thử custom serializer qua HAL response
+## 15. Testing a custom serializer through a HAL response
 
-Hãy thêm integration test để xác nhận cả payload lẫn hypermedia links vẫn được serialize đúng:
+Add integration tests to confirm that both the payload and hypermedia links are still serialized properly:
 
 ```java
 mockMvc.perform(get("/orders/{id}", orderId)
@@ -355,52 +355,52 @@ mockMvc.perform(get("/orders/{id}", orderId)
             .value(endsWith("/orders/" + orderId)));
 ```
 
-Nếu API hỗ trợ cả JSON thông thường, kiểm tra thêm `Accept: application/json` để xác định serializer toàn cục có ảnh hưởng tới response đó hay không. Nếu có HAL collection hoặc `PagedModel`, hãy kiểm tra `_embedded`, `_links` và `page` vẫn tồn tại sau khi thêm module.
+If the API also supports plain JSON, additionally test `Accept: application/json` to determine whether the global serializer affects that response. If you have HAL collections or `PagedModel`, verify that `_embedded`, `_links`, and `page` still exist after adding the module.
 
-Khi test thất bại:
+When a test fails:
 
-1. Xác nhận serializer hoạt động trong unit test.
-2. Xác nhận module hoặc `@JsonComponent` được Spring phát hiện.
-3. Xác nhận HTTP message converter dùng mapper có module đó.
-4. Xác nhận request chọn đúng media type.
-5. Kiểm tra cấu trúc HAL và link không bị serializer khác ghi đè.
+1. Verify the serializer works in a unit test.
+2. Verify the module or `@JsonComponent` is discovered by Spring.
+3. Verify the HTTP message converter uses the mapper containing that module.
+4. Verify the request selects the right media type.
+5. Check that HAL structure and links are not overridden by another serializer.
 
-## 16. Các lỗi thường gặp
+## 16. Common mistakes
 
-**Viết serializer khi annotation đã đủ.** Dùng `@JsonFormat`, `@JsonProperty` hoặc `@JsonInclude` cho thay đổi đơn giản.
+**Writing a serializer when an annotation is sufficient.** Use `@JsonFormat`, `@JsonProperty`, or `@JsonInclude` for simple changes.
 
-**Đăng ký module vào ObjectMapper không được dùng bởi HTTP converter.** Unit test có thể thành công nhưng response thật không đổi. Kiểm tra mapper của luồng HTTP.
+**Registering a module on an ObjectMapper not used by the HTTP converter.** Unit tests may pass while real responses remain unchanged. Check the mapper in the HTTP pipeline.
 
-**Thay serializer của EntityModel hoặc Link.** Điều này có thể phá cấu trúc HAL. Tùy chỉnh kiểu dữ liệu bên trong payload thay vì ghi lại serializer hypermedia.
+**Replacing the serializer of EntityModel or Link.** This can break HAL structure. Customize data types inside the payload instead of rewriting hypermedia serializers.
 
-**Gọi defaultSerializeValue với chính object đang serialize.** Điều đó có thể gọi lại cùng serializer và gây đệ quy. Chỉ ủy quyền cho các giá trị con.
+**Calling defaultSerializeValue on the object currently being serialized.** That can invoke the same serializer again and cause recursion. Only delegate for child values.
 
-**Cho rằng serializer cũng xử lý request body.** Muốn đọc JSON theo định dạng riêng, cần deserializer hoặc input DTO phù hợp.
+**Assuming a serializer also handles request bodies.** Reading JSON in a custom format requires a deserializer or an appropriate input DTO.
 
-**Không kiểm tra ảnh hưởng trên media type khác.** Serializer đăng ký toàn cục có thể tác động tới cả JSON và HAL. Kiểm thử từng representation được hỗ trợ.
+**Not checking impact on other media types.** A globally registered serializer can affect both JSON and HAL. Test every supported representation.
 
-**Đưa logic nghiệp vụ vào serializer.** Serializer chỉ nên định dạng dữ liệu; việc tải dữ liệu và quyết định quyền thuộc tầng khác.
+**Putting business logic in a serializer.** Serializers should only format data; loading data and deciding permissions belong to other layers.
 
-**Không kiểm thử cấu trúc hypermedia sau thay đổi.** Hãy xác nhận `_links`, `_embedded` và page metadata vẫn được serialize đúng.
+**Not testing hypermedia structure after changes.** Verify that `_links`, `_embedded`, and page metadata still serialize accurately.
 
-## 17. Bài tập thực hành và tiêu chí hoàn thành
+## 17. Practice exercise and completion criteria
 
-Hãy tùy chỉnh cách serialize giá trị tiền tệ trong API đơn hàng:
+Customize how monetary values are serialized in an order API:
 
-1. Tạo value object `Money` gồm `amount` và `currency`.
-2. Viết `MoneySerializer extends StdSerializer<Money>` để ghi JSON object.
-3. Đăng ký serializer bằng `@JsonComponent` hoặc một Jackson `Module` bean.
-4. Dùng `Money` trong `OrderView` và bọc DTO bằng `EntityModel`.
-5. Trả response HAL JSON với self link của đơn hàng.
-6. Xác nhận `total` có cấu trúc `amount` và `currency` như hợp đồng.
-7. Xác nhận `_links.self` vẫn được Spring HATEOAS serialize.
-8. Kiểm thử `application/json` nếu API hỗ trợ media type đó.
-9. Viết deserializer hoặc input DTO riêng nếu API cần nhận payload tiền tệ theo cấu trúc tương ứng.
-10. Kiểm tra null, giá trị không hợp lệ và trường hợp response collection hoặc page.
+1. Create a `Money` value object with `amount` and `currency`.
+2. Write `MoneySerializer extends StdSerializer<Money>` to write a JSON object.
+3. Register the serializer via `@JsonComponent` or a Jackson `Module` bean.
+4. Use `Money` in `OrderView` and wrap the DTO with `EntityModel`.
+5. Return a HAL JSON response with the order's self link.
+6. Verify `total` has the `amount` and `currency` structure per the contract.
+7. Verify `_links.self` is still serialized by Spring HATEOAS.
+8. Test `application/json` if the API supports that media type.
+9. Write a deserializer or separate input DTO if the API needs to accept monetary payloads in the corresponding structure.
+10. Test nulls, invalid values, and collection or page responses.
 
-Bạn đã nắm được custom Jackson serializer khi có thể chọn đúng phạm vi tùy chỉnh, viết `JsonSerializer` hoặc `StdSerializer`, đăng ký nó vào mapper mà HTTP converter thực sự dùng, giữ nguyên serializer hypermedia của Spring HATEOAS và kiểm thử cả JSON payload lẫn cấu trúc HAL. Cách làm này giúp định dạng dữ liệu theo hợp đồng API mà không làm mất khả năng điều hướng của representation.
+You have mastered custom Jackson serializers when you can choose the right customization scope, write a `JsonSerializer` or `StdSerializer`, register it on the mapper actually used by the HTTP converter, keep Spring HATEOAS's hypermedia serializers intact, and test both the JSON payload and HAL structure. This approach formats data according to the API contract without sacrificing representation navigability.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
 - [Jackson Databind – JsonSerializer API](https://javadoc.io/doc/com.fasterxml.jackson.core/jackson-databind/latest/com/fasterxml/jackson/databind/JsonSerializer.html)
 - [Jackson Databind – SimpleModule API](https://javadoc.io/doc/com.fasterxml.jackson.core/jackson-databind/latest/com/fasterxml/jackson/databind/module/SimpleModule.html)

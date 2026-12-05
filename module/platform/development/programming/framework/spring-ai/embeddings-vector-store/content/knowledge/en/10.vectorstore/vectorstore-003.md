@@ -1,19 +1,19 @@
-# Thêm Document bằng add và tích hợp vai trò DocumentWriter
+# Adding Documents with add and Integrating the DocumentWriter Role
 
-Trong Spring AI, `VectorStore` là abstraction lưu các `Document` cùng vector embedding để phục vụ tìm kiếm tương đồng. Khi ingestion đã đọc và chuẩn bị xong dữ liệu, ứng dụng thường gọi `VectorStore.add(List<Document>)` để thêm document vào kho vector. Trong pipeline ETL, thao tác ghi này có thể được đặt sau `DocumentReader` và `DocumentTransformer` thông qua vai trò `DocumentWriter`.
+In Spring AI, `VectorStore` is the abstraction that stores `Document` instances together with embedding vectors for similarity search. Once ingestion has read and prepared the data, the application typically calls `VectorStore.add(List<Document>)` to insert documents into the vector store. In an ETL pipeline, this write step can be placed after `DocumentReader` and `DocumentTransformer` via the `DocumentWriter` role.
 
-Hiểu rõ hai cách nhìn này giúp tổ chức ingestion linh hoạt: `add()` thể hiện rõ thao tác chuyên biệt của vector store, còn `DocumentWriter` mô tả vai trò của một thành phần nhận danh sách document và ghi chúng xuống đích lưu trữ. Khi tích hợp, cần giữ đúng ID, nội dung và metadata; kiểm soát batch; hiểu cách `EmbeddingModel` được gọi; và xác minh hành vi cập nhật của backend.
+Understanding both perspectives helps organize ingestion flexibly: `add()` expresses the vector store's specialized write operation, while `DocumentWriter` describes the role of a component that receives a list of documents and writes them to a storage target. During integration, keep IDs, content, and metadata accurate; control batching; understand how `EmbeddingModel` is invoked; and verify the backend's update behavior.
 
-## 1. VectorStore.add trong pipeline Spring AI
+## 1. VectorStore.add in a Spring AI Pipeline
 
-`VectorStore` cung cấp giao diện thống nhất để lưu và truy xuất document bằng vector. Trong bước ingestion, phương thức `add(List<Document>)` nhận danh sách document đã chuẩn bị. Adapter vector store thường phối hợp với `EmbeddingModel` được cấu hình để tạo vector từ nội dung, sau đó lưu vector cùng document và metadata theo khả năng của backend.
+`VectorStore` provides a uniform interface for storing and retrieving documents by vector. In the ingestion step, `add(List<Document>)` receives the prepared list of documents. The vector store adapter usually coordinates with the configured `EmbeddingModel` to generate vectors from the content, then saves the vectors alongside documents and metadata according to the backend's capabilities.
 
 ```mermaid
 flowchart LR
-    A[Nguồn dữ liệu] --> B[DocumentReader]
+    A[Data Source] --> B[DocumentReader]
     B --> C[List Document]
     C --> D[DocumentTransformer]
-    D --> E[Document đã chuẩn hóa / chunk]
+    D --> E[Normalized / Chunked Documents]
     E --> F[DocumentWriter]
     F --> G[VectorStore.add]
     G --> H[EmbeddingModel]
@@ -21,23 +21,23 @@ flowchart LR
     I --> J[Similarity Search]
 ```
 
-Vai trò các thành phần:
+Component roles:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| `DocumentReader` | Đọc nguồn và tạo danh sách `Document` |
-| `DocumentTransformer` | Làm sạch, bổ sung metadata, lọc hoặc chia chunk |
-| `DocumentWriter` | Nhận danh sách document và chuyển đến đích ghi |
-| `VectorStore` | Lưu document cùng vector và cung cấp API tìm kiếm/xóa |
-| `EmbeddingModel` | Tạo vector embedding từ nội dung được vector store gửi đến |
+| `DocumentReader` | Read the source and produce a list of `Document` |
+| `DocumentTransformer` | Clean text, enrich metadata, filter, or split into chunks |
+| `DocumentWriter` | Accept a list of documents and pass them to the write target |
+| `VectorStore` | Store documents with vectors and expose search/delete APIs |
+| `EmbeddingModel` | Generate embedding vectors from content passed by the vector store |
 
-`DocumentWriter` là vai trò ở tầng ETL; `VectorStore` là abstraction chuyên biệt cho lưu trữ và truy xuất vector. Một vector store có thể đảm nhiệm vai trò writer trong pipeline. Nếu chỉ cần ghi trực tiếp, gọi `add()` là cách rõ ràng và đơn giản.
+`DocumentWriter` is a role at the ETL layer; `VectorStore` is a specialized abstraction for vector storage and retrieval. A vector store can fulfill the writer role in a pipeline. If you only need direct writes, calling `add()` is clear and straightforward.
 
-## 2. Chuẩn bị Document trước khi gọi add
+## 2. Preparing Documents Before Calling add
 
-Một `Document` thường mang ID, nội dung và metadata. Chất lượng dữ liệu đưa vào `VectorStore` quyết định khả năng truy vết, cập nhật và lọc kết quả sau này.
+A `Document` typically carries an ID, content, and metadata. The quality of data passed into `VectorStore` determines traceability, updateability, and result filtering later on.
 
-Ví dụ tạo document:
+Example creating documents:
 
 ```java
 import java.util.List;
@@ -48,7 +48,7 @@ import org.springframework.ai.document.Document;
 List<Document> documents = List.of(
         Document.builder()
                 .id("runbook-payment-v3:chunk-000")
-                .text("Trước khi mở traffic, cần xác nhận health check của payment-api thành công.")
+                .text("Before opening traffic, confirm the payment-api health check succeeds.")
                 .metadata("source", "payment-runbook.md")
                 .metadata("documentId", "runbook-payment-v3")
                 .metadata("chunkIndex", 0)
@@ -57,7 +57,7 @@ List<Document> documents = List.of(
                 .build(),
         Document.builder()
                 .id("runbook-payment-v3:chunk-001")
-                .text("Nếu health check thất bại, dừng rollout và chuyển sự cố cho nhóm vận hành.")
+                .text("If the health check fails, stop the rollout and escalate the incident to the operations team.")
                 .metadata("source", "payment-runbook.md")
                 .metadata("documentId", "runbook-payment-v3")
                 .metadata("chunkIndex", 1)
@@ -67,20 +67,20 @@ List<Document> documents = List.of(
 );
 ```
 
-Các ID và metadata là quy ước của ứng dụng. Trước khi ghi, nên xác nhận:
+IDs and metadata follow application conventions. Before writing, verify:
 
-- ID duy nhất theo phạm vi backend và ổn định khi cần retry/re-index.
-- Nội dung không null hoặc rỗng ngoài chủ đích.
-- Metadata có kiểu dữ liệu được adapter hỗ trợ.
-- Chunk đã nằm trong giới hạn token của embedding model.
-- Có `source`, `documentId`, `version` hoặc trường tương đương để truy vết.
-- Các trường phân quyền hoặc tenant được lấy từ nguồn tin cậy.
+- IDs are unique within the backend scope and stable across retries or re-indexing.
+- Content is not unintentionally null or empty.
+- Metadata uses data types supported by the adapter.
+- Chunks fit within the embedding model's token limit.
+- `source`, `documentId`, `version`, or equivalent fields are present for traceability.
+- Authorization or tenant fields come from a trusted source.
 
-Không nên nhét toàn bộ object phức tạp vào metadata. Các vector store thường giới hạn kiểu dữ liệu hoặc cấu trúc metadata có thể lưu và filter. Dữ liệu nghiệp vụ phức tạp có thể giữ trong hệ thống nguồn, còn metadata chỉ chứa những khóa cần cho lọc và truy vết.
+Avoid stuffing complex objects into metadata. Vector stores typically restrict which data types or structures can be stored and filtered in metadata. Complex business data can remain in the source system, while metadata holds only the keys needed for filtering and traceability.
 
-## 3. Thêm document trực tiếp bằng VectorStore.add
+## 3. Adding Documents Directly with VectorStore.add
 
-Sau khi tạo `VectorStore` bean và cấu hình embedding model tương thích, có thể gọi `add()`:
+After creating a `VectorStore` bean and configuring a compatible embedding model, you can call `add()`:
 
 ```java
 import java.util.List;
@@ -108,33 +108,33 @@ public class KnowledgeIndexService {
 }
 ```
 
-Khi gọi `add`, ứng dụng gửi danh sách document cho adapter. Adapter chịu trách nhiệm phối hợp với embedding model và backend lưu trữ. Ứng dụng không cần tự tạo vector trước nếu vector store đã được cấu hình để thực hiện bước đó.
+When calling `add`, the application passes the list of documents to the adapter. The adapter is responsible for coordinating with the embedding model and the storage backend. The application does not need to pre-compute vectors if the vector store is already configured to do so.
 
-### 3.1. EmbeddingModel được kết nối với VectorStore như thế nào?
+### 3.1. How is EmbeddingModel Connected to VectorStore?
 
-Trong cấu hình Spring AI, `VectorStore` thường được tạo với một `EmbeddingModel` tương thích. Tùy backend, việc cấu hình có thể được thực hiện qua Spring Boot auto-configuration hoặc builder riêng của adapter.
+In Spring AI configurations, `VectorStore` is usually constructed with a compatible `EmbeddingModel`. Depending on the backend, configuration can be handled via Spring Boot auto-configuration or the adapter's own builder.
 
-Luồng khái niệm:
+Conceptual flow:
 
-1. Ứng dụng gọi `vectorStore.add(documents)`.
-2. Adapter lấy nội dung document theo cách triển khai của nó.
-3. Adapter gọi `EmbeddingModel` để tạo vector cho các nội dung cần lưu.
-4. Adapter lưu ID, nội dung, metadata và vector vào backend.
-5. Sau khi thao tác ghi hoàn tất theo hợp đồng của adapter, phương thức trả về.
+1. The application calls `vectorStore.add(documents)`.
+2. The adapter extracts document content according to its implementation.
+3. The adapter calls `EmbeddingModel` to generate vectors for the content to be stored.
+4. The adapter stores IDs, content, metadata, and vectors in the backend.
+5. Once the write operation completes per the adapter's contract, the method returns.
 
-Không nên giả định mọi adapter đều gọi embedding provider theo cùng số lượng request hoặc cùng kích thước batch. Một số implementation có thể chia nhỏ request hoặc xử lý theo cơ chế riêng. Hãy kiểm tra giới hạn của embedding provider, vector database và phiên bản adapter đang triển khai.
+Do not assume every adapter calls the embedding provider with the same number of requests or the same batch size. Some implementations may split requests or handle them through their own mechanisms. Check the limits of your embedding provider, vector database, and deployed adapter version.
 
-### 3.2. Không tạo embedding hai lần ngoài ý muốn
+### 3.2. Avoiding Accidental Double Embedding
 
-Nếu ứng dụng đã gọi `EmbeddingModel` trực tiếp rồi lại truyền các `Document` chưa gắn vector qua `VectorStore.add()`, adapter có thể gọi model lần nữa. Điều này làm tăng chi phí và độ trễ.
+If the application calls `EmbeddingModel` directly and then passes `Document` objects without attached vectors into `VectorStore.add()`, the adapter may invoke the model a second time. This increases cost and latency.
 
-Với luồng thông thường, nên để `VectorStore` quản lý việc tạo embedding. Chỉ gọi `EmbeddingModel` riêng khi có nhu cầu rõ ràng như kiểm tra vector, dùng backend custom hỗ trợ vector có sẵn hoặc cần kiểm soát một pipeline embedding tách biệt. Khả năng ghi vector đã tính sẵn phụ thuộc API backend; `VectorStore.add(List<Document>)` không mặc định nhận một mảng vector do ứng dụng tự tạo.
+For standard flows, let `VectorStore` manage embedding generation. Only call `EmbeddingModel` separately when there is a clear requirement such as inspecting vectors, using a custom backend that accepts pre-computed vectors, or controlling an isolated embedding pipeline. Whether pre-computed vectors can be written depends on the backend API; `VectorStore.add(List<Document>)` does not by default accept an application-computed vector array.
 
-## 4. DocumentWriter là gì?
+## 4. What is DocumentWriter?
 
-Trong Spring AI ETL, `DocumentWriter` đại diện cho thành phần nhận danh sách `Document` để ghi vào đích lưu trữ. Nó giúp tách pipeline đọc/biến đổi khỏi chi tiết của nơi lưu cuối cùng.
+In Spring AI ETL, `DocumentWriter` represents a component that receives a list of `Document` instances to write to a storage target. It decouples the read/transform pipeline from the details of the final destination.
 
-Pipeline thường có dạng:
+A pipeline typically looks like:
 
 ```text
 DocumentReader
@@ -142,17 +142,17 @@ DocumentReader
     -> DocumentWriter
 ```
 
-Ví dụ:
+For example:
 
-- Reader có thể đọc file, PDF, HTML hoặc dữ liệu từ cơ sở dữ liệu.
-- Transformer có thể làm sạch text, thêm metadata hoặc chia chunk.
-- Writer có thể ghi vào vector store, kho tài liệu hoặc một hệ thống đích khác.
+- A reader can read files, PDFs, HTML, or data from a database.
+- A transformer can clean text, add metadata, or split into chunks.
+- A writer can write to a vector store, a document repository, or another target system.
 
-Nhờ abstraction này, ứng dụng có thể thay đổi nguồn đọc hoặc đích ghi mà không phải viết lại toàn bộ luồng điều phối. `DocumentWriter` không tự thực hiện chunking hay tạo embedding; đó là trách nhiệm của transformer hoặc writer/adapter cụ thể.
+Thanks to this abstraction, the application can change the read source or write destination without rewriting the entire orchestration flow. `DocumentWriter` does not perform chunking or embedding generation itself; that belongs to the transformer or specific writer/adapter.
 
-### 4.1. Dùng VectorStore như một DocumentWriter
+### 4.1. Using VectorStore as a DocumentWriter
 
-Trong các phiên bản Spring AI mà `VectorStore` triển khai hợp đồng `DocumentWriter`, có thể truyền vector store trực tiếp vào bước ghi. Nếu muốn tách phụ thuộc hoặc phiên bản adapter chỉ cung cấp API `add`, có thể tạo adapter bằng method reference:
+In Spring AI versions where `VectorStore` implements the `DocumentWriter` contract, you can pass the vector store directly to the write step. If you want to decouple dependencies or if an adapter version only exposes the `add` API, you can wrap it with a method reference:
 
 ```java
 import java.util.List;
@@ -167,11 +167,11 @@ List<Document> preparedDocuments = transformer.apply(sourceDocuments);
 writer.accept(preparedDocuments);
 ```
 
-Đoạn mã minh họa `DocumentWriter` như một sink nhận danh sách. Kiểm tra package và hợp đồng chính xác của `DocumentWriter` trong release Spring AI đang dùng; API có thể thay đổi giữa các phiên bản. Khi `VectorStore` đã tương thích trực tiếp với `DocumentWriter`, không cần tạo adapter trung gian.
+This snippet illustrates `DocumentWriter` as a sink accepting a list. Check the exact package and contract of `DocumentWriter` in your Spring AI release; APIs can vary across versions. When `VectorStore` already implements `DocumentWriter` directly, no intermediate adapter is needed.
 
-### 4.2. Tạo writer riêng khi cần quy tắc ghi
+### 4.2. Creating a Custom Writer When Write Rules Are Needed
 
-Một writer riêng hữu ích khi ứng dụng cần kiểm tra dữ liệu, ghi metrics, chia batch hoặc áp dụng quy tắc trước khi gọi vector store:
+A custom writer is useful when the application needs to validate data, record metrics, batch writes, or enforce rules before calling the vector store:
 
 ```java
 import java.util.List;
@@ -208,11 +208,11 @@ public final class ValidatingVectorStoreWriter implements DocumentWriter {
 }
 ```
 
-Writer này minh họa một lớp kiểm tra đơn giản. Với document media, cần kiểm tra loại nội dung phù hợp thay vì bắt buộc `getText()` phải có giá trị. Trong production, validation nên kiểm tra cả metadata, giới hạn token, nguồn và quyền truy cập.
+This writer demonstrates a simple validation layer. For media documents, check the appropriate content type instead of requiring `getText()` to be populated. In production, validation should also check metadata, token limits, provenance, and access permissions.
 
-## 5. Kết hợp Reader, Transformer và Writer
+## 5. Combining Reader, Transformer, and Writer
 
-Ví dụ pipeline cơ bản:
+Basic pipeline example:
 
 ```java
 import java.util.List;
@@ -245,11 +245,11 @@ public class DocumentIngestionPipeline {
 }
 ```
 
-Đây là ví dụ orchestration tối giản theo các abstraction ETL. Reader, transformer và writer được inject để có thể thay implementation. Với nguồn lớn, không nên mặc định `reader.get()` phù hợp vì nó có thể trả về toàn bộ danh sách trong bộ nhớ. Khi đó, ứng dụng cần reader theo trang hoặc nguồn batch riêng và gọi transformer/writer cho từng đợt có giới hạn.
+This is a minimal orchestration example using the ETL abstractions. The reader, transformer, and writer are injected so implementations can be swapped. For large sources, do not assume `reader.get()` is appropriate because it may return the entire list in memory. In that case, use a paginated reader or custom batch source and invoke transformer/writer in bounded iterations.
 
-### 5.1. Batch trước khi gọi VectorStore.add
+### 5.1. Batching Before Calling VectorStore.add
 
-Với nguồn đã được chia thành các batch, có thể ghi từng batch:
+When a source is already partitioned into batches, you can write batch by batch:
 
 ```java
 for (List<Document> batch : documentBatches) {
@@ -258,17 +258,17 @@ for (List<Document> batch : documentBatches) {
 }
 ```
 
-`documentBatches` là nguồn batch do ứng dụng cung cấp. Cách này giới hạn số document mỗi lần ghi, nhưng để giới hạn bộ nhớ thực sự, nguồn cũng phải đọc theo trang/luồng; không nên tạo trước một danh sách chứa toàn bộ batch của cả nguồn.
+`documentBatches` is a batch source supplied by the application. This caps the number of documents per write, though to truly bound memory, the source must also stream or paginate; avoid materializing a list holding every batch of the entire source upfront.
 
-Batch size nên xét số document, tổng token và dung lượng byte. Nếu transformer làm một document thành nhiều chunk, cần giới hạn cả kích thước đầu ra để không tạo một batch quá lớn sau bước biến đổi.
+Batch sizing should account for document count, total tokens, and byte size. If a transformer expands one document into many chunks, bound the output size as well so you do not produce an oversized batch after transformation.
 
-## 6. ID, metadata và hành vi khi thêm document trùng
+## 6. IDs, Metadata, and Behavior When Adding Duplicate Documents
 
-ID document có vai trò quan trọng trong thao tác ghi và vòng đời dữ liệu. Khi ingestion chạy lại, ứng dụng cần biết một document có phải bản ghi mới, bản cập nhật hay bản ghi đã được ghi trước đó.
+Document IDs play a crucial role in writes and data lifecycle management. When ingestion re-runs, the application needs to know whether a document is a new record, an update, or an already-written record.
 
-### 6.1. Dùng ID ổn định
+### 6.1. Using Stable IDs
 
-Một ID chunk có thể được tạo từ ID tài liệu nguồn, revision và chỉ số chunk:
+A chunk ID can be constructed from the source document ID, revision, and chunk index:
 
 ```text
 policy-access:v3:chunk-000
@@ -276,42 +276,42 @@ policy-access:v3:chunk-001
 policy-access:v3:chunk-002
 ```
 
-Khi cùng một revision được ingest lại, ID ổn định giúp adapter/backend có cơ hội nhận diện cùng bản ghi. Khi nội dung đổi, revision hoặc content hash cần phản ánh thay đổi theo chính sách của ứng dụng.
+When the same revision is re-ingested, stable IDs give the adapter/backend a chance to recognize the same record. When content changes, the revision or content hash should reflect the change per application policy.
 
-### 6.2. Không mặc định add luôn là upsert
+### 6.2. Do Not Assume add Is Always Upsert
 
-Tên phương thức `add()` không bảo đảm mọi vector store có cùng hành vi khi ID đã tồn tại. Backend có thể cập nhật, bỏ qua, báo lỗi hoặc có semantics khác tùy adapter và cấu hình.
+The method name `add()` does not guarantee identical behavior across all vector stores when an ID already exists. Backends may update, skip, fail, or apply different semantics depending on the adapter and configuration.
 
-Trước khi thiết kế retry hoặc re-index, cần kiểm tra:
+Before designing retries or re-indexing, verify:
 
-- ID trùng có ghi đè nội dung và vector cũ không?
-- Metadata có được cập nhật cùng nội dung không?
-- Thao tác add một batch có tính nguyên tử không?
-- Khi một document lỗi, các document trước đó trong batch đã được ghi chưa?
-- Cách xóa document theo ID hoặc metadata filter là gì?
+- Does a duplicate ID overwrite old content and vectors?
+- Is metadata updated alongside content?
+- Is adding a batch atomic?
+- When one document fails, have preceding documents in the batch already been persisted?
+- How are documents deleted by ID or metadata filter?
 
-Nếu cần upsert, hãy dùng semantics được backend hỗ trợ và kiểm thử cụ thể. Đừng dựa vào giả định chung từ tên `add()`.
+If upsert is required, use semantics explicitly supported by the backend and test them concretely. Do not rely on general assumptions inferred from the name `add()`.
 
-### 6.3. Metadata cần thiết
+### 6.3. Essential Metadata
 
-Ví dụ các metadata thường hữu ích khi ghi:
+Examples of metadata commonly useful during writes:
 
-| Key | Ví dụ | Mục đích |
+| Key | Example | Purpose |
 |---|---|---|
-| `source` | `access-policy.md` | Nguồn gốc |
-| `documentId` | `policy-access` | Tài liệu cha |
-| `chunkIndex` | `2` | Thứ tự chunk |
-| `version` | `3.0` | Phiên bản nội dung |
-| `tenantId` | `tenant-17` | Phạm vi tenant |
-| `status` | `ACTIVE` | Trạng thái hiệu lực |
+| `source` | `access-policy.md` | Origin |
+| `documentId` | `policy-access` | Parent document |
+| `chunkIndex` | `2` | Chunk sequence |
+| `version` | `3.0` | Content version |
+| `tenantId` | `tenant-17` | Tenant scope |
+| `status` | `ACTIVE` | Validity status |
 
-Metadata phải phù hợp với khả năng lưu và filter của backend. Trường phân quyền cần được tạo từ thông tin xác thực ở server; không tin metadata hoặc filter do client tự khai báo.
+Metadata must fit the backend's storage and filtering capabilities. Authorization fields must be derived from server-side authentication information; do not trust metadata or filters declared by the client.
 
-## 7. Xóa và cập nhật document
+## 7. Deleting and Updating Documents
 
-`VectorStore` thường cung cấp API xóa theo danh sách ID và/hoặc filter expression tùy phiên bản, adapter. Khi cập nhật một tài liệu nguồn, ứng dụng cần xác định những chunk cũ thuộc tài liệu đó và xóa hoặc vô hiệu hóa theo chiến lược re-index.
+`VectorStore` typically provides deletion APIs by list of IDs and/or filter expression depending on version and adapter. When updating a source document, the application must identify old chunks belonging to that document and delete or invalidate them according to the re-indexing strategy.
 
-Ví dụ xóa theo ID:
+Example deleting by ID:
 
 ```java
 vectorStore.delete(List.of(
@@ -320,51 +320,51 @@ vectorStore.delete(List.of(
 ));
 ```
 
-Ví dụ trên minh họa xóa theo danh sách ID. Cú pháp filter delete và mức hỗ trợ phụ thuộc adapter. Với tài liệu nhiều chunk, lưu `documentId` hoặc `parentId` trong metadata để có thể tìm và quản lý toàn bộ chunk thuộc cùng nguồn.
+The snippet above illustrates deletion by ID list. Filter delete syntax and support depend on the adapter. For multi-chunk documents, store `documentId` or `parentId` in metadata so all chunks from the same source can be located and managed.
 
-Một quy trình cập nhật có thể gồm:
+An update workflow may consist of:
 
-1. Đọc và tạo revision mới của tài liệu.
-2. Tạo chunk có ID gắn với revision mới.
-3. Ghi revision mới vào vector store.
-4. Xác minh số chunk, metadata và khả năng truy xuất.
-5. Chuyển trạng thái active sang revision mới.
-6. Xóa revision cũ khi đã an toàn.
+1. Read and build the new revision of the document.
+2. Create chunks with IDs tied to the new revision.
+3. Write the new revision to the vector store.
+4. Verify chunk count, metadata, and retrievability.
+5. Switch active status to the new revision.
+6. Delete the old revision once it is safe to do so.
 
-Nếu xóa revision cũ trước khi ghi revision mới thành công, hệ thống có thể tạm thời mất tài liệu. Với dữ liệu quan trọng, cân nhắc chiến lược blue-green hoặc trạng thái hiệu lực để tránh khoảng trống.
+Deleting the old revision before writing the new revision succeeds can cause temporary document loss. For critical data, consider a blue-green strategy or validity status flags to avoid gaps.
 
-## 8. Xử lý lỗi khi ghi
+## 8. Handling Write Errors
 
-Gọi `add()` có thể thất bại vì embedding provider, mạng, rate limit, lỗi schema, metadata không hợp lệ hoặc vector database không sẵn sàng. Cần phân biệt lỗi tạm thời và lỗi dữ liệu.
+Calling `add()` can fail due to the embedding provider, network, rate limits, schema errors, invalid metadata, or an unavailable vector database. Distinguish transient errors from data errors.
 
-| Loại lỗi | Ví dụ | Hướng xử lý |
+| Error Type | Example | Handling Direction |
 |---|---|---|
-| Lỗi tạm thời | Timeout, HTTP 429, lỗi kết nối | Retry có backoff và giới hạn số lần |
-| Lỗi dữ liệu | Document rỗng, token vượt giới hạn | Sửa, chia nhỏ hoặc đưa vào DLQ |
-| Lỗi cấu hình | Sai số chiều vector, sai schema | Dừng ingestion và sửa cấu hình |
-| Lỗi phân quyền | Không có quyền ghi hoặc đọc nguồn | Dừng phạm vi liên quan và xử lý quyền |
-| Lỗi backend | Database unavailable | Retry có kiểm soát hoặc dừng batch |
+| Transient error | Timeout, HTTP 429, connection failure | Retry with backoff and max attempts |
+| Data error | Empty document, token limit exceeded | Fix, split smaller, or route to DLQ |
+| Configuration error | Vector dimension mismatch, wrong schema | Halt ingestion and fix configuration |
+| Authorization error | Missing write or source read permissions | Stop affected scope and resolve permissions |
+| Backend error | Database unavailable | Controlled retry or pause batch |
 
-### 8.1. Retry và idempotency
+### 8.1. Retries and Idempotency
 
-Nếu client timeout sau khi backend đã ghi thành công, lần retry có thể gửi lại cùng batch. Để tránh tạo bản ghi trùng hoặc ghi đè sai:
+If a client times out after the backend already succeeded in writing, a retry can resend the same batch. To avoid creating duplicate records or corrupt overwrites:
 
-- Dùng ID ổn định cho mỗi document/chunk.
-- Xác minh hành vi ID trùng của backend.
-- Dùng upsert hoặc idempotency key nếu backend hỗ trợ.
-- Lưu checkpoint sau khi batch đã ghi thành công.
-- Không tiến checkpoint khi writer báo lỗi.
-- Có thể retry từng phần hoặc chia nhỏ batch để tìm document gây lỗi.
+- Use stable IDs for every document/chunk.
+- Verify the backend's duplicate-ID behavior.
+- Use upsert or an idempotency key if supported by the backend.
+- Save checkpoints only after a batch has been successfully written.
+- Do not advance checkpoints when the writer reports an error.
+- Retry partially or split batches to isolate a failing document.
 
-### 8.2. Không giả định batch ghi nguyên tử
+### 8.2. Do Not Assume Atomic Batch Writes
 
-`VectorStore.add(List<Document>)` nhận danh sách, nhưng API tổng quát không bảo đảm mọi backend ghi toàn bộ hoặc không ghi gì. Khi có lỗi, một phần dữ liệu có thể đã được lưu tùy adapter. Vì vậy, retry cần idempotent và tiến độ cần được ghi nhận theo semantics thực tế của backend.
+`VectorStore.add(List<Document>)` accepts a list, but the general API does not guarantee all-or-nothing writes across every backend. On error, part of the data may already be persisted depending on the adapter. Therefore, retries must be idempotent and progress must be tracked according to the backend's actual semantics.
 
-Nếu cần kết quả theo từng document, hãy xây dựng writer/adapter có thể trả về trạng thái theo ID thay vì chỉ dùng phương thức `add()` không trả kết quả chi tiết.
+If per-document status is required, build a writer/adapter that returns status by ID rather than relying solely on `add()`, which returns no detailed result.
 
-## 9. Xác minh dữ liệu sau khi ghi
+## 9. Verifying Data After Writing
 
-Sau khi thêm document, có thể kiểm tra bằng tìm kiếm tương đồng với một truy vấn đại diện:
+After adding documents, you can check with a similarity search using a representative query:
 
 ```java
 import java.util.List;
@@ -373,7 +373,7 @@ import org.springframework.ai.document.Document;
 import org.springframework.ai.vectorstore.SearchRequest;
 
 SearchRequest request = SearchRequest.builder()
-        .query("Quy trình xử lý khi health check thất bại")
+        .query("Procedure when the health check fails")
         .topK(5)
         .build();
 
@@ -387,70 +387,70 @@ for (Document result : results) {
 }
 ```
 
-Tìm thấy document trong top K là một kiểm tra smoke hữu ích, nhưng không chứng minh toàn bộ batch đã được ghi chính xác. Cần đối soát số lượng, ID, metadata và lỗi của batch. Score là tín hiệu xếp hạng theo metric/adapter, không phải xác suất nội dung đúng.
+Finding the document in the top K is a useful smoke check, but it does not prove the entire batch was written accurately. Reconcile batch counts, IDs, metadata, and errors. Score is a ranking signal per metric/adapter, not a probability of content correctness.
 
-Các kiểm tra nên có:
+Recommended checks:
 
-- Số document/chunk đầu vào so với số bản ghi được xác nhận ghi.
-- ID không trùng ngoài chủ đích.
-- Metadata nguồn, version và tenant còn nguyên.
-- Vector có số chiều phù hợp với index.
-- Truy vấn thử trả về đúng tài liệu và nguồn.
-- Tài liệu cũ được cập nhật hoặc xóa theo chính sách.
+- Input document/chunk count compared against confirmed written records.
+- No unintended duplicate IDs.
+- Source, version, and tenant metadata intact.
+- Vectors have dimensions matching the index.
+- Sample queries return the expected documents and sources.
+- Old documents are updated or deleted according to policy.
 
-## 10. Chọn cách ghi phù hợp
+## 10. Choosing the Right Write Approach
 
-| Tình huống | Cách tiếp cận | Lý do |
+| Scenario | Approach | Reason |
 |---|---|---|
-| Một số ít document | Gọi `vectorStore.add(documents)` | Đơn giản, rõ ý định |
-| Pipeline ETL chuẩn hóa | Dùng `DocumentWriter` ở bước sink | Tách nguồn đọc, biến đổi và đích ghi |
-| Nguồn rất lớn | Đọc theo batch rồi gọi writer từng đợt | Giới hạn bộ nhớ và request size |
-| Cần validation/metrics riêng | Bọc `VectorStore` bằng writer của ứng dụng | Thêm kiểm tra và quan sát trước/sau ghi |
-| Cần cập nhật theo revision | ID ổn định và quy trình upsert/re-index | Kiểm soát bản ghi cũ/mới |
-| Cần lỗi theo từng document | Writer/adapter trả kết quả chi tiết | Dễ retry và cách ly lỗi |
+| A small number of documents | Call `vectorStore.add(documents)` | Simple and explicit intent |
+| Standardized ETL pipeline | Use `DocumentWriter` at the sink stage | Separates read source, transforms, and write target |
+| Very large source | Read in batches and invoke writer per batch | Bounds memory and request size |
+| Custom validation/metrics needed | Wrap `VectorStore` with an application writer | Adds pre/post-write checks and observability |
+| Revision-based updates needed | Stable IDs and upsert/re-index workflow | Controls old vs. new records |
+| Per-document error tracking needed | Writer/adapter returning detailed results | Simplifies retries and error isolation |
 
-Không nên thêm một lớp `DocumentWriter` chỉ để đổi tên `vectorStore.add()` nếu không mang lại giá trị về điều phối, validation hoặc khả năng thay thế. Abstraction hữu ích khi nó làm rõ ranh giới trách nhiệm hoặc giúp pipeline dễ kiểm thử hơn.
+Do not add a `DocumentWriter` layer merely to rename `vectorStore.add()` if it provides no value in orchestration, validation, or substitutability. An abstraction is valuable when it clarifies responsibility boundaries or makes the pipeline easier to test.
 
-## 11. Những lỗi thường gặp
+## 11. Common Pitfalls
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Pitfall | Consequence | Fix |
 |---|---|---|
-| Gọi add với danh sách quá lớn | Tốn RAM, vượt giới hạn provider/backend | Chia batch theo document, token và byte |
-| Document thiếu ID hoặc metadata nguồn | Khó cập nhật và truy vết | Tạo ID ổn định và metadata chuẩn |
-| Nghĩ add luôn là upsert | Ghi trùng hoặc lỗi khi ID đã tồn tại | Kiểm tra semantics của adapter |
-| Tạo embedding riêng rồi add lần nữa | Tăng chi phí và độ trễ | Để VectorStore quản lý embedding khi phù hợp |
-| Gọi reader.get() cho nguồn rất lớn | Tải toàn bộ dữ liệu vào RAM | Dùng reader/phân trang/streaming phù hợp |
-| Bỏ qua lỗi writer | Báo hoàn tất sai và mất dữ liệu | Dừng batch hoặc cách ly lỗi có ghi nhận |
-| Retry không idempotent | Bản ghi trùng hoặc nội dung sai | ID ổn định và upsert theo backend |
-| Metadata filter dùng từ client | Có nguy cơ truy cập sai tenant | Xây filter từ danh tính đã xác thực |
-| Không xác minh sau khi ghi | Không phát hiện thiếu hoặc sai chunk | Đối soát ID, số lượng và retrieval smoke test |
+| Calling `add` with an oversized list | High RAM usage, exceeding provider/backend limits | Batch by document count, tokens, and bytes |
+| Documents missing IDs or source metadata | Hard to update and trace | Generate stable IDs and standard metadata |
+| Assuming `add` is always upsert | Duplicate writes or errors on existing IDs | Verify adapter semantics |
+| Generating embeddings separately then calling `add` again | Higher cost and latency | Let `VectorStore` manage embeddings when appropriate |
+| Calling `reader.get()` on huge sources | Loads all data into RAM | Use appropriate paginated/streaming readers |
+| Ignoring writer errors | False completion signals and data loss | Halt batch or isolate errors with logging |
+| Non-idempotent retries | Duplicate records or corrupted content | Stable IDs and backend-appropriate upsert |
+| Trusting client-supplied metadata filters | Risk of cross-tenant access | Build filters from authenticated identity |
+| Skipping post-write verification | Missing or malformed chunks go undetected | Reconcile IDs, counts, and retrieval smoke tests |
 
-## 12. Checklist triển khai
+## 12. Implementation Checklist
 
-- [ ] `VectorStore` được cấu hình với embedding model tương thích.
-- [ ] Document có ID, text và metadata hợp lệ.
-- [ ] Kích thước document nằm trong giới hạn model/provider.
-- [ ] Batch có giới hạn số document, token và byte.
-- [ ] Nguồn lớn được đọc theo phân trang hoặc streaming.
-- [ ] Vai trò `DocumentWriter` được dùng khi cần tách sink khỏi pipeline.
-- [ ] Đã xác minh API `DocumentWriter` và `VectorStore` theo release Spring AI.
-- [ ] Không tạo embedding hai lần ngoài ý muốn.
-- [ ] Hành vi ID trùng/upsert của backend đã được kiểm tra.
-- [ ] Retry có giới hạn và thao tác ghi có tính idempotent.
-- [ ] Có cách xử lý batch lỗi và document lỗi riêng.
-- [ ] Metadata nguồn, version, tenant và trạng thái được giữ đúng.
-- [ ] Đã kiểm tra kết quả ghi bằng đối soát và truy vấn thử.
-- [ ] Có quy trình cập nhật/xóa chunk cũ khi nguồn thay đổi.
+- [ ] `VectorStore` is configured with a compatible embedding model.
+- [ ] Documents have valid IDs, text, and metadata.
+- [ ] Document sizes stay within model/provider limits.
+- [ ] Batches bound document count, tokens, and bytes.
+- [ ] Large sources are read with pagination or streaming.
+- [ ] The `DocumentWriter` role is used when decoupling the sink from the pipeline.
+- [ ] `DocumentWriter` and `VectorStore` APIs are verified for the Spring AI release.
+- [ ] Embeddings are not generated twice unintentionally.
+- [ ] Backend duplicate-ID/upsert behavior has been tested.
+- [ ] Retries are bounded and write operations are idempotent.
+- [ ] Separate handling exists for failed batches and failed documents.
+- [ ] Source, version, tenant, and status metadata are preserved accurately.
+- [ ] Write outcomes are verified via reconciliation and sample queries.
+- [ ] A workflow exists to update/delete old chunks when sources change.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-- `VectorStore.add(List<Document>)` là thao tác chuyên biệt để thêm document vào vector store.
-- Adapter thường phối hợp với `EmbeddingModel` đã cấu hình để tạo vector và lưu dữ liệu.
-- `DocumentWriter` mô tả vai trò sink nhận danh sách document trong ETL; `VectorStore` có thể đảm nhiệm vai trò này tùy API release.
-- Dùng `DocumentWriter` để tách reader, transformer và writer; dùng `add()` trực tiếp khi cần thao tác rõ ràng.
-- Giữ ID ổn định, metadata nguồn và version để quản lý retry, cập nhật và xóa.
-- Chia batch để giới hạn bộ nhớ, token và request size; đọc nguồn lớn theo trang hoặc luồng.
-- Không mặc định `add()` có semantics upsert, transaction hoặc atomic batch giống nhau trên mọi backend.
-- Kiểm tra số lượng, ID, metadata và truy xuất sau khi ghi để xác nhận ingestion.
+- `VectorStore.add(List<Document>)` is the specialized operation for adding documents to a vector store.
+- The adapter typically coordinates with the configured `EmbeddingModel` to generate vectors and persist data.
+- `DocumentWriter` describes the sink role accepting a list of documents in ETL; `VectorStore` can fill this role depending on the API release.
+- Use `DocumentWriter` to decouple reader, transformer, and writer; call `add()` directly when explicit store interaction is preferred.
+- Maintain stable IDs, source metadata, and versions to manage retries, updates, and deletions.
+- Batch writes to bound memory, tokens, and request sizes; read large sources via pagination or streaming.
+- Do not assume `add()` shares identical upsert, transactional, or atomic batch semantics across all backends.
+- Verify counts, IDs, metadata, and retrieval after writing to confirm ingestion.
 
-Kết hợp đúng `VectorStore.add()` và vai trò `DocumentWriter` giúp pipeline Spring AI có ranh giới ghi dữ liệu rõ ràng, dễ thay thế và kiểm soát. Khi đi cùng batch có giới hạn, ID ổn định và xác minh sau ghi, ứng dụng có thể ingest tài liệu đáng tin cậy hơn và quản lý vòng đời vector hiệu quả.
+Properly combining `VectorStore.add()` and the `DocumentWriter` role gives a Spring AI pipeline a clean, replaceable, and controllable write boundary. Paired with bounded batches, stable IDs, and post-write verification, an application can ingest documents more reliably and manage the vector lifecycle effectively.

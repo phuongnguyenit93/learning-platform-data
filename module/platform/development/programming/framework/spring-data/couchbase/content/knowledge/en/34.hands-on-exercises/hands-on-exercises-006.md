@@ -1,41 +1,41 @@
-# Mô phỏng đọc sau ghi với nhiều mức nhất quán
+# Simulating Read-After-Write with Multiple Consistency Levels
 
-Trong **Spring Data Couchbase**, việc `repository.save(entity)` hoàn tất và thao tác `repository.findById(id)` đọc lại được document **không đồng nghĩa** mọi truy vấn SQL++ theo `status`, `tenant_id` hoặc một secondary index đều thấy document mới ngay lập tức. Bài thực hành này giúp bạn tự quan sát sự khác nhau giữa **KV read-after-write**, SQL++ mặc định (**`NOT_BOUNDED`**), SQL++ **`REQUEST_PLUS`** và **`AT_PLUS` qua mutation state** khi API cung cấp mutation token.
+In **Spring Data Couchbase**, the fact that `repository.save(entity)` completes and `repository.findById(id)` reads back the document **does not mean** every SQL++ query by `status`, `tenant_id`, or a secondary index will immediately see the new document. This exercise lets you observe firsthand the differences between **KV read-after-write**, default SQL++ (**`NOT_BOUNDED`**), SQL++ **`REQUEST_PLUS`**, and **`AT_PLUS` via mutation state** when the API supplies a mutation token.
 
-Bài thuộc chương **Bài thực hành** của module **SPRING_DATA_COUCHBASE**. Nội dung áp dụng document mapping, repository và `ReactiveCouchbaseTemplate` bên cạnh Couchbase Java SDK reactive, SQL++, bucket/scope/collection, secondary index, TTL, CAS, durability, transaction và lựa chọn API phản ứng để đạt hiệu năng, tính nhất quán và khả năng vận hành.
+This lesson belongs to the **Hands-on Exercises** chapter of the **SPRING_DATA_COUCHBASE** module. It applies document mapping, repositories, and `ReactiveCouchbaseTemplate` alongside the Couchbase Java SDK reactive API, SQL++, buckets/scopes/collections, secondary indexes, TTL, CAS, durability, transactions, and reactive API choices to achieve performance, consistency, and operability.
 
-> **Mục tiêu của thí nghiệm không phải ép `NOT_BOUNDED` trả dữ liệu cũ.** Ở cluster khỏe, index có thể bắt kịp trước khi query bắt đầu. Mục tiêu là nhận biết **mỗi mode bảo đảm điều gì**, đo được gì trong một lần chạy, và không suy từ quan sát tức thời thành một bảo đảm mà API không hứa.
+> **The goal of this experiment is not to force `NOT_BOUNDED` to return stale data.** On a healthy cluster, an index can catch up before the query starts. The goal is to recognize **what each mode guarantees**, what can be measured in a run, and never infer a guarantee from a lucky observation when the API does not promise it.
 
-## 1. Kết quả cần hoàn thành
+## 1. Deliverables to Complete
 
-Sau bài, bạn cần có:
+After this exercise, you should have:
 
-1. Bucket/scope/collection **chỉ dành cho lab**, index đã xây và `ONLINE`.
-2. Tài liệu ngắn về namespace, phiên bản Couchbase Server, Spring Data Couchbase và Java SDK.
-3. Một đường **insert → KV get** chứng minh phép đọc bằng ID sau mutation thành công.
-4. Một SQL++ query **theo thuộc tính được index**, không dùng `USE KEYS` để tránh chuyển bài tập thành KV lookup.
-5. Ba lần chạy cùng statement với `NOT_BOUNDED`, `REQUEST_PLUS` và `consistentWith(MutationState)`.
-6. Một bảng ghi document ID, run ID, trạng thái nhìn thấy, `generation`, thời gian chờ, lỗi và query plan.
-7. Phần giải thích tại sao không thấy row trong `NOT_BOUNDED` **có thể** liên quan index lag, nhưng cũng có thể do điều kiện sai, index chưa sẵn sàng, TTL hoặc namespace.
-8. Bộ kiểm thử `StepVerifier` không assert rằng `NOT_BOUNDED` phải stale.
-9. Một kịch bản update kiểm tra **phiên bản mới** chứ không chỉ `rowCount > 0`.
-10. Phân tích riêng sự khác nhau giữa query scan consistency, CAS, durability, TTL và transaction.
+1. A **lab-only** bucket/scope/collection with a built, `ONLINE` index.
+2. Short documentation of the namespace and Couchbase Server, Spring Data Couchbase, and Java SDK versions.
+3. An **insert → KV get** path proving ID-based reads see a confirmed mutation.
+4. A SQL++ query **over indexed attributes**, avoiding `USE KEYS` so the exercise does not become a KV lookup.
+5. Three runs of the same statement using `NOT_BOUNDED`, `REQUEST_PLUS`, and `consistentWith(MutationState)`.
+6. A log table recording document ID, run ID, visibility status, `generation`, wait time, errors, and query plan.
+7. An explanation of why missing rows in `NOT_BOUNDED` **may** stem from index lag, or alternatively from wrong predicates, an unready index, TTL, or namespace mismatches.
+8. A `StepVerifier` test suite that does not assert `NOT_BOUNDED` must be stale.
+9. An update scenario verifying the **new version** rather than merely `rowCount > 0`.
+10. A clear breakdown distinguishing query scan consistency, CAS, durability, TTL, and transactions.
 
-## 2. Bản đồ các mức nhất quán trong bài
+## 2. Map of Consistency Levels in This Lesson
 
-| Đường đọc | Vai trò | Bảo đảm cần hiểu |
+| Read Path | Role | Guarantee to Understand |
 | --- | --- | --- |
-| KV `get(documentId)` trên active path | Kiểm tra document theo key | Sau KV write được xác nhận và không có writer/TTL cạnh tranh, thông thường đọc được state vừa ghi mà không đợi secondary index. |
-| SQL++ `NOT_BOUNDED` | Query không yêu cầu secondary index bắt kịp mutation mới tới mốc riêng | Có thể thấy state mới hoặc chưa thấy; không có read-your-own-write guarantee qua index theo cách này. |
-| SQL++ `REQUEST_PLUS` | Yêu cầu các index liên quan bắt kịp tới mốc consistency của query | Có thể phải chờ index, nên latency/timeout có thể lớn hơn. |
-| SQL++ `consistentWith(MutationState)`, thường gọi `AT_PLUS` | Ràng buộc query với mutation được ghi trong token/state | Cần mutation token hợp lệ; không có nghĩa mọi writes khác toàn cluster đều phải được index. |
-| KV replica-read API | Đọc từ replica khi API cho phép | Không mặc định có freshness như active KV get. |
+| KV `get(documentId)` on active path | Fetch a document by key | After a confirmed KV write with no competing writers/TTL, typically reads the newly written state without waiting on secondary indexes. |
+| SQL++ `NOT_BOUNDED` | Query does not require secondary indexes to catch up to recent mutations | May see the new state or not yet; provides no read-your-own-write guarantee through indexes this way. |
+| SQL++ `REQUEST_PLUS` | Requires relevant indexes to catch up to the query's consistency timestamp | May have to wait for indexes, increasing latency or timeout risk. |
+| SQL++ `consistentWith(MutationState)`, often called `AT_PLUS` | Binds the query to mutations recorded in the token/state | Requires a valid mutation token; does not mean all unrelated cluster writes must be indexed. |
+| KV replica-read API | Reads from replicas when permitted by API | Does not default to the same freshness as an active KV get. |
 
-**Định nghĩa không được nhập nhằng:** `REQUEST_PLUS`/`AT_PLUS` là **scan consistency của Query Service**; durability là **mức xác nhận lưu/replica**, CAS là **kiểm tra cạnh tranh của mutation**, còn transaction là **nguyên tử nhiều operation trong một phạm vi được hỗ trợ**. Không thể thay thế cơ chế này bằng cơ chế kia.
+**Non-negotiable distinction:** `REQUEST_PLUS`/`AT_PLUS` is **Query Service scan consistency**; durability is **storage/replica write acknowledgment**; CAS is **mutation concurrency checking**; and transactions provide **multi-operation atomicity within a supported scope**. None of these mechanisms replaces another.
 
-### 2.1. “AT_PLUS” trong Java SDK
+### 2.1. "AT_PLUS" in the Java SDK
 
-Với Couchbase Java SDK 3.x, cách thường dùng để ràng buộc query với mutation là:
+In Couchbase Java SDK 3.x, the standard way to bind a query to a mutation is:
 
 ```java
 import com.couchbase.client.java.query.MutationState;
@@ -47,11 +47,11 @@ MutationState state = MutationState.from(mutationResult);
 QueryOptions options = queryOptions().consistentWith(state);
 ```
 
-`mutationResult` phải đến từ **mutation thật** có token khả dụng. Đừng tự dựng token từ document ID, CAS hoặc timestamp. Spring Data repository `save` thường trả entity, **không tự cung cấp trực tiếp SDK `MutationResult`**; vì vậy phần AT_PLUS của lab dùng Java SDK reactive trực tiếp. Kiểm tra chữ ký phương thức theo phiên bản SDK thực tế.
+`mutationResult` must come from a **real mutation** with an available token. Never fabricate a token from a document ID, CAS, or timestamp. Spring Data repository `save` typically returns the entity rather than **exposing the SDK `MutationResult` directly**; therefore, the `AT_PLUS` portion of this lab uses the reactive Java SDK directly. Verify method signatures against your actual SDK version.
 
-## 3. Chuẩn bị môi trường thử nghiệm an toàn
+## 3. Setting Up a Safe Test Environment
 
-Ví dụ namespace:
+Namespace example:
 
 ```text
 bucket:     training
@@ -60,32 +60,32 @@ collection: documents
 tenant:     lab-tenant-a
 ```
 
-Bạn cần Couchbase KV, Query và Index Services, một user test có quyền đọc/ghi **chỉ trên namespace lab** và quyền query tương ứng. Index có thể do admin tạo trước, không cần cấp quyền DDL cho tài khoản ứng dụng.
+You need Couchbase KV, Query, and Index Services, a test user with read/write permissions **scoped strictly to the lab namespace**, and matching query permissions. Indexes can be pre-created by an admin without granting DDL permissions to the application account.
 
-Bảng ghi thông tin môi trường trước khi chạy:
+Pre-run environment log table:
 
-| Thành phần | Ghi nhận |
+| Component | Recorded Value |
 | --- | --- |
-| Couchbase Server version | Điền giá trị thật |
-| Spring Boot / Spring Data Couchbase version | Điền giá trị thật |
-| Couchbase Java SDK version | Điền giá trị thật |
-| Reactor / Java version | Điền giá trị thật |
+| Couchbase Server version | Fill in real value |
+| Spring Boot / Spring Data Couchbase version | Fill in real value |
+| Couchbase Java SDK version | Fill in real value |
+| Reactor / Java version | Fill in real value |
 | Bucket/scope/collection | `training/consistency_lab/documents` |
-| Index và trạng thái build | Điền sau khi xác minh `ONLINE` |
-| Số trial ban đầu | 10–20, tuần tự |
-| Durability option | Giữ cố định, ghi rõ |
-| TTL của fixture | Không đặt hoặc đủ dài cho phép đo |
-| Query mode / timeout | Ghi rõ từng trial |
+| Index and build status | Fill in after verifying `ONLINE` |
+| Initial trial count | 10–20, sequential |
+| Durability option | Keep fixed, document explicitly |
+| Fixture TTL | None or long enough for measurements |
+| Query mode / timeout | Record per trial |
 
-Không chạy thí nghiệm trên production và **không tạo tải hàng loạt chỉ để ép stale read**. Nếu index đã cập nhật ngay, đó là một kết quả hợp lệ.
+Never run experiments against production, and **never generate massive load just to force stale reads**. If the index catches up immediately, that is a valid observation.
 
-### 3.1. Vì sao không được làm chậm/tắt index production?
+### 3.1. Why Must You Never Slow Down or Disable Production Indexes?
 
-Thay đổi trạng thái Index Service ở môi trường chung có thể ảnh hưởng nhiều ứng dụng không liên quan. Bài yêu cầu đo behavior đúng semantics, **không** yêu cầu gây sự cố. Khi muốn nghiên cứu index backlog, dùng cluster riêng với giới hạn tải và quyền được cấp.
+Altering Index Service state in a shared environment impacts unrelated applications. This exercise measures behavioral semantics—**not** induced outages. To study index backlogs, use a dedicated cluster with bounded load and explicit authorization.
 
-## 4. Thiết kế fixture chống kết quả giả
+## 4. Designing Fixtures to Prevent False Results
 
-Mỗi trial tạo document mới, có `run_id` duy nhất:
+Each trial creates a new document with a unique `run_id`:
 
 ```json
 {
@@ -103,19 +103,19 @@ Document key:
 consistency::lab-tenant-a::batch-a1f3-trial-001
 ```
 
-**Lý do thiết kế:**
+**Design rationale:**
 
-- KV lookup dùng **document ID** chính xác.
-- SQL++ query dùng field `tenant_id`/`status`/`run_id` để thực sự kiểm tra index.
-- `generation=1` giúp kiểm tra version; ở phần update, đổi thành 2 để thấy bản nào được quan sát.
-- `run_id` duy nhất tránh lấy nhầm kết quả từ một lần chạy trước.
-- Tenant có giá trị cố định đã được server/test runner kiểm soát, không lấy ngẫu nhiên từ HTTP request.
+- KV lookups use the exact **document ID**.
+- SQL++ queries filter on `tenant_id`/`status`/`run_id` so the index is genuinely exercised.
+- `generation=1` verifies version state; in the update step, increment it to `2` to observe which version is returned.
+- A unique `run_id` prevents accidentally matching results from an earlier run.
+- Tenant is a fixed value controlled by the server/test runner, never taken arbitrarily from an HTTP request.
 
-Không tái sử dụng document ID đã tồn tại với `insert`: insert-only sẽ trả lỗi duplicate, và lỗi đó **không** phải tình huống index lag.
+Never reuse an existing document ID with `insert`: create-only insert throws a duplicate error, which is **not** an index lag scenario.
 
-## 5. Tạo secondary index và câu SQL++ chuẩn
+## 5. Creating the Secondary Index and Standard SQL++ Query
 
-Chạy trên **Query Workbench của cluster test** hoặc công cụ DDL được cho phép:
+Execute in **Query Workbench on the test cluster** or an authorized DDL tool:
 
 ```sql
 CREATE INDEX ix_lab_tenant_status_run_gen
@@ -127,9 +127,9 @@ ON `training`.`consistency_lab`.`documents` (
 );
 ```
 
-Index tạo một đường truy cập cho query theo tenant, status và run ID. Không cần tạo lại index mỗi lần trial. Nếu index đã tồn tại, kiểm tra định nghĩa và trạng thái `ONLINE` thay vì tạo một index trùng.
+This index provides an access path for querying by tenant, status, and run ID. You do not recreate the index per trial. If it already exists, verify its definition and `ONLINE` state instead of creating a duplicate index.
 
-SQL++ chuẩn cho cả ba modes:
+Standard SQL++ used across all three modes:
 
 ```sql
 SELECT META(d).id AS documentId,
@@ -141,11 +141,11 @@ WHERE d.tenant_id = $tenantId
   AND d.run_id = $runId;
 ```
 
-### 5.1. Tại sao không dùng `USE KEYS`?
+### 5.1. Why Not Use `USE KEYS`?
 
-`USE KEYS` hoặc predicate key-based có thể cho query một đường truy cập không phụ thuộc secondary index như bài muốn đo. Nếu sau đó thấy document ngay, ta chỉ chứng minh một đường query theo key, **không** so sánh đúng secondary-index visibility. Giữ nguyên SQL++ theo ba JSON fields ở trên.
+`USE KEYS` or key-based predicates can bypass the secondary index whose behavior this lab aims to measure. If a document appears immediately afterward, you have only proven key-based access—**not** compared secondary-index visibility. Keep the SQL++ predicate over the three JSON fields above.
 
-### 5.2. Xem `EXPLAIN` trước khi thu số liệu
+### 5.2. Inspect `EXPLAIN` Before Collecting Metrics
 
 ```sql
 EXPLAIN
@@ -158,24 +158,24 @@ WHERE d.tenant_id = "lab-tenant-a"
   AND d.run_id = "example-run";
 ```
 
-Kiểm tra index được planner chọn, vùng index scan, có cần fetch/sort hay không và độ phù hợp của các field JSON. Nếu plan khác dự kiến, phải ghi lại, không kết luận “đã đo index X” chỉ vì có lệnh `CREATE INDEX`.
+Inspect which index the planner selects, the index scan spans, whether `Fetch` or sort is required, and JSON field alignment. If the plan differs from expectations, record it—never claim "measured index X" merely because `CREATE INDEX` ran.
 
-### 5.3. Những lý do query không trả row dù không phải stale index
+### 5.3. Reasons a Query Returns Zero Rows Other Than Stale Index
 
-- Sai bucket/scope/collection.
-- Query dùng `status="SUSPENDED"` trong khi document là ACTIVE.
-- `run_id`/`tenant_id` bind sai hoặc dùng ID cũ.
-- Index chưa ONLINE.
-- Câu SQL++ lỗi syntax hoặc quyền Query Service.
-- Document đã hết TTL hoặc bị test khác xóa.
-- Query đang dùng type discriminator khác do Spring Data ánh xạ.
-- Truy vấn không thực sự được subscribe.
+- Wrong bucket/scope/collection.
+- Query filters `status="SUSPENDED"` while the document is `ACTIVE`.
+- `run_id`/`tenant_id` bound incorrectly or referencing an old ID.
+- Index is not `ONLINE` yet.
+- SQL++ syntax error or missing Query Service permissions.
+- Document expired via TTL or was deleted by another test.
+- Query uses a different Spring Data type discriminator.
+- The reactive publisher was never subscribed to.
 
-Hãy xác minh **KV readback + JSON field values + SQL++ parameters + plan** trước khi quy kết index lag.
+Verify **KV readback + JSON field values + SQL++ parameters + plan** before blaming index lag.
 
-## 6. Document mapping trong Spring Data Couchbase
+## 6. Document Mapping in Spring Data Couchbase
 
-Mặc dù phép đo AT_PLUS dùng SDK trực tiếp, cần hiểu cách ứng dụng Spring Data tạo và đọc dữ liệu.
+Although the `AT_PLUS` measurement uses the SDK directly, you should understand how a Spring Data app creates and reads documents.
 
 ```java
 package example.consistency;
@@ -219,7 +219,7 @@ public class ConsistencyDocument {
     public Integer getGeneration() { return generation; }
     public Long getVersion() { return version; }
 
-    // Constructor/factory và setters nghiệp vụ lược bỏ.
+    // Constructors/factories and domain setters omitted.
 }
 ```
 
@@ -243,18 +243,18 @@ public interface ConsistencyRepository
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `@Id` ánh xạ document key; không tự tạo JSON field `id`.
-- `@Field` map property Java sang tên field JSON.
-- `@Version` hỗ trợ optimistic locking/CAS theo Spring Data Couchbase release/đường ghi, **không** là query scan consistency.
-- `findById` thường truy cập KV theo ID.
-- Derived query theo ba thuộc tính thường qua SQL++/secondary index; cần kiểm chứng SQL++ thực thi và index.
-- Spring Data có thể thêm type discriminator như `_class` và metadata để map entity; document viết trực tiếp bằng SDK `JsonObject` **không tự mang đúng metadata của Spring Data entity**.
+- `@Id` binds the document key; it does not create an `id` JSON field automatically.
+- `@Field` maps a Java property to its JSON field name.
+- `@Version` supports optimistic locking/CAS per Spring Data Couchbase release/write path; it is **not** query scan consistency.
+- `findById` normally accesses KV by ID.
+- A derived query on three attributes normally runs via SQL++/secondary index; verify the actual SQL++ and index used.
+- Spring Data can add a type discriminator like `_class` and mapping metadata; documents written directly with SDK `JsonObject` **do not automatically carry Spring Data entity metadata**.
 
-**Quy tắc lab:** Những document insert trực tiếp bằng SDK được đọc lại qua SDK `get`/SQL++ trực tiếp. Một test `repository.save` độc lập phải tạo fixture bằng repository với mapping phù hợp, tránh kết luận sai do thiếu discriminator.
+**Lab rule:** Documents inserted directly via SDK are read back via SDK `get`/direct SQL++. An independent `repository.save` test must create its fixtures via the repository with matching mapping to avoid false failures from missing discriminators.
 
-## 7. Baseline: repository `save` rồi `findById`
+## 7. Baseline: Repository `save` Then `findById`
 
 ```java
 import reactor.core.publisher.Mono;
@@ -266,21 +266,21 @@ Mono<ConsistencyDocument> readAfterWrite =
         );
 ```
 
-Với một subscription, `findById` được thực thi **sau khi `save` trả thành công**. Đây là thứ tự reactive đúng. Đừng viết:
+Within a single subscription, `findById` executes **after `save` completes successfully**. That is proper reactive sequencing. Never write:
 
 ```java
-// Sai: hai subscription độc lập, không ràng buộc thứ tự.
+// Wrong: two independent subscriptions with no ordering guarantee.
 repository.save(document).subscribe();
 repository.findById(document.getId()).subscribe();
 ```
 
-Một KV read thông thường từ active path theo ID, trong điều kiện không có write/delete/TTL cạnh tranh, được kỳ vọng đọc thấy document sau write đã xác nhận. Nếu không, kiểm tra ID, namespace, TTL, lỗi hay đọc replica, thay vì đổ lỗi cho secondary index.
+A standard KV read on the active path by ID, absent concurrent writes/deletes/TTL, is expected to see the document right after a confirmed write. If it does not, check the ID, namespace, TTL, errors, or replica reads rather than blaming a secondary index.
 
-**Điều nó chưa chứng minh:** Query theo `WHERE tenant_id = ...` qua Query Service đã thấy cùng mutation.
+**What this does not prove:** That a `WHERE tenant_id = ...` query through the Query Service sees the same mutation yet.
 
-## 8. Baseline: SDK reactive insert rồi KV get
+## 8. Baseline: Reactive SDK Insert Then KV Get
 
-Thí nghiệm chính cần `MutationResult`. Dùng Couchbase Java SDK reactive với `Collection` trỏ đúng namespace test:
+The main experiment needs `MutationResult`. Use the reactive Couchbase Java SDK with `Collection` pointing to the test namespace:
 
 ```java
 import com.couchbase.client.java.Collection;
@@ -308,21 +308,21 @@ public Mono<JsonObject> insertThenKvGet(
 }
 ```
 
-Chạy với **ID mới**, không dùng lại cho `insert` ở thử nghiệm AT_PLUS. Khi insert complete, kiểm tra KV get trả `run_id` và `generation=1`. Đây là một luồng I/O non-blocking; không cần `block()`/`subscribe()` trong WebFlux service.
+Run with a **new ID**—do not reuse it for `insert` in the `AT_PLUS` experiment. Once the insert completes, verify KV get returns `run_id` and `generation=1`. This is a non-blocking I/O pipeline; never call `block()`/`subscribe()` inside a WebFlux service.
 
-### 8.1. KV và secondary index là hai đường khác nhau
+### 8.1. KV and Secondary Indexes Are Separate Paths
 
 ```text
-KV insert -> mutation được xác nhận -> KV get(docId)
-                                       |
-                                       +-> SQL++ WHERE field
-                                            -> Query Service
-                                            -> secondary index
+KV insert -> mutation acknowledged -> KV get(docId)
+                                   |
+                                   +-> SQL++ WHERE field
+                                        -> Query Service
+                                        -> secondary index
 ```
 
-KV get không cần chờ secondary index cho key lookup. SQL++ query có index freshness semantics riêng. Vì thế “KV thấy nhưng SQL++ chưa thấy” không đủ để nói Couchbase làm mất dữ liệu.
+KV get does not wait on secondary indexes for key lookups. SQL++ queries have separate index freshness semantics. Hence "KV sees it while SQL++ does not yet" is never proof that Couchbase lost data.
 
-## 9. Mode 1 — SQL++ mặc định/`NOT_BOUNDED`
+## 9. Mode 1 — Default SQL++ / `NOT_BOUNDED`
 
 Java SDK 3.x:
 
@@ -335,11 +335,11 @@ QueryOptions ordinary = queryOptions()
     .scanConsistency(QueryScanConsistency.NOT_BOUNDED);
 ```
 
-Mode này không yêu cầu Query Service phải đợi index thấy mutation vừa ghi. Kết quả hợp lệ có thể là 0 row **hoặc** 1 row ở trial insert mới. Nếu index đã bắt kịp nhanh, `NOT_BOUNDED` vẫn thấy row.
+This mode does not require the Query Service to wait for indexes to reflect recent mutations. Either 0 rows **or** 1 row is a valid outcome in a fresh insert trial. If the index caught up quickly, `NOT_BOUNDED` still returns the row.
 
-**Sai:** `assertEquals(0, rowCount)` như một bảo đảm của mode này.
+**Wrong:** `assertEquals(0, rowCount)` as a guaranteed property of this mode.
 
-**Đúng:** Ghi lại số row/elapsed time và so sánh với query consistency mạnh trong cùng điều kiện; nếu không thấy, điều tra query/index/TTL/parameters trước khi kết luận.
+**Right:** Record row count and elapsed time and compare against stronger consistency modes under identical conditions; if the row is missing, verify query/index/TTL/parameters before concluding lag.
 
 ## 10. Mode 2 — SQL++ `REQUEST_PLUS`
 
@@ -348,21 +348,21 @@ QueryOptions requestPlus = queryOptions()
     .scanConsistency(QueryScanConsistency.REQUEST_PLUS);
 ```
 
-`REQUEST_PLUS` yêu cầu index liên quan đáp ứng mốc consistency của query trước khi trả kết quả tương ứng. Vì có thể phải chờ index, mode này có thể tăng thời gian chờ hoặc timeout khi index backlog.
+`REQUEST_PLUS` requires relevant indexes to catch up to the query's consistency timestamp before returning results. Because it may have to wait for indexes, this mode can increase wait time or time out during an index backlog.
 
-Nó **không**:
+It **does not**:
 
-- Mở transaction nhiều document.
-- Tăng durability cho mutation trước đó.
-- Ngăn một writer khác cập nhật cùng document.
-- Tạo snapshot không đổi cho nhiều HTTP requests.
-- Bảo đảm query nhanh hoặc luôn trả row khi predicate không khớp/TTL đã hết hạn.
+- Open a multi-document transaction.
+- Strengthen durability of the prior mutation.
+- Prevent another writer from updating the same document.
+- Create an immutable snapshot across multiple HTTP requests.
+- Guarantee fast queries or returned rows when predicates mismatch or TTL expired.
 
-Trong fixture không có race, sau insert đã xác nhận và điều kiện query đúng, một query REQUEST_PLUS hoàn thành bình thường được kỳ vọng thấy mutation.
+In an isolated fixture with no races, after a confirmed insert and with matching predicates, a normally completing `REQUEST_PLUS` query is expected to see the mutation.
 
-## 11. Mode 3 — `AT_PLUS` với mutation token
+## 11. Mode 3 — `AT_PLUS` with Mutation Token
 
-Sau KV `insert`/`replace`, SDK có thể trả `MutationResult` chứa mutation token. Từ đó:
+After a KV `insert`/`replace`, the SDK can return a `MutationResult` carrying a mutation token. From that:
 
 ```java
 import com.couchbase.client.java.query.MutationState;
@@ -372,11 +372,11 @@ MutationState state = MutationState.from(mutationResult);
 QueryOptions atPlus = queryOptions().consistentWith(state);
 ```
 
-Đây là cách ràng buộc query với mutation cụ thể. `consistentWith` không cần `REQUEST_PLUS` cùng lúc; hãy dùng **QueryOptions mới** cho mỗi mode.
+This binds the query to the specific mutation. `consistentWith` does not need `REQUEST_PLUS` alongside it; create a **fresh `QueryOptions`** for each mode.
 
-### 11.1. Token không khả dụng
+### 11.1. Unavailable Token
 
-Tùy SDK/Server config, mutation token có thể thiếu:
+Depending on SDK/Server configuration, the mutation token may be absent:
 
 ```java
 if (mutationResult.mutationToken().isEmpty()) {
@@ -386,15 +386,15 @@ if (mutationResult.mutationToken().isEmpty()) {
 }
 ```
 
-Trong báo cáo, ghi `AT_PLUS: NOT_RUN` và lý do khi không có token. **Không** dùng CAS hoặc thời điểm hiện tại để tự chế token; không thay bằng REQUEST_PLUS rồi gắn nhãn AT_PLUS.
+In your report, record `AT_PLUS: NOT_RUN` with the reason whenever the token is absent. **Never** synthesize a token from CAS or current time, and never substitute `REQUEST_PLUS` and label it `AT_PLUS`.
 
-### 11.2. AT_PLUS và REQUEST_PLUS khác phạm vi
+### 11.2. `AT_PLUS` and `REQUEST_PLUS` Differ in Scope
 
-Mutation state mô tả các mutation được chỉ định mà query cần thấy. `REQUEST_PLUS` có yêu cầu index freshness theo mốc query; giữa hai mode có thể khác mức chờ khi có nhiều writes khác trên cluster. Không khẳng định AT_PLUS **luôn** nhanh hơn; cần đo với query plan/load tương đương.
+A mutation state describes the specific mutations the query must observe. `REQUEST_PLUS` requires index freshness up to the query timestamp; wait times between the two modes can diverge when many unrelated writes occur across the cluster. Never claim `AT_PLUS` is **always** faster—measure under comparable query plans and load.
 
-## 12. Dùng một SQL++ và named parameters cho mọi mode
+## 12. Using One SQL++ Query and Named Parameters for Every Mode
 
-Java SDK 3.x, với `Cluster` và `QueryOptions`:
+Java SDK 3.x, with `Cluster` and `QueryOptions`:
 
 ```java
 import com.couchbase.client.java.Cluster;
@@ -431,13 +431,13 @@ public Flux<JsonObject> queryByRunId(
 }
 ```
 
-**Lưu ý phiên bản:** Đây là dạng API của SDK Java 3.x, phải đối chiếu imports/signatures với dependency thực tế. `QueryOptions` nên được tạo **mới cho từng query**, không dùng chung một instance mutable giữa các requests hoặc giữa nhiều subscriptions đồng thời.
+**Version note:** This shows the Java SDK 3.x API shape; verify imports and signatures against your actual dependencies. Create a **new `QueryOptions`** per query rather than sharing a mutable instance across concurrent requests or subscriptions.
 
-Không nối chuỗi SQL++ từ `runId`/tenant do client gửi. Named parameters tránh lỗi escaping và giảm nguy cơ injection. Bucket/scope/collection phải được kiểm soát phía server, không cho client tự chọn ngoài quyền.
+Never concatenate client-supplied `runId`/tenant values into SQL++. Named parameters avoid escaping bugs and reduce injection risk. Bucket/scope/collection must remain server-controlled rather than client-selectable beyond authorization.
 
-## 13. Ghi lại quan sát mỗi lần query
+## 13. Recording Observations per Query
 
-Một record tối thiểu:
+A minimal record:
 
 ```java
 public record Observation(
@@ -485,18 +485,18 @@ public Mono<Observation> observe(
 }
 ```
 
-`Mono.defer` bắt đầu đồng hồ **khi có subscription**, không phải lúc tạo biến. `collectList` chỉ phù hợp vì `run_id` mỗi trial là duy nhất và dự kiến 0–1 row; không áp dụng nguyên mẫu cho một query production có thể trả hàng triệu row.
+`Mono.defer` starts the timer **at subscription time**, not when the variable is constructed. `collectList` is safe only because `run_id` is unique per trial and yields 0–1 rows; never apply it verbatim to a production query returning millions of rows.
 
-**Diễn giải số đo:**
+**Interpreting measurements:**
 
-- `clientElapsedMillis` bao gồm scheduling, SDK, network, Query Service và decode; **không phải server execution time thuần**.
-- `rowCount > 1` là dấu hiệu test fixture/predicate có vấn đề; không che bằng `take(1)`.
-- Lỗi phải được phát xuống test/report, không chuyển bằng `onErrorResume(error -> Mono.just(emptyObservation))`.
-- Không có row khác hẳn query timeout hoặc permission error.
+- `clientElapsedMillis` includes scheduling, SDK, network, Query Service, and decoding; it is **not pure server execution time**.
+- `rowCount > 1` indicates a broken test fixture or predicate; never hide it with `take(1)`.
+- Errors must propagate to the test/report—never swallow them with `onErrorResume(error -> Mono.just(emptyObservation))`.
+- Returning zero rows is completely distinct from a query timeout or permission error.
 
-## 14. Thực hiện ba mode từ cùng mutation
+## 14. Running All Three Modes from the Same Mutation
 
-Kết hợp các helper trên trong một class `ConsistencyLab` đã inject `Cluster` và `Collection`. Cấu trúc Java SDK 3.x minh họa:
+Combine the helpers above inside a `ConsistencyLab` class with injected `Cluster` and `Collection`. Illustrative Java SDK 3.x structure:
 
 ```java
 import com.couchbase.client.java.Cluster;
@@ -574,21 +574,21 @@ public Mono<Trial> runTrial(
 }
 ```
 
-**Code ví dụ là một đoạn class, không phải ứng dụng hoàn chỉnh**: cần gom `SELECT_SQL`, `queryByRunId` và `observe` vào cùng component, cấu hình cluster/collection test, exception handling, transaction scope nếu có và dependency đúng release.
+**This sample code is a class excerpt, not a complete application:** combine `SELECT_SQL`, `queryByRunId`, and `observe` in one component, wire test cluster/collection configuration, exception handling, transaction scopes if applicable, and release-matched dependencies.
 
-### 14.1. Tại sao một mutation chứ không phải ba?
+### 14.1. Why One Mutation Instead of Three?
 
-Nếu chạy ba `insert` độc lập cùng ID, hai lệnh sau sẽ gặp duplicate. Nếu dùng ID khác cho mỗi mode trong cùng một phép đo mà không kiểm soát biến, dữ liệu/index state không còn tương đương. Thiết kế trên tạo **một mutation** rồi chạy ba queries với cùng `runId`.
+Running three separate `insert` calls with the same ID fails on duplicates for the second and third. Using different IDs per mode within a single measurement without controlling variables means data and index states are no longer equivalent. This design creates **one mutation** and runs all three queries against the same `runId`.
 
-### 14.2. Tại sao NOT_BOUNDED chạy trước?
+### 14.2. Why Does `NOT_BOUNDED` Run First?
 
-Thử `NOT_BOUNDED` ngay sau insert làm tăng cơ hội quan sát secondary-index lag. Sau `AT_PLUS` hoặc `REQUEST_PLUS`, index có thể đã tiến thêm, khiến một phép thử mặc định ở cuối dễ thấy document.
+Testing `NOT_BOUNDED` immediately after `insert` maximizes the chance of observing secondary-index lag. After `AT_PLUS` or `REQUEST_PLUS`, the index has already advanced, making a trailing default query much more likely to see the document.
 
-**Cảnh báo về tính công bằng:** Ba queries được thực hiện tại các thời điểm khác nhau; một trial không đủ để kết luận mode nào nhanh hơn. Muốn nghiên cứu latency, chạy nhiều trial độc lập với run ID mới, đổi thứ tự có kiểm soát và ghi thời điểm/load.
+**Fairness warning:** The three queries run at slightly different instants; a single trial cannot prove which mode is faster. To study latency, run many independent trials with fresh run IDs, vary execution order in a controlled manner, and log timestamps and load.
 
-### 14.3. Thiếu mutation token thì làm gì?
+### 14.3. What to Do If the Mutation Token Is Missing?
 
-Code trả lỗi rõ vì trial yêu cầu đủ ba mode. Một harness hoàn thiện có thể ghi:
+The code throws an explicit error because a full trial requires all three modes. A fuller test harness can log:
 
 ```text
 NOT_BOUNDED:  RUN
@@ -596,11 +596,11 @@ AT_PLUS:      NOT_RUN (mutation token unavailable)
 REQUEST_PLUS: RUN
 ```
 
-Không được báo một query `NOT_BOUNDED` tình cờ thấy row là “AT_PLUS PASS”. Việc có token là **điều kiện thực nghiệm**, không phải điều có thể giả lập bằng `MutationState` rỗng.
+Never report a `NOT_BOUNDED` query that happened to see the row as "AT_PLUS PASS." Having a valid token is an **experimental precondition**, not something you can fake with an empty `MutationState`.
 
-## 15. Chạy nhiều trial không gây tải lớn
+## 15. Running Multiple Trials Without Heavy Load
 
-Ví dụ service `lab` wrapper có method `runTrial(tenantId,runId)`:
+Example using a `lab` wrapper exposing `runTrial(tenantId,runId)`:
 
 ```java
 import java.util.UUID;
@@ -617,13 +617,13 @@ Mono<java.util.List<Trial>> experiment = Flux.range(1, 20)
     .collectList();
 ```
 
-`concatMap` giúp chạy các trial **tuần tự**. Số lượng 20 document nhỏ đủ cho bài đầu tiên; tăng concurrency là **một biến khác** và phải được ghi rõ khi thử tải riêng.
+`concatMap` executes trials **sequentially**. Twenty documents is small enough for an initial lab; increasing concurrency is **a separate variable** that must be documented in dedicated load tests.
 
-Không thêm `Thread.sleep` giữa insert và query: nó thay đổi cơ hội index bắt kịp và có thể khiến lab không còn kiểm tra “đọc ngay sau ghi”. Không tự `subscribe()` nhiều lần vào cùng publisher `insert`.
+Never add `Thread.sleep` between insert and query: it gives the index time to catch up and defeats testing "read immediately after write." Never call `subscribe()` multiple times on the same `insert` publisher.
 
-## 16. `StepVerifier`: assert bảo đảm, không assert tình cờ
+## 16. `StepVerifier`: Assert Guarantees, Not Coincidences
 
-Một integration test khi có index ONLINE, query đúng, mutation token và TTL hợp lệ:
+An integration test with an `ONLINE` index, valid query, mutation token, and valid TTL:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -651,9 +651,9 @@ void requestPlusAndAtPlusObserveOwnWrite() {
 }
 ```
 
-**Tại sao `NOT_BOUNDED` không bị buộc = 0?** Vì nó cho phép dùng trạng thái index hiện có, không bắt buộc query phải stale. Một lần thực nghiệm thấy dữ liệu ngay là hoàn toàn hợp lệ.
+**Why is `NOT_BOUNDED` not forced to `== 0`?** Because it is allowed to read whatever index state is current—it does not force stale results. Seeing the document immediately is completely valid.
 
-### 16.1. Test KV riêng
+### 16.1. Separate KV Test
 
 ```java
 StepVerifier.create(
@@ -666,67 +666,67 @@ StepVerifier.create(
     .verifyComplete();
 ```
 
-`key` là ID mới; `body` có `run_id=expectedRunId`. Test trên chỉ kiểm tra KV path, không chứng minh SQL++ secondary-index visibility.
+`key` is a fresh ID; `body` contains `run_id=expectedRunId`. This test verifies only the KV path—not SQL++ secondary-index visibility.
 
-### 16.2. Test không thể chạy AT_PLUS
+### 16.2. When `AT_PLUS` Cannot Run
 
-Nếu SDK không trả mutation token, test phải báo **SKIPPED/NOT_RUN có lý do cụ thể** hoặc fail setup đúng chính sách. Không sửa assertion thành REQUEST_PLUS rồi khẳng định đó là AT_PLUS.
+If the SDK returns no mutation token, the test must report **SKIPPED/NOT_RUN with a specific reason** or fail setup per policy. Never alter the assertion to `REQUEST_PLUS` and claim it tested `AT_PLUS`.
 
-## 17. Bảng mẫu để ghi số liệu
+## 17. Sample Table for Recording Measurements
 
-| Trial | Operation/mode | KV đã xác nhận? | SQL++ thấy generation 1? | Row count | Latency client (ms) | Lỗi/ghi chú |
+| Trial | Operation / Mode | KV Confirmed? | SQL++ Saw Generation 1? | Row Count | Client Latency (ms) | Errors / Notes |
 | --- | --- | --- | --- | --- | --- | --- |
-| 001 | KV get | ... | Không áp dụng | ... | ... | ... |
+| 001 | KV get | ... | Not applicable | ... | ... | ... |
 | 001 | NOT_BOUNDED | ... | ... | ... | ... | ... |
 | 001 | AT_PLUS | ... | ... | ... | ... | ... |
 | 001 | REQUEST_PLUS | ... | ... | ... | ... | ... |
-| 002 | KV get | ... | Không áp dụng | ... | ... | ... |
+| 002 | KV get | ... | Not applicable | ... | ... | ... |
 | 002 | NOT_BOUNDED | ... | ... | ... | ... | ... |
 | 002 | AT_PLUS | ... | ... | ... | ... | ... |
 | 002 | REQUEST_PLUS | ... | ... | ... | ... | ... |
 
-Không điền số liệu giả vào bảng. Khi timeout/exception, để một dòng lỗi rõ ràng, không nhập `rowCount=0` như thể query hoàn tất rỗng.
+Never enter fabricated numbers into the table. On a timeout or exception, record a clear error entry rather than writing `rowCount=0` as if the query completed empty.
 
-### 17.1. Thống kê sau nhiều trial
+### 17.1. Statistics Across Multiple Trials
 
-Gợi ý tính:
+Suggested summaries:
 
-- Tỉ lệ `NOT_BOUNDED` thấy row trong N trial **trong điều kiện đã đo**.
-- Median và p95 latency của từng mode.
-- Số query timeout/lỗi.
-- Số mutation token unavailable.
-- Số trường hợp index/plan không đúng fixture.
-- Chênh lệch giữa client latency và Server query metrics khi có.
+- Rate at which `NOT_BOUNDED` saw the row across N trials **under measured conditions**.
+- Median and p95 latency per mode.
+- Count of query timeouts/errors.
+- Count of unavailable mutation tokens.
+- Count of cases where index/plan mismatched the fixture.
+- Difference between client latency and Server query metrics when available.
 
-Kết luận “`NOT_BOUNDED` 20/20 thấy row” **không** được viết lại thành “`NOT_BOUNDED` đảm bảo read-your-own-write”.
+An observation that "`NOT_BOUNDED` saw the row in 20/20 trials" must **never** be rewritten as "`NOT_BOUNDED` guarantees read-your-own-write."
 
-## 18. Vì sao index lag có thể không tái hiện được?
+## 18. Why Might Index Lag Fail to Reproduce?
 
-Các nguyên nhân hợp lý:
+Plausible reasons:
 
-1. Index Service cập nhật nhanh.
-2. Khoảng thời gian từ response insert tới query đủ để index catch up.
-3. Cluster test ít dữ liệu và nhẹ tải.
-4. Query được lập kế hoạch theo đường truy cập khác dự kiến.
-5. Một lần query consistency mạnh đã làm index tiến lên trước phép đo khác.
-6. Code vô tình đo document cũ hoặc trùng `run_id`.
-7. Query có một predicate chưa cần index như `USE KEYS`.
-8. Chỉ kiểm tra row tồn tại, không kiểm tra bản `generation` vừa update.
+1. The Index Service updates rapidly.
+2. Time between the insert response and query dispatch allowed the index to catch up.
+3. The test cluster has little data and light load.
+4. The query used a different access path than expected.
+5. An earlier strong-consistency query advanced the index before another measurement.
+6. Code accidentally read an old document or reused `run_id`.
+7. The query contained a key predicate like `USE KEYS`.
+8. Tests checked only row existence rather than checking the newly updated `generation`.
 
-Phản ứng đúng: ghi kết quả, kiểm tra `EXPLAIN`/mutation tokens/elapsed time/fixture. **Không** gây tải phá hoại lên môi trường chung để ép một stale read.
+Correct response: record the outcome and inspect `EXPLAIN`, mutation tokens, elapsed times, and fixtures. **Never** inject disruptive load into a shared environment just to force a stale read.
 
-## 19. Thí nghiệm update: nhìn thấy row chưa chắc thấy giá trị mới
+## 19. Update Experiment: Seeing a Row Does Not Mean Seeing the New Value
 
-Với document đã tồn tại:
+Starting from an existing document:
 
-1. Insert `generation=1`, `status=ACTIVE`, đợi baseline index nhất quán.
-2. Dùng KV `replace` hoặc mutation có điều kiện đổi `generation=2`.
-3. Ghi `MutationResult` của **update**, không chỉ của insert.
-4. Dùng KV get xác nhận `generation=2`.
-5. Chạy ba query modes với **predicate ổn định** và select `generation`.
-6. So sánh giá trị 1/2, không chỉ `rowCount`.
+1. Insert `generation=1`, `status=ACTIVE`, and wait for baseline index consistency.
+2. Use KV `replace` or a conditional mutation to set `generation=2`.
+3. Capture `MutationResult` from the **update**, not just the initial insert.
+4. Use KV get to confirm `generation=2`.
+5. Run all three query modes with **unchanged predicates** and project `generation`.
+6. Compare values `1` vs. `2`, not merely `rowCount`.
 
-SDK update mẫu, trên **test collection**:
+Sample SDK update on the **test collection**:
 
 ```java
 JsonObject updated = JsonObject.create()
@@ -740,56 +740,57 @@ Mono<?> update = collection.reactive()
     .replace(documentId, updated);
 ```
 
-Trong code đo thực tế, **giữ lại `MutationResult` của replace** để làm `MutationState`. Không dùng một `Mono<Void>` đã loại bỏ kết quả nếu mục tiêu là AT_PLUS. Nếu có concurrent writers, dùng CAS/`@Version`/conditional replace phù hợp, không overwrite mù quáng.
+In real measurement code, **retain the `MutationResult` from `replace`** to build `MutationState`. Never discard the result into `Mono<Void>` if your goal is `AT_PLUS`. When concurrent writers exist, use CAS/`@Version`/conditional replace rather than overwriting blindly.
 
-### 19.1. Cẩn thận với query plan và projection
+### 19.1. Watch Out for Query Plans and Projections
 
-Một index covering và một query có Fetch document có thể có behavior quan sát version khác nhau do thời điểm index/fetch. Khi viết báo cáo, ghi index plan và field `generation` thực tế. Không tự hứa mọi trường hợp `NOT_BOUNDED` sẽ trả version 1 trước version 2.
+A covering index and a query with a document `Fetch` can observe versions differently depending on index/fetch timing. Record the actual index plan and `generation` value in your report. Never promise that `NOT_BOUNDED` will always return version 1 before version 2.
 
-### 19.2. Không đổi cả predicate khi muốn đo version
+### 19.2. Do Not Change the Filter Predicate While Measuring Versions
 
-Nếu bạn đổi `status=ACTIVE` sang `SUSPENDED`, một query `WHERE status='ACTIVE'` trả **0 row** có thể là kết quả đúng khi index đã bắt kịp, không phải mất document. Dùng điều kiện ổn định `tenant_id + run_id` và select `status/generation` cho bài kiểm tra state; query theo ACTIVE membership là một phép đo **riêng**.
-## 20. Những khái niệm khác không được nhầm với scan consistency
+If you change `status=ACTIVE` to `SUSPENDED`, a query `WHERE status='ACTIVE'` returning **0 rows** can be the exact right result once the index updates—not a lost document. Keep a stable predicate `tenant_id + run_id` and select `status`/`generation` for version checks; querying `ACTIVE` membership is a **separate** measurement.
 
-### 20.1. Durability — mutation được xác nhận ở đâu?
+## 20. Other Concepts That Must Not Be Confused with Scan Consistency
 
-Durability trả lời câu hỏi **mức xác nhận lưu trữ/replica** của mutation theo option và cluster hỗ trợ. Chọn durability mạnh hơn không làm secondary index nhất thiết cập nhật trước khi KV mutation trả kết quả.
+### 20.1. Durability — Where Was the Mutation Confirmed?
 
-| Câu hỏi | Cơ chế liên quan |
+Durability answers **how many storage/replica copies acknowledged** the mutation per options and cluster support. Selecting stronger durability does not guarantee secondary indexes update before the KV mutation returns success.
+
+| Question | Relevant Mechanism |
 | --- | --- |
-| KV mutation đã được xác nhận theo mức durable nào? | KV durability option. |
-| SQL++ theo field đã thấy mutation chưa? | Query scan consistency và index. |
-| Có writer khác overwrite document không? | CAS/optimistic locking. |
-| Hai document có cùng commit hoặc cùng rollback? | Transaction API. |
-| Document đã hết hạn chưa? | TTL/expiration. |
+| At what durability level was the KV mutation acknowledged? | KV durability options. |
+| Has SQL++ by attribute observed the mutation yet? | Query scan consistency and indexes. |
+| Can another writer overwrite the document? | CAS / optimistic locking. |
+| Do two documents commit or roll back together? | Transaction API. |
+| Has the document expired? | TTL / expiration. |
 
-Nếu muốn đo durability, hãy tạo **thí nghiệm riêng** và giữ các yếu tố khác không đổi. Đừng thay đồng thời durability và query mode rồi khẳng định độ trễ khác nhau chỉ vì `REQUEST_PLUS`.
+To measure durability, run a **dedicated experiment** holding everything else constant. Never change durability and query consistency simultaneously and attribute latency differences solely to `REQUEST_PLUS`.
 
-### 20.2. CAS — bảo vệ cạnh tranh, không làm index mạnh hơn
+### 20.2. CAS — Concurrency Protection, Not Stronger Index Freshness
 
-`@Version`/CAS giúp phát hiện một writer dùng version cũ khi thay đổi cùng document. CAS từ KV mutation **không phải mutation token cho AT_PLUS**. Một phép read-after-write KV ổn định không có nghĩa hai request cập nhật liên tiếp sẽ không mất dữ liệu nếu không có CAS/điều kiện mutation.
+`@Version`/CAS detects when a writer modifies a document using a stale version. The CAS value from a KV mutation **is not an `AT_PLUS` mutation token**. Reliable KV read-after-write does not prevent two sequential updates from losing changes without CAS or conditional mutations.
 
-### 20.3. Replica reads — không dùng làm baseline
+### 20.3. Replica Reads — Do Not Use as the Baseline
 
-`getAnyReplica`/`getAllReplicas` có thể đọc bản sao với freshness khác active path. Bài này dùng **KV get thường** để tránh trộn thêm yếu tố replica lag. Nếu nghiên cứu replica consistency, ghi rõ API và tách thành bài thử mới.
+`getAnyReplica`/`getAllReplicas` can return replica copies with different freshness than the active path. This exercise uses **standard KV get** to avoid mixing replica lag into results. To study replica consistency, document the exact API and isolate it in a separate test.
 
-## 21. TTL và expiration: nguồn sai lệch khi thử nghiệm
+## 21. TTL and Expiration: Sources of Skew in Experiments
 
-Một document TTL 1 giây có thể đã hết hạn trong khi `REQUEST_PLUS` đang đợi index. Khi đó query trả empty **không chứng minh** mức nhất quán không hoạt động: có thể document không còn hợp lệ ở thời điểm query.
+A document with a 1-second TTL may expire while `REQUEST_PLUS` waits on an index. Seeing an empty result then **does not prove** consistency failed: the document was no longer valid at query time.
 
-Quy tắc cho baseline:
+Baseline rules:
 
-- Không đặt TTL, hoặc dùng expiry đủ dài để test/query/report hoàn tất.
-- Không chạy cleanup cùng lúc với read measurements.
-- Không tái sử dụng ID và run ID.
-- Khi update, kiểm tra mutation option có giữ hay thay TTL theo SDK version.
-- Nếu cần mô phỏng expiration, chạy một trial riêng được gắn nhãn rõ, không trộn vào kết quả index visibility.
+- Omit TTL, or set an expiry long enough for tests, queries, and reporting to finish.
+- Never run cleanup concurrently with read measurements.
+- Never reuse IDs or run IDs.
+- On updates, verify whether mutation options preserve or reset TTL in your SDK version.
+- To simulate expiration, run a clearly labeled separate trial rather than mixing it into index-visibility results.
 
-TTL, CAS và consistency là **ba chiều độc lập**. Một document hết hạn, một query chưa thấy index entry và một update CAS conflict phải được phân loại khác nhau.
+TTL, CAS, and consistency are **three independent dimensions**. An expired document, a lagging index entry, and a CAS conflict must each be classified differently.
 
-## 22. Transaction: nhất quán của query không tạo tính nguyên tử
+## 22. Transactions: Query Consistency Does Not Create Atomicity
 
-Giả sử cần trừ 50 điểm A, cộng 50 điểm B và ghi ledger. Cách viết:
+Suppose you must deduct 50 points from A, add 50 points to B, and write a ledger entry. Writing:
 
 ```java
 Mono<Void> workflow = repository.save(accountA)
@@ -797,23 +798,23 @@ Mono<Void> workflow = repository.save(accountA)
     .then();
 ```
 
-**Không phải transaction**. Nếu A đã ghi nhưng B lỗi, A có thể vẫn bị trừ điểm. Dùng `REQUEST_PLUS` cho query sau đó không rollback A và không làm ledger tự xuất hiện.
+is **not a transaction**. If A saves and B fails, A remains deducted. Running `REQUEST_PLUS` on a subsequent query neither rolls back A nor materializes the missing ledger entry.
 
-Nếu cần nguyên tử nhiều documents, dùng **Couchbase SDK transaction API hoặc Spring transaction infrastructure thật sự hỗ trợ resource đang dùng** theo version. Trong transaction callback, mọi operation phải tham gia attempt context; một `cluster.reactive().query(...)` bình thường không được mặc định tham gia giao dịch SDK chỉ vì gọi ở cùng block Java.
+When multi-document atomicity is required, use the **Couchbase SDK transaction API or Spring transaction infrastructure that genuinely supports your target resource** for your release. Inside a transaction callback, every operation must join the transaction attempt context; a plain `cluster.reactive().query(...)` does not automatically join an SDK transaction just by appearing in the same Java block.
 
-### 22.1. Query sau commit
+### 22.1. Queries After Commit
 
-Sau transaction được xác nhận commit, một SQL++ query **ngoài transaction** theo secondary index vẫn cần mức scan consistency phù hợp với yêu cầu hiển thị. Một query tạm thời chưa thấy ledger **không tự chứng minh transaction rollback**; trước tiên hãy kiểm tra transaction result, KV ID, TTL, namespace và query/index.
+Once a transaction commits, a SQL++ query **outside the transaction** over a secondary index still needs scan consistency matching display requirements. A query temporarily missing the ledger **does not prove the transaction rolled back**; check transaction outcome, KV ID, TTL, namespace, and query/index first.
 
-### 22.2. Timeout khi commit không đồng nghĩa abort
+### 22.2. Timeout at Commit Does Not Mean Abort
 
-Nếu caller timeout đúng lúc commit, outcome có thể chưa rõ. Cần idempotency/ledger và reconciliation thay vì bắt đầu transaction mới với command ID khác. Scan consistency mạnh không thay quy trình xác minh này.
+If a caller times out right at commit, the outcome is ambiguous. Use idempotency/ledgers and reconciliation rather than starting a brand-new transaction with a new command ID. Stronger scan consistency does not replace reconciliation.
 
-## 23. Deadline, retry và cancellation trong thí nghiệm
+## 23. Deadlines, Retries, and Cancellation in Experiments
 
-`REQUEST_PLUS` và `AT_PLUS` có thể phải đợi index. Nếu index backlog, query có thể timeout và SDK/Reactor phát lỗi. Đó là **kết quả cần ghi lại**, không phải lý do tự biến thành row count bằng 0.
+`REQUEST_PLUS` and `AT_PLUS` can wait on indexes. During an index backlog, queries can time out and emit errors from the SDK or Reactor. That is **an experimental result to record**, not an excuse to coerce `rowCount` to `0`.
 
-Ví dụ:
+Example:
 
 ```java
 Mono<Observation> timed = observe(
@@ -826,86 +827,86 @@ Mono<Observation> timed = observe(
     .timeout(java.time.Duration.ofSeconds(5));
 ```
 
-`Mono.timeout` chỉ giới hạn thời gian chờ ở ranh giới Reactor; cần query options/timeout của SDK/Query Service tương ứng nếu muốn giới hạn công việc backend theo đúng API/version.
+`Mono.timeout` bounds waiting only at the Reactor boundary; configure matching SDK/Query Service timeout options per API version if you also need backend work bounded.
 
-### 23.1. Không retry vô hạn một query đang chờ index
+### 23.1. Never Infinitely Retry a Query Waiting on Indexes
 
-Sai:
+Wrong:
 
 ```java
-// Anti-pattern: index backlog có thể khiến retry storm.
+// Anti-pattern: index backlog can trigger a retry storm.
 observe(cluster, tenantId, runId, "REQUEST_PLUS", options)
     .retry(100);
 ```
 
-Khi phải retry lỗi tạm thời, đặt **retry budget + backoff/jitter + deadline tổng**, giới hạn số queries in-flight và quan sát Query Service. Không retry validation, syntax, permission hoặc thiếu index bằng cách lặp y nguyên câu query.
+When retrying transient errors, enforce a **retry budget + backoff/jitter + overall deadline**, cap in-flight queries, and monitor the Query Service. Never blindly retry validation, syntax, permission, or missing-index errors with the same query.
 
-### 23.2. Cancellation chỉ là tín hiệu tới upstream
+### 23.2. Cancellation Is Only an Upstream Signal
 
-Khi client đóng tab hoặc test `thenCancel()`, Reactor có thể hủy subscription. Nhưng SDK/Server có thể đã xử lý một phần query; với mutation, cancellation **không bảo đảm rollback**. Không dùng `doFinally(CANCEL)` làm bằng chứng chưa ghi. Trong lab, giữ danh sách ID và xác minh state cuối bằng KV sau sự cố.
+When a user closes a browser tab or a test calls `thenCancel()`, Reactor cancels the subscription. However, the SDK/server may have already executed part of the query; for mutations, cancellation **does not guarantee rollback**. Never use `doFinally(CANCEL)` as proof nothing was written. In the lab, retain your ID list and inspect final KV state after errors.
 
-### 23.3. Error khác empty
+### 23.3. Errors Are Not Empty Results
 
-`Mono.empty()`/`Flux.empty()` là completion không có item. `onError` là lỗi. Không dùng:
+`Mono.empty()`/`Flux.empty()` signals completion with zero items. `onError` signals failure. Never write:
 
 ```java
-// Sai: biến timeout/permission/index error thành "chưa thấy document".
+// Wrong: disguising timeouts/permission/index errors as "document not found".
 queryFlux.onErrorResume(error -> Flux.empty());
 ```
 
-Nếu cần báo cáo, phân loại `NOT_FOUND`, `QUERY_ERROR`, `TIMEOUT`, `TOKEN_UNAVAILABLE` và `NOT_RUN` riêng.
+In reports, classify `NOT_FOUND`, `QUERY_ERROR`, `TIMEOUT`, `TOKEN_UNAVAILABLE`, and `NOT_RUN` distinctly.
 
-## 24. Giải thích kết quả và xác minh index
+## 24. Explaining Results and Verifying Indexes
 
-Khi trial cho thấy KV get có document nhưng SQL++ NOT_BOUNDED không thấy, hãy đi lần lượt:
+When a trial shows KV get finds the document while `NOT_BOUNDED` SQL++ misses it, check in order:
 
-1. **KV:** đúng document key, đúng namespace, đúng `run_id`/`status`/`generation`?
-2. **SQL++:** statement và named parameters đúng giá trị không?
-3. **Index:** trạng thái ONLINE và `EXPLAIN` có dùng secondary index kỳ vọng không?
-4. **TTL/race:** document có thể hết hạn, bị cập nhật/xóa bởi worker khác không?
-5. **Consistency:** `REQUEST_PLUS`/`AT_PLUS` có hoàn thành bình thường và thấy mutation không?
-6. **Metric:** Query latency, index scan/fetch và SDK tracing có ủng hộ giả thuyết không?
-7. **Thời điểm:** ba queries chạy lúc nào; có query consistency mạnh trước đó không?
+1. **KV:** right document key, right namespace, right `run_id`/`status`/`generation`?
+2. **SQL++:** statement and named parameters carry exact expected values?
+3. **Index:** state is `ONLINE` and `EXPLAIN` uses the expected secondary index?
+4. **TTL/race:** could the document have expired or been modified/deleted by another worker?
+5. **Consistency:** did `REQUEST_PLUS`/`AT_PLUS` complete cleanly and see the mutation?
+6. **Metrics:** do query latency, index scan/fetch counts, and SDK tracing align with the hypothesis?
+7. **Timing:** when did each of the three queries execute, and did any strong-consistency query precede them?
 
-Nếu mọi điều kiện được giữ và query mạnh thấy mutation mà NOT_BOUNDED vừa trước đó không thấy, đây là bằng chứng **phù hợp với index lag** tại thời điểm truy vấn. Tuy nhiên, không suy ra một con số cố định “Couchbase index chậm N ms trong mọi trường hợp”.
+If all conditions hold and strong-consistency queries observe the mutation that `NOT_BOUNDED` just missed, that evidence is **consistent with index lag** at query time. Still, never generalize a fixed constant like "Couchbase indexes always lag N ms."
 
-### 24.1. Một query trả 0 row không tự là kết quả lỗi
+### 24.1. Zero Rows Is Not Automatically an Error
 
-Với `runId` không tồn tại hoặc `status` không phù hợp, REQUEST_PLUS cũng có thể trả 0 row hợp lệ. Consistency mode không thay predicate, quyền tenant, dữ liệu JSON hay loại field.
+With a nonexistent `runId` or mismatched `status`, `REQUEST_PLUS` legitimately returns 0 rows. Consistency modes do not alter predicates, tenant checks, JSON data, or field types.
 
-### 24.2. Index scan cost không chỉ do consistency
+### 24.2. Index Scan Cost Is Not Solely About Consistency
 
-Một SQL++ có `LIMIT 1` vẫn có thể tốn CPU nếu predicate/index kém. `REQUEST_PLUS` có thể đợi index; sau khi đợi xong, query vẫn có thể scan/sort nhiều candidate. Kết luận hiệu năng cần cả **index plan và query metrics**, không chỉ số rows trả về.
+A SQL++ query with `LIMIT 1` can still burn CPU if predicates or indexes are poor. `REQUEST_PLUS` may wait on the index; once ready, the query can still scan and sort many candidates. Performance conclusions require both **index plans and query metrics**, not just returned row counts.
 
-## 25. Bài thực hành mở rộng: hai HTTP requests WebFlux
+## 25. Extended Exercise: Two WebFlux HTTP Requests
 
-Một tình huống ứng dụng thực:
+A realistic application flow:
 
 ```text
 POST /customers
-    -> save thành công
-    -> trả customer ID
+    -> save succeeds
+    -> returns customer ID
 
 GET /customers?status=ACTIVE
-    -> SQL++ query theo secondary index
-    -> hiển thị danh sách
+    -> SQL++ query over secondary index
+    -> displays list
 ```
 
-Hai HTTP requests không chia sẻ cùng một subscription. Nếu `repository.save` chỉ trả entity, request GET sau đó có thể **không có mutation token** để tự áp `consistentWith(MutationState)`.
+Two HTTP requests do not share a single reactive subscription. If `repository.save` returns only the entity, the subsequent `GET` request **lacks a mutation token** to call `consistentWith(MutationState)`.
 
-Các giải pháp cần cân nhắc:
+Options to weigh:
 
-- Để màn hình chi tiết đọc bằng KV ID hoặc dùng response từ POST.
-- Chấp nhận `NOT_BOUNDED` với danh sách nếu UX cho phép eventual consistency ngắn.
-- Dùng `REQUEST_PLUS` cho danh sách buộc thấy mutation tới mốc query, với deadline và chi phí được chấp nhận.
-- Xây một contract truyền **consistency token** đã xác thực/bảo vệ, khi framework/API thực sự hỗ trợ; không để client tự tạo token từ CAS hay timestamp.
-- Với workflow quan trọng, dùng job/result state và idempotency thay vì phụ thuộc frontend có nhận lại row ngay ở query sau hay không.
+- Have the detail screen read by KV ID or render from the `POST` response.
+- Accept `NOT_BOUNDED` for list views when brief eventual visibility is acceptable in UX.
+- Use `REQUEST_PLUS` for lists that must reflect mutations up to query time, within acceptable deadline and latency budgets.
+- Design a contract passing a verified/protected **consistency token** when the framework/API genuinely supports it—never let clients forge tokens from CAS or timestamps.
+- For critical workflows, track job/result state and idempotency instead of relying on whether a subsequent list query sees a row immediately.
 
-**Bảo mật:** Query consistency không thay xác thực/ủy quyền. `tenantId` phải đến từ security context đáng tin cậy và được bind vào SQL++, không nhận như quyền tự khai từ client.
+**Security:** Query consistency never replaces authentication/authorization. `tenantId` must come from a trusted security context and be bound into SQL++, never trusted from client claims.
 
-## 26. Phân trang và list query: thêm một yêu cầu khác
+## 26. Pagination and List Queries: Another Requirement
 
-Nếu màn hình cần 20 khách hàng ACTIVE, phải thiết kế server-side query có thứ tự và giới hạn:
+If a screen displays 20 `ACTIVE` customers, design a server-side ordered and bounded query:
 
 ```sql
 SELECT META(d).id AS documentId,
@@ -918,18 +919,18 @@ ORDER BY d.run_id ASC
 LIMIT 20;
 ```
 
-Với dataset lớn, cân nhắc keyset pagination thay `OFFSET` sâu; đảm bảo khóa sort ổn định, có tie-breaker khi không unique, và index hỗ trợ order.
+For large datasets, consider keyset pagination instead of deep `OFFSET`; ensure deterministic sort keys with tie-breakers when non-unique and supporting indexes.
 
-**Giữ riêng hai trục:**
+**Keep two axes separate:**
 
-- Consistency quyết định query phải đợi index tới mức nào.
-- Pagination/order quyết định lấy những row nào, thứ tự nào và chi phí scan/sort.
+- Consistency controls how fresh the index must be for the query.
+- Pagination/ordering controls which rows are returned, in what order, and at what scan/sort cost.
 
-`take(20)` ở Reactor không thay SQL++ `LIMIT 20`, còn `REQUEST_PLUS` không tạo snapshot bất biến giữa các trang HTTP. TTL/insert/update/delete giữa requests vẫn có thể thay danh sách.
+Reactor's `take(20)` does not replace SQL++ `LIMIT 20`, and `REQUEST_PLUS` does not create an immutable snapshot across HTTP pages. TTL, inserts, updates, and deletes between requests can still alter the list.
 
-## 27. Cleanup chỉ theo ID do lab tạo
+## 27. Cleanup Strictly by Lab-Created IDs
 
-Sau khi đã ghi kết quả, dọn **đúng các ID** được trial tạo:
+After recording results, clean up **only the exact IDs** created by your trials:
 
 ```java
 import reactor.core.publisher.Flux;
@@ -942,165 +943,165 @@ Flux<Void> cleanup = Flux.fromIterable(createdIds)
     );
 ```
 
-Đây là pipeline cleanup, phải có subscription do test runner sở hữu. `createdIds` do lab lưu lại sau mỗi insert; không dùng wildcard hoặc xóa toàn bộ collection chỉ vì muốn “dọn nhanh”.
+This is a cleanup pipeline requiring a subscription owned by the test runner. `createdIds` is tracked by the lab after each insert; never use wildcards or wipe an entire collection just to "clean up quickly."
 
-Nếu document đã expire hoặc đã bị xóa, xử lý lỗi not-found theo **chính sách cleanup riêng**; không áp `onErrorComplete()` rộng cho các mutation nghiệp vụ. Cũng không cleanup trước khi query trials hoàn tất vì như vậy làm kết quả read-after-write không còn kiểm soát.
+If a document already expired or was deleted, handle not-found errors under a **dedicated cleanup policy**; never apply broad `onErrorComplete()` to business mutations. Also never run cleanup before query trials finish, or read-after-write measurements lose validity.
 
-### 27.1. Những việc không được làm
+### 27.1. What Never to Do
 
-- Không xóa cả bucket/scope/collection chung.
-- Không chạy `DELETE FROM collection` không có `WHERE` trên môi trường chia sẻ.
-- Không xóa ngay khi đang đo Query Service.
-- Không tái dùng ID của dữ liệu do người khác sở hữu.
-- Không coi cleanup là rollback của một transaction nghiệp vụ.
+- Never wipe an entire shared bucket, scope, or collection.
+- Never run `DELETE FROM collection` without a `WHERE` clause in a shared environment.
+- Never delete while Query Service benchmarks are running.
+- Never reuse IDs belonging to someone else's data.
+- Never treat cleanup as rollback of a business transaction.
 
-## 28. Bảng chẩn đoán lỗi thực hành
+## 28. Practical Troubleshooting Matrix
 
-| Triệu chứng | Nguyên nhân có thể | Bước kiểm tra |
+| Symptom | Possible Cause | Verification Step |
 | --- | --- | --- |
-| KV get không thấy sau insert | Sai ID/namespace, read replica, TTL, write chưa success | Trạng thái mutation, active KV get, ID, namespace. |
-| NOT_BOUNDED thấy ngay mọi trial | Index nhanh, độ trễ giữa write/query | Chấp nhận kết quả, ghi plan/load, không ép stale. |
-| REQUEST_PLUS timeout | Index backlog, Query Service quá tải, deadline ngắn | Query/Index metrics, query timeout options. |
-| AT_PLUS không chạy | Không có mutation token từ SDK | Kiểm tra `mutationToken`, SDK/cluster support. |
-| SQL++ không trả row ở cả ba modes | Sai predicate, type JSON, index, TTL, keyspace | KV JSON, named params, `EXPLAIN`. |
-| SQL++ trả nhiều row | `run_id` không unique, query thiếu filter | Kiểm tra fixture và bind params. |
-| SQL++ trả generation cũ | Query/index/fetch timing, update không được xác nhận | KV generation, mutation result, plan, consistency. |
-| REQUEST_PLUS rỗng sau status đổi | Predicate loại document khỏi tập | Dùng predicate ổn định và select status/generation. |
-| `repository.findById` lỗi mapping | SDK JSON thiếu Spring discriminator/converter | Tách test SDK direct và repository-created fixture. |
-| CAS conflict | Concurrent writer sửa document | Re-read và business conflict policy. |
-| Query chậm dù trả một row | Index scan/fetch/sort lớn hoặc chờ consistency | `EXPLAIN`, Query Service metrics. |
-| Retry làm chậm toàn cluster | Attempts tăng khi query đang chờ index | Bounded retry/admission và deadline. |
+| KV get misses doc after insert | Wrong ID/namespace, replica read, TTL, failed write | Check mutation status, active KV get, ID, namespace. |
+| `NOT_BOUNDED` sees every trial immediately | Fast index, gap between write and query | Accept valid observation; log plan/load; never force staleness. |
+| `REQUEST_PLUS` times out | Index backlog, overloaded Query Service, tight deadline | Inspect Query/Index metrics and query timeout options. |
+| `AT_PLUS` does not run | Missing mutation token from SDK | Check `mutationToken` and SDK/cluster support. |
+| SQL++ returns 0 rows in all 3 modes | Wrong predicate, JSON type, index, TTL, or keyspace | Inspect KV JSON, named params, and `EXPLAIN`. |
+| SQL++ returns multiple rows | Non-unique `run_id` or missing query filter | Inspect fixtures and bound params. |
+| SQL++ returns old generation | Query/index/fetch timing or unconfirmed update | Check KV generation, mutation result, plan, and consistency. |
+| `REQUEST_PLUS` empty after status change | Predicate excluded the updated document | Use a stable predicate and project `status`/`generation`. |
+| `repository.findById` mapping fails | SDK JSON lacks Spring discriminator/converter | Keep direct SDK tests separate from repository-created fixtures. |
+| CAS conflict | Concurrent writer modified the document | Reload and apply business conflict policy. |
+| Query slow despite returning 1 row | Heavy index scan/fetch/sort or consistency wait | Inspect `EXPLAIN` and Query Service metrics. |
+| Retries slow down the whole cluster | Retries pile up while waiting on indexes | Bound retries/admission and enforce deadlines. |
 
-## 29. Bài tập vận dụng kèm đáp án
+## 29. Practice Exercises with Answers
 
-### Bài A — KV thấy, NOT_BOUNDED chưa thấy
+### Exercise A — KV Sees It, `NOT_BOUNDED` Does Not
 
-Một insert đã được xác nhận và KV get trả đúng JSON. SQL++ `NOT_BOUNDED` theo `tenant_id/status/run_id` trả 0 row. Nêu ít nhất bốn điều cần kiểm tra.
+An insert succeeded and KV get returned the expected JSON. A `NOT_BOUNDED` SQL++ query on `tenant_id/status/run_id` returned 0 rows. List at least four checks to perform.
 
-**Đáp án:** Namespace/keyspace, named parameters, index ONLINE/`EXPLAIN`, TTL/race, và query consistency. Nếu mọi điều kiện đúng, thử REQUEST_PLUS/AT_PLUS để kiểm tra khả năng index lag.
+**Answer:** Namespace/keyspace, named parameters, `ONLINE` index/`EXPLAIN`, TTL/races, and query consistency. If everything else checks out, try `REQUEST_PLUS`/`AT_PLUS` to test for index lag.
 
-### Bài B — NOT_BOUNDED thấy 20/20 trial
+### Exercise B — `NOT_BOUNDED` Saw 20/20 Trials
 
-Có được viết “NOT_BOUNDED bảo đảm read-your-own-write” không?
+Can you state "`NOT_BOUNDED` guarantees read-your-own-write"?
 
-**Đáp án:** Không. Đây là **quan sát trong môi trường thử nghiệm**, không thay đổi guarantee của mode.
+**Answer:** No. That is an **observation in your test environment**, not a guarantee of the mode.
 
-### Bài C — Nguồn AT_PLUS
+### Exercise C — Source for `AT_PLUS`
 
-`repository.save(entity)` trả entity. Có thể lấy `@Version` làm mutation state không?
+`repository.save(entity)` returns the entity. Can you pass `@Version` as a mutation state?
 
-**Đáp án:** Không. CAS/version khác mutation token. Cần SDK operation trả `MutationResult`/token hoặc một API adapter hợp lệ; nếu không, AT_PLUS không chạy và phải báo rõ.
+**Answer:** No. CAS/version is distinct from a mutation token. You need an SDK operation returning `MutationResult`/token or a valid adapter API; otherwise `AT_PLUS` cannot run and must be reported clearly.
 
-### Bài D — Token không khả dụng
+### Exercise D — Unavailable Token
 
-SDK mutation thành công nhưng `mutationToken()` rỗng. Có nên ghi kết quả REQUEST_PLUS dưới nhãn AT_PLUS?
+An SDK mutation succeeds, yet `mutationToken()` is empty. Should you record `REQUEST_PLUS` results under the `AT_PLUS` label?
 
-**Đáp án:** Không. Đánh dấu `NOT_RUN` cho AT_PLUS; sửa setup/API nếu muốn chạy chế độ này.
+**Answer:** No. Mark `AT_PLUS` as `NOT_RUN`; fix configuration or API usage if you intend to test that mode.
 
-### Bài E — Update generation
+### Exercise E — Generation Update
 
-Trước update document là generation 1; sau update KV là generation 2. SQL++ trả một row generation 1. Có xem read-your-own-update thành công chưa?
+Before update the document has generation 1; afterward KV shows generation 2. SQL++ returns a row with generation 1. Has read-your-own-update succeeded?
 
-**Đáp án:** Chưa. Test update phải xác minh **giá trị mới**, không chỉ sự tồn tại của row.
+**Answer:** No. Update tests must verify the **new value**, not merely row presence.
 
-### Bài F — Trạng thái đổi
+### Exercise F — Status Transition
 
-Status đổi ACTIVE → SUSPENDED. Query `WHERE status='ACTIVE'` dưới REQUEST_PLUS trả 0 row. Có chứng minh consistency lỗi không?
+Status changes `ACTIVE → SUSPENDED`. `WHERE status='ACTIVE'` under `REQUEST_PLUS` returns 0 rows. Does that prove consistency is broken?
 
-**Đáp án:** Không; đó có thể là kết quả đúng. Query bằng predicate ổn định và lấy status/generation.
+**Answer:** No; that can be the exact correct result. Query with a stable predicate and project `status`/`generation`.
 
-### Bài G — KV durability
+### Exercise G — KV Durability
 
-Durability mạnh hơn có làm secondary index tự động cập nhật trước khi write trả success không?
+Does stronger durability force secondary indexes to update automatically before the write returns success?
 
-**Đáp án:** Không mặc định. Durability và Query Service index visibility là hai chính sách khác nhau.
+**Answer:** Not by default. Durability and Query Service index visibility are separate policies.
 
-### Bài H — Transaction
+### Exercise H — Transactions
 
-`Mono.when(saveA, saveB)` và một query REQUEST_PLUS có bảo đảm cả A/B cùng commit không?
+Do `Mono.when(saveA, saveB)` and a `REQUEST_PLUS` query guarantee A and B commit atomically?
 
-**Đáp án:** Không. Phải dùng transaction API phù hợp khi cần all-or-nothing; REQUEST_PLUS không rollback.
+**Answer:** No. Use an appropriate transaction API when all-or-nothing atomicity is needed; `REQUEST_PLUS` never rolls back writes.
 
-### Bài I — TTL
+### Exercise I — TTL
 
-Document test TTL 1 giây, query REQUEST_PLUS đợi lâu rồi trả empty. Kết luận index lag có đúng chưa?
+A test document has a 1-second TTL; a `REQUEST_PLUS` query waits and returns empty. Is concluding "index lag" valid?
 
-**Đáp án:** Chưa. Document có thể hết hạn; tách expiration thành bài riêng.
+**Answer:** No. The document may have expired; isolate expiration in a dedicated test.
 
-### Bài J — REQUEST_PLUS latency
+### Exercise J — `REQUEST_PLUS` Latency
 
-Một trial REQUEST_PLUS nhanh hơn NOT_BOUNDED. Có mâu thuẫn với guarantee không?
+One `REQUEST_PLUS` trial runs faster than `NOT_BOUNDED`. Does that contradict its guarantee?
 
-**Đáp án:** Không. Latency có nhiều nguồn noise; REQUEST_PLUS có khả năng phải chờ index nhưng không nhất thiết chậm hơn **trong từng phép đo**.
+**Answer:** No. Latency has many sources of noise; `REQUEST_PLUS` may have to wait on indexes, yet need not be slower on **every individual measurement**.
 
-### Bài K — `USE KEYS`
+### Exercise K — `USE KEYS`
 
-Một developer đổi query sang `USE KEYS $id` để “dễ thấy ngay”. Lab còn kiểm tra secondary-index consistency như ban đầu không?
+A developer switches the query to `USE KEYS $id` so it "sees data immediately." Does the lab still test secondary-index consistency?
 
-**Đáp án:** Không; query có thể dùng key-based access. Giữ predicate indexed fields và kiểm tra plan.
+**Answer:** No; that switches to key-based access. Keep indexed attribute predicates and inspect the plan.
 
-### Bài L — Bảo mật tenant
+### Exercise L — Tenant Security
 
-Client gửi `tenantId=another-tenant`. Nếu dùng REQUEST_PLUS có chặn lộ dữ liệu khác tenant không?
+A client sends `tenantId=another-tenant`. Does using `REQUEST_PLUS` stop cross-tenant data exposure?
 
-**Đáp án:** Không. Consistency không cấp quyền. Tenant phải lấy từ security context và kiểm tra ACL.
+**Answer:** No. Consistency does not enforce authorization. Derive tenant from the security context and enforce ACLs.
 
-### Bài M — Retry query chậm
+### Exercise M — Retrying Slow Queries
 
-Index backlog, REQUEST_PLUS timeout. Retry 100 lần không backoff có tốt không?
+During an index backlog, `REQUEST_PLUS` times out. Is retrying 100 times with zero backoff a good idea?
 
-**Đáp án:** Không. Có thể tạo retry storm; cần tối ưu index/tải, deadline và retry hữu hạn theo loại lỗi.
+**Answer:** No. It causes a retry storm; optimize indexes/load, set deadlines, and use bounded retries by error type.
 
-### Bài N — Đánh giá thí nghiệm
+### Exercise N — Evaluating Experiments
 
-Ba mode được chạy tuần tự từ một insert. Có thể coi chênh lệch latency chỉ do mode?
+All three modes run sequentially after one insert. Can latency differences be attributed solely to the consistency mode?
 
-**Đáp án:** Không. Thời điểm và thứ tự cũng thay đổi index state; cần nhiều trial độc lập và control variables.
+**Answer:** No. Timing and execution order also alter index state; run multiple independent trials and control variables.
 
-### Bài O — Quyết định UX
+### Exercise O — UX Decisions
 
-Trang chi tiết sau POST và trang list lọc status cần consistency giống nhau không?
+Do a post-`POST` detail page and a status-filtered list page require identical consistency?
 
-**Đáp án:** Không nhất thiết. Trang chi tiết có thể dùng write result/KV get; list có thể chấp nhận NOT_BOUNDED hoặc yêu cầu REQUEST_PLUS/AT_PLUS tùy nghiệp vụ.
+**Answer:** Not necessarily. The detail page can use the write response or KV get; the list page can accept `NOT_BOUNDED` or require `REQUEST_PLUS`/`AT_PLUS` depending on business needs.
 
-## 30. Rubric tự đánh giá
+## 30. Self-Assessment Rubric
 
-| Tiêu chí | Đạt | Chưa đạt |
+| Criterion | Pass | Needs Work |
 | --- | --- | --- |
-| Môi trường | Namespace test riêng, index ONLINE | Đụng production hoặc index không kiểm tra. |
-| Baseline KV | Insert → KV get có thứ tự trong cùng subscription | Hai `subscribe()` độc lập. |
-| Query | SQL++ theo indexed fields, bind tham số, `EXPLAIN` | `USE KEYS` rồi gọi là index lag. |
-| Modes | Phân biệt rõ NOT_BOUNDED, REQUEST_PLUS, AT_PLUS | Trộn options/token hoặc giả AT_PLUS. |
-| Assertions | Mode mạnh nhìn thấy own mutation; NOT_BOUNDED linh hoạt | Buộc NOT_BOUNDED luôn stale. |
-| Update | Kiểm tra generation mới và predicate đúng | Chỉ đếm row. |
-| Đo lường | Ghi version, latency, row count, lỗi, plan | Chỉ nói PASS/FAIL. |
-| Đúng đắn | Tách TTL, CAS, durability, transaction | Dùng consistency thay CAS/transaction. |
-| An toàn | Chạy tải giới hạn, cleanup theo ID | Thử phá index hay xóa rộng. |
-| Giải thích | Nêu KV path khác secondary-index SQL++ | Kết luận “Couchbase mất dữ liệu” không có bằng chứng. |
+| Environment | Isolated test namespace, `ONLINE` index | Touches production or unverified index |
+| KV baseline | Ordered insert → KV get in one subscription | Two independent `subscribe()` calls |
+| Query | SQL++ over indexed fields, bound params, `EXPLAIN` | Uses `USE KEYS` and calls it index lag |
+| Modes | Clearly separates `NOT_BOUNDED`, `REQUEST_PLUS`, `AT_PLUS` | Mixes options/tokens or fakes `AT_PLUS` |
+| Assertions | Strong modes see own write; `NOT_BOUNDED` flexible | Forces `NOT_BOUNDED` to always be stale |
+| Updates | Verifies new `generation` and stable predicate | Only counts rows |
+| Measurement | Records versions, latency, row count, errors, plan | Reports only PASS/FAIL |
+| Correctness | Separates TTL, CAS, durability, transactions | Uses consistency instead of CAS/transactions |
+| Safety | Bounded load, cleanup by ID | Disrupts indexes or runs broad deletes |
+| Explanation | Distinguishes KV path from secondary-index SQL++ | Claims "Couchbase lost data" without proof |
 
-## 31. Checklist hoàn thành
+## 31. Completion Checklist
 
-- [ ] Dùng namespace test, không dùng production.
-- [ ] Index đã được tạo và ONLINE; `EXPLAIN` được kiểm tra.
-- [ ] Mỗi trial có `run_id`/document ID duy nhất.
-- [ ] Insert success, KV get thấy đúng document.
-- [ ] SQL++ WHERE theo indexed fields, không `USE KEYS`.
-- [ ] Các mode dùng cùng statement, named params và dataset.
-- [ ] NOT_BOUNDED được đánh giá theo quan sát, không ép stale.
-- [ ] REQUEST_PLUS có assertion đúng khi hoàn thành thành công.
-- [ ] AT_PLUS dùng token thật hoặc báo NOT_RUN nếu thiếu.
-- [ ] Có kiểm tra `generation` khi update.
-- [ ] Có lưu latency, rowCount, error, version, index plan.
-- [ ] Không gộp timeout vào rowCount=0.
-- [ ] Không tự `subscribe()`/`block()` trong service reactive.
-- [ ] TTL/CAS/durability/transaction được phân biệt rõ.
-- [ ] Có chính sách read-your-own-write theo từng endpoint.
-- [ ] Có retry budget/deadline và không tạo tải vô hạn.
-- [ ] Cleanup đúng những IDs do lab tạo.
-- [ ] Kết luận bám dữ liệu, không hứa guarantee từ một thử nghiệm may mắn.
+- [ ] Uses a test namespace, never production.
+- [ ] Index created and `ONLINE`; `EXPLAIN` inspected.
+- [ ] Every trial uses a unique `run_id`/document ID.
+- [ ] Insert succeeds and KV get sees the expected document.
+- [ ] SQL++ `WHERE` filters indexed fields without `USE KEYS`.
+- [ ] All modes share the same statement, named params, and dataset.
+- [ ] `NOT_BOUNDED` is evaluated as observed, never forced stale.
+- [ ] `REQUEST_PLUS` asserts visibility upon clean completion.
+- [ ] `AT_PLUS` uses a real mutation token or reports `NOT_RUN` if absent.
+- [ ] Update checks verify `generation`.
+- [ ] Logs capture latency, `rowCount`, errors, versions, and index plans.
+- [ ] Timeouts are never lumped into `rowCount=0`.
+- [ ] Reactive services never call `subscribe()` or `block()`.
+- [ ] TTL, CAS, durability, and transactions are clearly separated.
+- [ ] Each endpoint has an explicit read-your-own-write policy.
+- [ ] Retry budgets/deadlines exist without generating unbounded load.
+- [ ] Cleanup removes strictly the lab-created IDs.
+- [ ] Conclusions stay faithful to data rather than overpromising guarantees from lucky runs.
 
-## 32. Ghi nhớ
+## 32. Key Takeaways
 
-**Đọc sau ghi trong Couchbase phải được xác định theo đường đọc.** KV get thông thường theo ID qua active path, sau một write đã xác nhận và không có race/TTL, có thể thấy trạng thái vừa ghi mà không cần secondary index. SQL++ theo field lại phụ thuộc Query Service/index: **`NOT_BOUNDED`** không đợi một mutation vừa ghi, **`REQUEST_PLUS`** yêu cầu mức mới của index tại mốc query, còn **`consistentWith(MutationState)`/AT_PLUS** dựa vào mutation token để ràng buộc với mutation được chỉ định.
+**Read-after-write in Couchbase depends on the read path.** Standard active-path KV get by ID, after a confirmed write without races or TTL expiration, sees the newly written state without waiting on secondary indexes. Attribute-based SQL++ queries depend on the Query Service and indexes: **`NOT_BOUNDED`** does not wait for a recent mutation, **`REQUEST_PLUS`** enforces index freshness up to the query timestamp, and **`consistentWith(MutationState)`/`AT_PLUS`** uses a mutation token to bind to a specific mutation.
 
-Một bài thực hành tốt **không cố chứng minh NOT_BOUNDED luôn stale hoặc REQUEST_PLUS luôn chậm**. Hãy ghi rõ **statement thật, index plan, run ID, generation, mutation token, client/server latency và lỗi**. Khi đưa vào ứng dụng **Spring Data Couchbase**, chọn KV/SQL++ và scan consistency theo yêu cầu nghiệp vụ, đồng thời tách bạch **CAS, durability, TTL, transaction, idempotency và quyền tenant**. Đảm bảo publisher được compose trong cùng subscription và không biến các kết quả quan sát tình cờ thành cam kết mà framework hay SDK không cung cấp.
+A strong hands-on exercise **does not try to prove `NOT_BOUNDED` is always stale or `REQUEST_PLUS` is always slow**. Record **actual statements, index plans, run IDs, `generation`, mutation tokens, client/server latencies, and errors**. In **Spring Data Couchbase** applications, choose KV vs. SQL++ and scan consistency per business requirement while keeping **CAS, durability, TTL, transactions, idempotency, and tenant authorization** distinct. Compose publishers within one subscription and never turn accidental observations into guarantees neither the framework nor SDK provides.

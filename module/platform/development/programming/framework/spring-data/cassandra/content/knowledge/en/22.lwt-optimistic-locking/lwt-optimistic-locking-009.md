@@ -1,96 +1,96 @@
-# Phạm vi @Version cho thao tác một entity và giới hạn với batch
+# Scope of @Version for Single-Entity Operations and Batch Limitations
 
-Trong **Spring Data Cassandra**, annotation `@Version` giúp phát hiện xung đột khi **hai tiến trình cùng sửa một entity**. Thay vì ghi đè một cách mù quáng, Spring Data Cassandra sử dụng **lightweight transaction (LWT)** của Apache Cassandra để kiểm tra phiên bản đang lưu trước khi chấp nhận thay đổi. Nếu entity đã bị một writer khác sửa, thao tác lưu phiên bản cũ thất bại với `OptimisticLockingFailureException`.
+In **Spring Data Cassandra**, the `@Version` annotation helps detect conflicts when **two processes edit the same entity concurrently**. Rather than overwriting blindly, Spring Data Cassandra uses Apache Cassandra's **lightweight transactions (LWT)** to verify the stored version before accepting changes. If the entity was modified by another writer, saving the stale copy fails with `OptimisticLockingFailureException`.
 
-Tuy nhiên, một giới hạn rất quan trọng là **optimistic locking bằng `@Version` chỉ được Spring Data Cassandra hỗ trợ cho thao tác một entity; không tự động áp dụng cho thao tác batch**. Một `CassandraBatchOperations.update(entityA, entityB)` không đồng nghĩa hai entity đều được kiểm tra `IF version = ...`, dù cả hai class có field `@Version`.
+However, a very important limitation is that **optimistic locking via `@Version` is supported by Spring Data Cassandra only for single-entity operations; it does not automatically apply to batch operations**. A `CassandraBatchOperations.update(entityA, entityB)` call does not mean both entities are checked with `IF version = ...`, even though both classes have `@Version` fields.
 
-Bài học thuộc chương **LWT và khóa lạc quan** của module **SPRING_DATA_CASSANDRA**. Nội dung gắn với phạm vi module: truy cập Cassandra bằng **entity mapping, repository, CassandraTemplate và CQL**, đồng thời giải thích thiết kế partition key, consistency, paging, hiệu năng và ý nghĩa của tính nhất quán trong một hệ dữ liệu phân tán.
+This lesson belongs to the **LWT and Optimistic Locking** chapter of the **SPRING_DATA_CASSANDRA** module. The content fits within the module's scope: accessing Cassandra via **entity mapping, repositories, CassandraTemplate, and CQL**, while explaining partition key design, consistency, paging, performance, and the meaning of consistency in a distributed data system.
 
-Sau bài này, bạn cần có thể:
+After this lesson, you should be able to:
 
-1. Viết entity Cassandra có `@Version Long version` và hiểu vòng đời phiên bản khi insert/update/delete.
-2. Phân biệt **LWT được Spring tự sinh cho một entity** với CQL `IF` viết thủ công.
-3. Giải thích được vì sao **batch không được @Version bảo vệ tự động**, kể cả khi batch được gọi từ `CassandraTemplate`.
-4. Thiết kế hướng xử lý đúng cho hai writer cạnh tranh, timeout, retry và các bảng projection khác nhau.
-5. Viết integration test chứng minh stale update thất bại, đồng thời kiểm tra rủi ro khi trộn batch và đường ghi không kiểm tra version.
+1. Write a Cassandra entity with `@Version Long version` and understand its version lifecycle across insert/update/delete.
+2. Distinguish **Spring-generated single-entity LWTs** from hand-written CQL `IF` statements.
+3. Explain why **batches are not automatically protected by `@Version`**, even when invoked through `CassandraTemplate`.
+4. Design proper handling for two competing writers, timeouts, retries, and separate projection tables.
+5. Write integration tests proving stale updates fail, while checking the risks of mixing batches with non-version-checked write paths.
 
-> **Kết luận chính:** `@Version` không phải khóa JVM, không phải global transaction và không phải thuộc tính của CQL `BATCH`. Nó là **quy ước entity-level do Spring Data thực thi bằng LWT** ở những thao tác đơn lẻ được hỗ trợ.
+> **Main takeaway:** `@Version` is not a JVM lock, not a global transaction, and not a property of CQL `BATCH`. It is an **entity-level convention enforced by Spring Data via LWT** on supported single-entity operations.
 
-## 1. Vì sao last-write-wins không đủ cho nhiều nghiệp vụ?
+## 1. Why Is Last-Write-Wins Insufficient for Many Business Rules?
 
-Apache Cassandra thường hòa giải các mutation cạnh tranh trên cùng cell theo **write timestamp** (*last-write-wins*). Nếu hai request cùng đọc trạng thái `NEW`, sau đó một request chuyển sang `PAID` còn request khác chuyển sang `CANCELLED`, một lệnh `UPDATE` vô điều kiện có thể ghi đè kết quả của lệnh kia tùy timestamp và thứ tự thực thi.
+Apache Cassandra typically reconciles competing mutations on the same cell by **write timestamp** (*last-write-wins*). If two requests both read `NEW`, and one transitions to `PAID` while the other transitions to `CANCELLED`, an unconditional `UPDATE` can overwrite the other's result depending on timestamps and execution order.
 
 ~~~text
                   Cassandra: order 42, status = NEW
                               |
                  +------------+------------+
                  |                         |
-           Writer A đọc NEW           Writer B đọc NEW
+           Writer A reads NEW       Writer B reads NEW
                  |                         |
-          Muốn ghi PAID             Muốn ghi CANCELLED
+          Wants to write PAID      Wants to write CANCELLED
                  |                         |
              UPDATE A                  UPDATE B
                  |                         |
                  +------------+------------+
                               |
-                    Một giá trị thắng theo
-                    timestamp của mutation.
+                    One value wins according to
+                    mutation write timestamp.
 ~~~
 
-Nếu hợp đồng nghiệp vụ là “sau khi thanh toán thành công, không được dùng dữ liệu cũ để hủy đơn”, cơ chế LWW theo write timestamp **không tự kiểm tra** điều kiện đó. Cột `updated_at timestamp` cũng không giúp ích nếu ứng dụng không thực hiện compare-and-set.
+If the business contract says "after payment succeeds, stale data must not cancel the order," timestamp-based LWW **does not enforce** that rule automatically. An `updated_at timestamp` column does not help either unless the application executes compare-and-set.
 
-**Optimistic locking** giải quyết một lớp lỗi cụ thể:
+**Optimistic locking** solves a specific class of bugs:
 
-1. Mỗi entity có **version** biểu thị phiên bản dữ liệu mà writer đã đọc.
-2. Writer gửi cập nhật **chỉ khi version trong Cassandra còn bằng version đã đọc**.
-3. Nếu cập nhật thành công, version được tăng.
-4. Writer khác đang giữ phiên bản cũ sẽ nhận **xung đột**, thay vì âm thầm ghi đè.
+1. Each entity carries a **version** representing the revision the writer read.
+2. The writer submits an update **only if the version in Cassandra still equals the read version**.
+3. If the update succeeds, the version is incremented.
+4. Another writer holding a stale version receives a **conflict** rather than silently overwriting.
 
-Đây là cách kiểm tra **đồng thời trên cùng thực thể được định danh**, không phải cơ chế sắp xếp lịch sử nhiều partition hoặc bảo vệ tất cả read models trong một ứng dụng.
+This checks **concurrency on an identified single entity**, not historical ordering across multiple partitions or protecting every read model in an application.
 
-## 2. @Version là gì trong Spring Data Cassandra?
+## 2. What Is @Version in Spring Data Cassandra?
 
-`@Version` là annotation thuộc **Spring Data Commons**:
+`@Version` is an annotation in **Spring Data Commons**:
 
 ~~~java
 import org.springframework.data.annotation.Version;
 ~~~
 
-Nó không phải `jakarta.persistence.Version` của JPA. Khi dùng với entity Spring Data Cassandra được mapping đúng, nó khai báo **một property phiên bản** để Spring Data kiểm tra khi thực hiện các thao tác ghi **một entity**.
+It is not JPA's `jakarta.persistence.Version`. Used on a properly mapped Spring Data Cassandra entity, it declares **a version property** for Spring Data to check when executing **single-entity** write operations.
 
-Theo cơ chế optimistic locking của Spring Data Cassandra:
+Under Spring Data Cassandra's optimistic locking mechanism:
 
-| Thao tác trên một entity | Cơ chế ý tưởng | Khi có xung đột |
+| Single-Entity Operation | Conceptual Mechanism | On Conflict |
 |---|---|---|
-| Tạo mới với version chưa khởi tạo | `INSERT ... IF NOT EXISTS` | Khóa hàng đã có → ghi bị từ chối |
-| Cập nhật entity đã đọc | `UPDATE ... IF version = oldVersion`, tăng version | Version đang lưu khác → không cập nhật |
-| Xóa entity có version | Conditional `DELETE` với version của entity | Version khác → không xóa |
-| `CassandraBatchOperations` trên nhiều entity | **Không** tự thêm bảo vệ `@Version` | Không được giả định stale entity bị phát hiện |
+| Create new with uninitialized version | `INSERT ... IF NOT EXISTS` | Key already exists → write rejected |
+| Update previously read entity | `UPDATE ... IF version = oldVersion`, increment version | Stored version differs → not updated |
+| Delete versioned entity | Conditional `DELETE` with entity's version | Version differs → not deleted |
+| `CassandraBatchOperations` across multiple entities | Does **not** automatically add `@Version` protection | Do not assume stale entities are detected |
 
-Với đường optimistic locking được Spring Data hỗ trợ, khi điều kiện không thỏa framework ném **`org.springframework.dao.OptimisticLockingFailureException`** hoặc subtype liên quan, tùy thao tác/phiên bản. Trường hợp bị từ chối về mặt nghiệp vụ khác với các lỗi hạ tầng như timeout, unavailable, authentication hoặc schema không tồn tại.
+On Spring Data-supported optimistic locking paths, when the condition fails, the framework throws **`org.springframework.dao.OptimisticLockingFailureException`** or a related subtype depending on the operation/version. A business rejection differs from infrastructure failures such as timeouts, unavailable errors, authentication failures, or missing schemas.
 
-### 2.1. Không nhầm @Version với write timestamp
+### 2.1. Do Not Confuse @Version with Write Timestamps
 
-| Thuộc tính | `@Version Long version` | Cassandra write timestamp |
+| Attribute | `@Version Long version` | Cassandra Write Timestamp |
 |---|---|---|
-| Giá trị | Số phiên bản entity, ví dụ 0, 1, 2 | Thời gian metadata của mutation, tính bằng micro giây |
-| Nơi lưu | Một cột CQL, ví dụ `version bigint` | Metadata phục vụ reconciliation của cell/tombstone |
-| Điều kiện cập nhật | Spring dùng `IF version = ...` trong LWT | Cassandra hòa giải dữ liệu theo write timestamp |
-| Xem bằng CQL | `SELECT version` | `WRITETIME(status)` cho cột phù hợp |
-| Có tự bảo đảm nhiều bảng? | Không | Không |
+| Value | Entity revision number, e.g., 0, 1, 2 | Mutation metadata timestamp in microseconds |
+| Storage | A CQL column, e.g., `version bigint` | Metadata used for cell/tombstone reconciliation |
+| Update check | Spring uses `IF version = ...` in LWT | Cassandra reconciles data by write timestamp |
+| View via CQL | `SELECT version` | `WRITETIME(status)` for eligible columns |
+| Cross-table guarantee? | No | No |
 
-`version = 3` không có nghĩa mutation xảy ra lúc 3 micro giây sau epoch; cũng không có nghĩa bản ghi ở mọi bảng projection đều đang ở phiên bản thứ 3.
+`version = 3` does not mean the mutation occurred 3 microseconds after epoch; nor does it mean records in all projection tables are at revision 3.
 
-## 3. Thiết kế bảng point read theo primary key đầy đủ
+## 3. Designing a Point-Read Table by Full Primary Key
 
-Giả sử ứng dụng có API:
+Suppose an application exposes:
 
 ~~~text
 GET   /tenants/{tenantId}/orders/{orderId}
 PATCH /tenants/{tenantId}/orders/{orderId}/status
 ~~~
 
-Một bảng theo ID:
+A table keyed by ID:
 
 ~~~sql
 CREATE TABLE order_state_by_id (
@@ -104,16 +104,16 @@ CREATE TABLE order_state_by_id (
 );
 ~~~
 
-| Cột | Vai trò | Có tham gia so sánh optimistic locking? |
+| Column | Role | Participates in Optimistic Locking Comparison? |
 |---|---|---|
-| `tenant_id` | Partition key, thành phần thứ nhất | Dùng định vị đúng entity |
-| `order_id` | Partition key, thành phần thứ hai | Dùng định vị đúng entity |
-| `status` | Cột thường | Trạng thái nghiệp vụ cần bảo vệ |
-| `total_amount` | Cột thường | Giá trị nghiệp vụ |
-| `updated_at` | Cột thường, CQL `timestamp` | Chỉ là thời gian nghiệp vụ |
-| `version` | Cột thường, CQL `bigint` | **Có**, Spring so sánh và tăng |
+| `tenant_id` | Partition key, first component | Used to locate the exact entity |
+| `order_id` | Partition key, second component | Used to locate the exact entity |
+| `status` | Regular column | Business state to protect |
+| `total_amount` | Regular column | Business value |
+| `updated_at` | Regular column, CQL `timestamp` | Business timestamp only |
+| `version` | Regular column, CQL `bigint` | **Yes**, Spring compares and increments |
 
-**Đường đọc hợp lệ** phải có **đủ** `tenant_id` và `order_id`:
+A **valid read path** must provide **both** `tenant_id` and `order_id`:
 
 ~~~sql
 SELECT tenant_id, order_id, status, total_amount, updated_at, version
@@ -121,11 +121,11 @@ FROM order_state_by_id
 WHERE tenant_id = ? AND order_id = ?;
 ~~~
 
-Câu `WHERE status = 'NEW'` không tự trở thành truy vấn hiệu quả chỉ vì entity có `@Version`. LWT kiểm tra `status` hoặc `version` khi **đã xác định đúng khóa**, không cung cấp chỉ mục để tìm tất cả đơn ở một trạng thái.
+A `WHERE status = 'NEW'` query does not become efficient simply because the entity has `@Version`. LWT evaluates `status` or `version` once **the exact key is already specified**, without indexing all orders by status.
 
-## 4. Entity có khóa ghép và @Version Long
+## 4. Entity with Composite Key and @Version Long
 
-### 4.1. Khóa ghép ánh xạ hai thành phần partition
+### 4.1. Composite Key Mapping Two Partition Components
 
 ~~~java
 package example.orders;
@@ -178,9 +178,9 @@ public class OrderStateKey implements Serializable {
 }
 ~~~
 
-**Hai thành phần đều là `PARTITIONED`**, không có clustering key trong bảng `order_state_by_id`. `ordinal` mô tả thứ tự của từng thành phần trong primary key. Nếu service chỉ có `orderId` mà không có tenant, nó **chưa có đủ đường khóa** cho point read này.
+**Both components are `PARTITIONED`**, with no clustering key in `order_state_by_id`. `ordinal` defines each component's position in the primary key. If a service only has `orderId` without `tenantId`, it **lacks the complete key path** for this point read.
 
-### 4.2. Entity có version được ánh xạ
+### 4.2. Mapped Versioned Entity
 
 ~~~java
 package example.orders;
@@ -220,7 +220,7 @@ public class OrderState {
         this.status = status;
         this.totalAmount = totalAmount;
         this.updatedAt = updatedAt;
-        // version không gán: null nghĩa là entity mới theo chiến lược mặc định.
+        // version left unset: null signals a new entity under default strategy.
     }
 
     public OrderStateKey getId() { return id; }
@@ -236,13 +236,13 @@ public class OrderState {
 }
 ~~~
 
-Chọn **`Long` boxed** thay vì `long` để trạng thái **chưa có version (`null`)** được biểu diễn rõ. Trong Spring Data, khi entity có property `@Version`, giá trị `null` thường được dùng để nhận diện entity mới; primitive `0` còn có ý nghĩa nhận diện mới khác và dễ gây nhầm lẫn. Mẫu trên dùng `Long` xuyên suốt và để Spring quản lý chu kỳ phiên bản.
+Choose **boxed `Long`** instead of `long` so **unversioned state (`null`)** is represented unambiguously. In Spring Data, when an entity has an `@Version` property, `null` is commonly used to detect new entities; primitive `0` carries a different new-detection meaning and easily causes confusion. This pattern uses `Long` throughout and lets Spring manage the version lifecycle.
 
-`updatedAt` là **giá trị nghiệp vụ** ánh xạ `timestamp` CQL, còn `version` ánh xạ `bigint`. Không đặt `@Version` lên `Instant updatedAt` hoặc một field trong object khóa ghép.
+`updatedAt` is a **business value** mapped to CQL `timestamp`, whereas `version` maps to `bigint`. Never place `@Version` on `Instant updatedAt` or on a field inside the composite key class.
 
-## 5. Tạo mới một entity: IF NOT EXISTS và version = 0
+## 5. Creating a New Entity: IF NOT EXISTS and version = 0
 
-Repository đơn giản:
+Simple repository:
 
 ~~~java
 package example.orders;
@@ -254,7 +254,7 @@ public interface OrderStateRepository
 }
 ~~~
 
-Tạo entity mới:
+Creating a new entity:
 
 ~~~java
 import java.math.BigDecimal;
@@ -268,12 +268,12 @@ OrderState initial = new OrderState(
 // initial.getVersion() == null
 OrderState saved = repository.save(initial);
 
-// Với đường insert @Version được Spring quản lý,
-// version được khởi tạo bằng 0.
+// On Spring-managed @Version insert paths,
+// version is initialized to 0.
 Long persistedVersion = saved.getVersion();
 ~~~
 
-Theo tài liệu Spring Data Cassandra, với một entity mới có `@Version`, Spring sử dụng **LWT `IF NOT EXISTS`**, không phải `INSERT` vô điều kiện. Ngữ nghĩa CQL tương đương:
+Per Spring Data Cassandra documentation, for a new entity with `@Version`, Spring uses **LWT `IF NOT EXISTS`**, not an unconditional `INSERT`. Semantically equivalent CQL:
 
 ~~~sql
 INSERT INTO order_state_by_id (
@@ -282,23 +282,23 @@ INSERT INTO order_state_by_id (
 IF NOT EXISTS;
 ~~~
 
-*Lưu ý:* Đây là **CQL mô tả ngữ nghĩa**, không phải cam kết chuỗi CQL được từng phiên bản Spring Data tạo ra giống hệt từng ký tự. Hãy kiểm chứng câu statement thực tế ở môi trường test nếu ứng dụng phụ thuộc chi tiết binding/DDL.
+*Note:* This is **semantically illustrative CQL**, not a guarantee that every Spring Data version emits this character-for-character CQL string. Verify actual generated statements in your test environment if your application depends on binding/DDL specifics.
 
-Nếu hai request cùng muốn tạo **một khóa**:
+If two requests attempt to create **the same key**:
 
 ~~~text
 Writer A: INSERT key K, version=0 IF NOT EXISTS
 Writer B: INSERT key K, version=0 IF NOT EXISTS
 
-Kết quả: chỉ mutation thỏa điều kiện được áp dụng.
-Writer thua không được âm thầm ghi đè hàng đã có.
+Result: only the mutation satisfying the condition applies.
+The losing writer cannot silently overwrite the existing row.
 ~~~
 
-Với `@Version` do Spring Data quản lý, thao tác không được áp dụng vì entity đã tồn tại được xem là **optimistic locking failure**. Không coi ngoại lệ đó là một lỗi network để tự động thử lại vô hạn.
+With Spring Data-managed `@Version`, an unapplied insert due to an existing entity is treated as an **optimistic locking failure**. Do not treat that exception as a network error to retry infinitely.
 
-### 5.1. Trường hợp version = null nhưng hàng đã tồn tại
+### 5.1. When version = null Yet the Row Already Exists
 
-Giả sử service tự dựng một entity mới với cùng `tenantId/orderId`, không đọc bản đang có:
+Suppose a service constructs a new entity with the same `tenantId/orderId` without reading the existing record:
 
 ~~~java
 OrderState duplicate = new OrderState(
@@ -309,11 +309,11 @@ OrderState duplicate = new OrderState(
 repository.save(duplicate);
 ~~~
 
-Do version đang `null`, Spring có thể coi đây là **entity mới** và thực thi insert có điều kiện. Nó **không có nghĩa** “nếu hàng đã tồn tại thì cập nhật lên PAID”. Hãy đọc entity và lấy version hiện tại, hoặc thiết kế command/CQL điều kiện riêng thay vì tự gán version dựa trên suy đoán.
+Because `version` is `null`, Spring can treat this as a **new entity** and execute a conditional insert. It **does not mean** "if the row already exists, update it to PAID." Read the entity to get its current version, or design a dedicated conditional command/CQL instead of guessing versions.
 
-## 6. Cập nhật một entity: IF version = oldVersion
+## 6. Updating an Entity: IF version = oldVersion
 
-Hai writer cùng đọc một hàng `version=0`:
+Two writers read the same row with `version=0`:
 
 ~~~text
              order_state_by_id
@@ -321,18 +321,18 @@ Hai writer cùng đọc một hàng `version=0`:
                      |
               +------+------+
               |             |
-         Writer A đọc   Writer B đọc
+         Writer A reads Writer B reads
            version=0      version=0
               |             |
-        A muốn PAID    B muốn CANCELLED
+        A wants PAID   B wants CANCELLED
               |             |
      UPDATE ... IF 0   UPDATE ... IF 0
               |             |
-      A được áp dụng   B bị từ chối vì
-      version: 0 → 1   hiện tại version=1
+      A is applied     B is rejected because
+      version: 0 → 1   current version=1
 ~~~
 
-Về ngữ nghĩa, Spring Data thực hiện điều kiện tương đương:
+Semantically, Spring Data executes a condition equivalent to:
 
 ~~~sql
 UPDATE order_state_by_id
@@ -342,9 +342,9 @@ WHERE tenant_id = ? AND order_id = ?
 IF version = 0;
 ~~~
 
-Ở lần ghi thành công tiếp theo, version `1` được kiểm tra và tăng thành `2`; ứng dụng **không tự sửa trực tiếp version** trước khi gọi `save` để qua mặt cơ chế này.
+On the next successful write, version `1` is checked and incremented to `2`; the application **does not directly modify version** before calling `save` to bypass this mechanism.
 
-### 6.1. Code service: read → modify → save
+### 6.1. Service Code: read → modify → save
 
 ~~~java
 package example.orders;
@@ -379,55 +379,55 @@ public class OrderStateService {
         current.setStatus("PAID");
         current.setUpdatedAt(Instant.now(clock));
 
-        // Nếu một writer khác đã thay đổi version,
-        // Spring Data ném OptimisticLockingFailureException.
+        // If another writer already changed the version,
+        // Spring Data throws OptimisticLockingFailureException.
         return repository.save(current);
     }
 }
 ~~~
 
-Đây là ví dụ **synchronous repository**; cần có bean `Clock` (ví dụ `Clock.systemUTC()`) được cung cấp bởi application. `IllegalArgumentException`/ `IllegalStateException` chỉ là placeholder cho domain errors; API thực tế nên ánh xạ sang `404` hoặc `409` theo hợp đồng.
+This is a **synchronous repository** example; a `Clock` bean (e.g., `Clock.systemUTC()`) must be provided by the application. `IllegalArgumentException`/`IllegalStateException` are placeholders for domain errors; real APIs should map them to `404` or `409` per contract.
 
-**Lưu ý quan trọng:** bước `if ("NEW".equals(...))` chạy trong JVM **không nguyên tử** với thao tác lưu. Chính **điều kiện `IF version = ...` trong LWT** mới phát hiện writer khác đã sửa entity ở giữa hai bước. Tuy nhiên điều đó chỉ hiệu quả nếu **mọi đường ghi liên quan đều tuân thủ việc thay đổi version** (xem phần 10).
+**Important note:** the `if ("NEW".equals(...))` check in the JVM is **not atomic** with the save operation. It is the **`IF version = ...` condition inside LWT** that detects if another writer modified the entity between those two steps. However, this works only if **every relevant write path obeys version updates** (see Section 10).
 
-### 6.2. Spring Data ném ngoại lệ khi version cũ
+### 6.2. Spring Data Throws an Exception When Version Is Stale
 
 ~~~java
 import org.springframework.dao.OptimisticLockingFailureException;
 
 try {
     OrderState saved = repository.save(current);
-    // Chỉ xem thao tác thành công sau khi save thực sự hoàn tất.
+    // Treat operation as succeeded only after save actually completes.
 } catch (OptimisticLockingFailureException conflict) {
-    // Đã có writer khác tác động, hoặc entity được tạo/xóa khác kỳ vọng.
-    // Phải nạp lại trạng thái và quyết định theo domain.
+    // Another writer intervened, or entity was created/deleted unexpectedly.
+    // Must reload state and decide per domain rules.
 }
 ~~~
 
-**Không** tự làm:
+**Do not** write:
 
 ~~~java
-// Sai ý định:
+// Wrong intent:
 current.setVersion(current.getVersion() + 1);
 repository.save(current);
 ~~~
 
-`version` cần là giá trị **đã đọc**, không phải “version mà client đoán sẽ có”. Framework dùng nó làm điều kiện so sánh với dữ liệu thật.
+`version` must remain **the read value**, not "the version the client guesses will come next." The framework uses it as the comparison condition against actual server data.
 
-## 7. Xóa một entity: version-aware delete khác delete theo ID
+## 7. Deleting an Entity: Version-Aware Delete vs. Delete by ID
 
-Với entity `current` đã đọc, Spring Data Cassandra có đường xóa một entity có khả năng áp dụng optimistic locking:
+With a previously read `current` entity, Spring Data Cassandra has a single-entity delete path capable of applying optimistic locking:
 
 ~~~java
 import org.springframework.data.cassandra.core.CassandraOperations;
 
 OrderState current = repository.findById(key).orElseThrow();
 
-// Trên API Spring Data Cassandra hỗ trợ single-entity versioned delete:
+// On Spring Data Cassandra APIs supporting single-entity versioned delete:
 operations.delete(current);
 ~~~
 
-Về ngữ nghĩa, conditional delete phải kiểm tra version hiện tại trước khi xóa:
+Semantically, a conditional delete checks the current version before deleting:
 
 ~~~sql
 DELETE FROM order_state_by_id
@@ -435,77 +435,77 @@ WHERE tenant_id = ? AND order_id = ?
 IF version = ?;
 ~~~
 
-Nếu version đã thay đổi, thao tác không được coi là xóa thành công và đường optimistic locking báo xung đột. Sự khác biệt rất đáng chú ý:
+If the version changed, the operation is not considered a successful delete and optimistic locking signals a conflict. This difference is noteworthy:
 
-| API/ý định | Có thông tin version đã đọc? | Giả định đúng |
+| API / Intent | Carries Previously Read Version? | Right Assumption |
 |---|---|---|
-| `operations.delete(entity)` với mapped `@Version` | **Có** | Đường single-entity có thể kiểm tra version |
-| `repository.delete(entity)` | **Có** | Kiểm tra hành vi version-aware theo phiên bản repository |
-| `repository.deleteById(key)` | **Không** | Không suy ra điều kiện `IF version = ...` |
-| `DELETE FROM ... WHERE key` qua CQL trực tiếp | **Không**, trừ khi tự thêm `IF` | Là câu delete theo khóa, không tự kiểm tra version |
+| `operations.delete(entity)` with mapped `@Version` | **Yes** | Single-entity path can verify version |
+| `repository.delete(entity)` | **Yes** | Verify version-aware behavior for your repository version |
+| `repository.deleteById(key)` | **No** | Cannot infer an `IF version = ...` condition |
+| `DELETE FROM ... WHERE key` via direct CQL | **No**, unless `IF` is added manually | Key-based delete; does not check version automatically |
 
-Nếu API cần “xóa **chỉ khi dữ liệu vẫn đúng phiên bản người dùng đã thấy**”, hãy dùng đường delete một entity được framework hỗ trợ hoặc CQL `DELETE ... IF version = ?` rõ ràng. Không dùng `deleteById` với kỳ vọng ngầm rằng Spring tự nhớ version của một object đã đọc ở request trước.
+If an API requires "delete **only if the data still matches the version the user saw**," use a framework-supported single-entity delete path or explicit CQL `DELETE ... IF version = ?`. Never call `deleteById` implicitly expecting Spring to remember the version of an object read in a prior request.
 
-**Xóa hàng** có thể tạo tombstone và chịu quy tắc hòa giải write timestamp của Cassandra. `@Version` xác định điều kiện **có được phép xóa hay không**, không bảo đảm tombstone được thu hồi vật lý ngay lập tức.
+**Deleting a row** creates tombstones subject to Cassandra write-timestamp reconciliation rules. `@Version` determines **whether deletion is allowed**, not immediate physical reclamation of tombstones.
 
-## 8. LWT hoạt động ra sao?
+## 8. How Does LWT Work?
 
-**Lightweight transaction** dùng cơ chế đồng thuận có điều kiện (thuật ngữ thường gặp là **Paxos**) để kiểm tra điều kiện trên dữ liệu hiện có rồi quyết định có áp dụng mutation hay không.
+**Lightweight transactions** use a conditional consensus protocol (commonly **Paxos**) to verify a condition against current data before deciding whether to apply the mutation.
 
 ~~~mermaid
 flowchart TD
-    A[Client đọc entity version=4] --> B[Chỉnh sửa giá trị]
+    A[Client reads entity version=4] --> B[Modify values]
     B --> C[UPDATE ... IF version=4]
-    C --> D{LWT kiểm tra dữ liệu hiện tại}
+    C --> D{LWT checks current data}
     D -->|version=4| E[Applied=true, version=5]
-    D -->|version khác| F[Applied=false, không ghi cập nhật]
-    E --> G[Trả entity mới]
-    F --> H[Spring báo OptimisticLockingFailureException]
+    D -->|other version| F[Applied=false, update not written]
+    E --> G[Return new entity]
+    F --> H[Spring signals OptimisticLockingFailureException]
 ~~~
 
-`IF` không phải một phép `SELECT` Java rồi `UPDATE` độc lập. Nó được xử lý tại Cassandra trong một giao thức có điều kiện. Đó là lý do LWT giúp tránh kiểu lost update mà `read → validate → unconditional UPDATE` không tránh được.
+`IF` is not a Java `SELECT` followed by an independent `UPDATE`. It is processed inside Cassandra under a conditional protocol. That is why LWT prevents lost updates that `read → validate → unconditional UPDATE` cannot prevent.
 
-### 8.1. Serial consistency và regular consistency
+### 8.1. Serial Consistency and Regular Consistency
 
-Trong Java Driver/Cassandra, cần phân biệt:
+In Java Driver/Cassandra, distinguish:
 
-| Cấu hình | Công dụng |
+| Setting | Purpose |
 |---|---|
-| `LOCAL_SERIAL` hoặc `SERIAL` | Serial consistency của phần LWT/consensus |
-| `LOCAL_QUORUM` và các mức thông thường | Consistency cho phần thao tác đọc/ghi theo replica |
-| Request timeout | Giới hạn thời gian chờ của client, không làm LWT nhanh hơn |
-| Retry/idempotency | Quyết định cách ứng dụng xử lý lỗi và kết quả chưa rõ |
+| `LOCAL_SERIAL` or `SERIAL` | Serial consistency for the LWT/consensus phase |
+| `LOCAL_QUORUM` and regular levels | Consistency for replica read/write operations |
+| Request timeout | Client wait limit; does not make LWT faster |
+| Retry/idempotency | Governs how the app handles errors and unknown outcomes |
 
-Các lựa chọn phải phù hợp với **replication factor, datacenter, SLA và phiên bản Cassandra**. `LOCAL_QUORUM` **không tự biến** một câu `UPDATE` vô điều kiện thành LWT. Ngược lại, `@Version` không cho phép bỏ qua thiết kế đường khóa.
+Choices must align with **replication factor, datacenters, SLAs, and Cassandra version**. `LOCAL_QUORUM` **does not turn** an unconditional `UPDATE` into an LWT. Conversely, `@Version` does not let you skip key-path design.
 
-### 8.2. LWT đắt hơn ghi thông thường
+### 8.2. LWT Is More Expensive Than Regular Writes
 
-LWT cần các bước trao đổi và kiểm tra điều kiện bổ sung nên thường tăng latency/tải so với mutation không điều kiện. Hệ quả:
+LWT needs additional communication rounds and condition checks, typically increasing latency/load compared to unconditional mutations. Implications:
 
-- Tránh thêm `@Version` lên mọi entity chỉ theo thói quen, đặc biệt với dòng sự kiện append-only.
-- Với một khóa cực nóng, các writer cạnh tranh có thể làm tăng contention, retry và p95/p99 latency.
-- Không dùng LWT như phương án thay thế partitioning/indexing hoặc như một khóa phân tán vô hạn.
-- Đo performance ở dữ liệu và concurrency đại diện; phân loại lỗi conflict khác với lỗi hạ tầng.
+- Avoid adding `@Version` to every entity out of habit, especially append-only event streams.
+- On a very hot key, competing writers can elevate contention, retries, and p95/p99 latency.
+- Do not treat LWT as a replacement for partitioning/indexing or as an unbounded distributed lock.
+- Measure performance under representative data and concurrency; classify conflicts separately from infrastructure failures.
 
-## 9. Giới hạn được công bố: @Version chỉ hỗ trợ single-entity operations
+## 9. Documented Limitation: @Version Supports Single-Entity Operations Only
 
-Tài liệu **Spring Data for Apache Cassandra — Optimistic Locking** nêu rõ: cơ chế optimistic locking được hỗ trợ **chỉ cho thao tác một entity**, **không hỗ trợ batch operations**.
+**Spring Data for Apache Cassandra — Optimistic Locking** documentation explicitly states: optimistic locking is supported **for single-entity operations only**; **batch operations are not supported**.
 
-Vì vậy phải phân biệt ba tình huống:
+Therefore, distinguish three scenarios:
 
-| Tình huống | Có @Version trên entity? | Có được kỳ vọng Spring tự tạo điều kiện CAS? |
+| Scenario | Entity Has @Version? | Expect Spring to Auto-Generate CAS Condition? |
 |---|---|---|
-| `repository.save(order)` | Có | **Có**, trên đường một entity được hỗ trợ |
-| `cassandraTemplate.save(order)` | Có | **Có**, trên đường một entity được hỗ trợ |
-| `operations.batchOps().update(orderA, orderB)` | Có cả hai | **Không**, batch không hỗ trợ optimistic locking tự động |
-| `CqlSession.execute("UPDATE ...")` | Entity Java có annotation | **Không**, driver không đọc metadata entity |
-| CQL `UPDATE ... IF version = ?` trực tiếp | Có hoặc không | **Có điều kiện CQL** vì tự viết `IF`, không phải do annotation |
+| `repository.save(order)` | Yes | **Yes**, on supported single-entity paths |
+| `cassandraTemplate.save(order)` | Yes | **Yes**, on supported single-entity paths |
+| `operations.batchOps().update(orderA, orderB)` | Both do | **No**, batches do not support automatic optimistic locking |
+| `CqlSession.execute("UPDATE ...")` | Java entity has annotation | **No**, the driver does not inspect entity metadata |
+| Direct CQL `UPDATE ... IF version = ?` | Optional | **CQL conditional** because you wrote `IF`, not due to annotation |
 
-Mọi kết luận ở trên áp dụng cho **cơ chế @Version do Spring Data Cassandra quản lý**. Đừng suy rộng thành “Cassandra không hề hỗ trợ conditional batch”: CQL có khả năng conditional batches trong những phạm vi bị ràng buộc (xem phần 12). Hai cơ chế khác nhau.
+All conclusions above apply to **Spring Data Cassandra's managed `@Version` mechanism**. Do not overgeneralize to "Cassandra has no conditional batches at all": CQL does support conditional batches within strict boundaries (see Section 12). The two mechanisms are different.
 
-### 9.1. Vì sao batch không thể được hiểu như gọi save() tuần tự?
+### 9.1. Why Cannot a Batch Be Treated Like Sequential save() Calls?
 
-Giả sử:
+Suppose:
 
 ~~~java
 OrderState a = repository.findById(keyA).orElseThrow();
@@ -519,56 +519,56 @@ operations.batchOps()
         .execute();
 ~~~
 
-Đoạn code sử dụng `CassandraBatchOperations` cho hai entity. **Nó không tương đương**:
+This uses `CassandraBatchOperations` on two entities. **It is not equivalent to**:
 
 ~~~java
-// Hai thao tác riêng lẻ; mỗi thao tác có thể được Spring Data
-// bảo vệ bằng @Version, nhưng KHÔNG tạo atomicity giữa hai thao tác.
+// Two separate operations; each may be protected by Spring Data
+// via @Version, yet provides NO atomicity between the two calls.
 repository.save(a);
 repository.save(b);
 ~~~
 
-Với batch, không được giả định framework đã tạo `IF version = oldVersion` cho từng entity và đã tăng version theo cùng semantics như `save` đơn lẻ. Ngoài ra, hai lời gọi `save` tuần tự **không phải transaction hai entity**: nếu ghi A thành công nhưng B bị conflict, A vẫn có thể đã thay đổi.
+With a batch, never assume the framework generated `IF version = oldVersion` for each entity and incremented versions with the same semantics as single-entity `save`. Moreover, two sequential `save` calls **do not form a two-entity transaction**: if saving A succeeds and B conflicts, A has still changed.
 
-**Khuyến nghị:** giữ đường entity-level optimistic locking đơn lẻ cho các cập nhật cần tránh lost update; nếu yêu cầu là một bất biến của nhiều bản ghi, cần mô hình hóa lại bất biến, đánh giá phạm vi của CQL conditional batch hoặc dùng workflow có idempotency/đối soát phù hợp.
+**Recommendation:** keep single-entity optimistic locking paths for updates needing lost-update protection; if an invariant spans multiple records, redesign the invariant boundary, evaluate CQL conditional batch limits, or use workflows with idempotency/reconciliation.
 
-## 10. Một đường ghi CQL không có IF có thể phá giả định @Version
+## 10. A CQL Write Path Without IF Can Break @Version Assumptions
 
-Xét entity hiện có:
+Consider an existing entity:
 
 ~~~text
 key K: status=NEW, version=4
 ~~~
 
-Service A đọc entity với `version=4`. Trong lúc đó, service B gửi CQL trực tiếp:
+Service A reads the entity at `version=4`. Meanwhile, Service B sends direct CQL:
 
 ~~~sql
--- Không bảo vệ bằng version và cũng không tăng version!
+-- No version check and no version increment!
 UPDATE order_state_by_id
 SET status = 'PAID'
 WHERE tenant_id = ? AND order_id = ?;
 ~~~
 
-Bây giờ dữ liệu có thể là:
+Now the stored state can be:
 
 ~~~text
 key K: status=PAID, version=4
 ~~~
 
-Service A vẫn giữ `version=4` và gọi `repository.save(...)` với `status='CANCELLED'`. Điều kiện `IF version = 4` **vẫn có thể thỏa**, vì B đã thay status nhưng **không đổi version**.
+Service A still holds `version=4` and calls `repository.save(...)` with `status='CANCELLED'`. The `IF version = 4` condition **can still hold**, because B changed `status` without **changing `version`**.
 
-Điều đó cho thấy:
+This shows:
 
-1. `@Version` không phải một bộ giám sát mọi mutation trên bảng.
-2. **Mọi writer** tác động vào những field cần bảo vệ phải tôn trọng cùng quy tắc version/CAS.
-3. Các đường `@Query`, `CqlTemplate`, `CqlSession`, batch, job migration và service khác cần được rà soát.
-4. Nếu bắt buộc có nhiều kiểu writer, hãy định nghĩa một protocol ghi có điều kiện chung và kiểm thử race condition.
+1. `@Version` is not a table-wide monitor over all mutations.
+2. **Every writer** touching protected fields must follow the same version/CAS rule.
+3. `@Query`, `CqlTemplate`, `CqlSession`, batches, migration jobs, and other services must all be audited.
+4. If multiple writer styles are unavoidable, define a shared conditional write protocol and test for race conditions.
 
-Một `UPDATE ... SET version = version + 1` không phải lời giải phổ quát: Cassandra không cung cấp cơ chế tăng nguyên tử trực tiếp cho cột `bigint` thông thường giống counter. Với version nghiệp vụ, cần giá trị dự kiến mới và điều kiện `IF version = ?`, hoặc API Spring Data được hỗ trợ.
+`UPDATE ... SET version = version + 1` is not a universal fix: Cassandra does not provide direct atomic increments on normal `bigint` columns like counters. For business versions, you need a computed next value and `IF version = ?`, or a supported Spring Data API.
 
-## 11. Viết conditional CQL thủ công khi cần kiểm soát rõ
+## 11. Writing Manual Conditional CQL When Explicit Control Is Needed
 
-Một câu CQL compare-and-set cho một hàng:
+A single-row CQL compare-and-set:
 
 ~~~sql
 UPDATE order_state_by_id
@@ -580,18 +580,18 @@ WHERE tenant_id = ?
 IF version = ?;
 ~~~
 
-Trong một method, các tham số có ý nghĩa:
+Inside a method, parameters mean:
 
 ~~~text
-?0: status mới
-?1: updated_at mới
-?2: version mới = expectedVersion + 1
+?0: new status
+?1: new updated_at
+?2: new version = expectedVersion + 1
 ?3: tenant_id
 ?4: order_id
-?5: expectedVersion (giá trị đã đọc)
+?5: expectedVersion (the read value)
 ~~~
 
-### 11.1. Dùng Java Driver và đọc [applied]
+### 11.1. Using Java Driver and Reading [applied]
 
 ~~~java
 package example.orders;
@@ -634,27 +634,27 @@ public final class OrderVersionCasDao {
 }
 ~~~
 
-**`[applied]=true`** nghĩa là điều kiện được thỏa và mutation được áp dụng; **`[applied]=false`** nghĩa là không được áp dụng do điều kiện không thỏa. Nếu timeout/exception xảy ra, trạng thái **chưa xác định** — không thể tự coi như `false`.
+**`[applied]=true`** means the condition held and the mutation applied; **`[applied]=false`** means it was not applied because the condition failed. If a timeout/exception occurs, the outcome is **unknown** — never treat it as `false`.
 
-Đoạn DAO này dùng **CAS tường minh**. Dù entity Java có `@Version` hay không, driver không tự quản lý exception/domain conflict. Caller phải chuyển kết quả `false` thành lỗi xung đột của nghiệp vụ hoặc thử nạp lại dữ liệu theo chính sách được thiết kế.
+This DAO uses **explicit CAS**. Whether or not a Java entity has `@Version`, the driver does not manage domain conflicts or exceptions automatically. Callers must map `false` into a business conflict or reload state per policy.
 
-### 11.2. Vì sao không dùng SELECT rồi UPDATE?
+### 11.2. Why Not Use SELECT Then UPDATE?
 
 ~~~java
-// Lập luận sai:
+// Flawed reasoning:
 if (databaseVersion == expectedVersion) {
     unconditionalUpdate();
 }
 ~~~
 
-Giữa hai bước trên, một writer khác có thể thay dữ liệu. `IF version = ...` kiểm tra điều kiện trên server bằng LWT; đó là khác biệt cốt lõi giữa **optimistic locking thực sự** và phép kiểm tra giá trị trước khi ghi trong JVM.
+Between those two steps, another writer can modify the data. `IF version = ...` checks the condition on the server via LWT; that is the core difference between **true optimistic locking** and an in-JVM pre-write check.
 
-### 11.3. CqlTemplate và CassandraTemplate
+### 11.3. CqlTemplate and CassandraTemplate
 
-`CqlTemplate`/`CqlOperations` cho phép gửi CQL có bind parameters; tuy nhiên khi muốn đọc chính xác `[applied]` và metadata của kết quả LWT, dùng `CqlSession` hoặc API result-extractor phù hợp:
+`CqlTemplate`/`CqlOperations` allow sending parameterized CQL; however, when you need to read `[applied]` and LWT result metadata precisely, use `CqlSession` or an appropriate result-extractor API:
 
 ~~~java
-// CQL được quản lý tường minh; không phải @Version tự sinh.
+// Explicitly managed CQL; not auto-generated by @Version.
 String conditionalCql =
         "UPDATE order_state_by_id " +
         "SET status = ?, version = ? " +
@@ -662,11 +662,11 @@ String conditionalCql =
         "IF version = ?";
 ~~~
 
-`CassandraTemplate`/`CassandraOperations` phù hợp khi bạn muốn framework mapping một entity và sử dụng cơ chế `@Version` trên **lời gọi thao tác đơn lẻ**. Nếu cần một câu điều kiện CQL đặc thù không thuộc đường entity-save, hãy kiểm tra API version hiện tại và đừng giả định `@Version` tự gắn điều kiện vào mọi statement.
+`CassandraTemplate`/`CassandraOperations` fit when you want framework entity mapping and `@Version` semantics on **single-entity operations**. If you need a specialized CQL conditional query outside entity-save paths, check your current API version and never assume `@Version` attaches conditions to arbitrary statements.
 
-## 12. CassandraBatchOperations: batch là gì và không phải gì?
+## 12. CassandraBatchOperations: What Batches Are and Are Not
 
-`CassandraOperations.batchOps()` tạo `CassandraBatchOperations`, dùng để nhóm các lệnh INSERT/UPDATE/DELETE. Trong các phiên bản Spring Data Cassandra hiện đại:
+`CassandraOperations.batchOps()` creates a `CassandraBatchOperations` instance to group INSERT/UPDATE/DELETE operations. In modern Spring Data Cassandra versions:
 
 ~~~java
 import org.springframework.data.cassandra.core.CassandraOperations;
@@ -678,25 +678,25 @@ batch.update(entityA, entityB);
 batch.execute();
 ~~~
 
-`batchOps()` mặc định tạo **logged batch**; có thể dùng overload nhận `BatchType` khi phiên bản hỗ trợ. Một object batch **chỉ được execute một lần**. Nhưng thao tác trên **nhiều entity** không được Spring Data nâng cấp thành “nhiều optimistic locks từ @Version”.
+`batchOps()` creates a **logged batch** by default; an overload accepting `BatchType` may be used where supported. A batch object **can be executed only once**. However, operating on **multiple entities** is not upgraded by Spring Data into "multiple `@Version` optimistic locks."
 
-### 12.1. Phân biệt BATCH thông thường và LWT
+### 12.1. Distinguishing Regular BATCH and LWT
 
-| Cơ chế | Có điều kiện `IF`? | Đảm bảo/giới hạn cốt lõi |
+| Mechanism | Has `IF` Condition? | Core Guarantee / Limit |
 |---|---|---|
-| `repository.save(entity)` có `@Version` | Framework thêm cho một entity | CAS theo version của entity |
-| `CassandraBatchOperations.update(entities)` | **Không được giả định** tự thêm từ `@Version` | Group mutations; không hỗ trợ optimistic locking entity-level tự động |
-| CQL `BEGIN BATCH ... APPLY BATCH` không có `IF` | Không | Batch mutations, không kiểm tra giá trị hiện tại |
-| CQL conditional batch với `IF` hợp lệ | Có thể | Chỉ trong phạm vi/ràng buộc backend hỗ trợ, thường **một partition/một table** |
-| Nhiều `save(entity)` riêng lẻ | Mỗi entity có thể có CAS | Không nguyên tử xuyên nhiều entity |
+| `repository.save(entity)` with `@Version` | Added by framework for one entity | CAS on that entity's version |
+| `CassandraBatchOperations.update(entities)` | **Do not assume** added from `@Version` | Groups mutations; no automatic entity-level optimistic locking |
+| CQL `BEGIN BATCH ... APPLY BATCH` without `IF` | No | Batches mutations; does not check current values |
+| CQL conditional batch with valid `IF` | Possible | Only within backend-supported bounds, usually **one partition / one table** |
+| Multiple individual `save(entity)` calls | Each entity can use CAS | Not atomic across multiple entities |
 
-**Không suy ra rằng batch là transaction ACID SQL.** Với logged batch trải trên nhiều partition, batchlog giúp Cassandra tiếp tục/phục hồi các mutation nhưng **không có isolation hay snapshot nguyên tử xuyên partition** như một giao dịch quan hệ. Có thể có khoảng thời gian một phần kết quả đã quan sát được trước phần còn lại. Chi phí coordinator và mạng cũng có thể tăng.
+**Do not conclude a batch is a relational SQL ACID transaction.** For a logged batch spanning multiple partitions, the batchlog helps Cassandra replay/complete mutations, but **does not provide cross-partition isolation or an atomic snapshot** like a relational transaction. There can be a window where partial effects are visible before the rest. Coordinator and network costs can also rise.
 
-### 12.2. Giới hạn của conditional CQL batch
+### 12.2. Limits of Conditional CQL Batches
 
-Cassandra có cú pháp **conditional batch**, nhưng phần LWT của batch bị ràng buộc bởi schema và version; thông thường các thao tác điều kiện phải ở **cùng một table và partition**. Cần kiểm tra tài liệu chính xác của phiên bản cluster đang dùng trước khi triển khai.
+Cassandra supports **conditional batch** syntax, but batch LWTs are constrained by schema and version; typically conditional operations must target **the same table and partition**. Verify your exact cluster version's documentation before deploying.
 
-Ví dụ một bảng lưu nhiều dòng trong **cùng một partition**:
+Example table storing multiple rows in **the same partition**:
 
 ~~~sql
 CREATE TABLE order_lines_by_order (
@@ -709,10 +709,10 @@ CREATE TABLE order_lines_by_order (
 );
 ~~~
 
-Một conditional batch trên hai dòng **của cùng partition** có thể được diễn đạt về ý tưởng bằng CQL:
+A conditional batch across two rows **in the same partition** can be expressed conceptually in CQL:
 
 ~~~sql
--- Ví dụ cần kiểm chứng với đúng phiên bản Cassandra trước khi dùng.
+-- Example requiring verification against your exact Cassandra version before use.
 BEGIN BATCH
   UPDATE order_lines_by_order
   SET quantity = ?, version = ?
@@ -726,23 +726,23 @@ BEGIN BATCH
 APPLY BATCH;
 ~~~
 
-Trong ví dụ, các giá trị `tenant_id` và `order_id` của cả hai mutation phải **giống nhau**, `line_id` xác định hai hàng khác nhau cùng partition. Cần đọc `[applied]` của kết quả batch và xử lý việc **toàn bộ điều kiện bị từ chối** nếu có điều kiện không thỏa.
+In this example, `tenant_id` and `order_id` in both mutations must **match**, while `line_id` identifies two distinct rows in the same partition. Read `[applied]` from the batch result and handle **rejecting the entire conditional batch** if any condition fails.
 
-**Quan trọng:** tự viết CQL conditional batch như trên **không phải** cách khiến `CassandraBatchOperations.update(entityA, entityB)` tự hiểu `@Version`; nó là một giao thức CAS do ứng dụng quản lý, có giới hạn của server và chi phí LWT. Không sử dụng conditional batch xuyên hai bảng hoặc hai partition rồi kỳ vọng nguyên tử.
+**Important:** writing manual conditional CQL batches like this **does not** make `CassandraBatchOperations.update(entityA, entityB)` understand `@Version`; it is an application-managed CAS protocol subject to server limits and LWT cost. Never use a conditional batch across two tables or two partitions expecting atomicity.
 
-### 12.3. Khi nào không nên dùng batch?
+### 12.3. When Should You Avoid Batches?
 
-- Gộp hàng trăm mutation từ nhiều tenant/partition chỉ để giảm số lần gọi API.
-- Muốn biến hai read models `orders_by_id` và `orders_by_customer_month` thành một transaction ACID tổng quát.
-- Muốn bảo vệ nhiều `@Version` đồng thời mà không có điều kiện CQL thực sự.
-- Dùng một batch quá lớn gây áp lực coordinator, batchlog, retry và p99.
-- Cần read-before-write để kiểm tra logic phức tạp trên nhiều partition.
+- Grouping hundreds of mutations across many tenants/partitions merely to cut API call count.
+- Trying to turn two read models `orders_by_id` and `orders_by_customer_month` into a general ACID transaction.
+- Trying to protect multiple `@Version` entities simultaneously without real CQL conditions.
+- Sending oversized batches that stress coordinators, batchlogs, retries, and p99 latency.
+- Requiring read-before-write to enforce complex multi-partition logic.
 
-Trong các trường hợp này, thường phải **thiết kế lại aggregation boundary**, dùng ghi độc lập có idempotency và đối soát, hoặc đánh giá cơ chế giao dịch đặc thù mà **phiên bản Cassandra** hỗ trợ; không giả định Spring Data Cassandra `@Version` cung cấp khả năng đó.
+In these cases, usually **redesign aggregate boundaries**, use independent idempotent writes with reconciliation, or evaluate advanced transactional capabilities supported by **your exact Cassandra version**; never assume Spring Data Cassandra `@Version` provides batch optimistic locking.
 
-## 13. Hai bảng projection: mỗi @Version chỉ bảo vệ entity của bảng đó
+## 13. Two Projection Tables: Each @Version Protects Only Its Own Table's Entity
 
-Giả sử ngoài `order_state_by_id`, hệ thống có bảng đọc lịch sử theo khách/tháng:
+Suppose besides `order_state_by_id`, the system has a customer/month history read table:
 
 ~~~sql
 CREATE TABLE orders_by_customer_month (
@@ -759,7 +759,7 @@ CREATE TABLE orders_by_customer_month (
 ) WITH CLUSTERING ORDER BY (created_at DESC, order_id ASC);
 ~~~
 
-Một đơn có thể có:
+An order might have:
 
 ~~~text
 order_state_by_id
@@ -771,56 +771,56 @@ orders_by_customer_month
     status = NEW
 ~~~
 
-`@Version` của `OrderState` **không tự cập nhật bảng projection** khi lưu bản ghi `order_state_by_id`. Nó cũng không tự kiểm tra rằng dòng lịch sử của đơn đang có cùng version, vì:
+`OrderState`'s `@Version` **does not automatically update the projection table** when saving `order_state_by_id`. Nor does it verify that the history row holds the same version, because:
 
-1. Hai bảng dùng **hai primary keys khác nhau**.
-2. `@Version` kiểm soát một **entity row** của một mapping cụ thể.
-3. Ghi sang hai bảng là **hai mutations** với nhiều khả năng thất bại/đến trễ.
-4. Một batch không tự biến hai updates thành một optimistic lock nhiều entity.
+1. The two tables use **different primary keys**.
+2. `@Version` guards one **entity row** of a single specific mapping.
+3. Writing to two tables involves **two mutations**, each able to fail or lag independently.
+4. A batch does not turn two updates into a multi-entity optimistic lock.
 
-Nếu tính nhất quán giữa các bảng là yêu cầu sản phẩm, hãy thiết kế:
+When cross-table consistency is a product requirement, design:
 
-- Một nguồn sự thật/aggregate state với CAS theo version.
-- Event/outbox hoặc command log có **ID ổn định** để phát thay đổi đến projection.
-- Upsert idempotent, có **version/sequence** trong projection để chặn event cũ ghi đè event mới.
-- Đối soát định kỳ theo partition/key và xử lý replay khi có lỗi từng phần.
-- SLA về projection lag và cơ chế hiển thị trạng thái chậm cập nhật cho người dùng.
+- A single source of truth / aggregate state guarded by version CAS.
+- Events/outbox or a command log with **stable IDs** to propagate changes to projections.
+- Idempotent upserts carrying **version/sequence** in the projection to block stale events from overwriting newer ones.
+- Periodic reconciliation by partition/key and replay handling for partial failures.
+- SLAs on projection lag and UI indicators for eventual consistency.
 
-Đây là vấn đề **thiết kế hệ phân tán**, không được giải bằng cách thêm `@Version` vào hai entity rồi gọi `batchOps()`.
+This is a **distributed systems design problem**, not solved by putting `@Version` on two entities and calling `batchOps()`.
 
-## 14. @Version không tự bảo vệ PATCH, derived query hoặc raw CQL
+## 14. @Version Does Not Automatically Protect PATCH, Derived Queries, or Raw CQL
 
-Không phải thao tác nào nhắc tới entity cũng đi qua lifecycle optimistic locking:
+Not every operation mentioning an entity goes through the optimistic locking lifecycle:
 
 ~~~java
-// API entity-level: có cơ chế @Version theo đường save được hỗ trợ.
+// Entity-level API: has @Version on supported save paths.
 repository.save(order);
 ~~~
 
-Khác với:
+Unlike:
 
 ~~~java
-// Một @Query viết CQL trực tiếp: kiểm tra version là việc của chính CQL.
+// A @Query running direct CQL: checking version is CQL's responsibility.
 @Query("UPDATE order_state_by_id SET status = ?0 " +
        "WHERE tenant_id = ?1 AND order_id = ?2")
 void updateStatusDirectly(
         String status, UUID tenantId, UUID orderId);
 ~~~
 
-Đoạn `@Query` là ví dụ **một method nằm trong repository**; việc dùng `@Query` cho DML cần đối chiếu API và return type theo phiên bản Spring Data Cassandra, nhưng ý chính không đổi: **nếu CQL không có `IF version = ...` và không thay version**, `@Version` trên entity không làm statement này trở thành CAS.
+This `@Query` example shows **a repository method**; using `@Query` for DML requires verifying API and return types for your Spring Data Cassandra version, yet the main point holds: **if the CQL has no `IF version = ...` and does not update version**, `@Version` on the entity does not turn this statement into CAS.
 
-Tương tự:
+Similarly:
 
-- `CassandraTemplate` với `Query/Criteria` xây một `UPDATE` theo điều kiện khóa có thể **không** tự dùng version nếu nó không đi qua thao tác version-aware trên một entity.
-- `CqlTemplate` thực thi chuỗi CQL là tầng thấp, **không** tự đọc mapping `@Version` để thêm `IF`.
-- `CqlSession` chỉ hiểu statement và bind values, **không** diễn giải annotation Java.
-- Một job data migration hoặc consumer ghi bằng CQL trực tiếp phải tôn trọng protocol version của dữ liệu nếu không muốn phá invariant.
+- `CassandraTemplate` using `Query/Criteria` to build a key-based `UPDATE` may **not** use version unless it goes through a version-aware single-entity operation.
+- `CqlTemplate` executing raw CQL strings is low-level and does **not** read `@Version` mappings to inject `IF`.
+- `CqlSession` understands only statements and bind values, **not** Java annotations.
+- Data migration jobs or consumers writing direct CQL must honor the data's version protocol if they must not break invariants.
 
-**Quy tắc kiểm tra:** xác định đường code cuối cùng gửi câu CQL nào; không kết luận có optimistic locking chỉ từ việc nhìn thấy `@Version` trong class.
+**Verification rule:** inspect which CQL statement is actually sent at the bottom; never conclude optimistic locking is active merely from seeing `@Version` on a class.
 
-## 15. Timeout, retry và kết quả LWT chưa xác định
+## 15. Timeouts, Retries, and Unknown LWT Outcomes
 
-LWT có thể **được áp dụng tại Cassandra** nhưng client **không nhận được phản hồi** vì timeout hoặc kết nối ngắt. Trong tình huống này:
+An LWT may **have applied in Cassandra** while the client **received no response** due to timeout or connection drop. In this case:
 
 ~~~text
 Client: UPDATE ... IF version=4
@@ -828,70 +828,70 @@ Client: UPDATE ... IF version=4
              v
 Cassandra: applied=true, version=5
              |
-        Response thất lạc
+        Response lost
              |
 Client: timeout
 ~~~
 
-Client **không được** diễn giải timeout là “chắc chắn chưa cập nhật”. Nếu retry cùng điều kiện `IF version=4`, kết quả có thể là `[applied]=false` vì request đầu đã thành công.
+The client **must not** interpret a timeout as "definitely did not update." Retrying the same `IF version=4` condition can return `[applied]=false` because the first request already succeeded.
 
-### 15.1. Phân loại kết quả và hành động
+### 15.1. Outcome Classification and Actions
 
-| Kết quả | Ý nghĩa | Hướng xử lý |
+| Result | Meaning | Handling |
 |---|---|---|
-| `save` trả entity thành công | Update được framework xác nhận | Trả trạng thái mới |
-| `OptimisticLockingFailureException` | Version/điều kiện không thỏa | Nạp lại và xử lý domain conflict |
-| Driver/CQL `[applied]=false` | LWT cụ thể không được áp dụng | So sánh trạng thái thật, trả conflict hoặc idempotent success theo contract |
-| Timeout/transport exception | **Không rõ** mutation đã được áp dụng chưa | Tra cứu bằng khóa/command ID, retry có chính sách |
-| InvalidQueryException | CQL/schema/điều kiện không hợp lệ | Sửa query hoặc migration |
-| Unavailable/overloaded | Không đáp ứng điều kiện hạ tầng | Thực hiện backoff/circuit-breaker, không spin retry |
+| `save` returns entity cleanly | Update confirmed by framework | Return new state |
+| `OptimisticLockingFailureException` | Version/condition unmet | Reload and handle domain conflict |
+| Driver/CQL `[applied]=false` | That specific LWT did not apply | Compare actual state; return conflict or idempotent success per contract |
+| Timeout/transport exception | **Unclear** whether mutation applied | Look up by key/command ID; policy-driven retry |
+| `InvalidQueryException` | Invalid CQL/schema/condition | Fix query or migration |
+| Unavailable/overloaded | Infrastructure conditions unmet | Backoff/circuit-breaker; no spin retries |
 
-### 15.2. Không retry bằng cách nâng version tùy tiện
+### 15.2. Never Retry by Arbitrarily Bumping Version
 
-Một cách xử lý sai:
+A broken pattern:
 
 ~~~java
-// KHÔNG làm kiểu này sau conflict:
+// DO NOT do this after a conflict:
 order.setVersion(order.getVersion() + 1);
 repository.save(order);
 ~~~
 
-Bạn vừa đổi **expectedVersion** theo giả định chưa được xác minh. Nếu có writer khác đã đổi trạng thái/giá trị nghiệp vụ, bạn có thể vô tình ép một mutation cũ qua bước kiểm tra.
+You just altered **`expectedVersion`** on an unverified assumption. If another writer changed business state or values, you can accidentally force a stale mutation past the check.
 
-Thay vào đó, đọc lại **entity hiện tại**, kiểm tra domain invariant và quyết định có phát **command mới** với version mới hay không. Với các command cần idempotency xuyên retry, dùng `commandId` ổn định; trong nhiều quy trình còn cần bảng/record deduplication hoặc event log riêng.
+Instead, re-read the **current entity**, validate domain invariants, and decide whether to issue a **new command** with the new version. For commands needing idempotency across retries, carry a stable `commandId`; many workflows also require a dedicated deduplication table/record or event log.
 
-### 15.3. API HTTP nên tách 404, 409 và 503
+### 15.3. HTTP APIs Should Separate 404, 409, and 503
 
-- `404 Not Found`: khóa hàng không tồn tại theo hợp đồng và kiểm tra truy cập.
-- `409 Conflict`: trạng thái/version đã thay đổi nên command không thể áp dụng như yêu cầu.
-- `503 Service Unavailable` hoặc mã lỗi hạ tầng phù hợp: Cassandra tạm không thể phục vụ; không tuyên bố chắc chắn mutation chưa xảy ra.
+- `404 Not Found`: row key does not exist per contract and access checks.
+- `409 Conflict`: state/version changed so the command cannot apply as requested.
+- `503 Service Unavailable` or appropriate infrastructure code: Cassandra temporarily unavailable; never claim with certainty that the mutation did not occur.
 
-Không nên trả thành công “đã cập nhật” khi chỉ thấy một request được gửi đi mà chưa xác nhận kết quả. Ngược lại, không đánh đồng mọi timeout với xung đột version.
+Never return "updated successfully" simply because a request was sent without confirming the outcome. Conversely, never equate every timeout with a version conflict.
 
-## 16. Chi phí và năng lực vận hành
+## 16. Cost and Operational Capacity
 
-Khi cân nhắc `@Version`, hãy đo:
+When evaluating `@Version`, measure:
 
-| Chỉ số | Vì sao quan trọng? |
+| Metric | Why It Matters |
 |---|---|
-| p50/p95/p99 latency của LWT | Consensus có thể tăng thời gian xử lý |
-| Tỷ lệ conflict `OptimisticLockingFailureException` | Phát hiện tranh chấp nghiệp vụ hoặc client giữ version cũ |
-| LWT timeout/unavailable | Tách lỗi hạ tầng khỏi conflict hợp lệ |
-| Số mutation/giây trên một partition | Khóa nóng làm tăng contention |
-| Retry rate và backoff | Tránh retry storm khi cluster bận |
-| Replication factor/DC | Quyết định consistency/serial consistency khả dụng |
-| Projection lag và lỗi ghi từng phần | `@Version` không bảo vệ bảng đọc khác |
-| Tombstones/TTL | Delete và thời hạn dữ liệu có chi phí đọc/compaction |
+| LWT p50/p95/p99 latency | Consensus can increase processing time |
+| `OptimisticLockingFailureException` conflict rate | Reveals business contention or clients holding stale versions |
+| LWT timeouts / unavailable errors | Separates infrastructure errors from valid conflicts |
+| Mutations/sec on a single partition | Hot keys amplify contention |
+| Retry rate and backoff | Prevents retry storms when the cluster is busy |
+| Replication factor / DC | Determines available consistency/serial consistency |
+| Projection lag and partial write failures | `@Version` does not guard other read tables |
+| Tombstones / TTL | Deletes and data expiration incur read/compaction costs |
 
-Không có một cấu hình timeout hoặc serial consistency “đúng với mọi cluster”. Hãy chọn dựa trên phân phối dữ liệu, SLA, replication, lưu lượng và phiên bản Apache Cassandra đang vận hành.
+No single timeout or serial consistency setting fits "every cluster." Choose based on data distribution, SLAs, replication, traffic, and your Apache Cassandra version.
 
-`@Version` không thay thế **partition key**. Nếu dùng khóa `(tenant_id, order_id)`, mỗi update xác định một partition; muốn tìm danh sách đơn theo `status` hoặc theo khách/tháng, cần đường truy cập/bảng projection riêng thay vì kỳ vọng LWT giúp lọc.
+`@Version` does not replace the **partition key**. With key `(tenant_id, order_id)`, each update targets one partition; to list orders by `status` or customer/month, build dedicated access paths/projection tables rather than expecting LWT to filter.
 
-## 17. Integration test: hai bản sao entity tranh chấp nhau
+## 17. Integration Test: Two Entity Copies Contending
 
-Một unit test mock repository chỉ kiểm tra code gọi `save`, **không chứng minh** Spring sinh `IF version = ...`, CQL chạy đúng hay Cassandra từ chối stale update. Cần một test Cassandra thật trong CI/Testcontainers hoặc cluster test được cô lập.
+A unit test mocking a repository only verifies that code called `save`; it **does not prove** Spring generated `IF version = ...`, CQL executed properly, or Cassandra rejected stale updates. Run a real Cassandra test in CI/Testcontainers or an isolated test cluster.
 
-### 17.1. Test insert → update → stale save
+### 17.1. Testing insert → update → stale save
 
 ~~~java
 package example.orders;
@@ -948,11 +948,11 @@ class OrderStateOptimisticLockingIntegrationTest {
 }
 ~~~
 
-**Điều kiện chạy:** schema `order_state_by_id` đã được tạo, cấu hình cluster/test keyspace và dependency Spring Boot Test có sẵn. Đoạn code là ví dụ để đưa vào dự án và **chưa được chạy trong STEP 4**.
+**Run prerequisites:** `order_state_by_id` schema already created, cluster/test keyspace configured, and Spring Boot Test dependencies available. This code is an example for adding to a project and **has not been executed in STEP 4**.
 
-`UUID.randomUUID()` trong fixture dùng để cô lập mỗi lượt test; command nghiệp vụ thật phải dùng ID ổn định qua retry. Không kiểm thử race/delete trên dữ liệu production.
+`UUID.randomUUID()` in fixtures isolates each test run; real business commands must use stable IDs across retries. Never test races/deletes against production data.
 
-### 17.2. Test insert trùng khóa
+### 17.2. Testing Duplicate-Key Insert
 
 ~~~java
 @Test
@@ -965,7 +965,7 @@ void newVersionedEntityDoesNotSilentlyUpsertExistingRow() {
             Instant.parse("2026-11-25T09:00:00Z"));
     repository.save(first);
 
-    // Một entity MỚI khác nhưng cùng primary key, version vẫn null.
+    // Another NEW entity with the same primary key; version is still null.
     OrderState second = new OrderState(
             key, "PAID", new BigDecimal("100.00"),
             Instant.parse("2026-11-25T09:01:00Z"));
@@ -975,89 +975,89 @@ void newVersionedEntityDoesNotSilentlyUpsertExistingRow() {
 }
 ~~~
 
-Đây là **method bổ sung vào class integration test trên**. Nó xác minh `IF NOT EXISTS` của đường insert có `@Version`. Không suy rằng Cassandra `INSERT` thông thường đã có uniqueness check: điểm khác biệt xuất hiện vì Spring Data chọn LWT cho thao tác entity versioned.
+This is an **additional method inside the integration test class above**. It verifies `IF NOT EXISTS` on the `@Version` insert path. Do not infer that regular Cassandra `INSERT` has uniqueness checks: the difference occurs because Spring Data chooses LWT for versioned entity operations.
 
-### 17.3. Test bắt buộc cho batch
+### 17.3. Mandatory Test for Batches
 
-Vì tài liệu xác nhận batch **không được @Version bảo vệ tự động**, đừng chỉ kiểm tra rằng một batch “chạy thành công”. Hãy có test chứng minh giả định của chính hệ thống:
+Because documentation confirms batches **are not automatically protected by `@Version`**, do not merely test that a batch "runs without error." Write a test verifying your system's assumptions:
 
-1. Tạo hai bản ghi có version bằng `repository.save`.
-2. Đọc entity A/B, sau đó để writer khác cập nhật một bản bằng đường `save` hợp lệ.
-3. Thử batch trên các bản A/B cũ **chỉ trong môi trường test**.
-4. Quan sát CQL thực sự được gửi và version/data sau batch.
-5. Xác nhận ứng dụng **không dựa vào** việc batch ném `OptimisticLockingFailureException` cho từng stale entity.
-6. Nếu cần điều kiện trên nhiều bản ghi trong cùng partition, test conditional CQL batch **riêng** theo quy tắc server; không suy từ `@Version`.
+1. Create two versioned records via `repository.save`.
+2. Read entities A/B, then have another writer update one via a valid `save` path.
+3. Execute a batch on the stale A/B copies **only in a test environment**.
+4. Observe the actual CQL sent and the post-batch version/data.
+5. Verify the application **does not rely on** the batch throwing `OptimisticLockingFailureException` for each stale entity.
+6. If conditions across multiple records in the same partition are required, test conditional CQL batches **separately** per server rules; never infer from `@Version`.
 
-Không có cơ chế “kiểm thử đúng” nào bằng cách giả lập rằng `batchOps().update()` là alias của hai lệnh `repository.save()`. Hai đường code có contracts khác nhau.
+There is no valid "test" that pretends `batchOps().update()` is an alias for two `repository.save()` calls. The two code paths have different contracts.
 
-### 17.4. Các tình huống cạnh tranh cần kiểm thử thêm
+### 17.4. Additional Concurrency Scenarios to Test
 
-| Test | Kỳ vọng |
+| Test | Expectation |
 |---|---|
-| Hai writer cùng version 0 | Chỉ một writer có thể chuyển version 0 → 1 |
-| Writer giữ version cũ lâu | Save thất bại, service xử lý conflict |
-| Delete bằng version cũ | Không xóa khi entity đã thay đổi theo đường versioned delete |
-| Delete theo ID | Không mặc định có version check |
-| CQL raw UPDATE không tăng version | Phơi bày nguy cơ phá invariant `@Version` |
-| Retry LWT sau timeout giả lập | Xử lý kết quả chưa xác định, không tự tăng version |
-| Hai access tables | Phát hiện projection lag/ghi một phần |
-| Batch với stale entity | Không dựa vào optimistic locking tự động |
-| Conditional batch cùng partition | Kiểm tra `[applied]` và giới hạn server |
-| Partition nóng/nhiều writer | Đo conflict, p99, timeout và retry amplification |
+| Two writers at version 0 | Only one writer can transition version 0 → 1 |
+| Writer holding stale version long-term | Save fails; service handles conflict |
+| Delete with stale version | Does not delete after entity changed via versioned delete path |
+| Delete by ID | Does not automatically enforce version check |
+| Raw CQL UPDATE without incrementing version | Exposes risk of breaking `@Version` invariant |
+| LWT retry after simulated timeout | Handles unknown outcome without arbitrarily bumping version |
+| Two access tables | Detects projection lag / partial writes |
+| Batch with stale entities | Does not rely on automatic optimistic locking |
+| Conditional batch in same partition | Checks `[applied]` and server constraints |
+| Hot partition / many writers | Measures conflicts, p99, timeouts, and retry amplification |
 
-## 18. Các cách giải quyết khi cần thay đổi nhiều entity
+## 18. Approaches When Multiple Entities Must Change
 
-Không phải lúc nào hệ thống cũng cần “một transaction chứa tất cả entity”. Hãy xác định **bất biến nghiệp vụ** trước:
+Systems do not always need "one transaction containing every entity." Identify the **business invariant** first:
 
-### 18.1. Một aggregate root làm nguồn sự thật
+### 18.1. One Aggregate Root as Source of Truth
 
-Nếu trạng thái chính của đơn chỉ cần quyết định dựa trên một hàng `order_state_by_id`, hãy:
+If the primary order state only needs decisions anchored on one `order_state_by_id` row:
 
-1. Dùng `@Version`/LWT bảo vệ **một hàng nguồn sự thật**.
-2. Sau khi ghi thành công, phát command/event có ID và version ổn định.
-3. Cập nhật projection khác bất đồng bộ có idempotency và kiểm tra sequence.
-4. Đối soát khi cần, có metrics về projection lag.
+1. Use `@Version`/LWT to protect **one source-of-truth row**.
+2. After a successful write, emit a command/event with a stable ID and version.
+3. Update other projections asynchronously with idempotency and sequence checks.
+4. Reconcile as needed, tracking projection lag metrics.
 
-Đây thường là một mô hình dễ hiểu hơn việc cố “khóa” đồng thời hàng ở nhiều bảng không cùng partition.
+This is usually easier to reason about than trying to "lock" rows across multiple tables in different partitions simultaneously.
 
-### 18.2. Conditional batch do ứng dụng điều khiển
+### 18.2. Application-Driven Conditional Batch
 
-Nếu bất biến thực sự nằm trên nhiều hàng **cùng table và partition**, hãy nghiên cứu CQL conditional batch hỗ trợ bởi **đúng phiên bản Cassandra**. Khi đó:
+If the invariant genuinely spans multiple rows **in the same table and partition**, investigate conditional CQL batches supported by **your exact Cassandra version**. When doing so:
 
-- Viết rõ `IF` cho điều kiện cần kiểm tra.
-- Đảm bảo toàn bộ mutation nằm trong phạm vi hợp lệ.
-- Đọc và xử lý `[applied]`.
-- Đo chi phí LWT và khả năng contention.
-- Không dùng `CassandraBatchOperations` như một cách ngầm bật `@Version`.
+- Write explicit `IF` clauses for the required conditions.
+- Ensure all mutations stay within valid bounds.
+- Read and handle `[applied]`.
+- Measure LWT cost and contention risk.
+- Never use `CassandraBatchOperations` as a covert way to enable `@Version`.
 
-### 18.3. Giao dịch đa partition hoặc nhiều hệ thống
+### 18.3. Multi-Partition or Multi-System Transactions
 
-Nếu phải cập nhật nhiều partition/bảng với ràng buộc chặt, đánh giá tính năng giao dịch **thực sự có trên phiên bản backend**, hoặc một cơ chế workflow/saga có compensation và idempotency. Một số phiên bản Cassandra mới có hướng giao dịch nâng cao, nhưng **không được suy từ đó rằng Spring Data `@Version` đã hỗ trợ batch optimistic locking**.
+If you must update multiple partitions/tables under strict constraints, evaluate transactional features **actually provided by your backend version**, or a workflow/saga pattern with compensation and idempotency. Newer Cassandra releases offer advanced transactional directions, yet **you must not infer from that that Spring Data `@Version` supports batch optimistic locking**.
 
-Với write path cần tính chính xác cao, có thể tách command validation, conditional write cho aggregate, và các bước cập nhật read model được giám sát/đối soát riêng.
+For high-correctness write paths, separate command validation, conditional writes on the aggregate, and individually monitored/reconciled read-model updates.
 
-## 19. Lỗi thường gặp và cách khoanh vùng
+## 19. Common Errors and How to Isolate Them
 
-| Triệu chứng hoặc hiểu lầm | Nguyên nhân | Cách xử lý |
+| Symptom or Misconception | Cause | Resolution |
 |---|---|---|
-| `save` ném `OptimisticLockingFailureException` | Version đã thay đổi / insert có điều kiện thất bại | Đọc lại entity, xử lý conflict đúng domain |
-| `save` trên entity version=null không cập nhật được hàng cũ | Spring coi đây là entity mới và dùng `IF NOT EXISTS` | Dùng entity/version đọc được hoặc CAS riêng |
-| Dùng `long version` rồi gặp trạng thái mới khó hiểu | Primitive 0 có semantics state detection riêng | Dùng `Long` nullable, test vòng đời |
-| Update raw CQL ghi đè giá trị mà `@Version` không biết | Không tăng version, không `IF version` | Thống nhất protocol ghi trên mọi writer |
-| Batch `update(a,b)` không báo stale update như mong đợi | `@Version` không hỗ trợ batch | Không dựa vào annotation; chọn phương án multi-record đúng |
-| Hai `save` riêng lẻ: A thành công, B conflict | Không có transaction xuyên hai call | Thiết kế compensation/idempotent projection |
-| `deleteById` xóa dù entity đã thay đổi | Đường delete không có expected version | Dùng version-aware delete hoặc CQL `IF` |
-| Timeout LWT sau khi Cassandra có thể đã ghi | Kết quả chưa xác định | Đối soát theo key/commandId, retry có kiểm soát |
-| Conflict rate tăng cao | Nhiều writer cùng tranh một partition/entity | Giảm contention, tổ chức command theo aggregate |
-| p99 tăng sau khi thêm @Version | LWT consensus tốn thêm round-trips | Benchmark và chỉ bảo vệ invariant cần thiết |
-| Dùng `WRITETIME` thay version | Metadata LWW không phải CAS nghiệp vụ | Giữ cột `version` và điều kiện đúng |
-| Truy vấn sai khóa nhưng có @Version | Optimistic locking không tạo index | Sửa partition key/read model, không tăng timeout |
+| `save` throws `OptimisticLockingFailureException` | Version changed / conditional insert failed | Re-read entity; handle domain conflict properly |
+| `save` on `version=null` entity fails to update existing row | Spring treats it as new and uses `IF NOT EXISTS` | Use loaded entity/version or dedicated CAS |
+| Using `long version` leads to confusing new-state behavior | Primitive 0 has distinct state-detection semantics | Use nullable `Long`; test lifecycle |
+| Raw CQL update overwrites values unknown to `@Version` | No version increment, no `IF version` | Align write protocol across all writers |
+| Batch `update(a,b)` does not report stale update as expected | `@Version` does not support batches | Do not rely on annotation; pick proper multi-record pattern |
+| Two separate `save`s: A succeeds, B conflicts | No transaction across two calls | Design compensation / idempotent projections |
+| `deleteById` deletes even though entity changed | Delete path lacks expected version | Use version-aware delete or CQL `IF` |
+| LWT times out after Cassandra may have written | Outcome unknown | Reconcile by key/commandId; bounded retries |
+| Conflict rate rises sharply | Many writers contending on one partition/entity | Reduce contention; sequence commands per aggregate |
+| p99 spikes after adding `@Version` | LWT consensus adds round trips | Benchmark and guard only essential invariants |
+| Using `WRITETIME` instead of version | LWW metadata is not business CAS | Keep `version` column and proper conditions |
+| Querying wrong key while using `@Version` | Optimistic locking does not create indexes | Fix partition key/read model rather than raising timeouts |
 
-Không đọc log chứa dữ liệu nhạy cảm chỉ để kiểm tra `IF version`. Trên môi trường test/staging, dùng request tracker/driver metrics có kiểm soát để quan sát CQL và `[applied]`, bảo vệ bind values/tenant IDs.
+Do not log sensitive payloads merely to inspect `IF version`. In test/staging environments, use controlled request trackers/driver metrics to observe CQL and `[applied]`, protecting bind values and tenant IDs.
 
-## 20. Bài tập thực hành
+## 20. Practice Exercises
 
-Hệ thống logistics quản lý trạng thái kiện hàng:
+A logistics system manages package states:
 
 ~~~sql
 CREATE TABLE package_state_by_id (
@@ -1070,19 +1070,19 @@ CREATE TABLE package_state_by_id (
 );
 ~~~
 
-Yêu cầu:
+Requirements:
 
 ~~~text
 GET   /tenants/{tenantId}/packages/{packageId}
 PATCH /tenants/{tenantId}/packages/{packageId}/state
 
-Trạng thái: CREATED → AT_HUB → IN_TRANSIT → DELIVERED.
-Không cho một command cũ đẩy ngược trạng thái về trước.
+States: CREATED → AT_HUB → IN_TRANSIT → DELIVERED.
+Prevent a stale command from rolling state backward.
 ~~~
 
-### Bài tập A — entity và repository
+### Exercise A — Entity and Repository
 
-Tạo `PackageKey` gồm hai field partitioned với ordinal 0, 1. Tạo `PackageState` có:
+Create `PackageKey` with two partitioned fields at ordinals 0 and 1. Create `PackageState` containing:
 
 ~~~java
 @Version
@@ -1090,9 +1090,9 @@ Tạo `PackageKey` gồm hai field partitioned với ordinal 0, 1. Tạo `Packag
 private Long version;
 ~~~
 
-Tạo `CassandraRepository<PackageState, PackageKey>`. Viết service đọc theo key, xác thực bước chuyển trạng thái, rồi `repository.save(entity)`; trình bày tình huống hai writer cùng giữ `version=2`.
+Create `CassandraRepository<PackageState, PackageKey>`. Write a service that reads by key, validates the state transition, and calls `repository.save(entity)`; trace the scenario where two writers both hold `version=2`.
 
-### Bài tập B — câu CQL conditional tương đương
+### Exercise B — Equivalent Conditional CQL Statement
 
 ~~~sql
 UPDATE package_state_by_id
@@ -1101,78 +1101,78 @@ WHERE tenant_id = ? AND package_id = ?
 IF version = ?;
 ~~~
 
-Giả sử phiên bản hiện tại là 2:
+Suppose the current version is 2:
 
-- Nếu `[applied]=true`, version mới sẽ là 3 theo protocol của bạn.
-- Nếu `[applied]=false`, không được coi mutation là đã ghi; kiểm tra trạng thái/version thực để quyết định.
-- Nếu timeout, **không** suy ra false: kiểm tra khả năng request đã được áp dụng.
+- If `[applied]=true`, the new version becomes 3 per your protocol.
+- If `[applied]=false`, do not treat the mutation as written; inspect actual state/version to decide.
+- If timed out, **do not** infer false: check whether the request may have applied.
 
-### Bài tập C — giới hạn của batch
+### Exercise C — Batch Limitations
 
-Giả sử phải cập nhật `package_state_by_id` và một bảng `scans_by_package_day` có partition key `(tenant_id, package_id, scan_day)`. Hãy trả lời:
+Suppose you must update `package_state_by_id` and a `scans_by_package_day` table with partition key `(tenant_id, package_id, scan_day)`. Answer:
 
-1. Hai bảng có cùng partition key không?
-2. `@Version` trên entity trạng thái có bảo vệ dòng scan không?
-3. `batchOps().update(packageState).insert(scan)` có tự kiểm tra version cả hai không?
-4. Nếu mutation thứ nhất thành công nhưng bản ghi scan chưa hiển thị, người dùng phải nhận contract gì?
-5. Đề xuất command ID, event log/projection, retry và đối soát phù hợp.
+1. Do the two tables share the same partition key?
+2. Does `@Version` on the state entity protect the scan row?
+3. Does `batchOps().update(packageState).insert(scan)` automatically check versions on both?
+4. If the first mutation succeeds while the scan record is not yet visible, what contract should the user receive?
+5. Propose an appropriate command ID, event log/projection, retry, and reconciliation design.
 
-### Bài tập D — chọn chiến lược theo phạm vi
+### Exercise D — Choosing Strategy by Scope
 
-| Bài toán | Chiến lược đề xuất |
+| Problem | Recommended Strategy |
 |---|---|
-| Một entity trạng thái bị hai writer sửa | `@Version` trên thao tác đơn lẻ |
-| Tạo mới nhưng không muốn trùng primary key | `INSERT IF NOT EXISTS` (do Spring tạo khi entity versioned mới) |
-| Cập nhật một hàng bằng driver ngoài Spring | CQL `IF version = ?` và tăng version có kiểm soát |
-| Hai dòng cùng table/partition cần cùng điều kiện | Đánh giá conditional CQL batch của server |
-| Hai bảng khác partition cần nhất quán nghiệp vụ | Aggregate/source of truth + idempotent projection/đối soát |
-| Danh sách theo thời gian của một package | Read model với partition/clustering key phù hợp, không do @Version tạo ra |
+| One state entity edited by two writers | `@Version` on single-entity operation |
+| Create new without duplicating primary key | `INSERT IF NOT EXISTS` (generated by Spring for new versioned entity) |
+| Update one row via driver outside Spring | CQL `IF version = ?` with controlled version increment |
+| Two rows in same table/partition needing one condition | Evaluate server's conditional CQL batch |
+| Two tables in different partitions needing business consistency | Aggregate/source of truth + idempotent projections/reconciliation |
+| Chronological scan list for a package | Read model with proper partition/clustering keys, not `@Version` |
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. `@Version` của Spring Data Cassandra nằm ở package nào?
-2. Vì sao chọn `Long` nullable thay cho `long` trong ví dụ?
-3. Với entity mới có version null, Spring Data dùng điều kiện CQL nào?
-4. Writer A và B cùng đọc version 0, tại sao cả hai không thể cùng ghi thành công theo đường save version-aware?
-5. Khi version không khớp, Spring ném ngoại lệ nào?
-6. `repository.deleteById(key)` có tự biết version client đã thấy không?
-7. `CassandraBatchOperations.update(a,b)` có tự thực hiện hai CAS theo `@Version` không?
-8. Cassandra có hỗ trợ **conditional batch CQL** trong trường hợp hợp lệ không?
-9. Raw CQL UPDATE chỉ thay status mà không tăng version gây rủi ro gì?
-10. Một timeout LWT có chứng minh `[applied]=false` không?
-11. Vì sao `LOCAL_QUORUM` không thay thế `IF version = ?`?
-12. Vì sao hai bảng projection cùng có version vẫn không tự tạo transaction nhiều bảng?
+1. Which package holds Spring Data Cassandra's `@Version`?
+2. Why choose nullable `Long` over `long` in the examples?
+3. For a new entity with null version, which CQL condition does Spring Data use?
+4. Writers A and B both read version 0; why can't both write successfully via a version-aware save path?
+5. When version mismatches, which exception does Spring throw?
+6. Does `repository.deleteById(key)` automatically know the version the client saw?
+7. Does `CassandraBatchOperations.update(a,b)` automatically run two `@Version` CAS checks?
+8. Does Cassandra support **conditional CQL batches** in valid cases?
+9. What risk does a raw CQL UPDATE changing status without incrementing version introduce?
+10. Does an LWT timeout prove `[applied]=false`?
+11. Why does `LOCAL_QUORUM` not replace `IF version = ?`?
+12. Why do two projection tables both having versions still not create a multi-table transaction?
 
-**Gợi ý đáp án:** (1) `org.springframework.data.annotation.Version`; (2) null giúp xác định entity mới; (3) `IF NOT EXISTS`; (4) chỉ mutation có version hiện hành thỏa `IF`; (5) `OptimisticLockingFailureException`; (6) không; (7) không; (8) có, nhưng ràng buộc nghiêm ngặt về table/partition và version server; (9) writer dùng version cũ vẫn có thể ghi đè; (10) không; (11) consistency replica khác CAS nghiệp vụ; (12) mỗi entity/table là một write path riêng, không tự đồng bộ nguyên tử.
+**Suggested answers:** (1) `org.springframework.data.annotation.Version`; (2) null identifies new entities; (3) `IF NOT EXISTS`; (4) only the mutation whose current version matches `IF` applies; (5) `OptimisticLockingFailureException`; (6) no; (7) no; (8) yes, with strict constraints on same table/partition and server version; (9) a writer holding the old version can still overwrite; (10) no; (11) replica consistency differs from business CAS; (12) each entity/table is a separate write path, not automatically synchronized atomically.
 
-## 21. Checklist trước khi triển khai
+## 21. Pre-Deployment Checklist
 
-- [ ] Xác định invariant cần bảo vệ: mất cập nhật ở **một entity**, không phải mọi dữ liệu của hệ thống.
-- [ ] Có bảng với **primary key đầy đủ** và cột `version bigint` phù hợp mapping.
-- [ ] Import đúng `org.springframework.data.annotation.Version`, không nhầm với JPA.
-- [ ] Sử dụng `Long` nullable hoặc đã kiểm chứng kỹ semantics new detection của kiểu được chọn.
-- [ ] Entity mới có version null; không tự tăng version trước khi save.
-- [ ] Kiểm chứng đường single-entity insert có `IF NOT EXISTS`, update có `IF version`.
-- [ ] Chỉ dùng version-aware delete khi cần kiểm tra phiên bản; không nhầm với `deleteById`.
-- [ ] Catch và xử lý `OptimisticLockingFailureException` thành domain conflict, không retry mù.
-- [ ] Phân biệt LWT conflict với timeout, unavailable, schema error và lỗi kết nối.
-- [ ] Mọi writer dùng CqlTemplate/CqlSession/@Query/batch đều tôn trọng protocol version nếu cùng sửa dữ liệu.
-- [ ] **Không** giả định `@Version` hoạt động tự động trong `CassandraBatchOperations`.
-- [ ] Không dùng CQL BATCH nhiều partition như một SQL transaction toàn cục.
-- [ ] Nếu dùng conditional CQL batch, đã kiểm tra ràng buộc **same partition/table** theo version.
-- [ ] Có chiến lược idempotency, outbox/event và đối soát khi cập nhật nhiều bảng projection.
-- [ ] Đã kiểm thử 2 writer, duplicate insert, stale update/delete và đường ghi bypass version.
-- [ ] Đã đánh giá LWT contention, p95/p99, consistency/serial consistency, retry và tải.
-- [ ] Không dùng `@Version` để thay cho query-driven design, paging, partitioning hay index.
-- [ ] Bài đang ở bước viết Markdown; sẽ có vòng review/QA chuyên môn riêng trước khi xuất bản.
+- [ ] Identify the exact invariant to protect: lost updates on **a single entity**, not all system data.
+- [ ] Table has a **complete primary key** and a `version bigint` column matching the mapping.
+- [ ] Import `org.springframework.data.annotation.Version` correctly; do not confuse with JPA.
+- [ ] Use nullable `Long`, or thoroughly verify new-entity detection semantics for your chosen type.
+- [ ] New entities have null version; never pre-increment version before saving.
+- [ ] Verify single-entity inserts use `IF NOT EXISTS` and updates use `IF version`.
+- [ ] Use version-aware delete only when version checking is needed; do not confuse with `deleteById`.
+- [ ] Catch and handle `OptimisticLockingFailureException` as a domain conflict; never retry blindly.
+- [ ] Distinguish LWT conflicts from timeouts, unavailable errors, schema errors, and connection errors.
+- [ ] Every writer using `CqlTemplate`/`CqlSession`/`@Query`/batches respects the version protocol if modifying shared data.
+- [ ] Do **not** assume `@Version` works automatically inside `CassandraBatchOperations`.
+- [ ] Never use multi-partition CQL `BATCH` as a global SQL transaction.
+- [ ] If using conditional CQL batches, verify **same partition/table** constraints for your server version.
+- [ ] Have idempotency, outbox/event, and reconciliation strategies when updating multiple projection tables.
+- [ ] Test two writers, duplicate inserts, stale updates/deletes, and version-bypassing write paths.
+- [ ] Evaluate LWT contention, p95/p99, consistency/serial consistency, retries, and load.
+- [ ] Never use `@Version` to substitute for query-driven design, paging, partitioning, or indexing.
+- [ ] Article is at the Markdown drafting stage; a dedicated technical/QA review pass will run before publication.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Cassandra — Persisting Entities: Optimistic Locking](https://docs.spring.io/spring-data/cassandra/reference/cassandra/template.html).
-- [Spring Data Cassandra — Repository Core Concepts và Entity State Detection](https://docs.spring.io/spring-data/cassandra/reference/repositories/core-concepts.html).
-- [Spring Data Cassandra — Object Mapping và @Version](https://docs.spring.io/spring-data/cassandra/reference/object-mapping.html).
+- [Spring Data Cassandra — Repository Core Concepts and Entity State Detection](https://docs.spring.io/spring-data/cassandra/reference/repositories/core-concepts.html).
+- [Spring Data Cassandra — Object Mapping and @Version](https://docs.spring.io/spring-data/cassandra/reference/object-mapping.html).
 - [Spring Data Cassandra — CassandraBatchOperations Javadoc](https://docs.spring.io/spring-data/cassandra/docs/current/api/org/springframework/data/cassandra/core/CassandraBatchOperations.html).
 - [Spring Data Cassandra — CassandraOperations Javadoc](https://docs.spring.io/spring-data/cassandra/docs/current/api/org/springframework/data/cassandra/core/CassandraOperations.html).
-- [Apache Cassandra — CQL Data Manipulation, BATCH và IF](https://cassandra.apache.org/doc/latest/cassandra/developing/cql/dml.html).
+- [Apache Cassandra — CQL Data Manipulation, BATCH and IF](https://cassandra.apache.org/doc/latest/cassandra/developing/cql/dml.html).
 - [Apache Cassandra — Data Modeling](https://cassandra.apache.org/doc/latest/cassandra/developing/data-modeling/index.html).
 - [Apache Cassandra Java Driver 4 — Query Idempotence](https://docs.datastax.com/en/developer/java-driver/4.17/manual/core/idempotence/).

@@ -1,81 +1,81 @@
-# Readiness, thay đổi endpoint và lời gọi đang thực hiện
+# Readiness, Endpoint Changes, and In-Flight Calls
 
-## Mục tiêu trong chương Cân bằng tải
+## Goal in the Load Balancing chapter
 
-Trong module **SPRING_CLOUD_KUBERNETES**, DiscoveryClient và Spring Cloud LoadBalancer giúp ứng dụng tìm và chọn nơi xử lý request. Khi một Pod khởi động, không còn sẵn sàng hoặc chuẩn bị dừng, danh sách nơi nhận request cũng phải thay đổi. Tuy nhiên, thay đổi readiness, cập nhật endpoint và hoàn tất một lời gọi HTTP là những quá trình khác nhau.
+In the **SPRING_CLOUD_KUBERNETES** module, DiscoveryClient and Spring Cloud LoadBalancer help applications find and choose where to handle requests. When a Pod starts up, stops being ready, or prepares to shut down, the list of traffic targets must change too. However, readiness changes, endpoint updates, and completing an HTTP call are separate processes.
 
-Bài học giúp bạn hiểu khoảng chuyển tiếp đó và phối hợp ứng dụng Spring với Kubernetes để giảm lỗi khi triển khai hoặc thu hẹp số Pod. Sau bài học, bạn có thể:
+This lesson helps you understand that transition window and coordinate Spring applications with Kubernetes to reduce errors during deployments or Pod scale-downs. After this lesson, you will be able to:
 
-- Phân biệt readiness, liveness, trạng thái endpoint và khả năng phục vụ thật của ứng dụng.
-- Giải thích vì sao request vẫn có thể tới một Pod vừa mất readiness.
-- Phân biệt lựa chọn backend mới với kết nối và request đang thực hiện.
-- Phối hợp graceful shutdown, `preStop`, thời gian chờ kết thúc Pod và chính sách rollout.
-- Quan sát thay đổi từ Kubernetes đến caller để xác định nơi còn dùng địa chỉ cũ.
+- Distinguish readiness, liveness, endpoint status, and the application's actual serving capability.
+- Explain why requests can still reach a Pod that just lost readiness.
+- Separate new backend selection from already-open connections and in-flight requests.
+- Coordinate graceful shutdown, `preStop`, Pod termination grace periods, and rollout policies.
+- Observe changes from Kubernetes to the caller to identify where stale addresses remain in use.
 
-Ví dụ dùng ứng dụng gọi `checkout`, dịch vụ `catalog` có hai Pod A và B trong namespace `learning`. Phạm vi chính là HTTP request thông thường qua Service có selector hoặc qua DiscoveryClient. Các giá trị thời gian là số minh họa, cần điều chỉnh theo phiên bản, web server, hạ tầng mạng và độ dài request thực tế.
+Examples use caller application `checkout` and service `catalog` with two Pods A and B in the `learning` namespace. The main scope is regular HTTP requests through a selector-backed Service or DiscoveryClient. Timing values are illustrative numbers and must be tuned for your version, web server, network infrastructure, and actual request duration.
 
-## 1. Readiness điều khiển điều gì?
+## 1. What does readiness control?
 
-Readiness diễn tả việc một Pod có sẵn sàng được chọn nhận traffic theo cơ chế tương ứng hay không. Nó không phải một lệnh gửi đến tất cả HTTP client để đóng ngay kết nối đang mở.
+Readiness describes whether a Pod is ready to be selected for traffic by the corresponding mechanism. It is not a command broadcast to all HTTP clients to immediately close open connections.
 
-| Tín hiệu hoặc trạng thái | Ý nghĩa cần hiểu | Không thể suy ra chỉ từ tín hiệu đó |
+| Signal or state | Meaning to understand | What cannot be inferred solely from this signal |
 |---|---|---|
-| Container `Running` | Tiến trình container đang chạy | API nghiệp vụ đã dùng được |
-| Pod `Ready` | Các điều kiện readiness của Pod đã đạt | Mọi đường gọi nghiệp vụ đều thành công |
-| Readiness probe thất bại | Điều kiện kiểm tra sẵn sàng chưa đạt | JVM đã chết hoặc request đang chạy phải bị hủy |
-| Liveness probe thất bại đủ ngưỡng | Có thể dẫn tới restart container | Một phụ thuộc bên ngoài sẽ được sửa nhờ restart |
-| Endpoint bị đánh dấu không sẵn sàng | Bộ chọn đích cần xét lại khả năng sử dụng endpoint | Mọi caller đã đồng thời cập nhật danh sách |
-| Graceful shutdown đang chạy | Ứng dụng đang đóng theo cơ chế cho phép công việc phù hợp hoàn tất | Có thể chờ vô hạn cho mọi kết nối dài |
+| Container `Running` | Container process is running | Business APIs are ready to serve |
+| Pod `Ready` | Pod readiness conditions are met | All business call paths will succeed |
+| Readiness probe fails | Readiness check condition is not met | JVM has died or in-flight requests must be aborted |
+| Liveness probe fails past threshold | May trigger a container restart | An external dependency will be fixed by restarting |
+| Endpoint marked unready | Target selector should reconsider endpoint usability | All callers updated their lists simultaneously |
+| Graceful shutdown in progress | App is closing under a mechanism letting eligible work finish | Can wait indefinitely for all long-lived connections |
 
-Ví dụ, `catalog` có thể đang chạy nhưng chưa nạp xong dữ liệu cần thiết để phục vụ. Nếu readiness chỉ kiểm tra TCP mở được, Pod có thể nhận request sớm hơn khả năng phục vụ thật. Ngược lại, một health check quá phụ thuộc vào hệ thống dùng chung có thể làm toàn bộ Pod cùng mất readiness khi chỉ một chức năng bị ảnh hưởng.
+For instance, `catalog` might be running while still loading data required to serve. If readiness checks only whether TCP opens, the Pod may receive requests before it is truly ready to serve. Conversely, a health check overly coupled to a shared external system can make all Pods lose readiness at once when only one feature is impacted.
 
-Spring Boot cung cấp các nhóm health cho liveness và readiness. Việc đưa phụ thuộc nào vào readiness cần gắn với khả năng phục vụ; liveness nên tránh phụ thuộc vào sức khỏe một hệ thống bên ngoài dùng chung. Xem [Kubernetes probes trong Spring Boot](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes).
+Spring Boot provides health groups for liveness and readiness. Which dependencies belong in readiness should tie directly to serving capability; liveness should avoid depending on the health of a shared external system. See [Kubernetes probes in Spring Boot](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes).
 
-## 2. Từ readiness đến lựa chọn backend là một chuỗi cập nhật
+## 2. From readiness to backend selection is an update chain
 
 ```mermaid
 flowchart LR
-    A[Trạng thái sẵn sàng của ứng dụng] --> B[Kubelet quan sát probe]
-    B --> C[Pod condition và tài nguyên endpoint]
-    C --> D[Cơ chế mạng hoặc discovery quan sát thay đổi]
-    D --> E[Danh sách đích tại bộ chọn được cập nhật]
-    E --> F[Lựa chọn đích cho lời gọi tiếp theo]
+    A[Application readiness state] --> B[Kubelet observes probe]
+    B --> C[Pod condition and endpoint resource]
+    C --> D[Network or discovery mechanism observes change]
+    D --> E[Target list at selector is updated]
+    E --> F[Target selected for next call]
 ```
 
-Không có một thời điểm chung mà mọi lớp trong hình cùng đổi trạng thái. Chuỗi thực tế có thể bao gồm:
+There is no single shared instant when every layer in the diagram changes state together. The actual chain may include:
 
-- Chu kỳ probe và ngưỡng thành công/thất bại.
-- Việc cập nhật trạng thái Pod và tài nguyên endpoint.
-- Độ trễ watch, informer hoặc lần đồng bộ lại.
-- Cache trong Discovery Server, DiscoveryClient hoặc supplier của LoadBalancer.
-- Cơ chế định tuyến Service và kết nối đang được HTTP client tái sử dụng.
+- Probe period and success/failure thresholds.
+- Updating Pod status and endpoint resources.
+- Watch, informer, or resync latency.
+- Caches in Discovery Server, DiscoveryClient, or LoadBalancer suppliers.
+- Service routing mechanisms and connections reused by HTTP clients.
 
-Có thể dùng một mô hình ước lượng để đặt câu hỏi quan sát:
+An estimation model can help frame observation questions:
 
 ```text
-Độ trễ ngừng chọn Pod cũ
-  ≈ phát hiện readiness thay đổi
-    + truyền/cập nhật trạng thái
-    + làm mới danh sách ở đường caller đang dùng
+Delay to stop selecting old Pod
+  ≈ detecting readiness change
+    + propagating/updating state
+    + refreshing the list on the caller's active path
 ```
 
-Đây không phải công thức bảo đảm hoặc một tổng luôn cộng tuyến tính. Một số công việc diễn ra song song, một số lớp có cơ chế cập nhật riêng. Điều cần đo là thời điểm caller thực sự ngừng chọn Pod đó, không chỉ thời điểm `kubectl` hiển thị `Ready=False`.
+This is not a guaranteed formula or a strictly linear sum. Some tasks happen concurrently, and some layers have independent update mechanisms. What matters is measuring when the caller actually stops selecting that Pod, not merely when `kubectl` displays `Ready=False`.
 
-Một endpoint bị loại khỏi tập ứng viên không làm request đã được chọn trước đó tự đổi sang một Pod khác. Khi đã gửi request, ứng dụng đang xử lý một kết nối và một ngữ cảnh nghiệp vụ cụ thể.
+Removing an endpoint from the candidate set does not move an already-selected request over to another Pod. Once a request is sent, the application is handling a specific connection and business context.
 
-## 3. Đọc trạng thái EndpointSlice đúng cách
+## 3. Reading EndpointSlice conditions accurately
 
-EndpointSlice chứa địa chỉ, cổng và các điều kiện endpoint. Ba điều kiện quan trọng là:
+EndpointSlice contains addresses, ports, and endpoint conditions. Three important conditions are:
 
-| Điều kiện | Cách đọc |
+| Condition | How to read it |
 |---|---|
-| `ready` | Tín hiệu thuận tiện để chọn endpoint sẵn sàng cho traffic thông thường |
-| `serving` | Tín hiệu đang phục vụ, hữu ích khi xét riêng giai đoạn kết thúc |
-| `terminating` | Endpoint đang trong quá trình kết thúc |
+| `ready` | Convenient signal for choosing ready endpoints for normal traffic |
+| `serving` | Signal indicating currently serving, useful when evaluating termination separately |
+| `terminating` | Endpoint is in the process of terminating |
 
-Thông thường `ready` tương ứng với `serving` và không `terminating`; Service có `publishNotReadyAddresses: true` là ngoại lệ cần kiểm tra. Proxy thường bỏ qua endpoint đang kết thúc, nhưng có thể dùng endpoint vừa `serving` vừa `terminating` khi tất cả endpoint khả dụng đều đang kết thúc. Xem [các condition của EndpointSlice](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/#conditions).
+Normally `ready` corresponds to `serving` and not `terminating`; Services with `publishNotReadyAddresses: true` are an exception to check. Proxies normally skip terminating endpoints, though they may use endpoints that are both `serving` and `terminating` when all available endpoints are terminating. See [EndpointSlice conditions](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/#conditions).
 
-Ví dụ rút gọn một endpoint đang kết thúc nhưng còn phục vụ công việc phù hợp:
+Abbreviated example of an endpoint terminating yet still serving eligible work:
 
 ```yaml
 endpoints:
@@ -87,30 +87,30 @@ endpoints:
       terminating: true
 ```
 
-Đây là dữ liệu minh họa để đọc trạng thái, không phải yêu cầu tự chỉnh EndpointSlice do controller quản lý.
+This is illustrative data for reading status, not an instruction to manually edit controller-managed EndpointSlices.
 
-Ba điểm cần lưu ý khi chẩn đoán:
+Three points to keep in mind when diagnosing:
 
-1. Endpoint chưa biến mất khỏi tài nguyên không đồng nghĩa nó vẫn nằm trong tập đích sẵn sàng.
-2. Endpoint không sẵn sàng vì probe thất bại khác với endpoint đang kết thúc; cần đọc cả điều kiện và vòng đời Pod.
-3. Consumer phải diễn giải condition theo implementation của nó; đừng mặc định mọi DiscoveryClient hoặc proxy đều có cùng hành vi ở mọi phiên bản.
+1. An endpoint still existing in the resource does not mean it remains in the ready target set.
+2. An endpoint unready due to a failed probe differs from an endpoint terminating; read both conditions and Pod lifecycle.
+3. Consumers interpret conditions according to their implementation; do not assume every DiscoveryClient or proxy behaves identically across all versions.
 
-Nếu một Service có nhiều EndpointSlice, cần xem toàn bộ các slice thuộc Service, không chỉ một tài nguyên có tên thuận mắt. Pod mới và Pod cũ có thể xuất hiện trong các slice khác nhau.
+If a Service has multiple EndpointSlices, inspect all slices belonging to the Service, not just a single resource with a convenient name. New and old Pods can appear in different slices.
 
-## 4. POD và SERVICE có những điểm cập nhật khác nhau
+## 4. POD and SERVICE have different update points
 
-| Đường gọi | Ai lựa chọn đích liên quan đến Pod? | Nơi có thể còn thông tin cũ |
+| Call path | Who selects the Pod-related target? | Where stale data may persist |
 |---|---|---|
-| LoadBalancer chế độ `POD` | Ứng dụng chọn instance từ discovery | Dữ liệu discovery, supplier, cache phía caller |
-| LoadBalancer chế độ `SERVICE` | Ứng dụng chọn Service; hạ tầng mạng xử lý đường tới backend | Trạng thái Service/endpoint trong hạ tầng mạng, kết nối hiện có |
+| LoadBalancer `POD` mode | Application selects instance from discovery | Discovery data, supplier, caller-side caches |
+| LoadBalancer `SERVICE` mode | Application selects Service; network infra handles path to backend | Service/endpoint state in network infra, existing connections |
 
-Ở `POD`, một instance đã cache có thể vẫn chứa IP của Pod A sau khi A mất readiness. Nếu caller chọn từ danh sách đó, nó vẫn có thể mở kết nối trực tiếp tới A trong khoảng chuyển tiếp.
+In `POD` mode, a cached instance may still hold Pod A's IP after A loses readiness. If the caller picks from that list, it may still open a direct connection to A during the transition window.
 
-Ở `SERVICE`, DNS Service thường ổn định khi backend thay đổi. Caller không nhất thiết cần đổi hostname, nhưng điều đó không có nghĩa readiness đã đồng bộ ngay trong mọi thành phần định tuyến. Một kết nối đang tồn tại tới backend cũ cũng có vòng đời riêng.
+In `SERVICE` mode, Service DNS usually stays stable while backends change. The caller does not necessarily need to change hostnames, yet that does not mean readiness synchronized instantly across every routing component. Existing connections to the old backend also have their own lifecycle.
 
-### 4.1. Không vô tình đưa endpoint chưa sẵn sàng vào traffic nghiệp vụ
+### 4.1. Do not accidentally route business traffic to unready endpoints
 
-Với Spring Cloud Kubernetes DiscoveryClient, cần hiểu cấu hình:
+With Spring Cloud Kubernetes DiscoveryClient, understand this setting:
 
 ```yaml
 spring:
@@ -120,85 +120,85 @@ spring:
         include-not-ready-addresses: false
 ```
 
-Thuộc tính này mặc định là `false` theo tài liệu; bật `true` có thể hữu ích cho nhu cầu quan sát instance chưa sẵn sàng, nhưng không nên dùng như một cách chữa danh sách nghiệp vụ rỗng. Nếu dùng HTTP DiscoveryClient, đặt cấu hình phù hợp ở phía tạo dữ liệu discovery. Xem [DiscoveryClient for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
+This property defaults to `false` per documentation; setting `true` can help when observing unready instances, but should not be used to cure an empty business list. When using HTTP DiscoveryClient, configure this appropriately on the side producing discovery data. See [DiscoveryClient for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
 
-Cũng kiểm tra `publishNotReadyAddresses` của Service và nguồn endpoint thực tế mà implementation sử dụng. Một cờ ở client không thay thế việc hiểu dữ liệu Kubernetes đang công bố.
+Also check `publishNotReadyAddresses` on the Service and the actual endpoint source used by the implementation. A client flag is no substitute for understanding what Kubernetes is publishing.
 
-### 4.2. Cache và health check phía client
+### 4.2. Client-side caches and health checks
 
-Spring Cloud LoadBalancer có cơ chế cache danh sách instance và có thể được cấu hình thêm supplier kiểm tra sức khỏe. Chúng là các lớp riêng; một sự kiện endpoint thay đổi không tự chứng minh mọi cache đều bị vô hiệu hóa cùng lúc. Xem [cache và instance health check của Spring Cloud LoadBalancer](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/loadbalancer.html).
+Spring Cloud LoadBalancer includes instance-list caching and can be configured with a health-check supplier. These are separate layers; an endpoint change event does not prove every cache invalidates at the same instant. See [Spring Cloud LoadBalancer cache and instance health checks](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/loadbalancer.html).
 
-Khi đánh giá một đường gọi, hãy xác định:
+When evaluating a call path, determine:
 
-- Có những cache nào và dữ liệu hết hạn/làm mới theo cách nào?
-- Health check của client có thật sự được bật bằng supplier phù hợp không?
-- Nó kiểm tra path, cổng và giao thức nào?
-- Endpoint trả health có phản ánh readiness nghiệp vụ cần thiết không?
+- Which caches exist and how entries expire or refresh?
+- Is client health checking actually enabled with the right supplier?
+- Which path, port, and protocol does it probe?
+- Does the health endpoint reflect the required business readiness?
 
-Một health check TCP hoặc `/actuator/health` chung có thể cho kết quả khác với `/actuator/health/readiness`. Nếu thêm health check phía client, cân nhắc chi phí với số caller và số instance; không bật thêm chỉ vì muốn có thêm một lớp kiểm tra.
+A TCP check or generic `/actuator/health` can give different results from `/actuator/health/readiness`. When adding client-side health checks, weigh the cost against caller count and instance count; do not turn them on just to add another check layer.
 
-Giảm TTL có thể giảm tuổi danh sách cũ nhưng tăng số lần tra cứu và tải liên quan. TTL nhỏ không bảo đảm không có race giữa thời điểm chọn instance và thời điểm gửi request.
+Lowering TTL can reduce stale-list age while increasing lookups and related load. A small TTL does not eliminate races between instance selection time and request dispatch time.
 
-## 5. Điều gì xảy ra với lời gọi đang thực hiện?
+## 5. What happens to an in-flight call?
 
-Cần tách các giai đoạn của một request:
+Separate the stages of a request:
 
-| Giai đoạn tại thời điểm Pod A mất readiness | Điều có thể xảy ra |
+| Stage when Pod A loses readiness | What can happen |
 |---|---|
-| Chưa chọn backend | Có thể chọn B nếu danh sách đã cập nhật; vẫn có thể chọn A nếu thông tin còn cũ |
-| Đã chọn A, chưa thiết lập kết nối | Kết nối có thể thành công, bị từ chối hoặc timeout tùy trạng thái listener/mạng |
-| Request đã được A tiếp nhận | Có thể tiếp tục xử lý nếu tiến trình và tài nguyên cần thiết còn hoạt động |
-| Đã ghi dữ liệu nhưng chưa trả response | Caller có thể không nhận được kết quả dù tác động nghiệp vụ đã xảy ra |
-| Kết nối keep-alive hoặc HTTP/2 còn mở | Hành vi với request/stream tiếp theo phụ thuộc client, web server và cơ chế drain |
-| Kết nối streaming kéo dài | Cần chính sách kết thúc, reconnect hoặc tiếp tục phiên theo giao thức |
+| Backend not yet selected | May choose B if list updated; may still choose A if info is stale |
+| Selected A, connection not yet established | Connect may succeed, be refused, or time out depending on listener/network state |
+| Request already accepted by A | Can continue processing if the process and required resources remain active |
+| Data written, response not yet returned | Caller may not receive a result even though business side effects happened |
+| Keep-alive or HTTP/2 connection still open | Behavior for next request/stream depends on client, web server, and drain mechanics |
+| Long-lived streaming connection | Needs termination, reconnect, or session-resumption policy per protocol |
 
-Readiness không chuyển một transaction đang chạy ở A sang B. LoadBalancer có thể lựa chọn một instance cho một lần thử mới, nhưng đó là một lần thực hiện mới, không phải di chuyển bộ nhớ, transaction hoặc response đang tạo dở.
+Readiness does not migrate an in-flight transaction from A to B. LoadBalancer can select an instance for a new attempt, but that is a fresh execution, not a transfer of memory, transactions, or partially built responses.
 
-Nếu A vẫn hoạt động và được cấu hình dừng có trật tự, request đã nhận có cơ hội hoàn tất. Nếu A bị kill, crash hoặc node mất kết nối, cơ chế graceful của ứng dụng có thể không được thực hiện đầy đủ. Các tình huống này cần được kiểm chứng riêng với rollout chủ động.
+If A stays alive and is configured to shut down cleanly, already-accepted requests have a chance to finish. If A is killed, crashes, or its node disconnects, application graceful shutdown may not run completely. Test these scenarios separately with intentional rollouts.
 
-Một request dài hơn thời gian drain hoặc deadline của caller vẫn có thể bị cắt. Không đặt mục tiêu “không mất bất kỳ lời gọi nào” chỉ bằng cách bật readiness probe.
+A request outlasting the drain window or caller deadline can still be cut off. Do not set a goal of “zero lost calls” solely by enabling a readiness probe.
 
-## 6. Timeline minh họa khoảng chuyển tiếp
+## 6. Illustrative timeline of the transition window
 
-Giả sử R1 đang được Pod A xử lý khi ứng dụng thông báo không sẵn sàng. Caller vẫn còn danh sách cũ trong một khoảng ngắn:
+Suppose R1 is being handled by Pod A when the application reports unready. The caller still holds an old list briefly:
 
-| Mốc minh họa | Sự kiện | Ý nghĩa |
+| Illustrative time | Event | Meaning |
 |---|---|---|
-| `t0` | A tiếp nhận R1 | R1 đã có nơi xử lý |
-| `t1` | Readiness của A chuyển sang không sẵn sàng | Chưa chứng minh mọi caller đã nhận thay đổi |
-| `t2` | Caller còn danh sách cũ chọn A cho R2 | R2 có thể tới A hoặc lỗi tùy trạng thái listener |
-| `t3` | Đường chọn đích đã loại A; R3 tới B | Chỉ nói về lựa chọn mới trên đường đã quan sát |
-| `t4` | R1 hoàn tất ở A trong thời gian drain | Không có việc chuyển R1 sang B |
-| `t5` | A kết thúc sau khi hoàn tất công việc cho phép | Request mới cần một backend khác |
+| `t0` | A accepts R1 | R1 already has a handler |
+| `t1` | A's readiness turns unready | Does not prove all callers received the change |
+| `t2` | Caller with stale list selects A for R2 | R2 may reach A or error depending on listener state |
+| `t3` | Target selector removed A; R3 goes to B | Applies only to new selections on the observed path |
+| `t4` | R1 finishes on A during drain window | No migration of R1 to B occurred |
+| `t5` | A exits after finishing permitted work | New requests require another backend |
 
-Đây là một kịch bản có thể xảy ra, không phải thứ tự đồng bộ bắt buộc giữa mọi lớp. Khi Pod bị xóa, cập nhật endpoint và tiến trình dừng container còn diễn ra qua các thành phần khác nhau.
+This is one plausible scenario, not a mandatory synchronized sequence across every layer. When a Pod is deleted, endpoint updates and container termination proceed across different components.
 
-Để phân tích đúng R2, cần biết lúc caller chọn backend, lúc kết nối mở, lúc server nhận request và lúc graceful shutdown bắt đầu. Chỉ có timestamp bắt đầu request ở caller và một dòng “Pod terminating” thường chưa đủ xác định nguyên nhân.
+To analyze R2 accurately, you need to know when the caller chose the backend, when the connection opened, when the server received the request, and when graceful shutdown began. Having only the caller request start time and a “Pod terminating” line is rarely enough to pinpoint the cause.
 
-## 7. Phối hợp graceful shutdown với vòng đời Kubernetes
+## 7. Coordinating graceful shutdown with the Kubernetes lifecycle
 
-### 7.1. Hai mục tiêu cần đồng thời đạt
+### 7.1. Two goals that must be achieved together
 
-Một quá trình drain hữu ích cần:
+An effective drain process needs to:
 
-1. Giảm/ngừng việc đưa công việc mới tới Pod đang rời hệ thống.
-2. Giữ đủ thời gian và tài nguyên để công việc đã được nhận hoàn tất trong giới hạn cho phép.
+1. Reduce/stop sending new work to the departing Pod.
+2. Preserve enough time and resources for accepted work to finish within allowed limits.
 
-Nếu dừng tiến trình ngay trước khi đường chọn đích kịp cập nhật, request mới có thể gặp connection refused hoặc reset. Nếu chỉ báo không sẵn sàng nhưng không có kế hoạch kết thúc, Pod có thể tiếp tục giữ kết nối và tài nguyên rất lâu.
+Stopping the process immediately before target selectors update can cause connection refused or reset errors for new requests. Merely reporting unready without a termination plan can leave the Pod holding connections and resources for too long.
 
-### 7.2. preStop và thời gian chờ kết thúc
+### 7.2. preStop and termination grace period
 
-Trong quá trình kết thúc bình thường, `preStop`, nếu có, phải hoàn tất trước khi tín hiệu TERM được gửi tới container. Bộ đếm `terminationGracePeriodSeconds` đã bắt đầu trước khi hook chạy, nên thời gian hook tiêu vào cùng ngân sách với thời gian dừng ứng dụng. Xem [Container Lifecycle Hooks](https://kubernetes.io/docs/concepts/containers/container-lifecycle-hooks/).
+During normal termination, `preStop`, if defined, must finish before TERM is sent to the container. The `terminationGracePeriodSeconds` countdown starts before the hook runs, so hook duration draws from the same budget as application shutdown time. See [Container Lifecycle Hooks](https://kubernetes.io/docs/concepts/containers/container-lifecycle-hooks/).
 
-Việc cập nhật trạng thái endpoint và việc kubelet dừng container không phải một giao dịch tuần tự mà ứng dụng được bảo đảm đã đồng bộ xong trước TERM. Cần xem [quá trình kết thúc Pod](https://kubernetes.io/docs/concepts/workloads/pods/pod-termination/) và đo trên hạ tầng thực tế.
+Endpoint state updates and kubelet stopping the container are not a sequential transaction guaranteeing the application is fully deregistered before TERM. See [Pod termination](https://kubernetes.io/docs/concepts/workloads/pods/pod-termination/) and measure on real infrastructure.
 
-Một khoảng chờ ngắn trong `preStop` đôi khi được dùng để dành thời gian cho thay đổi định tuyến lan truyền. Nó không kiểm tra được rằng tất cả caller đã cập nhật. Không lấy một lệnh `sleep 5` làm bằng chứng đã drain xong.
+A short wait in `preStop` is sometimes used to allow routing updates time to propagate. It does not verify that all callers have updated. Never treat `sleep 5` as proof that draining is complete.
 
-Ứng dụng cũng phải nhận được tín hiệu dừng đúng. Kiểm tra entrypoint của container và cơ chế chuyển tiếp tín hiệu tới JVM; không giả định một lần nhấn Stop trong IDE có cùng hành vi với quá trình kết thúc Pod.
+The application must also receive the stop signal properly. Check the container entrypoint and signal forwarding to the JVM; do not assume pressing Stop in an IDE behaves identically to Pod termination.
 
-### 7.3. Cấu hình Spring Boot minh họa
+### 7.3. Illustrative Spring Boot configuration
 
-Ví dụ cho một ứng dụng HTTP có Spring Boot Actuator và web server hỗ trợ:
+Example for an HTTP application with Spring Boot Actuator and a supported web server:
 
 ```yaml
 server:
@@ -213,30 +213,30 @@ management:
         enabled: true
 ```
 
-Graceful shutdown cho phép các request hiện có hoàn tất trong khoảng chờ và ngăn tiếp nhận request mới theo cơ chế của web server. Cách từ chối request mới, nhất là với persistent connection, phụ thuộc implementation. Thuộc tính timeout ở trên áp dụng cho **mỗi phase shutdown**, không tự là giới hạn tổng của mọi hoạt động dừng ứng dụng. Xem [Graceful Shutdown của Spring Boot](https://docs.spring.io/spring-boot/reference/web/graceful-shutdown.html).
+Graceful shutdown lets existing requests finish within the wait period and stops accepting new requests according to web server mechanics. How new requests are rejected, especially on persistent connections, depends on the implementation. The timeout property above applies to **each shutdown phase**, not automatically as a total cap across all shutdown activity. See [Spring Boot Graceful Shutdown](https://docs.spring.io/spring-boot/reference/web/graceful-shutdown.html).
 
-Các tác vụ chạy nền tách khỏi vòng đời request HTTP, consumer, scheduler hoặc xử lý bất đồng bộ riêng cần cơ chế dừng phù hợp. Không suy rằng mọi công việc đều được web server chờ chỉ vì HTTP graceful shutdown đã bật.
+Background tasks detached from the HTTP request lifecycle, consumers, schedulers, or separate async processing need their own shutdown mechanisms. Do not assume all work is waited on by the web server just because HTTP graceful shutdown is enabled.
 
-### 7.4. Phân bổ ngân sách dừng
+### 7.4. Allocating the shutdown budget
 
-Một điều kiện thiết kế cần kiểm tra là:
+One design constraint to verify is:
 
 ```text
-Thời gian preStop
-  + thời gian shutdown thực tế của ứng dụng
-  + phần dự phòng
+preStop duration
+  + actual application shutdown duration
+  + safety margin
   ≤ terminationGracePeriodSeconds
 ```
 
-Ví dụ Pod có ngân sách 45 giây. Nhóm phát triển có thể dự kiến 5 giây cho hook, tối đa 20 giây cho drain HTTP, 10 giây cho các công việc dừng khác và 10 giây dự phòng. Đây là phân bổ để đo kiểm, không phải bảo đảm tự sinh ra từ cấu hình `20s`.
+For example, a Pod has a 45-second budget. The team might allocate 5 seconds for the hook, up to 20 seconds for HTTP drain, 10 seconds for other shutdown tasks, and 10 seconds of headroom. This is an allocation to measure and test, not a guarantee automatically produced by setting `20s`.
 
-Nếu có nhiều phase lần lượt chờ, thời gian dừng thực tế có thể vượt dự kiến. Khi hết thời gian cho phép, tiến trình chưa dừng có thể bị kết thúc cưỡng bức. Không dựa vào phần gia hạn nhỏ hoặc hành vi ngoại lệ như một ngân sách vận hành bình thường.
+If multiple phases wait sequentially, actual shutdown duration can exceed expectations. When the allowed period expires, an unstopped process can be forcefully terminated. Do not rely on tiny extra delays or exceptional behavior as normal operating headroom.
 
-Timeout của caller cũng phải phù hợp: server chờ 20 giây không giúp một request dài 8 giây trả thành công cho caller đã timeout sau 2 giây. Trong trường hợp đó, nghiệp vụ có thể hoàn tất nhưng response không còn tới được người gọi.
+Caller timeouts must align as well: a server waiting 20 seconds will not help an 8-second request succeed for a caller that times out after 2 seconds. In that case, the business work may finish while the response never reaches the caller.
 
-## 8. Cấu hình rollout và probe minh họa
+## 8. Illustrative rollout and probe configuration
 
-Đoạn dưới minh họa các field bên trong một Deployment đã có image, selector, nhãn và tài nguyên phù hợp. Ứng dụng giả định phục vụ HTTP và Actuator trên cùng cổng `8080`:
+The excerpt below illustrates fields inside a Deployment that already has appropriate image, selector, labels, and resources. The app is assumed to serve both HTTP and Actuator on port `8080`:
 
 ```yaml
 spec:
@@ -281,19 +281,19 @@ spec:
                 command: ["/bin/sh", "-c", "sleep 5"]
 ```
 
-Hook `exec` này chỉ dùng được khi image có `/bin/sh` và `sleep`. Với image không có những chương trình đó, phải chọn hook hoặc cơ chế drain phù hợp khác. Nó là ví dụ chờ trong giai đoạn Pod đang được kết thúc, không tự đổi trạng thái readiness của một Pod vẫn đang hoạt động bình thường.
+This `exec` hook only works if the image contains `/bin/sh` and `sleep`. For images lacking those binaries, choose a different hook or drain mechanism. It illustrates waiting during Pod termination and does not alter the readiness of a normally running Pod.
 
-Ý nghĩa của chính sách rollout trong ví dụ: có thể tạo thêm một Pod và không chủ động giảm số Pod available của Deployment dưới mức yêu cầu trong tiến trình rolling update; `minReadySeconds` yêu cầu Pod duy trì sẵn sàng trước khi được tính available theo chính sách đó. Xem [RollingUpdate Deployment](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#rolling-update-deployment).
+Meaning of the rollout policy in the example: one extra Pod can be created while available Pods in the Deployment are not intentionally dropped below the required level during a rolling update; `minReadySeconds` requires a Pod to stay ready before counting as available under that policy. See [Deployment RollingUpdate](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#rolling-update-deployment).
 
-`minReadySeconds` không phải thời gian chặn Service gửi traffic đến một Pod đã Ready. Nó phục vụ quyết định tiến độ rollout của Deployment. Cũng không có bảo đảm hai replica luôn đủ năng lực xử lý khi một Pod lỗi bất ngờ hoặc khi cluster không còn tài nguyên tạo Pod mới.
+`minReadySeconds` does not block a Service from sending traffic to an already-Ready Pod. It governs Deployment rollout progression. Nor is there a guarantee that two replicas always hold enough capacity if one Pod fails unexpectedly or the cluster lacks resources to schedule a new Pod.
 
-Chu kỳ và ngưỡng probe ảnh hưởng thời gian phát hiện, nhưng không tạo một giới hạn hội tụ tuyệt đối cho mọi caller. Đặt chúng dựa trên độ trễ và khả năng phục hồi của ứng dụng, tránh probe quá nhạy làm Pod liên tục vào/ra tập endpoint.
+Probe period and thresholds affect detection time, but do not establish a hard convergence bound for all callers. Tune them based on application latency and recovery speed, avoiding overly sensitive probes that bounce Pods in and out of the endpoint set.
 
-Nếu Actuator chạy cổng quản trị riêng, một probe xanh ở cổng đó có thể chưa phản ánh khả năng tiếp nhận request trên cổng nghiệp vụ. Kiểm chứng đường probe và đường traffic thật, cùng cơ chế xác thực để kubelet đọc được endpoint cần thiết.
+If Actuator runs on a separate management port, a green probe on that port might not reflect ability to accept requests on the business port. Verify both the probe path and live traffic path, along with authentication so kubelet can reach the required endpoint.
 
-## 9. Thay đổi readiness trong ứng dụng Spring
+## 9. Changing readiness inside a Spring application
 
-Có thể phát sự kiện availability khi ứng dụng chủ động chuẩn bị rời tập nhận traffic. Ví dụ một component chỉ bật trong profile thực hành:
+Availability events can be published when an application intentionally prepares to leave the traffic-receiving set. Example component enabled only under a lab profile:
 
 ```java
 package example.catalog;
@@ -321,40 +321,40 @@ public class ReadinessLabControl {
 }
 ```
 
-Method cần được gọi từ cơ chế thực hành hoặc quản trị nội bộ đã xác định; khai báo component không tự gọi method. Cơ chế sự kiện availability được mô tả trong [Spring Boot Application Availability](https://docs.spring.io/spring-boot/reference/features/spring-application.html#features.spring-application.application-availability).
+The method must be invoked from a defined lab or internal admin mechanism; declaring the component does not call the method on its own. Availability events are described in [Spring Boot Application Availability](https://docs.spring.io/spring-boot/reference/features/spring-application.html#features.spring-application.application-availability).
 
-Sự kiện cập nhật trạng thái readiness của ứng dụng, để health indicator/probe tương ứng có thể phản ánh trạng thái đó. Nó không tự gọi Kubernetes API, không tự xóa endpoint và không tự đóng tất cả kết nối HTTP. Nếu cần từ chối ngay công việc mới tại lớp ứng dụng, phải có chính sách tiếp nhận và cơ chế drain phù hợp ngoài việc công bố trạng thái.
+The event updates the application's readiness state so corresponding health indicators/probes reflect that state. It does not call the Kubernetes API, delete endpoints, or close all HTTP connections by itself. If new work must be rejected immediately at the application layer, implement admission controls and drain mechanics beyond publishing state.
 
-Tương tự, `Ready=False` do probe thất bại không tự phát SIGTERM để bắt đầu graceful shutdown. Thử nghiệm chỉ thay readiness và thử nghiệm dừng Pod là hai kịch bản khác nhau.
+Similarly, `Ready=False` from a failed probe does not automatically emit SIGTERM to start graceful shutdown. Testing readiness changes alone and testing Pod termination are two different scenarios.
 
-Không công bố một endpoint thay đổi trạng thái này ra ngoài chỉ để thao tác cho tiện. Nếu cần API quản trị thật, thiết kế quyền truy cập và vòng đời vận hành rõ ràng; mã trên chỉ minh họa điểm cập nhật state bên trong ứng dụng.
+Do not expose an unauthenticated endpoint toggling this state just for convenience. If a real management API is required, design explicit access control and operational lifecycle; the code above illustrates only the in-app state update point.
 
-## 10. Lỗi, retry và tính đúng đắn nghiệp vụ
+## 10. Errors, retries, and business correctness
 
-Trong khoảng chuyển tiếp, caller có thể gặp connection reset, refused, timeout hoặc một phản hồi từ chối phục vụ. Trước khi retry, cần biết request đã đi tới đâu và thao tác có thể thực hiện lại an toàn hay không.
+During the transition window, a caller may encounter connection reset, refused, timeout, or a service-unavailable response. Before retrying, determine how far the request progressed and whether repeating the operation is safe.
 
-Ví dụ `checkout` gửi lệnh tạo đơn hàng tới A. A đã ghi đơn vào cơ sở dữ liệu nhưng bị dừng trước khi gửi response. Caller thấy lỗi kết nối và gửi lại sang B. Nếu không có cơ chế chống trùng, hệ thống có thể tạo hai đơn dù cả hai bên đều có readiness và graceful shutdown.
+For example, `checkout` sends an order-creation command to A. A writes the order to the database but stops before sending the response. The caller sees a connection error and retries against B. Without deduplication, the system may create two orders even though both sides enabled readiness and graceful shutdown.
 
-Chính sách retry nên làm rõ:
+A retry policy should clarify:
 
-- Những lỗi nào được thử lại và có chọn lại backend cho lần thử mới hay không.
-- Giới hạn số lần thử, backoff và deadline tổng.
-- Idempotency key hoặc cơ chế nghiệp vụ ngăn tác động lặp đối với thao tác ghi.
-- Việc giữ nguyên định danh thao tác khi chuyển sang instance khác.
+- Which errors are retried and whether a different backend is picked for the retry.
+- Attempt limit, backoff, and total deadline.
+- Idempotency key or business guard preventing duplicate effects on write operations.
+- Preserving the same operation identifier when switching to another instance.
 
-Không giả định retry sẽ chọn B: nếu danh sách chưa cập nhật hoặc cơ chế retry giữ instance cũ, lần thử mới vẫn có thể tới A. Retry cũng không thể khôi phục một stream đã truyền dở mà không có cơ chế tiếp tục ở tầng giao thức/nghiệp vụ.
+Do not assume a retry will pick B: if the list has not updated or the retry mechanism pins the old instance, the retry can still go to A. Retries also cannot resume a half-transmitted stream without protocol/business continuation mechanisms.
 
-Nếu không còn endpoint dùng được, cần trả lỗi phụ thuộc hoặc dùng kết quả dự phòng được thiết kế đúng ý nghĩa. Không biến “chưa chọn được backend” thành dữ liệu nghiệp vụ rỗng, sản phẩm không tồn tại hay thao tác đã thành công.
+If no usable endpoints remain, return a dependency error or a properly designed fallback result. Never turn “no backend available” into empty business data, nonexistent product errors, or falsely succeeded operations.
 
-Readiness và graceful shutdown giảm rủi ro vận hành. Tính đúng đắn của các thao tác ghi vẫn cần transaction, idempotency và khả năng đối soát phù hợp.
+Readiness and graceful shutdown reduce operational risk. Correctness of write operations still requires transactions, idempotency, and proper reconciliation.
 
-## 11. Thực hành quan sát thay đổi endpoint và request
+## 11. Practice observing endpoint changes and requests
 
-Các bước dưới đây dành cho môi trường thử nghiệm có sẵn nhiều replica, một caller có tích hợp Spring Cloud LoadBalancer và endpoint thực hành trả được danh tính Pod xử lý. Không coi những kết quả minh họa là log từ một cluster đã được kiểm thử.
+The steps below are for a test environment with multiple replicas, a caller integrated with Spring Cloud LoadBalancer, and a lab endpoint returning the handling Pod's identity. Do not treat illustrative outputs as logs from a verified cluster.
 
-### Bước 1: Ghi nhận trạng thái ban đầu
+### Step 1: Record initial state
 
-Các lệnh chỉ đọc, chạy ở các terminal quan sát riêng khi cần:
+Read-only commands, run in separate watch terminals as needed:
 
 ```bash
 kubectl get pods -n learning -l app=catalog -o wide --watch
@@ -365,64 +365,64 @@ kubectl get endpointslices -n learning \
 kubectl get service catalog -n learning -o yaml
 ```
 
-Nếu implementation đang dùng Endpoints hoặc nguồn dữ liệu khác, quan sát thêm đúng tài nguyên đó. Đối với discovery đọc Kubernetes API, kiểm tra quyền `get`, `list`, `watch` trên tài nguyên và namespace cần thiết; với HTTP DiscoveryClient, kiểm tra phía Discovery Server thực hiện việc đọc.
+If the implementation uses Endpoints or another data source, watch that resource as well. For discovery reading the Kubernetes API, verify `get`, `list`, `watch` permissions on required resources and namespaces; for HTTP DiscoveryClient, check the Discovery Server performing the reads.
 
-Ghi Pod UID, tên, địa chỉ IP và trạng thái để không nhầm Pod mới với Pod cũ. IP có thể được dùng lại theo thời gian; tên hoặc địa chỉ đơn lẻ chưa luôn đủ định danh một lần sống của Pod.
+Record Pod UID, name, IP address, and status so new Pods are not confused with old Pods. IPs can be reused over time; a name or address alone does not always uniquely identify one Pod lifetime.
 
-### Bước 2: Tạo hai loại request quan sát được
+### Step 2: Create two observable request types
 
-Chuẩn bị trong ứng dụng thử:
+Prepare in the test application:
 
-- Một request ngắn, trả danh tính backend và request ID.
-- Một request có thời gian xử lý hữu hạn, ví dụ khoảng 8 giây, để theo dõi công việc đang chạy.
+- A short request returning backend identity and request ID.
+- A request with bounded processing time, e.g., around 8 seconds, to track in-flight work.
 
-Gửi qua chính HTTP client có tích hợp cân bằng tải. Log ở caller cần có thời điểm chọn backend, instance được chọn, số lần thử và kết quả. Log ở backend cần có thời điểm bắt đầu/kết thúc, request ID và danh tính Pod.
+Send requests through the load-balancer-integrated HTTP client itself. Caller logs should include selection timestamp, chosen instance, attempt number, and outcome. Backend logs should include start/end timestamps, request ID, and Pod identity.
 
-Nếu chỉ dùng `curl` thẳng vào DNS Service, bạn đang thử đường cân bằng tải của Service; phép thử đó chưa chứng minh danh sách instance của Spring Cloud LoadBalancer chế độ `POD` đã thay đổi.
+If you only run `curl` straight against Service DNS, you are testing Service load balancing; that test does not prove Spring Cloud LoadBalancer `POD` mode's instance list changed.
 
-### Bước 3: Thử riêng readiness và dừng Pod
+### Step 3: Test readiness and Pod termination separately
 
-Trong lab, dùng cơ chế đã chuẩn bị để thay readiness của A mà chưa dừng tiến trình. Quan sát endpoint thay đổi, thời điểm caller ngừng chọn A và R1 đang chạy có hoàn tất hay không.
+In the lab, use the prepared mechanism to flip A's readiness without stopping the process yet. Observe endpoint changes, when the caller stops picking A, and whether in-flight R1 completes.
 
-Sau đó thử một rollout có kiểm soát để quan sát vòng đời dừng thật. Đối chiếu thời điểm Pod nhận yêu cầu kết thúc, hook bắt đầu/kết thúc, graceful shutdown bắt đầu, số request còn chạy và thời điểm tiến trình thoát.
+Next, run a controlled rollout to observe real termination lifecycle. Cross-check when the Pod receives termination, hook start/end, graceful shutdown start, active request count, and process exit time.
 
-Với request 8 giây, xác nhận deadline caller và ngân sách drain còn lại đủ cho phép thử. Nếu thử thêm một request dài hơn thời gian drain, phải ghi nhận cách nó bị kết thúc và phản ứng của caller thay vì mặc định nó sẽ hoàn tất.
+For the 8-second request, confirm the caller deadline and remaining drain budget are sufficient for the test. If testing a request longer than the drain window, record how it is terminated and how the caller reacts rather than assuming it will complete.
 
-### Bước 4: Đối chiếu theo cùng một timeline
+### Step 4: Correlate on a shared timeline
 
-| Bằng chứng | Thời điểm cần ghi |
+| Evidence | Timestamp to record |
 |---|---|
-| Ứng dụng đổi readiness | Lúc công bố state hoặc probe bắt đầu không đạt |
-| Kubernetes quan sát thay đổi | Pod condition và EndpointSlice condition thay đổi |
-| Caller cập nhật | Lần cuối chọn A, lần đầu dùng danh sách đã loại A |
-| Request đang chạy | Lúc A tiếp nhận và lúc kết thúc request |
-| Quá trình dừng | Hook, tín hiệu dừng, drain bắt đầu/kết thúc, tiến trình thoát |
-| Kết quả ngoài cùng | Status/exception và latency mà người gọi thực sự nhận |
+| App changes readiness | When state is published or probe begins failing |
+| Kubernetes observes change | Pod condition and EndpointSlice condition change |
+| Caller updates | Last selection of A, first use of list without A |
+| In-flight request | When A accepts and when request completes |
+| Termination process | Hook, stop signal, drain start/end, process exit |
+| Outermost outcome | Status/exception and latency actually seen by caller |
 
-Đồng bộ đồng hồ của các thành phần ở mức phù hợp, dùng trace/request ID để liên kết và tránh suy ra thứ tự chỉ từ log được thu thập đến chậm. Tách “lúc sự kiện xảy ra” với “lúc người vận hành nhìn thấy nó”.
+Synchronize component clocks appropriately, correlate via trace/request IDs, and avoid inferring order solely from delayed log collection. Separate “when the event happened” from “when the operator saw it.”
 
-### Bước 5: Thử các biến thể có ý nghĩa
+### Step 5: Test meaningful variations
 
-So sánh cache còn hiệu lực với cache đã làm mới, kết nối tái sử dụng với kết nối mới, request ngắn với request dài và một Pod rời hệ thống với trường hợp tất cả backend không sẵn sàng. Khi có mesh, Ingress hoặc proxy, bổ sung quan sát cơ chế drain của các thành phần đó.
+Compare a valid cache against a refreshed cache, reused connections against fresh connections, short requests against long requests, and one Pod departing against all backends becoming unready. When meshes, Ingress, or proxies sit in the path, observe their drain mechanics too.
 
-Đích nghiệm thu là hiểu được cửa sổ chuyển tiếp và giữ hành vi trong mức lỗi/thời gian đã chấp nhận. Không đặt tiêu chí chỉ là “không còn IP cũ trong một ảnh chụp EndpointSlice”.
+The acceptance goal is understanding the transition window and keeping errors/latency within agreed bounds. Do not set the criterion simply as “no old IP left in one EndpointSlice snapshot.”
 
-## 12. Chẩn đoán và lựa chọn biện pháp phù hợp
+## 12. Diagnosis and choosing appropriate actions
 
-| Hiện tượng | Giả thuyết cần kiểm tra | Hướng xử lý |
+| Symptom | Hypothesis to check | Direction to take |
 |---|---|---|
-| Pod `Ready=False` nhưng vẫn có request mới | Probe/endpoint chưa hội tụ, cache cũ, kết nối hiện có hoặc cơ chế proxy đặc thù | Đối chiếu timeline tại đúng bộ chọn và transport |
-| Endpoint đã thay đổi nhưng POD mode vẫn gọi IP cũ | Discovery/supplier/cache chưa cập nhật hoặc chọn trước thời điểm thay đổi | Quan sát nguồn instance và thời điểm chọn |
-| SERVICE mode còn traffic ở Pod cũ | Kết nối cũ, độ trễ cập nhật hoặc chính sách xử lý terminating endpoint | Kiểm tra đường mạng và vòng đời kết nối |
-| Request đang chạy bị reset khi rollout | Thiếu graceful, tín hiệu không tới JVM, ngân sách dừng thiếu hoặc proxy dừng sớm | Kiểm tra toàn bộ chuỗi shutdown |
-| Đã có preStop nhưng vẫn bị kill | Hook chiếm ngân sách, shutdown nhiều phase hoặc công việc quá dài | Đo thời gian thực tế và phân bổ lại |
-| Pod mới nhận traffic trước khi dùng được | Readiness kiểm tra quá nông hoặc không phản ánh chuẩn bị nghiệp vụ | Thiết kế lại điều kiện sẵn sàng |
-| Readiness liên tục dao động | Probe quá nhạy, quá tải hoặc phụ thuộc dùng chung không ổn định | Điều chỉnh dựa trên nguyên nhân và số đo |
-| Caller thấy lỗi nhưng dữ liệu đã được ghi | Response bị mất sau khi nghiệp vụ đã thực hiện | Đối soát theo operation ID và bảo đảm idempotency |
-| Mọi Pod cùng mất readiness | Cùng phụ thuộc một tài nguyên hoặc cấu hình health chưa phù hợp | Xét phạm vi chức năng, năng lực còn lại và chính sách lỗi |
+| Pod `Ready=False` yet new requests still arrive | Probe/endpoint not converged, stale cache, open connections, or proxy behavior | Compare timeline at exact selector and transport |
+| Endpoint changed yet POD mode still calls old IP | Discovery/supplier/cache unrefreshed or picked prior to change | Observe instance source and selection timestamp |
+| SERVICE mode still sends traffic to old Pod | Old connections, update latency, or terminating endpoint policy | Inspect network path and connection lifecycle |
+| In-flight requests reset during rollout | Missing graceful shutdown, signal missed by JVM, short drain budget, or proxy exited early | Inspect full shutdown chain |
+| `preStop` exists yet Pod still killed | Hook consumes budget, multi-phase shutdown, or work too long | Measure actual times and reallocate budget |
+| New Pod gets traffic before ready to serve | Readiness check too shallow or misses business warmup | Redesign readiness conditions |
+| Readiness flaps continuously | Probe too sensitive, overload, or unstable shared dependency | Adjust based on root cause and metrics |
+| Caller sees error yet data was written | Response lost after business action ran | Reconcile by operation ID and ensure idempotency |
+| All Pods lose readiness together | Shared dependency or overly broad health config | Review feature scope, remaining capacity, and error policy |
 
-ConfigMap có thể cung cấp cấu hình probe hoặc client; Secret có thể cung cấp vật liệu TLS; Configuration Watcher có thể tham gia cơ chế cập nhật cấu hình đã được thiết kế. Chúng không thay thế watch của endpoint, quá trình drain hay việc quản lý kết nối đang mở.
+ConfigMap can supply probe or client configs; Secret can supply TLS material; Configuration Watcher can participate in a designed config-update mechanism. They do not replace endpoint watches, draining, or open-connection management.
 
-Khi thay cấu hình, phải biết thành phần nào cần rollout, thành phần nào nạp lại được và cache nào còn giữ giá trị cũ. Chỉ dùng thêm health check, cache hoặc watcher khi chúng giải quyết một nhu cầu đã xác định; nhiều lớp hơn cũng có thể tạo thêm độ trễ và điểm khó quan sát.
+When changing configuration, know which components require a rollout, which reload dynamically, and which caches still retain old values. Add extra health checks, caches, or watchers only when they solve an identified problem; more layers can also add latency and blind spots.
 
-Một quá trình rời tập phục vụ được thiết kế đầy đủ phải làm rõ thời điểm ngừng chọn đích cho công việc mới, thời gian chờ công việc hiện có và kết quả khi hết giới hạn. Readiness cung cấp tín hiệu; hệ thống mạng, discovery, HTTP client và ứng dụng cùng quyết định hành vi mà người gọi thực sự thấy.
+A properly designed departure from the serving set clarifies when target selection stops for new work, how long existing work waits, and what happens when limits expire. Readiness provides the signal; networking, discovery, the HTTP client, and the application together determine the behavior callers actually experience.

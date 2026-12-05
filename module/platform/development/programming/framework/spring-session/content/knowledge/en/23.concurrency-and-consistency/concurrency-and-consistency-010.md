@@ -1,23 +1,23 @@
-# Phiên trên replica, độ trễ sao chép và dữ liệu cũ
+# Sessions on Replicas, Replication Lag, and Stale Data
 
-Spring Session cho phép nhiều instance ứng dụng dùng chung trạng thái `HttpSession` thông qua Redis, JDBC hoặc repository tương thích. Tuy nhiên, “dùng chung một kho” chưa đủ để bảo đảm mọi request đọc được phiên bản dữ liệu mới nhất. Nếu kho dữ liệu có primary/replica và sao chép bất đồng bộ, một request có thể ghi session vào primary rồi request kế tiếp đọc từ replica chưa bắt kịp.
+Spring Session allows multiple application instances to share `HttpSession` state through Redis, JDBC, or a compatible repository. However, "sharing one store" is not enough to guarantee every request reads the latest version of data. If the datastore has a primary/replica topology with asynchronous replication, one request can write a session to the primary and the next request can read from a replica that has not caught up yet.
 
-Dữ liệu session thường chứa thông tin xác thực, principal, quyền truy cập, trạng thái quy trình và thời điểm hoạt động cuối. Một lần đọc cũ có thể khiến người dùng bị đăng xuất nhầm, tiếp tục dùng phiên đã bị thu hồi, mất cập nhật hoặc thấy trạng thái không nhất quán giữa các instance. Vì vậy, cần thiết kế đường đọc/ghi session theo yêu cầu nhất quán, hiểu giới hạn của replication và kiểm thử tình huống lag/failover.
+Session data often holds authentication details, principals, access permissions, workflow state, and last access timestamps. A stale read can erroneously log a user out, keep accepting a revoked session, lose updates, or show inconsistent state across instances. Therefore, you must design session read/write paths according to consistency requirements, understand replication limits, and test lag/failover scenarios.
 
-## 1. Phân biệt replica ứng dụng và replica dữ liệu
+## 1. Distinguishing Application Replicas and Data Replicas
 
-Một hệ thống nhiều instance thường có hai loại replica:
+A multi-instance system typically has two kinds of replicas:
 
-| Loại replica | Nội dung được nhân bản | Mục tiêu |
+| Replica Type | What Is Replicated | Goal |
 |---|---|---|
-| Application replica | Tiến trình Spring Boot, cấu hình và code | Tăng khả năng phục vụ, scale ngang |
-| Data replica | Dữ liệu Redis/database được sao chép từ primary | Tăng khả năng đọc hoặc dự phòng khi node lỗi |
+| Application replica | Spring Boot process, configuration, and code | Increase serving capacity, scale horizontally |
+| Data replica | Redis/database data replicated from primary | Increase read capacity or provide standby on node failure |
 
-Nhiều application replica có thể cùng kết nối một session store primary. Khi đó, session được chia sẻ qua kho dữ liệu chung và các node có thể đọc cùng trạng thái.
+Multiple application replicas can connect to the same primary session store. In that case, sessions are shared via the common datastore and nodes can read the same state.
 
-Nếu session store cũng có replica, mỗi replica dữ liệu có thể có độ trễ sao chép. Một instance ứng dụng có thể đọc primary trong khi instance khác đọc replica. Khi đó, hai request mang cùng cookie session có thể thấy hai trạng thái khác nhau.
+If the session store itself also has replicas, each data replica can experience replication lag. One application instance might read the primary while another reads a replica. As a result, two requests carrying the same session cookie can observe two different states.
 
-Sơ đồ khái quát:
+Conceptual diagram:
 
 ```mermaid
 flowchart TB
@@ -28,78 +28,78 @@ flowchart TB
     P -->|"Replication"| R
 ```
 
-Sơ đồ này minh họa tình huống nguy hiểm: ghi và đọc không đi qua cùng nguồn dữ liệu có khả năng cung cấp read-after-write.
+This diagram illustrates a risky situation: writes and reads do not pass through a common data path capable of providing read-after-write consistency.
 
-## 2. Session được đọc và ghi ở đâu trong vòng đời request?
+## 2. Where Is the Session Read and Written in the Request Lifecycle?
 
-Trong ứng dụng Servlet, Spring Session thay thế việc lưu session cục bộ của container bằng `SessionRepositoryFilter` và một `SessionRepository` như Redis hoặc JDBC.
+In Servlet applications, Spring Session replaces container-local session storage with `SessionRepositoryFilter` and a `SessionRepository` such as Redis or JDBC.
 
-Một request điển hình:
-1. Trình duyệt gửi cookie chứa session ID.
-2. Spring Session resolve ID và gọi repository để tìm session.
-3. Spring Security có thể đọc `SecurityContext` từ thuộc tính session.
-4. Controller và service đọc hoặc cập nhật thuộc tính.
-5. Spring Session lưu thay đổi theo `FlushMode` và `SaveMode` đã cấu hình.
-6. Response trả về client; request tiếp theo có thể đến instance khác.
+A typical request:
+1. The browser sends a cookie containing the session ID.
+2. Spring Session resolves the ID and calls the repository to find the session.
+3. Spring Security may read `SecurityContext` from session attributes.
+4. Controllers and services read or update attributes.
+5. Spring Session saves changes according to configured `FlushMode` and `SaveMode`.
+6. The response returns to the client; the next request may hit another instance.
 
-Các thao tác đọc và ghi này có thể diễn ra nhiều lần trong một request. Điều quan trọng là repository phải dùng nguồn dữ liệu phù hợp cho cả quá trình. Nếu `findById` đọc replica trong khi `save` ghi primary, request sau có thể không nhìn thấy dữ liệu vừa lưu.
+These reads and writes can happen multiple times during a single request. Crucially, the repository must use the right data source for the entire lifecycle. If `findById` reads a replica while `save` writes to the primary, the next request may fail to see data just saved.
 
-Với session bảo mật, đường đọc session cũng quan trọng như đường ghi. Một logout chỉ có ý nghĩa nếu request tiếp theo không thể khôi phục lại context đã bị thu hồi từ một bản sao cũ.
+For security sessions, the read path is just as critical as the write path. A logout is meaningful only if subsequent requests cannot restore a revoked context from a stale copy.
 
-## 3. Replication lag là gì?
+## 3. What Is Replication Lag?
 
-Replication lag là khoảng trễ giữa thời điểm primary chấp nhận một thay đổi và thời điểm replica áp dụng thay đổi đó.
+Replication lag is the delay between when the primary accepts a change and when a replica applies that change.
 
-Ví dụ:
-- Tại thời điểm T0, primary lưu session mới.
-- Tại T1, ứng dụng gửi response chứa cookie session ID.
-- Tại T2, request tiếp theo được chuyển sang instance đọc replica.
-- Tại T2, replica chưa nhận hoặc chưa áp dụng thay đổi từ T0.
-- `findById` trên replica trả về không tìm thấy session.
+Example:
+- At time T0, the primary saves a new session.
+- At T1, the application sends a response containing the session ID cookie.
+- At T2, the next request routes to an instance reading from a replica.
+- At T2, the replica has not yet received or applied the change from T0.
+- `findById` on the replica returns no session found.
 
-Đây là lỗi read-after-write: một lần đọc sau lần ghi của cùng luồng nghiệp vụ lại không nhìn thấy kết quả vừa ghi.
+This is a read-after-write violation: a read immediately following a write in the same logical flow fails to see what was just written.
 
-Replication lag có thể do mạng, tải ghi cao, checkpoint hoặc log replay chậm, replica đang khởi động lại, I/O bị nghẽn hoặc quá trình failover. Độ trễ có thể tăng đột biến trong thời gian sự cố dù bình thường chỉ vài mili giây.
+Replication lag can come from network latency, heavy write load, slow checkpoints or log replay, a restarting replica, saturated I/O, or failover transitions. Lag can spike sharply during incidents even if it is normally only a few milliseconds.
 
-Không nên coi replication lag là một con số cố định. Hệ thống cần đo lag, đặt ngưỡng cảnh báo và quyết định hành vi khi vượt ngưỡng.
+Never treat replication lag as a fixed constant. The system must measure lag, alert on thresholds, and define behavior when thresholds are exceeded.
 
-## 4. Những loại dữ liệu session dễ bị ảnh hưởng
+## 4. Which Session Data Is Most Vulnerable?
 
-Các thuộc tính session có mức độ rủi ro khác nhau:
+Session attributes carry varying levels of risk:
 
-| Dữ liệu | Hậu quả khi đọc bản cũ |
+| Data | Consequence of Reading Stale Copy |
 |---|---|
-| `SPRING_SECURITY_CONTEXT` | Người dùng có thể bị xem là anonymous hoặc vẫn mang quyền cũ |
-| Trạng thái logout/revocation | Phiên đã thu hồi có thể bị chấp nhận lại |
-| `lastAccessedTime` | Timeout có thể bị tính sai hoặc session bị xem là cũ |
-| Trạng thái giỏ hàng/quy trình | Mất cập nhật hoặc hiển thị bước cũ |
-| Session attribute mới | Request sau không thấy dữ liệu vừa ghi |
-| Principal index | Tìm kiếm session theo người dùng có thể thiếu hoặc trả kết quả cũ |
-| Dữ liệu expiration/event | Cleanup và xử lý vòng đời có thể bị trễ |
+| `SPRING_SECURITY_CONTEXT` | User may appear anonymous or retain old permissions |
+| Logout/revocation state | A revoked session may still be accepted |
+| `lastAccessedTime` | Timeouts may be miscalculated or sessions treated as stale |
+| Cart/workflow state | Lost updates or displaying an old step |
+| Newly added session attribute | Next request fails to see newly written data |
+| Principal index | Session lookup by user may miss or return stale results |
+| Expiration/event data | Cleanup and lifecycle handling may be delayed |
 
-Session không nên là nguồn dữ liệu duy nhất cho giao dịch nghiệp vụ quan trọng. Đơn hàng, thanh toán, số dư và quyền sở hữu dữ liệu cần nằm trong kho nghiệp vụ với transaction và quy tắc nhất quán tương ứng.
+Sessions should never be the sole source of truth for critical business transactions. Orders, payments, balances, and resource ownership belong in a business store with matching transactions and consistency rules.
 
-## 5. Redis replication và session store
+## 5. Redis Replication and the Session Store
 
-Redis replication thường hoạt động bất đồng bộ: primary xử lý lệnh ghi trước, sau đó truyền các thay đổi đến replica. Replica có thể phục vụ đọc nếu client được cấu hình như vậy, nhưng dữ liệu đọc có thể chậm hơn primary.
+Redis replication typically runs asynchronously: the primary processes write commands first, then streams changes to replicas. Replicas can serve reads if clients are configured to do so, but read data can lag behind the primary.
 
-Với Spring Session Redis:
-- Ghi session được gửi đến primary.
-- Nếu client đọc từ replica, `findById` có thể thấy trạng thái trước đó.
-- Session vừa tạo có thể chưa xuất hiện trên replica.
-- Thuộc tính vừa cập nhật có thể chưa được phản ánh.
-- Lệnh xóa hoặc thay đổi TTL có thể chưa được replica áp dụng.
-- Principal index có thể chưa phản ánh đầy đủ thay đổi gần nhất.
+With Spring Session Redis:
+- Session writes are sent to the primary.
+- If a client reads from a replica, `findById` can observe an earlier state.
+- A newly created session may not yet exist on the replica.
+- Newly updated attributes may not yet be reflected.
+- Deletes or TTL changes may not yet be applied on the replica.
+- Principal indexes may not reflect the latest changes yet.
 
-Redis repository không tự biến replication bất đồng bộ thành strong consistency. Việc sử dụng `RedisIndexedSessionRepository` thay cho repository không indexed giúp tra cứu theo principal và xử lý index/event, nhưng không loại bỏ độ trễ replication của Redis topology.
+The Redis repository does not automatically turn asynchronous replication into strong consistency. Using `RedisIndexedSessionRepository` instead of a non-indexed repository enables principal lookups and index/event handling, but does not eliminate replication lag in the Redis topology.
 
-Với session authentication, khuyến nghị chung là để các thao tác đọc/ghi session đi tới primary hoặc một nguồn có read-after-write tương đương, trừ khi ứng dụng chấp nhận rõ ràng dữ liệu cũ và đã có cơ chế kiểm soát.
+For authentication sessions, the general recommendation is to route both session reads and writes to the primary or an equivalent read-after-write source, unless the application explicitly tolerates stale data and has safeguards in place.
 
-## 6. Cấu hình Lettuce ưu tiên đọc từ primary
+## 6. Configuring Lettuce to Prefer Reading from the Primary
 
-Spring Data Redis với Lettuce cho phép cấu hình hướng đọc thông qua `ReadFrom`. Trong topology có replica, hãy bảo đảm session connection factory không bị cấu hình đọc replica.
+Spring Data Redis with Lettuce allows configuring read routing via `ReadFrom`. In topologies with replicas, ensure the session connection factory is not configured to read from replicas.
 
-Ví dụ khung cấu hình:
+Configuration skeleton example:
 
 ```java
 @Bean
@@ -118,27 +118,27 @@ LettuceConnectionFactory sessionRedisConnectionFactory(
 }
 ```
 
-Ví dụ minh họa cho topology Sentinel và các phiên bản Spring Data Redis có constructor tương ứng. Cần điều chỉnh theo phiên bản đang dùng và topology thực tế (standalone, Sentinel hay Cluster). Với session store, không chọn `REPLICA` hoặc `REPLICA_PREFERRED` chỉ để giảm tải đọc nếu cần read-after-write cho đăng nhập, logout và thu hồi session.
+This illustrates a Sentinel topology and Spring Data Redis versions offering this constructor. Adapt to your exact version and topology (standalone, Sentinel, or Cluster). For a session store, do not select `REPLICA` or `REPLICA_PREFERRED` just to offload reads if you need read-after-write for login, logout, and session revocation.
 
-Nếu ứng dụng có một Redis connection factory dùng chung cho cache đọc ít nhạy cảm và session, hãy cân nhắc tách cấu hình connection/session store. Một chính sách đọc replica phù hợp với cache sản phẩm không nhất thiết phù hợp với `SecurityContext`.
+If your application shares a single Redis connection factory between low-sensitivity read caches and sessions, consider separating the connection/session store configuration. A replica-read policy suitable for a product cache is not necessarily safe for `SecurityContext`.
 
-## 7. JDBC primary/replica và routing DataSource
+## 7. JDBC Primary/Replica and Routing DataSources
 
-Với Spring Session JDBC, repository dùng `DataSource` để đọc và ghi các bảng session. Nếu ứng dụng dùng `AbstractRoutingDataSource` hoặc proxy phân luồng truy vấn, các lệnh đọc session có thể bị chuyển sang read replica ngoài ý muốn.
+With Spring Session JDBC, the repository uses a `DataSource` to read and write session tables. If the application uses `AbstractRoutingDataSource` or a query-splitting proxy, session reads can be unintentionally routed to a read replica.
 
-Một tình huống thường gặp:
-- `INSERT` hoặc `UPDATE` session đi tới primary.
-- `SELECT` session đi tới replica do transaction được đánh dấu read-only hoặc routing rule.
-- Replica chưa replay transaction ghi.
-- Request tiếp theo không tìm thấy session hoặc thấy thuộc tính cũ.
+A common scenario:
+- Session `INSERT` or `UPDATE` goes to the primary.
+- Session `SELECT` goes to a replica because the transaction was marked read-only or matched a routing rule.
+- The replica has not replayed the write transaction yet.
+- The next request fails to find the session or sees stale attributes.
 
-Với session repository, không nên phân loại mọi câu SELECT là có thể đọc replica. Một truy vấn session có thể cần nhìn thấy ngay lần ghi vừa commit, hoặc cần thấy logout/revocation mới nhất.
+For a session repository, do not classify every `SELECT` as replica-safe. A session query may need to immediately observe a just-committed write, or observe the latest logout/revocation.
 
-Khi có nhiều DataSource, có thể đánh dấu riêng nguồn dùng cho Spring Session bằng `@SpringSessionDataSource` và cấu hình nó trỏ đến writer endpoint. Các repository nghiệp vụ vẫn có thể dùng routing read/write riêng, nhưng session repository nên có đường kết nối nhất quán được xác định rõ.
+When multiple `DataSource` beans exist, dedicate one to Spring Session with `@SpringSessionDataSource` and point it to the writer endpoint. Business repositories can still use separate read/write routing, while the session repository gets a clearly defined, consistent connection path.
 
-## 8. Ví dụ tách session DataSource khỏi read routing
+## 8. Example Separating the Session DataSource from Read Routing
 
-Ví dụ cấu hình:
+Configuration example:
 
 ```java
 @Configuration(proxyBeanMethods = false)
@@ -160,281 +160,280 @@ public class SessionDataSourceConfiguration {
 }
 ```
 
-Cấu hình `writer-url` cần trỏ đến primary/writer endpoint hoặc một endpoint có semantics read-after-write được database bảo đảm. Không trỏ session repository vào load balancer đọc chỉ chọn replica tùy tải.
+Configure `writer-url` to target the primary/writer endpoint or an endpoint with database-guaranteed read-after-write semantics. Never point the session repository at a read load balancer that picks replicas based on load.
 
-Nếu ứng dụng dùng nhiều transaction manager, xác nhận transaction manager của Spring Session gắn với đúng session DataSource. Một routing DataSource ở bên dưới vẫn có thể chuyển truy vấn sang replica; qualifier chỉ chọn bean, không tự bảo đảm target là primary.
+If the application uses multiple transaction managers, verify Spring Session's transaction manager is bound to the exact session `DataSource`. An underlying routing `DataSource` can still steer queries to a replica; a bean qualifier only selects the bean, it does not guarantee the target is the primary.
 
-## 9. Kịch bản lỗi: đăng nhập thành công nhưng request sau thành anonymous
+## 9. Failure Scenario: Login Succeeds, Next Request Becomes Anonymous
 
-Một luồng phổ biến:
-1. Người dùng gửi credential đến node A.
-2. Spring Security xác thực thành công và lưu `SecurityContext` trong session.
-3. Spring Session ghi session vào primary.
-4. Response trả cookie session ID.
-5. Request tiếp theo đến node B.
-6. Node B đọc session từ replica chưa đồng bộ.
-7. Repository trả về không có session hoặc dữ liệu cũ.
-8. Spring Security xử lý request như chưa đăng nhập.
+A common flow:
+1. The user submits credentials to Node A.
+2. Spring Security authenticates successfully and stores `SecurityContext` in the session.
+3. Spring Session writes the session to the primary.
+4. The response returns the session ID cookie.
+5. The next request hits Node B.
+6. Node B reads the session from an out-of-sync replica.
+7. The repository returns no session or stale data.
+8. Spring Security treats the request as unauthenticated.
 
-Triệu chứng thường là login trả thành công nhưng request kế tiếp bị redirect về login hoặc trả 401/403. Vấn đề có thể chỉ xuất hiện ngay sau login, khi request được chuyển node hoặc khi tải tăng.
+The typical symptom is login succeeding while the very next request redirects back to login or returns 401/403. The issue may appear only right after login, when requests switch nodes, or under heavier load.
 
-Biện pháp:
-- Đọc session từ primary.
-- Dùng cùng repository/namespace và cookie config trên mọi instance.
-- Xác nhận ghi session hoàn tất trước khi response được commit theo cấu hình filter.
-- Không chuyển session read sang replica theo routing rule chung.
-- Kiểm thử request kế tiếp ngay sau login qua một instance khác.
+Mitigations:
+- Read sessions from the primary.
+- Use identical repository/namespace and cookie configurations across all instances.
+- Ensure session writes finish before the response commits per filter configuration.
+- Do not route session reads to replicas under a generic routing rule.
+- Test the immediate post-login request routed through a different instance.
 
-Sticky session có thể làm triệu chứng ít xuất hiện nếu request quay lại node vừa xử lý login, nhưng không giải quyết read-after-write khi node đó cũng đọc replica hoặc khi failover.
+Sticky sessions may reduce how often the symptom appears if the request returns to the login node, but they do not solve read-after-write when that node also reads replicas or during failovers.
 
-## 10. Kịch bản lỗi: logout nhưng phiên vẫn được chấp nhận
+## 10. Failure Scenario: Logout Happens Yet the Session Is Still Accepted
 
-Logout thường invalidate session hoặc xóa dữ liệu session khỏi repository. Nếu request sau đó đọc từ replica chưa nhận lệnh xóa, replica có thể còn bản ghi cũ.
+Logout typically invalidates the session or deletes session data from the repository. If a subsequent request reads from a replica that has not received the delete yet, the replica may still hold the old record.
 
-Đối với Spring Security, đây là rủi ro nghiêm trọng hơn việc hiển thị dữ liệu cũ: `SecurityContext` có thể vẫn được khôi phục từ trạng thái chưa cập nhật nếu đường đọc cho phép điều đó.
+For Spring Security, this risk is worse than displaying stale UI data: `SecurityContext` can still be restored from outdated state if the read path permits it.
 
-Quy trình cần bảo đảm:
-1. Logout xóa hoặc thu hồi session trên nguồn có thẩm quyền.
-2. Request được bảo vệ đọc trạng thái từ nguồn có tính nhất quán phù hợp.
-3. Nếu dùng admission/revocation store riêng, kiểm tra trạng thái thu hồi trước thao tác nhạy cảm.
-4. Event đóng WebSocket hoặc dọn dữ liệu có thể đến trễ nhưng không được là lớp kiểm soát quyền duy nhất.
+Workflow to guarantee:
+1. Logout deletes or revokes the session at the authoritative source.
+2. Protected requests read state from a source with appropriate consistency.
+3. If using a separate admission/revocation store, check revocation status before sensitive operations.
+4. WebSocket close or cleanup events may arrive late, so they must never be the sole access control layer.
 
-Đừng dựa vào việc cookie bị xóa ở trình duyệt. Cookie cũ có thể được gửi lại, bị sao chép hoặc đã nằm trong request đồng thời. Quyết định xác thực phải dựa trên trạng thái server-side có thẩm quyền.
+Do not rely on cookies being cleared in the browser. Old cookies can be replayed, copied, or already in flight inside concurrent requests. Authentication decisions must rest on authoritative server-side state.
 
-## 11. Kịch bản lỗi: cập nhật session bị mất hoặc bị ghi đè
+## 11. Failure Scenario: Session Updates Lost or Overwritten
 
-Replication lag là một dạng dữ liệu cũ; nó khác với lost update do hai request cùng ghi. Hai request có thể cùng đọc một session, mỗi request sửa một thuộc tính rồi ghi theo thứ tự khác nhau. Nếu một request ghi toàn bộ trạng thái cũ sau request kia, thay đổi mới hơn có thể bị ghi đè.
+Replication lag produces one form of stale data; it differs from lost updates caused by two concurrent writers. Two requests can read the same session, each modify an attribute, and write in different orders. If one writes its entire stale state after the other, newer changes can be overwritten.
 
-Các nguyên nhân cần phân biệt:
-- Replica chưa nhận thay đổi: stale read.
-- Hai request cùng sửa một session: concurrent update.
-- `SaveMode` ghi lại nhiều thuộc tính hơn cần thiết: write amplification hoặc ghi đè thuộc tính.
-- `FlushMode` quyết định thời điểm ghi: thay đổi có thể chưa được đẩy xuống store.
-- Failover làm mất một số ghi đã được primary xác nhận: durability/RPO issue.
+Causes to distinguish:
+- Replica has not received changes yet: stale read.
+- Two requests concurrently edit one session: concurrent update.
+- `SaveMode` rewrites more attributes than necessary: write amplification or attribute overwrite.
+- `FlushMode` governs write timing: changes may not have been pushed to the store yet.
+- Failover loses writes already acknowledged by primary: durability/RPO issue.
 
-`SaveMode.ON_SET_ATTRIBUTE` có thể giảm ghi lại thuộc tính không thay đổi, nhưng không biến nhiều request thành transaction tuần tự. `FlushMode.IMMEDIATE` đẩy thay đổi sớm hơn, nhưng không bảo đảm replica đã nhận dữ liệu trước request tiếp theo.
+`SaveMode.ON_SET_ATTRIBUTE` can reduce rewriting unchanged attributes, but it does not turn concurrent requests into serialized transactions. `FlushMode.IMMEDIATE` pushes changes earlier, but it does not guarantee replicas have received data before the next request.
 
-Cần xử lý stale read, concurrent update và replication durability như ba bài toán riêng.
+Handle stale reads, concurrent updates, and replication durability as three separate engineering problems.
 
-## 12. TTL, expiration và replication
+## 12. TTL, Expiration, and Replication
 
-Spring Session thường đặt thời hạn session dựa trên `maxInactiveInterval`. Với Redis, key có TTL; với JDBC, repository lưu thông tin hết hạn và cleanup task xóa dữ liệu hết hạn.
+Spring Session typically determines session lifetime from `maxInactiveInterval`. In Redis, keys have TTLs; in JDBC, the repository stores expiry metadata and a cleanup task deletes expired rows.
 
-Khi có replica:
-- Thay đổi TTL hoặc thao tác xóa cần được replicate.
-- Replica có thể chưa phản ánh expiration/delete mới nhất.
-- Expiration event có thể đến trễ so với thời điểm timeout logic.
-- Cleanup vật lý có thể chạy sau khi repository đã xem session là hết hạn.
-- Nếu đọc từ replica, ứng dụng có thể quan sát trạng thái cũ trong khoảng lag.
+When replicas exist:
+- TTL changes or delete operations must replicate.
+- Replicas may not reflect the latest expiration/delete yet.
+- Expiration events may fire later than the logical timeout.
+- Physical cleanup may run after the repository already considers the session expired.
+- Reading from a replica can expose stale state during the lag window.
 
-Không đồng nhất “key còn tồn tại” với “session còn hợp lệ”. Repository phải kiểm tra timeout theo semantics của nó. Tuy nhiên, nếu repository đang đọc replica, dữ liệu đầu vào cho phép kiểm tra đó cũng có thể cũ.
+Never equate "key still exists" with "session is still valid." The repository must evaluate timeout per its semantics. However, if the repository is reading from a replica, the inputs to that check may themselves be stale.
 
-Với session bảo mật, đọc từ primary vẫn là lựa chọn đơn giản và an toàn hơn. Với hệ thống có yêu cầu rất nghiêm ngặt, cần kiểm tra trạng thái thu hồi/expiration từ một nguồn có consistency phù hợp trước khi cấp quyền.
+For security sessions, reading from the primary remains the simplest and safest option. For ultra-strict systems, verify revocation/expiration status from a suitably consistent source before granting access.
 
-## 13. Failover có thể làm mất ghi đã xác nhận
+## 13. Failover Can Lose Acknowledged Writes
 
-Đọc primary giải quyết read-after-write trong trạng thái primary ổn định, nhưng không tự giải quyết mọi tình huống failover.
+Reading from the primary solves read-after-write while the primary is healthy, but it does not solve every failover scenario.
 
-Trong replication bất đồng bộ:
-1. Primary nhận và xác nhận một lần ghi.
-2. Ghi chưa được replica áp dụng.
-3. Primary gặp sự cố.
-4. Một replica được thăng cấp thành primary.
-5. Ghi cuối cùng có thể không có trên primary mới.
+In asynchronous replication:
+1. The primary accepts and acknowledges a write.
+2. The write has not yet been applied by replicas.
+3. The primary crashes.
+4. A replica is promoted to primary.
+5. The last write may be missing on the new primary.
 
-Hệ quả:
-- Session vừa tạo có thể biến mất.
-- Logout hoặc revocation mới nhất có thể bị mất.
-- Thay đổi quyền hoặc thuộc tính session có thể quay về phiên bản cũ.
-- Admission state có thể không khớp với session repository.
+Consequences:
+- Newly created sessions may vanish.
+- Recent logouts or revocations may be lost.
+- Permission changes or session attributes may revert to an older version.
+- Admission state may go out of sync with the session repository.
 
-Đây là vấn đề durability và recovery point objective (RPO), không chỉ là read routing. Cần đánh giá chính sách replication, persistence, failover và mức độ mất dữ liệu có thể chấp nhận của Redis/database.
+This is a durability and recovery point objective (RPO) problem, not just read routing. Evaluate your Redis/database replication, persistence, failover policies, and acceptable data-loss bounds.
 
-Redis có các cơ chế như `WAIT` để chờ một số replica xác nhận đã nhận ghi, nhưng đây không phải bảo đảm consensus hoặc durable commit tuyệt đối trong mọi kiểu lỗi. Với database, có thể cấu hình synchronous replication hoặc cơ chế quorum tùy engine, nhưng phải đánh giá latency, availability và semantics cụ thể.
+Redis offers mechanisms like `WAIT` to wait for a number of replicas to acknowledge a write, though that is not an absolute consensus or durable commit guarantee across all failure modes. With databases, synchronous replication or quorum mechanisms can be configured depending on the engine, trading off latency, availability, and specific semantics.
 
-## 14. Đặt yêu cầu consistency theo loại thao tác
+## 14. Setting Consistency Requirements by Operation Type
 
-Không phải mọi session read đều cần cùng mức consistency. Có thể phân loại:
+Not every session read requires identical consistency. Categorize them:
 
-| Thao tác | Mức nhất quán nên ưu tiên | Lý do |
+| Operation | Preferred Consistency Level | Reason |
 |---|---|---|
-| Sau login | Read-your-writes | Request kế tiếp phải thấy session và SecurityContext mới |
-| Sau logout | Strong/latest state hoặc revocation check | Tránh chấp nhận lại phiên đã thu hồi |
-| Sau session ID rotation | Read-your-writes | ID mới phải resolve được; ID cũ không được tiếp tục dùng |
-| Cập nhật giỏ hàng tạm | Tùy nghiệp vụ, nhưng cần xử lý concurrent update | Có thể chấp nhận eventual consistency nếu không gây sai dữ liệu |
-| Đọc thông tin hiển thị không nhạy cảm | Có thể chấp nhận stale read | Rủi ro thấp hơn nếu dữ liệu không điều khiển quyền |
-| Kiểm tra session còn hợp lệ | Nguồn có thẩm quyền | Quyết định xác thực không nên dựa vào bản sao cũ |
+| After login | Read-your-writes | Next request must see the new session and `SecurityContext` |
+| After logout | Strong/latest state or revocation check | Avoid re-accepting a revoked session |
+| After session ID rotation | Read-your-writes | New ID must resolve; old ID must no longer work |
+| Temporary cart updates | Business-dependent, must handle concurrent updates | Eventual consistency may be acceptable if data doesn't corrupt |
+| Reading non-sensitive display info | Stale reads may be tolerable | Lower risk when data does not control access |
+| Checking session validity | Authoritative source | Authentication decisions must not rely on stale copies |
 
-Nếu không thể phân loại, hãy xem session repository là dữ liệu có yêu cầu consistency cao vì nó có thể chứa danh tính và quyền truy cập.
+If you cannot classify them, treat the session repository as high-consistency data because it can carry identity and access privileges.
 
-## 15. Chiến lược đọc: primary, replica hoặc read-your-writes
+## 15. Read Strategies: Primary, Replica, or Read-Your-Writes
 
-Có ba chiến lược tổng quát:
+There are three broad strategies:
 
-**Đọc primary cho mọi thao tác session.** Đây là cách đơn giản nhất để có read-after-write khi primary hoạt động ổn định. Nó tăng tải đọc trên primary nhưng dễ giải thích và kiểm thử.
+**Read from primary for all session operations.** This is the simplest way to achieve read-after-write while the primary is healthy. It increases read load on the primary, yet is easy to reason about and test.
 
-**Đọc replica cho session.** Chỉ phù hợp nếu chấp nhận dữ liệu cũ, không dùng session read để quyết định xác thực/thu hồi và có cơ chế xử lý lag. Thường không phù hợp với session authentication.
+**Read from replicas for sessions.** Only suitable if stale data is acceptable, session reads do not decide authentication/revocation, and lag handling exists. Typically unsuitable for authentication sessions.
 
-**Read-your-writes routing.** Sau khi một request ghi session, các request tiếp theo của cùng session được ghim đọc primary cho đến khi replica bắt kịp. Cách này phức tạp: cần token/version hoặc affinity có thời hạn, xử lý nhiều instance, failover và logout. Nó vẫn cần đường đọc primary cho thao tác nhạy cảm hoặc khi không thể chứng minh replica đã bắt kịp.
+**Read-your-writes routing.** After a request writes a session, subsequent requests for that session pin reads to the primary until replicas catch up. This is complex: it requires version tokens or bounded-time affinity, handling multiple instances, failover, and logout. It still requires primary reads for sensitive operations or whenever replica catch-up cannot be proven.
 
-Đừng triển khai read-your-writes chỉ bằng sticky session nếu mỗi node vẫn có thể chọn replica khác nhau. Cần một tín hiệu nhất quán được chia sẻ và có semantics rõ ràng.
+Never implement read-your-writes solely via sticky sessions if nodes can still pick different replicas. You need a shared consistency signal with clear semantics.
 
-## 16. Cấu hình và kiểm soát đường đọc trong ứng dụng
+## 16. Configuring and Controlling the Read Path in Applications
 
-Các nguyên tắc cấu hình:
-- Dùng connection factory riêng cho session nếu cache nghiệp vụ cần đọc replica.
-- Với Lettuce, kiểm tra `ReadFrom` và pin session reads vào master/primary.
-- Với JDBC, trỏ session DataSource tới writer endpoint; tránh routing SELECT sang read replica.
-- Không đặt session repository sau một proxy/load balancer không có read-after-write guarantee.
-- Dùng cùng namespace, schema, table name và serializer trên mọi instance.
-- Không fallback sang local in-memory session khi shared store lỗi.
-- Khi failover, xác minh node mới là writer và mọi instance dùng topology mới.
-- Đặt timeout kết nối và retry có giới hạn; không retry vô hạn trong request.
+Configuration guidelines:
+- Use a dedicated connection factory for sessions if business caches need replica reads.
+- With Lettuce, verify `ReadFrom` and pin session reads to master/primary.
+- With JDBC, point the session `DataSource` to the writer endpoint; avoid routing `SELECT` queries to read replicas.
+- Never place a session repository behind a proxy/load balancer lacking read-after-write guarantees.
+- Use identical namespaces, schemas, table names, and serializers across all instances.
+- Never fall back to local in-memory sessions when the shared store fails.
+- On failover, verify the new node is the writer and all instances adopt the updated topology.
+- Set connection timeouts and bounded retries; never retry indefinitely inside a request.
 
-Một cấu hình đúng ở một node nhưng khác ở node khác vẫn tạo ra dữ liệu không nhất quán ở cấp ứng dụng. Quản lý cấu hình theo cùng một nguồn và kiểm tra drift khi triển khai.
+A configuration that is right on one node yet different on another still produces application-level inconsistency. Manage configurations from a single source and check for drift during deployments.
 
-## 17. Khi nào có thể dùng read replica?
+## 17. When Can You Use a Read Replica?
 
-Replica có thể phù hợp cho các truy vấn phân tích hoặc màn hình vận hành không quyết định tính hợp lệ của session, ví dụ báo cáo số lượng phiên gần đúng. Tuy nhiên, các truy vấn này phải chấp nhận độ trễ và không được dùng kết quả để cho phép hoặc từ chối truy cập.
+Replicas can fit analytical queries or operational dashboards that do not decide session validity—for example, reporting approximate active session counts. However, those queries must tolerate lag and never be used to allow or deny access.
 
-Nếu cần hiển thị danh sách thiết bị đăng nhập, có thể hiển thị dữ liệu gần đúng và ghi rõ thời điểm cập nhật; thao tác thu hồi thực tế vẫn phải ghi vào primary/coordinator có thẩm quyền và request sau đó phải kiểm tra trạng thái mới nhất.
+If displaying a list of logged-in devices, you can show approximate data with a clear last-updated timestamp; actual revocation actions must still write to the authoritative primary/coordinator, and subsequent requests must check the latest state.
 
-Không dùng replica để:
-- Xác minh session ID vừa được tạo.
-- Xác nhận logout đã có hiệu lực.
-- Quyết định session fixation hoặc rotation thành công.
-- Kiểm tra quyền truy cập nhạy cảm từ SecurityContext vừa thay đổi.
-- Quyết định admission cho giới hạn phiên nếu dữ liệu có thể cũ.
+Never use replicas to:
+- Verify a newly created session ID.
+- Confirm logout has taken effect.
+- Verify session fixation protection or rotation succeeded.
+- Check sensitive permissions from a recently modified `SecurityContext`.
+- Make admission decisions for session limits if data can be stale.
 
-Tách truy vấn báo cáo khỏi đường xử lý request bảo mật giúp giảm tải mà không làm suy yếu quyết định xác thực.
+Separating reporting queries from the security request path reduces load without weakening authentication decisions.
 
-## 18. Quan sát replication lag và stale reads
+## 18. Observing Replication Lag and Stale Reads
 
-Theo dõi cả tầng datastore và tầng ứng dụng.
+Monitor both datastore and application layers.
 
 **Redis:**
-- Vai trò primary/replica và trạng thái link.
-- Replication offset và độ chênh giữa primary/replica.
-- Thời gian từ khi ghi đến khi replica áp dụng.
-- Failover, reconnect và số lần đổi primary.
-- Command latency, timeout và error rate.
-- Các chỉ số keyspace/TTL và session lookup miss.
+- Primary/replica roles and link status.
+- Replication offset and lag delta between primary/replicas.
+- Time from write until replica application.
+- Failovers, reconnects, and primary-switch counts.
+- Command latency, timeouts, and error rates.
+- Keyspace/TTL metrics and session lookup misses.
 
 **JDBC/database:**
-- Replication/replay lag theo engine.
-- WAL/LSN hoặc log position của primary và replica nếu database hỗ trợ.
+- Engine-specific replication/replay lag.
+- Primary and replica WAL/LSN or log positions if supported by the database.
 - Transaction commit latency.
-- Query latency và connection pool.
-- Số lần session lookup không tìm thấy ngay sau login.
-- Tỷ lệ request bị anonymous ngay sau xác thực.
+- Query latency and connection pool metrics.
+- Session lookup misses immediately after login.
+- Rate of requests treated as anonymous immediately after authentication.
 - Logout/revocation propagation delay.
 
-**Ứng dụng Spring Session:**
-- Tỷ lệ session create/find/save/delete lỗi.
-- Tỷ lệ `findById` miss theo node.
-- Lỗi serialization.
-- Session timeout và số lần login lại bất thường.
-- Chênh lệch hành vi giữa các application instance.
-- Thời gian từ logout đến khi request tiếp theo bị từ chối.
+**Spring Session application:**
+- Session create/find/save/delete error rates.
+- Per-node `findById` miss rates.
+- Serialization errors.
+- Unusual session timeouts and forced re-login rates.
+- Behavioral divergence across application instances.
+- Time from logout until subsequent requests are rejected.
 
-Không log session ID, cookie, access token hoặc toàn bộ SecurityContext. Dùng mã tham chiếu đã che hoặc hash có kiểm soát để liên kết sự kiện.
+Never log session IDs, cookies, access tokens, or full `SecurityContext` payloads. Use masked reference IDs or controlled hashes to correlate events.
 
-## 19. Kiểm thử replication lag có chủ đích
+## 19. Deliberately Testing Replication Lag
 
-Một test chỉ chạy trên primary đơn lẻ không phát hiện lỗi stale replica. Cần môi trường có primary và replica thật hoặc một mô phỏng replication delay có kiểm soát.
+Tests running only on a single primary will not catch stale-replica bugs. You need an environment with a real primary and replica or controlled replication-delay simulation.
 
-**Kịch bản read-after-write:**
-1. Đăng nhập qua instance A.
-2. Xác nhận session được ghi vào primary.
-3. Tạo độ trễ replicate hoặc tạm ngăn replica áp dụng dữ liệu.
-4. Gửi request ngay sau login qua instance B.
-5. Xác nhận session repository đọc primary và khôi phục SecurityContext.
-6. Nếu cố ý cấu hình đọc replica trong một test riêng, xác nhận test phát hiện session miss để chứng minh rủi ro.
+**Read-after-write scenario:**
+1. Log in through Instance A.
+2. Confirm the session was written to the primary.
+3. Inject replication lag or pause replica apply.
+4. Send the next request immediately after login through Instance B.
+5. Verify the session repository reads from the primary and restores `SecurityContext`.
+6. In a separate test deliberately configured to read from the replica, confirm the test catches the session miss to prove the risk.
 
-**Kịch bản logout/revocation:**
-1. Tạo session và xác thực.
-2. Logout trên primary.
-3. Giữ replica chậm.
-4. Gửi request với cookie cũ qua một instance khác.
-5. Xác nhận đường đọc có thẩm quyền từ chối session.
-6. Kiểm tra event cleanup/close socket có thể đến trễ nhưng không cho phép request nhạy cảm tiếp tục.
+**Logout/revocation scenario:**
+1. Create a session and authenticate.
+2. Log out on the primary.
+3. Keep the replica lagging.
+4. Send a request with the old cookie through another instance.
+5. Verify the authoritative read path rejects the session.
+6. Verify delayed cleanup/socket-close events do not allow sensitive requests to continue.
 
-**Kịch bản failover:**
-1. Tạo session hoặc logout.
-2. Mô phỏng primary lỗi trước khi replica nhận ghi cuối.
-3. Promote replica.
-4. Kiểm tra session state và hành vi bảo mật.
-5. Đo mức mất dữ liệu và xác nhận hệ thống xử lý theo RPO đã chọn.
+**Failover scenario:**
+1. Create a session or perform logout.
+2. Simulate primary failure before the replica receives the last write.
+3. Promote the replica.
+4. Inspect session state and security behavior.
+5. Measure data loss and confirm the system behaves within the chosen RPO.
 
-Dùng Testcontainers hoặc môi trường tích hợp tương đương với topology thực tế. Một mock `RedisConnectionFactory` hay mock DataSource không mô phỏng replication lag và failover.
+Use Testcontainers or an integration environment matching production topology. A mock `RedisConnectionFactory` or mock `DataSource` cannot simulate replication lag or failover.
 
-## 20. Xử lý khi session store không truy cập được
+## 20. Handling Session Store Unavailability
 
-Không nên tự động chuyển sang session cục bộ khi Redis/JDBC primary lỗi. Nếu một node tạo session cục bộ trong khi node khác dùng shared store, người dùng sẽ có trạng thái khác nhau tùy request được định tuyến đến đâu.
+Never silently fall back to local sessions when Redis/JDBC primary fails. If one node creates a local session while another uses the shared store, users get different state depending on which node handles each request.
 
-Chính sách nên rõ:
-- Với login mới, có thể từ chối đăng nhập khi không thể lưu session bền vững.
-- Với request đã xác thực, nếu không thể kiểm tra session/revocation theo yêu cầu bảo mật, cân nhắc fail-closed cho thao tác nhạy cảm.
-- Trả lỗi dịch vụ phù hợp và ghi metric.
-- Retry có giới hạn và backoff; tránh retry đồng loạt làm datastore quá tải.
-- Sau failover, xác minh topology và writer endpoint trước khi tiếp tục lưu.
-- Không xóa cookie hoặc tạo session mới một cách âm thầm khi nguyên nhân là datastore tạm thời lỗi.
+Policies should be explicit:
+- For new logins, reject authentication when a durable session cannot be saved.
+- For authenticated requests, if session/revocation checks cannot run per security requirements, consider failing closed for sensitive operations.
+- Return appropriate service errors and emit metrics.
+- Use bounded retries with backoff; avoid synchronized retry storms overwhelming the datastore.
+- After failover, verify topology and writer endpoints before resuming saves.
+- Never silently clear cookies or mint fresh sessions when the root cause is temporary datastore unavailability.
 
-Nếu sản phẩm chọn fail-open vì tính sẵn sàng, cần ghi nhận rõ giới hạn bảo mật và có cơ chế thu hồi/bù trừ sau khi kho phục hồi. Không gọi đó là bảo đảm consistency.
+If a product chooses fail-open for availability reasons, explicitly document the security boundary and add revocation/reconciliation once the store recovers. Never present fail-open as a consistency guarantee.
 
-## 21. Phân biệt stale read với clock skew và concurrent update
+## 21. Distinguishing Stale Reads from Clock Skew and Concurrent Updates
 
-Ba lỗi có thể tạo triệu chứng gần giống nhau:
+Three bugs can produce similar symptoms:
 
-| Hiện tượng | Nguyên nhân | Dấu hiệu |
+| Symptom | Cause | Clue |
 |---|---|---|
-| Stale read | Replica chưa nhận dữ liệu mới | Primary có phiên bản mới, replica trả phiên bản cũ |
-| Clock skew | Đồng hồ node lệch nhau | Timeout hoặc timestamp khác biệt dù cùng dữ liệu |
-| Concurrent update | Hai request ghi cùng session | Một thay đổi bị ghi đè theo thứ tự commit |
+| Stale read | Replica hasn't received new data yet | Primary has the new version, replica returns the old version |
+| Clock skew | Node clocks diverge | Timeouts or timestamps differ despite identical data |
+| Concurrent update | Two requests write to the same session | One change gets overwritten based on commit order |
 
-Cách chẩn đoán:
-1. Ghi lại node xử lý request và datasource/Redis node thực tế.
-2. So sánh trạng thái cùng session trên primary và replica bằng công cụ an toàn.
-3. Kiểm tra thời gian commit và replication offset.
-4. Kiểm tra đồng hồ hệ thống và thời gian database.
-5. Tìm request đồng thời dùng cùng session ID.
-6. Kiểm tra SaveMode/FlushMode và thứ tự save.
-7. Tái hiện bằng integration test có barrier và replication delay.
+How to diagnose:
+1. Record which node handled the request and which actual datastore/Redis node was queried.
+2. Compare the same session's state on primary vs. replica using safe diagnostics.
+3. Inspect commit timestamps and replication offsets.
+4. Check system clocks and database server time.
+5. Search for concurrent requests sharing the same session ID.
+6. Inspect `SaveMode`/`FlushMode` and save ordering.
+7. Reproduce via integration tests with barriers and replication delay.
 
-Không giải quyết stale read bằng cách tăng `maxInactiveInterval` hoặc thay SaveMode nếu nguyên nhân thực sự là read routing.
+Never try to fix stale reads by increasing `maxInactiveInterval` or changing `SaveMode` when the real root cause is read routing.
 
-## 22. Quy trình triển khai nhất quán cho Spring Session
+## 22. Consistent Deployment Workflow for Spring Session
 
-Một quy trình triển khai có thể áp dụng:
+A practical deployment workflow:
 
-1. Xác định session có chứa SecurityContext, trạng thái thu hồi hay dữ liệu nhạy cảm nào.
-2. Chọn primary/writer endpoint làm nguồn đọc và ghi có thẩm quyền.
-3. Tách session DataSource/connection factory khỏi routing phục vụ cache hoặc báo cáo nếu cần.
-4. Cấu hình Lettuce `ReadFrom.MASTER` hoặc writer DataSource tương ứng.
-5. Đồng bộ namespace, schema, cookie, serializer và session timeout giữa mọi instance.
-6. Kiểm tra session create/find/save/delete trên đúng node dữ liệu.
-7. Kiểm thử read-after-write sau login, logout và session ID rotation.
-8. Đặt ngưỡng replication lag và cảnh báo failover.
-9. Đánh giá RPO/RTO và durability của session store.
-10. Có runbook xác minh writer sau failover và kiểm tra session state trước khi mở lại traffic.
+1. Identify whether sessions hold `SecurityContext`, revocation state, or sensitive data.
+2. Designate the primary/writer endpoint as the authoritative read and write source.
+3. Separate the session `DataSource`/connection factory from routing used for caches or reporting if needed.
+4. Configure Lettuce `ReadFrom.MASTER` or the corresponding writer `DataSource`.
+5. Align namespaces, schemas, cookies, serializers, and session timeouts across all instances.
+6. Verify session create/find/save/delete hit the intended data nodes.
+7. Test read-after-write after login, logout, and session ID rotation.
+8. Set replication lag thresholds and failover alerts.
+9. Evaluate RPO/RTO and durability of the session store.
+10. Maintain a runbook to verify the writer after failover and inspect session state before reopening traffic.
 
-Nếu cần dùng replica cho báo cáo, tạo đường đọc riêng và không dùng kết quả đó cho quyết định xác thực. Không để một cấu hình read preference chung vô tình áp dụng cho session repository.
+If replicas are needed for reporting, build a dedicated read path and never use its results for authentication decisions. Never let a global read-preference setting silently apply to the session repository.
 
-## 23. Checklist trước khi phát hành
+## 23. Pre-Release Checklist
 
-- Mọi application replica dùng cùng session repository và namespace.
-- Session writes đi đến primary/writer.
-- Session reads cần tính mới cũng đi đến primary/writer.
-- Không route session SELECT sang read replica chỉ vì câu lệnh là read-only.
-- Không dựa vào sticky session làm cơ chế nhất quán.
-- Logout và revocation được kiểm tra từ nguồn có thẩm quyền.
-- Session ID rotation được kiểm thử qua nhiều node.
-- TTL, cleanup và expiration event có chính sách rõ.
-- SaveMode/FlushMode được chọn theo cách cập nhật thuộc tính, không dùng để thay thế consistency.
-- Failover và khả năng mất ghi đã được đánh giá theo RPO.
-- Có metric replication lag, session lookup miss và logout propagation.
-- Có integration test với lag, stale read và primary failover.
-- Không fallback âm thầm sang local session khi shared store lỗi.
+- All application replicas use the same session repository and namespace.
+- Session writes go to the primary/writer.
+- Session reads requiring freshness also go to the primary/writer.
+- Session `SELECT` statements are not routed to read replicas merely because they are read-only.
+- Sticky sessions are not relied upon as a consistency mechanism.
+- Logout and revocation are checked against an authoritative source.
+- Session ID rotation is tested across multiple nodes.
+- TTL, cleanup, and expiration events have explicit policies.
+- `SaveMode`/`FlushMode` are chosen for attribute update patterns, not as substitutes for consistency.
+- Failover and potential write loss are evaluated against RPO.
+- Metrics exist for replication lag, session lookup misses, and logout propagation.
+- Integration tests cover lag, stale reads, and primary failover.
+- No silent fallback to local sessions occurs when the shared store fails.
 
-Spring Session chia sẻ trạng thái giữa các application replica thông qua repository, nhưng độ nhất quán cuối cùng còn phụ thuộc topology và chính sách đọc/ghi của Redis hoặc database. Replication lag có thể làm request sau login không thấy session mới, hoặc khiến request sau logout đọc được trạng thái cũ. Với dữ liệu xác thực và thu hồi, hãy dùng primary/writer hoặc một cơ chế read-after-write có bảo đảm tương đương; đánh giá riêng durability khi failover, đồng bộ cấu hình mọi instance và kiểm thử stale reads trên topology thực tế.
-
+Spring Session shares state across application replicas via a repository, yet end-to-end consistency still depends on Redis or database topology and read/write routing policies. Replication lag can cause post-login requests to miss newly created sessions or post-logout requests to read stale state. For authentication and revocation data, use the primary/writer or an equivalent read-after-write guarantee; evaluate failover durability separately, align configuration across all instances, and test stale reads on a realistic topology.

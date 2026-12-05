@@ -1,81 +1,81 @@
-# ConcatenationDocumentJoiner và hành vi giữ kết quả trùng đầu tiên
+# ConcatenationDocumentJoiner and Keeping the First Duplicate Result
 
-## Vì sao cần ghép kết quả truy xuất?
+## Why Is Retrieval Result Merging Needed?
 
-Một ứng dụng Retrieval-Augmented Generation (RAG) có thể tìm tài liệu từ nhiều nhánh khác nhau. Ví dụ, hệ thống vừa tìm kiếm ngữ nghĩa bằng vector store, vừa tìm kiếm từ khóa bằng full-text search; hoặc tạo nhiều truy vấn con rồi truy xuất riêng cho từng truy vấn. Mỗi nhánh trả về một danh sách Document. Trước khi đưa bằng chứng vào prompt, ứng dụng cần kết hợp các danh sách đó thành một tập kết quả thống nhất.
+A Retrieval-Augmented Generation (RAG) application can retrieve documents from multiple branches. For example, the system may run semantic search via a vector store alongside keyword search via full-text search, or generate multiple sub-queries and retrieve separately for each query. Each branch returns a list of Documents. Before placing evidence into the prompt, the application needs to combine those lists into a unified result set.
 
-Spring AI cung cấp abstraction `DocumentJoiner` cho bước kết hợp kết quả. `ConcatenationDocumentJoiner` thực hiện phép ghép theo thứ tự các danh sách đầu vào và loại bỏ Document trùng ID. Khi gặp nhiều Document có cùng ID, phần tử xuất hiện đầu tiên được giữ lại.
+Spring AI provides the `DocumentJoiner` abstraction for this result-combining step. `ConcatenationDocumentJoiner` concatenates the input lists in order and removes Documents with duplicate IDs. When multiple Documents share the same ID, the first occurrence is kept.
 
-Hành vi này có ý nghĩa quan trọng: joiner không chọn bản có điểm số cao nhất, không hợp nhất nội dung hoặc metadata của các bản trùng và không tự đánh giá bản nào mới hơn. Kết quả phụ thuộc vào thứ tự các danh sách được truyền vào và thứ tự Document trong từng danh sách.
+This behavior has an important implication: the joiner does not pick the copy with the highest score, does not merge the content or metadata of duplicates, and does not automatically judge which copy is newer. The output depends on the order of the input lists passed in and the order of Documents within each list.
 
-Trong module **SPRING_AI_RAG**, bước ghép kết quả nằm giữa truy xuất và bổ sung ngữ cảnh cho mô hình. Cách ghép ảnh hưởng đến bằng chứng được giữ, nguồn được dẫn, số token trong prompt, độ trễ và chất lượng câu trả lời.
+In the **SPRING_AI_RAG** module, the result-merging step sits between retrieval and context augmentation for the model. The merging strategy affects which evidence is kept, which sources are cited, prompt token count, latency, and answer quality.
 
-## DocumentJoiner trong pipeline RAG
+## DocumentJoiner in the RAG Pipeline
 
-Một truy vấn có thể được chuyển thành nhiều nhánh retrieval. Ví dụ:
+A single query can be turned into multiple retrieval branches. For example:
 
-- Nhánh vector search tìm đoạn có ý nghĩa gần với câu hỏi.
-- Nhánh keyword search tìm đoạn chứa chính xác tên API, mã lỗi hoặc thuật ngữ.
-- Nhánh thứ ba tìm trong một kho tài liệu chuyên biệt.
-- Các truy vấn con tìm từng khía cạnh của một câu hỏi phức hợp.
+- A vector search branch finds passages semantically close to the question.
+- A keyword search branch finds passages containing exact API names, error codes, or terms.
+- A third branch searches a specialized document repository.
+- Sub-queries search individual aspects of a complex question.
 
-Mỗi nhánh tạo ra một danh sách Document. DocumentJoiner nhận các danh sách đó và tạo một danh sách kết hợp để pipeline tiếp tục xử lý.
+Each branch produces a list of Documents. DocumentJoiner receives those lists and produces a single combined list for the pipeline to continue processing.
 
 ~~~mermaid
 flowchart TD
-    Q[Câu hỏi người dùng] --> T[Chuyển đổi hoặc tách truy vấn]
+    Q[User question] --> T[Query transformation or splitting]
     T --> V[Vector retrieval]
     T --> K[Keyword retrieval]
-    T --> S[Retrieval từ nguồn chuyên biệt]
-    V --> RV[Danh sách Document A]
-    K --> RK[Danh sách Document B]
-    S --> RS[Danh sách Document C]
+    T --> S[Retrieval from specialized source]
+    V --> RV[Document list A]
+    K --> RK[Document list B]
+    S --> RS[Document list C]
     RV --> J[ConcatenationDocumentJoiner]
     RK --> J
     RS --> J
-    J --> D[Danh sách đã ghép và loại trùng ID]
-    D --> P[Hậu xử lý hoặc reranking]
-    P --> C[Context cho ChatModel]
+    J --> D[Merged and ID-deduplicated list]
+    D --> P[Post-processing or reranking]
+    P --> C[Context for ChatModel]
 ~~~
 
-Joiner không thay thế retriever. Retriever tìm tài liệu trong một nguồn hoặc theo một chiến lược; joiner kết hợp những kết quả đã được retriever trả về. Nó cũng không thay thế reranker: ghép danh sách và xếp hạng lại là hai trách nhiệm riêng.
+A joiner does not replace a retriever. A retriever finds documents in a source or via a strategy; a joiner combines the results already returned by retrievers. Nor does it replace a reranker: merging lists and re-ranking them are two separate responsibilities.
 
-## Cách ConcatenationDocumentJoiner giữ kết quả
+## How ConcatenationDocumentJoiner Retains Results
 
-Giả sử hai nhánh trả về:
+Suppose two branches return:
 
-| Thứ tự | Nhánh vector | Nhánh keyword |
+| Rank | Vector branch | Keyword branch |
 |---:|---|---|
-| 1 | ID `doc-10`, nội dung A | ID `doc-20`, nội dung C |
-| 2 | ID `doc-11`, nội dung B | ID `doc-10`, nội dung A' |
-| 3 | ID `doc-12`, nội dung D | ID `doc-21`, nội dung E |
+| 1 | ID `doc-10`, content A | ID `doc-20`, content C |
+| 2 | ID `doc-11`, content B | ID `doc-10`, content A' |
+| 3 | ID `doc-12`, content D | ID `doc-21`, content E |
 
-Khi ghép theo thứ tự vector trước, keyword sau, kết quả logic là:
+When merging in vector-first, keyword-second order, the logical output is:
 
-| Vị trí kết quả | Document được giữ | Lý do |
+| Result Position | Retained Document | Reason |
 |---:|---|---|
-| 1 | `doc-10` từ nhánh vector | Lần đầu xuất hiện |
-| 2 | `doc-11` từ nhánh vector | ID chưa xuất hiện |
-| 3 | `doc-12` từ nhánh vector | ID chưa xuất hiện |
-| 4 | `doc-20` từ nhánh keyword | ID chưa xuất hiện |
-| 5 | `doc-21` từ nhánh keyword | ID chưa xuất hiện |
-| Bỏ qua | `doc-10` từ nhánh keyword | ID đã xuất hiện; giữ bản đầu tiên |
+| 1 | `doc-10` from vector branch | First occurrence |
+| 2 | `doc-11` from vector branch | ID not seen yet |
+| 3 | `doc-12` from vector branch | ID not seen yet |
+| 4 | `doc-20` from keyword branch | ID not seen yet |
+| 5 | `doc-21` from keyword branch | ID not seen yet |
+| Skipped | `doc-10` from keyword branch | ID already seen; keep first occurrence |
 
-Kết quả không chứa hai bản `doc-10`. Nội dung và metadata của bản đầu tiên được giữ; bản trùng đến sau không ghi đè hoặc bổ sung vào bản đã có.
+The result does not contain two copies of `doc-10`. The content and metadata of the first copy are kept; later duplicates do not overwrite or append to the existing copy.
 
-Có thể mô tả quy tắc bằng các bước:
+The rule can be described in steps:
 
-1. Duyệt danh sách kết quả theo thứ tự được truyền vào joiner.
-2. Với mỗi Document, kiểm tra ID của nó đã xuất hiện trong kết quả chưa.
-3. Nếu ID chưa xuất hiện, thêm Document vào kết quả.
-4. Nếu ID đã xuất hiện, bỏ qua Document hiện tại.
-5. Giữ thứ tự xuất hiện đầu tiên của các ID duy nhất.
+1. Iterate through the result lists in the order passed to the joiner.
+2. For each Document, check whether its ID has already appeared in the result.
+3. If the ID has not appeared yet, add the Document to the result.
+4. If the ID has already appeared, skip the current Document.
+5. Preserve the first-seen order of unique IDs.
 
-Do đó, thứ tự đầu vào chính là một phần của chính sách ưu tiên. Nếu nhánh vector đứng trước nhánh keyword, bản trùng từ vector được giữ. Nếu đổi thứ tự hai danh sách, bản trùng từ keyword có thể trở thành bản được giữ.
+Therefore, the input order itself forms part of the priority policy. If the vector branch precedes the keyword branch, duplicates from vector are kept. If the two lists are reordered, duplicates from keyword may become the retained ones.
 
-## Dùng ConcatenationDocumentJoiner
+## Using ConcatenationDocumentJoiner
 
-API của Spring AI cung cấp `ConcatenationDocumentJoiner` để thực hiện việc ghép các danh sách Document. Ví dụ dưới đây giả định hai retriever đã hoàn tất và trả về kết quả:
+The Spring AI API provides `ConcatenationDocumentJoiner` to merge lists of Documents. The example below assumes two retrievers have completed and returned results:
 
 ~~~java
 import java.util.List;
@@ -93,9 +93,9 @@ List<Document> mergedDocuments = joiner.join(
         List.of(vectorResults, keywordResults));
 ~~~
 
-`vectorRetriever` và `keywordRetriever` đại diện cho các thành phần truy xuất của ứng dụng. Cách gọi `retrieve` phụ thuộc interface hoặc adapter được sử dụng; điểm chính của ví dụ là truyền danh sách các danh sách Document vào joiner.
+`vectorRetriever` and `keywordRetriever` represent the application's retrieval components. How `retrieve` is invoked depends on the interface or adapter used; the main point of the example is passing a list of Document lists into the joiner.
 
-Nếu chỉ có một nguồn truy xuất, thường không cần bước ghép. Khi có nhiều nguồn hoặc nhiều truy vấn con, có thể truyền thêm danh sách theo thứ tự ưu tiên mong muốn:
+If there is only a single retrieval source, a merge step is usually unnecessary. When there are multiple sources or multiple sub-queries, you can pass additional lists in your desired priority order:
 
 ~~~java
 List<Document> mergedDocuments = joiner.join(
@@ -106,67 +106,67 @@ List<Document> mergedDocuments = joiner.join(
         ));
 ~~~
 
-Trong ví dụ này, vector results được xét trước, sau đó keyword results và cuối cùng policy results. Nếu một ID xuất hiện ở nhiều danh sách, bản đầu tiên theo thứ tự đó được giữ.
+In this example, vector results are examined first, then keyword results, and finally policy results. If an ID appears in multiple lists, the first occurrence in that order is kept.
 
-Tên package và API có thể thay đổi theo phiên bản Spring AI. Hãy đối chiếu dependency của dự án khi tích hợp, đặc biệt là package của `DocumentJoiner` và chữ ký phương thức `join`.
+Package names and APIs may vary across Spring AI versions. Check your project's dependencies when integrating, especially the package of `DocumentJoiner` and the signature of the `join` method.
 
-## ID quyết định thế nào là trùng?
+## How Does ID Determine Duplicates?
 
-Quy tắc loại trùng của ConcatenationDocumentJoiner dựa trên định danh Document. Hai Document có cùng nội dung văn bản nhưng ID khác nhau vẫn có thể cùng xuất hiện trong kết quả. Ngược lại, hai Document có cùng ID được xem là cùng một định danh và bản xuất hiện đầu tiên được giữ, kể cả khi nội dung hoặc metadata của chúng khác nhau.
+ConcatenationDocumentJoiner's deduplication rule is based on Document identity. Two Documents with identical text content but different IDs can still both appear in the result. Conversely, two Documents with the same ID are treated as the same identifier and the first occurrence is kept, even if their content or metadata differ.
 
-| Document A | Document B | Kết quả theo ID |
+| Document A | Document B | Result by ID |
 |---|---|---|
-| Cùng ID, cùng nội dung | Cùng ID, cùng nội dung | Giữ A |
-| Cùng ID, nội dung khác nhau | Cùng ID, nội dung khác nhau | Giữ A; bỏ B |
-| ID khác nhau, cùng nội dung | ID khác nhau, cùng nội dung | Giữ cả hai |
-| ID khác nhau, nội dung khác nhau | ID khác nhau, nội dung khác nhau | Giữ cả hai |
+| Same ID, same content | Same ID, same content | Keep A |
+| Same ID, different content | Same ID, different content | Keep A; drop B |
+| Different IDs, same content | Different IDs, same content | Keep both |
+| Different IDs, different content | Different IDs, different content | Keep both |
 
-Điều này khiến cách tạo ID trong bước ingest trở nên quan trọng. Nếu cùng một chunk được lập chỉ mục vào nhiều nguồn hoặc được tìm thấy qua nhiều nhánh, ứng dụng nên dùng một ID ổn định và nhất quán khi muốn joiner nhận ra đó là cùng Document.
+This makes how IDs are generated during ingestion critical. If the same chunk is indexed into multiple sources or found across multiple branches, the application should use a stable, consistent ID whenever it wants the joiner to recognize them as the same Document.
 
-Một ID có thể được xây dựng từ định danh tài liệu nguồn, phiên bản và vị trí chunk, chẳng hạn:
+An ID can be constructed from the source document identifier, version, and chunk position, for example:
 
 ~~~text
 <source-id>:<document-version>:<chunk-index>
 ~~~
 
-Đây là quy ước minh họa, không phải định dạng bắt buộc của Spring AI. Khi nội dung hoặc phiên bản thay đổi, cần quyết định rõ đó là cùng một tài nguyên được cập nhật hay một phiên bản riêng cần được giữ lại. Nếu phiên bản cũ và mới phải cùng tồn tại để phục vụ truy vấn theo thời điểm, định danh nên phân biệt phiên bản.
+This is an illustrative convention, not a mandatory Spring AI format. When content or version changes, clearly decide whether it represents the same updated resource or a distinct version that should be retained separately. If old and new versions must coexist to support point-in-time queries, the identifier should distinguish versions.
 
-Không nên tạo ID ngẫu nhiên mới cho cùng một chunk ở mỗi lần ingest nếu mục tiêu là khử trùng lặp xuyên nguồn. Nếu mỗi lần nạp tạo ID khác nhau, joiner không thể nhận ra các bản đó trùng nhau chỉ dựa trên nội dung.
+Avoid generating new random IDs for the same chunk on every ingestion run if the goal is cross-source deduplication. If each ingestion produces different IDs, the joiner cannot recognize duplicates based on content alone.
 
-## Bản đầu tiên được giữ: hệ quả với nội dung và metadata
+## Keeping the First Occurrence: Consequences for Content and Metadata
 
-Giả sử vector search và keyword search cùng tìm thấy một chunk, nhưng mỗi adapter gắn metadata khác nhau:
+Suppose vector search and keyword search both find the same chunk, but each adapter attaches different metadata:
 
 ~~~text
-Bản từ vector:
+Copy from vector:
   id: policy-2026-03:chunk-04
-  text: "Khóa bị lộ phải được thu hồi..."
+  text: "Compromised keys must be revoked..."
   metadata.source: "vector-index"
 
-Bản từ keyword:
+Copy from keyword:
   id: policy-2026-03:chunk-04
-  text: "Khóa bị lộ phải được thu hồi..."
+  text: "Compromised keys must be revoked..."
   metadata.source: "policy-search"
-  metadata.highlight: "thu hồi"
+  metadata.highlight: "revoked"
 ~~~
 
-Nếu bản vector xuất hiện trước, joiner giữ Document từ vector. Metadata `highlight` chỉ có ở bản keyword sẽ không tự động được nhập vào Document được giữ. Tương tự, nếu nội dung của hai bản khác nhau, joiner không so sánh để chọn bản đầy đủ hơn.
+If the vector copy appears first, the joiner keeps the Document from vector. The `highlight` metadata present only on the keyword copy will not automatically be merged into the retained Document. Similarly, if the two copies have different content, the joiner does not compare them to choose the more complete one.
 
-Vì vậy, cần thống nhất cách tạo Document ở các nhánh:
+Therefore, standardize how Documents are constructed across branches:
 
-- Dùng ID ổn định cho cùng một chunk nguồn.
-- Giữ nội dung và metadata cốt lõi nhất quán giữa các adapter.
-- Đặt thông tin provenance theo cấu trúc có thể truy nguyên.
-- Nếu cần lưu mọi nguồn đã tìm thấy cùng một nội dung, hãy dùng joiner tùy chỉnh để hợp nhất metadata hoặc lưu danh sách nguồn.
-- Nếu cần chọn bản có chất lượng cao nhất, hãy xếp hạng hoặc chọn trước khi khử trùng lặp.
+- Use a stable ID for the same source chunk.
+- Keep core content and metadata consistent across adapters.
+- Structure provenance information in a traceable format.
+- If you need to keep every source that found the same content, use a custom joiner to merge metadata or record a list of sources.
+- If you need to choose the highest-quality copy, rank or select before deduplicating.
 
-ConcatenationDocumentJoiner phù hợp khi chính sách mong muốn là “giữ bản đầu tiên”. Nếu yêu cầu nghiệp vụ cần hợp nhất nội dung, cộng dồn score hoặc lưu provenance từ tất cả nguồn, cần một chiến lược khác.
+ConcatenationDocumentJoiner fits when the desired policy is "keep the first copy". If business requirements demand merging content, summing scores, or retaining provenance from all sources, a different strategy is needed.
 
-## Thứ tự danh sách tạo ra thứ tự ưu tiên
+## List Order Creates Priority Order
 
-Vì bản đầu tiên được giữ, thứ tự danh sách đầu vào ảnh hưởng đến bản nào thắng khi trùng ID. Thứ tự Document bên trong từng danh sách cũng ảnh hưởng tương tự.
+Because the first occurrence is kept, the order of input lists affects which copy wins on ID collisions. The order of Documents within each list has a similar effect.
 
-Ví dụ:
+Example:
 
 ~~~java
 List<Document> mergedVectorFirst = joiner.join(
@@ -176,57 +176,57 @@ List<Document> mergedKeywordFirst = joiner.join(
         List.of(keywordResults, vectorResults));
 ~~~
 
-Nếu hai nhánh cùng trả về một ID nhưng nội dung hoặc metadata khác nhau, hai kết quả ghép có thể giữ các bản khác nhau. Đây là lý do không nên xem thứ tự danh sách là chi tiết triển khai ngẫu nhiên.
+If two branches return the same ID with different content or metadata, the two merged outputs may retain different copies. That is why list ordering should not be treated as an accidental implementation detail.
 
-Có thể dùng thứ tự đầu vào để thể hiện ưu tiên nguồn đã được xác định trước, chẳng hạn:
+You can use input order to express a predefined source priority, such as:
 
-1. Tài liệu chính sách đã phê duyệt.
-2. Tài liệu hướng dẫn nội bộ.
-3. Kết quả tìm kiếm tổng quát.
+1. Approved policy documents.
+2. Internal guidelines.
+3. General search results.
 
-Tuy nhiên, thứ tự ưu tiên nguồn không đồng nghĩa với xếp hạng mức độ liên quan. Nếu một tài liệu chính sách được đặt trước, nó có thể thắng một bản trùng ID từ nguồn khác ngay cả khi bản sau có score retrieval cao hơn. Hãy quyết định rõ mục tiêu là ưu tiên nguồn, ưu tiên thứ hạng hay ưu tiên bản đầy đủ nhất.
+However, source priority order is not the same as relevance ranking. If a policy document is placed first, it can beat a duplicate ID from another source even if the later copy has a higher retrieval score. Clearly decide whether the goal is source priority, rank priority, or keeping the most complete copy.
 
-## ConcatenationDocumentJoiner không làm gì?
+## What Does ConcatenationDocumentJoiner Not Do?
 
-Joiner có phạm vi hẹp. Không nên kỳ vọng nó tự thực hiện các công việc sau:
+The joiner has a narrow scope. Do not expect it to perform the following tasks automatically:
 
-- **Không xếp hạng lại:** thứ tự kết quả dựa trên thứ tự đầu vào, không phải điểm liên quan toàn cục giữa các retriever.
-- **Không hợp nhất score:** score của các nhánh không tự được chuẩn hóa hoặc cộng lại.
-- **Không gộp metadata:** metadata từ bản trùng xuất hiện sau không được tự động nhập vào bản đầu.
-- **Không so sánh nội dung:** hai đoạn giống nhau nhưng ID khác vẫn có thể được giữ cả hai.
-- **Không giới hạn topK toàn cục:** joiner không tự đảm bảo danh sách cuối có tối đa K phần tử.
-- **Không kiểm tra quyền truy cập:** filter và authorization phải được áp dụng tại từng nguồn truy xuất trước khi Document được trả về.
-- **Không bảo đảm chất lượng bằng chứng:** kết quả đã ghép vẫn cần hậu xử lý và đánh giá.
+- **Does not rerank:** result order follows input order, not a global relevance score across retrievers.
+- **Does not merge scores:** scores from branches are not automatically normalized or summed.
+- **Does not merge metadata:** metadata from later duplicate occurrences is not automatically added to the first copy.
+- **Does not compare content:** two identical passages with different IDs may both be retained.
+- **Does not enforce a global topK:** the joiner does not automatically guarantee the final list has at most K items.
+- **Does not check access permissions:** filters and authorization must be applied at each retrieval source before Documents are returned.
+- **Does not guarantee evidence quality:** merged results still require post-processing and evaluation.
 
-Nếu tổng số Document từ các nhánh lớn, kết quả sau ghép có thể vượt topK của từng retriever. Ví dụ ba nhánh mỗi nhánh trả tối đa năm Document có thể tạo ra tối đa mười lăm ID khác nhau sau khi ghép. Nếu prompt chỉ có ngân sách cho một số chunk nhỏ hơn, cần bước reranking hoặc giới hạn context sau joiner.
+If the total number of Documents from all branches is large, the merged result can exceed any individual retriever's topK. For instance, three branches each returning up to five Documents can yield up to fifteen distinct IDs after merging. If the prompt only has budget for a smaller number of chunks, a reranking or context-limiting step is needed after the joiner.
 
-## Khi nào cần joiner tùy chỉnh?
+## When Is a Custom Joiner Needed?
 
-ConcatenationDocumentJoiner phù hợp khi:
+ConcatenationDocumentJoiner is suitable when:
 
-- Các nhánh trả về cùng kiểu Document.
-- ID được chuẩn hóa và có thể dùng để nhận diện bản trùng.
-- Ứng dụng muốn giữ thứ tự nguồn và bản đầu tiên.
-- Không cần hợp nhất score hoặc metadata giữa các bản trùng.
+- Branches return the same Document structure.
+- IDs are normalized and reliable for identifying duplicates.
+- The application wants to preserve source order and the first copy.
+- Merging scores or metadata across duplicates is unnecessary.
 
-Cân nhắc joiner tùy chỉnh khi:
+Consider a custom joiner when:
 
-- Cần giữ tất cả URI hoặc nguồn dẫn của cùng một chunk.
-- Cần hợp nhất metadata, ví dụ danh sách retriever đã tìm thấy Document.
-- Cần chọn bản có phiên bản mới nhất hoặc nội dung đầy đủ nhất.
-- Cần kết hợp điểm từ nhiều chiến lược retrieval.
-- Cần giới hạn số kết quả theo nguồn hoặc theo nhóm tài liệu.
-- Cần ưu tiên nguồn có thẩm quyền và mức độ liên quan theo một chính sách phức tạp.
+- You need to preserve all URIs or source references for the same chunk.
+- You need to merge metadata, such as the list of retrievers that found a Document.
+- You need to pick the copy with the latest version or most complete content.
+- You need to combine scores from multiple retrieval strategies.
+- You need to cap results per source or per document group.
+- You need to balance authoritative sources and relevance according to a complex policy.
 
-Ví dụ, một joiner tùy chỉnh có thể nhóm Document theo ID, giữ nội dung chuẩn từ kho tài liệu gốc và thêm danh sách `retrieved_from` chứa các nhánh đã tìm thấy tài liệu đó. Cách làm này hữu ích cho observability và citation, nhưng phải xác định rõ nguồn nào được tin cậy và cách xử lý metadata xung đột.
+For example, a custom joiner can group Documents by ID, retain the canonical content from the authoritative repository, and attach a `retrieved_from` list containing the branches that found that document. This approach helps observability and citations, provided you clearly define which source is trusted and how conflicting metadata is resolved.
 
-Không nên dùng joiner tùy chỉnh chỉ để thay đổi thứ tự hiển thị nếu một bước sort hoặc rerank phía sau đã giải quyết được. Giữ trách nhiệm ghép, xếp hạng và tạo context riêng biệt giúp pipeline dễ kiểm thử.
+Do not build a custom joiner merely to change display ordering if a downstream sort or rerank step already solves it. Keeping merging, ranking, and context construction separate makes the pipeline easier to test.
 
-## Kiểm thử hành vi giữ bản trùng đầu tiên
+## Testing First-Duplicate Retention Behavior
 
-Nên có kiểm thử xác nhận ba đặc tính: ID duy nhất chỉ xuất hiện một lần, thứ tự xuất hiện đầu tiên được giữ và nội dung/metadata của bản đầu không bị bản sau ghi đè.
+Tests should verify three properties: each unique ID appears only once, first-seen order is preserved, and the first copy's content/metadata are not overwritten by later copies.
 
-Ví dụ minh họa với JUnit:
+Illustrative example with JUnit:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -244,17 +244,17 @@ class ConcatenationDocumentJoinerTest {
     void keepsFirstDocumentForDuplicateId() {
         Document first = new Document(
                 "shared-id",
-                "Nội dung từ vector",
+                "Content from vector",
                 Map.of("source", "vector"));
 
         Document second = new Document(
                 "other-id",
-                "Nội dung riêng",
+                "Separate content",
                 Map.of("source", "keyword"));
 
         Document duplicate = new Document(
                 "shared-id",
-                "Nội dung từ keyword",
+                "Content from keyword",
                 Map.of("source", "keyword"));
 
         var joiner = new ConcatenationDocumentJoiner();
@@ -267,56 +267,56 @@ class ConcatenationDocumentJoinerTest {
                 List.of("shared-id", "other-id"),
                 result.stream().map(Document::getId).toList());
 
-        assertEquals("Nội dung từ vector", result.get(0).getText());
+        assertEquals("Content from vector", result.get(0).getText());
         assertEquals("vector", result.get(0).getMetadata().get("source"));
     }
 }
 ~~~
 
-Constructor của Document và chữ ký API có thể thay đổi theo phiên bản Spring AI; điều chỉnh phần tạo fixture theo dependency thực tế. Kiểm thử cần giữ hai Document trùng ID nhưng khác nội dung và metadata để chứng minh bản thứ hai không ghi đè bản đầu.
+Document constructors and API signatures may vary across Spring AI versions; adjust fixture creation to match your actual dependency. Tests should include two Documents sharing an ID with different content and metadata to prove the second copy does not overwrite the first.
 
-Nên bổ sung các trường hợp:
+Additional cases to cover:
 
-- Danh sách đầu vào rỗng.
-- Một danh sách rỗng xen giữa các danh sách có kết quả.
-- Nhiều danh sách cùng chứa một ID.
-- Cùng nội dung nhưng ID khác nhau.
-- Đổi thứ tự các danh sách để xác minh bản được giữ thay đổi theo thứ tự đầu vào.
-- Metadata nguồn khác nhau để xác minh không có hành vi merge ngầm.
+- Empty input list.
+- An empty list interleaved among non-empty result lists.
+- Multiple lists containing the same ID.
+- Same content with different IDs.
+- Reordering input lists to verify the retained copy changes with input order.
+- Different source metadata to verify there is no implicit merge behavior.
 
-## Đánh giá ảnh hưởng đến chất lượng RAG
+## Evaluating Impact on RAG Quality
 
-Việc loại bản trùng giúp giảm context lặp và tiết kiệm token. Tuy nhiên, nếu các nhánh tìm kiếm có kết quả bổ sung cho nhau, thứ tự ưu tiên không phù hợp có thể làm mất metadata hoặc bản nội dung mong muốn.
+Deduplication reduces repetitive context and saves tokens. However, when search branches yield complementary results, an inappropriate priority order can drop desired metadata or content variants.
 
-Nên đo:
+Measure:
 
-- Số Document trước và sau khi ghép.
-- Số ID duy nhất và tỷ lệ bản trùng.
-- Nhánh nào cung cấp bản đầu tiên cho các ID xuất hiện nhiều lần.
-- Số chunk còn lại sau reranking hoặc giới hạn context.
-- Recall@K và Precision@K trước/sau khi ghép, nếu có nhãn đánh giá.
-- Số token context, độ trễ và tỷ lệ citation hợp lệ.
+- Document counts before and after merging.
+- Unique ID count and duplicate rate.
+- Which branch supplies the first occurrence for IDs appearing multiple times.
+- Number of chunks remaining after reranking or context limiting.
+- Recall@K and Precision@K before/after merging, if evaluation labels exist.
+- Context token count, latency, and valid citation rate.
 
-Không dùng nội dung hoặc ID tài liệu nhạy cảm làm label metric. Có thể ghi loại nguồn, số lượng và trạng thái ghép để theo dõi. Khi cần điều tra một kết quả cụ thể, lưu trace có kiểm soát để biết thứ tự các nhánh và ID nào đã bị loại do trùng.
+Do not use sensitive document content or IDs as metric labels. You can record source type, counts, and merge status for monitoring. When investigating a specific result, capture controlled traces showing branch ordering and which IDs were dropped as duplicates.
 
-Citation cần được tạo từ Document thực sự được đưa vào context. Nếu joiner giữ bản đầu tiên, metadata citation của bản đó là metadata còn lại trong danh sách. Nếu muốn hiển thị tất cả nguồn đã tìm thấy cùng nội dung, cần chủ động hợp nhất provenance trước khi tạo citation.
+Citations should be generated from the Documents actually placed into the context. If the joiner keeps the first copy, that copy's citation metadata is what remains in the list. If you want to display all sources that found the same content, proactively merge provenance before generating citations.
 
-## Những lỗi thường gặp
+## Common Pitfalls
 
-**Cho rằng joiner giữ bản có score cao nhất.** ConcatenationDocumentJoiner giữ lần xuất hiện đầu tiên theo ID. Hãy sắp xếp nguồn đầu vào theo chính sách ưu tiên hoặc dùng reranker/joiner khác.
+**Assuming the joiner keeps the copy with the highest score.** ConcatenationDocumentJoiner keeps the first occurrence by ID. Order input sources by priority policy or use a different reranker/joiner.
 
-**Cho rằng hai đoạn cùng nội dung tự động bị loại trùng.** Việc nhận diện trùng dựa trên ID, không phải so sánh ngữ nghĩa hoặc văn bản. Cần chuẩn hóa ID nếu muốn khử trùng lặp xuyên nguồn.
+**Assuming two passages with identical content are automatically deduplicated.** Duplicate detection relies on ID, not semantic or text comparison. Normalize IDs if cross-source deduplication is desired.
 
-**Dùng ID ngẫu nhiên cho cùng một chunk ở mỗi nguồn.** Joiner sẽ xem chúng là các Document khác nhau. Hãy tạo ID ổn định theo tài liệu, phiên bản và vị trí chunk.
+**Using random IDs for the same chunk per source.** The joiner will treat them as distinct Documents. Generate stable IDs based on document, version, and chunk position.
 
-**Kỳ vọng metadata được hợp nhất.** Bản xuất hiện sau bị bỏ qua, nên metadata riêng của nó không được thêm vào bản đầu. Dùng joiner tùy chỉnh nếu cần provenance tổng hợp.
+**Expecting metadata to be merged.** Later occurrences are skipped, so their unique metadata is not added to the first copy. Use a custom joiner if aggregated provenance is required.
 
-**Cho rằng topK của mỗi retriever là topK cuối cùng.** Ghép nhiều danh sách có thể tạo nhiều kết quả hơn giới hạn của một nhánh. Thêm bước rerank hoặc giới hạn context sau khi ghép.
+**Assuming each retriever's topK is the final topK.** Merging multiple lists can produce more results than a single branch's limit. Add a rerank or context-capping step after merging.
 
-**Không kiểm soát thứ tự đầu vào.** Khi cùng ID có nhiều bản khác nhau, kết quả thay đổi theo thứ tự danh sách. Xác định và kiểm thử thứ tự ưu tiên.
+**Not controlling input order.** When the same ID has differing copies, output changes depending on list order. Define and test priority ordering.
 
-**Dùng joiner thay cho kiểm soát quyền.** Việc loại trùng không bảo vệ dữ liệu tenant. Mỗi retriever phải áp dụng authorization và filter trước khi trả Document.
+**Using a joiner in place of access control.** Deduplication does not protect tenant data. Each retriever must enforce authorization and filtering before returning Documents.
 
-## Ghi nhớ
+## Key Takeaways
 
-ConcatenationDocumentJoiner ghép các danh sách Document theo thứ tự đầu vào và giữ lại lần xuất hiện đầu tiên của mỗi ID. Các bản trùng ID đến sau bị bỏ qua; nội dung và metadata của chúng không được tự động hợp nhất. Vì vậy, ứng dụng cần tạo ID ổn định cho cùng một chunk, kiểm soát thứ tự các nhánh retrieval và quyết định rõ có cần giữ provenance từ nhiều nguồn hay không. Joiner chỉ thực hiện ghép và khử trùng lặp theo ID; xếp hạng, kiểm soát quyền, giới hạn context và đánh giá chất lượng vẫn là trách nhiệm của các bước khác trong pipeline RAG.
+ConcatenationDocumentJoiner merges Document lists in input order and retains the first occurrence of each ID. Subsequent duplicate IDs are skipped; their content and metadata are not automatically merged. Therefore, applications must generate stable IDs for identical chunks, control retrieval branch ordering, and explicitly decide whether multi-source provenance needs to be preserved. A joiner only performs merging and ID-based deduplication; ranking, access control, context limiting, and quality evaluation remain the responsibilities of other steps in the RAG pipeline.

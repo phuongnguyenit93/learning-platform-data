@@ -1,83 +1,83 @@
-# Quan sát log, metric và trace mà không ghi lộ dữ liệu nhạy cảm
+# Observing Logs, Metrics, and Traces Without Leaking Sensitive Data
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt vai trò của log, metric và trace khi vận hành ứng dụng Spring Data Neo4j (SDN).
-- Thiết kế log có cấu trúc để chẩn đoán lỗi repository, Cypher, transaction và kết nối.
-- Bật logger của SDN và Neo4j Java Driver đúng mục đích, có kiểm soát.
-- Cấu hình query log của Neo4j để quan sát truy vấn chậm mà không ghi lộ parameter hoặc literal nhạy cảm.
-- Thu thập metric ứng dụng, repository, Driver và Neo4j server.
-- Kết nối trace ID/span ID với log để theo dõi một request qua nhiều tầng.
-- Dùng Micrometer Observation để bổ sung quan sát cho nghiệp vụ graph.
-- Giới hạn cardinality, sampling, retention và quyền truy cập vào hệ thống quan sát.
+- Distinguish the roles of logs, metrics, and traces when operating a Spring Data Neo4j (SDN) application.
+- Design structured logs to diagnose repository, Cypher, transaction, and connection failures.
+- Enable SDN and Neo4j Java Driver loggers purposefully and under control.
+- Configure Neo4j's query log to observe slow queries without leaking sensitive parameters or literals.
+- Collect application, repository, Driver, and Neo4j server metrics.
+- Link trace IDs/span IDs with logs to follow a request across multiple layers.
+- Use Micrometer Observation to add observability for graph business operations.
+- Bound cardinality, sampling, retention, and access permissions for observability systems.
 
-## 1. Vì sao ứng dụng SDN cần observability?
+## 1. Why Does an SDN Application Need Observability?
 
-Một request trong ứng dụng Spring Boot có thể đi qua controller, service, repository, SDN mapping layer, Neo4j Java Driver và Neo4j DBMS. Khi request chậm hoặc thất bại, chỉ nhìn HTTP status thường không đủ để xác định nguyên nhân.
+A request in a Spring Boot application can pass through controllers, services, repositories, the SDN mapping layer, the Neo4j Java Driver, and the Neo4j DBMS. When a request is slow or fails, checking only the HTTP status is rarely enough to determine the root cause.
 
-Ví dụ, API tìm người dùng trả về 500 hoặc mất 4 giây. Nguyên nhân có thể là:
+For example, a user search API returns 500 or takes 4 seconds. The cause could be:
 
-- Repository sinh Cypher không phù hợp.
-- Query phải mở rộng quá nhiều relationship.
-- Neo4j chờ lock hoặc chờ connection từ pool.
-- Kết nối Bolt gặp timeout hoặc lỗi TLS.
-- Mapping một graph lớn thành object mất nhiều thời gian.
-- Một dependency khác trong cùng request bị chậm.
-- Một transaction giữ tài nguyên quá lâu.
+- The repository generates suboptimal Cypher.
+- The query expands too many relationships.
+- Neo4j is waiting on locks or waiting for a connection from the pool.
+- The Bolt connection encounters a timeout or TLS failure.
+- Mapping a large graph into objects takes substantial time.
+- Another dependency in the same request is slow.
+- A transaction holds resources for too long.
 
-Observability (khả năng quan sát) thường được xây dựng từ ba tín hiệu:
+Observability is typically built from three telemetry signals:
 
-| Tín hiệu | Trả lời câu hỏi | Ví dụ |
+| Signal | Question Answered | Examples |
 | --- | --- | --- |
-| Log | Điều gì đã xảy ra và tại sao? | Query bị từ chối, connection timeout, transaction rollback |
-| Metric | Hệ thống đang hoạt động ở mức nào? | Request rate, error rate, latency p95, connection pool usage |
-| Trace | Một request đã đi qua những bước nào và mất thời gian ở đâu? | HTTP request → service → repository → Neo4j operation |
+| Logs | What happened and why? | Query rejected, connection timeout, transaction rollback |
+| Metrics | At what level is the system operating? | Request rate, error rate, p95 latency, connection pool usage |
+| Traces | Which steps did a request traverse and where was time spent? | HTTP request → service → repository → Neo4j operation |
 
-Ba tín hiệu bổ sung cho nhau. Metric giúp phát hiện xu hướng hoặc bất thường; trace định vị đoạn xử lý chậm trong một request; log cung cấp chi tiết sự kiện và nguyên nhân.
+The three signals complement each other. Metrics help detect trends or anomalies; traces locate the slow segment within a request; logs supply event details and root causes.
 
-Observability không đồng nghĩa với ghi mọi dữ liệu. Một hệ thống có thể rất nhiều log nhưng vẫn khó chẩn đoán, đồng thời tạo ra rủi ro lộ thông tin. Mục tiêu là thu thập đủ dữ liệu kỹ thuật để giải thích hành vi của hệ thống, theo nguyên tắc tối thiểu hóa dữ liệu.
+Observability does not mean recording every piece of data. A system can emit massive logs yet remain hard to diagnose while introducing data leakage risk. The goal is to collect just enough technical telemetry to explain system behavior, following the principle of data minimization.
 
-## 2. Xác định dữ liệu nhạy cảm trước khi bật log
+## 2. Identifying Sensitive Data Before Enabling Logging
 
-Trong ứng dụng graph, thông tin nhạy cảm có thể xuất hiện ở nhiều vị trí:
+In graph applications, sensitive information can appear in many places:
 
-- Property của node như email, số điện thoại, địa chỉ, tên thật, ngày sinh.
-- Property của relationship như vai trò, quan hệ giữa người dùng hoặc trạng thái phê duyệt.
-- Parameter của Cypher.
-- Literal được viết trực tiếp trong query.
-- Token, password, connection URI hoặc thông tin xác thực.
-- Exception message có chứa query, parameter hoặc dữ liệu đầu vào.
-- Trace baggage, span attribute hoặc custom tag.
-- File dump, support bundle, ảnh chụp màn hình và dữ liệu gửi cho nhà cung cấp.
+- Node properties such as email, phone number, address, real name, date of birth.
+- Relationship properties such as roles, user-to-user associations, or approval states.
+- Cypher parameters.
+- Literals written directly into queries.
+- Tokens, passwords, connection URIs, or authentication credentials.
+- Exception messages containing queries, parameters, or input payloads.
+- Trace baggage, span attributes, or custom tags.
+- Heap/thread dumps, support bundles, screenshots, and data sent to vendors.
 
-Hãy phân loại trước khi triển khai:
+Classify data before deploying:
 
-| Nhóm dữ liệu | Ví dụ | Cách xử lý |
+| Data Category | Examples | How to Handle |
 | --- | --- | --- |
-| Dữ liệu kỹ thuật nội bộ | Tên service, version, môi trường | Có thể ghi theo chính sách vận hành |
-| Metadata ít nhạy cảm | Tên repository, tên method, database alias | Ghi khi cần, giới hạn tập giá trị |
-| Định danh có thể liên kết người dùng | Email, account ID, tenant ID, node ID | Không đưa vào metric tag; chỉ ghi nếu có lý do và chính sách cho phép |
-| Dữ liệu nghiệp vụ | Tên, địa chỉ, nội dung node, property relationship | Không ghi toàn bộ object hoặc parameter map |
-| Bí mật xác thực | Password, bearer token, private key | Tuyệt đối không ghi |
-| Nội dung query | Cypher literal, parameter, exception details | Parameterize, obfuscate và kiểm soát query logging |
+| Internal technical metadata | Service name, version, environment | May be logged per operational policy |
+| Low-sensitivity metadata | Repository name, method name, database alias | Log when needed, keep value set bounded |
+| User-linkable identifiers | Email, account ID, tenant ID, node ID | Never place in metric tags; log only with justification and policy approval |
+| Business payloads | Names, addresses, node contents, relationship properties | Never log full objects or parameter maps |
+| Authentication secrets | Passwords, bearer tokens, private keys | Strictly never log |
+| Query contents | Cypher literals, parameters, exception details | Parameterize, obfuscate, and govern query logging |
 
-Một trace ID ngẫu nhiên hoặc correlation ID kỹ thuật thường đủ để nối các sự kiện. Không cần đưa email, số điện thoại hoặc node ID của người dùng vào log chỉ để tìm lại một request.
+A random trace ID or technical correlation ID is usually sufficient to tie events together. There is no need to put user emails, phone numbers, or node IDs in logs just to locate a request.
 
-## 3. Thiết kế log có cấu trúc cho service SDN
+## 3. Designing Structured Logs for an SDN Service
 
-Log ứng dụng nên mô tả sự kiện theo dạng có thể tìm kiếm và tổng hợp. Một log tốt thường chứa:
+Application logs should describe events in a searchable, aggregatable format. A good log entry typically includes:
 
-- Timestamp và log level.
-- Service name, environment và application version.
-- Trace ID/span ID hoặc correlation ID.
-- Tên operation nghiệp vụ, ví dụ person.search hoặc order.create.
-- Kết quả như success, not-found, validation-error hoặc database-error.
-- Thời gian xử lý nếu cần chẩn đoán.
-- Error type hoặc status code, không kèm secret và payload nhạy cảm.
+- Timestamp and log level.
+- Service name, environment, and application version.
+- Trace ID/span ID or correlation ID.
+- Business operation name, e.g., `person.search` or `order.create`.
+- Outcome such as `success`, `not-found`, `validation-error`, or `database-error`.
+- Processing duration when needed for diagnostics.
+- Error type or status code, without secrets or sensitive payloads.
 
-Ví dụ log an toàn:
+Example of a safe log entry:
 
 ~~~text
 2026-11-26T09:15:30.124Z INFO
@@ -90,9 +90,9 @@ traceId=8f3a...c912
 spanId=2b71...aa09
 ~~~
 
-Ví dụ này cho biết operation nào được thực hiện, repository nào liên quan và thời gian xử lý. Nó không ghi email, tên người dùng hoặc giá trị parameter.
+This example shows which operation executed, which repository was involved, and how long it took. It does not record emails, usernames, or parameter values.
 
-Không nên ghi:
+Avoid logging entries like:
 
 ~~~text
 Searching person email=alice@example.com
@@ -100,11 +100,11 @@ Cypher params={email: "alice@example.com", token: "..."}
 Entity saved: Person{id=..., name=..., phone=...}
 ~~~
 
-Những log này có thể đưa dữ liệu cá nhân hoặc credential vào hệ thống tập trung, nơi có nhiều người và công cụ truy cập hơn database gốc.
+Logs like these can push personal data or credentials into centralized log systems, where far more people and tools have access than in the primary database.
 
-### 3.1. Log exception mà không làm lộ nội dung
+### 3.1. Logging Exceptions Without Exposing Contents
 
-Khi bắt lỗi ở service, ghi loại lỗi và operation. Chỉ đính kèm stack trace khi cần chẩn đoán và đã đánh giá nội dung exception có thể chứa gì.
+When catching errors in a service, log the error type and operation. Attach stack traces only when needed for diagnostics and after evaluating what the exception contents may include.
 
 ~~~java
 import org.slf4j.Logger;
@@ -141,30 +141,30 @@ public class PersonService {
 }
 ~~~
 
-Ví dụ cố ý không ghi giá trị id và không truyền toàn bộ exception message vào log. Trong hệ thống thực tế, có thể ghi stack trace ở một logger có quyền truy cập hạn chế, sau khi kiểm tra rằng message và cause chain không chứa dữ liệu nhạy cảm.
+This example intentionally omits the `id` value and does not pass the full exception message into the log. In real systems, stack traces can be sent to a restricted-access logger after verifying that the message and cause chain do not contain sensitive data.
 
-Không dùng log.error với toàn bộ ex.getMessage() một cách mặc định. Error message từ database, driver hoặc tầng mapping đôi khi chứa query, parameter hoặc dữ liệu đầu vào.
+Do not log full `ex.getMessage()` by default with `log.error`. Error messages from databases, drivers, or the mapping layer sometimes embed queries, parameters, or input values.
 
-## 4. Log Cypher notification của Spring Data Neo4j
+## 4. Spring Data Neo4j Cypher Notification Logs
 
-Từ Spring Data Neo4j 7.1.5, SDN cung cấp nhóm logger cho Cypher notification. Logger gốc:
+Since Spring Data Neo4j 7.1.5, SDN provides a logger group for Cypher notifications. The root logger:
 
 **org.springframework.data.neo4j.cypher**
 
-bao gồm các statement được SDN gọi và notification trả về từ Neo4j server. Một số logger con cho phép tách loại notification:
+covers statements invoked by SDN and notifications returned from the Neo4j server. Sub-loggers separate notification categories:
 
-| Logger | Nội dung |
+| Logger | Contents |
 | --- | --- |
-| org.springframework.data.neo4j.cypher.performance | Cảnh báo hoặc notification liên quan hiệu năng |
-| org.springframework.data.neo4j.cypher.hint | Notification về query hint |
-| org.springframework.data.neo4j.cypher.unrecognized | Notification chưa được nhận diện |
-| org.springframework.data.neo4j.cypher.unsupported | Notification không được hỗ trợ |
-| org.springframework.data.neo4j.cypher.deprecation | Cảnh báo API hoặc cú pháp đã deprecated |
-| org.springframework.data.neo4j.cypher.generic | Notification tổng quát |
-| org.springframework.data.neo4j.cypher.security | Notification liên quan bảo mật |
-| org.springframework.data.neo4j.cypher.topology | Notification liên quan topology |
+| `org.springframework.data.neo4j.cypher.performance` | Performance-related warnings or notifications |
+| `org.springframework.data.neo4j.cypher.hint` | Query hint notifications |
+| `org.springframework.data.neo4j.cypher.unrecognized` | Unrecognized notifications |
+| `org.springframework.data.neo4j.cypher.unsupported` | Unsupported feature notifications |
+| `org.springframework.data.neo4j.cypher.deprecation` | Deprecated API or syntax warnings |
+| `org.springframework.data.neo4j.cypher.generic` | Generic notifications |
+| `org.springframework.data.neo4j.cypher.security` | Security-related notifications |
+| `org.springframework.data.neo4j.cypher.topology` | Topology-related notifications |
 
-Có thể cấu hình logger trong application.yml:
+You can configure these loggers in `application.yml`:
 
 ~~~yaml
 logging:
@@ -174,13 +174,13 @@ logging:
     org.springframework.data.neo4j.cypher.deprecation: WARN
 ~~~
 
-Khi cần điều tra một query trong môi trường dev/test, có thể tạm nâng logger SDN lên DEBUG theo tài liệu của phiên bản đang dùng. Không bật mức log chi tiết trên production trong thời gian dài nếu chưa kiểm tra nội dung statement, retention và quyền truy cập log.
+When investigating a query in dev/test environments, you can temporarily elevate the SDN logger to `DEBUG` per the documentation of your running version. Do not leave verbose log levels enabled long-term in production without reviewing statement contents, retention, and log access controls.
 
-Logger này giúp phát hiện query hoặc notification phát sinh từ repository. Nó không thay thế query log phía Neo4j server và không cung cấp đầy đủ số liệu runtime như PROFILE.
+This logger helps catch queries or notifications originating from repositories. It does not replace Neo4j server-side query logs and does not provide full runtime metrics like `PROFILE`.
 
-### 4.1. Parameterize query ngay từ đầu
+### 4.1. Parameterize Queries from the Start
 
-Dùng parameter thay vì nối chuỗi hoặc nhúng dữ liệu người dùng vào Cypher literal:
+Use parameters instead of concatenating strings or embedding user input into Cypher literals:
 
 ~~~java
 import java.util.Optional;
@@ -196,21 +196,21 @@ import org.springframework.data.repository.query.Param;
 Optional<Person> findByEmail(@Param("email") String email);
 ~~~
 
-Parameterization giúp giữ query shape ổn định, giảm rủi ro injection và hỗ trợ masking literal ở phía server. Tuy nhiên, parameterization không tự bảo đảm parameter value sẽ không xuất hiện trong query log. Cần cấu hình query logging phù hợp ở Neo4j.
+Parameterization keeps query shapes stable, mitigates injection risk, and supports server-side literal masking. However, parameterization alone does not guarantee parameter values stay out of query logs. You must configure Neo4j query logging appropriately.
 
-## 5. Cấu hình query log an toàn trên Neo4j
+## 5. Configuring Safe Query Logging on Neo4j
 
-Neo4j có query log để ghi nhận các query được thực thi. Query log rất hữu ích khi tìm truy vấn chậm, nhưng có thể chứa query text, parameter và error details.
+Neo4j provides query logs to record executed queries. Query logs are invaluable when tracking down slow queries, yet they can contain query text, parameters, and error details.
 
-Ở các phiên bản Neo4j hiện hành, db.logs.query.enabled có thể dùng:
+In current Neo4j versions, `db.logs.query.enabled` accepts:
 
-- OFF: tắt query log.
-- INFO: chỉ ghi query vượt ngưỡng db.logs.query.threshold.
-- VERBOSE: ghi điểm bắt đầu và kết thúc của mọi query.
+- `OFF`: disables query logging.
+- `INFO`: logs only queries exceeding `db.logs.query.threshold`.
+- `VERBOSE`: logs both the start and end of every query.
 
-Giá trị mặc định hiện hành là VERBOSE, vì vậy cần xem lại cấu hình thực tế của môi trường production thay vì giả định query log chỉ ghi truy vấn chậm.
+The current default value is `VERBOSE`, so verify actual production configuration rather than assuming query logs only capture slow queries.
 
-Một cấu hình khởi đầu thận trọng cho production:
+A conservative starting configuration for production:
 
 ~~~properties
 db.logs.query.enabled=INFO
@@ -220,85 +220,85 @@ db.logs.query.obfuscate_literals=true
 db.logs.query.obfuscate_errors=true
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- INFO kết hợp ngưỡng 500 ms chỉ ghi các query mất thời gian vượt ngưỡng.
-- parameter_logging_enabled=false ngăn parameter values xuất hiện trong query log.
-- obfuscate_literals=true che literal trong query text.
-- obfuscate_errors=true che thông tin nhạy cảm có thể nằm trong error details; setting này được giới thiệu từ Neo4j 2026.01.
+- `INFO` paired with a 500 ms threshold logs only queries exceeding the threshold.
+- `parameter_logging_enabled=false` prevents parameter values from appearing in query logs.
+- `obfuscate_literals=true` masks literals in query text.
+- `obfuscate_errors=true` masks sensitive information that may appear in error details; introduced in Neo4j 2026.01.
 
-Điều cần nhớ: obfuscate_literals không che parameter values. Vì vậy, nếu không cần parameter để điều tra, hãy tắt parameter logging. Nếu cần xem parameter trong một sự cố cụ thể, hãy bật tạm thời theo quy trình có phê duyệt, giới hạn thời gian, quyền đọc log và dữ liệu test phù hợp.
+Remember: `obfuscate_literals` does not mask parameter values. Therefore, if parameters are not needed for investigation, disable parameter logging. If parameters must be viewed during a specific incident, enable them temporarily under an approved workflow with time bounds, restricted log access, and appropriate test data.
 
-obfuscate_errors và obfuscate_literals cũng không thay thế việc kiểm soát quyền truy cập, retention và chia sẻ log. Kiểm tra các setting được hỗ trợ trong đúng phiên bản Neo4j trước khi áp dụng.
+`obfuscate_errors` and `obfuscate_literals` also do not replace access controls, retention limits, and log sharing governance. Check which settings are supported by your exact Neo4j version before applying them.
 
-### 5.1. Không bật raw query logging trên production
+### 5.1. Do Not Enable Raw Query Logging in Production
 
-Neo4j có setting db.logs.query.early_raw_logging_enabled. Setting này cho phép ghi query text và parameters sớm, trước khi quá trình parse có thể obfuscate password.
+Neo4j has the `db.logs.query.early_raw_logging_enabled` setting. This logs query text and parameters early, before parsing can obfuscate passwords.
 
-Không bật setting này trên production trừ khi có tình huống điều tra đặc biệt, kiểm soát quyền truy cập và quy trình xử lý dữ liệu rõ ràng.
+Do not enable this setting in production unless required for a specific investigation with strict access controls and clear data handling procedures.
 
-Khi thay đổi chính sách obfuscation, lưu ý query cache có thể khiến thay đổi không tác động ngay tới query đã cache. Tài liệu Neo4j hướng dẫn clear query cache nếu cần áp dụng obfuscation mới ngay lập tức. Chỉ thực hiện thao tác này khi đã đánh giá ảnh hưởng vận hành.
+When changing obfuscation policies, note that the query cache can prevent changes from taking effect immediately for already cached queries. Neo4j documentation describes clearing the query cache if new obfuscation rules must take effect immediately. Perform this action only after assessing its operational impact.
 
-### 5.2. Query log có thể chứa thông tin ngoài query text
+### 5.2. Query Logs Can Contain Information Beyond Query Text
 
-Ngoài query text, log có thể chứa:
+Besides query text, logs can contain:
 
-- Database name và username.
-- Client address và connection details.
-- Query parameters nếu được bật.
+- Database name and username.
+- Client address and connection details.
+- Query parameters if enabled.
 - Transaction metadata.
 - Error details.
-- Query plan nếu bật db.logs.query.plan_description_enabled.
+- Query plans if `db.logs.query.plan_description_enabled` is enabled.
 
-Chỉ bật plan description khi cần phân tích hiệu năng có kiểm soát. Setting này có chi phí bổ sung và không nên bật mặc định cho mọi query production.
+Enable plan descriptions only during controlled performance analysis. This setting adds overhead and should not be enabled by default for all production queries.
 
-## 6. Log của Neo4j Java Driver
+## 6. Neo4j Java Driver Logs
 
-Neo4j Java Driver có log riêng để chẩn đoán hoạt động kết nối và giao tiếp Bolt. Các nhóm logger thường gặp:
+The Neo4j Java Driver has dedicated loggers for diagnosing connectivity and Bolt communication. Common logger groups:
 
-- org.neo4j.driver: hoạt động của Driver.
-- org.neo4j.bolt.connection: giao tiếp Bolt và connection.
+- `org.neo4j.driver`: Driver activity.
+- `org.neo4j.bolt.connection`: Bolt communication and connections.
 
-Driver hiện hành dùng Java System.Logger mặc định. Có thể điều chỉnh mức log qua cấu hình logging của JVM hoặc tích hợp với logging backend của ứng dụng theo phiên bản Driver.
+Current Drivers use Java's `System.Logger` by default. You can adjust log levels via JVM logging configuration or integrate with your application's logging backend depending on your Driver version.
 
-Không bật mức chi tiết cao trên production. Tài liệu Driver cảnh báo log ở mức FINER có thể chứa dữ liệu nhạy cảm, ví dụ database credential. Log trace giao thức có thể tạo rất nhiều dữ liệu và làm tăng chi phí vận hành.
+Do not enable high verbosity in production. Driver documentation warns that `FINER` logs may contain sensitive data, such as database credentials. Protocol trace logs can also generate massive output and increase operational overhead.
 
-Khi cần điều tra kết nối:
+When investigating connection issues:
 
-1. Bắt đầu từ log mức INFO/WARN/ERROR.
-2. Ghi nhận endpoint đã loại bỏ thông tin xác thực.
-3. Tạm bật mức chi tiết hơn cho một instance hoặc một khoảng thời gian ngắn.
-4. Lọc log theo thời gian và correlation ID.
-5. Tắt mức log chi tiết sau khi thu thập đủ dữ liệu.
-6. Kiểm tra và redaction trước khi gửi log ra ngoài tổ chức.
+1. Start with `INFO`/`WARN`/`ERROR` logs.
+2. Record endpoints with credentials stripped.
+3. Temporarily raise verbosity on a single instance or for a brief window.
+4. Filter logs by timestamp and correlation ID.
+5. Lower verbose log levels immediately after collecting sufficient data.
+6. Review and redact before sending logs outside the organization.
 
-Không gửi log Driver chưa kiểm tra cho ticket hỗ trợ hoặc kênh chat bên ngoài. Coi log mức chi tiết là dữ liệu vận hành nhạy cảm.
+Never attach unvetted Driver logs to support tickets or external chat channels. Treat verbose logs as sensitive operational data.
 
-## 7. Phân biệt các file log phía Neo4j server
+## 7. Distinguishing Neo4j Server Log Files
 
-Tùy edition và cấu hình, Neo4j có các file log phục vụ những mục đích khác nhau:
+Depending on edition and configuration, Neo4j writes separate log files for different purposes:
 
-| Log | Mục đích |
+| Log | Purpose |
 | --- | --- |
-| neo4j.log | Thông tin vận hành chung |
-| debug.log | Chi tiết phục vụ chẩn đoán sự cố và hỗ trợ |
-| query.log | Query được thực thi, thời gian và thông tin liên quan |
-| security.log | Sự kiện bảo mật như authentication, tùy edition/cấu hình |
-| gc.log | Hoạt động garbage collection của JVM |
+| `neo4j.log` | General operational information |
+| `debug.log` | Details for troubleshooting incidents and support |
+| `query.log` | Executed queries, timings, and related context |
+| `security.log` | Security events such as authentication, depending on edition/config |
+| `gc.log` | JVM garbage collection activity |
 
-Neo4j dùng Log4j 2 để quản lý log server. Cần cấu hình rotation, retention, quyền truy cập file và chuyển log sang hệ thống tập trung theo chính sách vận hành.
+Neo4j uses Log4j 2 to manage server logs. Configure rotation, retention, file permissions, and centralized log shipping according to operational policy.
 
-Không sửa định dạng mặc định của debug.log nếu không có lý do rõ ràng. Neo4j khuyến nghị giữ định dạng này để hỗ trợ điều tra sự cố. Nếu cần định dạng khác, tạo appender bổ sung thay vì thay thế log gốc.
+Do not modify the default format of `debug.log` without a clear reason. Neo4j recommends preserving this format to assist incident diagnostics. If another format is needed, add a supplemental appender rather than altering the primary log.
 
-Query log và security log có khả năng chứa thông tin nhạy cảm. Quyền truy cập file, quyền tải log, backup và retention phải được bảo vệ như dữ liệu vận hành có kiểm soát.
+`query.log` and `security.log` can contain sensitive information. File permissions, download access, backups, and retention must be protected as controlled operational data.
 
-## 8. Metrics cho ứng dụng Spring Boot và SDN
+## 8. Metrics for Spring Boot and SDN Applications
 
-Metric là số liệu tổng hợp theo thời gian. Nó giúp phát hiện xu hướng mà không cần lưu từng bản ghi request.
+Metrics are time-aggregated measurements. They reveal trends without storing every individual request record.
 
-Với Spring Boot, Actuator cung cấp hạ tầng Micrometer. Có thể dùng registry để xuất metric sang Prometheus, OTLP hoặc hệ thống giám sát khác.
+With Spring Boot, Actuator provides Micrometer infrastructure. Registries can export metrics to Prometheus, OTLP, or other monitoring backends.
 
-Dependency cơ bản:
+Basic dependencies:
 
 ~~~gradle
 dependencies {
@@ -307,40 +307,40 @@ dependencies {
 }
 ~~~
 
-Phiên bản dependency nên được quản lý bởi Spring Boot BOM/plugin của dự án.
+Dependency versions should be managed by your project's Spring Boot BOM/plugin.
 
-Các nhóm metric hữu ích:
+Useful metric groups:
 
-| Nhóm | Metric hoặc chỉ số nên theo dõi |
+| Group | Metrics or Indicators to Monitor |
 | --- | --- |
-| HTTP | Request count, error rate, latency p50/p95/p99 |
-| Repository | Số invocation, success/error/cancel, duration |
-| Neo4j connection | Connection acquisition timeout, pool saturation, reconnect |
-| Transaction | Transaction duration, rollback, retry, lock wait |
+| HTTP | Request count, error rate, p50/p95/p99 latency |
+| Repository | Invocation counts, success/error/cancel, duration |
+| Neo4j connection | Connection acquisition timeouts, pool saturation, reconnects |
+| Transaction | Transaction duration, rollbacks, retries, lock wait |
 | JVM | Heap, garbage collection, thread count |
-| Neo4j server | CPU, page cache, transaction, Bolt connection, checkpoint |
-| Business operation | Tỷ lệ thành công của graph search, relationship traversal, batch update |
+| Neo4j server | CPU, page cache, transactions, Bolt connections, checkpoints |
+| Business operation | Success rate of graph search, relationship traversal, batch updates |
 
-Metric nên có tập tag hữu hạn. Ví dụ repository=PersonRepository, method=findByEmail, outcome=SUCCESS là những giá trị có số lượng giới hạn.
+Metrics should use a bounded tag set. For example, `repository=PersonRepository`, `method=findByEmail`, and `outcome=SUCCESS` form a finite set of values.
 
-Không dùng email, account ID, node ID, tenant ID, query text hoặc parameter làm metric tag. Mỗi giá trị mới có thể tạo một time series mới, khiến cardinality tăng không kiểm soát và gây quá tải monitoring backend.
+Never use emails, account IDs, node IDs, tenant IDs, query text, or parameters as metric tags. Every distinct value creates a new time series, causing uncontrolled cardinality explosion and overloading the monitoring backend.
 
-## 9. Spring Data repository metrics
+## 9. Spring Data Repository Metrics
 
-Spring Boot có thể tự động instrument các lời gọi Spring Data Repository. Metric mặc định:
+Spring Boot can automatically instrument Spring Data Repository calls. The default metric is:
 
 **spring.data.repository.invocations**
 
-Các tag mặc định gồm:
+Default tags include:
 
-- repository: tên class repository.
-- method: tên method được gọi.
-- state: SUCCESS, ERROR, CANCELED hoặc RUNNING.
-- exception: tên class exception nếu có.
+- `repository`: repository class name.
+- `method`: invoked method name.
+- `state`: `SUCCESS`, `ERROR`, `CANCELED`, or `RUNNING`.
+- `exception`: exception class name if applicable.
 
-Đây là nguồn dữ liệu hữu ích để so sánh repository nào được gọi nhiều, method nào hay lỗi và thời gian xử lý biến động ra sao.
+This is a useful data source for comparing which repositories are called most frequently, which methods fail often, and how processing times fluctuate.
 
-Nếu không muốn instrument tất cả repository invocation, có thể tắt tự động instrumentation bằng:
+If you do not want every repository invocation instrumented, disable auto-timing via:
 
 ~~~yaml
 management:
@@ -351,29 +351,29 @@ management:
           enabled: false
 ~~~
 
-Sau đó chỉ instrument các method cần thiết bằng @Timed hoặc Observation API. Tránh gắn nhiều lớp instrumentation lên cùng một method vì có thể tạo metric hoặc span trùng lặp.
+Then instrument only selected methods with `@Timed` or the Observation API. Avoid stacking multiple instrumentation layers on the same method, which can produce duplicate metrics or spans.
 
-## 10. Quan sát hoạt động của Neo4j Driver
+## 10. Observing Neo4j Driver Activity
 
-Ở Spring Boot 4.2, auto-configuration đăng ký MicrometerObservationProvider cho Neo4j Driver được auto-configure. Điều này cho phép hoạt động Driver tham gia hệ thống Micrometer Observation khi cấu hình observability phù hợp.
+In Spring Boot 4.2, auto-configuration registers `MicrometerObservationProvider` for the auto-configured Neo4j Driver. This lets Driver operations participate in Micrometer Observation when observability is appropriately configured.
 
-Khả năng tích hợp có thể khác giữa các dòng Spring Boot và Neo4j Java Driver. Khi nâng cấp hoặc dùng custom Driver bean, cần kiểm tra tài liệu đúng phiên bản và bảo đảm observation provider được cấu hình cho Driver thực tế.
+Integration capabilities vary across Spring Boot and Neo4j Java Driver lines. When upgrading or defining a custom `Driver` bean, consult the documentation for your exact version and ensure an observation provider is configured on the actual Driver.
 
-Không nên giả định rằng chỉ thêm Actuator là mọi query SDN đều có trace chi tiết như một span riêng. Cần xác minh bằng trace thực tế:
+Do not assume that simply adding Actuator gives every SDN query a detailed standalone trace span. Verify using real traces:
 
-- HTTP request có span hay không.
-- Service operation có được biểu diễn không.
-- Repository invocation có metric tương ứng không.
-- Driver/Neo4j operation có span con không.
-- Trace ID có được nối qua reactive pipeline không.
+- Does the HTTP request have a span?
+- Is the service operation represented?
+- Do repository invocations emit matching metrics?
+- Do Driver/Neo4j operations create child spans?
+- Does the trace ID propagate across reactive pipelines?
 
-Nếu chưa có span ở tầng database, có thể bổ sung Observation ở service layer để đo thời gian nghiệp vụ gọi repository. Tránh tạo thêm span trùng cho mọi repository method nếu Spring Boot đã instrument sẵn.
+If database-level spans are absent, add Observations at the service layer to measure business-level repository call timings. Avoid adding duplicate spans for every repository method if Spring Boot already auto-instruments them.
 
-## 11. Tạo Observation cho thao tác graph
+## 11. Creating Observations for Graph Operations
 
-Micrometer Observation cung cấp API chung cho metric và trace. Có thể dùng ObservationRegistry để đo một operation có ý nghĩa nghiệp vụ.
+Micrometer Observation provides a unified API for both metrics and traces. Use `ObservationRegistry` to measure a meaningful business operation.
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.util.List;
@@ -408,42 +408,42 @@ public class PersonSearchService {
 }
 ~~~
 
-Ví dụ chỉ gắn các tag có số lượng giá trị hữu hạn. Không gắn status nếu đó là giá trị tự do do người dùng nhập, và không gắn email, personId hoặc toàn bộ parameter map.
+This example attaches only tags with finite value sets. Do not attach `status` if it is arbitrary user input, and never attach emails, `personId`, or entire parameter maps.
 
-Các tag có cardinality thấp có thể được dùng cho metric và trace. Giá trị cardinality cao chỉ nên xuất hiện trong trace khi có lý do rõ ràng, và vẫn phải tuân thủ chính sách dữ liệu nhạy cảm.
+Low-cardinality tags work safely for both metrics and traces. High-cardinality values should appear in traces only with clear justification and must still comply with sensitive-data policies.
 
-Nếu method đã được repository auto-instrument, Observation ở service layer nên mô tả operation nghiệp vụ lớn hơn thay vì lặp lại cùng tên và cùng phạm vi đo.
+If a repository method is already auto-instrumented, service-layer Observations should describe the broader business operation rather than duplicating the exact same name and measurement scope.
 
-## 12. Metrics phía Neo4j server
+## 12. Neo4j Server-Side Metrics
 
-Metric ở ứng dụng cho biết request nhìn từ client. Metric phía server cho biết DBMS đang sử dụng tài nguyên như thế nào.
+Application metrics reflect requests from the client's perspective. Server-side metrics reveal how the DBMS is utilizing resources.
 
-Với Neo4j Enterprise Edition, có thể thu thập metric qua CSV, JMX, Neo4j Ops Manager hoặc hệ thống monitoring bên ngoài như Prometheus.
+With Neo4j Enterprise Edition, metrics can be collected via CSV, JMX, Neo4j Ops Manager, or external monitoring systems such as Prometheus.
 
-Một số nhóm metric quan trọng:
+Important metric groups:
 
-- Bolt connection và network.
-- Transaction count, active transaction và transaction duration.
-- Page cache hit/miss và eviction.
-- Checkpoint và transaction log.
-- JVM heap, garbage collection, thread và CPU.
-- Store size và database operation.
+- Bolt connections and network.
+- Transaction count, active transactions, and transaction duration.
+- Page cache hits/misses and evictions.
+- Checkpoints and transaction logs.
+- JVM heap, garbage collection, threads, and CPU.
+- Store size and database operations.
 
-Một số metric có thể được bật hoặc lọc qua cấu hình server.metrics.enabled và server.metrics.filter. Chỉ bật những nhóm cần theo dõi để kiểm soát chi phí và lượng dữ liệu.
+Certain metrics can be enabled or filtered via `server.metrics.enabled` and `server.metrics.filter`. Enable only the groups you need to control overhead and data volume.
 
-Metric phía server và metric phía ứng dụng phải được đọc cùng nhau. Ví dụ:
+Server-side metrics and application-side metrics must be read together. For example:
 
-- API latency tăng, nhưng Neo4j CPU thấp: kiểm tra connection pool, network hoặc thời gian mapping.
-- API latency tăng, Neo4j CPU cao: kiểm tra query plan và workload database.
-- Page cache miss tăng mạnh: xem working set và cấu hình memory.
-- Connection acquisition timeout tăng: kiểm tra pool size, session lifecycle và query duration.
-- Transaction duration tăng nhưng query duration thấp: kiểm tra khoảng thời gian giữ transaction sau khi query hoàn tất.
+- API latency rises while Neo4j CPU stays low: check the connection pool, network, or mapping time.
+- API latency rises while Neo4j CPU is high: inspect query plans and database workload.
+- Page cache misses spike: inspect working set size and memory configuration.
+- Connection acquisition timeouts rise: check pool size, session lifecycle, and query duration.
+- Transaction duration rises while query duration stays low: inspect how long transactions remain open after queries finish.
 
-Neo4j server metrics có giới hạn theo edition. Nếu dùng Community hoặc Aura, hãy kiểm tra các công cụ monitoring được cung cấp cho deployment đó thay vì giả định toàn bộ cấu hình CSV/JMX/Prometheus của Enterprise đều khả dụng.
+Neo4j server metrics have edition restrictions. If using Community Edition or Aura, check the monitoring tools provided for that deployment instead of assuming all Enterprise CSV/JMX/Prometheus configurations are available.
 
-## 13. Tracing với Spring Boot và Micrometer
+## 13. Tracing with Spring Boot and Micrometer
 
-Trace mô tả hành trình của một request qua nhiều component. Một trace có thể gồm các span:
+A trace follows a request's journey across components. A trace might consist of spans such as:
 
 ~~~text
 HTTP GET /api/people
@@ -453,7 +453,7 @@ HTTP GET /api/people
             └── Bolt request
 ~~~
 
-Spring Boot hỗ trợ Micrometer Tracing với các bridge như OpenTelemetry hoặc Brave. Ví dụ dùng OpenTelemetry và OTLP:
+Spring Boot supports Micrometer Tracing with bridges such as OpenTelemetry or Brave. Example using OpenTelemetry and OTLP:
 
 ~~~gradle
 dependencies {
@@ -463,7 +463,7 @@ dependencies {
 }
 ~~~
 
-Cấu hình sampling:
+Configuring sampling:
 
 ~~~yaml
 management:
@@ -472,19 +472,19 @@ management:
       probability: 0.1
 ~~~
 
-Spring Boot mặc định sample khoảng 10% request trong cấu hình tracing tiêu chuẩn để hạn chế lượng trace gửi đi. Giá trị 1.0 gửi mọi request và thường chỉ phù hợp với môi trường kiểm thử hoặc điều tra trong thời gian ngắn.
+Spring Boot samples roughly 10% of requests by default in standard tracing setups to limit emitted trace volume. A value of `1.0` exports every request and is usually suitable only for test environments or short-term investigations.
 
-Cấu hình exporter theo collector/endpoint của tổ chức bằng nhóm property management.otlp.tracing.*. Cần có OpenTelemetry Collector hoặc trace backend tương ứng để nhận và lưu trace.
+Configure the exporter to match your organization's collector/endpoint via `management.otlp.tracing.*` properties. An OpenTelemetry Collector or compatible trace backend is needed to ingest and store traces.
 
-Khi Micrometer Tracing được bật, Spring Boot có thể đưa traceId và spanId vào MDC để correlation ID xuất hiện trong log mặc định. Nhờ đó, có thể tìm log thuộc cùng request trong khi xem trace ở backend.
+When Micrometer Tracing is enabled, Spring Boot can populate `traceId` and `spanId` into MDC so correlation IDs appear in default logs. That lets you locate logs belonging to the same request while viewing a trace in the backend.
 
-## 14. Truyền context qua reactive pipeline
+## 14. Propagating Context Across Reactive Pipelines
 
-Với reactive SDN, execution có thể chuyển thread và scheduler. Log correlation và tracing phụ thuộc vào việc truyền observation context đúng qua Reactor pipeline.
+With reactive SDN, execution can switch threads and schedulers. Log correlation and tracing depend on propagating the observation context properly across the Reactor pipeline.
 
-Spring Boot dùng Context Propagation để chuyển observation context qua thread và reactive pipeline. Nếu trace ID biến mất sau publishOn, subscribeOn hoặc một đoạn xử lý async, hãy kiểm tra context propagation của phiên bản đang dùng.
+Spring Boot uses Context Propagation to carry observation context across threads and reactive pipelines. If trace IDs vanish after `publishOn`, `subscribeOn`, or an async boundary, verify context propagation for your running version.
 
-Có thể bật automatic Reactor context propagation bằng:
+Automatic Reactor context propagation can be enabled with:
 
 ~~~yaml
 spring:
@@ -492,13 +492,13 @@ spring:
     context-propagation: auto
 ~~~
 
-Với @Async và executor tùy chỉnh, cần kiểm tra cấu hình propagation riêng. Không tự sao chép trace ID vào parameter Cypher hoặc property graph để thay thế context propagation.
+For `@Async` and custom executors, verify propagation configuration separately. Never manually copy trace IDs into Cypher parameters or graph properties as a substitute for context propagation.
 
-Khi kiểm thử, tạo một request reactive có nhiều bước, xác nhận trace ID xuất hiện ở log đầu request và các log sau khi chuyển scheduler. Kiểm tra trace backend có một trace liên tục thay vì nhiều trace không liên kết.
+When testing, issue a multi-step reactive request and confirm the trace ID appears in both initial request logs and logs emitted after scheduler switches. Verify the trace backend shows one continuous trace rather than disconnected fragments.
 
-## 15. Bảo vệ Actuator và endpoint monitoring
+## 15. Securing Actuator and Monitoring Endpoints
 
-Actuator cung cấp endpoint để kiểm tra health và metric. Endpoint metrics không được expose qua HTTP mặc định; cần cấu hình rõ. Ví dụ:
+Actuator exposes endpoints to inspect health and metrics. Metric endpoints are not exposed over HTTP by default; configure them explicitly. Example:
 
 ~~~yaml
 management:
@@ -511,25 +511,25 @@ management:
       show-details: when-authorized
 ~~~
 
-Để dùng prometheus, cần có Micrometer Prometheus registry tương ứng.
+To use `prometheus`, the corresponding Micrometer Prometheus registry must be present.
 
-Không expose toàn bộ Actuator endpoint ra internet. Đặc biệt, các endpoint như env, configprops, heapdump, loggers hoặc threaddump có thể tiết lộ cấu hình, thông tin runtime hoặc dữ liệu nhạy cảm.
+Never expose all Actuator endpoints to the public internet. In particular, endpoints like `env`, `configprops`, `heapdump`, `loggers`, or `threaddump` can reveal configuration, runtime internals, or sensitive data.
 
-Nguyên tắc triển khai:
+Deployment principles:
 
-- Chỉ expose endpoint cần thiết.
-- Bảo vệ bằng authentication/authorization và network policy.
-- Chỉ cho phép monitoring system truy cập endpoint metric.
-- Giới hạn quyền người vận hành theo vai trò.
-- Không trả chi tiết database hoặc stack trace cho người dùng API thông thường.
-- Tách management port/network nếu kiến trúc yêu cầu.
-- Kiểm tra lại cấu hình endpoint sau mỗi lần nâng cấp Spring Boot.
+- Expose only required endpoints.
+- Protect endpoints with authentication/authorization and network policies.
+- Allow only the monitoring system to scrape metric endpoints.
+- Restrict operator permissions by role.
+- Never expose database details or stack traces to regular API callers.
+- Separate management ports/networks when required by architecture.
+- Re-verify endpoint exposure after every Spring Boot upgrade.
 
-## 16. Correlation ID và transaction metadata
+## 16. Correlation IDs and Transaction Metadata
 
-Correlation ID giúp nối log ứng dụng với trace. Trace ID/span ID thường được quản lý tự động bởi Micrometer Tracing và MDC.
+Correlation IDs connect application logs to traces. `traceId` and `spanId` are typically managed automatically by Micrometer Tracing and MDC.
 
-Nếu cần thêm metadata vào transaction để tìm query trong Neo4j query log, Neo4j Driver hỗ trợ transaction metadata. Ví dụ, một thao tác có thể gắn:
+If you need extra metadata on transactions to find queries in Neo4j's query log, the Neo4j Driver supports transaction metadata. For example, an operation might attach:
 
 ~~~json
 {
@@ -539,121 +539,121 @@ Nếu cần thêm metadata vào transaction để tìm query trong Neo4j query l
 }
 ~~~
 
-Chỉ gắn metadata kỹ thuật cần thiết. Không đưa email, access token, raw request payload hoặc node property vào transaction metadata vì metadata có thể xuất hiện trong query log và công cụ quản trị transaction.
+Attach only necessary technical metadata. Never put emails, access tokens, raw request payloads, or node properties into transaction metadata, as metadata can appear in query logs and transaction administration tools.
 
-Nếu thao tác đi qua SDN transaction manager, hãy kiểm tra extension point hoặc cấu hình transaction phù hợp của phiên bản SDN trước khi giả định có thể gắn metadata trực tiếp như Driver API. Không mở một transaction thủ công chỉ để gắn trace metadata nếu điều đó làm thay đổi ranh giới transaction của repository.
+If the operation runs through SDN's transaction manager, check the extension points or transaction configuration supported by your SDN version before assuming metadata can be attached directly like the Driver API. Do not manually open a separate transaction just to attach trace metadata if doing so alters repository transaction boundaries.
 
-## 17. Quy trình điều tra một request chậm
+## 17. Workflow for Investigating a Slow Request
 
-Khi một API dùng SDN chậm, có thể làm theo trình tự:
+When an SDN-backed API is slow, follow this sequence:
 
-1. Tìm request trong log bằng trace ID hoặc correlation ID.
-2. Xem trace để xác định span nào chiếm nhiều thời gian.
-3. Nếu thời gian nằm ở service trước repository, kiểm tra logic nghiệp vụ hoặc dependency khác.
-4. Nếu thời gian nằm ở repository/Driver, lấy tên method và operation tương ứng.
-5. Kiểm tra Neo4j query log để xem thời gian query và database liên quan.
-6. Kiểm tra metric server như CPU, transaction, page cache và Bolt connection.
-7. Nếu query chậm, chạy EXPLAIN hoặc PROFILE trong môi trường phù hợp để phân tích execution plan.
-8. Nếu query nhanh nhưng request chậm, kiểm tra mapping graph, số lượng record, network và serialization.
-9. Thực hiện một thay đổi có kiểm soát.
-10. So sánh metric và trace trước/sau trong điều kiện tương đương.
+1. Locate the request in logs using its trace ID or correlation ID.
+2. Inspect the trace to identify which span consumes the most time.
+3. If time is spent in the service prior to the repository, inspect business logic or other dependencies.
+4. If time is spent in the repository/Driver, note the exact method and operation name.
+5. Check the Neo4j query log for matching query timings and database names.
+6. Inspect server metrics such as CPU, transactions, page cache, and Bolt connections.
+7. If the query is slow, run `EXPLAIN` or `PROFILE` in an appropriate environment to inspect the execution plan.
+8. If the query is fast yet the request is slow, inspect graph mapping, record counts, network, and serialization.
+9. Apply one controlled change.
+10. Compare before/after metrics and traces under comparable load.
 
-Không dùng một metric riêng lẻ để kết luận nguyên nhân. Ví dụ, CPU Neo4j thấp không chứng minh database không liên quan; ứng dụng có thể đang chờ connection, lock hoặc network.
+Never rely on a single metric alone to diagnose the cause. For instance, low Neo4j CPU does not prove the database is uninvolved; the application may be waiting on connections, locks, or the network.
 
-## 18. Retention, sampling và quyền truy cập log
+## 18. Retention, Sampling, and Log Access Governance
 
-Log, metric và trace có vòng đời khác nhau. Không cần giữ mọi dữ liệu chi tiết trong cùng một thời gian.
+Logs, metrics, and traces have different lifecycles. You do not need to retain all detailed telemetry for the same duration.
 
-| Dữ liệu | Chính sách cần xác định |
+| Telemetry | Policies to Define |
 | --- | --- |
-| Application log | Retention, rotation, redaction và quyền đọc |
-| Query log | Ngưỡng ghi, obfuscation, retention và quyền DBA |
-| Security log | Retention theo chính sách bảo mật và điều tra |
-| Metrics | Độ phân giải, thời gian lưu và cardinality |
-| Trace | Sampling, retention, access control và redaction |
-| Support bundle | Kiểm tra và làm sạch trước khi chia sẻ |
+| Application logs | Retention, rotation, redaction, and read permissions |
+| Query logs | Logging threshold, obfuscation, retention, and DBA access |
+| Security logs | Retention aligned with security and forensic policy |
+| Metrics | Resolution, retention window, and cardinality limits |
+| Traces | Sampling rate, retention, access control, and redaction |
+| Support bundles | Review and sanitize before sharing |
 
-Sampling trace giúp kiểm soát dung lượng. Tuy nhiên, các request lỗi nghiêm trọng có thể cần cơ chế tail-based sampling ở collector để giữ lại trace có lỗi hoặc latency cao.
+Trace sampling controls storage volume. However, severe error requests may benefit from tail-based sampling at the collector to retain failed or high-latency traces.
 
-Không gửi dữ liệu nhạy cảm vào baggage vì baggage có thể được truyền qua nhiều service và exporter. Chỉ đưa metadata cần thiết, ít nhạy cảm và có phạm vi sử dụng rõ ràng.
+Never place sensitive data in trace baggage because baggage propagates across services and exporters. Include only essential, low-sensitivity metadata with a clear purpose.
 
-## 19. Những lỗi thường gặp
+## 19. Common Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Ghi toàn bộ entity vào log | Lộ property cá nhân và dữ liệu nghiệp vụ | Chỉ ghi operation, outcome và thời gian |
-| Ghi query parameter | Lộ email, token hoặc dữ liệu tìm kiếm | Tắt parameter logging hoặc masking theo chính sách |
-| Nghĩ obfuscate_literals che cả parameter | Parameter vẫn có thể xuất hiện trong log | Đặt parameter_logging_enabled=false |
-| Bật VERBOSE query log lâu dài | Ghi mọi query, tăng log volume và exposure | Dùng INFO với threshold phù hợp |
-| Bật Driver FINER/TRACE trên production | Có thể lộ credential và dữ liệu giao thức | Chỉ bật tạm thời, giới hạn quyền và redaction |
-| Đưa user ID vào metric tag | Cardinality tăng không kiểm soát | Dùng tag hữu hạn như repository/operation/outcome |
-| Đưa raw Cypher vào metric tag | Mỗi query shape tạo time series riêng | Dùng operation name cố định |
-| Bật sampling 100% trên production | Tăng chi phí lưu trữ và exporter | Chọn sampling phù hợp, dùng tail sampling nếu cần |
-| Không có trace ID trong log | Khó nối log giữa các tầng | Bật Micrometer Tracing và kiểm tra MDC |
-| Reactive trace bị đứt | Context không được truyền qua scheduler | Kiểm tra Reactor context propagation |
-| Bật Actuator toàn bộ | Lộ cấu hình và dữ liệu runtime | Chỉ expose endpoint cần thiết và bảo vệ |
-| Nhầm metric ứng dụng với metric server | Không xác định được bottleneck | Kết hợp cả hai nguồn |
-| Thêm @Observed lên repository đã auto-instrument | Metric/span trùng lặp | Kiểm tra instrumentation hiện có |
-| Chia sẻ support bundle nguyên trạng | Query hoặc parameter có thể lộ dữ liệu | Obfuscate, rà soát và phê duyệt trước khi gửi |
-| Dùng log thay audit trail | Không bảo đảm tính đầy đủ và bất biến | Thiết kế audit/event history riêng khi nghiệp vụ yêu cầu |
+| Logging entire entities | Leaks personal properties and business data | Log only operation, outcome, and duration |
+| Logging query parameters | Leaks emails, tokens, or search inputs | Disable parameter logging or mask per policy |
+| Assuming `obfuscate_literals` hides parameters | Parameters can still appear in logs | Set `parameter_logging_enabled=false` |
+| Leaving `VERBOSE` query logging on long-term | Logs every query, inflating volume and exposure | Use `INFO` with a suitable threshold |
+| Enabling Driver `FINER`/`TRACE` in production | May expose credentials and protocol payloads | Enable only temporarily with strict access and redaction |
+| Putting user IDs in metric tags | Unbounded cardinality growth | Use finite tags such as repository/operation/outcome |
+| Putting raw Cypher in metric tags | Each query shape creates a distinct time series | Use fixed operation names |
+| Setting 100% sampling in production | High storage and exporter cost | Choose appropriate sampling; use tail sampling if needed |
+| Missing trace IDs in logs | Difficult to correlate logs across layers | Enable Micrometer Tracing and verify MDC |
+| Broken reactive traces | Context lost across scheduler boundaries | Verify Reactor context propagation |
+| Exposing all Actuator endpoints | Leaks configuration and runtime internals | Expose only needed endpoints and secure them |
+| Confusing application metrics with server metrics | Fails to pinpoint bottlenecks | Analyze both sources together |
+| Adding `@Observed` to auto-instrumented repositories | Duplicate metrics or spans | Check existing instrumentation first |
+| Sharing unredacted support bundles | Queries or parameters may expose data | Obfuscate, review, and approve before sending |
+| Using logs as an audit trail | Lacks completeness and immutability guarantees | Build a dedicated audit/event history when required by business rules |
 
-## 20. Checklist observability an toàn cho SDN
+## 20. Secure Observability Checklist for SDN
 
-Trước khi đưa ứng dụng lên production, kiểm tra:
+Before promoting an application to production, verify:
 
-- [ ] Log có cấu trúc, có timestamp, service, environment và operation.
-- [ ] Log có trace ID/correlation ID để nối các tầng.
-- [ ] Không ghi password, token, private key hoặc full connection string.
-- [ ] Không ghi toàn bộ entity, node properties hoặc relationship properties.
-- [ ] Query sử dụng parameter thay vì nối chuỗi.
-- [ ] Query log có threshold và chính sách parameter logging rõ ràng.
-- [ ] Literal và error details được obfuscate theo phiên bản Neo4j hỗ trợ.
-- [ ] Driver log mức chi tiết cao chỉ bật khi cần và có thời hạn.
-- [ ] Repository metrics được theo dõi với tag cardinality thấp.
-- [ ] Có metric request rate, error rate và latency percentile.
-- [ ] Có metric hoặc dashboard cho connection, transaction và Neo4j server.
-- [ ] Tracing có sampling phù hợp với production workload.
-- [ ] Reactive context propagation được kiểm tra.
-- [ ] Actuator endpoint được giới hạn và bảo vệ.
-- [ ] Log/metric/trace có retention, rotation và quyền truy cập rõ ràng.
-- [ ] Support bundle được kiểm tra trước khi chia sẻ.
-- [ ] Log không được dùng thay cho audit trail nghiệp vụ.
+- [ ] Logs are structured with timestamp, service, environment, and operation.
+- [ ] Logs include trace ID/correlation ID to link layers.
+- [ ] Passwords, tokens, private keys, and full connection strings are never logged.
+- [ ] Full entities, node properties, and relationship properties are never logged.
+- [ ] Queries use parameters instead of string concatenation.
+- [ ] Query logs have a clear threshold and parameter-logging policy.
+- [ ] Literals and error details are obfuscated per Neo4j version support.
+- [ ] Verbose Driver logs are enabled only when needed and time-boxed.
+- [ ] Repository metrics use low-cardinality tags.
+- [ ] Request rate, error rate, and latency percentile metrics are collected.
+- [ ] Metrics or dashboards cover connections, transactions, and the Neo4j server.
+- [ ] Tracing sampling fits production workload volume.
+- [ ] Reactive context propagation is verified.
+- [ ] Actuator endpoints are restricted and secured.
+- [ ] Logs/metrics/traces have clear retention, rotation, and access controls.
+- [ ] Support bundles are inspected before sharing.
+- [ ] Logs are not used as a substitute for business audit trails.
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-Check Questions
 
-1. Log, metric và trace khác nhau ở câu hỏi mà chúng trả lời như thế nào?
-2. Vì sao observability không có nghĩa là ghi toàn bộ dữ liệu request?
-3. Những property nào của node và relationship có thể là dữ liệu nhạy cảm?
-4. Logger org.springframework.data.neo4j.cypher cung cấp thông tin gì?
-5. Tại sao nên parameterize Cypher thay vì nối chuỗi?
-6. Query log VERBOSE khác INFO như thế nào?
-7. db.logs.query.obfuscate_literals có che parameter values không?
-8. Vì sao cần tắt db.logs.query.parameter_logging_enabled khi không cần parameter?
-9. Driver log FINER có rủi ro gì?
-10. Metric spring.data.repository.invocations giúp theo dõi điều gì?
-11. Vì sao không nên đưa email, user ID hoặc node ID vào metric tag?
-12. Micrometer Observation có thể giúp bổ sung metric và trace như thế nào?
-13. Spring Boot liên kết trace ID/span ID vào log bằng cơ chế nào?
-14. Vì sao reactive pipeline cần context propagation?
-15. Neo4j server metrics khác application metrics ở điểm nào?
-16. Vì sao không expose toàn bộ Actuator endpoint?
-17. Cần kiểm tra gì trước khi chia sẻ support bundle?
-18. Khi request chậm nhưng query nhanh, cần kiểm tra thêm những tầng nào?
+1. How do logs, metrics, and traces differ in the questions they answer?
+2. Why does observability not mean logging all request data?
+3. Which node and relationship properties might constitute sensitive data?
+4. What information does the `org.springframework.data.neo4j.cypher` logger provide?
+5. Why should Cypher be parameterized instead of built via string concatenation?
+6. How does `VERBOSE` query logging differ from `INFO`?
+7. Does `db.logs.query.obfuscate_literals` mask parameter values?
+8. Why should `db.logs.query.parameter_logging_enabled` be disabled when parameters are not needed?
+9. What risk does Driver `FINER` logging carry?
+10. What does the `spring.data.repository.invocations` metric help monitor?
+11. Why should emails, user IDs, or node IDs never be placed in metric tags?
+12. How can Micrometer Observation supplement metrics and traces?
+13. By what mechanism does Spring Boot link `traceId`/`spanId` into logs?
+14. Why do reactive pipelines require context propagation?
+15. How do Neo4j server metrics differ from application metrics?
+16. Why should not all Actuator endpoints be exposed?
+17. What must be checked before sharing a support bundle?
+18. When a request is slow yet the query is fast, which additional layers must be inspected?
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j – Logging](https://docs.spring.io/spring-data/neo4j/reference/appendix/logging.html)
 - [Spring Boot – Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html)
-- [Spring Boot – Metrics và Spring Data Repository Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html)
-- [Spring Boot – Tracing và Correlation IDs](https://docs.spring.io/spring-boot/reference/actuator/tracing.html)
+- [Spring Boot – Metrics and Spring Data Repository Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html)
+- [Spring Boot – Tracing and Correlation IDs](https://docs.spring.io/spring-boot/reference/actuator/tracing.html)
 - [Spring Boot – Actuator endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html)
 - [Neo4j Operations Manual – Logging](https://neo4j.com/docs/operations-manual/current/monitoring/logging/)
 - [Neo4j Operations Manual – Metrics](https://neo4j.com/docs/operations-manual/current/monitoring/metrics/)
 - [Neo4j Java Driver – Advanced connection information and logging](https://neo4j.com/docs/java-manual/current/connect-advanced/)
 - [Neo4j Java Driver API – ObservationProvider](https://neo4j.com/docs/api/java-driver/current/org.neo4j.driver/org/neo4j/driver/observation/ObservationProvider.html)
 
-## Kết luận
+## Conclusion
 
-Observability cho ứng dụng Spring Data Neo4j cần kết hợp log, metric và trace. Log giải thích sự kiện; metric cho biết xu hướng và mức độ tải; trace giúp theo dõi một request qua service, repository, Driver và database. Khi đọc cả ba tín hiệu, đội vận hành có thể xác định query chậm, connection pool bị nghẽn, transaction kéo dài hoặc lỗi mapping mà không cần ghi toàn bộ dữ liệu nghiệp vụ.
+Observability for Spring Data Neo4j applications combines logs, metrics, and traces. Logs explain events; metrics reveal trends and load levels; traces follow a request across services, repositories, the Driver, and the database. Reading all three signals together enables operations teams to pinpoint slow queries, pool bottlenecks, long transactions, or mapping issues without logging full business payloads.
 
-An toàn dữ liệu phải được thiết kế ngay từ cấu hình. Hãy parameterize Cypher, kiểm soát SDN và Driver logger, tắt parameter logging khi không cần, bật obfuscation phù hợp, giới hạn metric tag và bảo vệ Actuator. Với tracing, dùng trace ID/span ID để nối log, chọn sampling phù hợp và bảo đảm context được truyền qua reactive pipeline. Thu thập đúng dữ liệu kỹ thuật, giới hạn retention và quyền truy cập sẽ giúp hệ thống graph dễ vận hành mà không biến log, metric hay trace thành một nguồn rò rỉ dữ liệu mới.
+Data safety must be designed directly into configuration. Parameterize Cypher, govern SDN and Driver loggers, disable parameter logging when unnecessary, enable appropriate obfuscation, bound metric tags, and secure Actuator. With tracing, link logs via trace ID/span ID, pick sensible sampling rates, and ensure context propagates across reactive pipelines. Collecting the right technical telemetry while enforcing retention and access controls makes graph systems observable without turning logs, metrics, or traces into a new source of data leakage.

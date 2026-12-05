@@ -1,83 +1,83 @@
-# Thiết kế conversationId cho người dùng có nhiều cuộc hội thoại
+# Designing `conversationId` for Users with Multiple Conversations
 
-> **Chương:** Định danh hội thoại  
+> **Chapter:** Conversation Identities  
 > **Module:** SPRING_AI_MEMORY_ADVISORS  
-> **Trọng tâm:** Thiết kế và quản lý `conversationId` khi một người dùng có nhiều cuộc trò chuyện trong Spring AI, kết hợp `ChatMemory`, `ChatMemoryRepository`, Memory Advisor, `ChatClient`, lưu trữ bền vững, Vector Store và cơ chế kiểm soát quyền truy cập.
+> **Focus:** Designing and managing `conversationId` when a user has multiple conversations in Spring AI, combining `ChatMemory`, `ChatMemoryRepository`, Memory Advisor, `ChatClient`, persistent storage, Vector Store, and access control mechanisms.
 
-## 1. Bài toán cần giải quyết
+## 1. The Problem to Solve
 
-Một người dùng của nền tảng học lập trình có thể đồng thời mở nhiều cuộc trò chuyện với trợ lý AI:
+A user on a programming learning platform may simultaneously open multiple conversations with an AI assistant:
 
-- **Hội thoại A:** “Giải thích ChatMemory và cách giữ lịch sử.”
-- **Hội thoại B:** “Tôi đang học thiết kế REST API bằng Spring Boot.”
-- **Hội thoại C:** “Hãy phân tích đoạn mã Java này.”
+- **Conversation A:** "Explain ChatMemory and how to keep history."
+- **Conversation B:** "I am learning how to design REST APIs with Spring Boot."
+- **Conversation C:** "Analyze this Java code snippet."
 
-Khi quay lại A và hỏi “Ở lượt trước chúng ta nói về gì?”, ứng dụng phải dùng **lịch sử của A**, không ghép nội dung từ B hoặc C. Nếu người dùng đăng nhập từ thiết bị khác, họ vẫn cần mở đúng hội thoại A. Nếu người dùng khác đoán được ID của A, hệ thống phải từ chối truy cập.
+When returning to A and asking "What did we talk about in the previous turn?", the application must use **A's history**, without mixing in content from B or C. If the user logs in from another device, they still need to open the exact conversation A. If another user guesses A's ID, the system must deny access.
 
-Điều này đòi hỏi một cách thiết kế `conversationId` trả lời được bốn câu hỏi:
+This requires a `conversationId` design that answers four questions:
 
-1. **Nhận diện:** ID nào biểu diễn một cuộc hội thoại cụ thể?
-2. **Quyền sở hữu:** Ai được đọc, gửi tin nhắn, đổi tên hoặc xóa hội thoại đó?
-3. **Vòng đời:** Khi nào tạo ID mới, khi nào tái sử dụng ID cũ và làm sao khôi phục sau restart?
-4. **Định tuyến bộ nhớ:** ID nào được đưa vào `ChatMemory`/Memory Advisor để tìm đúng lịch sử?
+1. **Identification:** Which ID represents a specific conversation?
+2. **Ownership:** Who is allowed to read, send messages to, rename, or delete that conversation?
+3. **Lifecycle:** When is a new ID created, when is an existing ID reused, and how is it restored after a restart?
+4. **Memory routing:** Which ID is passed into `ChatMemory`/Memory Advisor to look up the right history?
 
-`conversationId` không phải là “trí nhớ” của mô hình. Nó là **khóa định tuyến** để ứng dụng tìm và cập nhật phần ngữ cảnh được lưu cho một cuộc trò chuyện.
+`conversationId` is not the model's "memory." It is the **routing key** for the application to find and update the stored context for a conversation.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt `userId`, `tenantId`, `conversationId` và khóa lưu nội bộ của bộ nhớ.
-- Thiết kế quan hệ **một người dùng có nhiều hội thoại** mà không nhầm lẫn giữa các cuộc trò chuyện.
-- Tạo ID ổn định, khó đoán, không chứa dữ liệu cá nhân; lưu ánh xạ quyền sở hữu ở tầng ứng dụng.
-- Truyền ID vào `ChatClient` bằng `MemoryAdvisor.CONVERSATION_ID` và hiểu cách Memory Advisor gọi `ChatMemory`.
-- Tổ chức API tạo hội thoại, gửi tin nhắn, liệt kê hội thoại, mở lại và xóa.
-- Xử lý các trường hợp nhiều tab, nhiều thiết bị, nhiều tenant, nhiều ChatClient và nhiều yêu cầu đồng thời.
-- Phân biệt định danh hội thoại với lưu trữ bền vững, cửa sổ ngữ cảnh và truy xuất ngữ nghĩa.
+- Distinguish between `userId`, `tenantId`, `conversationId`, and the internal memory storage key.
+- Design a **one-user-to-many-conversations** relationship without mixing up conversations.
+- Generate stable, unguessable IDs free of personal data; store ownership mappings at the application layer.
+- Pass the ID into `ChatClient` using `MemoryAdvisor.CONVERSATION_ID` and understand how Memory Advisor calls `ChatMemory`.
+- Organize APIs for creating conversations, sending messages, listing conversations, reopening, and deleting them.
+- Handle scenarios involving multiple tabs, multiple devices, multiple tenants, multiple ChatClients, and concurrent requests.
+- Distinguish conversation identity from persistent storage, context windows, and semantic retrieval.
 
-## 2. Bốn loại định danh dễ nhầm
+## 2. Four Easily Confused Identifiers
 
-| Định danh | Trả lời câu hỏi | Ví dụ minh họa | Ai quản lý? |
+| Identifier | Question Answered | Illustrative Example | Who Manages It? |
 | --- | --- | --- | --- |
-| **userId** | Người đang thao tác là ai? | `user-482` | Hệ thống xác thực/người dùng. |
-| **tenantId** | Dữ liệu thuộc tổ chức hoặc không gian nào? | `tenant-7` | Hệ thống quản lý tenant. |
-| **conversationId** | Đây là cuộc hội thoại cụ thể nào? | UUID của hội thoại A | Hệ thống quản lý hội thoại. |
-| **memoryKey** | Kho ChatMemory lưu hội thoại này dưới khóa nào? | `t:<tenant-uuid>:c:<conversation-uuid>` | Backend, sau khi kiểm tra quyền. |
+| **userId** | Who is performing the action? | `user-482` | Authentication / user management system. |
+| **tenantId** | Which organization or workspace does the data belong to? | `tenant-7` | Tenant management system. |
+| **conversationId** | Which specific conversation is this? | UUID of conversation A | Conversation management system. |
+| **memoryKey** | Under what key does the ChatMemory store save this conversation? | `t:<tenant-uuid>:c:<conversation-uuid>` | Backend, after checking permissions. |
 
-**Một userId không nên mặc nhiên là một conversationId.** Nếu lấy `userId` làm khóa cho tất cả lịch sử của người đó, các cuộc trò chuyện A/B/C sẽ bị trộn lại.
+**A `userId` should not by default be a `conversationId`.** If `userId` is used as the key for all of that person's history, conversations A/B/C will be mixed together.
 
-**Một conversationId không phải là bằng chứng sở hữu.** Chuỗi ID được gửi từ trình duyệt chỉ là dữ liệu đầu vào; backend vẫn phải kiểm tra ai có quyền dùng nó.
+**A `conversationId` is not proof of ownership.** An ID string sent from the browser is merely input data; the backend must still check who is authorized to use it.
 
-**Một memoryKey có thể giống conversationId**, nếu ID đã đủ duy nhất trên toàn hệ thống và kho bộ nhớ được phân vùng đúng cách. Trong hệ thống nhiều tenant, tạo khóa có namespace là cách bổ sung bảo vệ chống va chạm và tránh nhầm phạm vi. Tính phân quyền vẫn cần lớp riêng.
+**A `memoryKey` can be the same as `conversationId`**, if the ID is globally unique across the system and the memory store is properly partitioned. In a multi-tenant system, creating a namespaced key is an extra safeguard against collisions and scope mix-ups. Authorization still requires a separate layer.
 
-### 2.1. Ví dụ ánh xạ
+### 2.1. Mapping Example
 
 ~~~text
 Tenant T1
-└── Người dùng U1
-    ├── Hội thoại C1: "Học ChatMemory"
+└── User U1
+    ├── Conversation C1: "Learning ChatMemory"
     │   └── memoryKey: t:T1:c:C1
-    ├── Hội thoại C2: "Học Spring Security"
+    ├── Conversation C2: "Learning Spring Security"
     │   └── memoryKey: t:T1:c:C2
-    └── Hội thoại C3: "Ôn Java 21"
+    └── Conversation C3: "Reviewing Java 21"
         └── memoryKey: t:T1:c:C3
 
 Tenant T1
-└── Người dùng U2
-    └── Hội thoại C4: "Vector Store"
+└── User U2
+    └── Conversation C4: "Vector Store"
         └── memoryKey: t:T1:c:C4
 
 Tenant T2
-└── Người dùng U1 (có thể trùng tên/id cục bộ)
-    └── Hội thoại C5
+└── User U1 (may have a colliding local name/id)
+    └── Conversation C5
         └── memoryKey: t:T2:c:C5
 ~~~
 
-Khi U1 trong T1 mở C2, backend chỉ truy xuất `t:T1:c:C2`. Việc người dùng khác biết chuỗi `C2` không cho phép họ đọc dữ liệu C2.
+When U1 in T1 opens C2, the backend retrieves only `t:T1:c:C2`. Another user knowing the string `C2` does not grant them permission to read C2's data.
 
-## 3. ChatMemory hiểu conversationId như thế nào?
+## 3. How Does ChatMemory Understand `conversationId`?
 
-Với API Chat Memory của Spring AI, những phương thức quan trọng có dạng:
+In Spring AI's Chat Memory API, the key methods look like:
 
 ~~~java
 public interface ChatMemory {
@@ -90,9 +90,9 @@ public interface ChatMemory {
 }
 ~~~
 
-Đoạn trên minh họa chữ ký để học; sử dụng interface thực tế do thư viện Spring AI cung cấp.
+The snippet above illustrates the signatures for learning; use the actual interface provided by the Spring AI library.
 
-Ở tầng repository, phương thức đọc và ghi theo cùng khóa:
+At the repository layer, methods read and write using the same key:
 
 ~~~java
 List<Message> history =
@@ -101,24 +101,24 @@ List<Message> history =
 chatMemoryRepository.saveAll(memoryKey, replacementMessages);
 ~~~
 
-Điểm cốt lõi:
+Core points:
 
-- `get(id)` đọc phần lịch sử mà `ChatMemory` hiện quản lý cho `id`.
-- `add(id, ...)` thêm thông điệp theo chính sách bộ nhớ; với `MessageWindowChatMemory`, message cũ có thể bị loại khỏi cửa sổ.
-- `clear(id)` xóa ngữ cảnh được quản lý theo ID.
-- `ChatMemoryRepository` là nơi lưu dữ liệu; bản in-memory không giữ dữ liệu qua restart, còn JDBC có thể giữ nếu database bền vững.
-- API này **không tự biết user hay tenant sở hữu ID nào**. Nó dựa vào khóa mà ứng dụng cung cấp.
+- `get(id)` reads the portion of history that `ChatMemory` currently manages for `id`.
+- `add(id, ...)` adds messages according to the memory policy; with `MessageWindowChatMemory`, older messages may be evicted from the window.
+- `clear(id)` deletes the managed context for that ID.
+- `ChatMemoryRepository` is where data is stored; the in-memory implementation does not retain data across restarts, whereas JDBC can retain it if backed by a persistent database.
+- This API **does not inherently know which user or tenant owns which ID**. It relies on the key supplied by the application.
 
-Trong những phiên bản Spring AI hiện hành sử dụng Memory Advisor, ứng dụng phải cung cấp một conversation ID cho mỗi lần gọi; **không tồn tại một conversation ID mặc định an toàn để dùng chung cho mọi người**.
+In current Spring AI versions using Memory Advisor, the application must provide a conversation ID on each call; **there is no safe default conversation ID shared across everyone**.
 
-### 3.1. Luồng ID qua ChatClient
+### 3.1. ID Flow Through ChatClient
 
 ~~~mermaid
 sequenceDiagram
     autonumber
-    actor User as Người dùng
-    participant API as API đã xác thực
-    participant Catalog as Bảng/conversation service
+    actor User as User
+    participant API as Authenticated API
+    participant Catalog as Table/conversation service
     participant Client as ChatClient
     participant Advisor as Memory Advisor
     participant Memory as ChatMemory
@@ -126,30 +126,30 @@ sequenceDiagram
     participant LLM as ChatModel
 
     User->>API: POST /conversations/C2/messages
-    API->>Catalog: Kiểm tra owner + tenant + C2
-    Catalog-->>API: memoryKey của C2
+    API->>Catalog: Check owner + tenant + C2
+    Catalog-->>API: memoryKey of C2
     API->>Client: prompt + MemoryAdvisor.CONVERSATION_ID
-    Client->>Advisor: Yêu cầu với context chứa memoryKey
+    Client->>Advisor: Request with context containing memoryKey
     Advisor->>Memory: get(memoryKey)
-    Memory->>Repo: Đọc các message của memoryKey
-    Repo-->>Memory: Lịch sử được lưu
-    Memory-->>Advisor: Message gần nhất
-    Advisor->>LLM: Prompt với lịch sử được chọn
-    LLM-->>Advisor: Phản hồi
-    Advisor->>Memory: Cập nhật message theo chính sách
-    Memory->>Repo: Ghi dữ liệu hội thoại
-    Advisor-->>Client: Kết quả
-    Client-->>API: Nội dung trả lời
-    API-->>User: Phản hồi
+    Memory->>Repo: Read messages for memoryKey
+    Repo-->>Memory: Stored history
+    Memory-->>Advisor: Recent messages
+    Advisor->>LLM: Prompt with selected history
+    LLM-->>Advisor: Response
+    Advisor->>Memory: Update messages per policy
+    Memory->>Repo: Persist conversation data
+    Advisor-->>Client: Result
+    Client-->>API: Reply content
+    API-->>User: Response
 ~~~
 
-Trong sơ đồ, bước **kiểm tra quyền xảy ra trước khi Advisor được phép lấy lịch sử**. Đặt quyền kiểm tra sau khi mô hình đã gọi là quá muộn.
+In the diagram, the **permission check happens before the Advisor is allowed to fetch history**. Placing the permission check after the model has already been called is too late.
 
-## 4. Một người dùng có nhiều hội thoại: mô hình dữ liệu
+## 4. One User with Multiple Conversations: Data Model
 
-Nên có **bảng metadata hội thoại** tách khỏi bảng lưu message của Spring AI. Bảng metadata phục vụ danh sách, tiêu đề, trạng thái, quyền và lựa chọn hội thoại. Repository của Spring AI phục vụ phần bộ nhớ đưa vào prompt.
+There should be a **conversation metadata table** separate from Spring AI's message storage table. The metadata table serves listing, titles, status, permissions, and conversation selection. Spring AI's repository serves the memory portion injected into the prompt.
 
-Ví dụ với PostgreSQL, schema nghiệp vụ tối giản:
+As a PostgreSQL example, a minimal business schema:
 
 ~~~sql
 CREATE TABLE app_conversation (
@@ -168,18 +168,18 @@ CREATE INDEX idx_conversation_owner
     ON app_conversation (tenant_id, owner_user_id, updated_at DESC);
 ~~~
 
-Đây là **bảng do ứng dụng tự tạo**, không phải schema mặc định của `JdbcChatMemoryRepository`. Hệ thống thực tế cần migration, index và transaction phù hợp. Có thể bổ sung `deleted_at`, `last_message_at`, quyền nhóm và phiên bản để hỗ trợ các yêu cầu phức tạp.
+This is an **application-defined table**, not the default schema of `JdbcChatMemoryRepository`. Real systems require appropriate migrations, indexes, and transactions. You can add `deleted_at`, `last_message_at`, group permissions, and versioning to support more complex requirements.
 
-Ví dụ dữ liệu:
+Example data:
 
-| id (rút gọn) | tenant_id | owner_user_id | title | memory_key |
+| id (abbreviated) | tenant_id | owner_user_id | title | memory_key |
 | --- | --- | --- | --- | --- |
-| C1 | T1 | U1 | Học ChatMemory | `t:T1:c:C1` |
-| C2 | T1 | U1 | Luyện Spring Security | `t:T1:c:C2` |
+| C1 | T1 | U1 | Learning ChatMemory | `t:T1:c:C1` |
+| C2 | T1 | U1 | Practicing Spring Security | `t:T1:c:C2` |
 | C3 | T1 | U2 | Vector Store | `t:T1:c:C3` |
 | C4 | T2 | U1 | Java Streams | `t:T2:c:C4` |
 
-Để liệt kê lịch sử của U1 trong T1, truy vấn:
+To list U1's conversations in T1, query:
 
 ~~~sql
 SELECT id, title, status, updated_at
@@ -190,61 +190,61 @@ WHERE tenant_id = :tenant_id
 ORDER BY updated_at DESC;
 ~~~
 
-**Không liệt kê cuộc hội thoại bằng `ChatMemoryRepository.findConversationIds()` rồi trả thẳng tất cả ID cho frontend.** API repository thường không mang đủ thông tin về quyền sở hữu; danh sách hội thoại phải được lọc từ nguồn metadata đã xác thực hoặc một lớp truy vấn có phân quyền tương đương.
+**Do not list conversations by calling `ChatMemoryRepository.findConversationIds()` and returning all IDs directly to the frontend.** The repository API typically lacks sufficient ownership metadata; conversation lists must be filtered from an authenticated metadata source or an equivalent authorized query layer.
 
-### 4.1. Vì sao không gộp toàn bộ message vào bảng metadata?
+### 4.1. Why Not Merge All Messages Into the Metadata Table?
 
-Danh sách hội thoại có thể chỉ cần tiêu đề, thời gian cập nhật và trạng thái. Bộ nhớ LLM cần message với vai trò và nội dung. Hai nhóm dữ liệu có mục đích, khối lượng và chính sách retention khác nhau:
+The conversation list may only need titles, update timestamps, and status. LLM memory needs messages with roles and content. These two data groups have different purposes, volumes, and retention policies:
 
-- **Metadata hội thoại** thường phải tồn tại để người dùng tìm, mở và quản lý cuộc trò chuyện.
-- **ChatMemory** có thể chỉ giữ cửa sổ gần nhất, không nhất thiết là toàn bộ lịch sử.
-- **Lịch sử hiển thị trên UI** nếu cần đầy đủ qua nhiều năm nên có kho lưu dài hạn độc lập hoặc cơ chế session/event log phù hợp.
+- **Conversation metadata** typically must persist so users can find, open, and manage conversations.
+- **ChatMemory** may retain only the most recent window, not necessarily the entire history.
+- **UI display history**, if needed in full across years, should have an independent long-term store or an appropriate session/event log mechanism.
 
-Tránh dùng `ChatMemoryRepository` làm kho quyền truy cập của hệ thống.
+Avoid using `ChatMemoryRepository` as the system's authorization store.
 
-## 5. Thiết kế ID: tính duy nhất, ổn định và khó đoán
+## 5. Designing IDs: Uniqueness, Stability, and Unguessability
 
-Một conversation ID tốt nên:
+A good conversation ID should be:
 
-1. **Duy nhất** trong phạm vi mà hệ thống sử dụng, với ràng buộc dữ liệu và xử lý va chạm.
-2. **Ổn định** qua các lượt của cùng cuộc hội thoại và các lần mở từ thiết bị khác.
-3. **Khó đoán**, để giảm khả năng dò tìm; tuy nhiên không xem nó là mật khẩu.
-4. **Không chứa thông tin nhạy cảm**, chẳng hạn email, số điện thoại, tên đầy đủ hoặc nội dung người dùng hỏi.
-5. **Dễ xác thực định dạng** và chuẩn hóa, để tránh cùng một ID có nhiều dạng chuỗi.
-6. **Tách khỏi thứ tự/độ dài lịch sử**, vì số message của hội thoại thay đổi liên tục.
+1. **Unique** within the scope used by the system, backed by data constraints and collision handling.
+2. **Stable** across turns of the same conversation and when opened from different devices.
+3. **Hard to guess**, to reduce enumeration risk; however, do not treat it as a password.
+4. **Free of sensitive information**, such as email addresses, phone numbers, full names, or user query text.
+5. **Easy to validate and normalize** in format, to avoid the same ID having multiple string representations.
+6. **Decoupled from history order or length**, because a conversation's message count changes continuously.
 
-Một lựa chọn đơn giản với Java:
+A simple option in Java:
 
 ~~~java
 import java.util.UUID;
 
-UUID publicId = UUID.randomUUID();  // UUID phiên bản 4
+UUID publicId = UUID.randomUUID();  // UUID version 4
 String conversationId = publicId.toString();
 ~~~
 
-`UUID.randomUUID()` tạo ID ngẫu nhiên phù hợp cho minh họa và nhiều ứng dụng thực tế. Đặt `PRIMARY KEY`/ràng buộc duy nhất ở database để bảo vệ tính toàn vẹn; nếu hiếm khi trùng ID, tạo lại trong giới hạn hợp lý. Không thiết kế ID bằng phép tăng số trực tiếp rồi tin rằng người dùng không thể đoán hội thoại của nhau.
+`UUID.randomUUID()` generates random IDs suitable for examples and many production applications. Place a `PRIMARY KEY`/unique constraint in the database to protect integrity; in the rare event of a collision, regenerate within reasonable retry limits. Do not design IDs using sequential auto-incrementing integers and assume users cannot guess each other's conversations.
 
-### 5.1. Không dùng userId làm khóa hội thoại
+### 5.1. Do Not Use `userId` as the Conversation Key
 
-Sai:
+Wrong:
 
 ~~~java
 String conversationId = authenticatedUserId.toString();
 ~~~
 
-Nếu người dùng có ba cuộc hội thoại, chúng sẽ cùng một khóa; ngữ cảnh bị trộn.
+If a user has three conversations, they share the same key; contexts get mixed.
 
-Đúng về nguyên tắc:
+Correct in principle:
 
 ~~~java
 UUID newConversationId = UUID.randomUUID();
-// Lưu owner/tenant + id vào catalog.
-// Mỗi hội thoại có một UUID riêng, độc lập với userId.
+// Store owner/tenant + id in the catalog.
+// Each conversation has its own UUID, independent of userId.
 ~~~
 
-### 5.2. Không tạo ID mới ở mỗi tin nhắn
+### 5.2. Do Not Generate a New ID on Every Message
 
-Sai:
+Wrong:
 
 ~~~java
 public String ask(String question) {
@@ -258,62 +258,62 @@ public String ask(String question) {
 }
 ~~~
 
-Mỗi lần hỏi đều nhận một ID mới, nên Memory Advisor không tìm lại được lịch sử của lần trước.
+Each question receives a new ID, so Memory Advisor cannot retrieve the history from the previous turn.
 
-Đúng: **tạo ID khi tạo hội thoại**, lưu ID trong catalog, sau đó truyền **cùng ID đã xác thực** ở tất cả lượt thuộc hội thoại ấy.
+Correct: **generate the ID when creating the conversation**, save it in the catalog, and pass **the same verified ID** on all turns belonging to that conversation.
 
-### 5.3. Có nên đưa tenantId vào conversationId?
+### 5.3. Should `tenantId` Be Embedded in `conversationId`?
 
-Có hai mô hình phổ biến:
+There are two common patterns:
 
-| Mô hình | Ví dụ | Cần chú ý |
+| Pattern | Example | Considerations |
 | --- | --- | --- |
-| UUID toàn cục làm cả public ID và memory key | `6eb...-` | Phân quyền vẫn phải được kiểm tra; database lưu owner/tenant riêng. |
-| UUID công khai và memory key nội bộ có namespace | Public: C42; nội bộ: `t:T1:c:C42` | Tránh va chạm giữa tenant, nhưng không thay thế phân quyền. |
+| Global UUID as both public ID and memory key | `6eb...-` | Authorization must still be checked; the database stores owner/tenant separately. |
+| Public UUID and namespaced internal memory key | Public: C42; internal: `t:T1:c:C42` | Prevents cross-tenant collisions, but does not replace authorization. |
 
-Trong bài thực hành, ta chọn **public ID là UUID** và **memoryKey do backend sinh từ tenantId đã xác thực + public ID**. Người dùng chỉ cần biết public ID. Metadata và memoryKey nội bộ không phải dữ liệu để client tự sửa.
+In our practice implementation, we choose **a UUID as the public ID** and **a `memoryKey` generated by the backend from the verified `tenantId` + public ID**. The user only needs to know the public ID. Internal metadata and `memoryKey` are not data for the client to modify.
 
-Nếu tenant ID cũng có thể thay đổi (chuyển hội thoại sang tổ chức khác), cần định nghĩa quy trình di chuyển dữ liệu hoặc giữ key bất biến. Không cập nhật prefix tùy ý rồi làm mất liên hệ với message cũ.
+If the tenant ID can also change (transferring a conversation to another organization), define a data migration process or keep the key immutable. Do not arbitrarily update the prefix and break the link to old messages.
 
-## 6. Vòng đời một conversationId
+## 6. Lifecycle of a `conversationId`
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> Created: Người dùng tạo hội thoại mới
-    Created --> Active: Lưu metadata và cấp ID
-    Active --> Active: Gửi nhiều lượt với cùng ID
-    Active --> Archived: Người dùng lưu trữ
-    Archived --> Active: Mở lại nếu chính sách cho phép
-    Active --> Deleted: Yêu cầu xóa
-    Archived --> Deleted: Yêu cầu xóa
+    [*] --> Created: User creates new conversation
+    Created --> Active: Persist metadata and assign ID
+    Active --> Active: Send multiple turns with the same ID
+    Active --> Archived: User archives conversation
+    Archived --> Active: Reopen if policy permits
+    Active --> Deleted: Delete requested
+    Archived --> Deleted: Delete requested
     Deleted --> [*]
 ~~~
 
-Chi tiết từng trạng thái:
+Details for each state:
 
-| Sự kiện | Nên làm gì với ID? | Điều cần lưu ý |
+| Event | What to Do With the ID? | Key Considerations |
 | --- | --- | --- |
-| **Tạo hội thoại** | Cấp ID mới, lưu metadata và owner/tenant. | Không cần có message đầu tiên mới tạo ID. |
-| **Gửi tin nhắn** | Dùng lại ID của đúng hội thoại. | Xác thực quyền ghi trước khi gọi Advisor. |
-| **Mở từ tab/thiết bị khác** | Dùng lại ID sau khi xác thực tài khoản. | Tránh sinh ID mới chỉ vì đổi thiết bị. |
-| **Đổi tiêu đề** | Giữ nguyên ID. | Metadata có thể thay đổi, memoryKey không nhất thiết đổi. |
-| **Lưu trữ (archive)** | Giữ ID, thay trạng thái hiển thị/quyền ghi theo chính sách. | Archive không tự đồng nghĩa với xóa memory. |
-| **Xóa** | Chặn mọi truy cập ID và xử lý xóa dữ liệu liên quan. | Tính đến database, backup, Vector Store, event log và cache. |
-| **Tạo hội thoại mới sau khi xóa** | Cấp ID hoàn toàn mới. | Không tái sử dụng khóa cũ. |
+| **Create conversation** | Issue a new ID, store metadata and owner/tenant. | No need to wait for the first message to create the ID. |
+| **Send message** | Reuse the ID of that exact conversation. | Verify write permission before calling the Advisor. |
+| **Open from another tab/device** | Reuse the ID after authenticating the account. | Avoid generating a new ID just because the device changed. |
+| **Rename title** | Keep the same ID. | Metadata can change; `memoryKey` does not necessarily change. |
+| **Archive** | Keep the ID; change visibility or write permissions per policy. | Archiving does not automatically mean deleting memory. |
+| **Delete** | Block all access to the ID and handle deletion of related data. | Account for database, backups, Vector Store, event logs, and cache. |
+| **Create a new conversation after deletion** | Issue a completely new ID. | Never reuse an old key. |
 
-**Không coi việc đóng tab hoặc logout là sự kiện phải xóa hội thoại.** Một ứng dụng chat có thể duy trì hội thoại bền vững và hiển thị lại trong danh sách. Cách giữ hay xóa do chính sách sản phẩm và quyền riêng tư quyết định.
+**Do not treat closing a tab or logging out as an event that must delete the conversation.** A chat application can persist conversations and show them again in the list. Retention or deletion is governed by product and privacy policies.
 
-## 7. Ví dụ kiến trúc Java: tạo ID và dùng lại đúng hội thoại
+## 7. Java Architecture Example: Creating IDs and Reusing the Right Conversation
 
-Dưới đây là một thiết kế Spring Boot tách rõ:
+Below is a Spring Boot design that clearly separates:
 
-- **Catalog nghiệp vụ:** biết ID nào thuộc user/tenant nào.
-- **ChatClient:** hỏi mô hình và sử dụng Memory Advisor.
-- **ConversationService:** cấp ID một lần và kiểm tra quyền trước mỗi lượt.
+- **Business catalog:** knows which ID belongs to which user/tenant.
+- **ChatClient:** queries the model and uses Memory Advisor.
+- **ConversationService:** issues an ID once and verifies permissions before each turn.
 
-Các interface `ConversationCatalog`, record `AuthenticatedActor` và `ConversationRecord` là **mã nghiệp vụ minh họa**, không phải lớp có sẵn của Spring AI.
+The `ConversationCatalog` interface and the `AuthenticatedActor` and `ConversationRecord` records are **illustrative business code**, not built-in Spring AI classes.
 
-### 7.1. Kiểu dữ liệu nghiệp vụ
+### 7.1. Domain Data Types
 
 ~~~java
 import java.util.Optional;
@@ -335,15 +335,15 @@ public interface ConversationCatalog {
 
     void insert(ConversationRecord conversation);
 
-    // Triển khai bằng query có điều kiện tenant + owner + id.
+    // Implement with a query filtering by tenant + owner + id.
     Optional<ConversationRecord> findOwned(
             UUID tenantId, UUID userId, UUID conversationId);
 }
 ~~~
 
-Với nhóm/chia sẻ nhiều người, thay điều kiện `ownerUserId` duy nhất bằng kiểm tra membership/role. Một cuộc trò chuyện có thể có nhiều người được đọc nhưng chỉ một số người có quyền gửi message. **Không suy quyền từ việc người dùng biết ID.**
+For multi-user groups/sharing, replace the single `ownerUserId` check with membership/role verification. A conversation may allow multiple readers while only certain users have permission to send messages. **Never infer permission merely from the user knowing the ID.**
 
-### 7.2. Tạo khóa bộ nhớ nội bộ một cách nhất quán
+### 7.2. Consistently Generating Internal Memory Keys
 
 ~~~java
 import java.util.UUID;
@@ -362,11 +362,11 @@ public final class MemoryKeys {
 }
 ~~~
 
-Hàm nhận `trustedTenantId` từ thông tin xác thực phía server, không lấy tenant từ một query string tùy ý. `UUID` được chuẩn hóa thành chuỗi nhất quán. Trong ứng dụng thật, lưu `memoryKey` vào metadata để quan hệ với dữ liệu đã ghi không bị thay đổi nếu cấu trúc key được nâng cấp.
+This method accepts `trustedTenantId` from server-side authentication details, not from an arbitrary query string. `UUID` is normalized to a consistent string format. In a real application, store `memoryKey` in metadata so references to already-written data do not break if the key format is upgraded.
 
-### 7.3. Cấu hình ChatMemory và ChatClient
+### 7.3. Configuring ChatMemory and ChatClient
 
-Ví dụ dùng bộ nhớ RAM cho bài thực hành. Muốn sống qua restart, thay bằng repository JDBC/bền vững tương thích, tránh tự tạo bean RAM khi đã có starter tự cấu hình JDBC.
+This example uses in-memory storage for practice. To survive restarts, replace it with a compatible JDBC/persistent repository, and avoid manually creating an in-memory bean when an auto-configured JDBC starter is already present.
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -400,7 +400,7 @@ public class CourseChatConfig {
 
         return builder
                 .defaultSystem(
-                        "Bạn là gia sư Spring AI, trả lời bằng tiếng Việt.")
+                        "You are a Spring AI tutor; answer in English.")
                 .defaultAdvisors(
                         MessageChatMemoryAdvisor.builder(memory)
                                 .build())
@@ -409,9 +409,9 @@ public class CourseChatConfig {
 }
 ~~~
 
-Một bean `ChatClient` có thể phục vụ nhiều cuộc hội thoại. Trên mỗi request, **Memory Advisor được cung cấp memoryKey của cuộc hội thoại cụ thể**, vì vậy không cần tạo một bean ChatClient riêng cho mỗi ID.
+A single `ChatClient` bean can serve many conversations. On each request, **Memory Advisor is supplied with the `memoryKey` of that specific conversation**, so there is no need to create a separate `ChatClient` bean per ID.
 
-### 7.4. Service tạo và tiếp tục hội thoại
+### 7.4. Service for Creating and Continuing Conversations
 
 ~~~java
 import java.util.UUID;
@@ -445,7 +445,7 @@ public class ConversationService {
                 title,
                 false);
 
-        // Triển khai thực tế cần constraint UNIQUE và transaction.
+        // Real implementations need a UNIQUE constraint and a transaction.
         catalog.insert(record);
         return id;
     }
@@ -484,78 +484,78 @@ public class ConversationService {
 }
 ~~~
 
-**Những điểm quan trọng của service:**
+**Key points of the service:**
 
-1. `create(...)` chỉ cấp một ID cho **một** hội thoại, rồi lưu thông tin sở hữu vào catalog.
-2. `ask(...)` dùng ID đã có; nó không gọi `UUID.randomUUID()` cho mỗi tin nhắn.
-3. `findOwned(...)` kiểm tra **tenant, user và ID** trước khi truy cập Memory Advisor.
-4. `conversation.memoryKey()` là khóa nội bộ đã lưu, không phải chuỗi do frontend tự ghép.
-5. Cùng ChatClient xử lý C1, C2, C3 nhưng lịch sử được phân chia theo memoryKey.
-6. `title` và `archived` là metadata nghiệp vụ; chúng không tự xuất hiện trong prompt.
-7. Đoạn này tập trung vào luồng ID. Với ứng dụng production cần xử lý giới hạn đầu vào, authorization exception chuẩn, logging, transaction, timeout và concurrency.
+1. `create(...)` issues one ID for **one** conversation, then stores ownership information in the catalog.
+2. `ask(...)` reuses the existing ID; it does not call `UUID.randomUUID()` on each message.
+3. `findOwned(...)` checks **tenant, user, and ID** before accessing Memory Advisor.
+4. `conversation.memoryKey()` is the stored internal key, not a string assembled by the frontend.
+5. The same `ChatClient` handles C1, C2, and C3, while history is partitioned by `memoryKey`.
+6. `title` and `archived` are business metadata; they do not automatically appear in the prompt.
+7. This snippet focuses on the ID flow. Production applications need input limits, standard authorization exceptions, logging, transactions, timeouts, and concurrency handling.
 
-> **Lưu ý:** `AuthenticatedActor` phải được tạo từ security principal đã xác thực ở server; không cho client tự truyền một `userId` tùy ý vào service và coi đó là bằng chứng quyền truy cập.
+> **Note:** `AuthenticatedActor` must be constructed from the server-verified security principal; do not allow the client to pass an arbitrary `userId` into the service and treat it as proof of access.
 
-### 7.5. Từ HTTP API tới service
+### 7.5. From HTTP API to Service
 
-Một thiết kế endpoint phổ biến:
+A common endpoint design:
 
-| Endpoint | Mục đích | Quyền cần kiểm tra |
+| Endpoint | Purpose | Permission to Check |
 | --- | --- | --- |
-| `POST /api/conversations` | Tạo hội thoại, trả ID mới. | Người dùng đăng nhập có quyền tạo hội thoại trong tenant. |
-| `GET /api/conversations` | Liệt kê hội thoại của người dùng. | Chỉ trả các hội thoại được phép đọc. |
-| `GET /api/conversations/{id}` | Lấy metadata của một hội thoại. | Quyền đọc đối với ID. |
-| `POST /api/conversations/{id}/messages` | Gửi câu hỏi, tiếp tục hội thoại. | Quyền ghi đối với ID trước khi gọi ChatClient. |
-| `GET /api/conversations/{id}/messages` | Xem lịch sử được phép hiển thị. | Quyền đọc; lọc nội dung/role phù hợp. |
-| `PATCH /api/conversations/{id}` | Đổi tên hoặc archive. | Quyền sửa metadata. |
-| `DELETE /api/conversations/{id}` | Xóa hội thoại. | Quyền xóa; phối hợp xóa các kho liên quan. |
+| `POST /api/conversations` | Create a conversation, return a new ID. | Authenticated user has permission to create a conversation in the tenant. |
+| `GET /api/conversations` | List the user's conversations. | Return only conversations authorized for reading. |
+| `GET /api/conversations/{id}` | Fetch metadata for one conversation. | Read permission for the ID. |
+| `POST /api/conversations/{id}/messages` | Send a question, continue the conversation. | Write permission for the ID before calling `ChatClient`. |
+| `GET /api/conversations/{id}/messages` | View displayable history. | Read permission; filter content/roles appropriately. |
+| `PATCH /api/conversations/{id}` | Rename or archive. | Metadata modification permission. |
+| `DELETE /api/conversations/{id}` | Delete the conversation. | Delete permission; coordinate deletion across related stores. |
 
-Ví dụ một vòng làm việc:
+Example workflow:
 
 ~~~http
 POST /api/conversations
 Content-Type: application/json
 
-{"title":"Tìm hiểu ChatMemory"}
+{"title":"Learning ChatMemory"}
 ~~~
 
-Phản hồi ứng dụng:
+Application response:
 
 ~~~json
 {
   "id": "9eaa7b88-cd7d-4c5b-ae99-b7f586cd393d",
-  "title": "Tìm hiểu ChatMemory"
+  "title": "Learning ChatMemory"
 }
 ~~~
 
-Sau đó gửi tin nhắn bằng **chính ID vừa nhận**:
+Then send a message using **the exact ID just received**:
 
 ~~~http
 POST /api/conversations/9eaa7b88-cd7d-4c5b-ae99-b7f586cd393d/messages
 Content-Type: application/json
 
-{"text":"Hãy giải thích ChatMemory.get"}
+{"text":"Please explain ChatMemory.get"}
 ~~~
 
-Để tạo một hội thoại khác, gọi lại `POST /api/conversations` và nhận một ID khác. Khi người dùng quay về trang hội thoại cũ, giao diện sử dụng ID đã lưu trong catalog; không tự tạo ID mới chỉ vì component UI được mount lại.
+To start another conversation, call `POST /api/conversations` again and receive a different ID. When the user returns to an existing conversation page, the UI uses the ID stored in the catalog; it must not generate a new ID simply because a UI component remounted.
 
-Các ví dụ HTTP chỉ minh họa contract, không phải endpoint Spring AI có sẵn. Controller, xác thực, mapping lỗi và DTO do ứng dụng xây dựng.
+These HTTP examples illustrate the contract, not built-in Spring AI endpoints. Controllers, authentication, error mapping, and DTOs are implemented by the application.
 
-## 8. Ba cấp kiểm tra quyền truy cập
+## 8. Three Levels of Access Control
 
-Có ID khó đoán giúp giảm việc thử đoán ID, nhưng **UUID không phải authorization token**. Một ID có thể lộ qua URL, browser history, log, ảnh chụp màn hình hoặc liên kết chia sẻ.
+Having an unguessable ID reduces brute-force guessing, but **a UUID is not an authorization token**. An ID can leak through URLs, browser history, logs, screenshots, or shared links.
 
-Cần xác thực ở ít nhất các lớp sau:
+Verification is required at least at the following layers:
 
-### 8.1. Xác thực danh tính
+### 8.1. Identity Authentication
 
-Backend nhận user/tenant từ cơ chế đăng nhập đáng tin cậy, ví dụ security principal. **Không lấy owner từ JSON request do client tự điền** để quyết định quyền.
+The backend obtains the user/tenant from a trusted login mechanism, such as the security principal. **Do not take the owner from a client-populated JSON request** to make authorization decisions.
 
-### 8.2. Kiểm tra quyền trên bản ghi hội thoại
+### 8.2. Permission Check on the Conversation Record
 
-Phải xác minh hội thoại thuộc tenant và người dùng, hoặc user có membership/role được cấp.
+Verify that the conversation belongs to the tenant and user, or that the user holds a granted membership/role.
 
-Ví dụ query có điều kiện:
+Example conditional query:
 
 ~~~sql
 SELECT id, memory_key, status
@@ -565,86 +565,86 @@ WHERE id = :requested_id
   AND owner_user_id = :authenticated_user_id;
 ~~~
 
-Nếu không tìm thấy, API từ chối **trước khi** gọi `ChatMemory.get`, `clear` hoặc ChatClient có Memory Advisor. Có thể dùng `404` thay cho `403` theo chính sách nhằm giảm khả năng xác nhận ID của người khác có tồn tại, nhưng cần áp dụng nhất quán.
+If no row is found, the API denies the request **before** calling `ChatMemory.get`, `clear`, or `ChatClient` with Memory Advisor. You may return `404` instead of `403` by policy to avoid confirming whether another user's ID exists, provided it is applied consistently.
 
-### 8.3. Cách ly ở tầng lưu trữ/truy xuất
+### 8.3. Isolation at the Storage/Retrieval Layer
 
-Dù dùng `memoryKey` có namespace, vẫn cần quản lý quyền trên kho lưu trữ, đặc biệt khi service có thể gọi repository trực tiếp. Nếu ứng dụng dùng row-level security, role DB và các ràng buộc lưu trữ khác, chúng là lớp bảo vệ bổ sung, không thay logic kiểm tra quyền trước khi đọc.
+Even with a namespaced `memoryKey`, access control over the storage layer is still needed, especially when services can invoke the repository directly. If the application uses row-level security, DB roles, and other storage constraints, they act as defense-in-depth and do not replace authorization checks prior to reading.
 
-### 8.4. Không để Advisor đọc trước khi được phép
+### 8.4. Do Not Let the Advisor Read Before Authorization
 
-Một lỗi nguy hiểm:
-
-~~~text
-Nhận conversationId từ người dùng
-    -> gọi Memory Advisor để lấy lịch sử
-    -> rồi mới kiểm tra ai sở hữu hội thoại
-~~~
-
-Đúng:
+A dangerous bug:
 
 ~~~text
-Xác thực user/tenant
-    -> tra catalog và kiểm tra quyền trên conversationId
-    -> lấy memoryKey đã xác thực
-    -> gọi ChatClient + Memory Advisor
+Receive conversationId from user
+    -> call Memory Advisor to fetch history
+    -> only then check who owns the conversation
 ~~~
 
-Nếu có Advisor truy xuất Vector Store, phải áp dụng bộ lọc quyền tương đương cho tài liệu ngữ nghĩa. Việc tìm thấy một vector có độ tương đồng cao không cho phép lộ nội dung của người dùng khác.
+Correct:
 
-## 9. Nhiều tab, nhiều thiết bị và đa phiên đăng nhập
+~~~text
+Authenticate user/tenant
+    -> look up catalog and verify permission on conversationId
+    -> obtain verified memoryKey
+    -> call ChatClient + Memory Advisor
+~~~
 
-### 9.1. Hai tab mở hai hội thoại khác nhau
+If an Advisor retrieves from a Vector Store, equivalent permission filters must be applied to semantic documents. Finding a high-similarity vector must never expose another user's content.
+
+## 9. Multiple Tabs, Multiple Devices, and Multi-Session Logins
+
+### 9.1. Two Tabs Open Different Conversations
 
 ~~~text
 Tab A: /conversations/C1 --> memoryKey C1
 Tab B: /conversations/C2 --> memoryKey C2
 ~~~
 
-Cả hai có thể dùng cùng tài khoản và cùng ChatClient bean, nhưng request phải mang đúng ID tương ứng của tab. **Không lưu một biến toàn cục `currentConversationId` trong bean singleton** để quyết định tất cả request, vì tab A/B hoặc người dùng khác có thể ghi đè lẫn nhau.
+Both can use the same account and the same `ChatClient` bean, provided each request carries its respective tab's ID. **Do not store a global `currentConversationId` variable in a singleton bean** to drive all requests, because Tab A/B or different users will overwrite each other.
 
-Cũng cần tránh lưu một conversation ID “mặc định” cho toàn bộ trình duyệt nếu giao diện cho phép mở nhiều thread; định tuyến theo ID thuộc route hoặc state rõ ràng của từng tab.
+Also avoid storing a single "default" conversation ID for the entire browser if the UI allows multiple open threads; route by the ID in the route or explicit per-tab state.
 
-### 9.2. Hai tab mở cùng một hội thoại
+### 9.2. Two Tabs Open the Same Conversation
 
 ~~~text
 Tab A: /conversations/C1
 Tab B: /conversations/C1
 ~~~
 
-Đây là **cùng hội thoại**, vì thế hai tab có thể thấy chung lịch sử sau khi đồng bộ. Tuy nhiên, nếu cả hai gửi yêu cầu đồng thời, bài toán không còn chỉ là định danh. Nó trở thành bài toán **thứ tự cập nhật** và **tính nhất quán**.
+This is **the same conversation**, so both tabs can see the shared history once synchronized. However, if both send concurrent requests, the problem is no longer just identity. It becomes a problem of **update ordering** and **consistency**.
 
-### 9.3. Đổi thiết bị hoặc đăng nhập lại
+### 9.3. Switching Devices or Logging In Again
 
-Hội thoại gắn với tài khoản/tenant và được ghi trong database có thể được liệt kê lại sau khi người dùng đăng nhập trên thiết bị khác. Khả năng này không dựa vào biến JavaScript trong trình duyệt cũ.
+Conversations tied to an account/tenant and stored in a database can be listed again when the user logs in on another device. This capability does not rely on JavaScript variables in the old browser.
 
-Cần kết hợp:
+You need to combine:
 
-- Catalog hội thoại được lưu bền vững.
-- Kho message cũng được lưu bền vững nếu cần khôi phục nội dung.
-- Cùng một mapping từ public ID sang memoryKey ở mọi instance.
-- Chính sách truy cập nhất quán và đồng bộ trạng thái nếu nhiều thiết bị cùng thao tác.
+- A persistently stored conversation catalog.
+- A persistently stored message store if content restoration is required.
+- The same mapping from public ID to `memoryKey` across all instances.
+- Consistent access policies and state synchronization when multiple devices operate concurrently.
 
-**InMemoryChatMemoryRepository** chỉ giữ dữ liệu trong tiến trình. Nó vẫn có thể cho cảm giác nhớ lịch sử khi ứng dụng đang chạy, nhưng không bảo đảm khi restart hoặc khi request chuyển sang một instance khác.
+**`InMemoryChatMemoryRepository`** retains data only within the process. It may appear to remember history while the application is running, but provides no guarantees across restarts or when requests hit a different instance.
 
-## 10. Khóa hội thoại trong kiến trúc nhiều ChatClient
+## 10. Conversation Keys in Multi-ChatClient Architectures
 
-Một người dùng có thể sử dụng hai trợ lý: **QUICK** trả lời nhanh và **DEEP** phân tích kỹ. Có hai chính sách:
+A user might interact with two assistants: **QUICK** for fast answers and **DEEP** for thorough analysis. There are two policies:
 
-| Chính sách | Conversation ID | Bộ nhớ | Hành vi |
+| Policy | Conversation ID | Memory | Behavior |
 | --- | --- | --- | --- |
-| **Chia sẻ hội thoại** | Cùng public ID / cùng memoryKey | Cùng ChatMemory và cửa sổ nhất quán | Đổi trợ lý vẫn thấy phần lịch sử được giữ. |
-| **Tách theo vai trò** | Có thể cùng public ID, nhưng scoped memoryKey riêng | Repository hoặc namespace riêng | QUICK không mặc nhiên đọc lịch sử DEEP và ngược lại. |
+| **Shared conversation** | Same public ID / same `memoryKey` | Same `ChatMemory` and consistent window | Switching assistants still sees the retained history. |
+| **Role-separated** | May share public ID, but separate scoped `memoryKey` | Separate repository or namespace | QUICK does not implicitly read DEEP's history and vice versa. |
 
-Nếu chia sẻ cùng repository và cùng key nhưng hai `MessageWindowChatMemory` dùng `maxMessages` khác nhau, client có cửa sổ nhỏ có thể ghi đè snapshot đã rút gọn, làm client kia mất phần lịch sử mong muốn.
+If two `MessageWindowChatMemory` instances share the same repository and key but use different `maxMessages` values, the client with the smaller window may overwrite the truncated snapshot, causing the other client to lose desired history.
 
-**Cách thiết kế an toàn hơn:**
+**Safer designs:**
 
-- Muốn tiếp tục cùng hội thoại: thống nhất một bộ nhớ, một chính sách cửa sổ, cùng memoryKey.
-- Muốn dữ liệu tách biệt: dùng repository riêng hoặc key có namespace theo chức năng, và xác định rõ hành vi chuyển ngữ cảnh khi user đổi trợ lý.
-- Muốn nhiều cửa sổ khác nhau trên cùng một lịch sử đầy đủ: giữ kho sự kiện/lịch sử không bị cắt, xây view ở tầng prompt hoặc xem xét Session Memory thay vì để hai chính sách eviction ghi đè lẫn nhau.
+- To continue the same conversation: standardize on one memory instance, one window policy, and the same `memoryKey`.
+- To isolate data: use separate repositories or feature-namespaced keys, and explicitly define context-handoff behavior when the user switches assistants.
+- To support different window sizes over the same full history: keep an untruncated event/history store and build views at the prompt layer, or consider Session Memory rather than letting two eviction policies overwrite each other.
 
-### 10.1. Đặt tên khóa theo chức năng khi cần cách ly
+### 10.1. Feature-Namespaced Keys When Isolation Is Needed
 
 ~~~java
 String quickKey =
@@ -654,72 +654,72 @@ String deepKey =
         "deep:" + trustedTenantId + ":" + conversationId;
 ~~~
 
-Đó là **hai không gian bộ nhớ khác nhau**. Việc dùng cùng public ID ở UI có thể giúp tổ chức hai chế độ, nhưng ứng dụng phải mô tả rõ với người dùng khả năng ghi nhớ qua các chế độ.
+These are **two separate memory spaces**. Reusing the same public ID in the UI can organize both modes, but the application must clearly communicate to the user how memory behaves across modes.
 
-## 11. Khôi phục sau restart: ID ổn định vẫn chưa đủ
+## 11. Restoring After Restart: A Stable ID Alone Is Not Enough
 
-Để cuộc hội thoại được nhớ sau khi ứng dụng khởi động lại cần đủ hai vế:
+For a conversation to be remembered after an application restart, both sides are required:
 
-1. **Nhớ ID:** catalog và quyền sở hữu hội thoại vẫn tồn tại.
-2. **Nhớ message:** ChatMemoryRepository hoặc kho lịch sử vẫn giữ những message cần thiết.
+1. **Remembering the ID:** the conversation catalog and ownership records still exist.
+2. **Remembering the messages:** `ChatMemoryRepository` or the history store still holds the necessary messages.
 
 ~~~mermaid
 flowchart LR
-    U["User đăng nhập lại"] --> C["Catalog tìm các conversationId"]
-    C --> V["Xác minh quyền và memoryKey"]
-    V --> R[("JDBC / repository bền vững")]
-    R --> H["Lịch sử còn được lưu"]
-    H --> A["Memory Advisor bổ sung prompt"]
+    U["User logs back in"] --> C["Catalog looks up conversationIds"]
+    C --> V["Verify permissions and memoryKey"]
+    V --> R[("JDBC / persistent repository")]
+    R --> H["Remaining stored history"]
+    H --> A["Memory Advisor enriches prompt"]
     A --> L["ChatModel"]
 ~~~
 
-**Một số trường hợp gây hiểu lầm:**
+**Misleading scenarios:**
 
-- Catalog còn C1, nhưng repository dùng RAM nên `get(C1)` rỗng sau restart.
-- Repository JDBC còn message, nhưng frontend tạo C2 thay vì dùng lại C1; ứng dụng mở hội thoại mới.
-- Cùng C1 nhưng backend kết nối sang database/schema khác.
-- `MessageWindowChatMemory` đã loại bỏ phần lịch sử cũ trước khi restart.
-- User đã bị thu hồi quyền với C1 nên phải bị từ chối truy xuất, dù dữ liệu vẫn tồn tại.
+- The catalog still has C1, but the repository is in-memory so `get(C1)` is empty after restart.
+- The JDBC repository still has messages, but the frontend creates C2 instead of reusing C1; the app opens a fresh conversation.
+- Same C1, but the backend connects to a different database/schema.
+- `MessageWindowChatMemory` already evicted older history before the restart.
+- The user's permission to C1 was revoked, so retrieval must be denied even though the data still exists.
 
-Với ứng dụng cần lịch sử đầy đủ để xem lại toàn bộ tin nhắn, hãy lưu thêm kho lịch sử nghiệp vụ hoặc session/event log thay vì coi cửa sổ ChatMemory là bản ghi vĩnh viễn.
+For applications requiring complete history to review all past messages, persist an additional business history store or session/event log rather than treating the `ChatMemory` window as a permanent record.
 
-## 12. Tính nhất quán khi nhiều request dùng cùng ID
+## 12. Consistency When Multiple Requests Use the Same ID
 
-Giả sử hai tab cùng gửi tin nhắn tới C1. Nếu ChatMemory dùng mô hình đọc → nối message → `saveAll` danh sách mới, có thể xảy ra **lost update**.
+Suppose two tabs simultaneously send messages to C1. If `ChatMemory` follows a read → append message → `saveAll` pattern for the new list, a **lost update** can occur.
 
 ~~~mermaid
 sequenceDiagram
     participant A as Tab A / Request A
     participant R as ChatMemoryRepository
     participant B as Tab B / Request B
-    A->>R: Đọc lịch sử [U1, A1]
+    A->>R: Read history [U1, A1]
     R-->>A: [U1, A1]
-    B->>R: Đọc lịch sử [U1, A1]
+    B->>R: Read history [U1, A1]
     R-->>B: [U1, A1]
-    Note over A: Tạo [U1, A1, U2, A2]
-    Note over B: Tạo [U1, A1, U3, A3]
+    Note over A: Builds [U1, A1, U2, A2]
+    Note over B: Builds [U1, A1, U3, A3]
     A->>R: saveAll([U1, A1, U2, A2])
     B->>R: saveAll([U1, A1, U3, A3])
-    Note over R: Snapshot cuối có thể mất U2/A2
+    Note over R: Final snapshot may lose U2/A2
 ~~~
 
-Việc dùng **cùng conversationId là đúng về định danh**, nhưng vẫn cần quy tắc xử lý đồng thời nếu sản phẩm yêu cầu thứ tự hội thoại không bị mất.
+Using **the same `conversationId` is right for identity**, yet you still need concurrency rules if the product requires conversation turns not to be lost.
 
-Các giải pháp tùy nhu cầu:
+Solutions depending on requirements:
 
-1. **Tuần tự hóa lượt ghi theo memoryKey** ở backend. Trong hệ nhiều instance, cần hàng đợi hoặc lock phối hợp toàn hệ thống.
-2. **Optimistic locking/version** ở kho lưu trữ; yêu cầu mới chỉ được ghi nếu snapshot gốc chưa đổi.
-3. **Event log append-only** làm nguồn chuẩn; prompt được dựng từ view của log.
-4. **Idempotency key** cho mỗi lượt gửi, để retry không tạo bản ghi trùng hoặc thực thi lại tool action ngoài ý muốn.
-5. Định nghĩa chính sách khi hai tab nhắn đồng thời: xếp hàng, từ chối xung đột hoặc phân nhánh hội thoại theo chủ đích.
+1. **Serialize writes per `memoryKey`** on the backend. In multi-instance systems, use a queue or cluster-wide distributed lock.
+2. **Optimistic locking/versioning** in the storage layer; a new request only commits if the original snapshot has not changed.
+3. **Append-only event log** as the source of truth; prompts are constructed from a view of the log.
+4. **Idempotency key** per submission, so retries do not create duplicate entries or re-execute tool actions unintentionally.
+5. Define a policy when two tabs send messages concurrently: queue them, reject conflicts, or intentionally branch the conversation.
 
-Không giải quyết việc ghi đồng thời bằng cách **tạo conversationId mới cho mỗi request**, vì như vậy sẽ mất mạch hội thoại. Đây là vấn đề về transaction/order, không phải cấp phát ID.
+Do not work around concurrent writes by **generating a new `conversationId` for every request**, as that breaks conversational continuity. This is a transaction/ordering problem, not an ID allocation problem.
 
-## 13. Vector Store: định danh, tìm kiếm ngữ nghĩa và bộ lọc quyền
+## 13. Vector Store: Identity, Semantic Search, and Permission Filters
 
-Khi kết hợp bộ nhớ ngữ nghĩa, ứng dụng có thể muốn tìm các chi tiết liên quan từ những lượt trò chuyện cũ, vượt ngoài cửa sổ `MessageWindowChatMemory`.
+When combining semantic memory, an application may want to retrieve relevant details from older turns beyond the `MessageWindowChatMemory` window.
 
-Một document lưu trong Vector Store có thể mang metadata:
+A document stored in a Vector Store might carry metadata:
 
 ~~~json
 {
@@ -731,53 +731,53 @@ Một document lưu trong Vector Store có thể mang metadata:
 }
 ~~~
 
-Các giá trị trên chỉ minh họa; hệ thống thực tế nên dùng ID chuẩn hóa và chính sách metadata tương ứng với Vector Store/provider.
+These values are illustrative; production systems should use normalized IDs and metadata policies matching the Vector Store/provider.
 
-**Ba phạm vi truy xuất khác nhau:**
+**Three distinct retrieval scopes:**
 
-| Nhu cầu | Bộ lọc hợp lý |
+| Requirement | Appropriate Filter |
 | --- | --- |
-| Chỉ nhớ nội dung trong C1 | Tenant + quyền user + conversation C1. |
-| Nhớ sở thích chung của người dùng qua các hội thoại | Tenant + user + loại ghi nhớ được cho phép dùng liên hội thoại. |
-| Tìm tài liệu kiến thức của cả tổ chức | Tenant + ACL của tài liệu; không tự coi mọi tài liệu là riêng của user. |
+| Remember content only within C1 | Tenant + user permission + conversation C1. |
+| Remember general user preferences across conversations | Tenant + user + memory types permitted for cross-conversation use. |
+| Search organization-wide knowledge documents | Tenant + document ACL; never assume every document is user-private. |
 
-Không phải mọi ứng dụng đều cần chia sẻ bộ nhớ ngữ nghĩa qua nhiều cuộc trò chuyện. Nếu cho phép nhớ xuyên hội thoại, **phải có chính sách sản phẩm và quyền riêng tư rõ ràng**. Việc C1 và C2 có cùng userId không tự quyết định dữ liệu cá nhân từ C1 được đưa vào prompt C2.
+Not every application needs to share semantic memory across conversations. If cross-conversation memory is enabled, **there must be clear product and privacy policies**. Having the same `userId` in C1 and C2 does not automatically justify injecting personal data from C1 into C2's prompt.
 
-**Quan trọng:** `VectorStoreChatMemoryAdvisor` hoặc retriever chỉ bổ sung ngữ cảnh nếu ứng dụng cấu hình chúng. Một `conversationId` nằm trong context không tự động lọc tài liệu vector theo quyền; Advisor/retriever phải áp dụng filter đúng nguồn tin cậy.
+**Important:** `VectorStoreChatMemoryAdvisor` or a retriever adds context only if configured to do so by the application. Having a `conversationId` in the context does not automatically filter vector documents by permissions; the Advisor/retriever must apply filters derived from trusted sources.
 
-Vector Store tìm theo độ tương đồng, có thể bỏ sót kết quả, đưa thông tin cũ hoặc xung đột với trạng thái hiện hành. Không dùng truy xuất ngữ nghĩa làm nguồn chuẩn cho quyền sở hữu, trạng thái tài khoản hay dữ liệu cần cập nhật tuyệt đối chính xác.
+Vector Stores search by similarity and can miss results, return stale information, or conflict with current state. Do not use semantic retrieval as the source of truth for ownership, account state, or data requiring strict consistency.
 
-## 14. Xóa, lưu trữ và thời hạn giữ dữ liệu
+## 14. Deletion, Archival, and Data Retention
 
-Khi người dùng xóa C1, chỉ gọi `chatMemory.clear(memoryKey)` có thể chưa xóa tất cả dữ liệu liên quan.
+When a user deletes C1, calling only `chatMemory.clear(memoryKey)` may not delete all related data.
 
-Cần xem xét:
+Consider:
 
-- **Catalog:** ẩn hoặc xóa bản ghi C1 theo chính sách.
-- **ChatMemoryRepository:** xóa phần lịch sử được lưu cho memoryKey.
-- **Kho lịch sử hiển thị:** xóa các bản ghi tin nhắn dài hạn nếu có.
-- **Vector Store:** xóa các vector/embedding phát sinh từ hội thoại khi cần.
-- **Cache, file, log và backup:** áp dụng chính sách retention/xóa theo khả năng kỹ thuật và quy định.
-- **Các phiên đang xử lý:** không cho request cũ ghi lại message sau khi C1 bị xóa; cần đồng bộ trạng thái hoặc kiểm tra phiên bản trước khi commit.
+- **Catalog:** hide or delete the C1 record according to policy.
+- **ChatMemoryRepository:** delete the stored history for `memoryKey`.
+- **Display history store:** delete long-term message records if present.
+- **Vector Store:** delete vectors/embeddings generated from the conversation when required.
+- **Caches, files, logs, and backups:** apply retention/deletion policies per technical capabilities and regulations.
+- **In-flight sessions:** prevent stale requests from writing messages back after C1 is deleted; synchronize state or verify versions before committing.
 
-### 14.1. Thứ tự thao tác và lỗi giữa chừng
+### 14.1. Operation Ordering and Partial Failures
 
-Xóa catalog và xóa repository có thể thuộc hai hệ lưu trữ khác nhau. Nếu một bước thất bại, cần cơ chế retry, outbox hoặc workflow đảm bảo eventual consistency theo chính sách, đặc biệt khi có Vector Store.
+Deleting from the catalog and deleting from the repository may span two different storage systems. If one step fails, use retries, an outbox pattern, or a workflow ensuring eventual consistency per policy, especially when a Vector Store is involved.
 
-Một chiến lược là **đánh dấu hội thoại đang xóa**, chặn mọi lượt mới, sau đó xóa dữ liệu ở các kho liên quan và ghi nhận kết quả. Khi hoàn tất, không tái sử dụng ID đã xóa cho một hội thoại khác.
+One strategy is to **mark the conversation as deleting**, block all new turns, then delete data across related stores and record completion. Once finished, never reuse the deleted ID for another conversation.
 
-### 14.2. Archive không đồng nghĩa delete
+### 14.2. Archiving Is Not Deleting
 
-Archive thường chỉ đổi trạng thái hiển thị hoặc quyền ghi. Nếu sản phẩm cho phép “khôi phục từ lưu trữ”, nên giữ ID và ánh xạ memoryKey. Nếu chính sách retention buộc xóa message sau một thời hạn, cần thông báo rõ việc khôi phục lại hội thoại có thể không còn đủ ngữ cảnh.
+Archiving typically changes only visibility or write permissions. If the product supports "unarchiving," retain the ID and `memoryKey` mapping. If retention policies purge messages after a period, clearly inform users that restoring an archived conversation may lack full context.
 
-## 15. Kiểm thử thiết kế conversationId
+## 15. Testing `conversationId` Design
 
-Có hai nhóm kiểm thử độc lập:
+There are two independent test groups:
 
-- **Kiểm thử định danh và phân quyền** ở catalog/service.
-- **Kiểm thử phân vùng dữ liệu** ở ChatMemory/Repository.
+- **Identity and authorization tests** in the catalog/service.
+- **Data partitioning tests** in `ChatMemory`/Repository.
 
-### 15.1. Kiểm thử memory isolation không cần LLM
+### 15.1. Testing Memory Isolation Without an LLM
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -808,22 +808,22 @@ class ConversationIdentityMemoryTest {
         memory.add(
                 conversationA,
                 List.of(new UserMessage(
-                        "Tôi đang học ChatMemory")));
+                        "I am learning ChatMemory")));
 
         memory.add(
                 conversationB,
                 List.of(new UserMessage(
-                        "Tôi đang học Spring Security")));
+                        "I am learning Spring Security")));
 
         assertEquals(1, memory.get(conversationA).size());
         assertEquals(1, memory.get(conversationB).size());
 
         assertEquals(
-                "Tôi đang học ChatMemory",
+                "I am learning ChatMemory",
                 memory.get(conversationA).get(0).getText());
 
         assertEquals(
-                "Tôi đang học Spring Security",
+                "I am learning Spring Security",
                 memory.get(conversationB).get(0).getText());
 
         assertTrue(
@@ -832,11 +832,11 @@ class ConversationIdentityMemoryTest {
 }
 ~~~
 
-Test này chứng minh **khóa khác nhau trả về lịch sử khác nhau** với một ChatMemory. Nó **không chứng minh quyền truy cập**, vì test gọi trực tiếp API bộ nhớ mà không qua catalog.
+This test proves that **different keys return different histories** within a `ChatMemory`. It **does not prove access control**, because the test calls the memory API directly without going through the catalog.
 
-### 15.2. Kiểm thử phân quyền ở service
+### 15.2. Testing Service-Layer Authorization
 
-Dùng một catalog giả hoặc repository nghiệp vụ kiểm thử có các bản ghi:
+Use a mock catalog or test business repository containing records:
 
 ~~~text
 T1 / U1 / C1 -> memoryKey t:T1:c:C1
@@ -845,188 +845,188 @@ T1 / U2 / C3 -> memoryKey t:T1:c:C3
 T2 / U1 / C4 -> memoryKey t:T2:c:C4
 ~~~
 
-Kịch bản cần xác minh:
+Scenarios to verify:
 
-| Người gọi | ID yêu cầu | Kết quả mong đợi |
+| Caller | Requested ID | Expected Result |
 | --- | --- | --- |
-| T1/U1 | C1 | Được phép nếu trạng thái ACTIVE. |
-| T1/U1 | C2 | Được phép; độc lập với C1. |
-| T1/U1 | C3 | Bị từ chối trước khi gọi ChatClient. |
-| T1/U1 | C4 | Bị từ chối vì sai tenant. |
-| T2/U1 | C4 | Được phép theo quyền thuộc T2. |
-| T1/U1 | ID không tồn tại | Không tìm thấy, không tạo memory mới ngầm định. |
+| T1/U1 | C1 | Allowed if status is ACTIVE. |
+| T1/U1 | C2 | Allowed; independent of C1. |
+| T1/U1 | C3 | Denied before calling `ChatClient`. |
+| T1/U1 | C4 | Denied due to wrong tenant. |
+| T2/U1 | C4 | Allowed based on permissions in T2. |
+| T1/U1 | Non-existent ID | Not found; do not implicitly create new memory. |
 
-Trong kiểm thử service, có thể dùng **mock ChatClient hoặc một cổng gọi AI** và xác nhận khi truy cập không hợp lệ thì không xảy ra lời gọi mô hình hoặc Memory Advisor. Đây là kiểm thử khác với kiểm tra ChatMemory in-memory ở trên.
+In service tests, use a **mock `ChatClient` or an AI gateway interface** and assert that on unauthorized access, no model or Memory Advisor invocation occurs. This differs from the in-memory `ChatMemory` test above.
 
-### 15.3. Kiểm thử vòng đời
+### 15.3. Lifecycle Tests
 
-1. Tạo C1, ghi một lượt, mở lại C1 và kiểm tra tiếp nối đúng bộ nhớ.
-2. Tạo C2 cho cùng user, xác minh C2 không chứa C1.
-3. Khởi động lại ứng dụng với JDBC, lấy C1 từ catalog và đọc đúng lịch sử còn được lưu.
-4. Mở C1 ở hai tab, gửi đồng thời và xác minh chính sách tránh lost update.
-5. Archive C1, kiểm tra quyền đọc/ghi theo chính sách.
-6. Xóa C1, xác nhận không truy xuất lại được và không tái sử dụng ID.
-7. Kiểm tra tenant khác không thể đọc C1 dù biết ID.
-8. Nếu có Vector Store, kiểm tra ACL và dữ liệu cũ bị xử lý theo chính sách.
+1. Create C1, write one turn, reopen C1, and verify memory continuity.
+2. Create C2 for the same user; verify C2 does not contain C1's messages.
+3. Restart the application with JDBC, load C1 from the catalog, and read the preserved history.
+4. Open C1 in two tabs, send concurrent requests, and verify the policy preventing lost updates.
+5. Archive C1 and test read/write permissions per policy.
+6. Delete C1; confirm it cannot be retrieved again and the ID is never reused.
+7. Verify another tenant cannot read C1 even when knowing the ID.
+8. If using a Vector Store, verify ACLs and that stale data is handled according to policy.
 
-## 16. Những lỗi thường gặp
+## 16. Common Mistakes
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| Hai cuộc trò chuyện của một user bị trộn lịch sử | Lấy userId làm conversationId. | Mỗi cuộc trò chuyện một ID, ánh xạ owner riêng. |
-| Bot quên ngay câu trước | Tạo UUID mới cho mỗi tin nhắn hoặc mỗi request. | Tạo ID khi tạo hội thoại, dùng lại ở mọi lượt. |
-| Người dùng khác đọc được hội thoại | Đưa ID client gửi thẳng vào Memory Advisor mà không kiểm tra quyền. | Kiểm tra tenant/owner/membership trước khi truy xuất. |
-| Sau logout/login không tìm lại hội thoại | Chỉ lưu ID trong RAM/local state tạm, không có catalog bền vững. | Lưu metadata hội thoại theo tài khoản, xác thực lại khi mở. |
-| Mở đúng ID nhưng lịch sử rỗng sau restart | Repository chỉ lưu trong RAM hoặc DB/schema bị đổi. | Dùng repository bền vững, kiểm tra datasource và ID. |
-| Mở C1 nhưng thấy nội dung C2 | Frontend dùng một biến currentConversationId toàn cục khi có nhiều tab. | Định tuyến ID theo route/request cụ thể. |
-| `get(id)` vẫn rỗng dù ID đúng | Chưa gắn Memory Advisor, chưa ghi dữ liệu, đã clear hoặc cửa sổ cắt bớt. | Kiểm tra ChatMemory/Repository và trạng thái dữ liệu. |
-| Chuyển từ QUICK sang DEEP thì bot quên | Hai ChatClient dùng memoryKey/repository khác nhau. | Quyết định chính sách chia sẻ ngữ cảnh rồi định tuyến nhất quán. |
-| Hội thoại bị mất lượt khi hai tab nhắn đồng thời | Read–modify–saveAll gây lost update. | Tuần tự hóa theo ID, versioning hoặc append-only log. |
-| Dữ liệu của user khác xuất hiện trong RAG | Truy vấn Vector Store không lọc tenant/ACL. | Áp dụng filter từ nguồn quyền đã xác minh. |
-| Xóa C1 nhưng mô hình vẫn truy xuất chi tiết cũ | Vector Store hoặc kho lịch sử khác chưa xóa. | Đồng bộ chính sách xóa trên các kho. |
-| Memory Advisor báo thiếu ID | Không truyền `MemoryAdvisor.CONVERSATION_ID` trên từng request. | Luôn truyền khóa đã xác thực qua `.advisors(a -> a.param(...))`. |
+| Two conversations of one user have mixed history | Using `userId` as `conversationId`. | One ID per conversation, with a separate owner mapping. |
+| Bot immediately forgets the previous sentence | Generating a new UUID for every message or request. | Generate the ID on conversation creation and reuse it across all turns. |
+| Another user can read a conversation | Passing the client-supplied ID straight to Memory Advisor without permission checks. | Verify tenant/owner/membership before retrieval. |
+| Conversations disappear after logout/login | Storing IDs only in RAM/temporary local state without a persistent catalog. | Persist conversation metadata per account and re-verify on open. |
+| Correct ID opens, but history is empty after restart | Repository is in-memory only, or DB/schema changed. | Use a persistent repository; verify datasource and ID. |
+| Opening C1 shows C2's content | Frontend uses a global `currentConversationId` variable across tabs. | Route ID by specific tab route/request. |
+| `get(id)` is still empty despite the right ID | Memory Advisor not attached, nothing saved yet, cleared, or evicted by window. | Inspect `ChatMemory`/Repository and data state. |
+| Switching from QUICK to DEEP makes the bot forget | Two `ChatClient`s use different `memoryKey`s or repositories. | Decide the context-sharing policy and route consistently. |
+| Turns are lost when two tabs send simultaneously | Read–modify–`saveAll` causes a lost update. | Serialize by ID, use versioning, or use an append-only log. |
+| Another user's data appears in RAG | Vector Store query lacks tenant/ACL filters. | Apply filters from verified permission sources. |
+| C1 deleted, yet the model still recalls old details | Vector Store or another history store was not cleaned up. | Synchronize deletion policies across all stores. |
+| Memory Advisor reports missing ID | `MemoryAdvisor.CONVERSATION_ID` not passed per request. | Always pass the verified key via `.advisors(a -> a.param(...))`. |
 
-### 16.1. Thứ tự chẩn đoán hợp lý
+### 16.1. Sensible Diagnostic Order
 
 ~~~text
-[1] User đã được xác thực chưa?
-[2] conversationId nào được gửi lên API?
-[3] Catalog có hội thoại đó, thuộc đúng tenant/user không?
-[4] memoryKey sau phân quyền là gì?
-[5] ChatClient/Memory Advisor có nhận memoryKey đó không?
-[6] ChatMemoryRepository có message theo key không?
-[7] Chính sách cửa sổ có giữ phần lịch sử cần dùng không?
-[8] Prompt thực tế có được bổ sung ngữ cảnh không?
-[9] Có xung đột đồng thời, retry hoặc dữ liệu từ Vector Store không?
+[1] Is the user authenticated?
+[2] Which conversationId was sent to the API?
+[3] Does the catalog contain that conversation under the right tenant/user?
+[4] What is the memoryKey after authorization?
+[5] Did ChatClient/Memory Advisor receive that memoryKey?
+[6] Does ChatMemoryRepository hold messages under that key?
+[7] Does the window policy retain the needed history?
+[8] Was the actual prompt enriched with context?
+[9] Are there concurrency conflicts, retries, or Vector Store data involved?
 ~~~
 
-Khi debug production, không log toàn bộ prompt và message. Chỉ ghi các số đo, loại lỗi và ID tương quan đã được làm mờ theo chính sách. Bản thân conversation ID không nên được xem là bí mật đủ để phân quyền.
+When debugging production, do not log full prompts and messages. Log only metrics, error types, and correlation IDs obfuscated per policy. The conversation ID itself should not be treated as a secret sufficient for authorization.
 
-## 17. Chi phí, hiệu năng và quyền riêng tư
+## 17. Cost, Performance, and Privacy
 
-### 17.1. Chi phí mô hình
+### 17.1. Model Costs
 
-Mỗi hội thoại có thể dài dần theo thời gian. `conversationId` giúp **chọn đúng lịch sử**, nhưng không quyết định số message hay token được gửi. `MessageWindowChatMemory.maxMessages(20)` giới hạn theo số message, không phải 20 token hay 20 lượt trao đổi.
+Each conversation can grow over time. `conversationId` **selects the right history**, but does not determine how many messages or tokens are sent. `MessageWindowChatMemory.maxMessages(20)` limits by message count, not 20 tokens or 20 chat exchanges.
 
-Để kiểm soát chi phí cần đo:
+To control costs, measure:
 
-| Thành phần | Chỉ số gợi ý |
+| Component | Suggested Metrics |
 | --- | --- |
-| Lịch sử ChatMemory | Số message và kích thước nội dung được chọn. |
-| ChatModel | Token đầu vào/đầu ra, độ trễ, tỷ lệ lỗi. |
-| ChatMemoryRepository | Số lần đọc/ghi, latency, kích thước dữ liệu lưu. |
-| Vector Store | Truy vấn embedding, topK, kết quả trùng/lỗi thời. |
-| Nhiều cuộc hội thoại | Số lượng thread/người dùng và retention. |
-| Đồng thời | Số xung đột/ghi lặp theo cùng conversation ID. |
+| ChatMemory history | Selected message count and payload size. |
+| ChatModel | Input/output tokens, latency, error rate. |
+| ChatMemoryRepository | Read/write counts, latency, stored data size. |
+| Vector Store | Embedding queries, topK, duplicate/stale results. |
+| Multiple conversations | Thread count per user and retention. |
+| Concurrency | Conflict/duplicate write counts for the same conversation ID. |
 
-Lưu nhiều hội thoại trong catalog không có nghĩa phải gửi tất cả hội thoại đó vào prompt mỗi lần. Thông thường chỉ lấy đúng **hội thoại hiện hành**, và chỉ mở rộng sang bộ nhớ ngữ nghĩa liên hội thoại khi có chính sách rõ ràng.
+Storing many conversations in the catalog does not mean sending all of them into every prompt. Normally fetch only **the active conversation**, and expand to cross-conversation semantic memory only under an explicit policy.
 
-### 17.2. Quyền riêng tư
+### 17.2. Privacy
 
-Cần tránh đưa email, số điện thoại hoặc dữ liệu bí mật vào ID vì ID thường xuất hiện trong route, log và telemetry. Metadata hội thoại, message, vector và backup cần có thời hạn giữ và chính sách xóa.
+Avoid embedding emails, phone numbers, or sensitive data into IDs because IDs frequently appear in routes, logs, and telemetry. Conversation metadata, messages, vectors, and backups require retention limits and deletion policies.
 
-Nếu ứng dụng có chức năng chia sẻ hội thoại, cần mô hình **phân quyền dựa trên membership/role**, ghi nhận ai có quyền và khi nào quyền được thu hồi. Không biến thao tác chia sẻ thành việc gửi một conversation ID qua URL rồi xem người có link luôn được phép truy cập, trừ khi đã thiết kế rõ cơ chế share token có scope và thời hạn độc lập.
+If the application supports sharing conversations, use a **membership/role-based authorization model**, tracking who has access and when access is revoked. Do not implement sharing simply by sending a conversation ID in a URL and granting access to anyone with the link, unless an explicit scoped, expiring share-token mechanism is designed.
 
-## 18. Lưu ý nâng cấp: Session Memory
+## 18. Upgrade Note: Session Memory
 
-Tài liệu Spring AI 2.1.0 đánh dấu `ChatMemory`, `ChatMemoryRepository` và `MessageChatMemoryAdvisor` **deprecated**, có lộ trình loại bỏ ở 3.0.0; hướng mới là **Session Memory**.
+Spring AI 2.1.0 documentation marks `ChatMemory`, `ChatMemoryRepository`, and `MessageChatMemoryAdvisor` as **deprecated**, scheduled for removal in 3.0.0; the new direction is **Session Memory**.
 
-Trong Session Memory, hội thoại được lưu theo log sự kiện và prompt được tạo từ view của log. Cách thiết kế **định danh ổn định** và **kiểm tra quyền sở hữu** vẫn còn nguyên giá trị:
+In Session Memory, conversations are persisted as an event log and prompts are built from views over that log. Designing **stable identities** and **ownership checks** remains equally valuable:
 
-| Thiết kế nghiệp vụ | Chat Memory | Session Memory |
+| Business Design | Chat Memory | Session Memory |
 | --- | --- | --- |
-| ID công khai của cuộc hội thoại | `conversationId` do ứng dụng quản lý | ID vẫn do ứng dụng quản lý. |
-| Khóa truyền cho Advisor | `MemoryAdvisor.CONVERSATION_ID` / `ChatMemory.CONVERSATION_ID` ở API tương ứng | `MemoryAdvisor.CONVERSATION_ID` hoặc helper session tương ứng. |
-| Dữ liệu lưu theo ID | `ChatMemoryRepository` | `SessionRepository`. |
-| Lấy ngữ cảnh hiện hành | `ChatMemory.get(id)` | `SessionService.getActiveMessages(id)` theo contract mới. |
-| Bảo vệ user/tenant | Logic catalog/authorization của ứng dụng | Vẫn bắt buộc. |
+| Public conversation ID | Application-managed `conversationId` | ID remains application-managed. |
+| Key passed to Advisor | `MemoryAdvisor.CONVERSATION_ID` / `ChatMemory.CONVERSATION_ID` in the respective API | `MemoryAdvisor.CONVERSATION_ID` or corresponding session helper. |
+| Data stored per ID | `ChatMemoryRepository` | `SessionRepository`. |
+| Retrieve current context | `ChatMemory.get(id)` | `SessionService.getActiveMessages(id)` per the new contract. |
+| Protect user/tenant | Application catalog/authorization logic | Still mandatory. |
 
-Vì repository/session mới có thể dùng schema và vòng đời lưu trữ khác, **đổi dependency không tự di chuyển dữ liệu hội thoại cũ**. Nếu cần giữ lịch sử, lập kế hoạch migration dữ liệu và ánh xạ ID được kiểm thử, không chỉ sửa tên key trong source code.
+Because the new repository/session model may use a different schema and storage lifecycle, **upgrading dependencies does not automatically migrate old conversation data**. If preserving history is required, plan tested data migrations and ID mappings rather than merely renaming keys in source code.
 
-Đối với module đang học, bạn cần hiểu hợp đồng `ChatMemory` cùng Memory Advisor hiện hữu; khi phát triển ứng dụng mới hãy đối chiếu hướng Session Memory và chính sách phiên bản mà dự án sử dụng.
+For the module you are studying, you need to understand the existing `ChatMemory` and Memory Advisor contract; when building new applications, check the Session Memory direction and the version policy used by your project.
 
-## 19. Bài tập thực hành tổng hợp
+## 19. Comprehensive Hands-On Exercise
 
-**Bối cảnh:** xây dựng chức năng “Lịch sử hội thoại” cho trợ lý học Spring AI với một tài khoản có thể tạo nhiều cuộc trò chuyện.
+**Scenario:** Build a "Conversation History" feature for a Spring AI learning assistant where one account can create multiple conversations.
 
-### Yêu cầu
+### Requirements
 
-1. Thiết kế bảng `app_conversation` gồm public ID, tenant ID, owner ID, memoryKey, title và status.
-2. Tạo `POST /api/conversations`; mỗi lần tạo trả UUID mới, nhưng cùng hội thoại luôn giữ nguyên ID qua các lượt.
-3. Tạo hai hội thoại A và B cho một người dùng. Ở A gửi “Tôi học ChatMemory”, ở B gửi “Tôi học JDBC”.
-4. Dùng `ChatMemory.get` hoặc kiểm tra repository để chứng minh lịch sử A/B không bị trộn.
-5. Xây `POST /api/conversations/{id}/messages` kiểm tra user/tenant trước khi chuyển memoryKey vào ChatClient.
-6. Tạo người dùng thứ hai, thử truy cập A bằng ID biết trước và chứng minh bị từ chối **trước** khi truy xuất memory.
-7. Mở cùng A ở hai tab; gửi hai request song song và trình bày hoặc triển khai giải pháp đảm bảo thứ tự ghi.
-8. Đổi từ in-memory sang JDBC có lưu trữ bền vững, restart và mở lại A bằng cùng ID để xác minh tiếp nối.
-9. Thử thay đổi `maxMessages`, xác định giới hạn cửa sổ không phải giới hạn token.
-10. Tùy chọn: thêm Vector Store, kiểm tra điều kiện lọc tenant/user/conversation và chính sách dùng bộ nhớ liên hội thoại.
-11. Thiết kế thao tác archive và delete; giải thích dữ liệu nào cần xóa ngoài ChatMemoryRepository.
+1. Design the `app_conversation` table including public ID, tenant ID, owner ID, `memoryKey`, title, and status.
+2. Create `POST /api/conversations`; each call returns a new UUID, while the same conversation always keeps the same ID across turns.
+3. Create two conversations A and B for one user. In A send "I am learning ChatMemory"; in B send "I am learning JDBC".
+4. Use `ChatMemory.get` or inspect the repository to prove A and B histories are not mixed.
+5. Build `POST /api/conversations/{id}/messages` verifying user/tenant before passing `memoryKey` to `ChatClient`.
+6. Create a second user, attempt to access A using its known ID, and prove it is rejected **before** accessing memory.
+7. Open the same A in two tabs; send two parallel requests and explain or implement a solution preserving write order.
+8. Switch from in-memory to persistent JDBC, restart, and reopen A with the same ID to verify continuity.
+9. Experiment with changing `maxMessages`, confirming the window limit is not a token limit.
+10. Optional: add a Vector Store, verify tenant/user/conversation filters and cross-conversation memory policies.
+11. Design archive and delete operations; explain what data must be removed beyond `ChatMemoryRepository`.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- Mỗi hội thoại có một **ID duy nhất và ổn định**; user có thể sở hữu nhiều ID.
-- User/tenant được xác minh **trước** khi Memory Advisor hoặc repository đọc lịch sử.
-- Một ChatClient có thể xử lý nhiều hội thoại nhờ tham số `CONVERSATION_ID` theo request.
-- Có thể mở lại đúng hội thoại từ thiết bị khác bằng metadata và repository bền vững.
-- Hiểu rõ các giới hạn về cửa sổ, chi phí token, lưu trữ dài hạn, truy xuất ngữ nghĩa và request đồng thời.
+- Each conversation has a **unique, stable ID**; a user can own multiple IDs.
+- User/tenant is verified **before** Memory Advisor or repository reads history.
+- One `ChatClient` can serve multiple conversations via the per-request `CONVERSATION_ID` parameter.
+- The exact conversation can be reopened from another device using persistent metadata and repository storage.
+- Clear understanding of limits regarding context windows, token costs, long-term storage, semantic retrieval, and concurrent requests.
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-Check Questions
 
-**1. Dùng userId làm conversationId có phù hợp khi một user có nhiều cuộc trò chuyện không?**
+**1. Is using `userId` as `conversationId` appropriate when a user has multiple conversations?**
 
-Không. Mọi thread của user sẽ dùng cùng khóa, gây trộn lịch sử. Mỗi cuộc trò chuyện cần ID riêng và được ánh xạ với userId trong catalog.
+No. Every thread of the user would share the same key, mixing histories. Each conversation needs its own ID mapped to `userId` in the catalog.
 
-**2. Vì sao UUID chưa đủ để bảo mật hội thoại?**
+**2. Why is a UUID alone insufficient to secure a conversation?**
 
-UUID chỉ là định danh khó đoán, có thể bị lộ. Backend vẫn phải kiểm tra người gọi có quyền đọc/ghi ID đó trong tenant hiện hành.
+A UUID is merely a hard-to-guess identifier and can leak. The backend must still verify that the caller has read/write permission for that ID within the current tenant.
 
-**3. Tại sao tạo UUID mới cho mỗi request khiến bot “quên” câu trước?**
+**3. Why does generating a new UUID per request make the bot "forget" the previous sentence?**
 
-Vì Memory Advisor lấy lịch sử theo khóa. ID mới dẫn tới một không gian bộ nhớ mới, khác với các lượt trước.
+Because Memory Advisor retrieves history by key. A new ID points to a brand-new memory space, separate from earlier turns.
 
-**4. Một user có C1 và C2, ChatClient có phải tạo hai bean riêng không?**
+**4. If a user has C1 and C2, must `ChatClient` have two separate beans?**
 
-Không. Một bean ChatClient có thể phục vụ nhiều cuộc hội thoại. Chọn hội thoại bằng tham số conversation ID được truyền theo từng lời gọi.
+No. One `ChatClient` bean can serve multiple conversations. Select the conversation via the conversation ID parameter passed per invocation.
 
-**5. Lưu conversationId trong database rồi thì đã bảo đảm khôi phục lịch sử sau restart chưa?**
+**5. Once `conversationId` is stored in the database, is history recovery after restart guaranteed?**
 
-Chưa. Kho message cũng phải được lưu bền vững và ứng dụng phải kết nối lại đúng repository/schema. Nếu in-memory repository mất dữ liệu thì catalog chỉ còn metadata.
+Not yet. The message store must also be persistent and the application must reconnect to the right repository/schema. If an in-memory repository loses data, the catalog holds only metadata.
 
-**6. `MemoryAdvisor.CONVERSATION_ID` có tự động giới hạn quyền đọc dữ liệu không?**
+**6. Does `MemoryAdvisor.CONVERSATION_ID` automatically restrict data read permissions?**
 
-Không. Nó chỉ là khóa định tuyến bộ nhớ. Phân quyền do backend và chính sách storage/retrieval đảm nhiệm.
+No. It is only a memory routing key. Authorization is handled by the backend and storage/retrieval policies.
 
-**7. Hai tab cùng dùng C1 có sai không?**
+**7. Is having two tabs use C1 at the same time wrong?**
 
-Không. Đó là cùng một cuộc hội thoại. Tuy nhiên, các lượt nhắn đồng thời cần chính sách thứ tự hoặc xử lý xung đột để tránh lost update.
+No. It is the same conversation. However, concurrent messages require an ordering or conflict-handling policy to prevent lost updates.
 
-**8. Vì sao maxMessages=20 không có nghĩa là 20 lượt chat hoặc 20 token?**
+**8. Why does `maxMessages=20` not mean 20 chat turns or 20 tokens?**
 
-Vì đơn vị của cửa sổ là **message**; một lượt có thể gồm nhiều message và một message có thể có nhiều token.
+Because the window unit is a **message**; one turn can comprise multiple messages, and one message can contain many tokens.
 
-**9. Khi cần nhớ chi tiết từ C1 trong C2, có nên truy vấn toàn bộ hội thoại của user không?**
+**9. When needing to remember details from C1 in C2, should you query all of the user's conversations?**
 
-Không mặc định. Cần chính sách rõ về bộ nhớ liên hội thoại, lọc quyền, giảm trùng và giới hạn ngữ cảnh. Vector Store hỗ trợ tìm theo nghĩa nhưng không đảm bảo luôn đúng và mới nhất.
+Not by default. You need a clear policy on cross-conversation memory, permission filtering, deduplication, and context limits. Vector Stores support semantic matching but do not guarantee accuracy or recency.
 
-**10. Xóa hội thoại có đồng nghĩa xóa tất cả dữ liệu liên quan không?**
+**10. Does deleting a conversation automatically mean deleting all related data?**
 
-Không nếu dữ liệu còn ở Vector Store, kho lịch sử đầy đủ, backup hay log. Cần kế hoạch xóa trên tất cả nguồn liên quan theo chính sách.
+Not if data remains in a Vector Store, full history store, backups, or logs. You need a deletion plan across all relevant sources per policy.
 
-**11. Định danh hội thoại thay đổi thế nào khi chuyển sang Session Memory?**
+**11. How does conversation identity change when migrating to Session Memory?**
 
-Khái niệm ID ổn định và quyền sở hữu không thay đổi. API Advisor/repository/session có thể đổi; cần kiểm tra migration và cách ánh xạ dữ liệu cũ.
+The concepts of stable IDs and ownership remain unchanged. Advisor/repository/session APIs may change; check migrations and how legacy data is mapped.
 
-## 21. Ghi nhớ cốt lõi
+## 21. Key Takeaways
 
-**`conversationId` định danh một cuộc hội thoại, không định danh người dùng.** Một người dùng có thể có nhiều ID; mọi lượt của cùng hội thoại phải dùng lại ID đó. Backend quản lý ánh xạ ID với owner/tenant, kiểm tra quyền trước khi đọc bộ nhớ, sau đó truyền memoryKey đã xác thực vào Memory Advisor của ChatClient.
+**`conversationId` identifies a conversation, not a user.** One user can have many IDs; every turn of the same conversation must reuse that ID. The backend manages the ID-to-owner/tenant mapping, verifies permissions before reading memory, and passes the verified `memoryKey` into `ChatClient`'s Memory Advisor.
 
-Khi thiết kế cho nhiều người dùng, nhiều tab hoặc nhiều ChatClient, hãy tách rõ **identity**, **authorization**, **storage** và **context selection**. Cùng một ID không bảo đảm dữ liệu bền vững, không tạo quyền truy cập, không ngăn ghi đồng thời, cũng không tự tìm lại thông tin đã bị loại khỏi cửa sổ. Những trách nhiệm đó thuộc về catalog, repository, chính sách bộ nhớ, hạ tầng và logic ứng dụng.
+When designing for multiple users, multiple tabs, or multiple `ChatClient`s, clearly separate **identity**, **authorization**, **storage**, and **context selection**. Having the same ID does not guarantee persistence, grant access permissions, prevent concurrent writes, or retrieve information evicted from the window. Those responsibilities belong to the catalog, repository, memory policy, infrastructure, and application logic.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
-- [Spring AI — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): `ChatMemory`, repository, cửa sổ message, Conversation ID và Memory Advisor.
-- [Spring AI — Advisors API](https://docs.spring.io/spring-ai/reference/api/advisors.html): cách truyền `MemoryAdvisor.CONVERSATION_ID` qua `ChatClient`.
-- [Spring AI — Chat Client API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): tham số Advisor theo yêu cầu, các cách cấu hình ChatClient.
-- [Spring AI — Upgrading to 2.1.0](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/upgrading/spring-ai-2-1.html): thay đổi API và lộ trình Session Memory.
-- [Spring AI — Migrating to Session Memory](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/upgrading/session-memory.html): cách chuyển memory API và giữ ngữ cảnh theo session.
+- [Spring AI — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): `ChatMemory`, repositories, message windows, Conversation ID, and Memory Advisor.
+- [Spring AI — Advisors API](https://docs.spring.io/spring-ai/reference/api/advisors.html): passing `MemoryAdvisor.CONVERSATION_ID` through `ChatClient`.
+- [Spring AI — Chat Client API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): per-request Advisor parameters and `ChatClient` configuration options.
+- [Spring AI — Upgrading to 2.1.0](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/upgrading/spring-ai-2-1.html): API changes and the Session Memory roadmap.
+- [Spring AI — Migrating to Session Memory](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/upgrading/session-memory.html): migrating memory APIs and preserving session-scoped context.

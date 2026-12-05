@@ -1,17 +1,17 @@
-# Checklist thiết kế link
+# Link Design Checklist
 
-Trong Spring HATEOAS, link là một phần của hợp đồng API. Nó cho client biết tài nguyên hiện tại liên quan tới tài nguyên nào, có thể tiếp tục điều hướng tới đâu và trong một số định dạng có thể thực hiện thao tác nào. Thiết kế link tốt giúp client khám phá API mà không phải tự ghép URI hoặc sao chép quy tắc định tuyến của server.
+In Spring HATEOAS, links are part of the API contract. They tell clients which resources the current resource relates to, where they can navigate next, and in some formats, which operations can be performed. Good link design helps clients discover the API without assembling URIs manually or duplicating server routing rules.
 
-Một response có nhiều link chưa chắc đã tốt. Link dư thừa làm representation nặng, relation khó hiểu và client phải lọc nhiều lựa chọn. Ngược lại, thiếu link quan trọng khiến client phải hard-code URI hoặc gọi endpoint theo phỏng đoán. Checklist trong bài này giúp đánh giá link theo workflow, semantics, trạng thái, bảo mật và khả năng tiến hóa của API.
+A response with many links is not necessarily better. Redundant links bloat the representation, obscure relations, and force clients to filter through many choices. Conversely, missing important links forces clients to hard-code URIs or call endpoints by guesswork. The checklist in this lesson helps evaluate links across workflow, semantics, state, security, and API evolvability.
 
-## Mô hình tư duy: link mô tả quan hệ
+## Mental Model: Links Describe Relationships
 
-Một link có hai thành phần cốt lõi:
+A link has two core parts:
 
-- `href`: URI hoặc URI template của đích.
-- `rel`: link relation mô tả quan hệ giữa representation hiện tại và đích.
+- `href`: the target URI or URI template.
+- `rel`: the link relation describing the relationship between the current representation and the target.
 
-Ví dụ một đơn hàng có thể liên kết tới chính nó, khách hàng và thao tác hủy:
+For example, an order can link to itself, its customer, and the cancellation operation:
 
 ```json
 {
@@ -31,40 +31,40 @@ Ví dụ một đơn hàng có thể liên kết tới chính nó, khách hàng 
 }
 ```
 
-`self` nhận diện resource hiện tại; `customer` biểu diễn quan hệ tới khách hàng; `cancel` chỉ ra capability mà server đang công bố. Client hiểu ý nghĩa của relation rồi theo `href` được cung cấp. Client không cần biết server đặt controller ở package nào hoặc URI được tạo từ quy tắc đặt tên nào.
+`self` identifies the current resource; `customer` represents the relationship to the customer; `cancel` indicates a capability the server is advertising. The client understands the relation's meaning and follows the provided `href`. The client does not need to know which package the server puts its controllers in or which naming convention produced the URI.
 
-Các tên ngắn `customer` và `cancel` trong JSON trên là cách viết minh họa dễ đọc. Khi dùng custom relation trong HAL, hãy công bố URI relation đầy đủ hoặc khai báo CURIE mapping để tên rút gọn có thể được mở rộng theo contract.
+The short names `customer` and `cancel` in the JSON above are illustrative shorthand for readability. When using custom relations in HAL, publish full URI relations or declare a CURIE mapping so short names can be expanded according to the contract.
 
-Trong Spring HATEOAS, `Link` biểu diễn liên kết và `RepresentationModel` giữ tập link. `EntityModel`, `CollectionModel` và `PagedModel` cung cấp các dạng representation phổ biến. Khi serialize theo HAL, link được đưa vào `_links`; khi dùng HAL-FORMS, affordance có thể được biểu diễn thành `_templates`.
+In Spring HATEOAS, `Link` represents a link and `RepresentationModel` holds the link collection. `EntityModel`, `CollectionModel`, and `PagedModel` provide common representation shapes. When serialized as HAL, links go into `_links`; when using HAL-FORMS, affordances can be represented as `_templates`.
 
-## Checklist 1: xác định nhu cầu điều hướng trước khi tạo link
+## Checklist 1: Identify Navigation Needs Before Creating Links
 
-Trước khi viết `linkTo(...)`, hãy xác định client cần giải quyết workflow nào. Một link nên giúp client thực hiện ít nhất một trong các việc sau:
+Before writing `linkTo(...)`, identify which workflow the client needs to complete. A link should help the client do at least one of the following:
 
-- Nhận diện hoặc quay lại resource hiện tại.
-- Điều hướng tới một resource liên quan có vòng đời hoặc ngữ nghĩa độc lập.
-- Đi tới collection, trang kế tiếp, trang trước hoặc kết quả tìm kiếm.
-- Thực hiện một capability hợp lệ trong trạng thái hiện tại.
-- Khám phá một form hoặc input cần thiết để thực hiện capability.
-- Mở tài liệu trợ giúp hoặc profile giải thích contract.
+- Identify or return to the current resource.
+- Navigate to a related resource with an independent lifecycle or semantics.
+- Go to a collection, next page, previous page, or search results.
+- Execute a capability valid in the current state.
+- Discover a form or input required to execute a capability.
+- Open help documentation or a profile explaining the contract.
 
-Không tạo link chỉ vì controller có method tương ứng. Cũng không tạo một URI riêng cho từng field đơn giản như `status`, `createdAt` hoặc `total` nếu chúng chỉ là dữ liệu của resource hiện tại.
+Do not create links just because a controller has a matching method. Also do not create a separate URI for simple fields such as `status`, `createdAt`, or `total` if they are merely data properties of the current resource.
 
-| Câu hỏi khi thiết kế | Dấu hiệu thiết kế tốt |
+| Design question | Sign of good design |
 |---|---|
-| Client có cần tải đích riêng không? | Link tới resource có ý nghĩa và quyền truy cập riêng |
-| Client có cần dữ liệu ngay trong response không? | Embed phần nhỏ, thường xuyên dùng; link phần tải riêng |
-| Đây là quan hệ hay hành động? | Relation mô tả đúng ngữ nghĩa; action có affordance nếu cần input/method |
-| Link có cần xuất hiện trên mọi resource không? | Chỉ xuất hiện ở representation có liên quan |
-| Client có thể theo link mà không biết cấu trúc URI không? | `href` do server tạo và client không tự ghép lại |
+| Does the client need to fetch the target separately? | Link to resources with independent meaning and access rules |
+| Does the client need the data immediately in the response? | Embed small, frequently used parts; link separately fetched parts |
+| Is this a relationship or an action? | Relation describes accurate semantics; actions have affordances if input/method is needed |
+| Should the link appear on every resource? | Only appear on relevant representations |
+| Can the client follow the link without knowing the URI structure? | `href` is generated by the server and the client does not reconstruct it |
 
-## Checklist 2: chọn relation rõ ràng và ổn định
+## Checklist 2: Choose Clear and Stable Relations
 
-Relation là phần ngữ nghĩa của hợp đồng. Một relation nên diễn tả mối quan hệ, không nên phản chiếu tên method Java, tên controller, tên bảng database hoặc tên route nội bộ.
+Relations are the semantic part of the contract. A relation should express a relationship, not mirror Java method names, controller names, database table names, or internal route names.
 
-### Ưu tiên relation chuẩn khi đúng semantics
+### Prefer standard relations when semantics match
 
-Spring HATEOAS có `IanaLinkRelations` cho các relation phổ biến. Ví dụ:
+Spring HATEOAS provides `IanaLinkRelations` for common relations. Example:
 
 ```java
 import org.springframework.hateoas.IanaLinkRelations;
@@ -81,11 +81,11 @@ Link next = Link.of(
 );
 ```
 
-Dùng relation chuẩn như `self`, `next`, `prev`, `first`, `last`, `collection`, `item`, `search` hoặc `help` khi ngữ nghĩa của link thực sự tương ứng. Không chọn relation chỉ vì tên nghe gần giống.
+Use standard relations such as `self`, `next`, `prev`, `first`, `last`, `collection`, `item`, `search`, or `help` when the link semantics genuinely match. Do not pick a relation just because its name sounds close.
 
-### Định nghĩa custom relation khi domain cần ngữ nghĩa riêng
+### Define custom relations when the domain requires specific semantics
 
-Nếu không có relation chuẩn phù hợp, dùng URI relation do API sở hữu và tài liệu hóa:
+If no standard relation fits, use an API-owned URI relation and document it:
 
 ```java
 import org.springframework.hateoas.Link;
@@ -97,11 +97,11 @@ Link cancel = Link.of(
 );
 ```
 
-URI relation định danh ngữ nghĩa `cancel-order`. URI này nên ổn định qua các lần refactor route hoặc đổi tên method. Tài liệu tại URI có thể mô tả khi nào relation xuất hiện, client dùng nó ra sao và request cần dữ liệu gì.
+The URI relation identifies the `cancel-order` semantics. This URI should remain stable across route refactors or method renames. Documentation at the URI can describe when the relation appears, how clients use it, and what data the request requires.
 
-### Tránh relation alias
+### Avoid relation aliases
 
-Không tạo nhiều relation đồng nghĩa cùng trỏ tới một URI:
+Do not create multiple synonymous relations pointing to the same URI:
 
 ```json
 {
@@ -113,20 +113,20 @@ Không tạo nhiều relation đồng nghĩa cùng trỏ tới một URI:
 }
 ```
 
-Client sẽ không biết relation nào là contract chính. Mỗi alias còn trở thành cam kết tương thích cần duy trì. Chọn một relation có semantics rõ ràng; nếu cần tên ngắn cho custom relation, có thể dùng CURIE và công bố mapping.
+Clients will not know which relation is the primary contract. Each alias also becomes a compatibility commitment to maintain. Pick one relation with clear semantics; if you need a short name for a custom relation, use a CURIE and publish the mapping.
 
-### Checklist relation
+### Relation checklist
 
-- [ ] Relation diễn tả ý nghĩa, không phải tên implementation.
-- [ ] Đã kiểm tra relation chuẩn trước khi tạo custom relation.
-- [ ] Custom relation có URI ổn định và được tài liệu hóa.
-- [ ] Không có alias trùng nghĩa chỉ để hỗ trợ nhiều cách đặt tên.
-- [ ] Relation chỉ được tái sử dụng khi semantics thực sự giống nhau.
-- [ ] Client có thể bỏ qua relation chưa biết mà không làm hỏng workflow chung.
+- [ ] Relation expresses meaning, not implementation names.
+- [ ] Checked standard relations before creating a custom relation.
+- [ ] Custom relation has a stable URI and is documented.
+- [ ] No duplicate aliases just to support multiple naming styles.
+- [ ] Relation is reused only when semantics are truly identical.
+- [ ] Clients can ignore unknown relations without breaking the overall workflow.
 
-## Checklist 3: tạo href từ mapping, không tự ghép URI
+## Checklist 3: Build Hrefs from Mappings, Never Concatenate URIs Manually
 
-Hard-code URI trong assembler dễ tạo lỗi khi đổi context path, API prefix, controller mapping hoặc triển khai sau reverse proxy. Với Spring MVC, dùng `WebMvcLinkBuilder` để tạo link theo mapping controller:
+Hard-coding URIs in assemblers easily introduces bugs when changing context paths, API prefixes, controller mappings, or deploying behind a reverse proxy. With Spring MVC, use `WebMvcLinkBuilder` to build links from controller mappings:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -136,36 +136,36 @@ Link self = linkTo(methodOn(OrderController.class).one(order.id()))
         .withSelfRel();
 ```
 
-`methodOn(...)` tạo proxy invocation để Spring HATEOAS đọc mapping method; method controller không được thực thi để lấy dữ liệu. `linkTo(...)` dùng mapping đã khai báo để tạo URI.
+`methodOn(...)` creates a proxy invocation so Spring HATEOAS can inspect the method mapping; the controller method is not executed to fetch data. `linkTo(...)` uses the declared mapping to build the URI.
 
-Với WebFlux, dùng link builder tương ứng của Spring HATEOAS WebFlux. Tránh trộn builder MVC vào ứng dụng reactive.
+With WebFlux, use the corresponding Spring HATEOAS WebFlux link builder. Avoid mixing MVC builders into reactive applications.
 
-### Kiểm tra host và reverse proxy
+### Check hosts and reverse proxies
 
-Trong môi trường production, ứng dụng có thể chạy sau ingress, load balancer hoặc reverse proxy. Link tuyệt đối cần phản ánh public scheme, host, port và context path mà client truy cập. Chỉ tin forwarded headers từ proxy được kiểm soát; không để client tùy ý giả mạo host public bằng header không được xác thực.
+In production, the application may run behind an ingress, load balancer, or reverse proxy. Absolute links must reflect the public scheme, host, port, and context path accessed by clients. Only trust forwarded headers from controlled proxies; do not let clients spoof the public host via unverified headers.
 
-Checklist href:
+Href checklist:
 
-- [ ] Link được tạo từ controller mapping hoặc URI builder phù hợp.
-- [ ] Không nối chuỗi URI bằng ID hoặc query string thủ công nếu có thể dùng builder.
-- [ ] Không để lộ hostname nội bộ, port container hoặc context path không công khai.
-- [ ] Reverse proxy/forwarded header được cấu hình theo trust boundary.
-- [ ] Path variable và query parameter được encode đúng.
-- [ ] Link không chứa token, password hoặc dữ liệu nhạy cảm trong query string.
-- [ ] `self` trỏ tới representation/resource hiện tại theo contract.
+- [ ] Links are built from controller mappings or an appropriate URI builder.
+- [ ] No manual URI string concatenation with IDs or query strings when a builder can be used.
+- [ ] Does not expose internal hostnames, container ports, or non-public context paths.
+- [ ] Reverse proxy / forwarded headers are configured according to trust boundaries.
+- [ ] Path variables and query parameters are properly encoded.
+- [ ] Links do not contain tokens, passwords, or sensitive data in query strings.
+- [ ] `self` points to the current representation/resource according to the contract.
 
-## Checklist 4: đặt link ở đúng cấp representation
+## Checklist 4: Place Links at the Right Representation Level
 
-Link có thể thuộc về resource đơn, item trong collection hoặc collection tổng thể. Đặt link đúng cấp giúp tránh lặp dữ liệu và giúp client hiểu phạm vi quan hệ.
+Links can belong to a single resource, an item inside a collection, or the overall collection. Placing links at the right level avoids data duplication and helps clients understand relationship scope.
 
-| Cấp | Link thường phù hợp | Ví dụ |
+| Level | Typically appropriate links | Examples |
 |---|---|---|
-| Resource đơn | `self`, resource liên quan, capability của resource | `customer`, `invoice`, `cancel` |
+| Single resource | `self`, related resources, resource capabilities | `customer`, `invoice`, `cancel` |
 | Collection | `self`, `search`, `first`, `prev`, `next`, `last` | `/orders?page=1` |
-| Item trong collection | `self`, quan hệ hoặc capability riêng của item | `self`, `approve` |
-| API root | Entry point tới collection và nhóm tài nguyên | `orders`, `customers`, `profile` |
+| Item in collection | `self`, item-specific relationships or capabilities | `self`, `approve` |
+| API root | Entry points to collections and resource groups | `orders`, `customers`, `profile` |
 
-Ví dụ `CollectionModel` có link ở cấp collection:
+Example `CollectionModel` with collection-level links:
 
 ```java
 import org.springframework.hateoas.CollectionModel;
@@ -179,48 +179,48 @@ CollectionModel<EntityModel<OrderRepresentation>> collection =
                         .withRel("search"));
 ```
 
-Đoạn code minh họa; `all()` và `search(...)` là mapping của controller trong ứng dụng. Không lặp link `search` hoặc link collection trên mọi item nếu item không cần quan hệ đó.
+Illustrative snippet; `all()` and `search(...)` are controller mappings in the application. Do not repeat `search` or collection links on every item if items do not need that relationship.
 
-### Link phân trang
+### Pagination links
 
-Với collection phân trang, link cần phản ánh trang có thể điều hướng:
+For paginated collections, links should reflect navigable pages:
 
-- `first`: trang đầu.
-- `prev`: trang trước nếu tồn tại.
-- `self`: trang hiện tại.
-- `next`: trang sau nếu tồn tại.
-- `last`: trang cuối nếu biết được.
+- `first`: first page.
+- `prev`: previous page if it exists.
+- `self`: current page.
+- `next`: next page if it exists.
+- `last`: last page if known.
 
-Khi tạo link trang mới, phải giữ các filter, sort và tham số truy vấn có ảnh hưởng tới kết quả. Ví dụ client đang lọc `status=OPEN` và `sort=createdAt,desc`, link `next` cần duy trì các điều kiện đó. Không tạo `prev` ở trang đầu hoặc `next` ở trang cuối.
+When creating new page links, preserve filters, sorting, and query parameters that affect results. For example, if the client is filtering `status=OPEN` and `sort=createdAt,desc`, the `next` link must retain those conditions. Do not generate `prev` on the first page or `next` on the last page.
 
-### Nhiều link cùng relation
+### Multiple links with the same relation
 
-Một relation có thể có nhiều đích cùng ngữ nghĩa, ví dụ một giỏ hàng chứa nhiều link `item`. HAL có thể serialize nhiều link cùng relation thành array. Client cần xử lý cả trường hợp relation có một link dạng object và nhiều link dạng array; không mặc định mỗi relation luôn có đúng một đích.
+A single relation can have multiple targets with the same semantics, such as a shopping cart containing multiple `item` links. HAL can serialize multiple links for the same relation as an array. Clients must handle both a single link object and an array of links for a relation; do not assume every relation always has exactly one target.
 
-Checklist cấp representation:
+Representation level checklist:
 
-- [ ] Link collection/search/pagination nằm ở collection level khi phù hợp.
-- [ ] Mỗi item có link riêng cần thiết cho workflow của item.
-- [ ] Không lặp link dùng chung trên mọi item nếu không tăng khả năng điều hướng.
-- [ ] Link phân trang giữ filter và sort.
-- [ ] Không tạo link tới trang không tồn tại.
-- [ ] Client có thể xử lý relation chứa một hoặc nhiều link.
+- [ ] Collection/search/pagination links live at the collection level when appropriate.
+- [ ] Each item has the specific links needed for that item's workflow.
+- [ ] Shared links are not repeated on every item if they do not improve navigation.
+- [ ] Pagination links preserve filters and sorting.
+- [ ] No links generated to non-existent pages.
+- [ ] Clients can handle a relation containing one or multiple links.
 
-## Checklist 5: chỉ công bố capability hợp lệ theo trạng thái
+## Checklist 5: Advertise Only State-Valid Capabilities
 
-Action link nên phản ánh thao tác có thể thực hiện trong trạng thái hiện tại. Ví dụ:
+Action links should reflect operations valid in the current state. Example:
 
-| Trạng thái đơn hàng | `cancel` | `approve` | `ship` | `refund` |
+| Order status | `cancel` | `approve` | `ship` | `refund` |
 |---|---|---|---|---|
-| `OPEN` | Có thể có | Có thể có | Không | Không |
-| `APPROVED` | Theo policy | Không | Không | Không |
-| `PAID` | Không | Không | Có thể có | Có thể có |
-| `SHIPPED` | Không | Không | Không | Theo policy |
-| `CANCELLED` | Không | Không | Không | Không |
+| `OPEN` | May be present | May be present | No | No |
+| `APPROVED` | Per policy | No | No | No |
+| `PAID` | No | No | May be present | May be present |
+| `SHIPPED` | No | No | No | Per policy |
+| `CANCELLED` | No | No | No | No |
 
-Đây là ví dụ; quy tắc thực tế phụ thuộc domain. Không công bố mọi endpoint chỉ vì controller có method tương ứng.
+This is an example; actual rules depend on the domain. Do not advertise every endpoint merely because a controller has a matching method.
 
-Spring HATEOAS hỗ trợ thêm link có điều kiện bằng `RepresentationModel.addIf(...)`:
+Spring HATEOAS supports adding conditional links via `RepresentationModel.addIf(...)`:
 
 ```java
 model.addIf(order.isCancellable(), () ->
@@ -229,9 +229,9 @@ model.addIf(order.isCancellable(), () ->
                         "https://api.example.com/rels/cancel-order")));
 ```
 
-Đoạn code cần import `org.springframework.hateoas.LinkRelation`.
+This snippet requires importing `org.springframework.hateoas.LinkRelation`.
 
-Supplier chỉ được gọi khi điều kiện đúng. Nếu nhiều link phụ thuộc cùng một policy, hãy tính capability một lần để tránh gọi lặp permission check:
+The supplier is invoked only when the condition is true. If multiple links depend on the same policy, compute capabilities once to avoid repeated permission checks:
 
 ```java
 OrderCapabilities capabilities = policy.capabilitiesFor(order, currentUser);
@@ -241,32 +241,32 @@ model.addIf(capabilities.canApprove(), () -> approveLink(order));
 model.addIf(capabilities.canRefund(), () -> refundLink(order));
 ```
 
-`OrderCapabilities` là kiểu do ứng dụng định nghĩa. Nó gom kết quả policy để assembler tạo representation nhất quán.
+`OrderCapabilities` is an application-defined type. It groups policy outcomes so the assembler builds a consistent representation.
 
-### Link không thay thế authorization
+### Links do not replace authorization
 
-Không công bố link `delete` cho người dùng không có quyền giúp client không hiển thị thao tác đó. Nhưng người dùng vẫn có thể gửi request trực tiếp tới URI đã biết, sử dụng response cache cũ hoặc tự tạo request.
+Omitting a `delete` link for an unauthorized user stops the client UI from showing that action. However, a user can still send a request directly to a known URI, replay an old cached response, or craft a request manually.
 
-Vì vậy:
+Therefore:
 
-1. Assembler chỉ công bố capability phù hợp với trạng thái và quyền hiện tại.
-2. Controller/service vẫn xác thực principal, quyền, tenant, ownership và trạng thái trước khi thực hiện thao tác.
-3. Endpoint không tin dữ liệu do client suy ra từ affordance.
-4. Permission được tính theo đúng user context; không dùng kết quả cache chung giữa nhiều người dùng.
+1. The assembler only advertises capabilities valid for the current state and permissions.
+2. Controllers/services still verify principal, permissions, tenant, ownership, and state before executing an operation.
+3. Endpoints never trust data inferred by clients from affordances.
+4. Permissions are evaluated in the exact user context; never share cached results across different users.
 
-Checklist state/security:
+State/security checklist:
 
-- [ ] Link hành động chỉ xuất hiện khi state cho phép.
-- [ ] Policy và endpoint dùng chung quy tắc nghiệp vụ.
-- [ ] Authorization được kiểm tra lại khi nhận request.
-- [ ] Không coi việc ẩn link là bảo vệ dữ liệu hoặc endpoint.
-- [ ] Link không tiết lộ thao tác quản trị hay tài nguyên nội bộ.
+- [ ] Action links only appear when state permits.
+- [ ] Policy and endpoint share the same business rules.
+- [ ] Authorization is re-checked when receiving requests.
+- [ ] Hiding links is never treated as data or endpoint protection.
+- [ ] Links do not leak administrative operations or internal resources.
 
-## Checklist 6: dùng affordance khi client cần mô tả thao tác
+## Checklist 6: Use Affordances When Clients Need Operation Metadata
 
-Một link đơn thuần cung cấp `href` và `rel`. Nếu client cần biết HTTP method, input, content type hoặc form property, hãy mô tả affordance.
+A plain link provides `href` and `rel`. If the client needs to know the HTTP method, input, content type, or form properties, describe an affordance.
 
-Ví dụ gắn affordance vào link `self`:
+Example attaching an affordance to the `self` link:
 
 ```java
 import org.springframework.hateoas.Link;
@@ -285,29 +285,29 @@ if (order.isCancellable()) {
 }
 ```
 
-Với HAL-FORMS, affordance có thể được serialize thành `_templates` chứa method, target, content type và property. Client có thể đọc template để xây form hoặc tạo request mà không phải tự đoán payload.
+With HAL-FORMS, affordances can be serialized into `_templates` containing method, target, content type, and properties. Clients can read the template to build forms or construct requests without guessing the payload.
 
-Checklist affordance:
+Affordance checklist:
 
-- [ ] Controller method tồn tại và mapping đúng HTTP method.
-- [ ] `@RequestBody`, `consumes` và DTO phản ánh input thật.
-- [ ] Validation annotation mô tả các ràng buộc phù hợp.
-- [ ] Affordance chỉ xuất hiện khi thao tác hợp lệ.
-- [ ] Template name và custom relation ổn định theo contract.
-- [ ] Client vẫn phải xử lý validation/error response khi gửi request.
-- [ ] HAL và HAL-FORMS được phân biệt bằng đúng media type.
+- [ ] Controller method exists and maps the right HTTP method.
+- [ ] `@RequestBody`, `consumes`, and DTO reflect the actual input.
+- [ ] Validation annotations describe appropriate constraints.
+- [ ] Affordances appear only when the operation is valid.
+- [ ] Template names and custom relations are stable per the contract.
+- [ ] Clients still handle validation/error responses when submitting requests.
+- [ ] HAL and HAL-FORMS are distinguished with the proper media types.
 
-## Checklist 7: chọn embed, link và URI template có chủ đích
+## Checklist 7: Choose Embeds, Links, and URI Templates Intentionally
 
-`_embedded` và `_links` giải quyết hai nhu cầu khác nhau:
+`_embedded` and `_links` solve two different needs:
 
-- Embed dữ liệu khi client thường xuyên cần nó cùng representation hiện tại và payload vẫn hợp lý.
-- Dùng link khi resource liên quan có thể được tải độc lập, lớn, có vòng đời riêng hoặc chỉ một số client cần.
-- Dùng URI template khi client cần khám phá tham số tìm kiếm/lọc có hỗ trợ.
+- Embed data when clients frequently need it alongside the current representation and the payload remains reasonable.
+- Use links when related resources can be loaded independently, are large, have their own lifecycle, or are needed by only some clients.
+- Use URI templates when clients need to discover supported search/filter parameters.
 
-Không embed toàn bộ object graph rồi đồng thời tạo link lặp tới cùng dữ liệu nếu không có use case. Cũng không tạo link riêng cho mọi field chỉ để phản chiếu cấu trúc entity.
+Do not embed an entire object graph while simultaneously creating duplicate links to the same data without a clear use case. Also do not create individual links for every field just to mirror entity structure.
 
-URI template nên chứa các biến công khai, có semantics ổn định và thực sự được endpoint hỗ trợ:
+URI templates should include public variables with stable semantics that are genuinely supported by the endpoint:
 
 ```json
 {
@@ -320,66 +320,66 @@ URI template nên chứa các biến công khai, có semantics ổn định và 
 }
 ```
 
-Không đưa tham số nội bộ như `debug`, `internalFlag` hoặc biến chỉ dùng trong implementation vào template công khai. Khi số tham số quá lớn, hãy cân nhắc tách các use case tìm kiếm khác nhau thành relation riêng.
+Do not put internal parameters like `debug`, `internalFlag`, or implementation-only variables into public templates. When the parameter count grows too large, consider splitting distinct search use cases into separate relations.
 
-## Checklist 8: giữ representation và link tương thích khi API tiến hóa
+## Checklist 8: Keep Representations and Links Compatible as the API Evolves
 
-Khi thay đổi API, hãy xem cả payload lẫn link contract:
+When changing the API, evaluate both payload and link contracts:
 
-- Thêm một relation mới thường là thay đổi có thể tương thích nếu client bỏ qua relation chưa biết.
-- Đổi semantics của relation có thể phá vỡ client dù `href` không đổi.
-- Đổi `href` có thể chấp nhận được nếu client luôn theo link server công bố và workflow vẫn đúng.
-- Đổi media type hoặc profile cần được công bố rõ.
-- Link trong representation v1 nên tiếp tục dẫn tới tài nguyên v1 nếu client cần giữ hợp đồng v1.
-- Custom relation URI nên ổn định qua refactor route.
+- Adding a new relation is usually backwards-compatible if clients ignore unknown relations.
+- Changing the semantics of a relation can break clients even when `href` stays the same.
+- Changing `href` can be acceptable if clients always follow server-advertised links and workflows remain valid.
+- Changing media types or profiles must be clearly announced.
+- Links in v1 representations should continue pointing to v1 resources if clients need the v1 contract preserved.
+- Custom relation URIs should remain stable across route refactors.
 
-Nếu dùng URI versioning, API root có thể công bố collection của các version. Dùng `version-history`, `latest-version`, `predecessor-version` hoặc `successor-version` đúng semantics khi cần biểu diễn quan hệ giữa các version resource.
+If using URI versioning, the API root can advertise a collection of versions. Use `version-history`, `latest-version`, `predecessor-version`, or `successor-version` with accurate semantics when expressing relationships between resource versions.
 
-## Checklist 9: cân nhắc cache cho link động
+## Checklist 9: Consider Caching for Dynamic Links
 
-Representation HATEOAS có thể thay đổi khi trạng thái đơn hàng, quyền người dùng, embedded data hoặc mapping thay đổi. Vì vậy, cache freshness và validator phải phản ánh cả links/capabilities, không chỉ field nghiệp vụ.
+HATEOAS representations can change when order state, user permissions, embedded data, or mappings change. Therefore, cache freshness and validators must reflect links/capabilities as well, not just business fields.
 
-- Response công khai, giống nhau giữa người dùng có thể dùng `public` và `max-age` phù hợp.
-- Response cá nhân hóa thường cần `private`; dữ liệu không nên được lưu có thể cần `no-store`.
-- `no-cache` cho phép lưu nhưng yêu cầu revalidate trước khi dùng lại.
-- ETag phải thay đổi khi relation, `href`, affordance hoặc embedded resource làm representation thay đổi.
-- Nếu representation phụ thuộc `Accept`, `Accept-Language` hoặc API version header, dùng `Vary` phù hợp.
-- Endpoint thao tác vẫn kiểm tra state và authorization; link trong cache cũ không cấp quyền thực hiện hành động.
+- Public responses identical across users can use `public` and an appropriate `max-age`.
+- Personalized responses typically need `private`; data that must not be stored may need `no-store`.
+- `no-cache` allows storage but requires revalidation before reuse.
+- ETags must change whenever relations, `href`, affordances, or embedded resources alter the representation.
+- If a representation depends on `Accept`, `Accept-Language`, or API version headers, use `Vary` appropriately.
+- Action endpoints still verify state and authorization; a link in a stale cache never grants permission to perform an action.
 
-Không đặt TTL dài chỉ vì response ít thay đổi về field. Một link `cancel` có thể trở nên không hợp lệ ngay khi trạng thái đơn hàng chuyển từ `OPEN` sang `PAID`.
+Do not set a long TTL merely because response fields rarely change. A `cancel` link can become invalid the moment an order moves from `OPEN` to `PAID`.
 
-## Checklist 10: biểu diễn lỗi mà không nhầm với HAL
+## Checklist 10: Represent Errors Without Confusing Them with HAL
 
-Response lỗi có thể dùng Problem Details (`application/problem+json`) với `type`, `title`, `status`, `detail` và `instance`. Đây là một error representation riêng, không tự động là HAL và không tự có `_links`.
+Error responses can use Problem Details (`application/problem+json`) with `type`, `title`, `status`, `detail`, and `instance`. This is a dedicated error representation, not automatically HAL and not automatically carrying `_links`.
 
-Nếu client cần tài liệu trợ giúp hoặc tài nguyên liên quan, có thể công bố link qua HTTP `Link` header, ví dụ relation `help`, hoặc dùng extension member đã được tài liệu hóa. Không gắn nhãn `application/hal+json` cho một body Problem Details không tuân theo HAL.
+If clients need help documentation or related resources, links can be advertised via the HTTP `Link` header, such as the `help` relation, or using documented extension members. Do not label a non-HAL Problem Details body as `application/hal+json`.
 
-Checklist error link:
+Error link checklist:
 
-- [ ] HTTP status phản ánh đúng kết quả request.
-- [ ] Problem Details dùng `application/problem+json`.
-- [ ] `type` định danh loại lỗi ổn định; `instance` định danh occurrence nếu cần.
-- [ ] Link trợ giúp dùng relation phù hợp và không lộ thông tin nội bộ.
-- [ ] Client không phải phân loại lỗi bằng cách so sánh chuỗi `detail`.
+- [ ] HTTP status accurately reflects the request outcome.
+- [ ] Problem Details uses `application/problem+json`.
+- [ ] `type` identifies a stable error type; `instance` identifies the occurrence if needed.
+- [ ] Help links use appropriate relations and do not leak internal information.
+- [ ] Clients do not have to classify errors by matching `detail` strings.
 
-## Checklist 11: kiểm soát số lượng link và payload
+## Checklist 11: Control Link Count and Payload Size
 
-Không có ngưỡng link cố định cho mọi API. Hãy xem số lượng link theo loại resource, số item trong collection, payload size và workflow client.
+There is no fixed link limit for every API. Evaluate link count by resource type, collection item count, payload size, and client workflow.
 
-| Dấu hiệu | Rủi ro | Cách xử lý |
+| Signal | Risk | Mitigation |
 |---|---|---|
-| Mỗi item lặp link collection/search giống nhau | Payload tăng theo số item | Đặt link dùng chung ở collection level nếu phù hợp |
-| Mọi endpoint đều được công bố trên mọi resource | Client phải lọc action không hợp lệ | Dùng capability theo state/policy |
-| Nhiều relation alias cùng URI | Contract khó hiểu | Chọn một relation chính |
-| Embed object graph quá sâu | Response lớn và tốn serialize | Embed phần cần ngay, link phần tải riêng |
-| URI template có quá nhiều biến | Client khó biết biến nào cần dùng | Giới hạn theo use case |
-| Nhiều affordance ít dùng | Tăng metadata và complexity | Chỉ mô tả thao tác client thực sự cần |
+| Every item repeats identical collection/search links | Payload grows linearly with item count | Place shared links at the collection level when appropriate |
+| Every endpoint is advertised on every resource | Clients must filter invalid actions | Use state/policy-driven capabilities |
+| Multiple alias relations point to the same URI | Contract becomes confusing | Pick one primary relation |
+| Deeply nested embedded object graph | Large responses and expensive serialization | Embed immediately needed parts, link separately fetched parts |
+| URI template has too many variables | Clients struggle to know which variables to use | Scope templates to specific use cases |
+| Many rarely used affordances | Increased metadata and complexity | Describe only operations clients actually need |
 
-Khi điều tra performance, đo số link, số embedded item, payload bytes và thời gian serialize. Không loại bỏ link có giá trị nghiệp vụ chỉ để giảm vài byte; ưu tiên xóa lặp, link chết và link không có semantics.
+When investigating performance, measure link count, embedded item count, payload bytes, and serialization time. Do not strip business-valuable links just to save a few bytes; prioritize removing duplicates, dead links, and links lacking clear semantics.
 
-## Checklist 12: kiểm thử link contract
+## Checklist 12: Test the Link Contract
 
-Test nên kiểm tra cả link cần xuất hiện lẫn link cần vắng mặt. Ví dụ MockMvc:
+Tests should verify both links that must appear and links that must be absent. MockMvc example:
 
 ```java
 import static org.hamcrest.Matchers.containsString;
@@ -398,7 +398,7 @@ mockMvc.perform(get("/api/orders/ORD-1001")
     .andExpect(jsonPath("$._links.cancel.href").exists());
 ```
 
-Với đơn hàng đã thanh toán, kiểm tra action không còn:
+For a paid order, verify the action is no longer present:
 
 ```java
 mockMvc.perform(get("/api/orders/ORD-1002")
@@ -408,64 +408,64 @@ mockMvc.perform(get("/api/orders/ORD-1002")
     .andExpect(jsonPath("$._links.cancel").doesNotExist());
 ```
 
-Với HAL-FORMS, kiểm tra `_templates` có đúng method, target và property. Với collection, kiểm tra `next`/`prev`, query parameter được giữ và nhiều link cùng relation được biểu diễn đúng.
+With HAL-FORMS, verify `_templates` has the right method, target, and properties. With collections, verify `next`/`prev`, preserved query parameters, and proper representation of multiple links sharing a relation.
 
-### Ma trận kiểm thử đề xuất
+### Recommended test matrix
 
-| Nhóm | Điều cần kiểm tra |
+| Group | What to verify |
 |---|---|
-| Resource detail | `self`, relation tới resource liên quan, href đúng |
-| Collection | Link collection, search và pagination |
-| State | Action link chỉ xuất hiện ở trạng thái hợp lệ |
-| Authorization | Principal khác nhau nhận capability phù hợp; endpoint vẫn chặn request trái quyền |
-| Relation | Tên relation ổn định, không alias hoặc trùng nghĩa |
-| URI template | `templated=true`, biến công khai và query được encode |
-| HAL-FORMS | Method, target, content type và properties đúng |
-| Versioning | Link trong version không vô tình chuyển client sang contract khác |
-| Caching | ETag/Vary và cache policy phản ánh biến thể representation |
-| Error | Status, media type và help link đúng contract |
+| Resource detail | `self`, relations to related resources, accurate hrefs |
+| Collection | Collection, search, and pagination links |
+| State | Action links only appear in valid states |
+| Authorization | Different principals receive matching capabilities; endpoints still block unauthorized requests |
+| Relation | Stable relation names, no aliases or duplicate meanings |
+| URI template | `templated=true`, public variables, and encoded queries |
+| HAL-FORMS | Correct method, target, content type, and properties |
+| Versioning | Versioned links do not accidentally redirect clients onto another contract |
+| Caching | ETag/Vary and cache policies reflect representation variants |
+| Error | Status, media type, and help links follow the contract |
 
-## Checklist review trước khi phát hành
+## Pre-Release Review Checklist
 
-Sử dụng danh sách sau trong pull request hoặc buổi review API:
+Use the following list in pull requests or API reviews:
 
-### Semantics và discoverability
+### Semantics and discoverability
 
-- [ ] API có entry point hoặc URI khởi đầu rõ ràng.
-- [ ] `self` được tạo đúng cho resource hiện tại.
-- [ ] Mỗi link có relation diễn tả đúng quan hệ/capability.
-- [ ] Relation chuẩn được ưu tiên khi đúng nghĩa; custom relation có tài liệu.
-- [ ] Client có thể đi theo link mà không tự dựng URI.
-- [ ] Link collection, item và pagination nằm đúng cấp.
+- [ ] API has a clear entry point or starting URI.
+- [ ] `self` is accurately generated for the current resource.
+- [ ] Each link has a relation accurately describing the relationship/capability.
+- [ ] Standard relations are preferred when semantics fit; custom relations are documented.
+- [ ] Clients can follow links without constructing URIs manually.
+- [ ] Collection, item, and pagination links are placed at the right level.
 
-### State, security và input
+### State, security, and input
 
-- [ ] Action link phù hợp với trạng thái resource.
-- [ ] Link không thay thế authorization tại endpoint.
-- [ ] Affordance mô tả đúng method, target và input.
-- [ ] DTO và validation phản ánh contract request.
-- [ ] Không có URI hoặc property nội bộ bị công bố ngoài ý muốn.
+- [ ] Action links match resource state.
+- [ ] Links do not replace authorization at the endpoint.
+- [ ] Affordances accurately describe method, target, and input.
+- [ ] DTOs and validation reflect the request contract.
+- [ ] No internal URIs or properties are unintentionally exposed.
 
-### Compatibility và vận hành
+### Compatibility and operations
 
-- [ ] Relation và semantics được giữ ổn định qua refactor.
-- [ ] Versioned links dẫn tới đúng version.
-- [ ] Cache policy và validator phản ánh thay đổi link/affordance.
-- [ ] Media type thành công và lỗi được công bố chính xác.
-- [ ] Số link và payload phù hợp với workflow và hiệu năng.
+- [ ] Relations and semantics remain stable across refactors.
+- [ ] Versioned links point to the right version.
+- [ ] Cache policies and validators reflect link/affordance changes.
+- [ ] Success and error media types are accurately advertised.
+- [ ] Link count and payload size fit workflow and performance targets.
 
-### Kiểm thử
+### Testing
 
-- [ ] Test xác nhận link bắt buộc xuất hiện.
-- [ ] Test xác nhận link có điều kiện vắng khi không hợp lệ.
-- [ ] Test kiểm tra href, relation và URI template.
-- [ ] Test kiểm tra HAL/HAL-FORMS media type.
-- [ ] Test kiểm tra request trực tiếp vẫn bị từ chối khi sai state/quyền.
-- [ ] Test collection bao phủ pagination và repeated relation nếu có.
+- [ ] Tests confirm required links are present.
+- [ ] Tests confirm conditional links are absent when invalid.
+- [ ] Tests verify hrefs, relations, and URI templates.
+- [ ] Tests verify HAL/HAL-FORMS media types.
+- [ ] Tests confirm direct requests are still rejected on invalid state/permissions.
+- [ ] Collection tests cover pagination and repeated relations if applicable.
 
-## Ví dụ assembler áp dụng checklist
+## Example Assembler Applying the Checklist
 
-Đoạn assembler dưới đây kết hợp link `self`, link tới customer và affordance hủy đơn. Các link được tạo từ controller mapping; action chỉ được thêm khi policy cho phép.
+The assembler below combines a `self` link, a customer link, and an order cancellation affordance. Links are built from controller mappings; actions are only added when policy permits.
 
 ```java
 import org.springframework.hateoas.EntityModel;
@@ -515,19 +515,19 @@ public class OrderModelAssembler implements
 }
 ```
 
-`Order`, `OrderRepresentation`, `OrderPolicy`, `OrderController` và `CustomerController` là kiểu của ứng dụng minh họa. Controller `cancel` phải khai báo đúng request body và HTTP method để affordance có metadata đầu vào. Nếu custom relation `customer` không thuộc vocabulary chuẩn của API, hãy định nghĩa URI relation và tài liệu tương ứng. Nếu bật HAL-FORMS, affordance được serialize theo cấu hình media type; nếu chỉ trả HAL JSON, client không nhận được form template đầy đủ.
+`Order`, `OrderRepresentation`, `OrderPolicy`, `OrderController`, and `CustomerController` are illustrative application types. The `cancel` controller method must declare the proper request body and HTTP method so the affordance carries input metadata. If the custom `customer` relation is not part of a standard vocabulary, define a URI relation and corresponding documentation. When HAL-FORMS is enabled, affordances are serialized according to the media type configuration; if returning only HAL JSON, clients will not receive the full form template.
 
-## Kết luận
+## Conclusion
 
-Thiết kế link tốt bắt đầu từ workflow và semantics, không bắt đầu từ danh sách endpoint. Mỗi relation cần có ý nghĩa ổn định; mỗi `href` cần được tạo từ mapping phù hợp; link cần nằm đúng cấp resource/collection và chỉ công bố capability hợp lệ trong trạng thái hiện tại. Affordance bổ sung method và input khi client cần mô tả thao tác; authorization vẫn phải được kiểm tra tại endpoint. Khi tính cả versioning, cache, error representation, payload size và contract tests, checklist này giúp API Spring HATEOAS dễ khám phá, nhất quán và có thể tiến hóa.
+Good link design starts from workflows and semantics, not from a list of endpoints. Every relation needs stable meaning; every `href` should be built from appropriate mappings; links belong at the right resource/collection level and advertise only capabilities valid in the current state. Affordances add method and input metadata when clients need operation descriptions; authorization must still be enforced at the endpoint. Factoring in versioning, caching, error representations, payload size, and contract tests, this checklist helps keep Spring HATEOAS APIs discoverable, consistent, and evolvable.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring HATEOAS Reference – Links](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#fundamentals.links): cấu trúc link, relation và URI template.
-- [Spring HATEOAS Reference – Representation Models](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#fundamentals.representation-models): `RepresentationModel`, `EntityModel`, `CollectionModel` và `PagedModel`.
-- [Spring HATEOAS Reference – Affordances](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#server.affordances): mô tả thao tác qua controller method.
-- [Spring HATEOAS – RepresentationModel API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/RepresentationModel.html): `addIf`, `addAllIf` và quản lý link.
-- [RFC 8288 – Web Linking](https://www.rfc-editor.org/rfc/rfc8288.html): mô hình Web Linking và relation type.
-- [IANA Link Relations Registry](https://www.iana.org/assignments/link-relations/link-relations.xhtml): danh sách relation chuẩn đã đăng ký.
-- [RFC 9111 – HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html): cache freshness, validation và `Vary`.
-- [RFC 9457 – Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457.html): định dạng lỗi HTTP và extension members.
+- [Spring HATEOAS Reference – Links](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#fundamentals.links): link structure, relations, and URI templates.
+- [Spring HATEOAS Reference – Representation Models](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#fundamentals.representation-models): `RepresentationModel`, `EntityModel`, `CollectionModel`, and `PagedModel`.
+- [Spring HATEOAS Reference – Affordances](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#server.affordances): describing operations via controller methods.
+- [Spring HATEOAS – RepresentationModel API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/RepresentationModel.html): `addIf`, `addAllIf`, and link management.
+- [RFC 8288 – Web Linking](https://www.rfc-editor.org/rfc/rfc8288.html): Web Linking model and relation types.
+- [IANA Link Relations Registry](https://www.iana.org/assignments/link-relations/link-relations.xhtml): registry of standard registered relations.
+- [RFC 9111 – HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html): cache freshness, validation, and `Vary`.
+- [RFC 9457 – Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457.html): HTTP error format and extension members.

@@ -1,91 +1,91 @@
-# Layered system
+# Layered System
 
-> Một ứng dụng khách gọi API qua một tên miền công khai. Request có thể đi qua CDN, reverse proxy, API gateway rồi mới đến ứng dụng Spring. Ứng dụng vẫn trả về cùng tài nguyên và các liên kết hypermedia, dù client không cần biết có bao nhiêu thành phần trung gian xử lý request. Đó là một ví dụ về ràng buộc **Layered System** trong kiến trúc REST.
+> A client application calls an API through a public domain name. The request may pass through a CDN, reverse proxy, and API gateway before reaching the Spring application. The application still returns the same resource and hypermedia links, even though the client does not need to know how many intermediary components handled the request. That is an example of the **Layered System** constraint in REST architecture.
 
-Layered System (hệ thống phân lớp) là một trong các ràng buộc kiến trúc REST. Ràng buộc này cho phép tổ chức hệ thống thành các lớp trung gian theo cấu trúc phân cấp. Một thành phần chỉ cần biết và tương tác với lớp liền kề; nó không cần biết request sẽ đi qua những thành phần nào phía sau hoặc phản hồi được tạo ra từ hệ thống gốc nào.
+Layered System is one of the REST architectural constraints. This constraint allows a system to be organized into intermediary layers arranged hierarchically. A component only needs to know and interact with its adjacent layer; it does not need to know which components the request passes through behind it or which origin system generated the response.
 
-Trong phạm vi Spring HATEOAS, hiểu đúng Layered System giúp thiết kế API hoạt động ổn định khi được đặt sau gateway, proxy, load balancer hoặc cache. Các liên kết hypermedia cần phản ánh địa chỉ công khai mà client có thể truy cập, trong khi các lớp trung gian vẫn có thể định tuyến, áp dụng chính sách và lưu cache theo đúng ngữ nghĩa HTTP.
+Within the scope of Spring HATEOAS, understanding Layered System properly helps design APIs that work reliably when placed behind a gateway, proxy, load balancer, or cache. Hypermedia links need to reflect the public address clients can reach, while intermediary layers can still route, apply policies, and cache according to HTTP semantics.
 
-## Layered System trong REST là gì?
+## What is Layered System in REST?
 
-REST cho phép một hệ thống được tạo thành từ nhiều lớp. Một thành phần có thể đóng vai trò server đối với lớp phía trước và đồng thời là client đối với lớp phía sau. Ví dụ, API gateway nhận request từ ứng dụng di động, kiểm tra token rồi chuyển tiếp request đến một dịch vụ Spring. Đối với ứng dụng di động, gateway là server; đối với dịch vụ Spring, gateway là client.
+REST allows a system to be composed of multiple layers. A component can act as a server toward the layer in front of it and simultaneously as a client toward the layer behind it. For example, an API gateway receives a request from a mobile app, validates the token, and forwards the request to a Spring service. To the mobile app, the gateway is the server; to the Spring service, the gateway is the client.
 
 ```mermaid
 flowchart LR
-    C[REST client] --> E[CDN hoặc cache]
+    C[REST client] --> E[CDN or cache]
     E --> G[Reverse proxy / API gateway]
     G --> S[Spring MVC + Spring HATEOAS]
     S --> D[Domain services]
 ```
 
-Client giao tiếp với điểm vào được công bố. Các lớp trung gian có thể định tuyến request, cân bằng tải, xác thực, ghi log, áp dụng giới hạn lưu lượng hoặc phục vụ phản hồi đã cache. Client không cần biết một request cụ thể đã đi qua bao nhiêu lớp.
+The client communicates with the published entry point. Intermediary layers can route requests, load-balance, authenticate, log, enforce rate limits, or serve cached responses. The client does not need to know how many layers a particular request passed through.
 
-Ràng buộc này tập trung vào **ranh giới nhìn thấy giữa các thành phần**, không bắt buộc ứng dụng phải có đúng ba tầng presentation, business và data. Một hệ thống có thể có nhiều proxy hoặc gateway, và một hệ thống ba tầng truyền thống cũng chưa chắc đã tuân thủ đầy đủ các ràng buộc REST khác.
+This constraint focuses on **visibility boundaries between components**, not on forcing an application to have exactly three tiers (presentation, business, and data). A system can have multiple proxies or gateways, and a traditional three-tier system does not necessarily satisfy the other REST constraints.
 
-## Vì sao REST sử dụng hệ thống phân lớp?
+## Why does REST use a layered system?
 
-Layered System đem lại một số lợi ích khi hệ thống có nhiều client, nhiều dịch vụ hoặc phải vận hành qua hạ tầng mạng phức tạp.
+Layered System brings several benefits when a system has many clients, many services, or must operate across complex network infrastructure.
 
-| Lợi ích | Cách hoạt động | Ví dụ |
+| Benefit | How it works | Example |
 | --- | --- | --- |
-| Giảm phụ thuộc giữa client và server gốc | Client chỉ giao tiếp với điểm vào công khai; các lớp phía sau có thể được thay đổi độc lập nếu vẫn giữ hợp đồng. | Gateway chuyển từ một service sang cụm service mới mà ứng dụng di động không phải biết topology nội bộ. |
-| Tập trung chính sách | Một lớp trung gian có thể thực hiện các xử lý dùng chung trước khi request đến dịch vụ. | Gateway xác thực token, áp dụng rate limit và ghi log tương quan. |
-| Cải thiện khả năng mở rộng | Load balancer phân phối request tới nhiều instance; cache giảm số lần gọi đến server gốc. | Nhiều instance Spring Boot cùng phục vụ `/api/orders`. |
-| Cách ly hệ thống cũ | Một lớp adapter che giấu giao thức hoặc cấu trúc cũ khỏi client mới. | Gateway chuyển REST request thành lời gọi tới hệ thống ERP nội bộ. |
-| Hỗ trợ triển khai linh hoạt | Có thể thay đổi vị trí, số lượng hoặc công nghệ của một lớp mà không buộc mọi client thay đổi. | Thêm CDN hoặc thay reverse proxy mà vẫn giữ URL API công khai. |
+| Reduces coupling between clients and origin servers | Clients communicate only with the public entry point; underlying layers can evolve independently if the contract is preserved. | The gateway switches from a single service to a new service cluster without the mobile app knowing internal topology. |
+| Centralizes cross-cutting policies | An intermediary layer can perform shared processing before requests reach services. | The gateway validates tokens, enforces rate limits, and writes correlation logs. |
+| Improves scalability | Load balancers distribute requests across multiple instances; caches reduce calls to origin servers. | Multiple Spring Boot instances serve `/api/orders` together. |
+| Encapsulates legacy systems | An adapter layer hides legacy protocols or structures from newer clients. | The gateway translates REST requests into calls to an internal ERP system. |
+| Supports flexible deployment | The location, count, or technology of a layer can change without forcing every client to change. | Adding a CDN or swapping reverse proxies while keeping public API URLs unchanged. |
 
-Các lợi ích này đi kèm chi phí. Mỗi lớp có thể thêm độ trễ, điểm lỗi, cấu hình và khó khăn khi truy vết request. Vì vậy, chỉ nên thêm lớp trung gian khi có trách nhiệm rõ ràng như định tuyến, bảo mật, cache hoặc chuyển đổi giao thức.
+These benefits come with costs. Each layer can add latency, failure points, configuration overhead, and difficulty tracing requests. Therefore, only add an intermediary layer when it has a clear responsibility such as routing, security, caching, or protocol translation.
 
-## Các thành phần thường gặp
+## Common components
 
-### Proxy và reverse proxy
+### Proxy and reverse proxy
 
-Proxy chuyển tiếp request thay mặt client hoặc server. Forward proxy thường đại diện cho client khi truy cập mạng bên ngoài. Reverse proxy đứng trước một hoặc nhiều server, nhận request từ client rồi chuyển tiếp đến server phù hợp.
+A proxy forwards requests on behalf of a client or server. A forward proxy typically represents clients when accessing external networks. A reverse proxy sits in front of one or more servers, receives requests from clients, and forwards them to the appropriate server.
 
-Reverse proxy thường cung cấp một tên miền công khai, kết thúc TLS, giới hạn kích thước request hoặc chuyển tiếp đến nhiều ứng dụng. Client nhìn thấy địa chỉ của reverse proxy thay vì địa chỉ mạng nội bộ của ứng dụng.
+A reverse proxy commonly provides a public domain name, terminates TLS, enforces request size limits, or routes to multiple applications. Clients see the reverse proxy's address rather than the internal network address of the application.
 
 ### API gateway
 
-API gateway là điểm vào tập trung cho nhiều API hoặc dịch vụ. Gateway có thể định tuyến theo path hoặc host, xác thực, giới hạn tốc độ, ghi log và đôi khi tổng hợp dữ liệu từ nhiều service. Gateway cần giữ đúng ngữ nghĩa HTTP và hợp đồng được công bố cho client.
+An API gateway is a centralized entry point for multiple APIs or services. A gateway can route by path or host, authenticate, enforce rate limits, log, and sometimes aggregate data from multiple services. The gateway must preserve HTTP semantics and the contract published to clients.
 
-Không nên đưa toàn bộ nghiệp vụ miền vào gateway. Các quy tắc như một đơn hàng có được hủy hay không vẫn nên được kiểm tra tại dịch vụ sở hữu đơn hàng. Gateway có thể chặn request không hợp lệ ở lớp truy cập, nhưng service phải bảo vệ invariant nghiệp vụ của chính nó.
+Do not place all domain business logic in the gateway. Rules such as whether an order can be canceled should still be checked in the service that owns the order. The gateway can reject invalid requests at the access layer, but the service must protect its own business invariants.
 
 ### Load balancer
 
-Load balancer phân phối request tới nhiều instance của cùng một dịch vụ hoặc nhiều node có khả năng xử lý tương đương. Client sử dụng một địa chỉ ổn định trong khi hạ tầng có thể thêm hoặc loại bỏ instance.
+A load balancer distributes requests across multiple instances of the same service or multiple nodes with equivalent processing capabilities. Clients use a stable address while infrastructure can add or remove instances.
 
-Với API REST stateless, request có thể được gửi đến bất kỳ instance phù hợp nào mà không cần phụ thuộc vào trạng thái phiên lưu trong bộ nhớ của một instance cụ thể. Điều này giúp cân bằng tải dễ hơn. Nếu ứng dụng lưu session cục bộ, hệ thống có thể phải dùng sticky session hoặc chia sẻ session store; khi đó lợi ích mở rộng ngang bị hạn chế.
+With stateless REST APIs, requests can be sent to any suitable instance without relying on session state stored in a specific instance's memory. This makes load balancing easier. If an application stores local sessions, the system may have to use sticky sessions or a shared session store, which limits horizontal scaling benefits.
 
-### Cache và CDN
+### Cache and CDN
 
-Cache có thể nằm ở client, proxy, gateway hoặc CDN. Khi response cho phép cache và cache key phù hợp, lớp trung gian có thể trả dữ liệu mà không gọi server gốc. HTTP cung cấp các cơ chế như `Cache-Control`, `ETag`, `Last-Modified`, `Vary` và conditional request để kiểm soát việc này.
+A cache can reside at the client, proxy, gateway, or CDN. When a response allows caching and the cache key matches, an intermediary layer can return data without calling the origin server. HTTP provides mechanisms such as `Cache-Control`, `ETag`, `Last-Modified`, `Vary`, and conditional requests to control this behavior.
 
-Ví dụ, danh sách danh mục công khai có thể được cache trong thời gian ngắn. Dữ liệu đơn hàng cá nhân thường cần chính sách riêng, chẳng hạn `Cache-Control: private` hoặc `no-store`, tùy yêu cầu bảo mật và nghiệp vụ. Không được giả định mọi response đều có thể cache chỉ vì request đi qua CDN.
+For example, a public catalog listing may be cached briefly. Personal order data usually requires a private policy, such as `Cache-Control: private` or `no-store`, depending on security and business requirements. Never assume every response is cacheable merely because requests pass through a CDN.
 
-## Layered System và các ràng buộc REST khác
+## Layered System and other REST constraints
 
-Layered System phối hợp với các ràng buộc REST khác để tạo ra một hệ thống có thể mở rộng và tiến hóa.
+Layered System works alongside the other REST constraints to produce a system that can scale and evolve.
 
-| Ràng buộc | Vai trò khi kết hợp với Layered System |
+| Constraint | Role when combined with Layered System |
 | --- | --- |
-| Client-Server | Tách giao diện và nhu cầu của client khỏi cách server lưu trữ, xử lý dữ liệu. Các lớp trung gian không làm mất ranh giới này. |
-| Stateless | Mỗi request mang đủ ngữ cảnh cần thiết để xử lý; load balancer có thể chuyển request đến instance khác. |
-| Cacheable | Proxy hoặc CDN có thể tái sử dụng response khi chính sách cache cho phép. |
-| Uniform Interface | Các thành phần trao đổi qua giao diện thống nhất, dựa trên tài nguyên, representation, method và hypermedia. |
-| Layered System | Che giấu topology nội bộ và cho phép các lớp trung gian cung cấp dịch vụ chung. |
-| Code-on-Demand (tùy chọn) | Client có thể tải và thực thi mã khi hệ thống hỗ trợ; điều này độc lập với việc request đi qua bao nhiêu lớp. |
+| Client-Server | Separates the UI and client concerns from how the server stores and processes data. Intermediary layers do not blur this boundary. |
+| Stateless | Each request carries enough context to be processed; load balancers can route requests to any instance. |
+| Cacheable | Proxies or CDNs can reuse responses when cache policies allow it. |
+| Uniform Interface | Components interact via a uniform interface based on resources, representations, methods, and hypermedia. |
+| Layered System | Hides internal topology and allows intermediary layers to provide shared capabilities. |
+| Code-on-Demand (optional) | Clients can download and execute code when supported; this is independent of how many layers requests pass through. |
 
-Một gateway không làm API trở thành RESTful chỉ bằng việc đứng giữa client và service. API vẫn cần tuân thủ các ràng buộc REST tương ứng; Layered System chỉ là một phần của kiến trúc.
+A gateway does not make an API RESTful merely by sitting between clients and services. The API still needs to follow the corresponding REST constraints; Layered System is only one part of the architecture.
 
-## Ảnh hưởng tới liên kết hypermedia
+## Impact on hypermedia links
 
-Spring HATEOAS tạo liên kết dựa trên mapping của controller và thông tin request hiện tại. Khi ứng dụng chạy trực tiếp, host, scheme và port có thể phản ánh đúng địa chỉ client sử dụng. Khi ứng dụng đứng sau reverse proxy, ứng dụng có thể chỉ nhìn thấy địa chỉ nội bộ như `http://orders-service:8080`, trong khi client truy cập qua `https://api.example.com`.
+Spring HATEOAS builds links from controller mappings and current request information. When the application runs directly, host, scheme, and port reflect the address the client uses. When the application sits behind a reverse proxy, the application might only see an internal address like `http://orders-service:8080`, whereas clients access it via `https://api.example.com`.
 
-Nếu thông tin chuyển tiếp từ proxy không được xử lý đúng, liên kết được tạo bởi `linkTo(methodOn(...))` có thể trỏ đến host, scheme hoặc prefix nội bộ. Client theo liên kết đó sẽ không truy cập được, dù endpoint thực tế đang hoạt động.
+If forwarded information from the proxy is not handled properly, links generated by `linkTo(methodOn(...))` may point to the internal host, scheme, or prefix. Clients following those links will fail to reach them, even though the actual endpoint is running.
 
-### Ví dụ tạo link từ controller
+### Example: generating links from a controller
 
-Giả sử controller cung cấp endpoint đọc đơn hàng:
+Suppose a controller provides an endpoint to read an order:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -119,42 +119,42 @@ class OrderController {
 }
 ```
 
-`linkTo(methodOn(...))` giúp tạo URL dựa trên mapping của controller thay vì nối chuỗi path. Tuy nhiên, kết quả vẫn cần đúng với địa chỉ mà client nhìn thấy. Việc tạo link dựa trên mapping không tự giải quyết mọi khác biệt do proxy gây ra; ứng dụng phải nhận diện đúng thông tin request đã được proxy chuyển tiếp.
+`linkTo(methodOn(...))` helps generate URIs from controller mappings instead of concatenating path strings. However, the output still needs to match the address seen by clients. Mapping-based link generation does not automatically solve every discrepancy introduced by a proxy; the application must properly recognize the forwarded request information from the proxy.
 
-### Cấu hình forwarded headers trong Spring Boot
+### Configuring forwarded headers in Spring Boot
 
-Reverse proxy thường gửi các header như `Forwarded` hoặc `X-Forwarded-Proto`, `X-Forwarded-Host`, `X-Forwarded-Port` và `X-Forwarded-Prefix` để mô tả request gốc. Spring Framework có thể sử dụng các thông tin này khi tạo URL. Với Spring Boot, có thể cấu hình chiến lược xử lý forwarded headers:
+Reverse proxies commonly send headers such as `Forwarded` or `X-Forwarded-Proto`, `X-Forwarded-Host`, `X-Forwarded-Port`, and `X-Forwarded-Prefix` to describe the original request. Spring Framework can use this information when generating URLs. In Spring Boot, you can configure the forwarded headers handling strategy:
 
 ```yaml
 server:
   forward-headers-strategy: framework
 ```
 
-Chiến lược `framework` sử dụng cơ chế của Spring Framework để xử lý forwarded headers. `native` giao việc xử lý cho web server/container nếu container hỗ trợ. `none` tắt việc xử lý. Chọn chiến lược phù hợp với reverse proxy và container đang chạy; không bật một cách máy móc nếu hạ tầng đã xử lý forwarded headers ở tầng native.
+The `framework` strategy uses Spring Framework's mechanism to process forwarded headers. `native` delegates processing to the web server/container if the container supports it. `none` disables processing. Choose the strategy suited to your reverse proxy and runtime container; do not enable one mechanically if infrastructure already processes forwarded headers at the native layer.
 
-Các header forwarded có thể bị client giả mạo nếu request đi thẳng đến ứng dụng. Vì vậy, chỉ tin cậy chúng khi request đến từ proxy được kiểm soát. Proxy biên cần xóa hoặc ghi đè các giá trị forwarded do client gửi lên rồi đặt giá trị phản ánh request thực tế. Không công khai ứng dụng phía sau để client tùy ý gửi các header này nếu cấu hình ứng dụng coi chúng là đáng tin.
+Forwarded headers can be spoofed by clients if requests reach the application directly. Therefore, trust them only when requests arrive from a controlled proxy. The edge proxy should strip or overwrite client-supplied forwarded values and set values reflecting the real request. Do not expose the backend application directly so clients can arbitrarily send these headers if application configuration trusts them.
 
-Nếu gateway công bố API dưới một path prefix như `/store`, proxy cần chuyển tiếp prefix chính xác và ứng dụng cần xử lý nó đúng cách. Cần kiểm tra cả `href` trong response thực tế, vì cấu hình header và khả năng hỗ trợ có thể khác nhau giữa Nginx, ingress controller, load balancer và servlet container.
+If the gateway exposes the API under a path prefix such as `/store`, the proxy must forward the prefix accurately and the application must handle it properly. Also inspect `href` in actual responses, because header configurations and support can vary across Nginx, ingress controllers, load balancers, and servlet containers.
 
-## Ví dụ luồng request qua nhiều lớp
+## Example request flow through multiple layers
 
-Một client lấy thông tin đơn hàng qua API gateway:
+A client fetches order details through an API gateway:
 
-1. Client gửi `GET https://api.example.com/api/orders/42` và yêu cầu media type HAL bằng `Accept: application/hal+json`.
-2. CDN kiểm tra cache. Nếu response còn hiệu lực và cache key phù hợp, CDN có thể trả response đã cache.
-3. Nếu cần gọi tiếp, reverse proxy kết thúc TLS và chuyển request đến API gateway.
-4. Gateway xác thực token, áp dụng rate limit và định tuyến request đến instance Spring Boot phù hợp.
-5. Ứng dụng Spring xử lý request, truy vấn service và tạo `EntityModel` cùng các link.
-6. Response đi ngược qua các lớp. Mỗi lớp thực hiện trách nhiệm của mình và không làm thay đổi ngữ nghĩa của representation hoặc các header cần thiết.
-7. Client đọc dữ liệu và các quan hệ trong `_links`, rồi tiếp tục theo `href` được cung cấp.
+1. The client sends `GET https://api.example.com/api/orders/42` and requests the HAL media type with `Accept: application/hal+json`.
+2. The CDN checks its cache. If the response is still valid and the cache key matches, the CDN can return the cached response.
+3. If the call must proceed, the reverse proxy terminates TLS and forwards the request to the API gateway.
+4. The gateway validates the token, applies rate limits, and routes the request to an appropriate Spring Boot instance.
+5. The Spring application processes the request, queries the service, and builds an `EntityModel` with links.
+6. The response travels back through the layers. Each layer fulfills its responsibility without altering the semantics of the representation or required headers.
+7. The client reads the data and relations in `_links`, then follows the provided `href`.
 
-Điểm quan trọng là client chỉ cần biết hợp đồng API công khai. Nếu vị trí của service hoặc số lượng gateway thay đổi, các liên kết vẫn phải trỏ đến tài nguyên có thể truy cập theo hợp đồng đó.
+The key point is that the client only needs to know the public API contract. If the location of the service or the number of gateways changes, links must still point to accessible resources under that contract.
 
-## Kiểm thử ứng dụng khi chạy sau proxy
+## Testing an application running behind a proxy
 
-Kiểm thử controller trực tiếp thường chạy với host mặc định của MockMvc. Điều này chưa đủ để xác nhận link được tạo đúng khi có reverse proxy. Nên có kiểm thử cung cấp forwarded headers và xác minh URL công khai được dùng trong response.
+Direct controller tests typically run with MockMvc's default host. This is not enough to verify that links are generated correctly behind a reverse proxy. Include tests that supply forwarded headers and verify the public URL used in the response.
 
-Ví dụ minh họa với MockMvc:
+Illustrative example with MockMvc:
 
 ```java
 mockMvc.perform(get("/api/orders/{id}", orderId)
@@ -167,39 +167,39 @@ mockMvc.perform(get("/api/orders/{id}", orderId)
         .value("https://api.example.com/api/orders/" + orderId));
 ```
 
-Kiểm thử này chỉ phản ánh cấu hình xử lý forwarded headers đang được bật trong ứng dụng kiểm thử. Nếu môi trường dùng path prefix, hãy bổ sung `X-Forwarded-Prefix` và xác minh URL có prefix công khai. Ngoài kiểm thử tự động, nên kiểm tra một response từ môi trường staging sau đúng reverse proxy sẽ dùng khi triển khai.
+This test only reflects the forwarded-headers handling configuration enabled in the test application. If your environment uses a path prefix, add `X-Forwarded-Prefix` and verify the URL contains the public prefix. Beyond automated tests, verify an actual response from a staging environment sitting behind the exact reverse proxy used in deployment.
 
-Các điểm nên xác minh:
+Points to verify:
 
-- `href` sử dụng HTTPS khi client truy cập bằng HTTPS.
-- Host và port là địa chỉ công khai, không phải hostname nội bộ của container.
-- Path prefix được giữ đúng nếu gateway có rewrite hoặc mount API dưới prefix.
-- Các quan hệ `self`, `orders` và các action link đều dẫn đến URL có thể truy cập.
-- Cache không phục vụ response cá nhân cho người dùng khác; response có dữ liệu nhạy cảm có chính sách cache phù hợp.
-- Request đi thẳng từ client không thể giả mạo forwarded headers để tạo link sang host tùy ý.
+- `href` uses HTTPS when clients connect over HTTPS.
+- Host and port reflect the public address, not an internal container hostname.
+- The path prefix is preserved if the gateway rewrites or mounts the API under a prefix.
+- `self`, `orders`, and action links all lead to reachable URLs.
+- Caches do not serve personal responses to other users; responses with sensitive data have appropriate cache policies.
+- Direct client requests cannot spoof forwarded headers to generate links to arbitrary hosts.
 
-## Những lỗi thường gặp
+## Common mistakes
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Nghĩ Layered System đồng nghĩa với kiến trúc ba tầng | Thiết kế bị giới hạn vào một cách chia presentation/business/data, bỏ qua proxy và gateway. | Hiểu đây là ranh giới giữa các thành phần trong chuỗi xử lý request. |
-| Để client gọi trực tiếp hostname nội bộ | Client phụ thuộc vào topology triển khai và có thể không truy cập được service. | Công bố một điểm vào ổn định và để gateway định tuyến. |
-| Không cấu hình forwarded headers sau reverse proxy | Spring HATEOAS sinh link chứa scheme, host hoặc port nội bộ. | Cấu hình forwarded headers theo đúng proxy/container và kiểm thử `href`. |
-| Tin mọi forwarded header từ Internet | Client có thể giả mạo host hoặc scheme được dùng khi tạo URL. | Chỉ tin proxy đã kiểm soát; proxy biên xóa header do client tự gửi và ghi giá trị chuẩn. |
-| Cache mọi response ở gateway | Dữ liệu riêng tư hoặc dữ liệu đã lỗi thời có thể được trả sai người dùng. | Dựa trên `Cache-Control`, validator, `Vary` và đặc điểm dữ liệu để đặt chính sách cache. |
-| Đưa quy tắc nghiệp vụ vào gateway | Nhiều service có thể bỏ qua kiểm tra quan trọng khi được gọi qua đường khác. | Để service sở hữu tài nguyên kiểm tra quyền và invariant nghiệp vụ. |
-| Thêm quá nhiều lớp trung gian | Tăng độ trễ, độ phức tạp vận hành và khó truy vết lỗi. | Mỗi lớp phải có trách nhiệm và giá trị vận hành cụ thể. |
+| Thinking Layered System means three-tier architecture | Design gets boxed into presentation/business/data layers, overlooking proxies and gateways. | Understand it as visibility boundaries between components in the request-handling chain. |
+| Letting clients call internal hostnames directly | Clients become coupled to deployment topology and may fail to reach the service. | Publish a stable entry point and let the gateway route requests. |
+| Not configuring forwarded headers behind a reverse proxy | Spring HATEOAS generates links with internal scheme, host, or port. | Configure forwarded headers to match the proxy/container and test `href` values. |
+| Trusting every forwarded header from the Internet | Clients can spoof the host or scheme used when generating URLs. | Trust only controlled proxies; edge proxies must strip client-sent headers and set authoritative values. |
+| Caching every response at the gateway | Private or stale data may be returned to the wrong user. | Set cache policies based on `Cache-Control`, validators, `Vary`, and data characteristics. |
+| Putting domain business rules into the gateway | Multiple services may bypass important checks when called via other paths. | Let the resource-owning service enforce permissions and business invariants. |
+| Adding too many intermediary layers | Increases latency, operational complexity, and difficulty tracing errors. | Each layer must have a concrete responsibility and operational value. |
 
-## Ghi nhớ
+## Key takeaways
 
-- Layered System là ràng buộc REST cho phép request đi qua nhiều lớp trung gian; mỗi thành phần chỉ cần biết lớp liền kề.
-- Proxy, reverse proxy, API gateway, load balancer và cache là các ví dụ phổ biến về thành phần trung gian.
-- Client nên phụ thuộc vào địa chỉ và hợp đồng API công khai, không phụ thuộc hostname hoặc topology nội bộ.
-- Spring HATEOAS có thể tạo link dựa trên mapping controller, nhưng ứng dụng phía sau proxy cần xử lý forwarded headers để `href` phản ánh URL công khai.
-- Chỉ tin forwarded headers từ proxy đáng tin cậy; cấu hình sai có thể gây link sai hoặc mở ra nguy cơ giả mạo host.
-- Layered System hỗ trợ mở rộng, bảo mật và tiến hóa hệ thống, đồng thời cần được cân nhắc với độ trễ và chi phí vận hành.
+- Layered System is a REST constraint allowing requests to pass through multiple intermediary layers; each component only needs to know its adjacent layer.
+- Proxies, reverse proxies, API gateways, load balancers, and caches are common examples of intermediary components.
+- Clients should depend on the public address and API contract, not internal hostnames or topology.
+- Spring HATEOAS can build links from controller mappings, but applications behind a proxy need forwarded header handling so `href` reflects the public URL.
+- Only trust forwarded headers from trusted proxies; misconfiguration can cause broken links or open host-spoofing risks.
+- Layered System supports scalability, security, and system evolution, while needing to be weighed against latency and operational cost.
 
-## Tài liệu tham khảo
+## References
 
 - [Fielding Dissertation – Architectural Styles and the Design of Network-based Software Architectures](https://www.ics.uci.edu/~fielding/pubs/dissertation/top.htm)
 - [Spring Boot Reference – Running Behind a Front-end Proxy Server](https://docs.spring.io/spring-boot/reference/howto/webserver.html#howto.webserver.use-behind-a-proxy-server)
